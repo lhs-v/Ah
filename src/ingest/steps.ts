@@ -1,0 +1,64 @@
+import fs from "node:fs/promises";
+import { eq } from "drizzle-orm";
+import { papers, authors, paperAuthors, ingestJobs } from "@/db/schema";
+import type { Db } from "@/db/client";
+import { extractPdfText } from "./extract";
+import { resolveMetadata } from "./resolve";
+import type { PaperMeta } from "./semantic-scholar";
+
+type StepDeps = {
+  extractPdf: typeof extractPdfText;
+  resolve: (firstPage: string) => Promise<PaperMeta | null>;
+};
+
+export function makeSteps(deps: StepDeps = { extractPdf: extractPdfText, resolve: resolveMetadata }) {
+  return {
+    async extract(db: Db, paperId: string) {
+      const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
+      if (!paper?.pdfPath) throw new Error(`paper ${paperId} has no pdfPath`);
+      const buf = await fs.readFile(paper.pdfPath);
+      const { firstPage, fullText } = await deps.extractPdf(new Uint8Array(buf));
+      await db.update(papers).set({ firstPage, fullText }).where(eq(papers.id, paperId));
+      await db.insert(ingestJobs).values({ paperId, step: "metadata" });
+    },
+
+    async metadata(db: Db, paperId: string) {
+      const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
+      const meta = await deps.resolve(paper?.firstPage ?? "");
+      if (!meta) {
+        await db.update(papers).set({ status: "needs_review" }).where(eq(papers.id, paperId));
+        return;
+      }
+      await db
+        .update(papers)
+        .set({
+          status: "ready",
+          title: meta.title,
+          abstract: meta.abstract,
+          venue: meta.venue,
+          publicationDate: meta.publicationDate,
+          arxivId: meta.arxivId,
+          s2Id: meta.s2Id,
+        })
+        .where(eq(papers.id, paperId));
+      for (const [i, a] of meta.authors.entries()) {
+        const [author] = await db
+          .insert(authors)
+          .values({ name: a.name })
+          .onConflictDoUpdate({ target: authors.name, set: { name: a.name } })
+          .returning();
+        await db
+          .insert(paperAuthors)
+          .values({
+            paperId,
+            authorId: author.id,
+            position: i,
+            affiliation: a.affiliation,
+          })
+          .onConflictDoNothing();
+      }
+    },
+  };
+}
+
+export const steps = makeSteps();
