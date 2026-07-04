@@ -2,6 +2,11 @@ import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { papers, ingestJobs } from "@/db/schema";
 import { eq } from "drizzle-orm";
+import type { Db } from "@/db/client";
+
+// compile-time check: both prod and test drizzle instances satisfy Db
+const _dbCheck: Db = null as unknown as Awaited<ReturnType<typeof createTestDb>>;
+void _dbCheck;
 
 describe("schema", () => {
   it("papers 기본값(kind=uploaded, status=processing)으로 삽입된다", async () => {

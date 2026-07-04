@@ -1,5 +1,5 @@
 {
-  "id": "621da439-2331-4464-833d-e764d673e9b5",
+  "id": "42355ac1-f758-40fd-91f4-4c6bf5d38473",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -101,7 +101,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -152,7 +152,7 @@
           "columnsTo": [
             "id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         },
         "paper_authors_author_id_authors_id_fk": {
@@ -169,7 +169,15 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "paper_authors_paper_id_author_id_pk": {
+          "name": "paper_authors_paper_id_author_id_pk",
+          "columns": [
+            "paper_id",
+            "author_id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

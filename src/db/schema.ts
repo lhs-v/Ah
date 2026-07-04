@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, integer, uuid } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, integer, uuid, primaryKey } from "drizzle-orm/pg-core";
 
 export const papers = pgTable("papers", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -23,16 +23,20 @@ export const authors = pgTable("authors", {
   name: text("name").notNull().unique(),
 });
 
-export const paperAuthors = pgTable("paper_authors", {
-  paperId: uuid("paper_id").notNull().references(() => papers.id),
-  authorId: uuid("author_id").notNull().references(() => authors.id),
-  position: integer("position").notNull(),
-  affiliation: text("affiliation"),
-});
+export const paperAuthors = pgTable(
+  "paper_authors",
+  {
+    paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+    authorId: uuid("author_id").notNull().references(() => authors.id),
+    position: integer("position").notNull(),
+    affiliation: text("affiliation"),
+  },
+  (t) => [primaryKey({ columns: [t.paperId, t.authorId] })],
+);
 
 export const ingestJobs = pgTable("ingest_jobs", {
   id: uuid("id").primaryKey().defaultRandom(),
-  paperId: uuid("paper_id").notNull().references(() => papers.id),
+  paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
   step: text("step", { enum: ["extract", "metadata"] }).notNull(),
   status: text("status", { enum: ["pending", "running", "done", "failed"] })
     .notNull()
