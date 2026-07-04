@@ -7,6 +7,12 @@ export type StepRegistry = Record<"extract" | "metadata", (db: Db, paperId: stri
 
 const MAX_ATTEMPTS = 3;
 
+// Single-process app: any job still "running" at startup is definitionally stale
+// (the previous process died mid-step). Reset them so they get retried.
+export async function resetStaleJobs(db: Db): Promise<void> {
+  await db.update(ingestJobs).set({ status: "pending" }).where(eq(ingestJobs.status, "running"));
+}
+
 export async function runNextJob(db: Db, registry: StepRegistry = steps): Promise<boolean> {
   const [job] = await db
     .select()

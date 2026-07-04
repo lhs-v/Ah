@@ -1,7 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createTestDb } from "../helpers/db";
 import { papers, ingestJobs, paperAuthors, authors } from "@/db/schema";
-import { runNextJob, type StepRegistry } from "@/ingest/queue";
+import { runNextJob, resetStaleJobs, type StepRegistry } from "@/ingest/queue";
 import { makeSteps } from "@/ingest/steps";
 import { eq } from "drizzle-orm";
 import type { PaperMeta } from "@/ingest/semantic-scholar";
@@ -55,6 +59,36 @@ describe("runNextJob", () => {
   });
 });
 
+describe("resetStaleJobs", () => {
+  it("running 상태로 남은 잡을 pending으로 되돌린다", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({}).returning();
+    await db.insert(ingestJobs).values({ paperId: paper.id, step: "extract", status: "running" });
+    await resetStaleJobs(db);
+    const [job] = await db.select().from(ingestJobs);
+    expect(job.status).toBe("pending");
+  });
+});
+
+describe("extract step", () => {
+  it("metadata 잡을 정확히 하나만 큐에 넣는다", async () => {
+    const db = await createTestDb();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-queue-test-"));
+    const pdfPath = path.join(dir, "test.pdf");
+    fs.writeFileSync(pdfPath, "%PDF-fake");
+    const [paper] = await db.insert(papers).values({ pdfPath }).returning();
+    const steps = makeSteps({
+      extractPdf: vi.fn(async () => ({ firstPage: "x", fullText: "y" })),
+      resolve: vi.fn(async () => null),
+    });
+    await steps.extract(db, paper.id);
+    const jobs = await db.select().from(ingestJobs);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0].step).toBe("metadata");
+    expect(jobs[0].status).toBe("pending");
+  });
+});
+
 describe("metadata step", () => {
   it("resolve 성공 시 논문을 ready로 만들고 저자를 저장한다", async () => {
     const db = await createTestDb();
@@ -79,6 +113,12 @@ describe("metadata step", () => {
     await steps.metadata(db, paper.id);
     const [p] = await db.select().from(papers);
     expect(p.status).toBe("needs_review");
+  });
+
+  it("논문이 없으면 not found 에러", async () => {
+    const db = await createTestDb();
+    const steps = makeSteps({ resolve: vi.fn(async () => META), extractPdf: vi.fn() });
+    await expect(steps.metadata(db, randomUUID())).rejects.toThrow(/not found/);
   });
 
   it("재실행돼도 저자가 중복 저장되지 않는다 (재시도 안전성)", async () => {
