@@ -11,7 +11,8 @@ export type PaperMeta = {
   authors: { name: string; affiliation: string | null }[];
 };
 
-export function toPaperMeta(raw: any): PaperMeta {
+export function toPaperMeta(raw: any): PaperMeta | null {
+  if (!raw?.paperId || !raw?.title) return null;
   return {
     s2Id: raw.paperId,
     title: raw.title,
@@ -19,10 +20,12 @@ export function toPaperMeta(raw: any): PaperMeta {
     venue: raw.venue || null,
     publicationDate: raw.publicationDate ?? null,
     arxivId: raw.externalIds?.ArXiv ?? null,
-    authors: (raw.authors ?? []).map((a: any) => ({
-      name: a.name,
-      affiliation: a.affiliations?.[0] ?? null,
-    })),
+    authors: (raw.authors ?? [])
+      .filter((a: any) => a?.name)
+      .map((a: any) => ({
+        name: a.name,
+        affiliation: a.affiliations?.[0] ?? null,
+      })),
   };
 }
 
