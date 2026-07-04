@@ -33,9 +33,15 @@ AI 논문 PDF를 업로드하면 메타데이터(출판일, venue, 저자, 소�
 - **Next.js (App Router, TypeScript)** — UI + API + 백그라운드 잡 워커 (상시 실행 Node 서버)
 - **Postgres + pgvector** — 메타데이터, 위키 페이지, 하이라이트, 임베딩
 - **PDF.js + react-pdf-highlighter** — 뷰어와 하이라이트 앵커링
-- **LLM 라우팅 레이어** — 작업별 모델 지정, 설정으로 교체 가능
-  - 임베딩·개념 태깅: Ollama (로컬, `localhost:11434`)
-  - 위키 작성/갱신·요약·AI 질문: Claude API
+- **LLM 라우팅 레이어** — 작업별 프로바이더(claude | ollama)를 env로 지정, 코드 수정 없이 교체 가능
+  - 임베딩·개념 태깅: Ollama (로컬, `localhost:11434`) 고정
+  - 위키 작성/갱신·요약(`LLM_PROVIDER_WIKI`)과 뷰어 AI 질문(`LLM_PROVIDER_QA`):
+    기본 Claude API, **Ollama로 전환 가능** (로컬 모델 품질/성능 비교 목적).
+    Ollama 모델명은 `OLLAMA_MODEL`(기본 `qwen3.5:9b`)로 지정
+  - 구현: `src/llm/` 프로바이더 인터페이스 하나(`complete(prompt, opts)`)에
+    claude/ollama 어댑터 2개 — 플랜 2에서 QA용으로 최초 구현, 플랜 3에서 위키에 재사용
+  - 하드웨어 기준(RTX 5070 12GB VRAM + 32GB RAM): qwen3.5:9b(6.6GB)는 VRAM 상주,
+    긴 논문 컨텍스트도 여유. 품질 상향 실험용 후보로 qwen3.5:35b(MoE, 24GB, RAM 하이브리드)
 - **외부 API** — arXiv API, Semantic Scholar API (메타데이터, 인용 그래프)
 - **배포** — 사용자 PC(Ollama와 동일 머신)에서 상시 실행, Cloudflare Tunnel로 공유
 - **인증** — Auth.js + Google OAuth, 초대 이메일 화이트리스트
