@@ -1,0 +1,68 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { ollamaProvider } from "@/llm/ollama";
+import { claudeProvider } from "@/llm/claude";
+import { getProvider } from "@/llm";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+describe("ollamaProvider", () => {
+  it("generate API를 think=false, stream=false로 호출하고 응답을 매핑한다", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ response: "답변" })));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await ollamaProvider("test-model")({ prompt: "질문", maxTokens: 100 });
+    expect(result).toEqual({ text: "답변", provider: "ollama", model: "test-model" });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [unknown, RequestInit];
+    expect(String(url)).toContain("/api/generate");
+    const body = JSON.parse(init.body as string);
+    expect(body).toMatchObject({ model: "test-model", prompt: "질문", stream: false, think: false });
+    expect(body.options).toEqual({ num_predict: 100 });
+  });
+
+  it("비정상 응답이면 throw", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("busy", { status: 500 })));
+    await expect(ollamaProvider("m")({ prompt: "q" })).rejects.toThrow(/ollama 500/);
+  });
+});
+
+describe("claudeProvider", () => {
+  it("Messages API를 호출하고 text 블록을 이어붙인다", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-test");
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ content: [{ type: "text", text: "안" }, { type: "text", text: "녕" }] })),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await claudeProvider("claude-test")({ prompt: "q", system: "s" });
+    expect(result.text).toBe("안녕");
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [unknown, RequestInit];
+    expect(String(url)).toBe("https://api.anthropic.com/v1/messages");
+    const headers = init.headers as Record<string, string>;
+    expect(headers["x-api-key"]).toBe("sk-test");
+    const body = JSON.parse(init.body as string);
+    expect(body.system).toBe("s");
+    expect(body.messages).toEqual([{ role: "user", content: "q" }]);
+  });
+
+  it("API 키가 없으면 throw", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    await expect(claudeProvider("m")({ prompt: "q" })).rejects.toThrow(/ANTHROPIC_API_KEY/);
+  });
+});
+
+describe("getProvider", () => {
+  it("LLM_PROVIDER_QA=ollama면 ollama 프로바이더를 쓴다", async () => {
+    vi.stubEnv("LLM_PROVIDER_QA", "ollama");
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ response: "ok" })));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await getProvider("qa")({ prompt: "q" });
+    expect(result.provider).toBe("ollama");
+  });
+
+  it("알 수 없는 프로바이더면 throw", () => {
+    vi.stubEnv("LLM_PROVIDER_QA", "gpt");
+    expect(() => getProvider("qa")).toThrow(/알 수 없는/);
+  });
+});
