@@ -1106,7 +1106,15 @@ export default function UploadForm() {
     const form = new FormData();
     form.append("file", file);
     const res = await fetch("/api/papers", { method: "POST", body: form });
-    if (!res.ok) setError((await res.json()).error ?? "업로드 실패");
+    if (!res.ok) {
+      let msg = "업로드 실패";
+      try {
+        msg = (await res.json()).error ?? msg;
+      } catch {
+        // 500 등 JSON이 아닌 에러 응답 대응
+      }
+      setError(msg);
+    }
     if (inputRef.current) inputRef.current.value = "";
     setBusy(false);
     router.refresh();
