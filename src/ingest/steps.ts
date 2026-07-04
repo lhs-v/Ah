@@ -17,8 +17,8 @@ export function makeSteps(deps: StepDeps = { extractPdf: extractPdfText, resolve
       const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
       if (!paper?.pdfPath) throw new Error(`paper ${paperId} has no pdfPath`);
       const buf = await fs.readFile(paper.pdfPath);
-      const { firstPage, fullText } = await deps.extractPdf(new Uint8Array(buf));
-      await db.update(papers).set({ firstPage, fullText }).where(eq(papers.id, paperId));
+      const { firstPage, fullText, pages } = await deps.extractPdf(new Uint8Array(buf));
+      await db.update(papers).set({ firstPage, fullText, pages }).where(eq(papers.id, paperId));
       // Must remain the LAST statement of this step: retry safety depends on it.
       // If any statement ran after this enqueue and threw, a retry would enqueue a duplicate metadata job.
       await db.insert(ingestJobs).values({ paperId, step: "metadata" });

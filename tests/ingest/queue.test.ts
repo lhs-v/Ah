@@ -78,7 +78,7 @@ describe("extract step", () => {
     fs.writeFileSync(pdfPath, "%PDF-fake");
     const [paper] = await db.insert(papers).values({ pdfPath }).returning();
     const steps = makeSteps({
-      extractPdf: vi.fn(async () => ({ firstPage: "x", fullText: "y" })),
+      extractPdf: vi.fn(async () => ({ firstPage: "x", fullText: "y", pages: ["y"] })),
       resolve: vi.fn(async () => null),
     });
     await steps.extract(db, paper.id);
