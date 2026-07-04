@@ -1,0 +1,45 @@
+import { describe, it, expect, vi } from "vitest";
+import { resolveMetadata } from "@/ingest/resolve";
+import type { PaperMeta } from "@/ingest/semantic-scholar";
+
+const META: PaperMeta = {
+  s2Id: "abc",
+  title: "Attention Is All You Need",
+  abstract: null,
+  venue: "NeurIPS",
+  publicationDate: "2017-06-12",
+  arxivId: "1706.03762",
+  authors: [{ name: "Ashish Vaswani", affiliation: "Google Brain" }],
+};
+
+describe("resolveMetadata", () => {
+  it("첫 페이지에 arXiv ID가 있으면 ID 조회를 우선한다", async () => {
+    const byId = vi.fn(async () => META);
+    const byTitle = vi.fn();
+    const meta = await resolveMetadata("Title\narXiv:1706.03762v5", { byId, byTitle });
+    expect(byId).toHaveBeenCalledWith("1706.03762");
+    expect(byTitle).not.toHaveBeenCalled();
+    expect(meta).toEqual(META);
+  });
+
+  it("arXiv ID가 없으면 제목 매치로 폴백한다", async () => {
+    const byId = vi.fn();
+    const byTitle = vi.fn(async () => META);
+    const meta = await resolveMetadata("Attention Is All You Need\nVaswani et al.", { byId, byTitle });
+    expect(byTitle).toHaveBeenCalledWith("Attention Is All You Need");
+    expect(meta).toEqual(META);
+  });
+
+  it("ID 조회 실패 시 제목 매치를 시도한다", async () => {
+    const byId = vi.fn(async () => null);
+    const byTitle = vi.fn(async () => META);
+    const meta = await resolveMetadata("Attention Is All You Need\narXiv:9999.99999", { byId, byTitle });
+    expect(meta).toEqual(META);
+  });
+
+  it("둘 다 실패하면 null (needs_review 대상)", async () => {
+    const byId = vi.fn(async () => null);
+    const byTitle = vi.fn(async () => null);
+    expect(await resolveMetadata("gibberish", { byId, byTitle })).toBeNull();
+  });
+});
