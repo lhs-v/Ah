@@ -839,12 +839,14 @@ export function makeSteps(deps: StepDeps = { extractPdf: extractPdfText, resolve
       const buf = await fs.readFile(paper.pdfPath);
       const { firstPage, fullText } = await deps.extractPdf(new Uint8Array(buf));
       await db.update(papers).set({ firstPage, fullText }).where(eq(papers.id, paperId));
+      // 반드시 이 스텝의 마지막 문장이어야 한다 — 뒤에 문장이 생기면 재시도 시 metadata 잡이 중복 생성된다
       await db.insert(ingestJobs).values({ paperId, step: "metadata" });
     },
 
     async metadata(db: Db, paperId: string) {
       const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
-      const meta = await deps.resolve(paper?.firstPage ?? "");
+      if (!paper) throw new Error(`paper ${paperId} not found`);
+      const meta = await deps.resolve(paper.firstPage ?? "");
       if (!meta) {
         await db.update(papers).set({ status: "needs_review" }).where(eq(papers.id, paperId));
         return;
@@ -898,6 +900,11 @@ export type StepRegistry = Record<"extract" | "metadata", (db: Db, paperId: stri
 
 const MAX_ATTEMPTS = 3;
 
+export async function resetStaleJobs(db: Db): Promise<void> {
+  // 단일 프로세스 앱: 기동 시점에 running인 잡은 전부 크래시 잔재다
+  await db.update(ingestJobs).set({ status: "pending" }).where(eq(ingestJobs.status, "running"));
+}
+
 export async function runNextJob(db: Db, registry: StepRegistry = steps): Promise<boolean> {
   const [job] = await db
     .select()
@@ -929,9 +936,10 @@ export async function runNextJob(db: Db, registry: StepRegistry = steps): Promis
 
 ```ts
 export async function register() {
-  if (process.env.NEXT_RUNTIME === "nodejs") {
+  if (process.env.NEXT_RUNTIME === "nodejs" && process.env.NEXT_PHASE !== "phase-production-build") {
     const { db } = await import("@/db/client");
-    const { runNextJob } = await import("@/ingest/queue");
+    const { runNextJob, resetStaleJobs } = await import("@/ingest/queue");
+    await resetStaleJobs(db);
     let running = false;
     setInterval(async () => {
       if (running) return;
