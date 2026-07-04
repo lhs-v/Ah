@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, ingestJobs } from "@/db/schema";
+import { papers, ingestJobs, highlights } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
 
@@ -23,5 +23,32 @@ describe("schema", () => {
     const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.paperId, paper.id));
     expect(jobs).toHaveLength(1);
     expect(jobs[0].status).toBe("pending");
+  });
+});
+
+describe("plan 2 schema", () => {
+  it("papers.pages에 페이지 배열을 저장/복원한다", async () => {
+    const db = await createTestDb();
+    const [row] = await db.insert(papers).values({ pages: ["p1 text", "p2 text"] }).returning();
+    expect(row.pages).toEqual(["p1 text", "p2 text"]);
+  });
+
+  it("highlights가 paper에 속하고 코멘트는 선택이다", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({}).returning();
+    const [h] = await db
+      .insert(highlights)
+      .values({ paperId: paper.id, page: 3, position: { rects: [] }, selectedText: "attention is all you need" })
+      .returning();
+    expect(h.comment).toBeNull();
+    expect(h.page).toBe(3);
+  });
+
+  it("paper 삭제 시 highlights도 cascade 삭제된다", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({}).returning();
+    await db.insert(highlights).values({ paperId: paper.id, page: 1, position: {}, selectedText: "x" });
+    await db.delete(papers).where(eq(papers.id, paper.id));
+    expect(await db.select().from(highlights)).toHaveLength(0);
   });
 });

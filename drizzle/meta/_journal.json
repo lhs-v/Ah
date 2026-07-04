@@ -8,6 +8,13 @@
       "when": 1783129285339,
       "tag": "0000_thankful_nebula",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1783172280562,
+      "tag": "0001_elite_skin",
+      "breakpoints": true
     }
   ]
 }

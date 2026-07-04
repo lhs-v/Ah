@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, integer, uuid, primaryKey } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey } from "drizzle-orm/pg-core";
 
 export const papers = pgTable("papers", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -15,6 +15,7 @@ export const papers = pgTable("papers", {
   pdfPath: text("pdf_path"),
   firstPage: text("first_page"),
   fullText: text("full_text"),
+  pages: jsonb("pages").$type<string[]>(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -43,5 +44,18 @@ export const ingestJobs = pgTable("ingest_jobs", {
     .default("pending"),
   attempts: integer("attempts").notNull().default(0),
   error: text("error"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const highlights = pgTable("highlights", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  paperId: uuid("paper_id")
+    .notNull()
+    .references(() => papers.id, { onDelete: "cascade" }),
+  page: integer("page").notNull(),
+  // react-pdf-highlighter의 ScaledPosition 원본 그대로 (복원에 필요한 전부)
+  position: jsonb("position").$type<Record<string, unknown>>().notNull(),
+  selectedText: text("selected_text").notNull(),
+  comment: text("comment"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
