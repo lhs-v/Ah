@@ -586,7 +586,8 @@ export async function askAboutPaper(
 ): Promise<CompleteResult> {
   const [paper] = await db.select().from(papers).where(eq(papers.id, input.paperId));
   if (!paper) throw new Error(`paper ${input.paperId} not found`);
-  const contextText = paper.pages?.length
+  // some(p => p.trim()): 스캔본 PDF는 pages가 ["","",...]로 오므로 length 체크만으로는 부족
+  const contextText = paper.pages?.some((p) => p.trim())
     ? paper.pages.map((p, i) => `[p.${i + 1}]\n${p}`).join("\n\n")
     : (paper.fullText ?? "");
   const prompt = buildAskPrompt({
