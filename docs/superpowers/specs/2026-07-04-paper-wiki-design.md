@@ -42,7 +42,8 @@ AI 논문 PDF를 업로드하면 메타데이터(출판일, venue, 저자, 소�
     claude/ollama 어댑터 2개 — 플랜 2에서 QA용으로 최초 구현, 플랜 3에서 위키에 재사용
   - 하드웨어 기준(RTX 5070 12GB VRAM + 32GB RAM): qwen3.5:9b(6.6GB)는 VRAM 상주,
     긴 논문 컨텍스트도 여유. 품질 상향 실험용 후보로 qwen3.5:35b(MoE, 24GB, RAM 하이브리드)
-- **외부 API** — arXiv API, Semantic Scholar API (메타데이터, 인용 그래프)
+- **외부 API** — arXiv API, Semantic Scholar API (메타데이터, 인용 그래프, 인용 컨텍스트),
+  OpenReview API (공개 피어리뷰 — venue 매칭 시)
 - **배포** — 사용자 PC(Ollama와 동일 머신)에서 상시 실행, Cloudflare Tunnel로 공유
 - **인증** — Auth.js + Google OAuth, 초대 이메일 화이트리스트
 
@@ -54,12 +55,20 @@ AI 논문 PDF를 업로드하면 메타데이터(출판일, venue, 저자, 소�
    조회 → 출판일, venue, 저자, 소속 기관, 인용 관계 확보.
    매칭 실패 시 상태를 `needs_review`로 두고 수동 편집 UI 제공
 4. **임베딩**: 초록 + 섹션별 임베딩 생성 (Ollama)
-5. **위키 갱신 (카파시 패턴)**: LLM이 논문을 읽고 —
-   - 논문 페이지 생성 (TL;DR / 핵심 기여 / 방법 / 한계)
+5. **평가(reception) 수집**: 외부의 평가 자료를 구조화 수집 —
+   - Semantic Scholar 인용 컨텍스트: 인용 논문들이 본문에서 이 논문을 언급한
+     스니펫 + 인용 의도(methodology/background/result) + 인용수·영향력 인용수
+   - OpenReview 공개 피어리뷰: venue가 ICLR/NeurIPS 등 매칭되면 점수·리뷰 요약
+   - (2단계, env 게이트) 웹 검색 기반 블로그/커뮤니티 반응
+   - 유명 논문일수록 풍부하고, 신생 논문은 섹션이 비어 있어도 정상
+6. **위키 갱신 (카파시 패턴)**: LLM이 논문을 읽고 —
+   - 논문 페이지 생성 (TL;DR / 핵심 기여 / 방법 / 한계 / **평가와 반향** —
+     수집된 인용 컨텍스트·피어리뷰를 LLM이 "후속 연구는 이 논문을 어떻게
+     쓰고 평가하는가"로 요약, 출처 링크 병기)
    - 관련 개념 페이지(RLHF, MoE 등)와 엔티티 페이지(저자, 기관, 모델, 벤치마크) 갱신
    - `[[백링크]]` 유지, index 갱신, activity_log 기록
    - 위키 스키마 문서(관리 규칙)를 시스템 프롬프트로 주입
-6. **그래프 엣지 갱신**: 인용(citation) / 의미 유사도(semantic) / 위키 공동 참조(wiki) 엣지 생성
+7. **그래프 엣지 갱신**: 인용(citation) / 의미 유사도(semantic) / 위키 공동 참조(wiki) 엣지 생성
 
 각 단계는 잡 큐(DB 기반 단순 큐)에서 실행, 단계별 재시도, 진행 상황 UI 노출.
 
@@ -74,6 +83,8 @@ AI 논문 PDF를 업로드하면 메타데이터(출판일, venue, 저자, 소�
 - `edges` — paper↔paper, 타입(citation/semantic/wiki), 가중치
 - `highlights` — paper_id, 위치 앵커(react-pdf-highlighter 좌표), 선택 텍스트, 코멘트, 작성자
 - `embeddings` — paper_id, 청크, vector (pgvector)
+- `paper_reception` — paper_id, 소스(s2_context/openreview), 스니펫/리뷰 텍스트,
+  인용 의도·점수, 출처 URL (위키의 "평가와 반향" 섹션 원천, 재수집 가능한 캐시)
 - `ingest_jobs` — 단계, 상태, 오류, 재시도 횟수
 - `activity_log` — 위키 갱신 이력 (카파시의 log.md 역할, append-only)
 
@@ -109,3 +120,5 @@ AI 논문 PDF를 업로드하면 메타데이터(출판일, venue, 저자, 소�
 
 - 위키 갱신용 Claude 모델/비용 상한 설정값
 - Cloudflare Tunnel vs Tailscale 최종 선택 (친구들 접근 방식에 따라)
+- 평가 수집: 인용 컨텍스트 수집 상한(예: 영향력 인용 상위 30개), S2 레이트리밋과의
+  균형 (API 키 + 백오프 전제), OpenReview venue 매칭 규칙
