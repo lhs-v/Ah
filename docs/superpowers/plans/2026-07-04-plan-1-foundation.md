@@ -514,8 +514,17 @@ describe("s2MatchByTitle", () => {
 describe("toPaperMeta", () => {
   it("venue/abstract가 없어도 동작한다", () => {
     const meta = toPaperMeta({ paperId: "x", title: "T", authors: [] });
-    expect(meta.venue).toBeNull();
-    expect(meta.publicationDate).toBeNull();
+    expect(meta?.venue).toBeNull();
+    expect(meta?.publicationDate).toBeNull();
+  });
+
+  it("title이 없으면 null (needs_review로 흘러가야 함)", () => {
+    expect(toPaperMeta({ paperId: "x", authors: [] })).toBeNull();
+  });
+
+  it("name 없는 저자는 걸러낸다", () => {
+    const meta = toPaperMeta({ paperId: "x", title: "T", authors: [{ name: null }, { name: "Kim", affiliations: [] }] });
+    expect(meta?.authors).toEqual([{ name: "Kim", affiliation: null }]);
   });
 });
 ```
@@ -543,7 +552,8 @@ export type PaperMeta = {
   authors: { name: string; affiliation: string | null }[];
 };
 
-export function toPaperMeta(raw: any): PaperMeta {
+export function toPaperMeta(raw: any): PaperMeta | null {
+  if (!raw?.paperId || !raw?.title) return null;
   return {
     s2Id: raw.paperId,
     title: raw.title,
@@ -551,10 +561,12 @@ export function toPaperMeta(raw: any): PaperMeta {
     venue: raw.venue || null,
     publicationDate: raw.publicationDate ?? null,
     arxivId: raw.externalIds?.ArXiv ?? null,
-    authors: (raw.authors ?? []).map((a: any) => ({
-      name: a.name,
-      affiliation: a.affiliations?.[0] ?? null,
-    })),
+    authors: (raw.authors ?? [])
+      .filter((a: any) => a?.name)
+      .map((a: any) => ({
+        name: a.name,
+        affiliation: a.affiliations?.[0] ?? null,
+      })),
   };
 }
 
