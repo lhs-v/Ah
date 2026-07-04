@@ -199,7 +199,7 @@ export default defineConfig({
 `src/db/schema.ts`:
 
 ```ts
-import { pgTable, text, timestamp, integer, uuid } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, integer, uuid, primaryKey } from "drizzle-orm/pg-core";
 
 export const papers = pgTable("papers", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -224,16 +224,20 @@ export const authors = pgTable("authors", {
   name: text("name").notNull().unique(),
 });
 
-export const paperAuthors = pgTable("paper_authors", {
-  paperId: uuid("paper_id").notNull().references(() => papers.id),
-  authorId: uuid("author_id").notNull().references(() => authors.id),
-  position: integer("position").notNull(),
-  affiliation: text("affiliation"),
-});
+export const paperAuthors = pgTable(
+  "paper_authors",
+  {
+    paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+    authorId: uuid("author_id").notNull().references(() => authors.id),
+    position: integer("position").notNull(),
+    affiliation: text("affiliation"),
+  },
+  (t) => [primaryKey({ columns: [t.paperId, t.authorId] })],
+);
 
 export const ingestJobs = pgTable("ingest_jobs", {
   id: uuid("id").primaryKey().defaultRandom(),
-  paperId: uuid("paper_id").notNull().references(() => papers.id),
+  paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
   step: text("step", { enum: ["extract", "metadata"] }).notNull(),
   status: text("status", { enum: ["pending", "running", "done", "failed"] })
     .notNull()
@@ -254,12 +258,16 @@ export const ingestJobs = pgTable("ingest_jobs", {
 ```ts
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
+import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import * as schema from "./schema";
 
 const client = postgres(process.env.DATABASE_URL!);
 export const db = drizzle(client, { schema });
-export type Db = Omit<typeof db, "$client">;
+export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
 ```
+
+주의: `Db`는 드라이버 중립 타입이어야 한다 — `Omit<typeof db, "$client">`는 postgres-js
+전용 HKT가 남아 PGlite 테스트 인스턴스를 받지 못한다.
 
 이후 모든 로직 함수는 `Db` 타입을 인자로 받는다 (테스트에서 PGlite drizzle로 대체 가능).
 
@@ -847,12 +855,15 @@ export function makeSteps(deps: StepDeps = { extractPdf: extractPdfText, resolve
           .values({ name: a.name })
           .onConflictDoUpdate({ target: authors.name, set: { name: a.name } })
           .returning();
-        await db.insert(paperAuthors).values({
-          paperId,
-          authorId: author.id,
-          position: i,
-          affiliation: a.affiliation,
-        });
+        await db
+          .insert(paperAuthors)
+          .values({
+            paperId,
+            authorId: author.id,
+            position: i,
+            affiliation: a.affiliation,
+          })
+          .onConflictDoNothing();
       }
     },
   };
