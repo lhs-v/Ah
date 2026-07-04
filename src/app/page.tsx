@@ -1,3 +1,46 @@
-export default function Home() {
-  return <h1>Paper Wiki</h1>;
+import { desc, eq, asc } from "drizzle-orm";
+import { db } from "@/db/client";
+import { papers, paperAuthors, authors } from "@/db/schema";
+import UploadForm from "./upload-form";
+
+export const dynamic = "force-dynamic";
+
+const STATUS_LABEL: Record<string, string> = {
+  processing: "처리 중…",
+  needs_review: "메타데이터 확인 필요",
+  ready: "완료",
+  failed: "실패",
+};
+
+export default async function Home() {
+  const rows = await db.select().from(papers).orderBy(desc(papers.createdAt));
+  const authorRows = await db
+    .select({ paperId: paperAuthors.paperId, name: authors.name, affiliation: paperAuthors.affiliation })
+    .from(paperAuthors)
+    .innerJoin(authors, eq(paperAuthors.authorId, authors.id))
+    .orderBy(asc(paperAuthors.position));
+
+  return (
+    <main>
+      <h1>Paper Wiki</h1>
+      <UploadForm />
+      {rows.length === 0 && <p>아직 논문이 없습니다. PDF를 업로드해 보세요.</p>}
+      {rows.map((p) => {
+        const pAuthors = authorRows.filter((a) => a.paperId === p.id);
+        const affiliations = [...new Set(pAuthors.map((a) => a.affiliation).filter(Boolean))];
+        return (
+          <article key={p.id} style={{ border: "1px solid #ddd", borderRadius: 8, padding: "1rem", marginBottom: "0.75rem" }}>
+            <strong>{p.title ?? "(제목 인식 중)"}</strong>
+            <div style={{ fontSize: 14, color: "#555" }}>
+              {pAuthors.map((a) => a.name).join(", ")}
+            </div>
+            <div style={{ fontSize: 13, color: "#777" }}>
+              {[p.venue, p.publicationDate, ...affiliations].filter(Boolean).join(" · ")}
+            </div>
+            <div style={{ fontSize: 12, marginTop: 4 }}>{STATUS_LABEL[p.status]}</div>
+          </article>
+        );
+      })}
+    </main>
+  );
 }
