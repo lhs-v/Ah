@@ -105,4 +105,50 @@ describe("generateWiki", () => {
     const { randomUUID } = await import("node:crypto");
     await expect(generateWiki(db, randomUUID(), fakeProvider().provider)).rejects.toThrow(/not found/);
   });
+
+  it("기존 후보 페이지의 내용이 개념 호출 프롬프트에 포함된다 (보존·통합 계약)", async () => {
+    const db = await createTestDb();
+    const paper = await seed(db);
+    await db.insert(wikiPages).values({
+      slug: "transformer",
+      type: "concept",
+      title: "Transformer",
+      content: "기존 트랜스포머 설명 본문입니다.",
+    });
+    const { provider, requests } = fakeProvider();
+    await generateWiki(db, paper.id, provider);
+    expect(requests[1].prompt).toContain("기존 트랜스포머 설명 본문입니다.");
+  });
+
+  it("```json 펜스로 감싼 응답도 파싱한다 (claude 경로)", async () => {
+    const db = await createTestDb();
+    const paper = await seed(db);
+    let call = 0;
+    const provider = vi.fn(async () => {
+      call += 1;
+      return {
+        text: call === 1 ? PAPER_MD : "```json\n" + CONCEPTS_JSON + "\n```",
+        provider: "fake",
+        model: "m",
+      };
+    });
+    await generateWiki(db, paper.id, provider);
+    const pages = await db.select().from(wikiPages);
+    expect(pages.find((p) => p.slug === "transformer")).toBeTruthy();
+  });
+
+  it("본문+인용 블록 합계가 60K 예산을 넘지 않는다 (ollama 앞잘림 회귀 방지)", async () => {
+    const db = await createTestDb();
+    const [paper] = await db
+      .insert(papers)
+      .values({ title: "Long Paper", status: "ready", fullText: "가".repeat(80_000), s2Id: "abc" })
+      .returning();
+    const longCtx = "긴 인용 문장입니다. ".repeat(30);
+    await db.insert(paperReception).values(
+      Array.from({ length: 30 }, () => ({ paperId: paper.id, source: "s2_context" as const, text: longCtx })),
+    );
+    const { provider, requests } = fakeProvider();
+    await generateWiki(db, paper.id, provider);
+    expect(requests[0].prompt.length).toBeLessThanOrEqual(63_000); // 60K + 지시문 여유
+  });
 });

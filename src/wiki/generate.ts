@@ -3,7 +3,7 @@ import { papers, paperReception, wikiPages, wikiLinks, activityLog } from "@/db/
 import type { Db } from "@/db/client";
 import { getProvider } from "@/llm";
 import type { LlmProvider } from "@/llm/types";
-import { buildPaperContext } from "@/papers/context";
+import { buildPaperContext, MAX_CONTEXT_CHARS } from "@/papers/context";
 import { slugify, parseWikiLinks } from "./slug";
 import { WIKI_SCHEMA_DOC } from "./schema-doc";
 
@@ -82,13 +82,21 @@ export async function generateWiki(
   const paperSlug = `paper-${slugify(paper.title ?? paperId)}`;
   const [existingPaperPage] = await db.select().from(wikiPages).where(eq(wikiPages.slug, paperSlug));
 
+  // 전체 프롬프트를 60K 예산 안에 맞춘다 — 본문 캡만 60K면 인용 블록·기존 페이지가 얹혀
+  // ollama num_ctx를 넘고, 서버가 앞(본문 서두)부터 잘라먹는다 (플랜 2 E2E에서 실측된 버그 계열)
+  const PROMPT_OVERHEAD_CHARS = 3_000; // 스키마 문서 + 지시문 여유분
+  const bodyBudget = Math.max(
+    10_000,
+    MAX_CONTEXT_CHARS - receptionBlock.length - (existingPaperPage?.content.length ?? 0) - PROMPT_OVERHEAD_CHARS,
+  );
+
   // 호출 A: 논문 페이지 마크다운
   const callA = await provider({
     system: WIKI_SCHEMA_DOC,
     prompt: [
       `논문 "${paper.title ?? "제목 미상"}"의 위키 페이지를 작성하라.`,
       existingPaperPage ? `기존 페이지(보존·통합할 것):\n${existingPaperPage.content}` : "",
-      `## 논문 본문\n${buildPaperContext(paper)}`,
+      `## 논문 본문\n${buildPaperContext(paper, bodyBudget)}`,
       `## 인용 컨텍스트(후속 연구의 언급)\n${receptionBlock}`,
       `섹션(## TL;DR / ## 핵심 기여 / ## 방법 / ## 한계 / ## 평가와 반향)을 지키고, 관련 개념·인물·기관은 [[링크]]로 표시하라. 마크다운 본문만 출력하라.`,
     ]

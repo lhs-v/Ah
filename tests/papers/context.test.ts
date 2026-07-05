@@ -15,4 +15,10 @@ describe("buildPaperContext", () => {
     expect(out.length).toBeLessThan(MAX_CONTEXT_CHARS + 50);
     expect(out).toContain("[... 이하 생략 ...]");
   });
+
+  it("maxChars 인자로 예산을 줄일 수 있다 (위키 프롬프트 예산 배분용)", () => {
+    const out = buildPaperContext({ pages: null, fullText: "a".repeat(30_000) }, 10_000);
+    expect(out.length).toBeLessThan(10_050);
+    expect(out).toContain("[... 이하 생략 ...]");
+  });
 });
