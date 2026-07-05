@@ -40,6 +40,7 @@ export default function ViewerShell({
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedAnswers, setSavedAnswers] = useState<AnswerRow[]>(initialAnswers);
+  const [savingAnswer, setSavingAnswer] = useState(false);
 
   // 선택 전환 시 이전 하이라이트의 질문/답변이 새 하이라이트에 오귀속되지 않도록 초기화
   const select = useCallback((id: string | null) => {
@@ -111,15 +112,20 @@ export default function ViewerShell({
   }
 
   async function saveCurrentAnswer(h: HighlightRow) {
-    if (!answer) return;
-    const res = await fetch(`/api/highlights/${h.id}/answers`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ question: answer.question, answer: answer.text, provider: answer.provider, model: answer.model }),
-    });
-    if (res.ok) {
-      const row = (await res.json()) as AnswerRow;
-      setSavedAnswers((prev) => [...prev, row]);
+    if (!answer || savingAnswer) return;
+    setSavingAnswer(true);
+    try {
+      const res = await fetch(`/api/highlights/${h.id}/answers`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ question: answer.question, answer: answer.text, provider: answer.provider, model: answer.model }),
+      });
+      if (res.ok) {
+        const row = (await res.json()) as AnswerRow;
+        setSavedAnswers((prev) => [...prev, row]);
+      }
+    } finally {
+      setSavingAnswer(false);
     }
   }
 
@@ -202,8 +208,8 @@ export default function ViewerShell({
               <div style={{ background: "#f6f8fa", borderRadius: 6, padding: "0.75rem", marginTop: 8 }}>
                 <div style={{ whiteSpace: "pre-wrap", fontSize: 14 }}>{answer.text}</div>
                 <div style={{ fontSize: 11, color: "#999", marginTop: 6 }}>{answer.meta}</div>
-                <button onClick={() => void saveCurrentAnswer(selected)} style={{ fontSize: 12, marginTop: 6 }}>
-                  이 답변을 하이라이트에 저장
+                <button disabled={savingAnswer} onClick={() => void saveCurrentAnswer(selected)} style={{ fontSize: 12, marginTop: 6 }}>
+                  {savingAnswer ? "저장 중…" : "이 답변을 하이라이트에 저장"}
                 </button>
               </div>
             )}
