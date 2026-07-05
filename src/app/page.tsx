@@ -1,4 +1,5 @@
 import { desc, eq, asc } from "drizzle-orm";
+import Link from "next/link";
 import { db } from "@/db/client";
 import { papers, paperAuthors, authors } from "@/db/schema";
 import UploadForm from "./upload-form";
@@ -21,7 +22,7 @@ export default async function Home() {
     .orderBy(asc(paperAuthors.position));
 
   return (
-    <main>
+    <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
       <h1>Paper Wiki</h1>
       <UploadForm />
       {rows.length === 0 && <p>아직 논문이 없습니다. PDF를 업로드해 보세요.</p>}
@@ -29,16 +30,18 @@ export default async function Home() {
         const pAuthors = authorRows.filter((a) => a.paperId === p.id);
         const affiliations = [...new Set(pAuthors.map((a) => a.affiliation).filter(Boolean))];
         return (
-          <article key={p.id} style={{ border: "1px solid #ddd", borderRadius: 8, padding: "1rem", marginBottom: "0.75rem" }}>
-            <strong>{p.title ?? "(제목 인식 중)"}</strong>
-            <div style={{ fontSize: 14, color: "#555" }}>
-              {pAuthors.map((a) => a.name).join(", ")}
-            </div>
-            <div style={{ fontSize: 13, color: "#777" }}>
-              {[p.venue, p.publicationDate, ...affiliations].filter(Boolean).join(" · ")}
-            </div>
-            <div style={{ fontSize: 12, marginTop: 4 }}>{STATUS_LABEL[p.status]}</div>
-          </article>
+          <Link key={p.id} href={`/papers/${p.id}`} style={{ textDecoration: "none", color: "inherit" }}>
+            <article style={{ border: "1px solid #ddd", borderRadius: 8, padding: "1rem", marginBottom: "0.75rem" }}>
+              <strong>{p.title ?? "(제목 인식 중)"}</strong>
+              <div style={{ fontSize: 14, color: "#555" }}>
+                {pAuthors.map((a) => a.name).join(", ")}
+              </div>
+              <div style={{ fontSize: 13, color: "#777" }}>
+                {[p.venue, p.publicationDate, ...affiliations].filter(Boolean).join(" · ")}
+              </div>
+              <div style={{ fontSize: 12, marginTop: 4 }}>{STATUS_LABEL[p.status]}</div>
+            </article>
+          </Link>
         );
       })}
     </main>

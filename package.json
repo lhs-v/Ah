@@ -24,6 +24,7 @@
     "postgres": "^3.4.9",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
+    "react-pdf-highlighter": "^8.0.0-rc.0",
     "unpdf": "^1.6.2"
   },
   "devDependencies": {

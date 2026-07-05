@@ -1,0 +1,152 @@
+"use client";
+
+import { useState } from "react";
+import dynamicImport from "next/dynamic";
+
+// PDF.js는 브라우저 전용 — SSR 제외
+const PdfViewer = dynamicImport(() => import("./pdf-viewer"), { ssr: false });
+
+export type HighlightRow = {
+  id: string;
+  page: number;
+  position: Record<string, unknown>;
+  selectedText: string;
+  comment: string | null;
+};
+
+export default function ViewerShell({
+  paperId,
+  initialHighlights,
+}: {
+  paperId: string;
+  initialHighlights: HighlightRow[];
+}) {
+  const [items, setItems] = useState<HighlightRow[]>(initialHighlights);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [question, setQuestion] = useState("");
+  const [answer, setAnswer] = useState<{ text: string; meta: string } | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function addHighlight(input: { page: number; position: Record<string, unknown>; selectedText: string; comment?: string }) {
+    const res = await fetch(`/api/papers/${paperId}/highlights`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (res.ok) {
+      const row = (await res.json()) as HighlightRow;
+      setItems((prev) => [...prev, row]);
+    }
+  }
+
+  async function saveComment(id: string, comment: string) {
+    const res = await fetch(`/api/highlights/${id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ comment }),
+    });
+    if (res.ok) setItems((prev) => prev.map((h) => (h.id === id ? { ...h, comment } : h)));
+  }
+
+  async function removeHighlight(id: string) {
+    const res = await fetch(`/api/highlights/${id}`, { method: "DELETE" });
+    if (res.ok || res.status === 404) {
+      setItems((prev) => prev.filter((h) => h.id !== id));
+      if (selectedId === id) setSelectedId(null);
+    }
+  }
+
+  async function ask(h: HighlightRow) {
+    setAsking(true);
+    setError(null);
+    setAnswer(null);
+    try {
+      const res = await fetch(`/api/papers/${paperId}/ask`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ question, highlightText: h.selectedText, page: h.page }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(json?.error ?? `요청 실패 (${res.status})`);
+      } else {
+        setAnswer({ text: json.answer, meta: `${json.provider}/${json.model} · ${(json.ms / 1000).toFixed(1)}s` });
+      }
+    } catch {
+      setError("네트워크 오류 — 서버에 연결할 수 없습니다");
+    } finally {
+      setAsking(false);
+    }
+  }
+
+  const selected = items.find((h) => h.id === selectedId) ?? null;
+
+  return (
+    <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+      <div style={{ flex: "1 1 65%", position: "relative", borderRight: "1px solid #ddd" }}>
+        <PdfViewer
+          pdfUrl={`/api/papers/${paperId}/pdf`}
+          highlights={items}
+          onCreate={addHighlight}
+          onSelect={setSelectedId}
+        />
+      </div>
+      <aside style={{ flex: "1 1 35%", overflowY: "auto", padding: "1rem" }}>
+        <h3 style={{ marginTop: 0 }}>하이라이트 {items.length}개</h3>
+        {items.length === 0 && <p style={{ fontSize: 14, color: "#777" }}>본문에서 문구를 드래그해 하이라이트를 만들어 보세요.</p>}
+        {items.map((h) => (
+          <div
+            key={h.id}
+            onClick={() => setSelectedId(h.id)}
+            style={{
+              border: `1px solid ${h.id === selectedId ? "#f90" : "#ddd"}`,
+              borderRadius: 6,
+              padding: "0.5rem",
+              marginBottom: "0.5rem",
+              cursor: "pointer",
+            }}
+          >
+            <div style={{ fontSize: 13, background: "#fff7d6", padding: 4 }}>
+              p.{h.page} — {h.selectedText.length > 120 ? `${h.selectedText.slice(0, 120)}…` : h.selectedText}
+            </div>
+            <textarea
+              defaultValue={h.comment ?? ""}
+              placeholder="코멘트…"
+              onClick={(e) => e.stopPropagation()}
+              onBlur={(e) => {
+                if (e.target.value !== (h.comment ?? "")) void saveComment(h.id, e.target.value);
+              }}
+              style={{ width: "100%", marginTop: 4, fontSize: 13, minHeight: 40 }}
+            />
+            <button onClick={(e) => { e.stopPropagation(); void removeHighlight(h.id); }} style={{ fontSize: 12 }}>
+              삭제
+            </button>
+          </div>
+        ))}
+        {selected && (
+          <div style={{ borderTop: "2px solid #f90", paddingTop: "0.75rem", marginTop: "1rem" }}>
+            <h4 style={{ margin: 0 }}>AI에게 질문</h4>
+            <p style={{ fontSize: 12, color: "#777" }}>선택된 하이라이트: &quot;{selected.selectedText.slice(0, 60)}…&quot;</p>
+            <textarea
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder="이 부분이 왜 중요한가요?"
+              style={{ width: "100%", fontSize: 13, minHeight: 50 }}
+            />
+            <button disabled={asking || !question.trim()} onClick={() => void ask(selected)}>
+              {asking ? "생각 중…" : "질문하기"}
+            </button>
+            {error && <p style={{ color: "crimson", fontSize: 13 }}>{error}</p>}
+            {answer && (
+              <div style={{ background: "#f6f8fa", borderRadius: 6, padding: "0.75rem", marginTop: 8 }}>
+                <div style={{ whiteSpace: "pre-wrap", fontSize: 14 }}>{answer.text}</div>
+                <div style={{ fontSize: 11, color: "#999", marginTop: 6 }}>{answer.meta}</div>
+              </div>
+            )}
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+}

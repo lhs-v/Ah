@@ -1,0 +1,47 @@
+import { notFound } from "next/navigation";
+import { asc, eq } from "drizzle-orm";
+import { db } from "@/db/client";
+import { papers, paperAuthors, authors } from "@/db/schema";
+import { listHighlights } from "@/highlights/service";
+import ViewerShell from "./viewer-shell";
+
+// 하이라이트/코멘트가 실시간으로 변하므로 캐싱하지 않는다 (로드맵 설계 입력 #3의 의도적 결정)
+export const dynamic = "force-dynamic";
+
+export default async function PaperPage(props: { params: Promise<{ id: string }> }) {
+  const { id } = await props.params;
+  const [paper] = await db.select().from(papers).where(eq(papers.id, id)).catch(() => []);
+  if (!paper) notFound();
+  const authorRows = await db
+    .select({ name: authors.name })
+    .from(paperAuthors)
+    .innerJoin(authors, eq(paperAuthors.authorId, authors.id))
+    .where(eq(paperAuthors.paperId, id))
+    .orderBy(asc(paperAuthors.position));
+  const initialHighlights = await listHighlights(db, id);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
+      <header style={{ padding: "0.5rem 1rem", borderBottom: "1px solid #ddd" }}>
+        <a href="/" style={{ fontSize: 13 }}>← 라이브러리</a>
+        <strong style={{ marginLeft: 12 }}>{paper.title ?? "(제목 인식 중)"}</strong>
+        <span style={{ marginLeft: 8, fontSize: 13, color: "#555" }}>
+          {authorRows.map((a) => a.name).join(", ")}
+        </span>
+        <span style={{ marginLeft: 8, fontSize: 12, color: "#777" }}>
+          {[paper.venue, paper.publicationDate].filter(Boolean).join(" · ")}
+        </span>
+      </header>
+      <ViewerShell
+        paperId={id}
+        initialHighlights={initialHighlights.map((h) => ({
+          id: h.id,
+          page: h.page,
+          position: h.position,
+          selectedText: h.selectedText,
+          comment: h.comment,
+        }))}
+      />
+    </div>
+  );
+}
