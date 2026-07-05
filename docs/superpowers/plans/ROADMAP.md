@@ -8,7 +8,7 @@
 |---|------|------|------|
 | 1 | `2026-07-04-plan-1-foundation.md` | Next.js 스캐폴드, Postgres+Drizzle, PDF 업로드, 텍스트 추출, arXiv/S2 메타데이터 파이프라인, 라이브러리 UI | 작성됨 |
 | 2 | `2026-07-04-plan-2-viewer.md` | PDF.js 뷰어, react-pdf-highlighter 하이라이트/코멘트, 하이라이트 기반 AI 질문 (`src/llm/` 프로바이더 추상화: claude|ollama 전환) | 구현 완료 |
-| 3 | `2026-07-05-plan-3-wiki.md` | 카파시 패턴 위키: 스키마 문서, ingestion 시 위키 갱신(claude\|ollama 전환), 평가 수집(S2 인용 컨텍스트→"평가와 반향"), 위키 UI(index/개념/엔티티/백링크), activity_log, S2 백오프+재시도 | 작성됨 |
+| 3 | `2026-07-05-plan-3-wiki.md` | 카파시 패턴 위키: 스키마 문서, ingestion 시 위키 갱신(claude\|ollama 전환), 평가 수집(S2 인용 컨텍스트→"평가와 반향"), 위키 UI(index/개념/엔티티/백링크), activity_log, S2 백오프+재시도 | 구현 완료 |
 | 4 | plan-4-graph-timeline (미작성) | 임베딩(Ollama)+pgvector, 엣지 3종(인용/유사/위키), 그래프 뷰, 히스토리 타임라인 + 이정표 시드(튜링 1950~) | 대기 |
 | 5 | plan-5-sharing (미작성) | Auth.js Google 로그인 + 초대 화이트리스트, Cloudflare Tunnel 공유, 하이라이트 작성자 구분 | 대기 |
 
@@ -45,7 +45,23 @@
    CLAUDE_MODEL, ANTHROPIC_API_KEY, STORAGE_DIR를 한 파일로 문서화.
 5. (플랜 1에서 이월) S2 레이트리밋 백오프 + API 키 + 실패 논문 "재시도" 버튼.
 
+## 플랜 3 최종 리뷰에서 나온 플랜 4 설계 입력 (필수 반영)
+
+1. **paper_reception에 인용 논문 식별자 컬럼 추가** (`citing_arxiv_id`, 가능하면 `citing_s2_id`):
+   현재는 url 문자열에만 박혀 있어 인용 엣지의 노드 조인이 불가. S2 응답에 이미 있으므로
+   스키마+매핑 변경만으로 됨 (추가 API 비용 없음).
+2. **reception의 `intent`(methodology/background 등)를 인용 엣지 타입/가중치 신호로 활용.**
+3. **wiki_links(slug 쌍)가 wiki 공동참조 엣지의 원천** — 엣지 구체화 전에 슬러그
+   중복(드리프트) 정리 필요 (아래 백로그 참조).
+4. **activity_log.action 값 표준화(enum)** — 타임라인 작업으로 writer가 늘기 전에.
+
 ## 백로그 (플랜 4 이후 검토)
+
+- **위키 슬러그 드리프트 정리**: qwen이 유사 개념을 다른 슬러그로 생성
+  (feed-forward-layer vs feed-forward-network, transformer vs concept-transformer 등).
+  관찰 후 정규화 규칙 강화 또는 Claude 위키 생성과 품질 비교.
+- **로컬 모델 사실 오류**: 위키 페이지에 소속·venue 하후시네이션 사례 관측
+  (Turing-NLG→OpenAI 오귀속 등) — LLM_PROVIDER_WIKI=claude 비교 실험 가치.
 
 - **OpenReview 피어리뷰 수집** (플랜 3에서 제외): venue별 invitation 매칭이 불안정해
   품질 리스크 — S2 인용 컨텍스트만으로 시작하고, 필요성 확인 후 재검토.
