@@ -25,6 +25,9 @@ export default async function Home() {
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
       <h1>Paper Wiki</h1>
+      <p style={{ fontSize: 13 }}>
+        <Link href="/wiki">위키 →</Link>
+      </p>
       <UploadForm />
       {rows.length === 0 && <p>아직 논문이 없습니다. PDF를 업로드해 보세요.</p>}
       {rows.map((p) => {

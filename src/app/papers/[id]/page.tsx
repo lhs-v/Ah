@@ -1,9 +1,10 @@
 import { notFound } from "next/navigation";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/db/client";
-import { papers, paperAuthors, authors } from "@/db/schema";
+import { papers, paperAuthors, authors, ingestJobs, wikiPages } from "@/db/schema";
 import { listHighlights, listAnswersByPaper } from "@/highlights/service";
 import ViewerShell from "./viewer-shell";
+import RetryButton from "../../retry-button";
 
 // 하이라이트/코멘트가 실시간으로 변하므로 캐싱하지 않는다 (로드맵 설계 입력 #3의 의도적 결정)
 export const dynamic = "force-dynamic";
@@ -20,6 +21,14 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     .orderBy(asc(paperAuthors.position));
   const initialHighlights = await listHighlights(db, id);
   const initialAnswers = await listAnswersByPaper(db, id);
+  const failedJobs = await db
+    .select({ id: ingestJobs.id })
+    .from(ingestJobs)
+    .where(and(eq(ingestJobs.paperId, id), eq(ingestJobs.status, "failed")));
+  const wikiSlugRow = await db
+    .select({ slug: wikiPages.slug })
+    .from(wikiPages)
+    .where(eq(wikiPages.paperId, id));
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
@@ -32,6 +41,16 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
         <span style={{ marginLeft: 8, fontSize: 12, color: "#777" }}>
           {[paper.venue, paper.publicationDate].filter(Boolean).join(" · ")}
         </span>
+        {wikiSlugRow[0] && (
+          <a href={`/wiki/${encodeURIComponent(wikiSlugRow[0].slug)}`} style={{ marginLeft: 12, fontSize: 13 }}>
+            위키 페이지 →
+          </a>
+        )}
+        {failedJobs.length > 0 && (
+          <span style={{ marginLeft: 12 }}>
+            <RetryButton paperId={id} />
+          </span>
+        )}
       </header>
       <ViewerShell
         paperId={id}
