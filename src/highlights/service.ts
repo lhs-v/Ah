@@ -4,6 +4,7 @@ import type { Db } from "@/db/client";
 import { sortHighlights } from "./sort";
 
 export async function listHighlights(db: Db, paperId: string) {
+  // createdAt 선정렬은 page/y/x가 전부 같을 때의 안정적 타이브레이커 (JS sort는 stable)
   const rows = await db
     .select()
     .from(highlights)
