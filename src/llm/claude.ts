@@ -8,7 +8,7 @@ export function claudeProvider(model?: string): LlmProvider {
     const jsonInstruction = format
       ? `\n\n반드시 다음 JSON 스키마에 맞는 JSON만 출력하라(설명·마크다운 금지):\n${JSON.stringify(format)}`
       : "";
-    const finalSystem = system || format ? `${system ?? ""}${jsonInstruction}` : undefined;
+    const finalSystem = system != null || format != null ? `${system ?? ""}${jsonInstruction}` : undefined;
     const res = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: {

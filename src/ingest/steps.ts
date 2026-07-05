@@ -6,6 +6,7 @@ import { extractPdfText } from "./extract";
 import { resolveMetadata } from "./resolve";
 import { s2CitationContexts, type ReceptionItem } from "./semantic-scholar";
 import type { PaperMeta } from "./semantic-scholar";
+import { generateWiki } from "@/wiki/generate";
 
 type StepDeps = {
   extractPdf: typeof extractPdfText;
@@ -84,8 +85,8 @@ export function makeSteps(deps: StepDeps = { extractPdf: extractPdfText, resolve
       await db.insert(ingestJobs).values({ paperId, step: "wiki" });
     },
 
-    async wiki(_db: Db, _paperId: string) {
-      // Task 6에서 구현 — 그 전까지 잡이 돌면 no-op (실패 아님)
+    async wiki(db: Db, paperId: string) {
+      await generateWiki(db, paperId);
     },
   };
 }

@@ -72,6 +72,16 @@ describe("format (구조화 출력)", () => {
     expect(body.system).toContain("기본");
     expect(body.system).toContain("JSON");
   });
+
+  it("claude format-only(시스템 없이) 호출 시 body.system이 JSON 지시를 포함한다", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-test");
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ content: [{ type: "text", text: "{}" }] })));
+    vi.stubGlobal("fetch", fetchMock);
+    await claudeProvider("m")({ prompt: "q", format: { type: "object" } });
+    const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [unknown, RequestInit])[1].body as string);
+    expect(body.system).toContain("JSON");
+    expect(body.system).not.toContain("undefined");
+  });
 });
 
 describe("getProvider", () => {
