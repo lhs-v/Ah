@@ -3,7 +3,7 @@ import { ingestJobs, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { steps } from "./steps";
 
-export type StepRegistry = Record<"extract" | "metadata", (db: Db, paperId: string) => Promise<void>>;
+export type StepRegistry = Record<"extract" | "metadata" | "reception" | "wiki", (db: Db, paperId: string) => Promise<void>>;
 
 const MAX_ATTEMPTS = 3;
 

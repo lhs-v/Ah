@@ -61,6 +61,14 @@ export function makeSteps(deps: StepDeps = { extractPdf: extractPdfText, resolve
           .onConflictDoNothing();
       }
     },
+
+    async reception(_db: Db, _paperId: string) {
+      // Task 4에서 구현
+    },
+
+    async wiki(_db: Db, _paperId: string) {
+      // Task 6에서 구현 — 그 전까지 잡이 돌면 no-op (실패 아님)
+    },
   };
 }
 
