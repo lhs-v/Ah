@@ -30,7 +30,9 @@ export function toPaperMeta(raw: any): PaperMeta | null {
 }
 
 async function s2Get(path: string): Promise<any | null> {
-  const res = await fetch(`${S2_BASE}${path}`);
+  const headers: Record<string, string> = {};
+  if (process.env.S2_API_KEY) headers["x-api-key"] = process.env.S2_API_KEY;
+  const res = await fetch(`${S2_BASE}${path}`, { headers });
   if (!res.ok) {
     if (res.status === 404) return null;
     throw new Error(`Semantic Scholar ${res.status}: ${await res.text()}`);
@@ -47,4 +49,37 @@ export async function s2MatchByTitle(title: string): Promise<PaperMeta | null> {
   const raw = await s2Get(`/paper/search/match?query=${encodeURIComponent(title)}&fields=${FIELDS}`);
   const first = raw?.data?.[0];
   return first ? toPaperMeta(first) : null;
+}
+
+export type ReceptionItem = {
+  source: "s2_context";
+  text: string;
+  intent: string | null;
+  citingTitle: string | null;
+  url: string | null;
+};
+
+/** 인용 논문들이 본문에서 이 논문을 언급한 문장(컨텍스트)을 수집한다. 영향력 있는 인용 우선. */
+export async function s2CitationContexts(s2Id: string, limit: number): Promise<ReceptionItem[]> {
+  const raw = await s2Get(
+    `/paper/${s2Id}/citations?fields=contexts,intents,isInfluential,citingPaper.title,citingPaper.externalIds&limit=100`,
+  );
+  const data: any[] = raw?.data ?? [];
+  data.sort((a, b) => Number(b.isInfluential) - Number(a.isInfluential));
+  const items: ReceptionItem[] = [];
+  for (const c of data) {
+    for (const ctx of c.contexts ?? []) {
+      if (!ctx?.trim()) continue;
+      const arxiv = c.citingPaper?.externalIds?.ArXiv;
+      items.push({
+        source: "s2_context",
+        text: ctx,
+        intent: c.intents?.[0] ?? null,
+        citingTitle: c.citingPaper?.title ?? null,
+        url: arxiv ? `https://arxiv.org/abs/${arxiv}` : null,
+      });
+      if (items.length >= limit) return items;
+    }
+  }
+  return items;
 }

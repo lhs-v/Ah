@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { s2ByArxivId, s2MatchByTitle, toPaperMeta } from "@/ingest/semantic-scholar";
+import { s2ByArxivId, s2MatchByTitle, toPaperMeta, s2CitationContexts } from "@/ingest/semantic-scholar";
 
 const S2_PAPER = {
   paperId: "abc123",
@@ -14,7 +14,10 @@ const S2_PAPER = {
   ],
 };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 describe("s2ByArxivId", () => {
   it("arXiv ID로 논문을 조회해 매핑한다", async () => {
@@ -61,5 +64,57 @@ describe("toPaperMeta", () => {
   it("name 없는 저자는 걸러낸다", () => {
     const meta = toPaperMeta({ paperId: "x", title: "T", authors: [{ name: null }, { name: "Kim", affiliations: [] }] });
     expect(meta?.authors).toEqual([{ name: "Kim", affiliation: null }]);
+  });
+});
+
+describe("s2CitationContexts", () => {
+  const CITATIONS = {
+    data: [
+      {
+        isInfluential: false,
+        contexts: ["Later work [3] built on this."],
+        intents: ["background"],
+        citingPaper: { title: "Follow-up B", externalIds: { ArXiv: "2001.00002" } },
+      },
+      {
+        isInfluential: true,
+        contexts: ["We adopt the attention mechanism of [1].", "Our method extends [1]."],
+        intents: ["methodology"],
+        citingPaper: { title: "Follow-up A", externalIds: { ArXiv: "2001.00001" } },
+      },
+    ],
+  };
+
+  it("영향력 있는 인용을 앞세워 컨텍스트를 평탄화한다", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(CITATIONS))));
+    const items = await s2CitationContexts("abc123", 10);
+    expect(items[0]).toEqual({
+      source: "s2_context",
+      text: "We adopt the attention mechanism of [1].",
+      intent: "methodology",
+      citingTitle: "Follow-up A",
+      url: "https://arxiv.org/abs/2001.00001",
+    });
+    expect(items).toHaveLength(3);
+    expect(items[2].citingTitle).toBe("Follow-up B");
+  });
+
+  it("limit으로 자른다", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(CITATIONS))));
+    expect(await s2CitationContexts("abc123", 1)).toHaveLength(1);
+  });
+
+  it("404면 빈 배열", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("nf", { status: 404 })));
+    expect(await s2CitationContexts("x", 10)).toEqual([]);
+  });
+
+  it("S2_API_KEY가 있으면 x-api-key 헤더를 붙인다", async () => {
+    vi.stubEnv("S2_API_KEY", "key123");
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ data: [] })));
+    vi.stubGlobal("fetch", fetchMock);
+    await s2CitationContexts("abc123", 10);
+    const [, init] = fetchMock.mock.calls[0] as unknown as [unknown, RequestInit];
+    expect((init.headers as Record<string, string>)["x-api-key"]).toBe("key123");
   });
 });
