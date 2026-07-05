@@ -50,7 +50,12 @@ export async function askAboutPaper(
     page: input.page,
     question: input.question,
   });
-  const result = await provider({ prompt, maxTokens: 1024 });
+  // system으로 한국어를 강제 — 로컬 모델(qwen)이 프롬프트 내 지시만으로는 중국어로 이탈하는 사례 있음
+  const result = await provider({
+    system: "당신은 논문 읽기를 돕는 조수다. 반드시 한국어로만 답한다.",
+    prompt,
+    maxTokens: 1024,
+  });
   if (!result.text?.trim()) throw new Error(`LLM 빈 응답 (${result.provider}/${result.model})`);
   return result;
 }

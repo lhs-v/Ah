@@ -39,9 +39,11 @@ describe("askAboutPaper", () => {
       provider,
     );
     expect(result.text).toBe("답");
-    const prompt = (provider.mock.calls[0] as unknown as [{ prompt: string }])[0].prompt;
-    expect(prompt).toContain("[p.1]\none");
-    expect(prompt).toContain("[p.2]\ntwo");
+    const req = (provider.mock.calls[0] as unknown as [{ prompt: string; system?: string }])[0];
+    expect(req.prompt).toContain("[p.1]\none");
+    expect(req.prompt).toContain("[p.2]\ntwo");
+    // 로컬 모델의 언어 이탈 방지용 system 지시
+    expect(req.system).toContain("한국어");
   });
 
   it("pages가 전부 빈 문자열이면(스캔본) fullText로 폴백한다", async () => {
