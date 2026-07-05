@@ -7,7 +7,7 @@
 | # | 플랜 | 내용 | 상태 |
 |---|------|------|------|
 | 1 | `2026-07-04-plan-1-foundation.md` | Next.js 스캐폴드, Postgres+Drizzle, PDF 업로드, 텍스트 추출, arXiv/S2 메타데이터 파이프라인, 라이브러리 UI | 작성됨 |
-| 2 | `2026-07-04-plan-2-viewer.md` | PDF.js 뷰어, react-pdf-highlighter 하이라이트/코멘트, 하이라이트 기반 AI 질문 (`src/llm/` 프로바이더 추상화: claude|ollama 전환) | 작성됨 |
+| 2 | `2026-07-04-plan-2-viewer.md` | PDF.js 뷰어, react-pdf-highlighter 하이라이트/코멘트, 하이라이트 기반 AI 질문 (`src/llm/` 프로바이더 추상화: claude|ollama 전환) | 구현 완료 |
 | 3 | plan-3-wiki (미작성) | 카파시 패턴 위키: 스키마 문서, ingestion 시 위키 갱신(claude\|ollama 전환), 평가 수집(S2 인용 컨텍스트+OpenReview→"평가와 반향" 섹션), 위키 UI(index/개념/엔티티/백링크), activity_log | 대기 |
 | 4 | plan-4-graph-timeline (미작성) | 임베딩(Ollama)+pgvector, 엣지 3종(인용/유사/위키), 그래프 뷰, 히스토리 타임라인 + 이정표 시드(튜링 1950~) | 대기 |
 | 5 | plan-5-sharing (미작성) | Auth.js Google 로그인 + 초대 화이트리스트, Cloudflare Tunnel 공유, 하이라이트 작성자 구분 | 대기 |
@@ -31,3 +31,16 @@
    env: `LLM_PROVIDER_QA`(기본 claude), `OLLAMA_MODEL`(기본 qwen3.5:9b).
    플랜 3의 위키 생성(`LLM_PROVIDER_WIKI`)이 같은 인터페이스를 재사용한다.
    목적: 로컬 모델(qwen3.5:9b, 하드웨어 RTX 5070 12GB/RAM 32GB) 품질·성능 비교.
+
+## 플랜 2 최종 리뷰에서 나온 플랜 3 설계 입력 (필수 반영)
+
+1. **`getProvider("wiki")` 그대로 사용** — `LLM_PROVIDER_WIKI`만 .env.local에 추가하면 됨.
+   `src/llm/`은 손대지 않는다.
+2. **문맥 조립 공용화**: `buildAskPrompt`의 pages/[p.N]/fullText 폴백 + 60K자 상한 패턴을
+   `buildPaperContext(paper)` 헬퍼로 추출해 QA와 위키가 공유할 것 (중복 파생 금지).
+3. **Ollama num_ctx=32768 제약** (E2E에서 실제로 겪은 실패): 기본 4096이면 긴 프롬프트가
+   앞에서부터 잘려 모델이 참고문헌만 보게 됨. 여러 논문을 한 프롬프트에 넣는 위키 갱신은
+   이 상한(60K자/프롬프트)을 반드시 지키거나 num_ctx를 재산정할 것.
+4. **`.env.example` 추가**: LLM_PROVIDER_QA/WIKI, OLLAMA_MODEL, OLLAMA_BASE_URL,
+   CLAUDE_MODEL, ANTHROPIC_API_KEY, STORAGE_DIR를 한 파일로 문서화.
+5. (플랜 1에서 이월) S2 레이트리밋 백오프 + API 키 + 실패 논문 "재시도" 버튼.
