@@ -59,3 +59,15 @@ export const highlights = pgTable("highlights", {
   comment: text("comment"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+export const highlightAnswers = pgTable("highlight_answers", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  highlightId: uuid("highlight_id")
+    .notNull()
+    .references(() => highlights.id, { onDelete: "cascade" }),
+  question: text("question").notNull(),
+  answer: text("answer").notNull(),
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});

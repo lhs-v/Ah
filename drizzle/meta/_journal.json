@@ -15,6 +15,13 @@
       "when": 1783172280562,
       "tag": "0001_elite_skin",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1783230859312,
+      "tag": "0002_freezing_alice",
+      "breakpoints": true
     }
   ]
 }

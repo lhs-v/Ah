@@ -1,5 +1,5 @@
-import { asc, eq } from "drizzle-orm";
-import { highlights } from "@/db/schema";
+import { asc, eq, inArray } from "drizzle-orm";
+import { highlights, highlightAnswers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { sortHighlights } from "./sort";
 
@@ -37,5 +37,28 @@ export async function updateHighlightComment(db: Db, id: string, comment: string
 
 export async function deleteHighlight(db: Db, id: string): Promise<boolean> {
   const rows = await db.delete(highlights).where(eq(highlights.id, id)).returning({ id: highlights.id });
+  return rows.length > 0;
+}
+
+export async function saveAnswer(
+  db: Db,
+  input: { highlightId: string; question: string; answer: string; provider: string; model: string },
+) {
+  const [row] = await db.insert(highlightAnswers).values(input).returning();
+  return row;
+}
+
+export async function listAnswersByPaper(db: Db, paperId: string) {
+  const hls = await db.select({ id: highlights.id }).from(highlights).where(eq(highlights.paperId, paperId));
+  if (hls.length === 0) return [];
+  return db
+    .select()
+    .from(highlightAnswers)
+    .where(inArray(highlightAnswers.highlightId, hls.map((h) => h.id)))
+    .orderBy(asc(highlightAnswers.createdAt));
+}
+
+export async function deleteAnswer(db: Db, id: string): Promise<boolean> {
+  const rows = await db.delete(highlightAnswers).where(eq(highlightAnswers.id, id)).returning({ id: highlightAnswers.id });
   return rows.length > 0;
 }

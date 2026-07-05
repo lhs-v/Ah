@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { papers, paperAuthors, authors } from "@/db/schema";
-import { listHighlights } from "@/highlights/service";
+import { listHighlights, listAnswersByPaper } from "@/highlights/service";
 import ViewerShell from "./viewer-shell";
 
 // 하이라이트/코멘트가 실시간으로 변하므로 캐싱하지 않는다 (로드맵 설계 입력 #3의 의도적 결정)
@@ -19,6 +19,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     .where(eq(paperAuthors.paperId, id))
     .orderBy(asc(paperAuthors.position));
   const initialHighlights = await listHighlights(db, id);
+  const initialAnswers = await listAnswersByPaper(db, id);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
@@ -40,6 +41,14 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
           position: h.position,
           selectedText: h.selectedText,
           comment: h.comment,
+        }))}
+        initialAnswers={initialAnswers.map((a) => ({
+          id: a.id,
+          highlightId: a.highlightId,
+          question: a.question,
+          answer: a.answer,
+          provider: a.provider,
+          model: a.model,
         }))}
       />
     </div>

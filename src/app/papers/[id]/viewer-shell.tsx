@@ -15,19 +15,31 @@ export type HighlightRow = {
   comment: string | null;
 };
 
+export type AnswerRow = {
+  id: string;
+  highlightId: string;
+  question: string;
+  answer: string;
+  provider: string;
+  model: string;
+};
+
 export default function ViewerShell({
   paperId,
   initialHighlights,
+  initialAnswers,
 }: {
   paperId: string;
   initialHighlights: HighlightRow[];
+  initialAnswers: AnswerRow[];
 }) {
   const [items, setItems] = useState<HighlightRow[]>(initialHighlights);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState<{ text: string; meta: string } | null>(null);
+  const [answer, setAnswer] = useState<{ text: string; meta: string; question: string; provider: string; model: string } | null>(null);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [savedAnswers, setSavedAnswers] = useState<AnswerRow[]>(initialAnswers);
 
   // 선택 전환 시 이전 하이라이트의 질문/답변이 새 하이라이트에 오귀속되지 않도록 초기화
   const select = useCallback((id: string | null) => {
@@ -83,13 +95,37 @@ export default function ViewerShell({
       if (!res.ok) {
         setError(json?.error ?? `요청 실패 (${res.status})`);
       } else {
-        setAnswer({ text: json.answer, meta: `${json.provider}/${json.model} · ${(json.ms / 1000).toFixed(1)}s` });
+        setAnswer({
+          text: json.answer,
+          meta: `${json.provider}/${json.model} · ${(json.ms / 1000).toFixed(1)}s`,
+          question,
+          provider: json.provider,
+          model: json.model,
+        });
       }
     } catch {
       setError("네트워크 오류 — 서버에 연결할 수 없습니다");
     } finally {
       setAsking(false);
     }
+  }
+
+  async function saveCurrentAnswer(h: HighlightRow) {
+    if (!answer) return;
+    const res = await fetch(`/api/highlights/${h.id}/answers`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ question: answer.question, answer: answer.text, provider: answer.provider, model: answer.model }),
+    });
+    if (res.ok) {
+      const row = (await res.json()) as AnswerRow;
+      setSavedAnswers((prev) => [...prev, row]);
+    }
+  }
+
+  async function removeAnswer(id: string) {
+    const res = await fetch(`/api/answers/${id}`, { method: "DELETE" });
+    if (res.ok || res.status === 404) setSavedAnswers((prev) => prev.filter((a) => a.id !== id));
   }
 
   const selected = items.find((h) => h.id === selectedId) ?? null;
@@ -134,6 +170,18 @@ export default function ViewerShell({
             <button onClick={(e) => { e.stopPropagation(); void removeHighlight(h.id); }} style={{ fontSize: 12 }}>
               삭제
             </button>
+            {savedAnswers.filter((a) => a.highlightId === h.id).map((a) => (
+              <div key={a.id} style={{ background: "#f0f7ff", borderRadius: 6, padding: "0.5rem", marginTop: 6, fontSize: 13 }}>
+                <div style={{ fontWeight: 600 }}>Q. {a.question}</div>
+                <div style={{ whiteSpace: "pre-wrap", marginTop: 2 }}>{a.answer}</div>
+                <div style={{ fontSize: 11, color: "#999", marginTop: 4 }}>
+                  {a.provider}/{a.model}
+                  <button onClick={(e) => { e.stopPropagation(); void removeAnswer(a.id); }} style={{ fontSize: 11, marginLeft: 8 }}>
+                    삭제
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
         ))}
         {selected && (
@@ -154,6 +202,9 @@ export default function ViewerShell({
               <div style={{ background: "#f6f8fa", borderRadius: 6, padding: "0.75rem", marginTop: 8 }}>
                 <div style={{ whiteSpace: "pre-wrap", fontSize: 14 }}>{answer.text}</div>
                 <div style={{ fontSize: 11, color: "#999", marginTop: 6 }}>{answer.meta}</div>
+                <button onClick={() => void saveCurrentAnswer(selected)} style={{ fontSize: 12, marginTop: 6 }}>
+                  이 답변을 하이라이트에 저장
+                </button>
               </div>
             )}
           </div>
