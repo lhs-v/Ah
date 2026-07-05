@@ -4,14 +4,16 @@ import { papers, authors, paperAuthors, ingestJobs } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { extractPdfText } from "./extract";
 import { resolveMetadata } from "./resolve";
+import { s2CitationContexts } from "./semantic-scholar";
 import type { PaperMeta } from "./semantic-scholar";
 
 type StepDeps = {
   extractPdf: typeof extractPdfText;
   resolve: (firstPage: string) => Promise<PaperMeta | null>;
+  citations: (s2Id: string, limit: number) => Promise<any[]>;
 };
 
-export function makeSteps(deps: StepDeps = { extractPdf: extractPdfText, resolve: resolveMetadata }) {
+export function makeSteps(deps: StepDeps = { extractPdf: extractPdfText, resolve: resolveMetadata, citations: s2CitationContexts }) {
   return {
     async extract(db: Db, paperId: string) {
       const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
@@ -60,6 +62,8 @@ export function makeSteps(deps: StepDeps = { extractPdf: extractPdfText, resolve
           })
           .onConflictDoNothing();
       }
+      // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 reception 잡 중복 생성 방지
+      await db.insert(ingestJobs).values({ paperId, step: "reception" });
     },
 
     async reception(_db: Db, _paperId: string) {

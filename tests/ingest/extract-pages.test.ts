@@ -16,6 +16,7 @@ describe("extract 스텝의 페이지 저장", () => {
     const steps = makeSteps({
       extractPdf: vi.fn(async () => ({ firstPage: "P1", fullText: "P1\n\nP2", pages: ["P1", "P2"] })),
       resolve: vi.fn(),
+      citations: vi.fn(),
     });
     await steps.extract(db, paper.id);
     const [p] = await db.select().from(papers);

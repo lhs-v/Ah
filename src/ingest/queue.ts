@@ -1,15 +1,20 @@
-import { eq, asc } from "drizzle-orm";
+import { eq, asc, and, lte } from "drizzle-orm";
 import { ingestJobs, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { steps } from "./steps";
 
-export type StepRegistry = Record<"extract" | "metadata" | "reception" | "wiki", (db: Db, paperId: string) => Promise<void>>;
+export type StepRegistry = Record<
+  "extract" | "metadata" | "reception" | "wiki",
+  (db: Db, paperId: string) => Promise<void>
+>;
 
 const MAX_ATTEMPTS = 3;
+const BACKOFF_BASE_MS = 30_000;
+// extract/metadata 실패만 논문을 failed로 만든다 — reception/wiki 실패는 등록을 막지 않는다 (스펙 §8)
+const PAPER_CRITICAL_STEPS = new Set(["extract", "metadata"]);
 
-// Single-process app: any job still "running" at startup is definitionally stale
-// (the previous process died mid-step). Reset them so they get retried.
 export async function resetStaleJobs(db: Db): Promise<void> {
+  // 단일 프로세스 앱: 기동 시점에 running인 잡은 전부 크래시 잔재다
   await db.update(ingestJobs).set({ status: "pending" }).where(eq(ingestJobs.status, "running"));
 }
 
@@ -17,7 +22,7 @@ export async function runNextJob(db: Db, registry: StepRegistry = steps): Promis
   const [job] = await db
     .select()
     .from(ingestJobs)
-    .where(eq(ingestJobs.status, "pending"))
+    .where(and(eq(ingestJobs.status, "pending"), lte(ingestJobs.runAfter, new Date())))
     .orderBy(asc(ingestJobs.createdAt))
     .limit(1);
   if (!job) return false;
@@ -31,9 +36,13 @@ export async function runNextJob(db: Db, registry: StepRegistry = steps): Promis
     const error = e instanceof Error ? e.message : String(e);
     if (attempts >= MAX_ATTEMPTS) {
       await db.update(ingestJobs).set({ status: "failed", error }).where(eq(ingestJobs.id, job.id));
-      await db.update(papers).set({ status: "failed" }).where(eq(papers.id, job.paperId));
+      if (PAPER_CRITICAL_STEPS.has(job.step)) {
+        await db.update(papers).set({ status: "failed" }).where(eq(papers.id, job.paperId));
+      }
     } else {
-      await db.update(ingestJobs).set({ status: "pending", error }).where(eq(ingestJobs.id, job.id));
+      // 지수 백오프: 30s, 60s (S2 429 등 일시 장애가 같은 창에 몰리지 않도록)
+      const runAfter = new Date(Date.now() + BACKOFF_BASE_MS * 2 ** (attempts - 1));
+      await db.update(ingestJobs).set({ status: "pending", error, runAfter }).where(eq(ingestJobs.id, job.id));
     }
   }
   return true;

@@ -51,13 +51,59 @@ describe("runNextJob", () => {
     let [job] = await db.select().from(ingestJobs);
     expect(job.status).toBe("pending");
     expect(job.attempts).toBe(1);
+    // 백오프로 run_after가 미뤄지므로 각 호출 전 과거로 되돌린다
+    await db.update(ingestJobs).set({ runAfter: new Date(0) });
     await runNextJob(db, registry);
+    await db.update(ingestJobs).set({ runAfter: new Date(0) });
     await runNextJob(db, registry);
     [job] = await db.select().from(ingestJobs);
     expect(job.status).toBe("failed");
     expect(job.error).toContain("boom");
     const [p] = await db.select().from(papers);
     expect(p.status).toBe("failed");
+  });
+
+  it("run_after가 미래인 잡은 집지 않는다", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({}).returning();
+    await db.insert(ingestJobs).values({
+      paperId: paper.id,
+      step: "extract",
+      runAfter: new Date(Date.now() + 60_000),
+    });
+    expect(await runNextJob(db, {} as StepRegistry)).toBe(false);
+  });
+
+  it("실패 시 지수 백오프로 run_after를 미룬다", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({}).returning();
+    await db.insert(ingestJobs).values({ paperId: paper.id, step: "extract" });
+    const registry = {
+      extract: vi.fn(async () => { throw new Error("429"); }),
+      metadata: vi.fn(), reception: vi.fn(), wiki: vi.fn(),
+    } as unknown as StepRegistry;
+    const before = Date.now();
+    await runNextJob(db, registry);
+    const [job] = await db.select().from(ingestJobs);
+    expect(job.status).toBe("pending");
+    // 1회 실패: 30초 * 2^0 = 30초 뒤
+    expect(job.runAfter.getTime()).toBeGreaterThanOrEqual(before + 29_000);
+    expect(job.runAfter.getTime()).toBeLessThan(before + 62_000);
+  });
+
+  it("reception/wiki 스텝의 최종 실패는 논문 상태를 건드리지 않는다", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ status: "ready" }).returning();
+    await db.insert(ingestJobs).values({ paperId: paper.id, step: "wiki", attempts: 2 });
+    const registry = {
+      extract: vi.fn(), metadata: vi.fn(), reception: vi.fn(),
+      wiki: vi.fn(async () => { throw new Error("boom"); }),
+    } as unknown as StepRegistry;
+    await runNextJob(db, registry);
+    const [job] = await db.select().from(ingestJobs);
+    expect(job.status).toBe("failed");
+    const [p] = await db.select().from(papers);
+    expect(p.status).toBe("ready"); // 위키 실패는 논문 등록을 막지 않는다 (스펙 §8)
   });
 });
 
@@ -82,6 +128,7 @@ describe("extract step", () => {
     const steps = makeSteps({
       extractPdf: vi.fn(async () => ({ firstPage: "x", fullText: "y", pages: ["y"] })),
       resolve: vi.fn(async () => null),
+      citations: vi.fn(),
     });
     await steps.extract(db, paper.id);
     const jobs = await db.select().from(ingestJobs);
@@ -95,7 +142,7 @@ describe("metadata step", () => {
   it("resolve 성공 시 논문을 ready로 만들고 저자를 저장한다", async () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({ firstPage: "whatever" }).returning();
-    const steps = makeSteps({ resolve: vi.fn(async () => META), extractPdf: vi.fn() });
+    const steps = makeSteps({ resolve: vi.fn(async () => META), extractPdf: vi.fn(), citations: vi.fn() });
     await steps.metadata(db, paper.id);
     const [p] = await db.select().from(papers);
     expect(p.status).toBe("ready");
@@ -111,7 +158,7 @@ describe("metadata step", () => {
   it("resolve 실패 시 needs_review", async () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({ firstPage: "x" }).returning();
-    const steps = makeSteps({ resolve: vi.fn(async () => null), extractPdf: vi.fn() });
+    const steps = makeSteps({ resolve: vi.fn(async () => null), extractPdf: vi.fn(), citations: vi.fn() });
     await steps.metadata(db, paper.id);
     const [p] = await db.select().from(papers);
     expect(p.status).toBe("needs_review");
@@ -119,19 +166,36 @@ describe("metadata step", () => {
 
   it("논문이 없으면 not found 에러", async () => {
     const db = await createTestDb();
-    const steps = makeSteps({ resolve: vi.fn(async () => META), extractPdf: vi.fn() });
+    const steps = makeSteps({ resolve: vi.fn(async () => META), extractPdf: vi.fn(), citations: vi.fn() });
     await expect(steps.metadata(db, randomUUID())).rejects.toThrow(/not found/);
   });
 
   it("재실행돼도 저자가 중복 저장되지 않는다 (재시도 안전성)", async () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({ firstPage: "x" }).returning();
-    const steps = makeSteps({ resolve: vi.fn(async () => META), extractPdf: vi.fn() });
+    const steps = makeSteps({ resolve: vi.fn(async () => META), extractPdf: vi.fn(), citations: vi.fn() });
     await steps.metadata(db, paper.id);
     await steps.metadata(db, paper.id);
     const pa = await db.select().from(paperAuthors).where(eq(paperAuthors.paperId, paper.id));
     expect(pa).toHaveLength(1);
     const allAuthors = await db.select().from(authors);
     expect(allAuthors).toHaveLength(1);
+  });
+
+  it("resolve 성공 시 reception 잡을 정확히 1개 enqueue한다", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ firstPage: "x" }).returning();
+    const steps = makeSteps({ resolve: vi.fn(async () => META), extractPdf: vi.fn(), citations: vi.fn() });
+    await steps.metadata(db, paper.id);
+    const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "reception"));
+    expect(jobs).toHaveLength(1);
+  });
+
+  it("needs_review면 reception을 enqueue하지 않는다", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ firstPage: "x" }).returning();
+    const steps = makeSteps({ resolve: vi.fn(async () => null), extractPdf: vi.fn(), citations: vi.fn() });
+    await steps.metadata(db, paper.id);
+    expect(await db.select().from(ingestJobs)).toHaveLength(0);
   });
 });

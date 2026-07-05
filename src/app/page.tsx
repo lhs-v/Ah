@@ -3,6 +3,7 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { papers, paperAuthors, authors } from "@/db/schema";
 import UploadForm from "./upload-form";
+import RetryButton from "./retry-button";
 
 export const dynamic = "force-dynamic";
 
@@ -39,7 +40,10 @@ export default async function Home() {
               <div style={{ fontSize: 13, color: "#777" }}>
                 {[p.venue, p.publicationDate, ...affiliations].filter(Boolean).join(" · ")}
               </div>
-              <div style={{ fontSize: 12, marginTop: 4 }}>{STATUS_LABEL[p.status]}</div>
+              <div style={{ fontSize: 12, marginTop: 4 }}>
+                {STATUS_LABEL[p.status]}
+                {p.status === "failed" && <RetryButton paperId={p.id} />}
+              </div>
             </article>
           </Link>
         );

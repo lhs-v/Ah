@@ -62,6 +62,7 @@ export type ReceptionItem = {
 /** 인용 논문들이 본문에서 이 논문을 언급한 문장(컨텍스트)을 수집한다. 영향력 있는 인용 우선. */
 export async function s2CitationContexts(s2Id: string, limit: number): Promise<ReceptionItem[]> {
   const raw = await s2Get(
+    // S2가 관련도순으로 주는 인용 페이지 크기(100) — 출력 개수 limit 파라미터와는 별개
     `/paper/${s2Id}/citations?fields=contexts,intents,isInfluential,citingPaper.title,citingPaper.externalIds&limit=100`,
   );
   const data: any[] = raw?.data ?? [];
