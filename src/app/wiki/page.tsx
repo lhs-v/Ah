@@ -8,7 +8,11 @@ export const dynamic = "force-dynamic";
 const TYPE_LABEL: Record<string, string> = { paper: "논문", concept: "개념", entity: "엔티티" };
 
 export default async function WikiIndex() {
-  const pages = await db.select().from(wikiPages).orderBy(asc(wikiPages.slug));
+  // 목록에는 본문(content)이 필요 없다 — 페이지가 커져도 index 로드는 가볍게
+  const pages = await db
+    .select({ id: wikiPages.id, slug: wikiPages.slug, title: wikiPages.title, type: wikiPages.type })
+    .from(wikiPages)
+    .orderBy(asc(wikiPages.slug));
   const logs = await db.select().from(activityLog).orderBy(desc(activityLog.createdAt)).limit(20);
 
   return (

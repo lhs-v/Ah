@@ -12,7 +12,8 @@ export default function RetryButton({ paperId }: { paperId: string }) {
       disabled={busy}
       style={{ fontSize: 12, marginTop: 4 }}
       onClick={async (e) => {
-        e.preventDefault(); // 카드 Link 네비게이션 방지
+        // 라이브러리 카드에서는 Link 안에 있어 네비게이션을 막아야 한다 (논문 헤더 등 다른 위치에선 무해)
+        e.preventDefault();
         setBusy(true);
         try {
           await fetch(`/api/papers/${paperId}/retry`, { method: "POST" });
