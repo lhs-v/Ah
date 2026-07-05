@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import dynamicImport from "next/dynamic";
+import { sortHighlights } from "@/highlights/sort";
 
 // PDF.js는 브라우저 전용 — SSR 제외
 const PdfViewer = dynamicImport(() => import("./pdf-viewer"), { ssr: false });
@@ -44,7 +45,7 @@ export default function ViewerShell({
     });
     if (res.ok) {
       const row = (await res.json()) as HighlightRow;
-      setItems((prev) => [...prev, row]);
+      setItems((prev) => sortHighlights([...prev, row]));
     }
   }
 

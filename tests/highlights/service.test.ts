@@ -12,7 +12,7 @@ async function seedPaper(db: Awaited<ReturnType<typeof createTestDb>>) {
 }
 
 describe("highlights service", () => {
-  it("생성하고 생성순으로 나열한다", async () => {
+  it("생성하고 문서 순으로 나열한다", async () => {
     const db = await createTestDb();
     const paper = await seedPaper(db);
     await createHighlight(db, { paperId: paper.id, page: 1, position: { a: 1 }, selectedText: "첫째" });
@@ -38,5 +38,20 @@ describe("highlights service", () => {
     expect(await deleteHighlight(db, created.id)).toBe(true);
     expect(await deleteHighlight(db, created.id)).toBe(false);
     expect(await listHighlights(db, paper.id)).toHaveLength(0);
+  });
+
+  it("나열은 생성순이 아니라 문서 배치순이다", async () => {
+    const db = await createTestDb();
+    const paper = await seedPaper(db);
+    await createHighlight(db, {
+      paperId: paper.id, page: 2, selectedText: "나중페이지",
+      position: { boundingRect: { x1: 0, y1: 10, x2: 10, y2: 20, width: 800, height: 1100, pageNumber: 2 } },
+    });
+    await createHighlight(db, {
+      paperId: paper.id, page: 1, selectedText: "앞페이지",
+      position: { boundingRect: { x1: 0, y1: 10, x2: 10, y2: 20, width: 800, height: 1100, pageNumber: 1 } },
+    });
+    const list = await listHighlights(db, paper.id);
+    expect(list.map((h) => h.selectedText)).toEqual(["앞페이지", "나중페이지"]);
   });
 });

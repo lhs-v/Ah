@@ -1,9 +1,15 @@
 import { asc, eq } from "drizzle-orm";
 import { highlights } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { sortHighlights } from "./sort";
 
 export async function listHighlights(db: Db, paperId: string) {
-  return db.select().from(highlights).where(eq(highlights.paperId, paperId)).orderBy(asc(highlights.createdAt));
+  const rows = await db
+    .select()
+    .from(highlights)
+    .where(eq(highlights.paperId, paperId))
+    .orderBy(asc(highlights.createdAt));
+  return sortHighlights(rows);
 }
 
 export async function createHighlight(
