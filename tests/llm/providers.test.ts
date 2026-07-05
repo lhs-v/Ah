@@ -18,7 +18,8 @@ describe("ollamaProvider", () => {
     expect(String(url)).toContain("/api/generate");
     const body = JSON.parse(init.body as string);
     expect(body).toMatchObject({ model: "test-model", prompt: "질문", stream: false, think: false });
-    expect(body.options).toEqual({ num_predict: 100 });
+    // num_ctx: Ollama 기본값(4096)이 긴 논문 프롬프트를 잘라내는 것을 막는 필수 옵션
+    expect(body.options).toEqual({ num_ctx: 32768, num_predict: 100 });
   });
 
   it("비정상 응답이면 throw", async () => {
