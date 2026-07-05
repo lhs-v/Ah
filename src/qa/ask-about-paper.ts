@@ -3,8 +3,7 @@ import { papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { getProvider } from "@/llm";
 import type { CompleteResult, LlmProvider } from "@/llm/types";
-
-const MAX_CONTEXT_CHARS = 60_000;
+import { buildPaperContext } from "@/papers/context";
 
 export function buildAskPrompt(input: {
   title: string | null;
@@ -13,10 +12,7 @@ export function buildAskPrompt(input: {
   page: number | null;
   question: string;
 }): string {
-  const ctx =
-    input.contextText.length > MAX_CONTEXT_CHARS
-      ? `${input.contextText.slice(0, MAX_CONTEXT_CHARS)}\n\n[... 이하 생략 ...]`
-      : input.contextText;
+  const ctx = input.contextText;
   const where = input.page ? ` (p.${input.page})` : "";
   return [
     `다음은 논문 "${input.title ?? "제목 미상"}"의 본문이다:`,
@@ -39,10 +35,7 @@ export async function askAboutPaper(
 ): Promise<CompleteResult> {
   const [paper] = await db.select().from(papers).where(eq(papers.id, input.paperId));
   if (!paper) throw new Error(`paper ${input.paperId} not found`);
-  // some(p => p.trim()): 스캔본 PDF는 pages가 ["","",...]로 오므로 length 체크만으로는 부족
-  const contextText = paper.pages?.some((p) => p.trim())
-    ? paper.pages.map((p, i) => `[p.${i + 1}]\n${p}`).join("\n\n")
-    : (paper.fullText ?? "");
+  const contextText = buildPaperContext(paper);
   const prompt = buildAskPrompt({
     title: paper.title,
     contextText,

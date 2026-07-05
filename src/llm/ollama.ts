@@ -7,7 +7,7 @@ const NUM_CTX = 32768;
 export function ollamaProvider(model?: string): LlmProvider {
   const resolvedModel = model ?? process.env.OLLAMA_MODEL ?? "qwen3.5:9b";
   const base = process.env.OLLAMA_BASE_URL ?? "http://localhost:11434";
-  return async ({ system, prompt, maxTokens }) => {
+  return async ({ system, prompt, maxTokens, format }) => {
     const res = await fetch(`${base}/api/generate`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -17,6 +17,7 @@ export function ollamaProvider(model?: string): LlmProvider {
         prompt,
         stream: false,
         think: false,
+        format,
         options: { num_ctx: NUM_CTX, ...(maxTokens ? { num_predict: maxTokens } : {}) },
       }),
     });

@@ -53,6 +53,27 @@ describe("claudeProvider", () => {
   });
 });
 
+describe("format (구조화 출력)", () => {
+  it("ollama는 format 필드를 그대로 전달한다", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ response: "{}" })));
+    vi.stubGlobal("fetch", fetchMock);
+    const schema = { type: "object", properties: { a: { type: "string" } } };
+    await ollamaProvider("m")({ prompt: "q", format: schema });
+    const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [unknown, RequestInit])[1].body as string);
+    expect(body.format).toEqual(schema);
+  });
+
+  it("claude는 format이 있으면 JSON 강제 지시를 system에 덧붙인다", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-test");
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ content: [{ type: "text", text: "{}" }] })));
+    vi.stubGlobal("fetch", fetchMock);
+    await claudeProvider("m")({ prompt: "q", system: "기본", format: { type: "object" } });
+    const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [unknown, RequestInit])[1].body as string);
+    expect(body.system).toContain("기본");
+    expect(body.system).toContain("JSON");
+  });
+});
+
 describe("getProvider", () => {
   it("LLM_PROVIDER_QA=ollama면 ollama 프로바이더를 쓴다", async () => {
     vi.stubEnv("LLM_PROVIDER_QA", "ollama");

@@ -34,12 +34,14 @@ describe("reception step", () => {
     await steps.reception(db, paper.id);
     await steps.reception(db, paper.id);
     expect(await db.select().from(paperReception)).toHaveLength(2);
+    const wikiJobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "wiki"));
+    expect(wikiJobs).toHaveLength(2); // 재실행마다 enqueue — 단일 워커 + idempotent wiki라 허용
   });
 
   it("s2Id가 없으면 수집 없이 wiki로 넘어간다", async () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({}).returning();
-    const citations = vi.fn();
+    const citations = vi.fn(async () => []);
     await stepsWith(citations).reception(db, paper.id);
     expect(citations).not.toHaveBeenCalled();
     const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "wiki"));

@@ -16,13 +16,6 @@ describe("buildAskPrompt", () => {
     expect(prompt).toContain("질문: 왜?");
   });
 
-  it("문맥이 60000자를 넘으면 자르고 표식을 남긴다", () => {
-    const prompt = buildAskPrompt({
-      title: null, contextText: "a".repeat(70000), highlightText: "h", page: null, question: "q",
-    });
-    expect(prompt.length).toBeLessThan(62000);
-    expect(prompt).toContain("[... 이하 생략 ...]");
-  });
 });
 
 describe("askAboutPaper", () => {

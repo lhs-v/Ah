@@ -80,6 +80,7 @@ export function makeSteps(deps: StepDeps = { extractPdf: extractPdfText, resolve
         }
       }
       // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 wiki 잡 중복 생성 방지
+      // (여기서 크래시하면 재시도가 wiki 잡을 하나 더 만들 수 있다 — wiki는 idempotent라 둘 다 무해하게 완료됨)
       await db.insert(ingestJobs).values({ paperId, step: "wiki" });
     },
 
