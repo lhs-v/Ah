@@ -8,7 +8,7 @@
 |---|------|------|------|
 | 1 | `2026-07-04-plan-1-foundation.md` | Next.js 스캐폴드, Postgres+Drizzle, PDF 업로드, 텍스트 추출, arXiv/S2 메타데이터 파이프라인, 라이브러리 UI | 작성됨 |
 | 2 | `2026-07-04-plan-2-viewer.md` | PDF.js 뷰어, react-pdf-highlighter 하이라이트/코멘트, 하이라이트 기반 AI 질문 (`src/llm/` 프로바이더 추상화: claude|ollama 전환) | 구현 완료 |
-| 3 | plan-3-wiki (미작성) | 카파시 패턴 위키: 스키마 문서, ingestion 시 위키 갱신(claude\|ollama 전환), 평가 수집(S2 인용 컨텍스트+OpenReview→"평가와 반향" 섹션), 위키 UI(index/개념/엔티티/백링크), activity_log | 대기 |
+| 3 | `2026-07-05-plan-3-wiki.md` | 카파시 패턴 위키: 스키마 문서, ingestion 시 위키 갱신(claude\|ollama 전환), 평가 수집(S2 인용 컨텍스트→"평가와 반향"), 위키 UI(index/개념/엔티티/백링크), activity_log, S2 백오프+재시도 | 작성됨 |
 | 4 | plan-4-graph-timeline (미작성) | 임베딩(Ollama)+pgvector, 엣지 3종(인용/유사/위키), 그래프 뷰, 히스토리 타임라인 + 이정표 시드(튜링 1950~) | 대기 |
 | 5 | plan-5-sharing (미작성) | Auth.js Google 로그인 + 초대 화이트리스트, Cloudflare Tunnel 공유, 하이라이트 작성자 구분 | 대기 |
 
@@ -44,3 +44,9 @@
 4. **`.env.example` 추가**: LLM_PROVIDER_QA/WIKI, OLLAMA_MODEL, OLLAMA_BASE_URL,
    CLAUDE_MODEL, ANTHROPIC_API_KEY, STORAGE_DIR를 한 파일로 문서화.
 5. (플랜 1에서 이월) S2 레이트리밋 백오프 + API 키 + 실패 논문 "재시도" 버튼.
+
+## 백로그 (플랜 4 이후 검토)
+
+- **OpenReview 피어리뷰 수집** (플랜 3에서 제외): venue별 invitation 매칭이 불안정해
+  품질 리스크 — S2 인용 컨텍스트만으로 시작하고, 필요성 확인 후 재검토.
+- 평가 수집 3단계(웹 검색 기반 블로그/커뮤니티 반응) — 스펙 §5의 2단계 항목.
