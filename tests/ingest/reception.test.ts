@@ -1,0 +1,54 @@
+import { describe, it, expect, vi } from "vitest";
+import { eq } from "drizzle-orm";
+import { createTestDb } from "../helpers/db";
+import { papers, ingestJobs, paperReception } from "@/db/schema";
+import { makeSteps } from "@/ingest/steps";
+import type { ReceptionItem } from "@/ingest/semantic-scholar";
+
+const ITEMS: ReceptionItem[] = [
+  { source: "s2_context", text: "We adopt [1].", intent: "methodology", citingTitle: "A", url: null },
+  { source: "s2_context", text: "Building on [1].", intent: null, citingTitle: "B", url: "https://arxiv.org/abs/1" },
+];
+
+function stepsWith(citations: (s2Id: string, limit: number) => Promise<ReceptionItem[]>) {
+  return makeSteps({ extractPdf: vi.fn(), resolve: vi.fn(), citations });
+}
+
+describe("reception step", () => {
+  it("s2Id가 있으면 컨텍스트를 저장하고 wiki 잡을 enqueue한다", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ s2Id: "abc" }).returning();
+    const citations = vi.fn(async () => ITEMS);
+    await stepsWith(citations).reception(db, paper.id);
+    expect(citations).toHaveBeenCalledWith("abc", 30);
+    const rows = await db.select().from(paperReception);
+    expect(rows).toHaveLength(2);
+    const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "wiki"));
+    expect(jobs).toHaveLength(1);
+  });
+
+  it("재실행해도 컨텍스트가 중복 저장되지 않는다", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ s2Id: "abc" }).returning();
+    const steps = stepsWith(vi.fn(async () => ITEMS));
+    await steps.reception(db, paper.id);
+    await steps.reception(db, paper.id);
+    expect(await db.select().from(paperReception)).toHaveLength(2);
+  });
+
+  it("s2Id가 없으면 수집 없이 wiki로 넘어간다", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({}).returning();
+    const citations = vi.fn();
+    await stepsWith(citations).reception(db, paper.id);
+    expect(citations).not.toHaveBeenCalled();
+    const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "wiki"));
+    expect(jobs).toHaveLength(1);
+  });
+
+  it("paper가 없으면 throw", async () => {
+    const db = await createTestDb();
+    const { randomUUID } = await import("node:crypto");
+    await expect(stepsWith(vi.fn()).reception(db, randomUUID())).rejects.toThrow(/not found/);
+  });
+});

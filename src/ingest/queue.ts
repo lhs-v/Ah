@@ -15,6 +15,7 @@ const PAPER_CRITICAL_STEPS = new Set(["extract", "metadata"]);
 
 export async function resetStaleJobs(db: Db): Promise<void> {
   // 단일 프로세스 앱: 기동 시점에 running인 잡은 전부 크래시 잔재다
+  // 크래시 복구는 의도적으로 백오프를 건너뛴다(runAfter 유지) — 크래시는 레이트리밋이 아니라 코드 문제일 가능성이 높다
   await db.update(ingestJobs).set({ status: "pending" }).where(eq(ingestJobs.status, "running"));
 }
 

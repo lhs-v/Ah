@@ -1,17 +1,19 @@
 import fs from "node:fs/promises";
 import { eq } from "drizzle-orm";
-import { papers, authors, paperAuthors, ingestJobs } from "@/db/schema";
+import { papers, authors, paperAuthors, ingestJobs, paperReception } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { extractPdfText } from "./extract";
 import { resolveMetadata } from "./resolve";
-import { s2CitationContexts } from "./semantic-scholar";
+import { s2CitationContexts, type ReceptionItem } from "./semantic-scholar";
 import type { PaperMeta } from "./semantic-scholar";
 
 type StepDeps = {
   extractPdf: typeof extractPdfText;
   resolve: (firstPage: string) => Promise<PaperMeta | null>;
-  citations: (s2Id: string, limit: number) => Promise<any[]>;
+  citations: (s2Id: string, limit: number) => Promise<ReceptionItem[]>;
 };
+
+const RECEPTION_LIMIT = 30; // S2 무료 레이트리밋과 프롬프트 크기의 균형 (영향력 인용 우선 상위 N)
 
 export function makeSteps(deps: StepDeps = { extractPdf: extractPdfText, resolve: resolveMetadata, citations: s2CitationContexts }) {
   return {
@@ -66,8 +68,19 @@ export function makeSteps(deps: StepDeps = { extractPdf: extractPdfText, resolve
       await db.insert(ingestJobs).values({ paperId, step: "reception" });
     },
 
-    async reception(_db: Db, _paperId: string) {
-      // Task 4에서 구현
+    async reception(db: Db, paperId: string) {
+      const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
+      if (!paper) throw new Error(`paper ${paperId} not found`);
+      if (paper.s2Id) {
+        const items = await deps.citations(paper.s2Id, RECEPTION_LIMIT);
+        // 재실행 안전: 전량 교체
+        await db.delete(paperReception).where(eq(paperReception.paperId, paperId));
+        if (items.length > 0) {
+          await db.insert(paperReception).values(items.map((i) => ({ ...i, paperId })));
+        }
+      }
+      // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 wiki 잡 중복 생성 방지
+      await db.insert(ingestJobs).values({ paperId, step: "wiki" });
     },
 
     async wiki(_db: Db, _paperId: string) {
