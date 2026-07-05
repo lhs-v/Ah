@@ -1,0 +1,34 @@
+import { asc, eq } from "drizzle-orm";
+import { highlights } from "@/db/schema";
+import type { Db } from "@/db/client";
+
+export async function listHighlights(db: Db, paperId: string) {
+  return db.select().from(highlights).where(eq(highlights.paperId, paperId)).orderBy(asc(highlights.createdAt));
+}
+
+export async function createHighlight(
+  db: Db,
+  input: { paperId: string; page: number; position: Record<string, unknown>; selectedText: string; comment?: string },
+) {
+  const [row] = await db
+    .insert(highlights)
+    .values({
+      paperId: input.paperId,
+      page: input.page,
+      position: input.position,
+      selectedText: input.selectedText,
+      comment: input.comment ?? null,
+    })
+    .returning();
+  return row;
+}
+
+export async function updateHighlightComment(db: Db, id: string, comment: string | null) {
+  const [row] = await db.update(highlights).set({ comment }).where(eq(highlights.id, id)).returning();
+  return row ?? null;
+}
+
+export async function deleteHighlight(db: Db, id: string): Promise<boolean> {
+  const rows = await db.delete(highlights).where(eq(highlights.id, id)).returning({ id: highlights.id });
+  return rows.length > 0;
+}
