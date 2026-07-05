@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import dynamicImport from "next/dynamic";
 import { sortHighlights } from "@/highlights/sort";
 
@@ -30,24 +30,27 @@ export default function ViewerShell({
   const [error, setError] = useState<string | null>(null);
 
   // 선택 전환 시 이전 하이라이트의 질문/답변이 새 하이라이트에 오귀속되지 않도록 초기화
-  function select(id: string | null) {
+  const select = useCallback((id: string | null) => {
     setSelectedId(id);
     setQuestion("");
     setAnswer(null);
     setError(null);
-  }
+  }, []);
 
-  async function addHighlight(input: { page: number; position: Record<string, unknown>; selectedText: string; comment?: string }) {
-    const res = await fetch(`/api/papers/${paperId}/highlights`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(input),
-    });
-    if (res.ok) {
-      const row = (await res.json()) as HighlightRow;
-      setItems((prev) => sortHighlights([...prev, row]));
-    }
-  }
+  const addHighlight = useCallback(
+    async (input: { page: number; position: Record<string, unknown>; selectedText: string; comment?: string }) => {
+      const res = await fetch(`/api/papers/${paperId}/highlights`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      if (res.ok) {
+        const row = (await res.json()) as HighlightRow;
+        setItems((prev) => sortHighlights([...prev, row]));
+      }
+    },
+    [paperId],
+  );
 
   async function saveComment(id: string, comment: string) {
     const res = await fetch(`/api/highlights/${id}`, {

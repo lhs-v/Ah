@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { PdfLoader, PdfHighlighter, Highlight, Popup } from "react-pdf-highlighter";
 import type { IHighlight, ScaledPosition } from "react-pdf-highlighter";
 import "react-pdf-highlighter/dist/style.css";
@@ -24,7 +25,7 @@ function hasRenderablePosition(h: HighlightRow): boolean {
   return Boolean(pos && typeof pos === "object" && pos.boundingRect && Array.isArray(pos.rects));
 }
 
-export default function PdfViewer({
+function PdfViewer({
   pdfUrl,
   highlights,
   onCreate,
@@ -73,7 +74,14 @@ export default function PdfViewer({
               onMouseOut={_hideTip}
               key={highlight.id}
             >
-              <div onClick={() => onSelect(String(highlight.id))}>
+              <div
+                onClick={() => {
+                  // 드래그 선택 직후 발생하는 click(mouseup 잔여)은 무시 — 저장 팁을 죽이지 않도록
+                  const sel = typeof window !== "undefined" ? window.getSelection() : null;
+                  if (sel && !sel.isCollapsed) return;
+                  onSelect(String(highlight.id));
+                }}
+              >
                 <Highlight
                   isScrolledTo={isScrolledTo}
                   position={highlight.position}
@@ -88,3 +96,6 @@ export default function PdfViewer({
     </PdfLoader>
   );
 }
+
+// 셸의 무관한 상태 변경(질문 입력 등)이 선택 팁을 리셋하지 않도록 props가 같으면 리렌더 생략
+export default memo(PdfViewer);
