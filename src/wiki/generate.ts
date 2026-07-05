@@ -105,6 +105,10 @@ export async function generateWiki(
     maxTokens: 2048,
   });
   if (!callA.text?.trim()) throw new Error("위키 논문 페이지 빈 응답");
+  // 로컬 모델이 섹션 구조를 무시하는 사례 실측(E2E) — 미준수는 throw해서 큐 재시도로 다시 뽑는다
+  const REQUIRED_SECTIONS = ["## TL;DR", "## 평가와 반향"];
+  const missing = REQUIRED_SECTIONS.filter((s) => !callA.text.includes(s));
+  if (missing.length > 0) throw new Error(`위키 논문 페이지 섹션 누락: ${missing.join(", ")}`);
   await upsertPage(
     db,
     { slug: paperSlug, type: "paper", title: paper.title ?? "(제목 미상)", content: callA.text.trim(), paperId },

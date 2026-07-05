@@ -89,6 +89,17 @@ describe("generateWiki", () => {
     expect(new Set(keys).size).toBe(keys.length); // 중복 링크 없음
   });
 
+  it("논문 페이지에 필수 섹션이 없으면 throw한다 (큐 재시도 대상)", async () => {
+    const db = await createTestDb();
+    const paper = await seed(db);
+    const provider = vi.fn(async () => ({
+      text: "섹션 구조를 무시한 자유 서술 요약문.",
+      provider: "fake",
+      model: "m",
+    }));
+    await expect(generateWiki(db, paper.id, provider)).rejects.toThrow(/섹션 누락/);
+  });
+
   it("개념 호출의 JSON이 깨지면 throw한다 (큐 재시도 대상)", async () => {
     const db = await createTestDb();
     const paper = await seed(db);
