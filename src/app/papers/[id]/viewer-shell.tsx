@@ -28,6 +28,14 @@ export default function ViewerShell({
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // 선택 전환 시 이전 하이라이트의 질문/답변이 새 하이라이트에 오귀속되지 않도록 초기화
+  function select(id: string | null) {
+    setSelectedId(id);
+    setQuestion("");
+    setAnswer(null);
+    setError(null);
+  }
+
   async function addHighlight(input: { page: number; position: Record<string, unknown>; selectedText: string; comment?: string }) {
     const res = await fetch(`/api/papers/${paperId}/highlights`, {
       method: "POST",
@@ -53,7 +61,7 @@ export default function ViewerShell({
     const res = await fetch(`/api/highlights/${id}`, { method: "DELETE" });
     if (res.ok || res.status === 404) {
       setItems((prev) => prev.filter((h) => h.id !== id));
-      if (selectedId === id) setSelectedId(null);
+      if (selectedId === id) select(null);
     }
   }
 
@@ -89,7 +97,7 @@ export default function ViewerShell({
           pdfUrl={`/api/papers/${paperId}/pdf`}
           highlights={items}
           onCreate={addHighlight}
-          onSelect={setSelectedId}
+          onSelect={select}
         />
       </div>
       <aside style={{ flex: "1 1 35%", overflowY: "auto", padding: "1rem" }}>
@@ -98,7 +106,7 @@ export default function ViewerShell({
         {items.map((h) => (
           <div
             key={h.id}
-            onClick={() => setSelectedId(h.id)}
+            onClick={() => { if (h.id !== selectedId) select(h.id); }}
             style={{
               border: `1px solid ${h.id === selectedId ? "#f90" : "#ddd"}`,
               borderRadius: 6,

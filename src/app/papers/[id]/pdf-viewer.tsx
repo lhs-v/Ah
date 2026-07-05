@@ -18,6 +18,12 @@ function toIHighlight(h: HighlightRow): IHighlight {
   };
 }
 
+// position이 손상된 행(수동 API 삽입 등)은 렌더링에서 제외 — 한 행 때문에 뷰어 전체가 죽지 않도록
+function hasRenderablePosition(h: HighlightRow): boolean {
+  const pos = h.position as { boundingRect?: unknown; rects?: unknown } | null;
+  return Boolean(pos && typeof pos === "object" && pos.boundingRect && Array.isArray(pos.rects));
+}
+
 export default function PdfViewer({
   pdfUrl,
   highlights,
@@ -29,7 +35,7 @@ export default function PdfViewer({
   onCreate: (input: { page: number; position: Record<string, unknown>; selectedText: string; comment?: string }) => void;
   onSelect: (id: string) => void;
 }) {
-  const ihighlights = highlights.map(toIHighlight);
+  const ihighlights = highlights.filter(hasRenderablePosition).map(toIHighlight);
 
   return (
     <PdfLoader
