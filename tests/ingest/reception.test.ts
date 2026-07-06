@@ -6,8 +6,8 @@ import { makeSteps } from "@/ingest/steps";
 import type { ReceptionItem } from "@/ingest/semantic-scholar";
 
 const ITEMS: ReceptionItem[] = [
-  { source: "s2_context", text: "We adopt [1].", intent: "methodology", citingTitle: "A", url: null },
-  { source: "s2_context", text: "Building on [1].", intent: null, citingTitle: "B", url: "https://arxiv.org/abs/1" },
+  { source: "s2_context", text: "We adopt [1].", intent: "methodology", citingTitle: "A", citingS2Id: "s2-a", citingArxivId: null, url: null },
+  { source: "s2_context", text: "Building on [1].", intent: null, citingTitle: "B", citingS2Id: "s2-b", citingArxivId: "1", url: "https://arxiv.org/abs/1" },
 ];
 
 function stepsWith(citations: (s2Id: string, limit: number) => Promise<ReceptionItem[]>) {

@@ -74,13 +74,13 @@ describe("s2CitationContexts", () => {
         isInfluential: false,
         contexts: ["Later work [3] built on this."],
         intents: ["background"],
-        citingPaper: { title: "Follow-up B", externalIds: { ArXiv: "2001.00002" } },
+        citingPaper: { paperId: "s2-b", title: "Follow-up B", externalIds: { ArXiv: "2001.00002" } },
       },
       {
         isInfluential: true,
         contexts: ["We adopt the attention mechanism of [1].", "Our method extends [1]."],
         intents: ["methodology"],
-        citingPaper: { title: "Follow-up A", externalIds: { ArXiv: "2001.00001" } },
+        citingPaper: { paperId: "s2-a", title: "Follow-up A", externalIds: { ArXiv: "2001.00001" } },
       },
     ],
   };
@@ -93,6 +93,8 @@ describe("s2CitationContexts", () => {
       text: "We adopt the attention mechanism of [1].",
       intent: "methodology",
       citingTitle: "Follow-up A",
+      citingS2Id: "s2-a",
+      citingArxivId: "2001.00001",
       url: "https://arxiv.org/abs/2001.00001",
     });
     expect(items).toHaveLength(3);
@@ -116,5 +118,32 @@ describe("s2CitationContexts", () => {
     await s2CitationContexts("abc123", 10);
     const [, init] = fetchMock.mock.calls[0] as unknown as [unknown, RequestInit];
     expect((init.headers as Record<string, string>)["x-api-key"]).toBe("key123");
+  });
+
+  it("citing 논문의 s2Id/arxivId를 매핑한다 (인용 엣지 노드 조인용)", async () => {
+    const withIds = {
+      data: [
+        {
+          isInfluential: true,
+          contexts: ["We adopt [1]."],
+          intents: ["methodology"],
+          citingPaper: { paperId: "s2-citing-1", title: "Follow-up A", externalIds: { ArXiv: "2001.00001" } },
+        },
+      ],
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(withIds))));
+    const items = await s2CitationContexts("abc123", 10);
+    expect(items[0].citingS2Id).toBe("s2-citing-1");
+    expect(items[0].citingArxivId).toBe("2001.00001");
+  });
+
+  it("citing paperId가 없으면 null (조인 불가 항목도 컨텍스트는 보존)", async () => {
+    const noId = {
+      data: [{ isInfluential: true, contexts: ["c"], intents: [], citingPaper: { title: "X" } }],
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(noId))));
+    const items = await s2CitationContexts("abc123", 10);
+    expect(items[0].citingS2Id).toBeNull();
+    expect(items[0].citingArxivId).toBeNull();
   });
 });

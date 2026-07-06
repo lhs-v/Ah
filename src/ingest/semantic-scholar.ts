@@ -56,6 +56,8 @@ export type ReceptionItem = {
   text: string;
   intent: string | null;
   citingTitle: string | null;
+  citingS2Id: string | null;
+  citingArxivId: string | null;
   url: string | null;
 };
 
@@ -63,7 +65,7 @@ export type ReceptionItem = {
 export async function s2CitationContexts(s2Id: string, limit: number): Promise<ReceptionItem[]> {
   const raw = await s2Get(
     // S2가 관련도순으로 주는 인용 페이지 크기(100) — 출력 개수 limit 파라미터와는 별개
-    `/paper/${s2Id}/citations?fields=contexts,intents,isInfluential,citingPaper.title,citingPaper.externalIds&limit=100`,
+    `/paper/${s2Id}/citations?fields=contexts,intents,isInfluential,citingPaper.paperId,citingPaper.title,citingPaper.externalIds&limit=100`,
   );
   const data: any[] = raw?.data ?? [];
   data.sort((a, b) => Number(b.isInfluential) - Number(a.isInfluential));
@@ -77,6 +79,8 @@ export async function s2CitationContexts(s2Id: string, limit: number): Promise<R
         text: ctx,
         intent: c.intents?.[0] ?? null,
         citingTitle: c.citingPaper?.title ?? null,
+        citingS2Id: c.citingPaper?.paperId ?? null,
+        citingArxivId: arxiv ?? null,
         url: arxiv ? `https://arxiv.org/abs/${arxiv}` : null,
       });
       if (items.length >= limit) return items;
