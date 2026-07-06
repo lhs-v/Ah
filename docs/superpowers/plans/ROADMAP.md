@@ -66,3 +66,23 @@
 - **OpenReview 피어리뷰 수집** (플랜 3에서 제외): venue별 invitation 매칭이 불안정해
   품질 리스크 — S2 인용 컨텍스트만으로 시작하고, 필요성 확인 후 재검토.
 - 평가 수집 3단계(웹 검색 기반 블로그/커뮤니티 반응) — 스펙 §5의 2단계 항목.
+
+## 플랜 4 최종 리뷰에서 나온 백로그 (E2E·통합 리뷰 관찰)
+
+- **이정표↔업로드 중복 병합** (우선순위 높음): 시드된 이정표(예: GPT-3 arXiv 2005.14165)를
+  사용자가 실제 업로드하면 같은 arxivId의 papers 레코드가 2개(milestone+uploaded) 생겨
+  그래프에 2노드·타임라인에 2점으로 표시된다. metadata 스텝에 `TODO(dup)` 주석 있음.
+  최소 방어(needs_review 배지 또는 kind 승격) 후, 근본책은 arxivId partial unique + upsert 승격.
+  wiki 페이지 slug도 갈림(milestone은 "(GPT-3)" 접미사 포함) — 병합 시 함께 해결.
+- **파이프라인 통합 테스트 구멍**: 개별 스텝은 커버되나 makeSteps 전체 체인
+  (extract→…→graph) 수렴과 중복 시나리오의 E2E 단위 테스트 없음 — 회귀 방지용 추가.
+- **embed/graph 실패 시 파이프라인 정지**: embed 3회 실패(Ollama 다운)하면 마지막 문장인
+  reception enqueue가 안 돌아 reception·graph·wiki가 영영 스킵됨(status는 ready 유지).
+  스펙 §8 "등록은 막지 않음"은 지키나, 임베딩 실패를 삼키고 다음 스텝으로 넘기려면
+  embed/graph 본문을 try/catch로 감싸 항상 enqueue하는 편이 스펙 의도에 부합.
+- **엣지 굵기 스케일**: wiki 엣지 weight(공유 개념 수)에 UI 상한 없음 — 페이지 많아지면
+  굵기 폭주. graph-client linkWidth에 Math.min 또는 log 스케일.
+- **이정표 그래프 고립**: 이정표는 임베딩·s2Id가 없어 semantic/citation 엣지를 못 만들고
+  wiki 공동참조만 연결 통로 — 대부분 고립점으로 뜸. 시드에 s2Id/임베딩 부여 검토.
+- **미사용 topKSimilar**: `src/embeddings/store.ts`의 topKSimilar가 현재 호출처 없음
+  (edges는 자체 semantic 구현) — 죽은 코드면 제거, 쓸 데 있으면 연결.
