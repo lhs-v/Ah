@@ -7,16 +7,27 @@ import { resolveMetadata } from "./resolve";
 import { s2CitationContexts, type ReceptionItem } from "./semantic-scholar";
 import type { PaperMeta } from "./semantic-scholar";
 import { generateWiki } from "@/wiki/generate";
+import { embed as embedText } from "@/embeddings/model";
+import { upsertEmbedding } from "@/embeddings/store";
+import { rebuildEdgesForPaper } from "@/graph/edges";
 
 type StepDeps = {
   extractPdf: typeof extractPdfText;
   resolve: (firstPage: string) => Promise<PaperMeta | null>;
   citations: (s2Id: string, limit: number) => Promise<ReceptionItem[]>;
+  embed: (text: string) => Promise<number[]>;
 };
 
 const RECEPTION_LIMIT = 30; // S2 무료 레이트리밋과 프롬프트 크기의 균형 (영향력 인용 우선 상위 N)
 
-export function makeSteps(deps: StepDeps = { extractPdf: extractPdfText, resolve: resolveMetadata, citations: s2CitationContexts }) {
+export function makeSteps(
+  deps: StepDeps = {
+    extractPdf: extractPdfText,
+    resolve: resolveMetadata,
+    citations: s2CitationContexts,
+    embed: embedText,
+  },
+) {
   return {
     async extract(db: Db, paperId: string) {
       const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
@@ -65,8 +76,8 @@ export function makeSteps(deps: StepDeps = { extractPdf: extractPdfText, resolve
           })
           .onConflictDoNothing();
       }
-      // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 reception 잡 중복 생성 방지
-      await db.insert(ingestJobs).values({ paperId, step: "reception" });
+      // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 embed 잡 중복 생성 방지
+      await db.insert(ingestJobs).values({ paperId, step: "embed" });
     },
 
     async reception(db: Db, paperId: string) {
@@ -80,19 +91,28 @@ export function makeSteps(deps: StepDeps = { extractPdf: extractPdfText, resolve
           await db.insert(paperReception).values(items.map((i) => ({ ...i, paperId })));
         }
       }
+      // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 graph 잡 중복 생성 방지
+      // (여기서 크래시하면 재시도가 graph 잡을 하나 더 만들 수 있다 — graph는 idempotent라 무해)
+      await db.insert(ingestJobs).values({ paperId, step: "graph" });
+    },
+
+    async embed(db: Db, paperId: string) {
+      const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
+      if (!paper) throw new Error(`paper ${paperId} not found`);
+      // 초록이 있으면 초록 우선(밀도 높음), 없으면 본문 앞부분. 임베딩 입력은 8K자로 절단.
+      const source = (paper.abstract?.trim() || paper.fullText?.trim() || "").slice(0, 8_000);
+      if (source) {
+        const vec = await deps.embed(source);
+        await upsertEmbedding(db, paperId, process.env.OLLAMA_EMBED_MODEL ?? "mxbai-embed-large", vec);
+      }
+      // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 reception 잡 중복 생성 방지
+      await db.insert(ingestJobs).values({ paperId, step: "reception" });
+    },
+
+    async graph(db: Db, paperId: string) {
+      await rebuildEdgesForPaper(db, paperId);
       // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 wiki 잡 중복 생성 방지
-      // (여기서 크래시하면 재시도가 wiki 잡을 하나 더 만들 수 있다 — wiki는 idempotent라 둘 다 무해하게 완료됨)
       await db.insert(ingestJobs).values({ paperId, step: "wiki" });
-    },
-
-    async embed(_db: Db, _paperId: string) {
-      // TODO(plan-4 Task 5): 임베딩 생성 및 저장 구현 예정
-      // NOTE: 아직 파이프라인에서 enqueue되지 않음 — Task 5에서 metadata→embed→reception→graph→wiki로 재배선 예정
-    },
-
-    async graph(_db: Db, _paperId: string) {
-      // TODO(plan-4 Task 5): 엣지 계산 및 저장 구현 예정 (rebuildEdgesForPaper)
-      // NOTE: 아직 파이프라인에서 enqueue되지 않음 — Task 5에서 reception→graph로 연결 예정
     },
 
     async wiki(db: Db, paperId: string) {

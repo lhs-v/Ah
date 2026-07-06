@@ -131,6 +131,7 @@ describe("extract step", () => {
       extractPdf: vi.fn(async () => ({ firstPage: "x", fullText: "y", pages: ["y"] })),
       resolve: vi.fn(async () => null),
       citations: vi.fn(),
+      embed: vi.fn(),
     });
     await steps.extract(db, paper.id);
     const jobs = await db.select().from(ingestJobs);
@@ -144,7 +145,7 @@ describe("metadata step", () => {
   it("resolve 성공 시 논문을 ready로 만들고 저자를 저장한다", async () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({ firstPage: "whatever" }).returning();
-    const steps = makeSteps({ resolve: vi.fn(async () => META), extractPdf: vi.fn(), citations: vi.fn() });
+    const steps = makeSteps({ resolve: vi.fn(async () => META), extractPdf: vi.fn(), citations: vi.fn(), embed: vi.fn() });
     await steps.metadata(db, paper.id);
     const [p] = await db.select().from(papers);
     expect(p.status).toBe("ready");
@@ -160,7 +161,7 @@ describe("metadata step", () => {
   it("resolve 실패 시 needs_review", async () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({ firstPage: "x" }).returning();
-    const steps = makeSteps({ resolve: vi.fn(async () => null), extractPdf: vi.fn(), citations: vi.fn() });
+    const steps = makeSteps({ resolve: vi.fn(async () => null), extractPdf: vi.fn(), citations: vi.fn(), embed: vi.fn() });
     await steps.metadata(db, paper.id);
     const [p] = await db.select().from(papers);
     expect(p.status).toBe("needs_review");
@@ -168,14 +169,14 @@ describe("metadata step", () => {
 
   it("논문이 없으면 not found 에러", async () => {
     const db = await createTestDb();
-    const steps = makeSteps({ resolve: vi.fn(async () => META), extractPdf: vi.fn(), citations: vi.fn() });
+    const steps = makeSteps({ resolve: vi.fn(async () => META), extractPdf: vi.fn(), citations: vi.fn(), embed: vi.fn() });
     await expect(steps.metadata(db, randomUUID())).rejects.toThrow(/not found/);
   });
 
   it("재실행돼도 저자가 중복 저장되지 않는다 (재시도 안전성)", async () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({ firstPage: "x" }).returning();
-    const steps = makeSteps({ resolve: vi.fn(async () => META), extractPdf: vi.fn(), citations: vi.fn() });
+    const steps = makeSteps({ resolve: vi.fn(async () => META), extractPdf: vi.fn(), citations: vi.fn(), embed: vi.fn() });
     await steps.metadata(db, paper.id);
     await steps.metadata(db, paper.id);
     const pa = await db.select().from(paperAuthors).where(eq(paperAuthors.paperId, paper.id));
@@ -184,19 +185,19 @@ describe("metadata step", () => {
     expect(allAuthors).toHaveLength(1);
   });
 
-  it("resolve 성공 시 reception 잡을 정확히 1개 enqueue한다", async () => {
+  it("resolve 성공 시 embed 잡을 정확히 1개 enqueue한다", async () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({ firstPage: "x" }).returning();
-    const steps = makeSteps({ resolve: vi.fn(async () => META), extractPdf: vi.fn(), citations: vi.fn() });
+    const steps = makeSteps({ resolve: vi.fn(async () => META), extractPdf: vi.fn(), citations: vi.fn(), embed: vi.fn() });
     await steps.metadata(db, paper.id);
-    const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "reception"));
+    const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "embed"));
     expect(jobs).toHaveLength(1);
   });
 
-  it("needs_review면 reception을 enqueue하지 않는다", async () => {
+  it("needs_review면 embed를 enqueue하지 않는다", async () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({ firstPage: "x" }).returning();
-    const steps = makeSteps({ resolve: vi.fn(async () => null), extractPdf: vi.fn(), citations: vi.fn() });
+    const steps = makeSteps({ resolve: vi.fn(async () => null), extractPdf: vi.fn(), citations: vi.fn(), embed: vi.fn() });
     await steps.metadata(db, paper.id);
     expect(await db.select().from(ingestJobs)).toHaveLength(0);
   });
