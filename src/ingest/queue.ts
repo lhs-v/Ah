@@ -4,7 +4,7 @@ import type { Db } from "@/db/client";
 import { steps } from "./steps";
 
 export type StepRegistry = Record<
-  "extract" | "metadata" | "reception" | "wiki",
+  "extract" | "metadata" | "embed" | "reception" | "graph" | "wiki",
   (db: Db, paperId: string) => Promise<void>
 >;
 

@@ -85,6 +85,14 @@ export function makeSteps(deps: StepDeps = { extractPdf: extractPdfText, resolve
       await db.insert(ingestJobs).values({ paperId, step: "wiki" });
     },
 
+    async embed(_db: Db, _paperId: string) {
+      // TODO(plan-4): 임베딩 생성 및 저장 구현 예정
+    },
+
+    async graph(_db: Db, _paperId: string) {
+      // TODO(plan-4): 엣지 계산 및 저장 구현 예정
+    },
+
     async wiki(db: Db, paperId: string) {
       await generateWiki(db, paperId);
     },

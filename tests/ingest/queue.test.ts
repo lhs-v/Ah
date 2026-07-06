@@ -30,7 +30,7 @@ describe("runNextJob", () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({}).returning();
     await db.insert(ingestJobs).values({ paperId: paper.id, step: "extract" });
-    const registry: StepRegistry = { extract: vi.fn(async () => {}), metadata: vi.fn(async () => {}), reception: vi.fn(async () => {}), wiki: vi.fn(async () => {}) };
+    const registry: StepRegistry = { extract: vi.fn(async () => {}), metadata: vi.fn(async () => {}), embed: vi.fn(async () => {}), reception: vi.fn(async () => {}), graph: vi.fn(async () => {}), wiki: vi.fn(async () => {}) };
     expect(await runNextJob(db, registry)).toBe(true);
     const [job] = await db.select().from(ingestJobs);
     expect(job.status).toBe("done");
@@ -44,7 +44,9 @@ describe("runNextJob", () => {
     const registry: StepRegistry = {
       extract: vi.fn(async () => { throw new Error("boom"); }),
       metadata: vi.fn(async () => {}),
+      embed: vi.fn(async () => {}),
       reception: vi.fn(async () => {}),
+      graph: vi.fn(async () => {}),
       wiki: vi.fn(async () => {}),
     };
     await runNextJob(db, registry);

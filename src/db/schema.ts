@@ -38,7 +38,7 @@ export const paperAuthors = pgTable(
 export const ingestJobs = pgTable("ingest_jobs", {
   id: uuid("id").primaryKey().defaultRandom(),
   paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
-  step: text("step", { enum: ["extract", "metadata", "reception", "wiki"] }).notNull(),
+  step: text("step", { enum: ["extract", "metadata", "embed", "reception", "graph", "wiki"] }).notNull(),
   status: text("status", { enum: ["pending", "running", "done", "failed"] })
     .notNull()
     .default("pending"),
@@ -103,14 +103,41 @@ export const paperReception = pgTable("paper_reception", {
   text: text("text").notNull(),
   intent: text("intent"),
   citingTitle: text("citing_title"),
+  // 인용 엣지의 노드 조인 원천 (S2 응답에 이미 포함 — 추가 API 비용 없음)
+  citingS2Id: text("citing_s2_id"),
+  citingArxivId: text("citing_arxiv_id"),
   url: text("url"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
 export const activityLog = pgTable("activity_log", {
   id: uuid("id").primaryKey().defaultRandom(),
-  action: text("action").notNull(),
+  action: text("action", { enum: ["wiki_update", "graph_update", "embed"] }).notNull(),
   detail: text("detail").notNull(),
   paperId: uuid("paper_id").references(() => papers.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+export const embeddings = pgTable("embeddings", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  paperId: uuid("paper_id")
+    .notNull()
+    .references(() => papers.id, { onDelete: "cascade" })
+    .unique(),
+  model: text("model").notNull(),
+  // pgvector 대신 jsonb(number[]) — PGlite 테스트 호환 + 소규모(수백 편)엔 JS 코사인으로 충분
+  vector: jsonb("vector").$type<number[]>().notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const edges = pgTable(
+  "edges",
+  {
+    // paper↔paper 무방향 엣지. srcId <= dstId로 정규화해 중복 방지
+    srcId: uuid("src_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+    dstId: uuid("dst_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+    type: text("type", { enum: ["citation", "semantic", "wiki"] }).notNull(),
+    weight: integer("weight").notNull().default(1),
+  },
+  (t) => [primaryKey({ columns: [t.srcId, t.dstId, t.type] })],
+);
