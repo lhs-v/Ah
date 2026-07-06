@@ -1,0 +1,95 @@
+import { describe, it, expect } from "vitest";
+import { eq, and } from "drizzle-orm";
+import { createTestDb } from "../helpers/db";
+import { papers, paperReception, edges } from "@/db/schema";
+import { rebuildEdgesForPaper, orderedPair } from "@/graph/edges";
+
+describe("orderedPair", () => {
+  it("두 id를 문자열 순으로 정렬한다", () => {
+    expect(orderedPair("b", "a")).toEqual(["a", "b"]);
+    expect(orderedPair("a", "b")).toEqual(["a", "b"]);
+  });
+});
+
+describe("rebuildEdgesForPaper — citation", () => {
+  it("reception의 citing_s2_id가 업로드된 논문과 매칭되면 citation 엣지를 만든다", async () => {
+    const db = await createTestDb();
+    const [target] = await db.insert(papers).values({ title: "Target", s2Id: "s2-target" }).returning();
+    const [citing] = await db.insert(papers).values({ title: "Citing", s2Id: "s2-citing" }).returning();
+    await db.insert(paperReception).values({
+      paperId: target.id,
+      source: "s2_context",
+      text: "We use Target [1].",
+      intent: "methodology",
+      citingS2Id: "s2-citing",
+    });
+    await rebuildEdgesForPaper(db, target.id);
+    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
+    expect(rows).toHaveLength(1);
+    const [a, b] = [target.id, citing.id].sort();
+    expect(rows[0].srcId).toBe(a);
+    expect(rows[0].dstId).toBe(b);
+  });
+
+  it("citing_arxiv_id로도 매칭한다", async () => {
+    const db = await createTestDb();
+    const [target] = await db.insert(papers).values({ title: "Target", s2Id: "s2-t" }).returning();
+    const [citing] = await db.insert(papers).values({ title: "Citing", arxivId: "2001.00001" }).returning();
+    await db.insert(paperReception).values({
+      paperId: target.id,
+      source: "s2_context",
+      text: "c",
+      citingArxivId: "2001.00001",
+    });
+    await rebuildEdgesForPaper(db, target.id);
+    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
+    expect(rows).toHaveLength(1);
+  });
+
+  it("intent가 methodology면 가중치가 3 이상이다", async () => {
+    const db = await createTestDb();
+    const [target] = await db.insert(papers).values({ title: "T", s2Id: "s2-t" }).returning();
+    const [m] = await db.insert(papers).values({ title: "M", s2Id: "s2-m" }).returning();
+    await db.insert(paperReception).values([
+      { paperId: target.id, source: "s2_context", text: "x", intent: "methodology", citingS2Id: "s2-m" },
+    ]);
+    await rebuildEdgesForPaper(db, target.id);
+    const [methEdge] = await db.select().from(edges).where(and(eq(edges.type, "citation")));
+    expect(methEdge.weight).toBeGreaterThanOrEqual(3);
+  });
+
+  it("매칭되는 업로드 논문이 없으면 citation 엣지 없음 (미업로드 인용은 무시)", async () => {
+    const db = await createTestDb();
+    const [target] = await db.insert(papers).values({ title: "T", s2Id: "s2-t" }).returning();
+    await db.insert(paperReception).values({
+      paperId: target.id, source: "s2_context", text: "x", citingS2Id: "s2-unknown",
+    });
+    await rebuildEdgesForPaper(db, target.id);
+    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
+    expect(rows).toHaveLength(0);
+  });
+
+  it("자기 자신은 매칭에서 제외 (자기루프 방지)", async () => {
+    const db = await createTestDb();
+    const [target] = await db.insert(papers).values({ title: "T", s2Id: "s2-self" }).returning();
+    await db.insert(paperReception).values({
+      paperId: target.id, source: "s2_context", text: "x", citingS2Id: "s2-self",
+    });
+    await rebuildEdgesForPaper(db, target.id);
+    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
+    expect(rows).toHaveLength(0);
+  });
+
+  it("재실행해도 엣지가 중복되지 않는다 (전량 교체)", async () => {
+    const db = await createTestDb();
+    const [target] = await db.insert(papers).values({ title: "T", s2Id: "s2-t" }).returning();
+    const [citing] = await db.insert(papers).values({ title: "C", s2Id: "s2-c" }).returning();
+    await db.insert(paperReception).values({
+      paperId: target.id, source: "s2_context", text: "x", intent: "background", citingS2Id: "s2-c",
+    });
+    await rebuildEdgesForPaper(db, target.id);
+    await rebuildEdgesForPaper(db, target.id);
+    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
+    expect(rows).toHaveLength(1);
+  });
+});
