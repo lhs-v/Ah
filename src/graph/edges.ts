@@ -1,7 +1,8 @@
-import { eq, or, inArray, ne } from "drizzle-orm";
-import { papers, paperReception, embeddings, edges } from "@/db/schema";
+import { eq, or, inArray, ne, and } from "drizzle-orm";
+import { papers, paperReception, embeddings, edges, wikiLinks, wikiPages } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { cosineSimilarity } from "@/embeddings/model";
+import { slugify } from "@/wiki/slug";
 
 /** 무방향 엣지 정규화: 문자열 순으로 정렬해 (A,B)==(B,A) 보장. DB CHECK(src<=dst)를 만족시킨다. */
 export function orderedPair(x: string, y: string): [string, string] {
@@ -89,6 +90,33 @@ async function semanticEdges(db: Db, paperId: string): Promise<EdgeRow[]> {
     });
 }
 
+async function wikiCorefEdges(db: Db, paperId: string): Promise<EdgeRow[]> {
+  // 이 논문의 위키 페이지(paper 타입)
+  const [selfPage] = await db.select().from(wikiPages).where(eq(wikiPages.paperId, paperId));
+  if (!selfPage) return [];
+  // 이 논문 페이지가 링크한 대상들 (slugify 재정규화로 드리프트 흡수)
+  const selfLinks = await db.select().from(wikiLinks).where(eq(wikiLinks.fromSlug, selfPage.slug));
+  const selfTargets = new Set(selfLinks.map((l) => slugify(l.toSlug)));
+  if (selfTargets.size === 0) return [];
+
+  // 다른 논문 페이지들 (paper 타입, 자기 제외)
+  const otherPages = await db
+    .select()
+    .from(wikiPages)
+    .where(and(eq(wikiPages.type, "paper"), ne(wikiPages.id, selfPage.id)));
+  const out: EdgeRow[] = [];
+  for (const op of otherPages) {
+    if (!op.paperId || op.paperId === paperId) continue;
+    const opLinks = await db.select().from(wikiLinks).where(eq(wikiLinks.fromSlug, op.slug));
+    const shared = new Set(opLinks.map((l) => slugify(l.toSlug)).filter((s) => selfTargets.has(s)));
+    if (shared.size > 0) {
+      const [src, dst] = orderedPair(paperId, op.paperId);
+      out.push({ srcId: src, dstId: dst, type: "wiki", weight: shared.size });
+    }
+  }
+  return out;
+}
+
 /** 이 논문과 연결된 모든 엣지(3종)를 재계산해 전량 교체한다. idempotent. */
 export async function rebuildEdgesForPaper(db: Db, paperId: string): Promise<void> {
   const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
@@ -96,7 +124,8 @@ export async function rebuildEdgesForPaper(db: Db, paperId: string): Promise<voi
 
   const citation = await citationEdges(db, paperId);
   const semantic = await semanticEdges(db, paperId);
-  const all: EdgeRow[] = [...citation, ...semantic];
+  const wiki = await wikiCorefEdges(db, paperId);
+  const all: EdgeRow[] = [...citation, ...semantic, ...wiki];
 
   // delete+insert를 트랜잭션으로 원자화 — 크래시 시 반쪽 상태 방지
   await db.transaction(async (tx) => {

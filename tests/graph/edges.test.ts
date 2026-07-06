@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { eq, and } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, paperReception, edges, embeddings } from "@/db/schema";
+import { papers, paperReception, edges, embeddings, wikiPages, wikiLinks } from "@/db/schema";
 import { rebuildEdgesForPaper, orderedPair } from "@/graph/edges";
 import { upsertEmbedding } from "@/embeddings/store";
 
@@ -159,6 +159,73 @@ describe("rebuildEdgesForPaper — semantic", () => {
     await upsertEmbedding(db, b.id, "m", [1, 0, 0]);
     await rebuildEdgesForPaper(db, a.id);
     const rows = await db.select().from(edges).where(eq(edges.type, "semantic"));
+    expect(rows).toHaveLength(0);
+  });
+});
+
+describe("rebuildEdgesForPaper — wiki 공동참조", () => {
+  it("같은 개념을 링크한 두 논문 페이지를 wiki 엣지로 잇는다", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(papers).values({ title: "Paper A" }).returning();
+    const [b] = await db.insert(papers).values({ title: "Paper B" }).returning();
+    await db.insert(wikiPages).values([
+      { slug: "paper-a", type: "paper", title: "Paper A", content: "[[transformer]]", paperId: a.id },
+      { slug: "paper-b", type: "paper", title: "Paper B", content: "[[transformer]]", paperId: b.id },
+    ]);
+    await db.insert(wikiLinks).values([
+      { fromSlug: "paper-a", toSlug: "transformer" },
+      { fromSlug: "paper-b", toSlug: "transformer" },
+    ]);
+    await rebuildEdgesForPaper(db, a.id);
+    const rows = await db.select().from(edges).where(eq(edges.type, "wiki"));
+    expect(rows).toHaveLength(1);
+    const [src, dst] = [a.id, b.id].sort();
+    expect(rows[0].srcId).toBe(src);
+    expect(rows[0].dstId).toBe(dst);
+    expect(rows[0].weight).toBe(1); // 공유 개념 1개
+  });
+
+  it("공유 개념 수가 가중치가 된다", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(papers).values({ title: "Paper A" }).returning();
+    const [b] = await db.insert(papers).values({ title: "Paper B" }).returning();
+    await db.insert(wikiPages).values([
+      { slug: "paper-a", type: "paper", title: "A", content: "x", paperId: a.id },
+      { slug: "paper-b", type: "paper", title: "B", content: "x", paperId: b.id },
+    ]);
+    await db.insert(wikiLinks).values([
+      { fromSlug: "paper-a", toSlug: "transformer" },
+      { fromSlug: "paper-a", toSlug: "attention" },
+      { fromSlug: "paper-b", toSlug: "transformer" },
+      { fromSlug: "paper-b", toSlug: "attention" },
+    ]);
+    await rebuildEdgesForPaper(db, a.id);
+    const [row] = await db.select().from(edges).where(eq(edges.type, "wiki"));
+    expect(row.weight).toBe(2);
+  });
+
+  it("공유 개념이 없으면 wiki 엣지 없음", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(papers).values({ title: "A" }).returning();
+    const [b] = await db.insert(papers).values({ title: "B" }).returning();
+    await db.insert(wikiPages).values([
+      { slug: "paper-a", type: "paper", title: "A", content: "x", paperId: a.id },
+      { slug: "paper-b", type: "paper", title: "B", content: "x", paperId: b.id },
+    ]);
+    await db.insert(wikiLinks).values([
+      { fromSlug: "paper-a", toSlug: "rnn" },
+      { fromSlug: "paper-b", toSlug: "cnn" },
+    ]);
+    await rebuildEdgesForPaper(db, a.id);
+    const rows = await db.select().from(edges).where(eq(edges.type, "wiki"));
+    expect(rows).toHaveLength(0);
+  });
+
+  it("이 논문에 위키 페이지가 없으면 wiki 엣지 없음", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(papers).values({ title: "A" }).returning();
+    await rebuildEdgesForPaper(db, a.id);
+    const rows = await db.select().from(edges).where(eq(edges.type, "wiki"));
     expect(rows).toHaveLength(0);
   });
 });
