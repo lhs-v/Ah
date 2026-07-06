@@ -92,4 +92,35 @@ describe("rebuildEdgesForPaper — citation", () => {
     const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
     expect(rows).toHaveLength(1);
   });
+
+  it("citing 논문을 나중에 rebuild해도 기존 citation 엣지가 보존된다 (업로드 순서 무관 수렴)", async () => {
+    const db = await createTestDb();
+    const [target] = await db.insert(papers).values({ title: "T", s2Id: "s2-t" }).returning();
+    const [citing] = await db.insert(papers).values({ title: "C", s2Id: "s2-c" }).returning();
+    // target을 citing이 인용 — 이 정보는 target의 reception에 있다
+    await db.insert(paperReception).values({
+      paperId: target.id, source: "s2_context", text: "x", intent: "methodology", citingS2Id: "s2-c",
+    });
+    await rebuildEdgesForPaper(db, target.id); // T-C 생성
+    await rebuildEdgesForPaper(db, citing.id); // citing 관점 rebuild — T-C를 지우면 안 됨
+    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
+    expect(rows).toHaveLength(1);
+  });
+
+  it("P가 인용한 논문(아웃바운드)도 엣지가 된다", async () => {
+    const db = await createTestDb();
+    const [older] = await db.insert(papers).values({ title: "Older", s2Id: "s2-old" }).returning();
+    const [newer] = await db.insert(papers).values({ title: "Newer", s2Id: "s2-new" }).returning();
+    // newer가 older를 인용 — older의 reception에 newer(citingS2Id=s2-new)가 기록됨
+    await db.insert(paperReception).values({
+      paperId: older.id, source: "s2_context", text: "x", intent: "methodology", citingS2Id: "s2-new",
+    });
+    // newer를 rebuild하면, older의 reception을 훑어 newer가 인용한 관계(아웃바운드)를 찾아 엣지 생성
+    await rebuildEdgesForPaper(db, newer.id);
+    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
+    expect(rows).toHaveLength(1);
+    const [a, b] = [older.id, newer.id].sort();
+    expect(rows[0].srcId).toBe(a);
+    expect(rows[0].dstId).toBe(b);
+  });
 });
