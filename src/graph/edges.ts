@@ -1,6 +1,7 @@
-import { eq, or, inArray } from "drizzle-orm";
-import { papers, paperReception, edges } from "@/db/schema";
+import { eq, or, inArray, ne } from "drizzle-orm";
+import { papers, paperReception, embeddings, edges } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { cosineSimilarity } from "@/embeddings/model";
 
 /** 무방향 엣지 정규화: 문자열 순으로 정렬해 (A,B)==(B,A) 보장. DB CHECK(src<=dst)를 만족시킨다. */
 export function orderedPair(x: string, y: string): [string, string] {
@@ -9,6 +10,9 @@ export function orderedPair(x: string, y: string): [string, string] {
 
 // 인용 의도별 가중치 (methodology가 가장 강한 관계 신호)
 const INTENT_WEIGHT: Record<string, number> = { methodology: 3, result: 2, background: 1 };
+
+const SEMANTIC_TOP_K = 5;
+const SEMANTIC_MIN_SCORE = 0.6; // 이 미만 유사도는 엣지로 만들지 않는다 (노이즈 컷)
 
 type EdgeRow = { srcId: string; dstId: string; type: "citation" | "semantic" | "wiki"; weight: number };
 
@@ -69,13 +73,30 @@ async function citationEdges(db: Db, paperId: string): Promise<EdgeRow[]> {
   return [...edgeMap.values()];
 }
 
+async function semanticEdges(db: Db, paperId: string): Promise<EdgeRow[]> {
+  const [self] = await db.select().from(embeddings).where(eq(embeddings.paperId, paperId));
+  if (!self) return [];
+  const others = await db.select().from(embeddings).where(ne(embeddings.paperId, paperId));
+  return others
+    .map((o) => ({ id: o.paperId, score: cosineSimilarity(self.vector, o.vector) }))
+    .filter((o) => o.score >= SEMANTIC_MIN_SCORE)
+    .sort((x, y) => y.score - x.score)
+    .slice(0, SEMANTIC_TOP_K)
+    .map((o) => {
+      const [src, dst] = orderedPair(paperId, o.id);
+      // 유사도(0~1)를 1~100 정수 가중치로 (엣지 굵기 표현용)
+      return { srcId: src, dstId: dst, type: "semantic" as const, weight: Math.round(o.score * 100) };
+    });
+}
+
 /** 이 논문과 연결된 모든 엣지(3종)를 재계산해 전량 교체한다. idempotent. */
 export async function rebuildEdgesForPaper(db: Db, paperId: string): Promise<void> {
   const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
   if (!paper) throw new Error(`paper ${paperId} not found`);
 
   const citation = await citationEdges(db, paperId);
-  const all: EdgeRow[] = [...citation];
+  const semantic = await semanticEdges(db, paperId);
+  const all: EdgeRow[] = [...citation, ...semantic];
 
   // delete+insert를 트랜잭션으로 원자화 — 크래시 시 반쪽 상태 방지
   await db.transaction(async (tx) => {

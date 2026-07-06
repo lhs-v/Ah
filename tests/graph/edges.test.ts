@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { eq, and } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, paperReception, edges } from "@/db/schema";
+import { papers, paperReception, edges, embeddings } from "@/db/schema";
 import { rebuildEdgesForPaper, orderedPair } from "@/graph/edges";
+import { upsertEmbedding } from "@/embeddings/store";
 
 describe("orderedPair", () => {
   it("두 id를 문자열 순으로 정렬한다", () => {
@@ -122,5 +123,42 @@ describe("rebuildEdgesForPaper — citation", () => {
     const [a, b] = [older.id, newer.id].sort();
     expect(rows[0].srcId).toBe(a);
     expect(rows[0].dstId).toBe(b);
+  });
+});
+
+describe("rebuildEdgesForPaper — semantic", () => {
+  it("임베딩 유사도 상위 논문과 semantic 엣지를 만든다", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(papers).values({ title: "A" }).returning();
+    const [b] = await db.insert(papers).values({ title: "B" }).returning();
+    await upsertEmbedding(db, a.id, "m", [1, 0, 0]);
+    await upsertEmbedding(db, b.id, "m", [0.95, 0.05, 0]); // 매우 유사
+    await rebuildEdgesForPaper(db, a.id);
+    const rows = await db.select().from(edges).where(eq(edges.type, "semantic"));
+    expect(rows).toHaveLength(1);
+    const [src, dst] = [a.id, b.id].sort();
+    expect(rows[0].srcId).toBe(src);
+    expect(rows[0].dstId).toBe(dst);
+  });
+
+  it("유사도가 임계값 미만이면 엣지를 만들지 않는다", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(papers).values({ title: "A" }).returning();
+    const [b] = await db.insert(papers).values({ title: "B" }).returning();
+    await upsertEmbedding(db, a.id, "m", [1, 0, 0]);
+    await upsertEmbedding(db, b.id, "m", [0, 1, 0]); // 직교(유사도 0)
+    await rebuildEdgesForPaper(db, a.id);
+    const rows = await db.select().from(edges).where(eq(edges.type, "semantic"));
+    expect(rows).toHaveLength(0);
+  });
+
+  it("이 논문에 임베딩이 없으면 semantic 엣지 없음", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(papers).values({ title: "A" }).returning();
+    const [b] = await db.insert(papers).values({ title: "B" }).returning();
+    await upsertEmbedding(db, b.id, "m", [1, 0, 0]);
+    await rebuildEdgesForPaper(db, a.id);
+    const rows = await db.select().from(edges).where(eq(edges.type, "semantic"));
+    expect(rows).toHaveLength(0);
   });
 });
