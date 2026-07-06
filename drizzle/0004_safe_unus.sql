@@ -3,7 +3,8 @@ CREATE TABLE "edges" (
 	"dst_id" uuid NOT NULL,
 	"type" text NOT NULL,
 	"weight" integer DEFAULT 1 NOT NULL,
-	CONSTRAINT "edges_src_id_dst_id_type_pk" PRIMARY KEY("src_id","dst_id","type")
+	CONSTRAINT "edges_src_id_dst_id_type_pk" PRIMARY KEY("src_id","dst_id","type"),
+	CONSTRAINT "edges_ordered" CHECK ("edges"."src_id" <= "edges"."dst_id")
 );
 --> statement-breakpoint
 CREATE TABLE "embeddings" (

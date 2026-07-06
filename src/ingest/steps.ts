@@ -86,11 +86,13 @@ export function makeSteps(deps: StepDeps = { extractPdf: extractPdfText, resolve
     },
 
     async embed(_db: Db, _paperId: string) {
-      // TODO(plan-4): 임베딩 생성 및 저장 구현 예정
+      // TODO(plan-4 Task 5): 임베딩 생성 및 저장 구현 예정
+      // NOTE: 아직 파이프라인에서 enqueue되지 않음 — Task 5에서 metadata→embed→reception→graph→wiki로 재배선 예정
     },
 
     async graph(_db: Db, _paperId: string) {
-      // TODO(plan-4): 엣지 계산 및 저장 구현 예정
+      // TODO(plan-4 Task 5): 엣지 계산 및 저장 구현 예정 (rebuildEdgesForPaper)
+      // NOTE: 아직 파이프라인에서 enqueue되지 않음 — Task 5에서 reception→graph로 연결 예정
     },
 
     async wiki(db: Db, paperId: string) {

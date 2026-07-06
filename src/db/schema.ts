@@ -1,4 +1,5 @@
-import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check } from "drizzle-orm/pg-core";
 
 export const papers = pgTable("papers", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -133,11 +134,15 @@ export const embeddings = pgTable("embeddings", {
 export const edges = pgTable(
   "edges",
   {
-    // paper↔paper 무방향 엣지. srcId <= dstId로 정규화해 중복 방지
+    // paper↔paper 무방향 엣지. 삽입 시 srcId <= dstId를 보장해 (A,B)==(B,A) 중복을 막는다.
+    // 이 불변식은 아래 CHECK 제약으로 DB가 강제한다 (앱 코드는 orderedPair로 정렬해 넣음).
     srcId: uuid("src_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
     dstId: uuid("dst_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
     type: text("type", { enum: ["citation", "semantic", "wiki"] }).notNull(),
     weight: integer("weight").notNull().default(1),
   },
-  (t) => [primaryKey({ columns: [t.srcId, t.dstId, t.type] })],
+  (t) => [
+    primaryKey({ columns: [t.srcId, t.dstId, t.type] }),
+    check("edges_ordered", sql`${t.srcId} <= ${t.dstId}`),
+  ],
 );
