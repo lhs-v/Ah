@@ -1,4 +1,4 @@
-import { eq, or, inArray, ne, and } from "drizzle-orm";
+import { eq, or, inArray, ne, and, desc } from "drizzle-orm";
 import { papers, paperReception, embeddings, edges, wikiLinks, wikiPages } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { cosineSimilarity } from "@/embeddings/model";
@@ -91,8 +91,14 @@ async function semanticEdges(db: Db, paperId: string): Promise<EdgeRow[]> {
 }
 
 async function wikiCorefEdges(db: Db, paperId: string): Promise<EdgeRow[]> {
-  // 이 논문의 위키 페이지(paper 타입)
-  const [selfPage] = await db.select().from(wikiPages).where(eq(wikiPages.paperId, paperId));
+  // 이 논문의 위키 페이지(paper 타입). 제목 변경으로 옛 slug 페이지가 남아 복수가 될 수 있으므로
+  // 최신(updatedAt) 하나를 결정적으로 고른다 (비결정적 첫 행 방지, 리뷰 Minor).
+  const [selfPage] = await db
+    .select()
+    .from(wikiPages)
+    .where(and(eq(wikiPages.paperId, paperId), eq(wikiPages.type, "paper")))
+    .orderBy(desc(wikiPages.updatedAt))
+    .limit(1);
   if (!selfPage) return [];
   // 이 논문 페이지가 링크한 대상들 (slugify 재정규화로 드리프트 흡수)
   const selfLinks = await db.select().from(wikiLinks).where(eq(wikiLinks.fromSlug, selfPage.slug));
