@@ -17,7 +17,11 @@ export default async function WikiIndex() {
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
-      <a href="/" style={{ fontSize: 13 }}>← 라이브러리</a>
+      <div style={{ fontSize: 13 }}>
+        <a href="/">← 라이브러리</a>
+        <a href="/graph" style={{ marginLeft: 12 }}>그래프 →</a>
+        <a href="/timeline" style={{ marginLeft: 12 }}>타임라인 →</a>
+      </div>
       <h1>위키</h1>
       {pages.length === 0 && <p>아직 위키 페이지가 없습니다. 논문 ingestion이 완료되면 자동으로 생깁니다.</p>}
       {(["concept", "entity", "paper"] as const).map((type) => {

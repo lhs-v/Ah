@@ -27,6 +27,8 @@ export default async function Home() {
       <h1>Paper Wiki</h1>
       <p style={{ fontSize: 13 }}>
         <Link href="/wiki">위키 →</Link>
+        <Link href="/graph" style={{ marginLeft: 12 }}>그래프 →</Link>
+        <Link href="/timeline" style={{ marginLeft: 12 }}>타임라인 →</Link>
       </p>
       <UploadForm />
       {rows.length === 0 && <p>아직 논문이 없습니다. PDF를 업로드해 보세요.</p>}
