@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import os from "node:os";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { papers, ingestJobs, embeddings } from "@/db/schema";
@@ -12,7 +13,7 @@ describe("embed step", () => {
       .values({ title: "T", abstract: "abs text", fullText: "body text" })
       .returning();
     const embedFn = vi.fn(async () => [0.1, 0.2, 0.3]);
-    const steps = makeSteps({ extractPdf: vi.fn(), resolve: vi.fn(), citations: vi.fn(), embed: embedFn });
+    const steps = makeSteps({ extractPdf: vi.fn(), resolve: vi.fn(), citations: vi.fn(), embed: embedFn, fetchPdf: vi.fn(), storageDir: os.tmpdir() });
     await steps.embed(db, paper.id);
     expect(embedFn).toHaveBeenCalledOnce();
     expect((embedFn.mock.calls as unknown as [string[]][])[0][0]).toContain("abs text"); // 초록 우선
@@ -27,7 +28,7 @@ describe("embed step", () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({ title: "T", fullText: "only body" }).returning();
     const embedFn = vi.fn(async () => [1]);
-    const steps = makeSteps({ extractPdf: vi.fn(), resolve: vi.fn(), citations: vi.fn(), embed: embedFn });
+    const steps = makeSteps({ extractPdf: vi.fn(), resolve: vi.fn(), citations: vi.fn(), embed: embedFn, fetchPdf: vi.fn(), storageDir: os.tmpdir() });
     await steps.embed(db, paper.id);
     expect((embedFn.mock.calls as unknown as [string[]][])[0][0]).toContain("only body");
   });
@@ -36,7 +37,7 @@ describe("embed step", () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({ title: "T" }).returning();
     const embedFn = vi.fn(async () => [1]);
-    const steps = makeSteps({ extractPdf: vi.fn(), resolve: vi.fn(), citations: vi.fn(), embed: embedFn });
+    const steps = makeSteps({ extractPdf: vi.fn(), resolve: vi.fn(), citations: vi.fn(), embed: embedFn, fetchPdf: vi.fn(), storageDir: os.tmpdir() });
     await steps.embed(db, paper.id);
     expect(embedFn).not.toHaveBeenCalled();
     const rows = await db.select().from(embeddings).where(eq(embeddings.paperId, paper.id));
@@ -48,7 +49,7 @@ describe("embed step", () => {
   it("paper가 없으면 throw", async () => {
     const db = await createTestDb();
     const { randomUUID } = await import("node:crypto");
-    const steps = makeSteps({ extractPdf: vi.fn(), resolve: vi.fn(), citations: vi.fn(), embed: vi.fn() });
+    const steps = makeSteps({ extractPdf: vi.fn(), resolve: vi.fn(), citations: vi.fn(), embed: vi.fn(), fetchPdf: vi.fn(), storageDir: os.tmpdir() });
     await expect(steps.embed(db, randomUUID())).rejects.toThrow(/not found/);
   });
 });

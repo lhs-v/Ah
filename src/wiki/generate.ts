@@ -1,4 +1,4 @@
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, and, desc } from "drizzle-orm";
 import { papers, paperReception, wikiPages, wikiLinks, activityLog } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { getProvider } from "@/llm";
@@ -36,17 +36,42 @@ function stripJsonFences(text: string): string {
   return text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
 }
 
+/**
+ * lookup: 기존 페이지를 무엇으로 찾을지 호출자가 명시한다.
+ *  - { byId }  : paper 페이지 — 이 논문의 페이지(paperId로 미리 조회한 id)만 갱신·rename한다.
+ *               id가 undefined면 '이 논문엔 페이지 없음' → 신규. slug 폴백을 하지 않아
+ *               다른 논문이 같은 slug를 점유해도 그 페이지를 하이재킹하지 않는다.
+ *  - { bySlug }: concept/entity 페이지 — slug로 찾아 갱신한다(공유 개념 페이지).
+ */
 async function upsertPage(
   db: Db,
   input: { slug: string; type: "paper" | "concept" | "entity"; title: string; content: string; paperId: string | null },
   note: string,
+  lookup: { byId?: string } | { bySlug: true },
 ) {
-  const [existing] = await db.select().from(wikiPages).where(eq(wikiPages.slug, input.slug));
+  const existing =
+    "bySlug" in lookup
+      ? (await db.select().from(wikiPages).where(eq(wikiPages.slug, input.slug)))[0]
+      : lookup.byId != null
+        ? (await db.select().from(wikiPages).where(eq(wikiPages.id, lookup.byId)))[0]
+        : undefined;
+  const oldSlug = existing?.slug;
+
+  // slug UNIQUE 충돌 방어: 우리가 쓰려는 slug를 '다른' 행이 이미 점유했으면 접미사로 유일화한다.
+  // (주로 이정표↔업로드 중복 시나리오 — TODO(dup). throw하지 않고 두 페이지를 모두 보존해
+  //  실제 내용을 저장하고, 병합은 백로그에 맡긴다.)
+  let slug = input.slug;
+  const [slugOwner] = await db.select().from(wikiPages).where(eq(wikiPages.slug, slug));
+  if (slugOwner && slugOwner.id !== existing?.id) {
+    slug = `${input.slug}-${input.paperId ?? slugOwner.id}`.slice(0, 200);
+  }
+
   const entry = { at: new Date().toISOString(), note };
   if (existing) {
     await db
       .update(wikiPages)
       .set({
+        slug,
         title: input.title,
         content: input.content,
         // 재수집 반복으로 무한히 자라지 않도록 최근 50개만 유지
@@ -55,13 +80,16 @@ async function upsertPage(
       })
       .where(eq(wikiPages.id, existing.id));
   } else {
-    await db.insert(wikiPages).values({ ...input, history: [entry] });
+    await db.insert(wikiPages).values({ ...input, slug, history: [entry] });
   }
-  // [[링크]] → wiki_links 재구축 (전량 교체)
-  await db.delete(wikiLinks).where(eq(wikiLinks.fromSlug, input.slug));
+  // [[링크]] → wiki_links 재구축. slug가 바뀌었으면 옛 slug의 링크도 정리한다.
+  if (oldSlug && oldSlug !== slug) {
+    await db.delete(wikiLinks).where(eq(wikiLinks.fromSlug, oldSlug));
+  }
+  await db.delete(wikiLinks).where(eq(wikiLinks.fromSlug, slug));
   const targets = parseWikiLinks(input.content);
   if (targets.length > 0) {
-    await db.insert(wikiLinks).values(targets.map((toSlug) => ({ fromSlug: input.slug, toSlug })));
+    await db.insert(wikiLinks).values(targets.map((toSlug) => ({ fromSlug: slug, toSlug })));
   }
 }
 
@@ -80,7 +108,14 @@ export async function generateWiki(
       : "(아직 수집된 평가 자료 없음)";
 
   const paperSlug = `paper-${slugify(paper.title ?? paperId)}`;
-  const [existingPaperPage] = await db.select().from(wikiPages).where(eq(wikiPages.slug, paperSlug));
+  // paper 페이지는 paperId로 조회 — 제목 변경(예: 이정표 실물화)으로 slug가 바뀌어도
+  // 기존 페이지를 찾아 갱신·rename한다(중복 paper 페이지 방지).
+  const [existingPaperPage] = await db
+    .select()
+    .from(wikiPages)
+    .where(and(eq(wikiPages.paperId, paperId), eq(wikiPages.type, "paper")))
+    .orderBy(desc(wikiPages.updatedAt))
+    .limit(1);
 
   // 전체 프롬프트를 60K 예산 안에 맞춘다 — 본문 캡만 60K면 인용 블록·기존 페이지가 얹혀
   // ollama num_ctx를 넘고, 서버가 앞(본문 서두)부터 잘라먹는다 (플랜 2 E2E에서 실측된 버그 계열)
@@ -113,6 +148,7 @@ export async function generateWiki(
     db,
     { slug: paperSlug, type: "paper", title: paper.title ?? "(제목 미상)", content: callA.text.trim(), paperId },
     `논문 ingestion (${callA.provider}/${callA.model})`,
+    { byId: existingPaperPage?.id },
   );
 
   // 호출 B: 논문 페이지가 링크한 개념/엔티티 중 갱신·생성할 페이지 (기존 후보 내용 포함)
@@ -154,6 +190,7 @@ export async function generateWiki(
       db,
       { slug: slugify(p.slug), type: p.type, title: p.title, content: p.content, paperId: null },
       `"${paper.title ?? paperId}" ingestion (${callB.provider}/${callB.model})`,
+      { bySlug: true },
     );
   }
 

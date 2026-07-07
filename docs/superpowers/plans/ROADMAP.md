@@ -9,7 +9,8 @@
 | 1 | `2026-07-04-plan-1-foundation.md` | Next.js 스캐폴드, Postgres+Drizzle, PDF 업로드, 텍스트 추출, arXiv/S2 메타데이터 파이프라인, 라이브러리 UI | 작성됨 |
 | 2 | `2026-07-04-plan-2-viewer.md` | PDF.js 뷰어, react-pdf-highlighter 하이라이트/코멘트, 하이라이트 기반 AI 질문 (`src/llm/` 프로바이더 추상화: claude|ollama 전환) | 구현 완료 |
 | 3 | `2026-07-05-plan-3-wiki.md` | 카파시 패턴 위키: 스키마 문서, ingestion 시 위키 갱신(claude\|ollama 전환), 평가 수집(S2 인용 컨텍스트→"평가와 반향"), 위키 UI(index/개념/엔티티/백링크), activity_log, S2 백오프+재시도 | 구현 완료 |
-| 4 | plan-4-graph-timeline (미작성) | 임베딩(Ollama)+pgvector, 엣지 3종(인용/유사/위키), 그래프 뷰, 히스토리 타임라인 + 이정표 시드(튜링 1950~) | 대기 |
+| 4 | `2026-07-06-plan-4-graph-timeline.md` | 임베딩(Ollama, jsonb+JS 코사인), 엣지 3종(인용/유사/위키), 그래프 뷰, 히스토리 타임라인 + 이정표 시드(튜링 1950~) | 구현 완료 |
+| 4.1 | `2026-07-07-milestone-hydration.md` | 이정표 PDF 실물화: arXiv 있는 11개 부팅 시 자동(fetch_pdf 스텝), arXiv 없는 6개 지정 업로드. 위키 paperId 기준 upsert(중복 방지) | 구현 완료 |
 | 5 | plan-5-sharing (미작성) | Auth.js Google 로그인 + 초대 화이트리스트, Cloudflare Tunnel 공유, 하이라이트 작성자 구분 | 대기 |
 
 플랜 2~5는 직전 플랜 완료 후 그 시점의 코드베이스를 기준으로 작성한다.
@@ -69,11 +70,13 @@
 
 ## 플랜 4 최종 리뷰에서 나온 백로그 (E2E·통합 리뷰 관찰)
 
-- **이정표↔업로드 중복 병합** (우선순위 높음): 시드된 이정표(예: GPT-3 arXiv 2005.14165)를
-  사용자가 실제 업로드하면 같은 arxivId의 papers 레코드가 2개(milestone+uploaded) 생겨
-  그래프에 2노드·타임라인에 2점으로 표시된다. metadata 스텝에 `TODO(dup)` 주석 있음.
-  최소 방어(needs_review 배지 또는 kind 승격) 후, 근본책은 arxivId partial unique + upsert 승격.
-  wiki 페이지 slug도 갈림(milestone은 "(GPT-3)" 접미사 포함) — 병합 시 함께 해결.
+- **이정표↔업로드 중복 병합** (우선순위 높음, *부분 완화 2026-07-07*): 시드된 이정표(예: GPT-3
+  arXiv 2005.14165)를 사용자가 *일반 업로드*로 올리면 여전히 같은 arxivId의 papers 레코드가
+  2개(milestone+uploaded) 생겨 그래프 2노드·타임라인 2점으로 표시된다. metadata 스텝에
+  `TODO(dup)` 주석 있음. 근본책은 arxivId partial unique + upsert 승격.
+  - *완화된 부분*: **이정표 지정 업로드**(milestone-hydration) 경로는 기존 레코드에 PDF를 붙여
+    중복을 원천 차단한다. 또 위키 생성이 이제 slug 충돌 시 접미사로 유일화해(하이재킹·throw 방지)
+    두 페이지를 보존한다(src/wiki/generate.ts, `paper-{slug}-{paperId}`). 병합 시 이 접미사 페이지도 정리 대상.
 - **파이프라인 통합 테스트 구멍**: 개별 스텝은 커버되나 makeSteps 전체 체인
   (extract→…→graph) 수렴과 중복 시나리오의 E2E 단위 테스트 없음 — 회귀 방지용 추가.
 - **embed/graph 실패 시 파이프라인 정지**: embed 3회 실패(Ollama 다운)하면 마지막 문장인
@@ -82,7 +85,25 @@
   embed/graph 본문을 try/catch로 감싸 항상 enqueue하는 편이 스펙 의도에 부합.
 - **엣지 굵기 스케일**: wiki 엣지 weight(공유 개념 수)에 UI 상한 없음 — 페이지 많아지면
   굵기 폭주. graph-client linkWidth에 Math.min 또는 log 스케일.
-- **이정표 그래프 고립**: 이정표는 임베딩·s2Id가 없어 semantic/citation 엣지를 못 만들고
-  wiki 공동참조만 연결 통로 — 대부분 고립점으로 뜸. 시드에 s2Id/임베딩 부여 검토.
+- **이정표 그래프 고립** (*부분 해소 2026-07-07*): arXiv 있는 이정표 11개는 milestone-hydration으로
+  실물화되면 임베딩·s2Id를 얻어 semantic/citation 엣지가 생긴다. arXiv 없는 6개(튜링·퍼셉트론 등)는
+  지정 업로드 전까지 여전히 고립점. 자동 실물화가 아직 안 돈 상태(부팅 직후)에서도 잠시 고립.
 - **미사용 topKSimilar**: `src/embeddings/store.ts`의 topKSimilar가 현재 호출처 없음
   (edges는 자체 semantic 구현) — 죽은 코드면 제거, 쓸 데 있으면 연결.
+
+## milestone-hydration(4.1) 리뷰에서 나온 백로그
+
+- **fetch_pdf 실물화의 미세 크래시 틈**: fetch_pdf가 PDF 저장에는 성공했으나 extract enqueue
+  직전 크래시하면, 재부팅 시 pdfPath가 이미 있어 fetch_pdf를 다시 안 넣고 extract도 안 걸려 정지.
+  기존 업로드 파이프라인에도 동형으로 존재. resetStaleJobs/수동 재트리거로 커버되나 근본 해결 아님.
+- **rename 시 inbound backlink stale**: 위키 paper 페이지 slug가 바뀌면(실물화) 그 페이지를
+  `toSlug`로 가리키던 다른 페이지의 wiki_links가 옛 slug를 가리켜 잠시 끊긴다. 링크 대상이
+  사람이 읽는 title-slug이고 paper 페이지는 링크 *대상*이 드물어 실효 영향은 작음(재생성 시 자가치유).
+- **graph/edges.ts 주석 드리프트**: `wikiCorefEdges`의 "제목 변경으로 중복 페이지가 남을 수 있어
+  최신 하나를 고른다" 주석이 이제 paperId 기준 rename과 어긋남 — 두 파일의 멘탈모델 정합화 필요.
+- **arXiv 없는 이정표 자동 수집 미지원**: 6개(튜링·퍼셉트론·역전파·LSTM·AlexNet·GPT-2)는
+  arXiv에 없어 지정 업로드로만 실물화 가능. Nature/S2 등 외부 URL 수집은 저작권·파서 안정성으로 제외.
+- **자동/수동 실물화 경쟁 → 이중 extract**: fetch_pdf 잡이 아직 pending/백오프 중일 때 사용자가
+  같은 이정표에 지정 업로드하면(AttachPdf UI는 pdfPath 없으면 계속 노출), attach가 extract를
+  넣고 이후 fetch_pdf가 pdfPath 이미 있음을 보고 두 번째 extract를 넣는다. 단일 워커라 순차
+  실행되고 하위 스텝이 전량교체/upsert/rebuild라 데이터는 자가치유(중복 LLM 위키 생성 1회 낭비뿐).

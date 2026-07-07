@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import os from "node:os";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { papers, ingestJobs, paperReception } from "@/db/schema";
@@ -11,7 +12,7 @@ const ITEMS: ReceptionItem[] = [
 ];
 
 function stepsWith(citations: (s2Id: string, limit: number) => Promise<ReceptionItem[]>) {
-  return makeSteps({ extractPdf: vi.fn(), resolve: vi.fn(), citations, embed: vi.fn() });
+  return makeSteps({ extractPdf: vi.fn(), resolve: vi.fn(), citations, embed: vi.fn(), fetchPdf: vi.fn(), storageDir: os.tmpdir() });
 }
 
 describe("reception step", () => {

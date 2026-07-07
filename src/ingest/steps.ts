@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import path from "node:path";
 import { eq } from "drizzle-orm";
 import { papers, authors, paperAuthors, ingestJobs, paperReception } from "@/db/schema";
 import type { Db } from "@/db/client";
@@ -10,12 +11,15 @@ import { generateWiki } from "@/wiki/generate";
 import { embed as embedText } from "@/embeddings/model";
 import { upsertEmbedding } from "@/embeddings/store";
 import { rebuildEdgesForPaper } from "@/graph/edges";
+import { fetchArxivPdf } from "./fetch-pdf";
 
 type StepDeps = {
   extractPdf: typeof extractPdfText;
   resolve: (firstPage: string) => Promise<PaperMeta | null>;
   citations: (s2Id: string, limit: number) => Promise<ReceptionItem[]>;
   embed: (text: string) => Promise<number[]>;
+  fetchPdf: (arxivId: string) => Promise<Uint8Array>;
+  storageDir: string;
 };
 
 const RECEPTION_LIMIT = 30; // S2 무료 레이트리밋과 프롬프트 크기의 균형 (영향력 인용 우선 상위 N)
@@ -26,9 +30,29 @@ export function makeSteps(
     resolve: resolveMetadata,
     citations: s2CitationContexts,
     embed: embedText,
+    fetchPdf: fetchArxivPdf,
+    storageDir: process.env.STORAGE_DIR ?? path.join(process.cwd(), "storage", "pdfs"),
   },
 ) {
   return {
+    async fetch_pdf(db: Db, paperId: string) {
+      const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
+      if (!paper) throw new Error(`paper ${paperId} not found`);
+      // 이미 실물화됨 — 다운로드 스킵(재부팅/중복 잡 idempotent). 곧바로 extract로.
+      if (!paper.pdfPath) {
+        if (!paper.arxivId) throw new Error(`paper ${paperId} has no arxivId to fetch`);
+        const bytes = await deps.fetchPdf(paper.arxivId);
+        await fs.mkdir(deps.storageDir, { recursive: true });
+        const pdfPath = path.join(deps.storageDir, `${paperId}.pdf`);
+        await fs.writeFile(pdfPath, bytes);
+        // 이정표는 seed 시 status="ready"였다 — 실물화 파이프라인이 도는 동안은 processing으로
+        // 되돌려 UI가 "완료"로 오표시하지 않게 한다(수동 attachPdfToPaper와 동일 처리).
+        await db.update(papers).set({ pdfPath, status: "processing" }).where(eq(papers.id, paperId));
+      }
+      // 반드시 이 스텝의 마지막 문장 — 재시도 시 extract 잡 중복 생성 방지
+      await db.insert(ingestJobs).values({ paperId, step: "extract" });
+    },
+
     async extract(db: Db, paperId: string) {
       const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
       if (!paper?.pdfPath) throw new Error(`paper ${paperId} has no pdfPath`);

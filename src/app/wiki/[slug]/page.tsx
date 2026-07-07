@@ -2,8 +2,9 @@ import Link from "next/link";
 import { eq } from "drizzle-orm";
 import ReactMarkdown from "react-markdown";
 import { db } from "@/db/client";
-import { wikiPages, wikiLinks } from "@/db/schema";
+import { wikiPages, wikiLinks, papers } from "@/db/schema";
 import { wikiLinksToMarkdown } from "@/wiki/render";
+import { AttachPdf } from "./attach-pdf";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,13 @@ export default async function WikiPage(props: { params: Promise<{ slug: string }
     .from(wikiLinks)
     .innerJoin(wikiPages, eq(wikiLinks.fromSlug, wikiPages.slug))
     .where(eq(wikiLinks.toSlug, decoded));
+
+  // 연결된 논문이 PDF 없는 이정표면 지정 업로드 UI를 노출한다.
+  const attachable =
+    page?.type === "paper" && page.paperId
+      ? (await db.select().from(papers).where(eq(papers.id, page.paperId)))[0]
+      : undefined;
+  const showAttach = attachable?.kind === "milestone" && !attachable.pdfPath;
 
   return (
     <main style={{ maxWidth: 760, margin: "0 auto", padding: "1rem" }}>
@@ -31,6 +39,7 @@ export default async function WikiPage(props: { params: Promise<{ slug: string }
           <p style={{ fontSize: 12, color: "#999" }}>
             {page.type} · 수정 {page.history.length}회 · 최근 {page.updatedAt.toISOString().slice(0, 10)}
           </p>
+          {showAttach && attachable && <AttachPdf paperId={attachable.id} />}
           <article>
             <ReactMarkdown>{wikiLinksToMarkdown(page.content)}</ReactMarkdown>
           </article>

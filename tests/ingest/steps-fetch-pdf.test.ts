@@ -1,0 +1,59 @@
+import { describe, it, expect, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { eq } from "drizzle-orm";
+import { createTestDb } from "../helpers/db";
+import { makeSteps } from "@/ingest/steps";
+import { papers, ingestJobs } from "@/db/schema";
+
+function makeDeps(overrides: Partial<Parameters<typeof makeSteps>[0]> = {}) {
+  return {
+    extractPdf: vi.fn(),
+    resolve: vi.fn(),
+    citations: vi.fn(),
+    embed: vi.fn(),
+    fetchPdf: vi.fn().mockResolvedValue(new Uint8Array([0x25, 0x50, 0x44, 0x46])),
+    storageDir: fs.mkdtempSync(path.join(os.tmpdir(), "pw-fetch-")),
+    ...overrides,
+  };
+}
+
+describe("fetch_pdf 스텝", () => {
+  it("pdfPath 없으면 다운로드→pdfPath 저장→extract enqueue", async () => {
+    const db = await createTestDb();
+    const [p] = await db
+      .insert(papers)
+      .values({ kind: "milestone", arxivId: "2005.14165", status: "ready" })
+      .returning();
+    const deps = makeDeps();
+    const steps = makeSteps(deps);
+    await steps.fetch_pdf(db, p.id);
+    expect(deps.fetchPdf).toHaveBeenCalledWith("2005.14165");
+    const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(after.pdfPath).toBeTruthy();
+    expect(fs.existsSync(after.pdfPath!)).toBe(true);
+    expect(after.status).toBe("processing"); // seed의 ready → 실물화 중 processing으로 되돌림
+    const [job] = await db.select().from(ingestJobs).where(eq(ingestJobs.paperId, p.id));
+    expect(job.step).toBe("extract");
+  });
+
+  it("pdfPath 이미 있으면 다운로드 스킵하고 extract만 enqueue", async () => {
+    const db = await createTestDb();
+    const [p] = await db
+      .insert(papers)
+      .values({ kind: "milestone", arxivId: "2005.14165", pdfPath: "/tmp/already.pdf" })
+      .returning();
+    const deps = makeDeps();
+    await makeSteps(deps).fetch_pdf(db, p.id);
+    expect(deps.fetchPdf).not.toHaveBeenCalled();
+    const [job] = await db.select().from(ingestJobs).where(eq(ingestJobs.paperId, p.id));
+    expect(job.step).toBe("extract");
+  });
+
+  it("arxivId 없으면 throw", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ kind: "milestone" }).returning();
+    await expect(makeSteps(makeDeps()).fetch_pdf(db, p.id)).rejects.toThrow(/arxivId/);
+  });
+});

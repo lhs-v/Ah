@@ -28,34 +28,18 @@
 
 ---
 
-## Task 1: schema.ts에 fetch_pdf step enum 추가
+## Task 1: (Task 3에 병합됨)
 
-**Files:**
-- Modify: `src/db/schema.ts:42`
+**실행 중 발견:** `ingest_jobs.step` enum을 넓히면 `queue.ts`의 `registry[job.step]`
+인덱싱과 `steps` 객체 타입이 즉시 깨진다(`fetch_pdf` 미구현). 따라서 enum 확장은
+`fetch_pdf` 스텝 구현과 **같은 커밋**이어야 tsc-green을 유지한다. Task 1의 enum 변경을
+Task 3으로 흡수했다.
 
-- [ ] **Step 1: enum 확장**
-
-`src/db/schema.ts`의 `ingestJobs` 정의에서 `step` 줄을 찾아 `"fetch_pdf"`를 맨 앞에 추가한다:
-
-```ts
-  step: text("step", { enum: ["fetch_pdf", "extract", "metadata", "embed", "reception", "graph", "wiki"] }).notNull(),
-```
-
-- [ ] **Step 2: 빈 마이그레이션 확인 (DDL 불필요 증명)**
-
-Run: `cd C:/Claude/Ah && npm run db:generate`
-Expected: "No schema changes, nothing to migrate" 또는 빈 diff. **새 .sql 파일이 생성되면 삭제한다** — step은 text 컬럼이라 DB 변경이 없어야 정상. 만약 무언가 생성되면 `git status`로 확인 후 되돌린다.
-
-- [ ] **Step 3: 타입 체크**
-
-Run: `cd C:/Claude/Ah && npx tsc --noEmit`
-Expected: PASS (기존 코드가 새 enum 값을 안 써도 union 확장은 하위호환).
-
-- [ ] **Step 4: Commit**
-
-```bash
-cd C:/Claude/Ah && git add src/db/schema.ts && git commit -m "feat: ingest_jobs.step에 fetch_pdf 추가 (TS enum만, DDL 불필요)"
-```
+**또한 발견:** `db:generate`가 0004 스냅샷 메타의 `edges.checkConstraints` 누락 때문에
+`edges_ordered` CHECK 재생성 유령 diff를 만들었다. 이는 step 변경과 무관한 기존 결함으로,
+0004 스냅샷을 실제 DB와 일치시켜 **선행 커밋으로 해소함**
+(`fix(drizzle): 0004 스냅샷에 누락된 edges_ordered CHECK 제약 기록`). step enum 변경
+자체는 DDL을 만들지 않음(빈 diff)이 확인됨.
 
 ---
 
@@ -127,12 +111,26 @@ cd C:/Claude/Ah && git add src/ingest/fetch-pdf.ts tests/ingest/fetch-pdf.test.t
 
 ---
 
-## Task 3: fetch_pdf 파이프라인 스텝
+## Task 3: fetch_pdf 파이프라인 스텝 (+ enum 확장, Task 1 흡수)
 
 **Files:**
+- Modify: `src/db/schema.ts:42` (Task 1에서 흡수 — step enum에 `"fetch_pdf"` 추가)
 - Modify: `src/ingest/steps.ts`
-- Modify: `src/ingest/queue.ts:6-9` (StepRegistry 타입)
+- Modify: `src/ingest/queue.ts:6-9` (StepRegistry 타입에 `"fetch_pdf"`)
 - Test: `tests/ingest/steps-fetch-pdf.test.ts`
+
+**의존성:** Task 2(fetchArxivPdf)가 먼저 완료돼 있어야 한다(steps.ts가 import).
+
+**중요 — 한 커밋으로:** enum 확장(schema)·StepRegistry 타입(queue)·fetch_pdf 스텝 구현
+(steps)은 서로 타입으로 얽혀 있어 **반드시 같은 커밋**으로 넣어야 각 커밋이 tsc-green을
+유지한다. schema.ts의 step 줄을 다음으로 바꾼다(맨 앞에 `"fetch_pdf"`):
+
+```ts
+  step: text("step", { enum: ["fetch_pdf", "extract", "metadata", "embed", "reception", "graph", "wiki"] }).notNull(),
+```
+
+(주의: 이 enum은 순수 TS 타입 힌트이며 DB DDL이 없다 — `db:generate`를 돌리지 말 것.
+0004 스냅샷 CHECK 정합성은 이미 선행 커밋으로 해소됨.)
 
 - [ ] **Step 1: 실패하는 테스트 작성**
 
@@ -281,7 +279,7 @@ Expected: PASS (3 tests), tsc PASS.
 - [ ] **Step 8: Commit**
 
 ```bash
-cd C:/Claude/Ah && git add src/ingest/steps.ts src/ingest/queue.ts tests/ingest/steps-fetch-pdf.test.ts && git commit -m "feat: fetch_pdf 파이프라인 스텝 (arXiv 다운로드→extract)"
+cd C:/Claude/Ah && git add src/db/schema.ts src/ingest/steps.ts src/ingest/queue.ts tests/ingest/steps-fetch-pdf.test.ts && git commit -m "feat: fetch_pdf 파이프라인 스텝 + step enum 확장 (arXiv 다운로드→extract)"
 ```
 
 ---
