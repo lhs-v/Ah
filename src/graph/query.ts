@@ -16,16 +16,18 @@ export type GraphLink = { source: string; target: string; type: string; weight: 
 export type Graph = { nodes: GraphNode[]; links: GraphLink[] };
 
 export async function loadGraph(db: Db): Promise<Graph> {
-  const paperRows = await db
-    .select({ id: papers.id, title: papers.title, kind: papers.kind, pub: papers.publicationDate })
-    .from(papers);
-  const edgeRows = await db.select().from(edges);
-
-  // 노드별 reception 수 (한 번의 group by)
-  const receptionRows = await db
-    .select({ paperId: paperReception.paperId, n: sql<number>`count(*)::int` })
-    .from(paperReception)
-    .groupBy(paperReception.paperId);
+  // 서로 독립적인 세 조회 — 병렬 실행
+  const [paperRows, edgeRows, receptionRows] = await Promise.all([
+    db
+      .select({ id: papers.id, title: papers.title, kind: papers.kind, pub: papers.publicationDate })
+      .from(papers),
+    db.select().from(edges),
+    // 노드별 reception 수 (한 번의 group by). ::int로 캐스트해 postgres-js가 bigint/문자열이 아닌 number 반환.
+    db
+      .select({ paperId: paperReception.paperId, n: sql<number>`count(*)::int` })
+      .from(paperReception)
+      .groupBy(paperReception.paperId),
+  ]);
   const receptionMap = new Map(receptionRows.map((r) => [r.paperId, r.n]));
 
   // 노드별 degree (엣지 양끝 카운트)
