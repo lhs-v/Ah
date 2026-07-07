@@ -86,6 +86,7 @@ export default function GraphClient({ graph }: { graph: Graph }) {
           l.type === "semantic" ? Math.max(1, (l.weight ?? 50) / 40) : Math.max(1, (l.weight ?? 1))
         }
         linkLabel={(l: { type?: string; weight?: number }) => {
+          // semantic weight는 코사인 유사도×100 정수(edges.ts) — /100으로 0~1 유사도 복원
           if (l.type === "semantic") return `의미 유사 · 유사도 ${((l.weight ?? 0) / 100).toFixed(2)}`;
           if (l.type === "citation") return `인용 · 가중치 ${l.weight ?? 1}`;
           return `위키 공동참조 · 공유 개념 ${l.weight ?? 1}`;

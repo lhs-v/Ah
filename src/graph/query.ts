@@ -12,6 +12,8 @@ export type GraphNode = {
   reception: number; // paper_reception 수 (학문적 반향 → 색 농도)
   alias: string; // 라벨에 쓸 짧은 별칭
 };
+// weight 의미는 type별로 다르다: semantic=코사인 유사도×100 정수(0~100),
+// citation=인용 의도 가중치(1~3), wiki=공유 개념 수. (src/graph/edges.ts 참조)
 export type GraphLink = { source: string; target: string; type: string; weight: number };
 export type Graph = { nodes: GraphNode[]; links: GraphLink[] };
 
