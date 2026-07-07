@@ -28,6 +28,8 @@ function receptionColor(reception: number, max: number): string {
 export default function GraphClient({ graph }: { graph: Graph }) {
   const router = useRouter();
   const fgRef = useRef<any>(null);
+  // dynamic(ssr:false)로 ForceGraph2D가 늦게 마운트되므로, ref가 채워지면 effect를 재실행시키는 플래그
+  const [fgReady, setFgReady] = useState(false);
   const [enabled, setEnabled] = useState<Record<string, boolean>>({
     citation: true,
     semantic: true,
@@ -80,7 +82,8 @@ export default function GraphClient({ graph }: { graph: Graph }) {
     );
     // 힘을 바꿨으니 시뮬레이션을 다시 데운다
     fg.d3ReheatSimulation?.();
-  }, [graph]);
+    // fgReady: dynamic import로 ref가 첫 effect 이후에 채워지므로, 채워지면 재실행되도록 dep에 포함
+  }, [graph, fgReady]);
 
   return (
     <div style={{ flex: 1, position: "relative" }}>
@@ -102,7 +105,10 @@ export default function GraphClient({ graph }: { graph: Graph }) {
         </div>
       </div>
       <ForceGraph2D
-        ref={fgRef}
+        ref={(el: any) => {
+          fgRef.current = el;
+          if (el) setFgReady(true); // ref가 채워지면 힘 적용 effect를 트리거
+        }}
         graphData={filtered}
         nodeLabel={(n: { title?: string; year?: string | null; degree?: number; reception?: number }) =>
           `${n.title ?? ""}${n.year ? ` (${n.year})` : ""} — 연결 ${n.degree ?? 0} · 반향 ${n.reception ?? 0}`
