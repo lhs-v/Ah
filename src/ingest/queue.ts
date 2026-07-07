@@ -10,8 +10,9 @@ export type StepRegistry = Record<
 
 const MAX_ATTEMPTS = 3;
 const BACKOFF_BASE_MS = 30_000;
-// extract/metadata 실패만 논문을 failed로 만든다 — reception/wiki 실패는 등록을 막지 않는다 (스펙 §8)
-const PAPER_CRITICAL_STEPS = new Set(["extract", "metadata"]);
+// 이 스텝들의 영구 실패는 논문을 failed로 만든다(본문 자체를 못 만든 상태) — reception/wiki 실패는 등록을 막지 않는다 (스펙 §8).
+// fetch_pdf도 포함: arXiv 이정표는 PDF를 못 받으면 본문이 없어 처리 자체가 불가하므로 UI에 failed로 노출돼야 한다.
+export const PAPER_CRITICAL_STEPS = new Set(["fetch_pdf", "extract", "metadata"]);
 
 export async function resetStaleJobs(db: Db): Promise<void> {
   // 단일 프로세스 앱: 기동 시점에 running인 잡은 전부 크래시 잔재다

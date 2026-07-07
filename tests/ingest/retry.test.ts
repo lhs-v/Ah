@@ -18,6 +18,15 @@ describe("retryPaper", () => {
     expect(p.status).toBe("processing"); // extract/metadata 재시도 → processing
   });
 
+  it("fetch_pdf 재시도는 논문을 processing으로 되돌린다", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ kind: "milestone", status: "failed" }).returning();
+    await db.insert(ingestJobs).values({ paperId: paper.id, step: "fetch_pdf", status: "failed", attempts: 3, error: "403" });
+    await retryPaper(db, paper.id);
+    const [p] = await db.select().from(papers);
+    expect(p.status).toBe("processing"); // fetch_pdf는 본문 생성 스텝 → processing 복원
+  });
+
   it("reception/wiki만 실패한 ready 논문은 ready를 유지한다", async () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({ status: "ready" }).returning();

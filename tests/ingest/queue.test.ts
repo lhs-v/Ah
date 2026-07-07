@@ -66,6 +66,21 @@ describe("runNextJob", () => {
     expect(p.status).toBe("failed");
   });
 
+  it("fetch_pdf 3회 실패하면 논문도 failed (본문 없이 갇히지 않음)", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ kind: "milestone", arxivId: "9999.99999" }).returning();
+    await db.insert(ingestJobs).values({ paperId: paper.id, step: "fetch_pdf", attempts: 2 });
+    const registry = {
+      fetch_pdf: vi.fn(async () => { throw new Error("HTTP 403"); }),
+      extract: vi.fn(), metadata: vi.fn(), embed: vi.fn(), reception: vi.fn(), graph: vi.fn(), wiki: vi.fn(),
+    } as unknown as StepRegistry;
+    await runNextJob(db, registry);
+    const [job] = await db.select().from(ingestJobs);
+    expect(job.status).toBe("failed");
+    const [p] = await db.select().from(papers);
+    expect(p.status).toBe("failed"); // fetch_pdf는 critical → 논문도 failed로 노출
+  });
+
   it("run_after가 미래인 잡은 집지 않는다", async () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({}).returning();
