@@ -25,7 +25,8 @@ describe("nodeAlias", () => {
     expect(nodeAlias("(제목 미상)")).toBe("(미상)");
   });
 
-  it("괄호 안이 너무 길면(설명형) 별칭으로 쓰지 않는다", () => {
-    expect(nodeAlias("Some Title (a long parenthetical explanation here)")).not.toContain("long parenthetical");
+  it("괄호 안이 너무 길면(설명형) 별칭으로 쓰지 않고 축약으로 폴백한다", () => {
+    // 13자 이상 괄호는 별칭이 아니라 부연설명 → 콜론/축약 규칙으로 폴백
+    expect(nodeAlias("Some Title (a long parenthetical explanation here)")).toBe("Some Title (a long…");
   });
 });
