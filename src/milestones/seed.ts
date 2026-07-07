@@ -177,9 +177,9 @@ export async function seedMilestones(db: Db): Promise<void> {
     const existing = m.arxivId
       ? await db.select().from(papers).where(eq(papers.arxivId, m.arxivId))
       : await db.select().from(papers).where(and(eq(papers.title, m.title), eq(papers.kind, "milestone")));
-    let paperId: string;
+    let paperRow: typeof papers.$inferSelect;
     if (existing.length > 0) {
-      paperId = existing[0].id;
+      paperRow = existing[0];
     } else {
       const [inserted] = await db
         .insert(papers)
@@ -192,8 +192,9 @@ export async function seedMilestones(db: Db): Promise<void> {
           venue: m.venue,
         })
         .returning();
-      paperId = inserted.id;
+      paperRow = inserted;
     }
+    const paperId = paperRow.id;
     const slug = milestoneSlug(m);
     const [existingPage] = await db.select().from(wikiPages).where(eq(wikiPages.slug, slug));
     if (!existingPage) {
@@ -208,8 +209,8 @@ export async function seedMilestones(db: Db): Promise<void> {
     }
     // 실물화: arxivId 있고 아직 pdfPath 없고 진행 중 잡이 없으면 fetch_pdf 큐잉.
     // pdfPath가 이미 있으면(이전 부팅 실물화 완료) 아무것도 안 함 → 재부팅 idempotent.
-    const [paperRow] = await db.select().from(papers).where(eq(papers.id, paperId));
-    if (paperRow?.arxivId && !paperRow.pdfPath) {
+    // paperRow는 위에서 찾거나 방금 insert한 행 그대로 — 재조회 불필요(단일 프로세스 부팅 루프).
+    if (paperRow.arxivId && !paperRow.pdfPath) {
       const active = await db
         .select()
         .from(ingestJobs)

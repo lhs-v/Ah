@@ -19,7 +19,8 @@ describe("seedMilestones 실물화 enqueue", () => {
     await seedMilestones(db);
     const noArxiv = await db.select().from(papers).where(and(eq(papers.kind, "milestone")));
     const noArxivIds = noArxiv.filter((p) => !p.arxivId).map((p) => p.id);
-    if (noArxivIds.length === 0) return;
+    // 초기 이정표(튜링 등)는 arXiv 이전 시대라 arxivId가 없다 — 이 케이스가 존재함을 명시적으로 보장
+    expect(noArxivIds.length).toBeGreaterThan(0);
     const jobs = await db.select().from(ingestJobs).where(inArray(ingestJobs.paperId, noArxivIds));
     expect(jobs.length).toBe(0);
   });
