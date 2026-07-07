@@ -1,4 +1,4 @@
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, and, desc } from "drizzle-orm";
 import { papers, paperReception, wikiPages, wikiLinks, activityLog } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { getProvider } from "@/llm";
@@ -40,13 +40,20 @@ async function upsertPage(
   db: Db,
   input: { slug: string; type: "paper" | "concept" | "entity"; title: string; content: string; paperId: string | null },
   note: string,
+  existingId?: string, // paper 페이지: paperId로 이미 찾은 기존 행. slug가 달라도 이 행을 rename.
 ) {
-  const [existing] = await db.select().from(wikiPages).where(eq(wikiPages.slug, input.slug));
+  const [bySlug] = await db.select().from(wikiPages).where(eq(wikiPages.slug, input.slug));
+  const existing =
+    existingId != null
+      ? (await db.select().from(wikiPages).where(eq(wikiPages.id, existingId)))[0]
+      : bySlug;
+  const oldSlug = existing?.slug;
   const entry = { at: new Date().toISOString(), note };
   if (existing) {
     await db
       .update(wikiPages)
       .set({
+        slug: input.slug,
         title: input.title,
         content: input.content,
         // 재수집 반복으로 무한히 자라지 않도록 최근 50개만 유지
@@ -57,7 +64,10 @@ async function upsertPage(
   } else {
     await db.insert(wikiPages).values({ ...input, history: [entry] });
   }
-  // [[링크]] → wiki_links 재구축 (전량 교체)
+  // [[링크]] → wiki_links 재구축. slug가 바뀌었으면 옛 slug의 링크도 정리한다.
+  if (oldSlug && oldSlug !== input.slug) {
+    await db.delete(wikiLinks).where(eq(wikiLinks.fromSlug, oldSlug));
+  }
   await db.delete(wikiLinks).where(eq(wikiLinks.fromSlug, input.slug));
   const targets = parseWikiLinks(input.content);
   if (targets.length > 0) {
@@ -80,7 +90,14 @@ export async function generateWiki(
       : "(아직 수집된 평가 자료 없음)";
 
   const paperSlug = `paper-${slugify(paper.title ?? paperId)}`;
-  const [existingPaperPage] = await db.select().from(wikiPages).where(eq(wikiPages.slug, paperSlug));
+  // paper 페이지는 paperId로 조회 — 제목 변경(예: 이정표 실물화)으로 slug가 바뀌어도
+  // 기존 페이지를 찾아 갱신·rename한다(중복 paper 페이지 방지).
+  const [existingPaperPage] = await db
+    .select()
+    .from(wikiPages)
+    .where(and(eq(wikiPages.paperId, paperId), eq(wikiPages.type, "paper")))
+    .orderBy(desc(wikiPages.updatedAt))
+    .limit(1);
 
   // 전체 프롬프트를 60K 예산 안에 맞춘다 — 본문 캡만 60K면 인용 블록·기존 페이지가 얹혀
   // ollama num_ctx를 넘고, 서버가 앞(본문 서두)부터 잘라먹는다 (플랜 2 E2E에서 실측된 버그 계열)
@@ -113,6 +130,7 @@ export async function generateWiki(
     db,
     { slug: paperSlug, type: "paper", title: paper.title ?? "(제목 미상)", content: callA.text.trim(), paperId },
     `논문 ingestion (${callA.provider}/${callA.model})`,
+    existingPaperPage?.id,
   );
 
   // 호출 B: 논문 페이지가 링크한 개념/엔티티 중 갱신·생성할 페이지 (기존 후보 내용 포함)
