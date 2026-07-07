@@ -39,7 +39,7 @@ export const paperAuthors = pgTable(
 export const ingestJobs = pgTable("ingest_jobs", {
   id: uuid("id").primaryKey().defaultRandom(),
   paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
-  step: text("step", { enum: ["extract", "metadata", "embed", "reception", "graph", "wiki"] }).notNull(),
+  step: text("step", { enum: ["fetch_pdf", "extract", "metadata", "embed", "reception", "graph", "wiki"] }).notNull(),
   status: text("status", { enum: ["pending", "running", "done", "failed"] })
     .notNull()
     .default("pending"),
