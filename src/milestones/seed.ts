@@ -1,5 +1,5 @@
-import { eq, and } from "drizzle-orm";
-import { papers, wikiPages } from "@/db/schema";
+import { eq, and, inArray } from "drizzle-orm";
+import { papers, wikiPages, ingestJobs } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { slugify } from "@/wiki/slug";
 
@@ -205,6 +205,19 @@ export async function seedMilestones(db: Db): Promise<void> {
         paperId,
         history: [{ at: new Date().toISOString(), note: "이정표 시드" }],
       });
+    }
+    // 실물화: arxivId 있고 아직 pdfPath 없고 진행 중 잡이 없으면 fetch_pdf 큐잉.
+    // pdfPath가 이미 있으면(이전 부팅 실물화 완료) 아무것도 안 함 → 재부팅 idempotent.
+    const [paperRow] = await db.select().from(papers).where(eq(papers.id, paperId));
+    if (paperRow?.arxivId && !paperRow.pdfPath) {
+      const active = await db
+        .select()
+        .from(ingestJobs)
+        .where(and(eq(ingestJobs.paperId, paperId), inArray(ingestJobs.status, ["pending", "running"])));
+      const hasActiveFetchOrExtract = active.some((j) => j.step === "fetch_pdf" || j.step === "extract");
+      if (!hasActiveFetchOrExtract) {
+        await db.insert(ingestJobs).values({ paperId, step: "fetch_pdf" });
+      }
     }
   }
 }
