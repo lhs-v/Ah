@@ -168,7 +168,12 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "edges_ordered": {
+          "name": "edges_ordered",
+          "value": "\"edges\".\"src_id\" <= \"edges\".\"dst_id\""
+        }
+      },
       "isRLSEnabled": false
     },
     "public.embeddings": {
