@@ -45,7 +45,9 @@ export function makeSteps(
         await fs.mkdir(deps.storageDir, { recursive: true });
         const pdfPath = path.join(deps.storageDir, `${paperId}.pdf`);
         await fs.writeFile(pdfPath, bytes);
-        await db.update(papers).set({ pdfPath }).where(eq(papers.id, paperId));
+        // 이정표는 seed 시 status="ready"였다 — 실물화 파이프라인이 도는 동안은 processing으로
+        // 되돌려 UI가 "완료"로 오표시하지 않게 한다(수동 attachPdfToPaper와 동일 처리).
+        await db.update(papers).set({ pdfPath, status: "processing" }).where(eq(papers.id, paperId));
       }
       // 반드시 이 스텝의 마지막 문장 — 재시도 시 extract 잡 중복 생성 방지
       await db.insert(ingestJobs).values({ paperId, step: "extract" });

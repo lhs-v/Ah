@@ -22,7 +22,10 @@ function makeDeps(overrides: Partial<Parameters<typeof makeSteps>[0]> = {}) {
 describe("fetch_pdf 스텝", () => {
   it("pdfPath 없으면 다운로드→pdfPath 저장→extract enqueue", async () => {
     const db = await createTestDb();
-    const [p] = await db.insert(papers).values({ kind: "milestone", arxivId: "2005.14165" }).returning();
+    const [p] = await db
+      .insert(papers)
+      .values({ kind: "milestone", arxivId: "2005.14165", status: "ready" })
+      .returning();
     const deps = makeDeps();
     const steps = makeSteps(deps);
     await steps.fetch_pdf(db, p.id);
@@ -30,6 +33,7 @@ describe("fetch_pdf 스텝", () => {
     const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
     expect(after.pdfPath).toBeTruthy();
     expect(fs.existsSync(after.pdfPath!)).toBe(true);
+    expect(after.status).toBe("processing"); // seed의 ready → 실물화 중 processing으로 되돌림
     const [job] = await db.select().from(ingestJobs).where(eq(ingestJobs.paperId, p.id));
     expect(job.step).toBe("extract");
   });

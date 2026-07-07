@@ -103,3 +103,7 @@
   최신 하나를 고른다" 주석이 이제 paperId 기준 rename과 어긋남 — 두 파일의 멘탈모델 정합화 필요.
 - **arXiv 없는 이정표 자동 수집 미지원**: 6개(튜링·퍼셉트론·역전파·LSTM·AlexNet·GPT-2)는
   arXiv에 없어 지정 업로드로만 실물화 가능. Nature/S2 등 외부 URL 수집은 저작권·파서 안정성으로 제외.
+- **자동/수동 실물화 경쟁 → 이중 extract**: fetch_pdf 잡이 아직 pending/백오프 중일 때 사용자가
+  같은 이정표에 지정 업로드하면(AttachPdf UI는 pdfPath 없으면 계속 노출), attach가 extract를
+  넣고 이후 fetch_pdf가 pdfPath 이미 있음을 보고 두 번째 extract를 넣는다. 단일 워커라 순차
+  실행되고 하위 스텝이 전량교체/upsert/rebuild라 데이터는 자가치유(중복 LLM 위키 생성 1회 낭비뿐).
