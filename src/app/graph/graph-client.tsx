@@ -1,9 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useRef, useEffect } from "react";
 import dynamic from "next/dynamic";
 import type { Graph } from "@/graph/query";
+import { forceCollide } from "d3-force-3d";
+import { forceConfig, linkDistance, nodeRadius } from "@/graph/force-config";
 
 // react-force-graph는 canvas 기반이라 SSR 불가
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
@@ -25,6 +27,9 @@ function receptionColor(reception: number, max: number): string {
 
 export default function GraphClient({ graph }: { graph: Graph }) {
   const router = useRouter();
+  const fgRef = useRef<any>(null);
+  // dynamic(ssr:false)로 ForceGraph2D가 늦게 마운트되므로, ref가 채워지면 effect를 재실행시키는 플래그
+  const [fgReady, setFgReady] = useState(false);
   const [enabled, setEnabled] = useState<Record<string, boolean>>({
     citation: true,
     semantic: true,
@@ -57,6 +62,29 @@ export default function GraphClient({ graph }: { graph: Graph }) {
     [graph, enabled],
   );
 
+  // 데이터 규모에 적응하는 d3-force 힘 설정 (밀집 완화: 반발↑·거리 가변·충돌 반경·중심 인력↓)
+  useEffect(() => {
+    const fg = fgRef.current;
+    if (!fg) return;
+    const cfg = forceConfig(graph.nodes.length);
+    // 반발(charge): 노드끼리 밀어냄
+    fg.d3Force("charge")?.strength(cfg.charge);
+    // 엣지 거리: 유사도 반비례(semantic) / 고정(그 외)
+    fg.d3Force("link")?.distance((l: { type?: string; weight?: number }) =>
+      linkDistance(l.weight ?? 0, l.type ?? ""),
+    );
+    // 중심 인력: 노드 많을수록 약하게
+    fg.d3Force("center")?.strength(cfg.centerStrength);
+    // 충돌: 노드 반지름 + 여백으로 겹침 방지 (없던 힘이라 새로 등록)
+    fg.d3Force(
+      "collide",
+      forceCollide((n: { degree?: number }) => nodeRadius(n.degree ?? 0) + cfg.collidePadding),
+    );
+    // 힘을 바꿨으니 시뮬레이션을 다시 데운다
+    fg.d3ReheatSimulation?.();
+    // fgReady: dynamic import로 ref가 첫 effect 이후에 채워지므로, 채워지면 재실행되도록 dep에 포함
+  }, [graph, fgReady]);
+
   return (
     <div style={{ flex: 1, position: "relative" }}>
       <div style={{ position: "absolute", zIndex: 1, top: 8, left: 8, background: "rgba(255,255,255,0.92)", padding: 8, borderRadius: 6, fontSize: 13, lineHeight: 1.6 }}>
@@ -77,6 +105,10 @@ export default function GraphClient({ graph }: { graph: Graph }) {
         </div>
       </div>
       <ForceGraph2D
+        ref={(el: any) => {
+          fgRef.current = el;
+          if (el) setFgReady(true); // ref가 채워지면 힘 적용 effect를 트리거
+        }}
         graphData={filtered}
         nodeLabel={(n: { title?: string; year?: string | null; degree?: number; reception?: number }) =>
           `${n.title ?? ""}${n.year ? ` (${n.year})` : ""} — 연결 ${n.degree ?? 0} · 반향 ${n.reception ?? 0}`
@@ -98,7 +130,7 @@ export default function GraphClient({ graph }: { graph: Graph }) {
         ) => {
           const x = n.x ?? 0;
           const y = n.y ?? 0;
-          const r = 4 + Math.sqrt(n.degree ?? 0) * 2.5; // 연결도 → 반지름
+          const r = nodeRadius(n.degree ?? 0); // 연결도 → 반지름 (force-config와 공유)
           // 채움: 반향 농도
           ctx.beginPath();
           ctx.arc(x, y, r, 0, 2 * Math.PI);
@@ -124,7 +156,7 @@ export default function GraphClient({ graph }: { graph: Graph }) {
           ctx: CanvasRenderingContext2D,
         ) => {
           // 커스텀 노드 렌더 시 클릭/hover 히트 영역을 노드 원과 동일하게 그려준다
-          const r = 4 + Math.sqrt(n.degree ?? 0) * 2.5;
+          const r = nodeRadius(n.degree ?? 0);
           ctx.beginPath();
           ctx.arc(n.x ?? 0, n.y ?? 0, r, 0, 2 * Math.PI);
           ctx.fillStyle = color;
