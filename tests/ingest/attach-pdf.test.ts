@@ -21,6 +21,7 @@ describe("attachPdfToPaper", () => {
     const [after] = rows;
     expect(after.pdfPath).toBeTruthy();
     expect(fs.existsSync(after.pdfPath!)).toBe(true);
+    expect(Array.from(fs.readFileSync(after.pdfPath!))).toEqual(Array.from(data)); // 실제 바이트가 저장됨
     expect(after.kind).toBe("milestone"); // kind 유지
     expect(after.status).toBe("processing"); // 파이프라인 진행 상태로
     const [job] = await db.select().from(ingestJobs).where(eq(ingestJobs.paperId, p.id));
