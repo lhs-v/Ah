@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean } from "drizzle-orm/pg-core";
 
 export const papers = pgTable("papers", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -17,6 +17,13 @@ export const papers = pgTable("papers", {
   firstPage: text("first_page"),
   fullText: text("full_text"),
   pages: jsonb("pages").$type<string[]>(),
+  // 이정표 지위 — kind(출처)와 분리된 단일 진실. 승인된 제안만 이 값을 바꾼다 (스펙 §3.3)
+  isMilestone: boolean("is_milestone").notNull().default(false),
+  // 코퍼스 큐레이션 메타 (업로드 논문은 전부 기본값 — 스펙 §3.5)
+  fields: jsonb("fields").$type<string[]>().notNull().default([]),
+  corpusAxis: text("corpus_axis", { enum: ["award", "impact", "direction", "trend"] }),
+  corpusReason: text("corpus_reason"),
+  org: text("org"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -146,3 +153,26 @@ export const edges = pgTable(
     check("edges_ordered", sql`${t.srcId} <= ${t.dstId}`),
   ],
 );
+
+// 이정표 전환 제안 (플랜 B가 생성·소비 — 스펙 §4.1). paperId nullable: add 제안은 승인 전 논문이 없다.
+export const milestoneProposals = pgTable("milestone_proposals", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  paperId: uuid("paper_id").references(() => papers.id, { onDelete: "cascade" }),
+  action: text("action", { enum: ["promote", "demote", "add"] }).notNull(),
+  status: text("status", { enum: ["pending", "approved", "rejected"] }).notNull().default("pending"),
+  llmReason: text("llm_reason").notNull(),
+  // 판정 시점 스냅숏 { degree, reception, nodeCount, corpusAxis? } / add는 { arxivId, title, year }
+  evidence: jsonb("evidence").$type<Record<string, unknown>>().notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  decidedAt: timestamp("decided_at"),
+});
+
+// 이정표 평가 런 (자동: ready +5 / 수동 버튼 — 스펙 §4.3)
+export const evaluationRuns = pgTable("evaluation_runs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  trigger: text("trigger", { enum: ["auto", "manual"] }).notNull(),
+  status: text("status", { enum: ["pending", "running", "done", "failed"] }).notNull().default("pending"),
+  stats: jsonb("stats").$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  finishedAt: timestamp("finished_at"),
+});
