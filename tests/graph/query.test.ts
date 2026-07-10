@@ -7,13 +7,13 @@ describe("loadGraph", () => {
   it("노드(논문)와 엣지를 함께 반환한다", async () => {
     const db = await createTestDb();
     const [a] = await db.insert(papers).values({ title: "A", kind: "uploaded" }).returning();
-    const [b] = await db.insert(papers).values({ title: "B", kind: "milestone" }).returning();
+    const [b] = await db.insert(papers).values({ title: "B", isMilestone: true }).returning();
     const [src, dst] = [a.id, b.id].sort();
     await db.insert(edges).values({ srcId: src, dstId: dst, type: "semantic", weight: 80 });
     const graph = await loadGraph(db);
     expect(graph.nodes).toHaveLength(2);
     expect(graph.nodes.find((n) => n.id === a.id)?.title).toBe("A");
-    expect(graph.nodes.find((n) => n.id === b.id)?.kind).toBe("milestone");
+    expect(graph.nodes.find((n) => n.id === b.id)?.isMilestone).toBe(true);
     expect(graph.links).toHaveLength(1);
     expect(graph.links[0]).toMatchObject({ source: src, target: dst, type: "semantic", weight: 80 });
   });
@@ -36,7 +36,7 @@ describe("loadGraph", () => {
   it("노드에 degree(연결도)·reception(반향수)·alias를 실어 보낸다", async () => {
     const { paperReception } = await import("@/db/schema");
     const db = await createTestDb();
-    const [a] = await db.insert(papers).values({ title: "BERT: Pre-training of X", kind: "milestone" }).returning();
+    const [a] = await db.insert(papers).values({ title: "BERT: Pre-training of X", isMilestone: true }).returning();
     const [b] = await db.insert(papers).values({ title: "Attention Is All You Need", kind: "uploaded" }).returning();
     const [c] = await db.insert(papers).values({ title: "Lonely Paper", kind: "uploaded" }).returning();
     // a-b 엣지 1개

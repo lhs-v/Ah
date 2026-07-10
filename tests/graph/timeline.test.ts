@@ -7,11 +7,11 @@ describe("loadTimeline", () => {
   it("출판일 오름차순으로 논문을 반환한다", async () => {
     const db = await createTestDb();
     await db.insert(papers).values({ title: "Newer", publicationDate: "2020-05", kind: "uploaded" });
-    await db.insert(papers).values({ title: "Older", publicationDate: "1950", kind: "milestone" });
+    await db.insert(papers).values({ title: "Older", publicationDate: "1950", isMilestone: true });
     const items = await loadTimeline(db);
     expect(items.map((i) => i.title)).toEqual(["Older", "Newer"]);
     expect(items[0].year).toBe(1950);
-    expect(items[0].kind).toBe("milestone");
+    expect(items[0].isMilestone).toBe(true);
   });
 
   it("출판일이 없는 논문은 제외한다 (타임라인에 배치 불가)", async () => {

@@ -6,7 +6,7 @@ import { nodeAlias } from "./node-alias";
 export type GraphNode = {
   id: string;
   title: string;
-  kind: string;
+  isMilestone: boolean; // 이정표 지위 (금테) — kind(출처)와 분리
   year: string | null;
   degree: number; // 이 노드에 붙은 엣지 수 (그래프 중심성 → 크기)
   reception: number; // paper_reception 수 (학문적 반향 → 색 농도)
@@ -21,7 +21,7 @@ export async function loadGraph(db: Db): Promise<Graph> {
   // 서로 독립적인 세 조회 — 병렬 실행
   const [paperRows, edgeRows, receptionRows] = await Promise.all([
     db
-      .select({ id: papers.id, title: papers.title, kind: papers.kind, pub: papers.publicationDate })
+      .select({ id: papers.id, title: papers.title, isMilestone: papers.isMilestone, pub: papers.publicationDate })
       .from(papers),
     db.select().from(edges),
     // 노드별 reception 수 (한 번의 group by). ::int로 캐스트해 postgres-js가 bigint/문자열이 아닌 number 반환.
@@ -45,7 +45,7 @@ export async function loadGraph(db: Db): Promise<Graph> {
       return {
         id: p.id,
         title,
-        kind: p.kind,
+        isMilestone: p.isMilestone,
         year: p.pub ? p.pub.slice(0, 4) : null,
         degree: degreeMap.get(p.id) ?? 0,
         reception: receptionMap.get(p.id) ?? 0,

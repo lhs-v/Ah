@@ -101,7 +101,7 @@ export default function GraphClient({ graph }: { graph: Graph }) {
         <hr style={{ margin: "6px 0", border: "none", borderTop: "1px solid #eee" }} />
         <div style={{ fontSize: 11, color: "#666" }}>
           크기=연결 수 · 색=반향(인용)<br />
-          테두리 <span style={{ color: "#f39c12" }}>■</span>이정표 <span style={{ color: "#888" }}>■</span>업로드
+          테두리 <span style={{ color: "#f39c12" }}>■</span>이정표 <span style={{ color: "#888" }}>■</span>일반
         </div>
       </div>
       <ForceGraph2D
@@ -124,7 +124,7 @@ export default function GraphClient({ graph }: { graph: Graph }) {
           return `위키 공동참조 · 공유 개념 ${l.weight ?? 1}`;
         }}
         nodeCanvasObject={(
-          n: { x?: number; y?: number; kind?: string; degree?: number; reception?: number; alias?: string },
+          n: { x?: number; y?: number; isMilestone?: boolean; degree?: number; reception?: number; alias?: string },
           ctx: CanvasRenderingContext2D,
           globalScale: number,
         ) => {
@@ -138,7 +138,7 @@ export default function GraphClient({ graph }: { graph: Graph }) {
           ctx.fill();
           // 테두리: kind
           ctx.lineWidth = 1.5;
-          ctx.strokeStyle = n.kind === "milestone" ? "#f39c12" : "#888";
+          ctx.strokeStyle = n.isMilestone ? "#f39c12" : "#888";
           ctx.stroke();
           // 라벨: 큰 노드만 상시
           if ((n.degree ?? 0) >= labelThreshold && n.alias) {

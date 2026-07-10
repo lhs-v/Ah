@@ -7,7 +7,7 @@ export type TimelineItem = {
   title: string;
   year: number;
   publicationDate: string;
-  kind: string;
+  isMilestone: boolean;
   venue: string | null;
 };
 
@@ -17,7 +17,7 @@ export async function loadTimeline(db: Db): Promise<TimelineItem[]> {
       id: papers.id,
       title: papers.title,
       pub: papers.publicationDate,
-      kind: papers.kind,
+      isMilestone: papers.isMilestone,
       venue: papers.venue,
     })
     .from(papers)
@@ -30,7 +30,7 @@ export async function loadTimeline(db: Db): Promise<TimelineItem[]> {
       title: r.title ?? "(제목 미상)",
       year: parseInt(r.pub!.slice(0, 4), 10),
       publicationDate: r.pub!,
-      kind: r.kind,
+      isMilestone: r.isMilestone,
       venue: r.venue,
     }));
 }

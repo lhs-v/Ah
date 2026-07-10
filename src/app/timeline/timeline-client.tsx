@@ -46,7 +46,7 @@ export default function TimelineClient({ items }: { items: TimelineItem[] }) {
           arr.map((it, idx) => {
             const cx = x(year);
             const cy = axisY - 20 - idx * rowHeight;
-            const color = it.kind === "milestone" ? "#f39c12" : "#3498db";
+            const color = it.isMilestone ? "#f39c12" : "#3498db";
             return (
               <g
                 key={it.id}
@@ -65,7 +65,7 @@ export default function TimelineClient({ items }: { items: TimelineItem[] }) {
       </svg>
       <p style={{ fontSize: 12, color: "#777" }}>
         <span style={{ color: "#f39c12" }}>●</span> 이정표 &nbsp;
-        <span style={{ color: "#3498db" }}>●</span> 업로드 논문 &nbsp;— 클릭하면 논문 페이지로 이동
+        <span style={{ color: "#3498db" }}>●</span> 일반 논문 &nbsp;— 클릭하면 논문 페이지로 이동
       </p>
     </div>
   );

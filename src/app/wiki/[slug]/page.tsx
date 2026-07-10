@@ -18,12 +18,12 @@ export default async function WikiPage(props: { params: Promise<{ slug: string }
     .innerJoin(wikiPages, eq(wikiLinks.fromSlug, wikiPages.slug))
     .where(eq(wikiLinks.toSlug, decoded));
 
-  // 연결된 논문이 PDF 없는 이정표면 지정 업로드 UI를 노출한다.
+  // 연결된 논문에 PDF가 없으면 지정 업로드 UI를 노출한다 (fetch_pdf 영구 실패 시 수동 구제 통로).
   const attachable =
     page?.type === "paper" && page.paperId
       ? (await db.select().from(papers).where(eq(papers.id, page.paperId)))[0]
       : undefined;
-  const showAttach = attachable?.kind === "milestone" && !attachable.pdfPath;
+  const showAttach = !!attachable && !attachable.pdfPath;
 
   return (
     <main style={{ maxWidth: 760, margin: "0 auto", padding: "1rem" }}>
