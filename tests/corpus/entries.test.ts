@@ -33,8 +33,8 @@ describe("CORPUS 데이터 무결성", () => {
     }
   });
 
-  // 큐레이션 완료(Task 8) 전 골격 단계의 하한. Task 8에서 90~120으로 강화한다.
-  it("최소 11편(재수록 구 이정표)을 담는다", () => {
-    expect(CORPUS.length).toBeGreaterThanOrEqual(11);
+  it("코퍼스는 90~120편이다 (스펙 §2: ~100±15)", () => {
+    expect(CORPUS.length).toBeGreaterThanOrEqual(90);
+    expect(CORPUS.length).toBeLessThanOrEqual(120);
   });
 });
