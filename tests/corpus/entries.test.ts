@@ -2,10 +2,12 @@ import { describe, it, expect } from "vitest";
 import { CORPUS } from "@/corpus/entries";
 
 describe("CORPUS 데이터 무결성", () => {
-  it("모든 항목에 arxivId가 있고 중복이 없다", () => {
+  it("모든 항목에 arxivId가 있고 arxivId·제목 중복이 없다", () => {
     const ids = CORPUS.map((c) => c.arxivId);
     expect(ids.every((id) => /^\d{4}\.\d{4,5}$/.test(id))).toBe(true);
     expect(new Set(ids).size).toBe(ids.length);
+    const titles = CORPUS.map((c) => c.title);
+    expect(new Set(titles).size).toBe(titles.length);
   });
 
   it("출판일은 YYYY-MM 형식이고 2013-01~2026-12 범위다", () => {

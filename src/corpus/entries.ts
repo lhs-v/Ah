@@ -120,7 +120,7 @@ export const CORPUS: CorpusEntry[] = [
   {
     title: "Learning Transferable Visual Models From Natural Language (CLIP)",
     arxivId: "2103.00020",
-    publicationDate: "2021-02",
+    publicationDate: "2021-02", // v1 2021-02-26 — 2103 번호는 arXiv 2월 마감 배치 탓, 오타 아님
     authors: "Alec Radford, et al.",
     venue: "ICML 2021",
     org: "OpenAI",
