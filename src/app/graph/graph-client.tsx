@@ -136,7 +136,7 @@ export default function GraphClient({ graph }: { graph: Graph }) {
           ctx.arc(x, y, r, 0, 2 * Math.PI);
           ctx.fillStyle = receptionColor(n.reception ?? 0, maxReception);
           ctx.fill();
-          // 테두리: kind
+          // 테두리: 이정표 지위(isMilestone)
           ctx.lineWidth = 1.5;
           ctx.strokeStyle = n.isMilestone ? "#f39c12" : "#888";
           ctx.stroke();
