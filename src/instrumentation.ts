@@ -2,8 +2,10 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs" && process.env.NEXT_PHASE !== "phase-production-build") {
     const { db } = await import("@/db/client");
     const { runNextJob, resetStaleJobs } = await import("@/ingest/queue");
-    const { seedMilestones } = await import("@/milestones/seed");
-    await seedMilestones(db); // idempotent — 이정표 논문/위키 페이지 보장
+    const { cleanupLegacyMilestones } = await import("@/corpus/cleanup");
+    const { seedCorpus } = await import("@/corpus/seed");
+    await cleanupLegacyMilestones(db); // 구 이정표 시드 정리 (일회성·idempotent — 코퍼스 안착 후 제거 가능)
+    await seedCorpus(db); // idempotent — 코퍼스 논문 보장 + fetch_pdf 실물화
     await resetStaleJobs(db);
     let running = false;
     setInterval(async () => {
