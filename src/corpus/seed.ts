@@ -1,0 +1,53 @@
+import { eq, and, inArray } from "drizzle-orm";
+import { papers, ingestJobs } from "@/db/schema";
+import type { Db } from "@/db/client";
+import { CORPUS } from "./entries";
+
+/** 코퍼스를 external 논문으로 시드하고 fetch_pdf로 실물화한다 (스펙 §3.4).
+ * arxivId로 idempotent. 스텁 위키 페이지는 만들지 않는다 — 파이프라인 wiki 스텝이 실물 기반으로 생성. */
+export async function seedCorpus(db: Db): Promise<void> {
+  for (const c of CORPUS) {
+    const existing = await db.select().from(papers).where(eq(papers.arxivId, c.arxivId));
+    let paperRow: typeof papers.$inferSelect;
+    if (existing.length > 0) {
+      paperRow = existing[0];
+      // 재수록(구 이정표 실물화분): 코퍼스 메타가 비어 있으면 백필. 상태·본문은 건드리지 않는다.
+      if (paperRow.corpusAxis === null) {
+        await db
+          .update(papers)
+          .set({ fields: c.fields, corpusAxis: c.axis, corpusReason: c.reason, org: c.org ?? null })
+          .where(eq(papers.id, paperRow.id));
+      }
+    } else {
+      const [inserted] = await db
+        .insert(papers)
+        .values({
+          kind: "external",
+          status: "processing", // fetch_pdf → extract → …가 채운다
+          title: c.title,
+          publicationDate: c.publicationDate,
+          arxivId: c.arxivId,
+          venue: c.venue,
+          fields: c.fields,
+          corpusAxis: c.axis,
+          corpusReason: c.reason,
+          org: c.org ?? null,
+        })
+        .returning();
+      paperRow = inserted;
+    }
+    // 실물화 큐잉 — seedMilestones의 재큐잉 가드 계승: pdfPath 있으면 스킵,
+    // 진행 중(fetch_pdf/extract) 잡이 있으면 스킵 → 재부팅 idempotent.
+    // paperRow는 위에서 찾거나 방금 insert한 행 그대로 — 재조회 불필요(단일 프로세스 부팅 루프).
+    if (!paperRow.pdfPath) {
+      const active = await db
+        .select()
+        .from(ingestJobs)
+        .where(and(eq(ingestJobs.paperId, paperRow.id), inArray(ingestJobs.status, ["pending", "running"])));
+      const hasActiveFetchOrExtract = active.some((j) => j.step === "fetch_pdf" || j.step === "extract");
+      if (!hasActiveFetchOrExtract) {
+        await db.insert(ingestJobs).values({ paperId: paperRow.id, step: "fetch_pdf" });
+      }
+    }
+  }
+}
