@@ -7,11 +7,13 @@ import { CORPUS } from "./entries";
  * arxivId로 idempotent. 스텁 위키 페이지는 만들지 않는다 — 파이프라인 wiki 스텝이 실물 기반으로 생성. */
 export async function seedCorpus(db: Db): Promise<void> {
   for (const c of CORPUS) {
+    // arxivId 유니크는 DB 제약이 아니라 entries 무결성 테스트가 보증 — 중복 행이 생기면 existing[0]은 임의 선택이다.
     const existing = await db.select().from(papers).where(eq(papers.arxivId, c.arxivId));
     let paperRow: typeof papers.$inferSelect;
     if (existing.length > 0) {
       paperRow = existing[0];
       // 재수록(구 이정표 실물화분): 코퍼스 메타가 비어 있으면 백필. 상태·본문은 건드리지 않는다.
+      // corpusAxis null = 미백필 센티널. 한 번 채워진 뒤 entries.ts를 수정해도 재동기화하지 않는다(선정 근거는 시드 시점 고정).
       if (paperRow.corpusAxis === null) {
         await db
           .update(papers)
