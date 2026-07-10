@@ -33,6 +33,12 @@ describe("CORPUS 데이터 무결성", () => {
     }
   });
 
+  it("direction 논문은 org가 필수다 (스펙 §3.1 — 방향성 추적)", () => {
+    for (const c of CORPUS.filter((c) => c.axis === "direction")) {
+      expect(c.org, `${c.title}에 org 누락`).toBeTruthy();
+    }
+  });
+
   it("코퍼스는 90~120편이다 (스펙 §2: ~100±15)", () => {
     expect(CORPUS.length).toBeGreaterThanOrEqual(90);
     expect(CORPUS.length).toBeLessThanOrEqual(120);
