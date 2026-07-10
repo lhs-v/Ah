@@ -68,7 +68,7 @@ describe("runNextJob", () => {
 
   it("fetch_pdf 3회 실패하면 논문도 failed (본문 없이 갇히지 않음)", async () => {
     const db = await createTestDb();
-    const [paper] = await db.insert(papers).values({ kind: "milestone", arxivId: "9999.99999" }).returning();
+    const [paper] = await db.insert(papers).values({ kind: "external", arxivId: "9999.99999" }).returning();
     await db.insert(ingestJobs).values({ paperId: paper.id, step: "fetch_pdf", attempts: 2 });
     const registry = {
       fetch_pdf: vi.fn(async () => { throw new Error("HTTP 403"); }),

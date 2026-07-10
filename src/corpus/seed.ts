@@ -38,7 +38,7 @@ export async function seedCorpus(db: Db): Promise<void> {
         .returning();
       paperRow = inserted;
     }
-    // 실물화 큐잉 — seedMilestones의 재큐잉 가드 계승: pdfPath 있으면 스킵,
+    // 실물화 큐잉 — 구 seedMilestones(현재 삭제됨)의 재큐잉 가드 방식 계승: pdfPath 있으면 스킵,
     // 진행 중(fetch_pdf/extract) 잡이 있으면 스킵 → 재부팅 idempotent.
     // paperRow는 위에서 찾거나 방금 insert한 행 그대로 — 재조회 불필요(단일 프로세스 부팅 루프).
     if (!paperRow.pdfPath) {

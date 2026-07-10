@@ -23,7 +23,7 @@ describe("generateWiki paperId 기준 upsert", () => {
     // 이정표: 시드 제목으로 페이지가 이미 있고, 이후 title이 arXiv 제목으로 바뀐 상태 모사
     const [p] = await db
       .insert(papers)
-      .values({ kind: "milestone", title: "New Arxiv Title", status: "ready" })
+      .values({ kind: "external", title: "New Arxiv Title", status: "ready" })
       .returning();
     await db.insert(wikiPages).values({
       slug: "paper-old-seed-title",
@@ -65,7 +65,7 @@ describe("generateWiki paperId 기준 upsert", () => {
     // 이정표 M이 이미 slug를 점유
     const [m] = await db
       .insert(papers)
-      .values({ kind: "milestone", title: "Same Title", status: "ready" })
+      .values({ kind: "external", title: "Same Title", status: "ready" })
       .returning();
     await db.insert(wikiPages).values({
       slug: "paper-same-title",

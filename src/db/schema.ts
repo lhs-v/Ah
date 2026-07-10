@@ -3,7 +3,9 @@ import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, bool
 
 export const papers = pgTable("papers", {
   id: uuid("id").primaryKey().defaultRandom(),
-  kind: text("kind", { enum: ["uploaded", "external", "milestone"] }).notNull().default("uploaded"),
+  // kind = 출처만: uploaded(사용자 업로드) | external(자동 수집 — 코퍼스 시드, add 제안 승인분).
+  // 이정표 지위는 isMilestone. 'milestone' 값은 폐기 — 레거시 행은 cleanupLegacyMilestones가 강등한다.
+  kind: text("kind", { enum: ["uploaded", "external"] }).notNull().default("uploaded"),
   status: text("status", { enum: ["processing", "needs_review", "ready", "failed"] })
     .notNull()
     .default("processing"),

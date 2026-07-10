@@ -24,7 +24,7 @@ describe("fetch_pdf 스텝", () => {
     const db = await createTestDb();
     const [p] = await db
       .insert(papers)
-      .values({ kind: "milestone", arxivId: "2005.14165", status: "ready" })
+      .values({ kind: "external", arxivId: "2005.14165", status: "ready" })
       .returning();
     const deps = makeDeps();
     const steps = makeSteps(deps);
@@ -42,7 +42,7 @@ describe("fetch_pdf 스텝", () => {
     const db = await createTestDb();
     const [p] = await db
       .insert(papers)
-      .values({ kind: "milestone", arxivId: "2005.14165", pdfPath: "/tmp/already.pdf" })
+      .values({ kind: "external", arxivId: "2005.14165", pdfPath: "/tmp/already.pdf" })
       .returning();
     const deps = makeDeps();
     await makeSteps(deps).fetch_pdf(db, p.id);
@@ -53,7 +53,7 @@ describe("fetch_pdf 스텝", () => {
 
   it("arxivId 없으면 throw", async () => {
     const db = await createTestDb();
-    const [p] = await db.insert(papers).values({ kind: "milestone" }).returning();
+    const [p] = await db.insert(papers).values({ kind: "external" }).returning();
     await expect(makeSteps(makeDeps()).fetch_pdf(db, p.id)).rejects.toThrow(/arxivId/);
   });
 });

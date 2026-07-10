@@ -20,7 +20,7 @@ describe("retryPaper", () => {
 
   it("fetch_pdf 재시도는 논문을 processing으로 되돌린다", async () => {
     const db = await createTestDb();
-    const [paper] = await db.insert(papers).values({ kind: "milestone", status: "failed" }).returning();
+    const [paper] = await db.insert(papers).values({ kind: "external", status: "failed" }).returning();
     await db.insert(ingestJobs).values({ paperId: paper.id, step: "fetch_pdf", status: "failed", attempts: 3, error: "403" });
     await retryPaper(db, paper.id);
     const [p] = await db.select().from(papers);

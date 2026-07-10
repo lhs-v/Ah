@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { papers, wikiPages, wikiLinks, edges, ingestJobs, activityLog } from "@/db/schema";
 import { cleanupLegacyMilestones } from "@/corpus/cleanup";
@@ -7,10 +7,12 @@ import { cleanupLegacyMilestones } from "@/corpus/cleanup";
 describe("cleanupLegacyMilestones", () => {
   it("PDF 없는 구 이정표를 위키·링크·로그와 함께 삭제한다", async () => {
     const db = await createTestDb();
+    // kind='milestone' 레거시 행 삽입 — enum에서 폐기됐으나 cleanup 로직 테스트용으로 raw SQL 사용
     const [dummy] = await db
       .insert(papers)
-      .values({ kind: "milestone", title: "Turing 1950", status: "ready" })
+      .values({ kind: "uploaded", title: "Turing 1950", status: "ready" })
       .returning();
+    await db.execute(sql`update papers set kind = 'milestone' where id = ${dummy.id}`);
     const [other] = await db.insert(papers).values({ title: "Other" }).returning();
     await db.insert(wikiPages).values({
       slug: "paper-turing-1950",
@@ -44,10 +46,12 @@ describe("cleanupLegacyMilestones", () => {
 
   it("실물화된(pdfPath 있는) 구 이정표는 삭제하지 않고 external로 강등한다", async () => {
     const db = await createTestDb();
+    // kind='milestone' 레거시 행 삽입 — enum에서 폐기됐으나 cleanup 로직 테스트용으로 raw SQL 사용
     const [hydrated] = await db
       .insert(papers)
-      .values({ kind: "milestone", title: "Transformer", pdfPath: "/tmp/t.pdf", status: "ready" })
+      .values({ kind: "uploaded", title: "Transformer", pdfPath: "/tmp/t.pdf", status: "ready" })
       .returning();
+    await db.execute(sql`update papers set kind = 'milestone' where id = ${hydrated.id}`);
     await db.insert(wikiPages).values({
       slug: "paper-transformer",
       type: "paper",

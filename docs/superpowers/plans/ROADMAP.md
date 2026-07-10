@@ -107,6 +107,10 @@
   같은 이정표에 지정 업로드하면(AttachPdf UI는 pdfPath 없으면 계속 노출), attach가 extract를
   넣고 이후 fetch_pdf가 pdfPath 이미 있음을 보고 두 번째 extract를 넣는다. 단일 워커라 순차
   실행되고 하위 스텝이 전량교체/upsert/rebuild라 데이터는 자가치유(중복 LLM 위키 생성 1회 낭비뿐).
+- **fetch_pdf 영구 실패 논문의 AttachPdf 도달 불가** (플랜 A Task 6 리뷰, 2026-07-10): 위키 페이지는
+  wiki 스텝(파이프라인 마지막)에서만 생기므로, fetch_pdf가 영구 실패한 코퍼스 논문은 위키 페이지가
+  없어 AttachPdf(수동 구제 통로)에 닿을 수 없다. RetryButton으로 재시도는 가능하나 영구 불가 논문
+  (철회·ID 오류)은 구제 불가 — papers/[id] 페이지(status=failed && !pdfPath)에 수동 업로드 진입점 추가 필요.
 
 ## 그래프 시각화(2026-07-07 graph-visual-encoding) 이후 백로그
 

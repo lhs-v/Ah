@@ -72,8 +72,8 @@ export function makeSteps(
         await db.update(papers).set({ status: "needs_review" }).where(eq(papers.id, paperId));
         return;
       }
-      // TODO(dup): meta.arxivId가 kind='milestone' 논문과 겹치면 그래프/타임라인에 같은 논문이
-      // 2노드로 뜬다(시드된 유명 논문을 사용자가 업로드하는 경우). 승격/병합 로직은 백로그
+      // TODO(dup): meta.arxivId가 기존 external(코퍼스) 논문과 겹치면 같은 논문이 2개 생긴다
+      // (시드된 유명 논문을 사용자가 업로드하는 경우). 승격/병합 로직은 백로그
       // ("이정표↔업로드 중복 병합") — 표시상 중복이지 데이터 손상은 아니라 지금은 그대로 둔다.
       await db
         .update(papers)
