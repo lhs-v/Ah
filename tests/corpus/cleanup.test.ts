@@ -21,6 +21,7 @@ describe("cleanupLegacyMilestones", () => {
       history: [],
     });
     await db.insert(wikiLinks).values({ fromSlug: "concept-x", toSlug: "paper-turing-1950" });
+    await db.insert(wikiLinks).values({ fromSlug: "paper-turing-1950", toSlug: "concept-y" });
     await db.insert(edges).values(
       dummy.id <= other.id
         ? { srcId: dummy.id, dstId: other.id, type: "semantic", weight: 70 }
@@ -47,11 +48,20 @@ describe("cleanupLegacyMilestones", () => {
       .insert(papers)
       .values({ kind: "milestone", title: "Transformer", pdfPath: "/tmp/t.pdf", status: "ready" })
       .returning();
+    await db.insert(wikiPages).values({
+      slug: "paper-transformer",
+      type: "paper",
+      title: "Transformer",
+      content: "실물 위키",
+      paperId: hydrated.id,
+      history: [],
+    });
     await cleanupLegacyMilestones(db);
     const [after] = await db.select().from(papers).where(eq(papers.id, hydrated.id));
     expect(after.kind).toBe("external");
     expect(after.pdfPath).toBe("/tmp/t.pdf"); // 본문·상태 무손상
     expect(after.status).toBe("ready");
+    expect(await db.select().from(wikiPages)).toHaveLength(1); // 강등 논문의 위키는 생존
   });
 
   it("대상이 없으면 no-op이다 (idempotent — 부팅마다 실행 가능)", async () => {
