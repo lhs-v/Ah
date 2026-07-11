@@ -48,7 +48,7 @@ export const paperAuthors = pgTable(
 export const ingestJobs = pgTable("ingest_jobs", {
   id: uuid("id").primaryKey().defaultRandom(),
   paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
-  step: text("step", { enum: ["fetch_pdf", "extract", "metadata", "embed", "reception", "graph", "wiki"] }).notNull(),
+  step: text("step", { enum: ["fetch_pdf", "extract", "metadata", "embed", "reception", "references", "graph", "wiki"] }).notNull(),
   status: text("status", { enum: ["pending", "running", "done", "failed"] })
     .notNull()
     .default("pending"),
@@ -117,6 +117,19 @@ export const paperReception = pgTable("paper_reception", {
   citingS2Id: text("citing_s2_id"),
   citingArxivId: text("citing_arxiv_id"),
   url: text("url"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+// 이 논문이 인용한 참고문헌 (S2 /references — 그래프 2.0 스펙 §3.1).
+// citation 엣지의 원천: reception(무명 인용자 샘플)과 달리 코퍼스 내부 매칭이 실제로 잡힌다.
+export const paperReferences = pgTable("paper_references", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  paperId: uuid("paper_id")
+    .notNull()
+    .references(() => papers.id, { onDelete: "cascade" }),
+  citedS2Id: text("cited_s2_id"),
+  citedArxivId: text("cited_arxiv_id"),
+  intent: text("intent"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
