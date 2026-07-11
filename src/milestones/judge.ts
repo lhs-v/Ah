@@ -6,13 +6,13 @@ export type JudgeDecision =
   | { action: "promote" | "demote"; paperId: string; reason: string }
   | { action: "add"; arxivId: string; title: string; reason: string };
 
-export type JudgeInput = {
-  promote: PaperSignal[];
-  demote: PaperSignal[];
-  corpusTitles: string[]; // "제목 (연도)" — add 판단용 보유 목록 (제목만이라 컴팩트)
-  total: number;
-  milestoneCount: number;
-};
+export type DroppedCounts = Record<
+  "invalid_ref" | "wrong_section" | "bad_add" | "add_capped" | "duplicate" | "unknown_action",
+  number
+>;
+export type JudgeResult = { decisions: JudgeDecision[]; dropped: DroppedCounts };
+export type JudgeCandidates = { promote: PaperSignal[]; demote: PaperSignal[] };
+export type JudgeInput = JudgeCandidates & { corpusTitles: string[]; total: number; milestoneCount: number };
 
 const MAX_ADD_PER_RUN = 3; // add 폭주 방지 (스펙 §4.3)
 
@@ -28,7 +28,7 @@ const JUDGE_FORMAT = {
         type: "object",
         properties: {
           action: { type: "string", enum: ["promote", "demote", "keep", "add"] },
-          paperId: { type: "string" },
+          ref: { type: "integer" },
           arxivId: { type: "string" },
           title: { type: "string" },
           reason: { type: "string" },
@@ -57,7 +57,7 @@ function parseJsonLoose(text: string): unknown {
   }
 }
 
-function line(s: PaperSignal): string {
+function line(s: PaperSignal, n: number): string {
   const parts = [
     `${s.title} (${s.year ?? "?"})`,
     s.venue ?? "-",
@@ -66,10 +66,12 @@ function line(s: PaperSignal): string {
     `반향 ${s.reception}`,
   ];
   if (s.corpusAxis) parts.push(`선정축 ${s.corpusAxis}${s.corpusReason ? `: ${s.corpusReason}` : ""}`);
-  return `- [${s.id}] ${parts.join(" · ")}`;
+  return `- [${n}] ${parts.join(" · ")}`;
 }
 
 export function buildJudgePrompt(input: JudgeInput): string {
+  const promoteOffset = 1;
+  const demoteOffset = input.promote.length + 1;
   return [
     `너는 AI 연구사 큐레이터다. 아래 후보들에 대해 이정표(milestone) 전환을 판정하라.`,
     ``,
@@ -78,10 +80,10 @@ export function buildJudgePrompt(input: JudgeInput): string {
     `DB 내 위상(연결·반향 수치)을 함께 보라. 확신 없으면 keep하라.`,
     ``,
     `## 승격 후보 (현재 이정표 아님 — promote 또는 keep)`,
-    ...input.promote.map(line),
+    ...input.promote.map((s, i) => line(s, promoteOffset + i)),
     ``,
     `## 강등 검토 후보 (현재 이정표 — demote 또는 keep)`,
-    ...input.demote.map(line),
+    ...input.demote.map((s, i) => line(s, demoteOffset + i)),
     ``,
     `## 보유 논문 목록 (add 판단용)`,
     input.corpusTitles.join(" / "),
@@ -89,62 +91,62 @@ export function buildJudgePrompt(input: JudgeInput): string {
     `추가로, 이 DB에 **없지만** AI 연구 계보상 반드시 있어야 할 논문이 보이면 action "add"로`,
     `최대 ${MAX_ADD_PER_RUN}건까지 제안하라(arXiv에 실존하는 논문만, arxivId는 YYMM.NNNNN 형식).`,
     ``,
-    `JSON으로만 답하라: {"decisions":[{"action":"promote|demote|keep|add","paperId":"후보의 [id]",`,
+    `JSON으로만 답하라: {"decisions":[{"action":"promote|demote|keep|add","ref":후보 번호,`,
     `"arxivId":"add일 때만","title":"add일 때만","reason":"근거 한 줄(한국어)"}]}`,
   ].join("\n");
 }
 
-/** LLM 출력 파싱·검증. 배열 부재는 throw(재시도 트리거), 개별 불량 항목은 조용히 버린다. */
-export function parseDecisions(
-  text: string,
-  valid: { promoteIds: Set<string>; demoteIds: Set<string> },
-): JudgeDecision[] {
-  const parsed = parseJsonLoose(text);
-  if (!Array.isArray((parsed as any)?.decisions)) throw new Error("decisions 배열 없음");
+/** LLM 출력 파싱·검증. 배열 부재는 throw(재시도 트리거), 개별 불량 항목은 드랍 카운트와 함께 버린다. */
+export function parseDecisions(text: string, candidates: JudgeCandidates): JudgeResult {
+  const parsed = parseJsonLoose(text) as { decisions?: unknown };
+  if (!Array.isArray(parsed?.decisions)) throw new Error("decisions 배열 없음");
+  const promoteCount = candidates.promote.length;
+  const all = [...candidates.promote, ...candidates.demote]; // ref 1..N 순서
+  const dropped: DroppedCounts = { invalid_ref: 0, wrong_section: 0, bad_add: 0, add_capped: 0, duplicate: 0, unknown_action: 0 };
   const out: JudgeDecision[] = [];
   const seen = new Set<string>();
   let adds = 0;
-  for (const d of (parsed as any).decisions) {
+  for (const d of parsed.decisions as any[]) {
     if (d?.action === "add") {
-      if (typeof d.arxivId !== "string" || !/^\d{4}\.\d{4,5}$/.test(d.arxivId)) continue;
-      if (typeof d.title !== "string" || !d.title.trim()) continue;
+      if (typeof d.arxivId !== "string" || !/^\d{4}\.\d{4,5}$/.test(d.arxivId) || typeof d.title !== "string" || !d.title.trim()) {
+        dropped.bad_add++;
+        continue;
+      }
       const key = `add:${d.arxivId}`;
-      if (seen.has(key)) continue;
+      if (seen.has(key)) { dropped.duplicate++; continue; }
+      if (adds >= MAX_ADD_PER_RUN) { dropped.add_capped++; continue; }
       seen.add(key);
-      if (adds >= MAX_ADD_PER_RUN) continue;
       adds++;
       out.push({ action: "add", arxivId: d.arxivId, title: d.title.trim(), reason: String(d.reason ?? "").slice(0, 500) });
     } else if (d?.action === "promote" || d?.action === "demote") {
-      if (typeof d.paperId !== "string") continue;
-      // 후보 밖 판정 무시 — LLM이 목록에 없는 논문을 건드릴 수 없다
-      if (d.action === "promote" && !valid.promoteIds.has(d.paperId)) continue;
-      if (d.action === "demote" && !valid.demoteIds.has(d.paperId)) continue;
-      const key = `${d.action}:${d.paperId}`;
-      if (seen.has(key)) continue;
+      if (!Number.isInteger(d.ref) || d.ref < 1 || d.ref > all.length) { dropped.invalid_ref++; continue; }
+      const isPromoteRef = d.ref <= promoteCount;
+      if ((d.action === "promote") !== isPromoteRef) { dropped.wrong_section++; continue; } // 구간 검증
+      const key = `${d.action}:${d.ref}`;
+      if (seen.has(key)) { dropped.duplicate++; continue; }
       seen.add(key);
-      out.push({ action: d.action, paperId: d.paperId, reason: String(d.reason ?? "").slice(0, 500) });
+      out.push({ action: d.action, paperId: all[d.ref - 1].id, reason: String(d.reason ?? "").slice(0, 500) });
+    } else if (d?.action !== "keep") {
+      dropped.unknown_action++;
     }
-    // keep·미지 action은 제안을 만들지 않으므로 버린다
+    // keep은 제안을 만들지 않으므로 조용히 버린다 (카운트 안 함)
   }
-  return out;
+  return { decisions: out, dropped };
 }
 
 /** 판정 실행 — 검증 실패 시 오류를 지시에 붙여 1회 재시도 (위키 생성 패턴). */
 export async function judgeCandidates(
   input: JudgeInput,
   provider: LlmProvider = getProvider("milestone"),
-): Promise<JudgeDecision[]> {
-  const valid = {
-    promoteIds: new Set(input.promote.map((s) => s.id)),
-    demoteIds: new Set(input.demote.map((s) => s.id)),
-  };
+): Promise<JudgeResult> {
   const prompt = buildJudgePrompt(input);
+  const candidates: JudgeCandidates = { promote: input.promote, demote: input.demote };
   let lastError = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     const req = attempt === 0 ? prompt : `${prompt}\n\n[이전 출력 오류: ${lastError} — 지정된 JSON 스키마로만, reason은 한 문장 이내로 짧게 다시 답하라]`;
     const res = await provider({ system: JUDGE_SYSTEM, prompt: req, format: JUDGE_FORMAT, maxTokens: attempt === 0 ? 3000 : 4000 });
     try {
-      return parseDecisions(res.text, valid);
+      return parseDecisions(res.text, candidates);
     } catch (e) {
       lastError = e instanceof Error ? e.message : String(e);
     }

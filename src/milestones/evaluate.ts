@@ -76,7 +76,7 @@ export async function runEvaluation(db: Db, runId: string, deps: EvalDeps = {}):
     const history = await db.select().from(milestoneProposals);
     const { promote, demote } = prefilter(signals, history);
 
-    const decisions = await judgeCandidates(
+    const { decisions, dropped } = await judgeCandidates(
       {
         promote,
         demote,
@@ -120,7 +120,7 @@ export async function runEvaluation(db: Db, runId: string, deps: EvalDeps = {}):
       .set({
         status: "done",
         finishedAt: new Date(),
-        stats: { readyCount: await readyCount(db), candidates: promote.length + demote.length, proposals: created },
+        stats: { readyCount: await readyCount(db), candidates: promote.length + demote.length, proposals: created, dropped },
       })
       .where(eq(evaluationRuns.id, runId));
     if (created > 0) {

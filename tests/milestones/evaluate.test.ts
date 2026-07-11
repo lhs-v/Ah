@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, milestoneProposals, evaluationRuns, activityLog } from "@/db/schema";
+import { papers, milestoneProposals, evaluationRuns, activityLog, paperReception } from "@/db/schema";
 import { maybeRunEvaluation, resetStaleEvaluationRuns } from "@/milestones/evaluate";
 import type { LlmProvider } from "@/llm/types";
 
@@ -80,13 +80,14 @@ describe("runEvaluation — 제안 생성", () => {
     const db = await createTestDb();
     const rows = await seedReady(db, 5);
     const target = rows[0];
+    await db.insert(paperReception).values({ paperId: target.id, source: "s2_context", text: "c" });
     const provider = providerReturning({
-      decisions: [{ action: "promote", paperId: target.id, reason: "현대 LLM의 토대" }],
+      decisions: [{ action: "promote", ref: 1, reason: "현대 LLM의 토대" }],
     });
     await maybeRunEvaluation(db, { provider });
     const [prop] = await db.select().from(milestoneProposals);
     expect(prop).toMatchObject({ paperId: target.id, action: "promote", status: "pending", llmReason: "현대 LLM의 토대" });
-    expect(prop.evidence).toMatchObject({ degree: 0, reception: 0, nodeCount: 5 });
+    expect(prop.evidence).toMatchObject({ degree: 0, reception: 1, nodeCount: 5 });
     const logs = await db.select().from(activityLog).where(eq(activityLog.action, "milestone_propose"));
     expect(logs).toHaveLength(1);
   });
