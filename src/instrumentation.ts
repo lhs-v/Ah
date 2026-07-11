@@ -7,6 +7,8 @@ export async function register() {
     const { maybeRunEvaluation, resetStaleEvaluationRuns } = await import("@/milestones/evaluate");
     // 부팅 시드 실패 시 fail-fast(앱 기동 중단)가 의도 — try/catch로 삼키면 정리/시드 없이 뜬다.
     await cleanupLegacyMilestones(db); // 구 이정표 시드 정리 (일회성·idempotent — 코퍼스 안착 후 제거 가능)
+    const { dedupeByArxivId } = await import("@/corpus/dedupe");
+    await dedupeByArxivId(db); // 중복 병합 — seedCorpus 백필 전에 실행해야 승자에게 메타가 붙는다
     await seedCorpus(db); // idempotent — 코퍼스 논문 보장 + fetch_pdf 실물화
     await resetStaleJobs(db);
     await resetStaleEvaluationRuns(db); // 크래시로 남은 running 평가 런 정리
