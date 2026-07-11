@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { eq, and } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, paperReception, edges, embeddings, wikiPages, wikiLinks } from "@/db/schema";
+import { papers, paperReferences, edges, embeddings, wikiPages, wikiLinks } from "@/db/schema";
 import { rebuildEdgesForPaper, orderedPair } from "@/graph/edges";
 import { upsertEmbedding } from "@/embeddings/store";
 
@@ -12,117 +12,54 @@ describe("orderedPair", () => {
   });
 });
 
-describe("rebuildEdgesForPaper — citation", () => {
-  it("reception의 citing_s2_id가 업로드된 논문과 매칭되면 citation 엣지를 만든다", async () => {
+describe("citationEdges (references 기반 — 그래프 2.0 §3.1)", () => {
+  it("아웃바운드: 내 references가 DB 논문과 arxivId로 매칭되면 엣지가 생긴다", async () => {
     const db = await createTestDb();
-    const [target] = await db.insert(papers).values({ title: "Target", s2Id: "s2-target" }).returning();
-    const [citing] = await db.insert(papers).values({ title: "Citing", s2Id: "s2-citing" }).returning();
-    await db.insert(paperReception).values({
-      paperId: target.id,
-      source: "s2_context",
-      text: "We use Target [1].",
-      intent: "methodology",
-      citingS2Id: "s2-citing",
-    });
-    await rebuildEdgesForPaper(db, target.id);
+    const [gpt3] = await db.insert(papers).values({ title: "GPT-3", s2Id: "s2-gpt3", publicationDate: "2020-05" }).returning();
+    const [transformer] = await db.insert(papers).values({ title: "Transformer", arxivId: "1706.03762", publicationDate: "2017-06" }).returning();
+    await db.insert(paperReferences).values({ paperId: gpt3.id, citedArxivId: "1706.03762", intent: "methodology" });
+    await rebuildEdgesForPaper(db, gpt3.id);
     const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
     expect(rows).toHaveLength(1);
-    const [a, b] = [target.id, citing.id].sort();
-    expect(rows[0].srcId).toBe(a);
-    expect(rows[0].dstId).toBe(b);
+    expect(rows[0].weight).toBe(3); // methodology
+    const pair = [rows[0].srcId, rows[0].dstId].sort();
+    expect(pair).toEqual([gpt3.id, transformer.id].sort());
   });
 
-  it("citing_arxiv_id로도 매칭한다", async () => {
+  it("인바운드: 남의 references가 내 s2Id를 가리키면 엣지가 생긴다", async () => {
     const db = await createTestDb();
-    const [target] = await db.insert(papers).values({ title: "Target", s2Id: "s2-t" }).returning();
-    const [citing] = await db.insert(papers).values({ title: "Citing", arxivId: "2001.00001" }).returning();
-    await db.insert(paperReception).values({
-      paperId: target.id,
-      source: "s2_context",
-      text: "c",
-      citingArxivId: "2001.00001",
-    });
-    await rebuildEdgesForPaper(db, target.id);
+    const [transformer] = await db.insert(papers).values({ title: "Transformer", s2Id: "s2-tr" }).returning();
+    const [bert] = await db.insert(papers).values({ title: "BERT" }).returning();
+    await db.insert(paperReferences).values({ paperId: bert.id, citedS2Id: "s2-tr", intent: "background" });
+    await rebuildEdgesForPaper(db, transformer.id);
     const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
     expect(rows).toHaveLength(1);
+    expect(rows[0].weight).toBe(1); // background
   });
 
-  it("intent가 methodology면 가중치가 3 이상이다", async () => {
+  it("같은 쌍의 여러 인용 중 가장 강한 intent 가중치를 취한다", async () => {
     const db = await createTestDb();
-    const [target] = await db.insert(papers).values({ title: "T", s2Id: "s2-t" }).returning();
-    const [m] = await db.insert(papers).values({ title: "M", s2Id: "s2-m" }).returning();
-    await db.insert(paperReception).values([
-      { paperId: target.id, source: "s2_context", text: "x", intent: "methodology", citingS2Id: "s2-m" },
+    const [a] = await db.insert(papers).values({ title: "A", s2Id: "s2-a", arxivId: "2001.00001" }).returning();
+    const [b] = await db.insert(papers).values({ title: "B" }).returning();
+    await db.insert(paperReferences).values([
+      { paperId: b.id, citedS2Id: "s2-a", intent: "background" },
+      { paperId: b.id, citedArxivId: "2001.00001", intent: "methodology" },
     ]);
-    await rebuildEdgesForPaper(db, target.id);
-    const [methEdge] = await db.select().from(edges).where(and(eq(edges.type, "citation")));
-    expect(methEdge.weight).toBeGreaterThanOrEqual(3);
-  });
-
-  it("매칭되는 업로드 논문이 없으면 citation 엣지 없음 (미업로드 인용은 무시)", async () => {
-    const db = await createTestDb();
-    const [target] = await db.insert(papers).values({ title: "T", s2Id: "s2-t" }).returning();
-    await db.insert(paperReception).values({
-      paperId: target.id, source: "s2_context", text: "x", citingS2Id: "s2-unknown",
-    });
-    await rebuildEdgesForPaper(db, target.id);
-    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
-    expect(rows).toHaveLength(0);
-  });
-
-  it("자기 자신은 매칭에서 제외 (자기루프 방지)", async () => {
-    const db = await createTestDb();
-    const [target] = await db.insert(papers).values({ title: "T", s2Id: "s2-self" }).returning();
-    await db.insert(paperReception).values({
-      paperId: target.id, source: "s2_context", text: "x", citingS2Id: "s2-self",
-    });
-    await rebuildEdgesForPaper(db, target.id);
-    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
-    expect(rows).toHaveLength(0);
-  });
-
-  it("재실행해도 엣지가 중복되지 않는다 (전량 교체)", async () => {
-    const db = await createTestDb();
-    const [target] = await db.insert(papers).values({ title: "T", s2Id: "s2-t" }).returning();
-    const [citing] = await db.insert(papers).values({ title: "C", s2Id: "s2-c" }).returning();
-    await db.insert(paperReception).values({
-      paperId: target.id, source: "s2_context", text: "x", intent: "background", citingS2Id: "s2-c",
-    });
-    await rebuildEdgesForPaper(db, target.id);
-    await rebuildEdgesForPaper(db, target.id);
+    await rebuildEdgesForPaper(db, a.id);
     const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
     expect(rows).toHaveLength(1);
+    expect(rows[0].weight).toBe(3);
   });
 
-  it("citing 논문을 나중에 rebuild해도 기존 citation 엣지가 보존된다 (업로드 순서 무관 수렴)", async () => {
+  it("DB에 없는 참고문헌은 엣지를 만들지 않는다 (자기루프 포함)", async () => {
     const db = await createTestDb();
-    const [target] = await db.insert(papers).values({ title: "T", s2Id: "s2-t" }).returning();
-    const [citing] = await db.insert(papers).values({ title: "C", s2Id: "s2-c" }).returning();
-    // target을 citing이 인용 — 이 정보는 target의 reception에 있다
-    await db.insert(paperReception).values({
-      paperId: target.id, source: "s2_context", text: "x", intent: "methodology", citingS2Id: "s2-c",
-    });
-    await rebuildEdgesForPaper(db, target.id); // T-C 생성
-    await rebuildEdgesForPaper(db, citing.id); // citing 관점 rebuild — T-C를 지우면 안 됨
-    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
-    expect(rows).toHaveLength(1);
-  });
-
-  it("P가 인용한 논문(아웃바운드)도 엣지가 된다", async () => {
-    const db = await createTestDb();
-    const [older] = await db.insert(papers).values({ title: "Older", s2Id: "s2-old" }).returning();
-    const [newer] = await db.insert(papers).values({ title: "Newer", s2Id: "s2-new" }).returning();
-    // newer가 older를 인용 — older의 reception에 newer(citingS2Id=s2-new)가 기록됨
-    await db.insert(paperReception).values({
-      paperId: older.id, source: "s2_context", text: "x", intent: "methodology", citingS2Id: "s2-new",
-    });
-    // newer를 rebuild하면, older의 reception을 훑어 newer가 인용한 관계(아웃바운드)를 찾아 엣지 생성
-    await rebuildEdgesForPaper(db, newer.id);
-    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
-    expect(rows).toHaveLength(1);
-    const [a, b] = [older.id, newer.id].sort();
-    expect(rows[0].srcId).toBe(a);
-    expect(rows[0].dstId).toBe(b);
+    const [a] = await db.insert(papers).values({ title: "A", s2Id: "s2-a", arxivId: "2001.00001" }).returning();
+    await db.insert(paperReferences).values([
+      { paperId: a.id, citedArxivId: "9999.99999" }, // DB 밖
+      { paperId: a.id, citedS2Id: "s2-a" }, // 자기 자신 (데이터 오염 방어)
+    ]);
+    await rebuildEdgesForPaper(db, a.id);
+    expect(await db.select().from(edges).where(eq(edges.type, "citation"))).toHaveLength(0);
   });
 });
 

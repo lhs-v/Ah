@@ -1,5 +1,5 @@
 import { eq, or, inArray, ne, and, desc } from "drizzle-orm";
-import { papers, paperReception, embeddings, edges, wikiLinks, wikiPages } from "@/db/schema";
+import { papers, paperReferences, embeddings, edges, wikiLinks, wikiPages } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { cosineSimilarity } from "@/embeddings/model";
 import { slugify } from "@/wiki/slug";
@@ -17,8 +17,6 @@ const SEMANTIC_MIN_SCORE = 0.6; // 이 미만 유사도는 엣지로 만들지 �
 
 type EdgeRow = { srcId: string; dstId: string; type: "citation" | "semantic" | "wiki"; weight: number };
 
-type PaperRow = { id: string; s2Id: string | null; arxivId: string | null };
-
 async function citationEdges(db: Db, paperId: string): Promise<EdgeRow[]> {
   const [self] = await db
     .select({ id: papers.id, s2Id: papers.s2Id, arxivId: papers.arxivId })
@@ -33,42 +31,40 @@ async function citationEdges(db: Db, paperId: string): Promise<EdgeRow[]> {
     const key = `${src}|${dst}`;
     const w = INTENT_WEIGHT[intent ?? ""] ?? 1;
     const prev = edgeMap.get(key);
-    // 같은 쌍의 여러 인용 컨텍스트 중 가장 강한 intent 가중치를 취한다
+    // 같은 쌍의 여러 인용 중 가장 강한 intent 가중치를 취한다
     if (!prev || w > prev.weight) edgeMap.set(key, { srcId: src, dstId: dst, type: "citation", weight: w });
   };
 
-  // (a) 인바운드: P를 인용한 논문들 — P의 reception. citingS2Id/citingArxivId로 상대 논문을 찾는다.
-  const inbound = await db.select().from(paperReception).where(eq(paperReception.paperId, paperId));
-  const inS2 = inbound.map((r) => r.citingS2Id).filter((v): v is string => !!v);
-  const inArxiv = inbound.map((r) => r.citingArxivId).filter((v): v is string => !!v);
-  let citers: PaperRow[] = [];
-  if (inS2.length > 0 || inArxiv.length > 0) {
-    citers = await db
+  // (a) 아웃바운드: 내 references에서 DB 논문 매칭 (그래프 2.0 §3.1 — reception 기반은
+  // 인용자 표본이 코퍼스 밖이라 매칭 0이 실측돼 폐기)
+  const myRefs = await db.select().from(paperReferences).where(eq(paperReferences.paperId, paperId));
+  const refS2 = myRefs.map((r) => r.citedS2Id).filter((v): v is string => !!v);
+  const refArxiv = myRefs.map((r) => r.citedArxivId).filter((v): v is string => !!v);
+  if (refS2.length > 0 || refArxiv.length > 0) {
+    const cited = await db
       .select({ id: papers.id, s2Id: papers.s2Id, arxivId: papers.arxivId })
       .from(papers)
       .where(
         or(
-          inS2.length > 0 ? inArray(papers.s2Id, inS2) : undefined,
-          inArxiv.length > 0 ? inArray(papers.arxivId, inArxiv) : undefined,
+          refS2.length > 0 ? inArray(papers.s2Id, refS2) : undefined,
+          refArxiv.length > 0 ? inArray(papers.arxivId, refArxiv) : undefined,
         ),
       );
-  }
-  for (const r of inbound) {
-    const citing = citers.find(
-      (p) => (r.citingS2Id ? p.s2Id === r.citingS2Id : r.citingArxivId ? p.arxivId === r.citingArxivId : false),
-    );
-    if (citing) add(citing.id, r.intent);
+    for (const r of myRefs) {
+      const match = cited.find(
+        (p) => (r.citedS2Id && p.s2Id === r.citedS2Id) || (r.citedArxivId && p.arxivId === r.citedArxivId),
+      );
+      if (match) add(match.id, r.intent);
+    }
   }
 
-  // (b) 아웃바운드: P가 인용한 논문들 — 다른 논문 reception 중 citingId가 P를 가리키는 행.
-  const outConds = [];
-  if (self.s2Id) outConds.push(eq(paperReception.citingS2Id, self.s2Id));
-  if (self.arxivId) outConds.push(eq(paperReception.citingArxivId, self.arxivId));
-  if (outConds.length > 0) {
-    const outbound = await db.select().from(paperReception).where(or(...outConds));
-    for (const r of outbound) {
-      add(r.paperId, r.intent); // r.paperId = 인용당한 논문(=P가 인용한 상대)
-    }
+  // (b) 인바운드: 남의 references가 나를 인용
+  const inConds = [];
+  if (self.s2Id) inConds.push(eq(paperReferences.citedS2Id, self.s2Id));
+  if (self.arxivId) inConds.push(eq(paperReferences.citedArxivId, self.arxivId));
+  if (inConds.length > 0) {
+    const inbound = await db.select().from(paperReferences).where(or(...inConds));
+    for (const r of inbound) add(r.paperId, r.intent);
   }
 
   return [...edgeMap.values()];
