@@ -1,5 +1,5 @@
-import { eq, and, isNotNull, inArray } from "drizzle-orm";
-import { papers, highlights, wikiPages, wikiLinks, milestoneProposals, activityLog } from "@/db/schema";
+import { eq, and, isNotNull, inArray, or } from "drizzle-orm";
+import { papers, highlights, wikiPages, wikiLinks, milestoneProposals, activityLog, edges } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { rebuildEdgesForPaper } from "@/graph/edges";
 
@@ -9,10 +9,21 @@ import { rebuildEdgesForPaper } from "@/graph/edges";
  * edges·jobs·reception·references·embeddings는 papers cascade. 크래시 반쪽 방지 — 트랜잭션. */
 export async function mergePaperPair(db: Db, winnerId: string, loserId: string): Promise<void> {
   if (winnerId === loserId) throw new Error("winner와 loser가 같다");
+  let neighborIds: string[] = [];
   await db.transaction(async (tx) => {
     const [winner] = await tx.select().from(papers).where(eq(papers.id, winnerId));
     const [loser] = await tx.select().from(papers).where(eq(papers.id, loserId));
     if (!winner || !loser) throw new Error("병합 대상 논문 없음");
+
+    // 패자의 엣지 이웃 수집 — cascade로 (X,loser) 엣지가 사라진 뒤 X 쪽 semantic top-K는
+    // 스스로 회복되지 않으므로(citation·wiki는 승자 rebuild가 복원) 병합 후 이웃도 재계산한다.
+    const loserEdges = await tx
+      .select({ srcId: edges.srcId, dstId: edges.dstId })
+      .from(edges)
+      .where(or(eq(edges.srcId, loserId), eq(edges.dstId, loserId)));
+    neighborIds = [
+      ...new Set(loserEdges.map((e) => (e.srcId === loserId ? e.dstId : e.srcId))),
+    ].filter((id) => id !== winnerId);
 
     // highlights: CASCADE FK이므로 loser 삭제 전에 반드시 repoint해 사용자 주석을 보존한다
     await tx.update(highlights).set({ paperId: winnerId }).where(eq(highlights.paperId, loserId));
@@ -25,6 +36,8 @@ export async function mergePaperPair(db: Db, winnerId: string, loserId: string):
     const slugs = loserPages.map((p) => p.slug);
     if (slugs.length > 0) {
       await tx.delete(wikiLinks).where(inArray(wikiLinks.fromSlug, slugs));
+      // toSlug 일괄 삭제는 "paper 페이지 slug를 다른 페이지가 링크 대상으로 삼지 않는다"는 가정
+      // (링크 대상은 관례상 개념·엔티티 slug) — 어긋나도 위키 재생성 시 자가치유.
       await tx.delete(wikiLinks).where(inArray(wikiLinks.toSlug, slugs));
       await tx.delete(wikiPages).where(and(eq(wikiPages.paperId, loserId), eq(wikiPages.type, "paper")));
     }
@@ -72,6 +85,7 @@ export async function mergePaperPair(db: Db, winnerId: string, loserId: string):
     });
   });
   await rebuildEdgesForPaper(db, winnerId);
+  for (const id of neighborIds) await rebuildEdgesForPaper(db, id); // 이웃 semantic 복원
 }
 
 /** arxivId 중복 그룹 탐지 → 승자 규칙(corpusAxis > fullText > 연장자)으로 병합. 부팅 idempotent.

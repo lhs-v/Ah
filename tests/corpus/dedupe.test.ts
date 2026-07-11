@@ -71,6 +71,28 @@ describe("mergePaperPair", () => {
     expect(props).toHaveLength(1);
     expect(props[0].llmReason).toBe("w");
   });
+
+  it("패자를 top-K에 갖던 제3 논문의 semantic 엣지가 병합 후 승자로 복원된다", async () => {
+    const db = await createTestDb();
+    // 임베딩이 같으면 코사인 1.0 — 서로의 top-K에 확실히 든다
+    const vec = Array.from({ length: 8 }, (_, i) => (i % 2 ? 0.5 : 1));
+    const [winner] = await db.insert(papers).values({ title: "W", fullText: "w" }).returning();
+    const [loser] = await db.insert(papers).values({ title: "L" }).returning();
+    const [third] = await db.insert(papers).values({ title: "X" }).returning();
+    const { upsertEmbedding } = await import("@/embeddings/store");
+    await upsertEmbedding(db, winner.id, "m", vec);
+    await upsertEmbedding(db, loser.id, "m", vec);
+    await upsertEmbedding(db, third.id, "m", vec);
+    const { rebuildEdgesForPaper } = await import("@/graph/edges");
+    await rebuildEdgesForPaper(db, third.id); // (X,loser)·(X,winner) semantic 생성
+    await mergePaperPair(db, winner.id, loser.id);
+    const rows = await db.select().from(edges).where(eq(edges.type, "semantic"));
+    const pair = rows.find(
+      (r) =>
+        (r.srcId === third.id && r.dstId === winner.id) || (r.srcId === winner.id && r.dstId === third.id),
+    );
+    expect(pair).toBeTruthy(); // X↔W 엣지 존속 (이웃 재계산 덕)
+  });
 });
 
 describe("dedupeByArxivId", () => {
