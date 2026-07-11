@@ -1,5 +1,5 @@
-import { eq, asc, desc, sql } from "drizzle-orm";
-import { papers, milestoneProposals, evaluationRuns, activityLog } from "@/db/schema";
+import { eq, asc, desc, sql, inArray } from "drizzle-orm";
+import { papers, milestoneProposals, evaluationRuns, activityLog, ingestJobs } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { LlmProvider } from "@/llm/types";
 import { collectSignals } from "./signals";
@@ -45,6 +45,14 @@ export async function maybeRunEvaluation(db: Db, deps: EvalDeps = {}): Promise<b
     .limit(1);
 
   if (!run) {
+    // 인제스트가 도는 동안 auto 런을 막는다 — 대량 투입 중 ~17회 연쇄 런으로 인박스가 범람하고
+    // 런마다 로컬 LLM이 워커를 수십 초 점유하는 것을 방지. 배치가 끝난 뒤 한 번에 평가한다.
+    const activeIngest = await db
+      .select({ id: ingestJobs.id })
+      .from(ingestJobs)
+      .where(inArray(ingestJobs.status, ["pending", "running"]))
+      .limit(1);
+    if (activeIngest.length > 0) return false;
     const ready = await readyCount(db);
     const [lastDone] = await db
       .select()
@@ -87,10 +95,12 @@ export async function runEvaluation(db: Db, runId: string, deps: EvalDeps = {}):
         if (!meta || !titleRoughlyMatches(meta.title, d.title)) continue; // 환각 ID·제목 불일치 차단
         const dup = await db.select().from(papers).where(eq(papers.arxivId, d.arxivId));
         if (dup.length > 0) continue;
-        const pendingAdd = history.some(
-          (h) => h.action === "add" && h.status === "pending" && (h.evidence as AddEvidence).arxivId === d.arxivId,
+        // add는 promote/demote와 달리 재제안을 정당화할 신호 변화가 없다 —
+        // 한 번 거절된 arxivId는 다시 제안하지 않는다(필요하면 사용자가 직접 업로드). 승인분은 papers dup 가드가 이미 잡는다.
+        const priorAdd = history.some(
+          (h) => h.action === "add" && (h.evidence as AddEvidence).arxivId === d.arxivId,
         );
-        if (pendingAdd) continue;
+        if (priorAdd) continue;
         const evidence: AddEvidence = { arxivId: d.arxivId, title: meta.title, year: meta.year };
         await db.insert(milestoneProposals).values({ action: "add", llmReason: d.reason, evidence });
         created++;

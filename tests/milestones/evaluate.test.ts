@@ -63,6 +63,16 @@ describe("maybeRunEvaluation — 트리거", () => {
     await db.insert(evaluationRuns).values({ trigger: "manual", status: "running" });
     expect(await maybeRunEvaluation(db, { provider: noAdds })).toBe(false);
   });
+
+  it("인제스트 잡이 남아 있으면 auto 런을 만들지 않는다 (수동 런은 실행)", async () => {
+    const db = await createTestDb();
+    const rows = await seedReady(db, 5);
+    const { ingestJobs } = await import("@/db/schema");
+    await db.insert(ingestJobs).values({ paperId: rows[0].id, step: "wiki", status: "pending" });
+    expect(await maybeRunEvaluation(db, { provider: noAdds })).toBe(false); // auto 차단
+    await db.insert(evaluationRuns).values({ trigger: "manual" });
+    expect(await maybeRunEvaluation(db, { provider: noAdds })).toBe(true); // 수동은 우회
+  });
 });
 
 describe("runEvaluation — 제안 생성", () => {
@@ -112,6 +122,22 @@ describe("runEvaluation — 제안 생성", () => {
     const fetchArxivMeta = async () => ({ title: "Existing", year: 2014 });
     await maybeRunEvaluation(db, { provider, fetchArxivMeta });
     expect(await db.select().from(milestoneProposals)).toHaveLength(0);
+  });
+
+  it("거절된 add의 arxivId는 다시 제안하지 않는다", async () => {
+    const db = await createTestDb();
+    await seedReady(db, 5);
+    await db.insert(milestoneProposals).values({
+      action: "add", status: "rejected", llmReason: "이전 거절",
+      evidence: { arxivId: "1409.0473", title: "NMT", year: 2014 }, decidedAt: new Date(),
+    });
+    const provider = providerReturning({
+      decisions: [{ action: "add", arxivId: "1409.0473", title: "NMT", reason: "재시도" }],
+    });
+    const fetchArxivMeta = async () => ({ title: "NMT", year: 2014 });
+    await maybeRunEvaluation(db, { provider, fetchArxivMeta });
+    const adds = (await db.select().from(milestoneProposals)).filter((p) => p.status === "pending");
+    expect(adds).toHaveLength(0);
   });
 
   it("LLM이 2회 연속 불량 출력이면 런이 failed가 되고 ingest는 영향 없다", async () => {
