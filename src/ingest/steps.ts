@@ -141,6 +141,7 @@ export function makeSteps(
         }
       }
       // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 graph 잡 중복 생성 방지
+      // (여기서 크래시하면 재시도가 graph 잡을 하나 더 만들 수 있다 — graph는 idempotent라 무해)
       await db.insert(ingestJobs).values({ paperId, step: "graph" });
     },
 

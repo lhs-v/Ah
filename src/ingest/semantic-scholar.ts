@@ -66,6 +66,8 @@ export type ReferenceItem = { citedS2Id: string | null; citedArxivId: string | n
 /** 이 논문이 인용한 참고문헌 목록 (그래프 2.0 §3.1 — citation 엣지의 원천).
  * reception(인용자 샘플)과 달리 유한(~수십 개)하고 코퍼스 선배 논문을 확실히 포함한다. */
 export async function s2References(s2Id: string): Promise<ReferenceItem[]> {
+  // limit=1000 단일 페이지(페이지네이션 없음) — 그보다 긴 서베이는 꼬리가 잘리지만,
+  // 코퍼스 내부 매칭 목적엔 충분하다 (기반 논문 인용은 목록 앞쪽에 몰림).
   const raw = await s2Get(
     `/paper/${s2Id}/references?fields=intents,citedPaper.paperId,citedPaper.externalIds&limit=1000`,
   );
