@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { eq } from "drizzle-orm";
+import { eq, and, ne } from "drizzle-orm";
 import { papers, authors, paperAuthors, ingestJobs, paperReception, paperReferences } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { extractPdfText, stripNul } from "./extract";
@@ -8,6 +8,7 @@ import { resolveMetadata } from "./resolve";
 import { s2CitationContexts, s2References, type ReceptionItem, type ReferenceItem } from "./semantic-scholar";
 import type { PaperMeta } from "./semantic-scholar";
 import { generateWiki } from "@/wiki/generate";
+import { mergePaperPair } from "@/corpus/dedupe";
 import { embed as embedText } from "@/embeddings/model";
 import { upsertEmbedding } from "@/embeddings/store";
 import { rebuildEdgesForPaper } from "@/graph/edges";
@@ -79,9 +80,20 @@ export function makeSteps(
         await db.update(papers).set({ status: "needs_review" }).where(eq(papers.id, paperId));
         return;
       }
-      // TODO(dup): meta.arxivId가 기존 external(코퍼스) 논문과 겹치면 같은 논문이 2개 생긴다
-      // (시드된 유명 논문을 사용자가 업로드하는 경우). 승격/병합 로직은 백로그
-      // ("이정표↔업로드 중복 병합") — 표시상 중복이지 데이터 손상은 아니라 지금은 그대로 둔다.
+      // 중복 승격 병합 (구 TODO(dup) 해소): 해석된 arxivId가 이미 다른 논문 것이면 —
+      // 시드된 유명 논문을 사용자가 업로드한 경우다. 새 행(지금 처리 중)을 기존 행으로 흡수하고
+      // 파이프라인을 여기서 끝낸다. (기존 행은 이미 완주한 논문 — 후속 스텝 불필요.
+      //  이 잡 행은 papers cascade로 함께 사라지고, runNextJob의 done 업데이트는 0행 no-op이라 무해.)
+      if (meta.arxivId) {
+        const [dup] = await db
+          .select({ id: papers.id })
+          .from(papers)
+          .where(and(eq(papers.arxivId, meta.arxivId), ne(papers.id, paperId)));
+        if (dup) {
+          await mergePaperPair(db, dup.id, paperId);
+          return;
+        }
+      }
       await db
         .update(papers)
         .set({
