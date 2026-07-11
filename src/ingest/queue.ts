@@ -35,7 +35,9 @@ export async function runNextJob(db: Db, registry: StepRegistry = steps): Promis
     await registry[job.step](db, job.paperId);
     await db.update(ingestJobs).set({ status: "done" }).where(eq(ingestJobs.id, job.id));
   } catch (e) {
-    const error = e instanceof Error ? e.message : String(e);
+    // 에러 메시지가 저장 불가 문자(NUL)나 거대한 실패 쿼리 파라미터(본문 전체)를 담을 수 있다 —
+    // 기록 UPDATE 자체가 실패하면 잡이 running 좀비로 남으므로 정화·절단한다 (NUL PDF 실측 사고).
+    const error = (e instanceof Error ? e.message : String(e)).replace(/\u0000/g, "").slice(0, 2000);
     if (attempts >= MAX_ATTEMPTS) {
       await db.update(ingestJobs).set({ status: "failed", error }).where(eq(ingestJobs.id, job.id));
       if (PAPER_CRITICAL_STEPS.has(job.step)) {

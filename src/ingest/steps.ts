@@ -3,7 +3,7 @@ import path from "node:path";
 import { eq } from "drizzle-orm";
 import { papers, authors, paperAuthors, ingestJobs, paperReception } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { extractPdfText } from "./extract";
+import { extractPdfText, stripNul } from "./extract";
 import { resolveMetadata } from "./resolve";
 import { s2CitationContexts, type ReceptionItem } from "./semantic-scholar";
 import type { PaperMeta } from "./semantic-scholar";
@@ -58,7 +58,12 @@ export function makeSteps(
       if (!paper?.pdfPath) throw new Error(`paper ${paperId} has no pdfPath`);
       const buf = await fs.readFile(paper.pdfPath);
       const { firstPage, fullText, pages } = await deps.extractPdf(new Uint8Array(buf));
-      await db.update(papers).set({ firstPage, fullText, pages }).where(eq(papers.id, paperId));
+      // 일부 PDF(Neural ODE·NeRF 실측)의 추출 텍스트에 NUL(U+0000)이 섞인다 — Postgres text가
+      // 거부(22021)하므로 저장 직전에 정화한다. 추출기 구현과 무관하게 이 경계에서 방어.
+      await db
+        .update(papers)
+        .set({ firstPage: stripNul(firstPage), fullText: stripNul(fullText), pages: pages.map(stripNul) })
+        .where(eq(papers.id, paperId));
       // Must remain the LAST statement of this step: retry safety depends on it.
       // If any statement ran after this enqueue and threw, a retry would enqueue a duplicate metadata job.
       await db.insert(ingestJobs).values({ paperId, step: "metadata" });

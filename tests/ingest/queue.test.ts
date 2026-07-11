@@ -125,6 +125,42 @@ describe("runNextJob", () => {
   });
 });
 
+describe("오염된 에러 메시지 견고성 (NUL 포함 PDF 실측 사고)", () => {
+  it("extract가 NUL(\\u0000) 섞인 텍스트를 반환해도 정화해 저장한다", async () => {
+    const db = await createTestDb();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pw-nul-test-"));
+    const pdfPath = path.join(dir, "t.pdf");
+    fs.writeFileSync(pdfPath, "%PDF-fake");
+    const [paper] = await db.insert(papers).values({ pdfPath }).returning();
+    const steps = makeSteps({
+      extractPdf: vi.fn(async () => ({ firstPage: "a\u0000b", fullText: "a\u0000b\n\nc", pages: ["a\u0000b", "c"] })),
+      resolve: vi.fn(async () => null),
+      citations: vi.fn(), embed: vi.fn(), fetchPdf: vi.fn(), storageDir: os.tmpdir(),
+    });
+    await steps.extract(db, paper.id); // NUL이 정화되지 않으면 Postgres 22021로 throw
+    const [p] = await db.select().from(papers);
+    expect(p.fullText).toBe("ab\n\nc");
+    expect(p.firstPage).toBe("ab");
+    expect(p.pages).toEqual(["ab", "c"]);
+  });
+
+  it("스텝 에러 메시지에 NUL·거대 파라미터가 있어도 실패 기록이 성공한다 (좀비 방지)", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({}).returning();
+    await db.insert(ingestJobs).values({ paperId: paper.id, step: "extract", attempts: 2 });
+    const poison = `Failed query: update\u0000 ${"x".repeat(5000)}`;
+    const registry = {
+      extract: vi.fn(async () => { throw new Error(poison); }),
+      metadata: vi.fn(), reception: vi.fn(), wiki: vi.fn(),
+    } as unknown as StepRegistry;
+    await runNextJob(db, registry); // 에러 기록 자체가 throw하면 잡이 running 좀비로 남는다
+    const [job] = await db.select().from(ingestJobs);
+    expect(job.status).toBe("failed");
+    expect(job.error).not.toContain("\u0000");
+    expect(job.error!.length).toBeLessThanOrEqual(2000);
+  });
+});
+
 describe("resetStaleJobs", () => {
   it("running 상태로 남은 잡을 pending으로 되돌린다", async () => {
     const db = await createTestDb();
