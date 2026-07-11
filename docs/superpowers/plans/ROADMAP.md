@@ -12,6 +12,7 @@
 | 4 | `2026-07-06-plan-4-graph-timeline.md` | 임베딩(Ollama, jsonb+JS 코사인), 엣지 3종(인용/유사/위키), 그래프 뷰, 히스토리 타임라인 + 이정표 시드(튜링 1950~) | 구현 완료 |
 | 4.1 | `2026-07-07-milestone-hydration.md` | 이정표 PDF 실물화: arXiv 있는 11개 부팅 시 자동(fetch_pdf 스텝), arXiv 없는 6개 지정 업로드. 위키 paperId 기준 upsert(중복 방지) | 구현 완료 |
 | A | `2026-07-09-plan-a-corpus.md` | 코퍼스 구축: 2013~2025 96편 큐레이션(arXiv 대조)·seedCorpus·kind 정리(milestone 폐기→isMilestone 분리)·구 이정표 삭제/강등 | 구현 완료 |
+| C-1 | `2026-07-11-plan-c1-relations-milestones.md` | 관계 복구: references 스텝·citation/wiki 엣지 0 수리(491/306 실측 복구)·judge 번호 매핑+ref 문법 강제(제안 8건 실측) | 구현 완료 |
 | B | `2026-07-10-plan-b-milestone-proposals.md` | 이정표 제안 시스템: 사전 필터→LLM 판정(promote/demote/add)→승인/거절, 평가 런(auto ready+5·인제스트 유휴 게이트/manual), /milestones 인박스, 라이브러리 ★·배지 | 구현 완료 |
 | 5 | plan-5-sharing (미작성) | Auth.js Google 로그인 + 초대 화이트리스트, Cloudflare Tunnel 공유, 하이라이트 작성자 구분 | 대기 |
 
@@ -128,7 +129,7 @@
 
 ## 플랜 B 운영에서 나온 백로그 (2026-07-11)
 
-- **첫 평가 런 제안 0건**: 후보 20개 → qwen 판정 → 전부 드랍. 의심 원인 — LLM이 후보 UUID를
+- ~~**첫 평가 런 제안 0건**~~ (플랜 C-1에서 해소 — 번호 매핑 + JUDGE_FORMAT ref required 문법 강제 + 드랍 카운트. 2026-07-12 8건 생성 실측): 후보 20개 → qwen 판정 → 전부 드랍. 의심 원인 — LLM이 후보 UUID를
   정확히 에코하지 못해 parseDecisions의 후보 밖 차단에 전멸했을 가능성(이정표 0 상태에서 전원
   keep은 부자연). 해법 후보: 후보를 [1..N] 번호로 제시하고 번호→id 매핑, 또는
   LLM_PROVIDER_MILESTONE=claude 비교. stats에 드랍 사유 카운트 추가하면 진단 쉬워짐.
