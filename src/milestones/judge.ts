@@ -78,6 +78,10 @@ export function buildJudgePrompt(input: JudgeInput): string {
     `현황: 전체 논문 ${input.total}편, 현재 이정표 ${input.milestoneCount}편.`,
     `지침: 이정표는 선별된 소수 — 전체의 10~20% 수준을 유지하라. 역사적 중요성(네 지식)과`,
     `DB 내 위상(연결·반향 수치)을 함께 보라. 확신 없으면 keep하라.`,
+    // 과보수 방지: 이정표가 목표 하한(10%)에 못 미치면 적극 승격을 지시 (0편인데 전원 keep한 실측 대응)
+    ...(input.milestoneCount < Math.round(input.total * 0.1)
+      ? [`현재 이정표 수가 목표(전체의 10~20%)에 크게 못 미친다 — 역사적 중요성이 확실한 후보는 주저 말고 promote하라.`]
+      : []),
     ``,
     `## 승격 후보 (현재 이정표 아님 — promote 또는 keep)`,
     ...input.promote.map((s, i) => line(s, promoteOffset + i)),
@@ -119,13 +123,15 @@ export function parseDecisions(text: string, candidates: JudgeCandidates): Judge
       adds++;
       out.push({ action: "add", arxivId: d.arxivId, title: d.title.trim(), reason: String(d.reason ?? "").slice(0, 500) });
     } else if (d?.action === "promote" || d?.action === "demote") {
-      if (!Number.isInteger(d.ref) || d.ref < 1 || d.ref > all.length) { dropped.invalid_ref++; continue; }
-      const isPromoteRef = d.ref <= promoteCount;
+      // qwen이 ref를 문자열("1")로 내는 사례 실측 — 숫자로 관용 변환 후 검증
+      const ref = Number(d.ref);
+      if (!Number.isInteger(ref) || ref < 1 || ref > all.length) { dropped.invalid_ref++; continue; }
+      const isPromoteRef = ref <= promoteCount;
       if ((d.action === "promote") !== isPromoteRef) { dropped.wrong_section++; continue; } // 구간 검증
-      const key = `${d.action}:${d.ref}`;
+      const key = `${d.action}:${ref}`;
       if (seen.has(key)) { dropped.duplicate++; continue; }
       seen.add(key);
-      out.push({ action: d.action, paperId: all[d.ref - 1].id, reason: String(d.reason ?? "").slice(0, 500) });
+      out.push({ action: d.action, paperId: all[ref - 1].id, reason: String(d.reason ?? "").slice(0, 500) });
     } else if (d?.action !== "keep") {
       dropped.unknown_action++;
     }

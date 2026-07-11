@@ -81,6 +81,14 @@ describe("parseDecisions — 번호 매핑 (그래프 2.0 §7: UUID 에코 의�
     expect(() => parseDecisions(JSON.stringify({ foo: 1 }), candidates)).toThrow();
   });
 
+  it('문자열 ref("1")도 숫자로 관용 변환해 매핑한다 (qwen 실측 대응)', () => {
+    const text = JSON.stringify({ decisions: [{ action: "promote", ref: "1", reason: "허브" }] });
+    const { decisions, dropped } = parseDecisions(text, candidates);
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]).toMatchObject({ action: "promote", paperId: "p1" });
+    expect(dropped.invalid_ref).toBe(0);
+  });
+
   it("선행 산문이 붙은 JSON도 파싱한다 (claude 경로 보호)", () => {
     const text = "다음은 결과입니다:\n" + JSON.stringify({ decisions: [{ action: "promote", ref: 1, reason: "x" }] });
     expect(parseDecisions(text, candidates).decisions).toHaveLength(1);
@@ -118,5 +126,19 @@ describe("judgeCandidates", () => {
     expect(seenPrompt).toContain("[1]");
     expect(seenPrompt).toContain("[3]"); // demote 후보는 promote 다음 번호
     expect(seenPrompt).not.toContain("p1"); // id 미노출
+  });
+});
+
+describe("적극 승격 지시 (이정표 목표 하한 미달 시)", () => {
+  it("milestoneCount가 total의 10% 미만이면 프롬프트에 지시가 들어가고, 충족하면 빠진다", async () => {
+    let seenPrompt = "";
+    const spy: LlmProvider = async (req) => {
+      seenPrompt = req.prompt;
+      return { text: JSON.stringify({ decisions: [] }), provider: "mock", model: "mock" };
+    };
+    await judgeCandidates({ ...candidates, corpusTitles: [], total: 100, milestoneCount: 0 }, spy);
+    expect(seenPrompt).toContain("주저 말고 promote");
+    await judgeCandidates({ ...candidates, corpusTitles: [], total: 100, milestoneCount: 15 }, spy);
+    expect(seenPrompt).not.toContain("주저 말고 promote");
   });
 });
