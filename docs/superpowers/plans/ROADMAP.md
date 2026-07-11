@@ -11,6 +11,8 @@
 | 3 | `2026-07-05-plan-3-wiki.md` | 카파시 패턴 위키: 스키마 문서, ingestion 시 위키 갱신(claude\|ollama 전환), 평가 수집(S2 인용 컨텍스트→"평가와 반향"), 위키 UI(index/개념/엔티티/백링크), activity_log, S2 백오프+재시도 | 구현 완료 |
 | 4 | `2026-07-06-plan-4-graph-timeline.md` | 임베딩(Ollama, jsonb+JS 코사인), 엣지 3종(인용/유사/위키), 그래프 뷰, 히스토리 타임라인 + 이정표 시드(튜링 1950~) | 구현 완료 |
 | 4.1 | `2026-07-07-milestone-hydration.md` | 이정표 PDF 실물화: arXiv 있는 11개 부팅 시 자동(fetch_pdf 스텝), arXiv 없는 6개 지정 업로드. 위키 paperId 기준 upsert(중복 방지) | 구현 완료 |
+| A | `2026-07-09-plan-a-corpus.md` | 코퍼스 구축: 2013~2025 96편 큐레이션(arXiv 대조)·seedCorpus·kind 정리(milestone 폐기→isMilestone 분리)·구 이정표 삭제/강등 | 구현 완료 |
+| B | `2026-07-10-plan-b-milestone-proposals.md` | 이정표 제안 시스템: 사전 필터→LLM 판정(promote/demote/add)→승인/거절, 평가 런(auto ready+5·인제스트 유휴 게이트/manual), /milestones 인박스, 라이브러리 ★·배지 | 구현 완료 |
 | 5 | plan-5-sharing (미작성) | Auth.js Google 로그인 + 초대 화이트리스트, Cloudflare Tunnel 공유, 하이라이트 작성자 구분 | 대기 |
 
 플랜 2~5는 직전 플랜 완료 후 그 시점의 코드베이스를 기준으로 작성한다.
