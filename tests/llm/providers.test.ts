@@ -97,4 +97,24 @@ describe("getProvider", () => {
     vi.stubEnv("LLM_PROVIDER_QA", "gpt");
     expect(() => getProvider("qa")).toThrow(/알 수 없는/);
   });
+
+  it("env 미설정 시 milestone은 ollama가 기본", async () => {
+    // LLM_PROVIDER_MILESTONE을 명시적으로 제거해 fallback 경로를 검증한다
+    vi.stubEnv("LLM_PROVIDER_MILESTONE", "");
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ response: "ok" })));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await getProvider("milestone")({ prompt: "q" });
+    expect(result.provider).toBe("ollama");
+  });
+
+  it("LLM_PROVIDER_MILESTONE=claude면 claude 프로바이더를 쓴다", async () => {
+    vi.stubEnv("LLM_PROVIDER_MILESTONE", "claude");
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-test");
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify({ content: [{ type: "text", text: "ok" }] })),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await getProvider("milestone")({ prompt: "q" });
+    expect(result.provider).toBe("claude");
+  });
 });

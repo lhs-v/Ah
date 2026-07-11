@@ -4,6 +4,11 @@ import { papers, edges, paperReception } from "@/db/schema";
 import { collectSignals } from "@/milestones/signals";
 
 describe("collectSignals", () => {
+  it("빈 DB에서는 빈 배열을 반환한다", async () => {
+    const db = await createTestDb();
+    expect(await collectSignals(db)).toEqual([]);
+  });
+
   it("논문별 degree·reception·코퍼스 메타·isMilestone을 모은다", async () => {
     const db = await createTestDb();
     const [a] = await db.insert(papers).values({ title: "A", publicationDate: "2020-05", corpusAxis: "award", corpusReason: "best paper", org: "Google", isMilestone: true }).returning();
