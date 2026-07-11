@@ -1,7 +1,7 @@
 import { desc, eq, asc } from "drizzle-orm";
 import Link from "next/link";
 import { db } from "@/db/client";
-import { papers, paperAuthors, authors } from "@/db/schema";
+import { papers, paperAuthors, authors, milestoneProposals } from "@/db/schema";
 import UploadForm from "./upload-form";
 import RetryButton from "./retry-button";
 
@@ -22,6 +22,11 @@ export default async function Home() {
     .innerJoin(authors, eq(paperAuthors.authorId, authors.id))
     .orderBy(asc(paperAuthors.position));
 
+  const pendingProposals = await db
+    .select({ id: milestoneProposals.id })
+    .from(milestoneProposals)
+    .where(eq(milestoneProposals.status, "pending"));
+
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
       <h1>Paper Wiki</h1>
@@ -29,6 +34,9 @@ export default async function Home() {
         <Link href="/wiki">위키 →</Link>
         <Link href="/graph" style={{ marginLeft: 12 }}>그래프 →</Link>
         <Link href="/timeline" style={{ marginLeft: 12 }}>타임라인 →</Link>
+        <Link href="/milestones" style={{ marginLeft: 12 }}>
+          이정표 제안{pendingProposals.length > 0 ? ` (${pendingProposals.length})` : ""} →
+        </Link>
       </p>
       <UploadForm />
       {rows.length === 0 && <p>아직 논문이 없습니다. PDF를 업로드해 보세요.</p>}
@@ -38,7 +46,10 @@ export default async function Home() {
         return (
           <Link key={p.id} href={`/papers/${p.id}`} style={{ textDecoration: "none", color: "inherit" }}>
             <article style={{ border: "1px solid #ddd", borderRadius: 8, padding: "1rem", marginBottom: "0.75rem" }}>
-              <strong>{p.title ?? "(제목 인식 중)"}</strong>
+              <strong>
+                {p.isMilestone && <span style={{ color: "#f39c12" }}>★ </span>}
+                {p.title ?? "(제목 인식 중)"}
+              </strong>
               <div style={{ fontSize: 14, color: "#555" }}>
                 {pAuthors.map((a) => a.name).join(", ")}
               </div>

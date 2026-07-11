@@ -4,10 +4,12 @@ export async function register() {
     const { runNextJob, resetStaleJobs } = await import("@/ingest/queue");
     const { cleanupLegacyMilestones } = await import("@/corpus/cleanup");
     const { seedCorpus } = await import("@/corpus/seed");
+    const { maybeRunEvaluation, resetStaleEvaluationRuns } = await import("@/milestones/evaluate");
     // 부팅 시드 실패 시 fail-fast(앱 기동 중단)가 의도 — try/catch로 삼키면 정리/시드 없이 뜬다.
     await cleanupLegacyMilestones(db); // 구 이정표 시드 정리 (일회성·idempotent — 코퍼스 안착 후 제거 가능)
     await seedCorpus(db); // idempotent — 코퍼스 논문 보장 + fetch_pdf 실물화
     await resetStaleJobs(db);
+    await resetStaleEvaluationRuns(db); // 크래시로 남은 running 평가 런 정리
     let running = false;
     setInterval(async () => {
       if (running) return;
@@ -16,6 +18,8 @@ export async function register() {
         while (await runNextJob(db)) {
           /* drain */
         }
+        // ingest가 조용할 때 평가 런 소화 — 파이프라인 밖이라 실패해도 ingest 무영향 (스펙 §7)
+        await maybeRunEvaluation(db);
       } catch (e) {
         console.error("[worker]", e);
       } finally {
