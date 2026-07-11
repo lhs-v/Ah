@@ -16,6 +16,9 @@ export type JudgeInput = {
 
 const MAX_ADD_PER_RUN = 3; // add 폭주 방지 (스펙 §4.3)
 
+// qwen이 프롬프트 내 지시만으로는 역할·언어를 이탈하는 사례가 있어 system으로 강제 (qa/wiki와 동일 관행)
+const JUDGE_SYSTEM = "너는 AI 연구사 큐레이터다. 반드시 한국어로만, 지정된 JSON 스키마로만 답하라.";
+
 const JUDGE_FORMAT = {
   type: "object",
   properties: {
@@ -39,6 +42,19 @@ const JUDGE_FORMAT = {
 
 function stripJsonFences(text: string): string {
   return text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+}
+
+function parseJsonLoose(text: string): unknown {
+  const stripped = stripJsonFences(text);
+  try {
+    return JSON.parse(stripped);
+  } catch (e) {
+    // ollama는 format으로 순수 JSON이 강제되지만, claude 경로는 산문·<think>가 앞에 붙을 수 있다
+    const start = text.indexOf("{");
+    const end = text.lastIndexOf("}");
+    if (start >= 0 && end > start) return JSON.parse(text.slice(start, end + 1));
+    throw e;
+  }
 }
 
 function line(s: PaperSignal): string {
@@ -83,23 +99,30 @@ export function parseDecisions(
   text: string,
   valid: { promoteIds: Set<string>; demoteIds: Set<string> },
 ): JudgeDecision[] {
-  const parsed = JSON.parse(stripJsonFences(text));
-  if (!Array.isArray(parsed?.decisions)) throw new Error("decisions 배열 없음");
+  const parsed = parseJsonLoose(text);
+  if (!Array.isArray((parsed as any)?.decisions)) throw new Error("decisions 배열 없음");
   const out: JudgeDecision[] = [];
+  const seen = new Set<string>();
   let adds = 0;
-  for (const d of parsed.decisions) {
+  for (const d of (parsed as any).decisions) {
     if (d?.action === "add") {
       if (typeof d.arxivId !== "string" || !/^\d{4}\.\d{4,5}$/.test(d.arxivId)) continue;
       if (typeof d.title !== "string" || !d.title.trim()) continue;
+      const key = `add:${d.arxivId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
       if (adds >= MAX_ADD_PER_RUN) continue;
       adds++;
-      out.push({ action: "add", arxivId: d.arxivId, title: d.title.trim(), reason: String(d.reason ?? "") });
+      out.push({ action: "add", arxivId: d.arxivId, title: d.title.trim(), reason: String(d.reason ?? "").slice(0, 500) });
     } else if (d?.action === "promote" || d?.action === "demote") {
       if (typeof d.paperId !== "string") continue;
       // 후보 밖 판정 무시 — LLM이 목록에 없는 논문을 건드릴 수 없다
       if (d.action === "promote" && !valid.promoteIds.has(d.paperId)) continue;
       if (d.action === "demote" && !valid.demoteIds.has(d.paperId)) continue;
-      out.push({ action: d.action, paperId: d.paperId, reason: String(d.reason ?? "") });
+      const key = `${d.action}:${d.paperId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ action: d.action, paperId: d.paperId, reason: String(d.reason ?? "").slice(0, 500) });
     }
     // keep·미지 action은 제안을 만들지 않으므로 버린다
   }
@@ -118,8 +141,8 @@ export async function judgeCandidates(
   const prompt = buildJudgePrompt(input);
   let lastError = "";
   for (let attempt = 0; attempt < 2; attempt++) {
-    const req = attempt === 0 ? prompt : `${prompt}\n\n[이전 출력 오류: ${lastError} — 지정된 JSON 스키마로만 다시 답하라]`;
-    const res = await provider({ prompt: req, format: JUDGE_FORMAT, maxTokens: 2000 });
+    const req = attempt === 0 ? prompt : `${prompt}\n\n[이전 출력 오류: ${lastError} — 지정된 JSON 스키마로만, reason은 한 문장 이내로 짧게 다시 답하라]`;
+    const res = await provider({ system: JUDGE_SYSTEM, prompt: req, format: JUDGE_FORMAT, maxTokens: attempt === 0 ? 3000 : 4000 });
     try {
       return parseDecisions(res.text, valid);
     } catch (e) {

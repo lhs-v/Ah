@@ -58,6 +58,33 @@ describe("parseDecisions", () => {
   it("decisions 배열이 없으면 throw한다 (재시도 트리거)", () => {
     expect(() => parseDecisions(JSON.stringify({ foo: 1 }), valid)).toThrow();
   });
+
+  it("같은 paperId의 중복 판정은 첫 번째만 남긴다", () => {
+    const text = JSON.stringify({
+      decisions: [
+        { action: "promote", paperId: "p1", reason: "첫째" },
+        { action: "promote", paperId: "p1", reason: "둘째" },
+      ],
+    });
+    const out = parseDecisions(text, valid);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ reason: "첫째" });
+  });
+
+  it("같은 arxivId의 중복 add도 하나만 남긴다", () => {
+    const text = JSON.stringify({
+      decisions: [
+        { action: "add", arxivId: "2401.00001", title: "T", reason: "a" },
+        { action: "add", arxivId: "2401.00001", title: "T", reason: "b" },
+      ],
+    });
+    expect(parseDecisions(text, valid)).toHaveLength(1);
+  });
+
+  it("선행 산문이 붙은 JSON도 파싱한다 (claude 경로 보호)", () => {
+    const text = "다음은 결과입니다:\n" + JSON.stringify({ decisions: [{ action: "promote", paperId: "p1", reason: "x" }] });
+    expect(parseDecisions(text, valid)).toHaveLength(1);
+  });
 });
 
 describe("judgeCandidates", () => {
@@ -76,5 +103,15 @@ describe("judgeCandidates", () => {
   it("코드펜스로 감싼 JSON도 파싱한다", async () => {
     const fenced = "```json\n" + JSON.stringify({ decisions: [] }) + "\n```";
     expect(await judgeCandidates(input, mockProvider([fenced]))).toHaveLength(0);
+  });
+
+  it("system 프롬프트로 역할·한국어를 앵커한다", async () => {
+    let seenSystem: string | undefined;
+    const spy: LlmProvider = async (req) => {
+      seenSystem = req.system;
+      return { text: JSON.stringify({ decisions: [] }), provider: "mock", model: "mock" };
+    };
+    await judgeCandidates(input, spy);
+    expect(seenSystem).toContain("한국어");
   });
 });
