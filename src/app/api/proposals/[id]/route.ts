@@ -12,6 +12,7 @@ export async function POST(req: Request, props: { params: Promise<{ id: string }
     await decideProposal(db, id, body.decision === "approve" ? "approved" : "rejected");
     return NextResponse.json({ ok: true });
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 409 });
+    const msg = e instanceof Error ? e.message : String(e);
+    return NextResponse.json({ error: msg }, { status: msg.includes("없음") ? 404 : 409 });
   }
 }

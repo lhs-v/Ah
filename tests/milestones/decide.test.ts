@@ -85,4 +85,27 @@ describe("decideProposal", () => {
     await expect(decideProposal(db, prop.id, "approved")).rejects.toThrow();
     await expect(decideProposal(db, "00000000-0000-0000-0000-000000000000", "approved")).rejects.toThrow();
   });
+
+  it("거절은 이미 이정표인 논문의 지위도 건드리지 않는다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", isMilestone: true }).returning();
+    const [prop] = await db
+      .insert(milestoneProposals)
+      .values({ paperId: p.id, action: "demote", llmReason: "x", evidence: { degree: 0, reception: 0, nodeCount: 2 } })
+      .returning();
+    await decideProposal(db, prop.id, "rejected");
+    const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(after.isMilestone).toBe(true); // 거절 → 유지
+  });
+
+  it("add 결정 로그의 paperId는 null이다 (승인 전 논문이 없으므로)", async () => {
+    const db = await createTestDb();
+    const [prop] = await db
+      .insert(milestoneProposals)
+      .values({ action: "add", llmReason: "누락", evidence: { arxivId: "1409.0473", title: "NMT", year: 2014 } })
+      .returning();
+    await decideProposal(db, prop.id, "approved");
+    const [log] = await db.select().from(activityLog).where(eq(activityLog.action, "milestone_decide"));
+    expect(log.paperId).toBeNull();
+  });
 });
