@@ -61,6 +61,19 @@ describe("citationEdges (references 기반 — 그래프 2.0 §3.1)", () => {
     await rebuildEdgesForPaper(db, a.id);
     expect(await db.select().from(edges).where(eq(edges.type, "citation"))).toHaveLength(0);
   });
+
+  it("양끝 어느 쪽을 나중에 rebuild해도 엣지가 정확히 하나 보존된다 (순서 무관 수렴)", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(papers).values({ title: "A", s2Id: "s2-a" }).returning();
+    const [b] = await db.insert(papers).values({ title: "B", s2Id: "s2-b" }).returning();
+    await db.insert(paperReferences).values({ paperId: a.id, citedS2Id: "s2-b", intent: "methodology" });
+    await rebuildEdgesForPaper(db, a.id); // 아웃바운드로 생성
+    await rebuildEdgesForPaper(db, b.id); // b의 전량교체가 인바운드로 재생성해야 함
+    await rebuildEdgesForPaper(db, a.id); // 재실행 idempotent
+    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].weight).toBe(3);
+  });
 });
 
 describe("rebuildEdgesForPaper — semantic", () => {

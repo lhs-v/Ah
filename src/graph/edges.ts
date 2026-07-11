@@ -51,6 +51,7 @@ async function citationEdges(db: Db, paperId: string): Promise<EdgeRow[]> {
         ),
       );
     for (const r of myRefs) {
+      // s2Id와 arxivId가 서로 다른 논문을 가리키는 오염 행은 첫 매치 우선 — 엣지 1개, 크래시 없음
       const match = cited.find(
         (p) => (r.citedS2Id && p.s2Id === r.citedS2Id) || (r.citedArxivId && p.arxivId === r.citedArxivId),
       );
