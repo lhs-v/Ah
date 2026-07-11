@@ -78,4 +78,16 @@ describe("prefilter", () => {
     // newer 기준 then=10, now=15 → 0.5 → 통과 (older 기준이면 차단됐을 것)
     expect(prefilter([sig({ id: "p1", degree: 15 })], [older, newer]).promote).toHaveLength(1);
   });
+
+  it("거절된 add 행(evidence에 신호 없음)은 promote/demote 가드에 영향을 주지 않는다", () => {
+    // add 행은 같은 테이블을 공유하지만 action이 달라 가드 필터에서 제외된다 — 그 불변식을 고정
+    const rejectedAdd = hist({ paperId: "p1", action: "add", status: "rejected", evidence: { arxivId: "2401.00001", title: "X", year: 2024 } });
+    expect(prefilter([sig({ id: "p1", degree: 100 })], [rejectedAdd]).promote).toHaveLength(1);
+  });
+
+  it("거절 시점 신호가 0이면 max(then,1) 분모로 나눈다 — now≥1이면 통과, now=0이면 차단", () => {
+    const rejectedAtZero = hist({ paperId: "p1", action: "promote", status: "rejected", evidence: { degree: 0, reception: 0 } });
+    expect(prefilter([sig({ id: "p1", degree: 1 })], [rejectedAtZero]).promote).toHaveLength(1); // (1-0)/1 = 1 ≥ 0.5
+    expect(prefilter([sig({ id: "p1", degree: 0 })], [rejectedAtZero]).promote).toHaveLength(0); // 0/1 = 0
+  });
 });
