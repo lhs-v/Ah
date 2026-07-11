@@ -1,11 +1,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { eq } from "drizzle-orm";
-import { papers, authors, paperAuthors, ingestJobs, paperReception } from "@/db/schema";
+import { papers, authors, paperAuthors, ingestJobs, paperReception, paperReferences } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { extractPdfText, stripNul } from "./extract";
 import { resolveMetadata } from "./resolve";
-import { s2CitationContexts, type ReceptionItem } from "./semantic-scholar";
+import { s2CitationContexts, s2References, type ReceptionItem, type ReferenceItem } from "./semantic-scholar";
 import type { PaperMeta } from "./semantic-scholar";
 import { generateWiki } from "@/wiki/generate";
 import { embed as embedText } from "@/embeddings/model";
@@ -17,6 +17,7 @@ type StepDeps = {
   extractPdf: typeof extractPdfText;
   resolve: (firstPage: string) => Promise<PaperMeta | null>;
   citations: (s2Id: string, limit: number) => Promise<ReceptionItem[]>;
+  references: (s2Id: string) => Promise<ReferenceItem[]>;
   embed: (text: string) => Promise<number[]>;
   fetchPdf: (arxivId: string) => Promise<Uint8Array>;
   storageDir: string;
@@ -29,6 +30,7 @@ export function makeSteps(
     extractPdf: extractPdfText,
     resolve: resolveMetadata,
     citations: s2CitationContexts,
+    references: s2References,
     embed: embedText,
     fetchPdf: fetchArxivPdf,
     storageDir: process.env.STORAGE_DIR ?? path.join(process.cwd(), "storage", "pdfs"),
@@ -123,8 +125,22 @@ export function makeSteps(
           await db.insert(paperReception).values(items.map((i) => ({ ...i, paperId })));
         }
       }
+      // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 references 잡 중복 생성 방지
+      await db.insert(ingestJobs).values({ paperId, step: "references" });
+    },
+
+    async references(db: Db, paperId: string) {
+      const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
+      if (!paper) throw new Error(`paper ${paperId} not found`);
+      if (paper.s2Id) {
+        const items = await deps.references(paper.s2Id);
+        // 재실행 안전: 전량 교체
+        await db.delete(paperReferences).where(eq(paperReferences.paperId, paperId));
+        if (items.length > 0) {
+          await db.insert(paperReferences).values(items.map((i) => ({ ...i, paperId })));
+        }
+      }
       // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 graph 잡 중복 생성 방지
-      // (여기서 크래시하면 재시도가 graph 잡을 하나 더 만들 수 있다 — graph는 idempotent라 무해)
       await db.insert(ingestJobs).values({ paperId, step: "graph" });
     },
 

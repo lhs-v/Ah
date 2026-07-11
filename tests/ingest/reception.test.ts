@@ -12,11 +12,11 @@ const ITEMS: ReceptionItem[] = [
 ];
 
 function stepsWith(citations: (s2Id: string, limit: number) => Promise<ReceptionItem[]>) {
-  return makeSteps({ extractPdf: vi.fn(), resolve: vi.fn(), citations, embed: vi.fn(), fetchPdf: vi.fn(), storageDir: os.tmpdir() });
+  return makeSteps({ extractPdf: vi.fn(), resolve: vi.fn(), citations, references: vi.fn(), embed: vi.fn(), fetchPdf: vi.fn(), storageDir: os.tmpdir() });
 }
 
 describe("reception step", () => {
-  it("s2Id가 있으면 컨텍스트를 저장하고 graph 잡을 enqueue한다", async () => {
+  it("s2Id가 있으면 컨텍스트를 저장하고 references 잡을 enqueue한다", async () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({ s2Id: "abc" }).returning();
     const citations = vi.fn(async () => ITEMS);
@@ -24,7 +24,7 @@ describe("reception step", () => {
     expect(citations).toHaveBeenCalledWith("abc", 30);
     const rows = await db.select().from(paperReception);
     expect(rows).toHaveLength(2);
-    const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "graph"));
+    const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "references"));
     expect(jobs).toHaveLength(1);
   });
 
@@ -35,17 +35,17 @@ describe("reception step", () => {
     await steps.reception(db, paper.id);
     await steps.reception(db, paper.id);
     expect(await db.select().from(paperReception)).toHaveLength(2);
-    const graphJobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "graph"));
-    expect(graphJobs).toHaveLength(2); // 재실행마다 enqueue — 단일 워커 + idempotent graph라 허용
+    const refsJobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "references"));
+    expect(refsJobs).toHaveLength(2); // 재실행마다 enqueue — 단일 워커 + idempotent references라 허용
   });
 
-  it("s2Id가 없으면 수집 없이 graph로 넘어간다", async () => {
+  it("s2Id가 없으면 수집 없이 references로 넘어간다", async () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({}).returning();
     const citations = vi.fn(async () => []);
     await stepsWith(citations).reception(db, paper.id);
     expect(citations).not.toHaveBeenCalled();
-    const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "graph"));
+    const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "references"));
     expect(jobs).toHaveLength(1);
   });
 

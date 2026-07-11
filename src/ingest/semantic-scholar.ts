@@ -61,6 +61,24 @@ export type ReceptionItem = {
   url: string | null;
 };
 
+export type ReferenceItem = { citedS2Id: string | null; citedArxivId: string | null; intent: string | null };
+
+/** 이 논문이 인용한 참고문헌 목록 (그래프 2.0 §3.1 — citation 엣지의 원천).
+ * reception(인용자 샘플)과 달리 유한(~수십 개)하고 코퍼스 선배 논문을 확실히 포함한다. */
+export async function s2References(s2Id: string): Promise<ReferenceItem[]> {
+  const raw = await s2Get(
+    `/paper/${s2Id}/references?fields=intents,citedPaper.paperId,citedPaper.externalIds&limit=1000`,
+  );
+  const data: any[] = raw?.data ?? [];
+  return data
+    .filter((r) => r?.citedPaper?.paperId || r?.citedPaper?.externalIds?.ArXiv)
+    .map((r) => ({
+      citedS2Id: r.citedPaper?.paperId ?? null,
+      citedArxivId: r.citedPaper?.externalIds?.ArXiv ?? null,
+      intent: r.intents?.[0] ?? null,
+    }));
+}
+
 /** 인용 논문들이 본문에서 이 논문을 언급한 문장(컨텍스트)을 수집한다. 영향력 있는 인용 우선. */
 export async function s2CitationContexts(s2Id: string, limit: number): Promise<ReceptionItem[]> {
   const raw = await s2Get(

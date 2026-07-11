@@ -17,6 +17,7 @@ describe("extract 스텝의 페이지 저장", () => {
       extractPdf: vi.fn(async () => ({ firstPage: "P1", fullText: "P1\n\nP2", pages: ["P1", "P2"] })),
       resolve: vi.fn(),
       citations: vi.fn(),
+      references: vi.fn(),
       embed: vi.fn(),
       fetchPdf: vi.fn(),
       storageDir: os.tmpdir(),

@@ -12,6 +12,7 @@ function makeDeps(overrides: Partial<Parameters<typeof makeSteps>[0]> = {}) {
     extractPdf: vi.fn(),
     resolve: vi.fn(),
     citations: vi.fn(),
+    references: vi.fn(),
     embed: vi.fn(),
     fetchPdf: vi.fn().mockResolvedValue(new Uint8Array([0x25, 0x50, 0x44, 0x46])),
     storageDir: fs.mkdtempSync(path.join(os.tmpdir(), "pw-fetch-")),
