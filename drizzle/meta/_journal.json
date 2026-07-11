@@ -43,6 +43,13 @@
       "when": 1783606330400,
       "tag": "0005_worthless_lord_tyger",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1783767150301,
+      "tag": "0006_known_jocasta",
+      "breakpoints": true
     }
   ]
 }
