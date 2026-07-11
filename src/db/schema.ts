@@ -122,7 +122,9 @@ export const paperReception = pgTable("paper_reception", {
 
 export const activityLog = pgTable("activity_log", {
   id: uuid("id").primaryKey().defaultRandom(),
-  action: text("action", { enum: ["wiki_update", "graph_update", "embed"] }).notNull(),
+  action: text("action", {
+    enum: ["wiki_update", "graph_update", "embed", "milestone_propose", "milestone_decide"],
+  }).notNull(),
   detail: text("detail").notNull(),
   paperId: uuid("paper_id").references(() => papers.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at").notNull().defaultNow(),
