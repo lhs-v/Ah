@@ -10,6 +10,9 @@ export async function register() {
     await seedCorpus(db); // idempotent — 코퍼스 논문 보장 + fetch_pdf 실물화
     await resetStaleJobs(db);
     await resetStaleEvaluationRuns(db); // 크래시로 남은 running 평가 런 정리
+    const { backfillMissingReferences } = await import("@/ingest/backfill-references");
+    // 일회성 백필: 부팅을 막지 않도록 대기하지 않는다(fail-fast 예외 — 실패해도 앱은 뜬다).
+    void backfillMissingReferences(db).catch((e) => console.error("[backfill-references]", e));
     let running = false;
     setInterval(async () => {
       if (running) return;

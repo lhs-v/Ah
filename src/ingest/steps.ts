@@ -166,6 +166,9 @@ export function makeSteps(
 
     async wiki(db: Db, paperId: string) {
       await generateWiki(db, paperId);
+      // 그래프 2.0 §3.2: graph 스텝 시점엔 이 논문의 위키가 없어 공동참조가 항상 비었다(순서 버그).
+      // 위키 생성 직후 엣지를 직접 재계산한다 — 잡 재큐잉이 아니라 함수 호출(graph→wiki 무한루프 방지).
+      await rebuildEdgesForPaper(db, paperId);
     },
   };
 }
