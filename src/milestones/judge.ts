@@ -33,7 +33,9 @@ const JUDGE_FORMAT = {
           title: { type: "string" },
           reason: { type: "string" },
         },
-        required: ["action", "reason"],
+        // ref를 required로 강제 — ollama 문법 강제가 ref 생략을 막는다
+        // (미강제 시 qwen이 ref를 빼먹어 invalid_ref 13/13 실측. add는 ref:0 규약 — 파서가 무시)
+        required: ["action", "ref", "reason"],
       },
     },
   },
@@ -93,7 +95,7 @@ export function buildJudgePrompt(input: JudgeInput): string {
     input.corpusTitles.join(" / "),
     ``,
     `추가로, 이 DB에 **없지만** AI 연구 계보상 반드시 있어야 할 논문이 보이면 action "add"로`,
-    `최대 ${MAX_ADD_PER_RUN}건까지 제안하라(arXiv에 실존하는 논문만, arxivId는 YYMM.NNNNN 형식).`,
+    `최대 ${MAX_ADD_PER_RUN}건까지 제안하라(arXiv에 실존하는 논문만, arxivId는 YYMM.NNNNN 형식, add의 ref는 0).`,
     ``,
     `JSON으로만 답하라: {"decisions":[{"action":"promote|demote|keep|add","ref":후보 번호,`,
     `"arxivId":"add일 때만","title":"add일 때만","reason":"근거 한 줄(한국어)"}]}`,
@@ -152,7 +154,12 @@ export async function judgeCandidates(
     const req = attempt === 0 ? prompt : `${prompt}\n\n[이전 출력 오류: ${lastError} — 지정된 JSON 스키마로만, reason은 한 문장 이내로 짧게 다시 답하라]`;
     const res = await provider({ system: JUDGE_SYSTEM, prompt: req, format: JUDGE_FORMAT, maxTokens: attempt === 0 ? 3000 : 4000 });
     try {
-      return parseDecisions(res.text, candidates);
+      const result = parseDecisions(res.text, candidates);
+      // 드랍이 몰리면(파싱은 성공했지만 내용 불량) 원문 표본을 남긴다 — stats.dropped와 함께 진단용
+      if (result.dropped.invalid_ref >= 5) {
+        console.error("[judge] invalid_ref 다수 — 출력 표본:", res.text.slice(0, 600));
+      }
+      return result;
     } catch (e) {
       lastError = e instanceof Error ? e.message : String(e);
     }
