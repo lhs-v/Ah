@@ -34,4 +34,12 @@ describe("directCitationNeighbors — 방향 도출", () => {
     expect(ancestors).toEqual([]);
     expect(descendants).toEqual([]);
   });
+
+  it("기준 노드(selfId)의 t가 없으면 빈 결과를 반환한다", () => {
+    const tMap = new Map<string, number | null>([["B", 2013]]); // A 없음
+    const edgeRows: Row[] = [{ srcId: "B", dstId: "A", type: "citation" }];
+    const { ancestors, descendants } = directCitationNeighbors("A", edgeRows, tMap);
+    expect(ancestors).toEqual([]);
+    expect(descendants).toEqual([]);
+  });
 });
