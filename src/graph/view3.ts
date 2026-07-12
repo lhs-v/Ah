@@ -133,7 +133,8 @@ export function dimSet(
 
 /** 방향 있는 cites만 따라 조상(target 방향)/후손(source 방향) 체인을 홉별 레벨로.
  * 애니메이션이 레벨 순으로 파동을 흘린다(§7). visited 가드로 순환 종료.
- * 동월·무날짜 cites(directed=false)는 방향 미상이라 제외. */
+ * 동월·무날짜 cites(directed=false)는 방향 미상이라 제외.
+ * 반환: string[][] — 각 원소가 해당 홉의 도달 노드 id 목록(엣지 쌍이 아님; 노드 중복 없음, 최단 홉 레벨). */
 export function lineageChain(
   startId: string,
   links: Link3[],
