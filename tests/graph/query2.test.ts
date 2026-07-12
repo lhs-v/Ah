@@ -84,4 +84,29 @@ describe("loadGraph2", () => {
     expect(g.nodes[0].reception).toBe(1);
     expect(g.nodes[0].createdAtMs).toBeGreaterThan(0);
   });
+
+  it("무날짜 논문이 낀 cites는 undirected로 남는다", async () => {
+    const db = await createTestDb();
+    const [dated] = await db.insert(papers).values({ title: "D", publicationDate: "2020-01", fields: ["LLM"] }).returning();
+    const [undated] = await db.insert(papers).values({ title: "U", fields: ["LLM"] }).returning();
+    const pair: [string, string] = dated.id <= undated.id ? [dated.id, undated.id] : [undated.id, dated.id];
+    await db.insert(edges).values({ srcId: pair[0], dstId: pair[1], type: "citation", weight: 1 });
+    const g = await loadGraph2(db);
+    expect(g.links.find((l) => l.type === "cites")!.directed).toBe(false);
+  });
+
+  it("semantic·wiki 엣지는 타입 그대로 무방향 통과한다", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(papers).values({ title: "A", publicationDate: "2020-01", fields: ["LLM"] }).returning();
+    const [b] = await db.insert(papers).values({ title: "B", publicationDate: "2021-01", fields: ["LLM"] }).returning();
+    const pair: [string, string] = a.id <= b.id ? [a.id, b.id] : [b.id, a.id];
+    await db.insert(edges).values([
+      { srcId: pair[0], dstId: pair[1], type: "semantic", weight: 80 },
+      { srcId: pair[0], dstId: pair[1], type: "wiki", weight: 2 },
+    ]);
+    const g = await loadGraph2(db);
+    const types = g.links.map((l) => l.type).sort();
+    expect(types).toEqual(["semantic", "wiki"]);
+    expect(g.links.every((l) => !l.directed)).toBe(true);
+  });
 });

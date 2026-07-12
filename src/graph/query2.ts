@@ -39,7 +39,17 @@ const monthValue = (pub: string | null): number | null => {
 
 export async function loadGraph2(db: Db): Promise<Graph2> {
   const [paperRows, edgeRows, receptionRows, pages, links] = await Promise.all([
-    db.select().from(papers),
+    db
+      .select({
+        id: papers.id,
+        title: papers.title,
+        fields: papers.fields,
+        publicationDate: papers.publicationDate,
+        isMilestone: papers.isMilestone,
+        org: papers.org,
+        createdAt: papers.createdAt,
+      })
+      .from(papers),
     db.select().from(edges),
     db
       .select({ paperId: paperReception.paperId, n: sql<number>`count(*)::int` })
@@ -63,6 +73,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     const paperId = pageToPaper.get(l.fromSlug);
     if (!paperId) continue;
     const concept = slugify(l.toSlug);
+    if (!concept) continue; // 빈/정크 slug 방어 — 상류(parseWikiLinks) 불변식에 기대지 않고 자체 방어
     const set = conceptPapers.get(concept) ?? new Set<string>();
     set.add(paperId);
     conceptPapers.set(concept, set);
@@ -92,6 +103,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     const paperId = pageToPaper.get(l.fromSlug);
     if (!paperId) continue;
     const concept = slugify(l.toSlug);
+    if (!concept) continue; // 빈/정크 slug 방어 — 상류(parseWikiLinks) 불변식에 기대지 않고 자체 방어
     if (!promotedSet.has(concept)) continue;
     const arr = paperConcepts.get(paperId) ?? [];
     arr.push(concept);
