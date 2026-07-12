@@ -132,7 +132,7 @@ import { LANES } from "@/graph/lanes";
 
 describe("laneHue — 분야 색상", () => {
   it("모든 레인에 색이 정의돼 있다", () => {
-    for (const lane of LANES) expect(laneHue(lane)).toMatch(/^#|^hsl/);
+    for (const lane of LANES) expect(laneHue(lane)).toMatch(/^#[0-9a-fA-F]{6}$/);
   });
   it("서로 다른 레인은 서로 다른 색", () => {
     expect(laneHue("NLP·LLM")).not.toBe(laneHue("Vision"));
