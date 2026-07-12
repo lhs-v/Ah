@@ -15,8 +15,9 @@ export const LANES = [
 ] as const;
 export type Lane = (typeof LANES)[number];
 
-// 주제 태그만 등재 — 속성 태그(Open, Efficiency, Scaling, Evaluation, Long Context,
-// Self-Supervised, Foundation 등)는 미등재로 자동 통과.
+// 주제 태그만 등재 — 미등재 태그는 자동 통과(속성으로 취급).
+// 알려진 속성 태그: Open, Efficiency, Scaling, Evaluation, Long Context, Self-Supervised, Foundation.
+// (Evaluation-only 논문(Chatbot Arena)은 관례상 기타 레인 — 평가 방법론을 별도 주제로 볼지는 추후 결정.)
 const TOPIC_TO_LANE: Record<string, Lane> = {
   LLM: "NLP·LLM", NLP: "NLP·LLM", Reasoning: "NLP·LLM", Alignment: "NLP·LLM",
   Instruction: "NLP·LLM", RAG: "NLP·LLM", Code: "NLP·LLM", Embedding: "NLP·LLM",
@@ -24,7 +25,7 @@ const TOPIC_TO_LANE: Record<string, Lane> = {
   Vision: "Vision", Detection: "Vision", "3D": "Vision",
   Generative: "Generative", Diffusion: "Generative",
   RL: "RL·Agent", Agent: "RL·Agent", "World Model": "RL·Agent", Games: "RL·Agent",
-  Simulation: "RL·Agent", Robotics: "RL·Agent",
+  Simulation: "RL·Agent", Robotics: "RL·Agent", "Meta-Learning": "RL·Agent",
   Multimodal: "Multimodal·Audio", Audio: "Multimodal·Audio",
   Architecture: "Architecture", MoE: "Architecture", Optimization: "Architecture",
   Theory: "Architecture", Systems: "Architecture",

@@ -59,9 +59,8 @@ export function prefilter(signals: PaperSignal[], history: ProposalHistoryItem[]
   const promote: PaperSignal[] = [];
   const byLane = new Map<string, PaperSignal[]>();
   for (const s of nonMilestones) {
-    const arr = byLane.get(s.lane) ?? [];
-    arr.push(s);
-    byLane.set(s.lane, arr);
+    if (!byLane.has(s.lane)) byLane.set(s.lane, []);
+    byLane.get(s.lane)!.push(s);
   }
   for (const arr of byLane.values()) {
     for (const s of arr.slice(0, LANE_QUOTA)) {
