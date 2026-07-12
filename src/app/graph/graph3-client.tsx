@@ -43,10 +43,14 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
   useEffect(() => {
     const fg = fgRef.current;
     if (!fg) return;
-    for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
+    for (const n of graph.nodes as (G2Node & { x?: number; y?: number; fx?: number; fy?: number })[]) {
       const cached = cachedCoords[n.id];
-      if (cached) { n.x = cached.x; n.y = cached.y; }
-      else if (n.kind === "paper" && n.t != null) {
+      if (cached) {
+        // 캐시된(기존) 노드는 고정 — 재방문 시 같은 자리(§8 멘탈맵 안정)
+        // ※ fx/fy는 추후 "재정렬" 액션(Task 14)에서 null로 해제 예정 — 현재는 고정 유지
+        n.x = cached.x; n.y = cached.y; n.fx = cached.x; n.fy = cached.y;
+      } else if (n.kind === "paper" && n.t != null) {
+        // 신규 노드만 자유 — 프런티어에서 안착(§7). 초기 위치만 지정.
         const r = timeToRadius(n.t) ?? R_MAX;
         const a = initialAngle(n.lane, n.id, LANES as unknown as string[]);
         n.x = Math.cos(a) * r; n.y = Math.sin(a) * r;
@@ -59,26 +63,22 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
     fg.d3ReheatSimulation?.();
   }, [graph, fgReady, timeToRadius, cachedCoords]);
 
-  useEffect(() => {
-    const fg = fgRef.current;
-    if (!fg) return;
-    fg.onEngineStop?.(() => {
-      const coords: Record<string, { x: number; y: number }> = {};
-      for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
-        if (n.x != null && n.y != null) coords[n.id] = { x: n.x, y: n.y };
-      }
-      try { localStorage.setItem(CACHE_KEY, JSON.stringify(coords)); } catch {}
-    });
-  }, [graph, fgReady]);
-
   return (
     <div style={{ flex: 1, position: "relative" }}>
       <ForceGraph2D
         ref={(el: any) => { fgRef.current = el; if (el) setFgReady(true); }}
         graphData={renderData}
         backgroundColor={C.bg}
+        onEngineStop={() => {
+          const coords: Record<string, { x: number; y: number }> = {};
+          for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
+            if (n.x != null && n.y != null) coords[n.id] = { x: n.x, y: n.y };
+          }
+          try { localStorage.setItem(CACHE_KEY, JSON.stringify(coords)); } catch {}
+        }}
         nodeLabel={(n: G2Node) => `${n.title} — ${n.lane} · 연결 ${n.degree} · 반향 ${n.reception}`}
         onRenderFramePre={(ctx: CanvasRenderingContext2D) => {
+          ctx.globalAlpha = 1; // 이전 프레임 상태 방어적 리셋
           ctx.strokeStyle = C.ring;
           ctx.lineWidth = 1;
           for (let y = 2013; y <= 2027; y++) {
