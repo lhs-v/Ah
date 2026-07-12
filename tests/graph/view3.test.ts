@@ -21,6 +21,14 @@ describe("makeTimeToRadius — 등면적 스케일", () => {
     const f = makeTimeToRadius(new Map([[2013, 1]]));
     expect(f(null)).toBeNull();
   });
+
+  it("단일 연도 맵·경계값(minY, maxY)을 처리한다", () => {
+    const f = makeTimeToRadius(new Map([[2020, 5]]));
+    // minY=2020, maxY=2021. t<=minY → frac 0 → R_MIN 근처(작은 값). t>=maxY → frac 1 → R_MAX.
+    expect(f(2020)).toBeLessThan(f(2021)!);
+    expect(f(2021)).toBeLessThanOrEqual(R_MAX + 1e-6);
+    expect(f(2020.5)).toBeGreaterThan(f(2020)!); // 연 내부 보간 단조
+  });
 });
 
 describe("initialAngle — 분야별 기준각 + 결정적 지터", () => {

@@ -23,6 +23,8 @@ export function makeTimeToRadius(countsByYear: Map<number, number>): (t: number 
     if (t <= minY) return 0;
     if (t >= maxY) return 1;
     const lo = Math.floor(t);
+    // 가드(t<=minY, t>=maxY)를 통과했으므로 lo∈[minY, maxY-1] — cum엔 minY..maxY 키가 모두 있어
+    // 아래 ?? 폴백은 실제로 발동하지 않는다(타입 좁히기용).
     const cLo = cum.get(lo) ?? 0;
     const cHi = cum.get(lo + 1) ?? cLo;
     return cLo + (cHi - cLo) * (t - lo); // 연 내부 선형
@@ -46,6 +48,7 @@ function hash01(s: string): number {
 
 /** 분야별 기준각 + 결정적 지터. lanes 순서로 원을 등분, 지터는 한 슬롯의 ±40%. */
 export function initialAngle(lane: string, id: string, lanes: string[]): number {
+  if (lanes.length === 0) return 0;
   const idx = lanes.indexOf(lane);
   const base = idx < 0 ? 0 : (idx / lanes.length) * 2 * Math.PI;
   const slot = (2 * Math.PI) / lanes.length;
