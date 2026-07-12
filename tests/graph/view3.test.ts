@@ -67,6 +67,9 @@ describe("cohortSet — 동시대 (±2분기)", () => {
   it("기준 노드가 무날짜면 빈 집합", () => {
     expect(cohortSet("undated", nodes).size).toBe(0);
   });
+  it("selfId가 nodes에 없으면 빈 집합", () => {
+    expect(cohortSet("nonexistent", nodes).size).toBe(0);
+  });
 });
 
 describe("convexHull — 버블 외곽", () => {
@@ -77,5 +80,9 @@ describe("convexHull — 버블 외곽", () => {
   });
   it("점 2개 이하는 그대로 반환한다", () => {
     expect(convexHull([{ x: 0, y: 0 }]).length).toBe(1);
+  });
+  it("공선 점들은 제거된다(3점 일직선 → 양 끝 2점)", () => {
+    const hull = convexHull([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }]);
+    expect(hull.length).toBe(2); // 중간점 제거 — <= 0 조건 문서화
   });
 });
