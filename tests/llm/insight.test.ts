@@ -36,6 +36,15 @@ describe("generateInsight", () => {
     expect(provider).not.toHaveBeenCalled();
   });
 
+  it("LLM이 빈 출력을 내면 throw하고 캐시하지 않는다", async () => {
+    const db = await createTestDb();
+    await seed(db);
+    const provider = mock("   "); // 공백만
+    await expect(generateInsight(db, CITING, CITED, provider)).rejects.toThrow();
+    const rows = await db.select().from(edgeInsights);
+    expect(rows).toHaveLength(0);
+  });
+
   it("두 논문의 제목·초록을 프롬프트에 넣고 한국어 system 앵커를 쓴다", async () => {
     const db = await createTestDb();
     await seed(db);

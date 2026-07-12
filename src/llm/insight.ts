@@ -34,9 +34,15 @@ export async function generateInsight(
 
   const { text, model } = await provider({ system: SYSTEM, prompt, maxTokens: 200 });
   const insight = text.trim();
+  if (!insight) throw new Error("insight: LLM 빈 출력");
   await db
     .insert(edgeInsights)
     .values({ citingId, citedId, insight, model })
-    .onConflictDoNothing(); // 동시 요청 레이스 — 먼저 쓴 값 유지
-  return insight;
+    .onConflictDoNothing(); // 동시 요청 레이스 — 먼저 쓴 값을 아래서 re-read
+  // 레이스에서 내 값이 밀렸을 수 있으니 저장된 값을 다시 읽어 반환(같은 엣지는 항상 같은 문자열)
+  const [stored] = await db
+    .select()
+    .from(edgeInsights)
+    .where(and(eq(edgeInsights.citingId, citingId), eq(edgeInsights.citedId, citedId)));
+  return stored?.insight ?? insight;
 }
