@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { forceRadial, forceCollide, forceManyBody } from "d3-force-3d";
 import type { Graph2, G2Link, G2Node } from "@/graph/query2";
-import { makeTimeToRadius, initialAngle, laneHue, R_MAX } from "@/graph/view3";
+import { makeTimeToRadius, initialAngle, laneHue, R_MAX, convexHull } from "@/graph/view3";
 import { LANES } from "@/graph/lanes";
 import { nodeRadius } from "@/graph/force-config";
 
@@ -77,7 +77,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           try { localStorage.setItem(CACHE_KEY, JSON.stringify(coords)); } catch {}
         }}
         nodeLabel={(n: G2Node) => `${n.title} — ${n.lane} · 연결 ${n.degree} · 반향 ${n.reception}`}
-        onRenderFramePre={(ctx: CanvasRenderingContext2D) => {
+        onRenderFramePre={(ctx: CanvasRenderingContext2D, globalScale: number) => {
           ctx.globalAlpha = 1; // 이전 프레임 상태 방어적 리셋
           ctx.strokeStyle = C.ring;
           ctx.lineWidth = 1;
@@ -88,10 +88,59 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
             ctx.arc(0, 0, r, 0, 2 * Math.PI);
             ctx.stroke();
           }
+          // 개념 버블: 각 승격 개념의 소속 논문 좌표 볼록 껍질 (스펙 §3 — 저투명·라운딩·라벨)
+          const conceptMembers = new Map<string, { x: number; y: number }[]>();
+          const conceptTitle = new Map<string, string>();
+          for (const n of graph.nodes) if (n.kind === "concept") conceptTitle.set(n.id, n.title);
+          for (const l of graph.links) {
+            if (l.type !== "concept") continue;
+            const paper = graph.nodes.find((p) => p.id === l.source) as (G2Node & { x?: number; y?: number }) | undefined;
+            if (!paper || paper.x == null || paper.y == null) continue;
+            const arr = conceptMembers.get(l.target) ?? [];
+            arr.push({ x: paper.x, y: paper.y });
+            conceptMembers.set(l.target, arr);
+          }
+          ctx.globalAlpha = 1;
+          for (const [conceptId, pts] of conceptMembers) {
+            if (pts.length < 3) continue;
+            const hull = convexHull(pts);
+            ctx.beginPath();
+            hull.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+            ctx.closePath();
+            ctx.fillStyle = "rgba(150,160,190,0.06)"; // 거의 무채색 저투명 — 색 혼탁 방지(§8)
+            ctx.fill();
+            // 라벨: 헐 정점 평균(중심 근사)에 저채도, 보통 줌부터
+            if (globalScale > 0.8) {
+              const cx = hull.reduce((s, p) => s + p.x, 0) / hull.length;
+              const cy = hull.reduce((s, p) => s + p.y, 0) / hull.length;
+              ctx.font = `${Math.max(9, 11 / globalScale)}px sans-serif`;
+              ctx.fillStyle = "rgba(174,185,222,0.5)";
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillText(conceptTitle.get(conceptId) ?? "", cx, cy);
+            }
+          }
+          // 이정표 나선 등뼈: 이정표를 t 순으로 이은 금색 곡선 (노드 아래, 상시 — 스펙 §3)
+          const spine = graph.nodes
+            .filter((n) => n.isMilestone && n.t != null)
+            .sort((a, b) => a.t! - b.t!) as (G2Node & { x?: number; y?: number })[];
+          if (spine.length > 1) {
+            ctx.beginPath();
+            spine.forEach((m, i) => {
+              const x = m.x ?? 0, y = m.y ?? 0;
+              if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            });
+            ctx.strokeStyle = "rgba(255,209,102,0.5)";
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+          }
+          ctx.globalAlpha = 1;
         }}
         linkColor={() => "rgba(235,225,200,0.35)"}
         linkWidth={(l: G2Link) => Math.max(0.5, l.weight / 2)}
         nodeCanvasObject={(n: G2Node & { x?: number; y?: number }, ctx: CanvasRenderingContext2D, globalScale: number) => {
+          // 개념 노드는 버블(볼록 껍질)로 표현 — 점으로 그리지 않음 (스펙 §3)
+          if (n.kind === "concept") return;
           const x = n.x ?? 0, y = n.y ?? 0;
           const r = nodeRadius(n.degree);
           const glow = Math.min(1, n.reception / RECEPTION_GLOW_MAX);
