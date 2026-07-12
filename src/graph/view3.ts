@@ -1,4 +1,5 @@
 /** 그래프 3.0 순수 뷰 로직 — 나이테 배치. 캔버스 클라이언트는 결과를 그리기만 한다. */
+import type { Lane } from "./lanes";
 
 export const R_MAX = 900; // 프런티어(현재) 반지름 (그래프 좌표계)
 const R_MIN = 40; // 중심 여백 (2013 논문이 한 점에 뭉치지 않게)
@@ -129,6 +130,21 @@ export function dimSet(
     frontier = next;
   }
   return visible;
+}
+
+// 분야 hue (다크 캔버스 전제, 색각 친화 명도 차). 각 레인에 고정 — 좌표 안정성처럼 색 안정성.
+// 키는 lanes.ts의 LANES와 정확히 일치해야 한다(테스트가 LANES 순회 — 누락 시 즉시 실패).
+export const LANE_HUE: Record<string, string> = {
+  "NLP·LLM": "#5b8cff",
+  "Vision": "#5ecb8a",
+  "Generative": "#f2994a",
+  "RL·Agent": "#b07cff",
+  "Multimodal·Audio": "#4ececb",
+  "Architecture": "#8a9bb5",
+  "기타": "#6b7280",
+};
+export function laneHue(lane: Lane | string): string {
+  return LANE_HUE[lane] ?? LANE_HUE["기타"];
 }
 
 /** 방향 있는 cites만 따라 조상(target 방향)/후손(source 방향) 체인을 홉별 레벨로.

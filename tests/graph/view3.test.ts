@@ -126,3 +126,18 @@ describe("dimSet — k홉 무방향(이관)", () => {
     expect(s.has("z")).toBe(false); // 무연결
   });
 });
+
+import { laneHue, LANE_HUE } from "@/graph/view3";
+import { LANES } from "@/graph/lanes";
+
+describe("laneHue — 분야 색상", () => {
+  it("모든 레인에 색이 정의돼 있다", () => {
+    for (const lane of LANES) expect(laneHue(lane)).toMatch(/^#|^hsl/);
+  });
+  it("서로 다른 레인은 서로 다른 색", () => {
+    expect(laneHue("NLP·LLM")).not.toBe(laneHue("Vision"));
+  });
+  it("미지의 레인은 기타 색으로 폴백한다", () => {
+    expect(laneHue("존재하지않는레인")).toBe(LANE_HUE["기타"]);
+  });
+});
