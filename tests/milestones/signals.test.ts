@@ -18,7 +18,7 @@ describe("collectSignals", () => {
     const sigs = await collectSignals(db);
     const sa = sigs.find((s) => s.id === a.id)!;
     const sb = sigs.find((s) => s.id === b.id)!;
-    expect(sa).toMatchObject({ title: "A", year: "2020", degree: 1, reception: 1, isMilestone: true, corpusAxis: "award", org: "Google" });
-    expect(sb).toMatchObject({ degree: 1, reception: 0, isMilestone: false, corpusAxis: null });
+    expect(sa).toMatchObject({ title: "A", year: "2020", degree: 1, reception: 1, isMilestone: true, corpusAxis: "award", org: "Google", lane: "기타" });
+    expect(sb).toMatchObject({ degree: 1, reception: 0, isMilestone: false, corpusAxis: null, lane: "기타" });
   });
 });

@@ -6,7 +6,7 @@ import type { LlmProvider } from "@/llm/types";
 function sig(over: Partial<PaperSignal> & { id: string }): PaperSignal {
   return {
     title: over.id, year: "2020", venue: null, org: null, corpusAxis: null, corpusReason: null,
-    isMilestone: false, degree: 0, reception: 0, ...over,
+    isMilestone: false, degree: 0, reception: 0, lane: "기타", ...over,
   };
 }
 const mockProvider = (texts: string[]): LlmProvider => {

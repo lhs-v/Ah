@@ -5,7 +5,7 @@ import type { PaperSignal } from "@/milestones/types";
 function sig(over: Partial<PaperSignal> & { id: string }): PaperSignal {
   return {
     title: over.id, year: "2020", venue: null, org: null, corpusAxis: null, corpusReason: null,
-    isMilestone: false, degree: 0, reception: 0, ...over,
+    isMilestone: false, degree: 0, reception: 0, lane: "기타", ...over,
   };
 }
 function hist(over: Partial<ProposalHistoryItem>): ProposalHistoryItem {
@@ -21,12 +21,14 @@ describe("prefilter", () => {
     expect(promote.map((s) => s.id)).not.toContain("p29"); // 최저 신호
   });
 
-  it("award/direction 논문은 상위 15 밖이어도 남는 슬롯(5)으로 보충된다", () => {
-    const strong = Array.from({ length: 15 }, (_, i) => sig({ id: `s${i}`, degree: 100 - i }));
-    const weakAward = sig({ id: "award-weak", degree: 1, corpusAxis: "award" });
-    const weakImpact = sig({ id: "impact-weak", degree: 1, corpusAxis: "impact" });
+  it("award/direction 논문은 전역 top-K+5 슬롯 밖이어도 보충된다 — impact는 보충 대상 아님", () => {
+    // NLP·LLM 레인 19편: phase1(2슬롯) + phase2(17슬롯) = 19 → phase3에서 award-weak 보충(20번째)
+    // impact-weak는 phase3 대상 아니므로 제외
+    const strong = Array.from({ length: 19 }, (_, i) => sig({ id: `s${i}`, degree: 100 - i, lane: "NLP·LLM" }));
+    const weakAward = sig({ id: "award-weak", degree: 1, corpusAxis: "award", lane: "NLP·LLM" });
+    const weakImpact = sig({ id: "impact-weak", degree: 1, corpusAxis: "impact", lane: "NLP·LLM" });
     const { promote } = prefilter([...strong, weakAward, weakImpact], []);
-    expect(promote.map((s) => s.id)).toContain("award-weak");
+    expect(promote.map((s) => s.id)).toContain("award-weak"); // award 보충
     expect(promote.map((s) => s.id)).not.toContain("impact-weak"); // impact는 보충 대상 아님
   });
 
@@ -89,5 +91,14 @@ describe("prefilter", () => {
     const rejectedAtZero = hist({ paperId: "p1", action: "promote", status: "rejected", evidence: { degree: 0, reception: 0 } });
     expect(prefilter([sig({ id: "p1", degree: 1 })], [rejectedAtZero]).promote).toHaveLength(1); // (1-0)/1 = 1 ≥ 0.5
     expect(prefilter([sig({ id: "p1", degree: 0 })], [rejectedAtZero]).promote).toHaveLength(0); // 0/1 = 0
+  });
+
+  it("레인 쿼터: 소수 레인의 상위 후보가 거대 레인에 밀려나지 않는다", () => {
+    const llm = Array.from({ length: 30 }, (_, i) => sig({ id: `l${i}`, degree: 100 - i, lane: "NLP·LLM" }));
+    const vision = [sig({ id: "resnet", degree: 3, lane: "Vision" }), sig({ id: "v2", degree: 2, lane: "Vision" })];
+    const { promote } = prefilter([...llm, ...vision], []);
+    expect(promote.map((s) => s.id)).toContain("resnet");
+    expect(promote.map((s) => s.id)).toContain("v2");
+    expect(promote.length).toBeLessThanOrEqual(20);
   });
 });

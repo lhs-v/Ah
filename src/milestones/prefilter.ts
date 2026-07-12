@@ -16,6 +16,7 @@ export type PrefilterResult = { promote: PaperSignal[]; demote: PaperSignal[] };
 //  같은 절의 num_ctx 32768 상한 원칙과 충돌 — 취지인 프롬프트 상한을 우선한다.)
 const TOP_K = 15;
 const PROMOTE_CAP = 20;
+const LANE_QUOTA = 2; // 레인당 최소 보장 — 전역 top-K의 레인 편향 수리 (스펙 §6.5, 첫 제안 8건 전원 LLM 실측)
 
 const strength = (s: { degree: number; reception: number }) => s.degree + s.reception;
 
@@ -50,12 +51,32 @@ export function prefilter(signals: PaperSignal[], history: ProposalHistoryItem[]
   const eligible = (s: PaperSignal, action: "promote" | "demote") =>
     !pending.has(`${s.id}:${action}`) && passesReproposalGuard(s, action, history);
 
-  // 승격: 비이정표 신호 상위 TOP_K, 남는 슬롯은 award/direction 중 신호 순으로 보충
+  // 승격: (1) 레인별 신호 상위 LANE_QUOTA 보장 → (2) 남는 슬롯 전역 신호순(TOP_K+5 상한) → (3) award/direction 보충
   const nonMilestones = signals
     .filter((s) => !s.isMilestone && eligible(s, "promote"))
     .sort((a, b) => strength(b) - strength(a));
-  const promote = nonMilestones.slice(0, TOP_K);
-  const chosen = new Set(promote.map((s) => s.id));
+  const chosen = new Set<string>();
+  const promote: PaperSignal[] = [];
+  const byLane = new Map<string, PaperSignal[]>();
+  for (const s of nonMilestones) {
+    const arr = byLane.get(s.lane) ?? [];
+    arr.push(s);
+    byLane.set(s.lane, arr);
+  }
+  for (const arr of byLane.values()) {
+    for (const s of arr.slice(0, LANE_QUOTA)) {
+      if (promote.length >= PROMOTE_CAP) break;
+      promote.push(s);
+      chosen.add(s.id);
+    }
+  }
+  for (const s of nonMilestones) {
+    if (promote.length >= Math.min(TOP_K + 5, PROMOTE_CAP)) break;
+    if (!chosen.has(s.id)) {
+      promote.push(s);
+      chosen.add(s.id);
+    }
+  }
   for (const s of nonMilestones) {
     if (promote.length >= PROMOTE_CAP) break;
     if (chosen.has(s.id)) continue;

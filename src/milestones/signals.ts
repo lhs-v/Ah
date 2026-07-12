@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { papers, edges, paperReception } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { PaperSignal } from "./types";
+import { laneOfFields, OTHER_LANE } from "@/graph/lanes";
 
 export async function collectSignals(db: Db): Promise<PaperSignal[]> {
   const [paperRows, edgeRows, receptionRows] = await Promise.all([
@@ -9,7 +10,7 @@ export async function collectSignals(db: Db): Promise<PaperSignal[]> {
       .select({
         id: papers.id, title: papers.title, pub: papers.publicationDate, venue: papers.venue,
         org: papers.org, corpusAxis: papers.corpusAxis, corpusReason: papers.corpusReason,
-        isMilestone: papers.isMilestone,
+        isMilestone: papers.isMilestone, fields: papers.fields,
       })
       .from(papers),
     db.select({ srcId: edges.srcId, dstId: edges.dstId }).from(edges),
@@ -35,5 +36,6 @@ export async function collectSignals(db: Db): Promise<PaperSignal[]> {
     isMilestone: p.isMilestone,
     degree: degreeMap.get(p.id) ?? 0,
     reception: receptionMap.get(p.id) ?? 0,
+    lane: laneOfFields(p.fields ?? []) ?? OTHER_LANE,
   }));
 }
