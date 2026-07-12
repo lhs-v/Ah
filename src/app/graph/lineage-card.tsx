@@ -13,18 +13,22 @@ export function LineageCard({
   onClose: () => void;
 }) {
   const [lineage, setLineage] = useState<Lineage | null>(null);
+  const [error, setError] = useState(false);
 
   useEffect(() => {
     if (!node) return;
+    setError(false);
     setLineage(null);
     let cancelled = false;
     fetch(`/api/papers/${node.id}/lineage`)
       .then((r) => r.json())
       .then((d) => { if (!cancelled) setLineage(d); })
-      .catch(() => { if (!cancelled) setLineage({ ancestors: [], descendants: [] }); });
+      .catch(() => { if (!cancelled) setError(true); });
     return () => { cancelled = true; };
   }, [node?.id]);
 
+  // 지연 insight 생성: lineage는 단발 응답이라 insight가 채워져도 length 불변 → 이 effect 재실행 없음.
+  // 설령 재POST돼도 서버 generateInsight가 멱등(캐시 우선)이라 LLM 재호출 없음.
   // 없는 insight를 순차 생성(환각 경계: 생성 중은 아래 렌더에서 옅게)
   useEffect(() => {
     if (!lineage || !node) return;
@@ -77,11 +81,14 @@ export function LineageCard({
     >
       <button onClick={onClose} style={{ float: "right", background: "none", border: "none", color: "#7683ab", fontSize: 20, cursor: "pointer" }}>×</button>
       <h3 style={{ marginTop: 0, paddingRight: 24 }}>{node.title}</h3>
+      {/* 의도적 하드 네비게이션(<a>): 그래프를 떠나 논문/위키로 이동 — Next <Link> 아님 */}
       <div style={{ display: "flex", gap: 12, margin: "8px 0 16px" }}>
         <a href={`/papers/${node.id}`} style={{ color: "#5b8cff", fontSize: 13 }}>논문 페이지 →</a>
         <a href={`/wiki/${encodeURIComponent(node.title)}`} style={{ color: "#5ecb8a", fontSize: 13 }}>위키 →</a>
       </div>
-      {!lineage ? (
+      {error ? (
+        <p style={{ opacity: 0.6, color: "#e88" }}>계보를 불러오지 못했습니다.</p>
+      ) : !lineage ? (
         <p style={{ opacity: 0.5 }}>불러오는 중…</p>
       ) : (
         <>
