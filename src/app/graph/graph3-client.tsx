@@ -1,13 +1,13 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { forceRadial, forceCollide, forceManyBody } from "d3-force-3d";
 import type { Graph2, G2Link, G2Node } from "@/graph/query2";
-import { makeTimeToRadius, initialAngle, laneHue, R_MAX, convexHull } from "@/graph/view3";
+import { makeTimeToRadius, initialAngle, laneHue, R_MAX, convexHull, lineageChain, cohortSet } from "@/graph/view3";
 import { LANES } from "@/graph/lanes";
 import { nodeRadius } from "@/graph/force-config";
+import { LineageCard } from "./lineage-card";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -16,9 +16,9 @@ const RECEPTION_GLOW_MAX = 30;
 const CACHE_KEY = "g3:coords";
 
 export default function Graph3Client({ graph }: { graph: Graph2 }) {
-  const router = useRouter();
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
+  const [selected, setSelected] = useState<G2Node | null>(null);
 
   const timeToRadius = useMemo(() => {
     const counts = new Map<number, number>();
@@ -29,6 +29,15 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
     }
     return makeTimeToRadius(counts);
   }, [graph]);
+
+  const fire = useMemo(() => {
+    if (!selected) return null;
+    const anc = new Set(lineageChain(selected.id, graph.links, "ancestors", 4).flat());
+    const desc = new Set(lineageChain(selected.id, graph.links, "descendants", 4).flat());
+    const cohort = cohortSet(selected.id, graph.nodes);
+    const all = new Set<string>([selected.id, ...anc, ...desc]);
+    return { anc, desc, cohort, all };
+  }, [selected, graph]);
 
   const cachedCoords = useMemo<Record<string, { x: number; y: number }>>(() => {
     if (typeof window === "undefined") return {};
@@ -137,6 +146,16 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
             ctx.lineWidth = 2.5;
             ctx.stroke();
           }
+          if (fire && selected && selected.t != null) {
+            const rc = timeToRadius(selected.t);
+            if (rc != null) {
+              ctx.beginPath();
+              ctx.arc(0, 0, rc, 0, 2 * Math.PI);
+              ctx.strokeStyle = "rgba(255,255,255,0.18)";
+              ctx.lineWidth = 10;
+              ctx.stroke();
+            }
+          }
           ctx.globalAlpha = 1;
         }}
         linkColor={() => "rgba(235,225,200,0.35)"}
@@ -148,14 +167,22 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           const r = nodeRadius(n.degree);
           const glow = Math.min(1, n.reception / RECEPTION_GLOW_MAX);
           const bright = Math.round(glow * 5) / 5;
-          const hue = n.isMilestone ? C.milestone : laneHue(n.lane);
+          let drawHue = n.isMilestone ? C.milestone : laneHue(n.lane);
+          let alpha = 0.55 + bright * 0.45;
+          if (fire) {
+            if (n.id === selected!.id) drawHue = "#ffffff";
+            else if (fire.anc.has(n.id)) drawHue = "#ffd166";
+            else if (fire.desc.has(n.id)) drawHue = "#4ececb";
+            const lit = fire.all.has(n.id) || fire.cohort.has(n.id);
+            alpha = lit ? 1 : 0.08;
+          }
           const useShadow = n.isMilestone || bright > 0.25;
           ctx.shadowBlur = useShadow ? (n.isMilestone ? 16 : 4 + bright * 10) : 0;
-          ctx.shadowColor = hue;
-          ctx.globalAlpha = 0.55 + bright * 0.45;
+          ctx.shadowColor = drawHue;
+          ctx.globalAlpha = alpha;
           ctx.beginPath();
           ctx.arc(x, y, r, 0, 2 * Math.PI);
-          ctx.fillStyle = hue;
+          ctx.fillStyle = drawHue;
           ctx.fill();
           ctx.shadowBlur = 0;
           ctx.globalAlpha = 1;
@@ -174,8 +201,9 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           ctx.fillStyle = color;
           ctx.fill();
         }}
-        onNodeClick={(n: G2Node) => { router.push(`/papers/${n.id}`); }}
+        onNodeClick={(n: G2Node) => setSelected(n)}
       />
+      <LineageCard node={selected} onClose={() => setSelected(null)} />
     </div>
   );
 }
