@@ -1,0 +1,87 @@
+import { describe, it, expect } from "vitest";
+import { createTestDb } from "../helpers/db";
+import { papers, edges, wikiPages, wikiLinks, paperReception } from "@/db/schema";
+import { loadGraph2, CONCEPT_MIN_PAPERS } from "@/graph/query2";
+
+async function paperPage(db: Awaited<ReturnType<typeof createTestDb>>, paperId: string, slug: string, links: string[]) {
+  await db.insert(wikiPages).values({ slug, type: "paper", title: slug, content: "x", paperId, history: [] });
+  if (links.length) await db.insert(wikiLinks).values(links.map((toSlug) => ({ fromSlug: slug, toSlug })));
+}
+
+describe("loadGraph2", () => {
+  it("논문 노드에 레인·시간값·이정표·org가 실린다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({
+      title: "GPT-3", publicationDate: "2020-05", fields: ["LLM"], org: "OpenAI", isMilestone: true,
+    });
+    const g = await loadGraph2(db);
+    const n = g.nodes[0];
+    expect(n.kind).toBe("paper");
+    expect(n.lane).toBe("NLP·LLM");
+    expect(n.t).toBeCloseTo(2020 + 4.5 / 12, 3); // 5월 → 연+월 스케일
+    expect(n.isMilestone).toBe(true);
+    expect(n.org).toBe("OpenAI");
+  });
+
+  it("서로 다른 논문 3편+가 링크한 개념만 노드로 승격되고 uses-concept 링크가 생긴다", async () => {
+    const db = await createTestDb();
+    const rows = [];
+    for (let i = 0; i < 4; i++) {
+      const [p] = await db.insert(papers).values({ title: `P${i}`, fields: ["LLM"], publicationDate: "2020-01" }).returning();
+      rows.push(p);
+    }
+    await paperPage(db, rows[0].id, "paper-p0", ["transformer", "rare"]);
+    await paperPage(db, rows[1].id, "paper-p1", ["transformer"]);
+    await paperPage(db, rows[2].id, "paper-p2", ["transformer"]);
+    await paperPage(db, rows[3].id, "paper-p3", ["rare"]);
+    const g = await loadGraph2(db);
+    const concepts = g.nodes.filter((n) => n.kind === "concept");
+    expect(concepts).toHaveLength(1); // transformer(3편)만 — rare(2편)는 탈락
+    expect(concepts[0].id).toBe("concept:transformer");
+    expect(concepts[0].lane).toBe("NLP·LLM"); // 다수결
+    const uses = g.links.filter((l) => l.type === "concept");
+    expect(uses).toHaveLength(3);
+    expect(uses.every((l) => l.target === "concept:transformer")).toBe(true);
+  });
+
+  it("fields 없는 논문의 레인은 개념 다수결로 추정된다 (기타 블랙홀 방지)", async () => {
+    const db = await createTestDb();
+    for (let i = 0; i < 3; i++) {
+      const [p] = await db.insert(papers).values({ title: `L${i}`, fields: ["LLM"], publicationDate: "2020-01" }).returning();
+      await paperPage(db, p.id, `paper-l${i}`, ["rlhf"]);
+    }
+    const [upload] = await db.insert(papers).values({ title: "Uploaded", publicationDate: "2021-01" }).returning();
+    await paperPage(db, upload.id, "paper-up", ["rlhf"]);
+    const g = await loadGraph2(db);
+    const up = g.nodes.find((n) => n.id === upload.id)!;
+    expect(up.lane).toBe("NLP·LLM"); // rlhf 개념(NLP·LLM)의 레인을 상속
+  });
+
+  it("cites 링크는 신논문이 source가 되도록 방향을 도출하고, 동월이면 undirected", async () => {
+    const db = await createTestDb();
+    const [old] = await db.insert(papers).values({ title: "Old", publicationDate: "2017-06", fields: ["LLM"] }).returning();
+    const [neu] = await db.insert(papers).values({ title: "New", publicationDate: "2020-05", fields: ["LLM"] }).returning();
+    const [same] = await db.insert(papers).values({ title: "Same", publicationDate: "2017-06", fields: ["LLM"] }).returning();
+    const pair1: [string, string] = old.id <= neu.id ? [old.id, neu.id] : [neu.id, old.id];
+    const pair2: [string, string] = old.id <= same.id ? [old.id, same.id] : [same.id, old.id];
+    await db.insert(edges).values([
+      { srcId: pair1[0], dstId: pair1[1], type: "citation", weight: 3 },
+      { srcId: pair2[0], dstId: pair2[1], type: "citation", weight: 1 },
+    ]);
+    const g = await loadGraph2(db);
+    const cites = g.links.filter((l) => l.type === "cites");
+    const directed = cites.find((l) => l.directed)!;
+    expect(directed.source).toBe(neu.id); // 신 → 구
+    expect(directed.target).toBe(old.id);
+    expect(cites.find((l) => !l.directed)).toBeTruthy(); // 동월 → 무방향
+  });
+
+  it("reception·degree·신생 판정용 createdAtMs가 실린다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "P", fields: ["LLM"], publicationDate: "2020-01" }).returning();
+    await db.insert(paperReception).values({ paperId: p.id, source: "s2_context", text: "c" });
+    const g = await loadGraph2(db);
+    expect(g.nodes[0].reception).toBe(1);
+    expect(g.nodes[0].createdAtMs).toBeGreaterThan(0);
+  });
+});
