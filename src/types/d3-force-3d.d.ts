@@ -2,4 +2,6 @@
 // 다른 힘(forceManyBody 등)을 import하게 되면 여기에 추가할 것.
 declare module "d3-force-3d" {
   export function forceCollide(radius?: number | ((node: any) => number)): any;
+  export function forceX(x?: number | ((node: any) => number)): any;
+  export function forceY(y?: number | ((node: any) => number)): any;
 }

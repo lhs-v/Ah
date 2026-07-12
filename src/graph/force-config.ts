@@ -1,3 +1,4 @@
+// 구 그래프(v1) 힘 설정 — 그래프 2.0은 view2.ts를 쓴다. nodeRadius만 공용으로 계속 사용.
 /** 노드 반지름 — 렌더와 collide 힘이 공유한다(degree=연결도 기반, sqrt 스케일). */
 export function nodeRadius(degree: number): number {
   return 4 + Math.sqrt(Math.max(0, degree)) * 2.5;
