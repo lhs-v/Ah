@@ -36,7 +36,10 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
   }, []);
 
   const renderData = useMemo(
-    () => ({ nodes: graph.nodes, links: graph.links.filter((l) => l.type === "cites" && l.weight >= 3).map((l) => ({ ...l })) }),
+    () => ({
+      nodes: graph.nodes.filter((n) => n.kind !== "concept"),
+      links: graph.links.filter((l) => l.type === "cites" && l.weight >= 3).map((l) => ({ ...l })),
+    }),
     [graph],
   );
 
@@ -92,15 +95,15 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           const conceptMembers = new Map<string, { x: number; y: number }[]>();
           const conceptTitle = new Map<string, string>();
           for (const n of graph.nodes) if (n.kind === "concept") conceptTitle.set(n.id, n.title);
+          const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
           for (const l of graph.links) {
             if (l.type !== "concept") continue;
-            const paper = graph.nodes.find((p) => p.id === l.source) as (G2Node & { x?: number; y?: number }) | undefined;
+            const paper = nodeById.get(l.source) as (G2Node & { x?: number; y?: number }) | undefined;
             if (!paper || paper.x == null || paper.y == null) continue;
             const arr = conceptMembers.get(l.target) ?? [];
             arr.push({ x: paper.x, y: paper.y });
             conceptMembers.set(l.target, arr);
           }
-          ctx.globalAlpha = 1;
           for (const [conceptId, pts] of conceptMembers) {
             if (pts.length < 3) continue;
             const hull = convexHull(pts);
@@ -122,7 +125,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           }
           // 이정표 나선 등뼈: 이정표를 t 순으로 이은 금색 곡선 (노드 아래, 상시 — 스펙 §3)
           const spine = graph.nodes
-            .filter((n) => n.isMilestone && n.t != null)
+            .filter((n) => n.isMilestone && n.t != null && (n as any).x != null && (n as any).y != null)
             .sort((a, b) => a.t! - b.t!) as (G2Node & { x?: number; y?: number })[];
           if (spine.length > 1) {
             ctx.beginPath();
