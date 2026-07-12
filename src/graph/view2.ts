@@ -40,7 +40,8 @@ export function laneBands(nodes: G2Node[]): LaneBand[] {
       const prev = m.get(Math.round((q - 0.25) * 4) / 4) ?? 0;
       const next = m.get(Math.round((q + 0.25) * 4) / 4) ?? 0;
       const smooth = (prev + 2 * c + next) / 4;
-      points.push({ x: timeToX(q), halfWidth: smooth * 9 }); // 논문 1편당 ~9px 반폭
+      // 레인 침범 방지: 밀집 분기(LLM 2024~25 등)에서도 이웃 레인과 14px 거터 확보
+      points.push({ x: timeToX(q), halfWidth: Math.min(smooth * 9, LANE_GAP * 0.45) });
     }
     out.push({ lane, points });
   }
@@ -83,7 +84,9 @@ export function dimSet(
 }
 
 /** 시냅스 발화: 클릭 노드에서 directed cites를 과거 방향으로 BFS — 레벨별 [source,target] 목록.
- * 애니메이션은 레벨 순서로 펄스를 흘린다 (스펙 §6). visited 가드로 순환 종료 보장. */
+ * 애니메이션은 레벨 순서로 펄스를 흘린다 (스펙 §6). visited 가드로 순환 종료 보장.
+ * 동월·무날짜 cites(directed:false)는 의도적으로 제외 — 방향 미상 엣지에 펄스를 쏘면
+ * 잘못된 방향의 혈통을 그릴 수 있다. 확실한 방향만 발화한다. */
 export function firingPath(startId: string, links: G2Link[], maxDepth: number): [string, string][][] {
   const out: [string, string][][] = [];
   const bySource = new Map<string, G2Link[]>();

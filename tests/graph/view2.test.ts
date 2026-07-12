@@ -37,6 +37,12 @@ describe("laneCenterY / laneBands", () => {
     const bands = laneBands([node({ id: "c1", kind: "concept", t: null })]);
     expect(bands).toHaveLength(0);
   });
+  it("밀집 분기에서도 halfWidth가 레인 거터를 넘지 않는다 (클램프)", () => {
+    const many = Array.from({ length: 12 }, (_, i) => node({ id: `n${i}`, t: 2024.1 }));
+    const bands = laneBands(many);
+    const max = Math.max(...bands[0].points.map((p) => p.halfWidth));
+    expect(max).toBeLessThanOrEqual(LANE_GAP * 0.45);
+  });
 });
 
 describe("dimSet (검색 k-홉 디밍)", () => {
@@ -77,5 +83,10 @@ describe("firingPath (시냅스 발화 — cites 과거 방향 추적)", () => {
     const links = [link("a", "b", "cites", true), link("b", "a", "cites", true)];
     const levels = firingPath("a", links, 10);
     expect(levels.length).toBeLessThanOrEqual(2);
+  });
+  it("동월 등 방향 미상(directed:false) cites는 발화하지 않는다 (의도 고정)", () => {
+    const links = [link("a", "b", "cites", false), link("a", "c", "cites", true)];
+    const levels = firingPath("a", links, 3);
+    expect(levels.flat()).toEqual([["a", "c"]]);
   });
 });
