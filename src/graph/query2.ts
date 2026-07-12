@@ -30,7 +30,7 @@ export type G2Link = {
 };
 export type Graph2 = { nodes: G2Node[]; links: G2Link[] };
 
-const monthValue = (pub: string | null): number | null => {
+export const monthValue = (pub: string | null): number | null => {
   if (!pub || !/^\d{4}/.test(pub)) return null;
   const year = parseInt(pub.slice(0, 4), 10);
   const month = /^\d{4}-(\d{2})/.test(pub) ? parseInt(pub.slice(5, 7), 10) : 6; // 연도만 있으면 연중

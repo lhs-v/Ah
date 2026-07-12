@@ -1,6 +1,7 @@
 import { eq, or } from "drizzle-orm";
 import { papers, edges, paperReferences, edgeInsights } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { monthValue } from "./query2";
 
 type EdgeLike = { srcId: string; dstId: string; type: string };
 
@@ -27,4 +28,54 @@ export function directCitationNeighbors(
     else descendants.push(other);
   }
   return { ancestors, descendants };
+}
+
+export type LineageItem = {
+  id: string;
+  title: string;
+  publicationDate: string | null;
+  intent: string | null;
+  insight: string | null;
+};
+export type Lineage = { ancestors: LineageItem[]; descendants: LineageItem[] };
+
+export async function loadLineage(db: Db, paperId: string): Promise<Lineage> {
+  const [self] = await db.select().from(papers).where(eq(papers.id, paperId));
+  if (!self) return { ancestors: [], descendants: [] };
+
+  const edgeRows = await db.select().from(edges).where(or(eq(edges.srcId, paperId), eq(edges.dstId, paperId)));
+  const allPapers = await db
+    .select({ id: papers.id, title: papers.title, s2Id: papers.s2Id, arxivId: papers.arxivId, pub: papers.publicationDate })
+    .from(papers);
+  const tOf = new Map(allPapers.map((p) => [p.id, monthValue(p.pub)] as const));
+  const { ancestors: ancIds, descendants: descIds } = directCitationNeighbors(paperId, edgeRows, tOf);
+
+  const infoOf = new Map(allPapers.map((p) => [p.id, p] as const));
+  const myRefs = await db.select().from(paperReferences).where(eq(paperReferences.paperId, paperId));
+  const intentFor = (otherId: string): string | null => {
+    const info = infoOf.get(otherId);
+    if (!info) return null;
+    const r = myRefs.find(
+      (x) => (x.citedS2Id && x.citedS2Id === info.s2Id) || (x.citedArxivId && x.citedArxivId === info.arxivId),
+    );
+    return r?.intent ?? null;
+  };
+  const insightRows = await db.select().from(edgeInsights);
+  const insightFor = (citing: string, cited: string): string | null =>
+    insightRows.find((i) => i.citingId === citing && i.citedId === cited)?.insight ?? null;
+
+  const build = (ids: string[], dir: "anc" | "desc"): LineageItem[] =>
+    ids.map((id) => {
+      const info = infoOf.get(id)!;
+      const [citing, cited] = dir === "anc" ? [paperId, id] : [id, paperId];
+      return {
+        id,
+        title: info.title ?? "(제목 미상)",
+        publicationDate: info.pub,
+        intent: intentFor(id),
+        insight: insightFor(citing, cited),
+      };
+    });
+
+  return { ancestors: build(ancIds, "anc"), descendants: build(descIds, "desc") };
 }

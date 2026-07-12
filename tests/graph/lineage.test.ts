@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { directCitationNeighbors } from "@/graph/lineage";
+import { createTestDb } from "../helpers/db";
+import { loadLineage } from "@/graph/lineage";
+import { papers, edges, paperReferences, edgeInsights } from "@/db/schema";
+import { eq } from "drizzle-orm";
 
 type Row = { srcId: string; dstId: string; type: string };
 // A(2015) → 인용 → B(2013): A가 후손, B가 조상. edges는 정렬되어 저장(src<=dst).
@@ -41,5 +45,38 @@ describe("directCitationNeighbors — 방향 도출", () => {
     const { ancestors, descendants } = directCitationNeighbors("A", edgeRows, tMap);
     expect(ancestors).toEqual([]);
     expect(descendants).toEqual([]);
+  });
+});
+
+async function seedPaper(db: any, id: string, title: string, date: string) {
+  await db.insert(papers).values({ id, title, publicationDate: date, status: "ready" });
+}
+
+describe("loadLineage — 조립", () => {
+  it("조상/후손을 방향과 함께, intent와 캐시 insight를 붙여 반환한다", async () => {
+    const db = await createTestDb();
+    const A = "11111111-1111-1111-1111-111111111111";
+    const B = "22222222-2222-2222-2222-222222222222";
+    const C = "33333333-3333-3333-3333-333333333333";
+    await seedPaper(db, A, "Self", "2015-06");
+    await seedPaper(db, B, "Ancestor", "2013-06");
+    await seedPaper(db, C, "Descendant", "2018-06");
+    // 엣지: srcId<=dstId 불변식 준수 — A<B이므로 (A,B), A<C이므로 (A,C)
+    await db.insert(edges).values([
+      { srcId: A, dstId: B, type: "citation", weight: 3 },
+      { srcId: A, dstId: C, type: "citation", weight: 2 },
+    ]);
+    // intent 원천: A가 B를 methodology로 인용 (paper_references: paperId=A cited=B)
+    await db.insert(paperReferences).values({ paperId: A, citedS2Id: "s2B", intent: "methodology" });
+    await db.update(papers).set({ s2Id: "s2B" }).where(eq(papers.id, B));
+    // 캐시된 insight: A→B
+    await db.insert(edgeInsights).values({ citingId: A, citedId: B, insight: "어텐션 차용", model: "test" });
+
+    const res = await loadLineage(db, A);
+    expect(res.ancestors).toHaveLength(1);
+    expect(res.ancestors[0]).toMatchObject({ id: B, title: "Ancestor", insight: "어텐션 차용" });
+    expect(res.ancestors[0].intent).toBe("methodology");
+    expect(res.descendants).toHaveLength(1);
+    expect(res.descendants[0]).toMatchObject({ id: C, title: "Descendant", insight: null });
   });
 });
