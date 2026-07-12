@@ -133,6 +133,21 @@ export const paperReferences = pgTable("paper_references", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+// 인용 엣지의 LLM 영향 인사이트 (그래프 3.0 §5). 온디맨드 생성 + 영구 캐시.
+// (citingId, citedId)는 방향 있는 쌍 — 인용자→피인용. unique로 중복 생성 차단.
+export const edgeInsights = pgTable(
+  "edge_insights",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    citingId: uuid("citing_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+    citedId: uuid("cited_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+    insight: text("insight").notNull(),
+    model: text("model").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.citingId, t.citedId] })],
+);
+
 export const activityLog = pgTable("activity_log", {
   id: uuid("id").primaryKey().defaultRandom(),
   action: text("action", {
