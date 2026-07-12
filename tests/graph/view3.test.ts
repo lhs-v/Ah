@@ -86,3 +86,43 @@ describe("convexHull — 버블 외곽", () => {
     expect(hull.length).toBe(2); // 중간점 제거 — <= 0 조건 문서화
   });
 });
+
+import { dimSet, lineageChain } from "@/graph/view3";
+
+describe("lineageChain — 다홉 조상/후손", () => {
+  // A(2018) → B(2015) → C(2013). 방향 있는 cites만.
+  const links = [
+    { source: "A", target: "B", type: "cites", directed: true },
+    { source: "B", target: "C", type: "cites", directed: true },
+    { source: "X", target: "A", type: "semantic", directed: false },
+  ];
+  it("조상 방향(target 따라감)으로 홉별 레벨을 반환한다", () => {
+    const levels = lineageChain("A", links as any, "ancestors", 5);
+    expect(levels[0]).toEqual(["B"]);
+    expect(levels[1]).toEqual(["C"]);
+  });
+  it("후손 방향(source 따라감)으로 거슬러 올라간다", () => {
+    const levels = lineageChain("C", links as any, "descendants", 5);
+    expect(levels[0]).toEqual(["B"]);
+    expect(levels[1]).toEqual(["A"]);
+  });
+  it("cites 외 엣지·무방향은 따르지 않는다", () => {
+    expect(lineageChain("A", links as any, "descendants", 5)).toEqual([]);
+  });
+});
+
+describe("dimSet — k홉 무방향(이관)", () => {
+  const nodes = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "z" }];
+  const links = [
+    { source: "a", target: "b", type: "cites" },
+    { source: "b", target: "c", type: "semantic" },
+  ];
+  it("시드에서 depth 홉 이내만 visible, 시드 없으면 null", () => {
+    expect(dimSet(nodes, links, new Set(), 2)).toBeNull();
+    const s = dimSet(nodes, links, new Set(["a"]), 1)!;
+    expect(s.has("a")).toBe(true);
+    expect(s.has("b")).toBe(true);
+    expect(s.has("c")).toBe(false); // 2홉
+    expect(s.has("z")).toBe(false); // 무연결
+  });
+});

@@ -92,3 +92,79 @@ export function convexHull(points: Pt[]): Pt[] {
   upper.pop();
   return lower.concat(upper);
 }
+
+type Link3 = { source: string; target: string; type: string; directed?: boolean };
+
+/** 검색 디밍: 시드에서 k-홉 이내 노드 집합. 시드 없으면 null(디밍 미적용).
+ * 엣지 타입 무관 무방향 탐색 — "건너 건너"의 직관 (스펙 §6, Obsidian 로컬 그래프 관행).
+ * (view2에서 이관 — 레인과 무관한 범용 로직) */
+export function dimSet(
+  nodes: { id: string }[],
+  links: Link3[],
+  seeds: Set<string>,
+  depth: number,
+): Set<string> | null {
+  if (seeds.size === 0) return null;
+  const adj = new Map<string, string[]>();
+  const push = (a: string, b: string) => {
+    if (!adj.has(a)) adj.set(a, []);
+    adj.get(a)!.push(b);
+  };
+  for (const l of links) {
+    push(l.source, l.target);
+    push(l.target, l.source);
+  }
+  const visible = new Set(seeds);
+  let frontier = [...seeds];
+  for (let d = 0; d < depth; d++) {
+    const next: string[] = [];
+    for (const id of frontier) {
+      for (const nb of adj.get(id) ?? []) {
+        if (!visible.has(nb)) {
+          visible.add(nb);
+          next.push(nb);
+        }
+      }
+    }
+    frontier = next;
+  }
+  return visible;
+}
+
+/** 방향 있는 cites만 따라 조상(target 방향)/후손(source 방향) 체인을 홉별 레벨로.
+ * 애니메이션이 레벨 순으로 파동을 흘린다(§7). visited 가드로 순환 종료.
+ * 동월·무날짜 cites(directed=false)는 방향 미상이라 제외. */
+export function lineageChain(
+  startId: string,
+  links: Link3[],
+  dir: "ancestors" | "descendants",
+  maxDepth: number,
+): string[][] {
+  const adj = new Map<string, string[]>();
+  for (const l of links) {
+    if (l.type !== "cites" || !l.directed) continue;
+    // cites는 source=신(후손)→target=구(조상). 조상 탐색=source→target, 후손 탐색=target→source.
+    const [from, to] = dir === "ancestors" ? [l.source, l.target] : [l.target, l.source];
+    if (!adj.has(from)) adj.set(from, []);
+    adj.get(from)!.push(to);
+  }
+  const out: string[][] = [];
+  const visited = new Set([startId]);
+  let frontier = [startId];
+  for (let d = 0; d < maxDepth && frontier.length > 0; d++) {
+    const level: string[] = [];
+    const next: string[] = [];
+    for (const id of frontier) {
+      for (const nb of adj.get(id) ?? []) {
+        if (!visited.has(nb)) {
+          visited.add(nb);
+          level.push(nb);
+          next.push(nb);
+        }
+      }
+    }
+    if (level.length > 0) out.push(level);
+    frontier = next;
+  }
+  return out;
+}
