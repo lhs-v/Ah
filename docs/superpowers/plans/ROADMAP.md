@@ -13,6 +13,7 @@
 | 4.1 | `2026-07-07-milestone-hydration.md` | 이정표 PDF 실물화: arXiv 있는 11개 부팅 시 자동(fetch_pdf 스텝), arXiv 없는 6개 지정 업로드. 위키 paperId 기준 upsert(중복 방지) | 구현 완료 |
 | A | `2026-07-09-plan-a-corpus.md` | 코퍼스 구축: 2013~2025 96편 큐레이션(arXiv 대조)·seedCorpus·kind 정리(milestone 폐기→isMilestone 분리)·구 이정표 삭제/강등 | 구현 완료 |
 | C-1 | `2026-07-11-plan-c1-relations-milestones.md` | 관계 복구: references 스텝·citation/wiki 엣지 0 수리(491/306 실측 복구)·judge 번호 매핑+ref 문법 강제(제안 8건 실측) | 구현 완료 |
+| C-2 | `2026-07-12-plan-c2-moe-neural-map.md` | 중복 병합(2쌍 해소+metadata 승격) + MoE 신경망 지도(시간축×레인·뉴런·등뼈·발화·신생 글로우·검색 디밍·/api/graph) + 타임라인 폐지 | 구현 완료 |
 | B | `2026-07-10-plan-b-milestone-proposals.md` | 이정표 제안 시스템: 사전 필터→LLM 판정(promote/demote/add)→승인/거절, 평가 런(auto ready+5·인제스트 유휴 게이트/manual), /milestones 인박스, 라이브러리 ★·배지 | 구현 완료 |
 | 5 | plan-5-sharing (미작성) | Auth.js Google 로그인 + 초대 화이트리스트, Cloudflare Tunnel 공유, 하이라이트 작성자 구분 | 대기 |
 
@@ -73,7 +74,7 @@
 
 ## 플랜 4 최종 리뷰에서 나온 백로그 (E2E·통합 리뷰 관찰)
 
-- **이정표↔업로드 중복 병합** (우선순위 높음, *부분 완화 2026-07-07*): 시드된 이정표(예: GPT-3
+- ~~**이정표↔업로드 중복 병합**~~ (**해소 2026-07-12, 플랜 C-2**: 부팅 dedupe가 기존 2쌍 병합 + metadata 병합 승격이 재발 차단. arxivId unique 인덱스는 다중 프로세스 전환 시로 보류 — 전 유입 경로에 앱 가드 완비. 원문:) 시드된 이정표(예: GPT-3
   arXiv 2005.14165)를 사용자가 *일반 업로드*로 올리면 여전히 같은 arxivId의 papers 레코드가
   2개(milestone+uploaded) 생겨 그래프 2노드·타임라인 2점으로 표시된다. metadata 스텝에
   `TODO(dup)` 주석 있음. 근본책은 arxivId partial unique + upsert 승격.
@@ -133,3 +134,10 @@
   정확히 에코하지 못해 parseDecisions의 후보 밖 차단에 전멸했을 가능성(이정표 0 상태에서 전원
   keep은 부자연). 해법 후보: 후보를 [1..N] 번호로 제시하고 번호→id 매핑, 또는
   LLM_PROVIDER_MILESTONE=claude 비교. stats에 드랍 사유 카운트 추가하면 진단 쉬워짐.
+
+## 플랜 C-2 이후 백로그 (2026-07-12)
+
+- **v1 그래프 잔재 제거**: src/graph/query.ts(loadGraph)·force-config의 forceConfig/linkDistance는
+  프로덕션 소비자 0(테스트만 참조, nodeRadius만 공용). 안정화 후 삭제.
+- **모바일 마감**: 터치 타깃 44px(현 40/24px), 좁은 화면 하단 시트 — 앱 착수 시 우선.
+- **노드 hover 메타(lane·연결·반향)의 탭 경로**: papers/[id] 상세에 동일 정보 노출.
