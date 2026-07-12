@@ -39,12 +39,14 @@ export default function Graph2Client({ graph }: { graph: Graph2 }) {
   const [depth, setDepth] = useState(2);
   const [toggles, setToggles] = useState<Toggles>({ citesAll: false, semantic: false, wiki: false });
   const [firingKeys, setFiringKeys] = useState<Map<string, number> | null>(null);
-  const [lastVisit] = useState<number>(() => {
-    if (typeof window === "undefined") return 0;
-    const prev = Number(localStorage.getItem("g2:lastVisit") ?? 0);
+  const [fired, setFired] = useState(false);
+  const [lastVisit] = useState<number>(() =>
+    typeof window === "undefined" ? 0 : Number(localStorage.getItem("g2:lastVisit") ?? 0),
+  );
+  useEffect(() => {
+    // 쓰기는 커밋 후 1회 — 초기화자에서 쓰면 strict mode 이중 호출이 이전 방문값을 덮는다 (실측 리뷰)
     localStorage.setItem("g2:lastVisit", String(Date.now()));
-    return prev;
-  });
+  }, []);
 
   // 신생 글로우: lastVisit 이후 생성 (첫 방문은 글로우 없음 — 스펙 §6, 2026-07-12 보정)
   const novaIds = useMemo(
@@ -113,16 +115,20 @@ export default function Graph2Client({ graph }: { graph: Graph2 }) {
     fg.d3Force("x", forceX((n: G2Node) => (n.t != null ? timeToX(n.t) : 0)).strength((n: G2Node) => (n.t != null ? 1 : 0.02)));
     fg.d3Force("y", forceY((n: G2Node) => laneCenterY(n.lane)).strength((n: G2Node) => (n.kind === "concept" ? 0.08 : 0.25)));
     fg.d3Force("collide", forceCollide((n: G2Node) => nodeRadius(n.degree) + 3));
-    fg.d3Force("link")?.distance(60).strength(0.05);
     fg.d3ReheatSimulation?.();
   }, [graph, fgReady]);
 
-  // 발화 종료 타이머
+  // link force는 graphData 처리 후에야 생성된다 — renderData 의존으로 확실히 적용 (재히트는 하지 않음: 토글 시 흔들림 방지)
   useEffect(() => {
-    if (!firingKeys) return;
-    const id = setTimeout(() => setFiringKeys(null), FIRE_TOTAL_MS);
+    fgRef.current?.d3Force("link")?.distance(60).strength(0.05);
+  }, [renderData, fgReady]);
+
+  // 발화 종료 타이머 — fired 기준으로 단순화
+  useEffect(() => {
+    if (!fired) return;
+    const id = setTimeout(() => { setFired(false); setFiringKeys(null); }, FIRE_TOTAL_MS);
     return () => clearTimeout(id);
-  }, [firingKeys]);
+  }, [fired]);
 
   const linkKey = (l: { source: unknown; target: unknown }) => {
     const s = typeof l.source === "object" ? (l.source as { id: string }).id : (l.source as string);
@@ -274,7 +280,9 @@ export default function Graph2Client({ graph }: { graph: Graph2 }) {
             ctx.fill();
           }
           const glow = Math.min(1, n.reception / RECEPTION_GLOW_MAX);
-          ctx.shadowBlur = n.isMilestone ? 18 : 8 + glow * 10;
+          // canvas shadow는 고비용 — 이정표·개념·고반향(glow>0.25)에만. 나머지는 플랫 렌더.
+          const useShadow = n.isMilestone || n.kind === "concept" || glow > 0.25;
+          ctx.shadowBlur = useShadow ? (n.isMilestone ? 18 : 8 + glow * 10) : 0;
           ctx.shadowColor = n.isMilestone
             ? C.milestone
             : n.kind === "concept"
@@ -322,14 +330,15 @@ export default function Graph2Client({ graph }: { graph: Graph2 }) {
             return;
           }
           // 클릭 = 혈통 발화, 발화 중 재클릭 = 논문 상세 (hover 없이도 모든 기능 접근 — 스펙 §10)
-          if (firingKeys) {
+          if (fired) {
             router.push(`/papers/${n.id}`);
             return;
           }
           const levels = firingPath(n.id, visibleLinks, 6);
           const m = new Map<string, number>();
           levels.forEach((level, i) => level.forEach(([s, t]) => m.set(`${s}|${t}`, i)));
-          setFiringKeys(m.size > 0 ? m : new Map([["", 0]])); // 경로 없어도 재클릭 상세 진입은 가능하게
+          setFiringKeys(m.size > 0 ? m : null);
+          setFired(true);
         }}
       />
     </div>
