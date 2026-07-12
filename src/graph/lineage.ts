@@ -34,6 +34,7 @@ export type LineageItem = {
   id: string;
   title: string;
   publicationDate: string | null;
+  /** 인용 의도 — 조상은 내가 그 논문을 인용한 의도, 후손은 그 논문이 나를 인용한 의도. */
   intent: string | null;
   insight: string | null;
 };
@@ -51,6 +52,8 @@ export async function loadLineage(db: Db, paperId: string): Promise<Lineage> {
   const { ancestors: ancIds, descendants: descIds } = directCitationNeighbors(paperId, edgeRows, tOf);
 
   const infoOf = new Map(allPapers.map((p) => [p.id, p] as const));
+
+  // 아웃바운드: 내가 인용한 논문들의 intent (조상 방향)
   const myRefs = await db.select().from(paperReferences).where(eq(paperReferences.paperId, paperId));
   const intentFor = (otherId: string): string | null => {
     const info = infoOf.get(otherId);
@@ -60,21 +63,34 @@ export async function loadLineage(db: Db, paperId: string): Promise<Lineage> {
     );
     return r?.intent ?? null;
   };
+
+  // self의 s2Id/arxivId를 인용한 후손들의 intent (인바운드 — edges.ts (b) 참조)
+  const inboundConds = [];
+  if (self.s2Id) inboundConds.push(eq(paperReferences.citedS2Id, self.s2Id));
+  if (self.arxivId) inboundConds.push(eq(paperReferences.citedArxivId, self.arxivId));
+  const inboundRefs = inboundConds.length > 0
+    ? await db.select().from(paperReferences).where(or(...inboundConds))
+    : [];
+  const descIntentOf = new Map<string, string | null>();
+  for (const r of inboundRefs) if (!descIntentOf.has(r.paperId)) descIntentOf.set(r.paperId, r.intent ?? null);
+
   const insightRows = await db.select().from(edgeInsights);
   const insightFor = (citing: string, cited: string): string | null =>
     insightRows.find((i) => i.citingId === citing && i.citedId === cited)?.insight ?? null;
 
+  // Change 2: infoOf에 없는 id는 flatMap으로 건너뜀 (방어 가드)
   const build = (ids: string[], dir: "anc" | "desc"): LineageItem[] =>
-    ids.map((id) => {
-      const info = infoOf.get(id)!;
+    ids.flatMap((id) => {
+      const info = infoOf.get(id);
+      if (!info) return [];
       const [citing, cited] = dir === "anc" ? [paperId, id] : [id, paperId];
-      return {
+      return [{
         id,
         title: info.title ?? "(제목 미상)",
         publicationDate: info.pub,
-        intent: intentFor(id),
+        intent: dir === "anc" ? intentFor(id) : (descIntentOf.get(id) ?? null),
         insight: insightFor(citing, cited),
-      };
+      }];
     });
 
   return { ancestors: build(ancIds, "anc"), descendants: build(descIds, "desc") };

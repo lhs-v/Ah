@@ -71,6 +71,9 @@ describe("loadLineage — 조립", () => {
     await db.update(papers).set({ s2Id: "s2B" }).where(eq(papers.id, B));
     // 캐시된 insight: A→B
     await db.insert(edgeInsights).values({ citingId: A, citedId: B, insight: "어텐션 차용", model: "test" });
+    // 후손 intent: A에 s2Id를 부여하고, C(후손)가 A를 background로 인용
+    await db.update(papers).set({ s2Id: "s2A" }).where(eq(papers.id, A));
+    await db.insert(paperReferences).values({ paperId: C, citedS2Id: "s2A", intent: "background" });
 
     const res = await loadLineage(db, A);
     expect(res.ancestors).toHaveLength(1);
@@ -78,5 +81,6 @@ describe("loadLineage — 조립", () => {
     expect(res.ancestors[0].intent).toBe("methodology");
     expect(res.descendants).toHaveLength(1);
     expect(res.descendants[0]).toMatchObject({ id: C, title: "Descendant", insight: null });
+    expect(res.descendants[0].intent).toBe("background");
   });
 });
