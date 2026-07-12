@@ -9,6 +9,7 @@ describe("parseInsightBody", () => {
     expect(parseInsightBody({ citingId: "a" })).toBeNull();
     expect(parseInsightBody({ citingId: 1, citedId: "b" })).toBeNull();
     expect(parseInsightBody({ citingId: "a", citedId: "a" })).toBeNull();
+    expect(parseInsightBody({ citingId: "", citedId: "b" })).toBeNull();
     expect(parseInsightBody(null)).toBeNull();
   });
 });

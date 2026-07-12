@@ -3,6 +3,7 @@ export function parseInsightBody(body: unknown): { citingId: string; citedId: st
   if (!body || typeof body !== "object") return null;
   const b = body as Record<string, unknown>;
   if (typeof b.citingId !== "string" || typeof b.citedId !== "string") return null;
+  if (!b.citingId || !b.citedId) return null; // 빈 문자열 거부
   if (b.citingId === b.citedId) return null;
   return { citingId: b.citingId, citedId: b.citedId };
 }
