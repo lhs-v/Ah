@@ -51,7 +51,7 @@ export function prefilter(signals: PaperSignal[], history: ProposalHistoryItem[]
   const eligible = (s: PaperSignal, action: "promote" | "demote") =>
     !pending.has(`${s.id}:${action}`) && passesReproposalGuard(s, action, history);
 
-  // 승격: (1) 레인별 신호 상위 LANE_QUOTA 보장 → (2) 남는 슬롯 전역 신호순(TOP_K+5 상한) → (3) award/direction 보충
+  // 승격: (1) 레인별 신호 상위 LANE_QUOTA 보장 → (2) 남는 슬롯 전역 신호순(TOP_K 상한) → (3) award/direction 보충
   const nonMilestones = signals
     .filter((s) => !s.isMilestone && eligible(s, "promote"))
     .sort((a, b) => strength(b) - strength(a));
@@ -71,7 +71,8 @@ export function prefilter(signals: PaperSignal[], history: ProposalHistoryItem[]
     }
   }
   for (const s of nonMilestones) {
-    if (promote.length >= Math.min(TOP_K + 5, PROMOTE_CAP)) break;
+    // 전역 신호순은 TOP_K까지만 — 남는 슬롯(PROMOTE_CAP−TOP_K)은 phase 3의 award/direction 보충 몫
+    if (promote.length >= TOP_K) break;
     if (!chosen.has(s.id)) {
       promote.push(s);
       chosen.add(s.id);

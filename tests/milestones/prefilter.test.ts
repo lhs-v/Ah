@@ -21,15 +21,18 @@ describe("prefilter", () => {
     expect(promote.map((s) => s.id)).not.toContain("p29"); // 최저 신호
   });
 
-  it("award/direction 논문은 전역 top-K+5 슬롯 밖이어도 보충된다 — impact는 보충 대상 아님", () => {
-    // NLP·LLM 레인 19편: phase1(2슬롯) + phase2(17슬롯) = 19 → phase3에서 award-weak 보충(20번째)
-    // impact-weak는 phase3 대상 아니므로 제외
-    const strong = Array.from({ length: 19 }, (_, i) => sig({ id: `s${i}`, degree: 100 - i, lane: "NLP·LLM" }));
-    const weakAward = sig({ id: "award-weak", degree: 1, corpusAxis: "award", lane: "NLP·LLM" });
-    const weakImpact = sig({ id: "impact-weak", degree: 1, corpusAxis: "impact", lane: "NLP·LLM" });
-    const { promote } = prefilter([...strong, weakAward, weakImpact], []);
-    expect(promote.map((s) => s.id)).toContain("award-weak"); // award 보충
-    expect(promote.map((s) => s.id)).not.toContain("impact-weak"); // impact는 보충 대상 아님
+  it("award/direction 논문은 전역 상위(15) 밖이어도 보충 슬롯(phase 3)으로 들어간다", () => {
+    // 16 strong: phase1이 s0·s1, phase2가 15까지 채움 → s15(전역 16위)는 탈락.
+    // award-weak(전역 최하위)는 phase 3 보충으로만 진입 가능 — 이 테스트가 phase 3를 실제로 발화시킨다.
+    const strong = Array.from({ length: 16 }, (_, i) => sig({ id: `s${i}`, degree: 100 - i, lane: "NLP·LLM" }));
+    const awardWeak = sig({ id: "award-weak", degree: 1, corpusAxis: "award", lane: "NLP·LLM" });
+    const impactWeak = sig({ id: "impact-weak", degree: 1, corpusAxis: "impact", lane: "NLP·LLM" });
+    const { promote } = prefilter([...strong, awardWeak, impactWeak], []);
+    const ids = promote.map((s) => s.id);
+    expect(ids).toContain("award-weak"); // phase 3 보충
+    expect(ids).not.toContain("impact-weak"); // impact는 보충 대상 아님
+    expect(ids).not.toContain("s15"); // 전역 16위는 phase 2 상한(15)에서 탈락 — 상한이 실제로 작동
+    expect(promote.length).toBeLessThanOrEqual(20);
   });
 
   it("현 이정표 중 신호가 전체 중앙값 미만이면 강등 후보다", () => {
