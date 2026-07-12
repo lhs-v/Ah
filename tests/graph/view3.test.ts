@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { makeTimeToRadius, initialAngle, R_MAX } from "@/graph/view3";
+import { cohortSet, convexHull } from "@/graph/view3";
 
 describe("makeTimeToRadius — 등면적 스케일", () => {
   it("최소 시점은 중심 근처, 최대 시점은 R_MAX 근처", () => {
@@ -46,5 +47,35 @@ describe("initialAngle — 분야별 기준각 + 결정적 지터", () => {
   it("id가 같으면 결정적으로 같은 각을 준다 (좌표 안정성)", () => {
     const lanes = ["NLP·LLM", "Vision"];
     expect(initialAngle("Vision", "same", lanes)).toBe(initialAngle("Vision", "same", lanes));
+  });
+});
+
+describe("cohortSet — 동시대 (±2분기)", () => {
+  const nodes = [
+    { id: "self", t: 2020.0 },
+    { id: "near", t: 2020.4 },   // +0.4년 = 1.6분기 이내
+    { id: "far", t: 2021.0 },    // +1년 = 4분기 초과
+    { id: "undated", t: null as number | null },
+  ];
+  it("자신 포함 ±2분기(0.5년) 내 노드를 모은다", () => {
+    const s = cohortSet("self", nodes);
+    expect(s.has("self")).toBe(true);
+    expect(s.has("near")).toBe(true);
+    expect(s.has("far")).toBe(false);
+    expect(s.has("undated")).toBe(false);
+  });
+  it("기준 노드가 무날짜면 빈 집합", () => {
+    expect(cohortSet("undated", nodes).size).toBe(0);
+  });
+});
+
+describe("convexHull — 버블 외곽", () => {
+  it("점 3개 이상의 볼록 외곽을 반환한다(내부점 제외)", () => {
+    const pts = [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 2 }, { x: 0, y: 2 }, { x: 1, y: 1 }];
+    const hull = convexHull(pts);
+    expect(hull.length).toBe(4); // 내부점(1,1) 제외
+  });
+  it("점 2개 이하는 그대로 반환한다", () => {
+    expect(convexHull([{ x: 0, y: 0 }]).length).toBe(1);
   });
 });

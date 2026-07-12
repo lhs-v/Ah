@@ -55,3 +55,40 @@ export function initialAngle(lane: string, id: string, lanes: string[]): number 
   const jitter = (hash01(id) - 0.5) * slot * 0.8;
   return base + jitter;
 }
+
+export const COHORT_HALF_YEAR = 0.5; // ±2분기
+
+/** 동시대 코호트: 기준 노드의 t ±0.5년 내 노드 id 집합(자신 포함). 무날짜 기준·대상은 제외. */
+export function cohortSet(selfId: string, nodes: { id: string; t: number | null }[]): Set<string> {
+  const self = nodes.find((n) => n.id === selfId);
+  const out = new Set<string>();
+  if (!self || self.t == null) return out;
+  for (const n of nodes) {
+    if (n.t == null) continue;
+    if (Math.abs(n.t - self.t) <= COHORT_HALF_YEAR + 1e-9) out.add(n.id);
+  }
+  return out;
+}
+
+export type Pt = { x: number; y: number };
+
+/** Andrew monotone chain 볼록 껍질. 점 ≤2개는 그대로. 결과는 닫히지 않은 정점 목록. */
+export function convexHull(points: Pt[]): Pt[] {
+  if (points.length <= 2) return [...points];
+  const pts = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
+  const cross = (o: Pt, a: Pt, b: Pt) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const lower: Pt[] = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  const upper: Pt[] = [];
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
