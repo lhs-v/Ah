@@ -50,6 +50,13 @@
       "when": 1783767150301,
       "tag": "0006_known_jocasta",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1783848049719,
+      "tag": "0007_familiar_amazoness",
+      "breakpoints": true
     }
   ]
 }

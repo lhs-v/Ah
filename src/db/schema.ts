@@ -134,11 +134,10 @@ export const paperReferences = pgTable("paper_references", {
 });
 
 // 인용 엣지의 LLM 영향 인사이트 (그래프 3.0 §5). 온디맨드 생성 + 영구 캐시.
-// (citingId, citedId)는 방향 있는 쌍 — 인용자→피인용. unique로 중복 생성 차단.
+// (citingId, citedId) 복합 PK가 방향 있는 쌍(인용자→피인용)의 중복 생성을 차단한다.
 export const edgeInsights = pgTable(
   "edge_insights",
   {
-    id: uuid("id").primaryKey().defaultRandom(),
     citingId: uuid("citing_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
     citedId: uuid("cited_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
     insight: text("insight").notNull(),
