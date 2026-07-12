@@ -33,8 +33,7 @@ export default async function Home() {
       <p style={{ fontSize: 13 }}>
         <Link href="/wiki">위키 →</Link>
         <Link href="/graph" style={{ marginLeft: 12 }}>그래프 →</Link>
-        <Link href="/timeline" style={{ marginLeft: 12 }}>타임라인 →</Link>
-        <Link href="/milestones" style={{ marginLeft: 12 }}>
+<Link href="/milestones" style={{ marginLeft: 12 }}>
           이정표 제안{pendingProposals.length > 0 ? ` (${pendingProposals.length})` : ""} →
         </Link>
       </p>
