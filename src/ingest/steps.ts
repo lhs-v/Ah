@@ -7,7 +7,6 @@ import { extractPdfText, stripNul } from "./extract";
 import { resolveMetadata } from "./resolve";
 import { s2CitationContexts, s2References, type ReceptionItem, type ReferenceItem } from "./semantic-scholar";
 import type { PaperMeta } from "./semantic-scholar";
-import { generateWiki } from "@/wiki/generate";
 import { mergePaperPair } from "@/corpus/dedupe";
 import { embed as embedText } from "@/embeddings/model";
 import { upsertEmbedding } from "@/embeddings/store";
@@ -177,9 +176,11 @@ export function makeSteps(
     },
 
     async wiki(db: Db, paperId: string) {
-      await generateWiki(db, paperId);
-      // 그래프 2.0 §3.2: graph 스텝 시점엔 이 논문의 위키가 없어 공동참조가 항상 비었다(순서 버그).
-      // 위키 생성 직후 엣지를 직접 재계산한다 — 잡 재큐잉이 아니라 함수 호출(graph→wiki 무한루프 방지).
+      // 위키 동결(2026-07-13, 사용자 지시): 개념·엔티티 추출을 전면 재설계하기 전까지 generateWiki
+      // 호출을 차단한다. 동결 직전 개념·엔티티 780페이지·wiki_links 3137·wiki 엣지 291을 삭제했고
+      // 백업은 storage/backup-wiki-relations-2026-07-13.sql. 동결 중 인제스트된 논문은 위키 페이지
+      // 없이 완료된다(재설계 후 전량 백필). 해제 = 재설계 구현이 이 스텝을 새 생성기로 교체할 때.
+      // 엣지 재계산은 유지 — wiki_links가 비어 있어 wiki 엣지는 0으로 수렴(citation·semantic만 남음).
       await rebuildEdgesForPaper(db, paperId);
     },
   };
