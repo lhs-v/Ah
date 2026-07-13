@@ -7,7 +7,7 @@ import type { Graph2, G2Node } from "@/graph/query2";
 import {
   makeTimeToRadius, initialAngle, laneHue, R_MAX, convexHull,
   lineageChain, cohortSet, dimSet, fireLinkKind, LANE_HUE,
-  routeCitationPath, taperWidths, type Pt,
+  routeCitationPath, taperWidths, projectToRing, type Pt,
 } from "@/graph/view3";
 import { LANES } from "@/graph/lanes";
 import { nodeRadius } from "@/graph/force-config";
@@ -54,6 +54,7 @@ type PaintOpts = {
   progress?: number;             // draw-on 스윕 0~1 — 경로 앞(인용자)에서부터 노출(기존 gate 시멘틱 이식)
   dashPhase?: number | null;     // 흐름 대시 위상(하중 fire 전용) — null이면 대시 없음
   hairline?: boolean;            // 명목 직계(4악장) — 무테이퍼·저α(계약 ⑤ 균일선과 동형)
+  alphaOverride?: number | null; // §3.5 호버/드래그 승격: 평상 잉크 α를 명시값(0.8)으로 대체. null=계약 ④ 등급 α 그대로.
 };
 // 등급별 상시 α(계약 ④): grade1 0.22 / 2 0.28 / 3 0.34. 저α 다수 중첩이 곧 밀도 발광(계약 ⑥ — 별도 코드 없음).
 const GRADE_ALPHA = [0, 0.22, 0.28, 0.34] as const;
@@ -87,7 +88,8 @@ function paintCitationPath(
   ctx.lineJoin = "round"; // 라우팅 폴리라인 모서리 부드럽게(view3 주석 계약)
   ctx.lineCap = "round";
   ctx.strokeStyle = color;
-  ctx.globalAlpha = o.role ? Math.min(1, alphaBase + 0.45) : alphaBase; // fire 참여선은 역할색으로 도드라지게
+  // §3.5: 호버/드래그 승격 시 alphaOverride(0.8)가 평상 잉크 α를 대체. fire 참여선(role)은 항상 역할색 승격이 우선 — 승격 오버라이드는 role 없는 평상 잉크에만 전달됨(호출부에서 fire가 아닐 때만 넘김).
+  ctx.globalAlpha = o.role ? Math.min(1, alphaBase + 0.45) : (o.alphaOverride ?? alphaBase);
   if (o.dashPhase != null) { // 계약 ⑦: fire 시 흐름 대시 위상을 같은 경로에 얹는다(별도 직선 없음)
     ctx.setLineDash([6 / globalScale, 6 / globalScale]);
     ctx.lineDashOffset = o.dashPhase / globalScale;
@@ -114,6 +116,10 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
   // 클릭 안무 진행도(0→1). 캔버스 콜백에서만 읽히므로 state가 아닌 ref — 60fps setFirePhase 리렌더 제거.
   // 애니메이션 중 리페인트는 autoPauseRedraw={false}가 보장(선택 열림+비reduced일 때).
   const firePhaseRef = useRef(1);
+  // 호버 0악장(§3.5): state — 리렌더→캔버스 접근자 갱신→리페인트 체인(호버는 저빈도라 리렌더 허용).
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  // 드래그 중 노드 id(§5): 매 드래그 이벤트마다 프레임이 도므로 ref로 충분(리렌더 불요) — 시대 띠·연도 태그·엣지 승격 피드백에 소비.
+  const dragIdRef = useRef<string | null>(null);
 
   // 전역 도구 상태
   const [query, setQuery] = useState("");
@@ -427,6 +433,36 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
               }
             }
           }
+          // §5 드래그 시각 피드백: 잡은 노드의 시대 띠(전체 링, 반지름 r±6/scale 흰 α0.10)+연도 태그.
+          // "반지름은 성역" — onNodeDrag가 projectToRing으로 각도만 슬라이드시키므로, 이 띠가 "네 노드는 이 연도 링 위에서만 움직인다"를 시각화한다.
+          // t null(무날짜) 노드는 링이 없어 띠·태그 생략(자유 드래그 — 기존 동작 보존).
+          {
+            const dragId = dragIdRef.current;
+            if (dragId != null) {
+              const d = nodeById.get(dragId) as (G2Node & { x?: number; y?: number }) | undefined;
+              if (d && d.t != null) {
+                const rd = timeToRadius(d.t);
+                if (rd != null) {
+                  const w = 6 / globalScale; // 화면상 폭 일정(줌 정규화, 기존 관례)
+                  ctx.beginPath();
+                  ctx.arc(0, 0, rd, 0, 2 * Math.PI);
+                  ctx.strokeStyle = "rgba(255,255,255,0.10)";
+                  ctx.lineWidth = w * 2; // r±6/scale = 총 폭 12/scale 띠
+                  ctx.stroke();
+                  // 연도 태그: 드래그 노드 위쪽 오프셋에 기존 lit 라벨 시각 관례(sans-serif, /globalScale 스케일).
+                  if (d.x != null && d.y != null) {
+                    const rr = nodeRadius(d.degree);
+                    ctx.font = `${Math.max(10, 12 / globalScale)}px sans-serif`;
+                    ctx.fillStyle = "rgba(235,240,255,0.9)";
+                    ctx.textAlign = "center";
+                    ctx.textBaseline = "bottom";
+                    ctx.globalAlpha = 1;
+                    ctx.fillText(String(Math.floor(d.t)), d.x, d.y - rr - 4 / globalScale);
+                  }
+                }
+              }
+            }
+          }
           ctx.globalAlpha = 1;
         }}
         // 상시화(§3.1): renderData가 하중 cites뿐이라 링크를 무조건 커스텀 렌더(계약 ① — 상시 잉크 = tier==="load").
@@ -452,14 +488,21 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
             paintCitationPath(ctx, s, t, globalScale, { grade, directed, role: kind, progress: g, dashPhase });
             return;
           }
+          // §3.5 호버/드래그 승격(fire가 아닐 때만): 링크 양 끝 중 하나가 hover 또는 drag 노드면 α를 0.8로.
+          // fire 활성 시엔 위 분기에서 return하므로 여기 도달 안 함 → 플랜 명시 "fire가 아닐 때" 자동 충족.
+          const dragId = dragIdRef.current;
+          const promoted =
+            (hoverId != null && (src.id === hoverId || tgt.id === hoverId)) ||
+            (dragId != null && (src.id === dragId || tgt.id === dragId));
           // 평상 잉크: 역할색·대시 없음. fire 중 비참여 하중선도 상시 잉크로 유지(기존엔 기본 렌더로 관통 — dim 미적용 시멘틱 보존).
-          paintCitationPath(ctx, s, t, globalScale, { grade, directed, role: null, dashPhase: null });
+          paintCitationPath(ctx, s, t, globalScale, { grade, directed, role: null, dashPhase: null, alphaOverride: promoted ? 0.8 : null });
         }}
         nodeCanvasObject={(n: G2Node & { x?: number; y?: number }, ctx: CanvasRenderingContext2D, globalScale: number) => {
           // 개념 노드는 버블(볼록 껍질)로 표현 — 점으로 그리지 않음 (스펙 §3)
           if (n.kind === "concept") return;
           const x = n.x ?? 0, y = n.y ?? 0;
           let r = nodeRadius(n.degree);
+          if (n.id === hoverId) r *= 1.06; // §9-E 호버 어포던스: 커서 밑 노드 미세 확대(커서 스타일 변경은 범위 밖)
           const glow = Math.min(1, n.reception / RECEPTION_GLOW_MAX);
           const bright = Math.round(glow * 5) / 5;
           // 채움은 항상 분야색 — 점화 역할은 링이 말한다(채움 덮기 폐지: 점화 중에도 분야·수용 밝기 식별 유지)
@@ -523,6 +566,23 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           ctx.fill();
         }}
         onNodeClick={(n: G2Node) => setSelected(n)}
+        onNodeHover={(n: G2Node | null) => setHoverId(n?.id ?? null)} // §3.5 호버 0악장 — 리렌더→접근자 갱신→리페인트
+        onNodeDrag={(n: any) => {
+          // 반지름은 성역(§5): 드래그를 노드의 시간 링 위 슬라이드로 투영 — 시간 인코딩(반지름=연도) 왜곡 방지.
+          // projectToRing은 각도만 따라가게 하고 반지름은 timeToRadius(n.t)로 고정. t null(무날짜)은 링이 없어 자유 드래그(기존 동작).
+          const r = n.t != null ? timeToRadius(n.t) : null;
+          if (r != null) { const p = projectToRing(n.x, n.y, r); n.fx = p.x; n.fy = p.y; }
+          dragIdRef.current = n.id;
+        }}
+        onNodeDragEnd={(n: any) => {
+          dragIdRef.current = null;
+          // 수동 배치 영속(§5): fx/fy 유지(핀) + 캐시 병합 저장 — 재방문에도 내 배치. onEngineStop과 동일 키·병합 패턴(충돌 없음).
+          try {
+            const cached = JSON.parse(localStorage.getItem(CACHE_KEY) ?? "{}");
+            cached[n.id] = { x: n.x, y: n.y };
+            localStorage.setItem(CACHE_KEY, JSON.stringify(cached));
+          } catch {}
+        }}
       />
       <LineageCard node={selected} onClose={() => setSelected(null)} />
     </div>
