@@ -7,7 +7,11 @@ type Item = { citingId: string; citedId: string; citingTitle: string; citedTitle
 
 export default function ReconcilePage() {
   const [items, setItems] = useState<Item[] | null>(null);
-  const load = () => fetch("/api/reconcile").then((r) => r.json()).then(setItems);
+  const [error, setError] = useState(false);
+  const load = () => {
+    setError(false);
+    fetch("/api/reconcile").then((r) => r.json()).then(setItems).catch(() => setError(true));
+  };
   useEffect(() => { load(); }, []);
 
   const decide = async (it: Item, approve: boolean) => {
@@ -25,7 +29,7 @@ export default function ReconcilePage() {
       <p style={{ fontSize: 13, color: "#667" }}>
         퍼지 매칭(3층 키)만 여기로 온다 — 승인하면 지도에 반영되고, 거절은 영구 억제된다.
       </p>
-      {items === null ? <p>불러오는 중…</p> : items.length === 0 ? <p>대기 중인 제안이 없습니다.</p> : (
+      {error ? <p style={{ color: "#e05d5d" }}>목록을 불러오지 못했습니다.</p> : items === null ? <p>불러오는 중…</p> : items.length === 0 ? <p>대기 중인 제안이 없습니다.</p> : (
         items.map((it) => (
           <article key={`${it.citingId}|${it.citedId}`} style={{ border: "1px solid #ddd", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>
             <div><strong>{it.citingTitle}</strong> → {it.citedTitle}</div>
