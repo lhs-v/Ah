@@ -1,0 +1,39 @@
+import { describe, it, expect } from "vitest";
+import { decideTier, computeTriangleImplied, MENTION_STRONG_COUNT } from "@/citations/tier";
+
+const base = { influential: false, intents: [] as string[], mentionCount: 0, sections: [] as string[], triangleImplied: false };
+
+describe("decideTier — 하중/명목 판정식 (§2.4)", () => {
+  it("isInfluential 단독으로 하중 (grade 1)", () => {
+    expect(decideTier({ ...base, influential: true })).toMatchObject({ tier: "load", grade: 1, needsLlm: false });
+  });
+  it("methodology intent로 하중", () => {
+    expect(decideTier({ ...base, intents: ["methodology", "background"] }).tier).toBe("load");
+  });
+  it("멘션 강함: 방법 섹션 등장 또는 횟수≥임계", () => {
+    expect(decideTier({ ...base, mentionCount: 1, sections: ["method"] }).tier).toBe("load");
+    expect(decideTier({ ...base, mentionCount: MENTION_STRONG_COUNT, sections: ["intro"] }).tier).toBe("load");
+  });
+  it("신호 3개 전부면 grade 3", () => {
+    const r = decideTier({ influential: true, intents: ["methodology"], mentionCount: 5, sections: ["method"], triangleImplied: true });
+    expect(r).toMatchObject({ tier: "load", grade: 3 });
+  });
+  it("삼각형 할인은 이중 조건 — 빗변이어도 신호 있으면 하중 유지", () => {
+    expect(decideTier({ ...base, influential: true, triangleImplied: true }).tier).toBe("load");
+  });
+  it("빗변 + 신호 전무 = 명목 확정(LLM 불필요 — 구조·증거 모두 부정)", () => {
+    expect(decideTier({ ...base, triangleImplied: true })).toMatchObject({ tier: "nominal", needsLlm: false });
+  });
+  it("빗변 아님 + 신호 전무 + 멘션 증거도 없음 = 명목이되 회색지대 표시", () => {
+    expect(decideTier(base)).toMatchObject({ tier: "nominal", needsLlm: true });
+  });
+});
+
+describe("computeTriangleImplied", () => {
+  it("A→C가 A→B→C로 도달 가능하면 빗변", () => {
+    const pairs = [["A", "B"], ["B", "C"], ["A", "C"]] as [string, string][];
+    const tri = computeTriangleImplied(pairs);
+    expect(tri.has("A|C")).toBe(true);
+    expect(tri.has("A|B")).toBe(false);
+  });
+});
