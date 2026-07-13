@@ -7,7 +7,7 @@ import { detectCitation, type CorpusPaperKey } from "./detect";
 import { findNumericRefNumber, numericMarkerRegex, authorYearRegex, collectMentions, type Mention } from "./markers";
 import { decideTier, computeTriangleImplied } from "./tier";
 
-export type BuildReport = { auto: number; pending: number; skippedSameMonth: number; s2Only: number };
+export type BuildReport = { auto: number; pending: number; skippedSameMonth: number; s2Only: number; removedStale: number };
 
 // 소문자 입자(귀족·전치사 접두 성분): 이것들이 성 토큰 앞에 연속으로 붙으면 성의 일부다.
 const SURNAME_PARTICLES = new Set(["van", "von", "de", "der", "den", "del", "da", "di", "la", "le"]);
@@ -30,7 +30,7 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
   const rows = await db
     .select({ id: papers.id, title: papers.title, arxivId: papers.arxivId, s2Id: papers.s2Id, pub: papers.publicationDate, fullText: papers.fullText })
     .from(papers);
-  const report: BuildReport = { auto: 0, pending: 0, skippedSameMonth: 0, s2Only: 0 };
+  const report: BuildReport = { auto: 0, pending: 0, skippedSameMonth: 0, s2Only: 0, removedStale: 0 };
 
   // 1저자 성: paper_authors position=0 — 한 번에 로드
   const fa = await db
@@ -93,12 +93,12 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
           : key.firstAuthorSurname && key.year ? authorYearRegex(key.firstAuthorSurname, key.year) : null;
         if (marker) mentions = collectMentions(bodyText, map, marker);
       }
-      // 제안 큐 증거(§2.2): 성(또는 연도) 주변 ±150자 발췌 — 인박스가 원문 근거를 보여준다
+      // 제안 큐 증거(§2.2): detect가 준 매칭 성 위치(local.at) 기준 발췌 — 정확히 매칭된 항목을 보여준다.
+      // 성 뒤에 제목이 오는 항목 구조에 맞춰 앞 100·뒤 300 비대칭(§S-2). indexOf 첫등장 앵커의 오정렬 제거.
       let excerpt: string | undefined;
-      if (local.hit && local.certainty === "probable" && refsText) {
-        const anchor = key.firstAuthorSurname ?? String(key.year ?? "");
-        const at = anchor ? refsText.indexOf(anchor) : -1;
-        excerpt = at >= 0 ? refsText.slice(Math.max(0, at - 150), at + 150).replace(/\s+/g, " ") : "";
+      if (local.hit && local.certainty === "probable" && refsText && local.at != null) {
+        const at = local.at;
+        excerpt = refsText.slice(Math.max(0, at - 100), at + 300).replace(/\s+/g, " ").trim();
       }
       found.push({
         citing: citing.id, cited: key.id,
@@ -116,6 +116,9 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
   const tri = computeTriangleImplied(found.map((f) => [f.citing, f.cited] as [string, string]));
   const existing = await db.select({ citingId: citations.citingId, citedId: citations.citedId, status: citations.status }).from(citations);
   const decided = new Set(existing.filter((e) => e.status === "approved" || e.status === "rejected").map((e) => `${e.citingId}|${e.citedId}`));
+  const foundSet = new Set(found.map((f) => `${f.citing}|${f.cited}`));
+  // 스테일 = 지난번 auto/pending인데 이번 found에 없는 쌍(§2.8 재구축 시멘틱). approved/rejected는 제외(사용자 판정 존중).
+  const stale = existing.filter((e) => (e.status === "auto" || e.status === "pending") && !foundSet.has(`${e.citingId}|${e.citedId}`));
 
   // 전량 원자성 — 부분 커밋이 티어·멘션 어긋남을 만들지 않게(리포 tx 관례: edges·dedupe·decide)
   await db.transaction(async (tx) => {
@@ -152,6 +155,13 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
         await tx.insert(citationMentions).values(f.mentions.map((m) => ({ citingId: f.citing, citedId: f.cited, ord: m.ord, sentence: m.sentence.slice(0, 2000), section: m.section })));
       }
       if (status === "auto") report.auto++; else report.pending++;
+    }
+    // 스테일 정리: 재발견되지 않은 auto/pending 행과 그 멘션을 제거해 재구축을 완결한다(§2.8·S-3).
+    for (const s of stale) {
+      const w = and(eq(citations.citingId, s.citingId), eq(citations.citedId, s.citedId));
+      await tx.delete(citationMentions).where(and(eq(citationMentions.citingId, s.citingId), eq(citationMentions.citedId, s.citedId)));
+      await tx.delete(citations).where(w);
+      report.removedStale++;
     }
   });
   return report;

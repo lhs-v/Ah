@@ -96,6 +96,71 @@ describe("buildCitationsForCorpus — 탐지→기록→마커→티어 (§2.1~2
     expect((row.signals as any).excerpt).toBeTruthy();
     expect(report.pending).toBe(1);
   });
+
+  it("발췌 앵커가 매칭 항목을 담는다 — 무관 앞 항목이 아니라 성 위치 기준 (§2.2·S-2)", async () => {
+    const db = await createTestDb();
+    // 앞에 무관 항목(NumPy)을 두고, 진짜 매칭 항목은 뒤에. 구앵커(indexOf 성)는 성 첫등장이라
+    // 여기선 문제없지만, 발췌가 매칭 항목의 왜곡 제목 조각을 담는지로 앵커 정확성을 본다.
+    await db.insert(papers).values([
+      { id: A, title: "New LLM", publicationDate: "2020-06", status: "ready",
+        // 앞 [1] 항목은 현실적 길이(>150자) — 그 고유 토큰 NumPy가 매칭 성에서 100자 이상 앞에 오게 해
+        // 100자 전방 창이 [1]의 식별부까지 넘지 않음을 확인한다(현실 항목 150~400자 가정).
+        fullText: "References\n[1] S. van der Walt, S. C. Colbert, and G. Varoquaux. The NumPy array: a structure for efficient numerical computation on large multidimensional arrays. Computing in Science and Engineering, volume 13, pages 22 to 30, 2011.\n[2] A. Vaswani et al. Attentlon Is All You Need transformer. In NeurIPS, 2017." },
+      { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", status: "ready" },
+    ]);
+    const [au] = await db.insert(authors).values({ name: "Ashish Vaswani" }).returning();
+    await db.insert(paperAuthors).values({ paperId: B, authorId: au.id, position: 0 });
+    await buildCitationsForCorpus(db);
+    const [row] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    const excerpt = (row.signals as any).excerpt as string;
+    expect(excerpt).toContain("Vaswani"); // 매칭 항목([2])을 담아야 한다
+    expect(excerpt).not.toContain("NumPy"); // 무관 [1] 항목이 아님
+  });
+
+  it("스테일 정리: 재발견 안 되는 auto·pending 행+멘션 삭제, approved는 보존, removedStale 집계 (§2.8·S-3)", async () => {
+    const db = await createTestDb();
+    const C = "33333333-3333-3333-3333-333333333333"; // 별도 인용자 — pending 발생용
+    const D = "44444444-4444-4444-4444-444444444444"; // 별도 피인용 — 승인 보존 확인용
+    await db.insert(papers).values([
+      { id: A, title: "New LLM", publicationDate: "2020-06", status: "ready", fullText: bodyA }, // A→B auto(arXiv)
+      { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", arxivId: "1706.03762", status: "ready" },
+      { id: C, title: "Another Paper", publicationDate: "2021-06", status: "ready",
+        fullText: "References\nVaswani, A., et al. Attentlon is a1l you need (OCR). 2017." }, // C→B pending(퍼지)
+      { id: D, title: "Old Base", publicationDate: "2010-01", arxivId: "1000.00001", status: "ready" },
+    ]);
+    const [au] = await db.insert(authors).values({ name: "Ashish Vaswani" }).returning();
+    await db.insert(paperAuthors).values({ paperId: B, authorId: au.id, position: 0 });
+
+    await buildCitationsForCorpus(db);
+    // A→B(auto), C→B(pending) 존재 확인 + 멘션 시드
+    const aToB0 = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    const cToB0 = await db.select().from(citations).where(and(eq(citations.citingId, C), eq(citations.citedId, B)));
+    expect(aToB0[0].status).toBe("auto");
+    expect(cToB0[0].status).toBe("pending");
+
+    // 사용자 판정 행을 직접 심는다(A→D approved) — 이 쌍은 코퍼스에서 탐지되지 않지만 절대 보존돼야 한다.
+    await db.insert(citations).values({ citingId: A, citedId: D, tier: "nominal", grade: 0, signals: {}, origin: "local", status: "approved" });
+    await db.insert(citationMentions).values({ citingId: A, citedId: D, ord: 0, sentence: "kept", section: "other" });
+
+    // 코퍼스 변형: A·C의 fullText를 인용 근거 없는 텍스트로 교체 → A→B, C→B가 더는 탐지 안 됨.
+    await db.update(papers).set({ fullText: "References\n[1] Totally unrelated work. 1999." }).where(eq(papers.id, A));
+    await db.update(papers).set({ fullText: "no references here at all" }).where(eq(papers.id, C));
+
+    const report = await buildCitationsForCorpus(db);
+
+    // 스테일 auto·pending 삭제됨
+    expect(await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)))).toHaveLength(0);
+    expect(await db.select().from(citations).where(and(eq(citations.citingId, C), eq(citations.citedId, B)))).toHaveLength(0);
+    // 멘션도 함께 삭제
+    expect(await db.select().from(citationMentions).where(and(eq(citationMentions.citingId, A), eq(citationMentions.citedId, B)))).toHaveLength(0);
+    // approved는 보존 (재발견 여부 무관)
+    const kept = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, D)));
+    expect(kept).toHaveLength(1);
+    expect(kept[0].status).toBe("approved");
+    expect(await db.select().from(citationMentions).where(and(eq(citationMentions.citingId, A), eq(citationMentions.citedId, D)))).toHaveLength(1);
+    // removedStale 집계: A→B, C→B 두 건
+    expect(report.removedStale).toBe(2);
+  });
 });
 
 describe("라운드트립 — build→rebuildAllEdges→loadGraph2 관통 (인계·§2.7·§3.3)", () => {
