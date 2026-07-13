@@ -1,0 +1,65 @@
+/** 본문 구조화 층 — 인용 파이프라인(§2)과 위키 2.0 개념 멘션(§6)이 공유하는 주춧돌.
+ * 전부 순수 함수: fullText는 PDF 추출물이라 지저분함을 전제로 관용적으로 판정한다. */
+
+export type Section = "intro" | "method" | "experiment" | "related" | "other";
+export type SectionMap = { start: number; section: Section }[]; // start 오름차순
+
+/** 마지막 'References' 헤딩의 직후 인덱스. 없으면 null. (역방향 탐색 — 본문 언급 오탐 방지) */
+export function locateReferences(fullText: string): number | null {
+  const idx = fullText.toLowerCase().lastIndexOf("references");
+  if (idx < 0) return null;
+  return idx + "references".length;
+}
+
+/** 제목 지문: 하이픈 줄바꿈 접합 → 소문자 → 유니코드 결합부호·비영숫자 제거 → 공백 제거.
+ * 대조는 지문 부분열 포함으로 한다(2층 키, §2.1). */
+export function normalizeFingerprint(s: string): string {
+  return s
+    .replace(/-\s+/g, "") // "Trans- former" → "Transformer"
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+const ABBREV = /\b(et al|e\.g|i\.e|cf|vs|fig|eq|sec|no|vol|pp)\.$/i;
+
+/** 문장 분할 — 약어 뒤 마침표는 경계로 보지 않는다. 완벽할 필요 없음(증거 문장 추출용). */
+export function splitSentences(text: string): string[] {
+  const out: string[] = [];
+  let buf = "";
+  for (const piece of text.split(/(?<=[.?!])\s+/)) {
+    buf = buf ? `${buf} ${piece}` : piece;
+    if (ABBREV.test(buf.trimEnd())) continue; // 약어로 끝났으면 다음 조각과 이어붙임
+    out.push(buf.trim());
+    buf = "";
+  }
+  if (buf.trim()) out.push(buf.trim());
+  return out.filter(Boolean);
+}
+
+const SECTION_HEADINGS: [RegExp, Section][] = [
+  [/^\s*(\d+\.?\s*)?(introduction)\b/im, "intro"],
+  [/^\s*(\d+\.?\s*)?(related works?|background)\b/im, "related"],
+  [/^\s*(\d+\.?\s*)?(methods?|approach|model|architecture)\b/im, "method"],
+  [/^\s*(\d+\.?\s*)?(experiments?|results|evaluation)\b/im, "experiment"],
+];
+
+/** 헤딩 위치를 모아 구간 지도를 만든다. 헤딩이 하나도 없으면 전체 other. */
+export function buildSectionMap(fullText: string): SectionMap {
+  const marks: SectionMap = [{ start: 0, section: "other" }];
+  for (const [re, section] of SECTION_HEADINGS) {
+    // 같은 헤딩이 여러 번(목차 등) 나올 수 있어 전역 탐색 — 각 등장을 구간 시작으로
+    const g = new RegExp(re.source, "gim");
+    for (const m of fullText.matchAll(g)) marks.push({ start: m.index!, section });
+  }
+  return marks.sort((a, b) => a.start - b.start);
+}
+
+export function sectionAt(map: SectionMap, pos: number): Section {
+  let cur: Section = "other";
+  for (const m of map) {
+    if (m.start > pos) break;
+    cur = m.section;
+  }
+  return cur;
+}

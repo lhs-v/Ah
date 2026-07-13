@@ -1,0 +1,47 @@
+import { describe, it, expect } from "vitest";
+import { locateReferences, normalizeFingerprint, splitSentences, sectionAt, buildSectionMap } from "@/citations/structure";
+
+describe("locateReferences — 마지막 References 헤딩 이후", () => {
+  it("본문 중간의 'references' 언급이 아니라 마지막 헤딩을 잡는다", () => {
+    const t = "intro references are cited...\nMethod...\nReferences\n[1] A. B. Title one. 2020.";
+    const start = locateReferences(t);
+    expect(t.slice(start!)).toContain("[1] A. B.");
+    expect(t.slice(start!)).not.toContain("Method");
+  });
+  it("헤딩이 없으면 null", () => {
+    expect(locateReferences("no refs section at all")).toBeNull();
+  });
+});
+
+describe("normalizeFingerprint — 제목 지문", () => {
+  it("소문자·비영숫자 제거·공백 접기", () => {
+    expect(normalizeFingerprint("Attention Is All You Need!")).toBe("attentionisallyouneed");
+  });
+  it("하이픈 줄바꿈 접합 (PDF 추출 아티팩트)", () => {
+    expect(normalizeFingerprint("Trans- former Networks")).toBe("transformernetworks");
+  });
+  it("악센트 아티팩트에 관용 (Man´e → mane)", () => {
+    expect(normalizeFingerprint("Man´e")).toBe("mane");
+  });
+});
+
+describe("splitSentences", () => {
+  it("마침표·물음표 경계로 나누되 약어(et al.)는 안 자른다", () => {
+    const s = splitSentences("We adopt X (Qi et al., 2023). It works well. Why? Because.");
+    expect(s).toHaveLength(4);
+    expect(s[0]).toContain("Qi et al., 2023");
+  });
+});
+
+describe("sectionAt — 위치→섹션", () => {
+  const text = "Abstract\nblah\n1 Introduction\nintro text\n3 Method\nwe adopt\n5 Experiments\nresults\nReferences\n[1] x";
+  const map = buildSectionMap(text);
+  it("방법·실험·서론을 가른다", () => {
+    expect(sectionAt(map, text.indexOf("we adopt"))).toBe("method");
+    expect(sectionAt(map, text.indexOf("results"))).toBe("experiment");
+    expect(sectionAt(map, text.indexOf("intro text"))).toBe("intro");
+  });
+  it("헤딩 불검출 구간은 other", () => {
+    expect(sectionAt(buildSectionMap("plain text only"), 3)).toBe("other");
+  });
+});
