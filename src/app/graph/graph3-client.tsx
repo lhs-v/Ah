@@ -3,10 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { forceRadial, forceCollide, forceManyBody } from "d3-force-3d";
-import type { Graph2, G2Link, G2Node } from "@/graph/query2";
+import type { Graph2, G2Node } from "@/graph/query2";
 import {
   makeTimeToRadius, initialAngle, laneHue, R_MAX, convexHull,
   lineageChain, cohortSet, dimSet, fireLinkKind, LANE_HUE,
+  routeCitationPath, taperWidths, type Pt,
 } from "@/graph/view3";
 import { LANES } from "@/graph/lanes";
 import { nodeRadius } from "@/graph/force-config";
@@ -27,29 +28,54 @@ const T_ANC = 0.15, T_DESC = 0.35, T_COHORT = 0.65, FADE = 0.15;
 // 임계 t에서 시작해 FADE 구간 선형으로 0→1
 const gate = (phase: number, t: number) => Math.max(0, Math.min(1, (phase - t) / FADE));
 
-// 점화 흐름 대시 1선분을 그린다. linkCanvasObject(가중≥3)와 onRenderFramePre의 extraFireLinks(가중<3)가
-// 같은 시각 언어를 쓰도록 유일한 그리기 본체 — 게이트(조상 0.15/후손 0.35)·offset(조상 −/후손 + 주기12)·
-// 색·대시([6,6])·reduced-motion 시 offset 0을 여기서 일괄 결정. 게이트 0이면 그리지 않음.
-function paintFireDash(
+// 상시 잉크 = 하중 티어 인용의 라우팅된 나이테 경로(§3.1). 이 함수가 상시 잉크(linkCanvasObject)와
+// fire 오버레이(extraFireLinks·fire 참여 링크)의 유일한 그리기 본체 — 시각 언어를 하나로 묶는다.
+// s=인용자(신·바깥·큰 r), t=피인용(구·안·작은 r). routeCitationPath는 rs≥rt 전제라 방향 준수 필수.
+const SEG = 6; // 테이퍼 표준 6분절(§3.2)
+type PaintOpts = {
+  grade: number;                 // 1~3 → 등급별 α(계약 ④)·굵기 미세 반영. hairline이면 무시됨.
+  directed: boolean;             // false(동월) = 무테이퍼 균일 얇은 실선(계약 ⑤)
+  role?: "anc" | "desc" | null;  // fire 역할색(계약 ⑦) — null이면 평상 잉크색
+  progress?: number;             // draw-on 스윕 0~1 — 경로 앞(인용자)에서부터 노출(기존 gate 시멘틱 이식)
+  dashPhase?: number | null;     // 흐름 대시 위상(하중 fire 전용) — null이면 대시 없음
+  hairline?: boolean;            // 명목 직계(4악장) — 무테이퍼·저α(계약 ⑤ 균일선과 동형)
+};
+// 등급별 상시 α(계약 ④): grade1 0.22 / 2 0.28 / 3 0.34. 저α 다수 중첩이 곧 밀도 발광(계약 ⑥ — 별도 코드 없음).
+const GRADE_ALPHA = [0, 0.22, 0.28, 0.34] as const;
+function paintCitationPath(
   ctx: CanvasRenderingContext2D,
-  sx: number, sy: number, tx: number, ty: number,
-  kind: "anc" | "desc", weight: number, globalScale: number,
-  phase: number, reducedMotion: boolean,
+  s: Pt, t: Pt, globalScale: number, o: PaintOpts,
 ) {
-  const g = gate(phase, kind === "anc" ? T_ANC : T_DESC);
-  if (g <= 0) return;
-  const dir = kind === "anc" ? -1 : 1; // 조상 구심(offset 감소) · 후손 원심(증가)
-  const offset = reducedMotion ? 0 : dir * (((performance.now() / 1000) * 8) % 12);
+  const pts = routeCitationPath(s, t); // 계약 ②: 시간 존중 라우팅
+  // draw-on: 경로를 자르지 않고 앞에서부터 노출 구간을 넓힌다(재계산 없음, 기존 투명도 스윕 대체 = 정밀 진행은 Task 16).
+  const upto = o.progress == null ? pts.length : Math.max(2, Math.ceil(pts.length * o.progress));
+  const alphaBase = o.hairline ? 0.14 : GRADE_ALPHA[Math.max(1, Math.min(3, o.grade))] ?? 0.22;
+  const color = o.role ? (o.role === "anc" ? C.anc : C.desc) : "rgba(235,225,200,1)";
+  // 계약 ③·⑤: 방향 있는 하중은 6분절 테이퍼(2.2+등급 미세→0.5), 동월·헤어라인은 균일 얇은 실선.
+  const widths = o.hairline || !o.directed
+    ? Array(SEG).fill(0.6)
+    : taperWidths(SEG, 2.2 + 0.3 * o.grade, 0.5);
   ctx.save();
-  ctx.globalAlpha = g;
-  ctx.strokeStyle = kind === "anc" ? C.anc : C.desc;
-  ctx.lineWidth = Math.max(0.7, weight / 2 + 0.6) / globalScale;
-  ctx.setLineDash([6 / globalScale, 6 / globalScale]);
-  ctx.lineDashOffset = offset / globalScale;
-  ctx.beginPath();
-  ctx.moveTo(sx, sy);
-  ctx.lineTo(tx, ty);
-  ctx.stroke();
+  ctx.lineJoin = "round"; // 라우팅 폴리라인 모서리 부드럽게(view3 주석 계약)
+  ctx.lineCap = "round";
+  ctx.strokeStyle = color;
+  ctx.globalAlpha = o.role ? Math.min(1, alphaBase + 0.45) : alphaBase; // fire 참여선은 역할색으로 도드라지게
+  if (o.dashPhase != null) { // 계약 ⑦: fire 시 흐름 대시 위상을 같은 경로에 얹는다(별도 직선 없음)
+    ctx.setLineDash([6 / globalScale, 6 / globalScale]);
+    ctx.lineDashOffset = o.dashPhase / globalScale;
+  }
+  // 테이퍼: 노출 구간(upto)을 SEG개로 나눠 구간별 lineWidth — 표준 6분절 기법(§3.2)
+  const per = Math.max(1, Math.floor(upto / SEG));
+  for (let sI = 0; sI < SEG; sI++) {
+    const from = sI * per;
+    const to = sI === SEG - 1 ? upto - 1 : Math.min(upto - 1, (sI + 1) * per);
+    if (to <= from) break;
+    ctx.lineWidth = widths[sI] / globalScale; // globalScale 정규화 — 줌 확대 시 화면상 두께 일정
+    ctx.beginPath();
+    ctx.moveTo(pts[from].x, pts[from].y);
+    for (let i = from + 1; i <= to; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
@@ -101,20 +127,22 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
     const desc = new Set(lineageChain(selected.id, graph.links, "descendants", 4).flat());
     const cohort = cohortSet(selected.id, graph.nodes);
     const all = new Set<string>([selected.id, ...anc, ...desc]);
-    // 점화 잉크 완전성: fire 집합은 전체 cites(가중 무관)로 잡히는데 상시 잉크는 renderData(가중≥3)만
-    // 그린다 → 가중<3으로만 이어진 조상/후손은 노드만 켜지고 선이 없다. 그 누락분을 오버레이로 보충.
-    // renderData와 동일 술어(cites·weight≥3)로 "이미 그려질 쌍"을 키셋 대조 → 없는 것만 extraFireLinks.
+    // 명목 직계 헤어라인(§3.3): 상시 잉크는 renderData(tier==="load")만 그린다. 나머지 nominal 인용은
+    // 상시엔 없지만, fire 시 "선택 노드의 직계"에 한해 4악장 헤어라인 오버레이로 켠다(계약 ⑤ 균일 얇은 실선).
+    // 직계 한정 = 링크 한 끝이 선택 노드 자신인 쌍만(먼 계보의 nominal은 노드만 밝히고 선은 없음 — 시각 절제).
+    // renderData와 동일 술어(cites·tier==="load")로 "이미 상시로 그려질 쌍"을 대조 → load는 제외.
     const drawnPairs = new Set<string>();
     for (const l of graph.links) {
-      if (l.type === "cites" && l.weight >= 3) drawnPairs.add(`${l.source}|${l.target}`);
+      if (l.type === "cites" && l.tier === "load") drawnPairs.add(`${l.source}|${l.target}`);
     }
-    const extraFireLinks: { sourceId: string; targetId: string; kind: "anc" | "desc"; weight: number }[] = [];
+    const extraFireLinks: { sourceId: string; targetId: string; kind: "anc" | "desc"; directed: boolean }[] = [];
     for (const l of graph.links) {
       if (l.type !== "cites") continue;
+      if (l.source !== selected.id && l.target !== selected.id) continue; // 직계만(§3.3)
       const kind = fireLinkKind(l.source, l.target, anc, desc, selected.id);
       if (!kind) continue;
-      if (drawnPairs.has(`${l.source}|${l.target}`)) continue; // 이미 상시 잉크로 그려짐
-      extraFireLinks.push({ sourceId: l.source, targetId: l.target, kind, weight: l.weight });
+      if (drawnPairs.has(`${l.source}|${l.target}`)) continue; // 이미 상시 잉크(load)로 그려짐
+      extraFireLinks.push({ sourceId: l.source, targetId: l.target, kind, directed: l.directed });
     }
     return { anc, desc, cohort, all, self: selected.id, extraFireLinks };
   }, [selected, graph]);
@@ -174,7 +202,8 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
   const renderData = useMemo(
     () => ({
       nodes: graph.nodes.filter((n) => n.kind !== "concept"),
-      links: graph.links.filter((l) => l.type === "cites" && l.weight >= 3).map((l) => ({ ...l })),
+      // 상시 잉크 = 하중 티어만 (§3.3). 명목은 fire 시 extraFireLinks 오버레이(직계 한정)로만.
+      links: graph.links.filter((l) => l.type === "cites" && l.tier === "load").map((l) => ({ ...l })),
     }),
     [graph],
   );
@@ -349,38 +378,54 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
               ctx.stroke();
             }
           }
-          // 점화 잉크 보충 오버레이: 가중<3이라 renderData에 없어 linkCanvasObject가 못 그리는 조상/후손 링크를
-          // 상시 흐름 대시와 동일한 시각 언어로 그린다(paintFireDash 공용). 시뮬은 손대지 않음 — 페인트만(§8).
-          // 라이브러리 링크/노드 층보다 아래에 깔리지만 같은 색·패턴이라 시각적으로 동질.
+          // 명목 직계 헤어라인 오버레이(§3.3, 계약 ⑤): tier==="load"가 아니라 renderData에 없어
+          // linkCanvasObject가 못 그리는 "선택 노드 직계" nominal 인용을 4악장(T_COHORT 게이트)에 헤어라인으로 얹는다.
+          // paintCitationPath 공용 → 상시 잉크와 동일 라우팅·시각 언어. 시뮬은 손대지 않음 — 페인트만(§8).
+          // 방향: cites source=인용자(신·바깥·큰 r) → s에 소스 좌표(routeCitationPath rs≥rt 전제 준수). 동월은 균일선.
           if (fire) {
-            for (const e of fire.extraFireLinks) {
-              const s = nodeById.get(e.sourceId) as (G2Node & { x?: number; y?: number }) | undefined;
-              const t = nodeById.get(e.targetId) as (G2Node & { x?: number; y?: number }) | undefined;
-              if (!s || !t || s.x == null || s.y == null || t.x == null || t.y == null) continue; // 미배치 가드
-              paintFireDash(ctx, s.x, s.y, t.x, t.y, e.kind, e.weight, globalScale, firePhaseRef.current, reducedMotion);
+            const gHair = gate(firePhaseRef.current, T_COHORT); // 4악장 게이트(직계 헤어라인 등장)
+            if (gHair > 0) {
+              for (const e of fire.extraFireLinks) {
+                const s = nodeById.get(e.sourceId) as (G2Node & { x?: number; y?: number }) | undefined;
+                const t = nodeById.get(e.targetId) as (G2Node & { x?: number; y?: number }) | undefined;
+                if (!s || !t || s.x == null || s.y == null || t.x == null || t.y == null) continue; // 미배치 가드
+                paintCitationPath(ctx, { x: s.x, y: s.y }, { x: t.x, y: t.y }, globalScale, {
+                  grade: 0, // hairline이라 무시됨
+                  directed: e.directed,
+                  role: e.kind,
+                  progress: gHair, // 4악장에 draw-on
+                  hairline: true,
+                });
+              }
             }
           }
           ctx.globalAlpha = 1;
         }}
-        linkColor={() => "rgba(235,225,200,0.35)"}
-        linkWidth={(l: G2Link) => Math.max(0.5, l.weight / 2)}
-        // fire 관계 잉크만 흐름 대시로 직접 렌더(replace). 비-fire는 falsy 반환 → 기본 렌더 유지.
-        // 방향 함정(추가요구 3): cites는 항상 source(신)→target(구). dash offset 부호로 구심/원심을 가른다.
-        linkCanvasObjectMode={(l: G2Link) => {
-          if (!fire) return undefined;
-          const s = typeof l.source === "object" ? (l.source as unknown as { id: string }).id : (l.source as string);
-          const t = typeof l.target === "object" ? (l.target as unknown as { id: string }).id : (l.target as string);
-          return fireLinkKind(s, t, fire.anc, fire.desc, fire.self) ? "replace" : undefined;
-        }}
+        // 상시화(§3.1): renderData가 하중 cites뿐이라 링크를 무조건 커스텀 렌더(계약 ① — 상시 잉크 = tier==="load").
+        // linkColor·linkWidth prop은 삭제됨(paintCitationPath가 색·테이퍼를 전담).
+        linkCanvasObjectMode={() => "replace"}
         linkCanvasObject={(l: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
-          if (!fire) return;
           const src = l.source, tgt = l.target;
-          if (!src || !tgt || src.x == null || tgt.x == null) return;
-          const kind = fireLinkKind(src.id, tgt.id, fire.anc, fire.desc, fire.self);
-          if (!kind) return;
-          // draw-on: 선을 자르지 않고 투명도 스윕(재계산 없음). 대시·offset·게이트는 paintFireDash 공용
-          // (extraFireLinks 오버레이와 동일 시각 언어). 조상 구심(offset −)·후손 원심(+), reduced-motion 시 정지.
-          paintFireDash(ctx, src.x, src.y, tgt.x, tgt.y, kind, l.weight ?? 1, globalScale, firePhaseRef.current, reducedMotion);
+          if (!src || !tgt || src.x == null || src.y == null || tgt.x == null || tgt.y == null) return;
+          // 방향: query2가 directed cites를 source=인용자(신·바깥·큰 r)→target=피인용(구·안)으로 정렬.
+          // s에 소스 좌표를 넣어야 routeCitationPath(rs≥rt)·테이퍼("인용자 굵게")가 옳다(계약 ②③).
+          const s: Pt = { x: src.x, y: src.y };
+          const t: Pt = { x: tgt.x, y: tgt.y };
+          const grade = l.grade ?? 1;
+          const directed = l.directed !== false; // 동월(directed:false)은 균일 얇은 실선(계약 ⑤)
+          // fire 참여 링크: 역할색·흐름 대시 위상·악장 게이트 progress를 같은 경로에 얹는다(계약 ⑦ — 별도 직선 금지).
+          const kind = fire ? fireLinkKind(src.id, tgt.id, fire.anc, fire.desc, fire.self) : null;
+          if (fire && kind) {
+            const g = gate(firePhaseRef.current, kind === "anc" ? T_ANC : T_DESC); // 악장 게이트(조상 2·후손 3악장)
+            if (g <= 0) return; // 아직 미등장(진행창 밖) — 그리지 않음
+            // 흐름 대시 위상: 조상 구심(offset −)·후손 원심(+), reduced-motion 시 정지(기존 paintFireDash 시멘틱 보존).
+            const dir = kind === "anc" ? -1 : 1;
+            const dashPhase = reducedMotion ? 0 : dir * (((performance.now() / 1000) * 8) % 12);
+            paintCitationPath(ctx, s, t, globalScale, { grade, directed, role: kind, progress: g, dashPhase });
+            return;
+          }
+          // 평상 잉크: 역할색·대시 없음. fire 중 비참여 하중선도 상시 잉크로 유지(기존엔 기본 렌더로 관통 — dim 미적용 시멘틱 보존).
+          paintCitationPath(ctx, s, t, globalScale, { grade, directed, role: null, dashPhase: null });
         }}
         nodeCanvasObject={(n: G2Node & { x?: number; y?: number }, ctx: CanvasRenderingContext2D, globalScale: number) => {
           // 개념 노드는 버블(볼록 껍질)로 표현 — 점으로 그리지 않음 (스펙 §3)
