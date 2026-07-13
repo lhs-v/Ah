@@ -45,7 +45,8 @@ describe("detectCitation — 결정론 3층 키", () => {
 
 describe("detectCitation — 3층 퍼지 국소화 (§2.1 오탐 봉쇄)", () => {
   // 관측 오탐 등가물: 성은 A항목, 연도는 B항목, 흔한 스템은 여러 무관 항목에 산재.
-  // 구세계(전역 검사)라면 성∧연도∧스템다수가 전부 참이라 통과했을 형태.
+  // 성 앵커 창(−150/+400)이 [3]과 [4]를 한 창에 담지 못해 죽는다.
+  // (이 픽스처는 스템 게이트로도 걸린다 — 창 국소화 단독 증명은 아래 '600자+ 분산' 테스트가 담당.)
   it("관측 오탐 회귀: 성·연도·스템이 서로 다른 무관 항목에 흩어지면 미탐", () => {
     const refs = [
       "[1] I. Sutskever et al. Sequence to sequence learning with neural networks. NIPS 2014.",
