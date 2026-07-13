@@ -147,7 +147,7 @@ export function laneHue(lane: Lane | string): string {
   return LANE_HUE[lane] ?? LANE_HUE["기타"];
 }
 
-/** 시간 존중 라우팅(§3.1): 인용자 각도 방사 하강 → 피인용 링 원호. 불변식 min r = rt.
+/** 시간 존중 라우팅(§3.1): 인용자 각도 방사 하강 → 피인용 링 원호. 불변식 min r = rt (rs ≥ rt 전제 — 시간 게이트가 보장).
  * 폴리라인 점열로 반환 — 렌더는 lineJoin round로 모서리를 부드럽게 처리한다. */
 export function routeCitationPath(s: Pt, t: Pt): Pt[] {
   const rs = Math.hypot(s.x, s.y);
