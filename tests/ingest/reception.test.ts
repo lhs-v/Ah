@@ -24,6 +24,10 @@ describe("reception step", () => {
     expect(citations).toHaveBeenCalledWith("abc", 30);
     const rows = await db.select().from(paperReception);
     expect(rows).toHaveLength(2);
+    // 신규 신호 컬럼이 실제로 저장되는지 (스프레드 저장 회귀 방지, §2.4)
+    const influentialRow = rows.find((r) => r.isInfluential);
+    expect(influentialRow).toBeTruthy();
+    expect(rows.some((r) => r.isInfluential === false)).toBe(true);
     const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "references"));
     expect(jobs).toHaveLength(1);
   });

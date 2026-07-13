@@ -29,6 +29,10 @@ describe("references 스텝", () => {
     const rows = await db.select().from(paperReferences).where(eq(paperReferences.paperId, p.id));
     expect(rows).toHaveLength(2);
     expect(rows.map((r) => r.citedS2Id).sort()).toEqual(["s2-resnet", "s2-transformer"]);
+    const inf = rows.find((r) => r.isInfluential);
+    expect(inf).toBeTruthy();
+    expect(inf!.intents).toEqual(["methodology"]);
+    expect(rows.find((r) => !r.isInfluential)!.intents).toEqual([]);
     const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "graph"));
     expect(jobs).toHaveLength(1);
   });
