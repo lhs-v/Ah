@@ -1,4 +1,4 @@
-import { normalizeFingerprint, splitSentences, sectionAt, type SectionMap, type Section } from "./structure";
+import { normalizeFingerprint, splitSentences, sectionAt, SECTION_KEYWORD_PATTERNS, type SectionMap, type Section } from "./structure";
 
 export type Mention = { sentence: string; section: Section; ord: number };
 
@@ -31,13 +31,11 @@ export function authorYearRegex(surname: string, year: number, suffix = ""): Reg
   );
 }
 
-/** 문장 앞머리에서 섹션 헤딩을 검출 — buildSectionMap이 줄 시작만 보기 때문에 mid-line 헤딩(분절 후 문장 선두)을 보완. */
-const INLINE_HEADINGS: [RegExp, Section][] = [
-  [/^(\d+\.?\s*)?(introduction)\b/i, "intro"],
-  [/^(\d+\.?\s*)?(related works?|background)\b/i, "related"],
-  [/^(\d+\.?\s*)?(methods?|approach|model|architecture)\b/i, "method"],
-  [/^(\d+\.?\s*)?(experiments?|results|evaluation)\b/i, "experiment"],
-];
+/** 문장 앞머리에서 섹션 헤딩을 검출 — buildSectionMap이 줄 시작만 보기 때문에 mid-line 헤딩(분절 후 문장 선두)을 보완.
+ * 키워드는 SECTION_KEYWORD_PATTERNS에서 파생(단일 원천). */
+const INLINE_HEADINGS: [RegExp, Section][] = SECTION_KEYWORD_PATTERNS.map(
+  ([section, kw]) => [new RegExp(`^(\\d+\\.?\\s*)?(${kw})\\b`, "i"), section],
+);
 
 function sectionFromSentencePrefix(s: string): Section | null {
   for (const [re, sec] of INLINE_HEADINGS) {

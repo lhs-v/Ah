@@ -45,12 +45,18 @@ export function splitSentences(text: string): string[] {
   return out.filter(Boolean);
 }
 
-const SECTION_HEADINGS: [RegExp, Section][] = [
-  [/^\s*(\d+\.?\s*)?(introduction)\b/im, "intro"],
-  [/^\s*(\d+\.?\s*)?(related works?|background)\b/im, "related"],
-  [/^\s*(\d+\.?\s*)?(methods?|approach|model|architecture)\b/im, "method"],
-  [/^\s*(\d+\.?\s*)?(experiments?|results|evaluation)\b/im, "experiment"],
+/** 섹션 어휘의 단일 원천 — structure(줄 앵커)와 markers(문장 선두 인라인)가 여기서 파생한다.
+ * 단어 추가는 반드시 여기서만(복제 표류 방지). */
+export const SECTION_KEYWORD_PATTERNS: [Section, string][] = [
+  ["intro", "introduction"],
+  ["related", "related works?|background"],
+  ["method", "methods?|approach|model|architecture"],
+  ["experiment", "experiments?|results|evaluation"],
 ];
+
+const SECTION_HEADINGS: [RegExp, Section][] = SECTION_KEYWORD_PATTERNS.map(
+  ([section, kw]) => [new RegExp(`^\\s*(\\d+\\.?\\s*)?(${kw})\\b`, "im"), section],
+);
 
 /** 헤딩 위치를 모아 구간 지도를 만든다. 헤딩이 하나도 없으면 전체 other. */
 export function buildSectionMap(fullText: string): SectionMap {
