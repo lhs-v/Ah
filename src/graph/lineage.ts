@@ -1,5 +1,5 @@
-import { eq, or } from "drizzle-orm";
-import { papers, edges, paperReferences, edgeInsights } from "@/db/schema";
+import { eq, or, and, desc } from "drizzle-orm";
+import { papers, edges, paperReferences, edgeInsights, wikiPages } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { monthValue } from "./query2";
 
@@ -38,11 +38,11 @@ export type LineageItem = {
   intent: string | null;
   insight: string | null;
 };
-export type Lineage = { ancestors: LineageItem[]; descendants: LineageItem[] };
+export type Lineage = { ancestors: LineageItem[]; descendants: LineageItem[]; wikiSlug: string | null };
 
 export async function loadLineage(db: Db, paperId: string): Promise<Lineage> {
   const [self] = await db.select().from(papers).where(eq(papers.id, paperId));
-  if (!self) return { ancestors: [], descendants: [] };
+  if (!self) return { ancestors: [], descendants: [], wikiSlug: null };
 
   const edgeRows = await db.select().from(edges).where(or(eq(edges.srcId, paperId), eq(edges.dstId, paperId)));
   const allPapers = await db
@@ -93,5 +93,12 @@ export async function loadLineage(db: Db, paperId: string): Promise<Lineage> {
       }];
     });
 
-  return { ancestors: build(ancIds, "anc"), descendants: build(descIds, "desc") };
+  const [wikiRow] = await db
+    .select({ slug: wikiPages.slug })
+    .from(wikiPages)
+    .where(and(eq(wikiPages.paperId, paperId), eq(wikiPages.type, "paper")))
+    .orderBy(desc(wikiPages.updatedAt))
+    .limit(1);
+
+  return { ancestors: build(ancIds, "anc"), descendants: build(descIds, "desc"), wikiSlug: wikiRow?.slug ?? null };
 }

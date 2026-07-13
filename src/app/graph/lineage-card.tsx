@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 type Item = { id: string; title: string; publicationDate: string | null; intent: string | null; insight: string | null };
-type Lineage = { ancestors: Item[]; descendants: Item[] };
+type Lineage = { ancestors: Item[]; descendants: Item[]; wikiSlug: string | null };
 
 export function LineageCard({
   node,
@@ -49,6 +49,7 @@ export function LineageCard({
           if (cancelled || !insight) continue;
           setLineage((prev) =>
             prev && {
+              ...prev,
               ancestors: prev.ancestors.map((a) => (m.dir === "anc" && a.id === m.id ? { ...a, insight } : a)),
               descendants: prev.descendants.map((d) => (m.dir === "desc" && d.id === m.id ? { ...d, insight } : d)),
             },
@@ -84,7 +85,11 @@ export function LineageCard({
       {/* 의도적 하드 네비게이션(<a>): 그래프를 떠나 논문/위키로 이동 — Next <Link> 아님 */}
       <div style={{ display: "flex", gap: 12, margin: "8px 0 16px" }}>
         <a href={`/papers/${node.id}`} style={{ color: "#5b8cff", fontSize: 13 }}>논문 페이지 →</a>
-        <a href={`/wiki/${encodeURIComponent(node.title)}`} style={{ color: "#5ecb8a", fontSize: 13 }}>위키 →</a>
+        {lineage === null ? null : lineage.wikiSlug ? (
+          <a href={`/wiki/${encodeURIComponent(lineage.wikiSlug)}`} style={{ color: "#5ecb8a", fontSize: 13 }}>위키 →</a>
+        ) : (
+          <span style={{ color: "#5ecb8a", fontSize: 13, opacity: 0.4 }}>위키 미생성</span>
+        )}
       </div>
       {error ? (
         <p style={{ opacity: 0.6, color: "#e88" }}>계보를 불러오지 못했습니다.</p>

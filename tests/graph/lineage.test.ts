@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { directCitationNeighbors } from "@/graph/lineage";
 import { createTestDb } from "../helpers/db";
 import { loadLineage } from "@/graph/lineage";
-import { papers, edges, paperReferences, edgeInsights } from "@/db/schema";
+import { papers, edges, paperReferences, edgeInsights, wikiPages } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
 type Row = { srcId: string; dstId: string; type: string };
@@ -82,5 +82,30 @@ describe("loadLineage — 조립", () => {
     expect(res.descendants).toHaveLength(1);
     expect(res.descendants[0]).toMatchObject({ id: C, title: "Descendant", insight: null });
     expect(res.descendants[0].intent).toBe("background");
+  });
+
+  it("wiki 페이지가 있으면 wikiSlug를 반환한다", async () => {
+    const db = await createTestDb();
+    const A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    await db.insert(papers).values({ id: A, title: "Self", publicationDate: "2020-01", status: "ready" });
+    await db.insert(wikiPages).values({
+      slug: "paper-self",
+      type: "paper",
+      title: "Self",
+      content: "# Self\n본문",
+      paperId: A,
+    });
+
+    const res = await loadLineage(db, A);
+    expect(res.wikiSlug).toBe("paper-self");
+  });
+
+  it("wiki 페이지가 없는 논문이면 wikiSlug가 null이다", async () => {
+    const db = await createTestDb();
+    const A = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+    await db.insert(papers).values({ id: A, title: "No Wiki", publicationDate: "2020-01", status: "ready" });
+
+    const res = await loadLineage(db, A);
+    expect(res.wikiSlug).toBeNull();
   });
 });

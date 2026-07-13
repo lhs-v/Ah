@@ -167,3 +167,5 @@
 **품질 리뷰 부채 메모 (동작엔 문제 없음):**
 - 카드 열림 중 매 프레임 개념 헐·등뼈 재계산 — 좌표 수렴 후 useMemo/캐시화 여지.
 - graph3-client.tsx 전역 도구 UI(~55줄) `<GraphTools>` 프레젠테이션 컴포넌트 분리 여지.
+- lineage GET이 존재하지 않는 paperId에도 빈 계보(200)를 반환 — 부재와 빈 계보 구분 없음(실해 낮음, insights POST는 502로 정직).
+- force-config.ts의 forceConfig·linkDistance는 자기 테스트만 참조하는 사어 — v1 잔재 제거와 함께 삭제.
