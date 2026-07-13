@@ -52,3 +52,23 @@ describe("collectMentions — 마커 등장 문장 수집(섹션 태그)", () =>
     expect(collectMentions("range [13-14] here.", map, numericMarkerRegex(12))).toHaveLength(0);
   });
 });
+
+describe("collectMentions — indexOf 오태깅 회귀 방지 (약어 접합·위치 동반 분할)", () => {
+  it("약어 접합 문장도 올바른 섹션 (indexOf 오태깅 회귀 방지)", () => {
+    const body = "1 Introduction\nIntro here. 3 Method\nSee fig.\n2 and adopt [2]. Done.";
+    const out = collectMentions(body, buildSectionMap(body), numericMarkerRegex(2));
+    expect(out).toHaveLength(1);
+    expect(out[0].section).toBe("method");
+  });
+});
+
+describe("findNumericRefNumber — 브래킷 우선·약어 선행 차단", () => {
+  it("브래킷식 서지의 항목 내 열거는 경계가 아니다", () => {
+    const refs = "[1] A. Steps: 1. First. 2. Second. Title X. 2016. [2] B. Attention is all you need. 2017.";
+    expect(findNumericRefNumber(refs, "attentionisallyouneed")).toBe(2);
+  });
+  it("마침표식 서지의 Vol. N은 경계가 아니다", () => {
+    const refs = "1. Abadi. TensorFlow. Vol. 3. Springer. 2016. 2. Vaswani. Attention is all you need. 2017.";
+    expect(findNumericRefNumber(refs, "attentionisallyouneed")).toBe(2);
+  });
+});

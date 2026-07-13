@@ -1,15 +1,26 @@
-import { normalizeFingerprint, splitSentences, sectionAt, SECTION_KEYWORD_PATTERNS, type SectionMap, type Section } from "./structure";
+import { normalizeFingerprint, splitSentencesWithPos, sectionAt, sectionFromSentencePrefix, type SectionMap, type Section } from "./structure";
 
 export type Mention = { sentence: string; section: Section; ord: number };
 
 /** 번호식 References에서 지문이 든 항목의 번호. 브래킷 [n]과 마침표 n. 둘 다 지원.
  * 항목 경계 = 다음 번호 토큰 직전까지. 못 찾으면 null(저자-연도식이거나 세그먼트 실패). */
 export function findNumericRefNumber(refsText: string, titleFp: string): number | null {
-  const tokens = [...refsText.matchAll(/\[(\d{1,3})\]|(?:^|\s)(\d{1,3})\.\s+(?=[A-Z])/g)];
+  const bracketTokens = [...refsText.matchAll(/\[(\d{1,3})\]/g)];
+  // [I-2] 수정 1: 브래킷 우선 — 브래킷 토큰이 2개 이상이면 마침표식 무시
+  const tokens =
+    bracketTokens.length >= 2
+      ? bracketTokens
+      : [...refsText.matchAll(/\[(\d{1,3})\]|(?:^|\s)(\d{1,3})\.\s+(?=[A-Z])/g)];
   if (tokens.length < 2) return null; // 번호식이 아니라고 판단
+  const ABR_BEFORE = /(vol|no|pp)\.?\s*$/i;
   for (let i = 0; i < tokens.length; i++) {
-    const n = parseInt(tokens[i][1] ?? tokens[i][2], 10);
-    const start = tokens[i].index!;
+    const tok = tokens[i];
+    // [I-2] 수정 2: 약어 선행 차단 — 마침표식 토큰의 직전 6자가 vol/no/pp 이면 제외
+    if (!tok[1] /* 마침표식 */ && ABR_BEFORE.test(refsText.slice(Math.max(0, tok.index! - 6), tok.index!))) {
+      continue;
+    }
+    const n = parseInt(tok[1] ?? tok[2], 10);
+    const start = tok.index!;
     const end = i + 1 < tokens.length ? tokens[i + 1].index! : refsText.length;
     if (normalizeFingerprint(refsText.slice(start, end)).includes(titleFp)) return n;
   }
@@ -31,35 +42,19 @@ export function authorYearRegex(surname: string, year: number, suffix = ""): Reg
   );
 }
 
-/** 문장 앞머리에서 섹션 헤딩을 검출 — buildSectionMap이 줄 시작만 보기 때문에 mid-line 헤딩(분절 후 문장 선두)을 보완.
- * 키워드는 SECTION_KEYWORD_PATTERNS에서 파생(단일 원천). */
-const INLINE_HEADINGS: [RegExp, Section][] = SECTION_KEYWORD_PATTERNS.map(
-  ([section, kw]) => [new RegExp(`^(\\d+\\.?\\s*)?(${kw})\\b`, "i"), section],
-);
-
-function sectionFromSentencePrefix(s: string): Section | null {
-  for (const [re, sec] of INLINE_HEADINGS) {
-    if (re.test(s)) return sec;
-  }
-  return null;
-}
-
 /** 마커가 등장하는 문장 수집. 범위 마커([10–14])는 정규식이 못 잡으므로 여기서 확장 검사한다.
- * 섹션은 SectionMap 우선 + 문장 선두 헤딩 인라인 추적으로 보완(PDF 추출물 mid-line 헤딩 대응). */
+ * 섹션은 SectionMap + 문장 선두 인라인 헤딩 추적으로 판정(구조 판정은 structure 층 위임). */
 export function collectMentions(bodyText: string, map: SectionMap, marker: RegExp): Mention[] {
   const out: Mention[] = [];
-  let pos = 0;
   let ord = 0;
-  let currentSection: Section = sectionAt(map, 0);
-  for (const sentence of splitSentences(bodyText)) {
-    const at = bodyText.indexOf(sentence, pos);
-    pos = at >= 0 ? at + sentence.length : pos;
-    // 섹션 맵 갱신: 현재 위치의 맵 섹션 또는 문장 선두 헤딩 중 더 구체적인 것을 채택
-    const mapSection = sectionAt(map, Math.max(0, at));
-    const prefixSection = sectionFromSentencePrefix(sentence);
-    currentSection = prefixSection ?? mapSection;
+  let inlineSection: Section | null = null; // 문장 선두 헤딩 추적(플랫 텍스트 관용)
+  for (const { sentence, start } of splitSentencesWithPos(bodyText)) {
+    const head = sectionFromSentencePrefix(sentence.trimStart());
+    if (head) inlineSection = head;
     if (marker.test(sentence) || rangeHit(sentence, marker)) {
-      out.push({ sentence, section: currentSection, ord: ord++ });
+      const lineSection = sectionAt(map, start);
+      // 인라인 추적이 더 최근 정보면 우선(줄 앵커 지도는 mid-line 헤딩을 모른다)
+      out.push({ sentence: sentence.trim(), section: inlineSection ?? lineSection, ord: ord++ });
     }
   }
   return out;

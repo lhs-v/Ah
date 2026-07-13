@@ -31,18 +31,30 @@ export function normalizeFingerprint(s: string): string {
 
 const ABBREV = /\b(et al|e\.g|i\.e|cf|vs|fig|eq|sec|no|vol|pp)\.$/i;
 
-/** 문장 분할 — 약어 뒤 마침표는 경계로 보지 않는다. 완벽할 필요 없음(증거 문장 추출용). */
-export function splitSentences(text: string): string[] {
-  const out: string[] = [];
-  let buf = "";
-  for (const piece of text.split(/(?<=[.?!])\s+/)) {
-    buf = buf ? `${buf} ${piece}` : piece;
-    if (ABBREV.test(buf.trimEnd())) continue; // 약어로 끝났으면 다음 조각과 이어붙임
-    out.push(buf.trim());
-    buf = "";
+export type SentenceSpan = { sentence: string; start: number };
+
+/** 위치 동반 문장 분할 — sentence는 원문 verbatim 슬라이스(변형 없음 → 위치·원문 보존).
+ * 약어(ABBREV) 뒤 경계는 병합. collectMentions가 indexOf 없이 섹션을 판정하는 기반. */
+export function splitSentencesWithPos(text: string): SentenceSpan[] {
+  // 경계 후보: [.?!] 뒤 공백. 약어로 끝나면 경계 취소(다음 조각과 병합).
+  const out: SentenceSpan[] = [];
+  let start = 0;
+  for (const m of text.matchAll(/(?<=[.?!])\s+/g)) {
+    const end = m.index!;
+    const candidate = text.slice(start, end);
+    if (ABBREV.test(candidate.trimEnd())) continue; // 약어 — 경계 취소
+    if (candidate.trim()) out.push({ sentence: candidate, start });
+    start = end + m[0].length;
   }
-  if (buf.trim()) out.push(buf.trim());
-  return out.filter(Boolean);
+  const tail = text.slice(start);
+  if (tail.trim()) out.push({ sentence: tail, start });
+  return out;
+}
+
+/** 하위호환 래퍼 — 기존 소비자·테스트 무변경. verbatim 슬라이스라 조인 변형이 사라졌다
+ * (약어 병합 문장은 이제 원문 그대로의 개행·공백을 유지한다). */
+export function splitSentences(text: string): string[] {
+  return splitSentencesWithPos(text).map((s) => s.sentence.trim());
 }
 
 /** 섹션 어휘의 단일 원천 — structure(줄 앵커)와 markers(문장 선두 인라인)가 여기서 파생한다.
@@ -57,6 +69,16 @@ export const SECTION_KEYWORD_PATTERNS: [Section, string][] = [
 const SECTION_HEADINGS: [RegExp, Section][] = SECTION_KEYWORD_PATTERNS.map(
   ([section, kw]) => [new RegExp(`^\\s*(\\d+\\.?\\s*)?(${kw})\\b`, "im"), section],
 );
+
+/** 문장 선두 인라인 헤딩 판정 — 줄 구조를 잃은 추출물에서 "…exists. 3 Method We adopt…"류를 잡는다.
+ * SECTION_KEYWORD_PATTERNS 단일 원천에서 파생(markers의 collectMentions가 위임 호출). */
+const INLINE_HEADINGS: [RegExp, Section][] = SECTION_KEYWORD_PATTERNS.map(
+  ([section, kw]) => [new RegExp(`^(\\d+\\.?\\s*)?(${kw})\\b`, "i"), section],
+);
+export function sectionFromSentencePrefix(sentence: string): Section | null {
+  for (const [re, section] of INLINE_HEADINGS) if (re.test(sentence)) return section;
+  return null;
+}
 
 /** 헤딩 위치를 모아 구간 지도를 만든다. 헤딩이 하나도 없으면 전체 other. */
 export function buildSectionMap(fullText: string): SectionMap {

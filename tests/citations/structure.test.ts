@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { locateReferences, normalizeFingerprint, splitSentences, sectionAt, buildSectionMap } from "@/citations/structure";
+import { locateReferences, normalizeFingerprint, splitSentences, splitSentencesWithPos, sectionAt, buildSectionMap } from "@/citations/structure";
 
 describe("locateReferences — 마지막 References 헤딩 이후", () => {
   it("본문 중간의 'references' 언급이 아니라 마지막 헤딩을 잡는다", () => {
@@ -45,6 +45,15 @@ describe("splitSentences", () => {
     const s = splitSentences("We adopt X (Qi et al., 2023). It works well. Why? Because.");
     expect(s).toHaveLength(4);
     expect(s[0]).toContain("Qi et al., 2023");
+  });
+});
+
+describe("splitSentencesWithPos — verbatim 슬라이스와 정확한 시작 위치", () => {
+  it("verbatim 슬라이스와 정확한 시작 위치", () => {
+    const t = "First one. See fig.\n2 details. Last.";
+    const spans = splitSentencesWithPos(t);
+    expect(spans[1].sentence).toBe("See fig.\n2 details."); // 약어 병합 + 원문 그대로(개행 보존)
+    expect(t.slice(spans[1].start, spans[1].start + spans[1].sentence.length)).toBe(spans[1].sentence);
   });
 });
 
