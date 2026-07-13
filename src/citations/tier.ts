@@ -1,10 +1,12 @@
+import type { Section } from "./structure";
+
 export const MENTION_STRONG_COUNT = 3; // 초기값 — 운용 보정 대상 (스펙 §11)
 
 export type TierSignals = {
   influential: boolean;
   intents: string[];
   mentionCount: number;
-  sections: string[]; // citation_mentions의 section 집합
+  sections: Section[]; // citation_mentions의 section 집합 (Section 유니온으로 조임 — build가 흘려보냄)
   triangleImplied: boolean;
 };
 export type TierResult = { tier: "load" | "nominal"; grade: number; needsLlm: boolean };
@@ -27,6 +29,7 @@ export function computeTriangleImplied(pairs: [string, string][]): Set<string> {
   const out = new Set<string>();
   const outAdj = new Map<string, Set<string>>();
   for (const [a, b] of pairs) {
+    if (a === b) continue; // self-loop 방어 — 자기 인용은 삼각형 성립에 무의미(무한 빗변 오탐 차단)
     if (!outAdj.has(a)) outAdj.set(a, new Set());
     outAdj.get(a)!.add(b);
   }

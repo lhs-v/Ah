@@ -1,0 +1,144 @@
+import { and, eq } from "drizzle-orm";
+import { papers, paperReferences, citations, citationMentions, paperAuthors, authors } from "@/db/schema";
+import type { Db } from "@/db/client";
+import { monthValue } from "@/graph/query2";
+import { locateReferences, buildSectionMap, normalizeFingerprint } from "./structure";
+import { detectCitation, type CorpusPaperKey } from "./detect";
+import { findNumericRefNumber, numericMarkerRegex, authorYearRegex, collectMentions, type Mention } from "./markers";
+import { decideTier, computeTriangleImplied } from "./tier";
+
+export type BuildReport = { auto: number; pending: number; skippedSameMonth: number; s2Only: number };
+
+// 소문자 입자(귀족·전치사 접두 성분): 이것들이 성 토큰 앞에 연속으로 붙으면 성의 일부다.
+const SURNAME_PARTICLES = new Set(["van", "von", "de", "der", "den", "del", "da", "di", "la", "le"]);
+
+/** 1저자 표시명에서 성을 도출한다(마커 매핑 리콜용, 인계 1). 순수·export.
+ * 규칙: 마지막 토큰부터 역방향으로, 소문자 입자(van|von|de|…)가 연속으로 선행하면 그 입자들까지 포함해 공백 조인.
+ * 예: "Laurens van der Maaten"→"van der Maaten", "Ilya Sutskever"→"Sutskever", "I. Sutskever"→"Sutskever".
+ * (detect의 hasSurname은 normalizeFingerprint를 거치므로 "vandermaaten" ⊂ refsFp로 일관 동작.) */
+export function surnameFromName(name: string): string | null {
+  const toks = name.trim().split(/\s+/).filter(Boolean);
+  if (toks.length === 0) return null;
+  let i = toks.length - 1; // 성 본체(마지막 토큰)
+  while (i - 1 >= 0 && SURNAME_PARTICLES.has(toks[i - 1].toLowerCase())) i--; // 선행 입자들을 흡수
+  return toks.slice(i).join(" ");
+}
+
+/** 코퍼스 전 쌍 인용 재구축 (§2.8). LLM 0콜·S2 0콜(신호는 저장분 사용).
+ * idempotent: approved/rejected는 신원 불변(사용자 판정 존중), auto/pending은 신호·티어 갱신. */
+export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
+  const rows = await db
+    .select({ id: papers.id, title: papers.title, arxivId: papers.arxivId, s2Id: papers.s2Id, pub: papers.publicationDate, fullText: papers.fullText })
+    .from(papers);
+  const report: BuildReport = { auto: 0, pending: 0, skippedSameMonth: 0, s2Only: 0 };
+
+  // 1저자 성: paper_authors position=0 — 한 번에 로드
+  const fa = await db
+    .select({ paperId: paperAuthors.paperId, name: authors.name })
+    .from(paperAuthors)
+    .innerJoin(authors, eq(paperAuthors.authorId, authors.id))
+    .where(eq(paperAuthors.position, 0));
+  const surnameOf = new Map(fa.map((r) => [r.paperId, surnameFromName(r.name)] as const));
+
+  const keys: CorpusPaperKey[] = rows.map((p) => ({
+    id: p.id,
+    title: p.title ?? "",
+    arxivId: p.arxivId,
+    firstAuthorSurname: surnameOf.get(p.id) ?? null,
+    year: p.pub && /^\d{4}/.test(p.pub) ? parseInt(p.pub.slice(0, 4), 10) : null,
+  }));
+  const tOf = new Map(rows.map((p) => [p.id, monthValue(p.pub)] as const));
+
+  // S2 references를 (citingId → citedPaperId) 매칭 맵으로 (신호 병합용)
+  const refs = await db.select().from(paperReferences);
+  const byS2 = new Map(rows.filter((p) => p.s2Id).map((p) => [p.s2Id!, p.id] as const));
+  const byArxiv = new Map(rows.filter((p) => p.arxivId).map((p) => [p.arxivId!, p.id] as const));
+  const s2Signal = new Map<string, { intents: string[]; influential: boolean }>();
+  for (const r of refs) {
+    const cited = (r.citedS2Id && byS2.get(r.citedS2Id)) || (r.citedArxivId && byArxiv.get(r.citedArxivId)) || null;
+    if (!cited) continue;
+    s2Signal.set(`${r.paperId}|${cited}`, { intents: r.intents ?? (r.intent ? [r.intent] : []), influential: r.isInfluential ?? false });
+  }
+
+  // 1패스: 신원 확정(로컬 탐지 ∪ S2 매칭) + 멘션 수집
+  type Found = { citing: string; cited: string; origin: "local" | "s2" | "both"; certainty: "certain" | "probable"; matchKey: string; mentions: Mention[] };
+  const found: Found[] = [];
+  for (const citing of rows) {
+    const t = citing.fullText ?? "";
+    const refStart = t ? locateReferences(t) : null;
+    const refsText = refStart != null ? t.slice(refStart) : "";
+    const bodyText = refStart != null ? t.slice(0, refStart) : t;
+    const map = buildSectionMap(bodyText);
+    // refsFp 1회 선계산 주입 (인계 2 — detect가 3번째 인자 소비, 내심 반복 정규화 제거)
+    const refsFp = refsText ? normalizeFingerprint(refsText) : "";
+    const tC = tOf.get(citing.id);
+    for (const key of keys) {
+      // self-pair 불가 — key.id===citing.id 스킵 + 아래 시간 게이트가 차단, tier의 triangle이 이를 전제
+      if (key.id === citing.id) continue;
+      const tD = tOf.get(key.id);
+      // 방향 원칙: 인용자(신) > 피인용(구). 동월·무날짜는 제외 (§2.1)
+      if (tC == null || tD == null || tC <= tD) {
+        if (tC != null && tD != null && tC === tD && refsText && detectCitation(key, refsText, refsFp).hit) report.skippedSameMonth++;
+        continue;
+      }
+      const local = refsText ? detectCitation(key, refsText, refsFp) : ({ hit: false } as const);
+      const s2 = s2Signal.has(`${citing.id}|${key.id}`);
+      if (!local.hit && !s2) continue;
+      // 멘션: 번호식 항목 번호 → 마커, 실패 시 저자-연도 역탐지 (§2.3, 인계 6)
+      let mentions: Mention[] = [];
+      if (local.hit && bodyText) {
+        const fp = normalizeFingerprint(key.title);
+        const num = refsText ? findNumericRefNumber(refsText, fp) : null;
+        const marker = num != null ? numericMarkerRegex(num)
+          : key.firstAuthorSurname && key.year ? authorYearRegex(key.firstAuthorSurname, key.year) : null;
+        if (marker) mentions = collectMentions(bodyText, map, marker);
+      }
+      found.push({
+        citing: citing.id, cited: key.id,
+        origin: local.hit && s2 ? "both" : local.hit ? "local" : "s2",
+        certainty: local.hit ? local.certainty : "certain", // S2 매칭은 ID 기반 — certain
+        matchKey: local.hit ? local.key : "s2",
+        mentions,
+      });
+      if (!local.hit && s2) report.s2Only++;
+    }
+  }
+
+  // 2패스: 삼각형 → 티어 → upsert (사용자 판정 존중)
+  const tri = computeTriangleImplied(found.map((f) => [f.citing, f.cited] as [string, string]));
+  const existing = await db.select({ citingId: citations.citingId, citedId: citations.citedId, status: citations.status }).from(citations);
+  const decided = new Set(existing.filter((e) => e.status === "approved" || e.status === "rejected").map((e) => `${e.citingId}|${e.citedId}`));
+
+  for (const f of found) {
+    const pk = `${f.citing}|${f.cited}`;
+    if (decided.has(pk)) continue; // 거절 영구 억제·승인 신원 불변 (§2.2)
+    const sig = s2Signal.get(pk);
+    const sections = [...new Set(f.mentions.map((m) => m.section))];
+    const tierIn = {
+      influential: sig?.influential ?? false,
+      intents: sig?.intents ?? [],
+      mentionCount: f.mentions.length,
+      sections,
+      triangleImplied: tri.has(pk),
+    };
+    const t = decideTier(tierIn);
+    const status = f.certainty === "certain" ? "auto" : "pending";
+    await db
+      .insert(citations)
+      .values({
+        citingId: f.citing, citedId: f.cited, tier: t.tier, grade: t.grade,
+        signals: { ...tierIn, matchKey: f.matchKey, needsLlm: t.needsLlm },
+        origin: f.origin, status,
+      })
+      .onConflictDoUpdate({
+        target: [citations.citingId, citations.citedId],
+        set: { tier: t.tier, grade: t.grade, signals: { ...tierIn, matchKey: f.matchKey, needsLlm: t.needsLlm }, origin: f.origin, status },
+      });
+    await db.delete(citationMentions).where(and(eq(citationMentions.citingId, f.citing), eq(citationMentions.citedId, f.cited)));
+    if (f.mentions.length > 0) {
+      await db.insert(citationMentions).values(f.mentions.map((m) => ({ citingId: f.citing, citedId: f.cited, ord: m.ord, sentence: m.sentence.slice(0, 2000), section: m.section })));
+    }
+    if (status === "auto") report.auto++; else report.pending++;
+  }
+  return report;
+}

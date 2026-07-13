@@ -148,7 +148,7 @@ export const citations = pgTable(
     citingId: uuid("citing_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
     citedId: uuid("cited_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
     tier: text("tier", { enum: ["load", "nominal"] }).notNull().default("nominal"),
-    // 하중 근거 신호 스냅숏 { influential, intents, mentionCount, sections, triangleImplied, matchKey, llmVerdict? }
+    // 하중 근거 신호 스냅숏 { influential?, intents, mentionCount, sections, triangleImplied, matchKey, llmVerdict? }
     signals: jsonb("signals").$type<Record<string, unknown>>().notNull().default({}),
     origin: text("origin", { enum: ["local", "s2", "both"] }).notNull(),
     // auto=1·2층 키 확정 / pending=3층(퍼지) 제안 대기 / approved·rejected=사용자 판정 (§2.2)

@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { decideTier, computeTriangleImplied, MENTION_STRONG_COUNT } from "@/citations/tier";
+import type { Section } from "@/citations/structure";
 
-const base = { influential: false, intents: [] as string[], mentionCount: 0, sections: [] as string[], triangleImplied: false };
+const base = { influential: false, intents: [] as string[], mentionCount: 0, sections: [] as Section[], triangleImplied: false };
 
 describe("decideTier — 하중/명목 판정식 (§2.4)", () => {
   it("isInfluential 단독으로 하중 (grade 1)", () => {
@@ -34,6 +35,10 @@ describe("computeTriangleImplied", () => {
     const pairs = [["A", "B"], ["B", "C"], ["A", "C"]] as [string, string][];
     const tri = computeTriangleImplied(pairs);
     expect(tri.has("A|C")).toBe(true);
+    expect(tri.has("A|B")).toBe(false);
+  });
+  it("self-loop(A→A)는 빗변 오탐을 만들지 않는다", () => {
+    const tri = computeTriangleImplied([["A", "A"], ["A", "B"]] as [string, string][]);
     expect(tri.has("A|B")).toBe(false);
   });
 });
