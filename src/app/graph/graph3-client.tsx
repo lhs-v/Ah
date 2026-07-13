@@ -576,10 +576,15 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
         }}
         onNodeDragEnd={(n: any) => {
           dragIdRef.current = null;
-          // 수동 배치 영속(§5): fx/fy 유지(핀) + 캐시 병합 저장 — 재방문에도 내 배치. onEngineStop과 동일 키·병합 패턴(충돌 없음).
+          // 수동 배치 영속(§5): 저장·핀 좌표는 투영점 — n.x/n.y는 포인터 위치(링 밖)라 그대로 저장하면
+          // 재방문 시 링 밖에 못박혀 반지름=연도 인코딩이 깨진다. 미핀 노드는 라이브러리가 end 직전
+          // 핀을 풀므로 명시 재핀 필수. onEngineStop과 동일 키·병합 패턴(충돌 없음).
+          const r = n.t != null ? timeToRadius(n.t) : null;
+          const p = r != null ? projectToRing(n.x, n.y, r) : { x: n.x, y: n.y };
+          n.fx = p.x; n.fy = p.y;
           try {
             const cached = JSON.parse(localStorage.getItem(CACHE_KEY) ?? "{}");
-            cached[n.id] = { x: n.x, y: n.y };
+            cached[n.id] = { x: p.x, y: p.y };
             localStorage.setItem(CACHE_KEY, JSON.stringify(cached));
           } catch {}
         }}
