@@ -32,6 +32,21 @@ const gate = (phase: number, t: number) => Math.max(0, Math.min(1, (phase - t) /
 // fire 오버레이(extraFireLinks·fire 참여 링크)의 유일한 그리기 본체 — 시각 언어를 하나로 묶는다.
 // s=인용자(신·바깥·큰 r), t=피인용(구·안·작은 r). routeCitationPath는 rs≥rt 전제라 방향 준수 필수.
 const SEG = 6; // 테이퍼 표준 6분절(§3.2)
+
+// P-1: 라우트 캐시 — paintCitationPath 두 호출 경로(linkCanvasObject·extraFireLinks) 모두 자동 수혜.
+// 노드가 움직이면(드래그·시뮬 tick) 좌표 반올림 키가 바뀌어 자연 무효화된다.
+const routeCache = new Map<string, Pt[]>();
+
+// P-2: 테이퍼 배열 사전계산 — 매 프레임 Array 생성 제거.
+// §3.2 — 기준폭 2.2, 등급당 +0.3, 말단 0.5. grade 1→2.5, 2→2.8, 3→3.1.
+const WIDTHS_UNIFORM = Array<number>(SEG).fill(0.6); // hairline·동월 공용
+const WIDTHS_BY_GRADE: [null, number[], number[], number[]] = [
+  null,
+  taperWidths(SEG, 2.5, 0.5), // grade 1 (2.2 + 0.3×1)
+  taperWidths(SEG, 2.8, 0.5), // grade 2 (2.2 + 0.3×2)
+  taperWidths(SEG, 3.1, 0.5), // grade 3 (2.2 + 0.3×3)
+];
+
 type PaintOpts = {
   grade: number;                 // 1~3 → 등급별 α(계약 ④)·굵기 미세 반영. hairline이면 무시됨.
   directed: boolean;             // false(동월) = 무테이퍼 균일 얇은 실선(계약 ⑤)
@@ -46,15 +61,28 @@ function paintCitationPath(
   ctx: CanvasRenderingContext2D,
   s: Pt, t: Pt, globalScale: number, o: PaintOpts,
 ) {
-  const pts = routeCitationPath(s, t); // 계약 ②: 시간 존중 라우팅
+  // P-1: 캐시 키 — 0.5 그래프 단위 라운딩(키 전용; 경로 계산은 원좌표 s,t 사용해 시각 무변화).
+  const rx = Math.round(s.x * 2) / 2, ry = Math.round(s.y * 2) / 2;
+  const rtx = Math.round(t.x * 2) / 2, rty = Math.round(t.y * 2) / 2;
+  const cacheKey = `${rx}|${ry}|${rtx}|${rty}`;
+  let pts = routeCache.get(cacheKey);
+  if (!pts) {
+    pts = routeCitationPath(s, t); // 계약 ②: 시간 존중 라우팅 — 원좌표로 계산
+    // 시뮬 진행 중 키가 매 tick 바뀌며 쌓이므로 주기적으로 전체 비움(단순·안전, LRU 불요).
+    if (routeCache.size > 2000) routeCache.clear();
+    routeCache.set(cacheKey, pts);
+  }
   // draw-on: 경로를 자르지 않고 앞에서부터 노출 구간을 넓힌다(재계산 없음, 기존 투명도 스윕 대체 = 정밀 진행은 Task 16).
   const upto = o.progress == null ? pts.length : Math.max(2, Math.ceil(pts.length * o.progress));
-  const alphaBase = o.hairline ? 0.14 : GRADE_ALPHA[Math.max(1, Math.min(3, o.grade))] ?? 0.22;
+  // P-3: load는 grade≥1 보장(tier.ts decideTier) — 인덱스 항상 1~3, ?? 0.22 도달 불가이므로 제거.
+  const clampedGrade = Math.max(1, Math.min(3, o.grade)) as 1 | 2 | 3;
+  const alphaBase = o.hairline ? 0.14 : GRADE_ALPHA[clampedGrade];
   const color = o.role ? (o.role === "anc" ? C.anc : C.desc) : "rgba(235,225,200,1)";
-  // 계약 ③·⑤: 방향 있는 하중은 6분절 테이퍼(2.2+등급 미세→0.5), 동월·헤어라인은 균일 얇은 실선.
+  // 계약 ③·⑤: 방향 있는 하중은 6분절 테이퍼(§3.2 사전계산), 동월·헤어라인은 균일 얇은 실선.
+  // P-2: 사전계산 상수 참조 — 매 프레임 Array 생성 제거.
   const widths = o.hairline || !o.directed
-    ? Array(SEG).fill(0.6)
-    : taperWidths(SEG, 2.2 + 0.3 * o.grade, 0.5);
+    ? WIDTHS_UNIFORM
+    : WIDTHS_BY_GRADE[clampedGrade];
   ctx.save();
   ctx.lineJoin = "round"; // 라우팅 폴리라인 모서리 부드럽게(view3 주석 계약)
   ctx.lineCap = "round";
@@ -420,7 +448,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
             if (g <= 0) return; // 아직 미등장(진행창 밖) — 그리지 않음
             // 흐름 대시 위상: 조상 구심(offset −)·후손 원심(+), reduced-motion 시 정지(기존 paintFireDash 시멘틱 보존).
             const dir = kind === "anc" ? -1 : 1;
-            const dashPhase = reducedMotion ? 0 : dir * (((performance.now() / 1000) * 8) % 12);
+            const dashPhase = reducedMotion ? 0 : dir * (((performance.now() / 1000) * 8) % 12); // 8u/s 흐름, 주기 12u(대시 6+공백 6)
             paintCitationPath(ctx, s, t, globalScale, { grade, directed, role: kind, progress: g, dashPhase });
             return;
           }
