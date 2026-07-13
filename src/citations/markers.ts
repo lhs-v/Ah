@@ -1,4 +1,4 @@
-import { normalizeFingerprint, splitSentencesWithPos, sectionAt, sectionFromSentencePrefix, type SectionMap, type Section } from "./structure";
+import { normalizeFingerprint, splitSentencesWithPos, sectionAt, sectionMarkAt, sectionFromSentencePrefix, type SectionMap, type Section } from "./structure";
 
 export type Mention = { sentence: string; section: Section; ord: number };
 
@@ -47,14 +47,15 @@ export function authorYearRegex(surname: string, year: number, suffix = ""): Reg
 export function collectMentions(bodyText: string, map: SectionMap, marker: RegExp): Mention[] {
   const out: Mention[] = [];
   let ord = 0;
-  let inlineSection: Section | null = null; // 문장 선두 헤딩 추적(플랫 텍스트 관용)
+  let inline: { section: Section; at: number } | null = null; // 문장 선두 헤딩 래치(위치 동반)
   for (const { sentence, start } of splitSentencesWithPos(bodyText)) {
     const head = sectionFromSentencePrefix(sentence.trimStart());
-    if (head) inlineSection = head;
+    if (head) inline = { section: head, at: start };
     if (marker.test(sentence) || rangeHit(sentence, marker)) {
-      const lineSection = sectionAt(map, start);
-      // 인라인 추적이 더 최근 정보면 우선(줄 앵커 지도는 mid-line 헤딩을 모른다)
-      out.push({ sentence: sentence.trim(), section: inlineSection ?? lineSection, ord: ord++ });
+      const mark = sectionMarkAt(map, start);
+      // 최신 정보 우선: 지도 앵커가 인라인 래치보다 문서상 뒤면 지도가 이긴다(고착 방지)
+      const section = inline && inline.at >= mark.start ? inline.section : mark.section;
+      out.push({ sentence: sentence.trim(), section, ord: ord++ });
     }
   }
   return out;

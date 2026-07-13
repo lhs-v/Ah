@@ -62,6 +62,19 @@ describe("collectMentions — indexOf 오태깅 회귀 방지 (약어 접합·�
   });
 });
 
+describe("collectMentions — stale 인라인 래치 고착 방지 (재검증 리뷰)", () => {
+  it("stale 인라인 래치보다 문서상 뒤의 줄 앵커 헤딩이 이긴다 (고착 방지)", () => {
+    // 실측 분할: span[0]=start 0 "1 Introduction\nPrior [2] here."(intro),
+    //            span[1]=start 31 "See fig.\n3 Method\nWe adopt [2]."(intro — 약어 접합·선두 비헤딩),
+    //            span[2]=start 63 "It works [2]."(method — map.start 40 > inline.at 0 → 지도 우선)
+    const body = "1 Introduction\nPrior [2] here.\nSee fig.\n3 Method\nWe adopt [2]. It works [2].";
+    const out = collectMentions(body, buildSectionMap(body), numericMarkerRegex(2));
+    expect(out.map((m) => m.section)).toEqual(["intro", "intro", "method"]);
+    // 핵심: 세 번째 멘션("It works [2]")은 반드시 method
+    expect(out[2].section).toBe("method");
+  });
+});
+
 describe("findNumericRefNumber — 브래킷 우선·약어 선행 차단", () => {
   it("브래킷식 서지의 항목 내 열거는 경계가 아니다", () => {
     const refs = "[1] A. Steps: 1. First. 2. Second. Title X. 2016. [2] B. Attention is all you need. 2017.";

@@ -91,11 +91,16 @@ export function buildSectionMap(fullText: string): SectionMap {
   return marks.sort((a, b) => a.start - b.start);
 }
 
-export function sectionAt(map: SectionMap, pos: number): Section {
-  let cur: Section = "other";
+/** pos를 지배하는 섹션 마크(위치 포함) — 인라인 래치와의 최신성 비교용(§2.3 collectMentions). */
+export function sectionMarkAt(map: SectionMap, pos: number): { start: number; section: Section } {
+  let cur = { start: 0, section: "other" as Section };
   for (const m of map) {
     if (m.start > pos) break;
-    cur = m.section;
+    cur = m;
   }
   return cur;
+}
+
+export function sectionAt(map: SectionMap, pos: number): Section {
+  return sectionMarkAt(map, pos).section;
 }
