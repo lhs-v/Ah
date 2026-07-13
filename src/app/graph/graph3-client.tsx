@@ -7,7 +7,7 @@ import type { Graph2, G2Node } from "@/graph/query2";
 import {
   makeTimeToRadius, initialAngle, laneHue, R_MAX, convexHull,
   lineageChain, cohortSet, dimSet, fireLinkKind, LANE_HUE,
-  routeCitationPath, taperWidths, projectToRing, type Pt,
+  routeCitationPath, taperWidths, projectToRing, tickLevels, type Pt,
 } from "@/graph/view3";
 import { LANES } from "@/graph/lanes";
 import { nodeRadius } from "@/graph/force-config";
@@ -369,14 +369,55 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
         nodeLabel={(n: G2Node) => `${n.title} — ${n.lane} · 연결 ${n.degree} · 반향 ${n.reception}`}
         onRenderFramePre={(ctx: CanvasRenderingContext2D, globalScale: number) => {
           ctx.globalAlpha = 1; // 이전 프레임 상태 방어적 리셋
-          ctx.strokeStyle = C.ring;
-          ctx.lineWidth = 1 / globalScale;
+          const levels = tickLevels(globalScale);
+          // ① 지브라: 짝수 연 대역 1.2% 명도 채움 — 링 폭=그 해 논문 수가 면으로 읽힌다
+          for (let y = 2013; y <= 2027; y += 2) {
+            const r0 = timeToRadius(y), r1 = timeToRadius(y + 1);
+            if (r0 == null || r1 == null) continue;
+            ctx.beginPath();
+            ctx.arc(0, 0, r1, 0, 2 * Math.PI);
+            ctx.arc(0, 0, r0, 0, 2 * Math.PI, true);
+            ctx.fillStyle = "rgba(255,255,255,0.012)";
+            ctx.fill();
+          }
+          // ② 위계 링: 5년 굵게 · 연 옅게 · 분기(확대 시)
           for (let y = 2013; y <= 2027; y++) {
             const r = timeToRadius(y);
             if (r == null) continue;
+            const isFive = y % 5 === 0;
+            if (!isFive && !levels.yearly) continue;
             ctx.beginPath();
             ctx.arc(0, 0, r, 0, 2 * Math.PI);
+            ctx.strokeStyle = isFive ? "rgba(120,132,175,0.30)" : C.ring;
+            ctx.lineWidth = (isFive ? 1.8 : 1) / globalScale;
             ctx.stroke();
+            if (levels.quarterly) {
+              for (const q of [0.25, 0.5, 0.75]) {
+                const rq = timeToRadius(y + q);
+                if (rq == null) continue;
+                ctx.beginPath();
+                ctx.arc(0, 0, rq, 0, 2 * Math.PI);
+                ctx.strokeStyle = "rgba(90,102,144,0.07)";
+                ctx.lineWidth = 0.6 / globalScale;
+                ctx.stroke();
+              }
+            }
+          }
+          // ③ 눈금 자오선(12시): 가는 안내선 + 연도 숫자 — 어느 줌에서든 "이 링=몇 년" 즉독
+          ctx.beginPath();
+          ctx.moveTo(0, -(timeToRadius(2013) ?? 0));
+          ctx.lineTo(0, -(timeToRadius(2027) ?? 0));
+          ctx.strokeStyle = "rgba(120,132,175,0.10)";
+          ctx.lineWidth = 0.8 / globalScale;
+          ctx.stroke();
+          ctx.font = `${Math.max(9, 10 / globalScale)}px sans-serif`;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "bottom"; // 링 위 라벨 = bottom. 미설정 시 이전 draw 상태 상속으로 프레임 간 비결정(시대 띠 태그와 동일 규칙).
+          ctx.fillStyle = "rgba(140,152,190,0.55)";
+          for (let y = 2013; y <= 2027; y++) {
+            if (!(y % 5 === 0 || levels.yearly)) continue;
+            const r = timeToRadius(y);
+            if (r != null) ctx.fillText(String(y), 3 / globalScale, -r - 2 / globalScale);
           }
           // 개념 버블: 각 승격 개념의 소속 논문 좌표 볼록 껍질 (스펙 §3 — 저투명·라운딩·라벨)
           const conceptMembers = new Map<string, { x: number; y: number }[]>();
