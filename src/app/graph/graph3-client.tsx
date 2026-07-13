@@ -426,6 +426,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
               ctx.globalAlpha = 0.75 * g;
               ctx.font = `${Math.max(9, 11 / globalScale)}px sans-serif`;
               ctx.textAlign = "center";
+              ctx.textBaseline = "bottom"; // 링 위 태그 = bottom 정렬. 미설정 시 직전 draw 상태를 상속해 프레임 간 비결정(리뷰 Minor).
               ctx.fillStyle = color;
               ctx.fillText(String(year), 0, -r - 4 / globalScale); // 12시 자오선 위 태그(§5 눈금과 정렬)
             }
