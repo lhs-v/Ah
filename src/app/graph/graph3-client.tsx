@@ -161,6 +161,17 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
     const desc = new Set(lineageChain(selected.id, graph.links, "descendants", 4).flat());
     const cohort = cohortSet(selected.id, graph.nodes);
     const all = new Set<string>([selected.id, ...anc, ...desc]);
+    // 활성 시대(§5): 잉크가 도착하는 링들 — 회랑 발광 밴드+연도 태그의 근거(Step 1).
+    // nodeById는 fire 스코프 전용 지역 맵(onRenderFramePre의 동명 맵과 별개) — t로 도착 링(연) 집계.
+    const nodeByIdFire = new Map(graph.nodes.map((n) => [n.id, n]));
+    const eraOf = (ids: Set<string>) => {
+      const eras = new Map<number, number>(); // 연도 → 도착 수
+      for (const id of ids) {
+        const n = nodeByIdFire.get(id);
+        if (n?.t != null) { const y = Math.floor(n.t); eras.set(y, (eras.get(y) ?? 0) + 1); }
+      }
+      return eras;
+    };
     // 명목 직계 헤어라인(§3.3): 상시 잉크는 renderData(tier==="load")만 그린다. 나머지 nominal 인용은
     // 상시엔 없지만, fire 시 "선택 노드의 직계"에 한해 4악장 헤어라인 오버레이로 켠다(계약 ⑤ 균일 얇은 실선).
     // 직계 한정 = 링크 한 끝이 선택 노드 자신인 쌍만(먼 계보의 nominal은 노드만 밝히고 선은 없음 — 시각 절제).
@@ -178,7 +189,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
       if (drawnPairs.has(`${l.source}|${l.target}`)) continue; // 이미 상시 잉크(load)로 그려짐
       extraFireLinks.push({ sourceId: l.source, targetId: l.target, kind, directed: l.directed });
     }
-    return { anc, desc, cohort, all, self: selected.id, extraFireLinks };
+    return { anc, desc, cohort, all, self: selected.id, extraFireLinks, ancEras: eraOf(anc), descEras: eraOf(desc) };
   }, [selected, graph]);
 
   // 클릭 안무 진행도: 700ms 동안 phase 증가(ref만 갱신, 리렌더 없음). autoPauseRedraw={false}가
@@ -399,18 +410,33 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
               ctx.fillText(conceptTitle.get(conceptId) ?? "", cx, cy);
             }
           }
-          // 동시대 원호 밴드: 4악장(phase>0.65)에 은은히 밝아져 정착(pulse-once, 흰빛, 흐름 없음).
-          // 선폭은 globalScale로 정규화 — 줌 확대 시 화면상 두께 일정(Task 13 이월).
-          if (fire && selected && selected.t != null) {
-            const rc = timeToRadius(selected.t);
-            if (rc != null) {
-              const g = gate(firePhaseRef.current, T_COHORT);
-              ctx.beginPath();
-              ctx.arc(0, 0, rc, 0, 2 * Math.PI);
-              ctx.strokeStyle = `rgba(255,255,255,${0.18 * g})`;
-              ctx.lineWidth = 10 / globalScale;
-              ctx.stroke();
+          // 시대 띠 통일 문법(§5, Step 2): 조상 금·후손 청록 잉크가 도착한 링에 옅은 밴드 + 연도 태그.
+          // 코호트(동시대)는 같은 문법의 흰 특수형 — pulse-once(4악장), 흐름 없음. 세 변주가 한 함수를 공유한다.
+          // 선폭·태그는 globalScale로 정규화 — 줌 확대 시 화면상 두께·글자 일정(Task 13 이월).
+          const drawEraBand = (year: number, color: string, g: number, label = true) => {
+            const r = timeToRadius(year + 0.5); // 연 중앙 링
+            if (r == null || g <= 0) return;
+            ctx.beginPath();
+            ctx.arc(0, 0, r, 0, 2 * Math.PI);
+            ctx.strokeStyle = color;
+            ctx.globalAlpha = 0.06 * g;
+            ctx.lineWidth = 12 / globalScale;
+            ctx.stroke();
+            if (label) {
+              ctx.globalAlpha = 0.75 * g;
+              ctx.font = `${Math.max(9, 11 / globalScale)}px sans-serif`;
+              ctx.textAlign = "center";
+              ctx.fillStyle = color;
+              ctx.fillText(String(year), 0, -r - 4 / globalScale); // 12시 자오선 위 태그(§5 눈금과 정렬)
             }
+            ctx.globalAlpha = 1;
+          };
+          if (fire) {
+            // 같은 연도가 anc/desc 양쪽이면 두 색이 저α(0.06)로 겹쳐 자연 혼합 — 의도된 동작(별도 처리 없음).
+            for (const [y] of fire.ancEras) drawEraBand(y, C.anc, gate(firePhaseRef.current, T_ANC));
+            for (const [y] of fire.descEras) drawEraBand(y, C.desc, gate(firePhaseRef.current, T_DESC));
+            // 코호트 = 전둘레 흰 특수형(구 밴드 대체) + 연도 태그. 시각 파라미터 변경: α 0.18→0.06, 폭 10→12/scale, 태그 신설.
+            if (selected?.t != null) drawEraBand(Math.floor(selected.t), "#ffffff", gate(firePhaseRef.current, T_COHORT));
           }
           // 명목 직계 헤어라인 오버레이(§3.3, 계약 ⑤): tier==="load"가 아니라 renderData에 없어
           // linkCanvasObject가 못 그리는 "선택 노드 직계" nominal 인용을 4악장(T_COHORT 게이트)에 헤어라인으로 얹는다.
@@ -480,12 +506,25 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           // fire 참여 링크: 역할색·흐름 대시 위상·악장 게이트 progress를 같은 경로에 얹는다(계약 ⑦ — 별도 직선 금지).
           const kind = fire ? fireLinkKind(src.id, tgt.id, fire.anc, fire.desc, fire.self) : null;
           if (fire && kind) {
-            const g = gate(firePhaseRef.current, kind === "anc" ? T_ANC : T_DESC); // 악장 게이트(조상 2·후손 3악장)
-            if (g <= 0) return; // 아직 미등장(진행창 밖) — 그리지 않음
-            // 흐름 대시 위상: 조상 구심(offset −)·후손 원심(+), reduced-motion 시 정지(기존 paintFireDash 시멘틱 보존).
-            const dir = kind === "anc" ? -1 : 1;
-            const dashPhase = reducedMotion ? 0 : dir * (((performance.now() / 1000) * 8) % 12); // 8u/s 흐름, 주기 12u(대시 6+공백 6)
-            paintCitationPath(ctx, s, t, globalScale, { grade, directed, role: kind, progress: g, dashPhase });
+            // 안무 경로 스윕(Step 3): 조상은 phase 0.15→0.50 동안 경로가 자라남(하강→링→수렴), 후손은 0.35→0.70.
+            const win = kind === "anc" ? [T_ANC, 0.5] : [T_DESC, 0.7];
+            const progress = reducedMotion ? 1 : Math.max(0, Math.min(1, (firePhaseRef.current - win[0]) / (win[1] - win[0])));
+            // progress<=0 스텁 방지(컨트롤러 ①): paintCitationPath는 progress=0에도 upto=2 스텁을 그리므로,
+            // 악장 창 이전엔 그리지 않고 return — 기존 `if (g<=0) return` 시멘틱을 progress 기준으로 유지.
+            if (progress <= 0) return;
+            // 흐름 대시 위상: 조상 구심(offset −)·후손 원심(+). reduced-motion 시 null → 대시 없이 실선(플랜 명시, 구 offset=0 정지 대체).
+            const flowPhase = (k: "anc" | "desc") =>
+              reducedMotion ? null : (k === "anc" ? -1 : 1) * (((performance.now() / 1000) * 8) % 12); // 8u/s, 주기 12u(대시 6+공백 6)
+            if (kind === "desc") {
+              // 후손 경로는 시각 문법상 역방향(§4 3악장 "잉크가 흘러나간다"): s/t 스왑.
+              // desc 링크 원본은 source=후손(신·바깥·큰 r)·target=선택(구·안·작은 r). 스왑하면 s=선택(안)·t=후손(밖)이라 rs<rt.
+              // 이때 routeCitationPath는 선택 노드 각도로 방사 상승 후 후손 링에서 원호 — 최소 반지름이 선택 링(=피인용 링)이라
+              // §3.1 불변식("경로가 피인용 링 안쪽 침범 금지")은 유지된다(view3의 rs≥rt 전제 주석과 모순처럼 보여도 안전).
+              // 테이퍼도 선택 노드 쪽에서 굵게 시작 → "잉크가 선택에서 후손으로 흘러나간다" 문법의 의도.
+              paintCitationPath(ctx, t, s, globalScale, { grade, directed, role: kind, progress, dashPhase: flowPhase(kind) });
+            } else {
+              paintCitationPath(ctx, s, t, globalScale, { grade, directed, role: kind, progress, dashPhase: flowPhase(kind) });
+            }
             return;
           }
           // §3.5 호버/드래그 승격(fire가 아닐 때만): 링크 양 끝 중 하나가 hover 또는 drag 노드면 α를 0.8로.
