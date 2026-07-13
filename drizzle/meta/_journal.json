@@ -57,6 +57,13 @@
       "when": 1783848049719,
       "tag": "0007_familiar_amazoness",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1783951110201,
+      "tag": "0008_tiresome_wendell_vaughn",
+      "breakpoints": true
     }
   ]
 }

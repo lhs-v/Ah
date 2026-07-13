@@ -112,6 +112,8 @@ export const paperReception = pgTable("paper_reception", {
   source: text("source", { enum: ["s2_context"] }).notNull(),
   text: text("text").notNull(),
   intent: text("intent"),
+  // 인바운드 영향력 신호 — 종전엔 상위 30 샘플 정렬에만 쓰고 버렸다(스펙 §2.4 개선)
+  isInfluential: boolean("is_influential").notNull().default(false),
   citingTitle: text("citing_title"),
   // 인용 엣지의 노드 조인 원천 (S2 응답에 이미 포함 — 추가 API 비용 없음)
   citingS2Id: text("citing_s2_id"),
@@ -130,8 +132,46 @@ export const paperReferences = pgTable("paper_references", {
   citedS2Id: text("cited_s2_id"),
   citedArxivId: text("cited_arxiv_id"),
   intent: text("intent"),
+  // S2 신호 보강(스펙 §2.4): intents 배열 전체 보존(구 intent 단수는 호환 유지 — intents[0]와 동치),
+  // isInfluential은 S2 영향력 인용 분류기 출력(references fields에 추가 요청, 2.6절 백필).
+  intents: jsonb("intents").$type<string[]>().notNull().default([]),
+  isInfluential: boolean("is_influential").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+// 방향 있는 인용 쌍의 1급 진실 (스펙 §2.7). edges의 citation 타입은 여기서 파생 재계산된다.
+// 신원(citing→cited)은 결정론 3층 키로 확정 — LLM 무관. 복합 PK가 쌍 중복을 차단(서로게이트 id 금지
+// — 이중 PK DDL 사고 전례).
+export const citations = pgTable(
+  "citations",
+  {
+    citingId: uuid("citing_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+    citedId: uuid("cited_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+    tier: text("tier", { enum: ["load", "nominal"] }).notNull().default("nominal"),
+    // 하중 근거 신호 스냅숏 { influential, intents, mentionCount, sections, triangleImplied, matchKey, llmVerdict? }
+    signals: jsonb("signals").$type<Record<string, unknown>>().notNull().default({}),
+    origin: text("origin", { enum: ["local", "s2", "both"] }).notNull(),
+    // auto=1·2층 키 확정 / pending=3층(퍼지) 제안 대기 / approved·rejected=사용자 판정 (§2.2)
+    status: text("status", { enum: ["auto", "pending", "approved", "rejected"] }).notNull(),
+    grade: integer("grade").notNull().default(0), // 하중 신호 개수 0~3 (시각 3등급, §3.3)
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    decidedAt: timestamp("decided_at"),
+  },
+  (t) => [primaryKey({ columns: [t.citingId, t.citedId] })],
+);
+
+// 마커 매핑 증거 문장 (스펙 §2.3). 실패는 행 부재로 표현 — 연결(citations)은 독립 유지.
+export const citationMentions = pgTable(
+  "citation_mentions",
+  {
+    citingId: uuid("citing_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+    citedId: uuid("cited_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+    ord: integer("ord").notNull(), // 본문 등장 순서
+    sentence: text("sentence").notNull(),
+    section: text("section").notNull(), // method|experiment|related|intro|other (structure.ts 판정)
+  },
+  (t) => [primaryKey({ columns: [t.citingId, t.citedId, t.ord] })],
+);
 
 // 인용 엣지의 LLM 영향 인사이트 (그래프 3.0 §5). 온디맨드 생성 + 영구 캐시.
 // (citingId, citedId) 복합 PK가 방향 있는 쌍(인용자→피인용)의 중복 생성을 차단한다.
