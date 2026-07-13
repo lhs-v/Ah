@@ -1,5 +1,5 @@
 import { eq, or, inArray, ne, and, desc } from "drizzle-orm";
-import { papers, paperReferences, embeddings, edges, wikiLinks, wikiPages } from "@/db/schema";
+import { papers, citations, embeddings, edges, wikiLinks, wikiPages } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { cosineSimilarity } from "@/embeddings/model";
 import { slugify } from "@/wiki/slug";
@@ -9,66 +9,27 @@ export function orderedPair(x: string, y: string): [string, string] {
   return x <= y ? [x, y] : [y, x];
 }
 
-// 인용 의도별 가중치 (methodology가 가장 강한 관계 신호)
-const INTENT_WEIGHT: Record<string, number> = { methodology: 3, result: 2, background: 1 };
-
 const SEMANTIC_TOP_K = 5;
 const SEMANTIC_MIN_SCORE = 0.6; // 이 미만 유사도는 엣지로 만들지 않는다 (노이즈 컷)
 
 type EdgeRow = { srcId: string; dstId: string; type: "citation" | "semantic" | "wiki"; weight: number };
 
 async function citationEdges(db: Db, paperId: string): Promise<EdgeRow[]> {
-  const [self] = await db
-    .select({ id: papers.id, s2Id: papers.s2Id, arxivId: papers.arxivId })
-    .from(papers)
-    .where(eq(papers.id, paperId));
-  if (!self) return [];
-
-  const edgeMap = new Map<string, EdgeRow>();
-  const add = (otherId: string, intent: string | null) => {
-    if (!otherId || otherId === paperId) return; // 자기루프 제외
-    const [src, dst] = orderedPair(paperId, otherId);
-    const key = `${src}|${dst}`;
-    const w = INTENT_WEIGHT[intent ?? ""] ?? 1;
-    const prev = edgeMap.get(key);
-    // 같은 쌍의 여러 인용 중 가장 강한 intent 가중치를 취한다
-    if (!prev || w > prev.weight) edgeMap.set(key, { srcId: src, dstId: dst, type: "citation", weight: w });
-  };
-
-  // (a) 아웃바운드: 내 references에서 DB 논문 매칭 (그래프 2.0 §3.1 — reception 기반은
-  // 인용자 표본이 코퍼스 밖이라 매칭 0이 실측돼 폐기)
-  const myRefs = await db.select().from(paperReferences).where(eq(paperReferences.paperId, paperId));
-  const refS2 = myRefs.map((r) => r.citedS2Id).filter((v): v is string => !!v);
-  const refArxiv = myRefs.map((r) => r.citedArxivId).filter((v): v is string => !!v);
-  if (refS2.length > 0 || refArxiv.length > 0) {
-    const cited = await db
-      .select({ id: papers.id, s2Id: papers.s2Id, arxivId: papers.arxivId })
-      .from(papers)
-      .where(
-        or(
-          refS2.length > 0 ? inArray(papers.s2Id, refS2) : undefined,
-          refArxiv.length > 0 ? inArray(papers.arxivId, refArxiv) : undefined,
-        ),
-      );
-    for (const r of myRefs) {
-      // s2Id와 arxivId가 서로 다른 논문을 가리키는 오염 행은 첫 매치 우선 — 엣지 1개, 크래시 없음
-      const match = cited.find(
-        (p) => (r.citedS2Id && p.s2Id === r.citedS2Id) || (r.citedArxivId && p.arxivId === r.citedArxivId),
-      );
-      if (match) add(match.id, r.intent);
-    }
-  }
-
-  // (b) 인바운드: 남의 references가 나를 인용
-  const inConds = [];
-  if (self.s2Id) inConds.push(eq(paperReferences.citedS2Id, self.s2Id));
-  if (self.arxivId) inConds.push(eq(paperReferences.citedArxivId, self.arxivId));
-  if (inConds.length > 0) {
-    const inbound = await db.select().from(paperReferences).where(or(...inConds));
-    for (const r of inbound) add(r.paperId, r.intent);
-  }
-
-  return [...edgeMap.values()];
+  // 1급 진실 citations(auto|approved)에서 파생 (§2.7). weight=grade(하중 신호 수, 최소 1) —
+  // 구 INTENT_WEIGHT(1~3)를 대체하되 스케일 호환(기존 렌더·테스트의 1~3 가정 유지).
+  const rows = await db
+    .select()
+    .from(citations)
+    .where(
+      and(
+        or(eq(citations.citingId, paperId), eq(citations.citedId, paperId)),
+        inArray(citations.status, ["auto", "approved"]),
+      ),
+    );
+  return rows.map((r) => {
+    const [src, dst] = orderedPair(r.citingId, r.citedId);
+    return { srcId: src, dstId: dst, type: "citation" as const, weight: Math.max(1, r.grade) };
+  });
 }
 
 async function semanticEdges(db: Db, paperId: string): Promise<EdgeRow[]> {

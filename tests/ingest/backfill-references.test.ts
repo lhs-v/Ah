@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, paperReferences, ingestJobs, edges } from "@/db/schema";
+import { papers, paperReferences, citations, ingestJobs, edges } from "@/db/schema";
 import { backfillMissingReferences } from "@/ingest/backfill-references";
 
 describe("backfillMissingReferences (일회성·idempotent — 잡 큐 밖: 위키 재생성 방지)", () => {
@@ -10,13 +10,16 @@ describe("backfillMissingReferences (일회성·idempotent — 잡 큐 밖: 위�
     const [gpt3] = await db.insert(papers).values({ title: "GPT-3", s2Id: "s2-gpt3" }).returning();
     const [tr] = await db.insert(papers).values({ title: "Transformer", arxivId: "1706.03762" }).returning();
     const fetchRefs = vi.fn(async () => [{ citedS2Id: null, citedArxivId: "1706.03762", intent: "methodology", intents: ["methodology"], isInfluential: false }]);
+    // citations(1급 진실)를 미리 시드해야 rebuildEdgesForPaper가 엣지를 생성한다 (§2.7)
+    await db.insert(citations).values({
+      citingId: gpt3.id, citedId: tr.id, tier: "load", grade: 3, origin: "local", status: "auto", signals: {},
+    });
     const n = await backfillMissingReferences(db, fetchRefs);
     expect(n).toBe(1); // gpt3만 (tr은 s2Id 없음)
     expect(await db.select().from(paperReferences).where(eq(paperReferences.paperId, gpt3.id))).toHaveLength(1);
     const edgeRows = await db.select().from(edges).where(eq(edges.type, "citation"));
-    expect(edgeRows).toHaveLength(1); // 백필이 엣지까지 재계산
+    expect(edgeRows).toHaveLength(1); // 백필이 rebuildEdgesForPaper를 트리거 → citations에서 엣지 재계산
     expect(await db.select().from(ingestJobs)).toHaveLength(0); // 잡 큐 무접촉 — 위키 재생성 없음
-    void tr;
   });
 
   it("이미 references가 있는 논문은 스킵한다 (idempotent)", async () => {
