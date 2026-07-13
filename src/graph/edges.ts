@@ -81,6 +81,14 @@ async function wikiCorefEdges(db: Db, paperId: string): Promise<EdgeRow[]> {
   return out;
 }
 
+/** 코퍼스 전 논문의 엣지를 재파생한다. 백필(citations 재구축) 뒤 새 쌍을 그래프에 반영하는 용도.
+ * 반환=처리한 논문 수. 쌍이 양 논문에서 두 번 재계산되나 rebuildEdgesForPaper가 idempotent라 무해. */
+export async function rebuildAllEdges(db: Db): Promise<number> {
+  const ids = await db.select({ id: papers.id }).from(papers);
+  for (const p of ids) await rebuildEdgesForPaper(db, p.id);
+  return ids.length;
+}
+
 /** 이 논문과 연결된 모든 엣지(3종)를 재계산해 전량 교체한다. idempotent. */
 export async function rebuildEdgesForPaper(db: Db, paperId: string): Promise<void> {
   const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));

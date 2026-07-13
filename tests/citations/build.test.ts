@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { buildCitationsForCorpus, surnameFromName } from "@/citations/build";
-import { papers, citations, citationMentions, paperReferences, authors, paperAuthors } from "@/db/schema";
+import { rebuildAllEdges } from "@/graph/edges";
+import { loadGraph2 } from "@/graph/query2";
+import { papers, citations, citationMentions, paperReferences, authors, paperAuthors, edges } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 
 const A = "11111111-1111-1111-1111-111111111111"; // 신논문 (인용자)
@@ -93,5 +95,56 @@ describe("buildCitationsForCorpus — 탐지→기록→마커→티어 (§2.1~2
     expect((row.signals as Record<string, unknown>).matchKey).toBe("fuzzy");
     expect((row.signals as any).excerpt).toBeTruthy();
     expect(report.pending).toBe(1);
+  });
+});
+
+describe("라운드트립 — build→rebuildAllEdges→loadGraph2 관통 (인계·§2.7·§3.3)", () => {
+  const C = "33333333-3333-3333-3333-333333333333"; // 인용자(최신)
+  // 인용자 본문: A는 method 섹션에서 [2]로 언급(→load), B는 intro에서만 등장(→nominal).
+  const bodyC = [
+    "1 Introduction",
+    "We build on prior work [1] and [2].",
+    "3 Method",
+    "Our block reuses the attention of [2] directly. It scales.",
+    "References",
+    "[1] Bahdanau et al. Neural machine translation. arXiv:1409.0473, 2015.",
+    "[2] A. Vaswani et al. Attention is all you need. arXiv:1706.03762, 2017.",
+  ].join("\n");
+
+  it("certain(arXiv) 쌍이 cites 링크로 나타나고 tier·grade가 citations에서 승계된다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      { id: C, title: "New Transformer LLM", publicationDate: "2020-06", status: "ready", fullText: bodyC },
+      { id: A, title: "Attention Is All You Need", publicationDate: "2017-06", arxivId: "1706.03762", status: "ready" },
+      { id: B, title: "Neural Machine Translation by Jointly Learning", publicationDate: "2015-01", arxivId: "1409.0473", status: "ready" },
+    ]);
+
+    const report = await buildCitationsForCorpus(db);
+    expect(report.auto).toBe(2); // 두 arXiv 쌍 모두 certain → auto
+
+    const edgesRebuilt = await rebuildAllEdges(db);
+    expect(edgesRebuilt).toBe(3);
+    // citation 엣지가 실제로 파생됐는지 (rebuildAllEdges 관통 확인)
+    expect((await db.select().from(edges).where(eq(edges.type, "citation"))).length).toBe(2);
+
+    const graph = await loadGraph2(db);
+    const cites = graph.links.filter((l) => l.type === "cites");
+    expect(cites).toHaveLength(2);
+
+    // C→A: method 멘션 → load, grade>=1 / C→B: intro만 → nominal, grade 0
+    const cToA = cites.find((l) => l.source === C && l.target === A);
+    const cToB = cites.find((l) => l.source === C && l.target === B);
+    expect(cToA).toBeDefined();
+    expect(cToA!.directed).toBe(true); // 신(2020)→구(2017) 방향 확정
+    expect(cToA!.tier).toBe("load");
+    expect(cToA!.grade).toBeGreaterThanOrEqual(1);
+    expect(cToB).toBeDefined();
+    expect(cToB!.tier).toBe("nominal");
+    expect(cToB!.grade).toBe(0);
+
+    // tier·grade가 citations 1급 진실과 일치하는지 교차 확인
+    const [rowA] = await db.select().from(citations).where(and(eq(citations.citingId, C), eq(citations.citedId, A)));
+    expect(cToA!.tier).toBe(rowA.tier);
+    expect(cToA!.grade).toBe(rowA.grade);
   });
 });
