@@ -9,7 +9,7 @@ describe("backfillMissingReferences (일회성·idempotent — 잡 큐 밖: 위�
     const db = await createTestDb();
     const [gpt3] = await db.insert(papers).values({ title: "GPT-3", s2Id: "s2-gpt3" }).returning();
     const [tr] = await db.insert(papers).values({ title: "Transformer", arxivId: "1706.03762" }).returning();
-    const fetchRefs = vi.fn(async () => [{ citedS2Id: null, citedArxivId: "1706.03762", intent: "methodology" }]);
+    const fetchRefs = vi.fn(async () => [{ citedS2Id: null, citedArxivId: "1706.03762", intent: "methodology", intents: ["methodology"], isInfluential: false }]);
     const n = await backfillMissingReferences(db, fetchRefs);
     expect(n).toBe(1); // gpt3만 (tr은 s2Id 없음)
     expect(await db.select().from(paperReferences).where(eq(paperReferences.paperId, gpt3.id))).toHaveLength(1);

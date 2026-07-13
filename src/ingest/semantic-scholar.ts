@@ -55,13 +55,20 @@ export type ReceptionItem = {
   source: "s2_context";
   text: string;
   intent: string | null;
+  isInfluential: boolean;
   citingTitle: string | null;
   citingS2Id: string | null;
   citingArxivId: string | null;
   url: string | null;
 };
 
-export type ReferenceItem = { citedS2Id: string | null; citedArxivId: string | null; intent: string | null };
+export type ReferenceItem = {
+  citedS2Id: string | null;
+  citedArxivId: string | null;
+  intent: string | null;        // 호환: intents[0]
+  intents: string[];            // 배열 전체 보존 (§2.4 — 구현은 첫 값만 취하던 유실 수리)
+  isInfluential: boolean;
+};
 
 /** 이 논문이 인용한 참고문헌 목록 (그래프 2.0 §3.1 — citation 엣지의 원천).
  * reception(인용자 샘플)과 달리 유한(~수십 개)하고 코퍼스 선배 논문을 확실히 포함한다. */
@@ -69,7 +76,7 @@ export async function s2References(s2Id: string): Promise<ReferenceItem[]> {
   // limit=1000 단일 페이지(페이지네이션 없음) — 그보다 긴 서베이는 꼬리가 잘리지만,
   // 코퍼스 내부 매칭 목적엔 충분하다 (기반 논문 인용은 목록 앞쪽에 몰림).
   const raw = await s2Get(
-    `/paper/${s2Id}/references?fields=intents,citedPaper.paperId,citedPaper.externalIds&limit=1000`,
+    `/paper/${s2Id}/references?fields=intents,isInfluential,citedPaper.paperId,citedPaper.externalIds&limit=1000`,
   );
   const data: any[] = raw?.data ?? [];
   return data
@@ -78,6 +85,8 @@ export async function s2References(s2Id: string): Promise<ReferenceItem[]> {
       citedS2Id: r.citedPaper?.paperId ?? null,
       citedArxivId: r.citedPaper?.externalIds?.ArXiv ?? null,
       intent: r.intents?.[0] ?? null,
+      intents: Array.isArray(r.intents) ? r.intents : [],
+      isInfluential: !!r.isInfluential,
     }));
 }
 
@@ -98,6 +107,7 @@ export async function s2CitationContexts(s2Id: string, limit: number): Promise<R
         source: "s2_context",
         text: ctx,
         intent: c.intents?.[0] ?? null,
+        isInfluential: !!c.isInfluential,
         citingTitle: c.citingPaper?.title ?? null,
         citingS2Id: c.citingPaper?.paperId ?? null,
         citingArxivId: arxiv ?? null,

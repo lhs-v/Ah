@@ -6,8 +6,8 @@ import { papers, ingestJobs, paperReferences } from "@/db/schema";
 import { makeSteps } from "@/ingest/steps";
 
 const REFS = [
-  { citedS2Id: "s2-transformer", citedArxivId: "1706.03762", intent: "methodology" },
-  { citedS2Id: "s2-resnet", citedArxivId: null, intent: null },
+  { citedS2Id: "s2-transformer", citedArxivId: "1706.03762", intent: "methodology", intents: ["methodology"], isInfluential: true },
+  { citedS2Id: "s2-resnet", citedArxivId: null, intent: null, intents: [], isInfluential: false },
 ];
 
 function stepsWith(referencesFn: (s2Id: string) => Promise<typeof REFS>) {

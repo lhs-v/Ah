@@ -92,6 +92,7 @@ describe("s2CitationContexts", () => {
       source: "s2_context",
       text: "We adopt the attention mechanism of [1].",
       intent: "methodology",
+      isInfluential: true,
       citingTitle: "Follow-up A",
       citingS2Id: "s2-a",
       citingArxivId: "2001.00001",
