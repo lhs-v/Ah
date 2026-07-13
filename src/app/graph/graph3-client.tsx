@@ -14,7 +14,9 @@ import { LineageCard } from "./lineage-card";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
-const C = { bg: "#0b0e1a", ring: "rgba(90,102,144,0.14)", milestone: "#ffd166", anc: "#ffd166", desc: "#4ececb" };
+// 역할색: 조상 금(뿌리)·후손 청록(가지) — 분야 팔레트와 불겹침 유지(Multimodal은 #e07aa8로 재배정됨).
+// 금은 이정표 제거(2026-07-13 동결)로 조상 전용이 됐다 — "금 = 영향의 과거 방향" 단일 의미.
+const C = { bg: "#0b0e1a", ring: "rgba(90,102,144,0.14)", anc: "#ffd166", desc: "#4ececb" };
 const RECEPTION_GLOW_MAX = 30;
 const CACHE_KEY = "g3:coords";
 const LAST_VISIT_KEY = "g3:lastVisit";
@@ -271,7 +273,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
         </div>
         <button onClick={reheat} style={{ ...btn, width: "100%", marginTop: 4 }}>재정렬 (좌표 재수렴)</button>
         {growth && (
-          <div style={{ marginTop: 6, color: C.milestone, fontSize: 12 }}>지난 방문 이후 +논문 {growth.papers}</div>
+          <div style={{ marginTop: 6, color: "#e8ecf8", fontSize: 12 }}>지난 방문 이후 +논문 {growth.papers}</div>
         )}
         <div style={{ marginTop: 6, fontSize: 11, color: "#7683ab" }}>클릭 = 계보 점화 · <span style={{ color: C.anc }}>조상</span>/<span style={{ color: C.desc }}>후손</span></div>
       </div>
@@ -334,20 +336,6 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
               ctx.fillText(conceptTitle.get(conceptId) ?? "", cx, cy);
             }
           }
-          // 이정표 나선 등뼈: 이정표를 t 순으로 이은 금색 곡선 (노드 아래, 상시 — 스펙 §3)
-          const spine = graph.nodes
-            .filter((n) => n.isMilestone && n.t != null && (n as any).x != null && (n as any).y != null)
-            .sort((a, b) => a.t! - b.t!) as (G2Node & { x?: number; y?: number })[];
-          if (spine.length > 1) {
-            ctx.beginPath();
-            spine.forEach((m, i) => {
-              const x = m.x ?? 0, y = m.y ?? 0;
-              if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-            });
-            ctx.strokeStyle = "rgba(255,209,102,0.5)";
-            ctx.lineWidth = 2.5 / globalScale;
-            ctx.stroke();
-          }
           // 동시대 원호 밴드: 4악장(phase>0.65)에 은은히 밝아져 정착(pulse-once, 흰빛, 흐름 없음).
           // 선폭은 globalScale로 정규화 — 줌 확대 시 화면상 두께 일정(Task 13 이월).
           if (fire && selected && selected.t != null) {
@@ -401,23 +389,26 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           let r = nodeRadius(n.degree);
           const glow = Math.min(1, n.reception / RECEPTION_GLOW_MAX);
           const bright = Math.round(glow * 5) / 5;
-          let drawHue = n.isMilestone ? C.milestone : laneHue(n.lane);
-          let alpha = 0.55 + bright * 0.45;
+          // 채움은 항상 분야색 — 점화 역할은 링이 말한다(채움 덮기 폐지: 점화 중에도 분야·수용 밝기 식별 유지)
+          const drawHue = laneHue(n.lane);
+          const natural = 0.55 + bright * 0.45; // 밝기 = reception (이중 인코딩, 스펙 §3)
+          let alpha = natural;
+          let ringColor: string | null = null; // 역할 링: 선택 흰·조상 금·후손 청록
+          let ringAlpha = 0;
           if (nodeDim(n.id)) alpha = 0.12; // 도구 디밍(fire 아닐 때만)
           if (fire) {
-            // 1악장: 비관련 먼저 디밍, 선택 노드 살짝 커지며 밝아짐. 2~4악장: 조상·후손·동시대 순차 등장.
+            // 1악장: 비관련 먼저 디밍, 선택 노드 살짝 커짐. 2~4악장: 조상·후손·동시대 순차 등장(링·라벨·알파 램프).
             const isSelf = n.id === fire.self;
             const gAnc = fire.anc.has(n.id) ? gate(firePhaseRef.current, T_ANC) : 0;
             const gDesc = fire.desc.has(n.id) ? gate(firePhaseRef.current, T_DESC) : 0;
             const gCohort = fire.cohort.has(n.id) && !fire.all.has(n.id) ? gate(firePhaseRef.current, T_COHORT) : 0;
-            if (isSelf) { drawHue = "#ffffff"; alpha = 1; r *= 1 + 0.25 * firePhaseRef.current; }
-            else if (gAnc > 0) { drawHue = C.anc; alpha = 0.08 + 0.92 * gAnc; }
-            else if (gDesc > 0) { drawHue = C.desc; alpha = 0.08 + 0.92 * gDesc; }
-            else if (gCohort > 0) { alpha = 0.08 + 0.92 * gCohort; } // 동시대는 색 유지, 밝기만
+            if (isSelf) { alpha = 1; ringColor = "#ffffff"; ringAlpha = 1; r *= 1 + 0.25 * firePhaseRef.current; }
+            else if (gAnc > 0) { alpha = 0.08 + (natural - 0.08) * gAnc; ringColor = C.anc; ringAlpha = gAnc; }
+            else if (gDesc > 0) { alpha = 0.08 + (natural - 0.08) * gDesc; ringColor = C.desc; ringAlpha = gDesc; }
+            else if (gCohort > 0) alpha = 0.08 + (natural - 0.08) * gCohort; // 동시대: 링 없이 밝기 복귀만
             else alpha = 0.08; // 비관련
           }
-          const useShadow = n.isMilestone || bright > 0.25;
-          ctx.shadowBlur = useShadow ? (n.isMilestone ? 16 : 4 + bright * 10) : 0;
+          ctx.shadowBlur = bright > 0.25 ? 4 + bright * 10 : 0; // 수용 글로우 (비용 게이트 유지)
           ctx.shadowColor = drawHue;
           ctx.globalAlpha = alpha;
           ctx.beginPath();
@@ -425,13 +416,30 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           ctx.fillStyle = drawHue;
           ctx.fill();
           ctx.shadowBlur = 0;
+          if (ringColor && ringAlpha > 0) {
+            // 역할 링: 채움 바깥 얇은 띠 + 역할색 글로우 — 분야색을 덮지 않고 역할을 얹는다
+            ctx.globalAlpha = ringAlpha;
+            ctx.strokeStyle = ringColor;
+            ctx.lineWidth = 2.4 / globalScale;
+            ctx.shadowBlur = 12 * ringAlpha;
+            ctx.shadowColor = ringColor;
+            ctx.beginPath();
+            ctx.arc(x, y, r + 1.4 / globalScale, 0, 2 * Math.PI);
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+          }
           ctx.globalAlpha = 1;
-          if ((n.isMilestone || globalScale > 2.2) && n.alias) {
+          // 라벨: 점화 멤버는 줌 LOD 면제(별칭·연도 — 파동이 닿으면 이름이 붙는다)
+          const lit = ringColor != null && ringAlpha > 0;
+          if ((lit || globalScale > 2.2) && n.alias) {
+            const year = n.t != null ? Math.floor(n.t) : null;
             ctx.font = `${Math.max(10, 12 / globalScale)}px sans-serif`;
             ctx.textAlign = "center";
             ctx.textBaseline = "top";
-            ctx.fillStyle = n.isMilestone ? C.milestone : "#aeb9de";
-            ctx.fillText(n.alias, x, y + r + 2);
+            ctx.globalAlpha = lit ? ringAlpha : 1;
+            ctx.fillStyle = lit ? (ringColor as string) : "#aeb9de";
+            ctx.fillText(lit && year != null ? `${n.alias} · ${year}` : n.alias, x, y + r + 2);
+            ctx.globalAlpha = 1;
           }
         }}
         nodePointerAreaPaint={(n: G2Node & { x?: number; y?: number }, color: string, ctx: CanvasRenderingContext2D) => {

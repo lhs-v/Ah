@@ -139,7 +139,7 @@ export const LANE_HUE: Record<string, string> = {
   "Vision": "#5ecb8a",
   "Generative": "#f2994a",
   "RL·Agent": "#b07cff",
-  "Multimodal·Audio": "#4ececb",
+  "Multimodal·Audio": "#e07aa8", // 로즈 재배정(2026-07-13) — 구 청록 #4ececb가 후손 점화색과 동일했던 충돌 해소
   "Architecture": "#8a9bb5",
   "기타": "#6b7280",
 };

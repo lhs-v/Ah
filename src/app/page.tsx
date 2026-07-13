@@ -1,7 +1,7 @@
 import { desc, eq, count } from "drizzle-orm";
 import Link from "next/link";
 import { db } from "@/db/client";
-import { papers, paperAuthors, authors, milestoneProposals } from "@/db/schema";
+import { papers, paperAuthors, authors } from "@/db/schema";
 import { laneOfFields, OTHER_LANE } from "@/graph/lanes";
 import { laneHue } from "@/graph/view3";
 import UploadForm from "./upload-form";
@@ -31,20 +31,12 @@ export default async function Home() {
   const firstOf = new Map(firstAuthors.map((a) => [a.paperId, a]));
   const countOf = new Map(authorCounts.map((c) => [c.paperId, Number(c.n)]));
 
-  const pendingProposals = await db
-    .select({ id: milestoneProposals.id })
-    .from(milestoneProposals)
-    .where(eq(milestoneProposals.status, "pending"));
-
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
       <h1 style={{ marginBottom: 4 }}>Paper Wiki</h1>
       <p style={{ fontSize: 13, marginTop: 0 }}>
         <Link href="/wiki">위키 →</Link>
         <Link href="/graph" style={{ marginLeft: 12 }}>그래프 →</Link>
-        <Link href="/milestones" style={{ marginLeft: 12 }}>
-          이정표 제안{pendingProposals.length > 0 ? ` (${pendingProposals.length})` : ""} →
-        </Link>
         <span style={{ marginLeft: 12, color: "#8a94ad" }}>논문 {rows.length}편</span>
       </p>
       <UploadForm />
@@ -69,7 +61,6 @@ export default async function Home() {
                   lineHeight: 1.35,
                 }}
               >
-                {p.isMilestone && <span style={{ color: "#f39c12" }}>★ </span>}
                 {p.title ?? "(제목 인식 중)"}
               </strong>
               <div
