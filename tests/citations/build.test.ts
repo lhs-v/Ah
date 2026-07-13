@@ -91,6 +91,7 @@ describe("buildCitationsForCorpus — 탐지→기록→마커→티어 (§2.1~2
     const [row] = await db.select().from(citations).where(eq(citations.citingId, A));
     expect(row).toMatchObject({ status: "pending", origin: "local" });
     expect((row.signals as Record<string, unknown>).matchKey).toBe("fuzzy");
+    expect((row.signals as any).excerpt).toBeTruthy();
     expect(report.pending).toBe(1);
   });
 });

@@ -61,7 +61,7 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
   }
 
   // 1패스: 신원 확정(로컬 탐지 ∪ S2 매칭) + 멘션 수집
-  type Found = { citing: string; cited: string; origin: "local" | "s2" | "both"; certainty: "certain" | "probable"; matchKey: string; mentions: Mention[] };
+  type Found = { citing: string; cited: string; origin: "local" | "s2" | "both"; certainty: "certain" | "probable"; matchKey: string; mentions: Mention[]; excerpt?: string };
   const found: Found[] = [];
   for (const citing of rows) {
     const t = citing.fullText ?? "";
@@ -93,12 +93,20 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
           : key.firstAuthorSurname && key.year ? authorYearRegex(key.firstAuthorSurname, key.year) : null;
         if (marker) mentions = collectMentions(bodyText, map, marker);
       }
+      // 제안 큐 증거(§2.2): 성(또는 연도) 주변 ±150자 발췌 — 인박스가 원문 근거를 보여준다
+      let excerpt: string | undefined;
+      if (local.hit && local.certainty === "probable" && refsText) {
+        const anchor = key.firstAuthorSurname ?? String(key.year ?? "");
+        const at = anchor ? refsText.indexOf(anchor) : -1;
+        excerpt = at >= 0 ? refsText.slice(Math.max(0, at - 150), at + 150).replace(/\s+/g, " ") : "";
+      }
       found.push({
         citing: citing.id, cited: key.id,
         origin: local.hit && s2 ? "both" : local.hit ? "local" : "s2",
         certainty: local.hit ? local.certainty : "certain", // S2 매칭은 ID 기반 — certain
         matchKey: local.hit ? local.key : "s2",
         mentions,
+        excerpt,
       });
       if (!local.hit && s2) report.s2Only++;
     }
@@ -125,16 +133,19 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
       };
       const t = decideTier(tierIn);
       const status = f.certainty === "certain" ? "auto" : "pending";
+      // probable(pending)일 때만 excerpt 포함 — auto는 인박스 불필요
+      const signals: Record<string, unknown> = { ...tierIn, matchKey: f.matchKey, needsLlm: t.needsLlm };
+      if (status === "pending" && f.excerpt != null) signals.excerpt = f.excerpt;
       await tx
         .insert(citations)
         .values({
           citingId: f.citing, citedId: f.cited, tier: t.tier, grade: t.grade,
-          signals: { ...tierIn, matchKey: f.matchKey, needsLlm: t.needsLlm },
+          signals,
           origin: f.origin, status,
         })
         .onConflictDoUpdate({
           target: [citations.citingId, citations.citedId],
-          set: { tier: t.tier, grade: t.grade, signals: { ...tierIn, matchKey: f.matchKey, needsLlm: t.needsLlm }, origin: f.origin, status },
+          set: { tier: t.tier, grade: t.grade, signals, origin: f.origin, status },
         });
       await tx.delete(citationMentions).where(and(eq(citationMentions.citingId, f.citing), eq(citationMentions.citedId, f.cited)));
       if (f.mentions.length > 0) {
