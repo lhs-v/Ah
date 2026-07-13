@@ -189,7 +189,20 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           연대 브러시 {yearRange ? `${yearRange[0]}–${yearRange[1]}` : "(전체)"}
           <input
             type="range" min={2013} max={2027} value={yearRange ? yearRange[0] : 2013}
-            onChange={(e) => { const lo = Number(e.target.value); setYearRange(lo <= 2013 ? null : [lo, 2027]); }}
+            onChange={(e) => {
+              const lo = Number(e.target.value);
+              const hi = yearRange ? Math.max(yearRange[1], lo) : 2027;
+              setYearRange(lo <= 2013 && hi >= 2027 ? null : [lo, hi]);
+            }}
+            style={{ width: "100%" }}
+          />
+          <input
+            type="range" min={2013} max={2027} value={yearRange ? yearRange[1] : 2027}
+            onChange={(e) => {
+              const hi = Number(e.target.value);
+              const lo = yearRange ? Math.min(yearRange[0], hi) : 2013;
+              setYearRange(lo <= 2013 && hi >= 2027 ? null : [lo, hi]);
+            }}
             style={{ width: "100%" }}
           />
         </label>
@@ -327,7 +340,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           // 흐름 대시 offset: 카드 열린 동안 느리게 계속(A안). 조상 구심(감소)·후손 원심(증가).
           // reduced-motion이면 정지(offset 0, 정적 대시). 항상 moveTo(source)→lineTo(target)로 그린다.
           const dir = kind === "anc" ? -1 : 1; // 조상 구심(offset 감소) · 후손 원심(증가)
-          const offset = reducedMotion ? 0 : dir * (((performance.now() / 1000) * 8) % 16);
+          const offset = reducedMotion ? 0 : dir * (((performance.now() / 1000) * 8) % 12);
           ctx.save();
           ctx.globalAlpha = g;
           ctx.strokeStyle = kind === "anc" ? C.anc : C.desc;
