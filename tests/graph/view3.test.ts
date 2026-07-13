@@ -111,6 +111,28 @@ describe("lineageChain — 다홉 조상/후손", () => {
   });
 });
 
+import { fireLinkKind } from "@/graph/view3";
+
+describe("fireLinkKind — 흐름 대시 링크 분류(방향 함정)", () => {
+  // cites 링크는 항상 source=신(인용자)→target=구(피인용). anc/desc는 self 미포함.
+  const fire = { anc: new Set(["B", "C"]), desc: new Set(["Y", "Z"]), self: "A" };
+  it("조상 링크: 구(target)가 조상, 신(source)이 self거나 더 가까운 조상", () => {
+    expect(fireLinkKind("A", "B", fire.anc, fire.desc, fire.self)).toBe("anc"); // self→조상
+    expect(fireLinkKind("B", "C", fire.anc, fire.desc, fire.self)).toBe("anc"); // 조상→더깊은조상
+  });
+  it("후손 링크: 신(source)이 후손, 구(target)가 self거나 더 가까운 후손", () => {
+    expect(fireLinkKind("Y", "A", fire.anc, fire.desc, fire.self)).toBe("desc"); // 후손→self
+    expect(fireLinkKind("Z", "Y", fire.anc, fire.desc, fire.self)).toBe("desc"); // 더깊은후손→후손
+  });
+  it("한쪽 끝만 점화 집합에 있는 링크는 null (대롱대롱 방지)", () => {
+    expect(fireLinkKind("A", "Q", fire.anc, fire.desc, fire.self)).toBeNull();
+    expect(fireLinkKind("Q", "B", fire.anc, fire.desc, fire.self)).toBeNull();
+  });
+  it("점화와 무관한 링크는 null", () => {
+    expect(fireLinkKind("P", "Q", fire.anc, fire.desc, fire.self)).toBeNull();
+  });
+});
+
 describe("dimSet — k홉 무방향(이관)", () => {
   const nodes = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "z" }];
   const links = [

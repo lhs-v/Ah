@@ -4,21 +4,56 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { forceRadial, forceCollide, forceManyBody } from "d3-force-3d";
 import type { Graph2, G2Link, G2Node } from "@/graph/query2";
-import { makeTimeToRadius, initialAngle, laneHue, R_MAX, convexHull, lineageChain, cohortSet } from "@/graph/view3";
+import {
+  makeTimeToRadius, initialAngle, laneHue, R_MAX, convexHull,
+  lineageChain, cohortSet, dimSet, fireLinkKind, LANE_HUE,
+} from "@/graph/view3";
 import { LANES } from "@/graph/lanes";
 import { nodeRadius } from "@/graph/force-config";
 import { LineageCard } from "./lineage-card";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
-const C = { bg: "#0b0e1a", ring: "rgba(90,102,144,0.14)", milestone: "#ffd166" };
+const C = { bg: "#0b0e1a", ring: "rgba(90,102,144,0.14)", milestone: "#ffd166", anc: "#ffd166", desc: "#4ececb" };
 const RECEPTION_GLOW_MAX = 30;
 const CACHE_KEY = "g3:coords";
+const LAST_VISIT_KEY = "g3:lastVisit";
+const FIRE_MS = 700; // 4악장 안무 총 길이 (스펙 §7)
+
+// 악장별 등장 임계 + 페이드 폭 (하드 컷 금지 — 임계 후 짧은 구간 선형 알파, 추가요구 4)
+const T_ANC = 0.15, T_DESC = 0.35, T_COHORT = 0.65, FADE = 0.15;
+// 임계 t에서 시작해 FADE 구간 선형으로 0→1
+const gate = (phase: number, t: number) => Math.max(0, Math.min(1, (phase - t) / FADE));
 
 export default function Graph3Client({ graph }: { graph: Graph2 }) {
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
   const [selected, setSelected] = useState<G2Node | null>(null);
+  const [firePhase, setFirePhase] = useState(1); // 0→1 클릭 안무 진행도
+
+  // 전역 도구 상태
+  const [query, setQuery] = useState("");
+  const [depth, setDepth] = useState(2);
+  const [yearRange, setYearRange] = useState<[number, number] | null>(null); // 연대 브러시(선택 시 밴드 선명)
+  const [laneFilter, setLaneFilter] = useState<string | null>(null); // 범례 필터(단일 분야 토글)
+
+  // reduced-motion: 안무·흐름 대시 전체 스킵 판단에 재사용 (렌더의 autoPauseRedraw에도 필요해 상태로)
+  const [reducedMotion] = useState(
+    () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
+  );
+
+  // 성장 칩·신생 글로우: 읽기=초기화자 / 쓰기=useEffect 1회 (strict mode 이중 호출 안전 — C-2 검증 패턴)
+  const [lastVisit] = useState<number>(() =>
+    typeof window === "undefined" ? 0 : Number(localStorage.getItem(LAST_VISIT_KEY) ?? 0),
+  );
+  useEffect(() => {
+    localStorage.setItem(LAST_VISIT_KEY, String(Date.now()));
+  }, []);
+  const growth = useMemo(() => {
+    if (lastVisit === 0) return null;
+    const papers = graph.nodes.filter((n) => n.kind === "paper" && n.createdAtMs > lastVisit).length;
+    return papers > 0 ? { papers } : null;
+  }, [graph, lastVisit]);
 
   const timeToRadius = useMemo(() => {
     const counts = new Map<number, number>();
@@ -36,8 +71,53 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
     const desc = new Set(lineageChain(selected.id, graph.links, "descendants", 4).flat());
     const cohort = cohortSet(selected.id, graph.nodes);
     const all = new Set<string>([selected.id, ...anc, ...desc]);
-    return { anc, desc, cohort, all };
+    return { anc, desc, cohort, all, self: selected.id };
   }, [selected, graph]);
+
+  // 클릭 안무 진행도: 700ms 동안 phase 증가. reduced-motion이면 즉시 1(순차·흐름 없이 최종 상태 컷).
+  useEffect(() => {
+    if (!selected) return;
+    if (reducedMotion) { setFirePhase(1); return; }
+    setFirePhase(0);
+    const start = performance.now();
+    let raf = 0;
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - start) / FIRE_MS);
+      setFirePhase(p);
+      if (p < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [selected?.id, reducedMotion]);
+
+  // 검색 시드 → k-홉 선명 집합 (C-2 그대로)
+  const seeds = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return new Set<string>();
+    return new Set(
+      graph.nodes
+        .filter((n) => n.title.toLowerCase().includes(q) || n.alias.toLowerCase().includes(q) || (n.org ?? "").toLowerCase() === q)
+        .map((n) => n.id),
+    );
+  }, [graph, query]);
+  const searchVisible = useMemo(() => dimSet(graph.nodes, graph.links, seeds, depth), [graph, seeds, depth]);
+  const yearVisible = useMemo(() => {
+    if (!yearRange) return null;
+    const [lo, hi] = yearRange;
+    return new Set(graph.nodes.filter((n) => n.t != null && n.t >= lo && n.t <= hi + 1).map((n) => n.id));
+  }, [graph, yearRange]);
+  const laneVisible = useMemo(() => {
+    if (!laneFilter) return null;
+    return new Set(graph.nodes.filter((n) => n.lane === laneFilter).map((n) => n.id));
+  }, [graph, laneFilter]);
+  // 도구 디밍 합성: 활성 도구들의 교집합이 선명(추가요구 7). 선택(fire) 활성 시 fire 디밍 우선 → 도구 무시.
+  const toolVisible = useMemo(() => {
+    const active = [searchVisible, yearVisible, laneVisible].filter((s): s is Set<string> => s !== null);
+    if (active.length === 0) return null;
+    let out = active[0];
+    for (let i = 1; i < active.length; i++) out = new Set([...out].filter((id) => active[i].has(id)));
+    return out;
+  }, [searchVisible, yearVisible, laneVisible]);
 
   const cachedCoords = useMemo<Record<string, { x: number; y: number }>>(() => {
     if (typeof window === "undefined") return {};
@@ -58,8 +138,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
     for (const n of graph.nodes as (G2Node & { x?: number; y?: number; fx?: number; fy?: number })[]) {
       const cached = cachedCoords[n.id];
       if (cached) {
-        // 캐시된(기존) 노드는 고정 — 재방문 시 같은 자리(§8 멘탈맵 안정)
-        // ※ fx/fy는 추후 "재정렬" 액션(Task 14)에서 null로 해제 예정 — 현재는 고정 유지
+        // 캐시된(기존) 노드는 고정 — 재방문 시 같은 자리(§8 멘탈맵 안정). 재정렬 액션이 캐시를 지우면 해제된다.
         n.x = cached.x; n.y = cached.y; n.fx = cached.x; n.fy = cached.y;
       } else if (n.kind === "paper" && n.t != null) {
         // 신규 노드만 자유 — 프런티어에서 안착(§7). 초기 위치만 지정.
@@ -75,12 +154,77 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
     fg.d3ReheatSimulation?.();
   }, [graph, fgReady, timeToRadius, cachedCoords]);
 
+  // 재정렬: 좌표 캐시 폐기 후 force 재수렴 — 핀 고정 해제(fx/fy null)해야 실제로 다시 흐른다(추가요구 §6 도구).
+  const reheat = () => {
+    try { localStorage.removeItem(CACHE_KEY); } catch {}
+    for (const n of graph.nodes as (G2Node & { fx?: number | null; fy?: number | null })[]) { n.fx = null; n.fy = null; }
+    fgRef.current?.d3ReheatSimulation?.();
+  };
+
+  const nodeDim = (id: string) => !fire && toolVisible !== null && !toolVisible.has(id);
+
+  const btn = { background: "#12193a", color: "#cbd2ea", border: "1px solid #2a3358", borderRadius: 6, padding: "6px 10px", fontSize: 12, cursor: "pointer", minHeight: 32 };
+
   return (
     <div style={{ flex: 1, position: "relative" }}>
+      {/* 전역 도구 — 터치 타깃 40px+ (스펙 §10) */}
+      <div
+        style={{
+          position: "absolute", zIndex: 2, top: 8, left: 8,
+          background: "rgba(12,16,32,0.92)", color: "#cbd2ea", padding: 10, borderRadius: 8,
+          fontSize: 13, lineHeight: 1.8, width: 260, maxWidth: "calc(100vw - 32px)", border: "1px solid #1e2540",
+        }}
+      >
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="검색: 제목·개념·org"
+          style={{ width: "100%", boxSizing: "border-box", padding: 10, borderRadius: 6, border: "1px solid #2a3358", background: "#0e1326", color: "#e6ebff", minHeight: 40 }}
+        />
+        <label style={{ display: "block" }}>
+          연결 깊이 {depth}
+          <input type="range" min={1} max={3} value={depth} onChange={(e) => setDepth(Number(e.target.value))} style={{ width: "100%" }} />
+        </label>
+        <label style={{ display: "block" }}>
+          연대 브러시 {yearRange ? `${yearRange[0]}–${yearRange[1]}` : "(전체)"}
+          <input
+            type="range" min={2013} max={2027} value={yearRange ? yearRange[0] : 2013}
+            onChange={(e) => { const lo = Number(e.target.value); setYearRange(lo <= 2013 ? null : [lo, 2027]); }}
+            style={{ width: "100%" }}
+          />
+        </label>
+        {/* 범례 = 필터: 분야 hue 칩 상시. 클릭 시 그 분야만 선명(재클릭 해제) — 스펙 §6 */}
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 4, margin: "4px 0" }}>
+          {LANES.map((lane) => (
+            <button
+              key={lane}
+              onClick={() => setLaneFilter((cur) => (cur === lane ? null : lane))}
+              style={{
+                display: "flex", alignItems: "center", gap: 4, fontSize: 11, cursor: "pointer",
+                background: laneFilter === lane ? "#1e2a52" : "transparent",
+                border: `1px solid ${laneFilter === lane ? LANE_HUE[lane] : "#2a3358"}`,
+                borderRadius: 12, padding: "3px 8px", color: "#cbd2ea", minHeight: 26,
+              }}
+            >
+              <span style={{ width: 8, height: 8, borderRadius: "50%", background: LANE_HUE[lane] }} />
+              {lane}
+            </button>
+          ))}
+        </div>
+        <button onClick={reheat} style={{ ...btn, width: "100%", marginTop: 4 }}>재정렬 (좌표 재수렴)</button>
+        {growth && (
+          <div style={{ marginTop: 6, color: C.milestone, fontSize: 12 }}>지난 방문 이후 +논문 {growth.papers}</div>
+        )}
+        <div style={{ marginTop: 6, fontSize: 11, color: "#7683ab" }}>클릭 = 계보 점화 · <span style={{ color: C.anc }}>조상</span>/<span style={{ color: C.desc }}>후손</span></div>
+      </div>
+
       <ForceGraph2D
         ref={(el: any) => { fgRef.current = el; if (el) setFgReady(true); }}
         graphData={renderData}
         backgroundColor={C.bg}
+        // 카드 열림 + 모션 허용 시에만 상시 리페인트(안무·흐름 대시 구동). 닫히거나 reduced-motion이면
+        // 오토포즈 복귀 — 정보 없는 상시 모션 금지(스펙 §7).
+        autoPauseRedraw={!selected || reducedMotion}
         onEngineStop={() => {
           const coords: Record<string, { x: number; y: number }> = {};
           for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
@@ -92,7 +236,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
         onRenderFramePre={(ctx: CanvasRenderingContext2D, globalScale: number) => {
           ctx.globalAlpha = 1; // 이전 프레임 상태 방어적 리셋
           ctx.strokeStyle = C.ring;
-          ctx.lineWidth = 1;
+          ctx.lineWidth = 1 / globalScale;
           for (let y = 2013; y <= 2027; y++) {
             const r = timeToRadius(y);
             if (r == null) continue;
@@ -143,16 +287,19 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
               if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
             });
             ctx.strokeStyle = "rgba(255,209,102,0.5)";
-            ctx.lineWidth = 2.5;
+            ctx.lineWidth = 2.5 / globalScale;
             ctx.stroke();
           }
+          // 동시대 원호 밴드: 4악장(phase>0.65)에 은은히 밝아져 정착(pulse-once, 흰빛, 흐름 없음).
+          // 선폭은 globalScale로 정규화 — 줌 확대 시 화면상 두께 일정(Task 13 이월).
           if (fire && selected && selected.t != null) {
             const rc = timeToRadius(selected.t);
             if (rc != null) {
+              const g = gate(firePhase, T_COHORT);
               ctx.beginPath();
               ctx.arc(0, 0, rc, 0, 2 * Math.PI);
-              ctx.strokeStyle = "rgba(255,255,255,0.18)";
-              ctx.lineWidth = 10;
+              ctx.strokeStyle = `rgba(255,255,255,${0.18 * g})`;
+              ctx.lineWidth = 10 / globalScale;
               ctx.stroke();
             }
           }
@@ -160,21 +307,60 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
         }}
         linkColor={() => "rgba(235,225,200,0.35)"}
         linkWidth={(l: G2Link) => Math.max(0.5, l.weight / 2)}
+        // fire 관계 잉크만 흐름 대시로 직접 렌더(replace). 비-fire는 falsy 반환 → 기본 렌더 유지.
+        // 방향 함정(추가요구 3): cites는 항상 source(신)→target(구). dash offset 부호로 구심/원심을 가른다.
+        linkCanvasObjectMode={(l: G2Link) => {
+          if (!fire) return undefined;
+          const s = typeof l.source === "object" ? (l.source as unknown as { id: string }).id : (l.source as string);
+          const t = typeof l.target === "object" ? (l.target as unknown as { id: string }).id : (l.target as string);
+          return fireLinkKind(s, t, fire.anc, fire.desc, fire.self) ? "replace" : undefined;
+        }}
+        linkCanvasObject={(l: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
+          if (!fire) return;
+          const src = l.source, tgt = l.target;
+          if (!src || !tgt || src.x == null || tgt.x == null) return;
+          const kind = fireLinkKind(src.id, tgt.id, fire.anc, fire.desc, fire.self);
+          if (!kind) return;
+          // draw-on: 선을 자르지 않고 투명도 스윕(재계산 없음). 조상은 2악장(0.15~), 후손은 3악장(0.35~).
+          const g = gate(firePhase, kind === "anc" ? T_ANC : T_DESC);
+          if (g <= 0) return;
+          // 흐름 대시 offset: 카드 열린 동안 느리게 계속(A안). 조상 구심(감소)·후손 원심(증가).
+          // reduced-motion이면 정지(offset 0, 정적 대시). 항상 moveTo(source)→lineTo(target)로 그린다.
+          const dir = kind === "anc" ? -1 : 1; // 조상 구심(offset 감소) · 후손 원심(증가)
+          const offset = reducedMotion ? 0 : dir * (((performance.now() / 1000) * 8) % 16);
+          ctx.save();
+          ctx.globalAlpha = g;
+          ctx.strokeStyle = kind === "anc" ? C.anc : C.desc;
+          ctx.lineWidth = Math.max(0.7, (l.weight ?? 1) / 2 + 0.6) / globalScale;
+          ctx.setLineDash([6 / globalScale, 6 / globalScale]);
+          ctx.lineDashOffset = offset / globalScale;
+          ctx.beginPath();
+          ctx.moveTo(src.x, src.y);
+          ctx.lineTo(tgt.x, tgt.y);
+          ctx.stroke();
+          ctx.restore();
+        }}
         nodeCanvasObject={(n: G2Node & { x?: number; y?: number }, ctx: CanvasRenderingContext2D, globalScale: number) => {
           // 개념 노드는 버블(볼록 껍질)로 표현 — 점으로 그리지 않음 (스펙 §3)
           if (n.kind === "concept") return;
           const x = n.x ?? 0, y = n.y ?? 0;
-          const r = nodeRadius(n.degree);
+          let r = nodeRadius(n.degree);
           const glow = Math.min(1, n.reception / RECEPTION_GLOW_MAX);
           const bright = Math.round(glow * 5) / 5;
           let drawHue = n.isMilestone ? C.milestone : laneHue(n.lane);
           let alpha = 0.55 + bright * 0.45;
+          if (nodeDim(n.id)) alpha = 0.12; // 도구 디밍(fire 아닐 때만)
           if (fire) {
-            if (n.id === selected!.id) drawHue = "#ffffff";
-            else if (fire.anc.has(n.id)) drawHue = "#ffd166";
-            else if (fire.desc.has(n.id)) drawHue = "#4ececb";
-            const lit = fire.all.has(n.id) || fire.cohort.has(n.id);
-            alpha = lit ? 1 : 0.08;
+            // 1악장: 비관련 먼저 디밍, 선택 노드 살짝 커지며 밝아짐. 2~4악장: 조상·후손·동시대 순차 등장.
+            const isSelf = n.id === fire.self;
+            const gAnc = fire.anc.has(n.id) ? gate(firePhase, T_ANC) : 0;
+            const gDesc = fire.desc.has(n.id) ? gate(firePhase, T_DESC) : 0;
+            const gCohort = fire.cohort.has(n.id) && !fire.all.has(n.id) ? gate(firePhase, T_COHORT) : 0;
+            if (isSelf) { drawHue = "#ffffff"; alpha = 1; r *= 1 + 0.25 * firePhase; }
+            else if (gAnc > 0) { drawHue = C.anc; alpha = 0.08 + 0.92 * gAnc; }
+            else if (gDesc > 0) { drawHue = C.desc; alpha = 0.08 + 0.92 * gDesc; }
+            else if (gCohort > 0) { alpha = 0.08 + 0.92 * gCohort; } // 동시대는 색 유지, 밝기만
+            else alpha = 0.08; // 비관련
           }
           const useShadow = n.isMilestone || bright > 0.25;
           ctx.shadowBlur = useShadow ? (n.isMilestone ? 16 : 4 + bright * 10) : 0;

@@ -185,3 +185,20 @@ export function lineageChain(
   }
   return out;
 }
+
+/** 흐름 대시용 링크 분류. cites 링크는 항상 source=신(인용자)→target=구(피인용)다.
+ * 조상 잉크(구심·금)=구 끝이 조상, 후손 잉크(원심·청록)=신 끝이 후손. 양 끝이 같은 계보에
+ * 걸린 링크만 점화(한쪽만 걸린 링크는 null — 점화 집합 밖으로 대롱대롱 방지). anc/desc는 self 미포함.
+ * 방향 함정(스펙 §7): 기본 파티클은 언제나 source→target(구심)이라 후손 원심을 못 낸다 →
+ * 이 분류로 캔버스에서 dash offset 부호를 갈라 구심/원심을 직접 그린다. */
+export function fireLinkKind(
+  source: string,
+  target: string,
+  anc: Set<string>,
+  desc: Set<string>,
+  selfId: string,
+): "anc" | "desc" | null {
+  if (anc.has(target) && (source === selfId || anc.has(source))) return "anc";
+  if (desc.has(source) && (target === selfId || desc.has(target))) return "desc";
+  return null;
+}
