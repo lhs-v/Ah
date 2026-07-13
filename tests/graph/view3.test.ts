@@ -163,3 +163,62 @@ describe("laneHue — 분야 색상", () => {
     expect(laneHue("존재하지않는레인")).toBe(LANE_HUE["기타"]);
   });
 });
+
+import { routeCitationPath, pathPointAt, taperWidths, tickLevels, projectToRing } from "@/graph/view3";
+
+describe("routeCitationPath — 시간 존중 라우팅 (§3.1)", () => {
+  it("모든 점의 반지름이 피인용 링(rt) 이상이고, 시작·끝이 정확하다", () => {
+    const pts = routeCitationPath({ x: 0, y: 500 }, { x: 300, y: 0 }); // rs=500, rt=300
+    expect(pts[0]).toEqual({ x: 0, y: 500 });
+    expect(pts[pts.length - 1].x).toBeCloseTo(300, 0);
+    const rMin = Math.min(...pts.map((p) => Math.hypot(p.x, p.y)));
+    expect(rMin).toBeGreaterThanOrEqual(300 - 1e-6);
+  });
+  it("같은 각도(Δθ≈0)면 순수 방사 하강 — 원호 구간 소멸", () => {
+    const pts = routeCitationPath({ x: 0, y: 500 }, { x: 0, y: 300 });
+    for (const p of pts) expect(Math.abs(p.x)).toBeLessThan(1e-6);
+  });
+  it("반대편(Δθ=π)이라도 중심을 침범하지 않는다", () => {
+    const pts = routeCitationPath({ x: 0, y: 500 }, { x: 0, y: -300 });
+    expect(Math.min(...pts.map((p) => Math.hypot(p.x, p.y)))).toBeGreaterThanOrEqual(300 - 1e-6);
+  });
+});
+
+describe("pathPointAt — 호길이 비례 보간 (draw-on 스윕용)", () => {
+  const pts = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }];
+  it("t=0 시작·t=1 끝·t=0.5 중간", () => {
+    expect(pathPointAt(pts, 0)).toEqual({ x: 0, y: 0 });
+    expect(pathPointAt(pts, 1)).toEqual({ x: 10, y: 10 });
+    expect(pathPointAt(pts, 0.5)).toEqual({ x: 10, y: 0 });
+  });
+});
+
+describe("taperWidths — 인용자 굵게→피인용 가늘게 (§3.2)", () => {
+  it("선형 감소 n분절", () => {
+    const w = taperWidths(4, 2.2, 0.5);
+    expect(w).toHaveLength(4);
+    expect(w[0]).toBeCloseTo(2.2);
+    expect(w[3]).toBeCloseTo(0.5);
+    expect(w[1]).toBeGreaterThan(w[2]);
+  });
+});
+
+describe("tickLevels — 눈금 3층 (§5)", () => {
+  it("줌아웃=5년만, 기본=연, 확대=분기", () => {
+    expect(tickLevels(0.3)).toMatchObject({ five: true, yearly: false, quarterly: false });
+    expect(tickLevels(1.0)).toMatchObject({ five: true, yearly: true, quarterly: false });
+    expect(tickLevels(3.0)).toMatchObject({ five: true, yearly: true, quarterly: true });
+  });
+});
+
+describe("projectToRing — 드래그 링 슬라이드 (§5)", () => {
+  it("임의 좌표를 반지름 r 원 위로 투영 (각도 보존)", () => {
+    const p = projectToRing(3, 4, 10); // r=5 방향 유지 → 확대
+    expect(Math.hypot(p.x, p.y)).toBeCloseTo(10);
+    expect(p.x / p.y).toBeCloseTo(3 / 4);
+  });
+  it("원점은 각도 미상 — 12시 방향 폴백", () => {
+    const p = projectToRing(0, 0, 10);
+    expect(Math.hypot(p.x, p.y)).toBeCloseTo(10);
+  });
+});

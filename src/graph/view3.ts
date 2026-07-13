@@ -147,6 +147,75 @@ export function laneHue(lane: Lane | string): string {
   return LANE_HUE[lane] ?? LANE_HUE["기타"];
 }
 
+/** 시간 존중 라우팅(§3.1): 인용자 각도 방사 하강 → 피인용 링 원호. 불변식 min r = rt.
+ * 폴리라인 점열로 반환 — 렌더는 lineJoin round로 모서리를 부드럽게 처리한다. */
+export function routeCitationPath(s: Pt, t: Pt): Pt[] {
+  const rs = Math.hypot(s.x, s.y);
+  const rt = Math.hypot(t.x, t.y);
+  const thetaS = Math.atan2(s.y, s.x);
+  const thetaT = Math.atan2(t.y, t.x);
+  let dTheta = thetaT - thetaS;
+  while (dTheta > Math.PI) dTheta -= 2 * Math.PI;   // 짧은 쪽 원호
+  while (dTheta < -Math.PI) dTheta += 2 * Math.PI;
+  const pts: Pt[] = [];
+  const N_RAD = 8;
+  for (let i = 0; i <= N_RAD; i++) {
+    const r = rs + (rt - rs) * (i / N_RAD);
+    pts.push({ x: Math.cos(thetaS) * r, y: Math.sin(thetaS) * r });
+  }
+  // 시작점을 정확히 소스에 고정(수치 오차 방지)
+  pts[0] = { x: s.x, y: s.y };
+  const arcLen = Math.abs(dTheta) * rt;
+  const N_ARC = Math.min(24, Math.max(0, Math.ceil(arcLen / 20)));
+  for (let i = 1; i <= N_ARC; i++) {
+    const a = thetaS + dTheta * (i / N_ARC);
+    pts.push({ x: Math.cos(a) * rt, y: Math.sin(a) * rt });
+  }
+  // 끝점을 정확히 목표에 고정(수치 오차 방지)
+  pts[pts.length - 1] = { x: t.x, y: t.y };
+  return pts;
+}
+
+/** 폴리라인 위 호길이 비례 t(0~1) 지점 — draw-on 스윕·대시 위상의 공통 파라미터 */
+export function pathPointAt(pts: Pt[], t: number): Pt {
+  if (pts.length === 0) return { x: 0, y: 0 };
+  if (t <= 0) return pts[0];
+  if (t >= 1) return pts[pts.length - 1];
+  const seg: number[] = [];
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    seg.push(d);
+    total += d;
+  }
+  let want = t * total;
+  for (let i = 0; i < seg.length; i++) {
+    if (want <= seg[i]) {
+      const k = seg[i] === 0 ? 0 : want / seg[i];
+      return { x: pts[i].x + (pts[i + 1].x - pts[i].x) * k, y: pts[i].y + (pts[i + 1].y - pts[i].y) * k };
+    }
+    want -= seg[i];
+  }
+  return pts[pts.length - 1];
+}
+
+/** 테이퍼 n분절 선폭 (인용자 w0 → 피인용 w1 선형, §3.2) */
+export function taperWidths(n: number, w0: number, w1: number): number[] {
+  return Array.from({ length: n }, (_, i) => w0 + (w1 - w0) * (n === 1 ? 1 : i / (n - 1)));
+}
+
+/** 눈금 3층 (§5): 5년 상시 · 연 zoom≥0.7 · 분기 zoom≥2.5 */
+export function tickLevels(zoom: number): { five: boolean; yearly: boolean; quarterly: boolean } {
+  return { five: true, yearly: zoom >= 0.7, quarterly: zoom >= 2.5 };
+}
+
+/** 드래그 좌표를 반지름 r 원 위로 투영(각도 보존) — 링 슬라이드(§5). 원점은 12시 폴백. */
+export function projectToRing(x: number, y: number, r: number): Pt {
+  const d = Math.hypot(x, y);
+  if (d < 1e-9) return { x: 0, y: -r };
+  return { x: (x / d) * r, y: (y / d) * r };
+}
+
 /** 방향 있는 cites만 따라 조상(target 방향)/후손(source 방향) 체인을 홉별 레벨로.
  * 애니메이션이 레벨 순으로 파동을 흘린다(§7). visited 가드로 순환 종료.
  * 동월·무날짜 cites(directed=false)는 방향 미상이라 제외.
