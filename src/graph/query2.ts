@@ -1,9 +1,10 @@
-import { sql, eq } from "drizzle-orm";
-import { papers, edges, paperReception, wikiPages, wikiLinks } from "@/db/schema";
+import { sql, eq, inArray } from "drizzle-orm";
+import { papers, edges, paperReception, wikiPages, wikiLinks, citations } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { nodeAlias } from "./node-alias";
 import { laneOfFields, OTHER_LANE, type Lane } from "./lanes";
 import { slugify } from "@/wiki/slug";
+import { orderedPair } from "./edges";
 
 export const CONCEPT_MIN_PAPERS = 3; // 유령 개념(슬러그 드리프트) 필터 — 실측 29개 승격 (스펙 §4)
 
@@ -27,6 +28,8 @@ export type G2Link = {
   type: "cites" | "concept" | "semantic" | "wiki";
   weight: number;
   directed: boolean;
+  tier?: "load" | "nominal"; // cites 전용 (§3.3 — 상시 잉크 필터의 술어)
+  grade?: number;            // 하중 신호 수 1~3 (§3.3 — 3등급 잉크)
 };
 export type Graph2 = { nodes: G2Node[]; links: G2Link[] };
 
@@ -38,7 +41,7 @@ export const monthValue = (pub: string | null): number | null => {
 };
 
 export async function loadGraph2(db: Db): Promise<Graph2> {
-  const [paperRows, edgeRows, receptionRows, pages, links] = await Promise.all([
+  const [paperRows, edgeRows, receptionRows, pages, links, citationRows] = await Promise.all([
     db
       .select({
         id: papers.id,
@@ -57,7 +60,13 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       .groupBy(paperReception.paperId),
     db.select({ slug: wikiPages.slug, paperId: wikiPages.paperId }).from(wikiPages).where(eq(wikiPages.type, "paper")),
     db.select().from(wikiLinks),
+    db.select().from(citations).where(inArray(citations.status, ["auto", "approved"])),
   ]);
+
+  // tierMap 키 = orderedPair 정규화(무방향). citations는 방향쌍이지만 edges 대응은 쌍당 1행이라 안전.
+  const tierMap = new Map(
+    citationRows.map((r) => [orderedPair(r.citingId, r.citedId).join("|"), r]),
+  );
 
   const receptionMap = new Map(receptionRows.map((r) => [r.paperId, r.n]));
   const degreeMap = new Map<string, number>();
@@ -159,12 +168,13 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     if (e.type === "citation") {
       const ts = tMap.get(e.srcId);
       const td = tMap.get(e.dstId);
+      const meta = tierMap.get(orderedPair(e.srcId, e.dstId).join("|"));
       // 인용 방향 = 신→구 (동월·무날짜는 방향 미상 — 오표시 방지, 스펙 §12)
       if (ts != null && td != null && ts !== td) {
         const [src, dst] = ts > td ? [e.srcId, e.dstId] : [e.dstId, e.srcId];
-        linksOut.push({ source: src, target: dst, type: "cites", weight: e.weight, directed: true });
+        linksOut.push({ source: src, target: dst, type: "cites", weight: e.weight, directed: true, tier: meta?.tier ?? "nominal", grade: meta?.grade ?? 0 });
       } else {
-        linksOut.push({ source: e.srcId, target: e.dstId, type: "cites", weight: e.weight, directed: false });
+        linksOut.push({ source: e.srcId, target: e.dstId, type: "cites", weight: e.weight, directed: false, tier: meta?.tier ?? "nominal", grade: meta?.grade ?? 0 });
       }
     } else {
       linksOut.push({ source: e.srcId, target: e.dstId, type: e.type as "semantic" | "wiki", weight: e.weight, directed: false });

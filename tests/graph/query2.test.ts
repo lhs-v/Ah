@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, edges, wikiPages, wikiLinks, paperReception } from "@/db/schema";
+import { papers, edges, wikiPages, wikiLinks, paperReception, citations } from "@/db/schema";
 import { loadGraph2, CONCEPT_MIN_PAPERS } from "@/graph/query2";
 
 async function paperPage(db: Awaited<ReturnType<typeof createTestDb>>, paperId: string, slug: string, links: string[]) {
@@ -93,6 +93,32 @@ describe("loadGraph2", () => {
     await db.insert(edges).values({ srcId: pair[0], dstId: pair[1], type: "citation", weight: 1 });
     const g = await loadGraph2(db);
     expect(g.links.find((l) => l.type === "cites")!.directed).toBe(false);
+  });
+
+  it("cites 링크에 tier·grade가 실린다 (citations 조인)", async () => {
+    const db = await createTestDb();
+    const [neu] = await db.insert(papers).values({ title: "New", publicationDate: "2020-06", fields: ["LLM"] }).returning();
+    const [old] = await db.insert(papers).values({ title: "Old", publicationDate: "2017-06", fields: ["LLM"] }).returning();
+    const A = neu.id; const B = old.id;
+    const pair: [string, string] = A <= B ? [A, B] : [B, A];
+    await db.insert(citations).values({ citingId: A, citedId: B, tier: "load", grade: 2, origin: "local", status: "auto", signals: {} });
+    await db.insert(edges).values({ srcId: pair[0], dstId: pair[1], type: "citation", weight: 2 });
+    const g = await loadGraph2(db);
+    const link = g.links.find((l) => l.type === "cites")!;
+    expect(link).toMatchObject({ tier: "load", grade: 2, directed: true, source: A, target: B });
+  });
+
+  it("citations 행이 없는 citation 엣지는 tier:'nominal', grade:0으로 폴백한다", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(papers).values({ title: "A", publicationDate: "2019-01", fields: ["LLM"] }).returning();
+    const [b] = await db.insert(papers).values({ title: "B", publicationDate: "2021-01", fields: ["LLM"] }).returning();
+    const pair: [string, string] = a.id <= b.id ? [a.id, b.id] : [b.id, a.id];
+    await db.insert(edges).values({ srcId: pair[0], dstId: pair[1], type: "citation", weight: 1 });
+    // citations 행 없음 — 레거시/이관 전 상태
+    const g = await loadGraph2(db);
+    const link = g.links.find((l) => l.type === "cites")!;
+    expect(link.tier).toBe("nominal");
+    expect(link.grade).toBe(0);
   });
 
   it("semantic·wiki 엣지는 타입 그대로 무방향 통과한다", async () => {
