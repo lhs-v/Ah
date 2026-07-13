@@ -4,11 +4,19 @@
 export type Section = "intro" | "method" | "experiment" | "related" | "other";
 export type SectionMap = { start: number; section: Section }[]; // start 오름차순
 
-/** 마지막 'References' 헤딩의 직후 인덱스. 없으면 null. (역방향 탐색 — 본문 언급 오탐 방지) */
+/** 마지막 References 헤딩의 직후 인덱스. 없으면 null.
+ * 1차: 줄 시작 헤딩의 마지막 매치 — 본문 전방 언급·서지 내 후방 언급·부분열(cross-references)을 모두 배제.
+ * 2차 폴백: 추출물이 줄 구조를 잃은 경우 문서 후반(50%~)의 첫 단어경계 매치를 헤딩으로 간주
+ * (서지는 문서 끝에 살고, 후반의 첫 등장이 헤딩·그 뒤 등장은 서지 내 언급일 개연성). */
 export function locateReferences(fullText: string): number | null {
-  const idx = fullText.toLowerCase().lastIndexOf("references");
-  if (idx < 0) return null;
-  return idx + "references".length;
+  let last: RegExpMatchArray | null = null;
+  for (const m of fullText.matchAll(/^[ \t]*references\b/gim)) last = m;
+  if (last?.index != null) return last.index + last[0].length;
+  const tailStart = Math.floor(fullText.length / 2);
+  for (const m of fullText.matchAll(/(?<![\w-])references\b/gi)) {
+    if (m.index != null && m.index >= tailStart) return m.index + m[0].length;
+  }
+  return null;
 }
 
 /** 제목 지문: 하이픈 줄바꿈 접합 → 소문자 → 유니코드 결합부호·비영숫자 제거 → 공백 제거.

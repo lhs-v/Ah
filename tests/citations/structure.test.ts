@@ -11,6 +11,21 @@ describe("locateReferences — 마지막 References 헤딩 이후", () => {
   it("헤딩이 없으면 null", () => {
     expect(locateReferences("no refs section at all")).toBeNull();
   });
+  it("헤딩 이후 서지 본문의 'references' 재언급이 서지를 잘라먹지 않는다 (후방 오염)", () => {
+    const t = "Method...\nReferences\n[1] A. Title. 2020. See references above for details.";
+    const start = locateReferences(t)!;
+    expect(t.slice(start)).toContain("[1] A. Title");
+  });
+  it("부분열(cross-references)은 헤딩이 아니다", () => {
+    const t = "we use cross-references throughout the intro"; // 문서 전반부·헤딩 없음
+    expect(locateReferences(t)).toBeNull();
+  });
+  it("줄 구조를 잃은 추출물은 후반 폴백 — 문서 후반의 첫 매치를 헤딩으로", () => {
+    const filler = "x".repeat(200);
+    const t = `intro references early ${filler} references [1] B. Work. 2019. more references here`;
+    const start = locateReferences(t)!;
+    expect(t.slice(start)).toContain("[1] B. Work");
+  });
 });
 
 describe("normalizeFingerprint — 제목 지문", () => {
