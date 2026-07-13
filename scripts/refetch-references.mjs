@@ -1,0 +1,48 @@
+// S2 references 전량 재수집 — intents[]·isInfluential 백필 (스펙 §2.4·§2.8). 1.1s 페이싱(키 1rps).
+// 사용: node scripts/refetch-references.mjs
+import fs from "node:fs";
+import postgres from "postgres";
+
+const env = Object.fromEntries(
+  fs.readFileSync(".env.local", "utf8").split(/\r?\n/).filter((l) => l.includes("=") && !l.startsWith("#"))
+    .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim().replace(/^"|"$/g, "")]),
+);
+const sql = postgres(env.DATABASE_URL, { max: 1 });
+const KEY = env.S2_API_KEY ?? "";
+
+const rows = await sql`select id, s2_id from papers where s2_id is not null`;
+let ok = 0, empty = 0, fail = 0;
+for (const p of rows) {
+  try {
+    const res = await fetch(
+      `https://api.semanticscholar.org/graph/v1/paper/${p.s2_id}/references?fields=intents,isInfluential,citedPaper.paperId,citedPaper.externalIds&limit=1000`,
+      { headers: KEY ? { "x-api-key": KEY } : {} },
+    );
+    if (!res.ok) throw new Error(`S2 ${res.status}`);
+    const data = (await res.json())?.data ?? [];
+    const items = data
+      .filter((r) => r?.citedPaper?.paperId || r?.citedPaper?.externalIds?.ArXiv)
+      .map((r) => ({
+        paper_id: p.id,
+        cited_s2_id: r.citedPaper?.paperId ?? null,
+        cited_arxiv_id: r.citedPaper?.externalIds?.ArXiv ?? null,
+        intent: r.intents?.[0] ?? null,
+        intents: JSON.stringify(Array.isArray(r.intents) ? r.intents : []),
+        is_influential: !!r.isInfluential,
+      }));
+    await sql.begin(async (tx) => {
+      await tx`delete from paper_references where paper_id = ${p.id}`;
+      for (const it of items) {
+        await tx`insert into paper_references (paper_id, cited_s2_id, cited_arxiv_id, intent, intents, is_influential)
+                 values (${it.paper_id}, ${it.cited_s2_id}, ${it.cited_arxiv_id}, ${it.intent}, ${it.intents}::jsonb, ${it.is_influential})`;
+      }
+    });
+    items.length === 0 ? empty++ : ok++;
+  } catch (e) {
+    fail++;
+    console.error(p.id, String(e));
+  }
+  await new Promise((r) => setTimeout(r, 1100));
+}
+console.log(`재수집: 데이터 ${ok} · 빈 응답 ${empty}(S2 커버리지 공백 — 예상 ~10) · 실패 ${fail}`);
+await sql.end();
