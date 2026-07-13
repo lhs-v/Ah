@@ -1,7 +1,7 @@
 import { desc, eq, count } from "drizzle-orm";
 import Link from "next/link";
 import { db } from "@/db/client";
-import { papers, paperAuthors, authors } from "@/db/schema";
+import { papers, paperAuthors, authors, citations } from "@/db/schema";
 import { laneOfFields, OTHER_LANE } from "@/graph/lanes";
 import { laneHue } from "@/graph/view3";
 import UploadForm from "./upload-form";
@@ -30,6 +30,7 @@ export default async function Home() {
     .groupBy(paperAuthors.paperId);
   const firstOf = new Map(firstAuthors.map((a) => [a.paperId, a]));
   const countOf = new Map(authorCounts.map((c) => [c.paperId, Number(c.n)]));
+  const pendingReconcile = await db.select({ id: citations.citingId }).from(citations).where(eq(citations.status, "pending"));
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
@@ -37,6 +38,9 @@ export default async function Home() {
       <p style={{ fontSize: 13, marginTop: 0 }}>
         <Link href="/wiki">위키 →</Link>
         <Link href="/graph" style={{ marginLeft: 12 }}>그래프 →</Link>
+        <Link href="/reconcile" style={{ marginLeft: 12 }}>
+          인용 대사{pendingReconcile.length > 0 ? ` (${pendingReconcile.length})` : ""} →
+        </Link>
         <span style={{ marginLeft: 12, color: "#8a94ad" }}>논문 {rows.length}편</span>
       </p>
       <UploadForm />

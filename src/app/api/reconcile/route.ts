@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db/client";
 import { citations, papers } from "@/db/schema";
 import { rebuildEdgesForPaper } from "@/graph/edges";
@@ -12,7 +12,7 @@ export async function GET() {
   const rows = await db.select().from(citations).where(eq(citations.status, "pending"));
   const ids = [...new Set(rows.flatMap((r) => [r.citingId, r.citedId]))];
   const titleRows = ids.length
-    ? await db.select({ id: papers.id, title: papers.title }).from(papers)
+    ? await db.select({ id: papers.id, title: papers.title }).from(papers).where(inArray(papers.id, ids))
     : [];
   const titleOf = new Map(titleRows.map((p) => [p.id, p.title ?? "(제목 미상)"]));
   return NextResponse.json(
