@@ -25,11 +25,39 @@ const T_ANC = 0.15, T_DESC = 0.35, T_COHORT = 0.65, FADE = 0.15;
 // 임계 t에서 시작해 FADE 구간 선형으로 0→1
 const gate = (phase: number, t: number) => Math.max(0, Math.min(1, (phase - t) / FADE));
 
+// 점화 흐름 대시 1선분을 그린다. linkCanvasObject(가중≥3)와 onRenderFramePre의 extraFireLinks(가중<3)가
+// 같은 시각 언어를 쓰도록 유일한 그리기 본체 — 게이트(조상 0.15/후손 0.35)·offset(조상 −/후손 + 주기12)·
+// 색·대시([6,6])·reduced-motion 시 offset 0을 여기서 일괄 결정. 게이트 0이면 그리지 않음.
+function paintFireDash(
+  ctx: CanvasRenderingContext2D,
+  sx: number, sy: number, tx: number, ty: number,
+  kind: "anc" | "desc", weight: number, globalScale: number,
+  phase: number, reducedMotion: boolean,
+) {
+  const g = gate(phase, kind === "anc" ? T_ANC : T_DESC);
+  if (g <= 0) return;
+  const dir = kind === "anc" ? -1 : 1; // 조상 구심(offset 감소) · 후손 원심(증가)
+  const offset = reducedMotion ? 0 : dir * (((performance.now() / 1000) * 8) % 12);
+  ctx.save();
+  ctx.globalAlpha = g;
+  ctx.strokeStyle = kind === "anc" ? C.anc : C.desc;
+  ctx.lineWidth = Math.max(0.7, weight / 2 + 0.6) / globalScale;
+  ctx.setLineDash([6 / globalScale, 6 / globalScale]);
+  ctx.lineDashOffset = offset / globalScale;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(tx, ty);
+  ctx.stroke();
+  ctx.restore();
+}
+
 export default function Graph3Client({ graph }: { graph: Graph2 }) {
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
   const [selected, setSelected] = useState<G2Node | null>(null);
-  const [firePhase, setFirePhase] = useState(1); // 0→1 클릭 안무 진행도
+  // 클릭 안무 진행도(0→1). 캔버스 콜백에서만 읽히므로 state가 아닌 ref — 60fps setFirePhase 리렌더 제거.
+  // 애니메이션 중 리페인트는 autoPauseRedraw={false}가 보장(선택 열림+비reduced일 때).
+  const firePhaseRef = useRef(1);
 
   // 전역 도구 상태
   const [query, setQuery] = useState("");
@@ -71,19 +99,36 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
     const desc = new Set(lineageChain(selected.id, graph.links, "descendants", 4).flat());
     const cohort = cohortSet(selected.id, graph.nodes);
     const all = new Set<string>([selected.id, ...anc, ...desc]);
-    return { anc, desc, cohort, all, self: selected.id };
+    // 점화 잉크 완전성: fire 집합은 전체 cites(가중 무관)로 잡히는데 상시 잉크는 renderData(가중≥3)만
+    // 그린다 → 가중<3으로만 이어진 조상/후손은 노드만 켜지고 선이 없다. 그 누락분을 오버레이로 보충.
+    // renderData와 동일 술어(cites·weight≥3)로 "이미 그려질 쌍"을 키셋 대조 → 없는 것만 extraFireLinks.
+    const drawnPairs = new Set<string>();
+    for (const l of graph.links) {
+      if (l.type === "cites" && l.weight >= 3) drawnPairs.add(`${l.source}|${l.target}`);
+    }
+    const extraFireLinks: { sourceId: string; targetId: string; kind: "anc" | "desc"; weight: number }[] = [];
+    for (const l of graph.links) {
+      if (l.type !== "cites") continue;
+      const kind = fireLinkKind(l.source, l.target, anc, desc, selected.id);
+      if (!kind) continue;
+      if (drawnPairs.has(`${l.source}|${l.target}`)) continue; // 이미 상시 잉크로 그려짐
+      extraFireLinks.push({ sourceId: l.source, targetId: l.target, kind, weight: l.weight });
+    }
+    return { anc, desc, cohort, all, self: selected.id, extraFireLinks };
   }, [selected, graph]);
 
-  // 클릭 안무 진행도: 700ms 동안 phase 증가. reduced-motion이면 즉시 1(순차·흐름 없이 최종 상태 컷).
+  // 클릭 안무 진행도: 700ms 동안 phase 증가(ref만 갱신, 리렌더 없음). autoPauseRedraw={false}가
+  // 매 프레임 캔버스 자체 리페인트를 구동하므로 ref 값이 콜백에 반영된다.
+  // reduced-motion이면 rAF 없이 즉시 최종 상태(1)로 유지 — 순차·흐름 없이 최종 컷(현행 의미 보존).
   useEffect(() => {
     if (!selected) return;
-    if (reducedMotion) { setFirePhase(1); return; }
-    setFirePhase(0);
+    if (reducedMotion) { firePhaseRef.current = 1; return; }
+    firePhaseRef.current = 0;
     const start = performance.now();
     let raf = 0;
     const tick = (now: number) => {
       const p = Math.min(1, (now - start) / FIRE_MS);
-      setFirePhase(p);
+      firePhaseRef.current = p;
       if (p < 1) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -308,12 +353,23 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           if (fire && selected && selected.t != null) {
             const rc = timeToRadius(selected.t);
             if (rc != null) {
-              const g = gate(firePhase, T_COHORT);
+              const g = gate(firePhaseRef.current, T_COHORT);
               ctx.beginPath();
               ctx.arc(0, 0, rc, 0, 2 * Math.PI);
               ctx.strokeStyle = `rgba(255,255,255,${0.18 * g})`;
               ctx.lineWidth = 10 / globalScale;
               ctx.stroke();
+            }
+          }
+          // 점화 잉크 보충 오버레이: 가중<3이라 renderData에 없어 linkCanvasObject가 못 그리는 조상/후손 링크를
+          // 상시 흐름 대시와 동일한 시각 언어로 그린다(paintFireDash 공용). 시뮬은 손대지 않음 — 페인트만(§8).
+          // 라이브러리 링크/노드 층보다 아래에 깔리지만 같은 색·패턴이라 시각적으로 동질.
+          if (fire) {
+            for (const e of fire.extraFireLinks) {
+              const s = nodeById.get(e.sourceId) as (G2Node & { x?: number; y?: number }) | undefined;
+              const t = nodeById.get(e.targetId) as (G2Node & { x?: number; y?: number }) | undefined;
+              if (!s || !t || s.x == null || s.y == null || t.x == null || t.y == null) continue; // 미배치 가드
+              paintFireDash(ctx, s.x, s.y, t.x, t.y, e.kind, e.weight, globalScale, firePhaseRef.current, reducedMotion);
             }
           }
           ctx.globalAlpha = 1;
@@ -334,24 +390,9 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           if (!src || !tgt || src.x == null || tgt.x == null) return;
           const kind = fireLinkKind(src.id, tgt.id, fire.anc, fire.desc, fire.self);
           if (!kind) return;
-          // draw-on: 선을 자르지 않고 투명도 스윕(재계산 없음). 조상은 2악장(0.15~), 후손은 3악장(0.35~).
-          const g = gate(firePhase, kind === "anc" ? T_ANC : T_DESC);
-          if (g <= 0) return;
-          // 흐름 대시 offset: 카드 열린 동안 느리게 계속(A안). 조상 구심(감소)·후손 원심(증가).
-          // reduced-motion이면 정지(offset 0, 정적 대시). 항상 moveTo(source)→lineTo(target)로 그린다.
-          const dir = kind === "anc" ? -1 : 1; // 조상 구심(offset 감소) · 후손 원심(증가)
-          const offset = reducedMotion ? 0 : dir * (((performance.now() / 1000) * 8) % 12);
-          ctx.save();
-          ctx.globalAlpha = g;
-          ctx.strokeStyle = kind === "anc" ? C.anc : C.desc;
-          ctx.lineWidth = Math.max(0.7, (l.weight ?? 1) / 2 + 0.6) / globalScale;
-          ctx.setLineDash([6 / globalScale, 6 / globalScale]);
-          ctx.lineDashOffset = offset / globalScale;
-          ctx.beginPath();
-          ctx.moveTo(src.x, src.y);
-          ctx.lineTo(tgt.x, tgt.y);
-          ctx.stroke();
-          ctx.restore();
+          // draw-on: 선을 자르지 않고 투명도 스윕(재계산 없음). 대시·offset·게이트는 paintFireDash 공용
+          // (extraFireLinks 오버레이와 동일 시각 언어). 조상 구심(offset −)·후손 원심(+), reduced-motion 시 정지.
+          paintFireDash(ctx, src.x, src.y, tgt.x, tgt.y, kind, l.weight ?? 1, globalScale, firePhaseRef.current, reducedMotion);
         }}
         nodeCanvasObject={(n: G2Node & { x?: number; y?: number }, ctx: CanvasRenderingContext2D, globalScale: number) => {
           // 개념 노드는 버블(볼록 껍질)로 표현 — 점으로 그리지 않음 (스펙 §3)
@@ -366,10 +407,10 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           if (fire) {
             // 1악장: 비관련 먼저 디밍, 선택 노드 살짝 커지며 밝아짐. 2~4악장: 조상·후손·동시대 순차 등장.
             const isSelf = n.id === fire.self;
-            const gAnc = fire.anc.has(n.id) ? gate(firePhase, T_ANC) : 0;
-            const gDesc = fire.desc.has(n.id) ? gate(firePhase, T_DESC) : 0;
-            const gCohort = fire.cohort.has(n.id) && !fire.all.has(n.id) ? gate(firePhase, T_COHORT) : 0;
-            if (isSelf) { drawHue = "#ffffff"; alpha = 1; r *= 1 + 0.25 * firePhase; }
+            const gAnc = fire.anc.has(n.id) ? gate(firePhaseRef.current, T_ANC) : 0;
+            const gDesc = fire.desc.has(n.id) ? gate(firePhaseRef.current, T_DESC) : 0;
+            const gCohort = fire.cohort.has(n.id) && !fire.all.has(n.id) ? gate(firePhaseRef.current, T_COHORT) : 0;
+            if (isSelf) { drawHue = "#ffffff"; alpha = 1; r *= 1 + 0.25 * firePhaseRef.current; }
             else if (gAnc > 0) { drawHue = C.anc; alpha = 0.08 + 0.92 * gAnc; }
             else if (gDesc > 0) { drawHue = C.desc; alpha = 0.08 + 0.92 * gDesc; }
             else if (gCohort > 0) { alpha = 0.08 + 0.92 * gCohort; } // 동시대는 색 유지, 밝기만
