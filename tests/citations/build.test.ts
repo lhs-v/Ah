@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { buildCitationsForCorpus, surnameFromName } from "@/citations/build";
-import { papers, citations, citationMentions, paperReferences } from "@/db/schema";
+import { papers, citations, citationMentions, paperReferences, authors, paperAuthors } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 
 const A = "11111111-1111-1111-1111-111111111111"; // 신논문 (인용자)
@@ -75,5 +75,22 @@ describe("buildCitationsForCorpus — 탐지→기록→마커→티어 (§2.1~2
     await buildCitationsForCorpus(db);
     const [row] = await db.select().from(citations).where(eq(citations.citingId, A));
     expect(row.status).toBe("rejected"); // 거절 영구 억제 (§2.2)
+  });
+
+  it("퍼지(3층) 매치는 pending으로 적립된다 — 제안 큐 관통 (§2.2)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      { id: A, title: "New LLM", publicationDate: "2020-06", status: "ready",
+        fullText: "References\nVaswani, A., et al. Attentlon is a1l you need (OCR). 2017." },
+      { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", status: "ready" },
+    ]);
+    // 1저자 성 시드 — 퍼지 3층은 성+연도 동반 필수
+    const [au] = await db.insert(authors).values({ name: "Ashish Vaswani" }).returning();
+    await db.insert(paperAuthors).values({ paperId: B, authorId: au.id, position: 0 });
+    const report = await buildCitationsForCorpus(db);
+    const [row] = await db.select().from(citations).where(eq(citations.citingId, A));
+    expect(row).toMatchObject({ status: "pending", origin: "local" });
+    expect((row.signals as Record<string, unknown>).matchKey).toBe("fuzzy");
+    expect(report.pending).toBe(1);
   });
 });

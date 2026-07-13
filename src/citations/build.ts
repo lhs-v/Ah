@@ -109,36 +109,39 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
   const existing = await db.select({ citingId: citations.citingId, citedId: citations.citedId, status: citations.status }).from(citations);
   const decided = new Set(existing.filter((e) => e.status === "approved" || e.status === "rejected").map((e) => `${e.citingId}|${e.citedId}`));
 
-  for (const f of found) {
-    const pk = `${f.citing}|${f.cited}`;
-    if (decided.has(pk)) continue; // 거절 영구 억제·승인 신원 불변 (§2.2)
-    const sig = s2Signal.get(pk);
-    const sections = [...new Set(f.mentions.map((m) => m.section))];
-    const tierIn = {
-      influential: sig?.influential ?? false,
-      intents: sig?.intents ?? [],
-      mentionCount: f.mentions.length,
-      sections,
-      triangleImplied: tri.has(pk),
-    };
-    const t = decideTier(tierIn);
-    const status = f.certainty === "certain" ? "auto" : "pending";
-    await db
-      .insert(citations)
-      .values({
-        citingId: f.citing, citedId: f.cited, tier: t.tier, grade: t.grade,
-        signals: { ...tierIn, matchKey: f.matchKey, needsLlm: t.needsLlm },
-        origin: f.origin, status,
-      })
-      .onConflictDoUpdate({
-        target: [citations.citingId, citations.citedId],
-        set: { tier: t.tier, grade: t.grade, signals: { ...tierIn, matchKey: f.matchKey, needsLlm: t.needsLlm }, origin: f.origin, status },
-      });
-    await db.delete(citationMentions).where(and(eq(citationMentions.citingId, f.citing), eq(citationMentions.citedId, f.cited)));
-    if (f.mentions.length > 0) {
-      await db.insert(citationMentions).values(f.mentions.map((m) => ({ citingId: f.citing, citedId: f.cited, ord: m.ord, sentence: m.sentence.slice(0, 2000), section: m.section })));
+  // 전량 원자성 — 부분 커밋이 티어·멘션 어긋남을 만들지 않게(리포 tx 관례: edges·dedupe·decide)
+  await db.transaction(async (tx) => {
+    for (const f of found) {
+      const pk = `${f.citing}|${f.cited}`;
+      if (decided.has(pk)) continue; // 거절 영구 억제·승인 신원 불변 (§2.2)
+      const sig = s2Signal.get(pk);
+      const sections = [...new Set(f.mentions.map((m) => m.section))];
+      const tierIn = {
+        influential: sig?.influential ?? false,
+        intents: sig?.intents ?? [],
+        mentionCount: f.mentions.length,
+        sections,
+        triangleImplied: tri.has(pk),
+      };
+      const t = decideTier(tierIn);
+      const status = f.certainty === "certain" ? "auto" : "pending";
+      await tx
+        .insert(citations)
+        .values({
+          citingId: f.citing, citedId: f.cited, tier: t.tier, grade: t.grade,
+          signals: { ...tierIn, matchKey: f.matchKey, needsLlm: t.needsLlm },
+          origin: f.origin, status,
+        })
+        .onConflictDoUpdate({
+          target: [citations.citingId, citations.citedId],
+          set: { tier: t.tier, grade: t.grade, signals: { ...tierIn, matchKey: f.matchKey, needsLlm: t.needsLlm }, origin: f.origin, status },
+        });
+      await tx.delete(citationMentions).where(and(eq(citationMentions.citingId, f.citing), eq(citationMentions.citedId, f.cited)));
+      if (f.mentions.length > 0) {
+        await tx.insert(citationMentions).values(f.mentions.map((m) => ({ citingId: f.citing, citedId: f.cited, ord: m.ord, sentence: m.sentence.slice(0, 2000), section: m.section })));
+      }
+      if (status === "auto") report.auto++; else report.pending++;
     }
-    if (status === "auto") report.auto++; else report.pending++;
-  }
+  });
   return report;
 }
