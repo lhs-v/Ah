@@ -4,6 +4,12 @@ export function nodeRadius(degree: number): number {
   return 4 + Math.sqrt(Math.max(0, degree)) * 2.5;
 }
 
+/** 실제 영향력 스케일(§2.1): 4 + log10(1+인용수)×3.5, 상한 22. 미수확(null)은 구 degree 스케일 폴백. */
+export function nodeRadiusByCitations(citationCount: number | null, degree: number): number {
+  if (citationCount == null) return nodeRadius(degree);
+  return Math.min(22, 4 + Math.log10(1 + Math.max(0, citationCount)) * 3.5);
+}
+
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /**

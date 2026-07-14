@@ -10,7 +10,7 @@ import {
   routeCitationPath, taperWidths, projectToRing, tickLevels, type Pt,
 } from "@/graph/view3";
 import { LANES } from "@/graph/lanes";
-import { nodeRadius } from "@/graph/force-config";
+import { nodeRadiusByCitations } from "@/graph/force-config";
 import { LineageCard } from "./lineage-card";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
@@ -18,7 +18,6 @@ const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false 
 // 역할색: 조상 금(뿌리)·후손 청록(가지) — 분야 팔레트와 불겹침 유지(Multimodal은 #e07aa8로 재배정됨).
 // 금은 이정표 제거(2026-07-13 동결)로 조상 전용이 됐다 — "금 = 영향의 과거 방향" 단일 의미.
 const C = { bg: "#0b0e1a", ring: "rgba(90,102,144,0.14)", anc: "#ffd166", desc: "#4ececb" };
-const RECEPTION_GLOW_MAX = 30;
 const CACHE_KEY = "g3:coords";
 const LAST_VISIT_KEY = "g3:lastVisit";
 const FIRE_MS = 700; // 4악장 안무 총 길이 (스펙 §7)
@@ -283,7 +282,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
     fg.d3Force("charge", forceManyBody().strength(-30));
     fg.d3Force("center", null);
     fg.d3Force("radial", forceRadial((n: G2Node) => timeToRadius(n.t) ?? R_MAX, 0, 0).strength((n: G2Node) => (n.t != null ? 0.9 : 0.02)));
-    fg.d3Force("collide", forceCollide((n: G2Node) => nodeRadius(n.degree) + 3));
+    fg.d3Force("collide", forceCollide((n: G2Node) => nodeRadiusByCitations(n.citationCount, n.degree) + 3));
     fg.d3ReheatSimulation?.();
   }, [graph, fgReady, timeToRadius, sectors, cachedCoords]);
 
@@ -511,7 +510,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
                   ctx.stroke();
                   // 연도 태그: 드래그 노드 위쪽 오프셋에 기존 lit 라벨 시각 관례(sans-serif, /globalScale 스케일).
                   if (d.x != null && d.y != null) {
-                    const rr = nodeRadius(d.degree);
+                    const rr = nodeRadiusByCitations(d.citationCount, d.degree);
                     ctx.font = `${Math.max(10, 12 / globalScale)}px sans-serif`;
                     ctx.fillStyle = "rgba(235,240,255,0.9)";
                     ctx.textAlign = "center";
@@ -579,9 +578,10 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           // 개념 노드는 버블(볼록 껍질)로 표현 — 점으로 그리지 않음 (스펙 §3)
           if (n.kind === "concept") return;
           const x = n.x ?? 0, y = n.y ?? 0;
-          let r = nodeRadius(n.degree);
+          let r = nodeRadiusByCitations(n.citationCount, n.degree);
           if (n.id === hoverId) r *= 1.06; // §9-E 호버 어포던스: 커서 밑 노드 미세 확대(커서 스타일 변경은 범위 밖)
-          const glow = Math.min(1, n.reception / RECEPTION_GLOW_MAX);
+          // 표본 30 상한 가짜 스케일 → 실제 영향력 인용 log(§2.1). influential 미수확(null)은 발광 0.
+          const glow = Math.min(1, Math.log10(1 + (n.influentialCitationCount ?? 0)) / 4);
           const bright = Math.round(glow * 5) / 5;
           // 채움은 항상 분야색 — 점화 역할은 링이 말한다(채움 덮기 폐지: 점화 중에도 분야·수용 밝기 식별 유지)
           const drawHue = laneHue(n.lane);
@@ -646,7 +646,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           }
         }}
         nodePointerAreaPaint={(n: G2Node & { x?: number; y?: number }, color: string, ctx: CanvasRenderingContext2D) => {
-          const r = Math.max(12, nodeRadius(n.degree));
+          const r = Math.max(12, nodeRadiusByCitations(n.citationCount, n.degree));
           ctx.beginPath();
           ctx.arc(n.x ?? 0, n.y ?? 0, r, 0, 2 * Math.PI);
           ctx.fillStyle = color;

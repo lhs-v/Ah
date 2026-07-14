@@ -20,6 +20,8 @@ export type G2Node = {
   reception: number;
   org: string | null;
   createdAtMs: number; // 신생 글로우(lastVisit 대비) 판정용
+  citationCount: number | null; // §2.1 실제 인용수(S2). null=미수확. nodeRadiusByCitations 소비.
+  influentialCitationCount: number | null; // §2.1 영향력 인용수(S2). null=미수확. 발광 스케일 소비.
 };
 // cites: source=신논문(방향 도출, 동월은 directed=false) / concept: 논문→개념 / semantic·wiki: 무방향
 export type G2Link = {
@@ -51,6 +53,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         isMilestone: papers.isMilestone,
         org: papers.org,
         createdAt: papers.createdAt,
+        citationCount: papers.citationCount,
+        influentialCitationCount: papers.influentialCitationCount,
       })
       .from(papers),
     db.select().from(edges),
@@ -146,6 +150,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         reception: receptionMap.get(p.id) ?? 0,
         org: p.org,
         createdAtMs: p.createdAt.getTime(),
+        citationCount: p.citationCount ?? null,
+        influentialCitationCount: p.influentialCitationCount ?? null,
       };
     }),
     ...promoted.map(([concept, ids]) => ({
@@ -160,6 +166,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       reception: 0,
       org: null,
       createdAtMs: 0,
+      citationCount: null,
+      influentialCitationCount: null,
     })),
   ];
 
