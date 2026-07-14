@@ -151,7 +151,7 @@ export default function ViewerShell({
 
   return (
     <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-      <div style={{ flex: "1 1 65%", position: "relative", borderRight: "1px solid #ddd" }}>
+      <div style={{ flex: "1 1 65%", position: "relative", borderRight: "1px solid var(--border)" }}>
         <PdfViewer
           pdfUrl={`/api/papers/${paperId}/pdf`}
           highlights={items}
@@ -162,20 +162,20 @@ export default function ViewerShell({
       </div>
       <aside style={{ flex: "1 1 35%", overflowY: "auto", padding: "1rem" }}>
         <h3 style={{ marginTop: 0 }}>하이라이트 {items.length}개</h3>
-        {items.length === 0 && <p style={{ fontSize: 14, color: "#777" }}>본문에서 문구를 드래그해 하이라이트를 만들어 보세요.</p>}
+        {items.length === 0 && <p style={{ fontSize: 14, color: "var(--muted)" }}>본문에서 문구를 드래그해 하이라이트를 만들어 보세요.</p>}
         {items.map((h) => (
           <div
             key={h.id}
             onClick={() => { if (h.id !== selectedId) select(h.id); }}
             style={{
-              border: `1px solid ${h.id === selectedId ? "#f90" : "#ddd"}`,
+              border: `1px solid ${h.id === selectedId ? "var(--accent-gold)" : "var(--border)"}`,
               borderRadius: 6,
               padding: "0.5rem",
               marginBottom: "0.5rem",
               cursor: "pointer",
             }}
           >
-            <div style={{ fontSize: 13, background: "#fff7d6", padding: 4 }}>
+            <div style={{ fontSize: 13, background: "var(--surface)", padding: 4, borderRadius: 3 }}>
               p.{h.page} — {h.selectedText.length > 120 ? `${h.selectedText.slice(0, 120)}…` : h.selectedText}
             </div>
             <textarea
@@ -191,10 +191,10 @@ export default function ViewerShell({
               삭제
             </button>
             {savedAnswers.filter((a) => a.highlightId === h.id).map((a) => (
-              <div key={a.id} style={{ background: "#f0f7ff", borderRadius: 6, padding: "0.5rem", marginTop: 6, fontSize: 13 }}>
+              <div key={a.id} style={{ background: "var(--surface)", borderRadius: 6, padding: "0.5rem", marginTop: 6, fontSize: 13 }}>
                 <div style={{ fontWeight: 600 }}>Q. {a.question}</div>
                 <div style={{ whiteSpace: "pre-wrap", marginTop: 2 }}>{a.answer}</div>
-                <div style={{ fontSize: 11, color: "#999", marginTop: 4 }}>
+                <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 4 }}>
                   {a.provider}/{a.model}
                   <button onClick={(e) => { e.stopPropagation(); void removeAnswer(a.id); }} style={{ fontSize: 11, marginLeft: 8 }}>
                     삭제
@@ -205,9 +205,9 @@ export default function ViewerShell({
           </div>
         ))}
         {selected && (
-          <div style={{ borderTop: "2px solid #f90", paddingTop: "0.75rem", marginTop: "1rem" }}>
+          <div style={{ borderTop: "2px solid var(--accent-gold)", paddingTop: "0.75rem", marginTop: "1rem" }}>
             <h4 style={{ margin: 0 }}>AI에게 질문</h4>
-            <p style={{ fontSize: 12, color: "#777" }}>선택된 하이라이트: &quot;{selected.selectedText.slice(0, 60)}…&quot;</p>
+            <p style={{ fontSize: 12, color: "var(--muted)" }}>선택된 하이라이트: &quot;{selected.selectedText.slice(0, 60)}…&quot;</p>
             <textarea
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
@@ -217,11 +217,11 @@ export default function ViewerShell({
             <button disabled={asking || !question.trim()} onClick={() => void ask(selected)}>
               {asking ? "생각 중…" : "질문하기"}
             </button>
-            {error && <p style={{ color: "crimson", fontSize: 13 }}>{error}</p>}
+            {error && <p style={{ color: "#e05d5d", fontSize: 13 }}>{error}</p>}
             {answer && (
-              <div style={{ background: "#f6f8fa", borderRadius: 6, padding: "0.75rem", marginTop: 8 }}>
+              <div style={{ background: "var(--surface)", borderRadius: 6, padding: "0.75rem", marginTop: 8 }}>
                 <div style={{ whiteSpace: "pre-wrap", fontSize: 14 }}>{answer.text}</div>
-                <div style={{ fontSize: 11, color: "#999", marginTop: 6 }}>{answer.meta}</div>
+                <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 6 }}>{answer.meta}</div>
                 <button disabled={savingAnswer} onClick={() => void saveCurrentAnswer(selected)} style={{ fontSize: 12, marginTop: 6 }}>
                   {savingAnswer ? "저장 중…" : "이 답변을 하이라이트에 저장"}
                 </button>

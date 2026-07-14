@@ -10,18 +10,18 @@ export default async function GapsPage() {
   return (
     <main style={{ maxWidth: 800, margin: "0 auto", padding: "1rem" }}>
       <p style={{ fontSize: 13, marginTop: 0 }}>
-        <a href="/">← 라이브러리</a>
+        <a href="/" style={{ color: "var(--link)" }}>← 라이브러리</a>
       </p>
-      <h1 style={{ marginBottom: 4 }}>인용 빈틈</h1>
-      <p style={{ fontSize: 13, color: "#7683ab", marginTop: 0 }}>
+      <h1 style={{ marginBottom: 4, marginTop: 0 }}>인용 빈틈</h1>
+      <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
         코퍼스 논문들이 공통으로 인용하지만 아직 수집되지 않은 논문입니다.
       </p>
       {gaps.length === 0 ? (
-        <p style={{ color: "#7683ab" }}>빈틈이 없습니다(참고문헌 데이터가 아직 없을 수 있습니다).</p>
+        <p style={{ color: "var(--muted)" }}>빈틈이 없습니다(참고문헌 데이터가 아직 없을 수 있습니다).</p>
       ) : (
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
           <thead>
-            <tr style={{ borderBottom: "2px solid #1e2540", color: "#7683ab", textAlign: "left" }}>
+            <tr style={{ borderBottom: "2px solid var(--border)", color: "var(--muted)", textAlign: "left" }}>
               <th style={{ padding: "4px 8px" }}>#</th>
               <th style={{ padding: "4px 8px" }}>제목</th>
               <th style={{ padding: "4px 8px" }}>인용수</th>
@@ -35,21 +35,21 @@ export default async function GapsPage() {
               return (
                 <tr
                   key={g.citedS2Id ?? g.citedArxivId ?? i}
-                  style={{ borderBottom: "1px solid #1e2540" }}
+                  style={{ borderBottom: "1px solid var(--border)" }}
                 >
-                  <td style={{ padding: "6px 8px", color: "#7683ab" }}>{i + 1}</td>
+                  <td style={{ padding: "6px 8px", color: "var(--muted)" }}>{i + 1}</td>
                   <td style={{ padding: "6px 8px" }}>
-                    <span style={{ color: "#cbd2ea" }}>{g.citedTitle ?? "(제목 없음)"}</span>
+                    <span style={{ color: "var(--text)" }}>{g.citedTitle ?? "(제목 없음)"}</span>
                     {g.citedYear != null && (
-                      <span style={{ color: "#7683ab", marginLeft: 4 }}>({g.citedYear})</span>
+                      <span style={{ color: "var(--muted)", marginLeft: 4 }}>({g.citedYear})</span>
                     )}
                   </td>
-                  <td style={{ padding: "6px 8px", color: "#7683ab" }}>
+                  <td style={{ padding: "6px 8px", color: "var(--muted)" }}>
                     {g.citedCitationCount != null
                       ? g.citedCitationCount.toLocaleString()
                       : "—"}
                   </td>
-                  <td style={{ padding: "6px 8px", color: "#5ecb8a" }}>
+                  <td style={{ padding: "6px 8px", color: "var(--accent-teal)" }}>
                     {g.citers}편
                   </td>
                   <td style={{ padding: "6px 8px" }}>

@@ -24,16 +24,18 @@ export default function ReconcilePage() {
 
   return (
     <main style={{ maxWidth: 800, margin: "0 auto", padding: "1rem" }}>
-      <h1>인용 대사</h1>
-      <p style={{ fontSize: 13 }}><Link href="/">← 라이브러리</Link></p>
-      <p style={{ fontSize: 13, color: "#667" }}>
+      <p style={{ fontSize: 13, marginTop: 0 }}>
+        <Link href="/" style={{ color: "var(--link)" }}>← 라이브러리</Link>
+      </p>
+      <h1 style={{ marginTop: 0 }}>인용 대사</h1>
+      <p style={{ fontSize: 13, color: "var(--muted)" }}>
         퍼지 매칭(3층 키)만 여기로 온다 — 승인하면 지도에 반영되고, 거절은 영구 억제된다.
       </p>
       {error ? <p style={{ color: "#e05d5d" }}>목록을 불러오지 못했습니다.</p> : items === null ? <p>불러오는 중…</p> : items.length === 0 ? <p>대기 중인 제안이 없습니다.</p> : (
         items.map((it) => (
-          <article key={`${it.citingId}|${it.citedId}`} style={{ border: "1px solid #ddd", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>
+          <article key={`${it.citingId}|${it.citedId}`} style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>
             <div><strong>{it.citingTitle}</strong> → {it.citedTitle}</div>
-            <div style={{ fontSize: 12, color: "#777", margin: "6px 0" }}>근거: {it.signals.matchKey ?? "fuzzy"} · 발췌: "…{it.signals.excerpt ?? "(없음)"}…"</div>
+            <div style={{ fontSize: 12, color: "var(--muted)", margin: "6px 0" }}>근거: {it.signals.matchKey ?? "fuzzy"} · 발췌: "…{it.signals.excerpt ?? "(없음)"}…"</div>
             <button onClick={() => decide(it, true)} style={{ marginRight: 8 }}>승인</button>
             <button onClick={() => decide(it, false)}>거절</button>
           </article>

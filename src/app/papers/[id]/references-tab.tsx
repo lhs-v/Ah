@@ -4,48 +4,9 @@ import { useState } from "react";
 import Link from "next/link";
 import type { ReferenceRow } from "@/citations/references-view";
 import { CollectButton } from "@/app/collect-button";
+import { TierBadge } from "@/app/ui";
 
 const PAGE_SIZE = 30;
-
-/** 티어 뱃지 — lineage-card.tsx 동일 문법 재사용 (§3.1·§3.4) */
-function TierBadge({
-  tier,
-  grade,
-  mentionCount,
-}: {
-  tier: "load" | "nominal" | null;
-  grade: number;
-  mentionCount: number;
-}) {
-  return (
-    <>
-      {tier === "load" && (
-        <span
-          style={{
-            fontSize: 10,
-            color: "#ffd166",
-            border: "1px solid #6a5a2a",
-            borderRadius: 8,
-            padding: "0 5px",
-            marginLeft: 4,
-          }}
-        >
-          하중{grade > 1 ? ` ×${grade}` : ""}
-        </span>
-      )}
-      {tier === "nominal" && (
-        <span style={{ fontSize: 10, color: "#7683ab", marginLeft: 4 }}>
-          명목
-        </span>
-      )}
-      {mentionCount > 0 && (
-        <span style={{ fontSize: 10, color: "#8fa0d0", marginLeft: 4 }}>
-          본문 {mentionCount}회
-        </span>
-      )}
-    </>
-  );
-}
 
 /** 참고문헌 탭 — 3상태 렌더·[+수집] 버튼·더 보기. (§3.1) */
 export function ReferencesTab({
@@ -62,7 +23,7 @@ export function ReferencesTab({
 
   return (
     <div style={{ padding: "0 1rem 2rem" }}>
-      <h2 style={{ fontSize: 16, marginBottom: 8, color: "#cbd2ea" }}>
+      <h2 style={{ fontSize: 16, marginBottom: 8, color: "var(--text)" }}>
         참고문헌 {rows.length}
       </h2>
       <ol style={{ padding: 0, margin: 0, listStyle: "none" }}>
@@ -70,41 +31,44 @@ export function ReferencesTab({
           <li
             key={r.citedS2Id ?? r.citedArxivId ?? i}
             style={{
-              borderBottom: "1px solid #1e2540",
+              borderBottom: "1px solid var(--border)",
               padding: "6px 0",
               fontSize: 13,
-              color: r.state === "info_only" ? "#7683ab" : "#cbd2ea",
+              color: r.state === "info_only" ? "var(--muted)" : "var(--text)",
             }}
           >
             {r.state === "in_corpus" ? (
               <>
                 <Link
                   href={`/papers/${r.corpusPaperId}`}
-                  style={{ color: "#5b8cff" }}
+                  style={{ color: "var(--link)" }}
                 >
                   {r.citedTitle ?? "(제목 없음)"}
                 </Link>
                 {r.citedYear != null && (
-                  <span style={{ color: "#7683ab", marginLeft: 4 }}>
+                  <span style={{ color: "var(--muted)", marginLeft: 4 }}>
                     ({r.citedYear})
                   </span>
                 )}
+                {/* influential·sections는 ReferenceRow에 없음 — 기본값으로 보완 */}
                 <TierBadge
                   tier={r.tier}
                   grade={r.grade}
+                  influential={false}
                   mentionCount={r.mentionCount}
+                  sections={[]}
                 />
               </>
             ) : r.state === "collectable" ? (
               <>
                 <span>{r.citedTitle ?? "(제목 없음)"}</span>
                 {r.citedYear != null && (
-                  <span style={{ color: "#7683ab", marginLeft: 4 }}>
+                  <span style={{ color: "var(--muted)", marginLeft: 4 }}>
                     ({r.citedYear})
                   </span>
                 )}
                 {r.citedCitationCount != null && (
-                  <span style={{ color: "#7683ab", fontSize: 11, marginLeft: 4 }}>
+                  <span style={{ color: "var(--muted)", fontSize: 11, marginLeft: 4 }}>
                     인용 {r.citedCitationCount.toLocaleString()}
                   </span>
                 )}
@@ -144,9 +108,9 @@ export function ReferencesTab({
             fontSize: 13,
             padding: "4px 14px",
             borderRadius: 6,
-            border: "1px solid #3a4a6a",
+            border: "1px solid var(--border)",
             background: "none",
-            color: "#5b8cff",
+            color: "var(--link)",
             cursor: "pointer",
           }}
         >

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { TierBadge } from "@/app/ui";
 
 type Item = { id: string; title: string; publicationDate: string | null; intent: string | null; insight: string | null; tier: "load" | "nominal" | null; grade: number; influential: boolean; mentionCount: number; sections: string[] };
 type Lineage = { ancestors: Item[]; descendants: Item[]; wikiSlug: string | null };
@@ -38,10 +39,13 @@ export function LineageCard({
     <li key={it.id} style={{ marginBottom: 8, listStyle: "none" }}>
       <span style={{ color }}>{it.title}</span>
       {it.intent && <span style={{ fontSize: 11, opacity: 0.7 }}> · {it.intent}</span>}
-      {it.tier === "load" && <span style={{ fontSize: 10, color: "#ffd166", border: "1px solid #6a5a2a", borderRadius: 8, padding: "0 5px", marginLeft: 4 }}>하중{it.grade > 1 ? ` ×${it.grade}` : ""}</span>}
-      {it.influential && <span style={{ fontSize: 10, marginLeft: 4 }}>⚡영향력</span>}
-      {it.mentionCount > 0 && <span style={{ fontSize: 10, color: "#8fa0d0", marginLeft: 4 }}>본문 {it.mentionCount}회{it.sections.includes("method") ? "·방법§" : ""}</span>}
-      {it.tier === "nominal" && <span style={{ fontSize: 10, color: "#7683ab", marginLeft: 4 }}>명목</span>}
+      <TierBadge
+        tier={it.tier}
+        grade={it.grade}
+        influential={it.influential}
+        mentionCount={it.mentionCount}
+        sections={it.sections}
+      />
       {/* 동결 중엔 생성이 없으므로 "생성 중…" 문구 대신 빈 칸 — 있으면(재설계 후) 표시 */}
       {it.insight && <div style={{ fontSize: 12, opacity: 0.85 }}>{it.insight}</div>}
     </li>
@@ -51,19 +55,19 @@ export function LineageCard({
     <div
       style={{
         position: "absolute", top: 0, right: 0, zIndex: 3, width: 320, maxWidth: "90vw", height: "100%",
-        background: "rgba(12,16,32,0.96)", color: "#cbd2ea", padding: 16,
-        borderLeft: "1px solid #1e2540", overflowY: "auto", boxSizing: "border-box",
+        background: "rgba(12,16,32,0.96)", color: "var(--text)", padding: 16,
+        borderLeft: "1px solid var(--border)", overflowY: "auto", boxSizing: "border-box",
       }}
     >
-      <button onClick={onClose} style={{ float: "right", background: "none", border: "none", color: "#7683ab", fontSize: 20, cursor: "pointer" }}>×</button>
+      <button onClick={onClose} style={{ float: "right", background: "none", border: "none", color: "var(--muted)", fontSize: 20, cursor: "pointer" }}>×</button>
       <h3 style={{ marginTop: 0, paddingRight: 24 }}>{node.title}</h3>
       {/* 의도적 하드 네비게이션(<a>): 그래프를 떠나 논문/위키로 이동 — Next <Link> 아님 */}
       <div style={{ display: "flex", gap: 12, margin: "8px 0 16px" }}>
-        <a href={`/papers/${node.id}`} style={{ color: "#5b8cff", fontSize: 13 }}>논문 페이지 →</a>
+        <a href={`/papers/${node.id}`} style={{ color: "var(--link)", fontSize: 13 }}>논문 페이지 →</a>
         {lineage === null ? null : lineage.wikiSlug ? (
-          <a href={`/wiki/${encodeURIComponent(lineage.wikiSlug)}`} style={{ color: "#5ecb8a", fontSize: 13 }}>위키 →</a>
+          <a href={`/wiki/${encodeURIComponent(lineage.wikiSlug)}`} style={{ color: "var(--accent-teal)", fontSize: 13 }}>위키 →</a>
         ) : (
-          <span style={{ color: "#5ecb8a", fontSize: 13, opacity: 0.4 }}>위키 미생성</span>
+          <span style={{ color: "var(--accent-teal)", fontSize: 13, opacity: 0.4 }}>위키 미생성</span>
         )}
       </div>
       {error ? (
@@ -72,15 +76,15 @@ export function LineageCard({
         <p style={{ opacity: 0.5 }}>불러오는 중…</p>
       ) : (
         <>
-          <h4 style={{ color: "#ffd166", marginBottom: 6 }}>◀ 영향 받음 (조상)</h4>
+          <h4 style={{ color: "var(--accent-gold)", marginBottom: 6 }}>◀ 영향 받음 (조상)</h4>
           {lineage.ancestors.length ? (
-            <ul style={{ padding: 0, margin: 0 }}>{lineage.ancestors.map((a) => row(a, "#ffd166"))}</ul>
+            <ul style={{ padding: 0, margin: 0 }}>{lineage.ancestors.map((a) => row(a, "var(--accent-gold)"))}</ul>
           ) : (
             <p style={{ opacity: 0.4, fontSize: 13 }}>코퍼스 내 조상 없음</p>
           )}
-          <h4 style={{ color: "#4ececb", margin: "14px 0 6px" }}>영향 줌 (후손) ▶</h4>
+          <h4 style={{ color: "var(--accent-teal)", margin: "14px 0 6px" }}>영향 줌 (후손) ▶</h4>
           {lineage.descendants.length ? (
-            <ul style={{ padding: 0, margin: 0 }}>{lineage.descendants.map((d) => row(d, "#4ececb"))}</ul>
+            <ul style={{ padding: 0, margin: 0 }}>{lineage.descendants.map((d) => row(d, "var(--accent-teal)"))}</ul>
           ) : (
             <p style={{ opacity: 0.4, fontSize: 13 }}>코퍼스 내 후손 없음</p>
           )}

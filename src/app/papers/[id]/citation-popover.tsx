@@ -12,6 +12,7 @@
 import Link from "next/link";
 import type { ReferenceRow } from "@/citations/references-view";
 import { CollectButton } from "@/app/collect-button";
+import { TierBadge } from "@/app/ui";
 
 // 팝오버가 표현하는 매칭 결과 — link-layer가 계산해 넘긴다.
 export type PopoverMatch =
@@ -38,21 +39,6 @@ function place(anchor: PopoverState["anchor"]): { left: number; top: number } {
   return { left, top };
 }
 
-/** 티어 뱃지 — lineage-card.tsx / references-tab.tsx 동일 문법 (§3.4). */
-function TierBadge({ tier, grade, mentionCount }: { tier: "load" | "nominal" | null; grade: number; mentionCount: number }) {
-  return (
-    <>
-      {tier === "load" && (
-        <span style={{ fontSize: 10, color: "#ffd166", border: "1px solid #6a5a2a", borderRadius: 8, padding: "0 5px", marginLeft: 4 }}>
-          하중{grade > 1 ? ` ×${grade}` : ""}
-        </span>
-      )}
-      {tier === "nominal" && <span style={{ fontSize: 10, color: "#7683ab", marginLeft: 4 }}>명목</span>}
-      {mentionCount > 0 && <span style={{ fontSize: 10, color: "#8fa0d0", marginLeft: 4 }}>본문 {mentionCount}회</span>}
-    </>
-  );
-}
-
 /** 원문(arXiv abs 또는 openAccess URL) 링크 — 있으면. */
 function sourceHref(row: ReferenceRow): string | null {
   if (row.citedArxivId) return `https://arxiv.org/abs/${row.citedArxivId}`;
@@ -64,9 +50,9 @@ const btnStyle: React.CSSProperties = {
   fontSize: 12,
   padding: "2px 10px",
   borderRadius: 6,
-  border: "1px solid #3a4a6a",
+  border: "1px solid var(--border)",
   background: "none",
-  color: "#5b8cff",
+  color: "var(--link)",
   cursor: "pointer",
   textDecoration: "none",
 };
@@ -82,8 +68,8 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
     maxHeight: "60vh",
     overflowY: "auto",
     background: "rgba(12,16,32,0.98)",
-    color: "#cbd2ea",
-    border: "1px solid #26304e",
+    color: "var(--text)",
+    border: "1px solid var(--border)",
     borderRadius: 10,
     boxShadow: "0 8px 32px rgba(0,0,0,0.5)",
     padding: 14,
@@ -95,7 +81,7 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
     <button
       onClick={onClose}
       aria-label="닫기"
-      style={{ position: "absolute", top: 6, right: 8, background: "none", border: "none", color: "#7683ab", fontSize: 18, cursor: "pointer", lineHeight: 1 }}
+      style={{ position: "absolute", top: 6, right: 8, background: "none", border: "none", color: "var(--muted)", fontSize: 18, cursor: "pointer", lineHeight: 1 }}
     >
       ×
     </button>
@@ -106,8 +92,8 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
     return (
       <div style={shell} data-citation-popover>
         {closeBtn}
-        <div style={{ fontSize: 11, color: "#7683ab", marginBottom: 6 }}>식별 불가</div>
-        <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.5, color: "#aeb8d6" }}>
+        <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 6 }}>식별 불가</div>
+        <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.5, color: "var(--text)" }}>
           {state.match.rawText || "참고문헌 항목을 인식하지 못했습니다."}
         </div>
       </div>
@@ -125,15 +111,16 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
         <>
           <div style={{ fontWeight: 600, paddingRight: 20, lineHeight: 1.4 }}>
             {title}
-            <span style={{ color: "#7683ab", fontWeight: 400 }}>{year}</span>
-            <TierBadge tier={row.tier} grade={row.grade} mentionCount={row.mentionCount} />
+            <span style={{ color: "var(--muted)", fontWeight: 400 }}>{year}</span>
+            {/* influential·sections는 ReferenceRow에 없음 — 기본값으로 보완 */}
+            <TierBadge tier={row.tier} grade={row.grade} influential={false} mentionCount={row.mentionCount} sections={[]} />
           </div>
           <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
             <Link href={`/papers/${row.corpusPaperId}`} style={btnStyle}>
               논문 보기
             </Link>
             {/* Task 8이 /graph?focus= 를 구현 예정 — 링크만 걸어둔다(§3.4 연동). */}
-            <Link href={`/graph?focus=${row.corpusPaperId}`} style={{ ...btnStyle, borderColor: "#6a5a2a", color: "#ffd166" }}>
+            <Link href={`/graph?focus=${row.corpusPaperId}`} style={{ ...btnStyle, borderColor: "#6a5a2a", color: "var(--accent-gold)" }}>
               지도에서 점화
             </Link>
           </div>
@@ -142,13 +129,13 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
         <>
           <div style={{ fontWeight: 600, paddingRight: 20, lineHeight: 1.4 }}>
             {title}
-            <span style={{ color: "#7683ab", fontWeight: 400 }}>{year}</span>
+            <span style={{ color: "var(--muted)", fontWeight: 400 }}>{year}</span>
           </div>
           {row.citedAuthors.length > 0 && (
-            <div style={{ fontSize: 12, color: "#8a94ad", marginTop: 3 }}>{row.citedAuthors.slice(0, 6).join(", ")}</div>
+            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>{row.citedAuthors.slice(0, 6).join(", ")}</div>
           )}
           {row.citedCitationCount != null && (
-            <div style={{ fontSize: 12, color: "#7683ab", marginTop: 3 }}>인용 {row.citedCitationCount.toLocaleString()}</div>
+            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>인용 {row.citedCitationCount.toLocaleString()}</div>
           )}
           <div style={{ display: "flex", gap: 8, marginTop: 10, alignItems: "center" }}>
             <CollectButton
@@ -164,17 +151,17 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
       ) : (
         // info_only — 실체 표시만(수집 불가).
         <>
-          <div style={{ fontWeight: 600, paddingRight: 20, lineHeight: 1.4, color: "#aeb8d6" }}>
+          <div style={{ fontWeight: 600, paddingRight: 20, lineHeight: 1.4, color: "var(--text)" }}>
             {title}
-            <span style={{ color: "#7683ab", fontWeight: 400 }}>{year}</span>
+            <span style={{ color: "var(--muted)", fontWeight: 400 }}>{year}</span>
           </div>
           {row.citedAuthors.length > 0 && (
-            <div style={{ fontSize: 12, color: "#8a94ad", marginTop: 3 }}>{row.citedAuthors.slice(0, 6).join(", ")}</div>
+            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>{row.citedAuthors.slice(0, 6).join(", ")}</div>
           )}
           {row.citedCitationCount != null && (
-            <div style={{ fontSize: 12, color: "#7683ab", marginTop: 3 }}>인용 {row.citedCitationCount.toLocaleString()}</div>
+            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>인용 {row.citedCitationCount.toLocaleString()}</div>
           )}
-          <div style={{ fontSize: 11, color: "#5a6486", marginTop: 8 }}>수집 가능한 원천이 없습니다(식별자·OA PDF 부재).</div>
+          <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 8 }}>수집 가능한 원천이 없습니다(식별자·OA PDF 부재).</div>
         </>
       )}
     </div>

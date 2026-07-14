@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { db } from "@/db/client";
 import { topAuthors } from "@/graph/top-authors";
 import { LANES } from "@/graph/lanes";
@@ -10,7 +11,7 @@ function AuthorTable({ rows }: { rows: TopAuthorRow[] }) {
   return (
     <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
       <thead>
-        <tr style={{ color: "#61708f", textAlign: "left", borderBottom: "1px solid #e2e5ec" }}>
+        <tr style={{ color: "var(--muted)", textAlign: "left", borderBottom: "1px solid var(--border)" }}>
           <th style={{ padding: "4px 8px", width: 32 }}>#</th>
           <th style={{ padding: "4px 8px" }}>이름</th>
           <th style={{ padding: "4px 8px", textAlign: "right" }}>논문 수</th>
@@ -20,19 +21,19 @@ function AuthorTable({ rows }: { rows: TopAuthorRow[] }) {
       </thead>
       <tbody>
         {rows.map((row, i) => (
-          <tr key={row.authorId} style={{ borderBottom: "1px solid #f0f2f5" }}>
-            <td style={{ padding: "4px 8px", color: "#8a94ad" }}>{i + 1}</td>
+          <tr key={row.authorId} style={{ borderBottom: "1px solid var(--border)" }}>
+            <td style={{ padding: "4px 8px", color: "var(--muted)" }}>{i + 1}</td>
             <td style={{ padding: "4px 8px" }}>
               {row.name}
               {!row.s2AuthorId && (
-                <span style={{ marginLeft: 6, fontSize: 11, color: "#b0b8cc" }}>미정규화</span>
+                <span style={{ marginLeft: 6, fontSize: 11, color: "var(--muted)" }}>미정규화</span>
               )}
             </td>
             <td style={{ padding: "4px 8px", textAlign: "right" }}>{row.papers}</td>
-            <td style={{ padding: "4px 8px", textAlign: "right", color: "#61708f" }}>
+            <td style={{ padding: "4px 8px", textAlign: "right", color: "var(--muted)" }}>
               {row.hIndex ?? "—"}
             </td>
-            <td style={{ padding: "4px 8px", textAlign: "right", color: "#61708f" }}>
+            <td style={{ padding: "4px 8px", textAlign: "right", color: "var(--muted)" }}>
               {row.citationCount != null ? row.citationCount.toLocaleString() : "—"}
             </td>
           </tr>
@@ -47,8 +48,11 @@ export default async function AuthorsPage() {
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
-      <h1 style={{ marginBottom: 4 }}>저자 Top 10</h1>
-      <p style={{ fontSize: 13, marginTop: 0, color: "#61708f" }}>
+      <p style={{ fontSize: 13, marginTop: 0 }}>
+        <Link href="/" style={{ color: "var(--link)" }}>← 라이브러리</Link>
+      </p>
+      <h1 style={{ marginBottom: 4, marginTop: 0 }}>저자 Top 10</h1>
+      <p style={{ fontSize: 13, marginTop: 0, color: "var(--muted)" }}>
         코퍼스 내 논문 수 기준 상위 저자 · 동률은 총 인용 수 우선
       </p>
 
