@@ -42,7 +42,15 @@ export const papers = pgTable("papers", {
 
 export const authors = pgTable("authors", {
   id: uuid("id").primaryKey().defaultRandom(),
-  name: text("name").notNull().unique(),
+  // §2.2 정체성 = s2AuthorId(unique, null 허용 — S2 미매칭 저자는 name 기반 잔존).
+  // name unique는 해제: 동명이인은 s2AuthorId로 갈라진다. 표기 변형은 aliases에 흡수.
+  name: text("name").notNull(),
+  s2AuthorId: text("s2_author_id").unique(),
+  aliases: jsonb("aliases").$type<string[]>().notNull().default([]),
+  hIndex: integer("h_index"),
+  paperCount: integer("paper_count"),
+  citationCount: integer("citation_count"),
+  authorFetchedAt: timestamp("author_fetched_at"),
 });
 
 export const paperAuthors = pgTable(

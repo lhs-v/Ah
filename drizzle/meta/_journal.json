@@ -71,6 +71,13 @@
       "when": 1783997775004,
       "tag": "0009_living_vindicator",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1783998690482,
+      "tag": "0010_flat_zombie",
+      "breakpoints": true
     }
   ]
 }

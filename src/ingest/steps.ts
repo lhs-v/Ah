@@ -1,12 +1,13 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { eq, and, ne } from "drizzle-orm";
-import { papers, authors, paperAuthors, ingestJobs, paperReception, paperReferences } from "@/db/schema";
+import { papers, paperAuthors, ingestJobs, paperReception, paperReferences } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { extractPdfText, stripNul } from "./extract";
 import { resolveMetadata } from "./resolve";
 import { s2CitationContexts, s2References, type ReceptionItem, type ReferenceItem } from "./semantic-scholar";
 import type { PaperMeta } from "./semantic-scholar";
+import { resolveAuthor } from "./authors";
 import { mergePaperPair } from "@/corpus/dedupe";
 import { embed as embedText } from "@/embeddings/model";
 import { upsertEmbedding } from "@/embeddings/store";
@@ -105,21 +106,16 @@ export function makeSteps(
           s2Id: meta.s2Id,
         })
         .where(eq(papers.id, paperId));
+      // §2.2 저자 정체성 해소 — s2AuthorId 우선(name unique 해제로 구 upsert는 파손). 전량 교체:
+      // 해당 논문 paperAuthors 삭제 후 재삽입해 재수확 시 position·소속 갱신을 보장한다.
+      const authorIds: string[] = [];
+      for (const a of meta.authors) authorIds.push(await resolveAuthor(db, { name: a.name, authorId: a.authorId }));
+      await db.delete(paperAuthors).where(eq(paperAuthors.paperId, paperId));
       for (const [i, a] of meta.authors.entries()) {
-        const [author] = await db
-          .insert(authors)
-          .values({ name: a.name })
-          .onConflictDoUpdate({ target: authors.name, set: { name: a.name } })
-          .returning();
         await db
           .insert(paperAuthors)
-          .values({
-            paperId,
-            authorId: author.id,
-            position: i,
-            affiliation: a.affiliation,
-          })
-          .onConflictDoNothing();
+          .values({ paperId, authorId: authorIds[i], position: i, affiliation: a.affiliation })
+          .onConflictDoNothing(); // 동일 저자 중복 표기 방어(같은 논문에 두 번)
       }
       // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 embed 잡 중복 생성 방지
       await db.insert(ingestJobs).values({ paperId, step: "embed" });
