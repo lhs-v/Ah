@@ -47,6 +47,10 @@ export type ReaderApi = {
   pageSizeAt1(n: number): ReturnType<PdfDocHandle["pageSizeAt1"]>;
   /** 페이지 n 상단 기준 yRatio(0~1) 위치로 스크롤(참조 App.jumpToPage 동형). */
   scrollToPage(n: number, yRatio?: number): void;
+  /** 뷰포트 비율만큼 위/아래로 부드럽게 스크롤(단축키 J/K — 참조 shortcuts.js scrollBy 동형). */
+  scrollByViewport(dir: 1 | -1): void;
+  /** 현재 화면 최상단 근처의 페이지(1-베이스). 단축키 ←/→ 기준·스크롤스파이 폴백. */
+  currentPage(): number;
 };
 
 type PageEls = {
@@ -65,10 +69,14 @@ export default function Reader({
   pdfUrl,
   onReady,
   onPageRendered,
+  onScrollProgress,
 }: {
   pdfUrl: string;
   onReady?: (api: ReaderApi) => void;
   onPageRendered?: (pageNum: number, info: PageRenderInfo) => void;
+  // 스크롤 진행 콜백(§3.6 Task 6) — 진행바·이어읽기 저장·스크롤스파이의 단일 원천.
+  // ratio = scrollTop/(scrollHeight−clientHeight) 0~1, page = 최상단 근처 페이지(1-베이스).
+  onScrollProgress?: (ratio: number, page: number) => void;
 }) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const pagesHostRef = useRef<HTMLDivElement | null>(null);
@@ -81,6 +89,8 @@ export default function Reader({
   const lastScrollRV = useRef(0);
   const onPageRenderedRef = useRef(onPageRendered);
   onPageRenderedRef.current = onPageRendered;
+  const onScrollProgressRef = useRef(onScrollProgress);
+  onScrollProgressRef.current = onScrollProgress;
 
   const [numPages, setNumPages] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -100,6 +110,32 @@ export default function Reader({
     const scale = scaleRef.current;
     return sizesRef.current.map((s) => s.height * scale);
   }, []);
+
+  // 현재 화면 최상단 근처 페이지(1-베이스) — visibleWindow의 첫 가시 페이지 + pad 보정.
+  // scrollTop+100 기준(참조 toc.updateActive의 topPos 관례)으로 "지나친" 페이지를 고른다.
+  const currentPageOf = useCallback((): number => {
+    if (numPages === 0) return 1;
+    const scroller = scrollerRef.current;
+    const top = (scroller?.scrollTop ?? 0) + 100;
+    const tops = pageTops();
+    const heights = pageHeights();
+    let page = 1;
+    for (let i = 0; i < numPages; i++) {
+      if (tops[i] <= top) page = i + 1;
+      else break;
+    }
+    return page;
+  }, [numPages, pageTops, pageHeights]);
+
+  // 스크롤 진행(ratio·page)을 콜백으로 방출(진행바·이어읽기 저장·스크롤스파이 공통 원천).
+  const emitProgress = useCallback(() => {
+    const cb = onScrollProgressRef.current;
+    const scroller = scrollerRef.current;
+    if (!cb || !scroller) return;
+    const max = scroller.scrollHeight - scroller.clientHeight;
+    const ratio = max > 0 ? Math.min(1, Math.max(0, scroller.scrollTop / max)) : 0;
+    cb(ratio, currentPageOf());
+  }, [currentPageOf]);
 
   // 한 페이지(1-베이스 n)를 캔버스+텍스트레이어로 렌더하고 오버레이 슬롯을 알린다.
   const renderOne = useCallback(async (n: number) => {
@@ -262,8 +298,16 @@ export default function Reader({
           const top = els.wrapper.offsetTop + els.wrapper.offsetHeight * yRatio - 40;
           scroller.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
         },
+        scrollByViewport: (dir) => {
+          const scroller = scrollerRef.current;
+          if (!scroller) return;
+          // 참조 shortcuts.js: clientHeight*0.82(맥락 유지 위해 한 화면보다 조금 덜).
+          scroller.scrollBy({ top: dir * scroller.clientHeight * 0.82, behavior: "smooth" });
+        },
+        currentPage: () => currentPageOf(),
       };
       onReady(api);
+      emitProgress(); // 초기 진행(홈 이어읽기 저장이 곧바로 최신값을 갖도록)
     }
     // computeScale/syncVisible는 안정 콜백(refs·numPages만 참조). numPages·ready·onReady로만 재실행.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -278,10 +322,11 @@ export default function Reader({
       if (now - lastScrollRV.current < SCROLL_THROTTLE) return;
       lastScrollRV.current = now;
       syncVisible();
+      emitProgress(); // 진행바·이어읽기 저장·스크롤스파이(§3.6 Task 6)
     }
     scroller.addEventListener("scroll", onScroll, { passive: true });
     return () => scroller.removeEventListener("scroll", onScroll);
-  }, [syncVisible]);
+  }, [syncVisible, emitProgress]);
 
   // ---------------- 리사이즈 → 폭 맞춤 재계산·전 페이지 재렌더 ----------------
   useEffect(() => {
