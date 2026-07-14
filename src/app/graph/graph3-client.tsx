@@ -46,9 +46,9 @@ const GEN_STEP = 0.06, GEN_DUR = 0.20;
 // 깊이 인덱스 안전 헬퍼(깊이 4 초과·0 이하 방어) — GEN_DECAY 접근 단일 지점.
 const genDecay = (depth: number) => GEN_DECAY[Math.max(0, Math.min(GEN_DECAY.length - 1, depth - 1))];
 
-// 상시 잉크 = 하중 티어 인용의 라우팅된 나이테 경로(§3.1). 이 함수가 상시 잉크와 fire 참여 링크의
-// 유일한 그리기 본체(linkCanvasObject) — 시각 언어를 하나로 묶는다. 명목은 그리지 않는다(§3.3 개정: 카드 뱃지 전용).
-// s=인용자(신·바깥·큰 r), t=피인용(구·안·작은 r). routeCitationPath는 rs≥rt 전제라 방향 준수 필수.
+// ⚠️ DEAD(E-2 Task 6): 나이테 라우팅 잉크(routeCitationPath 기반)는 줌별 LOD(번들→나선)로 교체됨.
+// paintCitationPath·routeCache·WIDTHS_*·GRADE_ALPHA·routeCitationPath/taperWidths import는 미사용 —
+// 플랜대로 Task 11에서 view3 export 미참조 확인 후 일괄 제거(지금은 남겨둠).
 const SEG = 6; // 테이퍼 표준 6분절(§3.2)
 
 // P-1: 라우트 캐시 — 노드가 움직이면(드래그·시뮬 tick) 좌표 반올림 키가 바뀌어 자연 무효화된다.
@@ -124,6 +124,55 @@ function paintCitationPath(
   ctx.restore();
 }
 
+// L2 개별 나선 간선(E-2 §1.3): spiralPath 2차 베지어를 SPIRAL_SEG로 샘플해 꼬리→머리 알파 그라데이션으로 스트로크.
+// s=citing(바깥·꼬리), t=cited(안·머리). 알파 0.15(citing)→0.75(cited). 두께 0.6+0.5*grade.
+// role(fire 참여)이면 역할색(금/청)·알파 승격, 아니면 상시 잉크색. progress<1이면 앞(꼬리)에서부터 노출.
+const SPIRAL_SEG = 16;
+const bezier2 = (p0: number, p1: number, p2: number, u: number) => {
+  const m = 1 - u;
+  return m * m * p0 + 2 * m * u * p1 + u * u * p2;
+};
+function paintSpiralEdge(
+  ctx: CanvasRenderingContext2D,
+  s: Pt, t: Pt, globalScale: number,
+  o: { grade: number; role?: "anc" | "desc" | null; progress?: number; dashPhase?: number | null; alphaScale?: number; promoted?: boolean },
+) {
+  const { c } = spiralPath(s, t);
+  const grade = Math.max(1, Math.min(3, o.grade));
+  const width = (0.6 + 0.5 * grade) / globalScale;
+  const color = o.role ? (o.role === "anc" ? C.anc : C.desc) : "rgba(235,225,200,1)";
+  const upto = o.progress == null ? 1 : Math.max(0, Math.min(1, o.progress));
+  if (upto <= 0) return;
+  const aScale = o.alphaScale ?? 1;
+  // 알파 범위: 상시 0.15→0.75. role(점화)은 상단 승격, 호버/드래그 승격은 0.8 상한.
+  const aTail = 0.15, aHeadBase = 0.75;
+  const aHead = o.promoted ? 0.85 : aHeadBase;
+  ctx.save();
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.lineWidth = width;
+  ctx.strokeStyle = color;
+  if (o.dashPhase != null) {
+    ctx.setLineDash([6 / globalScale, 6 / globalScale]);
+    ctx.lineDashOffset = o.dashPhase / globalScale;
+  }
+  // 샘플 점 사전계산 후 구간별 알파 스트로크(꼬리→머리). 곡선 그라데이션을 다중 스트로크로 근사.
+  let px = s.x, py = s.y;
+  for (let i = 1; i <= SPIRAL_SEG; i++) {
+    const u = (i / SPIRAL_SEG) * upto;
+    const x = bezier2(s.x, c.x, t.x, u);
+    const y = bezier2(s.y, c.y, t.y, u);
+    const a = aTail + (aHead - aTail) * (i / SPIRAL_SEG);
+    ctx.globalAlpha = (o.role ? Math.min(1, a + 0.2) : a) * aScale;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+    px = x; py = y;
+  }
+  ctx.restore();
+}
+
 export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2; initialFocusId?: string }) {
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
@@ -155,6 +204,17 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   );
   useEffect(() => {
     localStorage.setItem(LAST_VISIT_KEY, String(Date.now()));
+  }, []);
+
+  // 단축키 G: 계보만 남기기 토글(Task 6). 입력 필드 포커스 중엔 무시(검색 타이핑 방해 금지).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      if (e.key === "g" || e.key === "G") { e.preventDefault(); setLineageOnly((v) => !v); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
   const growth = useMemo(() => {
     if (lastVisit === 0) return null;
@@ -289,8 +349,23 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     return m;
   }, [graph]);
 
+  // L0 엣지 번들(§1.3): 하중 인용을 노드 Area 쌍으로 집계 → 두께 2*log2(1+n). 프레임 루프가 소비(각도는 layout.areas).
+  const bundles = useMemo(() => {
+    const areaOfNode = (id: string) => layout.pos.get(id)?.area ?? null;
+    const links: { sourceArea: string; targetArea: string }[] = [];
+    for (const l of graph.links) {
+      if (l.type !== "cites" || l.tier !== "load") continue;
+      const sa = areaOfNode(l.source), ta = areaOfNode(l.target);
+      if (!sa || !ta) continue;
+      links.push({ sourceArea: sa, targetArea: ta });
+    }
+    return bundleGroups(links); // [{pair, n, width}]
+  }, [graph, layout]);
+
   // Area 격리(§1.5): Area 라벨 클릭 토글 — dimSet과 동일 감쇠 문법. 선택 Area 밖 노드 디밍.
   const [areaIsolate, setAreaIsolate] = useState<string | null>(null);
+  // 계보만 남기기(§1.4·Task 6): 점화 중 dimSet 밖 노드를 반경 40%·알파 0.15로 수축(위치 불변=layout 불변, 렌더 전용).
+  const [lineageOnly, setLineageOnly] = useState(false);
 
   // 회전 3층 상태(캔버스 콜백 전용 ref — 리렌더 없이 프레임에서 누적).
   const bgRotRef = useRef(0);          // 배경·코어 회전각(누적)
@@ -460,16 +535,18 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     }
     const sceneRot = reducedMotion ? 0 : sceneRotRef.current;
     const dragId = dragIdRef.current;
-    const firePhase = firePhaseRef.current;
+    // 계보만 남기기(Task 6): 점화 중 계보(fire.all) 밖 노드는 반경 40%로 수축(위치=각도 불변).
+    const contract = !!fire && lineageOnly;
     for (const n of graph.nodes as (G2Node & { x?: number; y?: number; fx?: number; fy?: number })[]) {
       if (n.id === dragId) continue; // 드래그 핀 우선(onNodeDrag가 fx/fy 관리)
       const p = layout.pos.get(n.id);
       if (!p) continue;
       const a = p.baseAngle + sceneRot;
-      let x = Math.cos(a) * p.baseRadius;
-      let y = Math.sin(a) * p.baseRadius;
-      // 미세 진동: 점화 중 해당 노드(anc/desc/self/cohort)는 제외 — 링 표시 안정.
       const inFire = fire ? (fire.all.has(n.id) || fire.cohort.has(n.id)) : false;
+      const rad = contract && !inFire ? p.baseRadius * 0.4 : p.baseRadius; // 수축은 반경만(각도 보존)
+      let x = Math.cos(a) * rad;
+      let y = Math.sin(a) * rad;
+      // 미세 진동: 점화 중 해당 노드(anc/desc/self/cohort)는 제외 — 링 표시 안정.
       if (!reducedMotion && !inFire) {
         const j = jitters.get(n.id);
         if (j) { const o = jitterAt(j, nowMs); x += o.dx; y += o.dy; }
@@ -553,6 +630,18 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             </button>
           ))}
         </div>
+        {/* 계보만 남기기(§1.4·Task 6): 점화 중 계보 밖 노드 수축. 단축키 G. 활성 시 청록 토큰 강조. */}
+        <button
+          onClick={() => setLineageOnly((v) => !v)}
+          style={{
+            ...btn, width: "100%", marginTop: 4,
+            background: lineageOnly ? "#123a38" : btn.background,
+            border: `1px solid ${lineageOnly ? "var(--accent-teal)" : "#2a3358"}`,
+            color: lineageOnly ? "var(--accent-teal)" : btn.color,
+          }}
+        >
+          계보만 남기기 (G){lineageOnly ? " ·켜짐" : ""}
+        </button>
         {areaIsolate && (
           <button onClick={() => setAreaIsolate(null)} style={{ ...btn, width: "100%", marginTop: 4 }}>분야 격리 해제 · {areaIsolate}</button>
         )}
@@ -682,6 +771,36 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             ctx.stroke();
             ctx.globalAlpha = 1;
           }
+          // ④' L0 엣지 번들(§1.3): 줌<0.5에서 Area 쌍 강줄기(중간각·R_MAX*0.45 제어점 2차 베지어, 알파 0.10).
+          //   점화 중에도 비계보 간선은 번들로 집계(계보 나선에 시선 집중) — linkCanvasObject 비계보 분기와 LOD 일치(둘 다 firing=false 기준).
+          //   개별 간선(L1/L2)은 linkCanvasObject가 그리며 상호 배타. 회전 반영(sceneRot).
+          if (edgeLod(globalScale, false) === "L0") {
+            const midAngle = (name: string) => {
+              const sec = layout.areas.get(name);
+              if (!sec) return null;
+              return sec.start + sec.span / 2 + (reducedMotion ? 0 : sceneRotRef.current);
+            };
+            ctx.lineJoin = "round";
+            ctx.lineCap = "round";
+            ctx.strokeStyle = "rgba(150,162,200,1)";
+            for (const g of bundles) {
+              const [a, b] = g.pair.split("|");
+              const aa = midAngle(a), ab = midAngle(b);
+              if (aa == null || ab == null) continue;
+              const rEnd = R_MAX * 0.9;
+              const sx = Math.cos(aa) * rEnd, sy = Math.sin(aa) * rEnd;
+              const tx = Math.cos(ab) * rEnd, ty = Math.sin(ab) * rEnd;
+              const mid = (aa + ab) / 2;
+              const cx = Math.cos(mid) * R_MAX * 0.45, cy = Math.sin(mid) * R_MAX * 0.45;
+              ctx.globalAlpha = 0.1;
+              ctx.lineWidth = g.width / globalScale;
+              ctx.beginPath();
+              ctx.moveTo(sx, sy);
+              ctx.quadraticCurveTo(cx, cy, tx, ty);
+              ctx.stroke();
+            }
+            ctx.globalAlpha = 1;
+          }
           // ⑤ Area 라벨(§1.5 줌 LOD): zoom<0.5 → Area명만(호 바깥), ≥0.5 → Task명 추가(소섹터 중앙·수평).
           //   라벨은 항상 수평(회전 무관). 라벨색=AREA_HUE. Area 격리 시 선택 밖은 흐리게.
           ctx.textAlign = "center";
@@ -801,55 +920,58 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           }
           ctx.globalAlpha = 1;
         }}
-        // 상시화(§3.1): renderData가 하중 cites뿐이라 링크를 무조건 커스텀 렌더(계약 ① — 상시 잉크 = tier==="load").
-        // linkColor·linkWidth prop은 삭제됨(paintCitationPath가 색·테이퍼를 전담).
+        // 상시화(§3.1): renderData가 하중 cites뿐이라 링크를 무조건 커스텀 렌더(상시 잉크 = tier==="load").
+        // 줌별 LOD(E-2 §1.3): L0 번들은 onRenderFramePre 배치, L1 얇은 실선·L2 나선은 여기서 개별 렌더.
         linkCanvasObjectMode={() => "replace"}
         linkCanvasObject={(l: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
           const src = l.source, tgt = l.target;
           if (!src || !tgt || src.x == null || src.y == null || tgt.x == null || tgt.y == null) return;
           // 방향: query2가 directed cites를 source=인용자(신·바깥·큰 r)→target=피인용(구·안)으로 정렬.
-          // s에 소스 좌표를 넣어야 routeCitationPath(rs≥rt)·테이퍼("인용자 굵게")가 옳다(계약 ②③).
+          // s=citing(꼬리·바깥), t=cited(머리·안) — spiralPath·그라데이션이 이 방향을 존중.
           const s: Pt = { x: src.x, y: src.y };
           const t: Pt = { x: tgt.x, y: tgt.y };
           const grade = l.grade ?? 1;
-          const directed = l.directed !== false; // 동월(directed:false)은 균일 얇은 실선(계약 ⑤)
-          // fire 참여 링크: 역할색·흐름 대시 위상·악장 게이트 progress를 같은 경로에 얹는다(계약 ⑦ — 별도 직선 금지).
+          // fire 참여 링크(L2 강제): 역할색(상류 금·하류 청)·흐름 대시·악장 게이트 progress를 나선 경로에 얹는다(캐스케이드 로직 보존).
           const kind = fire ? fireLinkKind(src.id, tgt.id, fire.anc, fire.desc, fire.self) : null;
           if (fire && kind) {
-            // §4 세대 시차 캐스케이드(Step 3): 링크 세대 = 두 끝점 깊이의 max(선택 노드 자신은 깊이 0).
-            // 세대 g의 창 = [T + (g-1)·GEN_STEP, +GEN_DUR] — 겹치며 번지는 캐스케이드(구 [0.15,0.5]/[0.35,0.7] 고정창 대체).
+            // §4 세대 시차 캐스케이드: 링크 세대 = 두 끝점 깊이의 max(선택 노드 자신은 깊이 0). GEN_* 상수·전파 방향 불변.
             const depthMap = kind === "anc" ? fire.ancDepth : fire.descDepth;
             const gen = Math.max(depthMap.get(src.id) ?? 0, depthMap.get(tgt.id) ?? 0); // self=0이라 최소 1(다른 끝이 깊이≥1)
             const start = (kind === "anc" ? T_ANC : T_DESC) + (gen - 1) * GEN_STEP;
             const progress = reducedMotion ? 1 : Math.max(0, Math.min(1, (firePhaseRef.current - start) / GEN_DUR));
-            // progress<=0 스텁 방지(컨트롤러 ①): paintCitationPath는 progress=0에도 upto=2 스텁을 그리므로,
-            // 악장 창 이전엔 그리지 않고 return — 기존 `if (g<=0) return` 시멘틱을 progress 기준으로 유지.
-            if (progress <= 0) return;
-            // §4 세대 감쇠: 역할 α에 genDecay(세대) 곱 — 먼 세대 잉크가 여운으로 흐려진다(paintCitationPath alphaScale).
-            const alphaScale = genDecay(gen);
-            // 흐름 대시 위상: 조상 구심(offset −)·후손 원심(+). reduced-motion 시 null → 대시 없이 실선(플랜 명시, 구 offset=0 정지 대체).
-            const flowPhase = (k: "anc" | "desc") =>
-              reducedMotion ? null : (k === "anc" ? -1 : 1) * (((performance.now() / 1000) * 8) % 12); // 8u/s, 주기 12u(대시 6+공백 6)
-            if (kind === "desc") {
-              // 후손 경로는 시각 문법상 역방향(§4 3악장 "잉크가 흘러나간다"): s/t 스왑.
-              // desc 링크 원본은 source=후손(신·바깥·큰 r)·target=선택(구·안·작은 r). 스왑하면 s=선택(안)·t=후손(밖)이라 rs<rt.
-              // 이때 routeCitationPath는 선택 노드 각도로 방사 상승 후 후손 링에서 원호 — 최소 반지름이 선택 링(=피인용 링)이라
-              // §3.1 불변식("경로가 피인용 링 안쪽 침범 금지")은 유지된다(view3의 rs≥rt 전제 주석과 모순처럼 보여도 안전).
-              // 테이퍼도 선택 노드 쪽에서 굵게 시작 → "잉크가 선택에서 후손으로 흘러나간다" 문법의 의도.
-              paintCitationPath(ctx, t, s, globalScale, { grade, directed, role: kind, progress, dashPhase: flowPhase(kind), alphaScale });
-            } else {
-              paintCitationPath(ctx, s, t, globalScale, { grade, directed, role: kind, progress, dashPhase: flowPhase(kind), alphaScale });
-            }
+            if (progress <= 0) return; // 악장 창 이전엔 미표시(기존 `g<=0 return` 시멘틱 보존)
+            const alphaScale = genDecay(gen); // §4 세대 감쇠: 먼 세대 잉크 여운
+            // 흐름 대시: 조상 구심(−)·후손 원심(+). reduced-motion이면 대시 없음.
+            const flowPhase = reducedMotion ? null : (kind === "anc" ? -1 : 1) * (((performance.now() / 1000) * 8) % 12);
+            // 색온 분리(Task 6 §1.4): role=kind → paintSpiralEdge가 상류 gold·하류 teal 적용.
+            paintSpiralEdge(ctx, s, t, globalScale, { grade, role: kind, progress, dashPhase: flowPhase, alphaScale });
             return;
           }
-          // §3.5 호버/드래그 승격(fire가 아닐 때만): 링크 양 끝 중 하나가 hover 또는 drag 노드면 α를 0.8로.
-          // fire 활성 시엔 위 분기에서 return하므로 여기 도달 안 함 → 플랜 명시 "fire가 아닐 때" 자동 충족.
+          // 비점화(또는 점화 중 비계보) 간선: 줌별 LOD(§1.3). L0=번들(pre-frame 배치)·L1=grade≥2 얇은 실선·L2=개별 나선.
+          const lod = edgeLod(globalScale, false); // 점화 계보 간선은 위 분기에서 처리 완료 — 여기선 항상 비점화 문법
+          if (lod === "L0") return; // 번들은 onRenderFramePre가 Area 쌍으로 집계 렌더
+          // §3.5 호버/드래그 승격: 링크 양 끝 중 하나가 hover/drag면 강조.
           const dragId = dragIdRef.current;
           const promoted =
             (hoverId != null && (src.id === hoverId || tgt.id === hoverId)) ||
             (dragId != null && (src.id === dragId || tgt.id === dragId));
-          // 평상 잉크: 역할색·대시 없음. fire 중 비참여 하중선도 상시 잉크로 유지(기존엔 기본 렌더로 관통 — dim 미적용 시멘틱 보존).
-          paintCitationPath(ctx, s, t, globalScale, { grade, directed, role: null, dashPhase: null, alphaOverride: promoted ? 0.8 : null });
+          if (lod === "L1") {
+            // L1: load & grade≥2만 얇은 실선(알파 0.12, 승격 시 0.8). 저등급은 저줌에서 생략(밀도 완화).
+            if (grade < 2 && !promoted) return;
+            ctx.save();
+            ctx.lineCap = "round";
+            ctx.strokeStyle = "rgba(235,225,200,1)";
+            ctx.globalAlpha = promoted ? 0.8 : 0.12;
+            ctx.lineWidth = (promoted ? 1.1 : 0.7) / globalScale;
+            ctx.beginPath();
+            ctx.moveTo(s.x, s.y);
+            ctx.lineTo(t.x, t.y);
+            ctx.stroke();
+            ctx.restore();
+            return;
+          }
+          // L2: 개별 나선 베지어 + 꼬리→머리 그라데이션(citing 0.15→cited 0.75), 두께 0.6+0.5*grade.
+          paintSpiralEdge(ctx, s, t, globalScale, { grade, role: null, promoted });
         }}
         nodeCanvasObject={(n: G2Node & { x?: number; y?: number }, ctx: CanvasRenderingContext2D, globalScale: number) => {
           // 개념 노드는 버블(볼록 껍질)로 표현 — 점으로 그리지 않음 (스펙 §3)
@@ -884,6 +1006,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             else if (gDesc > 0) { alpha = 0.08 + (natural - 0.08) * gDesc; ringColor = C.desc; ringAlpha = gDesc; ringDecay = genDecay(dd); nodeDepth = dd; }
             else if (gCohort > 0) alpha = 0.08 + (natural - 0.08) * gCohort; // 동시대: 링 없이 밝기 복귀만
             else alpha = 0.08; // 비관련
+            // 계보만 남기기(Task 6): 계보(fire.all) 밖은 알파 0.15 고정(수축과 짝) — 코호트 포함 비계보 일괄.
+            if (lineageOnly && !fire.all.has(n.id)) alpha = 0.15;
           }
           ctx.shadowBlur = bright > 0.25 ? 4 + bright * 10 : 0; // 수용 글로우 (비용 게이트 유지)
           ctx.shadowColor = drawHue;
