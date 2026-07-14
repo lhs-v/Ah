@@ -59,101 +59,22 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     model: a.model,
   }));
 
+  // 계량 스트립·수용 곡선 노출 여부(개요 헤더에서 판단).
+  const hasMetrics =
+    paper.citationCount != null ||
+    paper.influentialCitationCount != null ||
+    paper.referenceCount != null ||
+    (paper.citationYears != null && Object.keys(paper.citationYears).length > 0);
+  const hasCitationYears = paper.citationYears != null && Object.keys(paper.citationYears).length > 0;
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", minHeight: "100vh" }}>
-      {/* ── 히어로 ─────────────────────────────────────────── */}
-      <header style={{ padding: "1rem 1rem 0.75rem", borderBottom: "1px solid var(--border)" }}>
-        <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0, color: "var(--text)", lineHeight: 1.3 }}>
-              {paper.title ?? "(제목 인식 중)"}
-            </h1>
-            {/* 저자 줄: 1저자 + 외 N명(details 서버 호환 펼침) · 연도 · venue · org */}
-            <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 6 }}>
-              {first ? (
-                restAuthors.length > 0 ? (
-                  <details style={{ display: "inline" }}>
-                    <summary style={{ display: "inline", cursor: "pointer", listStyle: "none" }}>
-                      {first.name}
-                      <span style={{ color: "var(--link)", marginLeft: 4 }}>외 {restAuthors.length}명</span>
-                    </summary>
-                    <span style={{ display: "block", marginTop: 4, color: "var(--muted)" }}>
-                      {authorRows.map((a) => a.name).join(", ")}
-                    </span>
-                  </details>
-                ) : (
-                  <span>{first.name}</span>
-                )
-              ) : null}
-              {[year, paper.venue, org].filter(Boolean).length > 0 && (
-                <span>
-                  {first ? " · " : ""}
-                  {[year, paper.venue, org].filter(Boolean).join(" · ")}
-                </span>
-              )}
-            </div>
-          </div>
-          {/* 우상단 내비 */}
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6, flex: "0 0 auto" }}>
-            <a href={`/graph?focus=${id}`} style={{
-              fontSize: 12,
-              color: "var(--link)",
-              border: "1px solid var(--border)",
-              borderRadius: 6,
-              padding: "3px 10px",
-              textDecoration: "none",
-            }}>
-              지도에서 점화 →
-            </a>
-            <a href="/" style={{ fontSize: 13, color: "var(--link)" }}>← 라이브러리</a>
-          </div>
-        </div>
-
-        {/* 계량 스트립 + 수용 곡선(스트립 우측 flex) */}
-        {(paper.citationCount != null ||
-          paper.influentialCitationCount != null ||
-          paper.referenceCount != null ||
-          (paper.citationYears != null && Object.keys(paper.citationYears).length > 0)) && (
-          <div style={{ display: "flex", alignItems: "flex-end", gap: 20, marginTop: 12 }}>
-            <MetricStrip
-              citationCount={paper.citationCount}
-              influentialCitationCount={paper.influentialCitationCount}
-              referenceCount={paper.referenceCount}
-            />
-            {paper.citationYears != null && Object.keys(paper.citationYears).length > 0 && (
-              <span style={{ display: "inline-block" }}>
-                <CitationSparkline years={paper.citationYears} />
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* TL;DR 박스 — 좌측 금색 2px 보더 */}
-        {paper.tldr && (
-          <div
-            style={{
-              marginTop: 12,
-              borderLeft: "2px solid var(--accent-gold)",
-              paddingLeft: 10,
-            }}
-          >
-            <div style={{ fontSize: 11, color: "var(--muted)", letterSpacing: 0.5 }}>TL;DR</div>
-            <div style={{ fontSize: 13, color: "var(--text)", marginTop: 2, lineHeight: 1.5 }}>{paper.tldr}</div>
-          </div>
-        )}
-
-        {/* 위키 링크는 D-2c 부활 시 복원(홈 내비와 동형) — 실패 재시도만 히어로에 노출 */}
-        {failedJobs.length > 0 && (
-          <div style={{ marginTop: 10 }}>
-            <RetryButton paperId={id} />
-          </div>
-        )}
-      </header>
-
+    // 히어로 제거(사용자 피드백): 분할 워크스페이스가 페이지의 전부. 제목·저자·계량은 개요 탭 상단
+    // 컴팩트 헤더로 이동했고, ← 서재·지도 점화는 ReaderSplit의 슬림 상단 바로 재배치됐다.
+    <div>
       {/* ── 분할 워크스페이스(사용자 피드백) ──────────────────────
-          좌 50% 원문(리더 2.0) · 우 50% 기능 공간(정보 탭 — D-2c 위키 합류 예정). 히어로는 위에서
-          스크롤아웃되고 분할은 sticky·100vh로 화면을 채운다. 접힘 소유·점프 브리지는 ReaderSplit/셸이
-          가지며, 하이라이트 탭이 형제로 브리지를 소비하므로 공용 조상 프로바이더로 감싼다.
+          좌 50% 원문(리더 2.0) · 우 50% 기능 공간(정보 탭 — D-2c 위키 합류 예정). 슬림 상단 바 +
+          분할이 sticky로 화면을 채운다. 접힘 소유·점프 브리지는 ReaderSplit/셸이 가지며, 하이라이트
+          탭이 형제로 브리지를 소비하므로 공용 조상 프로바이더로 감싼다.
           정보 탭은 서버에서 조립해 tabs prop으로 넘긴다(page.tsx는 서버 컴포넌트 — 접힘 state 불가). */}
       <ReaderBridgeProvider>
         <ReaderSplit
@@ -166,8 +87,71 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
               referenceCount={refs.length}
               highlightCount={highlightItems.length}
               overview={
-                // D-2c 위키 뷰가 이 탭을 채운다 — 현재는 초록 전문 + 수용 곡선.
+                // 개요 탭 상단 컴팩트 헤더(수정 2: 기존 히어로 데이터를 여기로 이동) → 초록 → 수용 곡선.
                 <div>
+                  {/* 컴팩트 헤더 블록 — 제목·저자·연도/venue/org·계량·TLDR·수용 곡선·재시도 */}
+                  <div style={{ marginBottom: 20, paddingBottom: 16, borderBottom: "1px solid var(--border)" }}>
+                    <h1 style={{ fontSize: 17, fontWeight: 700, margin: 0, color: "var(--text)", lineHeight: 1.35 }}>
+                      {paper.title ?? "(제목 인식 중)"}
+                    </h1>
+                    {/* 저자 줄: 1저자 + 외 N명(details 서버 호환 펼침) · 연도 · venue · org */}
+                    <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 6 }}>
+                      {first ? (
+                        restAuthors.length > 0 ? (
+                          <details style={{ display: "inline" }}>
+                            <summary style={{ display: "inline", cursor: "pointer", listStyle: "none" }}>
+                              {first.name}
+                              <span style={{ color: "var(--link)", marginLeft: 4 }}>외 {restAuthors.length}명</span>
+                            </summary>
+                            <span style={{ display: "block", marginTop: 4, color: "var(--muted)" }}>
+                              {authorRows.map((a) => a.name).join(", ")}
+                            </span>
+                          </details>
+                        ) : (
+                          <span>{first.name}</span>
+                        )
+                      ) : null}
+                      {[year, paper.venue, org].filter(Boolean).length > 0 && (
+                        <span>
+                          {first ? " · " : ""}
+                          {[year, paper.venue, org].filter(Boolean).join(" · ")}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* 계량 스트립 + 수용 곡선(스트립 우측 flex) */}
+                    {hasMetrics && (
+                      <div style={{ display: "flex", alignItems: "flex-end", gap: 20, marginTop: 12 }}>
+                        <MetricStrip
+                          citationCount={paper.citationCount}
+                          influentialCitationCount={paper.influentialCitationCount}
+                          referenceCount={paper.referenceCount}
+                        />
+                        {hasCitationYears && (
+                          <span style={{ display: "inline-block" }}>
+                            <CitationSparkline years={paper.citationYears!} />
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* TL;DR 박스 — 좌측 금색 2px 보더 */}
+                    {paper.tldr && (
+                      <div style={{ marginTop: 12, borderLeft: "2px solid var(--accent-gold)", paddingLeft: 10 }}>
+                        <div style={{ fontSize: 11, color: "var(--muted)", letterSpacing: 0.5 }}>TL;DR</div>
+                        <div style={{ fontSize: 13, color: "var(--text)", marginTop: 2, lineHeight: 1.5 }}>{paper.tldr}</div>
+                      </div>
+                    )}
+
+                    {/* 실패 재시도(히어로에서 이동) */}
+                    {failedJobs.length > 0 && (
+                      <div style={{ marginTop: 10 }}>
+                        <RetryButton paperId={id} />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 초록 전문 */}
                   {paper.abstract ? (
                     <p style={{ fontSize: 15, lineHeight: 1.6, color: "var(--text)", margin: 0, maxWidth: 760 }}>
                       {paper.abstract}
@@ -175,11 +159,11 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                   ) : (
                     <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>초록이 아직 없습니다.</p>
                   )}
-                  {paper.citationYears != null && Object.keys(paper.citationYears).length > 0 && (
+                  {hasCitationYears && (
                     <div style={{ marginTop: 20 }}>
                       <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 4 }}>연도별 인용 유입</div>
                       <div style={{ transform: "scale(1.6)", transformOrigin: "left top" }}>
-                        <CitationSparkline years={paper.citationYears} />
+                        <CitationSparkline years={paper.citationYears!} />
                       </div>
                     </div>
                   )}

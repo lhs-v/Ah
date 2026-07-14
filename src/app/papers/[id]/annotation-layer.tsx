@@ -334,7 +334,9 @@ export default function AnnotationLayer({
 
   // ── 저장/수정/삭제 API ────────────────────────────────────────────────────
   const createHighlight = useCallback(
-    async (color: HighlightColor, openNote: boolean) => {
+    // initialComment: ✎ 인라인 메모 플로우가 하이라이트 생성과 동시에 코멘트를 심는다(수정 1).
+    // 값이 있으면 openNote를 강제하지 않는다(메모를 이미 확정했으므로 카드를 열 필요 없음).
+    async (color: HighlightColor, openNote: boolean, initialComment?: string) => {
       if (!toolbar) return;
       const { sel, tm } = toolbar;
       // rect(scale=1)와 같은 좌표계의 분모 — 참조 구현 동형(리뷰 Critical).
@@ -345,6 +347,7 @@ export default function AnnotationLayer({
       const rects = selectionToRects(tm, sel.start, sel.end, pw, ph);
       if (!rects.length) return;
       const position: HighlightRects = { page: sel.page, rects, anchorText: sel.text.slice(0, 300) };
+      const comment = initialComment?.trim() ? initialComment.trim() : null;
       const optimisticId = `tmp-${Date.now()}`;
       const optimistic: HighlightRow = {
         id: optimisticId,
@@ -352,7 +355,7 @@ export default function AnnotationLayer({
         position,
         selectedText: sel.text.slice(0, 1000),
         color,
-        comment: null,
+        comment,
       };
       setItems((prev) => [...prev, optimistic]);
       window.getSelection()?.removeAllRanges();
@@ -365,6 +368,7 @@ export default function AnnotationLayer({
           position,
           selectedText: sel.text.slice(0, 1000),
           color,
+          ...(comment ? { comment } : {}),
         }),
       });
       if (res.ok) {
@@ -432,7 +436,7 @@ export default function AnnotationLayer({
         <SelectionToolbar
           anchor={toolbar.anchor}
           onColor={(c) => void createHighlight(c, false)}
-          onNote={() => void createHighlight("yellow", true)}
+          onNote={(note) => void createHighlight("yellow", false, note)}
           onCopy={() => {
             copyQuote(toolbar.sel.text, toolbar.sel.page);
             window.getSelection()?.removeAllRanges();
@@ -468,6 +472,10 @@ export default function AnnotationLayer({
 // ── 선택 미니 툴바 ───────────────────────────────────────────────────────────
 // 4색 스와치(24px 원) · 메모✎ · ❝복사 · AI💬. var(--surface)·라운드8·그림자·간격8.
 // pointerdown preventDefault로 버튼 누르는 순간 선택 해제를 막는다(참조 구현 동형).
+//
+// 수정 1(사용자 피드백): ✎ 클릭 시 모드 전환 — 다른 아이콘(스와치·❝·💬)을 숨기고 입력줄+[저장]+[취소]
+// 만 보여 "메모 모드"임을 분명히 한다. 저장하면 하이라이트+메모를 동시에 생성(onNote(note)).
+// ❝ 버튼은 툴팁만으론 인용 복사임을 오인하므로 "복사" 텍스트 라벨을 병기(이번 실증).
 function SelectionToolbar({
   anchor,
   onColor,
@@ -477,11 +485,111 @@ function SelectionToolbar({
 }: {
   anchor: { left: number; bottom: number; top: number };
   onColor: (c: HighlightColor) => void;
-  onNote: () => void;
+  onNote: (note: string) => void;
   onCopy: () => void;
   onAsk: () => void;
 }) {
-  const pos = placeBelow(anchor, 210, 44);
+  const [noteMode, setNoteMode] = useState(false);
+  const [note, setNote] = useState("");
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  // 메모 모드 진입 시 입력에 포커스.
+  useEffect(() => {
+    if (noteMode) inputRef.current?.focus();
+  }, [noteMode]);
+  // 모드에 따라 폭이 달라져 배치 기준도 달라진다(입력 모드는 넓게).
+  const pos = placeBelow(anchor, noteMode ? 300 : 232, 44);
+
+  if (noteMode) {
+    return (
+      <div
+        data-ah-toolbar
+        onPointerDown={(e) => e.preventDefault()}
+        style={{
+          position: "fixed",
+          left: pos.left,
+          top: pos.top,
+          zIndex: 2147483000,
+          display: "flex",
+          alignItems: "flex-end",
+          gap: 6,
+          padding: "8px 10px",
+          background: "var(--surface)",
+          border: "1px solid var(--border)",
+          borderRadius: 8,
+          boxShadow: "0 4px 16px rgba(0,0,0,.4)",
+        }}
+      >
+        <textarea
+          ref={inputRef}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          onKeyDown={(e) => {
+            // Enter 저장 · Shift+Enter 줄바꿈 · Esc 취소.
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              onNote(note);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              setNoteMode(false);
+              setNote("");
+            }
+          }}
+          placeholder="메모를 입력하세요…"
+          rows={1}
+          style={{
+            width: 200,
+            background: "rgba(0,0,0,.18)",
+            border: "1px solid var(--border)",
+            borderRadius: 6,
+            color: "var(--text)",
+            padding: "6px 8px",
+            fontSize: 13,
+            resize: "none",
+            outline: "none",
+            fontFamily: "inherit",
+            lineHeight: 1.4,
+          }}
+        />
+        <button
+          title="하이라이트 + 메모 저장 (Enter)"
+          onClick={() => onNote(note)}
+          style={{
+            background: "var(--accent-teal)",
+            border: "none",
+            borderRadius: 6,
+            color: "#04201f",
+            cursor: "pointer",
+            fontSize: 13,
+            padding: "7px 12px",
+            fontWeight: 600,
+            whiteSpace: "nowrap",
+          }}
+        >
+          저장
+        </button>
+        <button
+          title="취소 (Esc)"
+          onClick={() => {
+            setNoteMode(false);
+            setNote("");
+          }}
+          style={{
+            background: "transparent",
+            border: "1px solid var(--border)",
+            borderRadius: 6,
+            color: "var(--muted)",
+            cursor: "pointer",
+            fontSize: 13,
+            padding: "7px 10px",
+            whiteSpace: "nowrap",
+          }}
+        >
+          취소
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div
       data-ah-toolbar
@@ -518,8 +626,29 @@ function SelectionToolbar({
         />
       ))}
       <span style={{ width: 1, height: 22, background: "var(--border)" }} />
-      <IconButton title="하이라이트 + 메모" onClick={onNote} label="✎" />
-      <IconButton title="출처와 함께 인용 복사" onClick={onCopy} label="❝" />
+      <IconButton title="하이라이트 + 메모" onClick={() => setNoteMode(true)} label="✎" />
+      {/* ❝ 는 툴팁만으론 오인 — "복사" 텍스트 라벨 병기(수정 1) */}
+      <button
+        title="출처와 함께 인용 복사"
+        onClick={onCopy}
+        style={{
+          height: 28,
+          borderRadius: 6,
+          border: "1px solid var(--border)",
+          background: "transparent",
+          color: "var(--text)",
+          cursor: "pointer",
+          fontSize: 13,
+          lineHeight: 1,
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 4,
+          padding: "0 8px",
+        }}
+      >
+        <span aria-hidden>❝</span>
+        <span>복사</span>
+      </button>
       <IconButton title="AI에게 질문" onClick={onAsk} label="💬" />
     </div>
   );
@@ -586,6 +715,25 @@ function HighlightCard({
   const [draft, setDraft] = useState<{ text: string; meta: string; provider: string; model: string; question: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
+  // 메모 편집(수정 1): 명시적 [저장] 버튼 어포던스. 컨트롤드 값 + 변경 여부로 버튼 활성.
+  // blur 저장은 백업으로 유지하고, 저장 직후 "저장됨 ✓"을 1.5초 표시.
+  const savedComment = highlight.comment ?? "";
+  const [noteDraft, setNoteDraft] = useState(savedComment);
+  const [noteSaved, setNoteSaved] = useState(false);
+  const savedFlashRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (savedFlashRef.current) clearTimeout(savedFlashRef.current);
+    };
+  }, []);
+  const noteDirty = noteDraft.trim() !== savedComment;
+  function saveNote() {
+    if (!noteDirty) return;
+    onComment(noteDraft.trim());
+    setNoteSaved(true);
+    if (savedFlashRef.current) clearTimeout(savedFlashRef.current);
+    savedFlashRef.current = setTimeout(() => setNoteSaved(false), 1500);
+  }
   const W = 340;
   const pos = placeBelow(anchor, W, 220);
 
@@ -714,38 +862,79 @@ function HighlightCard({
           />
         ))}
         <span style={{ flex: 1 }} />
+        {/* ❝ 는 저장 버튼처럼 오인됨 — "복사" 텍스트 라벨 병기(수정 1) */}
         <button
           onClick={onCopy}
           title="출처와 함께 인용 복사"
-          style={{ background: "transparent", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", cursor: "pointer", fontSize: 13, width: 28, height: 22 }}
+          style={{
+            background: "transparent",
+            border: "1px solid var(--border)",
+            borderRadius: 6,
+            color: "var(--text)",
+            cursor: "pointer",
+            fontSize: 12,
+            height: 22,
+            padding: "0 8px",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 4,
+          }}
         >
-          ❝
+          <span aria-hidden>❝</span>
+          <span>복사</span>
         </button>
       </div>
 
-      {/* 메모 인라인 편집(borderless, blur 저장) */}
-      <textarea
-        defaultValue={highlight.comment ?? ""}
-        placeholder="메모를 입력하세요…"
-        onBlur={(e) => {
-          if (e.target.value !== (highlight.comment ?? "")) onComment(e.target.value.trim());
-        }}
-        rows={2}
-        style={{
-          width: "100%",
-          marginTop: 10,
-          background: "rgba(0,0,0,.18)",
-          border: "1px solid var(--border)",
-          borderRadius: 6,
-          color: "var(--text)",
-          padding: "8px 10px",
-          fontSize: 13,
-          resize: "vertical",
-          outline: "none",
-          boxSizing: "border-box",
-          fontFamily: "inherit",
-        }}
-      />
+      {/* 메모 편집(수정 1): 명시적 [저장] 버튼(변경 시만 활성) · Enter 저장(Shift+Enter 줄바꿈) ·
+          blur 저장은 백업 유지 · 저장 직후 "저장됨 ✓" 1.5초 */}
+      <div style={{ marginTop: 10 }}>
+        <textarea
+          value={noteDraft}
+          onChange={(e) => setNoteDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              saveNote();
+            }
+          }}
+          onBlur={saveNote}
+          placeholder="메모를 입력하세요…"
+          rows={2}
+          style={{
+            width: "100%",
+            background: "rgba(0,0,0,.18)",
+            border: "1px solid var(--border)",
+            borderRadius: 6,
+            color: "var(--text)",
+            padding: "8px 10px",
+            fontSize: 13,
+            resize: "vertical",
+            outline: "none",
+            boxSizing: "border-box",
+            fontFamily: "inherit",
+          }}
+        />
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8, marginTop: 6, minHeight: 22 }}>
+          {noteSaved && <span style={{ fontSize: 11, color: "var(--accent-teal)" }}>저장됨 ✓</span>}
+          <button
+            disabled={!noteDirty}
+            onClick={saveNote}
+            title="메모 저장 (Enter)"
+            style={{
+              background: noteDirty ? "var(--accent-teal)" : "var(--border)",
+              border: "none",
+              borderRadius: 6,
+              color: noteDirty ? "#04201f" : "var(--muted)",
+              cursor: noteDirty ? "pointer" : "default",
+              fontSize: 12,
+              padding: "4px 12px",
+              fontWeight: 600,
+            }}
+          >
+            저장
+          </button>
+        </div>
+      </div>
 
       {/* AI 질문 스레드 */}
       <div style={{ marginTop: 12, borderTop: "1px solid var(--border)", paddingTop: 10 }}>

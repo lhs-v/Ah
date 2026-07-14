@@ -67,6 +67,9 @@ export function ReaderBridgeProvider({ children }: { children: ReactNode }) {
 // 받아 이 클라 래퍼가 두 컬럼을 함께 배치한다 — 접힘 한 소유자를 유지하면서 서버 조립 탭을 품는다.
 const SPLIT_CLASS = "reader-split";
 
+// 슬림 상단 바 높이(수정 3). 분할의 sticky 높이 계산이 이 값을 뺀다.
+const SLIM_BAR_H = 40;
+
 export default function ReaderSplit({
   tabs,
   ...shellProps
@@ -77,6 +80,7 @@ export default function ReaderSplit({
   initialHighlights: HighlightRow[];
   initialAnswers: AnswerRow[];
 }) {
+  const { paperId, paperTitle } = shellProps;
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     return window.localStorage.getItem(VIEWER_COLLAPSED_KEY) === "1";
@@ -91,69 +95,121 @@ export default function ReaderSplit({
   }, []);
 
   return (
-    <div
-      className={SPLIT_CLASS}
-      style={{
-        // 히어로가 위로 빠지면 화면을 꽉 채우도록 sticky·100vh. 컨테이너는 넘치지 않고 두 컬럼이 내부 스크롤.
-        position: "sticky",
-        top: 0,
-        height: "100vh",
-        display: "flex",
-        flexDirection: "row",
-        minHeight: 0,
-        overflow: "hidden",
-        borderTop: "1px solid var(--border)",
-      }}
-    >
-      {/* 좁은 폭 폴백: <900px에서 세로 스택. sticky/100vh를 풀고 두 컬럼이 자연 높이로 쌓여 페이지가 스크롤.
-          접힘 시 좌 스트립만 남기는 규칙은 인라인 flex(collapsed)로 처리하므로 미디어쿼리는 방향만 담당. */}
-      <style>{`
-        @media (max-width: 900px) {
-          .${SPLIT_CLASS} {
-            position: static !important;
-            height: auto !important;
-            flex-direction: column !important;
-            overflow: visible !important;
-          }
-          .${SPLIT_CLASS} > .reader-split-left,
-          .${SPLIT_CLASS} > .reader-split-right {
-            flex: 0 0 auto !important;
-            width: 100% !important;
-            min-height: 70vh;
-            border-right: none !important;
-          }
-        }
-      `}</style>
-
-      {/* 좌: 원문(리더 셸). 접힘 시 얇은 스트립(width auto)만 남고, 펼침 시 50% 차지. */}
+    <>
+      {/* ── 슬림 상단 바(수정 3): ← 서재 · 현재 문서 제목(항상 보이는 앵커) · 지도에서 점화 → ──
+          기존 히어로 우상단의 링크 2개를 여기로 재배치했다. 스티키라 스크롤해도 앵커가 남는다. */}
       <div
-        className="reader-split-left"
+        className="reader-slim-bar"
         style={{
-          flex: collapsed ? "0 0 auto" : "1 1 50%",
-          minWidth: 0,
+          position: "sticky",
+          top: 0,
+          zIndex: 20,
+          height: SLIM_BAR_H,
           display: "flex",
-          flexDirection: "column",
+          alignItems: "center",
+          gap: 12,
+          padding: "0 12px",
+          background: "var(--surface)",
+          borderBottom: "1px solid var(--border)",
+        }}
+      >
+        <a href="/" style={{ fontSize: 13, color: "var(--link)", textDecoration: "none", flex: "0 0 auto", whiteSpace: "nowrap" }}>
+          ← 서재
+        </a>
+        <span
+          title={paperTitle ?? undefined}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            fontSize: 14,
+            color: "var(--text)",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {paperTitle ?? "(제목 인식 중)"}
+        </span>
+        <a
+          href={`/graph?focus=${paperId}`}
+          style={{
+            flex: "0 0 auto",
+            fontSize: 12,
+            color: "var(--link)",
+            border: "1px solid var(--link)",
+            borderRadius: 999,
+            padding: "3px 10px",
+            textDecoration: "none",
+            whiteSpace: "nowrap",
+          }}
+        >
+          지도에서 점화 →
+        </a>
+      </div>
+
+      <div
+        className={SPLIT_CLASS}
+        style={{
+          // 슬림 바(40px) 아래에서 화면을 채운다. sticky top은 바 높이만큼 내려 붙는다.
+          position: "sticky",
+          top: SLIM_BAR_H,
+          height: `calc(100vh - ${SLIM_BAR_H}px)`,
+          display: "flex",
+          flexDirection: "row",
           minHeight: 0,
-          borderRight: "1px solid var(--border)",
           overflow: "hidden",
         }}
       >
-        <ReaderShell {...shellProps} collapsed={collapsed} setCollapsed={setCollapsedPersist} />
-      </div>
+        {/* 좁은 폭 폴백: <900px에서 세로 스택. sticky/100vh를 풀고 두 컬럼이 자연 높이로 쌓여 페이지가 스크롤.
+            접힘 시 좌 스트립만 남기는 규칙은 인라인 flex(collapsed)로 처리하므로 미디어쿼리는 방향만 담당. */}
+        <style>{`
+          @media (max-width: 900px) {
+            .${SPLIT_CLASS} {
+              position: static !important;
+              height: auto !important;
+              flex-direction: column !important;
+              overflow: visible !important;
+            }
+            .${SPLIT_CLASS} > .reader-split-left,
+            .${SPLIT_CLASS} > .reader-split-right {
+              flex: 0 0 auto !important;
+              width: 100% !important;
+              min-height: 70vh;
+              border-right: none !important;
+            }
+          }
+        `}</style>
 
-      {/* 우: 기능 공간(정보 탭 — 개요/참고문헌/하이라이트. D-2c 위키가 합류 예정). 자체 세로 스크롤. */}
-      <div
-        className="reader-split-right"
-        style={{
-          flex: collapsed ? "1 1 auto" : "1 1 50%",
-          minWidth: 0,
-          minHeight: 0,
-          overflow: "auto",
-        }}
-      >
-        {tabs}
+        {/* 좌: 원문(리더 셸). 접힘 시 얇은 스트립(width auto)만 남고, 펼침 시 50% 차지. */}
+        <div
+          className="reader-split-left"
+          style={{
+            flex: collapsed ? "0 0 auto" : "1 1 50%",
+            minWidth: 0,
+            display: "flex",
+            flexDirection: "column",
+            minHeight: 0,
+            borderRight: "1px solid var(--border)",
+            overflow: "hidden",
+          }}
+        >
+          <ReaderShell {...shellProps} collapsed={collapsed} setCollapsed={setCollapsedPersist} />
+        </div>
+
+        {/* 우: 기능 공간(정보 탭 — 개요/참고문헌/하이라이트. D-2c 위키가 합류 예정). 자체 세로 스크롤. */}
+        <div
+          className="reader-split-right"
+          style={{
+            flex: collapsed ? "1 1 auto" : "1 1 50%",
+            minWidth: 0,
+            minHeight: 0,
+            overflow: "auto",
+          }}
+        >
+          {tabs}
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 
