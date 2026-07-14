@@ -1,0 +1,136 @@
+"use client";
+
+// 서재 필터 바 — 검색(300ms 디바운스)·레인 칩·정렬. 모든 갱신은 기존 URL 파라미터를 보존한 채
+// 해당 키만 바꿔 router.replace(빈 값은 키 삭제). 정렬 셀렉트는 구 sort-select.tsx를 흡수했다.
+
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { LANES } from "@/graph/lanes";
+import { laneHue } from "@/graph/view3";
+
+const SORT_OPTIONS = [
+  { value: "added", label: "최신 추가순" },
+  { value: "citations", label: "인용수" },
+  { value: "year", label: "연도" },
+] as const;
+
+export type SortKey = (typeof SORT_OPTIONS)[number]["value"];
+
+export default function LibraryFilters({
+  sort,
+  q,
+  lane,
+}: {
+  sort: SortKey;
+  q: string;
+  lane: string | null;
+}) {
+  const router = useRouter();
+  const [query, setQuery] = useState(q);
+
+  // URL이 밖에서(뒤로가기·칩 클릭) 바뀌면 입력도 동기화
+  useEffect(() => {
+    setQuery(q);
+  }, [q]);
+
+  // 현재 URL의 파라미터를 읽어 patch를 적용(빈 값은 삭제)한 뒤 replace. 서버 렌더 파라미터만이
+  // 아니라 실제 주소창 기준으로 병합해야 다른 필터가 유실되지 않는다.
+  function apply(patch: Record<string, string>) {
+    const params = new URLSearchParams(window.location.search);
+    for (const [k, v] of Object.entries(patch)) {
+      if (v) params.set(k, v);
+      else params.delete(k);
+    }
+    const qs = params.toString();
+    router.replace(qs ? `/?${qs}` : "/");
+  }
+
+  // 검색 디바운스 300ms — 최신 apply를 ref로 잡아 stale 클로저를 피한다.
+  const applyRef = useRef(apply);
+  applyRef.current = apply;
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function onSearch(next: string) {
+    setQuery(next);
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => applyRef.current({ q: next.trim() }), 300);
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: "1rem" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <input
+          value={query}
+          onChange={(e) => onSearch(e.target.value)}
+          placeholder="제목·1저자 검색"
+          style={{
+            flex: 1,
+            minWidth: 0,
+            background: "var(--surface)",
+            color: "var(--text)",
+            border: "1px solid var(--border)",
+            borderRadius: 6,
+            fontSize: 13,
+            padding: "5px 9px",
+          }}
+        />
+        <select
+          value={sort}
+          onChange={(e) => apply({ sort: e.target.value === "added" ? "" : e.target.value })}
+          style={{
+            background: "var(--surface)",
+            color: "var(--muted)",
+            border: "1px solid var(--border)",
+            borderRadius: 6,
+            fontSize: 13,
+            padding: "5px 8px",
+            cursor: "pointer",
+          }}
+        >
+          {SORT_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        {/* 전체 칩 = lane 미선택 */}
+        <button
+          onClick={() => apply({ lane: "" })}
+          style={{
+            fontSize: 12,
+            padding: "3px 9px",
+            borderRadius: 999,
+            border: "1px solid var(--border)",
+            background: lane == null ? "var(--text)" : "var(--surface)",
+            color: lane == null ? "#0b0d10" : "var(--muted)",
+            cursor: "pointer",
+          }}
+        >
+          전체
+        </button>
+        {LANES.map((l) => {
+          const active = lane === l;
+          return (
+            <button
+              key={l}
+              onClick={() => apply({ lane: active ? "" : l })}
+              style={{
+                fontSize: 12,
+                padding: "3px 9px",
+                borderRadius: 999,
+                border: `1px solid ${active ? laneHue(l) : "var(--border)"}`,
+                background: active ? laneHue(l) : "var(--surface)",
+                color: active ? "#0b0d10" : "var(--muted)",
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {l}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
