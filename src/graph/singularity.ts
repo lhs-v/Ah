@@ -43,10 +43,39 @@ export function jitterAt(j: Jitter, tMs: number): { dx: number; dy: number } {
   return { dx: Math.cos(w) * 0.85, dy: Math.sin(w * 0.83) * 0.85 }; // hypot ≤ ~1.2
 }
 
-/** Area 전수 순열 seriation(6개=720) — 인접(원형) Area 간 flow 합 최대. 첫 원소 고정으로 회전 동치 제거. */
+/** Area 전수 순열 seriation(6개=720) — 인접(원형) Area 간 flow 합 최대. 첫 원소 고정으로 회전 동치 제거.
+ * 8개 이상이면 greedy 최근접 이웃으로 전환(시작=총 flow 최대 Area, 매 단계 현재 끝과 flow 최대 미방문 append). */
 export function seriateAreas(areaNames: string[], flows: Map<string, number>): string[] {
   if (areaNames.length <= 2) return [...areaNames];
   const key = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+  const flowBetween = (a: string, b: string) => flows.get(key(a, b)) ?? 0;
+
+  // greedy 최근접 이웃: 8개 이상
+  if (areaNames.length > 7) {
+    // 시작점 = 총 flow 합 최대 Area
+    const totalFlow = (name: string) => areaNames.reduce((s, o) => s + (o !== name ? flowBetween(name, o) : 0), 0);
+    const start = areaNames.reduce((best, n) => totalFlow(n) > totalFlow(best) ? n : best, areaNames[0]);
+    const visited = new Set<string>([start]);
+    const order = [start];
+    while (order.length < areaNames.length) {
+      const cur = order[order.length - 1];
+      let nextBest = "";
+      let nextFlow = -1;
+      for (const n of areaNames) {
+        if (visited.has(n)) continue;
+        const f = flowBetween(cur, n);
+        if (f > nextFlow) { nextFlow = f; nextBest = n; }
+      }
+      if (!nextBest) {
+        // 동점 없이 미방문 중 첫 번째
+        for (const n of areaNames) { if (!visited.has(n)) { nextBest = n; break; } }
+      }
+      visited.add(nextBest);
+      order.push(nextBest);
+    }
+    return order;
+  }
+
   const [first, ...rest] = areaNames;
   let best: string[] = areaNames;
   let bestScore = -1;
@@ -54,7 +83,7 @@ export function seriateAreas(areaNames: string[], flows: Map<string, number>): s
     if (!arr.length) {
       const order = [first, ...acc];
       let s = 0;
-      for (let i = 0; i < order.length; i++) s += flows.get(key(order[i], order[(i + 1) % order.length])) ?? 0;
+      for (let i = 0; i < order.length; i++) s += flowBetween(order[i], order[(i + 1) % order.length]);
       if (s > bestScore) { bestScore = s; best = order; }
       return;
     }
@@ -79,14 +108,17 @@ export function buildSectors(
   for (const list of byArea.values()) list.sort((a, b) => b.count - a.count || a.slug.localeCompare(b.slug));
   const totalCount = Math.max(1, [...tasks.values()].reduce((s, t) => s + t.count, 0));
   const avail = Math.PI * 2 - GAP * areaOrder.length;
+  const taskCount = tasks.size;
+  // 오버플로 가드: taskCount × MIN_SPAN > avail이면 유효 최소폭을 avail/taskCount로 낮춤
+  const effectiveMin = taskCount * MIN_SPAN > avail ? avail / taskCount : MIN_SPAN;
   // 1차 비례 폭 → 최소 폭 부족분을 큰 태스크에서 회수(비례 축소)
   const rawSpans = new Map<string, number>();
   for (const [slug, t] of tasks) rawSpans.set(slug, (t.count / totalCount) * avail);
-  const deficit = [...rawSpans].reduce((s, [, w]) => s + Math.max(0, MIN_SPAN - w), 0);
-  const surplusTotal = [...rawSpans].reduce((s, [, w]) => s + Math.max(0, w - MIN_SPAN), 0) || 1;
+  const deficit = [...rawSpans].reduce((s, [, w]) => s + Math.max(0, effectiveMin - w), 0);
+  const surplusTotal = [...rawSpans].reduce((s, [, w]) => s + Math.max(0, w - effectiveMin), 0) || 1;
   const spanOf = (slug: string) => {
     const w = rawSpans.get(slug)!;
-    return w < MIN_SPAN ? MIN_SPAN : w - (deficit * (w - MIN_SPAN)) / surplusTotal;
+    return w < effectiveMin ? effectiveMin : w - (deficit * (w - effectiveMin)) / surplusTotal;
   };
   const areas = new Map<string, SectorSpan>();
   const taskSectors = new Map<string, SectorSpan>();

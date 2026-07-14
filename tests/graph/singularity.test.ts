@@ -43,6 +43,30 @@ describe("seriateAreas — 인접 인용 최대화 순열 (§1.1)", () => {
     expect(adj(ia, ib)).toBe(true);
     expect(adj(ib, ic)).toBe(true);
   });
+
+  it("9개 Area 강결합 사슬 — 1초 이내 greedy 전환, 사슬 인접성 유지", async () => {
+    // A0-A1-A2-...-A8 사슬: 인접 flow=100, 비인접=0
+    const names = ["A0","A1","A2","A3","A4","A5","A6","A7","A8"];
+    const flows = new Map<string, number>();
+    for (let i = 0; i < names.length - 1; i++) {
+      const a = names[i], b = names[i + 1];
+      flows.set(a < b ? `${a}|${b}` : `${b}|${a}`, 100);
+    }
+    const t0 = Date.now();
+    const order = seriateAreas(names, flows);
+    const elapsed = Date.now() - t0;
+    // (a) 1초 이내
+    expect(elapsed).toBeLessThan(1000);
+    // (b) 사슬 인접성: 연속 쌍은 모두 인접해야 한다
+    const adj = (i: number, j: number) => Math.abs(i - j) === 1 || Math.abs(i - j) === order.length - 1;
+    let chainAdjCount = 0;
+    for (let i = 0; i < names.length - 1; i++) {
+      const ia = order.indexOf(names[i]), ib = order.indexOf(names[i + 1]);
+      if (adj(ia, ib)) chainAdjCount++;
+    }
+    // greedy 최근접 이웃은 사슬 구조에서 최소 names.length-2 쌍 인접 보장
+    expect(chainAdjCount).toBeGreaterThanOrEqual(names.length - 2);
+  });
 });
 
 describe("buildSectors — Area 갭 2°·Task 폭 비례·최소 4°", () => {
@@ -60,6 +84,16 @@ describe("buildSectors — Area 갭 2°·Task 폭 비례·최소 4°", () => {
     const total = [...sectors.areas.values()].reduce((s, a) => s + a.span, 0)
       + sectors.areas.size * (2 * Math.PI / 180);
     expect(total).toBeCloseTo(Math.PI * 2, 6);
+  });
+
+  it("100태스크 count 1 오버플로 — 갭+span 합이 정확히 2π", () => {
+    // 100개 태스크 × MIN_SPAN(4°) = 400° > 가용각 ≈ 358° → 오버플로 케이스
+    const taskMap = new Map<string, { areaName: string; count: number }>();
+    for (let i = 0; i < 100; i++) taskMap.set(`t${i}`, { areaName: "A", count: 1 });
+    const sectors = buildSectors(["A"], taskMap);
+    const taskSpanSum = [...sectors.tasks.values()].reduce((s, t) => s + t.span, 0);
+    const gapSum = sectors.areas.size * (2 * Math.PI / 180); // 1 area × gap
+    expect(taskSpanSum + gapSum).toBeCloseTo(Math.PI * 2, 6);
   });
 });
 

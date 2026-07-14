@@ -54,15 +54,22 @@ describe("computeMapStats — 6키 통계 집계 (PGlite)", () => {
       cwcId: "task-t2", name: "Detection", slug: "detection", areaCwcId: "area-b",
     }).returning();
 
-    // 논문 3편 심기 (연도: 2020, 2021, 2022)
+    // 논문 4편 심기 (연도: 2020, 2021, 2022, 2023)
+    // divergence 동률 제거: world rank와 internal rank가 교차해 p2 괴리가 유일하게 1위
+    // worldRanks: p1(100)→1, p2(80)→2, p3(10)→3, p4(5)→4
+    // internalRanks: p1(2)→1, p3(1)→2, p2(0)→3.5(동), p4(0)→3.5(동)
+    // divergence: p1=0, p2=|3.5-2|=1.5★, p3=|2-3|=1, p4=|3.5-4|=0.5
     const [p1] = await db.insert(papers).values({
       title: "Paper 2020", publicationDate: "2020-06", citationCount: 100, fields: ["LLM"],
     }).returning();
     const [p2] = await db.insert(papers).values({
-      title: "Paper 2021", publicationDate: "2021-03", citationCount: 50, fields: ["LLM"],
+      title: "Paper 2021", publicationDate: "2021-03", citationCount: 80, fields: ["LLM"],
     }).returning();
     const [p3] = await db.insert(papers).values({
       title: "Paper 2022", publicationDate: "2022-09", citationCount: 10, fields: ["Vision"],
+    }).returning();
+    const [p4] = await db.insert(papers).values({
+      title: "Paper 2023", publicationDate: "2023-01", citationCount: 5, fields: ["Vision"],
     }).returning();
 
     // primaryTask 매핑
@@ -70,12 +77,15 @@ describe("computeMapStats — 6키 통계 집계 (PGlite)", () => {
       { paperId: p1.id, taskId: taskT1.id, isPrimary: true },
       { paperId: p2.id, taskId: taskT1.id, isPrimary: true },
       { paperId: p3.id, taskId: taskT2.id, isPrimary: true },
+      { paperId: p4.id, taskId: taskT2.id, isPrimary: true },
     ]);
 
-    // 서재 내 citations (p2→p1, p3→p1 로 p1이 2회 피인용)
+    // 서재 내 citations: p1=2회·p3=1회 피인용, p2·p4=0회
+    // internalRanks: p1(2)→1, p3(1)→2, p2(0)→3.5(동), p4(0)→3.5(동)
     await db.insert(citations).values([
       { citingId: p2.id, citedId: p1.id, tier: "load", grade: 2, origin: "local", status: "auto", signals: {} },
       { citingId: p3.id, citedId: p1.id, tier: "nominal", grade: 0, origin: "local", status: "auto", signals: {} },
+      { citingId: p4.id, citedId: p3.id, tier: "nominal", grade: 0, origin: "local", status: "auto", signals: {} },
     ]);
 
     // paperReception (intent)
@@ -100,7 +110,7 @@ describe("computeMapStats — 6키 통계 집계 (PGlite)", () => {
       { paperId: p3.id, citedArxivId: "1706.03762", citedTitle: "Attention Is All You Need", citedYear: 2017 },
     ]);
 
-    return { db, p1, p2, p3, areaA, areaB, taskT1, taskT2 };
+    return { db, p1, p2, p3, p4, areaA, areaB, taskT1, taskT2 };
   }
 
   it("yearHistogram — 연도별 카운트", async () => {
@@ -115,21 +125,20 @@ describe("computeMapStats — 6키 통계 집계 (PGlite)", () => {
     const { db } = await seedDb();
     const stats = await computeMapStats(db);
     expect(stats.areaCounts.get("NLP")).toBe(2);
-    expect(stats.areaCounts.get("Vision")).toBe(1);
+    expect(stats.areaCounts.get("Vision")).toBe(2); // p3 + p4
   });
 
   it("divergenceTop — 서재 vs 세계 인용 순위 괴리 상위", async () => {
-    const { db, p1, p2, p3 } = await seedDb();
+    const { db, p2 } = await seedDb();
     const stats = await computeMapStats(db);
-    // p1: 서재 내 피인용 2 (내부 rank 1), citationCount 100 (세계 rank 1) → 괴리 0
-    // p2: 서재 내 피인용 0 (내부 rank 3 동률), citationCount 50 (세계 rank 2) → 괴리 1
-    // p3: 서재 내 피인용 0 (내부 rank 3 동률), citationCount 10 (세계 rank 3) → 괴리 0
-    // divergenceTop은 배열, 각 항목에 id와 divergence
+    // 4논문 시드(동률 제거 설계):
+    //   world  ranks: p1(100)→1, p2(80)→2, p3(10)→3, p4(5)→4
+    //   internal ranks: p1(2)→1, p3(1)→2, p2(0)→3.5(동), p4(0)→3.5(동)
+    //   divergence: p1=|1-1|=0, p2=|3.5-2|=1.5★, p3=|2-3|=1, p4=|3.5-4|=0.5
+    // → p2가 유일하게 최대 괴리(1.5)를 가짐
     expect(Array.isArray(stats.divergenceTop)).toBe(true);
-    // p2가 가장 큰 괴리를 가져야 함
-    if (stats.divergenceTop.length > 0) {
-      expect(stats.divergenceTop[0].paperId).toBe(p2.id);
-    }
+    expect(stats.divergenceTop.length).toBeGreaterThan(0);
+    expect(stats.divergenceTop[0].paperId).toBe(p2.id);
   });
 
   it("intentProfile — 논문별 methodology 비율", async () => {
