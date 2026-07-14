@@ -1,0 +1,1 @@
+ALTER TABLE "highlights" ADD COLUMN "color" text DEFAULT 'yellow' NOT NULL;

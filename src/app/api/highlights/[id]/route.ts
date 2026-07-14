@@ -1,15 +1,25 @@
 import { db } from "@/db/client";
-import { updateHighlightComment, deleteHighlight } from "@/highlights/service";
+import { updateHighlightComment, updateHighlightColor, deleteHighlight, isHighlightColor } from "@/highlights/service";
 
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
-  let body: { comment?: unknown };
+  let body: { comment?: unknown; color?: unknown };
   try {
     body = await req.json();
   } catch {
     return Response.json({ error: "잘못된 요청 본문" }, { status: 400 });
   }
-  // comment가 본문에 없으면 null(코멘트 삭제)로 처리 — Task 7 UI는 항상 { comment: string }을 보낸다
+  // 색 변경 요청(카드 팝오버 스와치): color만 담아 보낸다. comment 경로와 분리 — color가
+  // 있으면 색만 갱신하고(코멘트 불변) 반환. 4색 enum 밖은 400.
+  if (body.color !== undefined) {
+    if (!isHighlightColor(body.color)) {
+      return Response.json({ error: "color는 yellow|green|pink|blue 중 하나여야 합니다" }, { status: 400 });
+    }
+    const row = await updateHighlightColor(db, id, body.color).catch(() => null);
+    if (!row) return Response.json({ error: "not found" }, { status: 404 });
+    return Response.json(row);
+  }
+  // comment가 본문에 없으면 null(코멘트 삭제)로 처리 — 메모 편집 UI는 { comment: string }을 보낸다.
   const comment = typeof body.comment === "string" ? body.comment : null;
   const row = await updateHighlightComment(db, id, comment).catch(() => null);
   if (!row) return Response.json({ error: "not found" }, { status: 404 });

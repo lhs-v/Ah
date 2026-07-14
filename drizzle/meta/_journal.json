@@ -78,6 +78,13 @@
       "when": 1783998690482,
       "tag": "0010_flat_zombie",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1784022657221,
+      "tag": "0011_spooky_thaddeus_ross",
+      "breakpoints": true
     }
   ]
 }

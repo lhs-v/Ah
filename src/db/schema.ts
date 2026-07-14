@@ -84,9 +84,12 @@ export const highlights = pgTable("highlights", {
     .notNull()
     .references(() => papers.id, { onDelete: "cascade" }),
   page: integer("page").notNull(),
-  // react-pdf-highlighter의 ScaledPosition 원본 그대로 (복원에 필요한 전부)
+  // 하이라이트 2.0: position jsonb에 신 모델 { page, rects:[{x,y,w,h}], anchorText } (% 좌표 0~1).
+  // 컬럼 구조는 불변 — jsonb 내용만 신형(구 rph ScaledPosition 행은 0011에서 백업 후 삭제됨, §3.6).
   position: jsonb("position").$type<Record<string, unknown>>().notNull(),
   selectedText: text("selected_text").notNull(),
+  // 4색 형광펜 (참조 구현 features/annotate.js COLORS). enum: yellow|green|pink|blue.
+  color: text("color").notNull().default("yellow"),
   comment: text("comment"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });

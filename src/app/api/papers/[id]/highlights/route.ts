@@ -1,5 +1,5 @@
 import { db } from "@/db/client";
-import { listHighlights, createHighlight } from "@/highlights/service";
+import { listHighlights, createHighlight, isHighlightColor } from "@/highlights/service";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
@@ -9,7 +9,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
-  let body: { page?: unknown; position?: unknown; selectedText?: unknown; comment?: unknown };
+  let body: { page?: unknown; position?: unknown; selectedText?: unknown; color?: unknown; comment?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -28,6 +28,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       page: body.page,
       position: body.position as Record<string, unknown>,
       selectedText: body.selectedText,
+      // 4색 enum 밖(또는 미지정)은 service가 yellow로 흡수.
+      color: isHighlightColor(body.color) ? body.color : undefined,
       comment: typeof body.comment === "string" && body.comment ? body.comment : undefined,
     });
     return Response.json(row, { status: 201 });
