@@ -11,7 +11,7 @@ import {
 import { LANES } from "@/graph/lanes";
 import {
   makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath, bundleGroups,
-  seriateAreas, buildSectors, assignAngles, R_CORE, R_MAX, type Jitter, type SectorSpan,
+  seriateAreas, buildSectors, assignAngles, R_CORE, R_MAX, GAMMA, type Jitter, type SectorSpan,
 } from "@/graph/singularity";
 import { nodeRadiusByCitations } from "@/graph/force-config";
 import { LineageCard } from "./lineage-card";
@@ -236,9 +236,46 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   }, [graph]);
   const [minYear, maxYear] = corpusYearRange;
 
-  // 사건의 지평선(§1.7): 기본 minYear. Task 7이 슬라이더·URL(?h=)로 조정한다 — 여기선 상태만 준비.
-  const [horizon, setHorizon] = useState<number | null>(null);
-  const effectiveHorizon = horizon ?? minYear;
+  // 사건의 지평선(§1.7·Task 7): 기본 minYear. 슬라이더·코어 핸들·URL(?h=)로 조정.
+  // 초기값은 URL ?h=에서 1회 시딩(?focus= 서버 패턴과 대칭 — 여기선 클라이언트 window에서 읽음).
+  const [horizon, setHorizon] = useState<number | null>(() => {
+    if (typeof window === "undefined") return null;
+    const h = new URLSearchParams(window.location.search).get("h");
+    const n = h != null ? Number(h) : NaN;
+    return Number.isFinite(n) ? n : null;
+  });
+  // horizon 유효 범위 클램프 [minYear, maxYear-1](스케일과 동일 규약). null이면 minYear.
+  const clampHorizon = (h: number) => Math.min(Math.max(Math.round(h), minYear), maxYear - 1);
+  const effectiveHorizon = horizon == null ? minYear : clampHorizon(horizon);
+
+  // ?h= URL 동기화: horizon 변경 시 replaceState(히스토리 오염 없이 새로고침 복원 가능). minYear면 파라미터 제거.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (effectiveHorizon <= minYear) url.searchParams.delete("h");
+    else url.searchParams.set("h", String(effectiveHorizon));
+    window.history.replaceState(null, "", url.toString());
+  }, [effectiveHorizon, minYear]);
+
+  // ── 지평선 전이(§1.7 Task 7 Step 2) ──
+  // radial→layout.pos는 horizon 의존 useMemo라 반지름이 스냅한다. 매끄러운 흡수/방출/재정규화를 위해
+  // 프레임 루프가 그린 마지막 반지름(renderRadiusRef)을 from으로 잡고, horizon 변경 시 전이를 시작한다.
+  //   • 흡수(visible→absorbed): 800ms 각도 유지·반지름→R_CORE*0.6 나선 lerp 후 비표시.
+  //   • 방출(absorbed→visible): 역재생 — R_CORE*0.6에서 시작해 800ms로 제 반지름 진입.
+  //   • 잔여(visible→visible): 400ms 반지름 lerp(각도 불변).
+  // renderRadiusRef: 프레임 루프가 매 프레임 쓰는 마지막 렌더 반지름·흡수상태(전이 from 소스).
+  // 흡수 여부를 여기 저장하는 이유 — effect는 커밋 후 실행이라 radial 클로저는 이미 새 horizon이다.
+  // 마지막 페인트 상태(진짜 이전 상태)를 프레임 루프에서 보존해야 흡수/방출을 정확히 판정할 수 있다.
+  const renderRadiusRef = useRef<Map<string, { r: number; absorbed: boolean }>>(new Map());
+  const horizonTransitionRef = useRef<{ start: number; from: Map<string, { r: number; absorbed: boolean }> } | null>(null);
+  const prevHorizonRef = useRef(effectiveHorizon);
+  const ABSORB_MS = 800, RENORM_MS = 400, CORE_SINK = 0.6; // 흡수/방출 800ms·재정규화 400ms·침몰 반지름 배율
+  useEffect(() => {
+    if (prevHorizonRef.current === effectiveHorizon) return;
+    prevHorizonRef.current = effectiveHorizon;
+    // from = 직전 프레임의 렌더 반지름·흡수상태 스냅샷(복사). layout은 이 커밋에서 새 radial로 이미 재계산됨.
+    horizonTransitionRef.current = { start: performance.now(), from: new Map(renderRadiusRef.current) };
+  }, [effectiveHorizon]);
 
   // 파워 압축 반지름 스케일(§1.1): makeRadialScale(horizon). 링·노드·간선이 공유하는 단일 반지름 원천.
   // 구 makeTimeToRadius(등면적 sqrt)를 대체 — 위치=정보 고정 문법으로 통일.
@@ -250,6 +287,13 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   const radiusOfYear = (y: number) => radial.radius(y);
   // 월값 t(연+월 연속)→반지름. 소수 연도(월)도 스케일에 태워 노드 배치 정밀도 유지.
   const radiusOfT = (t: number | null): number | null => (t == null ? null : radial.radius(t));
+  // 반지름→연도 역산(Task 7 코어 핸들): r(y)의 역함수. 드래그한 코어 가장자리 반지름을 지평선 연도로 매핑.
+  //   현재 스케일 기준으로 r∈[R_CORE,R_MAX]를 [minYear,maxYear]에 역투영 후 클램프. 슬라이더와 동일 규약([minYear,maxYear-1]).
+  const yearOfRadius = (r: number): number => {
+    const frac = Math.min(1, Math.max(0, (r - R_CORE) / (R_MAX - R_CORE)));
+    const y = effectiveHorizon + (maxYear + 1 - effectiveHorizon) * frac ** (1 / GAMMA); // GAMMA 역
+    return clampHorizon(y);
+  };
 
   // ── 고정 배치(§1.1): 섹터(CWC Area·Task) + 바리센트릭 족보 각도. useMemo 1회 계산·불변. ──
   // horizon 변화는 반지름만 바꾸므로 각도 계산(layout)은 graph에만 의존(전이 시 각도 안정 = 멘탈맵 보존).
@@ -362,6 +406,34 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     return bundleGroups(links); // [{pair, n, width}]
   }, [graph, layout]);
 
+  // 흡수 질량(§1.7): horizon 밑으로 흡수된 논문 집합·수·대표 3편(코어 반경·광도·팝오버 소비).
+  //   대표 = 흡수 논문 중 피인용(citationCount) 상위 3 제목. layout.pos.absorbed(=radial.isAbsorbed(t))가 진실원.
+  const absorbedInfo = useMemo(() => {
+    const totalPapers = graph.nodes.filter((n) => n.kind === "paper").length;
+    const absorbedIds = new Set<string>();
+    const absorbedPapers: G2Node[] = [];
+    for (const n of graph.nodes) {
+      if (n.kind !== "paper") continue;
+      if (layout.pos.get(n.id)?.absorbed) { absorbedIds.add(n.id); absorbedPapers.push(n); }
+    }
+    const reps = [...absorbedPapers]
+      .sort((a, b) => (b.citationCount ?? -1) - (a.citationCount ?? -1))
+      .slice(0, 3)
+      .map((n) => n.title);
+    return { totalPapers, absorbedIds, count: absorbedIds.size, reps };
+  }, [graph, layout]);
+  // 코어 호버 팝오버(§1.7): 코어 히트 시 true — "N편 흡수 — 대표: 상위 3" 표시. 흡수 0이면 표시 안 함.
+  const [coreHover, setCoreHover] = useState(false);
+  // 코어 가장자리 드래그(§1.7 Task 7 Step 1): 코어 반경 ±14px 링을 잡고 반지름→연도로 지평선 조정.
+  const coreDraggingRef = useRef(false);
+  const CORE_HANDLE_PX = 14; // 히트존 폭(코어 반경 ±14px)
+  // 화면 좌표→그래프 원점 거리. 코어 핸들 히트·호버 판정 공통.
+  const graphRadiusAt = (clientX: number, clientY: number, rect: DOMRect): number | null => {
+    const gp = fgRef.current?.screen2GraphCoords?.(clientX - rect.left, clientY - rect.top);
+    if (!gp) return null;
+    return Math.hypot(gp.x, gp.y);
+  };
+
   // Area 격리(§1.5): Area 라벨 클릭 토글 — dimSet과 동일 감쇠 문법. 선택 Area 밖 노드 디밍.
   const [areaIsolate, setAreaIsolate] = useState<string | null>(null);
   // 계보만 남기기(§1.4·Task 6): 점화 중 dimSet 밖 노드를 반경 40%·알파 0.15로 수축(위치 불변=layout 불변, 렌더 전용).
@@ -441,15 +513,17 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     const loop = () => {
       const now = performance.now();
       const igniting = !!selected && firePhaseRef.current < 1;
+      // (d) 지평선 전이(Task 7·8): 흡수/방출·재정규화·낙하 입장 진행 중 — 점화와 동일하게 16ms 상향(육안 매끄러움).
+      const transitioning = horizonTransitionRef.current != null;
       // (a) 장면 회전: 현재 각속도가 유의미하거나(감속 잔류 포함), 유휴 8s+포인터 밖이라 곧 램프될 조건.
       const wantMoving = !pointerInsideRef.current && now - lastPointerMsRef.current >= SCENE_IDLE_MS;
       const rotating = Math.abs(sceneVelRef.current) > 1e-9 || wantMoving;
       // (c) 미세 진동: reducedMotion 아니면 상시(비점화 노드가 떨림). 여기까지 오면 !reducedMotion이 보장됨.
       const jittering = true;
-      const paint = rotating || igniting || jittering;
+      const paint = rotating || igniting || jittering || transitioning;
       if (paint) setRepaintTick((v) => (v + 1) & 0xffff);
       else if (process.env.NODE_ENV !== "production") console.debug("[g3] repaint tick skipped (idle: no rotation/ignition/jitter)");
-      id = window.setTimeout(loop, igniting ? 16 : 50);
+      id = window.setTimeout(loop, igniting || transitioning ? 16 : 50);
     };
     id = window.setTimeout(loop, 50);
     return () => window.clearTimeout(id);
@@ -544,7 +618,11 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     fg.d3ReheatSimulation?.();
   }, [graph, fgReady, layout]);
 
-  // 프레임 좌표 갱신(§1 회전 3층·진동): onRenderFramePre 최초에 호출. 노드 x/y/fx/fy를 재계산.
+  // 흡수 은닉 집합(§1.7): 이 프레임에서 코어에 완전히 흡수돼 렌더·상호작용에서 빠지는 노드 id.
+  // 프레임 루프가 매 프레임 재구성 — 전이 중(흡수 애니 진행)에는 아직 보이므로 제외하지 않는다.
+  const absorbedHiddenRef = useRef<Set<string>>(new Set());
+
+  // 프레임 좌표 갱신(§1 회전 3층·진동·지평선 전이): onRenderFramePre 최초에 호출. 노드 x/y/fx/fy를 재계산.
   // 드래그 노드는 제외(드래그 핀 우선). 점화 노드는 진동 제외(안정된 링 표시). 장면 회전 0일 때 각도 불변.
   const applyLayoutFrame = (nowMs: number) => {
     const prev = lastFrameMsRef.current || nowMs;
@@ -566,22 +644,62 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     const dragId = dragIdRef.current;
     // 계보만 남기기(Task 6): 점화 중 계보(fire.all) 밖 노드는 반경 40%로 수축(위치=각도 불변).
     const contract = !!fire && lineageOnly;
+    // 지평선 전이(Task 7 Step 2): 활성 전이가 있으면 경과 비율로 흡수/방출/재정규화 lerp.
+    const tr = horizonTransitionRef.current;
+    const coreSink = R_CORE * CORE_SINK;
+    const easeOut = (u: number) => 1 - (1 - u) * (1 - u); // cubic-lite ease-out(반지름 전이 부드럽게)
+    const hidden = absorbedHiddenRef.current;
+    hidden.clear();
+    let anyTransitioning = false;
     for (const n of graph.nodes as (G2Node & { x?: number; y?: number; fx?: number; fy?: number })[]) {
       if (n.id === dragId) continue; // 드래그 핀 우선(onNodeDrag가 fx/fy 관리)
       const p = layout.pos.get(n.id);
       if (!p) continue;
-      const a = p.baseAngle + sceneRot;
+      const nowAbsorbed = p.absorbed; // radial=새 horizon 반영(layout useMemo가 재계산)
+      // 목표 반지름(계보 수축 우선). 전이는 이 목표를 향해/에서 lerp.
       const inFire = fire ? (fire.all.has(n.id) || fire.cohort.has(n.id)) : false;
-      const rad = contract && !inFire ? p.baseRadius * 0.4 : p.baseRadius; // 수축은 반경만(각도 보존)
+      const targetRad = contract && !inFire ? p.baseRadius * 0.4 : p.baseRadius;
+      let rad = targetRad;
+      let visible = !nowAbsorbed; // 기본 가시성 = 흡수 안 됨
+      if (tr) {
+        const f = tr.from.get(n.id);
+        const wasAbsorbed = f?.absorbed ?? nowAbsorbed;
+        if (wasAbsorbed && nowAbsorbed) {
+          // 코어에 머무름 — 계속 은닉.
+          visible = false;
+        } else if (!wasAbsorbed && nowAbsorbed) {
+          // 흡수: from.r → coreSink 나선 lerp(각도 유지) 후 은닉.
+          const u = Math.min(1, (nowMs - tr.start) / ABSORB_MS);
+          if (u < 1) { rad = (f?.r ?? p.baseRadius) + (coreSink - (f?.r ?? p.baseRadius)) * easeOut(u); visible = true; anyTransitioning = true; }
+          else visible = false;
+        } else if (wasAbsorbed && !nowAbsorbed) {
+          // 방출(역재생): coreSink → 제 반지름. 항상 가시.
+          const u = Math.min(1, (nowMs - tr.start) / ABSORB_MS);
+          rad = coreSink + (targetRad - coreSink) * easeOut(u);
+          visible = true;
+          if (u < 1) anyTransitioning = true;
+        } else {
+          // 잔여(재정규화): from.r → targetRad(각도 불변). 짧은 400ms.
+          const u = Math.min(1, (nowMs - tr.start) / RENORM_MS);
+          if (u < 1) { rad = (f?.r ?? targetRad) + (targetRad - (f?.r ?? targetRad)) * easeOut(u); anyTransitioning = true; }
+          visible = true;
+        }
+      }
+      // renderRadiusRef: 다음 전이의 from 소스로 이번 프레임 상태 기록(가시 반지름·흡수여부).
+      renderRadiusRef.current.set(n.id, { r: rad, absorbed: !visible });
+      if (!visible) { hidden.add(n.id); continue; } // 은닉 노드는 좌표 갱신 스킵(렌더·히트에서 제외)
+      const a = p.baseAngle + sceneRot;
       let x = Math.cos(a) * rad;
       let y = Math.sin(a) * rad;
-      // 미세 진동: 점화 중 해당 노드(anc/desc/self/cohort)는 제외 — 링 표시 안정.
-      if (!reducedMotion && !inFire) {
+      // 미세 진동: 점화 중 해당 노드(anc/desc/self/cohort)·전이 활성 중은 제외 — 링·전이 표시 안정.
+      if (!reducedMotion && !inFire && !tr) {
         const j = jitters.get(n.id);
         if (j) { const o = jitterAt(j, nowMs); x += o.dx; y += o.dy; }
       }
       n.x = x; n.y = y; n.fx = x; n.fy = y;
     }
+    // 전이 종료: 모든 노드가 정착하면 전이 클리어(틱 조건에서 빠지도록).
+    if (tr && !anyTransitioning) horizonTransitionRef.current = null;
   };
   const markPointer = () => { lastPointerMsRef.current = performance.now(); };
 
@@ -599,8 +717,46 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       style={{ flex: 1, position: "relative" }}
       // 장면 회전 정지 조건(§1): 포인터가 지도 위에 있으면 회전 감속(600ms ease). 진입/이동/이탈 추적.
       onPointerEnter={() => { pointerInsideRef.current = true; markPointer(); }}
-      onPointerMove={() => { pointerInsideRef.current = true; markPointer(); }}
-      onPointerLeave={() => { pointerInsideRef.current = false; markPointer(); }}
+      // 코어 핸들 그랩(§1.7 Task 7): 캡처 단계에서 코어 반경 ±14px 히트 시 드래그 선점 → 캔버스 팬 차단(stopPropagation).
+      onPointerDownCapture={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const rr = graphRadiusAt(e.clientX, e.clientY, rect);
+        if (rr == null) return;
+        const coreR = coreRadius(absorbedInfo.count, absorbedInfo.totalPapers);
+        // 히트존은 화면(px) 기준 ±14 — 그래프 단위로 환산(줌 보정). fgRef.zoom()=현재 배율.
+        const scale = fgRef.current?.zoom?.() ?? 1;
+        const bandGraph = CORE_HANDLE_PX / scale;
+        if (Math.abs(rr - coreR) <= bandGraph) {
+          coreDraggingRef.current = true;
+          e.stopPropagation(); // 캔버스 팬/드래그 시작 차단
+          (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+          setHorizon(yearOfRadius(rr));
+          markPointer();
+        }
+      }}
+      onPointerMove={(e) => {
+        pointerInsideRef.current = true; markPointer();
+        const rect = e.currentTarget.getBoundingClientRect();
+        const rr = graphRadiusAt(e.clientX, e.clientY, rect);
+        if (coreDraggingRef.current) {
+          if (rr != null) setHorizon(yearOfRadius(rr)); // 드래그 중: 반지름→연도 실시간 갱신
+          return;
+        }
+        // 코어 호버 팝오버 판정(드래그 아님): 코어 반경 내이고 흡수>0이면 표시.
+        if (rr != null) {
+          const coreR = coreRadius(absorbedInfo.count, absorbedInfo.totalPapers);
+          const over = rr <= coreR && absorbedInfo.count > 0;
+          if (over !== coreHover) setCoreHover(over);
+        }
+      }}
+      onPointerUp={(e) => {
+        if (coreDraggingRef.current) {
+          coreDraggingRef.current = false;
+          (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+        }
+        markPointer();
+      }}
+      onPointerLeave={() => { pointerInsideRef.current = false; coreDraggingRef.current = false; setCoreHover(false); markPointer(); }}
     >
       {/* 전역 도구 — 터치 타깃 40px+ (스펙 §10) */}
       <div
@@ -776,10 +932,11 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             ctx.fillText(String(y), 3 / globalScale, -r - 2 / globalScale);
           }
           // ④ 특이점 코어(§1.7): 방사 그라데이션(중심 흑→가장자리 배경색)+가장자리 링+강착 노이즈점 12개(저속 회전).
-          //   흡수 질량은 Task 7 몫 — 여기선 absorbed=0(coreRadius(0,total)=R_CORE) 기본.
+          //   반경·광도 = coreRadius(absorbed, total)(Task 7): 흡수 질량이 클수록 코어가 커지고 가장자리가 밝아진다.
           {
-            const total = graph.nodes.filter((n) => n.kind === "paper").length;
-            const coreR = coreRadius(0, total);
+            const { count: absorbed, totalPapers: total } = absorbedInfo;
+            const coreR = coreRadius(absorbed, total);
+            const massRatio = total > 0 ? absorbed / total : 0; // 광도 비례(0~1)
             const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, coreR);
             grad.addColorStop(0, "#000000");
             grad.addColorStop(1, C.bg);
@@ -788,21 +945,26 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             ctx.fillStyle = grad;
             ctx.fill();
             // 강착 노이즈점: 배경층 회전(bgRot). 코어 가장자리 근처 12점 — id 없는 장식이라 회전 허용(위치≠정보).
-            ctx.globalAlpha = 0.5;
+            //   흡수 질량이 크면 점이 늘고 밝아진다(강착원반 활성화 암시).
+            const noiseCount = 12 + Math.round(massRatio * 12);
+            ctx.globalAlpha = 0.5 + massRatio * 0.35;
             ctx.fillStyle = "rgba(150,162,200,0.5)";
-            for (let i = 0; i < 12; i++) {
-              const a = bgRot + (i / 12) * Math.PI * 2;
+            for (let i = 0; i < noiseCount; i++) {
+              const a = bgRot + (i / noiseCount) * Math.PI * 2;
               const rr = coreR * (0.62 + 0.3 * ((i * 2654435761) % 100) / 100);
               ctx.beginPath();
               ctx.arc(Math.cos(a) * rr, Math.sin(a) * rr, 0.8 / globalScale, 0, 2 * Math.PI);
               ctx.fill();
             }
-            ctx.globalAlpha = 0.25;
+            // 가장자리 링: 광도 = 0.25 기본 + 흡수 비례 발광(가장자리 글로우).
+            ctx.globalAlpha = 0.25 + massRatio * 0.5;
             ctx.strokeStyle = "rgba(150,162,200,1)";
             ctx.lineWidth = 1 / globalScale;
+            if (massRatio > 0) { ctx.shadowBlur = 8 * massRatio; ctx.shadowColor = "rgba(180,192,230,1)"; }
             ctx.beginPath();
             ctx.arc(0, 0, coreR, 0, 2 * Math.PI);
             ctx.stroke();
+            ctx.shadowBlur = 0;
             ctx.globalAlpha = 1;
           }
           // ④' L0 엣지 번들(§1.3): 줌<0.5에서 Area 쌍 강줄기(중간각·R_MAX*0.45 제어점 2차 베지어, 알파 0.10).
@@ -960,10 +1122,45 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         linkCanvasObject={(l: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
           const src = l.source, tgt = l.target;
           if (!src || !tgt || src.x == null || src.y == null || tgt.x == null || tgt.y == null) return;
+          // 간선 접점(§1.7 Task 7 Step 4): target이 코어에 흡수(은닉)됐으면 코어 표면까지만 그리고 접점 글로우.
+          //   source도 은닉이면 간선 자체 생략(양끝 코어 안). t 좌표를 코어 표면점으로 대체해 아래 LOD 렌더에 태운다.
+          const hidden = absorbedHiddenRef.current;
+          const srcHidden = hidden.has(src.id), tgtHidden = hidden.has(tgt.id);
+          if (srcHidden) return; // 인용자가 흡수됨 — 간선 없음
+          let coreTerminus: Pt | null = null;
+          if (tgtHidden) {
+            const coreR = coreRadius(absorbedInfo.count, absorbedInfo.totalPapers);
+            const p = layout.pos.get(tgt.id);
+            const a = (p?.baseAngle ?? Math.atan2(tgt.y, tgt.x)) + (reducedMotion ? 0 : sceneRotRef.current);
+            coreTerminus = { x: Math.cos(a) * coreR, y: Math.sin(a) * coreR };
+            // 접점 2px 글로우 점 — "이 인용은 코어(흡수 선대)로 들어간다"의 시각 단서.
+            ctx.save();
+            ctx.globalAlpha = 0.85;
+            ctx.fillStyle = "rgba(200,210,240,1)";
+            ctx.shadowBlur = 6; ctx.shadowColor = "rgba(200,210,240,1)";
+            ctx.beginPath();
+            ctx.arc(coreTerminus.x, coreTerminus.y, 2 / globalScale, 0, 2 * Math.PI);
+            ctx.fill();
+            ctx.restore();
+            // 점화 시 접점 옆 11px 이름 태그(흡수된 선대의 별칭 — 코어에 묻혔어도 계보에서 호명).
+            if (fire && (fire.all.has(tgt.id) || fire.anc.has(tgt.id))) {
+              const tn = graph.nodes.find((nn) => nn.id === tgt.id);
+              if (tn?.alias) {
+                ctx.save();
+                ctx.font = `${Math.max(9, 11 / globalScale)}px sans-serif`;
+                ctx.fillStyle = C.anc;
+                ctx.textAlign = "left";
+                ctx.textBaseline = "middle";
+                ctx.globalAlpha = 0.9;
+                ctx.fillText(tn.alias, coreTerminus.x + 4 / globalScale, coreTerminus.y);
+                ctx.restore();
+              }
+            }
+          }
           // 방향: query2가 directed cites를 source=인용자(신·바깥·큰 r)→target=피인용(구·안)으로 정렬.
           // s=citing(꼬리·바깥), t=cited(머리·안) — spiralPath·그라데이션이 이 방향을 존중.
           const s: Pt = { x: src.x, y: src.y };
-          const t: Pt = { x: tgt.x, y: tgt.y };
+          const t: Pt = coreTerminus ?? { x: tgt.x, y: tgt.y };
           const grade = l.grade ?? 1;
           // fire 참여 링크(L2 강제): 역할색(상류 금·하류 청)·흐름 대시·악장 게이트 progress를 나선 경로에 얹는다(캐스케이드 로직 보존).
           const kind = fire ? fireLinkKind(src.id, tgt.id, fire.anc, fire.desc, fire.self) : null;
@@ -1016,6 +1213,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         nodeCanvasObject={(n: G2Node & { x?: number; y?: number }, ctx: CanvasRenderingContext2D, globalScale: number) => {
           // 개념 노드는 버블(볼록 껍질)로 표현 — 점으로 그리지 않음 (스펙 §3)
           if (n.kind === "concept") return;
+          if (absorbedHiddenRef.current.has(n.id)) return; // 흡수(코어 안) 노드는 비표시(§1.7)
           const x = n.x ?? 0, y = n.y ?? 0;
           let r = nodeRadiusByCitations(n.citationCount, n.degree);
           if (n.id === hoverId) r *= 1.06; // §9-E 호버 어포던스: 커서 밑 노드 미세 확대(커서 스타일 변경은 범위 밖)
@@ -1087,17 +1285,19 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           }
         }}
         nodePointerAreaPaint={(n: G2Node & { x?: number; y?: number }, color: string, ctx: CanvasRenderingContext2D) => {
+          if (absorbedHiddenRef.current.has(n.id)) return; // 흡수 노드는 히트영역 없음(호버·클릭·드래그 제외, §1.7)
           const r = Math.max(12, nodeRadiusByCitations(n.citationCount, n.degree));
           ctx.beginPath();
           ctx.arc(n.x ?? 0, n.y ?? 0, r, 0, 2 * Math.PI);
           ctx.fillStyle = color;
           ctx.fill();
         }}
-        onNodeClick={(n: G2Node) => { markPointer(); setSelected(n); }}
-        onNodeHover={(n: G2Node | null) => { markPointer(); setHoverId(n?.id ?? null); }} // §3.5 호버 0악장 — 리렌더→접근자 갱신→리페인트
+        onNodeClick={(n: G2Node) => { if (absorbedHiddenRef.current.has(n.id)) return; markPointer(); setSelected(n); }}
+        onNodeHover={(n: G2Node | null) => { markPointer(); setHoverId(n && !absorbedHiddenRef.current.has(n.id) ? n.id : null); }} // §3.5 호버 0악장 — 흡수 노드 제외
         onNodeDrag={(n: any) => {
           // 반지름은 성역(§5): 드래그를 노드의 시간 링 위 슬라이드로 투영 — 시간 인코딩(반지름=연도) 왜곡 방지.
           // projectToRing은 각도만 따라가게 하고 반지름은 radiusOfT(n.t)로 고정. t null(무날짜)은 링이 없어 자유 드래그(기존 동작).
+          if (absorbedHiddenRef.current.has(n.id)) return; // 흡수 노드는 드래그 불가
           markPointer();
           const r = n.t != null ? radiusOfT(n.t) : null;
           if (r != null) { const p = projectToRing(n.x, n.y, r); n.fx = p.x; n.fy = p.y; }
@@ -1140,6 +1340,47 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           setAreaIsolate((cur) => (hit && cur === hit ? null : hit));
         }}
       />
+      {/* 사건의 지평선 슬라이더(§1.7 Task 7): 좌하단 보조 컨트롤 — 코어 핸들 드래그와 동일 상태(horizon)를 조정.
+          기존 지도 툴바 다크 토큰·패널 문법 재사용(새 스타일 금지). 범위 [minYear, maxYear-1]. */}
+      <div
+        style={{
+          position: "absolute", zIndex: 2, left: 8, bottom: 8,
+          background: "rgba(12,16,32,0.92)", color: "#cbd2ea", padding: 10, borderRadius: 8,
+          fontSize: 12, width: 240, maxWidth: "calc(100vw - 32px)", border: "1px solid #1e2540",
+        }}
+      >
+        <label style={{ display: "block" }}>
+          사건의 지평선 · {effectiveHorizon}{effectiveHorizon > minYear ? ` (${absorbedInfo.count}편 흡수)` : ""}
+          <input
+            type="range" min={minYear} max={maxYear - 1} value={effectiveHorizon}
+            onChange={(e) => { markPointer(); setHorizon(Number(e.target.value)); }}
+            style={{ width: "100%" }}
+          />
+        </label>
+        {effectiveHorizon > minYear && (
+          <button onClick={() => { markPointer(); setHorizon(minYear); }} style={{ ...btn, width: "100%", marginTop: 4 }}>
+            지평선 초기화 · {minYear}
+          </button>
+        )}
+      </div>
+      {/* 코어 호버 팝오버(§1.7): 흡수 논문 수 + 대표(피인용 상위 3). 기존 패널 부품 문법(다크 토큰·저투명). */}
+      {coreHover && absorbedInfo.count > 0 && (
+        <div
+          style={{
+            position: "absolute", zIndex: 4, left: "50%", top: "50%", transform: "translate(-50%, -50%)",
+            pointerEvents: "none", background: "rgba(12,16,32,0.96)", color: "var(--text)",
+            padding: "8px 12px", borderRadius: 8, border: "1px solid var(--border)", fontSize: 12,
+            maxWidth: 280, textAlign: "center",
+          }}
+        >
+          <strong style={{ color: "var(--accent-gold)" }}>{absorbedInfo.count}편 흡수</strong>
+          {absorbedInfo.reps.length > 0 && (
+            <div style={{ marginTop: 4, fontSize: 11, color: "var(--muted)", lineHeight: 1.5 }}>
+              대표: {absorbedInfo.reps.join(" · ")}
+            </div>
+          )}
+        </div>
+      )}
       <LineageCard node={selected} onClose={() => setSelected(null)} />
     </div>
   );
