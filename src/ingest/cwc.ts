@@ -87,9 +87,32 @@ export function toCwcPaper(raw: any): CwcPaper | null {
     published: raw.published ?? null,
     thumbnailUrl: raw.thumbnail_url ?? null,
     trendingScore: num(raw.trending_score),
-    bestRank: num(raw.best_rank),
-    bestMetric: raw.best_metric ?? null,
-    benchmarkDataset: raw.dataset_name ?? raw.dataset_slug ?? null,
+    ...(() => {
+      const topRank = num(raw.best_rank);
+      if (topRank !== null) {
+        return {
+          bestRank: topRank,
+          bestMetric: raw.best_metric ?? null,
+          benchmarkDataset: raw.dataset_name ?? raw.dataset_slug ?? null,
+        };
+      }
+      // 최상위 null → leaderboard_ranks 배열에서 best_rank 최솟값 항목으로 폴백
+      const ranks: any[] = Array.isArray(raw.leaderboard_ranks) ? raw.leaderboard_ranks : [];
+      const best = ranks.reduce<any>((acc, item) => {
+        const r = num(item?.best_rank);
+        if (r === null) return acc;
+        if (acc === null || r < acc._rank) return { _rank: r, item };
+        return acc;
+      }, null);
+      if (best === null) {
+        return { bestRank: null, bestMetric: null, benchmarkDataset: null };
+      }
+      return {
+        bestRank: best._rank,
+        bestMetric: best.item.best_metric ?? null,
+        benchmarkDataset: best.item.dataset_name ?? best.item.dataset_slug ?? null,
+      };
+    })(),
     semanticScholarId: raw.semantic_scholar_id ?? null,
     urlPdf: raw.url_pdf ?? null,
     repos,

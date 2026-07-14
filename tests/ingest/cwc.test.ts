@@ -24,6 +24,12 @@ describe("toCwcPaper — 실응답 매핑 (E-1 §2)", () => {
   it("paperId 없으면 null", () => {
     expect(toCwcPaper({ title: "x" })).toBeNull();
   });
+  it("최상위 best_*가 비면 leaderboard_ranks에서 최상 순위 항목으로 폴백한다", () => {
+    const p = toCwcPaper(fx("paper-attention.json"))!;
+    expect(p.bestRank).toBe(1);
+    expect(p.bestMetric).toBe("F1");
+    expect(p.benchmarkDataset).toBe("Penn Treebank (WSJ Section 23)");
+  });
 });
 
 describe("toCwcArtifacts — hf_models/hf_datasets/hf_spaces (07-15 실측 키)", () => {
