@@ -176,10 +176,18 @@ function placeBelow(anchor: { left: number; bottom: number; top: number }, w: nu
   return { left, top };
 }
 
-// 선택 미니 툴바 상태.
+// ── 선택 미니 툴바 상태 (재구성: 표시 시점에 선택을 완전 캡처) ──────────────────
+// 사용자 실증 결함(✎·❝ 먹통)의 근본 원인은 액션 시점에 라이브 window.getSelection()·toolbar
+// state를 재조회한 데 있었다. 버튼이 포커스를 옮기거나(✎ textarea) 활성화를 잃으면(❝ clipboard)
+// selectionchange가 toolbar를 null로 만들고, 액션의 `if (!toolbar) return`이 조용히 무산됐다.
+// 재구성 원칙(참조 annotate.js pendingSel 동형): 표시 시점에 {page,start,end,text,rects}를 확정
+// 캡처하고, 모든 툴바 액션은 이 캡처본만 인자로 받아 사용한다(라이브 selection 재조회 금지).
+// tm(TextMap)도 함께 캡처해 rect 산출을 캡처 시 좌표계로 고정한다.
 type ToolbarState = { sel: SelInfo; tm: TextMap; anchor: { left: number; bottom: number; top: number } };
-// 카드 팝오버 상태 — 클릭한 하이라이트 + 화면 앵커.
-type CardState = { id: string; anchor: { left: number; bottom: number; top: number } };
+// 카드 팝오버 상태 — 클릭한 하이라이트 + 화면 앵커 + 초기 포커스 모드.
+// mode: "note"=메모 입력에 포커스(✎ 플로우), "ask"=AI 입력에 포커스(💬 플로우), null=기본(발췌만).
+type CardMode = "note" | "ask" | null;
+type CardState = { id: string; anchor: { left: number; bottom: number; top: number }; mode: CardMode };
 
 export default function AnnotationLayer({
   paperId,
@@ -203,6 +211,8 @@ export default function AnnotationLayer({
   itemsRef.current = items;
   const readerRef = useRef(reader);
   readerRef.current = reader;
+  // ✎ 메모 플로우가 쓰는 "직전 사용 색"(스와치 클릭 시 갱신, 기본 노랑) — 스펙 요구.
+  const lastColorRef = useRef<HighlightColor>("yellow");
 
   // 렌더된(또는 렌더될) 페이지 오버레이 재도색 — items 변경·페이지 렌더 시.
   const repaintPage = useCallback((page: number) => {
@@ -301,7 +311,7 @@ export default function AnnotationLayer({
         const left = pr.left + (r0?.x ?? 0) * pr.width;
         const top = pr.top + (r0?.y ?? 0) * pr.height;
         const bottom = top + (r0?.h ?? 0) * pr.height;
-        setCard({ id, anchor: { left, bottom, top } });
+        setCard({ id, anchor: { left, bottom, top }, mode: null });
       } else {
         setCard(null);
       }
@@ -333,21 +343,34 @@ export default function AnnotationLayer({
   }, []);
 
   // ── 저장/수정/삭제 API ────────────────────────────────────────────────────
+  // 재구성: 선택 캡처본(sel·tm)을 인자로 받는다. 툴바 액션 핸들러가 표시 시점에 확정한 캡처를
+  // 넘기므로, 이 콜백은 라이브 selection·toolbar state에 의존하지 않는다(스테일 클로저·조용한
+  // 무산 제거). openCard: 생성 직후 카드를 어느 모드로 열지("note"=메모 포커스, "ask"=AI 포커스,
+  // null=열지 않음).
   const createHighlight = useCallback(
-    // initialComment: ✎ 인라인 메모 플로우가 하이라이트 생성과 동시에 코멘트를 심는다(수정 1).
-    // 값이 있으면 openNote를 강제하지 않는다(메모를 이미 확정했으므로 카드를 열 필요 없음).
-    async (color: HighlightColor, openNote: boolean, initialComment?: string) => {
-      if (!toolbar) return;
-      const { sel, tm } = toolbar;
+    async (
+      sel: SelInfo,
+      tm: TextMap,
+      color: HighlightColor,
+      openCard: "note" | "ask" | null,
+    ) => {
       // rect(scale=1)와 같은 좌표계의 분모 — 참조 구현 동형(리뷰 Critical).
       // getTextMap의 rect는 scale=1 px 기준이므로 분모도 scale=1 페이지 크기를 써야 한다.
-      const size = await readerRef.current.pageSizeAt1(sel.page);
-      const pw = size.width || 1;
-      const ph = size.height || 1;
-      const rects = selectionToRects(tm, sel.start, sel.end, pw, ph);
-      if (!rects.length) return;
+      let rects: HighlightRects["rects"];
+      try {
+        const size = await readerRef.current.pageSizeAt1(sel.page);
+        const pw = size.width || 1;
+        const ph = size.height || 1;
+        rects = selectionToRects(tm, sel.start, sel.end, pw, ph);
+      } catch (err) {
+        console.warn("[annotation] 하이라이트 생성 실패 — 페이지 크기 조회 오류", err);
+        return;
+      }
+      if (!rects.length) {
+        console.warn("[annotation] 하이라이트 생성 무산 — 캡처 선택의 rect 산출 실패", sel);
+        return;
+      }
       const position: HighlightRects = { page: sel.page, rects, anchorText: sel.text.slice(0, 300) };
-      const comment = initialComment?.trim() ? initialComment.trim() : null;
       const optimisticId = `tmp-${Date.now()}`;
       const optimistic: HighlightRow = {
         id: optimisticId,
@@ -355,41 +378,53 @@ export default function AnnotationLayer({
         position,
         selectedText: sel.text.slice(0, 1000),
         color,
-        comment,
+        comment: null,
       };
       setItems((prev) => [...prev, optimistic]);
+      // 캡처본을 이미 확보했으므로 여기서 선택을 해제·툴바를 닫아도 액션 데이터는 안전하다.
       window.getSelection()?.removeAllRanges();
       setToolbar(null);
-      const res = await fetch(`/api/papers/${paperId}/highlights`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          page: sel.page,
-          position,
-          selectedText: sel.text.slice(0, 1000),
-          color,
-          ...(comment ? { comment } : {}),
-        }),
-      });
+      let res: Response;
+      try {
+        res = await fetch(`/api/papers/${paperId}/highlights`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            page: sel.page,
+            position,
+            selectedText: sel.text.slice(0, 1000),
+            color,
+          }),
+        });
+      } catch (err) {
+        console.warn("[annotation] 하이라이트 저장 네트워크 오류 — 롤백", err);
+        setItems((prev) => prev.filter((h) => h.id !== optimisticId));
+        return;
+      }
       if (res.ok) {
         const row = (await res.json()) as HighlightRow;
         setItems((prev) => prev.map((h) => (h.id === optimisticId ? row : h)));
-        if (openNote) {
+        if (openCard) {
           const r0 = position.rects[0];
           const overlayNow = readerRef.current.getOverlay(sel.page);
           const pr = overlayNow?.getBoundingClientRect();
           if (pr) {
             const left = pr.left + (r0?.x ?? 0) * pr.width;
             const top = pr.top + (r0?.y ?? 0) * pr.height;
-            setCard({ id: row.id, anchor: { left, bottom: top + (r0?.h ?? 0) * pr.height, top } });
+            setCard({
+              id: row.id,
+              mode: openCard,
+              anchor: { left, bottom: top + (r0?.h ?? 0) * pr.height, top },
+            });
           }
         }
       } else {
         // 실패 롤백.
+        console.warn("[annotation] 하이라이트 저장 실패 — 롤백", res.status);
         setItems((prev) => prev.filter((h) => h.id !== optimisticId));
       }
     },
-    [toolbar, paperId],
+    [paperId],
   );
 
   const changeColor = useCallback(async (id: string, color: HighlightColor) => {
@@ -419,14 +454,20 @@ export default function AnnotationLayer({
     }
   }, []);
 
-  const copyQuote = useCallback(
-    (text: string, page: number) => {
-      const title = readerRef.current.paperTitle || "문서";
-      const quote = `"${text.trim()}" — ${title}, p.${page}`;
-      void navigator.clipboard?.writeText(quote).catch(() => {});
-    },
-    [],
-  );
+  // 인용문 복사 — 카드의 "인용문 복사" 텍스트 버튼(❝의 새 집)이 호출. 성공 여부를 반환해
+  // 버튼이 "복사됨 ✓" 피드백을 신뢰성 있게 표시하게 한다(조용한 실패 금지 — 실패 시 콘솔 경고).
+  const copyQuote = useCallback(async (text: string, page: number): Promise<boolean> => {
+    const title = readerRef.current.paperTitle || "문서";
+    const quote = `"${text.trim()}" — ${title}, p.${page}`;
+    try {
+      if (!navigator.clipboard) throw new Error("clipboard API 미지원");
+      await navigator.clipboard.writeText(quote);
+      return true;
+    } catch (err) {
+      console.warn("[annotation] 인용문 복사 실패", err);
+      return false;
+    }
+  }, []);
 
   const selected = card ? items.find((h) => h.id === card.id) ?? null : null;
 
@@ -435,14 +476,16 @@ export default function AnnotationLayer({
       {toolbar && (
         <SelectionToolbar
           anchor={toolbar.anchor}
-          onColor={(c) => void createHighlight(c, false)}
-          onNote={(note) => void createHighlight("yellow", false, note)}
-          onCopy={() => {
-            copyQuote(toolbar.sel.text, toolbar.sel.page);
-            window.getSelection()?.removeAllRanges();
-            setToolbar(null);
+          // 모든 액션은 표시 시점 캡처(toolbar.sel·toolbar.tm)만 사용 — 라이브 selection 재조회 없음.
+          // 스와치: 즉시 하이라이트(그 색) + 직전 색 기록, 카드는 열지 않음.
+          onColor={(c) => {
+            lastColorRef.current = c;
+            void createHighlight(toolbar.sel, toolbar.tm, c, null);
           }}
-          onAsk={() => void createHighlight("yellow", true)}
+          // ✎: 직전 사용 색(기본 노랑)으로 하이라이트 + 카드를 메모 편집 모드로 오픈.
+          onNote={() => void createHighlight(toolbar.sel, toolbar.tm, lastColorRef.current, "note")}
+          // 💬: 하이라이트 + 카드를 AI 입력 포커스로 오픈.
+          onAsk={() => void createHighlight(toolbar.sel, toolbar.tm, lastColorRef.current, "ask")}
         />
       )}
       {selected && card && (
@@ -451,8 +494,12 @@ export default function AnnotationLayer({
           paperId={paperId}
           highlight={selected}
           anchor={card.anchor}
+          initialMode={card.mode}
           answers={answers.filter((a) => a.highlightId === selected.id)}
-          onColor={(c) => void changeColor(selected.id, c)}
+          onColor={(c) => {
+            lastColorRef.current = c;
+            void changeColor(selected.id, c);
+          }}
           onComment={(v) => void saveComment(selected.id, v)}
           onCopy={() => copyQuote(selected.selectedText, selected.page)}
           onDelete={() => void removeHighlight(selected.id)}
@@ -469,130 +516,34 @@ export default function AnnotationLayer({
   );
 }
 
-// ── 선택 미니 툴바 ───────────────────────────────────────────────────────────
-// 4색 스와치(24px 원) · 메모✎ · ❝복사 · AI💬. var(--surface)·라운드8·그림자·간격8.
-// pointerdown preventDefault로 버튼 누르는 순간 선택 해제를 막는다(참조 구현 동형).
+// ── 선택 미니 툴바 (재구성) ──────────────────────────────────────────────────
+// 구성: [노랑][초록][분홍][파랑] 4스와치 · ✎ 메모 · 💬 AI 질문. ❝ 복사는 제거(용도 불명·오인
+// 유발 — 사용자 실증) → 카드의 "인용문 복사" 텍스트 버튼으로 이사했다.
 //
-// 수정 1(사용자 피드백): ✎ 클릭 시 모드 전환 — 다른 아이콘(스와치·❝·💬)을 숨기고 입력줄+[저장]+[취소]
-// 만 보여 "메모 모드"임을 분명히 한다. 저장하면 하이라이트+메모를 동시에 생성(onNote(note)).
-// ❝ 버튼은 툴팁만으론 인용 복사임을 오인하므로 "복사" 텍스트 라벨을 병기(이번 실증).
+// 먹통 재발 방지의 핵심: 모든 버튼에 onPointerDown={e => e.preventDefault()}를 건다(참조
+// annotate.js는 컨테이너 1곳에만 걸지만, ✎처럼 카드 오픈으로 포커스가 옮겨가는 액션까지
+// 확실히 선택·포커스를 보존하려면 버튼 단위가 안전하다). preventDefault는 mousedown이 유발하는
+// 브라우저의 텍스트 선택 해제·포커스 이동을 원천 차단한다. 액션 자체는 상위가 넘겨준 캡처본으로
+// 동작하므로(이 컴포넌트는 라이브 selection을 만지지 않음) 이중으로 안전하다.
+//
+// 이 툴바에는 더 이상 내부 상태(noteMode 등)가 없다. 메모 입력은 카드가 담당한다(✎ → 카드 오픈).
 function SelectionToolbar({
   anchor,
   onColor,
   onNote,
-  onCopy,
   onAsk,
 }: {
   anchor: { left: number; bottom: number; top: number };
   onColor: (c: HighlightColor) => void;
-  onNote: (note: string) => void;
-  onCopy: () => void;
+  onNote: () => void;
   onAsk: () => void;
 }) {
-  const [noteMode, setNoteMode] = useState(false);
-  const [note, setNote] = useState("");
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  // 메모 모드 진입 시 입력에 포커스.
-  useEffect(() => {
-    if (noteMode) inputRef.current?.focus();
-  }, [noteMode]);
-  // 모드에 따라 폭이 달라져 배치 기준도 달라진다(입력 모드는 넓게).
-  const pos = placeBelow(anchor, noteMode ? 300 : 232, 44);
-
-  if (noteMode) {
-    return (
-      <div
-        data-ah-toolbar
-        onPointerDown={(e) => e.preventDefault()}
-        style={{
-          position: "fixed",
-          left: pos.left,
-          top: pos.top,
-          zIndex: 2147483000,
-          display: "flex",
-          alignItems: "flex-end",
-          gap: 6,
-          padding: "8px 10px",
-          background: "var(--surface)",
-          border: "1px solid var(--border)",
-          borderRadius: 8,
-          boxShadow: "0 4px 16px rgba(0,0,0,.4)",
-        }}
-      >
-        <textarea
-          ref={inputRef}
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          onKeyDown={(e) => {
-            // Enter 저장 · Shift+Enter 줄바꿈 · Esc 취소.
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              onNote(note);
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              setNoteMode(false);
-              setNote("");
-            }
-          }}
-          placeholder="메모를 입력하세요…"
-          rows={1}
-          style={{
-            width: 200,
-            background: "rgba(0,0,0,.18)",
-            border: "1px solid var(--border)",
-            borderRadius: 6,
-            color: "var(--text)",
-            padding: "6px 8px",
-            fontSize: 13,
-            resize: "none",
-            outline: "none",
-            fontFamily: "inherit",
-            lineHeight: 1.4,
-          }}
-        />
-        <button
-          title="하이라이트 + 메모 저장 (Enter)"
-          onClick={() => onNote(note)}
-          style={{
-            background: "var(--accent-teal)",
-            border: "none",
-            borderRadius: 6,
-            color: "#04201f",
-            cursor: "pointer",
-            fontSize: 13,
-            padding: "7px 12px",
-            fontWeight: 600,
-            whiteSpace: "nowrap",
-          }}
-        >
-          저장
-        </button>
-        <button
-          title="취소 (Esc)"
-          onClick={() => {
-            setNoteMode(false);
-            setNote("");
-          }}
-          style={{
-            background: "transparent",
-            border: "1px solid var(--border)",
-            borderRadius: 6,
-            color: "var(--muted)",
-            cursor: "pointer",
-            fontSize: 13,
-            padding: "7px 10px",
-            whiteSpace: "nowrap",
-          }}
-        >
-          취소
-        </button>
-      </div>
-    );
-  }
-
+  // 4스와치(24) + 구분선 + ✎ · 💬(각 ~76·64) → 대략 300px. 배치 폭 근사.
+  const pos = placeBelow(anchor, 300, 44);
   return (
     <div
       data-ah-toolbar
+      // 컨테이너에도 유지(스와치 사이 여백 등 버튼 밖 영역의 mousedown 대비).
       onPointerDown={(e) => e.preventDefault()}
       style={{
         position: "fixed",
@@ -613,6 +564,8 @@ function SelectionToolbar({
         <button
           key={c}
           title={`${COLOR_LABEL[c]} 형광펜`}
+          // 각 버튼에도 걸어 선택 해제를 원천 차단(재구성 핵심).
+          onPointerDown={(e) => e.preventDefault()}
           onClick={() => onColor(c)}
           style={{
             width: 24,
@@ -626,55 +579,39 @@ function SelectionToolbar({
         />
       ))}
       <span style={{ width: 1, height: 22, background: "var(--border)" }} />
-      <IconButton title="하이라이트 + 메모" onClick={() => setNoteMode(true)} label="✎" />
-      {/* ❝ 는 툴팁만으론 오인 — "복사" 텍스트 라벨 병기(수정 1) */}
-      <button
-        title="출처와 함께 인용 복사"
-        onClick={onCopy}
-        style={{
-          height: 28,
-          borderRadius: 6,
-          border: "1px solid var(--border)",
-          background: "transparent",
-          color: "var(--text)",
-          cursor: "pointer",
-          fontSize: 13,
-          lineHeight: 1,
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 4,
-          padding: "0 8px",
-        }}
-      >
-        <span aria-hidden>❝</span>
-        <span>복사</span>
-      </button>
-      <IconButton title="AI에게 질문" onClick={onAsk} label="💬" />
+      {/* ✎ 메모: 하이라이트(직전 색) 생성 + 카드를 메모 편집 모드로 오픈 */}
+      <LabeledButton title="하이라이트 + 메모 작성" onClick={onNote} icon="✎" label="메모" />
+      {/* 💬 AI: 하이라이트 생성 + 카드를 AI 질문 포커스로 오픈 */}
+      <LabeledButton title="AI에게 질문" onClick={onAsk} icon="💬" label="AI" />
     </div>
   );
 }
 
-function IconButton({ title, onClick, label }: { title: string; onClick: () => void; label: string }) {
+// 아이콘 + 텍스트 라벨 버튼(툴팁만으론 오인되는 문제 회피). onPointerDown preventDefault 내장.
+function LabeledButton({ title, onClick, icon, label }: { title: string; onClick: () => void; icon: string; label: string }) {
   return (
     <button
       title={title}
+      onPointerDown={(e) => e.preventDefault()}
       onClick={onClick}
       style={{
-        width: 28,
         height: 28,
         borderRadius: 6,
         border: "1px solid var(--border)",
         background: "transparent",
         color: "var(--text)",
         cursor: "pointer",
-        fontSize: 14,
+        fontSize: 13,
         lineHeight: 1,
         display: "inline-flex",
         alignItems: "center",
-        justifyContent: "center",
+        gap: 4,
+        padding: "0 10px",
+        whiteSpace: "nowrap",
       }}
     >
-      {label}
+      <span aria-hidden>{icon}</span>
+      <span>{label}</span>
     </button>
   );
 }
@@ -686,6 +623,7 @@ function HighlightCard({
   paperId,
   highlight,
   anchor,
+  initialMode,
   answers,
   onColor,
   onComment,
@@ -699,10 +637,13 @@ function HighlightCard({
   paperId: string;
   highlight: HighlightRow;
   anchor: { left: number; bottom: number; top: number };
+  // 오픈 시 초기 포커스 대상: "note"=메모 textarea, "ask"=AI 입력, null=포커스 없음(발췌만).
+  initialMode: CardMode;
   answers: AnswerRow[];
   onColor: (c: HighlightColor) => void;
   onComment: (v: string) => void;
-  onCopy: () => void;
+  // 인용문 복사 — 성공 여부를 반환(카드가 "복사됨 ✓" 1.5초 피드백에 사용).
+  onCopy: () => Promise<boolean>;
   onDelete: () => void;
   onJump: () => void;
   onAnswerSaved: (row: AnswerRow) => void;
@@ -715,16 +656,29 @@ function HighlightCard({
   const [draft, setDraft] = useState<{ text: string; meta: string; provider: string; model: string; question: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
-  // 메모 편집(수정 1): 명시적 [저장] 버튼 어포던스. 컨트롤드 값 + 변경 여부로 버튼 활성.
+  // 메모 편집: 명시적 [저장] 버튼 어포던스. 컨트롤드 값 + 변경 여부로 버튼 활성.
   // blur 저장은 백업으로 유지하고, 저장 직후 "저장됨 ✓"을 1.5초 표시.
   const savedComment = highlight.comment ?? "";
   const [noteDraft, setNoteDraft] = useState(savedComment);
   const [noteSaved, setNoteSaved] = useState(false);
   const savedFlashRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 인용문 복사 피드백("복사됨 ✓" 1.5초).
+  const [copied, setCopied] = useState(false);
+  const copiedFlashRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // ✎/💬 플로우 초기 포커스용 ref.
+  const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const askInputRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     return () => {
       if (savedFlashRef.current) clearTimeout(savedFlashRef.current);
+      if (copiedFlashRef.current) clearTimeout(copiedFlashRef.current);
     };
+  }, []);
+  // 오픈 모드에 따라 해당 입력에 포커스(✎ → 메모, 💬 → AI). 마운트 1회.
+  useEffect(() => {
+    if (initialMode === "note") noteInputRef.current?.focus();
+    else if (initialMode === "ask") askInputRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const noteDirty = noteDraft.trim() !== savedComment;
   function saveNote() {
@@ -733,6 +687,13 @@ function HighlightCard({
     setNoteSaved(true);
     if (savedFlashRef.current) clearTimeout(savedFlashRef.current);
     savedFlashRef.current = setTimeout(() => setNoteSaved(false), 1500);
+  }
+  async function doCopy() {
+    const ok = await onCopy();
+    if (!ok) return;
+    setCopied(true);
+    if (copiedFlashRef.current) clearTimeout(copiedFlashRef.current);
+    copiedFlashRef.current = setTimeout(() => setCopied(false), 1500);
   }
   const W = 340;
   const pos = placeBelow(anchor, W, 220);
@@ -862,26 +823,31 @@ function HighlightCard({
           />
         ))}
         <span style={{ flex: 1 }} />
-        {/* ❝ 는 저장 버튼처럼 오인됨 — "복사" 텍스트 라벨 병기(수정 1) */}
+        {/* ❝의 새 집: 명시적 "인용문 복사" 텍스트 버튼(툴바에서 이관). 클릭 시 "복사됨 ✓" 1.5초. */}
         <button
-          onClick={onCopy}
-          title="출처와 함께 인용 복사"
+          onClick={() => void doCopy()}
+          title="출처와 함께 인용문 복사"
           style={{
             background: "transparent",
-            border: "1px solid var(--border)",
+            border: "1px solid " + (copied ? "var(--accent-teal)" : "var(--border)"),
             borderRadius: 6,
-            color: "var(--text)",
+            color: copied ? "var(--accent-teal)" : "var(--text)",
             cursor: "pointer",
             fontSize: 12,
             height: 22,
-            padding: "0 8px",
+            padding: "0 10px",
             display: "inline-flex",
             alignItems: "center",
             gap: 4,
+            whiteSpace: "nowrap",
           }}
         >
-          <span aria-hidden>❝</span>
-          <span>복사</span>
+          {copied ? <span>복사됨 ✓</span> : (
+            <>
+              <span aria-hidden>❝</span>
+              <span>인용문 복사</span>
+            </>
+          )}
         </button>
       </div>
 
@@ -889,6 +855,7 @@ function HighlightCard({
           blur 저장은 백업 유지 · 저장 직후 "저장됨 ✓" 1.5초 */}
       <div style={{ marginTop: 10 }}>
         <textarea
+          ref={noteInputRef}
           value={noteDraft}
           onChange={(e) => setNoteDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -974,6 +941,7 @@ function HighlightCard({
         {error && <div style={{ color: "#e05d5d", fontSize: 12, marginBottom: 6 }}>{error}</div>}
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
           <input
+            ref={askInputRef}
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             onKeyDown={(e) => {

@@ -17,7 +17,7 @@
 //
 // AI 질문 로직은 Task 3에서 annotation-layer 카드로 이관 완료 → 이 셸엔 질문 UI가 없다.
 
-import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ReferenceRow } from "@/citations/references-view";
 import Reader, { type ReaderApi, type PageRenderInfo } from "./reader";
 import { LinkLayer } from "./link-layer";
@@ -29,7 +29,6 @@ import AnnotationLayer, {
 import CollapsibleViewer, { VIEWER_COLLAPSED_KEY } from "./collapsible-viewer";
 import ReaderRails from "./reader-rails";
 import { saveProgress } from "@/viewer/reading-store";
-import { exportMarkdown } from "@/viewer/export-md";
 
 // PDF 다크 필터 산식(참조 comfort.js .theme-dark 캔버스 필터) — 흰 배경 반전 + 색상 회전으로
 // 원색을 복원. filter는 페이지 <canvas>에만 건다(오버레이 div엔 상속 안 됨).
@@ -40,7 +39,6 @@ import { exportMarkdown } from "@/viewer/export-md";
 // 즉 순서는 "캔버스 invert → 그 위에 multiply". 다크에서 형광펜 가독성은 E2E 육안 확인 대상.
 const DARK_FILTER = "invert(0.92) hue-rotate(180deg)";
 const DARK_KEY = "reader:pdf-dark";
-const RULER_BAND = 150; // 포커스 룰러: 밝게 유지할 세로 폭(px, 참조 comfort.js BAND).
 const SAVE_DEBOUNCE_MS = 1000; // 이어읽기 저장 디바운스(§3.6 Task 6).
 
 // ── 점프 브리지 ──────────────────────────────────────────────────────────────
@@ -272,71 +270,9 @@ function ReaderShell({
       return next;
     });
   }, []);
-  const [ruler, setRuler] = useState(false);
-  const toggleRuler = useCallback(() => setRuler((v) => !v), []);
 
-  // ── 도움말 오버레이(? 단축키) ─────────────────────────────────────────────
-  const [help, setHelp] = useState(false);
-
-  // ── md 내보내기 ────────────────────────────────────────────────────────────
-  // 카드/도색·라이브 편집은 annotation-layer가 소유하고 서버에 영속한다(annotation-layer는 이
-  // 태스크 수정 대상 밖). 내보내기 시점에 GET /highlights로 최신 하이라이트(색·메모·발췌·페이지)를
-  // 다시 받아 서버 진실을 반영한다. AI 답변은 페이지 초기 스냅샷을 쓴다(문서 레벨 GET이 없고,
-  // 답변은 세션 중 드물게 변한다 — 신규 답변 반영은 새로고침 후 내보내기로 커버).
-  const answersRef = useRef<AnswerRow[]>(initialAnswers);
-  answersRef.current = initialAnswers;
-  const doExport = useCallback(async () => {
-    let highlights: HighlightRow[] = initialHighlights;
-    try {
-      const res = await fetch(`/api/papers/${paperId}/highlights`);
-      if (res.ok) {
-        const rows = (await res.json()) as Array<{
-          id: string;
-          page: number;
-          color: string | null;
-          selectedText: string;
-          comment: string | null;
-        }>;
-        highlights = rows.map((r) => ({
-          id: r.id,
-          page: r.page,
-          position: { page: r.page, rects: [], anchorText: "" },
-          color: (r.color ?? "yellow") as HighlightRow["color"],
-          selectedText: r.selectedText,
-          comment: r.comment,
-        }));
-      }
-    } catch {
-      // 네트워크 실패 시 초기 스냅샷으로 폴백(내보내기는 부가 기능 — 실패해도 최선의 데이터로 진행).
-    }
-    const md = exportMarkdown({
-      title: paperTitle ?? "문서",
-      highlights: highlights.map((h) => ({
-        id: h.id,
-        page: h.page,
-        color: h.color,
-        selectedText: h.selectedText,
-        comment: h.comment,
-      })),
-      answers: answersRef.current.map((a) => ({
-        id: a.id,
-        highlightId: a.highlightId,
-        question: a.question,
-        answer: a.answer,
-        provider: a.provider,
-        model: a.model,
-      })),
-    });
-    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${(paperTitle ?? "notes").replace(/[\\/:*?"<>|]/g, "_").slice(0, 60)}-notes.md`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  }, [paperId, paperTitle, initialHighlights]);
+  // (제거) 포커스 룰러·도움말 오버레이·md 내보내기 버튼 — 사용자 실증: 룰러/도움말은 의미 없음,
+  //  내보내기는 맥락상 하이라이트 탭 상단으로 이관(paper-tabs). 셸은 진행바·다크 필터·단축키만 유지.
 
   // onPageRendered fan-out: 구독자 집합에 브로드캐스트(link-layer·annotation-layer 각자 구독).
   const subscribersRef = useRef<Set<(n: number, info: PageRenderInfo) => void>>(new Set());
@@ -397,11 +333,11 @@ function ReaderShell({
     };
   }, [bridge, api, setCollapsed]);
 
-  // ── 단축키(참조 shortcuts.js 1차분: J/K·←/→·T·F·D·?) ──────────────────────
+  // ── 단축키(J/K·←/→·T·F·D) ─────────────────────────────────────────────────
   // 안정 콜백 유지를 위해 최신 api·핸들러를 ref로 본다(리스너는 1회 등록). 입력/텍스트에어리어
-  // /contenteditable 포커스 중엔 무시(참조 동형). ?·도움말 열림 중 Esc는 도움말만 닫는다.
-  const shortcutRef = useRef({ api, toggleDark, toggleRuler, doExport, setHelp });
-  shortcutRef.current = { api, toggleDark, toggleRuler, doExport, setHelp };
+  // /contenteditable 포커스 중엔 무시. (제거: ?·도움말 — 사용자 실증상 의미 없음.)
+  const shortcutRef = useRef({ api, toggleDark });
+  shortcutRef.current = { api, toggleDark };
   const [railToggleTab, setRailToggleTab] = useState<{ tab: "toc" | "search"; n: number } | null>(null);
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -409,15 +345,6 @@ function ReaderShell({
       if (t && t.closest("input, textarea, select, [contenteditable]")) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const s = shortcutRef.current;
-      if (e.key === "?") {
-        e.preventDefault();
-        s.setHelp((v) => !v);
-        return;
-      }
-      if (e.key === "Escape") {
-        s.setHelp(false);
-        return;
-      }
       const a = s.api;
       switch (e.key) {
         case "j":
@@ -451,23 +378,6 @@ function ReaderShell({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-
-  // ── 포커스 룰러: 마우스 y 주변 ±150px 밖을 어둡게(참조 comfort.js position 동형) ──
-  const [rulerY, setRulerY] = useState<number>(() => (typeof window !== "undefined" ? window.innerHeight / 2 : 300));
-  useEffect(() => {
-    if (!ruler) return;
-    let raf = 0;
-    function onMove(e: MouseEvent) {
-      cancelAnimationFrame(raf);
-      const y = e.clientY;
-      raf = requestAnimationFrame(() => setRulerY(y));
-    }
-    window.addEventListener("mousemove", onMove, { passive: true });
-    return () => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener("mousemove", onMove);
-    };
-  }, [ruler]);
 
   return (
     <CollapsibleViewer collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)}>
@@ -509,7 +419,7 @@ function ReaderShell({
           }}
         />
 
-        {/* 편의 툴바(우상단): 다크 필터·포커스 룰러·md 내보내기·도움말 */}
+        {/* 편의 툴바(우상단): PDF 다크 필터 하나만 유지(라벨 "다크" 명시). 룰러·내보내기·도움말 제거. */}
         <div
           style={{
             position: "absolute",
@@ -520,10 +430,7 @@ function ReaderShell({
             gap: 6,
           }}
         >
-          <ToolButton title="PDF 다크 필터 (D)" active={dark} onClick={toggleDark} label="🌙" />
-          <ToolButton title="포커스 룰러" active={ruler} onClick={toggleRuler} label="▤" />
-          <ToolButton title="하이라이트·메모·AI 답변 Markdown 내보내기" onClick={() => void doExport()} label="⬇" />
-          <ToolButton title="키보드 단축키 (?)" onClick={() => setHelp((v) => !v)} label="?" />
+          <ToolButton title="PDF 다크 필터 (D)" active={dark} onClick={toggleDark} label="🌙 다크" />
         </div>
 
         <Reader
@@ -545,40 +452,6 @@ function ReaderShell({
           />
         )}
 
-        {/* 포커스 룰러 셰이드(마우스 y ±150px 밖 어둡게) — 이벤트 투과. */}
-        {ruler && (
-          <>
-            <div
-              aria-hidden
-              style={{
-                position: "fixed",
-                left: 0,
-                right: 0,
-                top: 0,
-                height: Math.max(0, rulerY - RULER_BAND / 2),
-                background: "rgba(0,0,0,0.55)",
-                zIndex: 2147483000,
-                pointerEvents: "none",
-              }}
-            />
-            <div
-              aria-hidden
-              style={{
-                position: "fixed",
-                left: 0,
-                right: 0,
-                top: rulerY + RULER_BAND / 2,
-                bottom: 0,
-                background: "rgba(0,0,0,0.55)",
-                zIndex: 2147483000,
-                pointerEvents: "none",
-              }}
-            />
-          </>
-        )}
-
-        {/* 도움말 오버레이(? 단축키) */}
-        {help && <HelpOverlay onClose={() => setHelp(false)} />}
       </div>
     </CollapsibleViewer>
   );
@@ -601,98 +474,25 @@ function ToolButton({
       title={title}
       onClick={onClick}
       style={{
-        width: 30,
         height: 30,
+        padding: "0 10px",
         borderRadius: 6,
         border: "1px solid var(--border)",
         background: active ? "var(--accent-teal)" : "var(--surface)",
         color: active ? "#04201f" : "var(--text)",
         cursor: "pointer",
-        fontSize: 14,
+        fontSize: 13,
         lineHeight: 1,
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
+        gap: 4,
+        whiteSpace: "nowrap",
         boxShadow: "0 1px 4px rgba(0,0,0,.35)",
       }}
     >
       {label}
     </button>
-  );
-}
-
-// ── 도움말 오버레이(? 단축키) — 참조 shortcuts.js toggleHelp의 1차분 키 표 ────────
-const HELP_KEYS: [string, string][] = [
-  ["J / K", "아래 · 위로 크게 스크롤"],
-  ["← / →", "이전 · 다음 페이지"],
-  ["T", "목차 열기"],
-  ["F", "문서 검색 열기"],
-  ["D", "PDF 다크 필터"],
-  ["Esc", "팝업 · 도움말 닫기"],
-  ["?", "이 도움말"],
-];
-function HelpOverlay({ onClose }: { onClose: () => void }) {
-  return (
-    <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      style={{
-        position: "fixed",
-        inset: 0,
-        background: "rgba(0,0,0,0.5)",
-        zIndex: 2147483001,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      <div
-        style={{
-          width: 360,
-          maxWidth: "90vw",
-          background: "var(--surface)",
-          border: "1px solid var(--border)",
-          borderRadius: 10,
-          boxShadow: "0 8px 32px rgba(0,0,0,0.5)",
-          padding: 16,
-          color: "var(--text)",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", marginBottom: 12 }}>
-          <strong style={{ fontSize: 14 }}>키보드 단축키</strong>
-          <button
-            onClick={onClose}
-            style={{ marginLeft: "auto", background: "transparent", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: 16 }}
-          >
-            ×
-          </button>
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "8px 12px", alignItems: "center" }}>
-          {HELP_KEYS.map(([k, desc]) => (
-            <Fragment key={k}>
-              <kbd
-                style={{
-                  fontSize: 11,
-                  fontFamily: "ui-monospace, monospace",
-                  background: "rgba(0,0,0,.25)",
-                  border: "1px solid var(--border)",
-                  borderRadius: 4,
-                  padding: "2px 6px",
-                  textAlign: "center",
-                }}
-              >
-                {k}
-              </kbd>
-              <span style={{ fontSize: 12, color: "var(--muted)" }}>{desc}</span>
-            </Fragment>
-          ))}
-        </div>
-        <div style={{ marginTop: 12, fontSize: 11, color: "var(--muted)", lineHeight: 1.5 }}>
-          본문 텍스트를 드래그하면 형광펜 · 메모 · 인용 복사 · AI 질문 툴바가 나타납니다.
-        </div>
-      </div>
-    </div>
   );
 }
 
