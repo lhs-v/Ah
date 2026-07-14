@@ -110,6 +110,12 @@ metadata 병합 판정에 s2Id 추가(arxivId ∨ s2Id 일치 → mergePaperPair
    지문 매칭)으로 paper_references 실체 행과 대조한다. 1차 범위는 링크 주석이 있는 PDF만
    (arXiv 대부분), 주석 없는 스캔본은 기존 점프 동작 유지. 참고문헌 탭(§3.1)과 동일한
    카드·수집 부품을 공유한다 — 새 UX 문법을 만들지 않는다.
+   **참조 구현 존재(07-14 확인)**: `C:\Claude\Pdfreader`(사용자의 Vanilla JS 리더 앱)의
+   `features/links.js`가 동일 기법(주석 링크 가로채기→참고문헌 구간 판정→팝오버 카드+320ms
+   호버 미리보기)을 완성 구현함 — React 포팅 + 카드 내용을 S2 실체(§2.3)로 교체가 D-2b 경로.
+   `textmap.js`(순수 JS 텍스트 인덱스)는 거의 그대로 이식 가능한 기초 부품. 그 외 참조 미리보기
+   (Figure 호버 미니 렌더)·약어 감지·스키밍 등 20개 기능은 후속 이식 후보 풀. 주의: PDF.js
+   버전차(v6 vs react-pdf-highlighter 내장) 정합 확인 필요.
 
 ## §5 빈틈 탐지 · 추천
 
