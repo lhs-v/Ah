@@ -955,13 +955,15 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           const promoted =
             (hoverId != null && (src.id === hoverId || tgt.id === hoverId)) ||
             (dragId != null && (src.id === dragId || tgt.id === dragId));
+          // 점화 중 비계보 간선은 여운으로 감쇠 — 금/청 계보가 두드러지게(구 fire 디밍 시멘틱 보존). 계보만 모드면 더 강한 억제.
+          const ambientDim = fire ? (lineageOnly ? 0.15 : 0.4) : 1;
           if (lod === "L1") {
             // L1: load & grade≥2만 얇은 실선(알파 0.12, 승격 시 0.8). 저등급은 저줌에서 생략(밀도 완화).
             if (grade < 2 && !promoted) return;
             ctx.save();
             ctx.lineCap = "round";
             ctx.strokeStyle = "rgba(235,225,200,1)";
-            ctx.globalAlpha = promoted ? 0.8 : 0.12;
+            ctx.globalAlpha = (promoted ? 0.8 : 0.12) * (promoted ? 1 : ambientDim);
             ctx.lineWidth = (promoted ? 1.1 : 0.7) / globalScale;
             ctx.beginPath();
             ctx.moveTo(s.x, s.y);
@@ -971,7 +973,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             return;
           }
           // L2: 개별 나선 베지어 + 꼬리→머리 그라데이션(citing 0.15→cited 0.75), 두께 0.6+0.5*grade.
-          paintSpiralEdge(ctx, s, t, globalScale, { grade, role: null, promoted });
+          paintSpiralEdge(ctx, s, t, globalScale, { grade, role: null, promoted, alphaScale: promoted ? 1 : ambientDim });
         }}
         nodeCanvasObject={(n: G2Node & { x?: number; y?: number }, ctx: CanvasRenderingContext2D, globalScale: number) => {
           // 개념 노드는 버블(볼록 껍질)로 표현 — 점으로 그리지 않음 (스펙 §3)
