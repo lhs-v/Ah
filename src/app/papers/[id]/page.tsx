@@ -5,6 +5,7 @@ import { papers, paperAuthors, authors, ingestJobs, wikiPages } from "@/db/schem
 import { listHighlights, listAnswersByPaper } from "@/highlights/service";
 import ViewerShell from "./viewer-shell";
 import RetryButton from "../../retry-button";
+import { CitationSparkline } from "./citation-sparkline";
 
 // 하이라이트/코멘트가 실시간으로 변하므로 캐싱하지 않는다 (로드맵 설계 입력 #3의 의도적 결정)
 export const dynamic = "force-dynamic";
@@ -41,6 +42,36 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
         <span style={{ marginLeft: 8, fontSize: 12, color: "#777" }}>
           {[paper.venue, paper.publicationDate].filter(Boolean).join(" · ")}
         </span>
+        {paper.citationCount != null && (
+          <span style={{ marginLeft: 8, fontSize: 12, color: "#8a94ad" }}>
+            인용 {paper.citationCount.toLocaleString()}
+            {paper.influentialCitationCount != null && paper.influentialCitationCount > 0
+              ? ` (영향력 ${paper.influentialCitationCount.toLocaleString()})`
+              : ""}
+            {paper.referenceCount != null ? ` · 참고문헌 ${paper.referenceCount}` : ""}
+          </span>
+        )}
+        {paper.tldr && (
+          <span
+            style={{
+              display: "block",
+              marginTop: 4,
+              marginLeft: 0,
+              fontSize: 12,
+              color: "#555",
+              borderLeft: "3px solid #c0c9db",
+              paddingLeft: 8,
+              fontStyle: "italic",
+            }}
+          >
+            {paper.tldr}
+          </span>
+        )}
+        {paper.citationYears != null && Object.keys(paper.citationYears).length > 0 && (
+          <span style={{ display: "inline-block", marginLeft: 8, verticalAlign: "middle" }}>
+            <CitationSparkline years={paper.citationYears} />
+          </span>
+        )}
         {wikiSlugRow[0] && (
           <a href={`/wiki/${encodeURIComponent(wikiSlugRow[0].slug)}`} style={{ marginLeft: 12, fontSize: 13 }}>
             위키 페이지 →

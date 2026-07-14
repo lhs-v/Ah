@@ -51,7 +51,7 @@ export default async function Home() {
         const lane = laneOfFields(p.fields) ?? OTHER_LANE;
         const org = p.org ?? fa?.affiliation ?? null;
         const badge = STATUS_BADGE[p.status];
-        const meta = [p.publicationDate?.slice(0, 7), p.venue, org].filter(Boolean).join(" · ");
+        const meta = [p.publicationDate?.slice(0, 7), p.venue, org, p.citationCount != null ? `인용 ${p.citationCount.toLocaleString()}` : null].filter(Boolean).join(" · ");
         const authorLine = fa ? `${fa.name}${nAuthors > 1 ? ` 외 ${nAuthors - 1}명` : ""}` : "";
         return (
           <Link key={p.id} href={`/papers/${p.id}`} style={{ textDecoration: "none", color: "inherit" }}>
