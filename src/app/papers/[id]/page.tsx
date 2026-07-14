@@ -3,9 +3,11 @@ import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { papers, paperAuthors, authors, ingestJobs, wikiPages } from "@/db/schema";
 import { listHighlights, listAnswersByPaper } from "@/highlights/service";
+import { paperReferencesView } from "@/citations/references-view";
 import ViewerShell from "./viewer-shell";
 import RetryButton from "../../retry-button";
 import { CitationSparkline } from "./citation-sparkline";
+import { ReferencesTab } from "./references-tab";
 
 // 하이라이트/코멘트가 실시간으로 변하므로 캐싱하지 않는다 (로드맵 설계 입력 #3의 의도적 결정)
 export const dynamic = "force-dynamic";
@@ -30,6 +32,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     .select({ slug: wikiPages.slug })
     .from(wikiPages)
     .where(eq(wikiPages.paperId, id));
+  const refs = await paperReferencesView(db, id).catch(() => []);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
@@ -101,6 +104,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
           model: a.model,
         }))}
       />
+      {refs.length > 0 && <ReferencesTab paperId={id} rows={refs} />}
     </div>
   );
 }

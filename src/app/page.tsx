@@ -42,6 +42,7 @@ export default async function Home() {
           인용 대사{pendingReconcile.length > 0 ? ` (${pendingReconcile.length})` : ""} →
         </Link>
         <Link href="/authors" style={{ marginLeft: 12 }}>저자 →</Link>
+        <Link href="/gaps" style={{ marginLeft: 12 }}>빈틈 →</Link>
         <span style={{ marginLeft: 12, color: "#8a94ad" }}>논문 {rows.length}편</span>
       </p>
       <UploadForm />
