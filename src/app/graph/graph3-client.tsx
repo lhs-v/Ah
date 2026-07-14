@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import { forceRadial, forceCollide, forceManyBody } from "d3-force-3d";
 import type { Graph2, G2Node } from "@/graph/query2";
 import {
-  makeTimeToRadius, initialAngle, laneHue, R_MAX, convexHull,
+  makeTimeToRadius, initialAngle, laneSectors, laneHue, R_MAX, convexHull,
   lineageChain, cohortSet, dimSet, fireLinkKind, LANE_HUE,
   routeCitationPath, taperWidths, projectToRing, tickLevels, type Pt,
 } from "@/graph/view3";
@@ -27,6 +27,14 @@ const FIRE_MS = 700; // 4악장 안무 총 길이 (스펙 §7)
 const T_ANC = 0.15, T_DESC = 0.35, T_COHORT = 0.65, FADE = 0.15;
 // 임계 t에서 시작해 FADE 구간 선형으로 0→1
 const gate = (phase: number, t: number) => Math.max(0, Math.min(1, (phase - t) / FADE));
+
+// 세대(깊이) 감쇠 — 인덱스 = 세대-1. 가까운 영향은 선명, 먼 영향은 여운(밝기가 곧 거리).
+// lineageChain maxDepth=4라 깊이 1~4. 인덱스 안전을 위해 소비부는 clamp(depth-1, 0, 3).
+const GEN_DECAY = [1, 0.7, 0.45, 0.25] as const;
+// 세대 시차 안무 — 세대 g의 창 = [시작 + (g-1)·STEP, +DUR]. 창들이 겹치며 번지는 캐스케이드.
+const GEN_STEP = 0.06, GEN_DUR = 0.20;
+// 깊이 인덱스 안전 헬퍼(깊이 4 초과·0 이하 방어) — GEN_DECAY 접근 단일 지점.
+const genDecay = (depth: number) => GEN_DECAY[Math.max(0, Math.min(GEN_DECAY.length - 1, depth - 1))];
 
 // 상시 잉크 = 하중 티어 인용의 라우팅된 나이테 경로(§3.1). 이 함수가 상시 잉크와 fire 참여 링크의
 // 유일한 그리기 본체(linkCanvasObject) — 시각 언어를 하나로 묶는다. 명목은 그리지 않는다(§3.3 개정: 카드 뱃지 전용).
@@ -53,6 +61,7 @@ type PaintOpts = {
   progress?: number;             // draw-on 스윕 0~1 — 경로 앞(인용자)에서부터 노출(기존 gate 시멘틱 이식)
   dashPhase?: number | null;     // 흐름 대시 위상(하중 fire 전용) — null이면 대시 없음
   alphaOverride?: number | null; // §3.5 호버/드래그 승격: 평상 잉크 α를 명시값(0.8)으로 대체. null=계약 ④ 등급 α 그대로.
+  alphaScale?: number;           // §4 세대 감쇠: 최종 globalAlpha에 곱하는 배율(역할·평상 양쪽 안전, 기본 1).
 };
 // 등급별 상시 α(계약 ④): grade1 0.22 / 2 0.28 / 3 0.34. 저α 다수 중첩이 곧 밀도 발광(계약 ⑥ — 별도 코드 없음).
 const GRADE_ALPHA = [0, 0.22, 0.28, 0.34] as const;
@@ -85,7 +94,7 @@ function paintCitationPath(
   ctx.lineCap = "round";
   ctx.strokeStyle = color;
   // §3.5: 호버/드래그 승격 시 alphaOverride(0.8)가 평상 잉크 α를 대체. fire 참여선(role)은 항상 역할색 승격이 우선 — 승격 오버라이드는 role 없는 평상 잉크에만 전달됨(호출부에서 fire가 아닐 때만 넘김).
-  ctx.globalAlpha = o.role ? Math.min(1, alphaBase + 0.45) : (o.alphaOverride ?? alphaBase);
+  ctx.globalAlpha = (o.role ? Math.min(1, alphaBase + 0.45) : (o.alphaOverride ?? alphaBase)) * (o.alphaScale ?? 1);
   if (o.dashPhase != null) { // 계약 ⑦: fire 시 흐름 대시 위상을 같은 경로에 얹는다(별도 직선 없음)
     ctx.setLineDash([6 / globalScale, 6 / globalScale]);
     ctx.lineDashOffset = o.dashPhase / globalScale;
@@ -151,14 +160,34 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
     return makeTimeToRadius(counts);
   }, [graph]);
 
+  // 각도 등면적 배분(§5): 분야별 논문 수를 집계해 섹터(start·span)를 1회 계산 — 반지름의 등면적과 같은 언어.
+  // LANES를 순서 원천으로 유지(색·좌표 안정성). 씨앗 배치 useEffect가 initialAngle에 이 섹터를 넘긴다.
+  const sectors = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const n of graph.nodes) {
+      if (n.kind !== "paper") continue;
+      counts.set(n.lane, (counts.get(n.lane) ?? 0) + 1);
+    }
+    return laneSectors(counts, LANES as unknown as string[]);
+  }, [graph]);
+
   const fire = useMemo(() => {
     if (!selected) return null;
     // 점화 사슬은 하중(load) 인용만 탄다 — 명목(nominal)은 계승 인용의 연쇄라 사슬을 태우면
     // 실질 영향 관계가 아닌 먼 노드까지 과점화된다. 명목은 계보 카드의 "명목" 뱃지로만 노출
     // (사용자 결정 2026-07-14, §3.3 개정 — 구 명목 직계 헤어라인도 함께 폐지).
     const loadLinks = graph.links.filter((l) => l.type === "cites" && l.tier === "load");
-    const anc = new Set(lineageChain(selected.id, loadLinks, "ancestors", 4).flat());
-    const desc = new Set(lineageChain(selected.id, loadLinks, "descendants", 4).flat());
+    // 세대별 배열을 flat하지 않고 깊이 맵으로 — 1세대와 4세대가 다른 밝기·도착 시점을 갖게 하는 근거(§4).
+    // level i(0-base)의 id → 깊이 i+1. anc/desc Set은 맵 키에서 파생해 기존 소비자(all·eraOf·fireLinkKind) 시멘틱 불변.
+    const toDepth = (levels: string[][]) => {
+      const m = new Map<string, number>();
+      levels.forEach((lvl, i) => { for (const id of lvl) m.set(id, i + 1); });
+      return m;
+    };
+    const ancDepth = toDepth(lineageChain(selected.id, loadLinks, "ancestors", 4));
+    const descDepth = toDepth(lineageChain(selected.id, loadLinks, "descendants", 4));
+    const anc = new Set(ancDepth.keys());
+    const desc = new Set(descDepth.keys());
     const cohort = cohortSet(selected.id, graph.nodes);
     const all = new Set<string>([selected.id, ...anc, ...desc]);
     // 활성 시대(§5): 잉크가 도착하는 링들 — 회랑 발광 밴드+연도 태그의 근거(Step 1).
@@ -172,7 +201,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
       }
       return eras;
     };
-    return { anc, desc, cohort, all, self: selected.id, ancEras: eraOf(anc), descEras: eraOf(desc) };
+    return { anc, desc, ancDepth, descDepth, cohort, all, self: selected.id, ancEras: eraOf(anc), descEras: eraOf(desc) };
   }, [selected, graph]);
 
   // 클릭 안무 진행도: 700ms 동안 phase 증가(ref만 갱신, 리렌더 없음). autoPauseRedraw={false}가
@@ -247,7 +276,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
       } else if (n.kind === "paper" && n.t != null) {
         // 신규 노드만 자유 — 프런티어에서 안착(§7). 초기 위치만 지정.
         const r = timeToRadius(n.t) ?? R_MAX;
-        const a = initialAngle(n.lane, n.id, LANES as unknown as string[]);
+        const a = initialAngle(n.lane, n.id, sectors);
         n.x = Math.cos(a) * r; n.y = Math.sin(a) * r;
       }
     }
@@ -256,7 +285,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
     fg.d3Force("radial", forceRadial((n: G2Node) => timeToRadius(n.t) ?? R_MAX, 0, 0).strength((n: G2Node) => (n.t != null ? 0.9 : 0.02)));
     fg.d3Force("collide", forceCollide((n: G2Node) => nodeRadius(n.degree) + 3));
     fg.d3ReheatSimulation?.();
-  }, [graph, fgReady, timeToRadius, cachedCoords]);
+  }, [graph, fgReady, timeToRadius, sectors, cachedCoords]);
 
   // 재정렬: 좌표 캐시 폐기 후 force 재수렴 — 핀 고정 해제(fx/fy null)해야 실제로 다시 흐른다(추가요구 §6 도구).
   const reheat = () => {
@@ -511,12 +540,17 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           // fire 참여 링크: 역할색·흐름 대시 위상·악장 게이트 progress를 같은 경로에 얹는다(계약 ⑦ — 별도 직선 금지).
           const kind = fire ? fireLinkKind(src.id, tgt.id, fire.anc, fire.desc, fire.self) : null;
           if (fire && kind) {
-            // 안무 경로 스윕(Step 3): 조상은 phase 0.15→0.50 동안 경로가 자라남(하강→링→수렴), 후손은 0.35→0.70.
-            const win = kind === "anc" ? [T_ANC, 0.5] : [T_DESC, 0.7];
-            const progress = reducedMotion ? 1 : Math.max(0, Math.min(1, (firePhaseRef.current - win[0]) / (win[1] - win[0])));
+            // §4 세대 시차 캐스케이드(Step 3): 링크 세대 = 두 끝점 깊이의 max(선택 노드 자신은 깊이 0).
+            // 세대 g의 창 = [T + (g-1)·GEN_STEP, +GEN_DUR] — 겹치며 번지는 캐스케이드(구 [0.15,0.5]/[0.35,0.7] 고정창 대체).
+            const depthMap = kind === "anc" ? fire.ancDepth : fire.descDepth;
+            const gen = Math.max(depthMap.get(src.id) ?? 0, depthMap.get(tgt.id) ?? 0); // self=0이라 최소 1(다른 끝이 깊이≥1)
+            const start = (kind === "anc" ? T_ANC : T_DESC) + (gen - 1) * GEN_STEP;
+            const progress = reducedMotion ? 1 : Math.max(0, Math.min(1, (firePhaseRef.current - start) / GEN_DUR));
             // progress<=0 스텁 방지(컨트롤러 ①): paintCitationPath는 progress=0에도 upto=2 스텁을 그리므로,
             // 악장 창 이전엔 그리지 않고 return — 기존 `if (g<=0) return` 시멘틱을 progress 기준으로 유지.
             if (progress <= 0) return;
+            // §4 세대 감쇠: 역할 α에 genDecay(세대) 곱 — 먼 세대 잉크가 여운으로 흐려진다(paintCitationPath alphaScale).
+            const alphaScale = genDecay(gen);
             // 흐름 대시 위상: 조상 구심(offset −)·후손 원심(+). reduced-motion 시 null → 대시 없이 실선(플랜 명시, 구 offset=0 정지 대체).
             const flowPhase = (k: "anc" | "desc") =>
               reducedMotion ? null : (k === "anc" ? -1 : 1) * (((performance.now() / 1000) * 8) % 12); // 8u/s, 주기 12u(대시 6+공백 6)
@@ -526,9 +560,9 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
               // 이때 routeCitationPath는 선택 노드 각도로 방사 상승 후 후손 링에서 원호 — 최소 반지름이 선택 링(=피인용 링)이라
               // §3.1 불변식("경로가 피인용 링 안쪽 침범 금지")은 유지된다(view3의 rs≥rt 전제 주석과 모순처럼 보여도 안전).
               // 테이퍼도 선택 노드 쪽에서 굵게 시작 → "잉크가 선택에서 후손으로 흘러나간다" 문법의 의도.
-              paintCitationPath(ctx, t, s, globalScale, { grade, directed, role: kind, progress, dashPhase: flowPhase(kind) });
+              paintCitationPath(ctx, t, s, globalScale, { grade, directed, role: kind, progress, dashPhase: flowPhase(kind), alphaScale });
             } else {
-              paintCitationPath(ctx, s, t, globalScale, { grade, directed, role: kind, progress, dashPhase: flowPhase(kind) });
+              paintCitationPath(ctx, s, t, globalScale, { grade, directed, role: kind, progress, dashPhase: flowPhase(kind), alphaScale });
             }
             return;
           }
@@ -555,16 +589,22 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           let alpha = natural;
           let ringColor: string | null = null; // 역할 링: 선택 흰·조상 금·후손 청록
           let ringAlpha = 0;
+          let ringDecay = 1; // §4 세대 감쇠 배율(발광에도 곱) — 선택·코호트는 1
+          let nodeDepth = 0; // §4 세대(선택=0, anc/desc는 깊이) — 라벨 깊이 제한에 소비
           if (nodeDim(n.id)) alpha = 0.12; // 도구 디밍(fire 아닐 때만)
           if (fire) {
-            // 1악장: 비관련 먼저 디밍, 선택 노드 살짝 커짐. 2~4악장: 조상·후손·동시대 순차 등장(링·라벨·알파 램프).
+            // 1악장: 비관련 먼저 디밍, 선택 노드 살짝 커짐. 2~4악장: 조상·후손·동시대 순차 등장.
+            // §4 세대 시차: 각 노드의 링 점등을 자기 세대 창에 동기 — start_g = T + (깊이-1)·GEN_STEP.
+            // 잉크(링크 progress)와 같은 시점에 켜져 "번지는" 서사. drawEraBand(집계)만 기존 T_ANC/T_DESC 게이트 유지.
             const isSelf = n.id === fire.self;
-            const gAnc = fire.anc.has(n.id) ? gate(firePhaseRef.current, T_ANC) : 0;
-            const gDesc = fire.desc.has(n.id) ? gate(firePhaseRef.current, T_DESC) : 0;
+            const ad = fire.ancDepth.get(n.id) ?? 0;
+            const dd = fire.descDepth.get(n.id) ?? 0;
+            const gAnc = ad > 0 ? gate(firePhaseRef.current, T_ANC + (ad - 1) * GEN_STEP) : 0;
+            const gDesc = dd > 0 ? gate(firePhaseRef.current, T_DESC + (dd - 1) * GEN_STEP) : 0;
             const gCohort = fire.cohort.has(n.id) && !fire.all.has(n.id) ? gate(firePhaseRef.current, T_COHORT) : 0;
             if (isSelf) { alpha = 1; ringColor = "#ffffff"; ringAlpha = 1; r *= 1 + 0.25 * firePhaseRef.current; }
-            else if (gAnc > 0) { alpha = 0.08 + (natural - 0.08) * gAnc; ringColor = C.anc; ringAlpha = gAnc; }
-            else if (gDesc > 0) { alpha = 0.08 + (natural - 0.08) * gDesc; ringColor = C.desc; ringAlpha = gDesc; }
+            else if (gAnc > 0) { alpha = 0.08 + (natural - 0.08) * gAnc; ringColor = C.anc; ringAlpha = gAnc; ringDecay = genDecay(ad); nodeDepth = ad; }
+            else if (gDesc > 0) { alpha = 0.08 + (natural - 0.08) * gDesc; ringColor = C.desc; ringAlpha = gDesc; ringDecay = genDecay(dd); nodeDepth = dd; }
             else if (gCohort > 0) alpha = 0.08 + (natural - 0.08) * gCohort; // 동시대: 링 없이 밝기 복귀만
             else alpha = 0.08; // 비관련
           }
@@ -577,11 +617,12 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           ctx.fill();
           ctx.shadowBlur = 0;
           if (ringColor && ringAlpha > 0) {
-            // 역할 링: 채움 바깥 얇은 띠 + 역할색 글로우 — 분야색을 덮지 않고 역할을 얹는다
-            ctx.globalAlpha = ringAlpha;
+            // 역할 링: 채움 바깥 얇은 띠 + 역할색 글로우 — 분야색을 덮지 않고 역할을 얹는다.
+            // §4 세대 감쇠: α·발광에 genDecay(깊이) 곱 — 가까운 조상/후손이 선명, 먼 세대는 여운.
+            ctx.globalAlpha = ringAlpha * ringDecay;
             ctx.strokeStyle = ringColor;
             ctx.lineWidth = 2.4 / globalScale;
-            ctx.shadowBlur = 12 * ringAlpha;
+            ctx.shadowBlur = 12 * ringAlpha * ringDecay;
             ctx.shadowColor = ringColor;
             ctx.beginPath();
             ctx.arc(x, y, r + 1.4 / globalScale, 0, 2 * Math.PI);
@@ -589,14 +630,16 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
             ctx.shadowBlur = 0;
           }
           ctx.globalAlpha = 1;
-          // 라벨: 점화 멤버는 줌 LOD 면제(별칭·연도 — 파동이 닿으면 이름이 붙는다)
-          const lit = ringColor != null && ringAlpha > 0;
+          // 라벨: 점화 멤버는 줌 LOD 면제(별칭·연도 — 파동이 닿으면 이름이 붙는다).
+          // §4 라벨 밀도 제어: lit 라벨(LOD 면제·역할색)은 깊이 ≤2만 — 선택 노드(깊이 0)는 항상.
+          // 깊이 ≥3 노드는 링만 여운으로 남고 라벨은 일반 LOD(고배율에서만)로 폴백해 원경 텍스트 과밀 방지.
+          const lit = ringColor != null && ringAlpha > 0 && nodeDepth <= 2;
           if ((lit || globalScale > 2.2) && n.alias) {
             const year = n.t != null ? Math.floor(n.t) : null;
             ctx.font = `${Math.max(10, 12 / globalScale)}px sans-serif`;
             ctx.textAlign = "center";
             ctx.textBaseline = "top";
-            ctx.globalAlpha = lit ? ringAlpha : 1;
+            ctx.globalAlpha = lit ? ringAlpha * ringDecay : 1;
             ctx.fillStyle = lit ? (ringColor as string) : "#aeb9de";
             ctx.fillText(lit && year != null ? `${n.alias} · ${year}` : n.alias, x, y + r + 2);
             ctx.globalAlpha = 1;
