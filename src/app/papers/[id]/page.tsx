@@ -2,15 +2,16 @@ import { notFound } from "next/navigation";
 import { and, asc, eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { papers, paperAuthors, authors, ingestJobs } from "@/db/schema";
-import { listHighlights, listAnswersByPaper } from "@/highlights/service";
+import { listHighlights, listAnswersByPaper, type HighlightColor } from "@/highlights/service";
 import { paperReferencesView } from "@/citations/references-view";
-import ViewerShell from "./viewer-shell";
 import RetryButton from "../../retry-button";
 import { CitationSparkline } from "./citation-sparkline";
 import { ReferencesTab } from "./references-tab";
 import { MetricStrip } from "../../ui";
-import CollapsibleViewer from "./collapsible-viewer";
 import PaperTabs from "./paper-tabs";
+import ReaderShell, { ReaderBridgeProvider, HighlightJumpList } from "./reader-shell";
+import type { HighlightRow, AnswerRow } from "./annotation-layer";
+import type { HighlightRects } from "@/viewer/annotations";
 
 // 하이라이트/코멘트가 실시간으로 변하므로 캐싱하지 않는다 (로드맵 설계 입력 #3의 의도적 결정)
 export const dynamic = "force-dynamic";
@@ -39,12 +40,23 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   const org = paper.org ?? first?.affiliation ?? null;
   const restAuthors = authorRows.slice(1);
 
-  const highlightItems = initialHighlights.map((h) => ({
+  // 신 모델(하이라이트 2.0): position은 jsonb HighlightRects{page,rects,anchorText}, color 보유.
+  // 리더 셸(annotation-layer)·하이라이트 탭이 공유하는 초기 스냅샷.
+  const highlightItems: HighlightRow[] = initialHighlights.map((h) => ({
     id: h.id,
     page: h.page,
-    position: h.position,
+    position: h.position as unknown as HighlightRects,
     selectedText: h.selectedText,
+    color: (h.color ?? "yellow") as HighlightColor,
     comment: h.comment,
+  }));
+  const answerItems: AnswerRow[] = initialAnswers.map((a) => ({
+    id: a.id,
+    highlightId: a.highlightId,
+    question: a.question,
+    answer: a.answer,
+    provider: a.provider,
+    model: a.model,
   }));
 
   return (
@@ -138,21 +150,15 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
         )}
       </header>
 
-      {/* ── 접이식 원문 ────────────────────────────────────── */}
-      <CollapsibleViewer>
-        <ViewerShell
-          paperId={id}
-          initialHighlights={highlightItems}
-          initialAnswers={initialAnswers.map((a) => ({
-            id: a.id,
-            highlightId: a.highlightId,
-            question: a.question,
-            answer: a.answer,
-            provider: a.provider,
-            model: a.model,
-          }))}
-        />
-      </CollapsibleViewer>
+      {/* ── 접이식 원문(리더 2.0) + 정보 탭 ──────────────────────
+          리더 셸(접힘 소유·점프)과 하이라이트 탭이 형제라, 점프 브리지를 공용 조상으로 감싼다. */}
+      <ReaderBridgeProvider>
+      <ReaderShell
+        paperId={id}
+        paperTitle={paper.title ?? null}
+        initialHighlights={highlightItems}
+        initialAnswers={answerItems}
+      />
 
       {/* ── 정보 탭 ────────────────────────────────────────── */}
       <PaperTabs
@@ -182,38 +188,12 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
           <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>참고문헌이 아직 없습니다.</p>
         )}
         highlights={
-          // 하이라이트 목록·선택·AI 질문은 ViewerShell 로컬 state 와 강결합이라 여기선
-          // 읽기 전용 목록(문장·코멘트·페이지)만 노출한다. 항목 클릭 → 뷰어 펼침·해당
-          // 하이라이트로 스크롤 링크는 후속 과제(상태 승격 필요).
-          highlightItems.length === 0 ? (
-            <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>
-              원문에서 문구를 드래그해 하이라이트를 만들어 보세요.
-            </p>
-          ) : (
-            <ol style={{ padding: 0, margin: 0, listStyle: "none" }}>
-              {highlightItems.map((h) => (
-                <li
-                  key={h.id}
-                  style={{
-                    borderBottom: "1px solid var(--border)",
-                    padding: "8px 0",
-                    fontSize: 13,
-                    color: "var(--text)",
-                  }}
-                >
-                  <span style={{ color: "var(--muted)", marginRight: 6 }}>p.{h.page}</span>
-                  {h.selectedText.length > 200 ? `${h.selectedText.slice(0, 200)}…` : h.selectedText}
-                  {h.comment && (
-                    <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4, fontStyle: "italic" }}>
-                      {h.comment}
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ol>
-          )
+          // 신 모델(색점·문장·메모·페이지) 목록. 항목 클릭 → 리더 셸이 펼침 + scrollToPage
+          // (상태를 셸이 소유 — Task 4). 목록은 서버 초기 스냅샷(카드/도색은 셸 내부 소유).
+          <HighlightJumpList items={highlightItems} />
         }
       />
+      </ReaderBridgeProvider>
     </div>
   );
 }

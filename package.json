@@ -21,12 +21,12 @@
   "dependencies": {
     "drizzle-orm": "^0.45.2",
     "next": "^16.2.10",
+    "pdfjs-dist": "^4.4.168",
     "postgres": "^3.4.9",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "react-force-graph-2d": "^1.29.1",
     "react-markdown": "^10.1.0",
-    "react-pdf-highlighter": "^8.0.0-rc.0",
     "unpdf": "^1.6.2"
   },
   "devDependencies": {

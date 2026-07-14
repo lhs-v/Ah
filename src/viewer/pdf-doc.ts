@@ -134,6 +134,9 @@ if (typeof window !== "undefined" && !GlobalWorkerOptions.workerSrc) {
 // ---------------- 문서 핸들 ----------------
 export type PdfDocHandle = {
   numPages: number;
+  /** 원본 문서 프록시. dest 해석(getDestination·getPageIndex)은 문서 레벨이라
+   *  link-layer가 이 접근자로 명명/explicit dest를 페이지·좌표로 푼다(Task 4 인계). */
+  doc: PDFDocumentProxy;
   /** 페이지 프록시(pdfjs 1-베이스). 내부 캐시. */
   getPage(n: number): Promise<PDFPageProxy>;
   /** 페이지별 textmap(CSS 좌표). 캐시 — 오버레이들이 공유(참조 App.pages[].textMap 동형). */
@@ -145,12 +148,18 @@ export type PdfDocHandle = {
   destroy(): void;
 };
 
-/** 문서를 연다(참조 openDocument 동형 — standardFontDataUrl·isEvalSupported 유지). */
+/** 문서를 연다(참조 openDocument 동형 — isEvalSupported 유지).
+ *
+ * standardFontDataUrl 주의(§3.6 Task 4 전환에서 확인): rph 제거 전에는 pdfjs가 rph 내부에서
+ * 구동돼 base-14 폰트 데이터가 그 번들 경로로 해석됐다. 이제 pdfjs를 직접 구동하는데,
+ * `new URL("pdfjs-dist/standard_fonts/", import.meta.url)`는 Turbopack이 "디렉터리"를 모듈로
+ * 해석하려다 빌드 실패한다(개별 파일만 에셋으로 방출 가능 · pdfjs는 런타임에 디렉터리 베이스에
+ * 폰트 파일명을 이어붙임). 옵션을 생략하면 pdfjs는 시스템 폴백 폰트로 base-14를 렌더한다(경고만,
+ * 크래시 없음). 대부분 논문 PDF는 폰트를 임베드하므로 영향은 base-14 미임베드 문서에 한정 ·
+ * 텍스트 레이어/선택은 무관. 완전 충실도는 후속으로 standard_fonts를 public/에 복사해 정적 제공. */
 export async function openDocument(url: string): Promise<PdfDocHandle> {
   const pdf: PDFDocumentProxy = await getDocument({
     url,
-    // vendor 사본이 아니라 pdfjs-dist 번들 폰트를 쓴다(워커와 동일 번들 경로 — §의도적 차이 1).
-    standardFontDataUrl: new URL("pdfjs-dist/standard_fonts/", import.meta.url).toString(),
     isEvalSupported: false,
   }).promise;
 
@@ -244,6 +253,7 @@ export async function openDocument(url: string): Promise<PdfDocHandle> {
 
   return {
     numPages: pdf.numPages,
+    doc: pdf,
     getPage,
     getTextMap,
     renderPage,

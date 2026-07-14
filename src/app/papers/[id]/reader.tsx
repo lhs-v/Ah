@@ -41,6 +41,10 @@ export type ReaderApi = {
   numPages: number;
   /** 페이지 n(1-베이스)의 오버레이 슬롯 div — 미장착이면 null. */
   getOverlay(n: number): HTMLDivElement | null;
+  /** 페이지 n의 textmap(CSS 좌표 · 핸들 캐시 위임). annotation-layer ReaderLike 계약. */
+  getTextMap(n: number): ReturnType<PdfDocHandle["getTextMap"]>;
+  /** scale=1 페이지 크기(레이아웃/좌표 정규화 — 핸들 위임). */
+  pageSizeAt1(n: number): ReturnType<PdfDocHandle["pageSizeAt1"]>;
   /** 페이지 n 상단 기준 yRatio(0~1) 위치로 스크롤(참조 App.jumpToPage 동형). */
   scrollToPage(n: number, yRatio?: number): void;
 };
@@ -249,6 +253,8 @@ export default function Reader({
         handle,
         numPages,
         getOverlay: (n) => pageElsRef.current.get(n)?.overlay ?? null,
+        getTextMap: (n) => handle.getTextMap(n),
+        pageSizeAt1: (n) => handle.pageSizeAt1(n),
         scrollToPage: (n, yRatio = 0) => {
           const scroller = scrollerRef.current;
           const els = pageElsRef.current.get(n);

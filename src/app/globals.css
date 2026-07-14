@@ -19,3 +19,70 @@ body {
   margin: 0;
   font-family: sans-serif;
 }
+
+/* ── pdfjs 텍스트 레이어(§3.6 리더 2.0) ─────────────────────────────────────
+ * react-pdf-highlighter 제거로 그 번들의 pdf_viewer.css 가 사라졌다. 리더 2.0(reader.tsx)이
+ * pdfjs TextLayer 를 직접 렌더하므로, 텍스트 선택·글리프 정렬에 필요한 최소 규칙을 명시 이관한다
+ * (pdfjs-dist 4.4.168 web/pdf_viewer.css 의 .textLayer 핵심부). --scale-factor 는 reader 가
+ * 각 페이지 wrapper 에 설정한다(글리프 크기 배율). 좌표는 transform 으로 절대 배치된다. */
+.textLayer {
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  -webkit-text-size-adjust: none;
+  -moz-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  z-index: 0;
+}
+
+.textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+}
+
+.textLayer span.markedContent {
+  top: 0;
+  height: 0;
+}
+
+/* 선택 하이라이트 색 — 흰 페이지 위 텍스트 선택이 보이도록(pdfjs 기본과 동형 · teal 강조 톤). */
+.textLayer ::-moz-selection {
+  background: rgba(78, 206, 203, 0.35);
+}
+.textLayer ::selection {
+  background: rgba(78, 206, 203, 0.35);
+}
+.textLayer br::-moz-selection {
+  background: transparent;
+}
+.textLayer br::selection {
+  background: transparent;
+}
+
+.textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+}
+.textLayer .endOfContent.active {
+  top: 0;
+}
