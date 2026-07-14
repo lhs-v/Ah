@@ -1,0 +1,111 @@
+import { describe, it, expect } from "vitest";
+import { createTestDb } from "../helpers/db";
+import { topAuthors } from "@/graph/top-authors";
+import { papers, authors, paperAuthors } from "@/db/schema";
+
+describe("topAuthors — 코퍼스 논문 수 내림차순(동률은 저자 citationCount), 분야별도 동일 규칙", () => {
+  it("전역 목록: 논문 수 많은 저자 우선, 동률은 citationCount 큰 쪽", async () => {
+    const db = await createTestDb();
+
+    // 논문 3편: NLP×2, Vision×1 (laneOfFields 실제 매핑 기준)
+    const [p1] = await db.insert(papers).values({ title: "NLP Paper 1", fields: ["LLM"], status: "ready" }).returning();
+    const [p2] = await db.insert(papers).values({ title: "NLP Paper 2", fields: ["NLP"], status: "ready" }).returning();
+    const [p3] = await db.insert(papers).values({ title: "Vision Paper", fields: ["Vision"], status: "ready" }).returning();
+
+    // 저자 A: citationCount=1000, B: citationCount=500
+    const [aA] = await db.insert(authors).values({ name: "Author A", s2AuthorId: "s2a", citationCount: 1000 }).returning();
+    const [aB] = await db.insert(authors).values({ name: "Author B", s2AuthorId: "s2b", citationCount: 500 }).returning();
+
+    // A가 p1, p2(NLP×2) + p3(Vision×1) = 3편, B가 p1(NLP×1)만
+    await db.insert(paperAuthors).values({ paperId: p1.id, authorId: aA.id, position: 0 });
+    await db.insert(paperAuthors).values({ paperId: p2.id, authorId: aA.id, position: 0 });
+    await db.insert(paperAuthors).values({ paperId: p3.id, authorId: aA.id, position: 0 });
+    await db.insert(paperAuthors).values({ paperId: p1.id, authorId: aB.id, position: 1 });
+
+    const result = await topAuthors(db);
+
+    // global: A(3편) > B(1편)
+    expect(result.global[0].authorId).toBe(aA.id);
+    expect(result.global[0].papers).toBe(3);
+    expect(result.global[1].authorId).toBe(aB.id);
+    expect(result.global[1].papers).toBe(1);
+  });
+
+  it("동률 정렬: 논문 수 같으면 citationCount 큰 쪽, 그다음 이름 오름차순", async () => {
+    const db = await createTestDb();
+
+    const [p1] = await db.insert(papers).values({ title: "P1", fields: ["LLM"], status: "ready" }).returning();
+    const [p2] = await db.insert(papers).values({ title: "P2", fields: ["LLM"], status: "ready" }).returning();
+
+    // A와 B 각각 1편씩, A가 citationCount 더 높음
+    const [aA] = await db.insert(authors).values({ name: "Author A", citationCount: 800 }).returning();
+    const [aB] = await db.insert(authors).values({ name: "Author B", citationCount: 200 }).returning();
+
+    await db.insert(paperAuthors).values({ paperId: p1.id, authorId: aA.id, position: 0 });
+    await db.insert(paperAuthors).values({ paperId: p2.id, authorId: aB.id, position: 0 });
+
+    const result = await topAuthors(db);
+
+    expect(result.global[0].authorId).toBe(aA.id); // citationCount 큰 쪽 우선
+    expect(result.global[1].authorId).toBe(aB.id);
+  });
+
+  it("byLane: 레인별 top 목록에 해당 레인 논문 저자만 포함", async () => {
+    const db = await createTestDb();
+
+    // NLP 레인: fields=["LLM"], Vision 레인: fields=["Vision"]
+    const [pNlp1] = await db.insert(papers).values({ title: "NLP1", fields: ["LLM"], status: "ready" }).returning();
+    const [pNlp2] = await db.insert(papers).values({ title: "NLP2", fields: ["NLP"], status: "ready" }).returning();
+    const [pVis] = await db.insert(papers).values({ title: "Vis1", fields: ["Vision"], status: "ready" }).returning();
+
+    const [aA] = await db.insert(authors).values({ name: "Author A", s2AuthorId: "s2a", citationCount: 1000 }).returning();
+    const [aB] = await db.insert(authors).values({ name: "Author B", s2AuthorId: "s2b", citationCount: 500 }).returning();
+
+    // A는 NLP×2, B는 NLP×1 + Vision×1
+    await db.insert(paperAuthors).values({ paperId: pNlp1.id, authorId: aA.id, position: 0 });
+    await db.insert(paperAuthors).values({ paperId: pNlp2.id, authorId: aA.id, position: 0 });
+    await db.insert(paperAuthors).values({ paperId: pNlp1.id, authorId: aB.id, position: 1 });
+    await db.insert(paperAuthors).values({ paperId: pVis.id, authorId: aB.id, position: 0 });
+
+    const result = await topAuthors(db);
+
+    // NLP·LLM 레인: A(2편) > B(1편)
+    const nlpList = result.byLane["NLP·LLM"];
+    expect(nlpList).toBeDefined();
+    expect(nlpList[0].authorId).toBe(aA.id);
+    expect(nlpList[0].papers).toBe(2);
+    expect(nlpList[1].authorId).toBe(aB.id);
+    expect(nlpList[1].papers).toBe(1);
+
+    // Vision 레인: B(1편)
+    const visList = result.byLane["Vision"];
+    expect(visList).toBeDefined();
+    expect(visList[0].authorId).toBe(aB.id);
+    expect(visList[0].papers).toBe(1);
+  });
+
+  it("s2AuthorId 없는 저자는 '미정규화' 표기를 위해 s2AuthorId=null로 반환된다", async () => {
+    const db = await createTestDb();
+
+    const [p1] = await db.insert(papers).values({ title: "P1", fields: ["LLM"], status: "ready" }).returning();
+    const [aNoS2] = await db.insert(authors).values({ name: "Unknown Author" }).returning();
+    await db.insert(paperAuthors).values({ paperId: p1.id, authorId: aNoS2.id, position: 0 });
+
+    const result = await topAuthors(db);
+
+    expect(result.global[0].s2AuthorId).toBeNull();
+  });
+
+  it("TopAuthorRow에 hIndex·citationCount가 저자 행 값으로 반환된다", async () => {
+    const db = await createTestDb();
+
+    const [p1] = await db.insert(papers).values({ title: "P1", fields: ["LLM"], status: "ready" }).returning();
+    const [aA] = await db.insert(authors).values({ name: "H-Index Author", hIndex: 42, citationCount: 9999 }).returning();
+    await db.insert(paperAuthors).values({ paperId: p1.id, authorId: aA.id, position: 0 });
+
+    const result = await topAuthors(db);
+
+    expect(result.global[0].hIndex).toBe(42);
+    expect(result.global[0].citationCount).toBe(9999);
+  });
+});

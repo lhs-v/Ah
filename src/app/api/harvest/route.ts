@@ -1,21 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db/client";
-import { harvestBatch } from "@/ingest/harvest";
+import { harvestBatch, harvestTopAuthors } from "@/ingest/harvest";
 import {
-  s2ById, s2References, s2CitationContexts, s2CitationYears,
+  s2ById, s2References, s2CitationContexts, s2CitationYears, s2AuthorDetails,
 } from "@/ingest/semantic-scholar";
 
 export const dynamic = "force-dynamic";
 
 /** 운영용 배치 수확(§2.5). 로컬 단일 사용자 전제 — 인증 없음.
  * body { limit?: number, paceMs?: number }(기본 10·1100) → s2FetchedAt 오래된(null 우선) 순 재수확.
+ * body { authors: true } → Top 저자 hIndex/citationCount 수확 패스(§2.2).
  * paceMs는 운영 노브 — S2 키 스로틀이 1rps보다 낮게 조여질 때(07-14 실측: 1.1s에도 429 다발)
  * 3000~5000으로 늦춰 재시도한다. remaining 0까지 반복 호출하면 코퍼스 전량이 1회전한다. */
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
-    const limit = typeof body?.limit === "number" ? body.limit : 10;
     const paceMs = Math.min(10000, Math.max(1100, typeof body?.paceMs === "number" ? body.paceMs : 1100));
+
+    if (body?.authors === true) {
+      const topAuthorsUpdated = await harvestTopAuthors(db, s2AuthorDetails, paceMs);
+      return NextResponse.json({ topAuthorsUpdated });
+    }
+
+    const limit = typeof body?.limit === "number" ? body.limit : 10;
     const report = await harvestBatch(
       db,
       {

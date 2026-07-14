@@ -1,8 +1,9 @@
 import { eq, isNull, sql as dsql } from "drizzle-orm";
-import { papers, paperReferences, paperReception, paperAuthors } from "@/db/schema";
+import { papers, paperReferences, paperReception, paperAuthors, authors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { resolveAuthor } from "./authors";
-import type { PaperMeta, ReferenceItem, ReceptionItem } from "./semantic-scholar";
+import type { PaperMeta, ReferenceItem, ReceptionItem, AuthorDetails } from "./semantic-scholar";
+import { topAuthors } from "@/graph/top-authors";
 
 export type HarvestDeps = {
   paper: (s2Id: string) => Promise<PaperMeta | null>; // /paper/{s2Id}?fields=FIELDS
@@ -69,6 +70,43 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   // 중간 실패가 '완료'로 위장돼 재수확 순번에서 빠지는 결함 방지(리뷰 Critical).
   // remaining(IS NULL)·재호출 수렴의 전제.
   await db.update(papers).set({ citationYears: years, s2FetchedAt: new Date() }).where(eq(papers.id, paperId));
+}
+
+/** Top 저자(전역+레인별 합집합)만 저자 상세 수확 — 전 저자 크롤 금지(§2.2). 반환=갱신 수. */
+export async function harvestTopAuthors(
+  db: Db,
+  details: (authorId: string) => Promise<AuthorDetails | null>,
+  paceMs: number,
+): Promise<number> {
+  const top = await topAuthors(db);
+  // 전역 + 레인별 전 목록의 s2AuthorId 보유자 중복 제거
+  const seen = new Set<string>();
+  const allRows = [top.global, ...Object.values(top.byLane)].flat();
+  for (const row of allRows) {
+    if (row.s2AuthorId) seen.add(row.s2AuthorId);
+  }
+  let updated = 0;
+  for (const s2AuthorId of seen) {
+    try {
+      const d = await details(s2AuthorId);
+      if (d) {
+        await db
+          .update(authors)
+          .set({
+            hIndex: d.hIndex,
+            paperCount: d.paperCount,
+            citationCount: d.citationCount,
+            authorFetchedAt: new Date(),
+          })
+          .where(eq(authors.s2AuthorId, s2AuthorId));
+        updated++;
+      }
+    } catch {
+      // 실패 개별 무시 — 다음 진행
+    }
+    if (paceMs) await new Promise<void>((r) => setTimeout(r, paceMs));
+  }
+  return updated;
 }
 
 /** s2FetchedAt 오래된(null 우선) 순 limit개 — 커서 없이 재호출만으로 전량 순회(§2.5). */
