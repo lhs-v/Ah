@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
         paper: s2ById,
         references: s2References,
         reception: s2CitationContexts,
-        years: s2CitationYears,
+        years: (s2Id) => s2CitationYears(s2Id, 1100),
         paceMs: 1100,
       },
       limit,

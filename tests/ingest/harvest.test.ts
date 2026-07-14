@@ -117,6 +117,25 @@ describe("harvestPaper — 씨앗 논문 전량 재수확 (§2.5)", () => {
   });
 });
 
+describe("harvestPaper — s2FetchedAt 완주 후 기록 (Critical)", () => {
+  it("years 실패 시 s2FetchedAt 미기록 — 부분 실패는 재수확 대상으로 남는다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "테스트", s2Id: "s2-seed" }).returning();
+    // years만 reject — 4연쇄 중 마지막 단계에서 실패
+    const deps = mockDeps({ years: vi.fn(async () => { throw new Error("S2 500"); }) });
+    await expect(harvestPaper(db, deps, p.id)).rejects.toThrow("S2 500");
+    // s2FetchedAt은 여전히 null — 부분 실패가 완료로 위장되지 않는다
+    const [got] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(got.s2FetchedAt).toBeNull();
+    // harvestBatch 경유 시 failed 집계 확인
+    const [p2] = await db.insert(papers).values({ title: "배치 테스트", s2Id: "s2-batch" }).returning();
+    const batchDeps = mockDeps({ years: vi.fn(async () => { throw new Error("S2 500"); }) });
+    const report = await harvestBatch(db, batchDeps, 10);
+    expect(report.failed.length).toBeGreaterThan(0);
+    expect(report.remaining).toBeGreaterThan(0);
+  });
+});
+
 describe("harvestBatch — 순서·잔여 (§2.5)", () => {
   it("s2Id 없는 논문은 스킵 집계", async () => {
     const db = await createTestDb();

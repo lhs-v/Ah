@@ -133,7 +133,7 @@ export function histogramFromYears(years: (number | null | undefined)[]): Record
 }
 
 /** 인용 유입 연도 수집(§2.4) — offset 페이지네이션, S2 상한(offset+limit≤10000) 준수. */
-export async function s2CitationYears(s2Id: string): Promise<Record<string, number>> {
+export async function s2CitationYears(s2Id: string, paceMs = 0): Promise<Record<string, number>> {
   const years: (number | null)[] = [];
   let offset: number | null = 0;
   while (offset != null && offset <= 9000) {
@@ -142,6 +142,8 @@ export async function s2CitationYears(s2Id: string): Promise<Record<string, numb
     );
     for (const c of raw?.data ?? []) years.push(c?.citingPaper?.year ?? null);
     offset = typeof raw?.next === "number" ? raw.next : null;
+    // 대형 논문 10페이지 연사 차단 — 다음 페이지 요청 전 페이싱
+    if (paceMs && offset != null) await new Promise((r) => setTimeout(r, paceMs));
   }
   return histogramFromYears(years);
 }
