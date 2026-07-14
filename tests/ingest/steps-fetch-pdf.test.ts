@@ -15,6 +15,7 @@ function makeDeps(overrides: Partial<Parameters<typeof makeSteps>[0]> = {}) {
     references: vi.fn(),
     embed: vi.fn(),
     fetchPdf: vi.fn().mockResolvedValue(new Uint8Array([0x25, 0x50, 0x44, 0x46])),
+    fetchPdfUrl: vi.fn().mockResolvedValue(new Uint8Array([0x25, 0x50, 0x44, 0x46])),
     storageDir: fs.mkdtempSync(path.join(os.tmpdir(), "pw-fetch-")),
     ...overrides,
   };
@@ -52,9 +53,42 @@ describe("fetch_pdf 스텝", () => {
     expect(job.step).toBe("extract");
   });
 
-  it("arxivId 없으면 throw", async () => {
+  it("arxivId 없고 openAccessPdfUrl도 없으면 throw", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ kind: "external" }).returning();
-    await expect(makeSteps(makeDeps()).fetch_pdf(db, p.id)).rejects.toThrow(/arxivId/);
+    await expect(makeSteps(makeDeps()).fetch_pdf(db, p.id)).rejects.toThrow();
+  });
+
+  it("arxivId null·openAccessPdfUrl 보유 → fetchPdfUrl 경로로 저장·extract 큐잉", async () => {
+    const db = await createTestDb();
+    const [p] = await db
+      .insert(papers)
+      .values({ kind: "external", arxivId: null, openAccessPdfUrl: "https://oa.example.com/paper.pdf", status: "processing" })
+      .returning();
+    const deps = makeDeps();
+    const steps = makeSteps(deps);
+    await steps.fetch_pdf(db, p.id);
+    expect(deps.fetchPdfUrl).toHaveBeenCalledWith("https://oa.example.com/paper.pdf");
+    expect(deps.fetchPdf).not.toHaveBeenCalled();
+    const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(after.pdfPath).toBeTruthy();
+    expect(fs.existsSync(after.pdfPath!)).toBe(true);
+    const [job] = await db.select().from(ingestJobs).where(eq(ingestJobs.paperId, p.id));
+    expect(job.step).toBe("extract");
+  });
+
+  it("arxivId 있으면 fetchPdf 우선(openAccessPdfUrl 무시)", async () => {
+    const db = await createTestDb();
+    const [p] = await db
+      .insert(papers)
+      .values({ kind: "external", arxivId: "2005.14165", openAccessPdfUrl: "https://oa.example.com/paper.pdf", status: "processing" })
+      .returning();
+    const deps = makeDeps();
+    const steps = makeSteps(deps);
+    await steps.fetch_pdf(db, p.id);
+    expect(deps.fetchPdf).toHaveBeenCalledWith("2005.14165");
+    expect(deps.fetchPdfUrl).not.toHaveBeenCalled();
+    const [job] = await db.select().from(ingestJobs).where(eq(ingestJobs.paperId, p.id));
+    expect(job.step).toBe("extract");
   });
 });

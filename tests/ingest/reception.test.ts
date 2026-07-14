@@ -12,7 +12,7 @@ const ITEMS: ReceptionItem[] = [
 ];
 
 function stepsWith(citations: (s2Id: string, limit: number) => Promise<ReceptionItem[]>) {
-  return makeSteps({ extractPdf: vi.fn(), resolve: vi.fn(), citations, references: vi.fn(), embed: vi.fn(), fetchPdf: vi.fn(), storageDir: os.tmpdir() });
+  return makeSteps({ extractPdf: vi.fn(), resolve: vi.fn(), citations, references: vi.fn(), embed: vi.fn(), fetchPdf: vi.fn(), fetchPdfUrl: vi.fn(), storageDir: os.tmpdir() });
 }
 
 describe("reception step", () => {

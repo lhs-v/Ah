@@ -20,6 +20,7 @@ describe("extract 스텝의 페이지 저장", () => {
       references: vi.fn(),
       embed: vi.fn(),
       fetchPdf: vi.fn(),
+      fetchPdfUrl: vi.fn(),
       storageDir: os.tmpdir(),
     });
     await steps.extract(db, paper.id);

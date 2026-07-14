@@ -12,7 +12,7 @@ import { mergePaperPair } from "@/corpus/dedupe";
 import { embed as embedText } from "@/embeddings/model";
 import { upsertEmbedding } from "@/embeddings/store";
 import { rebuildEdgesForPaper } from "@/graph/edges";
-import { fetchArxivPdf } from "./fetch-pdf";
+import { fetchArxivPdf, fetchPdfFromUrl } from "./fetch-pdf";
 
 type StepDeps = {
   extractPdf: typeof extractPdfText;
@@ -21,6 +21,7 @@ type StepDeps = {
   references: (s2Id: string) => Promise<ReferenceItem[]>;
   embed: (text: string) => Promise<number[]>;
   fetchPdf: (arxivId: string) => Promise<Uint8Array>;
+  fetchPdfUrl: (url: string) => Promise<Uint8Array>;
   storageDir: string;
 };
 
@@ -34,6 +35,7 @@ export function makeSteps(
     references: s2References,
     embed: embedText,
     fetchPdf: fetchArxivPdf,
+    fetchPdfUrl: fetchPdfFromUrl,
     storageDir: process.env.STORAGE_DIR ?? path.join(process.cwd(), "storage", "pdfs"),
   },
 ) {
@@ -43,8 +45,16 @@ export function makeSteps(
       if (!paper) throw new Error(`paper ${paperId} not found`);
       // 이미 실물화됨 — 다운로드 스킵(재부팅/중복 잡 idempotent). 곧바로 extract로.
       if (!paper.pdfPath) {
-        if (!paper.arxivId) throw new Error(`paper ${paperId} has no arxivId to fetch`);
-        const bytes = await deps.fetchPdf(paper.arxivId);
+        let bytes: Uint8Array;
+        if (paper.arxivId) {
+          // arXiv 우선 — openAccessPdfUrl이 있어도 arXiv 정본을 쓴다
+          bytes = await deps.fetchPdf(paper.arxivId);
+        } else if (paper.openAccessPdfUrl) {
+          // 비-arXiv 수집(§3.2): S2 openAccessPdf URL 폴백
+          bytes = await deps.fetchPdfUrl(paper.openAccessPdfUrl);
+        } else {
+          throw new Error(`paper ${paperId} has no arxivId or openAccessPdfUrl to fetch`);
+        }
         await fs.mkdir(deps.storageDir, { recursive: true });
         const pdfPath = path.join(deps.storageDir, `${paperId}.pdf`);
         await fs.writeFile(pdfPath, bytes);

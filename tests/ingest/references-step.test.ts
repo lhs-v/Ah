@@ -31,7 +31,7 @@ const REFS_WITH_ENTITIES = [
 
 function stepsWith(referencesFn: (s2Id: string) => Promise<ReferenceItem[]>) {
   return makeSteps({
-    extractPdf: vi.fn(), resolve: vi.fn(), citations: vi.fn(), embed: vi.fn(), fetchPdf: vi.fn(),
+    extractPdf: vi.fn(), resolve: vi.fn(), citations: vi.fn(), embed: vi.fn(), fetchPdf: vi.fn(), fetchPdfUrl: vi.fn(),
     references: vi.fn(referencesFn),
     storageDir: os.tmpdir(),
   });
@@ -89,7 +89,7 @@ describe("reception 스텝 재배선", () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ title: "T" }).returning();
     const steps = makeSteps({
-      extractPdf: vi.fn(), resolve: vi.fn(), embed: vi.fn(), fetchPdf: vi.fn(), references: vi.fn(),
+      extractPdf: vi.fn(), resolve: vi.fn(), embed: vi.fn(), fetchPdf: vi.fn(), fetchPdfUrl: vi.fn(), references: vi.fn(),
       citations: vi.fn(async () => []),
       storageDir: os.tmpdir(),
     });

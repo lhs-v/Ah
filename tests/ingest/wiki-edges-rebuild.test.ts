@@ -21,7 +21,7 @@ describe("wiki 스텝 말미 엣지 재계산 (그래프 2.0 §3.2 — 순서 �
       { fromSlug: "paper-b", toSlug: "transformer" },
     ]);
     const steps = makeSteps({
-      extractPdf: vi.fn(), resolve: vi.fn(), citations: vi.fn(), embed: vi.fn(), fetchPdf: vi.fn(),
+      extractPdf: vi.fn(), resolve: vi.fn(), citations: vi.fn(), embed: vi.fn(), fetchPdf: vi.fn(), fetchPdfUrl: vi.fn(),
       references: vi.fn(async () => []),
       storageDir: os.tmpdir(),
     });

@@ -30,7 +30,7 @@ const META_WITH_METRICS: PaperMeta = {
 
 function stepsResolving(meta: PaperMeta | null) {
   return makeSteps({
-    extractPdf: vi.fn(), citations: vi.fn(), embed: vi.fn(), fetchPdf: vi.fn(), references: vi.fn(),
+    extractPdf: vi.fn(), citations: vi.fn(), embed: vi.fn(), fetchPdf: vi.fn(), fetchPdfUrl: vi.fn(), references: vi.fn(),
     resolve: vi.fn(async () => meta),
     storageDir: os.tmpdir(),
   });
