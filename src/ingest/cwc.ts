@@ -149,9 +149,14 @@ const CWC_BASE = "https://paperswithcode.co/api/v1";
 // 기본 curl UA는 403, 식별 UA는 통과(07-15 실측) — 정직하게 식별한다.
 const CWC_UA = "PaperWiki/0.1 (personal research library)";
 // 문서화된 리밋 없음 — 예의상 ~3rps + 429/5xx 백오프(S2 곡선 재사용).
-const cwcGate = makeRateGate(350);
+const cwcGate = makeRateGate(350); // 350ms ≈ 2.8rps 상한
 const CWC_MAX_RETRIES = 5;
 
+/** 내부 CWC HTTP 게이트:
+ * - 404 → null (미등록 — 정상)
+ * - 403 → 즉시 throw (UA 문제 — 재시도 무의미)
+ * - 429/5xx → 지수 백오프 최대 5회
+ * - 나머지 4xx → 즉시 throw */
 async function cwcGet(path: string): Promise<any | null> {
   for (let attempt = 0; ; attempt++) {
     await cwcGate();
