@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision } from "drizzle-orm/pg-core";
 
 export const papers = pgTable("papers", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -38,6 +38,14 @@ export const papers = pgTable("papers", {
   // 수용 곡선 {연도: 인용 유입수} — 대형 논문은 상위 1만 표본(§2.4)
   citationYears: jsonb("citation_years").$type<Record<string, number>>(),
   s2FetchedAt: timestamp("s2_fetched_at"),
+  // ── CWC(paperswithcode.co) 연동 (E-1 §2) — null=미수확 ──
+  cwcId: text("cwc_id"),
+  thumbnailUrl: text("thumbnail_url"),
+  trendingScore: doublePrecision("trending_score"),
+  bestRank: integer("best_rank"),
+  bestMetric: text("best_metric"),
+  benchmarkDataset: text("benchmark_dataset"),
+  cwcFetchedAt: timestamp("cwc_fetched_at"),
 });
 
 export const authors = pgTable("authors", {
@@ -275,4 +283,74 @@ export const evaluationRuns = pgTable("evaluation_runs", {
   stats: jsonb("stats").$type<Record<string, unknown>>().notNull().default({}),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   finishedAt: timestamp("finished_at"),
+});
+
+// ── CWC 분류·자원 (E-1 §2). 계층은 cwcId 문자열로 연결(스냅샷 동기화 대상). ──
+export const areas = pgTable("areas", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  cwcId: text("cwc_id").notNull().unique(),
+  name: text("name").notNull(),
+  description: text("description"),
+});
+
+export const tasks = pgTable("tasks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  cwcId: text("cwc_id").notNull().unique(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+  description: text("description"),
+  areaCwcId: text("area_cwc_id"),
+  parentCwcId: text("parent_cwc_id"),
+  level: integer("level").notNull().default(0),
+  cwcPaperCount: integer("cwc_paper_count"),
+});
+
+export const paperTasks = pgTable("paper_tasks", {
+  paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+  taskId: uuid("task_id").notNull().references(() => tasks.id, { onDelete: "cascade" }),
+  isPrimary: boolean("is_primary").notNull().default(false), // 지도 섹터 배치용 — CWC 응답 첫 태스크
+}, (t) => [primaryKey({ columns: [t.paperId, t.taskId] })]);
+
+// origin=promoted(mentions 승격, E-3)는 cwcId null — CWC 시드와 공존.
+export const methods = pgTable("methods", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  cwcId: text("cwc_id").unique(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+  fullName: text("full_name"),
+  description: text("description"),
+  areaCwcId: text("area_cwc_id"),
+  introducedYear: integer("introduced_year"),
+  sourcePaperArxivId: text("source_paper_arxiv_id"),
+  codeSnippetUrl: text("code_snippet_url"),
+  imageUrl: text("image_url"),
+  origin: text("origin", { enum: ["cwc", "promoted"] }).notNull().default("cwc"),
+  status: text("status", { enum: ["active", "pending"] }).notNull().default("active"),
+});
+
+export const paperMethods = pgTable("paper_methods", {
+  paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+  methodId: uuid("method_id").notNull().references(() => methods.id, { onDelete: "cascade" }),
+  source: text("source", { enum: ["cwc", "mentions"] }).notNull().default("cwc"),
+}, (t) => [primaryKey({ columns: [t.paperId, t.methodId] })]);
+
+export const paperRepos = pgTable("paper_repos", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+  url: text("url").notNull(),
+  owner: text("owner"),
+  name: text("name"),
+  stars: integer("stars"),
+  isOfficial: boolean("is_official").notNull().default(false),
+  trendingScore: doublePrecision("trending_score"),
+});
+
+// HF 아티팩트 — 원천은 응답 최상위 hf_models/hf_datasets/hf_spaces(07-15 실측). raw에 원문 보존.
+export const paperArtifacts = pgTable("paper_artifacts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+  kind: text("kind"),
+  hfId: text("hf_id"),
+  url: text("url"),
+  raw: jsonb("raw"),
 });

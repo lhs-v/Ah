@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, ingestJobs, highlights, paperReferences } from "@/db/schema";
+import { papers, ingestJobs, highlights, paperReferences, areas, tasks, paperTasks, methods, paperMethods, paperRepos, paperArtifacts } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
 
@@ -70,5 +70,42 @@ describe("plan 2 schema", () => {
     await db.insert(highlights).values({ paperId: paper.id, page: 1, position: {}, selectedText: "x" });
     await db.delete(papers).where(eq(papers.id, paper.id));
     expect(await db.select().from(highlights)).toHaveLength(0);
+  });
+});
+
+describe("CWC 테이블 (E-1 §2)", () => {
+  it("tasks·paperTasks·methods·paperRepos·paperArtifacts 왕복", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+    await db.insert(areas).values({ cwcId: "6", name: "Audio" });
+    const [task] = await db.insert(tasks).values({
+      cwcId: "259", name: "Audio Classification", slug: "audio-classification",
+      areaCwcId: "6", level: 0, cwcPaperCount: 63,
+    }).returning();
+    await db.insert(paperTasks).values({ paperId: p.id, taskId: task.id, isPrimary: true });
+    const [m] = await db.insert(methods).values({
+      cwcId: "50", name: "Attention", slug: "attention", origin: "cwc", status: "active",
+      introducedYear: 2017, sourcePaperArxivId: "1706.03762",
+    }).returning();
+    await db.insert(paperMethods).values({ paperId: p.id, methodId: m.id, source: "cwc" });
+    await db.insert(paperRepos).values({
+      paperId: p.id, url: "https://github.com/tensorflow/tensor2tensor",
+      owner: "tensorflow", name: "tensor2tensor", stars: 16826, isOfficial: true,
+    });
+    await db.insert(paperArtifacts).values({
+      paperId: p.id, kind: "model", hfId: "org/model-x", url: "https://huggingface.co/org/model-x",
+      raw: { anything: true },
+    });
+    await db.update(papers).set({
+      cwcId: "755", thumbnailUrl: "/t.jpg", trendingScore: 1.5,
+      bestRank: 3, bestMetric: "BLEU", benchmarkDataset: "WMT14", cwcFetchedAt: new Date(),
+    }).where(eq(papers.id, p.id));
+    const [got] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(got.cwcId).toBe("755");
+    expect(got.bestRank).toBe(3);
+    const pt = await db.select().from(paperTasks);
+    expect(pt[0].isPrimary).toBe(true);
+    const ar = await db.select().from(paperArtifacts);
+    expect(ar[0].raw).toEqual({ anything: true });
   });
 });
