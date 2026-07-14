@@ -2,14 +2,17 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { forceRadial, forceCollide, forceManyBody } from "d3-force-3d";
 import type { Graph2, G2Node } from "@/graph/query2";
 import {
-  makeTimeToRadius, initialAngle, laneSectors, laneHue, R_MAX, convexHull,
-  lineageChain, cohortSet, dimSet, fireLinkKind, LANE_HUE,
+  laneHue, convexHull, areaHue, OTHER_AREA, LANE_HUE,
+  lineageChain, cohortSet, dimSet, fireLinkKind,
   routeCitationPath, taperWidths, projectToRing, tickLevels, type Pt,
 } from "@/graph/view3";
 import { LANES } from "@/graph/lanes";
+import {
+  makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath, bundleGroups,
+  seriateAreas, buildSectors, assignAngles, R_CORE, R_MAX, type Jitter, type SectorSpan,
+} from "@/graph/singularity";
 import { nodeRadiusByCitations } from "@/graph/force-config";
 import { LineageCard } from "./lineage-card";
 
@@ -18,9 +21,17 @@ const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false 
 // 역할색: 조상 금(뿌리)·후손 청록(가지) — 분야 팔레트와 불겹침 유지(Multimodal은 #e07aa8로 재배정됨).
 // 금은 이정표 제거(2026-07-13 동결)로 조상 전용이 됐다 — "금 = 영향의 과거 방향" 단일 의미.
 const C = { bg: "#0b0e1a", ring: "rgba(90,102,144,0.14)", anc: "#ffd166", desc: "#4ececb" };
-const CACHE_KEY = "g3:coords";
 const LAST_VISIT_KEY = "g3:lastVisit";
 const FIRE_MS = 700; // 4악장 안무 총 길이 (스펙 §7)
+
+// E-2 §1.2: force 상시 시뮬레이션 폐지 — 위치=정보 고정. 배치는 useMemo 1회 계산·fx/fy 고정.
+// 좌표 캐시(g3:coords)도 폐지 — 결정적 배치라 재방문 안정성이 캐시 없이 보장된다.
+const MISC_TASK = "_misc";        // primaryTaskSlug 없는 논문의 가상 태스크
+// 회전 3층(§1 회전 상수표): 배경·코어 0.8°/s 상시, 장면 0.5°/min(8s 유휴 후 시작·포인터 진입 600ms ease-out 정지).
+const BG_ROT_RATE = ((0.8 * Math.PI) / 180) / 1000;      // rad/ms (배경·코어)
+const SCENE_ROT_RATE = ((0.5 * Math.PI) / 180) / 60000;  // rad/ms (장면, 0.5°/min)
+const SCENE_IDLE_MS = 8000;       // 마지막 상호작용 후 장면 회전 시작까지
+const SCENE_EASE_MS = 600;        // 포인터 진입 시 각속도 0으로 감속
 
 // 악장별 등장 임계 + 페이드 폭 (하드 컷 금지 — 임계 후 짧은 구간 선형 알파, 추가요구 4)
 const T_ANC = 0.15, T_DESC = 0.35, T_COHORT = 0.65, FADE = 0.15;
@@ -151,33 +162,143 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     return papers > 0 ? { papers } : null;
   }, [graph, lastVisit]);
 
-  // 코퍼스 확장 시 눈금이 함께 자란다(구 하드코드 — D-1 백로그 해소).
-  // counts 집계와 함께 min/max 연도를 산출해 눈금 블록이 하드코드 없이 코퍼스에서 파생한다.
-  const [timeToRadius, corpusYearRange] = useMemo((): [ReturnType<typeof makeTimeToRadius>, [number, number]] => {
-    const counts = new Map<number, number>();
+  // 코퍼스 연도 범위(눈금·스케일 하한/상한). maxYear=최대 데이터연도+1(프런티어 동형 — 기존 교훈).
+  const corpusYearRange = useMemo((): [number, number] => {
+    let min = Infinity, max = -Infinity;
     for (const n of graph.nodes) {
       if (n.kind !== "paper" || n.t == null) continue;
       const y = Math.floor(n.t);
-      counts.set(y, (counts.get(y) ?? 0) + 1);
+      if (y < min) min = y;
+      if (y > max) max = y;
     }
-    const years = [...counts.keys()];
-    const minYear = years.length > 0 ? Math.min(...years) : 2013;
-    // 상한 = 최대 데이터연도 + 1: makeTimeToRadius가 maxY+1을 프런티어(R_MAX)로 삼으므로,
-    // +1이어야 최외곽 링·자오선이 프런티어에 도달한다(구 2027=2026+1과 동형, 리뷰 Important).
-    const maxYear = years.length > 0 ? Math.max(...years) + 1 : 2027;
-    return [makeTimeToRadius(counts), [minYear, maxYear]];
+    if (!isFinite(min)) return [2013, 2027];
+    return [min, max + 1];
+  }, [graph]);
+  const [minYear, maxYear] = corpusYearRange;
+
+  // 사건의 지평선(§1.7): 기본 minYear. Task 7이 슬라이더·URL(?h=)로 조정한다 — 여기선 상태만 준비.
+  const [horizon, setHorizon] = useState<number | null>(null);
+  const effectiveHorizon = horizon ?? minYear;
+
+  // 파워 압축 반지름 스케일(§1.1): makeRadialScale(horizon). 링·노드·간선이 공유하는 단일 반지름 원천.
+  // 구 makeTimeToRadius(등면적 sqrt)를 대체 — 위치=정보 고정 문법으로 통일.
+  const radial = useMemo(
+    () => makeRadialScale({ minYear, maxYear, horizon: effectiveHorizon }),
+    [minYear, maxYear, effectiveHorizon],
+  );
+  // 연→반지름(무날짜/absorbed 폴백은 호출부에서 처리). 링·눈금·시대 띠가 소비.
+  const radiusOfYear = (y: number) => radial.radius(y);
+  // 월값 t(연+월 연속)→반지름. 소수 연도(월)도 스케일에 태워 노드 배치 정밀도 유지.
+  const radiusOfT = (t: number | null): number | null => (t == null ? null : radial.radius(t));
+
+  // ── 고정 배치(§1.1): 섹터(CWC Area·Task) + 바리센트릭 족보 각도. useMemo 1회 계산·불변. ──
+  // horizon 변화는 반지름만 바꾸므로 각도 계산(layout)은 graph에만 의존(전이 시 각도 안정 = 멘탈맵 보존).
+  const layout = useMemo(() => {
+    const papers = graph.nodes.filter((n) => n.kind === "paper");
+    // 1) task 집계: primaryTaskSlug→{areaName,count}. slug 없으면 가상 태스크 _misc(area "기타").
+    const taskMap = new Map<string, { areaName: string; count: number }>();
+    const taskOfNode = new Map<string, string>(); // nodeId → taskSlug(가상 포함)
+    for (const n of papers) {
+      const slug = n.primaryTaskSlug ?? MISC_TASK;
+      const area = n.primaryTaskSlug ? (n.areaName ?? OTHER_AREA) : OTHER_AREA;
+      taskOfNode.set(n.id, slug);
+      const t = taskMap.get(slug);
+      if (t) t.count += 1;
+      else taskMap.set(slug, { areaName: area, count: 1 });
+    }
+    // 2) Area 목록 — "기타"는 항상 최후미(가드: 최대 7 Area). seriate는 "기타" 제외 후 부착.
+    const areaSet = new Set<string>();
+    for (const t of taskMap.values()) areaSet.add(t.areaName);
+    const realAreas = [...areaSet].filter((a) => a !== OTHER_AREA).sort();
+    // 3) Area 간 load flow 집계(seriate 입력) — 두 끝점의 primary area 쌍(무방향).
+    const areaOf = (id: string): string => {
+      const slug = taskOfNode.get(id);
+      const t = slug ? taskMap.get(slug) : undefined;
+      return t?.areaName ?? OTHER_AREA;
+    };
+    const flows = new Map<string, number>();
+    for (const l of graph.links) {
+      if (l.type !== "cites" || l.tier !== "load") continue;
+      const sa = areaOf(l.source), ta = areaOf(l.target);
+      if (!sa || !ta || sa === ta || sa === OTHER_AREA || ta === OTHER_AREA) continue;
+      const k = sa < ta ? `${sa}|${ta}` : `${ta}|${sa}`;
+      flows.set(k, (flows.get(k) ?? 0) + 1);
+    }
+    const seriated = seriateAreas(realAreas, flows);
+    const hasMisc = [...taskMap.values()].some((t) => t.areaName === OTHER_AREA);
+    const areaOrder = hasMisc ? [...seriated, OTHER_AREA] : seriated;
+    // 4) 섹터 배치
+    const { areas, tasks } = buildSectors(areaOrder, taskMap);
+    // 5) 부모 맵(바리센트릭): load 인용의 조상(target 방향) — grade 가중. cites는 source=신→target=구.
+    const parents = new Map<string, { id: string; grade: number }[]>();
+    const paperIds = new Set(papers.map((p) => p.id));
+    for (const l of graph.links) {
+      if (l.type !== "cites" || l.tier !== "load" || !l.directed) continue;
+      if (!paperIds.has(l.source) || !paperIds.has(l.target)) continue;
+      const arr = parents.get(l.source) ?? [];
+      arr.push({ id: l.target, grade: Math.max(1, l.grade ?? 1) });
+      parents.set(l.source, arr);
+    }
+    // 6) 각도 배정
+    const angleNodes = papers.map((n) => ({
+      id: n.id, taskSlug: taskOfNode.get(n.id) ?? MISC_TASK, year: n.t ?? maxYear, title: n.title,
+    }));
+    const angles = assignAngles(angleNodes, parents, tasks);
+
+    // 7) 극좌표 확정: baseAngle·baseRadius. 무날짜 논문은 R_MAX(프런티어).
+    const pos = new Map<string, { baseAngle: number; baseRadius: number; area: string; absorbed: boolean }>();
+    for (const n of papers) {
+      const a = angles.get(n.id) ?? (tasks.get(taskOfNode.get(n.id) ?? MISC_TASK)?.start ?? -Math.PI / 2);
+      const r = n.t != null ? radial.radius(n.t) : R_MAX;
+      pos.set(n.id, { baseAngle: a, baseRadius: r, area: areaOf(n.id), absorbed: n.t != null && radial.isAbsorbed(n.t) });
+    }
+    // 8) 스텁(§1.7): 각도=연결된 코퍼스 논문 평균각(없으면 "기타" 섹터 균등), 반지름=t 있으면 스케일값·없으면 R_MAX.
+    const stubs = graph.nodes.filter((n) => n.kind === "stub");
+    const linkTargets = new Map<string, string[]>(); // stubId → [연결 논문 id]
+    for (const l of graph.links) {
+      if (l.type !== "stub") continue;
+      const arr = linkTargets.get(l.target) ?? [];
+      arr.push(l.source);
+      linkTargets.set(l.target, arr);
+    }
+    const miscSector = areas.get(OTHER_AREA);
+    stubs.forEach((n, i) => {
+      const conn = (linkTargets.get(n.id) ?? []).map((pid) => pos.get(pid)?.baseAngle).filter((a): a is number => a != null);
+      let a: number;
+      if (conn.length > 0) {
+        // 원형 평균(벡터 합) — 각도 랩어라운드 안전.
+        const sx = conn.reduce((s, ang) => s + Math.cos(ang), 0);
+        const sy = conn.reduce((s, ang) => s + Math.sin(ang), 0);
+        a = Math.atan2(sy, sx);
+      } else if (miscSector) {
+        a = miscSector.start + ((i + 0.5) / Math.max(1, stubs.length)) * miscSector.span;
+      } else {
+        a = -Math.PI / 2 + (i / Math.max(1, stubs.length)) * Math.PI * 2;
+      }
+      const r = n.t != null ? radial.radius(n.t) : R_MAX;
+      pos.set(n.id, { baseAngle: a, baseRadius: r, area: OTHER_AREA, absorbed: false });
+    });
+
+    return { pos, areas, tasks, areaOrder };
+  }, [graph, radial, maxYear]);
+
+  // 결정적 진동 파라미터 캐시(§1): 노드별 위상·주기. graph 불변이면 고정.
+  const jitters = useMemo(() => {
+    const m = new Map<string, Jitter>();
+    for (const n of graph.nodes) m.set(n.id, jitterPhase(n.id));
+    return m;
   }, [graph]);
 
-  // 각도 등면적 배분(§5): 분야별 논문 수를 집계해 섹터(start·span)를 1회 계산 — 반지름의 등면적과 같은 언어.
-  // LANES를 순서 원천으로 유지(색·좌표 안정성). 씨앗 배치 useEffect가 initialAngle에 이 섹터를 넘긴다.
-  const sectors = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const n of graph.nodes) {
-      if (n.kind !== "paper") continue;
-      counts.set(n.lane, (counts.get(n.lane) ?? 0) + 1);
-    }
-    return laneSectors(counts, LANES as unknown as string[]);
-  }, [graph]);
+  // Area 격리(§1.5): Area 라벨 클릭 토글 — dimSet과 동일 감쇠 문법. 선택 Area 밖 노드 디밍.
+  const [areaIsolate, setAreaIsolate] = useState<string | null>(null);
+
+  // 회전 3층 상태(캔버스 콜백 전용 ref — 리렌더 없이 프레임에서 누적).
+  const bgRotRef = useRef(0);          // 배경·코어 회전각(누적)
+  const sceneRotRef = useRef(0);       // 장면 회전각(누적)
+  const sceneVelRef = useRef(0);       // 장면 각속도(rad/ms) — 유휴 8s 후 SCENE_ROT_RATE로 램프, 포인터 진입 시 0으로 ease.
+  const lastPointerMsRef = useRef(0);  // 마지막 포인터 상호작용 시각
+  const lastFrameMsRef = useRef(0);    // 이전 프레임 시각(dt 산출)
+  const pointerInsideRef = useRef(false); // 포인터가 캔버스 위에 있는가(장면 회전 정지 조건)
 
   const fire = useMemo(() => {
     if (!selected) return null;
@@ -287,11 +408,6 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     return out;
   }, [searchVisible, yearVisible, laneVisible]);
 
-  const cachedCoords = useMemo<Record<string, { x: number; y: number }>>(() => {
-    if (typeof window === "undefined") return {};
-    try { return JSON.parse(localStorage.getItem(CACHE_KEY) ?? "{}"); } catch { return {}; }
-  }, []);
-
   const renderData = useMemo(
     () => ({
       nodes: graph.nodes.filter((n) => n.kind !== "concept"),
@@ -301,41 +417,85 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     [graph],
   );
 
+  // 고정 배치(§1.2): force 전량 해제 → 위치는 프레임 루프(applyLayoutFrame)가 baseAngle+회전+진동으로 확정.
+  // 노드 좌표(x/y)와 핀(fx/fy)을 함께 써 히트테스트(shadow canvas는 node.x/y 소비)와 시각을 일치시킨다.
   useEffect(() => {
     const fg = fgRef.current;
     if (!fg) return;
+    // 마운트 시각을 마지막 상호작용으로 초기화 — 8s 유휴 타이머가 로드 직후부터 세도록(구 0 시작 시 즉시 회전 결함 방지).
+    if (lastPointerMsRef.current === 0) lastPointerMsRef.current = performance.now();
+    // 초기 좌표 즉시 확정(첫 프레임 전 히트테스트·centerAt 안전)
     for (const n of graph.nodes as (G2Node & { x?: number; y?: number; fx?: number; fy?: number })[]) {
-      const cached = cachedCoords[n.id];
-      if (cached) {
-        // 캐시된(기존) 노드는 고정 — 재방문 시 같은 자리(§8 멘탈맵 안정). 재정렬 액션이 캐시를 지우면 해제된다.
-        n.x = cached.x; n.y = cached.y; n.fx = cached.x; n.fy = cached.y;
-      } else if (n.kind === "paper" && n.t != null) {
-        // 신규 노드만 자유 — 프런티어에서 안착(§7). 초기 위치만 지정.
-        const r = timeToRadius(n.t) ?? R_MAX;
-        const a = initialAngle(n.lane, n.id, sectors);
-        n.x = Math.cos(a) * r; n.y = Math.sin(a) * r;
-      }
+      const p = layout.pos.get(n.id);
+      if (!p) continue;
+      const x = Math.cos(p.baseAngle) * p.baseRadius, y = Math.sin(p.baseAngle) * p.baseRadius;
+      n.x = x; n.y = y; n.fx = x; n.fy = y;
     }
-    fg.d3Force("charge", forceManyBody().strength(-30));
+    // force 전량 해제 — 상시 시뮬레이션 금지(§1.2). 엔진 정지로 프레임 루프가 좌표를 전담.
+    fg.d3Force("charge", null);
     fg.d3Force("center", null);
-    fg.d3Force("radial", forceRadial((n: G2Node) => timeToRadius(n.t) ?? R_MAX, 0, 0).strength((n: G2Node) => (n.t != null ? 0.9 : 0.02)));
-    fg.d3Force("collide", forceCollide((n: G2Node) => nodeRadiusByCitations(n.citationCount, n.degree) + 3));
+    fg.d3Force("radial", null);
+    fg.d3Force("collide", null);
+    fg.d3Force("link", null);
     fg.d3ReheatSimulation?.();
-  }, [graph, fgReady, timeToRadius, sectors, cachedCoords]);
+  }, [graph, fgReady, layout]);
 
-  // 재정렬: 좌표 캐시 폐기 후 force 재수렴 — 핀 고정 해제(fx/fy null)해야 실제로 다시 흐른다(추가요구 §6 도구).
-  const reheat = () => {
-    try { localStorage.removeItem(CACHE_KEY); } catch {}
-    for (const n of graph.nodes as (G2Node & { fx?: number | null; fy?: number | null })[]) { n.fx = null; n.fy = null; }
-    fgRef.current?.d3ReheatSimulation?.();
+  // 프레임 좌표 갱신(§1 회전 3층·진동): onRenderFramePre 최초에 호출. 노드 x/y/fx/fy를 재계산.
+  // 드래그 노드는 제외(드래그 핀 우선). 점화 노드는 진동 제외(안정된 링 표시). 장면 회전 0일 때 각도 불변.
+  const applyLayoutFrame = (nowMs: number) => {
+    const prev = lastFrameMsRef.current || nowMs;
+    const dt = Math.min(64, nowMs - prev); // 탭 비활성 후 점프 방지(≤64ms)
+    lastFrameMsRef.current = nowMs;
+    if (!reducedMotion) {
+      // 배경·코어: 상시 0.8°/s
+      bgRotRef.current += BG_ROT_RATE * dt;
+      // 장면: 포인터가 안(또는 최근 상호작용<8s)이면 감속, 아니면 목표 각속도로 램프.
+      const idle = nowMs - lastPointerMsRef.current;
+      const wantMoving = !pointerInsideRef.current && idle >= SCENE_IDLE_MS;
+      const targetVel = wantMoving ? SCENE_ROT_RATE : 0;
+      // 지수 접근(ease) — 600ms 시정수. 정지(포인터 진입)는 부드럽게, 시작은 완만히.
+      const k = 1 - Math.exp(-dt / SCENE_EASE_MS);
+      sceneVelRef.current += (targetVel - sceneVelRef.current) * k;
+      sceneRotRef.current += sceneVelRef.current * dt;
+    }
+    const sceneRot = reducedMotion ? 0 : sceneRotRef.current;
+    const dragId = dragIdRef.current;
+    const firePhase = firePhaseRef.current;
+    for (const n of graph.nodes as (G2Node & { x?: number; y?: number; fx?: number; fy?: number })[]) {
+      if (n.id === dragId) continue; // 드래그 핀 우선(onNodeDrag가 fx/fy 관리)
+      const p = layout.pos.get(n.id);
+      if (!p) continue;
+      const a = p.baseAngle + sceneRot;
+      let x = Math.cos(a) * p.baseRadius;
+      let y = Math.sin(a) * p.baseRadius;
+      // 미세 진동: 점화 중 해당 노드(anc/desc/self/cohort)는 제외 — 링 표시 안정.
+      const inFire = fire ? (fire.all.has(n.id) || fire.cohort.has(n.id)) : false;
+      if (!reducedMotion && !inFire) {
+        const j = jitters.get(n.id);
+        if (j) { const o = jitterAt(j, nowMs); x += o.dx; y += o.dy; }
+      }
+      n.x = x; n.y = y; n.fx = x; n.fy = y;
+    }
   };
+  const markPointer = () => { lastPointerMsRef.current = performance.now(); };
 
-  const nodeDim = (id: string) => !fire && toolVisible !== null && !toolVisible.has(id);
+  const nodeDim = (id: string) => {
+    if (fire) return false; // 점화 중엔 도구·Area 격리 무시(점화 디밍 우선)
+    if (toolVisible !== null && !toolVisible.has(id)) return true;
+    if (areaIsolate !== null && layout.pos.get(id)?.area !== areaIsolate) return true; // Area 격리(§1.5)
+    return false;
+  };
 
   const btn = { background: "#12193a", color: "#cbd2ea", border: "1px solid #2a3358", borderRadius: 6, padding: "6px 10px", fontSize: 12, cursor: "pointer", minHeight: 32 };
 
   return (
-    <div style={{ flex: 1, position: "relative" }}>
+    <div
+      style={{ flex: 1, position: "relative" }}
+      // 장면 회전 정지 조건(§1): 포인터가 지도 위에 있으면 회전 감속(600ms ease). 진입/이동/이탈 추적.
+      onPointerEnter={() => { pointerInsideRef.current = true; markPointer(); }}
+      onPointerMove={() => { pointerInsideRef.current = true; markPointer(); }}
+      onPointerLeave={() => { pointerInsideRef.current = false; markPointer(); }}
+    >
       {/* 전역 도구 — 터치 타깃 40px+ (스펙 §10) */}
       <div
         style={{
@@ -393,7 +553,9 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             </button>
           ))}
         </div>
-        <button onClick={reheat} style={{ ...btn, width: "100%", marginTop: 4 }}>재정렬 (좌표 재수렴)</button>
+        {areaIsolate && (
+          <button onClick={() => setAreaIsolate(null)} style={{ ...btn, width: "100%", marginTop: 4 }}>분야 격리 해제 · {areaIsolate}</button>
+        )}
         {growth && (
           <div style={{ marginTop: 6, color: "#e8ecf8", fontSize: 12 }}>지난 방문 이후 +논문 {growth.papers}</div>
         )}
@@ -404,26 +566,46 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         ref={(el: any) => { fgRef.current = el; if (el) setFgReady(true); }}
         graphData={renderData}
         backgroundColor={C.bg}
-        // 카드 열림 + 모션 허용 시에만 상시 리페인트(안무·흐름 대시 구동). 닫히거나 reduced-motion이면
-        // 오토포즈 복귀 — 정보 없는 상시 모션 금지(스펙 §7).
-        autoPauseRedraw={!selected || reducedMotion}
-        onEngineStop={() => {
-          const coords: Record<string, { x: number; y: number }> = {};
-          for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
-            if (n.x != null && n.y != null) coords[n.id] = { x: n.x, y: n.y };
-          }
-          try { localStorage.setItem(CACHE_KEY, JSON.stringify(coords)); } catch {}
-        }}
+        // §1.2 상시 회전·진동: reduced-motion이 아니면 항상 리페인트(회전 3층·미세 진동 구동).
+        // reduced-motion이면 정적 지도(오토포즈) — 모션은 정보를 나르는 자에게만.
+        autoPauseRedraw={reducedMotion}
+        // 엔진 정지: 좌표는 결정적 배치라 캐시 불요(구 onEngineStop 좌표 저장 폐지 — 재방문 안정성이 배치로 보장).
         nodeLabel={(n: G2Node) => `${n.title} — ${n.lane} · 연결 ${n.degree}${n.citationCount != null ? ` · 인용 ${n.citationCount.toLocaleString()}` : ""}${n.influentialCitationCount ? ` · 영향력 ${n.influentialCitationCount.toLocaleString()}` : ""}`}
         onRenderFramePre={(ctx: CanvasRenderingContext2D, globalScale: number) => {
+          // §1.2·회전 3층·진동: 프레임 최초에 노드 좌표 재계산(장면 회전·미세 진동 반영). 히트테스트(node.x/y) 일치.
+          applyLayoutFrame(performance.now());
           ctx.globalAlpha = 1; // 이전 프레임 상태 방어적 리셋
           const levels = tickLevels(globalScale);
-          // ① 지브라: 짝수 연 대역 1.2% 명도 채움 — 링 폭=그 해 논문 수가 면으로 읽힌다
-          // 짝수 시작: minYear 홀짝과 무관하게 "짝수 연도 대역"을 유지한다.
+          const bgRot = reducedMotion ? 0 : bgRotRef.current;
           const [minYear, maxYear] = corpusYearRange;
+
+          // ⓪ 섹터 배경(§1.5): Area 쐐기(알파 0.03 채움+경계선). horizon 밖(코어)~R_MAX. 라벨은 줌 LOD.
+          //   Area 라벨은 히트존이 없어 클릭 격리는 nodePointerAreaPaint 밖 — onBackgroundClick 좌표로 판정(아래 핸들러).
+          for (const [name, sec] of layout.areas) {
+            const hue = areaHue(name);
+            const rIn = R_CORE, rOut = R_MAX;
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(sec.start) * rIn, Math.sin(sec.start) * rIn);
+            ctx.arc(0, 0, rOut, sec.start, sec.start + sec.span);
+            ctx.arc(0, 0, rIn, sec.start + sec.span, sec.start, true);
+            ctx.closePath();
+            ctx.globalAlpha = areaIsolate && areaIsolate !== name ? 0.012 : 0.03;
+            ctx.fillStyle = hue;
+            ctx.fill();
+            // 경계선(섹터 시작 자오선)
+            ctx.globalAlpha = 0.06;
+            ctx.strokeStyle = hue;
+            ctx.lineWidth = 1 / globalScale;
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(sec.start) * rIn, Math.sin(sec.start) * rIn);
+            ctx.lineTo(Math.cos(sec.start) * rOut, Math.sin(sec.start) * rOut);
+            ctx.stroke();
+          }
+          ctx.globalAlpha = 1;
+          // ① 지브라: 짝수 연 대역 1.2% 명도 채움 — 링 폭=그 해 논문 수가 면으로 읽힌다(원형=회전 불변).
           for (let y = minYear - (minYear % 2); y <= maxYear; y += 2) {
-            const r0 = timeToRadius(y), r1 = timeToRadius(y + 1);
-            if (r0 == null || r1 == null) continue;
+            if (radial.isAbsorbed(y)) continue; // 흡수 연대는 코어 안 — 링 생략
+            const r0 = radiusOfYear(y), r1 = radiusOfYear(y + 1);
             ctx.beginPath();
             ctx.arc(0, 0, r1, 0, 2 * Math.PI);
             ctx.arc(0, 0, r0, 0, 2 * Math.PI, true);
@@ -432,8 +614,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           }
           // ② 위계 링: 5년 굵게 · 연 옅게 · 분기(확대 시)
           for (let y = minYear; y <= maxYear; y++) {
-            const r = timeToRadius(y);
-            if (r == null) continue;
+            if (radial.isAbsorbed(y)) continue;
+            const r = radiusOfYear(y);
             const isFive = y % 5 === 0;
             if (!isFive && !levels.yearly) continue;
             ctx.beginPath();
@@ -443,8 +625,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             ctx.stroke();
             if (levels.quarterly) {
               for (const q of [0.25, 0.5, 0.75]) {
-                const rq = timeToRadius(y + q);
-                if (rq == null) continue;
+                const rq = radiusOfYear(y + q);
                 ctx.beginPath();
                 ctx.arc(0, 0, rq, 0, 2 * Math.PI);
                 ctx.strokeStyle = "rgba(90,102,144,0.07)";
@@ -453,22 +634,79 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
               }
             }
           }
-          // ③ 눈금 자오선(12시): 가는 안내선 + 연도 숫자 — 어느 줌에서든 "이 링=몇 년" 즉독
+          // ③ 눈금 자오선(12시): 가는 안내선 + 연도 숫자 — 어느 줌에서든 "이 링=몇 년" 즉독.
+          //   측정 격자는 회전하지 않는다(§1: 라벨 항상 수평·판독 기준 고정). 배경 회전은 코어 강착점만.
           ctx.beginPath();
-          ctx.moveTo(0, -(timeToRadius(minYear) ?? 0));
-          ctx.lineTo(0, -(timeToRadius(maxYear) ?? 0));
+          ctx.moveTo(0, -radiusOfYear(minYear));
+          ctx.lineTo(0, -radiusOfYear(maxYear));
           ctx.strokeStyle = "rgba(120,132,175,0.10)";
           ctx.lineWidth = 0.8 / globalScale;
           ctx.stroke();
           ctx.font = `${Math.max(9, 10 / globalScale)}px sans-serif`;
           ctx.textAlign = "left";
-          ctx.textBaseline = "bottom"; // 링 위 라벨 = bottom. 미설정 시 이전 draw 상태 상속으로 프레임 간 비결정(시대 띠 태그와 동일 규칙).
+          ctx.textBaseline = "bottom"; // 링 위 라벨 = bottom. 미설정 시 이전 draw 상태 상속으로 프레임 간 비결정.
           ctx.fillStyle = "rgba(140,152,190,0.55)";
           for (let y = minYear; y <= maxYear; y++) {
+            if (radial.isAbsorbed(y)) continue;
             if (!(y % 5 === 0 || levels.yearly)) continue;
-            const r = timeToRadius(y);
-            if (r != null) ctx.fillText(String(y), 3 / globalScale, -r - 2 / globalScale);
+            const r = radiusOfYear(y);
+            ctx.fillText(String(y), 3 / globalScale, -r - 2 / globalScale);
           }
+          // ④ 특이점 코어(§1.7): 방사 그라데이션(중심 흑→가장자리 배경색)+가장자리 링+강착 노이즈점 12개(저속 회전).
+          //   흡수 질량은 Task 7 몫 — 여기선 absorbed=0(coreRadius(0,total)=R_CORE) 기본.
+          {
+            const total = graph.nodes.filter((n) => n.kind === "paper").length;
+            const coreR = coreRadius(0, total);
+            const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, coreR);
+            grad.addColorStop(0, "#000000");
+            grad.addColorStop(1, C.bg);
+            ctx.beginPath();
+            ctx.arc(0, 0, coreR, 0, 2 * Math.PI);
+            ctx.fillStyle = grad;
+            ctx.fill();
+            // 강착 노이즈점: 배경층 회전(bgRot). 코어 가장자리 근처 12점 — id 없는 장식이라 회전 허용(위치≠정보).
+            ctx.globalAlpha = 0.5;
+            ctx.fillStyle = "rgba(150,162,200,0.5)";
+            for (let i = 0; i < 12; i++) {
+              const a = bgRot + (i / 12) * Math.PI * 2;
+              const rr = coreR * (0.62 + 0.3 * ((i * 2654435761) % 100) / 100);
+              ctx.beginPath();
+              ctx.arc(Math.cos(a) * rr, Math.sin(a) * rr, 0.8 / globalScale, 0, 2 * Math.PI);
+              ctx.fill();
+            }
+            ctx.globalAlpha = 0.25;
+            ctx.strokeStyle = "rgba(150,162,200,1)";
+            ctx.lineWidth = 1 / globalScale;
+            ctx.beginPath();
+            ctx.arc(0, 0, coreR, 0, 2 * Math.PI);
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+          }
+          // ⑤ Area 라벨(§1.5 줌 LOD): zoom<0.5 → Area명만(호 바깥), ≥0.5 → Task명 추가(소섹터 중앙·수평).
+          //   라벨은 항상 수평(회전 무관). 라벨색=AREA_HUE. Area 격리 시 선택 밖은 흐리게.
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          for (const [name, sec] of layout.areas) {
+            if (sec.span < 1e-3) continue;
+            const mid = sec.start + sec.span / 2;
+            const rLabel = R_MAX * 1.02;
+            const dim = areaIsolate && areaIsolate !== name;
+            ctx.globalAlpha = dim ? 0.25 : 0.7;
+            ctx.fillStyle = areaHue(name);
+            ctx.font = `${Math.max(11, 15 / globalScale)}px sans-serif`;
+            ctx.fillText(name, Math.cos(mid) * rLabel, Math.sin(mid) * rLabel);
+            if (globalScale >= 0.5) {
+              ctx.font = `${Math.max(9, 11 / globalScale)}px sans-serif`;
+              ctx.globalAlpha = dim ? 0.18 : 0.42;
+              for (const [slug, tsec] of layout.tasks) {
+                if (tsec.areaName !== name || tsec.span < 1e-3) continue;
+                const tmid = tsec.start + tsec.span / 2;
+                const tr = R_MAX * 0.5;
+                ctx.fillText(slug, Math.cos(tmid) * tr, Math.sin(tmid) * tr);
+              }
+            }
+          }
+          ctx.globalAlpha = 1;
           // 개념 버블: 각 승격 개념의 소속 논문 좌표 볼록 껍질 (스펙 §3 — 저투명·라운딩·라벨)
           const conceptMembers = new Map<string, { x: number; y: number }[]>();
           const conceptTitle = new Map<string, string>();
@@ -505,8 +743,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           // 코호트(동시대)는 같은 문법의 흰 특수형 — pulse-once(4악장), 흐름 없음. 세 변주가 한 함수를 공유한다.
           // 선폭·태그는 globalScale로 정규화 — 줌 확대 시 화면상 두께·글자 일정(Task 13 이월).
           const drawEraBand = (year: number, color: string, g: number, label = true) => {
-            const r = timeToRadius(year + 0.5); // 연 중앙 링
-            if (r == null || g <= 0) return;
+            if (g <= 0) return;
+            const r = radiusOfYear(year + 0.5); // 연 중앙 링
             ctx.beginPath();
             ctx.arc(0, 0, r, 0, 2 * Math.PI);
             ctx.strokeStyle = color;
@@ -539,7 +777,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             if (dragId != null) {
               const d = nodeById.get(dragId) as (G2Node & { x?: number; y?: number }) | undefined;
               if (d && d.t != null) {
-                const rd = timeToRadius(d.t);
+                const rd = radiusOfT(d.t);
                 if (rd != null) {
                   const w = 6 / globalScale; // 화면상 폭 일정(줌 정규화, 기존 관례)
                   ctx.beginPath();
@@ -691,28 +929,51 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           ctx.fillStyle = color;
           ctx.fill();
         }}
-        onNodeClick={(n: G2Node) => setSelected(n)}
-        onNodeHover={(n: G2Node | null) => setHoverId(n?.id ?? null)} // §3.5 호버 0악장 — 리렌더→접근자 갱신→리페인트
+        onNodeClick={(n: G2Node) => { markPointer(); setSelected(n); }}
+        onNodeHover={(n: G2Node | null) => { markPointer(); setHoverId(n?.id ?? null); }} // §3.5 호버 0악장 — 리렌더→접근자 갱신→리페인트
         onNodeDrag={(n: any) => {
           // 반지름은 성역(§5): 드래그를 노드의 시간 링 위 슬라이드로 투영 — 시간 인코딩(반지름=연도) 왜곡 방지.
-          // projectToRing은 각도만 따라가게 하고 반지름은 timeToRadius(n.t)로 고정. t null(무날짜)은 링이 없어 자유 드래그(기존 동작).
-          const r = n.t != null ? timeToRadius(n.t) : null;
+          // projectToRing은 각도만 따라가게 하고 반지름은 radiusOfT(n.t)로 고정. t null(무날짜)은 링이 없어 자유 드래그(기존 동작).
+          markPointer();
+          const r = n.t != null ? radiusOfT(n.t) : null;
           if (r != null) { const p = projectToRing(n.x, n.y, r); n.fx = p.x; n.fy = p.y; }
           dragIdRef.current = n.id;
         }}
         onNodeDragEnd={(n: any) => {
           dragIdRef.current = null;
-          // 수동 배치 영속(§5): 저장·핀 좌표는 투영점 — n.x/n.y는 포인터 위치(링 밖)라 그대로 저장하면
-          // 재방문 시 링 밖에 못박혀 반지름=연도 인코딩이 깨진다. 미핀 노드는 라이브러리가 end 직전
-          // 핀을 풀므로 명시 재핀 필수. onEngineStop과 동일 키·병합 패턴(충돌 없음).
-          const r = n.t != null ? timeToRadius(n.t) : null;
-          const p = r != null ? projectToRing(n.x, n.y, r) : { x: n.x, y: n.y };
-          n.fx = p.x; n.fy = p.y;
-          try {
-            const cached = JSON.parse(localStorage.getItem(CACHE_KEY) ?? "{}");
-            cached[n.id] = { x: p.x, y: p.y };
-            localStorage.setItem(CACHE_KEY, JSON.stringify(cached));
-          } catch {}
+          markPointer();
+          // 배치 영속(§5, 결정적 배치판): 드롭 각도를 layout.pos.baseAngle에 되써 프레임 루프가 새 위치를 유지.
+          //   n.x/n.y는 회전 프레임 좌표라 baseAngle = dropAngle − sceneRot로 역보정. 반지름은 링(=연도) 고정.
+          const p = layout.pos.get(n.id);
+          const r = n.t != null ? radiusOfT(n.t) : (p?.baseRadius ?? R_MAX);
+          const proj = r != null ? projectToRing(n.x, n.y, r) : { x: n.x, y: n.y };
+          n.fx = proj.x; n.fy = proj.y;
+          if (p) {
+            const sceneRot = reducedMotion ? 0 : sceneRotRef.current;
+            p.baseAngle = Math.atan2(proj.y, proj.x) - sceneRot; // 세션 내 영속(결정적 배치 위에 사용자 오버라이드)
+          }
+        }}
+        onZoom={markPointer}
+        onBackgroundClick={(ev: any) => {
+          // Area 라벨 클릭 격리(§1.5): 배경 클릭 좌표의 각도로 Area 판정 → 토글. dimSet과 동일 감쇠 문법(nodeDim에서 적용).
+          markPointer();
+          const gp = fgRef.current?.screen2GraphCoords?.(ev.offsetX, ev.offsetY);
+          if (!gp) return;
+          const rr = Math.hypot(gp.x, gp.y);
+          if (rr < R_CORE || rr > R_MAX * 1.08) { setAreaIsolate(null); return; } // 코어 안·프런티어 밖 클릭 = 해제
+          const sceneRot = reducedMotion ? 0 : sceneRotRef.current;
+          let ang = Math.atan2(gp.y, gp.x) - sceneRot;
+          const twoPi = Math.PI * 2;
+          const norm = (a: number) => ((a % twoPi) + twoPi) % twoPi;
+          const at = norm(ang);
+          let hit: string | null = null;
+          for (const [name, sec] of layout.areas) {
+            const s = norm(sec.start);
+            const e = norm(sec.start + sec.span);
+            const inside = s <= e ? at >= s && at <= e : at >= s || at <= e;
+            if (inside) { hit = name; break; }
+          }
+          setAreaIsolate((cur) => (hit && cur === hit ? null : hit));
         }}
       />
       <LineageCard node={selected} onClose={() => setSelected(null)} />

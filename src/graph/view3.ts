@@ -172,6 +172,36 @@ export function laneHue(lane: Lane | string): string {
   return LANE_HUE[lane] ?? LANE_HUE["기타"];
 }
 
+// AREA_HUE (E-2 §1.5): CWC Area명 → 색. 새 색 발명 금지 — LANE_HUE의 6색(기타 제외)을 재사용.
+// CWC 실측 Area(Vision·Language·Audio·Video·General·Other)에 고정 매핑, "기타"(가상)는 회색.
+// 키 미등록 Area는 팔레트 순환(areaHue가 결정적 폴백 처리) — 6색 초과분 방어.
+const AREA_PALETTE = [
+  LANE_HUE["NLP·LLM"],          // #5b8cff
+  LANE_HUE["Vision"],           // #5ecb8a
+  LANE_HUE["Generative"],       // #f2994a
+  LANE_HUE["RL·Agent"],         // #b07cff
+  LANE_HUE["Multimodal·Audio"], // #e07aa8
+  LANE_HUE["Architecture"],     // #8a9bb5
+] as const;
+export const AREA_HUE: Record<string, string> = {
+  Language: AREA_PALETTE[0],
+  Vision: AREA_PALETTE[1],
+  General: AREA_PALETTE[2],
+  "RL·Agent": AREA_PALETTE[3],
+  Audio: AREA_PALETTE[4],
+  Video: AREA_PALETTE[5],
+  Other: LANE_HUE["Architecture"],
+  "기타": LANE_HUE["기타"],
+};
+/** Area명→hue. 등록 Area는 고정색, 미등록은 이름 해시로 팔레트 순환(결정적), "기타"는 회색. */
+export function areaHue(area: string): string {
+  if (area === "기타" || area === OTHER_AREA) return LANE_HUE["기타"];
+  const fixed = AREA_HUE[area];
+  if (fixed) return fixed;
+  return AREA_PALETTE[Math.floor(hash01(area) * AREA_PALETTE.length) % AREA_PALETTE.length];
+}
+export const OTHER_AREA = "기타";
+
 /** 시간 존중 라우팅(§3.1): 인용자 각도 방사 하강 → 피인용 링 원호. 불변식 min r = rt (rs ≥ rt 전제 — 시간 게이트가 보장).
  * 폴리라인 점열로 반환 — 렌더는 lineJoin round로 모서리를 부드럽게 처리한다. */
 export function routeCitationPath(s: Pt, t: Pt): Pt[] {
