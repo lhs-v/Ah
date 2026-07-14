@@ -56,17 +56,123 @@ export function ReaderBridgeProvider({ children }: { children: ReactNode }) {
   return <ReaderBridgeContext.Provider value={bridge.current}>{children}</ReaderBridgeContext.Provider>;
 }
 
+// ── 분할 레이아웃(사용자 피드백) ─────────────────────────────────────────────
+// 좌 50% 원문(리더 셸) · 우 50% 기능 공간(정보 탭 — D-2c 위키 합류 예정 자리). 히어로는 위에서
+// 스크롤아웃되고, 이 분할은 sticky top:0·height 100vh로 화면을 꽉 채운다(둘 다 내부 스크롤).
+// 접힘: 좌 패널이 얇은 스트립으로 접히고 우(탭)가 전폭을 차지한다(상태 키 paper:viewer:collapsed 유지).
+// 접힘을 여기서 소유하는 이유: 분할 컬럼 폭과 셸의 접힘 표현이 한 상태여야 어긋나지 않는다.
+// 좁은 폭(<900px): 분할 대신 세로 스택(원문 위·탭 아래) — 아래 <style> 미디어쿼리가 flex-direction 전환.
+//
+// page.tsx는 서버 컴포넌트라 접힘(클라 state)을 알 수 없다. 그래서 우측 탭을 tabs prop(ReactNode)으로
+// 받아 이 클라 래퍼가 두 컬럼을 함께 배치한다 — 접힘 한 소유자를 유지하면서 서버 조립 탭을 품는다.
+const SPLIT_CLASS = "reader-split";
+
+export default function ReaderSplit({
+  tabs,
+  ...shellProps
+}: {
+  tabs: ReactNode;
+  paperId: string;
+  paperTitle: string | null;
+  initialHighlights: HighlightRow[];
+  initialAnswers: AnswerRow[];
+}) {
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return window.localStorage.getItem(VIEWER_COLLAPSED_KEY) === "1";
+  });
+  const setCollapsedPersist = useCallback((next: boolean) => {
+    setCollapsed(next);
+    try {
+      window.localStorage.setItem(VIEWER_COLLAPSED_KEY, next ? "1" : "0");
+    } catch {
+      // 프라이빗 모드 등 — 세션 내에서만 유지
+    }
+  }, []);
+
+  return (
+    <div
+      className={SPLIT_CLASS}
+      style={{
+        // 히어로가 위로 빠지면 화면을 꽉 채우도록 sticky·100vh. 컨테이너는 넘치지 않고 두 컬럼이 내부 스크롤.
+        position: "sticky",
+        top: 0,
+        height: "100vh",
+        display: "flex",
+        flexDirection: "row",
+        minHeight: 0,
+        overflow: "hidden",
+        borderTop: "1px solid var(--border)",
+      }}
+    >
+      {/* 좁은 폭 폴백: <900px에서 세로 스택. sticky/100vh를 풀고 두 컬럼이 자연 높이로 쌓여 페이지가 스크롤.
+          접힘 시 좌 스트립만 남기는 규칙은 인라인 flex(collapsed)로 처리하므로 미디어쿼리는 방향만 담당. */}
+      <style>{`
+        @media (max-width: 900px) {
+          .${SPLIT_CLASS} {
+            position: static !important;
+            height: auto !important;
+            flex-direction: column !important;
+            overflow: visible !important;
+          }
+          .${SPLIT_CLASS} > .reader-split-left,
+          .${SPLIT_CLASS} > .reader-split-right {
+            flex: 0 0 auto !important;
+            width: 100% !important;
+            min-height: 70vh;
+            border-right: none !important;
+          }
+        }
+      `}</style>
+
+      {/* 좌: 원문(리더 셸). 접힘 시 얇은 스트립(width auto)만 남고, 펼침 시 50% 차지. */}
+      <div
+        className="reader-split-left"
+        style={{
+          flex: collapsed ? "0 0 auto" : "1 1 50%",
+          minWidth: 0,
+          display: "flex",
+          flexDirection: "column",
+          minHeight: 0,
+          borderRight: "1px solid var(--border)",
+          overflow: "hidden",
+        }}
+      >
+        <ReaderShell {...shellProps} collapsed={collapsed} setCollapsed={setCollapsedPersist} />
+      </div>
+
+      {/* 우: 기능 공간(정보 탭 — 개요/참고문헌/하이라이트. D-2c 위키가 합류 예정). 자체 세로 스크롤. */}
+      <div
+        className="reader-split-right"
+        style={{
+          flex: collapsed ? "1 1 auto" : "1 1 50%",
+          minWidth: 0,
+          minHeight: 0,
+          overflow: "auto",
+        }}
+      >
+        {tabs}
+      </div>
+    </div>
+  );
+}
+
 // ── 리더 셸 본체 ─────────────────────────────────────────────────────────────
-export default function ReaderShell({
+function ReaderShell({
   paperId,
   paperTitle,
   initialHighlights,
   initialAnswers,
+  collapsed,
+  setCollapsed,
 }: {
   paperId: string;
   paperTitle: string | null;
   initialHighlights: HighlightRow[];
   initialAnswers: AnswerRow[];
+  // 접힘은 상위 ReaderSplit이 소유(분할 컬럼 폭을 함께 제어해야 하므로). 셸은 controlled 소비자.
+  collapsed: boolean;
+  setCollapsed: (next: boolean) => void;
 }) {
   const [api, setApi] = useState<ReaderApi | null>(null);
   const [references, setReferences] = useState<ReferenceRow[]>([]);
@@ -176,20 +282,6 @@ export default function ReaderShell({
     URL.revokeObjectURL(url);
   }, [paperId, paperTitle, initialHighlights]);
 
-  // 접힘 소유(controlled) — 하이라이트 탭 점프가 "펼침"을 트리거해야 하므로 상태를 끌어올린다.
-  const [collapsed, setCollapsed] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false;
-    return window.localStorage.getItem(VIEWER_COLLAPSED_KEY) === "1";
-  });
-  const setCollapsedPersist = useCallback((next: boolean) => {
-    setCollapsed(next);
-    try {
-      window.localStorage.setItem(VIEWER_COLLAPSED_KEY, next ? "1" : "0");
-    } catch {
-      // 프라이빗 모드 등 — 세션 내에서만 유지
-    }
-  }, []);
-
   // onPageRendered fan-out: 구독자 집합에 브로드캐스트(link-layer·annotation-layer 각자 구독).
   const subscribersRef = useRef<Set<(n: number, info: PageRenderInfo) => void>>(new Set());
   const registerPageRendered = useCallback(
@@ -238,7 +330,7 @@ export default function ReaderShell({
   useEffect(() => {
     if (!bridge) return;
     bridge.jumpTo = (page: number, yRatio: number) => {
-      setCollapsedPersist(false); // 접혀 있으면 펼친다
+      setCollapsed(false); // 접혀 있으면 펼친다(좌 패널 복원)
       // 펼침(display 전환) 직후 레이아웃이 잡히도록 다음 프레임에 스크롤.
       requestAnimationFrame(() => {
         requestAnimationFrame(() => api?.scrollToPage(page, yRatio));
@@ -247,7 +339,7 @@ export default function ReaderShell({
     return () => {
       if (bridge) bridge.jumpTo = null;
     };
-  }, [bridge, api, setCollapsedPersist]);
+  }, [bridge, api, setCollapsed]);
 
   // ── 단축키(참조 shortcuts.js 1차분: J/K·←/→·T·F·D·?) ──────────────────────
   // 안정 콜백 유지를 위해 최신 api·핸들러를 ref로 본다(리스너는 1회 등록). 입력/텍스트에어리어
@@ -322,7 +414,7 @@ export default function ReaderShell({
   }, [ruler]);
 
   return (
-    <CollapsibleViewer collapsed={collapsed} onToggle={() => setCollapsedPersist(!collapsed)}>
+    <CollapsibleViewer collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)}>
       {/* 좌 레일(목차·검색·미니맵) — api 준비 후 장착. collapsible 본문(85vh flex)의 첫 flex 자식. */}
       {api && (
         <ReaderRails

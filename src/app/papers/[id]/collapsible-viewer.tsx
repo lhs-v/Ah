@@ -7,17 +7,21 @@ const STORAGE_KEY = "paper:viewer:collapsed";
 export { STORAGE_KEY as VIEWER_COLLAPSED_KEY };
 
 /**
- * 접이식 원문 래퍼 (D-2u Task 3 · D-2r Task 4에서 controlled 지원 추가).
- * 스티키 바("원문" + 접기/펼치기 토글) + 뷰어 본문(85vh, 내부 스크롤).
+ * 접이식 원문 래퍼 (D-2u Task 3 · D-2r Task 4 controlled · 사용자 피드백 분할 레이아웃).
+ *
+ * 분할 좌측 컬럼 안에서 세로로 꽉 차는 원문 패널이다:
+ *  - 펼침: 얇은 상단 바("원문" + 접기 토글) + 뷰어 본문(flex:1, 컬럼 높이를 채우고 내부 스크롤).
+ *  - 접힘: 본문은 감추고(display:none — 상태 보존), 폭 34의 얇은 세로 스트립(펼치기 버튼)만 남긴다.
+ *    상위 분할이 접힘 시 좌 컬럼을 이 스트립 폭으로 줄이고 우측 탭이 전폭을 갖는다.
  *
  * 접힘은 언마운트가 아니라 display:none 이다 — 리더/하이라이트 레이어가 렌더 상태·선택·AI
  * 답변 초안을 로컬 state 로만 들고 있어 언마운트하면 소실된다. 화면에서만 감추고 트리는 유지.
  *
  * 모드:
  *  - uncontrolled(기본): localStorage 전역 1키(paper:viewer:collapsed)로 접힘 자기 소유.
- *  - controlled(collapsed 지정): 상위(reader-shell)가 접힘을 소유한다 — 하이라이트 탭 클릭 시
- *    "펼침 + 스크롤"을 상위가 함께 처리해야 하므로 상태를 끌어올린다(Task 4 인계). onToggle로
- *    사용자 토글을 상위에 위임하고, 저장은 상위가 담당.
+ *  - controlled(collapsed 지정): 상위(ReaderSplit)가 접힘을 소유한다 — 분할 컬럼 폭과 함께
+ *    제어해야 하고, 하이라이트 탭 클릭 시 "펼침 + 스크롤"도 상위가 처리하므로 상태를 끌어올린다.
+ *    onToggle로 사용자 토글을 상위에 위임하고, 저장은 상위가 담당.
  *
  * strict-mode 안전: uncontrolled 읽기는 useState 초기화자에서 1회(effect 아님).
  */
@@ -53,12 +57,42 @@ export default function CollapsibleViewer({
     });
   }
 
+  // 접힘: 폭 34의 세로 스트립(펼치기 버튼)만. 상위 분할이 좌 컬럼을 이 폭으로 줄인다.
+  if (collapsed) {
+    return (
+      <section style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+        <button
+          onClick={toggle}
+          aria-expanded={false}
+          title="원문 펼치기"
+          style={{
+            width: 34,
+            flex: "0 0 auto",
+            writingMode: "vertical-rl",
+            padding: "10px 0",
+            background: "var(--surface)",
+            border: "none",
+            borderBottom: "1px solid var(--border)",
+            color: "var(--link)",
+            cursor: "pointer",
+            fontSize: 12,
+            letterSpacing: 2,
+          }}
+        >
+          원문 ▸
+        </button>
+        {/* 접힘에도 트리는 살려둔다(리더/하이라이트 로컬 state 보존) — display:none으로 시각만 감춘다. */}
+        <div style={{ display: "none" }}>{children}</div>
+      </section>
+    );
+  }
+
+  // 펼침: 얇은 상단 바 + 본문(flex:1 — 분할 좌 컬럼의 고정 높이를 채우고 내부 스크롤).
   return (
-    <section>
+    <section style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
       <div
         style={{
-          position: "sticky",
-          top: 0,
+          flex: "0 0 auto",
           zIndex: 5,
           display: "flex",
           alignItems: "center",
@@ -71,7 +105,7 @@ export default function CollapsibleViewer({
         <strong style={{ fontSize: 13, color: "var(--text)" }}>원문</strong>
         <button
           onClick={toggle}
-          aria-expanded={!collapsed}
+          aria-expanded={true}
           style={{
             marginLeft: "auto",
             fontSize: 12,
@@ -83,14 +117,13 @@ export default function CollapsibleViewer({
             cursor: "pointer",
           }}
         >
-          {collapsed ? "펼치기 ▾" : "접기 ▴"}
+          접기 ◂
         </button>
       </div>
-      {/* 접힘 = display:none. 언마운트하면 리더/하이라이트 로컬 state가 날아가므로 트리는 살려두고 시각만 감춘다. */}
       <div
         style={{
-          display: collapsed ? "none" : "flex",
-          height: "85vh",
+          display: "flex",
+          flex: 1,
           minHeight: 0,
         }}
       >

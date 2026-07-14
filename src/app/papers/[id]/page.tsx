@@ -9,7 +9,7 @@ import { CitationSparkline } from "./citation-sparkline";
 import { ReferencesTab } from "./references-tab";
 import { MetricStrip } from "../../ui";
 import PaperTabs from "./paper-tabs";
-import ReaderShell, { ReaderBridgeProvider, HighlightJumpList } from "./reader-shell";
+import ReaderSplit, { ReaderBridgeProvider, HighlightJumpList } from "./reader-shell";
 import type { HighlightRow, AnswerRow } from "./annotation-layer";
 import type { HighlightRects } from "@/viewer/annotations";
 
@@ -150,49 +150,52 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
         )}
       </header>
 
-      {/* ── 접이식 원문(리더 2.0) + 정보 탭 ──────────────────────
-          리더 셸(접힘 소유·점프)과 하이라이트 탭이 형제라, 점프 브리지를 공용 조상으로 감싼다. */}
+      {/* ── 분할 워크스페이스(사용자 피드백) ──────────────────────
+          좌 50% 원문(리더 2.0) · 우 50% 기능 공간(정보 탭 — D-2c 위키 합류 예정). 히어로는 위에서
+          스크롤아웃되고 분할은 sticky·100vh로 화면을 채운다. 접힘 소유·점프 브리지는 ReaderSplit/셸이
+          가지며, 하이라이트 탭이 형제로 브리지를 소비하므로 공용 조상 프로바이더로 감싼다.
+          정보 탭은 서버에서 조립해 tabs prop으로 넘긴다(page.tsx는 서버 컴포넌트 — 접힘 state 불가). */}
       <ReaderBridgeProvider>
-      <ReaderShell
-        paperId={id}
-        paperTitle={paper.title ?? null}
-        initialHighlights={highlightItems}
-        initialAnswers={answerItems}
-      />
-
-      {/* ── 정보 탭 ────────────────────────────────────────── */}
-      <PaperTabs
-        referenceCount={refs.length}
-        highlightCount={highlightItems.length}
-        overview={
-          // D-2c 위키 뷰가 이 탭을 채운다 — 현재는 초록 전문 + 수용 곡선.
-          <div>
-            {paper.abstract ? (
-              <p style={{ fontSize: 15, lineHeight: 1.6, color: "var(--text)", margin: 0, maxWidth: 760 }}>
-                {paper.abstract}
-              </p>
-            ) : (
-              <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>초록이 아직 없습니다.</p>
-            )}
-            {paper.citationYears != null && Object.keys(paper.citationYears).length > 0 && (
-              <div style={{ marginTop: 20 }}>
-                <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 4 }}>연도별 인용 유입</div>
-                <div style={{ transform: "scale(1.6)", transformOrigin: "left top" }}>
-                  <CitationSparkline years={paper.citationYears} />
+        <ReaderSplit
+          paperId={id}
+          paperTitle={paper.title ?? null}
+          initialHighlights={highlightItems}
+          initialAnswers={answerItems}
+          tabs={
+            <PaperTabs
+              referenceCount={refs.length}
+              highlightCount={highlightItems.length}
+              overview={
+                // D-2c 위키 뷰가 이 탭을 채운다 — 현재는 초록 전문 + 수용 곡선.
+                <div>
+                  {paper.abstract ? (
+                    <p style={{ fontSize: 15, lineHeight: 1.6, color: "var(--text)", margin: 0, maxWidth: 760 }}>
+                      {paper.abstract}
+                    </p>
+                  ) : (
+                    <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>초록이 아직 없습니다.</p>
+                  )}
+                  {paper.citationYears != null && Object.keys(paper.citationYears).length > 0 && (
+                    <div style={{ marginTop: 20 }}>
+                      <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 4 }}>연도별 인용 유입</div>
+                      <div style={{ transform: "scale(1.6)", transformOrigin: "left top" }}>
+                        <CitationSparkline years={paper.citationYears} />
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
-          </div>
-        }
-        references={refs.length > 0 ? <ReferencesTab paperId={id} rows={refs} /> : (
-          <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>참고문헌이 아직 없습니다.</p>
-        )}
-        highlights={
-          // 신 모델(색점·문장·메모·페이지) 목록. 항목 클릭 → 리더 셸이 펼침 + scrollToPage
-          // (상태를 셸이 소유 — Task 4). 목록은 서버 초기 스냅샷(카드/도색은 셸 내부 소유).
-          <HighlightJumpList items={highlightItems} />
-        }
-      />
+              }
+              references={refs.length > 0 ? <ReferencesTab paperId={id} rows={refs} /> : (
+                <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>참고문헌이 아직 없습니다.</p>
+              )}
+              highlights={
+                // 신 모델(색점·문장·메모·페이지) 목록. 항목 클릭 → 리더 셸이 펼침 + scrollToPage
+                // (상태를 셸이 소유). 목록은 서버 초기 스냅샷(카드/도색은 셸 내부 소유).
+                <HighlightJumpList items={highlightItems} />
+              }
+            />
+          }
+        />
       </ReaderBridgeProvider>
     </div>
   );

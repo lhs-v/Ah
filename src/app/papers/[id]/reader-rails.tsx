@@ -28,11 +28,23 @@ import { searchInMaps, type SearchHit, type SearchMap } from "@/viewer/search";
 import { selectionToRects } from "@/viewer/annotations";
 
 const RAIL_WIDTH = 240;
+const STRIP_WIDTH = 44; // 아이콘 스트립 폭(VSCode 액티비티 바 패턴 — 항상 표시).
 type Tab = "toc" | "search" | "minimap";
+
+// 아이콘 스트립 항목(유니코드 아이콘 — 목차 ☰·검색 🔎·미니맵 ▦).
+const STRIP_ITEMS: { tab: Tab; icon: string; label: string }[] = [
+  { tab: "toc", icon: "☰", label: "목차" },
+  { tab: "search", icon: "🔎", label: "검색" },
+  { tab: "minimap", icon: "▦", label: "페이지" },
+];
 
 // 검색 결과 본문 하이라이트 색(주황 — 형광펜 4색과 구분되는 "검색 강조").
 const SEARCH_HL_CSS = "rgba(255,150,40,0.5)";
 
+// 아이콘 레일(VSCode 액티비티 바) — 폭 44 세로 아이콘 스트립 + 클릭 시 폭 240 패널이 옆으로 슬라이드.
+// 같은 아이콘 재클릭 또는 패널 ✕로 닫힘. 패널 열림은 리더 폭을 침범한다(오버레이 아님 — 리더 내부
+// flex의 형제. 근거: 원문 위에 겹치면 읽던 자리를 가려 예측이 어렵다 → 폭을 나눠 갖는 편이 안정적).
+// 단축키 T/F(activate 신호)는 기존대로 해당 패널을 토글한다.
 export default function ReaderRails({
   api,
   currentPage,
@@ -45,89 +57,139 @@ export default function ReaderRails({
   // 단축키(T 목차·F 검색)로 셸이 레일을 열고 탭을 전환하는 명령 신호(nonce 변화 시 반응).
   activate?: { tab: Tab; nonce: number } | null;
 }) {
-  const [tab, setTab] = useState<Tab>("toc");
-  const [open, setOpen] = useState(true);
+  // active === null 이면 패널 닫힘(스트립만). 아이콘 클릭으로 열고, 같은 아이콘 재클릭으로 닫는다.
+  const [active, setActive] = useState<Tab | null>(null);
 
-  // 셸 단축키 신호: 접혀 있으면 펼치고 지정 탭으로. nonce로만 반응(같은 탭 재요청도 펼침 보장).
+  const toggle = (tab: Tab) => setActive((cur) => (cur === tab ? null : tab));
+
+  // 셸 단축키 신호(T/F): 같은 탭이면 토글(닫기 포함), 다르면 그 탭 열기. nonce로만 반응.
   const lastNonce = useRef(0);
   useEffect(() => {
     if (!activate || activate.nonce === lastNonce.current) return;
     lastNonce.current = activate.nonce;
-    setOpen(true);
-    setTab(activate.tab);
+    setActive((cur) => (cur === activate.tab ? null : activate.tab));
   }, [activate]);
 
   return (
-    <div
-      style={{
-        flex: "0 0 auto",
-        width: open ? RAIL_WIDTH : 34,
-        borderRight: "1px solid var(--border)",
-        background: "var(--surface)",
-        display: "flex",
-        flexDirection: "column",
-        minHeight: 0,
-        overflow: "hidden",
-        transition: "width 120ms ease",
-      }}
-    >
-      {/* 탭 헤더 + 접기 토글 */}
-      <div style={{ display: "flex", alignItems: "center", borderBottom: "1px solid var(--border)", flex: "0 0 auto" }}>
-        {open && (
-          <>
-            <RailTab label="목차" active={tab === "toc"} onClick={() => setTab("toc")} />
-            <RailTab label="검색" active={tab === "search"} onClick={() => setTab("search")} />
-            <RailTab label="페이지" active={tab === "minimap"} onClick={() => setTab("minimap")} />
-          </>
-        )}
-        <button
-          onClick={() => setOpen((v) => !v)}
-          title={open ? "레일 접기" : "레일 펼치기"}
-          style={{
-            marginLeft: open ? "auto" : 0,
-            width: 34,
-            height: 34,
-            flex: "0 0 auto",
-            background: "transparent",
-            border: "none",
-            color: "var(--muted)",
-            cursor: "pointer",
-            fontSize: 14,
-          }}
-        >
-          {open ? "‹" : "›"}
-        </button>
+    <div style={{ flex: "0 0 auto", display: "flex", minHeight: 0 }}>
+      {/* 아이콘 스트립(항상 표시) — 세로 배치. 활성 시 좌측 2px teal 바. */}
+      <div
+        style={{
+          flex: "0 0 auto",
+          width: STRIP_WIDTH,
+          borderRight: "1px solid var(--border)",
+          background: "var(--surface)",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "stretch",
+          paddingTop: 6,
+          gap: 2,
+        }}
+      >
+        {STRIP_ITEMS.map((it) => (
+          <StripButton
+            key={it.tab}
+            icon={it.icon}
+            label={it.label}
+            active={active === it.tab}
+            onClick={() => toggle(it.tab)}
+          />
+        ))}
       </div>
 
-      {/* 탭 본문 — 접힘 시 미마운트(검색/미니맵 리소스 절약). 세 탭 모두 스크롤 자기 소유. */}
-      {open && (
-        <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
-          {tab === "toc" && <TocPanel api={api} currentPage={currentPage} />}
-          {tab === "search" && <SearchPanel api={api} registerPageRendered={registerPageRendered} />}
-          {tab === "minimap" && <MinimapPanel api={api} currentPage={currentPage} />}
+      {/* 패널(폭 240) — 활성 탭이 있을 때만 스트립 옆으로 표시. 헤더에 제목 + ✕ 닫기.
+          탭 전환 시 검색/미니맵 리소스를 아끼려 비활성 탭은 미마운트(활성 탭만 렌더). */}
+      {active !== null && (
+        <div
+          style={{
+            flex: "0 0 auto",
+            width: RAIL_WIDTH,
+            borderRight: "1px solid var(--border)",
+            background: "var(--surface)",
+            display: "flex",
+            flexDirection: "column",
+            minHeight: 0,
+            overflow: "hidden",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "6px 6px 6px 10px",
+              borderBottom: "1px solid var(--border)",
+              flex: "0 0 auto",
+            }}
+          >
+            <strong style={{ fontSize: 12, color: "var(--text)", flex: 1 }}>
+              {STRIP_ITEMS.find((it) => it.tab === active)?.label}
+            </strong>
+            <button
+              onClick={() => setActive(null)}
+              title="패널 닫기"
+              aria-label="패널 닫기"
+              style={{
+                width: 24,
+                height: 24,
+                flex: "0 0 auto",
+                background: "transparent",
+                border: "none",
+                color: "var(--muted)",
+                cursor: "pointer",
+                fontSize: 15,
+                lineHeight: 1,
+              }}
+            >
+              ×
+            </button>
+          </div>
+          <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+            {active === "toc" && <TocPanel api={api} currentPage={currentPage} />}
+            {active === "search" && <SearchPanel api={api} registerPageRendered={registerPageRendered} />}
+            {active === "minimap" && <MinimapPanel api={api} currentPage={currentPage} />}
+          </div>
         </div>
       )}
     </div>
   );
 }
 
-function RailTab({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
+// 아이콘 스트립 버튼 — 정사각 셀, 활성 시 좌측 2px teal 바 + 밝은 아이콘.
+function StripButton({
+  icon,
+  label,
+  active,
+  onClick,
+}: {
+  icon: string;
+  label: string;
+  active: boolean;
+  onClick: () => void;
+}) {
   return (
     <button
       onClick={onClick}
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
       style={{
-        flex: 1,
-        padding: "8px 4px",
-        background: "transparent",
+        width: STRIP_WIDTH,
+        height: 40,
+        flex: "0 0 auto",
+        background: active ? "rgba(255,255,255,0.06)" : "transparent",
         border: "none",
-        borderBottom: active ? "2px solid var(--accent-teal)" : "2px solid transparent",
+        borderLeft: active ? "2px solid var(--accent-teal)" : "2px solid transparent",
         color: active ? "var(--text)" : "var(--muted)",
         cursor: "pointer",
-        fontSize: 12,
-        fontWeight: active ? 600 : 400,
+        fontSize: 16,
+        lineHeight: 1,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
       }}
     >
-      {label}
+      {icon}
     </button>
   );
 }
