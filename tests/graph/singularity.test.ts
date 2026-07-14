@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { makeRadialScale, coreRadius, jitterPhase, jitterAt, R_CORE, R_MAX } from "@/graph/singularity";
+import { seriateAreas, buildSectors, assignAngles } from "@/graph/singularity";
 
 describe("makeRadialScale — 파워 압축·지평선 재정규화 (§1.1·1.7)", () => {
   it("t0'=최소연도면 최소→R_CORE, maxYear+1→R_MAX", () => {
@@ -28,6 +29,55 @@ describe("coreRadius — 흡수 질량", () => {
     expect(coreRadius(96, 96)).toBeCloseTo(R_CORE * Math.sqrt(2.5), 4);
     // 1.6 캡은 absorbed > total 가상 케이스로만 도달 — 캡 자체는 별도 단언
     expect(coreRadius(200, 96)).toBeCloseTo(R_CORE * 1.6, 4); // sqrt(4.125)>1.6 → 캡
+  });
+});
+
+describe("seriateAreas — 인접 인용 최대화 순열 (§1.1)", () => {
+  it("강결합 쌍이 이웃이 된다", () => {
+    // A-B 10, B-C 8, A-C 0, D 고립
+    const flows = new Map([["A|B", 10], ["B|C", 8]]);
+    const order = seriateAreas(["A", "B", "C", "D"], flows);
+    const ia = order.indexOf("A"), ib = order.indexOf("B"), ic = order.indexOf("C");
+    const adj = (i: number, j: number) => Math.abs(i - j) === 1 || Math.abs(i - j) === order.length - 1;
+    expect(adj(ia, ib)).toBe(true);
+    expect(adj(ib, ic)).toBe(true);
+  });
+});
+
+describe("buildSectors — Area 갭 2°·Task 폭 비례·최소 4°", () => {
+  it("총합 360°, 소수 논문 태스크도 최소 폭 보장", () => {
+    const sectors = buildSectors(
+      ["A", "B"],
+      new Map([
+        ["t1", { areaName: "A", count: 30 }],
+        ["t2", { areaName: "A", count: 1 }],
+        ["t3", { areaName: "B", count: 10 }],
+      ]),
+    );
+    const t2 = sectors.tasks.get("t2")!;
+    expect((t2.span * 180) / Math.PI).toBeGreaterThanOrEqual(4 - 1e-9);
+    const total = [...sectors.areas.values()].reduce((s, a) => s + a.span, 0)
+      + sectors.areas.size * (2 * Math.PI / 180);
+    expect(total).toBeCloseTo(Math.PI * 2, 6);
+  });
+});
+
+describe("assignAngles — 바리센트릭 족보 정렬·클램프", () => {
+  it("자식이 부모 방위로 끌리고 소섹터를 벗어나지 않는다", () => {
+    const sectors = buildSectors(["A"], new Map([["t1", { areaName: "A", count: 3 }]]));
+    const sector = sectors.tasks.get("t1")!;
+    const nodes = [
+      { id: "p", taskSlug: "t1", year: 2015, title: "P" },
+      { id: "c1", taskSlug: "t1", year: 2020, title: "C1" },
+      { id: "far", taskSlug: "t1", year: 2020, title: "ZZZ" },
+    ];
+    const parents = new Map([["c1", [{ id: "p", grade: 3 }]]]);
+    const angles = assignAngles(nodes, parents, sectors.tasks);
+    const within = (a: number) => a >= sector.start - 1e-9 && a <= sector.start + sector.span + 1e-9;
+    expect(within(angles.get("c1")!)).toBe(true);
+    expect(Math.abs(angles.get("c1")! - angles.get("p")!)).toBeLessThan(
+      Math.abs(angles.get("far")! - angles.get("p")!) + 1e-9,
+    );
   });
 });
 
