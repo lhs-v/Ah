@@ -47,14 +47,39 @@ function hash01(s: string): number {
   return ((h >>> 0) % 100000) / 100000;
 }
 
-/** 분야별 기준각 + 결정적 지터. lanes 순서로 원을 등분, 지터는 한 슬롯의 ±40%. */
-export function initialAngle(lane: string, id: string, lanes: string[]): number {
-  if (lanes.length === 0) return 0;
-  const idx = lanes.indexOf(lane);
-  const base = idx < 0 ? 0 : (idx / lanes.length) * 2 * Math.PI;
-  const slot = (2 * Math.PI) / lanes.length;
-  const jitter = (hash01(id) - 0.5) * slot * 0.8;
-  return base + jitter;
+export type Sector = { start: number; span: number };
+
+/** 분야별 각도 섹터 = 논문 수 비례 배분. 반지름의 등면적(면적∝논문 수)과 같은 언어를 각도에 적용 —
+ * 각 분야가 차지하는 원주가 그 분야 논문 수에 선형이라 편중(NLP·LLM 과밀)이 시각적으로 정직해진다.
+ * lanes 순서대로(좌표 안정성) 누적하며 span = 2π × count/total 배분. total 0이면 균등 분할 폴백.
+ * counts에 없는 lane은 count 0(=span 0). */
+export function laneSectors(counts: Map<string, number>, lanes: string[]): Map<string, Sector> {
+  const out = new Map<string, Sector>();
+  if (lanes.length === 0) return out;
+  const total = lanes.reduce((a, l) => a + (counts.get(l) ?? 0), 0);
+  if (total <= 0) {
+    // 폴백: 원을 lanes 수로 균등 등분(현행 등분 배치와 동형).
+    const span = (2 * Math.PI) / lanes.length;
+    lanes.forEach((l, i) => out.set(l, { start: i * span, span }));
+    return out;
+  }
+  let acc = 0;
+  for (const lane of lanes) {
+    const span = (2 * Math.PI) * (counts.get(lane) ?? 0) / total;
+    out.set(lane, { start: acc, span });
+    acc += span;
+  }
+  return out;
+}
+
+/** 분야 섹터 중심각 + 결정적 지터. 지터는 자기 섹터 span의 ±40%(섹터 밖 이탈 없음).
+ * sectors에 없는 lane은 0 반환(현행 idx<0 폴백과 동형). span 0(count 0 lane)이면 지터 0 → start 각. */
+export function initialAngle(lane: string, id: string, sectors: Map<string, Sector>): number {
+  const sec = sectors.get(lane);
+  if (!sec) return 0;
+  const center = sec.start + sec.span / 2;
+  const jitter = (hash01(id) - 0.5) * sec.span * 0.8;
+  return center + jitter;
 }
 
 export const COHORT_HALF_YEAR = 0.5; // ±2분기
