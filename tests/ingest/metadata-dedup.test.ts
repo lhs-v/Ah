@@ -13,6 +13,21 @@ const META: PaperMeta = {
   fieldsOfStudy: [], tldr: null, doi: null, openAccessPdfUrl: null,
 };
 
+const META_NO_ARXIV: PaperMeta = {
+  s2Id: "S1", title: "S2-only Paper", abstract: null, venue: null,
+  publicationDate: null, arxivId: null, authors: [],
+  citationCount: null, influentialCitationCount: null, referenceCount: null,
+  fieldsOfStudy: [], tldr: null, doi: null, openAccessPdfUrl: null,
+};
+
+const META_WITH_METRICS: PaperMeta = {
+  s2Id: "s2-metrics", title: "Metrics Paper", abstract: "abs", venue: "ICML",
+  publicationDate: "2020-01-01", arxivId: null, authors: [],
+  citationCount: 120000, influentialCitationCount: 9000, referenceCount: 40,
+  fieldsOfStudy: ["Computer Science"], tldr: "한줄 요약",
+  doi: "10.1/test", openAccessPdfUrl: "https://x/pdf",
+};
+
 function stepsResolving(meta: PaperMeta | null) {
   return makeSteps({
     extractPdf: vi.fn(), citations: vi.fn(), embed: vi.fn(), fetchPdf: vi.fn(), references: vi.fn(),
@@ -51,5 +66,48 @@ describe("metadata 병합 승격 (TODO(dup) 해소 — 그래프 2.0 선행)", (
     expect(after.status).toBe("ready");
     const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "embed"));
     expect(jobs).toHaveLength(1);
+  });
+
+  it("비-arXiv 논문도 s2Id 일치로 병합된다 (§2.6)", async () => {
+    const db = await createTestDb();
+    // 기존 논문: arxivId null, s2Id="S1" (S2-only)
+    const [existing] = await db
+      .insert(papers)
+      .values({ title: "S2-only(코퍼스)", arxivId: null, s2Id: "S1", status: "ready" })
+      .returning();
+    // 새 업로드 논문 (firstPage만 있는 신규 행)
+    const [uploaded] = await db
+      .insert(papers)
+      .values({ title: null, firstPage: "x" })
+      .returning();
+
+    // resolve 목이 s2Id="S1", arxivId=null 반환 → s2Id 일치로 기존에 병합되어야 함
+    const steps = stepsResolving(META_NO_ARXIV);
+    await steps.metadata(db, uploaded.id);
+
+    // 새 행은 소멸해야 한다 (mergePaperPair 경로)
+    expect(await db.select().from(papers).where(eq(papers.id, uploaded.id))).toHaveLength(0);
+    // 기존 행은 잔존해야 한다
+    const [kept] = await db.select().from(papers).where(eq(papers.id, existing.id));
+    expect(kept).toBeDefined();
+    expect(kept.status).toBe("ready");
+  });
+
+  it("metadata가 계량 필드를 저장한다 (§2.1)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ firstPage: "x" }).returning();
+
+    const steps = stepsResolving(META_WITH_METRICS);
+    await steps.metadata(db, p.id);
+
+    const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(after.citationCount).toBe(120000);
+    expect(after.influentialCitationCount).toBe(9000);
+    expect(after.referenceCount).toBe(40);
+    expect(after.fieldsOfStudy).toEqual(["Computer Science"]);
+    expect(after.tldr).toBe("한줄 요약");
+    expect(after.doi).toBe("10.1/test");
+    expect(after.openAccessPdfUrl).toBe("https://x/pdf");
+    expect(after.s2FetchedAt).not.toBeNull();
   });
 });

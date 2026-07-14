@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { eq, and, ne } from "drizzle-orm";
+import { eq, and, ne, or } from "drizzle-orm";
 import { papers, paperAuthors, ingestJobs, paperReception, paperReferences } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { extractPdfText, stripNul } from "./extract";
@@ -80,19 +80,17 @@ export function makeSteps(
         await db.update(papers).set({ status: "needs_review" }).where(eq(papers.id, paperId));
         return;
       }
-      // 중복 승격 병합 (구 TODO(dup) 해소): 해석된 arxivId가 이미 다른 논문 것이면 —
-      // 시드된 유명 논문을 사용자가 업로드한 경우다. 새 행(지금 처리 중)을 기존 행으로 흡수하고
-      // 파이프라인을 여기서 끝낸다. (기존 행은 이미 완주한 논문 — 후속 스텝 불필요.
+      // 중복 승격 병합 (§2.6): arxivId ∨ s2Id 일치 — 비-arXiv 논문(S2만 아는 경우) 방어 추가.
+      // 새 행(지금 처리 중)을 기존 행으로 흡수하고 파이프라인을 여기서 끝낸다.
+      // (기존 행은 이미 완주한 논문 — 후속 스텝 불필요.
       //  이 잡 행은 papers cascade로 함께 사라지고, runNextJob의 done 업데이트는 0행 no-op이라 무해.)
-      if (meta.arxivId) {
-        const [dup] = await db
-          .select({ id: papers.id })
-          .from(papers)
-          .where(and(eq(papers.arxivId, meta.arxivId), ne(papers.id, paperId)));
-        if (dup) {
-          await mergePaperPair(db, dup.id, paperId);
-          return;
-        }
+      const dupWhere = meta.arxivId
+        ? and(ne(papers.id, paperId), or(eq(papers.arxivId, meta.arxivId), eq(papers.s2Id, meta.s2Id)))
+        : and(ne(papers.id, paperId), eq(papers.s2Id, meta.s2Id));
+      const [dup] = await db.select({ id: papers.id }).from(papers).where(dupWhere);
+      if (dup) {
+        await mergePaperPair(db, dup.id, paperId);
+        return;
       }
       await db
         .update(papers)
@@ -104,6 +102,16 @@ export function makeSteps(
           publicationDate: meta.publicationDate,
           arxivId: meta.arxivId,
           s2Id: meta.s2Id,
+          // §2.1 계량 저장 — 업로드 파이프라인에서 수집 가능한 값을 즉시 저장.
+          // citationYears는 배치 수확(§2.4) 전용 — 업로드 파이프라인 미수집, 주기 갱신이 채움.
+          citationCount: meta.citationCount,
+          influentialCitationCount: meta.influentialCitationCount,
+          referenceCount: meta.referenceCount,
+          fieldsOfStudy: meta.fieldsOfStudy,
+          tldr: meta.tldr,
+          doi: meta.doi,
+          openAccessPdfUrl: meta.openAccessPdfUrl,
+          s2FetchedAt: new Date(),
         })
         .where(eq(papers.id, paperId));
       // §2.2 저자 정체성 해소 — s2AuthorId 우선(name unique 해제로 구 upsert는 파손). 전량 교체:
