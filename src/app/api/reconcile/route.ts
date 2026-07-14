@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { and, eq, inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db/client";
 import { citations, papers } from "@/db/schema";
-import { rebuildEdgesForPaper } from "@/graph/edges";
 import { parseReconcileDecision } from "./validate";
+import { decideCitation } from "./decide";
 
 export const dynamic = "force-dynamic";
 
@@ -28,14 +28,9 @@ export async function POST(req: Request) {
   const parsed = parseReconcileDecision(await req.json().catch(() => null));
   if (!parsed) return NextResponse.json({ error: "citingId, citedId, approve 필요" }, { status: 400 });
   try {
-    const [updated] = await db
-      .update(citations)
-      .set({ status: parsed.approve ? "approved" : "rejected", decidedAt: new Date() })
-      .where(and(eq(citations.citingId, parsed.citingId), eq(citations.citedId, parsed.citedId), eq(citations.status, "pending")))
-      .returning();
-    if (!updated) return NextResponse.json({ error: "pending 상태의 해당 쌍 없음" }, { status: 404 });
-    await rebuildEdgesForPaper(db, parsed.citingId); // 승인 즉시 지도 반영 (거절도 엣지 제거 반영)
-    return NextResponse.json({ ok: true, status: updated.status });
+    const result = await decideCitation(db, parsed.citingId, parsed.citedId, parsed.approve);
+    if (result === "not_pending") return NextResponse.json({ error: "pending 상태의 해당 쌍 없음" }, { status: 404 });
+    return NextResponse.json({ ok: true });
   } catch (e) {
     return NextResponse.json({ error: String(e instanceof Error ? e.message : e).slice(0, 500) }, { status: 500 });
   }
