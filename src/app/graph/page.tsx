@@ -5,7 +5,11 @@ import Graph3Client from "./graph3-client";
 
 export const dynamic = "force-dynamic";
 
-export default async function GraphPage() {
+// Next.js 16: searchParams는 Promise — await 필수 (wiki/[slug]/page.tsx params 처리와 동일 패턴).
+export default async function GraphPage(props: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const searchParams = await props.searchParams;
+  // focus 파라미터: /graph?focus=<paperId> — 뷰어 팝오버 "지도에서 점화" 링크 진입점(§3.4 연동).
+  const focus = typeof searchParams.focus === "string" ? searchParams.focus : undefined;
   const graph = await loadGraph2(db);
   return (
     <main style={{ height: "100vh", display: "flex", flexDirection: "column", background: "#0b0e1a" }}>
@@ -13,7 +17,7 @@ export default async function GraphPage() {
         <Link href="/" style={{ fontSize: 13, color: "#8fa0d0" }}>← 라이브러리</Link>
         <strong style={{ marginLeft: 12 }}>연구 지도</strong>
       </header>
-      <Graph3Client graph={graph} />
+      <Graph3Client graph={graph} initialFocusId={focus} />
     </main>
   );
 }

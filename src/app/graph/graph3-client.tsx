@@ -113,7 +113,7 @@ function paintCitationPath(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph }: { graph: Graph2 }) {
+export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2; initialFocusId?: string }) {
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
   const [selected, setSelected] = useState<G2Node | null>(null);
@@ -124,6 +124,8 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
   const [hoverId, setHoverId] = useState<string | null>(null);
   // 드래그 중 노드 id(§5): 매 드래그 이벤트마다 프레임이 도므로 ref로 충분(리렌더 불요) — 시대 띠·연도 태그·엣지 승격 피드백에 소비.
   const dragIdRef = useRef<string | null>(null);
+  // §3.4 외부 진입 점화 가드: 최초 1회만 점화 — 이후 사용자 조작(클릭·선택 변경)을 방해하지 않는다.
+  const focusFiredRef = useRef(false);
 
   // 전역 도구 상태
   const [query, setQuery] = useState("");
@@ -227,6 +229,34 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [selected?.id, reducedMotion]);
+
+  // §3.4 외부 진입 점화: /graph?focus=<id>로 진입 시 해당 노드를 선택(setSelected)하고 화면 중앙에 위치시킨다.
+  // 타이밍 전략: 시뮬레이션 수렴 전엔 노드 x/y가 미확정이므로 즉시 centerAt이 불가하다.
+  // → fgReady 후 최대 2초 폴링(200ms 간격 × 10회): 노드 좌표가 잡히는 순간 점화 후 루프 종료.
+  // 좌표 미확정 기간에도 setSelected를 먼저 호출해 계보 카드는 즉시 표시 — centerAt만 좌표 대기.
+  // fgRef.current.centerAt(x, y, 800)·zoom(1.5, 800): 기존 씨앗 배치 useEffect의 800ms 관례 재사용.
+  // 1회 가드(focusFiredRef): 마운트 후 단 1회 — 이후 사용자 조작(노드 클릭·드래그·재정렬)을 방해하지 않는다.
+  useEffect(() => {
+    if (!fgReady || !initialFocusId || focusFiredRef.current) return;
+    const node = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((n) => n.id === initialFocusId);
+    if (!node) return; // 잘못된 id — 조용히 무시
+    focusFiredRef.current = true; // 가드 선점: 이후 재렌더에서 중복 점화 방지
+    setSelected(node); // 계보 카드 즉시 표시(좌표 대기 없이)
+    // 좌표 대기 폴: 시뮬 수렴 후 node.x/y가 채워지면 centerAt 실행
+    let attempts = 0;
+    const maxAttempts = 10; // 200ms × 10 = 최대 2s
+    const poll = setInterval(() => {
+      attempts++;
+      if (node.x != null && node.y != null) {
+        clearInterval(poll);
+        fgRef.current?.centerAt(node.x, node.y, 800);
+        fgRef.current?.zoom(1.5, 800);
+      } else if (attempts >= maxAttempts) {
+        clearInterval(poll); // 2s 초과 — 조용히 포기(centerAt 없이 카드만 표시된 상태)
+      }
+    }, 200);
+    return () => clearInterval(poll);
+  }, [fgReady, initialFocusId, graph]);
 
   // 검색 시드 → k-홉 선명 집합 (C-2 그대로)
   const seeds = useMemo(() => {
