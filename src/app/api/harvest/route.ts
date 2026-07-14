@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db/client";
 import { harvestBatch, harvestTopAuthors } from "@/ingest/harvest";
 import {
-  s2ById, s2References, s2CitationContexts, s2CitationYears, s2AuthorDetails,
+  s2ById, s2References, s2CitationContexts, s2AuthorDetails,
 } from "@/ingest/semantic-scholar";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +29,6 @@ export async function POST(req: NextRequest) {
         paper: s2ById,
         references: s2References,
         reception: s2CitationContexts,
-        years: (s2Id) => s2CitationYears(s2Id, paceMs),
         paceMs,
       },
       limit,

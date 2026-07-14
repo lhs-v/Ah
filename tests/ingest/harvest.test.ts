@@ -56,21 +56,18 @@ const RECEPTION: ReceptionItem[] = [
   },
 ];
 
-const YEARS: Record<string, number> = { "2019": 3 };
-
 function mockDeps(over: Partial<HarvestDeps> = {}): HarvestDeps {
   return {
     paper: vi.fn(async () => META),
     references: vi.fn(async () => REFS),
     reception: vi.fn(async () => RECEPTION),
-    years: vi.fn(async () => YEARS),
     paceMs: 0,
     ...over,
   };
 }
 
 describe("harvestPaper — 씨앗 논문 전량 재수확 (§2.5)", () => {
-  it("계량·저자·refs·reception·citationYears를 갱신한다", async () => {
+  it("계량·저자·refs·reception을 갱신한다", async () => {
     const db = await createTestDb();
     // 씨앗 논문: s2Id 보유 + 기존 저자·refs·reception 행이 이미 존재(전량 교체 증명용).
     const [p] = await db.insert(papers).values({
@@ -85,13 +82,13 @@ describe("harvestPaper — 씨앗 논문 전량 재수확 (§2.5)", () => {
 
     await harvestPaper(db, mockDeps(), p.id);
 
-    // 논문 계량·citationYears·s2FetchedAt
+    // 논문 계량·s2FetchedAt
     const [got] = await db.select().from(papers).where(eq(papers.id, p.id));
     expect(got.citationCount).toBe(120000);
     expect(got.influentialCitationCount).toBe(9000);
     expect(got.referenceCount).toBe(40);
     expect(got.tldr).toBe("트랜스포머 한줄");
-    expect(got.citationYears).toEqual({ "2019": 3 });
+    expect(got.citationYears).toBeNull(); // 연도 수집은 07-14 제외 — 수확이 건드리지 않는다
     expect(got.s2FetchedAt).toBeInstanceOf(Date);
     expect(got.venue).toBe("NeurIPS"); // meta.venue 채택
 
@@ -118,18 +115,18 @@ describe("harvestPaper — 씨앗 논문 전량 재수확 (§2.5)", () => {
 });
 
 describe("harvestPaper — s2FetchedAt 완주 후 기록 (Critical)", () => {
-  it("years 실패 시 s2FetchedAt 미기록 — 부분 실패는 재수확 대상으로 남는다", async () => {
+  it("reception 실패 시 s2FetchedAt 미기록 — 부분 실패는 재수확 대상으로 남는다", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ title: "테스트", s2Id: "s2-seed" }).returning();
-    // years만 reject — 4연쇄 중 마지막 단계에서 실패
-    const deps = mockDeps({ years: vi.fn(async () => { throw new Error("S2 500"); }) });
+    // reception만 reject — 3연쇄 중 마지막 단계에서 실패
+    const deps = mockDeps({ reception: vi.fn(async () => { throw new Error("S2 500"); }) });
     await expect(harvestPaper(db, deps, p.id)).rejects.toThrow("S2 500");
     // s2FetchedAt은 여전히 null — 부분 실패가 완료로 위장되지 않는다
     const [got] = await db.select().from(papers).where(eq(papers.id, p.id));
     expect(got.s2FetchedAt).toBeNull();
     // harvestBatch 경유 시 failed 집계 확인
-    const [p2] = await db.insert(papers).values({ title: "배치 테스트", s2Id: "s2-batch" }).returning();
-    const batchDeps = mockDeps({ years: vi.fn(async () => { throw new Error("S2 500"); }) });
+    await db.insert(papers).values({ title: "배치 테스트", s2Id: "s2-batch" });
+    const batchDeps = mockDeps({ reception: vi.fn(async () => { throw new Error("S2 500"); }) });
     const report = await harvestBatch(db, batchDeps, 10);
     expect(report.failed.length).toBeGreaterThan(0);
     expect(report.remaining).toBeGreaterThan(0);

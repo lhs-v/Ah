@@ -9,7 +9,6 @@ export type HarvestDeps = {
   paper: (s2Id: string) => Promise<PaperMeta | null>; // /paper/{s2Id}?fields=FIELDS
   references: (s2Id: string) => Promise<ReferenceItem[]>;
   reception: (s2Id: string, limit: number) => Promise<ReceptionItem[]>;
-  years: (s2Id: string) => Promise<Record<string, number>>;
   paceMs: number; // 1100 운영 / 0 테스트
 };
 export type HarvestReport = {
@@ -20,9 +19,11 @@ export type HarvestReport = {
 };
 const RECEPTION_LIMIT = 30;
 
-/** 한 논문의 S2 전량 재수확(§2.5) — 멱등(전량 교체·덮어쓰기). */
+/** 한 논문의 S2 전량 재수확(§2.5) — 멱등(전량 교체·덮어쓰기).
+ * 피인용 연도 히스토그램은 07-14 제외(사용자) — 대형 논문에서 요청의 3/4를 차지하던
+ * 페이지네이션 제거로 편당 3요청 고정. citationYears 컬럼·스파크라인은 기존 데이터용 잔존. */
 export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): Promise<void> {
-  // S2 1rps — 논문 사이(paceMs)만으로는 내부 4연쇄가 순간 4rps(리뷰 Important)
+  // S2 1rps — 논문 사이(paceMs)만으로는 내부 3연쇄가 순간 3rps(리뷰 Important)
   const pace = () => deps.paceMs ? new Promise<void>((r) => setTimeout(r, deps.paceMs)) : Promise.resolve();
   const [p] = await db.select().from(papers).where(eq(papers.id, paperId));
   if (!p?.s2Id) throw new Error("no s2Id");
@@ -64,12 +65,10 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
     await tx.delete(paperReception).where(eq(paperReception.paperId, paperId));
     if (rec.length) await tx.insert(paperReception).values(rec.map((r) => ({ ...r, paperId })));
   });
-  await pace();
-  const years = await deps.years(p.s2Id);
-  // s2FetchedAt은 4연쇄(계량·저자·refs·reception·years) 전부 성공한 뒤에만 —
+  // s2FetchedAt은 3연쇄(계량·저자·refs·reception) 전부 성공한 뒤에만 —
   // 중간 실패가 '완료'로 위장돼 재수확 순번에서 빠지는 결함 방지(리뷰 Critical).
   // remaining(IS NULL)·재호출 수렴의 전제.
-  await db.update(papers).set({ citationYears: years, s2FetchedAt: new Date() }).where(eq(papers.id, paperId));
+  await db.update(papers).set({ s2FetchedAt: new Date() }).where(eq(papers.id, paperId));
 }
 
 /** Top 저자(전역+레인별 합집합)만 저자 상세 수확 — 전 저자 크롤 금지(§2.2). 반환=갱신 수. */

@@ -5,8 +5,8 @@ import {
   toPaperMeta,
   s2CitationContexts,
   toReferenceItem,
-  histogramFromYears,
   makeRateGate,
+  retryDelayMs,
 } from "@/ingest/semantic-scholar";
 
 describe("makeRateGate — 전역 S2 레이트 게이트 (키 계약: 전 엔드포인트 합산 1rps)", () => {
@@ -216,8 +216,10 @@ describe("toReferenceItem — cited 실체 매핑 (§2.3)", () => {
   });
 });
 
-describe("histogramFromYears (§2.4)", () => {
-  it("histogramFromYears가 연도 배열을 {연도:수}로 집계한다 (§2.4)", () => {
-    expect(histogramFromYears([2018, 2019, 2019, null, 2019])).toEqual({ "2018": 1, "2019": 3 });
+describe("retryDelayMs — 429/5xx 지수 백오프 곡선", () => {
+  it("5s에서 배증해 60s에 캡된다 (공식 클라이언트와 동일)", () => {
+    expect([0, 1, 2, 3, 4, 5, 9].map(retryDelayMs)).toEqual([
+      5000, 10000, 20000, 40000, 60000, 60000, 60000,
+    ]);
   });
 });

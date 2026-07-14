@@ -113,7 +113,7 @@ export function makeSteps(
           arxivId: meta.arxivId,
           s2Id: meta.s2Id,
           // §2.1 계량 저장 — 업로드 파이프라인에서 수집 가능한 값을 즉시 저장.
-          // citationYears는 배치 수확(§2.4) 전용 — 업로드 파이프라인 미수집, 주기 갱신이 채움.
+          // citationYears는 수확 경로에서도 제외(07-14) — 컬럼·스파크라인은 기존 데이터용 잔존.
           citationCount: meta.citationCount,
           influentialCitationCount: meta.influentialCitationCount,
           referenceCount: meta.referenceCount,

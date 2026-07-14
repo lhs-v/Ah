@@ -67,16 +67,31 @@ export function makeRateGate(minIntervalMs: number): () => Promise<void> {
 // 깨진다(07-14 429 폭주의 공범) — 모든 S2 호출의 단일 관문인 여기서 프로세스 전역으로 강제한다.
 const s2Gate = makeRateGate(1100);
 
+/** 429·5xx 백오프 간격 — 0회차 5s에서 배증, 상한 60s(공식 파이썬 클라이언트와 동일 곡선). */
+export function retryDelayMs(attempt: number): number {
+  return Math.min(5000 * 2 ** attempt, 60_000);
+}
+
+// 요청 층 재시도 상한 — 소진돼 죽은 논문은 harvestBatch 큐(fetchedAt null)가 다음 라운드에 다시 집는다.
+const S2_MAX_RETRIES = 8;
+
 async function s2Get(path: string): Promise<any | null> {
-  await s2Gate();
-  const headers: Record<string, string> = {};
-  if (process.env.S2_API_KEY) headers["x-api-key"] = process.env.S2_API_KEY;
-  const res = await fetch(`${S2_BASE}${path}`, { headers });
-  if (!res.ok) {
+  for (let attempt = 0; ; attempt++) {
+    await s2Gate();
+    const headers: Record<string, string> = {};
+    if (process.env.S2_API_KEY) headers["x-api-key"] = process.env.S2_API_KEY;
+    const res = await fetch(`${S2_BASE}${path}`, { headers });
+    if (res.ok) return res.json();
     if (res.status === 404) return null;
-    throw new Error(`Semantic Scholar ${res.status}: ${await res.text()}`);
+    const body = await res.text().catch(() => "");
+    // 스로틀(429)·서버 오류(5xx)는 그 자리에서 물러났다 다시 두드린다 — 연쇄를 죽이고
+    // 논문을 처음부터 다시 도는 것보다 훨씬 싸다(07-14 부하 스로틀 실측: 통과율 10~20%).
+    if ((res.status === 429 || res.status >= 500) && attempt < S2_MAX_RETRIES) {
+      await new Promise((r) => setTimeout(r, retryDelayMs(attempt)));
+      continue;
+    }
+    throw new Error(`Semantic Scholar ${res.status}: ${body}`);
   }
-  return res.json();
 }
 
 export async function s2ByArxivId(arxivId: string): Promise<PaperMeta | null> {
@@ -145,29 +160,6 @@ export async function s2References(s2Id: string): Promise<ReferenceItem[]> {
   );
   const data: any[] = raw?.data ?? [];
   return data.map(toReferenceItem).filter((r): r is ReferenceItem => r !== null);
-}
-
-/** 연도 배열 → {연도: 수} (null·비수치 제외). 순수 — 페이지네이션 루프와 분리해 TDD. */
-export function histogramFromYears(years: (number | null | undefined)[]): Record<string, number> {
-  const h: Record<string, number> = {};
-  for (const y of years) if (typeof y === "number") h[String(y)] = (h[String(y)] ?? 0) + 1;
-  return h;
-}
-
-/** 인용 유입 연도 수집(§2.4) — offset 페이지네이션, S2 상한(offset+limit≤10000) 준수. */
-export async function s2CitationYears(s2Id: string, paceMs = 0): Promise<Record<string, number>> {
-  const years: (number | null)[] = [];
-  let offset: number | null = 0;
-  while (offset != null && offset <= 9000) {
-    const raw = await s2Get(
-      `/paper/${s2Id}/citations?fields=citingPaper.year&limit=1000&offset=${offset}`,
-    );
-    for (const c of raw?.data ?? []) years.push(c?.citingPaper?.year ?? null);
-    offset = typeof raw?.next === "number" ? raw.next : null;
-    // 대형 논문 10페이지 연사 차단 — 다음 페이지 요청 전 페이싱
-    if (paceMs && offset != null) await new Promise((r) => setTimeout(r, paceMs));
-  }
-  return histogramFromYears(years);
 }
 
 export type AuthorDetails = {
