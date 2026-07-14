@@ -27,14 +27,16 @@ for (const p of rows) {
         cited_s2_id: r.citedPaper?.paperId ?? null,
         cited_arxiv_id: r.citedPaper?.externalIds?.ArXiv ?? null,
         intent: r.intents?.[0] ?? null,
-        intents: JSON.stringify(Array.isArray(r.intents) ? r.intents : []),
+        intents: Array.isArray(r.intents) ? r.intents : [],
         is_influential: !!r.isInfluential,
       }));
     await sql.begin(async (tx) => {
       await tx`delete from paper_references where paper_id = ${p.id}`;
       for (const it of items) {
+        // sql.json 필수 — JS 문자열을 jsonb 파라미터로 넘기면 postgres-js가 문자열 자체를 JSON 직렬화해
+        // 이중 인코딩("[\"methodology\"]")이 된다 (2026-07-14 실측 사고: 5,464행 문자열 저장 → UPDATE로 수리).
         await tx`insert into paper_references (paper_id, cited_s2_id, cited_arxiv_id, intent, intents, is_influential)
-                 values (${it.paper_id}, ${it.cited_s2_id}, ${it.cited_arxiv_id}, ${it.intent}, ${it.intents}::jsonb, ${it.is_influential})`;
+                 values (${it.paper_id}, ${it.cited_s2_id}, ${it.cited_arxiv_id}, ${it.intent}, ${sql.json(it.intents)}, ${it.is_influential})`;
       }
     });
     items.length === 0 ? empty++ : ok++;
