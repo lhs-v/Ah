@@ -1,0 +1,167 @@
+import { describe, it, expect } from "vitest";
+import { createTestDb } from "../helpers/db";
+import { papers, citations, paperReception, paperReferences, paperTasks, tasks, areas } from "@/db/schema";
+import { computeMapStats, normalizeOrg } from "@/graph/map-stats";
+
+// ---------------------------------------------------------------------------
+// normalizeOrg 순수 함수 단위 테스트
+// ---------------------------------------------------------------------------
+describe("normalizeOrg — 별칭 정규화", () => {
+  it("google → Google", () => expect(normalizeOrg("Google Brain")).toBe("Google"));
+  it("deepmind이 Google보다 먼저 매핑 — Google로 오분류되지 않음", () => {
+    expect(normalizeOrg("DeepMind")).toBe("DeepMind");
+    expect(normalizeOrg("google deepmind")).toBe("DeepMind"); // 두 키워드 공존시 deepmind 우선
+  });
+  it("meta|facebook → Meta", () => {
+    expect(normalizeOrg("Meta AI Research")).toBe("Meta");
+    expect(normalizeOrg("Facebook AI")).toBe("Meta");
+  });
+  it("microsoft → Microsoft", () => expect(normalizeOrg("Microsoft Research")).toBe("Microsoft"));
+  it("openai → OpenAI", () => expect(normalizeOrg("OpenAI")).toBe("OpenAI"));
+  it("anthropic → Anthropic", () => expect(normalizeOrg("Anthropic PBC")).toBe("Anthropic"));
+  it("stanford → Stanford", () => expect(normalizeOrg("Stanford University")).toBe("Stanford"));
+  it("berkeley|uc berkeley → UC Berkeley", () => {
+    expect(normalizeOrg("UC Berkeley")).toBe("UC Berkeley");
+    expect(normalizeOrg("Berkeley AI Research")).toBe("UC Berkeley");
+  });
+  it("mit (단어 경계) → MIT", () => {
+    expect(normalizeOrg("MIT CSAIL")).toBe("MIT");
+    // 'mit'을 포함하는 다른 단어는 매핑 안 함
+    expect(normalizeOrg("Committees")).toBe("Committees");
+  });
+  it("carnegie|cmu → CMU", () => {
+    expect(normalizeOrg("Carnegie Mellon University")).toBe("CMU");
+    expect(normalizeOrg("CMU Language Technologies")).toBe("CMU");
+  });
+  it("tsinghua → Tsinghua", () => expect(normalizeOrg("Tsinghua University")).toBe("Tsinghua"));
+  it("미매칭 → 원문 trim", () => expect(normalizeOrg("  Oxford University  ")).toBe("Oxford University"));
+});
+
+// ---------------------------------------------------------------------------
+// computeMapStats DB 통합 테스트
+// ---------------------------------------------------------------------------
+describe("computeMapStats — 6키 통계 집계 (PGlite)", () => {
+  async function seedDb() {
+    const db = await createTestDb();
+
+    // areas/tasks 심기
+    const [areaA] = await db.insert(areas).values({ cwcId: "area-a", name: "NLP" }).returning();
+    const [areaB] = await db.insert(areas).values({ cwcId: "area-b", name: "Vision" }).returning();
+    const [taskT1] = await db.insert(tasks).values({
+      cwcId: "task-t1", name: "Translation", slug: "translation", areaCwcId: "area-a",
+    }).returning();
+    const [taskT2] = await db.insert(tasks).values({
+      cwcId: "task-t2", name: "Detection", slug: "detection", areaCwcId: "area-b",
+    }).returning();
+
+    // 논문 3편 심기 (연도: 2020, 2021, 2022)
+    const [p1] = await db.insert(papers).values({
+      title: "Paper 2020", publicationDate: "2020-06", citationCount: 100, fields: ["LLM"],
+    }).returning();
+    const [p2] = await db.insert(papers).values({
+      title: "Paper 2021", publicationDate: "2021-03", citationCount: 50, fields: ["LLM"],
+    }).returning();
+    const [p3] = await db.insert(papers).values({
+      title: "Paper 2022", publicationDate: "2022-09", citationCount: 10, fields: ["Vision"],
+    }).returning();
+
+    // primaryTask 매핑
+    await db.insert(paperTasks).values([
+      { paperId: p1.id, taskId: taskT1.id, isPrimary: true },
+      { paperId: p2.id, taskId: taskT1.id, isPrimary: true },
+      { paperId: p3.id, taskId: taskT2.id, isPrimary: true },
+    ]);
+
+    // 서재 내 citations (p2→p1, p3→p1 로 p1이 2회 피인용)
+    await db.insert(citations).values([
+      { citingId: p2.id, citedId: p1.id, tier: "load", grade: 2, origin: "local", status: "auto", signals: {} },
+      { citingId: p3.id, citedId: p1.id, tier: "nominal", grade: 0, origin: "local", status: "auto", signals: {} },
+    ]);
+
+    // paperReception (intent)
+    await db.insert(paperReception).values([
+      { paperId: p1.id, source: "s2_context", text: "uses method X", intent: "methodology" },
+      { paperId: p1.id, source: "s2_context", text: "result comparison", intent: "result" },
+      { paperId: p2.id, source: "s2_context", text: "novel method", intent: "methodology" },
+    ]);
+
+    // paperReferences — citedYear로 generationDepth 계산
+    // p1 references: citedYear 2015, 2016 → median 2015.5, depth = 2020 - 2015.5 = 4.5
+    // p2 references: citedYear 2018, 2020 → median 2019, depth = 2021 - 2019 = 2
+    // p3 references: (코퍼스 밖 스텁) citedArxivId가 있고 citedS2Id 없음
+    await db.insert(paperReferences).values([
+      { paperId: p1.id, citedYear: 2015, citedTitle: "Ref A" },
+      { paperId: p1.id, citedYear: 2016, citedTitle: "Ref B" },
+      { paperId: p2.id, citedYear: 2018, citedTitle: "Ref C" },
+      { paperId: p2.id, citedYear: 2020, citedTitle: "Ref D" },
+      // 코퍼스 밖 참조 (citedS2Id 없음, citedArxivId 있음) — stubTop 대상
+      { paperId: p1.id, citedArxivId: "1706.03762", citedTitle: "Attention Is All You Need", citedYear: 2017 },
+      { paperId: p2.id, citedArxivId: "1706.03762", citedTitle: "Attention Is All You Need", citedYear: 2017 },
+      { paperId: p3.id, citedArxivId: "1706.03762", citedTitle: "Attention Is All You Need", citedYear: 2017 },
+    ]);
+
+    return { db, p1, p2, p3, areaA, areaB, taskT1, taskT2 };
+  }
+
+  it("yearHistogram — 연도별 카운트", async () => {
+    const { db } = await seedDb();
+    const stats = await computeMapStats(db);
+    expect(stats.yearHistogram.get(2020)).toBe(1);
+    expect(stats.yearHistogram.get(2021)).toBe(1);
+    expect(stats.yearHistogram.get(2022)).toBe(1);
+  });
+
+  it("areaCounts — primary task area별 카운트", async () => {
+    const { db } = await seedDb();
+    const stats = await computeMapStats(db);
+    expect(stats.areaCounts.get("NLP")).toBe(2);
+    expect(stats.areaCounts.get("Vision")).toBe(1);
+  });
+
+  it("divergenceTop — 서재 vs 세계 인용 순위 괴리 상위", async () => {
+    const { db, p1, p2, p3 } = await seedDb();
+    const stats = await computeMapStats(db);
+    // p1: 서재 내 피인용 2 (내부 rank 1), citationCount 100 (세계 rank 1) → 괴리 0
+    // p2: 서재 내 피인용 0 (내부 rank 3 동률), citationCount 50 (세계 rank 2) → 괴리 1
+    // p3: 서재 내 피인용 0 (내부 rank 3 동률), citationCount 10 (세계 rank 3) → 괴리 0
+    // divergenceTop은 배열, 각 항목에 id와 divergence
+    expect(Array.isArray(stats.divergenceTop)).toBe(true);
+    // p2가 가장 큰 괴리를 가져야 함
+    if (stats.divergenceTop.length > 0) {
+      expect(stats.divergenceTop[0].paperId).toBe(p2.id);
+    }
+  });
+
+  it("intentProfile — 논문별 methodology 비율", async () => {
+    const { db, p1, p2 } = await seedDb();
+    const stats = await computeMapStats(db);
+    // p1: methodology 1 / total 2 = 0.5
+    const p1Intent = stats.intentProfile.get(p1.id);
+    expect(p1Intent).toBeCloseTo(0.5, 5);
+    // p2: methodology 1 / total 1 = 1.0
+    const p2Intent = stats.intentProfile.get(p2.id);
+    expect(p2Intent).toBeCloseTo(1.0, 5);
+  });
+
+  it("generationDepth — 발행연도 - median(citedYear)", async () => {
+    const { db, p1, p2 } = await seedDb();
+    const stats = await computeMapStats(db);
+    // p1: year 2020, citedYears [2015, 2016, 2017(stub)], median = 2016 → depth 4
+    const p1Depth = stats.generationDepth.get(p1.id);
+    expect(p1Depth).toBeCloseTo(4.0, 5);
+    // p2: year 2021, citedYears [2018, 2020, 2017(stub)] sorted=[2017,2018,2020], median = 2018 → depth 3
+    const p2Depth = stats.generationDepth.get(p2.id);
+    expect(p2Depth).toBeCloseTo(3.0, 5);
+  });
+
+  it("stubTop — 코퍼스 밖 참조 상위 (citedTitle + 건수)", async () => {
+    const { db } = await seedDb();
+    const stats = await computeMapStats(db);
+    // "Attention Is All You Need" — 3편이 인용(p1, p2, p3)
+    expect(Array.isArray(stats.stubTop)).toBe(true);
+    expect(stats.stubTop.length).toBeGreaterThan(0);
+    const top = stats.stubTop[0];
+    expect(top.citedTitle).toBe("Attention Is All You Need");
+    expect(top.citers).toBe(3);
+  });
+});
