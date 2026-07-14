@@ -96,6 +96,16 @@ export default function Reader({
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
 
+  // 페이지 요소 맵 엔트리 확보 — 부모/자식 ref 실행 순서와 무관하게 안전(흰 화면 버그의 원인 제거).
+  const ensurePageEls = (n: number): PageEls => {
+    let e = pageElsRef.current.get(n);
+    if (!e) {
+      e = {} as PageEls;
+      pageElsRef.current.set(n, e);
+    }
+    return e;
+  };
+
   // 페이지 상단 오프셋 배열(스크롤 좌표, 0-베이스) — visibleWindow 입력. wrapper.offsetTop로 산출.
   const pageTops = useCallback((): number[] => {
     const tops: number[] = [];
@@ -387,10 +397,9 @@ export default function Reader({
                   pageElsRef.current.delete(n);
                   return;
                 }
-                // 자식(canvas/textLayer/overlay)은 렌더 콜백 ref로 등록(아래 자식 노드 ref).
-                const existing = pageElsRef.current.get(n);
-                if (existing) existing.wrapper = node;
-                else pageElsRef.current.set(n, { wrapper: node } as PageEls);
+                // React ref 순서: 자식 ref가 부모보다 먼저 실행된다 — 자식들이 이미 ensurePageEls로
+                // 엔트리를 만들었으므로 여기선 wrapper만 채운다(순서 의존 제거 — 흰 화면 버그 수정).
+                ensurePageEls(n).wrapper = node;
               }}
               style={{
                 position: "relative",
@@ -402,17 +411,15 @@ export default function Reader({
             >
               <canvas
                 ref={(node) => {
-                  const els = pageElsRef.current.get(n);
-                  if (els && node) els.canvas = node;
+                  if (node) ensurePageEls(n).canvas = node;
                 }}
-                style={{ position: "absolute", inset: 0, display: "block" }}
+                style={{ position: "absolute", inset: 0, display: "block", width: "100%", height: "100%" }}
               />
               {/* pdfjs TextLayer 대상(선택 가능). --scale-factor는 wrapper에 설정. */}
               <div
                 className="textLayer"
                 ref={(node) => {
-                  const els = pageElsRef.current.get(n);
-                  if (els && node) els.textLayer = node;
+                  if (node) ensurePageEls(n).textLayer = node;
                 }}
                 style={{ position: "absolute", inset: 0 }}
               />
@@ -421,8 +428,7 @@ export default function Reader({
                 className="reader-overlay"
                 data-overlay-page={n}
                 ref={(node) => {
-                  const els = pageElsRef.current.get(n);
-                  if (els && node) els.overlay = node;
+                  if (node) ensurePageEls(n).overlay = node;
                 }}
                 style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
               />
