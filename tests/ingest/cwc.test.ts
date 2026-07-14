@@ -6,6 +6,17 @@ import { toCwcPaper, toCwcTaxonomy, toCwcMethod, arxivIdFromSourceUrl, toCwcArti
 const fx = (f: string) =>
   JSON.parse(fs.readFileSync(path.join(process.cwd(), "tests/fixtures/cwc", f), "utf8"));
 
+describe("toCwcPaper — §1.9 보강 3필드", () => {
+  it("organizations·predecessor/successor·leaderboard_ranks 원문을 보존한다 (§1.9)", () => {
+    const p = toCwcPaper(fx("paper-attention.json"))!;
+    expect(Array.isArray(p.organizations)).toBe(true);
+    expect(Array.isArray(p.leaderboardRanks)).toBe(true);
+    expect(p.leaderboardRanks.length).toBeGreaterThan(0);
+    expect(Array.isArray(p.predecessors)).toBe(true);
+    expect(Array.isArray(p.successors)).toBe(true);
+  });
+});
+
 describe("toCwcPaper — 실응답 매핑 (E-1 §2)", () => {
   it("Attention 픽스처에서 계량·저장소·태스크·메서드를 뽑는다", () => {
     const p = toCwcPaper(fx("paper-attention.json"))!;

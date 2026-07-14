@@ -76,6 +76,8 @@ export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: str
       await tx.update(papers).set({
         cwcId: null, thumbnailUrl: null, trendingScore: null,
         bestRank: null, bestMetric: null, benchmarkDataset: null,
+        organizations: null, leaderboardRanks: null,
+        cwcPredecessors: null, cwcSuccessors: null,
         cwcFetchedAt: new Date(),
       }).where(eq(papers.id, paperId));
     });
@@ -84,6 +86,8 @@ export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: str
   await db.update(papers).set({
     cwcId: meta.cwcId, thumbnailUrl: meta.thumbnailUrl, trendingScore: meta.trendingScore,
     bestRank: meta.bestRank, bestMetric: meta.bestMetric, benchmarkDataset: meta.benchmarkDataset,
+    organizations: meta.organizations as any, leaderboardRanks: meta.leaderboardRanks as any,
+    cwcPredecessors: meta.predecessors as any, cwcSuccessors: meta.successors as any,
   }).where(eq(papers.id, paperId));
   // 태스크·메서드 lazy upsert(동기화 선행이 전제지만 신규 항목 방어) 후 id 확보
   const taskIds: string[] = [];

@@ -46,6 +46,11 @@ export const papers = pgTable("papers", {
   bestMetric: text("best_metric"),
   benchmarkDataset: text("benchmark_dataset"),
   cwcFetchedAt: timestamp("cwc_fetched_at"),
+  // §1.9 보강 3필드 — CWC 원문 jsonb 보존
+  organizations: jsonb("organizations"),
+  leaderboardRanks: jsonb("leaderboard_ranks"),
+  cwcPredecessors: jsonb("cwc_predecessors"),
+  cwcSuccessors: jsonb("cwc_successors"),
 });
 
 export const authors = pgTable("authors", {

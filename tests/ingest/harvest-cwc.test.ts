@@ -62,6 +62,11 @@ const CWC_PAPER: CwcPaper = {
   ],
   methods: [{ cwcId: "50", name: "Attention", slug: "attention" }],
   artifacts: [{ kind: "model", hfId: "org/m", url: "https://huggingface.co/org/m", raw: { x: 1 } }],
+  // §1.9 보강 3필드
+  organizations: [{ name: "Google Brain", id: "1" }],
+  leaderboardRanks: [{ dataset_name: "WMT14", best_rank: 3, best_metric: "BLEU" }],
+  predecessors: [{ arxiv_id: "1508.04025", title: "Effective Approaches to Attention" }],
+  successors: [{ arxiv_id: "1810.04805", title: "BERT" }],
 };
 
 describe("harvestCwcPaper (E-1 §2)", () => {

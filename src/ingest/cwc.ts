@@ -17,6 +17,9 @@ export type CwcPaper = {
   trendingScore: number | null; bestRank: number | null; bestMetric: string | null;
   benchmarkDataset: string | null; semanticScholarId: string | null; urlPdf: string | null;
   repos: CwcRepo[]; tasks: CwcRef[]; methods: CwcRef[]; artifacts: CwcArtifact[];
+  // §1.9 보강 3필드 — 원문 배열 보존
+  organizations: unknown[]; leaderboardRanks: unknown[];
+  predecessors: unknown[]; successors: unknown[];
 };
 
 export type CwcArea = { cwcId: string; name: string; description: string | null };
@@ -119,6 +122,11 @@ export function toCwcPaper(raw: any): CwcPaper | null {
     tasks: refs(raw.tasks),
     methods: refs(raw.methods),
     artifacts: toCwcArtifacts(raw),
+    // §1.9 보강 3필드 — 원문 그대로 보존
+    organizations: Array.isArray(raw.organizations) ? raw.organizations : [],
+    leaderboardRanks: Array.isArray(raw.leaderboard_ranks) ? raw.leaderboard_ranks : [],
+    predecessors: Array.isArray(raw.predecessor_papers) ? raw.predecessor_papers : [],
+    successors: Array.isArray(raw.successor_papers) ? raw.successor_papers : [],
   };
 }
 
