@@ -1,5 +1,5 @@
 import { eq, or, and, desc } from "drizzle-orm";
-import { papers, edges, paperReferences, edgeInsights, wikiPages } from "@/db/schema";
+import { papers, edges, paperReferences, edgeInsights, wikiPages, citations } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { monthValue } from "./query2";
 
@@ -37,6 +37,12 @@ export type LineageItem = {
   /** 인용 의도 — 조상은 내가 그 논문을 인용한 의도, 후손은 그 논문이 나를 인용한 의도. */
   intent: string | null;
   insight: string | null;
+  /** 인용 신호 뱃지 (§3.3). citations 행이 없으면 기본값. */
+  tier: "load" | "nominal" | null;
+  grade: number;
+  influential: boolean;
+  mentionCount: number;
+  sections: string[];
 };
 export type Lineage = { ancestors: LineageItem[]; descendants: LineageItem[]; wikiSlug: string | null };
 
@@ -78,18 +84,40 @@ export async function loadLineage(db: Db, paperId: string): Promise<Lineage> {
   const insightFor = (citing: string, cited: string): string | null =>
     insightRows.find((i) => i.citingId === citing && i.citedId === cited)?.insight ?? null;
 
+  // 인용 신호 뱃지용 citations 한 번 로드 — N+1 없이 Map으로 키: "citingId|citedId"
+  const citationRows = await db
+    .select({ citingId: citations.citingId, citedId: citations.citedId, tier: citations.tier, grade: citations.grade, signals: citations.signals })
+    .from(citations)
+    .where(or(eq(citations.citingId, paperId), eq(citations.citedId, paperId)));
+  const citationMap = new Map(citationRows.map((r) => [`${r.citingId}|${r.citedId}`, r]));
+
+  const citationSignals = (citing: string, cited: string) => {
+    const r = citationMap.get(`${citing}|${cited}`);
+    if (!r) return { tier: null as "load" | "nominal" | null, grade: 0, influential: false, mentionCount: 0, sections: [] as string[] };
+    const sig = r.signals as Record<string, unknown>;
+    return {
+      tier: r.tier as "load" | "nominal" | null,
+      grade: r.grade,
+      influential: Boolean(sig?.influential),
+      mentionCount: typeof sig?.mentionCount === "number" ? sig.mentionCount : 0,
+      sections: Array.isArray(sig?.sections) ? (sig.sections as string[]) : [],
+    };
+  };
+
   // Change 2: infoOf에 없는 id는 flatMap으로 건너뜀 (방어 가드)
   const build = (ids: string[], dir: "anc" | "desc"): LineageItem[] =>
     ids.flatMap((id) => {
       const info = infoOf.get(id);
       if (!info) return [];
       const [citing, cited] = dir === "anc" ? [paperId, id] : [id, paperId];
+      const signals = citationSignals(citing, cited);
       return [{
         id,
         title: info.title ?? "(제목 미상)",
         publicationDate: info.pub,
         intent: dir === "anc" ? intentFor(id) : (descIntentOf.get(id) ?? null),
         insight: insightFor(citing, cited),
+        ...signals,
       }];
     });
 

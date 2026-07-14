@@ -2,8 +2,9 @@ import { describe, it, expect } from "vitest";
 import { directCitationNeighbors } from "@/graph/lineage";
 import { createTestDb } from "../helpers/db";
 import { loadLineage } from "@/graph/lineage";
-import { papers, edges, paperReferences, edgeInsights, wikiPages } from "@/db/schema";
+import { papers, edges, paperReferences, edgeInsights, wikiPages, citations } from "@/db/schema";
 import { eq } from "drizzle-orm";
+import { orderedPair } from "@/graph/edges";
 
 type Row = { srcId: string; dstId: string; type: string };
 // A(2015) → 인용 → B(2013): A가 후손, B가 조상. edges는 정렬되어 저장(src<=dst).
@@ -107,5 +108,20 @@ describe("loadLineage — 조립", () => {
 
     const res = await loadLineage(db, A);
     expect(res.wikiSlug).toBeNull();
+  });
+
+  it("계보 항목에 인용 신호(tier·grade·influential·멘션 요약)가 실린다 (§3.3 뱃지)", async () => {
+    const db = await createTestDb();
+    const A = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+    const B = "dddddddd-dddd-dddd-dddd-dddddddddddd";
+    await seedPaper(db, A, "Self", "2015-06");
+    await seedPaper(db, B, "Ancestor", "2013-06");
+    await db.insert(edges).values({ srcId: orderedPair(A, B)[0], dstId: orderedPair(A, B)[1], type: "citation", weight: 2 });
+    await db.insert(citations).values({
+      citingId: A, citedId: B, tier: "load", grade: 2, origin: "local", status: "auto",
+      signals: { influential: true, mentionCount: 4, sections: ["method"] },
+    });
+    const res = await loadLineage(db, A);
+    expect(res.ancestors[0]).toMatchObject({ tier: "load", grade: 2, influential: true, mentionCount: 4 });
   });
 });

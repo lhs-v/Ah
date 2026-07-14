@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-type Item = { id: string; title: string; publicationDate: string | null; intent: string | null; insight: string | null };
+type Item = { id: string; title: string; publicationDate: string | null; intent: string | null; insight: string | null; tier: "load" | "nominal" | null; grade: number; influential: boolean; mentionCount: number; sections: string[] };
 type Lineage = { ancestors: Item[]; descendants: Item[]; wikiSlug: string | null };
 
 export function LineageCard({
@@ -66,6 +66,10 @@ export function LineageCard({
     <li key={it.id} style={{ marginBottom: 8, listStyle: "none" }}>
       <span style={{ color }}>{it.title}</span>
       {it.intent && <span style={{ fontSize: 11, opacity: 0.7 }}> · {it.intent}</span>}
+      {it.tier === "load" && <span style={{ fontSize: 10, color: "#ffd166", border: "1px solid #6a5a2a", borderRadius: 8, padding: "0 5px", marginLeft: 4 }}>하중{it.grade > 1 ? ` ×${it.grade}` : ""}</span>}
+      {it.influential && <span style={{ fontSize: 10, marginLeft: 4 }}>⚡영향력</span>}
+      {it.mentionCount > 0 && <span style={{ fontSize: 10, color: "#8fa0d0", marginLeft: 4 }}>본문 {it.mentionCount}회{it.sections.includes("method") ? "·방법§" : ""}</span>}
+      {it.tier === "nominal" && <span style={{ fontSize: 10, color: "#7683ab", marginLeft: 4 }}>명목</span>}
       <div style={{ fontSize: 12, opacity: it.insight ? 0.85 : 0.4, fontStyle: it.insight ? "normal" : "italic" }}>
         {it.insight ?? "인사이트 생성 중…"}
       </div>
