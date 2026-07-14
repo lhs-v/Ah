@@ -19,6 +19,7 @@
 | D-1 | `2026-07-13-plan-d1-citation-pipeline.md` | 결정론 인용 파이프라인: 3층 키 탐지(arXiv→제목 지문→퍼지 국소화)·2티어(하중/명목)+삼각형 할인·citations 1급 진실(0008)·대사 인박스(/reconcile, 거절 영구 억제)·S2 신호 백필(intents·isInfluential)·rebuild=빌드+전 논문 edges 재파생. 잉크 3.1: 시간 존중 라우팅·6분절 테이퍼·등급 α·시대 띠 통일 문법·연도 눈금 3층·호버 0악장·드래그 링 슬라이드·계보 신호 뱃지. 스펙 `2026-07-13-citation-wiki-redesign.md` §1~5·§8 | 구현 완료 |
 | D-2a | `2026-07-14-plan-d2a-harvest-entities.md` | 수확·실체: 0009/0010(계량 9컬럼·references 실체 6컬럼·저자 s2AuthorId 정체성), S2 수확 확장(tldr·oa·연도 히스토그램·authorId), resolveAuthor(분열 해소), 배치 수확 /api/harvest(멱등·재개·paceMs 노브), 노드 스케일=실제 인용수 log, 계량 노출(홈·상세·수용 곡선), /authors Top10, 무필드 레인=이웃 다수결. 스펙 `2026-07-14-d2-harvest-collect-wiki2.md` §2 | 구현 완료 (수확 운영 진행 중 — 아래 노트) |
 | D-2b | `2026-07-14-plan-d2b-collect-viewer.md` | 확장 루프·뷰어 2.0 1군: 참고문헌 3상태 탭·collectPaper·fetch_pdf URL 폴백·빈틈 패널·textmap 포팅·인용 팝오버(티어 뱃지+실체 카드+수집, SHORT_FP 단일 원천)·Figure 호버 미리보기·/graph?focus= — 스펙 §3·§5.1 | 구현 완료 |
+| D-2u | `2026-07-14-plan-d2u-dark-unified-ux.md` | 다크 통일·정보 시인성: 토큰(globals.css)+공용 부품(PaperMetaLine·TierBadge·MetricStrip), 홈 행 문법·정렬, 상세 3층(히어로·접이식 원문·정보 탭 — 개요 탭=D-2c 위키 예약석), 보조 페이지·뱃지 단일화. S2/alphaXiv 패턴 조사 기반, 사용자 승인 설계 | 구현 완료 |
 | D-2c | plan-d2c-wiki-2.0 (미작성) | 위키 2.0: mentions 적립→N편 승격(개념=뷰), 임베딩 해소, lane→topic→concept 계층, Claude 루틴(lint·needsLlm 76건·계량 주기 갱신), 인사이트 부활(증거 기반), 피인용 하이라이트, 위키 index 재구성 — 스펙 §6·§7·§8·§3.5 2군 | 대기 |
 | 5 | plan-5-sharing (미작성) | Auth.js Google 로그인 + 초대 화이트리스트, Cloudflare Tunnel 공유, 하이라이트 작성자 구분 | 대기 |
 
@@ -214,6 +215,7 @@
 
 **수동 E2E 육안 확인 목록(브라우저, 사용자와 함께):**
 - 뷰어(D-2b): 인용 마커 클릭 → 팝오버 3상태(보유=티어 뱃지·지도 점화 / 수집 가능=[+수집] / 표시만), Figure 참조 320ms 호버 미리보기, 참고문헌 탭·빈틈 패널 [+수집] → 지도에 새 노드 등장, /graph?focus= 진입 점화.
+- UI(D-2u): 전 페이지 다크 통일 육안(어색한 대비 잔존 지점), 홈 정렬 3종·행 스캔감, 상세 3층 — 접이식 원문 접힘/펼침·상태 기억, 탭 전환, TLDR·계량 스트립 표시.
 - 상시 잉크: 테이퍼 방향(인용자 굵게)·등급 α 3단·밀도 발광(저α 중첩), 동월 무방향 축퇴 경로 표시.
 - 점화: 경로 스윕 진행창(조상→후손 캐스케이드)·후손 역방향 상승·대시 흐름 — 하중 사슬만 점화되는지.
 - 시대 띠: 코호트 흰 밴드(α 0.06) 가시성·연중앙 링 위치(구현 전 대비 이동), 연도 태그와 눈금 라벨 12시 공존.

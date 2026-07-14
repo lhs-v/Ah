@@ -48,7 +48,7 @@ export default function UploadForm() {
       <button type="submit" disabled={busy}>
         {busy ? "업로드 중…" : "PDF 업로드"}
       </button>
-      {error && <p style={{ color: "crimson" }}>{error}</p>}
+      {error && <p style={{ color: "#e05d5d" }}>{error}</p>}
     </form>
   );
 }

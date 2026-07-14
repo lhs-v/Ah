@@ -12,9 +12,9 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
   const focus = typeof searchParams.focus === "string" ? searchParams.focus : undefined;
   const graph = await loadGraph2(db);
   return (
-    <main style={{ height: "100vh", display: "flex", flexDirection: "column", background: "#0b0e1a" }}>
-      <header style={{ padding: "0.5rem 1rem", borderBottom: "1px solid #1e2540", color: "#cbd2ea" }}>
-        <Link href="/" style={{ fontSize: 13, color: "#8fa0d0" }}>← 라이브러리</Link>
+    <main style={{ height: "100vh", display: "flex", flexDirection: "column", background: "var(--bg)" }}>
+      <header style={{ padding: "0.5rem 1rem", borderBottom: "1px solid var(--border)", color: "var(--text)" }}>
+        <Link href="/" style={{ fontSize: 13, color: "var(--muted)" }}>← 라이브러리</Link>
         <strong style={{ marginLeft: 12 }}>연구 지도</strong>
       </header>
       <Graph3Client graph={graph} initialFocusId={focus} />
