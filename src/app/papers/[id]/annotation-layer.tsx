@@ -60,6 +60,7 @@ export type ReaderLike = {
   getOverlay(n: number): HTMLElement | null;
   getTextMap(n: number): Promise<TextMap>;
   scrollToPage(n: number, yRatio?: number): void;
+  pageSizeAt1(n: number): Promise<{ width: number; height: number }>;
   paperTitle?: string;
 };
 
@@ -256,13 +257,15 @@ export default function AnnotationLayer({
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => void onUp());
     }
-    document.addEventListener("pointerup", scheduleUp);
-    document.addEventListener("selectionchange", () => {
+    function onSelectionChange() {
       if (window.getSelection()?.isCollapsed) setToolbar(null);
-    });
+    }
+    document.addEventListener("pointerup", scheduleUp);
+    document.addEventListener("selectionchange", onSelectionChange);
     return () => {
       cancelAnimationFrame(raf);
       document.removeEventListener("pointerup", scheduleUp);
+      document.removeEventListener("selectionchange", onSelectionChange);
     };
   }, []);
 
@@ -334,12 +337,11 @@ export default function AnnotationLayer({
     async (color: HighlightColor, openNote: boolean) => {
       if (!toolbar) return;
       const { sel, tm } = toolbar;
-      // rects 정규화 기준 페이지 크기: 오버레이 실측(현재 scale의 px). textmap rect는 scale1 px
-      // 이지만 오버레이(현재 scale)와 scale1은 폭·높이 비율이 동일하므로, 오버레이 실측으로 나눠도
-      // 동일한 % 가 나온다(줌 상쇄) → 별도 scale1 크기 조회 불필요. 0이면 방어적으로 빈 배열.
-      const overlay = readerRef.current.getOverlay(sel.page);
-      const pw = overlay?.clientWidth ?? 1;
-      const ph = overlay?.clientHeight ?? 1;
+      // rect(scale=1)와 같은 좌표계의 분모 — 참조 구현 동형(리뷰 Critical).
+      // getTextMap의 rect는 scale=1 px 기준이므로 분모도 scale=1 페이지 크기를 써야 한다.
+      const size = await readerRef.current.pageSizeAt1(sel.page);
+      const pw = size.width || 1;
+      const ph = size.height || 1;
       const rects = selectionToRects(tm, sel.start, sel.end, pw, ph);
       if (!rects.length) return;
       const position: HighlightRects = { page: sel.page, rects, anchorText: sel.text.slice(0, 300) };

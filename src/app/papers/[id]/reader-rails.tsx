@@ -265,13 +265,15 @@ function SearchPanel({
       const list = matchesRef.current.get(page);
       if (!list || list.length === 0) return;
       let tm;
+      let size;
       try {
-        tm = await api.getTextMap(page);
+        [tm, size] = await Promise.all([api.getTextMap(page), api.pageSizeAt1(page)]);
       } catch {
         return;
       }
-      const pw = overlay.clientWidth || 1;
-      const ph = overlay.clientHeight || 1;
+      // rect(scale=1)와 같은 좌표계의 분모 — 참조 구현 동형(리뷰 Critical).
+      const pw = size.width || 1;
+      const ph = size.height || 1;
       for (const m of list) {
         for (const r of selectionToRects(tm, m.start, m.end, pw, ph)) {
           const div = document.createElement("div");

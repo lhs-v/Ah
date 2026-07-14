@@ -229,6 +229,7 @@ export default function ReaderShell({
       getOverlay: (n) => api.getOverlay(n),
       getTextMap: (n) => api.getTextMap(n),
       scrollToPage: (n, y) => api.scrollToPage(n, y),
+      pageSizeAt1: (n) => api.pageSizeAt1(n),
       paperTitle: paperTitle ?? undefined,
     };
   }, [api, paperTitle]);
