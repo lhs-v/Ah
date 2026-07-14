@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import type { Graph2, G2Node } from "@/graph/query2";
 import {
   laneHue, convexHull, areaHue, OTHER_AREA, LANE_HUE,
@@ -237,20 +238,26 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   const [minYear, maxYear] = corpusYearRange;
 
   // 사건의 지평선(§1.7·Task 7): 기본 minYear. 슬라이더·코어 핸들·URL(?h=)로 조정.
-  // 초기값은 URL ?h=에서 1회 시딩(?focus= 서버 패턴과 대칭 — 여기선 클라이언트 window에서 읽음).
-  const [horizon, setHorizon] = useState<number | null>(() => {
-    if (typeof window === "undefined") return null;
-    const h = new URLSearchParams(window.location.search).get("h");
-    const n = h != null ? Number(h) : NaN;
-    return Number.isFinite(n) ? n : null;
-  });
+  //   초기값은 null(=minYear)로 두고 URL ?h=는 마운트 후 effect에서 1회 시딩 — SSR/CSR 동일 렌더 보장(하이드레이션 안전).
+  const [horizon, setHorizon] = useState<number | null>(null);
+  const horizonSeededRef = useRef(false);
   // horizon 유효 범위 클램프 [minYear, maxYear-1](스케일과 동일 규약). null이면 minYear.
   const clampHorizon = (h: number) => Math.min(Math.max(Math.round(h), minYear), maxYear - 1);
   const effectiveHorizon = horizon == null ? minYear : clampHorizon(horizon);
 
-  // ?h= URL 동기화: horizon 변경 시 replaceState(히스토리 오염 없이 새로고침 복원 가능). minYear면 파라미터 제거.
+  // ?h= 최초 시딩: 마운트 후 1회 URL에서 읽어 초기 지평선 복원(?focus= 진입 패턴과 대칭, 하이드레이션 후).
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (horizonSeededRef.current) return;
+    horizonSeededRef.current = true;
+    const h = new URLSearchParams(window.location.search).get("h");
+    const n = h != null ? Number(h) : NaN;
+    if (Number.isFinite(n)) setHorizon(n);
+  }, []);
+
+  // ?h= URL 동기화: horizon 변경 시 replaceState(히스토리 오염 없이 새로고침 복원 가능). minYear면 파라미터 제거.
+  //   시딩 전(마운트 직후)엔 스킵 — 초기 effect가 URL을 지우는 경쟁 방지.
+  useEffect(() => {
+    if (!horizonSeededRef.current) return;
     const url = new URL(window.location.href);
     if (effectiveHorizon <= minYear) url.searchParams.delete("h");
     else url.searchParams.set("h", String(effectiveHorizon));
@@ -422,8 +429,48 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       .map((n) => n.title);
     return { totalPapers, absorbedIds, count: absorbedIds.size, reps };
   }, [graph, layout]);
+  // 혜성 채널(§1.7 Task 8 Step 2): trendingScore 상위 20% 노드 집합. 임계는 로드 시 1회(graph 의존 useMemo=로드 동형).
+  //   점수 있는 논문의 80퍼센타일을 임계로, 그 이상을 혜성으로. 점수 전무(현 데이터)면 공집합 → 혜성 미표시.
+  const comets = useMemo(() => {
+    const scored = graph.nodes
+      .filter((n) => n.kind === "paper" && n.trendingScore != null && n.trendingScore > 0)
+      .map((n) => ({ id: n.id, score: n.trendingScore as number }));
+    if (scored.length === 0) return { ids: new Set<string>(), scoreById: new Map<string, number>() };
+    const sorted = [...scored].sort((a, b) => a.score - b.score);
+    const idx = Math.floor(sorted.length * 0.8); // 80퍼센타일 인덱스(상위 20%)
+    const threshold = sorted[Math.min(idx, sorted.length - 1)].score;
+    const ids = new Set<string>();
+    const scoreById = new Map<string, number>();
+    for (const s of scored) if (s.score >= threshold) { ids.add(s.id); scoreById.set(s.id, s.score); }
+    return { ids, scoreById };
+  }, [graph]);
+
   // 코어 호버 팝오버(§1.7): 코어 히트 시 true — "N편 흡수 — 대표: 상위 3" 표시. 흡수 0이면 표시 안 함.
   const [coreHover, setCoreHover] = useState(false);
+
+  // 스텁 수집(§1.7 Task 8 Step 3): 스텁 클릭 시 간이 팝오버(제목·"코퍼스 밖"·[+수집]). 화면 좌표에 띄운다.
+  const router = useRouter();
+  const [stubPopover, setStubPopover] = useState<{ node: G2Node; sx: number; sy: number } | null>(null);
+  const [collectState, setCollectState] = useState<"idle" | "queued">("idle");
+  // 낙하 입장(Task 8): 수집 성공 → 재로드된 그래프의 신규 노드를 R_MAX+80에서 제 위치로 800ms 낙하.
+  //   pendingArrivalRef: 수집 요청한 arxivId(재로드 후 매칭 대기). fallInRef: nodeId→시작시각(전이 진행).
+  const pendingArrivalRef = useRef<Set<string>>(new Set());
+  const fallInRef = useRef<Map<string, number>>(new Map());
+  const FALL_IN_MS = 800, FALL_IN_OFFSET = 80; // 낙하 800ms·프런티어 밖 시작 오프셋(R_MAX+80)
+  // 재로드 감지: 대기 중 arxivId가 새 그래프에 실물 논문으로 등장하면 낙하 입장 시작(스텁→실물 전환).
+  useEffect(() => {
+    if (pendingArrivalRef.current.size === 0) return;
+    for (const n of graph.nodes) {
+      if (n.kind !== "paper") continue;
+      // 실물 논문 id는 uuid — 스텁과 달리 arxivId를 직접 갖지 않으므로, 대기 집합이 비어 있지 않으면
+      // 새로 등장한(직전 렌더 반지름 미기록) 논문을 낙하 대상으로 삼는다(수집 직후 유일한 신규 노드).
+      if (!renderRadiusRef.current.has(n.id) && !fallInRef.current.has(n.id)) {
+        fallInRef.current.set(n.id, performance.now());
+      }
+    }
+    pendingArrivalRef.current.clear();
+  }, [graph]);
+
   // 코어 가장자리 드래그(§1.7 Task 7 Step 1): 코어 반경 ±14px 링을 잡고 반지름→연도로 지평선 조정.
   const coreDraggingRef = useRef(false);
   const CORE_HANDLE_PX = 14; // 히트존 폭(코어 반경 ±14px)
@@ -514,7 +561,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       const now = performance.now();
       const igniting = !!selected && firePhaseRef.current < 1;
       // (d) 지평선 전이(Task 7·8): 흡수/방출·재정규화·낙하 입장 진행 중 — 점화와 동일하게 16ms 상향(육안 매끄러움).
-      const transitioning = horizonTransitionRef.current != null;
+      const transitioning = horizonTransitionRef.current != null || fallInRef.current.size > 0;
       // (a) 장면 회전: 현재 각속도가 유의미하거나(감속 잔류 포함), 유휴 8s+포인터 밖이라 곧 램프될 조건.
       const wantMoving = !pointerInsideRef.current && now - lastPointerMsRef.current >= SCENE_IDLE_MS;
       const rotating = Math.abs(sceneVelRef.current) > 1e-9 || wantMoving;
@@ -683,6 +730,17 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           const u = Math.min(1, (nowMs - tr.start) / RENORM_MS);
           if (u < 1) { rad = (f?.r ?? targetRad) + (targetRad - (f?.r ?? targetRad)) * easeOut(u); anyTransitioning = true; }
           visible = true;
+        }
+      }
+      // 낙하 입장(Task 8): 신규 수집 노드는 프런티어 밖(targetRad+80)에서 제 위치로 800ms 낙하. 흡수·전이보다 우선.
+      const fallStart = fallInRef.current.get(n.id);
+      if (fallStart != null) {
+        const u = (nowMs - fallStart) / FALL_IN_MS;
+        if (u >= 1) fallInRef.current.delete(n.id);
+        else {
+          rad = (targetRad + FALL_IN_OFFSET) + (targetRad - (targetRad + FALL_IN_OFFSET)) * easeOut(Math.min(1, u));
+          visible = true;
+          anyTransitioning = true;
         }
       }
       // renderRadiusRef: 다음 전이의 from 소스로 이번 프레임 상태 기록(가시 반지름·흡수여부).
@@ -1022,6 +1080,35 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             }
           }
           ctx.globalAlpha = 1;
+          // ⑥ 혜성 채널(§1.7 Task 8): trendingScore 상위 20% 노드에 접선 방향 꼬리 그라데이션. 노드 뒤(여기=pre-frame).
+          //   꼬리 길이 = nodeR*(1+min(3, log10(1+score))), 방향 = 회전 반대측(접선). 알파 0.25 그라데이션.
+          if (comets.ids.size > 0) {
+            for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
+              if (!comets.ids.has(n.id)) continue;
+              if (absorbedHiddenRef.current.has(n.id)) continue; // 흡수 노드는 꼬리 없음
+              const x = n.x, y = n.y;
+              if (x == null || y == null) continue;
+              const score = comets.scoreById.get(n.id) ?? 0;
+              const nodeR = nodeRadiusByCitations(n.citationCount, n.degree);
+              const tailLen = nodeR * (1 + Math.min(3, Math.log10(1 + score)));
+              // 접선 방향: 반지름 벡터에 수직. 회전 반대측(장면 회전 방향 −)으로 뻗는다.
+              const ang = Math.atan2(y, x);
+              const tanX = -Math.sin(ang), tanY = Math.cos(ang); // 반시계 접선
+              const dir = -1; // 회전 반대측
+              const ex = x + tanX * tailLen * dir, ey = y + tanY * tailLen * dir;
+              const grad = ctx.createLinearGradient(x, y, ex, ey);
+              grad.addColorStop(0, "rgba(255,240,200,0.25)"); // 머리(노드측) 밝음
+              grad.addColorStop(1, "rgba(255,240,200,0)");    // 꼬리 끝 투명
+              ctx.strokeStyle = grad;
+              ctx.lineWidth = Math.max(1, nodeR * 0.5) / globalScale;
+              ctx.lineCap = "round";
+              ctx.beginPath();
+              ctx.moveTo(x, y);
+              ctx.lineTo(ex, ey);
+              ctx.stroke();
+            }
+            ctx.globalAlpha = 1;
+          }
           // 개념 버블: 각 승격 개념의 소속 논문 좌표 볼록 껍질 (스펙 §3 — 저투명·라운딩·라벨)
           const conceptMembers = new Map<string, { x: number; y: number }[]>();
           const conceptTitle = new Map<string, string>();
@@ -1215,6 +1302,26 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           if (n.kind === "concept") return;
           if (absorbedHiddenRef.current.has(n.id)) return; // 흡수(코어 안) 노드는 비표시(§1.7)
           const x = n.x ?? 0, y = n.y ?? 0;
+          // 스텁(§1.7 Task 8 Step 3): 윤곽원(1.5px·채움 없음)·muted 라벨. 배치는 Task 5의 스텁 배치(layout.pos) 유지.
+          if (n.kind === "stub") {
+            const sr = 5; // 스텁 표시 반경(고정 — 인용수 없음)
+            ctx.save();
+            ctx.globalAlpha = 0.7;
+            ctx.strokeStyle = "rgba(140,152,190,0.9)"; // muted 윤곽
+            ctx.lineWidth = 1.5 / globalScale;
+            ctx.beginPath();
+            ctx.arc(x, y, sr, 0, 2 * Math.PI);
+            ctx.stroke();
+            if (globalScale > 1.2 && n.alias) { // muted 라벨(과밀 방지 — 고배율에서만)
+              ctx.font = `${Math.max(9, 11 / globalScale)}px sans-serif`;
+              ctx.textAlign = "center";
+              ctx.textBaseline = "top";
+              ctx.fillStyle = "rgba(140,152,190,0.7)";
+              ctx.fillText(n.alias, x, y + sr + 2);
+            }
+            ctx.restore();
+            return;
+          }
           let r = nodeRadiusByCitations(n.citationCount, n.degree);
           if (n.id === hoverId) r *= 1.06; // §9-E 호버 어포던스: 커서 밑 노드 미세 확대(커서 스타일 변경은 범위 밖)
           // 표본 30 상한 가짜 스케일 → 실제 영향력 인용 log(§2.1). influential 미수확(null)은 발광 0.
@@ -1283,6 +1390,30 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             ctx.fillText(lit && year != null ? `${n.alias} · ${year}` : n.alias, x, y + r + 2);
             ctx.globalAlpha = 1;
           }
+          // ⑦ 위성(§1.7 Task 8 Step 1): zoom≥0.5에서 노드별 최대 3점(공식 레포·모델·데이터셋).
+          //   궤도 nodeR+4, 120° 간격(id 해시 위상), 장식 회전 없음 — 노드 좌표(x,y) 기준이라 진동만 동행.
+          //   공식 레포=log 크기(1.5+log10(1+stars)/2), 모델·데이터셋=1.5px 고정.
+          if (globalScale >= 0.5) {
+            const sats: { rad: number; color: string }[] = [];
+            if (n.hasOfficialRepo) sats.push({ rad: 1.5 + Math.log10(1 + n.officialRepoStars) / 2, color: "#cbd2ea" }); // 레포: 밝은 회청
+            if (n.artifactKinds.includes("model")) sats.push({ rad: 1.5, color: "#f2994a" });    // 모델: 주황(Generative 톤)
+            if (n.artifactKinds.includes("dataset")) sats.push({ rad: 1.5, color: "#5ecb8a" });  // 데이터셋: 녹(Vision 톤)
+            if (sats.length > 0) {
+              const orbit = r + 4 / globalScale;
+              const j = jitters.get(n.id);
+              const phase0 = j ? j.phase : 0; // id 해시 위상(결정적 시작각)
+              sats.slice(0, 3).forEach((sat, i) => {
+                const a = phase0 + (i * 2 * Math.PI) / 3; // 120° 간격
+                const sx = x + Math.cos(a) * orbit, sy = y + Math.sin(a) * orbit;
+                ctx.globalAlpha = 0.85;
+                ctx.fillStyle = sat.color;
+                ctx.beginPath();
+                ctx.arc(sx, sy, sat.rad / globalScale, 0, 2 * Math.PI);
+                ctx.fill();
+              });
+              ctx.globalAlpha = 1;
+            }
+          }
         }}
         nodePointerAreaPaint={(n: G2Node & { x?: number; y?: number }, color: string, ctx: CanvasRenderingContext2D) => {
           if (absorbedHiddenRef.current.has(n.id)) return; // 흡수 노드는 히트영역 없음(호버·클릭·드래그 제외, §1.7)
@@ -1292,7 +1423,18 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           ctx.fillStyle = color;
           ctx.fill();
         }}
-        onNodeClick={(n: G2Node) => { if (absorbedHiddenRef.current.has(n.id)) return; markPointer(); setSelected(n); }}
+        onNodeClick={(n: G2Node & { x?: number; y?: number }) => {
+          if (absorbedHiddenRef.current.has(n.id)) return;
+          markPointer();
+          // 스텁(§1.7 Task 8): 카드 대신 간이 팝오버(제목·"코퍼스 밖"·[+수집]). 화면 좌표에 앵커.
+          if (n.kind === "stub") {
+            const sc = fgRef.current?.graph2ScreenCoords?.(n.x ?? 0, n.y ?? 0);
+            setStubPopover({ node: n, sx: sc?.x ?? 0, sy: sc?.y ?? 0 });
+            setCollectState("idle");
+            return;
+          }
+          setSelected(n);
+        }}
         onNodeHover={(n: G2Node | null) => { markPointer(); setHoverId(n && !absorbedHiddenRef.current.has(n.id) ? n.id : null); }} // §3.5 호버 0악장 — 흡수 노드 제외
         onNodeDrag={(n: any) => {
           // 반지름은 성역(§5): 드래그를 노드의 시간 링 위 슬라이드로 투영 — 시간 인코딩(반지름=연도) 왜곡 방지.
@@ -1321,6 +1463,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         onBackgroundClick={(ev: any) => {
           // Area 라벨 클릭 격리(§1.5): 배경 클릭 좌표의 각도로 Area 판정 → 토글. dimSet과 동일 감쇠 문법(nodeDim에서 적용).
           markPointer();
+          if (stubPopover) setStubPopover(null); // 배경 클릭 = 스텁 팝오버 닫기
           const gp = fgRef.current?.screen2GraphCoords?.(ev.offsetX, ev.offsetY);
           if (!gp) return;
           const rr = Math.hypot(gp.x, gp.y);
@@ -1381,6 +1524,51 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           )}
         </div>
       )}
+      {/* 스텁 간이 팝오버(§1.7 Task 8): 제목·"코퍼스 밖"·[+수집]. D-2b CollectButton과 동일 API 계약(/api/papers/collect)
+          을 직접 호출(그래프 캔버스 위 앵커라 컴포넌트 대신 인라인). 성공 → 낙하 입장 예약 + 그래프 재로드. */}
+      {stubPopover && (() => {
+        const arxivId = stubPopover.node.id.replace(/^stub:/, "");
+        return (
+          <div
+            style={{
+              position: "absolute", zIndex: 4, left: Math.max(8, stubPopover.sx + 8), top: Math.max(8, stubPopover.sy + 8),
+              background: "rgba(12,16,32,0.98)", color: "var(--text)", padding: "10px 12px",
+              borderRadius: 8, border: "1px solid var(--border)", fontSize: 12, maxWidth: 260,
+            }}
+          >
+            <div style={{ fontWeight: 600, marginBottom: 2, lineHeight: 1.4 }}>{stubPopover.node.title}</div>
+            <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 8 }}>코퍼스 밖 · arXiv {arxivId}</div>
+            {collectState === "queued" ? (
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>수집 중…</span>
+            ) : (
+              <button
+                onClick={async () => {
+                  setCollectState("queued");
+                  try {
+                    const res = await fetch("/api/papers/collect", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ arxivId, title: stubPopover.node.title }),
+                    });
+                    const data = (await res.json()) as { result?: string };
+                    if (data.result === "queued" || data.result === "exists") {
+                      pendingArrivalRef.current.add(arxivId); // 재로드 후 낙하 입장 대상
+                      setStubPopover(null);
+                      router.refresh(); // 서버 컴포넌트 재실행 → 새 graph prop(수집 논문 포함)
+                    } else {
+                      setCollectState("idle"); // not_collectable 등 — 재시도 허용
+                    }
+                  } catch { setCollectState("idle"); }
+                }}
+                style={{ ...btn, background: "#0e2018", border: "1px solid #3a6a4a", color: "var(--accent-teal)" }}
+              >
+                + 수집
+              </button>
+            )}
+            <button onClick={() => setStubPopover(null)} style={{ ...btn, marginLeft: 6 }}>닫기</button>
+          </div>
+        );
+      })()}
       <LineageCard node={selected} onClose={() => setSelected(null)} />
     </div>
   );

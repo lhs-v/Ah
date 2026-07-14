@@ -31,6 +31,7 @@ export type G2Node = {
   orgs: string[];                   // 정규화된 소속 기관 목록 (orgs 폴백 체인)
   repoKeys: string[];               // "owner/name" 상위 3 (스타순)
   hasOfficialRepo: boolean;         // 공식 레포 보유 여부
+  officialRepoStars: number;        // 대표 공식 레포 스타 수 (위성 반경 스케일, E-2 Task 8). 없으면 0.
   artifactKinds: string[];          // HF 아티팩트 종류 목록
   highlightCount: number;           // 논문에 달린 하이라이트 수
 };
@@ -313,9 +314,10 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
   const nodes: G2Node[] = [
     ...paperRows.map((p) => {
       const title = p.title ?? "(제목 미상)";
-      const repos = (reposByPaper.get(p.id) ?? [])
-        .sort((a, b) => b.stars - a.stars)
-        .slice(0, 3);
+      const allRepos = (reposByPaper.get(p.id) ?? []).sort((a, b) => b.stars - a.stars);
+      const repos = allRepos.slice(0, 3);
+      // 대표 공식 레포 스타 수(위성 반경): 공식 레포 중 최대 스타. 공식 없으면 0.
+      const officialRepoStars = allRepos.filter((r) => r.isOfficial).reduce((m, r) => Math.max(m, r.stars), 0);
       return {
         id: p.id,
         kind: "paper" as const,
@@ -340,6 +342,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
           .filter((r) => r.owner && r.name)
           .map((r) => `${r.owner}/${r.name}`),
         hasOfficialRepo: repos.some((r) => r.isOfficial),
+        officialRepoStars,
         artifactKinds: [...(artifactKindsByPaper.get(p.id) ?? [])],
         highlightCount: highlightCountByPaper.get(p.id) ?? 0,
       };
@@ -366,6 +369,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       orgs: [],
       repoKeys: [],
       hasOfficialRepo: false,
+      officialRepoStars: 0,
       artifactKinds: [],
       highlightCount: 0,
     })),
@@ -450,6 +454,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       orgs: [],
       repoKeys: [],
       hasOfficialRepo: false,
+      officialRepoStars: 0,
       artifactKinds: [],
       highlightCount: 0,
     });
@@ -486,6 +491,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       orgs: [],
       repoKeys: [],
       hasOfficialRepo: false,
+      officialRepoStars: 0,
       artifactKinds: [],
       highlightCount: 0,
     });
