@@ -149,14 +149,19 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
     return papers > 0 ? { papers } : null;
   }, [graph, lastVisit]);
 
-  const timeToRadius = useMemo(() => {
+  // 코퍼스 확장 시 눈금이 함께 자란다(구 하드코드 — D-1 백로그 해소).
+  // counts 집계와 함께 min/max 연도를 산출해 눈금 블록이 하드코드 없이 코퍼스에서 파생한다.
+  const [timeToRadius, corpusYearRange] = useMemo((): [ReturnType<typeof makeTimeToRadius>, [number, number]] => {
     const counts = new Map<number, number>();
     for (const n of graph.nodes) {
       if (n.kind !== "paper" || n.t == null) continue;
       const y = Math.floor(n.t);
       counts.set(y, (counts.get(y) ?? 0) + 1);
     }
-    return makeTimeToRadius(counts);
+    const years = [...counts.keys()];
+    const minYear = years.length > 0 ? Math.min(...years) : 2013;
+    const maxYear = years.length > 0 ? Math.max(...years) : 2027;
+    return [makeTimeToRadius(counts), [minYear, maxYear]];
   }, [graph]);
 
   // 각도 등면적 배분(§5): 분야별 논문 수를 집계해 섹터(start·span)를 1회 계산 — 반지름의 등면적과 같은 언어.
@@ -320,20 +325,20 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
         <label style={{ display: "block" }}>
           연대 브러시 {yearRange ? `${yearRange[0]}–${yearRange[1]}` : "(전체)"}
           <input
-            type="range" min={2013} max={2027} value={yearRange ? yearRange[0] : 2013}
+            type="range" min={corpusYearRange[0]} max={corpusYearRange[1]} value={yearRange ? yearRange[0] : corpusYearRange[0]}
             onChange={(e) => {
               const lo = Number(e.target.value);
-              const hi = yearRange ? Math.max(yearRange[1], lo) : 2027;
-              setYearRange(lo <= 2013 && hi >= 2027 ? null : [lo, hi]);
+              const hi = yearRange ? Math.max(yearRange[1], lo) : corpusYearRange[1];
+              setYearRange(lo <= corpusYearRange[0] && hi >= corpusYearRange[1] ? null : [lo, hi]);
             }}
             style={{ width: "100%" }}
           />
           <input
-            type="range" min={2013} max={2027} value={yearRange ? yearRange[1] : 2027}
+            type="range" min={corpusYearRange[0]} max={corpusYearRange[1]} value={yearRange ? yearRange[1] : corpusYearRange[1]}
             onChange={(e) => {
               const hi = Number(e.target.value);
-              const lo = yearRange ? Math.min(yearRange[0], hi) : 2013;
-              setYearRange(lo <= 2013 && hi >= 2027 ? null : [lo, hi]);
+              const lo = yearRange ? Math.min(yearRange[0], hi) : corpusYearRange[0];
+              setYearRange(lo <= corpusYearRange[0] && hi >= corpusYearRange[1] ? null : [lo, hi]);
             }}
             style={{ width: "100%" }}
           />
@@ -382,7 +387,9 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           ctx.globalAlpha = 1; // 이전 프레임 상태 방어적 리셋
           const levels = tickLevels(globalScale);
           // ① 지브라: 짝수 연 대역 1.2% 명도 채움 — 링 폭=그 해 논문 수가 면으로 읽힌다
-          for (let y = 2013; y <= 2027; y += 2) {
+          // 짝수 시작: minYear 홀짝과 무관하게 "짝수 연도 대역"을 유지한다.
+          const [minYear, maxYear] = corpusYearRange;
+          for (let y = minYear - (minYear % 2); y <= maxYear; y += 2) {
             const r0 = timeToRadius(y), r1 = timeToRadius(y + 1);
             if (r0 == null || r1 == null) continue;
             ctx.beginPath();
@@ -392,7 +399,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
             ctx.fill();
           }
           // ② 위계 링: 5년 굵게 · 연 옅게 · 분기(확대 시)
-          for (let y = 2013; y <= 2027; y++) {
+          for (let y = minYear; y <= maxYear; y++) {
             const r = timeToRadius(y);
             if (r == null) continue;
             const isFive = y % 5 === 0;
@@ -416,8 +423,8 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           }
           // ③ 눈금 자오선(12시): 가는 안내선 + 연도 숫자 — 어느 줌에서든 "이 링=몇 년" 즉독
           ctx.beginPath();
-          ctx.moveTo(0, -(timeToRadius(2013) ?? 0));
-          ctx.lineTo(0, -(timeToRadius(2027) ?? 0));
+          ctx.moveTo(0, -(timeToRadius(minYear) ?? 0));
+          ctx.lineTo(0, -(timeToRadius(maxYear) ?? 0));
           ctx.strokeStyle = "rgba(120,132,175,0.10)";
           ctx.lineWidth = 0.8 / globalScale;
           ctx.stroke();
@@ -425,7 +432,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           ctx.textAlign = "left";
           ctx.textBaseline = "bottom"; // 링 위 라벨 = bottom. 미설정 시 이전 draw 상태 상속으로 프레임 간 비결정(시대 띠 태그와 동일 규칙).
           ctx.fillStyle = "rgba(140,152,190,0.55)";
-          for (let y = 2013; y <= 2027; y++) {
+          for (let y = minYear; y <= maxYear; y++) {
             if (!(y % 5 === 0 || levels.yearly)) continue;
             const r = timeToRadius(y);
             if (r != null) ctx.fillText(String(y), 3 / globalScale, -r - 2 / globalScale);
