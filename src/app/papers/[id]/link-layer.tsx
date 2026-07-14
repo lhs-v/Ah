@@ -27,7 +27,8 @@
 // 게이트(Task 4): tsc 클린 · vitest 그린(link-matching 불변) · curl 논문 상세 200. 캔버스 미니
 // 렌더의 육안 확인(호버 320ms·크롭 위치·마우스 아웃 제거)은 캔버스 수동 E2E 관행대로 사용자 E2E로 이관.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import type { TextMap } from "@/viewer/textmap";
 import { normalizeFingerprint } from "@/citations/structure";
@@ -500,8 +501,24 @@ export function LinkLayer({
       }
       const rawEntry = extractEntryAt(tm, c.destY);
       const match = toPopoverMatch(rawEntry, referencesRef.current);
+      // 앵커를 클릭한 링크가 속한 페이지의 오버레이 상대 비율로 환산(문서와 함께 스크롤 — 사용자 피드백).
+      // 링크 <a>는 layer(오버레이 슬롯 내부) 소속이라 링크 rect ÷ 오버레이 rect = 페이지 상대 비율.
+      const pageEl = node.closest<HTMLElement>("[data-page]");
+      const pageNum = pageEl ? Number(pageEl.dataset.page) : NaN;
+      const overlay = Number.isFinite(pageNum) ? apiRef.current.getOverlay(pageNum) : null;
+      if (!overlay || !pageEl) return;
+      const pr = pageEl.getBoundingClientRect();
+      if (pr.width === 0 || pr.height === 0) return;
       const r = node.getBoundingClientRect();
-      setPopover({ match, anchor: { left: r.left, bottom: r.bottom, top: r.top } });
+      setPopover({
+        match,
+        anchor: {
+          page: pageNum,
+          xRatio: (r.left - pr.left) / pr.width,
+          yRatio: (r.top - pr.top) / pr.height,
+          hRatio: r.height / pr.height,
+        },
+      });
     } else {
       // 참고문헌 구간이 아니면 클릭은 기존 점프 유지(참조 구현 pushHistory+jumpToPage 동형).
       apiRef.current.scrollToPage(c.loc.pageNum, c.loc.yRatio);
@@ -655,13 +672,44 @@ export function LinkLayer({
     };
   }, []);
 
-  if (!popover && !preview) return null;
   return (
     <>
-      {popover && <CitationPopover state={popover} onClose={() => setPopover(null)} />}
+      {/* 인용 팝오버: 앵커가 속한 페이지 박스(오버레이의 부모 wrapper)에 포털 — 문서와 함께 스크롤.
+          오버레이(reader-overlay)는 페이지 해제 시 innerHTML이 비워지므로, 릴리즈를 견디는 wrapper에
+          붙인다(wrapper는 numPages 동안 유지). 대상 페이지가 사라지면 PagePortalCard가 팝오버를 닫는다. */}
+      {popover && (
+        <PagePortalCard getOverlay={(n) => apiRef.current.getOverlay(n)} page={popover.anchor.page} onGone={() => setPopover(null)}>
+          <CitationPopover state={popover} onClose={() => setPopover(null)} />
+        </PagePortalCard>
+      )}
+      {/* 참조 미리보기(호버)는 현행 유지 — 뷰포트 fixed(스크롤 중엔 존재하지 않는 순간 미리보기). */}
       {preview && <RegionPreview state={preview} />}
     </>
   );
+}
+
+// ── 페이지 박스 포털(카드/팝오버 공통 패턴) ─────────────────────────────────────────
+// 앵커가 속한 페이지의 오버레이 슬롯 부모(=reader wrapper, position:relative)를 포털 대상으로 삼아
+// children을 그 안 absolute로 렌더한다 → 문서와 함께 스크롤. 대상 페이지가 언마운트(numPages 변경·
+// 문서 교체)되면 getOverlay가 null → onGone으로 상위에 알려 팝업을 정리한다(고아 포털 방지).
+function PagePortalCard({
+  getOverlay,
+  page,
+  onGone,
+  children,
+}: {
+  getOverlay: (n: number) => HTMLElement | null;
+  page: number;
+  onGone: () => void;
+  children: ReactNode;
+}) {
+  const overlay = getOverlay(page);
+  const host = overlay?.parentElement ?? null; // reader wrapper(페이지 박스) — 릴리즈에도 유지
+  useEffect(() => {
+    if (!host) onGone();
+  }, [host, onGone]);
+  if (!host) return null;
+  return createPortal(children, host);
 }
 
 // ---------------- 참조 미리보기 패널 (showRegionPreview 표시부 동형) ----------------

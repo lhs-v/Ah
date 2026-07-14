@@ -54,6 +54,20 @@ export function ReaderBridgeProvider({ children }: { children: ReactNode }) {
   return <ReaderBridgeContext.Provider value={bridge.current}>{children}</ReaderBridgeContext.Provider>;
 }
 
+// ── 라이브 하이라이트 컨텍스트(수정 1) ────────────────────────────────────────────
+// 문제: 하이라이트 탭 목록(HighlightJumpList)·탭 카운트가 "서버 초기 스냅숏"이라, 카드에서
+// 생성/삭제/색변경/메모해도 우측 목록이 안 변하고 삭제 버튼도 없었다.
+// 설계(상태 소유): annotation-layer가 하이라이트 상태의 단일 원천으로 남는다(생성·삭제의 fetch·
+// 낙관 갱신·롤백 로직이 전부 거기 있음). ReaderSplit이 두 컬럼(리더 셸 · 정보 탭)의 공통 조상이므로,
+// 여기서 "라이브 미러"(items) + 삭제 위임(remove)을 컨텍스트로 노출한다. 레이어는 items가 바뀔
+// 때마다 onHighlightsChange로 미러를 갱신하고, 자신의 removeHighlight를 remove 슬롯에 등록한다.
+// 탭 목록은 이 미러를 구독해 라이브 렌더 + 행 삭제(레이어의 DELETE 핸들러 재사용 — 중복 fetch 없음).
+export type HighlightsLive = {
+  items: HighlightRow[];
+  remove: (id: string) => void; // 레이어의 removeHighlight 위임(본문 도색·카드·목록 단일 원천 삭제)
+};
+export const HighlightsLiveContext = createContext<HighlightsLive | null>(null);
+
 // ── 분할 레이아웃(사용자 피드백) ─────────────────────────────────────────────
 // 좌 50% 원문(리더 셸) · 우 50% 기능 공간(정보 탭 — D-2c 위키 합류 예정 자리). 히어로는 위에서
 // 스크롤아웃되고, 이 분할은 sticky top:0·height 100vh로 화면을 꽉 채운다(둘 다 내부 스크롤).
@@ -92,8 +106,20 @@ export default function ReaderSplit({
     }
   }, []);
 
+  // ── 라이브 하이라이트 미러(수정 1) ──────────────────────────────────────────
+  // 초기값 = 서버 스냅숏. 셸 안 annotation-layer가 items 변경마다 이 미러를 갱신하고(onHighlightsChange),
+  // 자신의 removeHighlight를 deleteRef에 등록한다. 우측 정보 탭(HighlightJumpList·카운트)이 이 미러를 구독.
+  const [liveHighlights, setLiveHighlights] = useState<HighlightRow[]>(shellProps.initialHighlights);
+  // 삭제 위임 슬롯 — 레이어가 채운다(안정 참조라 값 변경이 리렌더를 유발하지 않음).
+  const deleteRef = useRef<(id: string) => void>(() => {});
+  const removeHighlight = useCallback((id: string) => deleteRef.current(id), []);
+  const highlightsLive = useMemo<HighlightsLive>(
+    () => ({ items: liveHighlights, remove: removeHighlight }),
+    [liveHighlights, removeHighlight],
+  );
+
   return (
-    <>
+    <HighlightsLiveContext.Provider value={highlightsLive}>
       {/* ── 슬림 상단 바(수정 3): ← 서재 · 현재 문서 제목(항상 보이는 앵커) · 지도에서 점화 → ──
           기존 히어로 우상단의 링크 2개를 여기로 재배치했다. 스티키라 스크롤해도 앵커가 남는다. */}
       <div
@@ -191,7 +217,15 @@ export default function ReaderSplit({
             overflow: "hidden",
           }}
         >
-          <ReaderShell {...shellProps} collapsed={collapsed} setCollapsed={setCollapsedPersist} />
+          <ReaderShell
+            {...shellProps}
+            collapsed={collapsed}
+            setCollapsed={setCollapsedPersist}
+            onHighlightsChange={setLiveHighlights}
+            registerDelete={(fn) => {
+              deleteRef.current = fn;
+            }}
+          />
         </div>
 
         {/* 우: 기능 공간(정보 탭 — 개요/참고문헌/하이라이트. D-2c 위키가 합류 예정). 자체 세로 스크롤. */}
@@ -207,7 +241,7 @@ export default function ReaderSplit({
           {tabs}
         </div>
       </div>
-    </>
+    </HighlightsLiveContext.Provider>
   );
 }
 
@@ -219,6 +253,8 @@ function ReaderShell({
   initialAnswers,
   collapsed,
   setCollapsed,
+  onHighlightsChange,
+  registerDelete,
 }: {
   paperId: string;
   paperTitle: string | null;
@@ -227,6 +263,9 @@ function ReaderShell({
   // 접힘은 상위 ReaderSplit이 소유(분할 컬럼 폭을 함께 제어해야 하므로). 셸은 controlled 소비자.
   collapsed: boolean;
   setCollapsed: (next: boolean) => void;
+  // 수정 1: 라이브 하이라이트 미러 갱신 통지 + 레이어 삭제 함수 등록(정보 탭이 재사용).
+  onHighlightsChange: (list: HighlightRow[]) => void;
+  registerDelete: (fn: (id: string) => void) => void;
 }) {
   const [api, setApi] = useState<ReaderApi | null>(null);
   const [references, setReferences] = useState<ReferenceRow[]>([]);
@@ -449,6 +488,8 @@ function ReaderShell({
             initialAnswers={initialAnswers}
             reader={readerLike}
             registerPageRendered={registerPageRendered}
+            onHighlightsChange={onHighlightsChange}
+            registerDelete={registerDelete}
           />
         )}
 
@@ -496,10 +537,11 @@ function ToolButton({
   );
 }
 
-// ── 하이라이트 탭 목록(신 모델) — 클릭 시 뷰어 펼침 + 스크롤 ────────────────────
-// paper-tabs의 "하이라이트" 탭 내용. 서버 초기 스냅샷(신 모델)을 색점·문장·메모·페이지로 보인다.
-// 항목 클릭 → 브리지 jumpTo(page, rects[0].y): 리더 셸이 펼침 + scrollToPage 수행(상태 셸 소유).
-// (라이브 동기화는 미대상 — 카드/도색은 annotation-layer 내부 state 소유. 목록은 초기 스냅샷.)
+// ── 하이라이트 탭 목록(신 모델) — 라이브 · 클릭 점프 · 행 삭제 ─────────────────────
+// paper-tabs의 "하이라이트" 탭 내용. 수정 1: 서버 스냅숏 대신 라이브 컨텍스트(HighlightsLiveContext)를
+// 구독한다 → 카드에서 생성/삭제/색변경/메모가 즉시 반영된다. props.items는 SSR 초기값(하이드레이션
+// 전 · 컨텍스트 부재 시 폴백). 항목 클릭 → 브리지 jumpTo(page, rects[0].y): 셸이 펼침 + scrollToPage.
+// 행 삭제는 컨텍스트의 remove(레이어 removeHighlight 위임) 재사용 — 본문 도색·카드·목록 단일 원천.
 const COLOR_DOT: Record<string, string> = {
   yellow: "#ffe14d",
   green: "#8ff08a",
@@ -509,7 +551,10 @@ const COLOR_DOT: Record<string, string> = {
 
 export function HighlightJumpList({ items }: { items: HighlightRow[] }) {
   const bridge = useContext(ReaderBridgeContext);
-  if (items.length === 0) {
+  const live = useContext(HighlightsLiveContext);
+  // 라이브 미러가 있으면 그것이 단일 원천. 없으면(SSR·컨텍스트 밖) 서버 스냅숏 props.
+  const list = live?.items ?? items;
+  if (list.length === 0) {
     return (
       <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>
         원문에서 문구를 드래그해 하이라이트를 만들어 보세요.
@@ -518,10 +563,13 @@ export function HighlightJumpList({ items }: { items: HighlightRow[] }) {
   }
   return (
     <ol style={{ padding: 0, margin: 0, listStyle: "none" }}>
-      {items.map((h) => {
+      {list.map((h) => {
         const y0 = h.position?.rects?.[0]?.y ?? 0;
         return (
-          <li key={h.id} style={{ borderBottom: "1px solid var(--border)" }}>
+          <li
+            key={h.id}
+            style={{ borderBottom: "1px solid var(--border)", display: "flex", alignItems: "flex-start", gap: 4 }}
+          >
             <button
               onClick={() => bridge?.jumpTo?.(h.page, y0)}
               title="본문에서 보기"
@@ -529,7 +577,8 @@ export function HighlightJumpList({ items }: { items: HighlightRow[] }) {
                 display: "flex",
                 gap: 8,
                 alignItems: "flex-start",
-                width: "100%",
+                flex: 1,
+                minWidth: 0,
                 textAlign: "left",
                 background: "transparent",
                 border: "none",
@@ -561,9 +610,41 @@ export function HighlightJumpList({ items }: { items: HighlightRow[] }) {
                 )}
               </span>
             </button>
+            {/* 행 삭제(카드와 동일 2단계: 🗑 → "삭제?") — 라이브 미러가 있을 때만 노출(remove 위임 필요). */}
+            {live && <HighlightRowDelete onDelete={() => live.remove(h.id)} />}
           </li>
         );
       })}
     </ol>
+  );
+}
+
+// 목록 행의 2단계 삭제 버튼(카드 삭제와 동일 어포던스). 첫 클릭 → "삭제?", 재클릭 → 실행, blur 취소.
+function HighlightRowDelete({ onDelete }: { onDelete: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <button
+      onClick={() => {
+        if (confirm) onDelete();
+        else setConfirm(true);
+      }}
+      onBlur={() => setConfirm(false)}
+      title="하이라이트 삭제"
+      style={{
+        flex: "0 0 auto",
+        marginTop: 6,
+        background: "transparent",
+        border: "1px solid " + (confirm ? "#e05d5d" : "transparent"),
+        borderRadius: 6,
+        color: confirm ? "#e05d5d" : "var(--muted)",
+        cursor: "pointer",
+        fontSize: 12,
+        padding: "2px 6px",
+        whiteSpace: "nowrap",
+        lineHeight: 1.4,
+      }}
+    >
+      {confirm ? "삭제?" : "🗑"}
+    </button>
   );
 }

@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useRef, useState, type ReactNode } from "react";
 import { exportMarkdown } from "@/viewer/export-md";
 import type { HighlightRow, AnswerRow } from "./annotation-layer";
+import { HighlightsLiveContext } from "./reader-shell";
 
 type TabKey = "overview" | "references" | "highlights";
 
@@ -44,11 +45,14 @@ export default function PaperTabs({
   };
 }) {
   const [active, setActive] = useState<TabKey>("overview");
+  // 수정 1: 하이라이트 카운트도 라이브 미러 반영(생성·삭제 즉시). 컨텍스트 부재(SSR) 시 서버 prop 폴백.
+  const live = useContext(HighlightsLiveContext);
+  const liveHighlightCount = live ? live.items.length : highlightCount;
 
   const tabs: { key: TabKey; label: string }[] = [
     { key: "overview", label: "개요" },
     { key: "references", label: `참고문헌 ${referenceCount}` },
-    { key: "highlights", label: `하이라이트 ${highlightCount}` },
+    { key: "highlights", label: `하이라이트 ${liveHighlightCount}` },
   ];
 
   return (
@@ -108,10 +112,10 @@ export default function PaperTabs({
 }
 
 // ── md 내보내기 버튼(셸 우상단에서 이관) ─────────────────────────────────────────
-// 내보내기 시점에 GET /highlights로 최신 하이라이트(색·메모·발췌·페이지)를 다시 받아 서버 진실을
-// 반영한다. AI 답변은 페이지 초기 스냅샷을 쓴다(문서 레벨 GET이 없고, 답변은 세션 중 드물게 변함).
+// 수정 1: 라이브 하이라이트 미러(HighlightsLiveContext)가 있으면 그것이 최신 진실이므로 GET 재fetch를
+// 제거하고 미러를 그대로 쓴다(단일 원천 — 색·메모·발췌·페이지 모두 실시간 반영). 컨텍스트 부재(SSR·
+// 독립 렌더) 시에만 초기 스냅샷으로 폴백. AI 답변은 페이지 초기 스냅샷을 쓴다(문서 레벨 GET 부재).
 function ExportMarkdownButton({
-  paperId,
   paperTitle,
   initialHighlights,
   initialAnswers,
@@ -122,35 +126,17 @@ function ExportMarkdownButton({
   initialAnswers: AnswerRow[];
 }) {
   const [busy, setBusy] = useState(false);
+  const live = useContext(HighlightsLiveContext);
   const answersRef = useRef<AnswerRow[]>(initialAnswers);
   answersRef.current = initialAnswers;
+  // 라이브 미러가 있으면 최신 목록, 없으면 서버 초기 스냅숏(ref로 봐 콜백 안정 유지).
+  const highlightsRef = useRef<HighlightRow[]>(initialHighlights);
+  highlightsRef.current = live?.items ?? initialHighlights;
 
   const doExport = useCallback(async () => {
     setBusy(true);
     try {
-      let highlights: HighlightRow[] = initialHighlights;
-      try {
-        const res = await fetch(`/api/papers/${paperId}/highlights`);
-        if (res.ok) {
-          const rows = (await res.json()) as Array<{
-            id: string;
-            page: number;
-            color: string | null;
-            selectedText: string;
-            comment: string | null;
-          }>;
-          highlights = rows.map((r) => ({
-            id: r.id,
-            page: r.page,
-            position: { page: r.page, rects: [], anchorText: "" },
-            color: (r.color ?? "yellow") as HighlightRow["color"],
-            selectedText: r.selectedText,
-            comment: r.comment,
-          }));
-        }
-      } catch {
-        // 네트워크 실패 시 초기 스냅샷으로 폴백(내보내기는 부가 기능 — 최선의 데이터로 진행).
-      }
+      const highlights = highlightsRef.current;
       const md = exportMarkdown({
         title: paperTitle ?? "문서",
         highlights: highlights.map((h) => ({
@@ -181,7 +167,7 @@ function ExportMarkdownButton({
     } finally {
       setBusy(false);
     }
-  }, [paperId, paperTitle, initialHighlights]);
+  }, [paperTitle]);
 
   return (
     <button

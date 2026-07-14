@@ -24,10 +24,12 @@
 //    multiply가 형광펜처럼 아래 글자를 남긴다. 다크 배경이라면 screen이 맞지만, 여기 페이지
 //    바탕은 항상 흰색이므로 multiply가 옳다(참조 구현 .hl 블렌드 동형).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { TextMap } from "@/viewer/textmap";
 import { selectionToRects, hitTest, type HighlightRects } from "@/viewer/annotations";
 import { HIGHLIGHT_COLORS, type HighlightColor } from "@/highlights/service";
+import { placeInPage } from "./citation-popover";
 
 // ── 서버 행 형태(page.tsx가 내려주는 신 모델 · viewer-shell HighlightRow 대체) ──
 export type HighlightRow = {
@@ -184,10 +186,13 @@ function placeBelow(anchor: { left: number; bottom: number; top: number }, w: nu
 // 캡처하고, 모든 툴바 액션은 이 캡처본만 인자로 받아 사용한다(라이브 selection 재조회 금지).
 // tm(TextMap)도 함께 캡처해 rect 산출을 캡처 시 좌표계로 고정한다.
 type ToolbarState = { sel: SelInfo; tm: TextMap; anchor: { left: number; bottom: number; top: number } };
-// 카드 팝오버 상태 — 클릭한 하이라이트 + 화면 앵커 + 초기 포커스 모드.
+// 카드 팝오버 상태 — 클릭한 하이라이트 + 페이지 상대 앵커 + 초기 포커스 모드.
+// 앵커(문서와 함께 스크롤 — 사용자 피드백): 하이라이트 첫 rect의 페이지 상대 비율(0~1). 카드를
+// 그 페이지 오버레이 슬롯에 포털해 absolute % 배치하면 뷰포트 fixed가 아니라 문서를 따라 스크롤한다.
 // mode: "note"=메모 입력에 포커스(✎ 플로우), "ask"=AI 입력에 포커스(💬 플로우), null=기본(발췌만).
 type CardMode = "note" | "ask" | null;
-type CardState = { id: string; anchor: { left: number; bottom: number; top: number }; mode: CardMode };
+type CardAnchor = { page: number; xRatio: number; yRatio: number; hRatio: number };
+type CardState = { id: string; anchor: CardAnchor; mode: CardMode };
 
 export default function AnnotationLayer({
   paperId,
@@ -195,12 +200,18 @@ export default function AnnotationLayer({
   initialAnswers,
   reader,
   registerPageRendered,
+  onHighlightsChange,
+  registerDelete,
 }: {
   paperId: string;
   initialHighlights: HighlightRow[];
   initialAnswers: AnswerRow[];
   reader: ReaderLike;
   registerPageRendered: (cb: (pageNum: number, info: PageRenderInfo) => void) => () => void;
+  // 수정 1: 이 레이어가 하이라이트 상태의 단일 원천 — items 변경마다 상위 라이브 미러에 통지하고,
+  // 삭제 함수를 상위 슬롯에 등록해 정보 탭이 재사용(중복 fetch 없이 본문 도색·목록 동시 반영).
+  onHighlightsChange?: (list: HighlightRow[]) => void;
+  registerDelete?: (fn: (id: string) => void) => void;
 }) {
   const [items, setItems] = useState<HighlightRow[]>(initialHighlights);
   const [answers, setAnswers] = useState<AnswerRow[]>(initialAnswers);
@@ -225,6 +236,14 @@ export default function AnnotationLayer({
     const pages = new Set(items.map((h) => h.position.page));
     for (const p of pages) repaintPage(p);
   }, [items, repaintPage]);
+
+  // 수정 1: items 변경마다 상위 라이브 미러에 통지(정보 탭 목록·카운트가 즉시 반영). 콜백은 ref로
+  // 봐 재구독을 피하고, initialHighlights 최초 세팅(=props와 동일)도 미러가 최신을 갖도록 한 번 흘린다.
+  const onHighlightsChangeRef = useRef(onHighlightsChange);
+  onHighlightsChangeRef.current = onHighlightsChange;
+  useEffect(() => {
+    onHighlightsChangeRef.current?.(items);
+  }, [items]);
 
   // reader 페이지 렌더 스트림 구독 — 새로 렌더된 페이지 오버레이를 즉시 도색.
   useEffect(() => {
@@ -306,12 +325,13 @@ export default function AnnotationLayer({
       const id = hitTest(annots, page, xPct, yPct, pad);
       if (id) {
         const hit = itemsRef.current.find((h) => h.id === id)!;
-        // 카드 앵커: 첫 rect의 화면 위치(페이지 rect + % → px).
+        // 카드 앵커: 첫 rect의 페이지 상대 비율(rects는 이미 0~1). 페이지 오버레이에 포털해 스크롤 동행.
         const r0 = hit.position.rects[0];
-        const left = pr.left + (r0?.x ?? 0) * pr.width;
-        const top = pr.top + (r0?.y ?? 0) * pr.height;
-        const bottom = top + (r0?.h ?? 0) * pr.height;
-        setCard({ id, anchor: { left, bottom, top }, mode: null });
+        setCard({
+          id,
+          anchor: { page: hit.position.page, xRatio: r0?.x ?? 0, yRatio: r0?.y ?? 0, hRatio: r0?.h ?? 0 },
+          mode: null,
+        });
       } else {
         setCard(null);
       }
@@ -405,18 +425,13 @@ export default function AnnotationLayer({
         const row = (await res.json()) as HighlightRow;
         setItems((prev) => prev.map((h) => (h.id === optimisticId ? row : h)));
         if (openCard) {
+          // 페이지 상대 비율 앵커(rects는 0~1) — 오버레이에 포털해 문서와 함께 스크롤.
           const r0 = position.rects[0];
-          const overlayNow = readerRef.current.getOverlay(sel.page);
-          const pr = overlayNow?.getBoundingClientRect();
-          if (pr) {
-            const left = pr.left + (r0?.x ?? 0) * pr.width;
-            const top = pr.top + (r0?.y ?? 0) * pr.height;
-            setCard({
-              id: row.id,
-              mode: openCard,
-              anchor: { left, bottom: top + (r0?.h ?? 0) * pr.height, top },
-            });
-          }
+          setCard({
+            id: row.id,
+            mode: openCard,
+            anchor: { page: sel.page, xRatio: r0?.x ?? 0, yRatio: r0?.y ?? 0, hRatio: r0?.h ?? 0 },
+          });
         }
       } else {
         // 실패 롤백.
@@ -454,6 +469,14 @@ export default function AnnotationLayer({
     }
   }, []);
 
+  // 수정 1: 정보 탭 행 삭제가 이 레이어의 삭제 경로(DELETE + 도색·목록·카드 단일 원천 갱신)를
+  // 재사용하도록 removeHighlight를 상위 슬롯에 등록(중복 fetch 코드 금지). removeHighlight는 안정 참조.
+  const registerDeleteRef = useRef(registerDelete);
+  registerDeleteRef.current = registerDelete;
+  useEffect(() => {
+    registerDeleteRef.current?.((id) => void removeHighlight(id));
+  }, [removeHighlight]);
+
   // 인용문 복사 — 카드의 "인용문 복사" 텍스트 버튼(❝의 새 집)이 호출. 성공 여부를 반환해
   // 버튼이 "복사됨 ✓" 피드백을 신뢰성 있게 표시하게 한다(조용한 실패 금지 — 실패 시 콘솔 경고).
   const copyQuote = useCallback(async (text: string, page: number): Promise<boolean> => {
@@ -489,31 +512,59 @@ export default function AnnotationLayer({
         />
       )}
       {selected && card && (
-        <HighlightCard
-          key={selected.id}
-          paperId={paperId}
-          highlight={selected}
-          anchor={card.anchor}
-          initialMode={card.mode}
-          answers={answers.filter((a) => a.highlightId === selected.id)}
-          onColor={(c) => {
-            lastColorRef.current = c;
-            void changeColor(selected.id, c);
-          }}
-          onComment={(v) => void saveComment(selected.id, v)}
-          onCopy={() => copyQuote(selected.selectedText, selected.page)}
-          onDelete={() => void removeHighlight(selected.id)}
-          onJump={() => {
-            const r0 = selected.position.rects[0];
-            readerRef.current.scrollToPage(selected.position.page, r0 ? r0.y : 0);
-          }}
-          onAnswerSaved={(row) => setAnswers((prev) => [...prev, row])}
-          onAnswerRemoved={(aid) => setAnswers((prev) => prev.filter((a) => a.id !== aid))}
-          onClose={() => setCard(null)}
-        />
+        // 카드를 하이라이트가 속한 페이지 박스(오버레이의 부모 wrapper)에 포털 — 문서와 함께 스크롤.
+        // 대상 페이지가 언마운트(문서 교체·numPages 변경)되면 PagePortal이 카드를 닫는다(고아 방지).
+        <PagePortal getOverlay={(n) => readerRef.current.getOverlay(n)} page={card.anchor.page} onGone={() => setCard(null)}>
+          <HighlightCard
+            key={selected.id}
+            paperId={paperId}
+            highlight={selected}
+            anchor={card.anchor}
+            initialMode={card.mode}
+            answers={answers.filter((a) => a.highlightId === selected.id)}
+            onColor={(c) => {
+              lastColorRef.current = c;
+              void changeColor(selected.id, c);
+            }}
+            onComment={(v) => void saveComment(selected.id, v)}
+            onCopy={() => copyQuote(selected.selectedText, selected.page)}
+            onDelete={() => void removeHighlight(selected.id)}
+            onJump={() => {
+              const r0 = selected.position.rects[0];
+              readerRef.current.scrollToPage(selected.position.page, r0 ? r0.y : 0);
+            }}
+            onAnswerSaved={(row) => setAnswers((prev) => [...prev, row])}
+            onAnswerRemoved={(aid) => setAnswers((prev) => prev.filter((a) => a.id !== aid))}
+            onClose={() => setCard(null)}
+          />
+        </PagePortal>
       )}
     </>
   );
+}
+
+// ── 페이지 박스 포털 ─────────────────────────────────────────────────────────────
+// 하이라이트가 속한 페이지의 오버레이 슬롯 부모(=reader wrapper, position:relative)에 children을
+// 포털한다 → 카드가 문서와 함께 스크롤. 오버레이는 페이지 해제 시 innerHTML이 비워지지만 wrapper는
+// numPages 동안 유지되므로 wrapper에 붙인다. 대상 페이지가 언마운트되면 getOverlay가 null → onGone.
+function PagePortal({
+  getOverlay,
+  page,
+  onGone,
+  children,
+}: {
+  getOverlay: (n: number) => HTMLElement | null;
+  page: number;
+  onGone: () => void;
+  children: ReactNode;
+}) {
+  const overlay = getOverlay(page);
+  const host = overlay?.parentElement ?? null;
+  useEffect(() => {
+    if (!host) onGone();
+  }, [host, onGone]);
+  if (!host) return null;
+  return createPortal(children, host);
 }
 
 // ── 선택 미니 툴바 (재구성) ──────────────────────────────────────────────────
@@ -636,7 +687,8 @@ function HighlightCard({
 }: {
   paperId: string;
   highlight: HighlightRow;
-  anchor: { left: number; bottom: number; top: number };
+  // 페이지 상대 앵커(0~1) — 카드는 페이지 오버레이 안 absolute % 배치(문서와 함께 스크롤).
+  anchor: CardAnchor;
   // 오픈 시 초기 포커스 대상: "note"=메모 textarea, "ask"=AI 입력, null=포커스 없음(발췌만).
   initialMode: CardMode;
   answers: AnswerRow[];
@@ -696,7 +748,8 @@ function HighlightCard({
     copiedFlashRef.current = setTimeout(() => setCopied(false), 1500);
   }
   const W = 340;
-  const pos = placeBelow(anchor, W, 220);
+  // 페이지 오버레이 안 absolute % 배치(link-layer 팝오버와 동일 heuristic — 문서와 함께 스크롤).
+  const placement = placeInPage(anchor, 6);
 
   async function ask() {
     if (!question.trim() || asking) return;
@@ -757,11 +810,10 @@ function HighlightCard({
     <div
       data-ah-card
       style={{
-        position: "fixed",
-        left: pos.left,
-        top: pos.top,
+        ...placement,
         zIndex: 2147483000,
         width: W,
+        maxWidth: "92%", // 좁은 페이지 폭 방어(오버레이 밖으로 크게 넘치지 않게)
         maxHeight: "70vh",
         overflowY: "auto",
         background: "var(--surface)",
@@ -772,6 +824,7 @@ function HighlightCard({
         boxSizing: "border-box",
         fontSize: 13,
         color: "var(--text)",
+        pointerEvents: "auto", // 오버레이 슬롯은 pointer-events:none — 카드는 클릭 받아야 함
       }}
     >
       {/* 발췌 + 점프/닫기 */}

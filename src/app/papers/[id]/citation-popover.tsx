@@ -21,22 +21,42 @@ export type PopoverMatch =
 
 export type PopoverState = {
   match: PopoverMatch;
-  // 앵커(클릭한 링크)의 뷰포트 좌표 — 배치 기준(참조 구현 placePopover의 getBoundingClientRect 대체).
-  anchor: { left: number; bottom: number; top: number };
+  // 앵커(클릭한 링크)의 페이지 상대 좌표(0~1) — link-layer가 오버레이 슬롯에 포털로 배치할 때 쓴다.
+  // 문서와 함께 스크롤(사용자 피드백): 뷰포트 fixed 좌표를 버리고 페이지(오버레이) 안 absolute % 배치.
+  //  · page      : 앵커가 속한 페이지(1-베이스). 포털 대상 페이지 박스 결정.
+  //  · xRatio    : 앵커(링크 rect) 좌측 x / 페이지 폭.
+  //  · yRatio    : 앵커 상단 y / 페이지 높이.
+  //  · hRatio    : 앵커 높이 / 페이지 높이(아래 배치 시 앵커 아래로 내리는 오프셋).
+  anchor: { page: number; xRatio: number; yRatio: number; hRatio: number };
 };
 
 const CARD_W = 420;
 
-/** 앵커 아래(공간 없으면 위)에 뷰포트 경계 클램프 배치 — 참조 구현 placePopover 동형. */
-function place(anchor: PopoverState["anchor"]): { left: number; top: number } {
-  const w = Math.min(CARD_W, (typeof window !== "undefined" ? window.innerWidth : 1024) - 24);
-  const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
-  const vh = typeof window !== "undefined" ? window.innerHeight : 768;
-  const left = Math.min(Math.max(12, anchor.left - 30), vw - w - 12);
-  // 아래에 공간이 부족하면 위로(대략적 카드 높이 220 가정 — 참조 구현은 offsetHeight 측정, 여기선 근사).
-  let top = anchor.bottom + 8;
-  if (top + 240 > vh - 16) top = Math.max(10, anchor.top - 248);
-  return { left, top };
+// ── 페이지(오버레이) 안 absolute 배치 산식(카드/팝오버 공통 heuristic) ────────────────
+// 오버레이 슬롯은 페이지 박스와 정확히 겹치는 relative 컨테이너다(reader wrapper). 여기 안에서
+// % 좌표로 붙이면 캔버스·하이라이트와 같은 좌표계라 줌 무관 + 문서와 함께 스크롤한다.
+//  · 가로: 앵커가 페이지 좌반부면 left 기준(오른쪽으로 펼침), 우반부면 right 기준(왼쪽으로 펼침)
+//    — 픽셀 측정 없이 폭 넘침을 피한다(사용자 피드백 "원위치 유지"의 실용 클램프).
+//  · 세로: 앵커 y가 페이지 70% 위면 앵커 아래(top), 아래면 앵커 위(bottom)로 뒤집는다.
+// gap(px)은 margin으로 얹어 앵커와 살짝 띄운다. 반환은 인라인 style 조각.
+export function placeInPage(
+  anchor: { xRatio: number; yRatio: number; hRatio: number },
+  gap = 6,
+): React.CSSProperties {
+  const style: React.CSSProperties = { position: "absolute" };
+  if (anchor.xRatio <= 0.5) {
+    style.left = `${(anchor.xRatio * 100).toFixed(3)}%`;
+  } else {
+    style.right = `${((1 - anchor.xRatio) * 100).toFixed(3)}%`;
+  }
+  if (anchor.yRatio <= 0.7) {
+    style.top = `${((anchor.yRatio + anchor.hRatio) * 100).toFixed(3)}%`;
+    style.marginTop = gap;
+  } else {
+    style.bottom = `${((1 - anchor.yRatio) * 100).toFixed(3)}%`;
+    style.marginBottom = gap;
+  }
+  return style;
 }
 
 /** 원문(arXiv abs 또는 openAccess URL) 링크 — 있으면. */
@@ -58,13 +78,11 @@ const btnStyle: React.CSSProperties = {
 };
 
 export function CitationPopover({ state, onClose }: { state: PopoverState; onClose: () => void }) {
-  const pos = place(state.anchor);
   const shell: React.CSSProperties = {
-    position: "fixed",
-    left: pos.left,
-    top: pos.top,
-    zIndex: 2147483000, // 뷰어 위 — 팁/하이라이트 레이어보다 위
-    width: Math.min(CARD_W, (typeof window !== "undefined" ? window.innerWidth : 1024) - 24),
+    ...placeInPage(state.anchor),
+    zIndex: 2147483000, // 페이지 오버레이 위 — 링크 레이어(z=4)·하이라이트보다 위
+    width: CARD_W,
+    maxWidth: "92%", // 좁은 페이지 폭에서도 오버레이 밖으로 크게 넘치지 않게
     maxHeight: "60vh",
     overflowY: "auto",
     background: "rgba(12,16,32,0.98)",
@@ -75,6 +93,7 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
     padding: 14,
     boxSizing: "border-box",
     fontSize: 13,
+    pointerEvents: "auto", // 오버레이 슬롯은 pointer-events:none — 팝오버는 클릭 받아야 함
   };
 
   const closeBtn = (
