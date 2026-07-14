@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { s2ByArxivId, s2MatchByTitle, toPaperMeta, s2CitationContexts } from "@/ingest/semantic-scholar";
+import {
+  s2ByArxivId,
+  s2MatchByTitle,
+  toPaperMeta,
+  s2CitationContexts,
+  toReferenceItem,
+  histogramFromYears,
+} from "@/ingest/semantic-scholar";
 
 const S2_PAPER = {
   paperId: "abc123",
@@ -24,7 +31,7 @@ describe("s2ByArxivId", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(S2_PAPER))));
     const meta = await s2ByArxivId("1706.03762");
     expect(meta?.title).toBe("Attention Is All You Need");
-    expect(meta?.authors[0]).toEqual({ name: "Ashish Vaswani", affiliation: "Google Brain" });
+    expect(meta?.authors[0]).toEqual({ name: "Ashish Vaswani", affiliation: "Google Brain", authorId: null });
   });
 
   it("404면 null", async () => {
@@ -63,7 +70,7 @@ describe("toPaperMeta", () => {
 
   it("name 없는 저자는 걸러낸다", () => {
     const meta = toPaperMeta({ paperId: "x", title: "T", authors: [{ name: null }, { name: "Kim", affiliations: [] }] });
-    expect(meta?.authors).toEqual([{ name: "Kim", affiliation: null }]);
+    expect(meta?.authors).toEqual([{ name: "Kim", affiliation: null, authorId: null }]);
   });
 });
 
@@ -146,5 +153,50 @@ describe("s2CitationContexts", () => {
     const items = await s2CitationContexts("abc123", 10);
     expect(items[0].citingS2Id).toBeNull();
     expect(items[0].citingArxivId).toBeNull();
+  });
+});
+
+describe("toPaperMeta — 계량·tldr·doi·authorId 확장 (§2.1·§2.2)", () => {
+  it("toPaperMeta가 계량·tldr·doi·openAccessPdf·authorId를 매핑한다 (§2.1·§2.2)", () => {
+    const meta = toPaperMeta({
+      paperId: "s2x", title: "T", citationCount: 120000, influentialCitationCount: 9000,
+      referenceCount: 40, fieldsOfStudy: ["Computer Science"], tldr: { text: "한줄" },
+      externalIds: { ArXiv: "1706.03762", DOI: "10.1/x" }, openAccessPdf: { url: "https://x/pdf" },
+      authors: [{ authorId: "1741101", name: "Ashish Vaswani", affiliations: [] }],
+    })!;
+    expect(meta.citationCount).toBe(120000);
+    expect(meta.tldr).toBe("한줄");
+    expect(meta.doi).toBe("10.1/x");
+    expect(meta.openAccessPdfUrl).toBe("https://x/pdf");
+    expect(meta.authors[0].authorId).toBe("1741101");
+  });
+
+  it("toPaperMeta는 계량 부재 시 null·빈 배열로 안전하다", () => {
+    const meta = toPaperMeta({ paperId: "a", title: "T" })!;
+    expect(meta.citationCount).toBeNull();
+    expect(meta.fieldsOfStudy).toEqual([]);
+    expect(meta.authors).toEqual([]);
+  });
+});
+
+describe("toReferenceItem — cited 실체 매핑 (§2.3)", () => {
+  it("toReferenceItem이 cited 실체 필드를 매핑한다 (§2.3)", () => {
+    const r = toReferenceItem({
+      intents: ["methodology"], isInfluential: true,
+      citedPaper: { paperId: "p1", title: "LayerNorm", year: 2016, citationCount: 30000,
+        authors: [{ name: "A" }, { name: "B" }, { name: "C" }, { name: "D" }],
+        openAccessPdf: { url: "https://oa/p1" }, externalIds: { ArXiv: "1607.06450", DOI: "10.2/y" } },
+    })!;
+    expect(r.citedTitle).toBe("LayerNorm");
+    expect(r.citedYear).toBe(2016);
+    expect(r.citedAuthors).toEqual(["A", "B", "C"]); // 표시용 상위 3인
+    expect(r.citedCitationCount).toBe(30000);
+    expect(r.citedOpenAccessPdfUrl).toBe("https://oa/p1");
+  });
+});
+
+describe("histogramFromYears (§2.4)", () => {
+  it("histogramFromYears가 연도 배열을 {연도:수}로 집계한다 (§2.4)", () => {
+    expect(histogramFromYears([2018, 2019, 2019, null, 2019])).toEqual({ "2018": 1, "2019": 3 });
   });
 });

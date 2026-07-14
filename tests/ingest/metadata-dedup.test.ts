@@ -9,6 +9,8 @@ import type { PaperMeta } from "@/ingest/semantic-scholar";
 const META: PaperMeta = {
   s2Id: "s2-tr", title: "Attention Is All You Need", abstract: "a", venue: "NeurIPS",
   publicationDate: "2017-06-12", arxivId: "1706.03762", authors: [],
+  citationCount: null, influentialCitationCount: null, referenceCount: null,
+  fieldsOfStudy: [], tldr: null, doi: null, openAccessPdfUrl: null,
 };
 
 function stepsResolving(meta: PaperMeta | null) {

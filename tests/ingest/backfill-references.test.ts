@@ -9,7 +9,8 @@ describe("backfillMissingReferences (일회성·idempotent — 잡 큐 밖: 위�
     const db = await createTestDb();
     const [gpt3] = await db.insert(papers).values({ title: "GPT-3", s2Id: "s2-gpt3" }).returning();
     const [tr] = await db.insert(papers).values({ title: "Transformer", arxivId: "1706.03762" }).returning();
-    const fetchRefs = vi.fn(async () => [{ citedS2Id: null, citedArxivId: "1706.03762", intent: "methodology", intents: ["methodology"], isInfluential: false }]);
+    const fetchRefs = vi.fn(async () => [{ citedS2Id: null, citedArxivId: "1706.03762", intent: "methodology", intents: ["methodology"], isInfluential: false,
+      citedTitle: null, citedYear: null, citedAuthors: [], citedCitationCount: null, citedOpenAccessPdfUrl: null, citedDoi: null }]);
     // citations(1급 진실)를 미리 시드해야 rebuildEdgesForPaper가 엣지를 생성한다 (§2.7)
     await db.insert(citations).values({
       citingId: gpt3.id, citedId: tr.id, tier: "load", grade: 3, origin: "local", status: "auto", signals: {},

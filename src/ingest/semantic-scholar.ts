@@ -1,5 +1,6 @@
 const S2_BASE = "https://api.semanticscholar.org/graph/v1";
-const FIELDS = "title,abstract,venue,publicationDate,externalIds,authors.name,authors.affiliations";
+const FIELDS =
+  "title,abstract,venue,publicationDate,externalIds,authors.authorId,authors.name,authors.affiliations,citationCount,influentialCitationCount,referenceCount,fieldsOfStudy,tldr,openAccessPdf";
 
 export type PaperMeta = {
   s2Id: string;
@@ -8,7 +9,15 @@ export type PaperMeta = {
   venue: string | null;
   publicationDate: string | null;
   arxivId: string | null;
-  authors: { name: string; affiliation: string | null }[];
+  // §2.1 계량 — null=미수확
+  citationCount: number | null;
+  influentialCitationCount: number | null;
+  referenceCount: number | null;
+  fieldsOfStudy: string[];
+  tldr: string | null;
+  doi: string | null;
+  openAccessPdfUrl: string | null;
+  authors: { name: string; affiliation: string | null; authorId: string | null }[];
 };
 
 export function toPaperMeta(raw: any): PaperMeta | null {
@@ -20,11 +29,19 @@ export function toPaperMeta(raw: any): PaperMeta | null {
     venue: raw.venue || null,
     publicationDate: raw.publicationDate ?? null,
     arxivId: raw.externalIds?.ArXiv ?? null,
+    citationCount: raw.citationCount ?? null,
+    influentialCitationCount: raw.influentialCitationCount ?? null,
+    referenceCount: raw.referenceCount ?? null,
+    fieldsOfStudy: Array.isArray(raw.fieldsOfStudy) ? raw.fieldsOfStudy : [],
+    tldr: raw.tldr?.text ?? null,
+    doi: raw.externalIds?.DOI ?? null,
+    openAccessPdfUrl: raw.openAccessPdf?.url ?? null,
     authors: (raw.authors ?? [])
       .filter((a: any) => a?.name)
       .map((a: any) => ({
         name: a.name,
         affiliation: a.affiliations?.[0] ?? null,
+        authorId: a.authorId ?? null,
       })),
   };
 }
@@ -68,7 +85,33 @@ export type ReferenceItem = {
   intent: string | null;        // 호환: intents[0]
   intents: string[];            // 배열 전체 보존 (§2.4 — 구현은 첫 값만 취하던 유실 수리)
   isInfluential: boolean;
+  // §2.3 cited 실체 — 코퍼스 밖 스텁(이름·연도·인용수)
+  citedTitle: string | null;
+  citedYear: number | null;
+  citedAuthors: string[];
+  citedCitationCount: number | null;
+  citedOpenAccessPdfUrl: string | null;
+  citedDoi: string | null;
 };
+
+/** references 항목 1건 매핑 — s2References가 사용, 테스트는 이 순수 함수를 직접 찌른다. */
+export function toReferenceItem(r: any): ReferenceItem | null {
+  const cp = r?.citedPaper;
+  if (!cp?.paperId && !cp?.externalIds?.ArXiv) return null;
+  return {
+    citedS2Id: cp.paperId ?? null,
+    citedArxivId: cp.externalIds?.ArXiv ?? null,
+    intent: r.intents?.[0] ?? null,
+    intents: Array.isArray(r.intents) ? r.intents : [],
+    isInfluential: !!r.isInfluential,
+    citedTitle: cp.title ?? null,
+    citedYear: typeof cp.year === "number" ? cp.year : null,
+    citedAuthors: (cp.authors ?? []).map((a: any) => a?.name).filter(Boolean).slice(0, 3),
+    citedCitationCount: cp.citationCount ?? null,
+    citedOpenAccessPdfUrl: cp.openAccessPdf?.url ?? null,
+    citedDoi: cp.externalIds?.DOI ?? null,
+  };
+}
 
 /** 이 논문이 인용한 참고문헌 목록 (그래프 2.0 §3.1 — citation 엣지의 원천).
  * reception(인용자 샘플)과 달리 유한(~수십 개)하고 코퍼스 선배 논문을 확실히 포함한다. */
@@ -76,18 +119,50 @@ export async function s2References(s2Id: string): Promise<ReferenceItem[]> {
   // limit=1000 단일 페이지(페이지네이션 없음) — 그보다 긴 서베이는 꼬리가 잘리지만,
   // 코퍼스 내부 매칭 목적엔 충분하다 (기반 논문 인용은 목록 앞쪽에 몰림).
   const raw = await s2Get(
-    `/paper/${s2Id}/references?fields=intents,isInfluential,citedPaper.paperId,citedPaper.externalIds&limit=1000`,
+    `/paper/${s2Id}/references?fields=intents,isInfluential,citedPaper.paperId,citedPaper.externalIds,citedPaper.title,citedPaper.year,citedPaper.authors,citedPaper.citationCount,citedPaper.openAccessPdf&limit=1000`,
   );
   const data: any[] = raw?.data ?? [];
-  return data
-    .filter((r) => r?.citedPaper?.paperId || r?.citedPaper?.externalIds?.ArXiv)
-    .map((r) => ({
-      citedS2Id: r.citedPaper?.paperId ?? null,
-      citedArxivId: r.citedPaper?.externalIds?.ArXiv ?? null,
-      intent: r.intents?.[0] ?? null,
-      intents: Array.isArray(r.intents) ? r.intents : [],
-      isInfluential: !!r.isInfluential,
-    }));
+  return data.map(toReferenceItem).filter((r): r is ReferenceItem => r !== null);
+}
+
+/** 연도 배열 → {연도: 수} (null·비수치 제외). 순수 — 페이지네이션 루프와 분리해 TDD. */
+export function histogramFromYears(years: (number | null | undefined)[]): Record<string, number> {
+  const h: Record<string, number> = {};
+  for (const y of years) if (typeof y === "number") h[String(y)] = (h[String(y)] ?? 0) + 1;
+  return h;
+}
+
+/** 인용 유입 연도 수집(§2.4) — offset 페이지네이션, S2 상한(offset+limit≤10000) 준수. */
+export async function s2CitationYears(s2Id: string): Promise<Record<string, number>> {
+  const years: (number | null)[] = [];
+  let offset: number | null = 0;
+  while (offset != null && offset <= 9000) {
+    const raw = await s2Get(
+      `/paper/${s2Id}/citations?fields=citingPaper.year&limit=1000&offset=${offset}`,
+    );
+    for (const c of raw?.data ?? []) years.push(c?.citingPaper?.year ?? null);
+    offset = typeof raw?.next === "number" ? raw.next : null;
+  }
+  return histogramFromYears(years);
+}
+
+export type AuthorDetails = {
+  hIndex: number | null;
+  paperCount: number | null;
+  citationCount: number | null;
+};
+
+export async function s2AuthorDetails(authorId: string): Promise<AuthorDetails | null> {
+  const raw = await s2Get(`/author/${authorId}?fields=hIndex,paperCount,citationCount`);
+  return raw
+    ? { hIndex: raw.hIndex ?? null, paperCount: raw.paperCount ?? null, citationCount: raw.citationCount ?? null }
+    : null;
+}
+
+/** s2ByArxivId와 동형 — Task 6 harvest가 /paper/{s2Id}?fields=FIELDS 소비 예정. */
+export async function s2ById(s2Id: string): Promise<PaperMeta | null> {
+  const raw = await s2Get(`/paper/${s2Id}?fields=${FIELDS}`);
+  return raw ? toPaperMeta(raw) : null;
 }
 
 /** 인용 논문들이 본문에서 이 논문을 언급한 문장(컨텍스트)을 수집한다. 영향력 있는 인용 우선. */
