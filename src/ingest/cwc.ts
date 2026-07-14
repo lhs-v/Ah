@@ -1,0 +1,193 @@
+// 새 CWC(paperswithcode.co — HF 재구축) 연동. semantic-scholar.ts와 동형 책임:
+// 게이트+백오프 cwcGet / 순수 매핑 / API 함수. 스펙 §2 필드만 — 응답의 나머지는 비저장.
+
+import { makeRateGate, retryDelayMs } from "./semantic-scholar";
+
+// ─── 타입 ───────────────────────────────────────────────────────────────────
+
+export type CwcRepo = {
+  url: string; owner: string | null; name: string | null;
+  stars: number | null; isOfficial: boolean; trendingScore: number | null;
+};
+export type CwcArtifact = { kind: string; hfId: string | null; url: string | null; raw: unknown };
+export type CwcRef = { cwcId: string; name: string; slug: string };
+export type CwcPaper = {
+  cwcId: string; arxivId: string | null; title: string; abstract: string | null;
+  tldr: string | null; published: string | null; thumbnailUrl: string | null;
+  trendingScore: number | null; bestRank: number | null; bestMetric: string | null;
+  benchmarkDataset: string | null; semanticScholarId: string | null; urlPdf: string | null;
+  repos: CwcRepo[]; tasks: CwcRef[]; methods: CwcRef[]; artifacts: CwcArtifact[];
+};
+
+export type CwcArea = { cwcId: string; name: string; description: string | null };
+export type CwcTask = {
+  cwcId: string; name: string; slug: string; description: string | null;
+  areaCwcId: string | null; parentCwcId: string | null; level: number; cwcPaperCount: number | null;
+};
+export type CwcMethod = {
+  cwcId: string; name: string; slug: string; fullName: string | null; description: string | null;
+  areaCwcId: string | null; introducedYear: number | null; sourcePaperArxivId: string | null;
+  codeSnippetUrl: string | null; imageUrl: string | null;
+};
+
+// ─── 유틸 ───────────────────────────────────────────────────────────────────
+
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+// ─── 순수 매핑 함수 ──────────────────────────────────────────────────────────
+
+/** hf_models/hf_datasets/hf_spaces(07-15 실측 최상위 키) → 아티팩트.
+ * 항목이 문자열이든 객체든 수용. */
+export function toCwcArtifacts(raw: any): CwcArtifact[] {
+  const out: CwcArtifact[] = [];
+  const push = (xs: unknown, kind: string) => {
+    if (!Array.isArray(xs)) return;
+    for (const a of xs) {
+      const hfId =
+        typeof a === "string" ? a : (a?.id ?? a?.hf_id ?? a?.name ?? a?.repo_id ?? null);
+      const url =
+        typeof a === "object" && a !== null && a?.url
+          ? a.url
+          : hfId
+            ? `https://huggingface.co/${kind === "dataset" ? "datasets/" : kind === "space" ? "spaces/" : ""}${hfId}`
+            : null;
+      out.push({ kind, hfId, url, raw: a });
+    }
+  };
+  push(raw?.hf_models, "model");
+  push(raw?.hf_datasets, "dataset");
+  push(raw?.hf_spaces, "space");
+  return out;
+}
+
+export function toCwcPaper(raw: any): CwcPaper | null {
+  if (!raw?.id || !raw?.title) return null;
+  const repos: CwcRepo[] = (raw.repositories ?? [])
+    .filter((r: any) => r?.url)
+    .map((r: any) => ({
+      url: r.url,
+      owner: r.owner ?? null,
+      name: r.name ?? null,
+      stars: num(r.num_stars),
+      isOfficial: !!r.is_official,
+      trendingScore: num(r.trending_score),
+    }));
+  const refs = (xs: any[]): CwcRef[] =>
+    (xs ?? []).filter((t: any) => t?.id && t?.slug).map((t: any) => ({
+      cwcId: String(t.id),
+      name: t.name ?? t.slug,
+      slug: t.slug,
+    }));
+  return {
+    cwcId: String(raw.id),
+    arxivId: raw.arxiv_id ?? null,
+    title: raw.title,
+    abstract: raw.abstract ?? null,
+    tldr: raw.tldr ?? null,
+    published: raw.published ?? null,
+    thumbnailUrl: raw.thumbnail_url ?? null,
+    trendingScore: num(raw.trending_score),
+    bestRank: num(raw.best_rank),
+    bestMetric: raw.best_metric ?? null,
+    benchmarkDataset: raw.dataset_name ?? raw.dataset_slug ?? null,
+    semanticScholarId: raw.semantic_scholar_id ?? null,
+    urlPdf: raw.url_pdf ?? null,
+    repos,
+    tasks: refs(raw.tasks),
+    methods: refs(raw.methods),
+    artifacts: toCwcArtifacts(raw),
+  };
+}
+
+export function toCwcTaxonomy(raw: any): { areas: CwcArea[]; tasks: CwcTask[] } {
+  const areas: CwcArea[] = [];
+  const tasks: CwcTask[] = [];
+  for (const a of raw?.results ?? []) {
+    if (!a?.id || !a?.name) continue;
+    areas.push({ cwcId: String(a.id), name: a.name, description: a.description ?? null });
+    for (const t of a.tasks ?? []) {
+      if (!t?.id || !t?.slug) continue;
+      tasks.push({
+        cwcId: String(t.id),
+        name: t.name ?? t.slug,
+        slug: t.slug,
+        description: t.description ?? null,
+        areaCwcId: t.area_id != null ? String(t.area_id) : String(a.id),
+        parentCwcId: t.parent_id != null ? String(t.parent_id) : null,
+        level: typeof t.level === "number" ? t.level : 0,
+        cwcPaperCount: typeof t.paper_count === "number" ? t.paper_count : null,
+      });
+    }
+  }
+  return { areas, tasks };
+}
+
+export function arxivIdFromSourceUrl(sourceUrl: string | null | undefined): string | null {
+  const m = sourceUrl?.match(/^\/paper\/(\d{4}\.\d{4,5})(v\d+)?$/);
+  return m ? m[1] : null;
+}
+
+export function toCwcMethod(raw: any): CwcMethod | null {
+  if (!raw?.id || !raw?.slug) return null;
+  return {
+    cwcId: String(raw.id),
+    name: raw.name ?? raw.slug,
+    slug: raw.slug,
+    fullName: raw.full_name ?? null,
+    description: raw.description ?? null,
+    areaCwcId: raw.area_id != null ? String(raw.area_id) : null,
+    introducedYear: typeof raw.introduced_year === "number" ? raw.introduced_year : null,
+    sourcePaperArxivId: arxivIdFromSourceUrl(raw.source_url),
+    codeSnippetUrl: raw.code_snippet_url ?? null,
+    imageUrl: raw.image_url ?? null,
+  };
+}
+
+// ─── HTTP 게이트 ─────────────────────────────────────────────────────────────
+
+const CWC_BASE = "https://paperswithcode.co/api/v1";
+// 기본 curl UA는 403, 식별 UA는 통과(07-15 실측) — 정직하게 식별한다.
+const CWC_UA = "PaperWiki/0.1 (personal research library)";
+// 문서화된 리밋 없음 — 예의상 ~3rps + 429/5xx 백오프(S2 곡선 재사용).
+const cwcGate = makeRateGate(350);
+const CWC_MAX_RETRIES = 5;
+
+async function cwcGet(path: string): Promise<any | null> {
+  for (let attempt = 0; ; attempt++) {
+    await cwcGate();
+    const res = await fetch(`${CWC_BASE}${path}`, { headers: { "User-Agent": CWC_UA } });
+    if (res.ok) return res.json();
+    if (res.status === 404) return null;
+    const body = await res.text().catch(() => "");
+    if ((res.status === 429 || res.status >= 500) && attempt < CWC_MAX_RETRIES) {
+      await new Promise((r) => setTimeout(r, retryDelayMs(attempt)));
+      continue;
+    }
+    throw new Error(`CWC ${res.status}: ${body.slice(0, 200)}`);
+  }
+}
+
+// ─── API 함수 ────────────────────────────────────────────────────────────────
+
+export async function cwcPaperByArxiv(arxivId: string): Promise<CwcPaper | null> {
+  const raw = await cwcGet(`/papers/arxiv/${encodeURIComponent(arxivId)}?include_resources=true`);
+  return raw ? toCwcPaper(raw) : null;
+}
+
+export async function cwcAreasWithTasks(): Promise<{ areas: CwcArea[]; tasks: CwcTask[] }> {
+  const raw = await cwcGet(`/areas/with-tasks/`);
+  return toCwcTaxonomy(raw ?? {});
+}
+
+export async function cwcMethodsPage(
+  page: number,
+): Promise<{ methods: CwcMethod[]; nextPage: number | null }> {
+  const raw = await cwcGet(`/methods/?page=${page}&page_size=100`);
+  const methods = ((raw?.results ?? []) as any[])
+    .map(toCwcMethod)
+    .filter((m): m is CwcMethod => m !== null);
+  return {
+    methods,
+    nextPage: typeof raw?.next_page === "number" ? raw.next_page : null,
+  };
+}
