@@ -17,7 +17,9 @@
 | B | `2026-07-10-plan-b-milestone-proposals.md` | 이정표 제안 시스템: 사전 필터→LLM 판정(promote/demote/add)→승인/거절, 평가 런(auto ready+5·인제스트 유휴 게이트/manual), /milestones 인박스, 라이브러리 ★·배지 | 구현 완료 |
 | C-3 | `2026-07-12-plan-c3-growth-rings.md` | 성장 나이테 지도: 방사형 재구현(반지름=시간 등면적·각도=군집·hue=분야), 개념 버블·이정표 나선 등뼈, 클릭 시 계보 3방향 동시 점화(조상 금·후손 청록·동시대 밴드)+4악장 안무·흐름 대시(A안), edge_insights(0007)+LLM 영향 인사이트 온디맨드, 전역 도구(검색·연대 브러시·범례 필터·재정렬·성장칩), graph2-client/view2 제거 | 구현 완료 |
 | D-1 | `2026-07-13-plan-d1-citation-pipeline.md` | 결정론 인용 파이프라인: 3층 키 탐지(arXiv→제목 지문→퍼지 국소화)·2티어(하중/명목)+삼각형 할인·citations 1급 진실(0008)·대사 인박스(/reconcile, 거절 영구 억제)·S2 신호 백필(intents·isInfluential)·rebuild=빌드+전 논문 edges 재파생. 잉크 3.1: 시간 존중 라우팅·6분절 테이퍼·등급 α·시대 띠 통일 문법·연도 눈금 3층·호버 0악장·드래그 링 슬라이드·계보 신호 뱃지. 스펙 `2026-07-13-citation-wiki-redesign.md` §1~5·§8 | 구현 완료 |
-| D-2 | plan-d2-wiki-2.0 (미작성 — **다음 플랜**) | 위키 2.0: mentions 적립→N편 승격(개념=뷰), 임베딩 해소, lane→topic→concept 계층, Claude 루틴 lint·needsLlm 큐 소진, 저자 Top10(전역+분야별, S2 authorId 정규화), 위키 index 재구성 — 스펙 §4·§6·§7 | 대기 |
+| D-2a | `2026-07-14-plan-d2a-harvest-entities.md` | 수확·실체: 0009/0010(계량 9컬럼·references 실체 6컬럼·저자 s2AuthorId 정체성), S2 수확 확장(tldr·oa·연도 히스토그램·authorId), resolveAuthor(분열 해소), 배치 수확 /api/harvest(멱등·재개·paceMs 노브), 노드 스케일=실제 인용수 log, 계량 노출(홈·상세·수용 곡선), /authors Top10, 무필드 레인=이웃 다수결. 스펙 `2026-07-14-d2-harvest-collect-wiki2.md` §2 | 구현 완료 (수확 운영 진행 중 — 아래 노트) |
+| D-2b | `2026-07-14-plan-d2b-collect-viewer.md` | 확장 루프·뷰어 2.0 1군: 참고문헌 3상태 탭·collectPaper·fetch_pdf URL 폴백·빈틈 패널·textmap 포팅·인용 팝오버(티어 뱃지+실체 카드+수집)·Figure 호버 미리보기·/graph?focus= — 스펙 §3·§5.1 | **다음 플랜** (작성됨) |
+| D-2c | plan-d2c-wiki-2.0 (미작성) | 위키 2.0: mentions 적립→N편 승격(개념=뷰), 임베딩 해소, lane→topic→concept 계층, Claude 루틴(lint·needsLlm 76건·계량 주기 갱신), 인사이트 부활(증거 기반), 피인용 하이라이트, 위키 index 재구성 — 스펙 §6·§7·§8·§3.5 2군 | 대기 |
 | 5 | plan-5-sharing (미작성) | Auth.js Google 로그인 + 초대 화이트리스트, Cloudflare Tunnel 공유, 하이라이트 작성자 구분 | 대기 |
 
 플랜 2~5는 직전 플랜 완료 후 그 시점의 코드베이스를 기준으로 작성한다.
@@ -177,9 +179,19 @@
 ## 플랜 D-1 이후 백로그 (2026-07-14)
 
 **운영 후속:**
-- **S2 429 잔여 4편 재수집**: Genie·Llama 2·The Illusion of Thinking·YOLO가 refetch 2회 모두 429로
-  stale(07-11 수집분, intents/isInfluential 미백필 — 인용 신원은 로컬 탐지로 정상, tier 신호만 기본값 폴백).
-  키 스로틀 해제 후 `node scripts/refetch-references.mjs` 재실행(멱등) + `POST /api/citations/rebuild`.
+- ~~**S2 429 잔여 4편 재수집**~~ (**D-2a 수확 운영으로 대체 07-14** — 아래 "D-2a 수확 운영 노트" 절차가
+  전편을 덮는다. 원문:) Genie·Llama 2·The Illusion of Thinking·YOLO가 refetch 2회 모두 429로 stale.
+
+## D-2a 수확 운영 노트 (2026-07-14 — 병합 시점 진행 중)
+
+수확(§2.5)은 **멱등·재개 가능**: 실패한 논문은 s2FetchedAt=null로 남아 재호출 시 최우선 처리.
+병합 시점 상태: **3/96 수확 완료** — S2 키가 초기 무페이싱 폭주(수정 전) 여파로 징벌성 쿨다운
+(단일 요청도 429, 키/무키 동일). 재개 절차:
+1. dev 서버 기동 후 `POST /api/citations... /api/harvest {"limit":4,"paceMs":3000}` 를 remaining≤1까지 반복
+   (429 다발 시 paceMs 5000·간격 확대. storage/harvest-run.log 전례 참고).
+2. 완료 후: `POST /api/harvest {"authors":true}` (Top 저자 hIndex 패스) → `POST /api/citations/rebuild`
+   (새 refs 신호로 티어 재계산) → 검증 SQL(플랜 D-2a Task 7).
+3. 주기 갱신은 D-2c의 Claude 크론 루틴이 이 엔드포인트를 주 1회 호출하는 형태로 정착 예정.
 - **대사 인박스 잔여 ~25건 트리아지(사용자)**: 지배 오탐 모드 = 피인용 1저자 성이 이웃 유사 항목의
   공저자로 등장(Llama 2 vs LLaMA, Qwen 형제 리포트) + 일반 스템이 70% 통과. 수동 처리 규모로 수렴됐으나
   더 조이려면 항목 선두 성(entry-leading) 요구 또는 특이 토큰 가중 — 인박스가 다시 불어나면 착수.
