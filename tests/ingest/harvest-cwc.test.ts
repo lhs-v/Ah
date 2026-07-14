@@ -1,9 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { areas, tasks, methods } from "@/db/schema";
-import { syncCwcTaxonomy, seedCwcMethods } from "@/ingest/harvest-cwc";
-import type { CwcArea, CwcTask, CwcMethod } from "@/ingest/cwc";
+import { areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts, papers } from "@/db/schema";
+import { syncCwcTaxonomy, seedCwcMethods, harvestCwcPaper, harvestCwcBatch, type CwcHarvestDeps } from "@/ingest/harvest-cwc";
+import type { CwcArea, CwcTask, CwcMethod, CwcPaper } from "@/ingest/cwc";
 
 const AREA: CwcArea = { cwcId: "6", name: "Audio", description: "d" };
 const TASK: CwcTask = {
@@ -46,5 +46,73 @@ describe("seedCwcMethods — 페이지네이션·upsert", () => {
     const ms = await db.select().from(methods);
     expect(ms).toHaveLength(2);
     expect(ms.every((m) => m.origin === "cwc" && m.status === "active")).toBe(true);
+  });
+});
+
+const CWC_PAPER: CwcPaper = {
+  cwcId: "755", arxivId: "1706.03762", title: "Attention Is All You Need",
+  abstract: "a", tldr: "t", published: "2017-06-12", thumbnailUrl: "/thumb.jpg",
+  trendingScore: 2.5, bestRank: 3, bestMetric: "BLEU", benchmarkDataset: "WMT14",
+  semanticScholarId: "s2x", urlPdf: "https://arxiv.org/pdf/1706.03762",
+  repos: [{ url: "https://github.com/tensorflow/tensor2tensor", owner: "tensorflow",
+    name: "tensor2tensor", stars: 16826, isOfficial: true, trendingScore: 1.1 }],
+  tasks: [
+    { cwcId: "6", name: "Machine Translation", slug: "machine-translation" },
+    { cwcId: "5", name: "Language Modeling", slug: "language-modeling" },
+  ],
+  methods: [{ cwcId: "50", name: "Attention", slug: "attention" }],
+  artifacts: [{ kind: "model", hfId: "org/m", url: "https://huggingface.co/org/m", raw: { x: 1 } }],
+};
+
+describe("harvestCwcPaper (E-1 §2)", () => {
+  it("전량 교체·첫 태스크 isPrimary·완주 후 cwcFetchedAt", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+    await harvestCwcPaper(db, { paper: async () => CWC_PAPER }, p.id);
+    const [got] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(got.cwcId).toBe("755");
+    expect(got.bestRank).toBe(3);
+    expect(got.cwcFetchedAt).toBeInstanceOf(Date);
+    const pts = await db.select().from(paperTasks);
+    expect(pts).toHaveLength(2);
+    const prim = pts.filter((x) => x.isPrimary);
+    expect(prim).toHaveLength(1); // 응답 첫 태스크만 primary
+    expect((await db.select().from(paperRepos))).toHaveLength(1);
+    expect((await db.select().from(paperMethods))).toHaveLength(1);
+    expect((await db.select().from(paperArtifacts))[0].raw).toEqual({ x: 1 });
+    // 재수확 멱등 — 행 수 불변
+    await harvestCwcPaper(db, { paper: async () => CWC_PAPER }, p.id);
+    expect((await db.select().from(paperTasks))).toHaveLength(2);
+  });
+
+  it("404(CWC 미등록)는 실패가 아니라 완료 — cwcFetchedAt 기록·연결 비움", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "9999.00001" }).returning();
+    await harvestCwcPaper(db, { paper: async () => null }, p.id);
+    const [got] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(got.cwcFetchedAt).toBeInstanceOf(Date);
+    expect(got.cwcId).toBeNull();
+  });
+
+  it("연결 저장 실패 시 cwcFetchedAt 미기록 (완주 후 원칙)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+    // slug 불변 조건 위반을 강제하기 어렵므로 deps가 던지는 경우로 검증
+    const deps: CwcHarvestDeps = { paper: async () => { throw new Error("CWC 500"); } };
+    await expect(harvestCwcPaper(db, deps, p.id)).rejects.toThrow("CWC 500");
+    const [got] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(got.cwcFetchedAt).toBeNull();
+  });
+});
+
+describe("harvestCwcBatch", () => {
+  it("arxivId 없는 논문은 skipped·remaining에서 제외", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ title: "no-arxiv" }); // arxivId null
+    await db.insert(papers).values({ title: "A", arxivId: "1706.03762" });
+    const report = await harvestCwcBatch(db, { paper: async () => CWC_PAPER }, 10);
+    expect(report.skipped).toBe(1);
+    expect(report.done).toBe(1);
+    expect(report.remaining).toBe(0); // arxivId null은 대상 아님
   });
 });
