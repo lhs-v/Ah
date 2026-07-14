@@ -109,7 +109,55 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     conceptLane.set(concept, best?.[0] ?? OTHER_LANE);
   }
 
-  // 2패스: fields 없는 논문은 자기 페이지가 링크한 승격 개념들의 레인 다수결 (기타 블랙홀 방지)
+  // 2패스: fields 없는 논문 레인 추정
+  // [A] semantic 이웃 다수결 (§2.1 이탈 승인):
+  //   fieldsOfStudy는 'Computer Science' 수준으로 조야(실측) — 저장·표시 전용, 레인은 semantic 이웃 다수결(§2.1 이탈 승인)
+  //   edgeRows(type==="semantic")에서 해당 논문의 이웃을 weight 내림차순 상위 5 선정.
+  //   이웃들의 paperLane(1패스 결과, null 제외) 최빈값 — 동률이면 해당 레인 이웃 weight 합이 큰 쪽.
+  // [B] 개념 다수결 — wiki 동결(D-2c까지) 중이라 항상 공집합이지만 로직 보존(D-2c가 채운다).
+  // [C] null → OTHER_LANE 폴백 (노드 조립 단계에서 처리).
+
+  // semantic 이웃 인덱스 구축: paperId → [{neighborId, weight}]
+  const semanticNeighbors = new Map<string, { neighborId: string; weight: number }[]>();
+  for (const e of edgeRows) {
+    if (e.type !== "semantic") continue;
+    // edges는 무방향(srcId·dstId 중 어느 쪽이 X든 이웃은 반대편)
+    const addNeighbor = (paperId: string, neighborId: string) => {
+      const arr = semanticNeighbors.get(paperId) ?? [];
+      arr.push({ neighborId, weight: e.weight });
+      semanticNeighbors.set(paperId, arr);
+    };
+    addNeighbor(e.srcId, e.dstId);
+    addNeighbor(e.dstId, e.srcId);
+  }
+
+  // [A] semantic 이웃 다수결
+  for (const p of paperRows) {
+    if (paperLane.get(p.id)) continue; // 1패스에서 이미 결정
+    const neighbors = (semanticNeighbors.get(p.id) ?? [])
+      .sort((a, b) => b.weight - a.weight)
+      .slice(0, 5); // weight 내림차순 상위 5
+    if (neighbors.length === 0) continue;
+
+    const counts = new Map<Lane, number>();
+    const weightSums = new Map<Lane, number>();
+    for (const { neighborId, weight } of neighbors) {
+      const lane = paperLane.get(neighborId);
+      if (!lane) continue; // 1패스 null 이웃은 제외
+      counts.set(lane, (counts.get(lane) ?? 0) + 1);
+      weightSums.set(lane, (weightSums.get(lane) ?? 0) + weight);
+    }
+    if (counts.size === 0) continue;
+
+    // 최빈값 선택, 동률이면 weight 합 큰 쪽
+    const best = [...counts.entries()].sort((a, b) => {
+      if (b[1] !== a[1]) return b[1] - a[1]; // 빈도 내림차순
+      return (weightSums.get(b[0]) ?? 0) - (weightSums.get(a[0]) ?? 0); // 동률 → weight 합
+    })[0];
+    paperLane.set(p.id, best?.[0] ?? null);
+  }
+
+  // [B] 개념 다수결 — D-2c까지 잔존(wiki 동결 중이라 항상 공집합이지만 삭제 금지)
   const promotedSet = new Set(promoted.map(([c]) => c));
   const paperConcepts = new Map<string, string[]>();
   for (const l of links) {

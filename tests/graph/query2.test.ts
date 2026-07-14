@@ -121,6 +121,56 @@ describe("loadGraph2", () => {
     expect(link.grade).toBe(0);
   });
 
+  it("무필드 논문 레인 = semantic 이웃 top-5 다수결 (기타 블랙홀 해소)", async () => {
+    const db = await createTestDb();
+    // 레인 확정 이웃 3편: NLP·LLM 2편(weight 70·50), Vision 1편(weight 80)
+    const [nlp1] = await db.insert(papers).values({ title: "NLP1", fields: ["LLM"], publicationDate: "2020-01" }).returning();
+    const [nlp2] = await db.insert(papers).values({ title: "NLP2", fields: ["LLM"], publicationDate: "2020-01" }).returning();
+    const [vis1] = await db.insert(papers).values({ title: "Vis1", fields: ["Vision"], publicationDate: "2020-01" }).returning();
+    // 무필드 논문 X — semantic 이웃 다수결로 NLP·LLM 획득
+    const [x] = await db.insert(papers).values({ title: "X", publicationDate: "2021-01" }).returning();
+    const mkPair = (a: string, b: string): [string, string] => a <= b ? [a, b] : [b, a];
+    const [p1, q1] = mkPair(x.id, nlp1.id);
+    const [p2, q2] = mkPair(x.id, nlp2.id);
+    const [p3, q3] = mkPair(x.id, vis1.id);
+    await db.insert(edges).values([
+      { srcId: p1, dstId: q1, type: "semantic", weight: 70 },
+      { srcId: p2, dstId: q2, type: "semantic", weight: 50 },
+      { srcId: p3, dstId: q3, type: "semantic", weight: 80 },
+    ]);
+    const g = await loadGraph2(db);
+    const xNode = g.nodes.find((n) => n.id === x.id)!;
+    // NLP·LLM 이웃 2편(최빈) vs Vision 1편 → NLP·LLM 승리(빈도 우선)
+    expect(xNode.lane).toBe("NLP·LLM");
+  });
+
+  it("무필드 논문 레인 동률 시 weight 합 큰 쪽 선택", async () => {
+    const db = await createTestDb();
+    // NLP·LLM 1편(weight 60), Vision 1편(weight 90) → 동률이므로 weight 합 큰 Vision 승리
+    const [nlp1] = await db.insert(papers).values({ title: "NLP1", fields: ["LLM"], publicationDate: "2020-01" }).returning();
+    const [vis1] = await db.insert(papers).values({ title: "Vis1", fields: ["Vision"], publicationDate: "2020-01" }).returning();
+    const [x] = await db.insert(papers).values({ title: "X", publicationDate: "2021-01" }).returning();
+    const mkPair = (a: string, b: string): [string, string] => a <= b ? [a, b] : [b, a];
+    const [p1, q1] = mkPair(x.id, nlp1.id);
+    const [p2, q2] = mkPair(x.id, vis1.id);
+    await db.insert(edges).values([
+      { srcId: p1, dstId: q1, type: "semantic", weight: 60 },
+      { srcId: p2, dstId: q2, type: "semantic", weight: 90 },
+    ]);
+    const g = await loadGraph2(db);
+    const xNode = g.nodes.find((n) => n.id === x.id)!;
+    expect(xNode.lane).toBe("Vision");
+  });
+
+  it("semantic 이웃이 없으면 기존 폴백(개념 다수결→null→OTHER_LANE) 유지", async () => {
+    const db = await createTestDb();
+    // 무필드·무이웃 논문 → OTHER_LANE
+    const [x] = await db.insert(papers).values({ title: "Orphan", publicationDate: "2021-01" }).returning();
+    const g = await loadGraph2(db);
+    const xNode = g.nodes.find((n) => n.id === x.id)!;
+    expect(xNode.lane).toBe("기타");
+  });
+
   it("semantic·wiki 엣지는 타입 그대로 무방향 통과한다", async () => {
     const db = await createTestDb();
     const [a] = await db.insert(papers).values({ title: "A", publicationDate: "2020-01", fields: ["LLM"] }).returning();
