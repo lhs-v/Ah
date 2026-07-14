@@ -23,8 +23,8 @@
 
 - **브랜치**: plan-d2r-library-reader(검수 중 — 병합 대기). master = D-2u까지.
 - **테스트 473 · tsc 클린.**
-- **수확(S2)**: 완전 3 + 부분(계량만) 14 / 96. 키가 장기 스로틀 상태 — 분단위 페이싱 실험 진행 중,
-  내일 09시(쿼터 리셋 추정) 재시도 예정. 재개 절차: `POST /api/harvest {"limit":N,"paceMs":M}` 를
+- **수확(S2)**: 완전 3 + 부분(계량만) 14 / 96. 키가 장기 스로틀 상태 — 60초 간격 프로브도 2/10(07-14 21:36),
+  분단위 페이싱 무효 확인. 07-15 09시(쿼터 리셋 추정) 재시도. 재개 절차: `POST /api/harvest {"limit":N,"paceMs":M}` 를
   remaining≤1까지 → `{"authors":true}` → `POST /api/citations/rebuild` → 검증 SQL(archive/plans D-2a Task 7).
   수확은 멱등(fetchedAt 완주 후 기록)이라 언제든 이어짐.
 - **동결 중**: 위키 스텝(D-2c에서 "페이지=뷰"로 부활), 이정표 시스템(제안 8건 pending인 채 — 재설계 대기),
