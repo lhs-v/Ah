@@ -34,6 +34,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { buildTextMap, type TextItem, type TextMap } from "@/viewer/textmap";
 import { normalizeFingerprint } from "@/citations/structure";
+import { SHORT_FP } from "@/citations/detect";
 import type { ReferenceRow } from "@/citations/references-view";
 import { CitationPopover, type PopoverState, type PopoverMatch } from "./citation-popover";
 
@@ -59,8 +60,8 @@ export function matchReference(rawEntryText: string, rows: ReferenceRow[]): Refe
   for (const r of rows) {
     if (!r.citedTitle) continue;
     const titleFp = normalizeFingerprint(r.citedTitle);
-    // 아주 짧은 제목 지문은 오탐 위험(§detect SHORT_FP 정신) — 6자 미만 단독 매칭 금지.
-    if (titleFp.length < 6) continue;
+    // detect.ts SHORT_FP와 단일 원천(§2.1 오탐 폭탄 방지) — 짧은/일반 제목은 팝오버에서 식별 불가로 강등.
+    if (titleFp.length < SHORT_FP) continue;
     if (entryFp.includes(titleFp) && titleFp.length > bestLen) {
       best = r;
       bestLen = titleFp.length;

@@ -11,7 +11,7 @@ export type DetectResult =
   | { hit: false }
   | { hit: true; key: "arxiv" | "title" | "fuzzy"; certainty: "certain" | "probable"; at?: number };
 
-const SHORT_FP = 12; // 지문이 이보다 짧으면(예: "nerf") 단독 통과 금지 — 오탐 폭탄 방지(§2.1 실측 근거)
+export const SHORT_FP = 12; // 지문이 이보다 짧으면(예: "nerf") 단독 통과 금지 — 오탐 폭탄 방지(§2.1 실측 근거)
 
 const FUZZY_STEM = 4;    // OCR 중간 왜곡 관용 — 고정 접두사 비교(승인된 이탈). 초안 max(4, len-2)로
                          // 되돌리면 OCR 케이스("Attentlon")가 깨진다. 오탐면 확대는 성+연도 AND
