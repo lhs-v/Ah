@@ -1,8 +1,8 @@
 "use client";
 
-// 뷰어 인용 팝오버의 링크 레이어 (§3.4 Step 1~3).
+// 뷰어 인용 팝오버의 링크 레이어 (§3.4 Step 1~3) + 참조 미리보기 (§3.5 1군 ③, Task 7).
 // 참조 구현 C:\Claude\Pdfreader\js\features\links.js (wireInternalLink·isInReferences·
-// entryForPosition·buildLinkLayer)의 로직 시멘틱을 React/pdfjs-dist(4.4.168)로 포팅.
+// entryForPosition·buildLinkLayer·showRegionPreview)의 로직 시멘틱을 React/pdfjs-dist(4.4.168)로 포팅.
 //
 // 참조 구현과 의도적으로 바꾼 지점(요약 — 상세는 각 함수 주석):
 //  1) 페이지 관찰: 참조 구현은 자체 렌더러의 'page-rendered' 이벤트에 훅했다. 여기선
@@ -17,9 +17,21 @@
 //  4) 매칭: 참조 구현엔 없던 층. 추출 텍스트를 (a) [n] 번호 (b) 제목 지문 포함으로
 //     ReferenceRow에 대응시킨다. references API가 상태·인용수로 재정렬하므로 [n] 인덱스
 //     대응은 신뢰할 수 없다 → 지문 매칭을 1차로, [n]은 보조 힌트로만 쓴다(§Task6 주의).
+//  5) 참조 미리보기(Task 7): 참고문헌 구간이 "아닌" 목적지(Figure/Table/식/섹션)는 320ms
+//     호버 시 목적지 영역을 오프스크린 캔버스에 2x 렌더·크롭(최대 300px)해 dataURL 미니
+//     프리뷰로 표시한다(showRegionPreview 동형). 클릭은 기존 점프 유지. 참조 구현과 바꾼 점:
+//     (a) 참조 구현은 캔버스 노드를 캐시했으나(DOM 재부착) 여기선 React 렌더라 dataURL을
+//         캐시한다(<img src>) — 상한 50 초과 시 clear(라우트 캐시 관례와 동형).
+//     (b) 참조 구현엔 없던 렌더 취소: 호버 중 문서 교체·다음 호버가 겹치면 진행 중 RenderTask를
+//         cancel하고 render().promise reject를 삼킨다(경합 방지).
+//
+// 게이트(Task 7): tsc 클린 · vitest 412 그린 · curl 스모크 논문 상세 200(dev :3000
+// /papers/<id> 2건 200). 캔버스 미니 렌더의 육안 확인(호버 320ms·크롭 위치·마우스 아웃 제거)은
+// 캔버스 수동 E2E 관행대로 사용자 E2E 목록으로 이관 — 여기선 렌더·좌표 산식을 참조 구현과 동형
+// 유지하고 취소 경합만 보강했다.
 
 import { useEffect, useRef, useState } from "react";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { buildTextMap, type TextItem, type TextMap } from "@/viewer/textmap";
 import { normalizeFingerprint } from "@/citations/structure";
 import type { ReferenceRow } from "@/citations/references-view";
@@ -159,12 +171,69 @@ async function resolveDest(pdf: PDFDocumentProxy, dest: string | unknown[]): Pro
   }
 }
 
+// ---------------- 영역 미리보기 렌더 (showRegionPreview 동형) ----------------
+// 미리보기 박스 폭(px) — 참조 구현 boxW=410과 동형(크롭 캔버스 CSS 폭 100%로 축소 표시).
+const PREVIEW_BOX_W = 410;
+// 크롭 최대 높이(CSS px) — 참조 구현 300px. 2x 렌더이므로 픽셀상 600.
+const PREVIEW_MAX_H = 300;
+const PREVIEW_CACHE_CAP = 50; // 라우트 캐시 관례와 동형: 상한 초과 시 clear.
+
+/** dest를 캐시 키로 정규화(참조 구현 showRegionPreview의 key = 문자열 dest 또는 JSON). */
+function destKey(dest: string | unknown[]): string {
+  return typeof dest === "string" ? dest : JSON.stringify(dest);
+}
+
+/** 목적지 페이지를 2x 렌더 후 목적지 y 주변을 크롭해 dataURL 반환(showRegionPreview 렌더부 동형).
+ * 참조 구현과 바꾼 점: 캔버스가 아니라 dataURL을 만든다(React <img>). renderScale·cropH·cropY
+ * 산식은 참조 구현 그대로. onTask로 진행 중 RenderTask를 노출해 호출부가 취소할 수 있게 한다. */
+async function renderRegionDataUrl(
+  page: PDFPageProxy,
+  yRatio: number,
+  onTask: (t: RenderTask | null) => void,
+): Promise<string | null> {
+  const base = page.getViewport({ scale: 1 });
+  const renderScale = (PREVIEW_BOX_W / base.width) * 2; // 2x 선명도(참조 구현 동일)
+  const viewport = page.getViewport({ scale: renderScale });
+  const full = document.createElement("canvas");
+  full.width = Math.ceil(viewport.width);
+  full.height = Math.ceil(viewport.height);
+  const ctx = full.getContext("2d", { alpha: false });
+  if (!ctx) return null;
+  const task = page.render({ canvasContext: ctx, viewport });
+  onTask(task);
+  try {
+    await task.promise; // 취소되면 reject → catch로 흘러 null 반환
+  } catch {
+    return null;
+  } finally {
+    onTask(null);
+  }
+  // 대상 y 주변 크롭(참조 구현 산식: cropH = min(H, 300*2), cropY = yRatio*H - 30 클램프).
+  const cropH = Math.min(full.height, PREVIEW_MAX_H * 2);
+  let cropY = yRatio * full.height - 30;
+  cropY = Math.max(0, Math.min(cropY, full.height - cropH));
+  const crop = document.createElement("canvas");
+  crop.width = full.width;
+  crop.height = cropH;
+  const cctx = crop.getContext("2d");
+  if (!cctx) return null;
+  cctx.drawImage(full, 0, cropY, full.width, cropH, 0, 0, full.width, cropH);
+  return crop.toDataURL("image/png");
+}
+
 // react-pdf-highlighter의 스크롤 컨테이너(.pdfViewer의 부모, overflow:auto)를 wrapper에서 찾는다.
 // 컨테이너 클래스는 CSS 모듈 해시라 이름으로 못 잡으므로 .pdfViewer의 부모로 해석한다.
 function resolveScroller(wrapper: HTMLElement): HTMLElement | null {
   const viewer = wrapper.querySelector<HTMLElement>(".pdfViewer");
   return (viewer?.parentElement as HTMLElement | null) ?? null;
 }
+
+// 호버 미리보기(§3.5 Task 7)의 화면 상태 — 앵커 근처 고정 미니 이미지.
+type PreviewState = {
+  dataUrl: string;
+  pageNum: number;
+  anchor: { left: number; bottom: number; top: number };
+};
 
 // ---------------- 컴포넌트 ----------------
 export function LinkLayer({
@@ -177,12 +246,19 @@ export function LinkLayer({
   references: ReferenceRow[];
 }) {
   const [popover, setPopover] = useState<PopoverState | null>(null);
+  const [preview, setPreview] = useState<PreviewState | null>(null);
   // 페이지별 textmap 캐시 · References 인덱스. 레이어 존재 여부는 DOM(.ah-link-layer)으로 판정.
   const tmCache = useRef<Map<number, TextMap>>(new Map());
   const refIndex = useRef<RefIndex>({ start: null });
   const refsScanned = useRef(false);
   const popoverRef = useRef<PopoverState | null>(null);
   popoverRef.current = popover;
+  // 참조 미리보기 상태(참조 구현의 previewCache·hoverTimer·hovering 동형).
+  const previewCache = useRef<Map<string, string>>(new Map()); // destKey -> dataURL
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeRenderTask = useRef<RenderTask | null>(null);
+  // 현재 호버 중인 앵커 — 320ms 지연 콜백/비동기 렌더 사이 마우스 아웃을 판정(참조 구현 hovering).
+  const hoveringNode = useRef<HTMLElement | null>(null);
 
   // 목적지 페이지 textmap(캐시). CSS 좌표 변환은 toCssTextItems가 담당.
   async function getTextMap(pageNum: number): Promise<TextMap | null> {
@@ -276,17 +352,21 @@ export function LinkLayer({
       node.style.cursor = "pointer";
       node.setAttribute("data-ah-internal-link", "1");
       node.addEventListener("click", (ev) => void onLinkClick(ev, node, dest));
+      // 참조 미리보기(Task 7): 320ms 호버 → 참고문헌이 아닌 목적지면 영역 미니 렌더(mouseenter/leave 동형).
+      node.addEventListener("mouseenter", () => onLinkEnter(node, dest));
+      node.addEventListener("mouseleave", () => onLinkLeave(node));
       layer.appendChild(node);
     }
   }
 
-  // 링크 클릭: 참고문헌 구간이면 팝오버, 아니면 기본 점프(Task 7이 미리보기로 확장).
-  async function onLinkClick(ev: MouseEvent, node: HTMLElement, dest: string | unknown[]) {
-    ev.preventDefault();
+  // dest를 해석해 "참고문헌 구간 여부"까지 판정(참조 구현 wireInternalLink의 isCite||isInReferences
+  // 분기를 클릭·호버가 공유하도록 추출). loc·해석된 destY·참고문헌 여부를 함께 돌려준다.
+  async function classifyDest(
+    dest: string | unknown[],
+  ): Promise<{ loc: DestLoc; destY: number; inReferences: boolean } | null> {
     await ensureRefsScanned();
     const loc = await resolveDest(pdfDocument, dest);
-    if (!loc) return;
-    const tm = await getTextMap(loc.pageNum);
+    if (!loc) return null;
     let pageHeight = 0;
     try {
       const page = await pdfDocument.getPage(loc.pageNum);
@@ -296,15 +376,84 @@ export function LinkLayer({
     }
     const destY = loc.yRatio * pageHeight;
     const isCite = typeof dest === "string" && /^cite[._:]/i.test(dest);
-    if (tm && (isCite || isInReferences(refIndex.current, loc.pageNum, destY))) {
-      const rawEntry = extractEntryAt(tm, destY);
+    const inReferences = isCite || isInReferences(refIndex.current, loc.pageNum, destY);
+    return { loc, destY, inReferences };
+  }
+
+  // 링크 클릭: 참고문헌 구간이면 팝오버, 아니면 기존 점프(참조 미리보기는 호버 전용 — Task 7).
+  async function onLinkClick(ev: MouseEvent, node: HTMLElement, dest: string | unknown[]) {
+    ev.preventDefault();
+    const c = await classifyDest(dest);
+    if (!c) return;
+    if (c.inReferences) {
+      const tm = await getTextMap(c.loc.pageNum);
+      if (!tm) return;
+      const rawEntry = extractEntryAt(tm, c.destY);
       const match = toPopoverMatch(rawEntry, references);
       const r = node.getBoundingClientRect();
       setPopover({ match, anchor: { left: r.left, bottom: r.bottom, top: r.top } });
     } else {
-      // 참고문헌 구간이 아니면 이 태스크에선 기존 점프 유지(Task 7 미리보기 확장 자리).
-      scrollToDest(loc);
+      // 참고문헌 구간이 아니면 클릭은 기존 점프 유지(참조 구현 pushHistory+jumpToPage 동형).
+      scrollToDest(c.loc);
     }
+  }
+
+  // 진행 중 렌더를 취소하고 320ms 타이머를 정리(문서 교체·다음 호버·마우스 아웃 공통 처리).
+  function cancelPreviewWork() {
+    if (hoverTimer.current) {
+      clearTimeout(hoverTimer.current);
+      hoverTimer.current = null;
+    }
+    if (activeRenderTask.current) {
+      activeRenderTask.current.cancel(); // render().promise가 reject → renderRegionDataUrl이 null 반환
+      activeRenderTask.current = null;
+    }
+  }
+
+  // 호버 진입: 참조 구현 mouseenter 동형 — 320ms 뒤 참고문헌이 아니면 영역 미리보기를 띄운다.
+  function onLinkEnter(node: HTMLElement, dest: string | unknown[]) {
+    hoveringNode.current = node;
+    cancelPreviewWork();
+    hoverTimer.current = setTimeout(() => {
+      void showPreviewFor(node, dest);
+    }, 320); // 참조 구현과 동일 지연
+  }
+
+  // 호버 이탈: 타이머·진행 렌더 취소 후 미리보기 제거(참조 구현 mouseleave 동형).
+  function onLinkLeave(node: HTMLElement) {
+    if (hoveringNode.current === node) hoveringNode.current = null;
+    cancelPreviewWork();
+    setPreview(null);
+  }
+
+  // 320ms 경과 후 실제 미리보기 렌더·표시. 참고문헌 목적지는 미리보기 대상이 아니다(호버는 무시 —
+  // 참고문헌은 클릭 팝오버 담당). 캐시 히트면 즉시, 아니면 2x 렌더·크롭해 dataURL 캐시.
+  async function showPreviewFor(node: HTMLElement, dest: string | unknown[]) {
+    const c = await classifyDest(dest);
+    // 비동기 사이 마우스가 이 링크를 떠났으면 중단(참조 구현 !hovering 가드 동형).
+    if (!c || hoveringNode.current !== node) return;
+    if (c.inReferences) return; // 참고문헌은 호버 미리보기 비대상(클릭 팝오버가 담당)
+    const key = destKey(dest);
+    let dataUrl = previewCache.current.get(key) ?? null;
+    if (!dataUrl) {
+      let page: PDFPageProxy;
+      try {
+        page = await pdfDocument.getPage(c.loc.pageNum);
+      } catch {
+        return;
+      }
+      dataUrl = await renderRegionDataUrl(page, c.loc.yRatio, (t) => {
+        activeRenderTask.current = t;
+      });
+      // 렌더 취소(다음 호버·문서 교체)·실패면 null → 표시하지 않는다.
+      if (!dataUrl || hoveringNode.current !== node) return;
+      // 캐시 상한 초과 시 clear(라우트 캐시 관례와 동형 — 참조 구현은 무제한 Map).
+      if (previewCache.current.size >= PREVIEW_CACHE_CAP) previewCache.current.clear();
+      previewCache.current.set(key, dataUrl);
+    }
+    if (hoveringNode.current !== node) return;
+    const r = node.getBoundingClientRect();
+    setPreview({ dataUrl, pageNum: c.loc.pageNum, anchor: { left: r.left, bottom: r.bottom, top: r.top } });
   }
 
   // 목적지로 스크롤 — react-pdf-highlighter의 스크롤 컨테이너를 직접 스크롤(내부 scrollTo 미노출).
@@ -342,12 +491,24 @@ export function LinkLayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pdfDocument, references, containerRef]);
 
-  // 새 문서로 교체되면 캐시·상태 초기화.
+  // 새 문서로 교체되면 캐시·상태 초기화. 진행 중 미리보기 렌더가 있으면 취소(경합 방지 — refs만
+  // 참조해 exhaustive-deps 청정). 참조 구현 document-loaded 핸들러의 previewCache.clear() 동형.
   useEffect(() => {
     tmCache.current.clear();
     refIndex.current = { start: null };
     refsScanned.current = false;
+    if (hoverTimer.current) {
+      clearTimeout(hoverTimer.current);
+      hoverTimer.current = null;
+    }
+    if (activeRenderTask.current) {
+      activeRenderTask.current.cancel();
+      activeRenderTask.current = null;
+    }
+    previewCache.current.clear();
+    hoveringNode.current = null;
     setPopover(null);
+    setPreview(null);
   }, [pdfDocument]);
 
   // 외부 클릭·Esc 로 팝오버 닫기(참조 구현 pointerdown/keydown 동형).
@@ -370,6 +531,53 @@ export function LinkLayer({
     };
   }, []);
 
-  if (!popover) return null;
-  return <CitationPopover state={popover} onClose={() => setPopover(null)} />;
+  if (!popover && !preview) return null;
+  return (
+    <>
+      {popover && <CitationPopover state={popover} onClose={() => setPopover(null)} />}
+      {preview && <RegionPreview state={preview} />}
+    </>
+  );
+}
+
+// ---------------- 참조 미리보기 패널 (showRegionPreview 표시부 동형) ----------------
+// 앵커(링크) 아래(공간 없으면 위)에 뷰포트 경계 클램프 배치 — CitationPopover.place와 동형 산식.
+// 참조 구현은 <canvas>를 직접 붙였으나 여기선 dataURL <img>(캐시가 dataURL이므로). pointerEvents
+// none — 미리보기는 순수 표시이며 마우스 이벤트는 아래 링크가 계속 받아야 mouseleave가 온다.
+function RegionPreview({ state }: { state: PreviewState }) {
+  const IMG_W = 410; // 참조 구현 boxW=410 동형(크롭 캔버스를 이 폭으로 축소 표시)
+  const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
+  const vh = typeof window !== "undefined" ? window.innerHeight : 768;
+  const w = Math.min(IMG_W, vw - 24);
+  const left = Math.min(Math.max(12, state.anchor.left - 30), vw - w - 12);
+  // 최대 높이 300px(참조 구현) + 라벨 여유. 아래 공간 부족 시 위로.
+  let top = state.anchor.bottom + 8;
+  if (top + 320 > vh - 16) top = Math.max(10, state.anchor.top - 328);
+  return (
+    <div
+      data-region-preview
+      style={{
+        position: "fixed",
+        left,
+        top,
+        zIndex: 2147483000,
+        width: w,
+        background: "rgba(12,16,32,0.98)",
+        border: "1px solid #26304e",
+        borderRadius: 10,
+        boxShadow: "0 8px 32px rgba(0,0,0,0.5)",
+        padding: 6,
+        boxSizing: "border-box",
+        pointerEvents: "none", // 아래 링크가 mouseleave를 받도록 이벤트 투과
+      }}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={state.dataUrl}
+        alt={`p.${state.pageNum} 미리보기`}
+        style={{ display: "block", width: "100%", maxHeight: PREVIEW_MAX_H, objectFit: "cover", borderRadius: 6 }}
+      />
+      <div style={{ fontSize: 11, color: "#7683ab", marginTop: 4, textAlign: "right" }}>p.{state.pageNum} 미리보기</div>
+    </div>
+  );
 }
