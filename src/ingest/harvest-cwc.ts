@@ -1,0 +1,147 @@
+import { eq, isNull, and, isNotNull, sql as dsql } from "drizzle-orm";
+import {
+  papers, areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts,
+} from "@/db/schema";
+import type { Db } from "@/db/client";
+import type { CwcArea, CwcTask, CwcMethod, CwcPaper } from "./cwc";
+
+/** Area>Task 스냅샷 동기화 — cwcId 기준 upsert, 삭제는 하지 않는다(참조 안정). */
+export async function syncCwcTaxonomy(
+  db: Db,
+  fetchTaxonomy: () => Promise<{ areas: CwcArea[]; tasks: CwcTask[] }>,
+): Promise<{ areas: number; tasks: number }> {
+  const { areas: as, tasks: ts } = await fetchTaxonomy();
+  for (const a of as) {
+    await db.insert(areas).values(a).onConflictDoUpdate({
+      target: areas.cwcId,
+      set: { name: a.name, description: a.description },
+    });
+  }
+  for (const t of ts) {
+    await db.insert(tasks).values(t).onConflictDoUpdate({
+      target: tasks.cwcId,
+      set: {
+        name: t.name, slug: t.slug, description: t.description, areaCwcId: t.areaCwcId,
+        parentCwcId: t.parentCwcId, level: t.level, cwcPaperCount: t.cwcPaperCount,
+      },
+    });
+  }
+  return { areas: as.length, tasks: ts.length };
+}
+
+/** CWC 메서드 214종 시드 — cwcId 기준 upsert(promoted는 cwcId null이라 불가침). 반환=총 upsert 수. */
+export async function seedCwcMethods(
+  db: Db,
+  fetchPage: (page: number) => Promise<{ methods: CwcMethod[]; nextPage: number | null }>,
+): Promise<number> {
+  let page: number | null = 1;
+  let total = 0;
+  while (page != null) {
+    const { methods: ms, nextPage } = await fetchPage(page);
+    for (const m of ms) {
+      await db.insert(methods).values({ ...m, origin: "cwc", status: "active" }).onConflictDoUpdate({
+        target: methods.cwcId,
+        set: {
+          name: m.name, slug: m.slug, fullName: m.fullName, description: m.description,
+          areaCwcId: m.areaCwcId, introducedYear: m.introducedYear,
+          sourcePaperArxivId: m.sourcePaperArxivId, codeSnippetUrl: m.codeSnippetUrl,
+          imageUrl: m.imageUrl,
+        },
+      });
+      total++;
+    }
+    page = nextPage;
+  }
+  return total;
+}
+
+export type CwcHarvestDeps = { paper: (arxivId: string) => Promise<CwcPaper | null> };
+export type CwcHarvestReport = {
+  done: number; skipped: number; failed: { id: string; error: string }[]; remaining: number;
+};
+
+/** 한 논문의 CWC 전량 재수확 — 멱등(전량 교체). 404=미등록 확정(완료로 기록).
+ * cwcFetchedAt은 연결 저장까지 전부 성공한 뒤에만(S2 수확과 동일 원칙). */
+export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: string): Promise<void> {
+  const [p] = await db.select().from(papers).where(eq(papers.id, paperId));
+  if (!p?.arxivId) throw new Error("no arxivId");
+  const meta = await deps.paper(p.arxivId);
+  if (!meta) {
+    // CWC에 없는 논문 — 정상 상태. 연결을 비우고 완료로 기록해 재수확 큐에서 뺀다.
+    await db.transaction(async (tx) => {
+      await tx.delete(paperTasks).where(eq(paperTasks.paperId, paperId));
+      await tx.delete(paperMethods).where(eq(paperMethods.paperId, paperId));
+      await tx.delete(paperRepos).where(eq(paperRepos.paperId, paperId));
+      await tx.delete(paperArtifacts).where(eq(paperArtifacts.paperId, paperId));
+      await tx.update(papers).set({ cwcFetchedAt: new Date() }).where(eq(papers.id, paperId));
+    });
+    return;
+  }
+  await db.update(papers).set({
+    cwcId: meta.cwcId, thumbnailUrl: meta.thumbnailUrl, trendingScore: meta.trendingScore,
+    bestRank: meta.bestRank, bestMetric: meta.bestMetric, benchmarkDataset: meta.benchmarkDataset,
+  }).where(eq(papers.id, paperId));
+  // 태스크·메서드 lazy upsert(동기화 선행이 전제지만 신규 항목 방어) 후 id 확보
+  const taskIds: string[] = [];
+  for (const t of meta.tasks) {
+    const [row] = await db.insert(tasks)
+      .values({ cwcId: t.cwcId, name: t.name, slug: t.slug })
+      .onConflictDoUpdate({ target: tasks.cwcId, set: { name: t.name } })
+      .returning({ id: tasks.id });
+    taskIds.push(row.id);
+  }
+  const methodIds: string[] = [];
+  for (const m of meta.methods) {
+    const [row] = await db.insert(methods)
+      .values({ cwcId: m.cwcId, name: m.name, slug: m.slug, origin: "cwc", status: "active" })
+      .onConflictDoUpdate({ target: methods.cwcId, set: { name: m.name } })
+      .returning({ id: methods.id });
+    methodIds.push(row.id);
+  }
+  await db.transaction(async (tx) => {
+    await tx.delete(paperTasks).where(eq(paperTasks.paperId, paperId));
+    for (const [i, tid] of taskIds.entries()) {
+      await tx.insert(paperTasks).values({ paperId, taskId: tid, isPrimary: i === 0 })
+        .onConflictDoNothing();
+    }
+    await tx.delete(paperMethods).where(eq(paperMethods.paperId, paperId));
+    for (const mid of methodIds) {
+      await tx.insert(paperMethods).values({ paperId, methodId: mid, source: "cwc" })
+        .onConflictDoNothing();
+    }
+    await tx.delete(paperRepos).where(eq(paperRepos.paperId, paperId));
+    if (meta.repos.length) {
+      await tx.insert(paperRepos).values(meta.repos.map((r) => ({ ...r, paperId })));
+    }
+    await tx.delete(paperArtifacts).where(eq(paperArtifacts.paperId, paperId));
+    if (meta.artifacts.length) {
+      await tx.insert(paperArtifacts).values(meta.artifacts.map((a) => ({ ...a, paperId })));
+    }
+    await tx.update(papers).set({ cwcFetchedAt: new Date() }).where(eq(papers.id, paperId));
+  });
+}
+
+/** cwcFetchedAt 오래된(null 우선) 순 — arxivId 보유 논문만 대상. 재호출 수렴. */
+export async function harvestCwcBatch(db: Db, deps: CwcHarvestDeps, limit: number): Promise<CwcHarvestReport> {
+  const targets = await db
+    .select({ id: papers.id, arxivId: papers.arxivId })
+    .from(papers)
+    .orderBy(dsql`${papers.cwcFetchedAt} asc nulls first`)
+    .limit(limit);
+  const report: CwcHarvestReport = { done: 0, skipped: 0, failed: [], remaining: 0 };
+  for (const t of targets) {
+    if (!t.arxivId) { report.skipped++; continue; }
+    try {
+      await harvestCwcPaper(db, deps, t.id);
+      report.done++;
+    } catch (e) {
+      report.failed.push({ id: t.id, error: String(e).slice(0, 200) });
+    }
+  }
+  const [{ n }] = await db
+    .select({ n: dsql<number>`count(*)::int` })
+    .from(papers)
+    .where(and(isNull(papers.cwcFetchedAt), isNotNull(papers.arxivId)));
+  report.remaining = n;
+  return report;
+}
