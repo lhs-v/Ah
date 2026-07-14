@@ -75,6 +75,34 @@ export function toPopoverMatch(rawEntryText: string, rows: ReferenceRow[]): Popo
   return { kind: "unidentified", rawText: rawEntryText.replace(/\s+/g, " ").trim().slice(0, 600) };
 }
 
+// ---------------- in-PDF 코퍼스 인용 마킹 (§3.6 — 지도 색 언어의 PDF 연장) ----------------
+// 렌더 시 선매칭 — 클릭 전에 "내 지도에 있는 인용"이 시선만으로 보인다(사용자 요청 07-14,
+// Semantic Reader 패턴). in_corpus면 밑줄만(배경색 금지 — 텍스트 가림 방지):
+//  · tier === "load"  → 굵은 금색 밑줄(내가 실제 읽은/적재 인용)
+//  · 그 외 보유(in_corpus, tier nominal/null) → 가는 청록 점선
+//  · 미보유·미매칭·비참고문헌 → 무표시.
+type MarkKind = "load" | "hold" | "none";
+
+/** 선매칭 결과(ReferenceRow|null)를 마킹 종류로. in_corpus만 표시, tier로 금/청록 분기. */
+function markKindFor(row: ReferenceRow | null): MarkKind {
+  if (!row || row.state !== "in_corpus") return "none";
+  return row.tier === "load" ? "load" : "hold";
+}
+
+/** 마킹 종류를 <a> 오버레이 밑줄 스타일로 적용(무표시는 밑줄 제거 — 재렌더 잔상 방지). */
+function applyMark(node: HTMLElement, kind: MarkKind) {
+  if (kind === "load") node.style.borderBottom = "2px solid var(--accent-gold)";
+  else if (kind === "hold") node.style.borderBottom = "1px dotted var(--accent-teal)";
+  else node.style.borderBottom = "";
+}
+
+/** 유휴 시간 스케줄러(폴백 setTimeout 0) — 선매칭을 페이지 렌더 직후 유휴에 돌린다(성능 가드). */
+function onIdle(cb: () => void): void {
+  const ric = (globalThis as { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback;
+  if (typeof ric === "function") ric(cb);
+  else setTimeout(cb, 0);
+}
+
 // ---------------- 참고문헌 인덱스 (isInReferences·entryForPosition 동형) ----------------
 type RefIndex = {
   start: { pageNum: number; y: number } | null; // References 헤딩 위치(CSS y)
@@ -122,10 +150,46 @@ function extractEntryAt(tm: TextMap, y: number): string {
   return rest.slice(0, end).replace(/\s+/g, " ").trim();
 }
 
-// ---------------- dest 해석 ----------------
-type DestLoc = { pageNum: number; yRatio: number };
+// ---------------- 열 인지 크롭 (2열 논문 미리보기 대상 정밀화) ----------------
+// 2열 논문에서 전폭 크롭은 옆 열이 섞여 지시 대상이 흐려진다(사용자 실감 07-14). 목적지 y 주변
+// 대역의 텍스트 아이템 x-분포로 2열 여부를 추정하고, 2열이면 목적지 x가 속한 열의 x-범위만 크롭.
+const COL_BAND = 120; // 목적지 y 주변 대역(±pt) — 이 대역의 아이템만 열 판정에 쓴다.
+const COL_MIN_SIDE = 8; // 좌/우 각 열이 유의미하려면 최소 아이템 수(둘 다 충족해야 2열).
+const COL_PAD = 8; // 크롭 여백(pt).
 
-/** 링크 annotation의 dest(문자열 명명 또는 explicit 배열)를 페이지·yRatio로 해석.
+/** 목적지(destX, destY) 주변 대역의 x-분포로 2열이면 해당 열 x-범위를, 아니면 null(전폭)을 돌려준다.
+ * 판정: 페이지 중앙선(W/2) 좌/우 아이템 수가 둘 다 COL_MIN_SIDE 이상이면 2열. destX가 속한 쪽
+ * 열의 [minX − COL_PAD, max(x+w) + COL_PAD]를 크롭 x-범위로. destX 불명이면 null(전폭 폴백). */
+export function columnCrop(
+  tm: TextMap,
+  destX: number | null,
+  destY: number,
+  pageWidth: number,
+): { x0: number; x1: number } | null {
+  if (destX == null) return null;
+  const mid = pageWidth / 2;
+  const band = tm.items.filter((it) => it.y >= destY - COL_BAND && it.y <= destY + COL_BAND);
+  const left = band.filter((it) => it.x + it.w / 2 < mid);
+  const right = band.filter((it) => it.x + it.w / 2 >= mid);
+  if (left.length < COL_MIN_SIDE || right.length < COL_MIN_SIDE) return null; // 1열(또는 표본 부족) → 전폭
+  const col = destX < mid ? left : right;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  for (const it of col) {
+    if (it.x < minX) minX = it.x;
+    if (it.x + it.w > maxX) maxX = it.x + it.w;
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(maxX)) return null;
+  return { x0: Math.max(0, minX - COL_PAD), x1: Math.min(pageWidth, maxX + COL_PAD) };
+}
+
+// ---------------- dest 해석 ----------------
+// xPdf: explicit dest에 좌측 x가 있을 때만(§구현2 열 인지 크롭용). XYZ dest는 [pageRef,{name:'XYZ'},
+// x,y,zoom]로 arr[2]=x·arr[3]=y다. FitR 등 다른 dest 타입은 arr[2]가 x가 아닐 수 있어(예: FitH는
+// arr[2]=top) name==='XYZ'일 때만 x를 신뢰한다 — 아니면 null(전폭 폴백).
+type DestLoc = { pageNum: number; yRatio: number; xPdf: number | null };
+
+/** 링크 annotation의 dest(문자열 명명 또는 explicit 배열)를 페이지·yRatio(·xPdf)로 해석.
  * 참조 구현 App.resolveDest 동형: 명명 dest는 getDestination으로 explicit 배열을 얻고,
  * 배열의 [0]=페이지 ref → getPageIndex, [1]={name:'XYZ'|...}, [2..]=좌표. 문서 레벨 호출이라
  * pdf(=api.handle.doc)를 받는다. */
@@ -146,7 +210,10 @@ async function resolveDest(pdf: PDFDocumentProxy, dest: string | unknown[]): Pro
     const yPdf = typeof arr[3] === "number" ? (arr[3] as number) : viewport.height;
     const yTop = viewport.height - yPdf; // CSS 상단 기준
     const yRatio = Math.max(0, Math.min(1, yTop / viewport.height));
-    return { pageNum, yRatio };
+    // 좌측 x는 XYZ dest에서만 신뢰(다른 타입은 arr[2] 의미가 다름 — 열 인지 크롭의 안전한 폴백).
+    const destName = (arr[1] as { name?: string } | undefined)?.name;
+    const xPdf = destName === "XYZ" && typeof arr[2] === "number" ? (arr[2] as number) : null;
+    return { pageNum, yRatio, xPdf };
   } catch {
     return null;
   }
@@ -166,11 +233,13 @@ function destKey(dest: string | unknown[]): string {
 
 /** 목적지 페이지를 2x 렌더 후 목적지 y 주변을 크롭해 dataURL 반환(showRegionPreview 렌더부 동형).
  * 참조 구현과 바꾼 점: 캔버스가 아니라 dataURL을 만든다(React <img>). renderScale·cropH·cropY
- * 산식은 참조 구현 그대로. onTask로 진행 중 RenderTask를 노출해 호출부가 취소할 수 있게 한다. */
+ * 산식은 참조 구현 그대로. onTask로 진행 중 RenderTask를 노출해 호출부가 취소할 수 있게 한다.
+ * xRange(scale=1 PDF px)가 주어지면 그 열만 가로 크롭한다(§구현2 — 2열 논문 열 인지). 없으면 전폭. */
 async function renderRegionDataUrl(
   page: PDFPageProxy,
   yRatio: number,
   onTask: (t: RenderTask | null) => void,
+  xRange?: { x0: number; x1: number } | null,
 ): Promise<string | null> {
   const base = page.getViewport({ scale: 1 });
   const renderScale = (PREVIEW_BOX_W / base.width) * 2; // 2x 선명도(참조 구현 동일)
@@ -193,12 +262,23 @@ async function renderRegionDataUrl(
   const cropH = Math.min(full.height, PREVIEW_MAX_H * 2);
   let cropY = yRatio * full.height - 30;
   cropY = Math.max(0, Math.min(cropY, full.height - cropH));
+  // 가로 크롭: xRange(scale=1)를 렌더 스케일로 환산. 없으면 전폭. 세로 산식은 기존 유지.
+  let cropX = 0;
+  let cropW = full.width;
+  if (xRange && xRange.x1 > xRange.x0) {
+    cropX = Math.max(0, Math.floor(xRange.x0 * renderScale));
+    cropW = Math.min(full.width - cropX, Math.ceil((xRange.x1 - xRange.x0) * renderScale));
+    if (cropW <= 0) {
+      cropX = 0;
+      cropW = full.width;
+    }
+  }
   const crop = document.createElement("canvas");
-  crop.width = full.width;
+  crop.width = cropW;
   crop.height = cropH;
   const cctx = crop.getContext("2d");
   if (!cctx) return null;
-  cctx.drawImage(full, 0, cropY, full.width, cropH, 0, 0, full.width, cropH);
+  cctx.drawImage(full, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
   return crop.toDataURL("image/png");
 }
 
@@ -233,6 +313,10 @@ export function LinkLayer({
   referencesRef.current = references;
   const apiRef = useRef(api);
   apiRef.current = api;
+  // in-PDF 코퍼스 마킹 캐시(§구현1): destKey -> 마킹 종류. 선매칭 1회 → 재렌더 시 즉시 재적용.
+  const markCache = useRef<Map<string, MarkKind>>(new Map());
+  // 마킹된 <a> 노드 → 그 dest(배열 dest도 보존). references 늦게 도착 시 재선매칭 대상 순회에 쓴다.
+  const nodeDest = useRef<WeakMap<HTMLElement, string | unknown[]>>(new WeakMap());
   // 참조 미리보기 상태(참조 구현의 previewCache·hoverTimer·hovering 동형).
   const previewCache = useRef<Map<string, string>>(new Map()); // destKey -> dataURL
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -299,6 +383,8 @@ export function LinkLayer({
       layer.style.pointerEvents = "none"; // 개별 <a>만 이벤트 수신
       overlayEl.appendChild(layer);
     }
+    // 이번 페이지에서 아직 선매칭 안 된 링크(node·dest·destKey) — 아래서 유휴 시 일괄 선매칭.
+    const toPrematch: Array<{ node: HTMLElement; dest: string | unknown[]; key: string }> = [];
     for (const a of annots as Array<Record<string, unknown>>) {
       if (a.subtype !== "Link") continue;
       // 내부 dest 보유만 우리 레이어가 가로챈다. 외부 URL(a.url)은 미표시(리더 코어엔 pdfjs
@@ -328,7 +414,54 @@ export function LinkLayer({
       node.addEventListener("mouseenter", () => onLinkEnter(node, dest));
       node.addEventListener("mouseleave", () => onLinkLeave(node));
       layer.appendChild(node);
+      // 코퍼스 마킹(§구현1): 캐시 히트면 즉시 밑줄, 아니면 유휴 선매칭 목록에. dest 보존(references
+      // 늦게 도착 시 재선매칭 순회용).
+      nodeDest.current.set(node, dest);
+      const key = destKey(dest);
+      const cached = markCache.current.get(key);
+      if (cached !== undefined) applyMark(node, cached);
+      else toPrematch.push({ node, dest, key });
     }
+    // 선매칭은 페이지 렌더 직후 유휴에(성능 가드) — 페이지당 한 번의 비동기 패스, 순차.
+    if (toPrematch.length > 0) {
+      onIdle(() => void prematchPage(overlayEl, pageNum, toPrematch));
+    }
+  }
+
+  // 한 페이지의 미캐시 링크들을 순차 선매칭해 코퍼스 마킹을 적용(§구현1). 참고문헌 페이지 textmap은
+  // 캐시라 저렴 — 클릭 경로(classifyDest→extractEntryAt→matchReference)를 재사용한다. 결과는
+  // markCache에 저장해 재렌더 시 즉시 재적용(buildForPage 동기 경로). 매치 실패·비참고문헌은 "none"로
+  // 캐시(재선매칭 방지). 오버레이가 교체·해제됐으면 중단(경합 방지 — buildForPage 가드와 동형).
+  async function prematchPage(
+    overlayEl: HTMLElement,
+    pageNum: number,
+    items: Array<{ node: HTMLElement; dest: string | unknown[]; key: string }>,
+  ) {
+    for (const { node, dest, key } of items) {
+      if (apiRef.current.getOverlay(pageNum) !== overlayEl) return; // 페이지 해제·문서 교체 시 중단
+      let kind = markCache.current.get(key);
+      if (kind === undefined) {
+        kind = await resolveMarkKind(dest);
+        markCache.current.set(key, kind);
+      }
+      // 선매칭 await 사이 페이지가 교체됐을 수 있어 재확인 후 적용(node가 아직 이 오버레이 소속일 때만).
+      if (apiRef.current.getOverlay(pageNum) !== overlayEl || !overlayEl.contains(node)) return;
+      applyMark(node, kind);
+    }
+  }
+
+  // 링크 dest 하나를 클릭 경로 재사용으로 선매칭 → 마킹 종류. 참고문헌 구간이 아니면 "none".
+  async function resolveMarkKind(dest: string | unknown[]): Promise<MarkKind> {
+    const c = await classifyDest(dest);
+    if (!c || !c.inReferences) return "none";
+    let tm: TextMap;
+    try {
+      tm = await apiRef.current.handle.getTextMap(c.loc.pageNum);
+    } catch {
+      return "none";
+    }
+    const rawEntry = extractEntryAt(tm, c.destY);
+    return markKindFor(matchReference(rawEntry, referencesRef.current));
   }
 
   // dest를 해석해 "참고문헌 구간 여부"까지 판정(참조 구현 wireInternalLink의 isCite||isInReferences
@@ -419,9 +552,19 @@ export function LinkLayer({
       } catch {
         return;
       }
+      // 열 인지 크롭(§구현2): 목적지 열만 크롭해 옆 열 혼입 제거. 실패·1열·x불명이면 전폭.
+      let xRange: { x0: number; x1: number } | null = null;
+      try {
+        const tm = await apiRef.current.handle.getTextMap(c.loc.pageNum);
+        const pageW = page.getViewport({ scale: 1 }).width;
+        xRange = columnCrop(tm, c.loc.xPdf, c.destY, pageW);
+      } catch {
+        xRange = null; // textmap 실패 시 전폭 폴백
+      }
+      if (hoveringNode.current !== node) return; // textmap await 사이 마우스 아웃 재확인
       dataUrl = await renderRegionDataUrl(page, c.loc.yRatio, (t) => {
         activeRenderTask.current = t;
-      });
+      }, xRange);
       // 렌더 취소(다음 호버·문서 교체)·실패면 null → 표시하지 않는다.
       if (!dataUrl || hoveringNode.current !== node) return;
       // 캐시 상한 초과 시 clear(라우트 캐시 관례와 동형 — 참조 구현은 무제한 Map).
@@ -463,10 +606,34 @@ export function LinkLayer({
       activeRenderTask.current = null;
     }
     previewCache.current.clear();
+    markCache.current.clear(); // 문서 교체 시 코퍼스 마킹 캐시도 초기화(다른 논문의 선매칭 잔류 방지).
     hoveringNode.current = null;
     setPopover(null);
     setPreview(null);
   }, [api]);
+
+  // references는 클라 fetch로 늦게 도착한다(reader-shell). 초기 유휴 선매칭이 빈 배열로 돌면 전부
+  // "none"로 캐시되므로, references가 바뀌면 마킹 캐시를 비우고 이미 렌더된 페이지들을 재선매칭한다.
+  // (매치 결정은 references+dest에만 의존 — 캐시 무효화 후 재계산이 정답.) 첫 빈 배열 마운트는 스킵.
+  useEffect(() => {
+    if (references.length === 0) return; // 아직 데이터 없음 — 재선매칭할 것 없음
+    markCache.current.clear();
+    for (let n = 1; n <= apiRef.current.numPages; n++) {
+      const overlay = apiRef.current.getOverlay(n);
+      if (!overlay) continue;
+      const nodes = Array.from(overlay.querySelectorAll<HTMLElement>("a[data-ah-internal-link]"));
+      const items: Array<{ node: HTMLElement; dest: string | unknown[]; key: string }> = [];
+      for (const node of nodes) {
+        const dest = nodeDest.current.get(node);
+        if (dest === undefined) continue;
+        node.style.borderBottom = ""; // 이전(빈 references) 결과 잔상 제거 후 재판정
+        items.push({ node, dest, key: destKey(dest) });
+      }
+      if (items.length > 0) onIdle(() => void prematchPage(overlay, n, items));
+    }
+    // apiRef·nodeDest·prematchPage는 안정 참조(refs·클로저). references 변경 시에만 재실행.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [references]);
 
   // 외부 클릭·Esc 로 팝오버 닫기(참조 구현 pointerdown/keydown 동형).
   useEffect(() => {
