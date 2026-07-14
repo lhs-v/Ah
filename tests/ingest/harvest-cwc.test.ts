@@ -83,6 +83,9 @@ describe("harvestCwcPaper (E-1 §2)", () => {
     // 재수확 멱등 — 행 수 불변
     await harvestCwcPaper(db, { paper: async () => CWC_PAPER }, p.id);
     expect((await db.select().from(paperTasks))).toHaveLength(2);
+    expect(await db.select().from(paperRepos)).toHaveLength(1);
+    expect(await db.select().from(paperMethods)).toHaveLength(1);
+    expect(await db.select().from(paperArtifacts)).toHaveLength(1);
   });
 
   it("404(CWC 미등록)는 실패가 아니라 완료 — cwcFetchedAt 기록·연결 비움", async () => {
@@ -102,6 +105,34 @@ describe("harvestCwcPaper (E-1 §2)", () => {
     await expect(harvestCwcPaper(db, deps, p.id)).rejects.toThrow("CWC 500");
     const [got] = await db.select().from(papers).where(eq(papers.id, p.id));
     expect(got.cwcFetchedAt).toBeNull();
+  });
+
+  it("한때 등록된 논문이 404가 되면 연결·계량이 전부 비워진다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+    await harvestCwcPaper(db, { paper: async () => CWC_PAPER }, p.id);   // 등록
+    await harvestCwcPaper(db, { paper: async () => null }, p.id);        // 탈락
+    expect(await db.select().from(paperTasks)).toHaveLength(0);
+    expect(await db.select().from(paperMethods)).toHaveLength(0);
+    expect(await db.select().from(paperRepos)).toHaveLength(0);
+    expect(await db.select().from(paperArtifacts)).toHaveLength(0);
+    const [got] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(got.cwcId).toBeNull();
+    expect(got.bestRank).toBeNull();
+    expect(got.cwcFetchedAt).toBeInstanceOf(Date);
+  });
+
+  it("연결 저장(tx) 도중 실패하면 cwcFetchedAt 미기록 — 완주 후 원칙", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+    const bad = {
+      ...CWC_PAPER,
+      repos: [{ url: null as unknown as string, owner: null, name: null, stars: null, isOfficial: false, trendingScore: null }],
+    };
+    await expect(harvestCwcPaper(db, { paper: async () => bad }, p.id)).rejects.toThrow();
+    const [got] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(got.cwcFetchedAt).toBeNull();
+    expect(await db.select().from(paperTasks)).toHaveLength(0); // tx 롤백 — 부분 잔재 없음
   });
 });
 

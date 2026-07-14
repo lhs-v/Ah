@@ -73,7 +73,11 @@ export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: str
       await tx.delete(paperMethods).where(eq(paperMethods.paperId, paperId));
       await tx.delete(paperRepos).where(eq(paperRepos.paperId, paperId));
       await tx.delete(paperArtifacts).where(eq(paperArtifacts.paperId, paperId));
-      await tx.update(papers).set({ cwcFetchedAt: new Date() }).where(eq(papers.id, paperId));
+      await tx.update(papers).set({
+        cwcId: null, thumbnailUrl: null, trendingScore: null,
+        bestRank: null, bestMetric: null, benchmarkDataset: null,
+        cwcFetchedAt: new Date(),
+      }).where(eq(papers.id, paperId));
     });
     return;
   }
