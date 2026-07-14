@@ -27,6 +27,17 @@ export const papers = pgTable("papers", {
   corpusReason: text("corpus_reason"),
   org: text("org"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
+  // D-2a §2.1 실체 계량 — 수확(/api/harvest)·주기 루틴이 채움. null=미수확.
+  citationCount: integer("citation_count"),
+  influentialCitationCount: integer("influential_citation_count"),
+  referenceCount: integer("reference_count"),
+  fieldsOfStudy: jsonb("fields_of_study").$type<string[]>().notNull().default([]),
+  tldr: text("tldr"),
+  doi: text("doi"),
+  openAccessPdfUrl: text("open_access_pdf_url"),
+  // 수용 곡선 {연도: 인용 유입수} — 대형 논문은 상위 1만 표본(§2.4)
+  citationYears: jsonb("citation_years").$type<Record<string, number>>(),
+  s2FetchedAt: timestamp("s2_fetched_at"),
 });
 
 export const authors = pgTable("authors", {
@@ -136,6 +147,13 @@ export const paperReferences = pgTable("paper_references", {
   // isInfluential은 S2 영향력 인용 분류기 출력(references fields에 추가 요청, 2.6절 백필).
   intents: jsonb("intents").$type<string[]>().notNull().default([]),
   isInfluential: boolean("is_influential").notNull().default(false),
+  // §2.3 실체화 — 코퍼스 밖 스텁(이름·연도·인용수). 반정규화(빈틈 탐지는 group by cited_s2_id).
+  citedTitle: text("cited_title"),
+  citedYear: integer("cited_year"),
+  citedAuthors: jsonb("cited_authors").$type<string[]>().notNull().default([]),
+  citedCitationCount: integer("cited_citation_count"),
+  citedOpenAccessPdfUrl: text("cited_open_access_pdf_url"),
+  citedDoi: text("cited_doi"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

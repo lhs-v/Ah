@@ -64,6 +64,13 @@
       "when": 1783951110201,
       "tag": "0008_tiresome_wendell_vaughn",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1783997775004,
+      "tag": "0009_living_vindicator",
+      "breakpoints": true
     }
   ]
 }

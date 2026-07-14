@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, ingestJobs, highlights } from "@/db/schema";
+import { papers, ingestJobs, highlights, paperReferences } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
 
@@ -23,6 +23,26 @@ describe("schema", () => {
     const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.paperId, paper.id));
     expect(jobs).toHaveLength(1);
     expect(jobs[0].status).toBe("pending");
+  });
+});
+
+describe("plan D-2a schema", () => {
+  it("papers 계량·paper_references 실체 컬럼이 존재한다 (D-2a §2.1·§2.3)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({
+      citationCount: 120000, influentialCitationCount: 9000, referenceCount: 40,
+      fieldsOfStudy: ["Computer Science"], tldr: "요약", doi: "10.1/x",
+      openAccessPdfUrl: "https://x/pdf", citationYears: { 2018: 100, 2019: 900 },
+      s2FetchedAt: new Date(),
+    }).returning();
+    expect(p.citationCount).toBe(120000);
+    expect(p.citationYears).toEqual({ 2018: 100, 2019: 900 });
+    const [r] = await db.insert(paperReferences).values({
+      paperId: p.id, citedS2Id: "abc", citedTitle: "Layer Normalization", citedYear: 2016,
+      citedAuthors: ["J. Ba", "J. Kiros", "G. Hinton"], citedCitationCount: 30000,
+      citedOpenAccessPdfUrl: null, citedDoi: null,
+    }).returning();
+    expect(r.citedTitle).toBe("Layer Normalization");
   });
 });
 
