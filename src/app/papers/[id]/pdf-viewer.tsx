@@ -1,10 +1,12 @@
 "use client";
 
-import { memo } from "react";
+import { memo, useRef } from "react";
 import { PdfLoader, PdfHighlighter, Highlight, Popup } from "react-pdf-highlighter";
 import type { IHighlight, ScaledPosition } from "react-pdf-highlighter";
 import "react-pdf-highlighter/dist/style.css";
 import type { HighlightRow } from "./viewer-shell";
+import type { ReferenceRow } from "@/citations/references-view";
+import { LinkLayer } from "./link-layer";
 
 // react-pdf-highlighter가 내장한 pdfjs-dist(4.4.168)와 같은 해석 경로의 워커를 쓴다
 // PdfLoader가 workerSrc prop을 통해 직접 워커를 설정하므로 GlobalWorkerOptions 직접 설정 불필요
@@ -28,23 +30,29 @@ function hasRenderablePosition(h: HighlightRow): boolean {
 function PdfViewer({
   pdfUrl,
   highlights,
+  references,
   onCreate,
   onSelect,
 }: {
   pdfUrl: string;
   highlights: HighlightRow[];
+  references: ReferenceRow[];
   onCreate: (input: { page: number; position: Record<string, unknown>; selectedText: string; comment?: string }) => void;
   onSelect: (id: string) => void;
 }) {
   const ihighlights = highlights.filter(hasRenderablePosition).map(toIHighlight);
+  // 인용 팝오버 링크 레이어가 .page DOM을 관찰·스크롤하기 위한 wrapper ref (§3.4).
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
 
   return (
+    <div ref={wrapperRef} style={{ position: "absolute", inset: 0 }}>
     <PdfLoader
       workerSrc={workerSrc}
       url={pdfUrl}
       beforeLoad={<div style={{ padding: "2rem" }}>PDF 불러오는 중…</div>}
     >
       {(pdfDocument) => (
+        <>
         <PdfHighlighter
           pdfDocument={pdfDocument}
           enableAreaSelection={() => false}
@@ -92,8 +100,12 @@ function PdfViewer({
           )}
           highlights={ihighlights}
         />
+        {/* 참고문헌 링크 인용 팝오버 — pdfDocument·wrapper ref·references 전달 (§3.4) */}
+        <LinkLayer pdfDocument={pdfDocument} containerRef={wrapperRef} references={references} />
+        </>
       )}
     </PdfLoader>
+    </div>
   );
 }
 

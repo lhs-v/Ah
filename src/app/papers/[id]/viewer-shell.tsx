@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import dynamicImport from "next/dynamic";
 import { sortHighlights } from "@/highlights/sort";
+import type { ReferenceRow } from "@/citations/references-view";
 
 // PDF.js는 브라우저 전용 — SSR 제외
 const PdfViewer = dynamicImport(() => import("./pdf-viewer"), { ssr: false });
@@ -41,6 +42,18 @@ export default function ViewerShell({
   const [error, setError] = useState<string | null>(null);
   const [savedAnswers, setSavedAnswers] = useState<AnswerRow[]>(initialAnswers);
   const [savingAnswer, setSavingAnswer] = useState(false);
+  // 참고문헌 인용 팝오버 매칭 데이터(§3.4). page.tsx 수정 없이 클라에서 1회 fetch —
+  // GET /api/papers/[id]/references 는 paperReferencesView 결과(상태·인용수 정렬)를 준다.
+  // 정렬 배열이라 [n] 인덱스 대응은 신뢰 불가 → link-layer는 제목 지문 매칭을 1차로 쓴다.
+  const [references, setReferences] = useState<ReferenceRow[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/papers/${paperId}/references`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then((d) => { if (!cancelled && Array.isArray(d)) setReferences(d as ReferenceRow[]); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [paperId]);
 
   // 선택 전환 시 이전 하이라이트의 질문/답변이 새 하이라이트에 오귀속되지 않도록 초기화
   const select = useCallback((id: string | null) => {
@@ -142,6 +155,7 @@ export default function ViewerShell({
         <PdfViewer
           pdfUrl={`/api/papers/${paperId}/pdf`}
           highlights={items}
+          references={references}
           onCreate={addHighlight}
           onSelect={select}
         />
