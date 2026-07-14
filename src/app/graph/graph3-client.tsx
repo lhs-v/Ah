@@ -377,7 +377,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
           }
           try { localStorage.setItem(CACHE_KEY, JSON.stringify(coords)); } catch {}
         }}
-        nodeLabel={(n: G2Node) => `${n.title} — ${n.lane} · 연결 ${n.degree} · 반향 ${n.reception}`}
+        nodeLabel={(n: G2Node) => `${n.title} — ${n.lane} · 연결 ${n.degree}${n.citationCount != null ? ` · 인용 ${n.citationCount.toLocaleString()}` : ""}${n.influentialCitationCount ? ` · 영향력 ${n.influentialCitationCount.toLocaleString()}` : ""}`}
         onRenderFramePre={(ctx: CanvasRenderingContext2D, globalScale: number) => {
           ctx.globalAlpha = 1; // 이전 프레임 상태 방어적 리셋
           const levels = tickLevels(globalScale);
