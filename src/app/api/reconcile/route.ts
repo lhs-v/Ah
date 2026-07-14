@@ -30,7 +30,7 @@ export async function POST(req: Request) {
   try {
     const result = await decideCitation(db, parsed.citingId, parsed.citedId, parsed.approve);
     if (result === "not_pending") return NextResponse.json({ error: "pending 상태의 해당 쌍 없음" }, { status: 404 });
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, status: result }); // 추출 전 응답 계약 유지({ ok, status })
   } catch (e) {
     return NextResponse.json({ error: String(e instanceof Error ? e.message : e).slice(0, 500) }, { status: 500 });
   }

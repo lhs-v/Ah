@@ -9,7 +9,7 @@ export async function decideCitation(
   citingId: string,
   citedId: string,
   approve: boolean,
-): Promise<"decided" | "not_pending"> {
+): Promise<"approved" | "rejected" | "not_pending"> {
   const [updated] = await db
     .update(citations)
     .set({ status: approve ? "approved" : "rejected", decidedAt: new Date() })
@@ -23,5 +23,6 @@ export async function decideCitation(
     .returning();
   if (!updated) return "not_pending";
   await rebuildEdgesForPaper(db, citingId); // 승인 즉시 지도 반영 (거절도 엣지 제거 반영)
-  return "decided";
+  // 결과 status를 그대로 올려 라우트가 구 응답 계약({ ok, status })을 유지한다(리뷰 Important).
+  return updated.status as "approved" | "rejected";
 }

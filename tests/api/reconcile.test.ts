@@ -44,7 +44,7 @@ describe("decideCitation 통합 (PGlite)", () => {
     const { citing, cited } = await seedPendingCitation(db);
 
     const result = await decideCitation(db, citing.id, cited.id, true);
-    expect(result).toBe("decided");
+    expect(result).toBe("approved"); // 반환=결과 status — 라우트가 { ok, status } 계약 유지에 사용
 
     // (a) status='approved' + decidedAt not null
     const [row] = await db
@@ -89,7 +89,7 @@ describe("decideCitation 통합 (PGlite)", () => {
     const { citing, cited } = await seedPendingCitation(db);
 
     const result = await decideCitation(db, citing.id, cited.id, false);
-    expect(result).toBe("decided");
+    expect(result).toBe("rejected"); // 반환=결과 status
 
     // status=rejected
     const [row] = await db

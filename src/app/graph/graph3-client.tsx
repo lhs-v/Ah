@@ -160,7 +160,9 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
     }
     const years = [...counts.keys()];
     const minYear = years.length > 0 ? Math.min(...years) : 2013;
-    const maxYear = years.length > 0 ? Math.max(...years) : 2027;
+    // 상한 = 최대 데이터연도 + 1: makeTimeToRadius가 maxY+1을 프런티어(R_MAX)로 삼으므로,
+    // +1이어야 최외곽 링·자오선이 프런티어에 도달한다(구 2027=2026+1과 동형, 리뷰 Important).
+    const maxYear = years.length > 0 ? Math.max(...years) + 1 : 2027;
     return [makeTimeToRadius(counts), [minYear, maxYear]];
   }, [graph]);
 
