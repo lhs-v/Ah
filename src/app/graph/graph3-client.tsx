@@ -408,8 +408,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     return { anc, desc, ancDepth, descDepth, cohort, all, self: selected.id, ancEras: eraOf(anc), descEras: eraOf(desc) };
   }, [selected, graph]);
 
-  // 클릭 안무 진행도: 700ms 동안 phase 증가(ref만 갱신, 리렌더 없음). autoPauseRedraw={false}가
-  // 매 프레임 캔버스 자체 리페인트를 구동하므로 ref 값이 콜백에 반영된다.
+  // 클릭 안무 진행도: 700ms 동안 phase 증가(ref만 갱신, 리렌더 없음). 이 rAF는 firePhaseRef만 갱신하고,
+  // 실제 캔버스 리페인트는 아래 저주기 스로틀 틱(I-1)이 점화 진행 중(조건 b) 16ms 간격으로 구동한다.
   // reduced-motion이면 rAF 없이 즉시 최종 상태(1)로 유지 — 순차·흐름 없이 최종 컷(현행 의미 보존).
   useEffect(() => {
     if (!selected) return;
@@ -425,6 +425,35 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [selected?.id, reducedMotion]);
+
+  // I-1 유휴 리페인트 스로틀: autoPauseRedraw={true}로 라이브러리 기본 정지 복원(상호작용·줌·팬·호버·드래그
+  // 리페인트는 라이브러리에 위임). 회전·점화·미세 진동 애니는 이 자체 저주기 틱이 구동한다.
+  //   트리거 방법: repaintTick state를 올려 리렌더 → 인라인 nodeCanvasObject/linkCanvasObject 클로저가 새 참조가 되고
+  //   react-kapsule의 !== 비교가 이를 감지, force-graph의 notifyRedraw(onNeedsRedraw)가 needsRedraw=true를 세워
+  //   정확히 1프레임 리페인트한다(공개 refresh() API는 1.29.1에 없음 — 이 더미 갱신이 라이브러리 정합 최소 트리거).
+  //   조건: (a) 장면 회전 중/재개 임박 (b) 점화 진행 중 (c) 미세 진동 표시 중. 셋 다 아니면 스킵(로그).
+  //   간격: 점화 진행 중 16ms(캐스케이드 육안 매끄러움), 그 외 50ms(20fps — 미세 진동 진폭 1.2px엔 충분).
+  //   reducedMotion이면 틱 자체 미가동(정적 지도).
+  const [, setRepaintTick] = useState(0);
+  useEffect(() => {
+    if (reducedMotion) return; // 정적 지도 — 자체 틱 없음
+    let id = 0;
+    const loop = () => {
+      const now = performance.now();
+      const igniting = !!selected && firePhaseRef.current < 1;
+      // (a) 장면 회전: 현재 각속도가 유의미하거나(감속 잔류 포함), 유휴 8s+포인터 밖이라 곧 램프될 조건.
+      const wantMoving = !pointerInsideRef.current && now - lastPointerMsRef.current >= SCENE_IDLE_MS;
+      const rotating = Math.abs(sceneVelRef.current) > 1e-9 || wantMoving;
+      // (c) 미세 진동: reducedMotion 아니면 상시(비점화 노드가 떨림). 여기까지 오면 !reducedMotion이 보장됨.
+      const jittering = true;
+      const paint = rotating || igniting || jittering;
+      if (paint) setRepaintTick((v) => (v + 1) & 0xffff);
+      else if (process.env.NODE_ENV !== "production") console.debug("[g3] repaint tick skipped (idle: no rotation/ignition/jitter)");
+      id = window.setTimeout(loop, igniting ? 16 : 50);
+    };
+    id = window.setTimeout(loop, 50);
+    return () => window.clearTimeout(id);
+  }, [reducedMotion, selected]);
 
   // §3.4 외부 진입 점화: /graph?focus=<id>로 진입 시 해당 노드를 선택(setSelected)하고 화면 중앙에 위치시킨다.
   // 타이밍 전략: 시뮬레이션 수렴 전엔 노드 x/y가 미확정이므로 즉시 centerAt이 불가하다.
@@ -655,9 +684,9 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         ref={(el: any) => { fgRef.current = el; if (el) setFgReady(true); }}
         graphData={renderData}
         backgroundColor={C.bg}
-        // §1.2 상시 회전·진동: reduced-motion이 아니면 항상 리페인트(회전 3층·미세 진동 구동).
-        // reduced-motion이면 정적 지도(오토포즈) — 모션은 정보를 나르는 자에게만.
-        autoPauseRedraw={reducedMotion}
+        // I-1: 라이브러리 기본 오토포즈 복원. 상호작용(줌·팬·호버·드래그) 리페인트는 라이브러리에 위임하고,
+        // 회전 3층·점화·미세 진동은 위 저주기 스로틀 틱이 조건부로 구동(유휴 상시 60fps 리페인트 제거).
+        autoPauseRedraw={true}
         // 엔진 정지: 좌표는 결정적 배치라 캐시 불요(구 onEngineStop 좌표 저장 폐지 — 재방문 안정성이 배치로 보장).
         nodeLabel={(n: G2Node) => `${n.title} — ${n.lane} · 연결 ${n.degree}${n.citationCount != null ? ` · 인용 ${n.citationCount.toLocaleString()}` : ""}${n.influentialCitationCount ? ` · 영향력 ${n.influentialCitationCount.toLocaleString()}` : ""}`}
         onRenderFramePre={(ctx: CanvasRenderingContext2D, globalScale: number) => {
@@ -666,6 +695,9 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           ctx.globalAlpha = 1; // 이전 프레임 상태 방어적 리셋
           const levels = tickLevels(globalScale);
           const bgRot = reducedMotion ? 0 : bgRotRef.current;
+          // 장면 회전각(§1 C-1): 노드·번들과 동일 각을 쐐기·라벨에 태워 시각적 강체 회전 완성.
+          // 코어 강착(bgRot)은 별개 층 — 여기에 섞지 않는다. 라벨은 위치만 회전, 텍스트는 수평 유지.
+          const sceneRot = reducedMotion ? 0 : sceneRotRef.current;
           const [minYear, maxYear] = corpusYearRange;
 
           // ⓪ 섹터 배경(§1.5): Area 쐐기(알파 0.03 채움+경계선). horizon 밖(코어)~R_MAX. 라벨은 줌 LOD.
@@ -673,10 +705,12 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           for (const [name, sec] of layout.areas) {
             const hue = areaHue(name);
             const rIn = R_CORE, rOut = R_MAX;
+            const secStart = sec.start + sceneRot; // C-1: 노드와 동기 회전(섹터 밖 이탈 방지)
+            const secEnd = secStart + sec.span;
             ctx.beginPath();
-            ctx.moveTo(Math.cos(sec.start) * rIn, Math.sin(sec.start) * rIn);
-            ctx.arc(0, 0, rOut, sec.start, sec.start + sec.span);
-            ctx.arc(0, 0, rIn, sec.start + sec.span, sec.start, true);
+            ctx.moveTo(Math.cos(secStart) * rIn, Math.sin(secStart) * rIn);
+            ctx.arc(0, 0, rOut, secStart, secEnd);
+            ctx.arc(0, 0, rIn, secEnd, secStart, true);
             ctx.closePath();
             ctx.globalAlpha = areaIsolate && areaIsolate !== name ? 0.012 : 0.03;
             ctx.fillStyle = hue;
@@ -686,8 +720,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             ctx.strokeStyle = hue;
             ctx.lineWidth = 1 / globalScale;
             ctx.beginPath();
-            ctx.moveTo(Math.cos(sec.start) * rIn, Math.sin(sec.start) * rIn);
-            ctx.lineTo(Math.cos(sec.start) * rOut, Math.sin(sec.start) * rOut);
+            ctx.moveTo(Math.cos(secStart) * rIn, Math.sin(secStart) * rIn);
+            ctx.lineTo(Math.cos(secStart) * rOut, Math.sin(secStart) * rOut);
             ctx.stroke();
           }
           ctx.globalAlpha = 1;
@@ -807,7 +841,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           ctx.textBaseline = "middle";
           for (const [name, sec] of layout.areas) {
             if (sec.span < 1e-3) continue;
-            const mid = sec.start + sec.span / 2;
+            const mid = sec.start + sec.span / 2 + sceneRot; // C-1: 위치만 회전(텍스트는 수평 유지)
             const rLabel = R_MAX * 1.02;
             const dim = areaIsolate && areaIsolate !== name;
             ctx.globalAlpha = dim ? 0.25 : 0.7;
@@ -819,7 +853,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
               ctx.globalAlpha = dim ? 0.18 : 0.42;
               for (const [slug, tsec] of layout.tasks) {
                 if (tsec.areaName !== name || tsec.span < 1e-3) continue;
-                const tmid = tsec.start + tsec.span / 2;
+                const tmid = tsec.start + tsec.span / 2 + sceneRot; // C-1: 위치만 회전
                 const tr = R_MAX * 0.5;
                 ctx.fillText(slug, Math.cos(tmid) * tr, Math.sin(tmid) * tr);
               }
@@ -941,10 +975,14 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             const progress = reducedMotion ? 1 : Math.max(0, Math.min(1, (firePhaseRef.current - start) / GEN_DUR));
             if (progress <= 0) return; // 악장 창 이전엔 미표시(기존 `g<=0 return` 시멘틱 보존)
             const alphaScale = genDecay(gen); // §4 세대 감쇠: 먼 세대 잉크 여운
-            // 흐름 대시: 조상 구심(−)·후손 원심(+). reduced-motion이면 대시 없음.
+            // 흐름 대시: 조상 구심(−)·후손 원심(+). reduced-motion이면 대시 없음(대시 부호는 기하 스왑과 무관하게 role 기준 유지).
             const flowPhase = reducedMotion ? null : (kind === "anc" ? -1 : 1) * (((performance.now() / 1000) * 8) % 12);
             // 색온 분리(Task 6 §1.4): role=kind → paintSpiralEdge가 상류 gold·하류 teal 적용.
-            paintSpiralEdge(ctx, s, t, globalScale, { grade, role: kind, progress, dashPhase: flowPhase, alphaScale });
+            // I-2 파급 방향(스펙 §1.4 "파급=청록이 바깥으로"): desc는 s/t 스왑해 밝은 머리(cited=upto1)가 후손=바깥을 향하게 한다.
+            //   desc 링크 원본은 source=후손(신·바깥·큰 r)·target=선택/선대(구·안). 스왑 시 s=선택(안)·t=후손(밖) → 밝은 머리가 원심(바깥).
+            //   anc(금)는 현행 유지 — 밝은 머리가 선대=안쪽("뿌리로 거슬러가는 빛"). 구 desc 스왑 문법 복원.
+            if (kind === "desc") paintSpiralEdge(ctx, t, s, globalScale, { grade, role: kind, progress, dashPhase: flowPhase, alphaScale });
+            else paintSpiralEdge(ctx, s, t, globalScale, { grade, role: kind, progress, dashPhase: flowPhase, alphaScale });
             return;
           }
           // 비점화(또는 점화 중 비계보) 간선: 줌별 LOD(§1.3). L0=번들(pre-frame 배치)·L1=grade≥2 얇은 실선·L2=개별 나선.
