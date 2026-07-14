@@ -28,18 +28,17 @@ const T_ANC = 0.15, T_DESC = 0.35, T_COHORT = 0.65, FADE = 0.15;
 // 임계 t에서 시작해 FADE 구간 선형으로 0→1
 const gate = (phase: number, t: number) => Math.max(0, Math.min(1, (phase - t) / FADE));
 
-// 상시 잉크 = 하중 티어 인용의 라우팅된 나이테 경로(§3.1). 이 함수가 상시 잉크(linkCanvasObject)와
-// fire 오버레이(extraFireLinks·fire 참여 링크)의 유일한 그리기 본체 — 시각 언어를 하나로 묶는다.
+// 상시 잉크 = 하중 티어 인용의 라우팅된 나이테 경로(§3.1). 이 함수가 상시 잉크와 fire 참여 링크의
+// 유일한 그리기 본체(linkCanvasObject) — 시각 언어를 하나로 묶는다. 명목은 그리지 않는다(§3.3 개정: 카드 뱃지 전용).
 // s=인용자(신·바깥·큰 r), t=피인용(구·안·작은 r). routeCitationPath는 rs≥rt 전제라 방향 준수 필수.
 const SEG = 6; // 테이퍼 표준 6분절(§3.2)
 
-// P-1: 라우트 캐시 — paintCitationPath 두 호출 경로(linkCanvasObject·extraFireLinks) 모두 자동 수혜.
-// 노드가 움직이면(드래그·시뮬 tick) 좌표 반올림 키가 바뀌어 자연 무효화된다.
+// P-1: 라우트 캐시 — 노드가 움직이면(드래그·시뮬 tick) 좌표 반올림 키가 바뀌어 자연 무효화된다.
 const routeCache = new Map<string, Pt[]>();
 
 // P-2: 테이퍼 배열 사전계산 — 매 프레임 Array 생성 제거.
 // §3.2 — 기준폭 2.2, 등급당 +0.3, 말단 0.5. grade 1→2.5, 2→2.8, 3→3.1.
-const WIDTHS_UNIFORM = Array<number>(SEG).fill(0.6); // hairline·동월 공용
+const WIDTHS_UNIFORM = Array<number>(SEG).fill(0.6); // 동월(무방향) 균일선용
 const WIDTHS_BY_GRADE: [null, number[], number[], number[]] = [
   null,
   taperWidths(SEG, 2.5, 0.5), // grade 1 (2.2 + 0.3×1)
@@ -48,12 +47,11 @@ const WIDTHS_BY_GRADE: [null, number[], number[], number[]] = [
 ];
 
 type PaintOpts = {
-  grade: number;                 // 1~3 → 등급별 α(계약 ④)·굵기 미세 반영. hairline이면 무시됨.
+  grade: number;                 // 1~3 → 등급별 α(계약 ④)·굵기 미세 반영
   directed: boolean;             // false(동월) = 무테이퍼 균일 얇은 실선(계약 ⑤)
   role?: "anc" | "desc" | null;  // fire 역할색(계약 ⑦) — null이면 평상 잉크색
   progress?: number;             // draw-on 스윕 0~1 — 경로 앞(인용자)에서부터 노출(기존 gate 시멘틱 이식)
   dashPhase?: number | null;     // 흐름 대시 위상(하중 fire 전용) — null이면 대시 없음
-  hairline?: boolean;            // 명목 직계(4악장) — 무테이퍼·저α(계약 ⑤ 균일선과 동형)
   alphaOverride?: number | null; // §3.5 호버/드래그 승격: 평상 잉크 α를 명시값(0.8)으로 대체. null=계약 ④ 등급 α 그대로.
 };
 // 등급별 상시 α(계약 ④): grade1 0.22 / 2 0.28 / 3 0.34. 저α 다수 중첩이 곧 밀도 발광(계약 ⑥ — 별도 코드 없음).
@@ -77,13 +75,11 @@ function paintCitationPath(
   const upto = o.progress == null ? pts.length : Math.max(2, Math.ceil(pts.length * o.progress));
   // P-3: load는 grade≥1 보장(tier.ts decideTier) — 인덱스 항상 1~3, ?? 0.22 도달 불가이므로 제거.
   const clampedGrade = Math.max(1, Math.min(3, o.grade)) as 1 | 2 | 3;
-  const alphaBase = o.hairline ? 0.14 : GRADE_ALPHA[clampedGrade];
+  const alphaBase = GRADE_ALPHA[clampedGrade];
   const color = o.role ? (o.role === "anc" ? C.anc : C.desc) : "rgba(235,225,200,1)";
-  // 계약 ③·⑤: 방향 있는 하중은 6분절 테이퍼(§3.2 사전계산), 동월·헤어라인은 균일 얇은 실선.
+  // 계약 ③·⑤: 방향 있는 하중은 6분절 테이퍼(§3.2 사전계산), 동월은 균일 얇은 실선.
   // P-2: 사전계산 상수 참조 — 매 프레임 Array 생성 제거.
-  const widths = o.hairline || !o.directed
-    ? WIDTHS_UNIFORM
-    : WIDTHS_BY_GRADE[clampedGrade];
+  const widths = !o.directed ? WIDTHS_UNIFORM : WIDTHS_BY_GRADE[clampedGrade];
   ctx.save();
   ctx.lineJoin = "round"; // 라우팅 폴리라인 모서리 부드럽게(view3 주석 계약)
   ctx.lineCap = "round";
@@ -157,8 +153,12 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
 
   const fire = useMemo(() => {
     if (!selected) return null;
-    const anc = new Set(lineageChain(selected.id, graph.links, "ancestors", 4).flat());
-    const desc = new Set(lineageChain(selected.id, graph.links, "descendants", 4).flat());
+    // 점화 사슬은 하중(load) 인용만 탄다 — 명목(nominal)은 계승 인용의 연쇄라 사슬을 태우면
+    // 실질 영향 관계가 아닌 먼 노드까지 과점화된다. 명목은 계보 카드의 "명목" 뱃지로만 노출
+    // (사용자 결정 2026-07-14, §3.3 개정 — 구 명목 직계 헤어라인도 함께 폐지).
+    const loadLinks = graph.links.filter((l) => l.type === "cites" && l.tier === "load");
+    const anc = new Set(lineageChain(selected.id, loadLinks, "ancestors", 4).flat());
+    const desc = new Set(lineageChain(selected.id, loadLinks, "descendants", 4).flat());
     const cohort = cohortSet(selected.id, graph.nodes);
     const all = new Set<string>([selected.id, ...anc, ...desc]);
     // 활성 시대(§5): 잉크가 도착하는 링들 — 회랑 발광 밴드+연도 태그의 근거(Step 1).
@@ -172,24 +172,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
       }
       return eras;
     };
-    // 명목 직계 헤어라인(§3.3): 상시 잉크는 renderData(tier==="load")만 그린다. 나머지 nominal 인용은
-    // 상시엔 없지만, fire 시 "선택 노드의 직계"에 한해 4악장 헤어라인 오버레이로 켠다(계약 ⑤ 균일 얇은 실선).
-    // 직계 한정 = 링크 한 끝이 선택 노드 자신인 쌍만(먼 계보의 nominal은 노드만 밝히고 선은 없음 — 시각 절제).
-    // renderData와 동일 술어(cites·tier==="load")로 "이미 상시로 그려질 쌍"을 대조 → load는 제외.
-    const drawnPairs = new Set<string>();
-    for (const l of graph.links) {
-      if (l.type === "cites" && l.tier === "load") drawnPairs.add(`${l.source}|${l.target}`);
-    }
-    const extraFireLinks: { sourceId: string; targetId: string; kind: "anc" | "desc"; directed: boolean }[] = [];
-    for (const l of graph.links) {
-      if (l.type !== "cites") continue;
-      if (l.source !== selected.id && l.target !== selected.id) continue; // 직계만(§3.3)
-      const kind = fireLinkKind(l.source, l.target, anc, desc, selected.id);
-      if (!kind) continue;
-      if (drawnPairs.has(`${l.source}|${l.target}`)) continue; // 이미 상시 잉크(load)로 그려짐
-      extraFireLinks.push({ sourceId: l.source, targetId: l.target, kind, directed: l.directed });
-    }
-    return { anc, desc, cohort, all, self: selected.id, extraFireLinks, ancEras: eraOf(anc), descEras: eraOf(desc) };
+    return { anc, desc, cohort, all, self: selected.id, ancEras: eraOf(anc), descEras: eraOf(desc) };
   }, [selected, graph]);
 
   // 클릭 안무 진행도: 700ms 동안 phase 증가(ref만 갱신, 리렌더 없음). autoPauseRedraw={false}가
@@ -247,7 +230,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
   const renderData = useMemo(
     () => ({
       nodes: graph.nodes.filter((n) => n.kind !== "concept"),
-      // 상시 잉크 = 하중 티어만 (§3.3). 명목은 fire 시 extraFireLinks 오버레이(직계 한정)로만.
+      // 상시 잉크 = 하중 티어만 (§3.3). 명목은 지도에 안 그린다 — 계보 카드 "명목" 뱃지로만(§3.3 개정 2026-07-14).
       links: graph.links.filter((l) => l.type === "cites" && l.tier === "load").map((l) => ({ ...l })),
     }),
     [graph],
@@ -480,27 +463,7 @@ export default function Graph3Client({ graph }: { graph: Graph2 }) {
             // 코호트 = 전둘레 흰 특수형(구 밴드 대체) + 연도 태그. 시각 파라미터 변경: α 0.18→0.06, 폭 10→12/scale, 태그 신설.
             if (selected?.t != null) drawEraBand(Math.floor(selected.t), "#ffffff", gate(firePhaseRef.current, T_COHORT));
           }
-          // 명목 직계 헤어라인 오버레이(§3.3, 계약 ⑤): tier==="load"가 아니라 renderData에 없어
-          // linkCanvasObject가 못 그리는 "선택 노드 직계" nominal 인용을 4악장(T_COHORT 게이트)에 헤어라인으로 얹는다.
-          // paintCitationPath 공용 → 상시 잉크와 동일 라우팅·시각 언어. 시뮬은 손대지 않음 — 페인트만(§8).
-          // 방향: cites source=인용자(신·바깥·큰 r) → s에 소스 좌표(routeCitationPath rs≥rt 전제 준수). 동월은 균일선.
-          if (fire) {
-            const gHair = gate(firePhaseRef.current, T_COHORT); // 4악장 게이트(직계 헤어라인 등장)
-            if (gHair > 0) {
-              for (const e of fire.extraFireLinks) {
-                const s = nodeById.get(e.sourceId) as (G2Node & { x?: number; y?: number }) | undefined;
-                const t = nodeById.get(e.targetId) as (G2Node & { x?: number; y?: number }) | undefined;
-                if (!s || !t || s.x == null || s.y == null || t.x == null || t.y == null) continue; // 미배치 가드
-                paintCitationPath(ctx, { x: s.x, y: s.y }, { x: t.x, y: t.y }, globalScale, {
-                  grade: 0, // hairline이라 무시됨
-                  directed: e.directed,
-                  role: e.kind,
-                  progress: gHair, // 4악장에 draw-on
-                  hairline: true,
-                });
-              }
-            }
-          }
+          // (구 명목 직계 헤어라인 오버레이는 §3.3 개정으로 폐지 — 명목은 점화에 참여하지 않고 계보 카드 뱃지로만 노출)
           // §5 드래그 시각 피드백: 잡은 노드의 시대 띠(전체 링, 반지름 r±6/scale 흰 α0.10)+연도 태그.
           // "반지름은 성역" — onNodeDrag가 projectToRing으로 각도만 슬라이드시키므로, 이 띠가 "네 노드는 이 연도 링 위에서만 움직인다"를 시각화한다.
           // t null(무날짜) 노드는 링이 없어 띠·태그 생략(자유 드래그 — 기존 동작 보존).
