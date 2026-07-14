@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { makeRadialScale, coreRadius, jitterPhase, jitterAt, R_CORE, R_MAX } from "@/graph/singularity";
 import { seriateAreas, buildSectors, assignAngles } from "@/graph/singularity";
+import { edgeLod, spiralPath, bundleGroups } from "@/graph/singularity";
 
 describe("makeRadialScale — 파워 압축·지평선 재정규화 (§1.1·1.7)", () => {
   it("t0'=최소연도면 최소→R_CORE, maxYear+1→R_MAX", () => {
@@ -89,5 +90,39 @@ describe("jitterPhase — 결정적 미세 진동", () => {
     expect(a.period).toBeLessThanOrEqual(7);
     const { dx, dy } = jitterAt(a, 1234);
     expect(Math.hypot(dx, dy)).toBeLessThanOrEqual(1.2 + 1e-9);
+  });
+});
+
+describe("edgeLod (§1.3)", () => {
+  it("줌·점화에 따라 L0/L1/L2", () => {
+    expect(edgeLod(0.3, false)).toBe("L0");
+    expect(edgeLod(1.0, false)).toBe("L1");
+    expect(edgeLod(1.6, false)).toBe("L2");
+    expect(edgeLod(0.3, true)).toBe("L2"); // 점화 중엔 항상 개별
+  });
+});
+
+describe("spiralPath — 중심 낙하 나선 베지어", () => {
+  it("제어점이 중간 반지름·회전 편향 위치", () => {
+    const s = { x: 0, y: -800 }; // 바깥(후대)
+    const t = { x: 0, y: -200 }; // 안쪽(선대)
+    const { c } = spiralPath(s, t);
+    const rC = Math.hypot(c.x, c.y);
+    expect(rC).toBeGreaterThan(200); expect(rC).toBeLessThan(800);
+    expect(Math.abs(c.x)).toBeGreaterThan(1); // 회전 편향으로 축 이탈
+  });
+});
+
+describe("bundleGroups — Area 쌍 집계", () => {
+  it("같은 Area쌍 간선을 묶고 두께 log 스케일", () => {
+    const groups = bundleGroups([
+      { sourceArea: "A", targetArea: "B" },
+      { sourceArea: "A", targetArea: "B" },
+      { sourceArea: "B", targetArea: "A" },
+      { sourceArea: "A", targetArea: "C" },
+    ]);
+    const ab = groups.find((g) => g.pair === "A|B")!;
+    expect(ab.n).toBe(3); // 무방향 합산
+    expect(ab.width).toBeCloseTo(2 * Math.log2(4), 6);
   });
 });
