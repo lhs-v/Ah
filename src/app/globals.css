@@ -1,0 +1,21 @@
+/* D-2u 디자인 토큰 — 다크 단일 팔레트 (2026-07-14)
+ * 페이지별 라이트 하드코드와의 대비 어색함은 후속 태스크(Task 2-4)가 정리한다.
+ */
+
+:root {
+  --bg: #0b0e1a;
+  --surface: #131a2e;
+  --border: #1e2540;
+  --text: #cbd2ea;
+  --muted: #7683ab;
+  --accent-gold: #ffd166;
+  --accent-teal: #4ececb;
+  --link: #5b8cff;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  margin: 0;
+  font-family: sans-serif;
+}
