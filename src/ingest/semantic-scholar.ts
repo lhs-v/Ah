@@ -46,7 +46,29 @@ export function toPaperMeta(raw: any): PaperMeta | null {
   };
 }
 
+/** 전역 레이트 게이트 생성기 — 반환 함수를 await하면 "직전 통과 시각 + minIntervalMs" 이후에만
+ * 통과한다. 동시 호출은 프로미스 체인으로 직렬화(순서 보장). 테스트 가능하도록 export. */
+export function makeRateGate(minIntervalMs: number): () => Promise<void> {
+  let chain: Promise<void> = Promise.resolve();
+  let lastAt = 0;
+  return () => {
+    const p = chain.then(async () => {
+      const wait = lastAt + minIntervalMs - Date.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      lastAt = Date.now();
+    });
+    chain = p.catch(() => {}); // 한 호출의 실패가 체인을 끊지 않게
+    return p;
+  };
+}
+
+// S2 키 계약: "1 request per second, cumulative across all endpoints"(.env.local 주석).
+// 호출자별 페이싱(harvest paceMs 등)만으로는 워커 백필·업로드 파이프라인·수확이 겹칠 때 합산 1rps가
+// 깨진다(07-14 429 폭주의 공범) — 모든 S2 호출의 단일 관문인 여기서 프로세스 전역으로 강제한다.
+const s2Gate = makeRateGate(1100);
+
 async function s2Get(path: string): Promise<any | null> {
+  await s2Gate();
   const headers: Record<string, string> = {};
   if (process.env.S2_API_KEY) headers["x-api-key"] = process.env.S2_API_KEY;
   const res = await fetch(`${S2_BASE}${path}`, { headers });

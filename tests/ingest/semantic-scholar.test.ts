@@ -6,7 +6,28 @@ import {
   s2CitationContexts,
   toReferenceItem,
   histogramFromYears,
+  makeRateGate,
 } from "@/ingest/semantic-scholar";
+
+describe("makeRateGate — 전역 S2 레이트 게이트 (키 계약: 전 엔드포인트 합산 1rps)", () => {
+  it("동시 호출을 직렬화해 최소 간격을 강제한다", async () => {
+    const gate = makeRateGate(60);
+    const t0 = Date.now();
+    const stamps: number[] = [];
+    await Promise.all([1, 2, 3].map(async () => { await gate(); stamps.push(Date.now() - t0); }));
+    stamps.sort((a, b) => a - b);
+    expect(stamps[1] - stamps[0]).toBeGreaterThanOrEqual(50); // 타이머 오차 마진 10ms
+    expect(stamps[2] - stamps[1]).toBeGreaterThanOrEqual(50);
+  });
+  it("간격이 이미 지난 뒤의 호출은 대기 없이 통과한다", async () => {
+    const gate = makeRateGate(30);
+    await gate();
+    await new Promise((r) => setTimeout(r, 45));
+    const t = Date.now();
+    await gate();
+    expect(Date.now() - t).toBeLessThan(25);
+  });
+});
 
 const S2_PAPER = {
   paperId: "abc123",
