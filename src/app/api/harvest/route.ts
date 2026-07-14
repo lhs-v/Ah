@@ -4,6 +4,8 @@ import { harvestBatch, harvestTopAuthors } from "@/ingest/harvest";
 import {
   s2ById, s2References, s2CitationContexts, s2AuthorDetails,
 } from "@/ingest/semantic-scholar";
+import { syncCwcTaxonomy, seedCwcMethods, harvestCwcBatch } from "@/ingest/harvest-cwc";
+import { cwcAreasWithTasks, cwcMethodsPage, cwcPaperByArxiv } from "@/ingest/cwc";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +22,18 @@ export async function POST(req: NextRequest) {
     if (body?.authors === true) {
       const topAuthorsUpdated = await harvestTopAuthors(db, s2AuthorDetails, paceMs);
       return NextResponse.json({ topAuthorsUpdated });
+    }
+
+    if (body?.cwcSync === true) {
+      const taxonomy = await syncCwcTaxonomy(db, cwcAreasWithTasks);
+      const methodsSeeded = await seedCwcMethods(db, cwcMethodsPage);
+      return NextResponse.json({ ...taxonomy, methodsSeeded });
+    }
+
+    if (body?.cwc === true) {
+      const limit = typeof body?.limit === "number" ? body.limit : 20;
+      const report = await harvestCwcBatch(db, { paper: cwcPaperByArxiv }, limit);
+      return NextResponse.json(report);
     }
 
     const limit = typeof body?.limit === "number" ? body.limit : 10;
