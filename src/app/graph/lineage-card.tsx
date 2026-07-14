@@ -27,38 +27,10 @@ export function LineageCard({
     return () => { cancelled = true; };
   }, [node?.id]);
 
-  // 지연 insight 생성: lineage는 단발 응답이라 insight가 채워져도 length 불변 → 이 effect 재실행 없음.
-  // 설령 재POST돼도 서버 generateInsight가 멱등(캐시 우선)이라 LLM 재호출 없음.
-  // 없는 insight를 순차 생성(환각 경계: 생성 중은 아래 렌더에서 옅게)
-  useEffect(() => {
-    if (!lineage || !node) return;
-    const missing = [
-      ...lineage.ancestors.filter((a) => a.insight === null).map((a) => ({ citingId: node.id, citedId: a.id, dir: "anc" as const, id: a.id })),
-      ...lineage.descendants.filter((d) => d.insight === null).map((d) => ({ citingId: d.id, citedId: node.id, dir: "desc" as const, id: d.id })),
-    ];
-    let cancelled = false;
-    (async () => {
-      for (const m of missing) {
-        try {
-          const res = await fetch("/api/insights", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ citingId: m.citingId, citedId: m.citedId }),
-          });
-          const { insight } = await res.json();
-          if (cancelled || !insight) continue;
-          setLineage((prev) =>
-            prev && {
-              ...prev,
-              ancestors: prev.ancestors.map((a) => (m.dir === "anc" && a.id === m.id ? { ...a, insight } : a)),
-              descendants: prev.descendants.map((d) => (m.dir === "desc" && d.id === m.id ? { ...d, insight } : d)),
-            },
-          );
-        } catch { /* 개별 실패는 빈 칸 유지 */ }
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [lineage?.ancestors.length, lineage?.descendants.length, node?.id]);
+  // 인사이트 생성 동결(2026-07-14, 사용자 결정): 구 방식은 제목+초록만으로 관계를 추정해 환각 위험이
+  // 구조적 — 캐시 757행 삭제(백업 storage/backup-edge-insights-2026-07-14.sql). 생성 트리거(순차
+  // POST /api/insights)를 여기서 제거해 재생성을 차단한다. D-2에서 citation_mentions 증거 문장 기반으로
+  // 재설계 시 이 자리에서 부활한다(/api/insights·generateInsight 모듈은 휴면 보존).
 
   if (!node) return null;
 
@@ -70,9 +42,8 @@ export function LineageCard({
       {it.influential && <span style={{ fontSize: 10, marginLeft: 4 }}>⚡영향력</span>}
       {it.mentionCount > 0 && <span style={{ fontSize: 10, color: "#8fa0d0", marginLeft: 4 }}>본문 {it.mentionCount}회{it.sections.includes("method") ? "·방법§" : ""}</span>}
       {it.tier === "nominal" && <span style={{ fontSize: 10, color: "#7683ab", marginLeft: 4 }}>명목</span>}
-      <div style={{ fontSize: 12, opacity: it.insight ? 0.85 : 0.4, fontStyle: it.insight ? "normal" : "italic" }}>
-        {it.insight ?? "인사이트 생성 중…"}
-      </div>
+      {/* 동결 중엔 생성이 없으므로 "생성 중…" 문구 대신 빈 칸 — 있으면(재설계 후) 표시 */}
+      {it.insight && <div style={{ fontSize: 12, opacity: 0.85 }}>{it.insight}</div>}
     </li>
   );
 
