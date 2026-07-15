@@ -15,6 +15,7 @@ import {
   citations,
 } from "@/db/schema";
 import { citationGaps } from "@/citations/gaps";
+import { loadNextReadCandidates, type NextReadItem } from "@/insights/next-read";
 
 export type HomeArea = { slug: string; name: string; hue: string; papers: number; paperIds: string[] };
 export type HomeHighlight = {
@@ -33,6 +34,8 @@ export type HomePayload = {
   gaps: HomeGap[];
   recent: HomeRecent[];
   inbox: { classify: number; citations: number };
+  // 다음 읽기(E-4 §5) 서버 후보 상위 5 — 클라가 reading-store로 완독·진행 중을 걸러 1~2편 표시.
+  nextRead: NextReadItem[];
 };
 
 /** 오늘(로컬) 날짜 YYYY-MM-DD. 같은 날 = 같은 시드(RevisitCard 순환 결정성). */
@@ -125,6 +128,9 @@ export async function loadHomeData(db: Db): Promise<HomePayload> {
     .from(citations)
     .where(eq(citations.status, "pending"));
 
+  // 다음 읽기 후보(무저장 — 요청 시 계산). 클라 필터로 일부가 빠지므로 5편 여유.
+  const nextRead = await loadNextReadCandidates(db, 5);
+
   return {
     highlights: revisit,
     areas,
@@ -134,5 +140,6 @@ export async function loadHomeData(db: Db): Promise<HomePayload> {
       classify: Number(classifyPending[0]?.n ?? 0),
       citations: Number(citationsPending[0]?.n ?? 0),
     },
+    nextRead,
   };
 }

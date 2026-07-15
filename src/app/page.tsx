@@ -7,6 +7,7 @@ import { db } from "@/db/client";
 import { papers } from "@/db/schema";
 import { loadHomeData } from "./home/home-data";
 import ContinueCard from "./home/continue-card";
+import NextReadCard from "./home/next-read-card";
 import RevisitCard from "./home/revisit-card";
 import MiniMap from "./home/mini-map";
 import AreaGrid from "./home/area-grid";
@@ -30,9 +31,13 @@ export default async function Home() {
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem", display: "flex", flexDirection: "column", gap: 16 }}>
-      {/* 상단: 이어읽기 + 오늘의 재방문(2열, 좁으면 스택) */}
+      {/* 상단: (이어읽기 + 다음 읽기) | 오늘의 재방문(2열, 좁으면 스택) */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
-        <ContinueCard titles={titleMap} recentFallback={recentFallback} />
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <ContinueCard titles={titleMap} recentFallback={recentFallback} />
+          {/* 다음 읽기: 서버 후보를 클라가 미착수만 필터(없으면 스스로 숨음) */}
+          <NextReadCard candidates={home.nextRead} />
+        </div>
         <RevisitCard highlights={home.highlights} />
       </div>
       {/* 중단: 미니 특이점 + 내 Area 그리드(2열, 좁으면 스택) */}
