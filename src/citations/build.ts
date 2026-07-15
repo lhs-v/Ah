@@ -114,17 +114,92 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
 
   // 2패스: 삼각형 → 티어 → upsert (사용자 판정 존중)
   const tri = computeTriangleImplied(found.map((f) => [f.citing, f.cited] as [string, string]));
-  const existing = await db.select({ citingId: citations.citingId, citedId: citations.citedId, status: citations.status }).from(citations);
-  const decided = new Set(existing.filter((e) => e.status === "approved" || e.status === "rejected").map((e) => `${e.citingId}|${e.citedId}`));
+  const existing = await db.select({ citingId: citations.citingId, citedId: citations.citedId, status: citations.status, signals: citations.signals }).from(citations);
+  const decided = new Set(
+    existing
+      .filter((e) => {
+        if (e.status === "approved" || e.status === "rejected") return true;
+        // llmJudged=true인 auto/pending 행: judge가 확정한 것이므로 tier·needsLlm·status를 덮지 않는다.
+        if (e.status === "auto" || e.status === "pending") {
+          const sig = e.signals as Record<string, unknown> | null;
+          if (sig?.llmJudged === true) return true;
+        }
+        return false;
+      })
+      .map((e) => `${e.citingId}|${e.citedId}`),
+  );
+  // llmJudged 행의 기존 signals·status 보존 맵 (grade·matchKey 등 재계산 신호만 갱신 시 병합 기반)
+  const llmJudgedRows = new Map<string, { signals: Record<string, unknown>; status: "auto" | "pending"; tier: string; grade: number }>(
+    existing
+      .filter((e) => {
+        if (e.status === "auto" || e.status === "pending") {
+          const sig = e.signals as Record<string, unknown> | null;
+          return sig?.llmJudged === true;
+        }
+        return false;
+      })
+      .map((e) => {
+        const sig = e.signals as Record<string, unknown>;
+        return [`${e.citingId}|${e.citedId}`, {
+          signals: sig,
+          status: e.status as "auto" | "pending",
+          tier: (sig.llmTier ?? sig.tier ?? "nominal") as string,
+          grade: (sig.grade ?? 0) as number,
+        }] as const;
+      }),
+  );
   const foundSet = new Set(found.map((f) => `${f.citing}|${f.cited}`));
   // 스테일 = 지난번 auto/pending인데 이번 found에 없는 쌍(§2.8 재구축 시멘틱). approved/rejected는 제외(사용자 판정 존중).
-  const stale = existing.filter((e) => (e.status === "auto" || e.status === "pending") && !foundSet.has(`${e.citingId}|${e.citedId}`));
+  // llmJudged 행도 스테일에서 제외 — 재발견 안 돼도 judge 확정은 보존한다.
+  const stale = existing.filter((e) => {
+    if (e.status !== "auto" && e.status !== "pending") return false;
+    if (foundSet.has(`${e.citingId}|${e.citedId}`)) return false;
+    const sig = e.signals as Record<string, unknown> | null;
+    if (sig?.llmJudged === true) return false; // llmJudged 확정 행은 스테일 제외
+    return true;
+  });
 
   // 전량 원자성 — 부분 커밋이 티어·멘션 어긋남을 만들지 않게(리포 tx 관례: edges·dedupe·decide)
   await db.transaction(async (tx) => {
     for (const f of found) {
       const pk = `${f.citing}|${f.cited}`;
-      if (decided.has(pk)) continue; // 거절 영구 억제·승인 신원 불변 (§2.2)
+      if (decided.has(pk)) {
+        // llmJudged 확정 행: grade·matchKey 등 재계산 신호만 갱신(tier·needsLlm·status·llm* 키 보존).
+        const prev = llmJudgedRows.get(pk);
+        if (prev) {
+          const sig2 = s2Signal.get(pk);
+          const sections = [...new Set(f.mentions.map((m) => m.section))];
+          const mergedSignals: Record<string, unknown> = {
+            ...prev.signals, // llmJudged·llmTier·llmConfidence·needsLlm 등 보존
+            // 재계산 신호만 갱신
+            matchKey: f.matchKey,
+            sections,
+            mentionCount: f.mentions.length,
+            influential: sig2?.influential ?? (prev.signals.influential ?? false),
+            intents: sig2?.intents ?? (prev.signals.intents ?? []),
+          };
+          await tx
+            .insert(citations)
+            .values({
+              citingId: f.citing, citedId: f.cited,
+              tier: prev.tier as "load" | "nominal",
+              grade: prev.grade,
+              signals: mergedSignals,
+              origin: f.origin,
+              status: prev.status,
+            })
+            .onConflictDoUpdate({
+              target: [citations.citingId, citations.citedId],
+              set: { signals: mergedSignals, origin: f.origin },
+            });
+          // 멘션 갱신(재계산 신호 반영)
+          await tx.delete(citationMentions).where(and(eq(citationMentions.citingId, f.citing), eq(citationMentions.citedId, f.cited)));
+          if (f.mentions.length > 0) {
+            await tx.insert(citationMentions).values(f.mentions.map((m) => ({ citingId: f.citing, citedId: f.cited, ord: m.ord, sentence: m.sentence.slice(0, 2000), section: m.section })));
+          }
+        }
+        continue; // 거절 영구 억제·승인 신원 불변 (§2.2)
+      }
       const sig = s2Signal.get(pk);
       const sections = [...new Set(f.mentions.map((m) => m.section))];
       const tierIn = {

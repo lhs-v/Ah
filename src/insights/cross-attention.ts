@@ -147,14 +147,24 @@ export async function loadWorldSentences(db: Db, paperId: string): Promise<World
 }
 
 /**
- * lazy 재계산(허브 로드 시 호출). 최신 highlight createdAt > 캐시 max createdAt이거나 캐시된 highlightId
- * 집합이 현재와 다르면(삭제 감지) 전량 교체한다. highlights 없으면 캐시만 비우고 종료.
- * 반환: 최종 교차 매칭 수(0이어도 정상 — 임계 보수).
+ * lazy 재계산(허브 로드 시 호출). 최신 highlight createdAt > 캐시 max createdAt이거나 캐시된 hlCount
+ * 가 현재와 다르면(추가·삭제 감지) 전량 교체한다. highlights 없으면 캐시만 비우고 종료.
+ * 반환: 실제 교차 매칭 수(sentinel 행 제외, 0이어도 정상 — 임계 보수).
+ *
+ * 무매치 sentinel 행(§I1): 매칭이 0일 때도 sentinel 행 1개(source='sentinel', refId='none', score=0)를
+ * 저장해 신선도 판정(cacheRows.length>0)에 참여시킨다. 다음 호출에서 hlCount·hlMax 비교가 통과하면
+ * 재계산 없이 스킵. crossHitsByHighlight·crossCount 집계에서 sentinel 행은 제외된다.
+ *
+ * loader: 테스트 목 주입용 선택 파라미터(기본: loadWorldSentences).
  *
  * 주의(highlights엔 updatedAt 없음): selectedText는 생성 후 불변(텍스트 편집은 삭제+재생성 경로).
  * 따라서 매칭 입력 변화는 "추가·삭제"뿐이라 createdAt + 집합 비교로 충분하다.
  */
-export async function ensureCrossFor(db: Db, paperId: string): Promise<number> {
+export async function ensureCrossFor(
+  db: Db,
+  paperId: string,
+  loader: (db: Db, paperId: string) => Promise<WorldSentence[]> = loadWorldSentences,
+): Promise<number> {
   return db.transaction(async (tx) => {
     const hlRows = await tx
       .select({ id: highlights.id, text: highlights.selectedText, createdAt: highlights.createdAt })
@@ -162,7 +172,7 @@ export async function ensureCrossFor(db: Db, paperId: string): Promise<number> {
       .where(eq(highlights.paperId, paperId));
 
     const cacheRows = await tx
-      .select({ hlCount: attentionCross.hlCount, createdAt: attentionCross.createdAt })
+      .select({ hlCount: attentionCross.hlCount, createdAt: attentionCross.createdAt, source: attentionCross.source })
       .from(attentionCross)
       .where(eq(attentionCross.paperId, paperId));
 
@@ -174,17 +184,19 @@ export async function ensureCrossFor(db: Db, paperId: string): Promise<number> {
 
     // 신선도 판정: 캐시 비었으면 최초 계산. 아니면 (1) 저장된 hlCount == 현재 하이라이트 수(add·delete를
     //  타임스탬프 동률과 무관하게 포착) AND (2) 최신 highlight createdAt <= 캐시 max createdAt(내용 갱신 방어).
-    //  무매치 하이라이트만 있는 논문은 캐시가 비어(cacheRows.length===0) 매 로드 재계산하나, 단일 논문
-    //  규모라 저렴하고 결과는 항상 빈 셋(멱등).
+    //  sentinel 행 덕분에 무매치 논문도 cacheRows.length>0을 유지해 2회차부터 스킵된다.
     const hlCount = hlRows.length;
     const hlMax = hlRows.reduce((m, h) => Math.max(m, +h.createdAt), 0);
     const cacheMax = cacheRows.reduce((m, c) => Math.max(m, +c.createdAt), 0);
     const storedCount = cacheRows[0]?.hlCount ?? -1;
     const fresh = cacheRows.length > 0 && storedCount === hlCount && hlMax <= cacheMax;
-    if (fresh) return cacheRows.length;
+    if (fresh) {
+      // 신선: 실제 매칭 수 반환(sentinel 제외)
+      return cacheRows.filter((r) => r.source !== "sentinel").length;
+    }
 
     // 재계산 — 세상 문장 로드 → 순수 매칭 → 전량 교체(멱등). hlCount를 각 행에 스탬프(신선도 키).
-    const world = await loadWorldSentences(tx as Db, paperId);
+    const world = await loader(tx as Db, paperId);
     const matches = crossAttention(
       hlRows.map((h) => ({ id: h.id, text: h.text })),
       world,
@@ -204,8 +216,22 @@ export async function ensureCrossFor(db: Db, paperId: string): Promise<number> {
           })),
         )
         .onConflictDoNothing();
+    } else {
+      // 무매치 sentinel: hlCount·신선도를 보존하기 위해 sentinel 행 1개 삽입.
+      // highlightId=첫 번째 하이라이트(FK 충족), source='sentinel', refId='none', score=0.
+      await tx
+        .insert(attentionCross)
+        .values({
+          paperId,
+          highlightId: hlRows[0].id,
+          source: "sentinel" as "reception" | "mention" | "sentinel",
+          refId: "none",
+          score: 0,
+          hlCount,
+        })
+        .onConflictDoNothing();
     }
-    return matches.length;
+    return matches.length; // sentinel은 교차 매칭 수에 포함 안 됨
   });
 }
 
@@ -218,18 +244,20 @@ export async function crossHitsByHighlight(db: Db, paperId: string): Promise<Map
     .from(attentionCross)
     .where(eq(attentionCross.paperId, paperId))
     .orderBy(desc(attentionCross.score));
-  if (rows.length === 0) return new Map();
+  // sentinel 행 제외(무매치 신선도 마커 — 집계에 포함 안 됨)
+  const realRows = rows.filter((r) => r.source !== "sentinel");
+  if (realRows.length === 0) return new Map();
 
   // 참조 해소를 위해 세상 문장을 refId로 색인(원문은 여기서만 결합 — 캐시엔 텍스트 미저장).
   const world = await loadWorldSentences(db, paperId);
   const byRef = new Map(world.map((w) => [`${w.source}:${w.refId}`, w]));
 
   const map = new Map<string, CrossHit[]>();
-  for (const r of rows) {
+  for (const r of realRows) {
     const w = byRef.get(`${r.source}:${r.refId}`);
     if (!w) continue; // 참조가 사라졌으면(원문 재수확 등) 조용히 생략 — 다음 ensureCross가 정리
     const arr = map.get(r.highlightId) ?? [];
-    arr.push({ source: r.source, text: w.text, origin: w.origin ?? null, score: r.score });
+    arr.push({ source: r.source as "reception" | "mention", text: w.text, origin: w.origin ?? null, score: r.score });
     map.set(r.highlightId, arr);
   }
   return map;

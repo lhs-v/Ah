@@ -5,6 +5,8 @@ import { rebuildAllEdges } from "@/graph/edges";
 import { loadGraph2 } from "@/graph/query2";
 import { papers, citations, citationMentions, paperReferences, authors, paperAuthors, edges } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
+import type { LlmProvider } from "@/llm/types";
+import { judgeBatch } from "@/citations/llm-judge";
 
 const A = "11111111-1111-1111-1111-111111111111"; // 신논문 (인용자)
 const B = "22222222-2222-2222-2222-222222222222"; // 구논문 (피인용)
@@ -160,6 +162,90 @@ describe("buildCitationsForCorpus — 탐지→기록→마커→티어 (§2.1~2
     expect(await db.select().from(citationMentions).where(and(eq(citationMentions.citingId, A), eq(citationMentions.citedId, D)))).toHaveLength(1);
     // removedStale 집계: A→B, C→B 두 건
     expect(report.removedStale).toBe(2);
+  });
+});
+
+// ── C1 회귀: build가 judge 확정을 되돌리면 안 됨 ─────────────────────────────
+describe("C1 — build→judge→build 순서에서 llmJudged 확정 보호", () => {
+  /** 고정 판정 목 provider */
+  function mockProv(verdict: { tier: "load" | "nominal"; confidence: number }): LlmProvider {
+    return async () => ({ text: JSON.stringify(verdict), provider: "mock", model: "mock" });
+  }
+
+  it("judge가 llmJudged=true로 확정한 auto 행은 재구축 후에도 tier·signals.llm*·needsLlm 보존", async () => {
+    const db = await createTestDb();
+    // 재현 시나리오: arXiv 1층 auto 쌍 — needsLlm=true(삼각형 없음, 신호 없음)가 될 수 있게 단순 2논문
+    await db.insert(papers).values([
+      { id: A, title: "New LLM", publicationDate: "2020-06", status: "ready", fullText: bodyA },
+      { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", arxivId: "1706.03762", status: "ready" },
+    ]);
+
+    // ① 1차 build
+    await buildCitationsForCorpus(db);
+    const [before] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    expect(before.status).toBe("auto");
+
+    // needsLlm=true로 강제 세팅(tier.ts 산출값과 무관하게 회색지대 재현)
+    await db.update(citations).set({
+      signals: { ...(before.signals as object), needsLlm: true },
+    }).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+
+    // ② judge: conf≥0.7 → tier='load', llmJudged=true, needsLlm=false
+    const prov = mockProv({ tier: "load", confidence: 0.9 });
+    const judgeRes = await judgeBatch(db, 20, prov);
+    expect(judgeRes.applied).toBe(1);
+
+    const [afterJudge] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    const sigJ = afterJudge.signals as Record<string, unknown>;
+    expect(sigJ.llmJudged).toBe(true);
+    expect(sigJ.needsLlm).toBe(false);
+    expect(afterJudge.tier).toBe("load");
+    expect(afterJudge.status).toBe("auto");
+
+    // ③ 2차 build — llmJudged auto 행을 덮어쓰면 안 됨
+    await buildCitationsForCorpus(db);
+    const [after2] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    const sig2 = after2.signals as Record<string, unknown>;
+
+    // tier·status는 judge가 확정한 값 유지
+    expect(after2.tier).toBe("load");
+    expect(after2.status).toBe("auto");
+    // llmJudged=true·needsLlm=false 유지(재구축이 지우면 안 됨)
+    expect(sig2.llmJudged).toBe(true);
+    expect(sig2.needsLlm).toBe(false);
+  });
+
+  it("judge가 conf<0.7으로 pending 승격한 행은 재구축 후에도 pending 유지", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      { id: A, title: "New LLM", publicationDate: "2020-06", status: "ready", fullText: bodyA },
+      { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", arxivId: "1706.03762", status: "ready" },
+    ]);
+
+    await buildCitationsForCorpus(db);
+    // needsLlm=true 강제
+    const [before] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    await db.update(citations).set({
+      signals: { ...(before.signals as object), needsLlm: true },
+    }).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+
+    // judge: conf<0.7 → pending 승격
+    const prov = mockProv({ tier: "nominal", confidence: 0.4 });
+    const judgeRes = await judgeBatch(db, 20, prov);
+    expect(judgeRes.promoted).toBe(1);
+
+    const [afterJudge] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    expect(afterJudge.status).toBe("pending");
+    const sigJ = afterJudge.signals as Record<string, unknown>;
+    expect(sigJ.llmJudged).toBe(true);
+
+    // 2차 build — judge가 pending 승격한 행은 auto로 강등되면 안 됨
+    await buildCitationsForCorpus(db);
+    const [after2] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    const sig2 = after2.signals as Record<string, unknown>;
+
+    expect(after2.status).toBe("pending");       // 강등 금지
+    expect(sig2.llmJudged).toBe(true);            // 흔적 유지
   });
 });
 

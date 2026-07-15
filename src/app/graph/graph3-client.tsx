@@ -2092,7 +2092,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         </div>
       )}
       {/* 계보 카드(Task 6 미니 허브): 비교 중엔 배너가 대신하므로 숨김(§1.9). 확장 데이터는 cardExtra prop 주입(카드 fetch 금지).
-          행동 줄 콜백: 비교 추가(compareIds A 세팅)·계보만 토글(geneology 모드 한정)·수집(스텁 — 셀렉트엔 미도달이나 계약상 배선). */}
+          행동 줄 콜백: 비교 추가(compareIds A 세팅)·계보만 토글(geneology 모드 한정)·수집(스텁 노드 카드에서 [+수집] 버튼). */}
       <LineageCard
         node={compare || !selected ? null : { id: selected.id, title: selected.title, hue: selected.myAreaHue, isStub: selected.kind === "stub" }}
         extra={cardExtra}
@@ -2101,6 +2101,25 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         onLineageOnly={() => setLineageOnly((v) => !v)}
         lineageOnlyActive={lineageOnly}
         canLineageOnly={mode === "geneology"}
+        onCollect={selected?.kind === "stub" ? async () => {
+          const arxivId = selected.id.replace(/^stub:/, "");
+          setCollectState("queued");
+          try {
+            const res = await fetch("/api/papers/collect", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ arxivId, title: selected.title }),
+            });
+            const data = (await res.json()) as { result?: string };
+            if (data.result === "queued" || data.result === "exists") {
+              pendingArrivalRef.current.add(arxivId);
+              setSelected(null);
+              router.refresh();
+            } else {
+              setCollectState("idle");
+            }
+          } catch { setCollectState("idle"); }
+        } : undefined}
       />
     </div>
   );

@@ -398,8 +398,8 @@ export const attentionCross = pgTable("attention_cross", {
   id: uuid("id").primaryKey().defaultRandom(),
   paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
   highlightId: uuid("highlight_id").notNull().references(() => highlights.id, { onDelete: "cascade" }),
-  source: text("source", { enum: ["reception", "mention"] }).notNull(),
-  refId: text("ref_id").notNull(), // reception.id 또는 mention 합성 키(citedId:ord) — 원문 참조
+  source: text("source", { enum: ["reception", "mention", "sentinel"] }).notNull(),
+  refId: text("ref_id").notNull(), // reception.id 또는 mention 합성 키(citedId:ord) — 원문 참조; sentinel 행은 'none'
   score: doublePrecision("score").notNull(),
   // 신선도 판정용 — 이 캐시를 만든 시점의 논문 하이라이트 총수(무매치 하이라이트 포함).
   // createdAt 타임스탬프 동률(같은 ms 추가)이 add/delete를 놓치는 회귀를 count 비교가 막는다.

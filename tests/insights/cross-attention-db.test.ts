@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { papers, highlights, paperReception, citationMentions, attentionCross } from "@/db/schema";
-import { ensureCrossFor, crossHitsByHighlight, receptionTexts } from "@/insights/cross-attention";
+import { ensureCrossFor, crossHitsByHighlight, receptionTexts, type WorldSentence } from "@/insights/cross-attention";
+import type { Db } from "@/db/client";
 
 const NEAR = "The Transformer relies entirely on self-attention mechanisms.";
 
@@ -133,6 +134,52 @@ describe("receptionTexts", () => {
     const texts = await receptionTexts(db, paper.id);
     expect(texts.length).toBe(2);
     expect(texts).toContain(NEAR);
+  });
+});
+
+// ── I1: 무매치 sentinel 행 — 2회째 재계산 스킵 ─────────────────────────────
+describe("I1 — 무매치 논문 sentinel 행으로 신선도 판정", () => {
+  it("무매치 2회 연속 ensureCrossFor → 2회째 worldSentences 로더 목 호출 수 1", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ title: "No-match paper" }).returning();
+    // 세상 문장 없음 — 매칭 0이 보장됨
+    // 하이라이트 1개(매칭 불가한 내용)
+    await db.insert(highlights).values({
+      paperId: paper.id, page: 1, position: {},
+      selectedText: "completely unrelated text about quantum mechanics zxzxzx",
+    });
+
+    let callCount = 0;
+    const mockLoader = async (_db: Db, _pid: string): Promise<WorldSentence[]> => {
+      callCount++;
+      return []; // 세상 문장 없음 → 매칭 0
+    };
+
+    // 1회: 재계산 + sentinel 저장
+    const n1 = await ensureCrossFor(db, paper.id, mockLoader);
+    expect(n1).toBe(0); // 매칭 없음
+    expect(callCount).toBe(1); // 1회 로드
+
+    // 2회: sentinel이 있으면 신선도 판정 통과 → 재계산 스킵
+    const n2 = await ensureCrossFor(db, paper.id, mockLoader);
+    expect(n2).toBe(0);
+    expect(callCount).toBe(1); // 2회째 스킵 — 로더 재호출 없음
+  });
+
+  it("sentinel 행은 crossHitsByHighlight·crossCount 집계에서 제외된다", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ title: "No-match paper 2" }).returning();
+    await db.insert(highlights).values({
+      paperId: paper.id, page: 1, position: {},
+      selectedText: "completely unrelated zxzxzx quantum",
+    });
+
+    const mockLoader = async (_db: Db, _pid: string): Promise<WorldSentence[]> => [];
+    await ensureCrossFor(db, paper.id, mockLoader);
+
+    // sentinel이 crossHitsByHighlight에 나타나면 안 됨
+    const hits = await crossHitsByHighlight(db, paper.id);
+    expect(hits.size).toBe(0); // 매칭 없음 — sentinel 행은 포함 안 됨
   });
 });
 
