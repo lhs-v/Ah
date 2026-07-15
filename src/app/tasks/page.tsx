@@ -1,0 +1,91 @@
+import Link from "next/link";
+import { db } from "@/db/client";
+import { taskTree } from "@/classify/lens-queries";
+
+// 분야 렌즈 /tasks (E-3 §4): 내 Area 섹션(색점·이름·편수) → Task 행(이름·편수·대표작).
+// ?area=<slug> 필터(홈 AreaGrid 딥링크). 행 클릭 = /tasks/[slug].
+export const dynamic = "force-dynamic";
+
+export default async function TasksPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ area?: string }>;
+}) {
+  const { area: areaRaw } = await searchParams;
+  const areaFilter = (areaRaw ?? "").trim() || null;
+
+  const tree = await taskTree(db);
+  const shown = areaFilter ? tree.filter((a) => a.slug === areaFilter) : tree;
+  const totalTasks = tree.reduce((s, a) => s + a.tasks.length, 0);
+
+  return (
+    <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
+      <h1 style={{ marginBottom: 4 }}>분야</h1>
+      <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        내 서재의 태스크를 내 Area별로 모았습니다.
+        {areaFilter && (
+          <Link href="/tasks" style={{ color: "var(--link)" }}>전체 보기 →</Link>
+        )}
+        <span style={{ marginLeft: "auto" }}>태스크 {totalTasks}개</span>
+      </p>
+
+      {tree.length === 0 && (
+        <p style={{ color: "var(--muted)" }}>아직 분류된 태스크가 없습니다.</p>
+      )}
+      {tree.length > 0 && shown.length === 0 && (
+        <p style={{ color: "var(--muted)" }}>해당 Area에 태스크가 없습니다.</p>
+      )}
+
+      {shown.map((a) => (
+        <section key={a.slug} style={{ marginBottom: 22 }}>
+          {/* Area 헤더: 색점 + 이름 + 편수 */}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, paddingBottom: 4, borderBottom: "1px solid var(--border)" }}>
+            <span aria-hidden style={{ width: 9, height: 9, borderRadius: 999, background: a.hue, flex: "0 0 auto" }} />
+            <span style={{ fontSize: 15, fontWeight: 600, color: "var(--text)" }}>{a.name}</span>
+            <span style={{ fontSize: 12, color: "var(--muted)" }}>{a.count}편</span>
+          </div>
+
+          {/* Task 행 목록 */}
+          {a.tasks.map((t) => (
+            <Link
+              key={t.taskId}
+              href={`/tasks/${t.slug}`}
+              style={{ textDecoration: "none", color: "inherit", display: "block" }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "baseline",
+                  gap: 10,
+                  padding: "0.45rem 0.4rem 0.45rem 17px",
+                  borderBottom: "1px solid var(--border)",
+                  minWidth: 0,
+                }}
+              >
+                <span style={{ fontSize: 14, fontWeight: 500, color: "var(--text)", flex: "0 0 auto" }}>{t.name}</span>
+                <span style={{ fontSize: 12, color: "var(--muted)", flex: "0 0 auto" }}>{t.count}편</span>
+                {t.topTitle && (
+                  <span
+                    style={{
+                      fontSize: 12,
+                      color: "var(--muted)",
+                      whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      flex: 1,
+                      minWidth: 0,
+                      textAlign: "right",
+                    }}
+                    title={t.topTitle}
+                  >
+                    {t.topTitle}
+                  </span>
+                )}
+              </div>
+            </Link>
+          ))}
+        </section>
+      ))}
+    </main>
+  );
+}

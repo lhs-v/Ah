@@ -6,7 +6,7 @@ import { TierBadge } from "@/app/ui";
 import type { RelationRow, Relations } from "@/citations/relations-view";
 
 // 관계 탭 (E-3 §3): 유래 Top5 · 파급 Top5(각 행 문맥 1문장) · 미니 계보 · 지도에서 점화.
-// 유래/파급 목록은 서버(page.tsx)가 loadRelations로 조립해 주입. 미니 계보만 /api/graph/lineage를
+// 유래/파급 목록은 서버(page.tsx)가 loadRelations로 조립해 주입. 미니 계보만 /api/papers/[id]/lineage를
 // 클라에서 1회 fetch(lineage-card와 동일 계약 — 목록 부품을 여기 경량 재현).
 
 type LineageItem = { id: string; title: string; publicationDate: string | null };
@@ -80,7 +80,7 @@ export function RelationsTab({ paperId, relations }: { paperId: string; relation
         rows={relations.impacts}
       />
 
-      {/* 미니 계보(직계 인용 이웃 — /api/graph/lineage). 유래·파급이 grade Top5라면 이건 전량 직계 요약. */}
+      {/* 미니 계보(직계 인용 이웃 — /api/papers/[id]/lineage). 유래·파급이 grade Top5라면 이건 전량 직계 요약. */}
       <div style={{ marginBottom: 16 }}>
         <h3 style={{ fontSize: 14, margin: "0 0 8px", color: "var(--text)" }}>계보 요약</h3>
         {lineageError ? (

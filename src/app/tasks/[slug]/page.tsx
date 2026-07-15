@@ -1,0 +1,154 @@
+import { notFound } from "next/navigation";
+import Link from "next/link";
+import { db } from "@/db/client";
+import { taskDetail } from "@/classify/lens-queries";
+import { TaskMarkdown } from "@/app/lens-markdown";
+import { CollectButton } from "@/app/collect-button";
+
+// 분야 렌즈 상세 /tasks/[slug] (E-3 §4): 설명(마크다운·태스크 링크 재작성) · 내 논문 목록 ·
+// 대표 자원 · "지도에서 이 섹터"(/graph?task=) · 수집 후보(CollectButton 재사용).
+export const dynamic = "force-dynamic";
+
+function repoLabel(owner: string | null, name: string | null, url: string): string {
+  if (owner && name) return `${owner}/${name}`;
+  return name ?? owner ?? url.replace(/^https?:\/\//, "");
+}
+function starLabel(stars: number | null): string | null {
+  if (stars == null || stars <= 0) return null;
+  return stars >= 1000 ? `${(stars / 1000).toFixed(1)}k` : String(stars);
+}
+
+export default async function TaskDetailPage(props: { params: Promise<{ slug: string }> }) {
+  const { slug } = await props.params;
+  const detail = await taskDetail(db, decodeURIComponent(slug));
+  if (!detail) notFound();
+
+  const linkStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none" };
+
+  return (
+    <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
+      <p style={{ fontSize: 13, marginTop: 0 }}>
+        <Link href="/tasks" style={linkStyle}>← 분야</Link>
+      </p>
+
+      {/* 제목 + 내 Area 색점 + 편수 */}
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        {detail.area && (
+          <span aria-hidden style={{ width: 10, height: 10, borderRadius: 999, background: detail.area.hue, flex: "0 0 auto" }} />
+        )}
+        <h1 style={{ margin: 0, fontSize: 20 }}>{detail.name}</h1>
+        {detail.area && (
+          <Link href={`/tasks?area=${detail.area.slug}`} style={{ fontSize: 12, color: "var(--muted)", textDecoration: "none" }}>
+            {detail.area.name}
+          </Link>
+        )}
+        <span style={{ fontSize: 13, color: "var(--muted)" }}>· {detail.papers.length}편</span>
+      </div>
+
+      {/* "지도에서 이 섹터" — 하드 네비(그래프 페이지로 이동, ?task= 딥링크) */}
+      <div style={{ marginTop: 10 }}>
+        <a
+          href={`/graph?task=${detail.slug}`}
+          style={{
+            display: "inline-block",
+            fontSize: 13,
+            color: "var(--accent-teal)",
+            border: "1px solid #2a5a58",
+            borderRadius: 999,
+            padding: "4px 14px",
+            textDecoration: "none",
+          }}
+        >
+          지도에서 이 섹터 →
+        </a>
+      </div>
+
+      {/* 설명(CWC 마크다운 — 태스크 간 링크 /tasks/... 재작성) */}
+      {detail.description && (
+        <div style={{ marginTop: 16, maxWidth: 760 }}>
+          <TaskMarkdown content={detail.description} />
+        </div>
+      )}
+
+      {/* 대표 자원: 공식 저장소 최고 스타 1 · 아티팩트 수 */}
+      {(detail.topRepo || detail.artifactCount > 0) && (
+        <section style={{ marginTop: 20 }}>
+          <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>대표 자원</h2>
+          {detail.topRepo && (
+            <div style={{ fontSize: 13, display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+              <span style={{ fontSize: 11, color: "var(--accent-gold)", border: "1px solid #6a5a2a", borderRadius: 8, padding: "0 5px" }}>공식</span>
+              <a href={detail.topRepo.url} target="_blank" rel="noopener noreferrer" style={linkStyle}>
+                {repoLabel(detail.topRepo.owner, detail.topRepo.name, detail.topRepo.url)}
+              </a>
+              {starLabel(detail.topRepo.stars) && (
+                <span style={{ color: "var(--accent-gold)", fontSize: 12 }}>★{starLabel(detail.topRepo.stars)}</span>
+              )}
+            </div>
+          )}
+          {detail.artifactCount > 0 && (
+            <div style={{ fontSize: 12, color: "var(--muted)" }}>HF 아티팩트 {detail.artifactCount}개</div>
+          )}
+        </section>
+      )}
+
+      {/* 내 논문 목록 — library 행 문법 재사용(제목·연도·피인용) */}
+      <section style={{ marginTop: 20 }}>
+        <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>내 논문</h2>
+        {detail.papers.length === 0 ? (
+          <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>이 태스크의 논문이 아직 없습니다.</p>
+        ) : (
+          detail.papers.map((p) => (
+            <Link key={p.id} href={`/papers/${p.id}`} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
+              <article style={{ borderBottom: "1px solid var(--border)", padding: "0.5rem 0.4rem", minWidth: 0 }}>
+                <div style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
+                  <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", lineHeight: 1.35, flex: 1, minWidth: 0 }}>
+                    {p.title ?? "(제목 인식 중)"}
+                  </div>
+                  {p.year && <span style={{ fontSize: 12, color: "var(--muted)", flex: "0 0 auto" }}>{p.year}</span>}
+                  {p.citationCount != null && (
+                    <span style={{ fontSize: 13, color: "var(--muted)", flex: "0 0 auto" }}>{p.citationCount.toLocaleString()}</span>
+                  )}
+                </div>
+              </article>
+            </Link>
+          ))
+        )}
+      </section>
+
+      {/* 수집 후보: 이 태스크 논문들이 공통 인용하는 코퍼스 밖 상위 3 */}
+      {detail.candidates.length > 0 && (
+        <section style={{ marginTop: 20 }}>
+          <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 4px", letterSpacing: 0.3 }}>수집 후보</h2>
+          <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 0, marginBottom: 8 }}>
+            이 태스크의 논문들이 공통으로 인용하지만 아직 서재에 없는 논문입니다.
+          </p>
+          {detail.candidates.map((c, i) => {
+            const collectable = c.citedArxivId != null || c.citedOpenAccessPdfUrl != null;
+            return (
+              <div
+                key={c.citedS2Id ?? c.citedArxivId ?? i}
+                style={{ fontSize: 13, display: "flex", alignItems: "center", gap: 8, padding: "5px 0", borderBottom: "1px solid var(--border)", minWidth: 0 }}
+              >
+                <span style={{ color: "var(--text)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {c.citedTitle ?? "(제목 없음)"}
+                  {c.citedYear != null && <span style={{ color: "var(--muted)", marginLeft: 4 }}>({c.citedYear})</span>}
+                </span>
+                <span style={{ fontSize: 12, color: "var(--accent-teal)", flex: "0 0 auto" }}>{c.citers}편 공통</span>
+                {collectable && (
+                  <CollectButton
+                    input={{
+                      s2Id: c.citedS2Id,
+                      arxivId: c.citedArxivId,
+                      title: c.citedTitle,
+                      openAccessPdfUrl: c.citedOpenAccessPdfUrl,
+                    }}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </section>
+      )}
+    </main>
+  );
+}

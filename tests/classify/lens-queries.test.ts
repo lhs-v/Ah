@@ -1,0 +1,203 @@
+/**
+ * TDD tests: classify/lens-queries.ts (E-3 §4)
+ * 분야 렌즈 — taskTree · taskDetail (개념 렌즈는 아래 conceptList·conceptDetail).
+ */
+import { describe, it, expect } from "vitest";
+import { createTestDb, type TestDb } from "../helpers/db";
+import { seedMyAreas } from "@/classify/my-areas";
+import {
+  taskTree,
+  taskDetail,
+  conceptList,
+  conceptDetail,
+} from "@/classify/lens-queries";
+import {
+  papers,
+  tasks,
+  paperTasks,
+  taskAreaMap,
+  myAreas,
+  paperRepos,
+  paperArtifacts,
+  paperReferences,
+  methods,
+  paperMethods,
+} from "@/db/schema";
+import { eq } from "drizzle-orm";
+
+// 공통 시드: myAreas + rl-agents 태스크 1개(논문 2편) + lm 태스크 1개(논문 1편).
+async function seedTree(db: TestDb) {
+  await seedMyAreas(db);
+  const [rlArea] = await db.select().from(myAreas).where(eq(myAreas.slug, "rl-agents"));
+  const [lmArea] = await db.select().from(myAreas).where(eq(myAreas.slug, "lm"));
+
+  const [rlTask] = await db.insert(tasks).values({
+    cwcId: "t-rl", name: "reinforcement learning", slug: "reinforcement-learning",
+    level: 0, description: "RL description [related](/tasks/policy-gradient).",
+  }).returning();
+  await db.insert(taskAreaMap).values({ taskId: rlTask.id, myAreaId: rlArea.id, source: "seed" });
+
+  const [lmTask] = await db.insert(tasks).values({
+    cwcId: "t-lm", name: "language modeling", slug: "language-modeling",
+    level: 0, description: "LM description.",
+  }).returning();
+  await db.insert(taskAreaMap).values({ taskId: lmTask.id, myAreaId: lmArea.id, source: "seed" });
+
+  // rl 논문 2편(피인용 100·50) — 대표작=100편
+  const [rlHi] = await db.insert(papers).values({ title: "RL High", citationCount: 100, publicationDate: "2022-05-01" }).returning();
+  const [rlLo] = await db.insert(papers).values({ title: "RL Low", citationCount: 50, publicationDate: "2023-01-01" }).returning();
+  await db.insert(paperTasks).values({ paperId: rlHi.id, taskId: rlTask.id, isPrimary: true });
+  await db.insert(paperTasks).values({ paperId: rlLo.id, taskId: rlTask.id, isPrimary: true });
+
+  // lm 논문 1편
+  const [lm1] = await db.insert(papers).values({ title: "LM One", citationCount: 10, publicationDate: "2021-01-01" }).returning();
+  await db.insert(paperTasks).values({ paperId: lm1.id, taskId: lmTask.id, isPrimary: true });
+
+  return { rlArea, lmArea, rlTask, lmTask, rlHi, rlLo, lm1 };
+}
+
+describe("taskTree — 내 Area(position順) → 내 논문 있는 태스크 가지만", () => {
+  it("Area는 position順, rl-agents(pos0)가 lm(pos5)보다 앞", async () => {
+    const db = await createTestDb();
+    await seedTree(db);
+    const tree = await taskTree(db);
+    const slugs = tree.map((a) => a.slug);
+    expect(slugs.indexOf("rl-agents")).toBeLessThan(slugs.indexOf("lm"));
+  });
+
+  it("태스크 편수·대표작(피인용 최대)이 정확하다", async () => {
+    const db = await createTestDb();
+    await seedTree(db);
+    const tree = await taskTree(db);
+    const rl = tree.find((a) => a.slug === "rl-agents")!;
+    expect(rl.tasks).toHaveLength(1);
+    expect(rl.tasks[0].count).toBe(2);
+    expect(rl.tasks[0].topTitle).toBe("RL High"); // 피인용 100 > 50
+  });
+
+  it("내 논문 없는 태스크는 트리에 없다", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    const [visionArea] = await db.select().from(myAreas).where(eq(myAreas.slug, "vision"));
+    const [emptyTask] = await db.insert(tasks).values({
+      cwcId: "t-empty", name: "image segmentation", slug: "image-segmentation", level: 0,
+    }).returning();
+    await db.insert(taskAreaMap).values({ taskId: emptyTask.id, myAreaId: visionArea.id, source: "seed" });
+    const tree = await taskTree(db);
+    expect(tree.find((a) => a.slug === "vision")).toBeUndefined();
+  });
+});
+
+describe("taskDetail — 메타·논문·자원·후보", () => {
+  it("존재하지 않는 slug는 null", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    expect(await taskDetail(db, "no-such-task")).toBeNull();
+  });
+
+  it("설명·내 Area·논문 목록(연도 내림)을 반환한다", async () => {
+    const db = await createTestDb();
+    await seedTree(db);
+    const d = await taskDetail(db, "reinforcement-learning");
+    expect(d).not.toBeNull();
+    expect(d!.description).toContain("RL description");
+    expect(d!.area?.slug).toBe("rl-agents");
+    // 연도 내림: RL Low(2023) 먼저, RL High(2022) 뒤
+    expect(d!.papers.map((p) => p.title)).toEqual(["RL Low", "RL High"]);
+  });
+
+  it("대표 저장소(공식 최고 스타)와 아티팩트 수를 집계한다", async () => {
+    const db = await createTestDb();
+    const s = await seedTree(db);
+    // rlHi에 공식 저장소 2개(스타 500·100) + rlLo에 비공식 1개(스타 9999)
+    await db.insert(paperRepos).values({ paperId: s.rlHi.id, url: "https://g/hi500", owner: "a", name: "hi", stars: 500, isOfficial: true });
+    await db.insert(paperRepos).values({ paperId: s.rlHi.id, url: "https://g/hi100", owner: "a", name: "hi2", stars: 100, isOfficial: true });
+    await db.insert(paperRepos).values({ paperId: s.rlLo.id, url: "https://g/lo", owner: "b", name: "lo", stars: 9999, isOfficial: false });
+    await db.insert(paperArtifacts).values({ paperId: s.rlHi.id, kind: "model", hfId: "org/m1" });
+    await db.insert(paperArtifacts).values({ paperId: s.rlLo.id, kind: "dataset", hfId: "org/d1" });
+
+    const d = await taskDetail(db, "reinforcement-learning");
+    expect(d!.topRepo?.stars).toBe(500); // 비공식 9999는 제외, 공식 최고 500
+    expect(d!.artifactCount).toBe(2);
+  });
+
+  it("수집 후보 = 공통 인용 코퍼스 밖 상위(citers 내림)", async () => {
+    const db = await createTestDb();
+    const s = await seedTree(db);
+    // 두 rl 논문이 공통 인용하는 코퍼스 밖 논문 X(citers 2), 한 편만 인용하는 Y(citers 1)
+    await db.insert(paperReferences).values({ paperId: s.rlHi.id, citedS2Id: "X", citedTitle: "Common Ref", citedYear: 2019 });
+    await db.insert(paperReferences).values({ paperId: s.rlLo.id, citedS2Id: "X", citedTitle: "Common Ref", citedYear: 2019 });
+    await db.insert(paperReferences).values({ paperId: s.rlHi.id, citedS2Id: "Y", citedTitle: "Solo Ref", citedYear: 2020 });
+
+    const d = await taskDetail(db, "reinforcement-learning");
+    expect(d!.candidates.length).toBeGreaterThanOrEqual(1);
+    expect(d!.candidates[0].citedS2Id).toBe("X");
+    expect(d!.candidates[0].citers).toBe(2);
+  });
+});
+
+// ── 개념 렌즈(Task 9) ──────────────────────────────────────────────────────
+
+// 공통 시드: 2편+ 메서드(attention, 논문 2편) + 1편 메서드(dropout, 논문 1편 → 제외).
+async function seedConcepts(db: TestDb) {
+  const [attn] = await db.insert(methods).values({
+    name: "Attention", slug: "attention", introducedYear: 2017,
+    description: "Scaled dot-product $\\frac{QK^T}{\\sqrt{d}}$.",
+    sourcePaperArxivId: "1706.03762", imageUrl: "https://img/attn.png", origin: "cwc", status: "active",
+  }).returning();
+  const [dropout] = await db.insert(methods).values({
+    name: "Dropout", slug: "dropout", introducedYear: 2014, origin: "cwc", status: "active",
+  }).returning();
+
+  const [p1] = await db.insert(papers).values({ title: "Transformer", publicationDate: "2017-06-01" }).returning();
+  const [p2] = await db.insert(papers).values({ title: "BERT", publicationDate: "2018-10-01" }).returning();
+  const [p3] = await db.insert(papers).values({ title: "AlexNet", publicationDate: "2012-01-01" }).returning();
+
+  await db.insert(paperMethods).values({ paperId: p1.id, methodId: attn.id, source: "cwc" });
+  await db.insert(paperMethods).values({ paperId: p2.id, methodId: attn.id, source: "cwc" });
+  await db.insert(paperMethods).values({ paperId: p3.id, methodId: dropout.id, source: "cwc" });
+
+  return { attn, dropout, p1, p2, p3 };
+}
+
+describe("conceptList — 2편+ 메서드만, 편수 내림", () => {
+  it("2편+ 메서드는 포함, 1편 메서드는 제외", async () => {
+    const db = await createTestDb();
+    await seedConcepts(db);
+    const list = await conceptList(db);
+    const slugs = list.map((c) => c.slug);
+    expect(slugs).toContain("attention");
+    expect(slugs).not.toContain("dropout");
+    const attn = list.find((c) => c.slug === "attention")!;
+    expect(attn.count).toBe(2);
+    expect(attn.introducedYear).toBe(2017);
+    expect(attn.imageUrl).toBe("https://img/attn.png");
+  });
+});
+
+describe("conceptDetail — 정의·도입 논문·사용 타임라인", () => {
+  it("존재하지 않는 slug는 null", async () => {
+    const db = await createTestDb();
+    expect(await conceptDetail(db, "no-such")).toBeNull();
+  });
+
+  it("정의·도입 arxivId·사용 논문 타임라인(연도순)을 반환한다", async () => {
+    const db = await createTestDb();
+    await seedConcepts(db);
+    const d = await conceptDetail(db, "attention");
+    expect(d).not.toBeNull();
+    expect(d!.description).toContain("QK^T");
+    expect(d!.sourcePaperArxivId).toBe("1706.03762");
+    // 타임라인 연도 오름: Transformer(2017) 먼저, BERT(2018) 뒤
+    expect(d!.usage.map((u) => u.title)).toEqual(["Transformer", "BERT"]);
+  });
+
+  it("도입 arxivId가 코퍼스에 있으면 sourcePaperId(허브 링크용)를 채운다", async () => {
+    const db = await createTestDb();
+    const s = await seedConcepts(db);
+    // Transformer에 매칭 arxivId 부여 → conceptDetail이 허브 링크 대상으로 인식
+    await db.update(papers).set({ arxivId: "1706.03762" }).where(eq(papers.id, s.p1.id));
+    const d = await conceptDetail(db, "attention");
+    expect(d!.sourcePaperId).toBe(s.p1.id);
+  });
+});

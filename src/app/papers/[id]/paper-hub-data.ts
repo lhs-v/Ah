@@ -76,7 +76,7 @@ export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHu
     hue: r.hue ?? MISC_HUE,
   }));
 
-  // ── 개념 칩: paperMethods → methods. 상위 3(이름 순 결정론). ──
+  // ── 개념 칩: paperMethods → methods. 이름 순(알파벳) 결정론, 최대 3개 표시. ──
   const pmRows = await db
     .select({ methodId: methods.id, slug: methods.slug, name: methods.name })
     .from(paperMethods)

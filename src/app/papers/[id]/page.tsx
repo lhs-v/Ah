@@ -150,7 +150,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                     )}
                   </div>
 
-                  {/* 태스크 칩(내 Area 색점 + task명, 첫 번째 isPrimary) + 개념 칩(상위 3). 없으면 행 생략. */}
+                  {/* 태스크 칩(내 Area 색점 + task명, 첫 번째 isPrimary) + 개념 칩(알파벳순 일부). 없으면 행 생략. */}
                   {(hub.taskChips.length > 0 || hub.conceptChips.length > 0) && (
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
                       {hub.taskChips.map((t) => (

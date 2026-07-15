@@ -1,7 +1,11 @@
-// 개요 탭 자원 블록 (E-3 §3): 공식 저장소 행 · 커뮤니티 상위 2 접이식 · HF 모델/데이터셋 카드
-// · 벤치 성적 한 줄. 서버 컴포넌트(정적 Link/span만 — 상호작용은 <details> 네이티브).
-// 색·타이포는 다크 토큰만(새 스타일 발명 금지).
+"use client";
 
+// 개요 탭 자원 블록 (E-3 §3): 공식 저장소 행 · 커뮤니티 상위 2 + "전체 N개 보기" · HF 모델/데이터셋 카드
+// · 벤치 성적 한 줄. 색·타이포는 다크 토큰만(새 스타일 발명 금지).
+// 커뮤니티 저장소는 접기 전 상위 2만 DOM 렌더 — "전체 N개 보기" 클릭 시 state 게이트로 전량(대작에서
+//   수십~수백 개 커뮤니티 저장소가 전량 렌더로 폭주하던 결함 수리).
+
+import { useState } from "react";
 import type { PaperRepoRow, PaperArtifactRow } from "./paper-hub-data";
 
 function starLabel(stars: number | null): string | null {
@@ -45,9 +49,12 @@ export function OverviewResources({
     communityRepos.length > 0 ||
     artifacts.length > 0 ||
     bench != null;
-  if (!hasAnything) return null;
 
-  const communityTop = communityRepos.slice(0, 2);
+  // 커뮤니티 저장소 전량 렌더 게이트: 기본은 상위 2만, 클릭 시 전량(대작 폭주 방지).
+  const [showAllCommunity, setShowAllCommunity] = useState(false);
+  const shownCommunity = showAllCommunity ? communityRepos : communityRepos.slice(0, 2);
+
+  if (!hasAnything) return null;
 
   const artifactCard = (a: PaperArtifactRow) => {
     const href = artifactHref(a);
@@ -101,26 +108,40 @@ export function OverviewResources({
         );
       })}
 
-      {/* 커뮤니티 상위 2 + "전체 N개" 접이식 */}
-      {communityTop.length > 0 && (
-        <details style={{ marginBottom: 6 }}>
-          <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--muted)", listStyle: "none" }}>
+      {/* 커뮤니티 저장소: 상위 2만 렌더 → "전체 N개 보기" 클릭 시 state 게이트로 전량 */}
+      {communityRepos.length > 0 && (
+        <div style={{ marginBottom: 6 }}>
+          <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 4 }}>
             커뮤니티 저장소 {communityRepos.length}개
-          </summary>
-          <div style={{ marginTop: 4 }}>
-            {communityRepos.map((r) => {
-              const s = starLabel(r.stars);
-              return (
-                <div key={r.id} style={{ fontSize: 13, marginBottom: 3, display: "flex", alignItems: "center", gap: 6 }}>
-                  <a href={r.url} target="_blank" rel="noopener noreferrer" style={linkStyle}>
-                    {repoName(r)}
-                  </a>
-                  {s && <span style={{ color: "var(--muted)", fontSize: 12 }}>★{s}</span>}
-                </div>
-              );
-            })}
           </div>
-        </details>
+          {shownCommunity.map((r) => {
+            const s = starLabel(r.stars);
+            return (
+              <div key={r.id} style={{ fontSize: 13, marginBottom: 3, display: "flex", alignItems: "center", gap: 6 }}>
+                <a href={r.url} target="_blank" rel="noopener noreferrer" style={linkStyle}>
+                  {repoName(r)}
+                </a>
+                {s && <span style={{ color: "var(--muted)", fontSize: 12 }}>★{s}</span>}
+              </div>
+            );
+          })}
+          {!showAllCommunity && communityRepos.length > 2 && (
+            <button
+              onClick={() => setShowAllCommunity(true)}
+              style={{
+                fontSize: 12,
+                color: "var(--link)",
+                background: "none",
+                border: "none",
+                padding: 0,
+                marginTop: 2,
+                cursor: "pointer",
+              }}
+            >
+              전체 {communityRepos.length}개 보기
+            </button>
+          )}
+        </div>
       )}
 
       {/* HF 모델·데이터셋 카드 */}
