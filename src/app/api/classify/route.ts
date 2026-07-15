@@ -19,6 +19,7 @@ import {
   proposeTasksForUnclassified,
   evolutionProposals,
 } from "@/classify/my-areas";
+import { executeSplit, executeMerge, computeSplitLine } from "@/classify/evolution";
 
 export async function GET() {
   const pending = await db
@@ -93,6 +94,35 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "이미 처리된 행" }, { status: 409 });
     }
 
+    // ── 분화 제안: 분화선 계산 후 executeSplit(상한 8 강제·재배치·approved는 executor가 처리) ──
+    if (row.kind === "split_proposal") {
+      const payload = row.payload as { areaId: string; splitTaskIds?: string[]; dominantName?: string };
+      // payload에 분화선이 없으면(제안 생성 시점엔 없음) 지금 결정론적으로 계산해 채운다.
+      if (!payload.splitTaskIds || payload.splitTaskIds.length === 0) {
+        const line = await computeSplitLine(db, payload.areaId);
+        if (!line) {
+          return NextResponse.json({ error: "분화할 태스크가 부족합니다" }, { status: 400 });
+        }
+        payload.splitTaskIds = line.splitTaskIds;
+        payload.dominantName = line.dominantName;
+        await db.update(classifyInbox).set({ payload }).where(eq(classifyInbox.id, id));
+      }
+      const res = await executeSplit(db, id);
+      if (!res.ok) {
+        return NextResponse.json({ error: res.error ?? "분화 실패" }, { status: 409 });
+      }
+      return NextResponse.json({ ok: true, approved: id, areaId: res.areaId });
+    }
+
+    // ── 병합 제안: executeMerge(재배치·merged·approved는 executor가 처리) ──
+    if (row.kind === "merge_proposal") {
+      const res = await executeMerge(db, id);
+      if (!res.ok) {
+        return NextResponse.json({ error: res.error ?? "병합 실패" }, { status: 409 });
+      }
+      return NextResponse.json({ ok: true, approved: id, areaId: res.areaId });
+    }
+
     if (row.kind === "unmapped_task") {
       // payload: { taskId, myAreaId? }. myAreaId는 사용자가 승인 시점에 지정 —
       // 실존하는 myAreas 행인지 검증하고, 없으면 400(존재하지 않는 Area로의 매핑 차단).
@@ -134,8 +164,7 @@ export async function POST(req: Request) {
           .onConflictDoNothing();
       }
     }
-    // split_proposal / merge_proposal: 사용자 확정은 더 복잡한 작업이므로 상태만 변경
-
+    // (split_proposal·merge_proposal은 위에서 executor 호출 후 early return — 여기 도달 안 함)
     await db
       .update(classifyInbox)
       .set({ status: "approved" })
