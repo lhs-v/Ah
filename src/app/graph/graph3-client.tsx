@@ -33,9 +33,10 @@ const MISC_TASK = "_misc";        // primaryTaskSlug 없는 논문의 가상 태
 //   misc myArea의 표시명이 "기타"라 구 OTHER_AREA 가상 처리 로직이 그대로 흡수한다(가상 Area 생성 없음).
 const MISC_AREA_NAME = "기타";
 const MISC_AREA_HUE = "#6b7280";
-// 회전 3층(§1 회전 상수표): 배경·코어 0.8°/s 상시, 장면 0.5°/min(8s 유휴 후 시작·포인터 진입 600ms ease-out 정지).
+// 회전 3층(§1 회전 상수표): 배경·코어 0.8°/s 상시, 장면 2°/min(8s 유휴 후 시작·포인터 진입 600ms ease-out 정지).
+// 0.5°/min은 체감 불가라 2°/min 상향(사용자 07-15) — 여전히 판독 방해 없는 초저속.
 const BG_ROT_RATE = ((0.8 * Math.PI) / 180) / 1000;      // rad/ms (배경·코어)
-const SCENE_ROT_RATE = ((0.5 * Math.PI) / 180) / 60000;  // rad/ms (장면, 0.5°/min)
+const SCENE_ROT_RATE = ((2 * Math.PI) / 180) / 60000;    // rad/ms (장면, 2°/min)
 const SCENE_IDLE_MS = 8000;       // 마지막 상호작용 후 장면 회전 시작까지
 const SCENE_EASE_MS = 600;        // 포인터 진입 시 각속도 0으로 감속
 
