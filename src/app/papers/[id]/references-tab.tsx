@@ -28,8 +28,14 @@ export function ReferencesTab({
       </h2>
       <ol style={{ padding: 0, margin: 0, listStyle: "none" }}>
         {visible.map((r, i) => (
+          <div key={r.corpusPaperId ?? r.citedS2Id ?? r.citedArxivId ?? i}>
+            {/* 로컬 전용 그룹 시작(§1.9): 이 행이 첫 local_only일 때 구분 헤더 삽입 */}
+            {r.state === "local_only" && (i === 0 || visible[i - 1].state !== "local_only") && (
+              <div style={{ fontSize: 12, color: "var(--muted)", margin: "12px 0 4px", paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+                본문 발견 (S2 목록 밖)
+              </div>
+            )}
           <li
-            key={r.citedS2Id ?? r.citedArxivId ?? i}
             style={{
               borderBottom: "1px solid var(--border)",
               padding: "6px 0",
@@ -37,7 +43,7 @@ export function ReferencesTab({
               color: r.state === "info_only" ? "var(--muted)" : "var(--text)",
             }}
           >
-            {r.state === "in_corpus" ? (
+            {r.state === "in_corpus" || r.state === "local_only" ? (
               <>
                 <Link
                   href={`/papers/${r.corpusPaperId}`}
@@ -50,13 +56,13 @@ export function ReferencesTab({
                     ({r.citedYear})
                   </span>
                 )}
-                {/* influential·sections는 ReferenceRow에 없음 — 기본값으로 보완 */}
+                {/* §1.9: signals의 실 influential·sections 전달(하드코딩 제거) */}
                 <TierBadge
                   tier={r.tier}
                   grade={r.grade}
-                  influential={false}
+                  influential={r.influential}
                   mentionCount={r.mentionCount}
-                  sections={[]}
+                  sections={r.sections}
                 />
               </>
             ) : r.state === "collectable" ? (
@@ -98,6 +104,7 @@ export function ReferencesTab({
               </>
             )}
           </li>
+          </div>
         ))}
       </ol>
       {shown < rows.length && (

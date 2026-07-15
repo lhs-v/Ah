@@ -126,13 +126,13 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
   return (
     <div style={shell} data-citation-popover>
       {closeBtn}
-      {row.state === "in_corpus" ? (
+      {row.state === "in_corpus" || row.state === "local_only" ? (
         <>
           <div style={{ fontWeight: 600, paddingRight: 20, lineHeight: 1.4 }}>
             {title}
             <span style={{ color: "var(--muted)", fontWeight: 400 }}>{year}</span>
-            {/* influential·sections는 ReferenceRow에 없음 — 기본값으로 보완 */}
-            <TierBadge tier={row.tier} grade={row.grade} influential={false} mentionCount={row.mentionCount} sections={[]} />
+            {/* §1.9: signals의 실 influential·sections 전달(하드코딩 제거) */}
+            <TierBadge tier={row.tier} grade={row.grade} influential={row.influential} mentionCount={row.mentionCount} sections={row.sections} />
           </div>
           <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
             <Link href={`/papers/${row.corpusPaperId}`} style={btnStyle}>

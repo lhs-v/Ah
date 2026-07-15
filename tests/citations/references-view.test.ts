@@ -21,6 +21,50 @@ describe("paperReferencesView — 3상태·코퍼스 매칭·티어 동반 (§3.
     // 수집 가능끼리는 인용수 내림차순 (OA 900 > arXiv 50)
     expect(rows[1].citedTitle).toBe("Collectable OA");
   });
+  it("citations.signals의 sections·influential을 in_corpus 행에 통과시킨다(§1.9)", async () => {
+    const db = await createTestDb();
+    const [reader] = await db.insert(papers).values({ title: "Reader", s2Id: "R3", publicationDate: "2020-06" }).returning();
+    const [known] = await db.insert(papers).values({ title: "Known", s2Id: "K3", publicationDate: "2017-06" }).returning();
+    await db.insert(citations).values({
+      citingId: reader.id, citedId: known.id, tier: "load", grade: 3, origin: "local", status: "auto",
+      signals: { mentionCount: 5, influential: true, sections: ["method", "experiment"] },
+    });
+    await db.insert(paperReferences).values([
+      { paperId: reader.id, citedS2Id: "K3", citedTitle: "Known", citedCitationCount: 100 },
+    ]);
+    const rows = await paperReferencesView(db, reader.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      state: "in_corpus", influential: true, mentionCount: 5, sections: ["method", "experiment"],
+    });
+  });
+
+  it("refs에 없는 코퍼스 인용(citingId=이 논문)은 local_only 그룹으로 말미에 병합한다(§1.9)", async () => {
+    const db = await createTestDb();
+    const [reader] = await db.insert(papers).values({ title: "Reader", s2Id: "R4", publicationDate: "2020-06" }).returning();
+    // refs로도 잡히는 코퍼스 논문
+    const [listed] = await db.insert(papers).values({ title: "Listed", s2Id: "L4", publicationDate: "2018-01" }).returning();
+    // 본문에서만 발견된 코퍼스 논문(참고문헌 목록엔 없음)
+    const [bodyOnly] = await db.insert(papers).values({ title: "BodyOnly", s2Id: "B4", publicationDate: "2019-03" }).returning();
+    // citations: reader → listed(목록 매칭), reader → bodyOnly(목록 밖 = local_only)
+    await db.insert(citations).values([
+      { citingId: reader.id, citedId: listed.id, tier: "nominal", grade: 1, origin: "local", status: "auto", signals: { mentionCount: 1 } },
+      { citingId: reader.id, citedId: bodyOnly.id, tier: "load", grade: 2, origin: "local", status: "auto", signals: { mentionCount: 3, sections: ["method"] } },
+    ]);
+    // paperReferences: listed만 있음(bodyOnly는 없음 — local_only 유도)
+    await db.insert(paperReferences).values([
+      { paperId: reader.id, citedS2Id: "L4", citedTitle: "Listed", citedCitationCount: 50 },
+    ]);
+    const rows = await paperReferencesView(db, reader.id);
+    expect(rows).toHaveLength(2);
+    // 정렬: in_corpus(listed) → local_only(bodyOnly)
+    expect(rows.map((r) => r.state)).toEqual(["in_corpus", "local_only"]);
+    const local = rows.find((r) => r.state === "local_only")!;
+    expect(local.corpusPaperId).toBe(bodyOnly.id);
+    expect(local.citedTitle).toBe("BodyOnly");
+    expect(local).toMatchObject({ grade: 2, tier: "load", sections: ["method"] });
+  });
+
   it("citedArxivId로도 코퍼스 매칭한다(S2 ID 불일치 대비)", async () => {
     const db = await createTestDb();
     const [reader] = await db.insert(papers).values({ title: "Reader", s2Id: "R2", publicationDate: "2020-06" }).returning();

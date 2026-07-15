@@ -1,0 +1,119 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { TierBadge } from "@/app/ui";
+import type { RelationRow, Relations } from "@/citations/relations-view";
+
+// 관계 탭 (E-3 §3): 유래 Top5 · 파급 Top5(각 행 문맥 1문장) · 미니 계보 · 지도에서 점화.
+// 유래/파급 목록은 서버(page.tsx)가 loadRelations로 조립해 주입. 미니 계보만 /api/graph/lineage를
+// 클라에서 1회 fetch(lineage-card와 동일 계약 — 목록 부품을 여기 경량 재현).
+
+type LineageItem = { id: string; title: string; publicationDate: string | null };
+type LineagePayload = { ancestors: LineageItem[]; descendants: LineageItem[]; wikiSlug: string | null };
+
+function RelationList({ title, emptyText, rows }: { title: string; emptyText: string; rows: RelationRow[] }) {
+  return (
+    <div style={{ marginBottom: 20 }}>
+      <h3 style={{ fontSize: 14, margin: "0 0 8px", color: "var(--text)" }}>{title}</h3>
+      {rows.length === 0 ? (
+        <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>{emptyText}</p>
+      ) : (
+        <ol style={{ padding: 0, margin: 0, listStyle: "none" }}>
+          {rows.map((r) => (
+            <li key={r.paperId} style={{ borderBottom: "1px solid var(--border)", padding: "8px 0" }}>
+              <div style={{ fontSize: 13 }}>
+                <Link href={`/papers/${r.paperId}`} style={{ color: "var(--link)", textDecoration: "none" }}>
+                  {r.title}
+                </Link>
+                {r.year != null && <span style={{ color: "var(--muted)", marginLeft: 4 }}>({r.year})</span>}
+                <TierBadge
+                  tier={r.tier}
+                  grade={r.grade}
+                  influential={r.influential}
+                  mentionCount={r.mentionCount}
+                  sections={r.sections}
+                />
+              </div>
+              {r.context && (
+                <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3, lineHeight: 1.5, fontStyle: "italic" }}>
+                  “{r.context}”
+                </div>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+export function RelationsTab({ paperId, relations }: { paperId: string; relations: Relations }) {
+  const [lineage, setLineage] = useState<LineagePayload | null>(null);
+  const [lineageError, setLineageError] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/papers/${paperId}/lineage`)
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((d) => {
+        if (!cancelled) setLineage(d as LineagePayload);
+      })
+      .catch(() => {
+        if (!cancelled) setLineageError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [paperId]);
+
+  return (
+    <div style={{ padding: "0 1rem 2rem" }}>
+      <RelationList
+        title="유래 (내가 인용한 논문)"
+        emptyText="코퍼스 내 유래 논문이 없습니다."
+        rows={relations.origins}
+      />
+      <RelationList
+        title="파급 (나를 인용한 논문)"
+        emptyText="코퍼스 내 파급 논문이 없습니다."
+        rows={relations.impacts}
+      />
+
+      {/* 미니 계보(직계 인용 이웃 — /api/graph/lineage). 유래·파급이 grade Top5라면 이건 전량 직계 요약. */}
+      <div style={{ marginBottom: 16 }}>
+        <h3 style={{ fontSize: 14, margin: "0 0 8px", color: "var(--text)" }}>계보 요약</h3>
+        {lineageError ? (
+          <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>계보를 불러오지 못했습니다.</p>
+        ) : !lineage ? (
+          <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>불러오는 중…</p>
+        ) : (
+          <div style={{ display: "flex", gap: 20, fontSize: 12, color: "var(--muted)", flexWrap: "wrap" }}>
+            <span>
+              <span style={{ color: "var(--accent-gold)" }}>◀ 조상</span> {lineage.ancestors.length}편
+            </span>
+            <span>
+              <span style={{ color: "var(--accent-teal)" }}>후손 ▶</span> {lineage.descendants.length}편
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* 지도에서 점화(하드 네비게이션 — 그래프를 떠난다) */}
+      <a
+        href={`/graph?focus=${paperId}`}
+        style={{
+          display: "inline-block",
+          fontSize: 13,
+          color: "var(--accent-gold)",
+          border: "1px solid #6a5a2a",
+          borderRadius: 999,
+          padding: "4px 14px",
+          textDecoration: "none",
+        }}
+      >
+        지도에서 점화 →
+      </a>
+    </div>
+  );
+}

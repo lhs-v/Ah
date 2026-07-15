@@ -9,7 +9,7 @@ function row(citedTitle: string | null): ReferenceRow {
     citedS2Id: null, citedArxivId: null, citedYear: null, citedAuthors: [],
     citedCitationCount: null, citedOpenAccessPdfUrl: null,
     state: "info_only", corpusPaperId: null,
-    tier: null, grade: 0, mentionCount: 0,
+    tier: null, grade: 0, mentionCount: 0, influential: false, sections: [],
   } as ReferenceRow;
 }
 

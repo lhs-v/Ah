@@ -8,6 +8,8 @@ import { paperReferencesView } from "@/citations/references-view";
 import RetryButton from "../../retry-button";
 import { CitationSparkline } from "./citation-sparkline";
 import { ReferencesTab } from "./references-tab";
+import { RelationsTab } from "./relations-tab";
+import { loadRelations } from "@/citations/relations-view";
 import { loadPaperHubData } from "./paper-hub-data";
 import { HubThumbnail } from "./hub-thumbnail";
 import { OverviewResources } from "./overview-resources";
@@ -45,6 +47,8 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     communityRepos: [],
     artifacts: [],
   }));
+  // 관계 탭(유래·파급 Top5+문맥·미니 계보) — Task 7.
+  const relations = await loadRelations(db, id).catch(() => ({ origins: [], impacts: [] }));
 
   // 히어로 메타 파생 — 홈과 동일 문법: 1저자 · 연도 · venue · org
   const first = authorRows[0] ?? null;
@@ -254,6 +258,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                   )}
                 </div>
               }
+              relations={<RelationsTab paperId={id} relations={relations} />}
               references={refs.length > 0 ? <ReferencesTab paperId={id} rows={refs} /> : (
                 <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>참고문헌이 아직 없습니다.</p>
               )}
