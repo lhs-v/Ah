@@ -39,7 +39,7 @@ export default async function ConceptsPage() {
               <article
                 style={{
                   border: "1px solid var(--border)",
-                  borderRadius: 10,
+                  borderRadius: 8,
                   background: "var(--surface)",
                   padding: "12px 14px",
                   display: "flex",

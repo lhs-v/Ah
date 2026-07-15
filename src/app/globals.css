@@ -1,5 +1,10 @@
 /* D-2u 디자인 토큰 — 다크 단일 팔레트 (2026-07-14)
  * 페이지별 라이트 하드코드와의 대비 어색함은 후속 태스크(Task 2-4)가 정리한다.
+ *
+ * ── 공유 인라인 상수 (CSS 변수화 전 임시 기록 — 2곳 이상 출현) ──────────────
+ *   #2a5a58  — teal 링 pill(accent-teal 계열) 테두리. tasks/[slug]·concepts/[slug] 지도 링크.
+ *   #6a5a2a  — gold 배지 테두리. ui.tsx·overview-resources·relations-tab·lineage-card·citation-popover.
+ *   #ffffff10 — 다크 배경 위 이미지 썸네일 패딩 배경(8% 흰색). concepts/page 소형 이미지.
  */
 
 :root {

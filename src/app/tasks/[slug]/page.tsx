@@ -36,7 +36,7 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
         {detail.area && (
           <span aria-hidden style={{ width: 10, height: 10, borderRadius: 999, background: detail.area.hue, flex: "0 0 auto" }} />
         )}
-        <h1 style={{ margin: 0, fontSize: 20 }}>{detail.name}</h1>
+        <h1 style={{ margin: 0, fontSize: 17 }}>{detail.name}</h1>
         {detail.area && (
           <Link href={`/tasks?area=${detail.area.slug}`} style={{ fontSize: 12, color: "var(--muted)", textDecoration: "none" }}>
             {detail.area.name}

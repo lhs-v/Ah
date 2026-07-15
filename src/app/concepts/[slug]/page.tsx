@@ -25,7 +25,7 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
 
       {/* 제목 + 풀네임 + 도입연도 + 편수 */}
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-        <h1 style={{ margin: 0, fontSize: 20 }}>{detail.name}</h1>
+        <h1 style={{ margin: 0, fontSize: 17 }}>{detail.name}</h1>
         {detail.fullName && detail.fullName !== detail.name && (
           <span style={{ fontSize: 13, color: "var(--muted)" }}>{detail.fullName}</span>
         )}
