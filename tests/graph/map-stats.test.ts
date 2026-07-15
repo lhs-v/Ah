@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
+import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, citations, paperReception, paperReferences, paperTasks, tasks, areas } from "@/db/schema";
+import { papers, citations, paperReception, paperReferences, paperTasks, tasks, areas, myAreas, taskAreaMap } from "@/db/schema";
 import { computeMapStats, normalizeOrg } from "@/graph/map-stats";
+import { seedMyAreas } from "@/classify/my-areas";
 
 // ---------------------------------------------------------------------------
 // normalizeOrg 순수 함수 단위 테스트
@@ -53,6 +55,15 @@ describe("computeMapStats — 6키 통계 집계 (PGlite)", () => {
     const [taskT2] = await db.insert(tasks).values({
       cwcId: "task-t2", name: "Detection", slug: "detection", areaCwcId: "area-b",
     }).returning();
+
+    // E-3 §1.10: 내 Area 시드 + 태스크→Area 매핑(taskT1→lm, taskT2→vision). areaCounts는 이제 내 Area 기준.
+    await seedMyAreas(db);
+    const [maLm] = await db.select().from(myAreas).where(eq(myAreas.slug, "lm"));
+    const [maVision] = await db.select().from(myAreas).where(eq(myAreas.slug, "vision"));
+    await db.insert(taskAreaMap).values([
+      { taskId: taskT1.id, myAreaId: maLm.id, source: "seed" },
+      { taskId: taskT2.id, myAreaId: maVision.id, source: "seed" },
+    ]);
 
     // 논문 4편 심기 (연도: 2020, 2021, 2022, 2023)
     // divergence 동률 제거: world rank와 internal rank가 교차해 p2 괴리가 유일하게 1위
@@ -123,11 +134,14 @@ describe("computeMapStats — 6키 통계 집계 (PGlite)", () => {
     expect(stats.yearHistogram.get(2022)).toBe(1);
   });
 
-  it("areaCounts — primary task area별 카운트", async () => {
+  it("areaCounts — primary task의 내 Area별 카운트 (E-3 §1.10)", async () => {
     const { db } = await seedDb();
     const stats = await computeMapStats(db);
-    expect(stats.areaCounts.get("NLP")).toBe(2);
-    expect(stats.areaCounts.get("Vision")).toBe(2); // p3 + p4
+    // taskT1→lm(언어모델): p1·p2 = 2편, taskT2→vision(비전): p3·p4 = 2편
+    expect(stats.areaCounts.get("언어모델")).toBe(2);
+    expect(stats.areaCounts.get("비전")).toBe(2);
+    // 구 CWC area명("NLP"·"Vision")으로는 더 이상 집계되지 않는다
+    expect(stats.areaCounts.get("NLP")).toBeUndefined();
   });
 
   it("divergenceTop — 서재 vs 세계 인용 순위 괴리 상위 + 방향 필드", async () => {

@@ -1,12 +1,11 @@
 "use client";
 
-// 서재 필터 바 — 검색(300ms 디바운스)·레인 칩·정렬. 모든 갱신은 기존 URL 파라미터를 보존한 채
+// 서재 필터 바 — 검색(300ms 디바운스)·내 Area 칩·정렬. 모든 갱신은 기존 URL 파라미터를 보존한 채
 // 해당 키만 바꿔 router.replace(빈 값은 키 삭제). 정렬 셀렉트는 구 sort-select.tsx를 흡수했다.
+// E-3 §1.10: lane 칩 → 내 Area 칩(소스만 교체 — URL 파라미터는 lane 유지, 값이 Area slug). 파일 이동은 T4.
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { LANES } from "@/graph/lanes";
-import { laneHue } from "@/graph/view3";
 
 const SORT_OPTIONS = [
   { value: "added", label: "최신 추가순" },
@@ -16,14 +15,19 @@ const SORT_OPTIONS = [
 
 export type SortKey = (typeof SORT_OPTIONS)[number]["value"];
 
+// 내 Area 칩 데이터(서버에서 활성 Area만 전달) — slug=필터 값, name=라벨, hue=활성 색.
+export type AreaChip = { slug: string; name: string; hue: string };
+
 export default function LibraryFilters({
   sort,
   q,
   lane,
+  areas,
 }: {
   sort: SortKey;
   q: string;
   lane: string | null;
+  areas: AreaChip[];
 }) {
   const router = useRouter();
   const [query, setQuery] = useState(q);
@@ -94,7 +98,7 @@ export default function LibraryFilters({
         </select>
       </div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        {/* 전체 칩 = lane 미선택 */}
+        {/* 전체 칩 = Area 미선택 */}
         <button
           onClick={() => apply({ lane: "" })}
           style={{
@@ -109,24 +113,24 @@ export default function LibraryFilters({
         >
           전체
         </button>
-        {LANES.map((l) => {
-          const active = lane === l;
+        {areas.map((a) => {
+          const active = lane === a.slug;
           return (
             <button
-              key={l}
-              onClick={() => apply({ lane: active ? "" : l })}
+              key={a.slug}
+              onClick={() => apply({ lane: active ? "" : a.slug })}
               style={{
                 fontSize: 12,
                 padding: "3px 9px",
                 borderRadius: 999,
-                border: `1px solid ${active ? laneHue(l) : "var(--border)"}`,
-                background: active ? laneHue(l) : "var(--surface)",
+                border: `1px solid ${active ? a.hue : "var(--border)"}`,
+                background: active ? a.hue : "var(--surface)",
                 color: active ? "#0b0d10" : "var(--muted)",
                 cursor: "pointer",
                 whiteSpace: "nowrap",
               }}
             >
-              {l}
+              {a.name}
             </button>
           );
         })}

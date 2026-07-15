@@ -1,8 +1,6 @@
 import Link from "next/link";
 import { db } from "@/db/client";
 import { topAuthors } from "@/graph/top-authors";
-import { LANES } from "@/graph/lanes";
-import { laneHue } from "@/graph/view3";
 import type { TopAuthorRow } from "@/graph/top-authors";
 
 export const dynamic = "force-dynamic";
@@ -61,24 +59,30 @@ export default async function AuthorsPage() {
         <AuthorTable rows={result.global} />
       </section>
 
-      {LANES.filter((lane) => result.byLane[lane]?.length).map((lane) => (
-        <section key={lane} style={{ marginBottom: "2rem" }}>
-          <h2 style={{ fontSize: 16, marginBottom: 8, display: "flex", alignItems: "center", gap: 8 }}>
-            <span
-              style={{
-                width: 10,
-                height: 10,
-                borderRadius: "50%",
-                background: laneHue(lane),
-                display: "inline-block",
-                flexShrink: 0,
-              }}
-            />
-            {lane}
-          </h2>
-          <AuthorTable rows={result.byLane[lane]} />
-        </section>
-      ))}
+      {/* E-3 §1.10: 레인별 → 내 Area별. 색·라벨·순서는 topAuthors.areaMeta(myAreas) 소스. */}
+      {Object.keys(result.byMyArea)
+        .sort((a, b) => (result.areaMeta[a]?.position ?? 99) - (result.areaMeta[b]?.position ?? 99))
+        .map((slug) => {
+          const meta = result.areaMeta[slug];
+          return (
+            <section key={slug} style={{ marginBottom: "2rem" }}>
+              <h2 style={{ fontSize: 16, marginBottom: 8, display: "flex", alignItems: "center", gap: 8 }}>
+                <span
+                  style={{
+                    width: 10,
+                    height: 10,
+                    borderRadius: "50%",
+                    background: meta?.hue ?? "#6b7280",
+                    display: "inline-block",
+                    flexShrink: 0,
+                  }}
+                />
+                {meta?.name ?? slug}
+              </h2>
+              <AuthorTable rows={result.byMyArea[slug]} />
+            </section>
+          );
+        })}
     </main>
   );
 }

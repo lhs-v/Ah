@@ -1,11 +1,13 @@
 import { sql, eq, inArray } from "drizzle-orm";
-import { papers, edges, paperReception, wikiPages, wikiLinks, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods } from "@/db/schema";
+import { papers, edges, paperReception, wikiPages, wikiLinks, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods, myAreas, taskAreaMap } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { nodeAlias } from "./node-alias";
-import { laneOfFields, OTHER_LANE, type Lane } from "./lanes";
 import { slugify } from "@/wiki/slug";
 import { orderedPair } from "./edges";
 import { normalizeOrg } from "./map-stats";
+
+// E-3 §1.10: lane 철거 — 노드의 상위 그룹·색은 내 Area(myAreas)가 든다. 태스크 없음/미매핑=misc.
+const MISC_AREA = { slug: "misc", name: "기타", hue: "#6b7280" } as const;
 
 export const CONCEPT_MIN_PAPERS = 3; // 유령 개념(슬러그 드리프트) 필터 — 실측 29개 승격 (스펙 §4)
 
@@ -14,7 +16,11 @@ export type G2Node = {
   kind: "paper" | "concept" | "stub";
   title: string;
   alias: string;
-  lane: Lane;
+  // E-3 §1.10: 내 Area(myAreas) — 노드가 색·상위 그룹을 들고 온다. 서버에서 primary task→taskAreaMap→myAreas 조인.
+  //   태스크 없음/미매핑/개념/스텁 = misc(회색) 기본.
+  myAreaSlug: string;   // 내 Area slug (예: lm·vision·misc)
+  myAreaName: string;   // 내 Area 표시명 (섹터 라벨·검색)
+  myAreaHue: string;    // 내 Area 색(#rrggbb) — 계보·비계보 공통 노드 채움색
   t: number | null; // 연+월 연속 스케일 x값. 개념·무날짜는 null(자유 배치)
   isMilestone: boolean;
   degree: number;
@@ -67,6 +73,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     paperTaskRows,
     taskRows,
     areaRows,
+    myAreaRows,
+    taskAreaRows,
     repoRows,
     artifactRows,
     highlightRows,
@@ -103,6 +111,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     db.select().from(paperTasks),
     db.select().from(tasks),
     db.select().from(areas),
+    db.select().from(myAreas),
+    db.select().from(taskAreaMap),
     db.select({
       paperId: paperRepos.paperId,
       owner: paperRepos.owner,
@@ -153,9 +163,18 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
   const areaNameByCwcId = new Map(areaRows.map((a) => [a.cwcId, a.name]));
   const taskById = new Map(taskRows.map((t) => [t.id, t]));
 
-  // primaryTask 슬러그·area맵
+  // E-3 §1.10: 내 Area 조인 맵 — taskId → myArea. (taskAreaMap → myAreas)
+  const myAreaById = new Map(myAreaRows.map((a) => [a.id, a]));
+  const myAreaByTaskId = new Map<string, typeof myAreas.$inferSelect>();
+  for (const tam of taskAreaRows) {
+    const area = myAreaById.get(tam.myAreaId);
+    if (area) myAreaByTaskId.set(tam.taskId, area);
+  }
+
+  // primaryTask 슬러그·CWC area맵(참조용) + 내 Area(색·상위 그룹). 태스크 없음/미매핑=misc.
   const primaryTaskSlugByPaper = new Map<string, string>();
   const primaryAreaNameByPaper = new Map<string, string>();
+  const myAreaByPaper = new Map<string, { slug: string; name: string; hue: string }>();
   for (const pt of paperTaskRows) {
     if (!pt.isPrimary) continue;
     const task = taskById.get(pt.taskId);
@@ -165,6 +184,9 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       const areaName = areaNameByCwcId.get(task.areaCwcId);
       if (areaName) primaryAreaNameByPaper.set(pt.paperId, areaName);
     }
+    // 내 Area: primary task가 taskAreaMap에 있으면 그 area, 없으면(미매핑) misc 폴백(노드 조립에서 처리).
+    const ma = myAreaByTaskId.get(pt.taskId);
+    if (ma) myAreaByPaper.set(pt.paperId, { slug: ma.slug, name: ma.name, hue: ma.hue });
   }
 
   // 레포 맵 (스타순 상위 3, owner/name)
@@ -213,93 +235,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
   }
   const promoted = [...conceptPapers.entries()].filter(([, s]) => s.size >= CONCEPT_MIN_PAPERS);
 
-  // 논문 레인 1패스: fields 기반
-  const paperLane = new Map<string, Lane | null>();
-  for (const p of paperRows) paperLane.set(p.id, laneOfFields(p.fields ?? []));
-
-  // 개념 레인 = 연결 논문(fields 보유) 다수결
-  const conceptLane = new Map<string, Lane>();
-  for (const [concept, ids] of promoted) {
-    const counts = new Map<Lane, number>();
-    for (const id of ids) {
-      const lane = paperLane.get(id);
-      if (lane) counts.set(lane, (counts.get(lane) ?? 0) + 1);
-    }
-    const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
-    conceptLane.set(concept, best?.[0] ?? OTHER_LANE);
-  }
-
-  // 2패스: fields 없는 논문 레인 추정
-  // [A] semantic 이웃 다수결 (§2.1 이탈 승인):
-  //   fieldsOfStudy는 'Computer Science' 수준으로 조야(실측) — 저장·표시 전용, 레인은 semantic 이웃 다수결(§2.1 이탈 승인)
-  //   edgeRows(type==="semantic")에서 해당 논문의 이웃을 weight 내림차순 상위 5 선정.
-  //   이웃들의 paperLane(1패스 결과, null 제외) 최빈값 — 동률이면 해당 레인 이웃 weight 합이 큰 쪽.
-  // [B] 개념 다수결 — wiki 동결(D-2c까지) 중이라 항상 공집합이지만 로직 보존(D-2c가 채운다).
-  // [C] null → OTHER_LANE 폴백 (노드 조립 단계에서 처리).
-
-  // semantic 이웃 인덱스 구축: paperId → [{neighborId, weight}]
-  const semanticNeighbors = new Map<string, { neighborId: string; weight: number }[]>();
-  for (const e of edgeRows) {
-    if (e.type !== "semantic") continue;
-    // edges는 무방향(srcId·dstId 중 어느 쪽이 X든 이웃은 반대편)
-    const addNeighbor = (paperId: string, neighborId: string) => {
-      const arr = semanticNeighbors.get(paperId) ?? [];
-      arr.push({ neighborId, weight: e.weight });
-      semanticNeighbors.set(paperId, arr);
-    };
-    addNeighbor(e.srcId, e.dstId);
-    addNeighbor(e.dstId, e.srcId);
-  }
-
-  // [A] semantic 이웃 다수결
-  for (const p of paperRows) {
-    if (paperLane.get(p.id)) continue; // 1패스에서 이미 결정
-    const neighbors = (semanticNeighbors.get(p.id) ?? [])
-      .sort((a, b) => b.weight - a.weight)
-      .slice(0, 5); // weight 내림차순 상위 5
-    if (neighbors.length === 0) continue;
-
-    const counts = new Map<Lane, number>();
-    const weightSums = new Map<Lane, number>();
-    for (const { neighborId, weight } of neighbors) {
-      const lane = paperLane.get(neighborId);
-      if (!lane) continue; // 1패스 null 이웃은 제외
-      counts.set(lane, (counts.get(lane) ?? 0) + 1);
-      weightSums.set(lane, (weightSums.get(lane) ?? 0) + weight);
-    }
-    if (counts.size === 0) continue;
-
-    // 최빈값 선택, 동률이면 weight 합 큰 쪽
-    const best = [...counts.entries()].sort((a, b) => {
-      if (b[1] !== a[1]) return b[1] - a[1]; // 빈도 내림차순
-      return (weightSums.get(b[0]) ?? 0) - (weightSums.get(a[0]) ?? 0); // 동률 → weight 합
-    })[0];
-    paperLane.set(p.id, best?.[0] ?? null);
-  }
-
-  // [B] 개념 다수결 — D-2c까지 잔존(wiki 동결 중이라 항상 공집합이지만 삭제 금지)
-  const promotedSet = new Set(promoted.map(([c]) => c));
-  const paperConcepts = new Map<string, string[]>();
-  for (const l of links) {
-    const paperId = pageToPaper.get(l.fromSlug);
-    if (!paperId) continue;
-    const concept = slugify(l.toSlug);
-    if (!concept) continue; // 빈/정크 slug 방어 — 상류(parseWikiLinks) 불변식에 기대지 않고 자체 방어
-    if (!promotedSet.has(concept)) continue;
-    const arr = paperConcepts.get(paperId) ?? [];
-    arr.push(concept);
-    paperConcepts.set(paperId, arr);
-  }
-  for (const p of paperRows) {
-    if (paperLane.get(p.id)) continue;
-    const counts = new Map<Lane, number>();
-    for (const c of paperConcepts.get(p.id) ?? []) {
-      const lane = conceptLane.get(c);
-      if (lane) counts.set(lane, (counts.get(lane) ?? 0) + 1);
-    }
-    const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
-    paperLane.set(p.id, best?.[0] ?? null);
-  }
+  // (E-3 §1.10: 구 lane 2패스 추정 — fields/semantic 이웃/개념 다수결 — 은 lane 철거로 제거.
+  //  노드 색·상위 그룹은 이제 myArea(primary task 조인)가 든다. 개념·스텁·미매핑은 misc 기본.)
 
   const tMap = new Map(paperRows.map((p) => [p.id, monthValue(p.publicationDate)] as const));
 
@@ -342,12 +279,15 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         return m;
       }, null);
       const trendingScore = (p.trendingScore != null && p.trendingScore > 0) ? p.trendingScore : repoMaxTrending;
+      const ma = myAreaByPaper.get(p.id) ?? MISC_AREA;
       return {
         id: p.id,
         kind: "paper" as const,
         title,
         alias: nodeAlias(title),
-        lane: paperLane.get(p.id) ?? OTHER_LANE,
+        myAreaSlug: ma.slug,
+        myAreaName: ma.name,
+        myAreaHue: ma.hue,
         t: tMap.get(p.id) ?? null,
         isMilestone: p.isMilestone,
         degree: degreeMap.get(p.id) ?? 0,
@@ -377,7 +317,10 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       kind: "concept" as const,
       title: concept,
       alias: concept,
-      lane: conceptLane.get(concept) ?? OTHER_LANE,
+      // 개념 노드는 misc 기본(§1.10) — 지도는 개념을 버블로 그리며 색 소비 없음.
+      myAreaSlug: MISC_AREA.slug,
+      myAreaName: MISC_AREA.name,
+      myAreaHue: MISC_AREA.hue,
       t: null,
       isMilestone: false,
       degree: ids.size,
@@ -464,7 +407,9 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       kind: "stub",
       title: gap.citedTitle ?? arxivId,
       alias: gap.citedTitle ? nodeAlias(gap.citedTitle) : arxivId,
-      lane: OTHER_LANE,
+      myAreaSlug: MISC_AREA.slug,
+      myAreaName: MISC_AREA.name,
+      myAreaHue: MISC_AREA.hue,
       t: null,
       isMilestone: false,
       degree: gap.pids.size,
@@ -502,7 +447,9 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       kind: "stub",
       title: arxivId,
       alias: arxivId,
-      lane: OTHER_LANE,
+      myAreaSlug: MISC_AREA.slug,
+      myAreaName: MISC_AREA.name,
+      myAreaHue: MISC_AREA.hue,
       t: null,
       isMilestone: false,
       degree: referencingPapers.size,

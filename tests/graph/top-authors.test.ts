@@ -1,7 +1,25 @@
 import { describe, it, expect } from "vitest";
+import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { topAuthors } from "@/graph/top-authors";
-import { papers, authors, paperAuthors } from "@/db/schema";
+import { papers, authors, paperAuthors, tasks, paperTasks, myAreas, taskAreaMap } from "@/db/schema";
+import { seedMyAreas } from "@/classify/my-areas";
+
+// 헬퍼: 논문을 특정 내 Area(slug)에 primary task로 매핑. (seedMyAreas 후 호출)
+async function mapPaperToArea(
+  db: Awaited<ReturnType<typeof createTestDb>>,
+  paperId: string,
+  areaSlug: string,
+  taskSlug: string,
+) {
+  const [area] = await db.select().from(myAreas).where(eq(myAreas.slug, areaSlug));
+  let [task] = await db.select().from(tasks).where(eq(tasks.slug, taskSlug));
+  if (!task) {
+    [task] = await db.insert(tasks).values({ cwcId: `cwc-${taskSlug}`, name: taskSlug, slug: taskSlug }).returning();
+    await db.insert(taskAreaMap).values({ taskId: task.id, myAreaId: area.id, source: "seed" });
+  }
+  await db.insert(paperTasks).values({ paperId, taskId: task.id, isPrimary: true });
+}
 
 describe("topAuthors — 코퍼스 논문 수 내림차순(동률은 저자 citationCount), 분야별도 동일 규칙", () => {
   it("전역 목록: 논문 수 많은 저자 우선, 동률은 citationCount 큰 쪽", async () => {
@@ -50,18 +68,22 @@ describe("topAuthors — 코퍼스 논문 수 내림차순(동률은 저자 cita
     expect(result.global[1].authorId).toBe(aB.id);
   });
 
-  it("byLane: 레인별 top 목록에 해당 레인 논문 저자만 포함", async () => {
+  it("byMyArea: 내 Area별 top 목록에 해당 Area 논문 저자만 포함 (E-3 §1.10)", async () => {
     const db = await createTestDb();
+    await seedMyAreas(db);
 
-    // NLP 레인: fields=["LLM"], Vision 레인: fields=["Vision"]
-    const [pNlp1] = await db.insert(papers).values({ title: "NLP1", fields: ["LLM"], status: "ready" }).returning();
-    const [pNlp2] = await db.insert(papers).values({ title: "NLP2", fields: ["NLP"], status: "ready" }).returning();
-    const [pVis] = await db.insert(papers).values({ title: "Vis1", fields: ["Vision"], status: "ready" }).returning();
+    const [pNlp1] = await db.insert(papers).values({ title: "NLP1", status: "ready" }).returning();
+    const [pNlp2] = await db.insert(papers).values({ title: "NLP2", status: "ready" }).returning();
+    const [pVis] = await db.insert(papers).values({ title: "Vis1", status: "ready" }).returning();
+    // lm Area×2편, vision Area×1편
+    await mapPaperToArea(db, pNlp1.id, "lm", "language-modeling");
+    await mapPaperToArea(db, pNlp2.id, "lm", "language-modeling");
+    await mapPaperToArea(db, pVis.id, "vision", "image-classification");
 
     const [aA] = await db.insert(authors).values({ name: "Author A", s2AuthorId: "s2a", citationCount: 1000 }).returning();
     const [aB] = await db.insert(authors).values({ name: "Author B", s2AuthorId: "s2b", citationCount: 500 }).returning();
 
-    // A는 NLP×2, B는 NLP×1 + Vision×1
+    // A는 lm×2, B는 lm×1 + vision×1
     await db.insert(paperAuthors).values({ paperId: pNlp1.id, authorId: aA.id, position: 0 });
     await db.insert(paperAuthors).values({ paperId: pNlp2.id, authorId: aA.id, position: 0 });
     await db.insert(paperAuthors).values({ paperId: pNlp1.id, authorId: aB.id, position: 1 });
@@ -69,19 +91,23 @@ describe("topAuthors — 코퍼스 논문 수 내림차순(동률은 저자 cita
 
     const result = await topAuthors(db);
 
-    // NLP·LLM 레인: A(2편) > B(1편)
-    const nlpList = result.byLane["NLP·LLM"];
-    expect(nlpList).toBeDefined();
-    expect(nlpList[0].authorId).toBe(aA.id);
-    expect(nlpList[0].papers).toBe(2);
-    expect(nlpList[1].authorId).toBe(aB.id);
-    expect(nlpList[1].papers).toBe(1);
+    // lm Area: A(2편) > B(1편)
+    const lmList = result.byMyArea["lm"];
+    expect(lmList).toBeDefined();
+    expect(lmList[0].authorId).toBe(aA.id);
+    expect(lmList[0].papers).toBe(2);
+    expect(lmList[1].authorId).toBe(aB.id);
+    expect(lmList[1].papers).toBe(1);
 
-    // Vision 레인: B(1편)
-    const visList = result.byLane["Vision"];
+    // vision Area: B(1편)
+    const visList = result.byMyArea["vision"];
     expect(visList).toBeDefined();
     expect(visList[0].authorId).toBe(aB.id);
     expect(visList[0].papers).toBe(1);
+
+    // areaMeta: 라벨·색·순서 노출
+    expect(result.areaMeta["lm"].name).toBe("언어모델");
+    expect(result.areaMeta["vision"].hue).toBe("#5ecb8a");
   });
 
   it("s2AuthorId 없는 저자는 '미정규화' 표기를 위해 s2AuthorId=null로 반환된다", async () => {

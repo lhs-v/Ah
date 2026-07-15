@@ -71,16 +71,17 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   await db.update(papers).set({ s2FetchedAt: new Date() }).where(eq(papers.id, paperId));
 }
 
-/** Top 저자(전역+레인별 합집합)만 저자 상세 수확 — 전 저자 크롤 금지(§2.2). 반환=갱신 수. */
+/** Top 저자(전역+내 Area별 합집합)만 저자 상세 수확 — 전 저자 크롤 금지(§2.2). 반환=갱신 수.
+ *  E-3 §1.10: 레인별 합집합 → 내 Area별 합집합(byMyArea). 합집합 소비 계약 불변(전역+각 축 union). */
 export async function harvestTopAuthors(
   db: Db,
   details: (authorId: string) => Promise<AuthorDetails | null>,
   paceMs: number,
 ): Promise<number> {
   const top = await topAuthors(db);
-  // 전역 + 레인별 전 목록의 s2AuthorId 보유자 중복 제거
+  // 전역 + 내 Area별 전 목록의 s2AuthorId 보유자 중복 제거
   const seen = new Set<string>();
-  const allRows = [top.global, ...Object.values(top.byLane)].flat();
+  const allRows = [top.global, ...Object.values(top.byMyArea)].flat();
   for (const row of allRows) {
     if (row.s2AuthorId) seen.add(row.s2AuthorId);
   }

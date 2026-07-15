@@ -124,6 +124,8 @@ export function dimSet(
 
 // 분야 hue (다크 캔버스 전제, 색각 친화 명도 차). 각 레인에 고정 — 좌표 안정성처럼 색 안정성.
 // 키는 lanes.ts의 LANES와 정확히 일치해야 한다(테스트가 LANES 순회 — 누락 시 즉시 실패).
+// ── E-3 §1.10 lane 철거 이후: LANE_HUE·laneHue·AREA_HUE·areaHue는 지도 소비 0(노드가 myAreaHue를 든다).
+//    my-areas.ts 시드 팔레트의 원천으로 남아 export 유지 — 값 변경 시 시드 색과 동기화 필요. ──
 export const LANE_HUE: Record<string, string> = {
   "NLP·LLM": "#5b8cff",
   "Vision": "#5ecb8a",

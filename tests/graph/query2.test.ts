@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
+import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, edges, wikiPages, wikiLinks, paperReception, citations, paperRepos } from "@/db/schema";
+import { papers, edges, wikiPages, wikiLinks, paperReception, citations, paperRepos, tasks, paperTasks, myAreas, taskAreaMap } from "@/db/schema";
 import { loadGraph2, CONCEPT_MIN_PAPERS } from "@/graph/query2";
+import { seedMyAreas } from "@/classify/my-areas";
 
 async function paperPage(db: Awaited<ReturnType<typeof createTestDb>>, paperId: string, slug: string, links: string[]) {
   await db.insert(wikiPages).values({ slug, type: "paper", title: slug, content: "x", paperId, history: [] });
@@ -9,7 +11,7 @@ async function paperPage(db: Awaited<ReturnType<typeof createTestDb>>, paperId: 
 }
 
 describe("loadGraph2", () => {
-  it("논문 노드에 레인·시간값·이정표·org가 실린다", async () => {
+  it("논문 노드에 내 Area·시간값·이정표·org가 실린다 (E-3 §1.10 lane 철거)", async () => {
     const db = await createTestDb();
     await db.insert(papers).values({
       title: "GPT-3", publicationDate: "2020-05", fields: ["LLM"], org: "OpenAI", isMilestone: true,
@@ -17,10 +19,41 @@ describe("loadGraph2", () => {
     const g = await loadGraph2(db);
     const n = g.nodes[0];
     expect(n.kind).toBe("paper");
-    expect(n.lane).toBe("NLP·LLM");
+    // 태스크 매핑 없으면 misc(회색) 기본 — lane 필드는 제거됨
+    expect(n.myAreaSlug).toBe("misc");
+    expect(n.myAreaName).toBe("기타");
+    expect(n.myAreaHue).toBe("#6b7280");
+    expect((n as Record<string, unknown>).lane).toBeUndefined();
     expect(n.t).toBeCloseTo(2020 + 4.5 / 12, 3); // 5월 → 연+월 스케일
     expect(n.isMilestone).toBe(true);
     expect(n.org).toBe("OpenAI");
+  });
+
+  it("primary task가 taskAreaMap에 매핑되면 그 내 Area(slug·name·hue)가 실린다", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    const [area] = await db.select().from(myAreas).where(eq(myAreas.slug, "lm"));
+    const [task] = await db.insert(tasks).values({ cwcId: "t-lm", name: "Language Modeling", slug: "language-modeling" }).returning();
+    await db.insert(taskAreaMap).values({ taskId: task.id, myAreaId: area.id, source: "seed" });
+    const [p] = await db.insert(papers).values({ title: "P", publicationDate: "2021-01", fields: ["LLM"] }).returning();
+    await db.insert(paperTasks).values({ paperId: p.id, taskId: task.id, isPrimary: true });
+    const g = await loadGraph2(db);
+    const n = g.nodes.find((x) => x.id === p.id)!;
+    expect(n.myAreaSlug).toBe("lm");
+    expect(n.myAreaName).toBe("언어모델");
+    expect(n.myAreaHue).toBe("#5b8cff");
+  });
+
+  it("primary task가 미매핑이면 misc 폴백 (인박스 수집 태스크)", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    // taskAreaMap에 넣지 않은 태스크 — 미매핑
+    const [task] = await db.insert(tasks).values({ cwcId: "t-x", name: "Weird Task", slug: "weird-task" }).returning();
+    const [p] = await db.insert(papers).values({ title: "P", publicationDate: "2021-01" }).returning();
+    await db.insert(paperTasks).values({ paperId: p.id, taskId: task.id, isPrimary: true });
+    const g = await loadGraph2(db);
+    const n = g.nodes.find((x) => x.id === p.id)!;
+    expect(n.myAreaSlug).toBe("misc");
   });
 
   it("서로 다른 논문 3편+가 링크한 개념만 노드로 승격되고 uses-concept 링크가 생긴다", async () => {
@@ -38,23 +71,10 @@ describe("loadGraph2", () => {
     const concepts = g.nodes.filter((n) => n.kind === "concept");
     expect(concepts).toHaveLength(1); // transformer(3편)만 — rare(2편)는 탈락
     expect(concepts[0].id).toBe("concept:transformer");
-    expect(concepts[0].lane).toBe("NLP·LLM"); // 다수결
+    expect(concepts[0].myAreaSlug).toBe("misc"); // 개념 노드는 misc 기본(§1.10 lane 철거)
     const uses = g.links.filter((l) => l.type === "concept");
     expect(uses).toHaveLength(3);
     expect(uses.every((l) => l.target === "concept:transformer")).toBe(true);
-  });
-
-  it("fields 없는 논문의 레인은 개념 다수결로 추정된다 (기타 블랙홀 방지)", async () => {
-    const db = await createTestDb();
-    for (let i = 0; i < 3; i++) {
-      const [p] = await db.insert(papers).values({ title: `L${i}`, fields: ["LLM"], publicationDate: "2020-01" }).returning();
-      await paperPage(db, p.id, `paper-l${i}`, ["rlhf"]);
-    }
-    const [upload] = await db.insert(papers).values({ title: "Uploaded", publicationDate: "2021-01" }).returning();
-    await paperPage(db, upload.id, "paper-up", ["rlhf"]);
-    const g = await loadGraph2(db);
-    const up = g.nodes.find((n) => n.id === upload.id)!;
-    expect(up.lane).toBe("NLP·LLM"); // rlhf 개념(NLP·LLM)의 레인을 상속
   });
 
   it("cites 링크는 신논문이 source가 되도록 방향을 도출하고, 동월이면 undirected", async () => {
@@ -119,56 +139,6 @@ describe("loadGraph2", () => {
     const link = g.links.find((l) => l.type === "cites")!;
     expect(link.tier).toBe("nominal");
     expect(link.grade).toBe(0);
-  });
-
-  it("무필드 논문 레인 = semantic 이웃 top-5 다수결 (기타 블랙홀 해소)", async () => {
-    const db = await createTestDb();
-    // 레인 확정 이웃 3편: NLP·LLM 2편(weight 70·50), Vision 1편(weight 80)
-    const [nlp1] = await db.insert(papers).values({ title: "NLP1", fields: ["LLM"], publicationDate: "2020-01" }).returning();
-    const [nlp2] = await db.insert(papers).values({ title: "NLP2", fields: ["LLM"], publicationDate: "2020-01" }).returning();
-    const [vis1] = await db.insert(papers).values({ title: "Vis1", fields: ["Vision"], publicationDate: "2020-01" }).returning();
-    // 무필드 논문 X — semantic 이웃 다수결로 NLP·LLM 획득
-    const [x] = await db.insert(papers).values({ title: "X", publicationDate: "2021-01" }).returning();
-    const mkPair = (a: string, b: string): [string, string] => a <= b ? [a, b] : [b, a];
-    const [p1, q1] = mkPair(x.id, nlp1.id);
-    const [p2, q2] = mkPair(x.id, nlp2.id);
-    const [p3, q3] = mkPair(x.id, vis1.id);
-    await db.insert(edges).values([
-      { srcId: p1, dstId: q1, type: "semantic", weight: 70 },
-      { srcId: p2, dstId: q2, type: "semantic", weight: 50 },
-      { srcId: p3, dstId: q3, type: "semantic", weight: 80 },
-    ]);
-    const g = await loadGraph2(db);
-    const xNode = g.nodes.find((n) => n.id === x.id)!;
-    // NLP·LLM 이웃 2편(최빈) vs Vision 1편 → NLP·LLM 승리(빈도 우선)
-    expect(xNode.lane).toBe("NLP·LLM");
-  });
-
-  it("무필드 논문 레인 동률 시 weight 합 큰 쪽 선택", async () => {
-    const db = await createTestDb();
-    // NLP·LLM 1편(weight 60), Vision 1편(weight 90) → 동률이므로 weight 합 큰 Vision 승리
-    const [nlp1] = await db.insert(papers).values({ title: "NLP1", fields: ["LLM"], publicationDate: "2020-01" }).returning();
-    const [vis1] = await db.insert(papers).values({ title: "Vis1", fields: ["Vision"], publicationDate: "2020-01" }).returning();
-    const [x] = await db.insert(papers).values({ title: "X", publicationDate: "2021-01" }).returning();
-    const mkPair = (a: string, b: string): [string, string] => a <= b ? [a, b] : [b, a];
-    const [p1, q1] = mkPair(x.id, nlp1.id);
-    const [p2, q2] = mkPair(x.id, vis1.id);
-    await db.insert(edges).values([
-      { srcId: p1, dstId: q1, type: "semantic", weight: 60 },
-      { srcId: p2, dstId: q2, type: "semantic", weight: 90 },
-    ]);
-    const g = await loadGraph2(db);
-    const xNode = g.nodes.find((n) => n.id === x.id)!;
-    expect(xNode.lane).toBe("Vision");
-  });
-
-  it("semantic 이웃이 없으면 기존 폴백(개념 다수결→null→OTHER_LANE) 유지", async () => {
-    const db = await createTestDb();
-    // 무필드·무이웃 논문 → OTHER_LANE
-    const [x] = await db.insert(papers).values({ title: "Orphan", publicationDate: "2021-01" }).returning();
-    const g = await loadGraph2(db);
-    const xNode = g.nodes.find((n) => n.id === x.id)!;
-    expect(xNode.lane).toBe("기타");
   });
 
   it("semantic·wiki 엣지는 타입 그대로 무방향 통과한다", async () => {

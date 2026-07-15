@@ -91,7 +91,9 @@ export async function seedMyAreas(db: Db): Promise<void> {
 export async function mapAllTasks(db: Db): Promise<void> {
   const allTasks = await db.select().from(tasks);
   const allAreas = await db.select().from(myAreas);
-  const areaBySlug = new Map(allAreas.map((a: typeof myAreas.$inferSelect) => [a.slug, a]));
+  const areaBySlug = new Map<string, typeof myAreas.$inferSelect>(
+    allAreas.map((a: typeof myAreas.$inferSelect) => [a.slug, a] as const),
+  );
 
   // 이미 인박스에 있는 unmapped_task taskId 집합 (중복 방지)
   const existingInbox = await db

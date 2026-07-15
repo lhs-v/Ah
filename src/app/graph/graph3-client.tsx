@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import type { Graph2, G2Node } from "@/graph/query2";
 import {
-  laneHue, convexHull, areaHue, OTHER_AREA,
+  convexHull,
   lineageChain, cohortSet, fireLinkKind,
   projectToRing, tickLevels, type Pt,
 } from "@/graph/view3";
@@ -29,6 +29,10 @@ const FIRE_MS = 700; // 4악장 안무 총 길이 (스펙 §7)
 // E-2 §1.2: force 상시 시뮬레이션 폐지 — 위치=정보 고정. 배치는 useMemo 1회 계산·fx/fy 고정.
 // 좌표 캐시(g3:coords)도 폐지 — 결정적 배치라 재방문 안정성이 캐시 없이 보장된다.
 const MISC_TASK = "_misc";        // primaryTaskSlug 없는 논문의 가상 태스크
+// E-3 §1.10: 상위 그룹 = 내 Area(myAreaName). misc("기타")는 항상 최후미 — seriate에서 제외 후 부착.
+//   misc myArea의 표시명이 "기타"라 구 OTHER_AREA 가상 처리 로직이 그대로 흡수한다(가상 Area 생성 없음).
+const MISC_AREA_NAME = "기타";
+const MISC_AREA_HUE = "#6b7280";
 // 회전 3층(§1 회전 상수표): 배경·코어 0.8°/s 상시, 장면 0.5°/min(8s 유휴 후 시작·포인터 진입 600ms ease-out 정지).
 const BG_ROT_RATE = ((0.8 * Math.PI) / 180) / 1000;      // rad/ms (배경·코어)
 const SCENE_ROT_RATE = ((0.5 * Math.PI) / 180) / 60000;  // rad/ms (장면, 0.5°/min)
@@ -235,38 +239,41 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   // horizon 변화는 반지름만 바꾸므로 각도 계산(layout)은 graph에만 의존(전이 시 각도 안정 = 멘탈맵 보존).
   const layout = useMemo(() => {
     const papers = graph.nodes.filter((n) => n.kind === "paper");
-    // 1) task 집계: primaryTaskSlug→{areaName,count}. slug 없으면 가상 태스크 _misc(area "기타").
+    // E-3 §1.10: 상위 그룹 = 내 Area(myAreaName). 소섹터 = CWC Task(primaryTaskSlug). 색은 노드가 든다(myAreaHue).
+    // 1) task 집계: primaryTaskSlug→{areaName=myAreaName,count}. slug 없으면 가상 태스크 _misc(내 Area는 노드의 myAreaName).
     const taskMap = new Map<string, { areaName: string; count: number }>();
     const taskOfNode = new Map<string, string>(); // nodeId → taskSlug(가상 포함)
+    const areaByNode = new Map<string, string>();  // nodeId → 내 Area명(myAreaName)
+    const areaHueByName = new Map<string, string>(); // 내 Area명 → hue(노드가 들고 온 myAreaHue)
     for (const n of papers) {
       const slug = n.primaryTaskSlug ?? MISC_TASK;
-      const area = n.primaryTaskSlug ? (n.areaName ?? OTHER_AREA) : OTHER_AREA;
+      const area = n.myAreaName;
       taskOfNode.set(n.id, slug);
+      areaByNode.set(n.id, area);
+      if (!areaHueByName.has(area)) areaHueByName.set(area, n.myAreaHue);
       const t = taskMap.get(slug);
+      // 한 태스크의 상위 Area는 노드의 myArea로 확정(taskAreaMap 1:1). 첫 노드 기준(동일 태스크=동일 area).
       if (t) t.count += 1;
       else taskMap.set(slug, { areaName: area, count: 1 });
     }
-    // 2) Area 목록 — "기타"는 항상 최후미(가드: 최대 7 Area). seriate는 "기타" 제외 후 부착.
+    if (!areaHueByName.has(MISC_AREA_NAME)) areaHueByName.set(MISC_AREA_NAME, MISC_AREA_HUE);
+    // 2) 내 Area 목록 — "기타"(misc)는 항상 최후미. seriate는 "기타" 제외 후 부착.
     const areaSet = new Set<string>();
     for (const t of taskMap.values()) areaSet.add(t.areaName);
-    const realAreas = [...areaSet].filter((a) => a !== OTHER_AREA).sort();
-    // 3) Area 간 load flow 집계(seriate 입력) — 두 끝점의 primary area 쌍(무방향).
-    const areaOf = (id: string): string => {
-      const slug = taskOfNode.get(id);
-      const t = slug ? taskMap.get(slug) : undefined;
-      return t?.areaName ?? OTHER_AREA;
-    };
+    const realAreas = [...areaSet].filter((a) => a !== MISC_AREA_NAME).sort();
+    // 3) 내 Area 간 load flow 집계(seriate 입력) — 두 끝점의 myArea 쌍(무방향).
+    const areaOf = (id: string): string => areaByNode.get(id) ?? MISC_AREA_NAME;
     const flows = new Map<string, number>();
     for (const l of graph.links) {
       if (l.type !== "cites" || l.tier !== "load") continue;
       const sa = areaOf(l.source), ta = areaOf(l.target);
-      if (!sa || !ta || sa === ta || sa === OTHER_AREA || ta === OTHER_AREA) continue;
+      if (!sa || !ta || sa === ta || sa === MISC_AREA_NAME || ta === MISC_AREA_NAME) continue;
       const k = sa < ta ? `${sa}|${ta}` : `${ta}|${sa}`;
       flows.set(k, (flows.get(k) ?? 0) + 1);
     }
     const seriated = seriateAreas(realAreas, flows);
-    const hasMisc = [...taskMap.values()].some((t) => t.areaName === OTHER_AREA);
-    const areaOrder = hasMisc ? [...seriated, OTHER_AREA] : seriated;
+    const hasMisc = [...taskMap.values()].some((t) => t.areaName === MISC_AREA_NAME);
+    const areaOrder = hasMisc ? [...seriated, MISC_AREA_NAME] : seriated;
     // 4) 섹터 배치
     const { areas, tasks } = buildSectors(areaOrder, taskMap);
     // 5) 부모 맵(바리센트릭): load 인용의 조상(target 방향) — grade 가중. cites는 source=신→target=구.
@@ -301,7 +308,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       arr.push(l.source);
       linkTargets.set(l.target, arr);
     }
-    const miscSector = areas.get(OTHER_AREA);
+    const miscSector = areas.get(MISC_AREA_NAME);
     stubs.forEach((n, i) => {
       const conn = (linkTargets.get(n.id) ?? []).map((pid) => pos.get(pid)?.baseAngle).filter((a): a is number => a != null);
       let a: number;
@@ -316,11 +323,13 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         a = -Math.PI / 2 + (i / Math.max(1, stubs.length)) * Math.PI * 2;
       }
       const r = n.t != null ? radial.radius(n.t) : R_MAX;
-      pos.set(n.id, { baseAngle: a, baseRadius: r, area: OTHER_AREA, absorbed: false });
+      pos.set(n.id, { baseAngle: a, baseRadius: r, area: MISC_AREA_NAME, absorbed: false });
     });
 
-    return { pos, areas, tasks, areaOrder };
+    return { pos, areas, tasks, areaOrder, areaHueByName };
   }, [graph, radial, maxYear]);
+  // 내 Area명 → hue 조회(노드가 들고 온 myAreaHue). 섹터·칩·라벨이 areaHue(name) 대신 소비.
+  const areaHueOf = (name: string): string => layout.areaHueByName.get(name) ?? MISC_AREA_HUE;
 
   // 결정적 진동 파라미터 캐시(§1): 노드별 위상·주기. graph 불변이면 고정.
   const jitters = useMemo(() => {
@@ -772,7 +781,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   }, [fgReady, initialFocusId, graph]);
 
   // 검색 매치(§4 고도화): matchNodes 순수 함수로 직접 매치 집합(k-홉 없음). 매치 노드만 선명·나머지 dimSet 문법 감쇠.
-  //   매치 대상 = 제목·별칭·org(들)·primaryTaskSlug·areaName·methodSlugs(matchNodes가 단일 지점). 빈 질의는 null(디밍 미적용).
+  //   매치 대상 = 제목·별칭·org(들)·primaryTaskSlug·CWC areaName·내 Area(myAreaName)·methodSlugs(matchNodes가 단일 지점). 빈 질의는 null(디밍 미적용).
   const searchMatch = useMemo(() => {
     const m = matchNodes(graph.nodes, query);
     return m.size > 0 ? m : null;
@@ -1081,7 +1090,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
                     borderRadius: 12, padding: "3px 8px", color: "#cbd2ea", minHeight: 26,
                   }}
                 >
-                  <span style={{ width: 8, height: 8, borderRadius: "50%", background: areaHue(area) }} />
+                  <span style={{ width: 8, height: 8, borderRadius: "50%", background: areaHueOf(area) }} />
                   {area}
                 </button>
               );
@@ -1179,7 +1188,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         // 회전 3층·점화·미세 진동은 위 저주기 스로틀 틱이 조건부로 구동(유휴 상시 60fps 리페인트 제거).
         autoPauseRedraw={true}
         // 엔진 정지: 좌표는 결정적 배치라 캐시 불요(구 onEngineStop 좌표 저장 폐지 — 재방문 안정성이 배치로 보장).
-        nodeLabel={(n: G2Node) => `${n.title} — ${n.lane} · 연결 ${n.degree}${n.citationCount != null ? ` · 인용 ${n.citationCount.toLocaleString()}` : ""}${n.influentialCitationCount ? ` · 영향력 ${n.influentialCitationCount.toLocaleString()}` : ""}`}
+        nodeLabel={(n: G2Node) => `${n.title} — ${n.myAreaName} · 연결 ${n.degree}${n.citationCount != null ? ` · 인용 ${n.citationCount.toLocaleString()}` : ""}${n.influentialCitationCount ? ` · 영향력 ${n.influentialCitationCount.toLocaleString()}` : ""}`}
         onRenderFramePre={(ctx: CanvasRenderingContext2D, globalScale: number) => {
           // §1.2·회전 3층·진동: 프레임 최초에 노드 좌표 재계산(장면 회전·미세 진동 반영). 히트테스트(node.x/y) 일치.
           applyLayoutFrame(performance.now());
@@ -1196,7 +1205,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           // ⓪ 섹터 배경(§1.5): Area 쐐기(알파 0.03 채움+경계선). horizon 밖(코어)~R_MAX. 라벨은 줌 LOD.
           //   Area 라벨은 히트존이 없어 클릭 격리는 nodePointerAreaPaint 밖 — onBackgroundClick 좌표로 판정(아래 핸들러).
           for (const [name, sec] of layout.areas) {
-            const hue = areaHue(name);
+            const hue = areaHueOf(name);
             const rIn = R_CORE, rOut = R_MAX;
             const secStart = sec.start + sceneRot; // C-1: 노드와 동기 회전(섹터 밖 이탈 방지)
             const secEnd = secStart + sec.span;
@@ -1335,7 +1344,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             ctx.globalAlpha = 1;
           }
           // ⑤ Area 라벨(§1.5 줌 LOD): zoom<0.5 → Area명만(호 바깥), ≥0.5 → Task명 추가(소섹터 중앙·수평).
-          //   라벨은 항상 수평(회전 무관). 라벨색=AREA_HUE. Area 격리 시 선택 밖은 흐리게.
+          //   라벨은 항상 수평(회전 무관). 라벨색=내 Area hue(노드 소유). Area 격리 시 선택 밖은 흐리게.
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           for (const [name, sec] of layout.areas) {
@@ -1344,7 +1353,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             const rLabel = R_MAX * 1.02;
             const dim = areaIsolate && areaIsolate !== name;
             ctx.globalAlpha = dim ? 0.25 : 0.7;
-            ctx.fillStyle = areaHue(name);
+            ctx.fillStyle = areaHueOf(name);
             ctx.font = `${Math.max(11, 15 / globalScale)}px sans-serif`;
             ctx.fillText(name, Math.cos(mid) * rLabel, Math.sin(mid) * rLabel);
             if (globalScale >= 0.5) {
@@ -1692,8 +1701,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           // 표본 30 상한 가짜 스케일 → 실제 영향력 인용 log(§2.1). influential 미수확(null)은 발광 0.
           const glow = Math.min(1, Math.log10(1 + (n.influentialCitationCount ?? 0)) / 4);
           const bright = Math.round(glow * 5) / 5;
-          // 채움은 항상 분야색 — 점화 역할은 링이 말한다(채움 덮기 폐지: 점화 중에도 분야·수용 밝기 식별 유지)
-          const drawHue = laneHue(n.lane);
+          // 채움은 항상 내 Area색(노드가 든 myAreaHue) — 점화 역할은 링이 말한다(채움 덮기 폐지: 점화 중에도 Area·수용 밝기 식별 유지)
+          const drawHue = n.myAreaHue;
           const natural = 0.55 + bright * 0.45; // 밝기 = reception (이중 인코딩, 스펙 §3)
           let alpha = natural;
           let ringColor: string | null = null; // 역할 링: 선택 흰·조상 금·후손 청록

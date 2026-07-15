@@ -22,7 +22,8 @@ export function LineageCard({
   extra,
   onClose,
 }: {
-  node: { id: string; title: string; lane: string } | null;
+  // E-3 §1.10: lane 철거 — 카드는 id·title만 소비(lane은 미사용 사장 필드였다).
+  node: { id: string; title: string } | null;
   extra?: CardExtra | null;
   onClose: () => void;
 }) {

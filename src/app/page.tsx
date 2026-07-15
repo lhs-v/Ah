@@ -1,14 +1,15 @@
 import { desc, eq, count, sql } from "drizzle-orm";
 import Link from "next/link";
 import { db } from "@/db/client";
-import { papers, paperAuthors, authors, citations, highlights } from "@/db/schema";
-import { laneOfFields, OTHER_LANE, type Lane } from "@/graph/lanes";
-import { laneHue } from "@/graph/view3";
+import { papers, paperAuthors, authors, citations, highlights, paperTasks, taskAreaMap, myAreas } from "@/db/schema";
 import UploadForm from "./upload-form";
 import RetryButton from "./retry-button";
 import { PaperMetaLine } from "./ui";
-import LibraryFilters, { type SortKey } from "./library-filters";
+import LibraryFilters, { type SortKey, type AreaChip } from "./library-filters";
 import LibraryProgress, { ContinueReading } from "./library-progress";
+
+// E-3 §1.10: lane 철거 — 서재 칩·행 색은 내 Area(myAreas). 태스크 없음/미매핑=misc(회색).
+const MISC_AREA = { slug: "misc", name: "기타", hue: "#6b7280" } as const;
 
 export const dynamic = "force-dynamic";
 
@@ -40,7 +41,8 @@ export default async function Home({
   const VALID: SortKey[] = ["added", "citations", "year"];
   const sort: SortKey = VALID.includes(sortRaw as SortKey) ? (sortRaw as SortKey) : "added";
   const q = (qRaw ?? "").trim();
-  const lane = (laneRaw ?? "").trim() || null;
+  // lane URL 파라미터는 유지하되 값은 내 Area slug(칩 소스 교체 — 파일 이동은 T4).
+  const area = (laneRaw ?? "").trim() || null;
 
   const rows = await db.select().from(papers).orderBy(buildOrderBy(sort));
   // 목록엔 1저자 + 인원수만 필요 — 전체 저자 로드는 대작(Gemini 1,343명)에서 렌더가 폭주한다
@@ -63,12 +65,26 @@ export default async function Home({
   const highlightOf = new Map(highlightCounts.map((c) => [c.paperId, Number(c.n)]));
   const pendingReconcile = await db.select({ id: citations.citingId }).from(citations).where(eq(citations.status, "pending"));
 
-  // 레인은 fields 후처리라 DB에서 못 거른다 — laneOfFields로 각 행 레인 산출 후 TS 필터.
+  // E-3 §1.10: 논문 → 내 Area. primary task → taskAreaMap → myAreas. 미매핑·무태스크는 misc.
+  const areaRows = await db
+    .select({ paperId: paperTasks.paperId, slug: myAreas.slug, name: myAreas.name, hue: myAreas.hue })
+    .from(paperTasks)
+    .innerJoin(taskAreaMap, eq(taskAreaMap.taskId, paperTasks.taskId))
+    .innerJoin(myAreas, eq(myAreas.id, taskAreaMap.myAreaId))
+    .where(eq(paperTasks.isPrimary, true));
+  const areaOfPaper = new Map(areaRows.map((r) => [r.paperId, { slug: r.slug, name: r.name, hue: r.hue }]));
+  const myAreaOf = (id: string) => areaOfPaper.get(id) ?? MISC_AREA;
+  // 칩 목록: 실제로 서재에 논문이 있는 Area만(순서=myAreas.position). misc는 실제 미매핑 논문 있을 때만.
+  const activeAreaRows = await db.select().from(myAreas).orderBy(myAreas.position);
+  const presentSlugs = new Set(rows.map((p) => myAreaOf(p.id).slug));
+  const areaChips: AreaChip[] = activeAreaRows
+    .filter((a) => presentSlugs.has(a.slug))
+    .map((a) => ({ slug: a.slug, name: a.name, hue: a.hue }));
+
   // 검색 q도 제목·1저자명 매칭을 firstOf 맵 재사용으로 TS에서 처리(별도 조인 불필요 — 스펙 §3.7).
   const needle = q.toLowerCase();
-  const laneOf = (p: (typeof rows)[number]): Lane => laneOfFields(p.fields) ?? OTHER_LANE;
   const filtered = rows.filter((p) => {
-    if (lane && laneOf(p) !== lane) return false;
+    if (area && myAreaOf(p.id).slug !== area) return false;
     if (needle) {
       const title = (p.title ?? "").toLowerCase();
       const first = (firstOf.get(p.id)?.name ?? "").toLowerCase();
@@ -105,7 +121,7 @@ export default async function Home({
       </p>
       <UploadForm />
       <ContinueReading titles={titleMap} />
-      <LibraryFilters sort={sort} q={q} lane={lane} />
+      <LibraryFilters sort={sort} q={q} lane={area} areas={areaChips} />
       {rows.length === 0 && <p style={{ color: "var(--muted)" }}>아직 논문이 없습니다. PDF를 업로드해 보세요.</p>}
       {rows.length > 0 && filtered.length === 0 && (
         <p style={{ color: "var(--muted)" }}>조건에 맞는 논문이 없습니다.</p>
@@ -114,7 +130,7 @@ export default async function Home({
         const fa = firstOf.get(p.id);
         const nAuthors = countOf.get(p.id) ?? 0;
         const nHighlights = highlightOf.get(p.id) ?? 0;
-        const rowLane = laneOf(p);
+        const rowArea = myAreaOf(p.id);
         const org = p.org ?? fa?.affiliation ?? null;
         const badge = STATUS_BADGE[p.status];
         const year = p.publicationDate?.slice(0, 7) ?? null;
@@ -123,7 +139,7 @@ export default async function Home({
           <Link key={p.id} href={`/papers/${p.id}`} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
             <article
               style={{
-                borderLeft: `2px solid ${laneHue(rowLane)}`,
+                borderLeft: `2px solid ${rowArea.hue}`,
                 borderBottom: "1px solid var(--border)",
                 padding: "0.55rem 0.8rem",
                 marginBottom: 0,
@@ -153,8 +169,8 @@ export default async function Home({
               </div>
               {/* ② 색점 + 레인명 + PaperMetaLine */}
               <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3, minWidth: 0 }}>
-                <span style={{ width: 7, height: 7, borderRadius: 999, background: laneHue(rowLane), flex: "0 0 auto" }} />
-                <span style={{ fontSize: 13, color: "var(--muted)", flex: "0 0 auto" }}>{rowLane}</span>
+                <span style={{ width: 7, height: 7, borderRadius: 999, background: rowArea.hue, flex: "0 0 auto" }} />
+                <span style={{ fontSize: 13, color: "var(--muted)", flex: "0 0 auto" }}>{rowArea.name}</span>
                 <span style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
                   <PaperMetaLine
                     first={fa?.name ?? null}

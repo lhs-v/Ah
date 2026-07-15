@@ -2,7 +2,7 @@
  * 특이점 지도 통계 집계 (E-2 §1.9)
  * 전량 메모리 로드 후 TS 순수 함수로 집계 — 96편 규모에서 DB 쿼리 최적화 불필요.
  */
-import { papers, citations, paperReception, paperReferences, paperTasks, tasks, areas } from "@/db/schema";
+import { papers, citations, paperReception, paperReferences, paperTasks, myAreas, taskAreaMap } from "@/db/schema";
 import type { Db } from "@/db/client";
 
 // ---------------------------------------------------------------------------
@@ -48,7 +48,8 @@ export type StubEntry = {
 
 export type MapStats = {
   yearHistogram: Map<number, number>;
-  areaCounts: Map<string, number>;
+  areaCounts: Map<string, number>; // E-3 §1.10: 내 Area(myAreaName)별 primary 논문 수 — 지도 통계 도넛 소스
+
   divergenceTop: DivergenceEntry[];
   intentProfile: Map<string, number>; // paperId → methodology 비율
   generationDepth: Map<string, number>; // paperId → 발행연도 − median(citedYear)
@@ -94,8 +95,8 @@ export async function computeMapStats(db: Db): Promise<MapStats> {
     receptionRows,
     referenceRows,
     paperTaskRows,
-    taskRows,
-    areaRows,
+    myAreaRows,
+    taskAreaRows,
   ] = await Promise.all([
     db.select({
       id: papers.id,
@@ -118,26 +119,25 @@ export async function computeMapStats(db: Db): Promise<MapStats> {
       citedTitle: paperReferences.citedTitle,
     }).from(paperReferences),
     db.select().from(paperTasks),
-    db.select().from(tasks),
-    db.select().from(areas),
+    db.select().from(myAreas),
+    db.select().from(taskAreaMap),
   ]);
 
   // ── 코퍼스 ID 세트 ──
   const corpusS2 = new Set(paperRows.map((p) => p.s2Id).filter((x): x is string => x != null));
   const corpusArxiv = new Set(paperRows.map((p) => p.arxivId).filter((x): x is string => x != null));
 
-  // ── area 이름 맵 ──
-  const areaNameByCwcId = new Map(areaRows.map((a) => [a.cwcId, a.name]));
-  const taskById = new Map(taskRows.map((t) => [t.id, t]));
-
-  // ── primaryTask → areaName 맵 ──
+  // ── E-3 §1.10: primaryTask → 내 Area(myAreaName) 맵. (taskAreaMap → myAreas) ──
+  //   구 CWC areaName 집계를 대체 — 통계 도넛도 내 Area 기준. 미매핑·무태스크는 집계 제외.
+  const myAreaById = new Map(myAreaRows.map((a) => [a.id, a]));
+  const myAreaIdByTask = new Map(taskAreaRows.map((t) => [t.taskId, t.myAreaId]));
   const primaryAreaByPaper = new Map<string, string>();
   for (const pt of paperTaskRows) {
     if (!pt.isPrimary) continue;
-    const task = taskById.get(pt.taskId);
-    if (!task?.areaCwcId) continue;
-    const areaName = areaNameByCwcId.get(task.areaCwcId);
-    if (areaName) primaryAreaByPaper.set(pt.paperId, areaName);
+    const areaId = myAreaIdByTask.get(pt.taskId);
+    if (!areaId) continue;
+    const area = myAreaById.get(areaId);
+    if (area) primaryAreaByPaper.set(pt.paperId, area.name);
   }
 
   // ── yearHistogram ──
