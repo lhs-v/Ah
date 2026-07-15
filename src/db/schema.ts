@@ -359,3 +359,30 @@ export const paperArtifacts = pgTable("paper_artifacts", {
   url: text("url"),
   raw: jsonb("raw"),
 });
+
+// ── E-3 §1.10 — 내 Area 진화 레이어 ──────────────────────────────────────
+// 동시 활성 상한 8(slug unique). 색은 LANE_HUE 팔레트 재사용(새 색 발명 금지).
+export const myAreas = pgTable("my_areas", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  hue: text("hue").notNull(),
+  position: integer("position").notNull().default(0),
+  status: text("status", { enum: ["active", "merged"] }).notNull().default("active"),
+});
+
+// taskId pk(cascade) — 태스크당 내 Area 1개만. source: seed=자동/manual=사용자/inbox=인박스 승인.
+export const taskAreaMap = pgTable("task_area_map", {
+  taskId: uuid("task_id").primaryKey().references(() => tasks.id, { onDelete: "cascade" }),
+  myAreaId: uuid("my_area_id").notNull().references(() => myAreas.id),
+  source: text("source", { enum: ["seed", "manual", "inbox"] }).notNull().default("seed"),
+});
+
+// 분류 인박스: 미매핑 태스크·미분류 논문·분화/병합 제안. 멱등 보장(payload 해시로 중복 차단).
+export const classifyInbox = pgTable("classify_inbox", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  kind: text("kind", { enum: ["unmapped_task", "unclassified_paper", "split_proposal", "merge_proposal"] }).notNull(),
+  payload: jsonb("payload").notNull(),
+  status: text("status", { enum: ["pending", "approved", "rejected"] }).notNull().default("pending"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});

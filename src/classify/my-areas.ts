@@ -1,0 +1,393 @@
+/**
+ * E-3 §1.10 — 내 Area 진화 레이어
+ *
+ * 시드 룰: 순수 함수 seedRuleArea (name+slug 소문자 매칭, 첫 매치 승).
+ * DB 함수: seedMyAreas, mapAllTasks, paperMyArea, evolutionProposals, proposeTasksForUnclassified.
+ *
+ * 색 원칙: 새 색 발명 금지 — LANE_HUE 팔레트(6색)를 슬러그별 재매핑 + misc=회색.
+ */
+
+import { eq, inArray, and, sql, notInArray } from "drizzle-orm";
+import { myAreas, taskAreaMap, classifyInbox, tasks, paperTasks, papers, methods, paperMethods } from "@/db/schema";
+import type { TestDb } from "../../tests/helpers/db";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import type * as schema from "@/db/schema";
+
+// 로컬 Db 타입 — PGlite(테스트)와 node-postgres(운영) 양쪽 호환
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Db = any;
+
+// ── 확정 색 팔레트 (LANE_HUE 재사용 — view3.ts 와 동기화) ──────────────
+// 기존 6색: NLP·LLM=#5b8cff, Vision=#5ecb8a, Generative=#f2994a, RL·Agent=#b07cff,
+//           Multimodal·Audio=#e07aa8, Architecture=#8a9bb5, 기타=#6b7280
+const HUE = {
+  lm:          "#5b8cff",   // NLP·LLM 재사용
+  vision:      "#5ecb8a",   // Vision 재사용
+  generative:  "#f2994a",   // Generative 재사용
+  "rl-agents": "#b07cff",   // RL·Agent 재사용
+  multimodal:  "#e07aa8",   // Multimodal·Audio 재사용
+  audio:       "#e07aa8",   // Multimodal·Audio 공유 (6색 내 재사용)
+  foundations: "#8a9bb5",   // Architecture 재사용
+  misc:        "#6b7280",   // 기타(회색) — 새 색 발명 없음
+} as const;
+
+/** 8종 내 Area 시드 상수 (순서=초기 지도 섹터 순서) */
+export const MY_AREA_SEED = [
+  { slug: "rl-agents",    name: "RL/에이전트",    hue: HUE["rl-agents"],   position: 0 },
+  { slug: "multimodal",   name: "멀티모달",        hue: HUE.multimodal,     position: 1 },
+  { slug: "generative",   name: "생성모델",        hue: HUE.generative,     position: 2 },
+  { slug: "audio",        name: "음성",            hue: HUE.audio,          position: 3 },
+  { slug: "vision",       name: "비전",            hue: HUE.vision,         position: 4 },
+  { slug: "lm",           name: "언어모델",        hue: HUE.lm,             position: 5 },
+  { slug: "foundations",  name: "기반",            hue: HUE.foundations,    position: 6 },
+  { slug: "misc",         name: "기타",            hue: HUE.misc,           position: 7 },
+] as const;
+
+// ── 시드 룰 키워드 (소문자 매칭, 첫 매치 승 — 순서 중요) ─────────────────
+// 순서: 1=rl-agents · 2=multimodal · 3=generative · 4=audio · 5=vision · 6=lm · 7=foundations · 8=misc
+const SEED_RULES: { slug: string; pattern: RegExp }[] = [
+  { slug: "rl-agents",   pattern: /reinforcement|agent|robot|game|policy|control/ },
+  { slug: "multimodal",  pattern: /multimodal|multi-modal|vision-language|vqa|visual question|captioning|grounding/ },
+  { slug: "generative",  pattern: /generation|generative|diffusion|synthesis|gan|text-to-/ },
+  { slug: "audio",       pattern: /speech|audio|voice|music|sound/ },
+  { slug: "vision",      pattern: /image|video|visual|object|segmentation|detection|pose|depth|3d|ocr/ },
+  { slug: "lm",          pattern: /language|text|question|translation|summari|nlp|reasoning|dialogue|entity|sentiment|retrieval|rag|code/ },
+  { slug: "foundations", pattern: /optimization|regulariz|normaliz|architecture|attention|efficien|quantiz|pruning|distill|scaling|tokeniz/ },
+];
+
+/**
+ * 태스크 이름·슬러그로 내 Area slug 결정 (순수 함수, 첫 매치 승).
+ * misc = 어떤 룰도 매칭 안 될 때의 폴백.
+ */
+export function seedRuleArea(name: string, slug: string): string {
+  const haystack = `${name} ${slug}`.toLowerCase();
+  for (const rule of SEED_RULES) {
+    if (rule.pattern.test(haystack)) return rule.slug;
+  }
+  return "misc";
+}
+
+/**
+ * 내 Area 8종 멱등 upsert.
+ * slug unique — 이미 있으면 name·hue·position·status 갱신.
+ */
+export async function seedMyAreas(db: Db): Promise<void> {
+  for (const area of MY_AREA_SEED) {
+    await db
+      .insert(myAreas)
+      .values({ ...area, status: "active" })
+      .onConflictDoUpdate({
+        target: myAreas.slug,
+        set: { name: area.name, hue: area.hue, position: area.position, status: "active" },
+      });
+  }
+}
+
+/**
+ * 전 태스크를 시드 룰로 매핑.
+ * - misc 매치: taskAreaMap 대신 classifyInbox unmapped_task 행 (멱등: 동일 taskId 중복 금지).
+ * - 그 외: taskAreaMap upsert (pk=taskId — 중복 불가).
+ */
+export async function mapAllTasks(db: Db): Promise<void> {
+  const allTasks = await db.select().from(tasks);
+  const allAreas = await db.select().from(myAreas);
+  const areaBySlug = new Map(allAreas.map((a: typeof myAreas.$inferSelect) => [a.slug, a]));
+
+  // 이미 인박스에 있는 unmapped_task taskId 집합 (중복 방지)
+  const existingInbox = await db
+    .select()
+    .from(classifyInbox)
+    .where(eq(classifyInbox.kind, "unmapped_task"));
+  const inboxedTaskIds = new Set(
+    existingInbox.map((r: typeof classifyInbox.$inferSelect) =>
+      (r.payload as { taskId: string }).taskId
+    )
+  );
+
+  // 이미 taskAreaMap에 있는 taskId 집합 (중복 방지)
+  const existingMaps = await db.select({ taskId: taskAreaMap.taskId }).from(taskAreaMap);
+  const mappedTaskIds = new Set(existingMaps.map((r: { taskId: string }) => r.taskId));
+
+  for (const task of allTasks) {
+    const targetSlug = seedRuleArea(task.name ?? "", task.slug ?? "");
+
+    if (targetSlug === "misc") {
+      // misc: taskAreaMap 대신 인박스 (멱등)
+      if (!inboxedTaskIds.has(task.id)) {
+        await db.insert(classifyInbox).values({
+          kind: "unmapped_task",
+          payload: { taskId: task.id, taskName: task.name, taskSlug: task.slug },
+          status: "pending",
+        });
+        inboxedTaskIds.add(task.id);
+      }
+    } else {
+      // 매핑 가능한 area
+      const area = areaBySlug.get(targetSlug);
+      if (!area) continue;
+      if (!mappedTaskIds.has(task.id)) {
+        await db.insert(taskAreaMap).values({
+          taskId: task.id,
+          myAreaId: area.id,
+          source: "seed",
+        });
+        mappedTaskIds.add(task.id);
+      }
+    }
+  }
+}
+
+/**
+ * 논문 → primary task → myArea 조회 유틸.
+ * primary task가 없거나 taskAreaMap 없으면 null.
+ */
+export async function paperMyArea(
+  db: Db,
+  paperId: string
+): Promise<typeof myAreas.$inferSelect | null> {
+  // primary task 조회
+  const ptRows = await db
+    .select({ taskId: paperTasks.taskId })
+    .from(paperTasks)
+    .where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.isPrimary, true)));
+
+  if (ptRows.length === 0) return null;
+
+  const taskId = ptRows[0].taskId;
+  const mapRows = await db
+    .select({ myAreaId: taskAreaMap.myAreaId })
+    .from(taskAreaMap)
+    .where(eq(taskAreaMap.taskId, taskId));
+
+  if (mapRows.length === 0) return null;
+
+  const areaRows = await db
+    .select()
+    .from(myAreas)
+    .where(eq(myAreas.id, mapRows[0].myAreaId));
+
+  return areaRows[0] ?? null;
+}
+
+/**
+ * 진화 제안 생성 (LLM 없음 — 제안만, 이름은 시드명 그대로).
+ *
+ * 규칙:
+ * 1. 과밀: Area가 서재의 35%+ AND 12편+ → split_proposal
+ * 2. 미매핑 3+ 동일 선두 키워드 → (이번 구현에서는 unmapped_task 기반으로 탐지, 향후 확장)
+ * 3. 2편 이하 Area → merge_proposal (인접 매핑 룰 순서상 이웃 제안)
+ *
+ * 멱등: 동일 areaSlug의 pending 제안 중복 생성 금지.
+ */
+export async function evolutionProposals(db: Db): Promise<void> {
+  // 이미 pending인 제안 수집 (중복 방지)
+  const existingProposals = await db
+    .select()
+    .from(classifyInbox)
+    .where(
+      and(
+        eq(classifyInbox.status, "pending"),
+        // split_proposal 또는 merge_proposal
+        sql`${classifyInbox.kind} IN ('split_proposal', 'merge_proposal')`
+      )
+    );
+  const proposedKeys = new Set(
+    existingProposals.map(
+      (r: typeof classifyInbox.$inferSelect) =>
+        `${r.kind}:${(r.payload as { areaSlug: string }).areaSlug}`
+    )
+  );
+
+  // 모든 active area별 논문 수 집계 (paperTasks→tasks→taskAreaMap→myAreas)
+  // 각 area의 primary paper 수를 센다
+  const allAreas = await db.select().from(myAreas).where(eq(myAreas.status, "active"));
+
+  // 전체 서재 논문 수 (uploaded 포함)
+  const totalPapersResult = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(paperTasks)
+    .where(eq(paperTasks.isPrimary, true));
+  const totalPapers = Number(totalPapersResult[0]?.count ?? 0);
+
+  // Area별 논문 수
+  const areaCounts: Map<string, { count: number; area: typeof myAreas.$inferSelect }> = new Map();
+  for (const area of allAreas) {
+    // taskAreaMap에서 이 area의 taskId들
+    const taskIds = await db
+      .select({ taskId: taskAreaMap.taskId })
+      .from(taskAreaMap)
+      .where(eq(taskAreaMap.myAreaId, area.id));
+
+    if (taskIds.length === 0) {
+      areaCounts.set(area.slug, { count: 0, area });
+      continue;
+    }
+
+    const ids = taskIds.map((t: { taskId: string }) => t.taskId);
+    const paperCount = await db
+      .select({ count: sql<number>`count(distinct ${paperTasks.paperId})` })
+      .from(paperTasks)
+      .where(and(inArray(paperTasks.taskId, ids), eq(paperTasks.isPrimary, true)));
+
+    areaCounts.set(area.slug, { count: Number(paperCount[0]?.count ?? 0), area });
+  }
+
+  // 규칙 1: 과밀 → split_proposal
+  if (totalPapers > 0) {
+    for (const [slug, { count, area }] of areaCounts) {
+      const pct = count / totalPapers;
+      if (pct >= 0.35 && count >= 12) {
+        const key = `split_proposal:${slug}`;
+        if (!proposedKeys.has(key)) {
+          await db.insert(classifyInbox).values({
+            kind: "split_proposal",
+            payload: {
+              areaSlug: slug,
+              areaId: area.id,
+              paperCount: count,
+              totalPapers,
+              pct: Math.round(pct * 1000) / 10,
+              reason: `${slug} area has ${count}/${totalPapers} papers (${Math.round(pct * 100)}% ≥ 35% AND ≥ 12)`,
+            },
+            status: "pending",
+          });
+          proposedKeys.add(key);
+        }
+      }
+    }
+  }
+
+  // 규칙 3: 2편 이하 → merge_proposal
+  // misc는 인박스 수집이므로 merge 제안 대상 제외
+  for (const [slug, { count, area }] of areaCounts) {
+    if (slug === "misc") continue;
+    if (count <= 2) {
+      const key = `merge_proposal:${slug}`;
+      if (!proposedKeys.has(key)) {
+        // 인접 이웃: MY_AREA_SEED 순서상 이전/다음 (misc 제외)
+        const seedOrder = MY_AREA_SEED.map((a) => a.slug).filter((s) => s !== "misc");
+        const idx = seedOrder.indexOf(slug as typeof seedOrder[number]);
+        const neighborSlug = idx > 0 ? seedOrder[idx - 1] : seedOrder[idx + 1] ?? null;
+
+        await db.insert(classifyInbox).values({
+          kind: "merge_proposal",
+          payload: {
+            areaSlug: slug,
+            areaId: area.id,
+            paperCount: count,
+            neighborSlug,
+            reason: `${slug} area has only ${count} papers (≤ 2), suggest merge with ${neighborSlug}`,
+          },
+          status: "pending",
+        });
+        proposedKeys.add(key);
+      }
+    }
+  }
+}
+
+/**
+ * paperTasks가 없는 논문(미분류)에 대해 unclassified_paper 인박스 제안.
+ * 신호: fieldsOfStudy (paper) + methods.areaCwcId (paperMethods) → 상위 1 태스크 후보.
+ * 멱등: 동일 paperId 중복 금지.
+ */
+export async function proposeTasksForUnclassified(db: Db): Promise<void> {
+  // 이미 인박스에 있는 unclassified_paper paperId 집합
+  const existing = await db
+    .select()
+    .from(classifyInbox)
+    .where(eq(classifyInbox.kind, "unclassified_paper"));
+  const proposedPaperIds = new Set(
+    existing.map(
+      (r: typeof classifyInbox.$inferSelect) =>
+        (r.payload as { paperId: string }).paperId
+    )
+  );
+
+  // paperTasks에 등록된 paperId 집합
+  const classifiedRows = await db
+    .select({ paperId: paperTasks.paperId })
+    .from(paperTasks);
+  const classifiedPaperIds = new Set(classifiedRows.map((r: { paperId: string }) => r.paperId));
+
+  // 전체 논문 목록
+  const allPapers = await db.select().from(papers);
+
+  for (const paper of allPapers) {
+    // 이미 분류됐거나 인박스에 있으면 스킵
+    if (classifiedPaperIds.has(paper.id)) continue;
+    if (proposedPaperIds.has(paper.id)) continue;
+
+    // 신호: fieldsOfStudy에서 가장 유사한 task 후보 탐색
+    // paperMethods → methods.areaCwcId로 관련 task 후보 조회
+    let candidateTaskSlug: string | null = null;
+    let candidateTaskId: string | null = null;
+
+    // paperMethods를 통한 areaCwcId 신호
+    const methodRows = await db
+      .select({ methodId: paperMethods.methodId })
+      .from(paperMethods)
+      .where(eq(paperMethods.paperId, paper.id));
+
+    if (methodRows.length > 0) {
+      const methodIds = methodRows.map((r: { methodId: string }) => r.methodId);
+      const methodAreaRows = await db
+        .select({ areaCwcId: methods.areaCwcId })
+        .from(methods)
+        .where(inArray(methods.id, methodIds));
+
+      // areaCwcId로 task 후보 조회
+      const areaCwcIds = methodAreaRows
+        .map((r: { areaCwcId: string | null }) => r.areaCwcId)
+        .filter(Boolean) as string[];
+
+      if (areaCwcIds.length > 0) {
+        const taskRows = await db
+          .select({ id: tasks.id, slug: tasks.slug, name: tasks.name })
+          .from(tasks)
+          .where(inArray(tasks.areaCwcId, areaCwcIds))
+          .limit(1);
+
+        if (taskRows.length > 0) {
+          candidateTaskId = taskRows[0].id;
+          candidateTaskSlug = taskRows[0].slug;
+        }
+      }
+    }
+
+    // fieldsOfStudy 신호 (fallback — seedRuleArea 활용)
+    if (!candidateTaskSlug && paper.fieldsOfStudy && (paper.fieldsOfStudy as string[]).length > 0) {
+      const fos = (paper.fieldsOfStudy as string[]).join(" ").toLowerCase();
+      const areaSlug = seedRuleArea(fos, "");
+      // 해당 area에 속하는 task 1개 조회
+      const areaRows = await db
+        .select()
+        .from(myAreas)
+        .where(eq(myAreas.slug, areaSlug));
+      if (areaRows.length > 0) {
+        const taskMapRows = await db
+          .select({ taskId: taskAreaMap.taskId })
+          .from(taskAreaMap)
+          .where(eq(taskAreaMap.myAreaId, areaRows[0].id))
+          .limit(1);
+        if (taskMapRows.length > 0) {
+          candidateTaskId = taskMapRows[0].taskId;
+        }
+      }
+    }
+
+    await db.insert(classifyInbox).values({
+      kind: "unclassified_paper",
+      payload: {
+        paperId: paper.id,
+        title: paper.title,
+        candidateTaskId,
+        candidateTaskSlug,
+        fieldsOfStudy: paper.fieldsOfStudy,
+        signal: methodRows.length > 0 ? "paper_methods" : "fields_of_study",
+      },
+      status: "pending",
+    });
+    proposedPaperIds.add(paper.id);
+  }
+}
