@@ -945,12 +945,13 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       const dragIdM = dragIdRef.current;
       for (const n of graph.nodes as (G2Node & { x?: number; y?: number; fx?: number; fy?: number })[]) {
         if (n.id === dragIdM && mode === "geneology") continue;
-        // 목표: 계보 모드로 복귀 중이면 baseAngle 극좌표, 아니면 modeTargets.
+        // 목표: 계보 모드로 복귀 중이면 baseAngle 극좌표(현 sceneRot 반영 — 종료 후 표준 경로와 연속), 아니면 modeTargets.
         let tx: number, ty: number;
         if (mode === "geneology") {
           const p = layout.pos.get(n.id);
           if (!p) continue;
-          tx = Math.cos(p.baseAngle) * p.baseRadius; ty = Math.sin(p.baseAngle) * p.baseRadius;
+          const a = p.baseAngle + sceneRot; // sceneRot=현 장면각(전이 종료 시 표준 경로가 같은 각을 쓰므로 점프 없음)
+          tx = Math.cos(a) * p.baseRadius; ty = Math.sin(a) * p.baseRadius;
         } else {
           const t = modeTargets?.get(n.id);
           if (!t) continue;
