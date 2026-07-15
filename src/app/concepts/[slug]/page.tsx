@@ -1,0 +1,114 @@
+import { notFound } from "next/navigation";
+import Link from "next/link";
+import { db } from "@/db/client";
+import { conceptDetail } from "@/classify/lens-queries";
+import { ConceptMarkdown } from "@/app/lens-markdown";
+import { CollectButton } from "@/app/collect-button";
+
+// 개념 렌즈 상세 /concepts/[slug] (E-3 §4): 정의(마크다운·KaTeX) · 도입 논문(코퍼스 매칭 시 허브 링크,
+// 밖이면 arXiv 링크+수집 버튼) · 내 서재 사용 논문 타임라인(연도순) · 지도 개념 모드 링크(/graph?mode=concept).
+export const dynamic = "force-dynamic";
+
+export default async function ConceptDetailPage(props: { params: Promise<{ slug: string }> }) {
+  const { slug } = await props.params;
+  const detail = await conceptDetail(db, decodeURIComponent(slug));
+  if (!detail) notFound();
+
+  const linkStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none" };
+  const arxivUrl = detail.sourcePaperArxivId ? `https://arxiv.org/abs/${detail.sourcePaperArxivId}` : null;
+
+  return (
+    <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
+      <p style={{ fontSize: 13, marginTop: 0 }}>
+        <Link href="/concepts" style={linkStyle}>← 개념</Link>
+      </p>
+
+      {/* 제목 + 풀네임 + 도입연도 + 편수 */}
+      <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+        <h1 style={{ margin: 0, fontSize: 20 }}>{detail.name}</h1>
+        {detail.fullName && detail.fullName !== detail.name && (
+          <span style={{ fontSize: 13, color: "var(--muted)" }}>{detail.fullName}</span>
+        )}
+        {detail.introducedYear != null && (
+          <span style={{ fontSize: 13, color: "var(--muted)" }}>· {detail.introducedYear} 도입</span>
+        )}
+        <span style={{ fontSize: 13, color: "var(--muted)" }}>· {detail.usage.length}편 사용</span>
+      </div>
+
+      {/* 지도 개념 모드 링크 */}
+      <div style={{ marginTop: 10 }}>
+        <a
+          href="/graph?mode=concept"
+          style={{
+            display: "inline-block",
+            fontSize: 13,
+            color: "var(--accent-teal)",
+            border: "1px solid #2a5a58",
+            borderRadius: 999,
+            padding: "4px 14px",
+            textDecoration: "none",
+          }}
+        >
+          지도에서 개념 모드 →
+        </a>
+      </div>
+
+      {/* 정의(마크다운 + KaTeX 수식) */}
+      {detail.description ? (
+        <div style={{ marginTop: 16, maxWidth: 760 }}>
+          <ConceptMarkdown content={detail.description} />
+        </div>
+      ) : (
+        <p style={{ fontSize: 14, color: "var(--muted)", marginTop: 16 }}>정의가 아직 없습니다.</p>
+      )}
+
+      {/* 도입 논문: 코퍼스 매칭 시 허브 링크, 밖이면 arXiv 외부 링크 + 수집 버튼 */}
+      {detail.sourcePaperArxivId && (
+        <section style={{ marginTop: 20 }}>
+          <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>도입 논문</h2>
+          {detail.sourcePaperId ? (
+            <Link href={`/papers/${detail.sourcePaperId}`} style={{ ...linkStyle, fontSize: 13 }}>
+              서재에서 보기 → <span style={{ color: "var(--muted)" }}>(arXiv:{detail.sourcePaperArxivId})</span>
+            </Link>
+          ) : (
+            <div style={{ fontSize: 13, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              {arxivUrl && (
+                <a href={arxivUrl} target="_blank" rel="noopener noreferrer" style={linkStyle}>
+                  arXiv:{detail.sourcePaperArxivId} ↗
+                </a>
+              )}
+              <span style={{ color: "var(--muted)" }}>코퍼스 밖</span>
+              <CollectButton input={{ arxivId: detail.sourcePaperArxivId, title: detail.name }} />
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 내 서재 사용 논문 타임라인(연도순) */}
+      <section style={{ marginTop: 20 }}>
+        <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>사용 타임라인</h2>
+        {detail.usage.length === 0 ? (
+          <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>서재에 사용 논문이 없습니다.</p>
+        ) : (
+          detail.usage.map((u) => (
+            <Link key={u.id} href={`/papers/${u.id}`} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
+              <div style={{ display: "flex", alignItems: "baseline", gap: 10, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
+                <span style={{ fontSize: 12, color: "var(--muted)", flex: "0 0 auto", width: 40 }}>{u.year ?? "—"}</span>
+                <span style={{ fontSize: 14, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1, minWidth: 0 }}>
+                  {u.title ?? "(제목 인식 중)"}
+                </span>
+              </div>
+            </Link>
+          ))
+        )}
+      </section>
+
+      {/* promoted(mentions 승격) 개념 자리 — E-4 크론이 채운다. 지금은 빈 상태 문구만. */}
+      <section style={{ marginTop: 20, paddingTop: 12, borderTop: "1px solid var(--border)" }}>
+        <p style={{ fontSize: 12, color: "var(--muted)", margin: 0 }}>
+          본문 언급 기반 개념 승격은 준비 중입니다.
+        </p>
+      </section>
+    </main>
+  );
+}

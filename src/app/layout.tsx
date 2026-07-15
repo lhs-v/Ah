@@ -1,4 +1,6 @@
 import "./globals.css";
+// 개념 렌즈(/concepts) 정의 수식 렌더용 KaTeX CSS — 전역 1회 로드(E-3 §4).
+import "katex/dist/katex.min.css";
 import Nav from "./nav";
 import CommandPalette from "./command-palette";
 
