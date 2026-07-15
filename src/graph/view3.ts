@@ -47,41 +47,6 @@ function hash01(s: string): number {
   return ((h >>> 0) % 100000) / 100000;
 }
 
-export type Sector = { start: number; span: number };
-
-/** 분야별 각도 섹터 = 논문 수 비례 배분. 반지름의 등면적(면적∝논문 수)과 같은 언어를 각도에 적용 —
- * 각 분야가 차지하는 원주가 그 분야 논문 수에 선형이라 편중(NLP·LLM 과밀)이 시각적으로 정직해진다.
- * lanes 순서대로(좌표 안정성) 누적하며 span = 2π × count/total 배분. total 0이면 균등 분할 폴백.
- * counts에 없는 lane은 count 0(=span 0). */
-export function laneSectors(counts: Map<string, number>, lanes: string[]): Map<string, Sector> {
-  const out = new Map<string, Sector>();
-  if (lanes.length === 0) return out;
-  const total = lanes.reduce((a, l) => a + (counts.get(l) ?? 0), 0);
-  if (total <= 0) {
-    // 폴백: 원을 lanes 수로 균등 등분(현행 등분 배치와 동형).
-    const span = (2 * Math.PI) / lanes.length;
-    lanes.forEach((l, i) => out.set(l, { start: i * span, span }));
-    return out;
-  }
-  let acc = 0;
-  for (const lane of lanes) {
-    const span = (2 * Math.PI) * (counts.get(lane) ?? 0) / total;
-    out.set(lane, { start: acc, span });
-    acc += span;
-  }
-  return out;
-}
-
-/** 분야 섹터 중심각 + 결정적 지터. 지터는 자기 섹터 span의 ±40%(섹터 밖 이탈 없음).
- * sectors에 없는 lane은 0 반환(현행 idx<0 폴백과 동형). span 0(count 0 lane)이면 지터 0 → start 각. */
-export function initialAngle(lane: string, id: string, sectors: Map<string, Sector>): number {
-  const sec = sectors.get(lane);
-  if (!sec) return 0;
-  const center = sec.start + sec.span / 2;
-  const jitter = (hash01(id) - 0.5) * sec.span * 0.8;
-  return center + jitter;
-}
-
 export const COHORT_HALF_YEAR = 0.5; // ±2분기
 
 /** 동시대 코호트: 기준 노드의 t ±0.5년 내 노드 id 집합(자신 포함). 무날짜 기준·대상은 제외. */
@@ -202,35 +167,6 @@ export function areaHue(area: string): string {
 }
 export const OTHER_AREA = "기타";
 
-/** 시간 존중 라우팅(§3.1): 인용자 각도 방사 하강 → 피인용 링 원호. 불변식 min r = rt (rs ≥ rt 전제 — 시간 게이트가 보장).
- * 폴리라인 점열로 반환 — 렌더는 lineJoin round로 모서리를 부드럽게 처리한다. */
-export function routeCitationPath(s: Pt, t: Pt): Pt[] {
-  const rs = Math.hypot(s.x, s.y);
-  const rt = Math.hypot(t.x, t.y);
-  const thetaS = Math.atan2(s.y, s.x);
-  const thetaT = Math.atan2(t.y, t.x);
-  let dTheta = thetaT - thetaS;
-  while (dTheta > Math.PI) dTheta -= 2 * Math.PI;   // 짧은 쪽 원호
-  while (dTheta < -Math.PI) dTheta += 2 * Math.PI;
-  const pts: Pt[] = [];
-  const N_RAD = 8;
-  for (let i = 0; i <= N_RAD; i++) {
-    const r = rs + (rt - rs) * (i / N_RAD);
-    pts.push({ x: Math.cos(thetaS) * r, y: Math.sin(thetaS) * r });
-  }
-  // 시작점을 정확히 소스에 고정(수치 오차 방지)
-  pts[0] = { x: s.x, y: s.y };
-  const arcLen = Math.abs(dTheta) * rt;
-  const N_ARC = Math.min(24, Math.max(0, Math.ceil(arcLen / 20)));
-  for (let i = 1; i <= N_ARC; i++) {
-    const a = thetaS + dTheta * (i / N_ARC);
-    pts.push({ x: Math.cos(a) * rt, y: Math.sin(a) * rt });
-  }
-  // 끝점을 정확히 목표에 고정(수치 오차 방지)
-  pts[pts.length - 1] = { x: t.x, y: t.y };
-  return pts;
-}
-
 /** 폴리라인 위 호길이 비례 t(0~1) 지점 — draw-on 스윕·대시 위상의 공통 파라미터 */
 export function pathPointAt(pts: Pt[], t: number): Pt {
   if (pts.length === 0) return { x: 0, y: 0 };
@@ -252,11 +188,6 @@ export function pathPointAt(pts: Pt[], t: number): Pt {
     want -= seg[i];
   }
   return pts[pts.length - 1];
-}
-
-/** 테이퍼 n분절 선폭 (인용자 w0 → 피인용 w1 선형, §3.2) */
-export function taperWidths(n: number, w0: number, w1: number): number[] {
-  return Array.from({ length: n }, (_, i) => w0 + (w1 - w0) * (n === 1 ? 1 : i / (n - 1)));
 }
 
 /** 눈금 3층 (§5): 5년 상시 · 연 zoom≥0.7 · 분기 zoom≥2.5 */

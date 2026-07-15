@@ -7,7 +7,7 @@ import type { Graph2, G2Node } from "@/graph/query2";
 import {
   laneHue, convexHull, areaHue, OTHER_AREA, LANE_HUE,
   lineageChain, cohortSet, dimSet, fireLinkKind,
-  routeCitationPath, taperWidths, projectToRing, tickLevels, type Pt,
+  projectToRing, tickLevels, type Pt,
 } from "@/graph/view3";
 import { LANES } from "@/graph/lanes";
 import {
@@ -49,83 +49,6 @@ const GEN_STEP = 0.06, GEN_DUR = 0.20;
 // 깊이 인덱스 안전 헬퍼(깊이 4 초과·0 이하 방어) — GEN_DECAY 접근 단일 지점.
 const genDecay = (depth: number) => GEN_DECAY[Math.max(0, Math.min(GEN_DECAY.length - 1, depth - 1))];
 
-// ⚠️ DEAD(E-2 Task 6): 나이테 라우팅 잉크(routeCitationPath 기반)는 줌별 LOD(번들→나선)로 교체됨.
-// paintCitationPath·routeCache·WIDTHS_*·GRADE_ALPHA·routeCitationPath/taperWidths import는 미사용 —
-// 플랜대로 Task 11에서 view3 export 미참조 확인 후 일괄 제거(지금은 남겨둠).
-const SEG = 6; // 테이퍼 표준 6분절(§3.2)
-
-// P-1: 라우트 캐시 — 노드가 움직이면(드래그·시뮬 tick) 좌표 반올림 키가 바뀌어 자연 무효화된다.
-const routeCache = new Map<string, Pt[]>();
-
-// P-2: 테이퍼 배열 사전계산 — 매 프레임 Array 생성 제거.
-// §3.2 — 기준폭 2.2, 등급당 +0.3, 말단 0.5. grade 1→2.5, 2→2.8, 3→3.1.
-const WIDTHS_UNIFORM = Array<number>(SEG).fill(0.6); // 동월(무방향) 균일선용
-const WIDTHS_BY_GRADE: [null, number[], number[], number[]] = [
-  null,
-  taperWidths(SEG, 2.5, 0.5), // grade 1 (2.2 + 0.3×1)
-  taperWidths(SEG, 2.8, 0.5), // grade 2 (2.2 + 0.3×2)
-  taperWidths(SEG, 3.1, 0.5), // grade 3 (2.2 + 0.3×3)
-];
-
-type PaintOpts = {
-  grade: number;                 // 1~3 → 등급별 α(계약 ④)·굵기 미세 반영
-  directed: boolean;             // false(동월) = 무테이퍼 균일 얇은 실선(계약 ⑤)
-  role?: "anc" | "desc" | null;  // fire 역할색(계약 ⑦) — null이면 평상 잉크색
-  progress?: number;             // draw-on 스윕 0~1 — 경로 앞(인용자)에서부터 노출(기존 gate 시멘틱 이식)
-  dashPhase?: number | null;     // 흐름 대시 위상(하중 fire 전용) — null이면 대시 없음
-  alphaOverride?: number | null; // §3.5 호버/드래그 승격: 평상 잉크 α를 명시값(0.8)으로 대체. null=계약 ④ 등급 α 그대로.
-  alphaScale?: number;           // §4 세대 감쇠: 최종 globalAlpha에 곱하는 배율(역할·평상 양쪽 안전, 기본 1).
-};
-// 등급별 상시 α(계약 ④): grade1 0.22 / 2 0.28 / 3 0.34. 저α 다수 중첩이 곧 밀도 발광(계약 ⑥ — 별도 코드 없음).
-const GRADE_ALPHA = [0, 0.22, 0.28, 0.34] as const;
-function paintCitationPath(
-  ctx: CanvasRenderingContext2D,
-  s: Pt, t: Pt, globalScale: number, o: PaintOpts,
-) {
-  // P-1: 캐시 키 — 0.5 그래프 단위 라운딩(키 전용; 경로 계산은 원좌표 s,t 사용해 시각 무변화).
-  const rx = Math.round(s.x * 2) / 2, ry = Math.round(s.y * 2) / 2;
-  const rtx = Math.round(t.x * 2) / 2, rty = Math.round(t.y * 2) / 2;
-  const cacheKey = `${rx}|${ry}|${rtx}|${rty}`;
-  let pts = routeCache.get(cacheKey);
-  if (!pts) {
-    pts = routeCitationPath(s, t); // 계약 ②: 시간 존중 라우팅 — 원좌표로 계산
-    // 시뮬 진행 중 키가 매 tick 바뀌며 쌓이므로 주기적으로 전체 비움(단순·안전, LRU 불요).
-    if (routeCache.size > 2000) routeCache.clear();
-    routeCache.set(cacheKey, pts);
-  }
-  // draw-on: 경로를 자르지 않고 앞에서부터 노출 구간을 넓힌다(재계산 없음, 기존 투명도 스윕 대체 = 정밀 진행은 Task 16).
-  const upto = o.progress == null ? pts.length : Math.max(2, Math.ceil(pts.length * o.progress));
-  // P-3: load는 grade≥1 보장(tier.ts decideTier) — 인덱스 항상 1~3, ?? 0.22 도달 불가이므로 제거.
-  const clampedGrade = Math.max(1, Math.min(3, o.grade)) as 1 | 2 | 3;
-  const alphaBase = GRADE_ALPHA[clampedGrade];
-  const color = o.role ? (o.role === "anc" ? C.anc : C.desc) : "rgba(235,225,200,1)";
-  // 계약 ③·⑤: 방향 있는 하중은 6분절 테이퍼(§3.2 사전계산), 동월은 균일 얇은 실선.
-  // P-2: 사전계산 상수 참조 — 매 프레임 Array 생성 제거.
-  const widths = !o.directed ? WIDTHS_UNIFORM : WIDTHS_BY_GRADE[clampedGrade];
-  ctx.save();
-  ctx.lineJoin = "round"; // 라우팅 폴리라인 모서리 부드럽게(view3 주석 계약)
-  ctx.lineCap = "round";
-  ctx.strokeStyle = color;
-  // §3.5: 호버/드래그 승격 시 alphaOverride(0.8)가 평상 잉크 α를 대체. fire 참여선(role)은 항상 역할색 승격이 우선 — 승격 오버라이드는 role 없는 평상 잉크에만 전달됨(호출부에서 fire가 아닐 때만 넘김).
-  ctx.globalAlpha = (o.role ? Math.min(1, alphaBase + 0.45) : (o.alphaOverride ?? alphaBase)) * (o.alphaScale ?? 1);
-  if (o.dashPhase != null) { // 계약 ⑦: fire 시 흐름 대시 위상을 같은 경로에 얹는다(별도 직선 없음)
-    ctx.setLineDash([6 / globalScale, 6 / globalScale]);
-    ctx.lineDashOffset = o.dashPhase / globalScale;
-  }
-  // 테이퍼: 노출 구간(upto)을 SEG개로 나눠 구간별 lineWidth — 표준 6분절 기법(§3.2)
-  const per = Math.max(1, Math.floor(upto / SEG));
-  for (let sI = 0; sI < SEG; sI++) {
-    const from = sI * per;
-    const to = sI === SEG - 1 ? upto - 1 : Math.min(upto - 1, (sI + 1) * per);
-    if (to <= from) break;
-    ctx.lineWidth = widths[sI] / globalScale; // globalScale 정규화 — 줌 확대 시 화면상 두께 일정
-    ctx.beginPath();
-    ctx.moveTo(pts[from].x, pts[from].y);
-    for (let i = from + 1; i <= to; i++) ctx.lineTo(pts[i].x, pts[i].y);
-    ctx.stroke();
-  }
-  ctx.restore();
-}
 
 // L2 개별 나선 간선(E-2 §1.3): spiralPath 2차 베지어를 SPIRAL_SEG로 샘플해 꼬리→머리 알파 그라데이션으로 스트로크.
 // s=citing(바깥·꼬리), t=cited(안·머리). 알파 0.15(citing)→0.75(cited). 두께 0.6+0.5*grade.
@@ -817,7 +740,6 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       const jittering = true;
       const paint = rotating || igniting || jittering || transitioning;
       if (paint) setRepaintTick((v) => (v + 1) & 0xffff);
-      else if (process.env.NODE_ENV !== "production") console.debug("[g3] repaint tick skipped (idle: no rotation/ignition/jitter)");
       id = window.setTimeout(loop, igniting || transitioning ? 16 : 50);
     };
     id = window.setTimeout(loop, 50);

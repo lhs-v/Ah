@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { makeTimeToRadius, initialAngle, laneSectors, R_MAX } from "@/graph/view3";
+import { makeTimeToRadius, R_MAX } from "@/graph/view3";
 import { cohortSet, convexHull } from "@/graph/view3";
 
 describe("makeTimeToRadius — 등면적 스케일", () => {
@@ -29,84 +29,6 @@ describe("makeTimeToRadius — 등면적 스케일", () => {
     expect(f(2020)).toBeLessThan(f(2021)!);
     expect(f(2021)).toBeLessThanOrEqual(R_MAX + 1e-6);
     expect(f(2020.5)).toBeGreaterThan(f(2020)!); // 연 내부 보간 단조
-  });
-});
-
-describe("laneSectors — 각도 등면적 배분 (§5)", () => {
-  const lanes = ["NLP·LLM", "Vision", "기타"];
-
-  it("span 합 = 2π, 각 span이 count 비례", () => {
-    const counts = new Map([["NLP·LLM", 50], ["Vision", 30], ["기타", 20]]); // total 100
-    const sectors = laneSectors(counts, lanes);
-    const sum = [...sectors.values()].reduce((a, s) => a + s.span, 0);
-    expect(sum).toBeCloseTo(2 * Math.PI, 9);
-    // count 비례: NLP 50% = π, Vision 30% = 0.6π, 기타 20% = 0.4π
-    expect(sectors.get("NLP·LLM")!.span).toBeCloseTo(2 * Math.PI * 0.5, 9);
-    expect(sectors.get("Vision")!.span).toBeCloseTo(2 * Math.PI * 0.3, 9);
-    expect(sectors.get("기타")!.span).toBeCloseTo(2 * Math.PI * 0.2, 9);
-  });
-
-  it("lanes 순서대로 누적 — start가 앞 섹터 span 합", () => {
-    const counts = new Map([["NLP·LLM", 50], ["Vision", 30], ["기타", 20]]);
-    const sectors = laneSectors(counts, lanes);
-    expect(sectors.get("NLP·LLM")!.start).toBeCloseTo(0, 9);
-    expect(sectors.get("Vision")!.start).toBeCloseTo(2 * Math.PI * 0.5, 9);
-    expect(sectors.get("기타")!.start).toBeCloseTo(2 * Math.PI * 0.8, 9);
-  });
-
-  it("total 0 → 균등 분할 폴백", () => {
-    const sectors = laneSectors(new Map(), lanes);
-    const uniform = (2 * Math.PI) / lanes.length;
-    for (const lane of lanes) expect(sectors.get(lane)!.span).toBeCloseTo(uniform, 9);
-    expect([...sectors.values()].reduce((a, s) => a + s.span, 0)).toBeCloseTo(2 * Math.PI, 9);
-  });
-
-  it("count 0인 lane → span 0 (그 lane은 폭 없는 섹터)", () => {
-    const counts = new Map([["NLP·LLM", 10], ["Vision", 0]]); // 기타 미등재=0
-    const sectors = laneSectors(counts, lanes);
-    expect(sectors.get("NLP·LLM")!.span).toBeCloseTo(2 * Math.PI, 9);
-    expect(sectors.get("Vision")!.span).toBe(0);
-    expect(sectors.get("기타")!.span).toBe(0);
-  });
-});
-
-describe("initialAngle — 섹터 중심각 + 결정적 지터", () => {
-  const lanes = ["NLP·LLM", "Vision", "기타"];
-  const counts = new Map([["NLP·LLM", 50], ["Vision", 30], ["기타", 20]]);
-  const sectors = laneSectors(counts, lanes);
-
-  it("지터가 자기 섹터 안에 머묾 (여러 id 표본, span의 ±40% 이내)", () => {
-    const sec = sectors.get("Vision")!;
-    const center = sec.start + sec.span / 2;
-    for (const id of ["a", "b", "c", "d", "e", "f", "g", "h"]) {
-      const a = initialAngle("Vision", id, sectors);
-      expect(Math.abs(a - center)).toBeLessThanOrEqual(sec.span * 0.4 + 1e-9);
-    }
-  });
-
-  it("서로 다른 섹터의 노드는 서로 다른 각도대", () => {
-    const nlp = initialAngle("NLP·LLM", "id1", sectors);
-    const vis = initialAngle("Vision", "id1", sectors);
-    expect(nlp).not.toBeCloseTo(vis, 3);
-  });
-
-  it("id가 같으면 결정적으로 같은 각을 준다 (좌표 안정성)", () => {
-    expect(initialAngle("Vision", "same", sectors)).toBe(initialAngle("Vision", "same", sectors));
-  });
-
-  it("sectors에 없는 lane은 0 반환 (NaN 금지, 현행 idx<0 폴백과 동형)", () => {
-    const a = initialAngle("존재하지않음", "id1", sectors);
-    expect(a).toBe(0);
-    expect(Number.isNaN(a)).toBe(false);
-  });
-
-  it("count 0인 lane 노드는 그 섹터 start 각을 반환 (span 0 → 지터 0, NaN 금지)", () => {
-    // 기타 미등재(=count 0) → span 0 섹터. 지터=0이라 노드는 start 각에 고정.
-    const zeroSectors = laneSectors(new Map([["NLP·LLM", 50], ["Vision", 30]]), lanes);
-    expect(zeroSectors.get("기타")!.span).toBe(0);
-    const a = initialAngle("기타", "id1", zeroSectors);
-    expect(a).toBeCloseTo(zeroSectors.get("기타")!.start, 9);
-    expect(Number.isNaN(a)).toBe(false);
   });
 });
 
@@ -224,25 +146,7 @@ describe("laneHue — 분야 색상", () => {
   });
 });
 
-import { routeCitationPath, pathPointAt, taperWidths, tickLevels, projectToRing } from "@/graph/view3";
-
-describe("routeCitationPath — 시간 존중 라우팅 (§3.1)", () => {
-  it("모든 점의 반지름이 피인용 링(rt) 이상이고, 시작·끝이 정확하다", () => {
-    const pts = routeCitationPath({ x: 0, y: 500 }, { x: 300, y: 0 }); // rs=500, rt=300
-    expect(pts[0]).toEqual({ x: 0, y: 500 });
-    expect(pts[pts.length - 1].x).toBeCloseTo(300, 0);
-    const rMin = Math.min(...pts.map((p) => Math.hypot(p.x, p.y)));
-    expect(rMin).toBeGreaterThanOrEqual(300 - 1e-6);
-  });
-  it("같은 각도(Δθ≈0)면 순수 방사 하강 — 원호 구간 소멸", () => {
-    const pts = routeCitationPath({ x: 0, y: 500 }, { x: 0, y: 300 });
-    for (const p of pts) expect(Math.abs(p.x)).toBeLessThan(1e-6);
-  });
-  it("반대편(Δθ=π)이라도 중심을 침범하지 않는다", () => {
-    const pts = routeCitationPath({ x: 0, y: 500 }, { x: 0, y: -300 });
-    expect(Math.min(...pts.map((p) => Math.hypot(p.x, p.y)))).toBeGreaterThanOrEqual(300 - 1e-6);
-  });
-});
+import { pathPointAt, tickLevels, projectToRing } from "@/graph/view3";
 
 describe("pathPointAt — 호길이 비례 보간 (draw-on 스윕용)", () => {
   const pts = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }];
@@ -250,16 +154,6 @@ describe("pathPointAt — 호길이 비례 보간 (draw-on 스윕용)", () => {
     expect(pathPointAt(pts, 0)).toEqual({ x: 0, y: 0 });
     expect(pathPointAt(pts, 1)).toEqual({ x: 10, y: 10 });
     expect(pathPointAt(pts, 0.5)).toEqual({ x: 10, y: 0 });
-  });
-});
-
-describe("taperWidths — 인용자 굵게→피인용 가늘게 (§3.2)", () => {
-  it("선형 감소 n분절", () => {
-    const w = taperWidths(4, 2.2, 0.5);
-    expect(w).toHaveLength(4);
-    expect(w[0]).toBeCloseTo(2.2);
-    expect(w[3]).toBeCloseTo(0.5);
-    expect(w[1]).toBeGreaterThan(w[2]);
   });
 });
 
