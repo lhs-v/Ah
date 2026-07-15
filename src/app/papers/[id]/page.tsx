@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { and, asc, eq } from "drizzle-orm";
+import Link from "next/link";
 import { db } from "@/db/client";
 import { papers, paperAuthors, authors, ingestJobs } from "@/db/schema";
 import { listHighlights, listAnswersByPaper, type HighlightColor } from "@/highlights/service";
@@ -7,6 +8,9 @@ import { paperReferencesView } from "@/citations/references-view";
 import RetryButton from "../../retry-button";
 import { CitationSparkline } from "./citation-sparkline";
 import { ReferencesTab } from "./references-tab";
+import { loadPaperHubData } from "./paper-hub-data";
+import { HubThumbnail } from "./hub-thumbnail";
+import { OverviewResources } from "./overview-resources";
 import { MetricStrip } from "../../ui";
 import PaperTabs from "./paper-tabs";
 import ReaderSplit, { ReaderBridgeProvider, HighlightJumpList } from "./reader-shell";
@@ -33,12 +37,42 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     .from(ingestJobs)
     .where(and(eq(ingestJobs.paperId, id), eq(ingestJobs.status, "failed")));
   const refs = await paperReferencesView(db, id).catch(() => []);
+  // 허브 헤더·개요 자원(태스크·개념 칩·저장소·아티팩트) — 논문 1편 스코프 단순 조회.
+  const hub = await loadPaperHubData(db, id).catch(() => ({
+    taskChips: [],
+    conceptChips: [],
+    officialRepos: [],
+    communityRepos: [],
+    artifacts: [],
+  }));
 
   // 히어로 메타 파생 — 홈과 동일 문법: 1저자 · 연도 · venue · org
   const first = authorRows[0] ?? null;
   const year = paper.publicationDate?.slice(0, 7) ?? null;
   const org = paper.org ?? first?.affiliation ?? null;
   const restAuthors = authorRows.slice(1);
+  const metaSuffix = [year, paper.venue, org].filter(Boolean).join(" · ");
+
+  // 저자·메타 한 줄을 단일 노드로 조립(과거엔 인접 조건식 2개를 병렬로 놔 React가 배열 취급 →
+  // 다저자 <details> 분기에서 "unique key" 경고가 났다. 단일 표현식으로 접어 근본 제거).
+  const authorLine = first ? (
+    restAuthors.length > 0 ? (
+      <details style={{ display: "inline" }}>
+        <summary style={{ display: "inline", cursor: "pointer", listStyle: "none" }}>
+          {`${first.name}`}
+          <span style={{ color: "var(--link)", marginLeft: 4 }}>{`외 ${restAuthors.length}명`}</span>
+          {metaSuffix ? <span>{` · ${metaSuffix}`}</span> : null}
+        </summary>
+        <span style={{ display: "block", marginTop: 4, color: "var(--muted)" }}>
+          {authorRows.map((a) => a.name).join(", ")}
+        </span>
+      </details>
+    ) : (
+      <span>{metaSuffix ? `${first.name} · ${metaSuffix}` : first.name}</span>
+    )
+  ) : metaSuffix ? (
+    <span>{metaSuffix}</span>
+  ) : null;
 
   // 신 모델(하이라이트 2.0): position은 jsonb HighlightRects{page,rects,anchorText}, color 보유.
   // 리더 셸(annotation-layer)·하이라이트 탭이 공유하는 초기 스냅샷.
@@ -94,35 +128,69 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
               }}
               header={
                 // 탭 바 위 고정 헤더(D-2r 후속: 개요 탭 안에서 승격 — 어느 탭에서도 문서 정체성이 보이게).
-                // 제목·저자·연도/venue/org·계량·TLDR·재시도. 초록·수용 곡선은 개요 탭에 잔류.
+                // 제목·저자·연도/venue/org·계량·태스크/개념 칩·CWC 썸네일·TLDR·재시도.
                 <div style={{ marginBottom: 16, paddingBottom: 16, borderBottom: "1px solid var(--border)" }}>
-                  <h1 style={{ fontSize: 17, fontWeight: 700, margin: 0, color: "var(--text)", lineHeight: 1.35 }}>
-                    {paper.title ?? "(제목 인식 중)"}
-                  </h1>
-                  {/* 저자 줄: 1저자 + 외 N명(details 서버 호환 펼침) · 연도 · venue · org */}
-                  <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 6 }}>
-                    {first ? (
-                      restAuthors.length > 0 ? (
-                        <details style={{ display: "inline" }}>
-                          <summary style={{ display: "inline", cursor: "pointer", listStyle: "none" }}>
-                            {first.name}
-                            <span style={{ color: "var(--link)", marginLeft: 4 }}>외 {restAuthors.length}명</span>
-                          </summary>
-                          <span style={{ display: "block", marginTop: 4, color: "var(--muted)" }}>
-                            {authorRows.map((a) => a.name).join(", ")}
-                          </span>
-                        </details>
-                      ) : (
-                        <span>{first.name}</span>
-                      )
-                    ) : null}
-                    {[year, paper.venue, org].filter(Boolean).length > 0 && (
-                      <span>
-                        {first ? " · " : ""}
-                        {[year, paper.venue, org].filter(Boolean).join(" · ")}
-                      </span>
+                  {/* 제목행 + 우측 CWC 썸네일(있으면). 썸네일은 로드 실패 시 스스로 숨는다. */}
+                  <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <h1 style={{ fontSize: 17, fontWeight: 700, margin: 0, color: "var(--text)", lineHeight: 1.35 }}>
+                        {paper.title ?? "(제목 인식 중)"}
+                      </h1>
+                      {/* 저자 줄: 1저자 + 외 N명(details 서버 호환 펼침) · 연도 · venue · org */}
+                      <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 6 }}>
+                        {authorLine}
+                      </div>
+                    </div>
+                    {paper.thumbnailUrl && (
+                      <HubThumbnail url={paper.thumbnailUrl} alt={paper.title ?? "썸네일"} />
                     )}
                   </div>
+
+                  {/* 태스크 칩(내 Area 색점 + task명, 첫 번째 isPrimary) + 개념 칩(상위 3). 없으면 행 생략. */}
+                  {(hub.taskChips.length > 0 || hub.conceptChips.length > 0) && (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+                      {hub.taskChips.map((t) => (
+                        <Link
+                          key={t.taskId}
+                          href={`/tasks/${t.slug}`}
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 5,
+                            fontSize: 12,
+                            padding: "2px 9px",
+                            borderRadius: 999,
+                            border: `1px solid ${t.isPrimary ? t.hue : "var(--border)"}`,
+                            background: "var(--surface)",
+                            color: "var(--text)",
+                            textDecoration: "none",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          <span aria-hidden style={{ width: 7, height: 7, borderRadius: 999, background: t.hue, flex: "0 0 auto" }} />
+                          {t.name}
+                        </Link>
+                      ))}
+                      {hub.conceptChips.map((c) => (
+                        <Link
+                          key={c.methodId}
+                          href={`/concepts/${c.slug}`}
+                          style={{
+                            fontSize: 12,
+                            padding: "2px 9px",
+                            borderRadius: 999,
+                            border: "1px solid var(--border)",
+                            background: "var(--surface)",
+                            color: "var(--muted)",
+                            textDecoration: "none",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {c.name}
+                        </Link>
+                      ))}
+                    </div>
+                  )}
 
                   {/* 계량 스트립 + 수용 곡선(스트립 우측 flex) */}
                   {hasMetrics && (
@@ -157,7 +225,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                 </div>
               }
               overview={
-                // 개요 탭: 초록 전문 → 연도별 인용 유입(수용 곡선). 헤더는 위로 승격됨.
+                // 개요 탭: 초록 → 자원 블록(저장소·HF·벤치) → 연도별 인용 유입(수용 곡선). 헤더는 위로 승격됨.
                 <div>
                   {paper.abstract ? (
                     <p style={{ fontSize: 15, lineHeight: 1.6, color: "var(--text)", margin: 0, maxWidth: 760 }}>
@@ -166,6 +234,16 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                   ) : (
                     <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>초록이 아직 없습니다.</p>
                   )}
+                  <OverviewResources
+                    officialRepos={hub.officialRepos}
+                    communityRepos={hub.communityRepos}
+                    artifacts={hub.artifacts}
+                    bench={
+                      paper.bestRank != null
+                        ? { dataset: paper.benchmarkDataset, rank: paper.bestRank, metric: paper.bestMetric }
+                        : null
+                    }
+                  />
                   {hasCitationYears && (
                     <div style={{ marginTop: 20 }}>
                       <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 4 }}>연도별 인용 유입</div>
