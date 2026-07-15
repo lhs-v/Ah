@@ -38,6 +38,12 @@ export const papers = pgTable("papers", {
   // 수용 곡선 {연도: 인용 유입수} — 대형 논문은 상위 1만 표본(§2.4)
   citationYears: jsonb("citation_years").$type<Record<string, number>>(),
   s2FetchedAt: timestamp("s2_fetched_at"),
+  // ── 지도 멤버십(F-1 §6.6) — 온보딩·셸빙 ──
+  //   pending_entry=수집됐으나 미입장(지도 미표시·도착 라운지 체크리스트 대상) / active=지도 표시 실물
+  //   / shelved=지도 렌더만 제외(DB·서재·허브·렌즈·통계 무영향). 기존 전량 active 백필, 신규=pending_entry.
+  mapStatus: text("map_status", { enum: ["pending_entry", "active", "shelved"] })
+    .notNull()
+    .default("pending_entry"),
   // ── CWC(paperswithcode.co) 연동 (E-1 §2) — null=미수확 ──
   cwcId: text("cwc_id"),
   thumbnailUrl: text("thumbnail_url"),
