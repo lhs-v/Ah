@@ -314,6 +314,8 @@ export const paperTasks = pgTable("paper_tasks", {
   paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
   taskId: uuid("task_id").notNull().references(() => tasks.id, { onDelete: "cascade" }),
   isPrimary: boolean("is_primary").notNull().default(false), // 지도 섹터 배치용 — CWC 응답 첫 태스크
+  // 출처 구분 — cwc=CWC 재수확 / manual=사용자 /api/classify 승인. 재수확은 cwc 행만 교체.
+  source: text("source", { enum: ["cwc", "manual"] }).notNull().default("cwc"),
 }, (t) => [primaryKey({ columns: [t.paperId, t.taskId] })]);
 
 // origin=promoted(mentions 승격, E-3)는 cwcId null — CWC 시드와 공존.

@@ -129,6 +129,7 @@ export async function POST(req: Request) {
             paperId: payload.paperId,
             taskId: payload.candidateTaskId,
             isPrimary: existingPrimary.length === 0,
+            source: "manual",
           })
           .onConflictDoNothing();
       }

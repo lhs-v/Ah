@@ -1,4 +1,4 @@
-import { eq, isNull, and, isNotNull, sql as dsql } from "drizzle-orm";
+import { eq, isNull, and, isNotNull, sql as dsql, count } from "drizzle-orm";
 import {
   papers, areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts,
 } from "@/db/schema";
@@ -67,9 +67,10 @@ export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: str
   if (!p?.arxivId) throw new Error("no arxivId");
   const meta = await deps.paper(p.arxivId);
   if (!meta) {
-    // CWC에 없는 논문 — 정상 상태. 연결을 비우고 완료로 기록해 재수확 큐에서 뺀다.
+    // CWC에 없는 논문 — 정상 상태. cwc 연결을 비우고 완료로 기록해 재수확 큐에서 뺀다.
+    // 수동 승인 행(source='manual')은 CWC 탈락과 무관하게 보존한다.
     await db.transaction(async (tx) => {
-      await tx.delete(paperTasks).where(eq(paperTasks.paperId, paperId));
+      await tx.delete(paperTasks).where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.source, "cwc")));
       await tx.delete(paperMethods).where(eq(paperMethods.paperId, paperId));
       await tx.delete(paperRepos).where(eq(paperRepos.paperId, paperId));
       await tx.delete(paperArtifacts).where(eq(paperArtifacts.paperId, paperId));
@@ -107,10 +108,17 @@ export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: str
     methodIds.push(row.id);
   }
   await db.transaction(async (tx) => {
-    await tx.delete(paperTasks).where(eq(paperTasks.paperId, paperId));
+    // cwc 행만 교체 — 수동 승인 행(source='manual')은 보존한다.
+    await tx.delete(paperTasks).where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.source, "cwc")));
+    // 기존 수동 primary가 있으면 CWC 첫 태스크에 isPrimary를 부여하지 않는다(primary 유일성).
+    const manualPrimary = await tx.select({ taskId: paperTasks.taskId })
+      .from(paperTasks)
+      .where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.source, "manual"), eq(paperTasks.isPrimary, true)));
+    const hasManualPrimary = manualPrimary.length > 0;
     for (const [i, tid] of taskIds.entries()) {
-      await tx.insert(paperTasks).values({ paperId, taskId: tid, isPrimary: i === 0 })
-        .onConflictDoNothing();
+      await tx.insert(paperTasks).values({
+        paperId, taskId: tid, isPrimary: i === 0 && !hasManualPrimary, source: "cwc",
+      }).onConflictDoNothing();
     }
     await tx.delete(paperMethods).where(eq(paperMethods.paperId, paperId));
     for (const mid of methodIds) {

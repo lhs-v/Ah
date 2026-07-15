@@ -141,6 +141,85 @@ describe("harvestCwcPaper (E-1 §2)", () => {
   });
 });
 
+describe("harvestCwcPaper — source 구분: 수동 행 보존 (감사 결함 수정)", () => {
+  it("CWC 재수확이 수동 승인 paperTasks 행을 지우지 않는다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+
+    // 수동 승인 태스크 행 선삽입 (source: "manual", isPrimary: true)
+    // tasks 테이블에 수동 태스크 하나 upsert
+    const [manualTask] = await db.insert(tasks).values({
+      cwcId: "manual-999", name: "Agents", slug: "agents-manual",
+    }).returning();
+    await db.insert(paperTasks).values({
+      paperId: p.id, taskId: manualTask.id, isPrimary: true, source: "manual",
+    }).onConflictDoNothing();
+
+    // CWC 재수확 (CWC 태스크 2개 반환)
+    await harvestCwcPaper(db, { paper: async () => CWC_PAPER }, p.id);
+
+    const pts = await db.select().from(paperTasks);
+
+    // 수동 행이 살아남아야 한다
+    const manualRows = pts.filter((x) => (x as any).source === "manual");
+    expect(manualRows).toHaveLength(1);
+    expect(manualRows[0].taskId).toBe(manualTask.id);
+
+    // CWC 행도 삽입돼야 한다 (2개)
+    const cwcRows = pts.filter((x) => (x as any).source === "cwc");
+    expect(cwcRows).toHaveLength(2);
+  });
+
+  it("수동 primary가 있으면 CWC 첫 태스크에 isPrimary를 부여하지 않는다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+
+    const [manualTask] = await db.insert(tasks).values({
+      cwcId: "manual-998", name: "Manual Primary", slug: "manual-primary",
+    }).returning();
+    await db.insert(paperTasks).values({
+      paperId: p.id, taskId: manualTask.id, isPrimary: true, source: "manual",
+    }).onConflictDoNothing();
+
+    await harvestCwcPaper(db, { paper: async () => CWC_PAPER }, p.id);
+
+    const pts = await db.select().from(paperTasks);
+    const primaryRows = pts.filter((x) => x.isPrimary);
+    // primary는 수동 1개만 — CWC는 primary 부여 안 함
+    expect(primaryRows).toHaveLength(1);
+    expect((primaryRows[0] as any).source).toBe("manual");
+  });
+
+  it("CWC 탈락(404)은 cwc 행만 삭제 — 수동 행 보존", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "9999.00002" }).returning();
+
+    // CWC 행 1개
+    const [cwcTask] = await db.insert(tasks).values({
+      cwcId: "cwc-777", name: "CWC Task", slug: "cwc-task-777",
+    }).returning();
+    await db.insert(paperTasks).values({
+      paperId: p.id, taskId: cwcTask.id, isPrimary: false, source: "cwc",
+    }).onConflictDoNothing();
+
+    // 수동 행 1개
+    const [manualTask] = await db.insert(tasks).values({
+      cwcId: "manual-777", name: "Manual Task", slug: "manual-task-777",
+    }).returning();
+    await db.insert(paperTasks).values({
+      paperId: p.id, taskId: manualTask.id, isPrimary: true, source: "manual",
+    }).onConflictDoNothing();
+
+    // CWC 404 — 탈락
+    await harvestCwcPaper(db, { paper: async () => null }, p.id);
+
+    const pts = await db.select().from(paperTasks);
+    // cwc 행은 삭제됐지만 수동 행은 살아있어야 한다
+    expect(pts).toHaveLength(1);
+    expect((pts[0] as any).source).toBe("manual");
+  });
+});
+
 describe("harvestCwcBatch", () => {
   it("arxivId 없는 논문은 skipped·remaining에서 제외", async () => {
     const db = await createTestDb();

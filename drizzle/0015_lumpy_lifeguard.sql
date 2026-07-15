@@ -1,0 +1,1 @@
+ALTER TABLE "paper_tasks" ADD COLUMN "source" text DEFAULT 'cwc' NOT NULL;
