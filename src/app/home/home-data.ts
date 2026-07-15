@@ -1,0 +1,138 @@
+/**
+ * 관제탑 홈 위젯 데이터 로더 — /api/home 라우트와 홈 서버 페이지가 공유(단일 원천, 1방).
+ *   RevisitCard(날짜 시드 하이라이트 3)·AreaGrid(Area 편수+paperIds)·SecondaryRow(gaps·최근·인박스).
+ *   ContinueCard(localStorage 클라)·MiniMap(/api/graph)은 별도 소스라 여기 없음.
+ */
+import { desc, eq, count } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import {
+  papers,
+  highlights,
+  paperTasks,
+  taskAreaMap,
+  myAreas,
+  classifyInbox,
+  citations,
+} from "@/db/schema";
+import { citationGaps } from "@/citations/gaps";
+
+export type HomeArea = { slug: string; name: string; hue: string; papers: number; paperIds: string[] };
+export type HomeHighlight = {
+  highlightId: string;
+  paperId: string;
+  paperTitle: string;
+  selectedText: string;
+  color: string;
+  page: number;
+};
+export type HomeRecent = { id: string; title: string };
+export type HomeGap = { title: string | null; arxivId: string | null; citers: number };
+export type HomePayload = {
+  highlights: HomeHighlight[];
+  areas: HomeArea[];
+  gaps: HomeGap[];
+  recent: HomeRecent[];
+  inbox: { classify: number; citations: number };
+};
+
+/** 오늘(로컬) 날짜 YYYY-MM-DD. 같은 날 = 같은 시드(RevisitCard 순환 결정성). */
+export function todaySeed(now: Date = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+}
+
+/** FNV-1a 32bit — jitterPhase와 동형(결정적 시드). */
+export function hashSeed(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export async function loadHomeData(db: Db): Promise<HomePayload> {
+  // 논문 제목 맵(전 논문 — 하이라이트·최근 공용). createdAt 내림 = 최근 추가.
+  const paperRows = await db
+    .select({ id: papers.id, title: papers.title })
+    .from(papers)
+    .orderBy(desc(papers.createdAt));
+  const titleOf = new Map(paperRows.map((p) => [p.id, p.title ?? "(제목 인식 중)"]));
+
+  // RevisitCard: id 오름순 고정 순열 → 오늘 시드 오프셋부터 순환 3개.
+  const hlRows = await db
+    .select({
+      id: highlights.id,
+      paperId: highlights.paperId,
+      selectedText: highlights.selectedText,
+      color: highlights.color,
+      page: highlights.page,
+    })
+    .from(highlights);
+  hlRows.sort((a, b) => a.id.localeCompare(b.id));
+  const revisit: HomeHighlight[] = [];
+  if (hlRows.length > 0) {
+    const offset = hashSeed(todaySeed()) % hlRows.length;
+    const take = Math.min(3, hlRows.length);
+    for (let i = 0; i < take; i++) {
+      const h = hlRows[(offset + i) % hlRows.length];
+      revisit.push({
+        highlightId: h.id,
+        paperId: h.paperId,
+        paperTitle: titleOf.get(h.paperId) ?? "(제목 인식 중)",
+        selectedText: h.selectedText,
+        color: h.color ?? "yellow",
+        page: h.page,
+      });
+    }
+  }
+
+  // AreaGrid: 내 Area별 primary 논문 편수+paperIds(미읽음은 클라가 localStorage로 계산).
+  const areaJoinRows = await db
+    .select({ paperId: paperTasks.paperId, areaId: taskAreaMap.myAreaId })
+    .from(paperTasks)
+    .innerJoin(taskAreaMap, eq(taskAreaMap.taskId, paperTasks.taskId))
+    .where(eq(paperTasks.isPrimary, true));
+  const paperIdsByArea = new Map<string, string[]>();
+  for (const r of areaJoinRows) {
+    const arr = paperIdsByArea.get(r.areaId) ?? [];
+    arr.push(r.paperId);
+    paperIdsByArea.set(r.areaId, arr);
+  }
+  const activeAreas = await db.select().from(myAreas).orderBy(myAreas.position);
+  const areas: HomeArea[] = activeAreas
+    .map((a) => {
+      const ids = paperIdsByArea.get(a.id) ?? [];
+      return { slug: a.slug, name: a.name, hue: a.hue, papers: ids.length, paperIds: ids };
+    })
+    .filter((a) => a.papers > 0);
+
+  // SecondaryRow: 수집 후보 Top3(gaps)·최근 추가 3·인박스 잔량.
+  const gapRows = await citationGaps(db, 3);
+  const gaps: HomeGap[] = gapRows.map((g) => ({
+    title: g.citedTitle,
+    arxivId: g.citedArxivId,
+    citers: g.citers,
+  }));
+  const recent: HomeRecent[] = paperRows.slice(0, 3).map((p) => ({ id: p.id, title: titleOf.get(p.id)! }));
+
+  const classifyPending = await db
+    .select({ n: count() })
+    .from(classifyInbox)
+    .where(eq(classifyInbox.status, "pending"));
+  const citationsPending = await db
+    .select({ n: count() })
+    .from(citations)
+    .where(eq(citations.status, "pending"));
+
+  return {
+    highlights: revisit,
+    areas,
+    gaps,
+    recent,
+    inbox: {
+      classify: Number(classifyPending[0]?.n ?? 0),
+      citations: Number(citationsPending[0]?.n ?? 0),
+    },
+  };
+}
