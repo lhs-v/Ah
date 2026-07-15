@@ -2,40 +2,7 @@
 import type { Lane } from "./lanes";
 
 export const R_MAX = 900; // 프런티어(현재) 반지름 (그래프 좌표계)
-const R_MIN = 40; // 중심 여백 (2013 논문이 한 점에 뭉치지 않게)
-
-/** 등면적 시간→반지름: 면적(∝r²)이 누적 논문 수에 선형이 되도록 sqrt 매핑.
- * countsByYear: 연도→그 연도 논문 수. 반환 함수는 월값 t를 받아 반지름 반환(무날짜는 null). */
-export function makeTimeToRadius(countsByYear: Map<number, number>): (t: number | null) => number | null {
-  const years = [...countsByYear.keys()].sort((a, b) => a - b);
-  if (years.length === 0) return (t) => (t == null ? null : R_MIN);
-  const minY = years[0];
-  const maxY = years[years.length - 1] + 1; // 마지막 연도의 끝까지
-  const total = [...countsByYear.values()].reduce((a, b) => a + b, 0) || 1;
-  // 연도 경계별 누적 비율 — 선형 보간용 앵커
-  const cum = new Map<number, number>();
-  let acc = 0;
-  cum.set(minY, 0);
-  for (let y = minY; y <= maxY; y++) {
-    acc += countsByYear.get(y) ?? 0;
-    cum.set(y + 1, acc / total);
-  }
-  const fracAt = (t: number): number => {
-    if (t <= minY) return 0;
-    if (t >= maxY) return 1;
-    const lo = Math.floor(t);
-    // 가드(t<=minY, t>=maxY)를 통과했으므로 lo∈[minY, maxY-1] — cum엔 minY..maxY 키가 모두 있어
-    // 아래 ?? 폴백은 실제로 발동하지 않는다(타입 좁히기용).
-    const cLo = cum.get(lo) ?? 0;
-    const cHi = cum.get(lo + 1) ?? cLo;
-    return cLo + (cHi - cLo) * (t - lo); // 연 내부 선형
-  };
-  return (t) => {
-    if (t == null) return null;
-    const frac = fracAt(t);
-    return R_MIN + (R_MAX - R_MIN) * Math.sqrt(frac); // sqrt = 등면적
-  };
-}
+// (구 makeTimeToRadius(등면적 sqrt 스케일)·R_MIN은 singularity.makeRadialScale로 대체되어 폐지 — 2026-07-15 잔재 청소.)
 
 /** 문자열 해시(결정적) → [0,1). 좌표 안정성: 같은 id는 항상 같은 지터. */
 function hash01(s: string): number {
@@ -85,42 +52,7 @@ export function convexHull(points: Pt[]): Pt[] {
 }
 
 type Link3 = { source: string; target: string; type: string; directed?: boolean };
-
-/** 검색 디밍: 시드에서 k-홉 이내 노드 집합. 시드 없으면 null(디밍 미적용).
- * 엣지 타입 무관 무방향 탐색 — "건너 건너"의 직관 (스펙 §6, Obsidian 로컬 그래프 관행).
- * (view2에서 이관 — 레인과 무관한 범용 로직) */
-export function dimSet(
-  nodes: { id: string }[],
-  links: Link3[],
-  seeds: Set<string>,
-  depth: number,
-): Set<string> | null {
-  if (seeds.size === 0) return null;
-  const adj = new Map<string, string[]>();
-  const push = (a: string, b: string) => {
-    if (!adj.has(a)) adj.set(a, []);
-    adj.get(a)!.push(b);
-  };
-  for (const l of links) {
-    push(l.source, l.target);
-    push(l.target, l.source);
-  }
-  const visible = new Set(seeds);
-  let frontier = [...seeds];
-  for (let d = 0; d < depth; d++) {
-    const next: string[] = [];
-    for (const id of frontier) {
-      for (const nb of adj.get(id) ?? []) {
-        if (!visible.has(nb)) {
-          visible.add(nb);
-          next.push(nb);
-        }
-      }
-    }
-    frontier = next;
-  }
-  return visible;
-}
+// (구 dimSet(k-홉 무방향 검색 디밍)은 singularity.matchNodes 직접 매치로 대체되어 폐지 — 2026-07-15 잔재 청소.)
 
 // 분야 hue (다크 캔버스 전제, 색각 친화 명도 차). 각 레인에 고정 — 좌표 안정성처럼 색 안정성.
 // 키는 lanes.ts의 LANES와 정확히 일치해야 한다(테스트가 LANES 순회 — 누락 시 즉시 실패).
@@ -168,41 +100,13 @@ export function areaHue(area: string): string {
   return AREA_PALETTE[Math.floor(hash01(area) * AREA_PALETTE.length) % AREA_PALETTE.length];
 }
 export const OTHER_AREA = "기타";
-
-/** 폴리라인 위 호길이 비례 t(0~1) 지점 — draw-on 스윕·대시 위상의 공통 파라미터 */
-export function pathPointAt(pts: Pt[], t: number): Pt {
-  if (pts.length === 0) return { x: 0, y: 0 };
-  if (t <= 0) return pts[0];
-  if (t >= 1) return pts[pts.length - 1];
-  const seg: number[] = [];
-  let total = 0;
-  for (let i = 1; i < pts.length; i++) {
-    const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
-    seg.push(d);
-    total += d;
-  }
-  let want = t * total;
-  for (let i = 0; i < seg.length; i++) {
-    if (want <= seg[i]) {
-      const k = seg[i] === 0 ? 0 : want / seg[i];
-      return { x: pts[i].x + (pts[i + 1].x - pts[i].x) * k, y: pts[i].y + (pts[i + 1].y - pts[i].y) * k };
-    }
-    want -= seg[i];
-  }
-  return pts[pts.length - 1];
-}
+// (구 pathPointAt(호길이 비례 보간)은 D-1 인용 경로 draw-on 스윕 폐지와 함께 소비 0 — 제거(2026-07-15 잔재 청소).)
 
 /** 눈금 3층 (§5): 5년 상시 · 연 zoom≥0.7 · 분기 zoom≥2.5 */
 export function tickLevels(zoom: number): { five: boolean; yearly: boolean; quarterly: boolean } {
   return { five: true, yearly: zoom >= 0.7, quarterly: zoom >= 2.5 };
 }
-
-/** 드래그 좌표를 반지름 r 원 위로 투영(각도 보존) — 링 슬라이드(§5). 원점은 12시 폴백. */
-export function projectToRing(x: number, y: number, r: number): Pt {
-  const d = Math.hypot(x, y);
-  if (d < 1e-9) return { x: 0, y: -r };
-  return { x: (x / d) * r, y: (y / d) * r };
-}
+// (구 projectToRing(드래그 링 슬라이드 투영)은 노드 드래그 폐지(2026-07-15)로 소비 0 — 제거. 위치=정보 고정.)
 
 /** 방향 있는 cites만 따라 조상(target 방향)/후손(source 방향) 체인을 홉별 레벨로.
  * 애니메이션이 레벨 순으로 파동을 흘린다(§7). visited 가드로 순환 종료.

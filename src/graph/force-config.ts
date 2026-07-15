@@ -1,6 +1,7 @@
-// 구 그래프(v1) 힘 설정 중 현역만 잔존 — forceConfig·linkDistance·clamp는 v1 삭제 시 함께 제거(2026-07-14).
-// nodeRadius·nodeRadiusByCitations는 graph3-client·collide 힘이 공용으로 계속 사용.
-/** 노드 반지름 — 렌더와 collide 힘이 공유한다(degree=연결도 기반, sqrt 스케일). */
+// 구 그래프(v1) 힘 설정 중 현역만 잔존 — forceConfig·linkDistance·clamp는 v1과 함께 제거됨.
+// nodeRadiusByCitations가 graph3-client 렌더(노드 반경·히트영역)에서 소비되고, nodeRadius는 그 폴백(미수확 인용)이다.
+// (E-2 §1.2 force 전량 해제 이후 collide 힘 소비는 없음 — 순수 반경 함수로만 잔존.)
+/** 노드 반지름 — degree(연결도) 기반 sqrt 스케일. nodeRadiusByCitations의 미수확 폴백. */
 export function nodeRadius(degree: number): number {
   return 4 + Math.sqrt(Math.max(0, degree)) * 2.5;
 }

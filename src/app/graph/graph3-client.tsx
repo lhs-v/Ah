@@ -7,7 +7,7 @@ import type { Graph2, G2Node } from "@/graph/query2";
 import {
   convexHull,
   lineageChain, cohortSet, fireLinkKind,
-  projectToRing, tickLevels, type Pt,
+  tickLevels, type Pt,
 } from "@/graph/view3";
 import {
   makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath, bundleGroups,
@@ -106,13 +106,13 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
   const [selected, setSelected] = useState<G2Node | null>(null);
+  const selectedRef = useRef(selected); // 키 핸들러(Esc) 클로저에서 최신 선택 참조(스테일 방지 — modeRef 동형)
+  selectedRef.current = selected;
   // 클릭 안무 진행도(0→1). 캔버스 콜백에서만 읽히므로 state가 아닌 ref — 60fps setFirePhase 리렌더 제거.
   // 애니메이션 중 리페인트는 autoPauseRedraw={false}가 보장(선택 열림+비reduced일 때).
   const firePhaseRef = useRef(1);
   // 호버 0악장(§3.5): state — 리렌더→캔버스 접근자 갱신→리페인트 체인(호버는 저빈도라 리렌더 허용).
   const [hoverId, setHoverId] = useState<string | null>(null);
-  // 드래그 중 노드 id(§5): 매 드래그 이벤트마다 프레임이 도므로 ref로 충분(리렌더 불요) — 시대 띠·연도 태그·엣지 승격 피드백에 소비.
-  const dragIdRef = useRef<string | null>(null);
   // §3.4 외부 진입 점화 가드: 최초 1회만 점화 — 이후 사용자 조작(클릭·선택 변경)을 방해하지 않는다.
   const focusFiredRef = useRef(false);
   // E-3 §Task 10 ?task= 격리·센터링 가드: 최초 1회(렌즈 "지도에서 이 섹터" 왕복).
@@ -142,7 +142,11 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
       if (e.key === "g" || e.key === "G") { e.preventDefault(); if (modeRef.current === "geneology") setLineageOnly((v) => !v); }
-      if (e.key === "Escape") { setCompareIds(null); } // 비교 해제(§1.9)
+      // Esc: 비교 활성이면 비교 해제(§1.9), 아니면 점화 해제(카드 닫힘, 2026-07-15). 둘 다 없으면 무동작.
+      if (e.key === "Escape") {
+        if (compareIdsRef.current) setCompareIds(null);
+        else if (selectedRef.current) setSelected(null);
+      }
     };
     const onKeyUp = (e: KeyboardEvent) => { if (e.key === "Shift") shiftHeldRef.current = false; };
     window.addEventListener("keydown", onKey);
@@ -495,6 +499,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
 
   // ── 비교 모드(§1.9 Task 10 Step 2): shift+클릭 2노드. A 금·B 청·공통 조상 백색 링. Esc 해제. ──
   const [compareIds, setCompareIds] = useState<[string, string] | null>(null);
+  const compareIdsRef = useRef(compareIds); // Esc 핸들러 클로저에서 최신 비교 상태 참조(스테일 방지)
+  compareIdsRef.current = compareIds;
   const shiftHeldRef = useRef(false);
 
   // 모드 전환 전이: {start, from} — from은 전이 시작 시 각 노드의 렌더 좌표 스냅샷. 진행 중 상호작용 잠금.
@@ -885,7 +891,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   const absorbedHiddenRef = useRef<Set<string>>(new Set());
 
   // 프레임 좌표 갱신(§1 회전 3층·진동·지평선 전이): onRenderFramePre 최초에 호출. 노드 x/y/fx/fy를 재계산.
-  // 드래그 노드는 제외(드래그 핀 우선). 점화 노드는 진동 제외(안정된 링 표시). 장면 회전 0일 때 각도 불변.
+  // 점화 노드는 진동 제외(안정된 링 표시). 장면 회전 0일 때 각도 불변. (노드 드래그 폐지 2026-07-15 — 프레임이 전 노드 좌표 전담.)
   const applyLayoutFrame = (nowMs: number) => {
     const prev = lastFrameMsRef.current || nowMs;
     const dt = Math.min(64, nowMs - prev); // 탭 비활성 후 점프 방지(≤64ms)
@@ -914,9 +920,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       const u = mt ? Math.min(1, (nowMs - mt.start) / MODE_LERP_MS) : 1;
       const transitioning = mt != null && u < 1;
       interactionLockedRef.current = transitioning;
-      const dragIdM = dragIdRef.current;
       for (const n of graph.nodes as (G2Node & { x?: number; y?: number; fx?: number; fy?: number })[]) {
-        if (n.id === dragIdM && mode === "geneology") continue;
         // 목표: 계보 모드로 복귀 중이면 baseAngle 극좌표(현 sceneRot 반영 — 종료 후 표준 경로와 연속), 아니면 modeTargets.
         let tx: number, ty: number;
         if (mode === "geneology") {
@@ -946,7 +950,6 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       if (mode !== "geneology" || (mt && u < 1)) return;
       // 계보 모드 & 전이 방금 종료 → 아래 표준 경로가 이 프레임부터 정상 담당(회전 0에서 재개).
     }
-    const dragId = dragIdRef.current;
     // 계보만 남기기(Task 6): 점화 중 계보(fire.all) 밖 노드는 반경 40%로 수축(위치=각도 불변).
     const contract = !!fire && lineageOnly;
     // 지평선 전이(Task 7 Step 2): 활성 전이가 있으면 경과 비율로 흡수/방출/재정규화 lerp.
@@ -957,7 +960,6 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     hidden.clear();
     let anyTransitioning = false;
     for (const n of graph.nodes as (G2Node & { x?: number; y?: number; fx?: number; fy?: number })[]) {
-      if (n.id === dragId) continue; // 드래그 핀 우선(onNodeDrag가 fx/fy 관리)
       const p = layout.pos.get(n.id);
       if (!p) continue;
       const nowAbsorbed = p.absorbed; // radial=새 horizon 반영(layout useMemo가 재계산)
@@ -1600,37 +1602,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             if (selected?.t != null) drawEraBand(Math.floor(selected.t), "#ffffff", gate(firePhaseRef.current, T_COHORT));
           }
           // (구 명목 직계 헤어라인 오버레이는 §3.3 개정으로 폐지 — 명목은 점화에 참여하지 않고 계보 카드 뱃지로만 노출)
-          // §5 드래그 시각 피드백: 잡은 노드의 시대 띠(전체 링, 반지름 r±6/scale 흰 α0.10)+연도 태그.
-          // "반지름은 성역" — onNodeDrag가 projectToRing으로 각도만 슬라이드시키므로, 이 띠가 "네 노드는 이 연도 링 위에서만 움직인다"를 시각화한다.
-          // t null(무날짜) 노드는 링이 없어 띠·태그 생략(자유 드래그 — 기존 동작 보존).
-          {
-            const dragId = dragIdRef.current;
-            if (dragId != null) {
-              const d = nodeById.get(dragId) as (G2Node & { x?: number; y?: number }) | undefined;
-              if (d && d.t != null) {
-                const rd = radiusOfT(d.t);
-                if (rd != null) {
-                  const w = 6 / globalScale; // 화면상 폭 일정(줌 정규화, 기존 관례)
-                  ctx.beginPath();
-                  ctx.arc(0, 0, rd, 0, 2 * Math.PI);
-                  ctx.strokeStyle = "rgba(255,255,255,0.10)";
-                  ctx.lineWidth = w * 2; // r±6/scale = 총 폭 12/scale 띠
-                  ctx.stroke();
-                  // 연도 태그: 드래그 노드 위쪽 오프셋에 기존 lit 라벨 시각 관례(sans-serif, /globalScale 스케일).
-                  if (d.x != null && d.y != null) {
-                    const rr = nodeRadiusByCitations(d.citationCount, d.degree);
-                    ctx.font = `${Math.max(10, 12 / globalScale)}px sans-serif`;
-                    ctx.fillStyle = "rgba(235,240,255,0.9)";
-                    ctx.textAlign = "center";
-                    ctx.textBaseline = "bottom";
-                    ctx.globalAlpha = 1;
-                    ctx.fillText(String(Math.floor(d.t)), d.x, d.y - rr - 4 / globalScale);
-                  }
-                }
-              }
-            }
-          }
-          } // end geneology-only bubbles/era/drag
+          // (구 §5 드래그 시각 피드백(시대 띠+연도 태그)은 노드 드래그 폐지(2026-07-15)와 함께 제거 — 위치=정보 고정.)
+          } // end geneology-only bubbles/era
           ctx.globalAlpha = 1;
         }}
         // 상시화(§3.1): renderData가 하중 cites뿐이라 링크를 무조건 커스텀 렌더(상시 잉크 = tier==="load").
@@ -1704,11 +1677,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           // 비점화(또는 점화 중 비계보) 간선: 줌별 LOD(§1.3). L0=번들(pre-frame 배치)·L1=grade≥2 얇은 실선·L2=개별 나선.
           const lod = edgeLod(globalScale, false); // 점화 계보 간선은 위 분기에서 처리 완료 — 여기선 항상 비점화 문법
           if (lod === "L0") return; // 번들은 onRenderFramePre가 Area 쌍으로 집계 렌더
-          // §3.5 호버/드래그 승격: 링크 양 끝 중 하나가 hover/drag면 강조.
-          const dragId = dragIdRef.current;
-          const promoted =
-            (hoverId != null && (src.id === hoverId || tgt.id === hoverId)) ||
-            (dragId != null && (src.id === dragId || tgt.id === dragId));
+          // §3.5 호버 승격: 링크 양 끝 중 하나가 hover면 강조.
+          const promoted = hoverId != null && (src.id === hoverId || tgt.id === hoverId);
           // 점화 중 비계보 간선은 여운으로 감쇠 — 금/청 계보가 두드러지게(구 fire 디밍 시멘틱 보존). 계보만 모드면 더 강한 억제.
           const ambientDim = fire ? (lineageOnly ? 0.15 : 0.4) : 1;
           if (lod === "L1") {
@@ -1920,40 +1890,22 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             setCollectState("idle");
             return;
           }
+          // 점화 해제 UX(2026-07-15): 선택된 노드 재클릭 = 토글 해제(카드 닫힘). 다른 노드 클릭은 그 노드로 점화 전환.
+          if (selected?.id === n.id) { setSelected(null); return; }
           setSelected(n);
         }}
         onNodeHover={(n: G2Node | null) => { markPointer(); setHoverId(n && !absorbedHiddenRef.current.has(n.id) ? n.id : null); }} // §3.5 호버 0악장 — 흡수 노드 제외
-        onNodeDrag={(n: any) => {
-          // 반지름은 성역(§5): 드래그를 노드의 시간 링 위 슬라이드로 투영 — 시간 인코딩(반지름=연도) 왜곡 방지.
-          // projectToRing은 각도만 따라가게 하고 반지름은 radiusOfT(n.t)로 고정. t null(무날짜)은 링이 없어 자유 드래그(기존 동작).
-          if (absorbedHiddenRef.current.has(n.id)) return; // 흡수 노드는 드래그 불가
-          if (interactionLockedRef.current) return; // 모드 전이 중 잠금
-          markPointer();
-          // 계보 모드만 링 슬라이드(반지름=연도). 비계보 모드는 사전 배치라 드래그 억제(위치=정보 고정).
-          if (mode !== "geneology") return;
-          const r = n.t != null ? radiusOfT(n.t) : null;
-          if (r != null) { const p = projectToRing(n.x, n.y, r); n.fx = p.x; n.fy = p.y; }
-          dragIdRef.current = n.id;
-        }}
-        onNodeDragEnd={(n: any) => {
-          dragIdRef.current = null;
-          markPointer();
-          // 배치 영속(§5, 결정적 배치판): 드롭 각도를 layout.pos.baseAngle에 되써 프레임 루프가 새 위치를 유지.
-          //   n.x/n.y는 회전 프레임 좌표라 baseAngle = dropAngle − sceneRot로 역보정. 반지름은 링(=연도) 고정.
-          const p = layout.pos.get(n.id);
-          const r = n.t != null ? radiusOfT(n.t) : (p?.baseRadius ?? R_MAX);
-          const proj = r != null ? projectToRing(n.x, n.y, r) : { x: n.x, y: n.y };
-          n.fx = proj.x; n.fy = proj.y;
-          if (p) {
-            const sceneRot = reducedMotion ? 0 : sceneRotRef.current;
-            p.baseAngle = Math.atan2(proj.y, proj.x) - sceneRot; // 세션 내 영속(결정적 배치 위에 사용자 오버라이드)
-          }
-        }}
+        // 노드 드래그 폐지(2026-07-15): 각도=바리센트릭 족보 정보(§1)라 드래그(구 링 슬라이드·baseAngle 영속)는
+        //   정보를 파괴한다. 라이브러리 드래그 자체를 끈다 — 위치=정보 고정, 움직임=전이만.
+        enableNodeDrag={false}
         onZoom={markPointer}
         onBackgroundClick={(ev: any) => {
           // Area 라벨 클릭 격리(§1.5): 배경 클릭 좌표의 각도로 Area 판정 → 토글. dimSet과 동일 감쇠 문법(nodeDim에서 적용).
           markPointer();
           if (stubPopover) setStubPopover(null); // 배경 클릭 = 스텁 팝오버 닫기
+          // 점화 해제 UX(2026-07-15): 점화 중이면 배경 클릭 = 해제(카드 닫힘). 이때 Area 격리 판정은 스킵
+          //   — "한 번의 배경 클릭 = 한 가지 해제"로 점화 해제와 섹터 격리 토글이 겹치지 않게.
+          if (selected) { setSelected(null); return; }
           if (mode !== "geneology") { setAreaIsolate(null); return; } // 섹터는 계보 모드 전용 — 격리 판정 스킵
           const gp = fgRef.current?.screen2GraphCoords?.(ev.offsetX, ev.offsetY);
           if (!gp) return;

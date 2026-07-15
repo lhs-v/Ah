@@ -1,36 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { makeTimeToRadius, R_MAX } from "@/graph/view3";
 import { cohortSet, convexHull } from "@/graph/view3";
-
-describe("makeTimeToRadius — 등면적 스케일", () => {
-  it("최소 시점은 중심 근처, 최대 시점은 R_MAX 근처", () => {
-    const counts = new Map([[2013, 2], [2015, 5], [2020, 20]]);
-    const f = makeTimeToRadius(counts);
-    expect(f(2013)).toBeLessThan(f(2020)!);
-    expect(f(2020)).toBeLessThanOrEqual(R_MAX + 1e-6);
-    expect(f(2013)).toBeGreaterThanOrEqual(0);
-  });
-
-  it("논문이 몰린 연대일수록 반지름 증가가 완만하다(면적 비례) — 단조 증가는 유지", () => {
-    const counts = new Map([[2013, 1], [2014, 1], [2015, 100]]);
-    const f = makeTimeToRadius(counts);
-    expect(f(2014)).toBeGreaterThan(f(2013)!);
-    expect(f(2015)).toBeGreaterThan(f(2014)!);
-  });
-
-  it("무날짜(null)는 null을 반환한다", () => {
-    const f = makeTimeToRadius(new Map([[2013, 1]]));
-    expect(f(null)).toBeNull();
-  });
-
-  it("단일 연도 맵·경계값(minY, maxY)을 처리한다", () => {
-    const f = makeTimeToRadius(new Map([[2020, 5]]));
-    // minY=2020, maxY=2021. t<=minY → frac 0 → R_MIN 근처(작은 값). t>=maxY → frac 1 → R_MAX.
-    expect(f(2020)).toBeLessThan(f(2021)!);
-    expect(f(2021)).toBeLessThanOrEqual(R_MAX + 1e-6);
-    expect(f(2020.5)).toBeGreaterThan(f(2020)!); // 연 내부 보간 단조
-  });
-});
 
 describe("cohortSet — 동시대 (±2분기)", () => {
   const nodes = [
@@ -69,7 +38,7 @@ describe("convexHull — 버블 외곽", () => {
   });
 });
 
-import { dimSet, lineageChain } from "@/graph/view3";
+import { lineageChain } from "@/graph/view3";
 
 describe("lineageChain — 다홉 조상/후손", () => {
   // A(2018) → B(2015) → C(2013). 방향 있는 cites만.
@@ -115,22 +84,6 @@ describe("fireLinkKind — 흐름 대시 링크 분류(방향 함정)", () => {
   });
 });
 
-describe("dimSet — k홉 무방향(이관)", () => {
-  const nodes = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "z" }];
-  const links = [
-    { source: "a", target: "b", type: "cites" },
-    { source: "b", target: "c", type: "semantic" },
-  ];
-  it("시드에서 depth 홉 이내만 visible, 시드 없으면 null", () => {
-    expect(dimSet(nodes, links, new Set(), 2)).toBeNull();
-    const s = dimSet(nodes, links, new Set(["a"]), 1)!;
-    expect(s.has("a")).toBe(true);
-    expect(s.has("b")).toBe(true);
-    expect(s.has("c")).toBe(false); // 2홉
-    expect(s.has("z")).toBe(false); // 무연결
-  });
-});
-
 import { laneHue, LANE_HUE } from "@/graph/view3";
 import { LANES } from "@/graph/lanes";
 
@@ -146,33 +99,12 @@ describe("laneHue — 분야 색상", () => {
   });
 });
 
-import { pathPointAt, tickLevels, projectToRing } from "@/graph/view3";
-
-describe("pathPointAt — 호길이 비례 보간 (draw-on 스윕용)", () => {
-  const pts = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }];
-  it("t=0 시작·t=1 끝·t=0.5 중간", () => {
-    expect(pathPointAt(pts, 0)).toEqual({ x: 0, y: 0 });
-    expect(pathPointAt(pts, 1)).toEqual({ x: 10, y: 10 });
-    expect(pathPointAt(pts, 0.5)).toEqual({ x: 10, y: 0 });
-  });
-});
+import { tickLevels } from "@/graph/view3";
 
 describe("tickLevels — 눈금 3층 (§5)", () => {
   it("줌아웃=5년만, 기본=연, 확대=분기", () => {
     expect(tickLevels(0.3)).toMatchObject({ five: true, yearly: false, quarterly: false });
     expect(tickLevels(1.0)).toMatchObject({ five: true, yearly: true, quarterly: false });
     expect(tickLevels(3.0)).toMatchObject({ five: true, yearly: true, quarterly: true });
-  });
-});
-
-describe("projectToRing — 드래그 링 슬라이드 (§5)", () => {
-  it("임의 좌표를 반지름 r 원 위로 투영 (각도 보존)", () => {
-    const p = projectToRing(3, 4, 10); // r=5 방향 유지 → 확대
-    expect(Math.hypot(p.x, p.y)).toBeCloseTo(10);
-    expect(p.x / p.y).toBeCloseTo(3 / 4);
-  });
-  it("원점은 각도 미상 — 12시 방향 폴백", () => {
-    const p = projectToRing(0, 0, 10);
-    expect(Math.hypot(p.x, p.y)).toBeCloseTo(10);
   });
 });
