@@ -18,6 +18,7 @@ import RetryButton from "../retry-button";
 import { PaperMetaLine } from "../ui";
 import LibraryFilters, { type SortKey, type AreaChip } from "../library-filters";
 import LibraryProgress, { ContinueReading } from "../library-progress";
+import LibraryMapStatus from "../library-map-status";
 
 // E-3 §1.10: lane 철거 — 서재 칩·행 색은 내 Area(myAreas). 태스크 없음/미매핑=misc(회색).
 const MISC_AREA = { slug: "misc", name: "기타", hue: "#6b7280" } as const;
@@ -225,6 +226,8 @@ export default async function LibraryPage({
                     ☄
                   </span>
                 )}
+                {/* 지도 상태 컨트롤(F-1 §6.6): active↔shelved 토글·pending_entry 입장(딥링크). Link 내부라 클릭 전파 차단. */}
+                <LibraryMapStatus paperId={p.id} status={p.mapStatus} />
               </div>
               {/* ③ 요약(tldr ?? abstract) 1줄 ellipsis + 우측 ✎N·읽기 % */}
               <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3, minWidth: 0 }}>

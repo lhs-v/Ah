@@ -6,6 +6,7 @@ import { desc } from "drizzle-orm";
 import { db } from "@/db/client";
 import { papers } from "@/db/schema";
 import { loadHomeData } from "./home/home-data";
+import ArrivalCard from "./home/arrival-card";
 import ContinueCard from "./home/continue-card";
 import NextReadCard from "./home/next-read-card";
 import RevisitCard from "./home/revisit-card";
@@ -31,6 +32,8 @@ export default async function Home() {
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem", display: "flex", flexDirection: "column", gap: 16 }}>
+      {/* 도착 라운지(F-1 §6.6): 신규·미완 논문 준비 카드 — pending_entry 있을 때만 최상단(점진 공개). */}
+      <ArrivalCard items={home.pendingEntry} />
       {/* 상단: (이어읽기 + 다음 읽기) | 오늘의 재방문(2열, 좁으면 스택) */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
