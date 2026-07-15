@@ -86,6 +86,8 @@ describe("computeMapStats — 6키 통계 집계 (PGlite)", () => {
       { citingId: p2.id, citedId: p1.id, tier: "load", grade: 2, origin: "local", status: "auto", signals: {} },
       { citingId: p3.id, citedId: p1.id, tier: "nominal", grade: 0, origin: "local", status: "auto", signals: {} },
       { citingId: p4.id, citedId: p3.id, tier: "nominal", grade: 0, origin: "local", status: "auto", signals: {} },
+      // pending(3층 퍼지 회색지대) 1건 — pendingCitations 집계 검증용
+      { citingId: p4.id, citedId: p1.id, tier: "nominal", grade: 0, origin: "local", status: "pending", signals: {} },
     ]);
 
     // paperReception (intent)
@@ -172,5 +174,12 @@ describe("computeMapStats — 6키 통계 집계 (PGlite)", () => {
     const top = stats.stubTop[0];
     expect(top.citedTitle).toBe("Attention Is All You Need");
     expect(top.citers).toBe(3);
+  });
+
+  it("pendingCitations — status='pending' 수 (재검토 인박스 대기)", async () => {
+    const { db } = await seedDb();
+    const stats = await computeMapStats(db);
+    // 시드에 pending 1건(p4→p1) — 나머지는 auto
+    expect(stats.pendingCitations).toBe(1);
   });
 });

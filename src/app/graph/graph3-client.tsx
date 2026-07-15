@@ -209,15 +209,19 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     localStorage.setItem(LAST_VISIT_KEY, String(Date.now()));
   }, []);
 
-  // 단축키 G: 계보만 남기기 토글(Task 6). 입력 필드 포커스 중엔 무시(검색 타이핑 방해 금지).
+  // 단축키 G: 계보만 남기기 토글(Task 6). Esc: 비교 해제(Task 10). Shift: 비교 클릭 추적.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Shift") shiftHeldRef.current = true;
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
       if (e.key === "g" || e.key === "G") { e.preventDefault(); if (modeRef.current === "geneology") setLineageOnly((v) => !v); }
+      if (e.key === "Escape") { setCompareIds(null); } // 비교 해제(§1.9)
     };
+    const onKeyUp = (e: KeyboardEvent) => { if (e.key === "Shift") shiftHeldRef.current = false; };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKeyUp);
+    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("keyup", onKeyUp); };
   }, []);
   const growth = useMemo(() => {
     if (lastVisit === 0) return null;
@@ -510,6 +514,47 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     }
     setReadProgress(m);
   }, [traceOn, graph]);
+
+  // ── 통계 패널(§1.9 Task 10 Step 3): /api/graph/stats 1회 fetch. 우하단 접이식 260px. ──
+  type MapStatsJson = {
+    yearHistogram: Record<string, number>;
+    areaCounts: Record<string, number>;
+    divergenceTop: { paperId: string; title: string; internalCitations: number; worldCitations: number; divergence: number }[];
+    intentProfile: Record<string, number>;
+    generationDepth: Record<string, number>;
+    stubTop: { citedTitle: string | null; citedArxivId: string | null; citers: number }[];
+    pendingCitations: number;
+  };
+  const [stats, setStats] = useState<MapStatsJson | null>(null);
+  const [statsOpen, setStatsOpen] = useState(false);
+  const statsFetchedRef = useRef(false);
+  useEffect(() => {
+    if (!statsOpen || statsFetchedRef.current) return;
+    statsFetchedRef.current = true;
+    let cancelled = false;
+    fetch("/api/graph/stats").then((r) => r.json()).then((d: MapStatsJson) => { if (!cancelled) setStats(d); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [statsOpen]);
+  // 미읽음 %(reading-store 클라 계산): 진행률>0 논문 / 전체 논문. traceOn과 독립(패널 열 때 1회 스캔).
+  const [unreadPct, setUnreadPct] = useState<number | null>(null);
+  useEffect(() => {
+    if (!statsOpen) return;
+    const papers = graph.nodes.filter((n) => n.kind === "paper");
+    let read = 0;
+    for (const n of papers) { const p = loadProgress(n.id); if (p && p.ratio > 0.02) read++; }
+    setUnreadPct(papers.length > 0 ? Math.round(((papers.length - read) / papers.length) * 100) : null);
+  }, [statsOpen, graph]);
+
+  // ── 리플레이(§1.9 Task 10 Step 1): 연도 오름차순 스태거 낙하(총 18s·개별 600ms). fallInRef 재사용. ──
+  const [replaying, setReplaying] = useState(false);
+  const replayHiddenRef = useRef<Set<string>>(new Set()); // 아직 입장 안 한 노드(렌더·간선 억제)
+  const replayEnteredRef = useRef<Set<string>>(new Set()); // 입장 완료 노드(간선 페이드인 판정)
+  const REPLAY_TOTAL_MS = 18000;
+
+  // ── 비교 모드(§1.9 Task 10 Step 2): shift+클릭 2노드. A 금·B 청·공통 조상 백색 링. Esc 해제. ──
+  const [compareIds, setCompareIds] = useState<[string, string] | null>(null);
+  const shiftHeldRef = useRef(false);
+
   // 모드 전환 전이: {start, from} — from은 전이 시작 시 각 노드의 렌더 좌표 스냅샷. 진행 중 상호작용 잠금.
   const modeTransitionRef = useRef<{ start: number; from: Map<string, { x: number; y: number }> } | null>(null);
   const prevModeRef = useRef(mode);
@@ -608,6 +653,82 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     modeTransitionRef.current = { start: performance.now(), from };
   }, [mode, graph, reducedMotion]);
 
+  // 비교(§1.9 Task 10 Step 2): 두 노드의 조상 계보(lineageChain 재사용)와 공통 조상. 상단 요약 배너 소비.
+  //   A 계보=금·B 계보=청·공통 조상=백색 링·나머지 감쇠. self 포함해 계보 집합 구성.
+  const compare = useMemo(() => {
+    if (!compareIds) return null;
+    const [aId, bId] = compareIds;
+    const loadLinks = graph.links.filter((l) => l.type === "cites" && l.tier === "load");
+    const ancOf = (id: string) => new Set<string>([id, ...lineageChain(id, loadLinks, "ancestors", 6).flat()]);
+    const aSet = ancOf(aId), bSet = ancOf(bId);
+    const common = new Set<string>();
+    for (const id of aSet) if (bSet.has(id) && id !== aId && id !== bId) common.add(id);
+    const titleOf = new Map(graph.nodes.map((n) => [n.id, n.title]));
+    const commonTitles = [...common].map((id) => titleOf.get(id) ?? "?").slice(0, 6);
+    return { aId, bId, aSet, bSet, common, commonTitles, aTitle: titleOf.get(aId) ?? "?", bTitle: titleOf.get(bId) ?? "?" };
+  }, [compareIds, graph]);
+
+  // 카드 확장 데이터(§1.9 Task 10 Step 4): 선택 노드의 구현 형제·성격비·세대 깊이·코드/모델 — G2Node+stats에서 prop.
+  //   카드가 fetch하지 않게 여기서 계산해 넘긴다. stats 미로드면 성격/세대는 undefined(카드가 생략).
+  const cardExtra = useMemo(() => {
+    if (!selected) return null;
+    // 구현 형제: repoKeys 교집합이 있는 다른 논문 수(같은 레포를 구현으로 공유).
+    const myRepos = new Set(selected.repoKeys);
+    let siblings = 0;
+    if (myRepos.size > 0) {
+      for (const n of graph.nodes) {
+        if (n.kind !== "paper" || n.id === selected.id) continue;
+        if (n.repoKeys.some((k) => myRepos.has(k))) siblings++;
+      }
+    }
+    const intent = stats?.intentProfile?.[selected.id]; // methodology 비율 0~1
+    const genDepth = stats?.generationDepth?.[selected.id]; // 발행연도 − median(citedYear)
+    const modelCount = selected.artifactKinds.filter((k) => k === "model").length; // 종류 집계라 0/1
+    return {
+      implSiblings: siblings,
+      intentPct: intent != null ? Math.round(intent * 100) : null,
+      generationDepth: genDepth != null ? genDepth : null,
+      officialRepoStars: selected.hasOfficialRepo ? selected.officialRepoStars : null,
+      hasModel: selected.artifactKinds.includes("model"),
+      modelCount,
+    };
+  }, [selected, graph, stats]);
+
+  // 리플레이 실행(§1.9 Task 10 Step 1): replaying 켜지면 전 노드 숨김→연도 오름차순 스태거 낙하(총 18s·개별 600ms).
+  //   각 노드의 fallInRef 시작 시각을 순번×간격으로 예약. 간선은 양끝 입장 후 페이드인(replayEnteredRef 판정).
+  //   종료(전체 입장)·스킵(클릭)·언마운트 시 복원. reducedMotion이면 즉시 전체 표시(연출 스킵).
+  useEffect(() => {
+    if (!replaying) return;
+    if (reducedMotion) { setReplaying(false); return; }
+    const papers = (graph.nodes.filter((n) => n.t != null) as G2Node[]).slice().sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
+    const undated = graph.nodes.filter((n) => n.t == null);
+    const order = [...papers, ...undated];
+    replayHiddenRef.current = new Set(order.map((n) => n.id));
+    replayEnteredRef.current = new Set();
+    fallInRef.current.clear();
+    const start = performance.now();
+    const step = order.length > 1 ? (REPLAY_TOTAL_MS - FALL_IN_MS) / (order.length - 1) : 0;
+    const timers: number[] = [];
+    order.forEach((n, i) => {
+      const t = window.setTimeout(() => {
+        replayHiddenRef.current.delete(n.id);
+        replayEnteredRef.current.add(n.id);
+        fallInRef.current.set(n.id, performance.now());
+      }, i * step);
+      timers.push(t);
+    });
+    // 종료: 마지막 낙하 완료 후 상태 복원.
+    const done = window.setTimeout(() => setReplaying(false), (order.length - 1) * step + FALL_IN_MS + 100);
+    timers.push(done);
+    void start;
+    return () => {
+      for (const t of timers) window.clearTimeout(t);
+      replayHiddenRef.current.clear();
+      replayEnteredRef.current.clear();
+      fallInRef.current.clear();
+    };
+  }, [replaying, graph, reducedMotion]);
+
   // 회전 3층 상태(캔버스 콜백 전용 ref — 리렌더 없이 프레임에서 누적).
   const bgRotRef = useRef(0);          // 배경·코어 회전각(누적)
   const sceneRotRef = useRef(0);       // 장면 회전각(누적)
@@ -683,7 +804,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       const now = performance.now();
       const igniting = !!selected && firePhaseRef.current < 1;
       // (d) 지평선 전이(Task 7·8)·모드 전이(Task 9): 흡수/방출·재정규화·낙하 입장·모드 lerp 진행 중 — 16ms 상향(매끄러움).
-      const transitioning = horizonTransitionRef.current != null || fallInRef.current.size > 0 || modeTransitionRef.current != null;
+      const transitioning = horizonTransitionRef.current != null || fallInRef.current.size > 0 || modeTransitionRef.current != null || replaying;
       // (a) 장면 회전: 현재 각속도가 유의미하거나(감속 잔류 포함), 유휴 8s+포인터 밖이라 곧 램프될 조건.
       const wantMoving = !pointerInsideRef.current && now - lastPointerMsRef.current >= SCENE_IDLE_MS;
       const rotating = Math.abs(sceneVelRef.current) > 1e-9 || wantMoving;
@@ -696,7 +817,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     };
     id = window.setTimeout(loop, 50);
     return () => window.clearTimeout(id);
-  }, [reducedMotion, selected]);
+  }, [reducedMotion, selected, replaying]);
 
   // §3.4 외부 진입 점화: /graph?focus=<id>로 진입 시 해당 노드를 선택(setSelected)하고 화면 중앙에 위치시킨다.
   // 타이밍 전략: 시뮬레이션 수렴 전엔 노드 x/y가 미확정이므로 즉시 centerAt이 불가하다.
@@ -1067,6 +1188,31 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         >
           내 흔적{traceOn ? " ·켜짐" : ""}
         </button>
+        {/* 리플레이 ▶(§1.9 Task 10): 연도 오름차순 스태거 낙하(18s). 클릭=스킵. */}
+        <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
+          <button
+            onClick={() => { markPointer(); setReplaying((v) => !v); }}
+            style={{
+              ...btn, flex: 1,
+              background: replaying ? "#123a38" : btn.background,
+              border: `1px solid ${replaying ? "var(--accent-teal)" : "#2a3358"}`,
+              color: replaying ? "var(--accent-teal)" : btn.color,
+            }}
+          >
+            {replaying ? "■ 리플레이 중지" : "▶ 리플레이"}
+          </button>
+          <button
+            onClick={() => setStatsOpen((v) => !v)}
+            style={{
+              ...btn, flex: 1,
+              background: statsOpen ? "#1e2a52" : btn.background,
+              border: `1px solid ${statsOpen ? "var(--accent-teal)" : "#2a3358"}`,
+              color: statsOpen ? "var(--accent-teal)" : btn.color,
+            }}
+          >
+            통계
+          </button>
+        </div>
         {/* 계보만 남기기(§1.4·Task 6): 점화 중 계보 밖 노드 수축. 단축키 G. 활성 시 청록 토큰 강조. 계보 모드 전용. */}
         {mode === "geneology" && (
         <button
@@ -1490,6 +1636,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         linkCanvasObject={(l: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
           const src = l.source, tgt = l.target;
           if (!src || !tgt || src.x == null || src.y == null || tgt.x == null || tgt.y == null) return;
+          // 리플레이(§1.9): 간선은 양끝 노드가 모두 입장한 뒤에만 그린다(입장 순서대로 그물이 자란다).
+          if (replaying && (replayHiddenRef.current.has(src.id) || replayHiddenRef.current.has(tgt.id))) return;
           // 간선 접점(§1.7 Task 7 Step 4): target이 코어에 흡수(은닉)됐으면 코어 표면까지만 그리고 접점 글로우.
           //   source도 은닉이면 간선 자체 생략(양끝 코어 안). t 좌표를 코어 표면점으로 대체해 아래 LOD 렌더에 태운다.
           const hidden = absorbedHiddenRef.current;
@@ -1582,6 +1730,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           // 개념 노드는 버블(볼록 껍질)로 표현 — 점으로 그리지 않음 (스펙 §3)
           if (n.kind === "concept") return;
           if (absorbedHiddenRef.current.has(n.id)) return; // 흡수(코어 안) 노드는 비표시(§1.7)
+          if (replaying && replayHiddenRef.current.has(n.id)) return; // 리플레이: 아직 입장 안 한 노드 비표시(§1.9)
           const x = n.x ?? 0, y = n.y ?? 0;
           // 스텁(§1.7 Task 8 Step 3): 윤곽원(1.5px·채움 없음)·muted 라벨. 배치는 Task 5의 스텁 배치(layout.pos) 유지.
           if (n.kind === "stub") {
@@ -1617,7 +1766,16 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           let ringDecay = 1; // §4 세대 감쇠 배율(발광에도 곱) — 선택·코호트는 1
           let nodeDepth = 0; // §4 세대(선택=0, anc/desc는 깊이) — 라벨 깊이 제한에 소비
           if (nodeDim(n.id)) alpha = 0.12; // 도구 디밍(fire 아닐 때만)
-          if (fire) {
+          // 비교 모드(§1.9 Task 10 Step 2): A 계보=금·B 계보=청·공통 조상=백색 링·나머지 감쇠. fire보다 우선.
+          if (compare) {
+            const inA = compare.aSet.has(n.id), inB = compare.bSet.has(n.id), isCommon = compare.common.has(n.id);
+            if (isCommon) { alpha = 1; ringColor = "#ffffff"; ringAlpha = 1; }
+            else if (n.id === compare.aId || n.id === compare.bId) { alpha = 1; ringColor = n.id === compare.aId ? C.anc : C.desc; ringAlpha = 1; r *= 1.15; }
+            else if (inA && inB) { alpha = 1; ringColor = "#ffffff"; ringAlpha = 0.8; } // 양 계보 공유(비조상)
+            else if (inA) { alpha = natural; ringColor = C.anc; ringAlpha = 0.7; }
+            else if (inB) { alpha = natural; ringColor = C.desc; ringAlpha = 0.7; }
+            else alpha = 0.1; // 계보 밖 감쇠
+          } else if (fire) {
             // 1악장: 비관련 먼저 디밍, 선택 노드 살짝 커짐. 2~4악장: 조상·후손·동시대 순차 등장.
             // §4 세대 시차: 각 노드의 링 점등을 자기 세대 창에 동기 — start_g = T + (깊이-1)·GEN_STEP.
             // 잉크(링크 progress)와 같은 시점에 켜져 "번지는" 서사. drawEraBand(집계)만 기존 T_ANC/T_DESC 게이트 유지.
@@ -1739,7 +1897,19 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         onNodeClick={(n: G2Node & { x?: number; y?: number }) => {
           if (absorbedHiddenRef.current.has(n.id)) return;
           if (interactionLockedRef.current) return; // 모드 전이 중 상호작용 잠금(§1.6)
+          if (replaying) { setReplaying(false); return; } // 리플레이 중 클릭 = 스킵(§1.9)
           markPointer();
+          // 비교(§1.9 Task 10): shift+클릭으로 2노드 선택. 실물 논문만(스텁·개념 제외).
+          //   pair[0]===pair[1] = "A만 선택(B 대기)" 표식. 둘째 클릭이 다른 노드면 B 확정, 같으면 무시.
+          if (shiftHeldRef.current && n.kind === "paper") {
+            setCompareIds((cur) => {
+              if (!cur || cur[0] !== cur[1]) return [n.id, n.id]; // 신규 A(또는 완결 쌍 리셋 후 A)
+              if (n.id === cur[0]) return cur; // 같은 노드 재클릭 무시
+              return [cur[0], n.id]; // B 확정
+            });
+            setSelected(null); // 비교 중엔 계보 카드 대신 상단 배너
+            return;
+          }
           // 스텁(§1.7 Task 8): 카드 대신 간이 팝오버(제목·"코퍼스 밖"·[+수집]). 화면 좌표에 앵커.
           if (n.kind === "stub") {
             const sc = fgRef.current?.graph2ScreenCoords?.(n.x ?? 0, n.y ?? 0);
@@ -1889,7 +2059,191 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           </div>
         );
       })()}
-      <LineageCard node={selected} onClose={() => setSelected(null)} />
+      {/* 비교 요약 배너(§1.9 Task 10 Step 2): 상단 중앙. 공통 조상 N편 + 제목. 카드 대신 표시. Esc 해제. */}
+      {compare && (
+        <div
+          style={{
+            position: "absolute", zIndex: 5, left: "50%", top: 8, transform: "translateX(-50%)",
+            background: "rgba(12,16,32,0.96)", color: "var(--text)", padding: "8px 14px",
+            borderRadius: 8, border: "1px solid var(--border)", fontSize: 12, maxWidth: "min(680px, 92vw)",
+          }}
+        >
+          <span style={{ color: C.anc }}>● {compare.aTitle}</span>
+          <span style={{ opacity: 0.5, margin: "0 6px" }}>vs</span>
+          {compare.aId !== compare.bId ? (
+            <span style={{ color: C.desc }}>● {compare.bTitle}</span>
+          ) : (
+            <span style={{ opacity: 0.6 }}>B를 shift+클릭</span>
+          )}
+          {compare.aId !== compare.bId && (
+            <span style={{ marginLeft: 10 }}>
+              — 공통 조상 <strong>{compare.common.size}</strong>편
+              {compare.commonTitles.length > 0 && (
+                <span style={{ opacity: 0.7 }}>: {compare.commonTitles.join(" · ")}</span>
+              )}
+            </span>
+          )}
+          <button onClick={() => setCompareIds(null)} style={{ ...btn, marginLeft: 10, padding: "2px 8px", minHeight: 24 }}>Esc 해제</button>
+        </div>
+      )}
+      {/* 통계 패널(§1.9 Task 10 Step 3): 우하단 접이식 260px. 기존 패널 다크 토큰 문법. */}
+      {statsOpen && (
+        <StatsPanel
+          stats={stats}
+          unreadPct={unreadPct}
+          onClose={() => setStatsOpen(false)}
+          onStubClick={(arxivId) => {
+            // 스텁 Top5 클릭 → 해당 스텁 노드로 centerAt(있으면). 스텁 id = "stub:{arxivId}".
+            const node = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((n) => n.id === `stub:${arxivId}`);
+            if (node && node.x != null && node.y != null) { fgRef.current?.centerAt(node.x, node.y, 800); fgRef.current?.zoom(1.8, 800); }
+          }}
+        />
+      )}
+      {/* 계보 카드: 비교 중엔 배너가 대신하므로 숨김(§1.9). 확장 데이터는 cardExtra prop으로 주입(카드 fetch 금지). */}
+      <LineageCard node={compare ? null : selected} extra={cardExtra} onClose={() => setSelected(null)} />
+    </div>
+  );
+}
+
+// ── 통계 패널 컴포넌트(§1.9 Task 10 Step 3): 미니 캔버스 히스토그램·도넛을 자체 ref로 그린다. ──
+function StatsPanel({
+  stats, unreadPct, onClose, onStubClick,
+}: {
+  stats: {
+    yearHistogram: Record<string, number>;
+    areaCounts: Record<string, number>;
+    divergenceTop: { paperId: string; title: string; internalCitations: number; worldCitations: number; divergence: number }[];
+    stubTop: { citedTitle: string | null; citedArxivId: string | null; citers: number }[];
+    pendingCitations: number;
+  } | null;
+  unreadPct: number | null;
+  onClose: () => void;
+  onStubClick: (arxivId: string) => void;
+}) {
+  const histRef = useRef<HTMLCanvasElement | null>(null);
+  const donutRef = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    if (!stats) return;
+    // 연도 미니 히스토그램(24px 높이): 연도별 카운트 막대.
+    const hc = histRef.current;
+    if (hc) {
+      const ctx = hc.getContext("2d");
+      if (ctx) {
+        const W = hc.width, H = hc.height;
+        ctx.clearRect(0, 0, W, H);
+        const years = Object.keys(stats.yearHistogram).map(Number).sort((a, b) => a - b);
+        const max = Math.max(1, ...years.map((y) => stats.yearHistogram[y]));
+        const bw = years.length > 0 ? W / years.length : W;
+        years.forEach((y, i) => {
+          const h = (stats.yearHistogram[y] / max) * (H - 2);
+          ctx.fillStyle = "#4ececb";
+          ctx.globalAlpha = 0.75;
+          ctx.fillRect(i * bw, H - h, Math.max(1, bw - 1), h);
+        });
+        ctx.globalAlpha = 1;
+      }
+    }
+    // Area 도넛: areaCounts 비례 아크.
+    const dc = donutRef.current;
+    if (dc) {
+      const ctx = dc.getContext("2d");
+      if (ctx) {
+        const W = dc.width, H = dc.height, cx = W / 2, cy = H / 2, rOut = Math.min(W, H) / 2 - 2, rIn = rOut * 0.58;
+        ctx.clearRect(0, 0, W, H);
+        const entries = Object.entries(stats.areaCounts);
+        const total = entries.reduce((s, [, n]) => s + n, 0) || 1;
+        const palette = ["#5b8cff", "#5ecb8a", "#f2994a", "#b07cff", "#e07aa8", "#8a9bb5", "#6b7280"];
+        let a0 = -Math.PI / 2;
+        entries.forEach(([, n], i) => {
+          const a1 = a0 + (n / total) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.arc(cx, cy, rOut, a0, a1);
+          ctx.closePath();
+          ctx.fillStyle = palette[i % palette.length];
+          ctx.globalAlpha = 0.85;
+          ctx.fill();
+          a0 = a1;
+        });
+        // 도넛 구멍
+        ctx.globalCompositeOperation = "destination-out";
+        ctx.beginPath();
+        ctx.arc(cx, cy, rIn, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalCompositeOperation = "source-over";
+        ctx.globalAlpha = 1;
+      }
+    }
+  }, [stats]);
+
+  const btn = { background: "#12193a", color: "#cbd2ea", border: "1px solid #2a3358", borderRadius: 6, padding: "4px 8px", fontSize: 11, cursor: "pointer" };
+  return (
+    <div
+      style={{
+        position: "absolute", zIndex: 5, right: 8, bottom: 8, width: 260, maxWidth: "calc(100vw - 32px)",
+        maxHeight: "70vh", overflowY: "auto", background: "rgba(12,16,32,0.96)", color: "var(--text)",
+        padding: 12, borderRadius: 8, border: "1px solid var(--border)", fontSize: 12,
+      }}
+    >
+      <button onClick={onClose} style={{ float: "right", background: "none", border: "none", color: "var(--muted)", fontSize: 18, cursor: "pointer", lineHeight: 1 }}>×</button>
+      <strong style={{ fontSize: 13 }}>지도 통계</strong>
+      {!stats ? (
+        <p style={{ opacity: 0.5, marginTop: 8 }}>불러오는 중…</p>
+      ) : (
+        <>
+          <div style={{ marginTop: 10, color: "var(--muted)", fontSize: 11 }}>연도 분포</div>
+          <canvas ref={histRef} width={236} height={24} style={{ width: "100%", height: 24, display: "block", marginTop: 2 }} />
+          <div style={{ display: "flex", gap: 12, marginTop: 10, alignItems: "center" }}>
+            <div>
+              <div style={{ color: "var(--muted)", fontSize: 11 }}>분야 구성</div>
+              <canvas ref={donutRef} width={72} height={72} style={{ width: 72, height: 72, marginTop: 2 }} />
+            </div>
+            <div style={{ flex: 1 }}>
+              {unreadPct != null && (
+                <div style={{ marginBottom: 6 }}>
+                  <span style={{ fontSize: 18, fontWeight: 700 }}>{unreadPct}%</span>
+                  <span style={{ color: "var(--muted)", fontSize: 11 }}> 미읽음</span>
+                </div>
+              )}
+              <div>
+                <span style={{ fontSize: 15, fontWeight: 700, color: "var(--accent-gold)" }}>{stats.pendingCitations}</span>
+                <span style={{ color: "var(--muted)", fontSize: 11 }}> 재검토 대기</span>
+              </div>
+            </div>
+          </div>
+          {/* 스텁 Top5(클릭 → centerAt) */}
+          {stats.stubTop.length > 0 && (
+            <>
+              <div style={{ marginTop: 10, color: "var(--muted)", fontSize: 11 }}>미보유 상위(스텁)</div>
+              {stats.stubTop.slice(0, 5).map((s, i) => (
+                <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 6, marginTop: 3 }}>
+                  <button
+                    onClick={() => s.citedArxivId && onStubClick(s.citedArxivId)}
+                    disabled={!s.citedArxivId}
+                    style={{ ...btn, flex: 1, textAlign: "left", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", cursor: s.citedArxivId ? "pointer" : "default" }}
+                    title={s.citedTitle ?? s.citedArxivId ?? ""}
+                  >
+                    {s.citedTitle ?? s.citedArxivId ?? "?"}
+                  </button>
+                  <span style={{ color: "var(--muted)", fontSize: 11, alignSelf: "center" }}>{s.citers}</span>
+                </div>
+              ))}
+            </>
+          )}
+          {/* 괴리 Top3: 서재가 세계보다 높게 보는 논문 */}
+          {stats.divergenceTop.length > 0 && (
+            <>
+              <div style={{ marginTop: 10, color: "var(--muted)", fontSize: 11 }}>중심성 괴리 — 서재는 세계보다 이 논문을 높게 봄</div>
+              {stats.divergenceTop.slice(0, 3).map((d, i) => (
+                <div key={i} style={{ marginTop: 3, fontSize: 11 }}>
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "inline-block", maxWidth: "70%", verticalAlign: "bottom" }} title={d.title}>{d.title}</span>
+                  <span style={{ color: "var(--muted)" }}> · 괴리 {Math.round(d.divergence)}</span>
+                </div>
+              ))}
+            </>
+          )}
+        </>
+      )}
     </div>
   );
 }

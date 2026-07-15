@@ -6,11 +6,24 @@ import { TierBadge } from "@/app/ui";
 type Item = { id: string; title: string; publicationDate: string | null; intent: string | null; insight: string | null; tier: "load" | "nominal" | null; grade: number; influential: boolean; mentionCount: number; sections: string[] };
 type Lineage = { ancestors: Item[]; descendants: Item[]; wikiSlug: string | null };
 
+/** L2 카드 확장 데이터(E-2 §1.9 Task 10 Step 4) — 부모(graph3-client)가 G2Node+stats에서 계산해 주입.
+ *  카드는 이 값을 표시만 한다(자체 fetch 금지). null 필드는 렌더 생략. */
+export type CardExtra = {
+  implSiblings: number;         // 구현 형제(repoKeys 교집합) 편수
+  intentPct: number | null;     // 성격비(methodology %) — stats 미로드면 null
+  generationDepth: number | null; // 세대 깊이(발행연도 − median citedYear) — null이면 생략
+  officialRepoStars: number | null; // 공식 레포 스타(없으면 null)
+  hasModel: boolean;
+  modelCount: number;
+};
+
 export function LineageCard({
   node,
+  extra,
   onClose,
 }: {
   node: { id: string; title: string; lane: string } | null;
+  extra?: CardExtra | null;
   onClose: () => void;
 }) {
   const [lineage, setLineage] = useState<Lineage | null>(null);
@@ -70,6 +83,26 @@ export function LineageCard({
           <span style={{ color: "var(--accent-teal)", fontSize: 13, opacity: 0.4 }}>위키 미생성</span>
         )}
       </div>
+      {/* 카드 확장(§1.9 Task 10 Step 4): 구현 형제·성격비·세대 깊이·코드★·모델 — prop 주입값 표시(fetch 없음). */}
+      {extra && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "0 0 14px", fontSize: 11 }}>
+          {extra.implSiblings > 0 && (
+            <span style={{ color: "var(--muted)", border: "1px solid var(--border)", borderRadius: 8, padding: "1px 6px" }}>구현 형제 {extra.implSiblings}편</span>
+          )}
+          {extra.intentPct != null && (
+            <span style={{ color: "var(--muted)", border: "1px solid var(--border)", borderRadius: 8, padding: "1px 6px" }}>성격: 방법 {extra.intentPct}%</span>
+          )}
+          {extra.generationDepth != null && (
+            <span style={{ color: "var(--muted)", border: "1px solid var(--border)", borderRadius: 8, padding: "1px 6px" }}>세대 깊이 +{extra.generationDepth.toFixed(1)}y</span>
+          )}
+          {extra.officialRepoStars != null && (
+            <span style={{ color: "var(--accent-gold)", border: "1px solid #6a5a2a", borderRadius: 8, padding: "1px 6px" }}>코드 ★{extra.officialRepoStars >= 1000 ? `${(extra.officialRepoStars / 1000).toFixed(1)}k` : extra.officialRepoStars}</span>
+          )}
+          {extra.hasModel && (
+            <span style={{ color: "#f2994a", border: "1px solid #6a4a2a", borderRadius: 8, padding: "1px 6px" }}>모델 {extra.modelCount || "○"}</span>
+          )}
+        </div>
+      )}
       {error ? (
         <p style={{ opacity: 0.6, color: "#e88" }}>계보를 불러오지 못했습니다.</p>
       ) : !lineage ? (

@@ -15,5 +15,6 @@ export async function GET() {
     intentProfile: Object.fromEntries(stats.intentProfile),
     generationDepth: Object.fromEntries(stats.generationDepth),
     stubTop: stats.stubTop,
+    pendingCitations: stats.pendingCitations,
   });
 }

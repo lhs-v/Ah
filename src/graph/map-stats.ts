@@ -51,6 +51,7 @@ export type MapStats = {
   intentProfile: Map<string, number>; // paperId → methodology 비율
   generationDepth: Map<string, number>; // paperId → 발행연도 − median(citedYear)
   stubTop: StubEntry[];
+  pendingCitations: number; // 3층 퍼지 인박스 대기(needsLlm 잔량 — 재검토 큐, §1.9)
 };
 
 // ---------------------------------------------------------------------------
@@ -236,5 +237,9 @@ export async function computeMapStats(db: Db): Promise<MapStats> {
     .sort((a, b) => b.citers - a.citers)
     .slice(0, 10);
 
-  return { yearHistogram, areaCounts, divergenceTop, intentProfile, generationDepth, stubTop };
+  // ── pendingCitations (재검토 인박스 대기 = needsLlm 잔량) ──
+  //   citations.status === "pending"(3층 퍼지 회색지대) 수. 전량 로드된 citationRows에서 집계.
+  const pendingCitations = citationRows.filter((c) => c.status === "pending").length;
+
+  return { yearHistogram, areaCounts, divergenceTop, intentProfile, generationDepth, stubTop, pendingCitations };
 }
