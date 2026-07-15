@@ -115,6 +115,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   const dragIdRef = useRef<string | null>(null);
   // §3.4 외부 진입 점화 가드: 최초 1회만 점화 — 이후 사용자 조작(클릭·선택 변경)을 방해하지 않는다.
   const focusFiredRef = useRef(false);
+  // E-3 §Task 10 ?task= 격리·센터링 가드: 최초 1회(렌즈 "지도에서 이 섹터" 왕복).
+  const taskFiredRef = useRef(false);
 
   // 전역 도구 상태
   const [query, setQuery] = useState("");
@@ -430,6 +432,16 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   const [mode, setMode] = useState<"geneology" | "cluster" | "actor" | "concept">("geneology");
   const modeRef = useRef(mode); // 키 핸들러 등 이벤트 클로저에서 최신 모드 참조(스테일 방지)
   modeRef.current = mode;
+
+  // ?mode= 딥링크 시딩(E-3 §Task 10): 렌즈 왕복 진입 시 초기 모드 복원. 마운트 후 1회(?h= 패턴 대칭).
+  //   조합 순서 mode→task→focus 중 첫 단계 — task 격리는 geneology 전제라 concept/cluster/actor만 반영한다.
+  const modeSeededRef = useRef(false);
+  useEffect(() => {
+    if (modeSeededRef.current) return;
+    modeSeededRef.current = true;
+    const m = new URLSearchParams(window.location.search).get("mode");
+    if (m === "concept" || m === "cluster" || m === "actor") setMode(m);
+  }, []);
   // 내 흔적 오버레이(§1.6 Step 4): reading-store 진행률 테두리 호+highlightCount 글로우. 전 모드 공통.
   const [traceOn, setTraceOn] = useState(false);
   // 읽기 진행률 맵(paperId→ratio 0~1). traceOn 켤 때 localStorage 1회 스캔(reading-store 클라 계산).
@@ -779,6 +791,42 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     }, 200);
     return () => clearInterval(poll);
   }, [fgReady, initialFocusId, graph]);
+
+  // §Task 10 ?task= 딥링크: /graph?task=<slug>로 진입 시 해당 Task 소섹터로 centerAt + 그 태스크의 내 Area 격리 on.
+  //   조합 순서 mode→task→focus: task 격리는 geneology 전제(§1.5)라, task 진입은 geneology로 되돌린다(mode 시딩 위에 얹음).
+  //   센터링 = 그 태스크 소속 노드들의 실좌표 중심(회전·전이 반영). focus 폴링과 동형(좌표 대기).
+  useEffect(() => {
+    if (!fgReady || taskFiredRef.current) return;
+    const taskSlug = new URLSearchParams(window.location.search).get("task");
+    if (!taskSlug) return;
+    const sector = layout.tasks.get(taskSlug);
+    if (!sector) { taskFiredRef.current = true; return; } // 소섹터 없음(내 논문 0) — 조용히 소진
+    taskFiredRef.current = true;
+    // geneology + 해당 Area 격리(섹터·격리는 계보 모드 전용).
+    setMode("geneology");
+    setAreaIsolate(sector.areaName);
+    // 이 태스크 소속 노드(primaryTaskSlug 일치) 실좌표 중심으로 centerAt — 좌표 대기 폴(focus와 동일 관례).
+    const members = (graph.nodes as (G2Node & { x?: number; y?: number })[]).filter(
+      (n) => n.kind === "paper" && (n.primaryTaskSlug ?? MISC_TASK) === taskSlug,
+    );
+    if (members.length === 0) return;
+    let attempts = 0;
+    const maxAttempts = 10; // 200ms × 10 = 최대 2s
+    const poll = setInterval(() => {
+      attempts++;
+      const placed = members.filter((n) => n.x != null && n.y != null);
+      if (placed.length > 0) {
+        clearInterval(poll);
+        const cx = placed.reduce((s, n) => s + (n.x as number), 0) / placed.length;
+        const cy = placed.reduce((s, n) => s + (n.y as number), 0) / placed.length;
+        fgRef.current?.centerAt(cx, cy, 800);
+        fgRef.current?.zoom(1.6, 800);
+      } else if (attempts >= maxAttempts) {
+        clearInterval(poll); // 2s 초과 — 조용히 포기(격리만 적용된 상태)
+      }
+    }, 200);
+    return () => clearInterval(poll);
+  }, [fgReady, layout, graph]);
 
   // 검색 매치(§4 고도화): matchNodes 순수 함수로 직접 매치 집합(k-홉 없음). 매치 노드만 선명·나머지 dimSet 문법 감쇠.
   //   매치 대상 = 제목·별칭·org(들)·primaryTaskSlug·CWC areaName·내 Area(myAreaName)·methodSlugs(matchNodes가 단일 지점). 빈 질의는 null(디밍 미적용).
