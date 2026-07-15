@@ -388,3 +388,21 @@ export const classifyInbox = pgTable("classify_inbox", {
   status: text("status", { enum: ["pending", "approved", "rejected"] }).notNull().default("pending"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+// ── E-4 §5 — 주목 교차 캐시(가드레일 §6.5 예외 1테이블) ──────────────────────
+// 내 highlights.text ↔ 세상 문장(paperReception ∪ citation_mentions)의 근접 매칭 결과.
+// 가드레일 예외 사유: 리더 "세상의 밑줄" 토글이 매 렌더 수천 쌍을 계산하기엔 무거워 논문 스코프 캐시
+// 1개를 허용한다. 원문은 저장하지 않고 refId로 참조만(source가 reception|mention 구분). highlights가
+// 바뀐 논문만 lazy 재계산(ensureCrossFor — 전량 교체). 논문 삭제 시 cascade.
+export const attentionCross = pgTable("attention_cross", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+  highlightId: uuid("highlight_id").notNull().references(() => highlights.id, { onDelete: "cascade" }),
+  source: text("source", { enum: ["reception", "mention"] }).notNull(),
+  refId: text("ref_id").notNull(), // reception.id 또는 mention 합성 키(citedId:ord) — 원문 참조
+  score: doublePrecision("score").notNull(),
+  // 신선도 판정용 — 이 캐시를 만든 시점의 논문 하이라이트 총수(무매치 하이라이트 포함).
+  // createdAt 타임스탬프 동률(같은 ms 추가)이 add/delete를 놓치는 회귀를 count 비교가 막는다.
+  hlCount: integer("hl_count").notNull().default(0),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});

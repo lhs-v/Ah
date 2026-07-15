@@ -11,6 +11,7 @@ import { ReferencesTab } from "./references-tab";
 import { RelationsTab } from "./relations-tab";
 import { loadRelations } from "@/citations/relations-view";
 import { loadPaperHubData } from "./paper-hub-data";
+import { ensureCrossFor, crossHitsByHighlight, receptionTexts, type CrossHit } from "@/insights/cross-attention";
 import { HubThumbnail } from "./hub-thumbnail";
 import { OverviewResources } from "./overview-resources";
 import { MetricStrip } from "../../ui";
@@ -49,6 +50,20 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   }));
   // 관계 탭(유래·파급 Top5+문맥·미니 계보) — Task 7.
   const relations = await loadRelations(db, id).catch(() => ({ origins: [], impacts: [] }));
+
+  // 주목 교차(E-4 §5) — 허브 로드 시 lazy 재계산 후 highlightId별 세상 문장 조회. 실패는 조용히 빈 맵
+  // (인사이트는 부가 — 본문·탭 회귀를 막는다). 클라 직렬화 위해 Map → Record 변환.
+  const crossByHighlight: Record<string, CrossHit[]> = {};
+  let worldSentences: string[] = [];
+  try {
+    await ensureCrossFor(db, id);
+    const crossMap = await crossHitsByHighlight(db, id);
+    for (const [hlId, hits] of crossMap) crossByHighlight[hlId] = hits;
+    // "세상의 밑줄" 토글용 reception 문장(리더 툴바 off 기본 — 켤 때만 국소화).
+    worldSentences = await receptionTexts(db, id);
+  } catch {
+    // 인사이트 실패는 무시(본문·탭은 계속)
+  }
 
   // 히어로 메타 파생 — 홈과 동일 문법: 1저자 · 연도 · venue · org
   const first = authorRows[0] ?? null;
@@ -120,6 +135,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
           paperTitle={paper.title ?? null}
           initialHighlights={highlightItems}
           initialAnswers={answerItems}
+          worldSentences={worldSentences}
           tabs={
             <PaperTabs
               referenceCount={refs.length}
@@ -265,7 +281,8 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
               highlights={
                 // 신 모델(색점·문장·메모·페이지) 목록. 항목 클릭 → 리더 셸이 펼침 + scrollToPage
                 // (상태를 셸이 소유). 목록은 서버 초기 스냅샷(카드/도색은 셸 내부 소유).
-                <HighlightJumpList items={highlightItems} />
+                // crossByHighlight: 주목 교차(세상의 인용 근접) — 행 배지+팝오버(E-4 §5).
+                <HighlightJumpList items={highlightItems} crossByHighlight={crossByHighlight} />
               }
             />
           }

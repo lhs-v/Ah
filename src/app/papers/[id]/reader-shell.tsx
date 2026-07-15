@@ -28,6 +28,7 @@ import AnnotationLayer, {
 } from "./annotation-layer";
 import CollapsibleViewer, { VIEWER_COLLAPSED_KEY } from "./collapsible-viewer";
 import ReaderRails from "./reader-rails";
+import { WorldUnderlineLayer } from "./world-underline-layer";
 import { saveProgress } from "@/viewer/reading-store";
 
 // PDF 다크 필터 산식(참조 comfort.js .theme-dark 캔버스 필터) — 흰 배경 반전 + 색상 회전으로
@@ -91,6 +92,8 @@ export default function ReaderSplit({
   paperTitle: string | null;
   initialHighlights: HighlightRow[];
   initialAnswers: AnswerRow[];
+  // "세상의 밑줄" 토글용 세상 문장(reception.text) — 서버가 로드, 셸이 레이어에 전달(E-4 §5).
+  worldSentences: string[];
 }) {
   const { paperId, paperTitle } = shellProps;
   const [collapsed, setCollapsed] = useState<boolean>(() => {
@@ -251,6 +254,7 @@ function ReaderShell({
   paperTitle,
   initialHighlights,
   initialAnswers,
+  worldSentences,
   collapsed,
   setCollapsed,
   onHighlightsChange,
@@ -260,6 +264,7 @@ function ReaderShell({
   paperTitle: string | null;
   initialHighlights: HighlightRow[];
   initialAnswers: AnswerRow[];
+  worldSentences: string[];
   // 접힘은 상위 ReaderSplit이 소유(분할 컬럼 폭을 함께 제어해야 하므로). 셸은 controlled 소비자.
   collapsed: boolean;
   setCollapsed: (next: boolean) => void;
@@ -309,6 +314,10 @@ function ReaderShell({
       return next;
     });
   }, []);
+
+  // "세상의 밑줄"(E-4 §5) 토글 — off 기본. 세상 문장이 없으면 버튼 자체를 숨긴다(빈 토글 방지).
+  const [worldUnderline, setWorldUnderline] = useState(false);
+  const toggleWorldUnderline = useCallback(() => setWorldUnderline((v) => !v), []);
 
   // (제거) 포커스 룰러·도움말 오버레이·md 내보내기 버튼 — 사용자 실증: 룰러/도움말은 의미 없음,
   //  내보내기는 맥락상 하이라이트 탭 상단으로 이관(paper-tabs). 셸은 진행바·다크 필터·단축키만 유지.
@@ -477,7 +486,7 @@ function ReaderShell({
           }}
         />
 
-        {/* 편의 툴바(우상단): PDF 다크 필터 하나만 유지(라벨 "다크" 명시). 룰러·내보내기·도움말 제거. */}
+        {/* 편의 툴바(우상단): PDF 다크 필터 + "세상의 밑줄" 토글(세상 문장 있을 때만). */}
         <div
           style={{
             position: "absolute",
@@ -488,6 +497,14 @@ function ReaderShell({
             gap: 6,
           }}
         >
+          {worldSentences.length > 0 && (
+            <ToolButton
+              title="세상의 밑줄 — 이 논문을 인용한 문장을 본문에 겹쳐 표시"
+              active={worldUnderline}
+              onClick={toggleWorldUnderline}
+              label="◈ 세상의 밑줄"
+            />
+          )}
           <ToolButton title="PDF 다크 필터 (D)" active={dark} onClick={toggleDark} label="🌙 다크" />
         </div>
 
@@ -499,6 +516,14 @@ function ReaderShell({
         />
         {api && (
           <LinkLayer api={api} references={references} registerPageRendered={registerPageRendered} />
+        )}
+        {api && worldSentences.length > 0 && (
+          <WorldUnderlineLayer
+            api={api}
+            registerPageRendered={registerPageRendered}
+            sentences={worldSentences}
+            enabled={worldUnderline}
+          />
         )}
         {api && readerLike && (
           <AnnotationLayer
@@ -568,7 +593,17 @@ const COLOR_DOT: Record<string, string> = {
   blue: "#8fc4ff",
 };
 
-export function HighlightJumpList({ items }: { items: HighlightRow[] }) {
+// 주목 교차 세상 문장 1건(서버 crossHitsByHighlight 결과의 직렬화형).
+export type HighlightCross = { source: "reception" | "mention"; text: string; origin: string | null; score: number };
+
+export function HighlightJumpList({
+  items,
+  crossByHighlight,
+}: {
+  items: HighlightRow[];
+  // highlightId → 세상의 인용 근접 문장들(E-4 §5). 서버 스냅숏(라이브 생성분은 다음 로드에 반영).
+  crossByHighlight?: Record<string, HighlightCross[]>;
+}) {
   const bridge = useContext(ReaderBridgeContext);
   const live = useContext(HighlightsLiveContext);
   // 라이브 미러가 있으면 그것이 단일 원천. 없으면(SSR·컨텍스트 밖) 서버 스냅숏 props.
@@ -584,11 +619,13 @@ export function HighlightJumpList({ items }: { items: HighlightRow[] }) {
     <ol style={{ padding: 0, margin: 0, listStyle: "none" }}>
       {list.map((h) => {
         const y0 = h.position?.rects?.[0]?.y ?? 0;
+        const cross = crossByHighlight?.[h.id];
         return (
           <li
             key={h.id}
-            style={{ borderBottom: "1px solid var(--border)", display: "flex", alignItems: "flex-start", gap: 4 }}
+            style={{ borderBottom: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 0 }}
           >
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 4 }}>
             <button
               onClick={() => bridge?.jumpTo?.(h.page, y0)}
               title="본문에서 보기"
@@ -631,10 +668,72 @@ export function HighlightJumpList({ items }: { items: HighlightRow[] }) {
             </button>
             {/* 행 삭제(카드와 동일 2단계: 🗑 → "삭제?") — 라이브 미러가 있을 때만 노출(remove 위임 필요). */}
             {live && <HighlightRowDelete onDelete={() => live.remove(h.id)} />}
+          </div>
+          {/* 주목 교차 배지(E-4 §5): 이 밑줄이 세상의 인용 문맥과 근접하면 "세상 N회 근접" — 클릭 시 펼침. */}
+          {cross && cross.length > 0 && <HighlightCrossPanel hits={cross} />}
           </li>
         );
       })}
     </ol>
+  );
+}
+
+// ── 주목 교차 배지+팝오버(E-4 §5) ─────────────────────────────────────────────
+// "세상 N회 근접" 배지(teal 계열) → 클릭 시 세상 문장·출처를 카드 문법(어두운 카드)으로 펼친다.
+// 탭은 세로 스크롤 컬럼이라 뷰포트 fixed 대신 행 아래 인라인 펼침(citation-popover의 카드 톤 재사용).
+function HighlightCrossPanel({ hits }: { hits: HighlightCross[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div style={{ paddingBottom: 8 }}>
+      <button
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        title="세상의 인용 문맥과 근접한 밑줄 — 클릭해 문장 보기"
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 5,
+          fontSize: 11,
+          padding: "2px 8px",
+          borderRadius: 999,
+          border: "1px solid var(--accent-teal)",
+          background: "transparent",
+          color: "var(--accent-teal)",
+          cursor: "pointer",
+          lineHeight: 1.4,
+          marginLeft: 18, // 색점 폭만큼 들여 정렬
+        }}
+      >
+        <span aria-hidden>◈</span>
+        세상 {hits.length}회 근접
+        <span aria-hidden style={{ opacity: 0.7 }}>{open ? "▲" : "▾"}</span>
+      </button>
+      {open && (
+        <ul
+          style={{
+            listStyle: "none",
+            margin: "8px 0 2px 18px",
+            padding: 10,
+            display: "flex",
+            flexDirection: "column",
+            gap: 10,
+            background: "rgba(12,16,32,0.6)",
+            border: "1px solid var(--border)",
+            borderRadius: 8,
+          }}
+        >
+          {hits.map((hit, i) => (
+            <li key={i} style={{ fontSize: 12, lineHeight: 1.5, color: "var(--text)" }}>
+              <div>{hit.text.length > 320 ? `${hit.text.slice(0, 320)}…` : hit.text}</div>
+              <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 3, display: "flex", gap: 6 }}>
+                <span>{hit.source === "reception" ? "세상의 인용" : "본문 언급"}</span>
+                {hit.origin && <span>· {hit.origin}</span>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
