@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import type { Graph2, G2Node } from "@/graph/query2";
 import {
   convexHull,
-  lineageChain, cohortSet, fireLinkKind,
+  lineageChain, fireLinkKind,
   tickLevels, type Pt,
 } from "@/graph/view3";
 import {
@@ -40,7 +40,8 @@ const SCENE_IDLE_MS = 8000;       // 마지막 상호작용 후 장면 회전 �
 const SCENE_EASE_MS = 600;        // 포인터 진입 시 각속도 0으로 감속
 
 // 악장별 등장 임계 + 페이드 폭 (하드 컷 금지 — 임계 후 짧은 구간 선형 알파, 추가요구 4)
-const T_ANC = 0.15, T_DESC = 0.35, T_COHORT = 0.65, FADE = 0.15;
+// (구 T_COHORT 3악장은 동시대 면제 제거(사용자 07-15)로 폐지 — 조상·후손 2악장만.)
+const T_ANC = 0.15, T_DESC = 0.35, FADE = 0.15;
 // 임계 t에서 시작해 FADE 구간 선형으로 0→1
 const gate = (phase: number, t: number) => Math.max(0, Math.min(1, (phase - t) / FADE));
 
@@ -113,6 +114,12 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   const firePhaseRef = useRef(1);
   // 호버 0악장(§3.5): state — 리렌더→캔버스 접근자 갱신→리페인트 체인(호버는 저빈도라 리렌더 허용).
   const [hoverId, setHoverId] = useState<string | null>(null);
+  // 점화 계보 깊이(사용자 07-15): 기본 1(직계 1세대 — 정보 과다 해소), 범위 1~4. fire memo의 조상/후손
+  //   lineageChain maxDepth 양쪽에 적용. 다른 노드 점화(선택 변경) 시 1로 리셋(아래 effect). 카드 세그먼트·+/- 키로 증감.
+  const [fireDepth, setFireDepth] = useState(1);
+  const clampDepth = (d: number) => Math.min(4, Math.max(1, Math.round(d)));
+  // 선택 변경 시 깊이 리셋(사용자 07-15): 다른 노드를 점화하면 항상 직계 1세대부터. 같은 노드 유지 중엔 세그먼트/키 조정값 보존.
+  useEffect(() => { setFireDepth(1); }, [selected?.id]);
   // §3.4 외부 진입 점화 가드: 최초 1회만 점화 — 이후 사용자 조작(클릭·선택 변경)을 방해하지 않는다.
   const focusFiredRef = useRef(false);
   // E-3 §Task 10 ?task= 격리·센터링 가드: 최초 1회(렌즈 "지도에서 이 섹터" 왕복).
@@ -135,13 +142,23 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     localStorage.setItem(LAST_VISIT_KEY, String(Date.now()));
   }, []);
 
-  // 단축키 G: 계보만 남기기 토글(Task 6). Esc: 비교 해제(Task 10). Shift: 비교 클릭 추적.
+  // 단축키 G: 계보만 남기기 토글(Task 6). Esc: 비교 해제(Task 10). +/-: 계보 깊이(사용자 07-15). Shift: 비교 클릭 추적.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Shift") shiftHeldRef.current = true;
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
       if (e.key === "g" || e.key === "G") { e.preventDefault(); if (modeRef.current === "geneology") setLineageOnly((v) => !v); }
+      // +/-(또는 =/-): 점화 계보 깊이 증감(사용자 07-15). 실물 논문 점화 중에만 — 스텁·비선택은 무동작(G·Esc·Shift와 무충돌).
+      //   functional update라 fireDepth 스테일 없음. clampDepth로 1~4 고정.
+      if (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "_") {
+        const sel = selectedRef.current;
+        if (sel && sel.kind !== "stub") {
+          e.preventDefault();
+          const delta = e.key === "+" || e.key === "=" ? 1 : -1;
+          setFireDepth((d) => clampDepth(d + delta));
+        }
+      }
       // Esc: 비교 활성이면 비교 해제(§1.9), 아니면 점화 해제(카드 닫힘, 2026-07-15). 둘 다 없으면 무동작.
       if (e.key === "Escape") {
         if (compareIdsRef.current) setCompareIds(null);
@@ -713,11 +730,10 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       levels.forEach((lvl, i) => { for (const id of lvl) m.set(id, i + 1); });
       return m;
     };
-    const ancDepth = toDepth(lineageChain(selected.id, loadLinks, "ancestors", 4));
-    const descDepth = toDepth(lineageChain(selected.id, loadLinks, "descendants", 4));
+    const ancDepth = toDepth(lineageChain(selected.id, loadLinks, "ancestors", fireDepth));
+    const descDepth = toDepth(lineageChain(selected.id, loadLinks, "descendants", fireDepth));
     const anc = new Set(ancDepth.keys());
     const desc = new Set(descDepth.keys());
-    const cohort = cohortSet(selected.id, graph.nodes);
     const all = new Set<string>([selected.id, ...anc, ...desc]);
     // 활성 시대(§5): 잉크가 도착하는 링들 — 회랑 발광 밴드+연도 태그의 근거(Step 1).
     // nodeById는 fire 스코프 전용 지역 맵(onRenderFramePre의 동명 맵과 별개) — t로 도착 링(연) 집계.
@@ -730,8 +746,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       }
       return eras;
     };
-    return { anc, desc, ancDepth, descDepth, cohort, all, self: selected.id, ancEras: eraOf(anc), descEras: eraOf(desc) };
-  }, [selected, graph]);
+    return { anc, desc, ancDepth, descDepth, all, self: selected.id, ancEras: eraOf(anc), descEras: eraOf(desc) };
+  }, [selected, graph, fireDepth]);
 
   // 클릭 안무 진행도: 700ms 동안 phase 증가(ref만 갱신, 리렌더 없음). 이 rAF는 firePhaseRef만 갱신하고,
   // 실제 캔버스 리페인트는 아래 저주기 스로틀 틱(I-1)이 점화 진행 중(조건 b) 16ms 간격으로 구동한다.
@@ -964,7 +980,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       if (!p) continue;
       const nowAbsorbed = p.absorbed; // radial=새 horizon 반영(layout useMemo가 재계산)
       // 목표 반지름(계보 수축 우선). 전이는 이 목표를 향해/에서 lerp.
-      const inFire = fire ? (fire.all.has(n.id) || fire.cohort.has(n.id)) : false;
+      const inFire = fire ? fire.all.has(n.id) : false;
       const targetRad = contract && !inFire ? p.baseRadius * 0.4 : p.baseRadius;
       let rad = targetRad;
       let visible = !nowAbsorbed; // 기본 가시성 = 흡수 안 됨
@@ -1009,7 +1025,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       const a = p.baseAngle + sceneRot;
       let x = Math.cos(a) * rad;
       let y = Math.sin(a) * rad;
-      // 미세 진동: 점화 중 해당 노드(anc/desc/self/cohort)·전이 활성 중은 제외 — 링·전이 표시 안정.
+      // 미세 진동: 점화 중 해당 노드(anc/desc/self)·전이 활성 중은 제외 — 링·전이 표시 안정.
       if (!reducedMotion && !inFire && !tr) {
         const j = jitters.get(n.id);
         if (j) { const o = jitterAt(j, nowMs); x += o.dx; y += o.dy; }
@@ -1237,7 +1253,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         )}
         {/* 하단 힌트(§6): muted 9px 한 줄. 상호작용 관례 요약. */}
         <div style={{ marginTop: 6, fontSize: 11, color: "var(--muted)", lineHeight: 1.4 }}>
-          클릭 <span style={{ color: C.anc }}>점화</span> · G 계보만 · shift+클릭 비교 · Esc 해제
+          클릭 <span style={{ color: C.anc }}>점화</span> · +/− 계보 깊이 · G 계보만 · shift+클릭 비교 · Esc 해제
         </div>
       </div>
 
@@ -1573,7 +1589,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             }
           }
           // 시대 띠 통일 문법(§5, Step 2): 조상 금·후손 청록 잉크가 도착한 링에 옅은 밴드 + 연도 태그.
-          // 코호트(동시대)는 같은 문법의 흰 특수형 — pulse-once(4악장), 흐름 없음. 세 변주가 한 함수를 공유한다.
+          // (구 코호트 흰 특수형 밴드는 동시대 면제 제거(사용자 07-15)와 함께 폐지 — 두 변주가 한 함수를 공유한다.)
           // 선폭·태그는 globalScale로 정규화 — 줌 확대 시 화면상 두께·글자 일정(Task 13 이월).
           const drawEraBand = (year: number, color: string, g: number, label = true) => {
             if (g <= 0) return;
@@ -1598,8 +1614,6 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             // 같은 연도가 anc/desc 양쪽이면 두 색이 저α(0.06)로 겹쳐 자연 혼합 — 의도된 동작(별도 처리 없음).
             for (const [y] of fire.ancEras) drawEraBand(y, C.anc, gate(firePhaseRef.current, T_ANC));
             for (const [y] of fire.descEras) drawEraBand(y, C.desc, gate(firePhaseRef.current, T_DESC));
-            // 코호트 = 전둘레 흰 특수형(구 밴드 대체) + 연도 태그. 시각 파라미터 변경: α 0.18→0.06, 폭 10→12/scale, 태그 신설.
-            if (selected?.t != null) drawEraBand(Math.floor(selected.t), "#ffffff", gate(firePhaseRef.current, T_COHORT));
           }
           // (구 명목 직계 헤어라인 오버레이는 §3.3 개정으로 폐지 — 명목은 점화에 참여하지 않고 계보 카드 뱃지로만 노출)
           // (구 §5 드래그 시각 피드백(시대 띠+연도 태그)은 노드 드래그 폐지(2026-07-15)와 함께 제거 — 위치=정보 고정.)
@@ -1736,7 +1750,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           let alpha = natural;
           let ringColor: string | null = null; // 역할 링: 선택 흰·조상 금·후손 청록
           let ringAlpha = 0;
-          let ringDecay = 1; // §4 세대 감쇠 배율(발광에도 곱) — 선택·코호트는 1
+          let ringDecay = 1; // §4 세대 감쇠 배율(발광에도 곱) — 선택은 1
           let nodeDepth = 0; // §4 세대(선택=0, anc/desc는 깊이) — 라벨 깊이 제한에 소비
           if (nodeDim(n.id)) alpha = 0.12; // 도구 디밍(fire 아닐 때만)
           // 비교 모드(§1.9 Task 10 Step 2): A 계보=금·B 계보=청·공통 조상=백색 링·나머지 감쇠. fire보다 우선.
@@ -1757,13 +1771,11 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             const dd = fire.descDepth.get(n.id) ?? 0;
             const gAnc = ad > 0 ? gate(firePhaseRef.current, T_ANC + (ad - 1) * GEN_STEP) : 0;
             const gDesc = dd > 0 ? gate(firePhaseRef.current, T_DESC + (dd - 1) * GEN_STEP) : 0;
-            const gCohort = fire.cohort.has(n.id) && !fire.all.has(n.id) ? gate(firePhaseRef.current, T_COHORT) : 0;
             if (isSelf) { alpha = 1; ringColor = "#ffffff"; ringAlpha = 1; r *= 1 + 0.25 * firePhaseRef.current; }
             else if (gAnc > 0) { alpha = 0.08 + (natural - 0.08) * gAnc; ringColor = C.anc; ringAlpha = gAnc; ringDecay = genDecay(ad); nodeDepth = ad; }
             else if (gDesc > 0) { alpha = 0.08 + (natural - 0.08) * gDesc; ringColor = C.desc; ringAlpha = gDesc; ringDecay = genDecay(dd); nodeDepth = dd; }
-            else if (gCohort > 0) alpha = 0.08 + (natural - 0.08) * gCohort; // 동시대: 링 없이 밝기 복귀만
-            else alpha = 0.08; // 비관련
-            // 계보만 남기기(Task 6): 계보(fire.all) 밖은 알파 0.15 고정(수축과 짝) — 코호트 포함 비계보 일괄.
+            else alpha = 0.08; // 비관련(동시대 포함 — 면제 제거, 사용자 07-15)
+            // 계보만 남기기(Task 6): 계보(fire.all) 밖은 알파 0.15 고정(수축과 짝) — 비계보 일괄.
             if (lineageOnly && !fire.all.has(n.id)) alpha = 0.15;
           }
           ctx.shadowBlur = bright > 0.25 ? 4 + bright * 10 : 0; // 수용 글로우 (비용 게이트 유지)
@@ -2053,6 +2065,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         onLineageOnly={() => setLineageOnly((v) => !v)}
         lineageOnlyActive={lineageOnly}
         canLineageOnly={mode === "geneology"}
+        fireDepth={selected && selected.kind !== "stub" ? fireDepth : undefined}
+        onFireDepth={selected && selected.kind !== "stub" ? (d) => setFireDepth(clampDepth(d)) : undefined}
         onCollect={selected?.kind === "stub" ? async () => {
           const arxivId = selected.id.replace(/^stub:/, "");
           setCollectState("queued");

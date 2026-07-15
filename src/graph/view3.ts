@@ -14,19 +14,8 @@ function hash01(s: string): number {
   return ((h >>> 0) % 100000) / 100000;
 }
 
-export const COHORT_HALF_YEAR = 0.5; // ±2분기
-
-/** 동시대 코호트: 기준 노드의 t ±0.5년 내 노드 id 집합(자신 포함). 무날짜 기준·대상은 제외. */
-export function cohortSet(selfId: string, nodes: { id: string; t: number | null }[]): Set<string> {
-  const self = nodes.find((n) => n.id === selfId);
-  const out = new Set<string>();
-  if (!self || self.t == null) return out;
-  for (const n of nodes) {
-    if (n.t == null) continue;
-    if (Math.abs(n.t - self.t) <= COHORT_HALF_YEAR + 1e-9) out.add(n.id);
-  }
-  return out;
-}
+// (구 cohortSet·COHORT_HALF_YEAR(동시대 ±2분기 집합)은 점화 동시대 면제 제거(사용자 07-15)로 소비 0 — 제거.
+//  코호트 개념은 ROADMAP 백로그의 "연도 링 펼치기 뷰"에서 재등장 예정.)
 
 export type Pt = { x: number; y: number };
 

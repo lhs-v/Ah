@@ -1,27 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { cohortSet, convexHull } from "@/graph/view3";
+import { convexHull } from "@/graph/view3";
 
-describe("cohortSet — 동시대 (±2분기)", () => {
-  const nodes = [
-    { id: "self", t: 2020.0 },
-    { id: "near", t: 2020.4 },   // +0.4년 = 1.6분기 이내
-    { id: "far", t: 2021.0 },    // +1년 = 4분기 초과
-    { id: "undated", t: null as number | null },
-  ];
-  it("자신 포함 ±2분기(0.5년) 내 노드를 모은다", () => {
-    const s = cohortSet("self", nodes);
-    expect(s.has("self")).toBe(true);
-    expect(s.has("near")).toBe(true);
-    expect(s.has("far")).toBe(false);
-    expect(s.has("undated")).toBe(false);
-  });
-  it("기준 노드가 무날짜면 빈 집합", () => {
-    expect(cohortSet("undated", nodes).size).toBe(0);
-  });
-  it("selfId가 nodes에 없으면 빈 집합", () => {
-    expect(cohortSet("nonexistent", nodes).size).toBe(0);
-  });
-});
+// (구 cohortSet 테스트는 동시대 면제 제거(사용자 07-15)로 함수와 함께 삭제.)
 
 describe("convexHull — 버블 외곽", () => {
   it("점 3개 이상의 볼록 외곽을 반환한다(내부점 제외)", () => {

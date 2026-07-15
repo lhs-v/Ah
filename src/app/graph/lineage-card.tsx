@@ -64,6 +64,8 @@ export function LineageCard({
   lineageOnlyActive,
   canLineageOnly,
   onCollect,
+  fireDepth,
+  onFireDepth,
 }: {
   // E-3 §1.10: lane 철거 — 카드는 id·title·hue·kind만 소비.
   node: { id: string; title: string; hue?: string | null; isStub?: boolean } | null;
@@ -77,6 +79,9 @@ export function LineageCard({
   canLineageOnly?: boolean;
   /** 스텁 [+수집] — 스텁 노드일 때만. 부모가 수집 인큐. */
   onCollect?: () => void;
+  /** 계보 깊이(사용자 07-15): 점화 조상/후손 세대 수(1~4). onFireDepth와 함께 주어질 때만 세그먼트 노출. */
+  fireDepth?: number;
+  onFireDepth?: (d: number) => void;
 }) {
   const [lineage, setLineage] = useState<Lineage | null>(null);
   const [error, setError] = useState(false);
@@ -148,6 +153,36 @@ export function LineageCard({
           </div>
         </div>
       </div>
+
+      {/* ── 계보 깊이 세그먼트(사용자 07-15): 점화 조상/후손 세대 수 [1|2|3|4]. onFireDepth 있을 때만(점화 중). ──
+           단축키 +/- 로도 증감(부모 키 핸들러). 기본 1 = 직계 1세대(정보 과다 해소). */}
+      {onFireDepth && fireDepth != null && !node.isStub && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, margin: "12px 0 4px" }}>
+          <span style={{ fontSize: 11, opacity: 0.7, whiteSpace: "nowrap" }}>계보 깊이</span>
+          <div role="group" aria-label="계보 깊이" style={{ display: "inline-flex", border: "1px solid var(--border)", borderRadius: 6, overflow: "hidden" }}>
+            {[1, 2, 3, 4].map((d) => {
+              const active = fireDepth === d;
+              return (
+                <button
+                  key={d}
+                  onClick={() => onFireDepth(d)}
+                  aria-pressed={active}
+                  title={`조상·후손 ${d}세대까지 점화`}
+                  style={{
+                    background: active ? "var(--accent-teal)" : "none",
+                    color: active ? "#0b0e1a" : "var(--text)",
+                    border: "none", borderLeft: d > 1 ? "1px solid var(--border)" : "none",
+                    fontSize: 12, fontWeight: active ? 600 : 400, padding: "3px 10px", cursor: "pointer", minWidth: 30,
+                  }}
+                >
+                  {d}
+                </button>
+              );
+            })}
+          </div>
+          <span style={{ fontSize: 10, opacity: 0.5, whiteSpace: "nowrap" }}>+/−</span>
+        </div>
+      )}
 
       {/* ── 계량 1줄: 연결·반향·인용·영향력 ─────────────────────────────────── */}
       {extra && (
