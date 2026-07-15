@@ -5,14 +5,13 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import type { Graph2, G2Node } from "@/graph/query2";
 import {
-  laneHue, convexHull, areaHue, OTHER_AREA, LANE_HUE,
-  lineageChain, cohortSet, dimSet, fireLinkKind,
+  laneHue, convexHull, areaHue, OTHER_AREA, AREA_HUE,
+  lineageChain, cohortSet, fireLinkKind,
   projectToRing, tickLevels, type Pt,
 } from "@/graph/view3";
-import { LANES } from "@/graph/lanes";
 import {
   makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath, bundleGroups,
-  seriateAreas, buildSectors, assignAngles, actorLayout, conceptLayout,
+  seriateAreas, buildSectors, assignAngles, actorLayout, conceptLayout, matchNodes,
   R_CORE, R_MAX, GAMMA, type Jitter, type SectorSpan,
 } from "@/graph/singularity";
 import { nodeRadiusByCitations } from "@/graph/force-config";
@@ -115,9 +114,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
 
   // 전역 도구 상태
   const [query, setQuery] = useState("");
-  const [depth, setDepth] = useState(2);
-  const [yearRange, setYearRange] = useState<[number, number] | null>(null); // 연대 브러시(선택 시 밴드 선명)
-  const [laneFilter, setLaneFilter] = useState<string | null>(null); // 범례 필터(단일 분야 토글)
+  // (E-2 폐기: 연결 깊이 슬라이더·연대 브러시·레인 범례 필터 — 점화 캐스케이드·지평선 슬라이더·Area 격리가 각각 대체.)
 
   // reduced-motion: 안무·흐름 대시 전체 스킵 판단에 재사용 (렌더의 autoPauseRedraw에도 필요해 상태로)
   const [reducedMotion] = useState(
@@ -774,34 +771,14 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     return () => clearInterval(poll);
   }, [fgReady, initialFocusId, graph]);
 
-  // 검색 시드 → k-홉 선명 집합 (C-2 그대로)
-  const seeds = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return new Set<string>();
-    return new Set(
-      graph.nodes
-        .filter((n) => n.title.toLowerCase().includes(q) || n.alias.toLowerCase().includes(q) || (n.org ?? "").toLowerCase() === q)
-        .map((n) => n.id),
-    );
+  // 검색 매치(§4 고도화): matchNodes 순수 함수로 직접 매치 집합(k-홉 없음). 매치 노드만 선명·나머지 dimSet 문법 감쇠.
+  //   매치 대상 = 제목·별칭·org(들)·primaryTaskSlug·areaName·methodSlugs(matchNodes가 단일 지점). 빈 질의는 null(디밍 미적용).
+  const searchMatch = useMemo(() => {
+    const m = matchNodes(graph.nodes, query);
+    return m.size > 0 ? m : null;
   }, [graph, query]);
-  const searchVisible = useMemo(() => dimSet(graph.nodes, graph.links, seeds, depth), [graph, seeds, depth]);
-  const yearVisible = useMemo(() => {
-    if (!yearRange) return null;
-    const [lo, hi] = yearRange;
-    return new Set(graph.nodes.filter((n) => n.t != null && n.t >= lo && n.t <= hi + 1).map((n) => n.id));
-  }, [graph, yearRange]);
-  const laneVisible = useMemo(() => {
-    if (!laneFilter) return null;
-    return new Set(graph.nodes.filter((n) => n.lane === laneFilter).map((n) => n.id));
-  }, [graph, laneFilter]);
-  // 도구 디밍 합성: 활성 도구들의 교집합이 선명(추가요구 7). 선택(fire) 활성 시 fire 디밍 우선 → 도구 무시.
-  const toolVisible = useMemo(() => {
-    const active = [searchVisible, yearVisible, laneVisible].filter((s): s is Set<string> => s !== null);
-    if (active.length === 0) return null;
-    let out = active[0];
-    for (let i = 1; i < active.length; i++) out = new Set([...out].filter((id) => active[i].has(id)));
-    return out;
-  }, [searchVisible, yearVisible, laneVisible]);
+  // 도구 디밍 합성: 현재 검색만(연대·레인 폐기). 선택(fire) 활성 시 fire 디밍 우선 → 검색 무시.
+  const toolVisible = searchMatch;
 
   const renderData = useMemo(
     () => ({
@@ -982,6 +959,19 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   };
 
   const btn = { background: "#12193a", color: "#cbd2ea", border: "1px solid #2a3358", borderRadius: 6, padding: "6px 10px", fontSize: 12, cursor: "pointer", minHeight: 32 };
+  // 컨트롤 창 그룹 구분선(§6): 그룹 사이 1px var(--border). 기존 패널 문법 — 새 색 금지.
+  const groupDivider = { borderTop: "1px solid var(--border)", margin: "8px 0" } as const;
+
+  // 검색 Enter(§4): 첫 매치 노드로 centerAt + 선택(점화). 결정적 순서 = graph.nodes 순회 첫 매치.
+  //   좌표 미확정(비계보 전이 등)일 수 있으나 계보 모드 배치는 마운트 시 즉시 확정(x/y 존재) — 안전.
+  const centerFirstMatch = () => {
+    if (!searchMatch) return;
+    const first = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((n) => searchMatch.has(n.id));
+    if (!first) return;
+    if (first.kind === "paper") setSelected(first); // 점화(스텁·개념은 카드 없음 — centerAt만)
+    if (first.x != null && first.y != null) { fgRef.current?.centerAt(first.x, first.y, 800); fgRef.current?.zoom(1.6, 800); }
+    markPointer();
+  };
 
   return (
     <div
@@ -1030,7 +1020,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       }}
       onPointerLeave={() => { pointerInsideRef.current = false; coreDraggingRef.current = false; setCoreHover(false); markPointer(); }}
     >
-      {/* 전역 도구 — 터치 타깃 40px+ (스펙 §10) */}
+      {/* 컨트롤 창(§6 통합 정비) — 위→아래 그룹: 모드 → 검색 → Area 칩 → 시간(지평선·리플레이) → 표시(내 흔적·계보만).
+          그룹 사이 1px 구분선. 기존 패널 다크 토큰·btn 문법만(새 색·새 버튼 금지). 터치 타깃 40px+(스펙 §10). */}
       <div
         style={{
           position: "absolute", zIndex: 2, top: 8, left: 8,
@@ -1038,57 +1029,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           fontSize: 13, lineHeight: 1.8, width: 260, maxWidth: "calc(100vw - 32px)", border: "1px solid #1e2540",
         }}
       >
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="검색: 제목·개념·org"
-          style={{ width: "100%", boxSizing: "border-box", padding: 10, borderRadius: 6, border: "1px solid #2a3358", background: "#0e1326", color: "#e6ebff", minHeight: 40 }}
-        />
-        <label style={{ display: "block" }}>
-          연결 깊이 {depth}
-          <input type="range" min={1} max={3} value={depth} onChange={(e) => setDepth(Number(e.target.value))} style={{ width: "100%" }} />
-        </label>
-        <label style={{ display: "block" }}>
-          연대 브러시 {yearRange ? `${yearRange[0]}–${yearRange[1]}` : "(전체)"}
-          <input
-            type="range" min={corpusYearRange[0]} max={corpusYearRange[1]} value={yearRange ? yearRange[0] : corpusYearRange[0]}
-            onChange={(e) => {
-              const lo = Number(e.target.value);
-              const hi = yearRange ? Math.max(yearRange[1], lo) : corpusYearRange[1];
-              setYearRange(lo <= corpusYearRange[0] && hi >= corpusYearRange[1] ? null : [lo, hi]);
-            }}
-            style={{ width: "100%" }}
-          />
-          <input
-            type="range" min={corpusYearRange[0]} max={corpusYearRange[1]} value={yearRange ? yearRange[1] : corpusYearRange[1]}
-            onChange={(e) => {
-              const hi = Number(e.target.value);
-              const lo = yearRange ? Math.min(yearRange[0], hi) : corpusYearRange[0];
-              setYearRange(lo <= corpusYearRange[0] && hi >= corpusYearRange[1] ? null : [lo, hi]);
-            }}
-            style={{ width: "100%" }}
-          />
-        </label>
-        {/* 범례 = 필터: 분야 hue 칩 상시. 클릭 시 그 분야만 선명(재클릭 해제) — 스펙 §6 */}
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 4, margin: "4px 0" }}>
-          {LANES.map((lane) => (
-            <button
-              key={lane}
-              onClick={() => setLaneFilter((cur) => (cur === lane ? null : lane))}
-              style={{
-                display: "flex", alignItems: "center", gap: 4, fontSize: 11, cursor: "pointer",
-                background: laneFilter === lane ? "#1e2a52" : "transparent",
-                border: `1px solid ${laneFilter === lane ? LANE_HUE[lane] : "#2a3358"}`,
-                borderRadius: 12, padding: "3px 8px", color: "#cbd2ea", minHeight: 26,
-              }}
-            >
-              <span style={{ width: 8, height: 8, borderRadius: "50%", background: LANE_HUE[lane] }} />
-              {lane}
-            </button>
-          ))}
-        </div>
-        {/* 모드 세그먼트(§1.6 Task 9): 계보·군집·행위자·개념. 전환 시 800ms lerp·상호작용 잠금. 기존 btn 문법. */}
-        <div style={{ display: "flex", gap: 4, marginTop: 6, marginBottom: 2 }}>
+        {/* [1] 모드 세그먼트(§1.6 Task 9): 계보·군집·행위자·개념. 전환 시 800ms lerp·상호작용 잠금. */}
+        <div style={{ display: "flex", gap: 4 }}>
           {([["geneology", "계보"], ["cluster", "군집"], ["actor", "행위자"], ["concept", "개념"]] as const).map(([m, label]) => (
             <button
               key={m}
@@ -1104,30 +1046,96 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             </button>
           ))}
         </div>
-        {/* 내 흔적 오버레이(§1.6 Step 4): 읽기 진행 호+하이라이트 글로우. 전 모드 공통. */}
-        <button
-          onClick={() => setTraceOn((v) => !v)}
-          style={{
-            ...btn, width: "100%", marginTop: 4,
-            background: traceOn ? "#123a38" : btn.background,
-            border: `1px solid ${traceOn ? "var(--accent-teal)" : "#2a3358"}`,
-            color: traceOn ? "var(--accent-teal)" : btn.color,
-          }}
-        >
-          내 흔적{traceOn ? " ·켜짐" : ""}
-        </button>
-        {/* 리플레이 ▶(§1.9 Task 10): 연도 오름차순 스태거 낙하(18s). 클릭=스킵. */}
-        <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
+
+        <div style={groupDivider} />
+
+        {/* [2] 검색(§4 고도화): 매치=제목·저자·태스크·개념. 직접 매치만 선명·나머지 감쇠. Enter=첫 매치 centerAt+점화. */}
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); centerFirstMatch(); } }}
+          placeholder="검색: 제목·저자·태스크·개념"
+          style={{ width: "100%", boxSizing: "border-box", padding: 10, borderRadius: 6, border: "1px solid #2a3358", background: "#0e1326", color: "#e6ebff", minHeight: 40 }}
+        />
+        {searchMatch && (
+          <div style={{ marginTop: 3, fontSize: 11, color: "var(--muted)" }}>
+            {searchMatch.size}편 · Enter로 첫 매치 이동
+          </div>
+        )}
+
+        <div style={groupDivider} />
+
+        {/* [3] Area 칩 행(범례 겸 격리, §1.5·§5): seriation 순서(layout.areaOrder)로 색 점+Area명. 클릭=격리 토글(areaIsolate 공유·섹터 라벨과 양방향). 계보 모드 전용(섹터가 계보 배치 전제). */}
+        {mode === "geneology" && layout.areaOrder.length > 0 && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+            {layout.areaOrder.map((area) => {
+              const active = areaIsolate === area;
+              return (
+                <button
+                  key={area}
+                  onClick={() => { markPointer(); setAreaIsolate((cur) => (cur === area ? null : area)); }}
+                  style={{
+                    display: "flex", alignItems: "center", gap: 4, fontSize: 11, cursor: "pointer",
+                    background: active ? "#1e2a52" : "transparent",
+                    border: `1px solid ${active ? "var(--accent-teal)" : "#2a3358"}`,
+                    borderRadius: 12, padding: "3px 8px", color: "#cbd2ea", minHeight: 26,
+                  }}
+                >
+                  <span style={{ width: 8, height: 8, borderRadius: "50%", background: areaHue(area) }} />
+                  {area}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* [4] 시간 그룹(§6): 지평선 슬라이더(좌하단→이 창)+리플레이 ▶. 계보 모드 전용(비계보는 시간 링 없음 — 기존 게이트 유지). */}
+        {mode === "geneology" && (
+          <>
+            <div style={groupDivider} />
+            <label style={{ display: "block" }}>
+              지평선 {effectiveHorizon}{effectiveHorizon > minYear ? ` · ${absorbedInfo.count}편 흡수` : ""}
+              <input
+                type="range" min={minYear} max={maxYear - 1} value={effectiveHorizon}
+                onChange={(e) => { markPointer(); setHorizon(Number(e.target.value)); }}
+                style={{ width: "100%" }}
+              />
+            </label>
+            <div style={{ display: "flex", gap: 4, marginTop: 2 }}>
+              <button
+                onClick={() => { markPointer(); setReplaying((v) => !v); }}
+                style={{
+                  ...btn, flex: 1,
+                  background: replaying ? "#123a38" : btn.background,
+                  border: `1px solid ${replaying ? "var(--accent-teal)" : "#2a3358"}`,
+                  color: replaying ? "var(--accent-teal)" : btn.color,
+                }}
+              >
+                {replaying ? "■ 리플레이 중지" : "▶ 리플레이"}
+              </button>
+              {effectiveHorizon > minYear && (
+                <button onClick={() => { markPointer(); setHorizon(minYear); }} style={{ ...btn, flex: 1 }}>
+                  지평선 초기화
+                </button>
+              )}
+            </div>
+          </>
+        )}
+
+        <div style={groupDivider} />
+
+        {/* [5] 표시 그룹(§6): 내 흔적 오버레이(전 모드)·계보만 남기기(G, 계보 전용)·통계. */}
+        <div style={{ display: "flex", gap: 4 }}>
           <button
-            onClick={() => { markPointer(); setReplaying((v) => !v); }}
+            onClick={() => setTraceOn((v) => !v)}
             style={{
               ...btn, flex: 1,
-              background: replaying ? "#123a38" : btn.background,
-              border: `1px solid ${replaying ? "var(--accent-teal)" : "#2a3358"}`,
-              color: replaying ? "var(--accent-teal)" : btn.color,
+              background: traceOn ? "#123a38" : btn.background,
+              border: `1px solid ${traceOn ? "var(--accent-teal)" : "#2a3358"}`,
+              color: traceOn ? "var(--accent-teal)" : btn.color,
             }}
           >
-            {replaying ? "■ 리플레이 중지" : "▶ 리플레이"}
+            내 흔적{traceOn ? " ·켜짐" : ""}
           </button>
           <button
             onClick={() => setStatsOpen((v) => !v)}
@@ -1141,27 +1149,26 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             통계
           </button>
         </div>
-        {/* 계보만 남기기(§1.4·Task 6): 점화 중 계보 밖 노드 수축. 단축키 G. 활성 시 청록 토큰 강조. 계보 모드 전용. */}
         {mode === "geneology" && (
-        <button
-          onClick={() => setLineageOnly((v) => !v)}
-          style={{
-            ...btn, width: "100%", marginTop: 4,
-            background: lineageOnly ? "#123a38" : btn.background,
-            border: `1px solid ${lineageOnly ? "var(--accent-teal)" : "#2a3358"}`,
-            color: lineageOnly ? "var(--accent-teal)" : btn.color,
-          }}
-        >
-          계보만 남기기 (G){lineageOnly ? " ·켜짐" : ""}
-        </button>
-        )}
-        {areaIsolate && (
-          <button onClick={() => setAreaIsolate(null)} style={{ ...btn, width: "100%", marginTop: 4 }}>분야 격리 해제 · {areaIsolate}</button>
+          <button
+            onClick={() => setLineageOnly((v) => !v)}
+            style={{
+              ...btn, width: "100%", marginTop: 4,
+              background: lineageOnly ? "#123a38" : btn.background,
+              border: `1px solid ${lineageOnly ? "var(--accent-teal)" : "#2a3358"}`,
+              color: lineageOnly ? "var(--accent-teal)" : btn.color,
+            }}
+          >
+            계보만 남기기 (G){lineageOnly ? " ·켜짐" : ""}
+          </button>
         )}
         {growth && (
           <div style={{ marginTop: 6, color: "#e8ecf8", fontSize: 12 }}>지난 방문 이후 +논문 {growth.papers}</div>
         )}
-        <div style={{ marginTop: 6, fontSize: 11, color: "#7683ab" }}>클릭 = 계보 점화 · <span style={{ color: C.anc }}>조상</span>/<span style={{ color: C.desc }}>후손</span></div>
+        {/* 하단 힌트(§6): muted 9px 한 줄. 상호작용 관례 요약. */}
+        <div style={{ marginTop: 6, fontSize: 9, color: "#7683ab", lineHeight: 1.4 }}>
+          클릭 <span style={{ color: C.anc }}>점화</span> · G 계보만 · shift+클릭 비교 · Esc 해제
+        </div>
       </div>
 
       <ForceGraph2D
@@ -1899,31 +1906,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           setAreaIsolate((cur) => (hit && cur === hit ? null : hit));
         }}
       />
-      {/* 사건의 지평선 슬라이더(§1.7 Task 7): 좌하단 보조 컨트롤 — 코어 핸들 드래그와 동일 상태(horizon)를 조정.
-          기존 지도 툴바 다크 토큰·패널 문법 재사용(새 스타일 금지). 범위 [minYear, maxYear-1]. 계보 모드 전용. */}
-      {mode === "geneology" && (
-      <div
-        style={{
-          position: "absolute", zIndex: 2, left: 8, bottom: 8,
-          background: "rgba(12,16,32,0.92)", color: "#cbd2ea", padding: 10, borderRadius: 8,
-          fontSize: 12, width: 240, maxWidth: "calc(100vw - 32px)", border: "1px solid #1e2540",
-        }}
-      >
-        <label style={{ display: "block" }}>
-          사건의 지평선 · {effectiveHorizon}{effectiveHorizon > minYear ? ` (${absorbedInfo.count}편 흡수)` : ""}
-          <input
-            type="range" min={minYear} max={maxYear - 1} value={effectiveHorizon}
-            onChange={(e) => { markPointer(); setHorizon(Number(e.target.value)); }}
-            style={{ width: "100%" }}
-          />
-        </label>
-        {effectiveHorizon > minYear && (
-          <button onClick={() => { markPointer(); setHorizon(minYear); }} style={{ ...btn, width: "100%", marginTop: 4 }}>
-            지평선 초기화 · {minYear}
-          </button>
-        )}
-      </div>
-      )}
+      {/* (지평선 슬라이더는 좌상단 컨트롤 창 시간 그룹으로 이동 — §6 통합 정비. 코어 핸들 드래그와 horizon 상태 공유는 유지.) */}
       {/* 코어 호버 팝오버(§1.7): 흡수 논문 수 + 대표(피인용 상위 3). 기존 패널 부품 문법(다크 토큰·저투명). */}
       {coreHover && absorbedInfo.count > 0 && (
         <div

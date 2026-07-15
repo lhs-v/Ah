@@ -3,6 +3,7 @@ import { makeRadialScale, coreRadius, jitterPhase, jitterAt, R_CORE, R_MAX } fro
 import { seriateAreas, buildSectors, assignAngles } from "@/graph/singularity";
 import { edgeLod, spiralPath, bundleGroups } from "@/graph/singularity";
 import { clusterLayout, actorLayout, conceptLayout } from "@/graph/singularity";
+import { matchNodes } from "@/graph/singularity";
 
 describe("makeRadialScale — 파워 압축·지평선 재정규화 (§1.1·1.7)", () => {
   it("t0'=최소연도면 최소→R_CORE, maxYear+1→R_MAX", () => {
@@ -319,5 +320,35 @@ describe("conceptLayout — 메서드 허브 원·위성 링 (§1.6)", () => {
     const pos = conceptLayout(nodes, methodsOf, top12);
     expect(pos.has("p")).toBe(true);
     expect(Number.isFinite(pos.get("p")!.x)).toBe(true);
+  });
+});
+
+describe("matchNodes — 검색 매칭 필드 (§4, E-3 재사용)", () => {
+  const nodes = [
+    { id: "a", title: "Attention Is All You Need", alias: "Attention", org: "Google", orgs: ["Google Brain"], primaryTaskSlug: "machine-translation", areaName: "Language", methodSlugs: ["transformer", "self-attention"] },
+    { id: "b", title: "ResNet", alias: "ResNet", org: null, orgs: ["Microsoft Research"], primaryTaskSlug: "image-classification", areaName: "Vision", methodSlugs: ["residual-block"] },
+    { id: "c", title: "무제", alias: "무제", org: null, orgs: [], primaryTaskSlug: null, areaName: null, methodSlugs: [] },
+  ];
+
+  it("빈/공백 질의는 공집합", () => {
+    expect(matchNodes(nodes, "").size).toBe(0);
+    expect(matchNodes(nodes, "   ").size).toBe(0);
+  });
+
+  it("제목·별칭 부분 문자열(대소문자 무시)", () => {
+    expect(matchNodes(nodes, "attention")).toEqual(new Set(["a"]));
+    expect(matchNodes(nodes, "RESNET")).toEqual(new Set(["b"]));
+  });
+
+  it("태스크·Area·메서드·조직 필드도 매치(§4 확장 대상)", () => {
+    expect(matchNodes(nodes, "translation")).toEqual(new Set(["a"])); // primaryTaskSlug
+    expect(matchNodes(nodes, "vision")).toEqual(new Set(["b"]));       // areaName
+    expect(matchNodes(nodes, "transformer")).toEqual(new Set(["a"])); // methodSlugs
+    expect(matchNodes(nodes, "microsoft")).toEqual(new Set(["b"]));   // orgs
+    expect(matchNodes(nodes, "google")).toEqual(new Set(["a"]));      // org 또는 orgs
+  });
+
+  it("매치 없으면 공집합 — 직접 매치만(k-홉 없음)", () => {
+    expect(matchNodes(nodes, "존재하지않는질의").size).toBe(0);
   });
 });

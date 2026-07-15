@@ -395,3 +395,40 @@ export function conceptLayout(
   }
   return out;
 }
+
+// 검색 매칭 필드(E-2 §4·E-3 렌즈 재사용): 노드의 어느 텍스트 필드를 질의에 태울지 단일 지점.
+//   제목·별칭·조직(orgs·단일 org)·CWC 태스크·Area·메서드 slug. 소문자 부분 문자열 매치.
+export type MatchableNode = {
+  id: string;
+  title: string;
+  alias: string;
+  org?: string | null;
+  orgs?: string[];
+  primaryTaskSlug?: string | null;
+  areaName?: string | null;
+  methodSlugs?: string[];
+};
+
+/** 질의 q에 매치되는 노드 id 집합(직접 매치만 — k-홉 없음). 빈/공백 질의는 공집합.
+ *  매치 대상: 제목·별칭·org(들)·primaryTaskSlug·areaName·methodSlugs. 전부 소문자 contains.
+ *  순수 함수 — graph3-client의 검색 선명 집합과 E-3 렌즈 검색이 공유(미래 비충돌 의무). */
+export function matchNodes(nodes: MatchableNode[], q: string): Set<string> {
+  const needle = q.trim().toLowerCase();
+  const out = new Set<string>();
+  if (!needle) return out;
+  const has = (s: string | null | undefined) => s != null && s.toLowerCase().includes(needle);
+  for (const n of nodes) {
+    if (
+      has(n.title) ||
+      has(n.alias) ||
+      has(n.org) ||
+      has(n.primaryTaskSlug) ||
+      has(n.areaName) ||
+      (n.orgs?.some((o) => has(o)) ?? false) ||
+      (n.methodSlugs?.some((m) => has(m)) ?? false)
+    ) {
+      out.add(n.id);
+    }
+  }
+  return out;
+}
