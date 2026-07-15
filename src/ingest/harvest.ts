@@ -4,6 +4,7 @@ import type { Db } from "@/db/client";
 import { resolveAuthor } from "./authors";
 import type { PaperMeta, ReferenceItem, ReceptionItem, AuthorDetails } from "./semantic-scholar";
 import { topAuthors } from "@/graph/top-authors";
+import { arxivMonthDate } from "./arxiv-date";
 
 export type HarvestDeps = {
   paper: (s2Id: string) => Promise<PaperMeta | null>; // /paper/{s2Id}?fields=FIELDS
@@ -40,7 +41,7 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
       doi: meta.doi,
       openAccessPdfUrl: meta.openAccessPdfUrl,
       venue: meta.venue ?? p.venue,
-      publicationDate: meta.publicationDate ?? p.publicationDate,
+      publicationDate: meta.publicationDate ?? p.publicationDate ?? arxivMonthDate(p.arxivId ?? null),
     })
     .where(eq(papers.id, paperId));
   // 저자 재구축(정체성 해소 — 레거시 병합은 resolveAuthor가 수행, DB만이라 페이싱 불요)

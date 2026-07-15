@@ -8,6 +8,7 @@ import { harvestPaper, harvestBatch, type HarvestDeps } from "@/ingest/harvest";
 import type {
   PaperMeta, ReferenceItem, ReceptionItem,
 } from "@/ingest/semantic-scholar";
+import { arxivMonthDate } from "@/ingest/arxiv-date";
 
 // 확장 PaperMeta 목 — citationCount 등 계량 + authorId 보유 저자 2인.
 const META: PaperMeta = {
@@ -162,5 +163,52 @@ describe("harvestBatch — 순서·잔여 (§2.5)", () => {
     expect(processed).toEqual(["s2-a", "s2-b"]);
     // remaining = s2FetchedAt IS NULL 기준 — 2편 처리 후 0(둘 다 갱신됨).
     expect(report.remaining).toBe(0);
+  });
+});
+
+describe("harvestPaper — arXiv YYMM 폴백 (pubdate null 복구)", () => {
+  it("S2가 publicationDate null을 줄 때 arXiv ID에서 연월 유도해 기존 null을 채운다", async () => {
+    const db = await createTestDb();
+    // BERT: arxivId=1810.04805, S2가 publicationDate null(연도만 아는 케이스)
+    const [p] = await db.insert(papers).values({
+      title: "BERT", s2Id: "s2-bert", arxivId: "1810.04805",
+      publicationDate: null, // 이미 null인 상태
+    }).returning();
+
+    const metaNullDate: PaperMeta = { ...META, s2Id: "s2-bert", arxivId: "1810.04805", publicationDate: null };
+    await harvestPaper(db, mockDeps({ paper: vi.fn(async () => metaNullDate) }), p.id);
+
+    const [got] = await db.select().from(papers).where(eq(papers.id, p.id));
+    // arXiv 1810 → 2018-10-01 로 채워져야 한다
+    expect(got.publicationDate).toBe("2018-10-01");
+  });
+
+  it("S2가 publicationDate null이고 기존 값이 있으면 기존 값을 보존한다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({
+      title: "BERT", s2Id: "s2-bert", arxivId: "1810.04805",
+      publicationDate: "2018-10-11", // 정밀한 날짜가 이미 있음
+    }).returning();
+
+    const metaNullDate: PaperMeta = { ...META, s2Id: "s2-bert", arxivId: "1810.04805", publicationDate: null };
+    await harvestPaper(db, mockDeps({ paper: vi.fn(async () => metaNullDate) }), p.id);
+
+    const [got] = await db.select().from(papers).where(eq(papers.id, p.id));
+    // 기존 정밀 날짜 보존 (arXiv 폴백이 덮으면 안 됨)
+    expect(got.publicationDate).toBe("2018-10-11");
+  });
+
+  it("S2가 publicationDate null이고 arXiv ID도 없으면 null 유지", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({
+      title: "비-arXiv 논문", s2Id: "s2-noarxiv", arxivId: null,
+      publicationDate: null,
+    }).returning();
+
+    const metaNullDate: PaperMeta = { ...META, s2Id: "s2-noarxiv", arxivId: null, publicationDate: null };
+    await harvestPaper(db, mockDeps({ paper: vi.fn(async () => metaNullDate) }), p.id);
+
+    const [got] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(got.publicationDate).toBeNull();
   });
 });

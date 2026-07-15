@@ -12,6 +12,7 @@ import { mergePaperPair } from "@/corpus/dedupe";
 import { embed as embedText } from "@/embeddings/model";
 import { upsertEmbedding } from "@/embeddings/store";
 import { rebuildEdgesForPaper } from "@/graph/edges";
+import { arxivMonthDate } from "./arxiv-date";
 import { fetchArxivPdf, fetchPdfFromUrl } from "./fetch-pdf";
 import { harvestCwcPaper } from "./harvest-cwc";
 import { cwcPaperByArxiv } from "./cwc";
@@ -116,7 +117,7 @@ export function makeSteps(
           title: meta.title,
           abstract: meta.abstract,
           venue: meta.venue,
-          publicationDate: meta.publicationDate,
+          publicationDate: meta.publicationDate ?? arxivMonthDate(meta.arxivId ?? paper.arxivId ?? null),
           arxivId: meta.arxivId,
           s2Id: meta.s2Id,
           // §2.1 계량 저장 — 업로드 파이프라인에서 수집 가능한 값을 즉시 저장.

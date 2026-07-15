@@ -5,6 +5,7 @@ import { createTestDb } from "../helpers/db";
 import { papers, ingestJobs, highlights } from "@/db/schema";
 import { makeSteps } from "@/ingest/steps";
 import type { PaperMeta } from "@/ingest/semantic-scholar";
+import { arxivMonthDate } from "@/ingest/arxiv-date";
 
 const META: PaperMeta = {
   s2Id: "s2-tr", title: "Attention Is All You Need", abstract: "a", venue: "NeurIPS",
@@ -109,5 +110,38 @@ describe("metadata 병합 승격 (TODO(dup) 해소 — 그래프 2.0 선행)", (
     expect(after.doi).toBe("10.1/test");
     expect(after.openAccessPdfUrl).toBe("https://x/pdf");
     expect(after.s2FetchedAt).not.toBeNull();
+  });
+});
+
+describe("metadata step — arXiv YYMM publicationDate 폴백", () => {
+  it("S2가 publicationDate null이고 arxivId가 신형이면 arXiv YYMM으로 채운다", async () => {
+    const db = await createTestDb();
+    // Swin Transformer: arxivId=2103.14030, S2는 publicationDate null 줄 수 있음
+    const [p] = await db.insert(papers).values({ firstPage: "swin first page", arxivId: "2103.14030" }).returning();
+
+    const metaNullDate: PaperMeta = {
+      ...META, s2Id: "s2-swin", title: "Swin Transformer",
+      arxivId: "2103.14030", publicationDate: null,
+    };
+    const steps = stepsResolving(metaNullDate);
+    await steps.metadata(db, p.id);
+
+    const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
+    // 2103 → 2021-03-01
+    expect(after.publicationDate).toBe("2021-03-01");
+  });
+
+  it("S2가 publicationDate null이고 arxivId도 없으면 null 유지", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ firstPage: "x" }).returning();
+
+    const metaNullDate: PaperMeta = {
+      ...META_NO_ARXIV, s2Id: "s2-none2", publicationDate: null, arxivId: null,
+    };
+    const steps = stepsResolving(metaNullDate);
+    await steps.metadata(db, p.id);
+
+    const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(after.publicationDate).toBeNull();
   });
 });

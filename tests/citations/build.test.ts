@@ -7,6 +7,7 @@ import { papers, citations, citationMentions, paperReferences, authors, paperAut
 import { eq, and } from "drizzle-orm";
 import type { LlmProvider } from "@/llm/types";
 import { judgeBatch } from "@/citations/llm-judge";
+import { arxivMonthDate } from "@/ingest/arxiv-date";
 
 const A = "11111111-1111-1111-1111-111111111111"; // 신논문 (인용자)
 const B = "22222222-2222-2222-2222-222222222222"; // 구논문 (피인용)
@@ -297,5 +298,88 @@ describe("라운드트립 — build→rebuildAllEdges→loadGraph2 관통 (인�
     const [rowA] = await db.select().from(citations).where(and(eq(citations.citingId, C), eq(citations.citedId, A)));
     expect(cToA!.tier).toBe(rowA.tier);
     expect(cToA!.grade).toBe(rowA.grade);
+  });
+});
+
+// ── 회귀: pubdate가 arXiv 백필로 채워진 논문이 citing 쌍을 만든다 ─────────────
+describe("회귀 — arXiv YYMM 백필 → citing 쌍 생성 (pub null 유실 방지)", () => {
+  // BERT 실측: arxivId="1810.04805", publicationDate가 백필로 "2018-10-01"이 된 상태.
+  // 백필 전에는 tC==null → 전 쌍 continue → citing 쌍 0건이었다.
+  // 백필 후에는 tC가 monthValue("2018-10-01") → 구 논문(2017)을 citing 가능하게 된다.
+
+  const BERT_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const ATTN_ID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+
+  const bertBody = [
+    "1 Introduction",
+    "We build on the transformer architecture.",
+    "References",
+    "[1] A. Vaswani et al. Attention is all you need. arXiv:1706.03762, 2017.",
+  ].join("\n");
+
+  it("arXiv YYMM으로 백필된 날짜가 있는 논문은 citing 쌍을 생성한다", async () => {
+    const db = await createTestDb();
+
+    // arxivMonthDate("1810.04805") = "2018-10-01" — 백필 완료 상태 시뮬레이션
+    const backfilledDate = arxivMonthDate("1810.04805");
+    expect(backfilledDate).toBe("2018-10-01"); // 폴백 함수 자체 확인
+
+    await db.insert(papers).values([
+      {
+        id: BERT_ID,
+        title: "BERT",
+        arxivId: "1810.04805",
+        publicationDate: backfilledDate, // 백필된 날짜
+        status: "ready",
+        fullText: bertBody,
+      },
+      {
+        id: ATTN_ID,
+        title: "Attention Is All You Need",
+        arxivId: "1706.03762",
+        publicationDate: "2017-06-12",
+        status: "ready",
+      },
+    ]);
+
+    const report = await buildCitationsForCorpus(db);
+
+    // BERT(2018-10) → Attention(2017-06): 방향 확정, citing 쌍 생성돼야 한다
+    const rows = await db.select().from(citations).where(
+      and(eq(citations.citingId, BERT_ID), eq(citations.citedId, ATTN_ID))
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe("auto"); // arXiv ID 1층 키 — certain
+    expect(report.auto).toBeGreaterThanOrEqual(1);
+  });
+
+  it("publicationDate が null인 arXiv 논문은 citing 쌍 0건 — 백필 전 버그 재현", async () => {
+    const db = await createTestDb();
+
+    await db.insert(papers).values([
+      {
+        id: BERT_ID,
+        title: "BERT",
+        arxivId: "1810.04805",
+        publicationDate: null, // 백필 전 상태 — tC==null → 전 쌍 스킵
+        status: "ready",
+        fullText: bertBody,
+      },
+      {
+        id: ATTN_ID,
+        title: "Attention Is All You Need",
+        arxivId: "1706.03762",
+        publicationDate: "2017-06-12",
+        status: "ready",
+      },
+    ]);
+
+    await buildCitationsForCorpus(db);
+
+    // pub null이면 tC==null → 시간 게이트에서 continue → 쌍 생성 안 됨
+    const rows = await db.select().from(citations).where(
+      and(eq(citations.citingId, BERT_ID), eq(citations.citedId, ATTN_ID))
+    );
+    expect(rows).toHaveLength(0); // 버그 재현: 백필 없이는 쌍이 없다
   });
 });
