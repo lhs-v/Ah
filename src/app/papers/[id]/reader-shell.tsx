@@ -137,7 +137,7 @@ export default function ReaderSplit({
           borderBottom: "1px solid var(--border)",
         }}
       >
-        <a href="/" style={{ fontSize: 13, color: "var(--link)", textDecoration: "none", flex: "0 0 auto", whiteSpace: "nowrap" }}>
+        <a href="/library" style={{ fontSize: 13, color: "var(--link)", textDecoration: "none", flex: "0 0 auto", whiteSpace: "nowrap" }}>
           ← 서재
         </a>
         <span
@@ -371,6 +371,25 @@ function ReaderShell({
       if (bridge) bridge.jumpTo = null;
     };
   }, [bridge, api, setCollapsed]);
+
+  // I1 딥링크: #hl-{id} 해시로 진입 시 해당 하이라이트 페이지로 스크롤.
+  // api 준비(pdf 로드) 후 1회 실행. 기존 jumpTo 경로와 동일 패턴(펼침 + double-rAF scrollToPage).
+  useEffect(() => {
+    if (!api) return;
+    const hash = typeof window !== "undefined" ? window.location.hash : "";
+    if (!hash.startsWith("#hl-")) return;
+    const hlId = hash.slice(4); // "#hl-" 제거
+    const hit = initialHighlights.find((h) => h.id === hlId);
+    if (!hit) return;
+    const yRatio = hit.position.rects[0]?.y ?? 0;
+    setCollapsed(false);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        api.scrollToPage(hit.position.page, yRatio);
+      });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api]);
 
   // ── 단축키(J/K·←/→·T·F·D) ─────────────────────────────────────────────────
   // 안정 콜백 유지를 위해 최신 api·핸들러를 ref로 본다(리스너는 1회 등록). 입력/텍스트에어리어

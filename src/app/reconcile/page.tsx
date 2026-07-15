@@ -25,7 +25,7 @@ export default function ReconcilePage() {
   return (
     <main style={{ maxWidth: 800, margin: "0 auto", padding: "1rem" }}>
       <p style={{ fontSize: 13, marginTop: 0 }}>
-        <Link href="/" style={{ color: "var(--link)" }}>← 라이브러리</Link>
+        <Link href="/library" style={{ color: "var(--link)" }}>← 라이브러리</Link>
       </p>
       <h1 style={{ marginTop: 0 }}>인용 대사</h1>
       <p style={{ fontSize: 13, color: "var(--muted)" }}>

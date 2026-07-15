@@ -227,6 +227,8 @@ export default function CommandPalette() {
                     borderRadius: 6,
                     cursor: "pointer",
                     background: isActiveRow ? "var(--border)" : "transparent",
+                    minHeight: 44,
+                    boxSizing: "border-box",
                   }}
                 >
                   <span

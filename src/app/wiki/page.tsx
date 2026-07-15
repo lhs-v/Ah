@@ -18,7 +18,7 @@ export default async function WikiIndex() {
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
       <div style={{ fontSize: 13 }}>
-        <a href="/">← 라이브러리</a>
+        <a href="/library">← 라이브러리</a>
         <a href="/graph" style={{ marginLeft: 12 }}>그래프 →</a>
       </div>
       <h1>위키</h1>

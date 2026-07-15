@@ -5,14 +5,8 @@
 
 import Link from "next/link";
 import type { HomeHighlight } from "./home-data";
-
-// 하이라이트 4색(annotation-layer COLOR_DOT과 동형) — 원점 색.
-const COLOR_DOT: Record<string, string> = {
-  yellow: "#ffd166",
-  green: "#5ecb8a",
-  pink: "#e07aa8",
-  blue: "#5b8cff",
-};
+// M1: 리더 실색 공유 — annotation-layer HIGHLIGHT_COLOR_CSS를 직접 import(하드코드 4색 제거).
+import { HIGHLIGHT_COLOR_CSS } from "@/app/papers/[id]/annotation-layer";
 
 export default function RevisitCard({ highlights }: { highlights: HomeHighlight[] }) {
   return (
@@ -50,7 +44,7 @@ export default function RevisitCard({ highlights }: { highlights: HomeHighlight[
                     height: 9,
                     borderRadius: "50%",
                     marginTop: 5,
-                    background: COLOR_DOT[h.color] ?? COLOR_DOT.yellow,
+                    background: HIGHLIGHT_COLOR_CSS[h.color as keyof typeof HIGHLIGHT_COLOR_CSS] ?? HIGHLIGHT_COLOR_CSS.yellow,
                   }}
                 />
                 <span style={{ flex: 1, minWidth: 0 }}>

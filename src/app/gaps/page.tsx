@@ -10,7 +10,7 @@ export default async function GapsPage() {
   return (
     <main style={{ maxWidth: 800, margin: "0 auto", padding: "1rem" }}>
       <p style={{ fontSize: 13, marginTop: 0 }}>
-        <a href="/" style={{ color: "var(--link)" }}>← 라이브러리</a>
+        <a href="/library" style={{ color: "var(--link)" }}>← 라이브러리</a>
       </p>
       <h1 style={{ marginBottom: 4, marginTop: 0 }}>인용 빈틈</h1>
       <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>

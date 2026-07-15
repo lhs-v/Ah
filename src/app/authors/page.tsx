@@ -47,7 +47,7 @@ export default async function AuthorsPage() {
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
       <p style={{ fontSize: 13, marginTop: 0 }}>
-        <Link href="/" style={{ color: "var(--link)" }}>← 라이브러리</Link>
+        <Link href="/library" style={{ color: "var(--link)" }}>← 라이브러리</Link>
       </p>
       <h1 style={{ marginBottom: 4, marginTop: 0 }}>저자 Top 10</h1>
       <p style={{ fontSize: 13, marginTop: 0, color: "var(--muted)" }}>

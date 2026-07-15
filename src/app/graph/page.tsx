@@ -14,7 +14,7 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
   return (
     <main style={{ height: "100vh", display: "flex", flexDirection: "column", background: "var(--bg)" }}>
       <header style={{ padding: "0.5rem 1rem", borderBottom: "1px solid var(--border)", color: "var(--text)" }}>
-        <Link href="/" style={{ fontSize: 13, color: "var(--muted)" }}>← 라이브러리</Link>
+        <Link href="/library" style={{ fontSize: 13, color: "var(--muted)" }}>← 라이브러리</Link>
         <strong style={{ marginLeft: 12 }}>연구 지도</strong>
       </header>
       <Graph3Client graph={graph} initialFocusId={focus} />

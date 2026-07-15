@@ -67,7 +67,8 @@ export type ReaderLike = {
 };
 
 // 색상 팔레트(참조 구현 COLORS). multiply 블렌드에서 형광펜처럼 보이는 채도.
-const COLOR_CSS: Record<HighlightColor, string> = {
+// export: revisit-card.tsx 등 외부에서 하이라이트 실색 참조 가능 — 하드코드 4색 제거(M1).
+export const HIGHLIGHT_COLOR_CSS: Record<HighlightColor, string> = {
   yellow: "#ffe14d",
   green: "#8ff08a",
   pink: "#ff9ecf",
@@ -150,16 +151,18 @@ function paintOverlay(overlay: HTMLElement, page: number, annots: HighlightRow[]
   overlay.querySelectorAll(".ah-hl").forEach((n) => n.remove());
   for (const a of annots) {
     if (a.position.page !== page) continue;
-    a.position.rects.forEach((r) => {
+    a.position.rects.forEach((r, ri) => {
       const div = document.createElement("div");
       div.className = "ah-hl";
       div.dataset.id = a.id;
+      // I1: 첫 rect에만 딥링크 앵커 id 부여 — /papers/{id}#hl-{hlId} 재방문 딥링크.
+      if (ri === 0) div.id = `hl-${a.id}`;
       div.style.position = "absolute";
       div.style.left = `${r.x * 100}%`;
       div.style.top = `${r.y * 100}%`;
       div.style.width = `${r.w * 100}%`;
       div.style.height = `${r.h * 100}%`;
-      div.style.background = COLOR_CSS[a.color] ?? COLOR_CSS.yellow;
+      div.style.background = HIGHLIGHT_COLOR_CSS[a.color] ?? HIGHLIGHT_COLOR_CSS.yellow;
       div.style.mixBlendMode = "multiply"; // 흰 페이지 배경 위 형광펜(근거: 파일 상단 주석)
       div.style.borderRadius = "1px";
       div.style.pointerEvents = "none"; // 오버레이는 이벤트 투과 — 클릭은 페이지 히트테스트로
@@ -623,7 +626,7 @@ function SelectionToolbar({
             height: 24,
             borderRadius: "50%",
             border: "1px solid rgba(0,0,0,.25)",
-            background: COLOR_CSS[c],
+            background: HIGHLIGHT_COLOR_CSS[c],
             cursor: "pointer",
             padding: 0,
           }}
@@ -869,7 +872,7 @@ function HighlightCard({
               height: 22,
               borderRadius: "50%",
               border: highlight.color === c ? "2px solid var(--accent-gold)" : "1px solid rgba(0,0,0,.25)",
-              background: COLOR_CSS[c],
+              background: HIGHLIGHT_COLOR_CSS[c],
               cursor: "pointer",
               padding: 0,
             }}

@@ -25,7 +25,7 @@ export default async function MilestonesPage() {
 
   return (
     <main style={{ maxWidth: 760, margin: "0 auto", padding: "1rem" }}>
-      <Link href="/" style={{ fontSize: 13 }}>← 라이브러리</Link>
+      <Link href="/library" style={{ fontSize: 13 }}>← 라이브러리</Link>
       <h1>이정표 제안</h1>
       <Controls
         runActive={lastRun?.status === "pending" || lastRun?.status === "running"}
