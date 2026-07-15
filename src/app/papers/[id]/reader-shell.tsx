@@ -559,7 +559,7 @@ function ToolButton({
       title={title}
       onClick={onClick}
       style={{
-        height: 30,
+        height: 32,
         padding: "0 10px",
         borderRadius: 6,
         border: "1px solid var(--border)",

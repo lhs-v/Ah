@@ -43,12 +43,13 @@ function SectionHeader({ title, count, hint }: { title: string; count: number; h
 
 const btn = (variant: "approve" | "reject"): React.CSSProperties => ({
   fontSize: 12,
-  padding: "3px 10px",
+  padding: "6px 12px",
   borderRadius: 6,
   cursor: "pointer",
+  minHeight: 32,
   border: variant === "approve" ? "1px solid #3a6a4a" : "1px solid var(--border)",
   background: variant === "approve" ? "#0e2018" : "var(--bg)",
-  color: variant === "approve" ? "#5ecb8a" : "var(--muted)",
+  color: variant === "approve" ? "var(--ok)" : "var(--muted)",
 });
 
 // ── ① 미매핑 태스크 행 ────────────────────────────────────────────────────
@@ -131,7 +132,7 @@ function UnmappedRowView({
           거부
         </button>
       </div>
-      {err && <div style={{ fontSize: 11, color: "#e05d5d", marginTop: 4 }}>{err}</div>}
+      {err && <div style={{ fontSize: 11, color: "var(--err)", marginTop: 4 }}>{err}</div>}
     </Card>
   );
 }
@@ -230,7 +231,7 @@ function UnclassifiedRowView({
           거부
         </button>
       </div>
-      {err && <div style={{ fontSize: 11, color: "#e05d5d", marginTop: 4 }}>{err}</div>}
+      {err && <div style={{ fontSize: 11, color: "var(--err)", marginTop: 4 }}>{err}</div>}
       {row.signal && (
         <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 4 }}>
           신호: {row.signal === "paper_methods" ? "메서드 기반" : "분야(fieldsOfStudy)"}
@@ -286,7 +287,7 @@ function EvolutionRowView({ row, onDone }: { row: EvolutionRow; onDone: () => vo
           거부
         </button>
       </div>
-      {err && <div style={{ fontSize: 11, color: "#e05d5d", marginTop: 4 }}>{err}</div>}
+      {err && <div style={{ fontSize: 11, color: "var(--err)", marginTop: 4 }}>{err}</div>}
     </Card>
   );
 }
@@ -390,7 +391,7 @@ function StalledRowView({ paper, onDone }: { paper: StalledPaper; onDone: () => 
             />
           </label>
         )}
-        {msg && <span style={{ fontSize: 11, color: "#e05d5d" }}>{msg}</span>}
+        {msg && <span style={{ fontSize: 11, color: "var(--err)" }}>{msg}</span>}
       </div>
     </Card>
   );

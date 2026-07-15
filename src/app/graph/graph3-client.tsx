@@ -1026,7 +1026,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     return false;
   };
 
-  const btn = { background: "#12193a", color: "#cbd2ea", border: "1px solid #2a3358", borderRadius: 6, padding: "6px 10px", fontSize: 12, cursor: "pointer", minHeight: 32 };
+  const btn = { background: "var(--surface)", color: "#cbd2ea", border: "1px solid var(--border)", borderRadius: 6, padding: "6px 10px", fontSize: 12, cursor: "pointer", minHeight: 32 };
   // 컨트롤 창 그룹 구분선(§6): 그룹 사이 1px var(--border). 기존 패널 문법 — 새 색 금지.
   const groupDivider = { borderTop: "1px solid var(--border)", margin: "8px 0" } as const;
 
@@ -1106,7 +1106,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
               style={{
                 ...btn, flex: 1, padding: "6px 4px", fontSize: 11,
                 background: mode === m ? "#1e2a52" : btn.background,
-                border: `1px solid ${mode === m ? "var(--accent-teal)" : "#2a3358"}`,
+                border: `1px solid ${mode === m ? "var(--accent-teal)" : "var(--border)"}`,
                 color: mode === m ? "var(--accent-teal)" : btn.color,
               }}
             >
@@ -1123,7 +1123,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); centerFirstMatch(); } }}
           placeholder="검색: 제목·저자·태스크·개념"
-          style={{ width: "100%", boxSizing: "border-box", padding: 10, borderRadius: 6, border: "1px solid #2a3358", background: "#0e1326", color: "#e6ebff", minHeight: 40 }}
+          style={{ width: "100%", boxSizing: "border-box", padding: 10, borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", minHeight: 40 }}
         />
         {searchMatch && (
           <div style={{ marginTop: 3, fontSize: 11, color: "var(--muted)" }}>
@@ -1145,8 +1145,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
                   style={{
                     display: "flex", alignItems: "center", gap: 4, fontSize: 11, cursor: "pointer",
                     background: active ? "#1e2a52" : "transparent",
-                    border: `1px solid ${active ? "var(--accent-teal)" : "#2a3358"}`,
-                    borderRadius: 12, padding: "3px 8px", color: "#cbd2ea", minHeight: 26,
+                    border: `1px solid ${active ? "var(--accent-teal)" : "var(--border)"}`,
+                    borderRadius: 12, padding: "3px 8px", color: "#cbd2ea", minHeight: 32,
                   }}
                 >
                   <span style={{ width: 8, height: 8, borderRadius: "50%", background: areaHueOf(area) }} />
@@ -1175,7 +1175,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
                 style={{
                   ...btn, flex: 1,
                   background: replaying ? "#123a38" : btn.background,
-                  border: `1px solid ${replaying ? "var(--accent-teal)" : "#2a3358"}`,
+                  border: `1px solid ${replaying ? "var(--accent-teal)" : "var(--border)"}`,
                   color: replaying ? "var(--accent-teal)" : btn.color,
                 }}
               >
@@ -1199,7 +1199,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             style={{
               ...btn, flex: 1,
               background: traceOn ? "#123a38" : btn.background,
-              border: `1px solid ${traceOn ? "var(--accent-teal)" : "#2a3358"}`,
+              border: `1px solid ${traceOn ? "var(--accent-teal)" : "var(--border)"}`,
               color: traceOn ? "var(--accent-teal)" : btn.color,
             }}
           >
@@ -1210,7 +1210,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             style={{
               ...btn, flex: 1,
               background: statsOpen ? "#1e2a52" : btn.background,
-              border: `1px solid ${statsOpen ? "var(--accent-teal)" : "#2a3358"}`,
+              border: `1px solid ${statsOpen ? "var(--accent-teal)" : "var(--border)"}`,
               color: statsOpen ? "var(--accent-teal)" : btn.color,
             }}
           >
@@ -1223,7 +1223,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             style={{
               ...btn, width: "100%", marginTop: 4,
               background: lineageOnly ? "#123a38" : btn.background,
-              border: `1px solid ${lineageOnly ? "var(--accent-teal)" : "#2a3358"}`,
+              border: `1px solid ${lineageOnly ? "var(--accent-teal)" : "var(--border)"}`,
               color: lineageOnly ? "var(--accent-teal)" : btn.color,
             }}
           >
@@ -1231,10 +1231,10 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           </button>
         )}
         {growth && (
-          <div style={{ marginTop: 6, color: "#e8ecf8", fontSize: 12 }}>지난 방문 이후 +논문 {growth.papers}</div>
+          <div style={{ marginTop: 6, color: "var(--text)", fontSize: 12 }}>지난 방문 이후 +논문 {growth.papers}</div>
         )}
         {/* 하단 힌트(§6): muted 9px 한 줄. 상호작용 관례 요약. */}
-        <div style={{ marginTop: 6, fontSize: 9, color: "#7683ab", lineHeight: 1.4 }}>
+        <div style={{ marginTop: 6, fontSize: 11, color: "var(--muted)", lineHeight: 1.4 }}>
           클릭 <span style={{ color: C.anc }}>점화</span> · G 계보만 · shift+클릭 비교 · Esc 해제
         </div>
       </div>
@@ -2197,7 +2197,7 @@ function StatsPanel({
     }
   }, [stats, areaHueOf]);
 
-  const btn = { background: "#12193a", color: "#cbd2ea", border: "1px solid #2a3358", borderRadius: 6, padding: "4px 8px", fontSize: 11, cursor: "pointer" };
+  const btn = { background: "var(--surface)", color: "#cbd2ea", border: "1px solid var(--border)", borderRadius: 6, padding: "4px 8px", fontSize: 11, cursor: "pointer" };
   return (
     <div
       style={{

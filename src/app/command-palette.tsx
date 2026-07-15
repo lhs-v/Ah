@@ -233,7 +233,7 @@ export default function CommandPalette() {
                 >
                   <span
                     style={{
-                      fontSize: 10,
+                      fontSize: 11,
                       color: "var(--muted)",
                       border: "1px solid var(--border)",
                       borderRadius: 4,

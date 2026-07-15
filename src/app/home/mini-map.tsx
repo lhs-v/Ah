@@ -16,6 +16,7 @@ export default function MiniMap() {
   const router = useRouter();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [graph, setGraph] = useState<Graph2 | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [count, setCount] = useState(0);
 
   useEffect(() => {
@@ -26,7 +27,7 @@ export default function MiniMap() {
         if (alive) setGraph(g);
       })
       .catch(() => {
-        /* 실패 시 빈 스냅샷 유지 — 홈은 계속 동작 */
+        if (alive) setLoadFailed(true);
       });
     return () => {
       alive = false;
@@ -138,25 +139,33 @@ export default function MiniMap() {
         <div style={{ fontSize: 11, color: "var(--muted)", letterSpacing: 0.3 }}>미니 특이점</div>
         <span style={{ fontSize: 11, color: "var(--muted)" }}>{count > 0 ? `${count}편` : ""}</span>
       </div>
-      <button
-        onClick={() => router.push("/graph")}
-        aria-label="지도 열기"
-        style={{
-          background: "transparent",
-          border: "none",
-          padding: 0,
-          cursor: "pointer",
-          alignSelf: "center",
-        }}
-      >
-        <canvas
-          ref={canvasRef}
-          width={SIZE}
-          height={SIZE}
-          style={{ width: SIZE, height: SIZE, display: "block" }}
-        />
-      </button>
-      <div style={{ fontSize: 12, color: "var(--muted)", textAlign: "center" }}>지도 열기 →</div>
+      {loadFailed ? (
+        <div style={{ fontSize: 12, color: "var(--muted)", textAlign: "center", padding: "1rem 0" }}>
+          지도 데이터를 불러오지 못했습니다
+        </div>
+      ) : (
+        <>
+          <button
+            onClick={() => router.push("/graph")}
+            aria-label="지도 열기"
+            style={{
+              background: "transparent",
+              border: "none",
+              padding: 0,
+              cursor: "pointer",
+              alignSelf: "center",
+            }}
+          >
+            <canvas
+              ref={canvasRef}
+              width={SIZE}
+              height={SIZE}
+              style={{ width: SIZE, height: SIZE, display: "block" }}
+            />
+          </button>
+          <div style={{ fontSize: 12, color: "var(--muted)", textAlign: "center" }}>지도 열기 →</div>
+        </>
+      )}
     </section>
   );
 }

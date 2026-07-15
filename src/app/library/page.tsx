@@ -140,7 +140,7 @@ export default async function LibraryPage({
         <Link href="/authors" style={{ marginLeft: 12 }}>저자 →</Link>
         <Link href="/gaps" style={{ marginLeft: 12 }}>빈틈 →</Link>
         <Link href="/reconcile" style={{ marginLeft: 12 }}>
-          인용 대사{pendingReconcile.length > 0 ? ` (${pendingReconcile.length})` : ""} →
+          인용 대조{pendingReconcile.length > 0 ? ` (${pendingReconcile.length})` : ""} →
         </Link>
         <span style={{ marginLeft: "auto", color: "var(--muted)" }}>논문 {rows.length}편</span>
       </p>
@@ -211,17 +211,17 @@ export default async function LibraryPage({
                 </span>
                 {/* 마이크로 뱃지(11px muted) — 공식 저장소 ★·모델 수·혜성 */}
                 {stars > 0 && (
-                  <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }} title={`공식 저장소 ★${stars.toLocaleString()}`}>
+                  <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }} title="공식 저장소 스타">
                     ★{stars.toLocaleString()}
                   </span>
                 )}
                 {nModels > 0 && (
-                  <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }} title={`모델 ${nModels}개`}>
+                  <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }} title="HF 모델">
                     ⬡{nModels}
                   </span>
                 )}
                 {isComet && (
-                  <span style={{ fontSize: 11, color: "var(--accent-teal)", flex: "0 0 auto" }} title="트렌딩(혜성)">
+                  <span style={{ fontSize: 11, color: "var(--accent-teal)", flex: "0 0 auto" }} title="읽기 진행">
                     ☄
                   </span>
                 )}

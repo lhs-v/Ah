@@ -80,5 +80,10 @@ export default function ContinueCard({
     );
   }
 
-  return card(<div style={{ fontSize: 13, color: "var(--muted)" }}>아직 읽은 논문이 없습니다.</div>);
+  return card(
+    <div style={{ fontSize: 13, color: "var(--muted)" }}>
+      아직 읽던 논문이 없습니다 —{" "}
+      <Link href="/library" style={{ color: "var(--link)" }}>서재에서 시작하세요</Link>
+    </div>,
+  );
 }

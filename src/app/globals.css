@@ -16,6 +16,8 @@
   --accent-gold: #ffd166;
   --accent-teal: #4ececb;
   --link: #5b8cff;
+  --ok: #5ecb8a;
+  --err: #e05d5d;
 }
 
 body {

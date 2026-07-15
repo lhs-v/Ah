@@ -47,12 +47,13 @@ export function CollectButton({ input }: { input: CollectInput }) {
         disabled
         style={{
           fontSize: 12,
-          padding: "1px 8px",
+          padding: "4px 10px",
           borderRadius: 6,
           border: "1px solid #3a4a6a",
           background: "#1a2340",
-          color: "#7683ab",
+          color: "var(--muted)",
           cursor: "not-allowed",
+          whiteSpace: "nowrap",
         }}
       >
         수집 중…
@@ -76,12 +77,13 @@ export function CollectButton({ input }: { input: CollectInput }) {
       onClick={handleClick}
       style={{
         fontSize: 12,
-        padding: "1px 8px",
+        padding: "4px 10px",
         borderRadius: 6,
         border: "1px solid #3a6a4a",
         background: "#0e2018",
-        color: "#5ecb8a",
+        color: "var(--ok)",
         cursor: "pointer",
+        whiteSpace: "nowrap",
       }}
     >
       + 수집

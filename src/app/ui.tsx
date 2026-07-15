@@ -132,7 +132,7 @@ export function MetricStrip({
   if (citationCount != null) items.push({ value: citationCount, label: "인용" });
   if (influentialCitationCount != null)
     items.push({ value: influentialCitationCount, label: "영향력 인용" });
-  if (referenceCount != null) items.push({ value: referenceCount, label: "참고문헌" });
+  if (referenceCount != null) items.push({ value: referenceCount, label: "참고문헌(S2)" });
 
   if (items.length === 0) return null;
 

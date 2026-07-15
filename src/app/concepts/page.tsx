@@ -48,14 +48,17 @@ export default async function ConceptsPage() {
                   minHeight: 64,
                 }}
               >
-                {c.imageUrl && (
-                  // 소형 썸네일 — 실패 시 alt만(레이아웃 불변). 다크 배경 대비 흰 패딩.
+                {c.imageUrl ? (
+                  // 소형 썸네일 — 실패 시 alt만(레이아웃 불변). 다크 배경 대비 surface 배경.
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={c.imageUrl}
                     alt=""
-                    style={{ width: 40, height: 40, objectFit: "contain", borderRadius: 6, background: "#ffffff10", flex: "0 0 auto" }}
+                    style={{ width: 40, height: 40, objectFit: "contain", borderRadius: 6, background: "var(--surface)", border: "1px solid var(--border)", flex: "0 0 auto" }}
                   />
+                ) : (
+                  // 썸네일 없음 — 동일 크기 placeholder(정렬 고정).
+                  <div style={{ width: 40, height: 40, borderRadius: 6, background: "var(--surface)", border: "1px solid var(--border)", flex: "0 0 auto" }} />
                 )}
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text)", lineHeight: 1.3 }}>{c.name}</div>
