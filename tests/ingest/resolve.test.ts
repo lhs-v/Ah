@@ -44,4 +44,20 @@ describe("resolveMetadata", () => {
     const byTitle = vi.fn(async () => null);
     expect(await resolveMetadata("gibberish", { byId, byTitle })).toBeNull();
   });
+
+  it("본문·제목 실패 후 arxivHint로 폴백한다(E-4 재개)", async () => {
+    const byId = vi.fn(async (id: string) => (id === "2401.00001" ? META : null));
+    const byTitle = vi.fn(async () => null);
+    const meta = await resolveMetadata("gibberish no id no title", { byId, byTitle }, "2401.00001");
+    expect(meta).toEqual(META);
+    expect(byId).toHaveBeenCalledWith("2401.00001");
+  });
+
+  it("arxivHint는 본문 추출보다 나중 — 본문 id가 있으면 힌트를 안 쓴다", async () => {
+    const byId = vi.fn(async () => META);
+    const byTitle = vi.fn();
+    await resolveMetadata("arXiv:1706.03762", { byId, byTitle }, "2401.99999");
+    expect(byId).toHaveBeenCalledWith("1706.03762");
+    expect(byId).not.toHaveBeenCalledWith("2401.99999");
+  });
 });

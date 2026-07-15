@@ -19,7 +19,7 @@ import { proposeForPaper } from "@/classify/my-areas";
 
 type StepDeps = {
   extractPdf: typeof extractPdfText;
-  resolve: (firstPage: string) => Promise<PaperMeta | null>;
+  resolve: (firstPage: string, arxivHint?: string | null) => Promise<PaperMeta | null>;
   citations: (s2Id: string, limit: number) => Promise<ReceptionItem[]>;
   references: (s2Id: string) => Promise<ReferenceItem[]>;
   embed: (text: string) => Promise<number[]>;
@@ -34,7 +34,8 @@ const RECEPTION_LIMIT = 30; // S2 무료 레이트리밋과 프롬프트 크기�
 export function makeSteps(
   deps: StepDeps = {
     extractPdf: extractPdfText,
-    resolve: resolveMetadata,
+    // arxivHint를 3번째 인자 위치로 넘기려면 래핑(resolveMetadata의 2번째는 deps).
+    resolve: (firstPage: string, arxivHint?: string | null) => resolveMetadata(firstPage, undefined, arxivHint),
     citations: s2CitationContexts,
     references: s2References,
     embed: embedText,
@@ -90,7 +91,8 @@ export function makeSteps(
     async metadata(db: Db, paperId: string) {
       const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
       if (!paper) throw new Error(`paper ${paperId} not found`);
-      const meta = await deps.resolve(paper.firstPage ?? "");
+      // arxivId 힌트: needs_review 재개 시 사용자가 수동 지정한 arxivId(본문 추출 실패 폴백).
+      const meta = await deps.resolve(paper.firstPage ?? "", paper.arxivId);
       if (!meta) {
         await db.update(papers).set({ status: "needs_review" }).where(eq(papers.id, paperId));
         return;
