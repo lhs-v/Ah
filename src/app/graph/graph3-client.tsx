@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import type { Graph2, G2Node } from "@/graph/query2";
 import {
-  laneHue, convexHull, areaHue, OTHER_AREA, AREA_HUE,
+  laneHue, convexHull, areaHue, OTHER_AREA,
   lineageChain, cohortSet, fireLinkKind,
   projectToRing, tickLevels, type Pt,
 } from "@/graph/view3";
