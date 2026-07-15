@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision, unique } from "drizzle-orm/pg-core";
 
 export const papers = pgTable("papers", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -405,4 +405,7 @@ export const attentionCross = pgTable("attention_cross", {
   // createdAt 타임스탬프 동률(같은 ms 추가)이 add/delete를 놓치는 회귀를 count 비교가 막는다.
   hlCount: integer("hl_count").notNull().default(0),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, (t) => [
+  // 동시 재계산 중복 차단: (paperId, highlightId, source, refId) 논리 키는 물리 유일.
+  unique("attention_cross_logical_key").on(t.paperId, t.highlightId, t.source, t.refId),
+]);

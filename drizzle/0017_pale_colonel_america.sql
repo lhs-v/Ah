@@ -1,0 +1,1 @@
+ALTER TABLE "attention_cross" ADD CONSTRAINT "attention_cross_logical_key" UNIQUE("paper_id","highlight_id","source","ref_id");

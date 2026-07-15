@@ -135,3 +135,68 @@ describe("receptionTexts", () => {
     expect(texts).toContain(NEAR);
   });
 });
+
+describe("동시 재계산 — 중복 차단", () => {
+  it("Promise.all로 동시 ensureCrossFor 2회 호출 시 물리 행 수 = 논리 키 수", async () => {
+    // PGlite는 직렬화되지만 유니크 제약 검증은 유효: 두 호출 모두 통과해야 하고 중복 행이 없어야 함.
+    const { db, paper } = await seed();
+    await db
+      .insert(highlights)
+      .values({ paperId: paper.id, page: 1, position: {}, selectedText: NEAR });
+
+    // 동시 호출 — 유니크 복합 제약이 있어야 중복 삽입이 차단된다.
+    const [n1, n2] = await Promise.all([
+      ensureCrossFor(db, paper.id),
+      ensureCrossFor(db, paper.id),
+    ]);
+
+    const rows = await db.select().from(attentionCross).where(eq(attentionCross.paperId, paper.id));
+
+    // 논리 키(highlightId, source, refId) 기준 유일 조합 수.
+    const logicalKeys = new Set(rows.map((r) => `${r.highlightId}:${r.source}:${r.refId}`));
+
+    // 물리 행 수 = 논리 키 수 (중복 없음).
+    expect(rows.length).toBe(logicalKeys.size);
+    // 두 호출 모두 양의 결과(매칭 존재).
+    expect(n1).toBeGreaterThanOrEqual(1);
+    expect(n2).toBeGreaterThanOrEqual(1);
+  });
+
+  it("중복 시드 insert 직접 시도 시 유니크 제약으로 1행만 유지된다", async () => {
+    // onConflictDoNothing 검증: 동일 (paperId, highlightId, source, refId) 재삽입 → 1행.
+    const { db, paper } = await seed();
+    const [hl] = await db
+      .insert(highlights)
+      .values({ paperId: paper.id, page: 1, position: {}, selectedText: NEAR })
+      .returning();
+
+    // 정상 삽입 1행.
+    await db.insert(attentionCross).values({
+      paperId: paper.id,
+      highlightId: hl.id,
+      source: "reception" as const,
+      refId: "test-ref-1",
+      score: 0.9,
+      hlCount: 1,
+    });
+
+    // 동일 논리 키로 재삽입 → onConflictDoNothing 시 무시, 없으면 중복 오류.
+    await db.insert(attentionCross).values({
+      paperId: paper.id,
+      highlightId: hl.id,
+      source: "reception" as const,
+      refId: "test-ref-1",
+      score: 0.8, // 점수 달라도 논리 키 동일
+      hlCount: 1,
+    }).onConflictDoNothing();
+
+    const rows = await db
+      .select()
+      .from(attentionCross)
+      .where(eq(attentionCross.paperId, paper.id));
+
+    // 유니크 제약 + onConflictDoNothing → 1행만.
+    expect(rows.length).toBe(1);
+    expect(rows[0].score).toBeCloseTo(0.9); // 첫 번째 삽입 값 보존.
+  });
+});

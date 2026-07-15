@@ -155,53 +155,58 @@ export async function loadWorldSentences(db: Db, paperId: string): Promise<World
  * 따라서 매칭 입력 변화는 "추가·삭제"뿐이라 createdAt + 집합 비교로 충분하다.
  */
 export async function ensureCrossFor(db: Db, paperId: string): Promise<number> {
-  const hlRows = await db
-    .select({ id: highlights.id, text: highlights.selectedText, createdAt: highlights.createdAt })
-    .from(highlights)
-    .where(eq(highlights.paperId, paperId));
+  return db.transaction(async (tx) => {
+    const hlRows = await tx
+      .select({ id: highlights.id, text: highlights.selectedText, createdAt: highlights.createdAt })
+      .from(highlights)
+      .where(eq(highlights.paperId, paperId));
 
-  const cacheRows = await db
-    .select({ hlCount: attentionCross.hlCount, createdAt: attentionCross.createdAt })
-    .from(attentionCross)
-    .where(eq(attentionCross.paperId, paperId));
+    const cacheRows = await tx
+      .select({ hlCount: attentionCross.hlCount, createdAt: attentionCross.createdAt })
+      .from(attentionCross)
+      .where(eq(attentionCross.paperId, paperId));
 
-  // 하이라이트가 없으면 잔여 캐시 정리 후 종료(참조 대상 소멸).
-  if (hlRows.length === 0) {
-    if (cacheRows.length > 0) await db.delete(attentionCross).where(eq(attentionCross.paperId, paperId));
-    return 0;
-  }
+    // 하이라이트가 없으면 잔여 캐시 정리 후 종료(참조 대상 소멸).
+    if (hlRows.length === 0) {
+      if (cacheRows.length > 0) await tx.delete(attentionCross).where(eq(attentionCross.paperId, paperId));
+      return 0;
+    }
 
-  // 신선도 판정: 캐시 비었으면 최초 계산. 아니면 (1) 저장된 hlCount == 현재 하이라이트 수(add·delete를
-  //  타임스탬프 동률과 무관하게 포착) AND (2) 최신 highlight createdAt <= 캐시 max createdAt(내용 갱신 방어).
-  //  무매치 하이라이트만 있는 논문은 캐시가 비어(cacheRows.length===0) 매 로드 재계산하나, 단일 논문
-  //  규모라 저렴하고 결과는 항상 빈 셋(멱등).
-  const hlCount = hlRows.length;
-  const hlMax = hlRows.reduce((m, h) => Math.max(m, +h.createdAt), 0);
-  const cacheMax = cacheRows.reduce((m, c) => Math.max(m, +c.createdAt), 0);
-  const storedCount = cacheRows[0]?.hlCount ?? -1;
-  const fresh = cacheRows.length > 0 && storedCount === hlCount && hlMax <= cacheMax;
-  if (fresh) return cacheRows.length;
+    // 신선도 판정: 캐시 비었으면 최초 계산. 아니면 (1) 저장된 hlCount == 현재 하이라이트 수(add·delete를
+    //  타임스탬프 동률과 무관하게 포착) AND (2) 최신 highlight createdAt <= 캐시 max createdAt(내용 갱신 방어).
+    //  무매치 하이라이트만 있는 논문은 캐시가 비어(cacheRows.length===0) 매 로드 재계산하나, 단일 논문
+    //  규모라 저렴하고 결과는 항상 빈 셋(멱등).
+    const hlCount = hlRows.length;
+    const hlMax = hlRows.reduce((m, h) => Math.max(m, +h.createdAt), 0);
+    const cacheMax = cacheRows.reduce((m, c) => Math.max(m, +c.createdAt), 0);
+    const storedCount = cacheRows[0]?.hlCount ?? -1;
+    const fresh = cacheRows.length > 0 && storedCount === hlCount && hlMax <= cacheMax;
+    if (fresh) return cacheRows.length;
 
-  // 재계산 — 세상 문장 로드 → 순수 매칭 → 전량 교체(멱등). hlCount를 각 행에 스탬프(신선도 키).
-  const world = await loadWorldSentences(db, paperId);
-  const matches = crossAttention(
-    hlRows.map((h) => ({ id: h.id, text: h.text })),
-    world,
-  );
-  await db.delete(attentionCross).where(eq(attentionCross.paperId, paperId));
-  if (matches.length > 0) {
-    await db.insert(attentionCross).values(
-      matches.map((m) => ({
-        paperId,
-        highlightId: m.highlightId,
-        source: m.source,
-        refId: m.refId,
-        score: m.score,
-        hlCount,
-      })),
+    // 재계산 — 세상 문장 로드 → 순수 매칭 → 전량 교체(멱등). hlCount를 각 행에 스탬프(신선도 키).
+    const world = await loadWorldSentences(tx as Db, paperId);
+    const matches = crossAttention(
+      hlRows.map((h) => ({ id: h.id, text: h.text })),
+      world,
     );
-  }
-  return matches.length;
+    await tx.delete(attentionCross).where(eq(attentionCross.paperId, paperId));
+    if (matches.length > 0) {
+      await tx
+        .insert(attentionCross)
+        .values(
+          matches.map((m) => ({
+            paperId,
+            highlightId: m.highlightId,
+            source: m.source,
+            refId: m.refId,
+            score: m.score,
+            hlCount,
+          })),
+        )
+        .onConflictDoNothing();
+    }
+    return matches.length;
+  });
 }
 
 /** 허브 하이라이트 탭용 — highlightId → 교차 세상 문장(점수 내림). 원문은 참조로 다시 조인해 붙인다. */

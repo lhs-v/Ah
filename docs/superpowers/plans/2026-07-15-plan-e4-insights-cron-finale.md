@@ -19,7 +19,9 @@
 ## 확정 계약
 
 - 주목 교차 매칭: 정규화(소문자·공백 축약·구두점 제거) 후 **문자 3-gram 자카드 ≥ 0.35** 또는 정규화 부분 문자열 포함. 대상 쌍: 내 highlights.text ↔ (paperReception.text ∪ citation_mentions.sentence — 같은 논문 스코프). 순수 함수 `crossAttention(highlights, worldSentences)` TDD.
-- 교차 캐시: `attention_cross`(paperId·highlightId·source('reception'|'mention')·refId·score·createdAt) — highlights 변경 시 해당 논문만 재계산(허브 로드 시 lazy: 최신 highlight updatedAt > 캐시 max createdAt이면 재계산). 가드레일 예외 사유: 리더 토글이 매 렌더 계산하기엔 문장 수천 쌍 — 논문 스코프 캐시 1테이블, 원문은 참조(refId)만.
+- 교차 캐시: `attention_cross`(paperId·highlightId·source('reception'|'mention')·refId·score·createdAt) — highlights 변경 시 해당 논문만 재계산(허브 로드 시 lazy: 최신 highlight updatedAt > 캐시 max createdAt이면 재계산)[^updatedAt]. 가드레일 예외 사유: 리더 토글이 매 렌더 계산하기엔 문장 수천 쌍 — 논문 스코프 캐시 1테이블, 원문은 참조(refId)만.
+
+[^updatedAt]: 구현: highlights에 updatedAt 부재 — hlCount+createdAt 조합으로 대체, 텍스트 편집=삭제+재생성 경로 커버.
 - 다음 읽기 점수: `내부피인용수 * 2 + log10(1+citationCount) + (trendingScore>0 ? 1 : 0)` — 서버 상위 5 후보 → 클라가 reading-store 완독(≥0.9)·진행 중 제외 후 상위 2 표시.
 - needsLlm 판정(Ollama): 모델 `qwen3.5:9b`, 입력 = citing/cited 제목+citation_mentions 문장들(≤5)+intents, 출력 JSON `{"tier":"load"|"nominal","confidence":0~1}`. confidence ≥ 0.7이면 적용(tier 갱신·signals.llmJudged=true·needsLlm=false·status는 auto 유지), 미만이면 pending 승격(사람 몫). 배치 상한 회당 20건. 프롬프트는 한국어 금지(모델 영어 판정 안정) — 태스크에 전문 명시.
 - 주간 루틴 `/api/cron/weekly` POST: ① CWC 재수확 오래된 순 30편(cwcFetchedAt asc — 리셋 없이 자연 순환) ② S2 계량 재수확 오래된 순 10편 ③ authors 갱신 ④ citations rebuild ⑤ needsLlm 배치 20 ⑥ 진화 제안 재생성 — 결과 JSON 보고(각 카운트). 멱등·부분 실패 허용(각 단계 try/catch·보고에 기록).
