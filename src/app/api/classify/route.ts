@@ -10,9 +10,9 @@
  * 로직은 모두 my-areas.ts에 위임 — 이 라우트는 얇은 HTTP 어댑터만.
  */
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db/client";
-import { classifyInbox, taskAreaMap, myAreas } from "@/db/schema";
+import { classifyInbox, taskAreaMap, myAreas, tasks } from "@/db/schema";
 import {
   seedMyAreas,
   mapAllTasks,
@@ -22,6 +22,7 @@ import {
   reproposeAllPending,
 } from "@/classify/my-areas";
 import { executeSplit, executeMerge, computeSplitLine } from "@/classify/evolution";
+import { ollamaProvider, ollamaAvailable } from "@/llm/ollama";
 
 export async function GET() {
   const pending = await db
@@ -46,6 +47,50 @@ export async function GET() {
 
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+
+  // ── Area 이름 다듬기 (E-4 §7): Ollama로 2~4자 한국어명 제안(적용은 사용자 — 인박스 아님, 즉시 제안만) ──
+  if (typeof body?.refineName === "string") {
+    const areaId = body.refineName;
+    const [area] = await db.select().from(myAreas).where(eq(myAreas.id, areaId));
+    if (!area) return NextResponse.json({ error: "존재하지 않는 Area" }, { status: 404 });
+    if (!(await ollamaAvailable())) {
+      return NextResponse.json({ error: "Ollama 미가동 — 이름 제안 불가(로컬 데몬 확인)" }, { status: 400 });
+    }
+    // 이 Area에 매핑된 태스크명(제안 근거) 상위 목록.
+    const mapRows = await db.select({ taskId: taskAreaMap.taskId }).from(taskAreaMap).where(eq(taskAreaMap.myAreaId, areaId));
+    const taskIds = mapRows.map((r) => r.taskId);
+    const taskRows = taskIds.length
+      ? await db.select({ name: tasks.name }).from(tasks).where(inArray(tasks.id, taskIds))
+      : [];
+    const taskNames = taskRows.map((t) => t.name).filter(Boolean).slice(0, 20);
+    const prompt = [
+      `An AI research area currently named "${area.name}" groups these fine-grained tasks:`,
+      taskNames.length ? taskNames.join(", ") : "(no tasks mapped)",
+      ``,
+      `Propose a concise Korean display name of 2 to 4 Korean characters that best captures this area.`,
+      `Respond with strict JSON only: {"name":"제안명"}`,
+    ].join("\n");
+    try {
+      const res = await ollamaProvider()({
+        system: "You suggest short Korean display names for AI research areas. Respond with strict JSON only.",
+        prompt,
+        format: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+        maxTokens: 100,
+      });
+      const text = res.text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+      let name: string | null = null;
+      try {
+        const o = JSON.parse(text) as { name?: unknown };
+        if (typeof o?.name === "string" && o.name.trim()) name = o.name.trim().slice(0, 12);
+      } catch {
+        /* 비 JSON — name null */
+      }
+      if (!name) return NextResponse.json({ error: "제안 파싱 실패", raw: res.text.slice(0, 200) }, { status: 502 });
+      return NextResponse.json({ ok: true, areaId, current: area.name, suggestion: name });
+    } catch (e) {
+      return NextResponse.json({ error: String(e instanceof Error ? e.message : e).slice(0, 300) }, { status: 502 });
+    }
+  }
 
   // ── pending unclassified 후보 재계산 (새 다수결 로직) ─────────────────────
   if (body?.reproposeAll === true) {

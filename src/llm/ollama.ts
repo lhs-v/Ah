@@ -4,9 +4,28 @@ import type { LlmProvider } from "./types";
 // 모델이 참고문헌/부록만 보게 된다 — 프롬프트 상한(60K자)을 여유 있게 덮는 값으로 고정
 const NUM_CTX = 32768;
 
+/** Ollama 데몬 기본 URL(운영 노브). */
+export function ollamaBaseUrl(): string {
+  return process.env.OLLAMA_URL ?? process.env.OLLAMA_BASE_URL ?? "http://localhost:11434";
+}
+
+/** Ollama 가동 여부 프로브 — /api/tags 200이면 true. 운영 루틴(needsLlm 판정·이름 다듬기)이
+ *  미가동 시 에러 대신 조용히 skip하도록 선판정. 짧은 타임아웃(기본 2s)으로 블로킹 방지. */
+export async function ollamaAvailable(timeoutMs = 2000): Promise<boolean> {
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), timeoutMs);
+    const res = await fetch(`${ollamaBaseUrl()}/api/tags`, { signal: ctl.signal });
+    clearTimeout(t);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export function ollamaProvider(model?: string): LlmProvider {
   const resolvedModel = model ?? process.env.OLLAMA_MODEL ?? "qwen3.5:9b";
-  const base = process.env.OLLAMA_BASE_URL ?? "http://localhost:11434";
+  const base = ollamaBaseUrl();
   return async ({ system, prompt, maxTokens, format }) => {
     const res = await fetch(`${base}/api/generate`, {
       method: "POST",
