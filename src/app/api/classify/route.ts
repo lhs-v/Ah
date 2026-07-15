@@ -10,14 +10,16 @@
  * 로직은 모두 my-areas.ts에 위임 — 이 라우트는 얇은 HTTP 어댑터만.
  */
 import { NextResponse } from "next/server";
-import { eq, and } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@/db/client";
-import { classifyInbox, taskAreaMap, paperTasks, myAreas } from "@/db/schema";
+import { classifyInbox, taskAreaMap, myAreas } from "@/db/schema";
 import {
   seedMyAreas,
   mapAllTasks,
   proposeTasksForUnclassified,
   evolutionProposals,
+  approveUnclassifiedPaper,
+  reproposeAllPending,
 } from "@/classify/my-areas";
 import { executeSplit, executeMerge, computeSplitLine } from "@/classify/evolution";
 
@@ -44,6 +46,12 @@ export async function GET() {
 
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+
+  // ── pending unclassified 후보 재계산 (새 다수결 로직) ─────────────────────
+  if (body?.reproposeAll === true) {
+    const result = await reproposeAllPending(db);
+    return NextResponse.json({ ok: true, updated: result.updated, sample: result.sample });
+  }
 
   // ── 시드 실행 ──────────────────────────────────────────────────────────
   if (body?.seed === true) {
@@ -148,24 +156,14 @@ export async function POST(req: Request) {
       // payload: { paperId, candidateTaskId }. 승인 시점 요청 바디 candidateTaskId 우선(datalist 선택).
       const payload = row.payload as { paperId: string; candidateTaskId?: string };
       const candidateTaskId =
-        (typeof body.candidateTaskId === "string" ? body.candidateTaskId : undefined) ?? payload.candidateTaskId;
-      if (candidateTaskId) {
-        // isPrimary=true if 기존 primary가 없을 때
-        const existingPrimary = await db
-          .select()
-          .from(paperTasks)
-          .where(and(eq(paperTasks.paperId, payload.paperId), eq(paperTasks.isPrimary, true)));
+        (typeof body.candidateTaskId === "string" ? body.candidateTaskId : undefined) ?? payload.candidateTaskId ?? null;
 
-        await db
-          .insert(paperTasks)
-          .values({
-            paperId: payload.paperId,
-            taskId: candidateTaskId,
-            isPrimary: existingPrimary.length === 0,
-            source: "manual",
-          })
-          .onConflictDoNothing();
+      // Fix 1: candidateTaskId 실존 검증 포함 — 없으면 400 {error:"태스크 없음"}
+      const approveResult = await approveUnclassifiedPaper(db, id, candidateTaskId);
+      if (!approveResult.ok) {
+        return NextResponse.json({ error: approveResult.error }, { status: 400 });
       }
+      return NextResponse.json({ ok: true, approved: id });
     }
     // (split_proposal·merge_proposal은 위에서 executor 호출 후 early return — 여기 도달 안 함)
     await db

@@ -63,25 +63,40 @@ function UnmappedRowView({
 }) {
   const [areaId, setAreaId] = useState<string>("");
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
 
   const approve = async () => {
     if (!areaId) return;
     setBusy(true);
+    setErr(null);
     // payload.myAreaId를 채워 승인 — 서버는 taskAreaMap upsert(source=inbox).
-    await fetch("/api/classify", {
+    const res = await fetch("/api/classify", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ approve: row.id, myAreaId: areaId }),
     });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      setErr(data?.error ?? "승인 실패");
+      setBusy(false);
+      return;
+    }
     onDone();
   };
   const reject = async () => {
     setBusy(true);
-    await fetch("/api/classify", {
+    setErr(null);
+    const res = await fetch("/api/classify", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ reject: row.id }),
     });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      setErr(data?.error ?? "거부 실패");
+      setBusy(false);
+      return;
+    }
     onDone();
   };
 
@@ -116,6 +131,7 @@ function UnmappedRowView({
           거부
         </button>
       </div>
+      {err && <div style={{ fontSize: 11, color: "#e05d5d", marginTop: 4 }}>{err}</div>}
     </Card>
   );
 }
@@ -133,6 +149,7 @@ function UnclassifiedRowView({
   // 후보 태스크명 기본값 — datalist로 86종 검색 선택 가능.
   const [taskText, setTaskText] = useState<string>(row.candidateTaskName ?? "");
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
 
   const resolveTaskId = (): string | null => {
     const hit = taskOptions.find((t) => t.name === taskText.trim());
@@ -143,20 +160,34 @@ function UnclassifiedRowView({
     const taskId = resolveTaskId();
     if (!taskId) return;
     setBusy(true);
-    await fetch("/api/classify", {
+    setErr(null);
+    const res = await fetch("/api/classify", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ approve: row.id, candidateTaskId: taskId }),
     });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      setErr(data?.error ?? "승인 실패");
+      setBusy(false);
+      return;
+    }
     onDone();
   };
   const reject = async () => {
     setBusy(true);
-    await fetch("/api/classify", {
+    setErr(null);
+    const res = await fetch("/api/classify", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ reject: row.id }),
     });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      setErr(data?.error ?? "거부 실패");
+      setBusy(false);
+      return;
+    }
     onDone();
   };
 
@@ -199,6 +230,7 @@ function UnclassifiedRowView({
           거부
         </button>
       </div>
+      {err && <div style={{ fontSize: 11, color: "#e05d5d", marginTop: 4 }}>{err}</div>}
       {row.signal && (
         <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 4 }}>
           신호: {row.signal === "paper_methods" ? "메서드 기반" : "분야(fieldsOfStudy)"}
