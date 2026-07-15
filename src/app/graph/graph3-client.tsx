@@ -12,9 +12,11 @@ import {
 import { LANES } from "@/graph/lanes";
 import {
   makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath, bundleGroups,
-  seriateAreas, buildSectors, assignAngles, R_CORE, R_MAX, GAMMA, type Jitter, type SectorSpan,
+  seriateAreas, buildSectors, assignAngles, actorLayout, conceptLayout,
+  R_CORE, R_MAX, GAMMA, type Jitter, type SectorSpan,
 } from "@/graph/singularity";
 import { nodeRadiusByCitations } from "@/graph/force-config";
+import { loadProgress } from "@/viewer/reading-store";
 import { LineageCard } from "./lineage-card";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
@@ -212,7 +214,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
-      if (e.key === "g" || e.key === "G") { e.preventDefault(); setLineageOnly((v) => !v); }
+      if (e.key === "g" || e.key === "G") { e.preventDefault(); if (modeRef.current === "geneology") setLineageOnly((v) => !v); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -488,6 +490,124 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   // 계보만 남기기(§1.4·Task 6): 점화 중 dimSet 밖 노드를 반경 40%·알파 0.15로 수축(위치 불변=layout 불변, 렌더 전용).
   const [lineageOnly, setLineageOnly] = useState(false);
 
+  // ── 모드 4종(§1.6 Task 9): 계보(기본)·군집·행위자·개념 ──
+  //   비계보 모드는 사전 배치(actor/conceptLayout 순수 함수·cluster는 API)로 고정 좌표를 낸다.
+  //   전환 시 800ms cubic-out lerp(modeTransitionRef)로 현 좌표→목표 좌표 보간, 진행 중 상호작용 잠금.
+  const [mode, setMode] = useState<"geneology" | "cluster" | "actor" | "concept">("geneology");
+  const modeRef = useRef(mode); // 키 핸들러 등 이벤트 클로저에서 최신 모드 참조(스테일 방지)
+  modeRef.current = mode;
+  // 내 흔적 오버레이(§1.6 Step 4): reading-store 진행률 테두리 호+highlightCount 글로우. 전 모드 공통.
+  const [traceOn, setTraceOn] = useState(false);
+  // 읽기 진행률 맵(paperId→ratio 0~1). traceOn 켤 때 localStorage 1회 스캔(reading-store 클라 계산).
+  const [readProgress, setReadProgress] = useState<Map<string, number>>(new Map());
+  useEffect(() => {
+    if (!traceOn) return;
+    const m = new Map<string, number>();
+    for (const n of graph.nodes) {
+      if (n.kind !== "paper") continue;
+      const p = loadProgress(n.id);
+      if (p && p.ratio > 0) m.set(n.id, Math.min(1, p.ratio));
+    }
+    setReadProgress(m);
+  }, [traceOn, graph]);
+  // 모드 전환 전이: {start, from} — from은 전이 시작 시 각 노드의 렌더 좌표 스냅샷. 진행 중 상호작용 잠금.
+  const modeTransitionRef = useRef<{ start: number; from: Map<string, { x: number; y: number }> } | null>(null);
+  const prevModeRef = useRef(mode);
+  const MODE_LERP_MS = 800;
+  const interactionLockedRef = useRef(false); // 전이 중 클릭·드래그·호버 잠금(프레임 루프가 갱신)
+
+  // actor 배치(§1.6): 조직 각도=소속 계보 각도 평균, 반지름=피인용 밴드. angles=계보 각(layout에서).
+  //   geneology 각은 layout 계산 후라야 있으므로 layout·graph 의존. 사전 계산·고정.
+  const actorPos = useMemo(() => {
+    const papers = graph.nodes.filter((n) => n.kind === "paper");
+    const orgOf = new Map<string, string>();
+    for (const n of papers) if (n.orgs.length > 0) orgOf.set(n.id, n.orgs[0]); // 대표 조직=첫 정규화 org
+    const angles = new Map<string, number>();
+    for (const n of papers) { const p = layout.pos.get(n.id); if (p) angles.set(n.id, p.baseAngle); }
+    return actorLayout(papers.map((n) => ({ id: n.id, citationCount: n.citationCount })), orgOf, angles);
+  }, [graph, layout]);
+
+  // concept 배치(§1.6): top12 메서드 허브 원+논문 위성 링. methodSlugs(query2 확장)에서 집계.
+  const conceptTop12 = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const n of graph.nodes) { if (n.kind !== "paper") continue; for (const m of n.methodSlugs) counts.set(m, (counts.get(m) ?? 0) + 1); }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12).map(([slug]) => slug);
+  }, [graph]);
+  const conceptPos = useMemo(() => {
+    const papers = graph.nodes.filter((n) => n.kind === "paper");
+    const methodsOf = new Map<string, string[]>();
+    for (const n of papers) methodsOf.set(n.id, n.methodSlugs);
+    return conceptLayout(papers.map((n) => ({ id: n.id })), methodsOf, conceptTop12);
+  }, [graph, conceptTop12]);
+
+  // cluster 배치(§1.6): 임베딩 PCA — 서버 API(/api/graph/cluster)에서 1회 fetch(임베딩 원본 미전송).
+  //   군집 모드 첫 진입 시 로드. 실패·미로드면 빈 맵 → 프레임 루프가 geneology 좌표 폴백.
+  const [clusterPos, setClusterPos] = useState<Map<string, { x: number; y: number }>>(new Map());
+  const clusterFetchedRef = useRef(false);
+  useEffect(() => {
+    if (mode !== "cluster" || clusterFetchedRef.current) return;
+    clusterFetchedRef.current = true;
+    let cancelled = false;
+    fetch("/api/graph/cluster")
+      .then((r) => r.json())
+      .then((d: { pos?: Record<string, { x: number; y: number }> }) => {
+        if (cancelled || !d.pos) return;
+        setClusterPos(new Map(Object.entries(d.pos)));
+      })
+      .catch(() => { /* 실패 시 geneology 좌표 폴백(무동작) */ });
+    return () => { cancelled = true; };
+  }, [mode]);
+
+  // 조직 hull·조직 간 번들(actor 모드 전용, §1.6 Step 3). 조직→소속 논문 id.
+  const actorOrgGroups = useMemo(() => {
+    const byOrg = new Map<string, string[]>();
+    const orgOfNode = new Map<string, string>();
+    for (const n of graph.nodes) {
+      if (n.kind !== "paper") continue;
+      const org = n.orgs.length > 0 ? n.orgs[0] : "무소속";
+      orgOfNode.set(n.id, org);
+      const arr = byOrg.get(org) ?? [];
+      arr.push(n.id);
+      byOrg.set(org, arr);
+    }
+    // 조직 간 load 번들: 하중 인용 양끝의 조직 쌍 집계(bundleGroups 재사용).
+    const links: { sourceArea: string; targetArea: string }[] = [];
+    for (const l of graph.links) {
+      if (l.type !== "cites" || l.tier !== "load") continue;
+      const so = orgOfNode.get(l.source), to = orgOfNode.get(l.target);
+      if (!so || !to) continue;
+      links.push({ sourceArea: so, targetArea: to });
+    }
+    return { byOrg, bundles: bundleGroups(links) };
+  }, [graph]);
+
+  // 현 모드의 목표 좌표(id→{x,y}). geneology는 null(프레임 루프가 baseAngle+회전+진동 전담).
+  //   비계보 모드는 사전 배치 맵. 미배치 노드(스텁·개념 노드 등)는 폴백으로 geneology 좌표 사용.
+  const modeTargets: Map<string, { x: number; y: number }> | null = useMemo(() => {
+    if (mode === "geneology") return null;
+    const src = mode === "cluster" ? clusterPos : mode === "actor" ? actorPos : conceptPos;
+    // 폴백: 사전 배치에 없는 노드는 geneology 극좌표(회전 0 기준)로.
+    const out = new Map(src);
+    for (const n of graph.nodes) {
+      if (out.has(n.id)) continue;
+      const p = layout.pos.get(n.id);
+      if (p) out.set(n.id, { x: Math.cos(p.baseAngle) * p.baseRadius, y: Math.sin(p.baseAngle) * p.baseRadius });
+    }
+    return out;
+  }, [mode, clusterPos, actorPos, conceptPos, graph, layout]);
+
+  // 모드 전환 감지 → 전이 시작(현 렌더 좌표를 from으로). reducedMotion이면 전이 없이 즉시 목표(틱 미가동 대비).
+  useEffect(() => {
+    if (prevModeRef.current === mode) return;
+    prevModeRef.current = mode;
+    if (reducedMotion) { modeTransitionRef.current = null; return; }
+    const from = new Map<string, { x: number; y: number }>();
+    for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
+      if (n.x != null && n.y != null) from.set(n.id, { x: n.x, y: n.y });
+    }
+    modeTransitionRef.current = { start: performance.now(), from };
+  }, [mode, graph, reducedMotion]);
+
   // 회전 3층 상태(캔버스 콜백 전용 ref — 리렌더 없이 프레임에서 누적).
   const bgRotRef = useRef(0);          // 배경·코어 회전각(누적)
   const sceneRotRef = useRef(0);       // 장면 회전각(누적)
@@ -562,8 +682,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     const loop = () => {
       const now = performance.now();
       const igniting = !!selected && firePhaseRef.current < 1;
-      // (d) 지평선 전이(Task 7·8): 흡수/방출·재정규화·낙하 입장 진행 중 — 점화와 동일하게 16ms 상향(육안 매끄러움).
-      const transitioning = horizonTransitionRef.current != null || fallInRef.current.size > 0;
+      // (d) 지평선 전이(Task 7·8)·모드 전이(Task 9): 흡수/방출·재정규화·낙하 입장·모드 lerp 진행 중 — 16ms 상향(매끄러움).
+      const transitioning = horizonTransitionRef.current != null || fallInRef.current.size > 0 || modeTransitionRef.current != null;
       // (a) 장면 회전: 현재 각속도가 유의미하거나(감속 잔류 포함), 유휴 8s+포인터 밖이라 곧 램프될 조건.
       const wantMoving = !pointerInsideRef.current && now - lastPointerMsRef.current >= SCENE_IDLE_MS;
       const rotating = Math.abs(sceneVelRef.current) > 1e-9 || wantMoving;
@@ -677,19 +797,61 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     const prev = lastFrameMsRef.current || nowMs;
     const dt = Math.min(64, nowMs - prev); // 탭 비활성 후 점프 방지(≤64ms)
     lastFrameMsRef.current = nowMs;
+    // 배경·코어 강착 회전은 전 모드 상시(코어는 계보 모드에서만 그려지지만 각 누적은 무해).
+    if (!reducedMotion) bgRotRef.current += BG_ROT_RATE * dt;
+    // 장면 회전은 계보 모드 전용(§C-1 강체 회전 = 섹터·자오선과 동기 — 비계보 모드엔 그 크롬이 없어 의미 없음).
+    //   비계보 모드에선 각속도를 0으로 감속(포인터 진입 정지 문법 재사용)해 잔여 회전을 정리한다.
     if (!reducedMotion) {
-      // 배경·코어: 상시 0.8°/s
-      bgRotRef.current += BG_ROT_RATE * dt;
-      // 장면: 포인터가 안(또는 최근 상호작용<8s)이면 감속, 아니면 목표 각속도로 램프.
       const idle = nowMs - lastPointerMsRef.current;
-      const wantMoving = !pointerInsideRef.current && idle >= SCENE_IDLE_MS;
+      const wantMoving = mode === "geneology" && !pointerInsideRef.current && idle >= SCENE_IDLE_MS;
       const targetVel = wantMoving ? SCENE_ROT_RATE : 0;
-      // 지수 접근(ease) — 600ms 시정수. 정지(포인터 진입)는 부드럽게, 시작은 완만히.
-      const k = 1 - Math.exp(-dt / SCENE_EASE_MS);
+      const k = 1 - Math.exp(-dt / SCENE_EASE_MS); // 지수 접근(ease) — 600ms 시정수
       sceneVelRef.current += (targetVel - sceneVelRef.current) * k;
       sceneRotRef.current += sceneVelRef.current * dt;
     }
-    const sceneRot = reducedMotion ? 0 : sceneRotRef.current;
+    const sceneRot = reducedMotion || mode !== "geneology" ? 0 : sceneRotRef.current;
+
+    // ── 모드 전이(§1.6 Task 9 Step 2): 800ms cubic-out lerp로 현 좌표(from)→목표 좌표(modeTargets) 보간. ──
+    //   전이 중 상호작용 잠금(interactionLockedRef). 비계보 모드는 아래 분기가 좌표를 전담(회전·흡수 미적용).
+    const mt = modeTransitionRef.current;
+    const cubicOut = (u: number) => 1 - Math.pow(1 - u, 3);
+    if (mt || mode !== "geneology") {
+      const hidden0 = absorbedHiddenRef.current;
+      hidden0.clear(); // 비계보 모드는 흡수 은닉 없음(코어 미표시)
+      const u = mt ? Math.min(1, (nowMs - mt.start) / MODE_LERP_MS) : 1;
+      const transitioning = mt != null && u < 1;
+      interactionLockedRef.current = transitioning;
+      const dragIdM = dragIdRef.current;
+      for (const n of graph.nodes as (G2Node & { x?: number; y?: number; fx?: number; fy?: number })[]) {
+        if (n.id === dragIdM && mode === "geneology") continue;
+        // 목표: 계보 모드로 복귀 중이면 baseAngle 극좌표, 아니면 modeTargets.
+        let tx: number, ty: number;
+        if (mode === "geneology") {
+          const p = layout.pos.get(n.id);
+          if (!p) continue;
+          tx = Math.cos(p.baseAngle) * p.baseRadius; ty = Math.sin(p.baseAngle) * p.baseRadius;
+        } else {
+          const t = modeTargets?.get(n.id);
+          if (!t) continue;
+          tx = t.x; ty = t.y;
+        }
+        const f = mt?.from.get(n.id);
+        let x = f && transitioning ? f.x + (tx - f.x) * cubicOut(u) : tx;
+        let y = f && transitioning ? f.y + (ty - f.y) * cubicOut(u) : ty;
+        // 미세 진동: 전이 완료 후에만(전이 중엔 안정). 계보 복귀 시엔 아래 표준 경로가 다음 프레임부터 담당.
+        if (!reducedMotion && !transitioning && mode !== "geneology") {
+          const j = jitters.get(n.id);
+          if (j) { const o = jitterAt(j, nowMs); x += o.dx; y += o.dy; }
+        }
+        n.x = x; n.y = y; n.fx = x; n.fy = y;
+        renderRadiusRef.current.set(n.id, { r: Math.hypot(x, y), absorbed: false });
+      }
+      // 전이 종료 처리: 계보 모드면 표준 경로로 넘겨 이후 회전·흡수·진동 재개(전이 clear 후 fall-through).
+      if (mt && u >= 1) { modeTransitionRef.current = null; interactionLockedRef.current = false; }
+      // 비계보 모드는 여기서 종료(표준 극좌표 경로 스킵). 계보 모드 전이 중에도 종료(위에서 극좌표 lerp 완료).
+      if (mode !== "geneology" || (mt && u < 1)) return;
+      // 계보 모드 & 전이 방금 종료 → 아래 표준 경로가 이 프레임부터 정상 담당(회전 0에서 재개).
+    }
     const dragId = dragIdRef.current;
     // 계보만 남기기(Task 6): 점화 중 계보(fire.all) 밖 노드는 반경 40%로 수축(위치=각도 불변).
     const contract = !!fire && lineageOnly;
@@ -766,7 +928,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   const nodeDim = (id: string) => {
     if (fire) return false; // 점화 중엔 도구·Area 격리 무시(점화 디밍 우선)
     if (toolVisible !== null && !toolVisible.has(id)) return true;
-    if (areaIsolate !== null && layout.pos.get(id)?.area !== areaIsolate) return true; // Area 격리(§1.5)
+    if (mode === "geneology" && areaIsolate !== null && layout.pos.get(id)?.area !== areaIsolate) return true; // Area 격리(§1.5, 계보 전용)
     return false;
   };
 
@@ -779,6 +941,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       onPointerEnter={() => { pointerInsideRef.current = true; markPointer(); }}
       // 코어 핸들 그랩(§1.7 Task 7): 캡처 단계에서 코어 반경 ±14px 히트 시 드래그 선점 → 캔버스 팬 차단(stopPropagation).
       onPointerDownCapture={(e) => {
+        if (mode !== "geneology") return; // 코어 핸들은 계보 모드 전용(비계보 모드는 코어 미표시)
         const rect = e.currentTarget.getBoundingClientRect();
         const rr = graphRadiusAt(e.clientX, e.clientY, rect);
         if (rr == null) return;
@@ -875,7 +1038,37 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             </button>
           ))}
         </div>
-        {/* 계보만 남기기(§1.4·Task 6): 점화 중 계보 밖 노드 수축. 단축키 G. 활성 시 청록 토큰 강조. */}
+        {/* 모드 세그먼트(§1.6 Task 9): 계보·군집·행위자·개념. 전환 시 800ms lerp·상호작용 잠금. 기존 btn 문법. */}
+        <div style={{ display: "flex", gap: 4, marginTop: 6, marginBottom: 2 }}>
+          {([["geneology", "계보"], ["cluster", "군집"], ["actor", "행위자"], ["concept", "개념"]] as const).map(([m, label]) => (
+            <button
+              key={m}
+              onClick={() => { if (m !== mode) { markPointer(); setMode(m); } }}
+              style={{
+                ...btn, flex: 1, padding: "6px 4px", fontSize: 11,
+                background: mode === m ? "#1e2a52" : btn.background,
+                border: `1px solid ${mode === m ? "var(--accent-teal)" : "#2a3358"}`,
+                color: mode === m ? "var(--accent-teal)" : btn.color,
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {/* 내 흔적 오버레이(§1.6 Step 4): 읽기 진행 호+하이라이트 글로우. 전 모드 공통. */}
+        <button
+          onClick={() => setTraceOn((v) => !v)}
+          style={{
+            ...btn, width: "100%", marginTop: 4,
+            background: traceOn ? "#123a38" : btn.background,
+            border: `1px solid ${traceOn ? "var(--accent-teal)" : "#2a3358"}`,
+            color: traceOn ? "var(--accent-teal)" : btn.color,
+          }}
+        >
+          내 흔적{traceOn ? " ·켜짐" : ""}
+        </button>
+        {/* 계보만 남기기(§1.4·Task 6): 점화 중 계보 밖 노드 수축. 단축키 G. 활성 시 청록 토큰 강조. 계보 모드 전용. */}
+        {mode === "geneology" && (
         <button
           onClick={() => setLineageOnly((v) => !v)}
           style={{
@@ -887,6 +1080,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         >
           계보만 남기기 (G){lineageOnly ? " ·켜짐" : ""}
         </button>
+        )}
         {areaIsolate && (
           <button onClick={() => setAreaIsolate(null)} style={{ ...btn, width: "100%", marginTop: 4 }}>분야 격리 해제 · {areaIsolate}</button>
         )}
@@ -913,9 +1107,11 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           const bgRot = reducedMotion ? 0 : bgRotRef.current;
           // 장면 회전각(§1 C-1): 노드·번들과 동일 각을 쐐기·라벨에 태워 시각적 강체 회전 완성.
           // 코어 강착(bgRot)은 별개 층 — 여기에 섞지 않는다. 라벨은 위치만 회전, 텍스트는 수평 유지.
-          const sceneRot = reducedMotion ? 0 : sceneRotRef.current;
+          const sceneRot = reducedMotion || mode !== "geneology" ? 0 : sceneRotRef.current;
           const [minYear, maxYear] = corpusYearRange;
 
+          // ── 시대 크롬(섹터·눈금·코어·번들·라벨)은 계보 모드 전용(§1.6): 비계보 모드는 사전 배치라 시간 링·섹터가 무의미. ──
+          if (mode === "geneology") {
           // ⓪ 섹터 배경(§1.5): Area 쐐기(알파 0.03 채움+경계선). horizon 밖(코어)~R_MAX. 라벨은 줌 LOD.
           //   Area 라벨은 히트존이 없어 클릭 격리는 nodePointerAreaPaint 밖 — onBackgroundClick 좌표로 판정(아래 핸들러).
           for (const [name, sec] of layout.areas) {
@@ -1082,7 +1278,87 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             }
           }
           ctx.globalAlpha = 1;
+          } // end geneology chrome
+
+          // ── 행위자 모드 크롬(§1.6 Step 3): 조직 hull(α0.05)+조직 라벨+조직 간 load 번들. 노드 뒤에 그린다. ──
+          if (mode === "actor" && modeTransitionRef.current == null) {
+            const posById = new Map<string, { x: number; y: number }>();
+            for (const nn of graph.nodes as (G2Node & { x?: number; y?: number })[]) if (nn.x != null && nn.y != null) posById.set(nn.id, { x: nn.x, y: nn.y });
+            const orgCentroid = new Map<string, { x: number; y: number }>();
+            // 조직 hull: 소속 논문 현 좌표 볼록 껍질(≥3점). 라벨=중심 근사.
+            for (const [org, ids] of actorOrgGroups.byOrg) {
+              const pts: { x: number; y: number }[] = [];
+              for (const id of ids) {
+                const nn = posById.get(id);
+                if (nn) pts.push({ x: nn.x, y: nn.y });
+              }
+              if (pts.length === 0) continue;
+              const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
+              const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+              orgCentroid.set(org, { x: cx, y: cy });
+              if (pts.length >= 3) {
+                const hull = convexHull(pts);
+                ctx.beginPath();
+                hull.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+                ctx.closePath();
+                ctx.globalAlpha = 0.05;
+                ctx.fillStyle = "rgba(150,162,200,1)";
+                ctx.fill();
+                ctx.globalAlpha = 0.12;
+                ctx.strokeStyle = "rgba(150,162,200,1)";
+                ctx.lineWidth = 1 / globalScale;
+                ctx.stroke();
+              }
+            }
+            // 조직 간 load 번들: 두 조직 중심을 잇는 2차 베지어(원점 방향 제어점), 두께 log·알파 0.10.
+            ctx.globalAlpha = 0.1;
+            ctx.strokeStyle = "rgba(150,162,200,1)";
+            ctx.lineJoin = "round"; ctx.lineCap = "round";
+            for (const g of actorOrgGroups.bundles) {
+              const [a, b] = g.pair.split("|");
+              const pa = orgCentroid.get(a), pb = orgCentroid.get(b);
+              if (!pa || !pb) continue;
+              const cx = (pa.x + pb.x) / 2 * 0.6, cy = (pa.y + pb.y) / 2 * 0.6; // 원점 쪽으로 당긴 제어점
+              ctx.lineWidth = g.width / globalScale;
+              ctx.beginPath();
+              ctx.moveTo(pa.x, pa.y);
+              ctx.quadraticCurveTo(cx, cy, pb.x, pb.y);
+              ctx.stroke();
+            }
+            // 조직 라벨(중심 근사·수평): AREA 라벨과 동일 시각 관례.
+            ctx.textAlign = "center"; ctx.textBaseline = "middle";
+            ctx.font = `${Math.max(11, 14 / globalScale)}px sans-serif`;
+            for (const [org, c] of orgCentroid) {
+              ctx.globalAlpha = 0.75;
+              ctx.fillStyle = "rgba(200,210,235,1)";
+              ctx.fillText(org, c.x, c.y);
+            }
+            ctx.globalAlpha = 1;
+          }
+
+          // ── 개념 모드 크롬(§1.6 Step 3): 메서드 허브 라벨(허브 좌표). 위성 링은 노드가 그린다. ──
+          if (mode === "concept" && modeTransitionRef.current == null) {
+            ctx.textAlign = "center"; ctx.textBaseline = "middle";
+            ctx.font = `${Math.max(11, 13 / globalScale)}px sans-serif`;
+            for (const slug of conceptTop12) {
+              const t = conceptPos.get(`method:${slug}`);
+              if (!t) continue;
+              ctx.globalAlpha = 0.85;
+              ctx.fillStyle = "rgba(200,210,235,1)";
+              ctx.fillText(slug, t.x, t.y);
+              // 허브 마커: 작은 링
+              ctx.globalAlpha = 0.35;
+              ctx.strokeStyle = "rgba(150,162,200,1)";
+              ctx.lineWidth = 1 / globalScale;
+              ctx.beginPath();
+              ctx.arc(t.x, t.y, 6 / globalScale, 0, 2 * Math.PI);
+              ctx.stroke();
+            }
+            ctx.globalAlpha = 1;
+          }
           // ⑥ 혜성 채널(§1.7 Task 8): trendingScore 상위 20% 노드에 접선 방향 꼬리 그라데이션. 노드 뒤(여기=pre-frame).
+          // 혜성·시대 띠는 계보 모드 전용(트렌딩·점화 서사는 시간 축 위에서만 의미) — 비계보 모드 스킵.
+          if (mode === "geneology")
           //   꼬리 길이 = nodeR*(1+min(3, log10(1+score))), 방향 = 회전 반대측(접선). 알파 0.25 그라데이션.
           if (comets.ids.size > 0) {
             for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
@@ -1111,6 +1387,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             }
             ctx.globalAlpha = 1;
           }
+          // 개념 버블·시대 띠·드래그 피드백은 계보 모드 전용(시간 링·wiki 개념 hull은 시간 배치 전제).
+          if (mode === "geneology") {
           // 개념 버블: 각 승격 개념의 소속 논문 좌표 볼록 껍질 (스펙 §3 — 저투명·라운딩·라벨)
           const conceptMembers = new Map<string, { x: number; y: number }[]>();
           const conceptTitle = new Map<string, string>();
@@ -1203,6 +1481,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
               }
             }
           }
+          } // end geneology-only bubbles/era/drag
           ctx.globalAlpha = 1;
         }}
         // 상시화(§3.1): renderData가 하중 cites뿐이라 링크를 무조건 커스텀 렌더(상시 잉크 = tier==="load").
@@ -1416,6 +1695,38 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
               ctx.globalAlpha = 1;
             }
           }
+          // 내 흔적 오버레이(§1.6 Step 4): 읽기 진행률=테두리 호(0~360°, 12시 시작 시계방향), 하이라이트 수=글로우 강도.
+          //   전 모드 공통(노드 좌표 기준). reading-store에서 진행률>0인 논문만, highlightCount로 청록 글로우 발광.
+          if (traceOn) {
+            const ratio = readProgress.get(n.id) ?? 0;
+            const hl = n.highlightCount;
+            if (ratio > 0 || hl > 0) {
+              const ringR = r + 2.4 / globalScale;
+              const glow = Math.min(1, Math.log10(1 + hl) / 1.5); // 하이라이트 수 → 글로우 강도(0~1)
+              ctx.save();
+              // 진행 호: 12시(-π/2)에서 시계방향으로 ratio 비례.
+              if (ratio > 0) {
+                ctx.beginPath();
+                ctx.arc(x, y, ringR, -Math.PI / 2, -Math.PI / 2 + ratio * 2 * Math.PI);
+                ctx.strokeStyle = C.desc;
+                ctx.globalAlpha = 0.9;
+                ctx.lineWidth = 2 / globalScale;
+                ctx.lineCap = "round";
+                if (glow > 0) { ctx.shadowBlur = 6 * glow; ctx.shadowColor = C.desc; }
+                ctx.stroke();
+              } else if (hl > 0) {
+                // 진행 기록 없이 하이라이트만 있으면 은은한 전체 링(읽은 흔적).
+                ctx.beginPath();
+                ctx.arc(x, y, ringR, 0, 2 * Math.PI);
+                ctx.strokeStyle = C.desc;
+                ctx.globalAlpha = 0.3 + glow * 0.5;
+                ctx.lineWidth = 1.5 / globalScale;
+                ctx.shadowBlur = 6 * glow; ctx.shadowColor = C.desc;
+                ctx.stroke();
+              }
+              ctx.restore();
+            }
+          }
         }}
         nodePointerAreaPaint={(n: G2Node & { x?: number; y?: number }, color: string, ctx: CanvasRenderingContext2D) => {
           if (absorbedHiddenRef.current.has(n.id)) return; // 흡수 노드는 히트영역 없음(호버·클릭·드래그 제외, §1.7)
@@ -1427,6 +1738,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         }}
         onNodeClick={(n: G2Node & { x?: number; y?: number }) => {
           if (absorbedHiddenRef.current.has(n.id)) return;
+          if (interactionLockedRef.current) return; // 모드 전이 중 상호작용 잠금(§1.6)
           markPointer();
           // 스텁(§1.7 Task 8): 카드 대신 간이 팝오버(제목·"코퍼스 밖"·[+수집]). 화면 좌표에 앵커.
           if (n.kind === "stub") {
@@ -1442,7 +1754,10 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           // 반지름은 성역(§5): 드래그를 노드의 시간 링 위 슬라이드로 투영 — 시간 인코딩(반지름=연도) 왜곡 방지.
           // projectToRing은 각도만 따라가게 하고 반지름은 radiusOfT(n.t)로 고정. t null(무날짜)은 링이 없어 자유 드래그(기존 동작).
           if (absorbedHiddenRef.current.has(n.id)) return; // 흡수 노드는 드래그 불가
+          if (interactionLockedRef.current) return; // 모드 전이 중 잠금
           markPointer();
+          // 계보 모드만 링 슬라이드(반지름=연도). 비계보 모드는 사전 배치라 드래그 억제(위치=정보 고정).
+          if (mode !== "geneology") return;
           const r = n.t != null ? radiusOfT(n.t) : null;
           if (r != null) { const p = projectToRing(n.x, n.y, r); n.fx = p.x; n.fy = p.y; }
           dragIdRef.current = n.id;
@@ -1466,6 +1781,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           // Area 라벨 클릭 격리(§1.5): 배경 클릭 좌표의 각도로 Area 판정 → 토글. dimSet과 동일 감쇠 문법(nodeDim에서 적용).
           markPointer();
           if (stubPopover) setStubPopover(null); // 배경 클릭 = 스텁 팝오버 닫기
+          if (mode !== "geneology") { setAreaIsolate(null); return; } // 섹터는 계보 모드 전용 — 격리 판정 스킵
           const gp = fgRef.current?.screen2GraphCoords?.(ev.offsetX, ev.offsetY);
           if (!gp) return;
           const rr = Math.hypot(gp.x, gp.y);
@@ -1486,7 +1802,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         }}
       />
       {/* 사건의 지평선 슬라이더(§1.7 Task 7): 좌하단 보조 컨트롤 — 코어 핸들 드래그와 동일 상태(horizon)를 조정.
-          기존 지도 툴바 다크 토큰·패널 문법 재사용(새 스타일 금지). 범위 [minYear, maxYear-1]. */}
+          기존 지도 툴바 다크 토큰·패널 문법 재사용(새 스타일 금지). 범위 [minYear, maxYear-1]. 계보 모드 전용. */}
+      {mode === "geneology" && (
       <div
         style={{
           position: "absolute", zIndex: 2, left: 8, bottom: 8,
@@ -1508,6 +1825,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           </button>
         )}
       </div>
+      )}
       {/* 코어 호버 팝오버(§1.7): 흡수 논문 수 + 대표(피인용 상위 3). 기존 패널 부품 문법(다크 토큰·저투명). */}
       {coreHover && absorbedInfo.count > 0 && (
         <div

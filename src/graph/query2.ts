@@ -1,5 +1,5 @@
 import { sql, eq, inArray } from "drizzle-orm";
-import { papers, edges, paperReception, wikiPages, wikiLinks, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences } from "@/db/schema";
+import { papers, edges, paperReception, wikiPages, wikiLinks, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { nodeAlias } from "./node-alias";
 import { laneOfFields, OTHER_LANE, type Lane } from "./lanes";
@@ -34,6 +34,7 @@ export type G2Node = {
   officialRepoStars: number;        // 대표 공식 레포 스타 수 (위성 반경 스케일, E-2 Task 8). 없으면 0.
   artifactKinds: string[];          // HF 아티팩트 종류 목록
   highlightCount: number;           // 논문에 달린 하이라이트 수
+  methodSlugs: string[];            // CWC 메서드 slug 목록 (concept 모드 허브 배치, E-2 Task 9)
 };
 // cites: source=신논문(방향 도출, 동월은 directed=false) / concept: 논문→개념 / semantic·wiki: 무방향
 // stub: 코퍼스 밖 스텁으로의 간선 (E-2 §1.9)
@@ -70,6 +71,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     artifactRows,
     highlightRows,
     referenceRows,
+    methodRows,
   ] = await Promise.all([
     db
       .select({
@@ -123,6 +125,10 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       citedTitle: paperReferences.citedTitle,
       citedYear: paperReferences.citedYear,
     }).from(paperReferences),
+    db.select({
+      paperId: paperMethods.paperId,
+      slug: methods.slug,
+    }).from(paperMethods).innerJoin(methods, eq(paperMethods.methodId, methods.id)),
   ]);
 
   // tierMap 키 = orderedPair 정규화(무방향). citations는 방향쌍이지만 edges 대응은 쌍당 1행이라 안전.
@@ -182,6 +188,15 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
   const highlightCountByPaper = new Map<string, number>();
   for (const h of highlightRows) {
     highlightCountByPaper.set(h.paperId, (highlightCountByPaper.get(h.paperId) ?? 0) + 1);
+  }
+
+  // 메서드 slug 맵 (concept 모드 허브 배치)
+  const methodSlugsByPaper = new Map<string, string[]>();
+  for (const r of methodRows) {
+    if (!r.slug) continue;
+    const arr = methodSlugsByPaper.get(r.paperId) ?? [];
+    arr.push(r.slug);
+    methodSlugsByPaper.set(r.paperId, arr);
   }
 
   // paper 페이지 → 논문 매핑 + 개념 승격 집계 (서로 다른 논문 수 기준, slugify로 드리프트 재정규화)
@@ -354,6 +369,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         officialRepoStars,
         artifactKinds: [...(artifactKindsByPaper.get(p.id) ?? [])],
         highlightCount: highlightCountByPaper.get(p.id) ?? 0,
+        methodSlugs: methodSlugsByPaper.get(p.id) ?? [],
       };
     }),
     ...promoted.map(([concept, ids]) => ({
@@ -381,6 +397,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       officialRepoStars: 0,
       artifactKinds: [],
       highlightCount: 0,
+      methodSlugs: [],
     })),
   ];
 
@@ -466,6 +483,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       officialRepoStars: 0,
       artifactKinds: [],
       highlightCount: 0,
+      methodSlugs: [],
     });
     // 간선: 인용 논문 → 스텁 (kind "stub")
     for (const pid of gap.pids) {
@@ -503,6 +521,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       officialRepoStars: 0,
       artifactKinds: [],
       highlightCount: 0,
+      methodSlugs: [],
     });
     for (const pid of referencingPapers) {
       stubLinks.push({ source: pid, target: stubId, type: "stub", weight: 1, directed: true });
