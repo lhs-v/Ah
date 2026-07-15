@@ -2,6 +2,7 @@ import { eq, or, and, desc } from "drizzle-orm";
 import { papers, edges, paperReferences, edgeInsights, wikiPages, citations } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { monthValue } from "./query2";
+import { ensureCrossFor } from "@/insights/cross-attention";
 
 type EdgeLike = { srcId: string; dstId: string; type: string };
 
@@ -44,11 +45,20 @@ export type LineageItem = {
   mentionCount: number;
   sections: string[];
 };
-export type Lineage = { ancestors: LineageItem[]; descendants: LineageItem[]; wikiSlug: string | null };
+export type Lineage = {
+  ancestors: LineageItem[];
+  descendants: LineageItem[];
+  wikiSlug: string | null;
+  /** self의 발행일(카드 헤더 연도) — 없으면 null. */
+  selfDate: string | null;
+  /** 주목 교차 수(E-4 §5): 내 밑줄 × 세상의 문장 근접 매칭 수. 캐시(attention_cross) lazy 재계산 후 집계.
+   *  카드 미니 허브가 표시만 한다 — 별도 fetch 없이 계보 응답에 편입(가드레일: 무저장, 캐시는 예외 1테이블). */
+  crossCount: number;
+};
 
 export async function loadLineage(db: Db, paperId: string): Promise<Lineage> {
   const [self] = await db.select().from(papers).where(eq(papers.id, paperId));
-  if (!self) return { ancestors: [], descendants: [], wikiSlug: null };
+  if (!self) return { ancestors: [], descendants: [], wikiSlug: null, selfDate: null, crossCount: 0 };
 
   const edgeRows = await db.select().from(edges).where(or(eq(edges.srcId, paperId), eq(edges.dstId, paperId)));
   const allPapers = await db
@@ -128,5 +138,20 @@ export async function loadLineage(db: Db, paperId: string): Promise<Lineage> {
     .orderBy(desc(wikiPages.updatedAt))
     .limit(1);
 
-  return { ancestors: build(ancIds, "anc"), descendants: build(descIds, "desc"), wikiSlug: wikiRow?.slug ?? null };
+  // 주목 교차 수(§5): highlights가 있을 때만 의미 — ensureCrossFor가 lazy 재계산 후 캐시 행 수를 반환한다.
+  //   하이라이트 0이면 0(캐시 정리 포함). 실패해도 계보 응답은 지연 없이 내보낸다(교차는 0으로 강등).
+  let crossCount = 0;
+  try {
+    crossCount = await ensureCrossFor(db, paperId);
+  } catch {
+    crossCount = 0;
+  }
+
+  return {
+    ancestors: build(ancIds, "anc"),
+    descendants: build(descIds, "desc"),
+    wikiSlug: wikiRow?.slug ?? null,
+    selfDate: self.publicationDate ?? null,
+    crossCount,
+  };
 }

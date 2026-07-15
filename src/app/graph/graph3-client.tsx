@@ -630,6 +630,10 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     const intent = stats?.intentProfile?.[selected.id]; // methodology 비율 0~1
     const genDepth = stats?.generationDepth?.[selected.id]; // 발행연도 − median(citedYear)
     const modelCount = selected.artifactKinds.filter((k) => k === "model").length; // 종류 집계라 0/1
+    // 태스크 칩 라벨: primaryTaskSlug 프리티(image-classification → Image Classification). 없으면 null.
+    const taskLabel = selected.primaryTaskSlug
+      ? selected.primaryTaskSlug.replace(/[-_]+/g, " ").trim().replace(/\b\w/g, (c) => c.toUpperCase())
+      : null;
     return {
       implSiblings: siblings,
       intentPct: intent != null ? Math.round(intent * 100) : null,
@@ -637,6 +641,13 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       officialRepoStars: selected.hasOfficialRepo ? selected.officialRepoStars : null,
       hasModel: selected.artifactKinds.includes("model"),
       modelCount,
+      // Task 6 계량·칩 편입 — 전부 G2Node에서(추가 fetch 없음)
+      degree: selected.degree,
+      reception: selected.reception,
+      citationCount: selected.citationCount,
+      influentialCitationCount: selected.influentialCitationCount,
+      taskLabel,
+      areaName: selected.myAreaName,
     };
   }, [selected, graph, stats]);
 
@@ -2080,8 +2091,17 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           군집 배치 실패 — 계보 위치로 표시
         </div>
       )}
-      {/* 계보 카드: 비교 중엔 배너가 대신하므로 숨김(§1.9). 확장 데이터는 cardExtra prop으로 주입(카드 fetch 금지). */}
-      <LineageCard node={compare ? null : selected} extra={cardExtra} onClose={() => setSelected(null)} />
+      {/* 계보 카드(Task 6 미니 허브): 비교 중엔 배너가 대신하므로 숨김(§1.9). 확장 데이터는 cardExtra prop 주입(카드 fetch 금지).
+          행동 줄 콜백: 비교 추가(compareIds A 세팅)·계보만 토글(geneology 모드 한정)·수집(스텁 — 셀렉트엔 미도달이나 계약상 배선). */}
+      <LineageCard
+        node={compare || !selected ? null : { id: selected.id, title: selected.title, hue: selected.myAreaHue, isStub: selected.kind === "stub" }}
+        extra={cardExtra}
+        onClose={() => setSelected(null)}
+        onCompare={selected ? () => { setCompareIds([selected.id, selected.id]); setSelected(null); } : undefined}
+        onLineageOnly={() => setLineageOnly((v) => !v)}
+        lineageOnlyActive={lineageOnly}
+        canLineageOnly={mode === "geneology"}
+      />
     </div>
   );
 }

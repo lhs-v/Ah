@@ -4,10 +4,10 @@ import { useEffect, useState } from "react";
 import { TierBadge } from "@/app/ui";
 
 type Item = { id: string; title: string; publicationDate: string | null; intent: string | null; insight: string | null; tier: "load" | "nominal" | null; grade: number; influential: boolean; mentionCount: number; sections: string[] };
-type Lineage = { ancestors: Item[]; descendants: Item[]; wikiSlug: string | null };
+type Lineage = { ancestors: Item[]; descendants: Item[]; wikiSlug: string | null; selfDate: string | null; crossCount: number };
 
-/** L2 카드 확장 데이터(E-2 §1.9 Task 10 Step 4) — 부모(graph3-client)가 G2Node+stats에서 계산해 주입.
- *  카드는 이 값을 표시만 한다(자체 fetch 금지). null 필드는 렌더 생략. */
+/** L2 카드 확장 데이터(E-2 §1.9 예약 → E-4 Task 6 이행) — 부모(graph3-client)가 G2Node+stats에서 계산해 주입.
+ *  카드는 이 값을 표시만 한다(자체 fetch 금지 — 계보 1콜 외 무통신). null 필드는 렌더 생략. */
 export type CardExtra = {
   implSiblings: number;         // 구현 형제(repoKeys 교집합) 편수
   intentPct: number | null;     // 성격비(methodology %) — stats 미로드면 null
@@ -15,25 +15,79 @@ export type CardExtra = {
   officialRepoStars: number | null; // 공식 레포 스타(없으면 null)
   hasModel: boolean;
   modelCount: number;
+  // Task 6 계량·칩 편입(전부 G2Node에서 주입 — fetch 없음)
+  degree: number;               // 연결(직계 인용 이웃 수)
+  reception: number;            // 반향(피인용 계량)
+  citationCount: number | null; // S2 실제 인용수(미수확 null)
+  influentialCitationCount: number | null; // S2 영향력 인용수(미수확 null)
+  taskLabel: string | null;     // primaryTaskSlug 프리티(태스크 칩) — 없으면 생략
+  areaName: string | null;      // 내 Area 표시명(색 스트립 레이블)
 };
+
+/** slug(image-classification) → 표시 라벨(Image Classification). null·빈값은 null. */
+function prettyTask(slug: string | null): string | null {
+  if (!slug) return null;
+  const s = slug.replace(/[-_]+/g, " ").trim();
+  if (!s) return null;
+  return s.replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/** 발행일(2017-06 또는 2017-06-12) → 연도 문자열. 없으면 null. */
+function yearOf(date: string | null): string | null {
+  if (!date) return null;
+  const m = /^(\d{4})/.exec(date);
+  return m ? m[1] : null;
+}
+
+/** 관계 요약 1줄 압축: 상위 N편 제목을 " · "로, 문맥(intent·insight) 1개를 title 툴팁으로 붙인다. */
+function RelationSummary({ items, color, label, topN }: { items: Item[]; color: string; label: string; topN: number }) {
+  if (items.length === 0) return <span style={{ opacity: 0.4 }}>{label} 없음</span>;
+  const top = items.slice(0, topN);
+  const rest = items.length - top.length;
+  // 문맥 툴팁: 첫 항목의 insight 우선, 없으면 intent. (플랜: 문맥 1개 title 툴팁)
+  const ctx = top[0]?.insight || top[0]?.intent || null;
+  return (
+    <span title={ctx ?? undefined}>
+      <span style={{ color, fontWeight: 600 }}>{label}</span>{" "}
+      <span style={{ opacity: 0.9 }}>{top.map((t) => t.title).join(" · ")}</span>
+      {rest > 0 && <span style={{ opacity: 0.5 }}> 외 {rest}</span>}
+    </span>
+  );
+}
 
 export function LineageCard({
   node,
   extra,
   onClose,
+  onCompare,
+  onLineageOnly,
+  lineageOnlyActive,
+  canLineageOnly,
+  onCollect,
 }: {
-  // E-3 §1.10: lane 철거 — 카드는 id·title만 소비(lane은 미사용 사장 필드였다).
-  node: { id: string; title: string } | null;
+  // E-3 §1.10: lane 철거 — 카드는 id·title·hue·kind만 소비.
+  node: { id: string; title: string; hue?: string | null; isStub?: boolean } | null;
   extra?: CardExtra | null;
   onClose: () => void;
+  /** 비교에 추가(부모가 compareIds에 이 노드를 A로 세팅). 미지원이면 버튼 생략. */
+  onCompare?: () => void;
+  /** 계보만 남기기 토글(부모가 lineageOnly 토글). geneology 모드 아니면 canLineageOnly=false로 비활성. */
+  onLineageOnly?: () => void;
+  lineageOnlyActive?: boolean;
+  canLineageOnly?: boolean;
+  /** 스텁 [+수집] — 스텁 노드일 때만. 부모가 수집 인큐. */
+  onCollect?: () => void;
 }) {
   const [lineage, setLineage] = useState<Lineage | null>(null);
   const [error, setError] = useState(false);
+  // 관계 상세 접이식(기본 접힘 — 요약 1줄로 스크롤 최소화, 플랜 Task 6). 펼치면 전체 목록.
+  const [relOpen, setRelOpen] = useState(false);
 
   useEffect(() => {
     if (!node) return;
     setError(false);
     setLineage(null);
+    setRelOpen(false);
     let cancelled = false;
     fetch(`/api/papers/${node.id}/lineage`)
       .then((r) => r.json())
@@ -49,7 +103,11 @@ export function LineageCard({
 
   if (!node) return null;
 
-  const row = (it: Item, color: string) => (
+  const year = yearOf(lineage?.selfDate ?? null);
+  const hue = node.hue ?? "var(--muted)";
+
+  // 계보 상세 행(펼침 시) — 기존 조상·후손 목록(뱃지·문맥 포함). 회귀 없이 보존.
+  const detailRow = (it: Item, color: string) => (
     <li key={it.id} style={{ marginBottom: 8, listStyle: "none" }}>
       <span style={{ color }}>{it.title}</span>
       {it.intent && <span style={{ fontSize: 11, opacity: 0.7 }}> · {it.intent}</span>}
@@ -60,10 +118,15 @@ export function LineageCard({
         mentionCount={it.mentionCount}
         sections={it.sections}
       />
-      {/* 동결 중엔 생성이 없으므로 "생성 중…" 문구 대신 빈 칸 — 있으면(재설계 후) 표시 */}
       {it.insight && <div style={{ fontSize: 12, opacity: 0.85 }}>{it.insight}</div>}
     </li>
   );
+
+  const chipStyle: React.CSSProperties = { color: "var(--muted)", border: "1px solid var(--border)", borderRadius: 8, padding: "1px 6px", whiteSpace: "nowrap" };
+  const actionBtn: React.CSSProperties = {
+    background: "none", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)",
+    fontSize: 12, padding: "3px 8px", cursor: "pointer", whiteSpace: "nowrap",
+  };
 
   return (
     <div
@@ -74,56 +137,126 @@ export function LineageCard({
       }}
     >
       <button onClick={onClose} style={{ float: "right", background: "none", border: "none", color: "var(--muted)", fontSize: 20, cursor: "pointer" }}>×</button>
-      <h3 style={{ marginTop: 0, paddingRight: 24 }}>{node.title}</h3>
-      {/* 의도적 하드 네비게이션(<a>): 그래프를 떠나 논문/위키로 이동 — Next <Link> 아님 */}
-      <div style={{ display: "flex", gap: 12, margin: "8px 0 16px" }}>
-        <a href={`/papers/${node.id}`} style={{ color: "var(--link)", fontSize: 13 }}>논문 페이지 →</a>
-        {lineage === null ? null : lineage.wikiSlug ? (
-          <a href={`/wiki/${encodeURIComponent(lineage.wikiSlug)}`} style={{ color: "var(--accent-teal)", fontSize: 13 }}>위키 →</a>
-        ) : (
-          <span style={{ color: "var(--accent-teal)", fontSize: 13, opacity: 0.4 }}>위키 미생성</span>
-        )}
+
+      {/* ── 헤더: myArea 색 스트립 + 제목 + 연도 ────────────────────────────── */}
+      <div style={{ display: "flex", gap: 8, paddingRight: 24 }}>
+        <span style={{ flex: "0 0 4px", alignSelf: "stretch", background: hue, borderRadius: 2 }} title={extra?.areaName ?? undefined} />
+        <div style={{ minWidth: 0 }}>
+          <h3 style={{ margin: 0, fontSize: 16, lineHeight: 1.25 }}>{node.title}</h3>
+          <div style={{ fontSize: 11, opacity: 0.7, marginTop: 2 }}>
+            {extra?.areaName ?? ""}{year ? `${extra?.areaName ? " · " : ""}${year}` : ""}
+          </div>
+        </div>
       </div>
-      {/* 카드 확장(§1.9 Task 10 Step 4): 구현 형제·성격비·세대 깊이·코드★·모델 — prop 주입값 표시(fetch 없음). */}
+
+      {/* ── 계량 1줄: 연결·반향·인용·영향력 ─────────────────────────────────── */}
       {extra && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "0 0 14px", fontSize: 11 }}>
-          {extra.implSiblings > 0 && (
-            <span style={{ color: "var(--muted)", border: "1px solid var(--border)", borderRadius: 8, padding: "1px 6px" }}>구현 형제 {extra.implSiblings}편</span>
-          )}
-          {extra.intentPct != null && (
-            <span style={{ color: "var(--muted)", border: "1px solid var(--border)", borderRadius: 8, padding: "1px 6px" }}>성격: 방법 {extra.intentPct}%</span>
-          )}
-          {extra.generationDepth != null && (
-            <span style={{ color: "var(--muted)", border: "1px solid var(--border)", borderRadius: 8, padding: "1px 6px" }}>세대 깊이 +{extra.generationDepth.toFixed(1)}y</span>
-          )}
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, margin: "10px 0 8px", fontSize: 12, opacity: 0.9 }}>
+          <span>연결 {extra.degree}</span>
+          <span>반향 {extra.reception}</span>
+          {extra.citationCount != null && <span>인용 {extra.citationCount.toLocaleString()}</span>}
+          {extra.influentialCitationCount ? <span style={{ color: "var(--accent-gold)" }}>영향력 {extra.influentialCitationCount.toLocaleString()}</span> : null}
+        </div>
+      )}
+
+      {/* ── 칩 1줄: 태스크·성격·구현형제·세대 / 코드★·모델 ────────────────── */}
+      {extra && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "0 0 10px", fontSize: 11 }}>
+          {extra.taskLabel && <span style={chipStyle}>{extra.taskLabel}</span>}
+          {extra.intentPct != null && <span style={chipStyle}>방법 {extra.intentPct}%</span>}
+          {extra.implSiblings > 0 && <span style={chipStyle}>구현 형제 {extra.implSiblings}</span>}
+          {extra.generationDepth != null && <span style={chipStyle}>세대 +{extra.generationDepth.toFixed(1)}y</span>}
           {extra.officialRepoStars != null && (
-            <span style={{ color: "var(--accent-gold)", border: "1px solid #6a5a2a", borderRadius: 8, padding: "1px 6px" }}>코드 ★{extra.officialRepoStars >= 1000 ? `${(extra.officialRepoStars / 1000).toFixed(1)}k` : extra.officialRepoStars}</span>
+            <span style={{ ...chipStyle, color: "var(--accent-gold)", border: "1px solid #6a5a2a" }}>코드 ★{extra.officialRepoStars >= 1000 ? `${(extra.officialRepoStars / 1000).toFixed(1)}k` : extra.officialRepoStars}</span>
           )}
           {extra.hasModel && (
-            <span style={{ color: "#f2994a", border: "1px solid #6a4a2a", borderRadius: 8, padding: "1px 6px" }}>모델 {extra.modelCount || "○"}</span>
+            <span style={{ ...chipStyle, color: "#f2994a", border: "1px solid #6a4a2a" }}>모델 {extra.modelCount || "○"}</span>
           )}
         </div>
       )}
+
+      {/* ── 관계 요약(유래·파급 각 Top3 압축, 문맥 1개 툴팁) + 주목 교차 수 ── */}
       {error ? (
-        <p style={{ opacity: 0.6, color: "#e88" }}>계보를 불러오지 못했습니다.</p>
+        <p style={{ opacity: 0.6, color: "#e88", fontSize: 13 }}>계보를 불러오지 못했습니다.</p>
       ) : !lineage ? (
-        <p style={{ opacity: 0.5 }}>불러오는 중…</p>
+        <p style={{ opacity: 0.5, fontSize: 13 }}>불러오는 중…</p>
       ) : (
         <>
-          <h4 style={{ color: "var(--accent-gold)", marginBottom: 6 }}>◀ 영향 받음 (조상)</h4>
-          {lineage.ancestors.length ? (
-            <ul style={{ padding: 0, margin: 0 }}>{lineage.ancestors.map((a) => row(a, "var(--accent-gold)"))}</ul>
-          ) : (
-            <p style={{ opacity: 0.4, fontSize: 13 }}>코퍼스 내 조상 없음</p>
+          <div style={{ fontSize: 12, lineHeight: 1.5, borderTop: "1px solid var(--border)", paddingTop: 10 }}>
+            <div style={{ marginBottom: 4 }}>
+              <RelationSummary items={lineage.ancestors} color="var(--accent-gold)" label="◀ 유래" topN={3} />
+            </div>
+            <div>
+              <RelationSummary items={lineage.descendants} color="var(--accent-teal)" label="파급 ▶" topN={3} />
+            </div>
+          </div>
+
+          {lineage.crossCount > 0 && (
+            <div style={{ fontSize: 12, marginTop: 8, color: "var(--accent-teal)" }} title="내 밑줄이 세상의 인용·반향 문장과 근접한 수(E-4 §5)">
+              ✦ 주목 교차 {lineage.crossCount}
+            </div>
           )}
-          <h4 style={{ color: "var(--accent-teal)", margin: "14px 0 6px" }}>영향 줌 (후손) ▶</h4>
-          {lineage.descendants.length ? (
-            <ul style={{ padding: 0, margin: 0 }}>{lineage.descendants.map((d) => row(d, "var(--accent-teal)"))}</ul>
-          ) : (
-            <p style={{ opacity: 0.4, fontSize: 13 }}>코퍼스 내 후손 없음</p>
+
+          {/* 관계 상세 접이식(기본 접힘 — 스크롤 최소화). 펼치면 기존 조상·후손 목록(뱃지·insight). */}
+          {(lineage.ancestors.length > 0 || lineage.descendants.length > 0) && (
+            <>
+              <button
+                onClick={() => setRelOpen((v) => !v)}
+                style={{ background: "none", border: "none", color: "var(--link)", fontSize: 12, cursor: "pointer", padding: "8px 0 0", display: "block" }}
+              >
+                {relOpen ? "관계 접기 ▲" : `관계 펼치기 ▼ (조상 ${lineage.ancestors.length}·후손 ${lineage.descendants.length})`}
+              </button>
+              {relOpen && (
+                <div style={{ marginTop: 6 }}>
+                  {lineage.ancestors.length > 0 && (
+                    <>
+                      <h4 style={{ color: "var(--accent-gold)", margin: "6px 0 4px", fontSize: 13 }}>◀ 영향 받음 (조상)</h4>
+                      <ul style={{ padding: 0, margin: 0 }}>{lineage.ancestors.map((a) => detailRow(a, "var(--accent-gold)"))}</ul>
+                    </>
+                  )}
+                  {lineage.descendants.length > 0 && (
+                    <>
+                      <h4 style={{ color: "var(--accent-teal)", margin: "10px 0 4px", fontSize: 13 }}>영향 줌 (후손) ▶</h4>
+                      <ul style={{ padding: 0, margin: 0 }}>{lineage.descendants.map((d) => detailRow(d, "var(--accent-teal)"))}</ul>
+                    </>
+                  )}
+                </div>
+              )}
+            </>
           )}
         </>
       )}
+
+      {/* ── 행동 줄: 허브 열기·계보만(G)·비교에 추가·(스텁이면)+수집 ──────── */}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "14px 0 0", borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+        {/* 허브 열기: 의도적 하드 네비게이션(<a>) — 그래프를 떠나 논문 허브로. Next <Link> 아님 */}
+        <a href={`/papers/${node.id}`} style={{ ...actionBtn, textDecoration: "none", color: "var(--link)" }}>허브 열기 →</a>
+        {lineage?.wikiSlug && (
+          <a href={`/wiki/${encodeURIComponent(lineage.wikiSlug)}`} style={{ ...actionBtn, textDecoration: "none", color: "var(--accent-teal)" }}>위키 →</a>
+        )}
+        {onLineageOnly && (
+          <button
+            onClick={onLineageOnly}
+            disabled={!canLineageOnly}
+            title={canLineageOnly ? "이 노드의 계보만 강조 (단축키 G)" : "계보 모드에서만 사용 가능"}
+            style={{
+              ...actionBtn,
+              opacity: canLineageOnly ? 1 : 0.4,
+              cursor: canLineageOnly ? "pointer" : "not-allowed",
+              borderColor: lineageOnlyActive ? "var(--accent-teal)" : "var(--border)",
+              color: lineageOnlyActive ? "var(--accent-teal)" : "var(--text)",
+            }}
+          >
+            계보만 (G){lineageOnlyActive ? " ·켜짐" : ""}
+          </button>
+        )}
+        {onCompare && !node.isStub && (
+          <button onClick={onCompare} title="이 노드를 비교 A로 — 다른 노드를 shift+클릭해 공통 조상 비교" style={actionBtn}>비교에 추가</button>
+        )}
+        {node.isStub && onCollect && (
+          <button onClick={onCollect} style={{ ...actionBtn, color: "var(--accent-gold)", borderColor: "#6a5a2a" }}>+수집</button>
+        )}
+      </div>
     </div>
   );
 }
