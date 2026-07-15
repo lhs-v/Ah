@@ -44,23 +44,42 @@ describe("lineageChain — 다홉 조상/후손", () => {
 
 import { fireLinkKind } from "@/graph/view3";
 
-describe("fireLinkKind — 흐름 대시 링크 분류(방향 함정)", () => {
-  // cites 링크는 항상 source=신(인용자)→target=구(피인용). anc/desc는 self 미포함.
-  const fire = { anc: new Set(["B", "C"]), desc: new Set(["Y", "Z"]), self: "A" };
-  it("조상 링크: 구(target)가 조상, 신(source)이 self거나 더 가까운 조상", () => {
-    expect(fireLinkKind("A", "B", fire.anc, fire.desc, fire.self)).toBe("anc"); // self→조상
-    expect(fireLinkKind("B", "C", fire.anc, fire.desc, fire.self)).toBe("anc"); // 조상→더깊은조상
+describe("fireLinkKind — 흐름 대시 링크 분류(세대 경계 판정)", () => {
+  // cites 링크는 항상 source=신(인용자)→target=구(피인용). 판정은 BFS 최단거리 깊이 맵으로:
+  //   조상 사슬 self(0)→B(1)→C(2)→D(3), 후손 사슬 self(0)←Y(1)←Z(2)←W(3).
+  //   anc = dTgt===dSrc+1(self는 깊이 0), desc = dSrc===dTgt+1. 형제(같은 깊이)·교차는 배제.
+  const self = "A";
+  const ancDepth = new Map([["B", 1], ["C", 2], ["D", 3]]);
+  const descDepth = new Map([["Y", 1], ["Z", 2], ["W", 3]]);
+
+  it("조상 사슬 간선(깊이 +1)만 anc — self→조상·조상→더깊은조상", () => {
+    expect(fireLinkKind("A", "B", ancDepth, descDepth, self)).toBe("anc"); // self(0)→B(1)
+    expect(fireLinkKind("B", "C", ancDepth, descDepth, self)).toBe("anc"); // B(1)→C(2)
+    expect(fireLinkKind("C", "D", ancDepth, descDepth, self)).toBe("anc"); // C(2)→D(3)
   });
-  it("후손 링크: 신(source)이 후손, 구(target)가 self거나 더 가까운 후손", () => {
-    expect(fireLinkKind("Y", "A", fire.anc, fire.desc, fire.self)).toBe("desc"); // 후손→self
-    expect(fireLinkKind("Z", "Y", fire.anc, fire.desc, fire.self)).toBe("desc"); // 더깊은후손→후손
+  it("후손 사슬 간선(깊이 +1)만 desc — 후손→self·더깊은후손→후손", () => {
+    expect(fireLinkKind("Y", "A", ancDepth, descDepth, self)).toBe("desc"); // Y(1)→self(0)
+    expect(fireLinkKind("Z", "Y", ancDepth, descDepth, self)).toBe("desc"); // Z(2)→Y(1)
+    expect(fireLinkKind("W", "Z", ancDepth, descDepth, self)).toBe("desc"); // W(3)→Z(2)
+  });
+  it("같은 세대 형제끼리의 인용은 null (금/청 오채색 방지 — 버그 회귀 가드)", () => {
+    // 후손 형제: T5(깊이2)→RoBERTa(깊이2) 유형 — 둘 다 desc지만 depth 차 0.
+    expect(fireLinkKind("Z", "Z2", ancDepth, new Map([...descDepth, ["Z2", 2]]), self)).toBeNull();
+    // 조상 형제: LayerNorm(깊이2)→Adam(깊이2) 유형 — 둘 다 anc지만 depth 차 0.
+    expect(fireLinkKind("C", "C2", new Map([...ancDepth, ["C2", 2]]), descDepth, self)).toBeNull();
+    // 직계 1세대 형제(둘 다 깊이 1).
+    expect(fireLinkKind("B", "B2", new Map([...ancDepth, ["B2", 1]]), descDepth, self)).toBeNull();
+  });
+  it("세대를 건너뛰는(+2 이상) 교차 인용은 null", () => {
+    expect(fireLinkKind("A", "C", ancDepth, descDepth, self)).toBeNull(); // self(0)→C(2): +2
+    expect(fireLinkKind("W", "A", ancDepth, descDepth, self)).toBeNull(); // W(3)→self(0): +3
   });
   it("한쪽 끝만 점화 집합에 있는 링크는 null (대롱대롱 방지)", () => {
-    expect(fireLinkKind("A", "Q", fire.anc, fire.desc, fire.self)).toBeNull();
-    expect(fireLinkKind("Q", "B", fire.anc, fire.desc, fire.self)).toBeNull();
+    expect(fireLinkKind("A", "Q", ancDepth, descDepth, self)).toBeNull();
+    expect(fireLinkKind("Q", "B", ancDepth, descDepth, self)).toBeNull();
   });
   it("점화와 무관한 링크는 null", () => {
-    expect(fireLinkKind("P", "Q", fire.anc, fire.desc, fire.self)).toBeNull();
+    expect(fireLinkKind("P", "Q", ancDepth, descDepth, self)).toBeNull();
   });
 });
 

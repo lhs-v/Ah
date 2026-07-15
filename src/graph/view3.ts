@@ -137,18 +137,37 @@ export function lineageChain(
 }
 
 /** 흐름 대시용 링크 분류. cites 링크는 항상 source=신(인용자)→target=구(피인용)다.
- * 조상 잉크(구심·금)=구 끝이 조상, 후손 잉크(원심·청록)=신 끝이 후손. 양 끝이 같은 계보에
- * 걸린 링크만 점화(한쪽만 걸린 링크는 null — 점화 집합 밖으로 대롱대롱 방지). anc/desc는 self 미포함.
+ * 조상 잉크(구심·금)=구 끝이 조상, 후손 잉크(원심·청록)=신 끝이 후손.
+ *
+ * 세대 경계 판정(사용자 07-15 실관찰): 계보 사슬의 인접 간선만 점화한다 — 두 끝의 BFS 최단거리
+ * 깊이가 정확히 +1 차이일 때만 anc/desc. self는 깊이 0으로 취급.
+ *   anc:  dTgt = ancDepth.get(target)(≥1 필수), dSrc = source===self ? 0 : ancDepth.get(source),
+ *         dTgt === dSrc + 1일 때만 "anc".
+ *   desc: dSrc = descDepth.get(source)(≥1 필수), dTgt = target===self ? 0 : descDepth.get(target),
+ *         dSrc === dTgt + 1일 때만 "desc".
+ * 구 규칙("target∈anc && source∈anc")은 같은 세대 형제끼리의 인용(후손 T5→후손 RoBERTa,
+ * 조상 LayerNorm→조상 Adam)까지 anc/desc로 과포함해 금/청 나선을 오채색했다. +1 경계로 형제(깊이
+ * 차 0)·교차(차 ≥2)를 배제한다. BFS 최단거리 성질상 직통 사슬 간선의 상대는 항상 깊이 1 차이라
+ * 사슬 간선은 전부 잡힌다. 한쪽만 걸린 간선은 depth 미정(undefined)이라 자동으로 null(대롱대롱 방지).
+ *
  * 방향 함정(스펙 §7): 기본 파티클은 언제나 source→target(구심)이라 후손 원심을 못 낸다 →
  * 이 분류로 캔버스에서 dash offset 부호를 갈라 구심/원심을 직접 그린다. */
 export function fireLinkKind(
   source: string,
   target: string,
-  anc: Set<string>,
-  desc: Set<string>,
+  ancDepth: Map<string, number>,
+  descDepth: Map<string, number>,
   selfId: string,
 ): "anc" | "desc" | null {
-  if (anc.has(target) && (source === selfId || anc.has(source))) return "anc";
-  if (desc.has(source) && (target === selfId || desc.has(target))) return "desc";
+  const dTgtAnc = ancDepth.get(target);
+  if (dTgtAnc != null && dTgtAnc >= 1) {
+    const dSrc = source === selfId ? 0 : ancDepth.get(source);
+    if (dSrc != null && dTgtAnc === dSrc + 1) return "anc";
+  }
+  const dSrcDesc = descDepth.get(source);
+  if (dSrcDesc != null && dSrcDesc >= 1) {
+    const dTgt = target === selfId ? 0 : descDepth.get(target);
+    if (dTgt != null && dSrcDesc === dTgt + 1) return "desc";
+  }
   return null;
 }

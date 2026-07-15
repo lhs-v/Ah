@@ -66,12 +66,13 @@ const bezier2 = (p0: number, p1: number, p2: number, u: number) => {
 function paintSpiralEdge(
   ctx: CanvasRenderingContext2D,
   s: Pt, t: Pt, globalScale: number,
-  o: { grade: number; role?: "anc" | "desc" | null; progress?: number; dashPhase?: number | null; alphaScale?: number; promoted?: boolean },
+  o: { grade: number; role?: "anc" | "desc" | null; progress?: number; dashPhase?: number | null; alphaScale?: number; promoted?: boolean; sibling?: boolean },
 ) {
   const { c } = spiralPath(s, t);
   const grade = Math.max(1, Math.min(3, o.grade));
   const width = (0.6 + 0.5 * grade) / globalScale;
-  const color = o.role ? (o.role === "anc" ? C.anc : C.desc) : "rgba(235,225,200,1)";
+  // 색: role(점화 사슬)=금/청, 형제(점화 중 계보 내부 결속·사용자 07-15)=백색, 그 외 상시=크림.
+  const color = o.role ? (o.role === "anc" ? C.anc : C.desc) : o.sibling ? "rgba(255,255,255,1)" : "rgba(235,225,200,1)";
   const upto = o.progress == null ? 1 : Math.max(0, Math.min(1, o.progress));
   if (upto <= 0) return;
   const aScale = o.alphaScale ?? 1;
@@ -1670,7 +1671,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           const t: Pt = coreTerminus ?? { x: tgt.x, y: tgt.y };
           const grade = l.grade ?? 1;
           // fire 참여 링크(L2 강제): 역할색(상류 금·하류 청)·흐름 대시·악장 게이트 progress를 나선 경로에 얹는다(캐스케이드 로직 보존).
-          const kind = fire ? fireLinkKind(src.id, tgt.id, fire.anc, fire.desc, fire.self) : null;
+          const kind = fire ? fireLinkKind(src.id, tgt.id, fire.ancDepth, fire.descDepth, fire.self) : null;
           if (fire && kind) {
             // §4 세대 시차 캐스케이드: 링크 세대 = 두 끝점 깊이의 max(선택 노드 자신은 깊이 0). GEN_* 상수·전파 방향 불변.
             const depthMap = kind === "anc" ? fire.ancDepth : fire.descDepth;
@@ -1694,14 +1695,24 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           if (lod === "L0") return; // 번들은 onRenderFramePre가 Area 쌍으로 집계 렌더
           // §3.5 호버 승격: 링크 양 끝 중 하나가 hover면 강조.
           const promoted = hoverId != null && (src.id === hoverId || tgt.id === hoverId);
-          // 점화 중 비계보 간선은 여운으로 감쇠 — 금/청 계보가 두드러지게(구 fire 디밍 시멘틱 보존). 계보만 모드면 더 강한 억제.
-          const ambientDim = fire ? (lineageOnly ? 0.15 : 0.4) : 1;
+          // 여운 2등급(사용자 07-15: 점화 화면의 선=혈통 관련만, 형제 결속은 백색 구분):
+          //   ① 형제선 — 양 끝 모두 fire.all(self 포함)에 있는 비사슬(role null) 간선 = 계보 내부의 결속.
+          //      백색 계열 중간 밝기(L1 α 0.3·L2 alphaScale 0.3). 계보만(G) 모드에선 0.15.
+          //   ② 배경선 — 그 외 비계보 간선. ambientDim 0.08로 소등(비계보 노드 감쇠와 동급). G 모드에선 0.
+          const sibling = !!fire && fire.all.has(src.id) && fire.all.has(tgt.id);
+          const ambientDim = fire
+            ? sibling
+              ? (lineageOnly ? 0.15 : 0.3)
+              : (lineageOnly ? 0 : 0.08)
+            : 1;
+          if (!promoted && ambientDim <= 0) return; // G 모드 배경선은 완전 소등(스트로크 생략)
           if (lod === "L1") {
             // L1: load & grade≥2만 얇은 실선(알파 0.12, 승격 시 0.8). 저등급은 저줌에서 생략(밀도 완화).
             if (grade < 2 && !promoted) return;
             ctx.save();
             ctx.lineCap = "round";
-            ctx.strokeStyle = "rgba(235,225,200,1)";
+            // 형제선은 백색(계보 내부 결속 구분), 그 외 크림.
+            ctx.strokeStyle = sibling && !promoted ? "rgba(255,255,255,1)" : "rgba(235,225,200,1)";
             ctx.globalAlpha = (promoted ? 0.8 : 0.12) * (promoted ? 1 : ambientDim);
             ctx.lineWidth = (promoted ? 1.1 : 0.7) / globalScale;
             ctx.beginPath();
@@ -1712,7 +1723,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             return;
           }
           // L2: 개별 나선 베지어 + 꼬리→머리 그라데이션(citing 0.15→cited 0.75), 두께 0.6+0.5*grade.
-          paintSpiralEdge(ctx, s, t, globalScale, { grade, role: null, promoted, alphaScale: promoted ? 1 : ambientDim });
+          paintSpiralEdge(ctx, s, t, globalScale, { grade, role: null, promoted, alphaScale: promoted ? 1 : ambientDim, sibling: sibling && !promoted });
         }}
         nodeCanvasObject={(n: G2Node & { x?: number; y?: number }, ctx: CanvasRenderingContext2D, globalScale: number) => {
           // 개념 노드는 버블(볼록 껍질)로 표현 — 점으로 그리지 않음 (스펙 §3)
