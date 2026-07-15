@@ -32,7 +32,7 @@ describe("runNextJob", () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({}).returning();
     await db.insert(ingestJobs).values({ paperId: paper.id, step: "extract" });
-    const registry: StepRegistry = { fetch_pdf: vi.fn(async () => {}), extract: vi.fn(async () => {}), metadata: vi.fn(async () => {}), embed: vi.fn(async () => {}), reception: vi.fn(async () => {}), references: vi.fn(async () => {}), graph: vi.fn(async () => {}), wiki: vi.fn(async () => {}) };
+    const registry: StepRegistry = { fetch_pdf: vi.fn(async () => {}), extract: vi.fn(async () => {}), metadata: vi.fn(async () => {}), embed: vi.fn(async () => {}), reception: vi.fn(async () => {}), references: vi.fn(async () => {}), graph: vi.fn(async () => {}), wiki: vi.fn(async () => {}), cwc: vi.fn(async () => {}) };
     expect(await runNextJob(db, registry)).toBe(true);
     const [job] = await db.select().from(ingestJobs);
     expect(job.status).toBe("done");
@@ -52,6 +52,7 @@ describe("runNextJob", () => {
       references: vi.fn(async () => {}),
       graph: vi.fn(async () => {}),
       wiki: vi.fn(async () => {}),
+      cwc: vi.fn(async () => {}),
     };
     await runNextJob(db, registry);
     let [job] = await db.select().from(ingestJobs);

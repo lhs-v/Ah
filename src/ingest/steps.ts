@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { eq, and, ne, or } from "drizzle-orm";
-import { papers, paperAuthors, ingestJobs, paperReception, paperReferences } from "@/db/schema";
+import { papers, paperAuthors, ingestJobs, paperReception, paperReferences, paperTasks } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { extractPdfText, stripNul } from "./extract";
 import { resolveMetadata } from "./resolve";
@@ -13,6 +13,9 @@ import { embed as embedText } from "@/embeddings/model";
 import { upsertEmbedding } from "@/embeddings/store";
 import { rebuildEdgesForPaper } from "@/graph/edges";
 import { fetchArxivPdf, fetchPdfFromUrl } from "./fetch-pdf";
+import { harvestCwcPaper } from "./harvest-cwc";
+import { cwcPaperByArxiv } from "./cwc";
+import { proposeForPaper } from "@/classify/my-areas";
 
 type StepDeps = {
   extractPdf: typeof extractPdfText;
@@ -23,6 +26,7 @@ type StepDeps = {
   fetchPdf: (arxivId: string) => Promise<Uint8Array>;
   fetchPdfUrl: (url: string) => Promise<Uint8Array>;
   storageDir: string;
+  cwcPaper?: typeof cwcPaperByArxiv;
 };
 
 const RECEPTION_LIMIT = 30; // S2 무료 레이트리밋과 프롬프트 크기의 균형 (영향력 인용 우선 상위 N)
@@ -37,6 +41,7 @@ export function makeSteps(
     fetchPdf: fetchArxivPdf,
     fetchPdfUrl: fetchPdfFromUrl,
     storageDir: process.env.STORAGE_DIR ?? path.join(process.cwd(), "storage", "pdfs"),
+    cwcPaper: cwcPaperByArxiv,
   },
 ) {
   return {
@@ -135,8 +140,9 @@ export function makeSteps(
           .values({ paperId, authorId: authorIds[i], position: i, affiliation: a.affiliation })
           .onConflictDoNothing(); // 동일 저자 중복 표기 방어(같은 논문에 두 번)
       }
-      // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 embed 잡 중복 생성 방지
-      await db.insert(ingestJobs).values({ paperId, step: "embed" });
+      // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 embed·cwc 잡 중복 생성 방지.
+      // embed·cwc는 metadata 완료 후 병렬 분기(단선 cwc는 체인 말단). 단일 insert로 원자화.
+      await db.insert(ingestJobs).values([{ paperId, step: "embed" }, { paperId, step: "cwc" }]);
     },
 
     async reception(db: Db, paperId: string) {
@@ -196,6 +202,25 @@ export function makeSteps(
       // 없이 완료된다(재설계 후 전량 백필). 해제 = 재설계 구현이 이 스텝을 새 생성기로 교체할 때.
       // 엣지 재계산은 유지 — wiki_links가 비어 있어 wiki 엣지는 0으로 수렴(citation·semantic만 남음).
       await rebuildEdgesForPaper(db, paperId);
+    },
+
+    async cwc(db: Db, paperId: string) {
+      // arXiv 기반 — arxivId 없으면 스킵(에러 아님). CWC는 arXiv 논문만 커버.
+      const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
+      if (!paper) throw new Error(`paper ${paperId} not found`);
+      if (!paper.arxivId) return; // 비-arXiv 논문 — 정상 스킵
+
+      await harvestCwcPaper(db, { paper: deps.cwcPaper ?? cwcPaperByArxiv }, paperId);
+
+      // 태스크가 0이면 미분류 인박스 제안 (멱등 — 중복 방지 내장)
+      const taskRows = await db
+        .select({ taskId: paperTasks.taskId })
+        .from(paperTasks)
+        .where(eq(paperTasks.paperId, paperId));
+      if (taskRows.length === 0) {
+        await proposeForPaper(db, paperId);
+      }
+      // 체인 말단 — 후속 잡 인큐 없음
     },
   };
 }

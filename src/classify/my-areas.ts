@@ -289,6 +289,92 @@ export async function evolutionProposals(db: Db): Promise<void> {
 }
 
 /**
+ * 단건 논문에 대해 unclassified_paper 인박스 제안 (업로드 파이프라인 cwc 스텝용).
+ * proposeTasksForUnclassified의 단건 스코프 버전 — 전체 스캔 없이 해당 논문만 처리.
+ * 멱등: 동일 paperId가 이미 인박스에 있으면 no-op.
+ */
+export async function proposeForPaper(db: Db, paperId: string): Promise<void> {
+  // 이미 인박스에 있으면 no-op
+  const existing = await db
+    .select()
+    .from(classifyInbox)
+    .where(
+      and(
+        eq(classifyInbox.kind, "unclassified_paper"),
+        sql`${classifyInbox.payload}->>'paperId' = ${paperId}`,
+      ),
+    );
+  if (existing.length > 0) return;
+
+  const paperRows = await db.select().from(papers).where(eq(papers.id, paperId));
+  if (paperRows.length === 0) return;
+  const paper = paperRows[0];
+
+  let candidateTaskSlug: string | null = null;
+  let candidateTaskId: string | null = null;
+
+  // paperMethods → methods.areaCwcId 신호
+  const methodRows = await db
+    .select({ methodId: paperMethods.methodId })
+    .from(paperMethods)
+    .where(eq(paperMethods.paperId, paperId));
+
+  if (methodRows.length > 0) {
+    const methodIds = methodRows.map((r: { methodId: string }) => r.methodId);
+    const methodAreaRows = await db
+      .select({ areaCwcId: methods.areaCwcId })
+      .from(methods)
+      .where(inArray(methods.id, methodIds));
+
+    const areaCwcIds = methodAreaRows
+      .map((r: { areaCwcId: string | null }) => r.areaCwcId)
+      .filter(Boolean) as string[];
+
+    if (areaCwcIds.length > 0) {
+      const taskRows = await db
+        .select({ id: tasks.id, slug: tasks.slug, name: tasks.name })
+        .from(tasks)
+        .where(inArray(tasks.areaCwcId, areaCwcIds))
+        .limit(1);
+      if (taskRows.length > 0) {
+        candidateTaskId = taskRows[0].id;
+        candidateTaskSlug = taskRows[0].slug;
+      }
+    }
+  }
+
+  // fieldsOfStudy 폴백
+  if (!candidateTaskSlug && paper.fieldsOfStudy && (paper.fieldsOfStudy as string[]).length > 0) {
+    const fos = (paper.fieldsOfStudy as string[]).join(" ").toLowerCase();
+    const areaSlug = seedRuleArea(fos, "");
+    const areaRows = await db.select().from(myAreas).where(eq(myAreas.slug, areaSlug));
+    if (areaRows.length > 0) {
+      const taskMapRows = await db
+        .select({ taskId: taskAreaMap.taskId })
+        .from(taskAreaMap)
+        .where(eq(taskAreaMap.myAreaId, areaRows[0].id))
+        .limit(1);
+      if (taskMapRows.length > 0) {
+        candidateTaskId = taskMapRows[0].taskId;
+      }
+    }
+  }
+
+  await db.insert(classifyInbox).values({
+    kind: "unclassified_paper",
+    payload: {
+      paperId: paper.id,
+      title: paper.title,
+      candidateTaskId,
+      candidateTaskSlug,
+      fieldsOfStudy: paper.fieldsOfStudy,
+      signal: methodRows.length > 0 ? "paper_methods" : "fields_of_study",
+    },
+    status: "pending",
+  });
+}
+
+/**
  * paperTasks가 없는 논문(미분류)에 대해 unclassified_paper 인박스 제안.
  * 신호: fieldsOfStudy (paper) + methods.areaCwcId (paperMethods) → 상위 1 태스크 후보.
  * 멱등: 동일 paperId 중복 금지.
