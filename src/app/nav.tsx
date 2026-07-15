@@ -13,6 +13,7 @@ const LINKS: { href: string; label: string }[] = [
   { href: "/graph", label: "지도" },
   { href: "/tasks", label: "분야" },
   { href: "/concepts", label: "개념" },
+  { href: "/inbox", label: "인박스" },
 ];
 
 /** 경로가 링크에 해당하는지(홈은 정확히 "/", 그 외는 prefix). */
@@ -21,7 +22,7 @@ function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export default function Nav() {
+export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
   const pathname = usePathname();
   // 몰입 보존으로 글로벌 바를 숨기는 전체 화면 뷰:
   //  ① 리더 /papers/[id] — 기존 슬림 바가 대신.
@@ -46,6 +47,7 @@ export default function Nav() {
     >
       {LINKS.map((l) => {
         const active = isActive(pathname, l.href);
+        const showBadge = l.href === "/inbox" && inboxCount > 0;
         return (
           <Link
             key={l.href}
@@ -58,9 +60,30 @@ export default function Nav() {
               color: active ? "var(--text)" : "var(--muted)",
               background: active ? "var(--border)" : "transparent",
               fontWeight: active ? 600 : 400,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 5,
             }}
           >
             {l.label}
+            {showBadge && (
+              <span
+                aria-label={`대기 ${inboxCount}건`}
+                style={{
+                  fontSize: 11,
+                  fontWeight: 600,
+                  color: "var(--bg)",
+                  background: "var(--accent-gold)",
+                  borderRadius: 999,
+                  padding: "0 6px",
+                  lineHeight: "16px",
+                  minWidth: 16,
+                  textAlign: "center",
+                }}
+              >
+                {inboxCount}
+              </span>
+            )}
           </Link>
         );
       })}

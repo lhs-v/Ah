@@ -109,7 +109,9 @@ export default function SecondaryRow({
           <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 6 }}>인박스 잔량</div>
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <div style={{ fontSize: 12, color: "var(--text)" }}>
-              분류 대기 <span style={{ color: "var(--accent-gold)", fontWeight: 600 }}>{inbox.classify}</span>
+              <Link href="/inbox" style={{ color: "inherit", textDecoration: "none" }}>
+                분류 대기 <span style={{ color: "var(--accent-gold)", fontWeight: 600 }}>{inbox.classify}</span> →
+              </Link>
             </div>
             <div style={{ fontSize: 12, color: "var(--text)" }}>
               <Link href="/reconcile" style={{ color: "inherit", textDecoration: "none" }}>

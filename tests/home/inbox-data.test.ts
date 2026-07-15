@@ -1,0 +1,96 @@
+/**
+ * TDD tests: app/inbox/inbox-data.ts (E-4 Task 1)
+ * loadInboxData — 4섹션 초기 상태 로드. inboxPendingCount — nav 뱃지 카운트.
+ */
+import { describe, it, expect } from "vitest";
+import { createTestDb } from "../helpers/db";
+import { loadInboxData, inboxPendingCount } from "@/app/inbox/inbox-data";
+import { seedMyAreas } from "@/classify/my-areas";
+import { papers, tasks, classifyInbox } from "@/db/schema";
+
+describe("loadInboxData — 4섹션 분류", () => {
+  it("kind별로 섹션을 나눈다(unmapped·unclassified·evolution)", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    const [task] = await db.insert(tasks).values({ cwcId: "t1", name: "benchmark task", slug: "bench", level: 0 }).returning();
+    const [paper] = await db.insert(papers).values({ title: "Unclassified P" }).returning();
+
+    await db.insert(classifyInbox).values([
+      { kind: "unmapped_task", payload: { taskId: task.id, taskName: "benchmark task", taskSlug: "bench" }, status: "pending" },
+      { kind: "unclassified_paper", payload: { paperId: paper.id, title: "Unclassified P", candidateTaskId: task.id, signal: "paper_methods" }, status: "pending" },
+      { kind: "split_proposal", payload: { areaSlug: "lm", areaId: "x", reason: "과밀" }, status: "pending" },
+      { kind: "merge_proposal", payload: { areaSlug: "audio", areaId: "y", neighborSlug: "lm", reason: "위축" }, status: "pending" },
+    ]);
+
+    const data = await loadInboxData(db);
+    expect(data.unmapped).toHaveLength(1);
+    expect(data.unmapped[0].taskName).toBe("benchmark task");
+    expect(data.unclassified).toHaveLength(1);
+    // 후보 태스크명이 해소된다
+    expect(data.unclassified[0].candidateTaskName).toBe("benchmark task");
+    expect(data.evolution).toHaveLength(2);
+    expect(data.totalPending).toBe(4);
+  });
+
+  it("승인용 Area는 active만·position順, 태스크 datalist는 이름 오름", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    await db.insert(tasks).values([
+      { cwcId: "tb", name: "beta", slug: "beta", level: 0 },
+      { cwcId: "ta", name: "alpha", slug: "alpha", level: 0 },
+    ]);
+    const data = await loadInboxData(db);
+    // 시드 8 Area 전부 active
+    expect(data.areaChoices).toHaveLength(8);
+    expect(data.areaChoices[0].slug).toBe("rl-agents"); // position 0
+    // datalist 이름 오름
+    expect(data.taskOptions.map((t) => t.name)).toEqual(["alpha", "beta"]);
+  });
+
+  it("④ 재개 대기: needs_review 또는 (failed && pdf 없음)만", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      { title: "review me", status: "needs_review" },
+      { title: "failed no pdf", status: "failed" }, // pdfPath null → 포함
+      { title: "failed with pdf", status: "failed", pdfPath: "/some.pdf" }, // 제외
+      { title: "ready one", status: "ready" }, // 제외
+    ]);
+    const data = await loadInboxData(db);
+    const titles = data.stalled.map((s) => s.title).sort();
+    expect(titles).toEqual(["failed no pdf", "review me"]);
+    const review = data.stalled.find((s) => s.title === "review me");
+    expect(review!.status).toBe("needs_review");
+  });
+
+  it("처리된(approved/rejected) 행은 제외한다", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    const [task] = await db.insert(tasks).values({ cwcId: "t1", name: "t", slug: "t", level: 0 }).returning();
+    await db.insert(classifyInbox).values([
+      { kind: "unmapped_task", payload: { taskId: task.id, taskName: "t" }, status: "approved" },
+      { kind: "unmapped_task", payload: { taskId: task.id, taskName: "t2" }, status: "pending" },
+    ]);
+    const data = await loadInboxData(db);
+    expect(data.unmapped).toHaveLength(1);
+    expect(data.totalPending).toBe(1);
+  });
+});
+
+describe("inboxPendingCount — nav 뱃지", () => {
+  it("pending 총계를 센다(kind 무관)", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    const [task] = await db.insert(tasks).values({ cwcId: "t1", name: "t", slug: "t", level: 0 }).returning();
+    await db.insert(classifyInbox).values([
+      { kind: "unmapped_task", payload: { taskId: task.id }, status: "pending" },
+      { kind: "split_proposal", payload: { areaSlug: "lm", areaId: "x" }, status: "pending" },
+      { kind: "unmapped_task", payload: { taskId: task.id }, status: "approved" }, // 제외
+    ]);
+    expect(await inboxPendingCount(db)).toBe(2);
+  });
+
+  it("비어 있으면 0", async () => {
+    const db = await createTestDb();
+    expect(await inboxPendingCount(db)).toBe(0);
+  });
+});

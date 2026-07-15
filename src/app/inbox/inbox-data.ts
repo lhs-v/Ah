@@ -1,0 +1,149 @@
+/**
+ * 통합 트리아지 /inbox 데이터 로더 (E-4 Task 1).
+ * 4섹션: ① 미매핑 태스크 ② 미분류 논문 ③ 진화 제안(split/merge) ④ 메타 미해소·영구 실패.
+ *
+ * 승인·거부 왕복은 기존 /api/classify·/api/papers/[id]/{retry,attach}를 그대로 쓴다 —
+ * 이 로더는 표시에 필요한 초기 상태만 서버에서 1방 로드한다(클라 컴포넌트가 optimistic 처리).
+ */
+import { and, asc, eq, or, isNull } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import { classifyInbox, myAreas, tasks, papers } from "@/db/schema";
+
+export type InboxAreaChoice = { id: string; slug: string; name: string; hue: string };
+export type InboxTaskOption = { id: string; name: string; slug: string };
+
+export type UnmappedRow = { id: string; taskId: string; taskName: string; taskSlug: string };
+export type UnclassifiedRow = {
+  id: string;
+  paperId: string;
+  title: string | null;
+  candidateTaskId: string | null;
+  candidateTaskName: string | null;
+  signal: string | null;
+};
+export type EvolutionRow = {
+  id: string;
+  kind: "split_proposal" | "merge_proposal";
+  areaSlug: string;
+  reason: string;
+  neighborSlug: string | null;
+};
+export type StalledPaper = {
+  id: string;
+  title: string | null;
+  status: "needs_review" | "failed";
+  arxivId: string | null;
+  hasPdf: boolean;
+};
+
+export type InboxPayload = {
+  unmapped: UnmappedRow[];
+  unclassified: UnclassifiedRow[];
+  evolution: EvolutionRow[];
+  stalled: StalledPaper[];
+  areaChoices: InboxAreaChoice[]; // ① 미매핑 승인용 8 Area
+  taskOptions: InboxTaskOption[]; // ② 미분류 태스크 검색 datalist(전체 태스크)
+  totalPending: number;
+};
+
+export async function loadInboxData(db: Db): Promise<InboxPayload> {
+  const pending = await db
+    .select()
+    .from(classifyInbox)
+    .where(eq(classifyInbox.status, "pending"))
+    .orderBy(asc(classifyInbox.createdAt));
+
+  // 태스크명 맵(후보 태스크명 해소·datalist 공용).
+  const taskRows = await db.select({ id: tasks.id, name: tasks.name, slug: tasks.slug }).from(tasks);
+  const taskNameById = new Map(taskRows.map((t: InboxTaskOption) => [t.id, t.name] as const));
+  const taskOptions: InboxTaskOption[] = taskRows
+    .map((t: InboxTaskOption) => ({ id: t.id, name: t.name, slug: t.slug }))
+    .sort((a: InboxTaskOption, b: InboxTaskOption) => (a.name ?? "").localeCompare(b.name ?? ""));
+
+  // ① 미매핑 태스크
+  const unmapped: UnmappedRow[] = pending
+    .filter((r: typeof classifyInbox.$inferSelect) => r.kind === "unmapped_task")
+    .map((r: typeof classifyInbox.$inferSelect) => {
+      const p = r.payload as { taskId: string; taskName?: string; taskSlug?: string };
+      return { id: r.id, taskId: p.taskId, taskName: p.taskName ?? "(이름 없음)", taskSlug: p.taskSlug ?? "" };
+    });
+
+  // ② 미분류 논문
+  const unclassified: UnclassifiedRow[] = pending
+    .filter((r: typeof classifyInbox.$inferSelect) => r.kind === "unclassified_paper")
+    .map((r: typeof classifyInbox.$inferSelect) => {
+      const p = r.payload as { paperId: string; title?: string; candidateTaskId?: string | null; signal?: string };
+      return {
+        id: r.id,
+        paperId: p.paperId,
+        title: p.title ?? null,
+        candidateTaskId: p.candidateTaskId ?? null,
+        candidateTaskName: p.candidateTaskId ? (taskNameById.get(p.candidateTaskId) ?? null) : null,
+        signal: p.signal ?? null,
+      };
+    });
+
+  // ③ 진화 제안(split/merge)
+  const evolution: EvolutionRow[] = pending
+    .filter(
+      (r: typeof classifyInbox.$inferSelect) => r.kind === "split_proposal" || r.kind === "merge_proposal",
+    )
+    .map((r: typeof classifyInbox.$inferSelect) => {
+      const p = r.payload as { areaSlug: string; reason?: string; neighborSlug?: string | null };
+      return {
+        id: r.id,
+        kind: r.kind as "split_proposal" | "merge_proposal",
+        areaSlug: p.areaSlug,
+        reason: p.reason ?? "",
+        neighborSlug: p.neighborSlug ?? null,
+      };
+    });
+
+  // ④ 메타 미해소·영구 실패: status needs_review OR (failed && pdfPath null).
+  const stalledRows = await db
+    .select({ id: papers.id, title: papers.title, status: papers.status, arxivId: papers.arxivId, pdfPath: papers.pdfPath })
+    .from(papers)
+    .where(
+      or(
+        eq(papers.status, "needs_review"),
+        and(eq(papers.status, "failed"), isNull(papers.pdfPath)),
+      ),
+    )
+    .orderBy(asc(papers.createdAt));
+  const stalled: StalledPaper[] = stalledRows.map(
+    (p: { id: string; title: string | null; status: string; arxivId: string | null; pdfPath: string | null }) => ({
+      id: p.id,
+      title: p.title,
+      status: p.status as "needs_review" | "failed",
+      arxivId: p.arxivId,
+      hasPdf: p.pdfPath != null,
+    }),
+  );
+
+  // ① 승인용 Area 선택지(active만, position順).
+  const areaRows = await db
+    .select({ id: myAreas.id, slug: myAreas.slug, name: myAreas.name, hue: myAreas.hue })
+    .from(myAreas)
+    .where(eq(myAreas.status, "active"))
+    .orderBy(asc(myAreas.position));
+  const areaChoices: InboxAreaChoice[] = areaRows;
+
+  return {
+    unmapped,
+    unclassified,
+    evolution,
+    stalled,
+    areaChoices,
+    taskOptions,
+    totalPending: pending.length,
+  };
+}
+
+/** nav 뱃지용 경량 카운트(pending 인박스 총계). 서버 레이아웃이 조회. */
+export async function inboxPendingCount(db: Db): Promise<number> {
+  const rows = await db
+    .select({ id: classifyInbox.id })
+    .from(classifyInbox)
+    .where(eq(classifyInbox.status, "pending"));
+  return rows.length;
+}
