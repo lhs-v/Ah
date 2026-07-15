@@ -41,7 +41,8 @@ export default function MiniMap() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const papers = graph.nodes.filter((n): n is G2Node => n.kind === "paper");
+    // F-1 §6.6: 미니맵은 지도 실물(active)만 — shelved·pending_entry는 지도 스냅샷에서 제외(query2 전량 전달).
+    const papers = graph.nodes.filter((n): n is G2Node => n.kind === "paper" && n.mapStatus === "active");
     setCount(papers.length);
     ctx.clearRect(0, 0, SIZE, SIZE);
     if (papers.length === 0) return;

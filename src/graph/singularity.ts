@@ -396,6 +396,21 @@ export function conceptLayout(
   return out;
 }
 
+/**
+ * 유령 소환 각도(F-1 §6.6 ②) — shelved 노드를 점화 중 임시 소환할 때의 각도.
+ *   위치 = 자기 연도 링(반지름은 호출부 radiusOfT) × 계보 이웃(부모∪자식 중 active) 평균각.
+ *   스텁 배치와 동일한 원형 평균(벡터 합 후 atan2 — ±π 이음매 견고). 이웃 없으면 null(소환 생략).
+ */
+export function ghostAngle(neighborAngles: number[]): number | null {
+  if (neighborAngles.length === 0) return null;
+  let sx = 0, sy = 0;
+  for (const a of neighborAngles) { sx += Math.cos(a); sy += Math.sin(a); }
+  // 합벡터 크기가 0에 가까우면(정반대 상쇄 등) 방향 미정 — 소환 생략(사슬은 데이터로 유지).
+  //   부동소수 잔차(sin(π)≈1e-16)에 견고하도록 크기 임계로 판정.
+  if (Math.hypot(sx, sy) < 1e-9) return null;
+  return Math.atan2(sy, sx);
+}
+
 // 검색 매칭 필드(E-2 §4·E-3 렌즈 재사용): 노드의 어느 텍스트 필드를 질의에 태울지 단일 지점.
 //   제목·별칭·조직(orgs·단일 org)·CWC 태스크·CWC Area·내 Area(myAreaName)·메서드 slug. 소문자 부분 문자열 매치.
 //   E-3 §1.10: lane 철거로 노드 상위 그룹이 내 Area가 됨 → myAreaName 매치 추가(구 areaName은 CWC 참조로 유지).

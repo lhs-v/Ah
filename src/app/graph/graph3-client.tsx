@@ -11,7 +11,7 @@ import {
 } from "@/graph/view3";
 import {
   makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath, bundleGroups,
-  seriateAreas, buildSectors, assignAngles, actorLayout, conceptLayout, matchNodes,
+  seriateAreas, buildSectors, assignAngles, actorLayout, conceptLayout, matchNodes, ghostAngle,
   R_CORE, R_MAX, GAMMA, type Jitter, type SectorSpan,
 } from "@/graph/singularity";
 import { nodeRadiusByCitations } from "@/graph/force-config";
@@ -105,7 +105,7 @@ function paintSpiralEdge(
   ctx.restore();
 }
 
-export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2; initialFocusId?: string }) {
+export default function Graph3Client({ graph, initialFocusId, arrive }: { graph: Graph2; initialFocusId?: string; arrive?: boolean }) {
   const fgRef = useRef<any>(null);
   const [fgReady, setFgReady] = useState(false);
   const [selected, setSelected] = useState<G2Node | null>(null);
@@ -263,7 +263,10 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   // ── 고정 배치(§1.1): 섹터(CWC Area·Task) + 바리센트릭 족보 각도. useMemo 1회 계산·불변. ──
   // horizon 변화는 반지름만 바꾸므로 각도 계산(layout)은 graph에만 의존(전이 시 각도 안정 = 멘탈맵 보존).
   const layout = useMemo(() => {
-    const papers = graph.nodes.filter((n) => n.kind === "paper");
+    // F-1 §6.6 ①: 레이아웃(섹터 폭·seriation·족보 각도)은 active 논문만으로 계산 — 지도는 "보이는 것들의
+    //   관계" 공간. 내린(shelved)·미입장(pending_entry) 논문은 공간에서 빠져 자리를 재배분한다.
+    //   mapStatus 변경으로 이 useMemo가 재계산되면 프레임 루프가 남은 노드를 400ms lerp로 새 배치에 이앙.
+    const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active");
     // E-3 §1.10: 상위 그룹 = 내 Area(myAreaName). 소섹터 = CWC Task(primaryTaskSlug). 색은 노드가 든다(myAreaHue).
     // 1) task 집계: primaryTaskSlug→{areaName=myAreaName,count}. slug 없으면 가상 태스크 _misc(내 Area는 노드의 myAreaName).
     const taskMap = new Map<string, { areaName: string; count: number }>();
@@ -420,6 +423,28 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   const pendingArrivalRef = useRef<Set<string>>(new Set());
   const fallInRef = useRef<Map<string, number>>(new Map());
   const FALL_IN_MS = 800, FALL_IN_OFFSET = 80; // 낙하 800ms·프런티어 밖 시작 오프셋(R_MAX+80)
+  // 재배분 전이(F-1 §6.6 ①): 셸브·입장·복원으로 active 집합이 바뀌면 남은 노드가 구→신 배치로 400ms lerp.
+  //   from = 클릭 순간 현 좌표 스냅샷(그래프 재로드로 노드 객체가 새로 와도 id로 이앙). 프레임 루프가 소비.
+  const redistributeRef = useRef<{ start: number; from: Map<string, { x: number; y: number }> } | null>(null);
+  const REDISTRIBUTE_MS = 400;
+  // 현 렌더 좌표 스냅샷(id→x,y) — 그래프 재로드 전에 잡아 재배분 lerp의 from으로 쓴다. 좌표 없는 노드는 제외.
+  const snapshotPositions = (): Map<string, { x: number; y: number }> => {
+    const m = new Map<string, { x: number; y: number }>();
+    for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
+      if (n.x != null && n.y != null) m.set(n.id, { x: n.x, y: n.y });
+    }
+    return m;
+  };
+  // 지도 멤버십 전환 공통(F-1 §6.6): 현 좌표 스냅샷→재배분 전이 예약→POST→서버 재로드. 셸브·복원 공용.
+  const changeMapStatus = async (paperId: string, next: "active" | "shelved") => {
+    redistributeRef.current = { start: performance.now(), from: snapshotPositions() };
+    try {
+      await fetch(`/api/papers/${paperId}/map-status`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: next }),
+      });
+    } catch { /* 네트워크 실패 시에도 전이는 무해하게 소진(400ms 후 클리어) */ }
+    router.refresh(); // 서버 graph 재로드 → layout 재계산 → 남은 노드 lerp
+  };
   // 재로드 감지: 대기 중 arxivId가 새 그래프에 실물 논문으로 등장하면 낙하 입장 시작(스텁→실물 전환).
   useEffect(() => {
     if (pendingArrivalRef.current.size === 0) return;
@@ -751,6 +776,42 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     return { anc, desc, ancDepth, descDepth, all, self: selected.id, ancEras: eraOf(anc), descEras: eraOf(desc) };
   }, [selected, graph, fireDepth]);
 
+  // 유령 소환(F-1 §6.6 ②): 점화 사슬(fire.all)에 shelved 논문이 끼면 그 노드만 점화 동안 임시 표시.
+  //   위치 = 자기 연도 링(radiusOfT) × 계보 이웃(부모∪자식 중 active) 평균각(ghostAngle — 스텁 배치 문법).
+  //   좌표는 회전 무관 고정(기준각=layout.pos.baseAngle) — 점화 중엔 장면 회전이 사실상 멈춰 있어 정합.
+  //   계보 간선은 이 유령 좌표로 통과(onRenderFramePre가 별도 렌더). BFS는 데이터 기준이라 불변.
+  const ghosts = useMemo(() => {
+    if (!fire) return [] as { id: string; node: G2Node; x: number; y: number }[];
+    const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
+    // active 논문 각도(회전 0 기준 baseAngle) — 이웃 평균각의 원료. layout.pos는 active만 담고 있다(§6.6 ①).
+    const activeAngle = (id: string): number | null => {
+      const n = nodeById.get(id);
+      if (!n || n.kind !== "paper" || n.mapStatus !== "active") return null;
+      return layout.pos.get(id)?.baseAngle ?? null;
+    };
+    // 하중 인용 이웃 맵(부모∪자식) — cites·load만(점화 사슬과 동일 술어).
+    const neighbors = new Map<string, Set<string>>();
+    for (const l of graph.links) {
+      if (l.type !== "cites" || l.tier !== "load") continue;
+      (neighbors.get(l.source) ?? neighbors.set(l.source, new Set()).get(l.source)!).add(l.target);
+      (neighbors.get(l.target) ?? neighbors.set(l.target, new Set()).get(l.target)!).add(l.source);
+    }
+    const out: { id: string; node: G2Node; x: number; y: number }[] = [];
+    for (const id of fire.all) {
+      const n = nodeById.get(id);
+      if (!n || n.kind !== "paper") continue;           // 비논문(스텁·개념)은 유령 아님
+      if (n.mapStatus === "active") continue;           // active는 정상 렌더 — 유령 대상 아님
+      // 여기 도달 = shelved(또는 pending) 사슬 고리. 자기 연도 링×이웃 평균각으로 임시 소환.
+      const nbrAngles: number[] = [];
+      for (const nb of neighbors.get(id) ?? []) { const a = activeAngle(nb); if (a != null) nbrAngles.push(a); }
+      const ang = ghostAngle(nbrAngles);
+      const r = radiusOfT(n.t);
+      if (ang == null || r == null) continue; // 이웃 없음·무날짜 → 소환 생략(사슬은 데이터로 유지)
+      out.push({ id, node: n, x: Math.cos(ang) * r, y: Math.sin(ang) * r });
+    }
+    return out;
+  }, [fire, graph, layout, radial]); // radiusOfT는 radial 파생 — 의존에 radial 포함
+
   // 클릭 안무 진행도: 700ms 동안 phase 증가(ref만 갱신, 리렌더 없음). 이 rAF는 firePhaseRef만 갱신하고,
   // 실제 캔버스 리페인트는 아래 저주기 스로틀 틱(I-1)이 점화 진행 중(조건 b) 16ms 간격으로 구동한다.
   // reduced-motion이면 rAF 없이 즉시 최종 상태(1)로 유지 — 순차·흐름 없이 최종 컷(현행 의미 보존).
@@ -810,6 +871,11 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     const node = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((n) => n.id === initialFocusId);
     if (!node) return; // 잘못된 id — 조용히 무시
     focusFiredRef.current = true; // 가드 선점: 이후 재렌더에서 중복 점화 방지
+    // 낙하 입장(F-1 §6.6): ?arrive=1이면 focus 점화에 앞서 낙하 연출 선행(프런티어 밖→제 위치 800ms).
+    //   입장 직후 layout에 신규 active로 포함되며 주변 재배분도 자연 전이(§6.6 ①). 실물 논문일 때만.
+    if (arrive && node.kind === "paper" && node.mapStatus === "active") {
+      fallInRef.current.set(node.id, performance.now());
+    }
     setSelected(node); // 계보 카드 즉시 표시(좌표 대기 없이)
     // 좌표 대기 폴: 시뮬 수렴 후 node.x/y가 채워지면 centerAt 실행
     let attempts = 0;
@@ -873,11 +939,18 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   const toolVisible = searchMatch;
 
   const renderData = useMemo(
-    () => ({
-      nodes: graph.nodes.filter((n) => n.kind !== "concept"),
+    () => {
+      // F-1 §6.6: 렌더·히트는 active 논문만(+스텁). shelved·pending_entry는 base 렌더에서 빠진다
+      //   (shelved는 점화 중 유령으로만 임시 소환 — 아래 ghosts memo·onRenderFramePre). 개념 노드는 버블(제외).
+      const nodes = graph.nodes.filter((n) => n.kind === "stub" || (n.kind === "paper" && n.mapStatus === "active"));
+      const visibleIds = new Set(nodes.map((n) => n.id));
       // 상시 잉크 = 하중 티어만 (§3.3). 명목은 지도에 안 그린다 — 계보 카드 "명목" 뱃지로만(§3.3 개정 2026-07-14).
-      links: graph.links.filter((l) => l.type === "cites" && l.tier === "load").map((l) => ({ ...l })),
-    }),
+      //   양 끝이 다 보이는 간선만(내린 논문 경유 간선은 유령 소환 시 onRenderFramePre가 별도로 그림).
+      const links = graph.links
+        .filter((l) => l.type === "cites" && l.tier === "load" && visibleIds.has(l.source) && visibleIds.has(l.target))
+        .map((l) => ({ ...l }));
+      return { nodes, links };
+    },
     [graph],
   );
 
@@ -1027,8 +1100,16 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
       const a = p.baseAngle + sceneRot;
       let x = Math.cos(a) * rad;
       let y = Math.sin(a) * rad;
-      // 미세 진동: 점화 중 해당 노드(anc/desc/self)·전이 활성 중은 제외 — 링·전이 표시 안정.
-      if (!reducedMotion && !inFire && !tr) {
+      // 재배분 전이(F-1 §6.6 ①): mapStatus 변경으로 layout이 재계산되면 남은 노드가 구→신 위치로 400ms lerp.
+      //   셸브·입장·복원 순간 클릭부에서 현 좌표를 스냅샷(redistributeRef.from). 각도까지 바뀌므로 x,y 전체 보간.
+      const rd = redistributeRef.current;
+      if (rd) {
+        const u = Math.min(1, (nowMs - rd.start) / REDISTRIBUTE_MS);
+        const f = rd.from.get(n.id);
+        if (f && u < 1) { x = f.x + (x - f.x) * easeOut(u); y = f.y + (y - f.y) * easeOut(u); anyTransitioning = true; }
+      }
+      // 미세 진동: 점화 중 해당 노드(anc/desc/self)·전이 활성 중·재배분 중은 제외 — 링·전이 표시 안정.
+      if (!reducedMotion && !inFire && !tr && !rd) {
         const j = jitters.get(n.id);
         if (j) { const o = jitterAt(j, nowMs); x += o.dx; y += o.dy; }
       }
@@ -1036,6 +1117,8 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     }
     // 전이 종료: 모든 노드가 정착하면 전이 클리어(틱 조건에서 빠지도록).
     if (tr && !anyTransitioning) horizonTransitionRef.current = null;
+    // 재배분 전이 종료: 400ms 경과하면 클리어(다음 프레임부터 표준 경로·진동 재개).
+    if (redistributeRef.current && nowMs - redistributeRef.current.start >= REDISTRIBUTE_MS) redistributeRef.current = null;
   };
   const markPointer = () => { lastPointerMsRef.current = performance.now(); };
 
@@ -1617,6 +1700,58 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
             for (const [y] of fire.ancEras) drawEraBand(y, C.anc, gate(firePhaseRef.current, T_ANC));
             for (const [y] of fire.descEras) drawEraBand(y, C.desc, gate(firePhaseRef.current, T_DESC));
           }
+          // 유령 소환(F-1 §6.6 ②): 점화 사슬의 shelved 고리를 점선 소형·회색으로 임시 표시 + 계보 간선 통과.
+          //   위치는 ghosts memo가 rotation-0(baseAngle) 좌표로 계산 → 여기서 sceneRot 회전 적용(active 노드와 정합).
+          //   간선은 active 이웃(node.x/y = 프레임 루프가 회전 반영)까지 그려 사슬 단절 방지. 스텁(실선)과 점선으로 구분.
+          if (fire && ghosts.length > 0 && mode === "geneology") {
+            const gPhase = firePhaseRef.current; // 등장 페이드(점화 진행과 동기)
+            const cosR = Math.cos(sceneRot), sinR = Math.sin(sceneRot);
+            const rot = (p: { x: number; y: number }) => ({ x: p.x * cosR - p.y * sinR, y: p.x * sinR + p.y * cosR });
+            const nodeByIdG = new Map((renderData.nodes as (G2Node & { x?: number; y?: number })[]).map((n) => [n.id, n]));
+            // 유령별 계보 간선: fire.all 안의 active 이웃(하중 인용)까지 회색 점선. 유령 좌표(회전 후)↔이웃 실좌표.
+            for (const g of ghosts) {
+              const gp = rot(g);
+              ctx.save();
+              ctx.setLineDash([4 / globalScale, 4 / globalScale]);
+              ctx.strokeStyle = "rgba(140,152,190,0.5)";
+              ctx.lineWidth = 1 / globalScale;
+              ctx.globalAlpha = 0.5 * gPhase;
+              for (const l of graph.links) {
+                if (l.type !== "cites" || l.tier !== "load") continue;
+                const other = l.source === g.id ? l.target : l.target === g.id ? l.source : null;
+                if (!other || !fire.all.has(other)) continue;
+                const on = nodeByIdG.get(other); // active 이웃만 renderData에 있음
+                if (!on || on.x == null || on.y == null) continue;
+                ctx.beginPath();
+                ctx.moveTo(gp.x, gp.y);
+                ctx.lineTo(on.x, on.y);
+                ctx.stroke();
+              }
+              ctx.restore();
+            }
+            // 유령 노드: 점선 윤곽 소형 회색 원 + muted 라벨(고배율만). 스텁(실선)과 점선으로 시각 구분.
+            for (const g of ghosts) {
+              const gp = rot(g);
+              const gr = 4; // 소형 고정 반경(유령 — 계량 무관)
+              ctx.save();
+              ctx.globalAlpha = 0.7 * gPhase;
+              ctx.setLineDash([2 / globalScale, 2 / globalScale]);
+              ctx.strokeStyle = "rgba(150,160,190,0.85)";
+              ctx.lineWidth = 1.2 / globalScale;
+              ctx.beginPath();
+              ctx.arc(gp.x, gp.y, gr, 0, 2 * Math.PI);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              if (globalScale > 1.2 && g.node.alias) {
+                ctx.font = `${Math.max(9, 11 / globalScale)}px sans-serif`;
+                ctx.textAlign = "center";
+                ctx.textBaseline = "top";
+                ctx.fillStyle = "rgba(140,152,190,0.7)";
+                ctx.fillText(g.node.alias, gp.x, gp.y + gr + 2);
+              }
+              ctx.restore();
+            }
+          }
           // (구 명목 직계 헤어라인 오버레이는 §3.3 개정으로 폐지 — 명목은 점화에 참여하지 않고 계보 카드 뱃지로만 노출)
           // (구 §5 드래그 시각 피드백(시대 띠+연도 태그)은 노드 드래그 폐지(2026-07-15)와 함께 제거 — 위치=정보 고정.)
           } // end geneology-only bubbles/era
@@ -2079,6 +2214,10 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         canLineageOnly={mode === "geneology"}
         fireDepth={selected && selected.kind !== "stub" ? fireDepth : undefined}
         onFireDepth={selected && selected.kind !== "stub" ? (d) => setFireDepth(clampDepth(d)) : undefined}
+        // 지도에서 내리기(F-1 §6.6): active 실물 논문만. shelved 전환 → 재배분 전이 + 선택 해제(카드 닫힘).
+        onShelve={selected && selected.kind === "paper" && selected.mapStatus === "active"
+          ? () => { changeMapStatus(selected.id, "shelved"); setSelected(null); }
+          : undefined}
         onCollect={selected?.kind === "stub" ? async () => {
           const arxivId = selected.id.replace(/^stub:/, "");
           setCollectState("queued");

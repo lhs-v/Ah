@@ -184,4 +184,17 @@ describe("loadGraph2", () => {
     const n = g.nodes.find((n) => n.id === p.id)!;
     expect(n.trendingScore).toBeCloseTo(1.5);
   });
+
+  // F-1 §6.6: 지도 멤버십 — G2Node.mapStatus 전량 전달(active·shelved·pending_entry). 필터는 클라 몫.
+  it("mapStatus가 노드에 실린다 (active·shelved·pending_entry 전량 전달)", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(papers).values({ title: "Active", publicationDate: "2022-01", mapStatus: "active" }).returning();
+    const [s] = await db.insert(papers).values({ title: "Shelved", publicationDate: "2022-02", mapStatus: "shelved" }).returning();
+    const [p] = await db.insert(papers).values({ title: "Pending", publicationDate: "2023-01", mapStatus: "pending_entry" }).returning();
+    const g = await loadGraph2(db);
+    // 전량 전달 — 유령(shelved)·통계 대비. 렌더·레이아웃 필터(active만)는 graph3-client.
+    expect(g.nodes.find((n) => n.id === a.id)?.mapStatus).toBe("active");
+    expect(g.nodes.find((n) => n.id === s.id)?.mapStatus).toBe("shelved");
+    expect(g.nodes.find((n) => n.id === p.id)?.mapStatus).toBe("pending_entry");
+  });
 });

@@ -3,7 +3,29 @@ import { makeRadialScale, coreRadius, jitterPhase, jitterAt, R_CORE, R_MAX } fro
 import { seriateAreas, buildSectors, assignAngles } from "@/graph/singularity";
 import { edgeLod, spiralPath, bundleGroups } from "@/graph/singularity";
 import { clusterLayout, actorLayout, conceptLayout } from "@/graph/singularity";
-import { matchNodes } from "@/graph/singularity";
+import { matchNodes, ghostAngle } from "@/graph/singularity";
+
+describe("ghostAngle — 유령 소환 각도 (F-1 §6.6 ②)", () => {
+  it("이웃 각도 벡터 평균 — 두 이웃의 중간각", () => {
+    // 0°와 90°의 원형 평균 = 45°.
+    const a = ghostAngle([0, Math.PI / 2]);
+    expect(a).toBeCloseTo(Math.PI / 4, 6);
+  });
+  it("단일 이웃이면 그 각도 그대로", () => {
+    expect(ghostAngle([1.234])).toBeCloseTo(1.234, 6);
+  });
+  it("±π 이음매 견고 — 170°와 -170°의 평균은 180° 부근(0° 아님)", () => {
+    const a = ghostAngle([(170 * Math.PI) / 180, (-170 * Math.PI) / 180])!;
+    // 원형 평균은 ±π 부근(≈180°). 산술 평균의 함정값(0°)이 아님을 확인.
+    expect(Math.abs(Math.abs(a) - Math.PI)).toBeLessThan(1e-6);
+  });
+  it("이웃 없으면 null(소환 생략)", () => {
+    expect(ghostAngle([])).toBeNull();
+  });
+  it("정반대 상쇄(0°·180°)는 null", () => {
+    expect(ghostAngle([0, Math.PI])).toBeNull();
+  });
+});
 
 describe("makeRadialScale — 파워 압축·지평선 재정규화 (§1.1·1.7)", () => {
   it("t0'=최소연도면 최소→R_CORE, maxYear+1→R_MAX", () => {

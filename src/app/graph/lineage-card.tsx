@@ -64,6 +64,7 @@ export function LineageCard({
   lineageOnlyActive,
   canLineageOnly,
   onCollect,
+  onShelve,
   fireDepth,
   onFireDepth,
 }: {
@@ -79,6 +80,8 @@ export function LineageCard({
   canLineageOnly?: boolean;
   /** 스텁 [+수집] — 스텁 노드일 때만. 부모가 수집 인큐. */
   onCollect?: () => void;
+  /** 지도에서 내리기(F-1 §6.6) — active 실물 논문일 때만. 부모가 shelved 전환+재배분 전이+선택 해제. */
+  onShelve?: () => void;
   /** 계보 깊이(사용자 07-15): 점화 조상/후손 세대 수(1~4). onFireDepth와 함께 주어질 때만 세그먼트 노출. */
   fireDepth?: number;
   onFireDepth?: (d: number) => void;
@@ -290,6 +293,16 @@ export function LineageCard({
         )}
         {node.isStub && onCollect && (
           <button onClick={onCollect} style={{ ...actionBtn, color: "var(--accent-gold)", borderColor: "#6a5a2a" }}>+수집</button>
+        )}
+        {/* 지도에서 내리기(F-1 §6.6) — active 실물만(부모가 onShelve 주입 여부로 게이트). 렌더만 제외·데이터 무영향. */}
+        {!node.isStub && onShelve && (
+          <button
+            onClick={onShelve}
+            title="지도에서 내리기 — 렌더만 제외(서재·허브·렌즈·통계·DB 무영향). 복원은 서재 행에서."
+            style={{ ...actionBtn, color: "var(--muted)" }}
+          >
+            지도에서 내리기
+          </button>
         )}
       </div>
     </div>

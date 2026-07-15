@@ -41,6 +41,9 @@ export type G2Node = {
   artifactKinds: string[];          // HF 아티팩트 종류 목록
   highlightCount: number;           // 논문에 달린 하이라이트 수
   methodSlugs: string[];            // CWC 메서드 slug 목록 (concept 모드 허브 배치, E-2 Task 9)
+  // F-1 §6.6 지도 멤버십: 'active'(지도 실물)·'shelved'(렌더 제외·유령 대비)·'pending_entry'(미입장·미렌더).
+  //   graph3-client가 active만 레이아웃·렌더(+shelved 유령 예외). 스텁·개념 노드는 논문이 아니므로 'active'.
+  mapStatus: "active" | "shelved" | "pending_entry";
 };
 // cites: source=신논문(방향 도출, 동월은 directed=false) / concept: 논문→개념 / semantic·wiki: 무방향
 // stub: 코퍼스 밖 스텁으로의 간선 (E-2 §1.9)
@@ -98,7 +101,10 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         s2Id: papers.s2Id,
         cwcSuccessors: papers.cwcSuccessors,
         cwcPredecessors: papers.cwcPredecessors,
+        mapStatus: papers.mapStatus,
       })
+      // F-1 §6.6: query2는 전량 전달(mapStatus 실어서) — 유령(shelved)·통계 대비. 렌더·히트·레이아웃
+      //   필터(active만)는 graph3-client 몫. pending_entry는 클라 렌더 필터에서 자연 제외(active 아님).
       .from(papers),
     db.select().from(edges),
     db
@@ -310,6 +316,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         artifactKinds: [...(artifactKindsByPaper.get(p.id) ?? [])],
         highlightCount: highlightCountByPaper.get(p.id) ?? 0,
         methodSlugs: methodSlugsByPaper.get(p.id) ?? [],
+        mapStatus: p.mapStatus, // F-1 §6.6 (전량 전달 — 클라가 active만 렌더·유령 소환)
       };
     }),
     ...promoted.map(([concept, ids]) => ({
@@ -341,6 +348,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       artifactKinds: [],
       highlightCount: 0,
       methodSlugs: [],
+      mapStatus: "active" as const, // 개념 노드는 논문이 아니므로 상시 렌더 대상
     })),
   ];
 
@@ -429,6 +437,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       artifactKinds: [],
       highlightCount: 0,
       methodSlugs: [],
+      mapStatus: "active" as const, // 스텁은 논문 실물이 아니므로 상시 렌더 대상(윤곽원)
     });
     // 간선: 인용 논문 → 스텁 (kind "stub")
     for (const pid of gap.pids) {
@@ -469,6 +478,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       artifactKinds: [],
       highlightCount: 0,
       methodSlugs: [],
+      mapStatus: "active" as const, // 스텁은 논문 실물이 아니므로 상시 렌더 대상(윤곽원)
     });
     for (const pid of referencingPapers) {
       stubLinks.push({ source: pid, target: stubId, type: "stub", weight: 1, directed: true });
@@ -498,8 +508,11 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     }
   }
 
-  return {
-    nodes: [...nodes, ...stubNodes],
-    links: [...linksOut, ...stubLinks],
-  };
+  const allNodes = [...nodes, ...stubNodes];
+  // F-1 §6.6: pending_entry 제외로 끊긴 간선(양 끝 중 하나가 노드 집합에 없음)을 걸러 낸다 —
+  //   BFS·번들·잉크가 유령 없는 id를 참조하지 않게(shelved는 노드 집합에 남아 있어 통과).
+  const nodeIds = new Set(allNodes.map((n) => n.id));
+  const allLinks = [...linksOut, ...stubLinks].filter((l) => nodeIds.has(l.source) && nodeIds.has(l.target));
+
+  return { nodes: allNodes, links: allLinks };
 }
