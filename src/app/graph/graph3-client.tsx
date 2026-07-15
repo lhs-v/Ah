@@ -304,6 +304,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   // 드래그 역산은 지평선-독립 고정 앵커: [minYear, maxYear+1] 구간에 GAMMA 역투영.
   // (순방향 스케일은 h 기준이지만, "이 반지름이 어느 연 링인가"는 드래그 중 기준이
   //  흔들리면 발산한다 — 리뷰 I-A 고정점 분석.)
+  // 역산은 의도적으로 지평선-독립 고정 앵커(드래그 발산 방지 — 리뷰 I-A)·정밀 제어는 슬라이더.
   const yearOfRadius = (r: number) => {
     const frac = Math.min(Math.max((r - R_CORE) / (R_MAX - R_CORE), 0), 1);
     const y = minYear + (maxYear + 1 - minYear) * Math.pow(frac, 1 / GAMMA);
@@ -519,7 +520,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   type MapStatsJson = {
     yearHistogram: Record<string, number>;
     areaCounts: Record<string, number>;
-    divergenceTop: { paperId: string; title: string; internalCitations: number; worldCitations: number; divergence: number }[];
+    divergenceTop: { paperId: string; title: string; internalCitations: number; worldCitations: number; divergence: number; signed: number; direction: "library" | "world" }[];
     intentProfile: Record<string, number>;
     generationDepth: Record<string, number>;
     stubTop: { citedTitle: string | null; citedArxivId: string | null; citers: number }[];
@@ -588,6 +589,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   // cluster 배치(§1.6): 임베딩 PCA — 서버 API(/api/graph/cluster)에서 1회 fetch(임베딩 원본 미전송).
   //   군집 모드 첫 진입 시 로드. 실패·미로드면 빈 맵 → 프레임 루프가 geneology 좌표 폴백.
   const [clusterPos, setClusterPos] = useState<Map<string, { x: number; y: number }>>(new Map());
+  const [clusterFailed, setClusterFailed] = useState(false); // 실패 시 좌상단 배지 표시(M-4)
   const clusterFetchedRef = useRef(false);
   useEffect(() => {
     if (mode !== "cluster" || clusterFetchedRef.current) return;
@@ -596,10 +598,11 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
     fetch("/api/graph/cluster")
       .then((r) => r.json())
       .then((d: { pos?: Record<string, { x: number; y: number }> }) => {
-        if (cancelled || !d.pos) return;
+        if (cancelled) return;
+        if (!d.pos) { setClusterFailed(true); return; }
         setClusterPos(new Map(Object.entries(d.pos)));
       })
-      .catch(() => { /* 실패 시 geneology 좌표 폴백(무동작) */ });
+      .catch(() => { if (!cancelled) setClusterFailed(true); });
     return () => { cancelled = true; };
   }, [mode]);
 
@@ -642,9 +645,11 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   }, [mode, clusterPos, actorPos, conceptPos, graph, layout]);
 
   // 모드 전환 감지 → 전이 시작(현 렌더 좌표를 from으로). reducedMotion이면 전이 없이 즉시 목표(틱 미가동 대비).
+  // setCompareIds(null): 비계보 배치 위에 계보색이 잔류하는 결함 제거(리뷰 I-2).
   useEffect(() => {
     if (prevModeRef.current === mode) return;
     prevModeRef.current = mode;
+    setCompareIds(null);
     if (reducedMotion) { modeTransitionRef.current = null; return; }
     const from = new Map<string, { x: number; y: number }>();
     for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
@@ -2100,6 +2105,18 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
           }}
         />
       )}
+      {/* 군집 배치 실패 배지(M-4): fetch 실패/빈 응답 시 좌상단 알림. 계보 위치로 폴백 중임을 안내. */}
+      {mode === "cluster" && clusterFailed && (
+        <div
+          style={{
+            position: "absolute", zIndex: 4, left: 8, top: 60,
+            background: "rgba(12,16,32,0.92)", color: "var(--muted)", padding: "4px 10px",
+            borderRadius: 6, border: "1px solid var(--border)", fontSize: 11, pointerEvents: "none",
+          }}
+        >
+          군집 배치 실패 — 계보 위치로 표시
+        </div>
+      )}
       {/* 계보 카드: 비교 중엔 배너가 대신하므로 숨김(§1.9). 확장 데이터는 cardExtra prop으로 주입(카드 fetch 금지). */}
       <LineageCard node={compare ? null : selected} extra={cardExtra} onClose={() => setSelected(null)} />
     </div>
@@ -2113,7 +2130,7 @@ function StatsPanel({
   stats: {
     yearHistogram: Record<string, number>;
     areaCounts: Record<string, number>;
-    divergenceTop: { paperId: string; title: string; internalCitations: number; worldCitations: number; divergence: number }[];
+    divergenceTop: { paperId: string; title: string; internalCitations: number; worldCitations: number; divergence: number; signed: number; direction: "library" | "world" }[];
     stubTop: { citedTitle: string | null; citedArxivId: string | null; citers: number }[];
     pendingCitations: number;
   } | null;
@@ -2208,7 +2225,7 @@ function StatsPanel({
               )}
               <div>
                 <span style={{ fontSize: 15, fontWeight: 700, color: "var(--accent-gold)" }}>{stats.pendingCitations}</span>
-                <span style={{ color: "var(--muted)", fontSize: 11 }}> 재검토 대기</span>
+                <span style={{ color: "var(--muted)", fontSize: 11 }}> 재검토 대기(needsLlm)</span>
               </div>
             </div>
           </div>
@@ -2231,16 +2248,24 @@ function StatsPanel({
               ))}
             </>
           )}
-          {/* 괴리 Top3: 서재가 세계보다 높게 보는 논문 */}
+          {/* 괴리 Top3: 중립 헤더 + 방향 표기 */}
           {stats.divergenceTop.length > 0 && (
             <>
-              <div style={{ marginTop: 10, color: "var(--muted)", fontSize: 11 }}>중심성 괴리 — 서재는 세계보다 이 논문을 높게 봄</div>
-              {stats.divergenceTop.slice(0, 3).map((d, i) => (
-                <div key={i} style={{ marginTop: 3, fontSize: 11 }}>
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "inline-block", maxWidth: "70%", verticalAlign: "bottom" }} title={d.title}>{d.title}</span>
-                  <span style={{ color: "var(--muted)" }}> · 괴리 {Math.round(d.divergence)}</span>
-                </div>
-              ))}
+              <div style={{ marginTop: 10, color: "var(--muted)", fontSize: 11 }}>중심성 괴리 Top3</div>
+              {stats.divergenceTop.slice(0, 3).map((d, i) => {
+                const n = Math.round(Math.abs(d.signed));
+                const isLib = d.direction === "library";
+                const dirLabel = isLib ? "↑서재" : "↑세계";
+                const dirColor = isLib ? "var(--accent-gold)" : "var(--muted)";
+                const tooltip = `서재 내 피인용 순위가 세계 인용수 순위보다 ${n}계단 ${isLib ? "위" : "아래"}`;
+                return (
+                  <div key={i} style={{ marginTop: 3, fontSize: 11, display: "flex", gap: 4, alignItems: "center" }} title={tooltip}>
+                    <span style={{ color: dirColor, fontWeight: 600, flexShrink: 0 }}>{dirLabel}</span>
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }} title={d.title}>{d.title}</span>
+                    <span style={{ color: "var(--muted)", flexShrink: 0 }}>{n}</span>
+                  </div>
+                );
+              })}
             </>
           )}
         </>

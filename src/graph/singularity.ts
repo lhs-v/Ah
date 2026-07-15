@@ -160,15 +160,16 @@ export function assignAngles(
       const ps = parents.get(n.id);
       const sec = taskSectors.get(n.taskSlug);
       if (!ps?.length || !sec) continue;
-      let wsum = 0, asum = 0;
+      // 벡터평균(±π 이음매 견고): Σ w·(cosθ, sinθ) 후 atan2
+      let wsum = 0, sx = 0, sy = 0;
       for (const p of ps) {
         const pa = angles.get(p.id);
         if (pa == null) continue;
         const w = Math.max(1, p.grade);
-        wsum += w; asum += pa * w;
+        wsum += w; sx += Math.cos(pa) * w; sy += Math.sin(pa) * w;
       }
       if (!wsum) continue;
-      const target = asum / wsum;
+      const target = Math.atan2(sy / wsum, sx / wsum);
       const clamped = Math.min(Math.max(target, sec.start), sec.start + sec.span);
       angles.set(n.id, (angles.get(n.id)! + clamped) / 2); // 절반 이동 — 진동 방지
     }

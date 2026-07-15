@@ -35,7 +35,9 @@ export type DivergenceEntry = {
   title: string;
   internalCitations: number;
   worldCitations: number;
-  divergence: number; // |rank_internal - rank_world| (동순위 평균 랭크)
+  divergence: number;   // |worldRank − internalRank| 절댓값 (정렬 기준)
+  signed: number;       // worldRank − internalRank (양수=서재가 세계보다 높게 평가)
+  direction: "library" | "world"; // "library": 서재 내 피인용 순위 > 세계 순위
 };
 
 export type StubEntry = {
@@ -172,14 +174,19 @@ export async function computeMapStats(db: Db): Promise<MapStats> {
   const internalRanks = averageRanks(internalVals);
   const worldRanks = averageRanks(worldVals);
 
-  const divergenceEntries: DivergenceEntry[] = paperList.map((p, i) => ({
-    paperId: p.id,
-    title: p.title,
-    internalCitations: p.internalCitations,
-    worldCitations: p.worldCitations,
-    divergence: Math.abs(internalRanks[i] - worldRanks[i]),
-  }));
-  divergenceEntries.sort((a, b) => b.divergence - a.divergence);
+  const divergenceEntries: DivergenceEntry[] = paperList.map((p, i) => {
+    const signed = worldRanks[i] - internalRanks[i]; // 양수=서재가 세계보다 높게 평가(internalRank 더 앞)
+    return {
+      paperId: p.id,
+      title: p.title,
+      internalCitations: p.internalCitations,
+      worldCitations: p.worldCitations,
+      divergence: Math.abs(signed),
+      signed,
+      direction: signed >= 0 ? "library" : "world",
+    };
+  });
+  divergenceEntries.sort((a, b) => b.divergence - a.divergence); // |signed| 내림 정렬
   const divergenceTop = divergenceEntries.slice(0, 5);
 
   // ── intentProfile (paperId → methodology 비율) ──

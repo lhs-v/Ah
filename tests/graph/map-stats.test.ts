@@ -130,17 +130,29 @@ describe("computeMapStats — 6키 통계 집계 (PGlite)", () => {
     expect(stats.areaCounts.get("Vision")).toBe(2); // p3 + p4
   });
 
-  it("divergenceTop — 서재 vs 세계 인용 순위 괴리 상위", async () => {
+  it("divergenceTop — 서재 vs 세계 인용 순위 괴리 상위 + 방향 필드", async () => {
     const { db, p2 } = await seedDb();
     const stats = await computeMapStats(db);
     // 4논문 시드(동률 제거 설계):
     //   world  ranks: p1(100)→1, p2(80)→2, p3(10)→3, p4(5)→4
     //   internal ranks: p1(2)→1, p3(1)→2, p2(0)→3.5(동), p4(0)→3.5(동)
-    //   divergence: p1=|1-1|=0, p2=|3.5-2|=1.5★, p3=|2-3|=1, p4=|3.5-4|=0.5
+    //   signed = worldRank − internalRank:
+    //     p1: 1−1=0, p2: 2−3.5=−1.5★(세계>서재 → direction "world"), p3: 3−2=1, p4: 4−3.5=0.5
+    //   divergence(절댓값): p2=1.5★, p3=1, p4=0.5, p1=0
     // → p2가 유일하게 최대 괴리(1.5)를 가짐
     expect(Array.isArray(stats.divergenceTop)).toBe(true);
     expect(stats.divergenceTop.length).toBeGreaterThan(0);
     expect(stats.divergenceTop[0].paperId).toBe(p2.id);
+    // signed 부호: p2는 세계 순위(2)가 내부 순위(3.5)보다 높으므로 signed<0 → direction "world"
+    expect(stats.divergenceTop[0].signed).toBeCloseTo(-1.5, 5);
+    expect(stats.divergenceTop[0].direction).toBe("world");
+    // p3: signed = 3−2 = 1 > 0 → direction "library"
+    const p3Entry = stats.divergenceTop.find((e) => e.title === "Paper 2022");
+    expect(p3Entry).toBeDefined();
+    expect(p3Entry!.signed).toBeCloseTo(1, 5);
+    expect(p3Entry!.direction).toBe("library");
+    // divergence 필드는 절댓값(정렬 기준)
+    expect(stats.divergenceTop[0].divergence).toBeCloseTo(1.5, 5);
   });
 
   it("intentProfile — 논문별 methodology 비율", async () => {
