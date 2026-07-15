@@ -295,11 +295,13 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
   // 월값 t(연+월 연속)→반지름. 소수 연도(월)도 스케일에 태워 노드 배치 정밀도 유지.
   const radiusOfT = (t: number | null): number | null => (t == null ? null : radial.radius(t));
   // 반지름→연도 역산(Task 7 코어 핸들): r(y)의 역함수. 드래그한 코어 가장자리 반지름을 지평선 연도로 매핑.
-  //   현재 스케일 기준으로 r∈[R_CORE,R_MAX]를 [minYear,maxYear]에 역투영 후 클램프. 슬라이더와 동일 규약([minYear,maxYear-1]).
-  const yearOfRadius = (r: number): number => {
-    const frac = Math.min(1, Math.max(0, (r - R_CORE) / (R_MAX - R_CORE)));
-    const y = effectiveHorizon + (maxYear + 1 - effectiveHorizon) * frac ** (1 / GAMMA); // GAMMA 역
-    return clampHorizon(y);
+  // 드래그 역산은 지평선-독립 고정 앵커: [minYear, maxYear+1] 구간에 GAMMA 역투영.
+  // (순방향 스케일은 h 기준이지만, "이 반지름이 어느 연 링인가"는 드래그 중 기준이
+  //  흔들리면 발산한다 — 리뷰 I-A 고정점 분석.)
+  const yearOfRadius = (r: number) => {
+    const frac = Math.min(Math.max((r - R_CORE) / (R_MAX - R_CORE), 0), 1);
+    const y = minYear + (maxYear + 1 - minYear) * Math.pow(frac, 1 / GAMMA);
+    return Math.round(Math.min(Math.max(y, minYear), maxYear - 1));
   };
 
   // ── 고정 배치(§1.1): 섹터(CWC Area·Task) + 바리센트릭 족보 각도. useMemo 1회 계산·불변. ──

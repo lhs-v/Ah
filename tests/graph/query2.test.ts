@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, edges, wikiPages, wikiLinks, paperReception, citations } from "@/db/schema";
+import { papers, edges, wikiPages, wikiLinks, paperReception, citations, paperRepos } from "@/db/schema";
 import { loadGraph2, CONCEPT_MIN_PAPERS } from "@/graph/query2";
 
 async function paperPage(db: Awaited<ReturnType<typeof createTestDb>>, paperId: string, slug: string, links: string[]) {
@@ -184,5 +184,34 @@ describe("loadGraph2", () => {
     const types = g.links.map((l) => l.type).sort();
     expect(types).toEqual(["semantic", "wiki"]);
     expect(g.links.every((l) => !l.directed)).toBe(true);
+  });
+
+  it("hasOfficialRepo는 상위 3뿐 아니라 전체 레포 기준으로 판정된다 (M-1 통일)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "P", publicationDate: "2020-01", fields: ["LLM"] }).returning();
+    // 비공식 레포 3개(상위 3에 들어감) + 공식 레포 1개(4번째, 상위 3 밖)
+    await db.insert(paperRepos).values([
+      { paperId: p.id, url: "https://github.com/a/r1", owner: "a", name: "r1", stars: 1000, isOfficial: false },
+      { paperId: p.id, url: "https://github.com/a/r2", owner: "a", name: "r2", stars: 900, isOfficial: false },
+      { paperId: p.id, url: "https://github.com/a/r3", owner: "a", name: "r3", stars: 800, isOfficial: false },
+      { paperId: p.id, url: "https://github.com/a/official", owner: "a", name: "official", stars: 100, isOfficial: true },
+    ]);
+    const g = await loadGraph2(db);
+    const n = g.nodes.find((n) => n.id === p.id)!;
+    // 공식 레포가 상위 3 밖이어도 allRepos 기준이므로 true여야 한다
+    expect(n.hasOfficialRepo).toBe(true);
+    expect(n.officialRepoStars).toBe(100);
+  });
+
+  it("trendingScore 폴백: papers 점수 0·레포 1.5 → 1.5", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "Trending", publicationDate: "2023-01", fields: ["LLM"] }).returning();
+    // papers.trendingScore는 null(기본값), 레포에 trending_score 1.5
+    await db.insert(paperRepos).values([
+      { paperId: p.id, url: "https://github.com/b/trending", owner: "b", name: "trending", stars: 500, isOfficial: false, trendingScore: 1.5 },
+    ]);
+    const g = await loadGraph2(db);
+    const n = g.nodes.find((n) => n.id === p.id)!;
+    expect(n.trendingScore).toBeCloseTo(1.5);
   });
 });

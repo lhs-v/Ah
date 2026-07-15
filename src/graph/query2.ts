@@ -107,6 +107,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       name: paperRepos.name,
       stars: paperRepos.stars,
       isOfficial: paperRepos.isOfficial,
+      trendingScore: paperRepos.trendingScore,
     }).from(paperRepos),
     db.select({
       paperId: paperArtifacts.paperId,
@@ -161,10 +162,10 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
   }
 
   // 레포 맵 (스타순 상위 3, owner/name)
-  const reposByPaper = new Map<string, { owner: string | null; name: string | null; stars: number; isOfficial: boolean }[]>();
+  const reposByPaper = new Map<string, { owner: string | null; name: string | null; stars: number; isOfficial: boolean; trendingScore: number | null }[]>();
   for (const r of repoRows) {
     const arr = reposByPaper.get(r.paperId) ?? [];
-    arr.push({ owner: r.owner, name: r.name, stars: r.stars ?? 0, isOfficial: r.isOfficial });
+    arr.push({ owner: r.owner, name: r.name, stars: r.stars ?? 0, isOfficial: r.isOfficial, trendingScore: r.trendingScore ?? null });
     reposByPaper.set(r.paperId, arr);
   }
 
@@ -317,7 +318,15 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       const allRepos = (reposByPaper.get(p.id) ?? []).sort((a, b) => b.stars - a.stars);
       const repos = allRepos.slice(0, 3);
       // 대표 공식 레포 스타 수(위성 반경): 공식 레포 중 최대 스타. 공식 없으면 0.
+      // hasOfficialRepo·officialRepoStars 둘 다 allRepos 기준 — 상위 3 자르기 전 전체에서 판정(리뷰 M-1 통일).
       const officialRepoStars = allRepos.filter((r) => r.isOfficial).reduce((m, r) => Math.max(m, r.stars), 0);
+      // 혜성 점수 폴백: papers.trendingScore가 양수면 그것, 아니면 레포들의 max(trending_score) 사용.
+      // 실측: papers.trendingScore는 전부 0/null이나 paper_repos.trending_score에 188행 실데이터(max 2.02) 존재.
+      const repoMaxTrending = allRepos.reduce<number | null>((m, r) => {
+        if (r.trendingScore != null && r.trendingScore > 0) return m == null ? r.trendingScore : Math.max(m, r.trendingScore);
+        return m;
+      }, null);
+      const trendingScore = (p.trendingScore != null && p.trendingScore > 0) ? p.trendingScore : repoMaxTrending;
       return {
         id: p.id,
         kind: "paper" as const,
@@ -335,13 +344,13 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         // E-2 확장 필드
         primaryTaskSlug: primaryTaskSlugByPaper.get(p.id) ?? null,
         areaName: primaryAreaNameByPaper.get(p.id) ?? null,
-        trendingScore: p.trendingScore ?? null,
+        trendingScore,
         isStub: false,
         orgs: extractOrgs(p),
         repoKeys: repos
           .filter((r) => r.owner && r.name)
           .map((r) => `${r.owner}/${r.name}`),
-        hasOfficialRepo: repos.some((r) => r.isOfficial),
+        hasOfficialRepo: allRepos.some((r) => r.isOfficial),
         officialRepoStars,
         artifactKinds: [...(artifactKindsByPaper.get(p.id) ?? [])],
         highlightCount: highlightCountByPaper.get(p.id) ?? 0,
