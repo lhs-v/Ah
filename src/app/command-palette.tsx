@@ -1,0 +1,282 @@
+"use client";
+
+// ⌘K 커맨드 팔레트(스펙 §6) — 전역 점프. ⌘K/Ctrl+K 또는 nav의 "palette:open" 이벤트로 열림.
+// 소스 /api/palette 1회 fetch 세션 캐시. 매칭은 matchNodes(singularity) 재사용(빈 질의=최근 논문 몇 개).
+// 키보드: ↑↓ 이동·Enter 이동·Esc 닫기. 접근성: role=listbox/option·포커스 트랩·활성 옵션 aria-selected.
+// 오버레이·행 스타일은 기존 팝오버/카드 다크 토큰만(새 스타일 발명 없음).
+
+import { useEffect, useRef, useState, useCallback } from "react";
+import { useRouter, usePathname } from "next/navigation";
+import { matchNodes, type MatchableNode } from "@/graph/singularity";
+import type { PaletteItem } from "./api/palette/route";
+
+const TYPE_LABEL: Record<PaletteItem["type"], string> = {
+  paper: "논문",
+  task: "분야",
+  concept: "개념",
+  page: "페이지",
+};
+
+// 결과 상한(긴 목록 렌더 폭주 방지 — 스크롤 대신 상위만).
+const MAX_RESULTS = 40;
+
+export default function CommandPalette() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  // 세션 캐시: 한 번 로드하면 재사용(팔레트 재개봉 시 재요청 없음).
+  const [items, setItems] = useState<PaletteItem[] | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLUListElement | null>(null);
+
+  // 열기(⌘K/Ctrl+K + nav 이벤트). 입력·textarea 포커스 중 단축키는 브라우저 기본 존중 위해 여전히 가로챔
+  // (⌘K는 전역 관례라 입력 중에도 연다 — 단, 팔레트 자체 입력은 아래 onKeyDown이 처리).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && (e.key === "k" || e.key === "K")) {
+        e.preventDefault();
+        setOpen((o) => !o);
+      }
+    };
+    const onOpen = () => setOpen(true);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("palette:open", onOpen);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("palette:open", onOpen);
+    };
+  }, []);
+
+  // 이동 완료 시 닫기(라우트 변경 감지) — go()의 setOpen(false)만으로는 layout에 상주하는
+  // 팔레트가 새 경로에서 열린 채 남을 수 있어, pathname 변화에 확정적으로 닫는다.
+  useEffect(() => {
+    setOpen(false);
+  }, [pathname]);
+
+  // 열릴 때: 소스 지연 로드(1회) + 입력 포커스 + 상태 초기화.
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setActive(0);
+    if (items == null) {
+      fetch("/api/palette")
+        .then((r) => r.json())
+        .then((d: { items: PaletteItem[] }) => setItems(d.items))
+        .catch(() => setItems([]));
+    }
+    // 포커스는 렌더 후.
+    const id = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(id);
+  }, [open, items]);
+
+  // 결과 계산: 질의 있으면 matchNodes(논문·태스크·개념·페이지 평탄 필드), 없으면 논문 상위 8 + 페이지.
+  const source = items ?? [];
+  let results: PaletteItem[];
+  if (query.trim()) {
+    const matchable: MatchableNode[] = source.map((it) => ({
+      id: it.id,
+      title: it.title,
+      alias: it.alias,
+      org: it.org,
+      orgs: it.orgs,
+      primaryTaskSlug: it.primaryTaskSlug,
+      myAreaName: it.myAreaName,
+      methodSlugs: it.methodSlugs,
+    }));
+    const matched = matchNodes(matchable, query);
+    results = source.filter((it) => matched.has(it.id)).slice(0, MAX_RESULTS);
+  } else {
+    // 빈 질의: 페이지 전부 + 논문 몇 개(재진입 힌트).
+    const pages = source.filter((it) => it.type === "page");
+    const papersFew = source.filter((it) => it.type === "paper").slice(0, 8);
+    results = [...pages, ...papersFew];
+  }
+
+  // 활성 인덱스 경계 보정(결과 길이 변화 시).
+  useEffect(() => {
+    setActive((a) => Math.min(Math.max(0, a), Math.max(0, results.length - 1)));
+  }, [results.length]);
+
+  const go = useCallback(
+    (item: PaletteItem | undefined) => {
+      if (!item) return;
+      setOpen(false);
+      router.push(item.href);
+    },
+    [router],
+  );
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Tab") {
+      // 포커스 트랩: 팔레트는 단일 입력 UI(옵션은 activedescendant) — Tab이 밖으로 새지 않게 입력에 고정.
+      e.preventDefault();
+      inputRef.current?.focus();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      setOpen(false);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActive((a) => (results.length ? (a + 1) % results.length : 0));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive((a) => (results.length ? (a - 1 + results.length) % results.length : 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      go(results[active]);
+    }
+  };
+
+  // 활성 옵션이 보이도록 스크롤.
+  useEffect(() => {
+    if (!open) return;
+    const el = listRef.current?.children[active] as HTMLElement | undefined;
+    el?.scrollIntoView({ block: "nearest" });
+  }, [active, open]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      role="presentation"
+      onMouseDown={(e) => {
+        // 오버레이(자기 자신) 클릭 시 닫기. 내부 패널 클릭은 전파로 구분.
+        if (e.target === e.currentTarget) setOpen(false);
+      }}
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 100,
+        background: "rgba(4,6,14,0.6)",
+        display: "flex",
+        alignItems: "flex-start",
+        justifyContent: "center",
+        paddingTop: "12vh",
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="커맨드 팔레트"
+        onKeyDown={onKeyDown}
+        style={{
+          width: "min(560px, calc(100vw - 32px))",
+          maxHeight: "70vh",
+          display: "flex",
+          flexDirection: "column",
+          background: "var(--surface)",
+          border: "1px solid var(--border)",
+          borderRadius: 10,
+          overflow: "hidden",
+          boxShadow: "0 12px 40px rgba(0,0,0,0.5)",
+        }}
+      >
+        <input
+          ref={inputRef}
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setActive(0);
+          }}
+          placeholder="논문·저자·분야·개념·페이지 검색…"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="palette-listbox"
+          aria-activedescendant={results[active] ? `palette-opt-${results[active].id}` : undefined}
+          style={{
+            border: "none",
+            borderBottom: "1px solid var(--border)",
+            background: "transparent",
+            color: "var(--text)",
+            fontSize: 15,
+            padding: "12px 14px",
+            outline: "none",
+          }}
+        />
+        <ul
+          ref={listRef}
+          id="palette-listbox"
+          role="listbox"
+          aria-label="검색 결과"
+          style={{ margin: 0, padding: 4, listStyle: "none", overflowY: "auto", flex: 1 }}
+        >
+          {items == null ? (
+            <li style={{ padding: "10px 12px", color: "var(--muted)", fontSize: 13 }}>불러오는 중…</li>
+          ) : results.length === 0 ? (
+            <li style={{ padding: "10px 12px", color: "var(--muted)", fontSize: 13 }}>결과 없음</li>
+          ) : (
+            results.map((it, i) => {
+              const isActiveRow = i === active;
+              return (
+                <li
+                  key={it.id}
+                  id={`palette-opt-${it.id}`}
+                  role="option"
+                  aria-selected={isActiveRow}
+                  onMouseEnter={() => setActive(i)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    go(it);
+                  }}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 10,
+                    padding: "8px 10px",
+                    borderRadius: 6,
+                    cursor: "pointer",
+                    background: isActiveRow ? "var(--border)" : "transparent",
+                  }}
+                >
+                  <span
+                    style={{
+                      fontSize: 10,
+                      color: "var(--muted)",
+                      border: "1px solid var(--border)",
+                      borderRadius: 4,
+                      padding: "1px 5px",
+                      flex: "0 0 auto",
+                      minWidth: 34,
+                      textAlign: "center",
+                    }}
+                  >
+                    {TYPE_LABEL[it.type]}
+                  </span>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span
+                      style={{
+                        fontSize: 14,
+                        color: "var(--text)",
+                        display: "block",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {it.label}
+                    </span>
+                    {it.sub && (
+                      <span
+                        style={{
+                          fontSize: 12,
+                          color: "var(--muted)",
+                          display: "block",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {it.sub}
+                      </span>
+                    )}
+                  </span>
+                </li>
+              );
+            })
+          )}
+        </ul>
+      </div>
+    </div>
+  );
+}
