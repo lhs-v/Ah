@@ -2011,6 +2011,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
         <StatsPanel
           stats={stats}
           unreadPct={unreadPct}
+          areaHueOf={areaHueOf}
           onClose={() => setStatsOpen(false)}
           onStubClick={(arxivId) => {
             // 스텁 Top5 클릭 → 해당 스텁 노드로 centerAt(있으면). 스텁 id = "stub:{arxivId}".
@@ -2039,7 +2040,7 @@ export default function Graph3Client({ graph, initialFocusId }: { graph: Graph2;
 
 // ── 통계 패널 컴포넌트(§1.9 Task 10 Step 3): 미니 캔버스 히스토그램·도넛을 자체 ref로 그린다. ──
 function StatsPanel({
-  stats, unreadPct, onClose, onStubClick,
+  stats, unreadPct, areaHueOf, onClose, onStubClick,
 }: {
   stats: {
     yearHistogram: Record<string, number>;
@@ -2049,6 +2050,7 @@ function StatsPanel({
     pendingCitations: number;
   } | null;
   unreadPct: number | null;
+  areaHueOf: (name: string) => string;
   onClose: () => void;
   onStubClick: (arxivId: string) => void;
 }) {
@@ -2084,15 +2086,15 @@ function StatsPanel({
         ctx.clearRect(0, 0, W, H);
         const entries = Object.entries(stats.areaCounts);
         const total = entries.reduce((s, [, n]) => s + n, 0) || 1;
-        const palette = ["#5b8cff", "#5ecb8a", "#f2994a", "#b07cff", "#e07aa8", "#8a9bb5", "#6b7280"];
+        // 도넛 색은 항목의 내 Area hue(areaHueOf) — 섹터·칩과 동일 색 원천(위치 팔레트 폐기).
         let a0 = -Math.PI / 2;
-        entries.forEach(([, n], i) => {
+        entries.forEach(([name, n]) => {
           const a1 = a0 + (n / total) * Math.PI * 2;
           ctx.beginPath();
           ctx.moveTo(cx, cy);
           ctx.arc(cx, cy, rOut, a0, a1);
           ctx.closePath();
-          ctx.fillStyle = palette[i % palette.length];
+          ctx.fillStyle = areaHueOf(name);
           ctx.globalAlpha = 0.85;
           ctx.fill();
           a0 = a1;
@@ -2106,7 +2108,7 @@ function StatsPanel({
         ctx.globalAlpha = 1;
       }
     }
-  }, [stats]);
+  }, [stats, areaHueOf]);
 
   const btn = { background: "#12193a", color: "#cbd2ea", border: "1px solid #2a3358", borderRadius: 6, padding: "4px 8px", fontSize: 11, cursor: "pointer" };
   return (

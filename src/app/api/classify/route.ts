@@ -94,9 +94,17 @@ export async function POST(req: Request) {
     }
 
     if (row.kind === "unmapped_task") {
-      // payload: { taskId, myAreaId? }
+      // payload: { taskId, myAreaId? }. myAreaId는 사용자가 승인 시점에 지정 —
+      // 실존하는 myAreas 행인지 검증하고, 없으면 400(존재하지 않는 Area로의 매핑 차단).
       const payload = row.payload as { taskId: string; myAreaId?: string };
       if (payload.myAreaId) {
+        const areaExists = await db
+          .select({ id: myAreas.id })
+          .from(myAreas)
+          .where(eq(myAreas.id, payload.myAreaId));
+        if (areaExists.length === 0) {
+          return NextResponse.json({ error: "존재하지 않는 myAreaId" }, { status: 400 });
+        }
         await db
           .insert(taskAreaMap)
           .values({ taskId: payload.taskId, myAreaId: payload.myAreaId, source: "inbox" })

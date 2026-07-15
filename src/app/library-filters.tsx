@@ -2,10 +2,11 @@
 
 // 서재 필터 바 — 검색(300ms 디바운스)·내 Area 칩·정렬. 모든 갱신은 기존 URL 파라미터를 보존한 채
 // 해당 키만 바꿔 router.replace(빈 값은 키 삭제). 정렬 셀렉트는 구 sort-select.tsx를 흡수했다.
-// E-3 §1.10: lane 칩 → 내 Area 칩(소스만 교체 — URL 파라미터는 lane 유지, 값이 Area slug). 파일 이동은 T4.
+// E-3 §1.10: lane 칩 → 내 Area 칩(소스만 교체 — URL 파라미터는 lane 유지, 값이 Area slug).
+// E-3 T4: 서재가 /library로 이동 — replace 경로를 usePathname으로 유도(홈 /와 미충돌).
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname } from "next/navigation";
 
 const SORT_OPTIONS = [
   { value: "added", label: "최신 추가순" },
@@ -30,6 +31,8 @@ export default function LibraryFilters({
   areas: AreaChip[];
 }) {
   const router = useRouter();
+  // 서재는 /library로 이동 — 현재 경로 기준으로 replace(구 하드코드 "/" 폐기, 홈과 미충돌).
+  const pathname = usePathname();
   const [query, setQuery] = useState(q);
 
   // URL이 밖에서(뒤로가기·칩 클릭) 바뀌면 입력도 동기화
@@ -46,7 +49,7 @@ export default function LibraryFilters({
       else params.delete(k);
     }
     const qs = params.toString();
-    router.replace(qs ? `/?${qs}` : "/");
+    router.replace(qs ? `${pathname}?${qs}` : pathname);
   }
 
   // 검색 디바운스 300ms — 최신 apply를 ref로 잡아 stale 클로저를 피한다.
