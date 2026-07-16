@@ -2082,23 +2082,13 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         nodePointerAreaPaint={(n: G2Node & { x?: number; y?: number }, color: string, ctx: CanvasRenderingContext2D) => {
           if (absorbedHiddenRef.current.has(n.id)) return; // 흡수 노드는 히트영역 없음(호버·클릭·드래그 제외, §1.7)
           const r = Math.max(12, nodeRadiusByCitations(n.citationCount, n.degree));
-          // 코어 배제 클립(07-16 사용자 "코어 안 유령 호버"): 히트 패드는 최소 12u(시각 원보다 큼)라
-          //   최고(最古) 링 노드의 패드가 코어 원판을 침범한다 — 계보 모드에선 히트영역을 코어 밖으로 클립.
-          //   (evenodd: 대형 사각 − 코어 원. 코어 안은 흡수 팝오버 전용 영역으로 남는다.)
-          const clipCore = mode === "geneology";
-          if (clipCore) {
-            const coreR = coreRadius(absorbedInfo.count, absorbedInfo.totalPapers);
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(-1e5, -1e5, 2e5, 2e5);
-            ctx.arc(0, 0, coreR, 0, 2 * Math.PI);
-            ctx.clip("evenodd");
-          }
+          // (구 코어 배제 클립(evenodd)은 07-16 당일 재검토로 철회 — "코어 안 커서 변화"의 진범은 간선
+          //  직선 히트(linkPointerAreaPaint no-op으로 해결)였고, 클립은 코어 링에 걸친 최고(最古) 노드의
+          //  안쪽 절반을 호버·클릭 불능으로 만드는 비용이 더 컸다. 패드의 코어 미세 침범은 수용.)
           ctx.beginPath();
           ctx.arc(n.x ?? 0, n.y ?? 0, r, 0, 2 * Math.PI);
           ctx.fillStyle = color;
           ctx.fill();
-          if (clipCore) ctx.restore();
         }}
         onNodeClick={(n: G2Node & { x?: number; y?: number }) => {
           if (absorbedHiddenRef.current.has(n.id)) return;
