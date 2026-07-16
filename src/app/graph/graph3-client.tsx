@@ -1830,6 +1830,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         // 상시화(§3.1): renderData가 하중 cites뿐이라 링크를 무조건 커스텀 렌더(상시 잉크 = tier==="load").
         // 줌별 LOD(E-2 §1.3): L0 번들은 onRenderFramePre 배치, L1 얇은 실선·L2 나선은 여기서 개별 렌더.
         linkCanvasObjectMode={() => "replace"}
+        // 간선 히트 전면 제거(07-16 사용자 "코어에서 커서가 클릭 표시로"): 라이브러리 히트테스트는 시각(나선)이
+        //   아닌 양끝 직선으로 하는데, 횡단 간선의 직선 경로가 코어를 지나 투명한 포인터 커서 유발. 이 지도에서
+        //   간선은 조작 대상이 아니므로(승격도 노드 호버 기준) 섀도 캔버스에 아무것도 안 그린다 = 호버·클릭 불가.
+        linkPointerAreaPaint={() => { /* 간선은 히트 대상 아님 */ }}
         linkCanvasObject={(l: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
           const src = l.source, tgt = l.target;
           if (!src || !tgt || src.x == null || src.y == null || tgt.x == null || tgt.y == null) return;
