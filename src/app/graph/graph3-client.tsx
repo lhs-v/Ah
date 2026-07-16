@@ -78,7 +78,7 @@ const genDecay = (depth: number) => GEN_DECAY[Math.max(0, Math.min(GEN_DECAY.len
 
 
 // L2 개별 나선 간선(E-2 §1.3): spiralPath 2차 베지어를 SPIRAL_SEG로 샘플해 꼬리→머리 알파 그라데이션으로 스트로크.
-// s=citing(바깥·꼬리), t=cited(안·머리). 알파 0.15(citing)→0.75(cited). 두께 0.6+0.5*grade.
+// s=citing(바깥·꼬리), t=cited(안·머리). 알파: 상시 0.06→0.40(감광 07-16)·역할/형제 0.15→0.75. 두께 0.6+0.5*grade.
 // role(fire 참여)이면 역할색(금/청)·알파 승격, 아니면 상시 잉크색. progress<1이면 앞(꼬리)에서부터 노출.
 const SPIRAL_SEG = 16;
 const bezier2 = (p0: number, p1: number, p2: number, u: number) => {
@@ -98,8 +98,12 @@ function paintSpiralEdge(
   const upto = o.progress == null ? 1 : Math.max(0, Math.min(1, o.progress));
   if (upto <= 0) return;
   const aScale = o.alphaScale ?? 1;
+  // 감광(사용자 07-16 "상세 줌 곡선이 너무 밝다"): 상시(비역할·비형제) 잉크만 0.15→0.75 에서
+  //   0.06→0.40 으로. role(점화 금/청)·sibling(형제 백색)은 종전 그라데이션 유지 — 점화 가독성 불변.
+  const keepBright = !!o.role || !!o.sibling;
   // 알파 범위: 상시 0.15→0.75. role(점화)은 상단 승격, 호버/드래그 승격은 0.8 상한.
-  const aTail = 0.15, aHeadBase = 0.75;
+  const aTail = keepBright ? 0.15 : 0.06;
+  const aHeadBase = keepBright ? 0.75 : 0.4;
   const aHead = o.promoted ? 0.85 : aHeadBase;
   ctx.save();
   ctx.lineJoin = "round";
@@ -1890,7 +1894,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           const promoted = hoverId != null && (src.id === hoverId || tgt.id === hoverId);
           // 여운 2등급(사용자 07-15: 점화 화면의 선=혈통 관련만, 형제 결속은 백색 구분):
           //   ① 형제선 — 양 끝 모두 fire.all(self 포함)에 있는 비사슬(role null) 간선 = 계보 내부의 결속.
-          //      백색 계열 중간 밝기(L1 α 0.3·L2 alphaScale 0.3). 계보만(G) 모드에선 0.15.
+          //      백색 계열 중간 밝기(L2 alphaScale 0.3 — 점화 중엔 항상 L2). 계보만(G) 모드에선 0.15.
           //   ② 배경선 — 그 외 비계보 간선. ambientDim 0.08로 소등(비계보 노드 감쇠와 동급). G 모드에선 0.
           const sibling = !!fire && fire.all.has(src.id) && fire.all.has(tgt.id);
           const ambientDim = fire
@@ -1900,14 +1904,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             : 1;
           if (!promoted && ambientDim <= 0) return; // G 모드 배경선은 완전 소등(스트로크 생략)
           if (lod === "L1") {
-            // L1: load & grade≥2만 얇은 실선(알파 0.12, 승격 시 0.8). 저등급은 저줌에서 생략(밀도 완화).
-            if (grade < 2 && !promoted) return;
+            // L1(중간 줌): 상시 직선 잉크 제거(사용자 07-16) — 중간 줌은 구조(번들·섹터·라벨)만 읽힌다.
+            //   호버 승격 선만 유지(§3.5 — 사용자가 요구한 순간의 관계 정보). 점화 중엔 edgeLod가 L2라 여기 안 온다.
+            if (!promoted) return;
             ctx.save();
             ctx.lineCap = "round";
-            // 형제선은 백색(계보 내부 결속 구분), 그 외 크림.
-            ctx.strokeStyle = sibling && !promoted ? "rgba(255,255,255,1)" : "rgba(235,225,200,1)";
-            ctx.globalAlpha = (promoted ? 0.8 : 0.12) * (promoted ? 1 : ambientDim);
-            ctx.lineWidth = (promoted ? 1.1 : 0.7) / globalScale;
+            ctx.strokeStyle = "rgba(235,225,200,1)";
+            ctx.globalAlpha = 0.8;
+            ctx.lineWidth = 1.1 / globalScale;
             ctx.beginPath();
             ctx.moveTo(s.x, s.y);
             ctx.lineTo(t.x, t.y);
