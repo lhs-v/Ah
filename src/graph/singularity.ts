@@ -396,20 +396,7 @@ export function conceptLayout(
   return out;
 }
 
-/**
- * 유령 소환 각도(F-1 §6.6 ②) — shelved 노드를 점화 중 임시 소환할 때의 각도.
- *   위치 = 자기 연도 링(반지름은 호출부 radiusOfT) × 계보 이웃(부모∪자식 중 active) 평균각.
- *   스텁 배치와 동일한 원형 평균(벡터 합 후 atan2 — ±π 이음매 견고). 이웃 없으면 null(소환 생략).
- */
-export function ghostAngle(neighborAngles: number[]): number | null {
-  if (neighborAngles.length === 0) return null;
-  let sx = 0, sy = 0;
-  for (const a of neighborAngles) { sx += Math.cos(a); sy += Math.sin(a); }
-  // 합벡터 크기가 0에 가까우면(정반대 상쇄 등) 방향 미정 — 소환 생략(사슬은 데이터로 유지).
-  //   부동소수 잔차(sin(π)≈1e-16)에 견고하도록 크기 임계로 판정.
-  if (Math.hypot(sx, sy) < 1e-9) return null;
-  return Math.atan2(sy, sx);
-}
+// (구 ghostAngle(유령 소환 각도, F-1 §6.6 ②)은 07-16 사용자 결정(유령 기능 제거)으로 삭제.)
 
 /**
  * 방출 도크 목록(F-1 §6.6 ③) — 지도 밖으로 방출된(shelved) 실물 논문의 대기 목록.
@@ -417,14 +404,14 @@ export function ghostAngle(neighborAngles: number[]): number | null {
  *   스텁·개념은 논문 실물이 아니라 도크 대상 아님(쿼리가 상시 'active'를 주지만 여기서도 방어).
  *   순서: 연도 내림차순(젊은 별 먼저 — 최근에 볼 이유가 남은 순) → 동년 제목 사전순 → 무날짜 맨 뒤. 결정적.
  */
-export type DockItem = { id: string; title: string; year: number | null };
+export type DockItem = { id: string; title: string; year: number | null; hue: string };
 export function dockItems(
-  nodes: { id: string; kind: "paper" | "concept" | "stub"; title: string; t: number | null; mapStatus: "active" | "shelved" | "pending_entry" }[],
+  nodes: { id: string; kind: "paper" | "concept" | "stub"; title: string; t: number | null; mapStatus: "active" | "shelved" | "pending_entry"; myAreaHue: string }[],
 ): DockItem[] {
   const out: DockItem[] = [];
   for (const n of nodes) {
     if (n.kind !== "paper" || n.mapStatus !== "shelved") continue;
-    out.push({ id: n.id, title: n.title, year: n.t != null ? Math.floor(n.t) : null });
+    out.push({ id: n.id, title: n.title, year: n.t != null ? Math.floor(n.t) : null, hue: n.myAreaHue });
   }
   out.sort((a, b) => (b.year ?? -Infinity) - (a.year ?? -Infinity) || a.title.localeCompare(b.title));
   return out;

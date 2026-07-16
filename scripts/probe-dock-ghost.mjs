@@ -14,8 +14,11 @@ const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
 const prof = path.join(outDir, `.cprof-${port}`);
 try { fs.rmSync(prof, { recursive: true, force: true }); } catch {}
 
+// HEADED=1 — 실창 모드: headless=new에선 그래프 캔버스가 마운트되지 않아(실측) 실제 렌더 검증은 실창으로.
+const headed = process.env.HEADED === "1";
 const chrome = spawn(CHROME, [
-  "--headless=new", "--disable-gpu", "--disable-extensions",
+  ...(headed ? ["--window-size=1620,1000", "--window-position=40,40"] : ["--headless=new", "--disable-gpu"]),
+  "--disable-extensions",
   "--disable-background-networking", "--disable-sync", "--no-first-run",
   "--no-default-browser-check", "--hide-scrollbars", "--mute-audio",
   `--remote-debugging-port=${port}`, `--user-data-dir=${prof}`,

@@ -11,7 +11,7 @@ import {
 } from "@/graph/view3";
 import {
   makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath, bundleGroups,
-  seriateAreas, buildSectors, assignAngles, actorLayout, conceptLayout, matchNodes, ghostAngle, dockItems,
+  seriateAreas, buildSectors, assignAngles, actorLayout, conceptLayout, matchNodes, dockItems,
   R_CORE, R_MAX, GAMMA, type Jitter, type SectorSpan,
 } from "@/graph/singularity";
 import { nodeRadiusByCitations } from "@/graph/force-config";
@@ -252,8 +252,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   );
   // 연→반지름(무날짜/absorbed 폴백은 호출부에서 처리). 링·눈금·시대 띠가 소비.
   const radiusOfYear = (y: number) => radial.radius(y);
-  // 월값 t(연+월 연속)→반지름. 소수 연도(월)도 스케일에 태워 노드 배치 정밀도 유지.
-  const radiusOfT = (t: number | null): number | null => (t == null ? null : radial.radius(t));
+  // (구 radiusOfT 헬퍼는 유일 소비자였던 유령 소환 제거(07-16)와 함께 삭제 — 월값 배치는 layout이 전담.)
   // 반지름→연도 역산(Task 7 코어 핸들): r(y)의 역함수. 드래그한 코어 가장자리 반지름을 지평선 연도로 매핑.
   // 드래그 역산은 지평선-독립 고정 앵커: [minYear, maxYear+1] 구간에 GAMMA 역투영.
   // (순방향 스케일은 h 기준이지만, "이 반지름이 어느 연 링인가"는 드래그 중 기준이
@@ -802,51 +801,20 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       const eras = new Map<number, number>(); // 연도 → 도착 수
       for (const id of ids) {
         const n = nodeByIdFire.get(id);
-        if (n?.t != null) { const y = Math.floor(n.t); eras.set(y, (eras.get(y) ?? 0) + 1); }
+        if (!n || n.t == null) continue;
+        // 보이는(active) 도착만 — shelved가 사슬에 끼어도(유령 제거 07-16) 원인 없는 시대 띠를 만들지 않는다.
+        if (n.kind === "paper" && n.mapStatus !== "active") continue;
+        const y = Math.floor(n.t);
+        eras.set(y, (eras.get(y) ?? 0) + 1);
       }
       return eras;
     };
     return { anc, desc, ancDepth, descDepth, all, self: selected.id, ancEras: eraOf(anc), descEras: eraOf(desc) };
   }, [selected, graph, fireDepth]);
 
-  // 유령 소환(F-1 §6.6 ②): 점화 사슬(fire.all)에 shelved 논문이 끼면 그 노드만 점화 동안 임시 표시.
-  //   위치 = 자기 연도 링(radiusOfT) × 계보 이웃(부모∪자식 중 active) 평균각(ghostAngle — 스텁 배치 문법).
-  //   좌표는 회전 무관 고정(기준각=layout.pos.baseAngle) — 점화 중엔 장면 회전이 사실상 멈춰 있어 정합.
-  //   계보 간선은 이 유령 좌표로 통과(onRenderFramePre가 별도 렌더). BFS는 데이터 기준이라 불변.
-  const ghosts = useMemo(() => {
-    if (!fire) return [] as { id: string; node: G2Node; x: number; y: number }[];
-    const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
-    // active 논문 각도(회전 0 기준 baseAngle) — 이웃 평균각의 원료. layout.pos는 active만 담고 있다(§6.6 ①).
-    const activeAngle = (id: string): number | null => {
-      const n = nodeById.get(id);
-      if (!n || n.kind !== "paper" || n.mapStatus !== "active") return null;
-      return layout.pos.get(id)?.baseAngle ?? null;
-    };
-    // 하중 인용 이웃 맵(부모∪자식) — cites·load만(점화 사슬과 동일 술어).
-    const neighbors = new Map<string, Set<string>>();
-    for (const l of graph.links) {
-      if (l.type !== "cites" || l.tier !== "load") continue;
-      (neighbors.get(l.source) ?? neighbors.set(l.source, new Set()).get(l.source)!).add(l.target);
-      (neighbors.get(l.target) ?? neighbors.set(l.target, new Set()).get(l.target)!).add(l.source);
-    }
-    const out: { id: string; node: G2Node; x: number; y: number }[] = [];
-    for (const id of fire.all) {
-      const n = nodeById.get(id);
-      if (!n || n.kind !== "paper") continue;           // 비논문(스텁·개념)은 유령 아님
-      if (n.mapStatus === "active") continue;           // active는 정상 렌더 — 유령 대상 아님
-      // 여기 도달 = shelved(또는 pending) 사슬 고리. 자기 연도 링×이웃 평균각으로 임시 소환.
-      // 지평선 아래(흡수 시대)는 소환 생략 — active 노드의 코어 흡수 은닉과 같은 문법(07-16 검토).
-      //   생략 없이 radiusOfT를 쓰면 스케일 정의역 밖 외삽으로 코어 안·음수 반지름에 유령이 찍힌다.
-      if (n.t != null && n.t < effectiveHorizon) continue;
-      const nbrAngles: number[] = [];
-      for (const nb of neighbors.get(id) ?? []) { const a = activeAngle(nb); if (a != null) nbrAngles.push(a); }
-      const ang = ghostAngle(nbrAngles);
-      const r = radiusOfT(n.t);
-      if (ang == null || r == null) continue; // 이웃 없음·무날짜 → 소환 생략(사슬은 데이터로 유지)
-      out.push({ id, node: n, x: Math.cos(ang) * r, y: Math.sin(ang) * r });
-    }
-    return out;
-  }, [fire, graph, layout, radial, effectiveHorizon]); // radiusOfT는 radial 파생 — 의존에 radial 포함
+  // (구 유령 소환(F-1 §6.6 ②)은 07-16 사용자 결정으로 제거 — shelved는 지도에서 렌더 완전 제외.
+  //  점화 BFS는 데이터 기준 유지: 깊이 2+에서 내린 논문을 "보이지 않는 다리"로 건너 점화될 수 있다.
+  //  기본 깊이 1이라 통상 비노출. 시대 띠(eraOf)는 active 도착만 집계해 보이지 않는 원인의 띠를 막는다.)
 
   // 클릭 안무 진행도: 700ms 동안 phase 증가(ref만 갱신, 리렌더 없음). 이 rAF는 firePhaseRef만 갱신하고,
   // 실제 캔버스 리페인트는 아래 저주기 스로틀 틱(I-1)이 점화 진행 중(조건 b) 16ms 간격으로 구동한다.
@@ -978,12 +946,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
 
   const renderData = useMemo(
     () => {
-      // F-1 §6.6: 렌더·히트는 active 논문만(+스텁). shelved·pending_entry는 base 렌더에서 빠진다
-      //   (shelved는 점화 중 유령으로만 임시 소환 — 아래 ghosts memo·onRenderFramePre). 개념 노드는 버블(제외).
+      // F-1 §6.6: 렌더·히트는 active 논문만(+스텁). shelved·pending_entry는 렌더에서 완전히 빠진다
+      //   (유령 소환은 07-16 사용자 결정으로 제거 — 복원 통로는 도크·서재). 개념 노드는 버블(제외).
       const nodes = graph.nodes.filter(isVisibleNode);
       const visibleIds = new Set(nodes.map((n) => n.id));
       // 상시 잉크 = 하중 티어만 (§3.3). 명목은 지도에 안 그린다 — 계보 카드 "명목" 뱃지로만(§3.3 개정 2026-07-14).
-      //   양 끝이 다 보이는 간선만(내린 논문 경유 간선은 유령 소환 시 onRenderFramePre가 별도로 그림).
+      //   양 끝이 다 보이는 간선만 — 내린 논문에 닿는 간선은 그리지 않는다(유령 소환 제거 07-16).
       const links = graph.links
         .filter((l) => l.type === "cites" && l.tier === "load" && visibleIds.has(l.source) && visibleIds.has(l.target))
         .map((l) => ({ ...l }));
@@ -1738,69 +1706,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             for (const [y] of fire.ancEras) drawEraBand(y, C.anc, gate(firePhaseRef.current, T_ANC));
             for (const [y] of fire.descEras) drawEraBand(y, C.desc, gate(firePhaseRef.current, T_DESC));
           }
-          // 유령 소환(F-1 §6.6 ②): 점화 사슬의 shelved 고리를 점선 소형·회색으로 임시 표시 + 계보 간선 통과.
-          //   위치는 ghosts memo가 rotation-0(baseAngle) 좌표로 계산 → 여기서 sceneRot 회전 적용(active 노드와 정합).
-          //   간선은 active 이웃(node.x/y = 프레임 루프가 회전 반영)까지 그려 사슬 단절 방지. 스텁(실선)과 점선으로 구분.
-          if (fire && ghosts.length > 0 && mode === "geneology") {
-            const gPhase = firePhaseRef.current; // 등장 페이드(점화 진행과 동기)
-            const cosR = Math.cos(sceneRot), sinR = Math.sin(sceneRot);
-            const rot = (p: { x: number; y: number }) => ({ x: p.x * cosR - p.y * sinR, y: p.x * sinR + p.y * cosR });
-            const nodeByIdG = new Map((renderData.nodes as (G2Node & { x?: number; y?: number })[]).map((n) => [n.id, n]));
-            // 유령별 계보 간선: fire.all 안의 active 이웃(하중 인용)까지 회색 점선. 유령 좌표(회전 후)↔이웃 실좌표.
-            for (const g of ghosts) {
-              const gp = rot(g);
-              ctx.save();
-              ctx.setLineDash([4 / globalScale, 4 / globalScale]);
-              ctx.strokeStyle = "rgba(150,162,196,0.6)";
-              ctx.lineWidth = 1.3 / globalScale;
-              ctx.globalAlpha = 0.65 * gPhase;
-              for (const l of graph.links) {
-                if (l.type !== "cites" || l.tier !== "load") continue;
-                const other = l.source === g.id ? l.target : l.target === g.id ? l.source : null;
-                if (!other || !fire.all.has(other)) continue;
-                const on = nodeByIdG.get(other); // active 이웃만 renderData에 있음
-                if (!on || on.x == null || on.y == null) continue;
-                ctx.beginPath();
-                ctx.moveTo(gp.x, gp.y);
-                ctx.lineTo(on.x, on.y);
-                ctx.stroke();
-              }
-              ctx.restore();
-            }
-            // 유령 노드: 점선 윤곽 소형 회색 원 + muted 라벨(고배율만). 스텁(실선)과 점선으로 시각 구분.
-            for (const g of ghosts) {
-              const gp = rot(g);
-              // 시인성 재규격(07-16 사용자 실검증 "안 보임"): 구 반경 4(일반 노드 최소 12의 ⅓)는 보통 줌에서
-              //   화면상 ~2px 점선이라 지각 불가였다. 소형 노드급 + 화면 최소 7px 클램프, 연한 채움이 몸통을 만들고
-              //   느린 호흡(reduced-motion 제외)이 "실물 아닌 존재"를 알린다 — 점선 문법(스텁 실선과 구분)은 유지.
-              const gr = Math.max(9, 7 / globalScale);
-              const breathe = reducedMotion ? 1 : 0.85 + 0.15 * Math.sin(performance.now() / 450);
-              ctx.save();
-              ctx.globalAlpha = 0.12 * gPhase * breathe;
-              ctx.fillStyle = "rgba(150,160,190,1)";
-              ctx.beginPath();
-              ctx.arc(gp.x, gp.y, gr, 0, 2 * Math.PI);
-              ctx.fill();
-              ctx.globalAlpha = 0.85 * gPhase * breathe;
-              ctx.setLineDash([3 / globalScale, 3 / globalScale]);
-              ctx.strokeStyle = "rgba(174,186,218,0.95)";
-              ctx.lineWidth = 1.5 / globalScale;
-              ctx.beginPath();
-              ctx.arc(gp.x, gp.y, gr, 0, 2 * Math.PI);
-              ctx.stroke();
-              ctx.setLineDash([]);
-              // 라벨 임계 1.2→0.7: 유령은 "여기 있었다"가 정보라 개요 줌에서도 이름이 보여야 한다.
-              if (globalScale > 0.7 && g.node.alias) {
-                ctx.globalAlpha = 0.9 * gPhase;
-                ctx.font = `${Math.max(9, 11 / globalScale)}px sans-serif`;
-                ctx.textAlign = "center";
-                ctx.textBaseline = "top";
-                ctx.fillStyle = "rgba(160,172,205,0.85)";
-                ctx.fillText(g.node.alias, gp.x, gp.y + gr + 2 / globalScale);
-              }
-              ctx.restore();
-            }
-          }
+          // (구 유령 소환 오버레이(F-1 §6.6 ②)는 07-16 사용자 결정으로 제거 — shelved는 렌더 완전 제외.)
           // (구 명목 직계 헤어라인 오버레이는 §3.3 개정으로 폐지 — 명목은 점화에 참여하지 않고 계보 카드 뱃지로만 노출)
           // (구 §5 드래그 시각 피드백(시대 띠+연도 태그)은 노드 드래그 폐지(2026-07-15)와 함께 제거 — 위치=정보 고정.)
           } // end geneology-only bubbles/era

@@ -1,94 +1,111 @@
 "use client";
 
-// 방출 도크(F-1 §6.6 ③) — 좌하단 "지도 밖 대기 궤도".
-//   휴지통이 아니다: 코퍼스 관측 공간(레이아웃)에서 방출된 노드들이 머무는 곳.
-//   셸브 = 노드가 이쪽으로 방출(부모의 방출 점 비행 + 도착 펄스), 복원 = 여기서 지도로 재진입
-//   (부모가 도크 좌표를 재배분 lerp의 시작점으로 주입 — 도크에서 자기 링 자리로 날아든다).
-//   0편이면 렌더 없음(도크 자체가 "방출된 것이 있다"는 신호). 기존 패널 다크 토큰 문법만 사용.
+// 방출 도크(F-1 §6.6 ③, 07-16 재설계) — 좌하단 "지도 밖"의 조용한 별도 공간.
+//   리스트가 아니다: 내린 논문 하나하나가 자기 내 Area 색이 꺼진 "무광 점(꺼진 별)"으로
+//   느슨하게 모여 조용히 머문다. 점선 테두리 = "실물 아닌 자리" 문법(관측 공간 밖).
+//   호버 = 위쪽에 이름·연도 티커, 클릭 = 지도로 재진입(부모가 도크→링 자리 lerp).
+//   0편이면 렌더 없음(공간의 존재 자체가 "방출된 것이 있다"는 신호). 도착 펄스 = 테두리가
+//   한 번 살아났다 가라앉는다. reduced-motion이면 펄스 생략.
 
 import { useEffect, useRef, useState } from "react";
 import type { DockItem } from "@/graph/singularity";
+
+// 결정적 소요동: id 해시 → ±3px 오프셋. 정렬된 격자가 아니라 "흩어져 머무는" 느낌을 만들되,
+// 세션·리렌더와 무관하게 같은 논문은 항상 같은 자리(위치=정보 고정 문법의 축소판).
+function driftOf(id: string): { dx: number; dy: number } {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
+  return { dx: ((h & 0xff) / 255 - 0.5) * 6, dy: (((h >> 8) & 0xff) / 255 - 0.5) * 6 };
+}
 
 export function ShelfDock({
   items, pulse, reducedMotion, onRestore,
 }: {
   items: DockItem[];
-  pulse: number;            // 방출 점 도착 카운터 — 증가할 때마다 필 1회 펄스
+  pulse: number;            // 방출 점 도착 카운터 — 증가할 때마다 공간 테두리 1회 펄스
   reducedMotion: boolean;
   onRestore: (paperId: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const spaceRef = useRef<HTMLDivElement | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
-  const pillRef = useRef<HTMLButtonElement | null>(null);
 
-  // 방출 점 도착 펄스: 도크가 "받았다"는 촉각 — 확대-복귀 1회. reduced-motion이면 생략.
+  // 방출 점 도착 펄스: 공간이 "받았다" — 테두리가 잠깐 살아났다 가라앉는다.
   useEffect(() => {
     if (pulse === 0 || reducedMotion) return;
-    pillRef.current?.animate(
-      [{ transform: "scale(1)" }, { transform: "scale(1.18)" }, { transform: "scale(1)" }],
-      { duration: 360, easing: "ease-out" },
+    spaceRef.current?.animate(
+      [{ borderColor: "rgba(140,155,205,0.75)" }, { borderColor: "rgba(90,102,144,0.35)" }],
+      { duration: 700, easing: "ease-out" },
     );
   }, [pulse, reducedMotion]);
 
   if (items.length === 0) return null;
+  const hovered = hoverId != null ? items.find((i) => i.id === hoverId) ?? null : null;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
-      {open && (
+      {/* 호버 티커: 공간 위에 이름·연도 — 목록 대신 점이 스스로 말하게 한다. */}
+      {hovered && (
         <div
           style={{
-            background: "rgba(12,16,32,0.94)", color: "#cbd2ea", padding: 8, borderRadius: 8,
-            border: "1px solid var(--border)", width: 250, maxWidth: "calc(100vw - 32px)",
-            maxHeight: "40vh", overflowY: "auto", fontSize: 12,
+            background: "rgba(12,16,32,0.96)", color: "#cbd2ea", padding: "5px 10px",
+            borderRadius: 6, border: "1px solid var(--border)", fontSize: 11,
+            maxWidth: 280, lineHeight: 1.5, pointerEvents: "none",
           }}
         >
-          <div style={{ fontSize: 11, color: "var(--muted)", padding: "0 6px 6px", lineHeight: 1.5 }}>
-            지도 밖 대기 궤도 — 누르면 지도로 재진입
-          </div>
-          {items.map((it) => (
+          {hovered.title}
+          <span style={{ color: "var(--muted)" }}>{hovered.year != null ? ` · ${hovered.year}` : ""}</span>
+          <span style={{ color: "var(--accent-teal)" }}> — 클릭하면 지도로 재진입</span>
+        </div>
+      )}
+      <div
+        ref={spaceRef}
+        style={{
+          display: "flex", flexWrap: "wrap", alignItems: "center", gap: 4,
+          maxWidth: 210, padding: "7px 10px",
+          background: "rgba(11,14,26,0.55)",
+          border: "1px dashed rgba(90,102,144,0.35)", borderRadius: 12,
+        }}
+      >
+        <span style={{ fontSize: 10, color: "var(--muted)", marginRight: 4, userSelect: "none" }}>
+          지도 밖 {items.length}
+        </span>
+        {items.map((it) => {
+          const d = driftOf(it.id);
+          const hot = hoverId === it.id;
+          return (
             <button
               key={it.id}
               onClick={() => onRestore(it.id)}
               onMouseEnter={() => setHoverId(it.id)}
-              onMouseLeave={() => setHoverId(null)}
-              title={`${it.title} — 지도로 재진입`}
+              onMouseLeave={() => setHoverId((cur) => (cur === it.id ? null : cur))}
+              onFocus={() => setHoverId(it.id)}
+              onBlur={() => setHoverId((cur) => (cur === it.id ? null : cur))}
+              aria-label={`${it.title} — 지도로 재진입`}
+              title={`${it.title}${it.year != null ? ` (${it.year})` : ""} — 지도로 재진입`}
               style={{
-                display: "flex", alignItems: "center", gap: 6, width: "100%",
-                background: hoverId === it.id ? "rgba(78,206,203,0.10)" : "transparent",
-                border: "none", color: "#cbd2ea", padding: "5px 6px", borderRadius: 6,
-                cursor: "pointer", fontSize: 12, textAlign: "left", minHeight: 30,
+                // 히트 타깃 18px 안에 10px 점 — 공간은 조용하게, 클릭은 관대하게.
+                width: 18, height: 18, padding: 0, background: "transparent", border: "none",
+                cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center",
+                transform: `translate(${d.dx}px, ${d.dy}px)`,
               }}
             >
-              <span style={{ color: "var(--muted)", fontSize: 11, flexShrink: 0, width: 30 }}>{it.year ?? "—"}</span>
-              <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{it.title}</span>
-              <span style={{ color: "var(--accent-teal)", fontSize: 11, flexShrink: 0, opacity: hoverId === it.id ? 1 : 0 }}>
-                재진입 ↗
-              </span>
+              <span
+                aria-hidden
+                style={{
+                  width: 10, height: 10, borderRadius: "50%",
+                  background: it.hue,
+                  // 꺼진 별: 평소 저채도·저알파로 조용히. 호버 시에만 원색으로 살아난다(재진입 예감).
+                  opacity: hot ? 0.95 : 0.4,
+                  filter: hot ? "none" : "saturate(0.55)",
+                  boxShadow: hot ? `0 0 8px ${it.hue}` : "none",
+                  transform: hot ? "scale(1.25)" : "scale(1)",
+                  transition: "opacity 160ms, transform 160ms, filter 160ms",
+                }}
+              />
             </button>
-          ))}
-        </div>
-      )}
-      <button
-        ref={pillRef}
-        onClick={() => setOpen((o) => !o)}
-        title="지도 밖 — 내려둔 논문의 대기 궤도. 열어서 항목을 누르면 지도로 재진입."
-        style={{
-          display: "flex", alignItems: "center", gap: 6,
-          background: "rgba(12,16,32,0.92)", color: "#cbd2ea", padding: "6px 12px",
-          borderRadius: 999, border: "1px solid #2e3a66", fontSize: 12,
-          cursor: "pointer", minHeight: 32,
-        }}
-      >
-        {/* 점선 원 글리프 — 유령(점선 윤곽)과 같은 문법: "실물이 아닌 자리" */}
-        <span
-          aria-hidden
-          style={{
-            width: 10, height: 10, borderRadius: "50%", border: "1.5px dashed var(--muted)",
-            display: "inline-block", flexShrink: 0,
-          }}
-        />
-        지도 밖 <strong style={{ color: "var(--accent-teal)", fontWeight: 600 }}>{items.length}</strong>
-      </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
