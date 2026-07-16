@@ -3,7 +3,7 @@ import { makeRadialScale, coreRadius, jitterPhase, jitterAt, R_CORE, R_MAX } fro
 import { seriateAreas, buildSectors, assignAngles } from "@/graph/singularity";
 import { edgeLod, spiralPath, bundleGroups } from "@/graph/singularity";
 import { clusterLayout, actorLayout, conceptLayout } from "@/graph/singularity";
-import { matchNodes, ghostAngle } from "@/graph/singularity";
+import { matchNodes, ghostAngle, dockItems } from "@/graph/singularity";
 
 describe("ghostAngle — 유령 소환 각도 (F-1 §6.6 ②)", () => {
   it("이웃 각도 벡터 평균 — 두 이웃의 중간각", () => {
@@ -372,5 +372,38 @@ describe("matchNodes — 검색 매칭 필드 (§4, E-3 재사용)", () => {
 
   it("매치 없으면 공집합 — 직접 매치만(k-홉 없음)", () => {
     expect(matchNodes(nodes, "존재하지않는질의").size).toBe(0);
+  });
+});
+
+describe("dockItems — 방출 도크 목록 (F-1 §6.6 ③)", () => {
+  const N = (over: Partial<Parameters<typeof dockItems>[0][number]>) => ({
+    id: "x", kind: "paper" as const, title: "T", t: 2020.5, mapStatus: "shelved" as const, ...over,
+  });
+
+  it("shelved 실물 논문만 선별 — active·pending_entry·스텁·개념 제외", () => {
+    const items = dockItems([
+      N({ id: "s1", title: "내린 논문" }),
+      N({ id: "a1", mapStatus: "active" }),
+      N({ id: "p1", mapStatus: "pending_entry" }),
+      N({ id: "stub", kind: "stub" }),      // 스텁은 mapStatus가 'shelved'여도 도크 대상 아님
+      N({ id: "con", kind: "concept" }),
+    ]);
+    expect(items.map((i) => i.id)).toEqual(["s1"]);
+  });
+
+  it("연도 내림차순(젊은 별 먼저) → 동년 제목 사전순 → 무날짜 맨 뒤 — 결정적 순서", () => {
+    const items = dockItems([
+      N({ id: "old", title: "Old", t: 2016.2 }),
+      N({ id: "nodate", title: "NoDate", t: null }),
+      N({ id: "newB", title: "Beta", t: 2021.9 }),
+      N({ id: "newA", title: "Alpha", t: 2021.1 }), // 같은 2021년 — 제목순으로 Alpha 먼저
+    ]);
+    expect(items.map((i) => i.id)).toEqual(["newA", "newB", "old", "nodate"]);
+  });
+
+  it("year는 t의 내림(연도 링과 동일 문법), 무날짜는 null", () => {
+    const items = dockItems([N({ id: "a", t: 2019.75 }), N({ id: "b", title: "Z", t: null })]);
+    expect(items[0]).toEqual({ id: "a", title: "T", year: 2019 });
+    expect(items[1].year).toBeNull();
   });
 });

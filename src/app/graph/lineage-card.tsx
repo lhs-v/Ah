@@ -298,7 +298,7 @@ export function LineageCard({
         {!node.isStub && onShelve && (
           <button
             onClick={onShelve}
-            title="지도에서 내리기 — 렌더만 제외(서재·허브·렌즈·통계·DB 무영향). 복원은 서재 행에서."
+            title="지도에서 내리기 — 렌더만 제외(서재·허브·렌즈·통계·DB 무영향). 복원은 좌하단 '지도 밖' 도크·서재 행에서."
             style={{ ...actionBtn, color: "var(--muted)" }}
           >
             지도에서 내리기

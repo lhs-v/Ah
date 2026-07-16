@@ -11,12 +11,13 @@ import {
 } from "@/graph/view3";
 import {
   makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath, bundleGroups,
-  seriateAreas, buildSectors, assignAngles, actorLayout, conceptLayout, matchNodes, ghostAngle,
+  seriateAreas, buildSectors, assignAngles, actorLayout, conceptLayout, matchNodes, ghostAngle, dockItems,
   R_CORE, R_MAX, GAMMA, type Jitter, type SectorSpan,
 } from "@/graph/singularity";
 import { nodeRadiusByCitations } from "@/graph/force-config";
 import { loadProgress } from "@/viewer/reading-store";
 import { LineageCard } from "./lineage-card";
+import { ShelfDock } from "./shelf-dock";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -435,15 +436,40 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     }
     return m;
   };
+  // 방출 도크(F-1 §6.6 ③): 좌하단 "지도 밖 대기 궤도". 셸브=노드가 도크로 방출(점 비행+도착 펄스),
+  //   복원=도크에서 자기 링 자리로 재진입(entryFrom 주입 — 기존 재배분 lerp가 그대로 태운다).
+  const dockWrapRef = useRef<HTMLDivElement | null>(null);
+  const [ejects, setEjects] = useState<{ key: number; x: number; y: number; hue: string }[]>([]);
+  const ejectKeyRef = useRef(0);
+  const [dockPulse, setDockPulse] = useState(0);
+  const EJECT_MS = 620; // 방출 점 비행 시간 — 가속 이탈(ease-in) 곡선과 짝
   // 지도 멤버십 전환 공통(F-1 §6.6): 현 좌표 스냅샷→재배분 전이 예약→POST→서버 재로드. 셸브·복원 공용.
-  const changeMapStatus = async (paperId: string, next: "active" | "shelved") => {
-    redistributeRef.current = { start: performance.now(), from: snapshotPositions() };
+  //   entryFrom(복원 전용): 재로드 후 이 논문의 lerp 시작점 — 도크 좌표(그래프 단위)를 주입하면
+  //   "도크에서 날아 들어오는" 재진입이 된다. 스냅샷엔 shelved 노드가 없으므로(미렌더) 주입이 유일 경로.
+  const changeMapStatus = async (paperId: string, next: "active" | "shelved", entryFrom?: { x: number; y: number }) => {
+    const from = snapshotPositions();
+    if (entryFrom) from.set(paperId, entryFrom);
+    redistributeRef.current = { start: performance.now(), from };
     try {
       await fetch(`/api/papers/${paperId}/map-status`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: next }),
       });
     } catch { /* 네트워크 실패 시에도 전이는 무해하게 소진(400ms 후 클리어) */ }
     router.refresh(); // 서버 graph 재로드 → layout 재계산 → 남은 노드 lerp
+  };
+  // 도크 목록(§6.6 ③): shelved 실물 논문 — 결정적 순서(dockItems 순수 함수). 0편이면 도크 미렌더.
+  const dockList = useMemo(() => dockItems(graph.nodes), [graph]);
+  // 도크 복원(§6.6 ③): 재진입 시작점 = 도크 필 중심(화면)→그래프 좌표. 측정 실패·reduced-motion이면
+  //   주입 없이 전환만(제자리 등장 — 연출은 생략돼도 상태 전환은 항상 성립).
+  const restoreFromDock = (paperId: string) => {
+    let entryFrom: { x: number; y: number } | undefined;
+    const wrap = dockWrapRef.current, cont = wrap?.parentElement;
+    if (wrap && cont && !reducedMotion) {
+      const w = wrap.getBoundingClientRect(), c = cont.getBoundingClientRect();
+      const gp = fgRef.current?.screen2GraphCoords?.(w.left - c.left + w.width / 2, w.top - c.top + w.height / 2);
+      if (gp) entryFrom = gp;
+    }
+    changeMapStatus(paperId, "active", entryFrom);
   };
   // 재로드 감지: 대기 중 arxivId가 새 그래프에 실물 논문으로 등장하면 낙하 입장 시작(스텁→실물 전환).
   useEffect(() => {
@@ -2202,6 +2228,39 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           군집 배치 실패 — 계보 위치로 표시
         </div>
       )}
+      {/* 방출 도크(F-1 §6.6 ③): 좌하단 "지도 밖 대기 궤도" — 셸브된 논문이 모이는 곳. 0편이면 미렌더.
+          항목 클릭 = 재진입(restoreFromDock — 도크 좌표를 재배분 lerp 시작점으로 주입해 날아 들어온다). */}
+      <div ref={dockWrapRef} style={{ position: "absolute", zIndex: 4, left: 8, bottom: 8 }}>
+        <ShelfDock items={dockList} pulse={dockPulse} reducedMotion={reducedMotion} onRestore={restoreFromDock} />
+      </div>
+      {/* 방출 점(§6.6 ③): 셸브 순간 노드 화면좌표→도크로 가속 비행(WAAPI 1회). 도착 시 점 제거+도크 펄스.
+          dataset.run 가드 — 리렌더로 ref 콜백이 재호출돼도 애니메이션은 1회만. */}
+      {ejects.map((e) => (
+        <div
+          key={e.key}
+          ref={(el) => {
+            if (!el || el.dataset.run) return;
+            el.dataset.run = "1";
+            const c = el.parentElement!.getBoundingClientRect();
+            const w = dockWrapRef.current?.getBoundingClientRect();
+            const tx = (w ? w.left - c.left + w.width / 2 : 24) - e.x;
+            const ty = (w ? w.top - c.top + w.height / 2 : c.height - 24) - e.y;
+            const anim = el.animate(
+              [
+                { transform: "translate(0px, 0px) scale(1)", opacity: 0.95 },
+                { transform: `translate(${tx}px, ${ty}px) scale(0.3)`, opacity: 0.75 },
+              ],
+              // 가속 이탈(ease-in)=방출감. fill:forwards — onfinish 후 상태 제거 리렌더까지 마지막 프레임 유지(원위치 플래시 방지).
+              { duration: EJECT_MS, easing: "cubic-bezier(0.45, 0, 1, 1)", fill: "forwards" },
+            );
+            anim.onfinish = () => { setEjects((es) => es.filter((x) => x.key !== e.key)); setDockPulse((p) => p + 1); };
+          }}
+          style={{
+            position: "absolute", zIndex: 4, left: e.x - 5, top: e.y - 5, width: 10, height: 10,
+            borderRadius: "50%", background: e.hue, boxShadow: `0 0 8px ${e.hue}`, pointerEvents: "none",
+          }}
+        />
+      ))}
       {/* 계보 카드(Task 6 미니 허브): 비교 중엔 배너가 대신하므로 숨김(§1.9). 확장 데이터는 cardExtra prop 주입(카드 fetch 금지).
           행동 줄 콜백: 비교 추가(compareIds A 세팅)·계보만 토글(geneology 모드 한정)·수집(스텁 노드 카드에서 [+수집] 버튼). */}
       <LineageCard
@@ -2215,8 +2274,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         fireDepth={selected && selected.kind !== "stub" ? fireDepth : undefined}
         onFireDepth={selected && selected.kind !== "stub" ? (d) => setFireDepth(clampDepth(d)) : undefined}
         // 지도에서 내리기(F-1 §6.6): active 실물 논문만. shelved 전환 → 재배분 전이 + 선택 해제(카드 닫힘).
+        //   방출 연출(§6.6 ③): 노드 화면좌표에서 도크로 비행하는 점 — reduced-motion이면 생략(재배분 lerp만).
         onShelve={selected && selected.kind === "paper" && selected.mapStatus === "active"
-          ? () => { changeMapStatus(selected.id, "shelved"); setSelected(null); }
+          ? () => {
+              const sn = selected as G2Node & { x?: number; y?: number };
+              const sc = sn.x != null && sn.y != null ? fgRef.current?.graph2ScreenCoords?.(sn.x, sn.y) : null;
+              if (sc && !reducedMotion) setEjects((es) => [...es, { key: ejectKeyRef.current++, x: sc.x, y: sc.y, hue: selected.myAreaHue }]);
+              changeMapStatus(selected.id, "shelved");
+              setSelected(null);
+            }
           : undefined}
         onCollect={selected?.kind === "stub" ? async () => {
           const arxivId = selected.id.replace(/^stub:/, "");
