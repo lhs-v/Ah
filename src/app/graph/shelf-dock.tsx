@@ -75,7 +75,7 @@ export function ShelfDock({
         style={{
           display: "flex", alignItems: "center", gap: 6,
           background: "rgba(12,16,32,0.92)", color: "#cbd2ea", padding: "6px 12px",
-          borderRadius: 999, border: "1px solid var(--border)", fontSize: 12,
+          borderRadius: 999, border: "1px solid #2e3a66", fontSize: 12,
           cursor: "pointer", minHeight: 32,
         }}
       >
@@ -87,7 +87,7 @@ export function ShelfDock({
             display: "inline-block", flexShrink: 0,
           }}
         />
-        지도 밖 {items.length}
+        지도 밖 <strong style={{ color: "var(--accent-teal)", fontWeight: 600 }}>{items.length}</strong>
       </button>
     </div>
   );

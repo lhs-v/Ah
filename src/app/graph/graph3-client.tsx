@@ -34,6 +34,10 @@ const MISC_TASK = "_misc";        // primaryTaskSlug 없는 논문의 가상 태
 //   misc myArea의 표시명이 "기타"라 구 OTHER_AREA 가상 처리 로직이 그대로 흡수한다(가상 Area 생성 없음).
 const MISC_AREA_NAME = "기타";
 const MISC_AREA_HUE = "#6b7280";
+// 렌더 가시 노드 술어(F-1 §6.6 ①): 지도에 실제 보이는 것 = active 실물 논문 + 스텁.
+//   renderData·검색(matchNodes 대상)·비계보 사전 배치가 공유 — "보이는 것들의 관계 공간" 단일 문법.
+//   (shelved·pending_entry가 검색에 잡히면 보이지 않는 노드를 선택·점화하는 유령 상태가 생긴다 — 07-16 검토.)
+const isVisibleNode = (n: G2Node) => n.kind === "stub" || (n.kind === "paper" && n.mapStatus === "active");
 // 회전 3층(§1 회전 상수표): 배경·코어 0.8°/s 상시, 장면 2°/min(8s 유휴 후 시작·포인터 진입 600ms ease-out 정지).
 // 0.5°/min은 체감 불가라 2°/min 상향(사용자 07-15) — 여전히 판독 방해 없는 초저속.
 const BG_ROT_RATE = ((0.8 * Math.PI) / 180) / 1000;      // rad/ms (배경·코어)
@@ -439,7 +443,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   // 방출 도크(F-1 §6.6 ③): 좌하단 "지도 밖 대기 궤도". 셸브=노드가 도크로 방출(점 비행+도착 펄스),
   //   복원=도크에서 자기 링 자리로 재진입(entryFrom 주입 — 기존 재배분 lerp가 그대로 태운다).
   const dockWrapRef = useRef<HTMLDivElement | null>(null);
-  const [ejects, setEjects] = useState<{ key: number; x: number; y: number; hue: string }[]>([]);
+  const [ejects, setEjects] = useState<{ key: number; pid: string; x: number; y: number; hue: string }[]>([]);
   const ejectKeyRef = useRef(0);
   const [dockPulse, setDockPulse] = useState(0);
   const EJECT_MS = 620; // 방출 점 비행 시간 — 가속 이탈(ease-in) 곡선과 짝
@@ -462,6 +466,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   // 도크 복원(§6.6 ③): 재진입 시작점 = 도크 필 중심(화면)→그래프 좌표. 측정 실패·reduced-motion이면
   //   주입 없이 전환만(제자리 등장 — 연출은 생략돼도 상태 전환은 항상 성립).
   const restoreFromDock = (paperId: string) => {
+    // 같은 논문의 진행 중 방출 점 취소 — "나가는 점 + 들어오는 노드" 동시 표시(중복 표상) 방지(07-16 검토).
+    setEjects((es) => es.filter((x) => x.pid !== paperId));
     let entryFrom: { x: number; y: number } | undefined;
     const wrap = dockWrapRef.current, cont = wrap?.parentElement;
     if (wrap && cont && !reducedMotion) {
@@ -582,7 +588,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   // actor 배치(§1.6): 조직 각도=소속 계보 각도 평균, 반지름=피인용 밴드. angles=계보 각(layout에서).
   //   geneology 각은 layout 계산 후라야 있으므로 layout·graph 의존. 사전 계산·고정.
   const actorPos = useMemo(() => {
-    const papers = graph.nodes.filter((n) => n.kind === "paper");
+    const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active"); // §6.6 ① — 비계보 배치도 보이는 것만
     const orgOf = new Map<string, string>();
     for (const n of papers) if (n.orgs.length > 0) orgOf.set(n.id, n.orgs[0]); // 대표 조직=첫 정규화 org
     const angles = new Map<string, number>();
@@ -593,11 +599,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   // concept 배치(§1.6): top12 메서드 허브 원+논문 위성 링. methodSlugs(query2 확장)에서 집계.
   const conceptTop12 = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const n of graph.nodes) { if (n.kind !== "paper") continue; for (const m of n.methodSlugs) counts.set(m, (counts.get(m) ?? 0) + 1); }
+    for (const n of graph.nodes) { if (n.kind !== "paper" || n.mapStatus !== "active") continue; for (const m of n.methodSlugs) counts.set(m, (counts.get(m) ?? 0) + 1); } // §6.6 ① — 허브 선정도 보이는 것 기준
     return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12).map(([slug]) => slug);
   }, [graph]);
   const conceptPos = useMemo(() => {
-    const papers = graph.nodes.filter((n) => n.kind === "paper");
+    const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active"); // §6.6 ①
     const methodsOf = new Map<string, string[]>();
     for (const n of papers) methodsOf.set(n.id, n.methodSlugs);
     return conceptLayout(papers.map((n) => ({ id: n.id })), methodsOf, conceptTop12);
@@ -629,6 +635,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     const orgOfNode = new Map<string, string>();
     for (const n of graph.nodes) {
       if (n.kind !== "paper") continue;
+      if (n.mapStatus !== "active") continue; // §6.6 ① — hull·번들도 보이는 것만
       const org = n.orgs.length > 0 ? n.orgs[0] : "무소속";
       orgOfNode.set(n.id, org);
       const arr = byOrg.get(org) ?? [];
@@ -828,6 +835,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       if (!n || n.kind !== "paper") continue;           // 비논문(스텁·개념)은 유령 아님
       if (n.mapStatus === "active") continue;           // active는 정상 렌더 — 유령 대상 아님
       // 여기 도달 = shelved(또는 pending) 사슬 고리. 자기 연도 링×이웃 평균각으로 임시 소환.
+      // 지평선 아래(흡수 시대)는 소환 생략 — active 노드의 코어 흡수 은닉과 같은 문법(07-16 검토).
+      //   생략 없이 radiusOfT를 쓰면 스케일 정의역 밖 외삽으로 코어 안·음수 반지름에 유령이 찍힌다.
+      if (n.t != null && n.t < effectiveHorizon) continue;
       const nbrAngles: number[] = [];
       for (const nb of neighbors.get(id) ?? []) { const a = activeAngle(nb); if (a != null) nbrAngles.push(a); }
       const ang = ghostAngle(nbrAngles);
@@ -836,7 +846,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       out.push({ id, node: n, x: Math.cos(ang) * r, y: Math.sin(ang) * r });
     }
     return out;
-  }, [fire, graph, layout, radial]); // radiusOfT는 radial 파생 — 의존에 radial 포함
+  }, [fire, graph, layout, radial, effectiveHorizon]); // radiusOfT는 radial 파생 — 의존에 radial 포함
 
   // 클릭 안무 진행도: 700ms 동안 phase 증가(ref만 갱신, 리렌더 없음). 이 rAF는 firePhaseRef만 갱신하고,
   // 실제 캔버스 리페인트는 아래 저주기 스로틀 틱(I-1)이 점화 진행 중(조건 b) 16ms 간격으로 구동한다.
@@ -958,7 +968,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   // 검색 매치(§4 고도화): matchNodes 순수 함수로 직접 매치 집합(k-홉 없음). 매치 노드만 선명·나머지 dimSet 문법 감쇠.
   //   매치 대상 = 제목·별칭·org(들)·primaryTaskSlug·CWC areaName·내 Area(myAreaName)·methodSlugs(matchNodes가 단일 지점). 빈 질의는 null(디밍 미적용).
   const searchMatch = useMemo(() => {
-    const m = matchNodes(graph.nodes, query);
+    // 보이는 노드만(isVisibleNode) — shelved·pending이 잡히면 Enter가 보이지 않는 노드를 선택·점화한다(07-16 검토).
+    //   내린 논문은 도크·서재가 검색 아닌 복원 경로.
+    const m = matchNodes(graph.nodes.filter(isVisibleNode), query);
     return m.size > 0 ? m : null;
   }, [graph, query]);
   // 도구 디밍 합성: 현재 검색만(연대·레인 폐기). 선택(fire) 활성 시 fire 디밍 우선 → 검색 무시.
@@ -968,7 +980,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     () => {
       // F-1 §6.6: 렌더·히트는 active 논문만(+스텁). shelved·pending_entry는 base 렌더에서 빠진다
       //   (shelved는 점화 중 유령으로만 임시 소환 — 아래 ghosts memo·onRenderFramePre). 개념 노드는 버블(제외).
-      const nodes = graph.nodes.filter((n) => n.kind === "stub" || (n.kind === "paper" && n.mapStatus === "active"));
+      const nodes = graph.nodes.filter(isVisibleNode);
       const visibleIds = new Set(nodes.map((n) => n.id));
       // 상시 잉크 = 하중 티어만 (§3.3). 명목은 지도에 안 그린다 — 계보 카드 "명목" 뱃지로만(§3.3 개정 2026-07-14).
       //   양 끝이 다 보이는 간선만(내린 논문 경유 간선은 유령 소환 시 onRenderFramePre가 별도로 그림).
@@ -1739,9 +1751,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
               const gp = rot(g);
               ctx.save();
               ctx.setLineDash([4 / globalScale, 4 / globalScale]);
-              ctx.strokeStyle = "rgba(140,152,190,0.5)";
-              ctx.lineWidth = 1 / globalScale;
-              ctx.globalAlpha = 0.5 * gPhase;
+              ctx.strokeStyle = "rgba(150,162,196,0.6)";
+              ctx.lineWidth = 1.3 / globalScale;
+              ctx.globalAlpha = 0.65 * gPhase;
               for (const l of graph.links) {
                 if (l.type !== "cites" || l.tier !== "load") continue;
                 const other = l.source === g.id ? l.target : l.target === g.id ? l.source : null;
@@ -1758,22 +1770,33 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             // 유령 노드: 점선 윤곽 소형 회색 원 + muted 라벨(고배율만). 스텁(실선)과 점선으로 시각 구분.
             for (const g of ghosts) {
               const gp = rot(g);
-              const gr = 4; // 소형 고정 반경(유령 — 계량 무관)
+              // 시인성 재규격(07-16 사용자 실검증 "안 보임"): 구 반경 4(일반 노드 최소 12의 ⅓)는 보통 줌에서
+              //   화면상 ~2px 점선이라 지각 불가였다. 소형 노드급 + 화면 최소 7px 클램프, 연한 채움이 몸통을 만들고
+              //   느린 호흡(reduced-motion 제외)이 "실물 아닌 존재"를 알린다 — 점선 문법(스텁 실선과 구분)은 유지.
+              const gr = Math.max(9, 7 / globalScale);
+              const breathe = reducedMotion ? 1 : 0.85 + 0.15 * Math.sin(performance.now() / 450);
               ctx.save();
-              ctx.globalAlpha = 0.7 * gPhase;
-              ctx.setLineDash([2 / globalScale, 2 / globalScale]);
-              ctx.strokeStyle = "rgba(150,160,190,0.85)";
-              ctx.lineWidth = 1.2 / globalScale;
+              ctx.globalAlpha = 0.12 * gPhase * breathe;
+              ctx.fillStyle = "rgba(150,160,190,1)";
+              ctx.beginPath();
+              ctx.arc(gp.x, gp.y, gr, 0, 2 * Math.PI);
+              ctx.fill();
+              ctx.globalAlpha = 0.85 * gPhase * breathe;
+              ctx.setLineDash([3 / globalScale, 3 / globalScale]);
+              ctx.strokeStyle = "rgba(174,186,218,0.95)";
+              ctx.lineWidth = 1.5 / globalScale;
               ctx.beginPath();
               ctx.arc(gp.x, gp.y, gr, 0, 2 * Math.PI);
               ctx.stroke();
               ctx.setLineDash([]);
-              if (globalScale > 1.2 && g.node.alias) {
+              // 라벨 임계 1.2→0.7: 유령은 "여기 있었다"가 정보라 개요 줌에서도 이름이 보여야 한다.
+              if (globalScale > 0.7 && g.node.alias) {
+                ctx.globalAlpha = 0.9 * gPhase;
                 ctx.font = `${Math.max(9, 11 / globalScale)}px sans-serif`;
                 ctx.textAlign = "center";
                 ctx.textBaseline = "top";
-                ctx.fillStyle = "rgba(140,152,190,0.7)";
-                ctx.fillText(g.node.alias, gp.x, gp.y + gr + 2);
+                ctx.fillStyle = "rgba(160,172,205,0.85)";
+                ctx.fillText(g.node.alias, gp.x, gp.y + gr + 2 / globalScale);
               }
               ctx.restore();
             }
@@ -2279,7 +2302,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           ? () => {
               const sn = selected as G2Node & { x?: number; y?: number };
               const sc = sn.x != null && sn.y != null ? fgRef.current?.graph2ScreenCoords?.(sn.x, sn.y) : null;
-              if (sc && !reducedMotion) setEjects((es) => [...es, { key: ejectKeyRef.current++, x: sc.x, y: sc.y, hue: selected.myAreaHue }]);
+              if (sc && !reducedMotion) setEjects((es) => [...es, { key: ejectKeyRef.current++, pid: selected.id, x: sc.x, y: sc.y, hue: selected.myAreaHue }]);
               changeMapStatus(selected.id, "shelved");
               setSelected(null);
             }
