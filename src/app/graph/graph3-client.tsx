@@ -262,16 +262,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   // 연→반지름(무날짜/absorbed 폴백은 호출부에서 처리). 링·눈금·시대 띠가 소비.
   const radiusOfYear = (y: number) => radial.radius(y);
   // (구 radiusOfT 헬퍼는 유일 소비자였던 유령 소환 제거(07-16)와 함께 삭제 — 월값 배치는 layout이 전담.)
-  // 반지름→연도 역산(Task 7 코어 핸들): r(y)의 역함수. 드래그한 코어 가장자리 반지름을 지평선 연도로 매핑.
-  // 드래그 역산은 지평선-독립 고정 앵커: [minYear, maxYear+1] 구간에 GAMMA 역투영.
-  // (순방향 스케일은 h 기준이지만, "이 반지름이 어느 연 링인가"는 드래그 중 기준이
-  //  흔들리면 발산한다 — 리뷰 I-A 고정점 분석.)
-  // 역산은 의도적으로 지평선-독립 고정 앵커(드래그 발산 방지 — 리뷰 I-A)·정밀 제어는 슬라이더.
-  const yearOfRadius = (r: number) => {
-    const frac = Math.min(Math.max((r - R_CORE) / (R_MAX - R_CORE), 0), 1);
-    const y = minYear + (maxYear + 1 - minYear) * Math.pow(frac, 1 / GAMMA);
-    return Math.round(Math.min(Math.max(y, minYear), maxYear - 1));
-  };
+  // (구 코어 가장자리 드래그(§1.7 Task 7 — yearOfRadius 역산 포함)는 07-16 사용자 검수로 제거:
+  //  보이지 않는 ±14px 히트 링이 코어 부근의 팬·클릭을 상시 가로채고 pointerdown 즉시 지평선을
+  //  점프시키는 "정체불명 충돌"의 원인. 지평선 조절은 컨트롤 창 슬라이더로 단일화.)
 
   // ── 고정 배치(§1.1): 섹터(CWC Area·Task) + 바리센트릭 족보 각도. useMemo 1회 계산·불변. ──
   // horizon 변화는 반지름만 바꾸므로 각도 계산(layout)은 graph에만 의존(전이 시 각도 안정 = 멘탈맵 보존).
@@ -475,6 +468,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   };
   // 도크 목록(§6.6 ③): shelved 실물 논문 — 결정적 순서(dockItems 순수 함수). 0편이면 도크 미렌더.
   const dockList = useMemo(() => dockItems(graph.nodes), [graph]);
+  // 프레임 콜백용 노드 조회 인덱스 — 호버 티커(§3.5 개정)가 소비.
+  const nodeIndex = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph]);
   // 도크 복원(§6.6 ③): 재진입 시작점 = 도크 필 중심(화면)→그래프 좌표. 측정 실패·reduced-motion이면
   //   주입 없이 전환만(제자리 등장 — 연출은 생략돼도 상태 전환은 항상 성립).
   const restoreFromDock = (paperId: string) => {
@@ -559,6 +554,50 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     ctx.restore();
     dockGeomRef.current = { region: { x, y, w, h }, dots };
   };
+
+  // 노드 호버 티커(§3.5 개정 07-16): 호버 선(구 L1 승격 직선) 대신 정보를 준다 — 제목·연도·내 Area·인용.
+  //   노드 좌표에 앵커(커서 추적 아님 — 리페인트 시점과 무관하게 안정, 라벨이 안 보이는 저·중 줌에서 특히 유효).
+  //   도크 티커와 동시 표시 방지. 개념 노드는 버블이라 제외.
+  const drawHoverTicker = (ctx: CanvasRenderingContext2D) => {
+    if (!hoverId || dockHoverRef.current) return;
+    const n = nodeIndex.get(hoverId) as (G2Node & { x?: number; y?: number }) | undefined;
+    if (!n || n.kind === "concept" || n.x == null || n.y == null) return;
+    const sc = fgRef.current?.graph2ScreenCoords?.(n.x, n.y);
+    if (!sc) return;
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    const W = ctx.canvas.clientWidth || ctx.canvas.width / dpr;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const title = n.title.length > 48 ? `${n.title.slice(0, 47)}…` : n.title;
+    const year = n.t != null ? Math.floor(n.t) : null;
+    // 메타 줄: 실물=연도·내 Area·인용수 / 스텁=코퍼스 밖(+연도)·수집 힌트. 없는 값은 조용히 생략.
+    const meta = n.kind === "stub"
+      ? `코퍼스 밖${year != null ? ` · ${year}` : ""} — 클릭해 수집`
+      : [year != null ? String(year) : null, n.myAreaName, n.citationCount != null ? `인용 ${n.citationCount.toLocaleString()}` : null]
+          .filter(Boolean).join(" · ");
+    ctx.font = "11px sans-serif";
+    const tw = Math.max(ctx.measureText(title).width, meta ? ctx.measureText(meta).width : 0);
+    const bw = tw + 16, bh = meta ? 37 : 24;
+    let bx = sc.x + 12, by = sc.y - bh - 12;
+    bx = Math.min(Math.max(4, bx), W - bw - 4); // 화면 안 클램프(우측 카드와 겹쳐도 카드가 DOM 위층)
+    by = Math.max(4, by);
+    rrPath(ctx, bx, by, bw, bh, 6);
+    ctx.fillStyle = "rgba(12,16,32,0.94)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(30,37,64,1)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = "#cbd2ea";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(title, bx + 8, by + 6);
+    if (meta) {
+      ctx.font = "10px sans-serif";
+      ctx.fillStyle = "rgba(150,160,190,0.95)";
+      ctx.fillText(meta, bx + 8, by + 21);
+    }
+    ctx.restore();
+  };
   // 재로드 감지: 대기 중 arxivId가 새 그래프에 실물 논문으로 등장하면 낙하 입장 시작(스텁→실물 전환).
   useEffect(() => {
     if (pendingArrivalRef.current.size === 0) return;
@@ -573,10 +612,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     pendingArrivalRef.current.clear();
   }, [graph]);
 
-  // 코어 가장자리 드래그(§1.7 Task 7 Step 1): 코어 반경 ±14px 링을 잡고 반지름→연도로 지평선 조정.
-  const coreDraggingRef = useRef(false);
-  const CORE_HANDLE_PX = 14; // 히트존 폭(코어 반경 ±14px)
-  // 화면 좌표→그래프 원점 거리. 코어 핸들 히트·호버 판정 공통.
+  // 화면 좌표→그래프 원점 거리. 코어 호버 팝오버 판정 소비(구 코어 핸들 드래그는 07-16 제거).
   const graphRadiusAt = (clientX: number, clientY: number, rect: DOMRect): number | null => {
     const gp = fgRef.current?.screen2GraphCoords?.(clientX - rect.left, clientY - rect.top);
     if (!gp) return null;
@@ -1238,67 +1274,39 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       style={{ flex: 1, position: "relative" }}
       // 장면 회전 정지 조건(§1): 포인터가 지도 위에 있으면 회전 감속(600ms ease). 진입/이동/이탈 추적.
       onPointerEnter={() => { pointerInsideRef.current = true; markPointer(); }}
-      // 코어 핸들 그랩(§1.7 Task 7): 캡처 단계에서 코어 반경 ±14px 히트 시 드래그 선점 → 캔버스 팬 차단(stopPropagation).
       onPointerDownCapture={(e) => {
+        // (구 코어 핸들 그랩(§1.7)은 07-16 제거 — 보이지 않는 히트 링의 팬·클릭 가로채기 충돌. 지평선=슬라이더 단일.)
         const rect = e.currentTarget.getBoundingClientRect();
-        // 도크 히트(§6.6 ③, 전 모드): 점=재진입, 공간 빈 곳=삼킴(팬·배경클릭 오발 방지). 코어 핸들보다 선순위.
-        {
-          const g = dockGeomRef.current;
-          if (g) {
-            const px = e.clientX - rect.left, py = e.clientY - rect.top;
-            const dot = g.dots.find((d) => Math.hypot(d.x - px, d.y - py) <= d.r);
-            if (dot) { e.stopPropagation(); markPointer(); restoreFromDock(dot.id); return; }
-            const inR = px >= g.region.x && px <= g.region.x + g.region.w && py >= g.region.y - 34 && py <= g.region.y + g.region.h;
-            if (inR) { e.stopPropagation(); markPointer(); return; }
-          }
-        }
-        if (mode !== "geneology") return; // 코어 핸들은 계보 모드 전용(비계보 모드는 코어 미표시)
-        const rr = graphRadiusAt(e.clientX, e.clientY, rect);
-        if (rr == null) return;
-        const coreR = coreRadius(absorbedInfo.count, absorbedInfo.totalPapers);
-        // 히트존은 화면(px) 기준 ±14 — 그래프 단위로 환산(줌 보정). fgRef.zoom()=현재 배율.
-        const scale = fgRef.current?.zoom?.() ?? 1;
-        const bandGraph = CORE_HANDLE_PX / scale;
-        if (Math.abs(rr - coreR) <= bandGraph) {
-          coreDraggingRef.current = true;
-          e.stopPropagation(); // 캔버스 팬/드래그 시작 차단
-          (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-          setHorizon(yearOfRadius(rr));
-          markPointer();
+        // 도크 히트(§6.6 ③, 전 모드): 점=재진입, 공간 빈 곳=삼킴(팬·배경클릭 오발 방지).
+        const g = dockGeomRef.current;
+        if (g) {
+          const px = e.clientX - rect.left, py = e.clientY - rect.top;
+          const dot = g.dots.find((d) => Math.hypot(d.x - px, d.y - py) <= d.r);
+          if (dot) { e.stopPropagation(); markPointer(); restoreFromDock(dot.id); return; }
+          const inR = px >= g.region.x && px <= g.region.x + g.region.w && py >= g.region.y - 34 && py <= g.region.y + g.region.h;
+          if (inR) { e.stopPropagation(); markPointer(); return; }
         }
       }}
       onPointerMove={(e) => {
         pointerInsideRef.current = true; markPointer();
         const rect = e.currentTarget.getBoundingClientRect();
-        // 도크 점 호버(§6.6 ③): ref 갱신 — 리페인트는 포인터 이동에 대한 라이브러리 호버 렌더가 담당.
-        if (!coreDraggingRef.current) {
-          const g = dockGeomRef.current;
-          const px = e.clientX - rect.left, py = e.clientY - rect.top;
-          const dot = g ? g.dots.find((d) => Math.hypot(d.x - px, d.y - py) <= d.r) : undefined;
-          dockHoverRef.current = dot ? dot.id : null;
-          (e.currentTarget as HTMLElement).style.cursor = dot ? "pointer" : "";
-        }
+        // 도크 점 호버(§6.6 ③) + 노드 호버 티커 앵커: ref 갱신 — 리페인트는 라이브러리 호버 렌더가 담당.
+        const g = dockGeomRef.current;
+        const px = e.clientX - rect.left, py = e.clientY - rect.top;
+        const dot = g ? g.dots.find((d) => Math.hypot(d.x - px, d.y - py) <= d.r) : undefined;
+        dockHoverRef.current = dot ? dot.id : null;
+        (e.currentTarget as HTMLElement).style.cursor = dot ? "pointer" : "";
+        // 코어 호버 팝오버 판정: 코어 반경 내이고 흡수>0이면 표시.
         const rr = graphRadiusAt(e.clientX, e.clientY, rect);
-        if (coreDraggingRef.current) {
-          if (rr != null) setHorizon(yearOfRadius(rr)); // 드래그 중: 반지름→연도 실시간 갱신
-          return;
-        }
-        // 코어 호버 팝오버 판정(드래그 아님): 코어 반경 내이고 흡수>0이면 표시.
         if (rr != null) {
           const coreR = coreRadius(absorbedInfo.count, absorbedInfo.totalPapers);
           const over = rr <= coreR && absorbedInfo.count > 0;
           if (over !== coreHover) setCoreHover(over);
         }
       }}
-      onPointerUp={(e) => {
-        if (coreDraggingRef.current) {
-          coreDraggingRef.current = false;
-          (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
-        }
-        markPointer();
-      }}
+      onPointerUp={() => { markPointer(); }}
       onPointerLeave={(e) => {
-        pointerInsideRef.current = false; coreDraggingRef.current = false; setCoreHover(false); markPointer();
+        pointerInsideRef.current = false; setCoreHover(false); markPointer();
         dockHoverRef.current = null; (e.currentTarget as HTMLElement).style.cursor = ""; // 도크 티커·커서 잔상 방지
       }}
     >
@@ -1817,8 +1825,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           } // end geneology-only bubbles/era
           ctx.globalAlpha = 1;
         }}
-        // 방출 도크(§6.6 ③): 모든 노드·간선 위에 그리는 스크린 고정층 — 지도와 같은 렌더러(사용자 07-16).
-        onRenderFramePost={(ctx: CanvasRenderingContext2D) => drawDock(ctx)}
+        // 스크린 고정층(모든 노드·간선 위): 방출 도크(§6.6 ③) + 노드 호버 티커(§3.5 개정) — 지도와 같은 렌더러.
+        onRenderFramePost={(ctx: CanvasRenderingContext2D) => { drawDock(ctx); drawHoverTicker(ctx); }}
         // 상시화(§3.1): renderData가 하중 cites뿐이라 링크를 무조건 커스텀 렌더(상시 잉크 = tier==="load").
         // 줌별 LOD(E-2 §1.3): L0 번들은 onRenderFramePre 배치, L1 얇은 실선·L2 나선은 여기서 개별 렌더.
         linkCanvasObjectMode={() => "replace"}
@@ -1903,22 +1911,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
               : (lineageOnly ? 0 : 0.08)
             : 1;
           if (!promoted && ambientDim <= 0) return; // G 모드 배경선은 완전 소등(스트로크 생략)
-          if (lod === "L1") {
-            // L1(중간 줌): 상시 직선 잉크 제거(사용자 07-16) — 중간 줌은 구조(번들·섹터·라벨)만 읽힌다.
-            //   호버 승격 선만 유지(§3.5 — 사용자가 요구한 순간의 관계 정보). 점화 중엔 edgeLod가 L2라 여기 안 온다.
-            if (!promoted) return;
-            ctx.save();
-            ctx.lineCap = "round";
-            ctx.strokeStyle = "rgba(235,225,200,1)";
-            ctx.globalAlpha = 0.8;
-            ctx.lineWidth = 1.1 / globalScale;
-            ctx.beginPath();
-            ctx.moveTo(s.x, s.y);
-            ctx.lineTo(t.x, t.y);
-            ctx.stroke();
-            ctx.restore();
-            return;
-          }
+          // L1(중간 줌): 간선 잉크 전무(사용자 07-16 — 호버 승격 선까지 제거). 중간 줌은 구조(번들·섹터·
+          //   라벨)만 읽히고, 호버 정보는 선 대신 노드 티커(onRenderFramePost)가 준다. 점화 중엔 항상 L2.
+          if (lod === "L1") return;
           // L2: 개별 나선 베지어 + 꼬리→머리 그라데이션(citing 0.15→cited 0.75), 두께 0.6+0.5*grade.
           paintSpiralEdge(ctx, s, t, globalScale, { grade, role: null, promoted, alphaScale: promoted ? 1 : ambientDim, sibling: sibling && !promoted });
         }}
