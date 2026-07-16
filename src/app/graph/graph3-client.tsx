@@ -17,7 +17,6 @@ import {
 import { nodeRadiusByCitations } from "@/graph/force-config";
 import { loadProgress } from "@/viewer/reading-store";
 import { LineageCard } from "./lineage-card";
-import { ShelfDock } from "./shelf-dock";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -38,6 +37,24 @@ const MISC_AREA_HUE = "#6b7280";
 //   renderData·검색(matchNodes 대상)·비계보 사전 배치가 공유 — "보이는 것들의 관계 공간" 단일 문법.
 //   (shelved·pending_entry가 검색에 잡히면 보이지 않는 노드를 선택·점화하는 유령 상태가 생긴다 — 07-16 검토.)
 const isVisibleNode = (n: G2Node) => n.kind === "stub" || (n.kind === "paper" && n.mapStatus === "active");
+// 도크 점의 결정적 소요동(§6.6 ③): id 해시 → ±3px. 정렬 격자가 아닌 "흩어져 머무는" 느낌,
+//   같은 논문은 항상 같은 자리(위치=정보 고정 문법의 축소판).
+const driftOf = (id: string): { dx: number; dy: number } => {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
+  return { dx: ((h & 0xff) / 255 - 0.5) * 6, dy: (((h >> 8) & 0xff) / 255 - 0.5) * 6 };
+};
+// 라운드 사각 경로(도크 공간·티커) — ctx.roundRect 미지원 브라우저 폴백 포함.
+const rrPath = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) => {
+  ctx.beginPath();
+  if (typeof ctx.roundRect === "function") { ctx.roundRect(x, y, w, h, r); return; }
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+};
 // 회전 3층(§1 회전 상수표): 배경·코어 0.8°/s 상시, 장면 2°/min(8s 유휴 후 시작·포인터 진입 600ms ease-out 정지).
 // 0.5°/min은 체감 불가라 2°/min 상향(사용자 07-15) — 여전히 판독 방해 없는 초저속.
 const BG_ROT_RATE = ((0.8 * Math.PI) / 180) / 1000;      // rad/ms (배경·코어)
@@ -51,12 +68,12 @@ const T_ANC = 0.15, T_DESC = 0.35, FADE = 0.15;
 // 임계 t에서 시작해 FADE 구간 선형으로 0→1
 const gate = (phase: number, t: number) => Math.max(0, Math.min(1, (phase - t) / FADE));
 
-// 세대(깊이) 감쇠 — 인덱스 = 세대-1. 가까운 영향은 선명, 먼 영향은 여운(밝기가 곧 거리).
-// lineageChain maxDepth=4라 깊이 1~4. 인덱스 안전을 위해 소비부는 clamp(depth-1, 0, 3).
+// 세대(깊이) 감쇠 — 인덱스 = 세대-1. 점화 깊이 1 고정(07-16)이라 실사용은 인덱스 0(=1)뿐이지만,
+// 렌더 소비부(깊이 맵 문법)의 안정성을 위해 테이블·클램프는 유지한다(깊이 재도입 시 재활성).
 const GEN_DECAY = [1, 0.7, 0.45, 0.25] as const;
-// 세대 시차 안무 — 세대 g의 창 = [시작 + (g-1)·STEP, +DUR]. 창들이 겹치며 번지는 캐스케이드.
+// 세대 시차 안무 — 세대 g의 창 = [시작 + (g-1)·STEP, +DUR]. 깊이 1에선 단일 창.
 const GEN_STEP = 0.06, GEN_DUR = 0.20;
-// 깊이 인덱스 안전 헬퍼(깊이 4 초과·0 이하 방어) — GEN_DECAY 접근 단일 지점.
+// 깊이 인덱스 안전 헬퍼 — GEN_DECAY 접근 단일 지점.
 const genDecay = (depth: number) => GEN_DECAY[Math.max(0, Math.min(GEN_DECAY.length - 1, depth - 1))];
 
 
@@ -121,12 +138,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   const firePhaseRef = useRef(1);
   // 호버 0악장(§3.5): state — 리렌더→캔버스 접근자 갱신→리페인트 체인(호버는 저빈도라 리렌더 허용).
   const [hoverId, setHoverId] = useState<string | null>(null);
-  // 점화 계보 깊이(사용자 07-15): 기본 1(직계 1세대 — 정보 과다 해소), 범위 1~4. fire memo의 조상/후손
-  //   lineageChain maxDepth 양쪽에 적용. 다른 노드 점화(선택 변경) 시 1로 리셋(아래 effect). 카드 세그먼트·+/- 키로 증감.
-  const [fireDepth, setFireDepth] = useState(1);
-  const clampDepth = (d: number) => Math.min(4, Math.max(1, Math.round(d)));
-  // 선택 변경 시 깊이 리셋(사용자 07-15): 다른 노드를 점화하면 항상 직계 1세대부터. 같은 노드 유지 중엔 세그먼트/키 조정값 보존.
-  useEffect(() => { setFireDepth(1); }, [selected?.id]);
+  // 점화 계보 깊이 = 1 고정(사용자 07-16): 깊이 2+는 내린(shelved) 논문을 "보이지 않는 다리"로 건너
+  //   점화할 수 있어 정보 훼손 여지가 있었다 — 깊이 개념 자체를 제거(구 1~4 세그먼트·+/- 단축키 폐지).
+  const FIRE_DEPTH = 1;
   // §3.4 외부 진입 점화 가드: 최초 1회만 점화 — 이후 사용자 조작(클릭·선택 변경)을 방해하지 않는다.
   const focusFiredRef = useRef(false);
   // E-3 §Task 10 ?task= 격리·센터링 가드: 최초 1회(렌즈 "지도에서 이 섹터" 왕복).
@@ -149,23 +163,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     localStorage.setItem(LAST_VISIT_KEY, String(Date.now()));
   }, []);
 
-  // 단축키 G: 계보만 남기기 토글(Task 6). Esc: 비교 해제(Task 10). +/-: 계보 깊이(사용자 07-15). Shift: 비교 클릭 추적.
+  // 단축키 G: 계보만 남기기 토글(Task 6). Esc: 비교 해제(Task 10). Shift: 비교 클릭 추적.
+  //   (구 +/- 계보 깊이 증감은 깊이 1 고정(07-16)과 함께 폐지.)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Shift") shiftHeldRef.current = true;
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
       if (e.key === "g" || e.key === "G") { e.preventDefault(); if (modeRef.current === "geneology") setLineageOnly((v) => !v); }
-      // +/-(또는 =/-): 점화 계보 깊이 증감(사용자 07-15). 실물 논문 점화 중에만 — 스텁·비선택은 무동작(G·Esc·Shift와 무충돌).
-      //   functional update라 fireDepth 스테일 없음. clampDepth로 1~4 고정.
-      if (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "_") {
-        const sel = selectedRef.current;
-        if (sel && sel.kind !== "stub") {
-          e.preventDefault();
-          const delta = e.key === "+" || e.key === "=" ? 1 : -1;
-          setFireDepth((d) => clampDepth(d + delta));
-        }
-      }
       // Esc: 비교 활성이면 비교 해제(§1.9), 아니면 점화 해제(카드 닫힘, 2026-07-15). 둘 다 없으면 무동작.
       if (e.key === "Escape") {
         if (compareIdsRef.current) setCompareIds(null);
@@ -439,12 +444,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     }
     return m;
   };
-  // 방출 도크(F-1 §6.6 ③): 좌하단 "지도 밖 대기 궤도". 셸브=노드가 도크로 방출(점 비행+도착 펄스),
-  //   복원=도크에서 자기 링 자리로 재진입(entryFrom 주입 — 기존 재배분 lerp가 그대로 태운다).
-  const dockWrapRef = useRef<HTMLDivElement | null>(null);
+  // 방출 도크(F-1 §6.6 ③, 07-16 캔버스 이전): 좌하단 "지도 밖"의 조용한 공간. 셸브=노드가 도크로
+  //   방출(점 비행+테두리 펄스), 복원=도크에서 자기 링 자리로 재진입(entryFrom 주입 — 재배분 lerp 재사용).
+  //   DOM 오버레이가 아니라 지도 캔버스(onRenderFramePost 스크린 고정층)에 직접 그린다 — 사용자 결정:
+  //   지도와 한 세계(같은 렌더러) + 브라우저 프로필별 DOM 간섭(확장 등) 원천 차단. 히트는 컨테이너
+  //   포인터 캡처(코어 핸들과 같은 문법). dockGeomRef = 매 프레임 기록되는 히트 지오메트리(CSS px).
   const [ejects, setEjects] = useState<{ key: number; pid: string; x: number; y: number; hue: string }[]>([]);
   const ejectKeyRef = useRef(0);
-  const [dockPulse, setDockPulse] = useState(0);
+  const dockHoverRef = useRef<string | null>(null);
+  const dockGeomRef = useRef<{ region: { x: number; y: number; w: number; h: number }; dots: { id: string; x: number; y: number; r: number }[] } | null>(null);
+  const dockPulseAtRef = useRef(0); // 방출 점 도착 시각 — 700ms 동안 테두리 펄스
   const EJECT_MS = 620; // 방출 점 비행 시간 — 가속 이탈(ease-in) 곡선과 짝
   // 지도 멤버십 전환 공통(F-1 §6.6): 현 좌표 스냅샷→재배분 전이 예약→POST→서버 재로드. 셸브·복원 공용.
   //   entryFrom(복원 전용): 재로드 후 이 논문의 lerp 시작점 — 도크 좌표(그래프 단위)를 주입하면
@@ -468,13 +477,83 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     // 같은 논문의 진행 중 방출 점 취소 — "나가는 점 + 들어오는 노드" 동시 표시(중복 표상) 방지(07-16 검토).
     setEjects((es) => es.filter((x) => x.pid !== paperId));
     let entryFrom: { x: number; y: number } | undefined;
-    const wrap = dockWrapRef.current, cont = wrap?.parentElement;
-    if (wrap && cont && !reducedMotion) {
-      const w = wrap.getBoundingClientRect(), c = cont.getBoundingClientRect();
-      const gp = fgRef.current?.screen2GraphCoords?.(w.left - c.left + w.width / 2, w.top - c.top + w.height / 2);
+    const g = dockGeomRef.current;
+    if (g && !reducedMotion) {
+      const gp = fgRef.current?.screen2GraphCoords?.(g.region.x + g.region.w / 2, g.region.y + g.region.h / 2);
       if (gp) entryFrom = gp;
     }
+    dockHoverRef.current = null; // 복원된 점은 다음 프레임에 사라짐 — 티커 잔상 방지
     changeMapStatus(paperId, "active", entryFrom);
+  };
+
+  // 도크 캔버스 렌더(§6.6 ③): onRenderFramePost에서 스크린 고정층(identity 변환)으로 그린다.
+  //   줌·팬 무관, 전 모드 표시. 0편이면 무렌더 + 지오메트리 클리어(히트 소멸).
+  const drawDock = (ctx: CanvasRenderingContext2D) => {
+    if (dockList.length === 0) { dockGeomRef.current = null; return; }
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    const H = ctx.canvas.clientHeight || ctx.canvas.height / dpr;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // 그래프 변환 해제 — CSS px 좌표계
+    // 레이아웃: 라벨 줄 + 점 격자(최대 8열). 공간은 내용에 맞게 자란다.
+    const pad = 10, cell = 17, cols = Math.min(8, Math.max(4, dockList.length));
+    const rows = Math.ceil(dockList.length / cols);
+    const label = `지도 밖 ${dockList.length}`;
+    ctx.font = "10px sans-serif";
+    const labelW = ctx.measureText(label).width;
+    const w = Math.max(labelW, cols * cell) + pad * 2;
+    const h = pad + 13 + rows * cell + pad - 3;
+    const x = 8, y = H - 8 - h;
+    // 공간: 반투명 채움 + 점선 라운드 테두리("실물 아닌 자리" 문법). 방출 점 도착 700ms 동안 테두리 펄스.
+    const pulseAge = performance.now() - dockPulseAtRef.current;
+    const pulse = pulseAge < 700 && !reducedMotion ? 1 - pulseAge / 700 : 0;
+    rrPath(ctx, x, y, w, h, 12);
+    ctx.fillStyle = "rgba(11,14,26,0.55)";
+    ctx.fill();
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = `rgba(${Math.round(90 + 50 * pulse)},${Math.round(102 + 53 * pulse)},${Math.round(144 + 61 * pulse)},${0.35 + 0.4 * pulse})`;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "rgba(122,132,166,0.9)";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(label, x + pad, y + pad - 2);
+    // 점(꺼진 별): 평소 저알파로 조용히, 호버만 원색 점등+글로우(재진입 예감). 히트 반경은 관대하게 9px.
+    const dots: { id: string; x: number; y: number; r: number }[] = [];
+    dockList.forEach((it, i) => {
+      const d = driftOf(it.id);
+      const cx = x + pad + (i % cols) * cell + cell / 2 + d.dx;
+      const cy = y + pad + 13 + Math.floor(i / cols) * cell + cell / 2 - 3 + d.dy;
+      const hot = dockHoverRef.current === it.id;
+      ctx.beginPath();
+      ctx.arc(cx, cy, hot ? 6.5 : 5, 0, Math.PI * 2);
+      ctx.fillStyle = it.hue;
+      ctx.globalAlpha = hot ? 0.95 : 0.4;
+      if (hot) { ctx.shadowBlur = 8; ctx.shadowColor = it.hue; }
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = 1;
+      dots.push({ id: it.id, x: cx, y: cy, r: 9 });
+    });
+    // 호버 티커: 공간 위 한 줄(이름·연도 — 목록 대신 점이 스스로 말한다).
+    const hov = dockList.find((it) => it.id === dockHoverRef.current);
+    if (hov) {
+      const t = hov.title.length > 46 ? `${hov.title.slice(0, 45)}…` : hov.title;
+      const text = `${t}${hov.year != null ? ` · ${hov.year}` : ""} — 클릭하면 재진입`;
+      ctx.font = "11px sans-serif";
+      const tw = ctx.measureText(text).width;
+      rrPath(ctx, x, y - 32, tw + 16, 24, 6);
+      ctx.fillStyle = "rgba(12,16,32,0.96)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(30,37,64,1)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = "#cbd2ea";
+      ctx.textBaseline = "middle";
+      ctx.fillText(text, x + 8, y - 32 + 12);
+    }
+    ctx.restore();
+    dockGeomRef.current = { region: { x, y, w, h }, dots };
   };
   // 재로드 감지: 대기 중 arxivId가 새 그래프에 실물 논문으로 등장하면 낙하 입장 시작(스텁→실물 전환).
   useEffect(() => {
@@ -782,15 +861,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     // 실질 영향 관계가 아닌 먼 노드까지 과점화된다. 명목은 계보 카드의 "명목" 뱃지로만 노출
     // (사용자 결정 2026-07-14, §3.3 개정 — 구 명목 직계 헤어라인도 함께 폐지).
     const loadLinks = graph.links.filter((l) => l.type === "cites" && l.tier === "load");
-    // 세대별 배열을 flat하지 않고 깊이 맵으로 — 1세대와 4세대가 다른 밝기·도착 시점을 갖게 하는 근거(§4).
+    // 세대별 배열을 flat하지 않고 깊이 맵으로 — 깊이 1 고정(07-16)이지만 소비자(fireLinkKind 세대 경계 판정)가 깊이 맵 문법이라 유지.
     // level i(0-base)의 id → 깊이 i+1. anc/desc Set은 맵 키에서 파생해 기존 소비자(all·eraOf·fireLinkKind) 시멘틱 불변.
     const toDepth = (levels: string[][]) => {
       const m = new Map<string, number>();
       levels.forEach((lvl, i) => { for (const id of lvl) m.set(id, i + 1); });
       return m;
     };
-    const ancDepth = toDepth(lineageChain(selected.id, loadLinks, "ancestors", fireDepth));
-    const descDepth = toDepth(lineageChain(selected.id, loadLinks, "descendants", fireDepth));
+    const ancDepth = toDepth(lineageChain(selected.id, loadLinks, "ancestors", FIRE_DEPTH));
+    const descDepth = toDepth(lineageChain(selected.id, loadLinks, "descendants", FIRE_DEPTH));
     const anc = new Set(ancDepth.keys());
     const desc = new Set(descDepth.keys());
     const all = new Set<string>([selected.id, ...anc, ...desc]);
@@ -810,7 +889,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       return eras;
     };
     return { anc, desc, ancDepth, descDepth, all, self: selected.id, ancEras: eraOf(anc), descEras: eraOf(desc) };
-  }, [selected, graph, fireDepth]);
+  }, [selected, graph]);
 
   // (구 유령 소환(F-1 §6.6 ②)은 07-16 사용자 결정으로 제거 — shelved는 지도에서 렌더 완전 제외.
   //  점화 BFS는 데이터 기준 유지: 깊이 2+에서 내린 논문을 "보이지 않는 다리"로 건너 점화될 수 있다.
@@ -1157,8 +1236,19 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       onPointerEnter={() => { pointerInsideRef.current = true; markPointer(); }}
       // 코어 핸들 그랩(§1.7 Task 7): 캡처 단계에서 코어 반경 ±14px 히트 시 드래그 선점 → 캔버스 팬 차단(stopPropagation).
       onPointerDownCapture={(e) => {
-        if (mode !== "geneology") return; // 코어 핸들은 계보 모드 전용(비계보 모드는 코어 미표시)
         const rect = e.currentTarget.getBoundingClientRect();
+        // 도크 히트(§6.6 ③, 전 모드): 점=재진입, 공간 빈 곳=삼킴(팬·배경클릭 오발 방지). 코어 핸들보다 선순위.
+        {
+          const g = dockGeomRef.current;
+          if (g) {
+            const px = e.clientX - rect.left, py = e.clientY - rect.top;
+            const dot = g.dots.find((d) => Math.hypot(d.x - px, d.y - py) <= d.r);
+            if (dot) { e.stopPropagation(); markPointer(); restoreFromDock(dot.id); return; }
+            const inR = px >= g.region.x && px <= g.region.x + g.region.w && py >= g.region.y - 34 && py <= g.region.y + g.region.h;
+            if (inR) { e.stopPropagation(); markPointer(); return; }
+          }
+        }
+        if (mode !== "geneology") return; // 코어 핸들은 계보 모드 전용(비계보 모드는 코어 미표시)
         const rr = graphRadiusAt(e.clientX, e.clientY, rect);
         if (rr == null) return;
         const coreR = coreRadius(absorbedInfo.count, absorbedInfo.totalPapers);
@@ -1176,6 +1266,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       onPointerMove={(e) => {
         pointerInsideRef.current = true; markPointer();
         const rect = e.currentTarget.getBoundingClientRect();
+        // 도크 점 호버(§6.6 ③): ref 갱신 — 리페인트는 포인터 이동에 대한 라이브러리 호버 렌더가 담당.
+        if (!coreDraggingRef.current) {
+          const g = dockGeomRef.current;
+          const px = e.clientX - rect.left, py = e.clientY - rect.top;
+          const dot = g ? g.dots.find((d) => Math.hypot(d.x - px, d.y - py) <= d.r) : undefined;
+          dockHoverRef.current = dot ? dot.id : null;
+          (e.currentTarget as HTMLElement).style.cursor = dot ? "pointer" : "";
+        }
         const rr = graphRadiusAt(e.clientX, e.clientY, rect);
         if (coreDraggingRef.current) {
           if (rr != null) setHorizon(yearOfRadius(rr)); // 드래그 중: 반지름→연도 실시간 갱신
@@ -1195,7 +1293,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         }
         markPointer();
       }}
-      onPointerLeave={() => { pointerInsideRef.current = false; coreDraggingRef.current = false; setCoreHover(false); markPointer(); }}
+      onPointerLeave={(e) => {
+        pointerInsideRef.current = false; coreDraggingRef.current = false; setCoreHover(false); markPointer();
+        dockHoverRef.current = null; (e.currentTarget as HTMLElement).style.cursor = ""; // 도크 티커·커서 잔상 방지
+      }}
     >
       {/* 컨트롤 창(§6 통합 정비) — 위→아래 그룹: 모드 → 검색 → Area 칩 → 시간(지평선·리플레이) → 표시(내 흔적·계보만).
           그룹 사이 1px 구분선. 기존 패널 다크 토큰·btn 문법만(새 색·새 버튼 금지). 터치 타깃 40px+(스펙 §10). */}
@@ -1712,6 +1813,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           } // end geneology-only bubbles/era
           ctx.globalAlpha = 1;
         }}
+        // 방출 도크(§6.6 ③): 모든 노드·간선 위에 그리는 스크린 고정층 — 지도와 같은 렌더러(사용자 07-16).
+        onRenderFramePost={(ctx: CanvasRenderingContext2D) => drawDock(ctx)}
         // 상시화(§3.1): renderData가 하중 cites뿐이라 링크를 무조건 커스텀 렌더(상시 잉크 = tier==="load").
         // 줌별 LOD(E-2 §1.3): L0 번들은 onRenderFramePre 배치, L1 얇은 실선·L2 나선은 여기서 개별 렌더.
         linkCanvasObjectMode={() => "replace"}
@@ -2157,13 +2260,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           군집 배치 실패 — 계보 위치로 표시
         </div>
       )}
-      {/* 방출 도크(F-1 §6.6 ③): 좌하단 "지도 밖 대기 궤도" — 셸브된 논문이 모이는 곳. 0편이면 미렌더.
-          항목 클릭 = 재진입(restoreFromDock — 도크 좌표를 재배분 lerp 시작점으로 주입해 날아 들어온다). */}
-      <div ref={dockWrapRef} style={{ position: "absolute", zIndex: 4, left: 8, bottom: 8 }}>
-        <ShelfDock items={dockList} pulse={dockPulse} reducedMotion={reducedMotion} onRestore={restoreFromDock} />
-      </div>
-      {/* 방출 점(§6.6 ③): 셸브 순간 노드 화면좌표→도크로 가속 비행(WAAPI 1회). 도착 시 점 제거+도크 펄스.
-          dataset.run 가드 — 리렌더로 ref 콜백이 재호출돼도 애니메이션은 1회만. */}
+      {/* 방출 점(§6.6 ③): 셸브 순간 노드 화면좌표→도크 공간으로 가속 비행(WAAPI 1회, DOM 점 — 캔버스 위를 난다).
+          도착 시 점 제거+도크 테두리 펄스(dockPulseAtRef). dataset.run 가드 — 리렌더로 ref 콜백이 재호출돼도 1회만. */}
       {ejects.map((e) => (
         <div
           key={e.key}
@@ -2171,9 +2269,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             if (!el || el.dataset.run) return;
             el.dataset.run = "1";
             const c = el.parentElement!.getBoundingClientRect();
-            const w = dockWrapRef.current?.getBoundingClientRect();
-            const tx = (w ? w.left - c.left + w.width / 2 : 24) - e.x;
-            const ty = (w ? w.top - c.top + w.height / 2 : c.height - 24) - e.y;
+            const g = dockGeomRef.current;
+            const tx = (g ? g.region.x + g.region.w / 2 : 24) - e.x;
+            const ty = (g ? g.region.y + g.region.h / 2 : c.height - 24) - e.y;
             const anim = el.animate(
               [
                 { transform: "translate(0px, 0px) scale(1)", opacity: 0.95 },
@@ -2182,7 +2280,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
               // 가속 이탈(ease-in)=방출감. fill:forwards — onfinish 후 상태 제거 리렌더까지 마지막 프레임 유지(원위치 플래시 방지).
               { duration: EJECT_MS, easing: "cubic-bezier(0.45, 0, 1, 1)", fill: "forwards" },
             );
-            anim.onfinish = () => { setEjects((es) => es.filter((x) => x.key !== e.key)); setDockPulse((p) => p + 1); };
+            anim.onfinish = () => { setEjects((es) => es.filter((x) => x.key !== e.key)); dockPulseAtRef.current = performance.now(); };
           }}
           style={{
             position: "absolute", zIndex: 4, left: e.x - 5, top: e.y - 5, width: 10, height: 10,
@@ -2200,8 +2298,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         onLineageOnly={() => setLineageOnly((v) => !v)}
         lineageOnlyActive={lineageOnly}
         canLineageOnly={mode === "geneology"}
-        fireDepth={selected && selected.kind !== "stub" ? fireDepth : undefined}
-        onFireDepth={selected && selected.kind !== "stub" ? (d) => setFireDepth(clampDepth(d)) : undefined}
         // 지도에서 내리기(F-1 §6.6): active 실물 논문만. shelved 전환 → 재배분 전이 + 선택 해제(카드 닫힘).
         //   방출 연출(§6.6 ③): 노드 화면좌표에서 도크로 비행하는 점 — reduced-motion이면 생략(재배분 lerp만).
         onShelve={selected && selected.kind === "paper" && selected.mapStatus === "active"
