@@ -40,7 +40,11 @@ export type G2Node = {
   officialRepoStars: number;        // 대표 공식 레포 스타 수 (위성 반경 스케일, E-2 Task 8). 없으면 0.
   artifactKinds: string[];          // HF 아티팩트 종류 목록
   hfModelUrl: string | null;        // 대표 HF 모델 링크(카드 자원 줄, 07-17f) — 없으면 null
+  hfModelId: string | null;         // 대표 HF 모델 id(예: openai/whisper-large-v3 — 카드 표기, 07-17g)
+  hfModelCount: number;             // HF 모델 총 개수("외 N" 표기)
   hfDatasetUrl: string | null;      // 대표 HF 데이터셋 링크 — 없으면 null
+  hfDatasetId: string | null;       // 대표 HF 데이터셋 id
+  hfDatasetCount: number;           // HF 데이터셋 총 개수
   highlightCount: number;           // 논문에 달린 하이라이트 수
   methodSlugs: string[];            // CWC 메서드 slug 목록 (concept 모드 허브 배치, E-2 Task 9)
   // F-1 §6.6 지도 멤버십: 'active'(지도 실물)·'shelved'(렌더 제외 — 좌하단 도크 대기)·'pending_entry'(미입장·미렌더).
@@ -207,19 +211,22 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     reposByPaper.set(r.paperId, arr);
   }
 
-  // 아티팩트 종류 맵 + 대표 URL(카드 자원 줄 링크, 07-17f — 종류별 첫 항목. url 없으면 hfId로 조립).
+  // 아티팩트 종류 맵 + 대표(카드 자원 줄, 07-17g — 종류별 첫 항목의 id·url + 총 개수 "외 N").
   const artifactKindsByPaper = new Map<string, Set<string>>();
-  const hfUrlByPaper = new Map<string, { model: string | null; dataset: string | null }>();
+  type HfRep = { id: string | null; url: string | null; count: number };
+  const hfByPaper = new Map<string, { model: HfRep; dataset: HfRep }>();
   for (const a of artifactRows) {
     if (!a.kind) continue;
     const s = artifactKindsByPaper.get(a.paperId) ?? new Set<string>();
     s.add(a.kind);
     artifactKindsByPaper.set(a.paperId, s);
     if (a.kind === "model" || a.kind === "dataset") {
-      const u = hfUrlByPaper.get(a.paperId) ?? { model: null, dataset: null };
+      const u = hfByPaper.get(a.paperId) ?? { model: { id: null, url: null, count: 0 }, dataset: { id: null, url: null, count: 0 } };
+      const rep = u[a.kind];
+      rep.count += 1;
       const href = a.url ?? (a.hfId ? `https://huggingface.co/${a.kind === "dataset" ? "datasets/" : ""}${a.hfId}` : null);
-      if (href && u[a.kind] == null) u[a.kind] = href;
-      hfUrlByPaper.set(a.paperId, u);
+      if (rep.url == null && href) { rep.url = href; rep.id = a.hfId ?? null; }
+      hfByPaper.set(a.paperId, u);
     }
   }
 
@@ -325,8 +332,12 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         hasOfficialRepo: allRepos.some((r) => r.isOfficial),
         officialRepoStars,
         artifactKinds: [...(artifactKindsByPaper.get(p.id) ?? [])],
-        hfModelUrl: hfUrlByPaper.get(p.id)?.model ?? null,
-        hfDatasetUrl: hfUrlByPaper.get(p.id)?.dataset ?? null,
+        hfModelUrl: hfByPaper.get(p.id)?.model.url ?? null,
+        hfModelId: hfByPaper.get(p.id)?.model.id ?? null,
+        hfModelCount: hfByPaper.get(p.id)?.model.count ?? 0,
+        hfDatasetUrl: hfByPaper.get(p.id)?.dataset.url ?? null,
+        hfDatasetId: hfByPaper.get(p.id)?.dataset.id ?? null,
+        hfDatasetCount: hfByPaper.get(p.id)?.dataset.count ?? 0,
         highlightCount: highlightCountByPaper.get(p.id) ?? 0,
         methodSlugs: methodSlugsByPaper.get(p.id) ?? [],
         mapStatus: p.mapStatus, // F-1 §6.6 (전량 전달 — 클라가 active만 렌더, shelved는 도크가 소비)
@@ -360,7 +371,11 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       officialRepoStars: 0,
       artifactKinds: [],
       hfModelUrl: null,
+      hfModelId: null,
+      hfModelCount: 0,
       hfDatasetUrl: null,
+      hfDatasetId: null,
+      hfDatasetCount: 0,
       highlightCount: 0,
       methodSlugs: [],
       mapStatus: "active" as const, // 개념 노드는 논문이 아니므로 상시 렌더 대상
@@ -451,7 +466,11 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       officialRepoStars: 0,
       artifactKinds: [],
       hfModelUrl: null,
+      hfModelId: null,
+      hfModelCount: 0,
       hfDatasetUrl: null,
+      hfDatasetId: null,
+      hfDatasetCount: 0,
       highlightCount: 0,
       methodSlugs: [],
       mapStatus: "active" as const, // 스텁은 논문 실물이 아니므로 상시 렌더 대상(윤곽원)
@@ -494,7 +513,11 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       officialRepoStars: 0,
       artifactKinds: [],
       hfModelUrl: null,
+      hfModelId: null,
+      hfModelCount: 0,
       hfDatasetUrl: null,
+      hfDatasetId: null,
+      hfDatasetCount: 0,
       highlightCount: 0,
       methodSlugs: [],
       mapStatus: "active" as const, // 스텁은 논문 실물이 아니므로 상시 렌더 대상(윤곽원)

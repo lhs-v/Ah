@@ -26,7 +26,11 @@ export type CardExtra = {
   hasModel: boolean;
   hasDataset: boolean;
   hfModelUrl: string | null;   // 대표 HF 모델 링크(07-17f) — 없으면 텍스트만
+  hfModelId: string | null;    // 대표 HF 모델 id(07-17g — "무엇인지" 표기: openai/whisper-large-v3)
+  hfModelCount: number;        // 총 개수("외 N")
   hfDatasetUrl: string | null; // 대표 HF 데이터셋 링크
+  hfDatasetId: string | null;
+  hfDatasetCount: number;
   degree: number;               // 서재 내 직계 인용 연결 수
   reception: number;            // 피인용 문맥 표본 수(S2 수집분, ≤30)
   citationCount: number | null; // S2 피인용수(미수확 null)
@@ -255,20 +259,31 @@ export function LineageCard({
                   )}
                 </span>
               )}
+              {/* HF 대표 항목을 이름으로(07-17g "무엇인지 알 수 있게"): id(owner/name) + 외 N. 긴 id는 말줄임. */}
               {extra.hasModel && (
-                <span title="HuggingFace 모델 공개(지도 주황 위성)">
+                <span title={`HuggingFace 모델(지도 주황 위성)${extra.hfModelId ? ` — ${extra.hfModelId}` : ""}${extra.hfModelCount > 1 ? ` 외 ${extra.hfModelCount - 1}개` : ""}`} style={{ display: "inline-flex", alignItems: "baseline", maxWidth: "100%" }}>
                   {satDot(SAT.model)}
-                  {extra.hfModelUrl
-                    ? <a href={extra.hfModelUrl} target="_blank" rel="noopener noreferrer" style={{ color: "var(--link)", textDecoration: "none" }}>HF 모델</a>
-                    : "HF 모델"}
+                  {extra.hfModelUrl ? (
+                    <a href={extra.hfModelUrl} target="_blank" rel="noopener noreferrer" style={{ color: "var(--link)", textDecoration: "none", maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "inline-block", verticalAlign: "bottom" }}>
+                      {extra.hfModelId ?? "HF 모델"}
+                    </a>
+                  ) : (
+                    <span>{extra.hfModelId ?? "HF 모델"}</span>
+                  )}
+                  {extra.hfModelCount > 1 && <span style={{ marginLeft: 4, opacity: 0.6 }}>외 {extra.hfModelCount - 1}</span>}
                 </span>
               )}
               {extra.hasDataset && (
-                <span title="HuggingFace 데이터셋 공개(지도 녹색 위성)">
+                <span title={`HuggingFace 데이터셋(지도 녹색 위성)${extra.hfDatasetId ? ` — ${extra.hfDatasetId}` : ""}${extra.hfDatasetCount > 1 ? ` 외 ${extra.hfDatasetCount - 1}개` : ""}`} style={{ display: "inline-flex", alignItems: "baseline", maxWidth: "100%" }}>
                   {satDot(SAT.dataset)}
-                  {extra.hfDatasetUrl
-                    ? <a href={extra.hfDatasetUrl} target="_blank" rel="noopener noreferrer" style={{ color: "var(--link)", textDecoration: "none" }}>HF 데이터셋</a>
-                    : "HF 데이터셋"}
+                  {extra.hfDatasetUrl ? (
+                    <a href={extra.hfDatasetUrl} target="_blank" rel="noopener noreferrer" style={{ color: "var(--link)", textDecoration: "none", maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "inline-block", verticalAlign: "bottom" }}>
+                      {extra.hfDatasetId ?? "HF 데이터셋"}
+                    </a>
+                  ) : (
+                    <span>{extra.hfDatasetId ?? "HF 데이터셋"}</span>
+                  )}
+                  {extra.hfDatasetCount > 1 && <span style={{ marginLeft: 4, opacity: 0.6 }}>외 {extra.hfDatasetCount - 1}</span>}
                 </span>
               )}
             </div>
