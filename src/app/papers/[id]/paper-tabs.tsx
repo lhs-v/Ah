@@ -33,7 +33,7 @@ export default function PaperTabs({
   exportData,
 }: {
   referenceCount: number;
-  // 피인용 탭(07-17 — 구 세상의 밑줄 대체): 인용 논문 그룹 수.
+  // 피인용 탭(07-17 — 구 세상의 밑줄 대체): 수집된 문맥 "문장" 수(그룹 수 아님 — 총 피인용과 혼동 방지).
   citedByCount: number;
   highlightCount: number;
   // 탭 바 위 고정 헤더(제목·저자·계량 등) — 어느 탭에서도 보인다.
@@ -61,7 +61,7 @@ export default function PaperTabs({
     { key: "overview", label: "개요" },
     { key: "relations", label: "관계" },
     { key: "references", label: `참고문헌 ${referenceCount}` },
-    { key: "citedBy", label: `피인용 ${citedByCount}` },
+    { key: "citedBy", label: `피인용 문맥 ${citedByCount}` },
     { key: "highlights", label: `하이라이트 ${liveHighlightCount}` },
   ];
 

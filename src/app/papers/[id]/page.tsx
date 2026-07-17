@@ -137,7 +137,8 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
           tabs={
             <PaperTabs
               referenceCount={refs.length}
-              citedByCount={citedByGroups.length}
+              // 라벨 수치 = 문맥 "문장" 수(07-17 사용자 — 그룹 수 21은 46.5k 피인용과 혼동됐다. 묶음은 화면 구조가 전달).
+              citedByCount={citedByGroups.reduce((s, g) => s + g.sentences.length, 0)}
               highlightCount={highlightItems.length}
               exportData={{
                 paperId: id,

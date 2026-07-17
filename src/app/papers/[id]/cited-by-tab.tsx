@@ -22,10 +22,10 @@ export function CitedByTab({ groups, citationCount }: { groups: CitedByGroup[]; 
   }
   return (
     <div>
-      {/* 표본 고지: S2 전체 피인용 중 영향력 인용 우선 상위 30문장 표본(수확 §2.4). */}
+      {/* 표본 고지: S2 전체 피인용(논문 수) 중 영향력 인용 우선 상위 30문장 표본(수확 §2.4). */}
       <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 14px", lineHeight: 1.6 }}>
-        S2 인용 문맥 표본 — 전체 피인용{citationCount != null ? ` ${citationCount.toLocaleString()}` : ""} 중
-        실사용(영향력) 인용 우선 상위 30문장. 인용 논문 {groups.length}편.
+        전체 피인용 {citationCount != null ? `${citationCount.toLocaleString()}편` : "?"}(S2 — 인용한 논문 수) 중
+        표본: Highly Influential 우선 상위 {groups.reduce((s, g) => s + g.sentences.length, 0)}문장 · 출처 {groups.length}편(같은 논문끼리 묶음).
       </p>
       {groups.map((g, i) => {
         const href = groupHref(g);
