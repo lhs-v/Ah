@@ -65,7 +65,11 @@
   "반대로 보임"의 원인(사용자 실측) → 음수 증가로 tail→head(원천→수용) 정합 ② **HF 링크 404 실사고**:
   CWC hf_models가 완전한 URL 문자열인데 매퍼가 ID 취급해 이중 접두(huggingface.co/https://…) —
   toCwcArtifacts URL 판별 수리(+테스트)·아티팩트 보유 11편 재수확(이중 접두 잔존 0 확인).
-- **테스트 718 · tsc 클린.**
+- **07-17i GitHub 직접 측정(혜성 CWC 탈피)**: repo_stats(0021·2점 롤링 starsPerHour)·ghFetchRepo(무인증
+  60/h — 회당 50·remaining<5 중단·토큰 시 전량)·weekly github 스텝·수동 POST {github:true}.
+  혜성 우선순위 gh→CWC 폴백(trendingSource 카드 표기). 부트스트랩 50/105 완료(velocity는 2회차부터 —
+  다음 weekly에 나머지 55 + 1회차분 속도 산출). GITHUB_TOKEN 넣으면 전량 1회.
+- **테스트 725 · tsc 클린.**
 - **SSR 6경로 200 확인(07-15)**: /·/library·/graph·/inbox·/tasks·/concepts 전량 OK.
 - **needsLlm(citations pending) 잔여: 30건** (주간 20씩 소진 목표, 0→30 실측 07-15).
 - **인박스 현황(SQL 실측 07-15)**:

@@ -1,5 +1,5 @@
 import { sql, eq, inArray } from "drizzle-orm";
-import { papers, edges, paperReception, wikiPages, wikiLinks, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods, myAreas, taskAreaMap } from "@/db/schema";
+import { papers, edges, paperReception, wikiPages, wikiLinks, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods, myAreas, taskAreaMap, repoStats } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { nodeAlias } from "./node-alias";
 import { slugify } from "@/wiki/slug";
@@ -32,7 +32,8 @@ export type G2Node = {
   // E-2 §1.9 확장 필드 ──────────────────────────────────────────────────────
   primaryTaskSlug: string | null;   // CWC primary task slug
   areaName: string | null;          // CWC area 이름 (섹터 배치)
-  trendingScore: number | null;     // CWC trending score (혜성 판정)
+  trendingScore: number | null;     // 스타/시간(혜성 판정) — gh 직접 측정 우선·CWC 폴백(07-17i)
+  trendingSource: "gh" | "cwc" | null; // 위 값의 출처(카드 🔥 표기)
   isStub: boolean;                  // 스텁(미보유) 노드 여부
   orgs: string[];                   // 정규화된 소속 기관 목록 (orgs 폴백 체인)
   repoKeys: string[];               // "owner/name" 상위 3 (스타순)
@@ -89,6 +90,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     highlightRows,
     referenceRows,
     methodRows,
+    repoStatRows,
   ] = await Promise.all([
     db
       .select({
@@ -153,7 +155,13 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       paperId: paperMethods.paperId,
       slug: methods.slug,
     }).from(paperMethods).innerJoin(methods, eq(paperMethods.methodId, methods.id)),
+    // GitHub 직접 측정(07-17i): repoKey→스타/시간 — 혜성 1순위 원천.
+    db.select({ repoKey: repoStats.repoKey, starsPerHour: repoStats.starsPerHour }).from(repoStats),
   ]);
+  // 측정값 존재 = 0이어도 유효(조용한 레포가 CWC 낡은 양수로 혜성 유지되는 것 방지). 음수는 0으로 클램프.
+  const ghVelocityByKey = new Map(
+    repoStatRows.filter((r) => r.starsPerHour != null).map((r) => [r.repoKey, Math.max(0, r.starsPerHour!)] as const),
+  );
 
   // tierMap 키 = orderedPair 정규화(무방향). citations는 방향쌍이지만 edges 대응은 쌍당 1행이라 안전.
   const tierMap = new Map(
@@ -296,13 +304,21 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       // 대표 공식 레포 스타 수(위성 반경): 공식 레포 중 최대 스타. 공식 없으면 0.
       // hasOfficialRepo·officialRepoStars 둘 다 allRepos 기준 — 상위 3 자르기 전 전체에서 판정(리뷰 M-1 통일).
       const officialRepoStars = allRepos.filter((r) => r.isOfficial).reduce((m, r) => Math.max(m, r.stars), 0);
-      // 혜성 점수 폴백: papers.trendingScore가 양수면 그것, 아니면 레포들의 max(trending_score) 사용.
-      // 실측: papers.trendingScore는 전부 0/null이나 paper_repos.trending_score에 188행 실데이터(max 2.02) 존재.
+      // 혜성 점수(07-17i 개정 — CWC 의존 탈피): 1순위 = GitHub 직접 측정(repo_stats.starsPerHour —
+      //   이 논문 레포들의 최대, 주간 평균 스타/시간). 부트스트랩·미커버 동안 2순위 CWC trending 폴백
+      //   (papers.trendingScore 양수 → 레포 max). 두 값 다 "스타/시간" 단위라 혜성 임계(상위 20%) 호환.
+      const ghVelocity = allRepos.reduce<number | null>((m, r) => {
+        const v = r.owner && r.name ? ghVelocityByKey.get(`${r.owner}/${r.name}`) : undefined;
+        if (v != null) return m == null ? v : Math.max(m, v);
+        return m;
+      }, null);
       const repoMaxTrending = allRepos.reduce<number | null>((m, r) => {
         if (r.trendingScore != null && r.trendingScore > 0) return m == null ? r.trendingScore : Math.max(m, r.trendingScore);
         return m;
       }, null);
-      const trendingScore = (p.trendingScore != null && p.trendingScore > 0) ? p.trendingScore : repoMaxTrending;
+      const cwcTrending = (p.trendingScore != null && p.trendingScore > 0) ? p.trendingScore : repoMaxTrending;
+      const trendingScore = ghVelocity ?? cwcTrending;
+      const trendingSource: "gh" | "cwc" | null = ghVelocity != null ? "gh" : cwcTrending != null ? "cwc" : null;
       const ma = myAreaByPaper.get(p.id) ?? MISC_AREA;
       return {
         id: p.id,
@@ -324,6 +340,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         primaryTaskSlug: primaryTaskSlugByPaper.get(p.id) ?? null,
         areaName: primaryAreaNameByPaper.get(p.id) ?? null,
         trendingScore,
+        trendingSource,
         isStub: false,
         orgs: extractOrgs(p),
         repoKeys: repos
@@ -364,6 +381,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       primaryTaskSlug: null,
       areaName: null,
       trendingScore: null,
+      trendingSource: null,
       isStub: false,
       orgs: [],
       repoKeys: [],
@@ -459,6 +477,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       primaryTaskSlug: null,
       areaName: null,
       trendingScore: null,
+      trendingSource: null,
       isStub: true,
       orgs: [],
       repoKeys: [],
@@ -506,6 +525,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       primaryTaskSlug: null,
       areaName: null,
       trendingScore: null,
+      trendingSource: null,
       isStub: true,
       orgs: [],
       repoKeys: [],

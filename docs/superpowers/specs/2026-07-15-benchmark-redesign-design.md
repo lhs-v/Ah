@@ -159,6 +159,14 @@
   papers 확장: thumbnailUrl·trendingScore·bestRank/bestMetric/benchmarkDataset·cwcFetchedAt.
 - **HF 보강(2순위)**: 모델·데이터셋 다운로드 수 — CWC 아티팩트로 부족할 때만.
 - **갱신**: 스타·트렌딩은 Claude 크론 주간 패스(기존 예약 루틴에 편입).
+- **GitHub 직접 측정(07-17i 사용자 — 혜성 채널 CWC 의존 탈피)**: 대상=공식 레포 ∪ 논문별 최다
+  스타 레포(distinct·실측 105). repo_stats 2점 롤링 창(prev→current) — starsPerHour=(Δ스타/Δ시간,
+  주간 주기면 주 평균). paper_repos는 CWC 재수확 때 전량 교체라 FK 불가 → repoKey 텍스트 키 격리.
+  혜성 원천 우선순위: **gh 측정(0도 유효 — 조용한 레포가 낡은 CWC 양수로 혜성 유지 방지) → CWC
+  폴백**(부트스트랩·미커버). trendingSource로 카드 🔥에 출처 표기(·CWC = 폴백 중).
+  레이트: 무인증 60/h — 회당 50 상한+응답 remaining<5 조기 중단(stale-first라 다음 주기 승계,
+  105개=2주기 순환). GITHUB_TOKEN(.env.local 선택) 있으면 5,000/h·전량 1회. pushedAt 동반 저장
+  ("죽은 별" 판별 예비). 부트스트랩 실측 07-17: 50개 저장·rateRemaining 6(예산 정확 소진·미초과).
 - **벤치 성적 수확(07-17c 사용자 "1등이 아니라 누구들 중 몇 위")**: `GET /evaluations/?paper_id=`
   (성적 값·모델명·데이터셋/태스크) + (dataset,task)별 `page_size=1`의 count = 리더보드 총수 →
   papers.benchEvals jsonb(BenchEval[] — total 포함, 0020). 허브 칩 "{데이터셋} #위/총N · 지표 값".

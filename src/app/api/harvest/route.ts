@@ -6,6 +6,7 @@ import {
 } from "@/ingest/semantic-scholar";
 import { syncCwcTaxonomy, seedCwcMethods, harvestCwcBatch } from "@/ingest/harvest-cwc";
 import { cwcAreasWithTasks, cwcMethodsPage, cwcPaperByArxiv, cwcEvalsByPaper, cwcLeaderboardCount } from "@/ingest/cwc";
+import { harvestGithubStats, ghFetchRepo, githubBatchLimit } from "@/ingest/github";
 
 export const dynamic = "force-dynamic";
 
@@ -33,6 +34,13 @@ export async function POST(req: NextRequest) {
     if (body?.cwc === true) {
       const limit = typeof body?.limit === "number" ? body.limit : 20;
       const report = await harvestCwcBatch(db, { paper: cwcPaperByArxiv, evalsByPaper: cwcEvalsByPaper, leaderboardCount: cwcLeaderboardCount }, limit);
+      return NextResponse.json(report);
+    }
+
+    // GitHub 직접 측정 배치(07-17i): POST {github:true, limit?} — 무인증 60/h 예산 안 기본 50.
+    if (body?.github === true) {
+      const limit = typeof body?.limit === "number" ? body.limit : githubBatchLimit();
+      const report = await harvestGithubStats(db, { fetchRepo: ghFetchRepo }, limit);
       return NextResponse.json(report);
     }
 

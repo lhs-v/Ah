@@ -802,6 +802,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       officialRepoStars: selected.hasOfficialRepo ? selected.officialRepoStars : null,
       repoKey: selected.repoKeys[0] ?? null, // 스타순 대표(공식 보유 시 사실상 공식 레포)
       trendingScore: selected.trendingScore,
+      trendingSource: selected.trendingSource,
       hasModel: selected.artifactKinds.includes("model"),
       hasDataset: selected.artifactKinds.includes("dataset"),
       hfModelUrl: selected.hfModelUrl,

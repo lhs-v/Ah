@@ -61,6 +61,19 @@ export const papers = pgTable("papers", {
   cwcSuccessors: jsonb("cwc_successors"),
 });
 
+// GitHub 직접 측정(07-17i — 혜성 채널 CWC 의존 탈피): 레포 정체(owner/name)가 키.
+//   paper_repos는 CWC 재수확 때 전량 교체되므로 FK 불가 — repoKey 텍스트 키로 격리(§6.5 ②).
+//   2점 롤링 창(prev→current)만 보관: starsPerHour = (stars−prevStars)/경과시간. 이력화는 F-후보.
+export const repoStats = pgTable("repo_stats", {
+  repoKey: text("repo_key").primaryKey(), // "owner/name"
+  stars: integer("stars").notNull(),
+  fetchedAt: timestamp("fetched_at").notNull(),
+  prevStars: integer("prev_stars"),
+  prevFetchedAt: timestamp("prev_fetched_at"),
+  starsPerHour: doublePrecision("stars_per_hour"), // prev 없으면 null(부트스트랩 중)
+  pushedAt: timestamp("pushed_at"), // 마지막 커밋 — "죽은 별" 판별 예비(F-후보)
+});
+
 export const authors = pgTable("authors", {
   id: uuid("id").primaryKey().defaultRandom(),
   // §2.2 정체성 = s2AuthorId(unique, null 허용 — S2 미매칭 저자는 name 기반 잔존).

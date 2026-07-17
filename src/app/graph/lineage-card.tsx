@@ -22,7 +22,8 @@ type Lineage = { ancestors: Item[]; descendants: Item[]; wikiSlug: string | null
 export type CardExtra = {
   officialRepoStars: number | null; // 공식 레포 스타(없으면 null)
   repoKey: string | null;       // 대표 레포 "owner/name"(스타순 1위) — 자원 줄 링크
-  trendingScore: number | null; // CWC trending(스타/시간) — 혜성 꼬리와 동일 원천
+  trendingScore: number | null; // 스타/시간 — 혜성 꼬리와 동일 원천(gh 직접 측정 우선·CWC 폴백)
+  trendingSource: "gh" | "cwc" | null; // 🔥 출처 표기(07-17i)
   hasModel: boolean;
   hasDataset: boolean;
   hfModelUrl: string | null;   // 대표 HF 모델 링크(07-17f) — 없으면 텍스트만
@@ -253,8 +254,13 @@ export function LineageCard({
                   )}
                   <span style={{ color: GOLD, marginLeft: 5 }}>★{extra.officialRepoStars >= 1000 ? `${(extra.officialRepoStars / 1000).toFixed(1)}k` : extra.officialRepoStars}</span>
                   {extra.trendingScore != null && extra.trendingScore > 0 && (
-                    <span title="CWC trending — 이 논문 구현 레포가 지금 얻는 GitHub 스타 속도(지도 혜성 꼬리와 동일 원천)" style={{ marginLeft: 5, color: "#f2994a" }}>
-                      🔥{extra.trendingScore.toFixed(1)}★/h
+                    <span
+                      title={extra.trendingSource === "gh"
+                        ? "GitHub 직접 측정(주간 평균) — 이 논문 구현 레포가 얻는 스타 속도(지도 혜성 꼬리와 동일 원천)"
+                        : "CWC trending(직접 측정 부트스트랩 중 폴백) — 구현 레포의 스타 속도"}
+                      style={{ marginLeft: 5, color: "#f2994a" }}
+                    >
+                      🔥{extra.trendingScore.toFixed(1)}★/h{extra.trendingSource === "cwc" ? " ·CWC" : ""}
                     </span>
                   )}
                 </span>

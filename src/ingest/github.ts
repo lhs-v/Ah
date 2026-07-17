@@ -1,0 +1,107 @@
+// GitHub 직접 측정(07-17i) — 혜성 채널의 CWC 의존 탈피(사용자 결정).
+//   대상 = 공식 레포 ∪ 논문별 최다 스타 레포(distinct owner/name — 실측 105개).
+//   저장 = repo_stats 2점 롤링 창: starsPerHour = (stars−prevStars)/경과시간(주간 주기면 주 평균 속도).
+//   레이트: 무인증 60/h(IP) — 회당 상한 + 응답 X-RateLimit-Remaining < 임계면 조기 중단(stale-first라
+//   다음 주기가 이어받는다). GITHUB_TOKEN(.env.local, 선택) 있으면 5,000/h — 전량 1회에 순환.
+
+import { sql as dsql, asc, eq } from "drizzle-orm";
+import { paperRepos, repoStats } from "@/db/schema";
+import type { Db } from "@/db/client";
+
+const GH_UA = "PaperWiki/0.1 (personal research library)";
+/** 남은 레이트가 이 값 미만이면 중단 — 같은 IP의 다른 용무(사용자 브라우징 등) 예산을 남긴다. */
+export const RATE_STOP_THRESHOLD = 5;
+/** 회전 최소 창(ms) — 이보다 짧은 재실행은 0-창 발산 방지를 위해 현재값만 갱신. */
+const MIN_WINDOW_MS = 3600_000;
+
+export type GhRepoInfo = { stars: number; pushedAt: string | null; rateRemaining: number | null };
+export type GithubDeps = { fetchRepo: (repoKey: string) => Promise<GhRepoInfo | null> };
+export type GithubReport = { targets: number; done: number; skipped: number; rateStopped: boolean; rateRemaining: number | null };
+
+/** GitHub REST로 레포 1개 조회. 404·오류는 null(호출부 스킵). 토큰은 선택(무인증 60/h·토큰 5,000/h). */
+export async function ghFetchRepo(repoKey: string): Promise<GhRepoInfo | null> {
+  const headers: Record<string, string> = { "User-Agent": GH_UA, Accept: "application/vnd.github+json" };
+  const token = process.env.GITHUB_TOKEN;
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let res: Response;
+  try {
+    res = await fetch(`https://api.github.com/repos/${repoKey}`, { headers });
+  } catch {
+    return null;
+  }
+  const remaining = Number(res.headers.get("x-ratelimit-remaining"));
+  if (!res.ok) return null;
+  const j = (await res.json()) as { stargazers_count?: number; pushed_at?: string | null };
+  if (typeof j.stargazers_count !== "number") return null;
+  return { stars: j.stargazers_count, pushedAt: j.pushed_at ?? null, rateRemaining: Number.isFinite(remaining) ? remaining : null };
+}
+
+type SnapshotRow = { stars: number; fetchedAt: Date; prevStars: number | null; prevFetchedAt: Date | null; starsPerHour: number | null };
+
+/** 2점 롤링 회전(순수): 기존 스냅숏 + 새 관측 → 새 행 값.
+ *  기존 없음=부트스트랩(velocity null). 창<1h=현재값만 갱신(prev·velocity 유지). 그 외=회전+속도 계산. */
+export function rotateSnapshot(existing: SnapshotRow | null, stars: number, now: Date): SnapshotRow {
+  if (!existing) {
+    return { stars, fetchedAt: now, prevStars: null, prevFetchedAt: null, starsPerHour: null };
+  }
+  const dtMs = now.getTime() - existing.fetchedAt.getTime();
+  if (dtMs < MIN_WINDOW_MS) {
+    return { ...existing, stars, fetchedAt: existing.fetchedAt }; // 현재 스타만 갱신·창 유지
+  }
+  const perHour = (stars - existing.stars) / (dtMs / 3600_000);
+  return { stars, fetchedAt: now, prevStars: existing.stars, prevFetchedAt: existing.fetchedAt, starsPerHour: perHour };
+}
+
+/** 측정 대상 repoKey 목록: 공식 레포 ∪ 논문별 최다 스타 레포(distinct). */
+export async function githubTargets(db: Db): Promise<string[]> {
+  const rows = await db
+    .select({ paperId: paperRepos.paperId, owner: paperRepos.owner, name: paperRepos.name, stars: paperRepos.stars, isOfficial: paperRepos.isOfficial })
+    .from(paperRepos);
+  const keys = new Set<string>();
+  const topByPaper = new Map<string, { key: string; stars: number }>();
+  for (const r of rows) {
+    if (!r.owner || !r.name) continue;
+    const key = `${r.owner}/${r.name}`;
+    if (r.isOfficial) keys.add(key);
+    const cur = topByPaper.get(r.paperId);
+    if (!cur || (r.stars ?? 0) > cur.stars) topByPaper.set(r.paperId, { key, stars: r.stars ?? 0 });
+  }
+  for (const t of topByPaper.values()) keys.add(t.key);
+  return [...keys];
+}
+
+/** 배치 수확: stale-first(repo_stats 미보유 → 오래된 순)로 limit개. 레이트 임계 미만이면 조기 중단. */
+export async function harvestGithubStats(db: Db, deps: GithubDeps, limit: number): Promise<GithubReport> {
+  const targets = await githubTargets(db);
+  const statRows = await db.select().from(repoStats).orderBy(asc(repoStats.fetchedAt));
+  const fetchedAtOf = new Map(statRows.map((r) => [r.repoKey, r.fetchedAt.getTime()] as const));
+  const ordered = [...targets].sort((a, b) => (fetchedAtOf.get(a) ?? -Infinity) - (fetchedAtOf.get(b) ?? -Infinity));
+
+  const report: GithubReport = { targets: targets.length, done: 0, skipped: 0, rateStopped: false, rateRemaining: null };
+  for (const key of ordered.slice(0, Math.max(0, limit))) {
+    const info = await deps.fetchRepo(key);
+    if (!info) { report.skipped++; continue; }
+    report.rateRemaining = info.rateRemaining;
+    const [existing] = await db.select().from(repoStats).where(eq(repoStats.repoKey, key));
+    const next = rotateSnapshot(existing ?? null, info.stars, new Date());
+    await db
+      .insert(repoStats)
+      .values({ repoKey: key, ...next, pushedAt: info.pushedAt ? new Date(info.pushedAt) : null })
+      .onConflictDoUpdate({
+        target: repoStats.repoKey,
+        set: { ...next, pushedAt: info.pushedAt ? new Date(info.pushedAt) : null },
+      });
+    report.done++;
+    if (info.rateRemaining != null && info.rateRemaining < RATE_STOP_THRESHOLD) {
+      report.rateStopped = true;
+      break;
+    }
+  }
+  // 잔여 대상 수 로그용 — 리포트의 targets−(기존 최신 포함 처리분)으로 호출부가 판단.
+  return report;
+}
+
+/** weekly·수동 배치용 회당 상한: 토큰 있으면 전량(대상 105 규모), 없으면 무인증 60/h 예산 안에서 50. */
+export function githubBatchLimit(): number {
+  return process.env.GITHUB_TOKEN ? 500 : 50;
+}

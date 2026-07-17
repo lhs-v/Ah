@@ -16,6 +16,8 @@ export const weeklyRunning = {
 
 export type WeeklySteps = {
   cwc: () => Promise<unknown>;
+  /** GitHub 직접 측정(07-17i) — 혜성 채널 스타 속도. 무인증이면 회당 50(60/h 예산), 토큰이면 전량. */
+  github: () => Promise<unknown>;
   s2: () => Promise<unknown>;
   authors: () => Promise<unknown>;
   rebuild: () => Promise<unknown>;
@@ -41,6 +43,7 @@ export async function weeklyHandler(steps: WeeklySteps): Promise<WeeklyResult> {
     const result: Record<string, unknown> = {};
 
     try { result.cwc = await steps.cwc(); } catch (e) { result.cwc = { error: String(e instanceof Error ? e.message : e).slice(0, 300) }; }
+    try { result.github = await steps.github(); } catch (e) { result.github = { error: String(e instanceof Error ? e.message : e).slice(0, 300) }; }
     try { result.s2 = await steps.s2(); } catch (e) { result.s2 = { error: String(e instanceof Error ? e.message : e).slice(0, 300) }; }
     try { result.authors = { updated: await steps.authors() }; } catch (e) { result.authors = { error: String(e instanceof Error ? e.message : e).slice(0, 300) }; }
     try { result.rebuild = await steps.rebuild(); } catch (e) { result.rebuild = { error: String(e instanceof Error ? e.message : e).slice(0, 300) }; }

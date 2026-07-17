@@ -4,6 +4,7 @@ import { harvestBatch, harvestTopAuthors } from "@/ingest/harvest";
 import { s2ById, s2References, s2CitationContexts, s2AuthorDetails } from "@/ingest/semantic-scholar";
 import { harvestCwcBatch } from "@/ingest/harvest-cwc";
 import { cwcPaperByArxiv, cwcEvalsByPaper, cwcLeaderboardCount } from "@/ingest/cwc";
+import { harvestGithubStats, ghFetchRepo, githubBatchLimit } from "@/ingest/github";
 import { buildCitationsForCorpus } from "@/citations/build";
 import { rebuildAllEdges } from "@/graph/edges";
 import { judgeBatch } from "@/citations/llm-judge";
@@ -25,6 +26,7 @@ export const maxDuration = 300;
 export async function POST() {
   const result = await weeklyHandler({
     cwc: () => harvestCwcBatch(db, { paper: cwcPaperByArxiv, evalsByPaper: cwcEvalsByPaper, leaderboardCount: cwcLeaderboardCount }, 30),
+    github: () => harvestGithubStats(db, { fetchRepo: ghFetchRepo }, githubBatchLimit()),
     s2: () => harvestBatch(db, { paper: s2ById, references: s2References, reception: s2CitationContexts, paceMs: 1100 }, 10),
     authors: () => harvestTopAuthors(db, s2AuthorDetails, 1100),
     rebuild: async () => {
