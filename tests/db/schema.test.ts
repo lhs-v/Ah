@@ -32,11 +32,10 @@ describe("plan D-2a schema", () => {
     const [p] = await db.insert(papers).values({
       citationCount: 120000, influentialCitationCount: 9000, referenceCount: 40,
       fieldsOfStudy: ["Computer Science"], tldr: "요약", doi: "10.1/x",
-      openAccessPdfUrl: "https://x/pdf", citationYears: { 2018: 100, 2019: 900 },
+      openAccessPdfUrl: "https://x/pdf",
       s2FetchedAt: new Date(),
     }).returning();
     expect(p.citationCount).toBe(120000);
-    expect(p.citationYears).toEqual({ 2018: 100, 2019: 900 });
     const [r] = await db.insert(paperReferences).values({
       paperId: p.id, citedS2Id: "abc", citedTitle: "Layer Normalization", citedYear: 2016,
       citedAuthors: ["J. Ba", "J. Kiros", "G. Hinton"], citedCitationCount: 30000,

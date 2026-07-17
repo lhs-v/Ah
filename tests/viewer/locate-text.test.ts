@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { locateSentence, normalizeWithMap, type LocateMap } from "@/viewer/locate-text";
+import { locateSentence, locateSentences, normalizeWithMap, type LocateMap } from "@/viewer/locate-text";
 
 describe("normalizeWithMap", () => {
   it("구두점을 공백으로 축약하고 원문 오프셋 매핑을 유지한다", () => {
@@ -52,5 +52,31 @@ describe("locateSentence", () => {
     const sentence = "The Transformer relies entirely on self-attention mechanisms as the authors note.";
     const hit = locateSentence(sentence, pages);
     expect(hit?.page).toBe(3);
+  });
+});
+
+describe("locateSentences — 세상의 밑줄 점프 리스트 (07-17)", () => {
+  const pages: LocateMap[] = [
+    { page: 1, lower: "abstract. attention mechanisms have become an integral part of sequence modeling tasks." },
+    { page: 4, lower: "we train the base models using adam optimizer with a custom learning rate schedule over training steps." },
+  ];
+
+  it("배치된 문장만 위치와 함께, 페이지→오프셋 순으로 정렬해 반환한다", () => {
+    const sentences = [
+      "The authors train the base models using Adam optimizer with a custom learning rate schedule.", // p4
+      "This work has no overlap with the corpus body whatsoever in any phrasing.",                    // 미배치
+      "Attention mechanisms have become an integral part of sequence modeling in recent years.",     // p1
+    ];
+    const { located, missed } = locateSentences(sentences, pages);
+    expect(located.map((e) => e.page)).toEqual([1, 4]); // 페이지 오름차순
+    expect(located.map((e) => e.idx)).toEqual([2, 0]);  // 원래 문장 인덱스 보존
+    expect(located[0].sentence).toContain("Attention mechanisms");
+    expect(missed).toBe(1);
+  });
+
+  it("빈 입력은 빈 결과", () => {
+    const { located, missed } = locateSentences([], pages);
+    expect(located).toEqual([]);
+    expect(missed).toBe(0);
   });
 });

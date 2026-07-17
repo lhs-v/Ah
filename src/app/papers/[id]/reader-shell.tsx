@@ -28,7 +28,7 @@ import AnnotationLayer, {
 } from "./annotation-layer";
 import CollapsibleViewer, { VIEWER_COLLAPSED_KEY } from "./collapsible-viewer";
 import ReaderRails from "./reader-rails";
-import { WorldUnderlineLayer } from "./world-underline-layer";
+import { WorldUnderlineLayer, WorldUnderlinePanel } from "./world-underline-layer";
 import { saveProgress } from "@/viewer/reading-store";
 
 // PDF 다크 필터 산식(참조 comfort.js .theme-dark 캔버스 필터) — 흰 배경 반전 + 색상 회전으로
@@ -523,6 +523,16 @@ function ReaderShell({
             registerPageRendered={registerPageRendered}
             sentences={worldSentences}
             enabled={worldUnderline}
+          />
+        )}
+        {/* 점프 리스트(07-17 사용자 "어디 그어졌는지 찾기 힘듦"): 토글 on이면 배치된 세상 문장 목록 —
+            클릭 = 그 위치로 스크롤. 닫기 = 토글 off(밑줄과 리스트는 한 상태·한 토글). */}
+        {api && worldSentences.length > 0 && (
+          <WorldUnderlinePanel
+            api={api}
+            sentences={worldSentences}
+            enabled={worldUnderline}
+            onClose={toggleWorldUnderline}
           />
         )}
         {api && readerLike && (

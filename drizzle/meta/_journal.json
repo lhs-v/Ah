@@ -134,6 +134,13 @@
       "when": 1784125332132,
       "tag": "0018_first_otto_octavius",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1784270308506,
+      "tag": "0019_drop-citation-years",
+      "breakpoints": true
     }
   ]
 }

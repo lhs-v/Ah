@@ -89,7 +89,7 @@ describe("harvestPaper — 씨앗 논문 전량 재수확 (§2.5)", () => {
     expect(got.influentialCitationCount).toBe(9000);
     expect(got.referenceCount).toBe(40);
     expect(got.tldr).toBe("트랜스포머 한줄");
-    expect(got.citationYears).toBeNull(); // 연도 수집은 07-14 제외 — 수확이 건드리지 않는다
+    // (구 citationYears 검증은 컬럼 철거(07-17)와 함께 제거 — 연도 수집은 07-14부터 안 한다)
     expect(got.s2FetchedAt).toBeInstanceOf(Date);
     expect(got.venue).toBe("NeurIPS"); // meta.venue 채택
 

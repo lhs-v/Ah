@@ -6,7 +6,6 @@ import { papers, paperAuthors, authors, ingestJobs } from "@/db/schema";
 import { listHighlights, listAnswersByPaper, type HighlightColor } from "@/highlights/service";
 import { paperReferencesView } from "@/citations/references-view";
 import RetryButton from "../../retry-button";
-import { CitationSparkline } from "./citation-sparkline";
 import { ReferencesTab } from "./references-tab";
 import { RelationsTab } from "./relations-tab";
 import { loadRelations } from "@/citations/relations-view";
@@ -112,13 +111,11 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     model: a.model,
   }));
 
-  // 계량 스트립·수용 곡선 노출 여부(개요 헤더에서 판단).
+  // 계량 스트립 노출 여부(개요 헤더에서 판단). (수용 곡선·citationYears는 07-17 철거.)
   const hasMetrics =
     paper.citationCount != null ||
     paper.influentialCitationCount != null ||
-    paper.referenceCount != null ||
-    (paper.citationYears != null && Object.keys(paper.citationYears).length > 0);
-  const hasCitationYears = paper.citationYears != null && Object.keys(paper.citationYears).length > 0;
+    paper.referenceCount != null;
 
   return (
     // 히어로 제거(사용자 피드백): 분할 워크스페이스가 페이지의 전부. 제목·저자·계량은 개요 탭 상단
@@ -212,7 +209,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                     </div>
                   )}
 
-                  {/* 계량 스트립 + 수용 곡선(스트립 우측 flex) */}
+                  {/* 계량 스트립 (구 수용 곡선은 07-17 철거 — 연도 수집이 07-14 제외되며 레거시 잔재만 남았었다) */}
                   {hasMetrics && (
                     <div style={{ display: "flex", alignItems: "flex-end", gap: 20, marginTop: 12 }}>
                       <MetricStrip
@@ -220,11 +217,6 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                         influentialCitationCount={paper.influentialCitationCount}
                         referenceCount={paper.referenceCount}
                       />
-                      {hasCitationYears && (
-                        <span style={{ display: "inline-block" }}>
-                          <CitationSparkline years={paper.citationYears!} />
-                        </span>
-                      )}
                     </div>
                   )}
 
@@ -245,7 +237,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                 </div>
               }
               overview={
-                // 개요 탭: 초록 → 자원 블록(저장소·HF·벤치) → 연도별 인용 유입(수용 곡선). 헤더는 위로 승격됨.
+                // 개요 탭: 초록 → 자원 블록(저장소·HF·벤치). 헤더는 위로 승격됨.
                 <div>
                   {paper.abstract ? (
                     <p style={{ fontSize: 15, lineHeight: 1.6, color: "var(--text)", margin: 0, maxWidth: 760 }}>
@@ -264,14 +256,6 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                         : null
                     }
                   />
-                  {hasCitationYears && (
-                    <div style={{ marginTop: 20 }}>
-                      <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 4 }}>연도별 인용 유입</div>
-                      <div style={{ transform: "scale(1.6)", transformOrigin: "left top" }}>
-                        <CitationSparkline years={paper.citationYears!} />
-                      </div>
-                    </div>
-                  )}
                 </div>
               }
               relations={<RelationsTab paperId={id} relations={relations} />}

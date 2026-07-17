@@ -22,7 +22,7 @@ const RECEPTION_LIMIT = 30;
 
 /** 한 논문의 S2 전량 재수확(§2.5) — 멱등(전량 교체·덮어쓰기).
  * 피인용 연도 히스토그램은 07-14 제외(사용자) — 대형 논문에서 요청의 3/4를 차지하던
- * 페이지네이션 제거로 편당 3요청 고정. citationYears 컬럼·스파크라인은 기존 데이터용 잔존. */
+ * 페이지네이션 제거로 편당 3요청 고정. (citationYears 컬럼·스파크라인은 07-17 완전 철거.) */
 export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): Promise<void> {
   // S2 1rps — 논문 사이(paceMs)만으로는 내부 3연쇄가 순간 3rps(리뷰 Important)
   const pace = () => deps.paceMs ? new Promise<void>((r) => setTimeout(r, deps.paceMs)) : Promise.resolve();

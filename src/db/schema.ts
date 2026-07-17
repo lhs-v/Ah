@@ -35,8 +35,7 @@ export const papers = pgTable("papers", {
   tldr: text("tldr"),
   doi: text("doi"),
   openAccessPdfUrl: text("open_access_pdf_url"),
-  // 수용 곡선 {연도: 인용 유입수} — 대형 논문은 상위 1만 표본(§2.4)
-  citationYears: jsonb("citation_years").$type<Record<string, number>>(),
+  // (구 citationYears 수용 곡선은 07-17 철거 — 연도 수집이 S2 부하로 07-14 제외된 뒤 레거시 잔재였다. 0019에서 컬럼 drop.)
   s2FetchedAt: timestamp("s2_fetched_at"),
   // ── 지도 멤버십(F-1 §6.6) — 온보딩·셸빙 ──
   //   pending_entry=수집됐으나 미입장(지도 미표시·도착 라운지 체크리스트 대상) / active=지도 표시 실물

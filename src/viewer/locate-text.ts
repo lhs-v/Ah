@@ -60,6 +60,26 @@ export function locateSentence(sentence: string, maps: LocateMap[]): LocateHit |
   return null;
 }
 
+/** 세상 문장 배치 목록(07-17, 점프 리스트) — 각 문장을 국소화해 배치된 것만
+ *  페이지→오프셋 순으로 반환. idx=원래 문장 인덱스(호출부가 원문 대조·중복 제거에 사용).
+ *  missed=미배치 수(리스트 하단 "생략 K" 고지용). 레이어(밑줄)와 같은 locateSentence를 쓰므로
+ *  리스트에 있는 문장 = 밑줄이 실제로 그어진 문장(불일치 없음). */
+export type LocatedSentence = { idx: number; sentence: string; page: number; start: number; end: number };
+export function locateSentences(
+  sentences: string[],
+  maps: LocateMap[],
+): { located: LocatedSentence[]; missed: number } {
+  const located: LocatedSentence[] = [];
+  let missed = 0;
+  sentences.forEach((sentence, idx) => {
+    const hit = locateSentence(sentence, maps);
+    if (hit) located.push({ idx, sentence, ...hit });
+    else missed++;
+  });
+  located.sort((a, b) => a.page - b.page || a.start - b.start);
+  return { located, missed };
+}
+
 /** 원문 소문자 문자열을 정규화(구두점→공백·공백 축약)하되, 정규화 문자열의 각 문자가 원문 어느 오프셋에서
  *  왔는지 매핑 배열을 함께 반환. 이 매핑으로 정규화 매치 인덱스를 원문 오프셋(rectsForRange 입력)으로 되돌린다. */
 export function normalizeWithMap(lower: string): { norm: string; map: number[] } {
