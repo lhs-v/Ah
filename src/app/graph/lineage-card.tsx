@@ -21,8 +21,10 @@ type Lineage = { ancestors: Item[]; descendants: Item[]; wikiSlug: string | null
 /** L2 카드 확장 데이터 — 부모(graph3-client)가 G2Node에서 계산해 주입. 카드는 표시만(자체 fetch 금지). */
 export type CardExtra = {
   officialRepoStars: number | null; // 공식 레포 스타(없으면 null)
+  repoKey: string | null;       // 대표 레포 "owner/name"(스타순 1위) — 자원 줄 링크
+  trendingScore: number | null; // CWC trending(스타/시간) — 혜성 꼬리와 동일 원천
   hasModel: boolean;
-  modelCount: number;
+  hasDataset: boolean;
   degree: number;               // 서재 내 직계 인용 연결 수
   reception: number;            // 피인용 문맥 표본 수(S2 수집분, ≤30)
   citationCount: number | null; // S2 피인용수(미수확 null)
@@ -30,6 +32,12 @@ export type CardExtra = {
   taskLabel: string | null;     // primaryTaskSlug 프리티(헤더 부제) — 없으면 생략
   areaName: string | null;      // 내 Area 표시명(색 스트립 레이블)
 };
+
+// 위성 색과 1:1(§1.7 Task 8 — 지도 위 점의 범례를 카드가 겸한다): 레포=회청·모델=주황·데이터셋=녹.
+const SAT = { repo: "#cbd2ea", model: "#f2994a", dataset: "#5ecb8a" } as const;
+const satDot = (c: string) => (
+  <span aria-hidden style={{ display: "inline-block", width: 7, height: 7, borderRadius: "50%", background: c, marginRight: 4, verticalAlign: "1px" }} />
+);
 
 const GOLD = "var(--accent-gold)";
 const TEAL = "var(--accent-teal)";
@@ -95,10 +103,11 @@ function RelationRow({ it, color, dir, onHover }: { it: Item; color: string; dir
   );
 }
 
-/** 방향 섹션 — Cites(금)·Cited by(청록) 공용. load 행만(명목은 아래 별도 섹션). Top5 + 펼치기. */
+/** 방향 섹션 — Cites(금)·Cited by(청록) 공용. load 행만(명목은 아래 별도 섹션). Top5 + 펼치기.
+ *  caption(07-17e 사용자 "같은 단어면 헷갈림"): 섹션 단위로 신호의 주체·Mentions의 본문 기준을 한 줄 고정. */
 function DirectionSection({
-  en, ko, color, items, dir, onHover,
-}: { en: string; ko: string; color: string; items: Item[]; dir: "cites" | "citedBy"; onHover?: (id: string | null) => void }) {
+  en, ko, caption, color, items, dir, onHover,
+}: { en: string; ko: string; caption: string; color: string; items: Item[]; dir: "cites" | "citedBy"; onHover?: (id: string | null) => void }) {
   const [all, setAll] = useState(false);
   const shown = all ? items : items.slice(0, 5);
   return (
@@ -108,6 +117,9 @@ function DirectionSection({
         <span style={{ color: "var(--muted)", fontSize: 11 }}>{ko}</span>
         <span style={{ color, fontSize: 12, marginLeft: "auto" }}>{items.length}</span>
       </div>
+      {items.length > 0 && (
+        <div style={{ color: "var(--muted)", fontSize: 10, opacity: 0.75, margin: "1px 0 2px" }}>{caption}</div>
+      )}
       {items.length === 0 ? (
         <div style={{ color: "var(--muted)", fontSize: 11, opacity: 0.6, padding: "4px 0" }}>서재 안에 없음</div>
       ) : (
@@ -218,11 +230,33 @@ export function LineageCard({
           </div>
           <div style={{ color: "var(--muted)" }}>
             서재 연결 {extra.degree} · 피인용 문맥 {extra.reception}
-            {extra.officialRepoStars != null && (
-              <span style={{ marginLeft: 10, color: GOLD }}>코드 ★{extra.officialRepoStars >= 1000 ? `${(extra.officialRepoStars / 1000).toFixed(1)}k` : extra.officialRepoStars}</span>
-            )}
-            {extra.hasModel && <span style={{ marginLeft: 8, color: "#f2994a" }}>모델 {extra.modelCount || "○"}</span>}
           </div>
+          {/* 자원 줄(07-17e "위성에 의미 있는 정보를") = 지도 위성 점의 범례를 겸한다(색 1:1).
+              공식 레포명(외부 링크)·★스타·🔥trending(혜성과 동일 원천, 스타/시간)·HF 모델/데이터셋. */}
+          {(extra.officialRepoStars != null || extra.hasModel || extra.hasDataset) && (
+            <div style={{ color: "var(--muted)", display: "flex", flexWrap: "wrap", gap: 10, alignItems: "baseline" }}>
+              {extra.officialRepoStars != null && (
+                <span>
+                  {satDot(SAT.repo)}
+                  {extra.repoKey ? (
+                    <a href={`https://github.com/${extra.repoKey}`} target="_blank" rel="noopener noreferrer" style={{ color: "var(--link)", textDecoration: "none" }}>
+                      {extra.repoKey}
+                    </a>
+                  ) : (
+                    <span>공식 코드</span>
+                  )}
+                  <span style={{ color: GOLD, marginLeft: 5 }}>★{extra.officialRepoStars >= 1000 ? `${(extra.officialRepoStars / 1000).toFixed(1)}k` : extra.officialRepoStars}</span>
+                  {extra.trendingScore != null && extra.trendingScore > 0 && (
+                    <span title="CWC trending — 이 논문 구현 레포가 지금 얻는 GitHub 스타 속도(지도 혜성 꼬리와 동일 원천)" style={{ marginLeft: 5, color: "#f2994a" }}>
+                      🔥{extra.trendingScore.toFixed(1)}★/h
+                    </span>
+                  )}
+                </span>
+              )}
+              {extra.hasModel && <span title="HuggingFace 모델 공개(지도 주황 위성)">{satDot(SAT.model)}HF 모델</span>}
+              {extra.hasDataset && <span title="HuggingFace 데이터셋 공개(지도 녹색 위성)">{satDot(SAT.dataset)}HF 데이터셋</span>}
+            </div>
+          )}
         </div>
       )}
 
@@ -233,8 +267,14 @@ export function LineageCard({
         <p style={{ opacity: 0.5, fontSize: 13 }}>불러오는 중…</p>
       ) : (
         <div style={{ borderTop: "1px solid var(--border)", marginTop: 10 }}>
-          <DirectionSection en="→ Cites" ko="이 논문이 인용" color={GOLD} items={loadAnc} dir="cites" onHover={onHoverItem} />
-          <DirectionSection en="← Cited by" ko="이 논문을 인용" color={TEAL} items={loadDesc} dir="citedBy" onHover={onHoverItem} />
+          <DirectionSection
+            en="→ Cites" ko="이 논문이 인용" color={GOLD} items={loadAnc} dir="cites" onHover={onHoverItem}
+            caption="신호 = 이 논문이 아래 논문을 어떻게 썼나 · Mentions = 이 논문 본문 언급 수"
+          />
+          <DirectionSection
+            en="← Cited by" ko="이 논문을 인용" color={TEAL} items={loadDesc} dir="citedBy" onHover={onHoverItem}
+            caption="신호 = 아래 논문이 이 논문을 어떻게 썼나 · Mentions = 그쪽 본문 언급 수"
+          />
 
           {/* ── ④ 명목(nominal) — 계승·의례적 인용. 하중과 분리(기본 접힘, 사용자 07-17). ── */}
           {nominal.length > 0 && (

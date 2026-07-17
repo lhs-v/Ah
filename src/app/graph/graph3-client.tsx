@@ -794,15 +794,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   //    intentProfile·generationDepth stats는 통계 패널 몫으로 남는다.)
   const cardExtra = useMemo(() => {
     if (!selected) return null;
-    const modelCount = selected.artifactKinds.filter((k) => k === "model").length; // 종류 집계라 0/1
     // 태스크 라벨: primaryTaskSlug 프리티(image-classification → Image Classification). 없으면 null.
     const taskLabel = selected.primaryTaskSlug
       ? selected.primaryTaskSlug.replace(/[-_]+/g, " ").trim().replace(/\b\w/g, (c) => c.toUpperCase())
       : null;
     return {
       officialRepoStars: selected.hasOfficialRepo ? selected.officialRepoStars : null,
+      repoKey: selected.repoKeys[0] ?? null, // 스타순 대표(공식 보유 시 사실상 공식 레포)
+      trendingScore: selected.trendingScore,
       hasModel: selected.artifactKinds.includes("model"),
-      modelCount,
+      hasDataset: selected.artifactKinds.includes("dataset"),
       degree: selected.degree,
       reception: selected.reception,
       citationCount: selected.citationCount,
@@ -1836,14 +1837,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             const progress = reducedMotion ? 1 : Math.max(0, Math.min(1, (firePhaseRef.current - start) / GEN_DUR));
             if (progress <= 0) return; // 악장 창 이전엔 미표시(기존 `g<=0 return` 시멘틱 보존)
             const alphaScale = genDecay(gen); // §4 세대 감쇠: 먼 세대 잉크 여운
-            // 흐름 대시: 조상 구심(−)·후손 원심(+). reduced-motion이면 대시 없음(대시 부호는 기하 스왑과 무관하게 role 기준 유지).
-            const flowPhase = reducedMotion ? null : (kind === "anc" ? -1 : 1) * (((performance.now() / 1000) * 8) % 12);
+            // 잉크 방향 통일(07-17e 사용자): 점화 잉크도 상시 잉크와 같은 인용 문법 — 항상
+            //   인용자→피인용자(신→구·바깥→안 "과거로의 낙하"). 금(Cites)=나→조상("내가 그들을 인용"),
+            //   청(Cited by)=후손→나("그들이 나를 인용" — 카드 '← Cited by' 화살표와 일치, 사방에서
+            //   나에게 꽂히는 인용). 구 I-2 desc 스왑(나→후손 원심)은 인용 방향의 역전이라 폐지.
+            //   두 역할 다 바깥→안 진행이라 흐름 대시도 구심(−) 단일 부호.
+            const flowPhase = reducedMotion ? null : -(((performance.now() / 1000) * 8) % 12);
             // 색온 분리(Task 6 §1.4): role=kind → paintSpiralEdge가 상류 gold·하류 teal 적용.
-            // I-2 파급 방향(스펙 §1.4 "파급=청록이 바깥으로"): desc는 s/t 스왑해 밝은 머리(cited=upto1)가 후손=바깥을 향하게 한다.
-            //   desc 링크 원본은 source=후손(신·바깥·큰 r)·target=선택/선대(구·안). 스왑 시 s=선택(안)·t=후손(밖) → 밝은 머리가 원심(바깥).
-            //   anc(금)는 현행 유지 — 밝은 머리가 선대=안쪽("뿌리로 거슬러가는 빛"). 구 desc 스왑 문법 복원.
-            if (kind === "desc") paintSpiralEdge(ctx, t, s, globalScale, { grade, role: kind, progress, dashPhase: flowPhase, alphaScale });
-            else paintSpiralEdge(ctx, s, t, globalScale, { grade, role: kind, progress, dashPhase: flowPhase, alphaScale });
+            paintSpiralEdge(ctx, s, t, globalScale, { grade, role: kind, progress, dashPhase: flowPhase, alphaScale });
             return;
           }
           // 비점화(또는 점화 중 비계보) 간선: 줌별 LOD(§1.3). L0=번들(pre-frame 배치)·L1=grade≥2 얇은 실선·L2=개별 나선.
