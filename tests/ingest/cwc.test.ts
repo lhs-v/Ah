@@ -98,6 +98,19 @@ describe("toCwcArtifacts — hf_models/hf_datasets/hf_spaces (07-15 실측 키)"
     expect(arts[2]).toMatchObject({ kind: "dataset", hfId: "org/ds-c" });
     expect(arts[0].url).toBe("https://huggingface.co/org/model-a");
   });
+  it("완전한 URL 문자열 항목은 그대로 url로 쓰고 hfId만 추출한다(07-17 이중 접두 404 실사고)", () => {
+    // CWC 실응답: hf_models가 전체 URL 문자열 — 구 매퍼가 ID 취급해 접두를 또 붙여
+    // huggingface.co/https://huggingface.co/... 404를 만들었다.
+    const arts = toCwcArtifacts({
+      hf_models: ["https://huggingface.co/openai/whisper-large-v3"],
+      hf_datasets: ["https://huggingface.co/datasets/mozilla-foundation/common_voice_11_0"],
+      hf_spaces: [],
+    });
+    expect(arts[0].url).toBe("https://huggingface.co/openai/whisper-large-v3");
+    expect(arts[0].hfId).toBe("openai/whisper-large-v3");
+    expect(arts[1].url).toBe("https://huggingface.co/datasets/mozilla-foundation/common_voice_11_0");
+    expect(arts[1].hfId).toBe("mozilla-foundation/common_voice_11_0");
+  });
   it("Attention 픽스처(빈 배열)는 빈 결과", () => {
     expect(toCwcArtifacts(fx("paper-attention.json"))).toEqual([]);
   });

@@ -43,17 +43,24 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : n
  * 항목이 문자열이든 객체든 수용. */
 export function toCwcArtifacts(raw: any): CwcArtifact[] {
   const out: CwcArtifact[] = [];
+  const prefix = (kind: string) => (kind === "dataset" ? "datasets/" : kind === "space" ? "spaces/" : "");
   const push = (xs: unknown, kind: string) => {
     if (!Array.isArray(xs)) return;
     for (const a of xs) {
-      const hfId =
-        typeof a === "string" ? a : (a?.id ?? a?.hf_id ?? a?.name ?? a?.repo_id ?? null);
-      const url =
-        typeof a === "object" && a !== null && a?.url
-          ? a.url
-          : hfId
-            ? `https://huggingface.co/${kind === "dataset" ? "datasets/" : kind === "space" ? "spaces/" : ""}${hfId}`
-            : null;
+      // 실측(07-17): 문자열 항목이 대개 완전한 URL — ID 취급해 접두를 또 붙이면 이중 접두 404(실사고).
+      const val: unknown =
+        typeof a === "string" ? a : (a?.url ?? a?.hf_id ?? a?.repo_id ?? a?.name ?? a?.id ?? null);
+      let hfId: string | null = null;
+      let url: string | null = null;
+      if (typeof val === "string" && /^https?:\/\//.test(val)) {
+        url = val;
+        // HF URL이면 id 추출(datasets/·spaces/ 접두 제거), 타 도메인이면 id 없음(url만).
+        const stripped = val.replace(/^https?:\/\/huggingface\.co\//, "");
+        hfId = stripped !== val ? stripped.replace(/^(datasets|spaces)\//, "") || null : null;
+      } else if (val != null) {
+        hfId = String(val);
+        url = `https://huggingface.co/${prefix(kind)}${hfId}`;
+      }
       out.push({ kind, hfId, url, raw: a });
     }
   };

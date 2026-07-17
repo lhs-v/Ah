@@ -1842,8 +1842,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             // 잉크 = 지식의 흐름(07-17f 사용자 확정): 방향은 인용 화살표가 아니라 영향의 전달 —
             //   항상 피인용(구·원천)→인용(신·수용), 즉 시간 순방향. 금(Cites)=조상→나(그들의 것이
             //   나에게 모여든다), 청(Cited by)=나→후손(내 것이 그들에게 나아간다). 두 역할 다
-            //   안→밖 진행이라 흐름 대시는 원심(+) 단일 부호. 간선 원본이 citing→cited라 항상 (t,s) 스왑.
-            const flowPhase = reducedMotion ? null : (((performance.now() / 1000) * 8) % 12);
+            //   tail→head(원천→수용)로 흘러야 하므로 대시 위상은 음수 증가 — 캔버스 lineDashOffset은
+            //   증가 시 대시가 경로 역방향으로 밀린다(MDN marching ants가 음수를 쓰는 이유·07-17 사용자
+            //   "반대로 보임" 정정). 간선 원본이 citing→cited라 항상 (t,s) 스왑.
+            const flowPhase = reducedMotion ? null : -(((performance.now() / 1000) * 8) % 12);
             // 색온 분리(Task 6 §1.4): role=kind → paintSpiralEdge가 상류 gold·하류 teal 적용.
             paintSpiralEdge(ctx, t, s, globalScale, { grade, role: kind, progress, dashPhase: flowPhase, alphaScale });
             return;

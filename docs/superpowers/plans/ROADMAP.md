@@ -61,7 +61,11 @@
   원심 대시 — e의 인용-화살표 해석은 오독, f에서 사용자 확정) ② 카드 방향 캡션(섹션별 "신호 주체·
   Mentions 본문 기준" 한 줄) ③ 카드 자원 줄 = 위성 범례 겸용(색점 1:1·대표 레포 링크·★스타·
   🔥trending ★/h) + **HF 모델/데이터셋도 링크**(G2Node에 hfModelUrl/hfDatasetUrl — 대표 아티팩트 URL).
-- **테스트 717 · tsc 클린.**
+- **07-17g 실측 정정 2건**: ① 잉크 대시 부호 — lineDashOffset은 증가 시 경로 역방향이라 양수 증가가
+  "반대로 보임"의 원인(사용자 실측) → 음수 증가로 tail→head(원천→수용) 정합 ② **HF 링크 404 실사고**:
+  CWC hf_models가 완전한 URL 문자열인데 매퍼가 ID 취급해 이중 접두(huggingface.co/https://…) —
+  toCwcArtifacts URL 판별 수리(+테스트)·아티팩트 보유 11편 재수확(이중 접두 잔존 0 확인).
+- **테스트 718 · tsc 클린.**
 - **SSR 6경로 200 확인(07-15)**: /·/library·/graph·/inbox·/tasks·/concepts 전량 OK.
 - **needsLlm(citations pending) 잔여: 30건** (주간 20씩 소진 목표, 0→30 실측 07-15).
 - **인박스 현황(SQL 실측 07-15)**:
