@@ -54,6 +54,9 @@ export const papers = pgTable("papers", {
   // §1.9 보강 3필드 — CWC 원문 jsonb 보존
   organizations: jsonb("organizations"),
   leaderboardRanks: jsonb("leaderboard_ranks"),
+  // 07-17: /evaluations 수확 스냅숏(BenchEval[] — 데이터셋별 순위·값·총 참가 수 total 포함).
+  //   "어디서 누구들 중 몇 위"의 원천. leaderboardRanks(paper payload 원문)와 별도 소스라 별도 컬럼(§6.5 ②).
+  benchEvals: jsonb("bench_evals"),
   cwcPredecessors: jsonb("cwc_predecessors"),
   cwcSuccessors: jsonb("cwc_successors"),
 });

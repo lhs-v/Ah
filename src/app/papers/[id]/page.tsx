@@ -10,10 +10,12 @@ import { ReferencesTab } from "./references-tab";
 import { RelationsTab } from "./relations-tab";
 import { loadRelations } from "@/citations/relations-view";
 import { loadPaperHubData } from "./paper-hub-data";
-import { ensureCrossFor, crossHitsByHighlight, receptionTexts, type CrossHit } from "@/insights/cross-attention";
+import { ensureCrossFor, crossHitsByHighlight, type CrossHit } from "@/insights/cross-attention";
+import { loadCitedBy } from "@/citations/reception-view";
+import { CitedByTab } from "./cited-by-tab";
 import { HubThumbnail } from "./hub-thumbnail";
 import { OverviewResources } from "./overview-resources";
-import { parseLeaderboard } from "@/ingest/cwc";
+import { parseLeaderboard, type BenchEval } from "@/ingest/cwc";
 import { MetricStrip } from "../../ui";
 import PaperTabs from "./paper-tabs";
 import ReaderSplit, { ReaderBridgeProvider, HighlightJumpList } from "./reader-shell";
@@ -54,16 +56,15 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   // 주목 교차(E-4 §5) — 허브 로드 시 lazy 재계산 후 highlightId별 세상 문장 조회. 실패는 조용히 빈 맵
   // (인사이트는 부가 — 본문·탭 회귀를 막는다). 클라 직렬화 위해 Map → Record 변환.
   const crossByHighlight: Record<string, CrossHit[]> = {};
-  let worldSentences: string[] = [];
   try {
     await ensureCrossFor(db, id);
     const crossMap = await crossHitsByHighlight(db, id);
     for (const [hlId, hits] of crossMap) crossByHighlight[hlId] = hits;
-    // "세상의 밑줄" 토글용 reception 문장(리더 툴바 off 기본 — 켤 때만 국소화).
-    worldSentences = await receptionTexts(db, id);
   } catch {
     // 인사이트 실패는 무시(본문·탭은 계속)
   }
+  // 피인용 탭(07-17 — 구 "세상의 밑줄" PDF 오버레이 대체): 인용 논문 단위 그룹 + 인용 문장.
+  const citedByGroups = await loadCitedBy(db, id).catch(() => []);
 
   // 히어로 메타 파생 — 홈과 동일 문법: 1저자 · 연도 · venue · org
   const first = authorRows[0] ?? null;
@@ -133,10 +134,10 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
           paperTitle={paper.title ?? null}
           initialHighlights={highlightItems}
           initialAnswers={answerItems}
-          worldSentences={worldSentences}
           tabs={
             <PaperTabs
               referenceCount={refs.length}
+              citedByCount={citedByGroups.length}
               highlightCount={highlightItems.length}
               exportData={{
                 paperId: id,
@@ -251,14 +252,20 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                     officialRepos={hub.officialRepos}
                     communityRepos={hub.communityRepos}
                     artifacts={hub.artifacts}
-                    // 데이터셋별 전량(07-17) — 원본 jsonb 파싱, 비어 있으면 대표값(bestRank) 폴백.
-                    benches={
-                      parseLeaderboard(paper.leaderboardRanks).length > 0
-                        ? parseLeaderboard(paper.leaderboardRanks)
-                        : paper.bestRank != null
-                          ? [{ dataset: paper.benchmarkDataset, rank: paper.bestRank, metric: paper.bestMetric }]
-                          : []
-                    }
+                    // 벤치(07-17): evaluations 수확분(총수·값 포함) 우선 → leaderboard_ranks 파싱 →
+                    //   대표값(bestRank) 순 폴백. 재수확 전 논문도 기존 정보는 계속 보인다.
+                    benches={(() => {
+                      const evals = Array.isArray(paper.benchEvals) ? (paper.benchEvals as BenchEval[]) : [];
+                      if (evals.length > 0) return [...evals].sort((a, b) => a.rank - b.rank);
+                      const parsed = parseLeaderboard(paper.leaderboardRanks).map((r) => ({
+                        datasetId: null, taskId: null, dataset: r.dataset, task: null, rank: r.rank,
+                        metric: r.metric, value: null, model: null, additionalData: false, evaluatedOn: null,
+                      }));
+                      if (parsed.length > 0) return parsed;
+                      return paper.bestRank != null
+                        ? [{ datasetId: null, taskId: null, dataset: paper.benchmarkDataset, task: null, rank: paper.bestRank, metric: paper.bestMetric, value: null, model: null, additionalData: false, evaluatedOn: null }]
+                        : [];
+                    })()}
                   />
                 </div>
               }
@@ -266,6 +273,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
               references={refs.length > 0 ? <ReferencesTab paperId={id} rows={refs} /> : (
                 <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>참고문헌이 아직 없습니다.</p>
               )}
+              citedBy={<CitedByTab groups={citedByGroups} citationCount={paper.citationCount} />}
               highlights={
                 // 신 모델(색점·문장·메모·페이지) 목록. 항목 클릭 → 리더 셸이 펼침 + scrollToPage
                 // (상태를 셸이 소유). 목록은 서버 초기 스냅샷(카드/도색은 셸 내부 소유).

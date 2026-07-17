@@ -5,7 +5,7 @@ import {
   s2ById, s2References, s2CitationContexts, s2AuthorDetails,
 } from "@/ingest/semantic-scholar";
 import { syncCwcTaxonomy, seedCwcMethods, harvestCwcBatch } from "@/ingest/harvest-cwc";
-import { cwcAreasWithTasks, cwcMethodsPage, cwcPaperByArxiv } from "@/ingest/cwc";
+import { cwcAreasWithTasks, cwcMethodsPage, cwcPaperByArxiv, cwcEvalsByPaper, cwcLeaderboardCount } from "@/ingest/cwc";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
 
     if (body?.cwc === true) {
       const limit = typeof body?.limit === "number" ? body.limit : 20;
-      const report = await harvestCwcBatch(db, { paper: cwcPaperByArxiv }, limit);
+      const report = await harvestCwcBatch(db, { paper: cwcPaperByArxiv, evalsByPaper: cwcEvalsByPaper, leaderboardCount: cwcLeaderboardCount }, limit);
       return NextResponse.json(report);
     }
 

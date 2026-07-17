@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { papers, highlights, paperReception, citationMentions, attentionCross } from "@/db/schema";
-import { ensureCrossFor, crossHitsByHighlight, receptionTexts, type WorldSentence } from "@/insights/cross-attention";
+import { ensureCrossFor, crossHitsByHighlight, type WorldSentence } from "@/insights/cross-attention";
 import type { Db } from "@/db/client";
 
 const NEAR = "The Transformer relies entirely on self-attention mechanisms.";
@@ -128,14 +128,7 @@ describe("mention 경로", () => {
   });
 });
 
-describe("receptionTexts", () => {
-  it("논문의 reception 텍스트 목록을 반환한다(공백 제외)", async () => {
-    const { db, paper } = await seed();
-    const texts = await receptionTexts(db, paper.id);
-    expect(texts.length).toBe(2);
-    expect(texts).toContain(NEAR);
-  });
-});
+// (구 receptionTexts 테스트는 07-17 기능 제거와 함께 삭제 — 피인용 조회는 reception-view가 담당·자체 테스트 보유.)
 
 // ── I1: 무매치 sentinel 행 — 2회째 재계산 스킵 ─────────────────────────────
 describe("I1 — 무매치 논문 sentinel 행으로 신선도 판정", () => {

@@ -15,7 +15,7 @@ import { rebuildEdgesForPaper } from "@/graph/edges";
 import { arxivMonthDate } from "./arxiv-date";
 import { fetchArxivPdf, fetchPdfFromUrl } from "./fetch-pdf";
 import { harvestCwcPaper } from "./harvest-cwc";
-import { cwcPaperByArxiv } from "./cwc";
+import { cwcPaperByArxiv, cwcEvalsByPaper, cwcLeaderboardCount } from "./cwc";
 import { proposeForPaper } from "@/classify/my-areas";
 
 type StepDeps = {
@@ -213,7 +213,11 @@ export function makeSteps(
       if (!paper) throw new Error(`paper ${paperId} not found`);
       if (!paper.arxivId) return; // 비-arXiv 논문 — 정상 스킵
 
-      await harvestCwcPaper(db, { paper: deps.cwcPaper ?? cwcPaperByArxiv }, paperId);
+      await harvestCwcPaper(db, {
+        paper: deps.cwcPaper ?? cwcPaperByArxiv,
+        // 벤치 성적(07-17): 실 API일 때만 evaluations 동반 수확(테스트 목 주입 시 생략 — 계약 불변).
+        ...(deps.cwcPaper ? {} : { evalsByPaper: cwcEvalsByPaper, leaderboardCount: cwcLeaderboardCount }),
+      }, paperId);
 
       // 태스크가 0이면 미분류 인박스 제안 (멱등 — 중복 방지 내장)
       const taskRows = await db

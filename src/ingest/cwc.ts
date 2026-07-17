@@ -78,6 +78,33 @@ export function parseLeaderboard(raw: unknown): LeaderboardRow[] {
   return out;
 }
 
+/** /evaluations 항목 → 벤치 성적 행(07-17). 실측 구조: metrics 객체 + best_rank/best_metric +
+ * dataset/task 이름·id. rank 없으면 null(리더보드 항목 아님). value = metrics[best_metric] 문자열. */
+export type BenchEval = {
+  datasetId: string | null; taskId: string | null; dataset: string | null; task: string | null;
+  rank: number; metric: string | null; value: string | null; model: string | null;
+  additionalData: boolean; evaluatedOn: string | null;
+  /** 같은 (dataset,task) 리더보드의 총 항목 수 — 수확기가 별도 count 조회로 채움("N중 #rank"). */
+  total?: number | null;
+};
+export function toBenchEval(raw: any): BenchEval | null {
+  const rank = num(raw?.best_rank);
+  if (rank == null) return null;
+  const metric = typeof raw?.best_metric === "string" ? raw.best_metric : null;
+  const metrics = raw?.metrics && typeof raw.metrics === "object" ? raw.metrics : {};
+  const value = metric != null && typeof metrics[metric] === "string" ? metrics[metric] : null;
+  return {
+    datasetId: raw?.dataset_id != null ? String(raw.dataset_id) : null,
+    taskId: raw?.task_id != null ? String(raw.task_id) : null,
+    dataset: typeof raw?.dataset_name === "string" ? raw.dataset_name : null,
+    task: typeof raw?.task_name === "string" ? raw.task_name : null,
+    rank, metric, value,
+    model: typeof raw?.model_name === "string" ? raw.model_name : null,
+    additionalData: !!raw?.uses_additional_data,
+    evaluatedOn: typeof raw?.evaluated_on === "string" ? raw.evaluated_on : null,
+  };
+}
+
 export function toCwcPaper(raw: any): CwcPaper | null {
   if (!raw?.id || !raw?.title) return null;
   const repos: CwcRepo[] = (raw.repositories ?? [])
@@ -223,6 +250,21 @@ async function cwcGet(path: string): Promise<any | null> {
 export async function cwcPaperByArxiv(arxivId: string): Promise<CwcPaper | null> {
   const raw = await cwcGet(`/papers/arxiv/${encodeURIComponent(arxivId)}?include_resources=true`);
   return raw ? toCwcPaper(raw) : null;
+}
+
+/** 논문의 벤치 성적 전량(07-17): /evaluations/?paper_id — 100건 페이지(코퍼스 논문엔 충분·페이지 추적 생략).
+ * rank 없는 항목은 생략(toBenchEval null). */
+export async function cwcEvalsByPaper(cwcId: string): Promise<BenchEval[]> {
+  const raw = await cwcGet(`/evaluations/?paper_id=${encodeURIComponent(cwcId)}&page_size=100`);
+  const rows = ((raw?.results ?? []) as any[]).map(toBenchEval).filter((r): r is BenchEval => r != null);
+  return rows;
+}
+
+/** (dataset,task) 리더보드 총 항목 수(07-17): page_size=1 조회의 count — "N중 #rank"의 N. */
+export async function cwcLeaderboardCount(datasetId: string, taskId: string): Promise<number | null> {
+  const raw = await cwcGet(`/evaluations/?dataset_id=${encodeURIComponent(datasetId)}&task_id=${encodeURIComponent(taskId)}&page_size=1`);
+  const c = raw?.count;
+  return typeof c === "number" && Number.isFinite(c) ? c : null;
 }
 
 export async function cwcAreasWithTasks(): Promise<{ areas: CwcArea[]; tasks: CwcTask[] }> {

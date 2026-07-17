@@ -41,14 +41,14 @@ function yearOf(date: string | null): string | null {
   return m ? m[1] : null;
 }
 
-/** 신호 체크리스트 3슬롯(대사층 신호와 1:1 — tier.ts decideTier 술어):
- *  ① 영향력(S2 isInfluential) ② 방법론(S2 intents) ③ 본문(로컬 멘션 — §method/experiment ∨ 3회+).
- *  항상 3칸 고정: 충족=색, 미충족=흐림. "grade N"보다 무엇이 채워졌는지가 정보(사용자 07-17). */
-function SignalChecklist({ it }: { it: Item }) {
+/** 신호 체크리스트 3슬롯(대사층 신호와 1:1 — tier.ts decideTier 술어). 항상 3칸: 충족=금·미충족=흐림.
+ *  라벨은 방향 인지(07-17 사용자 "둘 다 영향력 표기는 헷갈림"): 신호는 항상 "인용자가 피인용작을 실질
+ *  사용했나"의 관계 판정이라 — Cites 행(내가 인용자)="실사용", Cited by 행(저쪽이 인용자)="실사용됨". */
+function SignalChecklist({ it, dir }: { it: Item; dir: "cites" | "citedBy" }) {
   const strongMention = it.sections.some((s) => s === "method" || s === "experiment") || it.mentionCount >= 3;
-  const mentionLabel = it.mentionCount > 0
-    ? `본문 ${it.mentionCount}회${it.sections.includes("method") ? "·방법§" : it.sections.includes("experiment") ? "·실험§" : ""}`
-    : "본문 0회";
+  const sec = it.sections.includes("method") ? "·방법§" : it.sections.includes("experiment") ? "·실험§" : "";
+  const cites = dir === "cites";
+  const mentionLabel = cites ? `본문 ${it.mentionCount}회${sec}` : `저쪽 본문 ${it.mentionCount}회${sec}`;
   const slot = (on: boolean, label: string, title: string) => (
     <span
       title={title}
@@ -64,24 +64,32 @@ function SignalChecklist({ it }: { it: Item }) {
   );
   return (
     <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>
-      {slot(it.influential, "영향력", "S2 판정 — 인용자가 이 논문을 실질 사용(관계 단위)")}
-      {slot(it.methodology, "방법론", "S2 인용 의도에 methodology 포함")}
-      {slot(strongMention, mentionLabel, "로컬 본문 분석 — 방법/실험 섹션 등장 또는 3회 이상 언급이면 신호 성립")}
+      {slot(it.influential, cites ? "실사용" : "실사용됨",
+        cites ? "S2 관계 판정 — 이 논문이 저 논문을 실질 사용(단순 언급 아님)" : "S2 관계 판정 — 저 논문이 이 논문을 실질 사용(단순 언급 아님)")}
+      {slot(it.methodology, cites ? "방법 차용" : "방법 차용됨",
+        cites ? "S2 인용 의도 — 이 논문이 저 논문의 방법을 차용" : "S2 인용 의도 — 저 논문이 이 논문의 방법을 차용")}
+      {slot(strongMention, mentionLabel,
+        cites ? "로컬 분석 — 이 논문 본문에서의 언급(방법/실험 섹션 또는 3회+면 신호 성립)" : "로컬 분석 — 저 논문 본문에서 이 논문 언급(방법/실험 섹션 또는 3회+면 신호 성립)")}
     </span>
   );
 }
 
-/** 관계 행 — Cites/Cited by 공용(통일 리스팅): [연도] 제목(방향색) / 체크리스트 한 줄. */
-function RelationRow({ it, color }: { it: Item; color: string }) {
+/** 관계 행 — Cites/Cited by 공용(통일 리스팅): [연도] 제목(방향색) / 체크리스트 한 줄.
+ *  호버 = 지도 스포트라이트(부모 콜백 — 카드↔지도 연동, 07-17). */
+function RelationRow({ it, color, dir, onHover }: { it: Item; color: string; dir: "cites" | "citedBy"; onHover?: (id: string | null) => void }) {
   const y = yearOf(it.publicationDate);
   return (
-    <li style={{ listStyle: "none", padding: "6px 0", borderTop: "1px solid rgba(30,37,64,0.55)" }}>
+    <li
+      style={{ listStyle: "none", padding: "6px 0", borderTop: "1px solid rgba(30,37,64,0.55)", cursor: onHover ? "default" : undefined }}
+      onMouseEnter={onHover ? () => onHover(it.id) : undefined}
+      onMouseLeave={onHover ? () => onHover(null) : undefined}
+    >
       <div style={{ display: "flex", gap: 6, alignItems: "baseline" }}>
         <span style={{ color: "var(--muted)", fontSize: 10, flex: "0 0 30px" }}>{y ?? "—"}</span>
         <span style={{ color, fontSize: 12, lineHeight: 1.4 }} title={it.insight ?? undefined}>{it.title}</span>
       </div>
       <div style={{ marginLeft: 36, marginTop: 3 }}>
-        <SignalChecklist it={it} />
+        <SignalChecklist it={it} dir={dir} />
       </div>
     </li>
   );
@@ -89,8 +97,8 @@ function RelationRow({ it, color }: { it: Item; color: string }) {
 
 /** 방향 섹션 — Cites(금)·Cited by(청록) 공용. load 행만(명목은 아래 별도 섹션). Top5 + 펼치기. */
 function DirectionSection({
-  en, ko, color, items,
-}: { en: string; ko: string; color: string; items: Item[] }) {
+  en, ko, color, items, dir, onHover,
+}: { en: string; ko: string; color: string; items: Item[]; dir: "cites" | "citedBy"; onHover?: (id: string | null) => void }) {
   const [all, setAll] = useState(false);
   const shown = all ? items : items.slice(0, 5);
   return (
@@ -104,7 +112,7 @@ function DirectionSection({
         <div style={{ color: "var(--muted)", fontSize: 11, opacity: 0.6, padding: "4px 0" }}>서재 안에 없음</div>
       ) : (
         <ul style={{ padding: 0, margin: "4px 0 0" }}>
-          {shown.map((it) => <RelationRow key={it.id} it={it} color={color} />)}
+          {shown.map((it) => <RelationRow key={it.id} it={it} color={color} dir={dir} onHover={onHover} />)}
         </ul>
       )}
       {items.length > 5 && (
@@ -123,6 +131,7 @@ export function LineageCard({
   node,
   extra,
   onClose,
+  onHoverItem,
   onCompare,
   onLineageOnly,
   lineageOnlyActive,
@@ -134,6 +143,8 @@ export function LineageCard({
   node: { id: string; title: string; hue?: string | null; isStub?: boolean } | null;
   extra?: CardExtra | null;
   onClose: () => void;
+  /** 카드 행 호버 → 지도 스포트라이트(부모가 그 노드·간선 강조, 07-17). 미지원(비계보 모드)이면 무동작. */
+  onHoverItem?: (id: string | null) => void;
   /** 비교에 추가(부모가 compareIds에 이 노드를 A로 세팅). 미지원이면 버튼 생략. */
   onCompare?: () => void;
   /** 계보만 남기기 토글(부모가 lineageOnly 토글). geneology 모드 아니면 canLineageOnly=false로 비활성. */
@@ -232,8 +243,8 @@ export function LineageCard({
         <p style={{ opacity: 0.5, fontSize: 13 }}>불러오는 중…</p>
       ) : (
         <div style={{ borderTop: "1px solid var(--border)", marginTop: 10 }}>
-          <DirectionSection en="→ Cites" ko="이 논문이 인용" color={GOLD} items={loadAnc} />
-          <DirectionSection en="← Cited by" ko="이 논문을 인용" color={TEAL} items={loadDesc} />
+          <DirectionSection en="→ Cites" ko="이 논문이 인용" color={GOLD} items={loadAnc} dir="cites" onHover={onHoverItem} />
+          <DirectionSection en="← Cited by" ko="이 논문을 인용" color={TEAL} items={loadDesc} dir="citedBy" onHover={onHoverItem} />
 
           {/* ── ④ 명목(nominal) — 계승·의례적 인용. 하중과 분리(기본 접힘, 사용자 07-17). ── */}
           {nominal.length > 0 && (
@@ -248,7 +259,12 @@ export function LineageCard({
               {nominalOpen && (
                 <ul style={{ padding: 0, margin: "4px 0 0", opacity: 0.75 }}>
                   {nominal.map(({ it, dir }) => (
-                    <li key={it.id} style={{ listStyle: "none", padding: "4px 0", borderTop: "1px solid rgba(30,37,64,0.45)", fontSize: 11 }}>
+                    <li
+                      key={it.id}
+                      style={{ listStyle: "none", padding: "4px 0", borderTop: "1px solid rgba(30,37,64,0.45)", fontSize: 11 }}
+                      onMouseEnter={onHoverItem ? () => onHoverItem(it.id) : undefined}
+                      onMouseLeave={onHoverItem ? () => onHoverItem(null) : undefined}
+                    >
                       <span style={{ color: dir === "cites" ? GOLD : TEAL, marginRight: 6 }}>{dir === "cites" ? "→" : "←"}</span>
                       <span style={{ color: "var(--muted)" }}>{it.title}</span>
                       <span style={{ color: "var(--muted)", opacity: 0.6, marginLeft: 6 }}>{yearOf(it.publicationDate) ?? ""}</span>

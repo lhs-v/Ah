@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { toCwcPaper, toCwcTaxonomy, toCwcMethod, arxivIdFromSourceUrl, toCwcArtifacts, parseLeaderboard } from "@/ingest/cwc";
+import { toCwcPaper, toCwcTaxonomy, toCwcMethod, arxivIdFromSourceUrl, toCwcArtifacts, parseLeaderboard, toBenchEval } from "@/ingest/cwc";
 
 const fx = (f: string) =>
   JSON.parse(fs.readFileSync(path.join(process.cwd(), "tests/fixtures/cwc", f), "utf8"));
@@ -33,6 +33,29 @@ describe("parseLeaderboard — leaderboard_ranks 표시용 파싱 (07-17)", () =
     expect(parseLeaderboard("junk")).toEqual([]);
     expect(parseLeaderboard([{ dataset_name: "X" }, { best_rank: 3, dataset_name: null, best_metric: null }]))
       .toEqual([{ dataset: null, rank: 3, metric: null }]);
+  });
+});
+
+describe("toBenchEval — /evaluations 항목 매핑 (07-17 실측 구조)", () => {
+  it("데이터셋·태스크·순위·지표·값·모델을 뽑는다", () => {
+    const row = toBenchEval({
+      id: "502", paper_id: "4415", task_id: "1", dataset_id: "228",
+      model_name: "ViT-H/14", metrics: { Accuracy: "77.63" },
+      best_rank: 2, best_metric: "Accuracy", uses_additional_data: true,
+      task_slug: "image-classification", task_name: "Image Classification",
+      dataset_name: "VTAB (19 tasks)", dataset_slug: "vtab-19-tasks", evaluated_on: null,
+    });
+    expect(row).toEqual({
+      datasetId: "228", taskId: "1", dataset: "VTAB (19 tasks)", task: "Image Classification",
+      rank: 2, metric: "Accuracy", value: "77.63", model: "ViT-H/14",
+      additionalData: true, evaluatedOn: null,
+    });
+  });
+  it("rank 없는 항목은 null(호출부가 생략)·metrics에서 best_metric 값이 없으면 value null", () => {
+    expect(toBenchEval({ dataset_name: "X" })).toBeNull();
+    const row = toBenchEval({ best_rank: 3, best_metric: "F1", metrics: { Accuracy: "9" }, dataset_id: "1", task_id: "2" });
+    expect(row!.value).toBeNull();
+    expect(row!.metric).toBe("F1");
   });
 });
 

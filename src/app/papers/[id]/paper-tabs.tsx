@@ -5,7 +5,7 @@ import { exportMarkdown } from "@/viewer/export-md";
 import type { HighlightRow, AnswerRow } from "./annotation-layer";
 import { HighlightsLiveContext } from "./reader-shell";
 
-type TabKey = "overview" | "relations" | "references" | "highlights";
+type TabKey = "overview" | "relations" | "references" | "citedBy" | "highlights";
 
 /**
  * 정보 탭 바 (D-2u Task 3): 개요 | 참고문헌 N | 하이라이트 N.
@@ -22,22 +22,27 @@ type TabKey = "overview" | "relations" | "references" | "highlights";
  */
 export default function PaperTabs({
   referenceCount,
+  citedByCount,
   highlightCount,
   header,
   overview,
   relations,
   references,
+  citedBy,
   highlights,
   exportData,
 }: {
   referenceCount: number;
+  // 피인용 탭(07-17 — 구 세상의 밑줄 대체): 인용 논문 그룹 수.
+  citedByCount: number;
   highlightCount: number;
   // 탭 바 위 고정 헤더(제목·저자·계량 등) — 어느 탭에서도 보인다.
   header: ReactNode;
   overview: ReactNode;
-  // 관계 탭(유래·파급·계보) — 개요 다음 순서.
+  // 관계 탭(Cites/Cited by·계보) — 개요 다음 순서.
   relations: ReactNode;
   references: ReactNode;
+  citedBy: ReactNode;
   highlights: ReactNode;
   // 하이라이트 탭 상단 "내보내기 .md" 버튼용 데이터(서버 초기 스냅샷 + 최신 GET 보정).
   exportData: {
@@ -56,6 +61,7 @@ export default function PaperTabs({
     { key: "overview", label: "개요" },
     { key: "relations", label: "관계" },
     { key: "references", label: `참고문헌 ${referenceCount}` },
+    { key: "citedBy", label: `피인용 ${citedByCount}` },
     { key: "highlights", label: `하이라이트 ${liveHighlightCount}` },
   ];
 
@@ -102,6 +108,7 @@ export default function PaperTabs({
         {active === "overview" && overview}
         {active === "relations" && relations}
         {active === "references" && references}
+        {active === "citedBy" && citedBy}
         {active === "highlights" && (
           <div>
             {/* 하이라이트 탭 상단 우측: md 내보내기(맥락 이관) */}

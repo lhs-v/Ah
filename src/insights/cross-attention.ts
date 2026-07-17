@@ -263,11 +263,5 @@ export async function crossHitsByHighlight(db: Db, paperId: string): Promise<Map
   return map;
 }
 
-/** 세상의 밑줄 토글용 — 이 논문의 reception 문장 텍스트 목록(본문 fuzzy 국소화 대상). */
-export async function receptionTexts(db: Db, paperId: string): Promise<string[]> {
-  const rows = await db
-    .select({ text: paperReception.text })
-    .from(paperReception)
-    .where(eq(paperReception.paperId, paperId));
-  return rows.map((r) => r.text).filter((t) => t.trim().length > 0);
-}
+// (구 receptionTexts("세상의 밑줄" 토글용)는 07-17 기능 제거와 함께 삭제 —
+//  피인용 문맥 조회는 citations/reception-view.loadCitedBy가 담당.)

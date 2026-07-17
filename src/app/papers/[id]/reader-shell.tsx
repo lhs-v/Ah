@@ -28,7 +28,6 @@ import AnnotationLayer, {
 } from "./annotation-layer";
 import CollapsibleViewer, { VIEWER_COLLAPSED_KEY } from "./collapsible-viewer";
 import ReaderRails from "./reader-rails";
-import { WorldUnderlineLayer, WorldUnderlinePanel } from "./world-underline-layer";
 import { saveProgress } from "@/viewer/reading-store";
 
 // PDF 다크 필터 산식(참조 comfort.js .theme-dark 캔버스 필터) — 흰 배경 반전 + 색상 회전으로
@@ -92,8 +91,8 @@ export default function ReaderSplit({
   paperTitle: string | null;
   initialHighlights: HighlightRow[];
   initialAnswers: AnswerRow[];
-  // "세상의 밑줄" 토글용 세상 문장(reception.text) — 서버가 로드, 셸이 레이어에 전달(E-4 §5).
-  worldSentences: string[];
+  // (구 worldSentences("세상의 밑줄" PDF 오버레이)는 07-17 제거 — 국소화 실측 5.9%로 무의미.
+  //  피인용 문맥은 정보 탭의 "피인용" 탭이 전량 표시한다.)
 }) {
   const { paperId, paperTitle } = shellProps;
   const [collapsed, setCollapsed] = useState<boolean>(() => {
@@ -254,7 +253,6 @@ function ReaderShell({
   paperTitle,
   initialHighlights,
   initialAnswers,
-  worldSentences,
   collapsed,
   setCollapsed,
   onHighlightsChange,
@@ -264,7 +262,6 @@ function ReaderShell({
   paperTitle: string | null;
   initialHighlights: HighlightRow[];
   initialAnswers: AnswerRow[];
-  worldSentences: string[];
   // 접힘은 상위 ReaderSplit이 소유(분할 컬럼 폭을 함께 제어해야 하므로). 셸은 controlled 소비자.
   collapsed: boolean;
   setCollapsed: (next: boolean) => void;
@@ -315,9 +312,7 @@ function ReaderShell({
     });
   }, []);
 
-  // "세상의 밑줄"(E-4 §5) 토글 — off 기본. 세상 문장이 없으면 버튼 자체를 숨긴다(빈 토글 방지).
-  const [worldUnderline, setWorldUnderline] = useState(false);
-  const toggleWorldUnderline = useCallback(() => setWorldUnderline((v) => !v), []);
+  // (구 "세상의 밑줄" 토글·레이어·패널은 07-17 제거 — 국소화 5.9% 실측으로 무의미. 피인용 탭이 대체.)
 
   // (제거) 포커스 룰러·도움말 오버레이·md 내보내기 버튼 — 사용자 실증: 룰러/도움말은 의미 없음,
   //  내보내기는 맥락상 하이라이트 탭 상단으로 이관(paper-tabs). 셸은 진행바·다크 필터·단축키만 유지.
@@ -486,7 +481,7 @@ function ReaderShell({
           }}
         />
 
-        {/* 편의 툴바(우상단): PDF 다크 필터 + "세상의 밑줄" 토글(세상 문장 있을 때만). */}
+        {/* 편의 툴바(우상단): PDF 다크 필터. (구 "세상의 밑줄" 토글은 07-17 제거 — 피인용 탭 대체.) */}
         <div
           style={{
             position: "absolute",
@@ -497,14 +492,6 @@ function ReaderShell({
             gap: 6,
           }}
         >
-          {worldSentences.length > 0 && (
-            <ToolButton
-              title="세상의 밑줄 — 이 논문을 인용한 문장을 본문에 겹쳐 표시"
-              active={worldUnderline}
-              onClick={toggleWorldUnderline}
-              label="◈ 세상의 밑줄"
-            />
-          )}
           <ToolButton title="PDF 다크 필터 (D)" active={dark} onClick={toggleDark} label="🌙 다크" />
         </div>
 
@@ -516,24 +503,6 @@ function ReaderShell({
         />
         {api && (
           <LinkLayer api={api} references={references} registerPageRendered={registerPageRendered} />
-        )}
-        {api && worldSentences.length > 0 && (
-          <WorldUnderlineLayer
-            api={api}
-            registerPageRendered={registerPageRendered}
-            sentences={worldSentences}
-            enabled={worldUnderline}
-          />
-        )}
-        {/* 점프 리스트(07-17 사용자 "어디 그어졌는지 찾기 힘듦"): 토글 on이면 배치된 세상 문장 목록 —
-            클릭 = 그 위치로 스크롤. 닫기 = 토글 off(밑줄과 리스트는 한 상태·한 토글). */}
-        {api && worldSentences.length > 0 && (
-          <WorldUnderlinePanel
-            api={api}
-            sentences={worldSentences}
-            enabled={worldUnderline}
-            onClose={toggleWorldUnderline}
-          />
         )}
         {api && readerLike && (
           <AnnotationLayer

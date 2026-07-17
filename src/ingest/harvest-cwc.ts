@@ -3,7 +3,7 @@ import {
   papers, areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
-import type { CwcArea, CwcTask, CwcMethod, CwcPaper } from "./cwc";
+import type { CwcArea, CwcTask, CwcMethod, CwcPaper, BenchEval } from "./cwc";
 
 /** Area>Task 스냅샷 동기화 — cwcId 기준 upsert, 삭제는 하지 않는다(참조 안정). */
 export async function syncCwcTaxonomy(
@@ -55,7 +55,12 @@ export async function seedCwcMethods(
   return total;
 }
 
-export type CwcHarvestDeps = { paper: (arxivId: string) => Promise<CwcPaper | null> };
+export type CwcHarvestDeps = {
+  paper: (arxivId: string) => Promise<CwcPaper | null>;
+  /** 벤치 성적(07-17, 선택 — 미주입이면 벤치 수확 생략): 논문 evaluations + (dataset,task) 리더보드 총수. */
+  evalsByPaper?: (cwcId: string) => Promise<BenchEval[]>;
+  leaderboardCount?: (datasetId: string, taskId: string) => Promise<number | null>;
+};
 export type CwcHarvestReport = {
   done: number; skipped: number; failed: { id: string; error: string }[]; remaining: number;
 };
@@ -77,17 +82,36 @@ export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: str
       await tx.update(papers).set({
         cwcId: null, thumbnailUrl: null, trendingScore: null,
         bestRank: null, bestMetric: null, benchmarkDataset: null,
-        organizations: null, leaderboardRanks: null,
+        organizations: null, leaderboardRanks: null, benchEvals: null,
         cwcPredecessors: null, cwcSuccessors: null,
         cwcFetchedAt: new Date(),
       }).where(eq(papers.id, paperId));
     });
     return;
   }
+  // 벤치 성적 수확(07-17, deps 선택): 논문 evaluations 전량 + (dataset,task)별 리더보드 총수 1콜씩.
+  //   실패는 벤치만 포기(null 유지 — 다음 재수확이 채움), 본 수확은 계속.
+  let benchEvals: BenchEval[] | null = null;
+  if (deps.evalsByPaper) {
+    try {
+      const rows = await deps.evalsByPaper(meta.cwcId);
+      if (deps.leaderboardCount) {
+        const totals = new Map<string, number | null>();
+        for (const r of rows) {
+          if (r.datasetId == null || r.taskId == null) continue;
+          const key = `${r.datasetId}|${r.taskId}`;
+          if (!totals.has(key)) totals.set(key, await deps.leaderboardCount(r.datasetId, r.taskId));
+        }
+        for (const r of rows) r.total = r.datasetId != null && r.taskId != null ? totals.get(`${r.datasetId}|${r.taskId}`) ?? null : null;
+      }
+      benchEvals = rows;
+    } catch { benchEvals = null; }
+  }
   await db.update(papers).set({
     cwcId: meta.cwcId, thumbnailUrl: meta.thumbnailUrl, trendingScore: meta.trendingScore,
     bestRank: meta.bestRank, bestMetric: meta.bestMetric, benchmarkDataset: meta.benchmarkDataset,
     organizations: meta.organizations as any, leaderboardRanks: meta.leaderboardRanks as any,
+    ...(benchEvals != null ? { benchEvals: benchEvals as any } : {}),
     cwcPredecessors: meta.predecessors as any, cwcSuccessors: meta.successors as any,
   }).where(eq(papers.id, paperId));
   // 태스크·메서드 lazy upsert(동기화 선행이 전제지만 신규 항목 방어) 후 id 확보

@@ -7,7 +7,7 @@
 
 import { useState } from "react";
 import type { PaperRepoRow, PaperArtifactRow } from "./paper-hub-data";
-import type { LeaderboardRow } from "@/ingest/cwc";
+import type { BenchEval } from "@/ingest/cwc";
 
 function starLabel(stars: number | null): string | null {
   if (stars == null || stars <= 0) return null;
@@ -39,9 +39,9 @@ export function OverviewResources({
   officialRepos: PaperRepoRow[];
   communityRepos: PaperRepoRow[];
   artifacts: PaperArtifactRow[];
-  // 벤치 성적(07-17 확장): 데이터셋별 순위 전량(leaderboard_ranks·rank 오름차순) —
-  //   "1등"이 아니라 "어떤 데이터셋에서 몇 위"가 정보(사용자). "총 몇 팀 중"은 CWC 미수확(F-후보).
-  benches: LeaderboardRow[];
+  // 벤치 성적(07-17): evaluations 수확분(BenchEval — 값·총 참가 수 포함) 우선,
+  //   미수확 논문은 leaderboard_ranks 파싱 폴백(total·value 없음). "어디서 누구들 중 몇 위 (성적)".
+  benches: BenchEval[];
 }) {
   const models = artifacts.filter((a) => a.kind === "model");
   const datasets = artifacts.filter((a) => a.kind === "dataset");
@@ -153,17 +153,23 @@ export function OverviewResources({
         </div>
       )}
 
-      {/* 벤치 성적(07-17): 데이터셋별 칩 전량 — "어디서 몇 위". 순위별 채도(#1 금·#2~3 중간·이하 muted). */}
+      {/* 벤치 성적(07-17): 데이터셋별 칩 전량 — "{데이터셋} #위/총N · 지표 값". 순위별 채도(#1 금). */}
       {benches.length > 0 && (
         <div style={{ marginTop: 10 }}>
           <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 4 }}>리더보드 (CWC · 데이터셋별)</div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
             {benches.map((b, i) => {
               const hot = b.rank === 1;
+              const tip = [
+                b.model ? `모델: ${b.model}` : null,
+                b.metric ? `지표: ${b.metric}` : null,
+                b.total != null ? `리더보드 총 ${b.total}개 제출 중` : null,
+                b.additionalData ? "추가 데이터 사용" : null,
+              ].filter(Boolean).join(" · ");
               return (
                 <span
                   key={`${b.dataset ?? "?"}-${i}`}
-                  title={b.metric ? `지표: ${b.metric}` : undefined}
+                  title={tip || undefined}
                   style={{
                     fontSize: 11, padding: "2px 8px", borderRadius: 8, whiteSpace: "nowrap",
                     border: `1px solid ${hot ? "#6a5a2a" : "var(--border)"}`,
@@ -172,7 +178,8 @@ export function OverviewResources({
                   }}
                 >
                   {b.dataset ?? "벤치마크"} <strong>#{b.rank}</strong>
-                  {b.metric ? <span style={{ opacity: 0.6 }}> · {b.metric}</span> : null}
+                  {b.total != null ? <span style={{ opacity: 0.75 }}>/{b.total}</span> : null}
+                  {b.metric && b.value ? <span style={{ opacity: 0.6 }}> · {b.metric} {b.value}</span> : b.metric ? <span style={{ opacity: 0.6 }}> · {b.metric}</span> : null}
                 </span>
               );
             })}

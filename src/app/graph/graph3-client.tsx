@@ -621,6 +621,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
 
   // Area 격리(§1.5): Area 라벨 클릭 토글 — dimSet과 동일 감쇠 문법. 선택 Area 밖 노드 디밍.
   const [areaIsolate, setAreaIsolate] = useState<string | null>(null);
+  // 카드 호버 스포트라이트(07-17): 카드 관계 목록 행 호버 → 지도의 그 노드·(자기↔그 노드) 간선 강조.
+  //   ref만 갱신 — 점화 중(카드 열림·비reduced)엔 autoPauseRedraw=false라 매 프레임 반영, setState 불필요.
+  const cardHoverRef = useRef<string | null>(null);
+  useEffect(() => { cardHoverRef.current = null; }, [selected?.id]); // 선택 변경·해제 시 잔상 방지
   // 계보만 남기기(§1.4·Task 6): 점화 중 dimSet 밖 노드를 반경 40%·알파 0.15로 수축(위치 불변=layout 불변, 렌더 전용).
   const [lineageOnly, setLineageOnly] = useState(false);
 
@@ -1152,8 +1156,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       if (mode !== "geneology" || (mt && u < 1)) return;
       // 계보 모드 & 전이 방금 종료 → 아래 표준 경로가 이 프레임부터 정상 담당(회전 0에서 재개).
     }
-    // 계보만 남기기(Task 6): 점화 중 계보(fire.all) 밖 노드는 반경 40%로 수축(위치=각도 불변).
-    const contract = !!fire && lineageOnly;
+    // (구 계보만 남기기 "궤도 반지름 40% 수축"은 07-17 정정 — 노드들이 중심으로 몰리며 연도 링
+    //  정보를 파괴했다(사용자 관찰 "어설프게 모임"). 스펙 §1.4 원문대로 "제자리 수축": 위치=불변,
+    //  노드 그리기 크기만 nodeCanvasObject에서 축소(알파 0.15와 짝).)
     // 지평선 전이(Task 7 Step 2): 활성 전이가 있으면 경과 비율로 흡수/방출/재정규화 lerp.
     const tr = horizonTransitionRef.current;
     const coreSink = R_CORE * CORE_SINK;
@@ -1165,9 +1170,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       const p = layout.pos.get(n.id);
       if (!p) continue;
       const nowAbsorbed = p.absorbed; // radial=새 horizon 반영(layout useMemo가 재계산)
-      // 목표 반지름(계보 수축 우선). 전이는 이 목표를 향해/에서 lerp.
       const inFire = fire ? fire.all.has(n.id) : false;
-      const targetRad = contract && !inFire ? p.baseRadius * 0.4 : p.baseRadius;
+      const targetRad = p.baseRadius; // 위치=정보 고정 — 어떤 도구도 궤도 반지름을 옮기지 않는다(07-17)
       let rad = targetRad;
       let visible = !nowAbsorbed; // 기본 가시성 = 흡수 안 됨
       if (tr) {
@@ -1889,7 +1893,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           const lod = edgeLod(globalScale, false); // 점화 계보 간선은 위 분기에서 처리 완료 — 여기선 항상 비점화 문법
           if (lod === "L0") return; // 번들은 onRenderFramePre가 Area 쌍으로 집계 렌더
           // §3.5 호버 승격: 링크 양 끝 중 하나가 hover면 강조.
-          const promoted = hoverId != null && (src.id === hoverId || tgt.id === hoverId);
+          //   + 카드 호버 스포트라이트(07-17): 카드 행 호버 중이면 자기(self)↔그 노드 간선을 승격.
+          const spot = cardHoverRef.current;
+          const isSpotPair = spot != null && !!fire &&
+            ((src.id === fire.self && tgt.id === spot) || (tgt.id === fire.self && src.id === spot));
+          const promoted = isSpotPair || (hoverId != null && (src.id === hoverId || tgt.id === hoverId));
           // 여운 2등급(사용자 07-15: 점화 화면의 선=혈통 관련만, 형제 결속은 백색 구분):
           //   ① 형제선 — 양 끝 모두 fire.all(self 포함)에 있는 비사슬(role null) 간선 = 계보 내부의 결속.
           //      백색 계열 중간 밝기(L2 alphaScale 0.3 — 점화 중엔 항상 L2). 계보만(G) 모드에선 0.15.
@@ -1969,8 +1977,17 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             else if (gAnc > 0) { alpha = 0.08 + (natural - 0.08) * gAnc; ringColor = C.anc; ringAlpha = gAnc; ringDecay = genDecay(ad); nodeDepth = ad; }
             else if (gDesc > 0) { alpha = 0.08 + (natural - 0.08) * gDesc; ringColor = C.desc; ringAlpha = gDesc; ringDecay = genDecay(dd); nodeDepth = dd; }
             else alpha = 0.08; // 비관련(동시대 포함 — 면제 제거, 사용자 07-15)
-            // 계보만 남기기(Task 6): 계보(fire.all) 밖은 알파 0.15 고정(수축과 짝) — 비계보 일괄.
-            if (lineageOnly && !fire.all.has(n.id)) alpha = 0.15;
+            // 계보만 남기기(Task 6, 07-17 정정): 계보 밖은 "제자리에서" 점으로 — 알파 0.15 + 그리기
+            //   크기 45% 축소(§1.4 위치 불변 원문). 궤도 이동 없음 — 연도 링 정보 보존.
+            if (lineageOnly && !fire.all.has(n.id)) { alpha = 0.15; r *= 0.45; }
+          }
+          // 카드 호버 스포트라이트(07-17 사용자): 카드 목록 행 호버 = 지도의 그 노드 강조(카드↔지도 연동).
+          if (cardHoverRef.current === n.id) {
+            r *= 1.3;
+            alpha = 1;
+            if (!ringColor) { ringColor = "#ffffff"; }
+            ringAlpha = Math.max(ringAlpha, 0.95);
+            ringDecay = 1;
           }
           ctx.shadowBlur = bright > 0.25 ? 4 + bright * 10 : 0; // 수용 글로우 (비용 게이트 유지)
           ctx.shadowColor = drawHue;
@@ -2286,6 +2303,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         node={compare || !selected ? null : { id: selected.id, title: selected.title, hue: selected.myAreaHue, isStub: selected.kind === "stub" }}
         extra={cardExtra}
         onClose={() => setSelected(null)}
+        // 카드 호버 스포트라이트(07-17): 행 호버 → 지도 강조. 계보 모드에서만(비계보는 점화 표현 없음).
+        onHoverItem={mode === "geneology" ? (id) => { cardHoverRef.current = id; } : undefined}
         onCompare={selected ? () => { setCompareIds([selected.id, selected.id]); setSelected(null); } : undefined}
         onLineageOnly={() => setLineageOnly((v) => !v)}
         lineageOnlyActive={lineageOnly}
