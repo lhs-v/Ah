@@ -258,12 +258,12 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                       const evals = Array.isArray(paper.benchEvals) ? (paper.benchEvals as BenchEval[]) : [];
                       if (evals.length > 0) return [...evals].sort((a, b) => a.rank - b.rank);
                       const parsed = parseLeaderboard(paper.leaderboardRanks).map((r) => ({
-                        datasetId: null, taskId: null, dataset: r.dataset, task: null, rank: r.rank,
+                        datasetId: null, taskId: null, dataset: r.dataset, datasetSlug: null, task: null, rank: r.rank,
                         metric: r.metric, value: null, model: null, additionalData: false, evaluatedOn: null,
                       }));
                       if (parsed.length > 0) return parsed;
                       return paper.bestRank != null
-                        ? [{ datasetId: null, taskId: null, dataset: paper.benchmarkDataset, task: null, rank: paper.bestRank, metric: paper.bestMetric, value: null, model: null, additionalData: false, evaluatedOn: null }]
+                        ? [{ datasetId: null, taskId: null, dataset: paper.benchmarkDataset, datasetSlug: null, task: null, rank: paper.bestRank, metric: paper.bestMetric, value: null, model: null, additionalData: false, evaluatedOn: null }]
                         : [];
                     })()}
                   />

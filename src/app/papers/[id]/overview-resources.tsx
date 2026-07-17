@@ -165,8 +165,9 @@ export function OverviewResources({
                 b.metric ? `지표: ${b.metric}` : null,
                 b.total != null ? `리더보드 총 ${b.total}개 제출 중` : null,
                 b.additionalData ? "추가 데이터 사용" : null,
+                b.datasetSlug ? "클릭 → CWC 데이터셋 페이지(원문·HF 링크)" : null,
               ].filter(Boolean).join(" · ");
-              return (
+              const chip = (
                 <span
                   key={`${b.dataset ?? "?"}-${i}`}
                   title={tip || undefined}
@@ -182,6 +183,12 @@ export function OverviewResources({
                   {b.metric && b.value ? <span style={{ opacity: 0.6 }}> · {b.metric} {b.value}</span> : b.metric ? <span style={{ opacity: 0.6 }}> · {b.metric}</span> : null}
                 </span>
               );
+              // 데이터셋 링크(07-17d): CWC 데이터셋 페이지로 — 그 안에 원문 홈페이지·HF·소개 논문 링크가 모여 있다.
+              return b.datasetSlug ? (
+                <a key={`${b.dataset ?? "?"}-${i}`} href={`https://paperswithcode.co/dataset/${b.datasetSlug}`} target="_blank" rel="noopener noreferrer" style={{ textDecoration: "none" }}>
+                  {chip}
+                </a>
+              ) : chip;
             })}
           </div>
         </div>

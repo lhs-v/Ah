@@ -81,7 +81,7 @@ export function parseLeaderboard(raw: unknown): LeaderboardRow[] {
 /** /evaluations 항목 → 벤치 성적 행(07-17). 실측 구조: metrics 객체 + best_rank/best_metric +
  * dataset/task 이름·id. rank 없으면 null(리더보드 항목 아님). value = metrics[best_metric] 문자열. */
 export type BenchEval = {
-  datasetId: string | null; taskId: string | null; dataset: string | null; task: string | null;
+  datasetId: string | null; taskId: string | null; dataset: string | null; datasetSlug: string | null; task: string | null;
   rank: number; metric: string | null; value: string | null; model: string | null;
   additionalData: boolean; evaluatedOn: string | null;
   /** 같은 (dataset,task) 리더보드의 총 항목 수 — 수확기가 별도 count 조회로 채움("N중 #rank"). */
@@ -97,6 +97,7 @@ export function toBenchEval(raw: any): BenchEval | null {
     datasetId: raw?.dataset_id != null ? String(raw.dataset_id) : null,
     taskId: raw?.task_id != null ? String(raw.task_id) : null,
     dataset: typeof raw?.dataset_name === "string" ? raw.dataset_name : null,
+    datasetSlug: typeof raw?.dataset_slug === "string" ? raw.dataset_slug : null, // CWC 데이터셋 페이지 링크(/dataset/{slug})
     task: typeof raw?.task_name === "string" ? raw.task_name : null,
     rank, metric, value,
     model: typeof raw?.model_name === "string" ? raw.model_name : null,

@@ -46,7 +46,7 @@ describe("toBenchEval — /evaluations 항목 매핑 (07-17 실측 구조)", () 
       dataset_name: "VTAB (19 tasks)", dataset_slug: "vtab-19-tasks", evaluated_on: null,
     });
     expect(row).toEqual({
-      datasetId: "228", taskId: "1", dataset: "VTAB (19 tasks)", task: "Image Classification",
+      datasetId: "228", taskId: "1", dataset: "VTAB (19 tasks)", datasetSlug: "vtab-19-tasks", task: "Image Classification",
       rank: 2, metric: "Accuracy", value: "77.63", model: "ViT-H/14",
       additionalData: true, evaluatedOn: null,
     });

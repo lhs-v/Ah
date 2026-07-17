@@ -167,24 +167,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     localStorage.setItem(LAST_VISIT_KEY, String(Date.now()));
   }, []);
 
-  // 단축키 G: 계보만 남기기 토글(Task 6). Esc: 비교 해제(Task 10). Shift: 비교 클릭 추적.
-  //   (구 +/- 계보 깊이 증감은 깊이 1 고정(07-16)과 함께 폐지.)
+  // 단축키 Esc: 점화 해제(카드 닫힘, 2026-07-15).
+  //   (구 +/- 깊이는 07-16, 구 G 계보만·Shift 비교는 07-17d 사용자 결정으로 폐지 — 점화 여운이 계보 강조를 전담.)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Shift") shiftHeldRef.current = true;
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
-      if (e.key === "g" || e.key === "G") { e.preventDefault(); if (modeRef.current === "geneology") setLineageOnly((v) => !v); }
-      // Esc: 비교 활성이면 비교 해제(§1.9), 아니면 점화 해제(카드 닫힘, 2026-07-15). 둘 다 없으면 무동작.
-      if (e.key === "Escape") {
-        if (compareIdsRef.current) setCompareIds(null);
-        else if (selectedRef.current) setSelected(null);
-      }
+      if (e.key === "Escape" && selectedRef.current) setSelected(null);
     };
-    const onKeyUp = (e: KeyboardEvent) => { if (e.key === "Shift") shiftHeldRef.current = false; };
     window.addEventListener("keydown", onKey);
-    window.addEventListener("keyup", onKeyUp);
-    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("keyup", onKeyUp); };
+    return () => { window.removeEventListener("keydown", onKey); };
   }, []);
   const growth = useMemo(() => {
     if (lastVisit === 0) return null;
@@ -625,8 +617,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   //   ref만 갱신 — 점화 중(카드 열림·비reduced)엔 autoPauseRedraw=false라 매 프레임 반영, setState 불필요.
   const cardHoverRef = useRef<string | null>(null);
   useEffect(() => { cardHoverRef.current = null; }, [selected?.id]); // 선택 변경·해제 시 잔상 방지
-  // 계보만 남기기(§1.4·Task 6): 점화 중 dimSet 밖 노드를 반경 40%·알파 0.15로 수축(위치 불변=layout 불변, 렌더 전용).
-  const [lineageOnly, setLineageOnly] = useState(false);
+  // (구 계보만 남기기(G)·비교 모드(shift+클릭)는 07-17d 사용자 결정으로 폐지 — 점화 여운 2등급이 계보 강조를 전담.)
 
   // ── 모드 4종(§1.6 Task 9): 계보(기본)·군집·행위자·개념 ──
   //   비계보 모드는 사전 배치(actor/conceptLayout 순수 함수·cluster는 API)로 고정 좌표를 낸다.
@@ -695,11 +686,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   const replayEnteredRef = useRef<Set<string>>(new Set()); // 입장 완료 노드(간선 페이드인 판정)
   const REPLAY_TOTAL_MS = 18000;
 
-  // ── 비교 모드(§1.9 Task 10 Step 2): shift+클릭 2노드. A 금·B 청·공통 조상 백색 링. Esc 해제. ──
-  const [compareIds, setCompareIds] = useState<[string, string] | null>(null);
-  const compareIdsRef = useRef(compareIds); // Esc 핸들러 클로저에서 최신 비교 상태 참조(스테일 방지)
-  compareIdsRef.current = compareIds;
-  const shiftHeldRef = useRef(false);
+  // (구 비교 모드(shift+클릭 2노드·공통 인용 뿌리 배너)는 07-17d 사용자 결정으로 폐지.)
 
   // 모드 전환 전이: {start, from} — from은 전이 시작 시 각 노드의 렌더 좌표 스냅샷. 진행 중 상호작용 잠금.
   const modeTransitionRef = useRef<{ start: number; from: Map<string, { x: number; y: number }> } | null>(null);
@@ -791,11 +778,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   }, [mode, clusterPos, actorPos, conceptPos, graph, layout]);
 
   // 모드 전환 감지 → 전이 시작(현 렌더 좌표를 from으로). reducedMotion이면 전이 없이 즉시 목표(틱 미가동 대비).
-  // setCompareIds(null): 비계보 배치 위에 계보색이 잔류하는 결함 제거(리뷰 I-2).
   useEffect(() => {
     if (prevModeRef.current === mode) return;
     prevModeRef.current = mode;
-    setCompareIds(null);
     if (reducedMotion) { modeTransitionRef.current = null; return; }
     const from = new Map<string, { x: number; y: number }>();
     for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
@@ -803,21 +788,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     }
     modeTransitionRef.current = { start: performance.now(), from };
   }, [mode, graph, reducedMotion]);
-
-  // 비교(§1.9 Task 10 Step 2): 두 노드의 조상 계보(lineageChain 재사용)와 공통 조상. 상단 요약 배너 소비.
-  //   A 계보=금·B 계보=청·공통 조상=백색 링·나머지 감쇠. self 포함해 계보 집합 구성.
-  const compare = useMemo(() => {
-    if (!compareIds) return null;
-    const [aId, bId] = compareIds;
-    const loadLinks = graph.links.filter((l) => l.type === "cites" && l.tier === "load");
-    const ancOf = (id: string) => new Set<string>([id, ...lineageChain(id, loadLinks, "ancestors", 6).flat()]);
-    const aSet = ancOf(aId), bSet = ancOf(bId);
-    const common = new Set<string>();
-    for (const id of aSet) if (bSet.has(id) && id !== aId && id !== bId) common.add(id);
-    const titleOf = new Map(graph.nodes.map((n) => [n.id, n.title]));
-    const commonTitles = [...common].map((id) => titleOf.get(id) ?? "?").slice(0, 6);
-    return { aId, bId, aSet, bSet, common, commonTitles, aTitle: titleOf.get(aId) ?? "?", bTitle: titleOf.get(bId) ?? "?" };
-  }, [compareIds, graph]);
 
   // 카드 확장 데이터: 선택 노드의 정체·계량·자원 — 전부 G2Node에서(추가 fetch 없음).
   //   (구 구현형제·방법%·세대깊이 칩은 07-17 카드 개편에서 제거 — "한눈에" 원칙의 소음이었다.
@@ -1429,25 +1399,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             통계
           </button>
         </div>
-        {mode === "geneology" && (
-          <button
-            onClick={() => setLineageOnly((v) => !v)}
-            style={{
-              ...btn, width: "100%", marginTop: 4,
-              background: lineageOnly ? "#123a38" : btn.background,
-              border: `1px solid ${lineageOnly ? "var(--accent-teal)" : "var(--border)"}`,
-              color: lineageOnly ? "var(--accent-teal)" : btn.color,
-            }}
-          >
-            계보만 남기기 (G){lineageOnly ? " ·켜짐" : ""}
-          </button>
-        )}
         {growth && (
           <div style={{ marginTop: 6, color: "var(--text)", fontSize: 12 }}>지난 방문 이후 +논문 {growth.papers}</div>
         )}
-        {/* 하단 힌트(§6): muted 9px 한 줄. 상호작용 관례 요약. */}
+        {/* 하단 힌트(§6): muted 9px 한 줄. 상호작용 관례 요약. (G 계보만·shift 비교·깊이는 폐지 — 07-16~17) */}
         <div style={{ marginTop: 6, fontSize: 11, color: "var(--muted)", lineHeight: 1.4 }}>
-          클릭 <span style={{ color: C.anc }}>점화</span> · +/− 계보 깊이 · G 계보만 · shift+클릭 비교 · Esc 해제
+          클릭 <span style={{ color: C.anc }}>점화</span> · 재클릭/배경/Esc 해제 · 카드 목록 호버 = 지도 강조
         </div>
       </div>
 
@@ -1903,12 +1860,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           //      백색 계열 중간 밝기(L2 alphaScale 0.3 — 점화 중엔 항상 L2). 계보만(G) 모드에선 0.15.
           //   ② 배경선 — 그 외 비계보 간선. ambientDim 0.08로 소등(비계보 노드 감쇠와 동급). G 모드에선 0.
           const sibling = !!fire && fire.all.has(src.id) && fire.all.has(tgt.id);
-          const ambientDim = fire
-            ? sibling
-              ? (lineageOnly ? 0.15 : 0.3)
-              : (lineageOnly ? 0 : 0.08)
-            : 1;
-          if (!promoted && ambientDim <= 0) return; // G 모드 배경선은 완전 소등(스트로크 생략)
+          const ambientDim = fire ? (sibling ? 0.3 : 0.08) : 1; // (G 모드 변주는 07-17d 폐지)
           // L1(중간 줌): 간선 잉크 전무(사용자 07-16 — 호버 승격 선까지 제거). 중간 줌은 구조(번들·섹터·
           //   라벨)만 읽히고, 호버 정보는 선 대신 노드 티커(onRenderFramePost)가 준다. 점화 중엔 항상 L2.
           if (lod === "L1") return;
@@ -1955,16 +1907,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           let ringDecay = 1; // §4 세대 감쇠 배율(발광에도 곱) — 선택은 1
           let nodeDepth = 0; // §4 세대(선택=0, anc/desc는 깊이) — 라벨 깊이 제한에 소비
           if (nodeDim(n.id)) alpha = 0.12; // 도구 디밍(fire 아닐 때만)
-          // 비교 모드(§1.9 Task 10 Step 2): A 계보=금·B 계보=청·공통 조상=백색 링·나머지 감쇠. fire보다 우선.
-          if (compare) {
-            const inA = compare.aSet.has(n.id), inB = compare.bSet.has(n.id), isCommon = compare.common.has(n.id);
-            if (isCommon) { alpha = 1; ringColor = "#ffffff"; ringAlpha = 1; }
-            else if (n.id === compare.aId || n.id === compare.bId) { alpha = 1; ringColor = n.id === compare.aId ? C.anc : C.desc; ringAlpha = 1; r *= 1.15; }
-            else if (inA && inB) { alpha = 1; ringColor = "#ffffff"; ringAlpha = 0.8; } // 양 계보 공유(비조상)
-            else if (inA) { alpha = natural; ringColor = C.anc; ringAlpha = 0.7; }
-            else if (inB) { alpha = natural; ringColor = C.desc; ringAlpha = 0.7; }
-            else alpha = 0.1; // 계보 밖 감쇠
-          } else if (fire) {
+          // (구 비교 모드 채색 분기는 07-17d 폐지.)
+          if (fire) {
             // 1악장: 비관련 먼저 디밍, 선택 노드 살짝 커짐. 2~4악장: 조상·후손·동시대 순차 등장.
             // §4 세대 시차: 각 노드의 링 점등을 자기 세대 창에 동기 — start_g = T + (깊이-1)·GEN_STEP.
             // 잉크(링크 progress)와 같은 시점에 켜져 "번지는" 서사. drawEraBand(집계)만 기존 T_ANC/T_DESC 게이트 유지.
@@ -1977,9 +1921,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             else if (gAnc > 0) { alpha = 0.08 + (natural - 0.08) * gAnc; ringColor = C.anc; ringAlpha = gAnc; ringDecay = genDecay(ad); nodeDepth = ad; }
             else if (gDesc > 0) { alpha = 0.08 + (natural - 0.08) * gDesc; ringColor = C.desc; ringAlpha = gDesc; ringDecay = genDecay(dd); nodeDepth = dd; }
             else alpha = 0.08; // 비관련(동시대 포함 — 면제 제거, 사용자 07-15)
-            // 계보만 남기기(Task 6, 07-17 정정): 계보 밖은 "제자리에서" 점으로 — 알파 0.15 + 그리기
-            //   크기 45% 축소(§1.4 위치 불변 원문). 궤도 이동 없음 — 연도 링 정보 보존.
-            if (lineageOnly && !fire.all.has(n.id)) { alpha = 0.15; r *= 0.45; }
+            // (구 계보만 남기기(G) 수축 분기는 07-17d 폐지 — 위 0.08 여운이 계보 강조를 전담.)
           }
           // 카드 호버 스포트라이트(07-17 사용자): 카드 목록 행 호버 = 지도의 그 노드 강조(카드↔지도 연동).
           if (cardHoverRef.current === n.id) {
@@ -2098,17 +2040,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           if (interactionLockedRef.current) return; // 모드 전이 중 상호작용 잠금(§1.6)
           if (replaying) { setReplaying(false); return; } // 리플레이 중 클릭 = 스킵(§1.9)
           markPointer();
-          // 비교(§1.9 Task 10): shift+클릭으로 2노드 선택. 실물 논문만(스텁·개념 제외).
-          //   pair[0]===pair[1] = "A만 선택(B 대기)" 표식. 둘째 클릭이 다른 노드면 B 확정, 같으면 무시.
-          if (shiftHeldRef.current && n.kind === "paper") {
-            setCompareIds((cur) => {
-              if (!cur || cur[0] !== cur[1]) return [n.id, n.id]; // 신규 A(또는 완결 쌍 리셋 후 A)
-              if (n.id === cur[0]) return cur; // 같은 노드 재클릭 무시
-              return [cur[0], n.id]; // B 확정
-            });
-            setSelected(null); // 비교 중엔 계보 카드 대신 상단 배너
-            return;
-          }
+          // (구 shift+클릭 비교는 07-17d 폐지.)
           // 스텁(§1.7 Task 8): 카드 대신 간이 팝오버(제목·"코퍼스 밖"·[+수집]). 화면 좌표에 앵커.
           if (n.kind === "stub") {
             const sc = fgRef.current?.graph2ScreenCoords?.(n.x ?? 0, n.y ?? 0);
@@ -2216,33 +2148,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           </div>
         );
       })()}
-      {/* 비교 요약 배너(§1.9 Task 10 Step 2): 상단 중앙. 공통 조상 N편 + 제목. 카드 대신 표시. Esc 해제. */}
-      {compare && (
-        <div
-          style={{
-            position: "absolute", zIndex: 5, left: "50%", top: 8, transform: "translateX(-50%)",
-            background: "rgba(12,16,32,0.96)", color: "var(--text)", padding: "8px 14px",
-            borderRadius: 8, border: "1px solid var(--border)", fontSize: 12, maxWidth: "min(680px, 92vw)",
-          }}
-        >
-          <span style={{ color: C.anc }}>● {compare.aTitle}</span>
-          <span style={{ opacity: 0.5, margin: "0 6px" }}>vs</span>
-          {compare.aId !== compare.bId ? (
-            <span style={{ color: C.desc }}>● {compare.bTitle}</span>
-          ) : (
-            <span style={{ opacity: 0.6 }}>B를 shift+클릭</span>
-          )}
-          {compare.aId !== compare.bId && (
-            <span style={{ marginLeft: 10 }}>
-              — 공통으로 인용한 논문 <strong>{compare.common.size}</strong>편
-              {compare.commonTitles.length > 0 && (
-                <span style={{ opacity: 0.7 }}>: {compare.commonTitles.join(" · ")}</span>
-              )}
-            </span>
-          )}
-          <button onClick={() => setCompareIds(null)} style={{ ...btn, marginLeft: 10, padding: "2px 8px", minHeight: 24 }}>Esc 해제</button>
-        </div>
-      )}
+      {/* (구 비교 요약 배너는 07-17d 비교 모드 폐지와 함께 제거.) */}
       {/* 통계 패널(§1.9 Task 10 Step 3): 우하단 접이식 260px. 기존 패널 다크 토큰 문법. */}
       {statsOpen && (
         <StatsPanel
@@ -2297,18 +2203,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           }}
         />
       ))}
-      {/* 계보 카드(Task 6 미니 허브): 비교 중엔 배너가 대신하므로 숨김(§1.9). 확장 데이터는 cardExtra prop 주입(카드 fetch 금지).
-          행동 줄 콜백: 비교 추가(compareIds A 세팅)·계보만 토글(geneology 모드 한정)·수집(스텁 노드 카드에서 [+수집] 버튼). */}
+      {/* 계보 카드(미니 허브): 확장 데이터는 cardExtra prop 주입(카드 fetch 금지). 행동 줄 = 허브·수집·내리기. */}
       <LineageCard
-        node={compare || !selected ? null : { id: selected.id, title: selected.title, hue: selected.myAreaHue, isStub: selected.kind === "stub" }}
+        node={!selected ? null : { id: selected.id, title: selected.title, hue: selected.myAreaHue, isStub: selected.kind === "stub" }}
         extra={cardExtra}
         onClose={() => setSelected(null)}
         // 카드 호버 스포트라이트(07-17): 행 호버 → 지도 강조. 계보 모드에서만(비계보는 점화 표현 없음).
         onHoverItem={mode === "geneology" ? (id) => { cardHoverRef.current = id; } : undefined}
-        onCompare={selected ? () => { setCompareIds([selected.id, selected.id]); setSelected(null); } : undefined}
-        onLineageOnly={() => setLineageOnly((v) => !v)}
-        lineageOnlyActive={lineageOnly}
-        canLineageOnly={mode === "geneology"}
+        // (구 onCompare·onLineageOnly는 07-17d 기능 폐지와 함께 제거.)
         // 지도에서 내리기(F-1 §6.6): active 실물 논문만. shelved 전환 → 재배분 전이 + 선택 해제(카드 닫힘).
         //   방출 연출(§6.6 ③): 노드 화면좌표에서 도크로 비행하는 점 — reduced-motion이면 생략(재배분 lerp만).
         onShelve={selected && selected.kind === "paper" && selected.mapStatus === "active"

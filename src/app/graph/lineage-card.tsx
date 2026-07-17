@@ -42,13 +42,13 @@ function yearOf(date: string | null): string | null {
 }
 
 /** 신호 체크리스트 3슬롯(대사층 신호와 1:1 — tier.ts decideTier 술어). 항상 3칸: 충족=금·미충족=흐림.
- *  라벨은 방향 인지(07-17 사용자 "둘 다 영향력 표기는 헷갈림"): 신호는 항상 "인용자가 피인용작을 실질
- *  사용했나"의 관계 판정이라 — Cites 행(내가 인용자)="실사용", Cited by 행(저쪽이 인용자)="실사용됨". */
+ *  라벨 = 공식 용어(07-17d 사용자): S2가 실제로 쓰는 "Highly Influential"·intent 분류명 "Methods",
+ *  본문 등장은 서지학 관용 "Mentions"(섹션 표기 ·Methods§/·Exp§). 관계(간선) 속성이라 방향 중립 —
+ *  주체는 툴팁이 방향별로 설명한다(Cites 행=이 논문이 인용자, Cited by 행=저 논문이 인용자). */
 function SignalChecklist({ it, dir }: { it: Item; dir: "cites" | "citedBy" }) {
   const strongMention = it.sections.some((s) => s === "method" || s === "experiment") || it.mentionCount >= 3;
-  const sec = it.sections.includes("method") ? "·방법§" : it.sections.includes("experiment") ? "·실험§" : "";
+  const sec = it.sections.includes("method") ? " ·Methods§" : it.sections.includes("experiment") ? " ·Exp§" : "";
   const cites = dir === "cites";
-  const mentionLabel = cites ? `본문 ${it.mentionCount}회${sec}` : `저쪽 본문 ${it.mentionCount}회${sec}`;
   const slot = (on: boolean, label: string, title: string) => (
     <span
       title={title}
@@ -64,12 +64,12 @@ function SignalChecklist({ it, dir }: { it: Item; dir: "cites" | "citedBy" }) {
   );
   return (
     <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>
-      {slot(it.influential, cites ? "실사용" : "실사용됨",
-        cites ? "S2 관계 판정 — 이 논문이 저 논문을 실질 사용(단순 언급 아님)" : "S2 관계 판정 — 저 논문이 이 논문을 실질 사용(단순 언급 아님)")}
-      {slot(it.methodology, cites ? "방법 차용" : "방법 차용됨",
-        cites ? "S2 인용 의도 — 이 논문이 저 논문의 방법을 차용" : "S2 인용 의도 — 저 논문이 이 논문의 방법을 차용")}
-      {slot(strongMention, mentionLabel,
-        cites ? "로컬 분석 — 이 논문 본문에서의 언급(방법/실험 섹션 또는 3회+면 신호 성립)" : "로컬 분석 — 저 논문 본문에서 이 논문 언급(방법/실험 섹션 또는 3회+면 신호 성립)")}
+      {slot(it.influential, "Highly Influential",
+        cites ? "S2 공식 판정 — 이 논문이 저 논문에 강하게 의존한 인용" : "S2 공식 판정 — 저 논문이 이 논문에 강하게 의존한 인용")}
+      {slot(it.methodology, "Methods",
+        cites ? "S2 인용 의도 분류 — 이 논문이 저 논문의 방법을 사용" : "S2 인용 의도 분류 — 저 논문이 이 논문의 방법을 사용")}
+      {slot(strongMention, `Mentions ${it.mentionCount}${sec}`,
+        cites ? "로컬 본문 분석 — 이 논문 본문에서의 언급 횟수(Methods/Experiments 섹션 또는 3회+면 신호 성립)" : "로컬 본문 분석 — 저 논문 본문에서 이 논문 언급 횟수(Methods/Experiments 섹션 또는 3회+면 신호 성립)")}
     </span>
   );
 }
@@ -132,10 +132,6 @@ export function LineageCard({
   extra,
   onClose,
   onHoverItem,
-  onCompare,
-  onLineageOnly,
-  lineageOnlyActive,
-  canLineageOnly,
   onCollect,
   onShelve,
 }: {
@@ -145,12 +141,6 @@ export function LineageCard({
   onClose: () => void;
   /** 카드 행 호버 → 지도 스포트라이트(부모가 그 노드·간선 강조, 07-17). 미지원(비계보 모드)이면 무동작. */
   onHoverItem?: (id: string | null) => void;
-  /** 비교에 추가(부모가 compareIds에 이 노드를 A로 세팅). 미지원이면 버튼 생략. */
-  onCompare?: () => void;
-  /** 계보만 남기기 토글(부모가 lineageOnly 토글). geneology 모드 아니면 canLineageOnly=false로 비활성. */
-  onLineageOnly?: () => void;
-  lineageOnlyActive?: boolean;
-  canLineageOnly?: boolean;
   /** 스텁 [+수집] — 스텁 노드일 때만. 부모가 수집 인큐. */
   onCollect?: () => void;
   /** 지도에서 내리기(F-1 §6.6) — active 실물 논문일 때만. 부모가 shelved 전환+재배분 전이+선택 해제. */
@@ -290,25 +280,7 @@ export function LineageCard({
         {lineage?.wikiSlug && (
           <a href={`/wiki/${encodeURIComponent(lineage.wikiSlug)}`} style={{ ...actionBtn, textDecoration: "none", color: TEAL }}>위키 →</a>
         )}
-        {onLineageOnly && (
-          <button
-            onClick={onLineageOnly}
-            disabled={!canLineageOnly}
-            title={canLineageOnly ? "이 노드의 계보만 강조 (단축키 G)" : "계보 모드에서만 사용 가능"}
-            style={{
-              ...actionBtn,
-              opacity: canLineageOnly ? 1 : 0.4,
-              cursor: canLineageOnly ? "pointer" : "not-allowed",
-              borderColor: lineageOnlyActive ? TEAL : "var(--border)",
-              color: lineageOnlyActive ? TEAL : "var(--text)",
-            }}
-          >
-            계보만 (G){lineageOnlyActive ? " ·켜짐" : ""}
-          </button>
-        )}
-        {onCompare && !node.isStub && (
-          <button onClick={onCompare} title="이 노드를 비교 A로 — 다른 노드를 shift+클릭해 공통 인용 뿌리 비교" style={actionBtn}>비교에 추가</button>
-        )}
+        {/* (구 계보만(G)·비교에 추가 버튼은 07-17d 기능 폐지와 함께 제거.) */}
         {node.isStub && onCollect && (
           <button onClick={onCollect} style={{ ...actionBtn, color: GOLD, borderColor: "#6a5a2a" }}>+수집</button>
         )}

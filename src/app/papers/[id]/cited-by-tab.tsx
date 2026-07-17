@@ -5,7 +5,8 @@
 
 import type { CitedByGroup } from "@/citations/reception-view";
 
-const INTENT_LABEL: Record<string, string> = { methodology: "방법 차용", background: "배경", result: "결과 비교" };
+// S2 공식 intent 분류명 그대로(07-17d — 우리말 의역 대신 원용어).
+const INTENT_LABEL: Record<string, string> = { methodology: "Methods", background: "Background", result: "Results" };
 
 function groupHref(g: CitedByGroup): string | null {
   if (g.localId) return `/papers/${g.localId}`;
@@ -48,10 +49,10 @@ export function CitedByTab({ groups, citationCount }: { groups: CitedByGroup[]; 
               )}
               {g.isInfluential && (
                 <span
-                  title="S2 관계 판정 — 이 인용 논문이 본 논문을 실질 사용(단순 언급 아님)"
+                  title="S2 공식 판정(Highly Influential Citation) — 이 인용 논문이 본 논문에 강하게 의존"
                   style={{ fontSize: 10, color: "var(--accent-gold)", border: "1px solid #6a5a2a", borderRadius: 6, padding: "0 5px" }}
                 >
-                  ⚡ 실사용 · S2
+                  ⚡ Highly Influential
                 </span>
               )}
               {g.intents.map((it) => (
