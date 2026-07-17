@@ -69,7 +69,9 @@
   60/h — 회당 50·remaining<5 중단·토큰 시 전량)·weekly github 스텝·수동 POST {github:true}.
   혜성 우선순위 gh→CWC 폴백(trendingSource 카드 표기). 부트스트랩 50/105 완료(velocity는 2회차부터 —
   다음 weekly에 나머지 55 + 1회차분 속도 산출). GITHUB_TOKEN 넣으면 전량 1회.
-- **테스트 725 · tsc 클린.**
+- **07-17k 노드 크기 재규격(사용자)**: log10(뭉갬) → **^0.25 거듭제곱** — 저점 4→7(0인용 리포트도
+  보임)·상한 22→30·1k↔120k 차이 ~7→~15u(상단 분해능). 폴백 degree 스케일도 저점 7 정렬.
+- **테스트 728 · tsc 클린.**
 - **SSR 6경로 200 확인(07-15)**: /·/library·/graph·/inbox·/tasks·/concepts 전량 OK.
 - **needsLlm(citations pending) 잔여: 30건** (주간 20씩 소진 목표, 0→30 실측 07-15).
 - **인박스 현황(SQL 실측 07-15)**:
