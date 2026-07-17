@@ -136,7 +136,7 @@ export async function GET() {
     { label: "개념", href: "/concepts", keywords: "concepts method 개념 렌즈" },
     { label: "빈틈", href: "/gaps", keywords: "gaps 수집 후보" },
     { label: "저자", href: "/authors", keywords: "authors 저자" },
-    { label: "인용 재검토", href: "/reconcile", keywords: "reconcile 대사 인용" },
+    { label: "인용 확인", href: "/reconcile", keywords: "reconcile 대사 대조 재검토 인용 확인" },
   ];
   for (const pg of pages) {
     items.push({

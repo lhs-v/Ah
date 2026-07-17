@@ -141,7 +141,7 @@ export default async function LibraryPage({
         <Link href="/authors" style={{ marginLeft: 12 }}>저자 →</Link>
         <Link href="/gaps" style={{ marginLeft: 12 }}>빈틈 →</Link>
         <Link href="/reconcile" style={{ marginLeft: 12 }}>
-          인용 대조{pendingReconcile.length > 0 ? ` (${pendingReconcile.length})` : ""} →
+          인용 확인{pendingReconcile.length > 0 ? ` (${pendingReconcile.length})` : ""} →
         </Link>
         <span style={{ marginLeft: "auto", color: "var(--muted)" }}>논문 {rows.length}편</span>
       </p>

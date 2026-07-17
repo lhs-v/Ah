@@ -115,7 +115,7 @@ export default function SecondaryRow({
             </div>
             <div style={{ fontSize: 12, color: "var(--text)" }}>
               <Link href="/reconcile" style={{ color: "inherit", textDecoration: "none" }}>
-                인용 재검토 <span style={{ color: "var(--accent-gold)", fontWeight: 600 }}>{inbox.citations}</span> →
+                인용 확인 <span style={{ color: "var(--accent-gold)", fontWeight: 600 }}>{inbox.citations}</span> →
               </Link>
             </div>
           </div>
