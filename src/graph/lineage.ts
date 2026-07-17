@@ -42,6 +42,8 @@ export type LineageItem = {
   tier: "load" | "nominal" | null;
   grade: number;
   influential: boolean;
+  /** 대사 신호 ②(S2 intents 배열에 methodology 포함) — 카드 체크리스트 원천. decideTier와 동일 술어. */
+  methodology: boolean;
   mentionCount: number;
   sections: string[];
 };
@@ -103,12 +105,13 @@ export async function loadLineage(db: Db, paperId: string): Promise<Lineage> {
 
   const citationSignals = (citing: string, cited: string) => {
     const r = citationMap.get(`${citing}|${cited}`);
-    if (!r) return { tier: null as "load" | "nominal" | null, grade: 0, influential: false, mentionCount: 0, sections: [] as string[] };
+    if (!r) return { tier: null as "load" | "nominal" | null, grade: 0, influential: false, methodology: false, mentionCount: 0, sections: [] as string[] };
     const sig = r.signals as Record<string, unknown>;
     return {
       tier: r.tier as "load" | "nominal" | null,
       grade: r.grade,
       influential: Boolean(sig?.influential),
+      methodology: Array.isArray(sig?.intents) && (sig.intents as unknown[]).includes("methodology"),
       mentionCount: typeof sig?.mentionCount === "number" ? sig.mentionCount : 0,
       sections: Array.isArray(sig?.sections) ? (sig.sections as string[]) : [],
     };

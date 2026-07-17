@@ -124,4 +124,21 @@ describe("loadLineage — 조립", () => {
     const res = await loadLineage(db, A);
     expect(res.ancestors[0]).toMatchObject({ tier: "load", grade: 2, influential: true, mentionCount: 4 });
   });
+
+  it("methodology 신호는 signals.intents 배열 기준(단일 intent 아님 — 카드 체크리스트 원천)", async () => {
+    const db = await createTestDb();
+    const A = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
+    const B = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+    await seedPaper(db, A, "Self", "2015-06");
+    await seedPaper(db, B, "Ancestor", "2013-06");
+    await db.insert(edges).values({ srcId: orderedPair(A, B)[0], dstId: orderedPair(A, B)[1], type: "citation", weight: 2 });
+    // intents에 methodology 포함(대사 신호 ②와 동일 술어 — tier.ts decideTier와 정합)
+    await db.insert(citations).values({
+      citingId: A, citedId: B, tier: "load", grade: 1, origin: "s2", status: "auto",
+      signals: { influential: false, intents: ["background", "methodology"], mentionCount: 0, sections: [] },
+    });
+    const res = await loadLineage(db, A);
+    expect(res.ancestors[0].methodology).toBe(true);
+    expect(res.ancestors[0].influential).toBe(false);
+  });
 });

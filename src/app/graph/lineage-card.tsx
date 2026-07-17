@@ -1,36 +1,38 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { TierBadge } from "@/app/ui";
+// 계보 카드(07-17 전면 개편 — 사용자 "난잡, 처음 봐도 한눈에"):
+//   위계(인용 그래프 도구 관례 — Semantic Scholar 논문 페이지·Google Scholar "Cited by" 참조):
+//   ① 정체(색 스트립·제목·Area·연도·Task) ② 계량(출처 표기: S2/서재 구분)
+//   ③ 관계 두 방향 — "Cites"(이 논문이 인용, 금·과거)·"Cited by"(이 논문을 인용, 청록·미래).
+//      행 레이아웃 양방향 동일(통일 리스팅): 제목·연도 + 신호 체크리스트 3슬롯(항상 3개 — 충족/미충족).
+//   ④ 명목(nominal) 인용은 별도 접이식 섹션으로 분리(하중과 안 섞임 — 사용자 07-17).
+//   ⑤ 행동 줄.
+//   용어 통일(사용자 07-17): 조상/후손·유래/파급 → Cites/Cited by (영어 표기 + 한글 부제).
 
-type Item = { id: string; title: string; publicationDate: string | null; intent: string | null; insight: string | null; tier: "load" | "nominal" | null; grade: number; influential: boolean; mentionCount: number; sections: string[] };
+import { useEffect, useState } from "react";
+
+type Item = {
+  id: string; title: string; publicationDate: string | null; intent: string | null; insight: string | null;
+  tier: "load" | "nominal" | null; grade: number;
+  influential: boolean; methodology: boolean; mentionCount: number; sections: string[];
+};
 type Lineage = { ancestors: Item[]; descendants: Item[]; wikiSlug: string | null; selfDate: string | null; crossCount: number };
 
-/** L2 카드 확장 데이터(E-2 §1.9 예약 → E-4 Task 6 이행) — 부모(graph3-client)가 G2Node+stats에서 계산해 주입.
- *  카드는 이 값을 표시만 한다(자체 fetch 금지 — 계보 1콜 외 무통신). null 필드는 렌더 생략. */
+/** L2 카드 확장 데이터 — 부모(graph3-client)가 G2Node에서 계산해 주입. 카드는 표시만(자체 fetch 금지). */
 export type CardExtra = {
-  implSiblings: number;         // 구현 형제(repoKeys 교집합) 편수
-  intentPct: number | null;     // 성격비(methodology %) — stats 미로드면 null
-  generationDepth: number | null; // 세대 깊이(발행연도 − median citedYear) — null이면 생략
   officialRepoStars: number | null; // 공식 레포 스타(없으면 null)
   hasModel: boolean;
   modelCount: number;
-  // Task 6 계량·칩 편입(전부 G2Node에서 주입 — fetch 없음)
-  degree: number;               // 연결(직계 인용 이웃 수)
-  reception: number;            // 반향(피인용 계량)
-  citationCount: number | null; // S2 실제 인용수(미수확 null)
+  degree: number;               // 서재 내 직계 인용 연결 수
+  reception: number;            // 피인용 문맥 표본 수(S2 수집분, ≤30)
+  citationCount: number | null; // S2 피인용수(미수확 null)
   influentialCitationCount: number | null; // S2 영향력 인용수(미수확 null)
-  taskLabel: string | null;     // primaryTaskSlug 프리티(태스크 칩) — 없으면 생략
+  taskLabel: string | null;     // primaryTaskSlug 프리티(헤더 부제) — 없으면 생략
   areaName: string | null;      // 내 Area 표시명(색 스트립 레이블)
 };
 
-/** slug(image-classification) → 표시 라벨(Image Classification). null·빈값은 null. */
-function prettyTask(slug: string | null): string | null {
-  if (!slug) return null;
-  const s = slug.replace(/[-_]+/g, " ").trim();
-  if (!s) return null;
-  return s.replace(/\b\w/g, (c) => c.toUpperCase());
-}
+const GOLD = "var(--accent-gold)";
+const TEAL = "var(--accent-teal)";
 
 /** 발행일(2017-06 또는 2017-06-12) → 연도 문자열. 없으면 null. */
 function yearOf(date: string | null): string | null {
@@ -39,19 +41,81 @@ function yearOf(date: string | null): string | null {
   return m ? m[1] : null;
 }
 
-/** 관계 요약 1줄 압축: 상위 N편 제목을 " · "로, 문맥(intent·insight) 1개를 title 툴팁으로 붙인다. */
-function RelationSummary({ items, color, label, topN }: { items: Item[]; color: string; label: string; topN: number }) {
-  if (items.length === 0) return <span style={{ opacity: 0.4 }}>{label} 없음</span>;
-  const top = items.slice(0, topN);
-  const rest = items.length - top.length;
-  // 문맥 툴팁: 첫 항목의 insight 우선, 없으면 intent. (플랜: 문맥 1개 title 툴팁)
-  const ctx = top[0]?.insight || top[0]?.intent || null;
-  return (
-    <span title={ctx ?? undefined}>
-      <span style={{ color, fontWeight: 600 }}>{label}</span>{" "}
-      <span style={{ opacity: 0.9 }}>{top.map((t) => t.title).join(" · ")}</span>
-      {rest > 0 && <span style={{ opacity: 0.5 }}> 외 {rest}</span>}
+/** 신호 체크리스트 3슬롯(대사층 신호와 1:1 — tier.ts decideTier 술어):
+ *  ① 영향력(S2 isInfluential) ② 방법론(S2 intents) ③ 본문(로컬 멘션 — §method/experiment ∨ 3회+).
+ *  항상 3칸 고정: 충족=색, 미충족=흐림. "grade N"보다 무엇이 채워졌는지가 정보(사용자 07-17). */
+function SignalChecklist({ it }: { it: Item }) {
+  const strongMention = it.sections.some((s) => s === "method" || s === "experiment") || it.mentionCount >= 3;
+  const mentionLabel = it.mentionCount > 0
+    ? `본문 ${it.mentionCount}회${it.sections.includes("method") ? "·방법§" : it.sections.includes("experiment") ? "·실험§" : ""}`
+    : "본문 0회";
+  const slot = (on: boolean, label: string, title: string) => (
+    <span
+      title={title}
+      style={{
+        fontSize: 10, borderRadius: 6, padding: "0 5px", whiteSpace: "nowrap", lineHeight: "16px",
+        border: `1px solid ${on ? "#6a5a2a" : "var(--border)"}`,
+        color: on ? GOLD : "var(--muted)",
+        opacity: on ? 1 : 0.45,
+      }}
+    >
+      {on ? "✓" : "·"} {label}
     </span>
+  );
+  return (
+    <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>
+      {slot(it.influential, "영향력", "S2 판정 — 인용자가 이 논문을 실질 사용(관계 단위)")}
+      {slot(it.methodology, "방법론", "S2 인용 의도에 methodology 포함")}
+      {slot(strongMention, mentionLabel, "로컬 본문 분석 — 방법/실험 섹션 등장 또는 3회 이상 언급이면 신호 성립")}
+    </span>
+  );
+}
+
+/** 관계 행 — Cites/Cited by 공용(통일 리스팅): [연도] 제목(방향색) / 체크리스트 한 줄. */
+function RelationRow({ it, color }: { it: Item; color: string }) {
+  const y = yearOf(it.publicationDate);
+  return (
+    <li style={{ listStyle: "none", padding: "6px 0", borderTop: "1px solid rgba(30,37,64,0.55)" }}>
+      <div style={{ display: "flex", gap: 6, alignItems: "baseline" }}>
+        <span style={{ color: "var(--muted)", fontSize: 10, flex: "0 0 30px" }}>{y ?? "—"}</span>
+        <span style={{ color, fontSize: 12, lineHeight: 1.4 }} title={it.insight ?? undefined}>{it.title}</span>
+      </div>
+      <div style={{ marginLeft: 36, marginTop: 3 }}>
+        <SignalChecklist it={it} />
+      </div>
+    </li>
+  );
+}
+
+/** 방향 섹션 — Cites(금)·Cited by(청록) 공용. load 행만(명목은 아래 별도 섹션). Top5 + 펼치기. */
+function DirectionSection({
+  en, ko, color, items,
+}: { en: string; ko: string; color: string; items: Item[] }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? items : items.slice(0, 5);
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
+        <span style={{ color, fontWeight: 700, fontSize: 13 }}>{en}</span>
+        <span style={{ color: "var(--muted)", fontSize: 11 }}>{ko}</span>
+        <span style={{ color, fontSize: 12, marginLeft: "auto" }}>{items.length}</span>
+      </div>
+      {items.length === 0 ? (
+        <div style={{ color: "var(--muted)", fontSize: 11, opacity: 0.6, padding: "4px 0" }}>서재 안에 없음</div>
+      ) : (
+        <ul style={{ padding: 0, margin: "4px 0 0" }}>
+          {shown.map((it) => <RelationRow key={it.id} it={it} color={color} />)}
+        </ul>
+      )}
+      {items.length > 5 && (
+        <button
+          onClick={() => setAll((v) => !v)}
+          style={{ background: "none", border: "none", color: "var(--link)", fontSize: 11, cursor: "pointer", padding: "2px 0 0 36px" }}
+        >
+          {all ? "접기 ▲" : `전체 ${items.length}개 보기 ▼`}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -83,14 +147,13 @@ export function LineageCard({
 }) {
   const [lineage, setLineage] = useState<Lineage | null>(null);
   const [error, setError] = useState(false);
-  // 관계 상세 접이식(기본 접힘 — 요약 1줄로 스크롤 최소화, 플랜 Task 6). 펼치면 전체 목록.
-  const [relOpen, setRelOpen] = useState(false);
+  const [nominalOpen, setNominalOpen] = useState(false); // 명목 섹션 — 기본 접힘(사용자 07-17 분리)
 
   useEffect(() => {
     if (!node) return;
     setError(false);
     setLineage(null);
-    setRelOpen(false);
+    setNominalOpen(false);
     let cancelled = false;
     fetch(`/api/papers/${node.id}/lineage`)
       .then((r) => r.json())
@@ -99,37 +162,27 @@ export function LineageCard({
     return () => { cancelled = true; };
   }, [node?.id]);
 
-  // 인사이트 생성 동결(2026-07-14, 사용자 결정): 구 방식은 제목+초록만으로 관계를 추정해 환각 위험이
-  // 구조적 — 캐시 757행 삭제(백업 storage/backup-edge-insights-2026-07-14.sql). 생성 트리거(순차
-  // POST /api/insights)를 여기서 제거해 재생성을 차단한다. D-2에서 citation_mentions 증거 문장 기반으로
-  // 재설계 시 이 자리에서 부활한다(/api/insights·generateInsight 모듈은 휴면 보존).
+  // 인사이트 생성 동결(2026-07-14, 사용자 결정) — D-2c에서 증거 문장 기반으로 재설계 시 부활.
 
   if (!node) return null;
 
   const year = yearOf(lineage?.selfDate ?? null);
   const hue = node.hue ?? "var(--muted)";
 
-  // 계보 상세 행(펼침 시) — 기존 조상·후손 목록(뱃지·문맥 포함). 회귀 없이 보존.
-  const detailRow = (it: Item, color: string) => (
-    <li key={it.id} style={{ marginBottom: 8, listStyle: "none" }}>
-      <span style={{ color }}>{it.title}</span>
-      {it.intent && <span style={{ fontSize: 11, opacity: 0.7 }}> · {it.intent}</span>}
-      <TierBadge
-        tier={it.tier}
-        grade={it.grade}
-        influential={it.influential}
-        mentionCount={it.mentionCount}
-        sections={it.sections}
-      />
-      {it.insight && <div style={{ fontSize: 12, opacity: 0.85 }}>{it.insight}</div>}
-    </li>
-  );
+  // 하중/명목 분리(사용자 07-17): 방향 섹션은 load만, 명목은 하단 접이식 통합 섹션.
+  //   tier null(대사 미판정 — 재수확 직후 등)은 하중 목록에 두되 체크리스트가 전부 미충족으로 표시된다.
+  const loadAnc = (lineage?.ancestors ?? []).filter((i) => i.tier !== "nominal");
+  const loadDesc = (lineage?.descendants ?? []).filter((i) => i.tier !== "nominal");
+  const nominal = [
+    ...(lineage?.ancestors ?? []).filter((i) => i.tier === "nominal").map((i) => ({ it: i, dir: "cites" as const })),
+    ...(lineage?.descendants ?? []).filter((i) => i.tier === "nominal").map((i) => ({ it: i, dir: "citedBy" as const })),
+  ];
 
-  const chipStyle: React.CSSProperties = { color: "var(--muted)", border: "1px solid var(--border)", borderRadius: 8, padding: "1px 6px", whiteSpace: "nowrap" };
   const actionBtn: React.CSSProperties = {
     background: "none", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)",
     fontSize: 12, padding: "3px 8px", cursor: "pointer", whiteSpace: "nowrap",
   };
+  const srcTag: React.CSSProperties = { fontSize: 9, color: "var(--muted)", border: "1px solid var(--border)", borderRadius: 4, padding: "0 3px", marginLeft: 2, verticalAlign: "1px" };
 
   return (
     <div
@@ -141,103 +194,85 @@ export function LineageCard({
     >
       <button onClick={onClose} style={{ float: "right", background: "none", border: "none", color: "var(--muted)", fontSize: 20, cursor: "pointer" }}>×</button>
 
-      {/* ── 헤더: myArea 색 스트립 + 제목 + 연도 ────────────────────────────── */}
+      {/* ── ① 정체: myArea 색 스트립 + 제목 + Area·연도·Task ─────────────────── */}
       <div style={{ display: "flex", gap: 8, paddingRight: 24 }}>
         <span style={{ flex: "0 0 4px", alignSelf: "stretch", background: hue, borderRadius: 2 }} title={extra?.areaName ?? undefined} />
         <div style={{ minWidth: 0 }}>
           <h3 style={{ margin: 0, fontSize: 16, lineHeight: 1.25 }}>{node.title}</h3>
-          <div style={{ fontSize: 11, opacity: 0.7, marginTop: 2 }}>
-            {extra?.areaName ?? ""}{year ? `${extra?.areaName ? " · " : ""}${year}` : ""}
+          <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 3 }}>
+            {[extra?.areaName, year, extra?.taskLabel].filter(Boolean).join(" · ")}
           </div>
         </div>
       </div>
 
-      {/* (구 계보 깊이 세그먼트 [1|2|3|4]는 깊이 1 고정(사용자 07-16 — 내린 논문을 건너는 "보이지 않는 다리" 차단)과 함께 폐지.) */}
-
-      {/* ── 계량 1줄: 연결·반향·인용·영향력 ─────────────────────────────────── */}
-      {extra && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, margin: "10px 0 8px", fontSize: 12, opacity: 0.9 }}>
-          <span>연결 {extra.degree}</span>
-          <span>반향 {extra.reception}</span>
-          {extra.citationCount != null && <span>인용 {extra.citationCount.toLocaleString()}</span>}
-          {extra.influentialCitationCount ? <span style={{ color: "var(--accent-gold)" }}>영향력 {extra.influentialCitationCount.toLocaleString()}</span> : null}
+      {/* ── ② 계량: 출처를 나눠 표기 — 세상(S2) / 이 서재(로컬). isInfluential=S2 명시(사용자 07-17). ── */}
+      {extra && !node.isStub && (
+        <div style={{ margin: "12px 0 2px", fontSize: 12, lineHeight: 1.9 }}>
+          <div>
+            {extra.citationCount != null && <span>피인용 <strong>{extra.citationCount.toLocaleString()}</strong></span>}
+            {extra.influentialCitationCount != null && extra.influentialCitationCount > 0 && (
+              <span style={{ marginLeft: 10, color: GOLD }}>영향력 <strong>{extra.influentialCitationCount.toLocaleString()}</strong></span>
+            )}
+            {(extra.citationCount != null || (extra.influentialCitationCount ?? 0) > 0) && <span style={srcTag}>S2</span>}
+          </div>
+          <div style={{ color: "var(--muted)" }}>
+            서재 연결 {extra.degree} · 피인용 문맥 {extra.reception}
+            {extra.officialRepoStars != null && (
+              <span style={{ marginLeft: 10, color: GOLD }}>코드 ★{extra.officialRepoStars >= 1000 ? `${(extra.officialRepoStars / 1000).toFixed(1)}k` : extra.officialRepoStars}</span>
+            )}
+            {extra.hasModel && <span style={{ marginLeft: 8, color: "#f2994a" }}>모델 {extra.modelCount || "○"}</span>}
+          </div>
         </div>
       )}
 
-      {/* ── 칩 1줄: 태스크·성격·구현형제·세대 / 코드★·모델 ────────────────── */}
-      {extra && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "0 0 10px", fontSize: 11 }}>
-          {extra.taskLabel && <span style={chipStyle}>{extra.taskLabel}</span>}
-          {extra.intentPct != null && <span style={chipStyle}>방법 {extra.intentPct}%</span>}
-          {extra.implSiblings > 0 && <span style={chipStyle}>구현 형제 {extra.implSiblings}</span>}
-          {extra.generationDepth != null && <span style={chipStyle}>세대 +{extra.generationDepth.toFixed(1)}y</span>}
-          {extra.officialRepoStars != null && (
-            <span style={{ ...chipStyle, color: "var(--accent-gold)", border: "1px solid #6a5a2a" }}>코드 ★{extra.officialRepoStars >= 1000 ? `${(extra.officialRepoStars / 1000).toFixed(1)}k` : extra.officialRepoStars}</span>
-          )}
-          {extra.hasModel && (
-            <span style={{ ...chipStyle, color: "#f2994a", border: "1px solid #6a4a2a" }}>모델 {extra.modelCount || "○"}</span>
-          )}
-        </div>
-      )}
-
-      {/* ── 관계 요약(유래·파급 각 Top3 압축, 문맥 1개 툴팁) + 주목 교차 수 ── */}
+      {/* ── ③ 관계 — Cites(금·이 논문이 인용) / Cited by(청록·이 논문을 인용). load만·행 통일. ── */}
       {error ? (
         <p style={{ opacity: 0.6, color: "#e88", fontSize: 13 }}>계보를 불러오지 못했습니다.</p>
       ) : !lineage ? (
         <p style={{ opacity: 0.5, fontSize: 13 }}>불러오는 중…</p>
       ) : (
-        <>
-          <div style={{ fontSize: 12, lineHeight: 1.5, borderTop: "1px solid var(--border)", paddingTop: 10 }}>
-            <div style={{ marginBottom: 4 }}>
-              <RelationSummary items={lineage.ancestors} color="var(--accent-gold)" label="◀ 유래" topN={3} />
+        <div style={{ borderTop: "1px solid var(--border)", marginTop: 10 }}>
+          <DirectionSection en="→ Cites" ko="이 논문이 인용" color={GOLD} items={loadAnc} />
+          <DirectionSection en="← Cited by" ko="이 논문을 인용" color={TEAL} items={loadDesc} />
+
+          {/* ── ④ 명목(nominal) — 계승·의례적 인용. 하중과 분리(기본 접힘, 사용자 07-17). ── */}
+          {nominal.length > 0 && (
+            <div style={{ marginTop: 12 }}>
+              <button
+                onClick={() => setNominalOpen((v) => !v)}
+                title="명목 인용 — 실질 신호(영향력·방법론·본문 멘션) 없이 계보 표기로 남은 인용(예: 삼각형 빗변)"
+                style={{ background: "none", border: "none", color: "var(--muted)", fontSize: 11, cursor: "pointer", padding: 0 }}
+              >
+                {nominalOpen ? "▾" : "▸"} 명목 인용 {nominal.length} <span style={{ opacity: 0.6 }}>— 실질 신호 없음</span>
+              </button>
+              {nominalOpen && (
+                <ul style={{ padding: 0, margin: "4px 0 0", opacity: 0.75 }}>
+                  {nominal.map(({ it, dir }) => (
+                    <li key={it.id} style={{ listStyle: "none", padding: "4px 0", borderTop: "1px solid rgba(30,37,64,0.45)", fontSize: 11 }}>
+                      <span style={{ color: dir === "cites" ? GOLD : TEAL, marginRight: 6 }}>{dir === "cites" ? "→" : "←"}</span>
+                      <span style={{ color: "var(--muted)" }}>{it.title}</span>
+                      <span style={{ color: "var(--muted)", opacity: 0.6, marginLeft: 6 }}>{yearOf(it.publicationDate) ?? ""}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
-            <div>
-              <RelationSummary items={lineage.descendants} color="var(--accent-teal)" label="파급 ▶" topN={3} />
-            </div>
-          </div>
+          )}
 
           {lineage.crossCount > 0 && (
-            <div style={{ fontSize: 12, marginTop: 8, color: "var(--accent-teal)" }} title="내 밑줄이 세상의 인용·반향 문장과 근접한 수(E-4 §5)">
+            <div style={{ fontSize: 12, marginTop: 10, color: TEAL }} title="내 밑줄이 세상의 피인용 문장과 근접한 수(E-4 §5)">
               ✦ 주목 교차 {lineage.crossCount}
             </div>
           )}
-
-          {/* 관계 상세 접이식(기본 접힘 — 스크롤 최소화). 펼치면 기존 조상·후손 목록(뱃지·insight). */}
-          {(lineage.ancestors.length > 0 || lineage.descendants.length > 0) && (
-            <>
-              <button
-                onClick={() => setRelOpen((v) => !v)}
-                style={{ background: "none", border: "none", color: "var(--link)", fontSize: 12, cursor: "pointer", padding: "8px 0 0", display: "block" }}
-              >
-                {relOpen ? "관계 접기 ▲" : `관계 펼치기 ▼ (조상 ${lineage.ancestors.length}·후손 ${lineage.descendants.length})`}
-              </button>
-              {relOpen && (
-                <div style={{ marginTop: 6 }}>
-                  {lineage.ancestors.length > 0 && (
-                    <>
-                      <h4 style={{ color: "var(--accent-gold)", margin: "6px 0 4px", fontSize: 13 }}>◀ 영향 받음 (조상)</h4>
-                      <ul style={{ padding: 0, margin: 0 }}>{lineage.ancestors.map((a) => detailRow(a, "var(--accent-gold)"))}</ul>
-                    </>
-                  )}
-                  {lineage.descendants.length > 0 && (
-                    <>
-                      <h4 style={{ color: "var(--accent-teal)", margin: "10px 0 4px", fontSize: 13 }}>영향 줌 (후손) ▶</h4>
-                      <ul style={{ padding: 0, margin: 0 }}>{lineage.descendants.map((d) => detailRow(d, "var(--accent-teal)"))}</ul>
-                    </>
-                  )}
-                </div>
-              )}
-            </>
-          )}
-        </>
+        </div>
       )}
 
-      {/* ── 행동 줄: 허브 열기·계보만(G)·비교에 추가·(스텁이면)+수집 ──────── */}
+      {/* ── ⑤ 행동 줄: 허브 열기·계보만(G)·비교에 추가·(스텁이면)+수집·내리기 ──────── */}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "14px 0 0", borderTop: "1px solid var(--border)", paddingTop: 12 }}>
         {/* 허브 열기: 의도적 하드 네비게이션(<a>) — 그래프를 떠나 논문 허브로. Next <Link> 아님 */}
         <a href={`/papers/${node.id}`} style={{ ...actionBtn, textDecoration: "none", color: "var(--link)" }}>허브 열기 →</a>
         {lineage?.wikiSlug && (
-          <a href={`/wiki/${encodeURIComponent(lineage.wikiSlug)}`} style={{ ...actionBtn, textDecoration: "none", color: "var(--accent-teal)" }}>위키 →</a>
+          <a href={`/wiki/${encodeURIComponent(lineage.wikiSlug)}`} style={{ ...actionBtn, textDecoration: "none", color: TEAL }}>위키 →</a>
         )}
         {onLineageOnly && (
           <button
@@ -248,18 +283,18 @@ export function LineageCard({
               ...actionBtn,
               opacity: canLineageOnly ? 1 : 0.4,
               cursor: canLineageOnly ? "pointer" : "not-allowed",
-              borderColor: lineageOnlyActive ? "var(--accent-teal)" : "var(--border)",
-              color: lineageOnlyActive ? "var(--accent-teal)" : "var(--text)",
+              borderColor: lineageOnlyActive ? TEAL : "var(--border)",
+              color: lineageOnlyActive ? TEAL : "var(--text)",
             }}
           >
             계보만 (G){lineageOnlyActive ? " ·켜짐" : ""}
           </button>
         )}
         {onCompare && !node.isStub && (
-          <button onClick={onCompare} title="이 노드를 비교 A로 — 다른 노드를 shift+클릭해 공통 조상 비교" style={actionBtn}>비교에 추가</button>
+          <button onClick={onCompare} title="이 노드를 비교 A로 — 다른 노드를 shift+클릭해 공통 인용 뿌리 비교" style={actionBtn}>비교에 추가</button>
         )}
         {node.isStub && onCollect && (
-          <button onClick={onCollect} style={{ ...actionBtn, color: "var(--accent-gold)", borderColor: "#6a5a2a" }}>+수집</button>
+          <button onClick={onCollect} style={{ ...actionBtn, color: GOLD, borderColor: "#6a5a2a" }}>+수집</button>
         )}
         {/* 지도에서 내리기(F-1 §6.6) — active 실물만(부모가 onShelve 주입 여부로 게이트). 렌더만 제외·데이터 무영향. */}
         {!node.isStub && onShelve && (

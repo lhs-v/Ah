@@ -63,6 +63,21 @@ export function toCwcArtifacts(raw: any): CwcArtifact[] {
   return out;
 }
 
+/** leaderboard_ranks 원문 jsonb → 표시용 행(07-17). 실측 구조: {best_rank, best_metric, dataset_name}.
+ * rank 없는 항목은 생략, rank 오름차순 정렬. 허브 벤치 블록이 "어떤 데이터셋에서 몇 위"를 전량 표시. */
+export type LeaderboardRow = { dataset: string | null; rank: number; metric: string | null };
+export function parseLeaderboard(raw: unknown): LeaderboardRow[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LeaderboardRow[] = [];
+  for (const r of raw as any[]) {
+    const rank = num(r?.best_rank);
+    if (rank == null) continue;
+    out.push({ dataset: typeof r?.dataset_name === "string" ? r.dataset_name : null, rank, metric: typeof r?.best_metric === "string" ? r.best_metric : null });
+  }
+  out.sort((a, b) => a.rank - b.rank || (a.dataset ?? "").localeCompare(b.dataset ?? ""));
+  return out;
+}
+
 export function toCwcPaper(raw: any): CwcPaper | null {
   if (!raw?.id || !raw?.title) return null;
   const repos: CwcRepo[] = (raw.repositories ?? [])

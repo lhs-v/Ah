@@ -13,6 +13,7 @@ import { loadPaperHubData } from "./paper-hub-data";
 import { ensureCrossFor, crossHitsByHighlight, receptionTexts, type CrossHit } from "@/insights/cross-attention";
 import { HubThumbnail } from "./hub-thumbnail";
 import { OverviewResources } from "./overview-resources";
+import { parseLeaderboard } from "@/ingest/cwc";
 import { MetricStrip } from "../../ui";
 import PaperTabs from "./paper-tabs";
 import ReaderSplit, { ReaderBridgeProvider, HighlightJumpList } from "./reader-shell";
@@ -250,10 +251,13 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                     officialRepos={hub.officialRepos}
                     communityRepos={hub.communityRepos}
                     artifacts={hub.artifacts}
-                    bench={
-                      paper.bestRank != null
-                        ? { dataset: paper.benchmarkDataset, rank: paper.bestRank, metric: paper.bestMetric }
-                        : null
+                    // 데이터셋별 전량(07-17) — 원본 jsonb 파싱, 비어 있으면 대표값(bestRank) 폴백.
+                    benches={
+                      parseLeaderboard(paper.leaderboardRanks).length > 0
+                        ? parseLeaderboard(paper.leaderboardRanks)
+                        : paper.bestRank != null
+                          ? [{ dataset: paper.benchmarkDataset, rank: paper.bestRank, metric: paper.bestMetric }]
+                          : []
                     }
                   />
                 </div>

@@ -815,34 +815,20 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     return { aId, bId, aSet, bSet, common, commonTitles, aTitle: titleOf.get(aId) ?? "?", bTitle: titleOf.get(bId) ?? "?" };
   }, [compareIds, graph]);
 
-  // 카드 확장 데이터(§1.9 Task 10 Step 4): 선택 노드의 구현 형제·성격비·세대 깊이·코드/모델 — G2Node+stats에서 prop.
-  //   카드가 fetch하지 않게 여기서 계산해 넘긴다. stats 미로드면 성격/세대는 undefined(카드가 생략).
+  // 카드 확장 데이터: 선택 노드의 정체·계량·자원 — 전부 G2Node에서(추가 fetch 없음).
+  //   (구 구현형제·방법%·세대깊이 칩은 07-17 카드 개편에서 제거 — "한눈에" 원칙의 소음이었다.
+  //    intentProfile·generationDepth stats는 통계 패널 몫으로 남는다.)
   const cardExtra = useMemo(() => {
     if (!selected) return null;
-    // 구현 형제: repoKeys 교집합이 있는 다른 논문 수(같은 레포를 구현으로 공유).
-    const myRepos = new Set(selected.repoKeys);
-    let siblings = 0;
-    if (myRepos.size > 0) {
-      for (const n of graph.nodes) {
-        if (n.kind !== "paper" || n.id === selected.id) continue;
-        if (n.repoKeys.some((k) => myRepos.has(k))) siblings++;
-      }
-    }
-    const intent = stats?.intentProfile?.[selected.id]; // methodology 비율 0~1
-    const genDepth = stats?.generationDepth?.[selected.id]; // 발행연도 − median(citedYear)
     const modelCount = selected.artifactKinds.filter((k) => k === "model").length; // 종류 집계라 0/1
-    // 태스크 칩 라벨: primaryTaskSlug 프리티(image-classification → Image Classification). 없으면 null.
+    // 태스크 라벨: primaryTaskSlug 프리티(image-classification → Image Classification). 없으면 null.
     const taskLabel = selected.primaryTaskSlug
       ? selected.primaryTaskSlug.replace(/[-_]+/g, " ").trim().replace(/\b\w/g, (c) => c.toUpperCase())
       : null;
     return {
-      implSiblings: siblings,
-      intentPct: intent != null ? Math.round(intent * 100) : null,
-      generationDepth: genDepth != null ? genDepth : null,
       officialRepoStars: selected.hasOfficialRepo ? selected.officialRepoStars : null,
       hasModel: selected.artifactKinds.includes("model"),
       modelCount,
-      // Task 6 계량·칩 편입 — 전부 G2Node에서(추가 fetch 없음)
       degree: selected.degree,
       reception: selected.reception,
       citationCount: selected.citationCount,
@@ -850,7 +836,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       taskLabel,
       areaName: selected.myAreaName,
     };
-  }, [selected, graph, stats]);
+  }, [selected]);
 
   // 리플레이 실행(§1.9 Task 10 Step 1): replaying 켜지면 전 노드 숨김→연도 오름차순 스태거 낙하(총 18s·개별 600ms).
   //   각 노드의 fallInRef 시작 시각을 순번×간격으로 예약. 간선은 양끝 입장 후 페이드인(replayEnteredRef 판정).
@@ -2231,7 +2217,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           )}
           {compare.aId !== compare.bId && (
             <span style={{ marginLeft: 10 }}>
-              — 공통 조상 <strong>{compare.common.size}</strong>편
+              — 공통으로 인용한 논문 <strong>{compare.common.size}</strong>편
               {compare.commonTitles.length > 0 && (
                 <span style={{ opacity: 0.7 }}>: {compare.commonTitles.join(" · ")}</span>
               )}

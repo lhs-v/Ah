@@ -14,8 +14,8 @@ import { locateSentence, locateSentences, type LocateMap, type LocatedSentence }
 
 const LAYER_CLASS = "ah-world-underline";
 const MARK_CLASS = "ah-world-mark";
-// 낮은 α teal 점선(플랜: teal 점선 1px·α 낮게). accent-teal(#4ececb) 계열을 rgba로 흐리게.
-const UNDERLINE_COLOR = "rgba(78, 206, 203, 0.45)";
+// teal 점선(α 0.45→0.7, 07-17 — "점프해도 밑줄이 안 보인다" 시인성 상향. 여전히 링크 마킹(full α)보다 옅다).
+const UNDERLINE_COLOR = "rgba(78, 206, 203, 0.7)";
 
 export function WorldUnderlineLayer({
   api,
@@ -149,7 +149,6 @@ export function WorldUnderlinePanel({
   onClose: () => void;
 }) {
   const [entries, setEntries] = useState<LocatedSentence[] | null>(null); // null=계산 중
-  const [missed, setMissed] = useState(0);
   const computedRef = useRef(false);
 
   // 최초 on 시 1회 계산(문장·문서가 바뀌면 컴포넌트가 리마운트되는 구조 — paperId 단위 페이지라 안전).
@@ -166,16 +165,16 @@ export function WorldUnderlinePanel({
         } catch { /* 렌더 실패 페이지는 검색 대상에서 제외 */ }
       }
       if (cancelled) return;
-      const { located, missed: m } = locateSentences(sentences, maps);
+      const { located } = locateSentences(sentences, maps);
       setEntries(located);
-      setMissed(m);
     })();
     return () => { cancelled = true; };
   }, [enabled, api, sentences]);
 
   if (!enabled) return null;
 
-  // 클릭 = 해당 페이지의 문장 세로 위치(yRatio)로 스크롤. rects 첫 사각형의 y — 약간 위 여유(-0.04).
+  // 클릭 = 해당 페이지의 문장 세로 위치(yRatio)로 스크롤 + 도착 지점 플래시(07-17 "가도 안 보인다").
+  //   플래시: 대상 구절 rects 위에 teal 글로우 박스를 잠깐 띄웠다 1.6s 페이드 — 눈이 정확한 줄을 찾게 한다.
   const jump = async (e: LocatedSentence) => {
     try {
       const tm = await api.getTextMap(e.page);
@@ -183,10 +182,27 @@ export function WorldUnderlinePanel({
       const rects = selectionToRects(tm, e.start, e.end, size.width || 1, size.height || 1);
       const y = rects[0]?.y ?? 0;
       api.scrollToPage(e.page, Math.max(0, y - 0.04));
+      // 스크롤로 페이지가 렌더된 뒤 오버레이에 플래시(600ms 대기 — smooth 스크롤·렌더 여유).
+      window.setTimeout(() => {
+        const overlay = api.getOverlay(e.page);
+        if (!overlay) return;
+        for (const rect of rects) {
+          const div = document.createElement("div");
+          div.style.cssText = `position:absolute;left:${rect.x * 100}%;top:${rect.y * 100}%;width:${rect.w * 100}%;height:${rect.h * 100}%;` +
+            "background:rgba(78,206,203,0.28);box-shadow:0 0 10px rgba(78,206,203,0.5);border-radius:2px;pointer-events:none;z-index:5;transition:opacity 1.4s ease;";
+          overlay.appendChild(div);
+          window.setTimeout(() => { div.style.opacity = "0"; }, 200);
+          window.setTimeout(() => div.remove(), 1700);
+        }
+      }, 600);
     } catch {
       api.scrollToPage(e.page, 0); // 폴백: 페이지 상단
     }
   };
+
+  // 미배치 문장(본문과 verbatim 공유 구절 없음 — 실측 다수): 위치는 없지만 내용은 정보라 목록으로 읽게 한다.
+  const locatedIdx = new Set((entries ?? []).map((e) => e.idx));
+  const unlocated = entries == null ? [] : sentences.map((s, i) => ({ s, i })).filter(({ i }) => !locatedIdx.has(i));
 
   return (
     <div
@@ -198,9 +214,11 @@ export function WorldUnderlinePanel({
     >
       <div style={{ display: "flex", alignItems: "center", marginBottom: 6 }}>
         <span style={{ color: "var(--accent-teal)", fontWeight: 600 }}>
-          세상의 밑줄 {entries ? entries.length : "…"}
+          피인용 문맥 {sentences.length}
         </span>
-        <span style={{ color: "var(--muted)", marginLeft: 6, fontSize: 11 }}>클릭하면 해당 위치로</span>
+        <span style={{ color: "var(--muted)", marginLeft: 6, fontSize: 11 }}>
+          {entries ? `본문 배치 ${entries.length}` : "위치 찾는 중…"}
+        </span>
         <button
           onClick={onClose}
           aria-label="닫기"
@@ -209,12 +227,7 @@ export function WorldUnderlinePanel({
           ×
         </button>
       </div>
-      {entries == null && <div style={{ color: "var(--muted)", padding: "4px 2px" }}>본문에서 위치를 찾는 중…</div>}
-      {entries != null && entries.length === 0 && (
-        <div style={{ color: "var(--muted)", padding: "4px 2px", lineHeight: 1.5 }}>
-          본문에 앉힐 수 있는 문장이 없습니다(세상 문장 {sentences.length}개 전부 구절 불일치).
-        </div>
-      )}
+      {/* 배치된 문장: 클릭=점프(밑줄 위치로). p.N 앞머리. */}
       {entries?.map((e) => (
         <button
           key={`${e.idx}`}
@@ -225,7 +238,7 @@ export function WorldUnderlinePanel({
             padding: "6px 2px", cursor: "pointer", lineHeight: 1.5,
           }}
         >
-          <span style={{ color: "var(--muted)", flexShrink: 0, fontSize: 11, width: 30 }}>p.{e.page}</span>
+          <span style={{ color: "var(--accent-teal)", flexShrink: 0, fontSize: 11, width: 30 }}>p.{e.page}</span>
           <span
             style={{
               flex: 1, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical",
@@ -236,9 +249,33 @@ export function WorldUnderlinePanel({
           </span>
         </button>
       ))}
-      {entries != null && missed > 0 && (
-        <div style={{ color: "var(--muted)", fontSize: 11, padding: "6px 2px 2px", borderTop: "1px solid rgba(30,37,64,0.6)" }}>
-          본문에서 못 찾은 문장 {missed}개 생략(표현이 달라 구절 매칭 실패)
+      {/* 미배치 문장(07-17): 인용자들이 패러프레이즈해 본문과 공유 구절이 없는 다수 —
+          위치는 없어도 "세상이 뭐라며 인용했나"는 정보라 읽기 전용으로 전량 노출. */}
+      {unlocated.length > 0 && (
+        <div style={{ borderTop: "1px solid rgba(30,37,64,0.6)", marginTop: 4, paddingTop: 6 }}>
+          <div style={{ color: "var(--muted)", fontSize: 11, marginBottom: 4 }}>
+            본문 위치 없음 {unlocated.length} — 표현이 달라 특정 구절에 못 앉힘
+          </div>
+          {unlocated.map(({ s, i }) => (
+            <div
+              key={i}
+              style={{
+                display: "flex", gap: 8, padding: "5px 2px", lineHeight: 1.5,
+                borderTop: "1px solid rgba(30,37,64,0.35)",
+              }}
+            >
+              <span style={{ flexShrink: 0, fontSize: 11, width: 30, color: "var(--muted)", opacity: 0.5 }}>·</span>
+              <span
+                style={{
+                  flex: 1, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical",
+                  overflow: "hidden", color: "var(--muted)",
+                }}
+                title={s}
+              >
+                {s}
+              </span>
+            </div>
+          ))}
         </div>
       )}
     </div>

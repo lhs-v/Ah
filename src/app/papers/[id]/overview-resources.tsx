@@ -7,6 +7,7 @@
 
 import { useState } from "react";
 import type { PaperRepoRow, PaperArtifactRow } from "./paper-hub-data";
+import type { LeaderboardRow } from "@/ingest/cwc";
 
 function starLabel(stars: number | null): string | null {
   if (stars == null || stars <= 0) return null;
@@ -33,13 +34,14 @@ export function OverviewResources({
   officialRepos,
   communityRepos,
   artifacts,
-  bench,
+  benches,
 }: {
   officialRepos: PaperRepoRow[];
   communityRepos: PaperRepoRow[];
   artifacts: PaperArtifactRow[];
-  // 벤치 성적 한 줄 — bestRank 있을 때만. "{dataset} #{rank} ({metric})"
-  bench: { dataset: string | null; rank: number; metric: string | null } | null;
+  // 벤치 성적(07-17 확장): 데이터셋별 순위 전량(leaderboard_ranks·rank 오름차순) —
+  //   "1등"이 아니라 "어떤 데이터셋에서 몇 위"가 정보(사용자). "총 몇 팀 중"은 CWC 미수확(F-후보).
+  benches: LeaderboardRow[];
 }) {
   const models = artifacts.filter((a) => a.kind === "model");
   const datasets = artifacts.filter((a) => a.kind === "dataset");
@@ -48,7 +50,7 @@ export function OverviewResources({
     officialRepos.length > 0 ||
     communityRepos.length > 0 ||
     artifacts.length > 0 ||
-    bench != null;
+    benches.length > 0;
 
   // 커뮤니티 저장소 전량 렌더 게이트: 기본은 상위 2만, 클릭 시 전량(대작 폭주 방지).
   const [showAllCommunity, setShowAllCommunity] = useState(false);
@@ -151,11 +153,30 @@ export function OverviewResources({
         </div>
       )}
 
-      {/* 벤치 성적 한 줄(muted 1줄) */}
-      {bench && (
-        <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 10 }}>
-          {bench.dataset ?? "벤치마크"} #{bench.rank}
-          {bench.metric ? ` (${bench.metric})` : ""}
+      {/* 벤치 성적(07-17): 데이터셋별 칩 전량 — "어디서 몇 위". 순위별 채도(#1 금·#2~3 중간·이하 muted). */}
+      {benches.length > 0 && (
+        <div style={{ marginTop: 10 }}>
+          <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 4 }}>리더보드 (CWC · 데이터셋별)</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+            {benches.map((b, i) => {
+              const hot = b.rank === 1;
+              return (
+                <span
+                  key={`${b.dataset ?? "?"}-${i}`}
+                  title={b.metric ? `지표: ${b.metric}` : undefined}
+                  style={{
+                    fontSize: 11, padding: "2px 8px", borderRadius: 8, whiteSpace: "nowrap",
+                    border: `1px solid ${hot ? "#6a5a2a" : "var(--border)"}`,
+                    color: hot ? "var(--accent-gold)" : b.rank <= 3 ? "var(--text)" : "var(--muted)",
+                    background: "var(--surface)",
+                  }}
+                >
+                  {b.dataset ?? "벤치마크"} <strong>#{b.rank}</strong>
+                  {b.metric ? <span style={{ opacity: 0.6 }}> · {b.metric}</span> : null}
+                </span>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

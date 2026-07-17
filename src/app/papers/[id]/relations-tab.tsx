@@ -69,18 +69,19 @@ export function RelationsTab({ paperId, relations }: { paperId: string; relation
 
   return (
     <div style={{ padding: "0 1rem 2rem" }}>
+      {/* 용어 통일(사용자 07-17): 유래/파급·조상/후손 → Cites/Cited by(지도 카드와 동일 문법). */}
       <RelationList
-        title="유래 (내가 인용한 논문)"
-        emptyText="코퍼스 내 유래 논문이 없습니다."
+        title="→ Cites · 이 논문이 인용"
+        emptyText="서재 안에 이 논문이 인용한 논문이 없습니다."
         rows={relations.origins}
       />
       <RelationList
-        title="파급 (나를 인용한 논문)"
-        emptyText="코퍼스 내 파급 논문이 없습니다."
+        title="← Cited by · 이 논문을 인용"
+        emptyText="서재 안에 이 논문을 인용한 논문이 없습니다."
         rows={relations.impacts}
       />
 
-      {/* 미니 계보(직계 인용 이웃 — /api/papers/[id]/lineage). 유래·파급이 grade Top5라면 이건 전량 직계 요약. */}
+      {/* 미니 계보(직계 인용 이웃 — /api/papers/[id]/lineage). 위 목록이 grade Top5라면 이건 전량 직계 요약. */}
       <div style={{ marginBottom: 16 }}>
         <h3 style={{ fontSize: 14, margin: "0 0 8px", color: "var(--text)" }}>계보 요약</h3>
         {lineageError ? (
@@ -90,10 +91,10 @@ export function RelationsTab({ paperId, relations }: { paperId: string; relation
         ) : (
           <div style={{ display: "flex", gap: 20, fontSize: 12, color: "var(--muted)", flexWrap: "wrap" }}>
             <span>
-              <span style={{ color: "var(--accent-gold)" }}>◀ 조상</span> {lineage.ancestors.length}편
+              <span style={{ color: "var(--accent-gold)" }}>→ Cites</span> {lineage.ancestors.length}편
             </span>
             <span>
-              <span style={{ color: "var(--accent-teal)" }}>후손 ▶</span> {lineage.descendants.length}편
+              <span style={{ color: "var(--accent-teal)" }}>← Cited by</span> {lineage.descendants.length}편
             </span>
           </div>
         )}
