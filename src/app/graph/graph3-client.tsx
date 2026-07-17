@@ -804,6 +804,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       trendingScore: selected.trendingScore,
       hasModel: selected.artifactKinds.includes("model"),
       hasDataset: selected.artifactKinds.includes("dataset"),
+      hfModelUrl: selected.hfModelUrl,
+      hfDatasetUrl: selected.hfDatasetUrl,
       degree: selected.degree,
       reception: selected.reception,
       citationCount: selected.citationCount,
@@ -1837,14 +1839,13 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             const progress = reducedMotion ? 1 : Math.max(0, Math.min(1, (firePhaseRef.current - start) / GEN_DUR));
             if (progress <= 0) return; // 악장 창 이전엔 미표시(기존 `g<=0 return` 시멘틱 보존)
             const alphaScale = genDecay(gen); // §4 세대 감쇠: 먼 세대 잉크 여운
-            // 잉크 방향 통일(07-17e 사용자): 점화 잉크도 상시 잉크와 같은 인용 문법 — 항상
-            //   인용자→피인용자(신→구·바깥→안 "과거로의 낙하"). 금(Cites)=나→조상("내가 그들을 인용"),
-            //   청(Cited by)=후손→나("그들이 나를 인용" — 카드 '← Cited by' 화살표와 일치, 사방에서
-            //   나에게 꽂히는 인용). 구 I-2 desc 스왑(나→후손 원심)은 인용 방향의 역전이라 폐지.
-            //   두 역할 다 바깥→안 진행이라 흐름 대시도 구심(−) 단일 부호.
-            const flowPhase = reducedMotion ? null : -(((performance.now() / 1000) * 8) % 12);
+            // 잉크 = 지식의 흐름(07-17f 사용자 확정): 방향은 인용 화살표가 아니라 영향의 전달 —
+            //   항상 피인용(구·원천)→인용(신·수용), 즉 시간 순방향. 금(Cites)=조상→나(그들의 것이
+            //   나에게 모여든다), 청(Cited by)=나→후손(내 것이 그들에게 나아간다). 두 역할 다
+            //   안→밖 진행이라 흐름 대시는 원심(+) 단일 부호. 간선 원본이 citing→cited라 항상 (t,s) 스왑.
+            const flowPhase = reducedMotion ? null : (((performance.now() / 1000) * 8) % 12);
             // 색온 분리(Task 6 §1.4): role=kind → paintSpiralEdge가 상류 gold·하류 teal 적용.
-            paintSpiralEdge(ctx, s, t, globalScale, { grade, role: kind, progress, dashPhase: flowPhase, alphaScale });
+            paintSpiralEdge(ctx, t, s, globalScale, { grade, role: kind, progress, dashPhase: flowPhase, alphaScale });
             return;
           }
           // 비점화(또는 점화 중 비계보) 간선: 줌별 LOD(§1.3). L0=번들(pre-frame 배치)·L1=grade≥2 얇은 실선·L2=개별 나선.
