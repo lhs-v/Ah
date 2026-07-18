@@ -616,24 +616,36 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   // §9 출처 스포트라이트(07-18): ?venue=<slug|none> — 매치 논문만 선명, 나머지 감쇠. 전 모드 공통
   //   (venue는 공간 군집이 아닌 산재 속성 — 섹터·centerAt 없음, Area 격리와 별개 축으로 합성).
   const [venueSpotlight, setVenueSpotlight] = useState<string | null>(null);
-  const venueSeededRef = useRef(false); // 마운트 1회 시딩(?mode= 패턴) — 이후 칩 해제를 URL이 되살리지 않게
+  const venueSeededRef = useRef(false); // 마운트 1회 시딩(?mode= 패턴) — 이후 셀렉트 해제를 URL이 되살리지 않게
   useEffect(() => {
     if (venueSeededRef.current) return;
     venueSeededRef.current = true;
     const v = new URLSearchParams(window.location.search).get("venue");
-    if (v) setVenueSpotlight(v);
-  }, []);
+    // 미지 slug 가드 — 전 노드 디밍(전부 비매칭) 방지. graph는 서버 prop이라 마운트 시점에 확정.
+    if (v && (v === "none" || graph.nodes.some((n) => n.venueSlug === v))) setVenueSpotlight(v);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // id→venueSlug(논문만 — 개념·스텁은 부재로 구분). "none" 매치 술어가 has/get 쌍으로 소비.
   const venueOf = useMemo(() => {
     const m = new Map<string, string | null>();
     for (const n of graph.nodes) if (n.kind === "paper") m.set(n.id, n.venueSlug);
     return m;
   }, [graph]);
-  const venueSpotlightLabel = useMemo(() => {
-    if (venueSpotlight == null) return null;
-    if (venueSpotlight === "none") return "미게재(arXiv 직행)";
-    return graph.nodes.find((n) => n.venueSlug === venueSpotlight)?.venueShort ?? venueSpotlight;
-  }, [graph, venueSpotlight]);
+  // 출처 셀렉트 옵션(07-18 사용자: 필터는 지도 안에서 직접) — 지도에 실제 있는 출처만·편수순.
+  //   노드가 venueShort를 이미 실어 추가 API 불요. 미게재는 나란한 옵션(키 "none" — /venues·서재와 공유).
+  const venueOptions = useMemo(() => {
+    const cnt = new Map<string, { short: string; n: number }>();
+    let noneN = 0;
+    for (const n of graph.nodes) {
+      if (n.kind !== "paper") continue;
+      if (n.venueSlug == null) { noneN++; continue; }
+      const e = cnt.get(n.venueSlug) ?? { short: n.venueShort ?? n.venueSlug, n: 0 };
+      e.n++;
+      cnt.set(n.venueSlug, e);
+    }
+    const arr = [...cnt.entries()].map(([slug, e]) => ({ slug, short: e.short, n: e.n }));
+    if (noneN > 0) arr.push({ slug: "none", short: "미게재(arXiv 직행)", n: noneN });
+    return arr.sort((a, b) => b.n - a.n || a.short.localeCompare(b.short));
+  }, [graph]);
   // 카드 호버 스포트라이트(07-17): 카드 관계 목록 행 호버 → 지도의 그 노드·(자기↔그 노드) 간선 강조.
   //   ref만 갱신 — 점화 중(카드 열림·비reduced)엔 autoPauseRedraw=false라 매 프레임 반영, setState 불필요.
   const cardHoverRef = useRef<string | null>(null);
@@ -1349,19 +1361,28 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           </div>
         )}
 
-        {/* [2.5] 출처 스포트라이트 해제 칩(§9): /venues·출처 카드 딥링크로 켜짐 — 전 모드 공통 디밍. */}
-        {venueSpotlight !== null && (
-          <>
-            <div style={groupDivider} />
-            <button
-              onClick={() => { markPointer(); setVenueSpotlight(null); }}
-              style={{ ...btn, width: "100%", textAlign: "left", background: "#1e2a52", border: "1px solid var(--accent-teal)", color: "var(--accent-teal)" }}
-              title="출처 스포트라이트 해제"
-            >
-              출처: {venueSpotlightLabel} ✕
-            </button>
-          </>
-        )}
+        {/* [2.5] 출처 필터(§9, 07-18 사용자: 지도 안에서 직접): 매치 논문만 선명·비매칭 감쇠 —
+            전 모드 공통, /venues·?venue= 딥링크와 같은 상태("전체"=해제). */}
+        <div style={{ marginTop: 6 }}>
+          <select
+            value={venueSpotlight ?? ""}
+            onChange={(e) => { markPointer(); setVenueSpotlight(e.target.value || null); }}
+            style={{
+              width: "100%", boxSizing: "border-box", padding: "6px 8px", borderRadius: 6, fontSize: 12,
+              minHeight: 32, cursor: "pointer",
+              border: `1px solid ${venueSpotlight ? "var(--accent-teal)" : "var(--border)"}`,
+              background: venueSpotlight ? "#1e2a52" : "var(--surface)",
+              color: venueSpotlight ? "var(--accent-teal)" : "#cbd2ea",
+            }}
+          >
+            <option value="">출처: 전체</option>
+            {venueOptions.map((o) => (
+              <option key={o.slug} value={o.slug}>
+                {o.short} · {o.n}
+              </option>
+            ))}
+          </select>
+        </div>
 
         <div style={groupDivider} />
 

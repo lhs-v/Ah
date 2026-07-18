@@ -18,17 +18,24 @@ export type SortKey = (typeof SORT_OPTIONS)[number]["value"];
 
 // 내 Area 칩 데이터(서버에서 활성 Area만 전달) — slug=필터 값, name=라벨, hue=활성 색.
 export type AreaChip = { slug: string; name: string; hue: string };
+// 출처 옵션(§9, 07-18 사용자: 필터는 서재 안에서 직접) — 서버가 편수 있는 정본+미게재만 전달.
+//   slug "none"=미게재 — /venues·지도 ?venue=와 같은 예약 키.
+export type VenueOption = { slug: string; shortName: string; n: number };
 
 export default function LibraryFilters({
   sort,
   q,
   lane,
   areas,
+  venue,
+  venueOptions,
 }: {
   sort: SortKey;
   q: string;
   lane: string | null;
   areas: AreaChip[];
+  venue: string | null;
+  venueOptions: VenueOption[];
 }) {
   const router = useRouter();
   // 서재는 /library로 이동 — 현재 경로 기준으로 replace(구 하드코드 "/" 폐기, 홈과 미충돌).
@@ -96,6 +103,28 @@ export default function LibraryFilters({
           {SORT_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
+            </option>
+          ))}
+        </select>
+        {/* 출처 셀렉트 — 미지 slug(URL 수기 오타)는 옵션에 없어 "전체 출처" 표시·필터도 미적용(page와 합치). */}
+        <select
+          value={venueOptions.some((o) => o.slug === venue) ? venue! : ""}
+          onChange={(e) => apply({ venue: e.target.value })}
+          style={{
+            background: "var(--surface)",
+            color: venue ? "var(--text)" : "var(--muted)",
+            border: "1px solid var(--border)",
+            borderRadius: 6,
+            fontSize: 13,
+            padding: "5px 8px",
+            cursor: "pointer",
+            maxWidth: 170,
+          }}
+        >
+          <option value="">전체 출처</option>
+          {venueOptions.map((o) => (
+            <option key={o.slug} value={o.slug}>
+              {o.shortName} · {o.n}
             </option>
           ))}
         </select>

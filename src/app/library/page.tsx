@@ -18,7 +18,7 @@ import { venueLabel } from "@/ingest/venues";
 import UploadForm from "../upload-form";
 import RetryButton from "../retry-button";
 import { PaperMetaLine } from "../ui";
-import LibraryFilters, { type SortKey, type AreaChip } from "../library-filters";
+import LibraryFilters, { type SortKey, type AreaChip, type VenueOption } from "../library-filters";
 import LibraryProgress, { ContinueReading } from "../library-progress";
 import LibraryMapStatus from "../library-map-status";
 
@@ -115,6 +115,22 @@ export default async function LibraryPage({
     .filter((a) => presentSlugs.has(a.slug))
     .map((a) => ({ slug: a.slug, name: a.name, hue: a.hue }));
 
+  // 출처 셀렉트 옵션(07-18 사용자: 필터는 서재 안에서 직접) — 편수 있는 정본만 + 미게재.
+  //   /venues와 같은 규칙(편수순·미게재는 나란한 옵션·키 "none").
+  const venueCount = new Map<string, number>(); // key = venueId 또는 "none"
+  for (const p of rows) {
+    const k = p.venueId ?? "none";
+    venueCount.set(k, (venueCount.get(k) ?? 0) + 1);
+  }
+  const venueOptions: VenueOption[] = [
+    ...venueRows
+      .filter((v) => (venueCount.get(v.id) ?? 0) > 0)
+      .map((v) => ({ slug: v.slug, shortName: v.shortName, n: venueCount.get(v.id)! })),
+    ...((venueCount.get("none") ?? 0) > 0
+      ? [{ slug: "none", shortName: "미게재(arXiv 직행)", n: venueCount.get("none")! }]
+      : []),
+  ].sort((a, b) => b.n - a.n || a.shortName.localeCompare(b.shortName));
+
   // 검색 q도 제목·1저자명 매칭을 firstOf 맵 재사용으로 TS에서 처리(별도 조인 불필요 — 스펙 §3.7).
   const needle = q.toLowerCase();
   const filtered = rows.filter((p) => {
@@ -158,14 +174,8 @@ export default async function LibraryPage({
       </p>
       <UploadForm />
       <ContinueReading titles={titleMap} />
-      <LibraryFilters sort={sort} q={q} lane={area} areas={areaChips} />
-      {venueParam && (
-        <p style={{ fontSize: 12, color: "var(--muted)", margin: "4px 0 8px" }}>
-          출처 필터: <strong>{venueParam === "none" ? "미게재(arXiv 직행)" : venueFilterRow?.shortName ?? venueParam}</strong>
-          {" · "}
-          <Link href="/library" style={{ color: "var(--link)" }}>해제 ×</Link>
-        </p>
-      )}
+      {/* 출처 상태 표시·해제는 필터 바의 출처 셀렉트가 전담(구 별도 칩 줄은 중복이라 제거, 07-18 사용자). */}
+      <LibraryFilters sort={sort} q={q} lane={area} areas={areaChips} venue={venueParam} venueOptions={venueOptions} />
       {rows.length === 0 && <p style={{ color: "var(--muted)" }}>아직 논문이 없습니다. PDF를 업로드해 보세요.</p>}
       {rows.length > 0 && filtered.length === 0 && (
         <p style={{ color: "var(--muted)" }}>조건에 맞는 논문이 없습니다.</p>
