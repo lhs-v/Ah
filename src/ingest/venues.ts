@@ -1,5 +1,6 @@
-/** venue 정본 관리(§9, 07-18) — 모든 채널(S2 publicationVenue·ai-conferences·시드)이 여기로 수렴.
- * 우선순위 게이트(applyVenue)가 유일한 papers.venue* 쓰기 지점: conferences > s2 > seed.
+/** venue 정본 관리(§9, 07-18) — 모든 채널(S2 publicationVenue·ai-conferences·시드·user)이 여기로 수렴.
+ * 우선순위 게이트(applyVenue)가 papers.venue* 쓰기 지점: user > conferences > s2 > seed.
+ * 명시 예외 하나: conferences 철회 스테일 해제(bulk 라벨 회수 — conferences.ts, 소식 방출 동반).
  * venues.slug = 약칭 소문자 정규화 — 채널 간 같은 학회가 같은 행으로 만나는 키. */
 import { and, eq, sql } from "drizzle-orm";
 import { papers, venues } from "@/db/schema";
@@ -82,7 +83,8 @@ export async function applyS2Venue(db: Db, paperId: string, pv: S2PublicationVen
 export async function upsertVenueFromS2(db: Db, pv: S2PublicationVenue): Promise<string | null> {
   const shortName = pickShortName(pv.name, pv.alternateNames);
   const slug = venueSlug(shortName);
-  if (slug.startsWith("arxiv")) return null;
+  // 빈 slug(비영숫자뿐인 약칭) 차단(07-18 리뷰) — 서로 다른 학회가 '' 한 행으로 오병합되는 오염 경로.
+  if (!slug || slug.startsWith("arxiv")) return null;
   return upsertVenue(db, {
     slug,
     shortName,
@@ -170,8 +172,10 @@ export async function assignVenueByUser(db: Db, input: UserVenueInput): Promise<
   let venueId = input.venueId ?? null;
   if (!venueId && input.create?.shortName?.trim()) {
     const shortName = input.create.shortName.trim();
+    const slug = venueSlug(shortName);
+    if (!slug) return false; // 비영숫자뿐인 약칭 — 빈 slug 오병합 차단(07-18 리뷰)
     venueId = await upsertVenue(db, {
-      slug: venueSlug(shortName),
+      slug,
       shortName,
       fullName: input.create.fullName?.trim() || shortName,
       kind: input.create.kind ?? "conference",

@@ -7,6 +7,7 @@ import { papers, conferenceSyncs, venues } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { upsertVenue, applyVenue, venueSlug } from "./venues";
 import { makeRateGate, retryDelayMs } from "./semantic-scholar";
+import { emitPaperEvent } from "@/events/paper-events";
 
 // ─── 타입 ───────────────────────────────────────────────────────────────────
 
@@ -126,6 +127,7 @@ export async function harvestConferences(db: Db, deps: ConfDeps, opts?: { maxSca
       }
       // 철회 스테일 해제(07-18 리뷰): 이 학회·연도 라벨인데 이번 완주 스캔에서 미적중 = 목록에서
       // 빠진 것 — add-only면 영구 잔존한다. 라벨 해제(원문 폴백 상태로 복귀).
+      // applyVenue 단일 지점의 명시 예외(bulk — venues.ts 헤더 주석 참조). 철회도 변화 = 소식 방출.
       const [vrow] = await db.select({ id: venues.id }).from(venues).where(eq(venues.slug, venueSlug(conf.shortName)));
       if (vrow) {
         const staleWhere = and(
@@ -134,7 +136,18 @@ export async function harvestConferences(db: Db, deps: ConfDeps, opts?: { maxSca
           eq(papers.venueSource, "conferences"),
           ...(matchedIds.length ? [notInArray(papers.id, matchedIds)] : []),
         );
-        await db.update(papers).set({ venueId: null, venueYear: null, venueNote: null, venueSource: null }).where(staleWhere);
+        const staleRows = await db.select({ id: papers.id, title: papers.title }).from(papers).where(staleWhere);
+        if (staleRows.length) {
+          await db.update(papers).set({ venueId: null, venueYear: null, venueNote: null, venueSource: null }).where(staleWhere);
+          for (const s of staleRows) {
+            await emitPaperEvent(db, {
+              paperId: s.id,
+              kind: "venue_change",
+              title: `${s.title ?? "논문"} — ${conf.shortName} ${conf.year} 라벨 해제(수락 목록 제외)`,
+              detail: { clearedVenue: conf.shortName, year: conf.year },
+            });
+          }
+        }
       }
       await db.update(conferenceSyncs).set({ sha, syncedAt: new Date() }).where(eq(conferenceSyncs.slug, conf.slug));
     } catch (e) {

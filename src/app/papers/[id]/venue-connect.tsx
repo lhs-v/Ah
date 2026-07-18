@@ -24,23 +24,28 @@ export default function VenueConnect({
   const submit = async () => {
     setBusy(true);
     setErr(null);
-    const body: Record<string, unknown> = { paperId };
-    if (sel) body.venueId = sel;
-    else if (newName.trim()) body.create = { shortName: newName.trim(), kind };
-    const y = parseInt(year, 10);
-    if (Number.isInteger(y) && y > 1900 && y < 2100) body.year = y;
-    const res = await fetch("/api/venues/assign", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    setBusy(false);
-    if (res.ok) {
-      setOpen(false);
-      router.refresh();
-    } else {
-      const j = await res.json().catch(() => ({}));
-      setErr(j?.error ?? "실패");
+    try {
+      const body: Record<string, unknown> = { paperId };
+      if (sel) body.venueId = sel;
+      else if (newName.trim()) body.create = { shortName: newName.trim(), kind };
+      const y = parseInt(year, 10);
+      if (Number.isInteger(y) && y > 1900 && y < 2100) body.year = y;
+      const res = await fetch("/api/venues/assign", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (res.ok) {
+        setOpen(false);
+        router.refresh();
+      } else {
+        const j = await res.json().catch(() => ({}));
+        setErr(j?.error ?? "실패");
+      }
+    } catch {
+      setErr("네트워크 오류"); // fetch 예외 시 busy 고착 방지(07-18 리뷰 — collect-button 관례)
+    } finally {
+      setBusy(false);
     }
   };
 

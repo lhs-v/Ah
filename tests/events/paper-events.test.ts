@@ -1,7 +1,7 @@
 /** 변경 소식(§9 소비자) — 임계·나이 게이트·왕복. */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { isCitationSurge, paperOlderThan, emitPaperEvent, loadRecentEvents } from "@/events/paper-events";
+import { isCitationSurge, paperOlderThan, emitPaperEvent, loadRecentEvents, citationSurgeHighWater } from "@/events/paper-events";
 import { papers } from "@/db/schema";
 
 const A = "11111111-1111-1111-1111-111111111111";
@@ -41,6 +41,14 @@ describe("emit·loadRecentEvents 왕복", () => {
     expect(events[0].paperTitle).toBe("News Paper");
     expect(events[0].kind).toBe("citation_surge");
   });
+  it("citationSurgeHighWater — 과거 급증 도달값(하락 후 복원의 거짓 급증 게이트)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ id: A, title: "P", status: "ready" });
+    expect(await citationSurgeHighWater(db, A)).toBeNull();
+    await emitPaperEvent(db, { paperId: A, kind: "citation_surge", title: "x", detail: { from: 400, to: 500 } });
+    expect(await citationSurgeHighWater(db, A)).toBe(500);
+  });
+
   it("emit은 절대 throw하지 않는다(존재하지 않는 paperId — FK 위반 삼킴)", async () => {
     const db = await createTestDb();
     await expect(

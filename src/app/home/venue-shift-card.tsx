@@ -11,7 +11,7 @@ const COLOR_ETC = "#565a63";
 function colorOf(label: string, bucketLabels: string[]): string {
   if (label === UNPUBLISHED) return COLOR_UNPUB;
   if (label === "기타") return COLOR_ETC;
-  const i = bucketLabels.indexOf(label);
+  const i = Math.max(0, bucketLabels.indexOf(label)); // 미등재 라벨 방어(07-18 리뷰)
   return PALETTE[i % PALETTE.length];
 }
 

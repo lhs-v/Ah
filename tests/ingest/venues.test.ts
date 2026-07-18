@@ -122,6 +122,12 @@ describe("assignVenueByUser — 수동 확정(§9, 07-18)", () => {
     await db.insert(papers).values({ id: A, title: "P", status: "ready" });
     expect(await assignVenueByUser(db, { paperId: A })).toBe(false);
   });
+  it("비영숫자뿐인 약칭은 빈 slug 오병합 차단 — false·행 미생성(07-18 리뷰)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ id: A, title: "P", status: "ready" });
+    expect(await assignVenueByUser(db, { paperId: A, create: { shortName: "한국정보과학회" } })).toBe(false);
+    expect(await db.select().from(venues)).toHaveLength(0);
+  });
 });
 
 describe("venue_change 소식 — 나이 게이트(§9 소비자)", () => {

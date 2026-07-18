@@ -28,7 +28,8 @@ export async function POST(req: NextRequest) {
       paperId,
       venueId,
       create,
-      year: typeof body?.year === "number" && Number.isInteger(body.year) ? body.year : null,
+      // 서버측 범위 검증(07-18 리뷰) — 클라 검증만 믿지 않는다(int4 초과 500 방지).
+      year: typeof body?.year === "number" && Number.isInteger(body.year) && body.year > 1900 && body.year < 2100 ? body.year : null,
       note: typeof body?.note === "string" && body.note.trim() ? body.note.trim() : null,
     });
     if (!ok) return NextResponse.json({ error: "적용 실패 — venueId 또는 create 필요" }, { status: 400 });

@@ -3,7 +3,7 @@ import { papers, paperReferences, paperReception, paperAuthors, authors } from "
 import type { Db } from "@/db/client";
 import { resolveAuthor } from "./authors";
 import { applyS2Venue } from "./venues";
-import { emitPaperEvent, isCitationSurge, paperOlderThan, NEWS_MIN_PAPER_AGE_DAYS } from "@/events/paper-events";
+import { emitPaperEvent, isCitationSurge, paperOlderThan, citationSurgeHighWater, NEWS_MIN_PAPER_AGE_DAYS } from "@/events/paper-events";
 import type { PaperMeta, ReferenceItem, ReceptionItem, AuthorDetails } from "./semantic-scholar";
 import { topAuthors } from "@/graph/top-authors";
 import { arxivMonthDate } from "./arxiv-date";
@@ -50,7 +50,13 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   // 게재 전환(arXiv→학회/저널)이 주간 재수확에서 자동 반영되는 경로(R1 Nature 실증과 동일 문법).
   await applyS2Venue(db, paperId, meta.publicationVenue);
   // 피인용 급증 소식(§9 소비자, 07-18): 주간 재수확 시점 비교 — 임계는 events 모듈 단일 원천.
-  if (isCitationSurge(p.citationCount, meta.citationCount) && paperOlderThan(p.createdAt, NEWS_MIN_PAPER_AGE_DAYS)) {
+  // 고수위 게이트: 과거 급증 도달값 이하로는 재방출 금지(하락 후 복원의 거짓 급증·동일 수위 스팸 방지).
+  const highWater = isCitationSurge(p.citationCount, meta.citationCount) ? await citationSurgeHighWater(db, paperId) : null;
+  if (
+    isCitationSurge(p.citationCount, meta.citationCount) &&
+    paperOlderThan(p.createdAt, NEWS_MIN_PAPER_AGE_DAYS) &&
+    (highWater == null || meta.citationCount! > highWater)
+  ) {
     await emitPaperEvent(db, {
       paperId,
       kind: "citation_surge",

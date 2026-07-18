@@ -6,8 +6,9 @@ const NOW = new Date("2026-07-18T00:00:00Z");
 
 function rows(): VenueShiftRow[] {
   const out: VenueShiftRow[] = [];
+  // ym = 6월 고정 — NOW(2026-07) 기준 2025-06은 24개월 창 안, 2022-06은 밖(월 단위 창 검증).
   const push = (year: number, v: string | null, n: number) => {
-    for (let i = 0; i < n; i++) out.push({ year, venueShort: v });
+    for (let i = 0; i < n; i++) out.push({ year, ym: year * 12 + 5, venueShort: v });
   };
   push(2020, "NeurIPS", 4); push(2020, "ICLR", 3); push(2020, null, 1);
   push(2022, "NeurIPS", 3); push(2022, "ICML", 2); push(2022, null, 2);
@@ -31,8 +32,13 @@ describe("buildVenueShift", () => {
     expect(r.headline).toContain("학회 최다: NeurIPS");
   });
   it("표본 5편 미만이면 헤드라인 유보", () => {
-    const r = buildVenueShift([{ year: 2025, venueShort: null }], [], NOW);
+    const r = buildVenueShift([{ year: 2025, ym: 2025 * 12 + 5, venueShort: null }], [], NOW);
     expect(r.headline).toContain("표본");
+  });
+  it("top 버킷은 최근 우선(07-18 리뷰) — 전기간 소수여도 최근 부상 학회가 든다", () => {
+    const r = buildVenueShift(rows(), [], NOW);
+    // EMNLP는 전기간 1편(ICLR 3·ICML 2보다 적음)이지만 최근 24개월 유일 등장 학회 2위
+    expect(r.bucketLabels.indexOf("EMNLP")).toBeLessThan(r.bucketLabels.indexOf("ICLR"));
   });
   it("하중 점유율 — 편수가 아니라 load 간선 공급원 기준 정렬", () => {
     const r = buildVenueShift(rows(), [

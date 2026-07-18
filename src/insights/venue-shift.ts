@@ -9,7 +9,8 @@ export const UNPUBLISHED = "미게재(arXiv 직행)";
 const TOP_VENUES = 4; // 연도 스택 버킷: 상위 학회 4 + 미게재 + 기타
 const RECENT_MONTHS = 24;
 
-export type VenueShiftRow = { year: number; venueShort: string | null }; // null = 미게재
+// ym = year*12 + (month-1) — "최근 24개월"을 월 단위로 정확히(연 단위 절삭은 24~35개월 왜곡, 07-18 리뷰).
+export type VenueShiftRow = { year: number; ym: number; venueShort: string | null }; // null = 미게재
 export type LoadShareRow = { venueShort: string | null; n: number };
 
 export type YearStack = { year: number; total: number; buckets: { label: string; n: number }[] };
@@ -23,10 +24,20 @@ export type VenueShift = {
 /** 연도×버킷 조립 + 헤드라인(최근 24개월 서술형 — 이항 대비 금지, 07-18 사용자). */
 export function buildVenueShift(rows: VenueShiftRow[], loads: LoadShareRow[], now: Date = new Date()): VenueShift {
   const label = (v: string | null) => v ?? UNPUBLISHED;
-  // 상위 학회 4(미게재 제외 빈도순)
-  const freq = new Map<string, number>();
-  for (const r of rows) if (r.venueShort) freq.set(r.venueShort, (freq.get(r.venueShort) ?? 0) + 1);
-  const top = [...freq.entries()].sort((a, b) => b[1] - a[1]).slice(0, TOP_VENUES).map(([v]) => v);
+  const nowYm = now.getFullYear() * 12 + now.getMonth();
+  const isRecent = (r: VenueShiftRow) => nowYm - r.ym < RECENT_MONTHS;
+  // 상위 학회 4 — 최근 24개월 빈도 우선, 전 기간 빈도 보조(07-18 리뷰: 전기간 기준은 최근
+  // 부상 학회를 '기타'로 뭉개 "이동" 카드의 목적과 역행 — 헤드라인과 스택이 어긋난다).
+  const freqAll = new Map<string, number>();
+  const freqRecent = new Map<string, number>();
+  for (const r of rows) {
+    if (!r.venueShort) continue;
+    freqAll.set(r.venueShort, (freqAll.get(r.venueShort) ?? 0) + 1);
+    if (isRecent(r)) freqRecent.set(r.venueShort, (freqRecent.get(r.venueShort) ?? 0) + 1);
+  }
+  const top = [...freqAll.keys()]
+    .sort((a, b) => (freqRecent.get(b) ?? 0) - (freqRecent.get(a) ?? 0) || (freqAll.get(b) ?? 0) - (freqAll.get(a) ?? 0) || a.localeCompare(b))
+    .slice(0, TOP_VENUES);
   const bucketOf = (v: string | null) => (v == null ? UNPUBLISHED : top.includes(v) ? v : "기타");
   const bucketLabels = [...top, UNPUBLISHED, "기타"];
 
@@ -45,9 +56,8 @@ export function buildVenueShift(rows: VenueShiftRow[], loads: LoadShareRow[], no
       buckets: bucketLabels.map((l) => ({ label: l, n: m.get(l) ?? 0 })).filter((b) => b.n > 0),
     }));
 
-  // 헤드라인: 최근 24개월 구간의 최다 출처 + 학회 중 최다(서술형 — arXiv 직행도 한 범주로 나란히)
-  const cutYear = now.getFullYear() - Math.floor(RECENT_MONTHS / 12);
-  const recent = rows.filter((r) => r.year >= cutYear);
+  // 헤드라인: 최근 24개월(월 단위 창) 최다 출처 + 학회 중 최다(서술형 — arXiv 직행도 한 범주로 나란히)
+  const recent = rows.filter(isRecent);
   let headline = "표본이 아직 적습니다";
   if (recent.length >= 5) {
     const cnt = new Map<string, number>();
@@ -70,8 +80,8 @@ export function buildVenueShift(rows: VenueShiftRow[], loads: LoadShareRow[], no
   return { years, bucketLabels, headline, loadShares };
 }
 
-/** 로더 — 출판연도×venue 약칭 rows + load 간선 피인용측 venue 집계. */
-export async function loadVenueShift(db: Db): Promise<VenueShift> {
+/** 로더 — 출판연월×venue 약칭 rows + load 간선 피인용측 venue 집계. */
+export async function loadVenueShift(db: Db, now: Date = new Date()): Promise<VenueShift> {
   const paperRows = await db
     .select({ pub: papers.publicationDate, venueShort: venues.shortName })
     .from(papers)
@@ -79,7 +89,9 @@ export async function loadVenueShift(db: Db): Promise<VenueShift> {
   const rows: VenueShiftRow[] = [];
   for (const r of paperRows) {
     if (!r.pub || !/^\d{4}/.test(r.pub)) continue;
-    rows.push({ year: parseInt(r.pub.slice(0, 4), 10), venueShort: r.venueShort ?? null });
+    const year = parseInt(r.pub.slice(0, 4), 10);
+    const month = /^\d{4}-\d{2}/.test(r.pub) ? parseInt(r.pub.slice(5, 7), 10) : 1;
+    rows.push({ year, ym: year * 12 + (month - 1), venueShort: r.venueShort ?? null });
   }
   // load 간선의 피인용측 venue 집계(§9 문언: 하중 간선 기준 개인화 중요도)
   const loadRows = await db
@@ -90,5 +102,5 @@ export async function loadVenueShift(db: Db): Promise<VenueShift> {
     .where(sql`${citations.tier} = 'load' and ${citations.status} in ('auto','approved')`)
     .groupBy(venues.shortName)
     .orderBy(desc(sql`count(*)`));
-  return buildVenueShift(rows, loadRows.map((r) => ({ venueShort: r.venueShort ?? null, n: r.n })));
+  return buildVenueShift(rows, loadRows.map((r) => ({ venueShort: r.venueShort ?? null, n: r.n })), now);
 }

@@ -1,6 +1,6 @@
 /** 변경 소식(§9 소비자, 07-18) — 방출 규칙·임계의 단일 원천. 방출은 best-effort 로그:
  * 실패해도 본 작업(수확)은 계속돼야 하므로 emit은 절대 throw하지 않는다. */
-import { desc, gte, eq } from "drizzle-orm";
+import { and, desc, gte, eq, sql } from "drizzle-orm";
 import { paperEvents, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 
@@ -29,9 +29,21 @@ export async function emitPaperEvent(
 ): Promise<void> {
   try {
     await db.insert(paperEvents).values({ paperId: ev.paperId, kind: ev.kind, title: ev.title, detail: ev.detail ?? null });
-  } catch {
-    // best-effort — 소식 유실은 수확 실패보다 낫다
+  } catch (e) {
+    // best-effort — 소식 유실은 수확 실패보다 낫다. 단 무음은 금지(07-18 리뷰:
+    // 테이블 부재·풀 고갈로 기능 전체가 죽어도 신호 0이 되는 함정) — 한 줄은 남긴다.
+    console.warn(`[paper-events] 방출 실패(${ev.kind}): ${String(e).slice(0, 120)}`);
   }
+}
+
+/** 급증 고수위(07-18 리뷰) — S2 수치가 하락 후 복원(500→380→500)될 때의 거짓 급증 방지:
+ * 과거 급증 이벤트의 도달값(detail.to)보다 높아야만 새 급증이다. 이벤트 이력이 없으면 null(제한 없음). */
+export async function citationSurgeHighWater(db: Db, paperId: string): Promise<number | null> {
+  const [row] = await db
+    .select({ m: sql<number | null>`max((${paperEvents.detail}->>'to')::int)` })
+    .from(paperEvents)
+    .where(and(eq(paperEvents.paperId, paperId), eq(paperEvents.kind, "citation_surge")));
+  return row?.m ?? null;
 }
 
 export type RecentEvent = { id: string; paperId: string; paperTitle: string; kind: PaperEventKind; title: string; createdAt: Date };
