@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { papers, paperReferences, citations, citationMentions, paperAuthors, authors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { monthValue } from "@/graph/query2";
@@ -141,11 +141,36 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
     }
   }
 
-  // §8 형식 미인식 감지기 + 멘션 0 집계 — found 확정 직후, 티어 계산과 독립.
+  // 2패스 준비: 기존 행 스냅숏 — 사용자 판정·llmJudged·G2 diff의 공통 기반.
+  const existing = await db
+    .select({ citingId: citations.citingId, citedId: citations.citedId, status: citations.status, signals: citations.signals, tier: citations.tier, grade: citations.grade })
+    .from(citations);
+  const prevOf = new Map<string, (typeof existing)[number]>(existing.map((e) => [`${e.citingId}|${e.citedId}`, e])); // §8 G2 diff 기반
+  // 사용자 판정 분리(07-18 리뷰): rejected=영구 억제(완전 스킵), approved=신원만 불변 —
+  // 멘션·tier는 파생 증거·신호라 재수집·재산정한다(§2.2 "신원 존중"은 판정 존중이지 증거 동결이 아님).
+  const rejectedSet = new Set(existing.filter((e) => e.status === "rejected").map((e) => `${e.citingId}|${e.citedId}`));
+  const approvedSet = new Set(existing.filter((e) => e.status === "approved").map((e) => `${e.citingId}|${e.citedId}`));
+  // llmJudged 행: tier 보존 기준은 "컬럼" 값(07-18 리뷰 — signals.llmTier는 미적용(promoted) 판정일 수
+  // 있어 폴백으로 쓰면 안 됨. 적용 여부는 needsLlm===false로 판별).
+  type LlmPrev = { signals: Record<string, unknown>; status: "auto" | "pending"; columnTier: "load" | "nominal" };
+  const llmJudgedRows = new Map<string, LlmPrev>();
+  for (const e of existing) {
+    if (e.status !== "auto" && e.status !== "pending") continue;
+    const esig = e.signals as Record<string, unknown> | null;
+    if (esig?.llmJudged !== true) continue;
+    llmJudgedRows.set(`${e.citingId}|${e.citedId}`, {
+      signals: esig,
+      status: e.status as "auto" | "pending",
+      columnTier: e.tier as "load" | "nominal",
+    });
+  }
+
+  // §8 형식 미인식 감지기 + 멘션 0 집계 — 거절 쌍 제외(수렴 가능한 지표로, 07-18 리뷰).
   const titleOfRow = new Map(rows.map((p) => [p.id, p.title ?? "(무제)"] as const));
   const perCiting = new Map<string, { n: number; withMention: number }>();
   for (const f of found) {
-    if (f.origin === "s2") continue; // 로컬 근거 쌍만 — S2-only는 본문 스캔 대상이 아니다
+    if (f.origin === "s2") continue; // 로컬 근거 쌍만 — 지표 정의 일관(§8 61.1% 실측과 동일 모수)
+    if (rejectedSet.has(`${f.citing}|${f.cited}`)) continue;
     const st = perCiting.get(f.citing) ?? { n: 0, withMention: 0 };
     st.n++;
     if (f.mentions.length > 0) st.withMention++;
@@ -158,34 +183,6 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
 
   // 2패스: 삼각형 → 티어 → upsert (사용자 판정 존중)
   const tri = computeTriangleImplied(found.map((f) => [f.citing, f.cited] as [string, string]));
-  const existing = await db
-    .select({ citingId: citations.citingId, citedId: citations.citedId, status: citations.status, signals: citations.signals, tier: citations.tier, grade: citations.grade })
-    .from(citations);
-  const prevOf = new Map<string, (typeof existing)[number]>(existing.map((e) => [`${e.citingId}|${e.citedId}`, e])); // §8 G2 diff 기반
-  // 사용자 판정만 신원 불변 — llmJudged는 G3 정책(신호 성립 시 신호 우선)에 따라 아래에서 조건 분기.
-  const decided = new Set(
-    existing.filter((e) => e.status === "approved" || e.status === "rejected").map((e) => `${e.citingId}|${e.citedId}`),
-  );
-  // llmJudged 행의 기존 signals·status 보존 맵 (grade·matchKey 등 재계산 신호만 갱신 시 병합 기반)
-  const llmJudgedRows = new Map<string, { signals: Record<string, unknown>; status: "auto" | "pending"; tier: string; grade: number }>(
-    existing
-      .filter((e) => {
-        if (e.status === "auto" || e.status === "pending") {
-          const sig = e.signals as Record<string, unknown> | null;
-          return sig?.llmJudged === true;
-        }
-        return false;
-      })
-      .map((e) => {
-        const sig = e.signals as Record<string, unknown>;
-        return [`${e.citingId}|${e.citedId}`, {
-          signals: sig,
-          status: e.status as "auto" | "pending",
-          tier: (sig.llmTier ?? sig.tier ?? "nominal") as string,
-          grade: (sig.grade ?? 0) as number,
-        }] as const;
-      }),
-  );
   const foundSet = new Set(found.map((f) => `${f.citing}|${f.cited}`));
   // 스테일 = 지난번 auto/pending인데 이번 found에 없는 쌍(§2.8 재구축 시멘틱). approved/rejected는 제외(사용자 판정 존중).
   // llmJudged 행도 스테일에서 제외 — 재발견 안 돼도 judge 확정은 보존한다.
@@ -199,9 +196,25 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
 
   // 전량 원자성 — 부분 커밋이 티어·멘션 어긋남을 만들지 않게(리포 tx 관례: edges·dedupe·decide)
   await db.transaction(async (tx) => {
+    // 사용자 판정 경합 가드(07-18 리뷰 — 동시성 창): 스냅숏이 낡아도 DB 레벨에서
+    // 자동 경로가 approved/rejected 행을 덮지 못한다(rebuild 중 병주하는 승인·거절 보호).
+    const notUserDecided = sql`${citations.status} not in ('approved', 'rejected')`;
+    const writeMentions = async (f: Found) => {
+      await tx.delete(citationMentions).where(and(eq(citationMentions.citingId, f.citing), eq(citationMentions.citedId, f.cited)));
+      if (f.mentions.length > 0) {
+        await tx.insert(citationMentions).values(f.mentions.map((m) => ({ citingId: f.citing, citedId: f.cited, ord: m.ord, sentence: m.sentence.slice(0, 2000), section: m.section })));
+      }
+    };
+    const countDiff = (pk: string, tier: string, grade: number) => {
+      const before = prevOf.get(pk);
+      if (!before) return; // 신규 쌍은 diff 아님
+      if (before.tier !== tier) report.tierChanged++;
+      if (before.grade !== grade) report.gradeChanged++;
+    };
+
     for (const f of found) {
       const pk = `${f.citing}|${f.cited}`;
-      if (decided.has(pk)) continue; // 거절 영구 억제·승인 신원 불변 (§2.2)
+      if (rejectedSet.has(pk)) continue; // 거절 영구 억제 (§2.2)
       const sig = s2Signal.get(pk);
       const sections = [...new Set(f.mentions.map((m) => m.section))];
       const tierIn = {
@@ -212,11 +225,28 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
         triangleImplied: tri.has(pk),
       };
       const t = decideTier(tierIn);
-      const prev = llmJudgedRows.get(pk);
 
+      if (approvedSet.has(pk)) {
+        // 승인 = 신원 확정(status 불변). 성격(tier·grade)과 증거(멘션)는 신호가 계속 결정한다(07-18 리뷰).
+        const signals: Record<string, unknown> = { ...tierIn, matchKey: f.matchKey, needsLlm: false };
+        await tx
+          .update(citations)
+          .set({ tier: t.tier, grade: t.grade, signals, origin: f.origin })
+          .where(and(eq(citations.citingId, f.citing), eq(citations.citedId, f.cited), sql`${citations.status} = 'approved'`));
+        countDiff(pk, t.tier, t.grade);
+        await writeMentions(f);
+        continue;
+      }
+
+      const prev = llmJudgedRows.get(pk);
       if (prev && t.grade === 0) {
-        // §8 G3(보존 절반): 신호 진공이면 judge 확정 보존 —
-        // 재계산 신호만 병합(tier·grade·needsLlm·status·llm* 키는 그대로).
+        // §8 G3(보존 절반): 신호 진공이면 judge 판정 보존 — tier는 "적용된" 판정(needsLlm===false)의
+        // llmTier, 미적용(promoted)이면 기존 컬럼 값(07-18 리뷰: 신호 성립→진공 회귀 시 컬럼 동결 부정합 해소).
+        const applied = prev.signals.needsLlm === false;
+        const llmTier = prev.signals.llmTier === "load" || prev.signals.llmTier === "nominal" ? (prev.signals.llmTier as "load" | "nominal") : null;
+        const tierOut = applied && llmTier ? llmTier : prev.columnTier;
+        // 신원이 probable로 약해졌으면 pending으로 — 신원 미확정이 auto로 남지 않게(07-18 리뷰).
+        const statusOut = f.certainty === "probable" ? "pending" : prev.status;
         const mergedSignals: Record<string, unknown> = {
           ...prev.signals, // llmJudged·llmTier·llmConfidence·needsLlm 등 보존
           matchKey: f.matchKey,
@@ -224,25 +254,19 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
           mentionCount: f.mentions.length,
           influential: tierIn.influential,
           intents: tierIn.intents,
+          triangleImplied: tierIn.triangleImplied,
         };
         await tx
           .insert(citations)
-          .values({
-            citingId: f.citing, citedId: f.cited,
-            tier: prev.tier as "load" | "nominal",
-            grade: prev.grade,
-            signals: mergedSignals,
-            origin: f.origin,
-            status: prev.status,
-          })
+          .values({ citingId: f.citing, citedId: f.cited, tier: tierOut, grade: 0, signals: mergedSignals, origin: f.origin, status: statusOut })
           .onConflictDoUpdate({
             target: [citations.citingId, citations.citedId],
-            set: { signals: mergedSignals, origin: f.origin },
+            set: { tier: tierOut, grade: 0, signals: mergedSignals, origin: f.origin, status: statusOut },
+            setWhere: notUserDecided,
           });
-        await tx.delete(citationMentions).where(and(eq(citationMentions.citingId, f.citing), eq(citationMentions.citedId, f.cited)));
-        if (f.mentions.length > 0) {
-          await tx.insert(citationMentions).values(f.mentions.map((m) => ({ citingId: f.citing, citedId: f.cited, ord: m.ord, sentence: m.sentence.slice(0, 2000), section: m.section })));
-        }
+        countDiff(pk, tierOut, 0);
+        await writeMentions(f);
+        if (statusOut === "auto") report.auto++; else report.pending++;
         continue;
       }
 
@@ -269,17 +293,10 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
         .onConflictDoUpdate({
           target: [citations.citingId, citations.citedId],
           set: { tier: t.tier, grade: t.grade, signals, origin: f.origin, status },
+          setWhere: notUserDecided,
         });
-      // §8 G2 diff — 기존 행 대비 tier/grade 변동 집계(신규 쌍은 diff 아님)
-      const before = prevOf.get(pk);
-      if (before) {
-        if (before.tier !== t.tier) report.tierChanged++;
-        if (before.grade !== t.grade) report.gradeChanged++;
-      }
-      await tx.delete(citationMentions).where(and(eq(citationMentions.citingId, f.citing), eq(citationMentions.citedId, f.cited)));
-      if (f.mentions.length > 0) {
-        await tx.insert(citationMentions).values(f.mentions.map((m) => ({ citingId: f.citing, citedId: f.cited, ord: m.ord, sentence: m.sentence.slice(0, 2000), section: m.section })));
-      }
+      countDiff(pk, t.tier, t.grade);
+      await writeMentions(f);
       if (status === "auto") report.auto++; else report.pending++;
     }
     // 스테일 정리: 재발견되지 않은 auto/pending 행과 그 멘션을 제거해 재구축을 완결한다(§2.8·S-3).

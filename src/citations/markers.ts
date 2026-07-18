@@ -7,6 +7,16 @@ export type Mention = { sentence: string; section: Section; ord: number };
 
 const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** 서지 항목 지문 검사 창 — 실제 항목은 ~400자 내외. 마지막 토큰의 세그먼트가 문서 끝(부록 전체)까지
+ * 늘어져 지문이 오귀속되던 누수 방지(07-18 리뷰 — 부록 열거 리스트가 일련성 검증을 통과하는 케이스). */
+const ENTRY_WINDOW = 800;
+
+/** 알파-키 서지 판정 최소 토큰 수 — 전략층(profileCiting)과 공유하는 단일 원천(드리프트 방지). */
+export const ALPHA_BIB_MIN = 3;
+
+/** 본문 숫자 브래킷 토큰(프로파일용) — "무엇을 찾나"의 단일 원천은 markers(층위 원칙). */
+export const NUMERIC_BODY_TOKEN_SOURCE = "\\[\\d{1,3}(?:\\s*[,;–-]\\s*\\d{1,3})*\\]";
+
 /** 번호식 References에서 지문이 든 항목의 번호. 브래킷 [n]과 마침표 n. 둘 다 지원.
  * 항목 경계 = 다음 번호 토큰 직전까지. 못 찾으면 null(저자-연도식이거나 세그먼트 실패).
  * R5b: 마침표식 폴백은 서지 일련번호처럼 보여야 한다(시작≤3·연속 +1 60%+) —
@@ -34,7 +44,7 @@ export function findNumericRefNumber(refsText: string, titleFp: string): number 
     const tok = tokens[i];
     const n = parseInt(tok[1] ?? tok[2], 10);
     const start = tok.index!;
-    const end = i + 1 < tokens.length ? tokens[i + 1].index! : refsText.length;
+    const end = Math.min(i + 1 < tokens.length ? tokens[i + 1].index! : refsText.length, start + ENTRY_WINDOW);
     if (normalizeFingerprint(refsText.slice(start, end)).includes(titleFp)) return n;
   }
   return null;
@@ -48,13 +58,14 @@ export function numericMarkerRegex(n: number): RegExp {
 /** 알파-키 서지 토큰(R2 — GPT-3류 "[VSP+17] Ashish Vaswani, …"). 전략층과 공유하는 단일 원천. */
 export const ALPHA_TOKEN_SOURCE = "\\[([A-Z][A-Za-z]{0,3}\\+?\\d{2}[a-z]?)\\]";
 
-/** 알파-키 서지에서 지문이 든 항목의 라벨(R2). 토큰 3개 미만이면 알파-키 서지가 아니다(우발 토큰 방어). */
+/** 알파-키 서지에서 지문이 든 항목의 라벨(R2). 토큰 ALPHA_BIB_MIN 미만이면 알파-키 서지가 아니다
+ * (우발 토큰 방어 — [WMT14]류 데이터셋 토큰의 잔여 위험은 지문 포함 검사+창 800이 억제). */
 export function findAlphaRefLabel(refsText: string, titleFp: string): string | null {
   const tokens = [...refsText.matchAll(new RegExp(ALPHA_TOKEN_SOURCE, "g"))];
-  if (tokens.length < 3) return null;
+  if (tokens.length < ALPHA_BIB_MIN) return null;
   for (let i = 0; i < tokens.length; i++) {
     const start = tokens[i].index!;
-    const end = i + 1 < tokens.length ? tokens[i + 1].index! : refsText.length;
+    const end = Math.min(i + 1 < tokens.length ? tokens[i + 1].index! : refsText.length, start + ENTRY_WINDOW);
     if (normalizeFingerprint(refsText.slice(start, end)).includes(titleFp)) return tokens[i][1];
   }
   return null;
@@ -75,14 +86,20 @@ function yearAtom(years: number[]): string {
 /** 저자-연도 마커(v2 — R1·R3·R4). 반환 배열 중 하나라도 매치하면 멘션(전략층 합집합).
  * ① 괄호/대괄호 그룹 내부 — 연도 직후 닫힘을 강제하지 않는다(그룹 선두·중간 항목이 v1 전멸 원인).
  *    접두어("(e.g., …")·선행 그룹원("(A et al., 2019; …")을 창 160자로 허용, 여닫이 문자 제외로 중첩 진입 금지.
- * ② 서술형 — Surname et al. (2017)·Surname et al. [2019]·Smith and Lee (2020)·Kingma (2014). */
+ * ② 서술형 — Surname et al. (2017)·Surname et al. [2019]·Smith and Lee (2020)·Kingma (2014).
+ * 대소문자 구분(치명 수정 07-18 리뷰): i 플래그는 He·Young·Long류 성을 산문("which he (2016)")과
+ * 충돌시킨다 — 인용 표기는 서지 그대로 대문자. 입자 성(van der Maaten)만 첫 글자 양성 허용. */
 export function authorYearRegexes(surname: string, years: number[]): RegExp[] {
-  const s = escRe(surname);
+  const raw = surname.trim();
+  const s =
+    raw.includes(" ") && /^[a-z]/.test(raw)
+      ? `[${raw[0].toUpperCase()}${raw[0]}]${escRe(raw.slice(1))}`
+      : escRe(raw);
   const Y = yearAtom(years);
   const NAME = `${s}(?:\\s+et\\s+al\\.?,?|\\s+(?:and|&)\\s+[A-Z][\\w-]+,?|,)`;
   return [
-    new RegExp(`[(\\[][^()\\[\\]]{0,160}?${NAME}\\s*${Y}`, "i"),
-    new RegExp(`${s}(?:\\s+et\\s+al\\.?|\\s+(?:and|&)\\s+[A-Z][\\w-]+)?\\s*[(\\[]\\s*(?:${years.join("|")})[a-z]?(?![a-z0-9])`, "i"),
+    new RegExp(`[(\\[][^()\\[\\]]{0,160}?${NAME}\\s*${Y}`),
+    new RegExp(`${s}(?:\\s+et\\s+al\\.?|\\s+(?:and|&)\\s+[A-Z][\\w-]+)?\\s*[(\\[]\\s*(?:${years.join("|")})[a-z]?(?![a-z0-9])`),
   ];
 }
 
@@ -107,13 +124,16 @@ export function collectMentions(bodyText: string, map: SectionMap, markerOrMarke
 }
 
 /** 브래킷 그룹 내부의 범위 세그먼트에 marker의 번호가 드는지(R6 — [10–14]·[3, 5–8] 모두).
- * marker 소스에 리터럴 "\b숫자\b"가 있는 숫자 마커에만 반응(저자-연도·알파 소스에는 없음). */
+ * marker 소스에 리터럴 "\b숫자\b"가 있는 숫자 마커에만 반응(저자-연도·알파 소스에는 없음).
+ * 07-18 리뷰 반영: 인용군 형태(숫자·콤마·세미콜론·대시·공백만)의 브래킷에서만 범위 해석 —
+ * "[T5-11B]"·"[GPT-4-32k]" 모델명 오해석 방지. 피연산자는 완전한 수(전후 비숫자) —
+ * "[2016-2023]" 연도 범위가 16–202로 쪼개지던 오탐 방지. */
 function rangeHit(sentence: string, marker: RegExp): boolean {
   const nMatch = marker.source.match(/\\b(\d+)\\b/);
   if (!nMatch) return false;
   const n = parseInt(nMatch[1], 10);
-  for (const g of sentence.matchAll(/\[[^\]]*\]/g)) {
-    for (const r of g[0].matchAll(/(\d{1,3})\s*[–-]\s*(\d{1,3})/g)) {
+  for (const g of sentence.matchAll(/\[[\d\s,;–-]+\]/g)) {
+    for (const r of g[0].matchAll(/(?<!\d)(\d{1,3})\s*[–-]\s*(\d{1,3})(?!\d)/g)) {
       const a = parseInt(r[1], 10), b = parseInt(r[2], 10);
       if (n >= Math.min(a, b) && n <= Math.max(a, b)) return true;
     }

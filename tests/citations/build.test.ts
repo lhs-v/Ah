@@ -148,6 +148,55 @@ describe("buildCitationsForCorpus — 탐지→기록→마커→티어 (§2.1~2
     expect(excerpt).not.toContain("NumPy"); // 무관 [1] 항목이 아님
   });
 
+  it("§8 G2 — tier/grade 변동이 리포트에 집계된다 (07-18 리뷰: 가드레일 무테스트 해소)", async () => {
+    const db = await createTestDb();
+    const vacuumBody = "Nothing cited inline.\nReferences\n[1] Other. 2015.\n[2] A. Vaswani et al. Attention is all you need. arXiv:1706.03762, 2017.";
+    await db.insert(papers).values([
+      { id: A, title: "New LLM", publicationDate: "2020-06", status: "ready", fullText: vacuumBody },
+      { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", arxivId: "1706.03762", status: "ready" },
+    ]);
+    const r1 = await buildCitationsForCorpus(db);
+    expect(r1.tierChanged).toBe(0); // 신규 쌍은 diff 아님
+    // 본문에 method§ 멘션이 생기게 교체 → nominal→load 전환이 diff에 잡혀야 한다
+    await db.update(papers).set({ fullText: bodyA }).where(eq(papers.id, A));
+    const r2 = await buildCitationsForCorpus(db);
+    expect(r2.tierChanged).toBe(1);
+    expect(r2.gradeChanged).toBe(1);
+  });
+
+  it("§8 감지기 — 로컬 쌍 5+·전 쌍 멘션 0이면 unrecognizedStyle에 오른다", async () => {
+    const db = await createTestDb();
+    const citedIds = ["c1", "c2", "c3", "c4", "c5"].map((_, i) => `cccccccc-cccc-cccc-cccc-00000000000${i}`);
+    const refs = citedIds.map((_, i) => `[${i + 1}] Cited paper ${i}. arXiv:150${i}.0000${i}, 2015.`).join("\n");
+    await db.insert(papers).values([
+      // 본문에 마커가 전혀 없는 미인식 스타일 시뮬레이션(본문 숫자 마커 0 → 번호 후보 미생성)
+      { id: A, title: "Unknown Style Paper", publicationDate: "2020-06", status: "ready", fullText: `Prose without any markers.\nReferences\n${refs}` },
+      ...citedIds.map((id, i) => ({ id, title: `Cited paper ${i}`, publicationDate: "2015-01", arxivId: `150${i}.0000${i}`, status: "ready" as const })),
+    ]);
+    const report = await buildCitationsForCorpus(db);
+    expect(report.unrecognizedStyle).toContain("Unknown Style Paper");
+  });
+
+  it("§8 v2.2 — approved 행도 멘션·신호를 재수집한다(신원 판정만 불변, 07-18 리뷰)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      { id: A, title: "New LLM", publicationDate: "2020-06", status: "ready", fullText: bodyA },
+      { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", arxivId: "1706.03762", status: "ready" },
+    ]);
+    await buildCitationsForCorpus(db);
+    await db.update(citations).set({ status: "approved" }).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    // 멘션을 지워 동결이 아님을 검증 — 재구축이 다시 채워야 한다
+    await db.delete(citationMentions).where(and(eq(citationMentions.citingId, A), eq(citationMentions.citedId, B)));
+
+    await buildCitationsForCorpus(db);
+    const [row] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    expect(row.status).toBe("approved"); // 신원 판정 불변
+    expect(row.tier).toBe("load"); // 성격은 신호가 계속 결정
+    expect((row.signals as Record<string, unknown>).mentionCount).toBeGreaterThan(0);
+    const mentions = await db.select().from(citationMentions).where(and(eq(citationMentions.citingId, A), eq(citationMentions.citedId, B)));
+    expect(mentions.length).toBeGreaterThan(0); // 멘션 동결 해제
+  });
+
   it("스테일 정리: 재발견 안 되는 auto·pending 행+멘션 삭제, approved는 보존, removedStale 집계 (§2.8·S-3)", async () => {
     const db = await createTestDb();
     const C = "33333333-3333-3333-3333-333333333333"; // 별도 인용자 — pending 발생용

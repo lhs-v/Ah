@@ -10,6 +10,8 @@ import {
   alphaMarkerRegex,
   authorYearRegexes,
   ALPHA_TOKEN_SOURCE,
+  ALPHA_BIB_MIN,
+  NUMERIC_BODY_TOKEN_SOURCE,
 } from "./markers";
 
 export type StyleProfile = { numericBodyCount: number; alphaBib: boolean };
@@ -20,8 +22,8 @@ export const NUMERIC_BODY_MIN = 1;
 
 export function profileCiting(bodyText: string, refsText: string): StyleProfile {
   let numericBodyCount = 0;
-  for (const _ of bodyText.matchAll(/\[\d{1,3}(?:\s*[,;–-]\s*\d{1,3})*\]/g)) numericBodyCount++;
-  const alphaBib = [...refsText.matchAll(new RegExp(ALPHA_TOKEN_SOURCE, "g"))].length >= 3;
+  for (const _ of bodyText.matchAll(new RegExp(NUMERIC_BODY_TOKEN_SOURCE, "g"))) numericBodyCount++;
+  const alphaBib = [...refsText.matchAll(new RegExp(ALPHA_TOKEN_SOURCE, "g"))].length >= ALPHA_BIB_MIN;
   return { numericBodyCount, alphaBib };
 }
 

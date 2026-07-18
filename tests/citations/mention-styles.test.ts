@@ -105,6 +105,29 @@ describe("R5b — 가짜 마침표 토큰은 서지가 아니다 (TÜLU 부록 �
   });
 });
 
+describe("과탐 방지 — 07-18 리뷰 반영(대소문자·브래킷 범위·서지 창)", () => {
+  it("일반어 성 He — 소문자 산문 침묵, 대문자 인용은 매치(치명 수정)", () => {
+    expect(hits("which he (2016) trained on data.", authorYearRegexes("He", [2016]))).toHaveLength(0);
+    expect(hits("as noted earlier, he, 2016 samples were used.", authorYearRegexes("He", [2016]))).toHaveLength(0);
+    expect(hits("the young (2018) cohort grew.", authorYearRegexes("Young", [2018]))).toHaveLength(0);
+    expect(hits("ResNet (He et al., 2016) is standard.", authorYearRegexes("He", [2016]))).toHaveLength(1);
+  });
+  it("입자 성 — van/Van 첫 글자 양성 허용", () => {
+    expect(hits("t-SNE (van der Maaten & Hinton, 2008) shows clusters.", authorYearRegexes("van der Maaten", [2008]))).toHaveLength(1);
+    expect(hits("Van der Maaten et al. (2008) propose t-SNE.", authorYearRegexes("van der Maaten", [2008]))).toHaveLength(1);
+  });
+  it("브래킷 범위 오해석 방지 — 연도 범위·모델명 브래킷", () => {
+    expect(hits("years [2016-2023] were studied.", numericMarkerRegex(42))).toHaveLength(0); // 16–202 쪼개짐 방지
+    expect(hits("we use [T5-11B] checkpoints.", numericMarkerRegex(7))).toHaveLength(0);
+    expect(hits("with [GPT-4-32k] context.", numericMarkerRegex(8))).toHaveLength(0);
+    expect(hits("range [10–14] here.", numericMarkerRegex(12))).toHaveLength(1); // 정상 범위는 유지
+  });
+  it("서지 항목 창 800자 — 마지막 토큰 뒤 멀리 있는 지문은 오귀속하지 않는다", () => {
+    const far = "1. First step here. 2. Second step here. 3. Third step here. " + "x ".repeat(500) + "Attention is all you need. 2017.";
+    expect(findNumericRefNumber(far, normalizeFingerprint("Attention is all you need"))).toBeNull();
+  });
+});
+
 describe("회귀 — v1 지원 형태 전부 유지", () => {
   it("괄호·서술형·단독 저자", () => {
     expect(hits("shown in (Vaswani et al., 2017).", authorYearRegexes("Vaswani", [2017]))).toHaveLength(1);
