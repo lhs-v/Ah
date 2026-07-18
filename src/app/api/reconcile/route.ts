@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { eq, inArray, and, count } from "drizzle-orm";
+import { eq, inArray, and, count, asc } from "drizzle-orm";
 import { db } from "@/db/client";
-import { citations, papers, paperAuthors, authors } from "@/db/schema";
+import { citations, papers, paperAuthors, authors, citationMentions } from "@/db/schema";
 import { parseReconcileDecision } from "./validate";
 import { decideCitation } from "./decide";
 
@@ -36,10 +36,28 @@ export async function GET() {
         .groupBy(paperAuthors.paperId)
     : [];
   const countOf = new Map(countRows.map((c) => [c.paperId, Number(c.n)]));
+  // 성격 판정(B) 판단 재료(07-18 사용자): 점수가 아니라 모델이 봤던 증거(본문 멘션 문장)를
+  // 사람에게도 — 쌍별 최대 3문장.
+  const citingIds = [...new Set(rows.map((r) => r.citingId))];
+  const mentionRows = citingIds.length
+    ? await db
+        .select({ citingId: citationMentions.citingId, citedId: citationMentions.citedId, sentence: citationMentions.sentence })
+        .from(citationMentions)
+        .where(inArray(citationMentions.citingId, citingIds))
+        .orderBy(asc(citationMentions.ord))
+    : [];
+  const mentionsOf = new Map<string, string[]>();
+  for (const m of mentionRows) {
+    const k = `${m.citingId}|${m.citedId}`;
+    const arr = mentionsOf.get(k) ?? [];
+    if (arr.length < 3) arr.push(m.sentence);
+    mentionsOf.set(k, arr);
+  }
   return NextResponse.json(
     rows.map((r) => {
       const cited = metaOf.get(r.citedId);
       return {
+        mentions: mentionsOf.get(`${r.citingId}|${r.citedId}`) ?? [],
         citingId: r.citingId, citedId: r.citedId,
         citingTitle: metaOf.get(r.citingId)?.title ?? "(제목 미상)",
         citedTitle: cited?.title ?? "(제목 미상)",

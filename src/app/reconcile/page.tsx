@@ -22,6 +22,7 @@ type Item = {
   citingId: string; citedId: string; citingTitle: string; citedTitle: string;
   citedArxivId?: string | null; citedYear?: string | null;
   citedFirstAuthor?: string | null; citedAuthorCount?: number;
+  mentions?: string[]; // 본문 멘션 문장(최대 3) — B 판단 재료(07-18)
   signals: Signals;
 };
 
@@ -53,7 +54,12 @@ function EvidenceChips({ s }: { s: Signals }) {
       {chip((s.intents ?? []).includes("methodology"), "Methods", "S2 인용 의도 분류")}
       {chip(strongMention, `Mentions ${s.mentionCount ?? 0}${sec}`, "로컬 본문 분석 — 방법/실험 섹션 또는 3회+면 신호 성립")}
       {s.triangleImplied && chip(true, "빗변", "A→B→C 간접 경로 존재 — 신호 0이면 명목 확정의 구조 근거")}
-      {s.llmJudged && chip(true, `LLM ${s.llmTier ?? "?"} ${(s.llmConfidence ?? 0).toFixed(2)}`, "Ollama 판정(확신<0.7이라 사람 몫으로 승격)")}
+      {s.llmJudged &&
+        chip(
+          true,
+          `LLM 기울기: ${s.llmTier === "load" ? "하중" : "명목"} (자기확신 ${(s.llmConfidence ?? 0).toFixed(2)})`,
+          "단일 판정 + 자기확신 — 확률이 아니며 load/nominal 비교 점수도 아님. 0.7 미만이라 사람 몫으로 승격됨",
+        )}
     </span>
   );
 }
@@ -146,11 +152,29 @@ function NatureCard({ it, onTier }: { it: Item; onTier: (it: Item, tier: "load" 
   return (
     <article style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>
       <div style={{ lineHeight: 1.5 }}>
-        <strong>{it.citingTitle}</strong> <span style={{ color: "var(--muted)" }}>→ 인용 →</span> {it.citedTitle}
+        <Link href={`/papers/${it.citingId}`} style={{ color: "var(--text)", fontWeight: 700, textDecoration: "none" }}>
+          {it.citingTitle}
+        </Link>{" "}
+        <span style={{ color: "var(--muted)" }}>→ 인용 →</span>{" "}
+        <Link href={`/papers/${it.citedId}`} style={{ color: "var(--text)", textDecoration: "none" }}>
+          {it.citedTitle}
+        </Link>
       </div>
       <div style={{ margin: "6px 0" }}>
         <EvidenceChips s={it.signals} />
       </div>
+      {/* 판단 재료(07-18 사용자): 점수 하나 더가 아니라 모델이 봤던 증거(본문 문장) 자체를 노출 */}
+      {(it.mentions?.length ?? 0) > 0 ? (
+        <ul style={{ margin: "6px 0", paddingLeft: 10, listStyle: "none", borderLeft: "2px solid var(--border)", display: "flex", flexDirection: "column", gap: 4 }}>
+          {it.mentions!.map((m, i) => (
+            <li key={i} style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.6 }}>{m}</li>
+          ))}
+        </ul>
+      ) : (
+        <div style={{ fontSize: 11, color: "var(--muted)", margin: "6px 0" }}>
+          본문 등장 문장 없음(참고문헌 목록에만 존재) — 명목의 전형적 형태입니다.
+        </div>
+      )}
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <button onClick={() => onTier(it, "load")} title="이 인용에 실제로 기대고 있다(방법 차용·베이스라인·의존) — 지도에 잉크 간선">
           하중(load)으로 확정
