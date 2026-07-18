@@ -1331,7 +1331,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         dockHoverRef.current = null; (e.currentTarget as HTMLElement).style.cursor = ""; // 도크 티커·커서 잔상 방지
       }}
     >
-      {/* 컨트롤 창(§6 통합 정비) — 위→아래 그룹: 모드 → 검색 → 출처 → Area 칩 → 시간(지평선·리플레이) → 표시(내 흔적·계보만).
+      {/* 컨트롤 창(§6 통합 정비) — 위→아래 그룹: 모드 → 검색 → 출처 → Area 칩 → 시간(지평선·리플레이) → 표시(내 흔적·통계).
           그룹 사이 1px 구분선. 기존 패널 다크 토큰·btn 문법만(새 색·새 버튼 금지). 터치 타깃 40px+(스펙 §10). */}
       <div
         style={{
@@ -1460,7 +1460,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
 
         <div style={groupDivider} />
 
-        {/* [5] 표시 그룹(§6): 내 흔적 오버레이(전 모드)·계보만 남기기(G, 계보 전용)·통계. */}
+        {/* [5] 표시 그룹(§6): 내 흔적 오버레이(전 모드)·통계. (구 계보만 남기기(G)는 07-17d 폐지.) */}
         <div style={{ display: "flex", gap: 4 }}>
           <button
             onClick={() => setTraceOn((v) => !v)}

@@ -110,6 +110,21 @@ describe("buildCitationsForCorpus — 탐지→기록→마커→티어 (§2.1~2
     expect(row.status).toBe("rejected"); // 거절 영구 억제 (§2.2)
   });
 
+  it("auto/pending으로 갱신되는 행은 decided_at을 null로 정리한다 (07-19 무결성 — pending∧decided 모순 차단)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      { id: A, title: "New LLM", publicationDate: "2020-06", status: "ready", fullText: bodyA },
+      { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", arxivId: "1706.03762", status: "ready" },
+    ]);
+    await buildCitationsForCorpus(db);
+    // 모순 상태를 인위로 심는다: auto인데 decided_at 채워짐(과거 판정→pending 복귀 잔재 재현).
+    await db.update(citations).set({ decidedAt: new Date() }).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    await buildCitationsForCorpus(db);
+    const [row] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    expect(row.status).toBe("auto");
+    expect(row.decidedAt).toBeNull(); // 재구축이 decided_at을 정리
+  });
+
   it("퍼지(3층) 매치는 pending으로 적립된다 — 제안 큐 관통 (§2.2)", async () => {
     const db = await createTestDb();
     await db.insert(papers).values([

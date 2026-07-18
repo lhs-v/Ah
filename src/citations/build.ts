@@ -284,7 +284,10 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
           .values({ citingId: f.citing, citedId: f.cited, tier: tierOut, grade: 0, signals: mergedSignals, origin: f.origin, status: statusOut })
           .onConflictDoUpdate({
             target: [citations.citingId, citations.citedId],
-            set: { tier: tierOut, grade: 0, signals: mergedSignals, origin: f.origin, status: statusOut },
+            // decidedAt: null — auto/pending은 정의상 미판정. 사용자 판정 후 rebuild가 pending으로
+            // 되돌릴 때 decided_at 잔존이 "pending인데 decided" 모순을 남기던 것(07-19 점검) 근본 차단.
+            // setWhere(notUserDecided)가 approved/rejected는 보호하므로 사용자 판정은 안 덮인다.
+            set: { tier: tierOut, grade: 0, signals: mergedSignals, origin: f.origin, status: statusOut, decidedAt: null },
             setWhere: notUserDecided,
           });
         countDiff(pk, tierOut, 0);
@@ -316,7 +319,8 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
         })
         .onConflictDoUpdate({
           target: [citations.citingId, citations.citedId],
-          set: { tier: t.tier, grade: t.grade, signals, origin: f.origin, status },
+          // decidedAt: null — auto/pending은 미판정(위 G3 분기와 동일 정합, 07-19 점검).
+          set: { tier: t.tier, grade: t.grade, signals, origin: f.origin, status, decidedAt: null },
           setWhere: notUserDecided,
         });
       countDiff(pk, t.tier, t.grade);
