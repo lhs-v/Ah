@@ -122,9 +122,9 @@
    주간 영속 기록은 §10 job_runs에서.
 3. ~~venues 정규화 + 조인~~ **완료(07-18d — venues 15·라벨 63편)**.
 4. 출처 이동 카드(venue×연도 동등 스택·하중 기준 중요도 줄) · 변경 소식 paper_events. **다음 타자.**
-   (+소소: venue 텍스트 폴백 매핑 — S2 publicationVenue 누락인데 venue 문자열은 있는 게재작
-   ~5편 구제: Chinchilla "Advances in NeurIPS 35"·Emergent Abilities "Trans. Mach. Learn. Res."·
-   Mask R-CNN(둘 다 없음)·Mamba(S2 지연). 07-18 실측)
+   (+venue 수동 확정 UI(user 소스·우선순위 4 — §9 개정 07-18): 후보 = venueId null ∧ venue
+   문자열 유의미(실측 5편 — Chinchilla·Emergent·Mask R-CNN·Mamba류). 허브 인라인 "정본 연결"
+   액션 → 기존 venues 선택/신규 생성. 자동 텍스트 매핑 사전보다 사람 판단 우선 — 사용자 제안)
 5. 경로 A 대조 UI — 발췌 vs 서재 서지 나란히 + 매칭 근거 칩(성·연도·제목 토큰 — detect가
    이미 계산, signals 노출만).
 6. LLM 판정 입력 강화(v2 후 잔여 회색지대 한정 — 초록 포함·멘션 상한·qwen3:14b 비교,

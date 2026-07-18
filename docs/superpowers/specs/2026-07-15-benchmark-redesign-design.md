@@ -352,9 +352,16 @@ LLM 최후 보조 설계 유지 실증**(.probe/triangle-llm-results.json).
 + papers.venueId FK + papers.venueNote(oral/spotlight/poster·수상) + venueSource(채널·시각).
 채널은 전부 이 정본의 공급자(feeder)일 뿐 — 자기만의 저장 위치를 갖지 않는다.
 
-**공급 우선순위**: ai-conferences(정형·확정, oral까지) > S2 venue/publicationVenue(광범·지연·
-표기 비일관 — "Advances in NeurIPS 35" 실측) > 시드 수기(부트스트랩 전용 — 백필 후 공급 중단.
-"arXiv 2023"=Gemini 잔존이 파편의 실증).
+**공급 우선순위**: **user(수동 확정 — 최상)** > ai-conferences(정형·확정, oral까지) >
+S2 venue/publicationVenue(광범·지연·표기 비일관 — "Advances in NeurIPS 35" 실측) >
+시드 수기(부트스트랩 전용 — 백필 후 공급 중단. "arXiv 2023"=Gemini 잔존이 파편의 실증).
+
+**venue 수동 확정(user 소스 — 07-18 사용자 제안)**: S2가 venue 문자열만 주고 publicationVenue
+객체를 안 주는 애매 케이스(실측 5편 — Chinchilla "Advances in NeurIPS 35"·Emergent "TMLR"류)는
+사용자가 보고 판단한다. 후보 = venueId null ∧ venue 문자열 유의미(arXiv 계열 아님). UI = 허브
+메타 줄의 폴백 문자열 옆 "정본 연결" 액션 → 기존 venues 선택 또는 새 venue 생성(약칭·유형).
+저장 = applyVenue(source 'user', 우선순위 4) — §6.5 ③(기계 산출 vs 사람 판단 source 구분)
+그대로, 어떤 자동 채널도 user 라벨을 못 덮는다. 후보 잔량은 §10 상태 탭 대기열에 노출.
 
 **ai-conferences 조인(비용 재설계판)**: 학회 일정은 고정 —
 - 주간: CWC /conferences/ 목록 1요청 + 학회별 HF 데이터셋 lastModified 확인 ~10요청(변경 감지만).
@@ -400,6 +407,9 @@ arXiv journal-ref는 저자 수기라 불채용.
   ①Docker/DB 기동 확인(미기동이면 기동 후 폴링) ②**신선도 가드** — job_runs의 마지막 성공이
   6일 이내면 즉시 종료(중복 방지). 이 구조로 "요일이 지나서 켠" 경우도 다음 로그온에서
   자동 만회 — 고정 시각은 규칙일 뿐 실행 여부는 신선도가 결정.
+- **잡별 최소 간격(07-18 사용자)**: 러너는 잡 단위로 job_runs 신선도를 본다 — cwc·github·
+  s2·rebuild·judge 7일, **conferences 14일**(학회 데이터셋은 연 단위 이벤트 — 격주면 충분).
+  상태 탭의 신선/주의/지연 3색 기준도 이 잡별 간격이다.
 - 개별 스텝 실패는 기존 문법 유지(Ollama 미가동 skip·rate 중단 등 — 기록하고 계속).
 
 **job_runs 테이블**: job(weekly|s2|cwc|github|conferences|rebuild|llm)·startedAt·finishedAt·
