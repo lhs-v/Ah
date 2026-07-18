@@ -209,7 +209,8 @@ export function makeSteps(
       // 호출을 차단한다. 동결 직전 개념·엔티티 780페이지·wiki_links 3137·wiki 엣지 291을 삭제했고
       // 백업은 storage/backup-wiki-relations-2026-07-13.sql. 동결 중 인제스트된 논문은 위키 페이지
       // 없이 완료된다(재설계 후 전량 백필). 해제 = 재설계 구현이 이 스텝을 새 생성기로 교체할 때.
-      // 엣지 재계산은 유지 — wiki_links가 비어 있어 wiki 엣지는 0으로 수렴(citation·semantic만 남음).
+      // 엣지 재계산은 유지 — wiki_links가 비어 있어 wiki 엣지는 0으로 수렴(semantic만 남음 —
+      // citation은 07-18 단일 원천화로 edges에서 소멸).
       await rebuildEdgesForPaper(db, paperId);
     },
 

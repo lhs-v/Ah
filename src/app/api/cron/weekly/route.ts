@@ -18,7 +18,7 @@ export const maxDuration = 300;
 /**
  * 주간 갱신 루틴 (E-4 §7 확정 계약) — 수동 POST.
  *  ① CWC 재수확 오래된 순 30편  ② S2 계량 재수확 오래된 순 10편  ③ authors 갱신
- *  ④ citations rebuild(+edges 재파생)  ⑤ needsLlm 배치 20  ⑥ 진화 제안 재생성
+ *  ④ citations rebuild(지도 반영은 직읽기 — 07-18 단일 원천화로 엣지 재파생 소멸)  ⑤ needsLlm 배치 20  ⑥ 진화 제안 재생성
  * 각 단계 try/catch 순차 — 부분 실패 허용(멱등), 결과 JSON에 단계별 카운트/에러 기록.
  * 하니스 크론 등록은 사용자 결정(보고서 옵션 제시). S2는 스로틀이면 failed 기록될 수 있음(정상).
  * 동시성 가드(I2): 로컬 단일 사용자 전제 — in-flight 중 재진입 시 409(인증은 플랜 5 Auth 몫).

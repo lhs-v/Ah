@@ -16,7 +16,8 @@ export async function mergePaperPair(db: Db, winnerId: string, loserId: string):
     if (!winner || !loser) throw new Error("병합 대상 논문 없음");
 
     // 패자의 엣지 이웃 수집 — cascade로 (X,loser) 엣지가 사라진 뒤 X 쪽 semantic top-K는
-    // 스스로 회복되지 않으므로(citation·wiki는 승자 rebuild가 복원) 병합 후 이웃도 재계산한다.
+    // 스스로 회복되지 않으므로(wiki는 승자 rebuild가 복원, citation은 07-18 단일 원천화로
+    // citations 직읽기 — 별도 복원 불요) 병합 후 이웃도 재계산한다.
     const loserEdges = await tx
       .select({ srcId: edges.srcId, dstId: edges.dstId })
       .from(edges)

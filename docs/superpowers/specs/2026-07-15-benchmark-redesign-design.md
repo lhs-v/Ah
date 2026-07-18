@@ -336,6 +336,13 @@ build 시간 게이트가 원천 보장, 월값 재판정 폐지). edges는 sema
 없이 지도에 즉시 반영, rebuild 라우트·주간의 엣지 재파생 스텝 소멸. (b) fuzzy+S2 교차 확인
 자동 승격도 추가 — 실측 실적 0(신원 큐는 구조적으로 local-only — S2가 해소한 쌍은 fuzzy 큐에
 안 온다는 실증), 미래 유입 대비 방어 코드로 유지.
+- 3관점 리뷰 반영: degree 소비자 2곳(query2 노드 degree·milestones signals)이 edges 전종
+  합산이던 것을 citations 합산으로 정합(라벨 "연결 N"·반지름 폴백·이정표 prefilter 보호) ·
+  잔존 주석 6곳 정정 · backfill-references의 목적 상실한 엣지 재계산 제거 · 구 d2 스펙
+  archive 이동.
+- 잔여 관찰 2건: ①revert 시 edges에 citation 행이 없어 구 코드 기준 빈 간선 — 복구는 구
+  rebuild 라우트 1회로 충분(절차 여기 기록) ②발행일 사후 정정 + 판정 보존(approved·llmJudged)
+  이중 조건에서 역방향 쌍 잔존 → 이중 간선 가능(저확률 — 발생 시 스테일 정리 확장으로).
 
 **07-18 구현·리뷰 이력(커밋 582def8 + 후속)**: 4관점 리뷰(정확성·아키텍처·스펙 정합·데이터
 안전) 반영 —

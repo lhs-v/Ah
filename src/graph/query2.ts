@@ -52,7 +52,8 @@ export type G2Node = {
   //   graph3-client가 active만 레이아웃·렌더. 스텁·개념 노드는 논문이 아니므로 'active'.
   mapStatus: "active" | "shelved" | "pending_entry";
 };
-// cites: source=신논문(방향 도출, 동월은 directed=false) / concept: 논문→개념 / semantic·wiki: 무방향
+// cites: source=인용자(신)→피인용(구) — citations 방향쌍 고유·항상 directed(07-18 단일 원천화,
+// 동월 쌍은 build 시간 게이트가 원천 배제) / concept: 논문→개념 / semantic·wiki: 무방향
 // stub: 코퍼스 밖 스텁으로의 간선 (E-2 §1.9)
 export type G2Link = {
   source: string;
@@ -166,8 +167,15 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
   // (구 tierMap은 07-18 단일 원천화로 폐지 — cites 링크가 citationRows에서 직접 생성돼 조인 불요.)
 
   const receptionMap = new Map(receptionRows.map((r) => [r.paperId, r.n]));
+  // degree = 인용(citations 직접 — 07-18 단일 원천화 후속: edges에서 citation이 빠져 라벨
+  // "연결 N"·반지름 폴백이 축소되던 리뷰 발견) + semantic·wiki(edges 잔여 2종).
   const degreeMap = new Map<string, number>();
+  for (const r of citationRows) {
+    degreeMap.set(r.citingId, (degreeMap.get(r.citingId) ?? 0) + 1);
+    degreeMap.set(r.citedId, (degreeMap.get(r.citedId) ?? 0) + 1);
+  }
   for (const e of edgeRows) {
+    if (e.type === "citation") continue; // 잔존 캐시 이중 계상 방지
     degreeMap.set(e.srcId, (degreeMap.get(e.srcId) ?? 0) + 1);
     degreeMap.set(e.dstId, (degreeMap.get(e.dstId) ?? 0) + 1);
   }
