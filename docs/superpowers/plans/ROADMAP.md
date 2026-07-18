@@ -95,7 +95,9 @@
   액션·빈 slug 차단). 4관점 리뷰 중요 8 반영.
 - **07-18f 경로 A 대조 UI 완료**: 신원 확인 카드 = 발췌 vs 서재 서지 2열 + 매칭 근거 칩
   (성·연도·제목 토큰 — detect FuzzyEvidence 관통) + arXiv 원문 링크. fuzzy 33/33 근거 보유.
-- **테스트 801 · tsc 클린.**
+- **07-18g LLM 판정 강화 완료**: JUDGE_MODEL=qwen3:14b(보정 근거 — 고확신 오판 132→14)·
+  입력 +초록·멘션10·재판정 반복 결함 수리. needsLlm 미판정 0(적용 5·저확신 pending 37).
+- **테스트 805 · tsc 클린.**
 - **SSR 6경로 200 확인(07-15)**: /·/library·/graph·/inbox·/tasks·/concepts 전량 OK.
 - **needsLlm 잔여: 55건** (주간 20씩 소진, 07-18 실측 — §8 v2 재산정으로 축소 예상).
 - **인용 확인 현황(SQL 실측 07-18)**:
@@ -133,8 +135,9 @@
    build가 pending signals.matchEvidence로 관통, GET /api/reconcile에 피인용 서지(1저자·연도·
    arXiv 링크) 동봉, IdentityCard 2열 대조(발췌 vs 서지)+근거 칩. 실측: pending 34 중 fuzzy
    33 전량 근거 보유. **→ 인용 확인 31+건 일괄 처리 준비 완료(사용자 몫).**
-6. LLM 판정 입력 강화(v2 후 잔여 회색지대 한정 — 초록 포함·멘션 상한·qwen3:14b 비교,
-   .probe/triangle-llm-validate.mts 재활용).
+6. ~~LLM 판정 입력 강화~~ **완료(07-18g)** — 실험 게이트: 14b 채택 근거는 보정(고확신 오판
+   132→14), 입력=+초록·멘션10. 재판정 무한 반복 결함 수리(llmJudged 후보 제외). 미판정 0 —
+   저확신 37건은 성격 판정 pending(사람 몫).
 7. citations 단일 원천화(edges 파생 캐시 이중화 해소) · local fuzzy+S2 확인 시 자동 승격 검토.
 8. 지도 venue 렌즈 — venue 데이터 작업(3·4) 완주 후(사용자 07-18: 정규 venueId·oral·하중
    비율이 갖춰져야 색칠 이상의 고도화 가능).

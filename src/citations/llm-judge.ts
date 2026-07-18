@@ -19,12 +19,20 @@ import { citations, citationMentions, papers } from "@/db/schema";
 import { ollamaProvider, ollamaAvailable } from "@/llm/ollama";
 import type { LlmProvider } from "@/llm/types";
 
+/** 판정 모델(07-18 실험 확정 — .probe/judge-input-results.json): qwen3:14b.
+ * 근거는 동의율이 아니라 "보정" — 강신호 load 대조군에서 고확신 오판이 9b 132건 → 14b 14건.
+ * conf≥0.7 적용 게이트 하에서 실질 오적용 위험 39%→5%. 속도 ~1.6s/건(주간 20건 ≈ 32초). */
+export const JUDGE_MODEL = "qwen3:14b";
+
 /** 판정 적용 임계 — confidence가 이 값 이상이면 자동 적용, 미만은 사람 검토(pending)로 승격. */
 export const JUDGE_APPLY_CONFIDENCE = 0.7;
 /** 회당 판정 상한(확정 계약). */
 export const JUDGE_BATCH_LIMIT = 20;
-/** 프롬프트에 포함하는 멘션 문장 최대 수(확정 계약 ≤5). */
-const MAX_MENTIONS = 5;
+/** 프롬프트에 포함하는 멘션 문장 최대 수 — 07-18 §8 후속(입력 강화): 5→10.
+ * 실측 근거: 멘션 0~5의 얇은 입력에서 명목 쏠림(load 식별 7.7~36%) — 증거를 더 준다. */
+const MAX_MENTIONS = 10;
+/** 초록 절단 길이 — 판정 근거는 서두(문제·기여)로 충분, 프롬프트 비대 방지. */
+const ABSTRACT_CLIP = 600;
 
 const JUDGE_SYSTEM =
   "You are judging whether a citation is load-bearing or nominal in an AI research paper. " +
@@ -48,16 +56,23 @@ export type JudgeVerdict = { tier: "load" | "nominal"; confidence: number };
 export type JudgeCitationInput = {
   citingTitle: string;
   citedTitle: string;
-  mentions: string[]; // 본문 등장 문장(≤5)
+  mentions: string[]; // 본문 등장 문장(≤MAX_MENTIONS)
   intents: string[];
+  // 07-18 입력 강화(§8 후속): 두 논문 초록 — 제목만으로는 관계 성격을 못 읽는다(실측: 얇은 입력의
+  // 명목 쏠림·과신). null/미제공 시 프롬프트에서 생략(하위호환 — 실험 프로브가 구성 비교에 사용).
+  citingAbstract?: string | null;
+  citedAbstract?: string | null;
 };
 
 /** 프롬프트 조립(영어). 멘션·intents가 비어도 안전(진공은 모델이 nominal 쪽으로 기울 여지 — 확신 낮게). */
 export function buildJudgePrompt(input: JudgeCitationInput): string {
   const mentions = input.mentions.slice(0, MAX_MENTIONS);
+  const clip = (s: string) => (s.length > ABSTRACT_CLIP ? `${s.slice(0, ABSTRACT_CLIP)}…` : s);
   return [
     `Citing paper: "${input.citingTitle}"`,
+    ...(input.citingAbstract ? [`Citing paper abstract: ${clip(input.citingAbstract)}`] : []),
     `Cited paper: "${input.citedTitle}"`,
+    ...(input.citedAbstract ? [`Cited paper abstract: ${clip(input.citedAbstract)}`] : []),
     input.intents.length ? `Declared citation intents: ${input.intents.join(", ")}` : `Declared citation intents: (none)`,
     ``,
     mentions.length
@@ -142,7 +157,7 @@ export async function judgeBatch(
     if (!(await ollamaAvailable())) {
       return { skipped: true, candidates: 0, judged: 0, applied: 0, promoted: 0, parseFailed: 0, samples: [] };
     }
-    provider = ollamaProvider();
+    provider = ollamaProvider(JUDGE_MODEL);
   }
 
   // needsLlm은 컬럼이 아니라 signals JSONB에 담긴다(citations.build 참조). auto/pending만 조회(사용자
@@ -154,7 +169,10 @@ export async function judgeBatch(
 
   const candidates = rows.filter((r: { signals: Record<string, unknown> | null }) => {
     const sig = (r.signals ?? {}) as Record<string, unknown>;
-    return sig.needsLlm === true;
+    // llmJudged=true 제외(07-18 운영 결함 수리): 승격 행은 needsLlm을 유지(사람 해소)하는데,
+    // 이를 재판정 후보에 계속 넣으면 매 배치가 같은 쌍을 반복 판정한다(실측: 회차 4+부터 동일
+    // 20쌍 무한 재판정 — weekly도 매주 같은 낭비). 판정은 1회, 해소는 사람 또는 재산정(G3)의 몫.
+    return sig.needsLlm === true && sig.llmJudged !== true;
   });
 
   const result: JudgeBatchResult = {
@@ -165,13 +183,14 @@ export async function judgeBatch(
 
   const batch = candidates.slice(0, limit);
 
-  // 제목 일괄 로드(배치에 등장하는 논문만 — N+1·전량 스캔 회피).
+  // 제목·초록 일괄 로드(배치에 등장하는 논문만 — N+1·전량 스캔 회피). 초록은 07-18 입력 강화.
   const paperIds = [...new Set(batch.flatMap((c) => [c.citingId, c.citedId]))];
   const titleRows = await db
-    .select({ id: papers.id, title: papers.title })
+    .select({ id: papers.id, title: papers.title, abstract: papers.abstract })
     .from(papers)
     .where(inArray(papers.id, paperIds));
-  const titleOf = new Map<string, string>(titleRows.map((p: { id: string; title: string | null }) => [p.id, p.title ?? "(untitled)"]));
+  const titleOf = new Map<string, string>(titleRows.map((p) => [p.id, p.title ?? "(untitled)"]));
+  const abstractOf = new Map<string, string | null>(titleRows.map((p) => [p.id, p.abstract]));
 
   for (const c of batch) {
     const mentionRows = await db
@@ -187,6 +206,8 @@ export async function judgeBatch(
       verdict = await judgeCitation(provider, {
         citingTitle: titleOf.get(c.citingId) ?? "(untitled)",
         citedTitle: titleOf.get(c.citedId) ?? "(untitled)",
+        citingAbstract: abstractOf.get(c.citingId) ?? null,
+        citedAbstract: abstractOf.get(c.citedId) ?? null,
         mentions: mentionRows.map((m: { sentence: string }) => m.sentence),
         intents,
       });
