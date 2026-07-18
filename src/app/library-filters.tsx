@@ -71,14 +71,16 @@ export default function LibraryFilters({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: "1rem" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      {/* flexWrap(07-19 리뷰): 375px에서 셀렉트 2개 고정폭이 검색 입력을 붕괴시키지 않게 —
+          좁으면 셀렉트가 둘째 줄로(Area 칩 줄과 같은 문법). 검색 최소폭 140 확보. */}
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <input
           value={query}
           onChange={(e) => onSearch(e.target.value)}
           placeholder="제목·1저자 검색"
           style={{
             flex: 1,
-            minWidth: 0,
+            minWidth: 140,
             background: "var(--surface)",
             color: "var(--text)",
             border: "1px solid var(--border)",
@@ -118,7 +120,7 @@ export default function LibraryFilters({
             fontSize: 13,
             padding: "5px 8px",
             cursor: "pointer",
-            maxWidth: 170,
+            maxWidth: 200, // "미게재(arXiv 직행) · 40" 닫힌 표시 무절단(07-19 리뷰)
           }}
         >
           <option value="">전체 출처</option>

@@ -15,6 +15,7 @@ import {
   venues,
 } from "@/db/schema";
 import { venueLabel } from "@/ingest/venues";
+import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants";
 import UploadForm from "../upload-form";
 import RetryButton from "../retry-button";
 import { PaperMetaLine } from "../ui";
@@ -64,7 +65,7 @@ export default async function LibraryPage({
   const venueShortOf = new Map(venueRows.map((v) => [v.id, v.shortName]));
   // ?venue= 필터(§9 소비자 — 출처 이동 카드 범례 딥링크): slug 또는 "none"(미게재).
   const venueParam = (venueRaw ?? "").trim() || null;
-  const venueFilterRow = venueParam && venueParam !== "none" ? venueRows.find((v) => v.slug === venueParam) ?? null : null;
+  const venueFilterRow = venueParam && venueParam !== NONE_SLUG ? venueRows.find((v) => v.slug === venueParam) ?? null : null;
   // 목록엔 1저자 + 인원수만 필요 — 전체 저자 로드는 대작(Gemini 1,343명)에서 렌더가 폭주한다
   const firstAuthors = await db
     .select({ paperId: paperAuthors.paperId, name: authors.name, affiliation: paperAuthors.affiliation })
@@ -117,26 +118,26 @@ export default async function LibraryPage({
 
   // 출처 셀렉트 옵션(07-18 사용자: 필터는 서재 안에서 직접) — 편수 있는 정본만 + 미게재.
   //   /venues와 같은 규칙(편수순·미게재는 나란한 옵션·키 "none").
-  const venueCount = new Map<string, number>(); // key = venueId 또는 "none"
+  const venueCount = new Map<string, number>(); // key = venueId 또는 NONE_SLUG(미게재)
   for (const p of rows) {
-    const k = p.venueId ?? "none";
+    const k = p.venueId ?? NONE_SLUG;
     venueCount.set(k, (venueCount.get(k) ?? 0) + 1);
   }
+  const noneSelectable = (venueCount.get(NONE_SLUG) ?? 0) > 0; // 미게재 0편이면 필터도 미적용(셀렉트 표시와 합치)
   const venueOptions: VenueOption[] = [
     ...venueRows
       .filter((v) => (venueCount.get(v.id) ?? 0) > 0)
       .map((v) => ({ slug: v.slug, shortName: v.shortName, n: venueCount.get(v.id)! })),
-    ...((venueCount.get("none") ?? 0) > 0
-      ? [{ slug: "none", shortName: "미게재(arXiv 직행)", n: venueCount.get("none")! }]
-      : []),
+    ...(noneSelectable ? [{ slug: NONE_SLUG, shortName: UNPUBLISHED, n: venueCount.get(NONE_SLUG)! }] : []),
   ].sort((a, b) => b.n - a.n || a.shortName.localeCompare(b.shortName));
 
   // 검색 q도 제목·1저자명 매칭을 firstOf 맵 재사용으로 TS에서 처리(별도 조인 불필요 — 스펙 §3.7).
   const needle = q.toLowerCase();
   const filtered = rows.filter((p) => {
     if (area && myAreaOf(p.id).slug !== area) return false;
-    // venue 필터: "none"=미게재(venueId null), slug=해당 정본만. 미지 slug는 무필터(안내는 칩이 담당).
-    if (venueParam === "none" && p.venueId != null) return false;
+    // venue 필터: NONE_SLUG=미게재(venueId null), slug=해당 정본만. 미지 slug·미게재 0편은
+    // 무필터(셀렉트도 "전체 출처" 표시 — 합치, 07-19 리뷰).
+    if (venueParam === NONE_SLUG && noneSelectable && p.venueId != null) return false;
     if (venueFilterRow && p.venueId !== venueFilterRow.id) return false;
     if (needle) {
       const title = (p.title ?? "").toLowerCase();
@@ -164,7 +165,8 @@ export default async function LibraryPage({
           flexWrap: "wrap",
         }}
       >
-        <Link href="/graph">지도 →</Link>
+        {/* 출처 필터 활성 시 지도에 그대로 운반(07-19 리뷰 — 키·의미가 동일한 ?venue=) */}
+        <Link href={venueParam ? `/graph?venue=${encodeURIComponent(venueParam)}` : "/graph"}>지도 →</Link>
         <Link href="/authors" style={{ marginLeft: 12 }}>저자 →</Link>
         <Link href="/gaps" style={{ marginLeft: 12 }}>빈틈 →</Link>
         <Link href="/reconcile" style={{ marginLeft: 12 }}>

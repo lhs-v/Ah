@@ -4,9 +4,9 @@
 import { sql, eq, inArray, and } from "drizzle-orm";
 import { papers, venues, citations } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { UNPUBLISHED } from "./venue-shift";
+import { NONE_SLUG, UNPUBLISHED } from "./venue-constants";
 
-export const NONE_SLUG = "none"; // 미게재 행의 딥링크 키(library·graph와 공유하는 예약어)
+export { NONE_SLUG }; // 정의는 venue-constants(클라 안전 단일 원천) — 기존 소비처 호환 재수출.
 
 export type VenueLensVenue = {
   slug: string;

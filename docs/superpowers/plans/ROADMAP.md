@@ -112,6 +112,10 @@
   출처 셀렉트(편수순·미게재 나란히·미지 slug 가드) — /venues 딥링크 전용 구조 해소.
   **같은 피드백에서 방향 확인: "venue 지도"의 본뜻은 디밍 필터가 아니라 출처 기반 배치·연결의
   새 지도 모드(행위자도 저자 연결로 개편 희망) — 스펙 논의부터(아래 결정 대기 4).**
+- **07-19 선회 잔재 감사 + 3관점 리뷰 반영**: 고아 코드 0 확인(잔재는 상태 모델에) —
+  지도 셀렉트 URL 동기화(?h= 문법)·mapStatus active 기준 통일·venueMatch 공유 술어·
+  venue-constants 단일 원천(+ingest "none" slug 가드)·미게재 0편 합치·서재→지도 필터 운반·
+  모바일 3건(flexWrap·/venues ellipsis·color-scheme dark)·홈 카드 링크 문법. 스펙 §9 이력 참조.
 - **테스트 756 · tsc 클린.**
 - **SSR 6경로 200 확인(07-15)**: /·/library·/graph·/inbox·/tasks·/concepts 전량 OK.
 - **needsLlm 잔여: 55건** (주간 20씩 소진, 07-18 실측 — §8 v2 재산정으로 축소 예상).

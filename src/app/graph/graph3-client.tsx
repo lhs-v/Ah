@@ -15,6 +15,7 @@ import {
   R_CORE, R_MAX, GAMMA, type Jitter, type SectorSpan,
 } from "@/graph/singularity";
 import { nodeRadiusByCitations } from "@/graph/force-config";
+import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants"; // 클라 안전 상수(§9 — DB 계층 무의존)
 import { loadProgress } from "@/viewer/reading-store";
 import { LineageCard } from "./lineage-card";
 
@@ -616,36 +617,52 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   // §9 출처 스포트라이트(07-18): ?venue=<slug|none> — 매치 논문만 선명, 나머지 감쇠. 전 모드 공통
   //   (venue는 공간 군집이 아닌 산재 속성 — 섹터·centerAt 없음, Area 격리와 별개 축으로 합성).
   const [venueSpotlight, setVenueSpotlight] = useState<string | null>(null);
-  const venueSeededRef = useRef(false); // 마운트 1회 시딩(?mode= 패턴) — 이후 셀렉트 해제를 URL이 되살리지 않게
-  useEffect(() => {
-    if (venueSeededRef.current) return;
-    venueSeededRef.current = true;
-    const v = new URLSearchParams(window.location.search).get("venue");
-    // 미지 slug 가드 — 전 노드 디밍(전부 비매칭) 방지. graph는 서버 prop이라 마운트 시점에 확정.
-    if (v && (v === "none" || graph.nodes.some((n) => n.venueSlug === v))) setVenueSpotlight(v);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  // id→venueSlug(논문만 — 개념·스텁은 부재로 구분). "none" 매치 술어가 has/get 쌍으로 소비.
+  // id→venueSlug(렌더되는 active 논문만 — 개념·스텁·shelved·pending은 부재로 구분, 렌더 기준과 동일).
+  //   NONE_SLUG 매치 술어가 has/get 쌍으로 소비.
   const venueOf = useMemo(() => {
     const m = new Map<string, string | null>();
-    for (const n of graph.nodes) if (n.kind === "paper") m.set(n.id, n.venueSlug);
+    for (const n of graph.nodes) if (n.kind === "paper" && n.mapStatus === "active") m.set(n.id, n.venueSlug);
     return m;
   }, [graph]);
-  // 출처 셀렉트 옵션(07-18 사용자: 필터는 지도 안에서 직접) — 지도에 실제 있는 출처만·편수순.
-  //   노드가 venueShort를 이미 실어 추가 API 불요. 미게재는 나란한 옵션(키 "none" — /venues·서재와 공유).
+  // 출처 셀렉트 옵션(07-18 사용자: 필터는 지도 안에서 직접) — 지도에 실제 보이는(active) 출처만·편수순
+  //   (07-19 리뷰: 전량 집계는 shelved 편수 부풀림·전량 shelved 출처 선택 시 전 노드 디밍).
+  //   노드가 venueShort를 이미 실어 추가 API 불요. 미게재는 나란한 옵션(NONE_SLUG — /venues·서재와 공유).
   const venueOptions = useMemo(() => {
     const cnt = new Map<string, { short: string; n: number }>();
     let noneN = 0;
     for (const n of graph.nodes) {
-      if (n.kind !== "paper") continue;
+      if (n.kind !== "paper" || n.mapStatus !== "active") continue;
       if (n.venueSlug == null) { noneN++; continue; }
       const e = cnt.get(n.venueSlug) ?? { short: n.venueShort ?? n.venueSlug, n: 0 };
       e.n++;
       cnt.set(n.venueSlug, e);
     }
     const arr = [...cnt.entries()].map(([slug, e]) => ({ slug, short: e.short, n: e.n }));
-    if (noneN > 0) arr.push({ slug: "none", short: "미게재(arXiv 직행)", n: noneN });
+    if (noneN > 0) arr.push({ slug: NONE_SLUG, short: UNPUBLISHED, n: noneN });
     return arr.sort((a, b) => b.n - a.n || a.short.localeCompare(b.short));
   }, [graph]);
+  const venueSeededRef = useRef(false); // 마운트 1회 시딩(?h= 패턴) — 아래 동기화 effect와의 경쟁 방지 가드 겸용
+  useEffect(() => {
+    if (venueSeededRef.current) return;
+    venueSeededRef.current = true;
+    const v = new URLSearchParams(window.location.search).get("venue");
+    // 옵션 존재 가드 — 미지 slug·전량 shelved 출처·미게재 0편의 "none"까지 한 술어로 차단
+    //   (통과 실패 = 전 노드 디밍이므로 옵션에 있는 값만 시딩).
+    if (v && venueOptions.some((o) => o.slug === v)) setVenueSpotlight(v);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // ?venue= URL 동기화(?h= 문법·07-19 리뷰): 셀렉트 변경을 URL에 반영 — 새로고침·공유가 실제 상태를
+  //   복원(seed-only는 칩 시대 잔재 — 해제·변경이 URL에 안 남아 ?h= 갱신이 스테일 venue를 고착시켰다).
+  useEffect(() => {
+    if (!venueSeededRef.current) return; // 시딩 전 스킵 — 초기 effect가 URL을 지우는 경쟁 방지
+    const url = new URL(window.location.href);
+    if (venueSpotlight == null) url.searchParams.delete("venue");
+    else url.searchParams.set("venue", venueSpotlight);
+    window.history.replaceState(null, "", url.toString());
+  }, [venueSpotlight]);
+  // 출처 매치 술어 — nodeDim·검색 카운트·Enter가 공유(07-19 리뷰: 합성 어긋남 방지 단일 지점).
+  const venueMatch = (id: string) =>
+    venueSpotlight === null ||
+    (venueSpotlight === NONE_SLUG ? venueOf.has(id) && venueOf.get(id) == null : venueOf.get(id) === venueSpotlight);
   // 카드 호버 스포트라이트(07-17): 카드 관계 목록 행 호버 → 지도의 그 노드·(자기↔그 노드) 간선 강조.
   //   ref만 갱신 — 점화 중(카드 열림·비reduced)엔 autoPauseRedraw=false라 매 프레임 반영, setState 불필요.
   const cardHoverRef = useRef<string | null>(null);
@@ -1251,13 +1268,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   const nodeDim = (id: string) => {
     if (fire) return false; // 점화 중엔 도구·Area 격리 무시(점화 디밍 우선)
     if (toolVisible !== null && !toolVisible.has(id)) return true;
-    // §9 출처 스포트라이트: 매치 논문만 선명 — "none"은 라벨 없는 논문(개념·스텁은 논문이 아니라 감쇠).
-    if (venueSpotlight !== null) {
-      const match = venueSpotlight === "none"
-        ? venueOf.has(id) && venueOf.get(id) == null
-        : venueOf.get(id) === venueSpotlight;
-      if (!match) return true;
-    }
+    // §9 출처 필터: 매치 논문만 선명 — NONE_SLUG는 라벨 없는 논문(개념·스텁은 venueOf 부재로 감쇠).
+    if (!venueMatch(id)) return true;
     if (mode === "geneology" && areaIsolate !== null && layout.pos.get(id)?.area !== areaIsolate) return true; // Area 격리(§1.5, 계보 전용)
     return false;
   };
@@ -1270,7 +1282,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   //   좌표 미확정(비계보 전이 등)일 수 있으나 계보 모드 배치는 마운트 시 즉시 확정(x/y 존재) — 안전.
   const centerFirstMatch = () => {
     if (!searchMatch) return;
-    const first = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((n) => searchMatch.has(n.id));
+    // 출처 필터 합성(07-19 리뷰): 디밍된 노드로 센터링·점화하지 않게 venueMatch 통과 매치만 대상.
+    const first = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((n) => searchMatch.has(n.id) && venueMatch(n.id));
     if (!first) return;
     if (first.kind === "paper") setSelected(first); // 점화(스텁·개념은 카드 없음 — centerAt만)
     if (first.x != null && first.y != null) { fgRef.current?.centerAt(first.x, first.y, 800); fgRef.current?.zoom(1.6, 800); }
@@ -1318,7 +1331,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         dockHoverRef.current = null; (e.currentTarget as HTMLElement).style.cursor = ""; // 도크 티커·커서 잔상 방지
       }}
     >
-      {/* 컨트롤 창(§6 통합 정비) — 위→아래 그룹: 모드 → 검색 → Area 칩 → 시간(지평선·리플레이) → 표시(내 흔적·계보만).
+      {/* 컨트롤 창(§6 통합 정비) — 위→아래 그룹: 모드 → 검색 → 출처 → Area 칩 → 시간(지평선·리플레이) → 표시(내 흔적·계보만).
           그룹 사이 1px 구분선. 기존 패널 다크 토큰·btn 문법만(새 색·새 버튼 금지). 터치 타깃 40px+(스펙 §10). */}
       <div
         style={{
@@ -1357,32 +1370,34 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         />
         {searchMatch && (
           <div style={{ marginTop: 3, fontSize: 11, color: "var(--muted)" }}>
-            {searchMatch.size}편 · Enter로 첫 매치 이동
+            {/* 출처 필터 활성 시 실제 선명 개수와 어긋나지 않게 교집합 표기(07-19 리뷰 — Enter 대상과 동일). */}
+            {[...searchMatch].filter(venueMatch).length}편 · Enter로 첫 매치 이동
           </div>
         )}
 
+        <div style={groupDivider} />
+
         {/* [2.5] 출처 필터(§9, 07-18 사용자: 지도 안에서 직접): 매치 논문만 선명·비매칭 감쇠 —
-            전 모드 공통, /venues·?venue= 딥링크와 같은 상태("전체"=해제). */}
-        <div style={{ marginTop: 6 }}>
-          <select
-            value={venueSpotlight ?? ""}
-            onChange={(e) => { markPointer(); setVenueSpotlight(e.target.value || null); }}
-            style={{
-              width: "100%", boxSizing: "border-box", padding: "6px 8px", borderRadius: 6, fontSize: 12,
-              minHeight: 32, cursor: "pointer",
-              border: `1px solid ${venueSpotlight ? "var(--accent-teal)" : "var(--border)"}`,
-              background: venueSpotlight ? "#1e2a52" : "var(--surface)",
-              color: venueSpotlight ? "var(--accent-teal)" : "#cbd2ea",
-            }}
-          >
-            <option value="">출처: 전체</option>
-            {venueOptions.map((o) => (
-              <option key={o.slug} value={o.slug}>
-                {o.short} · {o.n}
-              </option>
-            ))}
-          </select>
-        </div>
+            전 모드 공통(검색의 하위가 아닌 독립 디밍 축 — 구분선 분리, 07-19 리뷰),
+            /venues·?venue= 딥링크와 같은 상태("전체"=해제·URL 동기화). */}
+        <select
+          value={venueSpotlight ?? ""}
+          onChange={(e) => { markPointer(); setVenueSpotlight(e.target.value || null); }}
+          style={{
+            width: "100%", boxSizing: "border-box", padding: "6px 8px", borderRadius: 6, fontSize: 12,
+            minHeight: 32, cursor: "pointer",
+            border: `1px solid ${venueSpotlight ? "var(--accent-teal)" : "var(--border)"}`,
+            background: venueSpotlight ? "#1e2a52" : "var(--surface)",
+            color: venueSpotlight ? "var(--accent-teal)" : "#cbd2ea",
+          }}
+        >
+          <option value="">출처: 전체</option>
+          {venueOptions.map((o) => (
+            <option key={o.slug} value={o.slug}>
+              {o.short} · {o.n}
+            </option>
+          ))}
+        </select>
 
         <div style={groupDivider} />
 

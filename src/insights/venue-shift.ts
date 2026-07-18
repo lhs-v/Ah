@@ -4,8 +4,9 @@
 import { desc, eq, sql } from "drizzle-orm";
 import { papers, venues, citations } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { UNPUBLISHED } from "./venue-constants";
 
-export const UNPUBLISHED = "미게재(arXiv 직행)";
+export { UNPUBLISHED }; // 정의는 venue-constants(클라 안전 단일 원천) — 기존 소비처 호환 재수출.
 const TOP_VENUES = 4; // 연도 스택 버킷: 상위 학회 4 + 미게재 + 기타
 const RECENT_MONTHS = 24;
 

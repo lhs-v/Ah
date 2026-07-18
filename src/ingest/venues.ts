@@ -7,6 +7,7 @@ import { papers, venues } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { S2PublicationVenue } from "./semantic-scholar";
 import { emitPaperEvent, paperOlderThan, NEWS_MIN_PAPER_AGE_DAYS } from "@/events/paper-events";
+import { NONE_SLUG } from "@/insights/venue-constants";
 
 export type VenueKind = "conference" | "journal" | "workshop" | "other";
 export type VenueSource = "seed" | "s2" | "conferences" | "user";
@@ -84,7 +85,8 @@ export async function upsertVenueFromS2(db: Db, pv: S2PublicationVenue): Promise
   const shortName = pickShortName(pv.name, pv.alternateNames);
   const slug = venueSlug(shortName);
   // 빈 slug(비영숫자뿐인 약칭) 차단(07-18 리뷰) — 서로 다른 학회가 '' 한 행으로 오병합되는 오염 경로.
-  if (!slug || slug.startsWith("arxiv")) return null;
+  // NONE_SLUG 차단(07-19 리뷰) — "None"류 약칭이 미게재 예약 키와 충돌하면 렌즈·필터가 오병합된다.
+  if (!slug || slug === NONE_SLUG || slug.startsWith("arxiv")) return null;
   return upsertVenue(db, {
     slug,
     shortName,
@@ -173,7 +175,7 @@ export async function assignVenueByUser(db: Db, input: UserVenueInput): Promise<
   if (!venueId && input.create?.shortName?.trim()) {
     const shortName = input.create.shortName.trim();
     const slug = venueSlug(shortName);
-    if (!slug) return false; // 비영숫자뿐인 약칭 — 빈 slug 오병합 차단(07-18 리뷰)
+    if (!slug || slug === NONE_SLUG) return false; // 빈 slug·미게재 예약 키 오병합 차단(07-18·19 리뷰)
     venueId = await upsertVenue(db, {
       slug,
       shortName,

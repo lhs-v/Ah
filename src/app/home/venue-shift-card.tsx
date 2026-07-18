@@ -2,7 +2,8 @@
 // 동등 비교: 미게재(arXiv 직행)도 학회와 나란한 한 범주(이항 대비 금지 — 사용자 07-18).
 // 연도별 수평 스택 바(차트 라이브러리 없이 flex) + 헤드라인 + 하중 공급원 줄(§9 중요도).
 import Link from "next/link";
-import { UNPUBLISHED, type VenueShift } from "@/insights/venue-shift";
+import { type VenueShift } from "@/insights/venue-shift";
+import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants";
 
 const PALETTE = ["#5b8def", "#9a6ee8", "#4aa88f", "#d0842f"]; // 상위 학회 4
 const COLOR_UNPUB = "#8a8f98"; // 미게재 — 중립 회색(경시도 강조도 아님)
@@ -22,10 +23,7 @@ export default function VenueShiftCard({ data, slugOf }: { data: VenueShift; slu
   if (years.length === 0) return null;
   return (
     <section style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.9rem 1rem" }}>
-      <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 4, display: "flex", alignItems: "baseline" }}>
-        출처 이동 — 내 서재 기준(연도별 n)
-        <Link href="/venues" style={{ marginLeft: "auto", color: "var(--link)", textDecoration: "none" }}>전체 출처 →</Link>
-      </div>
+      <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 4 }}>출처 이동 — 내 서재 기준(연도별 n)</div>
       <div style={{ fontSize: 13, color: "var(--text)", marginBottom: 10 }}>{data.headline}</div>
       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
         {years.map((y) => (
@@ -47,7 +45,7 @@ export default function VenueShiftCard({ data, slugOf }: { data: VenueShift; slu
       {/* 범례 — 클릭 시 서재 venue 필터 */}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 10 }}>
         {data.bucketLabels.map((l) => {
-          const slug = l === UNPUBLISHED ? "none" : slugOf[l];
+          const slug = l === UNPUBLISHED ? NONE_SLUG : slugOf[l];
           const chip = (
             <span style={{ fontSize: 11, color: "var(--muted)", display: "inline-flex", alignItems: "center", gap: 4 }}>
               <span style={{ width: 8, height: 8, borderRadius: 2, background: colorOf(l, data.bucketLabels) }} />
@@ -68,6 +66,10 @@ export default function VenueShiftCard({ data, slugOf }: { data: VenueShift; slu
           하중 공급원: {data.loadShares.map((s) => `${s.label} ${s.pct}%`).join(" · ")}
         </div>
       )}
+      {/* "전체 X →"는 카드 하단·12px·밑줄 기본값 — 홈 카드 공통 문법(secondary-row와 동형, 07-19 리뷰). */}
+      <div style={{ marginTop: 8 }}>
+        <Link href="/venues" style={{ fontSize: 12, color: "var(--link)" }}>전체 출처 →</Link>
+      </div>
     </section>
   );
 }

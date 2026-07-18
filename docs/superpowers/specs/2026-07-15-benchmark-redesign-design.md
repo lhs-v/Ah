@@ -449,6 +449,14 @@ arXiv journal-ref는 저자 수기라 불채용.
 - **경계(같은 피드백에서 방향 확정)**: 여기까지는 "필터·목록"이다. 사용자가 §9 초기에 말한
   "venue 지도"의 본뜻은 **출처 기반 배치·연결의 새 지도 모드**(행위자 모드도 기관 묶음이
   아니라 저자 기반 연결로 개편 희망)로 확인 — 별도 스펙 논의부터(ROADMAP 결정 대기 4).
+- **07-19 3관점 리뷰 반영**: ① 지도 셀렉트 URL 동기화(?h= replaceState 문법 — seed-only는
+  칩 시대 잔재, 해제·변경이 새로고침에 뒤집히고 ?h= 갱신이 스테일 venue를 고착) ② 지도
+  집계·시딩 기준을 렌더와 동일한 mapStatus active로(전량 shelved 출처 = 전 노드 디밍 구멍)
+  ③ venueMatch 단일 술어 — nodeDim·검색 카운트·Enter 공유(교집합 어긋남 방지) ④ 예약 키
+  가드 — venue-constants(NONE_SLUG·UNPUBLISHED 클라 안전 단일 원천·리터럴 7곳 정리),
+  ingest가 "none" slug 생성 차단(S2·user 채널) ⑤ 미게재 0편 엣지 — 옵션·필터·시딩 합치
+  ⑥ 서재 "지도 →"가 활성 ?venue= 운반 ⑦ 모바일 — 필터 바 flexWrap·/venues 열 축소+ellipsis·
+  globals color-scheme dark(네이티브 셀렉트 화살표 비가시) ⑧ 홈 카드 링크 하단 문법 정렬.
 
 ## §10 운영 가시성·자동화 (07-18 사용자 확정)
 

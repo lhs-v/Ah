@@ -34,8 +34,8 @@ export default async function VenuesPage() {
             <span style={{ flex: "1 1 auto", minWidth: 0 }}>약칭 · 비고</span>
             <span style={{ flex: "0 0 44px" }}>유형</span>
             <span style={{ flex: "0 0 48px", textAlign: "right" }}>편수</span>
-            <span style={{ flex: "0 0 76px", textAlign: "right" }} title="내 하중(load) 간선의 피인용측이 이 출처인 비율 — 편수 아님">하중 공급</span>
-            <span style={{ flex: "0 0 96px", textAlign: "right" }}>보기</span>
+            <span style={{ flex: "0 0 56px", textAlign: "right" }} title="내 하중(load) 간선의 피인용측이 이 출처인 비율 — 편수 아님">하중 공급</span>
+            <span style={{ flex: "0 0 72px", textAlign: "right" }}>보기</span>
           </div>
           {rows.map((r) => (
             <div
@@ -43,8 +43,10 @@ export default async function VenuesPage() {
               style={{ display: "flex", alignItems: "baseline", gap: 10, padding: "0.5rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}
             >
               <span style={{ flex: "1 1 auto", minWidth: 0, display: "flex", alignItems: "baseline", gap: 8, overflow: "hidden" }}>
+                {/* ellipsis 4종(07-19 리뷰): 375px에서 flex min-width:auto가 축소를 막아 글자 중간이
+                    하드 클립되던 것 — /tasks 대표작 span과 동일 문법. */}
                 <span
-                  style={{ fontSize: 14, fontWeight: 500, color: "var(--text)", whiteSpace: "nowrap" }}
+                  style={{ fontSize: 14, fontWeight: 500, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}
                   title={r.fullName ?? undefined}
                 >
                   {r.shortName}
@@ -59,10 +61,10 @@ export default async function VenuesPage() {
                 {r.kind ? KIND_LABEL[r.kind] : "—"}
               </span>
               <span style={{ flex: "0 0 48px", fontSize: 13, color: "var(--text)", textAlign: "right" }}>{r.paperCount}편</span>
-              <span style={{ flex: "0 0 76px", fontSize: 13, textAlign: "right", color: r.loadPct > 0 ? "var(--text)" : "var(--muted)" }}>
+              <span style={{ flex: "0 0 56px", fontSize: 13, textAlign: "right", color: r.loadPct > 0 ? "var(--text)" : "var(--muted)" }}>
                 {r.loadPct}%
               </span>
-              <span style={{ flex: "0 0 96px", fontSize: 12, textAlign: "right", whiteSpace: "nowrap" }}>
+              <span style={{ flex: "0 0 72px", fontSize: 12, textAlign: "right", whiteSpace: "nowrap" }}>
                 <Link href={`/library?venue=${encodeURIComponent(r.slug)}`} style={{ color: "var(--link)" }}>서재</Link>
                 {" · "}
                 <Link href={`/graph?venue=${encodeURIComponent(r.slug)}`} style={{ color: "var(--link)" }}>지도</Link>
