@@ -136,7 +136,9 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
       found.push({
         citing: citing.id, cited: key.id,
         origin: local.hit && s2 ? "both" : local.hit ? "local" : "s2",
-        certainty: local.hit ? local.certainty : "certain", // S2 매칭은 ID 기반 — certain
+        // 07-18 그룹 7(b): 로컬 퍼지라도 S2가 같은 쌍을 ID로 독립 해소했으면 신원은 교차 확인됨 —
+        // certain 승격(사람 큐 불필요). S2-only는 원래 ID 기반 certain.
+        certainty: local.hit ? (local.certainty === "probable" && s2 ? "certain" : local.certainty) : "certain",
         matchKey: local.hit ? local.key : "s2",
         mentions,
         excerpt,

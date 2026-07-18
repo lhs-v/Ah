@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { parseReconcileDecision } from "@/app/api/reconcile/validate";
 import { decideCitation } from "@/app/api/reconcile/decide";
 import { createTestDb } from "../helpers/db";
-import { papers, citations, edges } from "@/db/schema";
+import { papers, citations } from "@/db/schema";
+import { loadGraph2 } from "@/graph/query2";
 import { eq, and } from "drizzle-orm";
 
 describe("parseReconcileDecision — 결정 2형(07-18)", () => {
@@ -70,7 +71,7 @@ describe("decideCitation 성격형(tier) — 연결 유지·티어만 확정(07-
 });
 
 describe("decideCitation 통합 (PGlite)", () => {
-  it("approve=true → status=approved, decidedAt not null, edges에 citation 행 생성", async () => {
+  it("approve=true → status=approved, decidedAt not null, 지도에 즉시 반영(citations 직읽기)", async () => {
     const db = await createTestDb();
     const { citing, cited } = await seedPendingCitation(db);
 
@@ -85,13 +86,10 @@ describe("decideCitation 통합 (PGlite)", () => {
     expect(row.status).toBe("approved");
     expect(row.decidedAt).not.toBeNull();
 
-    // (b) edges에 citation 행 생성 — orderedPair 정렬 기준
-    const [src, dst] = [citing.id, cited.id].sort();
-    const edgeRows = await db
-      .select()
-      .from(edges)
-      .where(and(eq(edges.srcId, src), eq(edges.dstId, dst)));
-    expect(edgeRows.some((e) => e.type === "citation")).toBe(true);
+    // (b) 07-18 단일 원천화 — 캐시 재파생 없이 지도 로드가 곧바로 cites 링크를 본다
+    const g = await loadGraph2(db);
+    const link = g.links.find((l) => l.type === "cites");
+    expect(link).toMatchObject({ source: citing.id, target: cited.id, directed: true });
   });
 
   it("approve=true 후 pending 목록에서 소멸", async () => {
@@ -115,7 +113,7 @@ describe("decideCitation 통합 (PGlite)", () => {
     expect(second).toBe("not_pending");
   });
 
-  it("approve=false → status=rejected, edges에 citation 미생성", async () => {
+  it("approve=false → status=rejected, 지도에서 즉시 소멸(citations 직읽기)", async () => {
     const db = await createTestDb();
     const { citing, cited } = await seedPendingCitation(db);
 
@@ -129,12 +127,8 @@ describe("decideCitation 통합 (PGlite)", () => {
       .where(and(eq(citations.citingId, citing.id), eq(citations.citedId, cited.id)));
     expect(row.status).toBe("rejected");
 
-    // edges에 citation 행 미생성
-    const [src, dst] = [citing.id, cited.id].sort();
-    const edgeRows = await db
-      .select()
-      .from(edges)
-      .where(and(eq(edges.srcId, src), eq(edges.dstId, dst)));
-    expect(edgeRows.some((e) => e.type === "citation")).toBe(false);
+    // rejected는 auto/approved 필터 밖 — 지도 로드에 cites 링크 없음
+    const g = await loadGraph2(db);
+    expect(g.links.filter((l) => l.type === "cites")).toHaveLength(0);
   });
 });

@@ -3,7 +3,6 @@
  * 확정(연결은 유지 — B 섹션의 질문은 연결 여부가 아니라 성격이다). */
 import { and, eq } from "drizzle-orm";
 import { citations } from "@/db/schema";
-import { rebuildEdgesForPaper } from "@/graph/edges";
 import type { Db } from "@/db/client";
 import type { ReconcileDecisionValue } from "./validate";
 
@@ -29,7 +28,7 @@ export async function decideCitation(
       .where(wherePending)
       .returning();
     if (!updated) return "not_pending";
-    await rebuildEdgesForPaper(db, citingId); // 티어 변화 즉시 지도 반영(잉크는 load만)
+    // 지도 반영은 즉시·자동(07-18 단일 원천화 — query2가 citations를 직접 읽는다. 캐시 재파생 불요).
     return "approved";
   }
   const [updated] = await db
@@ -38,7 +37,7 @@ export async function decideCitation(
     .where(wherePending)
     .returning();
   if (!updated) return "not_pending";
-  await rebuildEdgesForPaper(db, citingId); // 승인 즉시 지도 반영 (거절도 엣지 제거 반영)
+  // 지도 반영은 즉시·자동(07-18 단일 원천화) — 거절의 간선 소멸도 citations 직읽기가 그대로 반영.
   // 결과 status를 그대로 올려 라우트가 구 응답 계약({ ok, status })을 유지한다(리뷰 Important).
   return updated.status as "approved" | "rejected";
 }

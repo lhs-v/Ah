@@ -11,15 +11,15 @@ describe("backfillMissingReferences (일회성·idempotent — 잡 큐 밖: 위�
     const [tr] = await db.insert(papers).values({ title: "Transformer", arxivId: "1706.03762" }).returning();
     const fetchRefs = vi.fn(async () => [{ citedS2Id: null, citedArxivId: "1706.03762", intent: "methodology", intents: ["methodology"], isInfluential: false,
       citedTitle: null, citedYear: null, citedAuthors: [], citedCitationCount: null, citedOpenAccessPdfUrl: null, citedDoi: null }]);
-    // citations(1급 진실)를 미리 시드해야 rebuildEdgesForPaper가 엣지를 생성한다 (§2.7)
     await db.insert(citations).values({
       citingId: gpt3.id, citedId: tr.id, tier: "load", grade: 3, origin: "local", status: "auto", signals: {},
     });
     const n = await backfillMissingReferences(db, fetchRefs);
     expect(n).toBe(1); // gpt3만 (tr은 s2Id 없음)
     expect(await db.select().from(paperReferences).where(eq(paperReferences.paperId, gpt3.id))).toHaveLength(1);
-    const edgeRows = await db.select().from(edges).where(eq(edges.type, "citation"));
-    expect(edgeRows).toHaveLength(1); // 백필이 rebuildEdgesForPaper를 트리거 → citations에서 엣지 재계산
+    // 07-18 단일 원천화: citation 캐시는 더 이상 파생되지 않는다(지도는 citations 직읽기) —
+    // 백필의 rebuildEdgesForPaper는 semantic·wiki 전용으로 무해하게 동작
+    expect(await db.select().from(edges).where(eq(edges.type, "citation"))).toHaveLength(0);
     expect(await db.select().from(ingestJobs)).toHaveLength(0); // 잡 큐 무접촉 — 위키 재생성 없음
   });
 

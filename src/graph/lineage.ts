@@ -1,5 +1,5 @@
-import { eq, or, and, desc } from "drizzle-orm";
-import { papers, edges, paperReferences, edgeInsights, wikiPages, citations } from "@/db/schema";
+import { eq, or, and, desc, inArray } from "drizzle-orm";
+import { papers, paperReferences, edgeInsights, wikiPages, citations } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { monthValue } from "./query2";
 import { ensureCrossFor } from "@/insights/cross-attention";
@@ -62,7 +62,20 @@ export async function loadLineage(db: Db, paperId: string): Promise<Lineage> {
   const [self] = await db.select().from(papers).where(eq(papers.id, paperId));
   if (!self) return { ancestors: [], descendants: [], wikiSlug: null, selfDate: null, crossCount: 0 };
 
-  const edgeRows = await db.select().from(edges).where(or(eq(edges.srcId, paperId), eq(edges.dstId, paperId)));
+  // 07-18 단일 원천화: 직계 이웃은 1급 진실 citations 직접(edges citation 캐시 폐지).
+  // directCitationNeighbors 계약(EdgeLike·t 비교 방향 판정)은 유지 — citations엔 동월 쌍이
+  // 없어(§2.1 시간 게이트) 결과 동일.
+  const edgeRows = (
+    await db
+      .select({ citingId: citations.citingId, citedId: citations.citedId })
+      .from(citations)
+      .where(
+        and(
+          or(eq(citations.citingId, paperId), eq(citations.citedId, paperId)),
+          inArray(citations.status, ["auto", "approved"]),
+        ),
+      )
+  ).map((r) => ({ srcId: r.citingId, dstId: r.citedId, type: "citation" as const }));
   const allPapers = await db
     .select({ id: papers.id, title: papers.title, s2Id: papers.s2Id, arxivId: papers.arxivId, pub: papers.publicationDate })
     .from(papers);

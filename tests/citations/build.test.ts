@@ -411,9 +411,9 @@ describe("라운드트립 — build→rebuildAllEdges→loadGraph2 관통 (인�
     expect(report.auto).toBe(2); // 두 arXiv 쌍 모두 certain → auto
 
     const edgesRebuilt = await rebuildAllEdges(db);
-    expect(edgesRebuilt).toBe(3);
-    // citation 엣지가 실제로 파생됐는지 (rebuildAllEdges 관통 확인)
-    expect((await db.select().from(edges).where(eq(edges.type, "citation"))).length).toBe(2);
+    expect(edgesRebuilt).toBe(3); // 반환=처리 논문 수(semantic·wiki 재파생용으로 존속)
+    // 07-18 단일 원천화: citation 캐시는 더 이상 파생되지 않는다 — 지도는 citations 직읽기
+    expect((await db.select().from(edges).where(eq(edges.type, "citation"))).length).toBe(0);
 
     const graph = await loadGraph2(db);
     const cites = graph.links.filter((l) => l.type === "cites");

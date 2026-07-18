@@ -1,5 +1,5 @@
-import { eq, or, inArray, ne, and, desc } from "drizzle-orm";
-import { papers, citations, embeddings, edges, wikiLinks, wikiPages } from "@/db/schema";
+import { eq, or, ne, and, desc } from "drizzle-orm";
+import { papers, embeddings, edges, wikiLinks, wikiPages } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { cosineSimilarity } from "@/embeddings/model";
 import { slugify } from "@/wiki/slug";
@@ -12,25 +12,10 @@ export function orderedPair(x: string, y: string): [string, string] {
 const SEMANTIC_TOP_K = 5;
 const SEMANTIC_MIN_SCORE = 0.6; // 이 미만 유사도는 엣지로 만들지 않는다 (노이즈 컷)
 
-type EdgeRow = { srcId: string; dstId: string; type: "citation" | "semantic" | "wiki"; weight: number };
-
-async function citationEdges(db: Db, paperId: string): Promise<EdgeRow[]> {
-  // 1급 진실 citations(auto|approved)에서 파생 (§2.7). weight=grade(하중 신호 수, 최소 1) —
-  // 구 INTENT_WEIGHT(1~3)를 대체하되 스케일 호환(기존 렌더·테스트의 1~3 가정 유지).
-  const rows = await db
-    .select()
-    .from(citations)
-    .where(
-      and(
-        or(eq(citations.citingId, paperId), eq(citations.citedId, paperId)),
-        inArray(citations.status, ["auto", "approved"]),
-      ),
-    );
-  return rows.map((r) => {
-    const [src, dst] = orderedPair(r.citingId, r.citedId);
-    return { srcId: src, dstId: dst, type: "citation" as const, weight: Math.max(1, r.grade) };
-  });
-}
+// 07-18 단일 원천화: citation 파생 캐시 폐지 — 지도(query2)·계보(lineage)가 1급 진실 citations를
+// 직접 읽는다(§6.5 ④ "재계산 가능한 것은 저장하지 않는다"). edges는 semantic·wiki 전용.
+// 잔존 citation 행은 0024 마이그레이션이 정리, 스키마 enum 값은 무해하게 남김.
+type EdgeRow = { srcId: string; dstId: string; type: "semantic" | "wiki"; weight: number };
 
 async function semanticEdges(db: Db, paperId: string): Promise<EdgeRow[]> {
   const [self] = await db.select().from(embeddings).where(eq(embeddings.paperId, paperId));
@@ -89,15 +74,15 @@ export async function rebuildAllEdges(db: Db): Promise<number> {
   return ids.length;
 }
 
-/** 이 논문과 연결된 모든 엣지(3종)를 재계산해 전량 교체한다. idempotent. */
+/** 이 논문과 연결된 엣지(semantic·wiki)를 재계산해 전량 교체한다. idempotent.
+ * citation은 07-18 단일 원천화로 여기서 제외 — citations가 곧 지도 링크의 원천. */
 export async function rebuildEdgesForPaper(db: Db, paperId: string): Promise<void> {
   const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
   if (!paper) throw new Error(`paper ${paperId} not found`);
 
-  const citation = await citationEdges(db, paperId);
   const semantic = await semanticEdges(db, paperId);
   const wiki = await wikiCorefEdges(db, paperId);
-  const all: EdgeRow[] = [...citation, ...semantic, ...wiki];
+  const all: EdgeRow[] = [...semantic, ...wiki];
 
   // delete+insert를 트랜잭션으로 원자화 — 크래시 시 반쪽 상태 방지
   await db.transaction(async (tx) => {

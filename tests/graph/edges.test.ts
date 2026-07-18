@@ -12,8 +12,8 @@ describe("orderedPair", () => {
   });
 });
 
-describe("citationEdges (citations 1급 진실 기반 — §2.7)", () => {
-  it("auto citation이 엣지로 변환된다 (weight = grade, 최소 1)", async () => {
+describe("citation 캐시 폐지(07-18 단일 원천화) — rebuildEdgesForPaper는 citation 행을 만들지 않는다", () => {
+  it("auto citations가 있어도 edges에 citation 타입 0 (지도·계보는 citations 직읽기)", async () => {
     const db = await createTestDb();
     const [a] = await db.insert(papers).values({ title: "GPT-3", publicationDate: "2020-05" }).returning();
     const [b] = await db.insert(papers).values({ title: "Transformer", publicationDate: "2017-06" }).returning();
@@ -21,110 +21,17 @@ describe("citationEdges (citations 1급 진실 기반 — §2.7)", () => {
       citingId: a.id, citedId: b.id, tier: "load", grade: 2, origin: "local", status: "auto", signals: {},
     });
     await rebuildEdgesForPaper(db, a.id);
-    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
-    expect(rows).toHaveLength(1);
-    expect(rows[0].weight).toBe(2); // grade 2
-    const pair = [rows[0].srcId, rows[0].dstId].sort();
-    expect(pair).toEqual([a.id, b.id].sort());
+    expect(await db.select().from(edges).where(eq(edges.type, "citation"))).toHaveLength(0);
   });
 
-  it("approved citation도 엣지가 된다", async () => {
-    const db = await createTestDb();
-    const [a] = await db.insert(papers).values({ title: "BERT", publicationDate: "2018-10" }).returning();
-    const [b] = await db.insert(papers).values({ title: "Transformer", publicationDate: "2017-06" }).returning();
-    await db.insert(citations).values({
-      citingId: a.id, citedId: b.id, tier: "nominal", grade: 1, origin: "local", status: "approved", signals: {},
-    });
-    await rebuildEdgesForPaper(db, a.id);
-    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
-    expect(rows).toHaveLength(1);
-    expect(rows[0].weight).toBe(1); // grade 1
-  });
-
-  it("rejected citation은 엣지가 되지 않는다", async () => {
+  it("잔존 캐시 행은 전량 교체에서 함께 사라진다(0024 정리와 같은 방향으로 수렴)", async () => {
     const db = await createTestDb();
     const [a] = await db.insert(papers).values({ title: "A" }).returning();
     const [b] = await db.insert(papers).values({ title: "B" }).returning();
-    const [c] = await db.insert(papers).values({ title: "C" }).returning();
-    await db.insert(citations).values({
-      citingId: a.id, citedId: b.id, tier: "load", grade: 2, origin: "local", status: "auto", signals: {},
-    });
-    await db.insert(citations).values({
-      citingId: a.id, citedId: c.id, tier: "nominal", grade: 0, origin: "local", status: "rejected", signals: {},
-    });
-    await rebuildEdgesForPaper(db, a.id);
-    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
-    expect(rows).toHaveLength(1); // c는 제외
-    expect(rows[0].weight).toBe(2);
-  });
-
-  it("pending citation은 엣지가 되지 않는다", async () => {
-    const db = await createTestDb();
-    const [a] = await db.insert(papers).values({ title: "A" }).returning();
-    const [b] = await db.insert(papers).values({ title: "B" }).returning();
-    await db.insert(citations).values({
-      citingId: a.id, citedId: b.id, tier: "nominal", grade: 1, origin: "local", status: "pending", signals: {},
-    });
-    await rebuildEdgesForPaper(db, a.id);
-    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
-    expect(rows).toHaveLength(0);
-  });
-
-  it("grade 0은 weight 1로 클램프된다 (최소 1 보장)", async () => {
-    const db = await createTestDb();
-    const [a] = await db.insert(papers).values({ title: "A" }).returning();
-    const [b] = await db.insert(papers).values({ title: "B" }).returning();
-    await db.insert(citations).values({
-      citingId: a.id, citedId: b.id, tier: "nominal", grade: 0, origin: "local", status: "auto", signals: {},
-    });
-    await rebuildEdgesForPaper(db, a.id);
-    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
-    expect(rows).toHaveLength(1);
-    expect(rows[0].weight).toBe(1); // Math.max(1, 0) = 1
-  });
-
-  it("grade 3은 weight 3으로 승계된다", async () => {
-    const db = await createTestDb();
-    const [a] = await db.insert(papers).values({ title: "A" }).returning();
-    const [b] = await db.insert(papers).values({ title: "B" }).returning();
-    await db.insert(citations).values({
-      citingId: a.id, citedId: b.id, tier: "load", grade: 3, origin: "local", status: "auto", signals: {},
-    });
-    await rebuildEdgesForPaper(db, a.id);
-    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
-    expect(rows).toHaveLength(1);
-    expect(rows[0].weight).toBe(3);
-  });
-
-  it("인바운드 citation(cited=나)도 엣지가 된다 — 무방향 정규화 유지", async () => {
-    const db = await createTestDb();
-    const [a] = await db.insert(papers).values({ title: "A" }).returning();
-    const [b] = await db.insert(papers).values({ title: "B" }).returning();
-    // b가 a를 인용 (a가 피인용)
-    await db.insert(citations).values({
-      citingId: b.id, citedId: a.id, tier: "load", grade: 2, origin: "local", status: "auto", signals: {},
-    });
-    await rebuildEdgesForPaper(db, a.id);
-    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
-    expect(rows).toHaveLength(1);
-    expect(rows[0].weight).toBe(2);
-    const pair = [rows[0].srcId, rows[0].dstId].sort();
-    expect(pair).toEqual([a.id, b.id].sort());
-  });
-
-  it("양끝 어느 쪽을 나중에 rebuild해도 엣지가 정확히 하나 보존된다 (순서 무관 수렴 · idempotent)", async () => {
-    const db = await createTestDb();
-    const [a] = await db.insert(papers).values({ title: "A" }).returning();
-    const [b] = await db.insert(papers).values({ title: "B" }).returning();
-    await db.insert(citations).values({
-      citingId: a.id, citedId: b.id, tier: "load", grade: 3, origin: "local", status: "auto", signals: {},
-    });
-    await rebuildEdgesForPaper(db, a.id); // 아웃바운드로 생성
-    await rebuildEdgesForPaper(db, b.id); // b의 전량교체가 인바운드로 재생성해야 함
-    await rebuildEdgesForPaper(db, a.id); // 재실행 idempotent
-    const rows = await db.select().from(edges).where(eq(edges.type, "citation"));
-    expect(rows).toHaveLength(1);
-    expect(rows[0].weight).toBe(3);
+    const [src, dst] = orderedPair(a.id, b.id);
+    await db.insert(edges).values({ srcId: src, dstId: dst, type: "citation", weight: 2 }); // 구 캐시 잔존 재현
+    await rebuildEdgesForPaper(db, a.id); // 전량 교체 — citation 미생성이므로 소멸
+    expect(await db.select().from(edges).where(eq(edges.type, "citation"))).toHaveLength(0);
   });
 });
 

@@ -7,7 +7,6 @@ import { cwcPaperByArxiv, cwcEvalsByPaper, cwcLeaderboardCount } from "@/ingest/
 import { harvestGithubStats, ghFetchRepo, githubBatchLimit } from "@/ingest/github";
 import { harvestConferences, cwcConferenceList, hfDatasetSha, hfRowsPage, hfFilterArxiv } from "@/ingest/conferences";
 import { buildCitationsForCorpus } from "@/citations/build";
-import { rebuildAllEdges } from "@/graph/edges";
 import { judgeBatch } from "@/citations/llm-judge";
 import { evolutionProposals } from "@/classify/my-areas";
 import { weeklyHandler } from "./logic";
@@ -31,11 +30,8 @@ export async function POST() {
     conferences: () => harvestConferences(db, { list: cwcConferenceList, sha: hfDatasetSha, rowsPage: hfRowsPage, filter: hfFilterArxiv }),
     s2: () => harvestBatch(db, { paper: s2ById, references: s2References, reception: s2CitationContexts, paceMs: 1100 }, 10),
     authors: () => harvestTopAuthors(db, s2AuthorDetails, 1100),
-    rebuild: async () => {
-      const report = await buildCitationsForCorpus(db);
-      const edgesRebuilt = await rebuildAllEdges(db);
-      return { ...report, edgesRebuilt };
-    },
+    // 07-18 단일 원천화: 엣지 재파생 폐지 — 지도는 citations를 직접 읽는다.
+    rebuild: () => buildCitationsForCorpus(db),
     judge: () => judgeBatch(db, 20),
     evolution: () => evolutionProposals(db),
   });

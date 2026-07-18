@@ -77,23 +77,15 @@ describe("loadGraph2", () => {
     expect(uses.every((l) => l.target === "concept:transformer")).toBe(true);
   });
 
-  it("cites 링크는 신논문이 source가 되도록 방향을 도출하고, 동월이면 undirected", async () => {
+  it("cites 링크는 citations의 방향쌍 그대로 — 인용자(신)→피인용(구), 07-18 단일 원천화", async () => {
     const db = await createTestDb();
     const [old] = await db.insert(papers).values({ title: "Old", publicationDate: "2017-06", fields: ["LLM"] }).returning();
     const [neu] = await db.insert(papers).values({ title: "New", publicationDate: "2020-05", fields: ["LLM"] }).returning();
-    const [same] = await db.insert(papers).values({ title: "Same", publicationDate: "2017-06", fields: ["LLM"] }).returning();
-    const pair1: [string, string] = old.id <= neu.id ? [old.id, neu.id] : [neu.id, old.id];
-    const pair2: [string, string] = old.id <= same.id ? [old.id, same.id] : [same.id, old.id];
-    await db.insert(edges).values([
-      { srcId: pair1[0], dstId: pair1[1], type: "citation", weight: 3 },
-      { srcId: pair2[0], dstId: pair2[1], type: "citation", weight: 1 },
-    ]);
+    await db.insert(citations).values({ citingId: neu.id, citedId: old.id, tier: "load", grade: 3, origin: "local", status: "auto", signals: {} });
     const g = await loadGraph2(db);
     const cites = g.links.filter((l) => l.type === "cites");
-    const directed = cites.find((l) => l.directed)!;
-    expect(directed.source).toBe(neu.id); // 신 → 구
-    expect(directed.target).toBe(old.id);
-    expect(cites.find((l) => !l.directed)).toBeTruthy(); // 동월 → 무방향
+    expect(cites).toHaveLength(1);
+    expect(cites[0]).toMatchObject({ source: neu.id, target: old.id, directed: true, weight: 3 });
   });
 
   it("reception·degree·신생 판정용 createdAtMs가 실린다", async () => {
@@ -105,14 +97,15 @@ describe("loadGraph2", () => {
     expect(g.nodes[0].createdAtMs).toBeGreaterThan(0);
   });
 
-  it("무날짜 논문이 낀 cites는 undirected로 남는다", async () => {
+  it("무날짜 논문이 껴도 방향은 citations 고유(월값 재판정 폐지 — build 시간 게이트가 원천 보장)", async () => {
     const db = await createTestDb();
     const [dated] = await db.insert(papers).values({ title: "D", publicationDate: "2020-01", fields: ["LLM"] }).returning();
     const [undated] = await db.insert(papers).values({ title: "U", fields: ["LLM"] }).returning();
-    const pair: [string, string] = dated.id <= undated.id ? [dated.id, undated.id] : [undated.id, dated.id];
-    await db.insert(edges).values({ srcId: pair[0], dstId: pair[1], type: "citation", weight: 1 });
+    await db.insert(citations).values({ citingId: dated.id, citedId: undated.id, tier: "nominal", grade: 0, origin: "local", status: "auto", signals: {} });
     const g = await loadGraph2(db);
-    expect(g.links.find((l) => l.type === "cites")!.directed).toBe(false);
+    const link = g.links.find((l) => l.type === "cites")!;
+    expect(link.directed).toBe(true);
+    expect(link.source).toBe(dated.id);
   });
 
   it("cites 링크에 tier·grade가 실린다 (citations 조인)", async () => {
@@ -128,17 +121,14 @@ describe("loadGraph2", () => {
     expect(link).toMatchObject({ tier: "load", grade: 2, directed: true, source: A, target: B });
   });
 
-  it("citations 행이 없는 citation 엣지는 tier:'nominal', grade:0으로 폴백한다", async () => {
+  it("잔존 citation 캐시 행은 무시된다 — citations 없으면 cites 링크 0(이중 링크 방지)", async () => {
     const db = await createTestDb();
     const [a] = await db.insert(papers).values({ title: "A", publicationDate: "2019-01", fields: ["LLM"] }).returning();
     const [b] = await db.insert(papers).values({ title: "B", publicationDate: "2021-01", fields: ["LLM"] }).returning();
     const pair: [string, string] = a.id <= b.id ? [a.id, b.id] : [b.id, a.id];
-    await db.insert(edges).values({ srcId: pair[0], dstId: pair[1], type: "citation", weight: 1 });
-    // citations 행 없음 — 레거시/이관 전 상태
+    await db.insert(edges).values({ srcId: pair[0], dstId: pair[1], type: "citation", weight: 1 }); // 0024 정리 전 잔존 재현
     const g = await loadGraph2(db);
-    const link = g.links.find((l) => l.type === "cites")!;
-    expect(link.tier).toBe("nominal");
-    expect(link.grade).toBe(0);
+    expect(g.links.filter((l) => l.type === "cites")).toHaveLength(0);
   });
 
   it("semantic·wiki 엣지는 타입 그대로 무방향 통과한다", async () => {

@@ -163,10 +163,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     repoStatRows.filter((r) => r.starsPerHour != null).map((r) => [r.repoKey, Math.max(0, r.starsPerHour!)] as const),
   );
 
-  // tierMap 키 = orderedPair 정규화(무방향). citations는 방향쌍이지만 edges 대응은 쌍당 1행이라 안전.
-  const tierMap = new Map(
-    citationRows.map((r) => [orderedPair(r.citingId, r.citedId).join("|"), r]),
-  );
+  // (구 tierMap은 07-18 단일 원천화로 폐지 — cites 링크가 citationRows에서 직접 생성돼 조인 불요.)
 
   const receptionMap = new Map(receptionRows.map((r) => [r.paperId, r.n]));
   const degreeMap = new Map<string, number>();
@@ -548,21 +545,19 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
   }
 
   const linksOut: G2Link[] = [];
+  // 07-18 단일 원천화: cites 링크 = 1급 진실 citations 직접(캐시 조인 폐지 — §6.5 ④).
+  // 방향은 citations가 본질적으로 방향쌍(인용자 신→피인용 구, build의 시간 게이트가 보장) —
+  // 월값 재판정 불요. weight = max(1, grade)로 구 캐시 스케일 유지.
+  for (const r of citationRows) {
+    linksOut.push({
+      source: r.citingId, target: r.citedId, type: "cites",
+      weight: Math.max(1, r.grade), directed: true,
+      tier: r.tier as "load" | "nominal", grade: r.grade,
+    });
+  }
   for (const e of edgeRows) {
-    if (e.type === "citation") {
-      const ts = tMap.get(e.srcId);
-      const td = tMap.get(e.dstId);
-      const meta = tierMap.get(orderedPair(e.srcId, e.dstId).join("|"));
-      // 인용 방향 = 신→구 (동월·무날짜는 방향 미상 — 오표시 방지, 스펙 §12)
-      if (ts != null && td != null && ts !== td) {
-        const [src, dst] = ts > td ? [e.srcId, e.dstId] : [e.dstId, e.srcId];
-        linksOut.push({ source: src, target: dst, type: "cites", weight: e.weight, directed: true, tier: meta?.tier ?? "nominal", grade: meta?.grade ?? 0 });
-      } else {
-        linksOut.push({ source: e.srcId, target: e.dstId, type: "cites", weight: e.weight, directed: false, tier: meta?.tier ?? "nominal", grade: meta?.grade ?? 0 });
-      }
-    } else {
-      linksOut.push({ source: e.srcId, target: e.dstId, type: e.type as "semantic" | "wiki", weight: e.weight, directed: false });
-    }
+    if (e.type === "citation") continue; // 잔존 캐시 행 무시(0024가 정리 — 이중 링크 방지)
+    linksOut.push({ source: e.srcId, target: e.dstId, type: e.type as "semantic" | "wiki", weight: e.weight, directed: false });
   }
   for (const [concept, ids] of promoted) {
     for (const id of ids) {

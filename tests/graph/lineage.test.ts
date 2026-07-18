@@ -62,10 +62,10 @@ describe("loadLineage — 조립", () => {
     await seedPaper(db, A, "Self", "2015-06");
     await seedPaper(db, B, "Ancestor", "2013-06");
     await seedPaper(db, C, "Descendant", "2018-06");
-    // 엣지: srcId<=dstId 불변식 준수 — A<B이므로 (A,B), A<C이므로 (A,C)
-    await db.insert(edges).values([
-      { srcId: A, dstId: B, type: "citation", weight: 3 },
-      { srcId: A, dstId: C, type: "citation", weight: 2 },
+    // 07-18 단일 원천화: 직계 이웃의 원천은 citations — A(2015)가 B(2013)를 인용, C(2018)가 A를 인용
+    await db.insert(citations).values([
+      { citingId: A, citedId: B, tier: "load", grade: 3, origin: "local", status: "auto", signals: {} },
+      { citingId: C, citedId: A, tier: "nominal", grade: 0, origin: "local", status: "auto", signals: {} },
     ]);
     // intent 원천: A가 B를 methodology로 인용 (paper_references: paperId=A cited=B)
     await db.insert(paperReferences).values({ paperId: A, citedS2Id: "s2B", intent: "methodology" });
