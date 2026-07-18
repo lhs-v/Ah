@@ -118,6 +118,11 @@ export default function SecondaryRow({
                 인용 확인 <span style={{ color: "var(--accent-gold)", fontWeight: 600 }}>{inbox.citations}</span> →
               </Link>
             </div>
+            <div style={{ fontSize: 12 }}>
+              <Link href="/status" style={{ color: "var(--link)", textDecoration: "none" }}>
+                운영 상태 →
+              </Link>
+            </div>
           </div>
         </div>
       </div>

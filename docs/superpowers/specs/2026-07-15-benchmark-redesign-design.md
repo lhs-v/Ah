@@ -488,3 +488,21 @@ ok·summary jsonb(수확 편수·에러 카운트). §6.5 ④의 예외 아님 �
 - ④ 수동 실행 — weekly 전체/개별 스텝 버튼(기존 POST API 재사용 · 실행 중 표시 · 완료 시
   이력 즉시 갱신). 자동을 기본으로 하되 원할 때 수동 갱신 가능.
 - 진입: 글로벌 내비 제외(주목적 아님) — 홈 하단 링크 + ⌘K 페이지 등록.
+
+**07-19 구현 이력(§10 완료)**:
+- 조립 단일 원천 @/ops — weekly-steps(buildWeeklySteps=수확 조립·recordedWeeklySteps=각 스텝을
+  recordRun 래핑)·run-weekly(runWeekly=weekly 전체+job_runs 기록·weeklyAllOk=부분 실패 판정).
+  route.ts(cron/weekly)는 runWeekly만 호출하도록 축약 — 헤드리스 러너·수동 실행이 같은 계약 공유.
+- job_runs(0026): job enum(weekly + 8스텝 cwc·github·conferences·s2·authors·rebuild·judge·
+  evolution)·startedAt·finishedAt·ok·summary jsonb·(job,startedAt) 인덱스. recordRun은 예외를
+  재던지되 ok=false·error 요약을 남긴다(job_runs=사실 이력 / weekly result=응답 계약, 계층 분리).
+- schedule.ts 순수 로직: freshnessOf(3색)·buildFreshnessCards(4소스)·runnerShouldSkip(6일).
+  형식 미인식 영속 기록 = 최근 rebuild job_run.summary.unrecognizedStyle(§8 "주간 영속은 §10").
+- 러너 scripts/weekly-run.ts(tsx, npm run ops:weekly): DB 기동 확인(docker start ah-db-1+폴링)→
+  신선도 가드→runWeekly. 전용 풀 명시 종료. --dry(배선 확인). 부분 실패는 실패 스텝명 로그+exitCode 1.
+  스케줄러 scripts/register-task.ps1(2중 트리거 일요일 03:00+로그온·StartWhenAvailable 만회).
+- 07-19 3관점 리뷰 반영: ① needsLlm 카운트에 status in(auto,pending) 필터 — rejected 회색지대의
+  stale needsLlm 과다 계상 차단(judge 미대상까지 부풀던 것, 실측 1→0). ② 대기열 딥링크는 그 화면에서
+  처리 가능한 것만(인용확인·분류) — needsLlm·형식미인식·출처후보는 지표(hint 툴팁, 죽은 딥링크 제거).
+  ③ 개별 스텝도 weeklyRunning 가드 존중(러너 진행 중 수동 이중 실행 차단). ④ 색 var(--err) 통일·
+  신선도 카드 라벨 ellipsis·이력 열 폭 축소(320px 요약 생존)·요약 title·6일/7일 관계 문구.

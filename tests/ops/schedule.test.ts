@@ -1,0 +1,93 @@
+/** 운영 스케줄 신선도(§10) — 순수 로직: 잡별 간격·3색 판정·다음 예정·러너 skip 가드. */
+import { describe, it, expect } from "vitest";
+import {
+  JOB_INTERVAL_DAYS,
+  RUNNER_GUARD_DAYS,
+  freshnessOf,
+  buildFreshnessCards,
+  runnerShouldSkip,
+  type FreshnessSource,
+} from "@/ops/schedule";
+
+const DAY = 86_400_000;
+const NOW = new Date("2026-07-19T00:00:00Z").getTime();
+const ago = (days: number) => new Date(NOW - days * DAY);
+
+describe("JOB_INTERVAL_DAYS", () => {
+  it("conferences는 14일·나머지 주요 소스는 7일(§10 사용자 확정)", () => {
+    expect(JOB_INTERVAL_DAYS.conferences).toBe(14);
+    expect(JOB_INTERVAL_DAYS.cwc).toBe(7);
+    expect(JOB_INTERVAL_DAYS.s2).toBe(7);
+    expect(JOB_INTERVAL_DAYS.github).toBe(7);
+  });
+});
+
+describe("freshnessOf", () => {
+  it("한 번도 안 돈 잡(마지막 성공 없음)은 지연", () => {
+    expect(freshnessOf(null, 7, NOW)).toBe("stale");
+  });
+  it("주기 이내면 신선", () => {
+    expect(freshnessOf(ago(3), 7, NOW)).toBe("fresh");
+    expect(freshnessOf(ago(6.9), 7, NOW)).toBe("fresh");
+  });
+  it("1주기 초과 2주기 이내면 주의", () => {
+    expect(freshnessOf(ago(9), 7, NOW)).toBe("warn");
+    expect(freshnessOf(ago(13), 7, NOW)).toBe("warn");
+  });
+  it("2주기 이상 지나면 지연", () => {
+    expect(freshnessOf(ago(15), 7, NOW)).toBe("stale");
+  });
+  it("conferences는 14일 기준 — 10일 전은 여전히 신선", () => {
+    expect(freshnessOf(ago(10), 14, NOW)).toBe("fresh");
+    expect(freshnessOf(ago(20), 14, NOW)).toBe("warn");
+    expect(freshnessOf(ago(30), 14, NOW)).toBe("stale");
+  });
+});
+
+describe("buildFreshnessCards", () => {
+  const lastOk: Partial<Record<FreshnessSource, Date>> = {
+    s2: ago(2),
+    cwc: ago(9),
+    github: ago(20),
+    conferences: ago(3),
+  };
+  it("§10 ①의 4개 소스 카드를 순서대로 만든다", () => {
+    const cards = buildFreshnessCards(lastOk, NOW);
+    expect(cards.map((c) => c.source)).toEqual(["s2", "cwc", "github", "conferences"]);
+  });
+  it("각 카드에 3색·경과일·다음 예정(마지막+간격)을 계산", () => {
+    const cards = buildFreshnessCards(lastOk, NOW);
+    const s2 = cards.find((c) => c.source === "s2")!;
+    expect(s2.status).toBe("fresh");
+    expect(s2.daysAgo).toBe(2);
+    // 다음 예정 = 마지막 성공 + 간격(7일) = 5일 남음.
+    expect(s2.dueInDays).toBe(5);
+
+    const gh = cards.find((c) => c.source === "github")!;
+    expect(gh.status).toBe("stale"); // 20일 > 14일(2주기)
+    expect(gh.dueInDays).toBe(-13); // 7 - 20 = 이미 13일 지남
+  });
+  it("마지막 성공 없는 소스는 daysAgo null·지연·dueInDays null", () => {
+    const cards = buildFreshnessCards({ s2: ago(1) }, NOW);
+    const cwc = cards.find((c) => c.source === "cwc")!;
+    expect(cwc.lastOk).toBeNull();
+    expect(cwc.daysAgo).toBeNull();
+    expect(cwc.status).toBe("stale");
+    expect(cwc.dueInDays).toBeNull();
+  });
+});
+
+describe("runnerShouldSkip (러너 신선도 가드 — 6일)", () => {
+  it("weekly 마지막 성공이 6일 이내면 skip(중복 방지)", () => {
+    expect(RUNNER_GUARD_DAYS).toBe(6);
+    expect(runnerShouldSkip(ago(3), NOW)).toBe(true);
+    expect(runnerShouldSkip(ago(5.9), NOW)).toBe(true);
+  });
+  it("6일 넘게 지났으면 실행(만회)", () => {
+    expect(runnerShouldSkip(ago(6.1), NOW)).toBe(false);
+    expect(runnerShouldSkip(ago(30), NOW)).toBe(false);
+  });
+  it("한 번도 안 돌았으면 실행", () => {
+    expect(runnerShouldSkip(null, NOW)).toBe(false);
+  });
+});

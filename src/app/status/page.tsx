@@ -1,0 +1,182 @@
+import Link from "next/link";
+import { db } from "@/db/client";
+import { loadStatusData } from "@/ops/status-data";
+import { RUNNER_GUARD_DAYS, type Freshness } from "@/ops/schedule";
+import RunControls from "./run-controls";
+
+// §10 상태 탭 — 유지보수 가시성(주목적과 분리): 신선도 3색·잡 이력 20·대기열 잔량·수동 실행.
+// 글로벌 내비 제외(주목적 아님) — 홈 하단 링크 + ⌘K 등록으로 진입.
+export const dynamic = "force-dynamic";
+
+const COLOR: Record<Freshness, string> = {
+  fresh: "var(--ok)",
+  warn: "var(--accent-gold)",
+  stale: "var(--err)",
+};
+const STATUS_LABEL: Record<Freshness, string> = { fresh: "신선", warn: "주의", stale: "지연" };
+
+const JOB_LABEL: Record<string, string> = {
+  weekly: "주간 전체",
+  cwc: "CWC 리더보드",
+  github: "GitHub 속도",
+  conferences: "학회 라벨",
+  s2: "S2 계량",
+  authors: "저자",
+  rebuild: "인용 재구축",
+  judge: "LLM 판정",
+  evolution: "진화 제안",
+};
+
+function fmtDuration(startedAt: Date, finishedAt: Date | null): string {
+  if (!finishedAt) return "진행 중";
+  const s = Math.round((finishedAt.getTime() - startedAt.getTime()) / 1000);
+  if (s < 60) return `${s}초`;
+  return `${Math.floor(s / 60)}분 ${s % 60}초`;
+}
+
+function fmtWhen(d: Date, now: number): string {
+  const min = Math.round((now - d.getTime()) / 60000);
+  if (min < 1) return "방금";
+  if (min < 60) return `${min}분 전`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h}시간 전`;
+  return `${Math.floor(h / 24)}일 전`;
+}
+
+/** job_run.summary 한 줄 요약 — 잡별 주요 카운트만 뽑는다(전체 JSON은 노이즈). */
+function summarize(summary: Record<string, unknown>): string {
+  if (typeof summary.error === "string") return `오류: ${summary.error.slice(0, 80)}`;
+  const parts: string[] = [];
+  const pick = (key: string, label: string) => {
+    const v = summary[key];
+    if (typeof v === "number" && v > 0) parts.push(`${label} ${v}`);
+  };
+  pick("auto", "확정");
+  pick("pending", "대기");
+  pick("updated", "갱신");
+  pick("promoted", "승격");
+  pick("judged", "판정");
+  pick("steps", "스텝");
+  pick("value", "결과"); // authors 등 숫자 원반환은 recordRun이 {value:N}으로 감싼다.
+  if (Array.isArray(summary.unrecognizedStyle) && summary.unrecognizedStyle.length > 0) {
+    parts.push(`형식 미인식 ${summary.unrecognizedStyle.length}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : "완료";
+}
+
+export default async function StatusPage() {
+  const now = Date.now();
+  const { freshness, runs, queue } = await loadStatusData(db, now);
+
+  // 딥링크(href)는 그 화면에서 실제로 처리 가능한 것만 — 나머지는 지표(hint로 해소 경로 안내).
+  // needsLlm은 status=auto 회색지대라 /reconcile(pending만 표시)에 안 나타난다 → 아래 "LLM 판정"
+  // 수동 실행으로 해소. 형식 미인식·출처 후보는 전용 목록 화면이 아직 없어 지표로 둔다(07-19 리뷰).
+  const queueItems: { label: string; n: number; href: string | null; hint?: string }[] = [
+    { label: "인용 확인", n: queue.citations, href: "/reconcile" },
+    { label: "분류 인박스", n: queue.classify, href: "/inbox" },
+    { label: "LLM 판정 대기", n: queue.needsLlm, href: null, hint: "아래 '수동 실행 → LLM 판정'으로 소진" },
+    { label: "형식 미인식", n: queue.unrecognizedStyle, href: null, hint: "본문에서 인용 형식을 못 읽은 논문 수(멘션 감지기 사각지대)" },
+    { label: "출처 정본 후보", n: queue.venueCandidates, href: null, hint: "게재처 문자열은 있으나 정본 미연결 — 논문 상세에서 '정본 연결'" },
+  ];
+
+  return (
+    <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem", display: "flex", flexDirection: "column", gap: 20 }}>
+      <div>
+        <h1 style={{ marginBottom: 4 }}>운영 상태</h1>
+        <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
+          서재가 잘 갱신되고 있는지 한눈에 — 자동을 기본으로 하되 원할 때 수동으로도 돌립니다.
+          신선도 3색은 소스별 주기(아래 주기 N일) 기준이고, 러너 중복 방지 가드는 {RUNNER_GUARD_DAYS}일입니다
+          (주기보다 짧아 매주 실행은 통과하되 로그온 만회 시 이중 실행만 막음).
+        </p>
+      </div>
+
+      {/* ① 소스별 신선도 3색 */}
+      <section>
+        <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>소스 신선도</h2>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10 }}>
+          {freshness.map((c) => (
+            <div key={c.source} style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.6rem 0.8rem" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <span style={{ fontSize: 14, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{c.label}</span>
+                <span style={{ fontSize: 12, color: COLOR[c.status], fontWeight: 600, flex: "0 0 auto" }}>● {STATUS_LABEL[c.status]}</span>
+              </div>
+              <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
+                {c.daysAgo == null
+                  ? "아직 실행 이력 없음"
+                  : `마지막 성공 ${c.daysAgo}일 전 · ${c.dueInDays != null && c.dueInDays >= 0 ? `${c.dueInDays}일 후 예정` : `${c.dueInDays != null ? -c.dueInDays : "?"}일 지남`}`}
+              </div>
+              <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>주기 {c.intervalDays}일</div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* ④ 수동 실행 */}
+      <section>
+        <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>수동 실행</h2>
+        <RunControls />
+      </section>
+
+      {/* ③ 대기열 잔량 */}
+      <section>
+        <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>대기열</h2>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
+          {queueItems.map((q) => {
+            const cardStyle: React.CSSProperties = { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.6rem 0.8rem", display: "block" };
+            const num = <div style={{ fontSize: 22, fontWeight: 600, color: q.n > 0 ? "var(--text)" : "var(--muted)" }}>{q.n}</div>;
+            // 딥링크는 그 화면에서 처리 가능한 것만(인용 확인·분류) — 링크 색·화살표·커서로 구분.
+            if (q.href) {
+              return (
+                <Link key={q.label} href={q.href} style={{ ...cardStyle, textDecoration: "none", cursor: "pointer" }}>
+                  {num}
+                  <div style={{ fontSize: 12, color: "var(--link)" }}>{q.label} →</div>
+                </Link>
+              );
+            }
+            // 지표(비클릭) — hint를 툴팁으로 해소 경로 안내.
+            return (
+              <div key={q.label} style={cardStyle} title={q.hint}>
+                {num}
+                <div style={{ fontSize: 12, color: "var(--muted)" }}>{q.label}</div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* ② 잡 실행 이력(최근 20) */}
+      <section>
+        <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>실행 이력</h2>
+        {runs.length === 0 && <p style={{ fontSize: 13, color: "var(--muted)" }}>아직 실행 이력이 없습니다. 위에서 수동으로 돌려볼 수 있습니다.</p>}
+        {runs.length > 0 && (
+          <div>
+            {/* 열 머리 — 고정 열 합을 320px에서도 요약이 살도록 축소(07-19 리뷰: 84+96→72+80). */}
+            <div style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.3rem 0.4rem", borderBottom: "1px solid var(--border)", fontSize: 11, color: "var(--muted)" }}>
+              <span style={{ flex: "0 0 72px" }}>언제</span>
+              <span style={{ flex: "0 0 80px" }}>무엇</span>
+              <span style={{ flex: "0 0 40px" }}>결과</span>
+              <span style={{ flex: "0 0 60px" }}>소요</span>
+              <span style={{ flex: "1 1 auto", minWidth: 0 }}>요약</span>
+            </div>
+            {runs.map((r) => {
+              const summaryText = summarize((r.summary ?? {}) as Record<string, unknown>);
+              return (
+                <div key={r.id} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
+                  <span style={{ flex: "0 0 72px", fontSize: 12, color: "var(--muted)" }}>{fmtWhen(r.startedAt, now)}</span>
+                  <span style={{ flex: "0 0 80px", fontSize: 13, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{JOB_LABEL[r.job] ?? r.job}</span>
+                  <span style={{ flex: "0 0 40px", fontSize: 12, color: r.finishedAt == null ? "var(--accent-gold)" : r.ok ? "var(--ok)" : "var(--err)" }}>
+                    {r.finishedAt == null ? "진행" : r.ok ? "성공" : "실패"}
+                  </span>
+                  <span style={{ flex: "0 0 60px", fontSize: 12, color: "var(--muted)" }}>{fmtDuration(r.startedAt, r.finishedAt)}</span>
+                  <span style={{ flex: "1 1 auto", minWidth: 0, fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={summaryText}>
+                    {summaryText}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </main>
+  );
+}

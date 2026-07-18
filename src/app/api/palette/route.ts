@@ -138,6 +138,7 @@ export async function GET() {
     { label: "빈틈", href: "/gaps", keywords: "gaps 수집 후보" },
     { label: "저자", href: "/authors", keywords: "authors 저자" },
     { label: "인용 확인", href: "/reconcile", keywords: "reconcile 대사 대조 재검토 인용 확인" },
+    { label: "운영 상태", href: "/status", keywords: "status 상태 운영 자동화 작업 신선도 스케줄 job 러너" },
   ];
   for (const pg of pages) {
     items.push({

@@ -183,6 +183,13 @@
       "when": 1784379869477,
       "tag": "0025_drop-milestone-proposal-system",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1784388838428,
+      "tag": "0026_orange_mole_man",
+      "breakpoints": true
     }
   ]
 }

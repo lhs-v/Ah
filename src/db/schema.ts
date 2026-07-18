@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision, unique } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision, unique, index } from "drizzle-orm/pg-core";
 
 export const papers = pgTable("papers", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -456,4 +456,22 @@ export const attentionCross = pgTable("attention_cross", {
 }, (t) => [
   // 동시 재계산 중복 차단: (paperId, highlightId, source, refId) 논리 키는 물리 유일.
   unique("attention_cross_logical_key").on(t.paperId, t.highlightId, t.source, t.refId),
+]);
+
+// ── §10 운영 자동화 — 잡 실행 이력 ────────────────────────────────────────────
+// 주간 러너·개별 스텝의 실행 사실 기록(§6.5 ④ 예외 아님 — 재계산 불가한 사실).
+// 상태 탭 신선도 판정(잡별 마지막 성공)과 이력 20의 단일 원천.
+// job = weekly(전체) | 개별 스텝(cwc·github·conferences·s2·authors·rebuild·judge·evolution).
+export const jobRuns = pgTable("job_runs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  job: text("job", {
+    enum: ["weekly", "cwc", "github", "conferences", "s2", "authors", "rebuild", "judge", "evolution"],
+  }).notNull(),
+  startedAt: timestamp("started_at").notNull().defaultNow(),
+  finishedAt: timestamp("finished_at"), // 미완(진행 중·크래시)이면 null
+  ok: boolean("ok").notNull().default(false), // 무예외 완료 = true. 신선도는 ok=true만 센다.
+  summary: jsonb("summary").$type<Record<string, unknown>>().notNull().default({}), // 수확 카운트·에러 메시지
+}, (t) => [
+  // 신선도/이력 조회는 (job, startedAt desc) — 잡별 최근 성공을 빠르게.
+  index("job_runs_job_started_idx").on(t.job, t.startedAt),
 ]);

@@ -1,0 +1,89 @@
+/** §10 상태 탭 데이터 — venue 후보 순수 술어 + 대기열 카운트 통합(신선도·이력 포함). */
+import { describe, it, expect } from "vitest";
+import { createTestDb } from "../helpers/db";
+import { isVenueCandidate, loadStatusData } from "@/ops/status-data";
+import { recordRun } from "@/ops/job-runs";
+import { papers, citations, classifyInbox } from "@/db/schema";
+
+describe("isVenueCandidate (순수 술어)", () => {
+  it("정본 연결된 논문은 후보 아님", () => {
+    expect(isVenueCandidate("some-uuid", "NeurIPS")).toBe(false);
+  });
+  it("venue 문자열 없으면(미게재) 후보 아님", () => {
+    expect(isVenueCandidate(null, null)).toBe(false);
+    expect(isVenueCandidate(null, "  ")).toBe(false);
+  });
+  it("arXiv/저장소류는 게재처가 아니므로 후보 아님", () => {
+    expect(isVenueCandidate(null, "arXiv")).toBe(false);
+    expect(isVenueCandidate(null, "arXiv.org")).toBe(false);
+    expect(isVenueCandidate(null, "CoRR (arXiv.org)")).toBe(false);
+  });
+  it("정본 미연결 + 유의미 문자열 = 후보", () => {
+    expect(isVenueCandidate(null, "Nature Machine Intelligence")).toBe(true);
+    expect(isVenueCandidate(null, "ICML")).toBe(true);
+  });
+});
+
+const A = "11111111-1111-1111-1111-111111111111";
+const B = "22222222-2222-2222-2222-222222222222";
+const C = "33333333-3333-3333-3333-333333333333";
+const D = "44444444-4444-4444-4444-444444444444";
+
+describe("loadStatusData 대기열 카운트", () => {
+  it("citations pending·classify pending·needsLlm·venue 후보를 각각 센다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      { id: A, title: "정본 연결됨", status: "ready" }, // venue 없음 → 후보 아님
+      { id: B, title: "후보 논문", venue: "Nature MI", status: "ready" }, // venueId null + 유의미 → 후보
+      { id: C, title: "arXiv 직행", venue: "arXiv.org", status: "ready" }, // arXiv → 후보 아님
+      { id: D, title: "미게재", status: "ready" }, // venue null → 후보 아님
+    ]);
+    await db.insert(citations).values([
+      { citingId: B, citedId: A, status: "pending", origin: "local" },
+      { citingId: C, citedId: A, status: "auto", origin: "local", signals: { needsLlm: true } },
+      { citingId: D, citedId: A, status: "auto", origin: "local", signals: { needsLlm: true, llmJudged: true } }, // 판정됨 → 제외
+    ]);
+    await db.insert(classifyInbox).values([
+      { kind: "unmapped_task", payload: {}, status: "pending" },
+      { kind: "unmapped_task", payload: {}, status: "approved" }, // 제외
+    ]);
+
+    const data = await loadStatusData(db);
+    expect(data.queue.citations).toBe(1);
+    expect(data.queue.classify).toBe(1);
+    expect(data.queue.needsLlm).toBe(1); // llmJudged=true 하나 제외
+    expect(data.queue.venueCandidates).toBe(1); // B만
+    expect(data.queue.unrecognizedStyle).toBe(0); // rebuild 이력 없음
+  });
+
+  it("rejected 회색지대 인용의 stale needsLlm은 세지 않는다(judge가 안 건드림 — 07-19 리뷰)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      { id: A, title: "A", status: "ready" },
+      { id: B, title: "B", status: "ready" },
+    ]);
+    await db.insert(citations).values([
+      // 거절됐지만 signals.needsLlm이 잔존(decide.ts는 signals 미변경) — judge 대상 아님.
+      { citingId: B, citedId: A, status: "rejected", origin: "local", signals: { needsLlm: true } },
+    ]);
+    const data = await loadStatusData(db);
+    expect(data.queue.needsLlm).toBe(0); // status 필터로 제외
+  });
+
+  it("unrecognizedStyle은 최근 rebuild job_run.summary에서 읽는다", async () => {
+    const db = await createTestDb();
+    await recordRun(db, "rebuild", async () => ({ auto: 5, unrecognizedStyle: ["논문 X", "논문 Y"] }));
+    const data = await loadStatusData(db);
+    expect(data.queue.unrecognizedStyle).toBe(2);
+  });
+
+  it("신선도 카드 4개(s2·cwc·github·conferences) + 이력을 함께 반환", async () => {
+    const db = await createTestDb();
+    await recordRun(db, "s2", async () => ({ n: 1 }));
+    const data = await loadStatusData(db);
+    expect(data.freshness.map((c) => c.source)).toEqual(["s2", "cwc", "github", "conferences"]);
+    expect(data.freshness.find((c) => c.source === "s2")!.status).toBe("fresh"); // 방금 성공
+    expect(data.runs.length).toBe(1);
+    expect(data.runs[0].job).toBe("s2");
+  });
+});
