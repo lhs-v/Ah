@@ -13,6 +13,7 @@ describe("profileCiting — 본문·서지 스타일 프로파일", () => {
     const p = profileCiting(body, refs);
     expect(p.numericBodyCount).toBe(0);
     expect(p.alphaBib).toBe(false);
+    expect(p.maxRefNumber).toBe(3); // 서지 [1]~[3] — 범위 게이트의 상한
   });
   it("번호식 본문: [2]·[1,4,7] 카운트, [-1]은 제외", () => {
     const p = profileCiting("We adopt [2] and use [1,4,7]; return [-1] on error.", "");
@@ -28,7 +29,7 @@ describe("profileCiting — 본문·서지 스타일 프로파일", () => {
 describe("buildMarkersFor — 후보 집합(합집합) 선택", () => {
   it("Cosmos형: 번호 후보 미생성 — 저자-연도만 (본문의 무관 [2]에 안전)", () => {
     const refs = "[1] Amro Abbas et al. Semdedup. 2023. [2] A. Vaswani et al. Attention is all you need. 2017. [3] Other. 2020.";
-    const p = { numericBodyCount: 0, alphaBib: false };
+    const p = { numericBodyCount: 0, alphaBib: false, maxRefNumber: 3 };
     const markers = buildMarkersFor(p, refs, { titleFp: attnFp, surname: "Vaswani", year: 2017, blockPlusOne: false });
     expect(markers.length).toBeGreaterThan(0);
     expect(markers.some((m) => m.test("attention (Vaswani et al., 2017) is used"))).toBe(true);
@@ -36,19 +37,19 @@ describe("buildMarkersFor — 후보 집합(합집합) 선택", () => {
   });
   it("번호식 본문: 번호 + 저자-연도 합집합 (서술형 인용도 회수)", () => {
     const refs = "[1] Other. 2015. [2] A. Vaswani et al. Attention is all you need. 2017.";
-    const p = { numericBodyCount: NUMERIC_BODY_MIN, alphaBib: false };
+    const p = { numericBodyCount: NUMERIC_BODY_MIN, alphaBib: false, maxRefNumber: 2 };
     const markers = buildMarkersFor(p, refs, { titleFp: attnFp, surname: "Vaswani", year: 2017, blockPlusOne: false });
     expect(markers.some((m) => m.test("we adopt [2] blocks"))).toBe(true);
     expect(markers.some((m) => m.test("Vaswani et al. (2017) propose"))).toBe(true);
   });
   it("알파 서지: 알파 라벨 후보 생성", () => {
     const refs = "[VSP+17] Vaswani et al. Attention is all you need. 2017. [RNSS18] Radford. GPT. 2018. [DCLT18] Devlin. BERT. 2018.";
-    const p = { numericBodyCount: 0, alphaBib: true };
+    const p = { numericBodyCount: 0, alphaBib: true, maxRefNumber: null };
     const markers = buildMarkersFor(p, refs, { titleFp: attnFp, surname: "Vaswani", year: 2017, blockPlusOne: false });
     expect(markers.some((m) => m.test("transformers [VSP+17] dominate"))).toBe(true);
   });
   it("+1 차단: 같은 성 y+1 논문이 코퍼스에 실존하면 years=[y] (형제 오귀속 방지)", () => {
-    const p = { numericBodyCount: 0, alphaBib: false };
+    const p = { numericBodyCount: 0, alphaBib: false, maxRefNumber: null };
     const blocked = buildMarkersFor(p, "", { titleFp: "x", surname: "Radford", year: 2018, blockPlusOne: true });
     expect(blocked.some((m) => m.test("(Radford et al., 2019)"))).toBe(false);
     expect(blocked.some((m) => m.test("(Radford et al., 2018)"))).toBe(true);
@@ -56,7 +57,7 @@ describe("buildMarkersFor — 후보 집합(합집합) 선택", () => {
     expect(open.some((m) => m.test("(Rafailov et al., 2024)"))).toBe(true);
   });
   it("성·연도 없으면 저자-연도 후보 없음(마커 0 가능)", () => {
-    const p = { numericBodyCount: 0, alphaBib: false };
+    const p = { numericBodyCount: 0, alphaBib: false, maxRefNumber: null };
     expect(buildMarkersFor(p, "", { titleFp: "x", surname: null, year: null, blockPlusOne: false })).toHaveLength(0);
   });
 });

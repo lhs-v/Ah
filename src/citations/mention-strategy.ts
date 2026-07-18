@@ -14,7 +14,12 @@ import {
   NUMERIC_BODY_TOKEN_SOURCE,
 } from "./markers";
 
-export type StyleProfile = { numericBodyCount: number; alphaBib: boolean };
+export type StyleProfile = {
+  numericBodyCount: number;
+  alphaBib: boolean;
+  /** 서지 최대 항목 번호(브래킷식 토큰 기준, 미판별 시 null) — 범위 마커의 규모 게이트(07-18). */
+  maxRefNumber: number | null;
+};
 
 /** 본문에 숫자 브래킷 마커가 이 수 미만이면 번호식 후보를 만들지 않는다.
  * 판단 근거는 반드시 "본문" — refs 목록의 [n] 토큰 수로 판단하면 Cosmos형을 오판한다(실측 §8 R5). */
@@ -24,7 +29,10 @@ export function profileCiting(bodyText: string, refsText: string): StyleProfile 
   let numericBodyCount = 0;
   for (const _ of bodyText.matchAll(new RegExp(NUMERIC_BODY_TOKEN_SOURCE, "g"))) numericBodyCount++;
   const alphaBib = [...refsText.matchAll(new RegExp(ALPHA_TOKEN_SOURCE, "g"))].length >= ALPHA_BIB_MIN;
-  return { numericBodyCount, alphaBib };
+  // 서지 최대 항목 번호 — 브래킷 토큰 2개 이상일 때만 유의미(번호식 서지 판단과 동일 문턱).
+  const refNums = [...refsText.matchAll(/\[(\d{1,3})\]/g)].map((m) => parseInt(m[1], 10));
+  const maxRefNumber = refNums.length >= 2 ? Math.max(...refNums) : null;
+  return { numericBodyCount, alphaBib, maxRefNumber };
 }
 
 export type CitedMarkerKey = {

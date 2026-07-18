@@ -14,8 +14,9 @@ const ENTRY_WINDOW = 800;
 /** 알파-키 서지 판정 최소 토큰 수 — 전략층(profileCiting)과 공유하는 단일 원천(드리프트 방지). */
 export const ALPHA_BIB_MIN = 3;
 
-/** 본문 숫자 브래킷 토큰(프로파일용) — "무엇을 찾나"의 단일 원천은 markers(층위 원칙). */
-export const NUMERIC_BODY_TOKEN_SOURCE = "\\[\\d{1,3}(?:\\s*[,;–-]\\s*\\d{1,3})*\\]";
+/** 본문 숫자 브래킷 토큰(프로파일용) — "무엇을 찾나"의 단일 원천은 markers(층위 원칙).
+ * 구분자에 물결·엠대시 포함(07-18 사용자 질문 — "[3~8]" 표기 논문 대비). */
+export const NUMERIC_BODY_TOKEN_SOURCE = "\\[\\d{1,3}(?:\\s*[,;–—~-]\\s*\\d{1,3})*\\]";
 
 /** 번호식 References에서 지문이 든 항목의 번호. 브래킷 [n]과 마침표 n. 둘 다 지원.
  * 항목 경계 = 다음 번호 토큰 직전까지. 못 찾으면 null(저자-연도식이거나 세그먼트 실패).
@@ -104,16 +105,24 @@ export function authorYearRegexes(surname: string, years: number[]): RegExp[] {
 }
 
 /** 마커(들)가 등장하는 문장 수집 — v2: 후보 집합의 합집합(문장당 1회). 범위 마커는 rangeHit가 확장 검사.
+ * opts.maxRefNumber: 서지 최대 항목 번호 — 범위 상한이 이를 넘으면 인용 범위가 아니다
+ * (07-18 사용자 제안: "[10–14]"인데 참고문헌이 8개뿐이면 페이지·연도 등 다른 범위).
  * 섹션은 SectionMap + 문장 선두 인라인 헤딩 추적으로 판정(구조 판정은 structure 층 위임). */
-export function collectMentions(bodyText: string, map: SectionMap, markerOrMarkers: RegExp | RegExp[]): Mention[] {
+export function collectMentions(
+  bodyText: string,
+  map: SectionMap,
+  markerOrMarkers: RegExp | RegExp[],
+  opts?: { maxRefNumber?: number | null },
+): Mention[] {
   const markers = Array.isArray(markerOrMarkers) ? markerOrMarkers : [markerOrMarkers];
+  const maxRef = opts?.maxRefNumber ?? null;
   const out: Mention[] = [];
   let ord = 0;
   let inline: { section: Section; at: number } | null = null; // 문장 선두 헤딩 래치(위치 동반)
   for (const { sentence, start } of splitSentencesWithPos(bodyText)) {
     const head = sectionFromSentencePrefix(sentence.trimStart());
     if (head) inline = { section: head, at: start };
-    if (markers.some((mk) => mk.test(sentence) || rangeHit(sentence, mk))) {
+    if (markers.some((mk) => mk.test(sentence) || rangeHit(sentence, mk, maxRef))) {
       const mark = sectionMarkAt(map, start);
       // 최신 정보 우선: 지도 앵커가 인라인 래치보다 문서상 뒤면 지도가 이긴다(고착 방지)
       const section = inline && inline.at >= mark.start ? inline.section : mark.section;
@@ -128,13 +137,15 @@ export function collectMentions(bodyText: string, map: SectionMap, markerOrMarke
  * 07-18 리뷰 반영: 인용군 형태(숫자·콤마·세미콜론·대시·공백만)의 브래킷에서만 범위 해석 —
  * "[T5-11B]"·"[GPT-4-32k]" 모델명 오해석 방지. 피연산자는 완전한 수(전후 비숫자) —
  * "[2016-2023]" 연도 범위가 16–202로 쪼개지던 오탐 방지. */
-function rangeHit(sentence: string, marker: RegExp): boolean {
+function rangeHit(sentence: string, marker: RegExp, maxRefNumber: number | null = null): boolean {
   const nMatch = marker.source.match(/\\b(\d+)\\b/);
   if (!nMatch) return false;
   const n = parseInt(nMatch[1], 10);
-  for (const g of sentence.matchAll(/\[[\d\s,;–-]+\]/g)) {
-    for (const r of g[0].matchAll(/(?<!\d)(\d{1,3})\s*[–-]\s*(\d{1,3})(?!\d)/g)) {
+  for (const g of sentence.matchAll(/\[[\d\s,;–—~-]+\]/g)) {
+    for (const r of g[0].matchAll(/(?<!\d)(\d{1,3})\s*[–—~-]\s*(\d{1,3})(?!\d)/g)) {
       const a = parseInt(r[1], 10), b = parseInt(r[2], 10);
+      // 서지 규모 게이트(07-18 사용자 제안): 범위 상한이 참고문헌 총수를 넘으면 인용 범위가 아니다.
+      if (maxRefNumber != null && Math.max(a, b) > maxRefNumber) continue;
       if (n >= Math.min(a, b) && n <= Math.max(a, b)) return true;
     }
   }

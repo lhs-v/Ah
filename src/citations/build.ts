@@ -120,7 +120,7 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
             key.firstAuthorSurname != null && key.year != null &&
             surnameYearSet.has(`${key.firstAuthorSurname}|${key.year + 1}`),
         });
-        if (markers.length > 0) mentions = collectMentions(bodyText, map, markers);
+        if (markers.length > 0) mentions = collectMentions(bodyText, map, markers, { maxRefNumber: profile.maxRefNumber });
       }
       // 제안 큐 증거(§2.2): detect가 준 매칭 성 위치(local.at) 기준 발췌 — 정확히 매칭된 항목을 보여준다.
       // 성 뒤에 제목이 오는 항목 구조에 맞춰 앞 100·뒤 300 비대칭(§S-2). indexOf 첫등장 앵커의 오정렬 제거.

@@ -126,6 +126,13 @@ describe("과탐 방지 — 07-18 리뷰 반영(대소문자·브래킷 범위·
     const far = "1. First step here. 2. Second step here. 3. Third step here. " + "x ".repeat(500) + "Attention is all you need. 2017.";
     expect(findNumericRefNumber(far, normalizeFingerprint("Attention is all you need"))).toBeNull();
   });
+  it("서지 규모 게이트 — 범위 상한이 참고문헌 총수를 넘으면 인용 범위가 아니다(07-18 사용자 제안)", () => {
+    expect(collectMentions("range [10–14] here.", map0, numericMarkerRegex(12), { maxRefNumber: 8 })).toHaveLength(0);
+    expect(collectMentions("range [10–14] here.", map0, numericMarkerRegex(12), { maxRefNumber: 20 })).toHaveLength(1);
+  });
+  it("물결 구분자 — [10~14]도 범위로 인정", () => {
+    expect(hits("range [10~14] here.", numericMarkerRegex(12))).toHaveLength(1);
+  });
 });
 
 describe("회귀 — v1 지원 형태 전부 유지", () => {
