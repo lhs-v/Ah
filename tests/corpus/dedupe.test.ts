@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import {
-  papers, highlights, wikiPages, wikiLinks, milestoneProposals, edges, paperReferences, activityLog,
+  papers, highlights, wikiPages, wikiLinks, edges, paperReferences, activityLog,
 } from "@/db/schema";
 import { mergePaperPair, dedupeByArxivId } from "@/corpus/dedupe";
 
@@ -45,31 +45,6 @@ describe("mergePaperPair", () => {
     expect(after.s2Id).toBe("s2-l");
     expect(after.isMilestone).toBe(true);
     expect(after.corpusAxis).toBe("award"); // 승자 것 유지
-  });
-
-  it("패자의 pending 제안은 승자에 같은 액션 pending이 없으면 repoint된다", async () => {
-    const db = await createTestDb();
-    const [winner] = await db.insert(papers).values({ title: "W" }).returning();
-    const [loser] = await db.insert(papers).values({ title: "L" }).returning();
-    await db.insert(milestoneProposals).values({ paperId: loser.id, action: "promote", llmReason: "r", evidence: {} });
-    await mergePaperPair(db, winner.id, loser.id);
-    const props = await db.select().from(milestoneProposals);
-    expect(props).toHaveLength(1);
-    expect(props[0].paperId).toBe(winner.id);
-  });
-
-  it("승자에 같은 액션 pending이 이미 있으면 패자 제안은 cascade로 사라진다", async () => {
-    const db = await createTestDb();
-    const [winner] = await db.insert(papers).values({ title: "W" }).returning();
-    const [loser] = await db.insert(papers).values({ title: "L" }).returning();
-    await db.insert(milestoneProposals).values([
-      { paperId: winner.id, action: "promote", llmReason: "w", evidence: {} },
-      { paperId: loser.id, action: "promote", llmReason: "l", evidence: {} },
-    ]);
-    await mergePaperPair(db, winner.id, loser.id);
-    const props = await db.select().from(milestoneProposals);
-    expect(props).toHaveLength(1);
-    expect(props[0].llmReason).toBe("w");
   });
 
   it("패자를 top-K에 갖던 제3 논문의 semantic 엣지가 병합 후 승자로 복원된다", async () => {

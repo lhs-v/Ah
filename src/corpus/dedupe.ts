@@ -1,5 +1,5 @@
 import { eq, and, isNotNull, inArray, or } from "drizzle-orm";
-import { papers, highlights, wikiPages, wikiLinks, milestoneProposals, activityLog, edges } from "@/db/schema";
+import { papers, highlights, wikiPages, wikiLinks, activityLog, edges } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { rebuildEdgesForPaper } from "@/graph/edges";
 
@@ -43,24 +43,7 @@ export async function mergePaperPair(db: Db, winnerId: string, loserId: string):
       await tx.delete(wikiPages).where(and(eq(wikiPages.paperId, loserId), eq(wikiPages.type, "paper")));
     }
 
-    // pending 제안: 승자에 같은 액션 pending이 없을 때만 repoint (pending 중복 방지 규칙 유지)
-    const loserProps = await tx.select().from(milestoneProposals).where(eq(milestoneProposals.paperId, loserId));
-    for (const p of loserProps) {
-      if (p.status !== "pending") continue; // 비pending 이력은 cascade 정리
-      const clash = await tx
-        .select({ id: milestoneProposals.id })
-        .from(milestoneProposals)
-        .where(
-          and(
-            eq(milestoneProposals.paperId, winnerId),
-            eq(milestoneProposals.action, p.action),
-            eq(milestoneProposals.status, "pending"),
-          ),
-        );
-      if (clash.length === 0) {
-        await tx.update(milestoneProposals).set({ paperId: winnerId }).where(eq(milestoneProposals.id, p.id));
-      }
-    }
+    // (구 이정표 제안 repoint는 07-18 시스템 철거로 소멸 — isMilestone OR 병합만 유지.)
 
     // 승자 빈 필드 보강 — 패자가 가진 것만. 이정표 지위는 OR(한쪽이라도 이정표면 유지)
     await tx

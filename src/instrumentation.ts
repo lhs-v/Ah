@@ -21,9 +21,8 @@ export async function register() {
         while (await runNextJob(db)) {
           /* drain */
         }
-        // 이정표 동결(2026-07-13, 사용자 지시): 평가 런 트리거 제거 — 후속에서 전면 재설계.
-        // 데이터(제안 18·런 6)는 삭제됨, 백업 storage/backup-milestones-2026-07-13.sql.
-        // /milestones 라우트·src/milestones 코드는 휴면(미링크) 상태로 존치 — 재설계 시 교체.
+        // (구 이정표 제안 시스템은 07-18 완전 철거 — 사용자 "걷어내자". 백업
+        //  storage/backup-milestones-2026-07-18.sql. 추천은 별도 방향으로 재논의.)
       } catch (e) {
         console.error("[worker]", e);
       } finally {

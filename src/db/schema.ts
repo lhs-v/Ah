@@ -333,28 +333,10 @@ export const edges = pgTable(
   ],
 );
 
-// 이정표 전환 제안 (플랜 B가 생성·소비 — 스펙 §4.1). paperId nullable: add 제안은 승인 전 논문이 없다.
-export const milestoneProposals = pgTable("milestone_proposals", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  paperId: uuid("paper_id").references(() => papers.id, { onDelete: "cascade" }),
-  action: text("action", { enum: ["promote", "demote", "add"] }).notNull(),
-  status: text("status", { enum: ["pending", "approved", "rejected"] }).notNull().default("pending"),
-  llmReason: text("llm_reason").notNull(),
-  // 판정 시점 스냅숏 { degree, reception, nodeCount, corpusAxis? } / add는 { arxivId, title, year }
-  evidence: jsonb("evidence").$type<Record<string, unknown>>().notNull(),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  decidedAt: timestamp("decided_at"),
-});
-
-// 이정표 평가 런 (자동: ready +5 / 수동 버튼 — 스펙 §4.3)
-export const evaluationRuns = pgTable("evaluation_runs", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  trigger: text("trigger", { enum: ["auto", "manual"] }).notNull(),
-  status: text("status", { enum: ["pending", "running", "done", "failed"] }).notNull().default("pending"),
-  stats: jsonb("stats").$type<Record<string, unknown>>().notNull().default({}),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  finishedAt: timestamp("finished_at"),
-});
+// (구 이정표 제안 시스템(milestone_proposals·evaluation_runs)은 07-18 완전 철거 —
+//  D-1 동결 이후 사용자 결정 "걷어내자". 데이터 백업 storage/backup-milestones-2026-07-18.sql,
+//  0025 drop. papers.isMilestone 수기 큐레이션 플래그와 지도 표시는 존치.
+//  추천 시스템은 별도 방향으로 재논의 — ROADMAP 결정 대기.)
 
 // ── CWC 분류·자원 (E-1 §2). 계층은 cwcId 문자열로 연결(스냅샷 동기화 대상). ──
 export const areas = pgTable("areas", {
