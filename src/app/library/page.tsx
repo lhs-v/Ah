@@ -216,7 +216,6 @@ export default async function LibraryPage({
                       venueYear: p.venueYear,
                       venueNote: p.venueNote,
                       fallbackVenue: p.venue,
-                      fallbackYear: p.publicationDate,
                     })}
                     org={org}
                   />

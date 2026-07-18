@@ -370,6 +370,24 @@ arXiv journal-ref는 저자 수기라 불채용.
 변동·피인용 급증·수상 라벨 → 홈 소식 카드) · 지도 venue 렌즈(venue 데이터 완주 후 —
 정규 venueId·oral 라벨·하중 비율이 있어야 색칠 이상의 고도화 가능, 07-18 사용자 확인).
 
+**07-18 구현·리뷰 이력(커밋 78a1475 + 후속)**: 기반 구현 완료 — 소비자 3종은 다음 백로그.
+- 문언 개정: 업로드 단건은 "로컬 조인 우선" 대신 **항상 /filter 순회**(수락 목록 비저장 —
+  라벨만 정본에 기록. 학회당 1요청·게이트 1.2s). 백필은 .probe가 아니라 POST {conferences:true,
+  maxScans:99} 1회(주간 기본 상한 3 + deferred 이월). datasets-server 429 실측 → 게이트+
+  Retry-After 백오프. venueYear 폴백(출판연도) 폐지 — ICLR류 전년 arXiv 관례에서 "ICLR 2024"
+  오표기 경로라 무연도가 안전.
+- 4관점 리뷰 반영: 페이징 종료를 원시 행 수(rawCount)로(비-arXiv 100행 연속의 조기 종료+sha
+  박제 결손 방지) · applyVenue CAS형 단일 UPDATE(병주 시 약한 소스 역전 창 제거) ·
+  arXiv.org 가드를 부품(upsertVenueFromS2→null)에 내장(우회 재유입 봉쇄 — 실측 28편 오염
+  정리) · 철회 스테일 해제(완주 스캔 미적중 라벨 회수) · 주간 미라벨 재시도 5편(종료 학회
+  sha 불변 × 업로드 단건 실패의 영구 유실 구멍) · pickShortName 영숫자 한정(NAACL-HLT 분열
+  방지) · vN 접미 제거 · upsertVenue 동시 삽입 onConflict.
+- 백필 실측: 학회 10/10 완주 — conferences 채널 3편(LLaDA NeurIPS 2025 oral·Titans/
+  Illusion poster), S2 적용 88·게이트 차단 3·실패 0. NeurIPS 이중 표기 정본 수렴.
+  최종 venues 15행·정본 라벨 63편·미게재(null) 40편.
+- 잔여 기록: slug 동음 학회(ISWC류) 무음 병합은 AI 범위 밖 관찰 항목 · venueLabel의
+  ingest 층 위치는 소비자 확장 시 app/ui로 이동 검토.
+
 ## §10 운영 가시성·자동화 (07-18 사용자 확정)
 
 **목표**: 유지보수가 잘 되고 있는지를 프로젝트 주목적(읽기·지도)과 분리된 자리에서 한눈에 —

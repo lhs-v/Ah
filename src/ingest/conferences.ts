@@ -2,8 +2,8 @@
  * arxiv_id로 조인해 "ICLR 2025 · oral" 라벨을 만든다. 비용 재설계(§9): 주간은 목록 1 + sha ~10요청
  * (변경 감지만), 전량 스캔(학회당 rows 페이징 ~25요청)은 신규 학회·리비전 변경 시에만.
  * 실측 검증(07-18): CWC /conferences/ 10개(tier-a)·hub API sha·datasets-server /rows·/filter where. */
-import { eq } from "drizzle-orm";
-import { papers, conferenceSyncs } from "@/db/schema";
+import { and, desc, eq, isNotNull, isNull, notInArray } from "drizzle-orm";
+import { papers, conferenceSyncs, venues } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { upsertVenue, applyVenue, venueSlug } from "./venues";
 import { makeRateGate, retryDelayMs } from "./semantic-scholar";
@@ -15,9 +15,19 @@ export type ConfRow = { arxivId: string; type: string | null }; // type: oral/sp
 export type ConfDeps = {
   list: () => Promise<ConferenceInfo[]>;
   sha: (hfDataset: string) => Promise<string | null>;
-  rowsPage: (hfDataset: string, offset: number, length: number) => Promise<{ rows: ConfRow[]; total: number }>;
+  /** rawCount = 필터 전 원시 행 수(07-18 리뷰) — 종료 판정은 반드시 이것으로.
+   * 필터 후(rows) 길이로 판정하면 비-arXiv 행 100개 연속 페이지에서 조기 종료 후 sha까지
+   * 기록돼 잔여분이 리비전 변경 전까지 무음 결손된다. */
+  rowsPage: (hfDataset: string, offset: number, length: number) => Promise<{ rows: ConfRow[]; total: number; rawCount: number }>;
+  /** 미라벨 재시도용(주간) — cwc 스텝 단건 실패의 영구 유실 방지 안전망(07-18 리뷰). */
+  filter?: (hfDataset: string, arxivId: string) => Promise<ConfRow | null>;
 };
-export type ConfReport = { conferences: number; scanned: string[]; deferred: number; matched: number; labeled: number; errors: string[] };
+export type ConfReport = {
+  conferences: number; scanned: string[]; deferred: number;
+  matched: number; labeled: number; unlabeled: number; retried: number; errors: string[];
+};
+/** 주간 미라벨 재시도 상한 — 최근 업로드분 위주(학회당 /filter라 편당 ~10요청). */
+export const RETRY_UNLABELED_LIMIT = 5;
 
 /** 주간 1회당 전량 스캔 상한 — datasets-server 예의(첫 백필은 수동 POST가 99로 호출해 1회 완주). */
 export const DEFAULT_MAX_SCANS = 3;
@@ -59,7 +69,7 @@ export function toConfRows(rowsJson: any): ConfRow[] {
 /** 학회 라벨 수확 — 목록 최신화 → sha 비교 → 신규/변경 학회만 전량 스캔 → 서재 조인.
  * sha는 스캔 "성공" 시에만 기록(중간 실패 시 다음 주기에 재시도되도록). */
 export async function harvestConferences(db: Db, deps: ConfDeps, opts?: { maxScans?: number }): Promise<ConfReport> {
-  const report: ConfReport = { conferences: 0, scanned: [], deferred: 0, matched: 0, labeled: 0, errors: [] };
+  const report: ConfReport = { conferences: 0, scanned: [], deferred: 0, matched: 0, labeled: 0, unlabeled: 0, retried: 0, errors: [] };
   const maxScans = opts?.maxScans ?? DEFAULT_MAX_SCANS;
   const list = await deps.list();
   report.conferences = list.length;
@@ -94,12 +104,14 @@ export async function harvestConferences(db: Db, deps: ConfDeps, opts?: { maxSca
     try {
       let offset = 0;
       let venueId: string | null = null;
+      const matchedIds: string[] = [];
       for (;;) {
         const page = await deps.rowsPage(conf.hfDataset, offset, PAGE_LEN);
         for (const row of page.rows) {
           const pid = byArxiv.get(row.arxivId);
           if (!pid) continue;
           report.matched++;
+          matchedIds.push(pid);
           venueId ??= await upsertVenue(db, {
             slug: venueSlug(conf.shortName),
             shortName: conf.shortName,
@@ -109,11 +121,43 @@ export async function harvestConferences(db: Db, deps: ConfDeps, opts?: { maxSca
           if (await applyVenue(db, pid, { venueId, source: "conferences", year: conf.year, note: row.type })) report.labeled++;
         }
         offset += PAGE_LEN;
-        if (page.rows.length === 0 || offset >= page.total) break;
+        // 종료 판정은 원시 행 수(rawCount) — 필터 후 길이는 비-arXiv 연속 페이지에서 조기 종료(07-18 리뷰).
+        if (page.rawCount === 0 || offset >= page.total) break;
+      }
+      // 철회 스테일 해제(07-18 리뷰): 이 학회·연도 라벨인데 이번 완주 스캔에서 미적중 = 목록에서
+      // 빠진 것 — add-only면 영구 잔존한다. 라벨 해제(원문 폴백 상태로 복귀).
+      const [vrow] = await db.select({ id: venues.id }).from(venues).where(eq(venues.slug, venueSlug(conf.shortName)));
+      if (vrow) {
+        const staleWhere = and(
+          eq(papers.venueId, vrow.id),
+          eq(papers.venueYear, conf.year),
+          eq(papers.venueSource, "conferences"),
+          ...(matchedIds.length ? [notInArray(papers.id, matchedIds)] : []),
+        );
+        await db.update(papers).set({ venueId: null, venueYear: null, venueNote: null, venueSource: null }).where(staleWhere);
       }
       await db.update(conferenceSyncs).set({ sha, syncedAt: new Date() }).where(eq(conferenceSyncs.slug, conf.slug));
     } catch (e) {
       report.errors.push(`${conf.slug} scan: ${String(e).slice(0, 100)}`);
+    }
+  }
+
+  // 미라벨 재시도(07-18 리뷰): 종료된 학회는 sha가 안 바뀌어 재스캔이 없다 — 업로드 cwc 스텝의
+  // /filter 단건이 실패하면 라벨이 영구 유실되던 구멍을 주간이 소량(최근 업로드 순) 메운다.
+  if (deps.filter) {
+    const unlabeled = await db
+      .select({ id: papers.id })
+      .from(papers)
+      .where(and(isNull(papers.venueId), isNotNull(papers.arxivId)))
+      .orderBy(desc(papers.createdAt))
+      .limit(RETRY_UNLABELED_LIMIT);
+    report.unlabeled = unlabeled.length;
+    for (const p of unlabeled) {
+      try {
+        if (await resolveVenueForPaper(db, deps.filter, p.id)) report.retried++;
+      } catch {
+        // 개별 실패 무시 — 다음 주기 재시도
+      }
     }
   }
   return report;
@@ -125,8 +169,9 @@ export async function resolveVenueForPaper(
   filter: (hfDataset: string, arxivId: string) => Promise<ConfRow | null>,
   paperId: string,
 ): Promise<boolean> {
-  const [p] = await db.select({ arxivId: papers.arxivId }).from(papers).where(eq(papers.id, paperId));
+  const [p] = await db.select({ arxivId: papers.arxivId, venueSource: papers.venueSource }).from(papers).where(eq(papers.id, paperId));
   if (!p?.arxivId) return false;
+  if (p.venueSource === "conferences") return false; // 이미 확정 라벨 — 전 학회 재조회 낭비 방지
   const syncs = await db.select().from(conferenceSyncs);
   for (const s of syncs) {
     let row: ConfRow | null = null;
@@ -176,15 +221,20 @@ export async function hfDatasetSha(hfDataset: string): Promise<string | null> {
   return typeof j?.sha === "string" ? j.sha : null;
 }
 
-export async function hfRowsPage(hfDataset: string, offset: number, length: number): Promise<{ rows: ConfRow[]; total: number }> {
+export async function hfRowsPage(hfDataset: string, offset: number, length: number): Promise<{ rows: ConfRow[]; total: number; rawCount: number }> {
   const j = await getJson(
     `${DS_BASE}/rows?dataset=${encodeURIComponent(hfDataset)}&config=default&split=train&offset=${offset}&length=${length}`,
   );
-  return { rows: toConfRows(j), total: typeof j?.num_rows_total === "number" ? j.num_rows_total : 0 };
+  return {
+    rows: toConfRows(j),
+    total: typeof j?.num_rows_total === "number" ? j.num_rows_total : 0,
+    rawCount: Array.isArray(j?.rows) ? j.rows.length : 0,
+  };
 }
 
-export async function hfFilterArxiv(hfDataset: string, arxivId: string): Promise<ConfRow | null> {
-  if (!/^[0-9]{4}\.[0-9]{4,5}(v[0-9]+)?$/.test(arxivId)) return null; // where 절 주입 방어 — arXiv ID 형식만
+export async function hfFilterArxiv(hfDataset: string, rawArxivId: string): Promise<ConfRow | null> {
+  const arxivId = rawArxivId.replace(/v\d+$/, ""); // 데이터셋은 무버전 id — vN 접미 무음 미스 방지(07-18 리뷰)
+  if (!/^[0-9]{4}\.[0-9]{4,5}$/.test(arxivId)) return null; // where 절 주입 방어 — arXiv ID 형식만
   const where = encodeURIComponent(`"arxiv_id"='${arxivId}'`);
   const j = await getJson(
     `${DS_BASE}/filter?dataset=${encodeURIComponent(hfDataset)}&config=default&split=train&where=${where}&limit=1`,

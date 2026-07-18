@@ -15,6 +15,9 @@ describe("pickShortName — 약칭 선정", () => {
     expect(pickShortName("Nature", [])).toBe("Nature");
     expect(pickShortName("Journal of machine learning research", ["J Mach Learn Res"])).toBe("Journal of machine learning research");
   });
+  it("복합 약칭(NAACL-HLT)은 후보 제외 — conferences 채널과 slug 수렴(07-18 리뷰)", () => {
+    expect(pickShortName("North American Chapter of the ACL", ["NAACL", "NAACL-HLT"])).toBe("NAACL");
+  });
   it("slug 정규화·kind 정규화", () => {
     expect(venueSlug("NeurIPS")).toBe("neurips");
     expect(venueSlug("Trans. Mach. Learn. Res.")).toBe("transmachlearnres");
@@ -53,6 +56,8 @@ describe("applyS2Venue — arXiv.org 가드(§9: 미게재 = venueId null)", () 
     expect(await db.select().from(venues)).toHaveLength(0);
     const [p] = await db.select().from(papers).where(eq(papers.id, A));
     expect(p.venueId).toBeNull();
+    // 가드는 부품에 내장(우회 표면 봉쇄) — upsertVenueFromS2 직접 호출도 null
+    expect(await upsertVenueFromS2(db, { id: "s2-arxiv", name: "arXiv.org", type: null, alternateNames: [], url: null })).toBeNull();
   });
   it("정상 학회는 적용", async () => {
     const db = await createTestDb();

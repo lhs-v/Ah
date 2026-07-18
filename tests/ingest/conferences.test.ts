@@ -44,8 +44,8 @@ function mkDeps(over?: Partial<ConfDeps>): ConfDeps & { shaCalls: string[]; rows
     rowsPage: async (ds) => {
       rowsCalls.push(ds);
       return ds.includes("ICLR")
-        ? { rows: [{ arxivId: "2501.11111", type: "oral" }, { arxivId: "9999.99999", type: "poster" }], total: 2 }
-        : { rows: [{ arxivId: "2502.22222", type: null }], total: 1 };
+        ? { rows: [{ arxivId: "2501.11111", type: "oral" }, { arxivId: "9999.99999", type: "poster" }], total: 2, rawCount: 2 }
+        : { rows: [{ arxivId: "2502.22222", type: null }], total: 1, rawCount: 1 };
     },
     ...over,
   };
@@ -92,6 +92,56 @@ describe("harvestConferences", () => {
     expect(r.deferred).toBe(1);
     const [cvpr] = await db.select().from(conferenceSyncs).where(eq(conferenceSyncs.slug, "cvpr-2025"));
     expect(cvpr.sha).toBeNull(); // 미스캔 — 재시도 보장
+  });
+});
+
+describe("07-18 리뷰 회귀 — 페이징·철회·재시도", () => {
+  it("비-arXiv 100행 페이지(필터 후 0행)에서도 스캔이 계속된다 — rawCount 종료 판정", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ id: A, title: "Late match", status: "ready", arxivId: "2501.11111" });
+    const deps = mkDeps({
+      list: async () => [{ slug: "cvpr-2025", hfDataset: "ai-conferences/CVPR2025", shortName: "CVPR", year: 2025, paperCount: 150 }],
+      rowsPage: async (_ds, offset) =>
+        offset === 0
+          ? { rows: [], total: 150, rawCount: 100 } // 비-arXiv 게재작 100행 — 구현 v1은 여기서 조기 break
+          : { rows: [{ arxivId: "2501.11111", type: null }], total: 150, rawCount: 50 },
+    });
+    const r = await harvestConferences(db, deps);
+    expect(r.matched).toBe(1); // 두 번째 페이지의 매치를 놓치지 않는다
+  });
+
+  it("철회 스테일 해제 — 리스캔에서 빠진 논문의 라벨을 걷는다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ id: A, title: "Later retracted", status: "ready", arxivId: "2501.11111" });
+    const first = mkDeps({
+      list: async () => [{ slug: "iclr-2025", hfDataset: "ai-conferences/ICLR2025", shortName: "ICLR", year: 2025, paperCount: 1 }],
+    });
+    await harvestConferences(db, first);
+    expect((await db.select().from(papers).where(eq(papers.id, A)))[0].venueSource).toBe("conferences");
+    // 리비전 변경 + 목록에서 A 소멸
+    const second = mkDeps({
+      list: async () => [{ slug: "iclr-2025", hfDataset: "ai-conferences/ICLR2025", shortName: "ICLR", year: 2025, paperCount: 0 }],
+      sha: async () => "sha-changed",
+      rowsPage: async () => ({ rows: [], total: 0, rawCount: 0 }),
+    });
+    await harvestConferences(db, second);
+    const [p] = await db.select().from(papers).where(eq(papers.id, A));
+    expect(p.venueId).toBeNull(); // 라벨 해제 — 원문 폴백 상태로 복귀
+    expect(p.venueSource).toBeNull();
+  });
+
+  it("미라벨 재시도 — deps.filter가 있으면 venueId null 논문을 소량 /filter로 메운다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ id: B, title: "Missed at upload", status: "ready", arxivId: "2502.22222" });
+    const deps = mkDeps({
+      list: async () => [{ slug: "neurips-2025", hfDataset: "ai-conferences/NeurIPS2025", shortName: "NeurIPS", year: 2025, paperCount: 1 }],
+      rowsPage: async () => ({ rows: [], total: 0, rawCount: 0 }), // 스캔은 미적중
+      filter: async (_ds, id) => (id === "2502.22222" ? { arxivId: id, type: "oral" } : null),
+    });
+    const r = await harvestConferences(db, deps);
+    expect(r.retried).toBe(1);
+    const [p] = await db.select().from(papers).where(eq(papers.id, B));
+    expect(p.venueNote).toBe("oral");
   });
 });
 

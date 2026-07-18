@@ -83,7 +83,13 @@
   오탐)·rangeHit 검증·서지 창 800·s2쌍 멘션 수집(TÜLU 해소)·approved 재수집·경합 setWhere
   가드·G3 컬럼 기준 보존. **실측: 멘션 0 61.1%→14.0%·load 387→552·형식 미인식 0편**,
   needsLlm 회색지대 축소·빗변 오판 2건 하중 복귀. 골든 픽스처 8편 박제.
-- **테스트 763 · tsc 클린.**
+- **07-18d venue 정본화 완료(`78a1475`+후속, 스펙 §9)**: venues·conference_syncs(0022)·
+  papers.venueId/Year/Note/Source, 공급 2채널(S2 publicationVenue·ai-conferences) 우선순위
+  게이트(CAS UPDATE), 주간 변경 감지(목록1+sha10)·업로드 단건·미라벨 재시도. 백필: 학회
+  10/10·S2 88편 — **LLaDA NeurIPS 2025 oral** 실증, venues 15행·라벨 63편·미게재 40(null).
+  4관점 리뷰 반영(rawCount 종료·철회 해제·arXiv 가드 내장·429 게이트 등). 허브·서재 표시 =
+  정본 라벨("NeurIPS 2025 · oral") 우선.
+- **테스트 783 · tsc 클린.**
 - **SSR 6경로 200 확인(07-15)**: /·/library·/graph·/inbox·/tasks·/concepts 전량 OK.
 - **needsLlm 잔여: 55건** (주간 20씩 소진, 07-18 실측 — §8 v2 재산정으로 축소 예상).
 - **인용 확인 현황(SQL 실측 07-18)**:
@@ -114,8 +120,8 @@
 1. ~~멘션 추출 v2~~ **완료(07-18c — 61.1%→14.0%)**.
 2. ~~형식 미인식 감지기~~ **완료(07-18c — BuildReport.unrecognizedStyle·현재 0편)**.
    주간 영속 기록은 §10 job_runs에서.
-3. venues 정규화 + S2 publicationVenue 수확 + ai-conferences 조인(§9) + 백필·시드 공급 중단.
-4. 출처 이동 카드(venue×연도 동등 스택·하중 기준 중요도 줄) · 변경 소식 paper_events.
+3. ~~venues 정규화 + 조인~~ **완료(07-18d — venues 15·라벨 63편)**.
+4. 출처 이동 카드(venue×연도 동등 스택·하중 기준 중요도 줄) · 변경 소식 paper_events. **다음 타자.**
 5. 경로 A 대조 UI — 발췌 vs 서재 서지 나란히 + 매칭 근거 칩(성·연도·제목 토큰 — detect가
    이미 계산, signals 노출만).
 6. LLM 판정 입력 강화(v2 후 잔여 회색지대 한정 — 초록 포함·멘션 상한·qwen3:14b 비교,

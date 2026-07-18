@@ -81,7 +81,6 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     venueYear: paper.venueYear,
     venueNote: paper.venueNote,
     fallbackVenue: paper.venue,
-    fallbackYear: paper.publicationDate,
   });
   const metaSuffix = [year, venueDisplay, org].filter(Boolean).join(" · ");
 
