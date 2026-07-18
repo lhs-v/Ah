@@ -232,13 +232,20 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
       const t = decideTier(tierIn);
 
       if (approvedSet.has(pk)) {
-        // 승인 = 신원 확정(status 불변). 성격(tier·grade)과 증거(멘션)는 신호가 계속 결정한다(07-18 리뷰).
+        // 승인 = 신원 확정(status 불변). 성격(tier·grade)·증거(멘션)는 신호가 계속 결정하되,
+        // 사용자 성격 확정(signals.userTier — 07-18 결정 2형)은 최상 판단(§6.5 ③): 신호보다 우선.
+        const prevSig = (prevOf.get(pk)?.signals ?? {}) as Record<string, unknown>;
+        const userTier = prevSig.userTier === "load" || prevSig.userTier === "nominal" ? (prevSig.userTier as "load" | "nominal") : null;
         const signals: Record<string, unknown> = { ...tierIn, matchKey: f.matchKey, needsLlm: false };
+        if (userTier) signals.userTier = userTier;
+        for (const k of ["llmJudged", "llmTier", "llmConfidence"] as const) {
+          if (prevSig[k] !== undefined) signals[k] = prevSig[k]; // 판정 이력 보존
+        }
         await tx
           .update(citations)
-          .set({ tier: t.tier, grade: t.grade, signals, origin: f.origin })
+          .set({ tier: userTier ?? t.tier, grade: t.grade, signals, origin: f.origin })
           .where(and(eq(citations.citingId, f.citing), eq(citations.citedId, f.cited), sql`${citations.status} = 'approved'`));
-        countDiff(pk, t.tier, t.grade);
+        countDiff(pk, userTier ?? t.tier, t.grade);
         await writeMentions(f);
         continue;
       }

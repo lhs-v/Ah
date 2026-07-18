@@ -5,10 +5,17 @@ import { createTestDb } from "../helpers/db";
 import { papers, citations, edges } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 
-describe("parseReconcileDecision", () => {
-  it("정상 바디", () => {
+describe("parseReconcileDecision — 결정 2형(07-18)", () => {
+  it("신원형(approve)", () => {
     expect(parseReconcileDecision({ citingId: "a", citedId: "b", approve: true }))
-      .toEqual({ citingId: "a", citedId: "b", approve: true });
+      .toEqual({ citingId: "a", citedId: "b", decision: true });
+  });
+  it("성격형(tier)", () => {
+    expect(parseReconcileDecision({ citingId: "a", citedId: "b", tier: "load" }))
+      .toEqual({ citingId: "a", citedId: "b", decision: "load" });
+    expect(parseReconcileDecision({ citingId: "a", citedId: "b", tier: "nominal" }))
+      .toEqual({ citingId: "a", citedId: "b", decision: "nominal" });
+    expect(parseReconcileDecision({ citingId: "a", citedId: "b", tier: "weird" })).toBeNull();
   });
   it("누락·비불리언·자기참조 거부", () => {
     expect(parseReconcileDecision({ citingId: "a", citedId: "b" })).toBeNull();
@@ -37,6 +44,30 @@ async function seedPendingCitation(db: Awaited<ReturnType<typeof createTestDb>>)
   });
   return { citing, cited };
 }
+
+describe("decideCitation 성격형(tier) — 연결 유지·티어만 확정(07-18)", () => {
+  it("tier='load' → approved·tier=load·userTier 기록·needsLlm 해제(연결 파괴 없음)", async () => {
+    const db = await createTestDb();
+    const { citing, cited } = await seedPendingCitation(db);
+    await db.update(citations).set({ tier: "nominal", signals: { needsLlm: true, llmJudged: true, llmTier: "nominal", llmConfidence: 0.6 } })
+      .where(eq(citations.citingId, citing.id));
+    const result = await decideCitation(db, citing.id, cited.id, "load");
+    expect(result).toBe("approved");
+    const [row] = await db.select().from(citations).where(eq(citations.citingId, citing.id));
+    expect(row.status).toBe("approved"); // 거절이 아니다 — 연결 유지
+    expect(row.tier).toBe("load");
+    const sig = row.signals as Record<string, unknown>;
+    expect(sig.userTier).toBe("load");
+    expect(sig.needsLlm).toBe(false);
+    expect(sig.llmTier).toBe("nominal"); // 판정 이력 보존
+  });
+  it("pending 아니면 not_pending", async () => {
+    const db = await createTestDb();
+    const { citing, cited } = await seedPendingCitation(db);
+    await db.update(citations).set({ status: "approved" }).where(eq(citations.citingId, citing.id));
+    expect(await decideCitation(db, citing.id, cited.id, "nominal")).toBe("not_pending");
+  });
+});
 
 describe("decideCitation 통합 (PGlite)", () => {
   it("approve=true → status=approved, decidedAt not null, edges에 citation 행 생성", async () => {

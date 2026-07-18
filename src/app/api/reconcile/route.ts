@@ -55,9 +55,9 @@ export async function GET() {
 
 export async function POST(req: Request) {
   const parsed = parseReconcileDecision(await req.json().catch(() => null));
-  if (!parsed) return NextResponse.json({ error: "citingId, citedId, approve 필요" }, { status: 400 });
+  if (!parsed) return NextResponse.json({ error: "citingId·citedId + (approve | tier) 필요" }, { status: 400 });
   try {
-    const result = await decideCitation(db, parsed.citingId, parsed.citedId, parsed.approve);
+    const result = await decideCitation(db, parsed.citingId, parsed.citedId, parsed.decision);
     if (result === "not_pending") return NextResponse.json({ error: "pending 상태의 해당 쌍 없음" }, { status: 404 });
     return NextResponse.json({ ok: true, status: result }); // 추출 전 응답 계약 유지({ ok, status })
   } catch (e) {

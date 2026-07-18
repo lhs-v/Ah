@@ -139,7 +139,10 @@ function IdentityCard({ it, onDecide }: { it: Item; onDecide: (it: Item, approve
   );
 }
 
-function Card({ it, onDecide }: { it: Item; onDecide: (it: Item, approve: boolean) => void }) {
+/** 성격 판정 카드(B) — 질문이 "하중인가 명목인가"이므로 답 버튼도 그 둘(07-18 사용자 발각:
+ * 구 승인/거절 재사용은 거절이 실존 간선을 파괴하는 함정이었다 — 신원은 certain이라 연결 부정 없음).
+ * LLM 칩의 수치는 확률이 아니라 자기확신 — 0.7 미만이라 사람에게 넘어온 것. */
+function NatureCard({ it, onTier }: { it: Item; onTier: (it: Item, tier: "load" | "nominal") => void }) {
   return (
     <article style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>
       <div style={{ lineHeight: 1.5 }}>
@@ -148,13 +151,14 @@ function Card({ it, onDecide }: { it: Item; onDecide: (it: Item, approve: boolea
       <div style={{ margin: "6px 0" }}>
         <EvidenceChips s={it.signals} />
       </div>
-      {it.signals.excerpt && (
-        <div style={{ fontSize: 12, color: "var(--muted)", margin: "6px 0", paddingLeft: 10, borderLeft: "2px solid var(--border)", lineHeight: 1.6 }}>
-          참고문헌 발췌: …{it.signals.excerpt}…
-        </div>
-      )}
-      <button onClick={() => onDecide(it, true)} style={{ marginRight: 8 }}>승인</button>
-      <button onClick={() => onDecide(it, false)}>거절</button>
+      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <button onClick={() => onTier(it, "load")} title="이 인용에 실제로 기대고 있다(방법 차용·베이스라인·의존) — 지도에 잉크 간선">
+          하중(load)으로 확정
+        </button>
+        <button onClick={() => onTier(it, "nominal")} title="지나가는 언급·배경 — 연결은 유지되나 지도 잉크 없음">
+          명목으로 확정
+        </button>
+      </div>
     </article>
   );
 }
@@ -172,6 +176,14 @@ export default function ReconcilePage() {
     await fetch("/api/reconcile", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ citingId: it.citingId, citedId: it.citedId, approve }),
+    });
+    load();
+  };
+  // 성격 확정(B — 07-18 결정 2형): 연결은 유지, 티어만 사람 판정(userTier — 재구축도 존중).
+  const decideTier = async (it: Item, tier: "load" | "nominal") => {
+    await fetch("/api/reconcile", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ citingId: it.citingId, citedId: it.citedId, tier }),
     });
     load();
   };
@@ -198,9 +210,10 @@ export default function ReconcilePage() {
           <section style={{ marginTop: 18 }}>
             <h2 style={{ fontSize: 15, margin: "10px 0 2px" }}>성격 판정 <span style={{ color: "var(--muted)", fontWeight: 400 }}>{nature.length}</span></h2>
             <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 10px" }}>
-              신호 0·빗변 아님·LLM도 저확신 — <strong>하중(load)인가 명목인가?</strong> 승인=현재 티어 확정.
+              신호 0·빗변 아님·LLM도 저확신(수치는 확률이 아니라 자기확신) — <strong>하중(load)인가 명목인가?</strong>
+              {" "}연결 자체는 확실(arXiv/제목 확정)이라 유지되고, 성격만 확정합니다.
             </p>
-            {nature.length === 0 ? <p style={{ fontSize: 13, color: "var(--muted)" }}>없음</p> : nature.map((it) => <Card key={`${it.citingId}|${it.citedId}`} it={it} onDecide={decide} />)}
+            {nature.length === 0 ? <p style={{ fontSize: 13, color: "var(--muted)" }}>없음</p> : nature.map((it) => <NatureCard key={`${it.citingId}|${it.citedId}`} it={it} onTier={decideTier} />)}
           </section>
         </>
       )}

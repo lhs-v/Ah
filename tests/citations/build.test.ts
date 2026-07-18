@@ -201,6 +201,28 @@ describe("buildCitationsForCorpus — 탐지→기록→마커→티어 (§2.1~2
     expect(mentions.length).toBeGreaterThan(0); // 멘션 동결 해제
   });
 
+  it("사용자 성격 확정(userTier)은 재구축이 존중 — 신호 진공이어도 load 유지(07-18 결정 2형)", async () => {
+    const db = await createTestDb();
+    const vacuumBody = "Intro only.\nReferences\n[1] Other. 2015.\n[2] A. Vaswani et al. Attention is all you need. arXiv:1706.03762, 2017.";
+    await db.insert(papers).values([
+      { id: A, title: "New LLM", publicationDate: "2020-06", status: "ready", fullText: vacuumBody },
+      { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", arxivId: "1706.03762", status: "ready" },
+    ]);
+    await buildCitationsForCorpus(db);
+    // 사용자가 B 섹션에서 "하중으로 확정"한 상태 재현(decide tier 모드 결과)
+    const [before] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    await db.update(citations).set({
+      status: "approved", tier: "load",
+      signals: { ...(before.signals as object), needsLlm: false, userTier: "load" },
+    }).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+
+    await buildCitationsForCorpus(db);
+    const [after] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    expect(after.status).toBe("approved");
+    expect(after.tier).toBe("load"); // 신호 진공(decideTier=nominal)이어도 사용자 판정 우선
+    expect((after.signals as Record<string, unknown>).userTier).toBe("load");
+  });
+
   it("스테일 정리: 재발견 안 되는 auto·pending 행+멘션 삭제, approved는 보존, removedStale 집계 (§2.8·S-3)", async () => {
     const db = await createTestDb();
     const C = "33333333-3333-3333-3333-333333333333"; // 별도 인용자 — pending 발생용
