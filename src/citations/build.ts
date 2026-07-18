@@ -4,10 +4,23 @@ import type { Db } from "@/db/client";
 import { monthValue } from "@/graph/query2";
 import { locateReferences, buildSectionMap, normalizeFingerprint } from "./structure";
 import { detectCitation, type CorpusPaperKey } from "./detect";
-import { findNumericRefNumber, numericMarkerRegex, authorYearRegex, collectMentions, type Mention } from "./markers";
+import { collectMentions, type Mention } from "./markers";
+import { profileCiting, buildMarkersFor } from "./mention-strategy";
 import { decideTier, computeTriangleImplied } from "./tier";
 
-export type BuildReport = { auto: number; pending: number; skippedSameMonth: number; s2Only: number; removedStale: number };
+export type BuildReport = {
+  auto: number;
+  pending: number;
+  skippedSameMonth: number;
+  s2Only: number;
+  removedStale: number;
+  // §8 G2 전후 diff — 룰 변경의 파급을 rebuild가 스스로 보고한다(과탐 정규식의 조용한 오염 방지).
+  tierChanged: number; // 기존 행 대비 tier가 바뀐 쌍
+  gradeChanged: number; // 기존 행 대비 grade가 바뀐 쌍
+  zeroMentionPairs: number; // 로컬 근거 쌍 중 멘션 0 (61.1% 실측의 추적 지표)
+  // §8 형식 미인식 감지기 — 표기 스타일은 citing의 속성: 로컬 쌍 5+인데 전 쌍 멘션 0이면 미인식.
+  unrecognizedStyle: string[];
+};
 
 // 소문자 입자(귀족·전치사 접두 성분): 이것들이 성 토큰 앞에 연속으로 붙으면 성의 일부다.
 const SURNAME_PARTICLES = new Set(["van", "von", "de", "der", "den", "del", "da", "di", "la", "le"]);
@@ -30,7 +43,10 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
   const rows = await db
     .select({ id: papers.id, title: papers.title, arxivId: papers.arxivId, s2Id: papers.s2Id, pub: papers.publicationDate, fullText: papers.fullText })
     .from(papers);
-  const report: BuildReport = { auto: 0, pending: 0, skippedSameMonth: 0, s2Only: 0, removedStale: 0 };
+  const report: BuildReport = {
+    auto: 0, pending: 0, skippedSameMonth: 0, s2Only: 0, removedStale: 0,
+    tierChanged: 0, gradeChanged: 0, zeroMentionPairs: 0, unrecognizedStyle: [],
+  };
 
   // 1저자 성: paper_authors position=0 — 한 번에 로드
   const fa = await db
@@ -48,6 +64,11 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
     year: p.pub && /^\d{4}/.test(p.pub) ? parseInt(p.pub.slice(0, 4), 10) : null,
   }));
   const tOf = new Map(rows.map((p) => [p.id, monthValue(p.pub)] as const));
+  // +1 연도 창 차단용 색인: 같은 성의 y+1 논문이 코퍼스에 실존하면 그 키의 +1 창을 막는다
+  // (GPT-1/GPT-2류 형제 오귀속 방지 — mention-strategy 플랜 §설계 1).
+  const surnameYearSet = new Set(
+    keys.filter((k) => k.firstAuthorSurname && k.year != null).map((k) => `${k.firstAuthorSurname}|${k.year}`),
+  );
 
   // S2 references를 (citingId → citedPaperId) 매칭 맵으로 (신호 병합용)
   const refs = await db.select().from(paperReferences);
@@ -69,6 +90,7 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
     const refsText = refStart != null ? t.slice(refStart) : "";
     const bodyText = refStart != null ? t.slice(0, refStart) : t;
     const map = buildSectionMap(bodyText);
+    const profile = profileCiting(bodyText, refsText); // 스타일 프로파일 — citing당 1회(§8 R5)
     // refsFp 1회 선계산 주입 (인계 2 — detect가 3번째 인자 소비, 내심 반복 정규화 제거)
     const refsFp = refsText ? normalizeFingerprint(refsText) : "";
     const tC = tOf.get(citing.id);
@@ -84,14 +106,21 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
       const local = refsText ? detectCitation(key, refsText, refsFp) : ({ hit: false } as const);
       const s2 = s2Signal.has(`${citing.id}|${key.id}`);
       if (!local.hit && !s2) continue;
-      // 멘션: 번호식 항목 번호 → 마커, 실패 시 저자-연도 역탐지 (§2.3, 인계 6)
+      // 멘션(§8 v2): v1의 배타 분기(번호 성공 시 저자-연도 도달 불가 — Cosmos 전멸) 폐지 —
+      // 프로파일이 고른 후보 마커 집합의 합집합으로 수집한다.
+      // s2-origin 쌍도 수집(TÜLU 실측: 로컬 전멸·s2 14쌍이 멘션 0으로 남던 사각) — 단
+      // refs 분리 성공(refStart)일 때만: 미분리 본문은 서지 항목이 문장으로 새는 과탐 경로다.
       let mentions: Mention[] = [];
-      if (local.hit && bodyText) {
-        const fp = normalizeFingerprint(key.title);
-        const num = refsText ? findNumericRefNumber(refsText, fp) : null;
-        const marker = num != null ? numericMarkerRegex(num)
-          : key.firstAuthorSurname && key.year ? authorYearRegex(key.firstAuthorSurname, key.year) : null;
-        if (marker) mentions = collectMentions(bodyText, map, marker);
+      if (bodyText && refStart != null && (local.hit || s2)) {
+        const markers = buildMarkersFor(profile, refsText, {
+          titleFp: normalizeFingerprint(key.title),
+          surname: key.firstAuthorSurname,
+          year: key.year,
+          blockPlusOne:
+            key.firstAuthorSurname != null && key.year != null &&
+            surnameYearSet.has(`${key.firstAuthorSurname}|${key.year + 1}`),
+        });
+        if (markers.length > 0) mentions = collectMentions(bodyText, map, markers);
       }
       // 제안 큐 증거(§2.2): detect가 준 매칭 성 위치(local.at) 기준 발췌 — 정확히 매칭된 항목을 보여준다.
       // 성 뒤에 제목이 오는 항목 구조에 맞춰 앞 100·뒤 300 비대칭(§S-2). indexOf 첫등장 앵커의 오정렬 제거.
@@ -112,21 +141,30 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
     }
   }
 
+  // §8 형식 미인식 감지기 + 멘션 0 집계 — found 확정 직후, 티어 계산과 독립.
+  const titleOfRow = new Map(rows.map((p) => [p.id, p.title ?? "(무제)"] as const));
+  const perCiting = new Map<string, { n: number; withMention: number }>();
+  for (const f of found) {
+    if (f.origin === "s2") continue; // 로컬 근거 쌍만 — S2-only는 본문 스캔 대상이 아니다
+    const st = perCiting.get(f.citing) ?? { n: 0, withMention: 0 };
+    st.n++;
+    if (f.mentions.length > 0) st.withMention++;
+    else report.zeroMentionPairs++;
+    perCiting.set(f.citing, st);
+  }
+  for (const [cid, st] of perCiting) {
+    if (st.n >= 5 && st.withMention === 0) report.unrecognizedStyle.push(titleOfRow.get(cid) ?? cid);
+  }
+
   // 2패스: 삼각형 → 티어 → upsert (사용자 판정 존중)
   const tri = computeTriangleImplied(found.map((f) => [f.citing, f.cited] as [string, string]));
-  const existing = await db.select({ citingId: citations.citingId, citedId: citations.citedId, status: citations.status, signals: citations.signals }).from(citations);
+  const existing = await db
+    .select({ citingId: citations.citingId, citedId: citations.citedId, status: citations.status, signals: citations.signals, tier: citations.tier, grade: citations.grade })
+    .from(citations);
+  const prevOf = new Map<string, (typeof existing)[number]>(existing.map((e) => [`${e.citingId}|${e.citedId}`, e])); // §8 G2 diff 기반
+  // 사용자 판정만 신원 불변 — llmJudged는 G3 정책(신호 성립 시 신호 우선)에 따라 아래에서 조건 분기.
   const decided = new Set(
-    existing
-      .filter((e) => {
-        if (e.status === "approved" || e.status === "rejected") return true;
-        // llmJudged=true인 auto/pending 행: judge가 확정한 것이므로 tier·needsLlm·status를 덮지 않는다.
-        if (e.status === "auto" || e.status === "pending") {
-          const sig = e.signals as Record<string, unknown> | null;
-          if (sig?.llmJudged === true) return true;
-        }
-        return false;
-      })
-      .map((e) => `${e.citingId}|${e.citedId}`),
+    existing.filter((e) => e.status === "approved" || e.status === "rejected").map((e) => `${e.citingId}|${e.citedId}`),
   );
   // llmJudged 행의 기존 signals·status 보존 맵 (grade·matchKey 등 재계산 신호만 갱신 시 병합 기반)
   const llmJudgedRows = new Map<string, { signals: Record<string, unknown>; status: "auto" | "pending"; tier: string; grade: number }>(
@@ -163,43 +201,7 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
   await db.transaction(async (tx) => {
     for (const f of found) {
       const pk = `${f.citing}|${f.cited}`;
-      if (decided.has(pk)) {
-        // llmJudged 확정 행: grade·matchKey 등 재계산 신호만 갱신(tier·needsLlm·status·llm* 키 보존).
-        const prev = llmJudgedRows.get(pk);
-        if (prev) {
-          const sig2 = s2Signal.get(pk);
-          const sections = [...new Set(f.mentions.map((m) => m.section))];
-          const mergedSignals: Record<string, unknown> = {
-            ...prev.signals, // llmJudged·llmTier·llmConfidence·needsLlm 등 보존
-            // 재계산 신호만 갱신
-            matchKey: f.matchKey,
-            sections,
-            mentionCount: f.mentions.length,
-            influential: sig2?.influential ?? (prev.signals.influential ?? false),
-            intents: sig2?.intents ?? (prev.signals.intents ?? []),
-          };
-          await tx
-            .insert(citations)
-            .values({
-              citingId: f.citing, citedId: f.cited,
-              tier: prev.tier as "load" | "nominal",
-              grade: prev.grade,
-              signals: mergedSignals,
-              origin: f.origin,
-              status: prev.status,
-            })
-            .onConflictDoUpdate({
-              target: [citations.citingId, citations.citedId],
-              set: { signals: mergedSignals, origin: f.origin },
-            });
-          // 멘션 갱신(재계산 신호 반영)
-          await tx.delete(citationMentions).where(and(eq(citationMentions.citingId, f.citing), eq(citationMentions.citedId, f.cited)));
-          if (f.mentions.length > 0) {
-            await tx.insert(citationMentions).values(f.mentions.map((m) => ({ citingId: f.citing, citedId: f.cited, ord: m.ord, sentence: m.sentence.slice(0, 2000), section: m.section })));
-          }
-        }
-        continue; // 거절 영구 억제·승인 신원 불변 (§2.2)
-      }
+      if (decided.has(pk)) continue; // 거절 영구 억제·승인 신원 불변 (§2.2)
       const sig = s2Signal.get(pk);
       const sections = [...new Set(f.mentions.map((m) => m.section))];
       const tierIn = {
@@ -210,9 +212,52 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
         triangleImplied: tri.has(pk),
       };
       const t = decideTier(tierIn);
+      const prev = llmJudgedRows.get(pk);
+
+      if (prev && t.grade === 0) {
+        // §8 G3(보존 절반): 신호 진공이면 judge 확정 보존 —
+        // 재계산 신호만 병합(tier·grade·needsLlm·status·llm* 키는 그대로).
+        const mergedSignals: Record<string, unknown> = {
+          ...prev.signals, // llmJudged·llmTier·llmConfidence·needsLlm 등 보존
+          matchKey: f.matchKey,
+          sections,
+          mentionCount: f.mentions.length,
+          influential: tierIn.influential,
+          intents: tierIn.intents,
+        };
+        await tx
+          .insert(citations)
+          .values({
+            citingId: f.citing, citedId: f.cited,
+            tier: prev.tier as "load" | "nominal",
+            grade: prev.grade,
+            signals: mergedSignals,
+            origin: f.origin,
+            status: prev.status,
+          })
+          .onConflictDoUpdate({
+            target: [citations.citingId, citations.citedId],
+            set: { signals: mergedSignals, origin: f.origin },
+          });
+        await tx.delete(citationMentions).where(and(eq(citationMentions.citingId, f.citing), eq(citationMentions.citedId, f.cited)));
+        if (f.mentions.length > 0) {
+          await tx.insert(citationMentions).values(f.mentions.map((m) => ({ citingId: f.citing, citedId: f.cited, ord: m.ord, sentence: m.sentence.slice(0, 2000), section: m.section })));
+        }
+        continue;
+      }
+
+      // §8 G3(우선 절반): 신호 성립(grade≥1)이면 llmJudged보다 신호 우선 —
+      // llmJudged는 "신호 부재 시의 보조 판정"이라 전제가 사라지면 실효(판정은 이력 키로만 보존).
+      // status는 certainty가 결정 — 신원 미확정(fuzzy pending)은 신호가 성립해도 pending 유지(신원≠성격).
       const status = f.certainty === "certain" ? "auto" : "pending";
-      // probable(pending)일 때만 excerpt 포함 — auto는 인박스 불필요
       const signals: Record<string, unknown> = { ...tierIn, matchKey: f.matchKey, needsLlm: t.needsLlm };
+      if (prev) {
+        signals.llmJudged = true;
+        signals.llmTier = prev.signals.llmTier;
+        signals.llmConfidence = prev.signals.llmConfidence;
+        signals.needsLlm = false; // 신호가 회색지대를 해소했다
+      }
+      // probable(pending)일 때만 excerpt 포함 — auto는 인박스 불필요
       if (status === "pending" && f.excerpt != null) signals.excerpt = f.excerpt;
       await tx
         .insert(citations)
@@ -225,6 +270,12 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
           target: [citations.citingId, citations.citedId],
           set: { tier: t.tier, grade: t.grade, signals, origin: f.origin, status },
         });
+      // §8 G2 diff — 기존 행 대비 tier/grade 변동 집계(신규 쌍은 diff 아님)
+      const before = prevOf.get(pk);
+      if (before) {
+        if (before.tier !== t.tier) report.tierChanged++;
+        if (before.grade !== t.grade) report.gradeChanged++;
+      }
       await tx.delete(citationMentions).where(and(eq(citationMentions.citingId, f.citing), eq(citationMentions.citedId, f.cited)));
       if (f.mentions.length > 0) {
         await tx.insert(citationMentions).values(f.mentions.map((m) => ({ citingId: f.citing, citedId: f.cited, ord: m.ord, sentence: m.sentence.slice(0, 2000), section: m.section })));

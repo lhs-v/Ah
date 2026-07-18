@@ -1,0 +1,118 @@
+/** G1 골든 픽스처(§8) — 07-18 실측 8편의 실제 발췌를 박제한 회귀 방벽.
+ * 새 룰이 기존 스타일 회수율을 떨어뜨리면 여기서 실패한다(플랜 Task 1a).
+ * 발췌 출처: GPT-3(알파)·CodeT5+(대괄호 natbib)·DistilBERT(서술형 대괄호)·TÜLU 3(접미사·개행)·
+ * Genie(그룹 선두·연도 목록)·Llama 2(중첩)·Llama 3(복합 접미)·Cosmos(전략층 테스트에서). */
+import { describe, it, expect } from "vitest";
+import {
+  authorYearRegexes,
+  findAlphaRefLabel,
+  alphaMarkerRegex,
+  numericMarkerRegex,
+  findNumericRefNumber,
+  collectMentions,
+} from "@/citations/markers";
+import { buildSectionMap, normalizeFingerprint } from "@/citations/structure";
+
+const map0 = buildSectionMap("plain body");
+const hits = (text: string, markers: RegExp | RegExp[]) => collectMentions(text, map0, markers);
+
+describe("R1 — 대괄호 natbib (CodeT5+·DistilBERT 실측)", () => {
+  const codet5 =
+    "Large language models (LLMs) [Chen et al., 2021, Wang et al., 2021b, Nijkamp et al., 2023b] have recently demonstrated remarkable success.";
+  it("그룹 선두·중간(접미사 b)·말미 전 위치 매치", () => {
+    expect(hits(codet5, authorYearRegexes("Chen", [2021]))).toHaveLength(1);
+    expect(hits(codet5, authorYearRegexes("Wang", [2021]))).toHaveLength(1);
+    expect(hits(codet5, authorYearRegexes("Nijkamp", [2023]))).toHaveLength(1);
+  });
+  it("서술형 대괄호연도 — Schwartz et al. [2019] (DistilBERT)", () => {
+    expect(hits("Similar work by Schwartz et al. [2019] studies efficiency.", authorYearRegexes("Schwartz", [2019]))).toHaveLength(1);
+  });
+  it("대괄호 그룹 — [Devlin et al., 2018, Radford et al., 2019]", () => {
+    const s = "Pretrained models [Devlin et al., 2018, Radford et al., 2019] dominate the field.";
+    expect(hits(s, authorYearRegexes("Devlin", [2018]))).toHaveLength(1);
+    expect(hits(s, authorYearRegexes("Radford", [2019]))).toHaveLength(1);
+  });
+});
+
+describe("R2 — 알파 라벨 (GPT-3 실측)", () => {
+  const refs =
+    "[VSP+17] Ashish Vaswani, Noam Shazeer, et al. Attention is all you need. In NeurIPS, 2017. " +
+    "[RNSS18] Alec Radford et al. Improving language understanding by generative pre-training. 2018. " +
+    "[DCLT18] Jacob Devlin et al. BERT: Pre-training of deep bidirectional transformers for language understanding. 2018.";
+  it("서지에서 라벨 역추출(지문 구간 매칭)", () => {
+    expect(findAlphaRefLabel(refs, normalizeFingerprint("Attention is all you need"))).toBe("VSP+17");
+    expect(findAlphaRefLabel(refs, normalizeFingerprint("BERT: Pre-training of deep bidirectional transformers for language understanding"))).toBe("DCLT18");
+    expect(findAlphaRefLabel(refs, "notinthere")).toBeNull();
+  });
+  it("토큰 3개 미만이면 알파-키 서지가 아니다(우발 토큰 방어)", () => {
+    expect(findAlphaRefLabel("[VSP+17] Vaswani. Attention is all you need. 2017.", normalizeFingerprint("Attention is all you need"))).toBeNull();
+  });
+  it("본문 단독·그룹 라벨 매치", () => {
+    const body =
+      "Transformer language models [VSP+17] have been fine-tuned, removing task-specific architectures [RNSS18, DCLT18, HR18].";
+    expect(hits(body, alphaMarkerRegex("VSP+17"))).toHaveLength(1);
+    expect(hits(body, alphaMarkerRegex("DCLT18"))).toHaveLength(1);
+    expect(hits(body, alphaMarkerRegex("XX99"))).toHaveLength(0);
+  });
+});
+
+describe("R3 — 그룹(세미콜론) 인용·접두어·중첩 (TÜLU·Genie·Llama 2 실측)", () => {
+  it("그룹 선두 항목 — 연도 뒤가 ')'가 아니라 ';'", () => {
+    const g = "conversational language (Brown et al., 2020; Radford et al., 2018,\n2019) inspired this.";
+    expect(hits(g, authorYearRegexes("Brown", [2020]))).toHaveLength(1);
+    expect(hits(g, authorYearRegexes("Radford", [2019]))).toHaveLength(1); // 연도 목록의 후속 연도
+  });
+  it("접두어 괄호 — (e.g., Brown et al., 2020)", () => {
+    expect(hits("(e.g., Brown et al., 2020) shows scaling.", authorYearRegexes("Brown", [2020]))).toHaveLength(1);
+  });
+  it("중첩 괄호 — (such as BLOOM (Scao et al., 2022), …) (Llama 2)", () => {
+    const s = "public releases (such as BLOOM (Scao et al., 2022), LLaMa-1 (Touvron et al., 2023), and Falcon (Penedo et al., 2023)) exist.";
+    expect(hits(s, authorYearRegexes("Scao", [2022]))).toHaveLength(1);
+    expect(hits(s, authorYearRegexes("Touvron", [2023]))).toHaveLength(1);
+  });
+  it("2저자 — (Smith & Lee, 2020)·(Smith and Lee, 2020)", () => {
+    expect(hits("as argued (Smith & Lee, 2020) recently.", authorYearRegexes("Smith", [2020]))).toHaveLength(1);
+    expect(hits("as argued (Smith and Lee, 2020) recently.", authorYearRegexes("Smith", [2020]))).toHaveLength(1);
+  });
+});
+
+describe("R4 — 연도 접미사·개행·+1 창 (TÜLU·Llama 3 실측)", () => {
+  it("접미사 — (Wei et al., 2022b)", () => {
+    expect(hits("evaluations run with chain of thought prompting (Wei et al., 2022b).", authorYearRegexes("Wei", [2022]))).toHaveLength(1);
+  });
+  it("복합 접미 — (Touvron et al., 2023a,b)", () => {
+    expect(hits("Compared to prior versions (Touvron et al., 2023a,b), we improved quality.", authorYearRegexes("Touvron", [2023]))).toHaveLength(1);
+  });
+  it("개행 분단 + DB연도+1 — (Rafailov\\net al., 2024), DB 2023", () => {
+    expect(hits("DPO (Rafailov\net al., 2024) can directly optimize the objective.", authorYearRegexes("Rafailov", [2023, 2024]))).toHaveLength(1);
+  });
+});
+
+describe("R6 — 혼합 범위 [3, 5–8]", () => {
+  it("범위 세그먼트 내부 번호 매치(en dash·hyphen)", () => {
+    expect(hits("methods [3, 5–8] apply.", numericMarkerRegex(6))).toHaveLength(1);
+    expect(hits("methods [3, 5-8] apply.", numericMarkerRegex(7))).toHaveLength(1);
+    expect(hits("methods [3, 5–8] apply.", numericMarkerRegex(4))).toHaveLength(0);
+    expect(hits("methods [3, 5–8] apply.", numericMarkerRegex(3))).toHaveLength(1); // 나열부 기존 동작
+  });
+});
+
+describe("R5b — 가짜 마침표 토큰은 서지가 아니다 (TÜLU 부록 실측형)", () => {
+  it("비연속 일련(Table 32. · Figure 24.)은 번호식 판정 거부", () => {
+    const fake =
+      "Table 32. For each model we report accuracy. Figure 24. We see improvements. 1. Our team hand labelled data. Attention is all you need. 2017.";
+    expect(findNumericRefNumber(fake, normalizeFingerprint("Attention is all you need"))).toBeNull();
+  });
+});
+
+describe("회귀 — v1 지원 형태 전부 유지", () => {
+  it("괄호·서술형·단독 저자", () => {
+    expect(hits("shown in (Vaswani et al., 2017).", authorYearRegexes("Vaswani", [2017]))).toHaveLength(1);
+    expect(hits("Vaswani et al. (2017) propose attention.", authorYearRegexes("Vaswani", [2017]))).toHaveLength(1);
+    expect(hits("optimizer (Kingma, 2014) is standard.", authorYearRegexes("Kingma", [2014]))).toHaveLength(1);
+  });
+  it("과탐 방지 — 산문·타연도는 침묵", () => {
+    expect(hits("In 2017 Vaswani joined the team.", authorYearRegexes("Vaswani", [2017]))).toHaveLength(0);
+    expect(hits("earlier work (Vaswani et al., 2015) differs.", authorYearRegexes("Vaswani", [2017]))).toHaveLength(0);
+  });
+});

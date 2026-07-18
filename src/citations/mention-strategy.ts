@@ -1,0 +1,55 @@
+/** 멘션 전략 층(§8) — 패턴(markers)과 오케스트레이션(build) 사이의 "언제 무엇을 쓰나".
+ * 왜 분리(플랜 §Architecture): v1의 배타 분기(번호 획득 성공 → 저자-연도 경로 도달 불가)가
+ * Cosmos형 전멸(refs만 번호식·본문은 저자-연도, 22쌍 0멘션)의 구조적 뿌리 —
+ * 스타일 프로파일이 후보 집합을 고르고 멘션은 후보 합집합으로 수집한다.
+ * 새 표기 스타일 추가 = markers에 패턴 + 여기 후보 한 줄(§8 LLM 룰 제안 파이프라인의 반영 지점). */
+import {
+  findNumericRefNumber,
+  numericMarkerRegex,
+  findAlphaRefLabel,
+  alphaMarkerRegex,
+  authorYearRegexes,
+  ALPHA_TOKEN_SOURCE,
+} from "./markers";
+
+export type StyleProfile = { numericBodyCount: number; alphaBib: boolean };
+
+/** 본문에 숫자 브래킷 마커가 이 수 미만이면 번호식 후보를 만들지 않는다.
+ * 판단 근거는 반드시 "본문" — refs 목록의 [n] 토큰 수로 판단하면 Cosmos형을 오판한다(실측 §8 R5). */
+export const NUMERIC_BODY_MIN = 1;
+
+export function profileCiting(bodyText: string, refsText: string): StyleProfile {
+  let numericBodyCount = 0;
+  for (const _ of bodyText.matchAll(/\[\d{1,3}(?:\s*[,;–-]\s*\d{1,3})*\]/g)) numericBodyCount++;
+  const alphaBib = [...refsText.matchAll(new RegExp(ALPHA_TOKEN_SOURCE, "g"))].length >= 3;
+  return { numericBodyCount, alphaBib };
+}
+
+export type CitedMarkerKey = {
+  titleFp: string;
+  surname: string | null;
+  year: number | null;
+  /** 같은 성의 y+1 논문이 코퍼스에 실존 — +1 창 차단(GPT-1/GPT-2류 형제 오귀속 방지, 플랜 §설계 1). */
+  blockPlusOne: boolean;
+};
+
+/** 피인용 하나에 대한 후보 마커 집합 — collectMentions가 합집합으로 소비한다.
+ * 저자-연도는 항상 후보(번호식 논문의 서술형 인용도 실제 멘션 — 플랜 §설계 3). */
+export function buildMarkersFor(profile: StyleProfile, refsText: string, key: CitedMarkerKey): RegExp[] {
+  const out: RegExp[] = [];
+  if (profile.numericBodyCount >= NUMERIC_BODY_MIN && refsText) {
+    const num = findNumericRefNumber(refsText, key.titleFp);
+    if (num != null) out.push(numericMarkerRegex(num));
+  }
+  if (profile.alphaBib && refsText) {
+    const label = findAlphaRefLabel(refsText, key.titleFp);
+    if (label) out.push(alphaMarkerRegex(label));
+  }
+  if (key.surname && key.year) {
+    // 연도 창 [y, y+1]: 실측 불일치 3건(Rombach·Rafailov·Dosovitskiy) 전부 "본문 표기=게재연도=DB+1"
+    // 방향 — y-1은 실증 없이 과탐만 늘려 배제(플랜 §설계 1).
+    const years = key.blockPlusOne ? [key.year] : [key.year, key.year + 1];
+    out.push(...authorYearRegexes(key.surname, years));
+  }
+  return out;
+}

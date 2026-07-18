@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { findNumericRefNumber, numericMarkerRegex, authorYearRegex, collectMentions } from "@/citations/markers";
+import { findNumericRefNumber, numericMarkerRegex, authorYearRegexes, collectMentions } from "@/citations/markers";
 import { buildSectionMap } from "@/citations/structure";
 
 describe("findNumericRefNumber — 번호식 항목 번호 역추출", () => {
@@ -25,14 +25,18 @@ describe("numericMarkerRegex — 본문 [n] 계열", () => {
   });
 });
 
-describe("authorYearRegex — 저자-연도 역탐지", () => {
-  it("(Vaswani et al., 2017)·Vaswani et al. (2017)·접미사 2023a", () => {
-    const re = authorYearRegex("Vaswani", 2017);
-    expect("shown in (Vaswani et al., 2017)").toMatch(re);
-    expect("Vaswani et al. (2017) propose").toMatch(re);
-    const reSuffix = authorYearRegex("Qi", 2023, "a");
-    expect("PP (Qi et al., 2023a)").toMatch(reSuffix);
-    expect("(Qi et al., 2023b)").not.toMatch(reSuffix);
+describe("authorYearRegexes — 저자-연도 역탐지(v2)", () => {
+  const any = (res: RegExp[], text: string) => res.some((re) => re.test(text));
+  it("(Vaswani et al., 2017)·Vaswani et al. (2017)", () => {
+    const res = authorYearRegexes("Vaswani", [2017]);
+    expect(any(res, "shown in (Vaswani et al., 2017)")).toBe(true);
+    expect(any(res, "Vaswani et al. (2017) propose")).toBe(true);
+  });
+  it("접미사는 와일드카드 — 2023a·2023b 모두 (인용자별 서지 순서라 예단 불가, 플랜 §설계 2)", () => {
+    const res = authorYearRegexes("Qi", [2023]);
+    expect(any(res, "PP (Qi et al., 2023a)")).toBe(true);
+    expect(any(res, "(Qi et al., 2023b)")).toBe(true);
+    expect(any(res, "(Qi et al., 2024)")).toBe(false); // 연도 자체가 다르면 침묵
   });
 });
 

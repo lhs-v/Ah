@@ -1,24 +1,37 @@
-import { normalizeFingerprint, splitSentencesWithPos, sectionAt, sectionMarkAt, sectionFromSentencePrefix, type SectionMap, type Section } from "./structure";
+/** 마커 패턴 라이브러리(§8 v2) — "무엇을 찾나"만 담당한다. "언제 무엇을 쓰나"는 mention-strategy 층.
+ * v2(07-18 실측 §8): 대괄호 natbib(R1)·알파 라벨(R2)·그룹/접두/2저자(R3)·연도 접미사/목록(R4)·
+ * 마침표식 일련성 검증(R5b)·혼합 범위(R6). 새 표기 스타일 추가는 반드시 이 파일의 패턴 + 전략층 후보 한 줄로. */
+import { normalizeFingerprint, splitSentencesWithPos, sectionMarkAt, sectionFromSentencePrefix, type SectionMap, type Section } from "./structure";
 
 export type Mention = { sentence: string; section: Section; ord: number };
 
+const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /** 번호식 References에서 지문이 든 항목의 번호. 브래킷 [n]과 마침표 n. 둘 다 지원.
- * 항목 경계 = 다음 번호 토큰 직전까지. 못 찾으면 null(저자-연도식이거나 세그먼트 실패). */
+ * 항목 경계 = 다음 번호 토큰 직전까지. 못 찾으면 null(저자-연도식이거나 세그먼트 실패).
+ * R5b: 마침표식 폴백은 서지 일련번호처럼 보여야 한다(시작≤3·연속 +1 60%+) —
+ * 부록의 "Table 32."·"Figure 24."류 가짜 토큰이 번호식으로 오판되던 실측(TÜLU 3) 방어. */
 export function findNumericRefNumber(refsText: string, titleFp: string): number | null {
   const bracketTokens = [...refsText.matchAll(/\[(\d{1,3})\]/g)];
-  // [I-2] 수정 1: 브래킷 우선 — 브래킷 토큰이 2개 이상이면 마침표식 무시
-  const tokens =
-    bracketTokens.length >= 2
-      ? bracketTokens
-      : [...refsText.matchAll(/\[(\d{1,3})\]|(?:^|\s)(\d{1,3})\.\s+(?=[A-Z])/g)];
+  let tokens: RegExpMatchArray[];
+  if (bracketTokens.length >= 2) {
+    // [I-2] 브래킷 우선 — 브래킷 토큰이 2개 이상이면 마침표식 무시
+    tokens = bracketTokens;
+  } else {
+    const ABR_BEFORE = /(vol|no|pp)\.?\s*$/i;
+    // [I-2] 약어 선행 차단 — 마침표식 토큰의 직전 6자가 vol/no/pp 이면 제외(경계로도 안 쓴다 — 항목 중간 토큰)
+    tokens = [...refsText.matchAll(/\[(\d{1,3})\]|(?:^|\s)(\d{1,3})\.\s+(?=[A-Z])/g)].filter(
+      (tok) => tok[1] || !ABR_BEFORE.test(refsText.slice(Math.max(0, tok.index! - 6), tok.index!)),
+    );
+    const vals = tokens.filter((t) => t[2]).map((t) => parseInt(t[2], 10));
+    if (vals.length >= 2) {
+      const inc = vals.slice(1).filter((v, i) => v === vals[i] + 1).length;
+      if (vals[0] > 3 || inc < Math.ceil((vals.length - 1) * 0.6)) return null; // 일련성 없음 — 서지 아님
+    }
+  }
   if (tokens.length < 2) return null; // 번호식이 아니라고 판단
-  const ABR_BEFORE = /(vol|no|pp)\.?\s*$/i;
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
-    // [I-2] 수정 2: 약어 선행 차단 — 마침표식 토큰의 직전 6자가 vol/no/pp 이면 제외
-    if (!tok[1] /* 마침표식 */ && ABR_BEFORE.test(refsText.slice(Math.max(0, tok.index! - 6), tok.index!))) {
-      continue;
-    }
     const n = parseInt(tok[1] ?? tok[2], 10);
     const start = tok.index!;
     const end = i + 1 < tokens.length ? tokens[i + 1].index! : refsText.length;
@@ -27,31 +40,63 @@ export function findNumericRefNumber(refsText: string, titleFp: string): number 
   return null;
 }
 
-/** 본문 마커: [12]·[3, 12] 나열 매치. 자리수 경계로 121 오탐 방지. 범위([10–14])는 collectMentions가 확장 검사. */
+/** 본문 마커: [12]·[3, 12] 나열 매치. 자리수 경계로 121 오탐 방지. 범위는 collectMentions의 rangeHit가 확장 검사. */
 export function numericMarkerRegex(n: number): RegExp {
   return new RegExp(`\\[[^\\]]*\\b${n}\\b[^\\]]*\\]`);
 }
 
-/** 저자-연도: (Surname et al., 2017[a]) · Surname et al. (2017[a]) · (Surname, 2017) 관용. */
-export function authorYearRegex(surname: string, year: number, suffix = ""): RegExp {
-  const s = surname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const y = `${year}${suffix}`;
-  return new RegExp(
-    `(\\(${s}(?:\\s+et\\s+al\\.?,?|,)\\s*${y}(?![a-z0-9])\\)|${s}\\s+et\\s+al\\.?\\s*\\(${y}(?![a-z0-9])\\))`,
-    "i",
-  );
+/** 알파-키 서지 토큰(R2 — GPT-3류 "[VSP+17] Ashish Vaswani, …"). 전략층과 공유하는 단일 원천. */
+export const ALPHA_TOKEN_SOURCE = "\\[([A-Z][A-Za-z]{0,3}\\+?\\d{2}[a-z]?)\\]";
+
+/** 알파-키 서지에서 지문이 든 항목의 라벨(R2). 토큰 3개 미만이면 알파-키 서지가 아니다(우발 토큰 방어). */
+export function findAlphaRefLabel(refsText: string, titleFp: string): string | null {
+  const tokens = [...refsText.matchAll(new RegExp(ALPHA_TOKEN_SOURCE, "g"))];
+  if (tokens.length < 3) return null;
+  for (let i = 0; i < tokens.length; i++) {
+    const start = tokens[i].index!;
+    const end = i + 1 < tokens.length ? tokens[i + 1].index! : refsText.length;
+    if (normalizeFingerprint(refsText.slice(start, end)).includes(titleFp)) return tokens[i][1];
+  }
+  return null;
 }
 
-/** 마커가 등장하는 문장 수집. 범위 마커([10–14])는 정규식이 못 잡으므로 여기서 확장 검사한다.
+/** 본문 알파 라벨 마커 — 단독 [VSP+17]·그룹 [RNSS18, DCLT18, HR18] 모두. */
+export function alphaMarkerRegex(label: string): RegExp {
+  return new RegExp(`\\[[^\\]]*\\b${escRe(label)}\\b[^\\]]*\\]`);
+}
+
+/** 연도 원자(R4): 연도 목록("2018, 2019")·접미사(2023a / 2023a,b)를 관용한다.
+ * 접미사는 인용자별 서지 순서라 우리 DB로 예단 불가 — 와일드카드(같은 성·연도 형제의 문장 공유는
+ * 수용 — 배제 시 양쪽 다 0이 되는 손실이 더 큼. 플랜 §설계 2). */
+function yearAtom(years: number[]): string {
+  return `(?:\\d{4}[a-z]?,\\s*){0,4}(?:${years.join("|")})[a-z]?(?![a-z0-9])`;
+}
+
+/** 저자-연도 마커(v2 — R1·R3·R4). 반환 배열 중 하나라도 매치하면 멘션(전략층 합집합).
+ * ① 괄호/대괄호 그룹 내부 — 연도 직후 닫힘을 강제하지 않는다(그룹 선두·중간 항목이 v1 전멸 원인).
+ *    접두어("(e.g., …")·선행 그룹원("(A et al., 2019; …")을 창 160자로 허용, 여닫이 문자 제외로 중첩 진입 금지.
+ * ② 서술형 — Surname et al. (2017)·Surname et al. [2019]·Smith and Lee (2020)·Kingma (2014). */
+export function authorYearRegexes(surname: string, years: number[]): RegExp[] {
+  const s = escRe(surname);
+  const Y = yearAtom(years);
+  const NAME = `${s}(?:\\s+et\\s+al\\.?,?|\\s+(?:and|&)\\s+[A-Z][\\w-]+,?|,)`;
+  return [
+    new RegExp(`[(\\[][^()\\[\\]]{0,160}?${NAME}\\s*${Y}`, "i"),
+    new RegExp(`${s}(?:\\s+et\\s+al\\.?|\\s+(?:and|&)\\s+[A-Z][\\w-]+)?\\s*[(\\[]\\s*(?:${years.join("|")})[a-z]?(?![a-z0-9])`, "i"),
+  ];
+}
+
+/** 마커(들)가 등장하는 문장 수집 — v2: 후보 집합의 합집합(문장당 1회). 범위 마커는 rangeHit가 확장 검사.
  * 섹션은 SectionMap + 문장 선두 인라인 헤딩 추적으로 판정(구조 판정은 structure 층 위임). */
-export function collectMentions(bodyText: string, map: SectionMap, marker: RegExp): Mention[] {
+export function collectMentions(bodyText: string, map: SectionMap, markerOrMarkers: RegExp | RegExp[]): Mention[] {
+  const markers = Array.isArray(markerOrMarkers) ? markerOrMarkers : [markerOrMarkers];
   const out: Mention[] = [];
   let ord = 0;
   let inline: { section: Section; at: number } | null = null; // 문장 선두 헤딩 래치(위치 동반)
   for (const { sentence, start } of splitSentencesWithPos(bodyText)) {
     const head = sectionFromSentencePrefix(sentence.trimStart());
     if (head) inline = { section: head, at: start };
-    if (marker.test(sentence) || rangeHit(sentence, marker)) {
+    if (markers.some((mk) => mk.test(sentence) || rangeHit(sentence, mk))) {
       const mark = sectionMarkAt(map, start);
       // 최신 정보 우선: 지도 앵커가 인라인 래치보다 문서상 뒤면 지도가 이긴다(고착 방지)
       const section = inline && inline.at >= mark.start ? inline.section : mark.section;
@@ -61,14 +106,17 @@ export function collectMentions(bodyText: string, map: SectionMap, marker: RegEx
   return out;
 }
 
-/** [10–14]·[10-14] 범위 안에 marker의 번호가 드는지 — marker 소스에서 번호를 복원해 검사 */
+/** 브래킷 그룹 내부의 범위 세그먼트에 marker의 번호가 드는지(R6 — [10–14]·[3, 5–8] 모두).
+ * marker 소스에 리터럴 "\b숫자\b"가 있는 숫자 마커에만 반응(저자-연도·알파 소스에는 없음). */
 function rangeHit(sentence: string, marker: RegExp): boolean {
   const nMatch = marker.source.match(/\\b(\d+)\\b/);
   if (!nMatch) return false;
   const n = parseInt(nMatch[1], 10);
-  for (const m of sentence.matchAll(/\[(\d{1,3})\s*[–-]\s*(\d{1,3})\]/g)) {
-    const a = parseInt(m[1], 10), b = parseInt(m[2], 10);
-    if (n >= Math.min(a, b) && n <= Math.max(a, b)) return true;
+  for (const g of sentence.matchAll(/\[[^\]]*\]/g)) {
+    for (const r of g[0].matchAll(/(\d{1,3})\s*[–-]\s*(\d{1,3})/g)) {
+      const a = parseInt(r[1], 10), b = parseInt(r[2], 10);
+      if (n >= Math.min(a, b) && n <= Math.max(a, b)) return true;
+    }
   }
   return false;
 }

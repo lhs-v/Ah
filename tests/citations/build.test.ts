@@ -59,6 +59,34 @@ describe("buildCitationsForCorpus — 탐지→기록→마커→티어 (§2.1~2
     expect(row).toMatchObject({ origin: "s2", tier: "load", status: "auto" });
   });
 
+  it("§8 v2 — s2-origin 쌍도 refs 분리 성공 시 본문 멘션을 수집한다 (TÜLU형 사각 해소)", async () => {
+    const db = await createTestDb();
+    // 로컬 탐지는 실패(refs에 B의 지문·ID 없음)하되 S2 참조로 쌍이 성립하는 시나리오 —
+    // 본문의 저자-연도 마커 "(Vaswani et al., 2017)"가 s2 쌍에도 수집돼야 한다.
+    const body = [
+      "1 Introduction",
+      "We follow the transformer recipe (Vaswani et al., 2017) throughout.",
+      "References",
+      "[1] Unrelated entry one. 2010.",
+      "[2] Another unrelated entry. 2012.",
+    ].join("\n");
+    await db.insert(papers).values([
+      { id: A, title: "New LLM", publicationDate: "2020-06", status: "ready", fullText: body },
+      { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", s2Id: "s2B", status: "ready" },
+    ]);
+    const [au] = await db.insert(authors).values({ name: "Ashish Vaswani" }).returning();
+    await db.insert(paperAuthors).values({ paperId: B, authorId: au.id, position: 0 });
+    await db.insert(paperReferences).values({ paperId: A, citedS2Id: "s2B", intents: [], isInfluential: false });
+
+    await buildCitationsForCorpus(db);
+    const [row] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    expect(row.origin).toBe("s2");
+    expect((row.signals as Record<string, unknown>).mentionCount).toBe(1);
+    const mentions = await db.select().from(citationMentions).where(and(eq(citationMentions.citingId, A), eq(citationMentions.citedId, B)));
+    expect(mentions).toHaveLength(1);
+    expect(mentions[0].sentence).toContain("transformer recipe");
+  });
+
   it("동월 쌍은 방향 미상 — citations를 만들지 않는다 (기존 원칙 유지)", async () => {
     const db = await createTestDb();
     await db.insert(papers).values([
@@ -216,7 +244,10 @@ describe("C1 — build→judge→build 순서에서 llmJudged 확정 보호", ()
     expect(sig2.needsLlm).toBe(false);
   });
 
-  it("judge가 conf<0.7으로 pending 승격한 행은 재구축 후에도 pending 유지", async () => {
+  it("§8 G3 개정 — pending 승격 행도 새 신호(grade≥1)가 성립하면 신호가 이긴다(구 정책 07-18 폐지)", async () => {
+    // 구 정책: judge가 pending 승격한 행은 rebuild가 절대 안 건드림.
+    // 신 정책(§8 G3): llmJudged는 "신호 부재 시 보조 판정" — 신호가 성립하면 실효(이력만 보존).
+    // bodyA는 method§ 멘션이 있어 멘션 추출 v2에서 grade 1이 성립하는 시나리오다.
     const db = await createTestDb();
     await db.insert(papers).values([
       { id: A, title: "New LLM", publicationDate: "2020-06", status: "ready", fullText: bodyA },
@@ -237,16 +268,46 @@ describe("C1 — build→judge→build 순서에서 llmJudged 확정 보호", ()
 
     const [afterJudge] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
     expect(afterJudge.status).toBe("pending");
-    const sigJ = afterJudge.signals as Record<string, unknown>;
-    expect(sigJ.llmJudged).toBe(true);
+    expect((afterJudge.signals as Record<string, unknown>).llmJudged).toBe(true);
 
-    // 2차 build — judge가 pending 승격한 행은 auto로 강등되면 안 됨
+    // 2차 build — 신호(멘션 method§) 성립 → 신호 우선: auto 복귀·신호 티어·판정은 이력 보존
     await buildCitationsForCorpus(db);
     const [after2] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
     const sig2 = after2.signals as Record<string, unknown>;
 
-    expect(after2.status).toBe("pending");       // 강등 금지
-    expect(sig2.llmJudged).toBe(true);            // 흔적 유지
+    expect(after2.status).toBe("auto"); // 신원 certain + 신호 성립 → 회색지대 해소
+    expect(after2.tier).toBe("load"); // 신호 티어가 llmTier(nominal)를 이긴다
+    expect(sig2.llmJudged).toBe(true); // 판정 이력 보존
+    expect(sig2.llmTier).toBe("nominal");
+    expect(sig2.needsLlm).toBe(false);
+  });
+
+  it("§8 G3 보존 절반 — 신호 진공(grade 0)인 llmJudged 행은 v1대로 보존 + G2 zeroMentionPairs 집계", async () => {
+    const db = await createTestDb();
+    // 본문에 마커가 전혀 없는 신호 진공 시나리오 — arXiv 1층(certain)이라 연결은 성립.
+    const vacuumBody =
+      "Intro text only, nothing cited inline here.\nReferences\n[1] Other work. 2015.\n[2] A. Vaswani et al. Attention is all you need. arXiv:1706.03762, 2017.";
+    await db.insert(papers).values([
+      { id: A, title: "New LLM", publicationDate: "2020-06", status: "ready", fullText: vacuumBody },
+      { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", arxivId: "1706.03762", status: "ready" },
+    ]);
+
+    const report1 = await buildCitationsForCorpus(db);
+    expect(report1.zeroMentionPairs).toBe(1); // G2 추적 지표 배선 확인
+
+    const [before] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    await db.update(citations).set({
+      signals: { ...(before.signals as object), needsLlm: true },
+    }).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+
+    const judgeRes = await judgeBatch(db, 20, mockProv({ tier: "nominal", confidence: 0.4 }));
+    expect(judgeRes.promoted).toBe(1);
+
+    // 2차 build — 신호 여전히 진공(grade 0) → judge 승격 보존(강등 금지)
+    await buildCitationsForCorpus(db);
+    const [after2] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    expect(after2.status).toBe("pending");
+    expect((after2.signals as Record<string, unknown>).llmJudged).toBe(true);
   });
 });
 
