@@ -13,6 +13,7 @@ const LINKS: { href: string; label: string }[] = [
   { href: "/graph", label: "지도" },
   { href: "/tasks", label: "분야" },
   { href: "/concepts", label: "개념" },
+  { href: "/venues", label: "출처" },
   { href: "/inbox", label: "인박스" },
 ];
 

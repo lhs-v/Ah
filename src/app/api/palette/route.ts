@@ -134,6 +134,7 @@ export async function GET() {
     { label: "지도", href: "/graph", keywords: "graph map 특이점" },
     { label: "분야", href: "/tasks", keywords: "tasks area 분야 렌즈" },
     { label: "개념", href: "/concepts", keywords: "concepts method 개념 렌즈" },
+    { label: "출처", href: "/venues", keywords: "venues venue 출처 학회 저널 렌즈" },
     { label: "빈틈", href: "/gaps", keywords: "gaps 수집 후보" },
     { label: "저자", href: "/authors", keywords: "authors 저자" },
     { label: "인용 확인", href: "/reconcile", keywords: "reconcile 대사 대조 재검토 인용 확인" },

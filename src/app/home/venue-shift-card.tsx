@@ -22,7 +22,10 @@ export default function VenueShiftCard({ data, slugOf }: { data: VenueShift; slu
   if (years.length === 0) return null;
   return (
     <section style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.9rem 1rem" }}>
-      <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 4 }}>출처 이동 — 내 서재 기준(연도별 n)</div>
+      <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 4, display: "flex", alignItems: "baseline" }}>
+        출처 이동 — 내 서재 기준(연도별 n)
+        <Link href="/venues" style={{ marginLeft: "auto", color: "var(--link)", textDecoration: "none" }}>전체 출처 →</Link>
+      </div>
       <div style={{ fontSize: 13, color: "var(--text)", marginBottom: 10 }}>{data.headline}</div>
       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
         {years.map((y) => (

@@ -613,6 +613,27 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
 
   // Area 격리(§1.5): Area 라벨 클릭 토글 — dimSet과 동일 감쇠 문법. 선택 Area 밖 노드 디밍.
   const [areaIsolate, setAreaIsolate] = useState<string | null>(null);
+  // §9 출처 스포트라이트(07-18): ?venue=<slug|none> — 매치 논문만 선명, 나머지 감쇠. 전 모드 공통
+  //   (venue는 공간 군집이 아닌 산재 속성 — 섹터·centerAt 없음, Area 격리와 별개 축으로 합성).
+  const [venueSpotlight, setVenueSpotlight] = useState<string | null>(null);
+  const venueSeededRef = useRef(false); // 마운트 1회 시딩(?mode= 패턴) — 이후 칩 해제를 URL이 되살리지 않게
+  useEffect(() => {
+    if (venueSeededRef.current) return;
+    venueSeededRef.current = true;
+    const v = new URLSearchParams(window.location.search).get("venue");
+    if (v) setVenueSpotlight(v);
+  }, []);
+  // id→venueSlug(논문만 — 개념·스텁은 부재로 구분). "none" 매치 술어가 has/get 쌍으로 소비.
+  const venueOf = useMemo(() => {
+    const m = new Map<string, string | null>();
+    for (const n of graph.nodes) if (n.kind === "paper") m.set(n.id, n.venueSlug);
+    return m;
+  }, [graph]);
+  const venueSpotlightLabel = useMemo(() => {
+    if (venueSpotlight == null) return null;
+    if (venueSpotlight === "none") return "미게재(arXiv 직행)";
+    return graph.nodes.find((n) => n.venueSlug === venueSpotlight)?.venueShort ?? venueSpotlight;
+  }, [graph, venueSpotlight]);
   // 카드 호버 스포트라이트(07-17): 카드 관계 목록 행 호버 → 지도의 그 노드·(자기↔그 노드) 간선 강조.
   //   ref만 갱신 — 점화 중(카드 열림·비reduced)엔 autoPauseRedraw=false라 매 프레임 반영, setState 불필요.
   const cardHoverRef = useRef<string | null>(null);
@@ -1218,6 +1239,13 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   const nodeDim = (id: string) => {
     if (fire) return false; // 점화 중엔 도구·Area 격리 무시(점화 디밍 우선)
     if (toolVisible !== null && !toolVisible.has(id)) return true;
+    // §9 출처 스포트라이트: 매치 논문만 선명 — "none"은 라벨 없는 논문(개념·스텁은 논문이 아니라 감쇠).
+    if (venueSpotlight !== null) {
+      const match = venueSpotlight === "none"
+        ? venueOf.has(id) && venueOf.get(id) == null
+        : venueOf.get(id) === venueSpotlight;
+      if (!match) return true;
+    }
     if (mode === "geneology" && areaIsolate !== null && layout.pos.get(id)?.area !== areaIsolate) return true; // Area 격리(§1.5, 계보 전용)
     return false;
   };
@@ -1319,6 +1347,20 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           <div style={{ marginTop: 3, fontSize: 11, color: "var(--muted)" }}>
             {searchMatch.size}편 · Enter로 첫 매치 이동
           </div>
+        )}
+
+        {/* [2.5] 출처 스포트라이트 해제 칩(§9): /venues·출처 카드 딥링크로 켜짐 — 전 모드 공통 디밍. */}
+        {venueSpotlight !== null && (
+          <>
+            <div style={groupDivider} />
+            <button
+              onClick={() => { markPointer(); setVenueSpotlight(null); }}
+              style={{ ...btn, width: "100%", textAlign: "left", background: "#1e2a52", border: "1px solid var(--accent-teal)", color: "var(--accent-teal)" }}
+              title="출처 스포트라이트 해제"
+            >
+              출처: {venueSpotlightLabel} ✕
+            </button>
+          </>
         )}
 
         <div style={groupDivider} />

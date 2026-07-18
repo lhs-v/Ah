@@ -1,0 +1,80 @@
+import Link from "next/link";
+import { db } from "@/db/client";
+import { loadVenueLens, NONE_SLUG } from "@/insights/venue-lens";
+
+// 출처 렌즈 /venues (§9, 07-18): 정본 venue별 편수·비고(oral 등)·하중 공급 % + 미게재 동등 행.
+// 행마다 서재(/library?venue=)·지도(/graph?venue=) 딥링크 — 렌즈 문법(/tasks·/concepts)과 동형.
+export const dynamic = "force-dynamic";
+
+const KIND_LABEL: Record<string, string> = {
+  conference: "학회",
+  journal: "저널",
+  workshop: "워크숍",
+  other: "기타",
+};
+
+export default async function VenuesPage() {
+  const rows = await loadVenueLens(db);
+  const totalPapers = rows.reduce((s, r) => s + r.paperCount, 0);
+
+  return (
+    <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
+      <h1 style={{ marginBottom: 4 }}>출처</h1>
+      <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        서재를 게재 출처별로 자릅니다 — 미게재(arXiv 직행)도 나란한 한 범주입니다.
+        <span style={{ marginLeft: "auto" }}>출처 {rows.length}곳 · {totalPapers}편</span>
+      </p>
+
+      {rows.length === 0 && <p style={{ color: "var(--muted)" }}>아직 출처 라벨이 없습니다.</p>}
+
+      {rows.length > 0 && (
+        <>
+          {/* 열 머리 — 하중 공급 %는 편수가 아니라 load 간선 피인용측 점유율(§9 중요도 줄) */}
+          <div style={{ display: "flex", alignItems: "baseline", gap: 10, padding: "0.3rem 0.4rem", borderBottom: "1px solid var(--border)", fontSize: 11, color: "var(--muted)" }}>
+            <span style={{ flex: "1 1 auto", minWidth: 0 }}>약칭 · 비고</span>
+            <span style={{ flex: "0 0 44px" }}>유형</span>
+            <span style={{ flex: "0 0 48px", textAlign: "right" }}>편수</span>
+            <span style={{ flex: "0 0 76px", textAlign: "right" }} title="내 하중(load) 간선의 피인용측이 이 출처인 비율 — 편수 아님">하중 공급</span>
+            <span style={{ flex: "0 0 96px", textAlign: "right" }}>보기</span>
+          </div>
+          {rows.map((r) => (
+            <div
+              key={r.slug}
+              style={{ display: "flex", alignItems: "baseline", gap: 10, padding: "0.5rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}
+            >
+              <span style={{ flex: "1 1 auto", minWidth: 0, display: "flex", alignItems: "baseline", gap: 8, overflow: "hidden" }}>
+                <span
+                  style={{ fontSize: 14, fontWeight: 500, color: "var(--text)", whiteSpace: "nowrap" }}
+                  title={r.fullName ?? undefined}
+                >
+                  {r.shortName}
+                </span>
+                {r.noteCounts.length > 0 && (
+                  <span style={{ fontSize: 11, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {r.noteCounts.map((c) => `${c.note} ${c.n}`).join(" · ")}
+                  </span>
+                )}
+              </span>
+              <span style={{ flex: "0 0 44px", fontSize: 12, color: "var(--muted)" }}>
+                {r.kind ? KIND_LABEL[r.kind] : "—"}
+              </span>
+              <span style={{ flex: "0 0 48px", fontSize: 13, color: "var(--text)", textAlign: "right" }}>{r.paperCount}편</span>
+              <span style={{ flex: "0 0 76px", fontSize: 13, textAlign: "right", color: r.loadPct > 0 ? "var(--text)" : "var(--muted)" }}>
+                {r.loadPct}%
+              </span>
+              <span style={{ flex: "0 0 96px", fontSize: 12, textAlign: "right", whiteSpace: "nowrap" }}>
+                <Link href={`/library?venue=${encodeURIComponent(r.slug)}`} style={{ color: "var(--link)" }}>서재</Link>
+                {" · "}
+                <Link href={`/graph?venue=${encodeURIComponent(r.slug)}`} style={{ color: "var(--link)" }}>지도</Link>
+              </span>
+            </div>
+          ))}
+          <p style={{ fontSize: 11, color: "var(--muted)", marginTop: 10 }}>
+            하중 공급 % = 내 하중(load) 인용 간선의 피인용측이 그 출처인 비율(편수 비례 아님).
+            미게재 행의 지도 보기는 <code>?venue={NONE_SLUG}</code> — 라벨 없는 논문만 밝힙니다.
+          </p>
+        </>
+      )}
+    </main>
+  );
+}
