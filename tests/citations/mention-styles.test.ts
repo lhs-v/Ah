@@ -10,6 +10,7 @@ import {
   numericMarkerRegex,
   findNumericRefNumber,
   collectMentions,
+  entryExcerpt,
 } from "@/citations/markers";
 import { buildSectionMap, normalizeFingerprint } from "@/citations/structure";
 
@@ -132,6 +133,43 @@ describe("과탐 방지 — 07-18 리뷰 반영(대소문자·브래킷 범위·
   });
   it("물결 구분자 — [10~14]도 범위로 인정", () => {
     expect(hits("range [10~14] here.", numericMarkerRegex(12))).toHaveLength(1);
+  });
+});
+
+describe("entryExcerpt — 항목 경계 발췌(07-18 사용자 실측: 이웃 항목 혼입 혼란)", () => {
+  const refs =
+    "[73] A. Alpha, B. Beta. Some other unrelated work on agents. In ICML, 2024. " +
+    "[74] C. Wang, D. Delta. CodeT5 plus open code models. arXiv, 2023. " +
+    "[75] E. Echo. Third entry. 2022.";
+  it("앵커를 품은 항목만 — 번호 토큰 포함 시작, 다음 토큰 직전 종료", () => {
+    const at = refs.indexOf("Wang");
+    const ex = entryExcerpt(refs, at);
+    expect(ex.startsWith("[74]")).toBe(true);
+    expect(ex).toContain("CodeT5");
+    expect(ex).not.toContain("[73]");
+    expect(ex).not.toContain("[75]");
+    expect(ex).not.toContain("unrelated work"); // 이전 항목 본문 미혼입
+  });
+  it("알파 라벨 서지([VSP+17])도 항목 경계 — 라벨 포함 시작", () => {
+    const refs =
+      "[VSP+17] A. Vaswani. Attention is all you need. 2017. [RNSS18] A. Radford. Improving language understanding by generative pre-training. 2018.";
+    const ex = entryExcerpt(refs, refs.indexOf("Radford"));
+    expect(ex.startsWith("[RNSS18]")).toBe(true);
+    expect(ex).not.toContain("Vaswani");
+  });
+  it("저자-연도 서지는 종결 연도 경계 — 이웃 항목 본문 미혼입", () => {
+    const ay =
+      "Alpha, A. Other unrelated agents work here. In ICML, 2024. Wang, C. CodeT5 plus open code models. arXiv, 2023. Echo, E. Third entry text. 2022.";
+    const ex = entryExcerpt(ay, ay.indexOf("Wang"));
+    expect(ex).toContain("CodeT5");
+    expect(ex).not.toContain("unrelated"); // 이전 항목 본문 미혼입
+    expect(ex).not.toContain("Third"); // 다음 항목 미혼입
+  });
+  it("연도-선행 표기(Wang, C. 2023. 제목…)는 조기 절단하지 않는다", () => {
+    const ay = "Alpha, A. 2024. Other work here. Wang, C. 2023. CodeT5 plus open code models. Echo, E. 2022. Third.";
+    const ex = entryExcerpt(ay, ay.indexOf("Wang"));
+    expect(ex).toContain("Wang");
+    expect(ex).toContain("CodeT5"); // 제목이 살아 있어야 대조 가능
   });
 });
 

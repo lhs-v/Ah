@@ -56,6 +56,46 @@ export function numericMarkerRegex(n: number): RegExp {
   return new RegExp(`\\[[^\\]]*\\b${n}\\b[^\\]]*\\]`);
 }
 
+/** 항목 경계 발췌(07-18 사용자 실측 — Youtu-LLM 카드에 [73]·[74]가 같이 보여 어느 항목인지
+ * 헷갈림): 성 앵커(at)를 품은 "한 항목"만 자른다. 서지 형식 3종 전부 고려(사용자 07-18):
+ *  ① 번호식 [74]·② 알파 라벨식 [VSP+17] — 직전 라벨 토큰(포함: 어느 항목인지 라벨이 보이게)부터
+ *    다음 토큰 직전까지.
+ *  ③ 저자-연도식 — 항목은 대개 종결 연도("…, 2023. ")로 끝난다: 직전 종결 연도 뒤에서 시작,
+ *    앵커 뒤 첫 종결 연도(40자+ 거리 — 연도-선행 스타일의 조기 절단 방지)까지.
+ *  어긋나면 비대칭 창(앞 100·뒤 300) 폴백 — 화면의 성 금색 강조가 형식 무관 안전망. */
+export function entryExcerpt(refsText: string, at: number): string {
+  // ①·② 라벨 토큰 경계 — 숫자·알파 라벨 공용 패턴
+  let start: number | null = null;
+  let end: number | null = null;
+  for (const m of refsText.matchAll(/\[(?:\d{1,3}|[A-Z][A-Za-z]{0,3}\+?\d{2}[a-z]?)\]/g)) {
+    const i = m.index!;
+    if (i <= at) start = i;
+    else {
+      end = i;
+      break;
+    }
+  }
+  if (start != null && at - start <= 600) {
+    // 앵커가 토큰과 비정상적으로 멀면(항목 크기 초과) 라벨식이 아니라고 보고 ③으로.
+    const hi = end != null && end - at <= 700 ? end : at + 300;
+    return refsText.slice(start, Math.min(hi, start + 700)).replace(/\s+/g, " ").trim();
+  }
+  // ③ 저자-연도식 — 종결 연도 경계. APA "(2023)."는 닫는 괄호가 껴 미매치(의도 — 연도-선행 스타일 보호).
+  let lo = Math.max(0, at - 100);
+  let hi = at + 300;
+  for (const m of refsText.matchAll(/(?:19|20)\d{2}[a-z]?\.(?=\s|$)/g)) {
+    const s = m.index!;
+    const e = s + m[0].length;
+    if (s < at) {
+      if (at - e <= 300 && e > lo) lo = e; // 직전 항목의 종결 연도 뒤에서 시작
+    } else {
+      if (s - at >= 40 && e - at <= 500) hi = e; // 40자+ — 연도-선행 표기(Wang, C. 2023. 제목…) 조기 절단 방지
+      break;
+    }
+  }
+  return refsText.slice(lo, Math.min(hi, lo + 700)).replace(/\s+/g, " ").trim();
+}
+
 /** 알파-키 서지 토큰(R2 — GPT-3류 "[VSP+17] Ashish Vaswani, …"). 전략층과 공유하는 단일 원천. */
 export const ALPHA_TOKEN_SOURCE = "\\[([A-Z][A-Za-z]{0,3}\\+?\\d{2}[a-z]?)\\]";
 

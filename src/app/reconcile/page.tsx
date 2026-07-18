@@ -58,8 +58,23 @@ function EvidenceChips({ s }: { s: Signals }) {
   );
 }
 
+/** 발췌 안 매칭 성 강조(07-18 사용자 — 어느 항목인지 즉답): 첫 등장을 금색 굵게. */
+function ExcerptWithAnchor({ text, surname }: { text: string; surname?: string }) {
+  if (!surname) return <>…{text}…</>;
+  const idx = text.toLowerCase().indexOf(surname.toLowerCase());
+  if (idx < 0) return <>…{text}…</>;
+  return (
+    <>
+      …{text.slice(0, idx)}
+      <strong style={{ color: GOLD }}>{text.slice(idx, idx + surname.length)}</strong>
+      {text.slice(idx + surname.length)}…
+    </>
+  );
+}
+
 /** 신원 확인 카드(07-18 대조 UI) — 질문은 하나: "이 참고문헌 항목 = 이 논문인가?"
- * 좌 = PDF 발췌(원문 그대로) · 우 = 서재 서지(저자·연도·arXiv 원문 링크) · 하단 = 매칭 근거 칩. */
+ * 좌 = PDF 발췌(항목 경계 절단 — 번호 토큰 포함) · 우 = 서재 서지(저자·연도·arXiv 원문 링크) ·
+ * 하단 = 매칭 근거 칩. 발췌의 매칭 성은 금색 강조 — 어느 항목을 말하는지 즉답. */
 function IdentityCard({ it, onDecide }: { it: Item; onDecide: (it: Item, approve: boolean) => void }) {
   const ev = it.signals.matchEvidence;
   return (
@@ -75,7 +90,7 @@ function IdentityCard({ it, onDecide }: { it: Item; onDecide: (it: Item, approve
         <div>
           <div style={{ fontSize: 10, color: "var(--muted)", marginBottom: 4 }}>PDF 참고문헌 발췌</div>
           <div style={{ fontSize: 12, color: "var(--muted)", paddingLeft: 10, borderLeft: "2px solid var(--border)", lineHeight: 1.6 }}>
-            {it.signals.excerpt ? <>…{it.signals.excerpt}…</> : "(발췌 없음)"}
+            {it.signals.excerpt ? <ExcerptWithAnchor text={it.signals.excerpt} surname={ev?.surname} /> : "(발췌 없음)"}
           </div>
         </div>
         <div>
