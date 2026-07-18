@@ -82,7 +82,12 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
   }
 
   // 1패스: 신원 확정(로컬 탐지 ∪ S2 매칭) + 멘션 수집
-  type Found = { citing: string; cited: string; origin: "local" | "s2" | "both"; certainty: "certain" | "probable"; matchKey: string; mentions: Mention[]; excerpt?: string };
+  type Found = {
+    citing: string; cited: string; origin: "local" | "s2" | "both"; certainty: "certain" | "probable";
+    matchKey: string; mentions: Mention[]; excerpt?: string;
+    // 3층 퍼지 매칭 근거(07-18 경로 A 대조 UI) — 성·연도·제목 토큰 비율을 승인 화면에 그대로.
+    matchEvidence?: { surname: string; year: number; titleTokensHit: number; titleTokensTotal: number };
+  };
   const found: Found[] = [];
   for (const citing of rows) {
     const t = citing.fullText ?? "";
@@ -136,6 +141,7 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
         matchKey: local.hit ? local.key : "s2",
         mentions,
         excerpt,
+        matchEvidence: local.hit && local.key === "fuzzy" ? local.evidence : undefined,
       });
       if (!local.hit && s2) report.s2Only++;
     }
@@ -281,8 +287,9 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
         signals.llmConfidence = prev.signals.llmConfidence;
         signals.needsLlm = false; // 신호가 회색지대를 해소했다
       }
-      // probable(pending)일 때만 excerpt 포함 — auto는 인박스 불필요
+      // probable(pending)일 때만 excerpt·매칭 근거 포함 — auto는 인박스 불필요
       if (status === "pending" && f.excerpt != null) signals.excerpt = f.excerpt;
+      if (status === "pending" && f.matchEvidence) signals.matchEvidence = f.matchEvidence;
       await tx
         .insert(citations)
         .values({

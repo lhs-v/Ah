@@ -93,7 +93,9 @@
   창·최근 우선 top4·하중 공급원 줄·서재 필터 딥링크), 변경 소식(paper_events 0023 — 게재/
   급증(고수위 게이트)/순위, 철회 해제 방출, 수상=note 흡수), 수동 확정(user 소스 4·정본 연결
   액션·빈 slug 차단). 4관점 리뷰 중요 8 반영.
-- **테스트 800 · tsc 클린.**
+- **07-18f 경로 A 대조 UI 완료**: 신원 확인 카드 = 발췌 vs 서재 서지 2열 + 매칭 근거 칩
+  (성·연도·제목 토큰 — detect FuzzyEvidence 관통) + arXiv 원문 링크. fuzzy 33/33 근거 보유.
+- **테스트 801 · tsc 클린.**
 - **SSR 6경로 200 확인(07-15)**: /·/library·/graph·/inbox·/tasks·/concepts 전량 OK.
 - **needsLlm 잔여: 55건** (주간 20씩 소진, 07-18 실측 — §8 v2 재산정으로 축소 예상).
 - **인용 확인 현황(SQL 실측 07-18)**:
@@ -127,8 +129,10 @@
 3. ~~venues 정규화 + 조인~~ **완료(07-18d — venues 15·라벨 63편)**.
 4. ~~출처 이동 카드·변경 소식·수동 확정~~ **완료(07-18e)** — 미게재 5편(Chinchilla·Emergent·
    Mask R-CNN·Mamba·AlphaZero류)은 허브 "정본 연결"로 사용자가 확정하면 됨.
-5. 경로 A 대조 UI — 발췌 vs 서재 서지 나란히 + 매칭 근거 칩(성·연도·제목 토큰 — detect가
-   이미 계산, signals 노출만).
+5. ~~경로 A 대조 UI~~ **완료(07-18f)** — detect 3층이 FuzzyEvidence(성·연도·토큰 h/t)를 반환,
+   build가 pending signals.matchEvidence로 관통, GET /api/reconcile에 피인용 서지(1저자·연도·
+   arXiv 링크) 동봉, IdentityCard 2열 대조(발췌 vs 서지)+근거 칩. 실측: pending 34 중 fuzzy
+   33 전량 근거 보유. **→ 인용 확인 31+건 일괄 처리 준비 완료(사용자 몫).**
 6. LLM 판정 입력 강화(v2 후 잔여 회색지대 한정 — 초록 포함·멘션 상한·qwen3:14b 비교,
    .probe/triangle-llm-validate.mts 재활용).
 7. citations 단일 원천화(edges 파생 캐시 이중화 해소) · local fuzzy+S2 확인 시 자동 승격 검토.

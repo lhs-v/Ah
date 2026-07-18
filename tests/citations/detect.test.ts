@@ -22,6 +22,15 @@ describe("detectCitation — 결정론 3층 키", () => {
     const r = detectCitation(transformer, refs);
     expect(r).toMatchObject({ hit: true, key: "fuzzy", certainty: "probable" });
   });
+  it("3층 매칭 근거 동봉(07-18 대조 UI) — 성·연도·제목 토큰 수치", () => {
+    const refs = "Vaswani, A., et al. Attentlon is a1l you need (OCR 오염). 2017.";
+    const r = detectCitation(transformer, refs);
+    if (!r.hit || r.key !== "fuzzy") throw new Error("fuzzy 기대");
+    expect(r.evidence.surname).toBe("Vaswani");
+    expect(r.evidence.year).toBe(2017);
+    expect(r.evidence.titleTokensTotal).toBeGreaterThan(0);
+    expect(r.evidence.titleTokensHit / r.evidence.titleTokensTotal).toBeGreaterThanOrEqual(0.7);
+  });
   it("짧은 제목은 지문 단독 통과 금지 — 성+연도 없으면 미탐", () => {
     const refs = "Nerf guns are fun toys. 1999."; // 'nerf' 부분열이지만 무관
     expect(detectCitation(nerf, refs).hit).toBe(false);

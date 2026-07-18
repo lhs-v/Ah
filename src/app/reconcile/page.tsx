@@ -14,8 +14,15 @@ type Signals = {
   influential?: boolean; intents?: string[]; mentionCount?: number; sections?: string[];
   triangleImplied?: boolean;
   llmJudged?: boolean; llmTier?: "load" | "nominal"; llmConfidence?: number;
+  // 3층 퍼지 매칭 근거(07-18 대조 UI) — 매처가 "왜 같은 논문이라 봤는지"
+  matchEvidence?: { surname: string; year: number; titleTokensHit: number; titleTokensTotal: number };
 };
-type Item = { citingId: string; citedId: string; citingTitle: string; citedTitle: string; signals: Signals };
+type Item = {
+  citingId: string; citedId: string; citingTitle: string; citedTitle: string;
+  citedArxivId?: string | null; citedYear?: string | null;
+  citedFirstAuthor?: string | null; citedAuthorCount?: number;
+  signals: Signals;
+};
 
 const GOLD = "var(--accent-gold)";
 
@@ -47,6 +54,66 @@ function EvidenceChips({ s }: { s: Signals }) {
       {s.triangleImplied && chip(true, "빗변", "A→B→C 간접 경로 존재 — 신호 0이면 명목 확정의 구조 근거")}
       {s.llmJudged && chip(true, `LLM ${s.llmTier ?? "?"} ${(s.llmConfidence ?? 0).toFixed(2)}`, "Ollama 판정(확신<0.7이라 사람 몫으로 승격)")}
     </span>
+  );
+}
+
+/** 신원 확인 카드(07-18 대조 UI) — 질문은 하나: "이 참고문헌 항목 = 이 논문인가?"
+ * 좌 = PDF 발췌(원문 그대로) · 우 = 서재 서지(저자·연도·arXiv 원문 링크) · 하단 = 매칭 근거 칩. */
+function IdentityCard({ it, onDecide }: { it: Item; onDecide: (it: Item, approve: boolean) => void }) {
+  const ev = it.signals.matchEvidence;
+  return (
+    <article style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>
+      <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8, lineHeight: 1.5 }}>
+        <strong style={{ color: "var(--text)" }}>{it.citingTitle}</strong>의 참고문헌 항목이 아래 논문인가?
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 12 }}>
+        <div>
+          <div style={{ fontSize: 10, color: "var(--muted)", marginBottom: 4 }}>PDF 참고문헌 발췌</div>
+          <div style={{ fontSize: 12, color: "var(--muted)", paddingLeft: 10, borderLeft: "2px solid var(--border)", lineHeight: 1.6 }}>
+            {it.signals.excerpt ? <>…{it.signals.excerpt}…</> : "(발췌 없음)"}
+          </div>
+        </div>
+        <div>
+          <div style={{ fontSize: 10, color: "var(--muted)", marginBottom: 4 }}>서재의 이 논문</div>
+          <div style={{ fontSize: 13, lineHeight: 1.5 }}>
+            <strong>{it.citedTitle}</strong>
+            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
+              {[
+                it.citedFirstAuthor
+                  ? `${it.citedFirstAuthor}${(it.citedAuthorCount ?? 0) > 1 ? ` 외 ${(it.citedAuthorCount ?? 1) - 1}` : ""}`
+                  : null,
+                it.citedYear,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              {it.citedArxivId && (
+                <>
+                  {" · "}
+                  <a href={`https://arxiv.org/abs/${it.citedArxivId}`} target="_blank" rel="noreferrer" style={{ color: "var(--link)" }}>
+                    arXiv {it.citedArxivId} ↗
+                  </a>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+        {ev ? (
+          <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>
+            {chip(true, `성 ${ev.surname}`, "발췌 항목 창에서 1저자 성 일치(단어 경계)")}
+            {chip(true, `연도 ${ev.year}`, "같은 항목 창 안에서 연도 일치")}
+            {chip(true, `제목 토큰 ${ev.titleTokensHit}/${ev.titleTokensTotal}`, "제목 단어(4자+) 중 항목 창에서 발견된 수 — 70%+면 후보 성립")}
+          </span>
+        ) : (
+          <span style={{ fontSize: 11, color: "var(--muted)" }}>매칭 근거 미기록 — 다음 재구축에서 채워짐</span>
+        )}
+        <span style={{ marginLeft: "auto", display: "inline-flex", gap: 8 }}>
+          <button onClick={() => onDecide(it, true)}>승인</button>
+          <button onClick={() => onDecide(it, false)}>거절</button>
+        </span>
+      </div>
+    </article>
   );
 }
 
@@ -104,7 +171,7 @@ export default function ReconcilePage() {
             <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 10px" }}>
               참고문헌을 퍼지(3층)로만 매칭 — <strong>이 인용이 정말 그 논문인가?</strong> 발췌를 대조해 승인(지도 간선 반영)·거절(영구 억제).
             </p>
-            {identity.length === 0 ? <p style={{ fontSize: 13, color: "var(--muted)" }}>없음</p> : identity.map((it) => <Card key={`${it.citingId}|${it.citedId}`} it={it} onDecide={decide} />)}
+            {identity.length === 0 ? <p style={{ fontSize: 13, color: "var(--muted)" }}>없음</p> : identity.map((it) => <IdentityCard key={`${it.citingId}|${it.citedId}`} it={it} onDecide={decide} />)}
           </section>
           <section style={{ marginTop: 18 }}>
             <h2 style={{ fontSize: 15, margin: "10px 0 2px" }}>성격 판정 <span style={{ color: "var(--muted)", fontWeight: 400 }}>{nature.length}</span></h2>

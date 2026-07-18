@@ -1,26 +1,55 @@
 import { NextResponse } from "next/server";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, and, count } from "drizzle-orm";
 import { db } from "@/db/client";
-import { citations, papers } from "@/db/schema";
+import { citations, papers, paperAuthors, authors } from "@/db/schema";
 import { parseReconcileDecision } from "./validate";
 import { decideCitation } from "./decide";
 
 export const dynamic = "force-dynamic";
 
-/** pending(3층 퍼지) 목록 — 인박스가 제목·근거·발췌를 보여준다 (§2.2·§8) */
+/** pending(3층 퍼지) 목록 — 인박스가 제목·근거·발췌를 보여준다 (§2.2·§8).
+ * 07-18 경로 A 대조 UI: 피인용 서지(1저자·저자 수·연도·arXiv)를 동봉 — 발췌와 나란히 대조. */
 export async function GET() {
   const rows = await db.select().from(citations).where(eq(citations.status, "pending"));
   const ids = [...new Set(rows.flatMap((r) => [r.citingId, r.citedId]))];
-  const titleRows = ids.length
-    ? await db.select({ id: papers.id, title: papers.title }).from(papers).where(inArray(papers.id, ids))
+  const metaRows = ids.length
+    ? await db
+        .select({ id: papers.id, title: papers.title, arxivId: papers.arxivId, pub: papers.publicationDate })
+        .from(papers)
+        .where(inArray(papers.id, ids))
     : [];
-  const titleOf = new Map(titleRows.map((p) => [p.id, p.title ?? "(제목 미상)"]));
+  const metaOf = new Map(metaRows.map((p) => [p.id, p]));
+  const citedIds = [...new Set(rows.map((r) => r.citedId))];
+  const firstRows = citedIds.length
+    ? await db
+        .select({ paperId: paperAuthors.paperId, name: authors.name })
+        .from(paperAuthors)
+        .innerJoin(authors, eq(paperAuthors.authorId, authors.id))
+        .where(and(inArray(paperAuthors.paperId, citedIds), eq(paperAuthors.position, 0)))
+    : [];
+  const firstOf = new Map(firstRows.map((a) => [a.paperId, a.name]));
+  const countRows = citedIds.length
+    ? await db
+        .select({ paperId: paperAuthors.paperId, n: count() })
+        .from(paperAuthors)
+        .where(inArray(paperAuthors.paperId, citedIds))
+        .groupBy(paperAuthors.paperId)
+    : [];
+  const countOf = new Map(countRows.map((c) => [c.paperId, Number(c.n)]));
   return NextResponse.json(
-    rows.map((r) => ({
-      citingId: r.citingId, citedId: r.citedId,
-      citingTitle: titleOf.get(r.citingId), citedTitle: titleOf.get(r.citedId),
-      signals: r.signals,
-    })),
+    rows.map((r) => {
+      const cited = metaOf.get(r.citedId);
+      return {
+        citingId: r.citingId, citedId: r.citedId,
+        citingTitle: metaOf.get(r.citingId)?.title ?? "(제목 미상)",
+        citedTitle: cited?.title ?? "(제목 미상)",
+        citedArxivId: cited?.arxivId ?? null,
+        citedYear: cited?.pub && /^\d{4}/.test(cited.pub) ? cited.pub.slice(0, 4) : null,
+        citedFirstAuthor: firstOf.get(r.citedId) ?? null,
+        citedAuthorCount: countOf.get(r.citedId) ?? 0,
+        signals: r.signals,
+      };
+    }),
   );
 }
 

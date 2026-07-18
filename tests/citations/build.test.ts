@@ -125,6 +125,10 @@ describe("buildCitationsForCorpus — 탐지→기록→마커→티어 (§2.1~2
     expect(row).toMatchObject({ status: "pending", origin: "local" });
     expect((row.signals as Record<string, unknown>).matchKey).toBe("fuzzy");
     expect((row.signals as any).excerpt).toBeTruthy();
+    // 07-18 대조 UI — 매칭 근거가 signals로 관통(성·연도·제목 토큰)
+    const ev = (row.signals as any).matchEvidence;
+    expect(ev).toMatchObject({ surname: "Vaswani", year: 2017 });
+    expect(ev.titleTokensTotal).toBeGreaterThan(0);
     expect(report.pending).toBe(1);
   });
 

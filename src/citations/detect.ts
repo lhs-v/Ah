@@ -7,9 +7,13 @@ export type CorpusPaperKey = {
   firstAuthorSurname: string | null;
   year: number | null; // 출판 연도 (publicationDate 앞 4자리)
 };
+/** 3층 퍼지의 매칭 근거(07-18 경로 A 대조 UI) — 매처가 "왜 같은 논문이라 봤는지"를
+ * 사람 판정 화면에 그대로 보여준다. 성·연도는 성립 조건(항상 참), 토큰 비율이 실질 정보. */
+export type FuzzyEvidence = { surname: string; year: number; titleTokensHit: number; titleTokensTotal: number };
 export type DetectResult =
   | { hit: false }
-  | { hit: true; key: "arxiv" | "title" | "fuzzy"; certainty: "certain" | "probable"; at?: number };
+  | { hit: true; key: "arxiv" | "title"; certainty: "certain"; at?: number }
+  | { hit: true; key: "fuzzy"; certainty: "probable"; at: number; evidence: FuzzyEvidence };
 
 export const SHORT_FP = 12; // 지문이 이보다 짧으면(예: "nerf") 단독 통과 금지 — 오탐 폭탄 방지(§2.1 실측 근거)
 
@@ -51,8 +55,13 @@ export function detectCitation(paper: CorpusPaperKey, refsText: string, refsFp?:
     const year = String(paper.year);
     for (const i of surnameMatchPositions(refsText, paper.firstAuthorSurname)) {
       const window = refsText.slice(Math.max(0, i - FUZZY_WINDOW_BEFORE), i + FUZZY_WINDOW_AFTER);
-      if (window.includes(year) && fuzzyTitleHit(paper.title, window)) {
-        return { hit: true, key: "fuzzy", certainty: "probable", at: i };
+      if (!window.includes(year)) continue;
+      const score = fuzzyTitleScore(paper.title, window);
+      if (score.ok) {
+        return {
+          hit: true, key: "fuzzy", certainty: "probable", at: i,
+          evidence: { surname: paper.firstAuthorSurname, year: paper.year, titleTokensHit: score.hits, titleTokensTotal: score.total },
+        };
       }
     }
   }
@@ -71,14 +80,13 @@ function surnameMatchPositions(refsText: string, surname: string): number[] {
   return out;
 }
 
-/** 창 안에서 제목 단어(4자+) 중 70% 이상이 등장하는지.
- * OCR 오염 관용: 4자 고정 접두사로 비교(어미·중간 왜곡 허용).
- * 최종 판정은 사용자(§2.2). */
-function fuzzyTitleHit(title: string, window: string): boolean {
+/** 창 안 제목 단어(4자+) 일치 점수 — 70%+ 다수결(ok)과 근거 수치(hits/total)를 함께 반환.
+ * OCR 오염 관용: 4자 고정 접두사로 비교(어미·중간 왜곡 허용). 최종 판정은 사용자(§2.2). */
+function fuzzyTitleScore(title: string, window: string): { ok: boolean; hits: number; total: number } {
   const words = title.toLowerCase().split(/\W+/).filter((w) => w.length >= 4);
-  if (words.length === 0) return false;
+  if (words.length === 0) return { ok: false, hits: 0, total: 0 };
   const hay = window.toLowerCase();
   // FUZZY_STEM 고정 접두사 — OCR 단어 중간 왜곡(Attentlon→atte 일치)에도 매치
   const hits = words.filter((w) => hay.includes(w.slice(0, FUZZY_STEM))).length;
-  return hits / words.length >= FUZZY_RATIO;
+  return { ok: hits / words.length >= FUZZY_RATIO, hits, total: words.length };
 }
