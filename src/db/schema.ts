@@ -439,9 +439,10 @@ export const classifyInbox = pgTable("classify_inbox", {
 
 // ── E-4 §5 — 주목 교차 캐시(가드레일 §6.5 예외 1테이블) ──────────────────────
 // 내 highlights.text ↔ 세상 문장(paperReception ∪ citation_mentions)의 근접 매칭 결과.
-// 가드레일 예외 사유: 리더 "세상의 밑줄" 토글이 매 렌더 수천 쌍을 계산하기엔 무거워 논문 스코프 캐시
-// 1개를 허용한다. 원문은 저장하지 않고 refId로 참조만(source가 reception|mention 구분). highlights가
-// 바뀐 논문만 lazy 재계산(ensureCrossFor — 전량 교체). 논문 삭제 시 cascade.
+// 가드레일 예외 사유: 허브 하이라이트 교차 배지(내 밑줄 ↔ S2 문맥 근접 매칭)가 매 렌더 수천 쌍을
+// 계산하기엔 무거워 논문 스코프 캐시 1개를 허용한다("세상의 밑줄" 리더 토글은 07-17 폐지 — 근거는
+// 허브 교차 배지로 이관). 원문은 저장하지 않고 refId로 참조만(source가 reception|mention 구분).
+// highlights가 바뀐 논문만 lazy 재계산(ensureCrossFor — 전량 교체). 논문 삭제 시 cascade.
 export const attentionCross = pgTable("attention_cross", {
   id: uuid("id").primaryKey().defaultRandom(),
   paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),

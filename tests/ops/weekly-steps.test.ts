@@ -1,0 +1,43 @@
+/** §10 recordedWeeklySteps — 각 스텝이 자기 JobName으로 1:1 기록되는지(오배선 회귀 방지).
+ * 잡 이름은 리터럴 문자열이라 tsc가 오배선을 못 잡는다 — 신선도 대시보드 조용한 오염 방지 테스트. */
+import { describe, it, expect } from "vitest";
+import { createTestDb } from "../helpers/db";
+import { recordedWeeklySteps } from "@/ops/weekly-steps";
+import type { WeeklySteps } from "@/app/api/cron/weekly/logic";
+import { jobRuns } from "@/db/schema";
+import { eq } from "drizzle-orm";
+
+// 각 스텝이 자기 이름을 반환하는 목 — 기록된 job과 summary가 일치해야 오배선이 아니다.
+function taggedBase(): WeeklySteps {
+  const tag = (name: string) => async () => ({ from: name });
+  return {
+    cwc: tag("cwc"),
+    github: tag("github"),
+    conferences: tag("conferences"),
+    s2: tag("s2"),
+    authors: tag("authors"),
+    rebuild: tag("rebuild"),
+    judge: tag("judge"),
+    evolution: tag("evolution"),
+  };
+}
+
+describe("recordedWeeklySteps 1:1 배선", () => {
+  it("각 스텝을 실행하면 그 스텝 이름으로 job_run이 남고 summary도 그 스텝 값이다", async () => {
+    const db = await createTestDb();
+    const steps = recordedWeeklySteps(db, taggedBase());
+    const names = Object.keys(steps) as (keyof WeeklySteps)[];
+
+    for (const name of names) {
+      await steps[name]();
+    }
+
+    for (const name of names) {
+      const rows = await db.select().from(jobRuns).where(eq(jobRuns.job, name));
+      expect(rows.length, `${name} 잡 1건 기록`).toBe(1);
+      expect(rows[0].ok).toBe(true);
+      // summary.from 이 job 이름과 같아야 함 — 다르면 base 함수가 엉뚱한 잡으로 배선된 것.
+      expect((rows[0].summary as Record<string, unknown>).from, `${name} 배선 일치`).toBe(name);
+    }
+  });
+});
