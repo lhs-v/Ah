@@ -4,6 +4,7 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { papers, paperAuthors, authors, ingestJobs, venues } from "@/db/schema";
 import { venueLabel } from "@/ingest/venues";
+import VenueConnect from "./venue-connect";
 import { listHighlights, listAnswersByPaper, type HighlightColor } from "@/highlights/service";
 import { paperReferencesView } from "@/citations/references-view";
 import RetryButton from "../../retry-button";
@@ -76,6 +77,10 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   const [venueRow] = paper.venueId
     ? await db.select({ shortName: venues.shortName }).from(venues).where(eq(venues.id, paper.venueId))
     : [];
+  // 수동 확정 후보(§9): 정본 없음 — 연결 액션용 기존 venues 목록(소규모 전량).
+  const venueOptions = paper.venueId
+    ? []
+    : await db.select({ id: venues.id, shortName: venues.shortName }).from(venues).orderBy(venues.shortName);
   const venueDisplay = venueLabel({
     shortName: venueRow?.shortName ?? null,
     venueYear: paper.venueYear,
@@ -170,6 +175,8 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                       {/* 저자 줄: 1저자 + 외 N명(details 서버 호환 펼침) · 연도 · venue · org */}
                       <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 6 }}>
                         {authorLine}
+                        {/* §9 수동 확정 — 정본 없는 논문만 연결 액션 노출(user 소스) */}
+                        {!paper.venueId && <VenueConnect paperId={id} options={venueOptions} />}
                       </div>
                     </div>
                     {paper.thumbnailUrl && (

@@ -49,9 +49,9 @@ function buildOrderBy(sort: SortKey) {
 export default async function LibraryPage({
   searchParams,
 }: {
-  searchParams: Promise<{ sort?: string; q?: string; lane?: string }>;
+  searchParams: Promise<{ sort?: string; q?: string; lane?: string; venue?: string }>;
 }) {
-  const { sort: sortRaw, q: qRaw, lane: laneRaw } = await searchParams;
+  const { sort: sortRaw, q: qRaw, lane: laneRaw, venue: venueRaw } = await searchParams;
   const VALID: SortKey[] = ["added", "citations", "year"];
   const sort: SortKey = VALID.includes(sortRaw as SortKey) ? (sortRaw as SortKey) : "added";
   const q = (qRaw ?? "").trim();
@@ -60,8 +60,11 @@ export default async function LibraryPage({
 
   const rows = await db.select().from(papers).orderBy(buildOrderBy(sort));
   // §9 venue 정본 약칭 맵(행마다 쿼리 금지 — 정본 테이블은 소규모 전량 로드)
-  const venueRows = await db.select({ id: venues.id, shortName: venues.shortName }).from(venues);
+  const venueRows = await db.select({ id: venues.id, shortName: venues.shortName, slug: venues.slug }).from(venues);
   const venueShortOf = new Map(venueRows.map((v) => [v.id, v.shortName]));
+  // ?venue= 필터(§9 소비자 — 출처 이동 카드 범례 딥링크): slug 또는 "none"(미게재).
+  const venueParam = (venueRaw ?? "").trim() || null;
+  const venueFilterRow = venueParam && venueParam !== "none" ? venueRows.find((v) => v.slug === venueParam) ?? null : null;
   // 목록엔 1저자 + 인원수만 필요 — 전체 저자 로드는 대작(Gemini 1,343명)에서 렌더가 폭주한다
   const firstAuthors = await db
     .select({ paperId: paperAuthors.paperId, name: authors.name, affiliation: paperAuthors.affiliation })
@@ -116,6 +119,9 @@ export default async function LibraryPage({
   const needle = q.toLowerCase();
   const filtered = rows.filter((p) => {
     if (area && myAreaOf(p.id).slug !== area) return false;
+    // venue 필터: "none"=미게재(venueId null), slug=해당 정본만. 미지 slug는 무필터(안내는 칩이 담당).
+    if (venueParam === "none" && p.venueId != null) return false;
+    if (venueFilterRow && p.venueId !== venueFilterRow.id) return false;
     if (needle) {
       const title = (p.title ?? "").toLowerCase();
       const first = (firstOf.get(p.id)?.name ?? "").toLowerCase();
@@ -153,6 +159,13 @@ export default async function LibraryPage({
       <UploadForm />
       <ContinueReading titles={titleMap} />
       <LibraryFilters sort={sort} q={q} lane={area} areas={areaChips} />
+      {venueParam && (
+        <p style={{ fontSize: 12, color: "var(--muted)", margin: "4px 0 8px" }}>
+          출처 필터: <strong>{venueParam === "none" ? "미게재(arXiv 직행)" : venueFilterRow?.shortName ?? venueParam}</strong>
+          {" · "}
+          <Link href="/library" style={{ color: "var(--link)" }}>해제 ×</Link>
+        </p>
+      )}
       {rows.length === 0 && <p style={{ color: "var(--muted)" }}>아직 논문이 없습니다. PDF를 업로드해 보세요.</p>}
       {rows.length > 0 && filtered.length === 0 && (
         <p style={{ color: "var(--muted)" }}>조건에 맞는 논문이 없습니다.</p>

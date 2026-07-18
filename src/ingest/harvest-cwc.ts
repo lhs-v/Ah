@@ -4,6 +4,7 @@ import {
 } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { CwcArea, CwcTask, CwcMethod, CwcPaper, BenchEval } from "./cwc";
+import { emitPaperEvent } from "@/events/paper-events";
 
 /** Area>Task 스냅샷 동기화 — cwcId 기준 upsert, 삭제는 하지 않는다(참조 안정). */
 export async function syncCwcTaxonomy(
@@ -114,6 +115,15 @@ export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: str
     ...(benchEvals != null ? { benchEvals: benchEvals as any } : {}),
     cwcPredecessors: meta.predecessors as any, cwcSuccessors: meta.successors as any,
   }).where(eq(papers.id, paperId));
+  // 순위 개선 소식(§9 소비자, 07-18): 기존 순위가 있고 좋아진 경우만(첫 진입은 백필 소음 — 비방출).
+  if (p.bestRank != null && meta.bestRank != null && meta.bestRank < p.bestRank) {
+    await emitPaperEvent(db, {
+      paperId,
+      kind: "rank_change",
+      title: `${p.title ?? "논문"} — ${meta.benchmarkDataset ?? "리더보드"} #${p.bestRank}→#${meta.bestRank}`,
+      detail: { from: p.bestRank, to: meta.bestRank, dataset: meta.benchmarkDataset },
+    });
+  }
   // 태스크·메서드 lazy upsert(동기화 선행이 전제지만 신규 항목 방어) 후 id 확보
   const taskIds: string[] = [];
   for (const t of meta.tasks) {

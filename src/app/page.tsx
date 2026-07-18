@@ -4,8 +4,12 @@
 
 import { desc } from "drizzle-orm";
 import { db } from "@/db/client";
-import { papers } from "@/db/schema";
+import { papers, venues } from "@/db/schema";
 import { loadHomeData } from "./home/home-data";
+import { loadVenueShift } from "@/insights/venue-shift";
+import { loadRecentEvents } from "@/events/paper-events";
+import VenueShiftCard from "./home/venue-shift-card";
+import NewsCard from "./home/news-card";
 import ArrivalCard from "./home/arrival-card";
 import ContinueCard from "./home/continue-card";
 import NextReadCard from "./home/next-read-card";
@@ -18,6 +22,12 @@ export const dynamic = "force-dynamic";
 
 export default async function Home() {
   const home = await loadHomeData(db);
+  // §9 소비자 — 출처 이동(venue 정본 집계)·변경 소식(paper_events 최근 14일).
+  const venueShift = await loadVenueShift(db);
+  const recentEvents = await loadRecentEvents(db);
+  const venueRows = await db.select({ slug: venues.slug, shortName: venues.shortName }).from(venues);
+  const slugOf: Record<string, string> = {};
+  for (const v of venueRows) slugOf[v.shortName] = v.slug;
 
   // ContinueCard용: 전 논문 제목 맵(클라가 localStorage paperId를 해석) + 최근 추가 1편 폴백.
   const paperRows = await db
@@ -47,6 +57,11 @@ export default async function Home() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
         <MiniMap />
         <AreaGrid areas={home.areas} />
+      </div>
+      {/* 출처 이동 + 변경 소식(§9 소비자, 2열 — 좁으면 스택) */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
+        <VenueShiftCard data={venueShift} slugOf={slugOf} />
+        <NewsCard events={recentEvents} />
       </div>
       {/* 하단: 2차 행동(접이식) */}
       <SecondaryRow gaps={home.gaps} recent={home.recent} inbox={home.inbox} />

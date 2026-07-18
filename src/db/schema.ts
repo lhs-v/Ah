@@ -69,6 +69,19 @@ export const papers = pgTable("papers", {
   venueSource: text("venue_source"),
 });
 
+// 변경 소식(§9 소비자, 07-18) — 주간 수확이 조용히 덮어쓰던 변화의 사실 로그(재계산 불가한
+// 관측 — §6.5 ④ 예외 아님). 방출은 값이 바뀌는 자리(applyVenue·harvestPaper·harvest-cwc)에서만.
+export const paperEvents = pgTable("paper_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  paperId: uuid("paper_id")
+    .notNull()
+    .references(() => papers.id, { onDelete: "cascade" }),
+  kind: text("kind", { enum: ["venue_change", "citation_surge", "rank_change"] }).notNull(),
+  title: text("title").notNull(), // 홈 소식 한 줄 문구(완성문 — 화면은 그대로 표시)
+  detail: jsonb("detail"), // {from,to,delta…} 원자료 — 문구 재구성 아님, 진단용
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 // venue 정본 테이블(§9) — 모든 채널(S2 publicationVenue·ai-conferences)이 여기로 수렴.
 //   slug = 약칭 소문자 정규화(채널 간 같은 학회가 같은 행으로 만나는 키).
 export const venues = pgTable("venues", {

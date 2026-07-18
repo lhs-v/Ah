@@ -5,12 +5,13 @@ import { and, eq, sql } from "drizzle-orm";
 import { papers, venues } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { S2PublicationVenue } from "./semantic-scholar";
+import { emitPaperEvent, paperOlderThan, NEWS_MIN_PAPER_AGE_DAYS } from "@/events/paper-events";
 
 export type VenueKind = "conference" | "journal" | "workshop" | "other";
-export type VenueSource = "seed" | "s2" | "conferences";
+export type VenueSource = "seed" | "s2" | "conferences" | "user";
 
-/** 우선순위(§9): 정형·확정(conferences) > 광범·지연(s2) > 부트스트랩 수기(seed). */
-const PRIORITY: Record<VenueSource, number> = { seed: 1, s2: 2, conferences: 3 };
+/** 우선순위(§9): 사람 판단(user — §6.5 ③, 07-18) > 정형·확정(conferences) > 광범·지연(s2) > 시드. */
+const PRIORITY: Record<VenueSource, number> = { seed: 1, s2: 2, conferences: 3, user: 4 };
 
 const upperRatio = (s: string) => (s.length ? [...s].filter((c) => c >= "A" && c <= "Z").length / s.length : 0);
 
@@ -119,15 +120,63 @@ export async function applyVenue(
   paperId: string,
   input: { venueId: string; source: VenueSource; year?: number | null; note?: string | null },
 ): Promise<boolean> {
+  // 소식 판단용 사전 읽기 — 게이트 자체는 아래 CAS가 담당(이 읽기는 best-effort 소식 전용).
+  const [before] = await db
+    .select({ venueId: papers.venueId, venueYear: papers.venueYear, venueNote: papers.venueNote, createdAt: papers.createdAt, title: papers.title })
+    .from(papers)
+    .where(eq(papers.id, paperId));
   const rows = await db
     .update(papers)
     .set({ venueId: input.venueId, venueYear: input.year ?? null, venueNote: input.note ?? null, venueSource: input.source })
     .where(
       and(
         eq(papers.id, paperId),
-        sql`coalesce(case ${papers.venueSource} when 'conferences' then 3 when 's2' then 2 when 'seed' then 1 end, 0) <= ${PRIORITY[input.source]}`,
+        sql`coalesce(case ${papers.venueSource} when 'user' then 4 when 'conferences' then 3 when 's2' then 2 when 'seed' then 1 end, 0) <= ${PRIORITY[input.source]}`,
       ),
     )
     .returning({ id: papers.id });
-  return rows.length > 0;
+  if (rows.length === 0) return false;
+  // venue_change 소식(§9 소비자): 실제 변화 + 논문 나이 7일+(백필 소음 게이트)만. seed는 부트스트랩 제외.
+  if (before && input.source !== "seed" && paperOlderThan(before.createdAt, NEWS_MIN_PAPER_AGE_DAYS)) {
+    const changed =
+      before.venueId !== input.venueId ||
+      (before.venueYear ?? null) !== (input.year ?? null) ||
+      (before.venueNote ?? null) !== (input.note ?? null);
+    if (changed) {
+      const [v] = await db.select({ shortName: venues.shortName }).from(venues).where(eq(venues.id, input.venueId));
+      const label = [v?.shortName ?? "게재처", input.year ?? null, input.note ?? null].filter(Boolean).join(" ");
+      await emitPaperEvent(db, {
+        paperId,
+        kind: "venue_change",
+        title: `${before.title ?? "논문"} — ${label} 게재 확인`,
+        detail: { fromVenueId: before.venueId, toVenueId: input.venueId, year: input.year ?? null, note: input.note ?? null, source: input.source },
+      });
+    }
+  }
+  return true;
+}
+
+export type UserVenueInput = {
+  paperId: string;
+  venueId?: string | null;
+  create?: { shortName: string; fullName?: string | null; kind?: VenueKind } | null;
+  year?: number | null;
+  note?: string | null;
+};
+
+/** venue 수동 확정(§9, 07-18 사용자 제안) — 기존 정본 선택 또는 신규 생성 후 user 소스로 적용.
+ * user(4)는 최상 우선순위 — 어떤 자동 채널도 못 덮는다(§6.5 ③). */
+export async function assignVenueByUser(db: Db, input: UserVenueInput): Promise<boolean> {
+  let venueId = input.venueId ?? null;
+  if (!venueId && input.create?.shortName?.trim()) {
+    const shortName = input.create.shortName.trim();
+    venueId = await upsertVenue(db, {
+      slug: venueSlug(shortName),
+      shortName,
+      fullName: input.create.fullName?.trim() || shortName,
+      kind: input.create.kind ?? "conference",
+    });
+  }
+  if (!venueId) return false;
+  return applyVenue(db, input.paperId, { venueId, source: "user", year: input.year ?? null, note: input.note ?? null });
 }

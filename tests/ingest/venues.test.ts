@@ -1,8 +1,8 @@
 /** venue 정본(§9) — 약칭 선정·멱등 upsert·우선순위 게이트. */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { pickShortName, venueSlug, normalizeKind, upsertVenue, upsertVenueFromS2, applyVenue, applyS2Venue } from "@/ingest/venues";
-import { papers, venues } from "@/db/schema";
+import { pickShortName, venueSlug, normalizeKind, upsertVenue, upsertVenueFromS2, applyVenue, applyS2Venue, assignVenueByUser } from "@/ingest/venues";
+import { papers, venues, paperEvents } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
 const A = "11111111-1111-1111-1111-111111111111";
@@ -89,5 +89,61 @@ describe("applyVenue — 우선순위 게이트(conferences > s2 > seed)", () =>
     expect(await applyVenue(db, A, { venueId: v2, source: "conferences", year: 2025, note: "spotlight" })).toBe(true); // 동일 소스 갱신
     [p] = await db.select().from(papers).where(eq(papers.id, A));
     expect(p.venueNote).toBe("spotlight");
+  });
+
+  it("user(4)는 최상 — conferences 위에 쓰고, 자동 채널이 못 덮는다(§6.5 ③)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ id: A, title: "P", status: "ready" });
+    const v1 = await upsertVenue(db, { slug: "neurips", shortName: "NeurIPS", fullName: "NeurIPS", kind: "conference" });
+    const v2 = await upsertVenue(db, { slug: "tmlr", shortName: "TMLR", fullName: "TMLR", kind: "journal" });
+    await applyVenue(db, A, { venueId: v1, source: "conferences", year: 2025 });
+    expect(await applyVenue(db, A, { venueId: v2, source: "user" })).toBe(true); // 사람 판단 우위
+    expect(await applyVenue(db, A, { venueId: v1, source: "conferences", year: 2026 })).toBe(false); // 자동이 못 덮음
+    const [p] = await db.select().from(papers).where(eq(papers.id, A));
+    expect(p.venueId).toBe(v2);
+    expect(p.venueSource).toBe("user");
+  });
+});
+
+describe("assignVenueByUser — 수동 확정(§9, 07-18)", () => {
+  it("신규 생성 경로 — shortName만으로 정본 생성 후 user 적용", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ id: A, title: "Chinchilla", status: "ready" });
+    const ok = await assignVenueByUser(db, { paperId: A, create: { shortName: "NeurIPS", kind: "conference" }, year: 2022 });
+    expect(ok).toBe(true);
+    const [p] = await db.select().from(papers).where(eq(papers.id, A));
+    expect(p.venueSource).toBe("user");
+    expect(p.venueYear).toBe(2022);
+    const [v] = await db.select().from(venues).where(eq(venues.id, p.venueId!));
+    expect(v.shortName).toBe("NeurIPS");
+  });
+  it("venueId도 create도 없으면 false", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ id: A, title: "P", status: "ready" });
+    expect(await assignVenueByUser(db, { paperId: A })).toBe(false);
+  });
+});
+
+describe("venue_change 소식 — 나이 게이트(§9 소비자)", () => {
+  it("7일+ 논문의 라벨 변화만 방출, 신규 논문·seed는 침묵", async () => {
+    const db = await createTestDb();
+    const old = new Date(Date.now() - 8 * 86_400_000);
+    await db.insert(papers).values([
+      { id: A, title: "Old paper", status: "ready", createdAt: old },
+    ]);
+    const v1 = await upsertVenue(db, { slug: "nature", shortName: "Nature", fullName: "Nature", kind: "journal" });
+    expect(await applyVenue(db, A, { venueId: v1, source: "s2" })).toBe(true);
+    let events = await db.select().from(paperEvents);
+    expect(events).toHaveLength(1); // 오래된 논문의 게재 전환 = 뉴스
+    expect(events[0].title).toContain("Nature");
+    // 같은 값 재적용 — 변화 없음 → 비방출
+    await applyVenue(db, A, { venueId: v1, source: "s2" });
+    events = await db.select().from(paperEvents);
+    expect(events).toHaveLength(1);
+    // 신규 논문(방금 생성)은 첫 라벨이어도 침묵(백필 소음 게이트)
+    const B = "22222222-2222-2222-2222-222222222222";
+    await db.insert(papers).values({ id: B, title: "Fresh", status: "ready" });
+    await applyVenue(db, B, { venueId: v1, source: "s2" });
+    expect(await db.select().from(paperEvents)).toHaveLength(1);
   });
 });
