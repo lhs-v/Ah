@@ -77,6 +77,7 @@ describe("metadata 스텝 → cwc 잡 인큐", () => {
         tldr: null,
         doi: null,
         openAccessPdfUrl: null,
+        publicationVenue: null,
       })),
     });
 

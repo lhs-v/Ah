@@ -2,6 +2,7 @@ import { eq, isNull, sql as dsql } from "drizzle-orm";
 import { papers, paperReferences, paperReception, paperAuthors, authors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { resolveAuthor } from "./authors";
+import { applyS2Venue } from "./venues";
 import type { PaperMeta, ReferenceItem, ReceptionItem, AuthorDetails } from "./semantic-scholar";
 import { topAuthors } from "@/graph/top-authors";
 import { arxivMonthDate } from "./arxiv-date";
@@ -44,6 +45,9 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
       publicationDate: meta.publicationDate ?? p.publicationDate ?? arxivMonthDate(p.arxivId ?? null),
     })
     .where(eq(papers.id, paperId));
+  // §9 venue 정본 — publicationVenue(약칭·유형)를 단일 관문으로 적용(arXiv.org 가드 내장).
+  // 게재 전환(arXiv→학회/저널)이 주간 재수확에서 자동 반영되는 경로(R1 Nature 실증과 동일 문법).
+  await applyS2Venue(db, paperId, meta.publicationVenue);
   // 저자 재구축(정체성 해소 — 레거시 병합은 resolveAuthor가 수행, DB만이라 페이싱 불요)
   const ids: string[] = [];
   for (const a of meta.authors) ids.push(await resolveAuthor(db, { name: a.name, authorId: a.authorId }));

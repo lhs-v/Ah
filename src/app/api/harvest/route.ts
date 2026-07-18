@@ -7,6 +7,7 @@ import {
 import { syncCwcTaxonomy, seedCwcMethods, harvestCwcBatch } from "@/ingest/harvest-cwc";
 import { cwcAreasWithTasks, cwcMethodsPage, cwcPaperByArxiv, cwcEvalsByPaper, cwcLeaderboardCount } from "@/ingest/cwc";
 import { harvestGithubStats, ghFetchRepo, githubBatchLimit } from "@/ingest/github";
+import { harvestConferences, cwcConferenceList, hfDatasetSha, hfRowsPage } from "@/ingest/conferences";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +35,14 @@ export async function POST(req: NextRequest) {
     if (body?.cwc === true) {
       const limit = typeof body?.limit === "number" ? body.limit : 20;
       const report = await harvestCwcBatch(db, { paper: cwcPaperByArxiv, evalsByPaper: cwcEvalsByPaper, leaderboardCount: cwcLeaderboardCount }, limit);
+      return NextResponse.json(report);
+    }
+
+    // §9 학회 라벨(07-18): POST {conferences:true, maxScans?} — 첫 실행(백필)은 maxScans 99로
+    // 전 학회 1회 완주, 이후는 sha 변경분만. 주간 기본은 harvestConferences DEFAULT_MAX_SCANS.
+    if (body?.conferences === true) {
+      const maxScans = typeof body?.maxScans === "number" ? body.maxScans : undefined;
+      const report = await harvestConferences(db, { list: cwcConferenceList, sha: hfDatasetSha, rowsPage: hfRowsPage }, maxScans != null ? { maxScans } : undefined);
       return NextResponse.json(report);
     }
 

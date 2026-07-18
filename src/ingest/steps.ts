@@ -16,6 +16,8 @@ import { arxivMonthDate } from "./arxiv-date";
 import { fetchArxivPdf, fetchPdfFromUrl } from "./fetch-pdf";
 import { harvestCwcPaper } from "./harvest-cwc";
 import { cwcPaperByArxiv, cwcEvalsByPaper, cwcLeaderboardCount } from "./cwc";
+import { resolveVenueForPaper, hfFilterArxiv } from "./conferences";
+import { applyS2Venue } from "./venues";
 import { proposeForPaper } from "@/classify/my-areas";
 
 type StepDeps = {
@@ -28,6 +30,8 @@ type StepDeps = {
   fetchPdfUrl: (url: string) => Promise<Uint8Array>;
   storageDir: string;
   cwcPaper?: typeof cwcPaperByArxiv;
+  /** §9 업로드 단건 venue 조인(테스트 목 주입용) — 미주입 시 실 datasets-server /filter. */
+  confFilter?: (hfDataset: string, arxivId: string) => Promise<import("./conferences").ConfRow | null>;
 };
 
 const RECEPTION_LIMIT = 30; // S2 무료 레이트리밋과 프롬프트 크기의 균형 (영향력 인용 우선 상위 N)
@@ -132,6 +136,8 @@ export function makeSteps(
           s2FetchedAt: new Date(),
         })
         .where(eq(papers.id, paperId));
+      // §9 venue 정본 — S2 publicationVenue를 단일 관문으로 적용(arXiv.org 가드 내장, source s2).
+      await applyS2Venue(db, paperId, meta.publicationVenue);
       // §2.2 저자 정체성 해소 — s2AuthorId 우선(name unique 해제로 구 upsert는 파손). 전량 교체:
       // 해당 논문 paperAuthors 삭제 후 재삽입해 재수확 시 position·소속 갱신을 보장한다.
       const authorIds: string[] = [];
@@ -226,6 +232,13 @@ export function makeSteps(
         .where(eq(paperTasks.paperId, paperId));
       if (taskRows.length === 0) {
         await proposeForPaper(db, paperId);
+      }
+      // §9 venue 단건 조인 — 별도 스텝 대신 외부수확 스텝 말단에 동승(체인 변경 최소화).
+      // conference_syncs가 비면 즉시 no-op(테스트 무영향), 실패는 무해 — 주간 conferences가 안전망.
+      try {
+        await resolveVenueForPaper(db, deps.confFilter ?? hfFilterArxiv, paperId);
+      } catch {
+        // 개별 실패 무시
       }
       // 체인 말단 — 후속 잡 인큐 없음
     },

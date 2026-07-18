@@ -2,7 +2,8 @@ import { notFound } from "next/navigation";
 import { and, asc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { db } from "@/db/client";
-import { papers, paperAuthors, authors, ingestJobs } from "@/db/schema";
+import { papers, paperAuthors, authors, ingestJobs, venues } from "@/db/schema";
+import { venueLabel } from "@/ingest/venues";
 import { listHighlights, listAnswersByPaper, type HighlightColor } from "@/highlights/service";
 import { paperReferencesView } from "@/citations/references-view";
 import RetryButton from "../../retry-button";
@@ -71,7 +72,18 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   const year = paper.publicationDate?.slice(0, 7) ?? null;
   const org = paper.org ?? first?.affiliation ?? null;
   const restAuthors = authorRows.slice(1);
-  const metaSuffix = [year, paper.venue, org].filter(Boolean).join(" · ");
+  // §9 venue 정본 우선 표시("NeurIPS 2017 · oral") — 정본 없으면 원문 문자열 폴백.
+  const [venueRow] = paper.venueId
+    ? await db.select({ shortName: venues.shortName }).from(venues).where(eq(venues.id, paper.venueId))
+    : [];
+  const venueDisplay = venueLabel({
+    shortName: venueRow?.shortName ?? null,
+    venueYear: paper.venueYear,
+    venueNote: paper.venueNote,
+    fallbackVenue: paper.venue,
+    fallbackYear: paper.publicationDate,
+  });
+  const metaSuffix = [year, venueDisplay, org].filter(Boolean).join(" · ");
 
   // 저자·메타 한 줄을 단일 노드로 조립(과거엔 인접 조건식 2개를 병렬로 놔 React가 배열 취급 →
   // 다저자 <details> 분기에서 "unique key" 경고가 났다. 단일 표현식으로 접어 근본 제거).

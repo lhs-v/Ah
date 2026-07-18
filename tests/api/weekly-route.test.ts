@@ -15,6 +15,7 @@ function makeFastSteps() {
   return {
     cwc: async () => ({ updated: 0 }),
     github: async () => ({ done: 0 }),
+    conferences: async () => ({ scanned: [] }),
     s2: async () => ({ updated: 0 }),
     authors: async () => 0,
     rebuild: async () => ({ auto: 0, pending: 0, skippedSameMonth: 0, s2Only: 0, removedStale: 0, edgesRebuilt: 0 }),
@@ -37,6 +38,7 @@ describe("I2 — weekly 동시성 in-flight 가드", () => {
     const slowSteps = {
       cwc: () => new Promise<{ updated: number }>((res) => { resolveFirst = () => res({ updated: 0 }); }),
       github: async () => ({ done: 0 }),
+      conferences: async () => ({ scanned: [] }),
       s2: async () => ({ updated: 0 }),
       authors: async () => 0,
       rebuild: async () => ({ auto: 0, pending: 0, skippedSameMonth: 0, s2Only: 0, removedStale: 0, edgesRebuilt: 0 }),

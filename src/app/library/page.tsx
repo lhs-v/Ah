@@ -12,7 +12,9 @@ import {
   myAreas,
   paperRepos,
   paperArtifacts,
+  venues,
 } from "@/db/schema";
+import { venueLabel } from "@/ingest/venues";
 import UploadForm from "../upload-form";
 import RetryButton from "../retry-button";
 import { PaperMetaLine } from "../ui";
@@ -57,6 +59,9 @@ export default async function LibraryPage({
   const area = (laneRaw ?? "").trim() || null;
 
   const rows = await db.select().from(papers).orderBy(buildOrderBy(sort));
+  // §9 venue 정본 약칭 맵(행마다 쿼리 금지 — 정본 테이블은 소규모 전량 로드)
+  const venueRows = await db.select({ id: venues.id, shortName: venues.shortName }).from(venues);
+  const venueShortOf = new Map(venueRows.map((v) => [v.id, v.shortName]));
   // 목록엔 1저자 + 인원수만 필요 — 전체 저자 로드는 대작(Gemini 1,343명)에서 렌더가 폭주한다
   const firstAuthors = await db
     .select({ paperId: paperAuthors.paperId, name: authors.name, affiliation: paperAuthors.affiliation })
@@ -206,7 +211,13 @@ export default async function LibraryPage({
                     first={fa?.name ?? null}
                     authorCount={nAuthors}
                     year={year}
-                    venue={p.venue ?? null}
+                    venue={venueLabel({
+                      shortName: p.venueId ? venueShortOf.get(p.venueId) ?? null : null,
+                      venueYear: p.venueYear,
+                      venueNote: p.venueNote,
+                      fallbackVenue: p.venue,
+                      fallbackYear: p.publicationDate,
+                    })}
                     org={org}
                   />
                 </span>

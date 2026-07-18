@@ -59,6 +59,38 @@ export const papers = pgTable("papers", {
   benchEvals: jsonb("bench_evals"),
   cwcPredecessors: jsonb("cwc_predecessors"),
   cwcSuccessors: jsonb("cwc_successors"),
+  // ── venue 정본(§9, 07-18) — venue 텍스트 컬럼은 원문 보존, 표시·집계는 venueId 우선 ──
+  //   venueId null = 미게재(arXiv 직행 — 가짜 venue 행 금지). venueYear = 게재 인스턴스 연도
+  //   (conferences 채널만 확정 — arXiv 연도≠학회 연도). venueNote = oral/spotlight/poster.
+  //   venueSource = 공급 채널(conferences>s2>seed 우선순위 게이트는 applyVenue 단일 지점).
+  venueId: uuid("venue_id").references(() => venues.id),
+  venueYear: integer("venue_year"),
+  venueNote: text("venue_note"),
+  venueSource: text("venue_source"),
+});
+
+// venue 정본 테이블(§9) — 모든 채널(S2 publicationVenue·ai-conferences)이 여기로 수렴.
+//   slug = 약칭 소문자 정규화(채널 간 같은 학회가 같은 행으로 만나는 키).
+export const venues = pgTable("venues", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  slug: text("slug").notNull().unique(),
+  shortName: text("short_name").notNull(), // NeurIPS
+  fullName: text("full_name").notNull(), // Neural Information Processing Systems
+  kind: text("kind", { enum: ["conference", "journal", "workshop", "other"] }).notNull().default("other"),
+  s2VenueId: text("s2_venue_id"), // S2 publicationVenue.id — 소스 키 격리(§6.5 ②)
+  url: text("url"),
+});
+
+// ai-conferences 동기화 상태(§9) — 학회 목록·HF 데이터셋 리비전(sha) 격리 보관.
+//   주간: 목록 1요청 + sha 비교 ~10요청, 전량 스캔은 신규/리비전 변경 시만(연 5~10회).
+export const conferenceSyncs = pgTable("conference_syncs", {
+  slug: text("slug").primaryKey(), // cwc conference slug — "iclr-2025"
+  hfDataset: text("hf_dataset").notNull(), // "ai-conferences/ICLR2025"
+  sha: text("sha"), // 마지막 스캔 시점의 HF 리비전 — null=미스캔
+  shortName: text("short_name").notNull(), // ICLR
+  year: integer("year").notNull(), // 게재 인스턴스 연도
+  paperCount: integer("paper_count"),
+  syncedAt: timestamp("synced_at"),
 });
 
 // GitHub 직접 측정(07-17i — 혜성 채널 CWC 의존 탈피): 레포 정체(owner/name)가 키.

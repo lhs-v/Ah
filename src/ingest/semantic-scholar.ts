@@ -1,6 +1,17 @@
 const S2_BASE = "https://api.semanticscholar.org/graph/v1";
 const FIELDS =
-  "title,abstract,venue,publicationDate,externalIds,authors.authorId,authors.name,authors.affiliations,citationCount,influentialCitationCount,referenceCount,fieldsOfStudy,tldr,openAccessPdf";
+  "title,abstract,venue,publicationVenue,publicationDate,externalIds,authors.authorId,authors.name,authors.affiliations,citationCount,influentialCitationCount,referenceCount,fieldsOfStudy,tldr,openAccessPdf";
+
+/** S2 publicationVenue(§9) — venue 문자열과 달리 약칭(alternate_names)·유형을 준다.
+ * 실측(07-18): {id, name:"Neural Information Processing Systems", type:"conference",
+ * alternate_names:["Neural Inf Process Syst","NeurIPS","NIPS"], url}. */
+export type S2PublicationVenue = {
+  id: string | null;
+  name: string;
+  type: string | null;
+  alternateNames: string[];
+  url: string | null;
+};
 
 export type PaperMeta = {
   s2Id: string;
@@ -17,6 +28,7 @@ export type PaperMeta = {
   tldr: string | null;
   doi: string | null;
   openAccessPdfUrl: string | null;
+  publicationVenue: S2PublicationVenue | null;
   authors: { name: string; affiliation: string | null; authorId: string | null }[];
 };
 
@@ -36,6 +48,15 @@ export function toPaperMeta(raw: any): PaperMeta | null {
     tldr: raw.tldr?.text ?? null,
     doi: raw.externalIds?.DOI ?? null,
     openAccessPdfUrl: raw.openAccessPdf?.url ?? null,
+    publicationVenue: raw.publicationVenue?.name
+      ? {
+          id: raw.publicationVenue.id ?? null,
+          name: raw.publicationVenue.name,
+          type: raw.publicationVenue.type ?? null,
+          alternateNames: Array.isArray(raw.publicationVenue.alternate_names) ? raw.publicationVenue.alternate_names : [],
+          url: raw.publicationVenue.url ?? null,
+        }
+      : null,
     authors: (raw.authors ?? [])
       .filter((a: any) => a?.name)
       .map((a: any) => ({

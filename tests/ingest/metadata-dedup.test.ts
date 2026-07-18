@@ -11,14 +11,14 @@ const META: PaperMeta = {
   s2Id: "s2-tr", title: "Attention Is All You Need", abstract: "a", venue: "NeurIPS",
   publicationDate: "2017-06-12", arxivId: "1706.03762", authors: [],
   citationCount: null, influentialCitationCount: null, referenceCount: null,
-  fieldsOfStudy: [], tldr: null, doi: null, openAccessPdfUrl: null,
+  fieldsOfStudy: [], tldr: null, doi: null, openAccessPdfUrl: null, publicationVenue: null,
 };
 
 const META_NO_ARXIV: PaperMeta = {
   s2Id: "S1", title: "S2-only Paper", abstract: null, venue: null,
   publicationDate: null, arxivId: null, authors: [],
   citationCount: null, influentialCitationCount: null, referenceCount: null,
-  fieldsOfStudy: [], tldr: null, doi: null, openAccessPdfUrl: null,
+  fieldsOfStudy: [], tldr: null, doi: null, openAccessPdfUrl: null, publicationVenue: null,
 };
 
 const META_WITH_METRICS: PaperMeta = {
@@ -26,7 +26,7 @@ const META_WITH_METRICS: PaperMeta = {
   publicationDate: "2020-01-01", arxivId: null, authors: [],
   citationCount: 120000, influentialCitationCount: 9000, referenceCount: 40,
   fieldsOfStudy: ["Computer Science"], tldr: "한줄 요약",
-  doi: "10.1/test", openAccessPdfUrl: "https://x/pdf",
+  doi: "10.1/test", openAccessPdfUrl: "https://x/pdf", publicationVenue: null,
 };
 
 function stepsResolving(meta: PaperMeta | null) {

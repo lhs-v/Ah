@@ -18,6 +18,8 @@ export type WeeklySteps = {
   cwc: () => Promise<unknown>;
   /** GitHub 직접 측정(07-17i) — 혜성 채널 스타 속도. 무인증이면 회당 50(60/h 예산), 토큰이면 전량. */
   github: () => Promise<unknown>;
+  /** §9 학회 라벨(07-18) — 목록 1 + sha ~10요청 변경 감지, 전량 스캔은 신규/리비전 변경 시만. */
+  conferences: () => Promise<unknown>;
   s2: () => Promise<unknown>;
   authors: () => Promise<unknown>;
   rebuild: () => Promise<unknown>;
@@ -44,6 +46,7 @@ export async function weeklyHandler(steps: WeeklySteps): Promise<WeeklyResult> {
 
     try { result.cwc = await steps.cwc(); } catch (e) { result.cwc = { error: String(e instanceof Error ? e.message : e).slice(0, 300) }; }
     try { result.github = await steps.github(); } catch (e) { result.github = { error: String(e instanceof Error ? e.message : e).slice(0, 300) }; }
+    try { result.conferences = await steps.conferences(); } catch (e) { result.conferences = { error: String(e instanceof Error ? e.message : e).slice(0, 300) }; }
     try { result.s2 = await steps.s2(); } catch (e) { result.s2 = { error: String(e instanceof Error ? e.message : e).slice(0, 300) }; }
     try { result.authors = { updated: await steps.authors() }; } catch (e) { result.authors = { error: String(e instanceof Error ? e.message : e).slice(0, 300) }; }
     try { result.rebuild = await steps.rebuild(); } catch (e) { result.rebuild = { error: String(e instanceof Error ? e.message : e).slice(0, 300) }; }

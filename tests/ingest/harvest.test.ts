@@ -25,6 +25,7 @@ const META: PaperMeta = {
   tldr: "트랜스포머 한줄",
   doi: "10.1/x",
   openAccessPdfUrl: "https://x/pdf",
+  publicationVenue: null,
   authors: [
     { name: "Ashish Vaswani", affiliation: "Google", authorId: "1741101" },
     { name: "Noam Shazeer", affiliation: "Google", authorId: "2827616" },
