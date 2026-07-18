@@ -4,7 +4,8 @@
 //   pending은 성격이 다른 두 질문이라 섹션 분리 —
 //   A) 신원 확인(matchKey=fuzzy): 3층 퍼지 매칭 — "이 참고문헌 항목이 정말 그 논문인가?" 발췌 대조.
 //   B) 성격 판정(LLM 저확신 승격): 신호 0·빗변 아님·Ollama conf<0.7 — "하중인가 명목인가?"
-//   근거 칩 = 카드 체크리스트와 동일 공식 용어(Highly Influential·Methods·Mentions) + 빗변·LLM 판정.
+//   근거 칩 — B(성격)는 카드 체크리스트와 동일 공식 용어(Highly Influential·Methods·Mentions)+빗변·LLM,
+//   A(신원)는 3층 매칭 근거(성·연도·제목 토큰 — detect FuzzyEvidence, 07-18 대조 UI).
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -64,7 +65,11 @@ function IdentityCard({ it, onDecide }: { it: Item; onDecide: (it: Item, approve
   return (
     <article style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>
       <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8, lineHeight: 1.5 }}>
-        <strong style={{ color: "var(--text)" }}>{it.citingTitle}</strong>의 참고문헌 항목이 아래 논문인가?
+        {/* citing 허브 링크(07-18 리뷰) — 발췌가 없거나 애매하면 참고문헌 탭에서 원문 확인 */}
+        <Link href={`/papers/${it.citingId}`} style={{ color: "var(--text)", fontWeight: 700, textDecoration: "none" }}>
+          {it.citingTitle}
+        </Link>
+        의 참고문헌 항목이 아래 논문인가?
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 12 }}>
         <div>
@@ -76,16 +81,18 @@ function IdentityCard({ it, onDecide }: { it: Item; onDecide: (it: Item, approve
         <div>
           <div style={{ fontSize: 10, color: "var(--muted)", marginBottom: 4 }}>서재의 이 논문</div>
           <div style={{ fontSize: 13, lineHeight: 1.5 }}>
-            <strong>{it.citedTitle}</strong>
+            <Link href={`/papers/${it.citedId}`} style={{ color: "var(--text)", fontWeight: 700, textDecoration: "none" }}>
+              {it.citedTitle}
+            </Link>
             <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
-              {[
-                it.citedFirstAuthor
-                  ? `${it.citedFirstAuthor}${(it.citedAuthorCount ?? 0) > 1 ? ` 외 ${(it.citedAuthorCount ?? 1) - 1}` : ""}`
-                  : null,
-                it.citedYear,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+              {it.citedFirstAuthor
+                ? `${it.citedFirstAuthor}${(it.citedAuthorCount ?? 0) > 1 ? ` 외 ${(it.citedAuthorCount ?? 1) - 1}` : ""}`
+                : null}
+              {it.citedYear && (
+                <span title="DB 연도는 arXiv 게시 기준 — 발췌의 게재판 표기는 1년 늦을 수 있음(연도만 다르면 불일치가 아님)">
+                  {it.citedFirstAuthor ? " · " : ""}{it.citedYear}(arXiv 기준)
+                </span>
+              )}
               {it.citedArxivId && (
                 <>
                   {" · "}
@@ -102,8 +109,8 @@ function IdentityCard({ it, onDecide }: { it: Item; onDecide: (it: Item, approve
         {ev ? (
           <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>
             {chip(true, `성 ${ev.surname}`, "발췌 항목 창에서 1저자 성 일치(단어 경계)")}
-            {chip(true, `연도 ${ev.year}`, "같은 항목 창 안에서 연도 일치")}
-            {chip(true, `제목 토큰 ${ev.titleTokensHit}/${ev.titleTokensTotal}`, "제목 단어(4자+) 중 항목 창에서 발견된 수 — 70%+면 후보 성립")}
+            {chip(true, `연도 ${ev.year}`, "같은 항목 창 안에서 연도 일치(arXiv 기준 — 게재판 표기는 +1년일 수 있음)")}
+            {chip(true, `제목 토큰 ${ev.titleTokensHit}/${ev.titleTokensTotal}`, "제목 단어(4자+) 중 항목 창에서 4자 접두 일치(OCR 관용)한 수 — 70%+면 후보 성립. 원단어 눈셈과 다를 수 있음")}
           </span>
         ) : (
           <span style={{ fontSize: 11, color: "var(--muted)" }}>매칭 근거 미기록 — 다음 재구축에서 채워짐</span>

@@ -262,6 +262,15 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
           intents: tierIn.intents,
           triangleImplied: tierIn.triangleImplied,
         };
+        // 대조 재료(excerpt·matchEvidence)는 인박스 노출 상태에 정합(07-18 리뷰):
+        // pending이면 신선한 값으로 갱신, auto면 제거(낡은 근거 화석 방지).
+        if (statusOut === "pending") {
+          if (f.excerpt != null) mergedSignals.excerpt = f.excerpt;
+          if (f.matchEvidence) mergedSignals.matchEvidence = f.matchEvidence;
+        } else {
+          delete mergedSignals.excerpt;
+          delete mergedSignals.matchEvidence;
+        }
         await tx
           .insert(citations)
           .values({ citingId: f.citing, citedId: f.cited, tier: tierOut, grade: 0, signals: mergedSignals, origin: f.origin, status: statusOut })
