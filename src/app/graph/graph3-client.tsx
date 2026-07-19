@@ -593,6 +593,87 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     }
     ctx.restore();
   };
+  // ── 출처(venue) 모드 크롬 렌더(§venueLayout, 07-19): 시간축 눈금(하단)·좌측 라벨·리더 라인. ──
+  //   onRenderFramePre 그래프 좌표계에서 호출 — ctx에 줌·팬 변환이 이미 적용돼 있음.
+  //   venueLayout 좌표계: x=(0.04~0.96)*1600≈64~1536, y=0~1000(레인 비례). 미상 x≈-96.
+  const drawVenueChrome = (ctx: CanvasRenderingContext2D, gs: number) => {
+    const { timeMin, timeMax } = venueTimeRange;
+    const span = Math.max(1e-9, timeMax - timeMin);
+    const W = 1600, H = 1000;
+    // x 변환(venueLayout xOf 동일 식)
+    const xOf = (t: number) => (((t - timeMin) / span) * 0.92 + 0.04) * W;
+    // ① 시간축 눈금(하단): 수직 눈금선 + 연도 텍스트. y=H 아래 약간에 표시.
+    const tickY = H + 18 / gs;  // 레인 아래 여백
+    const labelY = tickY + 12 / gs;
+    ctx.save();
+    ctx.globalAlpha = 0.55;
+    ctx.strokeStyle = "rgba(120,132,175,0.45)";
+    ctx.fillStyle = "rgba(150,162,200,0.85)";
+    ctx.font = `${Math.max(9, 11 / gs)}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    // 5년 단위 주 눈금 + 연 단위 부 눈금(확대 시)
+    const startYear = Math.ceil(timeMin);
+    const endYear = Math.floor(timeMax);
+    for (let y = startYear; y <= endYear; y++) {
+      const isFive = y % 5 === 0;
+      if (!isFive && gs < 0.6) continue; // 축소 시 5년 눈금만
+      const x = xOf(y);
+      const tickH = isFive ? 8 / gs : 4 / gs;
+      ctx.lineWidth = (isFive ? 1.2 : 0.6) / gs;
+      ctx.globalAlpha = isFive ? 0.55 : 0.28;
+      ctx.beginPath();
+      ctx.moveTo(x, tickY);
+      ctx.lineTo(x, tickY + tickH);
+      ctx.stroke();
+      if (isFive || gs >= 1.2) {
+        ctx.globalAlpha = isFive ? 0.7 : 0.38;
+        ctx.fillText(String(y), x, labelY + (isFive ? 0 : 2 / gs));
+      }
+    }
+    ctx.restore();
+    // ② 좌측 고정 라벨 + ③ 리더 라인: named 레인만.
+    //   레인 y 중앙 및 레인 내 최좌측 논문 x 좌표를 venuePos에서 직접 읽는다.
+    for (const lane of venueLanes) {
+      if (lane.kind !== "named") continue;
+      // 레인 내 논문 좌표 수집
+      const pts: { x: number; y: number }[] = [];
+      for (const id of lane.ids) {
+        const p = venuePos.get(id);
+        if (p) pts.push(p);
+      }
+      if (pts.length === 0) continue;
+      // 레인 중앙 y = 해당 논문들의 y 평균
+      const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+      // 최좌측 논문 좌표(미상 존(-96 근방) 제외: x>0인 것 기준)
+      const datedPts = pts.filter((p) => p.x > 0);
+      const leftPt = datedPts.length > 0
+        ? datedPts.reduce((a, b) => (a.x < b.x ? a : b))
+        : pts.reduce((a, b) => (a.x < b.x ? a : b));
+      // 라벨 위치: 왼쪽 여백(x=64 기준 좌측)
+      const labelX = xOf(timeMin) - 16 / gs;
+      const short = lane.short.length > 20 ? `${lane.short.slice(0, 19)}…` : lane.short;
+      ctx.save();
+      ctx.globalAlpha = 0.80;
+      ctx.fillStyle = "rgba(200,210,235,1)";
+      ctx.font = `${Math.max(9, 11 / gs)}px sans-serif`;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(short, labelX, cy);
+      // 리더 라인: 라벨 끝점 → 최좌측 논문
+      ctx.globalAlpha = 0.25;
+      ctx.strokeStyle = "rgba(150,162,200,1)";
+      ctx.lineWidth = 0.8 / gs;
+      ctx.setLineDash([3 / gs, 4 / gs]);
+      ctx.beginPath();
+      ctx.moveTo(labelX + 2 / gs, cy);
+      ctx.lineTo(leftPt.x, leftPt.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  };
   // 재로드 감지: 대기 중 arxivId가 새 그래프에 실물 논문으로 등장하면 낙하 입장 시작(스텁→실물 전환).
   useEffect(() => {
     if (pendingArrivalRef.current.size === 0) return;
@@ -785,6 +866,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       { timeMin, timeMax, width: 1600, height: 1000 },
     );
   }, [graph, venueLanes]);
+  // venueLayout에서 쓴 timeMin/timeMax — drawVenueChrome(크롬 눈금)이 같은 x 변환식 재사용(§venueLayout, 07-19).
+  const venueTimeRange = useMemo(() => {
+    const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active");
+    const ts = papers.map((n) => n.t).filter((t): t is number => t != null);
+    return { timeMin: ts.length ? Math.min(...ts) : 2010, timeMax: ts.length ? Math.max(...ts) : 2025 };
+  }, [graph]);
 
   // cluster 배치(§1.6): 임베딩 PCA — 서버 API(/api/graph/cluster)에서 1회 fetch(임베딩 원본 미전송).
   //   군집 모드 첫 진입 시 로드. 실패·미로드면 빈 맵 → 프레임 루프가 geneology 좌표 폴백.
@@ -1777,6 +1864,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
               ctx.stroke();
             }
             ctx.globalAlpha = 1;
+          }
+          // ── 출처(venue) 모드 크롬(§venueLayout, 07-19): 시간축 눈금(하단)·좌측 고정 라벨+리더 라인. ──
+          if (mode === "venue") {
+            drawVenueChrome(ctx, globalScale);
           }
           // ⑥ 혜성 채널(§1.7 Task 8): trendingScore 상위 20% 노드에 접선 방향 꼬리 그라데이션. 노드 뒤(여기=pre-frame).
           // 혜성·시대 띠는 계보 모드 전용(트렌딩·점화 서사는 시간 축 위에서만 의미) — 비계보 모드 스킵.
