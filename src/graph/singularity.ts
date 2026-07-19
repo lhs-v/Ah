@@ -527,10 +527,18 @@ export function venueLayout(
   const starXJitterR = binStepX * VENUE_STAR_XJITTER;
   // v5 별의 x: bin 중심(면적과 같은 열) + id 해시 결정적 소분산(±starXJitterR). 세로 일직선 해소.
   //   미상(t=null)은 소분산 없음(왼쪽 단일 미상 열 유지). 면적(venueGeom)은 bin 중심만 앵커라 spline 불변.
+  // v7.1(07-20): 곡선(면적)은 첫·마지막 정점 x에서 끝난다(venueStreamEdgeYAt: 범위 밖은 끝점 y로 클램프).
+  //   별 x가 소분산으로 그 끝점보다 바깥이면 곡선이 별을 못 감싸 마지막 연도 별이 스트림 밖으로 나갔다(사용자
+  //   07-20). → 최소/최대 실연도 bin에서는 소분산을 **안쪽 반쪽으로만**(첫 bin=오른쪽만·마지막 bin=왼쪽만).
+  //   중간 bin은 양방향 소분산 유지. 최소/최대 bin은 laneBinIds 집계 후 결정되므로 여기선 timeMin/timeMax로 판정.
   const starX = (id: string, t: number | null) => {
     if (t == null) return xOf(null);
-    const cx = xOf(Math.floor(t));
-    return cx + (hash01(id + "|x") - 0.5) * 2 * starXJitterR;
+    const bin = Math.floor(t);
+    const cx = xOf(bin);
+    const u = hash01(id + "|x") - 0.5; // -0.5~+0.5
+    // 첫 실연도 bin: 왼쪽(음수) 소분산 금지 → 오른쪽만. 마지막 실연도 bin: 오른쪽 금지 → 왼쪽만.
+    const uClamped = bin <= timeMin ? Math.abs(u) : bin >= timeMax ? -Math.abs(u) : u;
+    return cx + uClamped * 2 * starXJitterR;
   };
 
   const laneKey = (l: VenueLane) => (l.kind === "named" ? `named:${l.slug}` : l.kind); // minor·unpublished는 단일 레인

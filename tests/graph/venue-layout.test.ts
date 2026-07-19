@@ -343,6 +343,32 @@ describe("venueLayout (v2 — 진짜 스트림 + 원점 중심)", () => {
     }
   });
 
+  // ── v7.1: 첫·마지막 연도 별이 곡선 x 범위 안(스트림 초과 방지, 07-20) ──
+  it("첫·마지막 연도 별 x가 그 연도 bin 중심(정점) 밖으로 안 나간다", () => {
+    // 마지막 연도 별이 소분산으로 정점 x보다 오른쪽이면 곡선이 못 감싸 스트림 밖(사용자 지적). 첫 연도는 대칭.
+    //   여러 편을 첫·끝 연도에 둬 소분산이 실제로 발생하게 하고, 전부 정점 x 안쪽인지 검사.
+    const firstIds = ["f1", "f2", "f3", "f4", "f5"];
+    const lastIds = ["l1", "l2", "l3", "l4", "l5"];
+    const nodes = [
+      ...firstIds.map((id) => n(id, "neurips", 2020)),
+      ...["m1", "m2", "m3"].map((id) => n(id, "neurips", 2022)),
+      ...lastIds.map((id) => n(id, "neurips", 2025)),
+    ];
+    const lanes = buildVenueLanes(nodes);
+    const width = 1000, timeMin = 2020, timeMax = 2025;
+    const span = timeMax - timeMin;
+    const pos = venueLayout(nodes, lanes, { timeMin, timeMax, width, height: 600 });
+    const centerX = (bin: number) => (((bin - timeMin) / span) * 0.92 + 0.04) * width - width / 2;
+    const first = centerX(2020), last = centerX(2025);
+    // 첫 연도(2020) 별은 전부 정점 x 이상(왼쪽으로 안 나감).
+    for (const id of firstIds) expect(pos.get(id)!.x).toBeGreaterThanOrEqual(first - 1e-6);
+    // 마지막 연도(2025) 별은 전부 정점 x 이하(오른쪽으로 안 나감 = 스트림 초과 방지).
+    for (const id of lastIds) expect(pos.get(id)!.x).toBeLessThanOrEqual(last + 1e-6);
+    // 중간 연도(2022)는 양방향 소분산 유지(정점 양쪽에 다 존재하거나 최소한 한쪽 아님을 확인 — 흩어짐).
+    const midXs = ["m1", "m2", "m3"].map((id) => pos.get(id)!.x);
+    expect(new Set(midXs).size).toBeGreaterThan(1); // 소분산됨
+  });
+
   it("빈 입력·빈 레인은 빈 Map", () => {
     expect(venueLayout([], [], { timeMin: 2020, timeMax: 2021, width: 1000, height: 600 }).size).toBe(0);
     const nodes = [n("a", "neurips", 2020)];

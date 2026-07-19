@@ -1074,26 +1074,40 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     const { laneBands, laneKey } = venueGeom;
     const selKey = venueSelKey; // 버그2: 선택 레인 키(named/minor/unpublished)
     ctx.save();
-    ctx.font = `${Math.max(9, 11 / gs)}px sans-serif`;
+    // v7.1(07-20): 제목 가시성 강화 — 폰트 키움(13px)·볼드·반투명 배경 칩(노드에 가려도 대비 확보).
+    //   앵커를 레인 왼쪽 끝에서 더 바깥(별 소분산 영역 밖)으로 빼 노드 겹침 최소화. 칩+글로우로 스트림 위에서도 선명.
+    const fontPx = Math.max(11, 13 / gs);
+    ctx.font = `600 ${fontPx}px sans-serif`;
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
+    const padX = 6 / gs, padY = 3 / gs;
     for (const lane of venueLanes) {
       const key = laneKey(lane);
       const bands = laneBands.get(key);
       if (!bands || bands.length === 0) continue;
-      // 라벨 앵커: 이 레인 논문이 실제 있는(두께>0) 첫 밴드 — 전 bin 걸침(버그1) 후 왼쪽 0두께 밴드에 라벨이
-      //   붙는 걸 방지. 전 밴드 0두께(이론상)면 bands[0] 폴백. x는 그 밴드 왼쪽에서 살짝 더 왼쪽.
+      // 라벨 앵커: 이 레인 논문이 실제 있는(두께>0) 첫 밴드. x는 그 밴드 왼쪽 끝에서 더 바깥(별 소분산 폭 밖).
       const first = bands.find((b) => b.count > 0) ?? bands[0];
-      const labelX = first.x - 12 / gs;
+      const labelRight = first.x - 18 / gs; // 텍스트 오른쪽 끝(우측 정렬 기준) — 별 소분산 영역 밖으로 더 뺌
       const cy = first.cy;
       let text: string;
-      if (lane.kind === "named") text = `${lane.short.length > 18 ? lane.short.slice(0, 17) + "…" : lane.short} ${lane.count}`;
+      if (lane.kind === "named") text = `${lane.short.length > 20 ? lane.short.slice(0, 19) + "…" : lane.short} ${lane.count}`;
       else if (lane.kind === "minor") text = `기타 ${lane.members.length}곳 ${lane.count}`;
       else text = `미게재(arXiv) ${lane.count}`;
       const isSel = selKey === key;
-      ctx.globalAlpha = (selKey && !isSel ? 0.32 : isSel ? 1 : 0.78) * fade;
-      ctx.fillStyle = isSel ? "rgba(230,236,250,1)" : "rgba(200,210,235,1)";
-      ctx.fillText(text, labelX, cy);
+      const dim = selKey && !isSel ? 0.4 : 1;
+      const tw = ctx.measureText(text).width;
+      // 반투명 배경 칩(어두운 라운드 박스) — 별·스트림 위에서 텍스트 대비 확보(노드에 가려도 읽힘).
+      ctx.globalAlpha = dim * fade * 0.7;
+      ctx.fillStyle = "rgba(10,14,26,0.82)";
+      const chipX = labelRight - tw - padX, chipY = cy - fontPx / 2 - padY;
+      const chipW = tw + padX * 2, chipH = fontPx + padY * 2;
+      const rr = Math.min(4 / gs, chipH / 2);
+      rrPath(ctx, chipX, chipY, chipW, chipH, rr); // 폴백 포함 라운드 사각(beginPath 내장)
+      ctx.fill();
+      // 텍스트: 선택 레인은 밝은 흰, 비선택도 이전보다 밝게(0.92).
+      ctx.globalAlpha = dim * fade;
+      ctx.fillStyle = isSel ? "rgba(238,244,255,1)" : "rgba(214,224,246,1)";
+      ctx.fillText(text, labelRight - padX, cy);
     }
     ctx.globalAlpha = 1;
     ctx.restore();
