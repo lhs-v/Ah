@@ -527,17 +527,26 @@ export function venueLayout(
       const cnt = ids.length;
       const segTop = binTop + above * perPaper;
       const segBot = segTop + cnt * perPaper;
-      // 대역 안 여백(반 슬롯) — 경계에 딱 붙지 않게. 대역이 얇으면 여백도 비례 축소.
-      const pad = Math.min(perPaper * 0.5, (segBot - segTop) / 2);
+      // v6(07-20): 세그먼트 경계 여백. spline(중점 quadratic)이 얇은 밴드에서 raw 경계 안쪽으로 파고들어도
+      //   별이 곡선 밖으로 안 보이게, 별을 세그먼트 경계에서 이만큼 안으로 물린다. 0.5→0.9로 상향(면적은
+      //   이제 raw = 확대 안 함, 겹침 0). 단 세그 두께 절반 상한(얇은 밴드는 자동 축소 = 중앙 고정).
+      //   ⚠ 세그먼트 전체가 아니라 "별의 슬롯"을 기준으로 적용해야 두꺼운 밴드에서 별끼리 안 뭉갬(내부 슬롯은
+      //   순번 유지·경계 슬롯만 안쪽으로). 아래 슬롯별 클램프가 그 역할.
+      const segPad = Math.min(perPaper * 0.9, (segBot - segTop) / 2);
       ids.forEach((id, i) => {
         const t = nodeById.get(id)?.t ?? null;
         // 이 논문의 스택 내 절대 순번 = above(위 레인들) + i(자기 레인 내). +0.5로 슬롯 중앙.
         const slot = above + i;
         const y = binTop + (slot + 0.5) * perPaper;
-        // 소분산: 자기 슬롯(perPaper) 내 ±25%만(슬롯 침범·순서 뒤집힘 방지 — 결정성 유지).
-        //   추가로 자기 레인 그 bin 면적 세그먼트 [segTop+pad, segBot-pad]로 클램프(면적 밖 이탈 방지).
+        // 이 별의 슬롯 대역 [slotTop, slotBot](perPaper 폭). 소분산은 이 슬롯 안에서만(순번 보존).
+        //   슬롯이 세그먼트 경계에 닿으면 그쪽만 segPad로 안으로 당김(내부 슬롯은 온전한 슬롯 폭 유지).
+        const slotTop = Math.max(segTop + segPad, y - perPaper / 2);
+        const slotBot = Math.min(segBot - segPad, y + perPaper / 2);
+        // 소분산: 자기 슬롯 내 ±25%. 슬롯 침범·순서 뒤집힘 방지(결정성 유지).
         const jitter = (hash01(id) - 0.5) * perPaper * 0.5;
-        const yj = Math.max(segTop + pad, Math.min(segBot - pad, y + jitter));
+        const yj = slotTop <= slotBot
+          ? Math.max(slotTop, Math.min(slotBot, y + jitter))
+          : (segTop + segBot) / 2; // 세그가 너무 얇아 슬롯창 소멸 시 세그 중앙(안전)
         out.set(id, { x: starX(id, t), y: yj });
       });
     }

@@ -35,9 +35,6 @@ const FIRE_MS = 700; // 4악장 안무 총 길이 (스펙 §7)
 const VENUE_W = 1600, VENUE_H = 1000;      // 배치 폭·높이(원점 중심 → x∈[-W/2,+W/2], y∈[-H/2,+H/2])
 const VENUE_UNDATED_X = -0.06;             // 미상(t=null) 존 x 비율(timeMin 0.04보다 왼쪽 — singularity와 동일)
 const VENUE_UNDATED_BIN = Number.NEGATIVE_INFINITY; // 미상 bin sentinel(실연도 bin과 불충돌 — singularity와 동일)
-// v5(07-20): 스트림 면적 밴드를 별 배치 세그먼트보다 상하 여유롭게(중심 대칭 확대) — 별 한 편 두께(perPaper)의
-//   이 비율만큼 위·아래로. spline 곡선이 얇은 구간에서 별 안쪽으로 파고드는 이탈을 근본 차단(별을 면적이 감쌈).
-const VENUE_BAND_PAD = 0.6;
 
 // E-2 §1.2: force 상시 시뮬레이션 폐지 — 위치=정보 고정. 배치는 useMemo 1회 계산·fx/fy 고정.
 // 좌표 캐시(g3:coords)도 폐지 — 결정적 배치라 재방문 안정성이 캐시 없이 보장된다.
@@ -876,15 +873,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           if (uk === key) break;
           above += laneBinCount.get(uk)?.get(b) ?? 0;
         }
-        const yTopRaw = binTop + above * perPaper;
-        const yBotRaw = yTopRaw + cnt * perPaper; // cnt=0 → yBot=yTop(0두께)
-        const bandCy = (yTopRaw + yBotRaw) / 2;
-        // v5 면적 여유(07-20): 별은 [segTop+pad, segBot-pad] 안에 들지만 spline 곡선이 얇은 밴드에서
-        //   경계 안쪽으로 파고들어 별이 면적 밖처럼 보였다(사용자 지적). 밴드를 중심 기준 대칭 확대해
-        //   별을 항상 면적 내부 여유공간에 감싼다. cnt>0 밴드만 확대(0두께 밴드는 그대로 = 스택 정합 유지).
-        const bandPad = cnt > 0 ? perPaper * VENUE_BAND_PAD : 0;
-        const yTop = yTopRaw - bandPad;
-        const yBot = yBotRaw + bandPad;
+        // v6(07-20): raw 경계 = 인접 레인 경계 공유(위 레인 yBot == 아래 레인 yTop, 동일 above 산식). 겹침 0 보장.
+        //   v5의 대칭 확대(±perPaper*0.6)는 공유 경계를 양쪽에서 침범해 2*pad 겹침을 낳았다 → 되돌림.
+        //   "별이 얇은 밴드 spline 곡선 밖으로 보임"은 면적을 키우지 않고 별 클램프(singularity pad 0.9)로 흡수한다.
+        const yTop = binTop + above * perPaper;
+        const yBot = yTop + cnt * perPaper; // cnt=0 → yBot=yTop(0두께 밴드 = 스택 위치 정합용)
+        const bandCy = (yTop + yBot) / 2;
         const x = xOf(b === VENUE_UNDATED_BIN ? null : b);
         bands.push({ x, yTop, yBot, cy: bandCy, count: cnt });
         // 무게중심: 두께(cnt) 가중 — cnt=0 밴드는 0 기여라 앵커 위치 불변.

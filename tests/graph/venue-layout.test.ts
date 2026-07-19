@@ -252,4 +252,52 @@ describe("venueLayout (v2 — 진짜 스트림 + 원점 중심)", () => {
     const nodes = [n("a", "neurips", 2020)];
     expect(venueLayout(nodes, [], { timeMin: 2020, timeMax: 2021, width: 1000, height: 600 }).size).toBe(0);
   });
+
+  // ── v6: 면적(venueGeom) 밴드 겹침 0 회귀(07-20) — 인접 레인 경계 공유·raw 경계 ──
+  // v5는 밴드를 ±pad 대칭 확대해 경계 공유 레인이 2*pad 겹쳤다(사용자 "스트림끼리 겹침"). v6는 raw 경계.
+  // venueGeom(graph3-client)은 순수 함수가 아니라 여기서 그 raw 밴드 산식을 재현해 겹침 0을 단언한다
+  //   (같은 bin에서 위 레인 yBot == 아래 레인 yTop, 즉 상호 침투 없음).
+  it("같은 bin에서 인접 레인 면적 밴드가 겹치지 않는다(경계 공유·raw)", () => {
+    const nodes = [
+      ...["a1", "a2", "a3", "a4"].map((id) => n(id, "neurips", 2024)),
+      ...["b1", "b2", "b3"].map((id) => n(id, "icml", 2024)),
+      ...["c1", "c2"].map((id) => n(id, "cvpr", 2024)), // minor(1~2편이 아니라 2편 → minor 레인)
+      ...["u1", "u2", "u3"].map((id) => n(id, null, 2024)),
+    ];
+    const lanes = buildVenueLanes(nodes);
+    const height = 1000, perPaperBin = 2024;
+    // venueGeom raw 밴드 산식 재현: yTop = binTop + above*perPaper, yBot = yTop + cnt*perPaper.
+    const laneKey = (l: (typeof lanes)[number]) => (l.kind === "named" ? `named:${l.slug}` : l.kind);
+    const laneBinCount = new Map<string, number>();
+    let total = 0;
+    for (const lane of lanes) { laneBinCount.set(laneKey(lane), lane.ids.length); total += lane.ids.length; }
+    const perPaper = height / Math.max(1, total); // 유일 bin(2024)이라 maxTotal = total
+    const binTop = -(total * perPaper) / 2;
+    // lanes 순서대로 밴드 [yTop, yBot] 산정.
+    let above = 0;
+    const bands: { key: string; yTop: number; yBot: number }[] = [];
+    for (const lane of lanes) {
+      const cnt = laneBinCount.get(laneKey(lane)) ?? 0;
+      const yTop = binTop + above * perPaper;
+      const yBot = yTop + cnt * perPaper;
+      bands.push({ key: laneKey(lane), yTop, yBot });
+      above += cnt;
+    }
+    // 인접 밴드: 아래 밴드 yTop >= 위 밴드 yBot(겹침 0). raw면 정확히 == (경계 공유).
+    for (let i = 1; i < bands.length; i++) {
+      expect(bands[i].yTop).toBeGreaterThanOrEqual(bands[i - 1].yBot - 1e-6);
+      expect(bands[i].yTop).toBeCloseTo(bands[i - 1].yBot, 6); // 정확히 공유(간격도 겹침도 없음)
+    }
+    // 전 별이 자기 밴드 안(면적 밖 이탈 0) — v6 슬롯 클램프 검증.
+    const pos = venueLayout(nodes, lanes, { timeMin: perPaperBin, timeMax: perPaperBin, width: 1000, height });
+    const bandOf = new Map(bands.map((b) => [b.key, b] as const));
+    const laneKeyOf = new Map<string, string>();
+    for (const lane of lanes) for (const id of lane.ids) laneKeyOf.set(id, laneKey(lane));
+    for (const nd of nodes) {
+      const p = pos.get(nd.id)!;
+      const band = bandOf.get(laneKeyOf.get(nd.id)!)!;
+      expect(p.y).toBeGreaterThanOrEqual(band.yTop - 1e-6);
+      expect(p.y).toBeLessThanOrEqual(band.yBot + 1e-6);
+    }
+  });
 });
