@@ -141,6 +141,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   const [selected, setSelected] = useState<G2Node | null>(null);
   const selectedRef = useRef(selected); // 키 핸들러(Esc) 클로저에서 최신 선택 참조(스테일 방지 — modeRef 동형)
   selectedRef.current = selected;
+  const venueCardSlugRef = useRef<string | null>(null); // Esc 클로저용 최신 venueCardSlug 참조(선언 위치는 §Task7, 여기서 ref만 미리 선언)
   // 클릭 안무 진행도(0→1). 캔버스 콜백에서만 읽히므로 state가 아닌 ref — 60fps setFirePhase 리렌더 제거.
   // 애니메이션 중 리페인트는 autoPauseRedraw={false}가 보장(선택 열림+비reduced일 때).
   const firePhaseRef = useRef(1);
@@ -171,17 +172,20 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     localStorage.setItem(LAST_VISIT_KEY, String(Date.now()));
   }, []);
 
-  // 단축키 Esc: 점화 해제(카드 닫힘, 2026-07-15).
+  // 단축키 Esc: 점화 해제(카드 닫힘, 2026-07-15) + venue 레인 카드 닫기(상호 배타, 07-19).
   //   (구 +/- 깊이는 07-16, 구 G 계보만·Shift 비교는 07-17d 사용자 결정으로 폐지 — 점화 여운이 계보 강조를 전담.)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
-      if (e.key === "Escape" && selectedRef.current) setSelected(null);
+      if (e.key === "Escape") {
+        if (selectedRef.current) setSelected(null);
+        if (venueCardSlugRef.current) setVenueCardSlug(null); // venue 레인 카드도 Esc로 닫기(상호 배타)
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => { window.removeEventListener("keydown", onKey); };
-  }, []);
+  }, []); // setVenueCardSlug는 useState 안정 참조 — deps 불필요. venueCardSlugRef는 ref라 마찬가지.
   const growth = useMemo(() => {
     if (lastVisit === 0) return null;
     const papers = graph.nodes.filter((n) => n.kind === "paper" && n.createdAtMs > lastVisit).length;
@@ -815,6 +819,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   }, [graph, venueLanes]);
   const [venueFlowAll, setVenueFlowAll] = useState(false); // 전체 흐름 토글(기본 상위만)
   const [venueCardSlug, setVenueCardSlug] = useState<string | null>(null); // 출처 클릭 인사이트 카드(§Task 7)
+  venueCardSlugRef.current = venueCardSlug; // Esc 클로저([] deps) 최신 값 동기화(selectedRef 동형 패턴)
   // 출처 카드 집계(§Task 7): venueCardSlug 변경 시 buildVenueCard 재계산. graph.nodes/links에서 직접 추출.
   const venueCard = useMemo(() => {
     if (!venueCardSlug) return null;
@@ -2369,6 +2374,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           // 점화 해제 UX(2026-07-15): 선택된 노드 재클릭 = 토글 해제(카드 닫힘). 다른 노드 클릭은 그 노드로 점화 전환.
           if (selected?.id === n.id) { setSelected(null); return; }
           setSelected(n);
+          setVenueCardSlug(null); // 노드 카드 열면 레인 카드 닫기(상호 배타, 07-19)
         }}
         onNodeHover={(n: G2Node | null) => { markPointer(); setHoverId(n && !absorbedHiddenRef.current.has(n.id) ? n.id : null); }} // §3.5 호버 0악장 — 흡수 노드 제외
         // 노드 드래그 폐지(2026-07-15): 각도=바리센트릭 족보 정보(§1)라 드래그(구 링 슬라이드·baseAngle 영속)는
@@ -2395,6 +2401,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
               yc += h;
             }
             setVenueCardSlug(hitSlug); // named 레인 히트 → slug, minor/unpublished → null(카드 없음)
+            if (hitSlug) setSelected(null); // 레인 카드 열면 노드 카드 닫기(상호 배타, 07-19 — 위 guard로 이미 null이나 명시적 보장)
             return;
           }
           if (mode !== "geneology") { setAreaIsolate(null); return; } // 섹터는 계보 모드 전용 — 격리 판정 스킵
