@@ -1,0 +1,23 @@
+import { deletePaperRouteLogic, deletePreview } from "./logic";
+import { db } from "@/db/client";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * DELETE /api/papers/[id] — 논문 완전 삭제(§10 DB 관리, 07-19). corpus deletePaper 위임
+ * (cascade + 명시 정리 5종 + 이웃 재계산 + PDF 파일). 없는 논문은 404. 서재엔 진입점 없음 — /status 전용.
+ */
+export async function DELETE(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const result = await deletePaperRouteLogic(db, id);
+  if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
+  return Response.json({ ok: true });
+}
+
+/** GET /api/papers/[id] — 삭제 미리보기(무엇이 함께 사라지는지 count). 없으면 404. */
+export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params;
+  const preview = await deletePreview(db, id);
+  if (!preview) return Response.json({ error: "논문을 찾을 수 없습니다" }, { status: 404 });
+  return Response.json(preview);
+}
