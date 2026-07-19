@@ -1,4 +1,5 @@
 // 특이점 지도 공간 문법(스펙 §1) — 전부 순수. 위치=정보(고정), 움직임=전이.
+import { type VenueLane } from "./venue-lanes";
 export const R_CORE = 90;
 export const R_MAX = 900;
 export const GAMMA = 1.35; // 과거 압축(>1): 오래된 연대 촘촘, 최근 넓게
@@ -397,6 +398,52 @@ export function conceptLayout(
 }
 
 // (구 ghostAngle(유령 소환 각도, F-1 §6.6 ②)은 07-16 사용자 결정(유령 기능 제거)으로 삭제.)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 출처 지도 배치(스펙 §venueLayout, 07-19) — 순수·결정적. x=시간 정규화, y=레인 위치.
+// ═══════════════════════════════════════════════════════════════════════════
+const VENUE_UNDATED_X = -0.06; // 미상 존: 정규화 0~1 밖 왼쪽
+
+/** 출처 지도 배치 — 순수·결정적. x=시간 정규화, y=레인 위치.
+ * 레인 높이는 편수 비례(큰 레인 두껍게). 같은 레인·시점 논문은 y 소분산(id 해시 — 좌표 안정). */
+export function venueLayout(
+  nodes: { id: string; venueSlug: string | null; t: number | null }[],
+  lanes: VenueLane[],
+  opts: { timeMin: number; timeMax: number; width: number; height: number },
+): Map<string, XY> {
+  const out = new Map<string, XY>();
+  if (lanes.length === 0) return out;
+  const { timeMin, timeMax, width, height } = opts;
+  const span = Math.max(1e-9, timeMax - timeMin);
+  const totalCount = lanes.reduce((s, l) => s + l.count, 0) || 1;
+  let yCursor = 0;
+  const laneBand = new Map<VenueLane, { top: number; h: number }>();
+  for (const lane of lanes) {
+    const h = (lane.count / totalCount) * height;
+    laneBand.set(lane, { top: yCursor, h });
+    yCursor += h;
+  }
+  const nodeById = new Map(nodes.map((x) => [x.id, x] as const));
+  // FNV-1a 0~1 해시(id 기반 결정적 jitter — jitterPhase와 동일 알고리즘·다른 정규화)
+  const hash01 = (s: string) => {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return ((h >>> 0) % 100000) / 100000;
+  };
+  const xOf = (t: number | null) =>
+    t == null
+      ? VENUE_UNDATED_X * width
+      : (((t - timeMin) / span) * 0.92 + 0.04) * width;
+  for (const lane of lanes) {
+    const band = laneBand.get(lane)!;
+    for (const id of lane.ids) {
+      const t = nodeById.get(id)?.t ?? null;
+      const jitter = (hash01(id) - 0.5) * band.h * 0.8;
+      out.set(id, { x: xOf(t), y: band.top + band.h / 2 + jitter });
+    }
+  }
+  return out;
+}
 
 /**
  * 방출 도크 목록(F-1 §6.6 ③) — 지도 밖으로 방출된(shelved) 실물 논문의 대기 목록.
