@@ -187,34 +187,67 @@ function NatureCard({ it, onTier }: { it: Item; onTier: (it: Item, tier: "load" 
   );
 }
 
+const keyOf = (it: Item) => `${it.citingId}|${it.citedId}`;
+const isIdentity = (it: Item) => it.signals.matchKey === "fuzzy";
+
 export default function ReconcilePage() {
   const [items, setItems] = useState<Item[] | null>(null);
   const [error, setError] = useState(false);
+  const [cursor, setCursor] = useState(0);
   const load = () => {
     setError(false);
-    fetch("/api/reconcile").then((r) => r.json()).then(setItems).catch(() => setError(true));
+    fetch("/api/reconcile")
+      .then((r) => r.json())
+      .then((data: Item[]) => {
+        // 신원(A) 먼저, 성격(B) 뒤 — 한 종류를 소진하고 다음으로(카드 스택 순서, 07-19).
+        const ordered = [...data.filter(isIdentity), ...data.filter((i) => !isIdentity(i))];
+        setItems(ordered);
+        setCursor(0);
+      })
+      .catch(() => setError(true));
   };
   useEffect(() => { load(); }, []);
 
-  const decide = async (it: Item, approve: boolean) => {
+  // 판단 즉시 로컬에서 그 건을 제거 — 전체 리로드 없이 부드럽게(낙관적). 제거로 total이 줄면
+  // 아래 idx 계산이 cursor를 자동 클램프하므로(Math.min) 같은 자리에 다음 건이 온다. cursor 별도 조정 불요.
+  // 서버 POST는 백그라운드. 실패해도 다음 재방문 load()가 재동기(pending 재등장).
+  const removeAt = (idx: number) => {
+    setItems((prev) => (prev ? prev.filter((_, i) => i !== idx) : prev));
+  };
+
+  const decide = async (it: Item, approve: boolean, idx: number) => {
+    removeAt(idx);
     await fetch("/api/reconcile", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ citingId: it.citingId, citedId: it.citedId, approve }),
-    });
-    load();
+    }).catch(() => {});
   };
   // 성격 확정(B — 07-18 결정 2형): 연결은 유지, 티어만 사람 판정(userTier — 재구축도 존중).
-  const decideTier = async (it: Item, tier: "load" | "nominal") => {
+  const decideTier = async (it: Item, tier: "load" | "nominal", idx: number) => {
+    removeAt(idx);
     await fetch("/api/reconcile", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ citingId: it.citingId, citedId: it.citedId, tier }),
-    });
-    load();
+    }).catch(() => {});
   };
 
-  // A: 신원(퍼지) — matchKey=fuzzy. B: 그 외(사실상 LLM 저확신 승격).
-  const identity = (items ?? []).filter((i) => i.signals.matchKey === "fuzzy");
-  const nature = (items ?? []).filter((i) => i.signals.matchKey !== "fuzzy");
+  const list = items ?? [];
+  const total = list.length;
+  const idx = Math.min(cursor, Math.max(0, total - 1));
+  const current = list[idx];
+  // 현재 건이 신원/성격 중 무엇인지 + 그 종류 안에서 몇 번째인지(진행 표시).
+  const identityTotal = list.filter(isIdentity).length;
+  const inIdentity = current ? isIdentity(current) : false;
+  const posInKind = current
+    ? (inIdentity ? list.slice(0, idx + 1).filter(isIdentity).length : list.slice(0, idx + 1).filter((i) => !isIdentity(i)).length)
+    : 0;
+  const kindTotal = inIdentity ? identityTotal : total - identityTotal;
+
+  const navBtn = (disabled: boolean): React.CSSProperties => ({
+    fontSize: 13, padding: "0.25rem 0.7rem", borderRadius: 6,
+    border: "1px solid var(--border)", background: "var(--surface)",
+    color: disabled ? "var(--muted)" : "var(--text)", cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.5 : 1,
+  });
 
   return (
     <main style={{ maxWidth: 800, margin: "0 auto", padding: "1rem" }}>
@@ -222,25 +255,34 @@ export default function ReconcilePage() {
         <Link href="/library" style={{ color: "var(--link)" }}>← 라이브러리</Link>
       </p>
       <h1 style={{ marginTop: 0 }}>인용 확인</h1>
-      {error ? <p style={{ color: "#e05d5d" }}>목록을 불러오지 못했습니다.</p> : items === null ? <p>불러오는 중…</p> : items.length === 0 ? <p>대기 중인 확인이 없습니다.</p> : (
+      {error ? <p style={{ color: "var(--err)" }}>목록을 불러오지 못했습니다.</p>
+        : items === null ? <p>불러오는 중…</p>
+        : total === 0 ? <p>대기 중인 확인이 없습니다. 모두 처리했습니다.</p>
+        : current ? (
         <>
-          <section>
-            <h2 style={{ fontSize: 15, margin: "10px 0 2px" }}>신원 확인 <span style={{ color: "var(--muted)", fontWeight: 400 }}>{identity.length}</span></h2>
-            <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 10px" }}>
-              참고문헌을 퍼지(3층)로만 매칭 — <strong>이 인용이 정말 그 논문인가?</strong> 발췌를 대조해 승인(지도 간선 반영)·거절(영구 억제).
-            </p>
-            {identity.length === 0 ? <p style={{ fontSize: 13, color: "var(--muted)" }}>없음</p> : identity.map((it) => <IdentityCard key={`${it.citingId}|${it.citedId}`} it={it} onDecide={decide} />)}
-          </section>
-          <section style={{ marginTop: 18 }}>
-            <h2 style={{ fontSize: 15, margin: "10px 0 2px" }}>성격 판정 <span style={{ color: "var(--muted)", fontWeight: 400 }}>{nature.length}</span></h2>
-            <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 10px" }}>
-              신호 0·빗변 아님·LLM도 저확신(수치는 확률이 아니라 자기확신) — <strong>하중(load)인가 명목인가?</strong>
-              {" "}연결 자체는 확실(arXiv/제목 확정)이라 유지되고, 성격만 확정합니다.
-            </p>
-            {nature.length === 0 ? <p style={{ fontSize: 13, color: "var(--muted)" }}>없음</p> : nature.map((it) => <NatureCard key={`${it.citingId}|${it.citedId}`} it={it} onTier={decideTier} />)}
-          </section>
+          {/* 진행 헤더: 현재 종류·위치 + 남은 전체 + 이전/다음 */}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, margin: "8px 0 4px" }}>
+            <div>
+              <span style={{ fontSize: 15, fontWeight: 600 }}>{inIdentity ? "신원 확인" : "성격 판정"}</span>
+              <span style={{ fontSize: 13, color: "var(--muted)", marginLeft: 8 }}>{posInKind} / {kindTotal}</span>
+              <span style={{ fontSize: 12, color: "var(--muted)", marginLeft: 8 }}>· 남은 확인 {total}</span>
+            </div>
+            <div style={{ display: "flex", gap: 6 }}>
+              <button style={navBtn(idx <= 0)} disabled={idx <= 0} onClick={() => setCursor(idx - 1)}>← 이전</button>
+              <button style={navBtn(idx >= total - 1)} disabled={idx >= total - 1} onClick={() => setCursor(idx + 1)}>다음 →</button>
+            </div>
+          </div>
+          <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 12px" }}>
+            {inIdentity
+              ? <>참고문헌을 퍼지(3층)로만 매칭 — <strong>이 인용이 정말 그 논문인가?</strong> 발췌를 대조해 승인(지도 간선 반영)·거절(영구 억제). 판단하면 다음 건으로.</>
+              : <>신호 0·빗변 아님·LLM도 저확신(수치는 확률이 아니라 자기확신) — <strong>하중(load)인가 명목인가?</strong> 연결은 유지되고 성격만 확정. 판단하면 다음 건으로.</>}
+          </p>
+          {/* 한 건만 크게 — 카드 컴포넌트는 재사용, idx를 넘겨 판단 후 그 건만 제거 */}
+          {inIdentity
+            ? <IdentityCard key={keyOf(current)} it={current} onDecide={(it, approve) => decide(it, approve, idx)} />
+            : <NatureCard key={keyOf(current)} it={current} onTier={(it, tier) => decideTier(it, tier, idx)} />}
         </>
-      )}
+      ) : <p>대기 중인 확인이 없습니다. 모두 처리했습니다.</p>}
     </main>
   );
 }
