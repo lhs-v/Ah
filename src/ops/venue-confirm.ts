@@ -18,12 +18,17 @@ export type VenueConfirmItem = {
   paperId: string;
   title: string | null;
   venueText: string; // 원문 채널이 준 게재처 문자열(미게재 섹션은 빈 문자열 또는 "arXiv")
-  year: number | null; // venueYear ?? floor(t) — 확정 시 year 프리필
+  pubYear: number | null; // 발표 연도(publicationDate 연) — 게재 연도(venueYear) 입력의 힌트일 뿐, 확정값 아님.
   suggestions: VenueSuggestion[]; // 기존 venue 중 원문과 근접한 후보(신뢰 내림 — 미게재 섹션은 항상 [])
 };
-/** 확정 덱 = 성격 다른 두 섹션(07-20 사용자 — reconcile 신원/성격 분리와 동형):
- *  unlinked = 게재처 문자열은 있는데 정본 미연결(자동 제안 있음) · unpublished = arXiv-only(제안 없음·수기만). */
-export type VenueConfirmDeck = { unlinked: VenueConfirmItem[]; unpublished: VenueConfirmItem[] };
+/** 확정 덱 = 성격 다른 두 섹션(07-20 사용자 — reconcile 신원/성격 분리와 동형) + 전체 venue 목록(드롭다운).
+ *  unlinked = 게재처 문자열은 있는데 정본 미연결(자동 제안 있음) · unpublished = arXiv-only(제안 없음·수기만).
+ *  allVenues = 정본 전량(제안에 없는 기존 출처를 드롭다운에서 고르게 — 중복 생성 방지, 허브 VenueConnect와 동등). */
+export type VenueConfirmDeck = {
+  unlinked: VenueConfirmItem[];
+  unpublished: VenueConfirmItem[];
+  allVenues: { venueId: string; shortName: string }[];
+};
 
 /** arXiv-only(미게재) 정본 확정 대상 여부: 정본 미연결 + venue 문자열이 없거나 arxiv/저장소류.
  *  isVenueCandidate의 정확한 여집합(정본 미연결 논문 중 유의미 문자열이 아닌 것) — 사용자가 "사실 이건
@@ -100,16 +105,19 @@ export async function loadVenueConfirmDeck(db: Db): Promise<VenueConfirmDeck> {
       id: papers.id,
       title: papers.title,
       venue: papers.venue,
-      venueYear: papers.venueYear,
       publicationDate: papers.publicationDate,
     })
     .from(papers)
     .where(and(isNull(papers.venueId), eq(papers.mapStatus, "active")));
-  if (rows.length === 0) return { unlinked: [], unpublished: [] };
-  const existing = (await db.select({ venueId: venues.id, shortName: venues.shortName, slug: venues.slug, fullName: venues.fullName }).from(venues))
-    .map((v) => ({ venueId: v.venueId, shortName: v.shortName, slug: v.slug, fullName: v.fullName }));
-  const yearOf = (venueYear: number | null, pubDate: string | null): number | null => {
-    if (venueYear != null) return venueYear;
+  const allVenuesRaw = await db.select({ venueId: venues.id, shortName: venues.shortName, slug: venues.slug, fullName: venues.fullName }).from(venues);
+  const allVenues = allVenuesRaw
+    .map((v) => ({ venueId: v.venueId, shortName: v.shortName }))
+    .sort((a, b) => a.shortName.localeCompare(b.shortName)); // 드롭다운용 사전순
+  if (rows.length === 0) return { unlinked: [], unpublished: [], allVenues };
+  const existing = allVenuesRaw.map((v) => ({ venueId: v.venueId, shortName: v.shortName, slug: v.slug, fullName: v.fullName }));
+  // 발표 연도 힌트: publicationDate의 연(게재 연도 입력 프리필 아님 — 힌트/플레이스홀더). venueYear는 여기선 안 씀
+  //   (정본 미연결이라 venueYear도 대개 null이고, 게재 연도는 사용자가 확정 시 직접 입력).
+  const pubYearOf = (pubDate: string | null): number | null => {
     const m = (pubDate ?? "").match(/\b(19|20)\d{2}\b/);
     return m ? Number(m[0]) : null;
   };
@@ -118,15 +126,15 @@ export async function loadVenueConfirmDeck(db: Db): Promise<VenueConfirmDeck> {
     paperId: r.id,
     title: r.title,
     venueText: (r.venue ?? "").trim(),
-    year: yearOf(r.venueYear, r.publicationDate),
+    pubYear: pubYearOf(r.publicationDate),
     suggestions: suggestVenues(r.venue ?? "", existing),
   }));
   const unpublished = rows.filter((r) => isUnpublishedVenueTarget(null, r.venue)).sort(byTitle).map((r) => ({
     paperId: r.id,
     title: r.title,
     venueText: (r.venue ?? "").trim(), // 빈 문자열 또는 "arXiv"류
-    year: yearOf(r.venueYear, r.publicationDate),
+    pubYear: pubYearOf(r.publicationDate),
     suggestions: [] as VenueSuggestion[], // 원문이 게재처가 아니라 자동 매칭 불가 — 수기만
   }));
-  return { unlinked, unpublished };
+  return { unlinked, unpublished, allVenues };
 }
