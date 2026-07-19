@@ -854,12 +854,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     const binList = undatedPresent ? [VENUE_UNDATED_BIN, ...sortedBins] : sortedBins;
     type Band = { x: number; yTop: number; yBot: number; cy: number; count: number };
     const laneBands = new Map<string, Band[]>();
-    // 레인 무게중심(시간·두께 가중) — 리본 앵커.
-    const laneCentroid = new Map<string, { x: number; y: number }>();
     for (const lane of venueLanes) {
       const key = laneKey(lane);
       const bands: Band[] = [];
-      let wsum = 0, cx = 0, cy = 0;
       for (const b of binList) {
         const cnt = laneBinCount.get(key)?.get(b) ?? 0;
         // 버그1 수정(07-19): cnt===0 스킵 제거 — 모든 레인이 전체 binList에 걸치게(논문 없는 bin은 두께 0 밴드).
@@ -881,38 +878,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         const bandCy = (yTop + yBot) / 2;
         const x = xOf(b === VENUE_UNDATED_BIN ? null : b);
         bands.push({ x, yTop, yBot, cy: bandCy, count: cnt });
-        // 무게중심: 두께(cnt) 가중 — cnt=0 밴드는 0 기여라 앵커 위치 불변.
-        wsum += cnt; cx += x * cnt; cy += bandCy * cnt;
       }
       laneBands.set(key, bands);
-      if (wsum > 0) laneCentroid.set(key, { x: cx / wsum, y: cy / wsum });
     }
-    return { timeMin, timeMax, span, xOf, laneKey, laneBands, laneCentroid, perPaper, maxTotal };
+    // 소비: 눈금(timeMin/timeMax/xOf)·면적/라벨/클릭(laneBands·laneKey)·별 정합(perPaper). span/maxTotal은
+    //   지역 계산 전용(각각 xOf 클로저·perPaper에 흡수)·laneCentroid는 리본 앵커였으나 v6 리본 제거로 삭제.
+    return { timeMin, timeMax, xOf, laneKey, laneBands, perPaper };
   }, [graph, venueLanes, venueTimeRange]);
-  // 출처 간 지식 흐름(스펙 §지식 흐름·v2 R5, 07-19): load 간선을 레인 키 쌍으로 **방향** 집계. 매 렌더 재집계·캐시 0.
-  //   레인 키: named→"named:${slug}", minor→"minor", unpublished→"unpublished" (문자열 유일 — null 키 충돌 없음).
-  //   v2: 리본이 인용 방향(출처→피출처)을 그라데이션으로 표현하므로 무방향 쌍이 아니라 방향 쌍(from→to) 집계.
-  //   directed: `${from}>${to}` → load 간선 수(from 논문이 to 논문을 인용). 리본 그라데이션이 이 방향을 존중.
-  const venueFlows = useMemo(() => {
-    const laneKeyOf = new Map<string, string>();
-    for (const lane of venueLanes) {
-      const key = lane.kind === "named" ? `named:${lane.slug}` : lane.kind;
-      for (const id of lane.ids) laneKeyOf.set(id, key);
-    }
-    // query2 규약: cites 간선 source=인용자(citing)·target=피인용(cited). 지식은 cited→citing으로 흐르나
-    //   "출처 A가 출처 B를 인용" 관계를 방향 그대로 담는다(A=citing 레인 → B=cited 레인). 리본 draw에서 해석.
-    const directed = new Map<string, number>(); // `${citingLane}>${citedLane}` → n
-    for (const l of graph.links) {
-      if (l.type !== "cites" || l.tier !== "load") continue;
-      const s = laneKeyOf.get(l.source), t = laneKeyOf.get(l.target);
-      if (!s || !t || s === t) continue;
-      const k = `${s}>${t}`;
-      directed.set(k, (directed.get(k) ?? 0) + 1);
-    }
-    return [...directed.entries()]
-      .map(([k, n]) => { const sep = k.indexOf(">"); return { from: k.slice(0, sep), to: k.slice(sep + 1), n }; })
-      .sort((p, q) => q.n - p.n);
-  }, [graph, venueLanes]);
+  // (구 venueFlows: 출처 간 지식 흐름을 레인 쌍으로 방향 집계 — 리본 렌더 전용이었다. v5에서 리본 제거,
+  //  v6에서 useMemo 자체 삭제. 클릭 카드의 오가는 출처(inflow/outflow)는 buildVenueCard가 graph.links에서
+  //  독립 재집계하므로 이 집계는 소비처 0의 유령이었다.)
   // B — 분야색 토글(기본 OFF): venue 모드 별은 안정 축(중립 청백) 기본, 토글 ON 시만 myAreaHue.
   //   Area 진화 미성숙(스펙 §별 시각 97~104행) 반영 — 상시 분야 색 의존은 지도 신뢰도 훼손.
   const [venueFieldColor, setVenueFieldColor] = useState(false);
@@ -967,9 +942,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   }, [venueSelKey, venueLanes, graph]);
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // venue v2 통일 렌더(§v2 재설계 R2~R8) — 면적·라벨·맥동·흐름이 venueGeom 단일 좌표계·같은 색 규칙 공유.
+  // venue 통일 렌더(§R2~R8, v6) — 면적·라벨·맥동이 venueGeom 단일 좌표계·같은 색 규칙 공유.
   //   호출 순서(onRenderFramePre, 노드 아래): drawVenueTicks → drawVenueStreams(면적+맥동+페이드) →
-  //   drawVenueLabels → drawVenueRibbons(클릭 시만). 별(논문 점)은 nodeCanvasObject가 면적 위 층에 그린다.
+  //   drawVenueLabels. (구 drawVenueRibbons는 v5·v6에서 제거.) 별은 nodeCanvasObject가 면적 위 층에 그린다.
   // ═══════════════════════════════════════════════════════════════════════════
 
   // 레인 평소 색 = 저채도 중립(R3): 청회색 명도 단계만으로 구분(출처 15색 상시 금지 — 라벨이 정체성).
@@ -1121,9 +1096,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     ctx.restore();
   };
 
-  // ④ 출처 간 흐름(inflow/outflow)은 v5(07-20)에서 **지도 리본 렌더를 제거**했다(사용자 "별 의미 없음").
-  //    흐름 데이터(venueFlows)는 유지 — 클릭 카드(buildVenueCard)의 inflow/outflow 항목이 소비한다.
-  //    (구 drawVenueRibbons: 무게중심 아크 리본 + 방향 그라데이션 + 해류 입자. 카드로 대체.)
+  // ④ 출처 간 흐름(inflow/outflow)은 지도 리본 렌더를 제거(v5 07-20, 사용자 "별 의미 없음").
+  //    흐름은 클릭 카드(buildVenueCard)의 inflow/outflow에서만 노출 — 카드가 graph.links에서 독립 재집계한다.
+  //    (구 drawVenueRibbons: 무게중심 아크 리본 + 방향 그라데이션 + 해류 입자. v6에서 venueFlows까지 삭제.)
 
   // cluster 배치(§1.6): 임베딩 PCA — 서버 API(/api/graph/cluster)에서 1회 fetch(임베딩 원본 미전송).
   //   군집 모드 첫 진입 시 로드. 실패·미로드면 빈 맵 → 프레임 루프가 geneology 좌표 폴백.
@@ -2181,8 +2156,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           // ── 출처(venue) 통일 렌더(§R2~R8, v5 07-20): 눈금 → 면적 스트림(맥동·페이드) → 라벨. ──
           //   전부 venueGeom 단일 좌표계. 별(논문 점)은 이 아래 nodeCanvasObject가 면적 위 층에 그린다.
           //   R8 페이드인: 모드 전이 진행도(fade 0→1)를 크롬 알파에 곱해 점 이동과 함께 면적·라벨이 응결.
-          //   v5: 출처 간 흐름 리본(drawVenueRibbons)은 지도에서 제거(사용자 07-20 "별 의미 없음").
-          //   흐름(inflow/outflow)은 클릭 카드(buildVenueCard)에서만 노출 — venueFlows는 그대로 유지.
+          //   출처 간 흐름 리본은 지도에서 제거(v5·v6). 흐름(inflow/outflow)은 클릭 카드에서만 노출.
           if (mode === "venue") {
             const fxNow = performance.now();
             const mtv = modeTransitionRef.current;
@@ -2629,7 +2603,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           // 점화 해제 UX(2026-07-15): 점화 중이면 배경 클릭 = 해제(카드 닫힘). 이때 Area 격리 판정은 스킵
           //   — "한 번의 배경 클릭 = 한 가지 해제"로 점화 해제와 섹터 격리 토글이 겹치지 않게.
           if (selected) { setSelected(null); return; }
-          // venue 모드: 클릭 위치에 가장 가까운 레인 판정 → 출처 인사이트 카드 + 리본 흐름 + 논문 강조(§Task 7·R5·버그2/3).
+          // venue 모드: 클릭 위치에 가장 가까운 레인 판정 → 출처 인사이트 카드(오가는 출처 포함) + 논문 강조(§Task 7·버그2/3).
           //   v2 R2 정합: 클릭 판정을 렌더된 면적(venueGeom.laneBands·원점 중심)과 같은 기하로 — 클릭 x에
           //   가장 가까운 밴드의 [yTop,yBot] 대역까지 y 거리로 최근접 레인. 그린 면적과 클릭이 항상 일치.
           //   버그2: named뿐 아니라 minor·unpublished 레인도 클릭 대상(레인 키로 선택 일반화).
@@ -2639,16 +2613,26 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             const { laneBands, laneKey } = venueGeom;
             let hitKey: string | null = null;
             let bestDist = Infinity;
+            let bestCyGap = Infinity; // 동거리 tie-break: 밴드 중심(cy)까지 y 간격 작은 쪽
             for (const lane of venueLanes) {
               const key = laneKey(lane);
               const bands = laneBands.get(key);
               if (!bands || bands.length === 0) continue;
-              // 클릭 x에 가장 가까운 밴드(시점) 선택 → 그 밴드 [yTop,yBot]까지 y 거리(안이면 0).
-              //   버그1(전 bin 걸침) 후 0두께 밴드가 섞이나, 두께 0이라도 [yTop,yBot] 대역 판정은 정합(경계=스택 위치).
+              // 클릭 x에 가장 가까운 밴드(시점) 중 **두께 있는(count>0)** 것을 우선 선택.
+              //   0두께 유령 밴드(cnt=0·yTop==yBot)는 클릭 y가 정확히 걸리면 dist=0으로 잡혀 실제 두꺼운 레인을
+              //   가로채므로(minor/unpublished 클릭 먹통 원인), x 근접 + count>0을 우선한다.
               let nb = bands[0];
-              for (const b of bands) if (Math.abs(b.x - gp.x) < Math.abs(nb.x - gp.x)) nb = b;
+              for (const b of bands) {
+                const better = (b.count > 0 && nb.count === 0) // 두께 있는 밴드 우선
+                  || (b.count > 0 === nb.count > 0 && Math.abs(b.x - gp.x) < Math.abs(nb.x - gp.x));
+                if (better) nb = b;
+              }
               const dist = gp.y < nb.yTop ? nb.yTop - gp.y : gp.y > nb.yBot ? gp.y - nb.yBot : 0;
-              if (dist < bestDist) { bestDist = dist; hitKey = key; }
+              const cyGap = Math.abs(gp.y - nb.cy);
+              // dist 우선, 동거리(경계·0두께 tie)면 밴드 중심에 가까운 레인 — 첫 레인(named) 고정 편향 제거.
+              if (dist < bestDist - 1e-6 || (Math.abs(dist - bestDist) <= 1e-6 && cyGap < bestCyGap)) {
+                bestDist = dist; bestCyGap = cyGap; hitKey = key;
+              }
             }
             // 대역에서 멀면(레인 간격 수준 초과) 선택 없음 — 배치 높이의 8%.
             if (bestDist > VENUE_H * 0.08) hitKey = null;
