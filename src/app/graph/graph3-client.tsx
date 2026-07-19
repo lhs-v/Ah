@@ -792,20 +792,26 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     const ts = papers.map((n) => n.t).filter((t): t is number => t != null);
     return { timeMin: ts.length ? Math.min(...ts) : 2010, timeMax: ts.length ? Math.max(...ts) : 2025 };
   }, [graph]);
-  // 출처 간 지식 흐름(스펙 §지식 흐름, 07-19): load 간선을 venue쌍으로 집계(무방향). 매 렌더 재집계·캐시 0.
+  // 출처 간 지식 흐름(스펙 §지식 흐름, 07-19): load 간선을 레인 키 쌍으로 집계(무방향). 매 렌더 재집계·캐시 0.
+  //   레인 키: named→"named:${slug}", minor→"minor", unpublished→"unpublished" (문자열 유일 — null 키 충돌 없음).
+  //   venueFlows·drawVenueFlows 둘 다 이 키 체계로 통일 → minor 흐름 누락·null 충돌 동시 해소(방법 A).
   const venueFlows = useMemo(() => {
-    const venueOf = new Map<string, string | null>();
-    for (const n of graph.nodes) if (n.kind === "paper" && n.mapStatus === "active") venueOf.set(n.id, n.venueSlug);
-    const pair = new Map<string, number>(); // 정렬된 venue쌍 → load 간선 수
+    // 논문 id → 레인 키(레인 단위 집계 — slug가 아닌 레인 키로 inversion).
+    const laneKeyOf = new Map<string, string>();
+    for (const lane of venueLanes) {
+      const key = lane.kind === "named" ? `named:${lane.slug}` : lane.kind; // "minor" | "unpublished"
+      for (const id of lane.ids) laneKeyOf.set(id, key);
+    }
+    const pair = new Map<string, number>(); // 정렬된 레인 키 쌍 → load 간선 수
     for (const l of graph.links) {
       if (l.type !== "cites" || l.tier !== "load") continue;
-      const s = venueOf.get(l.source), t = venueOf.get(l.target);
-      if (s === undefined || t === undefined || s === t) continue; // 같은 출처·비활성 제외
-      const [x, y] = [s ?? "∅", t ?? "∅"].sort(); // 미게재는 ∅
+      const s = laneKeyOf.get(l.source), t = laneKeyOf.get(l.target);
+      if (!s || !t || s === t) continue; // 같은 레인·비활성 제외
+      const [x, y] = [s, t].sort();
       pair.set(`${x}|${y}`, (pair.get(`${x}|${y}`) ?? 0) + 1);
     }
-    return [...pair.entries()].map(([k, n]) => { const [a, b] = k.split("|"); return { a: a === "∅" ? null : a, b: b === "∅" ? null : b, n }; }).sort((p, q) => q.n - p.n);
-  }, [graph]);
+    return [...pair.entries()].map(([k, n]) => { const sep = k.indexOf("|"); return { a: k.slice(0, sep), b: k.slice(sep + 1), n }; }).sort((p, q) => q.n - p.n);
+  }, [graph, venueLanes]);
   const [venueFlowAll, setVenueFlowAll] = useState(false); // 전체 흐름 토글(기본 상위만)
 
   // ── 출처(venue) 모드 크롬 렌더(§venueLayout, 07-19): 시간축 눈금(하단)·좌측 라벨·리더 라인. ──
@@ -908,17 +914,18 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   //   레인 대표 좌표 = 해당 레인 ids의 venuePos 평균. 두께 = 2*log2(1+n)/gs. 무방향·화살표 없음.
   //   색 = 금색 낮은 알파(rgba(255,209,102,0.18~0.45)). venue 모드에서만 호출(drawVenueChrome 직후).
   const drawVenueFlows = (ctx: CanvasRenderingContext2D, gs: number) => {
-    // 레인별 대표 좌표 사전 계산(레인당 1회)
-    const laneCenters = new Map<string | null, { x: number; y: number }>();
+    // 레인별 대표 좌표 사전 계산(레인당 1회) — venueFlows와 동일 레인 키 체계(방법 A).
+    //   named→"named:${slug}", minor→"minor", unpublished→"unpublished". 문자열 키만 사용(null 충돌 없음).
+    const laneCenters = new Map<string, { x: number; y: number }>();
     for (const lane of venueLanes) {
-      const slug = lane.kind === "named" ? lane.slug : null; // unpublished 레인은 null
+      const key = lane.kind === "named" ? `named:${lane.slug}` : lane.kind;
       const pts: { x: number; y: number }[] = [];
       for (const id of lane.ids) {
         const p = venuePos.get(id);
         if (p) pts.push(p);
       }
       if (pts.length === 0) continue;
-      laneCenters.set(slug, {
+      laneCenters.set(key, {
         x: pts.reduce((s, p) => s + p.x, 0) / pts.length,
         y: pts.reduce((s, p) => s + p.y, 0) / pts.length,
       });
