@@ -29,8 +29,42 @@ const field: React.CSSProperties = { fontSize: 13, padding: "0.25rem 0.5rem", bo
 
 const MATCH_LABEL: Record<Suggestion["match"], string> = { exact: "정확 일치", prefix: "접두 일치", token: "토큰 일치" };
 
-/** 확정 카드 — 제안(원클릭) + 기존 전체 목록 드롭다운 + 신규 생성. 모두 확인 단계 경유. 연도 입력(게재 연도).
- *  pending: 확인 대기 중인 확정. 확인 버튼을 눌러야 실제 assign(오확정 방지). 연도는 확인 단계에도 반영. */
+/** 확인 단계 — "○○로 확정?" + 게재 연도 입력 + 확정/취소. 연도를 여기서 받아 선택부에서 빠뜨릴 위험 제거(07-20).
+ *  게재 연도(venueYear = '그 학회 몇 년 회차')는 발표 연도와 다를 수 있어 발표 연도는 플레이스홀더 힌트로만. */
+function ConfirmStep({ it, pending, onConfirm, onCancel }: {
+  it: Item; pending: { body: AssignBody; label: string };
+  onConfirm: (it: Item, body: AssignBody, year: number | null) => void;
+  onCancel: () => void;
+}) {
+  const [year, setYear] = useState("");
+  const y = (() => { const n = parseInt(year, 10); return Number.isInteger(n) && n > 1900 && n < 2100 ? n : null; })();
+  return (
+    <article style={{ border: "1px solid var(--accent-gold, #6a5a2a)", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>
+      <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8, lineHeight: 1.5 }}>{it.title ?? "(제목 없음)"}</div>
+      <div style={{ fontSize: 14, marginBottom: 12 }}>
+        이 논문의 출처를 <strong style={{ color: "var(--text)" }}>{pending.label}{y != null ? ` ${y}` : ""}</strong>{" "}(으)로 확정할까요?
+      </div>
+      <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 12 }}>
+        <span style={{ fontSize: 10, color: "var(--muted)" }}>게재 연도</span>
+        <input
+          value={year}
+          onChange={(e) => setYear(e.target.value)}
+          placeholder={it.pubYear != null ? `${it.pubYear} (발표연도·확인 요)` : "선택(빈칸이면 연도 없이)"}
+          title="그 학회/저널의 게재 회차 연도(발표 연도와 다를 수 있음). 빈칸이면 연도 없이 확정."
+          style={{ ...field, width: 180 }}
+          autoFocus
+        />
+      </div>
+      <div style={{ display: "flex", gap: 8 }}>
+        <button style={{ ...btn(false), fontWeight: 600 }} onClick={() => onConfirm(it, pending.body, y)}>확정</button>
+        <button style={btn(false)} onClick={onCancel}>취소</button>
+      </div>
+    </article>
+  );
+}
+
+/** 확정 카드 — 제안(원클릭) + 기존 전체 목록 드롭다운 + 신규 생성. 모두 확인 단계(ConfirmStep) 경유.
+ *  선택부는 "무엇을 확정할지"만 고르고, 게재 연도는 확인 단계에서 입력(빠뜨림 방지). */
 function ConfirmCard({ it, allVenues, onAssign, showSuggestions }: {
   it: Item; allVenues: VenueOpt[];
   onAssign: (it: Item, body: AssignBody, year: number | null) => void;
@@ -39,25 +73,12 @@ function ConfirmCard({ it, allVenues, onAssign, showSuggestions }: {
   const [newName, setNewName] = useState("");
   const [kind, setKind] = useState("conference");
   const [pick, setPick] = useState(""); // 드롭다운 선택 venueId
-  const [year, setYear] = useState(""); // 게재 연도 입력(빈칸 = 연도 없이 확정)
   const [pending, setPending] = useState<{ body: AssignBody; label: string } | null>(null);
-  const yearNum = () => { const y = parseInt(year, 10); return Number.isInteger(y) && y > 1900 && y < 2100 ? y : null; };
 
-  // 확인 대기: "○○ (연도)로 확정?" + 확정/취소.
+  // 확인 대기: "○○로 확정?" + 게재 연도 입력(여기서 — 선택부에서 연도 빠뜨리고 확정하는 걸 방지, 07-20)
+  //   + 확정/취소. 연도 state는 이 단계 지역(ConfirmStep) — 취소·전환 시 자동 초기화, 카드 전역 오염 없음.
   if (pending) {
-    const y = yearNum();
-    return (
-      <article style={{ border: "1px solid var(--accent-gold, #6a5a2a)", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>
-        <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8, lineHeight: 1.5 }}>{it.title ?? "(제목 없음)"}</div>
-        <div style={{ fontSize: 14, marginBottom: 12 }}>
-          이 논문의 출처를 <strong style={{ color: "var(--text)" }}>{pending.label}{y != null ? ` ${y}` : ""}</strong>{" "}(으)로 확정할까요?
-        </div>
-        <div style={{ display: "flex", gap: 8 }}>
-          <button style={{ ...btn(false), fontWeight: 600 }} onClick={() => onAssign(it, pending.body, y)}>확정</button>
-          <button style={btn(false)} onClick={() => setPending(null)}>취소</button>
-        </div>
-      </article>
-    );
+    return <ConfirmStep it={it} pending={pending} onConfirm={onAssign} onCancel={() => setPending(null)} />;
   }
 
   return (
@@ -133,18 +154,7 @@ function ConfirmCard({ it, allVenues, onAssign, showSuggestions }: {
           onClick={() => setPending({ body: { create: { shortName: newName.trim(), kind } }, label: newName.trim() })}
         >생성·확정</button>
       </div>
-
-      {/* 게재 연도 입력(모든 확정에 공통 적용) — 발표 연도를 플레이스홀더 힌트로. 빈칸이면 연도 없이. */}
-      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-        <span style={{ fontSize: 10, color: "var(--muted)" }}>게재 연도</span>
-        <input
-          value={year}
-          onChange={(e) => setYear(e.target.value)}
-          placeholder={it.pubYear != null ? `${it.pubYear} (발표연도·확인 요)` : "선택"}
-          title="그 학회/저널의 게재 회차 연도(발표 연도와 다를 수 있음). 빈칸이면 연도 없이 확정."
-          style={{ ...field, width: 150 }}
-        />
-      </div>
+      {/* 게재 연도는 여기가 아니라 확인 단계(ConfirmStep)에서 입력 — 선택부에서 연도 빠뜨리고 확정하는 것 방지(07-20). */}
     </article>
   );
 }
