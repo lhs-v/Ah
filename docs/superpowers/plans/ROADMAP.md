@@ -183,8 +183,14 @@
 **운영·데이터**
 - 인용 확인 31건: §8 v2 재산정 + 경로 A 대조 UI **이후 일괄 처리**(사용자 07-18 —
   개선으로 목록·판단 경험이 달라질 수 있어 통합). 분류 인박스 42건은 후속 보류(07-18).
-- 파이프라인 견고화: embed/graph 3회 실패 시 후속 스텝 미큐잉(정지), fetch_pdf 저장 후 크래시 틈,
-  영구 실패 논문의 수동 업로드 진입점(status=failed && !pdfPath).
+- ~~파이프라인 은닉 정지(비필수 스텝 실패 시 후속 미큐잉)~~ **완료(07-19)** — queue.ts CHAIN_NEXT로
+  실패해도 다음 스텝 이어붙임 + /status "처리 실패" 섹션(실패 논문·스텝·재시도·조치). 0건도 명시.
+- ~~논문 완전 삭제~~ **완료(07-19)** — corpus/delete-paper.ts(cascade 17종 + 명시 정리 5종
+  (wiki_pages·wiki_links·activity_log·classify_inbox jsonb·PDF 파일) + 이웃 edges·인용자
+  attention_cross 재계산). DELETE /api/papers/[id] + /status DB 관리(2단계 확인·제목 재입력).
+  71 의존성 전수 조사·검증. 삭제 후 DB 파편 0 실증. 재수집 차단 없음(순수 삭제 — 사용자 07-19).
+- 파이프라인 견고화 잔여: fetch_pdf 저장 후 크래시 틈, 영구 실패 논문의 수동 업로드 진입점
+  (status=failed && !pdfPath). 고아 PDF 파일 GC(크래시로 남은 storage/pdfs 회수 — F 후보).
 
 **지도**
 - 동시대 후속(사용자 07-15 예약): 특정 연도 링을 직선으로 펼쳐 그 연도만 보는 뷰 — 코호트 개념의 재등장 자리.

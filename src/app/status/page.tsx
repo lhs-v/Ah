@@ -4,6 +4,7 @@ import { loadStatusData } from "@/ops/status-data";
 import { RUNNER_GUARD_DAYS, type Freshness } from "@/ops/schedule";
 import RunControls from "./run-controls";
 import RetryButton from "../retry-button";
+import DbAdmin from "./db-admin";
 
 // §10 상태 탭 — 유지보수 가시성(주목적과 분리): 신선도 3색·잡 이력 20·대기열 잔량·수동 실행.
 // 글로벌 내비 제외(주목적 아님) — 홈 하단 링크 + ⌘K 등록으로 진입.
@@ -235,6 +236,12 @@ export default async function StatusPage() {
             })}
           </div>
         )}
+      </section>
+
+      {/* DB 관리(§10, 07-19) — 논문 완전 삭제. 위험 작업이라 맨 아래, 2단계 확인. 서재엔 진입점 없음. */}
+      <section>
+        <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>DB 관리</h2>
+        <DbAdmin />
       </section>
     </main>
   );
