@@ -7,7 +7,7 @@
  */
 import { and, count, desc, eq, isNull, or } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { citations, classifyInbox, papers, jobRuns } from "@/db/schema";
+import { citations, classifyInbox, papers, jobRuns, ingestJobs } from "@/db/schema";
 import { buildFreshnessCards, type FreshnessCard } from "./schedule";
 import { recentRuns, lastOkBySource, type JobRunRow } from "./job-runs";
 
@@ -28,10 +28,21 @@ export type StatusQueue = {
   venueCandidates: number; // 정본 미연결 + 유의미 venue 문자열
 };
 
+// 실패 잡을 안은 논문(§8 은닉 정지 가시화, 07-19) — 비필수 스텝은 사슬 복구로 다음이 진행되지만,
+// 이 스텝은 여전히 failed로 남아 "임베딩·지도 빠진 반쪽"을 만든다. 어느 논문이 어느 스텝에서 왜
+// 실패했는지 노출해 재시도(같은 API) 또는 논문 상세에서 직접 조치(삭제·재업로드)로 이어지게 한다.
+export type FailedPaper = {
+  paperId: string;
+  title: string | null;
+  steps: { step: string; error: string | null }[];
+  paperStatus: string; // 논문 자체 status(failed면 본문도 못 만든 것 — critical 실패)
+};
+
 export type StatusData = {
   freshness: FreshnessCard[];
   runs: JobRunRow[];
   queue: StatusQueue;
+  failedPapers: FailedPaper[];
 };
 
 export async function loadStatusData(db: Db, now: number = Date.now()): Promise<StatusData> {
@@ -71,6 +82,29 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   const us = (lastRebuild?.summary as Record<string, unknown> | undefined)?.unrecognizedStyle;
   const unrecognizedStyle = Array.isArray(us) ? us.length : 0;
 
+  // 실패 잡을 논문별로 묶는다 — 논문 제목·자체 status 동반(critical 실패면 논문도 failed).
+  const failedRows = await db
+    .select({ paperId: ingestJobs.paperId, step: ingestJobs.step, error: ingestJobs.error, title: papers.title, paperStatus: papers.status })
+    .from(ingestJobs)
+    .innerJoin(papers, eq(papers.id, ingestJobs.paperId))
+    .where(eq(ingestJobs.status, "failed"))
+    .orderBy(desc(ingestJobs.createdAt));
+  const failedByPaper = new Map<string, FailedPaper>();
+  for (const r of failedRows) {
+    const existing = failedByPaper.get(r.paperId);
+    if (existing) {
+      existing.steps.push({ step: r.step, error: r.error });
+    } else {
+      failedByPaper.set(r.paperId, {
+        paperId: r.paperId,
+        title: r.title,
+        paperStatus: r.paperStatus,
+        steps: [{ step: r.step, error: r.error }],
+      });
+    }
+  }
+  const failedPapers = [...failedByPaper.values()];
+
   return {
     freshness,
     runs,
@@ -81,5 +115,6 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
       unrecognizedStyle,
       venueCandidates,
     },
+    failedPapers,
   };
 }

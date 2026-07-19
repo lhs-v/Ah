@@ -14,6 +14,18 @@ const BACKOFF_BASE_MS = 30_000;
 // fetch_pdf도 포함: arXiv 이정표는 PDF를 못 받으면 본문이 없어 처리 자체가 불가하므로 UI에 failed로 노출돼야 한다.
 export const PAPER_CRITICAL_STEPS = new Set(["fetch_pdf", "extract", "metadata"]);
 
+// 인제스트 사슬의 다음 스텝(§8 은닉 정지 방지, 07-19). steps.ts는 성공 시 각 함수 말단에서 다음을
+// 인큐하지만, 비필수 스텝이 3회 실패하면 그 인큐가 안 돼 후속 사슬이 영구 정지한다("ready인데
+// 임베딩·지도 없는 반쪽 논문"). 실패 시에도 이 맵으로 다음을 이어붙여 "임베딩만 빠진 채 나머지
+// 완성"으로 수렴시킨다. 각 스텝은 DB를 직접 읽어(앞 스텝 리턴값 무의존) 독립 실행 가능.
+// critical(fetch_pdf·extract·metadata)은 논문 자체가 failed라 제외, cwc·wiki는 사슬 말단이라 없음.
+const CHAIN_NEXT: Partial<Record<string, string>> = {
+  embed: "reception",
+  reception: "references",
+  references: "graph",
+  graph: "wiki",
+};
+
 export async function resetStaleJobs(db: Db): Promise<void> {
   // 단일 프로세스 앱: 기동 시점에 running인 잡은 전부 크래시 잔재다
   // 크래시 복구는 의도적으로 백오프를 건너뛴다(runAfter 유지) — 크래시는 레이트리밋이 아니라 코드 문제일 가능성이 높다
@@ -42,6 +54,19 @@ export async function runNextJob(db: Db, registry: StepRegistry = steps): Promis
       await db.update(ingestJobs).set({ status: "failed", error }).where(eq(ingestJobs.id, job.id));
       if (PAPER_CRITICAL_STEPS.has(job.step)) {
         await db.update(papers).set({ status: "failed" }).where(eq(papers.id, job.paperId));
+      } else {
+        // 비필수 스텝 영구 실패 — 사슬을 이어붙여 은닉 정지 방지(07-19). 실패 잡은 목록·재시도로 남고,
+        // 다음 스텝은 독립 실행되어 이 스텝만 빠진 채 나머지가 완성된다. 다음 스텝 잡이 이미 있으면
+        // 중복 인큐하지 않는다(재시도 성공 경로가 또 인큐할 수 있음 — done/pending 무관하게 존재 가드).
+        const next = CHAIN_NEXT[job.step];
+        if (next) {
+          const [dup] = await db
+            .select({ id: ingestJobs.id })
+            .from(ingestJobs)
+            .where(and(eq(ingestJobs.paperId, job.paperId), eq(ingestJobs.step, next as typeof job.step)))
+            .limit(1);
+          if (!dup) await db.insert(ingestJobs).values({ paperId: job.paperId, step: next as typeof job.step });
+        }
       }
     } else {
       // 지수 백오프: 30s, 60s (S2 429 등 일시 장애가 같은 창에 몰리지 않도록)

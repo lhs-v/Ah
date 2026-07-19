@@ -3,7 +3,7 @@ import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { isVenueCandidate, loadStatusData } from "@/ops/status-data";
 import { recordRun } from "@/ops/job-runs";
-import { papers, citations, classifyInbox } from "@/db/schema";
+import { papers, citations, classifyInbox, ingestJobs } from "@/db/schema";
 
 describe("isVenueCandidate (순수 술어)", () => {
   it("정본 연결된 논문은 후보 아님", () => {
@@ -85,5 +85,37 @@ describe("loadStatusData 대기열 카운트", () => {
     expect(data.freshness.find((c) => c.source === "s2")!.status).toBe("fresh"); // 방금 성공
     expect(data.runs.length).toBe(1);
     expect(data.runs[0].job).toBe("s2");
+  });
+});
+
+describe("loadStatusData 실패 논문", () => {
+  it("failed 잡을 논문별로 묶어 제목·스텝·에러·논문 status와 함께 반환", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      { id: A, title: "반쪽 논문", status: "ready" }, // 비필수 실패 — 논문은 ready
+      { id: B, title: "본문 실패", status: "failed" }, // critical 실패 — 논문도 failed
+    ]);
+    await db.insert(ingestJobs).values([
+      { paperId: A, step: "embed", status: "failed", error: "ollama down" },
+      { paperId: A, step: "graph", status: "failed", error: "edge 500" },
+      { paperId: B, step: "extract", status: "failed", error: "pdf 깨짐" },
+      { paperId: A, step: "cwc", status: "done" }, // done은 제외
+    ]);
+    const data = await loadStatusData(db);
+    expect(data.failedPapers.length).toBe(2);
+    const a = data.failedPapers.find((p) => p.paperId === A)!;
+    expect(a.title).toBe("반쪽 논문");
+    expect(a.paperStatus).toBe("ready");
+    expect(a.steps.map((s) => s.step).sort()).toEqual(["embed", "graph"]);
+    const b = data.failedPapers.find((p) => p.paperId === B)!;
+    expect(b.paperStatus).toBe("failed");
+    expect(b.steps[0].error).toBe("pdf 깨짐");
+  });
+
+  it("실패 잡이 없으면 빈 배열", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ id: A, title: "정상", status: "ready" });
+    const data = await loadStatusData(db);
+    expect(data.failedPapers).toEqual([]);
   });
 });

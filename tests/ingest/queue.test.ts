@@ -113,6 +113,60 @@ describe("runNextJob", () => {
     expect(job.runAfter.getTime()).toBeLessThan(before + 62_000);
   });
 
+  it("비필수 스텝(embed) 최종 실패 시 다음 스텝(reception)을 이어붙인다 — 사슬 은닉 정지 방지 (07-19)", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ status: "ready" }).returning();
+    await db.insert(ingestJobs).values({ paperId: paper.id, step: "embed", attempts: 2 });
+    const registry = {
+      fetch_pdf: vi.fn(), extract: vi.fn(), metadata: vi.fn(),
+      embed: vi.fn(async () => { throw new Error("ollama down"); }),
+      reception: vi.fn(), references: vi.fn(), graph: vi.fn(), wiki: vi.fn(), cwc: vi.fn(),
+    } as unknown as StepRegistry;
+    await runNextJob(db, registry);
+    // embed 잡은 failed로 남아 목록에 노출 + 재시도 가능
+    const embedJob = (await db.select().from(ingestJobs).where(eq(ingestJobs.step, "embed")))[0];
+    expect(embedJob.status).toBe("failed");
+    // 사슬 복구: reception이 pending으로 인큐되어 임베딩만 빠진 채 나머지가 완성된다
+    const receptionJobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "reception"));
+    expect(receptionJobs).toHaveLength(1);
+    expect(receptionJobs[0].status).toBe("pending");
+    // 논문은 ready 유지(비필수 실패는 등록을 막지 않음)
+    const [p] = await db.select().from(papers);
+    expect(p.status).toBe("ready");
+  });
+
+  it("사슬 복구는 다음 스텝 잡이 이미 있으면 중복 인큐하지 않는다", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ status: "ready" }).returning();
+    await db.insert(ingestJobs).values([
+      { paperId: paper.id, step: "references", attempts: 2 },
+      { paperId: paper.id, step: "graph" }, // 다음 스텝이 이미 존재(pending)
+    ]);
+    const registry = {
+      fetch_pdf: vi.fn(), extract: vi.fn(), metadata: vi.fn(), embed: vi.fn(), reception: vi.fn(),
+      references: vi.fn(async () => { throw new Error("s2 500"); }),
+      graph: vi.fn(), wiki: vi.fn(), cwc: vi.fn(),
+    } as unknown as StepRegistry;
+    await runNextJob(db, registry);
+    const graphJobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "graph"));
+    expect(graphJobs).toHaveLength(1); // 중복 인큐 안 함
+  });
+
+  it("체인 말단(cwc) 최종 실패는 다음 스텝을 인큐하지 않는다", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ status: "ready" }).returning();
+    await db.insert(ingestJobs).values({ paperId: paper.id, step: "cwc", attempts: 2 });
+    const registry = {
+      fetch_pdf: vi.fn(), extract: vi.fn(), metadata: vi.fn(), embed: vi.fn(), reception: vi.fn(),
+      references: vi.fn(), graph: vi.fn(), wiki: vi.fn(),
+      cwc: vi.fn(async () => { throw new Error("cwc 404"); }),
+    } as unknown as StepRegistry;
+    await runNextJob(db, registry);
+    const jobs = await db.select().from(ingestJobs);
+    expect(jobs).toHaveLength(1); // cwc failed 1건뿐 — 후속 없음
+    expect(jobs[0].status).toBe("failed");
+  });
+
   it("reception/wiki 스텝의 최종 실패는 논문 상태를 건드리지 않는다", async () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({ status: "ready" }).returning();

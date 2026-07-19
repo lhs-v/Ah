@@ -3,6 +3,7 @@ import { db } from "@/db/client";
 import { loadStatusData } from "@/ops/status-data";
 import { RUNNER_GUARD_DAYS, type Freshness } from "@/ops/schedule";
 import RunControls from "./run-controls";
+import RetryButton from "../retry-button";
 
 // §10 상태 탭 — 유지보수 가시성(주목적과 분리): 신선도 3색·잡 이력 20·대기열 잔량·수동 실행.
 // 글로벌 내비 제외(주목적 아님) — 홈 하단 링크 + ⌘K 등록으로 진입.
@@ -25,6 +26,19 @@ const JOB_LABEL: Record<string, string> = {
   rebuild: "인용 재구축",
   judge: "LLM 판정",
   evolution: "진화 제안",
+};
+
+// 인제스트 스텝 한글 라벨 — 실패 논문 표시용.
+const STEP_LABEL: Record<string, string> = {
+  fetch_pdf: "PDF 받기",
+  extract: "텍스트 추출",
+  metadata: "메타데이터",
+  embed: "임베딩",
+  reception: "인용 수집",
+  references: "참고문헌",
+  graph: "지도 반영",
+  wiki: "위키",
+  cwc: "CWC 연동",
 };
 
 function fmtDuration(startedAt: Date, finishedAt: Date | null): string {
@@ -66,7 +80,7 @@ function summarize(summary: Record<string, unknown>): string {
 
 export default async function StatusPage() {
   const now = Date.now();
-  const { freshness, runs, queue } = await loadStatusData(db, now);
+  const { freshness, runs, queue, failedPapers } = await loadStatusData(db, now);
 
   // 딥링크(href)는 그 화면에서 실제로 처리 가능한 것만 — 나머지는 지표(hint로 해소 경로 안내).
   // needsLlm은 status=auto 회색지대라 /reconcile(pending만 표시)에 안 나타난다 → 아래 "LLM 판정"
@@ -143,6 +157,43 @@ export default async function StatusPage() {
           })}
         </div>
       </section>
+
+      {/* 실패 논문(§8 은닉 정지 가시화) — failed 잡이 있을 때만. 재시도(기존 API) + 상세로 직접 조치. */}
+      {failedPapers.length > 0 && (
+        <section>
+          <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>
+            처리 실패 <span style={{ color: "var(--err)" }}>{failedPapers.length}</span>
+          </h2>
+          <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 0, marginBottom: 8 }}>
+            일부 단계가 3회 실패한 논문. 비필수 단계는 나머지가 자동으로 이어져 완성되지만 이 단계는 비어
+            있습니다. 재시도(일시 장애면 복구)하거나 논문을 열어 직접 처리(삭제 후 재업로드 등)하세요.
+          </p>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {failedPapers.map((p) => (
+              <div key={p.paperId} style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.6rem 0.8rem" }}>
+                <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10 }}>
+                  <Link href={`/papers/${p.paperId}`} style={{ fontSize: 14, color: "var(--link)", textDecoration: "none", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>
+                    {p.title ?? "(제목 인식 중)"}
+                  </Link>
+                  <div style={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 8 }}>
+                    {p.paperStatus === "failed" && <span style={{ fontSize: 11, color: "var(--err)" }}>본문 실패</span>}
+                    <RetryButton paperId={p.paperId} />
+                  </div>
+                </div>
+                <div style={{ marginTop: 4, fontSize: 12, color: "var(--muted)" }}>
+                  {p.steps.map((s, i) => (
+                    <span key={s.step}>
+                      {i > 0 && " · "}
+                      <span style={{ color: "var(--err)" }}>{STEP_LABEL[s.step] ?? s.step}</span>
+                      {s.error && <span title={s.error}> — {s.error.slice(0, 60)}</span>}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* ② 잡 실행 이력(최근 20) */}
       <section>
