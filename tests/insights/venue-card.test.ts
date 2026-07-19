@@ -27,11 +27,17 @@ describe("buildVenueCard", () => {
     const card = buildVenueCard("neurips", nodes, links)!;
     expect(card.topPapers[0].id).toBe("a");
   });
-  it("오가는 출처: 순유입(받는)·순유출(주는) 집계", () => {
+  it("오가는 출처: 순유입(받는)·순유출(주는) 집계 — 방향 비대칭 검증", () => {
     const card = buildVenueCard("neurips", nodes, links)!;
+    // inflow: neurips를 인용하는 = iclr(x→a) 1 + 미게재(u→a) 1 → 출처 2개
+    expect(card.inflow.length).toBe(2);
     expect(card.inflow.find((f) => f.slug === "iclr")!.n).toBe(1);
     expect(card.inflow.find((f) => f.slug === null)!.n).toBe(1);
+    // outflow: neurips가 인용하는 = iclr(a→x) 1 → 출처 1개(방향 뒤바뀌면 이 수가 달라짐)
+    expect(card.outflow.length).toBe(1);
     expect(card.outflow.find((f) => f.slug === "iclr")!.n).toBe(1);
+    // 방향 swap 방지: inflow에는 미게재가 있지만 outflow에는 없다(비대칭)
+    expect(card.outflow.find((f) => f.slug === null)).toBeUndefined();
   });
   it("논문 없는 출처는 null", () => {
     expect(buildVenueCard("nonexistent", nodes, links)).toBeNull();
