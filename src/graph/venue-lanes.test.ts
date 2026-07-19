@@ -38,4 +38,9 @@ describe("buildVenueLanes", () => {
   it("NAMED_LANE_MIN 은 3(임계 단일 원천)", () => {
     expect(NAMED_LANE_MIN).toBe(3);
   });
+  it("같은 편수 출처는 slug 오름차순", () => {
+    const lanes = buildVenueLanes([...mk("zebra", "Z", 3), ...mk("alpha", "A", 3)]);
+    const named = lanes.filter((l) => l.kind === "named");
+    expect(named.map((l) => l.slug)).toEqual(["alpha", "zebra"]);
+  });
 });

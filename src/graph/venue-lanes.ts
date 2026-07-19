@@ -10,6 +10,9 @@ export type VenueLane =
   | { kind: "minor"; count: number; members: { slug: string; short: string; count: number }[]; ids: string[] }
   | { kind: "unpublished"; count: number; ids: string[] };
 
+/** Named lane: each published source with ≥NAMED_LANE_MIN papers */
+export type NamedLane = Extract<VenueLane, { kind: "named" }>;
+
 export function buildVenueLanes(papers: VenuePaper[]): VenueLane[] {
   const byVenue = new Map<string, VenuePaper[]>();
   const unpublished: VenuePaper[] = [];
@@ -19,10 +22,11 @@ export function buildVenueLanes(papers: VenuePaper[]): VenueLane[] {
     arr.push(p);
     byVenue.set(p.venueSlug, arr);
   }
-  const named: VenueLane[] = [];
+  const named: NamedLane[] = [];
   const minorMembers: { slug: string; short: string; count: number }[] = [];
   const minorIds: string[] = [];
   for (const [slug, ps] of byVenue) {
+    // 같은 slug 논문들은 같은 short 가정 — 첫 논문 값 사용(결정적)
     const short = ps[0].venueShort ?? slug;
     if (ps.length >= NAMED_LANE_MIN) {
       named.push({ kind: "named", slug, short, count: ps.length, ids: ps.map((p) => p.id) });
@@ -31,7 +35,8 @@ export function buildVenueLanes(papers: VenuePaper[]): VenueLane[] {
       minorIds.push(...ps.map((p) => p.id));
     }
   }
-  named.sort((a, b) => (b as { count: number }).count - (a as { count: number }).count || (a as { slug: string }).slug.localeCompare((b as { slug: string }).slug));
+  // 편수 동률은 slug 오름차순(결정적·안정 레인 순서 — 좌표 안정성)
+  named.sort((a, b) => b.count - a.count || a.slug.localeCompare(b.slug));
   const lanes: VenueLane[] = [...named];
   if (minorMembers.length > 0) {
     minorMembers.sort((a, b) => b.count - a.count || a.slug.localeCompare(b.slug));
