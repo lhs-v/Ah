@@ -12,8 +12,10 @@ import {
 import {
   makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath, bundleGroups,
   seriateAreas, buildSectors, assignAngles, actorLayout, conceptLayout, matchNodes, dockItems,
+  venueLayout,
   R_CORE, R_MAX, GAMMA, type Jitter, type SectorSpan,
 } from "@/graph/singularity";
+import { buildVenueLanes } from "@/graph/venue-lanes";
 import { nodeRadiusByCitations } from "@/graph/force-config";
 import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants"; // 클라 안전 상수(§9 — DB 계층 무의존)
 import { loadProgress } from "@/viewer/reading-store";
@@ -672,7 +674,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   // ── 모드 4종(§1.6 Task 9): 계보(기본)·군집·행위자·개념 ──
   //   비계보 모드는 사전 배치(actor/conceptLayout 순수 함수·cluster는 API)로 고정 좌표를 낸다.
   //   전환 시 800ms cubic-out lerp(modeTransitionRef)로 현 좌표→목표 좌표 보간, 진행 중 상호작용 잠금.
-  const [mode, setMode] = useState<"geneology" | "cluster" | "actor" | "concept">("geneology");
+  const [mode, setMode] = useState<"geneology" | "cluster" | "actor" | "concept" | "venue">("geneology");
   const modeRef = useRef(mode); // 키 핸들러 등 이벤트 클로저에서 최신 모드 참조(스테일 방지)
   modeRef.current = mode;
 
@@ -683,7 +685,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     if (modeSeededRef.current) return;
     modeSeededRef.current = true;
     const m = new URLSearchParams(window.location.search).get("mode");
-    if (m === "concept" || m === "cluster" || m === "actor") setMode(m);
+    if (m === "concept" || m === "cluster" || m === "actor" || m === "venue") setMode(m);
   }, []);
   // 내 흔적 오버레이(§1.6 Step 4): reading-store 진행률 테두리 호+highlightCount 글로우. 전 모드 공통.
   const [traceOn, setTraceOn] = useState(false);
@@ -768,6 +770,22 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     return conceptLayout(papers.map((n) => ({ id: n.id })), methodsOf, conceptTop12);
   }, [graph, conceptTop12]);
 
+  // 출처 배치(스펙 §venueLayout, 07-19): 레인 구성 + venueLayout. active 논문만(§6.6 ①ㅡ 다른 모드와 동일 기준).
+  const venueLanes = useMemo(() => {
+    const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active");
+    return buildVenueLanes(papers.map((n) => ({ id: n.id, venueSlug: n.venueSlug, venueShort: n.venueShort })));
+  }, [graph]);
+  const venuePos = useMemo(() => {
+    const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active");
+    const ts = papers.map((n) => n.t).filter((t): t is number => t != null);
+    const timeMin = ts.length ? Math.min(...ts) : 2010, timeMax = ts.length ? Math.max(...ts) : 2025;
+    return venueLayout(
+      papers.map((n) => ({ id: n.id, venueSlug: n.venueSlug, t: n.t })),
+      venueLanes,
+      { timeMin, timeMax, width: 1600, height: 1000 },
+    );
+  }, [graph, venueLanes]);
+
   // cluster 배치(§1.6): 임베딩 PCA — 서버 API(/api/graph/cluster)에서 1회 fetch(임베딩 원본 미전송).
   //   군집 모드 첫 진입 시 로드. 실패·미로드면 빈 맵 → 프레임 루프가 geneology 좌표 폴백.
   const [clusterPos, setClusterPos] = useState<Map<string, { x: number; y: number }>>(new Map());
@@ -816,7 +834,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   //   비계보 모드는 사전 배치 맵. 미배치 노드(스텁·개념 노드 등)는 폴백으로 geneology 좌표 사용.
   const modeTargets: Map<string, { x: number; y: number }> | null = useMemo(() => {
     if (mode === "geneology") return null;
-    const src = mode === "cluster" ? clusterPos : mode === "actor" ? actorPos : conceptPos;
+    const src = mode === "cluster" ? clusterPos : mode === "actor" ? actorPos : mode === "venue" ? venuePos : conceptPos;
     // 폴백: 사전 배치에 없는 노드는 geneology 극좌표(회전 0 기준)로.
     const out = new Map(src);
     for (const n of graph.nodes) {
@@ -825,7 +843,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       if (p) out.set(n.id, { x: Math.cos(p.baseAngle) * p.baseRadius, y: Math.sin(p.baseAngle) * p.baseRadius });
     }
     return out;
-  }, [mode, clusterPos, actorPos, conceptPos, graph, layout]);
+  }, [mode, clusterPos, actorPos, venuePos, conceptPos, graph, layout]);
 
   // 모드 전환 감지 → 전이 시작(현 렌더 좌표를 from으로). reducedMotion이면 전이 없이 즉시 목표(틱 미가동 대비).
   useEffect(() => {
@@ -1342,7 +1360,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       >
         {/* [1] 모드 세그먼트(§1.6 Task 9): 계보·군집·행위자·개념. 전환 시 800ms lerp·상호작용 잠금. */}
         <div style={{ display: "flex", gap: 4 }}>
-          {([["geneology", "계보"], ["cluster", "군집"], ["actor", "행위자"], ["concept", "개념"]] as const).map(([m, label]) => (
+          {([["geneology", "계보"], ["cluster", "군집"], ["actor", "행위자"], ["concept", "개념"], ["venue", "출처"]] as const).map(([m, label]) => (
             <button
               key={m}
               onClick={() => { if (m !== mode) { markPointer(); setMode(m); } }}
