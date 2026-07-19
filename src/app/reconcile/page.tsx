@@ -50,14 +50,14 @@ function EvidenceChips({ s }: { s: Signals }) {
   const sec = (s.sections ?? []).includes("method") ? " ·Methods§" : (s.sections ?? []).includes("experiment") ? " ·Exp§" : "";
   return (
     <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>
-      {chip(!!s.influential, "Highly Influential", "S2 공식 판정 — 인용자가 피인용작에 강하게 의존")}
+      {chip(!!s.influential, "Highly Influential (S2)", "Semantic Scholar 공식 신호 — 인용자가 피인용작에 강하게 의존. 우리 최종 판정(load/nominal)의 입력 중 하나(같은 뜻 아님)")}
       {chip((s.intents ?? []).includes("methodology"), "Methods", "S2 인용 의도 분류")}
       {chip(strongMention, `Mentions ${s.mentionCount ?? 0}${sec}`, "로컬 본문 분석 — 방법/실험 섹션 또는 3회+면 신호 성립")}
       {s.triangleImplied && chip(true, "빗변", "A→B→C 간접 경로 존재 — 신호 0이면 명목 확정의 구조 근거")}
       {s.llmJudged &&
         chip(
           true,
-          `LLM 기울기: ${s.llmTier === "load" ? "하중" : "명목"} (자기확신 ${(s.llmConfidence ?? 0).toFixed(2)})`,
+          `LLM 기울기: ${s.llmTier === "load" ? "load(하중)" : "nominal(명목)"} (자기확신 ${(s.llmConfidence ?? 0).toFixed(2)})`,
           "단일 판정 + 자기확신 — 확률이 아니며 load/nominal 비교 점수도 아님. 0.7 미만이라 사람 몫으로 승격됨",
         )}
     </span>
@@ -177,10 +177,10 @@ function NatureCard({ it, onTier }: { it: Item; onTier: (it: Item, tier: "load" 
       )}
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <button onClick={() => onTier(it, "load")} title="이 인용에 실제로 기대고 있다(방법 차용·베이스라인·의존) — 지도에 잉크 간선">
-          하중(load)으로 확정
+          load(하중)으로 확정
         </button>
         <button onClick={() => onTier(it, "nominal")} title="지나가는 언급·배경 — 연결은 유지되나 지도 잉크 없음">
-          명목으로 확정
+          nominal(명목)으로 확정
         </button>
       </div>
     </article>
@@ -190,41 +190,68 @@ function NatureCard({ it, onTier }: { it: Item; onTier: (it: Item, tier: "load" 
 const keyOf = (it: Item) => `${it.citingId}|${it.citedId}`;
 const isIdentity = (it: Item) => it.signals.matchKey === "fuzzy";
 
+const navBtn = (disabled: boolean): React.CSSProperties => ({
+  fontSize: 13, padding: "0.25rem 0.7rem", borderRadius: 6,
+  border: "1px solid var(--border)", background: "var(--surface)",
+  color: disabled ? "var(--muted)" : "var(--text)", cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.5 : 1,
+});
+
+/** 한 종류(신원 또는 성격)의 독립 카드 스택 — 한 건만 크게, 판단 즉시 다음. 종류마다 자기 cursor.
+ * 신원·성격은 질문이 서로 달라 각각 독립 덱으로(07-19 사용자 — 다음 버튼으로 넘나들 필요 없게). */
+function Deck({ title, desc, items, renderCard }: {
+  title: React.ReactNode;
+  desc: React.ReactNode;
+  items: Item[];
+  renderCard: (it: Item, idx: number) => React.ReactNode;
+}) {
+  const [cursor, setCursor] = useState(0);
+  const total = items.length;
+  const idx = Math.min(cursor, Math.max(0, total - 1)); // 제거로 total 줄면 자동 클램프
+  const current = items[idx];
+
+  return (
+    <section style={{ marginTop: 18 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, margin: "0 0 4px" }}>
+        <div>
+          <span style={{ fontSize: 15, fontWeight: 600 }}>{title}</span>
+          {total > 0 && <span style={{ fontSize: 13, color: "var(--muted)", marginLeft: 8 }}>{idx + 1} / {total}</span>}
+        </div>
+        {total > 1 && (
+          <div style={{ display: "flex", gap: 6 }}>
+            <button style={navBtn(idx <= 0)} disabled={idx <= 0} onClick={() => setCursor(idx - 1)}>← 이전</button>
+            <button style={navBtn(idx >= total - 1)} disabled={idx >= total - 1} onClick={() => setCursor(idx + 1)}>다음 →</button>
+          </div>
+        )}
+      </div>
+      <div style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 12px", lineHeight: 1.6 }}>{desc}</div>
+      {total === 0 ? <p style={{ fontSize: 13, color: "var(--muted)" }}>없음 — 모두 처리했습니다.</p> : current ? renderCard(current, idx) : null}
+    </section>
+  );
+}
+
 export default function ReconcilePage() {
   const [items, setItems] = useState<Item[] | null>(null);
   const [error, setError] = useState(false);
-  const [cursor, setCursor] = useState(0);
   const load = () => {
     setError(false);
-    fetch("/api/reconcile")
-      .then((r) => r.json())
-      .then((data: Item[]) => {
-        // 신원(A) 먼저, 성격(B) 뒤 — 한 종류를 소진하고 다음으로(카드 스택 순서, 07-19).
-        const ordered = [...data.filter(isIdentity), ...data.filter((i) => !isIdentity(i))];
-        setItems(ordered);
-        setCursor(0);
-      })
-      .catch(() => setError(true));
+    fetch("/api/reconcile").then((r) => r.json()).then(setItems).catch(() => setError(true));
   };
   useEffect(() => { load(); }, []);
 
-  // 판단 즉시 로컬에서 그 건을 제거 — 전체 리로드 없이 부드럽게(낙관적). 제거로 total이 줄면
-  // 아래 idx 계산이 cursor를 자동 클램프하므로(Math.min) 같은 자리에 다음 건이 온다. cursor 별도 조정 불요.
-  // 서버 POST는 백그라운드. 실패해도 다음 재방문 load()가 재동기(pending 재등장).
-  const removeAt = (idx: number) => {
-    setItems((prev) => (prev ? prev.filter((_, i) => i !== idx) : prev));
-  };
+  // 판단 즉시 로컬에서 그 건을 제거(낙관적 — 리로드 없이 다음 건이 자리에). 서버 POST는 백그라운드,
+  // 실패해도 다음 재방문 load()가 재동기. 원본 items에서 제거하므로 두 덱이 같은 소스를 공유.
+  const remove = (it: Item) => setItems((prev) => (prev ? prev.filter((x) => keyOf(x) !== keyOf(it)) : prev));
 
-  const decide = async (it: Item, approve: boolean, idx: number) => {
-    removeAt(idx);
+  const decide = async (it: Item, approve: boolean) => {
+    remove(it);
     await fetch("/api/reconcile", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ citingId: it.citingId, citedId: it.citedId, approve }),
     }).catch(() => {});
   };
   // 성격 확정(B — 07-18 결정 2형): 연결은 유지, 티어만 사람 판정(userTier — 재구축도 존중).
-  const decideTier = async (it: Item, tier: "load" | "nominal", idx: number) => {
-    removeAt(idx);
+  const decideTier = async (it: Item, tier: "load" | "nominal") => {
+    remove(it);
     await fetch("/api/reconcile", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ citingId: it.citingId, citedId: it.citedId, tier }),
@@ -232,57 +259,43 @@ export default function ReconcilePage() {
   };
 
   const list = items ?? [];
-  const total = list.length;
-  const idx = Math.min(cursor, Math.max(0, total - 1));
-  const current = list[idx];
-  // 현재 건이 신원/성격 중 무엇인지 + 그 종류 안에서 몇 번째인지(진행 표시).
-  const identityTotal = list.filter(isIdentity).length;
-  const inIdentity = current ? isIdentity(current) : false;
-  const posInKind = current
-    ? (inIdentity ? list.slice(0, idx + 1).filter(isIdentity).length : list.slice(0, idx + 1).filter((i) => !isIdentity(i)).length)
-    : 0;
-  const kindTotal = inIdentity ? identityTotal : total - identityTotal;
-
-  const navBtn = (disabled: boolean): React.CSSProperties => ({
-    fontSize: 13, padding: "0.25rem 0.7rem", borderRadius: 6,
-    border: "1px solid var(--border)", background: "var(--surface)",
-    color: disabled ? "var(--muted)" : "var(--text)", cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.5 : 1,
-  });
+  const identity = list.filter(isIdentity);
+  const nature = list.filter((i) => !isIdentity(i));
 
   return (
     <main style={{ maxWidth: 800, margin: "0 auto", padding: "1rem" }}>
       <p style={{ fontSize: 13, marginTop: 0 }}>
         <Link href="/library" style={{ color: "var(--link)" }}>← 라이브러리</Link>
       </p>
-      <h1 style={{ marginTop: 0 }}>인용 확인</h1>
+      <h1 style={{ marginTop: 0 }}>인용 확인 <span style={{ fontSize: 14, fontWeight: 400, color: "var(--muted)" }}>Citation Review</span></h1>
       {error ? <p style={{ color: "var(--err)" }}>목록을 불러오지 못했습니다.</p>
         : items === null ? <p>불러오는 중…</p>
-        : total === 0 ? <p>대기 중인 확인이 없습니다. 모두 처리했습니다.</p>
-        : current ? (
+        : list.length === 0 ? <p>대기 중인 확인이 없습니다. 모두 처리했습니다.</p>
+        : (
         <>
-          {/* 진행 헤더: 현재 종류·위치 + 남은 전체 + 이전/다음 */}
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, margin: "8px 0 4px" }}>
-            <div>
-              <span style={{ fontSize: 15, fontWeight: 600 }}>{inIdentity ? "신원 확인" : "성격 판정"}</span>
-              <span style={{ fontSize: 13, color: "var(--muted)", marginLeft: 8 }}>{posInKind} / {kindTotal}</span>
-              <span style={{ fontSize: 12, color: "var(--muted)", marginLeft: 8 }}>· 남은 확인 {total}</span>
-            </div>
-            <div style={{ display: "flex", gap: 6 }}>
-              <button style={navBtn(idx <= 0)} disabled={idx <= 0} onClick={() => setCursor(idx - 1)}>← 이전</button>
-              <button style={navBtn(idx >= total - 1)} disabled={idx >= total - 1} onClick={() => setCursor(idx + 1)}>다음 →</button>
-            </div>
-          </div>
-          <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 12px" }}>
-            {inIdentity
-              ? <>참고문헌을 퍼지(3층)로만 매칭 — <strong>이 인용이 정말 그 논문인가?</strong> 발췌를 대조해 승인(지도 간선 반영)·거절(영구 억제). 판단하면 다음 건으로.</>
-              : <>신호 0·빗변 아님·LLM도 저확신(수치는 확률이 아니라 자기확신) — <strong>하중(load)인가 명목인가?</strong> 연결은 유지되고 성격만 확정. 판단하면 다음 건으로.</>}
-          </p>
-          {/* 한 건만 크게 — 카드 컴포넌트는 재사용, idx를 넘겨 판단 후 그 건만 제거 */}
-          {inIdentity
-            ? <IdentityCard key={keyOf(current)} it={current} onDecide={(it, approve) => decide(it, approve, idx)} />
-            : <NatureCard key={keyOf(current)} it={current} onTier={(it, tier) => decideTier(it, tier, idx)} />}
+          {/* 신원(A)·성격(B)은 질문이 달라 각각 독립 덱(위/아래). 한 건씩 집중 판단. */}
+          <Deck
+            title={<>Reference Matching <span style={{ fontWeight: 400, color: "var(--muted)" }}>참고문헌 매칭</span></>}
+            desc={<>참고문헌 문자열을 서재의 논문에 퍼지(3층)로 매칭한 후보 — <strong style={{ color: "var(--text)" }}>이 인용이 정말 그 논문인가?</strong> 발췌를 대조해 승인(지도 간선 반영)·거절(영구 억제). 판단하면 다음 건으로.</>}
+            items={identity}
+            renderCard={(it) => <IdentityCard key={keyOf(it)} it={it} onDecide={decide} />}
+          />
+          <Deck
+            title={<>Citation Importance <span style={{ fontWeight: 400, color: "var(--muted)" }}>인용 중요도</span></>}
+            desc={
+              <>
+                연결은 확실(arXiv/제목 확정)하되 신호가 진공이라 자동 판정 못 한 인용 —
+                {" "}<strong style={{ color: "var(--text)" }}>load(하중)인가 nominal(명목)인가?</strong>
+                <br />
+                <span style={{ color: GOLD }}>load(하중)</span> = 실제로 이 인용에 기대는 것(방법 차용·베이스라인·의존) → 지도에 잉크 간선.
+                {" "}<span style={{ color: "var(--muted)" }}>nominal(명목)</span> = 지나가는 언급·배경 → 연결은 유지되나 잉크 없음.
+              </>
+            }
+            items={nature}
+            renderCard={(it) => <NatureCard key={keyOf(it)} it={it} onTier={decideTier} />}
+          />
         </>
-      ) : <p>대기 중인 확인이 없습니다. 모두 처리했습니다.</p>}
+      )}
     </main>
   );
 }
