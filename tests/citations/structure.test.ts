@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { locateReferences, normalizeFingerprint, splitSentences, splitSentencesWithPos, sectionAt, buildSectionMap } from "@/citations/structure";
+import { locateReferences, normalizeFingerprint, splitSentencesWithPos, sectionMarkAt, buildSectionMap } from "@/citations/structure";
 
 describe("locateReferences — 마지막 References 헤딩 이후", () => {
   it("본문 중간의 'references' 언급이 아니라 마지막 헤딩을 잡는다", () => {
@@ -40,9 +40,10 @@ describe("normalizeFingerprint — 제목 지문", () => {
   });
 });
 
-describe("splitSentences", () => {
+describe("splitSentencesWithPos — 경계 분할(약어 보존)", () => {
   it("마침표·물음표 경계로 나누되 약어(et al.)는 안 자른다", () => {
-    const s = splitSentences("We adopt X (Qi et al., 2023). It works well. Why? Because.");
+    const spans = splitSentencesWithPos("We adopt X (Qi et al., 2023). It works well. Why? Because.");
+    const s = spans.map((sp) => sp.sentence.trim());
     expect(s).toHaveLength(4);
     expect(s[0]).toContain("Qi et al., 2023");
   });
@@ -57,9 +58,10 @@ describe("splitSentencesWithPos — verbatim 슬라이스와 정확한 시작 �
   });
 });
 
-describe("sectionAt — 위치→섹션", () => {
+describe("sectionMarkAt — 위치→섹션", () => {
   const text = "Abstract\nblah\n1 Introduction\nintro text\n3 Method\nwe adopt\n5 Experiments\nresults\nReferences\n[1] x";
   const map = buildSectionMap(text);
+  const sectionAt = (m: typeof map, pos: number) => sectionMarkAt(m, pos).section;
   it("방법·실험·서론을 가른다", () => {
     expect(sectionAt(map, text.indexOf("we adopt"))).toBe("method");
     expect(sectionAt(map, text.indexOf("results"))).toBe("experiment");

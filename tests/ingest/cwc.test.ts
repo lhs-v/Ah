@@ -83,6 +83,28 @@ describe("toCwcPaper — 실응답 매핑 (E-1 §2)", () => {
     expect(p.bestMetric).toBe("F1");
     expect(p.benchmarkDataset).toBe("Penn Treebank (WSJ Section 23)");
   });
+  it("폴백 시 여러 항목 중 best_rank 최솟값을 고른다 (07-19 하드닝)", () => {
+    const p = toCwcPaper({
+      id: "x", title: "T", best_rank: null,
+      leaderboard_ranks: [
+        { best_rank: 5, best_metric: "Acc", dataset_name: "D5" },
+        { best_rank: 2, best_metric: "F1", dataset_name: "D2" }, // 최소 → 채택
+        { best_rank: null, dataset_name: "Dnull" }, // 결손은 무시
+      ],
+    })!;
+    expect(p.bestRank).toBe(2);
+    expect(p.bestMetric).toBe("F1");
+    expect(p.benchmarkDataset).toBe("D2");
+  });
+  it("leaderboard_ranks 전 항목의 best_rank가 결손이면 전부 null 폴백 (07-19 하드닝 — 미도달 분기)", () => {
+    const p = toCwcPaper({
+      id: "x", title: "T", best_rank: null,
+      leaderboard_ranks: [{ dataset_name: "D" }, { best_rank: null, best_metric: "X" }],
+    })!;
+    expect(p.bestRank).toBeNull();
+    expect(p.bestMetric).toBeNull();
+    expect(p.benchmarkDataset).toBeNull();
+  });
 });
 
 describe("toCwcArtifacts — hf_models/hf_datasets/hf_spaces (07-15 실측 키)", () => {

@@ -1,18 +1,8 @@
 /** 그래프 3.0 순수 뷰 로직 — 나이테 배치. 캔버스 클라이언트는 결과를 그리기만 한다. */
 import type { Lane } from "./lanes";
 
-export const R_MAX = 900; // 프런티어(현재) 반지름 (그래프 좌표계)
-// (구 makeTimeToRadius(등면적 sqrt 스케일)·R_MIN은 singularity.makeRadialScale로 대체되어 폐지 — 2026-07-15 잔재 청소.)
-
-/** 문자열 해시(결정적) → [0,1). 좌표 안정성: 같은 id는 항상 같은 지터. */
-function hash01(s: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return ((h >>> 0) % 100000) / 100000;
-}
+// (구 R_MAX·makeTimeToRadius·R_MIN은 singularity.makeRadialScale로 대체되어 폐지 — 소비처 전량
+//  singularity에서 import(2026-07-15·07-19 잔재 청소). view3의 R_MAX·hash01은 소비 0이라 제거.)
 
 // (구 cohortSet·COHORT_HALF_YEAR(동시대 ±2분기 집합)은 점화 동시대 면제 제거(사용자 07-15)로 소비 0 — 제거.
 //  코호트 개념은 ROADMAP 백로그의 "연도 링 펼치기 뷰"에서 재등장 예정.)
@@ -60,35 +50,9 @@ export function laneHue(lane: Lane | string): string {
   return LANE_HUE[lane] ?? LANE_HUE["기타"];
 }
 
-// AREA_HUE (E-2 §1.5): CWC Area명 → 색. 새 색 발명 금지 — LANE_HUE의 6색(기타 제외)을 재사용.
-// CWC 실측 Area(Vision·Language·Audio·Video·General·Other)에 고정 매핑, "기타"(가상)는 회색.
-// 키 미등록 Area는 팔레트 순환(areaHue가 결정적 폴백 처리) — 6색 초과분 방어.
-const AREA_PALETTE = [
-  LANE_HUE["NLP·LLM"],          // #5b8cff
-  LANE_HUE["Vision"],           // #5ecb8a
-  LANE_HUE["Generative"],       // #f2994a
-  LANE_HUE["RL·Agent"],         // #b07cff
-  LANE_HUE["Multimodal·Audio"], // #e07aa8
-  LANE_HUE["Architecture"],     // #8a9bb5
-] as const;
-export const AREA_HUE: Record<string, string> = {
-  Language: AREA_PALETTE[0],
-  Vision: AREA_PALETTE[1],
-  General: AREA_PALETTE[2],
-  "RL·Agent": AREA_PALETTE[3],
-  Audio: AREA_PALETTE[4],
-  Video: AREA_PALETTE[5],
-  Other: LANE_HUE["Architecture"],
-  "기타": LANE_HUE["기타"],
-};
-/** Area명→hue. 등록 Area는 고정색, 미등록은 이름 해시로 팔레트 순환(결정적), "기타"는 회색. */
-export function areaHue(area: string): string {
-  if (area === "기타" || area === OTHER_AREA) return LANE_HUE["기타"];
-  const fixed = AREA_HUE[area];
-  if (fixed) return fixed;
-  return AREA_PALETTE[Math.floor(hash01(area) * AREA_PALETTE.length) % AREA_PALETTE.length];
-}
-export const OTHER_AREA = "기타";
+// (구 AREA_HUE·AREA_PALETTE·areaHue·OTHER_AREA(E-2 §1.5 위치 팔레트)는 07-19 잔재 청소로 제거 —
+//  노드가 myAreaHue를 직접 들고 오고 graph3-client·mini-map은 areaHueByName으로 조회한다. 지도 소비 0.
+//  §1.10 lane 철거 후 위치 기반 색은 my-areas 시드 색(LANE_HUE)으로 완전 대체됨.)
 // (구 pathPointAt(호길이 비례 보간)은 D-1 인용 경로 draw-on 스윕 폐지와 함께 소비 0 — 제거(2026-07-15 잔재 청소).)
 
 /** 눈금 3층 (§5): 5년 상시 · 연 zoom≥0.7 · 분기 zoom≥2.5 */

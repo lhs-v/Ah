@@ -15,28 +15,5 @@ export const LANES = [
 ] as const;
 export type Lane = (typeof LANES)[number];
 
-// 주제 태그만 등재 — 미등재 태그는 자동 통과(속성으로 취급).
-// 알려진 속성 태그: Open, Efficiency, Scaling, Evaluation, Long Context, Self-Supervised, Foundation.
-// (Evaluation-only 논문(Chatbot Arena)은 관례상 기타 레인 — 평가 방법론을 별도 주제로 볼지는 추후 결정.)
-const TOPIC_TO_LANE: Record<string, Lane> = {
-  LLM: "NLP·LLM", NLP: "NLP·LLM", Reasoning: "NLP·LLM", Alignment: "NLP·LLM",
-  Instruction: "NLP·LLM", RAG: "NLP·LLM", Code: "NLP·LLM", Embedding: "NLP·LLM",
-  Translation: "NLP·LLM", Tokenization: "NLP·LLM",
-  Vision: "Vision", Detection: "Vision", "3D": "Vision",
-  Generative: "Generative", Diffusion: "Generative",
-  RL: "RL·Agent", Agent: "RL·Agent", "World Model": "RL·Agent", Games: "RL·Agent",
-  Simulation: "RL·Agent", Robotics: "RL·Agent", "Meta-Learning": "RL·Agent",
-  Multimodal: "Multimodal·Audio", Audio: "Multimodal·Audio",
-  Architecture: "Architecture", MoE: "Architecture", Optimization: "Architecture",
-  Theory: "Architecture", Systems: "Architecture",
-};
-
-/** fields를 앞에서부터 훑어 첫 매칭 주제 태그의 레인. 없으면 null — 호출자가 개념 다수결 추정
- * 또는 OTHER_LANE 처리 (스펙 2026-07-12 보정: 기타 블랙홀 방지). */
-export function laneOfFields(fields: string[]): Lane | null {
-  for (const f of fields) {
-    const lane = TOPIC_TO_LANE[f];
-    if (lane) return lane;
-  }
-  return null;
-}
+// (구 TOPIC_TO_LANE·laneOfFields(fields→레인 정규화)는 07-19 제거 — 이정표 시스템 철거로 소비 0.
+//  LANES·Lane·OTHER_LANE은 view3 LANE_HUE 키·my-areas 시드 원천으로 존속.)

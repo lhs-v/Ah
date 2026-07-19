@@ -45,6 +45,14 @@ describe("parseVerdict — 방어적 파싱", () => {
     expect(parseVerdict('{"tier":"load","confidence":1.5}')?.confidence).toBe(1);
     expect(parseVerdict('{"tier":"load","confidence":-0.2}')?.confidence).toBe(0);
   });
+  it("문자열 confidence는 숫자로 코어션, 파싱 불가는 null (07-19 하드닝)", () => {
+    // LLM이 confidence를 따옴표로 감싸 주는 경우 — 숫자로 강제.
+    expect(parseVerdict('{"tier":"load","confidence":"0.9"}')).toEqual({ tier: "load", confidence: 0.9 });
+    // 숫자로 못 바꾸는 문자열(NaN)은 유효 판정 아님 → null(적용 안 됨).
+    expect(parseVerdict('{"tier":"load","confidence":"abc"}')).toBeNull();
+    // confidence 필드 누락(undefined→NaN)도 null.
+    expect(parseVerdict('{"tier":"load"}')).toBeNull();
+  });
 });
 
 describe("buildJudgePrompt — 영어 프롬프트", () => {

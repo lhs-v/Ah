@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { buildCitationsForCorpus, surnameFromName } from "@/citations/build";
-import { rebuildAllEdges } from "@/graph/edges";
+import { rebuildEdgesForPaper } from "@/graph/edges";
 import { loadGraph2 } from "@/graph/query2";
 import { papers, citations, citationMentions, paperReferences, authors, paperAuthors, edges } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
@@ -425,8 +425,8 @@ describe("라운드트립 — build→rebuildAllEdges→loadGraph2 관통 (인�
     const report = await buildCitationsForCorpus(db);
     expect(report.auto).toBe(2); // 두 arXiv 쌍 모두 certain → auto
 
-    const edgesRebuilt = await rebuildAllEdges(db);
-    expect(edgesRebuilt).toBe(3); // 반환=처리 논문 수(semantic·wiki 재파생용으로 존속)
+    // 논문별 엣지 재파생(구 rebuildAllEdges = papers 순회 — 07-19 제거, 여기서 동형 재현).
+    for (const p of await db.select({ id: papers.id }).from(papers)) await rebuildEdgesForPaper(db, p.id);
     // 07-18 단일 원천화: citation 캐시는 더 이상 파생되지 않는다 — 지도는 citations 직읽기
     expect((await db.select().from(edges).where(eq(edges.type, "citation"))).length).toBe(0);
 

@@ -51,11 +51,7 @@ export function splitSentencesWithPos(text: string): SentenceSpan[] {
   return out;
 }
 
-/** 하위호환 래퍼 — 기존 소비자·테스트 무변경. verbatim 슬라이스라 조인 변형이 사라졌다
- * (약어 병합 문장은 이제 원문 그대로의 개행·공백을 유지한다). */
-export function splitSentences(text: string): string[] {
-  return splitSentencesWithPos(text).map((s) => s.sentence.trim());
-}
+// (구 splitSentences(트림 배열 하위호환 래퍼)는 07-19 제거 — 소비처는 splitSentencesWithPos를 쓴다.)
 
 /** 섹션 어휘의 단일 원천 — structure(줄 앵커)와 markers(문장 선두 인라인)가 여기서 파생한다.
  * 단어 추가는 반드시 여기서만(복제 표류 방지). */
@@ -101,6 +97,4 @@ export function sectionMarkAt(map: SectionMap, pos: number): { start: number; se
   return cur;
 }
 
-export function sectionAt(map: SectionMap, pos: number): Section {
-  return sectionMarkAt(map, pos).section;
-}
+// (구 sectionAt(map,pos)→section 편의 래퍼는 07-19 제거 — 소비처는 sectionMarkAt(위치 동반)를 쓴다.)
