@@ -5,3 +5,6 @@ storage/
 .env.local
 *.tsbuildinfo
 next-env.d.ts
+
+# 시각 동반자 브레인스토밍 임시 파일
+.superpowers/
