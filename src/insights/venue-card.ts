@@ -14,6 +14,9 @@ export type VenueCard = {
   topPapers: { id: string; title: string; citationCount: number | null }[];
   inflow: VenueFlow[];
   outflow: VenueFlow[];
+  /** 이 출처 논문이 받는 load 피인용 수 / 전체 load 간선 수 × 100, 소수 1자리.
+   *  "편수와 다른 신호": 논문이 적어도 피인용이 집중되면 높게 나온다(C). */
+  loadShare: number;
 };
 
 export function buildVenueCard(slug: string, nodes: VenueCardNode[], links: VenueCardLink[]): VenueCard | null {
@@ -27,13 +30,21 @@ export function buildVenueCard(slug: string, nodes: VenueCardNode[], links: Venu
   const inflow = new Map<string | null, number>();
   const outflow = new Map<string | null, number>();
   const mineIds = new Set(mine.map((n) => n.id));
+  let loadIncoming = 0; // 이 출처 논문이 target인 load 간선 수(= 하중 피인용 수)
+  let loadTotal = 0;    // 전체 load 간선 수(loadShare 분모)
   for (const l of links) {
     if (l.type !== "cites" || l.tier !== "load") continue;
-    if (mineIds.has(l.target)) { const s = venueOf.get(l.source) ?? null; if (s !== slug) inflow.set(s, (inflow.get(s) ?? 0) + 1); }
+    loadTotal++;
+    if (mineIds.has(l.target)) {
+      loadIncoming++;
+      const s = venueOf.get(l.source) ?? null; if (s !== slug) inflow.set(s, (inflow.get(s) ?? 0) + 1);
+    }
     if (mineIds.has(l.source)) { const s = venueOf.get(l.target) ?? null; if (s !== slug) outflow.set(s, (outflow.get(s) ?? 0) + 1); }
   }
   const toFlow = (m: Map<string | null, number>): VenueFlow[] =>
     [...m.entries()].map(([s, n]) => ({ slug: s, short: shortOf.get(s) ?? null, n })).sort((a, b) => b.n - a.n).slice(0, 3);
+  // C — 하중 공급 비율: 이 출처 피인용 / 전체 load 간선 * 100, 소수 1자리.
+  const loadShare = loadTotal > 0 ? Math.round((loadIncoming / loadTotal) * 1000) / 10 : 0;
 
   return {
     slug,
@@ -45,5 +56,6 @@ export function buildVenueCard(slug: string, nodes: VenueCardNode[], links: Venu
     topPapers: byCite.slice(0, 3).map((n) => ({ id: n.id, title: n.title, citationCount: n.citationCount })),
     inflow: toFlow(inflow),
     outflow: toFlow(outflow),
+    loadShare,
   };
 }

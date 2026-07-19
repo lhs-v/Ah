@@ -42,4 +42,17 @@ describe("buildVenueCard", () => {
   it("논문 없는 출처는 null", () => {
     expect(buildVenueCard("nonexistent", nodes, links)).toBeNull();
   });
+  it("loadShare: 이 출처가 받는 load 피인용 / 전체 load 간선 * 100, 소수 1자리(C)", () => {
+    // links: x→a(load), u→a(load), a→x(load) — 총 3개 load 간선.
+    // neurips 논문(a,b,c)이 target인 load 간선: x→a, u→a → 2개.
+    // loadShare = 2/3*100 ≈ 66.7%
+    const card = buildVenueCard("neurips", nodes, links)!;
+    expect(card.loadShare).toBeCloseTo(66.7, 1);
+  });
+  it("loadShare: load 간선이 없으면 0", () => {
+    const card = buildVenueCard("neurips", nodes, [
+      { source: "x", target: "a", type: "cites", tier: "nominal" }, // load 아님
+    ])!;
+    expect(card.loadShare).toBe(0);
+  });
 });

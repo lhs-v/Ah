@@ -818,6 +818,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     return [...pair.entries()].map(([k, n]) => { const sep = k.indexOf("|"); return { a: k.slice(0, sep), b: k.slice(sep + 1), n }; }).sort((p, q) => q.n - p.n);
   }, [graph, venueLanes]);
   const [venueFlowAll, setVenueFlowAll] = useState(false); // 전체 흐름 토글(기본 상위만)
+  // B — 분야색 토글(기본 OFF): venue 모드 별은 안정 축(중립 청백) 기본, 토글 ON 시만 myAreaHue.
+  //   Area 진화 미성숙(스펙 §별 시각 97~104행) 반영 — 상시 분야 색 의존은 지도 신뢰도 훼손.
+  const [venueFieldColor, setVenueFieldColor] = useState(false);
   // venue 모드 동적 효과 4종 개별 토글(§venue-fx, 07-19): drift·particles·pulse·sweep. reducedMotion이면 전부 스킵.
   const [venueFx, setVenueFx] = useState({ drift: true, particles: true, pulse: true, sweep: true });
   const [venueCardSlug, setVenueCardSlug] = useState<string | null>(null); // 출처 클릭 인사이트 카드(§Task 7)
@@ -825,8 +828,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   // 출처 카드 집계(§Task 7): venueCardSlug 변경 시 buildVenueCard 재계산. graph.nodes/links에서 직접 추출.
   const venueCard = useMemo(() => {
     if (!venueCardSlug) return null;
+    // D — mapStatus 필터: venueLanes·venuePos와 동일 기준(active만). 셸브 논문이 카드에 섞이는 문제 방지.
     const nodes = graph.nodes
-      .filter((n) => n.kind === "paper")
+      .filter((n) => n.kind === "paper" && n.mapStatus === "active")
       .map((n) => ({ id: n.id, title: n.title ?? "(제목 없음)", venueSlug: n.venueSlug, venueShort: n.venueShort, t: n.t, citationCount: n.citationCount }));
     const links = graph.links.map((l) => ({
       source: typeof l.source === "string" ? l.source : (l.source as any).id,
@@ -1422,19 +1426,29 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   // 검색 매치(§4 고도화): matchNodes 순수 함수로 직접 매치 집합(k-홉 없음). 매치 노드만 선명·나머지 dimSet 문법 감쇠.
   //   매치 대상 = 제목·별칭·org(들)·primaryTaskSlug·CWC areaName·내 Area(myAreaName)·methodSlugs(matchNodes가 단일 지점). 빈 질의는 null(디밍 미적용).
   const searchMatch = useMemo(() => {
-    // 보이는 노드만(isVisibleNode) — shelved·pending이 잡히면 Enter가 보이지 않는 노드를 선택·점화한다(07-16 검토).
-    //   내린 논문은 도크·서재가 검색 아닌 복원 경로.
-    const m = matchNodes(graph.nodes.filter(isVisibleNode), query);
+    // 보이는 노드만(nodeVisible 래퍼) — shelved·pending이 잡히면 Enter가 보이지 않는 노드를 선택·점화한다(07-16 검토).
+    //   venue 모드에서는 스텁·개념도 제외(A).  내린 논문은 도크·서재가 검색 아닌 복원 경로.
+    const m = matchNodes(graph.nodes.filter(nodeVisible), query);
     return m.size > 0 ? m : null;
-  }, [graph, query]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [graph, mode, query]);
   // 도구 디밍 합성: 현재 검색만(연대·레인 폐기). 선택(fire) 활성 시 fire 디밍 우선 → 검색 무시.
   const toolVisible = searchMatch;
+
+  // venue 모드 전용 가시성 술어(A — 스텁·개념 숨김): venueLayout은 paper만 배치하므로
+  //   스텁·개념 노드는 폴백 좌표(계보 극좌표)로 은하수 띠 밖에 떠 유령이 된다.
+  //   venue 모드에서는 paper active만 보이게(다른 모드는 isVisibleNode 그대로).
+  const nodeVisible = (n: G2Node) =>
+    mode === "venue"
+      ? n.kind === "paper" && n.mapStatus === "active"
+      : isVisibleNode(n);
 
   const renderData = useMemo(
     () => {
       // F-1 §6.6: 렌더·히트는 active 논문만(+스텁). shelved·pending_entry는 렌더에서 완전히 빠진다
       //   (유령 소환은 07-16 사용자 결정으로 제거 — 복원 통로는 도크·서재). 개념 노드는 버블(제외).
-      const nodes = graph.nodes.filter(isVisibleNode);
+      // venue 모드에서는 nodeVisible(mode 분기 래퍼)로 스텁·개념까지 제외(A).
+      const nodes = graph.nodes.filter(nodeVisible);
       const visibleIds = new Set(nodes.map((n) => n.id));
       // 상시 잉크 = 하중 티어만 (§3.3). 명목은 지도에 안 그린다 — 계보 카드 "명목" 뱃지로만(§3.3 개정 2026-07-14).
       //   양 끝이 다 보이는 간선만 — 내린 논문에 닿는 간선은 그리지 않는다(유령 소환 제거 07-16).
@@ -1443,7 +1457,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         .map((l) => ({ ...l }));
       return { nodes, links };
     },
-    [graph],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [graph, mode],
   );
 
   // 고정 배치(§1.2): force 전량 해제 → 위치는 프레임 루프(applyLayoutFrame)가 baseAngle+회전+진동으로 확정.
@@ -1847,6 +1862,22 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
               }}
             >
               흐름 {venueFlowAll ? "전체" : "상위"}
+            </button>
+          </div>
+        )}
+        {/* venue 전용: 분야색 토글(B — 기본 OFF, Area 진화 미성숙 대응) */}
+        {mode === "venue" && (
+          <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
+            <button
+              onClick={() => setVenueFieldColor((v) => !v)}
+              style={{
+                ...btn, flex: 1,
+                background: venueFieldColor ? "#1a1e3a" : btn.background,
+                border: `1px solid ${venueFieldColor ? "rgba(180,190,230,0.6)" : "var(--border)"}`,
+                color: venueFieldColor ? "rgba(200,210,240,1)" : btn.color,
+              }}
+            >
+              분야색 {venueFieldColor ? "켜짐" : "꺼짐"}
             </button>
           </div>
         )}
@@ -2402,7 +2433,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           const glow = Math.min(1, Math.log10(1 + (n.influentialCitationCount ?? 0)) / 4);
           const bright = Math.round(glow * 5) / 5;
           // 채움은 항상 내 Area색(노드가 든 myAreaHue) — 점화 역할은 링이 말한다(채움 덮기 폐지: 점화 중에도 Area·수용 밝기 식별 유지)
-          const drawHue = n.myAreaHue;
+          // B — venue 모드는 분야색 토글 OFF 시 안정 중립색(청백 #8aa0c8). Area 진화 미성숙 대응(스펙 §97~104).
+          const drawHue = (mode === "venue" && !venueFieldColor) ? "#8aa0c8" : n.myAreaHue;
           const natural = 0.55 + bright * 0.45; // 밝기 = reception (이중 인코딩, 스펙 §3)
           let alpha = natural;
           let ringColor: string | null = null; // 역할 링: 선택 흰·조상 금·후손 청록
@@ -2786,11 +2818,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             >×</button>
           </div>
           {/* 편수·연도 범위 */}
-          <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 8 }}>
+          <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 4 }}>
             {venueCard.count}편
             {venueCard.yearMin != null && venueCard.yearMax != null
               ? ` · ${venueCard.yearMin === venueCard.yearMax ? venueCard.yearMin : `${venueCard.yearMin}~${venueCard.yearMax}`}`
               : ""}
+          </div>
+          {/* C — 하중 공급 비율(편수와 다른 신호 — 피인용 집중도) */}
+          <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 8 }}>
+            내 지도 하중 공급 <span style={{ color: "var(--text)" }}>{venueCard.loadShare.toFixed(1)}%</span>
+            <span style={{ fontSize: 10, marginLeft: 4, opacity: 0.65 }}>(편수와 별개 지표)</span>
           </div>
           {/* 최초 논문 */}
           {venueCard.yearMin != null && (
