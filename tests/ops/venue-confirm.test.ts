@@ -1,7 +1,32 @@
 import { describe, it, expect } from "vitest";
-import { suggestVenues, venueMatchTokens } from "@/ops/venue-confirm";
+import { suggestVenues, venueMatchTokens, isUnpublishedVenueTarget } from "@/ops/venue-confirm";
+import { isVenueCandidate } from "@/ops/status-data";
 
 const V = (shortName: string, slug: string, venueId = shortName) => ({ venueId, shortName, slug });
+
+describe("isUnpublishedVenueTarget — isVenueCandidate의 여집합(정본 미연결 내)", () => {
+  it("정본 연결됨 = 둘 다 false", () => {
+    expect(isUnpublishedVenueTarget("vid", "NeurIPS")).toBe(false);
+    expect(isVenueCandidate("vid", "NeurIPS")).toBe(false);
+  });
+  it("게재처 문자열 유의미 = candidate만 true(unpublished false)", () => {
+    expect(isVenueCandidate(null, "NeurIPS")).toBe(true);
+    expect(isUnpublishedVenueTarget(null, "NeurIPS")).toBe(false);
+  });
+  it("arXiv/빈 문자열 = unpublished만 true(candidate false)", () => {
+    for (const v of ["", "  ", "arXiv", "arXiv.org", null]) {
+      expect(isVenueCandidate(null, v)).toBe(false);
+      expect(isUnpublishedVenueTarget(null, v)).toBe(true);
+    }
+  });
+  it("정본 미연결이면 두 술어가 정확히 상호배타·전수 커버(합집합=전체)", () => {
+    for (const v of ["NeurIPS", "arXiv", "", "Some Journal", "arxiv.org/abs/1234", null]) {
+      const a = isVenueCandidate(null, v), b = isUnpublishedVenueTarget(null, v);
+      expect(a && b).toBe(false); // 상호배타
+      expect(a || b).toBe(true); // 전수(정본 미연결은 둘 중 하나)
+    }
+  });
+});
 
 describe("venueMatchTokens", () => {
   it("정규화 slug + 유의미 토큰(불용어·짧은 토큰 제외)", () => {
