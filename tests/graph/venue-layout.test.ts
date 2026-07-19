@@ -32,10 +32,11 @@ describe("venueLayout", () => {
     const pos = venueLayout(nodes, lanes, { timeMin: 2020, timeMax: 2020, width: 1000, height: 600 });
     for (const nd of nodes) { const p = pos.get(nd.id)!; expect(Number.isFinite(p.x)).toBe(true); expect(Number.isFinite(p.y)).toBe(true); }
   });
-  it("미게재 레인 논문은 y가 가장 아래(최대)", () => {
+  it("미게재 레인 논문은 y가 가장 아래(neurips 레인 최대보다 크다)", () => {
     const nodes = [n("np", "neurips", 2020), n("np2", "neurips", 2021), n("np3", "neurips", 2022), n("u", null, 2023)];
     const lanes = buildVenueLanes(nodes);
     const pos = venueLayout(nodes, lanes, { timeMin: 2020, timeMax: 2023, width: 1000, height: 600 });
-    expect(pos.get("u")!.y).toBeGreaterThan(pos.get("np")!.y);
+    const npMax = Math.max(pos.get("np")!.y, pos.get("np2")!.y, pos.get("np3")!.y);
+    expect(pos.get("u")!.y).toBeGreaterThan(npMax);
   });
 });

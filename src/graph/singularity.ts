@@ -402,10 +402,12 @@ export function conceptLayout(
 // ═══════════════════════════════════════════════════════════════════════════
 // 출처 지도 배치(스펙 §venueLayout, 07-19) — 순수·결정적. x=시간 정규화, y=레인 위치.
 // ═══════════════════════════════════════════════════════════════════════════
-const VENUE_UNDATED_X = -0.06; // 미상 존: 정규화 0~1 밖 왼쪽
+// 미상 존 x = width 대비 비율(-0.06 → timeMin(0.04)보다 왼쪽). xOf에서 *width로 픽셀화.
+const VENUE_UNDATED_X = -0.06;
 
 /** 출처 지도 배치 — 순수·결정적. x=시간 정규화, y=레인 위치.
- * 레인 높이는 편수 비례(큰 레인 두껍게). 같은 레인·시점 논문은 y 소분산(id 해시 — 좌표 안정). */
+ * 레인 높이는 편수 비례(큰 레인 두껍게). 같은 레인·시점 논문은 y 소분산(id 해시 — 좌표 안정).
+ * lanes가 비면 빈 Map 반환(호출자가 buildVenueLanes 결과를 넘겨 전 논문 커버 보장). */
 export function venueLayout(
   nodes: { id: string; venueSlug: string | null; t: number | null }[],
   lanes: VenueLane[],
@@ -417,25 +419,27 @@ export function venueLayout(
   const span = Math.max(1e-9, timeMax - timeMin);
   const totalCount = lanes.reduce((s, l) => s + l.count, 0) || 1;
   let yCursor = 0;
-  const laneBand = new Map<VenueLane, { top: number; h: number }>();
+  // 레인 키: 객체 참조 대신 문자열(참조 매칭 오류·undefined 은닉 방지)
+  const laneKey = (l: VenueLane) => l.kind === "named" ? `named:${l.slug}` : l.kind; // minor·unpublished는 단일 레인
+  const laneBand = new Map<string, { top: number; h: number }>();
   for (const lane of lanes) {
     const h = (lane.count / totalCount) * height;
-    laneBand.set(lane, { top: yCursor, h });
+    laneBand.set(laneKey(lane), { top: yCursor, h });
     yCursor += h;
   }
   const nodeById = new Map(nodes.map((x) => [x.id, x] as const));
-  // FNV-1a 0~1 해시(id 기반 결정적 jitter — jitterPhase와 동일 알고리즘·다른 정규화)
+  // FNV-1a 0~1 해시(id 기반 결정적 jitter — jitterPhase와 동일 알고리즘·동일 정규화로 균일 분포)
   const hash01 = (s: string) => {
     let h = 2166136261;
     for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
-    return ((h >>> 0) % 100000) / 100000;
+    return (h >>> 0) / 4294967295;
   };
   const xOf = (t: number | null) =>
     t == null
       ? VENUE_UNDATED_X * width
       : (((t - timeMin) / span) * 0.92 + 0.04) * width;
   for (const lane of lanes) {
-    const band = laneBand.get(lane)!;
+    const band = laneBand.get(laneKey(lane))!;
     for (const id of lane.ids) {
       const t = nodeById.get(id)?.t ?? null;
       const jitter = (hash01(id) - 0.5) * band.h * 0.8;
