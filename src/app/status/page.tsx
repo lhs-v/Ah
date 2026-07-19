@@ -158,42 +158,50 @@ export default async function StatusPage() {
         </div>
       </section>
 
-      {/* 실패 논문(§8 은닉 정지 가시화) — failed 잡이 있을 때만. 재시도(기존 API) + 상세로 직접 조치. */}
-      {failedPapers.length > 0 && (
-        <section>
-          <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>
-            처리 실패 <span style={{ color: "var(--err)" }}>{failedPapers.length}</span>
-          </h2>
-          <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 0, marginBottom: 8 }}>
-            일부 단계가 3회 실패한 논문. 비필수 단계는 나머지가 자동으로 이어져 완성되지만 이 단계는 비어
-            있습니다. 재시도(일시 장애면 복구)하거나 논문을 열어 직접 처리(삭제 후 재업로드 등)하세요.
+      {/* 처리 실패(§8 은닉 정지 가시화) — 0건이어도 "없음"을 명시해 "기능 없음"과 구분한다.
+          재시도(기존 API) + 상세로 직접 조치(삭제·재업로드). */}
+      <section>
+        <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>
+          처리 실패{" "}
+          <span style={{ color: failedPapers.length > 0 ? "var(--err)" : "var(--ok)" }}>{failedPapers.length}</span>
+        </h2>
+        {failedPapers.length === 0 ? (
+          <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
+            처리 실패한 논문이 없습니다 — 모든 논문의 인제스트 단계가 정상입니다.
           </p>
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {failedPapers.map((p) => (
-              <div key={p.paperId} style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.6rem 0.8rem" }}>
-                <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10 }}>
-                  <Link href={`/papers/${p.paperId}`} style={{ fontSize: 14, color: "var(--link)", textDecoration: "none", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>
-                    {p.title ?? "(제목 인식 중)"}
-                  </Link>
-                  <div style={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 8 }}>
-                    {p.paperStatus === "failed" && <span style={{ fontSize: 11, color: "var(--err)" }}>본문 실패</span>}
-                    <RetryButton paperId={p.paperId} />
+        ) : (
+          <>
+            <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 0, marginBottom: 8 }}>
+              일부 단계가 3회 실패한 논문. 비필수 단계는 나머지가 자동으로 이어져 완성되지만 이 단계는 비어
+              있습니다. 재시도(일시 장애면 복구)하거나 논문을 열어 직접 처리(삭제 후 재업로드 등)하세요.
+            </p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {failedPapers.map((p) => (
+                <div key={p.paperId} style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.6rem 0.8rem" }}>
+                  <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10 }}>
+                    <Link href={`/papers/${p.paperId}`} style={{ fontSize: 14, color: "var(--link)", textDecoration: "none", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>
+                      {p.title ?? "(제목 인식 중)"}
+                    </Link>
+                    <div style={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 8 }}>
+                      {p.paperStatus === "failed" && <span style={{ fontSize: 11, color: "var(--err)" }}>본문 실패</span>}
+                      <RetryButton paperId={p.paperId} />
+                    </div>
+                  </div>
+                  <div style={{ marginTop: 4, fontSize: 12, color: "var(--muted)" }}>
+                    {p.steps.map((s, i) => (
+                      <span key={s.step}>
+                        {i > 0 && " · "}
+                        <span style={{ color: "var(--err)" }}>{STEP_LABEL[s.step] ?? s.step}</span>
+                        {s.error && <span title={s.error}> — {s.error.slice(0, 60)}</span>}
+                      </span>
+                    ))}
                   </div>
                 </div>
-                <div style={{ marginTop: 4, fontSize: 12, color: "var(--muted)" }}>
-                  {p.steps.map((s, i) => (
-                    <span key={s.step}>
-                      {i > 0 && " · "}
-                      <span style={{ color: "var(--err)" }}>{STEP_LABEL[s.step] ?? s.step}</span>
-                      {s.error && <span title={s.error}> — {s.error.slice(0, 60)}</span>}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+              ))}
+            </div>
+          </>
+        )}
+      </section>
 
       {/* ② 잡 실행 이력(최근 20) */}
       <section>
