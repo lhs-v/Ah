@@ -452,12 +452,17 @@ export function venueLayout(
     return (h >>> 0) / 4294967295;
   };
   // x: [timeMin,timeMax]→[0.04,0.96]*width 후 원점 중심(-width/2). 미상은 그보다 왼쪽.
-  const xOf = (t: number | null) =>
-    (t == null
+  //   ⚠ 인자는 **bin(연 정수) 또는 null** — 연속 t가 아님. 별의 x가 venueGeom 면적의 그 bin x와
+  //   정확히 일치해야(버그1 원인A: 2024.5 같은 연속 t로 x를 내면 2024 면적 오른쪽으로 튐).
+  //   같은 해 논문은 같은 x 열. venueGeom.xOf(b === UNDATED ? null : b)와 문자 그대로 동일 식.
+  const xOf = (bin: number | null) =>
+    (bin == null
       ? VENUE_UNDATED_X * width
-      : (((t - timeMin) / span) * 0.92 + 0.04) * width) - width / 2;
+      : (((bin - timeMin) / span) * 0.92 + 0.04) * width) - width / 2;
   // 시간 bin 키: 연도 단위(Math.floor). t 없으면 미상 sentinel bin(왼쪽 미상 존에 대응).
   const binOf = (t: number | null) => (t == null ? VENUE_UNDATED_BIN : Math.floor(t));
+  // 별의 x 좌표: t를 bin(연 정수)으로 내린 뒤 그 bin x — 면적과 같은 열. 미상은 null 경로.
+  const starX = (t: number | null) => xOf(t == null ? null : Math.floor(t));
 
   const laneKey = (l: VenueLane) => (l.kind === "named" ? `named:${l.slug}` : l.kind); // minor·unpublished는 단일 레인
 
@@ -498,19 +503,29 @@ export function venueLayout(
       const total = binTotal.get(b) ?? ids.length; // 이 시점 총편수(모든 레인)
       const binTop = -(total * perPaper) / 2; // 이 시점 스택 상단(원점 중심 정렬)
       // 이 레인보다 위(lanes 순 앞) 레인들이 이 bin에서 차지한 편수 합 = 이 레인 세그먼트 시작 오프셋.
+      //   (venueGeom의 above·yTop·yBot 산식과 문자 그대로 동일 — 별이 자기 레인 면적 두께 안에 든다.)
       let above = 0;
       for (const upper of lanes) {
         if (laneKey(upper) === key) break; // 자기 도달 → 중단(자기 위만 합산)
         above += laneBinIds.get(laneKey(upper))!.get(b)?.length ?? 0;
       }
+      // 이 레인·이 bin 면적 세그먼트 [yTop, yBot](venueGeom과 동일: yTop=binTop+above*perPaper,
+      //   yBot=yTop+cnt*perPaper). 별의 y+jitter를 이 대역 안으로 클램프해 면적 밖으로 안 튐(버그2 원인B).
+      const cnt = ids.length;
+      const segTop = binTop + above * perPaper;
+      const segBot = segTop + cnt * perPaper;
+      // 대역 안 여백(반 슬롯) — 경계에 딱 붙지 않게. 대역이 얇으면 여백도 비례 축소.
+      const pad = Math.min(perPaper * 0.5, (segBot - segTop) / 2);
       ids.forEach((id, i) => {
         const t = nodeById.get(id)?.t ?? null;
         // 이 논문의 스택 내 절대 순번 = above(위 레인들) + i(자기 레인 내). +0.5로 슬롯 중앙.
         const slot = above + i;
         const y = binTop + (slot + 0.5) * perPaper;
-        // 소분산: 자기 슬롯(perPaper) 내 ±40%만(슬롯 침범·순서 뒤집힘 방지 — 결정성 유지).
-        const jitter = (hash01(id) - 0.5) * perPaper * 0.8;
-        out.set(id, { x: xOf(t), y: y + jitter });
+        // 소분산: 자기 슬롯(perPaper) 내 ±25%만(슬롯 침범·순서 뒤집힘 방지 — 결정성 유지).
+        //   추가로 자기 레인 그 bin 면적 세그먼트 [segTop+pad, segBot-pad]로 클램프(면적 밖 이탈 방지).
+        const jitter = (hash01(id) - 0.5) * perPaper * 0.5;
+        const yj = Math.max(segTop + pad, Math.min(segBot - pad, y + jitter));
+        out.set(id, { x: starX(t), y: yj });
       });
     }
   }

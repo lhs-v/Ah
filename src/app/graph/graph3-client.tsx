@@ -2376,6 +2376,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         //   간선은 조작 대상이 아니므로(승격도 노드 호버 기준) 섀도 캔버스에 아무것도 안 그린다 = 호버·클릭 불가.
         linkPointerAreaPaint={() => { /* 간선은 히트 대상 아님 */ }}
         linkCanvasObject={(l: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
+          // venue(출처) 모드: 계보용 간선(나선·직선·번들)을 전부 숨김 — 흐름은 클릭 리본(drawVenueRibbons)으로만
+          //   표현한다(버그3). 다른 4모드(계보 나선·비계보 번들)의 간선은 아래 로직 그대로.
+          if (mode === "venue") return;
           const src = l.source, tgt = l.target;
           if (!src || !tgt || src.x == null || src.y == null || tgt.x == null || tgt.y == null) return;
           // 리플레이(§1.9): 간선은 양끝 노드가 모두 입장한 뒤에만 그린다(입장 순서대로 그물이 자란다).

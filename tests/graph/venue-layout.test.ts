@@ -163,6 +163,84 @@ describe("venueLayout (v2 — 진짜 스트림 + 원점 중심)", () => {
     }
   });
 
+  // ── v4: 별-면적 좌표 정합(버그1+2 — bin x·jitter 클램프) ──
+  it("같은 연도 논문은 같은 x(bin 정렬 — 연속 t로 흩어지지 않음)", () => {
+    // t가 연+월로 흩어져도(2024.1·2024.5·2024.9) 같은 bin(2024)이면 x가 동일해야
+    //   — 면적(연 단위 bin)의 그 열에 별이 정확히 얹힌다(버그1 원인A).
+    const nodes = [
+      n("a", "neurips", 2024.1), n("b", "neurips", 2024.5), n("c", "neurips", 2024.9),
+      n("d", "neurips", 2023.3), n("e", "neurips", 2025.0),
+    ];
+    const lanes = buildVenueLanes(nodes);
+    const pos = venueLayout(nodes, lanes, { timeMin: 2023, timeMax: 2025, width: 1000, height: 600 });
+    // 같은 해(2024) 세 논문 x 동일.
+    expect(pos.get("a")!.x).toBe(pos.get("b")!.x);
+    expect(pos.get("b")!.x).toBe(pos.get("c")!.x);
+    // 다른 해는 다른 x(단조).
+    expect(pos.get("d")!.x).toBeLessThan(pos.get("a")!.x);
+    expect(pos.get("a")!.x).toBeLessThan(pos.get("e")!.x);
+  });
+
+  it("모든 별의 y가 자기 레인·그 bin 면적 세그먼트 [yTop,yBot] 안(면적 밖 이탈 0)", () => {
+    // venueGeom(graph3-client)와 동일 산식으로 각 레인의 bin 세그먼트를 재현해, 별 y가 그 대역 안인지 검증.
+    //   여러 해·여러 레인·연속 t(월 흩어짐)·편수 편차를 섞어 jitter 클램프까지 검사.
+    const mk = (ids: string[], slug: string | null, t: number) => ids.map((id) => n(id, slug, t));
+    const nodes = [
+      ...mk(["p1", "p2", "p3", "p4", "p5"], "neurips", 2020.2),
+      ...mk(["p6"], "neurips", 2024.7),
+      ...mk(["q1", "q2"], "icml", 2020.9),
+      ...mk(["q3", "q4", "q5"], "icml", 2024.1),
+      ...mk(["u1", "u2", "u3"], null, 2020.4),
+      ...mk(["u4"], null, 2024.5),
+    ];
+    const lanes = buildVenueLanes(nodes);
+    const width = 1600, height = 1000, timeMin = 2020, timeMax = 2024;
+    const pos = venueLayout(nodes, lanes, { timeMin, timeMax, width, height });
+
+    // ── venueGeom 산식 재현(문자 그대로 일치 확인용) ──
+    const span = Math.max(1e-9, timeMax - timeMin);
+    const laneKey = (l: (typeof lanes)[number]) => (l.kind === "named" ? `named:${l.slug}` : l.kind);
+    const binOf = (t: number | null) => (t == null ? Number.NEGATIVE_INFINITY : Math.floor(t));
+    const nodeT = new Map(nodes.map((nd) => [nd.id, nd.t]));
+    const laneBinCount = new Map<string, Map<number, number>>();
+    const binTotal = new Map<number, number>();
+    for (const lane of lanes) {
+      const key = laneKey(lane);
+      const byBin = new Map<number, number>();
+      for (const id of lane.ids) {
+        const b = binOf(nodeT.get(id) ?? null);
+        byBin.set(b, (byBin.get(b) ?? 0) + 1);
+        binTotal.set(b, (binTotal.get(b) ?? 0) + 1);
+      }
+      laneBinCount.set(key, byBin);
+    }
+    let maxTotal = 0;
+    for (const c of binTotal.values()) if (c > maxTotal) maxTotal = c;
+    const perPaper = height / Math.max(1, maxTotal);
+    const laneKeyOf = new Map<string, string>();
+    for (const lane of lanes) for (const id of lane.ids) laneKeyOf.set(id, laneKey(lane));
+
+    for (const nd of nodes) {
+      const p = pos.get(nd.id)!;
+      const key = laneKeyOf.get(nd.id)!;
+      const b = binOf(nd.t);
+      const total = binTotal.get(b) ?? 0;
+      const binTop = -(total * perPaper) / 2;
+      let above = 0;
+      for (const lane of lanes) {
+        const uk = laneKey(lane);
+        if (uk === key) break;
+        above += laneBinCount.get(uk)?.get(b) ?? 0;
+      }
+      const cnt = laneBinCount.get(key)?.get(b) ?? 0;
+      const yTop = binTop + above * perPaper;
+      const yBot = yTop + cnt * perPaper;
+      // 별 y가 자기 레인·그 bin 면적 세그먼트 안(부동소수 여유 1e-6).
+      expect(p.y).toBeGreaterThanOrEqual(yTop - 1e-6);
+      expect(p.y).toBeLessThanOrEqual(yBot + 1e-6);
+    }
+  });
+
   it("빈 입력·빈 레인은 빈 Map", () => {
     expect(venueLayout([], [], { timeMin: 2020, timeMax: 2021, width: 1000, height: 600 }).size).toBe(0);
     const nodes = [n("a", "neurips", 2020)];
