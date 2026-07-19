@@ -85,13 +85,14 @@ export default async function StatusPage() {
 
   // 딥링크(href)는 그 화면에서 실제로 처리 가능한 것만 — 나머지는 지표(hint로 해소 경로 안내).
   // needsLlm은 status=auto 회색지대라 /reconcile(pending만 표시)에 안 나타난다 → 아래 "LLM 판정"
-  // 수동 실행으로 해소. 형식 미인식·출처 후보는 전용 목록 화면이 아직 없어 지표로 둔다(07-19 리뷰).
+  // 수동 실행으로 해소. 형식 미인식은 전용 목록 화면이 아직 없어 지표로 둔다(07-19 리뷰).
+  // 출처 정본 후보: /venues/confirm 카드 덱으로 하나씩 확정(07-20 — 논문 상세 순회 대체, 인용 확인과 동형).
   const queueItems: { label: string; n: number; href: string | null; hint?: string }[] = [
     { label: "인용 확인", n: queue.citations, href: "/reconcile" },
     { label: "분류 인박스", n: queue.classify, href: "/inbox" },
     { label: "LLM 판정 대기", n: queue.needsLlm, href: null, hint: "아래 '수동 실행 → LLM 판정'으로 소진" },
     { label: "형식 미인식", n: queue.unrecognizedStyle, href: null, hint: "본문에서 인용 형식을 못 읽은 논문 수(멘션 감지기 사각지대)" },
-    { label: "출처 정본 후보", n: queue.venueCandidates, href: null, hint: "게재처 문자열은 있으나 정본 미연결 — 논문 상세에서 '정본 연결'" },
+    { label: "출처 확정", n: queue.venueCandidates, href: "/venues/confirm", hint: "게재처 문자열은 있으나 정본 미연결 — 카드로 하나씩 확정(제안 원클릭·지도 즉시 반영)" },
   ];
 
   return (

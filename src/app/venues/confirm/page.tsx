@@ -1,0 +1,250 @@
+"use client";
+
+// 출처(venue) 확정(07-20 — 인용 확인/reconcile 패턴 차용): 정본 미연결 논문을 카드 덱으로 하나씩 확정.
+//   지금까지 논문 상세(허브)의 "정본 연결"로 일일이 들어가야 했던 것을 운영 흐름으로.
+//   두 섹션(reconcile 신원/성격 분리와 동형, 07-20 사용자):
+//     A) 게재처 미연결 — 원문 게재처 문자열이 있음. 자동 제안(원클릭) + 기존 전체 목록 드롭다운 + 신규/수기.
+//     B) 미게재(arXiv) — 원문이 게재처가 아님(제안 불가). 드롭다운/수기로 "사실 이건 어디 실렸다"를 넣거나 그대로 둠.
+//   확정은 기존 POST /api/venues/assign(assignVenueByUser, user 소스 우선순위 4) 재사용 → 지도 즉시 자동 반영.
+//   제안·드롭다운·신규 선택은 바로 확정하지 않고 확인 단계를 거친다(07-20 — 특히 토큰 일치는 약한 매칭 오확정 방지).
+//   연도 = 게재 연도(venueYear, '그 학회 몇 년 회차' — 논문마다 따로·발표 연도와 다를 수 있음). 발표 연도는
+//   플레이스홀더 힌트로만 보이고, 확정값은 사용자 입력(빈칸이면 연도 없이 확정 — 허브 VenueConnect와 동등).
+//   kind(학회/저널/워크숍)는 신규 생성 시만 지정(/venues 렌즈 유형 라벨용). 기존 선택 시 그 venue의 kind 자동 유지.
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+
+type Suggestion = { venueId: string; shortName: string; slug: string; match: "exact" | "prefix" | "token" };
+type Item = { paperId: string; title: string | null; venueText: string; pubYear: number | null; suggestions: Suggestion[] };
+type VenueOpt = { venueId: string; shortName: string };
+type Deck = { unlinked: Item[]; unpublished: Item[]; allVenues: VenueOpt[] };
+type AssignBody = { venueId?: string; create?: { shortName: string; kind?: string } };
+
+const btn = (disabled: boolean): React.CSSProperties => ({
+  fontSize: 13, padding: "0.25rem 0.7rem", borderRadius: 6,
+  border: "1px solid var(--border)", background: "var(--surface)",
+  color: disabled ? "var(--muted)" : "var(--text)", cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.5 : 1,
+});
+const field: React.CSSProperties = { fontSize: 13, padding: "0.25rem 0.5rem", borderRadius: 6, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)" };
+
+const MATCH_LABEL: Record<Suggestion["match"], string> = { exact: "정확 일치", prefix: "접두 일치", token: "토큰 일치" };
+
+/** 확인 단계 — "○○로 확정?" + 게재 연도 입력 + 확정/취소. 연도를 여기서 받아 선택부에서 빠뜨릴 위험 제거(07-20).
+ *  게재 연도(venueYear = '그 학회 몇 년 회차')는 발표 연도와 다를 수 있어 발표 연도는 플레이스홀더 힌트로만. */
+function ConfirmStep({ it, pending, onConfirm, onCancel }: {
+  it: Item; pending: { body: AssignBody; label: string };
+  onConfirm: (it: Item, body: AssignBody, year: number | null) => void;
+  onCancel: () => void;
+}) {
+  const [year, setYear] = useState("");
+  const y = (() => { const n = parseInt(year, 10); return Number.isInteger(n) && n > 1900 && n < 2100 ? n : null; })();
+  return (
+    <article style={{ border: "1px solid var(--accent-gold, #6a5a2a)", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>
+      <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8, lineHeight: 1.5 }}>{it.title ?? "(제목 없음)"}</div>
+      <div style={{ fontSize: 14, marginBottom: 12 }}>
+        이 논문의 출처를 <strong style={{ color: "var(--text)" }}>{pending.label}{y != null ? ` ${y}` : ""}</strong>{" "}(으)로 확정할까요?
+      </div>
+      <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 12 }}>
+        <span style={{ fontSize: 10, color: "var(--muted)" }}>게재 연도</span>
+        <input
+          value={year}
+          onChange={(e) => setYear(e.target.value)}
+          placeholder={it.pubYear != null ? `${it.pubYear} (발표연도·확인 요)` : "선택(빈칸이면 연도 없이)"}
+          title="그 학회/저널의 게재 회차 연도(발표 연도와 다를 수 있음). 빈칸이면 연도 없이 확정."
+          style={{ ...field, width: 180 }}
+          autoFocus
+        />
+      </div>
+      <div style={{ display: "flex", gap: 8 }}>
+        <button style={{ ...btn(false), fontWeight: 600 }} onClick={() => onConfirm(it, pending.body, y)}>확정</button>
+        <button style={btn(false)} onClick={onCancel}>취소</button>
+      </div>
+    </article>
+  );
+}
+
+/** 확정 카드 — 제안(원클릭) + 기존 전체 목록 드롭다운 + 신규 생성. 모두 확인 단계(ConfirmStep) 경유.
+ *  선택부는 "무엇을 확정할지"만 고르고, 게재 연도는 확인 단계에서 입력(빠뜨림 방지). */
+function ConfirmCard({ it, allVenues, onAssign, showSuggestions }: {
+  it: Item; allVenues: VenueOpt[];
+  onAssign: (it: Item, body: AssignBody, year: number | null) => void;
+  showSuggestions: boolean;
+}) {
+  const [newName, setNewName] = useState("");
+  const [kind, setKind] = useState("conference");
+  const [pick, setPick] = useState(""); // 드롭다운 선택 venueId
+  const [pending, setPending] = useState<{ body: AssignBody; label: string } | null>(null);
+
+  // 확인 대기: "○○로 확정?" + 게재 연도 입력(여기서 — 선택부에서 연도 빠뜨리고 확정하는 걸 방지, 07-20)
+  //   + 확정/취소. 연도 state는 이 단계 지역(ConfirmStep) — 취소·전환 시 자동 초기화, 카드 전역 오염 없음.
+  if (pending) {
+    return <ConfirmStep it={it} pending={pending} onConfirm={onAssign} onCancel={() => setPending(null)} />;
+  }
+
+  return (
+    <article style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>
+      <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6, lineHeight: 1.5 }}>
+        <Link href={`/papers/${it.paperId}`} style={{ color: "var(--text)", fontWeight: 700, textDecoration: "none" }}>
+          {it.title ?? "(제목 없음)"}
+        </Link>
+      </div>
+      {it.venueText ? (
+        <div style={{ fontSize: 13, marginBottom: 10 }}>
+          원문 게재처{" "}
+          <span style={{ color: "var(--text)", fontWeight: 600, borderLeft: "2px solid var(--border)", paddingLeft: 8 }}>{it.venueText}</span>
+          {" "}— 어느 출처로 확정할까요?
+        </div>
+      ) : (
+        <div style={{ fontSize: 13, marginBottom: 10, color: "var(--muted)" }}>
+          게재처 정보 없음(arXiv) — 실제 게재처를 알면 아래에서 고르거나 입력해 확정하세요.
+        </div>
+      )}
+
+      {/* 자동 매칭 제안(클릭 → 확인) — 게재처 문자열 섹션에서만 */}
+      {showSuggestions && it.suggestions.length > 0 && (
+        <div style={{ marginBottom: 8 }}>
+          <div style={{ fontSize: 10, color: "var(--muted)", marginBottom: 4 }}>제안</div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {it.suggestions.map((s) => (
+              <button
+                key={s.venueId}
+                onClick={() => setPending({ body: { venueId: s.venueId }, label: s.shortName })}
+                title={`${MATCH_LABEL[s.match]} (${s.slug}) — 클릭하면 확인 후 확정`}
+                style={{ ...btn(false), display: "inline-flex", gap: 6, alignItems: "center" }}
+              >
+                <span style={{ fontWeight: 600 }}>{s.shortName}</span>
+                <span style={{ fontSize: 10, color: "var(--muted)" }}>{MATCH_LABEL[s.match]}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 기존 전체 목록 드롭다운(제안에 없어도 기존 출처 선택 — 중복 생성 방지) */}
+      <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
+        <span style={{ fontSize: 10, color: "var(--muted)" }}>기존 출처</span>
+        <select value={pick} onChange={(e) => setPick(e.target.value)} style={field}>
+          <option value="">목록에서 선택…</option>
+          {allVenues.map((v) => <option key={v.venueId} value={v.venueId}>{v.shortName}</option>)}
+        </select>
+        {pick && (
+          <button
+            style={{ ...btn(false), fontWeight: 600 }}
+            onClick={() => {
+              const v = allVenues.find((x) => x.venueId === pick);
+              setPending({ body: { venueId: pick }, label: v?.shortName ?? "선택 출처" });
+            }}
+          >선택 확정</button>
+        )}
+      </div>
+
+      {/* 신규 생성(수기) — 클릭 → 확인. kind는 신규 생성 시만(기존 선택은 그 venue kind 유지) */}
+      <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
+        <span style={{ fontSize: 10, color: "var(--muted)" }}>새 출처</span>
+        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="약칭 (예: TMLR)" style={{ ...field, width: 150 }} />
+        <select value={kind} onChange={(e) => setKind(e.target.value)} style={{ ...field, fontSize: 12 }}>
+          <option value="conference">학회</option>
+          <option value="journal">저널</option>
+          <option value="workshop">워크숍</option>
+          <option value="other">기타</option>
+        </select>
+        <button
+          style={btn(!newName.trim())}
+          disabled={!newName.trim()}
+          onClick={() => setPending({ body: { create: { shortName: newName.trim(), kind } }, label: newName.trim() })}
+        >생성·확정</button>
+      </div>
+      {/* 게재 연도는 여기가 아니라 확인 단계(ConfirmStep)에서 입력 — 선택부에서 연도 빠뜨리고 확정하는 것 방지(07-20). */}
+    </article>
+  );
+}
+
+/** 카드 스택 — 한 건 크게, 확정 즉시 다음(reconcile Deck 동형). 섹션마다 자기 커서. */
+function DeckView({ title, desc, items, allVenues, showSuggestions, onAssign }: {
+  title: React.ReactNode; desc: React.ReactNode; items: Item[]; allVenues: VenueOpt[]; showSuggestions: boolean;
+  onAssign: (it: Item, body: AssignBody, year: number | null) => void;
+}) {
+  const [cursor, setCursor] = useState(0);
+  const total = items.length;
+  const idx = Math.min(cursor, Math.max(0, total - 1)); // 제거로 total 줄면 자동 클램프
+  const current = items[idx];
+  return (
+    <section style={{ marginTop: 18 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, margin: "0 0 4px" }}>
+        <div>
+          <span style={{ fontSize: 15, fontWeight: 600 }}>{title}</span>
+          {total > 0 && <span style={{ fontSize: 13, color: "var(--muted)", marginLeft: 8 }}>{idx + 1} / {total}</span>}
+        </div>
+        {total > 1 && (
+          <div style={{ display: "flex", gap: 6 }}>
+            <button style={btn(idx <= 0)} disabled={idx <= 0} onClick={() => setCursor(idx - 1)}>← 이전</button>
+            <button style={btn(idx >= total - 1)} disabled={idx >= total - 1} onClick={() => setCursor(idx + 1)}>다음 →</button>
+          </div>
+        )}
+      </div>
+      <div style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 12px", lineHeight: 1.6 }}>{desc}</div>
+      {total === 0 ? <p style={{ fontSize: 13, color: "var(--muted)" }}>없음 — 모두 처리했습니다.</p>
+        : current ? <ConfirmCard key={current.paperId} it={current} allVenues={allVenues} onAssign={onAssign} showSuggestions={showSuggestions} /> : null}
+    </section>
+  );
+}
+
+export default function VenueConfirmPage() {
+  const [deck, setDeck] = useState<Deck | null>(null);
+  const [error, setError] = useState(false);
+  const load = () => {
+    setError(false);
+    fetch("/api/venues/confirm").then((r) => r.json())
+      .then((d) => setDeck({ unlinked: d.unlinked ?? [], unpublished: d.unpublished ?? [], allVenues: d.allVenues ?? [] }))
+      .catch(() => setError(true));
+  };
+  useEffect(() => { load(); }, []);
+
+  // 확정 즉시 로컬 제거(낙관적 — 리로드 없이 다음 건). 두 섹션 모두에서 제거(paperId 유일). POST 실패해도 재방문 재동기.
+  const remove = (it: Item) => setDeck((prev) => prev ? {
+    ...prev,
+    unlinked: prev.unlinked.filter((x) => x.paperId !== it.paperId),
+    unpublished: prev.unpublished.filter((x) => x.paperId !== it.paperId),
+  } : prev);
+
+  const assign = async (it: Item, body: AssignBody, year: number | null) => {
+    remove(it);
+    await fetch("/api/venues/assign", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ paperId: it.paperId, ...body, year: year ?? undefined }),
+    }).catch(() => {});
+  };
+
+  const total = deck ? deck.unlinked.length + deck.unpublished.length : 0;
+  return (
+    <main style={{ maxWidth: 800, margin: "0 auto", padding: "1rem" }}>
+      <p style={{ fontSize: 13, marginTop: 0 }}>
+        <Link href="/status" style={{ color: "var(--link)" }}>← 상태</Link>
+      </p>
+      <h1 style={{ marginTop: 0 }}>출처 확정 <span style={{ fontSize: 14, fontWeight: 400, color: "var(--muted)" }}>Venue Confirm</span></h1>
+      {error ? <p style={{ color: "var(--err)" }}>목록을 불러오지 못했습니다.</p>
+        : deck === null ? <p>불러오는 중…</p>
+        : total === 0 ? <p>확정 대기 중인 출처가 없습니다. 모두 처리했습니다.</p>
+        : (
+        <>
+          <DeckView
+            title={<>게재처 미연결 <span style={{ fontWeight: 400, color: "var(--muted)" }}>Unlinked</span></>}
+            desc={<>원문 게재처 문자열은 있으나 정본 미연결 — <strong style={{ color: "var(--text)" }}>이 원문이 어느 출처인가?</strong> 제안·기존 목록·새 출처 중 고르면 확인 후 확정(지도 즉시 반영). 판단하면 다음 건으로.</>}
+            items={deck.unlinked}
+            allVenues={deck.allVenues}
+            showSuggestions
+            onAssign={assign}
+          />
+          <DeckView
+            title={<>미게재(arXiv) <span style={{ fontWeight: 400, color: "var(--muted)" }}>Unpublished</span></>}
+            desc={<>게재처 정보 없이 arXiv로만 남은 논문 — 대부분 그대로 두면 되지만, <strong style={{ color: "var(--text)" }}>실제로는 어딘가에 실렸다면</strong> 기존 목록에서 고르거나 새로 만들어 확정하세요. 자동 제안은 없습니다(원문이 게재처가 아니므로).</>}
+            items={deck.unpublished}
+            allVenues={deck.allVenues}
+            showSuggestions={false}
+            onAssign={assign}
+          />
+        </>
+      )}
+    </main>
+  );
+}

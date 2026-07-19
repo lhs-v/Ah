@@ -12,10 +12,13 @@ import {
 import {
   makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath, bundleGroups,
   seriateAreas, buildSectors, assignAngles, actorLayout, conceptLayout, matchNodes, dockItems,
+  venueLayout,
   R_CORE, R_MAX, GAMMA, type Jitter, type SectorSpan,
 } from "@/graph/singularity";
+import { buildVenueLanes } from "@/graph/venue-lanes";
 import { nodeRadiusByCitations } from "@/graph/force-config";
 import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants"; // 클라 안전 상수(§9 — DB 계층 무의존)
+import { buildVenueCard } from "@/insights/venue-card";
 import { loadProgress } from "@/viewer/reading-store";
 import { LineageCard } from "./lineage-card";
 
@@ -26,6 +29,12 @@ const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false 
 const C = { bg: "#0b0e1a", ring: "rgba(90,102,144,0.14)", anc: "#ffd166", desc: "#4ececb" };
 const LAST_VISIT_KEY = "g3:lastVisit";
 const FIRE_MS = 700; // 4악장 안무 총 길이 (스펙 §7)
+
+// ── venue v2 좌표계 상수(§venueLayout v2·R2) — singularity.ts venueLayout과 동일 값이어야 한다(단일 원천). ──
+//   면적·라벨·맥동·리본·클릭 판정·눈금이 전부 이 상수만 참조 → 하드코딩 산재 제거·통일 좌표계.
+const VENUE_W = 1600, VENUE_H = 1000;      // 배치 폭·높이(원점 중심 → x∈[-W/2,+W/2], y∈[-H/2,+H/2])
+const VENUE_UNDATED_X = -0.06;             // 미상(t=null) 존 x 비율(timeMin 0.04보다 왼쪽 — singularity와 동일)
+const VENUE_UNDATED_BIN = Number.NEGATIVE_INFINITY; // 미상 bin sentinel(실연도 bin과 불충돌 — singularity와 동일)
 
 // E-2 §1.2: force 상시 시뮬레이션 폐지 — 위치=정보 고정. 배치는 useMemo 1회 계산·fx/fy 고정.
 // 좌표 캐시(g3:coords)도 폐지 — 결정적 배치라 재방문 안정성이 캐시 없이 보장된다.
@@ -138,6 +147,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   const [selected, setSelected] = useState<G2Node | null>(null);
   const selectedRef = useRef(selected); // 키 핸들러(Esc) 클로저에서 최신 선택 참조(스테일 방지 — modeRef 동형)
   selectedRef.current = selected;
+  const venueSelKeyRef = useRef<string | null>(null); // Esc 클로저용 최신 venueSelKey(레인 키) 참조(선언 위치는 §Task7, 여기서 ref만 미리 선언)
   // 클릭 안무 진행도(0→1). 캔버스 콜백에서만 읽히므로 state가 아닌 ref — 60fps setFirePhase 리렌더 제거.
   // 애니메이션 중 리페인트는 autoPauseRedraw={false}가 보장(선택 열림+비reduced일 때).
   const firePhaseRef = useRef(1);
@@ -168,17 +178,20 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     localStorage.setItem(LAST_VISIT_KEY, String(Date.now()));
   }, []);
 
-  // 단축키 Esc: 점화 해제(카드 닫힘, 2026-07-15).
+  // 단축키 Esc: 점화 해제(카드 닫힘, 2026-07-15) + venue 레인 카드 닫기(상호 배타, 07-19).
   //   (구 +/- 깊이는 07-16, 구 G 계보만·Shift 비교는 07-17d 사용자 결정으로 폐지 — 점화 여운이 계보 강조를 전담.)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
-      if (e.key === "Escape" && selectedRef.current) setSelected(null);
+      if (e.key === "Escape") {
+        if (selectedRef.current) setSelected(null);
+        if (venueSelKeyRef.current) setVenueSelKey(null); // venue 레인 선택(named·minor·unpublished) Esc로 해제(상호 배타)
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => { window.removeEventListener("keydown", onKey); };
-  }, []);
+  }, []); // setVenueSelKey는 useState 안정 참조 — deps 불필요. venueSelKeyRef는 ref라 마찬가지.
   const growth = useMemo(() => {
     if (lastVisit === 0) return null;
     const papers = graph.nodes.filter((n) => n.kind === "paper" && n.createdAtMs > lastVisit).length;
@@ -672,7 +685,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   // ── 모드 4종(§1.6 Task 9): 계보(기본)·군집·행위자·개념 ──
   //   비계보 모드는 사전 배치(actor/conceptLayout 순수 함수·cluster는 API)로 고정 좌표를 낸다.
   //   전환 시 800ms cubic-out lerp(modeTransitionRef)로 현 좌표→목표 좌표 보간, 진행 중 상호작용 잠금.
-  const [mode, setMode] = useState<"geneology" | "cluster" | "actor" | "concept">("geneology");
+  const [mode, setMode] = useState<"geneology" | "cluster" | "actor" | "concept" | "venue">("geneology");
   const modeRef = useRef(mode); // 키 핸들러 등 이벤트 클로저에서 최신 모드 참조(스테일 방지)
   modeRef.current = mode;
 
@@ -683,7 +696,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     if (modeSeededRef.current) return;
     modeSeededRef.current = true;
     const m = new URLSearchParams(window.location.search).get("mode");
-    if (m === "concept" || m === "cluster" || m === "actor") setMode(m);
+    if (m === "concept" || m === "cluster" || m === "actor" || m === "venue") setMode(m);
   }, []);
   // 내 흔적 오버레이(§1.6 Step 4): reading-store 진행률 테두리 호+highlightCount 글로우. 전 모드 공통.
   const [traceOn, setTraceOn] = useState(false);
@@ -768,6 +781,342 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     return conceptLayout(papers.map((n) => ({ id: n.id })), methodsOf, conceptTop12);
   }, [graph, conceptTop12]);
 
+  // 출처 배치(스펙 §venueLayout, 07-19): 레인 구성 + venueLayout. active 논문만(§6.6 ①ㅡ 다른 모드와 동일 기준).
+  const venueLanes = useMemo(() => {
+    const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active");
+    return buildVenueLanes(papers.map((n) => ({ id: n.id, venueSlug: n.venueSlug, venueShort: n.venueShort })));
+  }, [graph]);
+  // 노드 id → 레인 키(버그3: 선택 레인 논문 강조 판정용 — nodeCanvasObject가 소비). 레인 키 규칙은 venueGeom.laneKey와 동형.
+  const venueLaneKeyOf = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const lane of venueLanes) {
+      const key = lane.kind === "named" ? `named:${lane.slug}` : lane.kind;
+      for (const id of lane.ids) m.set(id, key);
+    }
+    return m;
+  }, [venueLanes]);
+  // venue v2 좌표계 단일 원천(스펙 §venueLayout v2·R2): W×H·원점 중심. venueLayout·크롬·면적·리본이
+  //   전부 이 상수와 아래 venueGeom 하나만 쓴다(하드코딩 산재 금지 — "같은 좌표계" 통일의 근거).
+  const venuePos = useMemo(() => {
+    const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active");
+    const ts = papers.map((n) => n.t).filter((t): t is number => t != null);
+    const timeMin = ts.length ? Math.min(...ts) : 2010, timeMax = ts.length ? Math.max(...ts) : 2025;
+    // v7: 별 반지름을 배치에 주입 → venueLayout이 별 원 전체를 면적 곡선 안([+r,-r])에 넣는다(큰 별 삐짐 방지).
+    //   반지름 로직은 force-config 단일 출처(nodeRadiusByCitations) — 여기선 주입만(이중화 심화 없음).
+    const rById = new Map(papers.map((n) => [n.id, nodeRadiusByCitations(n.citationCount, n.degree)]));
+    return venueLayout(
+      papers.map((n) => ({ id: n.id, venueSlug: n.venueSlug, t: n.t })),
+      venueLanes,
+      { timeMin, timeMax, width: VENUE_W, height: VENUE_H, radiusOf: (id) => rById.get(id) ?? 0 },
+    );
+  }, [graph, venueLanes]);
+  // venueLayout에서 쓴 timeMin/timeMax — 크롬 눈금·면적·리본이 같은 x 변환식 재사용(§venueLayout, 07-19).
+  const venueTimeRange = useMemo(() => {
+    const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active");
+    const ts = papers.map((n) => n.t).filter((t): t is number => t != null);
+    return { timeMin: ts.length ? Math.min(...ts) : 2010, timeMax: ts.length ? Math.max(...ts) : 2025 };
+  }, [graph]);
+  // ── venue 통일 기하(§v2 통일): 스트림 면적 경계·라벨·맥동·리본 앵커가 전부 여기서 파생(단일 좌표계). ──
+  //   venueLayout(singularity.ts)의 누적 스택 알고리즘을 **그대로** 재현해 면적 경계 폴리곤을 낸다:
+  //   perPaper = H/max(1,maxTotal), 각 bin에서 레인이 그해 편수만큼 위→아래 누적, bin 총 두께를 원점 중심 정렬.
+  //   면적 = 레인별 (bin x, top y, bot y) 시계열. 별(venuePos)은 이 면적 안에 배치되므로 서로 어긋나지 않는다.
+  const venueGeom = useMemo(() => {
+    const { timeMin, timeMax } = venueTimeRange;
+    const span = Math.max(1e-9, timeMax - timeMin);
+    // x 변환(venueLayout xOf 동일 식 — 원점 중심). 미상(t=null)은 왼쪽 미상 존.
+    const xOf = (t: number | null) =>
+      (t == null ? VENUE_UNDATED_X * VENUE_W : (((t - timeMin) / span) * 0.92 + 0.04) * VENUE_W) - VENUE_W / 2;
+    const laneKey = (l: typeof venueLanes[number]) => (l.kind === "named" ? `named:${l.slug}` : l.kind);
+    // 1) (레인, bin=연) 편수 집계 — venueLayout와 동일(id 유무는 count만 쓰므로 정렬 불요).
+    const nodeT = new Map(
+      (graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active") as G2Node[]).map((n) => [n.id, n.t]),
+    );
+    const binOf = (t: number | null) => (t == null ? VENUE_UNDATED_BIN : Math.floor(t));
+    const laneBinCount = new Map<string, Map<number, number>>();
+    const binTotal = new Map<number, number>();
+    const allBins = new Set<number>();
+    for (const lane of venueLanes) {
+      const key = laneKey(lane);
+      const byBin = new Map<number, number>();
+      for (const id of lane.ids) {
+        const b = binOf(nodeT.get(id) ?? null);
+        byBin.set(b, (byBin.get(b) ?? 0) + 1);
+        binTotal.set(b, (binTotal.get(b) ?? 0) + 1);
+        allBins.add(b);
+      }
+      laneBinCount.set(key, byBin);
+    }
+    let maxTotal = 0;
+    for (const c of binTotal.values()) if (c > maxTotal) maxTotal = c;
+    const perPaper = VENUE_H / Math.max(1, maxTotal);
+    // 2) 각 레인의 면적 경계: 정렬된 bin마다 (x, yTop, yBot). yTop = binTop + above*perPaper.
+    //    binTop = -(total*perPaper)/2 (원점 중심). above = 위 레인들 그 bin 편수 합.
+    const sortedBins = [...allBins].filter((b) => b !== VENUE_UNDATED_BIN).sort((a, b) => a - b);
+    const undatedPresent = allBins.has(VENUE_UNDATED_BIN);
+    // bin 리스트: 미상 존을 맨 앞에(x가 가장 왼쪽), 이후 연 오름차순.
+    const binList = undatedPresent ? [VENUE_UNDATED_BIN, ...sortedBins] : sortedBins;
+    type Band = { x: number; yTop: number; yBot: number; cy: number; count: number };
+    const laneBands = new Map<string, Band[]>();
+    for (const lane of venueLanes) {
+      const key = laneKey(lane);
+      const bands: Band[] = [];
+      for (const b of binList) {
+        const cnt = laneBinCount.get(key)?.get(b) ?? 0;
+        // 버그1 수정(07-19): cnt===0 스킵 제거 — 모든 레인이 전체 binList에 걸치게(논문 없는 bin은 두께 0 밴드).
+        //   같은 x에서 모든 레인 경계가 정확히 스택 → 인접 면적 겹침 소멸. 시작/끝도 전 레인 통일(전체 연도 범위).
+        //   cnt=0이면 yTop=yBot(0두께). above는 cnt와 무관하게 그 bin 위 레인 편수 합이라 스택 위치 정합.
+        const total = binTotal.get(b) ?? 0; // 0두께 레인이 있어도 total=그 bin 전체 편수(스택 안 밀어냄)
+        const binTop = -(total * perPaper) / 2;
+        let above = 0;
+        for (const upper of venueLanes) {
+          const uk = laneKey(upper);
+          if (uk === key) break;
+          above += laneBinCount.get(uk)?.get(b) ?? 0;
+        }
+        // v6(07-20): raw 경계 = 인접 레인 경계 공유(위 레인 yBot == 아래 레인 yTop, 동일 above 산식). 겹침 0 보장.
+        //   v5의 대칭 확대(±perPaper*0.6)는 공유 경계를 양쪽에서 침범해 2*pad 겹침을 낳았다 → 되돌림.
+        //   "별이 얇은 밴드 spline 곡선 밖으로 보임"은 면적을 키우지 않고 별 클램프(singularity pad 0.9)로 흡수한다.
+        const yTop = binTop + above * perPaper;
+        const yBot = yTop + cnt * perPaper; // cnt=0 → yBot=yTop(0두께 밴드 = 스택 위치 정합용)
+        const bandCy = (yTop + yBot) / 2;
+        const x = xOf(b === VENUE_UNDATED_BIN ? null : b);
+        bands.push({ x, yTop, yBot, cy: bandCy, count: cnt });
+      }
+      laneBands.set(key, bands);
+    }
+    // 소비: 눈금(timeMin/timeMax/xOf)·면적/라벨/클릭(laneBands·laneKey)·별 정합(perPaper). span/maxTotal은
+    //   지역 계산 전용(각각 xOf 클로저·perPaper에 흡수)·laneCentroid는 리본 앵커였으나 v6 리본 제거로 삭제.
+    return { timeMin, timeMax, xOf, laneKey, laneBands, perPaper };
+  }, [graph, venueLanes, venueTimeRange]);
+  // (구 venueFlows: 출처 간 지식 흐름을 레인 쌍으로 방향 집계 — 리본 렌더 전용이었다. v5에서 리본 제거,
+  //  v6에서 useMemo 자체 삭제. 클릭 카드의 오가는 출처(inflow/outflow)는 buildVenueCard가 graph.links에서
+  //  독립 재집계하므로 이 집계는 소비처 0의 유령이었다.)
+  // B — 분야색 토글(기본 OFF): venue 모드 별은 안정 축(중립 청백) 기본, 토글 ON 시만 myAreaHue.
+  //   Area 진화 미성숙(스펙 §별 시각 97~104행) 반영 — 상시 분야 색 의존은 지도 신뢰도 훼손.
+  const [venueFieldColor, setVenueFieldColor] = useState(false);
+  // venue 모드 동적 효과 토글(§venue-fx, v5 07-20): drift·pulse 2종(입자는 리본과 함께 제거). reducedMotion이면 스킵.
+  //   pulse는 면적에 통합돼 상시 미동을 준다. drift는 별(논문 점) 미세 표류.
+  const [venueFx, setVenueFx] = useState({ drift: true, pulse: true });
+  // 버그2 수정(07-19): 선택을 **레인 키**로 일반화(named/minor/unpublished 모두 클릭·강조·카드 대상).
+  //   레인 키: named→"named:${slug}", minor→"minor", unpublished→"unpublished"(문자열 유일 — 충돌 없음).
+  //   venueCardSlug(named slug)는 이 마스터에서 파생 — buildVenueCard의 slug 계약 유지.
+  const [venueSelKey, setVenueSelKey] = useState<string | null>(null); // 출처 클릭 선택(레인 키, §Task 7·버그2)
+  venueSelKeyRef.current = venueSelKey; // Esc 클로저([] deps) 최신 값 동기화(selectedRef 동형 패턴)
+  const venueCardSlug = venueSelKey?.startsWith("named:") ? venueSelKey.slice(6) : null; // named 레인만 상세 카드 slug
+  // 출처 카드 집계(§Task 7): named 레인 선택 시 buildVenueCard 재계산. graph.nodes/links에서 직접 추출.
+  const venueCard = useMemo(() => {
+    if (!venueCardSlug) return null;
+    // D — mapStatus 필터: venueLanes·venuePos와 동일 기준(active만). 셸브 논문이 카드에 섞이는 문제 방지.
+    const nodes = graph.nodes
+      .filter((n) => n.kind === "paper" && n.mapStatus === "active")
+      .map((n) => ({ id: n.id, title: n.title ?? "(제목 없음)", venueSlug: n.venueSlug, venueShort: n.venueShort, t: n.t, citationCount: n.citationCount }));
+    const links = graph.links.map((l) => ({
+      source: typeof l.source === "string" ? l.source : (l.source as any).id,
+      target: typeof l.target === "string" ? l.target : (l.target as any).id,
+      type: l.type,
+      tier: l.tier,
+    }));
+    return buildVenueCard(venueCardSlug, nodes, links);
+  }, [venueCardSlug, graph]);
+  // 간이 카드(버그2): minor·unpublished 레인 선택 시 — venueLanes에서 직접 편수·기간·대표작 구성(buildVenueCard 미사용).
+  //   minor="기타 N곳 개별 목록"·unpublished="미게재 arXiv 직행" 요지. named는 위 상세 카드가 담당해 null.
+  const venueSimpleCard = useMemo(() => {
+    if (!venueSelKey || venueSelKey.startsWith("named:")) return null; // named는 상세 카드가 담당
+    const lane = venueLanes.find((l) => (l.kind === "named" ? `named:${l.slug}` : l.kind) === venueSelKey);
+    if (!lane || lane.kind === "named") return null;
+    const ids = new Set(lane.ids);
+    const mine = (graph.nodes as G2Node[]).filter((n) => n.kind === "paper" && ids.has(n.id));
+    const ts = mine.map((n) => n.t).filter((t): t is number => t != null);
+    const yearMin = ts.length ? Math.floor(Math.min(...ts)) : null;
+    const yearMax = ts.length ? Math.floor(Math.max(...ts)) : null;
+    const topPapers = [...mine]
+      .sort((a, b) => (b.citationCount ?? -1) - (a.citationCount ?? -1))
+      .slice(0, 3)
+      .map((n) => ({ id: n.id, title: n.title ?? "(제목 없음)", citationCount: n.citationCount }));
+    return {
+      kind: lane.kind,
+      title: lane.kind === "minor" ? `기타 ${lane.members.length}곳` : "미게재(arXiv)",
+      count: lane.count,
+      yearMin, yearMax,
+      // minor: 개별 출처 목록(편수순 상위). unpublished: 목록 없음.
+      members: lane.kind === "minor" ? lane.members.slice(0, 8) : [],
+      topPapers,
+    };
+  }, [venueSelKey, venueLanes, graph]);
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // venue 통일 렌더(§R2~R8, v6) — 면적·라벨·맥동이 venueGeom 단일 좌표계·같은 색 규칙 공유.
+  //   호출 순서(onRenderFramePre, 노드 아래): drawVenueTicks → drawVenueStreams(면적+맥동+페이드) →
+  //   drawVenueLabels. (구 drawVenueRibbons는 v5·v6에서 제거.) 별은 nodeCanvasObject가 면적 위 층에 그린다.
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  // 레인 평소 색 = 저채도 중립(R3): 청회색 명도 단계만으로 구분(출처 15색 상시 금지 — 라벨이 정체성).
+  //   named는 인덱스별 명도 계단, minor/unpublished는 별도 톤. 반환 = {r,g,b}(알파는 draw가 결정).
+  const venueLaneRGB = (key: string, namedIdx: number, namedCount: number): { r: number; g: number; b: number } => {
+    if (key === "unpublished") return { r: 120, g: 132, b: 158 }; // 성간 가스 — 가장 어두운 청회
+    if (key === "minor") return { r: 138, g: 150, b: 176 };       // 소수 기타 — 중간 청회
+    // named: 밝은 청백(150~200) 명도 계단 — 위(0)에서 아래로 미세 하강, 채도 낮게.
+    const t = namedCount > 1 ? namedIdx / (namedCount - 1) : 0;
+    const l = 196 - Math.round(t * 40); // 196→156
+    return { r: Math.round(l * 0.9), g: Math.round(l * 0.95), b: l };
+  };
+
+  // ① 시간축 눈금(하단) — 원점 중심 좌표(venueGeom.xOf). 라벨·눈금선만(스윕·리더 점선 없음).
+  const drawVenueTicks = (ctx: CanvasRenderingContext2D, gs: number, fade: number) => {
+    const { timeMin, timeMax, xOf } = venueGeom;
+    const H = VENUE_H;
+    const tickY = H / 2 + 18 / gs;   // 스트림 하단(원점 중심 → +H/2) 아래 여백
+    const labelY = tickY + 12 / gs;
+    ctx.save();
+    ctx.font = `${Math.max(9, 11 / gs)}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    const startYear = Math.ceil(timeMin), endYear = Math.floor(timeMax);
+    for (let y = startYear; y <= endYear; y++) {
+      const isFive = y % 5 === 0;
+      if (!isFive && gs < 0.6) continue;
+      const x = xOf(y);
+      const tickH = isFive ? 8 / gs : 4 / gs;
+      ctx.strokeStyle = "rgba(120,132,175,1)";
+      ctx.lineWidth = (isFive ? 1.2 : 0.6) / gs;
+      ctx.globalAlpha = (isFive ? 0.55 : 0.28) * fade;
+      ctx.beginPath();
+      ctx.moveTo(x, tickY);
+      ctx.lineTo(x, tickY + tickH);
+      ctx.stroke();
+      if (isFive || gs >= 1.2) {
+        ctx.globalAlpha = (isFive ? 0.7 : 0.38) * fade;
+        ctx.fillStyle = "rgba(150,162,200,1)";
+        ctx.fillText(String(y), x, labelY + (isFive ? 0 : 2 / gs));
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  };
+
+  // ② 채워진 스트림 면적(R3) + 맥동(R6) + 페이드인(R8). venueGeom.laneBands를 부드러운 spline 폴리곤으로.
+  //    상단 경계 왼→오, 하단 경계 오→왼으로 닫아 면적을 채운다. 밴드 중점 사이 이차 스무딩(quadratic).
+  //    맥동: pulse 토글·!reducedMotion·클릭 안 된 레인이면 알파를 sin 호흡(하중 큰 출처일수록 강). 클릭 레인은 정지·선명.
+  //    클릭 상태(venueSelKey): 선택 레인 선명, 나머지 감쇠(0.2) — 흐름 강조와 통일된 "선택" 규칙.
+  const drawVenueStreams = (ctx: CanvasRenderingContext2D, gs: number, now: number, fade: number, pulseOn: boolean) => {
+    const { laneBands, laneKey } = venueGeom;
+    const namedLanes = venueLanes.filter((l) => l.kind === "named");
+    const selKey = venueSelKey; // 버그2: 선택 레인 키(named/minor/unpublished 모두)
+    ctx.save();
+    ctx.lineJoin = "round";
+    let namedIdx = -1;
+    for (const lane of venueLanes) {
+      const key = laneKey(lane);
+      if (lane.kind === "named") namedIdx++;
+      const bands = laneBands.get(key);
+      if (!bands || bands.length === 0) continue;
+      const rgb = venueLaneRGB(key, lane.kind === "named" ? namedIdx : 0, namedLanes.length);
+      // 면적 경로: 상단(왼→오) 밴드 중점 스무딩 → 하단(오→왼). 단일 밴드는 사각으로 근사.
+      ctx.beginPath();
+      if (bands.length === 1) {
+        const b = bands[0];
+        const hw = Math.max(6 / gs, venueGeom.perPaper * 0.5); // 단일 시점 폭(x 좌우 여유)
+        ctx.moveTo(b.x - hw, b.yTop);
+        ctx.lineTo(b.x + hw, b.yTop);
+        ctx.lineTo(b.x + hw, b.yBot);
+        ctx.lineTo(b.x - hw, b.yBot);
+        ctx.closePath();
+      } else {
+        // 상단 경계: 첫 점 → 이후 중점 기준 quadraticCurveTo(부드러운 spline).
+        ctx.moveTo(bands[0].x, bands[0].yTop);
+        for (let i = 1; i < bands.length; i++) {
+          const mx = (bands[i - 1].x + bands[i].x) / 2;
+          const my = (bands[i - 1].yTop + bands[i].yTop) / 2;
+          ctx.quadraticCurveTo(bands[i - 1].x, bands[i - 1].yTop, mx, my);
+        }
+        ctx.lineTo(bands[bands.length - 1].x, bands[bands.length - 1].yTop);
+        // 하단 경계(오→왼)
+        ctx.lineTo(bands[bands.length - 1].x, bands[bands.length - 1].yBot);
+        for (let i = bands.length - 2; i >= 0; i--) {
+          const mx = (bands[i + 1].x + bands[i].x) / 2;
+          const my = (bands[i + 1].yBot + bands[i].yBot) / 2;
+          ctx.quadraticCurveTo(bands[i + 1].x, bands[i + 1].yBot, mx, my);
+        }
+        ctx.lineTo(bands[0].x, bands[0].yBot);
+        ctx.closePath();
+      }
+      // 기저 알파: named 밝게·minor/unpublished 은은. 맥동으로 은은히 호흡(하중=count 클수록 진폭 소·기저 강).
+      const base = lane.kind === "named" ? 0.16 : lane.kind === "minor" ? 0.11 : 0.09;
+      const isSel = selKey === key;
+      let alpha = base;
+      if (pulseOn && !isSel) {
+        // 하중 큰 출처일수록 밝게(기저 상향) + 은은 호흡(±0.02).
+        const weight = Math.min(0.06, (lane.count ?? lane.ids.length) / 400);
+        const breathe = Math.sin(now / 1600 + namedIdx * 0.9) * 0.02;
+        alpha = base + weight + breathe;
+      } else if (isSel) {
+        alpha = base + 0.12; // 클릭 레인: 맥동 멈추고 선명
+      }
+      // 클릭 상태에서 비선택 레인 감쇠(0.2 배) — 흐름 강조와 통일.
+      if (selKey && !isSel) alpha *= 0.35;
+      alpha = Math.max(0, Math.min(0.4, alpha)) * fade;
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = `rgb(${rgb.r},${rgb.g},${rgb.b})`;
+      ctx.fill();
+      // 레인 경계 1px 실선(§소속 표현 — 겹친 몸통 구획만, 은은).
+      ctx.globalAlpha = alpha * 0.6;
+      ctx.strokeStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},1)`;
+      ctx.lineWidth = 0.8 / gs;
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  };
+
+  // ③ 레인 라벨 + 편수(R4) — 각 면적 좌측 끝·중앙 y에 출처 short + 편수. 리더 점선 폐지.
+  //    minor: "기타 N곳"(호버 시 개별 목록은 툴팁 대체 — 여기선 화면 라벨). unpublished: "미게재(arXiv)".
+  const drawVenueLabels = (ctx: CanvasRenderingContext2D, gs: number, fade: number) => {
+    const { laneBands, laneKey } = venueGeom;
+    const selKey = venueSelKey; // 버그2: 선택 레인 키(named/minor/unpublished)
+    ctx.save();
+    // v7.1(07-20): 제목 가시성 강화 — 폰트 키움(13px)·볼드·반투명 배경 칩(노드에 가려도 대비 확보).
+    //   앵커를 레인 왼쪽 끝에서 더 바깥(별 소분산 영역 밖)으로 빼 노드 겹침 최소화. 칩+글로우로 스트림 위에서도 선명.
+    const fontPx = Math.max(11, 13 / gs);
+    ctx.font = `600 ${fontPx}px sans-serif`;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    const padX = 6 / gs, padY = 3 / gs;
+    for (const lane of venueLanes) {
+      const key = laneKey(lane);
+      const bands = laneBands.get(key);
+      if (!bands || bands.length === 0) continue;
+      // 라벨 앵커: 이 레인 논문이 실제 있는(두께>0) 첫 밴드. x는 그 밴드 왼쪽 끝에서 더 바깥(별 소분산 폭 밖).
+      const first = bands.find((b) => b.count > 0) ?? bands[0];
+      const labelRight = first.x - 18 / gs; // 텍스트 오른쪽 끝(우측 정렬 기준) — 별 소분산 영역 밖으로 더 뺌
+      const cy = first.cy;
+      let text: string;
+      if (lane.kind === "named") text = `${lane.short.length > 20 ? lane.short.slice(0, 19) + "…" : lane.short} ${lane.count}`;
+      else if (lane.kind === "minor") text = `기타 ${lane.members.length}곳 ${lane.count}`;
+      else text = `미게재(arXiv) ${lane.count}`;
+      const isSel = selKey === key;
+      const dim = selKey && !isSel ? 0.4 : 1;
+      const tw = ctx.measureText(text).width;
+      // 반투명 배경 칩(어두운 라운드 박스) — 별·스트림 위에서 텍스트 대비 확보(노드에 가려도 읽힘).
+      ctx.globalAlpha = dim * fade * 0.7;
+      ctx.fillStyle = "rgba(10,14,26,0.82)";
+      const chipX = labelRight - tw - padX, chipY = cy - fontPx / 2 - padY;
+      const chipW = tw + padX * 2, chipH = fontPx + padY * 2;
+      const rr = Math.min(4 / gs, chipH / 2);
+      rrPath(ctx, chipX, chipY, chipW, chipH, rr); // 폴백 포함 라운드 사각(beginPath 내장)
+      ctx.fill();
+      // 텍스트: 선택 레인은 밝은 흰, 비선택도 이전보다 밝게(0.92).
+      ctx.globalAlpha = dim * fade;
+      ctx.fillStyle = isSel ? "rgba(238,244,255,1)" : "rgba(214,224,246,1)";
+      ctx.fillText(text, labelRight - padX, cy);
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  };
+
+  // ④ 출처 간 흐름(inflow/outflow)은 지도 리본 렌더를 제거(v5 07-20, 사용자 "별 의미 없음").
+  //    흐름은 클릭 카드(buildVenueCard)의 inflow/outflow에서만 노출 — 카드가 graph.links에서 독립 재집계한다.
+  //    (구 drawVenueRibbons: 무게중심 아크 리본 + 방향 그라데이션 + 해류 입자. v6에서 venueFlows까지 삭제.)
+
   // cluster 배치(§1.6): 임베딩 PCA — 서버 API(/api/graph/cluster)에서 1회 fetch(임베딩 원본 미전송).
   //   군집 모드 첫 진입 시 로드. 실패·미로드면 빈 맵 → 프레임 루프가 geneology 좌표 폴백.
   const [clusterPos, setClusterPos] = useState<Map<string, { x: number; y: number }>>(new Map());
@@ -816,7 +1165,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   //   비계보 모드는 사전 배치 맵. 미배치 노드(스텁·개념 노드 등)는 폴백으로 geneology 좌표 사용.
   const modeTargets: Map<string, { x: number; y: number }> | null = useMemo(() => {
     if (mode === "geneology") return null;
-    const src = mode === "cluster" ? clusterPos : mode === "actor" ? actorPos : conceptPos;
+    const src = mode === "cluster" ? clusterPos : mode === "actor" ? actorPos : mode === "venue" ? venuePos : conceptPos;
     // 폴백: 사전 배치에 없는 노드는 geneology 극좌표(회전 0 기준)로.
     const out = new Map(src);
     for (const n of graph.nodes) {
@@ -825,7 +1174,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       if (p) out.set(n.id, { x: Math.cos(p.baseAngle) * p.baseRadius, y: Math.sin(p.baseAngle) * p.baseRadius });
     }
     return out;
-  }, [mode, clusterPos, actorPos, conceptPos, graph, layout]);
+  }, [mode, clusterPos, actorPos, venuePos, conceptPos, graph, layout]);
 
   // 모드 전환 감지 → 전이 시작(현 렌더 좌표를 from으로). reducedMotion이면 전이 없이 즉시 목표(틱 미가동 대비).
   useEffect(() => {
@@ -992,6 +1341,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       const wantMoving = !pointerInsideRef.current && now - lastPointerMsRef.current >= SCENE_IDLE_MS;
       const rotating = Math.abs(sceneVelRef.current) > 1e-9 || wantMoving;
       // (c) 미세 진동: reducedMotion 아니면 상시(비점화 노드가 떨림). 여기까지 오면 !reducedMotion이 보장됨.
+      //     venue 동적 효과(§venue-fx, 07-19)도 이 틱에 의존 — venue 모드에서도 항상 상시 리페인트 보장.
       const jittering = true;
       const paint = rotating || igniting || jittering || transitioning;
       if (paint) setRepaintTick((v) => (v + 1) & 0xffff);
@@ -1070,14 +1420,24 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     return () => clearInterval(poll);
   }, [fgReady, layout, graph]);
 
+  // venue 모드 전용 가시성 술어(A — 스텁·개념 숨김): venueLayout은 paper만 배치하므로
+  //   스텁·개념 노드는 폴백 좌표(계보 극좌표)로 은하수 띠 밖에 떠 유령이 된다.
+  //   venue 모드에서는 paper active만 보이게(다른 모드는 isVisibleNode 그대로).
+  //   searchMatch·renderData가 소비하므로 그 앞에 정의(const는 호이스팅 안 됨 — TDZ 방지).
+  const nodeVisible = (n: G2Node) =>
+    mode === "venue"
+      ? n.kind === "paper" && n.mapStatus === "active"
+      : isVisibleNode(n);
+
   // 검색 매치(§4 고도화): matchNodes 순수 함수로 직접 매치 집합(k-홉 없음). 매치 노드만 선명·나머지 dimSet 문법 감쇠.
   //   매치 대상 = 제목·별칭·org(들)·primaryTaskSlug·CWC areaName·내 Area(myAreaName)·methodSlugs(matchNodes가 단일 지점). 빈 질의는 null(디밍 미적용).
   const searchMatch = useMemo(() => {
-    // 보이는 노드만(isVisibleNode) — shelved·pending이 잡히면 Enter가 보이지 않는 노드를 선택·점화한다(07-16 검토).
-    //   내린 논문은 도크·서재가 검색 아닌 복원 경로.
-    const m = matchNodes(graph.nodes.filter(isVisibleNode), query);
+    // 보이는 노드만(nodeVisible 래퍼) — shelved·pending이 잡히면 Enter가 보이지 않는 노드를 선택·점화한다(07-16 검토).
+    //   venue 모드에서는 스텁·개념도 제외(A).  내린 논문은 도크·서재가 검색 아닌 복원 경로.
+    const m = matchNodes(graph.nodes.filter(nodeVisible), query);
     return m.size > 0 ? m : null;
-  }, [graph, query]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [graph, mode, query]);
   // 도구 디밍 합성: 현재 검색만(연대·레인 폐기). 선택(fire) 활성 시 fire 디밍 우선 → 검색 무시.
   const toolVisible = searchMatch;
 
@@ -1085,7 +1445,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     () => {
       // F-1 §6.6: 렌더·히트는 active 논문만(+스텁). shelved·pending_entry는 렌더에서 완전히 빠진다
       //   (유령 소환은 07-16 사용자 결정으로 제거 — 복원 통로는 도크·서재). 개념 노드는 버블(제외).
-      const nodes = graph.nodes.filter(isVisibleNode);
+      // venue 모드에서는 nodeVisible(mode 분기 래퍼)로 스텁·개념까지 제외(A).
+      const nodes = graph.nodes.filter(nodeVisible);
       const visibleIds = new Set(nodes.map((n) => n.id));
       // 상시 잉크 = 하중 티어만 (§3.3). 명목은 지도에 안 그린다 — 계보 카드 "명목" 뱃지로만(§3.3 개정 2026-07-14).
       //   양 끝이 다 보이는 간선만 — 내린 논문에 닿는 간선은 그리지 않는다(유령 소환 제거 07-16).
@@ -1094,7 +1455,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         .map((l) => ({ ...l }));
       return { nodes, links };
     },
-    [graph],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [graph, mode],
   );
 
   // 고정 배치(§1.2): force 전량 해제 → 위치는 프레임 루프(applyLayoutFrame)가 baseAngle+회전+진동으로 확정.
@@ -1168,8 +1530,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           tx = t.x; ty = t.y;
         }
         const f = mt?.from.get(n.id);
+        // R8 가라앉음: venue 모드 전이는 y를 x보다 앞서 이징(점이 먼저 자기 레인 높이로 가라앉고 이후 좌우로).
+        //   uY = min(1, u*1.35)로 y 진행을 선행. 다른 모드·계보 복귀는 기존 cubicOut 동일(무손상).
+        const uY = mode === "venue" ? Math.min(1, u * 1.35) : u;
         let x = f && transitioning ? f.x + (tx - f.x) * cubicOut(u) : tx;
-        let y = f && transitioning ? f.y + (ty - f.y) * cubicOut(u) : ty;
+        let y = f && transitioning ? f.y + (ty - f.y) * cubicOut(uY) : ty;
         // 미세 진동: 전이 완료 후에만(전이 중엔 안정). 계보 복귀 시엔 아래 표준 경로가 다음 프레임부터 담당.
         if (!reducedMotion && !transitioning && mode !== "geneology") {
           const j = jitters.get(n.id);
@@ -1342,7 +1707,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       >
         {/* [1] 모드 세그먼트(§1.6 Task 9): 계보·군집·행위자·개념. 전환 시 800ms lerp·상호작용 잠금. */}
         <div style={{ display: "flex", gap: 4 }}>
-          {([["geneology", "계보"], ["cluster", "군집"], ["actor", "행위자"], ["concept", "개념"]] as const).map(([m, label]) => (
+          {([["geneology", "계보"], ["cluster", "군집"], ["actor", "행위자"], ["concept", "개념"], ["venue", "출처"]] as const).map(([m, label]) => (
             <button
               key={m}
               onClick={() => { if (m !== mode) { markPointer(); setMode(m); } }}
@@ -1485,6 +1850,51 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             통계
           </button>
         </div>
+        {/* venue 전용: v2 흐름은 "레인 클릭 시만"이라 상시 흐름 토글 없음(§R5 — "전체 흐름" 폐지). */}
+        {mode === "venue" && venueSelKey == null && (
+          <div style={{ display: "flex", marginTop: 4, fontSize: 11, color: "var(--muted)", lineHeight: 1.4 }}>
+            레인 클릭 → 그 출처의 지식 흐름·논문 강조·카드
+          </div>
+        )}
+        {/* venue 전용: 분야색 토글(B — 기본 OFF, Area 진화 미성숙 대응) */}
+        {mode === "venue" && (
+          <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
+            <button
+              onClick={() => setVenueFieldColor((v) => !v)}
+              style={{
+                ...btn, flex: 1,
+                background: venueFieldColor ? "#1a1e3a" : btn.background,
+                border: `1px solid ${venueFieldColor ? "rgba(180,190,230,0.6)" : "var(--border)"}`,
+                color: venueFieldColor ? "rgba(200,210,240,1)" : btn.color,
+              }}
+            >
+              분야색 {venueFieldColor ? "켜짐" : "꺼짐"}
+            </button>
+          </div>
+        )}
+        {/* venue 전용: 동적 효과 토글(§venue-fx v5 — 입자·스윕 제거) — reducedMotion이면 스킵이라 표시만 */}
+        {mode === "venue" && !reducedMotion && (
+          <div style={{ display: "flex", gap: 4, marginTop: 4, flexWrap: "wrap" }}>
+            {(["drift", "pulse"] as const).map((k) => {
+              const labels = { drift: "표류", pulse: "맥동" } as const;
+              const on = venueFx[k];
+              return (
+                <button
+                  key={k}
+                  onClick={() => setVenueFx((f) => ({ ...f, [k]: !f[k] }))}
+                  style={{
+                    ...btn,
+                    background: on ? "#1a1e3a" : btn.background,
+                    border: `1px solid ${on ? "rgba(180,190,230,0.6)" : "var(--border)"}`,
+                    color: on ? "rgba(200,210,240,1)" : btn.color,
+                  }}
+                >
+                  {labels[k]}{on ? "·켜짐" : ""}
+                </button>
+              );
+            })}
+          </div>
+        )}
         {growth && (
           <div style={{ marginTop: 6, color: "var(--text)", fontSize: 12 }}>지난 방문 이후 +논문 {growth.papers}</div>
         )}
@@ -1760,6 +2170,19 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             }
             ctx.globalAlpha = 1;
           }
+          // ── 출처(venue) 통일 렌더(§R2~R8, v5 07-20): 눈금 → 면적 스트림(맥동·페이드) → 라벨. ──
+          //   전부 venueGeom 단일 좌표계. 별(논문 점)은 이 아래 nodeCanvasObject가 면적 위 층에 그린다.
+          //   R8 페이드인: 모드 전이 진행도(fade 0→1)를 크롬 알파에 곱해 점 이동과 함께 면적·라벨이 응결.
+          //   출처 간 흐름 리본은 지도에서 제거(v5·v6). 흐름(inflow/outflow)은 클릭 카드에서만 노출.
+          if (mode === "venue") {
+            const fxNow = performance.now();
+            const mtv = modeTransitionRef.current;
+            const fade = mtv ? Math.min(1, (fxNow - mtv.start) / MODE_LERP_MS) : 1; // 전이 진행도(cubic 없이 선형 램프)
+            const pulseOn = !reducedMotion && venueFx.pulse;
+            drawVenueTicks(ctx, globalScale, fade);
+            drawVenueStreams(ctx, globalScale, fxNow, fade, pulseOn); // 면적(R3)+맥동(R6)+페이드(R8)
+            drawVenueLabels(ctx, globalScale, fade);                  // 라벨·편수(R4)
+          }
           // ⑥ 혜성 채널(§1.7 Task 8): trendingScore 상위 20% 노드에 접선 방향 꼬리 그라데이션. 노드 뒤(여기=pre-frame).
           // 혜성·시대 띠는 계보 모드 전용(트렌딩·점화 서사는 시간 축 위에서만 의미) — 비계보 모드 스킵.
           if (mode === "geneology")
@@ -1868,6 +2291,31 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         //   간선은 조작 대상이 아니므로(승격도 노드 호버 기준) 섀도 캔버스에 아무것도 안 그린다 = 호버·클릭 불가.
         linkPointerAreaPaint={() => { /* 간선은 히트 대상 아님 */ }}
         linkCanvasObject={(l: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
+          // venue(출처) 모드: 평소엔 계보용 간선(나선·직선·번들)을 전부 숨겨 면적 스트림만 깨끗이 보인다.
+          //   단 v5(07-20 사용자 "점화 시엔 엣지 보여야"): 논문을 점화(클릭)하면 그 논문에 직접 얽힌 하중(load)
+          //   인용만 별(venue 좌표) 사이 직선으로 그린다 — 이 논문이 무엇을 인용/피인용하는지 지도 위에서 확인.
+          //   방향·색은 계보(anc/desc)와 통일. venue 좌표는 노드 n.x/n.y(고정 배치)라 별 위치에 정확히 걸린다.
+          if (mode === "venue") {
+            if (!fire) return; // 미점화 = 간선 없음(면적만)
+            if (l.type !== "cites" || l.tier !== "load") return; // 하중 인용만(점화 사슬과 동일 기준)
+            const s = l.source, t = l.target;
+            if (!s || !t || s.x == null || s.y == null || t.x == null || t.y == null) return;
+            // 선택 논문에 직접 연결된 간선만(사슬 전체가 아니라 1홉 — 지도 가독성). self가 양끝 중 하나.
+            if (s.id !== fire.self && t.id !== fire.self) return;
+            // 방향 색: query2 규약 cites source=인용자(citing)·target=피인용(cited). self가 인용자면
+            //   상대는 선조(anc=피인용, C.anc), self가 피인용이면 상대는 후손(desc=인용자, C.desc).
+            const col = s.id === fire.self ? C.anc : C.desc;
+            ctx.save();
+            ctx.globalAlpha = 0.6;
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 1.4 / globalScale;
+            ctx.beginPath();
+            ctx.moveTo(s.x, s.y);
+            ctx.lineTo(t.x, t.y);
+            ctx.stroke();
+            ctx.restore();
+            return;
+          }
           const src = l.source, tgt = l.target;
           if (!src || !tgt || src.x == null || src.y == null || tgt.x == null || tgt.y == null) return;
           // 리플레이(§1.9): 간선은 양끝 노드가 모두 입장한 뒤에만 그린다(입장 순서대로 그물이 자란다).
@@ -1959,7 +2407,23 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           if (n.kind === "concept") return;
           if (absorbedHiddenRef.current.has(n.id)) return; // 흡수(코어 안) 노드는 비표시(§1.7)
           if (replaying && replayHiddenRef.current.has(n.id)) return; // 리플레이: 아직 입장 안 한 노드 비표시(§1.9)
-          const x = n.x ?? 0, y = n.y ?? 0;
+          const nx = n.x ?? 0, ny = n.y ?? 0;
+          // venue drift(§venue-fx, 07-19): venue 모드 + drift 켜짐 + !reducedMotion이면 draw 좌표에 미세 표류 오프셋.
+          //   히트테스트 좌표(n.x/n.y)는 불변 — ctx 위치만 흔든다(sin 위상 2~4px 상당).
+          let driftX = 0, driftY = 0;
+          if (mode === "venue" && venueFx.drift && !reducedMotion) {
+            const driftNow = performance.now();
+            // id 해시 → 결정적 위상(같은 논문은 항상 같은 리듬)
+            let dh = 0;
+            for (let ci = 0; ci < n.id.length; ci++) dh = (dh * 31 + n.id.charCodeAt(ci)) | 0;
+            const phaseX = ((dh & 0xff) / 255) * Math.PI * 2;
+            const phaseY = (((dh >> 8) & 0xff) / 255) * Math.PI * 2;
+            const periodX = 3000 + ((dh & 0xf) / 15) * 2000; // 3~5s
+            const periodY = 3500 + (((dh >> 4) & 0xf) / 15) * 2000; // 3.5~5.5s
+            driftX = Math.sin(driftNow / periodX + phaseX) * 3;  // ±3px
+            driftY = Math.sin(driftNow / periodY + phaseY) * 2.5; // ±2.5px
+          }
+          const x = nx + driftX, y = ny + driftY;
           // 스텁(§1.7 Task 8 Step 3): 윤곽원(1.5px·채움 없음)·muted 라벨. 배치는 Task 5의 스텁 배치(layout.pos) 유지.
           if (n.kind === "stub") {
             const sr = 5; // 스텁 표시 반경(고정 — 인용수 없음)
@@ -1980,13 +2444,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             ctx.restore();
             return;
           }
-          let r = nodeRadiusByCitations(n.citationCount, n.degree);
+          // v7: venue 모드는 배치가 반지름을 곡선 두께 안에 물려 유효 반지름(venuePos.r)을 확정한다 — 렌더도 그 값을
+          //   써야 별 원이 면적 안에 정확히 든다(얇은 밴드의 큰 별은 rEff로 소폭 축소됨). 없으면 표준 반지름 폴백.
+          let r = (mode === "venue" ? venuePos.get(n.id)?.r : undefined) ?? nodeRadiusByCitations(n.citationCount, n.degree);
           if (n.id === hoverId) r *= 1.06; // §9-E 호버 어포던스: 커서 밑 노드 미세 확대(커서 스타일 변경은 범위 밖)
           // 표본 30 상한 가짜 스케일 → 실제 영향력 인용 log(§2.1). influential 미수확(null)은 발광 0.
           const glow = Math.min(1, Math.log10(1 + (n.influentialCitationCount ?? 0)) / 4);
           const bright = Math.round(glow * 5) / 5;
           // 채움은 항상 내 Area색(노드가 든 myAreaHue) — 점화 역할은 링이 말한다(채움 덮기 폐지: 점화 중에도 Area·수용 밝기 식별 유지)
-          const drawHue = n.myAreaHue;
+          // B — venue 모드는 분야색 토글 OFF 시 안정 중립색(청백 #8aa0c8). Area 진화 미성숙 대응(스펙 §97~104).
+          const drawHue = (mode === "venue" && !venueFieldColor) ? "#8aa0c8" : n.myAreaHue;
           const natural = 0.55 + bright * 0.45; // 밝기 = reception (이중 인코딩, 스펙 §3)
           let alpha = natural;
           let ringColor: string | null = null; // 역할 링: 선택 흰·조상 금·후손 청록
@@ -1994,6 +2461,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           let ringDecay = 1; // §4 세대 감쇠 배율(발광에도 곱) — 선택은 1
           let nodeDepth = 0; // §4 세대(선택=0, anc/desc는 깊이) — 라벨 깊이 제한에 소비
           if (nodeDim(n.id)) alpha = 0.12; // 도구 디밍(fire 아닐 때만)
+          // 버그3(07-19): venue 레인 선택 시 그 레인 논문 별만 선명·나머지 감쇠(0.25). 레인 소속 = 노드 레인 키 == 선택 키.
+          //   레인 선택은 setSelected(null)을 동반해 fire와 상호 배타 — 아래 fire 분기가 이 값을 덮지 않는다.
+          if (mode === "venue" && venueSelKey && venueLaneKeyOf.get(n.id) !== venueSelKey) alpha *= 0.25;
           // (구 비교 모드 채색 분기는 07-17d 폐지.)
           if (fire) {
             // 1악장: 비관련 먼저 디밍, 선택 노드 살짝 커짐. 2~4악장: 조상·후손·동시대 순차 등장.
@@ -2113,7 +2583,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         }}
         nodePointerAreaPaint={(n: G2Node & { x?: number; y?: number }, color: string, ctx: CanvasRenderingContext2D) => {
           if (absorbedHiddenRef.current.has(n.id)) return; // 흡수 노드는 히트영역 없음(호버·클릭·드래그 제외, §1.7)
-          const r = Math.max(12, nodeRadiusByCitations(n.citationCount, n.degree));
+          // v7: venue 모드는 유효 반지름(venuePos.r)을 히트 기준으로 — 렌더 원 크기와 일치. 최소 12는 클릭 편의 유지.
+          const baseR = (mode === "venue" ? venuePos.get(n.id)?.r : undefined) ?? nodeRadiusByCitations(n.citationCount, n.degree);
+          const r = Math.max(12, baseR);
           // (구 코어 배제 클립(evenodd)은 07-16 당일 재검토로 철회 — "코어 안 커서 변화"의 진범은 간선
           //  직선 히트(linkPointerAreaPaint no-op으로 해결)였고, 클립은 코어 링에 걸친 최고(最古) 노드의
           //  안쪽 절반을 호버·클릭 불능으로 만드는 비용이 더 컸다. 패드의 코어 미세 침범은 수용.)
@@ -2138,6 +2610,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           // 점화 해제 UX(2026-07-15): 선택된 노드 재클릭 = 토글 해제(카드 닫힘). 다른 노드 클릭은 그 노드로 점화 전환.
           if (selected?.id === n.id) { setSelected(null); return; }
           setSelected(n);
+          setVenueSelKey(null); // 노드 카드 열면 레인 선택 해제(상호 배타, 07-19)
         }}
         onNodeHover={(n: G2Node | null) => { markPointer(); setHoverId(n && !absorbedHiddenRef.current.has(n.id) ? n.id : null); }} // §3.5 호버 0악장 — 흡수 노드 제외
         // 노드 드래그 폐지(2026-07-15): 각도=바리센트릭 족보 정보(§1)라 드래그(구 링 슬라이드·baseAngle 영속)는
@@ -2151,6 +2624,43 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           // 점화 해제 UX(2026-07-15): 점화 중이면 배경 클릭 = 해제(카드 닫힘). 이때 Area 격리 판정은 스킵
           //   — "한 번의 배경 클릭 = 한 가지 해제"로 점화 해제와 섹터 격리 토글이 겹치지 않게.
           if (selected) { setSelected(null); return; }
+          // venue 모드: 클릭 위치에 가장 가까운 레인 판정 → 출처 인사이트 카드(오가는 출처 포함) + 논문 강조(§Task 7·버그2/3).
+          //   v2 R2 정합: 클릭 판정을 렌더된 면적(venueGeom.laneBands·원점 중심)과 같은 기하로 — 클릭 x에
+          //   가장 가까운 밴드의 [yTop,yBot] 대역까지 y 거리로 최근접 레인. 그린 면적과 클릭이 항상 일치.
+          //   버그2: named뿐 아니라 minor·unpublished 레인도 클릭 대상(레인 키로 선택 일반화).
+          if (mode === "venue") {
+            const gp = fgRef.current?.screen2GraphCoords?.(ev.offsetX, ev.offsetY);
+            if (!gp) { setVenueSelKey(null); return; }
+            const { laneBands, laneKey } = venueGeom;
+            let hitKey: string | null = null;
+            let bestDist = Infinity;
+            let bestCyGap = Infinity; // 동거리 tie-break: 밴드 중심(cy)까지 y 간격 작은 쪽
+            for (const lane of venueLanes) {
+              const key = laneKey(lane);
+              const bands = laneBands.get(key);
+              if (!bands || bands.length === 0) continue;
+              // 클릭 x에 가장 가까운 밴드(시점) 중 **두께 있는(count>0)** 것을 우선 선택.
+              //   0두께 유령 밴드(cnt=0·yTop==yBot)는 클릭 y가 정확히 걸리면 dist=0으로 잡혀 실제 두꺼운 레인을
+              //   가로채므로(minor/unpublished 클릭 먹통 원인), x 근접 + count>0을 우선한다.
+              let nb = bands[0];
+              for (const b of bands) {
+                const better = (b.count > 0 && nb.count === 0) // 두께 있는 밴드 우선
+                  || (b.count > 0 === nb.count > 0 && Math.abs(b.x - gp.x) < Math.abs(nb.x - gp.x));
+                if (better) nb = b;
+              }
+              const dist = gp.y < nb.yTop ? nb.yTop - gp.y : gp.y > nb.yBot ? gp.y - nb.yBot : 0;
+              const cyGap = Math.abs(gp.y - nb.cy);
+              // dist 우선, 동거리(경계·0두께 tie)면 밴드 중심에 가까운 레인 — 첫 레인(named) 고정 편향 제거.
+              if (dist < bestDist - 1e-6 || (Math.abs(dist - bestDist) <= 1e-6 && cyGap < bestCyGap)) {
+                bestDist = dist; bestCyGap = cyGap; hitKey = key;
+              }
+            }
+            // 대역에서 멀면(레인 간격 수준 초과) 선택 없음 — 배치 높이의 8%.
+            if (bestDist > VENUE_H * 0.08) hitKey = null;
+            setVenueSelKey(hitKey);
+            if (hitKey) setSelected(null); // 레인 선택 시 노드 카드 닫기(상호 배타, 07-19 — 위 guard로 이미 null이나 명시적 보장)
+            return;
+          }
           if (mode !== "geneology") { setAreaIsolate(null); return; } // 섹터는 계보 모드 전용 — 격리 판정 스킵
           const gp = fgRef.current?.screen2GraphCoords?.(ev.offsetX, ev.offsetY);
           if (!gp) return;
@@ -2329,6 +2839,170 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           } catch { setCollectState("idle"); }
         } : undefined}
       />
+      {/* 출처 인사이트 카드(§Task 7): venue 모드에서 레인 클릭 → 출처 집계 패널. selected 카드와 별개. */}
+      {mode === "venue" && venueCard && (
+        <div
+          style={{
+            position: "absolute", zIndex: 5, right: 16, top: 80,
+            background: "rgba(12,16,32,0.97)", color: "var(--text)",
+            border: "1px solid var(--border)", borderRadius: 10,
+            padding: "14px 16px", minWidth: 240, maxWidth: 300,
+            fontSize: 13, lineHeight: 1.6,
+            boxShadow: "0 4px 24px rgba(0,0,0,0.5)",
+          }}
+        >
+          {/* 헤더: 출처 short 명 + 닫기 */}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+            <strong style={{ color: "var(--accent-gold)", fontSize: 14 }}>
+              {venueCard.slug}
+            </strong>
+            <button
+              onClick={() => setVenueSelKey(null)}
+              style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: 16, lineHeight: 1, padding: "0 2px" }}
+              title="닫기"
+            >×</button>
+          </div>
+          {/* 편수·연도 범위 */}
+          <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 4 }}>
+            {venueCard.count}편
+            {venueCard.yearMin != null && venueCard.yearMax != null
+              ? ` · ${venueCard.yearMin === venueCard.yearMax ? venueCard.yearMin : `${venueCard.yearMin}~${venueCard.yearMax}`}`
+              : ""}
+          </div>
+          {/* C — 하중 공급 비율(편수와 다른 신호 — 피인용 집중도) */}
+          <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 8 }}>
+            내 지도 하중 공급 <span style={{ color: "var(--text)" }}>{venueCard.loadShare.toFixed(1)}%</span>
+            <span style={{ fontSize: 10, marginLeft: 4, opacity: 0.65 }}>(편수와 별개 지표)</span>
+          </div>
+          {/* 최초 논문 */}
+          {venueCard.yearMin != null && (
+            <div style={{ marginBottom: 4, fontSize: 12 }}>
+              <span style={{ color: "var(--muted)" }}>최초: </span>
+              <a href={`/papers/${venueCard.earliest.id}`} style={{ color: "var(--accent)", textDecoration: "none" }}>
+                {venueCard.earliest.title}
+              </a>
+            </div>
+          )}
+          {/* 최신 논문 */}
+          {venueCard.yearMax != null && venueCard.latest.id !== venueCard.earliest.id && (
+            <div style={{ marginBottom: 8, fontSize: 12 }}>
+              <span style={{ color: "var(--muted)" }}>최신: </span>
+              <a href={`/papers/${venueCard.latest.id}`} style={{ color: "var(--accent)", textDecoration: "none" }}>
+                {venueCard.latest.title}
+              </a>
+            </div>
+          )}
+          {/* 대표작 */}
+          {venueCard.topPapers.length > 0 && (
+            <div style={{ marginBottom: 8 }}>
+              <div style={{ color: "var(--muted)", fontSize: 11, marginBottom: 3 }}>대표작</div>
+              {venueCard.topPapers.map((p) => (
+                <div key={p.id} style={{ fontSize: 12, marginBottom: 2 }}>
+                  <a href={`/papers/${p.id}`} style={{ color: "var(--text)", textDecoration: "none" }}>
+                    {p.title}
+                  </a>
+                  {p.citationCount != null && (
+                    <span style={{ color: "var(--muted)", marginLeft: 4 }}>({p.citationCount}인용)</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {/* 오가는 출처: inflow/outflow */}
+          {(venueCard.inflow.length > 0 || venueCard.outflow.length > 0) && (
+            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 8, marginTop: 4, fontSize: 12 }}>
+              {venueCard.inflow.length > 0 && (
+                <div style={{ marginBottom: 4 }}>
+                  <span style={{ color: "var(--muted)" }}>← 받음: </span>
+                  {venueCard.inflow.map((f, i) => (
+                    <span key={i}>
+                      {i > 0 && ", "}
+                      <span style={{ color: "var(--accent)" }}>{f.short ?? f.slug ?? "미게재"}</span>
+                      <span style={{ color: "var(--muted)" }}> {f.n}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {venueCard.outflow.length > 0 && (
+                <div>
+                  <span style={{ color: "var(--muted)" }}>→ 줌: </span>
+                  {venueCard.outflow.map((f, i) => (
+                    <span key={i}>
+                      {i > 0 && ", "}
+                      <span style={{ color: "var(--accent)" }}>{f.short ?? f.slug ?? "미게재"}</span>
+                      <span style={{ color: "var(--muted)" }}> {f.n}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {/* 버그2: minor·unpublished 레인 간이 카드 — buildVenueCard(slug 기반) 미적용, venueLanes 직접 집계.
+          minor="기타 N곳 개별 목록"·unpublished="미게재 arXiv 직행". named 상세 카드와 같은 패널 문법·위치. */}
+      {mode === "venue" && venueSimpleCard && (
+        <div
+          style={{
+            position: "absolute", zIndex: 5, right: 16, top: 80,
+            background: "rgba(12,16,32,0.97)", color: "var(--text)",
+            border: "1px solid var(--border)", borderRadius: 10,
+            padding: "14px 16px", minWidth: 240, maxWidth: 300,
+            fontSize: 13, lineHeight: 1.6,
+            boxShadow: "0 4px 24px rgba(0,0,0,0.5)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+            <strong style={{ color: "var(--accent-gold)", fontSize: 14 }}>{venueSimpleCard.title}</strong>
+            <button
+              onClick={() => setVenueSelKey(null)}
+              style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: 16, lineHeight: 1, padding: "0 2px" }}
+              title="닫기"
+            >×</button>
+          </div>
+          <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 8 }}>
+            {venueSimpleCard.count}편
+            {venueSimpleCard.yearMin != null && venueSimpleCard.yearMax != null
+              ? ` · ${venueSimpleCard.yearMin === venueSimpleCard.yearMax ? venueSimpleCard.yearMin : `${venueSimpleCard.yearMin}~${venueSimpleCard.yearMax}`}`
+              : ""}
+          </div>
+          {/* 성격 안내: minor=개별 산재·unpublished=arXiv 직행 */}
+          <div style={{ color: "var(--muted)", fontSize: 11, marginBottom: 8, lineHeight: 1.5 }}>
+            {venueSimpleCard.kind === "minor"
+              ? "1~2편씩 산재한 개별 출처를 한 레인으로 묶었습니다."
+              : "정식 게재 없이 arXiv로 직행한 논문입니다."}
+          </div>
+          {/* minor: 개별 출처 목록 */}
+          {venueSimpleCard.kind === "minor" && venueSimpleCard.members.length > 0 && (
+            <div style={{ marginBottom: 8 }}>
+              <div style={{ color: "var(--muted)", fontSize: 11, marginBottom: 3 }}>개별 출처</div>
+              <div style={{ fontSize: 12 }}>
+                {venueSimpleCard.members.map((m, i) => (
+                  <span key={m.slug}>
+                    {i > 0 && ", "}
+                    <span style={{ color: "var(--text)" }}>{m.short}</span>
+                    <span style={{ color: "var(--muted)" }}> {m.count}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          {/* 대표작(피인용 상위) */}
+          {venueSimpleCard.topPapers.length > 0 && (
+            <div>
+              <div style={{ color: "var(--muted)", fontSize: 11, marginBottom: 3 }}>대표작</div>
+              {venueSimpleCard.topPapers.map((p) => (
+                <div key={p.id} style={{ fontSize: 12, marginBottom: 2 }}>
+                  <a href={`/papers/${p.id}`} style={{ color: "var(--text)", textDecoration: "none" }}>{p.title}</a>
+                  {p.citationCount != null && (
+                    <span style={{ color: "var(--muted)", marginLeft: 4 }}>({p.citationCount}인용)</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
