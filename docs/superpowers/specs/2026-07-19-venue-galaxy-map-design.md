@@ -259,6 +259,32 @@ v3~v4 반복 후 사용자 지적 5건. 원인 진단 후 근본 수정:
    "별 의미 없음"(사용자). 흐름 데이터(`venueFlows`)·클릭 카드 inflow/outflow(`buildVenueCard`)는 그대로 유지.
    동적 효과 토글은 표류·맥동 2종으로(입자는 리본과 함께 제거).
 
-**정합 상수(단일 원천)**: `VENUE_STAR_XJITTER`(singularity.ts, 별 x 소분산)·`VENUE_BAND_PAD`(graph3-client, 면적
-여유). 별 배치(venueLayout)와 면적(venueGeom)은 같은 누적 스택 산식 재현 — 소분산·여유는 각자 층에만 적용해
-겹침·이탈 방지. 테스트: `venue-layout.test.ts` "별 x 소분산" 갱신 + "별-면적 세그먼트 안" 유지.
+**정합 상수(단일 원천)**: `VENUE_STAR_XJITTER`(singularity.ts, 별 x 소분산)·~~`VENUE_BAND_PAD`~~(v6에서 삭제).
+
+## v6 다듬기 (07-20 — 스트림 겹침 근본 해결 + 확장성/하드코딩/파편화 감사)
+
+**v5 4번(면적 대칭 확대)이 새 문제를 낳았다.** 인접 레인은 경계를 **공유**한다(위 레인 yBot == 아래 레인 yTop,
+동일 above 산식). 이 공유 경계를 양쪽에서 `±perPaper×0.6` 확대하니 정확히 `2×pad`(=1.2×perPaper)만큼 상호
+침투 → 사용자 "스트림끼리 겹침". 이탈을 고치려다 겹침을 만든, 방향이 틀린 접근이었다.
+
+3개 독립 설계(면적-되돌리기·spline-곡률제한·gutter-수축)가 **모두 같은 근본 원인·같은 1단계(면적 raw 복원)**에
+수렴. 채택:
+- **겹침 해결(원자적 한 커밋)**: 면적(venueGeom) `yTop=yTopRaw, yBot=yBotRaw`로 raw 경계 복원 → 경계 공유
+  회복 → 인접 밴드 겹침 **수학적 0**. `VENUE_BAND_PAD` 삭제.
+- **별 이탈은 면적이 아니라 별 클램프로 흡수**: `segPad` 0.5→0.9. 단 세그먼트 전체가 아니라 **별의 슬롯 기준**
+  클램프(내부 슬롯 순번 보존·경계 슬롯만 안쪽으로 당김) — 두꺼운 밴드에서 별끼리 뭉개지지 않게. 얇은 밴드는
+  세그 절반 상한이 자동으로 걸려 중앙 고정(면적이 raw면 중앙은 항상 두 앵커 사이 = 곡선 안).
+- **클릭 tie-break**: 0두께 유령 밴드가 클릭을 가로채 minor/미게재 먹통이던 문제 — count>0 밴드 우선 + 동거리
+  시 밴드 중심 가까운 레인.
+- **파편화 정리**: 리본 제거 후 유령이 된 `venueFlows`·`laneCentroid`·`span`·`maxTotal` 삭제(소비처 0 확인).
+  주석 정합. 카드 inflow/outflow는 `buildVenueCard`가 links에서 독립 재집계 → 무관.
+
+**확장성·하드코딩 감사 결과(사용자 질문)**: 안전. `venue-lanes.ts`(레인 분류·`NAMED_LANE_MIN=3` 단일 원천)와
+`venueLaneRGB`(명도 계단)는 완전 절차적 — 출처명·개수 리터럴 전제 0. 새 출처는 편수 임계로 named↔minor↔
+unpublished 자동 분류·색/좌표/라벨/클릭 자동 정합. **단 잠재 열화**: `venueLaneRGB` 명도 196→156(40단계)는 named
+레인이 ~10개 넘으면 인접 명도차 붕괴로 구분난. 현재 코퍼스 named 5개(NeurIPS·ICLR·ICML·CVPR·JMLR)라 여유,
+추후 레인 급증 시 명도 범위 확대(210→140) 또는 경계 stroke 강조로 대응(v6 범위 밖).
+
+**미채택(향후)**: 스택 산식(above/segTop/segBot)이 singularity·graph3-client 두 곳에 이중 구현 — 이번 겹침이 바로
+한쪽만 손대 어긋난 사례. 순수 함수 하나로 추출해 표류 원천을 차단하는 게 근본책이나 변경 표면이 넓어 겹침 급한
+지금은 분리(v6.1 후보). 테스트: `venue-layout.test.ts`에 "인접 레인 밴드 겹침 0(경계 공유)" 회귀 추가(16 통과).
