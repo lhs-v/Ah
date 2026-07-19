@@ -330,4 +330,13 @@ y=60이어도 그 x에서 곡선 y=68.75). 양끝만 `moveTo`/`lineTo`로 정점
 
 **지도 반영·파편화 없음(사용자 질문 답)**: 확정 즉시 자동 반영. `query2`가 `papers.venueId`를 매 렌더 직독(캐시·
 파생 사본 0), 정본 연결은 `papers.venueId`만 갱신, `venueSlug` 정규화 단일점이라 같은 학회는 같은 레인으로 수렴.
-테스트: venue-confirm 순수 9(매칭 4종·정렬·상한)·venue-layout 23(첫/끝 초과 회귀 포함).
+
+**확정 UX 다듬기(07-20 검수 2건):**
+- **제안 클릭 → 확인 단계**: 원클릭 즉시 확정이 오확정을 낳았다(실제 TMLR 논문이 JMLR로 즉시 확정 — 정식명
+  토큰 "machine/learning/research" 3중 공유. 미연결 복원 처리). 제안 클릭 시 "○○로 확정?" 확인 카드로 전환,
+  확정 버튼을 눌러야 assign. 토큰 일치(약한 매칭)의 오확정 방지. **교훈: 자동 매칭 제안은 확인 없이 즉시 확정 금지.**
+- **미게재(arXiv) 섹션 분리**: 확정 덱을 두 섹션으로(reconcile 신원/성격 분리 동형) — unlinked(게재처 문자열
+  있음·제안+수기) / unpublished(arXiv-only·제안 없이 수기 "사실 어디 실렸다"). `isUnpublishedVenueTarget` =
+  `isVenueCandidate`의 여집합(정본 미연결 내 상호배타·전수 커버). 필터 `mapStatus=active`(지도 venuePos와 동일).
+
+테스트: venue-confirm 순수 13(매칭 4종·정렬·상한·두 술어 상호배타/전수)·venue-layout 23(첫/끝 초과 회귀 포함).
