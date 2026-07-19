@@ -18,6 +18,7 @@ import {
 import { buildVenueLanes } from "@/graph/venue-lanes";
 import { nodeRadiusByCitations } from "@/graph/force-config";
 import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants"; // 클라 안전 상수(§9 — DB 계층 무의존)
+import { buildVenueCard } from "@/insights/venue-card";
 import { loadProgress } from "@/viewer/reading-store";
 import { LineageCard } from "./lineage-card";
 
@@ -813,6 +814,21 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     return [...pair.entries()].map(([k, n]) => { const sep = k.indexOf("|"); return { a: k.slice(0, sep), b: k.slice(sep + 1), n }; }).sort((p, q) => q.n - p.n);
   }, [graph, venueLanes]);
   const [venueFlowAll, setVenueFlowAll] = useState(false); // 전체 흐름 토글(기본 상위만)
+  const [venueCardSlug, setVenueCardSlug] = useState<string | null>(null); // 출처 클릭 인사이트 카드(§Task 7)
+  // 출처 카드 집계(§Task 7): venueCardSlug 변경 시 buildVenueCard 재계산. graph.nodes/links에서 직접 추출.
+  const venueCard = useMemo(() => {
+    if (!venueCardSlug) return null;
+    const nodes = graph.nodes
+      .filter((n) => n.kind === "paper")
+      .map((n) => ({ id: n.id, title: n.title ?? "(제목 없음)", venueSlug: n.venueSlug, venueShort: n.venueShort, t: n.t, citationCount: n.citationCount }));
+    const links = graph.links.map((l) => ({
+      source: typeof l.source === "string" ? l.source : (l.source as any).id,
+      target: typeof l.target === "string" ? l.target : (l.target as any).id,
+      type: l.type,
+      tier: l.tier,
+    }));
+    return buildVenueCard(venueCardSlug, nodes, links);
+  }, [venueCardSlug, graph]);
 
   // ── 출처(venue) 모드 크롬 렌더(§venueLayout, 07-19): 시간축 눈금(하단)·좌측 라벨·리더 라인. ──
   //   onRenderFramePre 그래프 좌표계에서 호출 — ctx에 줌·팬 변환이 이미 적용돼 있음.
@@ -2366,6 +2382,21 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           // 점화 해제 UX(2026-07-15): 점화 중이면 배경 클릭 = 해제(카드 닫힘). 이때 Area 격리 판정은 스킵
           //   — "한 번의 배경 클릭 = 한 가지 해제"로 점화 해제와 섹터 격리 토글이 겹치지 않게.
           if (selected) { setSelected(null); return; }
+          // venue 모드: 레인 y 밴드 판정 → 출처 인사이트 카드 토글(§Task 7).
+          if (mode === "venue") {
+            const gp = fgRef.current?.screen2GraphCoords?.(ev.offsetX, ev.offsetY);
+            if (!gp) { setVenueCardSlug(null); return; }
+            // venueLayout height=1000 기준 레인 y 밴드 재계산(venueLayout과 동일 비례).
+            const total = venueLanes.reduce((s, l) => s + l.count, 0) || 1;
+            let yc = 0; let hitSlug: string | null = null;
+            for (const lane of venueLanes) {
+              const h = (lane.count / total) * 1000;
+              if (gp.y >= yc && gp.y < yc + h) { if (lane.kind === "named") hitSlug = lane.slug; break; }
+              yc += h;
+            }
+            setVenueCardSlug(hitSlug); // named 레인 히트 → slug, minor/unpublished → null(카드 없음)
+            return;
+          }
           if (mode !== "geneology") { setAreaIsolate(null); return; } // 섹터는 계보 모드 전용 — 격리 판정 스킵
           const gp = fgRef.current?.screen2GraphCoords?.(ev.offsetX, ev.offsetY);
           if (!gp) return;
@@ -2544,6 +2575,101 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           } catch { setCollectState("idle"); }
         } : undefined}
       />
+      {/* 출처 인사이트 카드(§Task 7): venue 모드에서 레인 클릭 → 출처 집계 패널. selected 카드와 별개. */}
+      {mode === "venue" && venueCard && (
+        <div
+          style={{
+            position: "absolute", zIndex: 5, right: 16, top: 80,
+            background: "rgba(12,16,32,0.97)", color: "var(--text)",
+            border: "1px solid var(--border)", borderRadius: 10,
+            padding: "14px 16px", minWidth: 240, maxWidth: 300,
+            fontSize: 13, lineHeight: 1.6,
+            boxShadow: "0 4px 24px rgba(0,0,0,0.5)",
+          }}
+        >
+          {/* 헤더: 출처 short 명 + 닫기 */}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+            <strong style={{ color: "var(--accent-gold)", fontSize: 14 }}>
+              {venueCard.slug}
+            </strong>
+            <button
+              onClick={() => setVenueCardSlug(null)}
+              style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: 16, lineHeight: 1, padding: "0 2px" }}
+              title="닫기"
+            >×</button>
+          </div>
+          {/* 편수·연도 범위 */}
+          <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 8 }}>
+            {venueCard.count}편
+            {venueCard.yearMin != null && venueCard.yearMax != null
+              ? ` · ${venueCard.yearMin === venueCard.yearMax ? venueCard.yearMin : `${venueCard.yearMin}~${venueCard.yearMax}`}`
+              : ""}
+          </div>
+          {/* 최초 논문 */}
+          {venueCard.yearMin != null && (
+            <div style={{ marginBottom: 4, fontSize: 12 }}>
+              <span style={{ color: "var(--muted)" }}>최초: </span>
+              <a href={`/papers/${venueCard.earliest.id}`} style={{ color: "var(--accent)", textDecoration: "none" }}>
+                {venueCard.earliest.title}
+              </a>
+            </div>
+          )}
+          {/* 최신 논문 */}
+          {venueCard.yearMax != null && venueCard.latest.id !== venueCard.earliest.id && (
+            <div style={{ marginBottom: 8, fontSize: 12 }}>
+              <span style={{ color: "var(--muted)" }}>최신: </span>
+              <a href={`/papers/${venueCard.latest.id}`} style={{ color: "var(--accent)", textDecoration: "none" }}>
+                {venueCard.latest.title}
+              </a>
+            </div>
+          )}
+          {/* 대표작 */}
+          {venueCard.topPapers.length > 0 && (
+            <div style={{ marginBottom: 8 }}>
+              <div style={{ color: "var(--muted)", fontSize: 11, marginBottom: 3 }}>대표작</div>
+              {venueCard.topPapers.map((p) => (
+                <div key={p.id} style={{ fontSize: 12, marginBottom: 2 }}>
+                  <a href={`/papers/${p.id}`} style={{ color: "var(--text)", textDecoration: "none" }}>
+                    {p.title}
+                  </a>
+                  {p.citationCount != null && (
+                    <span style={{ color: "var(--muted)", marginLeft: 4 }}>({p.citationCount}인용)</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {/* 오가는 출처: inflow/outflow */}
+          {(venueCard.inflow.length > 0 || venueCard.outflow.length > 0) && (
+            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 8, marginTop: 4, fontSize: 12 }}>
+              {venueCard.inflow.length > 0 && (
+                <div style={{ marginBottom: 4 }}>
+                  <span style={{ color: "var(--muted)" }}>← 받음: </span>
+                  {venueCard.inflow.map((f, i) => (
+                    <span key={i}>
+                      {i > 0 && ", "}
+                      <span style={{ color: "var(--accent)" }}>{f.short ?? f.slug ?? "미게재"}</span>
+                      <span style={{ color: "var(--muted)" }}> {f.n}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {venueCard.outflow.length > 0 && (
+                <div>
+                  <span style={{ color: "var(--muted)" }}>→ 줌: </span>
+                  {venueCard.outflow.map((f, i) => (
+                    <span key={i}>
+                      {i > 0 && ", "}
+                      <span style={{ color: "var(--accent)" }}>{f.short ?? f.slug ?? "미게재"}</span>
+                      <span style={{ color: "var(--muted)" }}> {f.n}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
