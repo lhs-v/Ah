@@ -801,10 +801,13 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active");
     const ts = papers.map((n) => n.t).filter((t): t is number => t != null);
     const timeMin = ts.length ? Math.min(...ts) : 2010, timeMax = ts.length ? Math.max(...ts) : 2025;
+    // v7: 별 반지름을 배치에 주입 → venueLayout이 별 원 전체를 면적 곡선 안([+r,-r])에 넣는다(큰 별 삐짐 방지).
+    //   반지름 로직은 force-config 단일 출처(nodeRadiusByCitations) — 여기선 주입만(이중화 심화 없음).
+    const rById = new Map(papers.map((n) => [n.id, nodeRadiusByCitations(n.citationCount, n.degree)]));
     return venueLayout(
       papers.map((n) => ({ id: n.id, venueSlug: n.venueSlug, t: n.t })),
       venueLanes,
-      { timeMin, timeMax, width: VENUE_W, height: VENUE_H },
+      { timeMin, timeMax, width: VENUE_W, height: VENUE_H, radiusOf: (id) => rById.get(id) ?? 0 },
     );
   }, [graph, venueLanes]);
   // venueLayout에서 쓴 timeMin/timeMax — 크롬 눈금·면적·리본이 같은 x 변환식 재사용(§venueLayout, 07-19).
@@ -2427,7 +2430,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             ctx.restore();
             return;
           }
-          let r = nodeRadiusByCitations(n.citationCount, n.degree);
+          // v7: venue 모드는 배치가 반지름을 곡선 두께 안에 물려 유효 반지름(venuePos.r)을 확정한다 — 렌더도 그 값을
+          //   써야 별 원이 면적 안에 정확히 든다(얇은 밴드의 큰 별은 rEff로 소폭 축소됨). 없으면 표준 반지름 폴백.
+          let r = (mode === "venue" ? venuePos.get(n.id)?.r : undefined) ?? nodeRadiusByCitations(n.citationCount, n.degree);
           if (n.id === hoverId) r *= 1.06; // §9-E 호버 어포던스: 커서 밑 노드 미세 확대(커서 스타일 변경은 범위 밖)
           // 표본 30 상한 가짜 스케일 → 실제 영향력 인용 log(§2.1). influential 미수확(null)은 발광 0.
           const glow = Math.min(1, Math.log10(1 + (n.influentialCitationCount ?? 0)) / 4);
@@ -2564,7 +2569,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         }}
         nodePointerAreaPaint={(n: G2Node & { x?: number; y?: number }, color: string, ctx: CanvasRenderingContext2D) => {
           if (absorbedHiddenRef.current.has(n.id)) return; // 흡수 노드는 히트영역 없음(호버·클릭·드래그 제외, §1.7)
-          const r = Math.max(12, nodeRadiusByCitations(n.citationCount, n.degree));
+          // v7: venue 모드는 유효 반지름(venuePos.r)을 히트 기준으로 — 렌더 원 크기와 일치. 최소 12는 클릭 편의 유지.
+          const baseR = (mode === "venue" ? venuePos.get(n.id)?.r : undefined) ?? nodeRadiusByCitations(n.citationCount, n.degree);
+          const r = Math.max(12, baseR);
           // (구 코어 배제 클립(evenodd)은 07-16 당일 재검토로 철회 — "코어 안 커서 변화"의 진범은 간선
           //  직선 히트(linkPointerAreaPaint no-op으로 해결)였고, 클립은 코어 링에 걸친 최고(最古) 노드의
           //  안쪽 절반을 호버·클릭 불능으로 만드는 비용이 더 컸다. 패드의 코어 미세 침범은 수용.)

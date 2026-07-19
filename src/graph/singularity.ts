@@ -213,7 +213,7 @@ export function bundleGroups(links: { sourceArea: string; targetArea: string }[]
 // 모드 배치 3종 (E-2 §1.6) — 전부 순수·결정적. geneology(기본)는 buildSectors/assignAngles가,
 // cluster·actor·concept는 아래 함수가 사전 계산해 Map<id,{x,y}>로 고정 좌표를 낸다. 전환은 클라가 lerp.
 // ═══════════════════════════════════════════════════════════════════════════
-export type XY = { x: number; y: number };
+export type XY = { x: number; y: number; r?: number }; // r: venue 전용 유효 반지름(별-면적 정합용, 렌더·히트 공유)
 const CLUSTER_R_MAX = R_MAX * 0.85; // 군집 반지름 상한(프런티어 여백 — 라벨·hull 잘림 방지)
 
 /** 결정적 안정화 — 벡터를 첫 비영 성분 부호로 정렬(파워 이터레이션 부호 모호성 제거). */
@@ -439,10 +439,66 @@ export const VENUE_STAR_XJITTER = 0.34;
  *
  * 결정성: 전량 순수·id 정렬/해시. 0나눗셈(span·maxTotal·count) 방어. 빈 입력·전 논문 동일 시점 방어.
  * lanes가 비면 빈 Map 반환(호출자가 buildVenueLanes 결과를 넘겨 전 논문 커버 보장). */
+/** 출처 스트림 면적 경계 곡선의 임의 x에서 y — drawVenueStreams의 렌더 곡선과 **문자 그대로 동일**(단일 원천).
+ *  렌더(graph3-client)와 별 정합(venueLayout)이 이 함수 하나를 공유해 곡선 산식 이중화를 막는다(v7 07-20).
+ *
+ *  렌더 곡선 정의(정점 pts = 한 경계의 (x,y) 시계열, 상단이면 y=yTop·하단이면 y=yBot):
+ *    moveTo(pts[0]) → i=1..n-1: quadraticCurveTo(제어=pts[i-1], 끝=mid(i-1,i)) → lineTo(pts[n-1]).
+ *  이를 세그먼트로 분해하면(각 세그먼트의 x구간에서 x→s 역산 후 2차 베지어 y):
+ *    - x ≤ pts[0].x         : pts[0].y (경계 밖 왼쪽 클램프)
+ *    - [pts[0].x, mid(0,1)] : 시작=pts[0]·제어=pts[0]·끝=mid(0,1)  (제어=시작 → 사실상 직선)
+ *    - [mid(i-1,i), mid(i,i+1)] (i=1..n-2): 시작=mid(i-1,i)·제어=pts[i]·끝=mid(i,i+1)
+ *    - [mid(n-2,n-1), pts[n-1].x] : 직선 mid(n-2,n-1)→pts[n-1] (렌더의 마지막 lineTo)
+ *    - x ≥ pts[n-1].x       : pts[n-1].y (경계 밖 오른쪽 클램프)
+ *  x는 bin 등간격(단조 증가) 전제 — 별 x가 이 곡선의 어느 세그먼트에 드는지 x로 판정. n≤1이면 pts[0].y.
+ *
+ *  2차 베지어 x(s) = (1-s)²·x0 + 2(1-s)s·xc + s²·x1 를 x로 풀어 s∈[0,1] 구하고 같은 s로 y. */
+export function venueStreamEdgeYAt(pts: { x: number; y: number }[], x: number): number {
+  const n = pts.length;
+  if (n === 0) return 0;
+  if (n === 1) return pts[0].y;
+  if (x <= pts[0].x) return pts[0].y;
+  if (x >= pts[n - 1].x) return pts[n - 1].y;
+  const mid = (a: { x: number; y: number }, b: { x: number; y: number }) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  // 2차 베지어 s(x): (1-s)²x0 + 2(1-s)s·xc + s²x1 = x. a s² + b s + c 형태로 정리해 [0,1] 근.
+  const bezYAtX = (p0: { x: number; y: number }, pc: { x: number; y: number }, p1: { x: number; y: number }, xq: number) => {
+    const a = p0.x - 2 * pc.x + p1.x;
+    const b = 2 * (pc.x - p0.x);
+    const c = p0.x - xq;
+    let s: number;
+    if (Math.abs(a) < 1e-9) {
+      s = Math.abs(b) < 1e-9 ? 0 : -c / b; // 선형(제어=중점) 근사
+    } else {
+      const disc = Math.max(0, b * b - 4 * a * c);
+      const sq = Math.sqrt(disc);
+      const s1 = (-b + sq) / (2 * a), s2 = (-b - sq) / (2 * a);
+      // [0,1] 안의 근 선택(둘 다 유효하면 x 단조라 하나만 구간 내).
+      s = s1 >= -1e-6 && s1 <= 1 + 1e-6 ? s1 : s2;
+    }
+    s = Math.max(0, Math.min(1, s));
+    const u = 1 - s;
+    return u * u * p0.y + 2 * u * s * pc.y + s * s * p1.y;
+  };
+  // 첫 세그먼트: [pts[0], mid(0,1)] 제어=pts[0].
+  const m01 = mid(pts[0], pts[1]);
+  if (x <= m01.x) return bezYAtX(pts[0], pts[0], m01, x);
+  // 중간 세그먼트들: [mid(i-1,i), mid(i,i+1)] 제어=pts[i] (i=1..n-2).
+  for (let i = 1; i <= n - 2; i++) {
+    const mL = mid(pts[i - 1], pts[i]);
+    const mR = mid(pts[i], pts[i + 1]);
+    if (x >= mL.x && x <= mR.x) return bezYAtX(mL, pts[i], mR, x);
+  }
+  // 마지막 직선 구간: mid(n-2,n-1) → pts[n-1].
+  const mLast = mid(pts[n - 2], pts[n - 1]);
+  const last = pts[n - 1];
+  const tt = last.x > mLast.x ? (x - mLast.x) / (last.x - mLast.x) : 0;
+  return mLast.y + (last.y - mLast.y) * Math.max(0, Math.min(1, tt));
+}
+
 export function venueLayout(
   nodes: { id: string; venueSlug: string | null; t: number | null }[],
   lanes: VenueLane[],
-  opts: { timeMin: number; timeMax: number; width: number; height: number },
+  opts: { timeMin: number; timeMax: number; width: number; height: number; radiusOf?: (id: string) => number },
 ): Map<string, XY> {
   const out = new Map<string, XY>();
   if (lanes.length === 0) return out;
@@ -505,49 +561,63 @@ export function venueLayout(
   for (const c of binTotal.values()) if (c > maxTotal) maxTotal = c;
   const perPaper = height / Math.max(1, maxTotal); // 한 편의 세로 두께
 
-  // 3) 각 bin에서 레인을 그해 편수만큼 위→아래 누적(경계 공유·대역 예약 없음).
-  //    bin 총 두께를 원점 중심 정렬(-총두께/2부터 시작) → y 평균 ≈ 0.
-  //    논문 y = (자기보다 위 레인들 편수 합)*perPaper + (자기 레인 내 순번 + 0.5)*perPaper + 중심 오프셋.
-  //    (레인 순서 = lanes 순, unpublished 맨 아래. 순번은 id 정렬 = 결정적.)
+  // 3a) 각 레인의 면적 경계 정점 시계열(전 bin 걸침, cnt=0 포함 = venueGeom과 동일). v7: 별을 이 곡선에 맞추려면
+  //     곡선 정의(정점 top/bot 시계열)가 필요. bin은 미상 sentinel을 맨 앞(가장 왼쪽)에, 이후 연 오름차순.
+  //     venueGeom(graph3-client)과 정점 산식 동일: yTop=binTop+above*perPaper, yBot=yTop+cnt*perPaper.
+  const allBins = new Set<number>();
+  for (const byBin of laneBinIds.values()) for (const b of byBin.keys()) allBins.add(b);
+  const sortedBins = [...allBins].filter((b) => b !== VENUE_UNDATED_BIN).sort((a, b) => a - b);
+  const binList = allBins.has(VENUE_UNDATED_BIN) ? [VENUE_UNDATED_BIN, ...sortedBins] : sortedBins;
+  const laneCount = (key: string, b: number) => laneBinIds.get(key)?.get(b)?.length ?? 0;
+  // 레인 키 → 정점 top/bot 시계열(x 오름차순). venueStreamEdgeYAt이 소비.
+  const laneTopPts = new Map<string, { x: number; y: number }[]>();
+  const laneBotPts = new Map<string, { x: number; y: number }[]>();
+  for (const lane of lanes) {
+    const key = laneKey(lane);
+    const top: { x: number; y: number }[] = [];
+    const bot: { x: number; y: number }[] = [];
+    for (const b of binList) {
+      const total = binTotal.get(b) ?? 0;
+      const binTop = -(total * perPaper) / 2;
+      let above = 0;
+      for (const upper of lanes) { if (laneKey(upper) === key) break; above += laneCount(laneKey(upper), b); }
+      const cnt = laneCount(key, b);
+      const x = xOf(b === VENUE_UNDATED_BIN ? null : b);
+      const yTop = binTop + above * perPaper;
+      top.push({ x, y: yTop });
+      bot.push({ x, y: yTop + cnt * perPaper });
+    }
+    laneTopPts.set(key, top);
+    laneBotPts.set(key, bot);
+  }
+
+  // 3b) 별을 자기 레인 면적 곡선 [curveTop(x), curveBot(x)] 사이에 배치(v7 별-면적 정합). raw 세그먼트가 아니라
+  //     별의 실제 x에서 곡선이 지나는 y를 기준 삼아, 중간 bin 어긋남을 없앤다. 반지름 r을 물려(면적 안쪽 [+r,-r])
+  //     큰 별도 면적 밖으로 안 삐짐. 얇은 밴드(창<2r)는 rEff 캡·중앙 폴백.
   for (const lane of lanes) {
     const key = laneKey(lane);
     const byBin = laneBinIds.get(key)!;
+    const topPts = laneTopPts.get(key)!;
+    const botPts = laneBotPts.get(key)!;
     for (const [b, ids] of byBin) {
-      const total = binTotal.get(b) ?? ids.length; // 이 시점 총편수(모든 레인)
-      const binTop = -(total * perPaper) / 2; // 이 시점 스택 상단(원점 중심 정렬)
-      // 이 레인보다 위(lanes 순 앞) 레인들이 이 bin에서 차지한 편수 합 = 이 레인 세그먼트 시작 오프셋.
-      //   (venueGeom의 above·yTop·yBot 산식과 문자 그대로 동일 — 별이 자기 레인 면적 두께 안에 든다.)
-      let above = 0;
-      for (const upper of lanes) {
-        if (laneKey(upper) === key) break; // 자기 도달 → 중단(자기 위만 합산)
-        above += laneBinIds.get(laneKey(upper))!.get(b)?.length ?? 0;
-      }
-      // 이 레인·이 bin 면적 세그먼트 [yTop, yBot](venueGeom과 동일: yTop=binTop+above*perPaper,
-      //   yBot=yTop+cnt*perPaper). 별의 y+jitter를 이 대역 안으로 클램프해 면적 밖으로 안 튐(버그2 원인B).
       const cnt = ids.length;
-      const segTop = binTop + above * perPaper;
-      const segBot = segTop + cnt * perPaper;
-      // v6(07-20): 세그먼트 경계 여백. spline(중점 quadratic)이 얇은 밴드에서 raw 경계 안쪽으로 파고들어도
-      //   별이 곡선 밖으로 안 보이게, 별을 세그먼트 경계에서 이만큼 안으로 물린다. 0.5→0.9로 상향(면적은
-      //   이제 raw = 확대 안 함, 겹침 0). 단 세그 두께 절반 상한(얇은 밴드는 자동 축소 = 중앙 고정).
-      //   ⚠ 세그먼트 전체가 아니라 "별의 슬롯"을 기준으로 적용해야 두꺼운 밴드에서 별끼리 안 뭉갬(내부 슬롯은
-      //   순번 유지·경계 슬롯만 안쪽으로). 아래 슬롯별 클램프가 그 역할.
-      const segPad = Math.min(perPaper * 0.9, (segBot - segTop) / 2);
       ids.forEach((id, i) => {
         const t = nodeById.get(id)?.t ?? null;
-        // 이 논문의 스택 내 절대 순번 = above(위 레인들) + i(자기 레인 내). +0.5로 슬롯 중앙.
-        const slot = above + i;
-        const y = binTop + (slot + 0.5) * perPaper;
-        // 이 별의 슬롯 대역 [slotTop, slotBot](perPaper 폭). 소분산은 이 슬롯 안에서만(순번 보존).
-        //   슬롯이 세그먼트 경계에 닿으면 그쪽만 segPad로 안으로 당김(내부 슬롯은 온전한 슬롯 폭 유지).
-        const slotTop = Math.max(segTop + segPad, y - perPaper / 2);
-        const slotBot = Math.min(segBot - segPad, y + perPaper / 2);
-        // 소분산: 자기 슬롯 내 ±25%. 슬롯 침범·순서 뒤집힘 방지(결정성 유지).
-        const jitter = (hash01(id) - 0.5) * perPaper * 0.5;
-        const yj = slotTop <= slotBot
-          ? Math.max(slotTop, Math.min(slotBot, y + jitter))
-          : (segTop + segBot) / 2; // 세그가 너무 얇아 슬롯창 소멸 시 세그 중앙(안전)
-        out.set(id, { x: starX(id, t), y: yj });
+        const sx = starX(id, t);
+        // 이 별 x에서 면적 상/하 곡선 y(렌더 곡선과 동일 함수). 별을 이 사이에 넣으면 곡선에 정합.
+        const cTop = venueStreamEdgeYAt(topPts, sx);
+        const cBot = venueStreamEdgeYAt(botPts, sx);
+        const segH = cBot - cTop; // 이 x에서 자기 레인 곡선 두께
+        const paper = segH / Math.max(1, cnt); // 이 세그먼트 내 한 편 몫(곡선 두께 기준)
+        // 슬롯 중앙(레인 내 순번 i) + 소분산. 곡선 두께 기준이라 곡선이 얇아지면 슬롯도 비례 축소.
+        const slotMid = cTop + (i + 0.5) * paper;
+        const jitter = (hash01(id) - 0.5) * paper * 0.5;
+        // 반지름 클램프: 별 원 전체가 곡선 안([cTop+rEff, cBot-rEff]). 창<2r이면 rEff 캡·창 소멸 시 중앙.
+        const r = opts.radiusOf?.(id) ?? 0;
+        const rEff = Math.min(r, segH / 2);
+        const lo = cTop + rEff, hi = cBot - rEff;
+        const yj = lo <= hi ? Math.max(lo, Math.min(hi, slotMid + jitter)) : (cTop + cBot) / 2;
+        out.set(id, { x: sx, y: yj, r: rEff });
       });
     }
   }

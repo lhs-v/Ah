@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { venueLayout } from "@/graph/singularity";
+import { venueLayout, venueStreamEdgeYAt } from "@/graph/singularity";
 import { buildVenueLanes } from "@/graph/venue-lanes";
 
 type N = { id: string; venueSlug: string | null; venueShort: string | null; t: number | null };
@@ -244,6 +244,102 @@ describe("venueLayout (v2 — 진짜 스트림 + 원점 중심)", () => {
       // 별 y가 자기 레인·그 bin 면적 세그먼트 안(부동소수 여유 1e-6).
       expect(p.y).toBeGreaterThanOrEqual(yTop - 1e-6);
       expect(p.y).toBeLessThanOrEqual(yBot + 1e-6);
+    }
+  });
+
+  // ── v7: 스트림 곡선 y 함수(별-면적 정합, 07-20) ──
+  describe("venueStreamEdgeYAt — 렌더 곡선과 동일", () => {
+    it("양끝 정점은 정확히 통과, 중간 정점은 곡선이 제어점이라 정점 y를 안 지난다(어긋남의 정체)", () => {
+      // 이게 사용자가 본 "중간 어긋남"의 정체: 렌더 곡선은 중간 정점을 제어점으로만 써서 정점 y를 안 지난다.
+      //   그래서 별을 정점 y가 아니라 이 곡선 y에 맞춰야(v7 접근B) 정합된다.
+      const pts = [
+        { x: 0, y: 100 }, { x: 10, y: 60 }, { x: 20, y: 90 }, { x: 30, y: 40 }, { x: 40, y: 70 },
+      ];
+      // 양끝은 moveTo/lineTo로 정확히 통과.
+      expect(venueStreamEdgeYAt(pts, 0)).toBeCloseTo(100, 6);
+      expect(venueStreamEdgeYAt(pts, 40)).toBeCloseTo(70, 6);
+      // 중간 정점 x=10: s=0.5·제어점=pts[1] → y = 0.25·mid(0,1).y + 0.5·60 + 0.25·mid(1,2).y
+      //   = 0.25·80 + 0.5·60 + 0.25·75 = 68.75 (정점 y=60이 아님 — 곡선이 안쪽으로).
+      expect(venueStreamEdgeYAt(pts, 10)).toBeCloseTo(68.75, 4);
+    });
+
+    it("곡선 y는 렌더 quadratic과 임의 x에서 일치(수치 재현)", () => {
+      // 렌더 곡선을 직접 샘플링해 함수와 대조 — 곡선 산식이 렌더와 문자 그대로 같음을 보증(이중화 방지 핵심).
+      const pts = [{ x: 0, y: 100 }, { x: 10, y: 60 }, { x: 20, y: 90 }, { x: 30, y: 50 }];
+      const mid = (a: typeof pts[0], b: typeof pts[0]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+      // 세그먼트별 렌더 곡선 직접 계산(quadraticCurveTo 정의)해 여러 x에서 함수와 대조.
+      const sampleRender = (xq: number): number => {
+        // 세그먼트0 [pts0, mid01] 제어=pts0
+        const m01 = mid(pts[0], pts[1]), m12 = mid(pts[1], pts[2]), m23 = mid(pts[2], pts[3]);
+        const bez = (p0: typeof pts[0], pc: typeof pts[0], p1: typeof pts[0], x: number) => {
+          const a = p0.x - 2 * pc.x + p1.x, b = 2 * (pc.x - p0.x), c = p0.x - x;
+          let s: number;
+          if (Math.abs(a) < 1e-9) s = -c / b;
+          else { const d = Math.sqrt(Math.max(0, b * b - 4 * a * c)); const s1 = (-b + d) / (2 * a); s = s1 >= -1e-6 && s1 <= 1 + 1e-6 ? s1 : (-b - d) / (2 * a); }
+          s = Math.max(0, Math.min(1, s)); const u = 1 - s;
+          return u * u * p0.y + 2 * u * s * pc.y + s * s * p1.y;
+        };
+        if (xq <= m01.x) return bez(pts[0], pts[0], m01, xq);
+        if (xq <= m12.x) return bez(m01, pts[1], m12, xq);
+        if (xq <= m23.x) return bez(m12, pts[2], m23, xq);
+        const tt = (xq - m23.x) / (pts[3].x - m23.x);
+        return m23.y + (pts[3].y - m23.y) * tt;
+      };
+      for (const xq of [2, 5, 8, 12, 15, 18, 22, 25, 28]) {
+        expect(venueStreamEdgeYAt(pts, xq)).toBeCloseTo(sampleRender(xq), 4);
+      }
+    });
+
+    it("경계 밖은 양끝 정점 y로 클램프", () => {
+      const pts = [{ x: 0, y: 100 }, { x: 10, y: 60 }, { x: 20, y: 90 }];
+      expect(venueStreamEdgeYAt(pts, -5)).toBe(100);
+      expect(venueStreamEdgeYAt(pts, 99)).toBe(90);
+    });
+
+    it("정점 사이 x는 두 정점 y 사이(단조 구간에서 범위 안)", () => {
+      const pts = [{ x: 0, y: 100 }, { x: 10, y: 60 }]; // 2점 = 직선
+      const mid = venueStreamEdgeYAt(pts, 5);
+      expect(mid).toBeGreaterThan(60);
+      expect(mid).toBeLessThan(100);
+    });
+
+    it("n≤1 방어", () => {
+      expect(venueStreamEdgeYAt([], 5)).toBe(0);
+      expect(venueStreamEdgeYAt([{ x: 0, y: 42 }], 5)).toBe(42);
+    });
+  });
+
+  // ── v7: 반지름 반영(노드 크기, 07-20) — 별 원 전체가 곡선 면적 안 + venuePos.r 반환 ──
+  it("radiusOf 주입 시 별 원 전체(y±r)가 곡선 면적 안이고 r을 반환한다", () => {
+    const nodes = [
+      ...["a1", "a2", "a3", "a4", "a5"].map((id) => n(id, "neurips", 2022)),
+      ...["b1", "b2", "b3"].map((id) => n(id, "icml", 2022)),
+      ...["u1", "u2", "u3", "u4"].map((id) => n(id, null, 2022)),
+    ];
+    const lanes = buildVenueLanes(nodes);
+    const height = 1000, timeMin = 2022, timeMax = 2022;
+    // 큰 반지름(30)을 일부 별에 줘 삐짐 검사. 나머지 작게(8).
+    const bigIds = new Set(["a1", "b1", "u1"]);
+    const radiusOf = (id: string) => (bigIds.has(id) ? 30 : 8);
+    const pos = venueLayout(nodes, lanes, { timeMin, timeMax, width: 1000, height, radiusOf });
+    // 곡선 면적 재현(단일 bin이라 곡선 = 사각, 정점 top/bot). 별 원(y±r)이 면적 [yTop,yBot] 안이어야.
+    const laneKey = (l: (typeof lanes)[number]) => (l.kind === "named" ? `named:${l.slug}` : l.kind);
+    const laneKeyOf = new Map<string, string>();
+    const cntOf = new Map<string, number>();
+    let total = 0;
+    for (const lane of lanes) { cntOf.set(laneKey(lane), lane.ids.length); total += lane.ids.length; for (const id of lane.ids) laneKeyOf.set(id, laneKey(lane)); }
+    const perPaper = height / Math.max(1, total);
+    const binTop = -(total * perPaper) / 2;
+    const segOf = new Map<string, { yTop: number; yBot: number }>();
+    let above = 0;
+    for (const lane of lanes) { const k = laneKey(lane); const cnt = cntOf.get(k)!; const yTop = binTop + above * perPaper; segOf.set(k, { yTop, yBot: yTop + cnt * perPaper }); above += cnt; }
+    for (const nd of nodes) {
+      const p = pos.get(nd.id)!;
+      expect(p.r).toBeGreaterThan(0); // r 반환 확인
+      const seg = segOf.get(laneKeyOf.get(nd.id)!)!;
+      // 별 원 전체가 면적 안(y-r >= yTop, y+r <= yBot) — rEff 캡이 걸려도 이 조건은 성립.
+      expect(p.y - p.r!).toBeGreaterThanOrEqual(seg.yTop - 1e-6);
+      expect(p.y + p.r!).toBeLessThanOrEqual(seg.yBot + 1e-6);
     }
   });
 
