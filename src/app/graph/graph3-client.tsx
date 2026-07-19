@@ -792,6 +792,22 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     const ts = papers.map((n) => n.t).filter((t): t is number => t != null);
     return { timeMin: ts.length ? Math.min(...ts) : 2010, timeMax: ts.length ? Math.max(...ts) : 2025 };
   }, [graph]);
+  // 출처 간 지식 흐름(스펙 §지식 흐름, 07-19): load 간선을 venue쌍으로 집계(무방향). 매 렌더 재집계·캐시 0.
+  const venueFlows = useMemo(() => {
+    const venueOf = new Map<string, string | null>();
+    for (const n of graph.nodes) if (n.kind === "paper" && n.mapStatus === "active") venueOf.set(n.id, n.venueSlug);
+    const pair = new Map<string, number>(); // 정렬된 venue쌍 → load 간선 수
+    for (const l of graph.links) {
+      if (l.type !== "cites" || l.tier !== "load") continue;
+      const s = venueOf.get(l.source), t = venueOf.get(l.target);
+      if (s === undefined || t === undefined || s === t) continue; // 같은 출처·비활성 제외
+      const [x, y] = [s ?? "∅", t ?? "∅"].sort(); // 미게재는 ∅
+      pair.set(`${x}|${y}`, (pair.get(`${x}|${y}`) ?? 0) + 1);
+    }
+    return [...pair.entries()].map(([k, n]) => { const [a, b] = k.split("|"); return { a: a === "∅" ? null : a, b: b === "∅" ? null : b, n }; }).sort((p, q) => q.n - p.n);
+  }, [graph]);
+  const [venueFlowAll, setVenueFlowAll] = useState(false); // 전체 흐름 토글(기본 상위만)
+
   // ── 출처(venue) 모드 크롬 렌더(§venueLayout, 07-19): 시간축 눈금(하단)·좌측 라벨·리더 라인. ──
   //   onRenderFramePre 그래프 좌표계에서 호출 — ctx에 줌·팬 변환이 이미 적용돼 있음.
   //   venueLayout 좌표계: x=(0.04~0.96)*1600≈64~1536, y=0~1000(레인 비례). 미상 x≈-96.
@@ -886,6 +902,57 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       ctx.restore();
     }
     ctx.globalAlpha = 1;
+  };
+
+  // ── venue 모드 출처 간 지식 흐름 곡선(§지식 흐름, 07-19): venueFlows 상위 N(기본 8)을 레인 중심 사이 2차 베지어로. ──
+  //   레인 대표 좌표 = 해당 레인 ids의 venuePos 평균. 두께 = 2*log2(1+n)/gs. 무방향·화살표 없음.
+  //   색 = 금색 낮은 알파(rgba(255,209,102,0.18~0.45)). venue 모드에서만 호출(drawVenueChrome 직후).
+  const drawVenueFlows = (ctx: CanvasRenderingContext2D, gs: number) => {
+    // 레인별 대표 좌표 사전 계산(레인당 1회)
+    const laneCenters = new Map<string | null, { x: number; y: number }>();
+    for (const lane of venueLanes) {
+      const slug = lane.kind === "named" ? lane.slug : null; // unpublished 레인은 null
+      const pts: { x: number; y: number }[] = [];
+      for (const id of lane.ids) {
+        const p = venuePos.get(id);
+        if (p) pts.push(p);
+      }
+      if (pts.length === 0) continue;
+      laneCenters.set(slug, {
+        x: pts.reduce((s, p) => s + p.x, 0) / pts.length,
+        y: pts.reduce((s, p) => s + p.y, 0) / pts.length,
+      });
+    }
+    const limit = venueFlowAll ? venueFlows.length : 8;
+    const flows = venueFlows.slice(0, limit);
+    if (flows.length === 0) return;
+    // 최대 n으로 알파 정규화
+    const maxN = flows[0]?.n ?? 1;
+    ctx.save();
+    for (const f of flows) {
+      const ca = laneCenters.get(f.a);
+      const cb = laneCenters.get(f.b);
+      if (!ca || !cb) continue;
+      // 2차 베지어 제어점: 두 레인 중간에서 수직으로 곡률
+      const mx = (ca.x + cb.x) / 2;
+      const my = (ca.y + cb.y) / 2;
+      const dx = cb.x - ca.x, dy = cb.y - ca.y;
+      const len = Math.sqrt(dx * dx + dy * dy) || 1;
+      // 제어점: 중점에서 수선 방향 len*0.25 오프셋(곡선감)
+      const cx2 = mx - (dy / len) * len * 0.25;
+      const cy2 = my + (dx / len) * len * 0.25;
+      const alpha = 0.18 + 0.27 * (f.n / maxN); // 0.18~0.45
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = "rgba(255,209,102,1)";
+      ctx.lineWidth = 2 * Math.log2(1 + f.n) / gs;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(ca.x, ca.y);
+      ctx.quadraticCurveTo(cx2, cy2, cb.x, cb.y);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
   };
 
   // cluster 배치(§1.6): 임베딩 PCA — 서버 API(/api/graph/cluster)에서 1회 fetch(임베딩 원본 미전송).
@@ -1605,6 +1672,22 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             통계
           </button>
         </div>
+        {/* venue 전용: 출처 간 지식 흐름 토글(§지식 흐름, 07-19) */}
+        {mode === "venue" && (
+          <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
+            <button
+              onClick={() => setVenueFlowAll((v) => !v)}
+              style={{
+                ...btn, flex: 1,
+                background: venueFlowAll ? "#2a1e00" : btn.background,
+                border: `1px solid ${venueFlowAll ? "rgba(255,209,102,0.6)" : "var(--border)"}`,
+                color: venueFlowAll ? "rgba(255,209,102,1)" : btn.color,
+              }}
+            >
+              흐름 {venueFlowAll ? "전체" : "상위"}
+            </button>
+          </div>
+        )}
         {growth && (
           <div style={{ marginTop: 6, color: "var(--text)", fontSize: 12 }}>지난 방문 이후 +논문 {growth.papers}</div>
         )}
@@ -1883,6 +1966,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           // ── 출처(venue) 모드 크롬(§venueLayout, 07-19): 시간축 눈금(하단)·좌측 고정 라벨+리더 라인. ──
           if (mode === "venue") {
             drawVenueChrome(ctx, globalScale);
+            drawVenueFlows(ctx, globalScale); // 지식 흐름 곡선(§지식 흐름, 07-19)
           }
           // ⑥ 혜성 채널(§1.7 Task 8): trendingScore 상위 20% 노드에 접선 방향 꼬리 그라데이션. 노드 뒤(여기=pre-frame).
           // 혜성·시대 띠는 계보 모드 전용(트렌딩·점화 서사는 시간 축 위에서만 의미) — 비계보 모드 스킵.
