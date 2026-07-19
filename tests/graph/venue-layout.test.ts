@@ -163,22 +163,28 @@ describe("venueLayout (v2 — 진짜 스트림 + 원점 중심)", () => {
     }
   });
 
-  // ── v4: 별-면적 좌표 정합(버그1+2 — bin x·jitter 클램프) ──
-  it("같은 연도 논문은 같은 x(bin 정렬 — 연속 t로 흩어지지 않음)", () => {
-    // t가 연+월로 흩어져도(2024.1·2024.5·2024.9) 같은 bin(2024)이면 x가 동일해야
-    //   — 면적(연 단위 bin)의 그 열에 별이 정확히 얹힌다(버그1 원인A).
+  // ── v5: 별 x 소분산(세로 일직선 해소, 07-20) — 같은 해도 bin 중심 근처로 흩어지되 열은 안 겹침 ──
+  it("같은 연도 논문 x는 bin 중심 근처로 소분산(세로 일직선 아님)되나 인접 해 열은 안 겹친다", () => {
+    // t가 연+월로 흩어져도 bin(2024)으로 내려간 뒤, 별 x는 그 bin 중심 ± 소분산 반경에 퍼진다
+    //   — v4의 "정확히 같은 x"(세로 일직선)를 대체. 면적은 여전히 bin 중심 열이라 spline은 매끈.
     const nodes = [
       n("a", "neurips", 2024.1), n("b", "neurips", 2024.5), n("c", "neurips", 2024.9),
       n("d", "neurips", 2023.3), n("e", "neurips", 2025.0),
     ];
     const lanes = buildVenueLanes(nodes);
-    const pos = venueLayout(nodes, lanes, { timeMin: 2023, timeMax: 2025, width: 1000, height: 600 });
-    // 같은 해(2024) 세 논문 x 동일.
-    expect(pos.get("a")!.x).toBe(pos.get("b")!.x);
-    expect(pos.get("b")!.x).toBe(pos.get("c")!.x);
-    // 다른 해는 다른 x(단조).
-    expect(pos.get("d")!.x).toBeLessThan(pos.get("a")!.x);
-    expect(pos.get("a")!.x).toBeLessThan(pos.get("e")!.x);
+    const width = 1000, timeMin = 2023, timeMax = 2025;
+    const span = timeMax - timeMin;
+    const pos = venueLayout(nodes, lanes, { timeMin, timeMax, width, height: 600 });
+    // 같은 해(2024) 세 논문이 정확히 같은 x가 아니다(소분산 = 세로 일직선 해소).
+    const xa = pos.get("a")!.x, xb = pos.get("b")!.x, xc = pos.get("c")!.x;
+    expect(new Set([xa, xb, xc]).size).toBeGreaterThan(1);
+    // 그러나 셋 다 2024 bin 중심 ± 소분산 반경(binStep*0.34) 안 — 열 밖으로 튀지 않음.
+    const binStepX = (1 / span) * 0.92 * width;
+    const center2024 = (((2024 - timeMin) / span) * 0.92 + 0.04) * width - width / 2;
+    for (const x of [xa, xb, xc]) expect(Math.abs(x - center2024)).toBeLessThanOrEqual(binStepX * 0.34 + 1e-6);
+    // 다른 해는 여전히 열 단조(2023 < 2024 < 2025) — 소분산 반경이 열 간격을 침범 안 함.
+    expect(pos.get("d")!.x).toBeLessThan(Math.min(xa, xb, xc));
+    expect(Math.max(xa, xb, xc)).toBeLessThan(pos.get("e")!.x);
   });
 
   it("모든 별의 y가 자기 레인·그 bin 면적 세그먼트 [yTop,yBot] 안(면적 밖 이탈 0)", () => {

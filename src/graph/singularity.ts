@@ -407,6 +407,10 @@ export function conceptLayout(
 const VENUE_UNDATED_X = -0.06;
 // 미상(t=null) 논문의 bin 키 — 실연도 bin과 겹치지 않는 sentinel.
 const VENUE_UNDATED_BIN = Number.NEGATIVE_INFINITY;
+// v5: 별의 bin 내 x 소분산 반경 = 인접 bin 간격의 이 비율(±). 별이 연도 열에 세로 일직선으로 겹치지 않고
+//   구름처럼 퍼진다(사용자 07-20 "세로 동일 부자연"). 면적(venueGeom)은 계속 bin 중심 x 앵커라 spline은 매끈.
+//   0.34면 인접 두 bin 별 구름이 서로 겹치지 않음(0.5 미만이면 열 중심 사이 안 침범).
+export const VENUE_STAR_XJITTER = 0.34;
 
 /** 출처 지도 배치 — 순수·결정적. v2(진짜 스트림 + 원점 중심, 07-19 재설계 R1·R2).
  *
@@ -461,8 +465,17 @@ export function venueLayout(
       : (((bin - timeMin) / span) * 0.92 + 0.04) * width) - width / 2;
   // 시간 bin 키: 연도 단위(Math.floor). t 없으면 미상 sentinel bin(왼쪽 미상 존에 대응).
   const binOf = (t: number | null) => (t == null ? VENUE_UNDATED_BIN : Math.floor(t));
-  // 별의 x 좌표: t를 bin(연 정수)으로 내린 뒤 그 bin x — 면적과 같은 열. 미상은 null 경로.
-  const starX = (t: number | null) => xOf(t == null ? null : Math.floor(t));
+  // 인접 bin 한 칸의 x 폭 = (1/span)*0.92*width. 별 소분산 반경 = 그 폭 * VENUE_STAR_XJITTER.
+  //   span=0(전 논문 동년)이면 폭 0 → 소분산 0(안전). 미상 존은 소분산 없음(단일 열 유지).
+  const binStepX = (1 / span) * 0.92 * width;
+  const starXJitterR = binStepX * VENUE_STAR_XJITTER;
+  // v5 별의 x: bin 중심(면적과 같은 열) + id 해시 결정적 소분산(±starXJitterR). 세로 일직선 해소.
+  //   미상(t=null)은 소분산 없음(왼쪽 단일 미상 열 유지). 면적(venueGeom)은 bin 중심만 앵커라 spline 불변.
+  const starX = (id: string, t: number | null) => {
+    if (t == null) return xOf(null);
+    const cx = xOf(Math.floor(t));
+    return cx + (hash01(id + "|x") - 0.5) * 2 * starXJitterR;
+  };
 
   const laneKey = (l: VenueLane) => (l.kind === "named" ? `named:${l.slug}` : l.kind); // minor·unpublished는 단일 레인
 
@@ -525,7 +538,7 @@ export function venueLayout(
         //   추가로 자기 레인 그 bin 면적 세그먼트 [segTop+pad, segBot-pad]로 클램프(면적 밖 이탈 방지).
         const jitter = (hash01(id) - 0.5) * perPaper * 0.5;
         const yj = Math.max(segTop + pad, Math.min(segBot - pad, y + jitter));
-        out.set(id, { x: starX(t), y: yj });
+        out.set(id, { x: starX(id, t), y: yj });
       });
     }
   }

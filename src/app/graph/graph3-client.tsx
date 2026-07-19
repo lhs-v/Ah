@@ -35,6 +35,9 @@ const FIRE_MS = 700; // 4악장 안무 총 길이 (스펙 §7)
 const VENUE_W = 1600, VENUE_H = 1000;      // 배치 폭·높이(원점 중심 → x∈[-W/2,+W/2], y∈[-H/2,+H/2])
 const VENUE_UNDATED_X = -0.06;             // 미상(t=null) 존 x 비율(timeMin 0.04보다 왼쪽 — singularity와 동일)
 const VENUE_UNDATED_BIN = Number.NEGATIVE_INFINITY; // 미상 bin sentinel(실연도 bin과 불충돌 — singularity와 동일)
+// v5(07-20): 스트림 면적 밴드를 별 배치 세그먼트보다 상하 여유롭게(중심 대칭 확대) — 별 한 편 두께(perPaper)의
+//   이 비율만큼 위·아래로. spline 곡선이 얇은 구간에서 별 안쪽으로 파고드는 이탈을 근본 차단(별을 면적이 감쌈).
+const VENUE_BAND_PAD = 0.6;
 
 // E-2 §1.2: force 상시 시뮬레이션 폐지 — 위치=정보 고정. 배치는 useMemo 1회 계산·fx/fy 고정.
 // 좌표 캐시(g3:coords)도 폐지 — 결정적 배치라 재방문 안정성이 캐시 없이 보장된다.
@@ -873,10 +876,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           if (uk === key) break;
           above += laneBinCount.get(uk)?.get(b) ?? 0;
         }
-        const yTop = binTop + above * perPaper;
-        const yBot = yTop + cnt * perPaper; // cnt=0 → yBot=yTop(0두께)
+        const yTopRaw = binTop + above * perPaper;
+        const yBotRaw = yTopRaw + cnt * perPaper; // cnt=0 → yBot=yTop(0두께)
+        const bandCy = (yTopRaw + yBotRaw) / 2;
+        // v5 면적 여유(07-20): 별은 [segTop+pad, segBot-pad] 안에 들지만 spline 곡선이 얇은 밴드에서
+        //   경계 안쪽으로 파고들어 별이 면적 밖처럼 보였다(사용자 지적). 밴드를 중심 기준 대칭 확대해
+        //   별을 항상 면적 내부 여유공간에 감싼다. cnt>0 밴드만 확대(0두께 밴드는 그대로 = 스택 정합 유지).
+        const bandPad = cnt > 0 ? perPaper * VENUE_BAND_PAD : 0;
+        const yTop = yTopRaw - bandPad;
+        const yBot = yBotRaw + bandPad;
         const x = xOf(b === VENUE_UNDATED_BIN ? null : b);
-        const bandCy = (yTop + yBot) / 2;
         bands.push({ x, yTop, yBot, cy: bandCy, count: cnt });
         // 무게중심: 두께(cnt) 가중 — cnt=0 밴드는 0 기여라 앵커 위치 불변.
         wsum += cnt; cx += x * cnt; cy += bandCy * cnt;
@@ -913,9 +922,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   // B — 분야색 토글(기본 OFF): venue 모드 별은 안정 축(중립 청백) 기본, 토글 ON 시만 myAreaHue.
   //   Area 진화 미성숙(스펙 §별 시각 97~104행) 반영 — 상시 분야 색 의존은 지도 신뢰도 훼손.
   const [venueFieldColor, setVenueFieldColor] = useState(false);
-  // venue 모드 동적 효과 토글(§venue-fx v2 R7, 07-19): drift·particles·pulse 3종(스윕 제거). reducedMotion이면 전부 스킵.
-  //   particles·pulse는 이제 면적/리본에 통합돼 상시 미동을 준다. drift는 별(논문 점) 미세 표류.
-  const [venueFx, setVenueFx] = useState({ drift: true, particles: true, pulse: true });
+  // venue 모드 동적 효과 토글(§venue-fx, v5 07-20): drift·pulse 2종(입자는 리본과 함께 제거). reducedMotion이면 스킵.
+  //   pulse는 면적에 통합돼 상시 미동을 준다. drift는 별(논문 점) 미세 표류.
+  const [venueFx, setVenueFx] = useState({ drift: true, pulse: true });
   // 버그2 수정(07-19): 선택을 **레인 키**로 일반화(named/minor/unpublished 모두 클릭·강조·카드 대상).
   //   레인 키: named→"named:${slug}", minor→"minor", unpublished→"unpublished"(문자열 유일 — 충돌 없음).
   //   venueCardSlug(named slug)는 이 마스터에서 파생 — buildVenueCard의 slug 계약 유지.
@@ -1118,88 +1127,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     ctx.restore();
   };
 
-  // ④ 흐름 = 발광 리본 + 입자(R5) — **레인 클릭 시만**. 선택 레인 무게중심 → 상대 레인 무게중심.
-  //    폭 = 흐름 크기(2*log2(1+n)), 그라데이션 = 인용 방향(citing 출처색 → cited 출처색), 화살표 없음.
-  //    리본이 면적 무게중심에서 번지듯 낮은 불투명도·부드러운 발광. reducedMotion이면 입자 정지·리본만.
-  //    입자 = 확정된 해류 입자 재사용(진행 위치 샘플링). particles 토글·!reducedMotion일 때만.
-  const drawVenueRibbons = (ctx: CanvasRenderingContext2D, gs: number, now: number, particlesOn: boolean) => {
-    if (!venueSelKey) return; // 평소 흐름 없음(면적만 깨끗). 버그2: minor/unpublished 레인도 흐름 표시
-    const selKey = venueSelKey;
-    const { laneCentroid, laneKey } = venueGeom;
-    const selC = laneCentroid.get(selKey);
-    if (!selC) return;
-    // 선택 레인 색 + 상대 레인 색(R3 중립 색 규칙 재사용 — 그라데이션 = 방향).
-    const namedLanes = venueLanes.filter((l) => l.kind === "named");
-    const rgbOf = (key: string) => {
-      let idx = 0;
-      for (const l of venueLanes) { if (l.kind === "named") { if (laneKey(l) === key) break; idx++; } }
-      return venueLaneRGB(key, idx, namedLanes.length);
-    };
-    // 선택 레인이 얽힌 방향 흐름만(양방향 다 표시 — 리본 그라데이션이 방향 구분).
-    const rel = venueFlows.filter((f) => f.from === selKey || f.to === selKey);
-    if (rel.length === 0) { ctx.globalAlpha = 1; return; }
-    const maxN = rel.reduce((m, f) => Math.max(m, f.n), 1);
-    ctx.save();
-    ctx.lineJoin = "round"; ctx.lineCap = "round";
-    for (const f of rel) {
-      const otherKey = f.from === selKey ? f.to : f.from;
-      const oc = laneCentroid.get(otherKey);
-      if (!oc) continue;
-      // 방향: from(citing) → to(cited). 그라데이션 색 = from 색 → to 색(인용 방향 자명).
-      const a = laneCentroid.get(f.from)!; // from 무게중심(선택 or 상대)
-      const b = laneCentroid.get(f.to)!;   // to 무게중심
-      if (!a || !b) continue;
-      // 곡선 제어점: 두 무게중심 중점에서 수선 방향 소폭 — 면적 사이에서 번지는 아크.
-      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-      const dx = b.x - a.x, dy = b.y - a.y;
-      const len = Math.hypot(dx, dy) || 1;
-      const cpx = mx - (dy / len) * len * 0.22;
-      const cpy = my + (dx / len) * len * 0.22;
-      const fromRGB = rgbOf(f.from), toRGB = rgbOf(f.to);
-      // 리본 폭 = 흐름 크기. 발광 = 낮은 불투명도·굵은 소프트 스트로크 여러 겹.
-      const w = 2 * Math.log2(1 + f.n) / gs;
-      const grad = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
-      grad.addColorStop(0, `rgba(${fromRGB.r},${fromRGB.g},${fromRGB.b},1)`);
-      grad.addColorStop(1, `rgba(${toRGB.r},${toRGB.g},${toRGB.b},1)`);
-      const intensity = 0.35 + 0.45 * (f.n / maxN); // 굵은 흐름일수록 진하게
-      // 소프트 발광: 넓은 겹 → 좁은 겹(면적 가장자리에서 번지는 느낌 — 별개 곡선으로 안 솟게).
-      for (const [mul, al] of [[3.2, 0.10], [1.8, 0.18], [1, 0.9]] as const) {
-        ctx.globalAlpha = al * intensity;
-        ctx.strokeStyle = grad;
-        ctx.lineWidth = w * mul;
-        ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.quadraticCurveTo(cpx, cpy, b.x, b.y);
-        ctx.stroke();
-      }
-      // 입자(해류 재사용): from→to 방향으로 흐름. 굵을수록 많이(상한 3). reducedMotion이면 스킵.
-      if (particlesOn) {
-        const count = Math.min(3, Math.max(1, Math.round((f.n / maxN) * 3)));
-        let seed = 0;
-        const fkey = f.from + ">" + f.to;
-        for (let i = 0; i < fkey.length; i++) seed = (seed * 31 + fkey.charCodeAt(i)) | 0;
-        const seedFrac = ((seed >>> 0) % 1000) / 1000;
-        for (let k = 0; k < count; k++) {
-          const phaseSeed = (seedFrac + k / count) % 1;
-          const p = (now / 2200 + phaseSeed) % 1; // 0(from)→1(to) 진행
-          const m = 1 - p;
-          const px = m * m * a.x + 2 * m * p * cpx + p * p * b.x;
-          const py = m * m * a.y + 2 * m * p * cpy + p * p * b.y;
-          // 입자 색 = 진행 위치 보간(from→to) — 리본 그라데이션과 통일.
-          const pr = Math.round(fromRGB.r + (toRGB.r - fromRGB.r) * p);
-          const pg = Math.round(fromRGB.g + (toRGB.g - fromRGB.g) * p);
-          const pb = Math.round(fromRGB.b + (toRGB.b - fromRGB.b) * p);
-          ctx.globalAlpha = intensity * (1 - Math.abs(p - 0.5) * 1.4);
-          ctx.fillStyle = `rgb(${pr},${pg},${pb})`;
-          ctx.beginPath();
-          ctx.arc(px, py, 2.4 / gs, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    }
-    ctx.globalAlpha = 1;
-    ctx.restore();
-  };
+  // ④ 출처 간 흐름(inflow/outflow)은 v5(07-20)에서 **지도 리본 렌더를 제거**했다(사용자 "별 의미 없음").
+  //    흐름 데이터(venueFlows)는 유지 — 클릭 카드(buildVenueCard)의 inflow/outflow 항목이 소비한다.
+  //    (구 drawVenueRibbons: 무게중심 아크 리본 + 방향 그라데이션 + 해류 입자. 카드로 대체.)
 
   // cluster 배치(§1.6): 임베딩 PCA — 서버 API(/api/graph/cluster)에서 1회 fetch(임베딩 원본 미전송).
   //   군집 모드 첫 진입 시 로드. 실패·미로드면 빈 맵 → 프레임 루프가 geneology 좌표 폴백.
@@ -1956,11 +1886,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             </button>
           </div>
         )}
-        {/* venue 전용: 동적 효과 3종 개별 토글(§venue-fx v2 R7 — 스윕 제거) — reducedMotion이면 스킵이라 표시만 */}
+        {/* venue 전용: 동적 효과 토글(§venue-fx v5 — 입자·스윕 제거) — reducedMotion이면 스킵이라 표시만 */}
         {mode === "venue" && !reducedMotion && (
           <div style={{ display: "flex", gap: 4, marginTop: 4, flexWrap: "wrap" }}>
-            {(["drift", "particles", "pulse"] as const).map((k) => {
-              const labels = { drift: "표류", particles: "입자", pulse: "맥동" } as const;
+            {(["drift", "pulse"] as const).map((k) => {
+              const labels = { drift: "표류", pulse: "맥동" } as const;
               const on = venueFx[k];
               return (
                 <button
@@ -2254,19 +2184,19 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             }
             ctx.globalAlpha = 1;
           }
-          // ── 출처(venue) v2 통일 렌더(§R2~R8): 눈금 → 면적 스트림(맥동·페이드) → 라벨 → 리본흐름(클릭 시). ──
+          // ── 출처(venue) 통일 렌더(§R2~R8, v5 07-20): 눈금 → 면적 스트림(맥동·페이드) → 라벨. ──
           //   전부 venueGeom 단일 좌표계. 별(논문 점)은 이 아래 nodeCanvasObject가 면적 위 층에 그린다.
           //   R8 페이드인: 모드 전이 진행도(fade 0→1)를 크롬 알파에 곱해 점 이동과 함께 면적·라벨이 응결.
+          //   v5: 출처 간 흐름 리본(drawVenueRibbons)은 지도에서 제거(사용자 07-20 "별 의미 없음").
+          //   흐름(inflow/outflow)은 클릭 카드(buildVenueCard)에서만 노출 — venueFlows는 그대로 유지.
           if (mode === "venue") {
             const fxNow = performance.now();
             const mtv = modeTransitionRef.current;
             const fade = mtv ? Math.min(1, (fxNow - mtv.start) / MODE_LERP_MS) : 1; // 전이 진행도(cubic 없이 선형 램프)
             const pulseOn = !reducedMotion && venueFx.pulse;
-            const particlesOn = !reducedMotion && venueFx.particles;
             drawVenueTicks(ctx, globalScale, fade);
             drawVenueStreams(ctx, globalScale, fxNow, fade, pulseOn); // 면적(R3)+맥동(R6)+페이드(R8)
             drawVenueLabels(ctx, globalScale, fade);                  // 라벨·편수(R4)
-            drawVenueRibbons(ctx, globalScale, fxNow, particlesOn);   // 리본 흐름(R5) — 클릭 시만
           }
           // ⑥ 혜성 채널(§1.7 Task 8): trendingScore 상위 20% 노드에 접선 방향 꼬리 그라데이션. 노드 뒤(여기=pre-frame).
           // 혜성·시대 띠는 계보 모드 전용(트렌딩·점화 서사는 시간 축 위에서만 의미) — 비계보 모드 스킵.
@@ -2376,9 +2306,31 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         //   간선은 조작 대상이 아니므로(승격도 노드 호버 기준) 섀도 캔버스에 아무것도 안 그린다 = 호버·클릭 불가.
         linkPointerAreaPaint={() => { /* 간선은 히트 대상 아님 */ }}
         linkCanvasObject={(l: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
-          // venue(출처) 모드: 계보용 간선(나선·직선·번들)을 전부 숨김 — 흐름은 클릭 리본(drawVenueRibbons)으로만
-          //   표현한다(버그3). 다른 4모드(계보 나선·비계보 번들)의 간선은 아래 로직 그대로.
-          if (mode === "venue") return;
+          // venue(출처) 모드: 평소엔 계보용 간선(나선·직선·번들)을 전부 숨겨 면적 스트림만 깨끗이 보인다.
+          //   단 v5(07-20 사용자 "점화 시엔 엣지 보여야"): 논문을 점화(클릭)하면 그 논문에 직접 얽힌 하중(load)
+          //   인용만 별(venue 좌표) 사이 직선으로 그린다 — 이 논문이 무엇을 인용/피인용하는지 지도 위에서 확인.
+          //   방향·색은 계보(anc/desc)와 통일. venue 좌표는 노드 n.x/n.y(고정 배치)라 별 위치에 정확히 걸린다.
+          if (mode === "venue") {
+            if (!fire) return; // 미점화 = 간선 없음(면적만)
+            if (l.type !== "cites" || l.tier !== "load") return; // 하중 인용만(점화 사슬과 동일 기준)
+            const s = l.source, t = l.target;
+            if (!s || !t || s.x == null || s.y == null || t.x == null || t.y == null) return;
+            // 선택 논문에 직접 연결된 간선만(사슬 전체가 아니라 1홉 — 지도 가독성). self가 양끝 중 하나.
+            if (s.id !== fire.self && t.id !== fire.self) return;
+            // 방향 색: query2 규약 cites source=인용자(citing)·target=피인용(cited). self가 인용자면
+            //   상대는 선조(anc=피인용, C.anc), self가 피인용이면 상대는 후손(desc=인용자, C.desc).
+            const col = s.id === fire.self ? C.anc : C.desc;
+            ctx.save();
+            ctx.globalAlpha = 0.6;
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 1.4 / globalScale;
+            ctx.beginPath();
+            ctx.moveTo(s.x, s.y);
+            ctx.lineTo(t.x, t.y);
+            ctx.stroke();
+            ctx.restore();
+            return;
+          }
           const src = l.source, tgt = l.target;
           if (!src || !tgt || src.x == null || src.y == null || tgt.x == null || tgt.y == null) return;
           // 리플레이(§1.9): 간선은 양끝 노드가 모두 입장한 뒤에만 그린다(입장 순서대로 그물이 자란다).
