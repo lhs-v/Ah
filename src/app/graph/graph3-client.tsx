@@ -1423,6 +1423,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     return () => clearInterval(poll);
   }, [fgReady, layout, graph]);
 
+  // venue 모드 전용 가시성 술어(A — 스텁·개념 숨김): venueLayout은 paper만 배치하므로
+  //   스텁·개념 노드는 폴백 좌표(계보 극좌표)로 은하수 띠 밖에 떠 유령이 된다.
+  //   venue 모드에서는 paper active만 보이게(다른 모드는 isVisibleNode 그대로).
+  //   searchMatch·renderData가 소비하므로 그 앞에 정의(const는 호이스팅 안 됨 — TDZ 방지).
+  const nodeVisible = (n: G2Node) =>
+    mode === "venue"
+      ? n.kind === "paper" && n.mapStatus === "active"
+      : isVisibleNode(n);
+
   // 검색 매치(§4 고도화): matchNodes 순수 함수로 직접 매치 집합(k-홉 없음). 매치 노드만 선명·나머지 dimSet 문법 감쇠.
   //   매치 대상 = 제목·별칭·org(들)·primaryTaskSlug·CWC areaName·내 Area(myAreaName)·methodSlugs(matchNodes가 단일 지점). 빈 질의는 null(디밍 미적용).
   const searchMatch = useMemo(() => {
@@ -1434,14 +1443,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   }, [graph, mode, query]);
   // 도구 디밍 합성: 현재 검색만(연대·레인 폐기). 선택(fire) 활성 시 fire 디밍 우선 → 검색 무시.
   const toolVisible = searchMatch;
-
-  // venue 모드 전용 가시성 술어(A — 스텁·개념 숨김): venueLayout은 paper만 배치하므로
-  //   스텁·개념 노드는 폴백 좌표(계보 극좌표)로 은하수 띠 밖에 떠 유령이 된다.
-  //   venue 모드에서는 paper active만 보이게(다른 모드는 isVisibleNode 그대로).
-  const nodeVisible = (n: G2Node) =>
-    mode === "venue"
-      ? n.kind === "paper" && n.mapStatus === "active"
-      : isVisibleNode(n);
 
   const renderData = useMemo(
     () => {
