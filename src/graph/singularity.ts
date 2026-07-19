@@ -400,13 +400,28 @@ export function conceptLayout(
 // (구 ghostAngle(유령 소환 각도, F-1 §6.6 ②)은 07-16 사용자 결정(유령 기능 제거)으로 삭제.)
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 출처 지도 배치(스펙 §venueLayout, 07-19) — 순수·결정적. x=시간 정규화, y=레인 위치.
+// 출처 지도 배치(스펙 §venueLayout·§레인 두께 B형, 07-19) — 순수·결정적.
+//   x=시간 정규화, y=진짜 스트림그래프(시간 bin별 레인 두께가 편수만큼 변함).
 // ═══════════════════════════════════════════════════════════════════════════
 // 미상 존 x = width 대비 비율(-0.06 → timeMin(0.04)보다 왼쪽). xOf에서 *width로 픽셀화.
 const VENUE_UNDATED_X = -0.06;
+// 미상(t=null) 논문의 bin 키 — 실연도 bin과 겹치지 않는 sentinel.
+const VENUE_UNDATED_BIN = Number.NEGATIVE_INFINITY;
 
-/** 출처 지도 배치 — 순수·결정적. x=시간 정규화, y=레인 위치.
- * 레인 높이는 편수 비례(큰 레인 두껍게). 같은 레인·시점 논문은 y 소분산(id 해시 — 좌표 안정).
+/** 출처 지도 배치 — 순수·결정적. x=시간, y=스트림그래프(§레인 두께 B형).
+ *
+ * 스트림 알고리즘:
+ *  - x = t를 [timeMin,timeMax]로 정규화(기존 유지). t 없는 논문은 왼쪽 "미상" 존.
+ *  - y = 각 시간 bin(연도 단위)에서 레인들이 그 bin 편수만큼 세로 두께를 차지하며 위→아래 누적 스택.
+ *    레인 순서(lanes 순 — unpublished 맨 아래)는 고정하되 각 레인 두께는 bin마다 다름.
+ *  - 전역 정규화: 전 시점 통틀어 최대 동시 편수(globalMaxBin)를 height에 매핑 → 한 편의 세로 두께
+ *    perPaper = height/globalMaxBin은 전역 상수. 편수 많은 bin은 두껍고 적은 bin은 얇음(두께 대비 유지).
+ *  - 레인은 자기 최대 bin 편수만큼 세로 대역(band)을 예약해 순서·경계를 안정화하고(밀림 유발),
+ *    각 bin에서는 실제 편수만큼만 그 대역 안에서 두께를 차지 → unpublished가 우측에서 부풀면
+ *    band가 커져 위 학회 레인을 아래로 못 내려가게 밀어냄(스트림 형태로 출판 문화 이동 표현).
+ *  - 같은 레인·같은 bin 논문은 대역 내 결정적 순번(id 정렬)으로 세로 배치 + id 해시 소분산.
+ *
+ * 결정성: 전량 순수·id 정렬/해시. 0나눗셈(span·globalMaxBin·count)·빈 입력·전 논문 동일 시점 방어.
  * lanes가 비면 빈 Map 반환(호출자가 buildVenueLanes 결과를 넘겨 전 논문 커버 보장). */
 export function venueLayout(
   nodes: { id: string; venueSlug: string | null; t: number | null }[],
@@ -417,18 +432,8 @@ export function venueLayout(
   if (lanes.length === 0) return out;
   const { timeMin, timeMax, width, height } = opts;
   const span = Math.max(1e-9, timeMax - timeMin);
-  const totalCount = lanes.reduce((s, l) => s + l.count, 0) || 1;
-  let yCursor = 0;
-  // 레인 키: 객체 참조 대신 문자열(참조 매칭 오류·undefined 은닉 방지)
-  const laneKey = (l: VenueLane) => l.kind === "named" ? `named:${l.slug}` : l.kind; // minor·unpublished는 단일 레인
-  const laneBand = new Map<string, { top: number; h: number }>();
-  for (const lane of lanes) {
-    const h = (lane.count / totalCount) * height;
-    laneBand.set(laneKey(lane), { top: yCursor, h });
-    yCursor += h;
-  }
   const nodeById = new Map(nodes.map((x) => [x.id, x] as const));
-  // FNV-1a 0~1 해시(id 기반 결정적 jitter — jitterPhase와 동일 알고리즘·동일 정규화로 균일 분포)
+  // FNV-1a 0~1 해시(id 기반 결정적 소분산 — jitterPhase와 동일 알고리즘·정규화로 균일 분포)
   const hash01 = (s: string) => {
     let h = 2166136261;
     for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
@@ -438,12 +443,64 @@ export function venueLayout(
     t == null
       ? VENUE_UNDATED_X * width
       : (((t - timeMin) / span) * 0.92 + 0.04) * width;
+  // 시간 bin 키: 연도 단위(Math.floor). t 없으면 미상 sentinel bin(왼쪽 미상 존에 대응).
+  const binOf = (t: number | null) => (t == null ? VENUE_UNDATED_BIN : Math.floor(t));
+
+  const laneKey = (l: VenueLane) => (l.kind === "named" ? `named:${l.slug}` : l.kind); // minor·unpublished는 단일 레인
+
+  // 1) 각 레인의 최대 bin 편수 집계 — 레인 세로 대역 예약폭(전역 정규화 기준).
+  //    (전역 최대 동시 편수는 Σ laneMaxBin ⊇ max(bin총편수) — 레인 피크가 다른 bin에 있어도
+  //     넘침 없이 height에 맞고, perPaper가 상수라 bin별 두께 대비는 그대로 유지.)
+  const laneMaxBin = new Map<string, number>(); // laneKey → 최대 bin 편수
   for (const lane of lanes) {
-    const band = laneBand.get(laneKey(lane))!;
+    const perBin = new Map<number, number>();
     for (const id of lane.ids) {
-      const t = nodeById.get(id)?.t ?? null;
-      const jitter = (hash01(id) - 0.5) * band.h * 0.8;
-      out.set(id, { x: xOf(t), y: band.top + band.h / 2 + jitter });
+      const b = binOf(nodeById.get(id)?.t ?? null);
+      perBin.set(b, (perBin.get(b) ?? 0) + 1);
+    }
+    let mx = 0;
+    for (const c of perBin.values()) if (c > mx) mx = c;
+    laneMaxBin.set(laneKey(lane), mx);
+  }
+
+  // 2) 레인 세로 대역 예약(top→down, lanes 순): 각 레인이 자기 최대 bin 두께만큼 예약.
+  //    총 예약 높이 = Σ laneMaxBin. 이를 height로 스케일(perPaper = height/Σ laneMaxBin).
+  //    → 편수 많은 bin은 대역을 꽉 채워 두껍고, 적은 bin은 얇게. unpublished 대역이 맨 아래 고정.
+  const reservedTotal = Math.max(1, lanes.reduce((sum, l) => sum + (laneMaxBin.get(laneKey(l)) ?? 0), 0));
+  const perPaper = height / reservedTotal; // 한 편의 세로 두께(전역 상수)
+  const laneTop = new Map<string, number>(); // laneKey → 대역 상단 y
+  let yCursor = 0;
+  for (const lane of lanes) {
+    const key = laneKey(lane);
+    laneTop.set(key, yCursor);
+    yCursor += (laneMaxBin.get(key) ?? 0) * perPaper;
+  }
+
+  // 3) 각 논문 y = 자기 레인 대역 내에서, 자기 bin의 두께(count*perPaper)를 대역 상단부터 채우되
+  //    bin 내 결정적 순번(id 정렬)으로 배분 → 편수 많은 bin은 넓은 y 범위, 적은 bin은 좁은 y 범위.
+  for (const lane of lanes) {
+    const key = laneKey(lane);
+    const top = laneTop.get(key)!;
+    // bin별로 논문을 모아 결정적 순번 부여(id 정렬).
+    const byBin = new Map<number, string[]>();
+    for (const id of lane.ids) {
+      const b = binOf(nodeById.get(id)?.t ?? null);
+      const arr = byBin.get(b);
+      if (arr) arr.push(id);
+      else byBin.set(b, [id]);
+    }
+    for (const ids of byBin.values()) {
+      ids.sort();
+      const count = ids.length;
+      const thickness = count * perPaper; // 이 bin에서 이 레인이 차지하는 세로 두께(편수 비례)
+      ids.forEach((id, i) => {
+        const t = nodeById.get(id)?.t ?? null;
+        // 대역 상단 top부터 thickness 안에서 (i+0.5)/count 위치 → 편수 많은 bin=넓은 y 범위.
+        const yInLane = top + ((i + 0.5) / count) * thickness;
+        // 소분산: 자기 슬롯(perPaper) 내 ±40%만(슬롯 침범·순서 뒤집힘 방지 — 결정성 유지).
+        const jitter = (hash01(id) - 0.5) * perPaper * 0.8;
+        out.set(id, { x: xOf(t), y: yInLane + jitter });
+      });
     }
   }
   return out;

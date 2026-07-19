@@ -2600,19 +2600,32 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           // 점화 해제 UX(2026-07-15): 점화 중이면 배경 클릭 = 해제(카드 닫힘). 이때 Area 격리 판정은 스킵
           //   — "한 번의 배경 클릭 = 한 가지 해제"로 점화 해제와 섹터 격리 토글이 겹치지 않게.
           if (selected) { setSelected(null); return; }
-          // venue 모드: 레인 y 밴드 판정 → 출처 인사이트 카드 토글(§Task 7).
+          // venue 모드: 클릭 y에 가장 가까운 named 레인 판정 → 출처 인사이트 카드 토글(§Task 7).
+          //   스트림그래프(§레인 두께 B형)는 고정 밴드가 아니라 시간별 두께가 변하므로 밴드 산식 대신
+          //   venuePos(실제 배치 좌표)로 판정 — 각 named 레인 논문들의 실제 y 범위/중심으로 최근접.
           if (mode === "venue") {
             const gp = fgRef.current?.screen2GraphCoords?.(ev.offsetX, ev.offsetY);
             if (!gp) { setVenueCardSlug(null); return; }
-            // venueLayout height=1000 기준 레인 y 밴드 재계산(venueLayout과 동일 비례).
-            const total = venueLanes.reduce((s, l) => s + l.count, 0) || 1;
-            let yc = 0; let hitSlug: string | null = null;
+            let hitSlug: string | null = null;
+            let bestDist = Infinity;
             for (const lane of venueLanes) {
-              const h = (lane.count / total) * 1000;
-              if (gp.y >= yc && gp.y < yc + h) { if (lane.kind === "named") hitSlug = lane.slug; break; }
-              yc += h;
+              if (lane.kind !== "named") continue; // 카드는 named 레인만(minor/unpublished는 카드 없음)
+              // 이 레인 논문들의 실제 y 범위(스트림 대역) — 클릭이 범위 안이면 거리 0, 밖이면 경계까지 거리.
+              let yMin = Infinity, yMax = -Infinity;
+              for (const id of lane.ids) {
+                const p = venuePos.get(id);
+                if (!p) continue;
+                if (p.y < yMin) yMin = p.y;
+                if (p.y > yMax) yMax = p.y;
+              }
+              if (yMin === Infinity) continue; // 좌표 없는 레인 스킵
+              const dist = gp.y < yMin ? yMin - gp.y : gp.y > yMax ? gp.y - yMax : 0;
+              if (dist < bestDist) { bestDist = dist; hitSlug = lane.slug; }
             }
-            setVenueCardSlug(hitSlug); // named 레인 히트 → slug, minor/unpublished → null(카드 없음)
+            // 어느 named 레인에도 근접하지 않으면(대역에서 멀면) 카드 없음 — 엉뚱한 레인 오판 방지.
+            //   허용 근접 = 배치 높이(1000)의 8%(≈ 레인 간격 수준). 초과 시 판정 취소.
+            if (bestDist > 1000 * 0.08) hitSlug = null;
+            setVenueCardSlug(hitSlug);
             if (hitSlug) setSelected(null); // 레인 카드 열면 노드 카드 닫기(상호 배타, 07-19 — 위 guard로 이미 null이나 명시적 보장)
             return;
           }
