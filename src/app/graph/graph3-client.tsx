@@ -818,6 +818,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     return [...pair.entries()].map(([k, n]) => { const sep = k.indexOf("|"); return { a: k.slice(0, sep), b: k.slice(sep + 1), n }; }).sort((p, q) => q.n - p.n);
   }, [graph, venueLanes]);
   const [venueFlowAll, setVenueFlowAll] = useState(false); // 전체 흐름 토글(기본 상위만)
+  // venue 모드 동적 효과 4종 개별 토글(§venue-fx, 07-19): drift·particles·pulse·sweep. reducedMotion이면 전부 스킵.
+  const [venueFx, setVenueFx] = useState({ drift: true, particles: true, pulse: true, sweep: true });
   const [venueCardSlug, setVenueCardSlug] = useState<string | null>(null); // 출처 클릭 인사이트 카드(§Task 7)
   venueCardSlugRef.current = venueCardSlug; // Esc 클로저([] deps) 최신 값 동기화(selectedRef 동형 패턴)
   // 출처 카드 집계(§Task 7): venueCardSlug 변경 시 buildVenueCard 재계산. graph.nodes/links에서 직접 추출.
@@ -978,6 +980,137 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       ctx.moveTo(ca.x, ca.y);
       ctx.quadraticCurveTo(cx2, cy2, cb.x, cb.y);
       ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  };
+
+  // ── venue 모드 동적 효과 4종(§venue-fx, 07-19) ──
+  // 1) drawVenuePulse: 레인 배경 맥동. drawVenueChrome이 그리는 레인 라벨·배경 알파를 ±3% 진동.
+  //    pulse 토글·!reducedMotion일 때만 호출. onRenderFramePre에서 drawVenueChrome 직후.
+  const drawVenuePulse = (ctx: CanvasRenderingContext2D, gs: number, now: number) => {
+    const { timeMin, timeMax } = venueTimeRange;
+    const span = Math.max(1e-9, timeMax - timeMin);
+    const W = 1600;
+    const xOf = (t: number) => (((t - timeMin) / span) * 0.92 + 0.04) * W;
+    const xLeft = xOf(timeMin) - 80 / gs; // 레인 라벨 좌측 여백까지 포함
+    const xRight = xOf(timeMax) + 20 / gs;
+    ctx.save();
+    for (const lane of venueLanes) {
+      const pts: { x: number; y: number }[] = [];
+      for (const id of lane.ids) {
+        const p = venuePos.get(id);
+        if (p) pts.push(p);
+      }
+      if (pts.length === 0) continue;
+      const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+      // 레인 높이 추정: 점들의 y 분산 반영(최소 20)
+      const ys = pts.map((p) => p.y);
+      const yMin = Math.min(...ys), yMax = Math.max(...ys);
+      const bandH = Math.max(20, (yMax - yMin) + 30);
+      // 맥동 알파: 레인 하중(count)이 클수록 기저 밝기 높게. 미세 진폭 ±0.03.
+      const base = lane.kind === "named" ? 0.04 + Math.min(0.04, lane.count / 200) : 0.02;
+      const pulse = base * (1 + Math.sin(now / 1500 + lane.ids.length) * 0.03 / base);
+      ctx.globalAlpha = Math.max(0, Math.min(0.12, pulse));
+      ctx.fillStyle = lane.kind === "named" ? "rgba(200,210,235,1)" : "rgba(140,152,190,1)";
+      ctx.fillRect(xLeft, cy - bandH / 2, xRight - xLeft, bandH);
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  };
+
+  // 2) drawVenueParticles: drawVenueFlows의 흐름 곡선 위에 진행 입자. 굵은 흐름일수록 입자 多(상한 3).
+  //    particles 토글·!reducedMotion·venue 모드일 때만 호출.
+  const drawVenueParticles = (ctx: CanvasRenderingContext2D, gs: number, now: number) => {
+    const laneCenters = new Map<string, { x: number; y: number }>();
+    for (const lane of venueLanes) {
+      const key = lane.kind === "named" ? `named:${lane.slug}` : lane.kind;
+      const pts: { x: number; y: number }[] = [];
+      for (const id of lane.ids) {
+        const p = venuePos.get(id);
+        if (p) pts.push(p);
+      }
+      if (pts.length === 0) continue;
+      laneCenters.set(key, {
+        x: pts.reduce((s, p) => s + p.x, 0) / pts.length,
+        y: pts.reduce((s, p) => s + p.y, 0) / pts.length,
+      });
+    }
+    const limit = venueFlowAll ? venueFlows.length : 8;
+    const flows = venueFlows.slice(0, limit);
+    if (flows.length === 0) return;
+    const maxN = flows[0]?.n ?? 1;
+    ctx.save();
+    for (const f of flows) {
+      const ca = laneCenters.get(f.a);
+      const cb = laneCenters.get(f.b);
+      if (!ca || !cb) continue;
+      const mx = (ca.x + cb.x) / 2;
+      const my = (ca.y + cb.y) / 2;
+      const dx = cb.x - ca.x, dy = cb.y - ca.y;
+      const len = Math.sqrt(dx * dx + dy * dy) || 1;
+      const cpx = mx - (dy / len) * len * 0.25;
+      const cpy = my + (dx / len) * len * 0.25;
+      // 입자 수: 흐름 n에 비례(최대 3)
+      const count = Math.min(3, Math.max(1, Math.round(f.n / maxN * 3)));
+      // seed: 흐름 키 해시(결정적 위상 오프셋)
+      let seed = 0;
+      const fkey = f.a + "|" + f.b;
+      for (let i = 0; i < fkey.length; i++) seed = (seed * 31 + fkey.charCodeAt(i)) | 0;
+      const seedFrac = ((seed >>> 0) % 1000) / 1000;
+      for (let k = 0; k < count; k++) {
+        const phaseSeed = (seedFrac + k / count) % 1;
+        const p = (now / 2000 + phaseSeed) % 1; // 0→1 진행
+        // 2차 베지어 위치 샘플링
+        const m = 1 - p;
+        const px2 = m * m * ca.x + 2 * m * p * cpx + p * p * cb.x;
+        const py2 = m * m * ca.y + 2 * m * p * cpy + p * p * cb.y;
+        const alpha = 0.5 + 0.4 * (f.n / maxN);
+        ctx.globalAlpha = alpha * (1 - Math.abs(p - 0.5) * 1.6); // 끝점 near 페이드
+        ctx.fillStyle = "rgba(255,209,102,1)";
+        ctx.beginPath();
+        ctx.arc(px2, py2, 2.5 / gs, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  };
+
+  // 3) drawVenueSweep: 세로 광선이 시간축을 왼→오 쓸며 지나감. 8초 주기. 근처 노드 글로우 증폭.
+  //    sweep 토글·!reducedMotion·venue 모드일 때만 호출.
+  const drawVenueSweep = (ctx: CanvasRenderingContext2D, gs: number, now: number) => {
+    const { timeMin, timeMax } = venueTimeRange;
+    const span = Math.max(1e-9, timeMax - timeMin);
+    const W = 1600, H = 1000;
+    const xOf = (t: number) => (((t - timeMin) / span) * 0.92 + 0.04) * W;
+    const xLeft = xOf(timeMin);
+    const xRight = xOf(timeMax);
+    const xRange = xRight - xLeft;
+    if (xRange <= 0) return;
+    // 광선 x: timeMin~timeMax를 8초 주기로 선형 스윕
+    const sweepFrac = (now / 8000) % 1;
+    const sweepX = xLeft + sweepFrac * xRange;
+    // 세로 광선 그라데이션
+    ctx.save();
+    const grad = ctx.createLinearGradient(sweepX - 12 / gs, 0, sweepX + 12 / gs, 0);
+    grad.addColorStop(0, "rgba(255,240,200,0)");
+    grad.addColorStop(0.5, "rgba(255,240,200,0.07)");
+    grad.addColorStop(1, "rgba(255,240,200,0)");
+    ctx.fillStyle = grad;
+    ctx.globalAlpha = 1;
+    ctx.fillRect(sweepX - 12 / gs, -20, 24 / gs, H + 40);
+    // 근처 노드 글로우: sweepX ±20 범위 내 venuePos 논문에 흰 후광
+    const glowRange = 20;
+    for (const [, pos] of venuePos) {
+      const dist = Math.abs(pos.x - sweepX);
+      if (dist > glowRange) continue;
+      const intensity = 1 - dist / glowRange;
+      ctx.globalAlpha = intensity * 0.35;
+      ctx.fillStyle = "rgba(255,245,220,1)";
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, 6 / gs, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.globalAlpha = 1;
     ctx.restore();
@@ -1207,6 +1340,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       const wantMoving = !pointerInsideRef.current && now - lastPointerMsRef.current >= SCENE_IDLE_MS;
       const rotating = Math.abs(sceneVelRef.current) > 1e-9 || wantMoving;
       // (c) 미세 진동: reducedMotion 아니면 상시(비점화 노드가 떨림). 여기까지 오면 !reducedMotion이 보장됨.
+      //     venue 동적 효과(§venue-fx, 07-19)도 이 틱에 의존 — venue 모드에서도 항상 상시 리페인트 보장.
       const jittering = true;
       const paint = rotating || igniting || jittering || transitioning;
       if (paint) setRepaintTick((v) => (v + 1) & 0xffff);
@@ -1716,6 +1850,29 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             </button>
           </div>
         )}
+        {/* venue 전용: 동적 효과 4종 개별 토글(§venue-fx, 07-19) — reducedMotion이면 항상 스킵이므로 표시만 */}
+        {mode === "venue" && !reducedMotion && (
+          <div style={{ display: "flex", gap: 4, marginTop: 4, flexWrap: "wrap" }}>
+            {(["drift", "particles", "pulse", "sweep"] as const).map((k) => {
+              const labels = { drift: "표류", particles: "입자", pulse: "맥동", sweep: "스윕" } as const;
+              const on = venueFx[k];
+              return (
+                <button
+                  key={k}
+                  onClick={() => setVenueFx((f) => ({ ...f, [k]: !f[k] }))}
+                  style={{
+                    ...btn,
+                    background: on ? "#1a1e3a" : btn.background,
+                    border: `1px solid ${on ? "rgba(180,190,230,0.6)" : "var(--border)"}`,
+                    color: on ? "rgba(200,210,240,1)" : btn.color,
+                  }}
+                >
+                  {labels[k]}{on ? "·켜짐" : ""}
+                </button>
+              );
+            })}
+          </div>
+        )}
         {growth && (
           <div style={{ marginTop: 6, color: "var(--text)", fontSize: 12 }}>지난 방문 이후 +논문 {growth.papers}</div>
         )}
@@ -1993,8 +2150,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           }
           // ── 출처(venue) 모드 크롬(§venueLayout, 07-19): 시간축 눈금(하단)·좌측 고정 라벨+리더 라인. ──
           if (mode === "venue") {
+            const fxNow = performance.now();
             drawVenueChrome(ctx, globalScale);
             drawVenueFlows(ctx, globalScale); // 지식 흐름 곡선(§지식 흐름, 07-19)
+            // venue 동적 효과(§venue-fx, 07-19): reducedMotion이면 전부 스킵.
+            if (!reducedMotion) {
+              if (venueFx.pulse) drawVenuePulse(ctx, globalScale, fxNow);
+              if (venueFx.particles) drawVenueParticles(ctx, globalScale, fxNow);
+              if (venueFx.sweep) drawVenueSweep(ctx, globalScale, fxNow);
+            }
           }
           // ⑥ 혜성 채널(§1.7 Task 8): trendingScore 상위 20% 노드에 접선 방향 꼬리 그라데이션. 노드 뒤(여기=pre-frame).
           // 혜성·시대 띠는 계보 모드 전용(트렌딩·점화 서사는 시간 축 위에서만 의미) — 비계보 모드 스킵.
@@ -2195,7 +2359,23 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           if (n.kind === "concept") return;
           if (absorbedHiddenRef.current.has(n.id)) return; // 흡수(코어 안) 노드는 비표시(§1.7)
           if (replaying && replayHiddenRef.current.has(n.id)) return; // 리플레이: 아직 입장 안 한 노드 비표시(§1.9)
-          const x = n.x ?? 0, y = n.y ?? 0;
+          const nx = n.x ?? 0, ny = n.y ?? 0;
+          // venue drift(§venue-fx, 07-19): venue 모드 + drift 켜짐 + !reducedMotion이면 draw 좌표에 미세 표류 오프셋.
+          //   히트테스트 좌표(n.x/n.y)는 불변 — ctx 위치만 흔든다(sin 위상 2~4px 상당).
+          let driftX = 0, driftY = 0;
+          if (mode === "venue" && venueFx.drift && !reducedMotion) {
+            const driftNow = performance.now();
+            // id 해시 → 결정적 위상(같은 논문은 항상 같은 리듬)
+            let dh = 0;
+            for (let ci = 0; ci < n.id.length; ci++) dh = (dh * 31 + n.id.charCodeAt(ci)) | 0;
+            const phaseX = ((dh & 0xff) / 255) * Math.PI * 2;
+            const phaseY = (((dh >> 8) & 0xff) / 255) * Math.PI * 2;
+            const periodX = 3000 + ((dh & 0xf) / 15) * 2000; // 3~5s
+            const periodY = 3500 + (((dh >> 4) & 0xf) / 15) * 2000; // 3.5~5.5s
+            driftX = Math.sin(driftNow / periodX + phaseX) * 3;  // ±3px
+            driftY = Math.sin(driftNow / periodY + phaseY) * 2.5; // ±2.5px
+          }
+          const x = nx + driftX, y = ny + driftY;
           // 스텁(§1.7 Task 8 Step 3): 윤곽원(1.5px·채움 없음)·muted 라벨. 배치는 Task 5의 스텁 배치(layout.pos) 유지.
           if (n.kind === "stub") {
             const sr = 5; // 스텁 표시 반경(고정 — 인용수 없음)
