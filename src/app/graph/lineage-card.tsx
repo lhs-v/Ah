@@ -68,10 +68,9 @@ function shortYear(date: string | null): string {
 
 /** 신호 판정(대사층 신호와 1:1 — tier.ts decideTier 술어 그대로). 강멘션 = method/experiment 섹션 또는 mentionCount≥3.
  *  라벨 = 공식 용어(07-17d): S2 "Highly Influential"·intent 분류명 "Methods"·서지 관용 "Mentions N(·Methods§/·Exp§)". */
-function signalsOf(it: Item, dir: "cites" | "citedBy") {
+function signalsOf(it: Item) {
   const strongMention = it.sections.some((s) => s === "method" || s === "experiment") || it.mentionCount >= 3;
   const sec = it.sections.includes("method") ? " ·Methods§" : it.sections.includes("experiment") ? " ·Exp§" : "";
-  const cites = dir === "cites";
   return (
     <>
       <SigChip on={it.influential}>Highly Influential</SigChip>
@@ -272,14 +271,14 @@ export function LineageCard({
               <div>
                 {shownRelations.map(({ it, dir }) => (
                   <CardRow
-                    key={it.id}
+                    key={`${dir}:${it.id}`}
                     dir={`${dir === "cites" ? "→" : "←"} ${shortYear(it.publicationDate)}`}
                     dirColor={dir === "cites" ? GOLD : TEAL}
                     title={it.title}
                     insight={it.insight}
                     onClick={onSelectItem ? () => onSelectItem(it.id) : undefined}
                     onHover={onHoverItem ? (on) => onHoverItem(on ? it.id : null) : undefined}
-                    signals={signalsOf(it, dir)}
+                    signals={signalsOf(it)}
                   />
                 ))}
                 {moreCount > 0 && (
@@ -307,7 +306,7 @@ export function LineageCard({
                   <ul style={{ padding: 0, margin: "4px 0 0", opacity: 0.75 }}>
                     {nominal.map(({ it, dir }) => (
                       <li
-                        key={it.id}
+                        key={`${dir}:${it.id}`}
                         style={{ listStyle: "none", padding: "4px 0", borderTop: "1px solid rgba(30,37,64,0.45)", fontSize: 11, cursor: onSelectItem ? "pointer" : undefined }}
                         onClick={onSelectItem ? () => onSelectItem(it.id) : undefined}
                         onMouseEnter={onHoverItem ? () => onHoverItem(it.id) : undefined}
