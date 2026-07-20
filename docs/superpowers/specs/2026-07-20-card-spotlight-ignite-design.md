@@ -116,12 +116,18 @@ const igniteById = useCallback((id: string) => {
   if (!n) return;
   setSelected(n);
   setVenueSelKey(null);   // onNodeClick(2613)·2661과 동일한 상호배타 불변식
-  centerOnNode(n);
-}, [graph, centerOnNode]);
+  if (mode !== "venue") centerOnNode(n); // venue는 카메라 고정(산재 조망 — 631행 "centerAt 없음")
+}, [graph, mode, centerOnNode]);
 ```
 
 노드 클릭(setSelected+setVenueSelKey)과 카드 클릭이 같은 시멘틱을 공유. 스텁은 graph.nodes에서
 정상 조회되지만 카드 항목은 실물 논문 id만 담으므로 실무상 문제 없음(방어적으로 조회 실패 시 no-op).
+
+**venue 모드 카메라 예외(사용자 확정 07-20):** venue 모드에서도 별을 클릭하면 계보 카드가 뜨고
+그 카드 행 클릭이 igniteById를 탄다. 그러나 venue는 "공간 군집이 아닌 산재 속성 — 섹터·centerAt
+없음"(graph3-client.tsx:631)인 스트림 전체 조망 모드다. 카드 클릭이 카메라를 특정 별로 확대 이동하면
+조망이 깨지므로, **venue에서는 점화 전환(setSelected)만 하고 centerOnNode는 건너뛴다.** 클릭 자체는
+venue에서도 유효(카드 내용이 그 논문으로 전환) — 카메라만 고정.
 
 ### 4. 호버 게이트 개방 + 클릭 배선 (graph3-client.tsx:2809)
 
