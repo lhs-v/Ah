@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import type { Graph2, G2Node } from "@/graph/query2";
@@ -1351,6 +1351,24 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     return () => window.clearTimeout(id);
   }, [reducedMotion, selected, replaying]);
 
+  // 카메라 이동의 단일 출처(§단일 출처): 노드 좌표가 잡히는 순간 centerAt+zoom.
+  // 시뮬 수렴 전엔 node.x/y가 미확정이라 200ms×10 폴링(focus 딥링크의 기존 관례).
+  // 반환값은 정리 함수(호출측이 unmount 시 clearInterval 가능) — useEffect에서 그대로 return.
+  const centerOnNode = useCallback((node: { id: string; x?: number; y?: number }) => {
+    let attempts = 0;
+    const poll = setInterval(() => {
+      attempts++;
+      if (node.x != null && node.y != null) {
+        clearInterval(poll);
+        fgRef.current?.centerAt(node.x, node.y, 800);
+        fgRef.current?.zoom(1.5, 800);
+      } else if (attempts >= 10) {
+        clearInterval(poll); // 2s 초과 — 조용히 포기(centerAt 없이)
+      }
+    }, 200);
+    return () => clearInterval(poll);
+  }, []);
+
   // §3.4 외부 진입 점화: /graph?focus=<id>로 진입 시 해당 노드를 선택(setSelected)하고 화면 중앙에 위치시킨다.
   // 타이밍 전략: 시뮬레이션 수렴 전엔 노드 x/y가 미확정이므로 즉시 centerAt이 불가하다.
   // → fgReady 후 최대 2초 폴링(200ms 간격 × 10회): 노드 좌표가 잡히는 순간 점화 후 루프 종료.
@@ -1368,21 +1386,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       fallInRef.current.set(node.id, performance.now());
     }
     setSelected(node); // 계보 카드 즉시 표시(좌표 대기 없이)
-    // 좌표 대기 폴: 시뮬 수렴 후 node.x/y가 채워지면 centerAt 실행
-    let attempts = 0;
-    const maxAttempts = 10; // 200ms × 10 = 최대 2s
-    const poll = setInterval(() => {
-      attempts++;
-      if (node.x != null && node.y != null) {
-        clearInterval(poll);
-        fgRef.current?.centerAt(node.x, node.y, 800);
-        fgRef.current?.zoom(1.5, 800);
-      } else if (attempts >= maxAttempts) {
-        clearInterval(poll); // 2s 초과 — 조용히 포기(centerAt 없이 카드만 표시된 상태)
-      }
-    }, 200);
-    return () => clearInterval(poll);
-  }, [fgReady, initialFocusId, graph]);
+    return centerOnNode(node); // 좌표 대기 후 centerAt+zoom(단일 출처) — 정리 함수 그대로 반환
+  }, [fgReady, initialFocusId, graph, centerOnNode]);
 
   // §Task 10 ?task= 딥링크: /graph?task=<slug>로 진입 시 해당 Task 소섹터로 centerAt + 그 태스크의 내 Area 격리 on.
   //   조합 순서 mode→task→focus: task 격리는 geneology 전제(§1.5)라, task 진입은 geneology로 되돌린다(mode 시딩 위에 얹음).
