@@ -34,11 +34,9 @@ export type CardExtra = {
   hfDatasetId: string | null;
   hfDatasetCount: number;
   degree: number;               // 서재 내 직계 인용 연결 수
-  reception: number;            // 피인용 문맥 표본 수(S2 수집분, ≤30)
   citationCount: number | null; // S2 피인용수(미수확 null)
   influentialCitationCount: number | null; // S2 영향력 인용수(미수확 null)
   taskLabel: string | null;     // primaryTaskSlug 프리티(헤더 부제) — 없으면 생략
-  areaName: string | null;      // 내 Area 표시명(색 스트립 레이블)
   year: string | null;          // 발표연도(node.t·지도 반지름 원천) — 메타 줄, 계보 fetch 대기 없이 즉시
   authorsLabel: string | null;  // "제1저자 외 N명"(authors-format)
   org: string | null;           // 대표 기관(orgs[0])

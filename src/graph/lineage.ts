@@ -58,9 +58,9 @@ export type Lineage = {
   crossCount: number;
 };
 
-export async function loadLineage(db: Db, paperId: string): Promise<Lineage> {
+export async function loadLineage(db: Db, paperId: string): Promise<Lineage | null> {
   const [self] = await db.select().from(papers).where(eq(papers.id, paperId));
-  if (!self) return { ancestors: [], descendants: [], wikiSlug: null, selfDate: null, crossCount: 0 };
+  if (!self) return null; // 미존재 논문 — route가 404로(다른 papers API와 일관, 07-20)
 
   // 07-18 단일 원천화: 직계 이웃은 1급 진실 citations 직접(edges citation 캐시 폐지).
   // directCitationNeighbors 계약(EdgeLike·t 비교 방향 판정)은 유지 — citations엔 동월 쌍이
