@@ -909,7 +909,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     // D — mapStatus 필터: venueLanes·venuePos와 동일 기준(active만). 셸브 논문이 카드에 섞이는 문제 방지.
     const nodes = graph.nodes
       .filter((n) => n.kind === "paper" && n.mapStatus === "active")
-      .map((n) => ({ id: n.id, title: n.title ?? "(제목 없음)", venueSlug: n.venueSlug, venueShort: n.venueShort, t: n.t, citationCount: n.citationCount }));
+      .map((n) => ({ id: n.id, title: n.title ?? "(제목 없음)", venueSlug: n.venueSlug, venueShort: n.venueShort, t: n.t, citationCount: n.citationCount, myAreaName: n.myAreaName, myAreaHue: n.myAreaHue }));
     const links = graph.links.map((l) => ({
       source: typeof l.source === "string" ? l.source : (l.source as any).id,
       target: typeof l.target === "string" ? l.target : (l.target as any).id,
