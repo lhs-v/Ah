@@ -22,6 +22,7 @@ import { buildVenueCard } from "@/insights/venue-card";
 import { loadProgress } from "@/viewer/reading-store";
 import { authorLabel } from "@/graph/authors-format";
 import { LineageCard } from "./lineage-card";
+import { VenueDetailCard, VenueSimpleCard } from "./venue-card";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -2863,169 +2864,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           } catch { setCollectState("idle"); }
         } : undefined}
       />
-      {/* 출처 인사이트 카드(§Task 7): venue 모드에서 레인 클릭 → 출처 집계 패널. selected 카드와 별개. */}
+      {/* 출처 인사이트 카드(§Task 6 재작성): venue 모드에서 레인 클릭 → 출처 집계 셸(venue-card.tsx). */}
       {mode === "venue" && venueCard && (
-        <div
-          style={{
-            position: "absolute", zIndex: 5, right: 16, top: 80,
-            background: "rgba(12,16,32,0.97)", color: "var(--text)",
-            border: "1px solid var(--border)", borderRadius: 10,
-            padding: "14px 16px", minWidth: 240, maxWidth: 300,
-            fontSize: 13, lineHeight: 1.6,
-            boxShadow: "0 4px 24px rgba(0,0,0,0.5)",
-          }}
-        >
-          {/* 헤더: 출처 short 명 + 닫기 */}
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-            <strong style={{ color: "var(--accent-gold)", fontSize: 14 }}>
-              {venueCard.slug}
-            </strong>
-            <button
-              onClick={() => setVenueSelKey(null)}
-              style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: 16, lineHeight: 1, padding: "0 2px" }}
-              title="닫기"
-            >×</button>
-          </div>
-          {/* 편수·연도 범위 */}
-          <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 4 }}>
-            {venueCard.count}편
-            {venueCard.yearMin != null && venueCard.yearMax != null
-              ? ` · ${venueCard.yearMin === venueCard.yearMax ? venueCard.yearMin : `${venueCard.yearMin}~${venueCard.yearMax}`}`
-              : ""}
-          </div>
-          {/* C — 하중 공급 비율(편수와 다른 신호 — 피인용 집중도) */}
-          <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 8 }}>
-            내 지도 하중 공급 <span style={{ color: "var(--text)" }}>{venueCard.loadShare.toFixed(1)}%</span>
-            <span style={{ fontSize: 10, marginLeft: 4, opacity: 0.65 }}>(편수와 별개 지표)</span>
-          </div>
-          {/* 최초 논문 */}
-          {venueCard.yearMin != null && (
-            <div style={{ marginBottom: 4, fontSize: 12 }}>
-              <span style={{ color: "var(--muted)" }}>최초: </span>
-              <a href={`/papers/${venueCard.earliest.id}`} style={{ color: "var(--accent)", textDecoration: "none" }}>
-                {venueCard.earliest.title}
-              </a>
-            </div>
-          )}
-          {/* 최신 논문 */}
-          {venueCard.yearMax != null && venueCard.latest.id !== venueCard.earliest.id && (
-            <div style={{ marginBottom: 8, fontSize: 12 }}>
-              <span style={{ color: "var(--muted)" }}>최신: </span>
-              <a href={`/papers/${venueCard.latest.id}`} style={{ color: "var(--accent)", textDecoration: "none" }}>
-                {venueCard.latest.title}
-              </a>
-            </div>
-          )}
-          {/* 대표작 */}
-          {venueCard.topPapers.length > 0 && (
-            <div style={{ marginBottom: 8 }}>
-              <div style={{ color: "var(--muted)", fontSize: 11, marginBottom: 3 }}>대표작</div>
-              {venueCard.topPapers.map((p) => (
-                <div key={p.id} style={{ fontSize: 12, marginBottom: 2 }}>
-                  <a href={`/papers/${p.id}`} style={{ color: "var(--text)", textDecoration: "none" }}>
-                    {p.title}
-                  </a>
-                  {p.citationCount != null && (
-                    <span style={{ color: "var(--muted)", marginLeft: 4 }}>({p.citationCount}인용)</span>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-          {/* 오가는 출처: inflow/outflow */}
-          {(venueCard.inflow.length > 0 || venueCard.outflow.length > 0) && (
-            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 8, marginTop: 4, fontSize: 12 }}>
-              {venueCard.inflow.length > 0 && (
-                <div style={{ marginBottom: 4 }}>
-                  <span style={{ color: "var(--muted)" }}>← 받음: </span>
-                  {venueCard.inflow.map((f, i) => (
-                    <span key={i}>
-                      {i > 0 && ", "}
-                      <span style={{ color: "var(--accent)" }}>{f.short ?? f.slug ?? "미게재"}</span>
-                      <span style={{ color: "var(--muted)" }}> {f.n}</span>
-                    </span>
-                  ))}
-                </div>
-              )}
-              {venueCard.outflow.length > 0 && (
-                <div>
-                  <span style={{ color: "var(--muted)" }}>→ 줌: </span>
-                  {venueCard.outflow.map((f, i) => (
-                    <span key={i}>
-                      {i > 0 && ", "}
-                      <span style={{ color: "var(--accent)" }}>{f.short ?? f.slug ?? "미게재"}</span>
-                      <span style={{ color: "var(--muted)" }}> {f.n}</span>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+        <VenueDetailCard card={venueCard} onClose={() => setVenueSelKey(null)}
+          onSelectPaper={igniteById} onHoverPaper={(id) => { cardHoverRef.current = id; }} />
       )}
-      {/* 버그2: minor·unpublished 레인 간이 카드 — buildVenueCard(slug 기반) 미적용, venueLanes 직접 집계.
-          minor="기타 N곳 개별 목록"·unpublished="미게재 arXiv 직행". named 상세 카드와 같은 패널 문법·위치. */}
+      {/* 버그2: minor·unpublished 레인 간이 카드 — 동일 셸(대표작 클릭=점화). */}
       {mode === "venue" && venueSimpleCard && (
-        <div
-          style={{
-            position: "absolute", zIndex: 5, right: 16, top: 80,
-            background: "rgba(12,16,32,0.97)", color: "var(--text)",
-            border: "1px solid var(--border)", borderRadius: 10,
-            padding: "14px 16px", minWidth: 240, maxWidth: 300,
-            fontSize: 13, lineHeight: 1.6,
-            boxShadow: "0 4px 24px rgba(0,0,0,0.5)",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-            <strong style={{ color: "var(--accent-gold)", fontSize: 14 }}>{venueSimpleCard.title}</strong>
-            <button
-              onClick={() => setVenueSelKey(null)}
-              style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: 16, lineHeight: 1, padding: "0 2px" }}
-              title="닫기"
-            >×</button>
-          </div>
-          <div style={{ color: "var(--muted)", fontSize: 12, marginBottom: 8 }}>
-            {venueSimpleCard.count}편
-            {venueSimpleCard.yearMin != null && venueSimpleCard.yearMax != null
-              ? ` · ${venueSimpleCard.yearMin === venueSimpleCard.yearMax ? venueSimpleCard.yearMin : `${venueSimpleCard.yearMin}~${venueSimpleCard.yearMax}`}`
-              : ""}
-          </div>
-          {/* 성격 안내: minor=개별 산재·unpublished=arXiv 직행 */}
-          <div style={{ color: "var(--muted)", fontSize: 11, marginBottom: 8, lineHeight: 1.5 }}>
-            {venueSimpleCard.kind === "minor"
-              ? "1~2편씩 산재한 개별 출처를 한 레인으로 묶었습니다."
-              : "정식 게재 없이 arXiv로 직행한 논문입니다."}
-          </div>
-          {/* minor: 개별 출처 목록 */}
-          {venueSimpleCard.kind === "minor" && venueSimpleCard.members.length > 0 && (
-            <div style={{ marginBottom: 8 }}>
-              <div style={{ color: "var(--muted)", fontSize: 11, marginBottom: 3 }}>개별 출처</div>
-              <div style={{ fontSize: 12 }}>
-                {venueSimpleCard.members.map((m, i) => (
-                  <span key={m.slug}>
-                    {i > 0 && ", "}
-                    <span style={{ color: "var(--text)" }}>{m.short}</span>
-                    <span style={{ color: "var(--muted)" }}> {m.count}</span>
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-          {/* 대표작(피인용 상위) */}
-          {venueSimpleCard.topPapers.length > 0 && (
-            <div>
-              <div style={{ color: "var(--muted)", fontSize: 11, marginBottom: 3 }}>대표작</div>
-              {venueSimpleCard.topPapers.map((p) => (
-                <div key={p.id} style={{ fontSize: 12, marginBottom: 2 }}>
-                  <a href={`/papers/${p.id}`} style={{ color: "var(--text)", textDecoration: "none" }}>{p.title}</a>
-                  {p.citationCount != null && (
-                    <span style={{ color: "var(--muted)", marginLeft: 4 }}>({p.citationCount}인용)</span>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        <VenueSimpleCard card={venueSimpleCard} onClose={() => setVenueSelKey(null)}
+          onSelectPaper={igniteById} onHoverPaper={(id) => { cardHoverRef.current = id; }} />
       )}
     </div>
   );
