@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import type { Graph2, G2Node } from "@/graph/query2";
 import {
   convexHull,
-  lineageChain, fireLinkKind,
+  lineageChain, fireLinkKind, fireEdges,
   tickLevels, type Pt,
 } from "@/graph/view3";
 import {
@@ -1267,7 +1267,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     // 점화 사슬은 하중(load) 인용만 탄다 — 명목(nominal)은 계승 인용의 연쇄라 사슬을 태우면
     // 실질 영향 관계가 아닌 먼 노드까지 과점화된다. 명목은 계보 카드의 "명목" 뱃지로만 노출
     // (사용자 결정 2026-07-14, §3.3 개정 — 구 명목 직계 헤어라인도 함께 폐지).
-    const loadLinks = graph.links.filter((l) => l.type === "cites" && l.tier === "load");
+    const loadLinks = fireEdges(graph.links);
     // 세대별 배열을 flat하지 않고 깊이 맵으로 — 깊이 1 고정(07-16)이지만 소비자(fireLinkKind 세대 경계 판정)가 깊이 맵 문법이라 유지.
     // level i(0-base)의 id → 깊이 i+1. anc/desc Set은 맵 키에서 파생해 기존 소비자(all·eraOf·fireLinkKind) 시멘틱 불변.
     const toDepth = (levels: string[][]) => {
@@ -1351,6 +1351,35 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     return () => window.clearTimeout(id);
   }, [reducedMotion, selected, replaying]);
 
+  // 카메라 이동의 단일 출처(§단일 출처): 노드 좌표가 잡히는 순간 centerAt+zoom.
+  // 시뮬 수렴 전엔 node.x/y가 미확정이라 200ms×10 폴링(focus 딥링크의 기존 관례).
+  // 반환값은 정리 함수(호출측이 unmount 시 clearInterval 가능) — useEffect에서 그대로 return.
+  const centerOnNode = useCallback((node: { id: string; x?: number; y?: number }) => {
+    let attempts = 0;
+    const poll = setInterval(() => {
+      attempts++;
+      if (node.x != null && node.y != null) {
+        clearInterval(poll);
+        fgRef.current?.centerAt(node.x, node.y, 800);
+        fgRef.current?.zoom(1.5, 800);
+      } else if (attempts >= 10) {
+        clearInterval(poll); // 2s 초과 — 조용히 포기(centerAt 없이)
+      }
+    }, 200);
+    return () => clearInterval(poll);
+  }, []);
+
+  // 점화의 단일 진입점(§단일 출처): id로 노드를 찾아 노드 클릭과 동일 시멘틱으로 점화 + 카메라 이동.
+  // 카드 행 클릭이 이걸 호출한다. 노드 미발견(예: 카드에만 있고 지도엔 없는 경우)이면 무동작.
+  //   venue 모드는 산재 조망(631행 "centerAt 없음") 원칙이라 카메라를 옮기지 않는다 — 점화 전환만(07-20 사용자).
+  const igniteById = useCallback((id: string) => {
+    const n = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((x) => x.id === id);
+    if (!n) return;
+    setSelected(n);
+    setVenueSelKey(null); // onNodeClick(2613)·venue 레인 선택(2661)과 동일한 상호배타 불변식
+    if (mode !== "venue") centerOnNode(n); // venue는 카메라 고정 — 스트림 전체 조망 유지
+  }, [graph, mode, centerOnNode]);
+
   // §3.4 외부 진입 점화: /graph?focus=<id>로 진입 시 해당 노드를 선택(setSelected)하고 화면 중앙에 위치시킨다.
   // 타이밍 전략: 시뮬레이션 수렴 전엔 노드 x/y가 미확정이므로 즉시 centerAt이 불가하다.
   // → fgReady 후 최대 2초 폴링(200ms 간격 × 10회): 노드 좌표가 잡히는 순간 점화 후 루프 종료.
@@ -1368,21 +1397,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       fallInRef.current.set(node.id, performance.now());
     }
     setSelected(node); // 계보 카드 즉시 표시(좌표 대기 없이)
-    // 좌표 대기 폴: 시뮬 수렴 후 node.x/y가 채워지면 centerAt 실행
-    let attempts = 0;
-    const maxAttempts = 10; // 200ms × 10 = 최대 2s
-    const poll = setInterval(() => {
-      attempts++;
-      if (node.x != null && node.y != null) {
-        clearInterval(poll);
-        fgRef.current?.centerAt(node.x, node.y, 800);
-        fgRef.current?.zoom(1.5, 800);
-      } else if (attempts >= maxAttempts) {
-        clearInterval(poll); // 2s 초과 — 조용히 포기(centerAt 없이 카드만 표시된 상태)
-      }
-    }, 200);
-    return () => clearInterval(poll);
-  }, [fgReady, initialFocusId, graph]);
+    return centerOnNode(node); // 좌표 대기 후 centerAt+zoom(단일 출처) — 정리 함수 그대로 반환
+  }, [fgReady, initialFocusId, graph, centerOnNode]);
 
   // §Task 10 ?task= 딥링크: /graph?task=<slug>로 진입 시 해당 Task 소섹터로 centerAt + 그 태스크의 내 Area 격리 on.
   //   조합 순서 mode→task→focus: task 격리는 geneology 전제(§1.5)라, task 진입은 geneology로 되돌린다(mode 시딩 위에 얹음).
@@ -1450,8 +1466,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       const visibleIds = new Set(nodes.map((n) => n.id));
       // 상시 잉크 = 하중 티어만 (§3.3). 명목은 지도에 안 그린다 — 계보 카드 "명목" 뱃지로만(§3.3 개정 2026-07-14).
       //   양 끝이 다 보이는 간선만 — 내린 논문에 닿는 간선은 그리지 않는다(유령 소환 제거 07-16).
-      const links = graph.links
-        .filter((l) => l.type === "cites" && l.tier === "load" && visibleIds.has(l.source) && visibleIds.has(l.target))
+      const links = fireEdges(graph.links)
+        .filter((l) => visibleIds.has(l.source) && visibleIds.has(l.target))
         .map((l) => ({ ...l }));
       return { nodes, links };
     },
@@ -2805,8 +2821,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         node={!selected ? null : { id: selected.id, title: selected.title, hue: selected.myAreaHue, isStub: selected.kind === "stub" }}
         extra={cardExtra}
         onClose={() => setSelected(null)}
-        // 카드 호버 스포트라이트(07-17): 행 호버 → 지도 강조. 계보 모드에서만(비계보는 점화 표현 없음).
-        onHoverItem={mode === "geneology" ? (id) => { cardHoverRef.current = id; } : undefined}
+        // 카드 호버 스포트라이트(07-17, 07-20 전 모드 개방): 행 호버 → 지도 그 노드 강조(확대+흰 링).
+        //   소비처(nodeCanvasObject·linkCanvasObject)는 모드-무관. 비계보 모드는 노드 강조만 —
+        //   간선 승격은 self↔spot 사이 cites/load 간선이 있을 때만 자연 발동(별도 게이팅 불요).
+        onHoverItem={(id) => { cardHoverRef.current = id; }}
+        // 카드 행 클릭(07-20): 그 논문으로 점화 전환 + 카메라 이동(단일 진입점 igniteById).
+        onSelectItem={igniteById}
         // (구 onCompare·onLineageOnly는 07-17d 기능 폐지와 함께 제거.)
         // 지도에서 내리기(F-1 §6.6): active 실물 논문만. shelved 전환 → 재배분 전이 + 선택 해제(카드 닫힘).
         //   방출 연출(§6.6 ③): 노드 화면좌표에서 도크로 비행하는 점 — reduced-motion이면 생략(재배분 lerp만).

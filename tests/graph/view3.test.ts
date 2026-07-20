@@ -107,3 +107,31 @@ describe("tickLevels — 눈금 3층 (§5)", () => {
     expect(tickLevels(3.0)).toMatchObject({ five: true, yearly: true, quarterly: true });
   });
 });
+
+import { fireEdges } from "@/graph/view3";
+
+describe("fireEdges — 점화 간선 필터의 단일 출처", () => {
+  const links = [
+    { source: "A", target: "B", type: "cites", tier: "load", directed: true },
+    { source: "B", target: "C", type: "cites", tier: "nominal", directed: true }, // 명목 제외
+    { source: "C", target: "D", type: "cites", directed: true }, // tier 없음 → 제외
+    { source: "X", target: "Y", type: "semantic", directed: false }, // 비인용 제외
+    { source: "Y", target: "Z", type: "concept", directed: true }, // 비인용 제외
+  ];
+
+  it("load 인용만 통과시킨다", () => {
+    const out = fireEdges(links as any);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ source: "A", target: "B", tier: "load" });
+  });
+
+  it("명목·tier없음·semantic·concept은 모두 제외", () => {
+    const out = fireEdges(links as any);
+    const kinds = out.map((l) => `${l.type}:${(l as any).tier ?? "none"}`);
+    expect(kinds).toEqual(["cites:load"]);
+  });
+
+  it("빈 배열은 빈 배열", () => {
+    expect(fireEdges([])).toEqual([]);
+  });
+});
