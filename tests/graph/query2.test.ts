@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, edges, wikiPages, wikiLinks, paperReception, citations, paperRepos, tasks, paperTasks, myAreas, taskAreaMap } from "@/db/schema";
+import { papers, edges, wikiPages, wikiLinks, paperReception, citations, paperRepos, tasks, paperTasks, myAreas, taskAreaMap, authors, paperAuthors } from "@/db/schema";
 import { loadGraph2, CONCEPT_MIN_PAPERS } from "@/graph/query2";
 import { seedMyAreas } from "@/classify/my-areas";
 
@@ -173,6 +173,31 @@ describe("loadGraph2", () => {
     const g = await loadGraph2(db);
     const n = g.nodes.find((n) => n.id === p.id)!;
     expect(n.trendingScore).toBeCloseTo(1.5);
+  });
+
+  // Task 2: 저자 조인 — G2Node.firstAuthorName(position=0)·authorCount(총 저자 수). 카드 메타 줄 원천.
+  it("논문 노드에 제1저자명(position 0)·총 저자 수가 실린다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "P", publicationDate: "2021-01", fields: ["LLM"] }).returning();
+    const [a0] = await db.insert(authors).values({ name: "Alice First" }).returning();
+    const [a1] = await db.insert(authors).values({ name: "Bob Second" }).returning();
+    await db.insert(paperAuthors).values([
+      { paperId: p.id, authorId: a0.id, position: 0 },
+      { paperId: p.id, authorId: a1.id, position: 1 },
+    ]);
+    const g = await loadGraph2(db);
+    const n = g.nodes.find((x) => x.id === p.id)!;
+    expect(n.firstAuthorName).toBe("Alice First");
+    expect(n.authorCount).toBe(2);
+  });
+
+  it("저자 없는 논문은 firstAuthorName null·authorCount 0", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "NoAuthors", publicationDate: "2021-02", fields: ["LLM"] }).returning();
+    const g = await loadGraph2(db);
+    const n = g.nodes.find((x) => x.id === p.id)!;
+    expect(n.firstAuthorName).toBeNull();
+    expect(n.authorCount).toBe(0);
   });
 
   // F-1 §6.6: 지도 멤버십 — G2Node.mapStatus 전량 전달(active·shelved·pending_entry). 필터는 클라 몫.
