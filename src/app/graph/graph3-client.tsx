@@ -891,9 +891,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   // (구 venueFlows: 출처 간 지식 흐름을 레인 쌍으로 방향 집계 — 리본 렌더 전용이었다. v5에서 리본 제거,
   //  v6에서 useMemo 자체 삭제. 클릭 카드의 오가는 출처(inflow/outflow)는 buildVenueCard가 graph.links에서
   //  독립 재집계하므로 이 집계는 소비처 0의 유령이었다.)
-  // B — 분야색 토글(기본 OFF): venue 모드 별은 안정 축(중립 청백) 기본, 토글 ON 시만 myAreaHue.
-  //   Area 진화 미성숙(스펙 §별 시각 97~104행) 반영 — 상시 분야 색 의존은 지도 신뢰도 훼손.
-  const [venueFieldColor, setVenueFieldColor] = useState(false);
+  // B — 분야색 토글(기본 ON): venue 모드 별을 myAreaHue로 칠한다. 토글 OFF 시만 중립 청백 안정 축.
+  //   (구 기본 OFF는 Area 진화 미성숙 대응이었으나, 사용자 요청으로 기본 ON — 07-20.)
+  const [venueFieldColor, setVenueFieldColor] = useState(true);
   // venue 모드 동적 효과 토글(§venue-fx, v5 07-20): drift·pulse 2종(입자는 리본과 함께 제거). reducedMotion이면 스킵.
   //   pulse는 면적에 통합돼 상시 미동을 준다. drift는 별(논문 점) 미세 표류.
   const [venueFx, setVenueFx] = useState({ drift: true, pulse: true });
