@@ -1450,8 +1450,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       const visibleIds = new Set(nodes.map((n) => n.id));
       // 상시 잉크 = 하중 티어만 (§3.3). 명목은 지도에 안 그린다 — 계보 카드 "명목" 뱃지로만(§3.3 개정 2026-07-14).
       //   양 끝이 다 보이는 간선만 — 내린 논문에 닿는 간선은 그리지 않는다(유령 소환 제거 07-16).
-      const links = graph.links
-        .filter((l) => l.type === "cites" && l.tier === "load" && visibleIds.has(l.source) && visibleIds.has(l.target))
+      const links = fireEdges(graph.links)
+        .filter((l) => visibleIds.has(l.source) && visibleIds.has(l.target))
         .map((l) => ({ ...l }));
       return { nodes, links };
     },
