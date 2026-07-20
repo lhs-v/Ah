@@ -1,0 +1,97 @@
+"use client";
+import type React from "react";
+
+// 카드 공통 색 토큰(단일 출처). 관계 방향: 금=Cites(이 논문/출처가 인용·출발)·청록=Cited by(피인용).
+export const CARD = {
+  gold: "var(--accent-gold)",
+  teal: "var(--accent-teal)",
+  muted: "var(--muted)",
+  neutral: "#c4ccea",          // 중립 회백(최초/최신 등 — 피인용 청록과 구분)
+  border: "var(--border)",
+  rowBorder: "#1c2338",
+  bg: "rgba(12,16,32,0.98)",
+} as const;
+
+/** 2줄 클램프 + 말줄임 스타일(모든 긴 텍스트 통일). title 툴팁은 사용처에서 붙인다. */
+export const clamp2: React.CSSProperties = {
+  display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical",
+  overflow: "hidden", lineHeight: 1.35,
+};
+
+/** 카드 컨테이너 — 우측 사이드, 전체 높이. kind로 좌측 스트립 색 결정(논문=hue, 출처=금). */
+export function CardShell({ stripHue, onClose, children }: { stripHue: string; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <div style={{
+      position: "absolute", top: 0, right: 0, zIndex: 5, width: 320, maxWidth: "90vw", height: "100%",
+      background: CARD.bg, color: "var(--text)", padding: 16,
+      borderLeft: "1px solid var(--border)", overflowY: "auto", boxSizing: "border-box",
+    }}>
+      <button onClick={onClose} aria-label="닫기" style={{ float: "right", background: "none", border: "none", color: CARD.muted, fontSize: 20, cursor: "pointer" }}>×</button>
+      <div style={{ display: "flex", gap: 10 }}>
+        <span style={{ flex: "0 0 4px", alignSelf: "stretch", background: stripHue, borderRadius: 2 }} />
+        <div style={{ minWidth: 0, flex: 1 }}>{children}</div>
+      </div>
+    </div>
+  );
+}
+
+/** 제목(15px·600, 2줄 클램프) + 메타 줄(칩·중립 텍스트). */
+export function CardHead({ kindLabel, title, meta }: { kindLabel?: string; title: string; meta?: React.ReactNode }) {
+  return (
+    <div>
+      {kindLabel && <div style={{ fontSize: 10, letterSpacing: ".05em", textTransform: "uppercase", color: CARD.muted, marginBottom: 2 }}>{kindLabel}</div>}
+      <h3 style={{ margin: 0, fontSize: 15, fontWeight: 600, ...clamp2 }} title={title}>{title}</h3>
+      {meta != null && <div style={{ fontSize: 11, color: CARD.muted, marginTop: 5, lineHeight: 1.5 }}>{meta}</div>}
+    </div>
+  );
+}
+
+/** 섹션 — 상단 단일 구분선 + 라벨(11px·600·대문자) + 우측 aside. */
+export function CardSection({ label, aside, children }: { label?: string; aside?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div style={{ borderTop: `1px solid ${CARD.border}`, marginTop: 12, paddingTop: 12 }}>
+      {(label || aside) && (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", fontSize: 11, fontWeight: 600, letterSpacing: ".03em", textTransform: "uppercase", color: CARD.muted, marginBottom: 6 }}>
+          <span>{label}</span>{aside != null && <span style={{ fontWeight: 400 }}>{aside}</span>}
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}
+
+/** 관계/대표작 공용 행 — [방향+연도 34px 고정][제목(2줄 클램프)+신호 열]. onClick=점화, onHover=스포트라이트. */
+export function CardRow({ dir, dirColor, title, insight, signals, onClick, onHover }: {
+  dir: string; dirColor?: string; title: string; insight?: string | null;
+  signals?: React.ReactNode; onClick?: () => void; onHover?: (on: boolean) => void;
+}) {
+  return (
+    <div
+      onClick={onClick}
+      onMouseEnter={onHover ? () => onHover(true) : undefined}
+      onMouseLeave={onHover ? () => onHover(false) : undefined}
+      style={{ padding: "7px 0", borderTop: `1px solid ${CARD.rowBorder}`, cursor: onClick ? "pointer" : "default" }}
+    >
+      <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
+        {dir ? <span style={{ flex: "0 0 34px", fontSize: 11, color: dirColor ?? CARD.muted }}>{dir}</span> : null}
+        <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, ...clamp2 }} title={insight ?? title}>{title}</span>
+      </div>
+      {signals != null && <div style={{ marginLeft: dir ? 42 : 0, marginTop: 4, display: "flex", gap: 5, flexWrap: "wrap" }}>{signals}</div>}
+    </div>
+  );
+}
+
+/** 신호 칩 — 충족=금 강조/미충족=흐림. */
+export function SigChip({ on, children }: { on: boolean; children: React.ReactNode }) {
+  return (
+    <span style={{
+      fontSize: 9.5, borderRadius: 5, padding: "0 5px", whiteSpace: "nowrap", lineHeight: "16px",
+      border: `1px solid ${on ? "#6a5a2a" : CARD.border}`, color: on ? CARD.gold : CARD.muted, opacity: on ? 1 : 0.5,
+    }}>{children}</span>
+  );
+}
+
+/** 메타 칩(Area/Task 등 작은 라벨). */
+export function MetaChip({ children }: { children: React.ReactNode }) {
+  return <span style={{ fontSize: 10, border: `1px solid ${CARD.border}`, borderRadius: 5, padding: "1px 6px", color: "#aeb6d6" }}>{children}</span>;
+}

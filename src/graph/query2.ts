@@ -1,5 +1,5 @@
-import { sql, eq, inArray } from "drizzle-orm";
-import { papers, edges, paperReception, wikiPages, wikiLinks, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods, myAreas, taskAreaMap, repoStats, venues } from "@/db/schema";
+import { sql, eq, asc, inArray } from "drizzle-orm";
+import { papers, edges, paperReception, wikiPages, wikiLinks, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods, myAreas, taskAreaMap, repoStats, venues, authors, paperAuthors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { nodeAlias } from "./node-alias";
 import { slugify } from "@/wiki/slug";
@@ -36,6 +36,8 @@ export type G2Node = {
   trendingSource: "gh" | "cwc" | null; // 위 값의 출처(카드 🔥 표기)
   isStub: boolean;                  // 스텁(미보유) 노드 여부
   orgs: string[];                   // 정규화된 소속 기관 목록 (orgs 폴백 체인)
+  firstAuthorName: string | null; // 제1저자명(paperAuthors.position=0) — 카드 메타 줄
+  authorCount: number;            // 총 저자 수
   repoKeys: string[];               // "owner/name" 상위 3 (스타순)
   hasOfficialRepo: boolean;         // 공식 레포 보유 여부
   officialRepoStars: number;        // 대표 공식 레포 스타 수 (위성 반경 스케일, E-2 Task 8). 없으면 0.
@@ -96,6 +98,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     methodRows,
     repoStatRows,
     venueRows,
+    paperAuthorRows,
   ] = await Promise.all([
     db
       .select({
@@ -165,6 +168,12 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     db.select({ repoKey: repoStats.repoKey, starsPerHour: repoStats.starsPerHour }).from(repoStats),
     // §9 venue 렌즈(07-18): 정본 약칭·슬러그 — 노드에 실어 ?venue= 스포트라이트가 소비.
     db.select({ id: venues.id, slug: venues.slug, shortName: venues.shortName }).from(venues),
+    // Task 2: 저자 조인 — 논문별 제1저자명(position 0)·총 저자 수. 카드 메타 줄 원천.
+    db
+      .select({ paperId: paperAuthors.paperId, name: authors.name, position: paperAuthors.position })
+      .from(paperAuthors)
+      .innerJoin(authors, eq(paperAuthors.authorId, authors.id))
+      .orderBy(asc(paperAuthors.paperId), asc(paperAuthors.position)),
   ]);
   // 측정값 존재 = 0이어도 유효(조용한 레포가 CWC 낡은 양수로 혜성 유지되는 것 방지). 음수는 0으로 클램프.
   const ghVelocityByKey = new Map(
@@ -285,6 +294,15 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
 
   const tMap = new Map(paperRows.map((p) => [p.id, monthValue(p.publicationDate)] as const));
 
+  // Task 2: 저자 맵 — 논문별 제1저자명(position 0)·총 저자 수. paperAuthorRows는 paperId·position 오름차순.
+  const authorsByPaper = new Map<string, { first: string | null; count: number }>();
+  for (const pa of paperAuthorRows) {
+    let e = authorsByPaper.get(pa.paperId);
+    if (!e) { e = { first: null, count: 0 }; authorsByPaper.set(pa.paperId, e); }
+    e.count += 1;
+    if (pa.position === 0) e.first = pa.name;
+  }
+
   // orgs 폴백 체인 헬퍼
   // ① papers.organizations가 비지 않으면 이름 필드 추출
   // ② 비면 paperAuthors.affiliation 사용 (이번에는 로드 미포함 — affiliations는 Task 9에서 actor 모드용)
@@ -356,6 +374,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         trendingSource,
         isStub: false,
         orgs: extractOrgs(p),
+        firstAuthorName: authorsByPaper.get(p.id)?.first ?? null,
+        authorCount: authorsByPaper.get(p.id)?.count ?? 0,
         repoKeys: repos
           .filter((r) => r.owner && r.name)
           .map((r) => `${r.owner}/${r.name}`),
@@ -399,6 +419,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       trendingSource: null,
       isStub: false,
       orgs: [],
+      firstAuthorName: null, // 개념·스텁은 논문 실물 아님 — 저자 없음
+      authorCount: 0,
       repoKeys: [],
       hasOfficialRepo: false,
       officialRepoStars: 0,
@@ -497,6 +519,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       trendingSource: null,
       isStub: true,
       orgs: [],
+      firstAuthorName: null, // 개념·스텁은 논문 실물 아님 — 저자 없음
+      authorCount: 0,
       repoKeys: [],
       hasOfficialRepo: false,
       officialRepoStars: 0,
@@ -547,6 +571,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       trendingSource: null,
       isStub: true,
       orgs: [],
+      firstAuthorName: null, // 개념·스텁은 논문 실물 아님 — 저자 없음
+      authorCount: 0,
       repoKeys: [],
       hasOfficialRepo: false,
       officialRepoStars: 0,
