@@ -20,6 +20,7 @@ import { nodeRadiusByCitations } from "@/graph/force-config";
 import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants"; // 클라 안전 상수(§9 — DB 계층 무의존)
 import { buildVenueCard } from "@/insights/venue-card";
 import { loadProgress } from "@/viewer/reading-store";
+import { authorLabel } from "@/graph/authors-format";
 import { LineageCard } from "./lineage-card";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
@@ -1216,6 +1217,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       influentialCitationCount: selected.influentialCitationCount,
       taskLabel,
       areaName: selected.myAreaName,
+      authorsLabel: authorLabel(selected.firstAuthorName, selected.authorCount),
+      org: selected.orgs[0] ?? null,
+      venueDisplay: selected.venueShort ?? null,
     };
   }, [selected]);
 
