@@ -124,6 +124,17 @@
   (점화 간선 필터 — fire·renderData 두 곳 cites/load 이중화 제거)·`centerOnNode`(카메라)·`igniteById`
   (점화 진입). 미래 관계(저자 등) 확장 이음매는 fireEdges 이름 하나로 최소화(YAGNI — 관계 추상화·fire
   재구조화는 저자 데이터 실물화 후로). 스펙 `2026-07-20-card-spotlight-ignite-design.md`. 테스트 857→860.
+- **카드 시스템 재설계 완료·병합(07-20 `f288ffc`)**: 계보·출처 카드를 공통 기반 `card-shell.tsx`
+  (토큰·CardShell·CardSection·CardRow·SigChip·MetaChip) 위에서 재설계 — 시각 문법 통일(제목 15px·
+  메타 칩·단일 구분선·행 정렬). 계보: 메타 줄=저자(제1저자 외 N명)·발표연도(node.t 즉시)·정본 출처·기관
+  (Area는 색 스트립), 계량 3열(S2 태그·피인용 문맥 제거), 관계 인용/피인용 통합 한 섹션·신호 고정 열·
+  2줄 클램프·더보기 점진 확장·명목 현행. 출처(`venue-card.tsx` 분리): 종류 라벨·분야 구성 막대
+  (areaBreakdown)·대표작 클릭 지도 점화(igniteById)·최초/최신 중립색·오가는 출처 ← Cited by/→ Cites.
+  자원 줄(레포·HF) 항목당 한 줄 `ResourceRow`(길이 무관 정렬 통일). **파편화 해소**: 출처 정본 표기가
+  venues.shortName 단일 출처(query2.venueShort→buildVenueCard.shortName→카드, toUpperCase 하드코딩 0 —
+  shortName 갱신 시 자동 반영). 서버 확장: query2 저자 조인(firstAuthorName·authorCount)·buildVenueCard
+  분야 집계(slug 키잉). 함정: 계보 500은 stale Jest 워커([[paper-wiki-project]] §④ dev 재시작). 스펙
+  `2026-07-20-card-system-redesign-design.md`. 테스트 860→869.
 - **테스트 787 · tsc 클린**(07-19). SSR 전 경로 200(홈·서재·지도·분야·개념·출처·상태·인박스·인용확인).
 - **휘발 운영 수치는 /status가 라이브 진실 원천**(07-19 §10 신설) — 대기열 잔량(인용 확인·분류·
   needsLlm·형식 미인식·출처 후보)·소스 신선도·잡 이력은 상태 탭에서 실시간 확인(여기 하드코딩 폐지 —
