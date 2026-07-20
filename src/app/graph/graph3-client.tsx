@@ -1369,6 +1369,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     return () => clearInterval(poll);
   }, []);
 
+  // 점화의 단일 진입점(§단일 출처): id로 노드를 찾아 노드 클릭과 동일 시멘틱으로 점화 + 카메라 이동.
+  // 카드 행 클릭이 이걸 호출한다. 노드 미발견(예: 카드에만 있고 지도엔 없는 경우)이면 무동작.
+  const igniteById = useCallback((id: string) => {
+    const n = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((x) => x.id === id);
+    if (!n) return;
+    setSelected(n);
+    setVenueSelKey(null); // onNodeClick(2613)·venue 레인 선택(2661)과 동일한 상호배타 불변식
+    centerOnNode(n);
+  }, [graph, centerOnNode]);
+
   // §3.4 외부 진입 점화: /graph?focus=<id>로 진입 시 해당 노드를 선택(setSelected)하고 화면 중앙에 위치시킨다.
   // 타이밍 전략: 시뮬레이션 수렴 전엔 노드 x/y가 미확정이므로 즉시 centerAt이 불가하다.
   // → fgReady 후 최대 2초 폴링(200ms 간격 × 10회): 노드 좌표가 잡히는 순간 점화 후 루프 종료.
@@ -2812,6 +2822,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         onClose={() => setSelected(null)}
         // 카드 호버 스포트라이트(07-17): 행 호버 → 지도 강조. 계보 모드에서만(비계보는 점화 표현 없음).
         onHoverItem={mode === "geneology" ? (id) => { cardHoverRef.current = id; } : undefined}
+        // 카드 행 클릭(07-20): 그 논문으로 점화 전환 + 카메라 이동(단일 진입점 igniteById).
+        onSelectItem={igniteById}
         // (구 onCompare·onLineageOnly는 07-17d 기능 폐지와 함께 제거.)
         // 지도에서 내리기(F-1 §6.6): active 실물 논문만. shelved 전환 → 재배분 전이 + 선택 해제(카드 닫힘).
         //   방출 연출(§6.6 ③): 노드 화면좌표에서 도크로 비행하는 점 — reduced-motion이면 생략(재배분 lerp만).

@@ -91,11 +91,12 @@ function SignalChecklist({ it, dir }: { it: Item; dir: "cites" | "citedBy" }) {
 
 /** 관계 행 — Cites/Cited by 공용(통일 리스팅): [연도] 제목(방향색) / 체크리스트 한 줄.
  *  호버 = 지도 스포트라이트(부모 콜백 — 카드↔지도 연동, 07-17). */
-function RelationRow({ it, color, dir, onHover }: { it: Item; color: string; dir: "cites" | "citedBy"; onHover?: (id: string | null) => void }) {
+function RelationRow({ it, color, dir, onHover, onSelectItem }: { it: Item; color: string; dir: "cites" | "citedBy"; onHover?: (id: string | null) => void; onSelectItem?: (id: string) => void }) {
   const y = yearOf(it.publicationDate);
   return (
     <li
-      style={{ listStyle: "none", padding: "6px 0", borderTop: "1px solid rgba(30,37,64,0.55)", cursor: onHover ? "default" : undefined }}
+      style={{ listStyle: "none", padding: "6px 0", borderTop: "1px solid rgba(30,37,64,0.55)", cursor: onSelectItem ? "pointer" : onHover ? "default" : undefined }}
+      onClick={onSelectItem ? () => onSelectItem(it.id) : undefined}
       onMouseEnter={onHover ? () => onHover(it.id) : undefined}
       onMouseLeave={onHover ? () => onHover(null) : undefined}
     >
@@ -113,8 +114,8 @@ function RelationRow({ it, color, dir, onHover }: { it: Item; color: string; dir
 /** 방향 섹션 — Cites(금)·Cited by(청록) 공용. load 행만(명목은 아래 별도 섹션). Top5 + 펼치기.
  *  caption(07-17e 사용자 "같은 단어면 헷갈림"): 섹션 단위로 신호의 주체·Mentions의 본문 기준을 한 줄 고정. */
 function DirectionSection({
-  en, ko, caption, color, items, dir, onHover,
-}: { en: string; ko: string; caption: string; color: string; items: Item[]; dir: "cites" | "citedBy"; onHover?: (id: string | null) => void }) {
+  en, ko, caption, color, items, dir, onHover, onSelectItem,
+}: { en: string; ko: string; caption: string; color: string; items: Item[]; dir: "cites" | "citedBy"; onHover?: (id: string | null) => void; onSelectItem?: (id: string) => void }) {
   const [all, setAll] = useState(false);
   const shown = all ? items : items.slice(0, 5);
   return (
@@ -131,7 +132,7 @@ function DirectionSection({
         <div style={{ color: "var(--muted)", fontSize: 11, opacity: 0.6, padding: "4px 0" }}>서재 안에 없음</div>
       ) : (
         <ul style={{ padding: 0, margin: "4px 0 0" }}>
-          {shown.map((it) => <RelationRow key={it.id} it={it} color={color} dir={dir} onHover={onHover} />)}
+          {shown.map((it) => <RelationRow key={it.id} it={it} color={color} dir={dir} onHover={onHover} onSelectItem={onSelectItem} />)}
         </ul>
       )}
       {items.length > 5 && (
@@ -151,6 +152,7 @@ export function LineageCard({
   extra,
   onClose,
   onHoverItem,
+  onSelectItem,
   onCollect,
   onShelve,
 }: {
@@ -160,6 +162,8 @@ export function LineageCard({
   onClose: () => void;
   /** 카드 행 호버 → 지도 스포트라이트(부모가 그 노드·간선 강조, 07-17). 미지원(비계보 모드)이면 무동작. */
   onHoverItem?: (id: string | null) => void;
+  /** 카드 행 클릭 → 그 논문으로 점화 전환 + 카메라 이동(부모가 igniteById 주입, 07-20). */
+  onSelectItem?: (id: string) => void;
   /** 스텁 [+수집] — 스텁 노드일 때만. 부모가 수집 인큐. */
   onCollect?: () => void;
   /** 지도에서 내리기(F-1 §6.6) — active 실물 논문일 때만. 부모가 shelved 전환+재배분 전이+선택 해제. */
@@ -305,11 +309,11 @@ export function LineageCard({
       ) : (
         <div style={{ borderTop: "1px solid var(--border)", marginTop: 10 }}>
           <DirectionSection
-            en="→ Cites" ko="이 논문이 인용" color={GOLD} items={loadAnc} dir="cites" onHover={onHoverItem}
+            en="→ Cites" ko="이 논문이 인용" color={GOLD} items={loadAnc} dir="cites" onHover={onHoverItem} onSelectItem={onSelectItem}
             caption="신호 = 이 논문이 아래 논문을 어떻게 썼나 · Mentions = 이 논문 본문 언급 수"
           />
           <DirectionSection
-            en="← Cited by" ko="이 논문을 인용" color={TEAL} items={loadDesc} dir="citedBy" onHover={onHoverItem}
+            en="← Cited by" ko="이 논문을 인용" color={TEAL} items={loadDesc} dir="citedBy" onHover={onHoverItem} onSelectItem={onSelectItem}
             caption="신호 = 아래 논문이 이 논문을 어떻게 썼나 · Mentions = 그쪽 본문 언급 수"
           />
 
@@ -328,7 +332,8 @@ export function LineageCard({
                   {nominal.map(({ it, dir }) => (
                     <li
                       key={it.id}
-                      style={{ listStyle: "none", padding: "4px 0", borderTop: "1px solid rgba(30,37,64,0.45)", fontSize: 11 }}
+                      style={{ listStyle: "none", padding: "4px 0", borderTop: "1px solid rgba(30,37,64,0.45)", fontSize: 11, cursor: onSelectItem ? "pointer" : undefined }}
+                      onClick={onSelectItem ? () => onSelectItem(it.id) : undefined}
                       onMouseEnter={onHoverItem ? () => onHoverItem(it.id) : undefined}
                       onMouseLeave={onHoverItem ? () => onHoverItem(null) : undefined}
                     >
