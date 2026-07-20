@@ -1,9 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { buildVenueCard } from "@/insights/venue-card";
 
-type N = { id: string; title: string; venueSlug: string | null; venueShort: string | null; t: number | null; citationCount: number | null; myAreaName: string; myAreaHue: string };
+type N = { id: string; title: string; venueSlug: string | null; venueShort: string | null; t: number | null; citationCount: number | null; myAreaSlug: string; myAreaName: string; myAreaHue: string };
 type L = { source: string; target: string; type: string; tier?: string };
-const N = (id: string, slug: string | null, t: number, cc: number): N => ({ id, title: id.toUpperCase(), venueSlug: slug, venueShort: slug, t, citationCount: cc, myAreaName: "Unknown", myAreaHue: "#888888" });
+const N = (id: string, slug: string | null, t: number, cc: number): N => ({ id, title: id.toUpperCase(), venueSlug: slug, venueShort: slug, t, citationCount: cc, myAreaSlug: "unknown", myAreaName: "Unknown", myAreaHue: "#888888" });
 
 describe("buildVenueCard", () => {
   const nodes: N[] = [
@@ -55,17 +55,17 @@ describe("buildVenueCard", () => {
     ])!;
     expect(card.loadShare).toBe(0);
   });
-  it("areaBreakdown — 이 출처 논문의 Area 비율(내림차순·pct)", () => {
+  it("areaBreakdown — 이 출처 논문의 Area 구성(편수 내림차순·slug 키잉)", () => {
     const nodes = [
-      { id: "a", title: "A", venueSlug: "neurips", venueShort: "NeurIPS", t: 2020, citationCount: 10, myAreaName: "NLP·LLM", myAreaHue: "#5b8cff" },
-      { id: "b", title: "B", venueSlug: "neurips", venueShort: "NeurIPS", t: 2021, citationCount: 5, myAreaName: "NLP·LLM", myAreaHue: "#5b8cff" },
-      { id: "c", title: "C", venueSlug: "neurips", venueShort: "NeurIPS", t: 2022, citationCount: 3, myAreaName: "Vision", myAreaHue: "#5ecb8a" },
+      { id: "a", title: "A", venueSlug: "neurips", venueShort: "NeurIPS", t: 2020, citationCount: 10, myAreaSlug: "lm", myAreaName: "NLP·LLM", myAreaHue: "#5b8cff" },
+      { id: "b", title: "B", venueSlug: "neurips", venueShort: "NeurIPS", t: 2021, citationCount: 5, myAreaSlug: "lm", myAreaName: "NLP·LLM", myAreaHue: "#5b8cff" },
+      { id: "c", title: "C", venueSlug: "neurips", venueShort: "NeurIPS", t: 2022, citationCount: 3, myAreaSlug: "vision", myAreaName: "Vision", myAreaHue: "#5ecb8a" },
     ];
     const card = buildVenueCard("neurips", nodes as any, []);
     expect(card).not.toBeNull();
     expect(card!.areaBreakdown).toEqual([
-      { name: "NLP·LLM", hue: "#5b8cff", count: 2, pct: 67 },
-      { name: "Vision", hue: "#5ecb8a", count: 1, pct: 33 },
+      { slug: "lm", name: "NLP·LLM", hue: "#5b8cff", count: 2 },
+      { slug: "vision", name: "Vision", hue: "#5ecb8a", count: 1 },
     ]);
   });
 });
