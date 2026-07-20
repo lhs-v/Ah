@@ -2820,8 +2820,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         node={!selected ? null : { id: selected.id, title: selected.title, hue: selected.myAreaHue, isStub: selected.kind === "stub" }}
         extra={cardExtra}
         onClose={() => setSelected(null)}
-        // 카드 호버 스포트라이트(07-17): 행 호버 → 지도 강조. 계보 모드에서만(비계보는 점화 표현 없음).
-        onHoverItem={mode === "geneology" ? (id) => { cardHoverRef.current = id; } : undefined}
+        // 카드 호버 스포트라이트(07-17, 07-20 전 모드 개방): 행 호버 → 지도 그 노드 강조(확대+흰 링).
+        //   소비처(nodeCanvasObject·linkCanvasObject)는 모드-무관. 비계보 모드는 노드 강조만 —
+        //   간선 승격은 self↔spot 사이 cites/load 간선이 있을 때만 자연 발동(별도 게이팅 불요).
+        onHoverItem={(id) => { cardHoverRef.current = id; }}
         // 카드 행 클릭(07-20): 그 논문으로 점화 전환 + 카메라 이동(단일 진입점 igniteById).
         onSelectItem={igniteById}
         // (구 onCompare·onLineageOnly는 07-17d 기능 폐지와 함께 제거.)
