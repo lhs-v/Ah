@@ -80,10 +80,12 @@ export function VenueDetailCard({ card, onClose, onSelectPaper, onHoverPaper }: 
             <div style={{ fontSize: 10, color: CARD.muted }}>최초</div>
             <div style={{ color: CARD.neutral, cursor: "pointer", ...clampInline }} onClick={() => onSelectPaper(card.earliest.id)} title={card.earliest.title}>{card.earliest.title}</div>
           </div>
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontSize: 10, color: CARD.muted }}>최신</div>
-            <div style={{ color: CARD.neutral, cursor: "pointer", ...clampInline }} onClick={() => onSelectPaper(card.latest.id)} title={card.latest.title}>{card.latest.title}</div>
-          </div>
+          {card.latest.id !== card.earliest.id && (
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontSize: 10, color: CARD.muted }}>최신</div>
+              <div style={{ color: CARD.neutral, cursor: "pointer", ...clampInline }} onClick={() => onSelectPaper(card.latest.id)} title={card.latest.title}>{card.latest.title}</div>
+            </div>
+          )}
         </div>
       </CardSection>
 
