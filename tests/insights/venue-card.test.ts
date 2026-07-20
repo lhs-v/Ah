@@ -23,6 +23,16 @@ describe("buildVenueCard", () => {
     expect(card.earliest.id).toBe("a");
     expect(card.latest.id).toBe("c");
   });
+  it("shortName = 정본 약칭(venueShort, venues 단일 출처) — slug 억지 대문자화 아님", () => {
+    // 픽스처 N 헬퍼는 venueShort=slug로 채운다 → shortName은 그 venueShort 값 그대로.
+    const card = buildVenueCard("neurips", nodes, links)!;
+    expect(card.shortName).toBe("neurips");
+    // 정본 약칭이 slug와 다른 값이어도 그대로 반영(하드코딩 변환 없음).
+    const cased = buildVenueCard("neurips", [
+      { id: "a", title: "A", venueSlug: "neurips", venueShort: "NeurIPS", t: 2020, citationCount: 10, myAreaSlug: "lm", myAreaName: "NLP·LLM", myAreaHue: "#5b8cff" },
+    ] as any, [])!;
+    expect(cased.shortName).toBe("NeurIPS");
+  });
   it("대표작 = 피인용 top(citationCount 내림)", () => {
     const card = buildVenueCard("neurips", nodes, links)!;
     expect(card.topPapers[0].id).toBe("a");

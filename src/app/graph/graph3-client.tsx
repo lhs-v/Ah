@@ -1218,6 +1218,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       influentialCitationCount: selected.influentialCitationCount,
       taskLabel,
       areaName: selected.myAreaName,
+      year: selected.t != null ? String(Math.floor(selected.t)) : null, // 발표연도(지도 반지름 원천 t) — 계보 fetch 대기 없이 즉시
       authorsLabel: authorLabel(selected.firstAuthorName, selected.authorCount),
       org: selected.orgs[0] ?? null,
       venueDisplay: selected.venueShort ?? null,

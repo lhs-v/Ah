@@ -73,10 +73,10 @@ export function CardRow({ dir, dirColor, title, insight, signals, onClick, onHov
       style={{ padding: "7px 0", borderTop: `1px solid ${CARD.rowBorder}`, cursor: onClick ? "pointer" : "default" }}
     >
       <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-        <span style={{ flex: "0 0 34px", fontSize: 11, color: dirColor ?? CARD.muted }}>{dir}</span>
+        {dir ? <span style={{ flex: "0 0 34px", fontSize: 11, color: dirColor ?? CARD.muted }}>{dir}</span> : null}
         <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, ...clamp2 }} title={insight ?? title}>{title}</span>
       </div>
-      {signals != null && <div style={{ marginLeft: 42, marginTop: 4, display: "flex", gap: 5, flexWrap: "wrap" }}>{signals}</div>}
+      {signals != null && <div style={{ marginLeft: dir ? 42 : 0, marginTop: 4, display: "flex", gap: 5, flexWrap: "wrap" }}>{signals}</div>}
     </div>
   );
 }

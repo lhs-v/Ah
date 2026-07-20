@@ -39,6 +39,7 @@ export type CardExtra = {
   influentialCitationCount: number | null; // S2 영향력 인용수(미수확 null)
   taskLabel: string | null;     // primaryTaskSlug 프리티(헤더 부제) — 없으면 생략
   areaName: string | null;      // 내 Area 표시명(색 스트립 레이블)
+  year: string | null;          // 발표연도(node.t·지도 반지름 원천) — 메타 줄, 계보 fetch 대기 없이 즉시
   authorsLabel: string | null;  // "제1저자 외 N명"(authors-format)
   org: string | null;           // 대표 기관(orgs[0])
   venueDisplay: string | null;  // 출처 약칭
@@ -125,7 +126,6 @@ export function LineageCard({
 
   if (!node) return null;
 
-  const year = yearOf(lineage?.selfDate ?? null);
   const hue = node.hue ?? "var(--muted)";
 
   // 하중/명목 분리(사용자 07-17): 관계 목록은 load만(Cites→ 먼저, Cited by← 뒤로 통합), 명목은 하단 접이식.
@@ -147,12 +147,11 @@ export function LineageCard({
     background: "none", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)",
     fontSize: 12, padding: "3px 8px", cursor: "pointer", whiteSpace: "nowrap",
   };
-  const srcTag: React.CSSProperties = { fontSize: 9, color: "var(--muted)", border: "1px solid var(--border)", borderRadius: 4, padding: "0 3px", marginLeft: 2, verticalAlign: "1px" };
   const metricCol: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 1 };
   const metricLabel: React.CSSProperties = { fontSize: 10, color: "var(--muted)" };
 
   // 메타 줄 = 저자·연도·출처·기관(Area는 왼쪽 색 스트립이 대신 — 07-20 메타에서 제거).
-  const metaText = [extra?.authorsLabel, year, extra?.venueDisplay, extra?.org].filter(Boolean).join(" · ");
+  const metaText = [extra?.authorsLabel, extra?.year, extra?.venueDisplay, extra?.org].filter(Boolean).join(" · ");
 
   return (
     <CardShell stripHue={hue} onClose={onClose}>
@@ -175,7 +174,6 @@ export function LineageCard({
               <div style={metricLabel}>피인용</div>
               <div style={{ fontSize: 13 }}>
                 {extra.citationCount != null ? extra.citationCount.toLocaleString() : "—"}
-                {(extra.citationCount != null || (extra.influentialCitationCount ?? 0) > 0) && <span style={srcTag}>S2</span>}
               </div>
             </div>
             <div style={metricCol}>
@@ -186,7 +184,7 @@ export function LineageCard({
             </div>
             <div style={metricCol}>
               <div style={metricLabel}>서재 연결</div>
-              <div style={{ fontSize: 13 }}>{extra.degree} <span style={{ color: "var(--muted)", fontSize: 11 }}>· 문맥 {extra.reception}</span></div>
+              <div style={{ fontSize: 13 }}>{extra.degree}</div>
             </div>
           </div>
 

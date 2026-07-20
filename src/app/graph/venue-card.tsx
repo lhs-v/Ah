@@ -41,7 +41,7 @@ export function VenueDetailCard({ card, onClose, onSelectPaper, onHoverPaper }: 
   const total = card.count || 1; // 분야 비율 분모(0 나눗셈 방지)
   return (
     <CardShell stripHue={CARD.gold} onClose={onClose}>
-      <CardHead kindLabel="출처" title={card.slug} meta={metaLine(card.count, card.yearMin, card.yearMax)} />
+      <CardHead kindLabel="출처" title={card.shortName ?? card.slug} meta={metaLine(card.count, card.yearMin, card.yearMax)} />
 
       {/* 분야 구성 막대 — pct는 count/total로 계산(areaBreakdown엔 count만) */}
       {card.areaBreakdown.length > 0 && (

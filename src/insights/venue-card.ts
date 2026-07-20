@@ -6,6 +6,7 @@ export type VenueCardLink = { source: string; target: string; type: string; tier
 export type VenueFlow = { slug: string | null; short: string | null; n: number };
 export type VenueCard = {
   slug: string;
+  shortName: string | null; // 정본 약칭(venues.shortName → query2.venueShort) — 카드 제목. slug 억지 대문자화 금지, venues 단일 출처.
   count: number;
   yearMin: number | null;
   yearMax: number | null;
@@ -59,6 +60,7 @@ export function buildVenueCard(slug: string, nodes: VenueCardNode[], links: Venu
 
   return {
     slug,
+    shortName: shortOf.get(slug) ?? null, // 정본 약칭 — shortOf는 venueSlug→venueShort 맵(venues 단일 출처). 없으면 null(카드가 slug 폴백).
     count: mine.length,
     yearMin: dated.length ? Math.floor(dated[0].t!) : null,
     yearMax: dated.length ? Math.floor(dated[dated.length - 1].t!) : null,
