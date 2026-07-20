@@ -1371,13 +1371,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
 
   // 점화의 단일 진입점(§단일 출처): id로 노드를 찾아 노드 클릭과 동일 시멘틱으로 점화 + 카메라 이동.
   // 카드 행 클릭이 이걸 호출한다. 노드 미발견(예: 카드에만 있고 지도엔 없는 경우)이면 무동작.
+  //   venue 모드는 산재 조망(631행 "centerAt 없음") 원칙이라 카메라를 옮기지 않는다 — 점화 전환만(07-20 사용자).
   const igniteById = useCallback((id: string) => {
     const n = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((x) => x.id === id);
     if (!n) return;
     setSelected(n);
     setVenueSelKey(null); // onNodeClick(2613)·venue 레인 선택(2661)과 동일한 상호배타 불변식
-    centerOnNode(n);
-  }, [graph, centerOnNode]);
+    if (mode !== "venue") centerOnNode(n); // venue는 카메라 고정 — 스트림 전체 조망 유지
+  }, [graph, mode, centerOnNode]);
 
   // §3.4 외부 진입 점화: /graph?focus=<id>로 진입 시 해당 노드를 선택(setSelected)하고 화면 중앙에 위치시킨다.
   // 타이밍 전략: 시뮬레이션 수렴 전엔 노드 x/y가 미확정이므로 즉시 centerAt이 불가하다.
