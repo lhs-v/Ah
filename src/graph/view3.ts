@@ -30,7 +30,7 @@ export function convexHull(points: Pt[]): Pt[] {
   return lower.concat(upper);
 }
 
-type Link3 = { source: string; target: string; type: string; directed?: boolean };
+type Link3 = { source: string; target: string; type: string; directed?: boolean; tier?: "load" | "nominal" };
 // (구 dimSet(k-홉 무방향 검색 디밍)은 singularity.matchNodes 직접 매치로 대체되어 폐지 — 2026-07-15 잔재 청소.)
 
 // 분야 hue (다크 캔버스 전제, 색각 친화 명도 차). 각 레인에 고정 — 좌표 안정성처럼 색 안정성.
@@ -134,4 +134,12 @@ export function fireLinkKind(
     if (dTgt != null && dSrcDesc === dTgt + 1) return "desc";
   }
   return null;
+}
+
+/** 점화 사슬이 타는 간선 집합의 단일 출처. 현재는 load cites 뿐.
+ * 미래에 저자/기관 관계가 링크로 물리화되면 여기 필터를 넓힌다 — 단 그때는 lineageChain 내부도
+ * 여전히 cites/directed를 필터하므로(view3.ts lineageChain) 그 분기도 함께 일반화해야 한다.
+ * 지금은 만들지 않는다(YAGNI). 이 함수는 "필터의 이름"을 뽑아 이중화를 막을 뿐. */
+export function fireEdges(links: Link3[]): Link3[] {
+  return links.filter((l) => l.type === "cites" && l.tier === "load");
 }

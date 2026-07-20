@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import type { Graph2, G2Node } from "@/graph/query2";
 import {
   convexHull,
-  lineageChain, fireLinkKind,
+  lineageChain, fireLinkKind, fireEdges,
   tickLevels, type Pt,
 } from "@/graph/view3";
 import {
@@ -1267,7 +1267,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     // 점화 사슬은 하중(load) 인용만 탄다 — 명목(nominal)은 계승 인용의 연쇄라 사슬을 태우면
     // 실질 영향 관계가 아닌 먼 노드까지 과점화된다. 명목은 계보 카드의 "명목" 뱃지로만 노출
     // (사용자 결정 2026-07-14, §3.3 개정 — 구 명목 직계 헤어라인도 함께 폐지).
-    const loadLinks = graph.links.filter((l) => l.type === "cites" && l.tier === "load");
+    const loadLinks = fireEdges(graph.links);
     // 세대별 배열을 flat하지 않고 깊이 맵으로 — 깊이 1 고정(07-16)이지만 소비자(fireLinkKind 세대 경계 판정)가 깊이 맵 문법이라 유지.
     // level i(0-base)의 id → 깊이 i+1. anc/desc Set은 맵 키에서 파생해 기존 소비자(all·eraOf·fireLinkKind) 시멘틱 불변.
     const toDepth = (levels: string[][]) => {
