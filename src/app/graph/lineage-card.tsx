@@ -51,6 +51,24 @@ const satDot = (c: string) => (
   <span aria-hidden style={{ display: "inline-block", width: 7, height: 7, borderRadius: "50%", background: c, marginRight: 4, verticalAlign: "1px" }} />
 );
 
+/** 자원 줄 한 항목(A안 통일 — 07-20): [위성 색점][이름 flex·말줄임][값 오른쪽 고정].
+ *  레포·모델·데이터셋이 이 단일 규칙을 공유 — id/링크 길이가 달라도 이름이 남는 폭에서 말줄임돼
+ *  행 폭이 카드에 고정되고 값(★·외 N)이 오른쪽에 줄맞춤(전체 이름은 title 툴팁). 값 없으면 자리만 유지. */
+function ResourceRow({ dot, name, href, title, value }: { dot: string; name: string; href?: string; title?: string; value?: React.ReactNode }) {
+  const nameStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+  return (
+    <div title={title} style={{ display: "flex", alignItems: "baseline", gap: 6, fontSize: 12, padding: "2px 0" }}>
+      {satDot(dot)}
+      {href ? (
+        <a href={href} target="_blank" rel="noopener noreferrer" style={{ ...nameStyle, flex: 1, minWidth: 0 }}>{name}</a>
+      ) : (
+        <span style={{ ...nameStyle, flex: 1, minWidth: 0 }}>{name}</span>
+      )}
+      <span style={{ flex: "0 0 auto", color: "var(--muted)", whiteSpace: "nowrap" }}>{value}</span>
+    </div>
+  );
+}
+
 const GOLD = CARD.gold;
 const TEAL = CARD.teal;
 
@@ -189,58 +207,51 @@ export function LineageCard({
           </div>
 
           {/* 자원 줄(07-17e "위성에 의미 있는 정보를") = 지도 위성 점의 범례를 겸한다(색 1:1).
-              공식 레포명(외부 링크)·★스타·🔥trending(혜성과 동일 원천, 스타/시간)·HF 모델/데이터셋. */}
+              A안 통일(07-20): 항목당 한 줄 [아이콘][이름 flex·말줄임][값 오른쪽 고정]. 개수·id 길이가
+              달라도 세로로 쌓여 정렬 일관 — 긴 링크는 남는 폭에서 말줄임(전체는 title 툴팁). ResourceRow 단일 규칙. */}
           {(extra.officialRepoStars != null || extra.hasModel || extra.hasDataset) && (
-            <div style={{ color: "var(--muted)", display: "flex", flexWrap: "wrap", gap: 10, alignItems: "baseline", marginTop: 8, fontSize: 12 }}>
+            <div style={{ marginTop: 8 }}>
               {extra.officialRepoStars != null && (
-                <span>
-                  {satDot(SAT.repo)}
-                  {extra.repoKey ? (
-                    <a href={`https://github.com/${extra.repoKey}`} target="_blank" rel="noopener noreferrer" style={{ color: "var(--link)", textDecoration: "none" }}>
-                      {extra.repoKey}
-                    </a>
-                  ) : (
-                    <span>공식 코드</span>
-                  )}
-                  <span style={{ color: GOLD, marginLeft: 5 }}>★{extra.officialRepoStars >= 1000 ? `${(extra.officialRepoStars / 1000).toFixed(1)}k` : extra.officialRepoStars}</span>
-                  {extra.trendingScore != null && extra.trendingScore > 0 && (
-                    <span
-                      title={extra.trendingSource === "gh"
-                        ? "GitHub 직접 측정(주간 평균) — 이 논문 구현 레포가 얻는 스타 속도(지도 혜성 꼬리와 동일 원천)"
-                        : "CWC trending(직접 측정 부트스트랩 중 폴백) — 구현 레포의 스타 속도"}
-                      style={{ marginLeft: 5, color: "#f2994a" }}
-                    >
-                      🔥{extra.trendingScore.toFixed(1)}★/h{extra.trendingSource === "cwc" ? " ·CWC" : ""}
-                    </span>
-                  )}
-                </span>
+                <ResourceRow
+                  dot={SAT.repo}
+                  name={extra.repoKey ?? "공식 코드"}
+                  href={extra.repoKey ? `https://github.com/${extra.repoKey}` : undefined}
+                  title={`GitHub 레포(지도 회청 위성)${extra.repoKey ? ` — ${extra.repoKey}` : ""}`}
+                  value={
+                    <>
+                      <span style={{ color: GOLD }}>★{extra.officialRepoStars >= 1000 ? `${(extra.officialRepoStars / 1000).toFixed(1)}k` : extra.officialRepoStars}</span>
+                      {extra.trendingScore != null && extra.trendingScore > 0 && (
+                        <span
+                          title={extra.trendingSource === "gh"
+                            ? "GitHub 직접 측정(주간 평균) — 이 논문 구현 레포가 얻는 스타 속도(지도 혜성 꼬리와 동일 원천)"
+                            : "CWC trending(직접 측정 부트스트랩 중 폴백) — 구현 레포의 스타 속도"}
+                          style={{ marginLeft: 5, color: "#f2994a" }}
+                        >
+                          🔥{extra.trendingScore.toFixed(1)}★/h{extra.trendingSource === "cwc" ? " ·CWC" : ""}
+                        </span>
+                      )}
+                    </>
+                  }
+                />
               )}
-              {/* HF 대표 항목을 이름으로(07-17g "무엇인지 알 수 있게"): id(owner/name) + 외 N. 긴 id는 말줄임. */}
+              {/* HF 대표 항목을 이름으로(07-17g "무엇인지 알 수 있게"): id(owner/name) + 외 N. */}
               {extra.hasModel && (
-                <span title={`HuggingFace 모델(지도 주황 위성)${extra.hfModelId ? ` — ${extra.hfModelId}` : ""}${extra.hfModelCount > 1 ? ` 외 ${extra.hfModelCount - 1}개` : ""}`} style={{ display: "inline-flex", alignItems: "baseline", maxWidth: "100%" }}>
-                  {satDot(SAT.model)}
-                  {extra.hfModelUrl ? (
-                    <a href={extra.hfModelUrl} target="_blank" rel="noopener noreferrer" style={{ color: "var(--link)", textDecoration: "none", maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "inline-block", verticalAlign: "bottom" }}>
-                      {extra.hfModelId ?? "HF 모델"}
-                    </a>
-                  ) : (
-                    <span>{extra.hfModelId ?? "HF 모델"}</span>
-                  )}
-                  {extra.hfModelCount > 1 && <span style={{ marginLeft: 4, opacity: 0.6 }}>외 {extra.hfModelCount - 1}</span>}
-                </span>
+                <ResourceRow
+                  dot={SAT.model}
+                  name={extra.hfModelId ?? "HF 모델"}
+                  href={extra.hfModelUrl ?? undefined}
+                  title={`HuggingFace 모델(지도 주황 위성)${extra.hfModelId ? ` — ${extra.hfModelId}` : ""}${extra.hfModelCount > 1 ? ` 외 ${extra.hfModelCount - 1}개` : ""}`}
+                  value={extra.hfModelCount > 1 ? <span style={{ opacity: 0.6 }}>외 {extra.hfModelCount - 1}</span> : null}
+                />
               )}
               {extra.hasDataset && (
-                <span title={`HuggingFace 데이터셋(지도 녹색 위성)${extra.hfDatasetId ? ` — ${extra.hfDatasetId}` : ""}${extra.hfDatasetCount > 1 ? ` 외 ${extra.hfDatasetCount - 1}개` : ""}`} style={{ display: "inline-flex", alignItems: "baseline", maxWidth: "100%" }}>
-                  {satDot(SAT.dataset)}
-                  {extra.hfDatasetUrl ? (
-                    <a href={extra.hfDatasetUrl} target="_blank" rel="noopener noreferrer" style={{ color: "var(--link)", textDecoration: "none", maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "inline-block", verticalAlign: "bottom" }}>
-                      {extra.hfDatasetId ?? "HF 데이터셋"}
-                    </a>
-                  ) : (
-                    <span>{extra.hfDatasetId ?? "HF 데이터셋"}</span>
-                  )}
-                  {extra.hfDatasetCount > 1 && <span style={{ marginLeft: 4, opacity: 0.6 }}>외 {extra.hfDatasetCount - 1}</span>}
-                </span>
+                <ResourceRow
+                  dot={SAT.dataset}
+                  name={extra.hfDatasetId ?? "HF 데이터셋"}
+                  href={extra.hfDatasetUrl ?? undefined}
+                  title={`HuggingFace 데이터셋(지도 녹색 위성)${extra.hfDatasetId ? ` — ${extra.hfDatasetId}` : ""}${extra.hfDatasetCount > 1 ? ` 외 ${extra.hfDatasetCount - 1}개` : ""}`}
+                  value={extra.hfDatasetCount > 1 ? <span style={{ opacity: 0.6 }}>외 {extra.hfDatasetCount - 1}</span> : null}
+                />
               )}
             </div>
           )}
