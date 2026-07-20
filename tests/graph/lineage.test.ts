@@ -76,7 +76,7 @@ describe("loadLineage — 조립", () => {
     await db.update(papers).set({ s2Id: "s2A" }).where(eq(papers.id, A));
     await db.insert(paperReferences).values({ paperId: C, citedS2Id: "s2A", intent: "background" });
 
-    const res = await loadLineage(db, A);
+    const res = (await loadLineage(db, A))!; // 존재하는 논문 — non-null 보장
     expect(res.ancestors).toHaveLength(1);
     expect(res.ancestors[0]).toMatchObject({ id: B, title: "Ancestor", insight: "어텐션 차용" });
     expect(res.ancestors[0].intent).toBe("methodology");
@@ -97,7 +97,7 @@ describe("loadLineage — 조립", () => {
       paperId: A,
     });
 
-    const res = await loadLineage(db, A);
+    const res = (await loadLineage(db, A))!; // 존재하는 논문 — non-null 보장
     expect(res.wikiSlug).toBe("paper-self");
   });
 
@@ -106,7 +106,7 @@ describe("loadLineage — 조립", () => {
     const A = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
     await db.insert(papers).values({ id: A, title: "No Wiki", publicationDate: "2020-01", status: "ready" });
 
-    const res = await loadLineage(db, A);
+    const res = (await loadLineage(db, A))!; // 존재하는 논문 — non-null 보장
     expect(res.wikiSlug).toBeNull();
   });
 
@@ -121,7 +121,7 @@ describe("loadLineage — 조립", () => {
       citingId: A, citedId: B, tier: "load", grade: 2, origin: "local", status: "auto",
       signals: { influential: true, mentionCount: 4, sections: ["method"] },
     });
-    const res = await loadLineage(db, A);
+    const res = (await loadLineage(db, A))!; // 존재하는 논문 — non-null 보장
     expect(res.ancestors[0]).toMatchObject({ tier: "load", grade: 2, influential: true, mentionCount: 4 });
   });
 
@@ -137,8 +137,14 @@ describe("loadLineage — 조립", () => {
       citingId: A, citedId: B, tier: "load", grade: 1, origin: "s2", status: "auto",
       signals: { influential: false, intents: ["background", "methodology"], mentionCount: 0, sections: [] },
     });
-    const res = await loadLineage(db, A);
+    const res = (await loadLineage(db, A))!; // 존재하는 논문 — non-null 보장
     expect(res.ancestors[0].methodology).toBe(true);
     expect(res.ancestors[0].influential).toBe(false);
+  });
+
+  it("존재하지 않는 논문 id면 null(라우트가 404로 — 다른 papers API와 일관)", async () => {
+    const db = await createTestDb();
+    const res = await loadLineage(db, "00000000-0000-0000-0000-000000000000");
+    expect(res).toBeNull();
   });
 });

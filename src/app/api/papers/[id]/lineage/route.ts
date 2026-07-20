@@ -6,5 +6,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  return NextResponse.json(await loadLineage(db, id));
+  const lineage = await loadLineage(db, id);
+  if (!lineage) return NextResponse.json({ error: "논문을 찾을 수 없습니다" }, { status: 404 }); // 미존재 id 일관성(다른 papers API와 동일)
+  return NextResponse.json(lineage);
 }
