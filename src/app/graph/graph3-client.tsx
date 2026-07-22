@@ -1678,7 +1678,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     // 출처 필터 합성(07-19 리뷰): 디밍된 노드로 센터링·점화하지 않게 venueMatch 통과 매치만 대상.
     const first = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((n) => searchMatch.has(n.id) && venueMatch(n.id));
     if (!first) return;
-    if (first.kind === "paper") setSelected(first); // 점화(스텁·개념은 카드 없음 — centerAt만)
+    if (first.kind === "paper") {
+      setSelected(first); // 점화(스텁·개념은 카드 없음 — centerAt만)
+      setVenueSelKey(null); // igniteById(1388행)·onNodeClick과 동일한 상호배타 불변식 — 노드 카드 열면 레인 선택 해제
+    }
     // W1-D18: venue 카메라 고정 정책 단일화 — igniteById(1384행)와 동일 가드(산재 조망 유지).
     if (mode !== "venue" && first.x != null && first.y != null) { fgRef.current?.centerAt(first.x, first.y, 800); fgRef.current?.zoom(1.6, 800); }
     markPointer();
