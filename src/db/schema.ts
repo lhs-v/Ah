@@ -67,6 +67,10 @@ export const papers = pgTable("papers", {
   venueYear: integer("venue_year"),
   venueNote: text("venue_note"),
   venueSource: text("venue_source"),
+  // ── 읽기 큐(G-2c §4, 07-22) — 사람 판단 컬럼(가드레일 ③: source/status와 같은 부류) ──
+  //   null=자동(큐 미지정) / pinned=주력(큐 상단 고정) / later=나중에(큐 하단 보관).
+  //   "새로 도착" 단은 별도 상태가 아니라 mapStatus='pending_entry'(도착 라운지)를 큐가 흡수한 것.
+  queueState: text("queue_state", { enum: ["later", "pinned"] }),
 });
 
 // 변경 소식(§9 소비자, 07-18) — 주간 수확이 조용히 덮어쓰던 변화의 사실 로그(재계산 불가한
