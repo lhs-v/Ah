@@ -6,6 +6,7 @@ import { loadVenueLens, NONE_SLUG } from "@/insights/venue-lens";
 import { isVenueCandidate } from "@/ops/status-data";
 import { withFrom } from "@/app/nav-back";
 import { tFull } from "@/app/terms";
+import LensTabs from "@/app/lens-tabs";
 
 // 출처 렌즈 /venues (§9, 07-18): 정본 venue별 편수·비고(oral 등)·하중 공급 % + 미게재 동등 행.
 // 행마다 서재(/library?venue=)·지도(/graph?venue=) 딥링크 — 렌즈 문법(/tasks·/concepts)과 동형.
@@ -27,6 +28,8 @@ export default async function VenuesPage() {
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
+      {/* G-3 E: Explore 렌즈 허브 — 4렌즈 인접 전환 탭(nav Explore 1칸이 정면 진입로). */}
+      <LensTabs current="venues" />
       {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
       <h1 style={{ marginBottom: 4 }}>{tFull("venues")}</h1>
       <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
