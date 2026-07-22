@@ -1,7 +1,7 @@
 /**
  * 관제탑 홈 위젯 데이터 로더 — /api/home 라우트와 홈 서버 페이지가 공유(단일 원천, 1방).
- *   RevisitCard(날짜 시드 하이라이트 3)·AreaGrid(Area 편수+paperIds)·SecondaryRow(gaps·최근·인박스).
- *   ContinueCard(localStorage 클라)·MiniMap(/api/graph)은 별도 소스라 여기 없음.
+ *   회고(날짜 시드 하이라이트 1)·AreaGrid(Area 편수+paperIds)·SecondaryRow(gaps·최근·인박스)·읽기 큐.
+ *   읽기 큐 이어읽기(localStorage 클라)·오늘의 하늘(/api/sky)은 별도 소스라 여기 없음.
  */
 import { desc, eq, count } from "drizzle-orm";
 import type { Db } from "@/db/client";
@@ -15,6 +15,7 @@ import {
   citations,
 } from "@/db/schema";
 import { citationGaps } from "@/citations/gaps";
+import { orderQueue, type QueueStateValue } from "@/insights/reading-queue";
 import { loadNextReadCandidates, type NextReadItem } from "@/insights/next-read";
 import { pendingEntryList, type PendingEntryItem } from "@/onboarding/readiness";
 
@@ -28,6 +29,8 @@ export type HomeHighlight = {
   page: number;
 };
 export type HomeRecent = { id: string; title: string };
+// 읽기 큐(G-2c §4) 행 — 주력(pinned)·나중에(later). 진행률은 클라(reading-store)가 결합.
+export type HomeQueueItem = { id: string; title: string };
 export type HomeGap = { title: string | null; arxivId: string | null; citers: number };
 export type HomePayload = {
   highlights: HomeHighlight[];
@@ -38,7 +41,10 @@ export type HomePayload = {
   // 다음 읽기(E-4 §5) 서버 후보 상위 5 — 클라가 reading-store로 완독·진행 중을 걸러 1~2편 표시.
   nextRead: NextReadItem[];
   // 도착 라운지(F-1 §6.6): pending_entry 논문 전부 + 각 준비 체크리스트. 0이면 카드 미렌더.
+  //   G-2c: 읽기 큐의 "새로 도착" 단이 이 데이터를 흡수(별도 카드 아님).
   pendingEntry: PendingEntryItem[];
+  // 읽기 큐(G-2c §4): 사람이 고른 주력·나중에(papers.queueState) — orderQueue 결정적 정렬.
+  queue: { pinned: HomeQueueItem[]; later: HomeQueueItem[] };
 };
 
 /** 오늘(로컬) 날짜 YYYY-MM-DD. 같은 날 = 같은 시드(RevisitCard 순환 결정성). */
@@ -60,12 +66,23 @@ export function hashSeed(s: string): number {
 export async function loadHomeData(db: Db): Promise<HomePayload> {
   // 논문 제목 맵(전 논문 — 하이라이트·최근 공용). createdAt 내림 = 최근 추가.
   const paperRows = await db
-    .select({ id: papers.id, title: papers.title })
+    .select({ id: papers.id, title: papers.title, createdAt: papers.createdAt, queueState: papers.queueState })
     .from(papers)
     .orderBy(desc(papers.createdAt));
   const titleOf = new Map(paperRows.map((p) => [p.id, p.title ?? "(제목 인식 중)"]));
 
-  // RevisitCard: id 오름순 고정 순열 → 오늘 시드 오프셋부터 순환 3개.
+  // 읽기 큐(G-2c §4): queueState 있는 행만 orderQueue로 결정적 정렬(제목만 클라 전달).
+  const queued = orderQueue(
+    paperRows.map((p) => ({
+      id: p.id,
+      queueState: (p.queueState ?? null) as QueueStateValue,
+      createdAtMs: p.createdAt.getTime(),
+    })),
+  );
+  const toQueueItem = (r: { id: string }): HomeQueueItem => ({ id: r.id, title: titleOf.get(r.id)! });
+  const queue = { pinned: queued.pinned.map(toQueueItem), later: queued.later.map(toQueueItem) };
+
+  // 회고(구 RevisitCard → 2차 행, G-2c): id 오름순 고정 순열 → 오늘 시드 오프셋 1건(같은 날 같은 1건).
   const hlRows = await db
     .select({
       id: highlights.id,
@@ -79,7 +96,7 @@ export async function loadHomeData(db: Db): Promise<HomePayload> {
   const revisit: HomeHighlight[] = [];
   if (hlRows.length > 0) {
     const offset = hashSeed(todaySeed()) % hlRows.length;
-    const take = Math.min(3, hlRows.length);
+    const take = Math.min(1, hlRows.length);
     for (let i = 0; i < take; i++) {
       const h = hlRows[(offset + i) % hlRows.length];
       revisit.push({
@@ -148,5 +165,6 @@ export async function loadHomeData(db: Db): Promise<HomePayload> {
     },
     nextRead,
     pendingEntry,
+    queue,
   };
 }

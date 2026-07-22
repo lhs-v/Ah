@@ -51,7 +51,7 @@ export function laneHue(lane: Lane | string): string {
 }
 
 // (구 AREA_HUE·AREA_PALETTE·areaHue·OTHER_AREA(E-2 §1.5 위치 팔레트)는 07-19 잔재 청소로 제거 —
-//  노드가 myAreaHue를 직접 들고 오고 graph3-client·mini-map은 areaHueByName으로 조회한다. 지도 소비 0.
+//  노드가 myAreaHue를 직접 들고 오고 graph3-client는 areaHueByName으로 조회한다. 지도 소비 0.
 //  §1.10 lane 철거 후 위치 기반 색은 my-areas 시드 색(LANE_HUE)으로 완전 대체됨.)
 // (구 pathPointAt(호길이 비례 보간)은 D-1 인용 경로 draw-on 스윕 폐지와 함께 소비 0 — 제거(2026-07-15 잔재 청소).)
 

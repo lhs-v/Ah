@@ -1,9 +1,9 @@
 "use client";
 
-// 새 논문이 입장 준비됐나? · 도착 이벤트 — 있을 때만 최상단(F-1 §6.6).
+// 새로 도착(구 도착 라운지 카드, F-1 §6.6 → G-2c 읽기 큐 "새로 도착" 단으로 흡수).
 //   pending_entry 논문별 준비 체크리스트(✓/△ + 원인 한 줄 + 행동). 전 항목 ✓(정상 통과 포함)면
 //   [지도에 입장] 강조(--ok) → POST active → /graph?focus=&arrive=1(낙하+점화). 미완이어도 [그래도 입장] 보조.
-//   pending_entry 0이면 부모가 이 카드를 렌더하지 않음(빈 배열이면 여기서도 방어적 null).
+//   섹션 껍데기는 reading-queue.tsx가 담당 — 여기는 행 목록만 export(위젯 수 감축).
 
 import { useState } from "react";
 import Link from "next/link";
@@ -11,28 +11,14 @@ import { useRouter } from "next/navigation";
 import type { PendingEntryItem, ReadinessItem } from "@/onboarding/readiness";
 import { withFrom } from "@/app/nav-back";
 
-export default function ArrivalCard({ items }: { items: PendingEntryItem[] }) {
+export function ArrivalRows({ items }: { items: PendingEntryItem[] }) {
   if (items.length === 0) return null;
   return (
-    <section
-      style={{
-        background: "var(--surface)",
-        border: "1px solid var(--border)",
-        borderRadius: 8,
-        padding: "0.7rem 0.9rem",
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 8 }}>
-        <strong style={{ fontSize: 14 }}>도착 라운지</strong>
-        <span style={{ fontSize: 12, color: "var(--muted)" }}>새 논문이 입장 준비됐나?</span>
-        <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--accent-gold)" }}>{items.length}편 대기</span>
-      </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        {items.map((it) => (
-          <ArrivalRow key={it.id} item={it} />
-        ))}
-      </div>
-    </section>
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {items.map((it) => (
+        <ArrivalRow key={it.id} item={it} />
+      ))}
+    </div>
   );
 }
 
