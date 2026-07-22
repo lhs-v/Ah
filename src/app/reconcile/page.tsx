@@ -281,13 +281,14 @@ export default function ReconcilePage() {
         <>
           {/* 신원(A)·성격(B)은 질문이 달라 각각 독립 덱(위/아래). 한 건씩 집중 판단. */}
           <Deck
-            title={<>Reference Matching <span style={{ fontWeight: 400, color: "var(--muted)" }}>참고문헌 매칭</span></>}
+            // W1-B12: 한글 주·영문 부 — 페이지 h1("인용 확인 Citation Review")과 병기 순서 통일.
+            title={<>참고문헌 매칭 <span style={{ fontWeight: 400, color: "var(--muted)" }}>Reference Matching</span></>}
             desc={<>참고문헌 문자열을 서재의 논문에 퍼지(3층)로 매칭한 후보 — <strong style={{ color: "var(--text)" }}>이 인용이 정말 그 논문인가?</strong> 발췌를 대조해 승인(지도 간선 반영)·거절(영구 억제). 판단하면 다음 건으로.</>}
             items={identity}
             renderCard={(it) => <IdentityCard key={keyOf(it)} it={it} onDecide={decide} />}
           />
           <Deck
-            title={<>Citation Importance <span style={{ fontWeight: 400, color: "var(--muted)" }}>인용 중요도</span></>}
+            title={<>인용 중요도 <span style={{ fontWeight: 400, color: "var(--muted)" }}>Citation Importance</span></>}
             desc={
               <>
                 연결은 확실(arXiv/제목 확정)하되 신호가 진공이라 자동 판정 못 한 인용 —

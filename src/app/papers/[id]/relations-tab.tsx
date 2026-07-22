@@ -85,7 +85,7 @@ export function RelationsTab({ paperId, relations }: { paperId: string; relation
       <div style={{ marginBottom: 16 }}>
         <h3 style={{ fontSize: 14, margin: "0 0 8px", color: "var(--text)" }}>계보 요약</h3>
         {lineageError ? (
-          <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>계보를 불러오지 못했습니다.</p>
+          <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>관계를 불러오지 못했습니다.</p>
         ) : !lineage ? (
           <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>불러오는 중…</p>
         ) : (

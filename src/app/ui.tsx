@@ -149,3 +149,13 @@ export function MetricStrip({
     </div>
   );
 }
+
+// ---------------------------------------------------------------------------
+// formatWorld (W1-B14 — next-read-card 지역 함수에서 공용 승격)
+// ---------------------------------------------------------------------------
+
+/** 세계 인용수 축약 표기: 1000 이상은 "N.NK"(예: 1234 → "1.2K"), 미만은 그대로. */
+export function formatWorld(n: number): string {
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
+  return String(n);
+}

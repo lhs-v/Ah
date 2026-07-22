@@ -68,7 +68,7 @@ export function VenueDetailCard({ card, onClose, onSelectPaper, onHoverPaper }: 
           {card.topPapers.map((p) => (
             <CardRow key={p.id} dir="" title={p.title}
               onClick={() => onSelectPaper(p.id)} onHover={(on) => onHoverPaper(on ? p.id : null)}
-              signals={p.citationCount != null ? <span style={{ fontSize: 10, color: CARD.muted }}>{p.citationCount.toLocaleString()} 인용</span> : undefined} />
+              signals={p.citationCount != null ? <span style={{ fontSize: 10, color: CARD.muted }}>인용 {p.citationCount.toLocaleString()}</span> : undefined} />
           ))}
         </CardSection>
       )}
@@ -147,7 +147,7 @@ export function VenueSimpleCard({ card, onClose, onSelectPaper, onHoverPaper }: 
           {card.topPapers.map((p) => (
             <CardRow key={p.id} dir="" title={p.title}
               onClick={() => onSelectPaper(p.id)} onHover={(on) => onHoverPaper(on ? p.id : null)}
-              signals={p.citationCount != null ? <span style={{ fontSize: 10, color: CARD.muted }}>{p.citationCount.toLocaleString()} 인용</span> : undefined} />
+              signals={p.citationCount != null ? <span style={{ fontSize: 10, color: CARD.muted }}>인용 {p.citationCount.toLocaleString()}</span> : undefined} />
           ))}
         </CardSection>
       )}
