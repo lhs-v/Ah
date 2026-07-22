@@ -41,7 +41,7 @@ describe("loadGraph2", () => {
     const n = g.nodes.find((x) => x.id === p.id)!;
     expect(n.myAreaSlug).toBe("lm");
     expect(n.myAreaName).toBe("언어모델");
-    expect(n.myAreaHue).toBe("#5b8cff");
+    expect(n.myAreaHue).toBe("#6f9dff");
   });
 
   it("primary task가 미매핑이면 misc 폴백 (인박스 수집 태스크)", async () => {

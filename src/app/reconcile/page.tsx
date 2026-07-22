@@ -228,7 +228,7 @@ function Deck({ title, desc, items, renderCard }: {
         )}
       </div>
       <div style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 12px", lineHeight: 1.6 }}>{desc}</div>
-      {total === 0 ? <p style={{ fontSize: 13, color: "var(--muted)" }}>없음 — 모두 처리했습니다.</p> : current ? renderCard(current, idx) : null}
+      {total === 0 ? <p style={{ fontSize: 13, color: "var(--muted)" }}>대기 중인 확인이 없습니다 — 모두 처리했습니다.</p> : current ? renderCard(current, idx) : null}
     </section>
   );
 }

@@ -87,12 +87,13 @@ export function CardRow({ dir, dirColor, title, insight, signals, onClick, onHov
   );
 }
 
-/** 신호 칩 — 충족=금 강조/미충족=흐림. */
+/** 신호 칩 — 충족=밝음(중립)/미충족=흐림. G-2b(C5): 금은 "방향(조상)" 전용 채널이라 상태 표현에서 분리
+ *  ("충족=밝음, 방향=금/청" 원칙). 밝은 중립은 CARD.neutral 계열 재사용. */
 export function SigChip({ on, children }: { on: boolean; children: React.ReactNode }) {
   return (
     <span style={{
       fontSize: 9.5, borderRadius: 5, padding: "0 5px", whiteSpace: "nowrap", lineHeight: "16px",
-      border: `1px solid ${on ? "#6a5a2a" : CARD.border}`, color: on ? CARD.gold : CARD.muted, opacity: on ? 1 : 0.5,
+      border: `1px solid ${on ? "#4a5578" : CARD.border}`, color: on ? CARD.neutral : CARD.muted, opacity: on ? 1 : 0.5,
     }}>{children}</span>
   );
 }

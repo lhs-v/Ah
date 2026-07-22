@@ -65,7 +65,7 @@ export function CollectButton({ input }: { input: CollectInput }) {
     return (
       <Link
         href={`/papers/${paperId}`}
-        style={{ fontSize: 12, color: "#5b8cff", marginLeft: 4 }}
+        style={{ fontSize: 12, color: "var(--link)" /* G-2b: 링크색 리터럴 → 토큰(NLP hue 분리 후 잔존 정리) */, marginLeft: 4 }}
       >
         보기 →
       </Link>

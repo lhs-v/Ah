@@ -11,9 +11,8 @@
 import type React from "react";
 import type { VenueCard as VenueCardData } from "@/insights/venue-card";
 import { CardShell, CardHead, CardSection, CardRow, CARD } from "./card-shell";
-
-/** 최초/최신 제목 1줄 말줄임(card-shell의 clamp2는 2줄용 — 시간 경계는 1줄이 깔끔). */
-const clampInline: React.CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+// G-2b: 지역 상수를 공용 승격(@/app/ui) — 클램프 2규칙(제목 1줄/요약 2줄)의 단일 출처.
+import { clampInline } from "@/app/ui";
 
 /** 간이 카드 데이터(graph3-client venueSimpleCard useMemo 반환 형태 — 타입만 명명). */
 export type VenueSimpleCardData = {

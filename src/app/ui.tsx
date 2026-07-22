@@ -6,6 +6,16 @@
  *   import { PaperMetaLine, TierBadge, MetricStrip } from "@/app/ui";
  */
 
+import type { CSSProperties } from "react";
+
+// ---------------------------------------------------------------------------
+// clampInline (G-2b — venue-card 지역 상수에서 공용 승격)
+// 클램프 2규칙: 제목=1줄 ellipsis(+사용처에서 title 툴팁), 요약/설명=2줄 클램프(card-shell clamp2).
+// ---------------------------------------------------------------------------
+
+/** 1줄 ellipsis(제목용). 사용처에서 title 툴팁을 붙인다. flex 안에선 minWidth:0 필요. */
+export const clampInline: CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+
 // ---------------------------------------------------------------------------
 // PaperMetaLine
 // 사용: <PaperMetaLine first="Kim" authorCount={3} year="2023" venue="NeurIPS" org="MIT" />

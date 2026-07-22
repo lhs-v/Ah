@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import type { Graph2, G2Node } from "@/graph/query2";
@@ -29,6 +29,66 @@ const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false 
 // 역할색: 조상 금(뿌리)·후손 청록(가지) — 분야 팔레트와 불겹침 유지(Multimodal은 #e07aa8로 재배정됨).
 // 금은 이정표 제거(2026-07-13 동결)로 조상 전용이 됐다 — "금 = 영향의 과거 방향" 단일 의미.
 const C = { bg: "#0b0e1a", ring: "rgba(90,102,144,0.14)", anc: "#ffd166", desc: "#4ececb" };
+
+// ── 범례(G-2b, V-7): 외워야 하던 인코딩을 컨트롤 창 하단 접이식으로. 색 견본은 렌더 상수 참조
+//    (C.anc/C.desc·상시 크림·형제 백·위성 3색·스텁 윤곽·혜성 꼬리 — 렌더 코드와 동일 리터럴, 이중화 시 여기만 갱신). ──
+const LEGEND = {
+  ambient: "rgba(235,225,200,1)",  // paintSpiralEdge 상시 잉크(크림)
+  sibling: "rgba(255,255,255,1)",  // paintSpiralEdge 형제선(백)
+  satRepo: "#cbd2ea",              // 위성: 공식 레포(밝은 회청)
+  satModel: "#f2994a",             // 위성: HF 모델(주황)
+  satDataset: "#5ecb8a",           // 위성: HF 데이터셋(녹)
+  stub: "rgba(140,152,190,0.9)",   // 스텁 윤곽원(muted)
+  comet: "rgba(255,240,200,0.25)", // 혜성 꼬리 그라데이션 머리색
+} as const;
+
+/** 범례 한 줄 — [견본][설명]. kind로 견본 형태(점·선·점선원) 분기. */
+function LegendRow({ color, label, kind = "dot" }: { color: string; label: string; kind?: "dot" | "line" | "ring" }) {
+  const swatch: CSSProperties =
+    kind === "line"
+      ? { width: 14, height: 0, borderTop: `2px solid ${color}`, alignSelf: "center" }
+      : kind === "ring"
+        ? { width: 9, height: 9, borderRadius: "50%", border: `1.5px solid ${color}` }
+        : { width: 9, height: 9, borderRadius: "50%", background: color };
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+      <span style={{ flex: "0 0 14px", display: "flex", justifyContent: "center" }}><span style={swatch} /></span>
+      <span>{label}</span>
+    </div>
+  );
+}
+
+/** 범례 패널(V-7) — 기본 접힘(<details> — secondary-row 접이식 문법 재사용). 모드별로 무의미한 항목 숨김:
+ *  venue=레인·별·분야색만 + 점화색 / 그 외 모드=점화·엣지·노드·위성·스텁, 혜성·시대 서사는 계보 전용. */
+function LegendPanel({ mode }: { mode: string }) {
+  const venue = mode === "venue";
+  return (
+    <details style={{ marginTop: 6, fontSize: 11, color: "var(--muted)" }}>
+      <summary style={{ cursor: "pointer", listStyle: "revert" }}>범례</summary>
+      <div style={{ display: "flex", flexDirection: "column", gap: 3, marginTop: 5, lineHeight: 1.5 }}>
+        <LegendRow kind="line" color={C.anc} label="금 = 조상(과거로 · 이 논문이 인용)" />
+        <LegendRow kind="line" color={C.desc} label="청록 = 후손(미래로 · 이 논문을 인용)" />
+        {venue ? (
+          <>
+            <LegendRow kind="line" color={LEGEND.satRepo} label="레인 = 출처(면적=편수)" />
+            <LegendRow color={LEGEND.sibling} label="별 = 논문(분야색 토글=내 Area색)" />
+          </>
+        ) : (
+          <>
+            <LegendRow kind="line" color={LEGEND.ambient} label="크림 선 = 상시 인용" />
+            <LegendRow kind="line" color={LEGEND.sibling} label="백색 선 = 형제(점화 중 계보 내부 결속)" />
+            <LegendRow color={LEGEND.sibling} label="노드 크기 = 피인용 · 밝기 = 영향력 인용" />
+            <LegendRow color={LEGEND.satRepo} label="위성(회청) = 공식 레포" />
+            <LegendRow color={LEGEND.satModel} label="위성(주황) = HF 모델" />
+            <LegendRow color={LEGEND.satDataset} label="위성(녹) = HF 데이터셋" />
+            <LegendRow kind="ring" color={LEGEND.stub} label="윤곽 원 = 코퍼스 밖(스텁)" />
+            {mode === "geneology" && <LegendRow kind="line" color={LEGEND.comet} label="혜성 꼬리 = 급상승(트렌딩)" />}
+          </>
+        )}
+      </div>
+    </details>
+  );
+}
 const LAST_VISIT_KEY = "g3:lastVisit";
 const FIRE_MS = 700; // 4악장 안무 총 길이 (스펙 §7)
 
@@ -1946,6 +2006,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         {growth && (
           <div style={{ marginTop: 6, color: "var(--text)", fontSize: 12 }}>지난 방문 이후 +논문 {growth.papers}</div>
         )}
+        {/* 범례(G-2b, V-7): 접이식·기본 접힘 — 모드별 무의미 항목 숨김. */}
+        <LegendPanel mode={mode} />
         {/* 하단 힌트(§6): muted 9px 한 줄. 상호작용 관례 요약. (G 계보만·shift 비교·깊이는 폐지 — 07-16~17) */}
         <div style={{ marginTop: 6, fontSize: 11, color: "var(--muted)", lineHeight: 1.4 }}>
           클릭 <span style={{ color: C.anc }}>점화</span> · 재클릭/배경/Esc 해제 · 카드 목록 호버 = 지도 강조
@@ -2785,7 +2847,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
                     }
                   } catch { setCollectState("idle"); }
                 }}
-                style={{ ...btn, background: "var(--ok-bg)", border: "1px solid var(--ok-border)", color: "var(--accent-teal)" }}
+                style={{ ...btn, background: "var(--ok-bg)", border: "1px solid var(--ok-border)", color: "var(--ok)" }}
               >
                 + 수집
               </button>

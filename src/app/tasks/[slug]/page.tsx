@@ -5,6 +5,7 @@ import { taskDetail } from "@/classify/lens-queries";
 import { TaskMarkdown } from "@/app/lens-markdown";
 import { CollectButton } from "@/app/collect-button";
 import { withFrom } from "@/app/nav-back";
+import { clampInline } from "@/app/ui";
 
 // 분야 렌즈 상세 /tasks/[slug] (E-3 §4): 설명(마크다운·태스크 링크 재작성) · 내 논문 목록 ·
 // 대표 자원 · "지도에서 이 섹터"(/graph?task=) · 수집 후보(CollectButton 재사용).
@@ -96,13 +97,13 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
       <section style={{ marginTop: 20 }}>
         <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>내 논문</h2>
         {detail.papers.length === 0 ? (
-          <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>이 태스크의 논문이 아직 없습니다.</p>
+          <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>아직 이 태스크의 논문이 없습니다.</p>
         ) : (
           detail.papers.map((p) => (
             <Link key={p.id} href={withFrom(`/papers/${p.id}`, `/tasks/${detail.slug}`)} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
               <article style={{ borderBottom: "1px solid var(--border)", padding: "0.5rem 0.4rem", minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
-                  <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", lineHeight: 1.35, flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 14, fontWeight: 600, ...clampInline, lineHeight: 1.35, flex: 1, minWidth: 0 }} title={p.title ?? undefined}>
                     {p.title ?? "(제목 인식 중)"}
                   </div>
                   {p.year && <span style={{ fontSize: 12, color: "var(--muted)", flex: "0 0 auto" }}>{p.year}</span>}
@@ -130,7 +131,7 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
                 key={c.citedS2Id ?? c.citedArxivId ?? i}
                 style={{ fontSize: 13, display: "flex", alignItems: "center", gap: 8, padding: "5px 0", borderBottom: "1px solid var(--border)", minWidth: 0 }}
               >
-                <span style={{ color: "var(--text)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                <span style={{ color: "var(--text)", flex: 1, minWidth: 0, ...clampInline }} title={c.citedTitle ?? undefined}>
                   {c.citedTitle ?? "(제목 없음)"}
                   {c.citedYear != null && <span style={{ color: "var(--muted)", marginLeft: 4 }}>({c.citedYear})</span>}
                 </span>
