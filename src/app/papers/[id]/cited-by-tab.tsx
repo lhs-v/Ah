@@ -18,7 +18,7 @@ function groupHref(g: CitedByGroup): string | null {
 
 export function CitedByTab({ groups, citationCount }: { groups: CitedByGroup[]; citationCount: number | null }) {
   if (groups.length === 0) {
-    return <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>수집된 피인용 문맥이 아직 없습니다.</p>;
+    return <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>아직 수집된 피인용 문맥이 없습니다.</p>;
   }
   return (
     <div>

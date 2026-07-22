@@ -43,7 +43,7 @@ export default function AreaGrid({ areas }: { areas: AreaGridItem[] }) {
     >
       <div style={{ fontSize: 11, color: "var(--muted)", letterSpacing: 0.3 }}>내 분야</div>
       {areas.length === 0 ? (
-        <div style={{ fontSize: 13, color: "var(--muted)" }}>아직 분류된 논문이 없습니다.</div>
+        <div style={{ fontSize: 13, color: "var(--muted)" }}>아직 분류된 논문이 없습니다. 인박스에서 분류를 승인해 보세요.</div>
       ) : (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           {areas.map((a) => {

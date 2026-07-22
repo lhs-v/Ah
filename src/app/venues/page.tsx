@@ -37,7 +37,7 @@ export default async function VenuesPage() {
         </p>
       )}
 
-      {rows.length === 0 && <p style={{ color: "var(--muted)" }}>아직 출처 라벨이 없습니다.</p>}
+      {rows.length === 0 && <p style={{ color: "var(--muted)" }}>아직 출처 라벨이 없습니다. 논문을 수집하면 원문 게재처에서 자동으로 쌓입니다.</p>}
 
       {rows.length > 0 && (
         <>

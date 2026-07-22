@@ -428,7 +428,7 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
       {empty && (
         // W2-2: 빈 덱 → 잔량 있는 다음 대기열로 순환(전부 0이면 "← 운영 상태로"만).
         <p style={{ color: "var(--muted)", marginTop: 24 }}>
-          처리할 항목이 없습니다. 깨끗합니다. <OpsNextQueue currentHref="/inbox" />
+          처리할 항목이 없습니다 — 모두 처리했습니다. <OpsNextQueue currentHref="/inbox" />
         </p>
       )}
 

@@ -16,7 +16,7 @@ export default function NewsCard({ events }: { events: RecentEvent[] }) {
       <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 8 }}>변경 소식 — 최근 14일</div>
       {events.length === 0 ? (
         <div style={{ fontSize: 12, color: "var(--muted)" }}>
-          소식 없음 — 주간 수확이 게재 전환·피인용 급증·순위 개선을 여기로 보냅니다.
+          아직 소식이 없습니다 — 주간 수확이 게재 전환·피인용 급증·순위 개선을 여기로 보냅니다.
         </div>
       ) : (
         <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 6 }}>

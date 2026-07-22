@@ -2,6 +2,7 @@ import { db } from "@/db/client";
 import { citationGaps } from "@/citations/gaps";
 import { CollectButton } from "@/app/collect-button";
 import { backLabel, backTarget } from "@/app/nav-back";
+import { clampInline } from "@/app/ui";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +22,7 @@ export default async function GapsPage(props: { searchParams: Promise<{ from?: s
         코퍼스 논문들이 공통으로 인용하지만 아직 수집되지 않은 논문입니다.
       </p>
       {gaps.length === 0 ? (
-        <p style={{ color: "var(--muted)" }}>빈틈이 없습니다(참고문헌 데이터가 아직 없을 수 있습니다).</p>
+        <p style={{ color: "var(--muted)" }}>아직 빈틈이 없습니다 — 참고문헌 데이터가 쌓이면 여기로 옵니다.</p>
       ) : (
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
           <thead>
@@ -42,11 +43,14 @@ export default async function GapsPage(props: { searchParams: Promise<{ from?: s
                   style={{ borderBottom: "1px solid var(--border)" }}
                 >
                   <td style={{ padding: "6px 8px", color: "var(--muted)" }}>{i + 1}</td>
-                  <td style={{ padding: "6px 8px" }}>
-                    <span style={{ color: "var(--text)" }}>{g.citedTitle ?? "(제목 없음)"}</span>
-                    {g.citedYear != null && (
-                      <span style={{ color: "var(--muted)", marginLeft: 4 }}>({g.citedYear})</span>
-                    )}
+                  {/* G-2b 클램프 2규칙: 제목=1줄 ellipsis+title 툴팁(긴 제목이 표 행을 다단으로 키우던 지점). */}
+                  <td style={{ padding: "6px 8px", maxWidth: 380 }}>
+                    <span style={{ color: "var(--text)", display: "block", ...clampInline }} title={g.citedTitle ?? undefined}>
+                      {g.citedTitle ?? "(제목 없음)"}
+                      {g.citedYear != null && (
+                        <span style={{ color: "var(--muted)", marginLeft: 4 }}>({g.citedYear})</span>
+                      )}
+                    </span>
                   </td>
                   <td style={{ padding: "6px 8px", color: "var(--muted)" }}>
                     {g.citedCitationCount != null

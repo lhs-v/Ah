@@ -60,7 +60,7 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
           <ConceptMarkdown content={detail.description} />
         </div>
       ) : (
-        <p style={{ fontSize: 14, color: "var(--muted)", marginTop: 16 }}>정의가 아직 없습니다.</p>
+        <p style={{ fontSize: 14, color: "var(--muted)", marginTop: 16 }}>아직 정의가 없습니다.</p>
       )}
 
       {/* 도입 논문: 코퍼스 매칭 시 허브 링크, 밖이면 arXiv 외부 링크 + 수집 버튼 */}
@@ -89,7 +89,7 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
       <section style={{ marginTop: 20 }}>
         <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>사용 타임라인</h2>
         {detail.usage.length === 0 ? (
-          <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>서재에 사용 논문이 없습니다.</p>
+          <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>아직 서재에 사용 논문이 없습니다.</p>
         ) : (
           detail.usage.map((u) => (
             <Link key={u.id} href={withFrom(`/papers/${u.id}`, `/concepts/${detail.slug}`)} style={{ textDecoration: "none", color: "inherit", display: "block" }}>

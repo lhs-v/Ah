@@ -42,7 +42,7 @@ export default function SecondaryRow({
         <div>
           <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 6 }}>수집 후보(빈틈) Top3</div>
           {gaps.length === 0 ? (
-            <div style={{ fontSize: 12, color: "var(--muted)" }}>없음</div>
+            <div style={{ fontSize: 12, color: "var(--muted)" }}>아직 없습니다</div>
           ) : (
             <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 6 }}>
               {gaps.map((g, i) => (
@@ -76,7 +76,7 @@ export default function SecondaryRow({
         <div>
           <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 6 }}>최근 추가</div>
           {recent.length === 0 ? (
-            <div style={{ fontSize: 12, color: "var(--muted)" }}>없음</div>
+            <div style={{ fontSize: 12, color: "var(--muted)" }}>아직 없습니다</div>
           ) : (
             <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 6 }}>
               {recent.map((p) => (
