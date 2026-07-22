@@ -110,7 +110,7 @@ export default async function LibraryPage({
   const highlightOf = new Map(highlightCounts.map((c) => [c.paperId, Number(c.n)]));
   const officialStarOf = new Map(officialStarRows.map((r) => [r.paperId, Number(r.stars ?? 0)]));
   const modelCountOf = new Map(modelCountRows.map((r) => [r.paperId, Number(r.n)]));
-  const pendingReconcile = await db.select({ id: citations.citingId }).from(citations).where(eq(citations.status, "pending"));
+  // (구 pendingReconcile 카운트 쿼리는 G-3에서 "인용 확인" 링크 제거와 함께 삭제 — nav 뱃지가 합산 전담.)
 
   // E-3 §1.10: 논문 → 내 Area. primary task → taskAreaMap → myAreas. 미매핑·무태스크는 misc.
   const areaRows = await db
@@ -177,13 +177,12 @@ export default async function LibraryPage({
           flexWrap: "wrap",
         }}
       >
-        {/* 출처 필터 활성 시 지도에 그대로 운반(07-19 리뷰 — 키·의미가 동일한 ?venue=) */}
-        <Link href={venueParam ? `/graph?venue=${encodeURIComponent(venueParam)}` : "/graph"}>지도 →</Link>
+        {/* 출처 필터 활성 시 지도에 그대로 운반(07-19 리뷰 — 키·의미가 동일한 ?venue=) + from(G-3: 지도 백링크 반응형) */}
+        <Link href={withFrom(venueParam ? `/graph?venue=${encodeURIComponent(venueParam)}` : "/graph", selfPath)}>지도 →</Link>
         <Link href={withFrom("/authors", selfPath)} style={{ marginLeft: 12 }}>저자 →</Link>
         <Link href={withFrom("/gaps", selfPath)} style={{ marginLeft: 12 }}>빈틈 →</Link>
-        <Link href={withFrom("/reconcile", selfPath)} style={{ marginLeft: 12 }}>
-          인용 확인{pendingReconcile.length > 0 ? ` (${pendingReconcile.length})` : ""} →
-        </Link>
+        {/* (구 "인용 확인(N) →"은 G-3 계층 리뷰로 제거 — 운영 트리아지 진입은 nav 뱃지·/status 관문이 전담(G-2a).
+            서재의 운영 링크는 G-2a 이전의 잔재 중복 진입로였다.) */}
         <span style={{ marginLeft: "auto", color: "var(--muted)" }}>논문 {rows.length}편</span>
       </p>
       <UploadForm />

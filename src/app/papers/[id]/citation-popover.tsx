@@ -12,6 +12,7 @@
 import Link from "next/link";
 import type { ReferenceRow } from "@/citations/references-view";
 import { CollectButton } from "@/app/collect-button";
+import { withFrom, currentPathWithQuery } from "@/app/nav-back";
 import { ghostStyle } from "./references-tab";
 import { TierBadge } from "@/app/ui";
 
@@ -141,7 +142,7 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
               논문 보기
             </Link>
             {/* Task 8이 /graph?focus= 를 구현 예정 — 링크만 걸어둔다(§3.4 연동). */}
-            <Link href={`/graph?focus=${row.corpusPaperId}`} style={{ ...btnStyle, borderColor: "#6a5a2a", color: "var(--accent-gold)" }}>
+            <Link href={withFrom(`/graph?focus=${row.corpusPaperId}`, currentPathWithQuery("/library"))} style={{ ...btnStyle, borderColor: "#6a5a2a", color: "var(--accent-gold)" }}>
               지도에서 점화
             </Link>
           </div>
