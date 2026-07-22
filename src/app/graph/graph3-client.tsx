@@ -703,6 +703,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     const m = new URLSearchParams(window.location.search).get("mode");
     if (m === "concept" || m === "cluster" || m === "actor" || m === "venue") setMode(m);
   }, []);
+  // ?mode= URL 동기화(W2-3 — ?venue=·?h= 문법과 동형): 모드 전환을 replaceState로 URL에 반영 —
+  //   북마크·새로고침·from 복귀가 실제 모드를 복원(seed-only는 전환이 URL에 안 남아 리셋됐다).
+  //   기본 모드(geneology)면 파라미터 제거. 시딩 전 스킵 — 초기 effect가 URL을 지우는 경쟁 방지.
+  useEffect(() => {
+    if (!modeSeededRef.current) return;
+    const url = new URL(window.location.href);
+    if (mode === "geneology") url.searchParams.delete("mode");
+    else url.searchParams.set("mode", mode);
+    window.history.replaceState(null, "", url.toString());
+  }, [mode]);
   // 내 흔적 오버레이(§1.6 Step 4): reading-store 진행률 테두리 호+highlightCount 글로우. 전 모드 공통.
   const [traceOn, setTraceOn] = useState(false);
   // 읽기 진행률 맵(paperId→ratio 0~1). traceOn 켤 때 localStorage 1회 스캔(reading-store 클라 계산).
@@ -1757,13 +1767,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
 
         <div style={groupDivider} />
 
-        {/* [2] 검색(§4 고도화): 매치=제목·저자·태스크·개념. 직접 매치만 선명·나머지 감쇠. Enter=첫 매치 centerAt+점화. */}
+        {/* [2] 검색(§4 고도화): 매치=제목·저자·태스크·개념. 직접 매치만 선명·나머지 감쇠. Enter=첫 매치 centerAt+점화.
+            W2-3(V-8): 점화 중엔 nodeDim이 도구·Area 격리를 무시(점화 디밍 우선)하므로, 검색·출처·격리
+            컨트롤에 비활성 "스타일"+title 고지만 얹는다 — 기능 차단 없음(최소 개입·시각 고지). */}
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); centerFirstMatch(); } }}
           placeholder="검색: 제목·저자·태스크·개념"
-          style={{ width: "100%", boxSizing: "border-box", padding: 10, borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", minHeight: 40 }}
+          title={fire ? "점화 해제 후 적용" : undefined}
+          style={{ width: "100%", boxSizing: "border-box", padding: 10, borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", minHeight: 40, opacity: fire ? 0.45 : 1 }}
         />
         {searchMatch && (
           <div style={{ marginTop: 3, fontSize: 11, color: "var(--muted)" }}>
@@ -1780,9 +1793,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         <select
           value={venueSpotlight ?? ""}
           onChange={(e) => { markPointer(); setVenueSpotlight(e.target.value || null); }}
+          title={fire ? "점화 해제 후 적용" : undefined}
           style={{
             width: "100%", boxSizing: "border-box", padding: "6px 8px", borderRadius: 6, fontSize: 12,
-            minHeight: 32, cursor: "pointer",
+            minHeight: 32, cursor: "pointer", opacity: fire ? 0.45 : 1,
             border: `1px solid ${venueSpotlight ? "var(--accent-teal)" : "var(--border)"}`,
             background: venueSpotlight ? "#1e2a52" : "var(--surface)",
             color: venueSpotlight ? "var(--accent-teal)" : "#cbd2ea",
@@ -1807,11 +1821,13 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
                 <button
                   key={area}
                   onClick={() => { markPointer(); setAreaIsolate((cur) => (cur === area ? null : area)); }}
+                  title={fire ? "점화 해제 후 적용" : undefined}
                   style={{
                     display: "flex", alignItems: "center", gap: 4, fontSize: 11, cursor: "pointer",
                     background: active ? "#1e2a52" : "transparent",
                     border: `1px solid ${active ? "var(--accent-teal)" : "var(--border)"}`,
                     borderRadius: 12, padding: "3px 8px", color: "#cbd2ea", minHeight: 32,
+                    opacity: fire ? 0.45 : 1,
                   }}
                 >
                   <span style={{ width: 8, height: 8, borderRadius: "50%", background: areaHueOf(area) }} />
