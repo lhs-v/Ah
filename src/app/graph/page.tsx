@@ -2,8 +2,7 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { loadGraph2 } from "@/graph/query2";
 import { backTarget, backLabel, backLinkRedundant } from "@/app/nav-back";
-import { NAV_TABS } from "@/app/nav-tabs";
-import SlimNavTabs from "@/app/slim-nav";
+import { NAV_TABS, NAV_BAR_H } from "@/app/nav-tabs";
 import Graph3Client from "./graph3-client";
 
 export const dynamic = "force-dynamic";
@@ -19,16 +18,20 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
   // G-3(07-22 사용자 "지도는 왜 서재로만 돌아가나"): /graph도 ?from= 수신 — G-2a 수신 목록의 누락분.
   //   서버 컴포넌트라 searchParams에서 직접 해석(클라 시딩 불요). 폴백은 기존 서재.
   const back = backTarget(searchParams.from, "/library");
-  // G-3: 인라인 탭이 커버하는 맨 경로로의 복귀는 백링크 중복(사용자 지적 "← Library가 왜 또") — 숨김.
-  const showBack = !backLinkRedundant(back, NAV_TABS.map((t) => t.href));
+  // G-3: 전역 nav 탭이 커버하는 맨 경로로의 복귀는 백링크 중복(사용자 지적 "← Library가 왜 또") — 숨김.
+  const showBack = !backLinkRedundant(back, NAV_TABS.map((tab) => tab.href));
   return (
-    <main style={{ height: "100vh", display: "flex", flexDirection: "column", background: "var(--bg)" }}>
-      <header style={{ padding: "0.5rem 1rem", borderBottom: "1px solid var(--border)", color: "var(--text)", display: "flex", alignItems: "center", gap: 12 }}>
-        {showBack && <Link href={back} style={{ fontSize: 13, color: "var(--muted)", flex: "0 0 auto" }}>{backLabel(back)}</Link>}
-        {/* G-3 D(규약 1): 전역 nav 숨김의 대가로 헤더 행 안 인라인 탭 — 높이 추가 없이 백링크 옆.
-            활성 강조된 Graph 탭이 화면 제목을 겸한다(구 <strong>지도</strong> 중복 제거). */}
-        <SlimNavTabs />
-      </header>
+    // G-3 3라운드(사용자 "왜 그래프에서 nav 포맷이 바뀌나"): 지도도 전역 nav 바로 통일 —
+    //   구 헤더 행 안 SlimNavTabs 제거. 높이는 100vh에서 전역 바(NAV_BAR_H 고정)를 뺀 값 —
+    //   전역 바가 일반 흐름을 차지하므로 100vh 그대로면 그만큼 페이지가 넘쳐 스크롤이 생긴다.
+    <main style={{ height: `calc(100vh - ${NAV_BAR_H}px)`, display: "flex", flexDirection: "column", background: "var(--bg)" }}>
+      {/* 헤더 행은 컨텍스트 복귀(showBack)일 때만 — 백링크 단독. 아니면 행 자체 미렌더(공간 회수).
+          캔버스 wrapper(graph3-client 최상위)가 flex:1이라 헤더 유무와 무관하게 남은 높이를 정확히 채운다. */}
+      {showBack && (
+        <header style={{ padding: "0.5rem 1rem", borderBottom: "1px solid var(--border)", color: "var(--text)", display: "flex", alignItems: "center", gap: 12 }}>
+          <Link href={back} style={{ fontSize: 13, color: "var(--muted)", flex: "0 0 auto" }}>{backLabel(back)}</Link>
+        </header>
+      )}
       <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} />
     </main>
   );

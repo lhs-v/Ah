@@ -153,8 +153,9 @@ export default function ReaderSplit({
           {backLabel(back)}
         </a>
         )}
-        {/* G-3 D(규약 1): 전역 nav 숨김의 대가로 슬림바 안 인라인 탭 — 좁아서 compact(3칸+⌘K). */}
-        <SlimNavTabs compact />
+        {/* G-3 D(규약 1): 전역 nav 숨김의 대가로 슬림바 안 인라인 탭(3칸+⌘K) — 리더는 세로 공간이
+            본문 판독 면적에 직결되는 유일한 화면이라 남긴 의도된 예외(3라운드에서 지도는 전역 바로 통일). */}
+        <SlimNavTabs />
         <span
           title={paperTitle ?? undefined}
           style={{

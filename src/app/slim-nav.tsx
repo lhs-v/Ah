@@ -1,8 +1,10 @@
 "use client";
 
-// 슬림 nav 인라인 탭(G-3 D) — 몰입 화면(지도 헤더·리더 슬림바)에서 "전역 nav 상시"(규약 1)의
-// 실현체. 전역 바(nav.tsx)는 두 화면에서 계속 숨긴다(이중 표시 방지) — 대신 이 탭이 기존 행
-// 안에서(백링크 옆·높이 추가 없이) 같은 목적지 목록(NAV_TABS 단일 원천)을 제공한다.
+// 슬림 nav 인라인 탭(G-3 D → 3라운드에서 리더 전용) — "전역 nav 상시"(규약 1)의 리더 쪽 실현체.
+// 리더 /papers/[id]는 세로 공간이 본문 판독 면적에 직결되는 유일한 화면이라 전역 바 대신 이 탭이
+// 슬림 바 기존 행 안에서(백링크 옆·높이 추가 없이) 같은 목적지 목록(NAV_TABS 단일 원천)을 제공한다
+// — 의도된 예외(규약 1의 "슬림 변형" 조항). 지도 /graph는 3라운드(사용자 "왜 그래프에서 nav 포맷이
+// 바뀌나")에서 전역 바로 통일되어 여기서 빠졌다 — 구 5칸 분기(compact prop)도 함께 제거.
 // 아이콘 없이 텍스트 축약·현재 화면 강조. ⌘K 버튼 필수 포함(palette:open — nav와 같은 문법).
 
 import Link from "next/link";
@@ -10,13 +12,12 @@ import { usePathname } from "next/navigation";
 import { NAV_TABS, isNavTabActive } from "./nav-tabs";
 import { t } from "./terms";
 
-export default function SlimNavTabs({ compact = false }: { compact?: boolean }) {
+export default function SlimNavTabs() {
   const pathname = usePathname();
-  // 리더 슬림바는 좁다(백링크·제목·점화 버튼과 동거) — compact는 Home·Library·Graph 3칸만.
-  // 지도 헤더는 여유가 있어 5칸 전부. ⌘K는 양쪽 다 필수.
-  const tabs = compact
-    ? NAV_TABS.filter((tab) => tab.term === "home" || tab.term === "library" || tab.term === "graph")
-    : NAV_TABS;
+  // 리더 슬림바는 좁다(백링크·제목·점화 버튼과 동거) — Home·Library·Graph 3칸만 + ⌘K.
+  const tabs = NAV_TABS.filter(
+    (tab) => tab.term === "home" || tab.term === "library" || tab.term === "graph",
+  );
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 2, flex: "0 0 auto" }}>
       {tabs.map((tab) => {
