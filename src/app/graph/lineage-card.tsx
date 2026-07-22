@@ -258,7 +258,7 @@ export function LineageCard({
 
       {/* ── ③ 관계 — Cites(→금)·Cited by(←청록) 통합 한 섹션. 신호 3칩·2줄 클램프·점진 확장. ── */}
       {error ? (
-        <CardSection label="관계"><p style={{ opacity: 0.6, color: "#e88", fontSize: 13, margin: 0 }}>관계를 불러오지 못했습니다.</p></CardSection>
+        <CardSection label="관계"><p style={{ opacity: 0.6, color: "var(--err)", fontSize: 13, margin: 0 }}>관계를 불러오지 못했습니다.</p></CardSection>
       ) : !lineage ? (
         <CardSection label="관계"><p style={{ opacity: 0.5, fontSize: 13, margin: 0 }}>불러오는 중…</p></CardSection>
       ) : (

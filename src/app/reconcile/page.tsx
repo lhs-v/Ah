@@ -136,9 +136,10 @@ function IdentityCard({ it, onDecide }: { it: Item; onDecide: (it: Item, approve
         ) : (
           <span style={{ fontSize: 11, color: "var(--muted)" }}>매칭 근거 미기록 — 다음 재구축에서 채워짐</span>
         )}
+        {/* W1-C17: 무스타일 네이티브 버튼 → 기존 버튼 문법(navBtn — venues/confirm btn과 동형) 적용 */}
         <span style={{ marginLeft: "auto", display: "inline-flex", gap: 8 }}>
-          <button onClick={() => onDecide(it, true)}>승인</button>
-          <button onClick={() => onDecide(it, false)}>거절</button>
+          <button style={{ ...navBtn(false), fontWeight: 600 }} onClick={() => onDecide(it, true)}>승인</button>
+          <button style={navBtn(false)} onClick={() => onDecide(it, false)}>거절</button>
         </span>
       </div>
     </article>
@@ -176,10 +177,11 @@ function NatureCard({ it, onTier }: { it: Item; onTier: (it: Item, tier: "load" 
         </div>
       )}
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <button onClick={() => onTier(it, "load")} title="이 인용에 실제로 기대고 있다(방법 차용·베이스라인·의존) — 지도에 잉크 간선">
+        {/* W1-C17: 무스타일 네이티브 버튼 → 기존 버튼 문법 적용(승인/거절과 동일 규칙) */}
+        <button style={{ ...navBtn(false), fontWeight: 600 }} onClick={() => onTier(it, "load")} title="이 인용에 실제로 기대고 있다(방법 차용·베이스라인·의존) — 지도에 잉크 간선">
           load(하중)으로 확정
         </button>
-        <button onClick={() => onTier(it, "nominal")} title="지나가는 언급·배경 — 연결은 유지되나 지도 잉크 없음">
+        <button style={navBtn(false)} onClick={() => onTier(it, "nominal")} title="지나가는 언급·배경 — 연결은 유지되나 지도 잉크 없음">
           nominal(명목)으로 확정
         </button>
       </div>

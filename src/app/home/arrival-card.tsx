@@ -88,7 +88,7 @@ function ArrivalRow({ item }: { item: PendingEntryItem }) {
             disabled={busy}
             style={{
               fontSize: 13, fontWeight: 600, padding: "5px 14px", borderRadius: 6,
-              border: "1px solid #3a6a4a", background: "#0e2018", color: "var(--ok)",
+              border: "1px solid var(--ok-border)", background: "var(--ok-bg)", color: "var(--ok)",
               cursor: busy ? "not-allowed" : "pointer", whiteSpace: "nowrap",
             }}
           >

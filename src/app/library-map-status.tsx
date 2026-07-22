@@ -44,7 +44,7 @@ export default function LibraryMapStatus({ paperId, status }: { paperId: string;
         <button
           onClick={(e) => { e.preventDefault(); if (!busy) setStatus("active", true); }}
           disabled={busy}
-          style={{ fontSize: 11, padding: "1px 8px", borderRadius: 5, border: "1px solid #3a6a4a", background: "#0e2018", color: "var(--ok)", cursor: busy ? "not-allowed" : "pointer", whiteSpace: "nowrap" }}
+          style={{ fontSize: 11, padding: "1px 8px", borderRadius: 5, border: "1px solid var(--ok-border)", background: "var(--ok-bg)", color: "var(--ok)", cursor: busy ? "not-allowed" : "pointer", whiteSpace: "nowrap" }}
         >
           {busy ? "입장 중…" : "입장"}
         </button>

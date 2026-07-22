@@ -47,8 +47,8 @@ const btn = (variant: "approve" | "reject"): React.CSSProperties => ({
   borderRadius: 6,
   cursor: "pointer",
   minHeight: 32,
-  border: variant === "approve" ? "1px solid #3a6a4a" : "1px solid var(--border)",
-  background: variant === "approve" ? "#0e2018" : "var(--bg)",
+  border: variant === "approve" ? "1px solid var(--ok-border)" : "1px solid var(--border)",
+  background: variant === "approve" ? "var(--ok-bg)" : "var(--bg)",
   color: variant === "approve" ? "var(--ok)" : "var(--muted)",
 });
 
