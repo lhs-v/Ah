@@ -73,6 +73,13 @@ export function backLabel(target: string): string {
   return key ? `← ${t(key)}` : "← Back";
 }
 
+/** G-3(07-22 사용자 "왜 ← Library가 또 있나"): 백링크 자신에게도 규약 2 적용 —
+ *  복귀처가 "나열된 nav 탭의 맨 경로"와 정확히 같으면(쿼리·해시·하위 경로 없음) 백링크는 순수 중복이라 숨긴다.
+ *  탭이 못 하는 복귀(필터 쿼리 보존·렌즈 상세·다른 논문)일 때만 생존. coveredTabs=그 화면에 실제 보이는 탭 목록. */
+export function backLinkRedundant(target: string, coveredTabs: readonly string[]): boolean {
+  return coveredTabs.includes(target); // 쿼리/해시/하위 경로가 있으면 문자열이 달라져 자동 생존
+}
+
 /** 클라 전용 — 현재 경로+쿼리(?from 값용). SSR·window 부재 시 폴백. */
 export function currentPathWithQuery(fallback: string): string {
   if (typeof window === "undefined") return fallback;
