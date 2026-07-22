@@ -50,7 +50,7 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
       {/* "지도에서 이 섹터" — 하드 네비(그래프 페이지로 이동, ?task= 딥링크) */}
       <div style={{ marginTop: 10 }}>
         <a
-          href={`/graph?task=${detail.slug}`}
+          href={withFrom(`/graph?task=${detail.slug}`, `/tasks/${detail.slug}`)}
           style={{
             display: "inline-block",
             fontSize: 13,

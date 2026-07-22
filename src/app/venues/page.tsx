@@ -4,6 +4,7 @@ import { db } from "@/db/client";
 import { papers } from "@/db/schema";
 import { loadVenueLens, NONE_SLUG } from "@/insights/venue-lens";
 import { isVenueCandidate } from "@/ops/status-data";
+import { withFrom } from "@/app/nav-back";
 
 // 출처 렌즈 /venues (§9, 07-18): 정본 venue별 편수·비고(oral 등)·하중 공급 % + 미게재 동등 행.
 // 행마다 서재(/library?venue=)·지도(/graph?venue=) 딥링크 — 렌즈 문법(/tasks·/concepts)과 동형.
@@ -79,7 +80,7 @@ export default async function VenuesPage() {
               <span style={{ flex: "0 0 72px", fontSize: 12, textAlign: "right", whiteSpace: "nowrap" }}>
                 <Link href={`/library?venue=${encodeURIComponent(r.slug)}`} style={{ color: "var(--link)" }}>서재</Link>
                 {" · "}
-                <Link href={`/graph?venue=${encodeURIComponent(r.slug)}`} style={{ color: "var(--link)" }}>지도</Link>
+                <Link href={withFrom(`/graph?venue=${encodeURIComponent(r.slug)}`, "/venues")} style={{ color: "var(--link)" }}>지도</Link>
               </span>
             </div>
           ))}

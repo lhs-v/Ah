@@ -194,7 +194,8 @@ export function LineageCard({
               </div>
             </div>
             <div style={metricCol}>
-              <div style={metricLabel}>영향력</div>
+              {/* G-3 용어 브리지: 이 수치가 아래 신호 칩 "Highly Influential"과 같은 S2 개념임을 잇는다 */}
+              <div style={metricLabel} title="S2 Highly Influential Citations — 신호 칩의 Highly Influential과 같은 개념">영향력(HI)</div>
               <div style={{ fontSize: 13, color: GOLD }}>
                 {extra.influentialCitationCount != null && extra.influentialCitationCount > 0 ? extra.influentialCitationCount.toLocaleString() : "—"}
               </div>

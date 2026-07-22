@@ -18,7 +18,7 @@
 // AI 질문 로직은 Task 3에서 annotation-layer 카드로 이관 완료 → 이 셸엔 질문 UI가 없다.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { backLabel, backTarget } from "@/app/nav-back";
+import { backLabel, backTarget, withFrom, currentPathWithQuery } from "@/app/nav-back";
 import type { ReferenceRow } from "@/citations/references-view";
 import Reader, { type ReaderApi, type PageRenderInfo } from "./reader";
 import { LinkLayer } from "./link-layer";
@@ -164,7 +164,7 @@ export default function ReaderSplit({
           {paperTitle ?? "(제목 인식 중)"}
         </span>
         <a
-          href={`/graph?focus=${paperId}`}
+          href={withFrom(`/graph?focus=${paperId}`, currentPathWithQuery(`/papers/${paperId}`))}
           style={{
             flex: "0 0 auto",
             fontSize: 12,

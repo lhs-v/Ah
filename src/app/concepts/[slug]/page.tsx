@@ -39,7 +39,7 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
       {/* 지도 개념 모드 링크 */}
       <div style={{ marginTop: 10 }}>
         <a
-          href="/graph?mode=concept"
+          href={withFrom("/graph?mode=concept", `/concepts/${detail.slug}`)}
           style={{
             display: "inline-block",
             fontSize: 13,
