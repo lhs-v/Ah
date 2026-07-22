@@ -1,16 +1,67 @@
 import { db } from "@/db/client";
 import { citationGaps } from "@/citations/gaps";
+import { commonPriorWorks, commonFollowUps, type CommonRefRow } from "@/insights/common-refs";
 import { CollectButton } from "@/app/collect-button";
 import { backLabel, backTarget } from "@/app/nav-back";
 import { clampInline } from "@/app/ui";
 
 export const dynamic = "force-dynamic";
 
+// G-2d 기능 2 — 공통 선행/후속 표(기존 gaps 표 문법 동형). 근거 수치("내 서재 N편") 필수 노출.
+function CommonRefTable({ rows, evidenceLabel }: { rows: CommonRefRow[]; evidenceLabel: string }) {
+  return (
+    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+      <thead>
+        <tr style={{ borderBottom: "2px solid var(--border)", color: "var(--muted)", textAlign: "left" }}>
+          <th style={{ padding: "4px 8px" }}>#</th>
+          <th style={{ padding: "4px 8px" }}>제목</th>
+          <th style={{ padding: "4px 8px" }}>인용수</th>
+          <th style={{ padding: "4px 8px" }}>{evidenceLabel}</th>
+          <th style={{ padding: "4px 8px" }}></th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((g, i) => {
+          const isCollectable = g.arxivId != null || g.openAccessPdfUrl != null;
+          return (
+            <tr key={g.s2Id ?? g.arxivId ?? g.title ?? i} style={{ borderBottom: "1px solid var(--border)" }}>
+              <td style={{ padding: "6px 8px", color: "var(--muted)" }}>{i + 1}</td>
+              <td style={{ padding: "6px 8px", maxWidth: 380 }}>
+                <span style={{ color: "var(--text)", display: "block", ...clampInline }} title={g.title ?? undefined}>
+                  {g.title ?? "(제목 없음)"}
+                  {g.year != null && <span style={{ color: "var(--muted)", marginLeft: 4 }}>({g.year})</span>}
+                </span>
+              </td>
+              <td style={{ padding: "6px 8px", color: "var(--muted)" }}>
+                {g.citationCount != null ? g.citationCount.toLocaleString() : "—"}
+              </td>
+              {/* 근거 수치 — 블랙박스 금지: 내 서재의 몇 편이 이 문헌과 공통으로 엮이는가 */}
+              <td style={{ padding: "6px 8px", color: "var(--accent-teal)" }}>{g.count}편</td>
+              <td style={{ padding: "6px 8px" }}>
+                {isCollectable && (
+                  <CollectButton
+                    input={{ s2Id: g.s2Id, arxivId: g.arxivId, title: g.title, openAccessPdfUrl: g.openAccessPdfUrl }}
+                  />
+                )}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
 export default async function GapsPage(props: { searchParams: Promise<{ from?: string }> }) {
   const { from } = await props.searchParams;
   // W2-1(?from= 규약): 발신처로 1단계 복귀 — 무효/부재면 서재 폴백.
   const back = backTarget(from, "/library");
-  const gaps = await citationGaps(db, 50);
+  // 요청 시 계산·캐시 금지(가드레일 ④) — 수백 편 규모 in-memory 집계.
+  const [gaps, priors, followUps] = await Promise.all([
+    citationGaps(db, 50),
+    commonPriorWorks(db, { min: 3, limit: 20 }),
+    commonFollowUps(db, { min: 3, limit: 20 }),
+  ]);
 
   return (
     <main style={{ maxWidth: 800, margin: "0 auto", padding: "1rem" }}>
@@ -77,6 +128,29 @@ export default async function GapsPage(props: { searchParams: Promise<{ from?: s
             })}
           </tbody>
         </table>
+      )}
+
+      {/* G-2d 기능 2 — 공통 선행 문헌(Connected Papers식): 제목 지문 그룹핑이라 식별자 결손 참고문헌도
+          한 문헌으로 합산된다(위 표는 식별자 키). N≥3만 — "내 서재 N편이 공통 인용"이 근거. */}
+      <h2 style={{ fontSize: 16, marginTop: 32, marginBottom: 4 }}>공통 선행 문헌</h2>
+      <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
+        내 서재 3편 이상이 공통으로 인용하는 서재 밖 문헌입니다(제목 기준 합산).
+      </p>
+      {priors.length === 0 ? (
+        <p style={{ color: "var(--muted)", fontSize: 13 }}>아직 3편 이상 겹치는 선행 문헌이 없습니다.</p>
+      ) : (
+        <CommonRefTable rows={priors} evidenceLabel="내 서재 공통 인용" />
+      )}
+
+      {/* 공통 후속: paperReception(인용자 샘플) 동형 집계 — 표본이 얇아 결과가 있을 때만 그린다. */}
+      {followUps.length > 0 && (
+        <>
+          <h2 style={{ fontSize: 16, marginTop: 32, marginBottom: 4 }}>공통 후속 문헌</h2>
+          <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
+            서재 밖에서 내 서재 3편 이상을 공통으로 인용하는 문헌입니다.
+          </p>
+          <CommonRefTable rows={followUps} evidenceLabel="내 서재 피인용" />
+        </>
       )}
     </main>
   );
