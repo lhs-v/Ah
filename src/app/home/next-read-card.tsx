@@ -8,6 +8,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { loadProgress } from "@/viewer/reading-store";
+import { formatWorld } from "@/app/ui";
 
 // 클라 안전 형태(서버 next-read.ts의 NextReadItem 부분집합 — DB 모듈을 클라 번들에 끌지 않으려 재선언).
 export type NextReadItem = {
@@ -17,11 +18,7 @@ export type NextReadItem = {
   worldCitations: number;
 };
 
-/** 세계 인용수 축약 표기: 1000 이상은 "N.NK"(예: 1234 → "1.2K"), 미만은 그대로. */
-function formatWorld(n: number): string {
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
-  return String(n);
-}
+// formatWorld는 공용 유틸(@/app/ui)로 승격(W1-B14) — 표기 규칙 단일 출처.
 
 export default function NextReadCard({ candidates }: { candidates: NextReadItem[] }) {
   const [mounted, setMounted] = useState(false);

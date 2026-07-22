@@ -192,7 +192,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     degreeMap.set(r.citedId, (degreeMap.get(r.citedId) ?? 0) + 1);
   }
   for (const e of edgeRows) {
-    if (e.type === "citation") continue; // 잔존 캐시 이중 계상 방지
+    // (W1-E22: 구 "citation 잔존 캐시" 방어 가드 제거 — enum에서 citation 자체가 사라짐)
     degreeMap.set(e.srcId, (degreeMap.get(e.srcId) ?? 0) + 1);
     degreeMap.set(e.dstId, (degreeMap.get(e.dstId) ?? 0) + 1);
   }
@@ -606,8 +606,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     });
   }
   for (const e of edgeRows) {
-    if (e.type === "citation") continue; // 잔존 캐시 행 무시(0024가 정리 — 이중 링크 방지)
-    linksOut.push({ source: e.srcId, target: e.dstId, type: e.type as "semantic" | "wiki", weight: e.weight, directed: false });
+    // (W1-E22: 구 "citation 잔존 캐시" 방어 가드 제거 — enum에서 citation 자체가 사라짐)
+    linksOut.push({ source: e.srcId, target: e.dstId, type: e.type, weight: e.weight, directed: false });
   }
   for (const [concept, ids] of promoted) {
     for (const id of ids) {

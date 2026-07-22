@@ -22,7 +22,7 @@ export default async function TasksPage({
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
       <h1 style={{ marginBottom: 4 }}>분야</h1>
       <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-        내 서재의 태스크를 내 Area별로 모았습니다.
+        내 서재의 태스크를 내 분야별로 모았습니다.
         {areaFilter && (
           <Link href="/tasks" style={{ color: "var(--link)" }}>전체 보기 →</Link>
         )}
@@ -33,7 +33,7 @@ export default async function TasksPage({
         <p style={{ color: "var(--muted)" }}>아직 분류된 태스크가 없습니다.</p>
       )}
       {tree.length > 0 && shown.length === 0 && (
-        <p style={{ color: "var(--muted)" }}>해당 Area에 태스크가 없습니다.</p>
+        <p style={{ color: "var(--muted)" }}>해당 분야에 태스크가 없습니다.</p>
       )}
 
       {shown.map((a) => (

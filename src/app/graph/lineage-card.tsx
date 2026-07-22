@@ -258,7 +258,7 @@ export function LineageCard({
 
       {/* ── ③ 관계 — Cites(→금)·Cited by(←청록) 통합 한 섹션. 신호 3칩·2줄 클램프·점진 확장. ── */}
       {error ? (
-        <CardSection label="관계"><p style={{ opacity: 0.6, color: "#e88", fontSize: 13, margin: 0 }}>계보를 불러오지 못했습니다.</p></CardSection>
+        <CardSection label="관계"><p style={{ opacity: 0.6, color: "var(--err)", fontSize: 13, margin: 0 }}>관계를 불러오지 못했습니다.</p></CardSection>
       ) : !lineage ? (
         <CardSection label="관계"><p style={{ opacity: 0.5, fontSize: 13, margin: 0 }}>불러오는 중…</p></CardSection>
       ) : (
@@ -286,6 +286,16 @@ export function LineageCard({
                     onClick={onSelectItem ? () => onSelectItem(it.id) : undefined}
                     onHover={onHoverItem ? (on) => onHoverItem(on ? it.id : null) : undefined}
                     signals={signalsOf(it)}
+                    // W1-A6: 행 본체 클릭(점화)과 별개로 그 논문 허브로 바로 가는 상시 액션.
+                    action={
+                      <a
+                        href={`/papers/${it.id}`}
+                        title="논문 허브 열기"
+                        style={{ fontSize: 11, color: "var(--link)", textDecoration: "none", whiteSpace: "nowrap" }}
+                      >
+                        허브 ↗
+                      </a>
+                    }
                   />
                 ))}
                 {moreCount > 0 && (
@@ -343,9 +353,7 @@ export function LineageCard({
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {/* 허브 열기: 의도적 하드 네비게이션(<a>) — 그래프를 떠나 논문 허브로. Next <Link> 아님 */}
           <a href={`/papers/${node.id}`} style={{ ...actionBtn, textDecoration: "none", color: "var(--link)" }}>허브 열기 →</a>
-          {lineage?.wikiSlug && (
-            <a href={`/wiki/${encodeURIComponent(lineage.wikiSlug)}`} style={{ ...actionBtn, textDecoration: "none", color: TEAL }}>위키 →</a>
-          )}
+          {/* W1-A3: "위키 →" 제거 — /wiki 라우트 봉인(위키 동결). 위키 2.0 부활 시 wikiSlug 링크 복원. */}
           {/* (구 계보만(G)·비교에 추가 버튼은 07-17d 기능 폐지와 함께 제거.) */}
           {node.isStub && onCollect && (
             <button onClick={onCollect} style={{ ...actionBtn, color: GOLD, borderColor: "#6a5a2a" }}>+수집</button>

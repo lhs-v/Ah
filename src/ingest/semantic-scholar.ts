@@ -140,7 +140,7 @@ export type ReceptionItem = {
 export type ReferenceItem = {
   citedS2Id: string | null;
   citedArxivId: string | null;
-  intent: string | null;        // 호환: intents[0]
+  // (구 intent 단수 필드는 W1-E24에서 제거 — intents[0]와 동치, 소비처가 배열을 직독)
   intents: string[];            // 배열 전체 보존 (§2.4 — 구현은 첫 값만 취하던 유실 수리)
   isInfluential: boolean;
   // §2.3 cited 실체 — 코퍼스 밖 스텁(이름·연도·인용수)
@@ -159,7 +159,6 @@ export function toReferenceItem(r: any): ReferenceItem | null {
   return {
     citedS2Id: cp.paperId ?? null,
     citedArxivId: cp.externalIds?.ArXiv ?? null,
-    intent: r.intents?.[0] ?? null,
     intents: Array.isArray(r.intents) ? r.intents : [],
     isInfluential: !!r.isInfluential,
     citedTitle: cp.title ?? null,

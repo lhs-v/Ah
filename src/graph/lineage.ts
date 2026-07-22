@@ -1,5 +1,5 @@
 import { eq, or, and, desc, inArray } from "drizzle-orm";
-import { papers, paperReferences, edgeInsights, wikiPages, citations } from "@/db/schema";
+import { papers, paperReferences, wikiPages, citations } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { monthValue } from "./query2";
 import { ensureCrossFor } from "@/insights/cross-attention";
@@ -92,7 +92,7 @@ export async function loadLineage(db: Db, paperId: string): Promise<Lineage | nu
     const r = myRefs.find(
       (x) => (x.citedS2Id && x.citedS2Id === info.s2Id) || (x.citedArxivId && x.citedArxivId === info.arxivId),
     );
-    return r?.intent ?? null;
+    return r?.intents?.[0] ?? null; // W1-E24: 단수 intent 컬럼 제거 — intents[0] 직독(동치)
   };
 
   // self의 s2Id/arxivId를 인용한 후손들의 intent (인바운드 — edges.ts (b) 참조)
@@ -103,11 +103,10 @@ export async function loadLineage(db: Db, paperId: string): Promise<Lineage | nu
     ? await db.select().from(paperReferences).where(or(...inboundConds))
     : [];
   const descIntentOf = new Map<string, string | null>();
-  for (const r of inboundRefs) if (!descIntentOf.has(r.paperId)) descIntentOf.set(r.paperId, r.intent ?? null);
+  for (const r of inboundRefs) if (!descIntentOf.has(r.paperId)) descIntentOf.set(r.paperId, r.intents?.[0] ?? null);
 
-  const insightRows = await db.select().from(edgeInsights);
-  const insightFor = (citing: string, cited: string): string | null =>
-    insightRows.find((i) => i.citingId === citing && i.citedId === cited)?.insight ?? null;
+  // W1-E25: edgeInsights 봉인 — 전량 select 제거. insight는 null 고정(타입 유지 — lineage-card는 null-safe).
+  //   D-2c 부활 시 여기서 (citingId, citedId) 스코프 select로 복원할 것(구 전량 로드는 스케일 함정).
 
   // 인용 신호 뱃지용 citations 한 번 로드 — N+1 없이 Map으로 키: "citingId|citedId"
   const citationRows = await db
@@ -142,7 +141,7 @@ export async function loadLineage(db: Db, paperId: string): Promise<Lineage | nu
         title: info.title ?? "(제목 미상)",
         publicationDate: info.pub,
         intent: dir === "anc" ? intentFor(id) : (descIntentOf.get(id) ?? null),
-        insight: insightFor(citing, cited),
+        insight: null, // W1-E25: edgeInsights 봉인 — D-2c 부활 전까지 항상 null
         ...signals,
       }];
     });

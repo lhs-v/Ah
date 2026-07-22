@@ -35,14 +35,14 @@ const META: PaperMeta = {
 const REFS: ReferenceItem[] = [
   {
     citedS2Id: "s2-layernorm", citedArxivId: "1607.06450",
-    intent: "methodology", intents: ["methodology"], isInfluential: true,
+    intents: ["methodology"], isInfluential: true,
     citedTitle: "Layer Normalization", citedYear: 2016,
     citedAuthors: ["J. Ba", "J. Kiros", "G. Hinton"], citedCitationCount: 30000,
     citedOpenAccessPdfUrl: "https://oa/layernorm", citedDoi: "10.2/y",
   },
   {
     citedS2Id: "s2-adam", citedArxivId: "1412.6980",
-    intent: null, intents: [], isInfluential: false,
+    intents: [], isInfluential: false,
     citedTitle: "Adam", citedYear: 2014,
     citedAuthors: ["D. Kingma", "J. Ba"], citedCitationCount: 100000,
     citedOpenAccessPdfUrl: null, citedDoi: null,

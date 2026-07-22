@@ -45,7 +45,7 @@ export function CitedByTab({ groups, citationCount }: { groups: CitedByGroup[]; 
                 <span style={{ fontSize: 14, color: "var(--text)", lineHeight: 1.4 }}>{g.title}</span>
               )}
               {g.localId && (
-                <span style={{ fontSize: 10, color: "var(--accent-teal)", border: "1px solid #3a6a4a", borderRadius: 6, padding: "0 5px" }}>서재</span>
+                <span style={{ fontSize: 10, color: "var(--accent-teal)", border: "1px solid var(--ok-border)", borderRadius: 6, padding: "0 5px" }}>서재</span>
               )}
               {g.isInfluential && (
                 <span

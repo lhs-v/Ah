@@ -58,8 +58,8 @@ describe("loadRelations — 유래·파급 Top5+문맥 (E-3 §3)", () => {
       { citingId: me.id, citedId: anc.id, tier: "nominal", grade: 1, origin: "local", status: "auto", signals: {} },
       { citingId: desc.id, citedId: me.id, tier: "nominal", grade: 1, origin: "local", status: "auto", signals: {} },
     ]);
-    // 유래 폴백: 내 references의 intent(anc s2 매칭)
-    await db.insert(paperReferences).values({ paperId: me.id, citedS2Id: "ANC3", citedTitle: "Anc", intent: "methodology" });
+    // 유래 폴백: 내 references의 intents[0](anc s2 매칭 — W1-E24 단수 컬럼 제거)
+    await db.insert(paperReferences).values({ paperId: me.id, citedS2Id: "ANC3", citedTitle: "Anc", intents: ["methodology"] });
     // 파급 폴백: 내 reception 중 citing이 desc(s2 매칭)
     await db.insert(paperReception).values({ paperId: me.id, source: "s2_context", text: "Desc uses Me as a strong baseline.", citingS2Id: "DSC3" });
     const rel = await loadRelations(db, me.id);

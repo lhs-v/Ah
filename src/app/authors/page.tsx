@@ -22,7 +22,10 @@ function AuthorTable({ rows }: { rows: TopAuthorRow[] }) {
           <tr key={row.authorId} style={{ borderBottom: "1px solid var(--border)" }}>
             <td style={{ padding: "4px 8px", color: "var(--muted)" }}>{i + 1}</td>
             <td style={{ padding: "4px 8px" }}>
-              {row.name}
+              {/* W1-A5: 막다른 표 탈출 — 이름 클릭 시 서재를 그 저자로 검색(UC③ 즉효분, 본질은 행위자 스펙). */}
+              <Link href={`/library?q=${encodeURIComponent(row.name)}`} style={{ color: "var(--text)" }}>
+                {row.name}
+              </Link>
               {!row.s2AuthorId && (
                 <span style={{ marginLeft: 6, fontSize: 11, color: "var(--muted)" }}>미정규화</span>
               )}
@@ -47,7 +50,7 @@ export default async function AuthorsPage() {
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
       <p style={{ fontSize: 13, marginTop: 0 }}>
-        <Link href="/library" style={{ color: "var(--link)" }}>← 라이브러리</Link>
+        <Link href="/library" style={{ color: "var(--link)" }}>← 서재</Link>
       </p>
       <h1 style={{ marginBottom: 4, marginTop: 0 }}>저자 Top 10</h1>
       <p style={{ fontSize: 13, marginTop: 0, color: "var(--muted)" }}>

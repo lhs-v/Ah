@@ -13,7 +13,8 @@ describe("orderedPair", () => {
 });
 
 describe("citation 캐시 폐지(07-18 단일 원천화) — rebuildEdgesForPaper는 citation 행을 만들지 않는다", () => {
-  it("auto citations가 있어도 edges에 citation 타입 0 (지도·계보는 citations 직읽기)", async () => {
+  // W1-E22: edges.type enum에서 "citation"이 제거돼 잔존 재현 케이스는 타입상 불가능해졌다(불변식이 스키마로 승격).
+  it("auto citations가 있어도 edges는 semantic/wiki만 (지도·계보는 citations 직읽기)", async () => {
     const db = await createTestDb();
     const [a] = await db.insert(papers).values({ title: "GPT-3", publicationDate: "2020-05" }).returning();
     const [b] = await db.insert(papers).values({ title: "Transformer", publicationDate: "2017-06" }).returning();
@@ -21,17 +22,8 @@ describe("citation 캐시 폐지(07-18 단일 원천화) — rebuildEdgesForPape
       citingId: a.id, citedId: b.id, tier: "load", grade: 2, origin: "local", status: "auto", signals: {},
     });
     await rebuildEdgesForPaper(db, a.id);
-    expect(await db.select().from(edges).where(eq(edges.type, "citation"))).toHaveLength(0);
-  });
-
-  it("잔존 캐시 행은 전량 교체에서 함께 사라진다(0024 정리와 같은 방향으로 수렴)", async () => {
-    const db = await createTestDb();
-    const [a] = await db.insert(papers).values({ title: "A" }).returning();
-    const [b] = await db.insert(papers).values({ title: "B" }).returning();
-    const [src, dst] = orderedPair(a.id, b.id);
-    await db.insert(edges).values({ srcId: src, dstId: dst, type: "citation", weight: 2 }); // 구 캐시 잔존 재현
-    await rebuildEdgesForPaper(db, a.id); // 전량 교체 — citation 미생성이므로 소멸
-    expect(await db.select().from(edges).where(eq(edges.type, "citation"))).toHaveLength(0);
+    const rows = await db.select().from(edges);
+    expect(rows.every((r) => r.type === "semantic" || r.type === "wiki")).toBe(true);
   });
 });
 
