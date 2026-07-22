@@ -3,7 +3,7 @@ import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { isVenueCandidate, loadStatusData } from "@/ops/status-data";
 import { recordRun } from "@/ops/job-runs";
-import { papers, citations, classifyInbox, ingestJobs } from "@/db/schema";
+import { papers, citations, classifyInbox, ingestJobs, paperReferences } from "@/db/schema";
 
 describe("isVenueCandidate (순수 술어)", () => {
   it("정본 연결된 논문은 후보 아님", () => {
@@ -54,6 +54,21 @@ describe("loadStatusData 대기열 카운트", () => {
     expect(data.queue.needsLlm).toBe(1); // llmJudged=true 하나 제외
     expect(data.queue.venueCandidates).toBe(1); // B만
     expect(data.queue.unrecognizedStyle).toBe(0); // rebuild 이력 없음
+  });
+
+  it("Citation Gaps 수집 후보(코퍼스 밖 참고문헌·문헌 단위)를 함께 센다 (G-3 F)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      { id: A, title: "A", status: "ready" },
+      { id: B, title: "B", status: "ready" },
+    ]);
+    await db.insert(paperReferences).values([
+      { paperId: A, citedS2Id: "s2-out-1", citedTitle: "밖 문헌 1" },
+      { paperId: B, citedS2Id: "s2-out-1", citedTitle: "밖 문헌 1" }, // 같은 문헌 — 1건으로 합산
+      { paperId: A, citedS2Id: "s2-out-2", citedTitle: "밖 문헌 2" },
+    ]);
+    const data = await loadStatusData(db);
+    expect(data.queue.gaps).toBe(2);
   });
 
   it("rejected 회색지대 인용의 stale needsLlm은 세지 않는다(judge가 안 건드림 — 07-19 리뷰)", async () => {

@@ -10,6 +10,7 @@ import type { Db } from "@/db/client";
 import { citations, classifyInbox, papers, jobRuns, ingestJobs } from "@/db/schema";
 import { buildFreshnessCards, type FreshnessCard } from "./schedule";
 import { recentRuns, lastOkBySource, type JobRunRow } from "./job-runs";
+import { citationGaps } from "@/citations/gaps";
 
 /** venue 수동 확정 후보 여부(§9): 정본 미연결 + 원문 문자열이 유의미(arXiv/저장소류 아님). 순수. */
 export function isVenueCandidate(venueId: string | null, venue: string | null): boolean {
@@ -26,6 +27,7 @@ export type StatusQueue = {
   needsLlm: number; // signals.needsLlm && !llmJudged
   unrecognizedStyle: number; // 최근 rebuild가 보고한 형식 미인식 논문 수
   venueCandidates: number; // 정본 미연결 + 유의미 venue 문자열
+  gaps: number; // Citation Gaps 수집 후보 수(G-3 F — gaps의 정면 거처=/status)
 };
 
 // 실패 잡을 안은 논문(§8 은닉 정지 가시화, 07-19) — 비필수 스텝은 사슬 복구로 다음이 진행되지만,
@@ -81,6 +83,11 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   // 트리아지 3덱 잔량은 nav 뱃지와 같은 계산을 재사용(W2-2 SSOT — 이중화 금지).
   const deck = await loadOpsQueueCounts(db);
 
+  // Citation Gaps 수집 후보 수(G-3 F): citationGaps는 paper_references 전량 로드 집계라
+  // 매 렌더 도는 loadOpsQueueCounts(nav 뱃지 — layout 매 요청)에 넣기엔 무겁다(비용 판단).
+  // /status 방문 시에만 계산하고 뱃지 총량엔 미포함(트리아지 덱이 아니라 성장 후보 목록).
+  const gapsCount = (await citationGaps(db, Number.MAX_SAFE_INTEGER)).length;
+
   // needsLlm: llm-judge.ts와 술어 완전 일치 — status in (auto,pending) 사전 필터 + signals 검사.
   // status 필터 없으면 rejected 회색지대 인용(거절해도 signals.needsLlm 잔존 — decide.ts)이 과다
   // 계상되어, judge가 절대 손대지 않는 건까지 "판정 대기"로 부풀린다(07-19 리뷰).
@@ -135,6 +142,7 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
       needsLlm,
       unrecognizedStyle,
       venueCandidates: deck.venueCandidates,
+      gaps: gapsCount,
     },
     failedPapers,
   };
