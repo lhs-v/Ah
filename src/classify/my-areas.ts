@@ -18,10 +18,10 @@ import type * as schema from "@/db/schema";
 type Db = any;
 
 // ── 확정 색 팔레트 (LANE_HUE 재사용 — view3.ts 와 동기화) ──────────────
-// 기존 6색: NLP·LLM=#5b8cff, Vision=#5ecb8a, Generative=#f2994a, RL·Agent=#b07cff,
+// 기존 6색: NLP·LLM=#6f9dff, Vision=#5ecb8a, Generative=#f2994a, RL·Agent=#b07cff,
 //           Multimodal·Audio=#e07aa8, Architecture=#8a9bb5, 기타=#6b7280
 const HUE = {
-  lm:          "#5b8cff",   // NLP·LLM 재사용
+  lm:          "#6f9dff",   // NLP·LLM 재사용(G-2b: 구 #5b8cff=--link 충돌 해소 — view3.ts LANE_HUE와 동기화)
   vision:      "#5ecb8a",   // Vision 재사용
   generative:  "#f2994a",   // Generative 재사용
   "rl-agents": "#b07cff",   // RL·Agent 재사용

@@ -19,7 +19,7 @@ type Db = any;
 
 // LANE_HUE 팔레트(my-areas.ts HUE와 동기화 — 새 색 발명 금지). 분화 시 미사용 슬롯 우선 재배정.
 const PALETTE = [
-  "#5b8cff", // lm
+  "#6f9dff", // lm (G-2b: --link 충돌 해소 — my-areas.ts HUE와 동기화)
   "#5ecb8a", // vision
   "#f2994a", // generative
   "#b07cff", // rl-agents

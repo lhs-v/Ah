@@ -38,7 +38,7 @@ type Link3 = { source: string; target: string; type: string; directed?: boolean;
 // ── E-3 §1.10 lane 철거 이후: LANE_HUE·laneHue·AREA_HUE·areaHue는 지도 소비 0(노드가 myAreaHue를 든다).
 //    my-areas.ts 시드 팔레트의 원천으로 남아 export 유지 — 값 변경 시 시드 색과 동기화 필요. ──
 export const LANE_HUE: Record<string, string> = {
-  "NLP·LLM": "#5b8cff",
+  "NLP·LLM": "#6f9dff", // G-2b: 구 #5b8cff가 --link와 동일했던 충돌 해소(C5) — 한 단계 밝은 블루로 이동
   "Vision": "#5ecb8a",
   "Generative": "#f2994a",
   "RL·Agent": "#b07cff",

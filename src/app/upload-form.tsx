@@ -59,7 +59,7 @@ export default function UploadForm() {
       <button type="submit" disabled={busy}>
         {busy ? "업로드 중…" : "PDF 업로드"}
       </button>
-      {error && <p style={{ color: "#e05d5d" }}>{error}</p>}
+      {error && <p style={{ color: "var(--err)" }}>{error}</p>}
       {lastId && !error && (
         <p style={{ fontSize: 13 }}>
           <Link href={`/papers/${lastId}`} style={{ color: "var(--link)" }}>방금 올린 논문 →</Link>

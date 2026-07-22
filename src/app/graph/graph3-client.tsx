@@ -2785,7 +2785,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
                     }
                   } catch { setCollectState("idle"); }
                 }}
-                style={{ ...btn, background: "var(--ok-bg)", border: "1px solid var(--ok-border)", color: "var(--accent-teal)" }}
+                style={{ ...btn, background: "var(--ok-bg)", border: "1px solid var(--ok-border)", color: "var(--ok)" }}
               >
                 + 수집
               </button>

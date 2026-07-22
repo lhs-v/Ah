@@ -80,11 +80,11 @@ export function toPopoverMatch(rawEntryText: string, rows: ReferenceRow[]): Popo
 // 렌더 시 선매칭 — 클릭 전에 "내 지도에 있는 인용"이 시선만으로 보인다(사용자 요청 07-14,
 // Semantic Reader 패턴). in_corpus면 밑줄만(배경색 금지 — 텍스트 가림 방지):
 //  · tier === "load"  → 굵은 금색 밑줄(내가 실제 읽은/적재 인용)
-//  · 그 외 보유(in_corpus, tier nominal/null) → 가는 청록 점선
+//  · 그 외 보유(in_corpus, tier nominal/null) → 가는 중립 회청 점선(--hold, G-2b)
 //  · 미보유·미매칭·비참고문헌 → 무표시.
 type MarkKind = "load" | "hold" | "none";
 
-/** 선매칭 결과(ReferenceRow|null)를 마킹 종류로. in_corpus만 표시, tier로 금/청록 분기. */
+/** 선매칭 결과(ReferenceRow|null)를 마킹 종류로. in_corpus만 표시, tier로 금/회청 분기. */
 function markKindFor(row: ReferenceRow | null): MarkKind {
   if (!row || row.state !== "in_corpus") return "none";
   return row.tier === "load" ? "load" : "hold";
@@ -93,7 +93,8 @@ function markKindFor(row: ReferenceRow | null): MarkKind {
 /** 마킹 종류를 <a> 오버레이 밑줄 스타일로 적용(무표시는 밑줄 제거 — 재렌더 잔상 방지). */
 function applyMark(node: HTMLElement, kind: MarkKind) {
   if (kind === "load") node.style.borderBottom = "2px solid var(--accent-gold)";
-  else if (kind === "hold") node.style.borderBottom = "1px dotted var(--accent-teal)";
+  // G-2b: 보유(비load)는 중립 회청 --hold — 지도 문법에서 청록=후손(피인용 방향)인데 보유는 방향 무관(C5 과적 해소).
+  else if (kind === "hold") node.style.borderBottom = "1px dotted var(--hold)";
   else node.style.borderBottom = "";
 }
 
