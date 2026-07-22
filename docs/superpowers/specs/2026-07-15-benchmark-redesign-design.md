@@ -376,7 +376,7 @@ build 시간 게이트가 원천 보장, 월값 재판정 폐지). edges는 sema
 
 ## §9 venue 정본·학회 채널 (07-18 설계 확정)
 
-**정본 원칙(§6.5 ①② 준수)**: venues 테이블(slug·약칭·정식명·유형 conference|journal|preprint)
+**정본 원칙(§6.5 ①② 준수)**: venues 테이블(slug·약칭·정식명·유형 conference|journal|workshop|other ※코드 기준으로 정정(W1-E26 — preprint는 venue가 아님))
 + papers.venueId FK + papers.venueNote(oral/spotlight/poster·수상) + venueSource(채널·시각).
 채널은 전부 이 정본의 공급자(feeder)일 뿐 — 자기만의 저장 위치를 갖지 않는다.
 

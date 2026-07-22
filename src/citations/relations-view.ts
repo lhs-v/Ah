@@ -7,7 +7,7 @@ import type { Db } from "@/db/client";
 //
 // 문맥 문장 원천(실측 기반 — plan의 "citations.evidence"는 존재하지 않는 필드였다. §1.9 개선):
 //  · 유래(내가 X를 인용): citation_mentions(citing=나, cited=X) 첫 문장 → signals.excerpt →
-//    paperReferences.intent(X 매칭) 순 폴백.
+//    paperReferences.intents[0](X 매칭) 순 폴백.
 //  · 파급(X가 나를 인용): citation_mentions(citing=X, cited=나) 첫 문장(= X 본문이 나를 언급) →
 //    paperReception.text(citing s2/arxiv 매칭 — 코퍼스 내 인용자는 사실상 미매칭이나 계약상 유지) 폴백.
 // reception은 무명 외부 인용자 표본이라(스키마 §2.4) 코퍼스 내부 후손과는 거의 안 맞는다 — 그래서
@@ -84,9 +84,9 @@ export async function loadRelations(db: Db, paperId: string): Promise<Relations>
     if (!firstMention.has(key)) firstMention.set(key, m.sentence);
   }
 
-  // 유래 폴백: 내 paperReferences의 intent(상대 s2/arxiv 매칭).
+  // 유래 폴백: 내 paperReferences의 intents[0](상대 s2/arxiv 매칭 — W1-E24 단수 컬럼 제거).
   const myRefs = await db
-    .select({ citedS2Id: paperReferences.citedS2Id, citedArxivId: paperReferences.citedArxivId, intent: paperReferences.intent })
+    .select({ citedS2Id: paperReferences.citedS2Id, citedArxivId: paperReferences.citedArxivId, intents: paperReferences.intents })
     .from(paperReferences)
     .where(eq(paperReferences.paperId, paperId));
 
@@ -109,7 +109,7 @@ export async function loadRelations(db: Db, paperId: string): Promise<Relations>
       const r = myRefs.find(
         (x) => (x.citedS2Id && x.citedS2Id === other.s2Id) || (x.citedArxivId && x.citedArxivId === other.arxivId),
       );
-      if (r?.intent) return r.intent;
+      if (r?.intents?.[0]) return r.intents[0];
     }
     return null;
   };

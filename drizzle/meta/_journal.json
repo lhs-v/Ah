@@ -190,6 +190,13 @@
       "when": 1784388838428,
       "tag": "0026_orange_mole_man",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1784688691421,
+      "tag": "0027_w1-legacy-cleanup",
+      "breakpoints": true
     }
   ]
 }

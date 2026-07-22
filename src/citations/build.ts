@@ -78,7 +78,8 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
   for (const r of refs) {
     const cited = (r.citedS2Id && byS2.get(r.citedS2Id)) || (r.citedArxivId && byArxiv.get(r.citedArxivId)) || null;
     if (!cited) continue;
-    s2Signal.set(`${r.paperId}|${cited}`, { intents: r.intents ?? (r.intent ? [r.intent] : []), influential: r.isInfluential ?? false });
+    // W1-E24: 단수 intent 폴백 제거 — intents(배열)가 단일 원천(이행 완료).
+    s2Signal.set(`${r.paperId}|${cited}`, { intents: r.intents ?? [], influential: r.isInfluential ?? false });
   }
 
   // 1패스: 신원 확정(로컬 탐지 ∪ S2 매칭) + 멘션 수집

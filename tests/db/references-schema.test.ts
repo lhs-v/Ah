@@ -10,7 +10,7 @@ describe("0006 paper_references 스키마", () => {
       paperId: p.id,
       citedS2Id: "abc123",
       citedArxivId: "1706.03762",
-      intent: "methodology",
+      intents: ["methodology"], // W1-E24: 단수 intent 컬럼 제거
     });
     const rows = await db.select().from(paperReferences);
     expect(rows).toHaveLength(1);
@@ -20,13 +20,13 @@ describe("0006 paper_references 스키마", () => {
     expect(await db.select().from(paperReferences)).toHaveLength(0);
   });
 
-  it("citedS2Id·citedArxivId·intent는 null 허용 (S2 응답 결손 대응)", async () => {
+  it("citedS2Id·citedArxivId는 null 허용, intents는 기본 [] (S2 응답 결손 대응)", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ title: "T" }).returning();
     await db.insert(paperReferences).values({ paperId: p.id });
     const [row] = await db.select().from(paperReferences);
     expect(row.citedS2Id).toBeNull();
     expect(row.citedArxivId).toBeNull();
-    expect(row.intent).toBeNull();
+    expect(row.intents).toEqual([]);
   });
 });

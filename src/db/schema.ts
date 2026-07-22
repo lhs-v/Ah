@@ -232,8 +232,8 @@ export const paperReferences = pgTable("paper_references", {
     .references(() => papers.id, { onDelete: "cascade" }),
   citedS2Id: text("cited_s2_id"),
   citedArxivId: text("cited_arxiv_id"),
-  intent: text("intent"),
-  // S2 신호 보강(스펙 §2.4): intents 배열 전체 보존(구 intent 단수는 호환 유지 — intents[0]와 동치),
+  // S2 신호 보강(스펙 §2.4): intents 배열 전체 보존. (구 intent 단수 컬럼은 intents[0]와 동치라
+  // W1-E24에서 제거 — 소비처는 intents[0] 직독.)
   // isInfluential은 S2 영향력 인용 분류기 출력(references fields에 추가 요청, 2.6절 백필).
   intents: jsonb("intents").$type<string[]>().notNull().default([]),
   isInfluential: boolean("is_influential").notNull().default(false),
@@ -282,6 +282,8 @@ export const citationMentions = pgTable(
 );
 
 // 인용 엣지의 LLM 영향 인사이트 (그래프 3.0 §5). 온디맨드 생성 + 영구 캐시.
+// ⚠️ 동결(W1-E25): 생성 라우트(POST /api/insights)·소비(lineage select) 봉인 — D-2c에서
+//   증거 문장 기반으로 부활 예정이라 테이블은 drop하지 않는다(스키마 잔존 허용).
 // (citingId, citedId) 복합 PK가 방향 있는 쌍(인용자→피인용)의 중복 생성을 차단한다.
 export const edgeInsights = pgTable(
   "edge_insights",
@@ -297,8 +299,9 @@ export const edgeInsights = pgTable(
 
 export const activityLog = pgTable("activity_log", {
   id: uuid("id").primaryKey().defaultRandom(),
+  // W1-E23: milestone_propose/decide 제거 — 이정표 제안 시스템 완전 철거(07-18i)의 미반영 잔재.
   action: text("action", {
-    enum: ["wiki_update", "graph_update", "embed", "milestone_propose", "milestone_decide"],
+    enum: ["wiki_update", "graph_update", "embed"],
   }).notNull(),
   detail: text("detail").notNull(),
   paperId: uuid("paper_id").references(() => papers.id, { onDelete: "set null" }),
@@ -324,7 +327,8 @@ export const edges = pgTable(
     // 이 불변식은 아래 CHECK 제약으로 DB가 강제한다 (앱 코드는 orderedPair로 정렬해 넣음).
     srcId: uuid("src_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
     dstId: uuid("dst_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
-    type: text("type", { enum: ["citation", "semantic", "wiki"] }).notNull(),
+    // W1-E22: "citation" 제거 — 07-18h 캐시 폐지(citations 단일 원천화) 후 잔존 행 0 확인.
+    type: text("type", { enum: ["semantic", "wiki"] }).notNull(),
     weight: integer("weight").notNull().default(1),
   },
   (t) => [

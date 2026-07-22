@@ -2,9 +2,8 @@ import { describe, it, expect } from "vitest";
 import { directCitationNeighbors } from "@/graph/lineage";
 import { createTestDb } from "../helpers/db";
 import { loadLineage } from "@/graph/lineage";
-import { papers, edges, paperReferences, edgeInsights, wikiPages, citations } from "@/db/schema";
+import { papers, paperReferences, wikiPages, citations } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { orderedPair } from "@/graph/edges";
 
 type Row = { srcId: string; dstId: string; type: string };
 // A(2015) → 인용 → B(2013): A가 후손, B가 조상. edges는 정렬되어 저장(src<=dst).
@@ -54,7 +53,7 @@ async function seedPaper(db: any, id: string, title: string, date: string) {
 }
 
 describe("loadLineage — 조립", () => {
-  it("조상/후손을 방향과 함께, intent와 캐시 insight를 붙여 반환한다", async () => {
+  it("조상/후손을 방향과 함께 intent를 붙여 반환하고, insight는 봉인으로 항상 null(W1-E25)", async () => {
     const db = await createTestDb();
     const A = "11111111-1111-1111-1111-111111111111";
     const B = "22222222-2222-2222-2222-222222222222";
@@ -67,18 +66,17 @@ describe("loadLineage — 조립", () => {
       { citingId: A, citedId: B, tier: "load", grade: 3, origin: "local", status: "auto", signals: {} },
       { citingId: C, citedId: A, tier: "nominal", grade: 0, origin: "local", status: "auto", signals: {} },
     ]);
-    // intent 원천: A가 B를 methodology로 인용 (paper_references: paperId=A cited=B)
-    await db.insert(paperReferences).values({ paperId: A, citedS2Id: "s2B", intent: "methodology" });
+    // intent 원천: A가 B를 methodology로 인용 (paper_references: paperId=A cited=B — W1-E24 intents 배열)
+    await db.insert(paperReferences).values({ paperId: A, citedS2Id: "s2B", intents: ["methodology"] });
     await db.update(papers).set({ s2Id: "s2B" }).where(eq(papers.id, B));
-    // 캐시된 insight: A→B
-    await db.insert(edgeInsights).values({ citingId: A, citedId: B, insight: "어텐션 차용", model: "test" });
     // 후손 intent: A에 s2Id를 부여하고, C(후손)가 A를 background로 인용
     await db.update(papers).set({ s2Id: "s2A" }).where(eq(papers.id, A));
-    await db.insert(paperReferences).values({ paperId: C, citedS2Id: "s2A", intent: "background" });
+    await db.insert(paperReferences).values({ paperId: C, citedS2Id: "s2A", intents: ["background"] });
 
     const res = (await loadLineage(db, A))!; // 존재하는 논문 — non-null 보장
     expect(res.ancestors).toHaveLength(1);
-    expect(res.ancestors[0]).toMatchObject({ id: B, title: "Ancestor", insight: "어텐션 차용" });
+    // insight는 edgeInsights 봉인(W1-E25)으로 항상 null — D-2c 부활 시 이 기대를 캐시 값으로 되돌릴 것.
+    expect(res.ancestors[0]).toMatchObject({ id: B, title: "Ancestor", insight: null });
     expect(res.ancestors[0].intent).toBe("methodology");
     expect(res.descendants).toHaveLength(1);
     expect(res.descendants[0]).toMatchObject({ id: C, title: "Descendant", insight: null });
@@ -116,7 +114,7 @@ describe("loadLineage — 조립", () => {
     const B = "dddddddd-dddd-dddd-dddd-dddddddddddd";
     await seedPaper(db, A, "Self", "2015-06");
     await seedPaper(db, B, "Ancestor", "2013-06");
-    await db.insert(edges).values({ srcId: orderedPair(A, B)[0], dstId: orderedPair(A, B)[1], type: "citation", weight: 2 });
+    // (W1-E22: 구 edges citation 캐시 행 삽입 제거 — enum에서 citation 소멸, 원천은 citations 단독)
     await db.insert(citations).values({
       citingId: A, citedId: B, tier: "load", grade: 2, origin: "local", status: "auto",
       signals: { influential: true, mentionCount: 4, sections: ["method"] },
@@ -131,7 +129,6 @@ describe("loadLineage — 조립", () => {
     const B = "ffffffff-ffff-ffff-ffff-ffffffffffff";
     await seedPaper(db, A, "Self", "2015-06");
     await seedPaper(db, B, "Ancestor", "2013-06");
-    await db.insert(edges).values({ srcId: orderedPair(A, B)[0], dstId: orderedPair(A, B)[1], type: "citation", weight: 2 });
     // intents에 methodology 포함(대사 신호 ②와 동일 술어 — tier.ts decideTier와 정합)
     await db.insert(citations).values({
       citingId: A, citedId: B, tier: "load", grade: 1, origin: "s2", status: "auto",

@@ -113,23 +113,14 @@ describe("loadGraph2", () => {
     const [neu] = await db.insert(papers).values({ title: "New", publicationDate: "2020-06", fields: ["LLM"] }).returning();
     const [old] = await db.insert(papers).values({ title: "Old", publicationDate: "2017-06", fields: ["LLM"] }).returning();
     const A = neu.id; const B = old.id;
-    const pair: [string, string] = A <= B ? [A, B] : [B, A];
     await db.insert(citations).values({ citingId: A, citedId: B, tier: "load", grade: 2, origin: "local", status: "auto", signals: {} });
-    await db.insert(edges).values({ srcId: pair[0], dstId: pair[1], type: "citation", weight: 2 });
+    // (W1-E22: 구 citation 캐시 행 동반 삽입 제거 — enum에서 citation 소멸, cites 원천은 citations 단독)
     const g = await loadGraph2(db);
     const link = g.links.find((l) => l.type === "cites")!;
     expect(link).toMatchObject({ tier: "load", grade: 2, directed: true, source: A, target: B });
   });
 
-  it("잔존 citation 캐시 행은 무시된다 — citations 없으면 cites 링크 0(이중 링크 방지)", async () => {
-    const db = await createTestDb();
-    const [a] = await db.insert(papers).values({ title: "A", publicationDate: "2019-01", fields: ["LLM"] }).returning();
-    const [b] = await db.insert(papers).values({ title: "B", publicationDate: "2021-01", fields: ["LLM"] }).returning();
-    const pair: [string, string] = a.id <= b.id ? [a.id, b.id] : [b.id, a.id];
-    await db.insert(edges).values({ srcId: pair[0], dstId: pair[1], type: "citation", weight: 1 }); // 0024 정리 전 잔존 재현
-    const g = await loadGraph2(db);
-    expect(g.links.filter((l) => l.type === "cites")).toHaveLength(0);
-  });
+  // (구 "잔존 citation 캐시 행 무시" 케이스는 W1-E22로 시나리오 자체가 타입상 불가능 — 삭제.)
 
   it("semantic·wiki 엣지는 타입 그대로 무방향 통과한다", async () => {
     const db = await createTestDb();

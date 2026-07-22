@@ -1,3 +1,6 @@
+// ⚠️ 동결(W1-E25, 2026-07-22): edgeInsights 생성 경로 봉인 — POST /api/insights 라우트 제거됨.
+//   위키 동결(07-14)과 같은 계열로, D-2c에서 "증거 문장 기반"으로 재설계해 부활 예정.
+//   이 파일은 참조용 보존(어디서도 import되지 않음). edge_insights 테이블도 drop하지 않는다(schema.ts 주석).
 import { and, eq } from "drizzle-orm";
 import { papers, edgeInsights } from "@/db/schema";
 import type { Db } from "@/db/client";

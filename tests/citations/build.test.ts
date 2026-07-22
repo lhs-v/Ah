@@ -53,7 +53,7 @@ describe("buildCitationsForCorpus — 탐지→기록→마커→티어 (§2.1~2
       { id: A, title: "New LLM", publicationDate: "2020-06", status: "ready", fullText: "no refs here" },
       { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", s2Id: "s2B", arxivId: "1706.03762", status: "ready" },
     ]);
-    await db.insert(paperReferences).values({ paperId: A, citedS2Id: "s2B", intent: "methodology", intents: ["methodology"], isInfluential: true });
+    await db.insert(paperReferences).values({ paperId: A, citedS2Id: "s2B", intents: ["methodology"], isInfluential: true });
     await buildCitationsForCorpus(db);
     const [row] = await db.select().from(citations).where(eq(citations.citingId, A));
     expect(row).toMatchObject({ origin: "s2", tier: "load", status: "auto" });
@@ -427,8 +427,8 @@ describe("라운드트립 — build→rebuildAllEdges→loadGraph2 관통 (인�
 
     // 논문별 엣지 재파생(구 rebuildAllEdges = papers 순회 — 07-19 제거, 여기서 동형 재현).
     for (const p of await db.select({ id: papers.id }).from(papers)) await rebuildEdgesForPaper(db, p.id);
-    // 07-18 단일 원천화: citation 캐시는 더 이상 파생되지 않는다 — 지도는 citations 직읽기
-    expect((await db.select().from(edges).where(eq(edges.type, "citation"))).length).toBe(0);
+    // 07-18 단일 원천화 + W1-E22(enum 제거): edges는 semantic/wiki만 존재할 수 있다.
+    expect((await db.select().from(edges)).every((r) => r.type === "semantic" || r.type === "wiki")).toBe(true);
 
     const graph = await loadGraph2(db);
     const cites = graph.links.filter((l) => l.type === "cites");
