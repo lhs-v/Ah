@@ -51,12 +51,13 @@ describe("backTarget", () => {
 });
 
 describe("backLabel", () => {
-  it("복귀처 1차 세그먼트로 문구를 정한다", () => {
-    expect(backLabel("/library?venue=neurips")).toBe("← 서재");
-    expect(backLabel("/")).toBe("← 홈");
-    expect(backLabel("/graph?mode=venue")).toBe("← 지도");
-    expect(backLabel("/status")).toBe("← 운영 상태");
-    expect(backLabel("/tasks/nlp")).toBe("← 분야");
-    expect(backLabel("/papers/p1")).toBe("← 논문");
+  it("복귀처 1차 세그먼트로 문구를 정한다(G-3: terms.ts 영어 Base)", () => {
+    expect(backLabel("/library?venue=neurips")).toBe("← Library");
+    expect(backLabel("/")).toBe("← Home");
+    expect(backLabel("/graph?mode=venue")).toBe("← Graph");
+    expect(backLabel("/status")).toBe("← Status");
+    expect(backLabel("/tasks/nlp")).toBe("← Fields");
+    expect(backLabel("/papers/p1")).toBe("← Paper");
+    expect(backLabel("/reconcile")).toBe("← Citation Review");
   });
 });

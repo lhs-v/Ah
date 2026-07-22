@@ -1,11 +1,14 @@
 import Link from "next/link";
+import { desc, eq } from "drizzle-orm";
 import { db } from "@/db/client";
+import { paperEvents, papers } from "@/db/schema";
 import { loadStatusData } from "@/ops/status-data";
 import { RUNNER_GUARD_DAYS, type Freshness } from "@/ops/schedule";
 import RunControls from "./run-controls";
 import RetryButton from "../retry-button";
 import DbAdmin from "./db-admin";
 import { withFrom } from "@/app/nav-back";
+import { t, tFull } from "@/app/terms";
 
 // §10 상태 탭 — 유지보수 가시성(주목적과 분리): 신선도 3색·잡 이력 20·대기열 잔량·수동 실행.
 // 글로벌 내비 제외(주목적 아님) — 홈 하단 링크 + ⌘K 등록으로 진입.
@@ -83,6 +86,14 @@ function summarize(summary: Record<string, unknown>): string {
 export default async function StatusPage() {
   const now = Date.now();
   const { freshness, runs, queue, failedPapers } = await loadStatusData(db, now);
+  // 변경 소식(G-3): NewsCard 폐지 후 paper_events 목록의 정면 거처 — 홈 관측 일지 "소식 N건 →"의 목적지.
+  //   title은 방출 시점의 완성문(스키마 주석) — 화면은 그대로 표시.
+  const events = await db
+    .select({ id: paperEvents.id, title: paperEvents.title, createdAt: paperEvents.createdAt, paperId: paperEvents.paperId, paperTitle: papers.title })
+    .from(paperEvents)
+    .innerJoin(papers, eq(paperEvents.paperId, papers.id))
+    .orderBy(desc(paperEvents.createdAt))
+    .limit(15);
 
   // 딥링크(href)는 그 화면에서 실제로 처리 가능한 것만 — 나머지는 지표(hint로 해소 경로 안내).
   // needsLlm은 status=auto 회색지대라 /reconcile(pending만 표시)에 안 나타난다 → 아래 "LLM 판정"
@@ -95,12 +106,16 @@ export default async function StatusPage() {
     { label: "LLM 판정 대기", n: queue.needsLlm, href: null, hint: "아래 '수동 실행 → LLM 판정'으로 소진" },
     { label: "형식 미인식", n: queue.unrecognizedStyle, href: null, hint: "본문에서 인용 형식을 못 읽은 논문 수(멘션 감지기 사각지대)" },
     { label: "출처 확정", n: queue.venueCandidates, href: withFrom("/venues/confirm", "/status"), hint: "게재처 문자열은 있으나 정본 미연결 — 카드로 하나씩 확정(제안 원클릭·지도 즉시 반영)" },
+    // G-3 F: gaps의 정면 거처 = Status(규약 2 — 구 홈 더보기·서재 보조 링크 제거의 수렴점).
+    //   수집 후보라 뱃지 총량(트리아지 3덱)엔 미포함 — 여기 행으로만 상시 가시화.
+    { label: `${t("gaps")} — 수집 후보`, n: queue.gaps, href: withFrom("/gaps", "/status") },
   ];
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem", display: "flex", flexDirection: "column", gap: 20 }}>
       <div>
-        <h1 style={{ marginBottom: 4 }}>운영 상태</h1>
+        {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
+        <h1 style={{ marginBottom: 4 }}>{tFull("status")}</h1>
         <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
           서재가 잘 갱신되고 있는지 한눈에 — 자동을 기본으로 하되 원할 때 수동으로도 돌립니다.
           신선도 3색은 소스별 주기(아래 주기 N일) 기준이고, 러너 중복 방지 가드는 {RUNNER_GUARD_DAYS}일입니다
@@ -137,6 +152,28 @@ export default async function StatusPage() {
       </section>
 
       {/* ① 소스별 신선도 3색 */}
+      {/* ③b 변경 소식(Events) — G-3: 홈 관측 일지 "소식 N건 →"의 목적지(NewsCard 폐지 후 유일 목록 거처). */}
+      {events.length > 0 && (
+        <section>
+          <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>변경 소식 (Events)</h2>
+          <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+            {events.map((e) => (
+              <li key={e.id} style={{ fontSize: 12.5, color: "var(--text)", display: "flex", gap: 8, alignItems: "baseline" }}>
+                <span style={{ color: "var(--muted)", flex: "0 0 auto", fontVariantNumeric: "tabular-nums" }}>
+                  {e.createdAt.toISOString().slice(5, 10)}
+                </span>
+                <span style={{ minWidth: 0 }}>
+                  {e.title}{" "}
+                  <Link href={withFrom(`/papers/${e.paperId}`, "/status")} style={{ color: "var(--link)" }}>
+                    {(e.paperTitle ?? "(제목 없음)").length > 40 ? `${(e.paperTitle ?? "").slice(0, 39)}…` : e.paperTitle ?? "(제목 없음)"} →
+                  </Link>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section>
         <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>소스 신선도</h2>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10 }}>

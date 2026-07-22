@@ -24,6 +24,7 @@ import LibraryProgress, { ContinueReading } from "../library-progress";
 import LibraryMapStatus from "../library-map-status";
 import QueueStateButtons from "../queue-state-buttons";
 import { withFrom } from "../nav-back";
+import { tFull } from "../terms";
 
 // E-3 §1.10: lane 철거 — 서재 칩·행 색은 내 Area(myAreas). 태스크 없음/미매핑=misc(회색).
 const MISC_AREA = { slug: "misc", name: "기타", hue: "#6b7280" } as const;
@@ -165,8 +166,12 @@ export default async function LibraryPage({
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
-      <h1 style={{ marginBottom: 4 }}>내 서재</h1>
-      {/* 내비: 지도 · 저자 · 빈틈 · 인용 대사(N) — D-2c 위키 뷰 부활 시 위키 링크 복원 */}
+      {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
+      <h1 style={{ marginBottom: 4 }}>{tFull("library")}</h1>
+      {/* G-3 F(규약 2 — 목적지당 정면 진입로는 nav 1곳): 구 "저자 →"·"빈틈 →" 제거
+          (저자 정면=Explore 렌즈 탭, 빈틈 정면=/status 대기열). "지도 →"는 venueParam이 있을 때만
+          생존 — 같은 ?venue= 필터를 지도에 그대로 운반하는 컨텍스트 링크(규약 2의 모범 적용:
+          nav Graph 탭과 목적지는 같아도 "필터째 이동"이라는 다른 역할을 갖는다). */}
       <p
         style={{
           fontSize: 13,
@@ -177,12 +182,9 @@ export default async function LibraryPage({
           flexWrap: "wrap",
         }}
       >
-        {/* 출처 필터 활성 시 지도에 그대로 운반(07-19 리뷰 — 키·의미가 동일한 ?venue=) + from(G-3: 지도 백링크 반응형) */}
-        <Link href={withFrom(venueParam ? `/graph?venue=${encodeURIComponent(venueParam)}` : "/graph", selfPath)}>지도 →</Link>
-        <Link href={withFrom("/authors", selfPath)} style={{ marginLeft: 12 }}>저자 →</Link>
-        <Link href={withFrom("/gaps", selfPath)} style={{ marginLeft: 12 }}>빈틈 →</Link>
-        {/* (구 "인용 확인(N) →"은 G-3 계층 리뷰로 제거 — 운영 트리아지 진입은 nav 뱃지·/status 관문이 전담(G-2a).
-            서재의 운영 링크는 G-2a 이전의 잔재 중복 진입로였다.) */}
+        {venueParam && (
+          <Link href={withFrom(`/graph?venue=${encodeURIComponent(venueParam)}`, selfPath)}>이 출처를 지도에서 →</Link>
+        )}
         <span style={{ marginLeft: "auto", color: "var(--muted)" }}>논문 {rows.length}편</span>
       </p>
       <UploadForm />

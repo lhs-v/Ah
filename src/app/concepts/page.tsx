@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { db } from "@/db/client";
 import { conceptList } from "@/classify/lens-queries";
+import { tFull } from "@/app/terms";
+import LensTabs from "@/app/lens-tabs";
 
 // 개념 렌즈 /concepts (E-3 §4): 카드 그리드(이름·편수·도입연도·이미지 있으면 소형).
 // 자동 실체화 = 내 서재 2편 이상 메서드. mentions 승격(promoted)은 E-4(크론) 몫 — 빈 상태 문구만.
@@ -11,7 +13,10 @@ export default async function ConceptsPage() {
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
-      <h1 style={{ marginBottom: 4 }}>개념</h1>
+      {/* G-3 E: Explore 렌즈 허브 — 4렌즈 인접 전환 탭(nav Explore 1칸이 정면 진입로). */}
+      <LensTabs current="concepts" />
+      {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
+      <h1 style={{ marginBottom: 4 }}>{tFull("concepts")}</h1>
       <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         내 서재에서 2편 이상 논문이 사용한 방법·개념입니다.
         <span style={{ marginLeft: "auto" }}>개념 {concepts.length}개</span>

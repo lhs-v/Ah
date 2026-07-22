@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { db } from "@/db/client";
 import { taskTree } from "@/classify/lens-queries";
+import { tFull } from "@/app/terms";
+import LensTabs from "@/app/lens-tabs";
 
 // 분야 렌즈 /tasks (E-3 §4): 내 Area 섹션(색점·이름·편수) → Task 행(이름·편수·대표작).
 // ?area=<slug> 필터(홈 AreaGrid 딥링크). 행 클릭 = /tasks/[slug].
@@ -20,7 +22,10 @@ export default async function TasksPage({
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
-      <h1 style={{ marginBottom: 4 }}>분야</h1>
+      {/* G-3 E: Explore 렌즈 허브 — 4렌즈 인접 전환 탭(nav Explore 1칸이 정면 진입로). */}
+      <LensTabs current="fields" />
+      {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
+      <h1 style={{ marginBottom: 4 }}>{tFull("fields")}</h1>
       <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         내 서재의 태스크를 내 분야별로 모았습니다.
         {areaFilter && (

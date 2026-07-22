@@ -1,0 +1,90 @@
+"use client";
+
+// 배경 별밭(G-3 G) — 구 "오늘의 하늘" 위젯을 홈 전체 배경 질감으로 승격(위젯 폐지).
+//   기존 /api/sky 경량 투영을 그대로 재사용해 fixed full-bleed 캔버스 1장에 그린다.
+//   위젯이 아니라 질감이다: 클릭 무효(pointer-events:none)·저채도(globalAlpha)·
+//   상단 비니엣(어둡게 눌러 텍스트 대비 확보)·정적 1회 렌더(애니메이션 없음 — reduced-motion 무관).
+//   리사이즈 시 재그리기는 정지 이미지의 재생성일 뿐 모션이 아니다. 로드 실패 시 빈 배경(무해).
+
+import { useEffect, useRef, useState } from "react";
+import { skyLayout, type SkyRow } from "@/graph/sky";
+
+const GOLD = "#d4af37";
+const BG = "11,14,26"; // var(--bg) #0b0e1a — 캔버스 그라데이션은 CSS 변수를 못 읽어 rgb 직기입.
+
+export default function SkyField() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [rows, setRows] = useState<SkyRow[] | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/sky")
+      .then((r) => r.json())
+      .then((d: { stars: SkyRow[] }) => {
+        if (alive) setRows(d.stars);
+      })
+      .catch(() => {}); // 실패 = 별 없는 배경(질감 부재일 뿐 기능 무손실)
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!rows) return;
+    const draw = () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      const stars = skyLayout(rows, { width: w, height: h, now: Date.now() });
+      for (const s of stars) {
+        // 신규 후광(위젯 시절 문법 유지 — 단 배경 질감이라 더 옅게).
+        if (s.isNew) {
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, 6, 0, Math.PI * 2);
+          ctx.fillStyle = s.hue;
+          ctx.globalAlpha = 0.1;
+          ctx.fill();
+        }
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.isNew ? 2.1 : 1.6, 0, Math.PI * 2);
+        ctx.fillStyle = s.hue;
+        ctx.globalAlpha = 0.42; // 저채도 — 다크 배경과 섞여 본문 대비를 해치지 않는다
+        ctx.fill();
+        if (s.milestone) {
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, 3.2, 0, Math.PI * 2);
+          ctx.strokeStyle = GOLD;
+          ctx.lineWidth = 1;
+          ctx.globalAlpha = 0.3;
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      }
+      // 상단 비니엣: 상태 한 줄·큐 제목이 놓이는 위쪽을 배경색으로 눌러 텍스트 대비 확보.
+      const g = ctx.createLinearGradient(0, 0, 0, h * 0.55);
+      g.addColorStop(0, `rgba(${BG},0.92)`);
+      g.addColorStop(1, `rgba(${BG},0)`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h * 0.55);
+    };
+    draw();
+    window.addEventListener("resize", draw);
+    return () => window.removeEventListener("resize", draw);
+  }, [rows]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden
+      style={{ position: "fixed", inset: 0, zIndex: 0, pointerEvents: "none" }}
+    />
+  );
+}

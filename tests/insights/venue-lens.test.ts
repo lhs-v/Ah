@@ -1,7 +1,8 @@
 /** venue 렌즈 목록(§9 소비자) — 순수 빌더: 행 구성·미게재 동등 행·비고 분해·하중 점유율. */
 import { describe, it, expect } from "vitest";
 import { buildVenueLens, NONE_SLUG, type VenueLensVenue, type VenueLensPaper } from "@/insights/venue-lens";
-import { UNPUBLISHED } from "@/insights/venue-shift";
+// (G-3 G: venue-shift 파이프 삭제 — UNPUBLISHED의 원천은 venue-constants.)
+import { UNPUBLISHED } from "@/insights/venue-constants";
 
 const VENUES: VenueLensVenue[] = [
   { slug: "neurips", shortName: "NeurIPS", fullName: "Neural Information Processing Systems", kind: "conference" },

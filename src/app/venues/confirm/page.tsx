@@ -14,6 +14,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { backLabel, backTarget, withFrom } from "@/app/nav-back";
+import { tFull } from "@/app/terms";
 import OpsNextQueue from "@/app/ops-next-queue";
 
 type Suggestion = { venueId: string; shortName: string; slug: string; match: "exact" | "prefix" | "token" };
@@ -229,7 +230,8 @@ export default function VenueConfirmPage() {
       <p style={{ fontSize: 13, marginTop: 0 }}>
         <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
       </p>
-      <h1 style={{ marginTop: 0 }}>출처 확정 <span style={{ fontSize: 14, fontWeight: 400, color: "var(--muted)" }}>Venue Confirm</span></h1>
+      {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가) — 구 "출처 확정 + 영문 부기"를 단일 원천으로. */}
+      <h1 style={{ marginTop: 0 }}>{tFull("venueConfirm")}</h1>
       {error ? <p style={{ color: "var(--err)" }}>목록을 불러오지 못했습니다.</p>
         : deck === null ? <p>불러오는 중…</p>
         : total === 0 ? (

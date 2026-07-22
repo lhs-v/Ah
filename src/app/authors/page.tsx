@@ -3,6 +3,8 @@ import { db } from "@/db/client";
 import { topAuthors } from "@/graph/top-authors";
 import type { TopAuthorRow } from "@/graph/top-authors";
 import { backLabel, backTarget } from "@/app/nav-back";
+import { tFull } from "@/app/terms";
+import LensTabs from "@/app/lens-tabs";
 
 export const dynamic = "force-dynamic";
 
@@ -56,9 +58,12 @@ export default async function AuthorsPage(props: { searchParams: Promise<{ from?
       <p style={{ fontSize: 13, marginTop: 0 }}>
         <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
       </p>
-      <h1 style={{ marginBottom: 4, marginTop: 0 }}>저자 Top 10</h1>
+      {/* G-3 E: Explore 렌즈 허브 — /authors의 정면 거처(구 막다른 표 탈출). 백링크는 컨텍스트 운반(규약 2) 유지. */}
+      <LensTabs current="authors" />
+      {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가) — 구 "저자 Top 10"의 Top 10은 설명문으로 이동. */}
+      <h1 style={{ marginBottom: 4, marginTop: 0 }}>{tFull("authors")}</h1>
       <p style={{ fontSize: 13, marginTop: 0, color: "var(--muted)" }}>
-        코퍼스 내 논문 수 기준 상위 저자 · 동률은 총 인용 수 우선
+        코퍼스 내 논문 수 기준 상위 10 저자 · 동률은 총 인용 수 우선
       </p>
 
       <section style={{ marginBottom: "2rem" }}>

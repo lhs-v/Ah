@@ -67,7 +67,8 @@ export type ReaderLike = {
 };
 
 // 색상 팔레트(참조 구현 COLORS). multiply 블렌드에서 형광펜처럼 보이는 채도.
-// export: revisit-card.tsx 등 외부에서 하이라이트 실색 참조 가능 — 하드코드 4색 제거(M1).
+// export: 외부에서 하이라이트 실색 참조 가능 — 하드코드 4색 제거(M1).
+//   (구 소비처 revisit-card는 G-3 홈 재구성으로 삭제 — 실색 단일 원천 지위는 유지.)
 export const HIGHLIGHT_COLOR_CSS: Record<HighlightColor, string> = {
   yellow: "#ffe14d",
   green: "#8ff08a",

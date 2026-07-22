@@ -101,6 +101,12 @@
 - **하지 말 것**: 커뮤니티 토론/upvote(1인용 무의미), 전역 그래프 상시 노출(Obsidian 커뮤니티가 실패 판정), 전역 검색엔진화(방침 위반).
 
 ## §4. G-2 컨셉 기반 통일 (G-1 확정 후)
+
+### 진입 규약 3원칙 (2026-07-22 사용자 확정 — IA의 헌법, G-3 IA 재구성으로 구현)
+1. **전역 nav는 예외 없이 상시** — 몰입 화면(지도·리더)은 슬림 변형으로 실현: 기존 슬림바/헤더 행에 인라인 탭(`slim-nav.tsx`, `nav-tabs.ts` 단일 원천 소비)을 통합, 높이 추가 없음. 전역 바 자체는 두 화면에서 계속 숨김(이중 표시 방지) — "상시"의 실현체가 인라인 탭이다.
+2. **목적지당 정면 진입로는 nav 1곳** — 페이지 내 링크는 컨텍스트(필터·from·focus)를 운반할 때만 생존.
+3. **보조 진입은 역할이 달라야 생존** — 같은 결과면 제거.
+
 - 색 체계 재정비: 청록 과적 해소(읽기 진행 호 중립화·리더 hold 마킹 중립화·`--link`≠NLP hue)·위성 분리 — "새 색 금지" 관례와의 충돌은 CARD.neutral 전례로 정당화.
 - 범례 패널(V-7): 컨트롤 창 접이식 — 외워야 하는 인코딩 목록 전부.
 - 은유 어휘·빈/에러 문구 문법·클램프 2규칙(제목=1줄 ellipsis+title, 요약=2줄 클램프) 전면 적용.
@@ -113,6 +119,15 @@
 검수 필요 판정 목록: 위성-노드 동색 혼동 실재(1.5px), Task 라벨 겹침·L2 점화 과밀, 신호 칩 off 소음, 진동 주기 하향 질감, 내 흔적 호 대체색 명도 대비. + 모션 인벤토리 기반 안무 다듬기.
 
 **1라운드 결과(07-22 사용자 검수·`1260caa`)**: 지각 판정 5건 중 4건(위성·신호칩·진동·진행 호) **"괜찮음" 확정 — 종결**. 수리 3+2건: ① 점화 라벨 겹침 → 4방향 위치 폴백(아래→위→우→좌, 전부 막히면 숨김·링 여운 유지, 선택 노드 아래 고정) ② 출처 라벨 노드 위 층(post-frame) 이동 ③ "학회 N" → "· N편" 단위 명시(레인+셀렉트) ④ 호버 팝업 중복 — 내장 nodeLabel 툴팁 억제, 호버 티커 일원화 ⑤ (①의 v1 즉시 숨김은 사용자 피드백으로 v2 폴백 방식 교체). 잔여 다음 처방 예약: 초밀집 시 폰트 축소·리더선.
+
+**2라운드(G-3 IA 전면 재구성 — 07-22 사용자 확정·구현, 브랜치 `feat/g3-ia-restructure`)**: 진입 규약 3원칙(§4)을 헌법으로 IA 전면 정리. 커밋 B·C+D·E·F·G 5개 + 본 기록.
+- **B 용어(영어 Base + 한국어 부가, 단일 원천)**: `src/app/terms.ts`(TERM 18키 — 확정 16 + paper·venueConfirm 추가) + `t`(en)/`tFull`("En(한글)"). 적용: nav 탭·페이지 h1 10곳(tFull)·백링크(nav-back `backLabel` — "← Library")·읽기 큐 섹션명(New/Pinned/Later)·큐 버튼([Pinned]/[Later])·⌘K pages 라벨(한국어 명은 keywords로 이동해 검색 유지). 본문 설명문·안내문은 한국어 유지, S2 공식 신호 용어는 기존 영어, 지도 모드명(계보·군집·행위자·개념·출처)은 지도 안 콘텐츠 어휘(은유·컨셉 자산)라 유지.
+- **C nav 5칸 + ⌘K**: Home·Library·Graph·Explore·Inbox(뱃지 유지) + 우측 ⌘K. 탭 목록은 `nav-tabs.ts` export(슬림 변형과 단일 원천). Explore 클릭 목적지=/tasks(Fields 기본 탭), /tasks·/concepts·/venues·/authors 어디서든 active.
+- **D 슬림 nav 상시(비대칭 해소)**: `slim-nav.tsx` 인라인 탭 — 지도 헤더 행(5칸·활성 Graph 탭이 구 `<strong>지도</strong>` 제목 겸임)·리더 슬림바(compact: Home·Library·Graph 3칸, ⌘K 필수 포함). 기존 행 안 백링크 옆 — 별도 줄·높이 추가 없음.
+- **E Explore 렌즈 허브**: 라우트 이동 없이 4렌즈 페이지 상단 공용 `LensTabs`(Fields|Concepts|Venues|Authors — TERM 소비·현재 탭 강조·인접 전환). /authors가 정면 거처 획득.
+- **F 중복 진입 정리(규약 2)**: 서재 "저자 →"·"빈틈 →" 제거(정면=Explore·Status), "지도 →"는 venueParam 있을 때만 "이 출처를 지도에서 →"(필터째 운반 — 컨텍스트 생존의 모범, 주석 명시). 홈 ⌘K 힌트 줄 제거. **gaps 정면 거처=/status**: 대기열 섹션에 "Citation Gaps — 수집 후보 N" 행(+/gaps 딥링크, StatusQueue.gaps). 비용 판단: citationGaps는 paper_references 전량 집계라 nav 뱃지 계산(loadOpsQueueCounts — layout 매 요청)엔 미포함, /status 방문 시에만 계산·뱃지 총량 불변.
+- **G 홈 장면형(박스 폐지)**: ① 상태 한 줄("논문 N편 · 이번 주 +M · 대기열 N" — 대기열은 nav 뱃지와 같은 SSOT 함수, 0 항목 생략) ② Reading Queue — 카드 껍데기 없이 타이포 위계(섹션명 11px 대문자 muted → 행 15px)·행 hover에만 옅은 배경(.rq-row) ③ 관측 일지(Log) — 박스 없는 텍스트 행: 다음 읽기 1편(근거 "서재 인용 N · 세계 X" — 구 NextReadCard 흡수)·회고 1건(구 RevisitBlock 흡수)·소식 N건(→/status)·분류 제안 N건(→/inbox), **없는 행 미렌더**·전 행 부재 시 섹션 미렌더. **배경 별밭** `sky-field.tsx`: /api/sky 그대로 재사용, fixed full-bleed 정적 캔버스 1장(클릭 무효 pointer-events:none·저채도 alpha·상단 비니엣으로 텍스트 대비·애니메이션 없음) — 오늘의 하늘 위젯 제거(위젯→질감 승격). 더보기 접이식(분야 그리드·출처 이동·수집 후보 Top3·최근 추가·인박스 잔량) 제거 — 소비처 사라진 venue-shift 파이프(insights/venue-shift.ts·카드·테스트) 삭제, next-read·paper-events 등 재사용 모듈은 관측 일지가 소비. 도착 라운지(pending_entry)의 읽기 큐 New 단 흡수는 기존 그대로 확인.
+- 검증: 테스트 907(terms 2·nav-tabs 3·status gaps 1 추가, venue-shift 5 삭제)·tsc 클린·SSR 스모크 통과(홈 상태줄/Reading Queue/관측 일지·nav 5칸·렌즈 탭·Citation Gaps 행·지도 헤더 탭·리더 compact 탭+⌘K).
 
 ## §6. G-4 확장 이음매 (구현 없이 구조만)
 - **행위자 지도**: 선행 데이터 실사(authors.s2AuthorId 커버리지·affiliation 실값·paperAuthors FK onDelete) → 별도 로더(loadActorGraph)+G2Link "coauthor" 예약. loadGraph2 비대화 금지. fireEdges 단일 지점 유지가 이미 올바른 이음매.
@@ -134,4 +149,5 @@
 - 2026-07-22: 감사 5건 완료·본 문서 작성. W1 착수.
 - 2026-07-22: **G-2 전체 완료** — G-2b(`9455853` 관측소 컨셉)·G-2c(`bf86c29` 홈 재구성·0028)·G-2d(`b5cabbe` 이식 3종). 병합 후 master 906/906. G-4 이음매는 ROADMAP에 명문화. **남은 것: G-3 육안 검수(§5 — 사용자 세션)·§7 정리 노트(대형 트랙)·마이그레이션 0027+0028 적용.**
 - 2026-07-22: **G-2a(W2 구조 3종) 완료·master 병합(`9784723`)** — ?from= 백링크(수신 6·발신 11)·nav 뱃지 3덱 합산(SSOT)·?mode 동기화+점화 중 필터 고지. 879 테스트. audit-findings.md도 이 병합에 포함됨(스펙 참조 문서).
+- 2026-07-22: **G-3 2라운드(IA 전면 재구성) 구현 — `feat/g3-ia-restructure`**: 진입 규약 3원칙 §4 명문화 + 용어 단일 원천(terms.ts)·nav 5칸+슬림 인라인 탭·Explore 렌즈 허브·중복 진입 정리(gaps→/status)·홈 장면형(별밭 배경·관측 일지). 907 테스트. 상세는 §5 2라운드 기록.
 - 2026-07-22: **W1 완료·master 병합(`e13f773`)** — 26항목 + 리뷰 후속 2건(centerFirstMatch 레인 해제 누락, AttachPdf 구제 UI 허브 이설). 866 테스트·tsc 클린. **잔무: Docker 기동 후 `npm run db:migrate` 1회(0027)** — 코드가 intent를 더 읽지 않아 그 전에도 실질 무영향.

@@ -18,6 +18,7 @@ import {
   paperMethods,
 } from "@/db/schema";
 import { nodeAlias } from "@/graph/node-alias";
+import { t } from "@/app/terms";
 
 // 팔레트 항목: 이동 대상(href)+표시(label/sub)+matchNodes용 매칭 필드(제목·별칭·org·태스크·Area·메서드).
 export type PaletteItem = {
@@ -127,21 +128,21 @@ export async function GET() {
     });
   }
 
-  // ── 정적 페이지 ──
+  // ── 정적 페이지 — 라벨은 terms.ts(t) 소비(G-3 E), 한국어 명은 keywords로 옮겨 검색은 그대로 통한다. ──
   const pages: { label: string; href: string; keywords: string }[] = [
-    { label: "홈", href: "/", keywords: "home 관제탑" },
-    { label: "서재", href: "/library", keywords: "library 라이브러리 논문" },
-    { label: "지도", href: "/graph", keywords: "graph map 특이점" },
-    { label: "분야", href: "/tasks", keywords: "tasks area 분야 렌즈" },
-    { label: "개념", href: "/concepts", keywords: "concepts method 개념 렌즈" },
-    { label: "출처", href: "/venues", keywords: "venues venue 출처 학회 저널 렌즈" },
-    { label: "빈틈", href: "/gaps", keywords: "gaps 수집 후보" },
-    { label: "저자", href: "/authors", keywords: "authors 저자" },
-    { label: "인용 확인", href: "/reconcile", keywords: "reconcile 대사 대조 재검토 인용 확인" },
+    { label: t("home"), href: "/", keywords: "home 홈 관제탑" },
+    { label: t("library"), href: "/library", keywords: "library 서재 라이브러리 논문" },
+    { label: t("graph"), href: "/graph", keywords: "graph map 지도 연구 그래프 특이점" },
+    { label: t("fields"), href: "/tasks", keywords: "tasks area 분야 렌즈 탐색 explore" },
+    { label: t("concepts"), href: "/concepts", keywords: "concepts method 개념 렌즈" },
+    { label: t("venues"), href: "/venues", keywords: "venues venue 출처 학회 저널 렌즈" },
+    { label: t("gaps"), href: "/gaps", keywords: "gaps 빈틈 인용 빈틈 수집 후보" },
+    { label: t("authors"), href: "/authors", keywords: "authors 저자" },
+    { label: t("citationReview"), href: "/reconcile", keywords: "reconcile 대사 대조 재검토 인용 확인" },
     // W1-A1: 운영 덱 2면(분류 인박스·게재처 확정)이 ⌘K에서 빠져 있던 것 보강.
-    { label: "분류 인박스", href: "/inbox", keywords: "inbox 인박스 분류 트리아지" },
-    { label: "게재처 확정", href: "/venues/confirm", keywords: "venues confirm 게재처 확정 정본" },
-    { label: "운영 상태", href: "/status", keywords: "status 상태 운영 자동화 작업 신선도 스케줄 job 러너" },
+    { label: t("inbox"), href: "/inbox", keywords: "inbox 인박스 분류 트리아지" },
+    { label: t("venueConfirm"), href: "/venues/confirm", keywords: "venues confirm 게재처 확정 정본" },
+    { label: t("status"), href: "/status", keywords: "status 상태 운영 상태 자동화 작업 신선도 스케줄 job 러너" },
   ];
   for (const pg of pages) {
     items.push({
