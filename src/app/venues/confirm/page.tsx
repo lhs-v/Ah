@@ -13,6 +13,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { backLabel, backTarget, withFrom } from "@/app/nav-back";
+import OpsNextQueue from "@/app/ops-next-queue";
 
 type Suggestion = { venueId: string; shortName: string; slug: string; match: "exact" | "prefix" | "token" };
 type Item = { paperId: string; title: string | null; venueText: string; pubYear: number | null; suggestions: Suggestion[] };
@@ -84,7 +86,7 @@ function ConfirmCard({ it, allVenues, onAssign, showSuggestions }: {
   return (
     <article style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>
       <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6, lineHeight: 1.5 }}>
-        <Link href={`/papers/${it.paperId}`} style={{ color: "var(--text)", fontWeight: 700, textDecoration: "none" }}>
+        <Link href={withFrom(`/papers/${it.paperId}`, "/venues/confirm")} style={{ color: "var(--text)", fontWeight: 700, textDecoration: "none" }}>
           {it.title ?? "(제목 없음)"}
         </Link>
       </div>
@@ -190,6 +192,12 @@ function DeckView({ title, desc, items, allVenues, showSuggestions, onAssign }: 
 }
 
 export default function VenueConfirmPage() {
+  // W2-1(?from= 규약): 발신처(상태·홈 등)로 1단계 복귀 — 무효/부재면 상태 폴백(기존 정적 백링크 유지).
+  //   마운트 후 window 1회 시딩(graph3 ?h= 패턴) — useSearchParams의 Suspense 경계 요구 회피.
+  const [back, setBack] = useState("/status");
+  useEffect(() => {
+    setBack(backTarget(new URLSearchParams(window.location.search).get("from"), "/status"));
+  }, []);
   const [deck, setDeck] = useState<Deck | null>(null);
   const [error, setError] = useState(false);
   const load = () => {
@@ -219,16 +227,16 @@ export default function VenueConfirmPage() {
   return (
     <main style={{ maxWidth: 800, margin: "0 auto", padding: "1rem" }}>
       <p style={{ fontSize: 13, marginTop: 0 }}>
-        <Link href="/status" style={{ color: "var(--link)" }}>← 상태</Link>
+        <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
       </p>
       <h1 style={{ marginTop: 0 }}>출처 확정 <span style={{ fontSize: 14, fontWeight: 400, color: "var(--muted)" }}>Venue Confirm</span></h1>
       {error ? <p style={{ color: "var(--err)" }}>목록을 불러오지 못했습니다.</p>
         : deck === null ? <p>불러오는 중…</p>
         : total === 0 ? (
-          // W1-A7: 덱을 비우고 나면 다음 대기열이 보이는 운영 상태로 이어지게(막다른 빈 화면 방지).
+          // W2-2(구 W1-A7 대체): 빈 덱 → 잔량 있는 다음 덱으로 순환, 전부 0이면 "← 운영 상태로"만.
           <p>
             확정 대기 중인 출처가 없습니다 — 모두 처리했습니다.{" "}
-            <Link href="/status" style={{ color: "var(--link)" }}>← 운영 상태로</Link>
+            <OpsNextQueue currentHref="/venues/confirm" />
           </p>
         )
         : (

@@ -11,6 +11,7 @@
 
 import { useEffect, useState } from "react";
 import { CardShell, CardHead, CardSection, CardRow, SigChip, MetaChip, CARD, clamp2 } from "./card-shell";
+import { currentPathWithQuery, withFrom } from "@/app/nav-back";
 
 type Item = {
   id: string; title: string; publicationDate: string | null; intent: string | null; insight: string | null;
@@ -289,7 +290,9 @@ export function LineageCard({
                     // W1-A6: 행 본체 클릭(점화)과 별개로 그 논문 허브로 바로 가는 상시 액션.
                     action={
                       <a
-                        href={`/papers/${it.id}`}
+                        // W2-1(?from=): 지도 상태(mode·h·venue 쿼리)째로 from에 실어 허브에서 그대로 복귀.
+                        //   카드는 클라 상호작용 후에만 렌더 — window 접근 안전(SSR 불일치 없음).
+                        href={withFrom(`/papers/${it.id}`, currentPathWithQuery("/graph"))}
                         title="논문 허브 열기"
                         style={{ fontSize: 11, color: "var(--link)", textDecoration: "none", whiteSpace: "nowrap" }}
                       >
@@ -352,7 +355,7 @@ export function LineageCard({
       <CardSection>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {/* 허브 열기: 의도적 하드 네비게이션(<a>) — 그래프를 떠나 논문 허브로. Next <Link> 아님 */}
-          <a href={`/papers/${node.id}`} style={{ ...actionBtn, textDecoration: "none", color: "var(--link)" }}>허브 열기 →</a>
+          <a href={withFrom(`/papers/${node.id}`, currentPathWithQuery("/graph"))} style={{ ...actionBtn, textDecoration: "none", color: "var(--link)" }}>허브 열기 →</a>
           {/* W1-A3: "위키 →" 제거 — /wiki 라우트 봉인(위키 동결). 위키 2.0 부활 시 wikiSlug 링크 복원. */}
           {/* (구 계보만(G)·비교에 추가 버튼은 07-17d 기능 폐지와 함께 제거.) */}
           {node.isStub && onCollect && (

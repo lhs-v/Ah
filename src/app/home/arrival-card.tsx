@@ -9,6 +9,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { PendingEntryItem, ReadinessItem } from "@/onboarding/readiness";
+import { withFrom } from "@/app/nav-back";
 
 export default function ArrivalCard({ items }: { items: PendingEntryItem[] }) {
   if (items.length === 0) return null;
@@ -62,7 +63,7 @@ function ArrivalRow({ item }: { item: PendingEntryItem }) {
     <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10 }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
         <Link
-          href={`/papers/${item.id}`}
+          href={withFrom(`/papers/${item.id}`, "/")}
           title={item.title}
           style={{
             fontSize: 14, fontWeight: 600, color: "var(--text)", textDecoration: "none",

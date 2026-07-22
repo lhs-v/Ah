@@ -38,6 +38,34 @@ export type FailedPaper = {
   paperStatus: string; // 논문 자체 status(failed면 본문도 못 만든 것 — critical 실패)
 };
 
+// ── 운영 대기열 카운트(W2-2, C2) — nav 뱃지와 /status가 공유하는 단일 계산(SSOT) ──────────
+// 뱃지 합산 대상 = 사람 몫 트리아지 3덱(인용 확인·분류 인박스·출처 확정). needsLlm(수동 실행으로 소진)·
+// unrecognizedStyle(지표)은 화면 행동이 없어 뱃지 총량에서 제외 — /status 대기열 표에는 그대로 남는다.
+export type OpsQueueCounts = {
+  citations: number; // 인용 확인 pending → /reconcile
+  classify: number; // 분류 인박스 pending → /inbox
+  venueCandidates: number; // 정본 미연결 후보 → /venues/confirm
+};
+
+/** 트리아지 3덱 잔량 — layout(nav 뱃지)·status·덱 순환 링크가 재사용(계산 이중화 금지). */
+export async function loadOpsQueueCounts(db: Db): Promise<OpsQueueCounts> {
+  const [citPending] = await db.select({ n: count() }).from(citations).where(eq(citations.status, "pending"));
+  const [clsPending] = await db.select({ n: count() }).from(classifyInbox).where(eq(classifyInbox.status, "pending"));
+  // venue 후보: venueId null 행만 읽어 원문 문자열로 판정(isVenueCandidate 순수 술어 — §9와 동일).
+  const venueRows = await db.select({ venue: papers.venue }).from(papers).where(isNull(papers.venueId));
+  const venueCandidates = venueRows.filter((r) => isVenueCandidate(null, r.venue)).length;
+  return {
+    citations: Number(citPending?.n ?? 0),
+    classify: Number(clsPending?.n ?? 0),
+    venueCandidates,
+  };
+}
+
+/** nav 뱃지 총량 — 3덱 합산(순수). */
+export function opsBadgeTotal(c: OpsQueueCounts): number {
+  return c.citations + c.classify + c.venueCandidates;
+}
+
 export type StatusData = {
   freshness: FreshnessCard[];
   runs: JobRunRow[];
@@ -50,8 +78,8 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   const freshness = buildFreshnessCards(lastOk, now);
   const runs = await recentRuns(db, 20);
 
-  const [citPending] = await db.select({ n: count() }).from(citations).where(eq(citations.status, "pending"));
-  const [clsPending] = await db.select({ n: count() }).from(classifyInbox).where(eq(classifyInbox.status, "pending"));
+  // 트리아지 3덱 잔량은 nav 뱃지와 같은 계산을 재사용(W2-2 SSOT — 이중화 금지).
+  const deck = await loadOpsQueueCounts(db);
 
   // needsLlm: llm-judge.ts와 술어 완전 일치 — status in (auto,pending) 사전 필터 + signals 검사.
   // status 필터 없으면 rejected 회색지대 인용(거절해도 signals.needsLlm 잔존 — decide.ts)이 과다
@@ -64,13 +92,6 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
     const s = (r.signals ?? {}) as Record<string, unknown>;
     return s.needsLlm === true && s.llmJudged !== true;
   }).length;
-
-  // venue 후보: venueId null 행만 읽어 원문 문자열로 판정(순수 술어).
-  const venueRows = await db
-    .select({ venue: papers.venue })
-    .from(papers)
-    .where(isNull(papers.venueId));
-  const venueCandidates = venueRows.filter((r) => isVenueCandidate(null, r.venue)).length;
 
   // unrecognizedStyle: 최근 rebuild job_run.summary.unrecognizedStyle 배열 길이(없으면 0).
   const [lastRebuild] = await db
@@ -109,11 +130,11 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
     freshness,
     runs,
     queue: {
-      citations: Number(citPending?.n ?? 0),
-      classify: Number(clsPending?.n ?? 0),
+      citations: deck.citations,
+      classify: deck.classify,
       needsLlm,
       unrecognizedStyle,
-      venueCandidates,
+      venueCandidates: deck.venueCandidates,
     },
     failedPapers,
   };

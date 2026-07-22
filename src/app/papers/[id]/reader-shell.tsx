@@ -18,6 +18,7 @@
 // AI 질문 로직은 Task 3에서 annotation-layer 카드로 이관 완료 → 이 셸엔 질문 UI가 없다.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { backLabel, backTarget } from "@/app/nav-back";
 import type { ReferenceRow } from "@/citations/references-view";
 import Reader, { type ReaderApi, type PageRenderInfo } from "./reader";
 import { LinkLayer } from "./link-layer";
@@ -95,6 +96,12 @@ export default function ReaderSplit({
   //  피인용 문맥은 정보 탭의 "피인용" 탭이 전량 표시한다.)
 }) {
   const { paperId, paperTitle } = shellProps;
+  // W2-1(?from= 규약): 어디서 왔든 그곳으로 1단계 복귀 — from 없거나 무효면 서재 폴백(referrer 폴백 없음).
+  //   useSearchParams 대신 마운트 후 window 1회 시딩(graph3 ?h= 패턴) — Suspense 경계 요구·SSR 불일치 회피.
+  const [back, setBack] = useState("/library");
+  useEffect(() => {
+    setBack(backTarget(new URLSearchParams(window.location.search).get("from"), "/library"));
+  }, []);
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     return window.localStorage.getItem(VIEWER_COLLAPSED_KEY) === "1";
@@ -139,8 +146,8 @@ export default function ReaderSplit({
           borderBottom: "1px solid var(--border)",
         }}
       >
-        <a href="/library" style={{ fontSize: 13, color: "var(--link)", textDecoration: "none", flex: "0 0 auto", whiteSpace: "nowrap" }}>
-          ← 서재
+        <a href={back} style={{ fontSize: 13, color: "var(--link)", textDecoration: "none", flex: "0 0 auto", whiteSpace: "nowrap" }}>
+          {backLabel(back)}
         </a>
         <span
           title={paperTitle ?? undefined}

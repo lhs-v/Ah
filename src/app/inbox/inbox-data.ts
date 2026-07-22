@@ -139,11 +139,4 @@ export async function loadInboxData(db: Db): Promise<InboxPayload> {
   };
 }
 
-/** nav 뱃지용 경량 카운트(pending 인박스 총계). 서버 레이아웃이 조회. */
-export async function inboxPendingCount(db: Db): Promise<number> {
-  const rows = await db
-    .select({ id: classifyInbox.id })
-    .from(classifyInbox)
-    .where(eq(classifyInbox.status, "pending"));
-  return rows.length;
-}
+// (구 inboxPendingCount는 W2-2에서 제거 — nav 뱃지가 ops/status-data.loadOpsQueueCounts 합산으로 이동, SSOT 회복.)

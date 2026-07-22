@@ -66,8 +66,16 @@
 
 ### W2 — 구조 규약 (설계 필요·컨셉 무관, W1 후 착수)
 - **W2-1 `?from=` 반응형 백링크 규약**(C1): 허브·운영 덱 공용, referrer 폴백. 전파 지점 십수 곳이라 규약 설계 선행.
+  - **구현 기록(G-2a, 07-22)**: 공용 순수 유틸 `src/app/nav-back.ts` — 발신 `withFrom(목적지, 현재경로)` / 수신 `backTarget(from, 정적폴백)` + `backLabel`(복귀처별 문구). 내부 라우트 허용 목록 검증으로 임의 URL 주입 차단, referrer 폴백 없음(규약 단일성 — 설계 문구의 "referrer 폴백"은 폐기), 1단계 복귀만.
+  - 수신 적용: 허브(리더 슬림바)·reconcile·venues/confirm·inbox·gaps·authors. 클라 컴포넌트는 마운트 후 window 1회 시딩(?h= 패턴)으로 Suspense 요구 회피.
+  - 발신 적용: 홈 카드 5종+2차 행·서재 행(현재 쿼리스트링째 from — 필터 보존)·렌즈(tasks/concepts 상세)·계보 카드 허브 링크(지도 상태 쿼리째)·status 실패 목록·status 대기열 행.
 - **W2-2 운영 허브화**(C2): nav 뱃지 = status의 대기열 계산 재사용 합산(SSOT 회복), 운영 덱 완료 시 "다음 대기열" 순환.
+  - **구현 기록(G-2a, 07-22)**: `loadOpsQueueCounts`(status-data에서 추출 — loadStatusData·layout·API가 공유, 계산 이중화 0) + 순수 `opsBadgeTotal`. 뱃지 = 인용 확인+분류 인박스+출처 확정(needsLlm·형식 미인식은 화면 행동이 없어 제외, /status 표에는 유지). 구 inboxPendingCount 제거.
+  - 덱 순환: 순수 `nextQueueTarget`(src/ops/queue-cycle.ts, 순서=status 표) + 공용 `OpsNextQueue`(빈 상태에서만 마운트·`GET /api/ops/queue` 1회) — reconcile·inbox·venues/confirm 3덱 적용, W1-A7 정적 링크를 대체(전부 0이면 "← 운영 상태로"만).
+  - /status 대기열 섹션을 최상단 승격 — 뱃지 클릭 동선의 "대기열 한눈에".
 - **W2-3 지도 URL 동기화**: 최소 `?mode`부터(북마크/새로고침 시 모드 리셋 해소). 점화 중 필터 무력화(V-8)는 컨트롤 비활성 표시로.
+  - **구현 기록(G-2a, 07-22)**: `?mode` 양방향 동기화 — 기존 시딩(마운트 1회) 위에 `?venue=`·`?h=`와 동형의 replaceState effect 추가(기본 geneology면 파라미터 제거·시딩 전 스킵 가드). 히스토리 오염 없음.
+  - V-8: 점화(fire) 중 검색 입력·출처 셀렉트·Area 격리 칩에 opacity 0.45 + title="점화 해제 후 적용" — nodeDim이 점화 디밍을 우선하는 기존 규칙의 시각 고지일 뿐, 기능 차단·상태 변경 없음(최소 개입).
 - **W2-4 venueGeom → src/graph/ 추출**(아키텍처 1-1): 실사고 이력 있는 이중 구현. **단 지도 육안 검수 1회 필요 → 행위자 지도 착수 직전에 붙여 검수 1회로 합침**(아키텍처 권고 채택).
 
 ### 보류(알고 미루는 부채 — 건전)

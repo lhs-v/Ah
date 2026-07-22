@@ -1,16 +1,20 @@
 import { db } from "@/db/client";
 import { citationGaps } from "@/citations/gaps";
 import { CollectButton } from "@/app/collect-button";
+import { backLabel, backTarget } from "@/app/nav-back";
 
 export const dynamic = "force-dynamic";
 
-export default async function GapsPage() {
+export default async function GapsPage(props: { searchParams: Promise<{ from?: string }> }) {
+  const { from } = await props.searchParams;
+  // W2-1(?from= 규약): 발신처로 1단계 복귀 — 무효/부재면 서재 폴백.
+  const back = backTarget(from, "/library");
   const gaps = await citationGaps(db, 50);
 
   return (
     <main style={{ maxWidth: 800, margin: "0 auto", padding: "1rem" }}>
       <p style={{ fontSize: 13, marginTop: 0 }}>
-        <a href="/library" style={{ color: "var(--link)" }}>← 서재</a>
+        <a href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</a>
       </p>
       <h1 style={{ marginBottom: 4, marginTop: 0 }}>인용 빈틈</h1>
       <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>

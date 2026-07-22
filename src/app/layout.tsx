@@ -4,14 +4,16 @@ import "katex/dist/katex.min.css";
 import Nav from "./nav";
 import CommandPalette from "./command-palette";
 import { db } from "@/db/client";
-import { inboxPendingCount } from "./inbox/inbox-data";
+import { loadOpsQueueCounts, opsBadgeTotal } from "@/ops/status-data";
 
 export const metadata = { title: "Paper Wiki" };
-// 인박스 뱃지(pending 총계)를 서버에서 조회해 Nav에 주입 — 매 요청 최신값(E-4 Task 1).
+// nav 뱃지(W2-2, C2): 인박스 단독 → 트리아지 3덱 합산(인용 확인+분류 인박스+출처 확정) —
+// /status 대기열과 같은 계산(loadOpsQueueCounts) 재사용(SSOT). 매 요청 최신값.
+// 비용: 가벼운 count 2 + venueId null 행 문자열 판정 1(수백 편 규모 — layout 매 렌더 허용 범위).
 export const dynamic = "force-dynamic";
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const inboxCount = await inboxPendingCount(db).catch(() => 0);
+  const inboxCount = await loadOpsQueueCounts(db).then(opsBadgeTotal).catch(() => 0);
   return (
     <html lang="ko">
       <body>

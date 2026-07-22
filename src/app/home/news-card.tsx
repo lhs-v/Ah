@@ -2,6 +2,7 @@
 // 이벤트 title은 방출 시점의 완성문 — 여기서 재구성하지 않는다(paper_events가 사실 로그).
 import Link from "next/link";
 import type { RecentEvent } from "@/events/paper-events";
+import { withFrom } from "@/app/nav-back";
 
 const KIND_LABEL: Record<RecentEvent["kind"], string> = {
   venue_change: "게재",
@@ -25,7 +26,7 @@ export default function NewsCard({ events }: { events: RecentEvent[] }) {
                 {KIND_LABEL[e.kind]}
               </span>
               <Link
-                href={`/papers/${e.paperId}`}
+                href={withFrom(`/papers/${e.paperId}`, "/")}
                 title={e.title}
                 style={{ fontSize: 12, color: "var(--text)", textDecoration: "none", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
               >

@@ -22,6 +22,7 @@ import { PaperMetaLine } from "../ui";
 import LibraryFilters, { type SortKey, type AreaChip, type VenueOption } from "../library-filters";
 import LibraryProgress, { ContinueReading } from "../library-progress";
 import LibraryMapStatus from "../library-map-status";
+import { withFrom } from "../nav-back";
 
 // E-3 §1.10: lane 철거 — 서재 칩·행 색은 내 Area(myAreas). 태스크 없음/미매핑=misc(회색).
 const MISC_AREA = { slug: "misc", name: "기타", hue: "#6b7280" } as const;
@@ -58,6 +59,16 @@ export default async function LibraryPage({
   const q = (qRaw ?? "").trim();
   // lane URL 파라미터는 유지하되 값은 내 Area slug(칩 소스 교체 — T3에서 교체 완료).
   const area = (laneRaw ?? "").trim() || null;
+
+  // W2-1(?from= 규약): 서재발 링크의 from = 현재 쿼리스트링 포함 — 복귀 시 필터·정렬이 그대로 보존된다.
+  //   검증된 값만 재조립(원 searchParams 그대로 싣지 않음 — 미지 파라미터 주입 방지).
+  const selfQs = new URLSearchParams();
+  if (sort !== "added") selfQs.set("sort", sort);
+  if (q) selfQs.set("q", q);
+  if (area) selfQs.set("lane", area);
+  if ((venueRaw ?? "").trim()) selfQs.set("venue", (venueRaw ?? "").trim());
+  const selfQsStr = selfQs.toString();
+  const selfPath = selfQsStr ? `/library?${selfQsStr}` : "/library";
 
   const rows = await db.select().from(papers).orderBy(buildOrderBy(sort));
   // §9 venue 정본 약칭 맵(행마다 쿼리 금지 — 정본 테이블은 소규모 전량 로드)
@@ -167,9 +178,9 @@ export default async function LibraryPage({
       >
         {/* 출처 필터 활성 시 지도에 그대로 운반(07-19 리뷰 — 키·의미가 동일한 ?venue=) */}
         <Link href={venueParam ? `/graph?venue=${encodeURIComponent(venueParam)}` : "/graph"}>지도 →</Link>
-        <Link href="/authors" style={{ marginLeft: 12 }}>저자 →</Link>
-        <Link href="/gaps" style={{ marginLeft: 12 }}>빈틈 →</Link>
-        <Link href="/reconcile" style={{ marginLeft: 12 }}>
+        <Link href={withFrom("/authors", selfPath)} style={{ marginLeft: 12 }}>저자 →</Link>
+        <Link href={withFrom("/gaps", selfPath)} style={{ marginLeft: 12 }}>빈틈 →</Link>
+        <Link href={withFrom("/reconcile", selfPath)} style={{ marginLeft: 12 }}>
           인용 확인{pendingReconcile.length > 0 ? ` (${pendingReconcile.length})` : ""} →
         </Link>
         <span style={{ marginLeft: "auto", color: "var(--muted)" }}>논문 {rows.length}편</span>
@@ -196,7 +207,7 @@ export default async function LibraryPage({
         const nModels = modelCountOf.get(p.id) ?? 0;
         const isComet = p.trendingScore != null && p.trendingScore > 0;
         return (
-          <Link key={p.id} href={`/papers/${p.id}`} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
+          <Link key={p.id} href={withFrom(`/papers/${p.id}`, selfPath)} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
             <article
               style={{
                 borderLeft: `2px solid ${rowArea.hue}`,

@@ -4,6 +4,7 @@ import { db } from "@/db/client";
 import { taskDetail } from "@/classify/lens-queries";
 import { TaskMarkdown } from "@/app/lens-markdown";
 import { CollectButton } from "@/app/collect-button";
+import { withFrom } from "@/app/nav-back";
 
 // 분야 렌즈 상세 /tasks/[slug] (E-3 §4): 설명(마크다운·태스크 링크 재작성) · 내 논문 목록 ·
 // 대표 자원 · "지도에서 이 섹터"(/graph?task=) · 수집 후보(CollectButton 재사용).
@@ -98,7 +99,7 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
           <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>이 태스크의 논문이 아직 없습니다.</p>
         ) : (
           detail.papers.map((p) => (
-            <Link key={p.id} href={`/papers/${p.id}`} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
+            <Link key={p.id} href={withFrom(`/papers/${p.id}`, `/tasks/${detail.slug}`)} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
               <article style={{ borderBottom: "1px solid var(--border)", padding: "0.5rem 0.4rem", minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
                   <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", lineHeight: 1.35, flex: 1, minWidth: 0 }}>
