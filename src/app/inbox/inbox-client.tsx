@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { backLabel, backTarget, withFrom } from "@/app/nav-back";
+import { tFull } from "@/app/terms";
 import OpsNextQueue from "@/app/ops-next-queue";
 import type {
   InboxPayload,
@@ -420,7 +421,8 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
       <p style={{ fontSize: 13, marginTop: 0 }}>
         <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
       </p>
-      <h1 style={{ marginTop: 0, marginBottom: 4 }}>분류 인박스</h1>
+      {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
+      <h1 style={{ marginTop: 0, marginBottom: 4 }}>{tFull("inbox")}</h1>
       <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
         미매핑 태스크·미분류 논문·Area 진화 제안·재개 대기를 한곳에서 처리합니다. 처리한 항목은 즉시 사라집니다.
       </p>

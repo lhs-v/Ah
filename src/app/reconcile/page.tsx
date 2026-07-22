@@ -10,6 +10,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { backLabel, backTarget, withFrom } from "@/app/nav-back";
+import { tFull } from "@/app/terms";
 import OpsNextQueue from "@/app/ops-next-queue";
 
 type Signals = {
@@ -277,7 +278,8 @@ export default function ReconcilePage() {
       <p style={{ fontSize: 13, marginTop: 0 }}>
         <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
       </p>
-      <h1 style={{ marginTop: 0 }}>인용 확인 <span style={{ fontSize: 14, fontWeight: 400, color: "var(--muted)" }}>Citation Review</span></h1>
+      {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가) — 구 "인용 확인 + 영문 부기"를 단일 원천으로. */}
+      <h1 style={{ marginTop: 0 }}>{tFull("citationReview")}</h1>
       {error ? <p style={{ color: "var(--err)" }}>목록을 불러오지 못했습니다.</p>
         : items === null ? <p>불러오는 중…</p>
         : list.length === 0 ? (

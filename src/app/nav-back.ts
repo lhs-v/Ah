@@ -7,6 +7,9 @@
 //   • 수신: backTarget(from, 폴백) — 허용 목록의 내부 경로만 인정(임의 URL 주입 방지),
 //     from이 없거나 무효면 정적 폴백. backLabel(대상)이 복귀처에 맞는 문구를 준다.
 // 서버·클라 공용 순수 모듈(react 미의존).
+// G-3: backLabel은 terms.ts(용어 단일 원천)를 소비 — "← Library" 등 영어 Base.
+
+import { t, type TermKey } from "./terms";
 
 /** 내부 라우트 허용 목록 — from으로 인정하는 경로의 1차 세그먼트(외부 URL·미지 경로 차단). */
 const ALLOWED_PREFIXES = [
@@ -48,25 +51,26 @@ export function backTarget(from: string | string[] | null | undefined, fallback:
   return isInternalFrom(v) ? v : fallback;
 }
 
-/** 복귀처에 맞는 백링크 문구("← 서재" 등) — 경로 1차 세그먼트로 판정. */
+/** 복귀처에 맞는 백링크 문구("← Library" 등, TERM 소비) — 경로 1차 세그먼트로 판정. */
 export function backLabel(target: string): string {
   const path = target.split(/[?#]/)[0];
-  if (path === "/") return "← 홈";
+  if (path === "/") return `← ${t("home")}`;
   const seg = `/${path.split("/")[1] ?? ""}`;
-  const LABEL: Record<string, string> = {
-    "/library": "← 서재",
-    "/graph": "← 지도",
-    "/tasks": "← 분야",
-    "/concepts": "← 개념",
-    "/venues": "← 출처",
-    "/inbox": "← 인박스",
-    "/reconcile": "← 인용 확인",
-    "/gaps": "← 인용 빈틈",
-    "/authors": "← 저자",
-    "/status": "← 운영 상태",
-    "/papers": "← 논문",
+  const KEY: Record<string, TermKey> = {
+    "/library": "library",
+    "/graph": "graph",
+    "/tasks": "fields",
+    "/concepts": "concepts",
+    "/venues": "venues",
+    "/inbox": "inbox",
+    "/reconcile": "citationReview",
+    "/gaps": "gaps",
+    "/authors": "authors",
+    "/status": "status",
+    "/papers": "paper",
   };
-  return LABEL[seg] ?? "← 이전 화면";
+  const key = KEY[seg];
+  return key ? `← ${t(key)}` : "← Back";
 }
 
 /** 클라 전용 — 현재 경로+쿼리(?from 값용). SSR·window 부재 시 폴백. */

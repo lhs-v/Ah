@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { latestReading, loadProgress } from "@/viewer/reading-store";
 import { withFrom } from "@/app/nav-back";
+import { t } from "@/app/terms";
 import QueueStateButtons from "@/app/queue-state-buttons";
 import { ArrivalRows } from "./arrival-card";
 import type { PendingEntryItem } from "@/onboarding/readiness";
@@ -65,10 +66,11 @@ export default function ReadingQueue({
       }}
     >
       <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-        <strong style={{ fontSize: 14 }}>읽기 큐</strong>
+        {/* G-3 용어: 섹션명·단 이름=t(영어 Base, terms.ts) — 부가 설명은 한국어 유지. */}
+        <strong style={{ fontSize: 14 }}>{t("readingQueue")}</strong>
         <span style={{ fontSize: 12, color: "var(--muted)" }}>다음에 볼 것</span>
         {pendingEntry.length > 0 && (
-          <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--accent-gold)" }}>새로 도착 {pendingEntry.length}편</span>
+          <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--accent-gold)" }}>{t("queueNew")} {pendingEntry.length}편</span>
         )}
       </div>
 
@@ -89,21 +91,21 @@ export default function ReadingQueue({
       {/* 새로 도착: pending_entry 체크리스트 행(도착 라운지 흡수 — ArrivalRows 그대로). */}
       {pendingEntry.length > 0 && (
         <div>
-          <SectionLabel text="새로 도착" />
+          <SectionLabel text={t("queueNew")} />
           <ArrivalRows items={pendingEntry} />
         </div>
       )}
 
-      {/* 주력(pinned) / 나중에(later) — queueState 사람 판단 행. */}
+      {/* Pinned(주력) / Later(나중에) — queueState 사람 판단 행. */}
       {pinned.length > 0 && (
         <div>
-          <SectionLabel text="주력" />
+          <SectionLabel text={t("queuePinned")} />
           <QueueRows items={pinned} state="pinned" percentOf={mounted ? percentOf : {}} />
         </div>
       )}
       {later.length > 0 && (
         <div>
-          <SectionLabel text="나중에" />
+          <SectionLabel text={t("queueLater")} />
           <QueueRows items={later} state="later" percentOf={mounted ? percentOf : {}} />
         </div>
       )}
@@ -111,7 +113,7 @@ export default function ReadingQueue({
       {mounted && !cont && empty && (
         <div style={{ fontSize: 13, color: "var(--muted)" }}>
           아직 큐가 비어 있습니다 —{" "}
-          <Link href="/library" style={{ color: "var(--link)" }}>서재에서 [주력]·[나중에]로 담아 보세요</Link>
+          <Link href="/library" style={{ color: "var(--link)" }}>서재에서 [{t("queuePinned")}]·[{t("queueLater")}]로 담아 보세요</Link>
           {recentFallback && (
             <>
               {" "}· 또는{" "}

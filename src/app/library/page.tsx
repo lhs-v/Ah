@@ -24,6 +24,7 @@ import LibraryProgress, { ContinueReading } from "../library-progress";
 import LibraryMapStatus from "../library-map-status";
 import QueueStateButtons from "../queue-state-buttons";
 import { withFrom } from "../nav-back";
+import { tFull } from "../terms";
 
 // E-3 §1.10: lane 철거 — 서재 칩·행 색은 내 Area(myAreas). 태스크 없음/미매핑=misc(회색).
 const MISC_AREA = { slug: "misc", name: "기타", hue: "#6b7280" } as const;
@@ -165,7 +166,8 @@ export default async function LibraryPage({
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
-      <h1 style={{ marginBottom: 4 }}>내 서재</h1>
+      {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
+      <h1 style={{ marginBottom: 4 }}>{tFull("library")}</h1>
       {/* 내비: 지도 · 저자 · 빈틈 · 인용 대사(N) — D-2c 위키 뷰 부활 시 위키 링크 복원 */}
       <p
         style={{

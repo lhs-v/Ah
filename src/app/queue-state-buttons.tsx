@@ -6,6 +6,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { t } from "./terms";
 
 export type QueueState = "later" | "pinned" | null;
 
@@ -56,8 +57,9 @@ export default function QueueStateButtons({ paperId, state }: { paperId: string;
 
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 4, flex: "0 0 auto" }} onClick={(e) => e.preventDefault()}>
-      {btn("주력", "pinned", "읽기 큐 주력으로 고정")}
-      {btn("나중에", "later", "읽기 큐 '나중에'로 보내기")}
+      {/* G-3 용어: 버튼 라벨=t(영어 Base, terms.ts) — 툴팁(안내문)은 한국어 유지. */}
+      {btn(t("queuePinned"), "pinned", "읽기 큐 주력(Pinned)으로 고정")}
+      {btn(t("queueLater"), "later", "읽기 큐 나중에(Later)로 보내기")}
     </span>
   );
 }

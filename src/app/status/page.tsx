@@ -6,6 +6,7 @@ import RunControls from "./run-controls";
 import RetryButton from "../retry-button";
 import DbAdmin from "./db-admin";
 import { withFrom } from "@/app/nav-back";
+import { tFull } from "@/app/terms";
 
 // §10 상태 탭 — 유지보수 가시성(주목적과 분리): 신선도 3색·잡 이력 20·대기열 잔량·수동 실행.
 // 글로벌 내비 제외(주목적 아님) — 홈 하단 링크 + ⌘K 등록으로 진입.
@@ -100,7 +101,8 @@ export default async function StatusPage() {
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem", display: "flex", flexDirection: "column", gap: 20 }}>
       <div>
-        <h1 style={{ marginBottom: 4 }}>운영 상태</h1>
+        {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
+        <h1 style={{ marginBottom: 4 }}>{tFull("status")}</h1>
         <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
           서재가 잘 갱신되고 있는지 한눈에 — 자동을 기본으로 하되 원할 때 수동으로도 돌립니다.
           신선도 3색은 소스별 주기(아래 주기 N일) 기준이고, 러너 중복 방지 가드는 {RUNNER_GUARD_DAYS}일입니다
