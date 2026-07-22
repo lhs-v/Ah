@@ -1,6 +1,7 @@
-// 관제탑 홈(스펙 §6) — 리스트가 아니라 "다음 행동+서재 상태"를 주는 작업 재진입점.
-// 레이아웃: 3~5 핵심 먼저·점진 공개 → 상단(Continue+Revisit)·중단(MiniMap+AreaGrid)·하단(SecondaryRow 접이식).
-// 600~900px 반응은 grid auto-fit(minmax)로 1열 스택. 서재 리스트는 /library로 이동(글로벌 내비로 진입).
+// 읽기 큐 중심 미니멀 관제탑 홈(G-2c §4, G-1 결정) — "특징 키 하나" 원칙.
+//   1차 화면: ⌘K 진입 힌트 1줄 + 읽기 큐(키 — 도착·이어읽기 흡수) + 오늘의 하늘(시그니처 비주얼).
+//   2차 행(접이식 1개): 다음 읽기·회고·Area 그리드·출처 이동·변경 소식·수집 후보·최근·인박스 —
+//   삭제가 아니라 강등(데이터 파이프 유지). 위젯 총수 9→3. 운영 총량은 nav 뱃지(W2-2 합산)가 담당.
 
 import { desc } from "drizzle-orm";
 import { db } from "@/db/client";
@@ -8,13 +9,9 @@ import { papers, venues } from "@/db/schema";
 import { loadHomeData } from "./home/home-data";
 import { loadVenueShift } from "@/insights/venue-shift";
 import { loadRecentEvents } from "@/events/paper-events";
-import VenueShiftCard from "./home/venue-shift-card";
-import NewsCard from "./home/news-card";
 import ReadingQueue from "./home/reading-queue";
-import NextReadCard from "./home/next-read-card";
-import RevisitCard from "./home/revisit-card";
 import Sky from "./home/sky";
-import AreaGrid from "./home/area-grid";
+import SearchHint from "./home/search-hint";
 import SecondaryRow from "./home/secondary-row";
 
 export const dynamic = "force-dynamic";
@@ -41,6 +38,8 @@ export default async function Home() {
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem", display: "flex", flexDirection: "column", gap: 16 }}>
+      {/* ⌘K 진입 힌트 1줄 — 기존 커맨드 팔레트 트리거 재사용(새 검색 UI 없음). */}
+      <SearchHint />
       {/* 읽기 큐(G-2c §4, 특징 키): 새로 도착(도착 라운지 흡수)+이어읽기(ContinueCard 흡수)+주력+나중에. */}
       <ReadingQueue
         pendingEntry={home.pendingEntry}
@@ -49,23 +48,20 @@ export default async function Home() {
         titles={titleMap}
         recentFallback={recentFallback}
       />
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
-        {/* 다음 읽기: 서버 후보를 클라가 미착수만 필터(없으면 스스로 숨음) */}
-        <NextReadCard candidates={home.nextRead} />
-        <RevisitCard highlights={home.highlights} />
-      </div>
       {/* 시그니처 비주얼: 오늘의 하늘(구 미니맵 대체 — /api/sky 경량 투영, C4) */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
-        <Sky />
-        <AreaGrid areas={home.areas} />
-      </div>
-      {/* 출처 이동 + 변경 소식(§9 소비자, 2열 — 좁으면 스택) */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
-        <VenueShiftCard data={venueShift} slugOf={slugOf} />
-        <NewsCard events={recentEvents} />
-      </div>
-      {/* 하단: 2차 행동(접이식) */}
-      <SecondaryRow gaps={home.gaps} recent={home.recent} inbox={home.inbox} />
+      <Sky />
+      {/* 2차 행(접이식 1개): 강등 위젯 전부 수납 — 데이터 파이프 유지. */}
+      <SecondaryRow
+        gaps={home.gaps}
+        recent={home.recent}
+        inbox={home.inbox}
+        highlights={home.highlights}
+        areas={home.areas}
+        nextRead={home.nextRead}
+        venueShift={venueShift}
+        slugOf={slugOf}
+        events={recentEvents}
+      />
     </main>
   );
 }

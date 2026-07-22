@@ -1,20 +1,41 @@
-// 질문: "뭘 더하고 정리해야 하지?" · 근거: 2차 행동 — 점진 공개(하단 접이식) (스펙 §6).
-// 수집 후보 Top3(빈틈 gaps)·최근 추가 3·인박스 잔량(classifyInbox pending + citations pending).
-// native <details>로 접이식(JS 불필요) — 기본 접힘. 데이터는 서버가 /api/home 로직으로 1방 로드해 전달.
+// 2차 행(G-2c §4 홈 미니멀 재구성) — 1차 화면(읽기 큐+오늘의 하늘)을 넓히지 않는 접이식 강등면.
+//   수납: 다음 읽기(자동 추천)·오늘의 회고(날짜 시드 1건)·내 Area 그리드·출처 이동·변경 소식·
+//   수집 후보 Top3·최근 추가·인박스 잔량. 삭제가 아니라 강등 — 데이터 파이프는 전부 유지.
+// native <details>로 접이식(JS 불필요) — 기본 접힘. 데이터는 서버가 홈 로더로 1방 로드해 전달.
 
 import Link from "next/link";
 import { CollectButton } from "../collect-button";
-import type { HomeGap, HomeRecent } from "./home-data";
+import type { HomeGap, HomeRecent, HomeHighlight, HomeArea } from "./home-data";
+import type { NextReadItem } from "./next-read-card";
+import type { VenueShift } from "@/insights/venue-shift";
+import type { RecentEvent } from "@/events/paper-events";
+import NextReadCard from "./next-read-card";
+import RevisitBlock from "./revisit-card";
+import AreaGrid from "./area-grid";
+import VenueShiftCard from "./venue-shift-card";
+import NewsCard from "./news-card";
 import { withFrom } from "@/app/nav-back";
 
 export default function SecondaryRow({
   gaps,
   recent,
   inbox,
+  highlights,
+  areas,
+  nextRead,
+  venueShift,
+  slugOf,
+  events,
 }: {
   gaps: HomeGap[];
   recent: HomeRecent[];
   inbox: { classify: number; citations: number };
+  highlights: HomeHighlight[];
+  areas: HomeArea[];
+  nextRead: NextReadItem[];
+  venueShift: VenueShift;
+  slugOf: Record<string, string>;
+  events: RecentEvent[];
 }) {
   const inboxTotal = inbox.classify + inbox.citations;
   return (
@@ -27,9 +48,35 @@ export default function SecondaryRow({
       }}
     >
       <summary style={{ cursor: "pointer", fontSize: 13, color: "var(--muted)", listStyle: "revert" }}>
-        더하고 정리하기
+        더 보기 — 추천·회고·분야·출처·소식·정리
         {inboxTotal > 0 && <span style={{ color: "var(--accent-gold)" }}> · 인박스 {inboxTotal}</span>}
       </summary>
+      {/* ① 다음 읽기(자동 추천 — 클라 미착수 필터) + 오늘의 회고(날짜 시드 1건) */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+          gap: 16,
+          marginTop: 12,
+        }}
+      >
+        <NextReadCard candidates={nextRead} />
+        <RevisitBlock highlights={highlights} />
+      </div>
+      {/* ② 내 Area 그리드 · 출처 이동 · 변경 소식(기존 카드 그대로 — 강등 배치만) */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+          gap: 16,
+          marginTop: 12,
+        }}
+      >
+        <AreaGrid areas={areas} />
+        <VenueShiftCard data={venueShift} slugOf={slugOf} />
+        <NewsCard events={events} />
+      </div>
+      {/* ③ 더하고 정리하기(기존 2차 행동) */}
       <div
         style={{
           display: "grid",

@@ -1,6 +1,6 @@
 /**
  * 관제탑 홈 위젯 데이터 로더 — /api/home 라우트와 홈 서버 페이지가 공유(단일 원천, 1방).
- *   RevisitCard(날짜 시드 하이라이트 3)·AreaGrid(Area 편수+paperIds)·SecondaryRow(gaps·최근·인박스).
+ *   회고(날짜 시드 하이라이트 1)·AreaGrid(Area 편수+paperIds)·SecondaryRow(gaps·최근·인박스)·읽기 큐.
  *   읽기 큐 이어읽기(localStorage 클라)·오늘의 하늘(/api/sky)은 별도 소스라 여기 없음.
  */
 import { desc, eq, count } from "drizzle-orm";
@@ -82,7 +82,7 @@ export async function loadHomeData(db: Db): Promise<HomePayload> {
   const toQueueItem = (r: { id: string }): HomeQueueItem => ({ id: r.id, title: titleOf.get(r.id)! });
   const queue = { pinned: queued.pinned.map(toQueueItem), later: queued.later.map(toQueueItem) };
 
-  // RevisitCard: id 오름순 고정 순열 → 오늘 시드 오프셋부터 순환 3개.
+  // 회고(구 RevisitCard → 2차 행, G-2c): id 오름순 고정 순열 → 오늘 시드 오프셋 1건(같은 날 같은 1건).
   const hlRows = await db
     .select({
       id: highlights.id,
@@ -96,7 +96,7 @@ export async function loadHomeData(db: Db): Promise<HomePayload> {
   const revisit: HomeHighlight[] = [];
   if (hlRows.length > 0) {
     const offset = hashSeed(todaySeed()) % hlRows.length;
-    const take = Math.min(3, hlRows.length);
+    const take = Math.min(1, hlRows.length);
     for (let i = 0; i < take; i++) {
       const h = hlRows[(offset + i) % hlRows.length];
       revisit.push({
