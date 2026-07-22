@@ -193,9 +193,17 @@ type ToolbarState = { sel: SelInfo; tm: TextMap; anchor: { left: number; bottom:
 // 앵커(문서와 함께 스크롤 — 사용자 피드백): 하이라이트 첫 rect의 페이지 상대 비율(0~1). 카드를
 // 그 페이지 오버레이 슬롯에 포털해 absolute % 배치하면 뷰포트 fixed가 아니라 문서를 따라 스크롤한다.
 // mode: "note"=메모 입력에 포커스(✎ 플로우), "ask"=AI 입력에 포커스(💬 플로우), null=기본(발췌만).
-type CardMode = "note" | "ask" | null;
+// "explain"(G-2d 기능 3): ❓해설 원클릭 플로우 — 입력 없이 선택 스팬+주변 문맥(±600자,
+// 캡처된 textmap flat 재사용)으로 즉시 해설을 요청해 AI 답변 카드 문법으로 보여준다.
+type CardMode = "note" | "ask" | "explain" | null;
 type CardAnchor = { page: number; xRatio: number; yRatio: number; hRatio: number };
-type CardState = { id: string; anchor: CardAnchor; mode: CardMode };
+type CardState = { id: string; anchor: CardAnchor; mode: CardMode; explainCtx?: string };
+
+// 해설 문맥: 선택 스팬 앞뒤 ±600자(같은 페이지 textmap flat) — 짧은 컨텍스트가 qwen에 최적.
+const EXPLAIN_CTX_CHARS = 600;
+export function explainContextOf(flat: string, start: number, end: number): string {
+  return flat.slice(Math.max(0, start - EXPLAIN_CTX_CHARS), Math.min(flat.length, end + EXPLAIN_CTX_CHARS));
+}
 
 export default function AnnotationLayer({
   paperId,
@@ -375,7 +383,7 @@ export default function AnnotationLayer({
       sel: SelInfo,
       tm: TextMap,
       color: HighlightColor,
-      openCard: "note" | "ask" | null,
+      openCard: CardMode,
     ) => {
       // rect(scale=1)와 같은 좌표계의 분모 — 참조 구현 동형(리뷰 Critical).
       // getTextMap의 rect는 scale=1 px 기준이므로 분모도 scale=1 페이지 크기를 써야 한다.
@@ -434,6 +442,8 @@ export default function AnnotationLayer({
             id: row.id,
             mode: openCard,
             anchor: { page: sel.page, xRatio: r0?.x ?? 0, yRatio: r0?.y ?? 0, hRatio: r0?.h ?? 0 },
+            // ❓해설: 카드가 마운트 즉시 해설을 요청할 문맥(캡처된 tm 기준 — 라이브 재조회 없음).
+            explainCtx: openCard === "explain" ? explainContextOf(tm.flat, sel.start, sel.end) : undefined,
           });
         }
       } else {
@@ -512,6 +522,8 @@ export default function AnnotationLayer({
           onNote={() => void createHighlight(toolbar.sel, toolbar.tm, lastColorRef.current, "note")}
           // 💬: 하이라이트 + 카드를 AI 입력 포커스로 오픈.
           onAsk={() => void createHighlight(toolbar.sel, toolbar.tm, lastColorRef.current, "ask")}
+          // ❓: 하이라이트 + 즉시 해설(입력 없음 — 💬와 구분되는 원클릭).
+          onExplain={() => void createHighlight(toolbar.sel, toolbar.tm, lastColorRef.current, "explain")}
         />
       )}
       {selected && card && (
@@ -524,6 +536,7 @@ export default function AnnotationLayer({
             highlight={selected}
             anchor={card.anchor}
             initialMode={card.mode}
+            explainCtx={card.explainCtx}
             answers={answers.filter((a) => a.highlightId === selected.id)}
             onColor={(c) => {
               lastColorRef.current = c;
@@ -586,14 +599,16 @@ function SelectionToolbar({
   onColor,
   onNote,
   onAsk,
+  onExplain,
 }: {
   anchor: { left: number; bottom: number; top: number };
   onColor: (c: HighlightColor) => void;
   onNote: () => void;
   onAsk: () => void;
+  onExplain: () => void;
 }) {
-  // 4스와치(24) + 구분선 + ✎ · 💬(각 ~76·64) → 대략 300px. 배치 폭 근사.
-  const pos = placeBelow(anchor, 300, 44);
+  // 4스와치(24) + 구분선 + ✎ · 💬 · ❓ → 대략 380px. 배치 폭 근사.
+  const pos = placeBelow(anchor, 380, 44);
   return (
     <div
       data-ah-toolbar
@@ -637,6 +652,8 @@ function SelectionToolbar({
       <LabeledButton title="하이라이트 + 메모 작성" onClick={onNote} icon="✎" label="메모" />
       {/* 💬 AI: 하이라이트 생성 + 카드를 AI 질문 포커스로 오픈 */}
       <LabeledButton title="AI에게 질문" onClick={onAsk} icon="💬" label="AI" />
+      {/* ❓ 해설(G-2d): 입력 없이 원클릭 — 선택 구절+주변 문맥으로 즉시 해설 */}
+      <LabeledButton title="선택 구절 즉시 해설" onClick={onExplain} icon="❓" label="해설" />
     </div>
   );
 }
@@ -678,6 +695,7 @@ function HighlightCard({
   highlight,
   anchor,
   initialMode,
+  explainCtx,
   answers,
   onColor,
   onComment,
@@ -692,8 +710,11 @@ function HighlightCard({
   highlight: HighlightRow;
   // 페이지 상대 앵커(0~1) — 카드는 페이지 오버레이 안 absolute % 배치(문서와 함께 스크롤).
   anchor: CardAnchor;
-  // 오픈 시 초기 포커스 대상: "note"=메모 textarea, "ask"=AI 입력, null=포커스 없음(발췌만).
+  // 오픈 시 초기 포커스 대상: "note"=메모 textarea, "ask"=AI 입력, "explain"=즉시 해설 발화,
+  // null=포커스 없음(발췌만).
   initialMode: CardMode;
+  // "explain" 모드의 주변 문맥(±600자) — 캡처 시점에 확정(라이브 재조회 없음).
+  explainCtx?: string;
   answers: AnswerRow[];
   onColor: (c: HighlightColor) => void;
   onComment: (v: string) => void;
@@ -733,6 +754,8 @@ function HighlightCard({
   useEffect(() => {
     if (initialMode === "note") noteInputRef.current?.focus();
     else if (initialMode === "ask") askInputRef.current?.focus();
+    // ❓해설: 마운트 즉시 발화(입력 없음 — 원클릭). 응답은 기존 AI 답변 draft 카드 문법으로.
+    else if (initialMode === "explain") void explain();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const noteDirty = noteDraft.trim() !== savedComment;
@@ -775,6 +798,38 @@ function HighlightCard({
           provider: json.provider,
           model: json.model,
           question,
+        });
+      }
+    } catch {
+      setError("네트워크 오류 — 서버에 연결할 수 없습니다");
+    } finally {
+      setAsking(false);
+    }
+  }
+
+  // ❓해설(G-2d): /explain 라우트 호출 — 결과는 ask와 같은 draft 카드(스레드에 저장 =
+  // 기존 highlight_answers 경로 재사용, question은 고정 라벨 "[해설]").
+  async function explain() {
+    if (asking) return;
+    setAsking(true);
+    setError(null);
+    setDraft(null);
+    try {
+      const res = await fetch(`/api/papers/${paperId}/explain`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ selection: highlight.selectedText, context: explainCtx ?? highlight.selectedText, page: highlight.page }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(json?.error ?? `요청 실패 (${res.status})`);
+      } else {
+        setDraft({
+          text: json.answer,
+          meta: `${json.provider}/${json.model} · ${(json.ms / 1000).toFixed(1)}s`,
+          provider: json.provider,
+          model: json.model,
+          question: "[해설]",
         });
       }
     } catch {
