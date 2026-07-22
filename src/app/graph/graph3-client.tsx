@@ -257,9 +257,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   useEffect(() => {
     if (prevHorizonRef.current === effectiveHorizon) return;
     prevHorizonRef.current = effectiveHorizon;
+    // W1-D19: reduced-motion 명시 가드 — 지금까지는 "틱 미가동이라 전이가 안 그려짐"에 우연 의존했다.
+    if (reducedMotion) { horizonTransitionRef.current = null; return; }
     // from = 직전 프레임의 렌더 반지름·흡수상태 스냅샷(복사). layout은 이 커밋에서 새 radial로 이미 재계산됨.
     horizonTransitionRef.current = { start: performance.now(), from: new Map(renderRadiusRef.current) };
-  }, [effectiveHorizon]);
+  }, [effectiveHorizon, reducedMotion]);
 
   // 파워 압축 반지름 스케일(§1.1): makeRadialScale(horizon). 링·노드·간선이 공유하는 단일 반지름 원천.
   // 구 makeTimeToRadius(등면적 sqrt)를 대체 — 위치=정보 고정 문법으로 통일.
@@ -466,7 +468,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   const changeMapStatus = async (paperId: string, next: "active" | "shelved", entryFrom?: { x: number; y: number }) => {
     const from = snapshotPositions();
     if (entryFrom) from.set(paperId, entryFrom);
-    redistributeRef.current = { start: performance.now(), from };
+    // W1-D19: reduced-motion 명시 가드(모드 전이 1185행과 동일 패턴) — 전이 없이 즉시 새 배치.
+    redistributeRef.current = reducedMotion ? null : { start: performance.now(), from };
     try {
       await fetch(`/api/papers/${paperId}/map-status`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: next }),
@@ -1364,14 +1367,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       attempts++;
       if (node.x != null && node.y != null) {
         clearInterval(poll);
-        fgRef.current?.centerAt(node.x, node.y, 800);
-        fgRef.current?.zoom(1.5, 800);
+        // W1-D19: reduced-motion이면 카메라 애니메이션 duration 0(즉시 점프) — 이동 자체는 유지.
+        const dur = reducedMotion ? 0 : 800;
+        fgRef.current?.centerAt(node.x, node.y, dur);
+        fgRef.current?.zoom(1.5, dur);
       } else if (attempts >= 10) {
         clearInterval(poll); // 2s 초과 — 조용히 포기(centerAt 없이)
       }
     }, 200);
     return () => clearInterval(poll);
-  }, []);
+  }, [reducedMotion]);
 
   // 점화의 단일 진입점(§단일 출처): id로 노드를 찾아 노드 클릭과 동일 시멘틱으로 점화 + 카메라 이동.
   // 카드 행 클릭이 이걸 호출한다. 노드 미발견(예: 카드에만 있고 지도엔 없는 경우)이면 무동작.
@@ -1397,12 +1402,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     focusFiredRef.current = true; // 가드 선점: 이후 재렌더에서 중복 점화 방지
     // 낙하 입장(F-1 §6.6): ?arrive=1이면 focus 점화에 앞서 낙하 연출 선행(프런티어 밖→제 위치 800ms).
     //   입장 직후 layout에 신규 active로 포함되며 주변 재배분도 자연 전이(§6.6 ①). 실물 논문일 때만.
-    if (arrive && node.kind === "paper" && node.mapStatus === "active") {
+    //   W1-D19: reduced-motion 명시 가드 — 낙하 연출 생략(입장·선택 자체는 그대로 성립).
+    if (arrive && !reducedMotion && node.kind === "paper" && node.mapStatus === "active") {
       fallInRef.current.set(node.id, performance.now());
     }
     setSelected(node); // 계보 카드 즉시 표시(좌표 대기 없이)
+    // W1-D18: venue 카메라 고정 정책 단일화 — igniteById(1384행)와 동일 가드. 점화(카드)는 유지.
+    if (mode === "venue") return;
     return centerOnNode(node); // 좌표 대기 후 centerAt+zoom(단일 출처) — 정리 함수 그대로 반환
-  }, [fgReady, initialFocusId, graph, centerOnNode]);
+  }, [fgReady, initialFocusId, graph, centerOnNode, mode, arrive, reducedMotion]);
 
   // §Task 10 ?task= 딥링크: /graph?task=<slug>로 진입 시 해당 Task 소섹터로 centerAt + 그 태스크의 내 Area 격리 on.
   //   조합 순서 mode→task→focus: task 격리는 geneology 전제(§1.5)라, task 진입은 geneology로 되돌린다(mode 시딩 위에 얹음).
@@ -1671,7 +1679,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     const first = (graph.nodes as (G2Node & { x?: number; y?: number })[]).find((n) => searchMatch.has(n.id) && venueMatch(n.id));
     if (!first) return;
     if (first.kind === "paper") setSelected(first); // 점화(스텁·개념은 카드 없음 — centerAt만)
-    if (first.x != null && first.y != null) { fgRef.current?.centerAt(first.x, first.y, 800); fgRef.current?.zoom(1.6, 800); }
+    // W1-D18: venue 카메라 고정 정책 단일화 — igniteById(1384행)와 동일 가드(산재 조망 유지).
+    if (mode !== "venue" && first.x != null && first.y != null) { fgRef.current?.centerAt(first.x, first.y, 800); fgRef.current?.zoom(1.6, 800); }
     markPointer();
   };
 
@@ -1876,7 +1885,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             레인 클릭 → 그 출처의 지식 흐름·논문 강조·카드
           </div>
         )}
-        {/* venue 전용: 분야색 토글(B — 기본 OFF, Area 진화 미성숙 대응) */}
+        {/* venue 전용: 분야색 토글(B — 기본 ON, 07-20 사용자 요청. W1-D20 스테일 주석 수정) */}
         {mode === "venue" && (
           <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
             <button
@@ -2468,6 +2477,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           //   써야 별 원이 면적 안에 정확히 든다(얇은 밴드의 큰 별은 rEff로 소폭 축소됨). 없으면 표준 반지름 폴백.
           let r = (mode === "venue" ? venuePos.get(n.id)?.r : undefined) ?? nodeRadiusByCitations(n.citationCount, n.degree);
           if (n.id === hoverId) r *= 1.06; // §9-E 호버 어포던스: 커서 밑 노드 미세 확대(커서 스타일 변경은 범위 밖)
+          // W1-D20: 아래 "B — venue 분야색" 주석의 토글 기본값은 ON(07-20 사용자 요청) — OFF는 수동 해제 시.
           // 표본 30 상한 가짜 스케일 → 실제 영향력 인용 log(§2.1). influential 미수확(null)은 발광 0.
           const glow = Math.min(1, Math.log10(1 + (n.influentialCitationCount ?? 0)) / 4);
           const bright = Math.round(glow * 5) / 5;
@@ -2909,7 +2919,8 @@ function StatsPanel({
         const bw = years.length > 0 ? W / years.length : W;
         years.forEach((y, i) => {
           const h = (stats.yearHistogram[y] / max) * (H - 2);
-          ctx.fillStyle = "#4ececb";
+          // W1-D21: 청록 과적 해소 1단계 — 히스토그램 막대는 역할색(후손 청록)이 아니라 중립(CARD.neutral 계열).
+          ctx.fillStyle = "#c4ccea";
           ctx.globalAlpha = 0.75;
           ctx.fillRect(i * bw, H - h, Math.max(1, bw - 1), h);
         });
