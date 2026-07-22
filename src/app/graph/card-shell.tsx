@@ -60,10 +60,13 @@ export function CardSection({ label, aside, children }: { label?: string; aside?
   );
 }
 
-/** 관계/대표작 공용 행 — [방향+연도 34px 고정][제목(2줄 클램프)+신호 열]. onClick=점화, onHover=스포트라이트. */
-export function CardRow({ dir, dirColor, title, insight, signals, onClick, onHover }: {
+/** 관계/대표작 공용 행 — [방향+연도 34px 고정][제목(2줄 클램프)+신호 열][우측 action].
+ *  onClick=점화, onHover=스포트라이트. action(W1-A6)은 행 본체 클릭과 별개의 우측 상시 액션
+ *  (예: 허브 ↗) — 전파를 막아 행 클릭(점화)과 충돌하지 않는다. 기존 소비처는 생략 가능(optional). */
+export function CardRow({ dir, dirColor, title, insight, signals, onClick, onHover, action }: {
   dir: string; dirColor?: string; title: string; insight?: string | null;
   signals?: React.ReactNode; onClick?: () => void; onHover?: (on: boolean) => void;
+  action?: React.ReactNode;
 }) {
   return (
     <div
@@ -75,6 +78,9 @@ export function CardRow({ dir, dirColor, title, insight, signals, onClick, onHov
       <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
         {dir ? <span style={{ flex: "0 0 34px", fontSize: 11, color: dirColor ?? CARD.muted }}>{dir}</span> : null}
         <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, ...clamp2 }} title={insight ?? title}>{title}</span>
+        {action != null && (
+          <span onClick={(e) => e.stopPropagation()} style={{ flex: "0 0 auto" }}>{action}</span>
+        )}
       </div>
       {signals != null && <div style={{ marginLeft: dir ? 42 : 0, marginTop: 4, display: "flex", gap: 5, flexWrap: "wrap" }}>{signals}</div>}
     </div>

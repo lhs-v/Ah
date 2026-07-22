@@ -1,6 +1,9 @@
 import Link from "next/link";
+import { isNull } from "drizzle-orm";
 import { db } from "@/db/client";
+import { papers } from "@/db/schema";
 import { loadVenueLens, NONE_SLUG } from "@/insights/venue-lens";
+import { isVenueCandidate } from "@/ops/status-data";
 
 // 출처 렌즈 /venues (§9, 07-18): 정본 venue별 편수·비고(oral 등)·하중 공급 % + 미게재 동등 행.
 // 행마다 서재(/library?venue=)·지도(/graph?venue=) 딥링크 — 렌즈 문법(/tasks·/concepts)과 동형.
@@ -16,6 +19,9 @@ const KIND_LABEL: Record<string, string> = {
 export default async function VenuesPage() {
   const rows = await loadVenueLens(db);
   const totalPapers = rows.reduce((s, r) => s + r.paperCount, 0);
+  // W1-A2: 확정 대기(정본 미연결·유의미 문자열) 건수 — /status 대기열과 같은 술어(isVenueCandidate) 재사용.
+  const unassignedRows = await db.select({ venue: papers.venue }).from(papers).where(isNull(papers.venueId));
+  const candidateCount = unassignedRows.filter((r) => isVenueCandidate(null, r.venue)).length;
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
@@ -24,6 +30,12 @@ export default async function VenuesPage() {
         서재를 게재 출처별로 자릅니다 — 미게재(arXiv 직행)도 나란한 한 범주입니다.
         <span style={{ marginLeft: "auto" }}>출처 {rows.length}곳 · {totalPapers}편</span>
       </p>
+      {/* W1-A2: 렌즈에서 운영 덱으로 가는 상시 진입로 — 확정 대기가 있을 때만 노출 */}
+      {candidateCount > 0 && (
+        <p style={{ fontSize: 13, marginTop: 0 }}>
+          <Link href="/venues/confirm" style={{ color: "var(--link)" }}>게재처 미연결 {candidateCount}건 확정 →</Link>
+        </p>
+      )}
 
       {rows.length === 0 && <p style={{ color: "var(--muted)" }}>아직 출처 라벨이 없습니다.</p>}
 

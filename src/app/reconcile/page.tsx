@@ -265,12 +265,18 @@ export default function ReconcilePage() {
   return (
     <main style={{ maxWidth: 800, margin: "0 auto", padding: "1rem" }}>
       <p style={{ fontSize: 13, marginTop: 0 }}>
-        <Link href="/library" style={{ color: "var(--link)" }}>← 라이브러리</Link>
+        <Link href="/library" style={{ color: "var(--link)" }}>← 서재</Link>
       </p>
       <h1 style={{ marginTop: 0 }}>인용 확인 <span style={{ fontSize: 14, fontWeight: 400, color: "var(--muted)" }}>Citation Review</span></h1>
       {error ? <p style={{ color: "var(--err)" }}>목록을 불러오지 못했습니다.</p>
         : items === null ? <p>불러오는 중…</p>
-        : list.length === 0 ? <p>대기 중인 확인이 없습니다. 모두 처리했습니다.</p>
+        : list.length === 0 ? (
+          // W1-A7: 덱을 비우고 나면 다음 대기열이 보이는 운영 상태로 이어지게(막다른 빈 화면 방지).
+          <p>
+            대기 중인 확인이 없습니다 — 모두 처리했습니다.{" "}
+            <Link href="/status" style={{ color: "var(--link)" }}>← 운영 상태로</Link>
+          </p>
+        )
         : (
         <>
           {/* 신원(A)·성격(B)은 질문이 달라 각각 독립 덱(위/아래). 한 건씩 집중 판단. */}

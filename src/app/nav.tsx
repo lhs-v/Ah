@@ -28,7 +28,7 @@ export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
   const pathname = usePathname();
   // 몰입 보존으로 글로벌 바를 숨기는 전체 화면 뷰:
   //  ① 리더 /papers/[id] — 기존 슬림 바가 대신.
-  //  ② 지도 /graph — 자체 헤더(← 라이브러리)가 대신하고, ForceGraph 캔버스가 뷰포트 전체를 채운다
+  //  ② 지도 /graph — 자체 헤더(← 서재)가 대신하고, ForceGraph 캔버스가 뷰포트 전체를 채운다
   //     (내비가 세로 공간을 먹으면 캔버스가 뷰포트를 넘어 스크롤됨 — 리더와 동일한 전체 화면 예외).
   if (/^\/papers\/[^/]+$/.test(pathname)) return null;
   if (pathname === "/graph") return null;

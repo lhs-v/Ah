@@ -75,7 +75,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   const restAuthors = authorRows.slice(1);
   // §9 venue 정본 우선 표시("NeurIPS 2017 · oral") — 정본 없으면 원문 문자열 폴백.
   const [venueRow] = paper.venueId
-    ? await db.select({ shortName: venues.shortName }).from(venues).where(eq(venues.id, paper.venueId))
+    ? await db.select({ shortName: venues.shortName, slug: venues.slug }).from(venues).where(eq(venues.id, paper.venueId))
     : [];
   // 수동 확정 후보(§9): 정본 없음 — 연결 액션용 기존 venues 목록(소규모 전량).
   const venueOptions = paper.venueId
@@ -87,7 +87,28 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     venueNote: paper.venueNote,
     fallbackVenue: paper.venue,
   });
-  const metaSuffix = [year, venueDisplay, org].filter(Boolean).join(" · ");
+  // W1-A4: 출처는 렌즈(/library?venue=)로, 1저자는 서재 검색(/library?q=)으로 이동 가능한 링크 —
+  //   허브가 막다른 표기가 되지 않게. 정본 없으면 원문 문자열이라 링크 대상이 없어 텍스트 유지.
+  const venueNode = venueDisplay ? (
+    venueRow?.slug ? (
+      <Link href={`/library?venue=${encodeURIComponent(venueRow.slug)}`} style={{ color: "var(--link)", textDecoration: "none" }}>
+        {venueDisplay}
+      </Link>
+    ) : (
+      <span>{venueDisplay}</span>
+    )
+  ) : null;
+  const firstNameNode = first ? (
+    <Link href={`/library?q=${encodeURIComponent(first.name)}`} style={{ color: "inherit" }}>{first.name}</Link>
+  ) : null;
+  // 연도·출처·기관 꼬리 — 문자열 join에서 노드 배열로(출처 링크 삽입 위해). 구분자 " · " 유지.
+  const metaTail: React.ReactNode[] = [];
+  if (year) metaTail.push(<span key="year">{year}</span>);
+  if (venueNode) metaTail.push(<span key="venue">{venueNode}</span>);
+  if (org) metaTail.push(<span key="org">{org}</span>);
+  const metaSuffix = metaTail.length > 0 ? (
+    <>{metaTail.map((n, i) => <span key={i}>{i > 0 || first ? " · " : ""}{n}</span>)}</>
+  ) : null;
 
   // 저자·메타 한 줄을 단일 노드로 조립(과거엔 인접 조건식 2개를 병렬로 놔 React가 배열 취급 →
   // 다저자 <details> 분기에서 "unique key" 경고가 났다. 단일 표현식으로 접어 근본 제거).
@@ -95,16 +116,16 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     restAuthors.length > 0 ? (
       <details style={{ display: "inline" }}>
         <summary style={{ display: "inline", cursor: "pointer", listStyle: "none" }}>
-          {`${first.name}`}
+          {firstNameNode}
           <span style={{ color: "var(--link)", marginLeft: 4 }}>{`외 ${restAuthors.length}명`}</span>
-          {metaSuffix ? <span>{` · ${metaSuffix}`}</span> : null}
+          {metaSuffix}
         </summary>
         <span style={{ display: "block", marginTop: 4, color: "var(--muted)" }}>
           {authorRows.map((a) => a.name).join(", ")}
         </span>
       </details>
     ) : (
-      <span>{metaSuffix ? `${first.name} · ${metaSuffix}` : first.name}</span>
+      <span>{firstNameNode}{metaSuffix}</span>
     )
   ) : metaSuffix ? (
     <span>{metaSuffix}</span>
