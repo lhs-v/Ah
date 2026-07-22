@@ -2,7 +2,7 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { loadGraph2 } from "@/graph/query2";
 import { backTarget, backLabel, backLinkRedundant } from "@/app/nav-back";
-import { NAV_TABS, NAV_BAR_H } from "@/app/nav-tabs";
+import { NAV_TAB_HREFS, NAV_BAR_H } from "@/app/nav-tabs";
 import Graph3Client from "./graph3-client";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +19,7 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
   //   서버 컴포넌트라 searchParams에서 직접 해석(클라 시딩 불요). 폴백은 기존 서재.
   const back = backTarget(searchParams.from, "/library");
   // G-3: 전역 nav 탭이 커버하는 맨 경로로의 복귀는 백링크 중복(사용자 지적 "← Library가 왜 또") — 숨김.
-  const showBack = !backLinkRedundant(back, NAV_TABS.map((tab) => tab.href));
+  const showBack = !backLinkRedundant(back, NAV_TAB_HREFS);
   return (
     // G-3 3라운드(사용자 "왜 그래프에서 nav 포맷이 바뀌나"): 지도도 전역 nav 바로 통일 —
     //   구 헤더 행 안 SlimNavTabs 제거. 높이는 100vh에서 전역 바(NAV_BAR_H 고정)를 뺀 값 —

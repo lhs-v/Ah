@@ -31,6 +31,10 @@ export const NAV_TABS: NavTab[] = [
   { term: "inbox", href: "/inbox", activePrefixes: ["/inbox"] },
 ];
 
+/** 탭 맨 경로 목록 — backLinkRedundant(nav-back.ts)의 coveredTabs 인자용(G-3 3라운드:
+ *  전역 nav가 보이는 모든 백링크 수신처가 공유 — "← Home"류 순수 중복 백링크 숨김). */
+export const NAV_TAB_HREFS: readonly string[] = NAV_TABS.map((tab) => tab.href);
+
 /** 경로가 탭에 해당하는지(홈은 정확히 "/", 그 외는 세그먼트 경계 prefix). */
 export function isNavTabActive(pathname: string, tab: NavTab): boolean {
   return tab.activePrefixes.some((p) =>

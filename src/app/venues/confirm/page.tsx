@@ -13,7 +13,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { backLabel, backTarget, withFrom } from "@/app/nav-back";
+import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-back";
+import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import OpsNextQueue from "@/app/ops-next-queue";
 
@@ -227,9 +228,12 @@ export default function VenueConfirmPage() {
   const total = deck ? deck.unlinked.length + deck.unpublished.length : 0;
   return (
     <main style={{ maxWidth: 800, margin: "0 auto", padding: "1rem" }}>
-      <p style={{ fontSize: 13, marginTop: 0 }}>
-        <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
-      </p>
+      {/* G-3 3라운드: nav 탭 맨 경로 복귀는 중복이라 숨김 — 기본 폴백 /status는 nav 밖이라 생존(탭이 못 하는 복귀). */}
+      {!backLinkRedundant(back, NAV_TAB_HREFS) && (
+        <p style={{ fontSize: 13, marginTop: 0 }}>
+          <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
+        </p>
+      )}
       {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가) — 구 "출처 확정 + 영문 부기"를 단일 원천으로. */}
       <h1 style={{ marginTop: 0 }}>{tFull("venueConfirm")}</h1>
       {error ? <p style={{ color: "var(--err)" }}>목록을 불러오지 못했습니다.</p>

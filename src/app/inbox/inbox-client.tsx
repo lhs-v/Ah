@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { backLabel, backTarget, withFrom } from "@/app/nav-back";
+import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-back";
+import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import OpsNextQueue from "@/app/ops-next-queue";
 import type {
@@ -418,9 +419,13 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
 
   return (
     <main style={{ maxWidth: 820, margin: "0 auto", padding: "1rem" }}>
-      <p style={{ fontSize: 13, marginTop: 0 }}>
-        <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
-      </p>
+      {/* G-3 3라운드(사용자 "Inbox에 ← Home이 남아있네"): 전역 nav가 보이는 화면이라 규약 2를
+          백링크에도 — nav 탭 맨 경로 복귀(← Home 등)는 순수 중복이라 숨김, 컨텍스트 실린 복귀만 생존. */}
+      {!backLinkRedundant(back, NAV_TAB_HREFS) && (
+        <p style={{ fontSize: 13, marginTop: 0 }}>
+          <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
+        </p>
+      )}
       {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
       <h1 style={{ marginTop: 0, marginBottom: 4 }}>{tFull("inbox")}</h1>
       <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
