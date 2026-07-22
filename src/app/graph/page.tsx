@@ -2,6 +2,7 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { loadGraph2 } from "@/graph/query2";
 import { backTarget, backLabel } from "@/app/nav-back";
+import SlimNavTabs from "@/app/slim-nav";
 import Graph3Client from "./graph3-client";
 
 export const dynamic = "force-dynamic";
@@ -19,10 +20,11 @@ export default async function GraphPage(props: { searchParams: Promise<Record<st
   const back = backTarget(searchParams.from, "/library");
   return (
     <main style={{ height: "100vh", display: "flex", flexDirection: "column", background: "var(--bg)" }}>
-      <header style={{ padding: "0.5rem 1rem", borderBottom: "1px solid var(--border)", color: "var(--text)" }}>
-        <Link href={back} style={{ fontSize: 13, color: "var(--muted)" }}>{backLabel(back)}</Link>
-        {/* G-3 용어 통일: 헤더도 nav 정면 명명("지도")을 따른다 — "← 서재" 전례와 동일 규칙 */}
-        <strong style={{ marginLeft: 12 }}>지도</strong>
+      <header style={{ padding: "0.5rem 1rem", borderBottom: "1px solid var(--border)", color: "var(--text)", display: "flex", alignItems: "center", gap: 12 }}>
+        <Link href={back} style={{ fontSize: 13, color: "var(--muted)", flex: "0 0 auto" }}>{backLabel(back)}</Link>
+        {/* G-3 D(규약 1): 전역 nav 숨김의 대가로 헤더 행 안 인라인 탭 — 높이 추가 없이 백링크 옆.
+            활성 강조된 Graph 탭이 화면 제목을 겸한다(구 <strong>지도</strong> 중복 제거). */}
+        <SlimNavTabs />
       </header>
       <Graph3Client graph={graph} initialFocusId={focus} arrive={arrive} />
     </main>

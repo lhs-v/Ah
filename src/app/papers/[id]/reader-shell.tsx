@@ -19,6 +19,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { backLabel, backTarget, withFrom, currentPathWithQuery } from "@/app/nav-back";
+import SlimNavTabs from "@/app/slim-nav";
 import type { ReferenceRow } from "@/citations/references-view";
 import Reader, { type ReaderApi, type PageRenderInfo } from "./reader";
 import { LinkLayer } from "./link-layer";
@@ -149,6 +150,8 @@ export default function ReaderSplit({
         <a href={back} style={{ fontSize: 13, color: "var(--link)", textDecoration: "none", flex: "0 0 auto", whiteSpace: "nowrap" }}>
           {backLabel(back)}
         </a>
+        {/* G-3 D(규약 1): 전역 nav 숨김의 대가로 슬림바 안 인라인 탭 — 좁아서 compact(3칸+⌘K). */}
+        <SlimNavTabs compact />
         <span
           title={paperTitle ?? undefined}
           style={{

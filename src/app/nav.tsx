@@ -1,35 +1,22 @@
 "use client";
 
-// 글로벌 내비(스펙 §6) — 상단 고정 바: 홈·서재·지도·분야·개념·출처·인박스 + 우측 ⌘K 힌트.
-// (/status는 주목적 아님 — 내비 제외, 홈 하단·⌘K로만 진입. §10.)
-// 현재 경로 활성(usePathname). 리더 페이지(papers/[id])는 몰입 보존 위해 숨김(기존 슬림 바와 중복 회피).
+// 글로벌 내비(G-3 C) — 상단 고정 바 5칸: Home·Library·Graph·Explore·Inbox + 우측 ⌘K.
+// 탭 목록은 nav-tabs.ts 단일 원천(슬림 변형 slim-nav.tsx와 공유), 라벨은 terms.ts(t) 소비.
+// Explore는 /tasks·/concepts·/venues·/authors 어디서든 active(클릭 목적지=/tasks, Fields 기본 탭).
+// (/status는 주목적 아님 — 내비 제외, ⌘K·홈 관측 일지로 진입. §10.)
 // ⌘K 버튼은 커스텀 이벤트("palette:open")를 던져 CommandPalette가 연다(느슨한 결합).
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-
-const LINKS: { href: string; label: string }[] = [
-  { href: "/", label: "홈" },
-  { href: "/library", label: "서재" },
-  { href: "/graph", label: "지도" },
-  { href: "/tasks", label: "분야" },
-  { href: "/concepts", label: "개념" },
-  { href: "/venues", label: "출처" },
-  { href: "/inbox", label: "인박스" },
-];
-
-/** 경로가 링크에 해당하는지(홈은 정확히 "/", 그 외는 prefix). */
-function isActive(pathname: string, href: string): boolean {
-  if (href === "/") return pathname === "/";
-  return pathname === href || pathname.startsWith(`${href}/`);
-}
+import { NAV_TABS, isNavTabActive } from "./nav-tabs";
+import { t } from "./terms";
 
 export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
   const pathname = usePathname();
-  // 몰입 보존으로 글로벌 바를 숨기는 전체 화면 뷰:
-  //  ① 리더 /papers/[id] — 기존 슬림 바가 대신.
-  //  ② 지도 /graph — 자체 헤더(← 서재)가 대신하고, ForceGraph 캔버스가 뷰포트 전체를 채운다
-  //     (내비가 세로 공간을 먹으면 캔버스가 뷰포트를 넘어 스크롤됨 — 리더와 동일한 전체 화면 예외).
+  // 몰입 화면에서 글로벌 바를 숨긴다(이중 표시 방지) — 단 "상시"(규약 1)는 유지된다:
+  //  ① 리더 /papers/[id] — 슬림 바 안 SlimNavTabs(compact)가 같은 목록을 인라인 제공.
+  //  ② 지도 /graph — 헤더 행 안 SlimNavTabs가 제공(ForceGraph 캔버스가 뷰포트 전체를 채우는
+  //     전체 화면 예외 — 내비가 세로 공간을 먹으면 캔버스가 뷰포트를 넘어 스크롤됨).
   if (/^\/papers\/[^/]+$/.test(pathname)) return null;
   if (pathname === "/graph") return null;
 
@@ -47,12 +34,12 @@ export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
         borderBottom: "1px solid var(--border)",
       }}
     >
-      {LINKS.map((l) => {
-        const active = isActive(pathname, l.href);
-        const showBadge = l.href === "/inbox" && inboxCount > 0;
+      {NAV_TABS.map((l) => {
+        const active = isNavTabActive(pathname, l);
+        const showBadge = l.term === "inbox" && inboxCount > 0;
         return (
           <Link
-            key={l.href}
+            key={l.term}
             href={l.href}
             style={{
               fontSize: 13,
@@ -67,7 +54,7 @@ export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
               gap: 5,
             }}
           >
-            {l.label}
+            {t(l.term)}
             {showBadge && (
               // W2-2: 수치 = 트리아지 3덱 합산(인용 확인+분류 인박스+출처 확정) — 총량을 속이지 않는다.
               //   목적지는 인박스 유지(클릭 후 남은 덱은 빈 상태의 "다음 대기열 →" 순환이 잇는다).
