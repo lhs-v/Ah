@@ -12,6 +12,7 @@
 import Link from "next/link";
 import type { ReferenceRow } from "@/citations/references-view";
 import { CollectButton } from "@/app/collect-button";
+import { ghostStyle } from "./references-tab";
 import { TierBadge } from "@/app/ui";
 
 // 팝오버가 표현하는 매칭 결과 — link-layer가 계산해 넘긴다.
@@ -128,7 +129,8 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
       {closeBtn}
       {row.state === "in_corpus" || row.state === "local_only" ? (
         <>
-          <div style={{ fontWeight: 600, paddingRight: 20, lineHeight: 1.4 }}>
+          {/* G-2d 기능 1: 로컬만(local_only)은 회색 표기 — 참고문헌 탭과 시각 통일 */}
+          <div style={{ fontWeight: 600, paddingRight: 20, lineHeight: 1.4, color: row.state === "local_only" ? "var(--muted)" : "var(--text)" }}>
             {title}
             <span style={{ color: "var(--muted)", fontWeight: 400 }}>{year}</span>
             {/* §1.9: signals의 실 influential·sections 전달(하드코딩 제거) */}
@@ -146,9 +148,12 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
         </>
       ) : row.state === "collectable" ? (
         <>
+          {/* G-2d 기능 1: 미보유(S2 수집 가능) = 고스트(저채도·점선 테두리) — 탭·지도 스텁과 통일 */}
           <div style={{ fontWeight: 600, paddingRight: 20, lineHeight: 1.4 }}>
-            {title}
-            <span style={{ color: "var(--muted)", fontWeight: 400 }}>{year}</span>
+            <span style={ghostStyle}>
+              {title}
+              <span style={{ fontWeight: 400 }}>{year}</span>
+            </span>
           </div>
           {row.citedAuthors.length > 0 && (
             <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>{row.citedAuthors.slice(0, 6).join(", ")}</div>
