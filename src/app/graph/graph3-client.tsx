@@ -1145,6 +1145,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
 
   // ③ 레인 라벨 + 편수(R4) — 각 면적 좌측 끝·중앙 y에 출처 short + 편수. 리더 점선 폐지.
   //    minor: "기타 N곳"(호버 시 개별 목록은 툴팁 대체 — 여기선 화면 라벨). unpublished: "미게재(arXiv)".
+  // G-3: 라벨 페이드를 pre→post로 나르는 ref(같은 프레임 내 전달 — 상태 아님).
+  const venueLabelFadeRef = useRef(1);
+  // G-3: 점화(lit) 라벨 겹침 컬링용 — 프레임마다 초기화되는 이미 그린 라벨 rect 목록.
+  const litLabelRectsRef = useRef<Array<[number, number, number, number]>>([]);
   const drawVenueLabels = (ctx: CanvasRenderingContext2D, gs: number, fade: number) => {
     const { laneBands, laneKey } = venueGeom;
     const selKey = venueSelKey; // 버그2: 선택 레인 키(named/minor/unpublished)
@@ -1165,9 +1169,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       const labelRight = first.x - 18 / gs; // 텍스트 오른쪽 끝(우측 정렬 기준) — 별 소분산 영역 밖으로 더 뺌
       const cy = first.cy;
       let text: string;
-      if (lane.kind === "named") text = `${lane.short.length > 20 ? lane.short.slice(0, 19) + "…" : lane.short} ${lane.count}`;
-      else if (lane.kind === "minor") text = `기타 ${lane.members.length}곳 ${lane.count}`;
-      else text = `미게재(arXiv) ${lane.count}`;
+      // G-3(07-22 사용자): "NeurIPS 17"이 17년도 학회인지 17건인지 모호 → "· N편"으로 단위 명시.
+      if (lane.kind === "named") text = `${lane.short.length > 20 ? lane.short.slice(0, 19) + "…" : lane.short} · ${lane.count}편`;
+      else if (lane.kind === "minor") text = `기타 ${lane.members.length}곳 · ${lane.count}편`;
+      else text = `미게재(arXiv) · ${lane.count}편`;
       const isSel = selKey === key;
       const dim = selKey && !isSel ? 0.4 : 1;
       const tw = ctx.measureText(text).width;
@@ -1865,7 +1870,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           <option value="">출처: 전체</option>
           {venueOptions.map((o) => (
             <option key={o.slug} value={o.slug}>
-              {o.short} · {o.n}
+              {o.short} · {o.n}편
             </option>
           ))}
         </select>
@@ -2027,6 +2032,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           // §1.2·회전 3층·진동: 프레임 최초에 노드 좌표 재계산(장면 회전·미세 진동 반영). 히트테스트(node.x/y) 일치.
           applyLayoutFrame(performance.now());
           ctx.globalAlpha = 1; // 이전 프레임 상태 방어적 리셋
+          litLabelRectsRef.current = []; // G-3: 점화 라벨 겹침 컬링 — 프레임마다 초기화(nodeCanvasObject가 채움)
           const levels = tickLevels(globalScale);
           const bgRot = reducedMotion ? 0 : bgRotRef.current;
           // 장면 회전각(§1 C-1): 노드·번들과 동일 각을 쐐기·라벨에 태워 시각적 강체 회전 완성.
@@ -2291,7 +2297,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             const pulseOn = !reducedMotion && venueFx.pulse;
             drawVenueTicks(ctx, globalScale, fade);
             drawVenueStreams(ctx, globalScale, fxNow, fade, pulseOn); // 면적(R3)+맥동(R6)+페이드(R8)
-            drawVenueLabels(ctx, globalScale, fade);                  // 라벨·편수(R4)
+            // G-3(07-22 사용자): 라벨이 노드(별) 밑에 깔려 가려짐 → onRenderFramePost(노드 위 층)로 이동.
+            //   fade만 ref로 넘긴다(pre에서 계산 — post는 같은 프레임에서 읽음).
+            venueLabelFadeRef.current = fade;
           }
           // ⑥ 혜성 채널(§1.7 Task 8): trendingScore 상위 20% 노드에 접선 방향 꼬리 그라데이션. 노드 뒤(여기=pre-frame).
           // 혜성·시대 띠는 계보 모드 전용(트렌딩·점화 서사는 시간 축 위에서만 의미) — 비계보 모드 스킵.
@@ -2392,7 +2400,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           ctx.globalAlpha = 1;
         }}
         // 스크린 고정층(모든 노드·간선 위): 방출 도크(§6.6 ③) + 노드 호버 티커(§3.5 개정) — 지도와 같은 렌더러.
-        onRenderFramePost={(ctx: CanvasRenderingContext2D) => { drawDock(ctx); drawHoverTicker(ctx); }}
+        onRenderFramePost={(ctx: CanvasRenderingContext2D, globalScale: number) => {
+          // G-3: 출처 라벨은 노드 위 층(post 초입 — 월드 변환 유지 상태)에서 그린다. 도크·티커는 그 뒤(스크린 고정층).
+          if (mode === "venue") drawVenueLabels(ctx, globalScale, venueLabelFadeRef.current);
+          drawDock(ctx); drawHoverTicker(ctx);
+        }}
         // 상시화(§3.1): renderData가 하중 cites뿐이라 링크를 무조건 커스텀 렌더(상시 잉크 = tier==="load").
         // 줌별 LOD(E-2 §1.3): L0 번들은 onRenderFramePre 배치, L1 얇은 실선·L2 나선은 여기서 개별 렌더.
         linkCanvasObjectMode={() => "replace"}
@@ -2627,13 +2639,31 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           const lit = ringColor != null && ringAlpha > 0 && nodeDepth <= 2;
           if ((lit || globalScale > 2.2) && n.alias) {
             const year = n.t != null ? Math.floor(n.t) : null;
-            ctx.font = `${Math.max(10, 12 / globalScale)}px sans-serif`;
+            const fontPx = Math.max(10, 12 / globalScale);
+            ctx.font = `${fontPx}px sans-serif`;
             ctx.textAlign = "center";
             ctx.textBaseline = "top";
-            ctx.globalAlpha = lit ? ringAlpha * ringDecay : 1;
-            ctx.fillStyle = lit ? (ringColor as string) : "#aeb9de";
-            ctx.fillText(lit && year != null ? `${n.alias} · ${year}` : n.alias, x, y + r + 2);
-            ctx.globalAlpha = 1;
+            const label = lit && year != null ? `${n.alias} · ${year}` : n.alias;
+            // G-3(07-22 사용자): 점화 시 인접 노드 라벨이 서로 겹쳐 해독 불가 → 프레임 단위 그리디 컬링.
+            //   선택 노드(깊이 0)는 무조건 그리고, 나머지 lit 라벨은 이미 그린 라벨 rect와 겹치면 스킵(링 여운은 유지
+            //   — 어떤 노드가 켜졌는지는 링이 전달, 이름은 호버 티커·카드가 보완). 일반 LOD 라벨(비점화)은 대상 아님.
+            let drawLabel = true;
+            if (lit) {
+              const tw = ctx.measureText(label).width;
+              const pad = 2 / globalScale;
+              const rect: [number, number, number, number] = [x - tw / 2 - pad, y + r + 2 - pad, x + tw / 2 + pad, y + r + 2 + fontPx + pad];
+              const hit = nodeDepth > 0 && litLabelRectsRef.current.some(
+                (o) => rect[0] < o[2] && rect[2] > o[0] && rect[1] < o[3] && rect[3] > o[1],
+              );
+              if (hit) drawLabel = false;
+              else litLabelRectsRef.current.push(rect);
+            }
+            if (drawLabel) {
+              ctx.globalAlpha = lit ? ringAlpha * ringDecay : 1;
+              ctx.fillStyle = lit ? (ringColor as string) : "#aeb9de";
+              ctx.fillText(label, x, y + r + 2);
+              ctx.globalAlpha = 1;
+            }
           }
           // ⑦ 위성(§1.7 Task 8 Step 1): zoom≥0.5에서 노드별 최대 3점(공식 레포·모델·데이터셋).
           //   궤도 nodeR+4, 120° 간격(id 해시 위상), 장식 회전 없음 — 노드 좌표(x,y) 기준이라 진동만 동행.
