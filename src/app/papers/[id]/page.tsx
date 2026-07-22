@@ -21,6 +21,7 @@ import { parseLeaderboard, type BenchEval } from "@/ingest/cwc";
 import { MetricStrip } from "../../ui";
 import PaperTabs from "./paper-tabs";
 import ReaderSplit, { ReaderBridgeProvider, HighlightJumpList } from "./reader-shell";
+import { AttachPdf } from "./attach-pdf";
 import type { HighlightRow, AnswerRow } from "./annotation-layer";
 import type { HighlightRects } from "@/viewer/annotations";
 
@@ -160,6 +161,9 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     // 히어로 제거(사용자 피드백): 분할 워크스페이스가 페이지의 전부. 제목·저자·계량은 개요 탭 상단
     // 컴팩트 헤더로 이동했고, ← 서재·지도 점화는 ReaderSplit의 슬림 상단 바로 재배치됐다.
     <div>
+      {/* W1 후속(#4): /wiki 봉인으로 소멸한 PDF 수동 첨부 구제 UI의 진입점을 허브로 이설 —
+          fetch_pdf 영구 실패 논문의 유일한 수동 구제 통로(/api/papers/[id]/attach는 기존 그대로). */}
+      {!paper.pdfPath && <AttachPdf paperId={id} />}
       {/* ── 분할 워크스페이스(사용자 피드백) ──────────────────────
           좌 50% 원문(리더 2.0) · 우 50% 기능 공간(정보 탭 — D-2c 위키 합류 예정). 슬림 상단 바 +
           분할이 sticky로 화면을 채운다. 접힘 소유·점프 브리지는 ReaderSplit/셸이 가지며, 하이라이트

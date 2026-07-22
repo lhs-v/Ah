@@ -25,13 +25,13 @@ export function AttachPdf({ paperId }: { paperId: string }) {
   }
 
   return (
-    <section style={{ border: "1px dashed #bbb", borderRadius: 8, padding: "0.75rem", margin: "1rem 0", background: "#fafafa" }}>
-      <p style={{ fontSize: 13, margin: "0 0 0.5rem" }}>
-        이 이정표는 아직 원문 PDF가 없습니다. PDF를 올리면 본문·임베딩·LLM 위키가 자동 생성됩니다.
+    <section style={{ border: "1px dashed var(--border)", borderRadius: 8, padding: "0.75rem", margin: "0 0 12px", background: "var(--surface)" }}>
+      <p style={{ fontSize: 13, margin: "0 0 0.5rem", color: "var(--text)" }}>
+        이 논문은 아직 원문 PDF가 없습니다. PDF를 올리면 본문 추출·임베딩 파이프라인이 이어집니다.
       </p>
       <input type="file" accept="application/pdf" onChange={onChange} disabled={busy} />
       {busy && <span style={{ fontSize: 12, marginLeft: 8 }}>업로드 중…</span>}
-      {err && <p style={{ color: "#c00", fontSize: 12 }}>{err}</p>}
+      {err && <p style={{ color: "var(--err)", fontSize: 12 }}>{err}</p>}
     </section>
   );
 }
