@@ -2027,7 +2027,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         // 회전 3층·점화·미세 진동은 위 저주기 스로틀 틱이 조건부로 구동(유휴 상시 60fps 리페인트 제거).
         autoPauseRedraw={true}
         // 엔진 정지: 좌표는 결정적 배치라 캐시 불요(구 onEngineStop 좌표 저장 폐지 — 재방문 안정성이 배치로 보장).
-        nodeLabel={(n: G2Node) => `${n.title} — ${n.myAreaName} · 연결 ${n.degree}${n.citationCount != null ? ` · 인용 ${n.citationCount.toLocaleString()}` : ""}${n.influentialCitationCount ? ` · 영향력 ${n.influentialCitationCount.toLocaleString()}` : ""}`}
+        // G-3(07-22 사용자 "팝업이 2개"): 라이브러리 내장 HTML 툴팁이 커스텀 호버 티커(drawHoverTicker)와
+        //   중복 표시 → 내장 툴팁 억제(빈 문자열), 호버 정보는 티커로 일원화(연결·영향력 상세는 클릭 카드가 담당).
+        nodeLabel={() => ""}
         onRenderFramePre={(ctx: CanvasRenderingContext2D, globalScale: number) => {
           // §1.2·회전 3층·진동: 프레임 최초에 노드 좌표 재계산(장면 회전·미세 진동 반영). 히트테스트(node.x/y) 일치.
           applyLayoutFrame(performance.now());
@@ -2644,24 +2646,38 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             ctx.textAlign = "center";
             ctx.textBaseline = "top";
             const label = lit && year != null ? `${n.alias} · ${year}` : n.alias;
-            // G-3(07-22 사용자): 점화 시 인접 노드 라벨이 서로 겹쳐 해독 불가 → 프레임 단위 그리디 컬링.
-            //   선택 노드(깊이 0)는 무조건 그리고, 나머지 lit 라벨은 이미 그린 라벨 rect와 겹치면 스킵(링 여운은 유지
-            //   — 어떤 노드가 켜졌는지는 링이 전달, 이름은 호버 티커·카드가 보완). 일반 LOD 라벨(비점화)은 대상 아님.
-            let drawLabel = true;
+            // G-3(07-22 사용자): 점화 시 인접 노드 라벨이 서로 겹쳐 해독 불가 → 프레임 단위 겹침 회피.
+            //   v2(07-22 사용자 "Switch Transformers 라벨이 안 보임"): 즉시 숨김이 아니라 후보 위치
+            //   4방향(아래→위→오른쪽→왼쪽)을 순서대로 시도하고, 전부 막혔을 때만 숨긴다(링 여운은 유지).
+            //   선택 노드(깊이 0)는 무조건 아래 고정. 일반 LOD 라벨(비점화)은 대상 아님.
+            let labelPos: { cx: number; top: number } | null = { cx: x, top: y + r + 2 };
             if (lit) {
               const tw = ctx.measureText(label).width;
               const pad = 2 / globalScale;
-              const rect: [number, number, number, number] = [x - tw / 2 - pad, y + r + 2 - pad, x + tw / 2 + pad, y + r + 2 + fontPx + pad];
-              const hit = nodeDepth > 0 && litLabelRectsRef.current.some(
-                (o) => rect[0] < o[2] && rect[2] > o[0] && rect[1] < o[3] && rect[3] > o[1],
-              );
-              if (hit) drawLabel = false;
-              else litLabelRectsRef.current.push(rect);
+              const gap = 2 / globalScale;
+              const candidates: Array<{ cx: number; top: number }> = [
+                { cx: x, top: y + r + gap },                          // 아래(기본)
+                { cx: x, top: y - r - gap - fontPx },                 // 위
+                { cx: x + r + gap + tw / 2, top: y - fontPx / 2 },    // 오른쪽(세로 중앙)
+                { cx: x - r - gap - tw / 2, top: y - fontPx / 2 },    // 왼쪽(세로 중앙)
+              ];
+              const rects = litLabelRectsRef.current;
+              const overlaps = (rc: [number, number, number, number]) =>
+                rects.some((o) => rc[0] < o[2] && rc[2] > o[0] && rc[1] < o[3] && rc[3] > o[1]);
+              labelPos = null;
+              for (const c of candidates) {
+                const rc: [number, number, number, number] = [c.cx - tw / 2 - pad, c.top - pad, c.cx + tw / 2 + pad, c.top + fontPx + pad];
+                if (nodeDepth === 0 || !overlaps(rc)) {
+                  rects.push(rc);
+                  labelPos = c;
+                  break;
+                }
+              }
             }
-            if (drawLabel) {
+            if (labelPos) {
               ctx.globalAlpha = lit ? ringAlpha * ringDecay : 1;
               ctx.fillStyle = lit ? (ringColor as string) : "#aeb9de";
-              ctx.fillText(label, x, y + r + 2);
+              ctx.fillText(label, labelPos.cx, labelPos.top);
               ctx.globalAlpha = 1;
             }
           }
