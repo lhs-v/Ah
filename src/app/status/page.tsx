@@ -108,6 +108,34 @@ export default async function StatusPage() {
         </p>
       </div>
 
+      {/* ③ 대기열 잔량 — W2-2: 최상단 승격("대기열 한눈에"). nav 뱃지 합산과 같은 계산(SSOT)이라
+          뱃지를 보고 들어온 사용자가 첫 화면에서 3덱 잔량과 딥링크를 바로 본다. */}
+      <section>
+        <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>대기열</h2>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
+          {queueItems.map((q) => {
+            const cardStyle: React.CSSProperties = { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.6rem 0.8rem", display: "block" };
+            const num = <div style={{ fontSize: 22, fontWeight: 600, color: q.n > 0 ? "var(--text)" : "var(--muted)" }}>{q.n}</div>;
+            // 딥링크는 그 화면에서 처리 가능한 것만(인용 확인·분류) — 링크 색·화살표·커서로 구분.
+            if (q.href) {
+              return (
+                <Link key={q.label} href={q.href} style={{ ...cardStyle, textDecoration: "none", cursor: "pointer" }}>
+                  {num}
+                  <div style={{ fontSize: 12, color: "var(--link)" }}>{q.label} →</div>
+                </Link>
+              );
+            }
+            // 지표(비클릭) — hint를 툴팁으로 해소 경로 안내.
+            return (
+              <div key={q.label} style={cardStyle} title={q.hint}>
+                {num}
+                <div style={{ fontSize: 12, color: "var(--muted)" }}>{q.label}</div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       {/* ① 소스별 신선도 3색 */}
       <section>
         <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>소스 신선도</h2>
@@ -133,33 +161,6 @@ export default async function StatusPage() {
       <section>
         <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>수동 실행</h2>
         <RunControls />
-      </section>
-
-      {/* ③ 대기열 잔량 */}
-      <section>
-        <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>대기열</h2>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
-          {queueItems.map((q) => {
-            const cardStyle: React.CSSProperties = { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.6rem 0.8rem", display: "block" };
-            const num = <div style={{ fontSize: 22, fontWeight: 600, color: q.n > 0 ? "var(--text)" : "var(--muted)" }}>{q.n}</div>;
-            // 딥링크는 그 화면에서 처리 가능한 것만(인용 확인·분류) — 링크 색·화살표·커서로 구분.
-            if (q.href) {
-              return (
-                <Link key={q.label} href={q.href} style={{ ...cardStyle, textDecoration: "none", cursor: "pointer" }}>
-                  {num}
-                  <div style={{ fontSize: 12, color: "var(--link)" }}>{q.label} →</div>
-                </Link>
-              );
-            }
-            // 지표(비클릭) — hint를 툴팁으로 해소 경로 안내.
-            return (
-              <div key={q.label} style={cardStyle} title={q.hint}>
-                {num}
-                <div style={{ fontSize: 12, color: "var(--muted)" }}>{q.label}</div>
-              </div>
-            );
-          })}
-        </div>
       </section>
 
       {/* 처리 실패(§8 은닉 정지 가시화) — 0건이어도 "없음"을 명시해 "기능 없음"과 구분한다.

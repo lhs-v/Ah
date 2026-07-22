@@ -10,6 +10,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { backLabel, backTarget, withFrom } from "@/app/nav-back";
+import OpsNextQueue from "@/app/ops-next-queue";
 
 type Signals = {
   matchKey?: string; excerpt?: string;
@@ -280,10 +281,10 @@ export default function ReconcilePage() {
       {error ? <p style={{ color: "var(--err)" }}>목록을 불러오지 못했습니다.</p>
         : items === null ? <p>불러오는 중…</p>
         : list.length === 0 ? (
-          // W1-A7: 덱을 비우고 나면 다음 대기열이 보이는 운영 상태로 이어지게(막다른 빈 화면 방지).
+          // W2-2(구 W1-A7 대체): 빈 덱 → 잔량 있는 다음 덱으로 순환, 전부 0이면 "← 운영 상태로"만.
           <p>
             대기 중인 확인이 없습니다 — 모두 처리했습니다.{" "}
-            <Link href="/status" style={{ color: "var(--link)" }}>← 운영 상태로</Link>
+            <OpsNextQueue currentHref="/reconcile" />
           </p>
         )
         : (

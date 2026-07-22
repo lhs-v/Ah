@@ -14,6 +14,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { backLabel, backTarget, withFrom } from "@/app/nav-back";
+import OpsNextQueue from "@/app/ops-next-queue";
 
 type Suggestion = { venueId: string; shortName: string; slug: string; match: "exact" | "prefix" | "token" };
 type Item = { paperId: string; title: string | null; venueText: string; pubYear: number | null; suggestions: Suggestion[] };
@@ -232,10 +233,10 @@ export default function VenueConfirmPage() {
       {error ? <p style={{ color: "var(--err)" }}>목록을 불러오지 못했습니다.</p>
         : deck === null ? <p>불러오는 중…</p>
         : total === 0 ? (
-          // W1-A7: 덱을 비우고 나면 다음 대기열이 보이는 운영 상태로 이어지게(막다른 빈 화면 방지).
+          // W2-2(구 W1-A7 대체): 빈 덱 → 잔량 있는 다음 덱으로 순환, 전부 0이면 "← 운영 상태로"만.
           <p>
             확정 대기 중인 출처가 없습니다 — 모두 처리했습니다.{" "}
-            <Link href="/status" style={{ color: "var(--link)" }}>← 운영 상태로</Link>
+            <OpsNextQueue currentHref="/venues/confirm" />
           </p>
         )
         : (

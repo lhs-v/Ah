@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { backLabel, backTarget, withFrom } from "@/app/nav-back";
+import OpsNextQueue from "@/app/ops-next-queue";
 import type {
   InboxPayload,
   UnmappedRow,
@@ -425,7 +426,10 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
       </p>
 
       {empty && (
-        <p style={{ color: "var(--muted)", marginTop: 24 }}>처리할 항목이 없습니다. 깨끗합니다.</p>
+        // W2-2: 빈 덱 → 잔량 있는 다음 대기열로 순환(전부 0이면 "← 운영 상태로"만).
+        <p style={{ color: "var(--muted)", marginTop: 24 }}>
+          처리할 항목이 없습니다. 깨끗합니다. <OpsNextQueue currentHref="/inbox" />
+        </p>
       )}
 
       {unmapped.length > 0 && (

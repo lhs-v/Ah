@@ -1,10 +1,11 @@
 /**
  * TDD tests: app/inbox/inbox-data.ts (E-4 Task 1)
- * loadInboxData — 4섹션 초기 상태 로드. inboxPendingCount — nav 뱃지 카운트.
+ * loadInboxData — 4섹션 초기 상태 로드. nav 뱃지는 W2-2부터 ops/status-data.loadOpsQueueCounts 합산.
  */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { loadInboxData, inboxPendingCount } from "@/app/inbox/inbox-data";
+import { loadInboxData } from "@/app/inbox/inbox-data";
+import { loadOpsQueueCounts } from "@/ops/status-data";
 import { seedMyAreas } from "@/classify/my-areas";
 import { papers, tasks, classifyInbox } from "@/db/schema";
 
@@ -76,8 +77,8 @@ describe("loadInboxData — 4섹션 분류", () => {
   });
 });
 
-describe("inboxPendingCount — nav 뱃지", () => {
-  it("pending 총계를 센다(kind 무관)", async () => {
+describe("loadOpsQueueCounts — nav 뱃지 합산 소스(W2-2)", () => {
+  it("분류 인박스 pending 총계를 센다(kind 무관·approved 제외)", async () => {
     const db = await createTestDb();
     await seedMyAreas(db);
     const [task] = await db.insert(tasks).values({ cwcId: "t1", name: "t", slug: "t", level: 0 }).returning();
@@ -86,11 +87,25 @@ describe("inboxPendingCount — nav 뱃지", () => {
       { kind: "split_proposal", payload: { areaSlug: "lm", areaId: "x" }, status: "pending" },
       { kind: "unmapped_task", payload: { taskId: task.id }, status: "approved" }, // 제외
     ]);
-    expect(await inboxPendingCount(db)).toBe(2);
+    const counts = await loadOpsQueueCounts(db);
+    expect(counts.classify).toBe(2);
+    expect(counts.citations).toBe(0);
   });
 
-  it("비어 있으면 0", async () => {
+  it("출처 확정 후보: venueId null + 유의미 게재처 문자열만(arXiv·빈 문자열 제외)", async () => {
     const db = await createTestDb();
-    expect(await inboxPendingCount(db)).toBe(0);
+    await db.insert(papers).values([
+      { title: "candidate", venue: "NeurIPS 2024" }, // 후보
+      { title: "preprint", venue: "arXiv preprint" }, // 제외
+      { title: "no venue", venue: null }, // 제외(미게재)
+    ]);
+    const counts = await loadOpsQueueCounts(db);
+    expect(counts.venueCandidates).toBe(1);
+  });
+
+  it("비어 있으면 전부 0", async () => {
+    const db = await createTestDb();
+    const counts = await loadOpsQueueCounts(db);
+    expect(counts).toEqual({ citations: 0, classify: 0, venueCandidates: 0 });
   });
 });
