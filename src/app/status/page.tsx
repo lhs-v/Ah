@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { desc, eq } from "drizzle-orm";
 import { db } from "@/db/client";
+import { paperEvents, papers } from "@/db/schema";
 import { loadStatusData } from "@/ops/status-data";
 import { RUNNER_GUARD_DAYS, type Freshness } from "@/ops/schedule";
 import RunControls from "./run-controls";
@@ -84,6 +86,14 @@ function summarize(summary: Record<string, unknown>): string {
 export default async function StatusPage() {
   const now = Date.now();
   const { freshness, runs, queue, failedPapers } = await loadStatusData(db, now);
+  // 변경 소식(G-3): NewsCard 폐지 후 paper_events 목록의 정면 거처 — 홈 관측 일지 "소식 N건 →"의 목적지.
+  //   title은 방출 시점의 완성문(스키마 주석) — 화면은 그대로 표시.
+  const events = await db
+    .select({ id: paperEvents.id, title: paperEvents.title, createdAt: paperEvents.createdAt, paperId: paperEvents.paperId, paperTitle: papers.title })
+    .from(paperEvents)
+    .innerJoin(papers, eq(paperEvents.paperId, papers.id))
+    .orderBy(desc(paperEvents.createdAt))
+    .limit(15);
 
   // 딥링크(href)는 그 화면에서 실제로 처리 가능한 것만 — 나머지는 지표(hint로 해소 경로 안내).
   // needsLlm은 status=auto 회색지대라 /reconcile(pending만 표시)에 안 나타난다 → 아래 "LLM 판정"
@@ -142,6 +152,28 @@ export default async function StatusPage() {
       </section>
 
       {/* ① 소스별 신선도 3색 */}
+      {/* ③b 변경 소식(Events) — G-3: 홈 관측 일지 "소식 N건 →"의 목적지(NewsCard 폐지 후 유일 목록 거처). */}
+      {events.length > 0 && (
+        <section>
+          <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>변경 소식 (Events)</h2>
+          <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+            {events.map((e) => (
+              <li key={e.id} style={{ fontSize: 12.5, color: "var(--text)", display: "flex", gap: 8, alignItems: "baseline" }}>
+                <span style={{ color: "var(--muted)", flex: "0 0 auto", fontVariantNumeric: "tabular-nums" }}>
+                  {e.createdAt.toISOString().slice(5, 10)}
+                </span>
+                <span style={{ minWidth: 0 }}>
+                  {e.title}{" "}
+                  <Link href={withFrom(`/papers/${e.paperId}`, "/status")} style={{ color: "var(--link)" }}>
+                    {(e.paperTitle ?? "(제목 없음)").length > 40 ? `${(e.paperTitle ?? "").slice(0, 39)}…` : e.paperTitle ?? "(제목 없음)"} →
+                  </Link>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section>
         <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>소스 신선도</h2>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10 }}>
