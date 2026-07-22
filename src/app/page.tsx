@@ -10,8 +10,7 @@ import { loadVenueShift } from "@/insights/venue-shift";
 import { loadRecentEvents } from "@/events/paper-events";
 import VenueShiftCard from "./home/venue-shift-card";
 import NewsCard from "./home/news-card";
-import ArrivalCard from "./home/arrival-card";
-import ContinueCard from "./home/continue-card";
+import ReadingQueue from "./home/reading-queue";
 import NextReadCard from "./home/next-read-card";
 import RevisitCard from "./home/revisit-card";
 import MiniMap from "./home/mini-map";
@@ -29,7 +28,7 @@ export default async function Home() {
   const slugOf: Record<string, string> = {};
   for (const v of venueRows) slugOf[v.shortName] = v.slug;
 
-  // ContinueCard용: 전 논문 제목 맵(클라가 localStorage paperId를 해석) + 최근 추가 1편 폴백.
+  // 읽기 큐 이어읽기용: 전 논문 제목 맵(클라가 localStorage paperId를 해석) + 최근 추가 1편 폴백.
   const paperRows = await db
     .select({ id: papers.id, title: papers.title })
     .from(papers)
@@ -42,15 +41,17 @@ export default async function Home() {
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem", display: "flex", flexDirection: "column", gap: 16 }}>
-      {/* 도착 라운지(F-1 §6.6): 신규·미완 논문 준비 카드 — pending_entry 있을 때만 최상단(점진 공개). */}
-      <ArrivalCard items={home.pendingEntry} />
-      {/* 상단: (이어읽기 + 다음 읽기) | 오늘의 재방문(2열, 좁으면 스택) */}
+      {/* 읽기 큐(G-2c §4, 특징 키): 새로 도착(도착 라운지 흡수)+이어읽기(ContinueCard 흡수)+주력+나중에. */}
+      <ReadingQueue
+        pendingEntry={home.pendingEntry}
+        pinned={home.queue.pinned}
+        later={home.queue.later}
+        titles={titleMap}
+        recentFallback={recentFallback}
+      />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <ContinueCard titles={titleMap} recentFallback={recentFallback} />
-          {/* 다음 읽기: 서버 후보를 클라가 미착수만 필터(없으면 스스로 숨음) */}
-          <NextReadCard candidates={home.nextRead} />
-        </div>
+        {/* 다음 읽기: 서버 후보를 클라가 미착수만 필터(없으면 스스로 숨음) */}
+        <NextReadCard candidates={home.nextRead} />
         <RevisitCard highlights={home.highlights} />
       </div>
       {/* 중단: 미니 특이점 + 내 Area 그리드(2열, 좁으면 스택) */}

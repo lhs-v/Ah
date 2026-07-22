@@ -1,6 +1,6 @@
 "use client";
 
-// 질문: "다음에 뭘 읽지?" · 근거: 이어읽기 다음 행동 — ContinueCard 하단(스펙 §5·§6).
+// 질문: "다음에 뭘 읽지?(자동 추천)" · 근거: 읽기 큐(사람 판단) 보완 — 2차 행(스펙 §5·§6, G-2c 강등).
 // 위젯 근거: 서재 중심성(내부 피인용×2) × 세계 인용(log10) × 트렌딩(+1) 상위 후보 중, 아직 안 읽은
 // 것만 1~2편 제시. reading-store(localStorage·클라)라 SSR이 못 걸러 → mounted 가드 후 필터.
 // 필터 계약(플랜): 완독(ratio≥0.9) 제외 · 진행 중(읽기 기록 존재) 제외 → 순수 미착수 상위 2.
@@ -27,7 +27,7 @@ export default function NextReadCard({ candidates }: { candidates: NextReadItem[
 
   useEffect(() => {
     setMounted(true);
-    // 클라 필터(플랜): 읽기 기록이 있으면 제외 — 완독(≥0.9)이든 진행 중이든. 진행 중은 ContinueCard가,
+    // 클라 필터(플랜): 읽기 기록이 있으면 제외 — 완독(≥0.9)이든 진행 중이든. 진행 중은 읽기 큐가,
     // 다음 읽기는 순수 미착수만 담당해 역할이 겹치지 않는다. loadProgress가 null이면 미착수.
     const fresh = candidates.filter((c) => loadProgress(c.paperId) === null);
     setShown(fresh.slice(0, 2));
