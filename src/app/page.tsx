@@ -13,7 +13,7 @@ import NewsCard from "./home/news-card";
 import ReadingQueue from "./home/reading-queue";
 import NextReadCard from "./home/next-read-card";
 import RevisitCard from "./home/revisit-card";
-import MiniMap from "./home/mini-map";
+import Sky from "./home/sky";
 import AreaGrid from "./home/area-grid";
 import SecondaryRow from "./home/secondary-row";
 
@@ -54,9 +54,9 @@ export default async function Home() {
         <NextReadCard candidates={home.nextRead} />
         <RevisitCard highlights={home.highlights} />
       </div>
-      {/* 중단: 미니 특이점 + 내 Area 그리드(2열, 좁으면 스택) */}
+      {/* 시그니처 비주얼: 오늘의 하늘(구 미니맵 대체 — /api/sky 경량 투영, C4) */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
-        <MiniMap />
+        <Sky />
         <AreaGrid areas={home.areas} />
       </div>
       {/* 출처 이동 + 변경 소식(§9 소비자, 2열 — 좁으면 스택) */}
