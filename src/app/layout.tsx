@@ -6,7 +6,8 @@ import CommandPalette from "./command-palette";
 import { db } from "@/db/client";
 import { loadOpsQueueCounts, opsBadgeTotal } from "@/ops/status-data";
 
-export const metadata = { title: "Paper Wiki" };
+// G-2b 표시명: 컨셉=관측소(스펙 §3) — 표시 문자열만 Paper Observatory, 저장소·경로·UA 등 비표시 명칭은 유지.
+export const metadata = { title: "Paper Observatory" };
 // nav 뱃지(W2-2, C2): 인박스 단독 → 트리아지 3덱 합산(인용 확인+분류 인박스+출처 확정) —
 // /status 대기열과 같은 계산(loadOpsQueueCounts) 재사용(SSOT). 매 요청 최신값.
 // 비용: 가벼운 count 2 + venueId null 행 문자열 판정 1(수백 편 규모 — layout 매 렌더 허용 범위).
