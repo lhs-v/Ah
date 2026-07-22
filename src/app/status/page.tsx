@@ -5,6 +5,7 @@ import { RUNNER_GUARD_DAYS, type Freshness } from "@/ops/schedule";
 import RunControls from "./run-controls";
 import RetryButton from "../retry-button";
 import DbAdmin from "./db-admin";
+import { withFrom } from "@/app/nav-back";
 
 // §10 상태 탭 — 유지보수 가시성(주목적과 분리): 신선도 3색·잡 이력 20·대기열 잔량·수동 실행.
 // 글로벌 내비 제외(주목적 아님) — 홈 하단 링크 + ⌘K 등록으로 진입.
@@ -88,11 +89,12 @@ export default async function StatusPage() {
   // 수동 실행으로 해소. 형식 미인식은 전용 목록 화면이 아직 없어 지표로 둔다(07-19 리뷰).
   // 출처 정본 후보: /venues/confirm 카드 덱으로 하나씩 확정(07-20 — 논문 상세 순회 대체, 인용 확인과 동형).
   const queueItems: { label: string; n: number; href: string | null; hint?: string }[] = [
-    { label: "인용 확인", n: queue.citations, href: "/reconcile" },
-    { label: "분류 인박스", n: queue.classify, href: "/inbox" },
+    // W2-1(?from=): 덱으로 들어가면 백링크가 상태로 복귀하도록 from 부착.
+    { label: "인용 확인", n: queue.citations, href: withFrom("/reconcile", "/status") },
+    { label: "분류 인박스", n: queue.classify, href: withFrom("/inbox", "/status") },
     { label: "LLM 판정 대기", n: queue.needsLlm, href: null, hint: "아래 '수동 실행 → LLM 판정'으로 소진" },
     { label: "형식 미인식", n: queue.unrecognizedStyle, href: null, hint: "본문에서 인용 형식을 못 읽은 논문 수(멘션 감지기 사각지대)" },
-    { label: "출처 확정", n: queue.venueCandidates, href: "/venues/confirm", hint: "게재처 문자열은 있으나 정본 미연결 — 카드로 하나씩 확정(제안 원클릭·지도 즉시 반영)" },
+    { label: "출처 확정", n: queue.venueCandidates, href: withFrom("/venues/confirm", "/status"), hint: "게재처 문자열은 있으나 정본 미연결 — 카드로 하나씩 확정(제안 원클릭·지도 즉시 반영)" },
   ];
 
   return (
@@ -181,7 +183,7 @@ export default async function StatusPage() {
               {failedPapers.map((p) => (
                 <div key={p.paperId} style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.6rem 0.8rem" }}>
                   <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10 }}>
-                    <Link href={`/papers/${p.paperId}`} style={{ fontSize: 14, color: "var(--link)", textDecoration: "none", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>
+                    <Link href={withFrom(`/papers/${p.paperId}`, "/status")} style={{ fontSize: 14, color: "var(--link)", textDecoration: "none", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>
                       {p.title ?? "(제목 인식 중)"}
                     </Link>
                     <div style={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 8 }}>

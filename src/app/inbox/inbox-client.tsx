@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { backLabel, backTarget, withFrom } from "@/app/nav-back";
 import type {
   InboxPayload,
   UnmappedRow,
@@ -197,7 +198,7 @@ function UnclassifiedRowView({
     <Card>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <Link
-          href={`/papers/${row.paperId}`}
+          href={withFrom(`/papers/${row.paperId}`, "/inbox")}
           style={{ fontSize: 14, color: "var(--link)", textDecoration: "none", flex: "1 1 200px", minWidth: 0 }}
           title={row.title ?? ""}
         >
@@ -344,7 +345,7 @@ function StalledRowView({ paper, onDone }: { paper: StalledPaper; onDone: () => 
           {paper.status === "needs_review" ? "메타 미해소" : "실패"}
         </span>
         <Link
-          href={`/papers/${paper.id}`}
+          href={withFrom(`/papers/${paper.id}`, "/inbox")}
           style={{ fontSize: 14, color: "var(--link)", textDecoration: "none", flex: "1 1 200px", minWidth: 0 }}
           title={paper.title ?? ""}
         >
@@ -399,6 +400,12 @@ function StalledRowView({ paper, onDone }: { paper: StalledPaper; onDone: () => 
 
 // ── 통합 클라이언트 ────────────────────────────────────────────────────────
 export default function InboxClient({ initial }: { initial: InboxPayload }) {
+  // W2-1(?from= 규약): 발신처(홈·상태 등)로 1단계 복귀 — 무효/부재면 홈 폴백(기존 정적 백링크 유지).
+  //   마운트 후 window 1회 시딩(graph3 ?h= 패턴) — useSearchParams의 Suspense 경계 요구 회피.
+  const [back, setBack] = useState("/");
+  useEffect(() => {
+    setBack(backTarget(new URLSearchParams(window.location.search).get("from"), "/"));
+  }, []);
   const [unmapped, setUnmapped] = useState(initial.unmapped);
   const [unclassified, setUnclassified] = useState(initial.unclassified);
   const [evolution, setEvolution] = useState(initial.evolution);
@@ -410,7 +417,7 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
   return (
     <main style={{ maxWidth: 820, margin: "0 auto", padding: "1rem" }}>
       <p style={{ fontSize: 13, marginTop: 0 }}>
-        <Link href="/" style={{ color: "var(--link)" }}>← 홈</Link>
+        <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
       </p>
       <h1 style={{ marginTop: 0, marginBottom: 4 }}>분류 인박스</h1>
       <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>

@@ -1,0 +1,76 @@
+// ?from= 반응형 백링크 규약 (G-2a W2-1 · 수렴점 C1)
+//
+// 문제: 허브·운영 덱의 백링크가 정적 1곳 고정("← 서재")이라 어디서 왔든 복귀가 붕괴했다(감사 46건 중 8건 수렴).
+// 규약(1단계 복귀만 — 스택·히스토리·referrer 폴백 없음, 규약 단일성):
+//   • 발신: withFrom(목적지, 현재경로) — 현재 경로(쿼리 포함)를 ?from=에 실어 보낸다.
+//     서재발 링크는 현재 쿼리스트링을 그대로 실어("/library?venue=…") 복귀 시 필터가 보존된다.
+//   • 수신: backTarget(from, 폴백) — 허용 목록의 내부 경로만 인정(임의 URL 주입 방지),
+//     from이 없거나 무효면 정적 폴백. backLabel(대상)이 복귀처에 맞는 문구를 준다.
+// 서버·클라 공용 순수 모듈(react 미의존).
+
+/** 내부 라우트 허용 목록 — from으로 인정하는 경로의 1차 세그먼트(외부 URL·미지 경로 차단). */
+const ALLOWED_PREFIXES = [
+  "/library",
+  "/graph",
+  "/tasks",
+  "/concepts",
+  "/venues",
+  "/inbox",
+  "/reconcile",
+  "/gaps",
+  "/authors",
+  "/status",
+  "/papers",
+] as const;
+
+/** from 값이 허용된 내부 경로인가 — "/" 시작·"//"(스킴 상대 URL) 금지·허용 목록 매칭. */
+export function isInternalFrom(v: unknown): v is string {
+  if (typeof v !== "string" || v.length === 0) return false;
+  if (!v.startsWith("/") || v.startsWith("//") || v.includes("\\")) return false;
+  const path = v.split(/[?#]/)[0];
+  if (path === "/") return true; // 홈
+  return ALLOWED_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`));
+}
+
+/** 목적지 href에 ?from=현재경로 부착. 해시(#hl-…)는 쿼리 뒤로 보존. current가 무효면 원본 그대로. */
+export function withFrom(href: string, current: string): string {
+  if (!isInternalFrom(current)) return href;
+  const hashIdx = href.indexOf("#");
+  const base = hashIdx >= 0 ? href.slice(0, hashIdx) : href;
+  const hash = hashIdx >= 0 ? href.slice(hashIdx) : "";
+  const sep = base.includes("?") ? "&" : "?";
+  return `${base}${sep}from=${encodeURIComponent(current)}${hash}`;
+}
+
+/** 복귀처 해석 — from(searchParams 값)이 유효한 내부 경로면 그곳, 아니면 정적 폴백. */
+export function backTarget(from: string | string[] | null | undefined, fallback: string): string {
+  const v = Array.isArray(from) ? from[0] : from;
+  return isInternalFrom(v) ? v : fallback;
+}
+
+/** 복귀처에 맞는 백링크 문구("← 서재" 등) — 경로 1차 세그먼트로 판정. */
+export function backLabel(target: string): string {
+  const path = target.split(/[?#]/)[0];
+  if (path === "/") return "← 홈";
+  const seg = `/${path.split("/")[1] ?? ""}`;
+  const LABEL: Record<string, string> = {
+    "/library": "← 서재",
+    "/graph": "← 지도",
+    "/tasks": "← 분야",
+    "/concepts": "← 개념",
+    "/venues": "← 출처",
+    "/inbox": "← 인박스",
+    "/reconcile": "← 인용 확인",
+    "/gaps": "← 인용 빈틈",
+    "/authors": "← 저자",
+    "/status": "← 운영 상태",
+    "/papers": "← 논문",
+  };
+  return LABEL[seg] ?? "← 이전 화면";
+}
+
+/** 클라 전용 — 현재 경로+쿼리(?from 값용). SSR·window 부재 시 폴백. */
+export function currentPathWithQuery(fallback: string): string {
+  if (typeof window === "undefined") return fallback;
+  return `${window.location.pathname}${window.location.search}`;
+}

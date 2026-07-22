@@ -2,6 +2,7 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { topAuthors } from "@/graph/top-authors";
 import type { TopAuthorRow } from "@/graph/top-authors";
+import { backLabel, backTarget } from "@/app/nav-back";
 
 export const dynamic = "force-dynamic";
 
@@ -44,13 +45,16 @@ function AuthorTable({ rows }: { rows: TopAuthorRow[] }) {
   );
 }
 
-export default async function AuthorsPage() {
+export default async function AuthorsPage(props: { searchParams: Promise<{ from?: string }> }) {
+  const { from } = await props.searchParams;
+  // W2-1(?from= 규약): 발신처로 1단계 복귀 — 무효/부재면 서재 폴백.
+  const back = backTarget(from, "/library");
   const result = await topAuthors(db);
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
       <p style={{ fontSize: 13, marginTop: 0 }}>
-        <Link href="/library" style={{ color: "var(--link)" }}>← 서재</Link>
+        <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
       </p>
       <h1 style={{ marginBottom: 4, marginTop: 0 }}>저자 Top 10</h1>
       <p style={{ fontSize: 13, marginTop: 0, color: "var(--muted)" }}>

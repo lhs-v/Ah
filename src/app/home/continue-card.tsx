@@ -7,6 +7,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { latestReading } from "@/viewer/reading-store";
+import { withFrom } from "@/app/nav-back";
 
 type Fallback = { id: string; title: string } | null;
 
@@ -55,7 +56,7 @@ export default function ContinueCard({
   if (state) {
     return card(
       <Link
-        href={`/papers/${state.paperId}`}
+        href={withFrom(`/papers/${state.paperId}`, "/")}
         style={{ textDecoration: "none", color: "inherit", display: "flex", flexDirection: "column", gap: 8 }}
       >
         <div style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.35 }}>{state.title}</div>
@@ -71,7 +72,7 @@ export default function ContinueCard({
   if (recentFallback) {
     return card(
       <Link
-        href={`/papers/${recentFallback.id}`}
+        href={withFrom(`/papers/${recentFallback.id}`, "/")}
         style={{ textDecoration: "none", color: "inherit", display: "flex", flexDirection: "column", gap: 6 }}
       >
         <div style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.35 }}>{recentFallback.title}</div>

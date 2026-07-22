@@ -5,6 +5,7 @@
 import Link from "next/link";
 import { CollectButton } from "../collect-button";
 import type { HomeGap, HomeRecent } from "./home-data";
+import { withFrom } from "@/app/nav-back";
 
 export default function SecondaryRow({
   gaps,
@@ -66,7 +67,7 @@ export default function SecondaryRow({
               ))}
             </ul>
           )}
-          <Link href="/gaps" style={{ fontSize: 12, color: "var(--link)", display: "inline-block", marginTop: 6 }}>
+          <Link href={withFrom("/gaps", "/")} style={{ fontSize: 12, color: "var(--link)", display: "inline-block", marginTop: 6 }}>
             전체 빈틈 →
           </Link>
         </div>
@@ -81,7 +82,7 @@ export default function SecondaryRow({
               {recent.map((p) => (
                 <li key={p.id} style={{ minWidth: 0 }}>
                   <Link
-                    href={`/papers/${p.id}`}
+                    href={withFrom(`/papers/${p.id}`, "/")}
                     style={{
                       fontSize: 12,
                       color: "var(--text)",
@@ -109,12 +110,12 @@ export default function SecondaryRow({
           <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 6 }}>인박스 잔량</div>
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <div style={{ fontSize: 12, color: "var(--text)" }}>
-              <Link href="/inbox" style={{ color: "inherit", textDecoration: "none" }}>
+              <Link href={withFrom("/inbox", "/")} style={{ color: "inherit", textDecoration: "none" }}>
                 분류 대기 <span style={{ color: "var(--accent-gold)", fontWeight: 600 }}>{inbox.classify}</span> →
               </Link>
             </div>
             <div style={{ fontSize: 12, color: "var(--text)" }}>
-              <Link href="/reconcile" style={{ color: "inherit", textDecoration: "none" }}>
+              <Link href={withFrom("/reconcile", "/")} style={{ color: "inherit", textDecoration: "none" }}>
                 인용 확인 <span style={{ color: "var(--accent-gold)", fontWeight: 600 }}>{inbox.citations}</span> →
               </Link>
             </div>

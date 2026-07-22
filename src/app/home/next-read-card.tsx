@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { loadProgress } from "@/viewer/reading-store";
 import { formatWorld } from "@/app/ui";
+import { withFrom } from "@/app/nav-back";
 
 // 클라 안전 형태(서버 next-read.ts의 NextReadItem 부분집합 — DB 모듈을 클라 번들에 끌지 않으려 재선언).
 export type NextReadItem = {
@@ -54,7 +55,7 @@ export default function NextReadCard({ candidates }: { candidates: NextReadItem[
         {shown.map((c) => (
           <li key={c.paperId} style={{ minWidth: 0 }}>
             <Link
-              href={`/papers/${c.paperId}`}
+              href={withFrom(`/papers/${c.paperId}`, "/")}
               style={{ textDecoration: "none", color: "inherit", display: "flex", flexDirection: "column", gap: 2 }}
             >
               <span

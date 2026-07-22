@@ -9,6 +9,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { backLabel, backTarget, withFrom } from "@/app/nav-back";
 
 type Signals = {
   matchKey?: string; excerpt?: string;
@@ -87,7 +88,7 @@ function IdentityCard({ it, onDecide }: { it: Item; onDecide: (it: Item, approve
     <article style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>
       <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8, lineHeight: 1.5 }}>
         {/* citing 허브 링크(07-18 리뷰) — 발췌가 없거나 애매하면 참고문헌 탭에서 원문 확인 */}
-        <Link href={`/papers/${it.citingId}`} style={{ color: "var(--text)", fontWeight: 700, textDecoration: "none" }}>
+        <Link href={withFrom(`/papers/${it.citingId}`, "/reconcile")} style={{ color: "var(--text)", fontWeight: 700, textDecoration: "none" }}>
           {it.citingTitle}
         </Link>
         의 참고문헌 항목이 아래 논문인가?
@@ -102,7 +103,7 @@ function IdentityCard({ it, onDecide }: { it: Item; onDecide: (it: Item, approve
         <div>
           <div style={{ fontSize: 10, color: "var(--muted)", marginBottom: 4 }}>서재의 이 논문</div>
           <div style={{ fontSize: 13, lineHeight: 1.5 }}>
-            <Link href={`/papers/${it.citedId}`} style={{ color: "var(--text)", fontWeight: 700, textDecoration: "none" }}>
+            <Link href={withFrom(`/papers/${it.citedId}`, "/reconcile")} style={{ color: "var(--text)", fontWeight: 700, textDecoration: "none" }}>
               {it.citedTitle}
             </Link>
             <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
@@ -153,11 +154,11 @@ function NatureCard({ it, onTier }: { it: Item; onTier: (it: Item, tier: "load" 
   return (
     <article style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>
       <div style={{ lineHeight: 1.5 }}>
-        <Link href={`/papers/${it.citingId}`} style={{ color: "var(--text)", fontWeight: 700, textDecoration: "none" }}>
+        <Link href={withFrom(`/papers/${it.citingId}`, "/reconcile")} style={{ color: "var(--text)", fontWeight: 700, textDecoration: "none" }}>
           {it.citingTitle}
         </Link>{" "}
         <span style={{ color: "var(--muted)" }}>→ 인용 →</span>{" "}
-        <Link href={`/papers/${it.citedId}`} style={{ color: "var(--text)", textDecoration: "none" }}>
+        <Link href={withFrom(`/papers/${it.citedId}`, "/reconcile")} style={{ color: "var(--text)", textDecoration: "none" }}>
           {it.citedTitle}
         </Link>
       </div>
@@ -232,6 +233,12 @@ function Deck({ title, desc, items, renderCard }: {
 }
 
 export default function ReconcilePage() {
+  // W2-1(?from= 규약): 발신처(서재·홈·상태 등)로 1단계 복귀 — 무효/부재면 서재 폴백.
+  //   마운트 후 window 1회 시딩(graph3 ?h= 패턴) — useSearchParams의 Suspense 경계 요구 회피.
+  const [back, setBack] = useState("/library");
+  useEffect(() => {
+    setBack(backTarget(new URLSearchParams(window.location.search).get("from"), "/library"));
+  }, []);
   const [items, setItems] = useState<Item[] | null>(null);
   const [error, setError] = useState(false);
   const load = () => {
@@ -267,7 +274,7 @@ export default function ReconcilePage() {
   return (
     <main style={{ maxWidth: 800, margin: "0 auto", padding: "1rem" }}>
       <p style={{ fontSize: 13, marginTop: 0 }}>
-        <Link href="/library" style={{ color: "var(--link)" }}>← 서재</Link>
+        <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
       </p>
       <h1 style={{ marginTop: 0 }}>인용 확인 <span style={{ fontSize: 14, fontWeight: 400, color: "var(--muted)" }}>Citation Review</span></h1>
       {error ? <p style={{ color: "var(--err)" }}>목록을 불러오지 못했습니다.</p>

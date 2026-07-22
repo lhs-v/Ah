@@ -7,6 +7,7 @@ import Link from "next/link";
 import type { HomeHighlight } from "./home-data";
 // M1: 리더 실색 공유 — annotation-layer HIGHLIGHT_COLOR_CSS를 직접 import(하드코드 4색 제거).
 import { HIGHLIGHT_COLOR_CSS } from "@/app/papers/[id]/annotation-layer";
+import { withFrom } from "@/app/nav-back";
 
 export default function RevisitCard({ highlights }: { highlights: HomeHighlight[] }) {
   return (
@@ -33,7 +34,7 @@ export default function RevisitCard({ highlights }: { highlights: HomeHighlight[
             <li key={h.highlightId}>
               {/* 딥링크: 허브 + 하이라이트 앵커(#hl-…) — 원위치 복원(포워드 호환 앵커). */}
               <Link
-                href={`/papers/${h.paperId}#hl-${h.highlightId}`}
+                href={withFrom(`/papers/${h.paperId}#hl-${h.highlightId}`, "/")}
                 style={{ textDecoration: "none", color: "inherit", display: "flex", gap: 8, alignItems: "flex-start" }}
               >
                 <span

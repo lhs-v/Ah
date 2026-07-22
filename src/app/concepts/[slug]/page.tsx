@@ -4,6 +4,7 @@ import { db } from "@/db/client";
 import { conceptDetail } from "@/classify/lens-queries";
 import { ConceptMarkdown } from "@/app/lens-markdown";
 import { CollectButton } from "@/app/collect-button";
+import { withFrom } from "@/app/nav-back";
 
 // 개념 렌즈 상세 /concepts/[slug] (E-3 §4): 정의(마크다운·KaTeX) · 도입 논문(코퍼스 매칭 시 허브 링크,
 // 밖이면 arXiv 링크+수집 버튼) · 내 서재 사용 논문 타임라인(연도순) · 지도 개념 모드 링크(/graph?mode=concept).
@@ -67,7 +68,7 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
         <section style={{ marginTop: 20 }}>
           <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>도입 논문</h2>
           {detail.sourcePaperId ? (
-            <Link href={`/papers/${detail.sourcePaperId}`} style={{ ...linkStyle, fontSize: 13 }}>
+            <Link href={withFrom(`/papers/${detail.sourcePaperId}`, `/concepts/${detail.slug}`)} style={{ ...linkStyle, fontSize: 13 }}>
               서재에서 보기 → <span style={{ color: "var(--muted)" }}>(arXiv:{detail.sourcePaperArxivId})</span>
             </Link>
           ) : (
@@ -91,7 +92,7 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
           <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>서재에 사용 논문이 없습니다.</p>
         ) : (
           detail.usage.map((u) => (
-            <Link key={u.id} href={`/papers/${u.id}`} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
+            <Link key={u.id} href={withFrom(`/papers/${u.id}`, `/concepts/${detail.slug}`)} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
               <div style={{ display: "flex", alignItems: "baseline", gap: 10, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
                 <span style={{ fontSize: 12, color: "var(--muted)", flex: "0 0 auto", width: 40 }}>{u.year ?? "—"}</span>
                 <span style={{ fontSize: 14, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1, minWidth: 0 }}>
