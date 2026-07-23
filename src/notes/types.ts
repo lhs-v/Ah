@@ -21,7 +21,8 @@ export type NoteSectionKey = (typeof NOTE_SECTIONS)[number]["key"];
 export type AnchorMatch = "exact" | "near" | "none";
 // yRatio(H-1b): 검증 성공 시 페이지 내 세로 위치 근사(0~1) — 리더 점프 정밀도. none·page null이면 undefined.
 // verified(호환): exact||near — 기존 소비처(있으면) 안전. match가 세 등급의 진실.
-export type NoteAnchor = { quote: string; page: number | null; verified: boolean; match?: AnchorMatch; yRatio?: number };
+// score(H-1e): near 판정 시 best.dice(3-gram Dice 유사도, 0~1) 보존 — 툴팁·칩에서 유사도 노출 재료. exact/none이면 undefined.
+export type NoteAnchor = { quote: string; page: number | null; verified: boolean; match?: AnchorMatch; yRatio?: number; score?: number };
 export type NoteSection = { md: string; anchors: NoteAnchor[]; status: "ok" | "insufficient" | "na" };
 export type NoteSections = Record<NoteSectionKey, NoteSection>;
 export type NoteSignals = { concepts: string[]; methods: string[]; problems: string[] };
