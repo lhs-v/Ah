@@ -35,7 +35,8 @@ export default function NoteView({ title, sections, model, createdAt }: { title:
             <div style={{ fontSize: 14.5, lineHeight: 1.75, color: "var(--text)" }}>
               <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>{sec.md}</ReactMarkdown>
             </div>
-            <NoteAnchorChips anchors={sec.anchors} />
+            {/* H-1d 요구 3: 섹션 key를 넘겨 칩 색 = PDF 앵커 밑줄 색(같은 섹션색). */}
+            <NoteAnchorChips anchors={sec.anchors} sectionKey={s.key} />
           </section>
         );
       })}

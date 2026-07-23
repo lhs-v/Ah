@@ -22,6 +22,7 @@ import { MetricStrip } from "../../ui";
 import PaperTabs from "./paper-tabs";
 import NoteView from "./note-view";
 import type { NoteSections } from "@/notes/types";
+import { flattenNoteAnchors } from "@/notes/anchor-color";
 import ReaderSplit, { ReaderBridgeProvider, HighlightJumpList } from "./reader-shell";
 import { AttachPdf } from "./attach-pdf";
 import type { HighlightRow, AnswerRow } from "./annotation-layer";
@@ -179,6 +180,8 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
           paperTitle={paper.title ?? null}
           initialHighlights={highlightItems}
           initialAnswers={answerItems}
+          // H-1d: 정리 노트 앵커를 PDF 원문에 상시 밑줄로 표시(섹션색). 노트 없으면 빈 배열.
+          noteAnchors={note ? flattenNoteAnchors(note.sections as NoteSections) : []}
           tabs={
             <PaperTabs
               referenceCount={refs.length}
@@ -300,12 +303,23 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                     </p>
                   )}
                   <div>
+                  {/* S2 초록: 노트가 있으면 정리 노트가 개요의 본체이므로 접이식으로 내린다(사용자 07-23 —
+                      "S2 개요는 따로 빼거나 옮겨도"). 노트가 없으면 초록이 유일 개요라 펼쳐서 노출. */}
                   {paper.abstract ? (
-                    <p style={{ fontSize: 15, lineHeight: 1.6, color: "var(--text)", margin: 0, maxWidth: 760 }}>
-                      {paper.abstract}
-                    </p>
+                    note ? (
+                      <details style={{ marginBottom: 4 }}>
+                        <summary style={{ fontSize: 12, color: "var(--muted)", cursor: "pointer" }}>S2 초록(원문 요약)</summary>
+                        <p style={{ fontSize: 14, lineHeight: 1.6, color: "var(--muted)", margin: "6px 0 0", maxWidth: 760 }}>
+                          {paper.abstract}
+                        </p>
+                      </details>
+                    ) : (
+                      <p style={{ fontSize: 15, lineHeight: 1.6, color: "var(--text)", margin: 0, maxWidth: 760 }}>
+                        {paper.abstract}
+                      </p>
+                    )
                   ) : (
-                    <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>초록이 아직 없습니다.</p>
+                    !note && <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>초록이 아직 없습니다.</p>
                   )}
                   <OverviewResources
                     officialRepos={hub.officialRepos}
