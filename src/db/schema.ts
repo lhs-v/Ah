@@ -439,9 +439,31 @@ export const taskAreaMap = pgTable("task_area_map", {
 // 분류 인박스: 미매핑 태스크·미분류 논문·분화/병합 제안. 멱등 보장(payload 해시로 중복 차단).
 export const classifyInbox = pgTable("classify_inbox", {
   id: uuid("id").primaryKey().defaultRandom(),
-  kind: text("kind", { enum: ["unmapped_task", "unclassified_paper", "split_proposal", "merge_proposal"] }).notNull(),
+  kind: text("kind", {
+    enum: [
+      "unmapped_task", "unclassified_paper", "split_proposal", "merge_proposal",
+      // H-1 Pass B(§0 판단 계층) — 적립만, 표시·승인 동작은 H-2. inbox-data가 아직 노출하지 않는다.
+      "note_area_suggest", "note_task_link", "note_concept_link",
+    ],
+  }).notNull(),
   payload: jsonb("payload").notNull(),
   status: text("status", { enum: ["pending", "approved", "rejected"] }).notNull().default("pending"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+// ── H-1 §3 — 논문 정리 노트(가드레일 §6.5 ④의 명문화된 예외: 비싼 산출물 캐시, attentionCross 전례) ──
+// 페이지=뷰 원칙: 저장은 구조화 섹션+앵커뿐, 렌더는 조립(note-view). 원문 변경 감지=sourceHash,
+// 체계 스냅숏=contextSnapshot(§1 — 부분 무효화 판정 재료). "노트 없는 ready 논문"이 곧 생성 큐(무저장 파생).
+export const paperNotes = pgTable("paper_notes", {
+  paperId: uuid("paper_id")
+    .primaryKey()
+    .references(() => papers.id, { onDelete: "cascade" }),
+  sections: jsonb("sections").notNull(), // NoteSections — 섹션 11종 {md, anchors[], status}
+  signals: jsonb("signals").notNull(), // NoteSignals — Pass B 입력(개념·방법 후보·핵심 문제 요약)
+  contextSnapshot: jsonb("context_snapshot").notNull(), // {areaSlugs, taskCount, conceptCount} 등 체계 요약
+  model: text("model").notNull(), // 생성 모델(§4b — 재현성·하향 실측 재료)
+  promptVersion: text("prompt_version").notNull(), // 프롬프트 개정 시 재생성 판정(§7)
+  sourceHash: text("source_hash").notNull(), // fullText sha256 — 원문 변경 무효화
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
