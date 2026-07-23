@@ -161,6 +161,12 @@ body {
   color: var(--muted);
 }
 .note-view p { margin: 8px 0; }
-.note-view h4 { font-size: 13.5px; font-weight: 600; margin: 12px 0 4px; }
+/* md 내부 heading 강등(H-1e B — 위계 역전 수정): 규칙이 없어 md의 ###가 브라우저 기본(~18px)으로
+   렌더돼 섹션 라벨(15.5px)보다 커지는 역전을 막는다. h1~h4를 모두 섹션 라벨 아래로 눌러 굵기·여백 통일.
+   섹션 라벨은 note-view.tsx에서 div[role=heading](h 태그 아님)이라 이 규칙의 영향 밖 — 항상 md 내부보다 크다. */
+.note-view h1 { font-size: 15px; font-weight: 600; margin: 14px 0 4px; }
+.note-view h2 { font-size: 14px; font-weight: 600; margin: 12px 0 4px; }
+.note-view h3 { font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
+.note-view h4 { font-size: 12.5px; font-weight: 600; margin: 12px 0 4px; }
 /* mermaid 미도입 폴백: ```mermaid 블록도 코드로 읽히게(다이어그램 소스 노출 — 없는 것보다 정보) */
 .note-view pre code.language-mermaid { color: var(--muted); }
