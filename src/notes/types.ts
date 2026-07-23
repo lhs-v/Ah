@@ -16,8 +16,12 @@ export const NOTE_SECTIONS = [
 ] as const;
 export type NoteSectionKey = (typeof NOTE_SECTIONS)[number]["key"];
 
-// yRatio(H-1b): 검증 성공 시 페이지 내 세로 위치 근사(0~1) — 리더 점프 정밀도. 미배치·page null이면 undefined.
-export type NoteAnchor = { quote: string; page: number | null; verified: boolean; yRatio?: number };
+// 앵커 3단계(H-1c 사용자): 완전일치=exact(정확)·근사일치=near(주의, 표현 변형 — 결정론 n-gram)·
+//   무매칭=none(미배치). 학술 인용은 원문을 그대로 안 옮기므로 표현 변형이 정상 — near를 할루시네이션과 구분한다.
+export type AnchorMatch = "exact" | "near" | "none";
+// yRatio(H-1b): 검증 성공 시 페이지 내 세로 위치 근사(0~1) — 리더 점프 정밀도. none·page null이면 undefined.
+// verified(호환): exact||near — 기존 소비처(있으면) 안전. match가 세 등급의 진실.
+export type NoteAnchor = { quote: string; page: number | null; verified: boolean; match?: AnchorMatch; yRatio?: number };
 export type NoteSection = { md: string; anchors: NoteAnchor[]; status: "ok" | "insufficient" | "na" };
 export type NoteSections = Record<NoteSectionKey, NoteSection>;
 export type NoteSignals = { concepts: string[]; methods: string[]; problems: string[] };
