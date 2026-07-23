@@ -88,10 +88,21 @@ const ANCHOR_LAYER_CLASS = "ah-anchor-layer";
 const ANCHOR_NODE_CLASS = "ah-anchor-mark";
 
 /** rect(scale=1 CSS px)를 오버레이 % 밑줄 span으로. 밑줄이므로 얇은 높이 + 하단 보더. data-* 로 펄스 대상 식별. */
-function makeMarkSpan(rect: Rect, W: number, H: number, color: string, near: boolean, anchorKey: string): HTMLElement {
+function makeMarkSpan(
+  rect: Rect,
+  W: number,
+  H: number,
+  color: string,
+  near: boolean,
+  anchorKey: string,
+  sectionKey: string,
+  onClick: ((sectionKey: string) => void) | undefined,
+): HTMLElement {
   const span = document.createElement("span");
   span.className = ANCHOR_NODE_CLASS;
   span.dataset.anchorKey = anchorKey;
+  // H-1e 2차(PDF→개요 역점프): 밑줄 밴드가 속한 개요 섹션 key. 클릭 시 이 섹션으로 스크롤+펄스한다.
+  span.dataset.sectionKey = sectionKey;
   span.style.position = "absolute";
   span.style.left = `${(rect.x / W) * 100}%`;
   span.style.width = `${(rect.w / W) * 100}%`;
@@ -103,10 +114,24 @@ function makeMarkSpan(rect: Rect, W: number, H: number, color: string, near: boo
   const bandH = Math.max(3, rect.h * 0.22);
   span.style.top = `${((rect.y + rect.h - bandH) / H) * 100}%`;
   span.style.height = `${(bandH / H) * 100}%`;
-  span.style.pointerEvents = "none"; // 순수 표시 — 선택·클릭 불간섭(형광펜/링크와 충돌 방지)
   // 밑줄 border는 진하게(가시성), 밴드 채움은 색 알파로 옅게(글자 아래만 — 형광펜 multiply 아님).
   span.style.borderBottom = near ? `2px dashed ${color}` : `2.5px solid ${color}`;
   span.style.background = hexWithAlpha(color, near ? 0.16 : 0.24);
+  // ── PDF→개요 역점프(H-1e 2차): 밴드만 클릭 가능하게 ──────────────────────────
+  // 밴드는 글자 rect 하단 22%(주로 baseline 아래 descender 공간)라 드래그 선택 시작점이 여기 떨어지는
+  // 일이 드물다 → pointerEvents:auto로 클릭만 잡되, mousedown은 기본동작(선택 시작)을 막지 않는다
+  // (preventDefault 안 함 — 텍스트 선택 회귀 방지). onClick 없으면 순수 표시(pointerEvents:none 유지).
+  if (onClick) {
+    span.style.pointerEvents = "auto";
+    span.style.cursor = "pointer";
+    span.title = "개요의 해당 섹션으로 이동";
+    span.addEventListener("click", (e) => {
+      e.stopPropagation();
+      onClick(sectionKey);
+    });
+  } else {
+    span.style.pointerEvents = "none"; // 순수 표시 — 선택·클릭 불간섭(형광펜/링크와 충돌 방지)
+  }
   return span;
 }
 
@@ -115,6 +140,7 @@ export function AnchorLayer({
   anchors,
   enabled,
   registerPageRendered,
+  onAnchorClick,
 }: {
   api: ReaderApi;
   anchors: ReaderAnchor[];
@@ -123,6 +149,8 @@ export function AnchorLayer({
   // 칩 클릭 강조(요구 2)는 register/unsub ref를 거치지 않는다 — 셸의 highlightAnchor가 pulseAnchorMarks를
   // 직접 호출한다(레이어는 마크에 data-anchor-key를 찍고 펄스 CSS만 주입하는 순수 소유자). StrictMode
   // 이중 마운트에서 self-nulling ref가 pulse fn을 noop로 덮는 사고를 원천 제거(실사고 이력).
+  // H-1e 2차(PDF→개요 역점프): 밑줄 밴드 클릭 시 그 앵커의 개요 섹션 key를 넘긴다. 없으면 순수 표시(클릭 불가).
+  onAnchorClick?: (sectionKey: string) => void;
 }) {
   // 페이지별 앵커 그룹(page → 그 페이지 앵커들). anchors 변경 시 재계산.
   const apiRef = useRef(api);
@@ -131,6 +159,9 @@ export function AnchorLayer({
   anchorsRef.current = anchors;
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
+  // onAnchorClick을 ref로 봐 클로저 스테일 방지(레이어는 마운트 1회 스윕·구독이므로 최신값을 .current로).
+  const onAnchorClickRef = useRef(onAnchorClick);
+  onAnchorClickRef.current = onAnchorClick;
 
   // 한 페이지의 앵커 밑줄을 그린다(재렌더 시 재호출 — 기존 자기 레이어는 지우고 다시). enabled=false면 비운다.
   // ── async 경합 가드(중복 레이어 스택 방지) ──────────────────────────────────
@@ -182,7 +213,7 @@ export function AnchorLayer({
       // 앵커 식별 키(펄스 대상 매칭): page + quote 정규화. 같은 quote가 여러 rect(여러 줄)면 모두 같은 키.
       const anchorKey = `${pageNum}::${normalizeKey(a.quote)}`;
       for (const r of rects) {
-        layer.appendChild(makeMarkSpan(r, W, H, a.color, isNear, anchorKey));
+        layer.appendChild(makeMarkSpan(r, W, H, a.color, isNear, anchorKey, a.sectionKey, onAnchorClickRef.current));
       }
     });
   }

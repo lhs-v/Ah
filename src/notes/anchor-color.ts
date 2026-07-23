@@ -8,7 +8,11 @@
 //    형광펜과 시각적으로 구별돼야 한다(밑줄 + 다른 hue). 충돌 방지는 anchor-color.test.ts가 assert.
 //  · 앵커는 밑줄류(link-layer 코퍼스 마킹 동형) — 여기서 주는 건 "선 색"이지 배경색이 아니다.
 
-import { NOTE_SECTIONS, type NoteSectionKey, type NoteSections, type AnchorMatch } from "./types";
+import { NOTE_SECTIONS, SUMMARY_KEY, type NoteSectionKey, type NoteSections, type AnchorMatch } from "./types";
+
+// 리드 요약(h1-4 A) 앵커색 — 섹션색과 구별되는 금색 계열(리드 블록의 좌측 accent 바와 통일). 11섹션색과
+//   hue가 겹치지 않게(머스터드 principles와 달리 더 밝은 금). 칩·(만약 PDF에 그린다면) 밑줄 단일 원천.
+const SUMMARY_COLOR = "#d9b64e";
 
 // 섹션→앵커 밑줄색. 11섹션에 걸쳐 hue를 고르게 분산(categorical 식별성) + 다크 배경(#0b0e1a·흰 PDF
 // 페이지 위 오버레이 둘 다에서 판독되도록 중간 채도·중간 명도). 사용자 하이라이트 4색과 hue가 다르게
@@ -28,8 +32,9 @@ export const ANCHOR_SECTION_COLOR: Record<NoteSectionKey, string> = {
   limitations: "#b98a8a", // 더스티로즈 — 한계
 };
 
-/** 섹션 key → 앵커 밑줄색(hex). 미지 key는 중립 회청(--hold 계열)으로 폴백(런타임 방어 — 정상 경로는 전수 매핑). */
+/** 섹션 key → 앵커 밑줄색(hex). 리드 요약(_summary)은 금색, 미지 key는 중립 회청 폴백(정상 경로는 전수 매핑). */
 export function anchorSectionColor(key: NoteSectionKey | string): string {
+  if (key === SUMMARY_KEY) return SUMMARY_COLOR;
   return ANCHOR_SECTION_COLOR[key as NoteSectionKey] ?? "#8a94b8";
 }
 

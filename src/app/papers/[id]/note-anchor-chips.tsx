@@ -10,10 +10,11 @@
 // 요구 2(클릭 강조): 클릭 시 jumpTo(점프)에 더해 highlightAnchor(page, quote)로 그 앵커 밑줄을 펄스.
 import { useContext } from "react";
 import { ReaderBridgeContext } from "./reader-shell";
-import type { NoteAnchor, NoteSectionKey } from "@/notes/types";
+import type { NoteAnchor, NoteSectionKey, SUMMARY_KEY } from "@/notes/types";
 import { anchorSectionColor } from "@/notes/anchor-color";
 
-export default function NoteAnchorChips({ anchors, sectionKey }: { anchors: NoteAnchor[]; sectionKey: NoteSectionKey }) {
+// sectionKey는 11섹션 키 외에 리드 요약(_summary)도 허용(h1-4 A) — 색은 anchorSectionColor가 금색으로 매핑.
+export default function NoteAnchorChips({ anchors, sectionKey }: { anchors: NoteAnchor[]; sectionKey: NoteSectionKey | typeof SUMMARY_KEY }) {
   const bridge = useContext(ReaderBridgeContext);
   if (anchors.length === 0) return null;
   // 요구 3: 이 섹션의 앵커색(= PDF 밑줄색과 동일 원천). 정확 칩은 이 색을 테두리·글자에, 근사는

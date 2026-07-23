@@ -8,6 +8,7 @@ let db: Awaited<ReturnType<typeof createTestDb>>;
 beforeEach(async () => { db = await createTestDb(); });
 
 const RAW_A = JSON.stringify({
+  summary: { md: "scaling law를 실증한 논문.", anchors: [{ quote: "scaling laws" }] },
   sections: { background: { md: "**scaling law** 연구.", anchors: [{ quote: "scaling laws" }], status: "ok" } },
   signals: { concepts: ["scaling law"], methods: [], problems: [] },
 });
@@ -19,9 +20,23 @@ describe("ingest-note", () => {
     await ingestPassA(db, p.id, RAW_A, { model: "opus", contextSnapshot: { areaSlugs: ["lm"] } });
     const rows = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
     expect(rows).toHaveLength(1);
-    const bg = (rows[0].sections as Record<string, { anchors: Array<{ verified: boolean }> }>).background;
+    const secs = rows[0].sections as Record<string, { anchors: Array<{ verified: boolean }> }>;
+    const bg = secs.background;
     expect(bg.anchors[0].verified).toBe(true); // fullText 실존 → verified
     expect(rows[0].sourceHash).toBe(sourceHashOf("we study scaling laws."));
+    // h1-4 A: summary는 sections._summary 특수 키로 저장(마이그레이션 회피), 앵커도 검증된다.
+    const summary = secs._summary as unknown as { md: string; anchors: Array<{ verified: boolean }> };
+    expect(summary.md).toBe("scaling law를 실증한 논문.");
+    expect(summary.anchors[0].verified).toBe(true);
+  });
+
+  it("ingestPassA: summary 없는 출력도 sections._summary 빈값으로 안전 저장(구 노트 하위호환)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "x" }).returning();
+    const rawNoSummary = JSON.stringify({ sections: { background: { md: "본문.", anchors: [], status: "ok" } }, signals: {} });
+    await ingestPassA(db, p.id, rawNoSummary, { model: "opus", contextSnapshot: {} });
+    const [row] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
+    const summary = (row.sections as Record<string, unknown>)._summary as { md: string; anchors: unknown[] };
+    expect(summary).toEqual({ md: "", anchors: [] });
   });
 
   it("ingestPassB: 제안을 인박스에 적립하고, rejected 동일 제안은 재상정 가드로 스킵", async () => {

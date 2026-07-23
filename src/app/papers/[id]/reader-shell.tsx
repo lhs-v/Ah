@@ -51,16 +51,21 @@ const SAVE_DEBOUNCE_MS = 1000; // 이어읽기 저장 디바운스(§3.6 Task 6)
 // 소유하므로, 공용 조상 프로바이더가 셸이 채우는 가변 핸들을 탭에 노출한다(ref 유사 · 리렌더 무관).
 // H-1d(요구 2): highlightAnchor — 노트 앵커 칩 클릭 시 점프(jumpTo)에 더해 그 앵커 위치를 잠깐 강조.
 //   (page, quote)를 흘리면 anchor-layer가 해당 밑줄 span에 700ms 펄스를 준다. 셸이 채우고 칩이 호출.
+// H-1e 2차(PDF→개요 역방향): revealNoteSection — PDF 앵커 밑줄 클릭 시 개요 탭의 해당 섹션으로 스크롤+펄스.
+//   PaperTabs가 채운다(개요 탭 활성화 + note-sec-{key}로 scrollIntoView). 개요 탭 밖이면 탭을 전환하고 이동.
+//   방향이 반대다: jumpTo/highlightAnchor는 개요→PDF, revealNoteSection은 PDF→개요.
 type JumpBridge = {
   jumpTo: ((page: number, yRatio: number) => void) | null;
   highlightAnchor: ((page: number, quote: string) => void) | null;
+  revealNoteSection: ((sectionKey: string) => void) | null;
 };
 export const ReaderBridgeContext = createContext<JumpBridge | null>(null);
 
 /** page.tsx가 접이식 원문 + 정보 탭 영역을 감싸는 프로바이더. 셸이 jumpTo를 채우고 탭이 소비. */
 export function ReaderBridgeProvider({ children }: { children: ReactNode }) {
   // 안정 참조 1개 — 셸이 .jumpTo·.highlightAnchor를 세팅, 탭·칩이 호출. 값 변경이 리렌더를 유발하지 않도록 ref 유사.
-  const bridge = useRef<JumpBridge>({ jumpTo: null, highlightAnchor: null });
+  // revealNoteSection은 PaperTabs가 세팅(개요 탭 소유), anchor-layer 밑줄 클릭이 호출(PDF→개요 역방향).
+  const bridge = useRef<JumpBridge>({ jumpTo: null, highlightAnchor: null, revealNoteSection: null });
   return <ReaderBridgeContext.Provider value={bridge.current}>{children}</ReaderBridgeContext.Provider>;
 }
 
@@ -324,6 +329,15 @@ function ReaderShell({
   }, []);
   // 앵커 펄스(요구 2): 진행 중 폴링 취소 슬롯(연타 시 이전 폴링 취소). 펄스 적용은 pulseAnchorMarks가 담당.
   const anchorPulseCancelRef = useRef<() => void>(() => {});
+  // PDF→개요 역방향(H-1e 2차): PDF 앵커 밑줄 클릭 → 개요 탭의 해당 섹션으로. PaperTabs가 채운 브리지 슬롯 호출.
+  //   bridge는 안정 참조라 마운트 시점 캡처로 충분(값은 PaperTabs가 나중에 채우고, 클릭 시점에 .current를 읽는 게 아니라
+  //   객체 자체가 안정이라 프로퍼티 최신값을 본다).
+  const onAnchorClick = useCallback(
+    (sectionKey: string) => {
+      bridge?.revealNoteSection?.(sectionKey);
+    },
+    [bridge],
+  );
 
   // ── 진행바·이어읽기·스크롤스파이 상태(§3.6 Task 6) ────────────────────────
   const [progress, setProgress] = useState(0); // 스크롤 비율 0~1(상단 3px 진행바)
@@ -590,6 +604,7 @@ function ReaderShell({
             anchors={noteAnchors}
             enabled={anchorsOn}
             registerPageRendered={registerPageRendered}
+            onAnchorClick={onAnchorClick}
           />
         )}
         {api && readerLike && (
