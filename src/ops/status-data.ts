@@ -5,6 +5,7 @@
  *  - unrecognizedStyle은 rebuild 결과라 매 렌더 재계산이 부담 → 가장 최근 rebuild job_run.summary에서
  *    읽는다(§8 "주간 영속 기록은 §10 job_runs" 그대로 — job_runs가 이 값의 영속 저장소).
  */
+import { cache } from "react";
 import { and, count, desc, eq, isNull, or } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { citations, classifyInbox, papers, jobRuns, ingestJobs } from "@/db/schema";
@@ -50,7 +51,9 @@ export type OpsQueueCounts = {
 };
 
 /** 트리아지 3덱 잔량 — layout(nav 뱃지)·status·덱 순환 링크가 재사용(계산 이중화 금지). */
-export async function loadOpsQueueCounts(db: Db): Promise<OpsQueueCounts> {
+// 감사 G-3: layout(nav 뱃지)과 홈 page(상태 한 줄)가 요청당 각 1회씩 총 2회 실행하던 것을
+// React cache()로 요청 단위 dedupe — 계산 SSOT(함수 공유)에 실행 dedupe까지.
+export const loadOpsQueueCounts = cache(async function loadOpsQueueCounts(db: Db): Promise<OpsQueueCounts> {
   const [citPending] = await db.select({ n: count() }).from(citations).where(eq(citations.status, "pending"));
   const [clsPending] = await db.select({ n: count() }).from(classifyInbox).where(eq(classifyInbox.status, "pending"));
   // venue 후보: venueId null 행만 읽어 원문 문자열로 판정(isVenueCandidate 순수 술어 — §9와 동일).
@@ -61,7 +64,7 @@ export async function loadOpsQueueCounts(db: Db): Promise<OpsQueueCounts> {
     classify: Number(clsPending?.n ?? 0),
     venueCandidates,
   };
-}
+});
 
 /** nav 뱃지 총량 — 3덱 합산(순수). */
 export function opsBadgeTotal(c: OpsQueueCounts): number {

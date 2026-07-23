@@ -1,6 +1,6 @@
 /** 변경 소식(§9 소비자, 07-18) — 방출 규칙·임계의 단일 원천. 방출은 best-effort 로그:
  * 실패해도 본 작업(수확)은 계속돼야 하므로 emit은 절대 throw하지 않는다. */
-import { and, desc, gte, eq, sql } from "drizzle-orm";
+import { and, count, desc, gte, eq, sql } from "drizzle-orm";
 import { paperEvents, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 
@@ -47,6 +47,13 @@ export async function citationSurgeHighWater(db: Db, paperId: string): Promise<n
 }
 
 export type RecentEvent = { id: string; paperId: string; paperTitle: string; kind: PaperEventKind; title: string; createdAt: Date };
+
+/** 최근 이벤트 건수(감사 G-3: 홈 카운트가 loadRecentEvents의 limit=8에 캡되던 SSOT 결함 수리 — SQL count, limit 없음). */
+export async function countRecentEvents(db: Db, days = 14): Promise<number> {
+  const since = new Date(Date.now() - days * 86_400_000);
+  const [row] = await db.select({ n: count() }).from(paperEvents).where(gte(paperEvents.createdAt, since));
+  return Number(row?.n ?? 0);
+}
 
 /** 홈 소식 카드용 최근 이벤트(기본 14일·8건). */
 export async function loadRecentEvents(db: Db, days = 14, limit = 8): Promise<RecentEvent[]> {
