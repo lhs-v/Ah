@@ -47,9 +47,9 @@ export default function NoteAnchorChips({ anchors }: { anchors: NoteAnchor[] }) 
             onClick={hasPage ? () => bridge?.jumpTo?.(a.page!, a.yRatio ?? 0) : undefined}
             style={{
               font: "inherit", fontSize: 11, padding: "2px 9px", borderRadius: 999,
-              border: `1px solid ${isNear ? "var(--accent-gold)" : "var(--border)"}`,
+              border: `1px solid ${isNear ? "var(--warn-soft)" : "var(--border)"}`,
               background: "transparent",
-              color: hasPage ? (isNear ? "var(--accent-gold)" : "var(--link)") : "var(--muted)",
+              color: hasPage ? (isNear ? "var(--warn-soft)" : "var(--link)") : "var(--muted)",
               cursor: hasPage ? "pointer" : "default",
               maxWidth: 340, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
               textAlign: "left",

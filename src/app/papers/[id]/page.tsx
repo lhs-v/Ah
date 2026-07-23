@@ -300,12 +300,23 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                     </p>
                   )}
                   <div>
+                  {/* S2 초록: 노트가 있으면 정리 노트가 개요의 본체이므로 접이식으로 내린다(사용자 07-23 —
+                      "S2 개요는 따로 빼거나 옮겨도"). 노트가 없으면 초록이 유일 개요라 펼쳐서 노출. */}
                   {paper.abstract ? (
-                    <p style={{ fontSize: 15, lineHeight: 1.6, color: "var(--text)", margin: 0, maxWidth: 760 }}>
-                      {paper.abstract}
-                    </p>
+                    note ? (
+                      <details style={{ marginBottom: 4 }}>
+                        <summary style={{ fontSize: 12, color: "var(--muted)", cursor: "pointer" }}>S2 초록(원문 요약)</summary>
+                        <p style={{ fontSize: 14, lineHeight: 1.6, color: "var(--muted)", margin: "6px 0 0", maxWidth: 760 }}>
+                          {paper.abstract}
+                        </p>
+                      </details>
+                    ) : (
+                      <p style={{ fontSize: 15, lineHeight: 1.6, color: "var(--text)", margin: 0, maxWidth: 760 }}>
+                        {paper.abstract}
+                      </p>
+                    )
                   ) : (
-                    <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>초록이 아직 없습니다.</p>
+                    !note && <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>초록이 아직 없습니다.</p>
                   )}
                   <OverviewResources
                     officialRepos={hub.officialRepos}
