@@ -3,16 +3,21 @@
 import { NOTE_SECTIONS, type NoteSignals } from "./types";
 import type { FactPackage, SystemPackage } from "./context-package";
 
-// h1-2(사용자 검수): md 구조화 지시 추가 — 줄글보다 표·목록·mermaid 다이어그램으로 읽기 쉽게(§2).
-export const PROMPT_VERSION = "h1-2";
+// h1-3(사용자 검수): mermaid 제거 — 순수 markdown(표·화살표·목록)으로 흐름을 표현해 앱·Confluence
+//   어디서든 별도 렌더러 없이 읽히게(§2). mermaid는 렌더러 의존이라 붙여넣는 곳에서 코드로 보임.
+export const PROMPT_VERSION = "h1-3";
 
 const TERM_RULE =
   "연구 용어(모델명·기법·지표 — 예: transformer, attention, ablation, BLEU)는 영어 원형을 보존하고 번역하지 마라. 설명 문장은 한국어로 쓴다.";
 const NO_FABRICATION =
   "각 섹션의 anchors에는 본문에서 그대로 옮긴 원문 인용(영어)을 담아라. 본문에 없으면 만들지 말고 해당 섹션 status를 \"insufficient\" 또는 \"na\"로 표기하라 — 본문에 없으면 없다고 하는 것이 정답이다.";
-// md 구조화(h1-2) — 각 섹션 md는 GitHub-flavored markdown. 읽기 쉬운 구조를 적극 사용하되 줄글 설명도 함께.
+// md 구조화(h1-3) — 순수 markdown만. mermaid·다이어그램 코드 금지(붙여넣는 곳에서 렌더러가 없으면 코드로 보임).
+// 흐름/아키텍처는 화살표 표기·번호 목록·표로 표현 → 앱과 Confluence 모두 네이티브 렌더.
 const MD_STRUCTURE =
-  "각 섹션의 md는 읽기 좋게 구조화하라: 나열은 불릿/번호 목록, 비교·수치·ablation은 markdown 표(| |), 프로세스 흐름·아키텍처는 ```mermaid``` 다이어그램(flowchart TD 또는 graph LR), 수식은 $...$/$$...$$, 코드/의사코드는 ```로 감싼다. 단 모든 것을 도표로 만들지 말고, 이해를 돕는 곳에만 쓰고 맥락은 산문으로 설명한다. framework·flow·components 섹션은 특히 다이어그램이 유용하다.";
+  "각 섹션의 md는 순수 markdown으로만 구조화하라(다이어그램 코드블록·mermaid 금지 — 붙여넣는 곳에서 코드로 노출된다): " +
+  "프로세스·아키텍처 흐름은 화살표 표기(`입력 → 단계A → 단계B → 출력`)나 번호 목록으로, " +
+  "구성요소·비교·수치·ablation은 markdown 표(| 열 | 열 |)로, 나열은 불릿 목록으로, 수식은 $...$/$$...$$, 코드/의사코드는 ```로 감싼다. " +
+  "단 모든 것을 표·목록으로 만들지 말고 이해를 돕는 곳에만 쓰며 맥락은 산문으로 설명한다. framework·flow·components 섹션은 특히 화살표 흐름과 표가 유용하다.";
 
 export function buildPassAPrompt(input: { title: string; context: string; fact: FactPackage }): string {
   const sectionList = NOTE_SECTIONS.map((s) => `- ${s.key}: ${s.label}`).join("\n");
