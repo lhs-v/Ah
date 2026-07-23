@@ -8,7 +8,7 @@
 //    형광펜과 시각적으로 구별돼야 한다(밑줄 + 다른 hue). 충돌 방지는 anchor-color.test.ts가 assert.
 //  · 앵커는 밑줄류(link-layer 코퍼스 마킹 동형) — 여기서 주는 건 "선 색"이지 배경색이 아니다.
 
-import type { NoteSectionKey } from "./types";
+import { NOTE_SECTIONS, type NoteSectionKey, type NoteSections, type AnchorMatch } from "./types";
 
 // 섹션→앵커 밑줄색. 11섹션에 걸쳐 hue를 고르게 분산(categorical 식별성) + 다크 배경(#0b0e1a·흰 PDF
 // 페이지 위 오버레이 둘 다에서 판독되도록 중간 채도·중간 명도). 사용자 하이라이트 4색과 hue가 다르게
@@ -31,4 +31,38 @@ export const ANCHOR_SECTION_COLOR: Record<NoteSectionKey, string> = {
 /** 섹션 key → 앵커 밑줄색(hex). 미지 key는 중립 회청(--hold 계열)으로 폴백(런타임 방어 — 정상 경로는 전수 매핑). */
 export function anchorSectionColor(key: NoteSectionKey | string): string {
   return ANCHOR_SECTION_COLOR[key as NoteSectionKey] ?? "#8a94b8";
+}
+
+// PDF 오버레이가 그릴 앵커 1건 — 섹션 소속·색·매칭등급을 함께 실어 리더로 넘긴다(오버레이 레이어 입력).
+// page(null)·match "none"은 원문 무위치라 오버레이 대상이 아니다 → flattenNoteAnchors가 걸러낸다.
+export type ReaderAnchor = {
+  quote: string;
+  page: number; // 1-based(none·null 제외 후라 항상 존재)
+  yRatio: number; // 검증기 근사(리더 textmap 재탐색이 정밀 위치 — 이건 폴백/정렬용)
+  match: Exclude<AnchorMatch, "none">; // "exact" | "near"
+  sectionKey: NoteSectionKey;
+  color: string; // anchorSectionColor(sectionKey) — 프리컴퓨트해 리더가 색 로직을 몰라도 되게
+};
+
+/** NoteSections → PDF에 그릴 수 있는 앵커 목록(평탄화). match "none"·page null은 위치가 없어 제외.
+ *  각 앵커에 섹션 key·색을 부착한다(칩과 밑줄이 같은 색을 쓰는 단일 원천). 섹션 순서는 NOTE_SECTIONS. */
+export function flattenNoteAnchors(sections: NoteSections): ReaderAnchor[] {
+  const out: ReaderAnchor[] = [];
+  for (const { key } of NOTE_SECTIONS) {
+    const sec = sections[key];
+    if (!sec) continue;
+    for (const a of sec.anchors) {
+      const match = a.match ?? (a.verified ? "exact" : "none");
+      if (match === "none" || a.page == null) continue; // 원문 무위치 — 그릴 수 없음
+      out.push({
+        quote: a.quote,
+        page: a.page,
+        yRatio: a.yRatio ?? 0,
+        match,
+        sectionKey: key,
+        color: anchorSectionColor(key),
+      });
+    }
+  }
+  return out;
 }

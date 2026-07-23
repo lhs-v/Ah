@@ -23,6 +23,8 @@ import SlimNavTabs, { COMPACT_TAB_HREFS } from "@/app/slim-nav";
 import type { ReferenceRow } from "@/citations/references-view";
 import Reader, { type ReaderApi, type PageRenderInfo } from "./reader";
 import { LinkLayer } from "./link-layer";
+import { AnchorLayer } from "./anchor-layer";
+import type { ReaderAnchor } from "@/notes/anchor-color";
 import AnnotationLayer, {
   type ReaderLike,
   type HighlightRow,
@@ -41,18 +43,24 @@ import { saveProgress } from "@/viewer/reading-store";
 // 즉 순서는 "캔버스 invert → 그 위에 multiply". 다크에서 형광펜 가독성은 E2E 육안 확인 대상.
 const DARK_FILTER = "invert(0.92) hue-rotate(180deg)";
 const DARK_KEY = "reader:pdf-dark";
+const ANCHOR_OVERLAY_KEY = "reader:anchor-overlay"; // H-1d 앵커 오버레이 상시 표시 토글(기본 on).
 const SAVE_DEBOUNCE_MS = 1000; // 이어읽기 저장 디바운스(§3.6 Task 6).
 
 // ── 점프 브리지 ──────────────────────────────────────────────────────────────
 // 하이라이트 탭(paper-tabs 내부)과 리더 셸은 page.tsx에서 형제 트리다. "펼침 + 스크롤"은 셸이
 // 소유하므로, 공용 조상 프로바이더가 셸이 채우는 가변 핸들을 탭에 노출한다(ref 유사 · 리렌더 무관).
-type JumpBridge = { jumpTo: ((page: number, yRatio: number) => void) | null };
+// H-1d(요구 2): highlightAnchor — 노트 앵커 칩 클릭 시 점프(jumpTo)에 더해 그 앵커 위치를 잠깐 강조.
+//   (page, quote)를 흘리면 anchor-layer가 해당 밑줄 span에 700ms 펄스를 준다. 셸이 채우고 칩이 호출.
+type JumpBridge = {
+  jumpTo: ((page: number, yRatio: number) => void) | null;
+  highlightAnchor: ((page: number, quote: string) => void) | null;
+};
 export const ReaderBridgeContext = createContext<JumpBridge | null>(null);
 
 /** page.tsx가 접이식 원문 + 정보 탭 영역을 감싸는 프로바이더. 셸이 jumpTo를 채우고 탭이 소비. */
 export function ReaderBridgeProvider({ children }: { children: ReactNode }) {
-  // 안정 참조 1개 — 셸이 .jumpTo를 세팅, 탭이 호출. 값 변경이 리렌더를 유발하지 않도록 ref 유사.
-  const bridge = useRef<JumpBridge>({ jumpTo: null });
+  // 안정 참조 1개 — 셸이 .jumpTo·.highlightAnchor를 세팅, 탭·칩이 호출. 값 변경이 리렌더를 유발하지 않도록 ref 유사.
+  const bridge = useRef<JumpBridge>({ jumpTo: null, highlightAnchor: null });
   return <ReaderBridgeContext.Provider value={bridge.current}>{children}</ReaderBridgeContext.Provider>;
 }
 
@@ -86,6 +94,7 @@ const SLIM_BAR_H = 40;
 
 export default function ReaderSplit({
   tabs,
+  noteAnchors,
   ...shellProps
 }: {
   tabs: ReactNode;
@@ -93,6 +102,9 @@ export default function ReaderSplit({
   paperTitle: string | null;
   initialHighlights: HighlightRow[];
   initialAnswers: AnswerRow[];
+  // H-1d: 노트 앵커 PDF 오버레이 목록(page.tsx가 note.sections를 flattenNoteAnchors로 평탄화해 주입).
+  //   노트 없으면 빈 배열 — 레이어는 아무것도 그리지 않는다.
+  noteAnchors?: ReaderAnchor[];
   // (구 worldSentences("세상의 밑줄" PDF 오버레이)는 07-17 제거 — 국소화 실측 5.9%로 무의미.
   //  피인용 문맥은 정보 탭의 "피인용" 탭이 전량 표시한다.)
 }) {
@@ -235,6 +247,7 @@ export default function ReaderSplit({
         >
           <ReaderShell
             {...shellProps}
+            noteAnchors={noteAnchors ?? []}
             collapsed={collapsed}
             setCollapsed={setCollapsedPersist}
             onHighlightsChange={setLiveHighlights}
@@ -267,6 +280,7 @@ function ReaderShell({
   paperTitle,
   initialHighlights,
   initialAnswers,
+  noteAnchors,
   collapsed,
   setCollapsed,
   onHighlightsChange,
@@ -276,6 +290,8 @@ function ReaderShell({
   paperTitle: string | null;
   initialHighlights: HighlightRow[];
   initialAnswers: AnswerRow[];
+  // H-1d: 노트 앵커 PDF 오버레이 목록.
+  noteAnchors: ReaderAnchor[];
   // 접힘은 상위 ReaderSplit이 소유(분할 컬럼 폭을 함께 제어해야 하므로). 셸은 controlled 소비자.
   collapsed: boolean;
   setCollapsed: (next: boolean) => void;
@@ -286,6 +302,30 @@ function ReaderShell({
   const [api, setApi] = useState<ReaderApi | null>(null);
   const [references, setReferences] = useState<ReferenceRow[]>([]);
   const bridge = useContext(ReaderBridgeContext);
+  // H-1d 앵커 오버레이 상시 표시 on/off(기본 on). 원문 판독 방해를 우려한 사용자 토글(localStorage 지속).
+  const [anchorsOn, setAnchorsOn] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    return window.localStorage.getItem(ANCHOR_OVERLAY_KEY) !== "0"; // 기본 on(미설정=on)
+  });
+  const toggleAnchors = useCallback(() => {
+    setAnchorsOn((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(ANCHOR_OVERLAY_KEY, next ? "1" : "0");
+      } catch {
+        // 프라이빗 모드 — 세션 내 유지
+      }
+      return next;
+    });
+  }, []);
+  // 앵커 펄스 배선(요구 2): anchor-layer가 펄스 실행 함수를 이 슬롯에 등록 → 브리지 highlightAnchor가 호출.
+  const anchorPulseRef = useRef<(page: number, quote: string) => void>(() => {});
+  const registerAnchorPulse = useCallback((fn: (page: number, quote: string) => void) => {
+    anchorPulseRef.current = fn;
+    return () => {
+      anchorPulseRef.current = () => {};
+    };
+  }, []);
 
   // ── 진행바·이어읽기·스크롤스파이 상태(§3.6 Task 6) ────────────────────────
   const [progress, setProgress] = useState(0); // 스크롤 비율 0~1(상단 3px 진행바)
@@ -376,6 +416,7 @@ function ReaderShell({
   }, [api, paperTitle]);
 
   // 점프 브리지 등록: 하이라이트 탭 클릭 → 펼침 + 해당 페이지/y로 스크롤. api 준비 후에만 유효.
+  // H-1d(요구 2): highlightAnchor도 함께 등록 — 칩 클릭 시 점프 후 그 앵커 밑줄에 펄스(anchor-layer가 실행).
   useEffect(() => {
     if (!bridge) return;
     bridge.jumpTo = (page: number, yRatio: number) => {
@@ -385,8 +426,23 @@ function ReaderShell({
         requestAnimationFrame(() => api?.scrollToPage(page, yRatio));
       });
     };
+    bridge.highlightAnchor = (page: number, quote: string) => {
+      setCollapsed(false);
+      // 스크롤·해당 페이지 렌더가 끝난 뒤 펄스를 줘야 span이 존재한다. jumpTo 뒤라 이미 스크롤 중 →
+      // 두 프레임 + 짧은 지연으로 렌더(지연 렌더 스로틀) 완료를 기다린 뒤 펄스. 미존재면 anchorPulse가 무시.
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          anchorPulseRef.current(page, quote);
+          // 지연 렌더로 span이 아직 없을 수 있어 한 번 더(관례: double-rAF + 300ms 백업).
+          window.setTimeout(() => anchorPulseRef.current(page, quote), 320);
+        });
+      });
+    };
     return () => {
-      if (bridge) bridge.jumpTo = null;
+      if (bridge) {
+        bridge.jumpTo = null;
+        bridge.highlightAnchor = null;
+      }
     };
   }, [bridge, api, setCollapsed]);
 
@@ -495,7 +551,7 @@ function ReaderShell({
           }}
         />
 
-        {/* 편의 툴바(우상단): PDF 다크 필터. (구 "세상의 밑줄" 토글은 07-17 제거 — 피인용 탭 대체.) */}
+        {/* 편의 툴바(우상단): PDF 다크 필터 · 노트 앵커 오버레이 토글(H-1d). */}
         <div
           style={{
             position: "absolute",
@@ -506,6 +562,15 @@ function ReaderShell({
             gap: 6,
           }}
         >
+          {/* 앵커 오버레이 토글은 그릴 앵커가 있을 때만 노출(노트 없으면 무의미한 버튼 감춤). 기본 on. */}
+          {noteAnchors.length > 0 && (
+            <ToolButton
+              title="노트 근거 앵커를 원문에 밑줄로 표시 (섹션색)"
+              active={anchorsOn}
+              onClick={toggleAnchors}
+              label="✍ 앵커"
+            />
+          )}
           <ToolButton title="PDF 다크 필터 (D)" active={dark} onClick={toggleDark} label="🌙 다크" />
         </div>
 
@@ -517,6 +582,17 @@ function ReaderShell({
         />
         {api && (
           <LinkLayer api={api} references={references} registerPageRendered={registerPageRendered} />
+        )}
+        {/* H-1d 노트 앵커 오버레이 — 노트 앵커가 있을 때만 장착. link-layer와 오버레이 슬롯을 공유하되
+            고유 클래스(.ah-anchor-layer)·z-index 2·pointerEvents:none로 링크(z4)·형광펜과 불충돌. */}
+        {api && noteAnchors.length > 0 && (
+          <AnchorLayer
+            api={api}
+            anchors={noteAnchors}
+            enabled={anchorsOn}
+            registerPageRendered={registerPageRendered}
+            registerPulse={registerAnchorPulse}
+          />
         )}
         {api && readerLike && (
           <AnnotationLayer

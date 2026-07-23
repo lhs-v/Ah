@@ -1,0 +1,265 @@
+"use client";
+
+// 노트 앵커 PDF 오버레이(H-1d) — 정리 노트의 "근거 앵커"(원문 인용)를 리더 원문에 상시 밑줄로 표시한다.
+// link-layer의 코퍼스 인용 마킹(§구현1)과 동형 패턴: getTextMap에서 quote 문자열을 재탐색 → rect들 →
+// 오버레이 슬롯에 밑줄 span, registerPageRendered로 재렌더 시 재도색. 검증기가 저장한 page/yRatio는
+// 문자-오프셋 근사라 신뢰하지 않고(스펙), 리더 textmap에서 quote를 직접 재탐색해 정밀 rect를 얻는다.
+//
+// ── 사용자 하이라이트와의 구별(스펙 요구 1) ──────────────────────────────────
+// annotation-layer의 형광펜은 mix-blend multiply 배경색이다. 앵커는 그 블렌드·배경색을 절대 쓰지 않고
+// 점선/파선 밑줄 + 섹션색으로만 표현한다(밑줄류 = link-layer 코퍼스 마킹과 동형, 형광펜 아님):
+//   · exact → 실선에 가까운 점선 밑줄(2px, 섹션색)
+//   · near  → 더 옅은 파선 밑줄(표현 변형이라 원문과 다를 수 있음 — 시각적으로 "근사"임을 알림)
+//
+// ── 섹션색(스펙 요구 3) ──────────────────────────────────────────────────────
+// 같은 정리 섹션의 앵커끼리 같은 색(anchor-color.ts 결정론 매핑). ReaderAnchor.color가 프리컴퓨트값.
+//
+// ── 오버레이 슬롯 공유(link-layer·annotation-layer와 충돌 주의) ────────────────
+// 세 레이어가 같은 .reader-overlay 슬롯을 공유한다. 각자 고유 클래스로 자기 노드만 관리한다:
+//   annotation-layer: .ah-hl (형광펜 div, z-index 기본, pointerEvents:none)
+//   link-layer:       .ah-link-layer (z-index 4, 개별 <a> pointerEvents:auto — 클릭 가로챔)
+//   anchor-layer:     .ah-anchor-layer (z-index 2, pointerEvents:none — 순수 표시, 클릭·선택 불간섭)
+// 앵커는 링크(z4)보다 아래(z2)라 링크 클릭을 방해하지 않고, 형광펜과 z가 겹쳐도 pointerEvents:none이라
+// 상호작용 충돌이 없다(형광펜 클릭 히트테스트는 페이지 좌표 기반이라 이 레이어와 무관).
+
+import { useEffect, useRef } from "react";
+import type { TextMap, Rect } from "@/viewer/textmap";
+import type { ReaderApi, PageRenderInfo } from "./reader";
+import type { ReaderAnchor } from "@/notes/anchor-color";
+
+// ── 순수: quote → textmap 오프셋 재탐색 ──────────────────────────────────────
+// textmap.flat은 개행만 공백으로 바꾸고 연속 공백은 보존한다(오프셋 보존이 rectsForRange의 전제).
+// 그래서 quote의 공백 런을 \s+로 유연화한 정규식으로 flat(소문자)에서 찾는다(exact 경로). 정규식
+// 메타문자는 이스케이프. near 경로(표현 변형)는 exact 실패가 정상이라, 실패 시 null → 밑줄 미표시.
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** quote를 textmap.flat(소문자)에서 찾아 [start,end) 오프셋 반환. 공백 런은 \s+로 유연화. 못 찾으면 null. */
+export function findQuoteOffsets(lowerFlat: string, quote: string): { start: number; end: number } | null {
+  const q = quote.trim();
+  if (q.length < 3) return null;
+  // 공백으로 토큰화 후 \s+로 연결 — 원문 줄바꿈·이중 공백에 관용.
+  const pattern = q
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(escapeRegExp)
+    .join("\\s+");
+  if (!pattern) return null;
+  let re: RegExp;
+  try {
+    re = new RegExp(pattern);
+  } catch {
+    return null;
+  }
+  const m = re.exec(lowerFlat);
+  if (!m) return null;
+  return { start: m.index, end: m.index + m[0].length };
+}
+
+/** near 앵커(표현 변형)용: exact 정규식이 실패했을 때 quote 앞부분(선행 N토큰) 재시도로 시작 위치만 근사.
+ *  표현이 조금 바뀌어도 도입부는 같은 경우가 많다 — 앞 6토큰으로 시작점을 잡고 quote 길이만큼 덮는다.
+ *  그래도 못 찾으면 null. rect는 근사라 near는 파선으로 "정밀하지 않음"을 표기한다. */
+export function findNearOffsets(lowerFlat: string, quote: string): { start: number; end: number } | null {
+  const toks = quote.toLowerCase().split(/\s+/).filter(Boolean);
+  if (toks.length < 3) return null;
+  // 앞 4토큰만(도입부는 표현 변형에도 안정적인 편 — 6토큰은 5~6번째 단어가 바뀌면 놓친다).
+  const head = toks.slice(0, Math.min(4, toks.length)).map(escapeRegExp).join("\\s+");
+  let re: RegExp;
+  try {
+    re = new RegExp(head);
+  } catch {
+    return null;
+  }
+  const m = re.exec(lowerFlat);
+  if (!m) return null;
+  // quote의 대략 문자 길이만큼 덮되 flat 경계 클램프(정밀 rect는 아님 — near는 파선 근사).
+  const approxLen = quote.replace(/\s+/g, " ").trim().length;
+  return { start: m.index, end: Math.min(lowerFlat.length, m.index + Math.max(m[0].length, approxLen)) };
+}
+
+// ── 한 페이지 앵커 밑줄 도색 ──────────────────────────────────────────────────
+// exact는 정규식 재탐색, near는 실패 시 근사 재탐색. 찾은 [start,end)의 rectsForRange(scale=1 CSS px)를
+// W/H(scale=1 뷰포트)로 %화해 밑줄 span 배치. 형광펜과 달리 배경 없음 — border-bottom만.
+
+const ANCHOR_LAYER_CLASS = "ah-anchor-layer";
+const ANCHOR_NODE_CLASS = "ah-anchor-mark";
+
+/** rect(scale=1 CSS px)를 오버레이 % 밑줄 span으로. 밑줄이므로 얇은 높이 + 하단 보더. data-* 로 펄스 대상 식별. */
+function makeMarkSpan(rect: Rect, W: number, H: number, color: string, near: boolean, anchorKey: string): HTMLElement {
+  const span = document.createElement("span");
+  span.className = ANCHOR_NODE_CLASS;
+  span.dataset.anchorKey = anchorKey;
+  span.style.position = "absolute";
+  span.style.left = `${(rect.x / W) * 100}%`;
+  // 밑줄: 텍스트 rect 하단에 얇게(전체 높이를 덮지 않음 — 글자 가림 방지). top은 rect 하단 근처.
+  span.style.top = `${((rect.y + rect.h) / H) * 100}%`;
+  span.style.width = `${(rect.w / W) * 100}%`;
+  span.style.height = "0px";
+  span.style.pointerEvents = "none"; // 순수 표시 — 선택·클릭 불간섭(스펙: 형광펜/링크와 충돌 방지)
+  // exact = 점선(2px)·near = 파선(더 옅게, 표현 변형 신호). 배경/multiply 절대 금지(형광펜과 구별).
+  span.style.borderBottom = near ? `1.5px dashed ${color}` : `2px dotted ${color}`;
+  span.style.opacity = near ? "0.7" : "0.95";
+  span.style.boxSizing = "border-box";
+  span.style.transition = "filter 120ms, transform 120ms";
+  return span;
+}
+
+export function AnchorLayer({
+  api,
+  anchors,
+  enabled,
+  registerPageRendered,
+  registerPulse,
+}: {
+  api: ReaderApi;
+  anchors: ReaderAnchor[];
+  enabled: boolean;
+  registerPageRendered: (cb: (pageNum: number, info: PageRenderInfo) => void) => () => void;
+  // 칩 클릭 강조(요구 2): 브리지의 highlightAnchor가 (page, quote)를 흘리면 그 앵커 span에 700ms 펄스.
+  // 셸이 이 등록 함수로 "펄스 요청"을 이 레이어에 배선한다(레이어가 span DOM 소유자이므로).
+  registerPulse: (fn: (page: number, quote: string) => void) => () => void;
+}) {
+  // 페이지별 앵커 그룹(page → 그 페이지 앵커들). anchors 변경 시 재계산.
+  const apiRef = useRef(api);
+  apiRef.current = api;
+  const anchorsRef = useRef(anchors);
+  anchorsRef.current = anchors;
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
+
+  // 한 페이지의 앵커 밑줄을 그린다(재렌더 시 재호출 — 기존 자기 레이어는 지우고 다시). enabled=false면 비운다.
+  async function buildForPage(overlayEl: HTMLElement, pageNum: number) {
+    // 자기 레이어만 제거(다른 레이어 노드 불간섭 — 고유 클래스).
+    overlayEl.querySelectorAll(`.${ANCHOR_LAYER_CLASS}`).forEach((n) => n.remove());
+    if (!enabledRef.current) return;
+    const pageAnchors = anchorsRef.current.filter((a) => a.page === pageNum);
+    if (pageAnchors.length === 0) return;
+
+    let tm: TextMap;
+    let size: { width: number; height: number };
+    try {
+      tm = await apiRef.current.getTextMap(pageNum);
+      size = await apiRef.current.pageSizeAt1(pageNum);
+    } catch {
+      return;
+    }
+    // await 사이 페이지가 해제·교체됐으면 중단(link-layer 경합 가드 동형).
+    if (apiRef.current.getOverlay(pageNum) !== overlayEl) return;
+    const W = size.width || 1;
+    const H = size.height || 1;
+
+    const layer = document.createElement("div");
+    layer.className = ANCHOR_LAYER_CLASS;
+    layer.style.position = "absolute";
+    layer.style.inset = "0";
+    layer.style.zIndex = "2"; // 형광펜 위·링크(z4) 아래. pointerEvents:none이라 상호작용 충돌 없음.
+    layer.style.pointerEvents = "none";
+
+    pageAnchors.forEach((a, i) => {
+      let offs = findQuoteOffsets(tm.lower, a.quote);
+      const isNear = a.match === "near";
+      if (!offs && isNear) offs = findNearOffsets(tm.lower, a.quote);
+      if (!offs) return; // 재탐색 실패 — 이 페이지에선 그리지 않음(칩은 여전히 클릭 점프 가능)
+      const rects = tm.rectsForRange(offs.start, offs.end);
+      // 앵커 식별 키(펄스 대상 매칭): page + quote 정규화. 같은 quote가 여러 rect(여러 줄)면 모두 같은 키.
+      const anchorKey = `${pageNum}::${normalizeKey(a.quote)}`;
+      for (const r of rects) {
+        layer.appendChild(makeMarkSpan(r, W, H, a.color, isNear, anchorKey));
+      }
+      void i;
+    });
+    // 최종 부착 전 재확인(경합).
+    if (apiRef.current.getOverlay(pageNum) !== overlayEl) return;
+    overlayEl.appendChild(layer);
+  }
+
+  // 전체 재도색(anchors·enabled 변경 시 — 현재 붙은 오버레이만).
+  function repaintAll() {
+    for (let n = 1; n <= apiRef.current.numPages; n++) {
+      const overlay = apiRef.current.getOverlay(n);
+      if (overlay) void buildForPage(overlay, n);
+    }
+  }
+
+  // 렌더 스트림 구독 + 초기 스윕(link-layer 동형).
+  useEffect(() => {
+    repaintAll();
+    const unsub = registerPageRendered((pageNum, info) => {
+      void buildForPage(info.overlayEl, pageNum);
+    });
+    return unsub;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, registerPageRendered]);
+
+  // anchors·enabled 변경 시 전체 재도색(캐시 없음 — 목록이 작고 재탐색이 저렴).
+  useEffect(() => {
+    repaintAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anchors, enabled]);
+
+  // ── 칩 클릭 강조(요구 2): 펄스 ────────────────────────────────────────────
+  // 브리지가 (page, quote)를 흘리면, 그 앵커의 span들(data-anchor-key 일치)에 700ms 펄스 클래스를
+  // 붙였다 뗀다. reduced-motion이면 펄스 대신 잠깐 굵게(정적 강조)로 폴백(관례 가드).
+  useEffect(() => {
+    const unsub = registerPulse((page, quote) => {
+      const overlay = apiRef.current.getOverlay(page);
+      if (!overlay) return;
+      const key = `${page}::${normalizeKey(quote)}`;
+      const nodes = overlay.querySelectorAll<HTMLElement>(`.${ANCHOR_NODE_CLASS}[data-anchor-key="${cssEscape(key)}"]`);
+      if (nodes.length === 0) return;
+      const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      nodes.forEach((n) => {
+        if (reduce) {
+          // 정적 강조: 잠깐 굵은 밑줄로(모션 없음).
+          const prev = n.style.borderBottomWidth;
+          n.style.borderBottomWidth = "4px";
+          window.setTimeout(() => {
+            n.style.borderBottomWidth = prev;
+          }, 700);
+        } else {
+          n.classList.remove(ANCHOR_PULSE_CLASS);
+          // reflow로 애니메이션 재시작(연타 대응).
+          void n.offsetWidth;
+          n.classList.add(ANCHOR_PULSE_CLASS);
+          window.setTimeout(() => n.classList.remove(ANCHOR_PULSE_CLASS), 720);
+        }
+      });
+    });
+    return unsub;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [registerPulse]);
+
+  // 펄스 keyframes를 1회 주입(globals.css 미수정 — 레이어 자족). reduced-motion은 위 JS 가드가 담당.
+  return <style>{PULSE_CSS}</style>;
+}
+
+// 펄스: 밑줄 span을 짧게 부풀리고 빛나게(배경 없이 — 형광펜과 구별 유지). glow는 currentcolor 무관하게
+// drop-shadow로(색은 border 색을 따라감). 700ms 1회.
+const ANCHOR_PULSE_CLASS = "ah-anchor-pulse";
+const PULSE_CSS = `
+.${ANCHOR_NODE_CLASS}.${ANCHOR_PULSE_CLASS} {
+  animation: ah-anchor-pulse 700ms ease-out 1;
+}
+@keyframes ah-anchor-pulse {
+  0%   { filter: drop-shadow(0 0 0 rgba(255,255,255,0)); transform: scaleY(1); }
+  30%  { filter: drop-shadow(0 1px 3px rgba(255,255,255,0.55)); transform: scaleY(2.2); }
+  100% { filter: drop-shadow(0 0 0 rgba(255,255,255,0)); transform: scaleY(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .${ANCHOR_NODE_CLASS}.${ANCHOR_PULSE_CLASS} { animation: none; }
+}
+`;
+
+// 펄스 대상 매칭 키 정규화(공백 정규화 + 소문자 — buildForPage와 펄스가 동일 규칙을 써야 매칭).
+export function normalizeKey(quote: string): string {
+  return quote.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+// CSS.escape 폴백(구형/SSR 방어) — 속성 셀렉터에 쓰는 키의 따옴표·역슬래시만 최소 이스케이프.
+function cssEscape(s: string): string {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(s);
+  return s.replace(/["\\]/g, "\\$&");
+}

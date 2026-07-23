@@ -22,6 +22,7 @@ import { MetricStrip } from "../../ui";
 import PaperTabs from "./paper-tabs";
 import NoteView from "./note-view";
 import type { NoteSections } from "@/notes/types";
+import { flattenNoteAnchors } from "@/notes/anchor-color";
 import ReaderSplit, { ReaderBridgeProvider, HighlightJumpList } from "./reader-shell";
 import { AttachPdf } from "./attach-pdf";
 import type { HighlightRow, AnswerRow } from "./annotation-layer";
@@ -179,6 +180,8 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
           paperTitle={paper.title ?? null}
           initialHighlights={highlightItems}
           initialAnswers={answerItems}
+          // H-1d: 정리 노트 앵커를 PDF 원문에 상시 밑줄로 표시(섹션색). 노트 없으면 빈 배열.
+          noteAnchors={note ? flattenNoteAnchors(note.sections as NoteSections) : []}
           tabs={
             <PaperTabs
               referenceCount={refs.length}

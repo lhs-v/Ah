@@ -1,7 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { NOTE_SECTIONS } from "@/notes/types";
-import { ANCHOR_SECTION_COLOR, anchorSectionColor } from "@/notes/anchor-color";
+import { NOTE_SECTIONS, type NoteSections, type NoteSection } from "@/notes/types";
+import { ANCHOR_SECTION_COLOR, anchorSectionColor, flattenNoteAnchors } from "@/notes/anchor-color";
 import { HIGHLIGHT_COLOR_CSS } from "@/app/papers/[id]/annotation-layer";
+
+// 빈 NoteSections(전 섹션 na) 조립 헬퍼 — 테스트가 관심 섹션만 채운다.
+function emptySections(): NoteSections {
+  const s = {} as NoteSections;
+  for (const { key } of NOTE_SECTIONS) s[key] = { md: "", anchors: [], status: "na" } as NoteSection;
+  return s;
+}
 
 // hex 문자열을 소문자로 정규화(비교 안정).
 const norm = (h: string) => h.trim().toLowerCase();
@@ -34,5 +41,50 @@ describe("notes/anchor-color", () => {
 
   it("결정론적 — 같은 key는 항상 같은 색", () => {
     expect(anchorSectionColor("background")).toBe(anchorSectionColor("background"));
+  });
+});
+
+describe("notes/flattenNoteAnchors", () => {
+  it("exact·near 앵커를 섹션 key·색과 함께 평탄화한다", () => {
+    const s = emptySections();
+    s.background = {
+      md: "x",
+      status: "ok",
+      anchors: [
+        { quote: "scaling laws", page: 3, verified: true, match: "exact", yRatio: 0.4 },
+        { quote: "emergent ability", page: 5, verified: true, match: "near" },
+      ],
+    };
+    const out = flattenNoteAnchors(s);
+    expect(out).toHaveLength(2);
+    expect(out[0]).toMatchObject({ quote: "scaling laws", page: 3, yRatio: 0.4, match: "exact", sectionKey: "background" });
+    expect(out[0].color).toBe(ANCHOR_SECTION_COLOR.background);
+    expect(out[1]).toMatchObject({ match: "near", yRatio: 0 }); // yRatio 없으면 0
+  });
+
+  it("match none·page null 앵커는 제외한다(원문 무위치 — 그릴 수 없음)", () => {
+    const s = emptySections();
+    s.framework = {
+      md: "x",
+      status: "ok",
+      anchors: [
+        { quote: "no match", page: null, verified: false, match: "none" },
+        { quote: "page missing but exact", page: null, verified: true, match: "exact" }, // page null → 제외
+        { quote: "kept", page: 2, verified: true, match: "exact" },
+      ],
+    };
+    const out = flattenNoteAnchors(s);
+    expect(out).toHaveLength(1);
+    expect(out[0].quote).toBe("kept");
+  });
+
+  it("섹션 순서는 NOTE_SECTIONS를 따른다(다른 섹션끼리 다른 색)", () => {
+    const s = emptySections();
+    s.limitations = { md: "x", status: "ok", anchors: [{ quote: "b", page: 9, verified: true, match: "exact" }] };
+    s.background = { md: "x", status: "ok", anchors: [{ quote: "a", page: 1, verified: true, match: "exact" }] };
+    const out = flattenNoteAnchors(s);
+    // background가 NOTE_SECTIONS에서 먼저
+    expect(out.map((a) => a.sectionKey)).toEqual(["background", "limitations"]);
+    expect(out[0].color).not.toBe(out[1].color);
   });
 });
