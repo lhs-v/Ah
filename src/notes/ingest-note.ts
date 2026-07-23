@@ -37,7 +37,10 @@ export async function ingestPassA(
   await db.insert(paperNotes).values(values).onConflictDoUpdate({ target: paperNotes.paperId, set: values });
 }
 
-const KIND_OF = { area: "note_area_suggest", task: "note_task_link", concept: "note_concept_link" } as const;
+/** note_* 인박스 kind 3종 — 단일 원천(SSOT). 적립(여기)·노출 제외(inbox-data·status-data·classify GET)가 공유. */
+export const NOTE_INBOX_KINDS = ["note_area_suggest", "note_task_link", "note_concept_link"] as const;
+
+const KIND_OF = { area: NOTE_INBOX_KINDS[0], task: NOTE_INBOX_KINDS[1], concept: NOTE_INBOX_KINDS[2] } as const;
 
 /** 적립 건수 반환. 재상정 가드: (paperId, kind, slug) 기존 rejected/pending 존재 시 스킵. */
 export async function ingestPassB(db: Db, paperId: string, raw: string): Promise<number> {
@@ -51,7 +54,7 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
   const existing = await db
     .select({ kind: classifyInbox.kind, payload: classifyInbox.payload, status: classifyInbox.status })
     .from(classifyInbox)
-    .where(and(inArray(classifyInbox.kind, Object.values(KIND_OF)), inArray(classifyInbox.status, ["pending", "rejected"])));
+    .where(and(inArray(classifyInbox.kind, [...NOTE_INBOX_KINDS]), inArray(classifyInbox.status, ["pending", "rejected"])));
   const seen = new Set(
     existing
       .filter((e) => (e.payload as { paperId?: string })?.paperId === paperId)

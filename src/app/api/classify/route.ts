@@ -10,9 +10,10 @@
  * 로직은 모두 my-areas.ts에 위임 — 이 라우트는 얇은 HTTP 어댑터만.
  */
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, notInArray } from "drizzle-orm";
 import { db } from "@/db/client";
 import { classifyInbox, taskAreaMap, myAreas, tasks } from "@/db/schema";
+import { NOTE_INBOX_KINDS } from "@/notes/ingest-note";
 import {
   seedMyAreas,
   mapAllTasks,
@@ -29,7 +30,8 @@ export async function GET() {
   const pending = await db
     .select()
     .from(classifyInbox)
-    .where(eq(classifyInbox.status, "pending"))
+    // H-1: note_* 는 적립만(표시·승인 H-2) — totalPending이 보이지 않는 것을 세면 총량을 속인다(W2-2).
+    .where(and(eq(classifyInbox.status, "pending"), notInArray(classifyInbox.kind, [...NOTE_INBOX_KINDS])))
     .orderBy(classifyInbox.createdAt);
 
   const unmappedTasks = pending.filter((r) => r.kind === "unmapped_task");

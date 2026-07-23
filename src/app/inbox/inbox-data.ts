@@ -8,6 +8,7 @@
 import { and, asc, eq, notInArray, or, isNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { classifyInbox, myAreas, tasks, papers } from "@/db/schema";
+import { NOTE_INBOX_KINDS } from "@/notes/ingest-note";
 
 export type InboxAreaChoice = { id: string; slug: string; name: string; hue: string };
 export type InboxTaskOption = { id: string; name: string; slug: string };
@@ -51,7 +52,7 @@ export async function loadInboxData(db: Db): Promise<InboxPayload> {
     .select()
     .from(classifyInbox)
     // H-1: note_* kind는 적립만 — 표시·승인은 H-2에서 (totalPending에도 새지 않게 여기서 제외).
-    .where(and(eq(classifyInbox.status, "pending"), notInArray(classifyInbox.kind, ["note_area_suggest", "note_task_link", "note_concept_link"])))
+    .where(and(eq(classifyInbox.status, "pending"), notInArray(classifyInbox.kind, [...NOTE_INBOX_KINDS])))
     .orderBy(asc(classifyInbox.createdAt));
 
   // 태스크명 맵(후보 태스크명 해소·datalist 공용).
