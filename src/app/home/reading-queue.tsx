@@ -13,7 +13,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { latestReading, loadProgress } from "@/viewer/reading-store";
 import { withFrom } from "@/app/nav-back";
-import { t } from "@/app/terms";
+import { t, tFull } from "@/app/terms";
+import { PaperMetaLine } from "@/app/ui";
 import QueueStateButtons from "@/app/queue-state-buttons";
 import { ArrivalRows } from "./arrival-card";
 import type { PendingEntryItem } from "@/onboarding/readiness";
@@ -84,13 +85,19 @@ export default function ReadingQueue({
         </Link>
       )}
 
-      {/* 새로 도착: pending_entry 체크리스트 행(도착 라운지 흡수 — ArrivalRows 그대로). */}
-      {pendingEntry.length > 0 && (
-        <div>
-          <SectionLabel text={t("queueNew")} />
+      {/* 새로 도착: pending_entry 체크리스트 행(도착 라운지 흡수 — ArrivalRows 그대로).
+          G-3 3라운드(사용자가 도착 라운지의 존재를 확인 못 함): 0건이어도 단을 상시 렌더 —
+          섹션 라벨은 tFull("New(새로 도착)")로 정체를 밝히고, 빈 상태는 muted 한 줄. */}
+      <div>
+        <SectionLabel text={tFull("queueNew")} />
+        {pendingEntry.length > 0 ? (
           <ArrivalRows items={pendingEntry} />
-        </div>
-      )}
+        ) : (
+          <div style={{ fontSize: 12, color: "var(--muted)" }}>
+            새로 도착 없음 — 논문을 수집하면 여기 도착합니다
+          </div>
+        )}
+      </div>
 
       {/* Pinned(주력) / Later(나중에) — queueState 사람 판단 행. */}
       {pinned.length > 0 && (
@@ -144,36 +151,57 @@ function QueueRows({
 }) {
   return (
     <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 2 }}>
-      {items.map((it) => (
-        // 행 레이아웃: 제목(유동) · [진행 %] · (향후 "정리 노트 있음" 뱃지 자리 — §7 이음매,
-        // 액션 왼쪽 flex 0 0 auto 슬롯으로 붙는다. 지금은 미구현) · 큐 액션.
-        // G-3 G: 행 15px + hover에만 옅은 배경(.rq-row) — 박스 없는 리스트의 행 어포던스.
-        <li key={it.id} className="rq-row" style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, padding: "5px 8px", margin: "0 -8px", borderRadius: 6 }}>
-          <Link
-            href={withFrom(`/papers/${it.id}`, "/")}
-            title={it.title}
-            style={{
-              fontSize: 15,
-              fontWeight: state === "pinned" ? 600 : 400,
-              color: "var(--text)",
-              textDecoration: "none",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              flex: 1,
-              minWidth: 0,
-            }}
-          >
-            {it.title}
-          </Link>
-          {percentOf[it.id] != null && (
-            <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }} title="읽기 진행">
-              {percentOf[it.id]}%
-            </span>
-          )}
-          <QueueStateButtons paperId={it.id} state={state} />
-        </li>
-      ))}
+      {items.map((it) => {
+        const pct = percentOf[it.id];
+        const hasMeta = it.first != null || it.year != null || it.venue != null;
+        const hasSecondLine = hasMeta || it.highlights > 0 || pct != null;
+        return (
+          // 행 레이아웃(G-3 3라운드 — 제목만으론 판단 불가 지적): 2줄 —
+          //   1줄: 제목(유동) · (향후 "정리 노트 있음" 뱃지 자리 — §7 이음매, 액션 왼쪽
+          //        flex 0 0 auto 슬롯. 지금은 미구현) · 큐 액션.
+          //   2줄: [1저자 외 N명 · 연도 · 출처](서재 행과 같은 PaperMetaLine) · ✎하이라이트 N · 진행 %.
+          // G-3 G: 행 15px + hover에만 옅은 배경(.rq-row) — 박스 없는 리스트의 행 어포던스.
+          <li key={it.id} className="rq-row" style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0, padding: "5px 8px", margin: "0 -8px", borderRadius: 6 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+              <Link
+                href={withFrom(`/papers/${it.id}`, "/")}
+                title={it.title}
+                style={{
+                  fontSize: 15,
+                  fontWeight: state === "pinned" ? 600 : 400,
+                  color: "var(--text)",
+                  textDecoration: "none",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                  flex: 1,
+                  minWidth: 0,
+                }}
+              >
+                {it.title}
+              </Link>
+              <QueueStateButtons paperId={it.id} state={state} />
+            </div>
+            {hasSecondLine && (
+              <div style={{ display: "flex", alignItems: "baseline", gap: 6, minWidth: 0 }}>
+                <span style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
+                  <PaperMetaLine first={it.first} authorCount={it.authorCount} year={it.year} venue={it.venue} org={null} />
+                </span>
+                {it.highlights > 0 && (
+                  <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }} title={`하이라이트 ${it.highlights}개`}>
+                    ✎{it.highlights}
+                  </span>
+                )}
+                {pct != null && (
+                  <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }} title="읽기 진행">
+                    {pct}%
+                  </span>
+                )}
+              </div>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

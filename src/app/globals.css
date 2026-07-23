@@ -102,3 +102,17 @@ body {
 .textLayer .endOfContent.active {
   top: 0;
 }
+
+/* 장면형 홈 2단(G-3 3라운드) — 데스크톱: 좌 Reading Queue(3fr)·우 추천/회고(2fr), 모바일 세로 스택. */
+.home-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px;
+}
+@media (min-width: 960px) {
+  .home-cols {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 44px;
+    align-items: start;
+  }
+}

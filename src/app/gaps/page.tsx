@@ -2,7 +2,8 @@ import { db } from "@/db/client";
 import { citationGaps } from "@/citations/gaps";
 import { commonPriorWorks, commonFollowUps, type CommonRefRow } from "@/insights/common-refs";
 import { CollectButton } from "@/app/collect-button";
-import { backLabel, backTarget } from "@/app/nav-back";
+import { backLabel, backLinkRedundant, backTarget } from "@/app/nav-back";
+import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import { clampInline } from "@/app/ui";
 
@@ -66,9 +67,12 @@ export default async function GapsPage(props: { searchParams: Promise<{ from?: s
 
   return (
     <main style={{ maxWidth: 800, margin: "0 auto", padding: "1rem" }}>
-      <p style={{ fontSize: 13, marginTop: 0 }}>
-        <a href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</a>
-      </p>
+      {/* G-3 3라운드: nav 탭 맨 경로 복귀는 중복이라 숨김 — /status(정면 거처)발 복귀는 nav 밖이라 생존. */}
+      {!backLinkRedundant(back, NAV_TAB_HREFS) && (
+        <p style={{ fontSize: 13, marginTop: 0 }}>
+          <a href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</a>
+        </p>
+      )}
       {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
       <h1 style={{ marginBottom: 4, marginTop: 0 }}>{tFull("gaps")}</h1>
       <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>

@@ -1,6 +1,7 @@
 // ?from= 반응형 백링크 규약(G-2a W2-1) — 순수 함수 검증.
 import { describe, expect, it } from "vitest";
-import { backLabel, backTarget, isInternalFrom, withFrom } from "@/app/nav-back";
+import { backLabel, backLinkRedundant, backTarget, isInternalFrom, withFrom } from "@/app/nav-back";
+import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 
 describe("isInternalFrom", () => {
   it("허용 목록의 내부 경로만 인정한다", () => {
@@ -59,5 +60,20 @@ describe("backLabel", () => {
     expect(backLabel("/tasks/nlp")).toBe("← Fields");
     expect(backLabel("/papers/p1")).toBe("← Paper");
     expect(backLabel("/reconcile")).toBe("← Citation Review");
+  });
+});
+
+describe("backLinkRedundant (G-3 3라운드 — 운영면 dedup 전면화)", () => {
+  it("nav 탭이 커버하는 맨 경로 복귀는 중복(숨김)", () => {
+    expect(backLinkRedundant("/", NAV_TAB_HREFS)).toBe(true); // 구 inbox "← Home"
+    expect(backLinkRedundant("/library", NAV_TAB_HREFS)).toBe(true); // 구 reconcile·gaps·authors 폴백
+    expect(backLinkRedundant("/graph", NAV_TAB_HREFS)).toBe(true);
+    expect(backLinkRedundant("/tasks", NAV_TAB_HREFS)).toBe(true); // Explore 정면 목적지
+  });
+  it("컨텍스트 실린 복귀·nav 밖 경로는 생존", () => {
+    expect(backLinkRedundant("/library?venue=neurips", NAV_TAB_HREFS)).toBe(false); // 필터 보존
+    expect(backLinkRedundant("/status", NAV_TAB_HREFS)).toBe(false); // venues/confirm·gaps 폴백(nav 밖)
+    expect(backLinkRedundant("/papers/p1", NAV_TAB_HREFS)).toBe(false); // 다른 논문 복귀
+    expect(backLinkRedundant("/concepts", NAV_TAB_HREFS)).toBe(false); // 렌즈 상세(Explore href는 /tasks)
   });
 });

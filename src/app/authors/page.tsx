@@ -2,7 +2,8 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { topAuthors } from "@/graph/top-authors";
 import type { TopAuthorRow } from "@/graph/top-authors";
-import { backLabel, backTarget } from "@/app/nav-back";
+import { backLabel, backLinkRedundant, backTarget } from "@/app/nav-back";
+import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import LensTabs from "@/app/lens-tabs";
 
@@ -55,9 +56,12 @@ export default async function AuthorsPage(props: { searchParams: Promise<{ from?
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
-      <p style={{ fontSize: 13, marginTop: 0 }}>
-        <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
-      </p>
+      {/* G-3 3라운드: nav 탭 맨 경로 복귀는 중복이라 숨김 — 필터 쿼리 실린 복귀(/library?q=…)만 생존. */}
+      {!backLinkRedundant(back, NAV_TAB_HREFS) && (
+        <p style={{ fontSize: 13, marginTop: 0 }}>
+          <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
+        </p>
+      )}
       {/* G-3 E: Explore 렌즈 허브 — /authors의 정면 거처(구 막다른 표 탈출). 백링크는 컨텍스트 운반(규약 2) 유지. */}
       <LensTabs current="authors" />
       {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가) — 구 "저자 Top 10"의 Top 10은 설명문으로 이동. */}

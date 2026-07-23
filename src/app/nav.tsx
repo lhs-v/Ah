@@ -8,17 +8,16 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { NAV_TABS, isNavTabActive } from "./nav-tabs";
+import { NAV_TABS, NAV_BAR_H, isNavTabActive } from "./nav-tabs";
 import { t } from "./terms";
 
 export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
   const pathname = usePathname();
-  // 몰입 화면에서 글로벌 바를 숨긴다(이중 표시 방지) — 단 "상시"(규약 1)는 유지된다:
-  //  ① 리더 /papers/[id] — 슬림 바 안 SlimNavTabs(compact)가 같은 목록을 인라인 제공.
-  //  ② 지도 /graph — 헤더 행 안 SlimNavTabs가 제공(ForceGraph 캔버스가 뷰포트 전체를 채우는
-  //     전체 화면 예외 — 내비가 세로 공간을 먹으면 캔버스가 뷰포트를 넘어 스크롤됨).
+  // 몰입 화면 예외는 리더 하나뿐(G-3 3라운드 — 사용자 "왜 그래프에서 nav 포맷이 바뀌나"):
+  //   리더 /papers/[id]만 글로벌 바를 숨기고 슬림 바 안 SlimNavTabs가 인라인 대체한다.
+  //   사유: 리더는 세로 공간이 본문 판독 면적에 직결되는 유일한 화면(규약 1의 "슬림 변형" 조항).
+  //   지도 /graph는 일반 페이지와 같은 전역 바 — 캔버스 높이는 calc(100vh - NAV_BAR_H)로 확보.
   if (/^\/papers\/[^/]+$/.test(pathname)) return null;
-  if (pathname === "/graph") return null;
 
   return (
     <nav
@@ -29,6 +28,9 @@ export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
         display: "flex",
         alignItems: "center",
         gap: 4,
+        // 높이 고정(NAV_BAR_H) — 지도가 같은 상수로 캔버스 높이를 계산한다(자연 높이 드리프트 방지).
+        height: NAV_BAR_H,
+        boxSizing: "border-box",
         padding: "6px 12px",
         background: "var(--surface)",
         borderBottom: "1px solid var(--border)",
