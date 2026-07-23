@@ -68,12 +68,25 @@ export function getNoteSummary(sections: NoteSections): NoteSummary | null {
   return { md: su.md, anchors };
 }
 
-/** 코드펜스·전후 잡담 허용 — 첫 { 부터 마지막 } 까지를 JSON으로 시도(기존 stripJsonFences 계열 관례). */
+/** JSON 문자열 안의 유효하지 않은 이스케이프를 관용 처리(H-1e 실사고: LLM이 md에 `\에`·`\_`처럼
+ *  JSON 비허용 이스케이프를 넣으면 JSON.parse가 거부). JSON 스펙 허용(`" \ / b f n r t uXXXX`) 외의
+ *  `\X`는 백슬래시를 제거해 X만 남긴다. LaTeX 백슬래시(`\alpha`)류 오출력도 이걸로 구제. */
+export function sanitizeJsonEscapes(s: string): string {
+  return s.replace(/\\(.)/g, (m, c: string) => ("\"\\/bfnrtu".includes(c) ? m : c));
+}
+
+/** 코드펜스·전후 잡담 허용 — 첫 { 부터 마지막 } 까지를 JSON으로 시도(기존 stripJsonFences 계열 관례).
+ *  1차 실패 시 유효하지 않은 이스케이프를 정리하고 재시도(LLM 출력 관용 — 실사고 이력). */
 function extractJson(raw: string): unknown {
   const s = raw.indexOf("{");
   const e = raw.lastIndexOf("}");
   if (s < 0 || e <= s) throw new Error("노트 출력에서 JSON을 찾지 못했다");
-  return JSON.parse(raw.slice(s, e + 1));
+  const slice = raw.slice(s, e + 1);
+  try {
+    return JSON.parse(slice);
+  } catch {
+    return JSON.parse(sanitizeJsonEscapes(slice)); // 재시도도 실패하면 throw(진짜 깨진 JSON)
+  }
 }
 
 const strArr = (v: unknown): string[] =>

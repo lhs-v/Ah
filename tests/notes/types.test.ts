@@ -89,3 +89,20 @@ describe("notes/types", () => {
     expect(out.conceptLinks[0].slug).toBe("scaling-law");
   });
 });
+
+import { sanitizeJsonEscapes } from "@/notes/types";
+describe("LLM JSON 관용 파싱(H-1e 실사고)", () => {
+  it("유효하지 않은 이스케이프(\에·\_)가 든 md도 파싱된다", () => {
+    const raw = '{"sections":{"background":{"md":"Appendix B\에 제공","anchors":[],"status":"ok"}},"signals":{}}';
+    const out = parsePassAOutput(raw);
+    expect(out.sections.background.md).toBe("Appendix B에 제공");
+  });
+  it("sanitizeJsonEscapes: 유효 이스케이프는 보존, 비허용은 백슬래시 제거", () => {
+    expect(sanitizeJsonEscapes('a\nb')).toBe('a\nb'); // \n 보존
+    expect(sanitizeJsonEscapes('a\에b')).toBe('a에b'); // \에 → 에
+    expect(sanitizeJsonEscapes('x\alpha')).toBe('xalpha'); // \a 비허용
+  });
+  it("정상 JSON은 정리 없이 그대로 파싱(회귀 없음)", () => {
+    expect(parsePassAOutput('{"sections":{},"signals":{}}').sections.background.status).toBe("na");
+  });
+});
