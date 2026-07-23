@@ -11,9 +11,12 @@ import { papers } from "@/db/schema";
 import { loadHomeData } from "./home/home-data";
 import { loadRecentEvents } from "@/events/paper-events";
 import { loadOpsQueueCounts, opsBadgeTotal } from "@/ops/status-data";
+import Link from "next/link";
+import { withFrom } from "@/app/nav-back";
 import ReadingQueue from "./home/reading-queue";
 import SkyField from "./home/sky-field";
-import ObservationLog from "./home/observation-log";
+import NextReadBlock from "./home/next-read-block";
+import RevisitQuote from "./home/revisit-quote";
 
 export const dynamic = "force-dynamic";
 
@@ -50,7 +53,7 @@ export default async function Home() {
         style={{
           position: "relative",
           zIndex: 1,
-          maxWidth: 760,
+          maxWidth: 1100, /* G-3 3라운드(사용자 "남는 공간 과다"): 2단 활용 폭 */
           margin: "0 auto",
           padding: "1.6rem 1rem 4rem",
           display: "flex",
@@ -65,22 +68,46 @@ export default async function Home() {
           {opsQueue > 0 ? ` · 대기열 ${opsQueue}` : ""}
         </p>
 
-        {/* ② Reading Queue(특징 키): New(도착 라운지 흡수)+이어읽기+Pinned+Later — 박스 없는 리스트. */}
-        <ReadingQueue
-          pendingEntry={home.pendingEntry}
-          pinned={home.queue.pinned}
-          later={home.queue.later}
-          titles={titleMap}
-          recentFallback={recentFallback}
-        />
+        {/* ②+③ 본문 2단(G-3 3라운드 — 사용자 "일지가 와닿지 않음·공간 과다"): "관측 일지" 명칭 폐지.
+            좌(주, 3fr)=Reading Queue(특징 키) · 우(2fr)=Next Read 추천 블록+회고 인용 블록.
+            모바일 세로 스택(.home-cols 미디어쿼리 — globals.css). */}
+        <div className="home-cols">
+          <ReadingQueue
+            pendingEntry={home.pendingEntry}
+            pinned={home.queue.pinned}
+            later={home.queue.later}
+            titles={titleMap}
+            recentFallback={recentFallback}
+          />
+          <aside style={{ display: "flex", flexDirection: "column", gap: 28, minWidth: 0 }}>
+            <NextReadBlock
+              candidates={home.nextRead.map((n) => ({
+                paperId: n.paperId,
+                title: n.title,
+                internalCitations: n.internalCitations,
+                worldCitations: n.worldCitations,
+              }))}
+            />
+            <RevisitQuote revisit={home.highlights[0] ?? null} />
+          </aside>
+        </div>
 
-        {/* ③ 관측 일지(Log): 다음 읽기·회고·소식·분류 제안 — 없는 행은 렌더하지 않음. */}
-        <ObservationLog
-          nextRead={home.nextRead}
-          revisit={home.highlights[0] ?? null}
-          newsCount={newsCount}
-          classifyCount={home.inbox.classify}
-        />
+        {/* 하단 신호 한 줄 — 변화가 있을 때만(없으면 침묵). 정면 목록은 Status·Inbox(규약 2). */}
+        {(newsCount > 0 || home.inbox.classify > 0) && (
+          <p style={{ margin: 0, fontSize: 12, color: "var(--muted)" }}>
+            {newsCount > 0 && (
+              <Link href={withFrom("/status", "/")} style={{ color: "var(--muted)" }}>
+                최근 2주 변경 소식 {newsCount}건 →
+              </Link>
+            )}
+            {newsCount > 0 && home.inbox.classify > 0 && " · "}
+            {home.inbox.classify > 0 && (
+              <Link href={withFrom("/inbox", "/")} style={{ color: "var(--muted)" }}>
+                분류 제안 {home.inbox.classify}건 →
+              </Link>
+            )}
+          </p>
+        )}
       </main>
     </>
   );

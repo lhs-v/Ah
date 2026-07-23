@@ -29,6 +29,8 @@ export const TERM = {
   // 확정 목록 외 추가분(스펙 "+필요 시 추가"): 백링크 "/papers"용 · 운영 덱 게재처 확정용.
   paper: { en: "Paper", ko: "논문" },
   venueConfirm: { en: "Venue Confirm", ko: "게재처 확정" },
+  // G-3 3라운드: 홈 우측 추천 블록명(구 관측 일지 "다음 읽기" 행의 승격형).
+  nextRead: { en: "Next Read", ko: "다음 읽기" },
 } as const;
 
 export type TermKey = keyof typeof TERM;
