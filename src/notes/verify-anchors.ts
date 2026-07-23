@@ -38,9 +38,10 @@ function bestWindow(page: string, q: string): { dice: number; at: number } {
   return best;
 }
 
-function decide(a: NoteAnchor, page: number | null, at: number, pageLen: number, match: AnchorMatch): NoteAnchor {
+function decide(a: NoteAnchor, page: number | null, at: number, pageLen: number, match: AnchorMatch, score?: number): NoteAnchor {
   const yRatio = match !== "none" && page != null && pageLen > 0 ? at / pageLen : undefined;
-  return { ...a, page: match === "none" ? null : page, verified: match !== "none", match, yRatio };
+  // score(H-1e): near만 유사도 보존(exact=완전일치라 1 자명, none=무매칭이라 무의미).
+  return { ...a, page: match === "none" ? null : page, verified: match !== "none", match, yRatio, score: match === "near" ? score : undefined };
 }
 
 export function verifyAnchors(
@@ -52,8 +53,10 @@ export function verifyAnchors(
   const normFull = fullText != null ? normalizeForMatch(fullText) : null;
   return anchors.map((a) => {
     const q = normalizeForMatch(a.quote);
-    if (q.length < 8) return decide(a, null, 0, 0, "none"); // 너무 짧은 인용은 우연 일치 위험 — 미배치
+    if (q.length === 0) return decide(a, null, 0, 0, "none"); // 빈 인용은 매칭 대상 없음
     // 1단계: exact(완전일치, 공백 정규화) — 페이지 우선(위치·yRatio 확보).
+    //   H-1e: 짧은 인용도 exact(정확 문자열 포함)는 시도한다 — 원문에 그대로 있는 짧은 인용("MLA","4e-4")을
+    //   길이만으로 미배치 오낙인하던 버그 수정. 우연 일치 위험은 퍼지(near)에만 해당하므로 exact는 길이 무관.
     if (normPages) {
       for (let idx = 0; idx < normPages.length; idx++) {
         const at = normPages[idx].indexOf(q);
@@ -61,14 +64,14 @@ export function verifyAnchors(
       }
     }
     if (normFull?.includes(q)) return decide(a, null, 0, 0, "exact");
-    // 2단계: near(표현 변형 — 결정론 n-gram). 짧은 인용은 near 제외(우연 높음).
+    // 2단계: near(표현 변형 — 결정론 n-gram). 짧은 인용은 near 제외(우연 높음 — 이 가드가 near 전용).
     if (q.length >= NEAR_MIN_LEN && normPages) {
       let best = { dice: 0, at: 0, page: 0, len: 0 };
       for (let idx = 0; idx < normPages.length; idx++) {
         const w = bestWindow(normPages[idx], q);
         if (w.dice > best.dice) best = { dice: w.dice, at: w.at, page: idx + 1, len: normPages[idx].length };
       }
-      if (best.dice >= NEAR_THRESHOLD) return decide(a, best.page, best.at, best.len, "near");
+      if (best.dice >= NEAR_THRESHOLD) return decide(a, best.page, best.at, best.len, "near", best.dice);
     }
     // 3단계: none(미배치 — 무매칭, 할루시네이션 후보).
     return decide(a, null, 0, 0, "none");

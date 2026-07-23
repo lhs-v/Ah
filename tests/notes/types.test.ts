@@ -2,9 +2,10 @@ import { describe, it, expect } from "vitest";
 import { NOTE_SECTIONS, parsePassAOutput, parsePassBOutput } from "@/notes/types";
 
 describe("notes/types", () => {
-  it("섹션 키 11종·한국어 라벨을 노출한다", () => {
+  it("섹션 키 11종·한국어 라벨·그룹을 노출한다", () => {
     expect(NOTE_SECTIONS).toHaveLength(11);
-    expect(NOTE_SECTIONS[0]).toEqual({ key: "background", label: "연구 배경·동기" });
+    // H-1e C+D: group 필드 추가(서사 4단계). background는 motivation(왜) 그룹.
+    expect(NOTE_SECTIONS[0]).toEqual({ key: "background", label: "연구 배경·동기", group: "motivation" });
   });
 
   it("parsePassAOutput: 정상 JSON을 NoteSections+NoteSignals로 파싱한다", () => {

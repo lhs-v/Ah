@@ -88,3 +88,14 @@ describe("notes/flattenNoteAnchors", () => {
     expect(out[0].color).not.toBe(out[1].color);
   });
 });
+
+import { hexWithAlpha } from "@/notes/anchor-color";
+describe("hexWithAlpha", () => {
+  it("#rrggbb + 알파를 rgba로 변환", () => {
+    expect(hexWithAlpha("#5b8cff", 0.24)).toBe("rgba(91, 140, 255, 0.24)");
+    expect(hexWithAlpha("5b8cff", 0.5)).toBe("rgba(91, 140, 255, 0.5)");
+  });
+  it("잘못된 형식은 원본 반환", () => {
+    expect(hexWithAlpha("var(--x)", 0.2)).toBe("var(--x)");
+  });
+});

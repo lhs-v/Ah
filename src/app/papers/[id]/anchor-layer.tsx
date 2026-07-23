@@ -25,7 +25,7 @@
 import { useEffect, useRef } from "react";
 import type { TextMap, Rect } from "@/viewer/textmap";
 import type { ReaderApi, PageRenderInfo } from "./reader";
-import type { ReaderAnchor } from "@/notes/anchor-color";
+import { hexWithAlpha, type ReaderAnchor } from "@/notes/anchor-color";
 
 // ── 순수: quote → textmap 오프셋 재탐색 ──────────────────────────────────────
 // textmap.flat은 개행만 공백으로 바꾸고 연속 공백은 보존한다(오프셋 보존이 rectsForRange의 전제).
@@ -94,16 +94,19 @@ function makeMarkSpan(rect: Rect, W: number, H: number, color: string, near: boo
   span.dataset.anchorKey = anchorKey;
   span.style.position = "absolute";
   span.style.left = `${(rect.x / W) * 100}%`;
-  // 밑줄: 텍스트 rect 하단에 얇게(전체 높이를 덮지 않음 — 글자 가림 방지). top은 rect 하단 근처.
-  span.style.top = `${((rect.y + rect.h) / H) * 100}%`;
   span.style.width = `${(rect.w / W) * 100}%`;
-  span.style.height = "0px";
-  span.style.pointerEvents = "none"; // 순수 표시 — 선택·클릭 불간섭(스펙: 형광펜/링크와 충돌 방지)
-  // exact = 점선(2px)·near = 파선(더 옅게, 표현 변형 신호). 배경/multiply 절대 금지(형광펜과 구별).
-  span.style.borderBottom = near ? `1.5px dashed ${color}` : `2px dotted ${color}`;
-  span.style.opacity = near ? "0.7" : "0.95";
   span.style.boxSizing = "border-box";
   span.style.transition = "filter 120ms, transform 120ms";
+  // H-1d 검수(사용자 "점선이 너무 작아 안 보임"): 밑줄을 rect 하단 밴드로 키운다 — 글자 rect 하단
+  // 22%를 덮는 낮은 색 밴드(글자 본체는 안 가림) + 굵은 밑줄. 형광펜(글자 전체 multiply 배경)과는
+  // "글자 아래 밴드"라 명확히 구별. exact=실선 굵게, near=파선(표현 변형 신호).
+  const bandH = Math.max(3, rect.h * 0.22);
+  span.style.top = `${((rect.y + rect.h - bandH) / H) * 100}%`;
+  span.style.height = `${(bandH / H) * 100}%`;
+  span.style.pointerEvents = "none"; // 순수 표시 — 선택·클릭 불간섭(형광펜/링크와 충돌 방지)
+  // 밑줄 border는 진하게(가시성), 밴드 채움은 색 알파로 옅게(글자 아래만 — 형광펜 multiply 아님).
+  span.style.borderBottom = near ? `2px dashed ${color}` : `2.5px solid ${color}`;
+  span.style.background = hexWithAlpha(color, near ? 0.16 : 0.24);
   return span;
 }
 
