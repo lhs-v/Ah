@@ -20,6 +20,8 @@ describe("context-package", () => {
 
   it("buildSystemPackage: Area 전체·거절 피드(해당 논문 note_* rejected)를 담는다", async () => {
     await db.insert(myAreas).values({ slug: "lm", name: "NLP·LLM", hue: "#6f9dff" });
+    // merged Area는 Pass B 후보에서 제외 — 병합돼 사라진 Area 제안 차단(Task 4 자가 리뷰 ①)
+    await db.insert(myAreas).values({ slug: "old-nlp", name: "구 NLP", hue: "#aaaaaa", status: "merged" });
     const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
     await db.insert(classifyInbox).values({
       kind: "note_area_suggest", status: "rejected",

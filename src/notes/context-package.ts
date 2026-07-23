@@ -43,7 +43,8 @@ export async function buildFactPackage(db: Db, paperId: string): Promise<FactPac
 
 export async function buildSystemPackage(db: Db, paperId: string): Promise<SystemPackage> {
   const [areaRows, taskRows, conceptRows, rejectedRows] = await Promise.all([
-    db.select({ slug: myAreas.slug, name: myAreas.name }).from(myAreas),
+    // active만 — merged Area가 Pass B 후보로 나가면 "병합돼 사라진 Area 제안"이 된다(Task 4 자가 리뷰 ①).
+    db.select({ slug: myAreas.slug, name: myAreas.name }).from(myAreas).where(eq(myAreas.status, "active")),
     db.select({ slug: tasks.slug }).from(tasks),
     // 개념 목록 현행 원천 = 동결 wikiPages(type concept) — 중복 개념 제안 방지용 대조 목록으로만 사용.
     // H-3 위키층에서 개념층 테이블로 교체한다(스펙 §5b).
