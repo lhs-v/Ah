@@ -23,7 +23,7 @@ import SlimNavTabs, { COMPACT_TAB_HREFS } from "@/app/slim-nav";
 import type { ReferenceRow } from "@/citations/references-view";
 import Reader, { type ReaderApi, type PageRenderInfo } from "./reader";
 import { LinkLayer } from "./link-layer";
-import { AnchorLayer } from "./anchor-layer";
+import { AnchorLayer, pulseAnchorMarks } from "./anchor-layer";
 import type { ReaderAnchor } from "@/notes/anchor-color";
 import AnnotationLayer, {
   type ReaderLike,
@@ -300,6 +300,10 @@ function ReaderShell({
   registerDelete: (fn: (id: string) => void) => void;
 }) {
   const [api, setApi] = useState<ReaderApi | null>(null);
+  // 브리지 클로저가 항상 최신 api를 보게 하는 ref(효과 재실행 타이밍·HMR 스테일 캡처 무관 — 하이라이트
+  // 목록/칩 클릭이 렌더 시점과 무관하게 리더를 조작).
+  const apiRef = useRef<ReaderApi | null>(api);
+  apiRef.current = api;
   const [references, setReferences] = useState<ReferenceRow[]>([]);
   const bridge = useContext(ReaderBridgeContext);
   // H-1d 앵커 오버레이 상시 표시 on/off(기본 on). 원문 판독 방해를 우려한 사용자 토글(localStorage 지속).
@@ -318,14 +322,8 @@ function ReaderShell({
       return next;
     });
   }, []);
-  // 앵커 펄스 배선(요구 2): anchor-layer가 펄스 실행 함수를 이 슬롯에 등록 → 브리지 highlightAnchor가 호출.
-  const anchorPulseRef = useRef<(page: number, quote: string) => void>(() => {});
-  const registerAnchorPulse = useCallback((fn: (page: number, quote: string) => void) => {
-    anchorPulseRef.current = fn;
-    return () => {
-      anchorPulseRef.current = () => {};
-    };
-  }, []);
+  // 앵커 펄스(요구 2): 진행 중 폴링 취소 슬롯(연타 시 이전 폴링 취소). 펄스 적용은 pulseAnchorMarks가 담당.
+  const anchorPulseCancelRef = useRef<() => void>(() => {});
 
   // ── 진행바·이어읽기·스크롤스파이 상태(§3.6 Task 6) ────────────────────────
   const [progress, setProgress] = useState(0); // 스크롤 비율 0~1(상단 3px 진행바)
@@ -415,36 +413,37 @@ function ReaderShell({
     };
   }, [api, paperTitle]);
 
-  // 점프 브리지 등록: 하이라이트 탭 클릭 → 펼침 + 해당 페이지/y로 스크롤. api 준비 후에만 유효.
-  // H-1d(요구 2): highlightAnchor도 함께 등록 — 칩 클릭 시 점프 후 그 앵커 밑줄에 펄스(anchor-layer가 실행).
+  // 점프 브리지 등록: 하이라이트 탭 클릭 → 펼침 + 해당 페이지/y로 스크롤. 브리지 클로저는 apiRef로
+  // 최신 api를 보므로(스테일 캡처 무관) 마운트 1회 등록으로 충분(bridge·setCollapsed만 의존).
+  // H-1d(요구 2): highlightAnchor도 함께 등록 — 칩 클릭 시 점프 + 그 앵커 밑줄에 펄스(pulseAnchorMarks).
   useEffect(() => {
     if (!bridge) return;
     bridge.jumpTo = (page: number, yRatio: number) => {
       setCollapsed(false); // 접혀 있으면 펼친다(좌 패널 복원)
       // 펼침(display 전환) 직후 레이아웃이 잡히도록 다음 프레임에 스크롤.
       requestAnimationFrame(() => {
-        requestAnimationFrame(() => api?.scrollToPage(page, yRatio));
+        requestAnimationFrame(() => apiRef.current?.scrollToPage(page, yRatio));
       });
     };
     bridge.highlightAnchor = (page: number, quote: string) => {
       setCollapsed(false);
-      // 스크롤·해당 페이지 렌더가 끝난 뒤 펄스를 줘야 span이 존재한다. jumpTo 뒤라 이미 스크롤 중 →
-      // 두 프레임 + 짧은 지연으로 렌더(지연 렌더 스로틀) 완료를 기다린 뒤 펄스. 미존재면 anchorPulse가 무시.
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          anchorPulseRef.current(page, quote);
-          // 지연 렌더로 span이 아직 없을 수 있어 한 번 더(관례: double-rAF + 300ms 백업).
-          window.setTimeout(() => anchorPulseRef.current(page, quote), 320);
-        });
-      });
+      // pulseAnchorMarks가 자체 폴링(setInterval)으로 "마크가 나타날 때까지" 재시도하므로 rAF 없이 즉시
+      // 호출한다(스크롤·지연 렌더·async build 완료를 폴링이 흡수 — rAF 의존 제거로 견고성↑). 이전 폴링 취소(연타).
+      anchorPulseCancelRef.current();
+      const a = apiRef.current;
+      if (!a) return;
+      anchorPulseCancelRef.current = pulseAnchorMarks((p) => a.getOverlay(p), page, quote);
     };
     return () => {
       if (bridge) {
         bridge.jumpTo = null;
         bridge.highlightAnchor = null;
       }
+      anchorPulseCancelRef.current();
     };
-  }, [bridge, api, setCollapsed]);
+    // apiRef는 안정 참조라 deps에서 제외(최신 api는 .current로 읽음). bridge·setCollapsed 변경 시만 재등록.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bridge, setCollapsed]);
 
   // I1 딥링크: #hl-{id} 해시로 진입 시 해당 하이라이트 페이지로 스크롤.
   // api 준비(pdf 로드) 후 1회 실행. 기존 jumpTo 경로와 동일 패턴(펼침 + double-rAF scrollToPage).
@@ -591,7 +590,6 @@ function ReaderShell({
             anchors={noteAnchors}
             enabled={anchorsOn}
             registerPageRendered={registerPageRendered}
-            registerPulse={registerAnchorPulse}
           />
         )}
         {api && readerLike && (

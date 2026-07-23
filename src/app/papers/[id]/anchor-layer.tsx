@@ -112,15 +112,14 @@ export function AnchorLayer({
   anchors,
   enabled,
   registerPageRendered,
-  registerPulse,
 }: {
   api: ReaderApi;
   anchors: ReaderAnchor[];
   enabled: boolean;
   registerPageRendered: (cb: (pageNum: number, info: PageRenderInfo) => void) => () => void;
-  // 칩 클릭 강조(요구 2): 브리지의 highlightAnchor가 (page, quote)를 흘리면 그 앵커 span에 700ms 펄스.
-  // 셸이 이 등록 함수로 "펄스 요청"을 이 레이어에 배선한다(레이어가 span DOM 소유자이므로).
-  registerPulse: (fn: (page: number, quote: string) => void) => () => void;
+  // 칩 클릭 강조(요구 2)는 register/unsub ref를 거치지 않는다 — 셸의 highlightAnchor가 pulseAnchorMarks를
+  // 직접 호출한다(레이어는 마크에 data-anchor-key를 찍고 펄스 CSS만 주입하는 순수 소유자). StrictMode
+  // 이중 마운트에서 self-nulling ref가 pulse fn을 noop로 덮는 사고를 원천 제거(실사고 이력).
 }) {
   // 페이지별 앵커 그룹(page → 그 페이지 앵커들). anchors 변경 시 재계산.
   const apiRef = useRef(api);
@@ -131,12 +130,28 @@ export function AnchorLayer({
   enabledRef.current = enabled;
 
   // 한 페이지의 앵커 밑줄을 그린다(재렌더 시 재호출 — 기존 자기 레이어는 지우고 다시). enabled=false면 비운다.
+  // ── async 경합 가드(중복 레이어 스택 방지) ──────────────────────────────────
+  // buildForPage는 getTextMap/pageSizeAt1을 await하므로 같은 페이지에 대해 동시 실행될 수 있다(초기
+  // 스윕 + registerPageRendered 콜백 + anchors/enabled 효과). 이전 구현은 "기존 제거 → await → append"라
+  // 두 실행이 모두 제거를 통과한 뒤 각자 append해 레이어가 중첩됐다(실측 15/57). 해결: 레이어 엘리먼트를
+  // await 전에 동기 생성·부착하고(빈 컨테이너), 각 실행은 자기 레이어를 신원으로 삼는다. 나중 실행이
+  // 동기 정리로 앞선 레이어를 제거하므로, 앞선 실행은 await 후 "내 레이어가 아직 붙어 있나"를 확인해
+  // 아니면 중단(last-writer-wins). 이로써 한 오버레이엔 항상 최신 레이어 하나만 남는다.
   async function buildForPage(overlayEl: HTMLElement, pageNum: number) {
-    // 자기 레이어만 제거(다른 레이어 노드 불간섭 — 고유 클래스).
+    // 동기 정리: 자기 레이어(다른 실행분 포함) 전부 제거(다른 레이어 클래스는 불간섭).
     overlayEl.querySelectorAll(`.${ANCHOR_LAYER_CLASS}`).forEach((n) => n.remove());
     if (!enabledRef.current) return;
     const pageAnchors = anchorsRef.current.filter((a) => a.page === pageNum);
     if (pageAnchors.length === 0) return;
+
+    // 동기 부착: 이 실행이 소유하는 빈 레이어를 지금 붙인다(신원 확립 — 이후 경합 판정 기준).
+    const layer = document.createElement("div");
+    layer.className = ANCHOR_LAYER_CLASS;
+    layer.style.position = "absolute";
+    layer.style.inset = "0";
+    layer.style.zIndex = "2"; // 형광펜 위·링크(z4) 아래. pointerEvents:none이라 상호작용 충돌 없음.
+    layer.style.pointerEvents = "none";
+    overlayEl.appendChild(layer);
 
     let tm: TextMap;
     let size: { width: number; height: number };
@@ -144,21 +159,18 @@ export function AnchorLayer({
       tm = await apiRef.current.getTextMap(pageNum);
       size = await apiRef.current.pageSizeAt1(pageNum);
     } catch {
+      layer.remove();
       return;
     }
-    // await 사이 페이지가 해제·교체됐으면 중단(link-layer 경합 가드 동형).
-    if (apiRef.current.getOverlay(pageNum) !== overlayEl) return;
+    // await 사이: 페이지 해제·교체(overlay 불일치) 또는 나중 실행이 내 레이어를 제거했으면 중단.
+    if (apiRef.current.getOverlay(pageNum) !== overlayEl || !layer.isConnected) {
+      layer.remove();
+      return;
+    }
     const W = size.width || 1;
     const H = size.height || 1;
 
-    const layer = document.createElement("div");
-    layer.className = ANCHOR_LAYER_CLASS;
-    layer.style.position = "absolute";
-    layer.style.inset = "0";
-    layer.style.zIndex = "2"; // 형광펜 위·링크(z4) 아래. pointerEvents:none이라 상호작용 충돌 없음.
-    layer.style.pointerEvents = "none";
-
-    pageAnchors.forEach((a, i) => {
+    pageAnchors.forEach((a) => {
       let offs = findQuoteOffsets(tm.lower, a.quote);
       const isNear = a.match === "near";
       if (!offs && isNear) offs = findNearOffsets(tm.lower, a.quote);
@@ -169,11 +181,7 @@ export function AnchorLayer({
       for (const r of rects) {
         layer.appendChild(makeMarkSpan(r, W, H, a.color, isNear, anchorKey));
       }
-      void i;
     });
-    // 최종 부착 전 재확인(경합).
-    if (apiRef.current.getOverlay(pageNum) !== overlayEl) return;
-    overlayEl.appendChild(layer);
   }
 
   // 전체 재도색(anchors·enabled 변경 시 — 현재 붙은 오버레이만).
@@ -200,40 +208,57 @@ export function AnchorLayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anchors, enabled]);
 
-  // ── 칩 클릭 강조(요구 2): 펄스 ────────────────────────────────────────────
-  // 브리지가 (page, quote)를 흘리면, 그 앵커의 span들(data-anchor-key 일치)에 700ms 펄스 클래스를
-  // 붙였다 뗀다. reduced-motion이면 펄스 대신 잠깐 굵게(정적 강조)로 폴백(관례 가드).
-  useEffect(() => {
-    const unsub = registerPulse((page, quote) => {
-      const overlay = apiRef.current.getOverlay(page);
-      if (!overlay) return;
-      const key = `${page}::${normalizeKey(quote)}`;
-      const nodes = overlay.querySelectorAll<HTMLElement>(`.${ANCHOR_NODE_CLASS}[data-anchor-key="${cssEscape(key)}"]`);
-      if (nodes.length === 0) return;
-      const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      nodes.forEach((n) => {
-        if (reduce) {
-          // 정적 강조: 잠깐 굵은 밑줄로(모션 없음).
-          const prev = n.style.borderBottomWidth;
-          n.style.borderBottomWidth = "4px";
-          window.setTimeout(() => {
-            n.style.borderBottomWidth = prev;
-          }, 700);
-        } else {
-          n.classList.remove(ANCHOR_PULSE_CLASS);
-          // reflow로 애니메이션 재시작(연타 대응).
-          void n.offsetWidth;
-          n.classList.add(ANCHOR_PULSE_CLASS);
-          window.setTimeout(() => n.classList.remove(ANCHOR_PULSE_CLASS), 720);
-        }
-      });
-    });
-    return unsub;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registerPulse]);
-
-  // 펄스 keyframes를 1회 주입(globals.css 미수정 — 레이어 자족). reduced-motion은 위 JS 가드가 담당.
+  // 펄스 keyframes를 1회 주입(globals.css 미수정 — 레이어 자족). 펄스 적용은 셸의 highlightAnchor가
+  // pulseAnchorMarks로 직접 수행한다(register/unsub ref 제거 — StrictMode noop 덮어쓰기 사고 회피).
   return <style>{PULSE_CSS}</style>;
+}
+
+// ── 칩 클릭 강조(요구 2): 펄스 적용 헬퍼 ──────────────────────────────────────
+// 셸의 highlightAnchor가 직접 호출한다(레이어 내부 상태 불필요 — getOverlay + DOM만 있으면 됨).
+// 칩 클릭은 jumpTo로 그 페이지를 스크롤해 오는데, 지연 렌더(스로틀)·오버레이 재생성·buildForPage의
+// async(getTextMap) 때문에 클릭 직후엔 마크가 아직 없을 수 있다 → 마크가 나타날 때까지 짧게 폴링
+// (최대 ~2s, 100ms 간격)한 뒤 펄스. reduced-motion이면 펄스 대신 잠깐 굵게(정적 강조)로 폴백(관례 가드).
+// 반환: 진행 중 폴링을 취소하는 함수(연타 시 이전 폴링 취소용 — 셸이 보관).
+export function pulseAnchorMarks(
+  getOverlay: (page: number) => HTMLElement | null,
+  page: number,
+  quote: string,
+): () => void {
+  const key = `${page}::${normalizeKey(quote)}`;
+  const sel = `.${ANCHOR_NODE_CLASS}[data-anchor-key="${cssEscape(key)}"]`;
+  const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const applyPulse = (nodes: NodeListOf<HTMLElement>) => {
+    nodes.forEach((n) => {
+      if (reduce) {
+        // 정적 강조: 잠깐 굵은 밑줄로(모션 없음).
+        const prev = n.style.borderBottomWidth;
+        n.style.borderBottomWidth = "4px";
+        window.setTimeout(() => {
+          n.style.borderBottomWidth = prev;
+        }, 700);
+      } else {
+        n.classList.remove(ANCHOR_PULSE_CLASS);
+        void n.offsetWidth; // reflow로 애니메이션 재시작(연타 대응)
+        n.classList.add(ANCHOR_PULSE_CLASS);
+        window.setTimeout(() => n.classList.remove(ANCHOR_PULSE_CLASS), 720);
+      }
+    });
+  };
+  const tryOnce = (): boolean => {
+    const overlay = getOverlay(page);
+    if (!overlay) return false; // 페이지 미렌더 — 재시도
+    const nodes = overlay.querySelectorAll<HTMLElement>(sel);
+    if (nodes.length === 0) return false; // 마크 아직 미생성(async build) — 재시도
+    applyPulse(nodes);
+    return true;
+  };
+  if (tryOnce()) return () => {}; // 즉시 성공(이미 렌더된 페이지)
+  let ticks = 0;
+  const iv = setInterval(() => {
+    ticks++;
+    if (tryOnce() || ticks >= 20) clearInterval(iv); // 성공 or 상한(20*100ms=2s)
+  }, 100);
+  return () => clearInterval(iv);
 }
 
 // 펄스: 밑줄 span을 짧게 부풀리고 빛나게(배경 없이 — 형광펜과 구별 유지). glow는 currentcolor 무관하게

@@ -1,15 +1,24 @@
 "use client";
 
-// 노트 앵커 칩(H-1b) — verified 칩은 클릭 시 리더를 그 페이지로 점프(ReaderBridgeContext.jumpTo 재사용,
+// 노트 앵커 칩(H-1b·H-1d) — verified 칩은 클릭 시 리더를 그 페이지로 점프(ReaderBridgeContext.jumpTo 재사용,
 // 하이라이트 점프 목록과 동일 배선). yRatio는 검증기가 근사 저장(verify-anchors) — 없으면 페이지 상단(0).
 // 미배치 칩(verified=false)은 클릭 불가 — 원문 대조 실패라 갈 곳이 없다(§4 정직 표기). H-1 서버 렌더에서 분리.
+//
+// ── H-1d(요구 2·3) ───────────────────────────────────────────────────────────
+// 요구 3(섹션색 연동): 칩 테두리·글자색 = 그 섹션의 앵커색(anchor-color) → "칩 색 = PDF 밑줄 색"이
+//   일치해 "이 밑줄은 프레임워크 섹션 근거"가 읽힌다. sectionKey를 note-view가 넘긴다.
+// 요구 2(클릭 강조): 클릭 시 jumpTo(점프)에 더해 highlightAnchor(page, quote)로 그 앵커 밑줄을 펄스.
 import { useContext } from "react";
 import { ReaderBridgeContext } from "./reader-shell";
-import type { NoteAnchor } from "@/notes/types";
+import type { NoteAnchor, NoteSectionKey } from "@/notes/types";
+import { anchorSectionColor } from "@/notes/anchor-color";
 
-export default function NoteAnchorChips({ anchors }: { anchors: NoteAnchor[] }) {
+export default function NoteAnchorChips({ anchors, sectionKey }: { anchors: NoteAnchor[]; sectionKey: NoteSectionKey }) {
   const bridge = useContext(ReaderBridgeContext);
   if (anchors.length === 0) return null;
+  // 요구 3: 이 섹션의 앵커색(= PDF 밑줄색과 동일 원천). 정확 칩은 이 색을 테두리·글자에, 근사는
+  // 옅게(near는 표현 변형이라 살짝 강조 낮춤 — 기존 H-1c "덜 튀게"와 섹션색을 절충).
+  const sectionColor = anchorSectionColor(sectionKey);
   return (
     <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
       {anchors.map((a, i) => {
@@ -30,7 +39,8 @@ export default function NoteAnchorChips({ anchors }: { anchors: NoteAnchor[] }) 
             </span>
           );
         }
-        // exact=정확(중립색)·near=근사(주의 — 앰버, 표현 변형이라 원문과 대조 권장). 둘 다 페이지 점프 가능.
+        // exact=정확·near=근사(표현 변형 — 원문과 대조 권장). 둘 다 페이지 점프 가능.
+        // 색: 섹션색으로 통일(PDF 밑줄과 일치). near는 파선 테두리 + 낮은 불투명도로 "근사"를 표기.
         const isNear = match === "near";
         const label = `${isNear ? "≈ " : ""}“${a.quote.length > 50 ? `${a.quote.slice(0, 49)}…` : a.quote}”${a.page != null ? ` · p.${a.page}` : ""}`;
         // 점프 가능 여부는 클릭 시점에 판정한다(bridge.jumpTo는 useRef라 채워져도 재렌더를 안 일으킴 —
@@ -42,14 +52,24 @@ export default function NoteAnchorChips({ anchors }: { anchors: NoteAnchor[] }) 
             type="button"
             title={
               (isNear ? "근사 일치(표현 변형 — 원문과 대조 권장): " : "") +
-              a.quote + (hasPage ? `\n\n클릭 → 원문 p.${a.page}로 이동` : "")
+              a.quote + (hasPage ? `\n\n클릭 → 원문 p.${a.page}로 이동 · 해당 밑줄 강조` : "")
             }
-            onClick={hasPage ? () => bridge?.jumpTo?.(a.page!, a.yRatio ?? 0) : undefined}
+            onClick={
+              hasPage
+                ? () => {
+                    // 요구 2: 점프 + 그 앵커 위치 펄스(둘 다 브리지 — 셸이 채운다). page는 hasPage 가드로 non-null.
+                    bridge?.jumpTo?.(a.page!, a.yRatio ?? 0);
+                    bridge?.highlightAnchor?.(a.page!, a.quote);
+                  }
+                : undefined
+            }
             style={{
               font: "inherit", fontSize: 11, padding: "2px 9px", borderRadius: 999,
-              border: `1px solid ${isNear ? "var(--warn-soft)" : "var(--border)"}`,
+              // 요구 3: 섹션색 테두리(near는 파선). 미배치가 아닌 한 항상 섹션색으로 "밑줄 색 = 칩 색".
+              border: `1px ${isNear ? "dashed" : "solid"} ${hasPage ? sectionColor : "var(--border)"}`,
               background: "transparent",
-              color: hasPage ? (isNear ? "var(--warn-soft)" : "var(--link)") : "var(--muted)",
+              color: hasPage ? sectionColor : "var(--muted)",
+              opacity: hasPage && isNear ? 0.8 : 1,
               cursor: hasPage ? "pointer" : "default",
               maxWidth: 340, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
               textAlign: "left",
