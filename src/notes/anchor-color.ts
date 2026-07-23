@@ -33,6 +33,14 @@ export function anchorSectionColor(key: NoteSectionKey | string): string {
   return ANCHOR_SECTION_COLOR[key as NoteSectionKey] ?? "#8a94b8";
 }
 
+/** #rrggbb + 알파(0~1) → rgba(). 앵커 밴드 옅은 채움용(밑줄 border는 진하게 유지). */
+export function hexWithAlpha(hex: string, alpha: number): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
 // PDF 오버레이가 그릴 앵커 1건 — 섹션 소속·색·매칭등급을 함께 실어 리더로 넘긴다(오버레이 레이어 입력).
 // page(null)·match "none"은 원문 무위치라 오버레이 대상이 아니다 → flattenNoteAnchors가 걸러낸다.
 export type ReaderAnchor = {
