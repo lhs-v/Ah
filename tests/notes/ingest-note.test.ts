@@ -1,0 +1,51 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { createTestDb } from "../helpers/db";
+import { papers, paperNotes, classifyInbox } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import { ingestPassA, ingestPassB, sourceHashOf } from "@/notes/ingest-note";
+
+let db: Awaited<ReturnType<typeof createTestDb>>;
+beforeEach(async () => { db = await createTestDb(); });
+
+const RAW_A = JSON.stringify({
+  sections: { background: { md: "**scaling law** 연구.", anchors: [{ quote: "scaling laws" }], status: "ok" } },
+  signals: { concepts: ["scaling law"], methods: [], problems: [] },
+});
+
+describe("ingest-note", () => {
+  it("ingestPassA: 파스→앵커 검증→upsert, 재실행 시 교체(중복 행 없음)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "we study scaling laws." }).returning();
+    await ingestPassA(db, p.id, RAW_A, { model: "opus", contextSnapshot: { areaSlugs: ["lm"] } });
+    await ingestPassA(db, p.id, RAW_A, { model: "opus", contextSnapshot: { areaSlugs: ["lm"] } });
+    const rows = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
+    expect(rows).toHaveLength(1);
+    const bg = (rows[0].sections as Record<string, { anchors: Array<{ verified: boolean }> }>).background;
+    expect(bg.anchors[0].verified).toBe(true); // fullText 실존 → verified
+    expect(rows[0].sourceHash).toBe(sourceHashOf("we study scaling laws."));
+  });
+
+  it("ingestPassB: 제안을 인박스에 적립하고, rejected 동일 제안은 재상정 가드로 스킵", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    await db.insert(classifyInbox).values({ kind: "note_area_suggest", status: "rejected", payload: { paperId: p.id, slug: "vision" } });
+    const raw = JSON.stringify({
+      areaSuggest: { slug: "vision", reason: "재상정 시도", quotes: ["x"] }, // 거절된 것 — 스킵돼야
+      taskLinks: [{ slug: "language-modelling", reason: "LM task", quotes: ["language model"] }],
+      conceptLinks: [],
+    });
+    const n = await ingestPassB(db, p.id, raw);
+    expect(n).toBe(1); // taskLink 1건만 적립
+    const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
+    expect(pend).toHaveLength(1);
+    expect(pend[0].kind).toBe("note_task_link");
+    expect((pend[0].payload as { paperId: string }).paperId).toBe(p.id);
+  });
+
+  it("ingestPassB: 같은 pending 제안이 이미 있으면 중복 적립하지 않는다", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const raw = JSON.stringify({ areaSuggest: { slug: "lm", reason: "r", quotes: ["q"] }, taskLinks: [], conceptLinks: [] });
+    await ingestPassB(db, p.id, raw);
+    await ingestPassB(db, p.id, raw);
+    const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
+    expect(pend).toHaveLength(1);
+  });
+});

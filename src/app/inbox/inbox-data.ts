@@ -5,7 +5,7 @@
  * 승인·거부 왕복은 기존 /api/classify·/api/papers/[id]/{retry,attach}를 그대로 쓴다 —
  * 이 로더는 표시에 필요한 초기 상태만 서버에서 1방 로드한다(클라 컴포넌트가 optimistic 처리).
  */
-import { and, asc, eq, or, isNull } from "drizzle-orm";
+import { and, asc, eq, notInArray, or, isNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { classifyInbox, myAreas, tasks, papers } from "@/db/schema";
 
@@ -50,7 +50,8 @@ export async function loadInboxData(db: Db): Promise<InboxPayload> {
   const pending = await db
     .select()
     .from(classifyInbox)
-    .where(eq(classifyInbox.status, "pending"))
+    // H-1: note_* kind는 적립만 — 표시·승인은 H-2에서 (totalPending에도 새지 않게 여기서 제외).
+    .where(and(eq(classifyInbox.status, "pending"), notInArray(classifyInbox.kind, ["note_area_suggest", "note_task_link", "note_concept_link"])))
     .orderBy(asc(classifyInbox.createdAt));
 
   // 태스크명 맵(후보 태스크명 해소·datalist 공용).
