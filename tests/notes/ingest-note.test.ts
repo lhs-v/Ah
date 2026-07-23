@@ -40,6 +40,22 @@ describe("ingest-note", () => {
     expect((pend[0].payload as { paperId: string }).paperId).toBe(p.id);
   });
 
+  it("ingestPassB: 같은 출력 안에 동일 (kind,slug)가 반복돼도 1건만 적립한다", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const raw = JSON.stringify({
+      areaSuggest: null,
+      taskLinks: [
+        { slug: "language-modelling", reason: "r1", quotes: ["q1"] },
+        { slug: "language-modelling", reason: "r2", quotes: ["q2"] }, // 배치 내 중복 — LLM 출력 불신
+      ],
+      conceptLinks: [],
+    });
+    const n = await ingestPassB(db, p.id, raw);
+    expect(n).toBe(1);
+    const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
+    expect(pend).toHaveLength(1);
+  });
+
   it("ingestPassB: 같은 pending 제안이 이미 있으면 중복 적립하지 않는다", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
     const raw = JSON.stringify({ areaSuggest: { slug: "lm", reason: "r", quotes: ["q"] }, taskLinks: [], conceptLinks: [] });

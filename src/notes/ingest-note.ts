@@ -68,6 +68,7 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
       status: "pending",
       payload: { paperId, slug: c.p.slug, reason: c.p.reason, quotes: c.p.quotes, isNew: c.p.isNew === true },
     });
+    seen.add(`${c.kind}:${c.p.slug}`); // 같은 출력 안의 동일 (kind,slug) 반복도 차단 — LLM 출력 불신
     n++;
   }
   return n;

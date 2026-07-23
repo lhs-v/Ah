@@ -6,6 +6,7 @@
 import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { papers, citations, myAreas, tasks, wikiPages, classifyInbox } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { NOTE_INBOX_KINDS } from "./ingest-note";
 
 const NEIGHBOR_CAP = 12;
 
@@ -52,7 +53,7 @@ export async function buildSystemPackage(db: Db, paperId: string): Promise<Syste
     db
       .select({ kind: classifyInbox.kind, payload: classifyInbox.payload })
       .from(classifyInbox)
-      .where(and(eq(classifyInbox.status, "rejected"), inArray(classifyInbox.kind, ["note_area_suggest", "note_task_link", "note_concept_link"])))
+      .where(and(eq(classifyInbox.status, "rejected"), inArray(classifyInbox.kind, [...NOTE_INBOX_KINDS])))
       .orderBy(desc(classifyInbox.createdAt))
       .limit(50),
   ]);
