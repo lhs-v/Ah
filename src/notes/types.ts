@@ -56,7 +56,8 @@ export function parsePassAOutput(raw: string): PassAOutput {
           .filter((a) => typeof a?.quote === "string" && (a.quote as string).trim() !== "")
           .map((a) => ({ quote: (a.quote as string).trim(), page: null, verified: false }))
       : [];
-    const status = s.status === "insufficient" ? "insufficient" : "ok";
+    // H-1 최종 리뷰 Issue 3: 명시적 na는 md가 있어도 존중 — "해당 없음" 서술이 ok로 승격되면 §2 정직 표기 우회.
+    const status = s.status === "na" ? "na" : s.status === "insufficient" ? "insufficient" : "ok";
     sections[key] = { md: s.md, anchors, status };
   }
   const sig = (j.signals ?? {}) as Record<string, unknown>;

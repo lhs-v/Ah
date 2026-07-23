@@ -26,6 +26,14 @@ describe("notes/types", () => {
     expect(() => parsePassAOutput("not json")).toThrow();
   });
 
+  it("parsePassAOutput: 명시적 na는 md가 있어도 존중한다(정직 표기 우회 방지 — 최종 리뷰 Issue 3)", () => {
+    const raw = JSON.stringify({
+      sections: { use_cases: { md: "본문에 해당 서술 없음", anchors: [], status: "na" } },
+      signals: {},
+    });
+    expect(parsePassAOutput(raw).sections.use_cases.status).toBe("na");
+  });
+
   it("parsePassBOutput: 제안 배열을 파싱하고 빈 근거는 걸러낸다", () => {
     const raw = JSON.stringify({
       areaSuggest: { slug: "lm", reason: "LLM 사전학습", quotes: ["language model pretraining"] },

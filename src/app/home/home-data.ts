@@ -5,7 +5,8 @@
  *   (구 AreaGrid·수집 후보 Top3·최근 추가·출처 이동 데이터는 G-3 홈 재구성으로 소비처가
  *    사라져 로더에서도 삭제 — 정면은 Explore·Status가 담당, 죽은 코드 금지.)
  */
-import { and, desc, eq, count, inArray } from "drizzle-orm";
+import { and, desc, eq, count, inArray, notInArray } from "drizzle-orm";
+import { NOTE_INBOX_KINDS } from "@/notes/ingest-note";
 import type { Db } from "@/db/client";
 import { papers, highlights, classifyInbox, paperAuthors, authors, venues } from "@/db/schema";
 import { venueLabel } from "@/ingest/venues";
@@ -165,10 +166,12 @@ export async function loadHomeData(db: Db): Promise<HomePayload> {
     }
   }
 
+  // H-1 최종 리뷰 Issue 1: note_* 는 적립만(표시·승인 H-2) — 홈 신호 줄이 /inbox 표시 수와
+  // 어긋나면 총량을 속인다(W2-2). nav 뱃지·inbox-data·classify GET과 같은 제외 패턴.
   const classifyPending = await db
     .select({ n: count() })
     .from(classifyInbox)
-    .where(eq(classifyInbox.status, "pending"));
+    .where(and(eq(classifyInbox.status, "pending"), notInArray(classifyInbox.kind, [...NOTE_INBOX_KINDS])));
 
   // 다음 읽기 후보(무저장 — 요청 시 계산). 클라 필터로 일부가 빠지므로 5편 여유.
   const nextRead = await loadNextReadCandidates(db, 5);
