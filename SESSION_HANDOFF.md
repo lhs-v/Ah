@@ -11,8 +11,8 @@
 
 - **무엇**: 개인/소규모용 "AI 논문 서재" 웹앱. PDF를 올리면 메타데이터·인용관계·CWC(paperswithcode.co)·GitHub/HF 자원을 자동 수집하고, 논문들의 관계를 **여러 종류의 인터랙티브 지도**로 보여준다. PDF 뷰어에서 하이라이트·메모·AI 질문도 한다. Karpathy식 LLM 위키 컨셉이 출발점.
 - **스택**: Next.js 16 (App Router·Turbopack) · TypeScript strict ESM · Drizzle ORM + postgres-js · Docker `pgvector/pgvector:pg17`(컨테이너 `ah-db-1`) · 테스트는 PGlite 인메모리 · Vitest(현재 **869 테스트**) · react-force-graph-2d(Canvas 지도) · Ollama 로컬 LLM(`qwen3.5:9b` 위키/QA, `qwen3:14b` judge, `mxbai-embed-large` 1024차원 임베딩) · unpdf(PDF 추출) · pdfjs-dist 직접 의존(뷰어).
-- **브랜치/커밋**: `master` 단독, HEAD `7156518`. 작업 트리 클린(단 `docs/audit-findings.md` 1개 untracked — 서비스 감사 결과물, 커밋 전 상태).
-- **마지막 상태**: **활성 구현 작업 없음.** 카드 시스템 재설계까지 전부 병합 완료. 사용자의 최근 두 요청(① 서비스 전체 UX/IA 감사 후속 착수, ② PDF 요약을 Claude API 없이 우회하는 기능)은 **둘 다 "방향만 확인, 나중에"로 명시적으로 유보됨.**
+- **브랜치/커밋**: `master` 단독. **(07-23 갱신) G 시리즈 진행 중** — 최신 상태는 `docs/superpowers/specs/2026-07-22-g-series-design.md` §8 진행 기록이 진실 원천(이 문서의 시점 서술보다 우선).
+- **마지막 상태(07-23)**: G-0(감사 26항목)~G-3 3라운드(IA 전면 재구성 — 진입 규약 3원칙·terms.ts 영어 Base·nav 5칸+Explore 허브·장면형 홈 2단·백링크 dedup)까지 master 병합, 909 테스트. 구 "유보 2건" 중 UX/IA 감사 후속은 **G 시리즈로 실행 완료**, PDF 요약 우회(§7 LLM 정리 노트)만 대형 트랙으로 대기.
 - **다음**: 사용자가 방향을 지시할 때까지 대기. 후보는 §7 참고.
 
 ---
@@ -67,7 +67,7 @@
 - **지도(5모드)**: 계보(특이점/블랙홀)·군집·행위자·개념 + **출처 은하수**. 점화(노드 클릭→직계 1단계 인용/피인용 잉크·금=조상·청=후손)·카드 스포트라이트·카메라 이동(venue는 고정).
 - **카드 시스템**: 공통 기반 `card-shell.tsx` 위 계보 카드 + 출처 카드. 저자 메타·신호 체크리스트·자원 줄(GitHub★·HF 링크) 통일.
 - **PDF 리더 2.0**: pdfjs 직접 구현. 하이라이트+메모+AI질문·인용 마킹(코퍼스 논문 밑줄)·목차/검색/미니맵·좌우 50:50 분할·다크 필터.
-- **홈=관제탑**: 이어읽기·재방문·미니맵·Area 그리드·다음 읽기·출처 이동·변경 소식 위젯.
+- **홈=장면형(G-3)**: 별밭 배경(클릭 무효)·상태 한 줄·Reading Queue(New 상시/Pinned/Later — 박스 없는 타이포 리스트)·우측 Next Read 추천 블록+회고 인용 블록·하단 신호 한 줄(소식·제안, 있을 때만). 구 관제탑 위젯(미니맵·Area 그리드·출처 이동·변경 소식 등)은 폐지 — 정면은 Explore·Status.
 - **CWC/GitHub/HF 수집**: repos·tasks·methods·artifacts·리더보드·trending(GitHub star/hour 직접 측정).
 - **운영 자동화**: weekly 크론(`scripts/weekly-run.ts` + `register-task.ps1`, 8스텝)·`/status` 라이브 대시보드(대기열·신선도·잡 이력·실패 논문·DB 관리 삭제).
 - **논문 완전 삭제**(`corpus/delete-paper.ts`, 71 의존성 조사·파편 0 실증).
@@ -91,7 +91,7 @@
 
 ## 4. 남은 할 일·다음 단계 (§7 "논의 대기"와 함께)
 
-1. **(유보됨) 서비스 UX/IA 감사 후속**: `docs/audit-findings.md` 46건(디자인8·UX8·IA7·언어8·배치7·흐름8) 검토 후 착수. 종합 최우선: 반응형 백링크(`?from=`)·빠른 개선 묶음(reconcile 무스타일 버튼·"← 서재" 통일·⌘K 누락·nav 뱃지 합산).
+1. **(→ 07-22~23 G 시리즈로 실행 완료 — 아래는 이력)** 서비스 UX/IA 감사 후속: `docs/audit-findings.md` 46건(디자인8·UX8·IA7·언어8·배치7·흐름8) 검토 후 착수. 종합 최우선: 반응형 백링크(`?from=`)·빠른 개선 묶음(reconcile 무스타일 버튼·"← 서재" 통일·⌘K 누락·nav 뱃지 합산).
 2. **(유보됨) PDF 요약 우회**: 방향 확정 — Claude Code **headless**(`claude -p "…" --allowedTools … --bare`)를 Windows 작업 스케줄러로 배치 실행 → `needsSummary` 큐 소진 → `docker exec psql`로 UPDATE. 비용은 Claude Code 구독 포함(API 결제 0, 단 사용량 한도 있음). Agent SDK(API 결제)·Routines(로컬 docker 접근 불가)는 부적합. 가벼운 건 Ollama·무거운 건 Claude Code 배치. **구현 미착수.**
 3. 행위자 지도 스펙 논의, 위키 2.0(D-2c) 부활, 추천 시스템 방향, 플랜 5(공유·Auth·Tunnel).
 
@@ -113,10 +113,10 @@
 - **`ops/`** — 운영 자동화: `schedule.ts`·`job-runs.ts`·`weekly-steps.ts`·`run-weekly.ts`·`status-data.ts`·`venue-confirm.ts`.
 - **`insights/`** — `cross-attention.ts`·`next-read.ts`·`venue-card.ts`.
 - **`onboarding/`** — `readiness.ts`(paperReadiness 6항). **`corpus/`** — `entries.ts`(96 큐레이션)·`seed.ts`·`dedupe.ts`·`cleanup.ts`·`delete-paper.ts`.
-- **`app/`(기타 화면)** — `page.tsx`(서재 홈)·`home/`(관제탑 위젯)·`status/`·`venues/`·`reconcile/`·`inbox/`·`tasks/`·`concepts/`·`gaps/`·`authors/`·`nav.tsx`·`command-palette.tsx`·`ui.tsx`.
+- **`app/`(기타 화면)** — `page.tsx`(장면형 홈)·`home/`(reading-queue·next-read-block·revisit-quote·sky-field·arrival-card·home-data)·`status/`·`venues/`·`reconcile/`·`inbox/`·`tasks/`·`concepts/`·`gaps/`·`authors/`·`nav.tsx`·`command-palette.tsx`·`ui.tsx`.
 - **`instrumentation.ts`** — 부팅 워커(2초 setInterval drain)·시드·백필. **핫리로드 안 됨 — 스텝 코드 변경 시 dev 재시작.**
 
-**참조 전용(읽기만)**: `C:\Claude\Pdfreader`(리더 로직 원천: links·textmap·annotate·toc·search). **문서**: `docs/superpowers/specs/`(살아있는 스펙 4개 — E benchmark-redesign, venue-galaxy, card 2종)·`docs/superpowers/plans/ROADMAP.md`(가장 상세한 살아있는 문서)·`docs/archive/`(완료 스펙 6·플랜 18)·`docs/audit-findings.md`(감사 46건, untracked).
+**참조 전용(읽기만)**: `C:\Claude\Pdfreader`(리더 로직 원천: links·textmap·annotate·toc·search). **문서**: `docs/superpowers/specs/`(살아있는 스펙 — **2026-07-22-g-series-design.md가 최신 진실 원천**, 그 외 E benchmark-redesign·venue-galaxy·card 2종)·`docs/superpowers/plans/ROADMAP.md`(가장 상세한 살아있는 문서)·`docs/archive/`(완료 스펙 6·플랜 18)·`docs/audit-findings.md`(감사 46건, untracked).
 
 ---
 
