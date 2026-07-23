@@ -21,7 +21,7 @@ import { parseLeaderboard, type BenchEval } from "@/ingest/cwc";
 import { MetricStrip } from "../../ui";
 import PaperTabs from "./paper-tabs";
 import NoteView from "./note-view";
-import type { NoteSections } from "@/notes/types";
+import type { NoteSections, NoteSignals } from "@/notes/types";
 import { flattenNoteAnchors } from "@/notes/anchor-color";
 import ReaderSplit, { ReaderBridgeProvider, HighlightJumpList } from "./reader-shell";
 import { AttachPdf } from "./attach-pdf";
@@ -295,7 +295,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                 <>
                   {note ? (
                     <div style={{ marginBottom: 20 }}>
-                      <NoteView title={paper.title ?? "(무제)"} sections={note.sections as NoteSections} model={note.model} createdAt={note.createdAt} />
+                      <NoteView title={paper.title ?? "(무제)"} sections={note.sections as NoteSections} model={note.model} createdAt={note.createdAt} signals={note.signals as NoteSignals} />
                     </div>
                   ) : (
                     <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 14px" }}>

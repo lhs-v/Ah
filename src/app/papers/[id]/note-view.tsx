@@ -6,13 +6,13 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
-import { NOTE_SECTIONS, NOTE_GROUP_LABEL, type NoteSections } from "@/notes/types";
+import { NOTE_SECTIONS, NOTE_GROUP_LABEL, type NoteSections, type NoteSignals } from "@/notes/types";
 import { noteToMarkdown } from "@/notes/to-markdown";
 import NoteAnchorChips from "./note-anchor-chips";
 import NoteCopyButton from "./note-copy-button";
 import NoteToc, { type TocItem } from "./note-toc";
 
-export default function NoteView({ title, sections, model, createdAt }: { title: string; sections: NoteSections; model: string; createdAt: Date }) {
+export default function NoteView({ title, sections, model, createdAt, signals }: { title: string; sections: NoteSections; model: string; createdAt: Date; signals?: NoteSignals }) {
   // 가시 섹션만(na 제외)에 순번(1..N)·id·그룹을 부여 — 목차·그룹 헤더·앵커 점프의 단일 원천.
   const visible = NOTE_SECTIONS.filter((s) => sections[s.key]?.status !== "na").map((s, i) => ({
     ...s,
@@ -28,6 +28,24 @@ export default function NoteView({ title, sections, model, createdAt }: { title:
         </p>
         <NoteCopyButton markdown={noteToMarkdown(title, sections)} />
       </div>
+      {/* signals.methods 칩(H-1e J): 노트가 짚은 방법(method) 신호를 메타 줄 근처 한 줄로. concepts는 허브
+          헤더(page.tsx 태스크·개념 칩)에 이미 있어 중복 회피 — methods만. 빈 배열이면 미렌더. */}
+      {signals && signals.methods.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: -14 }}>
+          {signals.methods.map((m) => (
+            <span
+              key={m}
+              style={{
+                fontSize: 11, padding: "1px 8px", borderRadius: 999,
+                border: "1px solid var(--border)", background: "var(--surface)", color: "var(--muted)",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {m}
+            </span>
+          ))}
+        </div>
+      )}
       {/* 목차(C+D ③): 가시 섹션을 순번·그룹으로 나열, 클릭 시 해당 섹션 scrollIntoView(클라 동작). */}
       <NoteToc items={toc} />
       {visible.map((s, i) => {
