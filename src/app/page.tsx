@@ -9,7 +9,7 @@ import { desc } from "drizzle-orm";
 import { db } from "@/db/client";
 import { papers } from "@/db/schema";
 import { loadHomeData } from "./home/home-data";
-import { loadRecentEvents } from "@/events/paper-events";
+import { countRecentEvents } from "@/events/paper-events";
 import { loadOpsQueueCounts, opsBadgeTotal } from "@/ops/status-data";
 import Link from "next/link";
 import { withFrom } from "@/app/nav-back";
@@ -24,8 +24,8 @@ const WEEK_MS = 7 * 86_400_000;
 
 export default async function Home() {
   const home = await loadHomeData(db);
-  // 관측 일지 "소식 N건" 행(→ /status) — 최근 14일 paper_events 건수만(목록은 강등이 아니라 제거).
-  const newsCount = (await loadRecentEvents(db)).length;
+  // 하단 신호 "소식 N건"(→ /status) — 감사 G-3: 구 loadRecentEvents().length는 limit=8에 캡 → SQL count로.
+  const newsCount = await countRecentEvents(db);
   // 상태 한 줄의 "대기열 N" — nav 뱃지와 같은 계산(W2-2 SSOT 함수 재사용, 이중화 없음).
   const opsQueue = await loadOpsQueueCounts(db).then(opsBadgeTotal).catch(() => 0);
 

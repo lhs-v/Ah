@@ -19,7 +19,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { backLabel, backTarget, backLinkRedundant, withFrom, currentPathWithQuery } from "@/app/nav-back";
-import SlimNavTabs from "@/app/slim-nav";
+import SlimNavTabs, { COMPACT_TAB_HREFS } from "@/app/slim-nav";
 import type { ReferenceRow } from "@/citations/references-view";
 import Reader, { type ReaderApi, type PageRenderInfo } from "./reader";
 import { LinkLayer } from "./link-layer";
@@ -148,7 +148,7 @@ export default function ReaderSplit({
         }}
       >
         {/* G-3: compact 탭(Home·Library·Graph)이 커버하는 맨 경로 복귀는 백링크 중복 — 숨김(규약 2를 백링크에도). */}
-        {!backLinkRedundant(back, ["/", "/library", "/graph"]) && (
+        {!backLinkRedundant(back, COMPACT_TAB_HREFS) && (
         <a href={back} style={{ fontSize: 13, color: "var(--link)", textDecoration: "none", flex: "0 0 auto", whiteSpace: "nowrap" }}>
           {backLabel(back)}
         </a>

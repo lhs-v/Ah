@@ -5,6 +5,7 @@ import { conceptDetail } from "@/classify/lens-queries";
 import { ConceptMarkdown } from "@/app/lens-markdown";
 import { CollectButton } from "@/app/collect-button";
 import { withFrom } from "@/app/nav-back";
+import { t } from "@/app/terms";
 
 // 개념 렌즈 상세 /concepts/[slug] (E-3 §4): 정의(마크다운·KaTeX) · 도입 논문(코퍼스 매칭 시 허브 링크,
 // 밖이면 arXiv 링크+수집 버튼) · 내 서재 사용 논문 타임라인(연도순) · 지도 개념 모드 링크(/graph?mode=concept).
@@ -21,7 +22,8 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
       <p style={{ fontSize: 13, marginTop: 0 }}>
-        <Link href="/concepts" style={linkStyle}>← 개념</Link>
+        {/* 감사 G-3: 백링크 라벨 하드코딩 잔존 2곳 중 하나 — terms 단일 원천으로(영어 Base 규약) */}
+        <Link href="/concepts" style={linkStyle}>← {t("concepts")}</Link>
       </p>
 
       {/* 제목 + 풀네임 + 도입연도 + 편수 */}

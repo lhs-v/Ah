@@ -1,8 +1,7 @@
 import Link from "next/link";
-import { desc, eq } from "drizzle-orm";
 import { db } from "@/db/client";
-import { paperEvents, papers } from "@/db/schema";
 import { loadStatusData } from "@/ops/status-data";
+import { loadRecentEvents } from "@/events/paper-events";
 import { RUNNER_GUARD_DAYS, type Freshness } from "@/ops/schedule";
 import RunControls from "./run-controls";
 import RetryButton from "../retry-button";
@@ -86,14 +85,9 @@ function summarize(summary: Record<string, unknown>): string {
 export default async function StatusPage() {
   const now = Date.now();
   const { freshness, runs, queue, failedPapers } = await loadStatusData(db, now);
-  // 변경 소식(G-3): NewsCard 폐지 후 paper_events 목록의 정면 거처 — 홈 관측 일지 "소식 N건 →"의 목적지.
-  //   title은 방출 시점의 완성문(스키마 주석) — 화면은 그대로 표시.
-  const events = await db
-    .select({ id: paperEvents.id, title: paperEvents.title, createdAt: paperEvents.createdAt, paperId: paperEvents.paperId, paperTitle: papers.title })
-    .from(paperEvents)
-    .innerJoin(papers, eq(paperEvents.paperId, papers.id))
-    .orderBy(desc(paperEvents.createdAt))
-    .limit(15);
+  // 변경 소식(G-3): NewsCard 폐지 후 paper_events 목록의 정면 거처 — 홈 "소식 N건 →"의 목적지.
+  //   감사 G-3: 인라인 쿼리(기간 무제한)가 홈 카운트 창(14일)과 어긋나던 SSOT 결함 → loadRecentEvents로 통일.
+  const events = await loadRecentEvents(db, 14, 15);
 
   // 딥링크(href)는 그 화면에서 실제로 처리 가능한 것만 — 나머지는 지표(hint로 해소 경로 안내).
   // needsLlm은 status=auto 회색지대라 /reconcile(pending만 표시)에 안 나타난다 → 아래 "LLM 판정"

@@ -12,12 +12,15 @@ import { usePathname } from "next/navigation";
 import { NAV_TABS, isNavTabActive } from "./nav-tabs";
 import { t } from "./terms";
 
+// 감사 G-3: compact 탭 집합의 단일 원천 — 리더 백링크 dedup(reader-shell coveredTabs)이 같은 목록을
+// 파생 소비한다(구현이 두 파일에 독립 인코딩돼 무언 드리프트하던 결함 수리).
+export const COMPACT_TERMS = ["home", "library", "graph"] as const;
+export const COMPACT_TAB_HREFS = NAV_TABS.filter((tab) => (COMPACT_TERMS as readonly string[]).includes(tab.term)).map((tab) => tab.href);
+
 export default function SlimNavTabs() {
   const pathname = usePathname();
-  // 리더 슬림바는 좁다(백링크·제목·점화 버튼과 동거) — Home·Library·Graph 3칸만 + ⌘K.
-  const tabs = NAV_TABS.filter(
-    (tab) => tab.term === "home" || tab.term === "library" || tab.term === "graph",
-  );
+  // 리더 슬림바는 좁다(백링크·제목·점화 버튼과 동거) — COMPACT_TERMS 3칸만 + ⌘K.
+  const tabs = NAV_TABS.filter((tab) => (COMPACT_TERMS as readonly string[]).includes(tab.term));
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 2, flex: "0 0 auto" }}>
       {tabs.map((tab) => {

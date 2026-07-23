@@ -5,6 +5,7 @@ import { taskDetail } from "@/classify/lens-queries";
 import { TaskMarkdown } from "@/app/lens-markdown";
 import { CollectButton } from "@/app/collect-button";
 import { withFrom } from "@/app/nav-back";
+import { t } from "@/app/terms";
 import { clampInline } from "@/app/ui";
 
 // 분야 렌즈 상세 /tasks/[slug] (E-3 §4): 설명(마크다운·태스크 링크 재작성) · 내 논문 목록 ·
@@ -30,7 +31,8 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
       <p style={{ fontSize: 13, marginTop: 0 }}>
-        <Link href="/tasks" style={linkStyle}>← 분야</Link>
+        {/* 감사 G-3: 백링크 라벨 하드코딩 잔존 — terms 단일 원천으로(영어 Base 규약) */}
+        <Link href="/tasks" style={linkStyle}>← {t("fields")}</Link>
       </p>
 
       {/* 제목 + 내 Area 색점 + 편수 */}
