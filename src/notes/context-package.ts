@@ -1,0 +1,70 @@
+// 컨텍스트 패키지(H-1 §1) — 분리 기준 "사실은 A로, 체계는 B로"(§0 2패스).
+// FactPackage(Pass A): 서재 인용 이웃(결정론 사실 — citations 직읽기, §6b 방향: citing이 cites).
+// SystemPackage(Pass B): Area 전체 리스트·Task slug·개념 slug(현행 원천: 동결 wikiPages concept —
+//   H-3에서 개념층으로 교체 예정 주석)·거절 피드(§5d — 해당 논문 note_* rejected).
+// 전량 로드 금지 — 컬럼 투영·상한. 예산: 이웃 ≤12·거절 ≤10.
+import { and, desc, eq, inArray, or } from "drizzle-orm";
+import { papers, citations, myAreas, tasks, wikiPages, classifyInbox } from "@/db/schema";
+import type { Db } from "@/db/client";
+import { NOTE_INBOX_KINDS } from "./ingest-note";
+
+const NEIGHBOR_CAP = 12;
+
+export type FactPackage = { neighbors: Array<{ title: string; year: string | null; relation: "cites" | "cited_by" }> };
+export type SystemPackage = {
+  areas: Array<{ slug: string; name: string }>;
+  taskSlugs: string[];
+  conceptSlugs: string[];
+  rejectedRecent: Array<{ kind: string; slug: string }>;
+};
+
+export async function buildFactPackage(db: Db, paperId: string): Promise<FactPackage> {
+  const rows = await db
+    .select({ citingId: citations.citingId, citedId: citations.citedId })
+    .from(citations)
+    .where(and(or(eq(citations.citingId, paperId), eq(citations.citedId, paperId)), inArray(citations.status, ["auto", "approved"])));
+  const ids = [...new Set(rows.map((r) => (r.citingId === paperId ? r.citedId : r.citingId)))].slice(0, NEIGHBOR_CAP);
+  if (ids.length === 0) return { neighbors: [] };
+  const metas = await db
+    .select({ id: papers.id, title: papers.title, year: papers.publicationDate })
+    .from(papers)
+    .where(inArray(papers.id, ids));
+  const metaOf = new Map(metas.map((m) => [m.id, m]));
+  const neighbors = rows
+    .map((r) => {
+      const otherId = r.citingId === paperId ? r.citedId : r.citingId;
+      const m = metaOf.get(otherId);
+      if (!m) return null;
+      return { title: m.title ?? "(무제)", year: m.year, relation: r.citingId === paperId ? ("cites" as const) : ("cited_by" as const) };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null)
+    .slice(0, NEIGHBOR_CAP);
+  return { neighbors };
+}
+
+export async function buildSystemPackage(db: Db, paperId: string): Promise<SystemPackage> {
+  const [areaRows, taskRows, conceptRows, rejectedRows] = await Promise.all([
+    // active만 — merged Area가 Pass B 후보로 나가면 "병합돼 사라진 Area 제안"이 된다(Task 4 자가 리뷰 ①).
+    db.select({ slug: myAreas.slug, name: myAreas.name }).from(myAreas).where(eq(myAreas.status, "active")),
+    db.select({ slug: tasks.slug }).from(tasks),
+    // 개념 목록 현행 원천 = 동결 wikiPages(type concept) — 중복 개념 제안 방지용 대조 목록으로만 사용.
+    // H-3 위키층에서 개념층 테이블로 교체한다(스펙 §5b).
+    db.select({ slug: wikiPages.slug }).from(wikiPages).where(eq(wikiPages.type, "concept")),
+    db
+      .select({ kind: classifyInbox.kind, payload: classifyInbox.payload })
+      .from(classifyInbox)
+      .where(and(eq(classifyInbox.status, "rejected"), inArray(classifyInbox.kind, [...NOTE_INBOX_KINDS])))
+      .orderBy(desc(classifyInbox.createdAt))
+      .limit(50),
+  ]);
+  const rejectedRecent = rejectedRows
+    .filter((r) => (r.payload as { paperId?: string })?.paperId === paperId)
+    .slice(0, 10)
+    .map((r) => ({ kind: r.kind, slug: ((r.payload as { slug?: string })?.slug ?? "") }));
+  return {
+    areas: areaRows,
+    taskSlugs: taskRows.map((t) => t.slug ?? "").filter(Boolean),
+    conceptSlugs: conceptRows.map((c) => c.slug).filter(Boolean),
+    rejectedRecent,
+  };
+}

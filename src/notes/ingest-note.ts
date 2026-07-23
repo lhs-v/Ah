@@ -1,0 +1,75 @@
+// 파스→검증→저장(H-1 §4) — Pass A는 paper_notes 전량 교체 upsert(트랜잭션),
+// Pass B는 인박스 적립만(§0 판단 계층 — 표시·승인은 H-2). 재상정 가드(§5d)는 결정론:
+// 같은 (paperId, kind, slug)의 rejected/pending 이 있으면 스킵. LLM 판단이 아니라 대조다.
+import { createHash } from "node:crypto";
+import { and, eq, inArray } from "drizzle-orm";
+import { papers, paperNotes, classifyInbox } from "@/db/schema";
+import type { Db } from "@/db/client";
+import { parsePassAOutput, parsePassBOutput, type NoteSections } from "./types";
+import { verifyAnchors } from "./verify-anchors";
+import { PROMPT_VERSION } from "./prompts";
+
+export function sourceHashOf(fullText: string | null): string {
+  return createHash("sha256").update(fullText ?? "").digest("hex").slice(0, 32);
+}
+
+export async function ingestPassA(
+  db: Db,
+  paperId: string,
+  raw: string,
+  meta: { model: string; contextSnapshot: unknown },
+): Promise<void> {
+  const [paper] = await db.select({ pages: papers.pages, fullText: papers.fullText }).from(papers).where(eq(papers.id, paperId));
+  if (!paper) throw new Error(`paper ${paperId} not found`);
+  const out = parsePassAOutput(raw);
+  const sections = {} as NoteSections;
+  for (const [key, s] of Object.entries(out.sections))
+    (sections as Record<string, unknown>)[key] = { ...s, anchors: verifyAnchors(s.anchors, paper.pages as string[] | null, paper.fullText) };
+  const values = {
+    paperId,
+    sections,
+    signals: out.signals,
+    contextSnapshot: meta.contextSnapshot,
+    model: meta.model,
+    promptVersion: PROMPT_VERSION,
+    sourceHash: sourceHashOf(paper.fullText),
+  };
+  await db.insert(paperNotes).values(values).onConflictDoUpdate({ target: paperNotes.paperId, set: values });
+}
+
+/** note_* 인박스 kind 3종 — 단일 원천(SSOT). 적립(여기)·노출 제외(inbox-data·status-data·classify GET)가 공유. */
+export const NOTE_INBOX_KINDS = ["note_area_suggest", "note_task_link", "note_concept_link"] as const;
+
+const KIND_OF = { area: NOTE_INBOX_KINDS[0], task: NOTE_INBOX_KINDS[1], concept: NOTE_INBOX_KINDS[2] } as const;
+
+/** 적립 건수 반환. 재상정 가드: (paperId, kind, slug) 기존 rejected/pending 존재 시 스킵. */
+export async function ingestPassB(db: Db, paperId: string, raw: string): Promise<number> {
+  const out = parsePassBOutput(raw);
+  const candidates = [
+    ...(out.areaSuggest ? [{ kind: KIND_OF.area, p: out.areaSuggest }] : []),
+    ...out.taskLinks.map((p) => ({ kind: KIND_OF.task, p })),
+    ...out.conceptLinks.map((p) => ({ kind: KIND_OF.concept, p })),
+  ];
+  if (candidates.length === 0) return 0;
+  const existing = await db
+    .select({ kind: classifyInbox.kind, payload: classifyInbox.payload, status: classifyInbox.status })
+    .from(classifyInbox)
+    .where(and(inArray(classifyInbox.kind, [...NOTE_INBOX_KINDS]), inArray(classifyInbox.status, ["pending", "rejected"])));
+  const seen = new Set(
+    existing
+      .filter((e) => (e.payload as { paperId?: string })?.paperId === paperId)
+      .map((e) => `${e.kind}:${(e.payload as { slug?: string })?.slug ?? ""}`),
+  );
+  let n = 0;
+  for (const c of candidates) {
+    if (seen.has(`${c.kind}:${c.p.slug}`)) continue;
+    await db.insert(classifyInbox).values({
+      kind: c.kind,
+      status: "pending",
+      payload: { paperId, slug: c.p.slug, reason: c.p.reason, quotes: c.p.quotes, isNew: c.p.isNew === true },
+    });
+    seen.add(`${c.kind}:${c.p.slug}`); // 같은 출력 안의 동일 (kind,slug) 반복도 차단 — LLM 출력 불신
+    n++;
+  }
+  return n;
+}

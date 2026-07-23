@@ -6,9 +6,10 @@
  *    읽는다(§8 "주간 영속 기록은 §10 job_runs" 그대로 — job_runs가 이 값의 영속 저장소).
  */
 import { cache } from "react";
-import { and, count, desc, eq, isNull, or } from "drizzle-orm";
+import { and, count, desc, eq, isNull, notInArray, or } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { citations, classifyInbox, papers, jobRuns, ingestJobs } from "@/db/schema";
+import { NOTE_INBOX_KINDS } from "@/notes/ingest-note";
 import { buildFreshnessCards, type FreshnessCard } from "./schedule";
 import { recentRuns, lastOkBySource, type JobRunRow } from "./job-runs";
 import { citationGaps } from "@/citations/gaps";
@@ -55,7 +56,11 @@ export type OpsQueueCounts = {
 // React cache()로 요청 단위 dedupe — 계산 SSOT(함수 공유)에 실행 dedupe까지.
 export const loadOpsQueueCounts = cache(async function loadOpsQueueCounts(db: Db): Promise<OpsQueueCounts> {
   const [citPending] = await db.select({ n: count() }).from(citations).where(eq(citations.status, "pending"));
-  const [clsPending] = await db.select({ n: count() }).from(classifyInbox).where(eq(classifyInbox.status, "pending"));
+  // H-1: note_* 는 적립만(표시·승인 H-2) — 뱃지가 보이지 않는 것을 세면 총량을 속인다(W2-2).
+  const [clsPending] = await db
+    .select({ n: count() })
+    .from(classifyInbox)
+    .where(and(eq(classifyInbox.status, "pending"), notInArray(classifyInbox.kind, [...NOTE_INBOX_KINDS])));
   // venue 후보: venueId null 행만 읽어 원문 문자열로 판정(isVenueCandidate 순수 술어 — §9와 동일).
   const venueRows = await db.select({ venue: papers.venue }).from(papers).where(isNull(papers.venueId));
   const venueCandidates = venueRows.filter((r) => isVenueCandidate(null, r.venue)).length;

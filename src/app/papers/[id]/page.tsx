@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { and, asc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { db } from "@/db/client";
-import { papers, paperAuthors, authors, ingestJobs, venues } from "@/db/schema";
+import { papers, paperAuthors, authors, ingestJobs, venues, paperNotes } from "@/db/schema";
 import { venueLabel } from "@/ingest/venues";
 import VenueConnect from "./venue-connect";
 import { listHighlights, listAnswersByPaper, type HighlightColor } from "@/highlights/service";
@@ -20,6 +20,8 @@ import { OverviewResources } from "./overview-resources";
 import { parseLeaderboard, type BenchEval } from "@/ingest/cwc";
 import { MetricStrip } from "../../ui";
 import PaperTabs from "./paper-tabs";
+import NoteView from "./note-view";
+import type { NoteSections } from "@/notes/types";
 import ReaderSplit, { ReaderBridgeProvider, HighlightJumpList } from "./reader-shell";
 import { AttachPdf } from "./attach-pdf";
 import type { HighlightRow, AnswerRow } from "./annotation-layer";
@@ -55,6 +57,8 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   }));
   // 관계 탭(유래·파급 Top5+문맥·미니 계보) — Task 7.
   const relations = await loadRelations(db, id).catch(() => ({ origins: [], impacts: [] }));
+  // 정리 노트(H-1 §5) — 개요 탭 예약석 실현. 없으면 undefined(기존 개요는 그대로 유지).
+  const [note] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, id));
 
   // 주목 교차(E-4 §5) — 허브 로드 시 lazy 재계산 후 highlightId별 세상 문장 조회. 실패는 조용히 빈 맵
   // (인사이트는 부가 — 본문·탭 회귀를 막는다). 클라 직렬화 위해 Map → Record 변환.
@@ -283,8 +287,19 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                 </div>
               }
               overview={
-                // 개요 탭: 초록 → 자원 블록(저장소·HF·벤치). 헤더는 위로 승격됨.
-                <div>
+                // 개요 탭(H-1 §5): 정리 노트(paper-tabs "예약석" 실현) 먼저, 기존 초록·자원 블록은
+                // 그 아래 그대로 유지(노트 없으면 안내 한 줄만 — 기존 요소 삭제 금지).
+                <>
+                  {note ? (
+                    <div style={{ marginBottom: 20 }}>
+                      <NoteView sections={note.sections as NoteSections} model={note.model} createdAt={note.createdAt} />
+                    </div>
+                  ) : (
+                    <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 14px" }}>
+                      정리 노트 없음 — npm run notes:run으로 생성(H-1). 자동 트리거는 H-5.
+                    </p>
+                  )}
+                  <div>
                   {paper.abstract ? (
                     <p style={{ fontSize: 15, lineHeight: 1.6, color: "var(--text)", margin: 0, maxWidth: 760 }}>
                       {paper.abstract}
@@ -311,7 +326,8 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                         : [];
                     })()}
                   />
-                </div>
+                  </div>
+                </>
               }
               relations={<RelationsTab paperId={id} relations={relations} />}
               references={refs.length > 0 ? <ReferencesTab paperId={id} rows={refs} /> : (

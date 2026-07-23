@@ -1,4 +1,5 @@
 import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { NOTE_INBOX_KINDS } from "@/notes/ingest-note";
 import fs from "node:fs/promises";
 import { papers, edges, citationMentions, wikiPages, wikiLinks, activityLog, classifyInbox, attentionCross } from "@/db/schema";
 import type { Db } from "@/db/client";
@@ -53,7 +54,8 @@ export async function deletePaper(db: Db, id: string): Promise<DeleteResult> {
 
     // ③ activity_log(set null 고아 방지) ④ classify_inbox(jsonb payload.paperId)
     await tx.delete(activityLog).where(eq(activityLog.paperId, id));
-    await tx.delete(classifyInbox).where(and(eq(classifyInbox.kind, "unclassified_paper"), sql`${classifyInbox.payload}->>'paperId' = ${id}`));
+    // H-1 최종 리뷰 Issue 2: note_* 3종도 payload.paperId 참조(jsonb·FK 없음) — 누락 시 유령 제안 잔존("파편 0" 계약).
+    await tx.delete(classifyInbox).where(and(inArray(classifyInbox.kind, ["unclassified_paper", ...NOTE_INBOX_KINDS]), sql`${classifyInbox.payload}->>'paperId' = ${id}`));
 
     // papers 삭제 → cascade 17종 자동 정리.
     await tx.delete(papers).where(eq(papers.id, id));

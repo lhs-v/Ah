@@ -78,7 +78,7 @@ describe("loadInboxData — 4섹션 분류", () => {
 });
 
 describe("loadOpsQueueCounts — nav 뱃지 합산 소스(W2-2)", () => {
-  it("분류 인박스 pending 총계를 센다(kind 무관·approved 제외)", async () => {
+  it("분류 인박스 pending 총계를 센다(approved 제외·note_* 제외 — 뱃지는 거짓말하지 않는다)", async () => {
     const db = await createTestDb();
     await seedMyAreas(db);
     const [task] = await db.insert(tasks).values({ cwcId: "t1", name: "t", slug: "t", level: 0 }).returning();
@@ -86,6 +86,8 @@ describe("loadOpsQueueCounts — nav 뱃지 합산 소스(W2-2)", () => {
       { kind: "unmapped_task", payload: { taskId: task.id }, status: "pending" },
       { kind: "split_proposal", payload: { areaSlug: "lm", areaId: "x" }, status: "pending" },
       { kind: "unmapped_task", payload: { taskId: task.id }, status: "approved" }, // 제외
+      // H-1: note_* 는 적립만(표시·승인 H-2) — 인박스에 안 보이므로 뱃지에도 안 센다(W2-2).
+      { kind: "note_task_link", payload: { paperId: "p1", slug: "lm" }, status: "pending" }, // 제외
     ]);
     const counts = await loadOpsQueueCounts(db);
     expect(counts.classify).toBe(2);

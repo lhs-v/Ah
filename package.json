@@ -13,7 +13,8 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "ops:weekly": "tsx --env-file=.env.local scripts/weekly-run.ts"
+    "ops:weekly": "tsx --env-file=.env.local scripts/weekly-run.ts",
+    "notes:run": "tsx --env-file=.env.local scripts/note-run.ts"
   },
   "keywords": [],
   "author": "",
