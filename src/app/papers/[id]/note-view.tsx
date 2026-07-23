@@ -7,15 +7,20 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import { NOTE_SECTIONS, type NoteSections } from "@/notes/types";
+import { noteToMarkdown } from "@/notes/to-markdown";
 import NoteAnchorChips from "./note-anchor-chips";
+import NoteCopyButton from "./note-copy-button";
 
-export default function NoteView({ sections, model, createdAt }: { sections: NoteSections; model: string; createdAt: Date }) {
+export default function NoteView({ title, sections, model, createdAt }: { title: string; sections: NoteSections; model: string; createdAt: Date }) {
   const visible = NOTE_SECTIONS.filter((s) => sections[s.key]?.status !== "na");
   return (
     <div className="note-view" style={{ display: "flex", flexDirection: "column", gap: 26 }}>
-      <p style={{ margin: 0, fontSize: 11.5, color: "var(--muted)" }}>
-        정리 노트 · {model} · {createdAt.toISOString().slice(0, 10)} — 인용 칩(↳)을 누르면 원문 해당 위치로 이동
-      </p>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+        <p style={{ margin: 0, fontSize: 11.5, color: "var(--muted)" }}>
+          정리 노트 · {model} · {createdAt.toISOString().slice(0, 10)} — 인용 칩(↳)을 누르면 원문 해당 위치로 이동
+        </p>
+        <NoteCopyButton markdown={noteToMarkdown(title, sections)} />
+      </div>
       {visible.map((s) => {
         const sec = sections[s.key];
         return (
