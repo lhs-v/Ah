@@ -1,11 +1,58 @@
 "use client";
 
-import { useCallback, useContext, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { exportMarkdown } from "@/viewer/export-md";
+import { noteSectionElementId } from "@/notes/types";
 import type { HighlightRow, AnswerRow } from "./annotation-layer";
-import { HighlightsLiveContext } from "./reader-shell";
+import { HighlightsLiveContext, ReaderBridgeContext } from "./reader-shell";
 
 type TabKey = "overview" | "relations" | "references" | "citedBy" | "highlights";
+
+// PDF→개요 역점프(H-1e 2차) 섹션 펄스 — note-view 섹션에 잠깐 좌측 accent 글로우. 셸 안 anchor-layer의
+//   펄스와 별개(그건 PDF 밑줄, 이건 개요 섹션). 자족 CSS 1회 주입. reduced-motion이면 정적 강조로 폴백.
+const NOTE_SECTION_PULSE_CLASS = "ah-note-sec-pulse";
+const NOTE_SECTION_PULSE_CSS = `
+.${NOTE_SECTION_PULSE_CLASS} {
+  animation: ah-note-sec-pulse 1100ms ease-out 1;
+  border-radius: 4px;
+}
+@keyframes ah-note-sec-pulse {
+  0%   { box-shadow: 0 0 0 0 rgba(93,192,168,0); background: rgba(93,192,168,0); }
+  20%  { box-shadow: -6px 0 0 0 var(--accent-teal); background: rgba(93,192,168,0.10); }
+  100% { box-shadow: 0 0 0 0 rgba(93,192,168,0); background: rgba(93,192,168,0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .${NOTE_SECTION_PULSE_CLASS} { animation: none; outline: 2px solid var(--accent-teal); }
+}
+`;
+
+/** 개요 섹션 요소로 스크롤 + 펄스(PDF 앵커 역점프의 도착 동작). 요소가 아직 없으면(탭 전환 직후 렌더 전)
+ *  짧게 폴링해 나타나면 실행. 반환: 진행 중 폴링 취소 함수(연타 시 이전 취소). 순수 DOM — 셸 상태 불필요. */
+function revealNoteSectionInDom(sectionKey: string): () => void {
+  const id = noteSectionElementId(sectionKey);
+  const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const run = (el: HTMLElement) => {
+    el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+    el.classList.remove(NOTE_SECTION_PULSE_CLASS);
+    void el.offsetWidth; // reflow로 애니메이션 재시작(연타 대응)
+    el.classList.add(NOTE_SECTION_PULSE_CLASS);
+    window.setTimeout(() => el.classList.remove(NOTE_SECTION_PULSE_CLASS), 1200);
+  };
+  const tryOnce = (): boolean => {
+    const el = document.getElementById(id);
+    if (!el) return false;
+    run(el);
+    return true;
+  };
+  if (tryOnce()) return () => {};
+  // 탭 전환(setActive) 직후엔 개요 패널이 아직 마운트 전일 수 있다 → 짧게 폴링(최대 ~1.5s).
+  let ticks = 0;
+  const iv = window.setInterval(() => {
+    ticks++;
+    if (tryOnce() || ticks >= 30) window.clearInterval(iv);
+  }, 50);
+  return () => window.clearInterval(iv);
+}
 
 /**
  * 정보 탭 바 (D-2u Task 3): 개요 | 참고문헌 N | 하이라이트 N.
@@ -57,6 +104,25 @@ export default function PaperTabs({
   const live = useContext(HighlightsLiveContext);
   const liveHighlightCount = live ? live.items.length : highlightCount;
 
+  // ── PDF→개요 역점프(H-1e 2차) ────────────────────────────────────────────────
+  // PaperTabs가 개요 탭 활성 상태의 소유자이므로 revealNoteSection 브리지 슬롯을 여기서 채운다:
+  // (1) 개요 탭으로 전환(다른 탭이었으면), (2) note-sec-{key}로 스크롤 + 펄스. 탭 전환 직후 개요 패널이
+  // 아직 마운트 전일 수 있어 revealNoteSectionInDom이 짧게 폴링한다. 셸의 anchor-layer 밑줄 클릭이 호출.
+  const bridge = useContext(ReaderBridgeContext);
+  const revealCancelRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!bridge) return;
+    bridge.revealNoteSection = (sectionKey: string) => {
+      setActive("overview"); // 개요 탭이 아니면 전환(요소가 개요 패널 안에만 있으므로)
+      revealCancelRef.current(); // 이전 폴링 취소(연타)
+      revealCancelRef.current = revealNoteSectionInDom(sectionKey);
+    };
+    return () => {
+      if (bridge) bridge.revealNoteSection = null;
+      revealCancelRef.current();
+    };
+  }, [bridge]);
+
   const tabs: { key: TabKey; label: string }[] = [
     { key: "overview", label: "개요" },
     { key: "relations", label: "관계" },
@@ -67,6 +133,8 @@ export default function PaperTabs({
 
   return (
     <section style={{ padding: "1rem" }}>
+      {/* PDF→개요 역점프 섹션 펄스 CSS(자족 1회 주입) */}
+      <style>{NOTE_SECTION_PULSE_CSS}</style>
       {/* 탭 바 위 고정 헤더(문서 정체성 앵커 — 어느 탭에서도 보임) */}
       {header}
 

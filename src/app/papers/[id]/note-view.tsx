@@ -6,7 +6,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
-import { NOTE_SECTIONS, NOTE_GROUP_LABEL, SUMMARY_KEY, getNoteSummary, type NoteSections, type NoteSignals } from "@/notes/types";
+import { NOTE_SECTIONS, NOTE_GROUP_LABEL, SUMMARY_KEY, getNoteSummary, noteSectionElementId, type NoteSections, type NoteSignals } from "@/notes/types";
 import { noteToMarkdown } from "@/notes/to-markdown";
 import { anchorSectionColor } from "@/notes/anchor-color";
 import NoteAnchorChips from "./note-anchor-chips";
@@ -18,7 +18,7 @@ export default function NoteView({ title, sections, model, createdAt, signals }:
   const visible = NOTE_SECTIONS.filter((s) => sections[s.key]?.status !== "na").map((s, i) => ({
     ...s,
     num: i + 1,
-    id: `note-sec-${s.key}`, // scrollIntoView 대상(목차 클릭)
+    id: noteSectionElementId(s.key), // scrollIntoView 대상(목차 클릭 · PDF 앵커 역점프)
   }));
   const toc: TocItem[] = visible.map((s) => ({ id: s.id, num: s.num, label: s.label, group: s.group }));
   // 리드 요약(h1-4 A): 최상단 "이게 무슨 논문인가" 블록. 구 노트(summary 신설 전)는 null → 미표시(하위호환).

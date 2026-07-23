@@ -47,6 +47,12 @@ export type NoteSummary = { md: string; anchors: NoteAnchor[] };
 //   NOTE_SECTIONS 순회 대상이 아니라 렌더·검증이 별도 처리한다(스키마 무변경으로 summary 저장).
 export const SUMMARY_KEY = "_summary" as const;
 
+/** 개요 섹션 DOM id(note-view가 부여·PDF→개요 역점프가 대상으로 삼는 단일 계약). 양쪽이 이 함수를 써
+ *  id 규칙이 드리프트하지 않게 한다(H-1e 2차 역방향 배선). */
+export function noteSectionElementId(sectionKey: string): string {
+  return `note-sec-${sectionKey}`;
+}
+
 export type PassAOutput = { summary: NoteSummary; sections: NoteSections; signals: NoteSignals };
 export type NoteProposal = { slug: string; reason: string; quotes: string[]; isNew?: boolean };
 export type PassBOutput = { areaSuggest: NoteProposal | null; taskLinks: NoteProposal[]; conceptLinks: NoteProposal[] };

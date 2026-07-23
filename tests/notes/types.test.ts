@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { NOTE_SECTIONS, parsePassAOutput, parsePassBOutput, getNoteSummary, type NoteSections } from "@/notes/types";
+import { NOTE_SECTIONS, parsePassAOutput, parsePassBOutput, getNoteSummary, noteSectionElementId, type NoteSections } from "@/notes/types";
 
 describe("notes/types", () => {
   it("섹션 키 11종·한국어 라벨·그룹을 노출한다", () => {
@@ -69,6 +69,12 @@ describe("notes/types", () => {
     expect(getNoteSummary({ background: { md: "x", anchors: [], status: "ok" } } as unknown as NoteSections)).toBeNull();
     // 빈 md는 그릴 게 없으니 null
     expect(getNoteSummary({ _summary: { md: "", anchors: [] } } as unknown as NoteSections)).toBeNull();
+  });
+
+  it("noteSectionElementId: 개요 섹션 DOM id 계약(note-sec-{key})", () => {
+    // note-view의 부여 규칙과 PDF→개요 역점프의 대상이 이 함수를 공유해 드리프트를 막는다.
+    expect(noteSectionElementId("framework")).toBe("note-sec-framework");
+    expect(noteSectionElementId("background")).toBe("note-sec-background");
   });
 
   it("parsePassBOutput: 제안 배열을 파싱하고 빈 근거는 걸러낸다", () => {
