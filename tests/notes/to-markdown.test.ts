@@ -29,4 +29,16 @@ describe("noteToMarkdown", () => {
     const md = noteToMarkdown("P", sections({ limitations: { md: "부분 서술", status: "insufficient" } }));
     expect(md).toContain("## 한계 _(본문 근거 부족)_");
   });
+
+  it("리드 요약(_summary)이 있으면 제목 아래에 넣는다(h1-4 A)", () => {
+    const s = sections({ background: { md: "본문.", status: "ok" } });
+    (s as Record<string, unknown>)._summary = { md: "이게 무슨 논문인지 요약.", anchors: [] };
+    const md = noteToMarkdown("P", s);
+    expect(md).toContain("# P\n\n이게 무슨 논문인지 요약.");
+  });
+
+  it("구 노트(_summary 없음)는 요약 없이 조립한다(하위호환)", () => {
+    const md = noteToMarkdown("P", sections({ background: { md: "본문.", status: "ok" } }));
+    expect(md.startsWith("# P\n\n## 연구 배경·동기")).toBe(true);
+  });
 });

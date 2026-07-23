@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { papers, paperNotes, classifyInbox } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { parsePassAOutput, parsePassBOutput, type NoteSections } from "./types";
+import { parsePassAOutput, parsePassBOutput, SUMMARY_KEY, type NoteSections } from "./types";
 import { verifyAnchors } from "./verify-anchors";
 import { PROMPT_VERSION } from "./prompts";
 
@@ -25,6 +25,12 @@ export async function ingestPassA(
   const sections = {} as NoteSections;
   for (const [key, s] of Object.entries(out.sections))
     (sections as Record<string, unknown>)[key] = { ...s, anchors: verifyAnchors(s.anchors, paper.pages as string[] | null, paper.fullText) };
+  // h1-4 A: summary를 sections._summary 특수 키로 저장(마이그레이션 회피). 앵커는 섹션과 동일 검증 파이프.
+  //   NOTE_SECTIONS 순회엔 없으므로 그룹·목차·순번에 끼지 않고, note-view가 최상단 리드 블록으로 별도 렌더.
+  (sections as Record<string, unknown>)[SUMMARY_KEY] = {
+    md: out.summary.md,
+    anchors: verifyAnchors(out.summary.anchors, paper.pages as string[] | null, paper.fullText),
+  };
   const values = {
     paperId,
     sections,

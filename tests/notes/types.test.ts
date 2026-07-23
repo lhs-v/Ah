@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { NOTE_SECTIONS, parsePassAOutput, parsePassBOutput } from "@/notes/types";
+import { NOTE_SECTIONS, parsePassAOutput, parsePassBOutput, getNoteSummary, type NoteSections } from "@/notes/types";
 
 describe("notes/types", () => {
   it("섹션 키 11종·한국어 라벨·그룹을 노출한다", () => {
@@ -22,6 +22,30 @@ describe("notes/types", () => {
     expect(out.sections.limitations.status).toBe("na");
   });
 
+  it("parsePassAOutput: 최상위 summary(md+anchors)를 파싱한다(h1-4 리드 요약)", () => {
+    const raw = JSON.stringify({
+      summary: { md: "이 논문은 **scaling law**를 실증한다.", anchors: [{ quote: "scaling laws" }, { quote: "" }] },
+      sections: { background: { md: "본문.", anchors: [], status: "ok" } },
+      signals: {},
+    });
+    const out = parsePassAOutput(raw);
+    expect(out.summary.md).toBe("이 논문은 **scaling law**를 실증한다.");
+    // 앵커는 quote만 파싱(page/verified는 검증 단계에서), 빈 quote는 걸러진다
+    expect(out.summary.anchors).toEqual([{ quote: "scaling laws", page: null, verified: false }]);
+  });
+
+  it("parsePassAOutput: summary 없으면 빈 md·빈 anchors로 안전 파싱한다(구 노트 하위호환)", () => {
+    const raw = JSON.stringify({ sections: {}, signals: {} });
+    const out = parsePassAOutput(raw);
+    expect(out.summary).toEqual({ md: "", anchors: [] });
+  });
+
+  it("parsePassAOutput: summary가 문자열 등 이상형이면 빈값으로 폴백한다(LLM 출력 불신)", () => {
+    const raw = JSON.stringify({ summary: "그냥 문자열", sections: {}, signals: {} });
+    const out = parsePassAOutput(raw);
+    expect(out.summary).toEqual({ md: "", anchors: [] });
+  });
+
   it("parsePassAOutput: 코드펜스 감싼 JSON도 허용, 깨진 JSON은 throw", () => {
     expect(parsePassAOutput("```json\n{\"sections\":{},\"signals\":{}}\n```").sections.background.status).toBe("na");
     expect(() => parsePassAOutput("not json")).toThrow();
@@ -33,6 +57,18 @@ describe("notes/types", () => {
       signals: {},
     });
     expect(parsePassAOutput(raw).sections.use_cases.status).toBe("na");
+  });
+
+  it("getNoteSummary: 저장된 sections._summary를 꺼낸다", () => {
+    const sections = { _summary: { md: "리드.", anchors: [{ quote: "q", page: 1, verified: true }] } } as unknown as NoteSections;
+    expect(getNoteSummary(sections)).toEqual({ md: "리드.", anchors: [{ quote: "q", page: 1, verified: true }] });
+  });
+
+  it("getNoteSummary: 구 노트(_summary 없음)·빈 md는 null 반환(하위호환 — 리드 블록 미표시)", () => {
+    // 구 노트: sections에 _summary 키 자체가 없다
+    expect(getNoteSummary({ background: { md: "x", anchors: [], status: "ok" } } as unknown as NoteSections)).toBeNull();
+    // 빈 md는 그릴 게 없으니 null
+    expect(getNoteSummary({ _summary: { md: "", anchors: [] } } as unknown as NoteSections)).toBeNull();
   });
 
   it("parsePassBOutput: 제안 배열을 파싱하고 빈 근거는 걸러낸다", () => {

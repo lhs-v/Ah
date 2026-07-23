@@ -38,11 +38,29 @@ export type NoteSection = { md: string; anchors: NoteAnchor[]; status: "ok" | "i
 export type NoteSections = Record<NoteSectionKey, NoteSection>;
 export type NoteSignals = { concepts: string[]; methods: string[]; problems: string[] };
 
-export type PassAOutput = { sections: NoteSections; signals: NoteSignals };
+// summary(h1-4 A): "이게 무슨 논문인가" 2~5줄 리드 요약(핵심 기여 중심). NoteSections와 별개 최상위.
+//   NOTE_SECTIONS 순회에 끼면 안 되므로(그룹·목차·순번 대상이 아님) 별도 타입으로 둔다.
+//   DB엔 sections._summary 특수 키로 저장(마이그레이션 회피 — 아래 SUMMARY_KEY). 렌더는 note-view가 최상단 리드 블록으로.
+export type NoteSummary = { md: string; anchors: NoteAnchor[] };
+
+// sections jsonb 안에 리드 요약을 담는 특수 키(NOTE_SECTIONS 11키와 겹치지 않는 밑줄 접두). 이 키는
+//   NOTE_SECTIONS 순회 대상이 아니라 렌더·검증이 별도 처리한다(스키마 무변경으로 summary 저장).
+export const SUMMARY_KEY = "_summary" as const;
+
+export type PassAOutput = { summary: NoteSummary; sections: NoteSections; signals: NoteSignals };
 export type NoteProposal = { slug: string; reason: string; quotes: string[]; isNew?: boolean };
 export type PassBOutput = { areaSuggest: NoteProposal | null; taskLinks: NoteProposal[]; conceptLinks: NoteProposal[] };
 
 const EMPTY_SECTION: NoteSection = { md: "", anchors: [], status: "na" };
+
+/** 저장된 sections(jsonb)에서 리드 요약을 꺼낸다(h1-4 A). _summary가 없거나 이상형이면 null —
+ *  구 노트(summary 신설 전)는 항상 null이라 렌더가 리드 블록을 안 그린다(하위호환). 순수·방어적. */
+export function getNoteSummary(sections: NoteSections): NoteSummary | null {
+  const su = (sections as Record<string, unknown>)[SUMMARY_KEY] as { md?: unknown; anchors?: unknown } | undefined;
+  if (!su || typeof su !== "object" || typeof su.md !== "string" || su.md.trim() === "") return null;
+  const anchors = Array.isArray(su.anchors) ? (su.anchors as NoteAnchor[]) : [];
+  return { md: su.md, anchors };
+}
 
 /** 코드펜스·전후 잡담 허용 — 첫 { 부터 마지막 } 까지를 JSON으로 시도(기존 stripJsonFences 계열 관례). */
 function extractJson(raw: string): unknown {
@@ -55,8 +73,17 @@ function extractJson(raw: string): unknown {
 const strArr = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
 
+/** anchors 배열(quote만) → NoteAnchor[](page/verified는 검증 단계에서). 빈 quote·비배열은 걸러 [] . */
+function parseAnchors(v: unknown): NoteAnchor[] {
+  return Array.isArray(v)
+    ? (v as Array<{ quote?: unknown }>)
+        .filter((a) => typeof a?.quote === "string" && (a.quote as string).trim() !== "")
+        .map((a) => ({ quote: (a.quote as string).trim(), page: null, verified: false }))
+    : [];
+}
+
 export function parsePassAOutput(raw: string): PassAOutput {
-  const j = extractJson(raw) as { sections?: Record<string, unknown>; signals?: Record<string, unknown> };
+  const j = extractJson(raw) as { summary?: unknown; sections?: Record<string, unknown>; signals?: Record<string, unknown> };
   if (typeof j !== "object" || j === null || typeof j.sections !== "object" || j.sections === null)
     throw new Error("Pass A 출력에 sections가 없다");
   const sections = {} as NoteSections;
@@ -68,17 +95,18 @@ export function parsePassAOutput(raw: string): PassAOutput {
       sections[key] = EMPTY_SECTION; // 미제출·빈 섹션 = na(§2 정직 표기)
       continue;
     }
-    const anchors: NoteAnchor[] = Array.isArray(s.anchors)
-      ? (s.anchors as Array<{ quote?: unknown }>)
-          .filter((a) => typeof a?.quote === "string" && (a.quote as string).trim() !== "")
-          .map((a) => ({ quote: (a.quote as string).trim(), page: null, verified: false }))
-      : [];
     // H-1 최종 리뷰 Issue 3: 명시적 na는 md가 있어도 존중 — "해당 없음" 서술이 ok로 승격되면 §2 정직 표기 우회.
     const status = s.status === "na" ? "na" : s.status === "insufficient" ? "insufficient" : "ok";
-    sections[key] = { md: s.md, anchors, status };
+    sections[key] = { md: s.md, anchors: parseAnchors(s.anchors), status };
   }
+  // summary(h1-4 A): 없거나 이상형(문자열 등)이면 빈값 폴백 — 구 노트 하위호환·LLM 출력 불신.
+  const su = j.summary as { md?: unknown; anchors?: unknown } | undefined;
+  const summary: NoteSummary =
+    su && typeof su === "object" && typeof su.md === "string" && su.md.trim() !== ""
+      ? { md: su.md, anchors: parseAnchors(su.anchors) }
+      : { md: "", anchors: [] };
   const sig = (j.signals ?? {}) as Record<string, unknown>;
-  return { sections, signals: { concepts: strArr(sig.concepts), methods: strArr(sig.methods), problems: strArr(sig.problems) } };
+  return { summary, sections, signals: { concepts: strArr(sig.concepts), methods: strArr(sig.methods), problems: strArr(sig.problems) } };
 }
 
 /** 근거(quotes 또는 reason) 없는 제안은 버린다 — 블랙박스 금지(§0). */

@@ -6,8 +6,9 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
-import { NOTE_SECTIONS, NOTE_GROUP_LABEL, type NoteSections, type NoteSignals } from "@/notes/types";
+import { NOTE_SECTIONS, NOTE_GROUP_LABEL, SUMMARY_KEY, getNoteSummary, type NoteSections, type NoteSignals } from "@/notes/types";
 import { noteToMarkdown } from "@/notes/to-markdown";
+import { anchorSectionColor } from "@/notes/anchor-color";
 import NoteAnchorChips from "./note-anchor-chips";
 import NoteCopyButton from "./note-copy-button";
 import NoteToc, { type TocItem } from "./note-toc";
@@ -20,6 +21,9 @@ export default function NoteView({ title, sections, model, createdAt, signals }:
     id: `note-sec-${s.key}`, // scrollIntoView 대상(목차 클릭)
   }));
   const toc: TocItem[] = visible.map((s) => ({ id: s.id, num: s.num, label: s.label, group: s.group }));
+  // 리드 요약(h1-4 A): 최상단 "이게 무슨 논문인가" 블록. 구 노트(summary 신설 전)는 null → 미표시(하위호환).
+  const summary = getNoteSummary(sections);
+  const summaryColor = anchorSectionColor(SUMMARY_KEY);
   return (
     <div className="note-view" style={{ display: "flex", flexDirection: "column", gap: 26 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
@@ -44,6 +48,19 @@ export default function NoteView({ title, sections, model, createdAt, signals }:
               {m}
             </span>
           ))}
+        </div>
+      )}
+      {/* 리드 요약(h1-4 A): "이게 무슨 논문인가"를 목차 위 최상단에. 좌측 금색 accent 바 + 약간 큰 글씨.
+          앵커 칩(_summary 키 → 금색)으로 근거 원문 점프. 구 노트는 summary=null이라 이 블록이 통째로 빠진다. */}
+      {summary && (
+        <div style={{ borderLeft: `3px solid ${summaryColor}`, paddingLeft: 14 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--muted)", letterSpacing: 0.4, textTransform: "uppercase", margin: "0 0 6px" }}>
+            요약
+          </div>
+          <div style={{ fontSize: 15.5, lineHeight: 1.7, color: "var(--text)" }}>
+            <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>{summary.md}</ReactMarkdown>
+          </div>
+          <NoteAnchorChips anchors={summary.anchors} sectionKey={SUMMARY_KEY} />
         </div>
       )}
       {/* 목차(C+D ③): 가시 섹션을 순번·그룹으로 나열, 클릭 시 해당 섹션 scrollIntoView(클라 동작). */}

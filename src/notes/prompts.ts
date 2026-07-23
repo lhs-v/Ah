@@ -5,12 +5,27 @@ import type { FactPackage, SystemPackage } from "./context-package";
 
 // h1-3(사용자 검수): mermaid 제거 — 순수 markdown(표·화살표·목록)으로 흐름을 표현해 앱·Confluence
 //   어디서든 별도 렌더러 없이 읽히게(§2). mermaid는 렌더러 의존이라 붙여넣는 곳에서 코드로 보임.
-export const PROMPT_VERSION = "h1-3";
+// h1-4(정보설계 감사 4건 + 사용자 요구): (A) 최상위 summary 리드 요약 2~5줄 신설 — "이게 무슨 논문인가"를
+//   핵심 기여 중심으로 앞머리에. (E) 실험/비교 표에 원본 Table 번호 명시 + 캡션 앵커로 원문 표 역점프.
+//   (G) 화자 구분 강화 — 저자 주장은 앵커로 뒷받침, 정리자 해석은 '(정리자 해석)' 마커로 명시(날조 금지 강화).
+//   (I) 데이터셋·지표 정형화 — 성능은 가능하면 markdown 표(| 데이터셋 | 지표 | 값 | 대비 |).
+export const PROMPT_VERSION = "h1-4";
 
 const TERM_RULE =
   "연구 용어(모델명·기법·지표 — 예: transformer, attention, ablation, BLEU)는 영어 원형을 보존하고 번역하지 마라. 설명 문장은 한국어로 쓴다.";
+// h1-4 G(화자 구분): NO_FABRICATION 강화 — 저자 주장·수치는 반드시 앵커로 뒷받침, 정리자 해석은 명시 마커.
 const NO_FABRICATION =
-  "각 섹션의 anchors에는 본문에서 그대로 옮긴 원문 인용(영어)을 담아라. 본문에 없으면 만들지 말고 해당 섹션 status를 \"insufficient\" 또는 \"na\"로 표기하라 — 본문에 없으면 없다고 하는 것이 정답이다.";
+  "각 섹션의 anchors에는 본문에서 그대로 옮긴 원문 인용(영어)을 담아라. 본문에 없으면 만들지 말고 해당 섹션 status를 \"insufficient\" 또는 \"na\"로 표기하라 — 본문에 없으면 없다고 하는 것이 정답이다. " +
+  "저자의 구체적 주장·수치는 반드시 원문 인용(anchors)으로 뒷받침하라. 원문에 없는 너의 해석·평가는 삼가되, 꼭 필요하면 그 문장을 '(정리자 해석)'으로 명시하라 — 저자의 말과 정리자의 해석을 뒤섞지 마라. 확실하지 않은 것을 단정하지 마라.";
+// h1-4 A(리드 요약): 최상위 summary — "이게 무슨 논문인가"를 2~5줄, 핵심 기여 중심으로. 섹션보다 먼저 쓴다.
+const SUMMARY_RULE =
+  "가장 먼저 최상위 summary를 2~5줄로 써라: 이 논문이 무엇을 왜 어떻게 해결했는지 핵심 기여 중심으로 — 처음 읽는 사람이 한눈에 '무슨 논문인가'를 잡게. summary.anchors에는 그 요지를 뒷받침하는 원문 인용을 담아라(섹션 anchors와 같은 규칙).";
+// h1-4 E(표→원문 Table 역점프): 실험/비교 표에 원본 표 번호를 명시하고, 그 표의 핵심 수치 원문 문장을 앵커로.
+const TABLE_ANCHOR_RULE =
+  "실험/비교 표를 만들 때 표 바로 위나 캡션에 원본 표 번호를 명시하라(예: `**Table 5 (원문)**`). 그리고 그 표의 핵심 수치가 나온 원문 문장을 해당 섹션 anchors에 포함해, 독자가 앵커로 원문 표 근처로 되짚어갈 수 있게 하라.";
+// h1-4 I(데이터셋·지표 정형화): 성능은 가능하면 markdown 표로 — 어떤 벤치마크의 어떤 metric인지 명시.
+const DATASET_RULE =
+  "experiments·comparison 섹션에서 성능은 가능하면 markdown 표로 정형화하라: `| 데이터셋 | 지표 | 값 | (기존 방법 대비) |` 형태로, 어떤 벤치마크(dataset)의 어떤 metric인지 명시한다.";
 // md 구조화(h1-3) — 순수 markdown만. mermaid·다이어그램 코드 금지(붙여넣는 곳에서 렌더러가 없으면 코드로 보임).
 // 흐름/아키텍처는 화살표 표기·번호 목록·표로 표현 → 앱과 Confluence 모두 네이티브 렌더.
 const MD_STRUCTURE =
@@ -28,10 +43,13 @@ export function buildPassAPrompt(input: { title: string; context: string; fact: 
   return [
     `너는 AI 논문 정리 전문가다. 아래 논문을 깊게 읽고 구조화 정리 노트를 JSON으로만 출력하라(설명·서문 금지).`,
     TERM_RULE,
+    SUMMARY_RULE,
     NO_FABRICATION,
     MD_STRUCTURE,
+    TABLE_ANCHOR_RULE,
+    DATASET_RULE,
     `서재 인용 이웃(사실 — "기존 접근법 한계"에서 해당되면 실명으로 언급 가능):\n${neighbors}`,
-    `출력 형식(JSON): {"sections": {<key>: {"md": string, "anchors": [{"quote": string}], "status": "ok"|"insufficient"|"na"}}, "signals": {"concepts": string[], "methods": string[], "problems": string[]}}`,
+    `출력 형식(JSON): {"summary": {"md": string, "anchors": [{"quote": string}]}, "sections": {<key>: {"md": string, "anchors": [{"quote": string}], "status": "ok"|"insufficient"|"na"}}, "signals": {"concepts": string[], "methods": string[], "problems": string[]}}`,
     `sections의 key는 다음 11종만 사용:\n${sectionList}`,
     `signals는 Pass B(분류 제안)의 입력이다 — 이 논문의 핵심 개념·방법·문제를 영어 소문자 슬러그 스타일로.`,
     `# 논문: ${input.title}`,
