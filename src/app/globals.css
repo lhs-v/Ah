@@ -116,3 +116,48 @@ body {
     align-items: start;
   }
 }
+
+/* 정리 노트 뷰(H-1b) — md 구조화 렌더: 표·코드·인용의 읽기 스타일(줄글+도표 혼합). */
+.note-view table {
+  border-collapse: collapse;
+  margin: 10px 0;
+  font-size: 13.5px;
+  width: auto;
+  max-width: 100%;
+  display: block;
+  overflow-x: auto;
+}
+.note-view th, .note-view td {
+  border: 1px solid var(--border);
+  padding: 5px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+.note-view th { background: var(--surface); font-weight: 600; }
+.note-view pre {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.note-view code { font-size: 0.92em; }
+.note-view :not(pre) > code {
+  background: var(--surface);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.note-view ul, .note-view ol { padding-left: 22px; margin: 8px 0; }
+.note-view li { margin: 3px 0; }
+.note-view blockquote {
+  border-left: 3px solid var(--border);
+  margin: 8px 0;
+  padding: 2px 0 2px 12px;
+  color: var(--muted);
+}
+.note-view p { margin: 8px 0; }
+.note-view h4 { font-size: 13.5px; font-weight: 600; margin: 12px 0 4px; }
+/* mermaid 미도입 폴백: ```mermaid 블록도 코드로 읽히게(다이어그램 소스 노출 — 없는 것보다 정보) */
+.note-view pre code.language-mermaid { color: var(--muted); }

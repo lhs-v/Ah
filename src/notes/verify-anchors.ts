@@ -17,12 +17,18 @@ export function verifyAnchors(
   const normFull = fullText != null ? normalizeForMatch(fullText) : null;
   return anchors.map((a) => {
     const q = normalizeForMatch(a.quote);
-    if (q.length < 8) return { ...a, page: null, verified: false }; // 너무 짧은 인용은 우연 일치 위험 — 미배치 처리
+    if (q.length < 8) return { ...a, page: null, verified: false, yRatio: undefined }; // 너무 짧은 인용은 우연 일치 위험 — 미배치 처리
     if (normPages) {
-      const idx = normPages.findIndex((p) => p.includes(q));
-      if (idx >= 0) return { ...a, page: idx + 1, verified: true };
+      for (let idx = 0; idx < normPages.length; idx++) {
+        const at = normPages[idx].indexOf(q);
+        if (at >= 0) {
+          // yRatio(H-1b): 페이지 내 문자 오프셋 비율 — 리더 점프의 대략 위치(정밀 렌더 높이 아님, 상/중/하 근사).
+          const yRatio = normPages[idx].length > 0 ? at / normPages[idx].length : 0;
+          return { ...a, page: idx + 1, verified: true, yRatio };
+        }
+      }
     }
-    if (normFull?.includes(q)) return { ...a, page: null, verified: true };
-    return { ...a, page: null, verified: false };
+    if (normFull?.includes(q)) return { ...a, page: null, verified: true, yRatio: undefined };
+    return { ...a, page: null, verified: false, yRatio: undefined };
   });
 }

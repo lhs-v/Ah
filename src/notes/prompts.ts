@@ -3,12 +3,16 @@
 import { NOTE_SECTIONS, type NoteSignals } from "./types";
 import type { FactPackage, SystemPackage } from "./context-package";
 
-export const PROMPT_VERSION = "h1-1";
+// h1-2(사용자 검수): md 구조화 지시 추가 — 줄글보다 표·목록·mermaid 다이어그램으로 읽기 쉽게(§2).
+export const PROMPT_VERSION = "h1-2";
 
 const TERM_RULE =
   "연구 용어(모델명·기법·지표 — 예: transformer, attention, ablation, BLEU)는 영어 원형을 보존하고 번역하지 마라. 설명 문장은 한국어로 쓴다.";
 const NO_FABRICATION =
   "각 섹션의 anchors에는 본문에서 그대로 옮긴 원문 인용(영어)을 담아라. 본문에 없으면 만들지 말고 해당 섹션 status를 \"insufficient\" 또는 \"na\"로 표기하라 — 본문에 없으면 없다고 하는 것이 정답이다.";
+// md 구조화(h1-2) — 각 섹션 md는 GitHub-flavored markdown. 읽기 쉬운 구조를 적극 사용하되 줄글 설명도 함께.
+const MD_STRUCTURE =
+  "각 섹션의 md는 읽기 좋게 구조화하라: 나열은 불릿/번호 목록, 비교·수치·ablation은 markdown 표(| |), 프로세스 흐름·아키텍처는 ```mermaid``` 다이어그램(flowchart TD 또는 graph LR), 수식은 $...$/$$...$$, 코드/의사코드는 ```로 감싼다. 단 모든 것을 도표로 만들지 말고, 이해를 돕는 곳에만 쓰고 맥락은 산문으로 설명한다. framework·flow·components 섹션은 특히 다이어그램이 유용하다.";
 
 export function buildPassAPrompt(input: { title: string; context: string; fact: FactPackage }): string {
   const sectionList = NOTE_SECTIONS.map((s) => `- ${s.key}: ${s.label}`).join("\n");
@@ -20,6 +24,7 @@ export function buildPassAPrompt(input: { title: string; context: string; fact: 
     `너는 AI 논문 정리 전문가다. 아래 논문을 깊게 읽고 구조화 정리 노트를 JSON으로만 출력하라(설명·서문 금지).`,
     TERM_RULE,
     NO_FABRICATION,
+    MD_STRUCTURE,
     `서재 인용 이웃(사실 — "기존 접근법 한계"에서 해당되면 실명으로 언급 가능):\n${neighbors}`,
     `출력 형식(JSON): {"sections": {<key>: {"md": string, "anchors": [{"quote": string}], "status": "ok"|"insufficient"|"na"}}, "signals": {"concepts": string[], "methods": string[], "problems": string[]}}`,
     `sections의 key는 다음 11종만 사용:\n${sectionList}`,
