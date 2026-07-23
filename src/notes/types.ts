@@ -1,0 +1,80 @@
+// 노트 타입·파서(H-1 §2·§3) — LLM 출력의 수동 검증(zod 미사용 — 저장소 관례: 검증 실패는 throw→재시도).
+// 용어 규칙(§2): 연구 용어 영어 보존은 프롬프트(§ Task 4) 책임 — 파서는 구조만 검증한다.
+
+export const NOTE_SECTIONS = [
+  { key: "background", label: "연구 배경·동기" },
+  { key: "prior_limits", label: "기존 접근법 한계" },
+  { key: "problems", label: "핵심 문제" },
+  { key: "framework", label: "프레임워크" },
+  { key: "principles", label: "핵심 원리" },
+  { key: "components", label: "주요 구성요소" },
+  { key: "flow", label: "전체 프로세스 흐름" },
+  { key: "experiments", label: "실험 결과·성능·비용" },
+  { key: "comparison", label: "기존 방법 비교·ablation" },
+  { key: "use_cases", label: "실제 use case" },
+  { key: "limitations", label: "한계" },
+] as const;
+export type NoteSectionKey = (typeof NOTE_SECTIONS)[number]["key"];
+
+export type NoteAnchor = { quote: string; page: number | null; verified: boolean };
+export type NoteSection = { md: string; anchors: NoteAnchor[]; status: "ok" | "insufficient" | "na" };
+export type NoteSections = Record<NoteSectionKey, NoteSection>;
+export type NoteSignals = { concepts: string[]; methods: string[]; problems: string[] };
+
+export type PassAOutput = { sections: NoteSections; signals: NoteSignals };
+export type NoteProposal = { slug: string; reason: string; quotes: string[]; isNew?: boolean };
+export type PassBOutput = { areaSuggest: NoteProposal | null; taskLinks: NoteProposal[]; conceptLinks: NoteProposal[] };
+
+const EMPTY_SECTION: NoteSection = { md: "", anchors: [], status: "na" };
+
+/** 코드펜스·전후 잡담 허용 — 첫 { 부터 마지막 } 까지를 JSON으로 시도(기존 stripJsonFences 계열 관례). */
+function extractJson(raw: string): unknown {
+  const s = raw.indexOf("{");
+  const e = raw.lastIndexOf("}");
+  if (s < 0 || e <= s) throw new Error("노트 출력에서 JSON을 찾지 못했다");
+  return JSON.parse(raw.slice(s, e + 1));
+}
+
+const strArr = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
+
+export function parsePassAOutput(raw: string): PassAOutput {
+  const j = extractJson(raw) as { sections?: Record<string, unknown>; signals?: Record<string, unknown> };
+  if (typeof j !== "object" || j === null || typeof j.sections !== "object" || j.sections === null)
+    throw new Error("Pass A 출력에 sections가 없다");
+  const sections = {} as NoteSections;
+  for (const { key } of NOTE_SECTIONS) {
+    const s = (j.sections as Record<string, unknown>)[key] as
+      | { md?: unknown; anchors?: unknown; status?: unknown }
+      | undefined;
+    if (!s || typeof s.md !== "string" || s.md.trim() === "") {
+      sections[key] = EMPTY_SECTION; // 미제출·빈 섹션 = na(§2 정직 표기)
+      continue;
+    }
+    const anchors: NoteAnchor[] = Array.isArray(s.anchors)
+      ? (s.anchors as Array<{ quote?: unknown }>)
+          .filter((a) => typeof a?.quote === "string" && (a.quote as string).trim() !== "")
+          .map((a) => ({ quote: (a.quote as string).trim(), page: null, verified: false }))
+      : [];
+    const status = s.status === "insufficient" ? "insufficient" : "ok";
+    sections[key] = { md: s.md, anchors, status };
+  }
+  const sig = (j.signals ?? {}) as Record<string, unknown>;
+  return { sections, signals: { concepts: strArr(sig.concepts), methods: strArr(sig.methods), problems: strArr(sig.problems) } };
+}
+
+/** 근거(quotes 또는 reason) 없는 제안은 버린다 — 블랙박스 금지(§0). */
+function toProposal(v: unknown): NoteProposal | null {
+  const p = v as { slug?: unknown; reason?: unknown; quotes?: unknown; isNew?: unknown } | null;
+  if (!p || typeof p.slug !== "string" || p.slug.trim() === "") return null;
+  const reason = typeof p.reason === "string" ? p.reason.trim() : "";
+  const quotes = strArr(p.quotes);
+  if (reason === "" && quotes.length === 0) return null;
+  return { slug: p.slug.trim(), reason, quotes, isNew: p.isNew === true };
+}
+
+export function parsePassBOutput(raw: string): PassBOutput {
+  const j = extractJson(raw) as { areaSuggest?: unknown; taskLinks?: unknown; conceptLinks?: unknown };
+  const arr = (v: unknown) => (Array.isArray(v) ? v.map(toProposal).filter((x): x is NoteProposal => x !== null) : []);
+  return { areaSuggest: toProposal(j.areaSuggest), taskLinks: arr(j.taskLinks), conceptLinks: arr(j.conceptLinks) };
+}
