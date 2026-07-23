@@ -25,11 +25,16 @@ function arg(name: string): string | null {
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : null;
 }
 
-/** claude -p 호출 — stdin 프롬프트·stdout 텍스트. 실패는 throw(호출부가 논문 단위로 격리). */
+/** claude -p 호출 — stdin 프롬프트·stdout 텍스트. 실패는 throw(호출부가 논문 단위로 격리).
+ *  Windows: claude는 npm 심(claude.cmd)이라 확장자 없는 execFile은 ENOENT, .cmd 직접 spawn은
+ *  Node의 EINVAL 가드에 걸린다 — win32는 claude.cmd + shell 경유(인자가 고정 플래그뿐이라 안전). */
 function claudeP(prompt: string, model: string | null): string {
   const args = ["-p"];
   if (model) args.push("--model", model);
-  return execFileSync("claude", args, { input: prompt, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 15 * 60_000 });
+  const isWin = process.platform === "win32";
+  return execFileSync(isWin ? "claude.cmd" : "claude", args, {
+    input: prompt, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 15 * 60_000, shell: isWin,
+  });
 }
 
 async function main() {
