@@ -6,13 +6,20 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
-import { NOTE_SECTIONS, type NoteSections } from "@/notes/types";
+import { NOTE_SECTIONS, NOTE_GROUP_LABEL, type NoteSections } from "@/notes/types";
 import { noteToMarkdown } from "@/notes/to-markdown";
 import NoteAnchorChips from "./note-anchor-chips";
 import NoteCopyButton from "./note-copy-button";
+import NoteToc, { type TocItem } from "./note-toc";
 
 export default function NoteView({ title, sections, model, createdAt }: { title: string; sections: NoteSections; model: string; createdAt: Date }) {
-  const visible = NOTE_SECTIONS.filter((s) => sections[s.key]?.status !== "na");
+  // 가시 섹션만(na 제외)에 순번(1..N)·id·그룹을 부여 — 목차·그룹 헤더·앵커 점프의 단일 원천.
+  const visible = NOTE_SECTIONS.filter((s) => sections[s.key]?.status !== "na").map((s, i) => ({
+    ...s,
+    num: i + 1,
+    id: `note-sec-${s.key}`, // scrollIntoView 대상(목차 클릭)
+  }));
+  const toc: TocItem[] = visible.map((s) => ({ id: s.id, num: s.num, label: s.label, group: s.group }));
   return (
     <div className="note-view" style={{ display: "flex", flexDirection: "column", gap: 26 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
@@ -21,13 +28,24 @@ export default function NoteView({ title, sections, model, createdAt }: { title:
         </p>
         <NoteCopyButton markdown={noteToMarkdown(title, sections)} />
       </div>
-      {visible.map((s) => {
+      {/* 목차(C+D ③): 가시 섹션을 순번·그룹으로 나열, 클릭 시 해당 섹션 scrollIntoView(클라 동작). */}
+      <NoteToc items={toc} />
+      {visible.map((s, i) => {
         const sec = sections[s.key];
+        // 그룹 경계(C+D ②): 이 섹션이 새 그룹의 시작이면 위에 그룹 헤더(동기·접근·결과·평가)를 낸다.
+        const isGroupStart = i === 0 || visible[i - 1].group !== s.group;
         return (
-          <section key={s.key}>
+          <section key={s.key} id={s.id} style={{ scrollMarginTop: 12 }}>
+            {isGroupStart && (
+              <div style={{ fontSize: 11, fontWeight: 700, color: "var(--muted)", letterSpacing: 0.4, textTransform: "uppercase", margin: "0 0 10px" }}>
+                {NOTE_GROUP_LABEL[s.group]}
+              </div>
+            )}
             {/* 섹션 라벨은 h 태그가 아닌 div[role=heading] — globals `.note-view h1~h4`(md 내부 강등 규칙)의
-                영향을 받지 않아 항상 md 내부 heading보다 크다(H-1e B 위계 역전 수정의 핵심). */}
+                영향을 받지 않아 항상 md 내부 heading보다 크다(H-1e B 위계 역전 수정의 핵심).
+                순번(C+D ①): 라벨 앞에 "N." — 가시 섹션 기준 1..N. */}
             <div role="heading" aria-level={3} style={{ fontSize: 15.5, fontWeight: 700, margin: "0 0 8px", color: "var(--text)", letterSpacing: -0.1 }}>
+              <span style={{ color: "var(--muted)", fontWeight: 600, marginRight: 6 }}>{s.num}.</span>
               {s.label}
               {sec.status === "insufficient" && (
                 <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 400, color: "var(--muted)" }}>(본문 근거 부족)</span>

@@ -1,20 +1,31 @@
 // 노트 타입·파서(H-1 §2·§3) — LLM 출력의 수동 검증(zod 미사용 — 저장소 관례: 검증 실패는 throw→재시도).
 // 용어 규칙(§2): 연구 용어 영어 보존은 프롬프트(§ Task 4) 책임 — 파서는 구조만 검증한다.
 
+// group(H-1e C+D): 11섹션을 4개 서사 단계로 묶는다(왜→무엇·어떻게→결과→평가). 순수 상수라 재생성 불요.
+//   note-view가 그룹 경계에 헤더를 넣고 목차를 그룹으로 접는다.
 export const NOTE_SECTIONS = [
-  { key: "background", label: "연구 배경·동기" },
-  { key: "prior_limits", label: "기존 접근법 한계" },
-  { key: "problems", label: "핵심 문제" },
-  { key: "framework", label: "프레임워크" },
-  { key: "principles", label: "핵심 원리" },
-  { key: "components", label: "주요 구성요소" },
-  { key: "flow", label: "전체 프로세스 흐름" },
-  { key: "experiments", label: "실험 결과·성능·비용" },
-  { key: "comparison", label: "기존 방법 비교·ablation" },
-  { key: "use_cases", label: "실제 use case" },
-  { key: "limitations", label: "한계" },
+  { key: "background", label: "연구 배경·동기", group: "motivation" },
+  { key: "prior_limits", label: "기존 접근법 한계", group: "motivation" },
+  { key: "problems", label: "핵심 문제", group: "approach" },
+  { key: "framework", label: "프레임워크", group: "approach" },
+  { key: "principles", label: "핵심 원리", group: "approach" },
+  { key: "components", label: "주요 구성요소", group: "approach" },
+  { key: "flow", label: "전체 프로세스 흐름", group: "approach" },
+  { key: "experiments", label: "실험 결과·성능·비용", group: "result" },
+  { key: "comparison", label: "기존 방법 비교·ablation", group: "result" },
+  { key: "use_cases", label: "실제 use case", group: "eval" },
+  { key: "limitations", label: "한계", group: "eval" },
 ] as const;
 export type NoteSectionKey = (typeof NOTE_SECTIONS)[number]["key"];
+export type NoteSectionGroup = (typeof NOTE_SECTIONS)[number]["group"];
+
+// 그룹 한국어 라벨(note-view 그룹 헤더·목차 소제목). motivation=왜·approach=무엇·어떻게·result=결과·eval=평가.
+export const NOTE_GROUP_LABEL: Record<NoteSectionGroup, string> = {
+  motivation: "동기",
+  approach: "접근",
+  result: "결과",
+  eval: "평가",
+};
 
 // 앵커 3단계(H-1c 사용자): 완전일치=exact(정확)·근사일치=near(주의, 표현 변형 — 결정론 n-gram)·
 //   무매칭=none(미배치). 학술 인용은 원문을 그대로 안 옮기므로 표현 변형이 정상 — near를 할루시네이션과 구분한다.
