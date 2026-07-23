@@ -16,7 +16,8 @@ export const NOTE_SECTIONS = [
 ] as const;
 export type NoteSectionKey = (typeof NOTE_SECTIONS)[number]["key"];
 
-export type NoteAnchor = { quote: string; page: number | null; verified: boolean };
+// yRatio(H-1b): 검증 성공 시 페이지 내 세로 위치 근사(0~1) — 리더 점프 정밀도. 미배치·page null이면 undefined.
+export type NoteAnchor = { quote: string; page: number | null; verified: boolean; yRatio?: number };
 export type NoteSection = { md: string; anchors: NoteAnchor[]; status: "ok" | "insufficient" | "na" };
 export type NoteSections = Record<NoteSectionKey, NoteSection>;
 export type NoteSignals = { concepts: string[]; methods: string[]; problems: string[] };

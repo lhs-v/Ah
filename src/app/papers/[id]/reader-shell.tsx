@@ -47,7 +47,7 @@ const SAVE_DEBOUNCE_MS = 1000; // 이어읽기 저장 디바운스(§3.6 Task 6)
 // 하이라이트 탭(paper-tabs 내부)과 리더 셸은 page.tsx에서 형제 트리다. "펼침 + 스크롤"은 셸이
 // 소유하므로, 공용 조상 프로바이더가 셸이 채우는 가변 핸들을 탭에 노출한다(ref 유사 · 리렌더 무관).
 type JumpBridge = { jumpTo: ((page: number, yRatio: number) => void) | null };
-const ReaderBridgeContext = createContext<JumpBridge | null>(null);
+export const ReaderBridgeContext = createContext<JumpBridge | null>(null);
 
 /** page.tsx가 접이식 원문 + 정보 탭 영역을 감싸는 프로바이더. 셸이 jumpTo를 채우고 탭이 소비. */
 export function ReaderBridgeProvider({ children }: { children: ReactNode }) {

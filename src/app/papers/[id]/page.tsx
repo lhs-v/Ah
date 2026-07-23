@@ -292,7 +292,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                 <>
                   {note ? (
                     <div style={{ marginBottom: 20 }}>
-                      <NoteView sections={note.sections as NoteSections} model={note.model} createdAt={note.createdAt} />
+                      <NoteView title={paper.title ?? "(무제)"} sections={note.sections as NoteSections} model={note.model} createdAt={note.createdAt} />
                     </div>
                   ) : (
                     <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 14px" }}>
