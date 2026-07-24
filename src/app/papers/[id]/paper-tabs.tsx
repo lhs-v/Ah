@@ -6,7 +6,7 @@ import { noteSectionElementId } from "@/notes/types";
 import type { HighlightRow, AnswerRow } from "./annotation-layer";
 import { HighlightsLiveContext, ReaderBridgeContext } from "./reader-shell";
 
-type TabKey = "overview" | "relations" | "references" | "citedBy" | "highlights";
+type TabKey = "overview" | "relations" | "references" | "citedBy" | "highlights" | "suggestions";
 
 // PDF→개요 역점프(H-1e 2차) 섹션 펄스 — note-view 섹션에 잠깐 좌측 accent 글로우. 셸 안 anchor-layer의
 //   펄스와 별개(그건 PDF 밑줄, 이건 개요 섹션). 자족 CSS 1회 주입. reduced-motion이면 정적 강조로 폴백.
@@ -71,18 +71,22 @@ export default function PaperTabs({
   referenceCount,
   citedByCount,
   highlightCount,
+  suggestionCount,
   header,
   overview,
   relations,
   references,
   citedBy,
   highlights,
+  suggestions,
   exportData,
 }: {
   referenceCount: number;
   // 피인용 탭(07-17 — 구 세상의 밑줄 대체): 수집된 문맥 "문장" 수(그룹 수 아님 — 총 피인용과 혼동 방지).
   citedByCount: number;
   highlightCount: number;
+  // A-1b: 제안 탭 라벨 개수(task+concept, note_* pending 인박스 — 전역 /inbox와 동일 원천).
+  suggestionCount: number;
   // 탭 바 위 고정 헤더(제목·저자·계량 등) — 어느 탭에서도 보인다.
   header: ReactNode;
   overview: ReactNode;
@@ -91,6 +95,8 @@ export default function PaperTabs({
   references: ReactNode;
   citedBy: ReactNode;
   highlights: ReactNode;
+  // A-1b: 제안 탭(TASK/CONCEPT 섹션 — paper-suggestions-tab.tsx). 하이라이트 탭 옆에 배치(사용자 요구).
+  suggestions: ReactNode;
   // 하이라이트 탭 상단 "내보내기 .md" 버튼용 데이터(서버 초기 스냅샷 + 최신 GET 보정).
   exportData: {
     paperId: string;
@@ -129,6 +135,7 @@ export default function PaperTabs({
     { key: "references", label: `참고문헌 ${referenceCount}` },
     { key: "citedBy", label: `피인용 문맥 ${citedByCount}` },
     { key: "highlights", label: `하이라이트 ${liveHighlightCount}` },
+    { key: "suggestions", label: `제안 ${suggestionCount}` },
   ];
 
   return (
@@ -186,6 +193,7 @@ export default function PaperTabs({
             {highlights}
           </div>
         )}
+        {active === "suggestions" && suggestions}
       </div>
     </section>
   );

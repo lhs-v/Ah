@@ -298,7 +298,9 @@ function EvolutionRowView({ row, onDone }: { row: EvolutionRow; onDone: () => vo
 }
 
 // ── 정리 노트 제안 카드(H-2a) — note_task_link·note_concept_link 공용 ───────
-function NoteSuggestionCard({
+// A-1b: 허브 "제안" 탭(paper-suggestions-tab.tsx)이 재사용하도록 export — 전역 인박스와
+// 동일 카드로 파편화 0(승인/거절 액션·스타일 모두 여기 한 곳에서만 정의).
+export function NoteSuggestionCard({
   row,
   kind,
   onDone,
