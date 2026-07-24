@@ -76,6 +76,53 @@ describe("approveNoteTaskLink", () => {
     const [inboxRow] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
     expect(inboxRow.status).toBe("pending");
   });
+
+  it("존재하지 않는 인박스 id → {ok:false}", async () => {
+    const result = await approveNoteTaskLink(db, "00000000-0000-0000-0000-000000000000");
+    expect(result.ok).toBe(false);
+  });
+
+  it("이미 처리된(approved) 인박스 행 → {ok:false}", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [row] = await db
+      .insert(classifyInbox)
+      .values({
+        kind: "note_task_link",
+        status: "approved",
+        payload: { paperId: p.id, slug: "language-modelling", reason: "r", quotes: ["q"], isNew: false },
+      })
+      .returning();
+
+    const result = await approveNoteTaskLink(db, row.id);
+    expect(result.ok).toBe(false);
+  });
+
+  it("kind 불일치(note_concept_link 행에 approveNoteTaskLink 호출) → {ok:false}, 부작용 없음(여전히 pending)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const inboxId = await seedConcept(db, p.id, "attention", false);
+
+    const result = await approveNoteTaskLink(db, inboxId);
+    expect(result.ok).toBe(false);
+
+    const [inboxRow] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
+    expect(inboxRow.status).toBe("pending");
+  });
+
+  it("이미 primary paperTask가 있는 논문에 기존 task slug 승인 → 새 행 isPrimary=false", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [existingTask] = await db.insert(tasks).values({ name: "Vision", slug: "vision" }).returning();
+    await db.insert(paperTasks).values({ paperId: p.id, taskId: existingTask.id, isPrimary: true, source: "cwc" });
+
+    const [t] = await db.insert(tasks).values({ name: "Language Modelling", slug: "language-modelling" }).returning();
+    const inboxId = await seedInbox(db, p.id, "language-modelling", false);
+
+    const result = await approveNoteTaskLink(db, inboxId);
+    expect(result).toEqual({ ok: true });
+
+    const links = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p.id), eq(paperTasks.taskId, t.id)));
+    expect(links).toHaveLength(1);
+    expect(links[0].isPrimary).toBe(false);
+  });
 });
 
 async function seedConcept(

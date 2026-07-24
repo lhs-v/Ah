@@ -23,7 +23,13 @@ export async function approveNoteTaskLink(db: Db, inboxId: string): Promise<Appr
   let [task] = await db.select({ id: tasks.id }).from(tasks).where(eq(tasks.slug, slug));
   if (!task) {
     if (!isNew) return { ok: false, error: "태스크 없음(isNew 아님)" };
-    [task] = await db.insert(tasks).values({ cwcId: null, name: slug, slug, origin: "approved" }).returning({ id: tasks.id });
+    const inserted = await db.insert(tasks)
+      .values({ cwcId: null, name: slug, slug, origin: "approved" })
+      .onConflictDoNothing()
+      .returning({ id: tasks.id });
+    // 동시 승인 레이스: 다른 실행이 먼저 만들었으면 returning이 비어 있으니 slug로 재조회(멱등).
+    task = inserted[0] ?? (await db.select({ id: tasks.id }).from(tasks).where(eq(tasks.slug, slug)))[0];
+    if (!task) return { ok: false, error: "태스크 생성 실패" };
   }
 
   const existingPrimary = await db.select().from(paperTasks)
@@ -45,7 +51,13 @@ export async function approveNoteConceptLink(db: Db, inboxId: string): Promise<A
   if (!method) {
     if (!isNew) return { ok: false, error: "개념 없음(isNew 아님)" };
     // 신규 개념 = promoted method(§5e — mentions 승격과 동형). 페이지는 조립식 뷰(H-3)라 여기선 엔티티+링크만.
-    [method] = await db.insert(methods).values({ cwcId: null, name: slug, slug, origin: "promoted", status: "active" }).returning({ id: methods.id });
+    const inserted = await db.insert(methods)
+      .values({ cwcId: null, name: slug, slug, origin: "promoted", status: "active" })
+      .onConflictDoNothing()
+      .returning({ id: methods.id });
+    // 동시 승인 레이스: 다른 실행이 먼저 만들었으면 returning이 비어 있으니 slug로 재조회(멱등).
+    method = inserted[0] ?? (await db.select({ id: methods.id }).from(methods).where(eq(methods.slug, slug)))[0];
+    if (!method) return { ok: false, error: "개념 생성 실패" };
   }
 
   await db.insert(paperMethods)
