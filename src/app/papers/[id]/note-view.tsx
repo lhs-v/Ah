@@ -6,13 +6,13 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
-import { NOTE_SECTIONS, NOTE_GROUP_LABEL, SUMMARY_KEY, getNoteSummary, noteSectionElementId, type NoteSections, type NoteSignals } from "@/notes/types";
+import { NOTE_SECTIONS, NOTE_GROUP_LABEL, SUMMARY_KEY, getNoteSummary, noteSectionElementId, type NoteSections } from "@/notes/types";
 import { noteToMarkdown } from "@/notes/to-markdown";
 import { anchorSectionColor } from "@/notes/anchor-color";
 import NoteAnchorChips from "./note-anchor-chips";
 import NoteCopyButton from "./note-copy-button";
 
-export default function NoteView({ title, sections, model, createdAt, signals }: { title: string; sections: NoteSections; model: string; createdAt: Date; signals?: NoteSignals }) {
+export default function NoteView({ title, sections, model, createdAt }: { title: string; sections: NoteSections; model: string; createdAt: Date }) {
   // 가시 섹션만(na 제외)에 순번(1..N)·id·그룹을 부여 — 그룹 헤더·PDF 앵커 역점프의 단일 원천.
   // (목차는 07-24 제거 — 사용자 "개요 내 목차 링크는 없어도 괜찮다". id는 역점프가 계속 쓴다.)
   const visible = NOTE_SECTIONS.filter((s) => sections[s.key]?.status !== "na").map((s, i) => ({
@@ -31,25 +31,10 @@ export default function NoteView({ title, sections, model, createdAt, signals }:
         </p>
         <NoteCopyButton markdown={noteToMarkdown(title, sections)} />
       </div>
-      {/* signals.methods 칩(H-1e J): 노트가 짚은 방법(method) 신호를 메타 줄 근처 한 줄로. concepts는 허브
-          헤더(page.tsx 태스크·개념 칩)에 이미 있어 중복 회피 — methods만. 빈 배열이면 미렌더. */}
-      {signals && signals.methods.length > 0 && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: -14 }}>
-          {signals.methods.map((m) => (
-            <span
-              key={m}
-              style={{
-                fontSize: 11, padding: "1px 8px", borderRadius: 999,
-                border: "1px solid var(--border)", background: "var(--surface)", color: "var(--muted)",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {m}
-            </span>
-          ))}
-        </div>
-      )}
-      {/* 리드 요약(h1-4 A): "이게 무슨 논문인가"를 목차 위 최상단에. 좌측 금색 accent 바 + 약간 큰 글씨.
+      {/* method 칩(구 H-1e J) 07-24 제거: signals.methods는 미승인 Pass A 날것 신호라, 확정처럼 노출하면
+          "판단 계층=제안→승인"(스펙 §0) 2단계 분류를 우회한다(사용자 지적). methods는 화면 칩이 아니라
+          Pass B 입력·향후 개념층으로만 흐른다. note.signals는 DB에 그대로 보존(표시만 내림). */}
+      {/* 리드 요약(h1-4 A): "이게 무슨 논문인가"를 최상단에. 좌측 금색 accent 바 + 약간 큰 글씨.
           앵커 칩(_summary 키 → 금색)으로 근거 원문 점프. 구 노트는 summary=null이라 이 블록이 통째로 빠진다. */}
       {summary && (
         <div style={{ borderLeft: `3px solid ${summaryColor}`, paddingLeft: 14 }}>
