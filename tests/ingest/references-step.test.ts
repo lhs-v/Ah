@@ -84,6 +84,50 @@ describe("references 스텝", () => {
   });
 });
 
+describe("references 스텝 — S2 0건 PDF 서지 파싱 폴백 (source 표기)", () => {
+  const FULLTEXT_WITH_BIB =
+    "Some Paper\nIntro text.\n" +
+    "References\n" +
+    "[1] A. One and B. Two. First Cited Paper. arXiv preprint arXiv:2312.00752, 2023.\n" +
+    "[2] C. Three, D. Four, and E. Five. Second Cited Paper. NeurIPS, 2020.\n" +
+    "[3] F. Six. Third Cited Paper. arXiv preprint arXiv:1706.03762, 2017.\n";
+
+  it("S2가 0개 반환하고 fullText에 서지가 있으면 parseBibliography로 폴백해 source='pdf'로 저장한다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "S2Empty", s2Id: "s2-empty", fullText: FULLTEXT_WITH_BIB }).returning();
+    const steps = stepsWith(async () => []); // S2 references API가 0개 반환(referenceCount=0)
+    await steps.references(db, p.id);
+    const rows = await db.select().from(paperReferences).where(eq(paperReferences.paperId, p.id));
+    expect(rows.length).toBe(3);
+    expect(rows.every((r) => r.source === "pdf")).toBe(true);
+    expect(rows.some((r) => r.citedArxivId === "2312.00752")).toBe(true);
+    expect(rows.some((r) => r.citedArxivId === "1706.03762")).toBe(true);
+    const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "graph"));
+    expect(jobs).toHaveLength(1);
+  });
+
+  it("S2가 참고문헌을 정상 반환하면 각 행에 source='s2'를 명시한다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "GPT-3", s2Id: "s2-gpt3", fullText: FULLTEXT_WITH_BIB }).returning();
+    const steps = stepsWith(async () => REFS);
+    await steps.references(db, p.id);
+    const rows = await db.select().from(paperReferences).where(eq(paperReferences.paperId, p.id));
+    expect(rows.length).toBe(2);
+    expect(rows.every((r) => r.source === "s2")).toBe(true); // fullText가 있어도 S2가 우선(폴백 안 탐)
+  });
+
+  it("S2가 0개 반환하고 fullText도 없으면 아무 것도 쓰지 않는다(no-op — 기존 행 보존)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "NoFullText", s2Id: "s2-nofulltext" }).returning();
+    await db.insert(paperReferences).values({ paperId: p.id, citedS2Id: "stale-kept", source: "s2" });
+    const steps = stepsWith(async () => []);
+    await steps.references(db, p.id);
+    const rows = await db.select().from(paperReferences).where(eq(paperReferences.paperId, p.id));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].citedS2Id).toBe("stale-kept"); // 폴백 자료가 없으면 기존 행을 지우지 않는다
+  });
+});
+
 describe("reception 스텝 재배선", () => {
   it("reception의 다음 스텝은 이제 references다", async () => {
     const db = await createTestDb();

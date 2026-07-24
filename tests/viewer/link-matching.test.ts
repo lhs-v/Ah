@@ -10,6 +10,7 @@ function row(citedTitle: string | null): ReferenceRow {
     citedCitationCount: null, citedOpenAccessPdfUrl: null,
     state: "info_only", corpusPaperId: null,
     tier: null, grade: 0, mentionCount: 0, influential: false, sections: [],
+    source: "s2",
   } as ReferenceRow;
 }
 

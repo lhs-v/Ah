@@ -1,0 +1,1 @@
+ALTER TABLE "paper_references" ADD COLUMN "source" text DEFAULT 's2' NOT NULL;

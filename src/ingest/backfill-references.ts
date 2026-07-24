@@ -2,6 +2,7 @@ import { eq, and, inArray } from "drizzle-orm";
 import { papers, paperReferences, ingestJobs } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { s2References, type ReferenceItem } from "./semantic-scholar";
+import { parseBibliography } from "@/citations/parse-references";
 
 const THROTTLE_MS = 1_100; // S2 1 rps 준수 (키 보유 기준)
 
@@ -26,23 +27,42 @@ export async function backfillMissingReferences(
         .where(and(eq(ingestJobs.step, "references"), inArray(ingestJobs.status, ["pending", "running"])))
     ).map((r) => r.id),
   );
-  const all = await db.select({ id: papers.id, s2Id: papers.s2Id }).from(papers);
+  const all = await db.select({ id: papers.id, s2Id: papers.s2Id, fullText: papers.fullText }).from(papers);
   const targets = all.filter((p) => p.s2Id && !haveRefs.has(p.id) && !haveJobs.has(p.id));
 
-  let done = 0;
+  // steps.ts references 스텝과 동일 규약(Task 3): S2 1건 이상이면 전량 교체(source:"s2"), S2 0건이면
+  // PDF 서지 파싱(parseBibliography, Task 2 재사용) 폴백으로 source:"pdf" 채움. 폴백분마저 없으면
+  // no-op(기존 행 보존) — 그래도 예외 없이 처리됐으므로 done엔 집계한다(기존 반환 계약 유지).
+  let s2Done = 0;
+  let pdfDone = 0;
+  let emptyDone = 0;
   for (const t of targets) {
     try {
       const items = await fetchRefs(t.s2Id!);
-      await db.delete(paperReferences).where(eq(paperReferences.paperId, t.id));
       if (items.length > 0) {
-        await db.insert(paperReferences).values(items.map((i) => ({ ...i, paperId: t.id })));
+        await db.delete(paperReferences).where(eq(paperReferences.paperId, t.id));
+        await db.insert(paperReferences).values(items.map((i) => ({ ...i, paperId: t.id, source: "s2" as const })));
+        s2Done++;
+      } else {
+        const parsed = parseBibliography(t.fullText ?? "");
+        if (parsed.length > 0) {
+          await db.delete(paperReferences).where(eq(paperReferences.paperId, t.id));
+          await db.insert(paperReferences).values(parsed.map((i) => ({ ...i, paperId: t.id, source: "pdf" as const })));
+          pdfDone++;
+        } else {
+          emptyDone++;
+        }
       }
-      done++;
     } catch (e) {
       console.error(`[backfill-references] ${t.id} 실패:`, e instanceof Error ? e.message : e);
     }
     if (fetchRefs === s2References) await new Promise((r) => setTimeout(r, THROTTLE_MS));
   }
-  if (done > 0) console.log(`[backfill-references] ${done}편 수집·엣지 재계산 완료`);
+  const done = s2Done + pdfDone + emptyDone;
+  if (done > 0) {
+    console.log(
+      `[backfill-references] s2 ${s2Done}편·pdf ${pdfDone}편(참고문헌 미발견 ${emptyDone}편) 처리·엣지 재계산 완료`,
+    );
+  }
   return done;
 }

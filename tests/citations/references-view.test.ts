@@ -81,4 +81,24 @@ describe("paperReferencesView — 3상태·코퍼스 매칭·티어 동반 (§3.
     expect(rows[0].corpusPaperId).toBe(known.id);
     expect(rows[0].tier).toBe("nominal");
   });
+
+  it("paper_references.source를 행에 통과시킨다(s2/pdf) — local_only 행은 source='local'(Task 4)", async () => {
+    const db = await createTestDb();
+    const [reader] = await db.insert(papers).values({ title: "Reader", s2Id: "R5", publicationDate: "2020-06" }).returning();
+    const [bodyOnly] = await db.insert(papers).values({ title: "BodyOnly", s2Id: "B5", publicationDate: "2019-03" }).returning();
+    await db.insert(citations).values([
+      { citingId: reader.id, citedId: bodyOnly.id, tier: "load", grade: 2, origin: "local", status: "auto", signals: {} },
+    ]);
+    await db.insert(paperReferences).values([
+      { paperId: reader.id, citedS2Id: "S2X", citedTitle: "S2 Sourced", citedCitationCount: 10, source: "s2" },
+      { paperId: reader.id, citedArxivId: "1706.03762", citedTitle: "PDF Sourced", citedCitationCount: null, source: "pdf" },
+    ]);
+    const rows = await paperReferencesView(db, reader.id);
+    const s2Row = rows.find((r) => r.citedTitle === "S2 Sourced")!;
+    const pdfRow = rows.find((r) => r.citedTitle === "PDF Sourced")!;
+    const localRow = rows.find((r) => r.state === "local_only")!;
+    expect(s2Row.source).toBe("s2");
+    expect(pdfRow.source).toBe("pdf");
+    expect(localRow.source).toBe("local");
+  });
 });

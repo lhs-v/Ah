@@ -7,6 +7,7 @@ import { extractPdfText, stripNul } from "./extract";
 import { resolveMetadata } from "./resolve";
 import { s2CitationContexts, s2References, type ReceptionItem, type ReferenceItem } from "./semantic-scholar";
 import type { PaperMeta } from "./semantic-scholar";
+import { parseBibliography } from "@/citations/parse-references";
 import { resolveAuthor } from "./authors";
 import { mergePaperPair } from "@/corpus/dedupe";
 import { embed as embedText } from "@/embeddings/model";
@@ -172,12 +173,19 @@ export function makeSteps(
     async references(db: Db, paperId: string) {
       const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
       if (!paper) throw new Error(`paper ${paperId} not found`);
-      if (paper.s2Id) {
-        const items = await deps.references(paper.s2Id);
-        // 재실행 안전: 전량 교체
+      // 규약(Task 3): S2 성공(1건 이상) 시 전량 교체(source:"s2") — 재수확으로 S2가 나중에 채우면
+      // 이 분기가 다시 타 PDF 폴백분을 s2로 갈아치운다. S2가 0건이면(또는 s2Id 미확정) PDF 서지
+      // 파싱(parseBibliography, Task 2 재사용)으로 폴백해 source:"pdf"로 채운다. fullText도 없어
+      // 폴백분마저 없으면 no-op — 기존 행을 지우지 않는다(데이터 손실 방지, 재시도 안전).
+      const items = paper.s2Id ? await deps.references(paper.s2Id) : [];
+      if (items.length > 0) {
         await db.delete(paperReferences).where(eq(paperReferences.paperId, paperId));
-        if (items.length > 0) {
-          await db.insert(paperReferences).values(items.map((i) => ({ ...i, paperId })));
+        await db.insert(paperReferences).values(items.map((i) => ({ ...i, paperId, source: "s2" as const })));
+      } else {
+        const parsed = parseBibliography(paper.fullText ?? "");
+        if (parsed.length > 0) {
+          await db.delete(paperReferences).where(eq(paperReferences.paperId, paperId));
+          await db.insert(paperReferences).values(parsed.map((i) => ({ ...i, paperId, source: "pdf" as const })));
         }
       }
       // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 graph 잡 중복 생성 방지
