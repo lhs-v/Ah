@@ -116,6 +116,24 @@ Karpathy 3층의 재림 — 구 위키 1세대 실패의 처방 내장:
 
 **재분할된 경계 — "개별=H-2, 체계=H-3"**: 개별 논문의 area는 task 연결로 결정되는 파생값(별도 저장 없음이 정답)이라 `note_area_suggest`는 개별 승인 대상이 아니다 → H-2에서 제외, task 연결로 흡수. area 체계(대/중분류) 자체는 코퍼스 단위(Pass C) 사안 → H-3. **부트스트랩 의존**: H-2로 노트를 쌓아야 Pass C가 재료(전 노트 분류 신호)를 얻는다.
 
+### §5f. H-3 정상상태 설계 (사용자 07-24 2차 — 파이프라인·승인·병합·소스 재검)
+
+§5e를 정상상태 동작으로 구체화. 이번 대화에서 확정한 6개 결정(H-3 플랜의 근거):
+
+1. **승인 절단면 = 동작 종류로 나눈다**(사용자 제안 "링크 자동·병합만 제안"의 정밀화): ① **기존 어휘 링크**(isNew=false, 통제 어휘 재사용)는 **자동 승인**(가능하면 임베딩/슬러그 고신뢰 매칭으로 LLM 없이 결정론) ② **신규 개념 발명**(isNew=true — drift 진입점)은 **제안→승인 유지** ③ **병합·개명**(구조 변경)은 **제안→승인 유지**. 근거: §0 자동적용-0은 "발명·구조변경"에서 유지되고 "기존 링크"에서만 완화 — 링크는 값싸고 안전, 발명이 위험(density 리서치: 실도구는 통제 어휘에 소수 링크·발명 드묾). 블랭킷 자동승인은 파편화를 자동 생성.
+
+2. **병합 = 포인터 재지정 + alias, 논문 행 무접촉**: 개념 B를 A로 병합 시 이미 승인된 `paper_methods`(methodId=B)를 A로 **원자 재지정** + B slug를 alias 보존(딥링크 호환). task도 `paper_tasks` 동형. 전례: Area `executeMerge`가 `taskAreaMap`을 이웃으로 source-보존 재지정(evolution.ts:181). **각 논문은 그대로, 가리키던 포인터만 병합 개념으로** — 100편이 B를 가리켜도 1회 재지정, 논문별 재승인 없음.
+
+3. **CWC/S2 = 앵커 통제 어휘로 격상(노이즈로 버리지 않음)**: 역할 전환 — "자동 분류 권위"(Area에서 은퇴)에서 "**① LLM이 발명 대신 링크할 씨앗 통제 어휘 ② 승인 부재 구간 기본값(§6b) ③ 지도 baseline**"로. 통제 어휘가 drift 방지의 표준 처방(리서치)이라 버리면 매 논문 발명 폭증. 단 **고아·미사용 항목은 활성 표면에서 prune**(코퍼스 0편 CWC task 20개 = 진짜 노이즈 → 노출 제외, CWC 원천 삭제 아님).
+
+3b. **Pass B 개념 dedup 원천 수리(07-24 완료 `4a20b9a`)**: `buildSystemPackage.conceptSlugs`가 동결·비어있는 wiki_pages(0행)에서 읽어 dedup이 무력화됐던 실사고를 methods(active 214)로 교체. 이게 "11개 신규 개념(multi-latent-attention 중복 포함)" 오제안의 직접 원인이었다. 이 수정이 1의 "기존 링크 자동승인"의 전제(대조표가 실개념을 가리켜야 "이미 있음"을 판정).
+
+4. **Pass C 판단 근거 = 노트 개념 클러스터(의미), NOT taskAreaMap 편수**: 옛 `evolutionProposals`는 taskAreaMap 편수 임계(35%+·12편+)로 split/merge 판단 → §5e가 은퇴시키는 룰기반 방식. Pass C는 **노트의 개념 클러스터 근거**로 "어떻게 쪼갤지"까지 판단(§5b "구 진화 룰은 쪼개라까지만"). taskAreaMap을 근거로 삼으면 SEED_RULES 편성을 되풀이하는 순환. taskAreaMap 역할 = ① 현재 논문→area 다리 ② Pass C 입력 = diff 기준선("현행 8종 참고만") ③ 승인 시 재작성되는 출력. "Area별 집계 프로필"(§5c)은 편수가 아니라 **노트 분류 신호의 집계**(Pass C가 유지하는 압축 상태). 입력은 전체 노트 통투입이 아니라 증분(신규/변경 노트+프로필+직전 요약, 부트스트랩만 전량 압축 신호).
+
+5. **paper의 area는 저장 없음·렌더 시 파생**: `논문→primary paperTask→taskAreaMap→myArea`(paperMyArea) 매 렌더 조인. area 분할(executeSplit)은 지배 task의 taskAreaMap을 새 하위 Area로 재지정(source 보존)·**papers 무접촉** → primary task가 옮겨간 논문은 다음 렌더에 자동으로 새 Area에 뜬다. paper의 area는 primary task 하나가 결정(다중 task여도).
+
+6. **구 룰기반 분류 은퇴(H-3 편입)**: 인박스 구 3섹션(unmapped_task 25·unclassified_paper 15·evolution 3 — 전부 룰기반 Area 잔재·superseded) dismiss + **생성기 콜드스타트 격하**(proposeForPaper `ingest/steps.ts:235`·mapAllTasks misc 폴백·evolutionProposals). 데이터 dismiss만 하면 생성기가 재생성하므로 둘은 한 몸. 미분류 15편은 진짜 미분류라 H-2 노트 경로로 재분류.
+
 ## §6. H-4 추천 루프 (별도 플랜 — 같은 스펙)
 
 - S2 Recommendations: Area별 저장=양성·인박스 기각=음성(확정 방향). 정리 노트의 핵심 문제·방법·개념이 질의 정밀화(특히 CWC 부재 논문의 분류·추천 공백을 본문 근거로 보완).
@@ -161,3 +179,4 @@ Karpathy 3층의 재림 — 구 위키 1세대 실패의 처방 내장:
   - (① 완료·실사고) **앵커 밑줄 미표시 수리**: 클릭 시 페이지 점프는 되나 밑줄이 보이다 말다 한 원인 = 저장(verify-anchors·unpdf)과 밑줄(anchor-layer·pdfjs textmap) 경로 분리 + textmap이 hasEOL 아닌 y겹침(LINE_EPS)으로 줄바꿈을 추정해 줄 여백이 먹히면 두 줄을 공백 없이 붙임(glue) → findQuoteOffsets가 토큰을 \s+로 이어 매칭해 경계에서 실패. **probe 실측 exact 40%→\s* 100%·드리프트 0**. 수리: findQuoteOffsets·findNearOffsets \s+→\s*, 재탐색 실패 시 findNearOffsets 폴백을 exact에도 적용(근사는 파선 표기). 회귀 테스트 2건. 테스트 968→972. **리더 라이브 검수 완료(Youtu-LLM, migrate 0027/0028은 이미 적용됨 — 핸드오프 기재가 낡음)**: 저장 앵커 41(exact 27·near 13·none 1) 중 페이지 보유 40개에서 **33개 밑줄 렌더(82.5%)·콘솔 에러 0**. 잔여 7은 unpdf↔pdfjs 토큰 내부 분기·페이지 정합 하드 케이스(near/none 정직 표기가 흡수하는 영역 — 별도 트랙). 근본책(pdf-doc가 hasEOL을 textmap에 전달)도 두 추출기 글자단위 불일치가 남아 리더측 관용이 어차피 필수 — 후보로만.
 - 2026-07-24: **분류층 이관 재설계 확정(§5e 신설 — 브레인스토밍)**. 사용자 결정 2건: ① Area = 하드코딩 룰(SEED_RULES 8종) 걷어내고 **LLM 재구성(Pass C) 단일 원천**, 룰은 콜드스타트 폴백으로 격하(병렬 권위 제거→파편화 0) ② Task = CWC "잎 불변" 해제, **사람 승인 확장 허용**(concept promoted와 대칭·CWC 공백 메움). 견고성 근거: 지도·렌즈·허브·홈이 이미 taskAreaMap/myAreas를 조인해 파생하므로(무저장) 원천만 교체하면 전 소비처 자동 이관(덧붙이기 아님). §6b 두 칸 개정·§8 재분할(개별=H-2/체계=H-3).
 - 2026-07-24: **H-2a 완료(master `1025949` — 서브에이전트 주도 9태스크·태스크별 스펙/품질 리뷰 + 최종 리뷰)**: 분류 제안 승인 루프. 스키마(0030 — tasks.origin·cwcId nullable·paper_methods source note·paper_notes.updatedAt)·Pass A updatedAt 갱신·승인 핸들러 2종(`approve-suggestion.ts` — task_link→paperTasks manual·concept_link→paperMethods note, isNew면 task origin=approved·method origin=promoted 신설, onConflictDoNothing+재조회 멱등)·rejectSuggestion(§5d 선택적 사유 payload.rejectReason)·/api/classify 배선(note 승인 분기·area_suggest 승인 명시 차단)·인박스 로더 note 섹션(area_suggest 제외 §5e)·UI 카드(근거 앵커·처리 후 제거)·nav 뱃지 note 포함(area_suggest만 제외). **테스트 972→988**(승인 핸들러 13·로더·nav·updatedAt 신규). 브라우저 검수: /inbox "정리 노트 제안 16"(task 5·concept 11) 렌더·에러 0. **잔여: 사용자 E2E(대기 16건 실승인→허브 칩 착지 확인 — 실데이터 변경이라 사용자 몫으로 보존)·H-2b(리더 대조 패널·큐 뱃지)·H-3(Pass C 체계 재구성·개념 위키·지도 원천 교체).** 비차단 Minor(approveNoteTaskLink isPrimary 동시성·미사용 totalPending 언더카운트)는 기존 코드 스타일로 보류.
+- 2026-07-24: **H-3 정상상태 설계 확정(§5f 신설) + Pass B 개념 dedup 수리(master `4a20b9a`)**. 6갈래 병렬 감사(인박스 3섹션·note 제안·거절 흐름·LLM위키 리서치)로 규명: 인박스 구 3섹션(43건) 전부 룰기반 Area 잔재·Pass C가 대체 / Youtu-LLM note 제안 = task 5(전부 기존 매칭) + concept 11(전부 신규 오제안). 원인 확정·수리: `conceptSlugs`가 동결 wiki_pages(0)에서 읽던 것을 methods(active 214)로 교체(회귀 테스트·989). §5f에 6결정 기록(승인 절단면·병합 재지정·CWC 앵커화·Pass C 근거=노트클러스터·area 파생·구분류 은퇴). **거절 흐름 정밀 발견**: rejectReason은 현재 write-only(context-package/prompts가 slug만 주입 — §5d 사유 소비 경로 미구현). **다음 후보: H-3 플랜(§5f 기반)·H-2b(리더 대조 패널·큐 뱃지)·H-5 트리거(업로드→노트 자동).**
