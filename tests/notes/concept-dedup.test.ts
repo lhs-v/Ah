@@ -51,4 +51,23 @@ describe("concept-dedup/resolveNewConcepts", () => {
     const ex = [{ slug: "lora-plus", name: "LoRA Plus", aliases: [] as string[] }];
     expect(resolveNewConcepts([P("lora")], ex)[0].isNew).toBe(true);
   });
+
+  it("숫자 버전 접미사는 병합 안 함(gated-deltanet-2 vs gated-deltanet)", () => {
+    const ex = [{ slug: "gated-deltanet", name: "Gated DeltaNet", aliases: [] as string[] }];
+    expect(resolveNewConcepts([P("gated-deltanet-2")], ex)[0].isNew).toBe(true);
+  });
+
+  it("exact 변형이 있으면 base prefix보다 exact 우선", () => {
+    const ex = [
+      { slug: "flash-attention", name: "Flash Attention", aliases: [] as string[] },
+      { slug: "flash-attention-fast", name: "Flash Attention Fast", aliases: [] as string[] },
+    ];
+    const out = resolveNewConcepts([P("flash-attention-fast", false)], ex); // 이미 존재 isNew=false 통과
+    expect(out[0].slug).toBe("flash-attention-fast");
+  });
+
+  it("방향 연결어는 순서 일치 요구(text-to-image ≠ image-to-text)", () => {
+    const ex = [{ slug: "image-to-text", name: "Image to Text", aliases: [] as string[] }];
+    expect(resolveNewConcepts([P("text-to-image")], ex)[0].isNew).toBe(true);
+  });
 });
