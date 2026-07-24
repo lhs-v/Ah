@@ -220,6 +220,76 @@ describe("harvestCwcPaper — source 구분: 수동 행 보존 (감사 결함 �
   });
 });
 
+describe("harvestCwcPaper — source 구분: 승인 개념(paper_methods) 보존 (하드닝 A, §6b)", () => {
+  it("CWC 재수확이 note(승인) paperMethods 행을 지우지 않는다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+
+    // cwc 행 하나 선삽입 (source: "cwc") — 재수확이 교체할 대상
+    const [cwcMethod] = await db.insert(methods).values({
+      cwcId: "old-cwc-method", name: "Old CWC Method", slug: "old-cwc-method",
+    }).returning();
+    await db.insert(paperMethods).values({
+      paperId: p.id, methodId: cwcMethod.id, source: "cwc",
+    }).onConflictDoNothing();
+
+    // 승인된 note 행 선삽입 (origin: "promoted", source: "note")
+    const [noteMethod] = await db.insert(methods).values({
+      cwcId: null, name: "Note Approved Method", slug: "note-approved-method",
+      origin: "promoted", status: "active",
+    }).returning();
+    await db.insert(paperMethods).values({
+      paperId: p.id, methodId: noteMethod.id, source: "note",
+    }).onConflictDoNothing();
+
+    // CWC 재수확 (CWC_PAPER는 methods: [{ cwcId: "50", name: "Attention", slug: "attention" }] 1개 반환)
+    await harvestCwcPaper(db, { paper: async () => CWC_PAPER }, p.id);
+
+    const pms = await db.select().from(paperMethods);
+
+    // note 행이 살아남아야 한다
+    const noteRows = pms.filter((x) => (x as any).source === "note");
+    expect(noteRows).toHaveLength(1);
+    expect(noteRows[0].methodId).toBe(noteMethod.id);
+
+    // 기존 cwc 행은 교체되고(새 cwc 행 1개만 남음)
+    const cwcRows = pms.filter((x) => (x as any).source === "cwc");
+    expect(cwcRows).toHaveLength(1);
+    expect(cwcRows[0].methodId).not.toBe(cwcMethod.id);
+  });
+
+  it("CWC 탈락(404)은 cwc 행만 삭제 — note(승인) 행 보존", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "9999.00003" }).returning();
+
+    // cwc 행 1개
+    const [cwcMethod] = await db.insert(methods).values({
+      cwcId: "cwc-888", name: "CWC Method", slug: "cwc-method-888",
+    }).returning();
+    await db.insert(paperMethods).values({
+      paperId: p.id, methodId: cwcMethod.id, source: "cwc",
+    }).onConflictDoNothing();
+
+    // note(승인) 행 1개
+    const [noteMethod] = await db.insert(methods).values({
+      cwcId: null, name: "Note Method 888", slug: "note-method-888",
+      origin: "promoted", status: "active",
+    }).returning();
+    await db.insert(paperMethods).values({
+      paperId: p.id, methodId: noteMethod.id, source: "note",
+    }).onConflictDoNothing();
+
+    // CWC 404 — 탈락
+    await harvestCwcPaper(db, { paper: async () => null }, p.id);
+
+    const pms = await db.select().from(paperMethods);
+    // cwc 행은 삭제됐지만 note 행은 살아있어야 한다
+    expect(pms).toHaveLength(1);
+    expect((pms[0] as any).source).toBe("note");
+    expect(pms[0].methodId).toBe(noteMethod.id);
+  });
+});
+
 describe("harvestCwcBatch", () => {
   it("arxivId 없는 논문은 skipped·remaining에서 제외", async () => {
     const db = await createTestDb();
