@@ -1,0 +1,34 @@
+// 논문별 제안 로더(A-1a) — 허브 "제안" 탭용. 전역 /inbox(loadInboxData)와 **동일 원천**
+// (classify_inbox pending·note_task_link/note_concept_link)에 paperId 스코프만 얹는다 — 파편화 0.
+// 승인/거부는 기존 /api/classify 그대로(한 곳 승인이 양쪽에서 즉시 소멸).
+import { and, asc, eq, inArray } from "drizzle-orm";
+import { classifyInbox } from "@/db/schema";
+import type { Db } from "@/db/client";
+import type { NoteSuggestionRow } from "@/app/inbox/inbox-data"; // 동일 타입 재사용(원천 일치)
+
+export type PaperSuggestions = { taskLinks: NoteSuggestionRow[]; conceptLinks: NoteSuggestionRow[] };
+
+export async function loadPaperSuggestions(db: Db, paperId: string): Promise<PaperSuggestions> {
+  const rows = await db
+    .select()
+    .from(classifyInbox)
+    .where(and(eq(classifyInbox.status, "pending"), inArray(classifyInbox.kind, ["note_task_link", "note_concept_link"])))
+    .orderBy(asc(classifyInbox.createdAt));
+  const mine = rows.filter((r) => (r.payload as { paperId?: string })?.paperId === paperId);
+  const toRow = (r: (typeof rows)[number]): NoteSuggestionRow => {
+    const pl = r.payload as { paperId: string; slug: string; reason?: string; quotes?: string[]; isNew?: boolean };
+    return {
+      id: r.id,
+      paperId: pl.paperId,
+      paperTitle: null, // 허브는 이미 이 논문 안 — 재표시 불필요
+      slug: pl.slug,
+      reason: pl.reason ?? "",
+      quotes: Array.isArray(pl.quotes) ? pl.quotes : [],
+      isNew: pl.isNew === true,
+    };
+  };
+  return {
+    taskLinks: mine.filter((r) => r.kind === "note_task_link").map(toRow),
+    conceptLinks: mine.filter((r) => r.kind === "note_concept_link").map(toRow),
+  };
+}
