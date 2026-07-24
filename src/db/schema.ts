@@ -356,7 +356,7 @@ export const areas = pgTable("areas", {
 
 export const tasks = pgTable("tasks", {
   id: uuid("id").primaryKey().defaultRandom(),
-  cwcId: text("cwc_id").notNull().unique(),
+  cwcId: text("cwc_id").unique(),
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
   description: text("description"),
@@ -364,6 +364,8 @@ export const tasks = pgTable("tasks", {
   parentCwcId: text("parent_cwc_id"),
   level: integer("level").notNull().default(0),
   cwcPaperCount: integer("cwc_paper_count"),
+  // 어휘 출처(§5e): cwc=CWC 수확 / approved=사용자 인박스 승인 확장. 재수확은 cwc행만 교체(가드레일 ③).
+  origin: text("origin", { enum: ["cwc", "approved"] }).notNull().default("cwc"),
 });
 
 export const paperTasks = pgTable("paper_tasks", {
@@ -394,7 +396,7 @@ export const methods = pgTable("methods", {
 export const paperMethods = pgTable("paper_methods", {
   paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
   methodId: uuid("method_id").notNull().references(() => methods.id, { onDelete: "cascade" }),
-  source: text("source", { enum: ["cwc", "mentions"] }).notNull().default("cwc"),
+  source: text("source", { enum: ["cwc", "mentions", "note"] }).notNull().default("cwc"),
 }, (t) => [primaryKey({ columns: [t.paperId, t.methodId] })]);
 
 export const paperRepos = pgTable("paper_repos", {
@@ -465,6 +467,7 @@ export const paperNotes = pgTable("paper_notes", {
   promptVersion: text("prompt_version").notNull(), // 프롬프트 개정 시 재생성 판정(§7)
   sourceHash: text("source_hash").notNull(), // fullText sha256 — 원문 변경 무효화
   createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(), // 재생성 추적(H-2 설계 노트) — Pass A upsert가 갱신
 });
 
 // ── E-4 §5 — 주목 교차 캐시(가드레일 §6.5 예외 1테이블) ──────────────────────
