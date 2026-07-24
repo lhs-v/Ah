@@ -9,7 +9,6 @@ import { cache } from "react";
 import { and, count, desc, eq, isNull, notInArray, or } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { citations, classifyInbox, papers, jobRuns, ingestJobs } from "@/db/schema";
-import { NOTE_INBOX_KINDS } from "@/notes/ingest-note";
 import { buildFreshnessCards, type FreshnessCard } from "./schedule";
 import { recentRuns, lastOkBySource, type JobRunRow } from "./job-runs";
 import { citationGaps } from "@/citations/gaps";
@@ -56,11 +55,12 @@ export type OpsQueueCounts = {
 // React cache()로 요청 단위 dedupe — 계산 SSOT(함수 공유)에 실행 dedupe까지.
 export const loadOpsQueueCounts = cache(async function loadOpsQueueCounts(db: Db): Promise<OpsQueueCounts> {
   const [citPending] = await db.select({ n: count() }).from(citations).where(eq(citations.status, "pending"));
-  // H-1: note_* 는 적립만(표시·승인 H-2) — 뱃지가 보이지 않는 것을 세면 총량을 속인다(W2-2).
+  // H-2a: note_task_link·note_concept_link는 /inbox에서 승인·거절 가능해졌으니 뱃지에 셈.
+  // note_area_suggest만 §5e에 따라 개별 승인 대상이 아니라 제외(가시화 안 되는 것을 세면 총량을 속인다 — W2-2).
   const [clsPending] = await db
     .select({ n: count() })
     .from(classifyInbox)
-    .where(and(eq(classifyInbox.status, "pending"), notInArray(classifyInbox.kind, [...NOTE_INBOX_KINDS])));
+    .where(and(eq(classifyInbox.status, "pending"), notInArray(classifyInbox.kind, ["note_area_suggest"])));
   // venue 후보: venueId null 행만 읽어 원문 문자열로 판정(isVenueCandidate 순수 술어 — §9와 동일).
   const venueRows = await db.select({ venue: papers.venue }).from(papers).where(isNull(papers.venueId));
   const venueCandidates = venueRows.filter((r) => isVenueCandidate(null, r.venue)).length;

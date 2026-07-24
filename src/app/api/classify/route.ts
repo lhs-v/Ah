@@ -14,6 +14,7 @@ import { and, eq, notInArray } from "drizzle-orm";
 import { db } from "@/db/client";
 import { classifyInbox, taskAreaMap, myAreas, tasks } from "@/db/schema";
 import { NOTE_INBOX_KINDS } from "@/notes/ingest-note";
+import { approveNoteTaskLink, approveNoteConceptLink, rejectSuggestion } from "@/notes/approve-suggestion";
 import {
   seedMyAreas,
   mapAllTasks,
@@ -143,6 +144,20 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, approved: id, areaId: res.areaId });
     }
 
+    if (row.kind === "note_task_link") {
+      const res = await approveNoteTaskLink(db, id);
+      if (!res.ok) return NextResponse.json({ error: res.error }, { status: 400 });
+      return NextResponse.json({ ok: true, approved: id });
+    }
+    if (row.kind === "note_concept_link") {
+      const res = await approveNoteConceptLink(db, id);
+      if (!res.ok) return NextResponse.json({ error: res.error }, { status: 400 });
+      return NextResponse.json({ ok: true, approved: id });
+    }
+    if (row.kind === "note_area_suggest") {
+      return NextResponse.json({ error: "area 제안은 개별 승인 대상이 아닙니다(§5e)" }, { status: 400 });
+    }
+
     if (row.kind === "unmapped_task") {
       // payload: { taskId }. myAreaId는 승인 시점 요청 바디로 지정(UI 드롭다운) — payload 폴백도 허용.
       // 실존하는 myAreas 행인지 검증하고, 없으면 400(존재하지 않는 Area로의 매핑 차단).
@@ -188,19 +203,9 @@ export async function POST(req: Request) {
 
   // ── 거부 ───────────────────────────────────────────────────────────────
   if (typeof body?.reject === "string") {
-    const id = body.reject;
-    const rows = await db.select().from(classifyInbox).where(eq(classifyInbox.id, id));
-    if (rows.length === 0) {
-      return NextResponse.json({ error: "인박스 행 없음" }, { status: 404 });
-    }
-    if (rows[0].status !== "pending") {
-      return NextResponse.json({ error: "이미 처리된 행" }, { status: 409 });
-    }
-    await db
-      .update(classifyInbox)
-      .set({ status: "rejected" })
-      .where(eq(classifyInbox.id, id));
-    return NextResponse.json({ ok: true, rejected: id });
+    const res = await rejectSuggestion(db, body.reject, typeof body.reason === "string" ? body.reason : undefined);
+    if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+    return NextResponse.json({ ok: true, rejected: body.reject });
   }
 
   return NextResponse.json({ error: "seed, approve, reject 중 하나를 지정하세요" }, { status: 400 });

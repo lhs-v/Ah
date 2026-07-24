@@ -56,6 +56,18 @@ describe("loadStatusData 대기열 카운트", () => {
     expect(data.queue.unrecognizedStyle).toBe(0); // rebuild 이력 없음
   });
 
+  it("classify pending은 note_task_link·note_concept_link도 포함하고 note_area_suggest만 제외한다(H-2a — 실행 가능해진 제안은 뱃지에 셈)", async () => {
+    const db = await createTestDb();
+    await db.insert(classifyInbox).values([
+      { kind: "unmapped_task", payload: {}, status: "pending" },
+      { kind: "note_task_link", payload: { paperId: A, slug: "x", isNew: false }, status: "pending" },
+      { kind: "note_concept_link", payload: { paperId: A, slug: "y", isNew: false }, status: "pending" },
+      { kind: "note_area_suggest", payload: { paperId: A, slug: "z" }, status: "pending" }, // §5e — 개별 승인 대상 아님, 뱃지 제외
+    ]);
+    const data = await loadStatusData(db);
+    expect(data.queue.classify).toBe(3); // unmapped_task + note_task_link + note_concept_link
+  });
+
   it("Citation Gaps 수집 후보(코퍼스 밖 참고문헌·문헌 단위)를 함께 센다 (G-3 F)", async () => {
     const db = await createTestDb();
     await db.insert(papers).values([
