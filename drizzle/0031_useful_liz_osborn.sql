@@ -1,0 +1,1 @@
+ALTER TABLE "methods" ADD COLUMN "aliases" jsonb DEFAULT '[]'::jsonb NOT NULL;

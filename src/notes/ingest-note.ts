@@ -3,11 +3,12 @@
 // 같은 (paperId, kind, slug)의 rejected/pending 이 있으면 스킵. LLM 판단이 아니라 대조다.
 import { createHash } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
-import { papers, paperNotes, classifyInbox } from "@/db/schema";
+import { papers, paperNotes, classifyInbox, methods } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { parsePassAOutput, parsePassBOutput, SUMMARY_KEY, type NoteSections } from "./types";
 import { verifyAnchors } from "./verify-anchors";
 import { PROMPT_VERSION } from "./prompts";
+import { resolveNewConcepts } from "./concept-dedup";
 
 export function sourceHashOf(fullText: string | null): string {
   return createHash("sha256").update(fullText ?? "").digest("hex").slice(0, 32);
@@ -54,10 +55,13 @@ const KIND_OF = { area: NOTE_INBOX_KINDS[0], task: NOTE_INBOX_KINDS[1], concept:
 /** 적립 건수 반환. 재상정 가드: (paperId, kind, slug) 기존 rejected/pending 존재 시 스킵. */
 export async function ingestPassB(db: Db, paperId: string, raw: string): Promise<number> {
   const out = parsePassBOutput(raw);
+  // 개념 dedup 게이트(§5f): 신규 개념 제안을 기존 methods와 보수적 대조해 false-new를 기존 링크로 강등.
+  const existingMethods = await db.select({ slug: methods.slug, name: methods.name, aliases: methods.aliases }).from(methods).where(eq(methods.status, "active")).orderBy(methods.slug);
+  const conceptLinks = resolveNewConcepts(out.conceptLinks, existingMethods.map((m) => ({ slug: m.slug, name: m.name, aliases: m.aliases ?? [] })));
   const candidates = [
     ...(out.areaSuggest ? [{ kind: KIND_OF.area, p: out.areaSuggest }] : []),
     ...out.taskLinks.map((p) => ({ kind: KIND_OF.task, p })),
-    ...out.conceptLinks.map((p) => ({ kind: KIND_OF.concept, p })),
+    ...conceptLinks.map((p) => ({ kind: KIND_OF.concept, p })),
   ];
   if (candidates.length === 0) return 0;
   const existing = await db

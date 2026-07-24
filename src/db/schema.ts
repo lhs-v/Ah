@@ -390,7 +390,9 @@ export const methods = pgTable("methods", {
   codeSnippetUrl: text("code_snippet_url"),
   imageUrl: text("image_url"),
   origin: text("origin", { enum: ["cwc", "promoted"] }).notNull().default("cwc"),
-  status: text("status", { enum: ["active", "pending"] }).notNull().default("active"),
+  status: text("status", { enum: ["active", "pending", "merged"] }).notNull().default("active"),
+  // 표기 변형·병합된 개념 slug 흡수(mergeMethod가 채움). authors.aliases 패턴 동형.
+  aliases: jsonb("aliases").$type<string[]>().notNull().default([]),
 });
 
 export const paperMethods = pgTable("paper_methods", {
