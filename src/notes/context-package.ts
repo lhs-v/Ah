@@ -4,7 +4,7 @@
 //   H-3에서 개념층으로 교체 예정 주석)·거절 피드(§5d — 해당 논문 note_* rejected).
 // 전량 로드 금지 — 컬럼 투영·상한. 예산: 이웃 ≤12·거절 ≤10.
 import { and, desc, eq, inArray, or } from "drizzle-orm";
-import { papers, citations, myAreas, tasks, methods, classifyInbox } from "@/db/schema";
+import { papers, citations, myAreas, tasks, methods, classifyInbox, paperTasks, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { NOTE_INBOX_KINDS } from "./ingest-note";
 
@@ -16,6 +16,10 @@ export type SystemPackage = {
   taskSlugs: string[];
   conceptSlugs: string[];
   rejectedRecent: Array<{ kind: string; slug: string }>;
+  // A-2(§1) — 이 논문에 이미 연결된 task/concept. 프롬프트에 "재제안 금지"로 주입(2차 방어 —
+  // 1차는 ingestPassB의 결정론 드롭). 결정론 드롭이 최종 보루라 이건 LLM 안내용일 뿐이다.
+  linkedTaskSlugs: string[];
+  linkedConceptSlugs: string[];
 };
 
 export async function buildFactPackage(db: Db, paperId: string): Promise<FactPackage> {
@@ -43,7 +47,7 @@ export async function buildFactPackage(db: Db, paperId: string): Promise<FactPac
 }
 
 export async function buildSystemPackage(db: Db, paperId: string): Promise<SystemPackage> {
-  const [areaRows, taskRows, conceptRows, rejectedRows] = await Promise.all([
+  const [areaRows, taskRows, conceptRows, rejectedRows, linkedTaskRows, linkedConceptRows] = await Promise.all([
     // active만 — merged Area가 Pass B 후보로 나가면 "병합돼 사라진 Area 제안"이 된다(Task 4 자가 리뷰 ①).
     db.select({ slug: myAreas.slug, name: myAreas.name }).from(myAreas).where(eq(myAreas.status, "active")),
     db.select({ slug: tasks.slug }).from(tasks),
@@ -58,6 +62,9 @@ export async function buildSystemPackage(db: Db, paperId: string): Promise<Syste
       .where(and(eq(classifyInbox.status, "rejected"), inArray(classifyInbox.kind, [...NOTE_INBOX_KINDS])))
       .orderBy(desc(classifyInbox.createdAt))
       .limit(50),
+    // A-2(§1) — 이 논문에 이미 연결된 task/concept(재제안 금지 안내용, 2차 방어).
+    db.select({ slug: tasks.slug }).from(paperTasks).innerJoin(tasks, eq(tasks.id, paperTasks.taskId)).where(eq(paperTasks.paperId, paperId)),
+    db.select({ slug: methods.slug }).from(paperMethods).innerJoin(methods, eq(methods.id, paperMethods.methodId)).where(eq(paperMethods.paperId, paperId)),
   ]);
   const rejectedRecent = rejectedRows
     .filter((r) => (r.payload as { paperId?: string })?.paperId === paperId)
@@ -68,5 +75,7 @@ export async function buildSystemPackage(db: Db, paperId: string): Promise<Syste
     taskSlugs: taskRows.map((t) => t.slug ?? "").filter(Boolean),
     conceptSlugs: conceptRows.map((c) => c.slug).filter(Boolean),
     rejectedRecent,
+    linkedTaskSlugs: linkedTaskRows.map((r) => r.slug).filter(Boolean),
+    linkedConceptSlugs: linkedConceptRows.map((r) => r.slug).filter(Boolean),
   };
 }

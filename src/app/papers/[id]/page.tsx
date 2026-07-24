@@ -12,6 +12,8 @@ import { ReferencesTab } from "./references-tab";
 import { RelationsTab } from "./relations-tab";
 import { loadRelations } from "@/citations/relations-view";
 import { loadPaperHubData } from "./paper-hub-data";
+import { loadPaperSuggestions } from "./paper-suggestions-data";
+import PaperSuggestionsTab from "./paper-suggestions-tab";
 import { ensureCrossFor, crossHitsByHighlight, type CrossHit } from "@/insights/cross-attention";
 import { loadCitedBy } from "@/citations/reception-view";
 import { CitedByTab } from "./cited-by-tab";
@@ -58,6 +60,8 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   }));
   // 관계 탭(유래·파급 Top5+문맥·미니 계보) — Task 7.
   const relations = await loadRelations(db, id).catch(() => ({ origins: [], impacts: [] }));
+  // 제안 탭(A-1b) — 전역 /inbox와 동일 원천(classify_inbox pending note_task_link/note_concept_link).
+  const suggestions = await loadPaperSuggestions(db, id).catch(() => ({ taskLinks: [], conceptLinks: [] }));
   // 정리 노트(H-1 §5) — 개요 탭 예약석 실현. 없으면 undefined(기존 개요는 그대로 유지).
   const [note] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, id));
   // 리드 요약(h1-4) 유무 — 있으면 S2 tldr 박스를 숨긴다(중복 제거, 사용자 07-24).
@@ -190,6 +194,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
               // 라벨 수치 = 문맥 "문장" 수(07-17 사용자 — 그룹 수 21은 46.5k 피인용과 혼동됐다. 묶음은 화면 구조가 전달).
               citedByCount={citedByGroups.reduce((s, g) => s + g.sentences.length, 0)}
               highlightCount={highlightItems.length}
+              suggestionCount={suggestions.taskLinks.length + suggestions.conceptLinks.length}
               exportData={{
                 paperId: id,
                 paperTitle: paper.title ?? null,
@@ -356,6 +361,9 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                 // (상태를 셸이 소유). 목록은 서버 초기 스냅샷(카드/도색은 셸 내부 소유).
                 // crossByHighlight: 주목 교차(세상의 인용 근접) — 행 배지+팝오버(E-4 §5).
                 <HighlightJumpList items={highlightItems} crossByHighlight={crossByHighlight} />
+              }
+              suggestions={
+                <PaperSuggestionsTab taskLinks={suggestions.taskLinks} conceptLinks={suggestions.conceptLinks} />
               }
             />
           }
