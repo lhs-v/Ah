@@ -44,4 +44,12 @@ describe("merge-method", () => {
     expect((await mergeMethod(db, m.id, m.id)).ok).toBe(false);
     expect((await mergeMethod(db, m.id, "00000000-0000-0000-0000-000000000000")).ok).toBe(false);
   });
+
+  it("이미 merged인 from 또는 to로는 병합 불가", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(methods).values({ cwcId: "c1", name: "A", slug: "a" }).returning();
+    const [c] = await db.insert(methods).values({ name: "C", slug: "c", origin: "promoted", status: "merged" }).returning();
+    expect((await mergeMethod(db, c.id, a.id)).ok).toBe(false); // from이 이미 merged
+    expect((await mergeMethod(db, a.id, c.id)).ok).toBe(false); // to가 이미 merged(dead target)
+  });
 });

@@ -16,15 +16,18 @@ function setEq(a: Set<string>, b: Set<string>): boolean {
   return a.size === b.size && [...a].every((t) => b.has(t));
 }
 
-/** 후보 P가 기존 E와 동일 개념인지(보수적): 토큰집합 동일 OR 정규 slug prefix 관계 OR alias 정규 히트. */
+/** 후보 P가 기존 E와 동일 개념인지(보수적): 토큰집합 동일 OR 정규 slug prefix 관계(≥2토큰 접두만) OR alias 정규 히트. */
 function sameConcept(pSlug: string, e: ExistingConcept): boolean {
   const pt = tokens(pSlug);
   const pn = norm(pSlug);
-  const cands = [e.slug, e.name, ...(e.aliases ?? [])];
-  for (const c of cands) {
-    if (setEq(pt, tokens(c))) return true;
+  for (const c of [e.slug, e.name, ...(e.aliases ?? [])]) {
+    const ct = tokens(c);
+    if (setEq(pt, ct)) return true;
     const cn = norm(c);
-    if (pn && cn && (cn.startsWith(pn + "-") || pn.startsWith(cn + "-") || cn === pn)) return true;
+    // prefix 확장(X vs X-<접미 약어>): 접두측 ≥2 토큰만 — 단일 일반어(attention·lora)가 더 긴
+    // 무관 slug에 오매칭되는 것 방지(리뷰 지적). 경계는 '-'.
+    const [shortN, shortT, longN] = pn.length <= cn.length ? [pn, pt, cn] as const : [cn, ct, pn] as const;
+    if (shortT.size >= 2 && longN.startsWith(shortN + "-")) return true;
   }
   return false;
 }

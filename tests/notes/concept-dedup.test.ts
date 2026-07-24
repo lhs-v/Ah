@@ -39,4 +39,16 @@ describe("concept-dedup/resolveNewConcepts", () => {
     const out = resolveNewConcepts([P("whatever", false)], existing);
     expect(out[0].isNew).toBe(false);
   });
+
+  it("단일 일반어는 더 긴 무관 개념에 오매칭 안 함(prefix 오병합 방지)", () => {
+    const ex = [{ slug: "attention-is-all-you-need", name: "Attention Is All You Need", aliases: [] as string[] }];
+    expect(resolveNewConcepts([P("attention")], ex)[0].isNew).toBe(true);
+  });
+
+  it("2토큰 미만 prefix는 강등 안 함(lora vs lora-plus)", () => {
+    // name은 "LoRA Plus"(공백) — "LoRA+"라면 tokens()가 '+'를 비영숫자로 분해해 "lora" 단일
+    // 토큰으로 collapse, setEq가 prefix 분기 전에 오매칭됨(별개 토크나이저 아티팩트, 이 케이스 무관).
+    const ex = [{ slug: "lora-plus", name: "LoRA Plus", aliases: [] as string[] }];
+    expect(resolveNewConcepts([P("lora")], ex)[0].isNew).toBe(true);
+  });
 });
