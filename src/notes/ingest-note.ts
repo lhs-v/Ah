@@ -39,6 +39,7 @@ export async function ingestPassA(
     model: meta.model,
     promptVersion: PROMPT_VERSION,
     sourceHash: sourceHashOf(paper.fullText),
+    updatedAt: new Date(), // 재생성 추적(H-2) — set: values로 재사용되어 upsert 시에도 갱신
   };
   await db.insert(paperNotes).values(values).onConflictDoUpdate({ target: paperNotes.paperId, set: values });
 }

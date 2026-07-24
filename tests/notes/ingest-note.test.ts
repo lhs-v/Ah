@@ -79,4 +79,15 @@ describe("ingest-note", () => {
     const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
     expect(pend).toHaveLength(1);
   });
+
+  it("ingestPassA: 재생성 시 updatedAt이 createdAt 이후(이상)로 갱신된다", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "we study scaling laws." }).returning();
+    await ingestPassA(db, p.id, RAW_A, { model: "opus", contextSnapshot: {} });
+    const [n1] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
+    await ingestPassA(db, p.id, RAW_A, { model: "opus2", contextSnapshot: {} }); // 재생성
+    const [n2] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
+    expect(n2.updatedAt.getTime()).toBeGreaterThanOrEqual(n1.createdAt.getTime());
+    expect(n2.updatedAt.getTime()).toBeGreaterThan(n1.updatedAt.getTime());
+    expect(n2.model).toBe("opus2");
+  });
 });
