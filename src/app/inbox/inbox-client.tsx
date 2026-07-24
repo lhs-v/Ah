@@ -14,6 +14,7 @@ import type {
   StalledPaper,
   InboxAreaChoice,
   InboxTaskOption,
+  NoteSuggestionRow,
 } from "./inbox-data";
 
 // 공용 카드 셸(reconcile 문법 계승 — border·surface 토큰).
@@ -296,6 +297,127 @@ function EvolutionRowView({ row, onDone }: { row: EvolutionRow; onDone: () => vo
   );
 }
 
+// ── 정리 노트 제안 카드(H-2a) — note_task_link·note_concept_link 공용 ───────
+function NoteSuggestionCard({ row, kind }: { row: NoteSuggestionRow; kind: "task" | "concept" }) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [done, setDone] = useState<"approved" | "rejected" | null>(null);
+
+  const approve = async () => {
+    setBusy(true);
+    setErr(null);
+    const res = await fetch("/api/classify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ approve: row.id }),
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      setErr(data?.error ?? "승인 실패");
+      setBusy(false);
+      return;
+    }
+    setDone("approved");
+  };
+  const reject = async () => {
+    setBusy(true);
+    setErr(null);
+    const res = await fetch("/api/classify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reject: row.id, reason }),
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      setErr(data?.error ?? "거절 실패");
+      setBusy(false);
+      return;
+    }
+    setDone("rejected");
+  };
+
+  if (done) {
+    return (
+      <Card>
+        <span style={{ fontSize: 13, color: "var(--muted)" }}>
+          {row.slug} — {done === "approved" ? "승인됨" : "거절됨"}
+        </span>
+      </Card>
+    );
+  }
+
+  const kindLabel = kind === "task" ? "태스크 연결" : "개념 연결";
+
+  return (
+    <Card>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span
+          style={{
+            fontSize: 11,
+            color: "var(--muted)",
+            border: "1px solid var(--border)",
+            borderRadius: 8,
+            padding: "0 6px",
+            flex: "0 0 auto",
+          }}
+        >
+          {kindLabel}
+        </span>
+        <strong style={{ fontSize: 14, color: "var(--text)" }}>{row.slug}</strong>
+        {row.isNew && (
+          <span
+            style={{
+              fontSize: 11,
+              color: "var(--accent-gold)",
+              border: "1px solid var(--border)",
+              borderRadius: 8,
+              padding: "0 6px",
+            }}
+          >
+            신규
+          </span>
+        )}
+        <span style={{ fontSize: 12, color: "var(--muted)", flex: "1 1 160px", minWidth: 0 }}>
+          {row.paperTitle ?? "(제목 없음)"}
+        </span>
+      </div>
+      {row.reason && <p style={{ fontSize: 12, color: "var(--text)", margin: "6px 0 0" }}>{row.reason}</p>}
+      {row.quotes.length > 0 && (
+        <ul style={{ fontSize: 11, color: "var(--muted)", margin: "4px 0 0", paddingLeft: 16 }}>
+          {row.quotes.map((q, i) => (
+            <li key={i}>“{q}”</li>
+          ))}
+        </ul>
+      )}
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+        <button onClick={approve} disabled={busy} style={btn("approve")}>
+          승인
+        </button>
+        <input
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="거절 사유(선택)"
+          aria-label={`${row.slug} 거절 사유`}
+          style={{
+            fontSize: 12,
+            padding: "3px 6px",
+            borderRadius: 6,
+            border: "1px solid var(--border)",
+            background: "var(--bg)",
+            color: "var(--text)",
+            minWidth: 140,
+          }}
+        />
+        <button onClick={reject} disabled={busy} style={btn("reject")}>
+          거절
+        </button>
+      </div>
+      {err && <div style={{ fontSize: 11, color: "var(--err)", marginTop: 4 }}>{err}</div>}
+    </Card>
+  );
+}
+
 // ── ④ 재개 대기 행(needs_review·failed) ────────────────────────────────────
 function StalledRowView({ paper, onDone }: { paper: StalledPaper; onDone: () => void }) {
   const [arxivId, setArxivId] = useState("");
@@ -413,9 +535,15 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
   const [unclassified, setUnclassified] = useState(initial.unclassified);
   const [evolution, setEvolution] = useState(initial.evolution);
   const [stalled, setStalled] = useState(initial.stalled);
+  const { noteTaskLinks, noteConceptLinks } = initial;
 
   const empty =
-    unmapped.length === 0 && unclassified.length === 0 && evolution.length === 0 && stalled.length === 0;
+    unmapped.length === 0 &&
+    unclassified.length === 0 &&
+    evolution.length === 0 &&
+    stalled.length === 0 &&
+    noteTaskLinks.length === 0 &&
+    noteConceptLinks.length === 0;
 
   return (
     <main style={{ maxWidth: 820, margin: "0 auto", padding: "1rem" }}>
@@ -488,6 +616,22 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
               row={r}
               onDone={() => setEvolution((xs) => xs.filter((x) => x.id !== r.id))}
             />
+          ))}
+        </>
+      )}
+
+      {(noteTaskLinks.length > 0 || noteConceptLinks.length > 0) && (
+        <>
+          <SectionHeader
+            title="정리 노트 제안"
+            count={noteTaskLinks.length + noteConceptLinks.length}
+            hint="논문 정리 노트에서 추출한 태스크·개념 연결 제안입니다. 근거 인용을 확인하고 승인·거절하세요."
+          />
+          {noteTaskLinks.map((r) => (
+            <NoteSuggestionCard key={r.id} row={r} kind="task" />
+          ))}
+          {noteConceptLinks.map((r) => (
+            <NoteSuggestionCard key={r.id} row={r} kind="concept" />
           ))}
         </>
       )}
