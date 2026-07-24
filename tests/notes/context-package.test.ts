@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, citations, myAreas, methods, classifyInbox } from "@/db/schema";
+import { papers, citations, myAreas, methods, classifyInbox, tasks, paperTasks, paperMethods } from "@/db/schema";
 import { buildFactPackage, buildSystemPackage } from "@/notes/context-package";
 
 let db: Awaited<ReturnType<typeof createTestDb>>;
@@ -41,5 +41,16 @@ describe("context-package", () => {
     const pkg = await buildSystemPackage(db, p.id);
     expect(pkg.conceptSlugs).toContain("multi-latent-attention-mla");
     expect(pkg.conceptSlugs).not.toContain("pending-concept");
+  });
+
+  it("buildSystemPackage: linkedTaskSlugs·linkedConceptSlugs는 이 논문에 이미 연결된 task/concept(재제안 금지용)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ name: "T Linked", slug: "t-linked" }).returning();
+    const [m] = await db.insert(methods).values({ name: "C Linked", slug: "c-linked" }).returning();
+    await db.insert(paperTasks).values({ paperId: p.id, taskId: t.id });
+    await db.insert(paperMethods).values({ paperId: p.id, methodId: m.id });
+    const pkg = await buildSystemPackage(db, p.id);
+    expect(pkg.linkedTaskSlugs).toEqual(["t-linked"]);
+    expect(pkg.linkedConceptSlugs).toEqual(["c-linked"]);
   });
 });

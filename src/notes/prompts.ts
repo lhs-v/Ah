@@ -68,10 +68,16 @@ export function buildPassBPrompt(input: {
     input.system.rejectedRecent.length > 0
       ? input.system.rejectedRecent.map((r) => `- ${r.kind}: ${r.slug}`).join("\n")
       : "(없음)";
+  // A-2(§1) 2차 방어(LLM 안내 — 1차는 ingestPassB의 결정론 드롭): 이 논문에 이미 붙은 task/concept은
+  // 재제안하지 말라고 명시. 둘 다 없으면 줄 자체를 생략(빈 목록 노이즈 방지).
+  const linked = [...input.system.linkedTaskSlugs, ...input.system.linkedConceptSlugs];
+  const linkedLine =
+    linked.length > 0 ? `이미 연결됨(재제안 금지): ${linked.join(", ")}` : null;
   return [
     `너는 논문 분류 보조자다. 아래 노트 요약을 근거로 분류·연결을 제안하라. JSON으로만 출력(설명 금지).`,
     `규칙: 확신 없으면 제안하지 마라(빈 값 허용). 모든 제안에 reason(한국어 한 줄)과 quotes(노트 anchors에서 재인용)를 달아라.`,
     `기존에 거절된 제안(아래 목록)은 근거가 새로 생기지 않았다면 재상정하지 마라:\n${rejected}`,
+    ...(linkedLine ? [linkedLine] : []),
     `내 Area 전체 목록(이 중에서만 areaSuggest 선택):\n${areas}`,
     `Task slug 목록(이 중에서만 taskLinks 선택): ${input.system.taskSlugs.join(", ") || "(없음)"}`,
     `기존 개념 slug 목록(같은 개념이면 기존 slug 재사용, 정말 새로우면 isNew:true): ${input.system.conceptSlugs.join(", ") || "(없음)"}`,

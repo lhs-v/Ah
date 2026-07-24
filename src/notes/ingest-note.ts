@@ -3,7 +3,7 @@
 // 같은 (paperId, kind, slug)의 rejected/pending 이 있으면 스킵. LLM 판단이 아니라 대조다.
 import { createHash } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
-import { papers, paperNotes, classifyInbox, methods } from "@/db/schema";
+import { papers, paperNotes, classifyInbox, methods, tasks, paperTasks, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { parsePassAOutput, parsePassBOutput, SUMMARY_KEY, type NoteSections } from "./types";
 import { verifyAnchors } from "./verify-anchors";
@@ -58,10 +58,20 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
   // 개념 dedup 게이트(§5f): 신규 개념 제안을 기존 methods와 보수적 대조해 false-new를 기존 링크로 강등.
   const existingMethods = await db.select({ slug: methods.slug, name: methods.name, aliases: methods.aliases }).from(methods).where(eq(methods.status, "active")).orderBy(methods.slug);
   const conceptLinks = resolveNewConcepts(out.conceptLinks, existingMethods.map((m) => ({ slug: m.slug, name: m.name, aliases: m.aliases ?? [] })));
+  // 이미 연결된 task/concept 재제안 방지(A-2·§1) — 이 논문의 현재 paperTasks/paperMethods와 대조해 드롭.
+  // resolveNewConcepts의 기존-강등 **이후** 적용해, 강등된 slug가 이미 linked면 그것도 드롭한다.
+  const linkedTasks = new Set(
+    (await db.select({ slug: tasks.slug }).from(paperTasks).innerJoin(tasks, eq(tasks.id, paperTasks.taskId)).where(eq(paperTasks.paperId, paperId))).map((r) => r.slug),
+  );
+  const linkedConcepts = new Set(
+    (await db.select({ slug: methods.slug }).from(paperMethods).innerJoin(methods, eq(methods.id, paperMethods.methodId)).where(eq(paperMethods.paperId, paperId))).map((r) => r.slug),
+  );
+  const taskLinks = out.taskLinks.filter((p) => !linkedTasks.has(p.slug));
+  const conceptLinksNew = conceptLinks.filter((p) => !linkedConcepts.has(p.slug));
   const candidates = [
     ...(out.areaSuggest ? [{ kind: KIND_OF.area, p: out.areaSuggest }] : []),
-    ...out.taskLinks.map((p) => ({ kind: KIND_OF.task, p })),
-    ...conceptLinks.map((p) => ({ kind: KIND_OF.concept, p })),
+    ...taskLinks.map((p) => ({ kind: KIND_OF.task, p })),
+    ...conceptLinksNew.map((p) => ({ kind: KIND_OF.concept, p })),
   ];
   if (candidates.length === 0) return 0;
   const existing = await db

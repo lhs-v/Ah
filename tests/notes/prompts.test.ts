@@ -33,8 +33,29 @@ describe("prompts", () => {
       title: "Scaling Laws",
       signals: { concepts: ["scaling law"], methods: [], problems: [] },
       sectionsDigest: "핵심 문제: 장문 일반화",
-      system: { areas: [{ slug: "lm", name: "NLP·LLM" }], taskSlugs: ["language-modelling"], conceptSlugs: ["attention"], rejectedRecent: [{ kind: "note_area_suggest", slug: "vision" }] },
+      system: {
+        areas: [{ slug: "lm", name: "NLP·LLM" }],
+        taskSlugs: ["language-modelling"],
+        conceptSlugs: ["attention"],
+        rejectedRecent: [{ kind: "note_area_suggest", slug: "vision" }],
+        linkedTaskSlugs: [],
+        linkedConceptSlugs: [],
+      },
     });
     for (const s of ["lm", "language-modelling", "attention", "vision", "재상정하지", "areaSuggest"]) expect(p).toContain(s);
+  });
+  it("Pass B(A-2·§1): 이미 연결된 task/concept 목록을 '재제안 금지' 문구로 주입한다", () => {
+    const p = buildPassBPrompt({
+      title: "Scaling Laws",
+      signals: { concepts: [], methods: [], problems: [] },
+      sectionsDigest: "d",
+      system: {
+        areas: [], taskSlugs: ["t-new"], conceptSlugs: ["c-new"], rejectedRecent: [],
+        linkedTaskSlugs: ["t-linked"], linkedConceptSlugs: ["c-linked"],
+      },
+    });
+    expect(p).toContain("재제안 금지");
+    expect(p).toContain("t-linked");
+    expect(p).toContain("c-linked");
   });
 });

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, paperNotes, classifyInbox } from "@/db/schema";
+import { papers, paperNotes, classifyInbox, tasks, paperTasks, methods, paperMethods } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { ingestPassA, ingestPassB, sourceHashOf } from "@/notes/ingest-note";
 
@@ -69,6 +69,37 @@ describe("ingest-note", () => {
     expect(n).toBe(1);
     const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
     expect(pend).toHaveLength(1);
+  });
+
+  it("ingestPassB: 이미 연결된 task/concept은 재제안하지 않고 신규만 적립한다", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ name: "T Linked", slug: "t-linked" }).returning();
+    const [m] = await db.insert(methods).values({ name: "C Linked", slug: "c-linked" }).returning();
+    await db.insert(paperTasks).values({ paperId: p.id, taskId: t.id });
+    await db.insert(paperMethods).values({ paperId: p.id, methodId: m.id });
+    const raw = JSON.stringify({
+      areaSuggest: null,
+      taskLinks: [
+        { slug: "t-linked", reason: "이미 링크된 task", quotes: ["x"], isNew: false },
+        { slug: "t-new", reason: "새 task", quotes: ["y"], isNew: false },
+      ],
+      conceptLinks: [
+        { slug: "c-linked", reason: "이미 링크된 concept", quotes: ["x"], isNew: false },
+        { slug: "c-new", reason: "새 concept", quotes: ["y"], isNew: true },
+      ],
+    });
+    const n = await ingestPassB(db, p.id, raw);
+    expect(n).toBe(2); // t-new, c-new만
+    const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
+    expect(pend).toHaveLength(2);
+    const bySlug = (slug: string) => pend.find((r) => (r.payload as { slug: string }).slug === slug);
+    expect(bySlug("t-linked")).toBeUndefined();
+    expect(bySlug("c-linked")).toBeUndefined();
+    const tNew = bySlug("t-new");
+    expect(tNew?.kind).toBe("note_task_link");
+    const cNew = bySlug("c-new");
+    expect(cNew?.kind).toBe("note_concept_link");
+    expect((cNew?.payload as { isNew: boolean }).isNew).toBe(true); // 신규 개념은 생존
   });
 
   it("ingestPassB: 같은 pending 제안이 이미 있으면 중복 적립하지 않는다", async () => {
