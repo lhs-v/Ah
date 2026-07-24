@@ -248,6 +248,8 @@ export const paperReferences = pgTable("paper_references", {
   citedCitationCount: integer("cited_citation_count"),
   citedOpenAccessPdfUrl: text("cited_open_access_pdf_url"),
   citedDoi: text("cited_doi"),
+  // 참고문헌 출처: s2=S2 references API / pdf=PDF 서지 파싱 폴백(S2 공백 논문). 탭 소스 표기·재수확 스코프용.
+  source: text("source", { enum: ["s2", "pdf"] }).notNull().default("s2"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
