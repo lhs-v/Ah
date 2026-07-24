@@ -33,11 +33,25 @@ export function ReferencesTab({
 
   if (rows.length === 0) return null;
 
+  // PDF 서지 파싱 폴백 안내(Task 4): S2가 참고문헌을 안 준 논문(referenceCount=0)에서 PDF 파싱으로
+  // 채운 행이 섞여 있으면 출처를 밝힌다. local_only(본문 발견)는 이미 별도 헤더가 있어 집계에서 제외.
+  const pdfCount = rows.filter((r) => r.source === "pdf").length;
+  const nonLocalCount = rows.filter((r) => r.source !== "local").length;
+  const sourceNotice =
+    pdfCount === 0
+      ? null
+      : pdfCount === nonLocalCount
+        ? "S2 미제공 — PDF 서지 파싱 결과"
+        : "일부는 S2 미제공 — PDF 서지 파싱 결과";
+
   return (
     <div style={{ padding: "0 1rem 2rem" }}>
       <h2 style={{ fontSize: 16, marginBottom: 8, color: "var(--text)" }}>
         참고문헌 {rows.length}
       </h2>
+      {sourceNotice && (
+        <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8 }}>{sourceNotice}</div>
+      )}
       <ol style={{ padding: 0, margin: 0, listStyle: "none" }}>
         {visible.map((r, i) => (
           <div key={r.corpusPaperId ?? r.citedS2Id ?? r.citedArxivId ?? i}>

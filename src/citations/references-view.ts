@@ -5,6 +5,9 @@ import type { Db } from "@/db/client";
 // local_only(§1.9): citingId=이 논문인 citations 중 paperReferences에 대응이 없는 행 — 본문에서
 // 발견됐으나 S2 참고문헌 목록 밖. 목록 말미 "본문 발견(S2 목록 밖)" 그룹으로 표시.
 export type RefState = "in_corpus" | "collectable" | "info_only" | "local_only";
+// 참고문헌 출처 표기(Task 4, PDF 서지 파싱 플랜 §탭 소스 표기): paper_references.source를 그대로 통과.
+// local_only 행(citations 유래, paper_references 대응 없음)은 "local" 고정 — 탭 안내 문구가 s2/pdf
+// 혼재 여부만 보므로 local_only는 pdf 카운트에서 자연히 제외된다.
 export type ReferenceRow = {
   citedS2Id: string | null; citedArxivId: string | null;
   citedTitle: string | null; citedYear: number | null; citedAuthors: string[];
@@ -13,6 +16,7 @@ export type ReferenceRow = {
   corpusPaperId: string | null;                       // in_corpus·local_only일 때
   tier: "load" | "nominal" | null; grade: number; mentionCount: number; // citations 동반(§3.4 팝오버 뱃지)
   influential: boolean; sections: string[];           // §1.9 — signals에서 실값 통과(TierBadge 하드코딩 제거)
+  source: "s2" | "pdf" | "local";
 };
 
 function readCiteSignals(c: { tier: "load" | "nominal" | null; grade: number; signals: unknown } | undefined) {
@@ -50,6 +54,7 @@ export async function paperReferencesView(db: Db, paperId: string): Promise<Refe
       citedAuthors: r.citedAuthors ?? [], citedCitationCount: r.citedCitationCount,
       citedOpenAccessPdfUrl: r.citedOpenAccessPdfUrl, state,
       corpusPaperId: matched,
+      source: r.source,
       ...readCiteSignals(c),
     };
   });
@@ -64,6 +69,7 @@ export async function paperReferencesView(db: Db, paperId: string): Promise<Refe
       citedYear: info.year ? Number(info.year.slice(0, 4)) || null : null,
       citedAuthors: [], citedCitationCount: null, citedOpenAccessPdfUrl: null,
       state: "local_only", corpusPaperId: c.citedId,
+      source: "local",
       ...readCiteSignals(c),
     });
   }
