@@ -25,6 +25,17 @@ describe("anchor-layer/findQuoteOffsets", () => {
     expect(offs).not.toBeNull();
   });
 
+  it("줄 경계 공백 소실(glue)을 \\s*로 관용한다 — 리더 textmap이 두 줄을 붙여도 매칭", () => {
+    // 실사고: 리더 textmap은 hasEOL이 아니라 y겹침(LINE_EPS)으로 줄바꿈을 추정해, 줄 여백이 먹히면
+    // "neural"과 "language"를 공백 없이 붙인다("neurallanguage"). \s+(공백 1개 이상 필수)는 여기서
+    // 실패했다(밑줄 미표시의 지배 원인 — probe 실측 exact 40% → \s* 100%). \s*는 이 경계를 관용해야 한다.
+    const flat = "we study scaling laws for neurallanguage models in depth".toLowerCase();
+    const offs = findQuoteOffsets(flat, "scaling laws for neural language models");
+    expect(offs).not.toBeNull();
+    expect(flat.slice(offs!.start, offs!.end)).toContain("scaling");
+    expect(flat.slice(offs!.start, offs!.end)).toContain("models");
+  });
+
   it("없는 인용은 null", () => {
     expect(findQuoteOffsets("hello world", "nonexistent phrase")).toBeNull();
   });
@@ -42,6 +53,13 @@ describe("anchor-layer/findNearOffsets", () => {
     const offs = findNearOffsets(flat, "we propose a novel framework that retrieves efficiently");
     expect(offs).not.toBeNull();
     expect(flat.slice(offs!.start).startsWith("we propose a novel framework")).toBe(true);
+  });
+
+  it("도입부가 glue(공백 소실)여도 \\s*로 시작 위치를 잡는다", () => {
+    // near 앵커도 리더 textmap glue를 겪는다 — 도입부 "we propose a"가 "weproposea"로 붙어도 잡아야.
+    const flat = "in this paper weproposea novel framework for efficient retrieval".toLowerCase();
+    const offs = findNearOffsets(flat, "we propose a novel framework that retrieves efficiently");
+    expect(offs).not.toBeNull();
   });
 
   it("도입부도 없으면 null", () => {
