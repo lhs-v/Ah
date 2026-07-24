@@ -154,6 +154,9 @@ export async function POST(req: Request) {
       if (!res.ok) return NextResponse.json({ error: res.error }, { status: 400 });
       return NextResponse.json({ ok: true, approved: id });
     }
+    if (row.kind === "note_area_suggest") {
+      return NextResponse.json({ error: "area 제안은 개별 승인 대상이 아닙니다(§5e)" }, { status: 400 });
+    }
 
     if (row.kind === "unmapped_task") {
       // payload: { taskId }. myAreaId는 승인 시점 요청 바디로 지정(UI 드롭다운) — payload 폴백도 허용.

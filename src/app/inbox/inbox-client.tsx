@@ -298,11 +298,18 @@ function EvolutionRowView({ row, onDone }: { row: EvolutionRow; onDone: () => vo
 }
 
 // ── 정리 노트 제안 카드(H-2a) — note_task_link·note_concept_link 공용 ───────
-function NoteSuggestionCard({ row, kind }: { row: NoteSuggestionRow; kind: "task" | "concept" }) {
+function NoteSuggestionCard({
+  row,
+  kind,
+  onDone,
+}: {
+  row: NoteSuggestionRow;
+  kind: "task" | "concept";
+  onDone: () => void;
+}) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [done, setDone] = useState<"approved" | "rejected" | null>(null);
 
   const approve = async () => {
     setBusy(true);
@@ -318,7 +325,7 @@ function NoteSuggestionCard({ row, kind }: { row: NoteSuggestionRow; kind: "task
       setBusy(false);
       return;
     }
-    setDone("approved");
+    onDone();
   };
   const reject = async () => {
     setBusy(true);
@@ -334,18 +341,8 @@ function NoteSuggestionCard({ row, kind }: { row: NoteSuggestionRow; kind: "task
       setBusy(false);
       return;
     }
-    setDone("rejected");
+    onDone();
   };
-
-  if (done) {
-    return (
-      <Card>
-        <span style={{ fontSize: 13, color: "var(--muted)" }}>
-          {row.slug} — {done === "approved" ? "승인됨" : "거절됨"}
-        </span>
-      </Card>
-    );
-  }
 
   const kindLabel = kind === "task" ? "태스크 연결" : "개념 연결";
 
@@ -535,7 +532,8 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
   const [unclassified, setUnclassified] = useState(initial.unclassified);
   const [evolution, setEvolution] = useState(initial.evolution);
   const [stalled, setStalled] = useState(initial.stalled);
-  const { noteTaskLinks, noteConceptLinks } = initial;
+  const [noteTaskLinks, setNoteTaskLinks] = useState(initial.noteTaskLinks);
+  const [noteConceptLinks, setNoteConceptLinks] = useState(initial.noteConceptLinks);
 
   const empty =
     unmapped.length === 0 &&
@@ -628,10 +626,20 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
             hint="논문 정리 노트에서 추출한 태스크·개념 연결 제안입니다. 근거 인용을 확인하고 승인·거절하세요."
           />
           {noteTaskLinks.map((r) => (
-            <NoteSuggestionCard key={r.id} row={r} kind="task" />
+            <NoteSuggestionCard
+              key={r.id}
+              row={r}
+              kind="task"
+              onDone={() => setNoteTaskLinks((xs) => xs.filter((x) => x.id !== r.id))}
+            />
           ))}
           {noteConceptLinks.map((r) => (
-            <NoteSuggestionCard key={r.id} row={r} kind="concept" />
+            <NoteSuggestionCard
+              key={r.id}
+              row={r}
+              kind="concept"
+              onDone={() => setNoteConceptLinks((xs) => xs.filter((x) => x.id !== r.id))}
+            />
           ))}
         </>
       )}

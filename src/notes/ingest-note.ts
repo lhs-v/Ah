@@ -44,7 +44,9 @@ export async function ingestPassA(
   await db.insert(paperNotes).values(values).onConflictDoUpdate({ target: paperNotes.paperId, set: values });
 }
 
-/** note_* 인박스 kind 3종 — 단일 원천(SSOT). 적립(여기)·노출 제외(inbox-data·status-data·classify GET)가 공유. */
+/** note_* 인박스 kind 3종 — 단일 원천(SSOT). 적립은 여기, 노출은 H-2a부터 갈린다:
+ *  classify GET(4섹션)은 전량 제외 · status-data(nav 뱃지)는 note_area_suggest만 제외(task_link·concept_link는 포함)
+ *  · inbox-data는 note_task_link·note_concept_link를 별도 쿼리로 노출(area_suggest는 §5e에 따라 제외). */
 export const NOTE_INBOX_KINDS = ["note_area_suggest", "note_task_link", "note_concept_link"] as const;
 
 const KIND_OF = { area: NOTE_INBOX_KINDS[0], task: NOTE_INBOX_KINDS[1], concept: NOTE_INBOX_KINDS[2] } as const;
