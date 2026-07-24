@@ -6,7 +6,6 @@
  *    사라져 로더에서도 삭제 — 정면은 Explore·Status가 담당, 죽은 코드 금지.)
  */
 import { and, desc, eq, count, inArray, notInArray } from "drizzle-orm";
-import { NOTE_INBOX_KINDS } from "@/notes/ingest-note";
 import type { Db } from "@/db/client";
 import { papers, highlights, classifyInbox, paperAuthors, authors, venues } from "@/db/schema";
 import { venueLabel } from "@/ingest/venues";
@@ -166,12 +165,13 @@ export async function loadHomeData(db: Db): Promise<HomePayload> {
     }
   }
 
-  // H-1 최종 리뷰 Issue 1: note_* 는 적립만(표시·승인 H-2) — 홈 신호 줄이 /inbox 표시 수와
-  // 어긋나면 총량을 속인다(W2-2). nav 뱃지·inbox-data·classify GET과 같은 제외 패턴.
+  // 하드닝 H: note_task_link·note_concept_link는 /inbox에서 승인·거절 가능(H-2a) — nav 뱃지
+  // (ops/status-data.loadOpsQueueCounts) SSOT와 동일 정책으로 셈. note_area_suggest만 §5e에
+  // 따라 개별 승인 대상이 아니라 제외(가시화 안 되는 것을 세면 총량을 속인다 — W2-2).
   const classifyPending = await db
     .select({ n: count() })
     .from(classifyInbox)
-    .where(and(eq(classifyInbox.status, "pending"), notInArray(classifyInbox.kind, [...NOTE_INBOX_KINDS])));
+    .where(and(eq(classifyInbox.status, "pending"), notInArray(classifyInbox.kind, ["note_area_suggest"])));
 
   // 다음 읽기 후보(무저장 — 요청 시 계산). 클라 필터로 일부가 빠지므로 5편 여유.
   const nextRead = await loadNextReadCandidates(db, 5);

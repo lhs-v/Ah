@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { todaySeed, hashSeed } from "@/app/home/home-data";
+import { todaySeed, hashSeed, loadHomeData } from "@/app/home/home-data";
+import { createTestDb } from "../helpers/db";
+import { classifyInbox } from "@/db/schema";
 
 describe("todaySeed", () => {
   it("같은 날짜 Date는 같은 시드를 반환한다", () => {
@@ -38,5 +40,20 @@ describe("hashSeed", () => {
     // 다른 날 → 다른 선택(연속 날짜는 offset이 달라 다른 3개를 반환).
     const day2 = pick3("2026-07-16");
     expect(day1a).not.toEqual(day2);
+  });
+});
+
+describe("loadHomeData — 분류 제안 카운트(하드닝 H — nav 뱃지 SSOT 정합)", () => {
+  it("note_task_link·note_concept_link는 포함, note_area_suggest만 제외(processed 행도 제외)", async () => {
+    const db = await createTestDb();
+    await db.insert(classifyInbox).values([
+      { kind: "unmapped_task", payload: { taskId: "t1" }, status: "pending" }, // 포함
+      { kind: "note_task_link", payload: { paperId: "p1", slug: "lm" }, status: "pending" }, // 포함(H-2a)
+      { kind: "note_concept_link", payload: { paperId: "p1", slug: "attn" }, status: "pending" }, // 포함(H-2a)
+      { kind: "note_area_suggest", payload: { paperId: "p1", slug: "lm" }, status: "pending" }, // 제외(§5e)
+      { kind: "unmapped_task", payload: { taskId: "t2" }, status: "approved" }, // 제외(처리됨)
+    ]);
+    const data = await loadHomeData(db);
+    expect(data.inbox.classify).toBe(3);
   });
 });

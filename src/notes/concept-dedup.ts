@@ -16,18 +16,33 @@ function setEq(a: Set<string>, b: Set<string>): boolean {
   return a.size === b.size && [...a].every((t) => b.has(t));
 }
 
-/** 후보 P가 기존 E와 동일 개념인지(보수적): 토큰집합 동일 OR 정규 slug prefix 관계(≥2토큰 접두만) OR alias 정규 히트. */
-function sameConcept(pSlug: string, e: ExistingConcept): boolean {
+const CONNECTIVES = new Set(["to", "vs", "from", "into"]);
+
+/** 후보 P가 기존 E와 토큰집합 동일(순서 무관) OR alias 히트인지. 방향 연결어(to/vs/from/into)가
+ * 있으면 순서까지 일치해야(text-to-image ≠ image-to-text — 리뷰 지적 E). */
+function exactMatch(pSlug: string, e: ExistingConcept): boolean {
   const pt = tokens(pSlug);
-  const pn = norm(pSlug);
+  const hasConn = [...pt].some((t) => CONNECTIVES.has(t));
   for (const c of [e.slug, e.name, ...(e.aliases ?? [])]) {
     const ct = tokens(c);
-    if (setEq(pt, ct)) return true;
-    const cn = norm(c);
-    // prefix 확장(X vs X-<접미 약어>): 접두측 ≥2 토큰만 — 단일 일반어(attention·lora)가 더 긴
-    // 무관 slug에 오매칭되는 것 방지(리뷰 지적). 경계는 '-'.
+    const connHere = hasConn || [...ct].some((t) => CONNECTIVES.has(t));
+    if (connHere) { if (norm(pSlug) === norm(c)) return true; } // 방향 있으면 순서 일치
+    else if (setEq(pt, ct)) return true;
+  }
+  return false;
+}
+
+/** 정규 slug prefix 관계(≥2토큰 접두만 — 단일 일반어 오매칭 방지). 순수 숫자 접미(버전 변형,
+ * gated-deltanet-2)는 제외(리뷰 지적 C) — 접미에 알파벳이 있는 약어 확장만 병합. */
+function prefixMatch(pSlug: string, e: ExistingConcept): boolean {
+  const pn = norm(pSlug), pt = tokens(pSlug);
+  for (const c of [e.slug, e.name, ...(e.aliases ?? [])]) {
+    const cn = norm(c), ct = tokens(c);
     const [shortN, shortT, longN] = pn.length <= cn.length ? [pn, pt, cn] as const : [cn, ct, pn] as const;
-    if (shortT.size >= 2 && longN.startsWith(shortN + "-")) return true;
+    if (shortT.size >= 2 && longN.startsWith(shortN + "-")) {
+      const suffix = longN.slice(shortN.length + 1);
+      if (/[a-z]/.test(suffix)) return true; // 순수 숫자 접미(버전)는 병합 안 함
+    }
   }
   return false;
 }
@@ -35,7 +50,7 @@ function sameConcept(pSlug: string, e: ExistingConcept): boolean {
 export function resolveNewConcepts(proposals: NoteProposal[], existing: ExistingConcept[]): NoteProposal[] {
   return proposals.map((p) => {
     if (p.isNew === false) return p; // 이미 기존 링크
-    const hit = existing.find((e) => sameConcept(p.slug, e));
+    const hit = existing.find((e) => exactMatch(p.slug, e)) ?? existing.find((e) => prefixMatch(p.slug, e));
     return hit ? { ...p, isNew: false, slug: hit.slug } : p;
   });
 }

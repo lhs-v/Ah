@@ -77,7 +77,7 @@ export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: str
     // 수동 승인 행(source='manual')은 CWC 탈락과 무관하게 보존한다.
     await db.transaction(async (tx) => {
       await tx.delete(paperTasks).where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.source, "cwc")));
-      await tx.delete(paperMethods).where(eq(paperMethods.paperId, paperId));
+      await tx.delete(paperMethods).where(and(eq(paperMethods.paperId, paperId), eq(paperMethods.source, "cwc")));
       await tx.delete(paperRepos).where(eq(paperRepos.paperId, paperId));
       await tx.delete(paperArtifacts).where(eq(paperArtifacts.paperId, paperId));
       await tx.update(papers).set({
@@ -154,7 +154,7 @@ export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: str
         paperId, taskId: tid, isPrimary: i === 0 && !hasManualPrimary, source: "cwc",
       }).onConflictDoNothing();
     }
-    await tx.delete(paperMethods).where(eq(paperMethods.paperId, paperId));
+    await tx.delete(paperMethods).where(and(eq(paperMethods.paperId, paperId), eq(paperMethods.source, "cwc")));
     for (const mid of methodIds) {
       await tx.insert(paperMethods).values({ paperId, methodId: mid, source: "cwc" })
         .onConflictDoNothing();

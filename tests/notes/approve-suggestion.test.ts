@@ -123,6 +123,20 @@ describe("approveNoteTaskLink", () => {
     expect(links).toHaveLength(1);
     expect(links[0].isPrimary).toBe(false);
   });
+
+  it("기존 cwc paper_task를 note_task_link 승인 시 source=manual로 승격(G — provenance)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "LM", slug: "language-modeling" }).returning();
+    await db.insert(paperTasks).values({ paperId: p.id, taskId: t.id, isPrimary: true, source: "cwc" });
+    const inboxId = await seedInbox(db, p.id, "language-modeling", false);
+
+    const result = await approveNoteTaskLink(db, inboxId);
+    expect(result.ok).toBe(true);
+
+    const [link] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p.id), eq(paperTasks.taskId, t.id)));
+    expect(link.source).toBe("manual"); // 승격
+    expect(link.isPrimary).toBe(true);  // primary 보존
+  });
 });
 
 async function seedConcept(
@@ -175,6 +189,31 @@ describe("approveNoteConceptLink", () => {
     const links = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, p.id), eq(paperMethods.methodId, newMethod.id)));
     expect(links).toHaveLength(1);
     expect(links[0].source).toBe("note");
+  });
+
+  it("승인 시 dedup — false-new 개념은 기존 active에 링크(새 methods 생성 없음, B)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [exist] = await db.insert(methods).values({
+      cwcId: "m1", name: "Multi-latent Attention (MLA)", slug: "multi-latent-attention-mla",
+    }).returning();
+    const inboxId = await seedConcept(db, p.id, "multi-latent-attention", true);
+
+    const before = (await db.select().from(methods)).length;
+    const res = await approveNoteConceptLink(db, inboxId);
+    expect(res.ok).toBe(true);
+    expect((await db.select().from(methods)).length).toBe(before); // 새 개념 없음
+    const links = await db.select().from(paperMethods).where(eq(paperMethods.methodId, exist.id));
+    expect(links).toHaveLength(1); // 기존에 링크
+  });
+
+  it("merged 개념 slug(isNew=false)는 승인 실패(dead pointer 방지, D)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    await db.insert(methods).values({ name: "dead", slug: "dead-concept", origin: "promoted", status: "merged" });
+    const inboxId = await seedConcept(db, p.id, "dead-concept", false);
+
+    const res = await approveNoteConceptLink(db, inboxId);
+    expect(res.ok).toBe(false);
+    expect(await db.select().from(paperMethods)).toHaveLength(0);
   });
 });
 
