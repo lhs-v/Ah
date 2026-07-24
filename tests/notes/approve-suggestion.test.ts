@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, tasks, paperTasks, classifyInbox } from "@/db/schema";
-import { approveNoteTaskLink } from "@/notes/approve-suggestion";
+import { papers, tasks, paperTasks, classifyInbox, methods, paperMethods } from "@/db/schema";
+import { approveNoteTaskLink, approveNoteConceptLink } from "@/notes/approve-suggestion";
 
 let db: Awaited<ReturnType<typeof createTestDb>>;
 beforeEach(async () => { db = await createTestDb(); });
@@ -75,5 +75,58 @@ describe("approveNoteTaskLink", () => {
 
     const [inboxRow] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
     expect(inboxRow.status).toBe("pending");
+  });
+});
+
+async function seedConcept(
+  db: Awaited<ReturnType<typeof createTestDb>>,
+  paperId: string,
+  slug: string,
+  isNew: boolean,
+) {
+  const [row] = await db
+    .insert(classifyInbox)
+    .values({
+      kind: "note_concept_link",
+      status: "pending",
+      payload: { paperId, slug, reason: "r", quotes: ["q"], isNew },
+    })
+    .returning();
+  return row.id;
+}
+
+describe("approveNoteConceptLink", () => {
+  it("기존 method slug: paperMethods에 source=note로 삽입, 인박스 approved", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [m] = await db.insert(methods).values({ name: "Attention", slug: "attention" }).returning();
+    const inboxId = await seedConcept(db, p.id, "attention", false);
+
+    const result = await approveNoteConceptLink(db, inboxId);
+    expect(result).toEqual({ ok: true });
+
+    const links = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, p.id), eq(paperMethods.methodId, m.id)));
+    expect(links).toHaveLength(1);
+    expect(links[0].source).toBe("note");
+
+    const [inboxRow] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
+    expect(inboxRow.status).toBe("approved");
+  });
+
+  it("isNew concept: methods에 origin=promoted·status=active·cwcId=null로 새로 생성 후 연결", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const inboxId = await seedConcept(db, p.id, "new-concept-slug", true);
+
+    const result = await approveNoteConceptLink(db, inboxId);
+    expect(result).toEqual({ ok: true });
+
+    const [newMethod] = await db.select().from(methods).where(eq(methods.slug, "new-concept-slug"));
+    expect(newMethod).toBeDefined();
+    expect(newMethod.origin).toBe("promoted");
+    expect(newMethod.status).toBe("active");
+    expect(newMethod.cwcId).toBeNull();
+
+    const links = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, p.id), eq(paperMethods.methodId, newMethod.id)));
+    expect(links).toHaveLength(1);
+    expect(links[0].source).toBe("note");
   });
 });

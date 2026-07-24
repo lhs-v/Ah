@@ -1,7 +1,7 @@
 // note 제안 승인(H-2a §5e) — task_link·concept_link를 기존 매핑 테이블에 착지. area_suggest는 §5e에 따라
 // 개별 승인 대상 아님(제외). approveUnclassifiedPaper 패턴 동형(실존 검증 → 삽입 → inbox approved).
 import { and, eq } from "drizzle-orm";
-import { classifyInbox, tasks, paperTasks } from "@/db/schema";
+import { classifyInbox, tasks, paperTasks, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
 
 type ApproveResult = { ok: true } | { ok: false; error: string };
@@ -30,6 +30,26 @@ export async function approveNoteTaskLink(db: Db, inboxId: string): Promise<Appr
     .where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.isPrimary, true)));
   await db.insert(paperTasks)
     .values({ paperId, taskId: task.id, isPrimary: existingPrimary.length === 0, source: "manual" })
+    .onConflictDoNothing();
+
+  await db.update(classifyInbox).set({ status: "approved" }).where(eq(classifyInbox.id, inboxId));
+  return { ok: true };
+}
+
+export async function approveNoteConceptLink(db: Db, inboxId: string): Promise<ApproveResult> {
+  const loaded = await loadNoteRow(db, inboxId, "note_concept_link");
+  if ("error" in loaded) return { ok: false, error: loaded.error };
+  const { paperId, slug, isNew } = loaded.payload;
+
+  let [method] = await db.select({ id: methods.id }).from(methods).where(eq(methods.slug, slug));
+  if (!method) {
+    if (!isNew) return { ok: false, error: "개념 없음(isNew 아님)" };
+    // 신규 개념 = promoted method(§5e — mentions 승격과 동형). 페이지는 조립식 뷰(H-3)라 여기선 엔티티+링크만.
+    [method] = await db.insert(methods).values({ cwcId: null, name: slug, slug, origin: "promoted", status: "active" }).returning({ id: methods.id });
+  }
+
+  await db.insert(paperMethods)
+    .values({ paperId, methodId: method.id, source: "note" })
     .onConflictDoNothing();
 
   await db.update(classifyInbox).set({ status: "approved" }).where(eq(classifyInbox.id, inboxId));
