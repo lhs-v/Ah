@@ -1,0 +1,79 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { and, eq } from "drizzle-orm";
+import { createTestDb } from "../helpers/db";
+import { papers, tasks, paperTasks, classifyInbox } from "@/db/schema";
+import { approveNoteTaskLink } from "@/notes/approve-suggestion";
+
+let db: Awaited<ReturnType<typeof createTestDb>>;
+beforeEach(async () => { db = await createTestDb(); });
+
+async function seedInbox(
+  db: Awaited<ReturnType<typeof createTestDb>>,
+  paperId: string,
+  slug: string,
+  isNew: boolean,
+) {
+  const [row] = await db
+    .insert(classifyInbox)
+    .values({
+      kind: "note_task_link",
+      status: "pending",
+      payload: { paperId, slug, reason: "r", quotes: ["q"], isNew },
+    })
+    .returning();
+  return row.id;
+}
+
+describe("approveNoteTaskLink", () => {
+  it("기존 task slug: paperTasks에 source=manual·isPrimary=true(선행 primary 없음)로 삽입, 인박스 approved", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ name: "Language Modelling", slug: "language-modelling" }).returning();
+    const inboxId = await seedInbox(db, p.id, "language-modelling", false);
+
+    const result = await approveNoteTaskLink(db, inboxId);
+    expect(result).toEqual({ ok: true });
+
+    const links = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p.id), eq(paperTasks.taskId, t.id)));
+    expect(links).toHaveLength(1);
+    expect(links[0].source).toBe("manual");
+    expect(links[0].isPrimary).toBe(true);
+
+    const [inboxRow] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
+    expect(inboxRow.status).toBe("approved");
+  });
+
+  it("isNew task slug: tasks에 origin=approved·cwcId=null로 새로 생성 후 연결", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const inboxId = await seedInbox(db, p.id, "new-task-slug", true);
+
+    const result = await approveNoteTaskLink(db, inboxId);
+    expect(result).toEqual({ ok: true });
+
+    const [newTask] = await db.select().from(tasks).where(eq(tasks.slug, "new-task-slug"));
+    expect(newTask).toBeDefined();
+    expect(newTask.origin).toBe("approved");
+    expect(newTask.cwcId).toBeNull();
+
+    const links = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p.id), eq(paperTasks.taskId, newTask.id)));
+    expect(links).toHaveLength(1);
+    expect(links[0].source).toBe("manual");
+    expect(links[0].isPrimary).toBe(true);
+  });
+
+  it("isNew=false인데 slug가 존재하지 않으면 태스크를 생성하거나 연결하지 않고 실패를 반환한다", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const inboxId = await seedInbox(db, p.id, "ghost-slug", false);
+
+    const result = await approveNoteTaskLink(db, inboxId);
+    expect(result.ok).toBe(false);
+
+    const ghostTask = await db.select().from(tasks).where(eq(tasks.slug, "ghost-slug"));
+    expect(ghostTask).toHaveLength(0);
+
+    const links = await db.select().from(paperTasks).where(eq(paperTasks.paperId, p.id));
+    expect(links).toHaveLength(0);
+
+    const [inboxRow] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
+    expect(inboxRow.status).toBe("pending");
+  });
+});
