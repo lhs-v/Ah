@@ -21,7 +21,7 @@ import { parseLeaderboard, type BenchEval } from "@/ingest/cwc";
 import { MetricStrip } from "../../ui";
 import PaperTabs from "./paper-tabs";
 import NoteView from "./note-view";
-import type { NoteSections, NoteSignals } from "@/notes/types";
+import { getNoteSummary, type NoteSections, type NoteSignals } from "@/notes/types";
 import { flattenNoteAnchors } from "@/notes/anchor-color";
 import ReaderSplit, { ReaderBridgeProvider, HighlightJumpList } from "./reader-shell";
 import { AttachPdf } from "./attach-pdf";
@@ -60,6 +60,8 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   const relations = await loadRelations(db, id).catch(() => ({ origins: [], impacts: [] }));
   // 정리 노트(H-1 §5) — 개요 탭 예약석 실현. 없으면 undefined(기존 개요는 그대로 유지).
   const [note] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, id));
+  // 리드 요약(h1-4) 유무 — 있으면 S2 tldr 박스를 숨긴다(중복 제거, 사용자 07-24).
+  const noteSummary = note ? getNoteSummary(note.sections as NoteSections) : null;
 
   // 주목 교차(E-4 §5) — 허브 로드 시 lazy 재계산 후 highlightId별 세상 문장 조회. 실패는 조용히 빈 맵
   // (인사이트는 부가 — 본문·탭 회귀를 막는다). 클라 직렬화 위해 Map → Record 변환.
@@ -273,8 +275,9 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                     </div>
                   )}
 
-                  {/* TL;DR 박스 — 좌측 금색 2px 보더 */}
-                  {paper.tldr && (
+                  {/* TL;DR 박스(S2 자동 요약) — 우리 리드 요약(h1-4 summary)이 있으면 중복이라 숨긴다
+                      (사용자 07-24: "우리 요약이 따로 있잖아"). 노트 요약이 없는 논문에서만 S2가 유일 요약. */}
+                  {paper.tldr && !noteSummary && (
                     <div style={{ marginTop: 12, borderLeft: "2px solid var(--accent-gold)", paddingLeft: 10 }}>
                       <div style={{ fontSize: 11, color: "var(--muted)", letterSpacing: 0.5 }}>TL;DR</div>
                       <div style={{ fontSize: 13, color: "var(--text)", marginTop: 2, lineHeight: 1.5 }}>{paper.tldr}</div>

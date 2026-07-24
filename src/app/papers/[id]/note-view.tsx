@@ -11,16 +11,15 @@ import { noteToMarkdown } from "@/notes/to-markdown";
 import { anchorSectionColor } from "@/notes/anchor-color";
 import NoteAnchorChips from "./note-anchor-chips";
 import NoteCopyButton from "./note-copy-button";
-import NoteToc, { type TocItem } from "./note-toc";
 
 export default function NoteView({ title, sections, model, createdAt, signals }: { title: string; sections: NoteSections; model: string; createdAt: Date; signals?: NoteSignals }) {
-  // 가시 섹션만(na 제외)에 순번(1..N)·id·그룹을 부여 — 목차·그룹 헤더·앵커 점프의 단일 원천.
+  // 가시 섹션만(na 제외)에 순번(1..N)·id·그룹을 부여 — 그룹 헤더·PDF 앵커 역점프의 단일 원천.
+  // (목차는 07-24 제거 — 사용자 "개요 내 목차 링크는 없어도 괜찮다". id는 역점프가 계속 쓴다.)
   const visible = NOTE_SECTIONS.filter((s) => sections[s.key]?.status !== "na").map((s, i) => ({
     ...s,
     num: i + 1,
-    id: noteSectionElementId(s.key), // scrollIntoView 대상(목차 클릭 · PDF 앵커 역점프)
+    id: noteSectionElementId(s.key), // scrollIntoView 대상(PDF 앵커 → 개요 역점프)
   }));
-  const toc: TocItem[] = visible.map((s) => ({ id: s.id, num: s.num, label: s.label, group: s.group }));
   // 리드 요약(h1-4 A): 최상단 "이게 무슨 논문인가" 블록. 구 노트(summary 신설 전)는 null → 미표시(하위호환).
   const summary = getNoteSummary(sections);
   const summaryColor = anchorSectionColor(SUMMARY_KEY);
@@ -63,8 +62,6 @@ export default function NoteView({ title, sections, model, createdAt, signals }:
           <NoteAnchorChips anchors={summary.anchors} sectionKey={SUMMARY_KEY} />
         </div>
       )}
-      {/* 목차(C+D ③): 가시 섹션을 순번·그룹으로 나열, 클릭 시 해당 섹션 scrollIntoView(클라 동작). */}
-      <NoteToc items={toc} />
       {visible.map((s, i) => {
         const sec = sections[s.key];
         // 그룹 경계(C+D ②): 이 섹션이 새 그룹의 시작이면 위에 그룹 헤더(동기·접근·결과·평가)를 낸다.
