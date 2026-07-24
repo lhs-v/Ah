@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { papers, tasks, paperTasks, classifyInbox, methods, paperMethods } from "@/db/schema";
-import { approveNoteTaskLink, approveNoteConceptLink } from "@/notes/approve-suggestion";
+import { approveNoteTaskLink, approveNoteConceptLink, rejectSuggestion } from "@/notes/approve-suggestion";
 
 let db: Awaited<ReturnType<typeof createTestDb>>;
 beforeEach(async () => { db = await createTestDb(); });
@@ -175,5 +175,53 @@ describe("approveNoteConceptLink", () => {
     const links = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, p.id), eq(paperMethods.methodId, newMethod.id)));
     expect(links).toHaveLength(1);
     expect(links[0].source).toBe("note");
+  });
+});
+
+describe("rejectSuggestion", () => {
+  it("사유가 있으면 payload.rejectReason에 저장하고 status를 rejected로 바꾼다", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const inboxId = await seedInbox(db, p.id, "language-modelling", false);
+
+    const result = await rejectSuggestion(db, inboxId, "안 맞음");
+    expect(result).toEqual({ ok: true });
+
+    const [row] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
+    expect(row.status).toBe("rejected");
+    expect((row.payload as { rejectReason?: string }).rejectReason).toBe("안 맞음");
+  });
+
+  it("사유가 빈 문자열/미제공이면 rejectReason 키를 추가하지 않고 payload 원형을 유지한다", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const inboxId = await seedInbox(db, p.id, "language-modelling", false);
+    const [before] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
+
+    const result = await rejectSuggestion(db, inboxId);
+    expect(result).toEqual({ ok: true });
+
+    const [row] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
+    expect(row.status).toBe("rejected");
+    expect(row.payload).toEqual(before.payload);
+    expect(Object.prototype.hasOwnProperty.call(row.payload as object, "rejectReason")).toBe(false);
+  });
+
+  it("존재하지 않는 인박스 id → {ok:false, status:404}", async () => {
+    const result = await rejectSuggestion(db, "00000000-0000-0000-0000-000000000000", "r");
+    expect(result).toEqual({ ok: false, status: 404, error: expect.any(String) });
+  });
+
+  it("이미 처리된(approved) 행 → {ok:false, status:409}", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [row] = await db
+      .insert(classifyInbox)
+      .values({
+        kind: "note_task_link",
+        status: "approved",
+        payload: { paperId: p.id, slug: "language-modelling", reason: "r", quotes: ["q"], isNew: false },
+      })
+      .returning();
+
+    const result = await rejectSuggestion(db, row.id, "r");
+    expect(result).toEqual({ ok: false, status: 409, error: expect.any(String) });
   });
 });

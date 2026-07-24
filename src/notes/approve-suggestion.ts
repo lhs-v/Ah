@@ -7,11 +7,13 @@ import type { Db } from "@/db/client";
 type ApproveResult = { ok: true } | { ok: false; error: string };
 type NotePayload = { paperId: string; slug: string; isNew?: boolean };
 
-async function loadNoteRow(db: Db, inboxId: string, kind: "note_task_link" | "note_concept_link") {
+type LoadedNoteRow = { error: string } | { payload: NotePayload };
+
+async function loadNoteRow(db: Db, inboxId: string, kind: "note_task_link" | "note_concept_link"): Promise<LoadedNoteRow> {
   const [row] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
-  if (!row) return { error: "인박스 행 없음" as const };
-  if (row.status !== "pending") return { error: "이미 처리된 행" as const };
-  if (row.kind !== kind) return { error: "kind 불일치" as const };
+  if (!row) return { error: "인박스 행 없음" };
+  if (row.status !== "pending") return { error: "이미 처리된 행" };
+  if (row.kind !== kind) return { error: "kind 불일치" };
   return { payload: row.payload as NotePayload };
 }
 
@@ -39,6 +41,19 @@ export async function approveNoteTaskLink(db: Db, inboxId: string): Promise<Appr
     .onConflictDoNothing();
 
   await db.update(classifyInbox).set({ status: "approved" }).where(eq(classifyInbox.id, inboxId));
+  return { ok: true };
+}
+
+type RejectResult = { ok: true } | { ok: false; status: number; error: string };
+
+/** 인박스 행 거절(모든 kind 공통) + §5d 선택적 사유를 payload.rejectReason에 병합(다음 배치 거절 피드용). */
+export async function rejectSuggestion(db: Db, inboxId: string, reason?: string): Promise<RejectResult> {
+  const [row] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
+  if (!row) return { ok: false, status: 404, error: "인박스 행 없음" };
+  if (row.status !== "pending") return { ok: false, status: 409, error: "이미 처리된 행" };
+  const trimmed = typeof reason === "string" ? reason.trim().slice(0, 300) : "";
+  const payload = trimmed ? { ...(row.payload as object), rejectReason: trimmed } : row.payload;
+  await db.update(classifyInbox).set({ status: "rejected", payload }).where(eq(classifyInbox.id, inboxId));
   return { ok: true };
 }
 
