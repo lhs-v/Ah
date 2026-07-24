@@ -50,6 +50,32 @@ describe("backfillMissingReferences (일회성·idempotent — 잡 큐 밖: 위�
       return [];
     });
     const n = await backfillMissingReferences(db, fetchRefs);
-    expect(n).toBe(1); // good만 성공
+    expect(n).toBe(1); // good만 성공(참고문헌 0건이라도 예외 없이 처리됐으면 성공 집계)
+  });
+
+  it("S2가 0건 반환하고 fullText에 서지가 있으면 PDF 파싱으로 폴백해 source='pdf'로 채운다", async () => {
+    const db = await createTestDb();
+    const fullText =
+      "Title\nReferences\n" +
+      "[1] A. One. First Cited Paper. arXiv preprint arXiv:2312.00752, 2023.\n" +
+      "[2] B. Two. Second Cited Paper. NeurIPS, 2020.\n" +
+      "[3] C. Three. Third Cited Paper. arXiv preprint arXiv:1706.03762, 2017.\n";
+    const [p] = await db.insert(papers).values({ title: "S2Empty", s2Id: "s2-empty", fullText }).returning();
+    const fetchRefs = vi.fn(async () => []); // referenceCount=0
+    const n = await backfillMissingReferences(db, fetchRefs);
+    expect(n).toBe(1);
+    const rows = await db.select().from(paperReferences).where(eq(paperReferences.paperId, p.id));
+    expect(rows.length).toBe(3);
+    expect(rows.every((r) => r.source === "pdf")).toBe(true);
+    expect(rows.some((r) => r.citedArxivId === "2312.00752")).toBe(true);
+  });
+
+  it("S2가 0건 반환하고 fullText도 없으면 아무 것도 쓰지 않지만 성공으로 집계한다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "Empty", s2Id: "s2-empty2" }).returning();
+    const fetchRefs = vi.fn(async () => []);
+    const n = await backfillMissingReferences(db, fetchRefs);
+    expect(n).toBe(1);
+    expect(await db.select().from(paperReferences).where(eq(paperReferences.paperId, p.id))).toHaveLength(0);
   });
 });
