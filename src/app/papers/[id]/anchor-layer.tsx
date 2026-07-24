@@ -40,13 +40,16 @@ function escapeRegExp(s: string): string {
 export function findQuoteOffsets(lowerFlat: string, quote: string): { start: number; end: number } | null {
   const q = quote.trim();
   if (q.length < 3) return null;
-  // 공백으로 토큰화 후 \s+로 연결 — 원문 줄바꿈·이중 공백에 관용.
+  // 공백으로 토큰화 후 \s*로 연결 — 토큰 사이 공백을 0개도 관용한다. 리더 textmap은 hasEOL이 아니라
+  // y겹침(LINE_EPS)으로 줄바꿈을 추정하므로, 줄 여백이 먹히면 두 줄이 공백 없이 붙는다(glue). \s+(1개
+  // 이상)는 이 경계에서 실패해 밑줄이 안 그려졌다(실사고 — probe 실측 exact 40%→100%, 위치 드리프트 0).
+  // 토큰 내부는 이스케이프된 원문 그대로라 우연 매칭이 늘지 않는다(공백만 유연화).
   const pattern = q
     .toLowerCase()
     .split(/\s+/)
     .filter(Boolean)
     .map(escapeRegExp)
-    .join("\\s+");
+    .join("\\s*");
   if (!pattern) return null;
   let re: RegExp;
   try {
@@ -66,7 +69,8 @@ export function findNearOffsets(lowerFlat: string, quote: string): { start: numb
   const toks = quote.toLowerCase().split(/\s+/).filter(Boolean);
   if (toks.length < 3) return null;
   // 앞 4토큰만(도입부는 표현 변형에도 안정적인 편 — 6토큰은 5~6번째 단어가 바뀌면 놓친다).
-  const head = toks.slice(0, Math.min(4, toks.length)).map(escapeRegExp).join("\\s+");
+  // 토큰 사이는 \s*(glue 관용 — findQuoteOffsets와 동일 사유: 리더 textmap 줄 경계 공백 소실).
+  const head = toks.slice(0, Math.min(4, toks.length)).map(escapeRegExp).join("\\s*");
   let re: RegExp;
   try {
     re = new RegExp(head);
@@ -206,14 +210,20 @@ export function AnchorLayer({
 
     pageAnchors.forEach((a) => {
       let offs = findQuoteOffsets(tm.lower, a.quote);
-      const isNear = a.match === "near";
-      if (!offs && isNear) offs = findNearOffsets(tm.lower, a.quote);
-      if (!offs) return; // 재탐색 실패 — 이 페이지에선 그리지 않음(칩은 여전히 클릭 점프 가능)
+      // 재탐색 실패 시 도입부 근사(findNearOffsets)로 폴백 — near뿐 아니라 exact도 태운다. exact 앵커가
+      // 리더측에서 실패하는 잔여 원인(하이픈 줄바꿈·unpdf↔pdfjs 토큰화 차이 등)을 근사 밑줄로 구제한다.
+      // findNearOffsets는 못 잡으면 null이라 최악의 경우에도 "밑줄 없음"으로 되돌아갈 뿐 악화는 없다.
+      let approx = a.match === "near";
+      if (!offs) {
+        offs = findNearOffsets(tm.lower, a.quote);
+        approx = true; // 근사 재탐색으로 얻은 위치 — exact 앵커여도 파선으로 표기(정직: 위치가 근사).
+      }
+      if (!offs) return; // 그래도 실패 — 이 페이지에선 그리지 않음(칩은 여전히 클릭 점프 가능)
       const rects = tm.rectsForRange(offs.start, offs.end);
       // 앵커 식별 키(펄스 대상 매칭): page + quote 정규화. 같은 quote가 여러 rect(여러 줄)면 모두 같은 키.
       const anchorKey = `${pageNum}::${normalizeKey(a.quote)}`;
       for (const r of rects) {
-        layer.appendChild(makeMarkSpan(r, W, H, a.color, isNear, anchorKey, a.sectionKey, onAnchorClickRef.current));
+        layer.appendChild(makeMarkSpan(r, W, H, a.color, approx, anchorKey, a.sectionKey, onAnchorClickRef.current));
       }
     });
   }
