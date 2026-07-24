@@ -5,7 +5,7 @@
  * 승인·거부 왕복은 기존 /api/classify·/api/papers/[id]/{retry,attach}를 그대로 쓴다 —
  * 이 로더는 표시에 필요한 초기 상태만 서버에서 1방 로드한다(클라 컴포넌트가 optimistic 처리).
  */
-import { and, asc, eq, notInArray, or, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, notInArray, or, isNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { classifyInbox, myAreas, tasks, papers } from "@/db/schema";
 import { NOTE_INBOX_KINDS } from "@/notes/ingest-note";
@@ -29,6 +29,10 @@ export type EvolutionRow = {
   reason: string;
   neighborSlug: string | null;
 };
+export type NoteSuggestionRow = {
+  id: string; paperId: string; paperTitle: string | null;
+  slug: string; reason: string; quotes: string[]; isNew: boolean;
+};
 export type StalledPaper = {
   id: string;
   title: string | null;
@@ -45,6 +49,8 @@ export type InboxPayload = {
   areaChoices: InboxAreaChoice[]; // ① 미매핑 승인용 8 Area
   taskOptions: InboxTaskOption[]; // ② 미분류 태스크 검색 datalist(전체 태스크)
   totalPending: number;
+  noteTaskLinks: NoteSuggestionRow[]; // H-2a: note_task_link 제안(area_suggest는 §5e에 따라 제외)
+  noteConceptLinks: NoteSuggestionRow[]; // H-2a: note_concept_link 제안
 };
 
 export async function loadInboxData(db: Db): Promise<InboxPayload> {
@@ -122,6 +128,36 @@ export async function loadInboxData(db: Db): Promise<InboxPayload> {
     }),
   );
 
+  // note_task_link·note_concept_link 제안(H-2a) — area_suggest는 §5e에 따라 개별 승인 대상 아님(제외).
+  const notePending = await db
+    .select()
+    .from(classifyInbox)
+    .where(and(eq(classifyInbox.status, "pending"), inArray(classifyInbox.kind, ["note_task_link", "note_concept_link"])))
+    .orderBy(asc(classifyInbox.createdAt));
+  const paperTitleById = new Map(
+    (await db.select({ id: papers.id, title: papers.title }).from(papers)).map(
+      (r: { id: string; title: string | null }) => [r.id, r.title] as const,
+    ),
+  );
+  const toNoteRow = (r: typeof classifyInbox.$inferSelect): NoteSuggestionRow => {
+    const pl = r.payload as { paperId: string; slug: string; reason?: string; quotes?: string[]; isNew?: boolean };
+    return {
+      id: r.id,
+      paperId: pl.paperId,
+      paperTitle: paperTitleById.get(pl.paperId) ?? null,
+      slug: pl.slug,
+      reason: pl.reason ?? "",
+      quotes: Array.isArray(pl.quotes) ? pl.quotes : [],
+      isNew: pl.isNew === true,
+    };
+  };
+  const noteTaskLinks: NoteSuggestionRow[] = notePending
+    .filter((r: typeof classifyInbox.$inferSelect) => r.kind === "note_task_link")
+    .map(toNoteRow);
+  const noteConceptLinks: NoteSuggestionRow[] = notePending
+    .filter((r: typeof classifyInbox.$inferSelect) => r.kind === "note_concept_link")
+    .map(toNoteRow);
+
   // ① 승인용 Area 선택지(active만, position順).
   const areaRows = await db
     .select({ id: myAreas.id, slug: myAreas.slug, name: myAreas.name, hue: myAreas.hue })
@@ -138,6 +174,8 @@ export async function loadInboxData(db: Db): Promise<InboxPayload> {
     areaChoices,
     taskOptions,
     totalPending: pending.length,
+    noteTaskLinks,
+    noteConceptLinks,
   };
 }
 
