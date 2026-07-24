@@ -4,7 +4,7 @@
 //   H-3에서 개념층으로 교체 예정 주석)·거절 피드(§5d — 해당 논문 note_* rejected).
 // 전량 로드 금지 — 컬럼 투영·상한. 예산: 이웃 ≤12·거절 ≤10.
 import { and, desc, eq, inArray, or } from "drizzle-orm";
-import { papers, citations, myAreas, tasks, wikiPages, classifyInbox } from "@/db/schema";
+import { papers, citations, myAreas, tasks, methods, classifyInbox } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { NOTE_INBOX_KINDS } from "./ingest-note";
 
@@ -47,9 +47,11 @@ export async function buildSystemPackage(db: Db, paperId: string): Promise<Syste
     // active만 — merged Area가 Pass B 후보로 나가면 "병합돼 사라진 Area 제안"이 된다(Task 4 자가 리뷰 ①).
     db.select({ slug: myAreas.slug, name: myAreas.name }).from(myAreas).where(eq(myAreas.status, "active")),
     db.select({ slug: tasks.slug }).from(tasks),
-    // 개념 목록 현행 원천 = 동결 wikiPages(type concept) — 중복 개념 제안 방지용 대조 목록으로만 사용.
-    // H-3 위키층에서 개념층 테이블로 교체한다(스펙 §5b).
-    db.select({ slug: wikiPages.slug }).from(wikiPages).where(eq(wikiPages.type, "concept")),
+    // 개념 목록 원천 = methods(실제 개념 엔티티·active) — 중복 개념 제안 방지 대조 목록(§1).
+    // 07-24 수정: 구 원천은 동결·비어있는 wiki_pages(type concept)라 dedup이 무력화돼 기존 개념도
+    // '신규'로 오제안했다(실사고 — multi-latent-attention 중복 등). methods가 현행 개념 slug 공간이다
+    // (허브 개념 칩·/concepts 렌즈가 methods). H-3 개념층은 이 methods 위 조립 뷰이므로 slug 공간 동일.
+    db.select({ slug: methods.slug }).from(methods).where(eq(methods.status, "active")),
     db
       .select({ kind: classifyInbox.kind, payload: classifyInbox.payload })
       .from(classifyInbox)

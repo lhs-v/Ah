@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, citations, myAreas, classifyInbox } from "@/db/schema";
+import { papers, citations, myAreas, methods, classifyInbox } from "@/db/schema";
 import { buildFactPackage, buildSystemPackage } from "@/notes/context-package";
 
 let db: Awaited<ReturnType<typeof createTestDb>>;
@@ -30,5 +30,16 @@ describe("context-package", () => {
     const pkg = await buildSystemPackage(db, p.id);
     expect(pkg.areas).toEqual([{ slug: "lm", name: "NLP·LLM" }]);
     expect(pkg.rejectedRecent).toEqual([{ kind: "note_area_suggest", slug: "vision" }]);
+  });
+
+  it("buildSystemPackage: conceptSlugs는 실제 개념 엔티티(methods active)에서 온다 — 동결 wiki_pages 아님", async () => {
+    // 실사고(07-24): dedup 원천이 동결·비어있는 wiki_pages(type concept)라 기존 개념도 '신규'로 오제안.
+    // 실제 개념 = methods 테이블. active만 담고 pending은 제외(활성 어휘만 대조 대상).
+    await db.insert(methods).values({ cwcId: "m1", name: "Multi-latent Attention", slug: "multi-latent-attention-mla" });
+    await db.insert(methods).values({ name: "미승인 개념", slug: "pending-concept", origin: "promoted", status: "pending" });
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const pkg = await buildSystemPackage(db, p.id);
+    expect(pkg.conceptSlugs).toContain("multi-latent-attention-mla");
+    expect(pkg.conceptSlugs).not.toContain("pending-concept");
   });
 });
