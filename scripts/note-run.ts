@@ -70,8 +70,8 @@ async function main() {
           .join("\n");
         log(`Pass B: ${p.title}`);
         const rawB = claudeP(buildPassBPrompt({ title: p.title ?? "(무제)", signals: a.signals, sectionsDigest: digest, system }), model);
-        const n = await ingestPassB(db, p.id, rawB);
-        log(`완료 ${p.title} — 제안 ${n}건 적립`);
+        const { deposited, autoApplied } = await ingestPassB(db, p.id, rawB);
+        log(`완료 ${p.title} — 적립 ${deposited}건·자동연결 ${autoApplied}건`);
       } catch (e) {
         log(`실패 ${t.id}: ${(e instanceof Error ? e.message : String(e)).slice(0, 300)}`); // 논문 단위 격리 — 다음으로
       }

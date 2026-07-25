@@ -52,8 +52,11 @@ export const NOTE_INBOX_KINDS = ["note_area_suggest", "note_task_link", "note_co
 
 const KIND_OF = { area: NOTE_INBOX_KINDS[0], task: NOTE_INBOX_KINDS[1], concept: NOTE_INBOX_KINDS[2] } as const;
 
-/** 적립 건수 반환. 재상정 가드: (paperId, kind, slug) 기존 rejected/pending 존재 시 스킵. */
-export async function ingestPassB(db: Db, paperId: string, raw: string): Promise<number> {
+/** Pass B 인입 결과. deposited=인박스 적립 건수(발명·area 제안). autoApplied=기존 어휘 즉시 링크 건수(§5f #1). */
+export type IngestPassBResult = { deposited: number; autoApplied: number };
+
+/** 인박스 적립 + 기존 어휘 자동 링크(§5f #1). 재상정 가드: (paperId, kind, slug) 기존 rejected/pending 존재 시 스킵. */
+export async function ingestPassB(db: Db, paperId: string, raw: string): Promise<IngestPassBResult> {
   const out = parsePassBOutput(raw);
   // 개념 dedup 게이트(§5f): 신규 개념 제안을 기존 methods와 보수적 대조해 false-new를 기존 링크로 강등.
   const existingMethods = await db.select({ slug: methods.slug, name: methods.name, aliases: methods.aliases }).from(methods).where(eq(methods.status, "active")).orderBy(methods.slug);
@@ -68,12 +71,38 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
   );
   const taskLinks = out.taskLinks.filter((p) => !linkedTasks.has(p.slug));
   const conceptLinksNew = conceptLinks.filter((p) => !linkedConcepts.has(p.slug));
+  // 기존 어휘 링크 자동 적용(§5f #1) — isNew=false이고 실존하는 slug만. 발명(isNew=true)은 인박스 유지.
+  // isPrimary는 절대 세우지 않는다(§5f #5 — primary가 Area 파생을 결정하므로 CWC·사람 소관).
+  // 미존재 slug(isNew=false)는 승인해도 실패하는 무효 제안이라 드롭.
+  const taskBySlug = new Map(
+    (await db.select({ id: tasks.id, slug: tasks.slug }).from(tasks)).map((t) => [t.slug, t.id] as const),
+  );
+  const methodBySlug = new Map(
+    (await db.select({ id: methods.id, slug: methods.slug }).from(methods).where(eq(methods.status, "active"))).map((m) => [m.slug, m.id] as const),
+  );
+  let autoApplied = 0;
+  const depositTasks: typeof taskLinks = [];
+  for (const p of taskLinks) {
+    if (p.isNew === true) { depositTasks.push(p); continue; }
+    const taskId = taskBySlug.get(p.slug);
+    if (!taskId) continue; // 무효 제안 드롭
+    await db.insert(paperTasks).values({ paperId, taskId, isPrimary: false, source: "note_auto" }).onConflictDoNothing();
+    autoApplied++;
+  }
+  const depositConcepts: typeof conceptLinksNew = [];
+  for (const p of conceptLinksNew) {
+    if (p.isNew === true) { depositConcepts.push(p); continue; }
+    const methodId = methodBySlug.get(p.slug);
+    if (!methodId) continue; // 무효 제안 드롭
+    await db.insert(paperMethods).values({ paperId, methodId, source: "note_auto" }).onConflictDoNothing();
+    autoApplied++;
+  }
   const candidates = [
     ...(out.areaSuggest ? [{ kind: KIND_OF.area, p: out.areaSuggest }] : []),
-    ...taskLinks.map((p) => ({ kind: KIND_OF.task, p })),
-    ...conceptLinksNew.map((p) => ({ kind: KIND_OF.concept, p })),
+    ...depositTasks.map((p) => ({ kind: KIND_OF.task, p })),
+    ...depositConcepts.map((p) => ({ kind: KIND_OF.concept, p })),
   ];
-  if (candidates.length === 0) return 0;
+  if (candidates.length === 0) return { deposited: 0, autoApplied };
   const existing = await db
     .select({ kind: classifyInbox.kind, payload: classifyInbox.payload, status: classifyInbox.status })
     .from(classifyInbox)
@@ -94,5 +123,5 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
     seen.add(`${c.kind}:${c.p.slug}`); // 같은 출력 안의 동일 (kind,slug) 반복도 차단 — LLM 출력 불신
     n++;
   }
-  return n;
+  return { deposited: n, autoApplied };
 }
