@@ -31,8 +31,11 @@ const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false 
 // 금은 이정표 제거(2026-07-13 동결)로 조상 전용이 됐다 — "금 = 영향의 과거 방향" 단일 의미.
 const C = { bg: "#0b0e1a", ring: "rgba(90,102,144,0.14)", anc: "#ffd166", desc: "#4ececb" };
 
-// ── 범례(G-2b, V-7): 외워야 하던 인코딩을 컨트롤 창 하단 접이식으로. 색 견본은 렌더 상수 참조
-//    (C.anc/C.desc·상시 크림·형제 백·위성 단일색·스텁 윤곽·혜성 꼬리 — 렌더 코드와 동일 리터럴, 이중화 시 여기만 갱신).
+// ── 범례(G-2b, V-7): 외워야 하던 인코딩을 컨트롤 창 하단 접이식으로. 키마다 원천이 다르므로 구분해 둔다:
+//    · 렌더 리터럴 사본(ambient·sibling·stub·comet) — 렌더 코드와 동일 리터럴, 이중화 시 여기만 갱신.
+//    · 렌더 파생(sat) — satellite-encoding의 SAT_COLOR를 그대로 참조하므로 사본이 아니다.
+//    · 대표 견본(lane) — 파생도 사본도 아니다. 실제 레인색은 출처별 venueLaneRGB가 만드는 회색 계단이고
+//      이 값은 그 대역을 대표하는 별개 색이다(범례가 색이 아니라 "레인=출처"를 가르치는 줄이라 무해).
 //    G-1: 위성 3색 키(satRepo·satModel·satDataset)를 sat 1키로 반납 — 구분은 모양(disc·square·ring)이 진다. ──
 const LEGEND = {
   ambient: "rgba(235,225,200,1)",  // paintSpiralEdge 상시 잉크(크림)
@@ -43,20 +46,28 @@ const LEGEND = {
   comet: "rgba(255,240,200,0.25)", // 혜성 꼬리 그라데이션 머리색
 } as const;
 
-/** 범례 한 줄 — [견본][설명]. kind로 견본 형태(점·선·사각·윤곽원) 분기 — 위성 모양 3종과 1:1. */
-function LegendRow({ color, label, kind = "dot" }: { color: string; label: string; kind?: "dot" | "line" | "ring" | "square" }) {
+/** 범례 한 줄 — [견본][설명]. kind로 견본 형태(점·선·사각·윤곽원) 분기 — 위성 모양 3종과 1:1.
+ *  kind="none"은 견본 없이 슬롯만 유지한다(색·모양으로 요약할 수 없는 인코딩 설명 줄 — 라벨 정렬 불변).
+ *  색을 안 쓰는 줄이 무의미한 색 키를 차용하지 않도록 color를 타입에서 배제한다. */
+type LegendRowProps = { label: string } & (
+  | { kind: "none"; color?: never }
+  | { kind?: "dot" | "line" | "ring" | "square"; color: string }
+);
+function LegendRow(props: LegendRowProps) {
   const swatch: CSSProperties =
-    kind === "line"
-      ? { width: 14, height: 0, borderTop: `2px solid ${color}`, alignSelf: "center" }
-      : kind === "ring"
-        ? { width: 9, height: 9, borderRadius: "50%", border: `1.5px solid ${color}` }
-        : kind === "square"
-          ? { width: 9, height: 9, borderRadius: 2, background: color }
-          : { width: 9, height: 9, borderRadius: "50%", background: color };
+    props.kind === "none"
+      ? {}
+      : props.kind === "line"
+        ? { width: 14, height: 0, borderTop: `2px solid ${props.color}`, alignSelf: "center" }
+        : props.kind === "ring"
+          ? { width: 9, height: 9, borderRadius: "50%", border: `1.5px solid ${props.color}` }
+          : props.kind === "square"
+            ? { width: 9, height: 9, borderRadius: 2, background: props.color }
+            : { width: 9, height: 9, borderRadius: "50%", background: props.color };
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
       <span style={{ flex: "0 0 14px", display: "flex", justifyContent: "center" }}><span style={swatch} /></span>
-      <span>{label}</span>
+      <span>{props.label}</span>
     </div>
   );
 }
@@ -80,11 +91,15 @@ function LegendPanel({ mode }: { mode: string }) {
           <>
             <LegendRow kind="line" color={LEGEND.ambient} label="크림 선 = 상시 인용" />
             <LegendRow kind="line" color={LEGEND.sibling} label="백색 선 = 형제(점화 중 계보 내부 결속)" />
-            <LegendRow color={LEGEND.sibling} label="노드 크기 = 피인용 · 밝기 = 영향력 인용" />
+            {/* 노드 채움색은 Area hue(drawHue = n.myAreaHue)라 단일 견본이 존재할 수 없다 — 이 줄은
+                색이 아니라 크기·밝기 축을 가르치므로 견본을 비운다(구 구현은 형제선 백색을 차용해
+                바로 아래 위성 disc 견본과 붙어 판독이 어려웠다). */}
+            <LegendRow kind="none" label="노드 크기 = 피인용 · 밝기 = 영향력 인용" />
             <LegendRow color={LEGEND.sat} label="위성 채운 원 = 공식 레포(크기=stars)" />
             <LegendRow kind="square" color={LEGEND.sat} label="위성 사각 = HF 모델" />
             <LegendRow kind="ring" color={LEGEND.sat} label="위성 윤곽 원 = HF 데이터셋" />
-            <LegendRow kind="ring" color={LEGEND.stub} label="윤곽 원 = 코퍼스 밖(스텁)" />
+            {/* 위성 ring과 형태가 겹치므로 판별자(노드 크기 vs 1.5px)를 문구로 명시한다. */}
+            <LegendRow kind="ring" color={LEGEND.stub} label="윤곽 원(노드 크기) = 코퍼스 밖(스텁)" />
             {mode === "geneology" && <LegendRow kind="line" color={LEGEND.comet} label="혜성 꼬리 = 급상승(트렌딩)" />}
           </>
         )}
@@ -2686,7 +2701,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           }
           // ⑦ 위성(§1.7 Task 8 Step 1): zoom≥0.5에서 노드별 최대 3점(공식 레포·모델·데이터셋).
           //   궤도 nodeR+4, 120° 간격(id 해시 위상), 장식 회전 없음 — 노드 좌표(x,y) 기준이라 진동만 동행.
-          //   공식 레포=log 크기(1.5+log10(1+stars)/2), 모델·데이터셋=1.5px 고정.
+          //   크기 입구는 rad 하나: 공식 레포=log(1.5+log10(1+stars)/2), 모델·데이터셋=1.5 고정.
           //   G-1: 색은 SAT_COLOR 단일(Area 팔레트에서 반납) — 3종 구분은 모양(채운 원·사각·윤곽 원)이 진다.
           if (globalScale >= 0.5) {
             const sats: { shape: SatShape; rad: number }[] = [];
@@ -2697,30 +2712,42 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
               const orbit = r + 4 / globalScale;
               const j = jitters.get(n.id);
               const phase0 = j ? j.phase : 0; // id 해시 위상(결정적 시작각)
+              ctx.save(); // 이웃 관례(스텁·흔적 블록)와 동일 — strokeStyle·lineWidth·alpha를 밖으로 흘리지 않는다
+              ctx.globalAlpha = 0.85;
               sats.slice(0, 3).forEach((sat, i) => {
                 const a = phase0 + (i * 2 * Math.PI) / 3; // 120° 간격
                 const sx = x + Math.cos(a) * orbit, sy = y + Math.sin(a) * orbit;
-                ctx.globalAlpha = 0.85;
-                if (sat.shape === "square") {
-                  // 사각: 반변 1.4 → 디스크 1.5 반경과 시각 면적 유사.
-                  const s = 1.4 / globalScale;
-                  ctx.fillStyle = SAT_COLOR;
-                  ctx.fillRect(sx - s, sy - s, s * 2, s * 2);
-                } else if (sat.shape === "ring") {
-                  // 윤곽 원: 채움 없음(채움-윤곽 대비로 디스크와 구분).
-                  ctx.strokeStyle = SAT_COLOR;
-                  ctx.lineWidth = 0.6 / globalScale;
-                  ctx.beginPath();
-                  ctx.arc(sx, sy, sat.rad / globalScale, 0, 2 * Math.PI);
-                  ctx.stroke();
-                } else {
-                  ctx.fillStyle = SAT_COLOR;
-                  ctx.beginPath();
-                  ctx.arc(sx, sy, sat.rad / globalScale, 0, 2 * Math.PI);
-                  ctx.fill();
+                const rad = sat.rad / globalScale;
+                switch (sat.shape) {
+                  case "disc":
+                    ctx.fillStyle = SAT_COLOR;
+                    ctx.beginPath();
+                    ctx.arc(sx, sy, rad, 0, 2 * Math.PI);
+                    ctx.fill();
+                    break;
+                  case "square": {
+                    // 사각 반변 = 디스크 반경 × 0.93(시각 면적 등가 근사 √π/2≈0.886에 근접) — 크기 입구는 rad 하나
+                    const s = rad * 0.93;
+                    ctx.fillStyle = SAT_COLOR;
+                    ctx.fillRect(sx - s, sy - s, s * 2, s * 2);
+                    break;
+                  }
+                  case "ring":
+                    // 윤곽 원: 채움 없음(채움-윤곽 대비로 디스크와 구분).
+                    ctx.strokeStyle = SAT_COLOR;
+                    ctx.lineWidth = 0.6 / globalScale;
+                    ctx.beginPath();
+                    ctx.arc(sx, sy, rad, 0, 2 * Math.PI);
+                    ctx.stroke();
+                    break;
+                  default: {
+                    // 망라 검사: SAT_SHAPE에 모양이 추가되면 여기서 타입 오류가 나 이 렌더러를 끌고 온다.
+                    const _exhaustive: never = sat.shape;
+                    void _exhaustive; // 도달 불가 — 페인트 핫패스에서 throw 하지 않는다
+                  }
                 }
               });
-              ctx.globalAlpha = 1;
+              ctx.restore(); // globalAlpha 1 복귀(진입 시 1 — :2640·:2684가 보장)
             }
           }
           // 내 흔적 오버레이(§1.6 Step 4): 읽기 진행률=테두리 호(0~360°, 12시 시작 시계방향), 하이라이트 수=글로우 강도.

@@ -47,16 +47,29 @@ export type CardExtra = {
 
 // 위성 모양과 1:1(§1.7 Task 8 — 지도 위 점의 범례를 카드가 겸한다). G-1: 색은 SAT_COLOR 단일이고
 // 레포·모델·데이터셋 구분은 모양(채운 원·사각·윤곽 원)이 진다 — satellite-encoding 단일 원천.
-const satDot = (shape: SatShape) => {
-  const base: React.CSSProperties = { display: "inline-block", width: 7, height: 7, marginRight: 4, verticalAlign: "1px" };
-  const form: React.CSSProperties =
-    shape === "square"
-      ? { borderRadius: 2, background: SAT_COLOR }
-      : shape === "ring"
-        ? { borderRadius: "50%", border: `1px solid ${SAT_COLOR}`, boxSizing: "border-box" }
-        : { borderRadius: "50%", background: SAT_COLOR };
-  return <span aria-hidden style={{ ...base, ...form }} />;
-};
+/** 모양별 CSS — switch 망라 검사로 SAT_SHAPE 확장이 컴파일 오류를 내게 한다(조용한 disc 폴백 금지). */
+function satDotForm(shape: SatShape): React.CSSProperties {
+  switch (shape) {
+    case "disc":
+      return { borderRadius: "50%", background: SAT_COLOR };
+    case "square":
+      return { borderRadius: 2, background: SAT_COLOR };
+    case "ring":
+      // border-box: 7×7을 유지해야 레포·모델 점과 크기가 어긋나지 않는다(테두리가 밖으로 붙지 않게).
+      return { borderRadius: "50%", border: `1px solid ${SAT_COLOR}`, boxSizing: "border-box" };
+    default: {
+      const _exhaustive: never = shape;
+      void _exhaustive; // 도달 불가
+      return { borderRadius: "50%", background: SAT_COLOR };
+    }
+  }
+}
+const satDot = (shape: SatShape) => (
+  <span
+    aria-hidden
+    style={{ display: "inline-block", width: 7, height: 7, marginRight: 4, verticalAlign: "1px", ...satDotForm(shape) }}
+  />
+);
 
 /** 자원 줄 한 항목(A안 통일 — 07-20): [위성 모양점][이름 flex·말줄임][값 오른쪽 고정].
  *  레포·모델·데이터셋이 이 단일 규칙을 공유 — id/링크 길이가 달라도 이름이 남는 폭에서 말줄임돼
