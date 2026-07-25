@@ -116,7 +116,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "이미 처리된 행" }, { status: 409 });
     }
 
-    // ── 분화 제안: 분화선 계산 후 executeSplit(상한 8 강제·재배치·approved는 executor가 처리) ──
+    // ── 분화 제안: 분화선 계산 후 executeSplit(TOP_CAP=6 강제·색 자리 없으면 정직 실패·재배치·approved는 executor가 처리) ──
     if (row.kind === "split_proposal") {
       const payload = row.payload as { areaId: string; splitTaskIds?: string[]; dominantName?: string };
       // payload에 분화선이 없으면(제안 생성 시점엔 없음) 지금 결정론적으로 계산해 채운다.

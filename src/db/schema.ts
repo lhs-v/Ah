@@ -427,7 +427,8 @@ export const paperArtifacts = pgTable("paper_artifacts", {
 });
 
 // ── E-3 §1.10 — 내 Area 진화 레이어 ──────────────────────────────────────
-// 동시 활성 상한 8(slug unique). 색은 LANE_HUE 팔레트 재사용(새 색 발명 금지).
+// 동시 활성 상한 TOP_CAP=6(misc 제외, slug unique) — 스펙 §5c "6+misc=7"과 정합(F-1, 구 8은 어긋나 있었다).
+// 색은 LANE_HUE 팔레트 재사용(새 색 발명 금지) — 팔레트 소진 시 회색 폴백 없이 정직 실패(evolution.ts executeSplit).
 export const myAreas = pgTable("my_areas", {
   id: uuid("id").primaryKey().defaultRandom(),
   slug: text("slug").notNull().unique(),

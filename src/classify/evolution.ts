@@ -5,10 +5,13 @@
  * my-areas.ts(제안 생성·시드)와 짝: 여기는 "실행"만 담당.
  *
  * 불변식:
- *  - 활성 Area 상한 8(misc 제외) — split이 이를 넘기면 거부("병합 먼저").
- *  - taskAreaMap 재배치는 source(seed|manual|inbox)를 절대 바꾸지 않는다(수동 판단 보존, 가드레일 §6.5).
+ *  - 활성 Area 상한 TOP_CAP=6(misc 제외, 스펙 §5c 6+misc=7과 정합) — split이 이를 넘기면 거부("병합 먼저").
+ *  - taskAreaMap 재배치는 source(seed|manual|inbox|cwc_area)를 절대 바꾸지 않는다(수동 판단 보존, 가드레일 §6.5).
  *  - merge는 멱등(이미 merged면 no-op).
- *  - 색은 새로 발명하지 않는다 — LANE_HUE 팔레트에서 미사용 슬롯을 재배정, 소진 시 misc 회색.
+ *  - 색은 새로 발명하지 않는다 — LANE_HUE 팔레트에서 미사용 슬롯을 재배정.
+ *    F-1(2026-07-25 실측): PALETTE 6색 전부 소진 시 과거엔 misc 회색으로 조용히 폴백했다 —
+ *    이는 "색 자리 없음"을 사용자에게 은폐하는 실버그였다. 지금은 회색 생성 없이 정직하게 거부한다
+ *    ({ok:false, error:"색 자리 없음 — 기존 분야 반납(강등·병합) 먼저"}). 정리는 사람 결정(F-2 이후).
  */
 
 import { eq, and, inArray, sql } from "drizzle-orm";
@@ -26,8 +29,9 @@ const PALETTE = [
   "#e07aa8", // multimodal·audio
   "#8a9bb5", // foundations
 ] as const;
-const MISC_HUE = "#6b7280"; // 팔레트 소진 시 폴백(회색)
-const CAP = 8; // 활성 Area 상한(misc 제외)
+// TOP_CAP: 활성 Area 상한(misc 제외). 스펙 §5c "6+misc=7" 정합(구 CAP=8은 2 어긋나 있었다 — F-1).
+// PALETTE.length(6)와 의도적으로 동일 — 상한과 색 예산이 같은 6이라 "상한 이내 = 색 자리 있음"이 보장된다.
+const TOP_CAP = 6;
 
 export type EvolutionResult = { ok: boolean; error?: string; areaId?: string };
 
@@ -94,7 +98,11 @@ export async function computeSplitLine(
  *  payload: { areaSlug, areaId, splitTaskIds: string[], dominantName }
  *  - splitTaskIds(지배 태스크군)를 새 myArea로 재배치(source 불변).
  *  - 새 Area 이름 = dominantName(지배 태스크명), hue = 미사용 팔레트 슬롯, position = 말미.
- *  - 활성(misc 제외) 9번째가 되면 거부.
+ *  - 활성(misc 제외) 7번째가 되면 거부(TOP_CAP=6).
+ *  - F-1: 미사용 팔레트 슬롯이 없으면 회색으로 성공시키지 않고 정직 실패({ok:false, error:"색 자리 없음"}).
+ *    이 체크를 상한 체크보다 먼저 한다 — PALETTE.length === TOP_CAP(둘 다 6)이라 "상한 이내"이면
+ *    수학적으로 항상 빈 색이 최소 1개 보장되므로(활성 비-misc ≤ 5 → 서로 다른 색 최대 5개 소비),
+ *    "색 자리 없음"이 뜨는 상황은 이미 상한도 넘긴 상태(또는 그와 동치)뿐이다 — 더 구체적인 사유를 먼저 알린다.
  */
 export async function executeSplit(db: Db, proposalId: string): Promise<EvolutionResult> {
   const [prop] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, proposalId));
@@ -110,16 +118,20 @@ export async function executeSplit(db: Db, proposalId: string): Promise<Evolutio
   const splitTaskIds = payload.splitTaskIds ?? [];
   const dominantName = (payload.dominantName ?? payload.areaSlug ?? "새 분야").trim() || "새 분야";
 
-  // 상한 강제: 현재 활성(misc 제외) + 1 > 8 이면 거부.
   const activeAreas = await db.select().from(myAreas).where(eq(myAreas.status, "active"));
-  const activeNonMisc = activeAreas.filter((a: typeof myAreas.$inferSelect) => a.slug !== "misc").length;
-  if (activeNonMisc + 1 > CAP) {
-    return { ok: false, error: `활성 Area 상한 ${CAP} 초과 — 병합 먼저` };
+
+  // 미사용 팔레트 슬롯 확인 — 없으면 회색(MISC_HUE)으로 조용히 성공시키지 않고 거부한다(F-1).
+  const usedHues = new Set(activeAreas.map((a: typeof myAreas.$inferSelect) => a.hue));
+  const freeHue = PALETTE.find((h) => !usedHues.has(h));
+  if (!freeHue) {
+    return { ok: false, error: "색 자리 없음 — 기존 분야 반납(강등·병합) 먼저" };
   }
 
-  // 미사용 팔레트 슬롯: 활성 Area가 쓰지 않는 첫 색. 소진 시 misc 회색.
-  const usedHues = new Set(activeAreas.map((a: typeof myAreas.$inferSelect) => a.hue));
-  const freeHue = PALETTE.find((h) => !usedHues.has(h)) ?? MISC_HUE;
+  // 상한 강제: 현재 활성(misc 제외) + 1 > TOP_CAP 이면 거부.
+  const activeNonMisc = activeAreas.filter((a: typeof myAreas.$inferSelect) => a.slug !== "misc").length;
+  if (activeNonMisc + 1 > TOP_CAP) {
+    return { ok: false, error: `활성 Area 상한 ${TOP_CAP} 초과 — 병합 먼저` };
+  }
 
   // position 말미: 현재 최대 + 1.
   const maxPosition = activeAreas.reduce(
