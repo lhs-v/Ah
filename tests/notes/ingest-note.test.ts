@@ -162,6 +162,43 @@ describe("ingest-note", () => {
     expect(await db.select().from(classifyInbox)).toHaveLength(0);
   });
 
+  it("ingestPassB: 거절된 (paperId,kind,slug)는 자동 적용하지 않는다(§5d 거절 기억)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
+    await db.insert(classifyInbox).values({
+      kind: "note_task_link", status: "rejected", payload: { paperId: paper.id, slug: "retrieval" },
+    });
+    const raw = JSON.stringify({
+      areaSuggest: null,
+      taskLinks: [{ slug: "retrieval", reason: "r", quotes: ["q"], isNew: false }],
+      conceptLinks: [],
+    });
+    const res = await ingestPassB(db, paper.id, raw);
+    expect(res.autoApplied).toBe(0);
+    expect(res.skippedRejected).toBe(1);
+    expect(res.deposited).toBe(0);
+    const linked = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, paper.id), eq(paperTasks.taskId, t.id)));
+    expect(linked).toHaveLength(0); // 거절된 링크가 부활하면 안 된다
+  });
+
+  it("ingestPassB: pending 제안이 있는 slug도 자동 적용하지 않는다(중복 방지)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [m] = await db.insert(methods).values({ cwcId: "m1", name: "Attention", slug: "attention" }).returning();
+    await db.insert(classifyInbox).values({
+      kind: "note_concept_link", status: "pending", payload: { paperId: paper.id, slug: "attention" },
+    });
+    const raw = JSON.stringify({
+      areaSuggest: null,
+      taskLinks: [],
+      conceptLinks: [{ slug: "attention", reason: "r", quotes: ["q"], isNew: false }],
+    });
+    const res = await ingestPassB(db, paper.id, raw);
+    expect(res.autoApplied).toBe(0);
+    expect(res.skippedRejected).toBe(1);
+    const linked = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, paper.id), eq(paperMethods.methodId, m.id)));
+    expect(linked).toHaveLength(0);
+  });
+
   it("ingestPassA: 재생성 시 updatedAt이 createdAt 이후(이상)로 갱신된다", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "we study scaling laws." }).returning();
     await ingestPassA(db, p.id, RAW_A, { model: "opus", contextSnapshot: {} });

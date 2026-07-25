@@ -54,10 +54,13 @@ const KIND_OF = { area: NOTE_INBOX_KINDS[0], task: NOTE_INBOX_KINDS[1], concept:
 
 /** Pass B 인입 결과. deposited=인박스 적립 건수(발명·area 제안). autoApplied=기존 어휘 즉시 링크 건수(§5f #1).
  *  skippedUnknown=isNew=false인데 slug 미존재라 드롭된 건수(task+concept 합산) — 승인해도 실패하는 무효
- *  제안이라 인박스에 넣지 않지만, 신호가 조용히 사라지지 않게 러너 로그로 가시화한다. */
-export type IngestPassBResult = { deposited: number; autoApplied: number; skippedUnknown: number };
+ *  제안이라 인박스에 넣지 않지만, 신호가 조용히 사라지지 않게 러너 로그로 가시화한다.
+ *  skippedRejected=재상정 가드(§5d)에 걸려 자동 적용을 건너뛴 건수 — 사람이 거절했거나 이미 인박스에
+ *  pending으로 대기 중인 (paperId, kind, slug)는 자동 적용도 우회하면 안 된다(거절 기억 우회 차단). */
+export type IngestPassBResult = { deposited: number; autoApplied: number; skippedUnknown: number; skippedRejected: number };
 
-/** 인박스 적립 + 기존 어휘 자동 링크(§5f #1). 재상정 가드: (paperId, kind, slug) 기존 rejected/pending 존재 시 스킵. */
+/** 인박스 적립 + 기존 어휘 자동 링크(§5f #1). 재상정 가드: (paperId, kind, slug) 기존 rejected/pending 존재 시
+ *  스킵 — 이 가드는 인박스 적립뿐 아니라 자동 적용에도 동일하게 적용된다(거절을 자동 적용이 무시하면 안 됨). */
 export async function ingestPassB(db: Db, paperId: string, raw: string): Promise<IngestPassBResult> {
   const out = parsePassBOutput(raw);
   // 개념 dedup 게이트(§5f): 신규 개념 제안을 기존 methods와 보수적 대조해 false-new를 기존 링크로 강등.
@@ -73,6 +76,17 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
   );
   const taskLinks = out.taskLinks.filter((p) => !linkedTasks.has(p.slug));
   const conceptLinksNew = conceptLinks.filter((p) => !linkedConcepts.has(p.slug));
+  // 재상정 가드(§5d) 대조 집합 — 자동 적용 루프보다 먼저 계산해야 한다. 거절/pending인 (kind,slug)는
+  // 인박스 적립뿐 아니라 자동 적용도 건너뛴다(거절 기억 우회 차단·중복 방지).
+  const existing = await db
+    .select({ kind: classifyInbox.kind, payload: classifyInbox.payload, status: classifyInbox.status })
+    .from(classifyInbox)
+    .where(and(inArray(classifyInbox.kind, [...NOTE_INBOX_KINDS]), inArray(classifyInbox.status, ["pending", "rejected"])));
+  const seen = new Set(
+    existing
+      .filter((e) => (e.payload as { paperId?: string })?.paperId === paperId)
+      .map((e) => `${e.kind}:${(e.payload as { slug?: string })?.slug ?? ""}`),
+  );
   // 기존 어휘 링크 자동 적용(§5f #1) — isNew=false이고 실존하는 slug만. 발명(isNew=true)은 인박스 유지.
   // isPrimary는 절대 세우지 않는다(§5f #5 — primary가 Area 파생을 결정하므로 CWC·사람 소관).
   // 미존재 slug(isNew=false)는 승인해도 실패하는 무효 제안이라 드롭.
@@ -84,9 +98,11 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
   );
   let autoApplied = 0;
   let skippedUnknown = 0;
+  let skippedRejected = 0;
   const depositTasks: typeof taskLinks = [];
   for (const p of taskLinks) {
     if (p.isNew === true) { depositTasks.push(p); continue; }
+    if (seen.has(`${KIND_OF.task}:${p.slug}`)) { skippedRejected++; continue; } // 거절/pending 제안은 자동 적용 안 함(§5d)
     const taskId = taskBySlug.get(p.slug);
     if (!taskId) { skippedUnknown++; continue; } // 무효 제안 드롭·카운트
     await db.insert(paperTasks).values({ paperId, taskId, isPrimary: false, source: "note_auto" }).onConflictDoNothing();
@@ -95,6 +111,7 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
   const depositConcepts: typeof conceptLinksNew = [];
   for (const p of conceptLinksNew) {
     if (p.isNew === true) { depositConcepts.push(p); continue; }
+    if (seen.has(`${KIND_OF.concept}:${p.slug}`)) { skippedRejected++; continue; } // 거절/pending 제안은 자동 적용 안 함(§5d)
     const methodId = methodBySlug.get(p.slug);
     if (!methodId) { skippedUnknown++; continue; } // 무효 제안 드롭·카운트
     await db.insert(paperMethods).values({ paperId, methodId, source: "note_auto" }).onConflictDoNothing();
@@ -105,16 +122,7 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
     ...depositTasks.map((p) => ({ kind: KIND_OF.task, p })),
     ...depositConcepts.map((p) => ({ kind: KIND_OF.concept, p })),
   ];
-  if (candidates.length === 0) return { deposited: 0, autoApplied, skippedUnknown };
-  const existing = await db
-    .select({ kind: classifyInbox.kind, payload: classifyInbox.payload, status: classifyInbox.status })
-    .from(classifyInbox)
-    .where(and(inArray(classifyInbox.kind, [...NOTE_INBOX_KINDS]), inArray(classifyInbox.status, ["pending", "rejected"])));
-  const seen = new Set(
-    existing
-      .filter((e) => (e.payload as { paperId?: string })?.paperId === paperId)
-      .map((e) => `${e.kind}:${(e.payload as { slug?: string })?.slug ?? ""}`),
-  );
+  if (candidates.length === 0) return { deposited: 0, autoApplied, skippedUnknown, skippedRejected };
   let n = 0;
   for (const c of candidates) {
     if (seen.has(`${c.kind}:${c.p.slug}`)) continue;
@@ -126,5 +134,5 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
     seen.add(`${c.kind}:${c.p.slug}`); // 같은 출력 안의 동일 (kind,slug) 반복도 차단 — LLM 출력 불신
     n++;
   }
-  return { deposited: n, autoApplied, skippedUnknown };
+  return { deposited: n, autoApplied, skippedUnknown, skippedRejected };
 }
