@@ -12,6 +12,7 @@ import { citations, classifyInbox, papers, jobRuns, ingestJobs } from "@/db/sche
 import { buildFreshnessCards, type FreshnessCard } from "./schedule";
 import { recentRuns, lastOkBySource, type JobRunRow } from "./job-runs";
 import { citationGaps } from "@/citations/gaps";
+import { selectNoteTargets } from "@/notes/select-targets";
 
 /** venue 수동 확정 후보 여부(§9): 정본 미연결 + 원문 문자열이 유의미(arXiv/저장소류 아님). 순수. */
 export function isVenueCandidate(venueId: string | null, venue: string | null): boolean {
@@ -29,6 +30,7 @@ export type StatusQueue = {
   unrecognizedStyle: number; // 최근 rebuild가 보고한 형식 미인식 논문 수
   venueCandidates: number; // 정본 미연결 + 유의미 venue 문자열
   gaps: number; // Citation Gaps 수집 후보 수(G-3 F — gaps의 정면 거처=/status)
+  notesPending: number; // H-5: 노트 생성 대기(selectNoteTargets 재사용 — 새 술어 아님)
 };
 
 // 실패 잡을 안은 논문(§8 은닉 정지 가시화, 07-19) — 비필수 스텝은 사슬 복구로 다음이 진행되지만,
@@ -96,6 +98,10 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   // /status 방문 시에만 계산하고 뱃지 총량엔 미포함(트리아지 덱이 아니라 성장 후보 목록).
   const gapsCount = (await citationGaps(db, Number.MAX_SAFE_INTEGER)).length;
 
+  // H-5: 노트 생성 대기 — selectNoteTargets(무저장 파생 큐)를 큰 limit으로 호출해 길이만 센다
+  // (술어 중복 금지 — 큐 계산의 단일 원천은 selectNoteTargets 하나).
+  const notesPending = (await selectNoteTargets(db, 9999)).length;
+
   // needsLlm: llm-judge.ts와 술어 완전 일치 — status in (auto,pending) 사전 필터 + signals 검사.
   // status 필터 없으면 rejected 회색지대 인용(거절해도 signals.needsLlm 잔존 — decide.ts)이 과다
   // 계상되어, judge가 절대 손대지 않는 건까지 "판정 대기"로 부풀린다(07-19 리뷰).
@@ -151,6 +157,7 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
       unrecognizedStyle,
       venueCandidates: deck.venueCandidates,
       gaps: gapsCount,
+      notesPending,
     },
     failedPapers,
   };
