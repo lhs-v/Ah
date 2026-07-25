@@ -6,6 +6,7 @@
 // citedS2Id·citedAuthors·citedCitationCount·citedOpenAccessPdfUrl은 PDF만으로 알 수 없어 null/[] 고정 —
 // 코퍼스 매칭(§2.1 지문 대조)이나 재수확(source='pdf'→S2 나중 채움)이 후속 트랙에서 보강한다.
 import { locateReferences } from "./structure";
+import { dehyphenate } from "./text-normalize";
 import type { ReferenceItem } from "@/ingest/semantic-scholar";
 
 const ARXIV = /(?:arxiv[:\s]*)?\b(\d{4}\.\d{4,5})(?:v\d+)?\b/i;
@@ -25,8 +26,10 @@ export function parseBibliography(fullText: string): ReferenceItem[] {
   const out: ReferenceItem[] = [];
   for (const raw of entries) {
     // arXiv ID가 줄바꿈으로 쪼개진 경우(하이픈 없이 "2506.\n07982"류) 접합 — 공백접기 전에 처리해야
-    // "2506. 07982"로 뭉개지지 않는다. 하이픈 접합("Ce-\nline")은 별도 처리 없이도 정규식이 관용.
-    const joined = raw.replace(/(\d{4}\.)\r?\n(\d{4,5}\b)/g, "$1$2");
+    // "2506. 07982"로 뭉개지지 않는다. 줄 중간 하이픈 접합("Ce-\nline" → "Celine")은 D-1 단일 모듈
+    // (@/citations/text-normalize의 dehyphenate)에 위임 — 세 소비처(parse-references·verify-anchors·
+    // anchor-layer)가 같은 하이픈 규칙을 각자 재구현하지 않는다.
+    const joined = dehyphenate(raw.replace(/(\d{4}\.)\r?\n(\d{4,5}\b)/g, "$1$2"));
     const text = joined.replace(/\s+/g, " ").trim(); // 줄바꿈·중복 공백 접기
     if (text.length < 10) continue;
     const arxiv = ARXIV.exec(text)?.[1] ?? null;
