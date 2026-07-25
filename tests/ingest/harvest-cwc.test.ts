@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts, papers } from "@/db/schema";
 import { syncCwcTaxonomy, seedCwcMethods, harvestCwcPaper, harvestCwcBatch, type CwcHarvestDeps } from "@/ingest/harvest-cwc";
@@ -392,6 +392,61 @@ describe("harvestCwcPaper — source 구분: note_auto(자동 적용 링크) 보
     expect(pms).toHaveLength(1);
     expect((pms[0] as any).source).toBe("note_auto");
     expect(pms[0].methodId).toBe(autoMethod.id);
+  });
+});
+
+describe("harvestCwcPaper — primary 정합: CWC 0번 task가 기존 행이면 승격 (Area 유실 방지, 감사 결함 수정)", () => {
+  it("CWC 0번 task가 이미 note_auto 행으로 있으면 그 행을 primary로 승격(Area 유실 방지)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+
+    // CWC 0번 task와 같은 cwcId로 note_auto 행이 이미 존재(Pass B 자동 적용) — isPrimary:false
+    const [t0] = await db.insert(tasks).values({
+      cwcId: "6", name: "Machine Translation", slug: "machine-translation",
+    }).returning();
+    await db.insert(paperTasks).values({
+      paperId: p.id, taskId: t0.id, isPrimary: false, source: "note_auto",
+    }).onConflictDoNothing();
+
+    // CWC가 이 논문에 대해 동일 task(cwcId "6") 하나만 0번으로 반환
+    const meta = { ...CWC_PAPER, tasks: [{ cwcId: "6", name: "Machine Translation", slug: "machine-translation" }] };
+    await harvestCwcPaper(db, { paper: async () => meta }, p.id);
+
+    const pts = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p.id), eq(paperTasks.taskId, t0.id)));
+    expect(pts).toHaveLength(1);
+    expect(pts[0].isPrimary).toBe(true); // 승격됨
+    expect((pts[0] as any).source).toBe("note_auto"); // source는 보존(재수확 삭제 스코프가 cwc뿐이라 유지돼야)
+  });
+
+  it("수동 primary가 이미 있으면 승격하지 않는다(hasManualPrimary 존중)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+
+    // 수동 승인 primary 행
+    const [manualTask] = await db.insert(tasks).values({
+      cwcId: "manual-primary-1", name: "Manual Primary", slug: "manual-primary-1",
+    }).returning();
+    await db.insert(paperTasks).values({
+      paperId: p.id, taskId: manualTask.id, isPrimary: true, source: "manual",
+    }).onConflictDoNothing();
+
+    // CWC 0번 task와 같은 cwcId로 note_auto 행도 존재
+    const [t0] = await db.insert(tasks).values({
+      cwcId: "6", name: "Machine Translation", slug: "machine-translation",
+    }).returning();
+    await db.insert(paperTasks).values({
+      paperId: p.id, taskId: t0.id, isPrimary: false, source: "note_auto",
+    }).onConflictDoNothing();
+
+    const meta = { ...CWC_PAPER, tasks: [{ cwcId: "6", name: "Machine Translation", slug: "machine-translation" }] };
+    await harvestCwcPaper(db, { paper: async () => meta }, p.id);
+
+    const pts = await db.select().from(paperTasks).where(eq(paperTasks.paperId, p.id));
+    const t0Row = pts.find((x) => x.taskId === t0.id);
+    expect(t0Row?.isPrimary).toBe(false); // 승격 안 됨
+    const manualRow = pts.find((x) => x.taskId === manualTask.id);
+    expect(manualRow?.isPrimary).toBe(true);
+    expect((manualRow as any)?.source).toBe("manual");
   });
 });
 
