@@ -3,7 +3,9 @@ import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { isVenueCandidate, loadStatusData } from "@/ops/status-data";
 import { recordRun } from "@/ops/job-runs";
-import { papers, citations, classifyInbox, ingestJobs, paperReferences } from "@/db/schema";
+import { papers, citations, classifyInbox, ingestJobs, paperReferences, paperNotes } from "@/db/schema";
+import { sourceHashOf } from "@/notes/ingest-note";
+import { PROMPT_VERSION } from "@/notes/prompts";
 
 describe("isVenueCandidate (순수 술어)", () => {
   it("정본 연결된 논문은 후보 아님", () => {
@@ -102,6 +104,22 @@ describe("loadStatusData 대기열 카운트", () => {
     await recordRun(db, "rebuild", async () => ({ auto: 5, unrecognizedStyle: ["논문 X", "논문 Y"] }));
     const data = await loadStatusData(db);
     expect(data.queue.unrecognizedStyle).toBe(2);
+  });
+
+  it("노트 생성 대기(selectNoteTargets 재사용) — 노트 없는 편만 센다", async () => {
+    const db = await createTestDb();
+    const E = "55555555-5555-5555-5555-555555555555";
+    const F = "66666666-6666-6666-6666-666666666666";
+    await db.insert(papers).values([
+      { id: E, title: "노트 최신", status: "ready", mapStatus: "active", fullText: "x" },
+      { id: F, title: "노트 없음", status: "ready", mapStatus: "active", fullText: "y" },
+    ]);
+    await db.insert(paperNotes).values({
+      paperId: E, sections: {}, signals: {}, contextSnapshot: {},
+      model: "m", promptVersion: PROMPT_VERSION, sourceHash: sourceHashOf("x"),
+    }); // sourceHash 일치 — 대상 아님
+    const data = await loadStatusData(db);
+    expect(data.queue.notesPending).toBe(1); // F만 대상
   });
 
   it("신선도 카드 4개(s2·cwc·github·conferences) + 이력을 함께 반환", async () => {

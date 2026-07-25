@@ -30,6 +30,7 @@ const JOB_LABEL: Record<string, string> = {
   rebuild: "인용 재구축",
   judge: "LLM 판정",
   evolution: "진화 제안",
+  notes: "노트 생성",
 };
 
 // 인제스트 스텝 한글 라벨 — 실패 논문 표시용.
@@ -103,6 +104,8 @@ export default async function StatusPage() {
     // G-3 F: gaps의 정면 거처 = Status(규약 2 — 구 홈 더보기·서재 보조 링크 제거의 수렴점).
     //   수집 후보라 뱃지 총량(트리아지 3덱)엔 미포함 — 여기 행으로만 상시 가시화.
     { label: `${t("gaps")} — 수집 후보`, n: queue.gaps, href: withFrom("/gaps", "/status") },
+    // H-5: 노트 러너는 CLI(claude -p)라 웹에서 실행 버튼을 못 붙인다 — 딥링크 대신 명령 안내.
+    { label: "노트 생성 대기", n: queue.notesPending, href: null, hint: "npm run notes:run으로 생성(야간 자동 배치 예정)" },
   ];
 
   return (
