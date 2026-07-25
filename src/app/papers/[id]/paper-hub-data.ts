@@ -15,6 +15,13 @@ import type { Db } from "@/db/client";
 // 색은 내 Area(myAreas.hue) — 새 색 발명 금지. 미매핑 태스크는 회색 폴백(칩 목록엔 매핑된 것만 노출).
 
 const MISC_HUE = "#6b7280"; // 미매핑 태스크 색점(library MISC_AREA와 동일)
+// C-1④: 논문 Area 폴백 — library/page.tsx MISC_AREA와 동일 값(새 색·새 slug 발명 금지).
+const MISC_AREA = { slug: "misc", name: "기타", hue: MISC_HUE } as const;
+
+// C-1④: task/concept 출처 정렬 — cwc(수확) 우선, note_auto(비승인 자동 링크) 후순위,
+// 그 사이(manual/mentions/note)는 동순위. 출처 뒤섞임으로 인한 비결정적 나열 방지.
+const SOURCE_RANK_SQL = (col: typeof paperTasks.source | typeof paperMethods.source) =>
+  sql`case ${col} when 'cwc' then 0 when 'note_auto' then 2 else 1 end`;
 
 export type PaperTaskChip = {
   taskId: string;
@@ -22,7 +29,11 @@ export type PaperTaskChip = {
   name: string;
   isPrimary: boolean;
   hue: string; // 매핑된 내 Area hue, 없으면 회색
+  areaName: string | null; // 매핑된 내 Area 이름(교차분야 판별용) — 미매핑이면 null
+  areaSlug: string | null;
 };
+
+export type PaperArea = { name: string; slug: string; hue: string };
 
 export type PaperConceptChip = { methodId: string; slug: string; name: string };
 
@@ -44,7 +55,11 @@ export type PaperArtifactRow = {
 
 export type PaperHubData = {
   taskChips: PaperTaskChip[];
+  // 논문 1편당 Area 1개(서재와 동일 원천 — primary task → taskAreaMap → myAreas). primary task
+  // 자체가 없으면 null(그 외엔 서재처럼 항상 MISC_AREA로 폴백해 "미분류"를 감추지 않는다).
+  paperArea: PaperArea | null;
   conceptChips: PaperConceptChip[];
+  conceptTotal: number; // limit 적용 전 전체 개수(+K 칩용)
   officialRepos: PaperRepoRow[];
   communityRepos: PaperRepoRow[];
   artifacts: PaperArtifactRow[];
@@ -52,7 +67,9 @@ export type PaperHubData = {
 
 /** 논문 1편의 허브 헤더·개요 자원 데이터 일괄 조회. */
 export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHubData> {
-  // ── 태스크 칩: paperTasks → tasks(이름·slug) + taskAreaMap → myAreas(색). isPrimary 우선 정렬. ──
+  // ── 태스크 칩: paperTasks → tasks(이름·slug) + taskAreaMap → myAreas(색·이름). isPrimary 우선,
+  //    그다음 출처(cwc→…→note_auto), 그다음 이름 — 결정론. areaName/areaSlug는 논문 Area와
+  //    같은 조인 결과를 재사용해 파생(Step 아래 — 새 쿼리 추가 없음). ──
   const ptRows = await db
     .select({
       taskId: paperTasks.taskId,
@@ -60,31 +77,45 @@ export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHu
       slug: tasks.slug,
       name: tasks.name,
       hue: myAreas.hue,
+      areaName: myAreas.name,
+      areaSlug: myAreas.slug,
     })
     .from(paperTasks)
     .innerJoin(tasks, eq(tasks.id, paperTasks.taskId))
     .leftJoin(taskAreaMap, eq(taskAreaMap.taskId, paperTasks.taskId))
     .leftJoin(myAreas, eq(myAreas.id, taskAreaMap.myAreaId))
     .where(eq(paperTasks.paperId, paperId))
-    // isPrimary 첫 번째, 그다음 이름 순 — 결정론
-    .orderBy(desc(paperTasks.isPrimary), asc(tasks.name));
+    .orderBy(desc(paperTasks.isPrimary), SOURCE_RANK_SQL(paperTasks.source), asc(tasks.name));
   const taskChips: PaperTaskChip[] = ptRows.map((r) => ({
     taskId: r.taskId,
     slug: r.slug,
     name: r.name,
     isPrimary: r.isPrimary,
     hue: r.hue ?? MISC_HUE,
+    areaName: r.areaName ?? null,
+    areaSlug: r.areaSlug ?? null,
   }));
+  // 논문 Area = primary task 행의 Area(서재 areaOfPaper와 동일 원천). primary task 행이 아예
+  // 없으면 null(paperTasks 없는 논문) — 있는데 미매핑이면 서재와 동형으로 MISC_AREA 폴백.
+  const primaryRow = ptRows.find((r) => r.isPrimary);
+  const paperArea: PaperArea | null = primaryRow
+    ? {
+        name: primaryRow.areaName ?? MISC_AREA.name,
+        slug: primaryRow.areaSlug ?? MISC_AREA.slug,
+        hue: primaryRow.hue ?? MISC_AREA.hue,
+      }
+    : null;
 
-  // ── 개념 칩: paperMethods → methods. 이름 순(알파벳) 결정론, 최대 3개 표시. ──
+  // ── 개념 칩: paperMethods → methods. 출처(cwc→…→note_auto) → 이름 순 결정론. 전체를 불러와
+  //    상위 4개만 칩으로, 나머지는 conceptTotal로 셈(+K 칩용) — limit 전 count 별도 쿼리 불요. ──
   const pmRows = await db
     .select({ methodId: methods.id, slug: methods.slug, name: methods.name })
     .from(paperMethods)
     .innerJoin(methods, eq(methods.id, paperMethods.methodId))
     .where(eq(paperMethods.paperId, paperId))
-    .orderBy(asc(methods.name))
-    .limit(3);
-  const conceptChips: PaperConceptChip[] = pmRows.map((r) => ({
+    .orderBy(SOURCE_RANK_SQL(paperMethods.source), asc(methods.name));
+  const conceptTotal = pmRows.length;
+  const conceptChips: PaperConceptChip[] = pmRows.slice(0, 4).map((r) => ({
     methodId: r.methodId,
     slug: r.slug,
     name: r.name,
@@ -120,7 +151,9 @@ export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHu
 
   return {
     taskChips,
+    paperArea,
     conceptChips,
+    conceptTotal,
     officialRepos,
     communityRepos,
     artifacts: artifactRows,

@@ -37,7 +37,7 @@ export default function NoteView({ title, sections, model, createdAt }: { title:
       {/* 리드 요약(h1-4 A): "이게 무슨 논문인가"를 최상단에. 좌측 금색 accent 바 + 약간 큰 글씨.
           앵커 칩(_summary 키 → 금색)으로 근거 원문 점프. 구 노트는 summary=null이라 이 블록이 통째로 빠진다. */}
       {summary && (
-        <div style={{ borderLeft: `3px solid ${summaryColor}`, paddingLeft: 14 }}>
+        <div id={noteSectionElementId(SUMMARY_KEY)} style={{ borderLeft: `3px solid ${summaryColor}`, paddingLeft: 14, scrollMarginTop: 12 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: "var(--muted)", letterSpacing: 0.4, textTransform: "uppercase", margin: "0 0 6px" }}>
             요약
           </div>

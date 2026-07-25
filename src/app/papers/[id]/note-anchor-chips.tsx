@@ -43,10 +43,13 @@ export default function NoteAnchorChips({ anchors, sectionKey }: { anchors: Note
         // exact=정확·near=근사(표현 변형 — 원문과 대조 권장). 둘 다 페이지 점프 가능.
         // 색: 섹션색으로 통일(PDF 밑줄과 일치). near는 파선 테두리 + 낮은 불투명도로 "근사"를 표기.
         const isNear = match === "near";
-        const label = `${isNear ? "≈ " : ""}“${a.quote.length > 50 ? `${a.quote.slice(0, 49)}…` : a.quote}”${a.page != null ? ` · p.${a.page}` : ""}`;
         // 점프 가능 여부는 클릭 시점에 판정한다(bridge.jumpTo는 useRef라 채워져도 재렌더를 안 일으킴 —
         // 렌더 시점 고정 판정은 첫 렌더 null이면 死버튼이 된다. 하이라이트 목록과 같은 옵셔널 체이닝 패턴).
         const hasPage = a.page != null;
+        // C-1③: 라벨을 3노드로 분리 — 접두(↳/≈)·페이지(· p.N)는 flex:0 0 auto로 수축·말줄임 대상에서
+        // 제외하고, 인용문만 CSS ellipsis로 줄인다. 이전엔 한 문자열을 nowrap+ellipsis해 폭이 넘치면
+        // 끝의 "· p.N"이 잘렸다(실측 20/50). slice(0,49) JS 절단도 제거 — CSS가 넓은 화면에서 더 보여준다.
+        const prefix = `${hasPage ? "↳ " : ""}${isNear ? "≈ " : ""}`;
         return (
           <button
             key={i}
@@ -72,11 +75,13 @@ export default function NoteAnchorChips({ anchors, sectionKey }: { anchors: Note
               color: hasPage ? sectionColor : "var(--muted)",
               opacity: hasPage && isNear ? 0.8 : 1,
               cursor: hasPage ? "pointer" : "default",
-              maxWidth: 340, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+              display: "inline-flex", alignItems: "center", gap: 4, maxWidth: 340, overflow: "hidden",
               textAlign: "left",
             }}
           >
-            {hasPage ? "↳ " : ""}{label}
+            {prefix && <span style={{ flex: "0 0 auto" }}>{prefix}</span>}
+            <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{`“${a.quote}”`}</span>
+            {hasPage && <span style={{ flex: "0 0 auto" }}>{` · p.${a.page}`}</span>}
           </button>
         );
       })}
