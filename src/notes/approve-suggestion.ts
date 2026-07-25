@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { classifyInbox, tasks, paperTasks, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { resolveNewConcepts } from "./concept-dedup";
+import { labelFromSlug } from "./label-from-slug";
 
 type ApproveResult = { ok: true } | { ok: false; error: string };
 type NotePayload = { paperId: string; slug: string; isNew?: boolean };
@@ -27,7 +28,8 @@ export async function approveNoteTaskLink(db: Db, inboxId: string): Promise<Appr
   if (!task) {
     if (!isNew) return { ok: false, error: "태스크 없음(isNew 아님)" };
     const inserted = await db.insert(tasks)
-      .values({ cwcId: null, name: slug, slug, origin: "approved" })
+      // C-2③: name은 slug 그대로가 아니라 사람이 읽는 표시명(labelFromSlug) — 칩·정렬 품질.
+      .values({ cwcId: null, name: labelFromSlug(slug), slug, origin: "approved" })
       .onConflictDoNothing()
       .returning({ id: tasks.id });
     // 동시 승인 레이스: 다른 실행이 먼저 만들었으면 returning이 비어 있으니 slug로 재조회(멱등).
@@ -88,7 +90,8 @@ export async function approveNoteConceptLink(db: Db, inboxId: string): Promise<A
     } else {
       // 신규 개념 = promoted method(§5e — mentions 승격과 동형). 페이지는 조립식 뷰(H-3)라 여기선 엔티티+링크만.
       const inserted = await db.insert(methods)
-        .values({ cwcId: null, name: slug, slug, origin: "promoted", status: "active" })
+        // C-2③: name은 slug 그대로가 아니라 사람이 읽는 표시명(labelFromSlug) — 칩·정렬 품질.
+        .values({ cwcId: null, name: labelFromSlug(slug), slug, origin: "promoted", status: "active" })
         .onConflictDoNothing()
         .returning({ id: methods.id });
       // 동시 승인 레이스: 다른 실행이 먼저 만들었으면 returning이 비어 있으니 slug로 재조회(멱등).

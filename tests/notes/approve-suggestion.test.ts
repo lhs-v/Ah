@@ -53,6 +53,8 @@ describe("approveNoteTaskLink", () => {
     expect(newTask).toBeDefined();
     expect(newTask.origin).toBe("approved");
     expect(newTask.cwcId).toBeNull();
+    // C-2③: name은 slug 그대로가 아니라 labelFromSlug 표시명(칩·정렬 품질).
+    expect(newTask.name).toBe("New Task Slug");
 
     const links = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p.id), eq(paperTasks.taskId, newTask.id)));
     expect(links).toHaveLength(1);
@@ -185,6 +187,8 @@ describe("approveNoteConceptLink", () => {
     expect(newMethod.origin).toBe("promoted");
     expect(newMethod.status).toBe("active");
     expect(newMethod.cwcId).toBeNull();
+    // C-2③: name은 slug 그대로가 아니라 labelFromSlug 표시명(칩·정렬 품질).
+    expect(newMethod.name).toBe("New Concept Slug");
 
     const links = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, p.id), eq(paperMethods.methodId, newMethod.id)));
     expect(links).toHaveLength(1);
