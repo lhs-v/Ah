@@ -8,7 +8,7 @@
 //    형광펜과 시각적으로 구별돼야 한다(밑줄 + 다른 hue). 충돌 방지는 anchor-color.test.ts가 assert.
 //  · 앵커는 밑줄류(link-layer 코퍼스 마킹 동형) — 여기서 주는 건 "선 색"이지 배경색이 아니다.
 
-import { NOTE_SECTIONS, SUMMARY_KEY, type NoteSectionKey, type NoteSections, type AnchorMatch } from "./types";
+import { NOTE_SECTIONS, SUMMARY_KEY, getNoteSummary, type NoteAnchor, type NoteSectionKey, type NoteSections, type AnchorMatch } from "./types";
 
 // 리드 요약(h1-4 A) 앵커색 — 섹션색과 구별되는 금색 계열(리드 블록의 좌측 accent 바와 통일). 11섹션색과
 //   hue가 겹치지 않게(머스터드 principles와 달리 더 밝은 금). 칩·(만약 PDF에 그린다면) 밑줄 단일 원천.
@@ -53,7 +53,7 @@ export type ReaderAnchor = {
   page: number; // 1-based(none·null 제외 후라 항상 존재)
   yRatio: number; // 검증기 근사(리더 textmap 재탐색이 정밀 위치 — 이건 폴백/정렬용)
   match: Exclude<AnchorMatch, "none">; // "exact" | "near"
-  sectionKey: NoteSectionKey;
+  sectionKey: NoteSectionKey | typeof SUMMARY_KEY;
   color: string; // anchorSectionColor(sectionKey) — 프리컴퓨트해 리더가 색 로직을 몰라도 되게
 };
 
@@ -61,10 +61,8 @@ export type ReaderAnchor = {
  *  각 앵커에 섹션 key·색을 부착한다(칩과 밑줄이 같은 색을 쓰는 단일 원천). 섹션 순서는 NOTE_SECTIONS. */
 export function flattenNoteAnchors(sections: NoteSections): ReaderAnchor[] {
   const out: ReaderAnchor[] = [];
-  for (const { key } of NOTE_SECTIONS) {
-    const sec = sections[key];
-    if (!sec) continue;
-    for (const a of sec.anchors) {
+  const push = (key: NoteSectionKey | typeof SUMMARY_KEY, anchors: NoteAnchor[]) => {
+    for (const a of anchors) {
       const match = a.match ?? (a.verified ? "exact" : "none");
       if (match === "none" || a.page == null) continue; // 원문 무위치 — 그릴 수 없음
       out.push({
@@ -76,6 +74,14 @@ export function flattenNoteAnchors(sections: NoteSections): ReaderAnchor[] {
         color: anchorSectionColor(key),
       });
     }
+  };
+  // 리드 요약(_summary)은 NOTE_SECTIONS 순회 대상이 아니므로 별도 패스(types.ts:48 규약) — note-view와
+  //   동일 게이트(getNoteSummary)를 써서, md 빈 구 노트에서 밑줄만 생기고 역점프 목적지가 없는 불일치를 막는다.
+  const summary = getNoteSummary(sections);
+  if (summary) push(SUMMARY_KEY, summary.anchors);
+  for (const { key } of NOTE_SECTIONS) {
+    const sec = sections[key];
+    if (sec) push(key, sec.anchors);
   }
   return out;
 }

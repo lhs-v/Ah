@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { NOTE_SECTIONS, type NoteSections, type NoteSection } from "@/notes/types";
+import { NOTE_SECTIONS, SUMMARY_KEY, type NoteSections, type NoteSection } from "@/notes/types";
 import { ANCHOR_SECTION_COLOR, anchorSectionColor, flattenNoteAnchors } from "@/notes/anchor-color";
 import { HIGHLIGHT_COLOR_CSS } from "@/app/papers/[id]/annotation-layer";
 
@@ -86,6 +86,23 @@ describe("notes/flattenNoteAnchors", () => {
     // background가 NOTE_SECTIONS에서 먼저
     expect(out.map((a) => a.sectionKey)).toEqual(["background", "limitations"]);
     expect(out[0].color).not.toBe(out[1].color);
+  });
+
+  it("_summary 앵커도 평탄화에 포함된다(PDF 밑줄 배선·요약 밑줄 누락 실사고)", () => {
+    const s = emptySections();
+    (s as Record<string, unknown>)[SUMMARY_KEY] = { md: "요약문", anchors: [{ quote: "sum quote", page: 1, verified: true, match: "exact", yRatio: 0.12 }] };
+    s.principles = { md: "p", status: "ok", anchors: [{ quote: "prin quote", page: 2, verified: true, match: "exact", yRatio: 0.5 }] };
+    const out = flattenNoteAnchors(s);
+    expect(out).toHaveLength(2);
+    const sum = out.find((a) => a.sectionKey === SUMMARY_KEY);
+    expect(sum).toBeDefined();
+    expect(sum!.color).toBe(anchorSectionColor(SUMMARY_KEY)); // 요약색
+  });
+
+  it("md가 빈 구 노트의 _summary는 포함하지 않는다(하위호환·note-view가 안 그리는 것과 일치)", () => {
+    const s = emptySections();
+    (s as Record<string, unknown>)[SUMMARY_KEY] = { md: "", anchors: [{ quote: "q", page: 1, verified: true, match: "exact" }] };
+    expect(flattenNoteAnchors(s)).toHaveLength(0);
   });
 });
 
