@@ -3,6 +3,7 @@ import { and, asc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { db } from "@/db/client";
 import { papers, paperAuthors, authors, ingestJobs, venues, paperNotes } from "@/db/schema";
+import { tKo } from "@/app/terms";
 import { venueLabel } from "@/ingest/venues";
 import VenueConnect from "./venue-connect";
 import { listHighlights, listAnswersByPaper, type HighlightColor } from "@/highlights/service";
@@ -55,7 +56,6 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     taskChips: [],
     paperArea: null,
     conceptChips: [],
-    conceptTotal: 0,
     officialRepos: [],
     communityRepos: [],
     artifacts: [],
@@ -225,138 +225,113 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                     )}
                   </div>
 
-                  {/* Area 리드 칩(논문 1개 Area, 서재와 동일 원천) + 구분자 + task 칩(교차분야만 색점) +
-                      구분자 + concept 칩(+K). C-1④: 허브·서재 Area 불일치(defect ⓑ)·미구분(ⓐⓒⓓ) 해소.
-                      provenance(cwc/note_auto)는 칩에 안 보임 — title 툴팁 한 마디만(감사 표면 아님). */}
-                  {(() => {
-                    const groups: React.ReactNode[][] = [];
-                    if (hub.paperArea) {
-                      const area = hub.paperArea;
-                      groups.push([
+                  {/* 칩 3레인(C-2① — C-1④ "한 줄+구분자+개념 4개+K" 안을 레인 구조로 교체, 잔재 0):
+                      Area 리드 칩(라벨 없음) → 분야 레인(라벨+칩, 실선) → 개념 레인(라벨+칩, 점선·전량).
+                      사용자 피드백: 서로 다른 디자인으로 줄 바꿔 구분 + +K 숨김 폐지(전부 표시).
+                      라벨은 terms.ts 단일 원천(tKo). provenance(cwc/note_auto)는 칩에 안 보임 —
+                      title 툴팁 한 마디만(감사 표면 아님). */}
+                  {(hub.paperArea || hub.taskChips.length > 0 || hub.conceptChips.length > 0) && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
+                      {hub.paperArea && (
                         <Link
-                          key="area"
-                          href={`/tasks?area=${area.slug}`}
-                          title={`${area.name} 분야`}
-                          aria-label={`${area.name} 분야`}
+                          href={`/tasks?area=${hub.paperArea.slug}`}
+                          title={`${hub.paperArea.name} 분야`}
+                          aria-label={`${hub.paperArea.name} 분야`}
                           style={{
                             display: "inline-flex",
                             alignItems: "center",
                             gap: 5,
+                            alignSelf: "flex-start",
                             fontSize: 12,
                             padding: "6px 10px",
                             borderRadius: 999,
-                            border: `1px solid ${area.hue}`,
+                            border: `1px solid ${hub.paperArea.hue}`,
                             background: "var(--surface)",
                             color: "var(--text)",
                             textDecoration: "none",
                             whiteSpace: "nowrap",
                           }}
                         >
-                          <span aria-hidden style={{ width: 7, height: 7, borderRadius: 999, background: area.hue, flex: "0 0 auto" }} />
-                          {area.name}
-                        </Link>,
-                      ]);
-                    }
-                    if (hub.taskChips.length > 0) {
-                      groups.push(
-                        hub.taskChips.map((t) => {
-                          // 교차분야 신호: 이 task의 Area가 논문 Area와 다를 때만 색점 유지 — defect ⓑ
-                          // (task별 색점이 "논문 Area"로 오인됨) 해소의 핵심: 평소엔 무점, 다를 때만 예외.
-                          const crossDomain = !!(hub.paperArea && t.areaSlug && t.areaSlug !== hub.paperArea.slug);
-                          const unmapped = !t.areaSlug;
-                          const title = unmapped ? "분야 미매핑" : crossDomain ? `${t.name} · ${t.areaName} 분야(교차)` : t.name;
-                          return (
-                            <Link
-                              key={t.taskId}
-                              href={`/tasks/${t.slug}`}
-                              title={title}
-                              aria-label={title}
-                              style={{
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: 5,
-                                fontSize: 12,
-                                padding: "6px 10px",
-                                borderRadius: 999,
-                                border: "1px solid var(--border)",
-                                background: "var(--surface)",
-                                color: "var(--text)",
-                                textDecoration: "none",
-                                whiteSpace: "nowrap",
-                              }}
-                            >
-                              {crossDomain && (
-                                <span aria-hidden style={{ width: 7, height: 7, borderRadius: 999, background: t.hue, flex: "0 0 auto" }} />
-                              )}
-                              {t.name}
-                            </Link>
-                          );
-                        }),
-                      );
-                    }
-                    if (hub.conceptChips.length > 0) {
-                      const hidden = hub.conceptTotal - hub.conceptChips.length;
-                      const conceptNodes: React.ReactNode[] = hub.conceptChips.map((c) => (
-                        <Link
-                          key={c.methodId}
-                          href={`/concepts/${c.slug}`}
-                          title={`${c.name} · 개념`}
-                          aria-label={`${c.name} · 개념`}
-                          style={{
-                            fontSize: 12,
-                            padding: "6px 10px",
-                            borderRadius: 999,
-                            border: "1px solid var(--border)",
-                            background: "var(--surface)",
-                            color: "var(--muted)",
-                            textDecoration: "none",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {c.name}
-                        </Link>
-                      ));
-                      if (hidden > 0) {
-                        conceptNodes.push(
                           <span
-                            key="concept-more"
-                            title={`개념 총 ${hub.conceptTotal}개 중 ${hub.conceptChips.length}개만 표시 — 개요 탭에서 전체 확인`}
-                            aria-label={`숨겨진 개념 ${hidden}개(개요 탭에서 전체 확인)`}
-                            style={{
-                              fontSize: 12,
-                              padding: "6px 10px",
-                              borderRadius: 999,
-                              border: "1px solid var(--border)",
-                              color: "var(--muted)",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            +{hidden}
-                          </span>,
-                        );
-                      }
-                      groups.push(conceptNodes);
-                    }
-                    if (groups.length === 0) return null;
-                    const rendered: React.ReactNode[] = [];
-                    groups.forEach((g, i) => {
-                      if (i > 0) {
-                        rendered.push(
-                          <span
-                            key={`div-${i}`}
                             aria-hidden
-                            style={{ width: 1, background: "var(--border)", alignSelf: "stretch", margin: "0 2px" }}
-                          />,
-                        );
-                      }
-                      rendered.push(...g);
-                    });
-                    return (
-                      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, marginTop: 10 }}>
-                        {rendered}
-                      </div>
-                    );
-                  })()}
+                            style={{ width: 7, height: 7, borderRadius: 999, background: hub.paperArea.hue, flex: "0 0 auto" }}
+                          />
+                          {hub.paperArea.name}
+                        </Link>
+                      )}
+                      {hub.taskChips.length > 0 && (
+                        <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
+                          <span style={{ flex: "0 0 auto", minWidth: 34, fontSize: 11, color: "var(--muted)", letterSpacing: 0.3 }}>
+                            {tKo("fields")}
+                          </span>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, minWidth: 0 }}>
+                            {hub.taskChips.map((t) => {
+                              // 교차분야 신호: 이 task의 Area가 논문 Area와 다를 때만 색점 유지 — defect ⓑ
+                              // (task별 색점이 "논문 Area"로 오인됨) 해소의 핵심: 평소엔 무점, 다를 때만 예외.
+                              const crossDomain = !!(hub.paperArea && t.areaSlug && t.areaSlug !== hub.paperArea.slug);
+                              const unmapped = !t.areaSlug;
+                              const title = unmapped ? "분야 미매핑" : crossDomain ? `${t.name} · ${t.areaName} 분야(교차)` : t.name;
+                              return (
+                                <Link
+                                  key={t.taskId}
+                                  href={`/tasks/${t.slug}`}
+                                  title={title}
+                                  aria-label={title}
+                                  style={{
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: 5,
+                                    fontSize: 12,
+                                    padding: "6px 10px",
+                                    borderRadius: 999,
+                                    border: "1px solid var(--border)",
+                                    background: "var(--surface)",
+                                    color: "var(--text)",
+                                    textDecoration: "none",
+                                    whiteSpace: "nowrap",
+                                  }}
+                                >
+                                  {crossDomain && (
+                                    <span aria-hidden style={{ width: 7, height: 7, borderRadius: 999, background: t.hue, flex: "0 0 auto" }} />
+                                  )}
+                                  {t.name}
+                                </Link>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                      {hub.conceptChips.length > 0 && (
+                        <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
+                          <span style={{ flex: "0 0 auto", minWidth: 34, fontSize: 11, color: "var(--muted)", letterSpacing: 0.3 }}>
+                            {tKo("concepts")}
+                          </span>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, minWidth: 0 }}>
+                            {hub.conceptChips.map((c) => (
+                              <Link
+                                key={c.methodId}
+                                href={`/concepts/${c.slug}`}
+                                title={`${c.name} · 개념`}
+                                aria-label={`${c.name} · 개념`}
+                                style={{
+                                  fontSize: 12,
+                                  padding: "6px 10px",
+                                  borderRadius: 999,
+                                  border: "1px dashed var(--border)",
+                                  background: "transparent",
+                                  color: "var(--muted)",
+                                  textDecoration: "none",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {c.name}
+                              </Link>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* 계량 스트립 (구 수용 곡선은 07-17 철거 — 연도 수집이 07-14 제외되며 레거시 잔재만 남았었다) */}
                   {hasMetrics && (

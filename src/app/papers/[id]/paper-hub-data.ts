@@ -59,7 +59,6 @@ export type PaperHubData = {
   // 자체가 없으면 null(그 외엔 서재처럼 항상 MISC_AREA로 폴백해 "미분류"를 감추지 않는다).
   paperArea: PaperArea | null;
   conceptChips: PaperConceptChip[];
-  conceptTotal: number; // limit 적용 전 전체 개수(+K 칩용)
   officialRepos: PaperRepoRow[];
   communityRepos: PaperRepoRow[];
   artifacts: PaperArtifactRow[];
@@ -106,16 +105,15 @@ export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHu
       }
     : null;
 
-  // ── 개념 칩: paperMethods → methods. 출처(cwc→…→note_auto) → 이름 순 결정론. 전체를 불러와
-  //    상위 4개만 칩으로, 나머지는 conceptTotal로 셈(+K 칩용) — limit 전 count 별도 쿼리 불요. ──
+  // ── 개념 칩: paperMethods → methods. 출처(cwc→…→note_auto) → 이름 순 결정론. C-2: 전량 반환
+  //    (limit 폐지 — 레인 구조로 wrap하므로 숨길 필요 없음). ──
   const pmRows = await db
     .select({ methodId: methods.id, slug: methods.slug, name: methods.name })
     .from(paperMethods)
     .innerJoin(methods, eq(methods.id, paperMethods.methodId))
     .where(eq(paperMethods.paperId, paperId))
     .orderBy(SOURCE_RANK_SQL(paperMethods.source), asc(methods.name));
-  const conceptTotal = pmRows.length;
-  const conceptChips: PaperConceptChip[] = pmRows.slice(0, 4).map((r) => ({
+  const conceptChips: PaperConceptChip[] = pmRows.map((r) => ({
     methodId: r.methodId,
     slug: r.slug,
     name: r.name,
@@ -153,7 +151,6 @@ export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHu
     taskChips,
     paperArea,
     conceptChips,
-    conceptTotal,
     officialRepos,
     communityRepos,
     artifacts: artifactRows,

@@ -45,3 +45,8 @@ export function tFull(key: TermKey): string {
   const { en, ko } = TERM[key];
   return `${en}(${ko})`;
 }
+
+/** 한국어만 — 레인 라벨 등 한국어 단독 노출 자리(예: 허브 칩 레인 좌측 라벨). */
+export function tKo(key: TermKey): string {
+  return TERM[key].ko;
+}
