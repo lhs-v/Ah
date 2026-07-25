@@ -41,4 +41,13 @@ describe("noteToMarkdown", () => {
     const md = noteToMarkdown("P", sections({ background: { md: "본문.", status: "ok" } }));
     expect(md.startsWith("# P\n\n## 연구 배경·동기")).toBe(true);
   });
+
+  // D-1 Task 3: _summary도 11섹션과 같은 status 어휘를 갖게 되어(스키마 대칭) 12키 균일 순회가
+  // 가능해졌다 — insufficient 표기를 요약에도 동일하게 낸다(정직 표기가 md 복사본에서도 드러나야 함).
+  it("리드 요약이 insufficient면 섹션과 동일한 표기를 붙인다(12키 균일 순회)", () => {
+    const s = sections({ background: { md: "본문.", status: "ok" } });
+    (s as Record<string, unknown>)._summary = { md: "근거가 부족한 요약.", anchors: [], status: "insufficient" };
+    const md = noteToMarkdown("P", s);
+    expect(md).toContain("근거가 부족한 요약. _(본문 근거 부족)_");
+  });
 });
