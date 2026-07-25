@@ -501,6 +501,19 @@ export const attentionCross = pgTable("attention_cross", {
   unique("attention_cross_logical_key").on(t.paperId, t.highlightId, t.source, t.refId),
 ]);
 
+// ── F-2 노트 러너 정책 — OS 스케줄은 고정 틱, "무엇을 할지"는 이 한 행이 정한다(웹에서 편집) ──
+// 단일 행: id는 항상 'default'(싱글턴 — upsert로만 갱신).
+export const noteRunPolicy = pgTable("note_run_policy", {
+  id: text("id").primaryKey().default("default"),
+  enabled: boolean("enabled").notNull().default(true),
+  limitPerRun: integer("limit_per_run").notNull().default(10), // 회당 편수(구독 한도 1차 방어·§4b)
+  windowStartHour: integer("window_start_hour").notNull().default(0), // 로컬 시(포함)
+  windowEndHour: integer("window_end_hour").notNull().default(8),     // 로컬 시(제외). start>end면 자정 넘김
+  model: text("model"), // null = claude CLI 기본(Opus). 한도 압박 시 'sonnet'
+  runNowRequested: boolean("run_now_requested").notNull().default(false), // 웹 "지금 실행" — 창 무시 1회
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
 // ── §10 운영 자동화 — 잡 실행 이력 ────────────────────────────────────────────
 // 주간 러너·개별 스텝의 실행 사실 기록(§6.5 ④ 예외 아님 — 재계산 불가한 사실).
 // 상태 탭 신선도 판정(잡별 마지막 성공)과 이력 20의 단일 원천.
