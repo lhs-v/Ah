@@ -6,6 +6,7 @@ import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-ba
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import OpsNextQueue from "@/app/ops-next-queue";
+import { labelFromSlug } from "@/notes/label-from-slug";
 import type {
   InboxPayload,
   UnmappedRow,
@@ -312,14 +313,25 @@ export function NoteSuggestionCard({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // E-1 Task 4: 승인 시점 교정(접이식 — 기본 UX는 그대로 승인 1클릭, 펼쳐야만 보인다).
+  const defaultName = labelFromSlug(row.slug);
+  const [correctOpen, setCorrectOpen] = useState(false);
+  const [slugInput, setSlugInput] = useState(row.slug);
+  const [nameInput, setNameInput] = useState(defaultName);
 
   const approve = async () => {
     setBusy(true);
     setErr(null);
+    // 값이 기본값과 다를 때만 override로 전송 — 그대로 승인한 카드는 기존 요청과 바이트 단위로 동일.
+    const trimmedSlug = slugInput.trim();
+    const trimmedName = nameInput.trim();
+    const body: { approve: string; slug?: string; name?: string } = { approve: row.id };
+    if (trimmedSlug !== "" && trimmedSlug !== row.slug) body.slug = trimmedSlug;
+    if (trimmedName !== "" && trimmedName !== defaultName) body.name = trimmedName;
     const res = await fetch("/api/classify", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ approve: row.id }),
+      body: JSON.stringify(body),
     });
     if (!res.ok) {
       const data = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -328,6 +340,11 @@ export function NoteSuggestionCard({
       return;
     }
     onDone();
+  };
+  // 유사 후보 칩 클릭 → 즉시 승인하지 않고 교정 입력에 slug만 채운 뒤 펼쳐서 사용자가 확인하게.
+  const pickSimilar = (slug: string) => {
+    setSlugInput(slug);
+    setCorrectOpen(true);
   };
   const reject = async () => {
     setBusy(true);
@@ -377,6 +394,11 @@ export function NoteSuggestionCard({
             신규
           </span>
         )}
+        {row.isNew && kind === "concept" && (
+          // E-1 Task 4: isNew=발명(카탈로그에 없던 개념)임을 사용자가 인지하게(개념 링크에만 — task는
+          // CWC 고정 어휘라 "생성"이 아니라 인박스 확장일 뿐이라 문구가 오해를 줄 수 있어 제외).
+          <span style={{ fontSize: 11, color: "var(--muted)" }}>새 개념 생성</span>
+        )}
         <span style={{ fontSize: 12, color: "var(--muted)", flex: "1 1 160px", minWidth: 0 }}>
           {row.paperTitle ?? "(제목 없음)"}
         </span>
@@ -389,6 +411,84 @@ export function NoteSuggestionCard({
           ))}
         </ul>
       )}
+      {row.similar && row.similar.length > 0 && (
+        // E-1 Task 4: dedup(결정론)이 일부러 놓치는 "의미 유사" 후보 — 클릭하면 교정 입력에 slug만
+        // 채운다(즉시 승인 아님, 사용자가 확인 후 승인 버튼을 눌러야 반영).
+        <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 11, color: "var(--muted)" }}>유사:</span>
+          {row.similar.map((s) => (
+            <button
+              key={s.slug}
+              type="button"
+              onClick={() => pickSimilar(s.slug)}
+              title={s.name}
+              style={{
+                fontSize: 11,
+                padding: "1px 6px",
+                borderRadius: 8,
+                border: "1px solid var(--border)",
+                background: "var(--bg)",
+                color: "var(--text)",
+                cursor: "pointer",
+              }}
+            >
+              {s.slug}
+            </button>
+          ))}
+        </div>
+      )}
+      <div style={{ marginTop: 6 }}>
+        <button
+          type="button"
+          onClick={() => setCorrectOpen((v) => !v)}
+          aria-expanded={correctOpen}
+          style={{
+            fontSize: 11,
+            color: "var(--muted)",
+            background: "none",
+            border: "none",
+            padding: 0,
+            cursor: "pointer",
+            textDecoration: "underline",
+          }}
+        >
+          {correctOpen ? "교정 접기" : "교정"}
+        </button>
+        {correctOpen && (
+          <div style={{ display: "flex", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
+            <input
+              value={slugInput}
+              onChange={(e) => setSlugInput(e.target.value)}
+              placeholder="slug"
+              aria-label={`${row.slug} 교정 slug`}
+              style={{
+                fontSize: 12,
+                padding: "3px 6px",
+                borderRadius: 6,
+                border: "1px solid var(--border)",
+                background: "var(--bg)",
+                color: "var(--text)",
+                minWidth: 160,
+              }}
+            />
+            <input
+              value={nameInput}
+              onChange={(e) => setNameInput(e.target.value)}
+              placeholder="표시명"
+              aria-label={`${row.slug} 교정 표시명`}
+              style={{
+                fontSize: 12,
+                padding: "3px 6px",
+                borderRadius: 6,
+                border: "1px solid var(--border)",
+                background: "var(--bg)",
+                color: "var(--text)",
+                minWidth: 160,
+              }}
+            />
+          </div>
+        )}
+      </div>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
         <button onClick={approve} disabled={busy} style={btn("approve")}>
           승인

@@ -9,6 +9,7 @@ import { and, asc, eq, inArray, notInArray, or, isNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { classifyInbox, myAreas, tasks, papers } from "@/db/schema";
 import { NOTE_INBOX_KINDS } from "@/notes/ingest-note";
+import { attachSimilarConcepts } from "@/notes/attach-similar-concepts";
 
 export type InboxAreaChoice = { id: string; slug: string; name: string; hue: string };
 export type InboxTaskOption = { id: string; name: string; slug: string };
@@ -32,6 +33,7 @@ export type EvolutionRow = {
 export type NoteSuggestionRow = {
   id: string; paperId: string; paperTitle: string | null;
   slug: string; reason: string; quotes: string[]; isNew: boolean;
+  similar?: { slug: string; name: string }[]; // E-1: note_concept_link에만 채움(task는 CWC 고정 어휘라 불요)
 };
 export type StalledPaper = {
   id: string;
@@ -154,9 +156,11 @@ export async function loadInboxData(db: Db): Promise<InboxPayload> {
   const noteTaskLinks: NoteSuggestionRow[] = notePending
     .filter((r: typeof classifyInbox.$inferSelect) => r.kind === "note_task_link")
     .map(toNoteRow);
-  const noteConceptLinks: NoteSuggestionRow[] = notePending
+  const noteConceptLinksRaw: NoteSuggestionRow[] = notePending
     .filter((r: typeof classifyInbox.$inferSelect) => r.kind === "note_concept_link")
     .map(toNoteRow);
+  // E-1: 승인 시 파편화 판단 재료(유사 후보) — 두 로더 공통 헬퍼(attachSimilarConcepts)로 채운다.
+  const noteConceptLinks: NoteSuggestionRow[] = await attachSimilarConcepts(db, noteConceptLinksRaw);
 
   // ① 승인용 Area 선택지(active만, position順).
   const areaRows = await db

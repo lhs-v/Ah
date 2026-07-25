@@ -19,21 +19,31 @@ async function loadNoteRow(db: Db, inboxId: string, kind: "note_task_link" | "no
   return { payload: row.payload as NotePayload };
 }
 
-export async function approveNoteTaskLink(db: Db, inboxId: string): Promise<ApproveResult> {
+// E-1: 승인 시점 override — dedup(concept-dedup)이 일부러 놓치는 "의미 유사"를 사람이 승인 시점에
+// 교정하는 자리(3단 방어의 빈 칸). slug override는 그 slug로 조회/생성(원 제안 slug 대신) — 조회되면
+// 기존 연결(원 제안이 isNew=true였어도 신규 생성 안 함이 교정의 핵심). name override는 신규 생성 시
+// 표시명(labelFromSlug 기본값 대체). override는 우회로가 아니다 — 아래 각 함수의 기존 가드
+// (status='active' 확인·isNew=false 실존 검증·merged dead-pointer 차단·slug unique 제약)를
+// override 유무와 무관하게 동일하게 통과해야 한다(override는 "어떤 slug로 그 가드를 태울지"만 바꾼다).
+type ApproveOverride = { slug?: string; name?: string };
+
+export async function approveNoteTaskLink(db: Db, inboxId: string, override?: ApproveOverride): Promise<ApproveResult> {
   const loaded = await loadNoteRow(db, inboxId, "note_task_link");
   if ("error" in loaded) return { ok: false, error: loaded.error };
-  const { paperId, slug, isNew } = loaded.payload;
+  const { paperId, isNew } = loaded.payload;
+  const slug = override?.slug ?? loaded.payload.slug;
 
-  let [task] = await db.select({ id: tasks.id }).from(tasks).where(eq(tasks.slug, slug));
+  let [task] = await db.select({ id: tasks.id, name: tasks.name }).from(tasks).where(eq(tasks.slug, slug));
   if (!task) {
     if (!isNew) return { ok: false, error: "태스크 없음(isNew 아님)" };
     const inserted = await db.insert(tasks)
       // C-2③: name은 slug 그대로가 아니라 사람이 읽는 표시명(labelFromSlug) — 칩·정렬 품질.
-      .values({ cwcId: null, name: labelFromSlug(slug), slug, origin: "approved" })
+      // override.name이 있으면 그것으로 대체(정경 명칭 교정).
+      .values({ cwcId: null, name: override?.name ?? labelFromSlug(slug), slug, origin: "approved" })
       .onConflictDoNothing()
-      .returning({ id: tasks.id });
+      .returning({ id: tasks.id, name: tasks.name });
     // 동시 승인 레이스: 다른 실행이 먼저 만들었으면 returning이 비어 있으니 slug로 재조회(멱등).
-    task = inserted[0] ?? (await db.select({ id: tasks.id }).from(tasks).where(eq(tasks.slug, slug)))[0];
+    task = inserted[0] ?? (await db.select({ id: tasks.id, name: tasks.name }).from(tasks).where(eq(tasks.slug, slug)))[0];
     if (!task) return { ok: false, error: "태스크 생성 실패" };
   }
 
@@ -48,7 +58,10 @@ export async function approveNoteTaskLink(db: Db, inboxId: string): Promise<Appr
       set: { source: "manual" },
     });
 
-  await db.update(classifyInbox).set({ status: "approved" }).where(eq(classifyInbox.id, inboxId));
+  // approvedAs(E-1): 실제로 연결/생성된 최종 slug·name을 감사 기록(다음 배치의 "교정 사례" 학습 재료).
+  await db.update(classifyInbox)
+    .set({ status: "approved", payload: { ...(loaded.payload as object), approvedAs: { slug, name: task.name } } })
+    .where(eq(classifyInbox.id, inboxId));
   return { ok: true };
 }
 
@@ -65,37 +78,43 @@ export async function rejectSuggestion(db: Db, inboxId: string, reason?: string)
   return { ok: true };
 }
 
-export async function approveNoteConceptLink(db: Db, inboxId: string): Promise<ApproveResult> {
+export async function approveNoteConceptLink(db: Db, inboxId: string, override?: ApproveOverride): Promise<ApproveResult> {
   const loaded = await loadNoteRow(db, inboxId, "note_concept_link");
   if ("error" in loaded) return { ok: false, error: loaded.error };
-  const { paperId, slug, isNew } = loaded.payload;
+  const { paperId, isNew } = loaded.payload;
+  const slug = override?.slug ?? loaded.payload.slug;
 
-  // active만 대상(D — merged 개념은 죽은 포인터라 승인 링크 대상에서 제외).
-  let [method] = await db.select({ id: methods.id }).from(methods)
+  // active만 대상(D — merged 개념은 죽은 포인터라 승인 링크 대상에서 제외). override.slug도 이 필터를
+  // 통과해야 링크된다 — merged slug로 override해도 여기선 안 잡히고, 아래 생성 분기도 slug unique
+  // 제약(merged 행이 이미 점유)에 막혀 실패한다(override가 merged 가드의 우회로가 되지 않음).
+  let [method] = await db.select({ id: methods.id, slug: methods.slug, name: methods.name }).from(methods)
     .where(and(eq(methods.slug, slug), eq(methods.status, "active")));
   if (!method) {
     if (!isNew) return { ok: false, error: "개념 없음(isNew 아님)" };
 
     // 승인 시에도 dedup 게이트를 통과시킨다(B — pending 대기 중 다른 개념이 먼저 승인/수확돼
-    // prefix 확장 관계가 생겼을 수 있음. §6b: 승인이 파편화를 만들지 않게).
+    // prefix 확장 관계가 생겼을 수 있음. §6b: 승인이 파편화를 만들지 않게). override.slug도 동일하게 태운다.
     const activeMethods = await db.select({ slug: methods.slug, name: methods.name, aliases: methods.aliases })
       .from(methods).where(eq(methods.status, "active")).orderBy(methods.slug);
     const [resolved] = resolveNewConcepts([{ slug, reason: "", quotes: [], isNew: true }], activeMethods);
 
     if (resolved.isNew === false) {
       // dedup이 기존 개념을 찾음 — 새로 만들지 않고 그 개념에 링크.
-      [method] = await db.select({ id: methods.id }).from(methods)
+      [method] = await db.select({ id: methods.id, slug: methods.slug, name: methods.name }).from(methods)
         .where(and(eq(methods.slug, resolved.slug), eq(methods.status, "active")));
       if (!method) return { ok: false, error: "개념 생성 실패" };
     } else {
       // 신규 개념 = promoted method(§5e — mentions 승격과 동형). 페이지는 조립식 뷰(H-3)라 여기선 엔티티+링크만.
       const inserted = await db.insert(methods)
         // C-2③: name은 slug 그대로가 아니라 사람이 읽는 표시명(labelFromSlug) — 칩·정렬 품질.
-        .values({ cwcId: null, name: labelFromSlug(slug), slug, origin: "promoted", status: "active" })
+        // override.name이 있으면 그것으로 대체(정경 명칭 교정 — 신규 생성 시에만 의미 있음).
+        .values({ cwcId: null, name: override?.name ?? labelFromSlug(slug), slug, origin: "promoted", status: "active" })
         .onConflictDoNothing()
-        .returning({ id: methods.id });
-      // 동시 승인 레이스: 다른 실행이 먼저 만들었으면 returning이 비어 있으니 slug로 재조회(멱등).
-      method = inserted[0] ?? (await db.select({ id: methods.id }).from(methods).where(eq(methods.slug, slug)))[0];
+        .returning({ id: methods.id, slug: methods.slug, name: methods.name });
+      // 동시 승인 레이스 또는 slug가 이미 non-active(merged 등) 상태로 존재 → returning 비고, active
+      // 재조회도 못 찾으면 실패(merged 위로 덮어쓰지 않음 — dead pointer를 override로 되살리지 않는다).
+      method = inserted[0] ?? (await db.select({ id: methods.id, slug: methods.slug, name: methods.name }).from(methods)
+        .where(and(eq(methods.slug, slug), eq(methods.status, "active"))))[0];
       if (!method) return { ok: false, error: "개념 생성 실패" };
     }
   }
@@ -104,6 +123,9 @@ export async function approveNoteConceptLink(db: Db, inboxId: string): Promise<A
     .values({ paperId, methodId: method.id, source: "note" })
     .onConflictDoNothing();
 
-  await db.update(classifyInbox).set({ status: "approved" }).where(eq(classifyInbox.id, inboxId));
+  // approvedAs(E-1): 실제로 연결/생성된 최종 slug·name을 감사 기록(다음 배치의 "교정 사례" 학습 재료).
+  await db.update(classifyInbox)
+    .set({ status: "approved", payload: { ...(loaded.payload as object), approvedAs: { slug: method.slug, name: method.name } } })
+    .where(eq(classifyInbox.id, inboxId));
   return { ok: true };
 }

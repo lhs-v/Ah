@@ -7,7 +7,7 @@ import { createTestDb } from "../helpers/db";
 import { loadInboxData } from "@/app/inbox/inbox-data";
 import { loadOpsQueueCounts } from "@/ops/status-data";
 import { seedMyAreas } from "@/classify/my-areas";
-import { papers, tasks, classifyInbox } from "@/db/schema";
+import { papers, tasks, classifyInbox, methods } from "@/db/schema";
 
 describe("loadInboxData — 4섹션 분류", () => {
   it("kind별로 섹션을 나눈다(unmapped·unclassified·evolution)", async () => {
@@ -74,6 +74,34 @@ describe("loadInboxData — 4섹션 분류", () => {
     const data = await loadInboxData(db);
     expect(data.unmapped).toHaveLength(1);
     expect(data.totalPending).toBe(1);
+  });
+
+  // E-1 Task 3: note_concept_link 제안 행에 유사 후보(similar) 동봉 — 승인 시점 파편화 판단 재료.
+  it("noteConceptLinks 각 행에 similar(토큰 겹치는 active methods 최대 3개)가 채워진다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    await db.insert(methods).values({ name: "Dilated Convolution", slug: "dilated-convolution" });
+    await db.insert(classifyInbox).values({
+      kind: "note_concept_link", status: "pending",
+      payload: { paperId: p.id, slug: "atrous-convolution", reason: "r", quotes: ["q"], isNew: true },
+    });
+
+    const data = await loadInboxData(db);
+    expect(data.noteConceptLinks).toHaveLength(1);
+    expect(data.noteConceptLinks[0].similar).toEqual([{ slug: "dilated-convolution", name: "Dilated Convolution" }]);
+  });
+
+  it("noteTaskLinks에는 similar를 채우지 않는다(task는 CWC 고정 어휘라 불요)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    await db.insert(classifyInbox).values({
+      kind: "note_task_link", status: "pending",
+      payload: { paperId: p.id, slug: "language-modelling", reason: "r", quotes: ["q"], isNew: false },
+    });
+
+    const data = await loadInboxData(db);
+    expect(data.noteTaskLinks).toHaveLength(1);
+    expect(data.noteTaskLinks[0].similar).toBeUndefined();
   });
 });
 

@@ -5,6 +5,7 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { classifyInbox } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { NoteSuggestionRow } from "@/app/inbox/inbox-data"; // 동일 타입 재사용(원천 일치)
+import { attachSimilarConcepts } from "@/notes/attach-similar-concepts"; // E-1: /inbox와 같은 공통 헬퍼(중복 구현 금지)
 
 export type PaperSuggestions = { taskLinks: NoteSuggestionRow[]; conceptLinks: NoteSuggestionRow[] };
 
@@ -27,8 +28,9 @@ export async function loadPaperSuggestions(db: Db, paperId: string): Promise<Pap
       isNew: pl.isNew === true,
     };
   };
+  const conceptLinksRaw = mine.filter((r) => r.kind === "note_concept_link").map(toRow);
   return {
     taskLinks: mine.filter((r) => r.kind === "note_task_link").map(toRow),
-    conceptLinks: mine.filter((r) => r.kind === "note_concept_link").map(toRow),
+    conceptLinks: await attachSimilarConcepts(db, conceptLinksRaw),
   };
 }
