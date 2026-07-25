@@ -1,8 +1,15 @@
 /**
  * H-1 노트 러너 — dev 서버 없이 tsx로 직접 실행. Pass A→B를 논문당 연속 실행(§0).
- * 실행: `npm run notes:run`(기본 3편) · `npm run notes:run -- --limit 5` · `-- --paper <id>` · `-- --model sonnet`
- * 모델(§4b): 기본 = claude CLI 기본 모델(Opus). 한도 압박 시 --model sonnet 폴백.
+ * 실행: `npm run notes:run`(정책 limitPerRun 기본) · `npm run notes:run -- --limit 5` · `-- --paper <id>` · `-- --model sonnet`
+ * 모델(§4b): 기본 = 정책 model(null이면 claude CLI 기본=Opus). 한도 압박 시 --model sonnet 폴백.
  * claude -p는 stdin으로 프롬프트를 받는다(긴 프롬프트 — 인자 길이 한계 회피).
+ *
+ * F-2: "언제 깨우나"(OS 고정 틱)와 "무엇을 할지"(정책 — DB note_run_policy 1행)를 분리.
+ * 순서: 정책 로드(없으면 자동 초기화) → shouldRunNow 판정(false면 job_runs 기록 없이 조용히 종료)
+ *   → runNowRequested 1회 소비 → 동시 실행 가드 → limit/model(정책 기본·CLI 인자 우선)
+ *   → 대상 0편이면 job_runs 기록 없이 종료 → recordRun으로 실행.
+ * --limit/--model CLI 인자는 정책보다 우선(수동 디버깅 존중). 스케줄 Argument에는 인자를 넣지
+ * 않아야 정책(웹 제어)이 유효하다(register-task.ps1 §Task4).
  */
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
@@ -19,6 +26,8 @@ import { selectNoteTargets } from "@/notes/select-targets";
 import { NOTE_SECTIONS, parsePassAOutput } from "@/notes/types";
 import { recordRun } from "@/ops/job-runs";
 import { isNoteRunLocked } from "@/notes/note-run-guard";
+import { shouldRunNow } from "@/notes/run-policy";
+import { loadOrInitPolicy, consumeRunNow } from "@/notes/policy-store";
 
 function log(msg: string) { console.log(`[note-run ${new Date().toISOString()}] ${msg}`); }
 
@@ -46,6 +55,24 @@ async function main() {
   const db = drizzle(sql, { schema }) as unknown as Db;
   try {
     const force = process.argv.includes("--force");
+
+    // 1. 정책 로드(없으면 DEFAULT_POLICY로 upsert 후 사용 — 최초 실행 자동 초기화).
+    const policy = await loadOrInitPolicy(db);
+
+    // 2. 판정 — false면 job_runs 기록 없이 조용히 종료(빈 이력 방지·구독 소모 0).
+    const decision = shouldRunNow(policy, new Date());
+    if (!decision.run) {
+      log(`실행 안 함 — ${decision.reason ?? "미상"}`);
+      process.exit(0);
+    }
+
+    // 3. runNowRequested 1회 소비 — 실행 실패해도 재소비 방지(먼저 내려둔다).
+    if (policy.runNowRequested) {
+      await consumeRunNow(db);
+      log(`runNowRequested 소비(false로 갱신) — 창 무시하고 지금 실행`);
+    }
+
+    // 4. 동시 실행 가드(기존 그대로).
     const [last] = await db
       .select({ startedAt: jobRuns.startedAt, finishedAt: jobRuns.finishedAt })
       .from(jobRuns)
@@ -57,12 +84,22 @@ async function main() {
       process.exit(0);
     }
 
-    const model = arg("model"); // null이면 CLI 기본(Opus)
+    // 5. limit·model은 정책값이 기본, CLI 인자가 있으면 인자 우선(수동 디버깅 존중).
+    const modelArg = arg("model");
+    const model = modelArg ?? policy.model; // null이면 CLI 기본(Opus)
     const paperArg = arg("paper");
-    const limit = paperArg ? 1 : Number(arg("limit") ?? 3);
+    const limitArg = arg("limit");
+    const limit = paperArg ? 1 : Number(limitArg ?? policy.limitPerRun);
 
+    // 6. 대상 산정 — 0편이면 job_runs 기록 없이 종료(백로그 소진 후 빈 이력 방지).
+    const targets = paperArg ? [{ id: paperArg, title: "(지정)" }] : await selectNoteTargets(db, limit);
+    if (targets.length === 0) {
+      log(`대상 0편 — 종료(이력 기록 없음)`);
+      process.exit(0);
+    }
+
+    // 7. 그 외는 기존대로 recordRun 래핑.
     await recordRun(db, "notes", async () => {
-      const targets = paperArg ? [{ id: paperArg, title: "(지정)" }] : await selectNoteTargets(db, limit);
       log(`대상 ${targets.length}편 (limit ${limit}${model ? `, model ${model}` : ""})`);
       let done = 0, failed = 0, deposited = 0, autoApplied = 0, skippedRejected = 0, skippedUnknown = 0;
       for (const t of targets) {
