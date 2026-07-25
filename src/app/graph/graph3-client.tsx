@@ -24,6 +24,7 @@ import { authorLabel } from "@/graph/authors-format";
 import { LineageCard } from "./lineage-card";
 import { VenueDetailCard, VenueSimpleCard } from "./venue-card";
 import { SAT_COLOR, SAT_SHAPE, type SatShape } from "./satellite-encoding";
+import { cometColor } from "./comet-color";
 import { topAreaLabels, showsAreaKey, type AreaCount } from "@/graph/area-legend";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
@@ -32,9 +33,14 @@ const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false 
 // 금은 이정표 제거(2026-07-13 동결)로 조상 전용이 됐다 — "금 = 영향의 과거 방향" 단일 의미.
 const C = { bg: "#0b0e1a", ring: "rgba(90,102,144,0.14)", anc: "#ffd166", desc: "#4ececb" };
 
+// 혜성 꼬리 그라데이션 양 끝(comet-color 단일 원천). 프레임 루프(혜성 렌더)가 매 노드마다 쓰므로
+// 문자열을 여기서 1회만 만든다 — cometColor()를 루프 안에서 호출하면 프레임당 할당이 생긴다.
+const COMET_HEAD = cometColor(0.25); // 머리(노드측) 밝음 — 범례 견본도 이 값
+const COMET_TAIL = cometColor(0);    // 꼬리 끝 투명
+
 // ── 범례(G-2b, V-7): 외워야 하던 인코딩을 컨트롤 창 하단 접이식으로. 키마다 원천이 다르므로 구분해 둔다:
-//    · 렌더 리터럴 사본(ambient·sibling·stub·comet) — 렌더 코드와 동일 리터럴, 이중화 시 여기만 갱신.
-//    · 렌더 파생(sat) — satellite-encoding의 SAT_COLOR를 그대로 참조하므로 사본이 아니다.
+//    · 렌더 리터럴 사본(ambient·sibling·stub) — 렌더 코드와 동일 리터럴, 이중화 시 여기만 갱신.
+//    · 렌더 파생(sat·comet) — satellite-encoding·comet-color의 상수를 그대로 참조하므로 사본이 아니다.
 //    · 대표 견본(lane) — 파생도 사본도 아니다. 실제 레인색은 출처별 venueLaneRGB가 만드는 회색 계단이고
 //      이 값은 그 대역을 대표하는 별개 색이다(범례가 색이 아니라 "레인=출처"를 가르치는 줄이라 무해).
 //    G-1: 위성 3색 키(satRepo·satModel·satDataset)를 sat 1키로 반납 — 구분은 모양(disc·square·ring)이 진다. ──
@@ -44,7 +50,7 @@ const LEGEND = {
   sat: SAT_COLOR,                  // 위성 3종 공통 무채 고명도(satellite-encoding 단일 원천)
   lane: "#cbd2ea",                 // 레인 견본 = 대표 밝은 회청(실제 레인색은 출처별 venueLaneRGB — drawVenueStreams)
   stub: "rgba(140,152,190,0.9)",   // 스텁 윤곽원(muted)
-  comet: "rgba(255,240,200,0.25)", // 혜성 꼬리 그라데이션 머리색
+  comet: COMET_HEAD,               // 혜성 꼬리 머리색 — 렌더 그라데이션과 같은 상수(사본 아님)
 } as const;
 
 /** 범례 한 줄 — [견본][설명]. kind로 견본 형태(점·선·사각·윤곽원) 분기 — 위성 모양 3종과 1:1.
@@ -2364,8 +2370,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
               const dir = -1; // 회전 반대측
               const ex = x + tanX * tailLen * dir, ey = y + tanY * tailLen * dir;
               const grad = ctx.createLinearGradient(x, y, ex, ey);
-              grad.addColorStop(0, "rgba(255,240,200,0.25)"); // 머리(노드측) 밝음
-              grad.addColorStop(1, "rgba(255,240,200,0)");    // 꼬리 끝 투명
+              grad.addColorStop(0, COMET_HEAD);
+              grad.addColorStop(1, COMET_TAIL);
               ctx.strokeStyle = grad;
               ctx.lineWidth = Math.max(1, nodeR * 0.5) / globalScale;
               ctx.lineCap = "round";

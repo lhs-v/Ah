@@ -12,6 +12,7 @@
 import { useEffect, useState } from "react";
 import { CardShell, CardHead, CardSection, CardRow, SigChip, MetaChip, CARD, clamp2 } from "./card-shell";
 import { SAT_COLOR, SAT_SHAPE, type SatShape } from "./satellite-encoding";
+import { cometColor } from "./comet-color";
 import { currentPathWithQuery, withFrom } from "@/app/nav-back";
 
 type Item = {
@@ -91,6 +92,10 @@ function ResourceRow({ shape, name, href, title, value }: { shape: SatShape; nam
 
 const GOLD = CARD.gold;
 const TEAL = CARD.teal;
+// 역할색 3번째: 급상승(트렌딩). 지도 혜성 꼬리 머리색과 같은 원천(comet-color) — 이 카드는 지도 점의
+//   범례를 겸하므로 "🔥 = 혜성 = 급상승"이 두 곳에서 같은 색이어야 한다. 텍스트라 알파 1로 받는다
+//   (지도 꼬리는 0.25 — 알파만 다르고 RGB는 하나). G-1 이전엔 #f2994a = HUE.generative 완전 동일 리터럴.
+const COMET = cometColor(1);
 
 /** 발행일(2017-06 또는 2017-06-12) → 연도 문자열. 없으면 null. */
 function yearOf(date: string | null): string | null {
@@ -246,7 +251,7 @@ export function LineageCard({
                           title={extra.trendingSource === "gh"
                             ? "GitHub 직접 측정(주간 평균) — 이 논문 구현 레포가 얻는 스타 속도(지도 혜성 꼬리와 동일 원천)"
                             : "CWC trending(직접 측정 부트스트랩 중 폴백) — 구현 레포의 스타 속도"}
-                          style={{ marginLeft: 5, color: "#f2994a" }}
+                          style={{ marginLeft: 5, color: COMET }}
                         >
                           🔥{extra.trendingScore.toFixed(1)}★/h{extra.trendingSource === "cwc" ? " ·CWC" : ""}
                         </span>
