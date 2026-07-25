@@ -139,6 +139,36 @@ describe("approveNoteTaskLink", () => {
     expect(link.source).toBe("manual"); // 승격
     expect(link.isPrimary).toBe(true);  // primary 보존
   });
+
+  // E-1 Task 2: task도 concept과 동일하게 override 확장(정경 명칭 교정).
+  it("승인 시 slug override로 다른 기존 태스크에 연결한다(신규 생성 없음)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [exist] = await db.insert(tasks).values({ name: "Natural Language Inference", slug: "natural-language-inference" }).returning();
+    const inboxId = await seedInbox(db, p.id, "nli-task", true);
+
+    const before = (await db.select().from(tasks)).length;
+    const res = await approveNoteTaskLink(db, inboxId, { slug: "natural-language-inference" });
+    expect(res.ok).toBe(true);
+    expect((await db.select().from(tasks)).length).toBe(before); // nli-task는 생성되지 않음
+    const links = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p.id), eq(paperTasks.taskId, exist.id)));
+    expect(links).toHaveLength(1);
+
+    const [inboxRow] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
+    expect((inboxRow.payload as { approvedAs?: { slug: string; name: string } }).approvedAs).toEqual({
+      slug: "natural-language-inference", name: "Natural Language Inference",
+    });
+  });
+
+  it("승인 시 name override로 표시명을 지정한다(신규 생성, 태스크도 concept과 동일)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const inboxId = await seedInbox(db, p.id, "new-task-x", true);
+
+    const res = await approveNoteTaskLink(db, inboxId, { name: "New Task X (Custom)" });
+    expect(res.ok).toBe(true);
+
+    const [newTask] = await db.select().from(tasks).where(eq(tasks.slug, "new-task-x"));
+    expect(newTask.name).toBe("New Task X (Custom)");
+  });
 });
 
 async function seedConcept(
@@ -217,6 +247,85 @@ describe("approveNoteConceptLink", () => {
 
     const res = await approveNoteConceptLink(db, inboxId);
     expect(res.ok).toBe(false);
+    expect(await db.select().from(paperMethods)).toHaveLength(0);
+  });
+
+  // E-1 Task 2: 승인 시점 override — dedup(보수적 결정론)이 일부러 놓치는 "의미 유사"를 사람이 교정.
+  it("승인 시 slug override로 다른 기존 개념에 연결한다(정경 명칭 교정)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [exist] = await db.insert(methods).values({ name: "Dilated Convolution", slug: "dilated-convolution" }).returning();
+    const inboxId = await seedConcept(db, p.id, "atrous-algorithm", true);
+
+    const before = (await db.select().from(methods)).length;
+    const res = await approveNoteConceptLink(db, inboxId, { slug: "dilated-convolution" });
+    expect(res.ok).toBe(true);
+    expect((await db.select().from(methods)).length).toBe(before); // atrous-algorithm은 생성되지 않음
+    const ghost = await db.select().from(methods).where(eq(methods.slug, "atrous-algorithm"));
+    expect(ghost).toHaveLength(0);
+    const links = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, p.id), eq(paperMethods.methodId, exist.id)));
+    expect(links).toHaveLength(1);
+
+    const [inboxRow] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
+    expect((inboxRow.payload as { approvedAs?: { slug: string; name: string } }).approvedAs).toEqual({
+      slug: "dilated-convolution", name: "Dilated Convolution",
+    });
+  });
+
+  it("승인 시 name override로 표시명을 지정한다(신규 생성)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const inboxId = await seedConcept(db, p.id, "atrous-algorithm", true);
+
+    const res = await approveNoteConceptLink(db, inboxId, { name: "Atrous (Dilated) Convolution" });
+    expect(res.ok).toBe(true);
+
+    const [newMethod] = await db.select().from(methods).where(eq(methods.slug, "atrous-algorithm"));
+    expect(newMethod).toBeDefined();
+    expect(newMethod.name).toBe("Atrous (Dilated) Convolution"); // labelFromSlug 기본값 대체
+
+    const [inboxRow] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
+    expect((inboxRow.payload as { approvedAs?: { slug: string; name: string } }).approvedAs).toEqual({
+      slug: "atrous-algorithm", name: "Atrous (Dilated) Convolution",
+    });
+  });
+
+  it("override 없으면 기존 동작 그대로(회귀 방지) — 기존 slug 그대로 링크·approvedAs는 최종 slug/name", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [m] = await db.insert(methods).values({ name: "Attention", slug: "attention" }).returning();
+    const inboxId = await seedConcept(db, p.id, "attention", false);
+
+    const result = await approveNoteConceptLink(db, inboxId);
+    expect(result).toEqual({ ok: true });
+
+    const links = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, p.id), eq(paperMethods.methodId, m.id)));
+    expect(links).toHaveLength(1);
+
+    const [inboxRow] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
+    expect((inboxRow.payload as { approvedAs?: { slug: string; name: string } }).approvedAs).toEqual({
+      slug: "attention", name: "Attention",
+    });
+  });
+
+  it("override.slug가 미존재 + 원 제안 isNew=false면 오류(실존 검증 유지 — override가 우회로 아님)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const inboxId = await seedConcept(db, p.id, "attention", false);
+
+    const res = await approveNoteConceptLink(db, inboxId, { slug: "ghost-concept" });
+    expect(res.ok).toBe(false);
+    expect(await db.select().from(methods).where(eq(methods.slug, "ghost-concept"))).toHaveLength(0);
+    expect(await db.select().from(paperMethods)).toHaveLength(0);
+  });
+
+  it("override.slug가 merged 개념이면(status!=active) 연결·생성 둘 다 실패(merged 가드는 override에도 적용)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    await db.insert(methods).values({ name: "dead", slug: "dead-concept", origin: "promoted", status: "merged" });
+    const inboxId = await seedConcept(db, p.id, "atrous-algorithm", true);
+
+    const res = await approveNoteConceptLink(db, inboxId, { slug: "dead-concept" });
+    // isNew=true 원 제안이므로 신규 생성 경로로 가지만, slug unique 제약(merged 행이 이미 점유)에 막혀 실패해야 함.
+    expect(res.ok).toBe(false);
+    const rows = await db.select().from(methods).where(eq(methods.slug, "dead-concept"));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe("merged"); // 여전히 merged, active로 바뀌지 않음
     expect(await db.select().from(paperMethods)).toHaveLength(0);
   });
 });
