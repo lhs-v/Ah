@@ -375,7 +375,8 @@ export const paperTasks = pgTable("paper_tasks", {
   taskId: uuid("task_id").notNull().references(() => tasks.id, { onDelete: "cascade" }),
   isPrimary: boolean("is_primary").notNull().default(false), // 지도 섹터 배치용 — CWC 응답 첫 태스크
   // 출처 구분 — cwc=CWC 재수확 / manual=사용자 /api/classify 승인. 재수확은 cwc 행만 교체.
-  source: text("source", { enum: ["cwc", "manual"] }).notNull().default("cwc"),
+  // note_auto = Pass B 기존 어휘 링크 자동 적용(§5f #1 — 사람 승인 아님·재수확 보존)
+  source: text("source", { enum: ["cwc", "manual", "note_auto"] }).notNull().default("cwc"),
 }, (t) => [primaryKey({ columns: [t.paperId, t.taskId] })]);
 
 // origin=promoted(mentions 승격, E-3)는 cwcId null — CWC 시드와 공존.
@@ -400,7 +401,8 @@ export const methods = pgTable("methods", {
 export const paperMethods = pgTable("paper_methods", {
   paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
   methodId: uuid("method_id").notNull().references(() => methods.id, { onDelete: "cascade" }),
-  source: text("source", { enum: ["cwc", "mentions", "note"] }).notNull().default("cwc"),
+  // note_auto = Pass B 기존 어휘 링크 자동 적용(§5f #1 — 사람 승인 아님·재수확 보존)
+  source: text("source", { enum: ["cwc", "mentions", "note", "note_auto"] }).notNull().default("cwc"),
 }, (t) => [primaryKey({ columns: [t.paperId, t.methodId] })]);
 
 export const paperRepos = pgTable("paper_repos", {
