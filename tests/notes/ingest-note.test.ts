@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { papers, paperNotes, classifyInbox, tasks, paperTasks, methods, paperMethods } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { ingestPassA, ingestPassB, sourceHashOf } from "@/notes/ingest-note";
 
 let db: Awaited<ReturnType<typeof createTestDb>>;
@@ -44,11 +44,12 @@ describe("ingest-note", () => {
     await db.insert(classifyInbox).values({ kind: "note_area_suggest", status: "rejected", payload: { paperId: p.id, slug: "vision" } });
     const raw = JSON.stringify({
       areaSuggest: { slug: "vision", reason: "재상정 시도", quotes: ["x"] }, // 거절된 것 — 스킵돼야
-      taskLinks: [{ slug: "language-modelling", reason: "LM task", quotes: ["language model"] }],
+      taskLinks: [{ slug: "language-modelling", reason: "LM task", quotes: ["language model"], isNew: true }],
       conceptLinks: [],
     });
-    const n = await ingestPassB(db, p.id, raw);
-    expect(n).toBe(1); // taskLink 1건만 적립
+    const res = await ingestPassB(db, p.id, raw);
+    expect(res.deposited).toBe(1); // taskLink 1건만 적립
+    expect(res.autoApplied).toBe(0);
     const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
     expect(pend).toHaveLength(1);
     expect(pend[0].kind).toBe("note_task_link");
@@ -60,13 +61,13 @@ describe("ingest-note", () => {
     const raw = JSON.stringify({
       areaSuggest: null,
       taskLinks: [
-        { slug: "language-modelling", reason: "r1", quotes: ["q1"] },
-        { slug: "language-modelling", reason: "r2", quotes: ["q2"] }, // 배치 내 중복 — LLM 출력 불신
+        { slug: "language-modelling", reason: "r1", quotes: ["q1"], isNew: true },
+        { slug: "language-modelling", reason: "r2", quotes: ["q2"], isNew: true }, // 배치 내 중복 — LLM 출력 불신
       ],
       conceptLinks: [],
     });
-    const n = await ingestPassB(db, p.id, raw);
-    expect(n).toBe(1);
+    const res = await ingestPassB(db, p.id, raw);
+    expect(res.deposited).toBe(1);
     const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
     expect(pend).toHaveLength(1);
   });
@@ -81,15 +82,16 @@ describe("ingest-note", () => {
       areaSuggest: null,
       taskLinks: [
         { slug: "t-linked", reason: "이미 링크된 task", quotes: ["x"], isNew: false },
-        { slug: "t-new", reason: "새 task", quotes: ["y"], isNew: false },
+        { slug: "t-new", reason: "새 task", quotes: ["y"], isNew: true },
       ],
       conceptLinks: [
         { slug: "c-linked", reason: "이미 링크된 concept", quotes: ["x"], isNew: false },
         { slug: "c-new", reason: "새 concept", quotes: ["y"], isNew: true },
       ],
     });
-    const n = await ingestPassB(db, p.id, raw);
-    expect(n).toBe(2); // t-new, c-new만
+    const res = await ingestPassB(db, p.id, raw);
+    expect(res.deposited).toBe(2); // t-new, c-new만
+    expect(res.autoApplied).toBe(0);
     const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
     expect(pend).toHaveLength(2);
     const bySlug = (slug: string) => pend.find((r) => (r.payload as { slug: string }).slug === slug);
@@ -109,6 +111,92 @@ describe("ingest-note", () => {
     await ingestPassB(db, p.id, raw);
     const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
     expect(pend).toHaveLength(1);
+  });
+
+  it("ingestPassB: isNew=false 기존 어휘 링크는 자동 적용(인박스 우회·note_auto·isPrimary 불변), isNew=true는 인박스", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    // 시드: 기존 task 'retrieval', 기존 active method 'attention'. 논문은 이미 다른 task로 primary 보유.
+    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
+    const [m] = await db.insert(methods).values({ cwcId: "m1", name: "Attention", slug: "attention" }).returning();
+    const [pt] = await db.insert(tasks).values({ cwcId: "c0", name: "Prim", slug: "prim" }).returning();
+    await db.insert(paperTasks).values({ paperId: paper.id, taskId: pt.id, isPrimary: true, source: "cwc" });
+    const raw = JSON.stringify({
+      areaSuggest: null,
+      taskLinks: [{ slug: "retrieval", reason: "r", quotes: ["q"], isNew: false }],
+      conceptLinks: [
+        { slug: "attention", reason: "r", quotes: ["q"], isNew: false },
+        { slug: "brand-new-concept", reason: "r", quotes: ["q"], isNew: true },
+      ],
+    });
+    const res = await ingestPassB(db, paper.id, raw);
+    expect(res.autoApplied).toBe(2); // 기존 task+concept 즉시 연결
+    expect(res.deposited).toBe(1); // 발명만 인박스
+    // 자동 링크: note_auto·isPrimary=false(기존 primary 불변)
+    const [tl] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, paper.id), eq(paperTasks.taskId, t.id)));
+    expect(tl.source).toBe("note_auto");
+    expect(tl.isPrimary).toBe(false);
+    const [ml] = await db.select().from(paperMethods).where(eq(paperMethods.methodId, m.id));
+    expect(ml.source).toBe("note_auto");
+    // 인박스엔 발명 1건만(자동 적용분은 없음)
+    const inbox = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
+    expect(inbox).toHaveLength(1);
+    expect((inbox[0].payload as { slug: string }).slug).toBe("brand-new-concept");
+  });
+
+  it("ingestPassB: primary 없는 논문에도 자동 task 링크는 isPrimary=false(Area 파생 불간섭·§5f #5)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "R", slug: "retrieval" }).returning();
+    const raw = JSON.stringify({ areaSuggest: null, taskLinks: [{ slug: "retrieval", reason: "r", quotes: ["q"], isNew: false }], conceptLinks: [] });
+    await ingestPassB(db, paper.id, raw);
+    const [tl] = await db.select().from(paperTasks).where(eq(paperTasks.taskId, t.id));
+    expect(tl.isPrimary).toBe(false);
+  });
+
+  it("ingestPassB: isNew=false인데 slug 미존재면 드롭(인박스 적립 안 함·승인 불가 제안 차단)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const raw = JSON.stringify({ areaSuggest: null, taskLinks: [{ slug: "ghost-task", reason: "r", quotes: ["q"], isNew: false }], conceptLinks: [] });
+    const res = await ingestPassB(db, paper.id, raw);
+    expect(res.deposited).toBe(0);
+    expect(res.autoApplied).toBe(0);
+    expect(res.skippedUnknown).toBe(1);
+    expect(await db.select().from(classifyInbox)).toHaveLength(0);
+  });
+
+  it("ingestPassB: 거절된 (paperId,kind,slug)는 자동 적용하지 않는다(§5d 거절 기억)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
+    await db.insert(classifyInbox).values({
+      kind: "note_task_link", status: "rejected", payload: { paperId: paper.id, slug: "retrieval" },
+    });
+    const raw = JSON.stringify({
+      areaSuggest: null,
+      taskLinks: [{ slug: "retrieval", reason: "r", quotes: ["q"], isNew: false }],
+      conceptLinks: [],
+    });
+    const res = await ingestPassB(db, paper.id, raw);
+    expect(res.autoApplied).toBe(0);
+    expect(res.skippedRejected).toBe(1);
+    expect(res.deposited).toBe(0);
+    const linked = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, paper.id), eq(paperTasks.taskId, t.id)));
+    expect(linked).toHaveLength(0); // 거절된 링크가 부활하면 안 된다
+  });
+
+  it("ingestPassB: pending 제안이 있는 slug도 자동 적용하지 않는다(중복 방지)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [m] = await db.insert(methods).values({ cwcId: "m1", name: "Attention", slug: "attention" }).returning();
+    await db.insert(classifyInbox).values({
+      kind: "note_concept_link", status: "pending", payload: { paperId: paper.id, slug: "attention" },
+    });
+    const raw = JSON.stringify({
+      areaSuggest: null,
+      taskLinks: [],
+      conceptLinks: [{ slug: "attention", reason: "r", quotes: ["q"], isNew: false }],
+    });
+    const res = await ingestPassB(db, paper.id, raw);
+    expect(res.autoApplied).toBe(0);
+    expect(res.skippedRejected).toBe(1);
+    const linked = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, paper.id), eq(paperMethods.methodId, m.id)));
+    expect(linked).toHaveLength(0);
   });
 
   it("ingestPassA: 재생성 시 updatedAt이 createdAt 이후(이상)로 갱신된다", async () => {

@@ -154,6 +154,20 @@ export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: str
         paperId, taskId: tid, isPrimary: i === 0 && !hasManualPrimary, source: "cwc",
       }).onConflictDoNothing();
     }
+    // primary 정합(감사 결함 수정): CWC 0번 task 행이 이미 다른 source(note_auto 등)로 존재하면 위
+    // onConflictDoNothing이 그 행을 건드리지 않아 isPrimary=true 행이 하나도 안 남을 수 있다(Area 유실).
+    // 수동 primary도 없고 이 논문에 primary 행이 하나도 없으면, CWC 0번 task 행을 승격한다(source는 보존
+    // — note_auto/manual provenance는 CWC 재수확 삭제 스코프가 source='cwc'뿐이라 그대로 유지돼야 한다).
+    if (!hasManualPrimary && taskIds.length > 0) {
+      const anyPrimary = await tx.select({ taskId: paperTasks.taskId })
+        .from(paperTasks)
+        .where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.isPrimary, true)));
+      if (anyPrimary.length === 0) {
+        await tx.update(paperTasks)
+          .set({ isPrimary: true })
+          .where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.taskId, taskIds[0])));
+      }
+    }
     await tx.delete(paperMethods).where(and(eq(paperMethods.paperId, paperId), eq(paperMethods.source, "cwc")));
     for (const mid of methodIds) {
       await tx.insert(paperMethods).values({ paperId, methodId: mid, source: "cwc" })

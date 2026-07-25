@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts, papers } from "@/db/schema";
 import { syncCwcTaxonomy, seedCwcMethods, harvestCwcPaper, harvestCwcBatch, type CwcHarvestDeps } from "@/ingest/harvest-cwc";
@@ -287,6 +287,166 @@ describe("harvestCwcPaper — source 구분: 승인 개념(paper_methods) 보존
     expect(pms).toHaveLength(1);
     expect((pms[0] as any).source).toBe("note");
     expect(pms[0].methodId).toBe(noteMethod.id);
+  });
+});
+
+describe("harvestCwcPaper — source 구분: note_auto(자동 적용 링크) 보존 (B-1 §5f #1, Task 3 대칭)", () => {
+  it("CWC 재수확이 note_auto paperTasks·paperMethods 행을 지우지 않는다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+
+    // cwc 행 각 1개 선삽입(재수확이 교체할 대상)
+    const [cwcTask] = await db.insert(tasks).values({
+      cwcId: "old-cwc-task", name: "Old CWC Task", slug: "old-cwc-task",
+    }).returning();
+    await db.insert(paperTasks).values({
+      paperId: p.id, taskId: cwcTask.id, isPrimary: false, source: "cwc",
+    }).onConflictDoNothing();
+    const [cwcMethod] = await db.insert(methods).values({
+      cwcId: "old-cwc-method", name: "Old CWC Method", slug: "old-cwc-method",
+    }).returning();
+    await db.insert(paperMethods).values({
+      paperId: p.id, methodId: cwcMethod.id, source: "cwc",
+    }).onConflictDoNothing();
+
+    // Pass B 자동 적용(note_auto) 행 선삽입 — §5f #1: isPrimary는 절대 세우지 않는다
+    const [autoTask] = await db.insert(tasks).values({
+      cwcId: null, name: "Auto Linked Task", slug: "auto-linked-task",
+    }).returning();
+    await db.insert(paperTasks).values({
+      paperId: p.id, taskId: autoTask.id, isPrimary: false, source: "note_auto",
+    }).onConflictDoNothing();
+    const [autoMethod] = await db.insert(methods).values({
+      cwcId: null, name: "Auto Linked Method", slug: "auto-linked-method",
+      origin: "promoted", status: "active",
+    }).returning();
+    await db.insert(paperMethods).values({
+      paperId: p.id, methodId: autoMethod.id, source: "note_auto",
+    }).onConflictDoNothing();
+
+    // CWC 재수확(CWC_PAPER는 task 2개·method 1개 반환)
+    await harvestCwcPaper(db, { paper: async () => CWC_PAPER }, p.id);
+
+    const pts = await db.select().from(paperTasks);
+    const pms = await db.select().from(paperMethods);
+
+    // note_auto 행 둘 다 생존
+    const autoTaskRows = pts.filter((x) => (x as any).source === "note_auto");
+    expect(autoTaskRows).toHaveLength(1);
+    expect(autoTaskRows[0].taskId).toBe(autoTask.id);
+    const autoMethodRows = pms.filter((x) => (x as any).source === "note_auto");
+    expect(autoMethodRows).toHaveLength(1);
+    expect(autoMethodRows[0].methodId).toBe(autoMethod.id);
+
+    // 기존 cwc 행은 교체된다(새 cwc 행만 남음 — old-cwc-task/method는 사라짐)
+    const cwcTaskRows = pts.filter((x) => (x as any).source === "cwc");
+    expect(cwcTaskRows).toHaveLength(2);
+    expect(cwcTaskRows.some((x) => x.taskId === cwcTask.id)).toBe(false);
+    const cwcMethodRows = pms.filter((x) => (x as any).source === "cwc");
+    expect(cwcMethodRows).toHaveLength(1);
+    expect(cwcMethodRows[0].methodId).not.toBe(cwcMethod.id);
+  });
+
+  it("CWC 탈락(404)은 cwc 행만 삭제 — note_auto 행 보존", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "9999.00004" }).returning();
+
+    // cwc 행 각 1개
+    const [cwcTask] = await db.insert(tasks).values({
+      cwcId: "cwc-999", name: "CWC Task 999", slug: "cwc-task-999",
+    }).returning();
+    await db.insert(paperTasks).values({
+      paperId: p.id, taskId: cwcTask.id, isPrimary: false, source: "cwc",
+    }).onConflictDoNothing();
+    const [cwcMethod] = await db.insert(methods).values({
+      cwcId: "cwc-method-999", name: "CWC Method 999", slug: "cwc-method-999",
+    }).returning();
+    await db.insert(paperMethods).values({
+      paperId: p.id, methodId: cwcMethod.id, source: "cwc",
+    }).onConflictDoNothing();
+
+    // note_auto 행 각 1개
+    const [autoTask] = await db.insert(tasks).values({
+      cwcId: null, name: "Auto Task 999", slug: "auto-task-999",
+    }).returning();
+    await db.insert(paperTasks).values({
+      paperId: p.id, taskId: autoTask.id, isPrimary: false, source: "note_auto",
+    }).onConflictDoNothing();
+    const [autoMethod] = await db.insert(methods).values({
+      cwcId: null, name: "Auto Method 999", slug: "auto-method-999",
+      origin: "promoted", status: "active",
+    }).returning();
+    await db.insert(paperMethods).values({
+      paperId: p.id, methodId: autoMethod.id, source: "note_auto",
+    }).onConflictDoNothing();
+
+    // CWC 404 — 탈락
+    await harvestCwcPaper(db, { paper: async () => null }, p.id);
+
+    const pts = await db.select().from(paperTasks);
+    const pms = await db.select().from(paperMethods);
+    // cwc 행은 삭제됐지만 note_auto 행은 살아있어야 한다
+    expect(pts).toHaveLength(1);
+    expect((pts[0] as any).source).toBe("note_auto");
+    expect(pts[0].taskId).toBe(autoTask.id);
+    expect(pms).toHaveLength(1);
+    expect((pms[0] as any).source).toBe("note_auto");
+    expect(pms[0].methodId).toBe(autoMethod.id);
+  });
+});
+
+describe("harvestCwcPaper — primary 정합: CWC 0번 task가 기존 행이면 승격 (Area 유실 방지, 감사 결함 수정)", () => {
+  it("CWC 0번 task가 이미 note_auto 행으로 있으면 그 행을 primary로 승격(Area 유실 방지)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+
+    // CWC 0번 task와 같은 cwcId로 note_auto 행이 이미 존재(Pass B 자동 적용) — isPrimary:false
+    const [t0] = await db.insert(tasks).values({
+      cwcId: "6", name: "Machine Translation", slug: "machine-translation",
+    }).returning();
+    await db.insert(paperTasks).values({
+      paperId: p.id, taskId: t0.id, isPrimary: false, source: "note_auto",
+    }).onConflictDoNothing();
+
+    // CWC가 이 논문에 대해 동일 task(cwcId "6") 하나만 0번으로 반환
+    const meta = { ...CWC_PAPER, tasks: [{ cwcId: "6", name: "Machine Translation", slug: "machine-translation" }] };
+    await harvestCwcPaper(db, { paper: async () => meta }, p.id);
+
+    const pts = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p.id), eq(paperTasks.taskId, t0.id)));
+    expect(pts).toHaveLength(1);
+    expect(pts[0].isPrimary).toBe(true); // 승격됨
+    expect((pts[0] as any).source).toBe("note_auto"); // source는 보존(재수확 삭제 스코프가 cwc뿐이라 유지돼야)
+  });
+
+  it("수동 primary가 이미 있으면 승격하지 않는다(hasManualPrimary 존중)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+
+    // 수동 승인 primary 행
+    const [manualTask] = await db.insert(tasks).values({
+      cwcId: "manual-primary-1", name: "Manual Primary", slug: "manual-primary-1",
+    }).returning();
+    await db.insert(paperTasks).values({
+      paperId: p.id, taskId: manualTask.id, isPrimary: true, source: "manual",
+    }).onConflictDoNothing();
+
+    // CWC 0번 task와 같은 cwcId로 note_auto 행도 존재
+    const [t0] = await db.insert(tasks).values({
+      cwcId: "6", name: "Machine Translation", slug: "machine-translation",
+    }).returning();
+    await db.insert(paperTasks).values({
+      paperId: p.id, taskId: t0.id, isPrimary: false, source: "note_auto",
+    }).onConflictDoNothing();
+
+    const meta = { ...CWC_PAPER, tasks: [{ cwcId: "6", name: "Machine Translation", slug: "machine-translation" }] };
+    await harvestCwcPaper(db, { paper: async () => meta }, p.id);
+
+    const pts = await db.select().from(paperTasks).where(eq(paperTasks.paperId, p.id));
+    const t0Row = pts.find((x) => x.taskId === t0.id);
+    expect(t0Row?.isPrimary).toBe(false); // 승격 안 됨
+    const manualRow = pts.find((x) => x.taskId === manualTask.id);
+    expect(manualRow?.isPrimary).toBe(true);
+    expect((manualRow as any)?.source).toBe("manual");
   });
 });
 
