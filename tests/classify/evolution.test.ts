@@ -3,8 +3,9 @@
  * executeSplit / executeMerge — 분화·병합 실행.
  *
  * 계약:
- *  - executeSplit: 새 myArea 생성(지배 태스크명·미사용 팔레트·말미 position), 상한 8 강제(misc 제외),
+ *  - executeSplit: 새 myArea 생성(지배 태스크명·미사용 팔레트·말미 position), TOP_CAP=6 강제(misc 제외),
  *    지배 태스크군 재배치(source 불변), 제안 approved.
+ *    F-1: 팔레트 소진 시 회색(MISC_HUE)으로 조용히 성공하지 않고 정직 실패({ok:false, error:"색 자리 없음"}).
  *  - executeMerge: 위축 Area taskAreaMap 전부를 이웃으로, myArea.status='merged', 멱등.
  */
 import { describe, it, expect } from "vitest";
@@ -12,7 +13,7 @@ import { createTestDb } from "../helpers/db";
 import { seedMyAreas } from "@/classify/my-areas";
 import { executeSplit, executeMerge, computeSplitLine } from "@/classify/evolution";
 import { papers, tasks, paperTasks, myAreas, taskAreaMap, classifyInbox } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 
 // ── 공용 픽스처: 한 Area에 태스크 N개(각 논문 1편) 매핑 ─────────────────────
 async function seedAreaWithTasks(
@@ -68,11 +69,24 @@ async function makeMergeProposal(
   return row.id;
 }
 
+// F-1 실측: seedMyAreas 직후만으로 이미 PALETTE 6색이 전부 소진된다(비-misc 7개 중 audio가
+// multimodal과 색을 공유 — 6개 고유 색이 6색 팔레트를 정확히 다 씀). 그래서 "성공하는 split" 시나리오를
+// 만들려면 먼저 색 자리를 연다 — 대상 외 Area 2개를 merged로 비활성화(활성 비-misc 7→5,
+// TOP_CAP=6 이내로도 들어오고 고유 색 2자리도 함께 열린다). foundations·rl-agents는 어느 성공 테스트의
+// 분화 대상도 아니라 안전하게 고른다.
+async function freeColorSlots(
+  db: Awaited<ReturnType<typeof createTestDb>>,
+  slugs: string[] = ["foundations", "rl-agents"],
+): Promise<void> {
+  await db.update(myAreas).set({ status: "merged" }).where(inArray(myAreas.slug, slugs));
+}
+
 // ── executeSplit ──────────────────────────────────────────────────────────
 describe("executeSplit — 분화 실행", () => {
   it("새 myArea를 만들고 지배 태스크명을 이름으로 쓴다(position 말미)", async () => {
     const db = await createTestDb();
     await seedMyAreas(db);
+    await freeColorSlots(db); // 색 자리 확보(실측: 시드 직후 팔레트 이미 소진) — 활성 비-misc 7→5
     // lm에 5개 태스크 — 그중 2개를 분화
     const taskIds = await seedAreaWithTasks(db, "lm", ["language a", "language b", "reasoning c", "reasoning d", "translation e"]);
     const splitIds = [taskIds[2], taskIds[3]];
@@ -82,11 +96,11 @@ describe("executeSplit — 분화 실행", () => {
     expect(res.ok).toBe(true);
 
     const areasAfter = await db.select().from(myAreas).where(eq(myAreas.status, "active"));
-    // 8 시드 + 1 신규 = 9
-    expect(areasAfter).toHaveLength(9);
+    // 8 시드 - 2 비활성화 + 1 신규 = 7
+    expect(areasAfter).toHaveLength(7);
     const created = areasAfter.find((a) => a.name === "reasoning");
     expect(created).toBeDefined();
-    // 말미 position — 기존 최대(7)보다 큼
+    // 말미 position — 기존 최대(7, misc)보다 큼
     const maxSeedPos = Math.max(...MY_SEED_POSITIONS);
     expect(created!.position).toBeGreaterThan(maxSeedPos);
   });
@@ -94,6 +108,7 @@ describe("executeSplit — 분화 실행", () => {
   it("지배 태스크군을 새 Area로 재배치하고 source를 보존한다", async () => {
     const db = await createTestDb();
     await seedMyAreas(db);
+    await freeColorSlots(db); // 색 자리 확보(vision은 대상이라 손대지 않음)
     // source=manual 로 매핑 → 재배치 후에도 manual 유지
     const taskIds = await seedAreaWithTasks(db, "vision", ["image a", "image b", "detection c", "detection d"], "manual");
     const splitIds = [taskIds[2], taskIds[3]];
@@ -113,18 +128,25 @@ describe("executeSplit — 분화 실행", () => {
     expect(stay.myAreaId).toBe(visionArea.id);
   });
 
-  it("활성 Area가 이미 상한(misc 제외 8)이면 에러 반환·생성 없음", async () => {
+  it("최상위 상한은 6(비-misc)이다 — 7번째 신설은 거부", async () => {
     const db = await createTestDb();
-    await seedMyAreas(db);
-    // 시드 = active 8개(misc 포함) → misc 제외 7개. 하나 더 만들어 misc 제외 8개로 채운다.
-    await db.insert(myAreas).values({ slug: "extra1", name: "추가1", hue: "#123456", position: 8, status: "active" });
-    // 이제 misc 제외 활성 = 8 (상한). split 시도는 9번째가 되므로 거부.
-    const taskIds = await seedAreaWithTasks(db, "lm", ["language a", "reasoning b"]);
-    const pid = await makeSplitProposal(db, "lm", [taskIds[1]], "reasoning");
+    // 팔레트 소진과 상한 초과를 분리해서 검증하기 위해 seedMyAreas 대신 커스텀(비-팔레트) 색상으로
+    // misc 1개 + 비-misc 6개(=TOP_CAP)를 직접 구성한다 — 팔레트 6색은 전부 미사용으로 남아
+    // 오직 "상한" 사유로만 거부되는지 확인한다.
+    await db.insert(myAreas).values({ slug: "misc", name: "기타", hue: "#6b7280", position: 6, status: "active" });
+    for (let i = 0; i < 6; i++) {
+      await db.insert(myAreas).values({
+        slug: `cap-${i}`, name: `cap ${i}`, hue: `#10101${i}`, position: i, status: "active",
+      });
+    }
+    // 이제 misc 제외 활성 = 6 (TOP_CAP). split 시도는 7번째가 되므로 거부.
+    const taskIds = await seedAreaWithTasks(db, "cap-0", ["language a", "reasoning b"]);
+    const pid = await makeSplitProposal(db, "cap-0", [taskIds[1]], "reasoning");
 
     const res = await executeSplit(db, pid);
     expect(res.ok).toBe(false);
-    expect(res.error).toMatch(/병합/); // "병합 먼저"
+    expect(res.error).toMatch(/상한/); // "상한 6 초과 — 병합 먼저"
+    expect(res.error).toMatch(/6/);
 
     // 새 Area 생성 안 됨
     const created = await db.select().from(myAreas).where(eq(myAreas.name, "reasoning"));
@@ -134,9 +156,33 @@ describe("executeSplit — 분화 실행", () => {
     expect(prop.status).toBe("pending");
   });
 
+  it("팔레트 소진 시 executeSplit은 회색으로 성공하지 않고 거부한다(색 자리 없음)", async () => {
+    const db = await createTestDb();
+    // 실측(2026-07-25): seedMyAreas 직후만으로 이미 PALETTE 6색이 전부 소진된다(비-misc 7개 중
+    // audio가 multimodal과 색을 공유 — 6개 고유 색이 팔레트 6색을 정확히 다 씀). 색 자리를 별도로
+    // 비우지 않고 그대로 split을 시도 — 회색(MISC_HUE)으로 조용히 성공해서는 안 된다.
+    await seedMyAreas(db);
+    const taskIds = await seedAreaWithTasks(db, "lm", ["language a", "reasoning b"]);
+    const pid = await makeSplitProposal(db, "lm", [taskIds[1]], "reasoning");
+
+    const res = await executeSplit(db, pid);
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/색 자리/);
+
+    // my_areas가 늘지 않았음(회색 신규 생성 없음) — 시드 8 그대로.
+    const allAreas = await db.select().from(myAreas);
+    expect(allAreas).toHaveLength(8);
+    const created = await db.select().from(myAreas).where(eq(myAreas.name, "reasoning"));
+    expect(created).toHaveLength(0);
+    // 새로 생긴 회색(MISC_HUE) Area도 없어야 함.
+    const grayAreas = allAreas.filter((a) => a.hue === "#6b7280");
+    expect(grayAreas).toHaveLength(1); // misc 하나뿐(신규 회색 없음)
+  });
+
   it("실행 후 제안 행이 approved 로 바뀐다", async () => {
     const db = await createTestDb();
     await seedMyAreas(db);
+    await freeColorSlots(db); // 색 자리 확보(generative는 대상이라 손대지 않음)
     const taskIds = await seedAreaWithTasks(db, "generative", ["generation a", "diffusion b"]);
     const pid = await makeSplitProposal(db, "generative", [taskIds[1]], "diffusion");
 
@@ -148,6 +194,7 @@ describe("executeSplit — 분화 실행", () => {
   it("paperMyArea 조인이 즉시 새 Area를 반영한다(재배치 논문)", async () => {
     const db = await createTestDb();
     await seedMyAreas(db);
+    await freeColorSlots(db); // 색 자리 확보(lm은 대상이라 손대지 않음)
     const taskIds = await seedAreaWithTasks(db, "lm", ["language a", "reasoning b"]);
     // reasoning b 태스크의 논문 조회
     const [pt] = await db.select().from(paperTasks).where(eq(paperTasks.taskId, taskIds[1]));

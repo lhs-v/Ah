@@ -169,6 +169,183 @@ describe("mapAllTasks — misc는 인박스, 중복 방지", () => {
   });
 });
 
+// ── mapAllTasks — CWC 사실 우선(F-1 Task 2, area-bridge.ts) ────────────────
+describe("mapAllTasks — CWC 사실(areaCwcId) 우선, regex는 콜드스타트 폴백", () => {
+  it("areaCwcId가 결정론 매핑되면 이름 regex와 무관하게 cwc_area로 매핑된다", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    // 이름은 regex 규칙 어디에도 안 걸리는 misc성 이름 — areaCwcId=1(Vision)이 우선해야 함.
+    const [task] = await db.insert(tasks).values({
+      cwcId: "t-cwc-1", name: "benchmark leaderboard thing", slug: "benchmark-thing",
+      areaCwcId: "1", level: 0,
+    }).returning();
+    await mapAllTasks(db);
+
+    const [map] = await db.select().from(taskAreaMap).where(eq(taskAreaMap.taskId, task.id));
+    expect(map).toBeDefined();
+    expect(map.source).toBe("cwc_area");
+    const [area] = await db.select().from(myAreas).where(eq(myAreas.id, map.myAreaId));
+    expect(area.slug).toBe("vision");
+    // 인박스에는 올라가지 않는다(결정론으로 해소됐으므로).
+    const inbox = await db.select().from(classifyInbox).where(eq(classifyInbox.kind, "unmapped_task"));
+    expect(inbox.find((r) => (r.payload as { taskId: string }).taskId === task.id)).toBeUndefined();
+  });
+
+  it("areaCwcId가 없는 태스크는 기존처럼 이름 regex(seed)로 매핑된다", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    const [task] = await db.insert(tasks).values({
+      cwcId: "t-seed-1", name: "reinforcement learning policy", slug: "rl-policy",
+      areaCwcId: null, level: 0,
+    }).returning();
+    await mapAllTasks(db);
+
+    const [map] = await db.select().from(taskAreaMap).where(eq(taskAreaMap.taskId, task.id));
+    expect(map.source).toBe("seed");
+    const [area] = await db.select().from(myAreas).where(eq(myAreas.id, map.myAreaId));
+    expect(area.slug).toBe("rl-agents");
+  });
+
+  it("areaCwcId가 모호(General=3)면 결정론을 걸지 않고 regex 폴백을 탄다", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    const [task] = await db.insert(tasks).values({
+      cwcId: "t-general-1", name: "image classification", slug: "image-classification",
+      areaCwcId: "3", level: 0,
+    }).returning();
+    await mapAllTasks(db);
+
+    const [map] = await db.select().from(taskAreaMap).where(eq(taskAreaMap.taskId, task.id));
+    expect(map.source).toBe("seed"); // cwc_area 아님 — regex 폴백
+    const [area] = await db.select().from(myAreas).where(eq(myAreas.id, map.myAreaId));
+    expect(area.slug).toBe("vision"); // "image" regex 매치
+  });
+
+  it("areaCwcId가 모호(General=3)하고 regex도 미매치면 인박스로 간다", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    const [task] = await db.insert(tasks).values({
+      cwcId: "t-general-2", name: "benchmark leaderboard thing", slug: "benchmark-thing-2",
+      areaCwcId: "3", level: 0,
+    }).returning();
+    await mapAllTasks(db);
+
+    const maps = await db.select().from(taskAreaMap).where(eq(taskAreaMap.taskId, task.id));
+    expect(maps).toHaveLength(0);
+    const inbox = await db.select().from(classifyInbox).where(eq(classifyInbox.kind, "unmapped_task"));
+    expect(inbox.find((r) => (r.payload as { taskId: string }).taskId === task.id)).toBeDefined();
+  });
+
+  it("이미 매핑된 행 중 source=manual·inbox는 재실행해도 절대 건드리지 않는다(가드레일)", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    const [visionArea] = await db.select().from(myAreas).where(eq(myAreas.slug, "vision"));
+    const [lmArea] = await db.select().from(myAreas).where(eq(myAreas.slug, "lm"));
+
+    // manual로 lm에 수동 배정된 태스크 — areaCwcId는 vision(1)을 가리킴(불일치 상황을 일부러 만듦).
+    const [manualTask] = await db.insert(tasks).values({
+      cwcId: "t-manual-1", name: "some task", slug: "manual-task", areaCwcId: "1", level: 0,
+    }).returning();
+    await db.insert(taskAreaMap).values({ taskId: manualTask.id, myAreaId: lmArea.id, source: "manual" });
+
+    // inbox로 vision에 사람이 승인한 태스크 — areaCwcId는 lm(2)을 가리킴.
+    const [inboxTask] = await db.insert(tasks).values({
+      cwcId: "t-inbox-1", name: "another task", slug: "inbox-task", areaCwcId: "2", level: 0,
+    }).returning();
+    await db.insert(taskAreaMap).values({ taskId: inboxTask.id, myAreaId: visionArea.id, source: "inbox" });
+
+    await mapAllTasks(db);
+
+    const [manualMap] = await db.select().from(taskAreaMap).where(eq(taskAreaMap.taskId, manualTask.id));
+    expect(manualMap.myAreaId).toBe(lmArea.id);
+    expect(manualMap.source).toBe("manual");
+
+    const [inboxMap] = await db.select().from(taskAreaMap).where(eq(taskAreaMap.taskId, inboxTask.id));
+    expect(inboxMap.myAreaId).toBe(visionArea.id);
+    expect(inboxMap.source).toBe("inbox");
+  });
+
+  it("기존 source=seed 행은 더 강한 근거(cwc_area)가 있으면 승격된다(myAreaId·source 갱신)", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    const [generativeArea] = await db.select().from(myAreas).where(eq(myAreas.slug, "generative"));
+    // 실측 사례 재현: "Image generation" — regex는 "generation"에 먼저 걸려 generative로 갔지만
+    // CWC는 areaCwcId=1(Vision)로 분류한다. cwc_area가 근거가 더 강하므로 승격되어야 한다.
+    const [task] = await db.insert(tasks).values({
+      cwcId: "t-promote-1", name: "image generation", slug: "image-generation",
+      areaCwcId: "1", level: 0,
+    }).returning();
+    await db.insert(taskAreaMap).values({ taskId: task.id, myAreaId: generativeArea.id, source: "seed" });
+
+    await mapAllTasks(db);
+
+    const [map] = await db.select().from(taskAreaMap).where(eq(taskAreaMap.taskId, task.id));
+    expect(map.source).toBe("cwc_area");
+    const [area] = await db.select().from(myAreas).where(eq(myAreas.id, map.myAreaId));
+    expect(area.slug).toBe("vision");
+  });
+
+  it("기존 source=seed 행이 cwc_area와 이미 같은 Area를 가리키면 source만 정직하게 갱신된다", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    const [visionArea] = await db.select().from(myAreas).where(eq(myAreas.slug, "vision"));
+    const [task] = await db.insert(tasks).values({
+      cwcId: "t-agree-1", name: "image classification", slug: "image-classification-2",
+      areaCwcId: "1", level: 0,
+    }).returning();
+    await db.insert(taskAreaMap).values({ taskId: task.id, myAreaId: visionArea.id, source: "seed" });
+
+    await mapAllTasks(db);
+
+    const [map] = await db.select().from(taskAreaMap).where(eq(taskAreaMap.taskId, task.id));
+    expect(map.myAreaId).toBe(visionArea.id); // Area는 그대로(이미 맞았음)
+    expect(map.source).toBe("cwc_area"); // provenance는 더 강한 근거로 정직하게 갱신
+  });
+
+  it("cwc_area 다리로 새로 해소된 태스크의 낡은 unmapped_task pending 인박스 행은 approved로 정리된다", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    // 과거 실행에서 misc(regex 미매치)로 인박스에 올라간 태스크 — 이제 areaCwcId=1(Vision)로 해소 가능.
+    const [task] = await db.insert(tasks).values({
+      cwcId: "t-stale-1", name: "benchmark leaderboard thing", slug: "benchmark-thing-3",
+      areaCwcId: "1", level: 0,
+    }).returning();
+    const [inboxRow] = await db.insert(classifyInbox).values({
+      kind: "unmapped_task",
+      payload: { taskId: task.id, taskName: task.name, taskSlug: task.slug },
+      status: "pending",
+    }).returning();
+
+    await mapAllTasks(db);
+
+    const [map] = await db.select().from(taskAreaMap).where(eq(taskAreaMap.taskId, task.id));
+    expect(map.source).toBe("cwc_area");
+    const [refreshedInbox] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxRow.id));
+    expect(refreshedInbox.status).toBe("approved");
+  });
+
+  it("여전히 미해소(misc)인 태스크의 인박스 행은 정리 대상이 아니다(pending 유지)", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    const [task] = await db.insert(tasks).values({
+      cwcId: "t-stillmisc-1", name: "benchmark leaderboard thing 2", slug: "benchmark-thing-4",
+      areaCwcId: "8", level: 0, // Other — 모호, regex도 미매치
+    }).returning();
+    const [inboxRow] = await db.insert(classifyInbox).values({
+      kind: "unmapped_task",
+      payload: { taskId: task.id, taskName: task.name, taskSlug: task.slug },
+      status: "pending",
+    }).returning();
+
+    await mapAllTasks(db);
+
+    const maps = await db.select().from(taskAreaMap).where(eq(taskAreaMap.taskId, task.id));
+    expect(maps).toHaveLength(0);
+    const [refreshedInbox] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxRow.id));
+    expect(refreshedInbox.status).toBe("pending");
+  });
+});
+
 // ── evolutionProposals — 결정적 케이스 ───────────────────────────────────
 describe("evolutionProposals — 과밀·미매핑·병합 제안", () => {
   it("area가 전체 논문의 35%+ and 12편+ 이면 split_proposal 인박스 행 생성", async () => {

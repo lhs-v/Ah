@@ -7,7 +7,7 @@ import { createTestDb } from "../helpers/db";
 import { loadInboxData } from "@/app/inbox/inbox-data";
 import { loadOpsQueueCounts } from "@/ops/status-data";
 import { seedMyAreas } from "@/classify/my-areas";
-import { papers, tasks, classifyInbox, methods } from "@/db/schema";
+import { papers, tasks, classifyInbox, methods, paperTasks } from "@/db/schema";
 
 describe("loadInboxData — 4섹션 분류", () => {
   it("kind별로 섹션을 나눈다(unmapped·unclassified·evolution)", async () => {
@@ -15,6 +15,9 @@ describe("loadInboxData — 4섹션 분류", () => {
     await seedMyAreas(db);
     const [task] = await db.insert(tasks).values({ cwcId: "t1", name: "benchmark task", slug: "bench", level: 0 }).returning();
     const [paper] = await db.insert(papers).values({ title: "Unclassified P" }).returning();
+    // F-1 Task 2 Step 5: unmapped 표시는 논문 0편 고아를 숨긴다 — 이 태스크는 표시 대상이라 논문 1편을 붙인다.
+    const [usedPaper] = await db.insert(papers).values({ title: "used by bench" }).returning();
+    await db.insert(paperTasks).values({ paperId: usedPaper.id, taskId: task.id, isPrimary: true });
 
     await db.insert(classifyInbox).values([
       { kind: "unmapped_task", payload: { taskId: task.id, taskName: "benchmark task", taskSlug: "bench" }, status: "pending" },
@@ -31,6 +34,59 @@ describe("loadInboxData — 4섹션 분류", () => {
     expect(data.unclassified[0].candidateTaskName).toBe("benchmark task");
     expect(data.evolution).toHaveLength(2);
     expect(data.totalPending).toBe(4);
+  });
+
+  // F-1 Task 2 Step 5: 25건 중 20건이 코퍼스 0편 고아라는 실측 감사와 일치 — 인박스는 편수 있는 것만 보여준다.
+  it("① 미매핑 태스크: 논문 0편인 고아는 목록에서 숨기고 숨김 수로 정직하게 집계한다", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    const [orphanTask] = await db.insert(tasks).values({ cwcId: "orphan1", name: "orphan task", slug: "orphan", level: 0 }).returning();
+    const [usedTask] = await db.insert(tasks).values({ cwcId: "used1", name: "used task", slug: "used", level: 0 }).returning();
+    const [paper] = await db.insert(papers).values({ title: "P" }).returning();
+    await db.insert(paperTasks).values({ paperId: paper.id, taskId: usedTask.id, isPrimary: true });
+
+    await db.insert(classifyInbox).values([
+      { kind: "unmapped_task", payload: { taskId: orphanTask.id, taskName: "orphan task", taskSlug: "orphan" }, status: "pending" },
+      { kind: "unmapped_task", payload: { taskId: usedTask.id, taskName: "used task", taskSlug: "used" }, status: "pending" },
+    ]);
+
+    const data = await loadInboxData(db);
+    expect(data.unmapped).toHaveLength(1);
+    expect(data.unmapped[0].taskId).toBe(usedTask.id);
+    expect(data.unmappedHiddenOrphans).toBe(1);
+    // 숨긴 고아도 여전히 pending 행이므로 totalPending은 그대로 정직하게 2.
+    expect(data.totalPending).toBe(2);
+  });
+
+  it("① 미매핑 태스크: primary가 아닌 paperTasks 링크만 있어도 고아로 치지 않는다(코퍼스에서 쓰이면 충분)", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    const [task] = await db.insert(tasks).values({ cwcId: "secondary1", name: "secondary task", slug: "secondary", level: 0 }).returning();
+    const [paper] = await db.insert(papers).values({ title: "P2" }).returning();
+    await db.insert(paperTasks).values({ paperId: paper.id, taskId: task.id, isPrimary: false });
+
+    await db.insert(classifyInbox).values({
+      kind: "unmapped_task", payload: { taskId: task.id, taskName: "secondary task" }, status: "pending",
+    });
+
+    const data = await loadInboxData(db);
+    expect(data.unmapped).toHaveLength(1);
+    expect(data.unmappedHiddenOrphans).toBe(0);
+  });
+
+  it("① 미매핑 태스크: 고아가 없으면 숨김 수는 0", async () => {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    const [task] = await db.insert(tasks).values({ cwcId: "used2", name: "used task 2", slug: "used-2", level: 0 }).returning();
+    const [paper] = await db.insert(papers).values({ title: "P3" }).returning();
+    await db.insert(paperTasks).values({ paperId: paper.id, taskId: task.id, isPrimary: true });
+    await db.insert(classifyInbox).values({
+      kind: "unmapped_task", payload: { taskId: task.id, taskName: "used task 2" }, status: "pending",
+    });
+
+    const data = await loadInboxData(db);
+    expect(data.unmapped).toHaveLength(1);
+    expect(data.unmappedHiddenOrphans).toBe(0);
   });
 
   it("승인용 Area는 active만·position順, 태스크 datalist는 이름 오름", async () => {
@@ -67,6 +123,8 @@ describe("loadInboxData — 4섹션 분류", () => {
     const db = await createTestDb();
     await seedMyAreas(db);
     const [task] = await db.insert(tasks).values({ cwcId: "t1", name: "t", slug: "t", level: 0 }).returning();
+    const [paper] = await db.insert(papers).values({ title: "uses t" }).returning();
+    await db.insert(paperTasks).values({ paperId: paper.id, taskId: task.id, isPrimary: true });
     await db.insert(classifyInbox).values([
       { kind: "unmapped_task", payload: { taskId: task.id, taskName: "t" }, status: "approved" },
       { kind: "unmapped_task", payload: { taskId: task.id, taskName: "t2" }, status: "pending" },
