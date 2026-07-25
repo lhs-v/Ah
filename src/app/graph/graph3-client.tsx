@@ -24,6 +24,7 @@ import { authorLabel } from "@/graph/authors-format";
 import { LineageCard } from "./lineage-card";
 import { VenueDetailCard, VenueSimpleCard } from "./venue-card";
 import { SAT_COLOR, SAT_SHAPE, type SatShape } from "./satellite-encoding";
+import { topAreaLabels } from "@/graph/area-legend";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -3077,6 +3078,13 @@ function StatsPanel({
 }) {
   const histRef = useRef<HTMLCanvasElement | null>(null);
   const donutRef = useRef<HTMLCanvasElement | null>(null);
+  // 도넛 판독용 Top3 라벨(G-1): 72px 아크는 색 단독 채널이라 조각을 판독할 수 없다. 캔버스에 글자를
+  //   얹지 않고 아래 DOM 줄로 내려 적는다 — 아크는 stats 변경 시 useEffect 1회만 그리므로 텍스트가
+  //   프레임 루프에 얹히지 않는다(범례 절과 동일 함수 = 도넛과 범례가 같은 순서·같은 접기 규칙).
+  const areaTop = useMemo(
+    () => (stats ? topAreaLabels(Object.entries(stats.areaCounts).map(([name, count]) => ({ name, hue: areaHueOf(name), count }))) : null),
+    [stats, areaHueOf],
+  );
   useEffect(() => {
     if (!stats) return;
     // 연도 미니 히스토그램(24px 높이): 연도별 카운트 막대.
@@ -3167,6 +3175,27 @@ function StatsPanel({
               </div>
             </div>
           </div>
+          {/* 도넛 Top3 텍스트(G-1 — 색 단독 채널 해소): [색점][분야명][편수]. 나머지는 "그 외 N"으로 접는다
+              ("기타"는 실제 Area명(MISC_AREA_NAME)이라 접기 라벨로 쓰면 같은 줄 문법이 두 뜻을 갖는다).
+              도넛 아래 전폭 배치 — 72px 열 안에 넣으면 한글 분야명이 대부분 말줄임된다. */}
+          {areaTop && areaTop.rows.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 2, marginTop: 6 }}>
+              {areaTop.rows.map((a) => (
+                <div key={a.name} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11 }}>
+                  <span style={{ flex: "0 0 8px", width: 8, height: 8, borderRadius: "50%", background: a.hue }} />
+                  <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={a.name}>{a.name}</span>
+                  <span style={{ color: "var(--muted)", flexShrink: 0 }}>{a.count}</span>
+                </div>
+              ))}
+              {areaTop.restCount > 0 && (
+                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--muted)" }}>
+                  <span style={{ flex: "0 0 8px" }} />
+                  <span style={{ flex: 1, minWidth: 0 }}>그 외</span>
+                  <span style={{ flexShrink: 0 }}>{areaTop.restCount}</span>
+                </div>
+              )}
+            </div>
+          )}
           {/* 스텁 Top5(클릭 → centerAt) */}
           {stats.stubTop.length > 0 && (
             <>
