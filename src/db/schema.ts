@@ -438,11 +438,13 @@ export const myAreas = pgTable("my_areas", {
   status: text("status", { enum: ["active", "merged"] }).notNull().default("active"),
 });
 
-// taskId pk(cascade) — 태스크당 내 Area 1개만. source: seed=자동/manual=사용자/inbox=인박스 승인.
+// taskId pk(cascade) — 태스크당 내 Area 1개만.
+// source: cwc_area=CWC 분류 사실(area-bridge.ts, F-1) / seed=이름 regex 폴백(콜드스타트) /
+//         manual=사용자 / inbox=인박스 승인(사람). text-enum이라 값 추가에 마이그레이션 불필요.
 export const taskAreaMap = pgTable("task_area_map", {
   taskId: uuid("task_id").primaryKey().references(() => tasks.id, { onDelete: "cascade" }),
   myAreaId: uuid("my_area_id").notNull().references(() => myAreas.id),
-  source: text("source", { enum: ["seed", "manual", "inbox"] }).notNull().default("seed"),
+  source: text("source", { enum: ["seed", "manual", "inbox", "cwc_area"] }).notNull().default("seed"),
 });
 
 // 분류 인박스: 미매핑 태스크·미분류 논문·분화/병합 제안. 멱등 보장(payload 해시로 중복 차단).

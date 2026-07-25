@@ -9,6 +9,7 @@
 
 import { eq, inArray, and, sql, notInArray, desc } from "drizzle-orm";
 import { myAreas, taskAreaMap, classifyInbox, tasks, paperTasks, papers, methods, paperMethods } from "@/db/schema";
+import { areaFromCwcArea } from "@/classify/area-bridge";
 import type { TestDb } from "../../tests/helpers/db";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type * as schema from "@/db/schema";
@@ -84,9 +85,14 @@ export async function seedMyAreas(db: Db): Promise<void> {
 }
 
 /**
- * 전 태스크를 시드 룰로 매핑.
- * - misc 매치: taskAreaMap 대신 classifyInbox unmapped_task 행 (멱등: 동일 taskId 중복 금지).
- * - 그 외: taskAreaMap upsert (pk=taskId — 중복 불가).
+ * 전 태스크를 매핑한다. 우선순위(F-1 Task 2 — §5e "CWC=기본값 계층"과 정합):
+ *  1. areaFromCwcArea(task.areaCwcId) — CWC 분류 사실. 있으면 source="cwc_area".
+ *  2. 없으면(모호: General·Other·null) 기존 seedRuleArea(이름 regex) — 콜드스타트 폴백, source="seed".
+ *  3. 그것도 misc면 taskAreaMap 대신 classifyInbox unmapped_task 행 (멱등: 동일 taskId 중복 금지).
+ *
+ * 가드레일: source가 manual·inbox인 기존 행은 절대 건드리지 않는다(사람 판단 보존).
+ * source가 seed인 기존 행은 cwc_area 결정론이 있으면 승격한다(근거가 더 강하므로 —
+ * myAreaId·source를 cwc_area 기준으로 갱신. Area가 이미 같아도 provenance는 정직하게 갱신).
  */
 export async function mapAllTasks(db: Db): Promise<void> {
   const allTasks = await db.select().from(tasks);
@@ -106,11 +112,40 @@ export async function mapAllTasks(db: Db): Promise<void> {
     )
   );
 
-  // 이미 taskAreaMap에 있는 taskId 집합 (중복 방지)
-  const existingMaps = await db.select({ taskId: taskAreaMap.taskId }).from(taskAreaMap);
-  const mappedTaskIds = new Set(existingMaps.map((r: { taskId: string }) => r.taskId));
+  // 이미 taskAreaMap에 있는 행(taskId→{myAreaId, source}) — 중복 방지 + 승격 판단용.
+  const existingMaps = await db.select().from(taskAreaMap);
+  const mapByTaskId = new Map<string, typeof taskAreaMap.$inferSelect>(
+    existingMaps.map((r: typeof taskAreaMap.$inferSelect) => [r.taskId, r] as const),
+  );
 
   for (const task of allTasks) {
+    const existing = mapByTaskId.get(task.id);
+    const cwcSlug = areaFromCwcArea(task.areaCwcId);
+
+    // ── 1순위: CWC 분류 사실(결정론) ──
+    if (cwcSlug) {
+      const area = areaBySlug.get(cwcSlug);
+      if (area) {
+        if (!existing) {
+          await db.insert(taskAreaMap).values({ taskId: task.id, myAreaId: area.id, source: "cwc_area" });
+          mapByTaskId.set(task.id, { taskId: task.id, myAreaId: area.id, source: "cwc_area" });
+        } else if (existing.source === "seed") {
+          // 승격: seed(regex) → cwc_area(CWC 사실) — 근거가 더 강하다. manual·inbox는 손대지 않는다(가드레일).
+          await db
+            .update(taskAreaMap)
+            .set({ myAreaId: area.id, source: "cwc_area" })
+            .where(eq(taskAreaMap.taskId, task.id));
+          mapByTaskId.set(task.id, { ...existing, myAreaId: area.id, source: "cwc_area" });
+        }
+        // existing.source가 manual·inbox·이미 cwc_area면 불변(가드레일 ③).
+        continue;
+      }
+    }
+
+    // ── 이미 매핑된 행(어떤 source든)은 여기서 더 손대지 않는다 ──
+    if (existing) continue;
+
+    // ── 2순위 폴백: 이름 regex(콜드스타트) ──
     const targetSlug = seedRuleArea(task.name ?? "", task.slug ?? "");
 
     if (targetSlug === "misc") {
@@ -124,17 +159,22 @@ export async function mapAllTasks(db: Db): Promise<void> {
         inboxedTaskIds.add(task.id);
       }
     } else {
-      // 매핑 가능한 area
       const area = areaBySlug.get(targetSlug);
       if (!area) continue;
-      if (!mappedTaskIds.has(task.id)) {
-        await db.insert(taskAreaMap).values({
-          taskId: task.id,
-          myAreaId: area.id,
-          source: "seed",
-        });
-        mappedTaskIds.add(task.id);
-      }
+      await db.insert(taskAreaMap).values({ taskId: task.id, myAreaId: area.id, source: "seed" });
+      mapByTaskId.set(task.id, { taskId: task.id, myAreaId: area.id, source: "seed" });
+    }
+  }
+
+  // 정리: cwc_area 다리(또는 regex)로 방금(혹은 과거 실행에서 이미) 해소된 태스크가
+  // classifyInbox에 pending unmapped_task로 낡게 남아있으면 approved 처리한다 — taskAreaMap은
+  // 이미 있는데 인박스만 "미매핑"이라 우기는 불일치를 남기지 않는다(F-1 다리 메우기의 핵심 목적).
+  // 여전히 misc(어느 쪽도 해소 못함)인 태스크는 mapByTaskId에 없으므로 손대지 않는다.
+  for (const inboxRow of existingInbox) {
+    if (inboxRow.status !== "pending") continue;
+    const taskId = (inboxRow.payload as { taskId: string }).taskId;
+    if (mapByTaskId.has(taskId)) {
+      await db.update(classifyInbox).set({ status: "approved" }).where(eq(classifyInbox.id, inboxRow.id));
     }
   }
 }

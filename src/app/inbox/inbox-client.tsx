@@ -672,7 +672,12 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
           <SectionHeader
             title="미매핑 태스크"
             count={unmapped.length}
-            hint="시드 룰이 Area를 못 정한 태스크입니다. 합리적인 Area를 골라 승인하세요."
+            hint={
+              "시드 룰이 Area를 못 정한 태스크입니다. 합리적인 Area를 골라 승인하세요." +
+              (initial.unmappedHiddenOrphans > 0
+                ? ` (코퍼스에서 쓰이는 것만 — 고아 ${initial.unmappedHiddenOrphans}건 숨김)`
+                : "")
+            }
           />
           {unmapped.map((r) => (
             <UnmappedRowView

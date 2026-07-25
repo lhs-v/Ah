@@ -7,7 +7,7 @@
  */
 import { and, asc, eq, inArray, notInArray, or, isNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { classifyInbox, myAreas, tasks, papers } from "@/db/schema";
+import { classifyInbox, myAreas, tasks, papers, paperTasks } from "@/db/schema";
 import { NOTE_INBOX_KINDS } from "@/notes/ingest-note";
 import { attachSimilarConcepts } from "@/notes/attach-similar-concepts";
 
@@ -45,6 +45,7 @@ export type StalledPaper = {
 
 export type InboxPayload = {
   unmapped: UnmappedRow[];
+  unmappedHiddenOrphans: number; // F-1 Task 2 Step 5: 코퍼스 논문 0편인 고아 태스크 — 표시에서 숨긴 수(정직 표기용)
   unclassified: UnclassifiedRow[];
   evolution: EvolutionRow[];
   stalled: StalledPaper[];
@@ -70,13 +71,30 @@ export async function loadInboxData(db: Db): Promise<InboxPayload> {
     .map((t: InboxTaskOption) => ({ id: t.id, name: t.name, slug: t.slug }))
     .sort((a: InboxTaskOption, b: InboxTaskOption) => (a.name ?? "").localeCompare(b.name ?? ""));
 
-  // ① 미매핑 태스크
-  const unmapped: UnmappedRow[] = pending
-    .filter((r: typeof classifyInbox.$inferSelect) => r.kind === "unmapped_task")
+  // ① 미매핑 태스크 — F-1 Task 2 Step 5: 코퍼스에서 쓰이는(paperTasks 링크가 1개 이상인) 것만 보여준다.
+  // 실측(2026-07-25): 미매핑 25건 중 20건이 코퍼스 논문 0편인 고아였다 — 승인해도 논문이 하나도 안 딸려오는
+  // 무의미한 항목이라 사람의 승인 부담만 늘린다. 정직하게 숨기고 숨긴 수를 헤더에 표기한다.
+  const unmappedAll = pending.filter((r: typeof classifyInbox.$inferSelect) => r.kind === "unmapped_task");
+  const unmappedTaskIds = unmappedAll.map(
+    (r: typeof classifyInbox.$inferSelect) => (r.payload as { taskId: string }).taskId,
+  );
+  const usedTaskIds = new Set<string>(
+    unmappedTaskIds.length === 0
+      ? []
+      : (
+          await db
+            .selectDistinct({ taskId: paperTasks.taskId })
+            .from(paperTasks)
+            .where(inArray(paperTasks.taskId, unmappedTaskIds))
+        ).map((r: { taskId: string }) => r.taskId),
+  );
+  const unmapped: UnmappedRow[] = unmappedAll
+    .filter((r: typeof classifyInbox.$inferSelect) => usedTaskIds.has((r.payload as { taskId: string }).taskId))
     .map((r: typeof classifyInbox.$inferSelect) => {
       const p = r.payload as { taskId: string; taskName?: string; taskSlug?: string };
       return { id: r.id, taskId: p.taskId, taskName: p.taskName ?? "(이름 없음)", taskSlug: p.taskSlug ?? "" };
     });
+  const unmappedHiddenOrphans = unmappedAll.length - unmapped.length;
 
   // ② 미분류 논문
   const unclassified: UnclassifiedRow[] = pending
@@ -172,6 +190,7 @@ export async function loadInboxData(db: Db): Promise<InboxPayload> {
 
   return {
     unmapped,
+    unmappedHiddenOrphans,
     unclassified,
     evolution,
     stalled,
