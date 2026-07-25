@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { topAreaLabels, type AreaCount } from "@/graph/area-legend";
+import { topAreaLabels, showsAreaKey, type AreaCount } from "@/graph/area-legend";
 
 // G-1 Task 2·3: 통계 도넛(72px·무라벨)이 색 단독 채널이라 어느 조각이 무엇인지 알 수 없었다.
 // 캔버스는 테스트할 수 없으므로 "무엇을 몇 줄 쓸지"를 정하는 순수 로직만 분리해 계약을 못박는다.
@@ -56,5 +56,28 @@ describe("graph/area-legend — topAreaLabels(도넛·범례 공용 Top-N)", () 
     const r = topAreaLabels([{ name: "기타", hue: "#6b7280", count: 0 }], 3);
     expect(r.rows).toHaveLength(0);
     expect(r.restCount).toBe(0);
+  });
+});
+
+describe("graph/area-legend — showsAreaKey(범례 분야색 절 노출 조건)", () => {
+  // 노드 채움 = myAreaHue(graph3-client drawHue)는 전 모드에서 살아 있는데 Area 키는 계보 전용
+  // 칩 행뿐이었다. 칩 행은 격리 토글(areaIsolate)이 붙어 있고 그 소비처 3곳이 모두 계보 전용이라
+  // 비계보로 확장하면 죽은 컨트롤이 된다 → 범례에 읽기 전용 절을 둔다.
+  // 모드 목록은 graph3-client의 mode 유니온(geneology·cluster·actor·concept·venue)을 반영한다.
+  it("계보 모드는 숨긴다(Area 칩 행이 이미 전체 키 — 중복 표시 금지)", () => {
+    expect(showsAreaKey("geneology", true)).toBe(false);
+    expect(showsAreaKey("geneology", false)).toBe(false);
+  });
+
+  it("군집·행위자·개념은 항상 표시한다(채움이 무조건 myAreaHue)", () => {
+    for (const m of ["cluster", "actor", "concept"]) {
+      expect(showsAreaKey(m, true), m).toBe(true);
+      expect(showsAreaKey(m, false), m).toBe(true);
+    }
+  });
+
+  it("출처 모드는 분야색 토글을 따른다(꺼짐이면 별이 중립 청백 — 키가 거짓이 된다)", () => {
+    expect(showsAreaKey("venue", true)).toBe(true);
+    expect(showsAreaKey("venue", false)).toBe(false);
   });
 });

@@ -24,7 +24,7 @@ import { authorLabel } from "@/graph/authors-format";
 import { LineageCard } from "./lineage-card";
 import { VenueDetailCard, VenueSimpleCard } from "./venue-card";
 import { SAT_COLOR, SAT_SHAPE, type SatShape } from "./satellite-encoding";
-import { topAreaLabels } from "@/graph/area-legend";
+import { topAreaLabels, showsAreaKey, type AreaCount } from "@/graph/area-legend";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -74,9 +74,14 @@ function LegendRow(props: LegendRowProps) {
 }
 
 /** 범례 패널(V-7) — 기본 접힘(<details> — secondary-row 접이식 문법 재사용). 모드별로 무의미한 항목 숨김:
- *  venue=레인·별·분야색만 + 점화색 / 그 외 모드=점화·엣지·노드·위성·스텁, 혜성·시대 서사는 계보 전용. */
-function LegendPanel({ mode }: { mode: string }) {
+ *  venue=레인·별·분야색만 + 점화색 / 그 외 모드=점화·엣지·노드·위성·스텁, 혜성·시대 서사는 계보 전용.
+ *  G-1: 마지막 절 = 분야색 키. 노드 채움이 myAreaHue인데(전 모드) Area 키는 계보 전용 칩 행뿐이라
+ *  비계보 4모드에선 색이 무엇을 뜻하는지 알 방법이 없었다 — 노출 조건은 showsAreaKey가 판정한다. */
+function LegendPanel({ mode, areas, venueFieldColor }: { mode: string; areas: AreaCount[]; venueFieldColor: boolean }) {
   const venue = mode === "venue";
+  // 칩 행과 달리 읽기 전용(클릭 없음) — 격리 토글은 계보 좌표 전제라 여기로 오지 않는다.
+  //   도넛 Top3와 같은 topAreaLabels를 쓴다: 같은 순서·같은 접기 규칙(두 범례가 다른 말을 하지 않게).
+  const areaKey = showsAreaKey(mode, venueFieldColor) ? topAreaLabels(areas) : null;
   return (
     <details style={{ marginTop: 6, fontSize: 11, color: "var(--muted)" }}>
       <summary style={{ cursor: "pointer", listStyle: "revert" }}>범례</summary>
@@ -102,6 +107,17 @@ function LegendPanel({ mode }: { mode: string }) {
             {/* 위성 ring과 형태가 겹치므로 판별자(노드 크기 vs 1.5px)를 문구로 명시한다. */}
             <LegendRow kind="ring" color={LEGEND.stub} label="윤곽 원(노드 크기) = 코퍼스 밖(스텁)" />
             {mode === "geneology" && <LegendRow kind="line" color={LEGEND.comet} label="혜성 꼬리 = 급상승(트렌딩)" />}
+          </>
+        )}
+        {/* 분야색 키(G-1): 편수 상위 3개만 — Area는 분화로 계속 늘어나므로(진화 레이어) 전량 나열은
+            범례가 무한히 자란다. 나머지는 "그 외 N편"으로 접어 생략을 숨기지 않는다. */}
+        {areaKey && areaKey.rows.length > 0 && (
+          <>
+            <div style={{ marginTop: 3, opacity: 0.75 }}>분야색 = 내 Area(편수 상위)</div>
+            {areaKey.rows.map((a) => (
+              <LegendRow key={a.name} color={a.hue} label={a.name} />
+            ))}
+            {areaKey.restCount > 0 && <LegendRow kind="none" label={`그 외 ${areaKey.restCount}편`} />}
           </>
         )}
       </div>
@@ -368,11 +384,13 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     const taskOfNode = new Map<string, string>(); // nodeId → taskSlug(가상 포함)
     const areaByNode = new Map<string, string>();  // nodeId → 내 Area명(myAreaName)
     const areaHueByName = new Map<string, string>(); // 내 Area명 → hue(노드가 들고 온 myAreaHue)
+    const areaCounts = new Map<string, number>();    // 내 Area명 → 활성 논문 수(G-1 범례 Top-N 입력)
     for (const n of papers) {
       const slug = n.primaryTaskSlug ?? MISC_TASK;
       const area = n.myAreaName;
       taskOfNode.set(n.id, slug);
       areaByNode.set(n.id, area);
+      areaCounts.set(area, (areaCounts.get(area) ?? 0) + 1);
       if (!areaHueByName.has(area)) areaHueByName.set(area, n.myAreaHue);
       const t = taskMap.get(slug);
       // 한 태스크의 상위 Area는 노드의 myArea로 확정(taskAreaMap 1:1). 첫 노드 기준(동일 태스크=동일 area).
@@ -449,10 +467,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       pos.set(n.id, { baseAngle: a, baseRadius: r, area: MISC_AREA_NAME, absorbed: false });
     });
 
-    return { pos, areas, tasks, areaOrder, areaHueByName };
+    return { pos, areas, tasks, areaOrder, areaHueByName, areaCounts };
   }, [graph, radial, maxYear]);
   // 내 Area명 → hue 조회(노드가 들고 온 myAreaHue). 섹터·칩·라벨이 areaHue(name) 대신 소비.
   const areaHueOf = (name: string): string => layout.areaHueByName.get(name) ?? MISC_AREA_HUE;
+  // 범례 분야색 절 입력(G-1) — 칩 행과 같은 원천(areaOrder·areaHueOf)에 활성 편수만 얹는다.
+  //   Top-N 선별·0편 제외는 topAreaLabels가 한다(여기서 걸러 두 규칙이 갈라지지 않게).
+  const legendAreas: AreaCount[] = layout.areaOrder.map((name) => ({
+    name, hue: areaHueOf(name), count: layout.areaCounts.get(name) ?? 0,
+  }));
 
   // 결정적 진동 파라미터 캐시(§1): 노드별 위상·주기. graph 불변이면 고정.
   const jitters = useMemo(() => {
@@ -2031,7 +2054,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           <div style={{ marginTop: 6, color: "var(--text)", fontSize: 12 }}>지난 방문 이후 +논문 {growth.papers}</div>
         )}
         {/* 범례(G-2b, V-7): 접이식·기본 접힘 — 모드별 무의미 항목 숨김. */}
-        <LegendPanel mode={mode} />
+        <LegendPanel mode={mode} areas={legendAreas} venueFieldColor={venueFieldColor} />
         {/* 하단 힌트(§6): muted 9px 한 줄. 상호작용 관례 요약. (G 계보만·shift 비교·깊이는 폐지 — 07-16~17) */}
         <div style={{ marginTop: 6, fontSize: 11, color: "var(--muted)", lineHeight: 1.4 }}>
           클릭 <span style={{ color: C.anc }}>점화</span> · 재클릭/배경/Esc 해제 · 카드 목록 호버 = 지도 강조
