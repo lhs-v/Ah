@@ -1,23 +1,28 @@
-# §10 작업 스케줄러 등록 — 주간 러너(§10) + 노트 생성 야간 배치(H-5) 등록/제거.
+# §10 작업 스케줄러 등록 — 주간 러너(§10) + 노트 생성 러너(F-2, 35분 반복 틱) 등록/제거.
 #
 # 실행: 이 프로젝트 폴더에서
-#   .\scripts\register-task.ps1                      # weekly(기존)
-#   .\scripts\register-task.ps1 -Job notes            # 노트 야간 배치(매일 02:00·3편)
-#   .\scripts\register-task.ps1 -Job notes -Limit 5   # 편수 조절
+#   .\scripts\register-task.ps1                            # weekly(기존)
+#   .\scripts\register-task.ps1 -Job notes                 # 노트 러너(오늘 자정부터 35분마다 반복)
+#   .\scripts\register-task.ps1 -Job notes -IntervalMinutes 20   # 반복 간격 조절
 # 제거:
 #   .\scripts\register-task.ps1 -Remove               # Ah-WeeklyRunner 제거
 #   .\scripts\register-task.ps1 -Job notes -Remove    # Ah-NotesRunner 제거
 #
+# F-2: notes 잡은 "언제 깨우나"만 담당(OS 24시간 고정 틱) — "무엇을 할지"(활성 여부·편수·시간
+# 창·모델)는 DB note_run_policy 1행이 결정하고 /status에서 웹으로 편집한다(OS 스케줄러는 웹이
+# 절대 건드리지 않는다 — 무인증 앱에 OS 권한을 주지 않기 위함). 그래서 여기 -Argument에는
+# --limit 등 정책을 덮어쓸 인자를 절대 넣지 않는다(넣으면 웹 제어가 무력화된다).
+#
 # 러너 자체가 신선도/동시 실행 가드를 가지므로 트리거가 과하게 잦아도 중복 실행되지 않는다
-# (weekly: 러너 신선도 가드 6일 · notes: job_runs 기반 동시 실행 가드 2시간, H-5 — note-run-guard.ts).
+# (weekly: 러너 신선도 가드 6일 · notes: job_runs 기반 동시 실행 가드 2시간 + 정책 시간 창, note-run-guard.ts·run-policy.ts).
 # weekly는 "요일이 지나서 켠" 경우도 로그온 트리거 + StartWhenAvailable 로 다음 부팅에서 자동 만회.
-# notes는 로그온 트리거를 넣지 않는다(로그온마다 구독 소모 방지) — 놓친 날은 다음 새벽 2시에 자연 진행.
+# notes는 로그온 트리거를 넣지 않는다(로그온마다 구독 소모 방지) — 24시간 반복 틱이 알아서 다음 창에 진입.
 
 param(
   [ValidateSet("weekly", "notes")]
   [string]$Job = "weekly",
   [string]$TaskName = $(if ($Job -eq "notes") { "Ah-NotesRunner" } else { "Ah-WeeklyRunner" }),
-  [int]$Limit = 3,
+  [int]$IntervalMinutes = 35,
   [switch]$Remove
 )
 
@@ -47,10 +52,18 @@ Write-Host "Job:      $Job"
 # 진행이 눈에 보이는 편이 로컬 단일 사용자엔 오히려 나음. 완전 무창이 필요하면 cmd /c + Hidden 래핑).
 # --force는 절대 넣지 않는다 — 스케줄 등록에서 동시 실행 가드를 우회하면 구독 한도 이중 소모 위험(H-5).
 if ($Job -eq "notes") {
-  $Argument = "run notes:run -- --limit $Limit"
-  $Triggers = @(New-ScheduledTaskTrigger -Daily -At 2am)
-  $TriggerDesc = "매일 02:00(로그온 트리거 없음 — 구독 소모 방지)"
-  $Description = "Ah 논문 서재 노트 생성 야간 배치(H-5). npm run notes:run -- --limit $Limit. 동시 실행 가드는 job_runs(notes)를 러너가 자체 확인."
+  # F-2: --limit 등 인자를 넣지 않는다 — limit·model·시간 창·활성 여부는 전부 note_run_policy가 결정.
+  $Argument = "run notes:run"
+  # 오늘 자정부터 $IntervalMinutes분마다 24시간 내내 반복(시간 창은 앱 정책이 걸러낸다).
+  # PS 5.1 주의: -RepetitionDuration을 생략하면(Duration 빈 값 + StopAtDurationEnd=True 기본값)
+  # 등록 후 반복이 걸리지 않는 사례가 보고되어 있다(커뮤니티에 널리 알려진 함정) — 충분히 긴
+  # 기간(3650일)을 명시해 반복이 실제로 걸리도록 한다(plan §Task4 Step1 지시대로).
+  $Midnight = (Get-Date).Date
+  $Triggers = @(New-ScheduledTaskTrigger -Once -At $Midnight `
+    -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes) `
+    -RepetitionDuration (New-TimeSpan -Days 3650))
+  $TriggerDesc = "오늘 자정부터 ${IntervalMinutes}분마다 반복(24시간 틱·최대 3650일 — 로그온 트리거 없음)"
+  $Description = "Ah 논문 서재 노트 생성 러너(F-2). npm run notes:run — 활성 여부·편수·시간 창·모델은 note_run_policy(웹 /status 편집)가 결정. ${IntervalMinutes}분 간격 반복 틱, job_runs(notes) 동시 실행 가드."
 } else {
   $Argument = "run ops:weekly"
   $T1 = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 3am
@@ -82,3 +95,17 @@ Write-Host "  Trigger(트리거):   $TriggerDesc"
 Write-Host "  확인:   Get-ScheduledTask -TaskName $TaskName"
 Write-Host "  즉시 실행 테스트: Start-ScheduledTask -TaskName $TaskName"
 Write-Host "  로그:   러너는 job_runs 테이블에 이력을 남깁니다(/status 에서 확인)"
+
+# 실제로 등록된 반복 설정을 그 자리에서 출력해 확인(plan §Task4 Step1 — "생략해도 되는지 확인").
+# OS에 실제로 저장된 트리거를 다시 읽어와야 등록 API가 우리 의도대로 반영했는지 신뢰할 수 있다
+# (New-ScheduledTaskTrigger가 만든 메모리상 객체만 보면 등록 과정의 손실을 놓칠 수 있음).
+Write-Host ""
+Write-Host "등록된 실제 Triggers:"
+(Get-ScheduledTask -TaskName $TaskName).Triggers | ForEach-Object {
+  Write-Host "  StartBoundary: $($_.StartBoundary)"
+  if ($_.Repetition) {
+    Write-Host "  Repetition.Interval:          $($_.Repetition.Interval)"
+    Write-Host "  Repetition.Duration:          $($_.Repetition.Duration)"
+    Write-Host "  Repetition.StopAtDurationEnd: $($_.Repetition.StopAtDurationEnd)"
+  }
+}
