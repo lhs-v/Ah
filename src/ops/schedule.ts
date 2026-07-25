@@ -16,6 +16,7 @@ export const JOB_INTERVAL_DAYS = {
   rebuild: 7,
   judge: 7,
   evolution: 7,
+  notes: 1, // H-5 노트 러너 — 야간 매일 배치(신선도 카드엔 미노출, FRESHNESS_SOURCES 밖).
 } as const;
 
 export type JobName = keyof typeof JOB_INTERVAL_DAYS;

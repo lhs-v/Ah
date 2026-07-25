@@ -505,7 +505,7 @@ export const attentionCross = pgTable("attention_cross", {
 export const jobRuns = pgTable("job_runs", {
   id: uuid("id").primaryKey().defaultRandom(),
   job: text("job", {
-    enum: ["weekly", "cwc", "github", "conferences", "s2", "authors", "rebuild", "judge", "evolution"],
+    enum: ["weekly", "cwc", "github", "conferences", "s2", "authors", "rebuild", "judge", "evolution", "notes"],
   }).notNull(),
   startedAt: timestamp("started_at").notNull().defaultNow(),
   finishedAt: timestamp("finished_at"), // 미완(진행 중·크래시)이면 null
