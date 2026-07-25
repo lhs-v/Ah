@@ -6,6 +6,7 @@ import { RUNNER_GUARD_DAYS, type Freshness } from "@/ops/schedule";
 import RunControls from "./run-controls";
 import RetryButton from "../retry-button";
 import DbAdmin from "./db-admin";
+import NotePolicy from "./note-policy";
 import { withFrom } from "@/app/nav-back";
 import { t, tFull } from "@/app/terms";
 
@@ -104,8 +105,9 @@ export default async function StatusPage() {
     // G-3 F: gaps의 정면 거처 = Status(규약 2 — 구 홈 더보기·서재 보조 링크 제거의 수렴점).
     //   수집 후보라 뱃지 총량(트리아지 3덱)엔 미포함 — 여기 행으로만 상시 가시화.
     { label: `${t("gaps")} — 수집 후보`, n: queue.gaps, href: withFrom("/gaps", "/status") },
-    // H-5: 노트 러너는 CLI(claude -p)라 웹에서 실행 버튼을 못 붙인다 — 딥링크 대신 명령 안내.
-    { label: "노트 생성 대기", n: queue.notesPending, href: null, hint: "npm run notes:run으로 생성(야간 자동 배치 예정)" },
+    // H-5에선 "CLI(claude -p)라 웹에서 실행 버튼을 못 붙인다"며 미채택했으나, F-2에서 플래그 방식
+    // (웹은 DB runNowRequested만 세우고 CLI 러너가 읽어 판단·소비)으로 가능해졌다 — 아래 "노트 배치 정책" 블록.
+    { label: "노트 생성 대기", n: queue.notesPending, href: null, hint: "아래 '노트 배치 정책'에서 편수·시간 창 조정 또는 '지금 실행'" },
   ];
 
   return (
@@ -195,6 +197,13 @@ export default async function StatusPage() {
       <section>
         <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>수동 실행</h2>
         <RunControls />
+      </section>
+
+      {/* 노트 배치 정책(F-2) — "언제 깨우나"(OS 35분 고정 틱)와 "무엇을 할지"(이 정책)를 분리.
+          웹은 DB 한 행만 바꾸고 CLI 러너가 읽어 판단한다(무인증 앱에 OS 권한을 주지 않음). */}
+      <section>
+        <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>노트 배치 정책</h2>
+        <NotePolicy />
       </section>
 
       {/* 처리 실패(§8 은닉 정지 가시화) — 0건이어도 "없음"을 명시해 "기능 없음"과 구분한다.

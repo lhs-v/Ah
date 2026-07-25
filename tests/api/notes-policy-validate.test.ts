@@ -1,0 +1,57 @@
+// F-2 Task 3 — POST /api/notes/policy 바디 검증(순수 함수). limitPerRun 1~50(구독 폭주 차단)·
+// hour 0~23·model 화이트리스트(null|sonnet|opus)·runNowRequested는 true로만 세울 수 있다(false는 러너 몫).
+import { describe, it, expect } from "vitest";
+import { validatePolicyPatch } from "@/app/api/notes/policy/logic";
+
+describe("validatePolicyPatch", () => {
+  it("정상 부분 갱신을 그대로 통과시킨다", () => {
+    const r = validatePolicyPatch({ enabled: false, limitPerRun: 5, windowStartHour: 22, windowEndHour: 6, model: "sonnet" });
+    expect(r).toEqual({
+      ok: true,
+      patch: { enabled: false, limitPerRun: 5, windowStartHour: 22, windowEndHour: 6, model: "sonnet" },
+    });
+  });
+
+  it("model null(CLI 기본)도 허용", () => {
+    const r = validatePolicyPatch({ model: null });
+    expect(r).toEqual({ ok: true, patch: { model: null } });
+  });
+
+  it("limitPerRun 범위 밖(0, 51)은 400 사유", () => {
+    expect(validatePolicyPatch({ limitPerRun: 0 }).ok).toBe(false);
+    expect(validatePolicyPatch({ limitPerRun: 51 }).ok).toBe(false);
+    expect(validatePolicyPatch({ limitPerRun: 1.5 }).ok).toBe(false);
+  });
+
+  it("limitPerRun 경계값 1·50은 허용", () => {
+    expect(validatePolicyPatch({ limitPerRun: 1 }).ok).toBe(true);
+    expect(validatePolicyPatch({ limitPerRun: 50 }).ok).toBe(true);
+  });
+
+  it("windowStartHour/EndHour 범위 밖(-1, 24)은 오류", () => {
+    expect(validatePolicyPatch({ windowStartHour: -1 }).ok).toBe(false);
+    expect(validatePolicyPatch({ windowStartHour: 24 }).ok).toBe(false);
+    expect(validatePolicyPatch({ windowEndHour: -1 }).ok).toBe(false);
+    expect(validatePolicyPatch({ windowEndHour: 24 }).ok).toBe(false);
+  });
+
+  it("model이 화이트리스트 밖이면 오류", () => {
+    expect(validatePolicyPatch({ model: "gpt-4" }).ok).toBe(false);
+    expect(validatePolicyPatch({ model: "" }).ok).toBe(false);
+  });
+
+  it("runNowRequested는 true만 허용 — false는 러너 몫이라 거절", () => {
+    expect(validatePolicyPatch({ runNowRequested: true })).toEqual({ ok: true, patch: { runNowRequested: true } });
+    const r = validatePolicyPatch({ runNowRequested: false });
+    expect(r.ok).toBe(false);
+  });
+
+  it("갱신할 필드가 없으면 오류", () => {
+    expect(validatePolicyPatch({}).ok).toBe(false);
+  });
+
+  it("본문이 객체가 아니면 오류", () => {
+    expect(validatePolicyPatch(null).ok).toBe(false);
+    expect(validatePolicyPatch("x").ok).toBe(false);
+  });
+});

@@ -1,0 +1,69 @@
+/**
+ * F-2 Task 3 — /api/notes/policy 검증 로직(테스트 가능 분리, queue-state logic 동형).
+ *   route.ts는 얇은 HTTP 어댑터만 — 검증은 여기 순수 함수.
+ */
+import type { PolicyPatch } from "@/notes/policy-store";
+
+export type ValidatePolicyPatchResult = { ok: true; patch: PolicyPatch } | { ok: false; error: string };
+
+/**
+ * POST 바디 검증. 구독 폭주 차단(limitPerRun 1~50)·시간 값 정합(0~23)·모델 화이트리스트·
+ * runNowRequested는 true로만 세울 수 있게 한다(false로 내리는 건 러너의 1회성 소비 몫 — §Plan Task2).
+ */
+export function validatePolicyPatch(body: unknown): ValidatePolicyPatchResult {
+  if (body == null || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, error: "잘못된 요청 본문" };
+  }
+  const b = body as Record<string, unknown>;
+  const patch: PolicyPatch = {};
+
+  if ("enabled" in b) {
+    if (typeof b.enabled !== "boolean") return { ok: false, error: "enabled는 boolean이어야 합니다" };
+    patch.enabled = b.enabled;
+  }
+
+  if ("limitPerRun" in b) {
+    const n = b.limitPerRun;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > 50) {
+      return { ok: false, error: "limitPerRun은 1~50 사이 정수여야 합니다" };
+    }
+    patch.limitPerRun = n;
+  }
+
+  if ("windowStartHour" in b) {
+    const n = b.windowStartHour;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 23) {
+      return { ok: false, error: "windowStartHour는 0~23 사이 정수여야 합니다" };
+    }
+    patch.windowStartHour = n;
+  }
+
+  if ("windowEndHour" in b) {
+    const n = b.windowEndHour;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 23) {
+      return { ok: false, error: "windowEndHour는 0~23 사이 정수여야 합니다" };
+    }
+    patch.windowEndHour = n;
+  }
+
+  if ("model" in b) {
+    const m = b.model;
+    if (m !== null && m !== "sonnet" && m !== "opus") {
+      return { ok: false, error: "model은 null|sonnet|opus만 허용됩니다" };
+    }
+    patch.model = m;
+  }
+
+  if ("runNowRequested" in b) {
+    // 러너(scripts/note-run.ts)가 1회성으로 false를 내린다 — 웹은 true 세팅(요청)만 할 수 있다.
+    if (b.runNowRequested !== true) {
+      return { ok: false, error: "runNowRequested는 true로만 세울 수 있습니다(false는 러너가 처리)" };
+    }
+    patch.runNowRequested = true;
+  }
+
+  if (Object.keys(patch).length === 0) {
+    return { ok: false, error: "갱신할 필드가 없습니다" };
+  }
+  return { ok: true, patch };
+}
