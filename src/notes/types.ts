@@ -41,7 +41,11 @@ export type NoteSignals = { concepts: string[]; methods: string[]; problems: str
 // summary(h1-4 A): "이게 무슨 논문인가" 2~5줄 리드 요약(핵심 기여 중심). NoteSections와 별개 최상위.
 //   NOTE_SECTIONS 순회에 끼면 안 되므로(그룹·목차·순번 대상이 아님) 별도 타입으로 둔다.
 //   DB엔 sections._summary 특수 키로 저장(마이그레이션 회피 — 아래 SUMMARY_KEY). 렌더는 note-view가 최상단 리드 블록으로.
-export type NoteSummary = { md: string; anchors: NoteAnchor[] };
+// D-1 Task 3(스키마 대칭): 11섹션은 status(ok/insufficient/na)를 갖는데 summary만 없어 요약 근거가
+//   부족해도 정직 표기 경로가 없었다(5편 리뷰 중 4편 지적). 11섹션 어휘와 통일하되 na는 요약(리드 블록
+//   자체가 없거나 있거나 둘 중 하나 — "해당 없음"이 성립하지 않음)엔 부적합해 제외한다. optional인 이유는
+//   status 없는 기존 노트를 ok로 간주하는 하위호환(getNoteSummary가 기본값을 채운다) 때문.
+export type NoteSummary = { md: string; anchors: NoteAnchor[]; status?: "ok" | "insufficient" };
 
 // sections jsonb 안에 리드 요약을 담는 특수 키(NOTE_SECTIONS 11키와 겹치지 않는 밑줄 접두). 이 키는
 //   NOTE_SECTIONS 순회 대상이 아니라 렌더·검증이 별도 처리한다(스키마 무변경으로 summary 저장).
@@ -60,12 +64,15 @@ export type PassBOutput = { areaSuggest: NoteProposal | null; taskLinks: NotePro
 const EMPTY_SECTION: NoteSection = { md: "", anchors: [], status: "na" };
 
 /** 저장된 sections(jsonb)에서 리드 요약을 꺼낸다(h1-4 A). _summary가 없거나 이상형이면 null —
- *  구 노트(summary 신설 전)는 항상 null이라 렌더가 리드 블록을 안 그린다(하위호환). 순수·방어적. */
+ *  구 노트(summary 신설 전)는 항상 null이라 렌더가 리드 블록을 안 그린다(하위호환). 순수·방어적.
+ *  D-1 Task 3: status를 통과시키되, status 필드가 없던 구 노트(신설 전 저장분)는 ok로 간주 —
+ *  소비처(note-view)가 12키(11섹션+summary)를 균일 순회할 때 매번 존재 여부를 따로 안 따져도 된다. */
 export function getNoteSummary(sections: NoteSections): NoteSummary | null {
-  const su = (sections as Record<string, unknown>)[SUMMARY_KEY] as { md?: unknown; anchors?: unknown } | undefined;
+  const su = (sections as Record<string, unknown>)[SUMMARY_KEY] as { md?: unknown; anchors?: unknown; status?: unknown } | undefined;
   if (!su || typeof su !== "object" || typeof su.md !== "string" || su.md.trim() === "") return null;
   const anchors = Array.isArray(su.anchors) ? (su.anchors as NoteAnchor[]) : [];
-  return { md: su.md, anchors };
+  const status = su.status === "insufficient" ? "insufficient" : "ok";
+  return { md: su.md, anchors, status };
 }
 
 /** JSON 문자열 안의 유효하지 않은 이스케이프를 관용 처리(H-1e 실사고: LLM이 md에 `\에`·`\_`처럼
@@ -119,11 +126,12 @@ export function parsePassAOutput(raw: string): PassAOutput {
     sections[key] = { md: s.md, anchors: parseAnchors(s.anchors), status };
   }
   // summary(h1-4 A): 없거나 이상형(문자열 등)이면 빈값 폴백 — 구 노트 하위호환·LLM 출력 불신.
-  const su = j.summary as { md?: unknown; anchors?: unknown } | undefined;
+  // D-1 Task 3: status도 11섹션과 같은 어휘로 부여(기본 ok) — na는 요약에 부적합해 제외(§ NoteSummary 주석).
+  const su = j.summary as { md?: unknown; anchors?: unknown; status?: unknown } | undefined;
   const summary: NoteSummary =
     su && typeof su === "object" && typeof su.md === "string" && su.md.trim() !== ""
-      ? { md: su.md, anchors: parseAnchors(su.anchors) }
-      : { md: "", anchors: [] };
+      ? { md: su.md, anchors: parseAnchors(su.anchors), status: su.status === "insufficient" ? "insufficient" : "ok" }
+      : { md: "", anchors: [], status: "ok" };
   const sig = (j.signals ?? {}) as Record<string, unknown>;
   return { summary, sections, signals: { concepts: strArr(sig.concepts), methods: strArr(sig.methods), problems: strArr(sig.problems) } };
 }

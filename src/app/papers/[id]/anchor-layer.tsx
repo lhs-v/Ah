@@ -36,20 +36,48 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// D-1(오프셋 보존 제약): 저장측(verify-anchors)은 quote/page 텍스트에 dehyphenate를 직접 적용해 비교하면
+// 되지만(match 판정만 하면 되므로 길이가 바뀌어도 무방), 여기(anchor-layer)는 textmap 오프셋으로 rect를
+// 계산하므로 **원본 lowerFlat의 길이를 바꾸는 정규화를 쓸 수 없다**(dehyphenate는 문자를 지운다 → 오프셋
+// 드리프트). 그래서 "같게 볼 것"의 규칙(하이픈=PDF 줄바꿈 분절)은 text-normalize.ts와 공유하되, 적용
+// 방식은 "정규화된 문자열로 바꿔서 비교"가 아니라 "원본에서 그 등가 형태를 정규식으로 찾기"다: quote
+// 토큰의 글자 사이마다 하이픈 갭을 선택적으로 허용해, quote가 "confidence"(깔끔)여도 원문이 "con-
+// fidence"(줄바꿈 분절)면 찾는다.
+//
+// 저장측 dehyphenate는 -\s+(하이픈+공백 1개 이상)만 접합 대상으로 삼는다(복합어 "feed-forward" 보존
+// 목적). 표시측은 갭을 (?:-\s*)?(공백 0개도 허용)로 더 넓힌다 — 실측(2026-07-25, SSD 논문 p.1/14/16을
+// pdfjs-dist로 직접 열어 재현) 결과, buildTextMap의 줄 감지(sameLine, y좌표 겹침 기반 — hasEOL 미사용)가
+// 이 문서의 줄바꿈 하이픈 지점에서 공백을 전혀 만들지 않았다("con-fidence"·"sys-tems"·"sim-ple" — 공백
+// 0개). ingest 시점 추출물(pages 컬럼, unpdf)은 같은 지점에서 "con-\nfidence"로 공백이 살아있어 저장측
+// dehyphenate가 정상 작동하지만, pdfjs 클라이언트 추출은 그 공백 신호를 보존하지 못하는 경우가 있다.
+// 표시측이 목적(리더에서 밑줄 표시)을 달성하려면 이 실측 차이를 흡수해야 한다. 위험은 낮다 — 갭은
+// 리터럴 "-" 문자가 그 위치에 실제로 있을 때만 소모되는 결정론적 체크이고(모호성 없음), quote 토큰이
+// 온전한 단어인 한 우연히 무관한 하이픈 복합어와 글자 단위로 일치할 확률은 사실상 0에 가깝다. 그래도
+// 방어적으로 과도하게 긴 토큰(가비지 추출물)은 글자 단위 관용을 건너뛴다(TOKEN_HYPHEN_TOLERANCE_MAX_LEN).
+const TOKEN_HYPHEN_TOLERANCE_MAX_LEN = 60;
+
+/** 토큰(quote의 공백 분할 단위) → 글자 사이 하이픈줄바꿈 관용을 심은 정규식 조각. */
+function tokenPattern(tok: string): string {
+  if (tok.length === 0 || tok.length > TOKEN_HYPHEN_TOLERANCE_MAX_LEN) return escapeRegExp(tok);
+  return [...tok].map(escapeRegExp).join("(?:-\\s*)?");
+}
+
 /** quote를 textmap.flat(소문자)에서 찾아 [start,end) 오프셋 반환. 공백 런은 \s+로 유연화. 못 찾으면 null. */
 export function findQuoteOffsets(lowerFlat: string, quote: string): { start: number; end: number } | null {
   const q = quote.trim();
   if (q.length < 3) return null;
-  // 공백으로 토큰화 후 \s*로 연결 — 토큰 사이 공백을 0개도 관용한다. 리더 textmap은 hasEOL이 아니라
-  // y겹침(LINE_EPS)으로 줄바꿈을 추정하므로, 줄 여백이 먹히면 두 줄이 공백 없이 붙는다(glue). \s+(1개
-  // 이상)는 이 경계에서 실패해 밑줄이 안 그려졌다(실사고 — probe 실측 exact 40%→100%, 위치 드리프트 0).
-  // 토큰 내부는 이스케이프된 원문 그대로라 우연 매칭이 늘지 않는다(공백만 유연화).
+  // 공백으로 토큰화 후 [-\s]*로 연결 — 토큰 사이 공백을 0개도 관용하고(glue), 하이픈 하나가 껴 있어도
+  // 관용한다(예: quote가 "state of the art"인데 원문이 "state-of-the-art"). 리더 textmap은 hasEOL이
+  // 아니라 y겹침(LINE_EPS)으로 줄바꿈을 추정하므로, 줄 여백이 먹히면 두 줄이 공백 없이 붙는다(glue).
+  // \s+(1개 이상)는 이 경계에서 실패해 밑줄이 안 그려졌다(실사고 — probe 실측 exact 40%→100%, 위치
+  // 드리프트 0). 토큰 내부는 tokenPattern이 하이픈줄바꿈 분절만 추가로 관용하고 그 외엔 원문 그대로라
+  // 우연 매칭이 크게 늘지 않는다.
   const pattern = q
     .toLowerCase()
     .split(/\s+/)
     .filter(Boolean)
-    .map(escapeRegExp)
-    .join("\\s*");
+    .map(tokenPattern)
+    .join("[-\\s]*");
   if (!pattern) return null;
   let re: RegExp;
   try {
@@ -69,8 +97,8 @@ export function findNearOffsets(lowerFlat: string, quote: string): { start: numb
   const toks = quote.toLowerCase().split(/\s+/).filter(Boolean);
   if (toks.length < 3) return null;
   // 앞 4토큰만(도입부는 표현 변형에도 안정적인 편 — 6토큰은 5~6번째 단어가 바뀌면 놓친다).
-  // 토큰 사이는 \s*(glue 관용 — findQuoteOffsets와 동일 사유: 리더 textmap 줄 경계 공백 소실).
-  const head = toks.slice(0, Math.min(4, toks.length)).map(escapeRegExp).join("\\s*");
+  // 토큰 사이는 [-\s]*(glue·하이픈줄바꿈 관용 — findQuoteOffsets와 동일 사유).
+  const head = toks.slice(0, Math.min(4, toks.length)).map(tokenPattern).join("[-\\s]*");
   let re: RegExp;
   try {
     re = new RegExp(head);

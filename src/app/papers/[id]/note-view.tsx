@@ -40,6 +40,12 @@ export default function NoteView({ title, sections, model, createdAt }: { title:
         <div id={noteSectionElementId(SUMMARY_KEY)} style={{ borderLeft: `3px solid ${summaryColor}`, paddingLeft: 14, scrollMarginTop: 12 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: "var(--muted)", letterSpacing: 0.4, textTransform: "uppercase", margin: "0 0 6px" }}>
             요약
+            {/* D-1 Task 3: 11섹션과 동일한 정직 표기(§2) — 요약도 본문 근거가 부족하면 감춘다 대신 티를 낸다. */}
+            {summary.status === "insufficient" && (
+              <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 400, textTransform: "none", letterSpacing: 0, color: "var(--muted)" }}>
+                (본문 근거 부족)
+              </span>
+            )}
           </div>
           <div style={{ fontSize: 15.5, lineHeight: 1.7, color: "var(--text)" }}>
             <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>{summary.md}</ReactMarkdown>

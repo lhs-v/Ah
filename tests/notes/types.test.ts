@@ -37,13 +37,14 @@ describe("notes/types", () => {
   it("parsePassAOutput: summary 없으면 빈 md·빈 anchors로 안전 파싱한다(구 노트 하위호환)", () => {
     const raw = JSON.stringify({ sections: {}, signals: {} });
     const out = parsePassAOutput(raw);
-    expect(out.summary).toEqual({ md: "", anchors: [] });
+    // D-1 Task 3: status도 기본 ok로 채워진다(폴백이라도 12키 균일 순회를 위해 shape은 갖춘다).
+    expect(out.summary).toEqual({ md: "", anchors: [], status: "ok" });
   });
 
   it("parsePassAOutput: summary가 문자열 등 이상형이면 빈값으로 폴백한다(LLM 출력 불신)", () => {
     const raw = JSON.stringify({ summary: "그냥 문자열", sections: {}, signals: {} });
     const out = parsePassAOutput(raw);
-    expect(out.summary).toEqual({ md: "", anchors: [] });
+    expect(out.summary).toEqual({ md: "", anchors: [], status: "ok" });
   });
 
   it("parsePassAOutput: 코드펜스 감싼 JSON도 허용, 깨진 JSON은 throw", () => {
@@ -61,7 +62,7 @@ describe("notes/types", () => {
 
   it("getNoteSummary: 저장된 sections._summary를 꺼낸다", () => {
     const sections = { _summary: { md: "리드.", anchors: [{ quote: "q", page: 1, verified: true }] } } as unknown as NoteSections;
-    expect(getNoteSummary(sections)).toEqual({ md: "리드.", anchors: [{ quote: "q", page: 1, verified: true }] });
+    expect(getNoteSummary(sections)).toEqual({ md: "리드.", anchors: [{ quote: "q", page: 1, verified: true }], status: "ok" });
   });
 
   it("getNoteSummary: 구 노트(_summary 없음)·빈 md는 null 반환(하위호환 — 리드 블록 미표시)", () => {
@@ -69,6 +70,33 @@ describe("notes/types", () => {
     expect(getNoteSummary({ background: { md: "x", anchors: [], status: "ok" } } as unknown as NoteSections)).toBeNull();
     // 빈 md는 그릴 게 없으니 null
     expect(getNoteSummary({ _summary: { md: "", anchors: [] } } as unknown as NoteSections)).toBeNull();
+  });
+
+  // D-1 Task 3: _summary 스키마 대칭 — 11섹션의 status(ok/insufficient/na)와 어휘 통일(na는 요약에 부적합해 제외).
+  it("parsePassAOutput: summary에도 status를 부여한다(기본 ok — 5편 리뷰 지적: 정직 표기 경로 부재)", () => {
+    const raw = JSON.stringify({
+      summary: { md: "이 논문은 **scaling law**를 실증한다.", anchors: [{ quote: "scaling laws" }] },
+      sections: { background: { md: "본문.", anchors: [], status: "ok" } },
+      signals: {},
+    });
+    expect(parsePassAOutput(raw).summary.status).toBe("ok");
+  });
+
+  it("parsePassAOutput: summary status가 명시적으로 insufficient면 존중한다(본문 근거 부족 정직 표기)", () => {
+    const raw = JSON.stringify({
+      summary: { md: "근거가 부족한 요약.", anchors: [], status: "insufficient" },
+      sections: { background: { md: "본문.", anchors: [], status: "ok" } },
+      signals: {},
+    });
+    expect(parsePassAOutput(raw).summary.status).toBe("insufficient");
+  });
+
+  it("getNoteSummary: status를 통과시킨다(기본값 ok — status 없는 구 노트 하위호환)", () => {
+    const withStatus = { _summary: { md: "리드.", anchors: [], status: "insufficient" } } as unknown as NoteSections;
+    expect(getNoteSummary(withStatus)?.status).toBe("insufficient");
+    // 구 노트: _summary는 있으나 status 필드 자체가 없다 → ok로 간주(12키 균일 순회를 위한 기본값)
+    const noStatus = { _summary: { md: "리드.", anchors: [] } } as unknown as NoteSections;
+    expect(getNoteSummary(noStatus)?.status).toBe("ok");
   });
 
   it("noteSectionElementId: 개요 섹션 DOM id 계약(note-sec-{key})", () => {

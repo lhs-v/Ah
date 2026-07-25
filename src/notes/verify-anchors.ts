@@ -3,10 +3,11 @@
 // near는 결정론 n-gram 유사도(퍼지 매칭이되 임계 이상만 — Elicit 결측 날조 교훈: 관대함이 날조를 통과시키지
 // 않게 임계를 높게). LLM 유사도 판단은 쓰지 않는다(§0 결정론 우선).
 import type { NoteAnchor, AnchorMatch } from "./types";
-
-export function normalizeForMatch(s: string): string {
-  return s.replace(/\s+/g, " ").trim().toLowerCase();
-}
+// D-1: 정규화 단일 원천화 — 자체 normalizeForMatch(공백만)를 삭제하고 공용 모듈 것을 쓴다.
+// 기존 import 경로(@/notes/verify-anchors에서 normalizeForMatch를 가져가는 소비처·테스트)와의
+// 호환을 위해 재수출한다.
+import { normalizeForMatch } from "@/citations/text-normalize";
+export { normalizeForMatch };
 
 const NEAR_MIN_LEN = 20; // near 판정은 이 길이 이상 인용에만(짧으면 n-gram 겹침이 우연으로 높아짐)
 const NEAR_THRESHOLD = 0.6; // 3-gram Dice 계수 임계 — 표현 변형은 통과, 무관 문장은 탈락

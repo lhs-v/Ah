@@ -62,4 +62,9 @@ describe("verifyAnchors", () => {
   it("normalizeForMatch: 연속 공백·개행을 단일 공백으로, 소문자화", () => {
     expect(normalizeForMatch("A  b\nC")).toBe("a b c");
   });
+  it("PDF 줄바꿈 하이픈 인용은 exact로 판정된다(구: near, D-1 정규화 단일화)", () => {
+    const pages = ["we use a con- fidence threshold of 0.01 for filtering"];
+    const [a] = verifyAnchors([{ quote: "confidence threshold of 0.01", page: null, verified: false }], pages, null);
+    expect(a.match).toBe("exact");
+  });
 });
