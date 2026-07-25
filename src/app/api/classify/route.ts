@@ -26,6 +26,7 @@ import {
 import { executeSplit, executeMerge, computeSplitLine } from "@/classify/evolution";
 import { ollamaProvider, ollamaAvailable } from "@/llm/ollama";
 import { refineAreaName } from "./refine-name";
+import { parseApproveOverride } from "./parse-approve-override";
 
 export async function GET() {
   const pending = await db
@@ -144,13 +145,13 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, approved: id, areaId: res.areaId });
     }
 
-    if (row.kind === "note_task_link") {
-      const res = await approveNoteTaskLink(db, id);
-      if (!res.ok) return NextResponse.json({ error: res.error }, { status: 400 });
-      return NextResponse.json({ ok: true, approved: id });
-    }
-    if (row.kind === "note_concept_link") {
-      const res = await approveNoteConceptLink(db, id);
+    if (row.kind === "note_task_link" || row.kind === "note_concept_link") {
+      // E-1: 승인 시점 slug·표시명 교정(§9) — body.slug/name 없으면 override undefined(기존 동작 보존).
+      const overrideResult = parseApproveOverride(body);
+      if (!overrideResult.ok) return NextResponse.json({ error: overrideResult.error }, { status: 400 });
+      const res = row.kind === "note_task_link"
+        ? await approveNoteTaskLink(db, id, overrideResult.override)
+        : await approveNoteConceptLink(db, id, overrideResult.override);
       if (!res.ok) return NextResponse.json({ error: res.error }, { status: 400 });
       return NextResponse.json({ ok: true, approved: id });
     }

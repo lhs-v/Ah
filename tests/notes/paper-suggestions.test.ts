@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, classifyInbox } from "@/db/schema";
+import { papers, classifyInbox, methods } from "@/db/schema";
 import { loadPaperSuggestions } from "@/app/papers/[id]/paper-suggestions-data";
 
 let db: Awaited<ReturnType<typeof createTestDb>>;
@@ -53,5 +53,19 @@ describe("paper-suggestions-data", () => {
     const result = await loadPaperSuggestions(db, p.id);
     expect(result.taskLinks).toEqual([]);
     expect(result.conceptLinks).toEqual([]);
+  });
+
+  // E-1 Task 3: /inbox와 같은 공통 헬퍼로 similar를 채운다(두 로더 중복 구현 금지).
+  it("conceptLinks 각 행에 similar(토큰 겹치는 active methods)가 채워진다", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    await db.insert(methods).values({ name: "Dilated Convolution", slug: "dilated-convolution" });
+    await db.insert(classifyInbox).values({
+      kind: "note_concept_link", status: "pending",
+      payload: { paperId: p.id, slug: "atrous-convolution", reason: "r", quotes: ["q"], isNew: true },
+    });
+
+    const result = await loadPaperSuggestions(db, p.id);
+    expect(result.conceptLinks).toHaveLength(1);
+    expect(result.conceptLinks[0].similar).toEqual([{ slug: "dilated-convolution", name: "Dilated Convolution" }]);
   });
 });
