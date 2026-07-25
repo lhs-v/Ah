@@ -158,6 +158,7 @@ describe("ingest-note", () => {
     const res = await ingestPassB(db, paper.id, raw);
     expect(res.deposited).toBe(0);
     expect(res.autoApplied).toBe(0);
+    expect(res.skippedUnknown).toBe(1);
     expect(await db.select().from(classifyInbox)).toHaveLength(0);
   });
 

@@ -52,8 +52,10 @@ export const NOTE_INBOX_KINDS = ["note_area_suggest", "note_task_link", "note_co
 
 const KIND_OF = { area: NOTE_INBOX_KINDS[0], task: NOTE_INBOX_KINDS[1], concept: NOTE_INBOX_KINDS[2] } as const;
 
-/** Pass B 인입 결과. deposited=인박스 적립 건수(발명·area 제안). autoApplied=기존 어휘 즉시 링크 건수(§5f #1). */
-export type IngestPassBResult = { deposited: number; autoApplied: number };
+/** Pass B 인입 결과. deposited=인박스 적립 건수(발명·area 제안). autoApplied=기존 어휘 즉시 링크 건수(§5f #1).
+ *  skippedUnknown=isNew=false인데 slug 미존재라 드롭된 건수(task+concept 합산) — 승인해도 실패하는 무효
+ *  제안이라 인박스에 넣지 않지만, 신호가 조용히 사라지지 않게 러너 로그로 가시화한다. */
+export type IngestPassBResult = { deposited: number; autoApplied: number; skippedUnknown: number };
 
 /** 인박스 적립 + 기존 어휘 자동 링크(§5f #1). 재상정 가드: (paperId, kind, slug) 기존 rejected/pending 존재 시 스킵. */
 export async function ingestPassB(db: Db, paperId: string, raw: string): Promise<IngestPassBResult> {
@@ -81,11 +83,12 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
     (await db.select({ id: methods.id, slug: methods.slug }).from(methods).where(eq(methods.status, "active"))).map((m) => [m.slug, m.id] as const),
   );
   let autoApplied = 0;
+  let skippedUnknown = 0;
   const depositTasks: typeof taskLinks = [];
   for (const p of taskLinks) {
     if (p.isNew === true) { depositTasks.push(p); continue; }
     const taskId = taskBySlug.get(p.slug);
-    if (!taskId) continue; // 무효 제안 드롭
+    if (!taskId) { skippedUnknown++; continue; } // 무효 제안 드롭·카운트
     await db.insert(paperTasks).values({ paperId, taskId, isPrimary: false, source: "note_auto" }).onConflictDoNothing();
     autoApplied++;
   }
@@ -93,7 +96,7 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
   for (const p of conceptLinksNew) {
     if (p.isNew === true) { depositConcepts.push(p); continue; }
     const methodId = methodBySlug.get(p.slug);
-    if (!methodId) continue; // 무효 제안 드롭
+    if (!methodId) { skippedUnknown++; continue; } // 무효 제안 드롭·카운트
     await db.insert(paperMethods).values({ paperId, methodId, source: "note_auto" }).onConflictDoNothing();
     autoApplied++;
   }
@@ -102,7 +105,7 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
     ...depositTasks.map((p) => ({ kind: KIND_OF.task, p })),
     ...depositConcepts.map((p) => ({ kind: KIND_OF.concept, p })),
   ];
-  if (candidates.length === 0) return { deposited: 0, autoApplied };
+  if (candidates.length === 0) return { deposited: 0, autoApplied, skippedUnknown };
   const existing = await db
     .select({ kind: classifyInbox.kind, payload: classifyInbox.payload, status: classifyInbox.status })
     .from(classifyInbox)
@@ -123,5 +126,5 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
     seen.add(`${c.kind}:${c.p.slug}`); // 같은 출력 안의 동일 (kind,slug) 반복도 차단 — LLM 출력 불신
     n++;
   }
-  return { deposited: n, autoApplied };
+  return { deposited: n, autoApplied, skippedUnknown };
 }
