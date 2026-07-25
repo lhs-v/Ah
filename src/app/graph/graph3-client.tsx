@@ -23,6 +23,7 @@ import { loadProgress } from "@/viewer/reading-store";
 import { authorLabel } from "@/graph/authors-format";
 import { LineageCard } from "./lineage-card";
 import { VenueDetailCard, VenueSimpleCard } from "./venue-card";
+import { SAT_COLOR, SAT_SHAPE, type SatShape } from "./satellite-encoding";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -31,25 +32,27 @@ const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false 
 const C = { bg: "#0b0e1a", ring: "rgba(90,102,144,0.14)", anc: "#ffd166", desc: "#4ececb" };
 
 // ── 범례(G-2b, V-7): 외워야 하던 인코딩을 컨트롤 창 하단 접이식으로. 색 견본은 렌더 상수 참조
-//    (C.anc/C.desc·상시 크림·형제 백·위성 3색·스텁 윤곽·혜성 꼬리 — 렌더 코드와 동일 리터럴, 이중화 시 여기만 갱신). ──
+//    (C.anc/C.desc·상시 크림·형제 백·위성 단일색·스텁 윤곽·혜성 꼬리 — 렌더 코드와 동일 리터럴, 이중화 시 여기만 갱신).
+//    G-1: 위성 3색 키(satRepo·satModel·satDataset)를 sat 1키로 반납 — 구분은 모양(disc·square·ring)이 진다. ──
 const LEGEND = {
   ambient: "rgba(235,225,200,1)",  // paintSpiralEdge 상시 잉크(크림)
   sibling: "rgba(255,255,255,1)",  // paintSpiralEdge 형제선(백)
-  satRepo: "#cbd2ea",              // 위성: 공식 레포(밝은 회청)
-  satModel: "#f2994a",             // 위성: HF 모델(주황)
-  satDataset: "#5ecb8a",           // 위성: HF 데이터셋(녹)
+  sat: SAT_COLOR,                  // 위성 3종 공통 무채 고명도(satellite-encoding 단일 원천)
+  lane: "#cbd2ea",                 // 레인 견본 = 대표 밝은 회청(실제 레인색은 출처별 venueLaneRGB — drawVenueStreams)
   stub: "rgba(140,152,190,0.9)",   // 스텁 윤곽원(muted)
   comet: "rgba(255,240,200,0.25)", // 혜성 꼬리 그라데이션 머리색
 } as const;
 
-/** 범례 한 줄 — [견본][설명]. kind로 견본 형태(점·선·점선원) 분기. */
-function LegendRow({ color, label, kind = "dot" }: { color: string; label: string; kind?: "dot" | "line" | "ring" }) {
+/** 범례 한 줄 — [견본][설명]. kind로 견본 형태(점·선·사각·윤곽원) 분기 — 위성 모양 3종과 1:1. */
+function LegendRow({ color, label, kind = "dot" }: { color: string; label: string; kind?: "dot" | "line" | "ring" | "square" }) {
   const swatch: CSSProperties =
     kind === "line"
       ? { width: 14, height: 0, borderTop: `2px solid ${color}`, alignSelf: "center" }
       : kind === "ring"
         ? { width: 9, height: 9, borderRadius: "50%", border: `1.5px solid ${color}` }
-        : { width: 9, height: 9, borderRadius: "50%", background: color };
+        : kind === "square"
+          ? { width: 9, height: 9, borderRadius: 2, background: color }
+          : { width: 9, height: 9, borderRadius: "50%", background: color };
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
       <span style={{ flex: "0 0 14px", display: "flex", justifyContent: "center" }}><span style={swatch} /></span>
@@ -70,7 +73,7 @@ function LegendPanel({ mode }: { mode: string }) {
         <LegendRow kind="line" color={C.desc} label="청록 = 후손(미래로 · 이 논문을 인용)" />
         {venue ? (
           <>
-            <LegendRow kind="line" color={LEGEND.satRepo} label="레인 = 출처(면적=편수)" />
+            <LegendRow kind="line" color={LEGEND.lane} label="레인 = 출처(면적=편수)" />
             <LegendRow color={LEGEND.sibling} label="별 = 논문(분야색 토글=내 Area색)" />
           </>
         ) : (
@@ -78,9 +81,9 @@ function LegendPanel({ mode }: { mode: string }) {
             <LegendRow kind="line" color={LEGEND.ambient} label="크림 선 = 상시 인용" />
             <LegendRow kind="line" color={LEGEND.sibling} label="백색 선 = 형제(점화 중 계보 내부 결속)" />
             <LegendRow color={LEGEND.sibling} label="노드 크기 = 피인용 · 밝기 = 영향력 인용" />
-            <LegendRow color={LEGEND.satRepo} label="위성(회청) = 공식 레포" />
-            <LegendRow color={LEGEND.satModel} label="위성(주황) = HF 모델" />
-            <LegendRow color={LEGEND.satDataset} label="위성(녹) = HF 데이터셋" />
+            <LegendRow color={LEGEND.sat} label="위성 채운 원 = 공식 레포(크기=stars)" />
+            <LegendRow kind="square" color={LEGEND.sat} label="위성 사각 = HF 모델" />
+            <LegendRow kind="ring" color={LEGEND.sat} label="위성 윤곽 원 = HF 데이터셋" />
             <LegendRow kind="ring" color={LEGEND.stub} label="윤곽 원 = 코퍼스 밖(스텁)" />
             {mode === "geneology" && <LegendRow kind="line" color={LEGEND.comet} label="혜성 꼬리 = 급상승(트렌딩)" />}
           </>
@@ -2684,11 +2687,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           // ⑦ 위성(§1.7 Task 8 Step 1): zoom≥0.5에서 노드별 최대 3점(공식 레포·모델·데이터셋).
           //   궤도 nodeR+4, 120° 간격(id 해시 위상), 장식 회전 없음 — 노드 좌표(x,y) 기준이라 진동만 동행.
           //   공식 레포=log 크기(1.5+log10(1+stars)/2), 모델·데이터셋=1.5px 고정.
+          //   G-1: 색은 SAT_COLOR 단일(Area 팔레트에서 반납) — 3종 구분은 모양(채운 원·사각·윤곽 원)이 진다.
           if (globalScale >= 0.5) {
-            const sats: { rad: number; color: string }[] = [];
-            if (n.hasOfficialRepo) sats.push({ rad: 1.5 + Math.log10(1 + n.officialRepoStars) / 2, color: "#cbd2ea" }); // 레포: 밝은 회청
-            if (n.artifactKinds.includes("model")) sats.push({ rad: 1.5, color: "#f2994a" });    // 모델: 주황(Generative 톤)
-            if (n.artifactKinds.includes("dataset")) sats.push({ rad: 1.5, color: "#5ecb8a" });  // 데이터셋: 녹(Vision 톤)
+            const sats: { shape: SatShape; rad: number }[] = [];
+            if (n.hasOfficialRepo) sats.push({ shape: SAT_SHAPE.repo, rad: 1.5 + Math.log10(1 + n.officialRepoStars) / 2 });
+            if (n.artifactKinds.includes("model")) sats.push({ shape: SAT_SHAPE.model, rad: 1.5 });
+            if (n.artifactKinds.includes("dataset")) sats.push({ shape: SAT_SHAPE.dataset, rad: 1.5 });
             if (sats.length > 0) {
               const orbit = r + 4 / globalScale;
               const j = jitters.get(n.id);
@@ -2697,10 +2701,24 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
                 const a = phase0 + (i * 2 * Math.PI) / 3; // 120° 간격
                 const sx = x + Math.cos(a) * orbit, sy = y + Math.sin(a) * orbit;
                 ctx.globalAlpha = 0.85;
-                ctx.fillStyle = sat.color;
-                ctx.beginPath();
-                ctx.arc(sx, sy, sat.rad / globalScale, 0, 2 * Math.PI);
-                ctx.fill();
+                if (sat.shape === "square") {
+                  // 사각: 반변 1.4 → 디스크 1.5 반경과 시각 면적 유사.
+                  const s = 1.4 / globalScale;
+                  ctx.fillStyle = SAT_COLOR;
+                  ctx.fillRect(sx - s, sy - s, s * 2, s * 2);
+                } else if (sat.shape === "ring") {
+                  // 윤곽 원: 채움 없음(채움-윤곽 대비로 디스크와 구분).
+                  ctx.strokeStyle = SAT_COLOR;
+                  ctx.lineWidth = 0.6 / globalScale;
+                  ctx.beginPath();
+                  ctx.arc(sx, sy, sat.rad / globalScale, 0, 2 * Math.PI);
+                  ctx.stroke();
+                } else {
+                  ctx.fillStyle = SAT_COLOR;
+                  ctx.beginPath();
+                  ctx.arc(sx, sy, sat.rad / globalScale, 0, 2 * Math.PI);
+                  ctx.fill();
+                }
               });
               ctx.globalAlpha = 1;
             }

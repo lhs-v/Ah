@@ -11,6 +11,7 @@
 
 import { useEffect, useState } from "react";
 import { CardShell, CardHead, CardSection, CardRow, SigChip, MetaChip, CARD, clamp2 } from "./card-shell";
+import { SAT_COLOR, SAT_SHAPE, type SatShape } from "./satellite-encoding";
 import { currentPathWithQuery, withFrom } from "@/app/nav-back";
 
 type Item = {
@@ -44,20 +45,27 @@ export type CardExtra = {
   venueDisplay: string | null;  // 출처 약칭
 };
 
-// 위성 색과 1:1(§1.7 Task 8 — 지도 위 점의 범례를 카드가 겸한다): 레포=회청·모델=주황·데이터셋=녹.
-const SAT = { repo: "#cbd2ea", model: "#f2994a", dataset: "#5ecb8a" } as const;
-const satDot = (c: string) => (
-  <span aria-hidden style={{ display: "inline-block", width: 7, height: 7, borderRadius: "50%", background: c, marginRight: 4, verticalAlign: "1px" }} />
-);
+// 위성 모양과 1:1(§1.7 Task 8 — 지도 위 점의 범례를 카드가 겸한다). G-1: 색은 SAT_COLOR 단일이고
+// 레포·모델·데이터셋 구분은 모양(채운 원·사각·윤곽 원)이 진다 — satellite-encoding 단일 원천.
+const satDot = (shape: SatShape) => {
+  const base: React.CSSProperties = { display: "inline-block", width: 7, height: 7, marginRight: 4, verticalAlign: "1px" };
+  const form: React.CSSProperties =
+    shape === "square"
+      ? { borderRadius: 2, background: SAT_COLOR }
+      : shape === "ring"
+        ? { borderRadius: "50%", border: `1px solid ${SAT_COLOR}`, boxSizing: "border-box" }
+        : { borderRadius: "50%", background: SAT_COLOR };
+  return <span aria-hidden style={{ ...base, ...form }} />;
+};
 
-/** 자원 줄 한 항목(A안 통일 — 07-20): [위성 색점][이름 flex·말줄임][값 오른쪽 고정].
+/** 자원 줄 한 항목(A안 통일 — 07-20): [위성 모양점][이름 flex·말줄임][값 오른쪽 고정].
  *  레포·모델·데이터셋이 이 단일 규칙을 공유 — id/링크 길이가 달라도 이름이 남는 폭에서 말줄임돼
  *  행 폭이 카드에 고정되고 값(★·외 N)이 오른쪽에 줄맞춤(전체 이름은 title 툴팁). 값 없으면 자리만 유지. */
-function ResourceRow({ dot, name, href, title, value }: { dot: string; name: string; href?: string; title?: string; value?: React.ReactNode }) {
+function ResourceRow({ shape, name, href, title, value }: { shape: SatShape; name: string; href?: string; title?: string; value?: React.ReactNode }) {
   const nameStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
   return (
     <div title={title} style={{ display: "flex", alignItems: "baseline", gap: 6, fontSize: 12, padding: "2px 0" }}>
-      {satDot(dot)}
+      {satDot(shape)}
       {href ? (
         <a href={href} target="_blank" rel="noopener noreferrer" style={{ ...nameStyle, flex: 1, minWidth: 0 }}>{name}</a>
       ) : (
@@ -206,17 +214,17 @@ export function LineageCard({
             </div>
           </div>
 
-          {/* 자원 줄(07-17e "위성에 의미 있는 정보를") = 지도 위성 점의 범례를 겸한다(색 1:1).
+          {/* 자원 줄(07-17e "위성에 의미 있는 정보를") = 지도 위성 점의 범례를 겸한다(모양 1:1 — G-1).
               A안 통일(07-20): 항목당 한 줄 [아이콘][이름 flex·말줄임][값 오른쪽 고정]. 개수·id 길이가
               달라도 세로로 쌓여 정렬 일관 — 긴 링크는 남는 폭에서 말줄임(전체는 title 툴팁). ResourceRow 단일 규칙. */}
           {(extra.officialRepoStars != null || extra.hasModel || extra.hasDataset) && (
             <div style={{ marginTop: 8 }}>
               {extra.officialRepoStars != null && (
                 <ResourceRow
-                  dot={SAT.repo}
+                  shape={SAT_SHAPE.repo}
                   name={extra.repoKey ?? "공식 코드"}
                   href={extra.repoKey ? `https://github.com/${extra.repoKey}` : undefined}
-                  title={`GitHub 레포(지도 회청 위성)${extra.repoKey ? ` — ${extra.repoKey}` : ""}`}
+                  title={`GitHub 레포(지도 채운 원 위성)${extra.repoKey ? ` — ${extra.repoKey}` : ""}`}
                   value={
                     <>
                       <span style={{ color: GOLD }}>★{extra.officialRepoStars >= 1000 ? `${(extra.officialRepoStars / 1000).toFixed(1)}k` : extra.officialRepoStars}</span>
@@ -237,19 +245,19 @@ export function LineageCard({
               {/* HF 대표 항목을 이름으로(07-17g "무엇인지 알 수 있게"): id(owner/name) + 외 N. */}
               {extra.hasModel && (
                 <ResourceRow
-                  dot={SAT.model}
+                  shape={SAT_SHAPE.model}
                   name={extra.hfModelId ?? "HF 모델"}
                   href={extra.hfModelUrl ?? undefined}
-                  title={`HuggingFace 모델(지도 주황 위성)${extra.hfModelId ? ` — ${extra.hfModelId}` : ""}${extra.hfModelCount > 1 ? ` 외 ${extra.hfModelCount - 1}개` : ""}`}
+                  title={`HuggingFace 모델(지도 사각 위성)${extra.hfModelId ? ` — ${extra.hfModelId}` : ""}${extra.hfModelCount > 1 ? ` 외 ${extra.hfModelCount - 1}개` : ""}`}
                   value={extra.hfModelCount > 1 ? <span style={{ opacity: 0.6 }}>외 {extra.hfModelCount - 1}</span> : null}
                 />
               )}
               {extra.hasDataset && (
                 <ResourceRow
-                  dot={SAT.dataset}
+                  shape={SAT_SHAPE.dataset}
                   name={extra.hfDatasetId ?? "HF 데이터셋"}
                   href={extra.hfDatasetUrl ?? undefined}
-                  title={`HuggingFace 데이터셋(지도 녹색 위성)${extra.hfDatasetId ? ` — ${extra.hfDatasetId}` : ""}${extra.hfDatasetCount > 1 ? ` 외 ${extra.hfDatasetCount - 1}개` : ""}`}
+                  title={`HuggingFace 데이터셋(지도 윤곽 원 위성)${extra.hfDatasetId ? ` — ${extra.hfDatasetId}` : ""}${extra.hfDatasetCount > 1 ? ` 외 ${extra.hfDatasetCount - 1}개` : ""}`}
                   value={extra.hfDatasetCount > 1 ? <span style={{ opacity: 0.6 }}>외 {extra.hfDatasetCount - 1}</span> : null}
                 />
               )}
