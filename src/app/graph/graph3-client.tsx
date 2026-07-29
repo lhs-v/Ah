@@ -76,7 +76,10 @@ function LegendRow(props: LegendRowProps) {
       : props.kind === "line"
         ? { width: 14, height: 0, borderTop: `2px solid ${props.color}`, alignSelf: "center" }
         : props.kind === "ring"
-          ? { width: 9, height: 9, borderRadius: "50%", border: `1.5px solid ${props.color}` }
+          // border-box: 테두리가 9×9 밖에 붙으면 외곽이 12px이 된다(전역 box-sizing 리셋 없음).
+          //   점·사각 견본은 9px이라 ring 두 줄(HF 데이터셋·스텁)만 커져, 범례가 인코딩에 없는
+          //   "윤곽 원 = 큰 마크"라는 크기 단서를 가르친다 — lineage-card satDotForm과 같은 처방.
+          ? { width: 9, height: 9, borderRadius: "50%", border: `1.5px solid ${props.color}`, boxSizing: "border-box" }
           : props.kind === "square"
             ? { width: 9, height: 9, borderRadius: 2, background: props.color }
             : { width: 9, height: 9, borderRadius: "50%", background: props.color };
