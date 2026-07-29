@@ -23,7 +23,16 @@ import { loadProgress } from "@/viewer/reading-store";
 import { authorLabel } from "@/graph/authors-format";
 import { LineageCard } from "./lineage-card";
 import { VenueDetailCard, VenueSimpleCard } from "./venue-card";
-import { SAT_COLOR, SAT_SHAPE, type SatShape } from "./satellite-encoding";
+import {
+  SAT_COLOR,
+  SAT_SHAPE,
+  SAT_BASE_RAD,
+  satRepoBaseRad,
+  satRadius,
+  satRingLineWidth,
+  satOrbit,
+  type SatShape,
+} from "./satellite-encoding";
 import { cometColor } from "./comet-color";
 import { topAreaLabels, showsAreaKey, type AreaCount } from "@/graph/area-legend";
 
@@ -2730,24 +2739,28 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             }
           }
           // ⑦ 위성(§1.7 Task 8 Step 1): zoom≥0.5에서 노드별 최대 3점(공식 레포·모델·데이터셋).
-          //   궤도 nodeR+4, 120° 간격(id 해시 위상), 장식 회전 없음 — 노드 좌표(x,y) 기준이라 진동만 동행.
-          //   크기 입구는 rad 하나: 공식 레포=log(1.5+log10(1+stars)/2), 모델·데이터셋=1.5 고정.
+          //   120° 간격(id 해시 위상), 장식 회전 없음 — 노드 좌표(x,y) 기준이라 진동만 동행.
           //   G-1: 색은 SAT_COLOR 단일(Area 팔레트에서 반납) — 3종 구분은 모양(채운 원·사각·윤곽 원)이 진다.
+          //   크기·궤도 기하는 satellite-encoding 단일 원천(여기에 크기 리터럴을 두지 않는다):
+          //   구 `sat.rad / globalScale`은 화면 반경 1.5px 상수라 확대해도 위성이 커지지 않았고,
+          //   그 크기에서는 disc·square가 사실상 같은 실루엣이었다 — 모양 인코딩이 성립하지 않았다.
           if (globalScale >= 0.5) {
             const sats: { shape: SatShape; rad: number }[] = [];
-            if (n.hasOfficialRepo) sats.push({ shape: SAT_SHAPE.repo, rad: 1.5 + Math.log10(1 + n.officialRepoStars) / 2 });
-            if (n.artifactKinds.includes("model")) sats.push({ shape: SAT_SHAPE.model, rad: 1.5 });
-            if (n.artifactKinds.includes("dataset")) sats.push({ shape: SAT_SHAPE.dataset, rad: 1.5 });
+            if (n.hasOfficialRepo) sats.push({ shape: SAT_SHAPE.repo, rad: satRepoBaseRad(n.officialRepoStars) });
+            if (n.artifactKinds.includes("model")) sats.push({ shape: SAT_SHAPE.model, rad: SAT_BASE_RAD });
+            if (n.artifactKinds.includes("dataset")) sats.push({ shape: SAT_SHAPE.dataset, rad: SAT_BASE_RAD });
             if (sats.length > 0) {
-              const orbit = r + 4 / globalScale;
+              const shown = sats.slice(0, 3);
+              // 노드 가장자리 기준 공유 궤도 — 커진 위성이 노드·흔적 링을 덮지 않게(중심 기준 금지).
+              const orbit = satOrbit(r, shown.map((s) => s.rad), globalScale);
               const j = jitters.get(n.id);
               const phase0 = j ? j.phase : 0; // id 해시 위상(결정적 시작각)
               ctx.save(); // 이웃 관례(스텁·흔적 블록)와 동일 — strokeStyle·lineWidth·alpha를 밖으로 흘리지 않는다
               ctx.globalAlpha = 0.85;
-              sats.slice(0, 3).forEach((sat, i) => {
+              shown.forEach((sat, i) => {
                 const a = phase0 + (i * 2 * Math.PI) / 3; // 120° 간격
                 const sx = x + Math.cos(a) * orbit, sy = y + Math.sin(a) * orbit;
-                const rad = sat.rad / globalScale;
+                const rad = satRadius(sat.rad, globalScale);
                 switch (sat.shape) {
                   case "disc":
                     ctx.fillStyle = SAT_COLOR;
@@ -2764,8 +2777,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
                   }
                   case "ring":
                     // 윤곽 원: 채움 없음(채움-윤곽 대비로 디스크와 구분).
+                    // 선폭은 화면 1px 하한이 있어야 완전히 칠해지는 픽셀이 생긴다 — 구 0.6px는 '어두운 점'이었다.
                     ctx.strokeStyle = SAT_COLOR;
-                    ctx.lineWidth = 0.6 / globalScale;
+                    ctx.lineWidth = satRingLineWidth(rad, globalScale);
                     ctx.beginPath();
                     ctx.arc(sx, sy, rad, 0, 2 * Math.PI);
                     ctx.stroke();
