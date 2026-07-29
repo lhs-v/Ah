@@ -4,6 +4,8 @@ import {
   SAT_SHAPE,
   SAT_BASE_RAD,
   SAT_ZOOM_PIVOT,
+  SAT_SQUARE_FACTOR,
+  type SatShape,
   satRadius,
   satRingLineWidth,
   satRepoBaseRad,
@@ -172,41 +174,73 @@ describe("graph/satellite-encoding — 모양이 판독될 만큼의 화면 픽�
     expect(satRepoBaseRad(0)).toBe(SAT_BASE_RAD);
   });
 
-  it("궤도가 가장자리 기준이다 — 위성이 노드도, traceOn 링도 덮지 않는다", () => {
-    // 위성이 커졌으므로 궤도가 중심 기준(node r + 4/globalScale)이면 노드를 덮는다.
-    // 또 traceOn 진행 호가 r + 2.4/globalScale에 선폭 2/globalScale로 그려져 바깥 끝이
-    // 노드 edge + 3.4 화면 px — 위성 안쪽 끝은 그보다 더 밖이어야 한다.
+  /** 모양별 실제 발자국(그래프 단위) — graph3-client가 그리는 도형에서 직접 유도한다.
+   *  이 표를 satOuterExtent에서 가져오지 않는 것이 요점이다: 예전 이 테스트는 모든 모양에
+   *  윤곽 원 공식을 적용해 `4.5 > 3.4`라는 항등식으로 축약됐고, 그래서 어떤 기하를 넣어도
+   *  통과했다(사각 모서리가 궤도 여유를 뚫고 나간 것을 놓친 이유).
+   *    · disc   — ctx.arc(rad) + fill()            → rad
+   *    · square — fillRect(반변 = rad×계수)         → 모서리 대각선 rad×계수×√2
+   *    · ring   — ctx.arc(rad) + stroke(lineWidth) → rad + 선폭/2 */
+  const footprint = (shape: SatShape, base: number, gs: number): number => {
+    const rad = satRadius(base, gs);
+    switch (shape) {
+      case "disc": return rad;
+      case "square": return rad * SAT_SQUARE_FACTOR * Math.SQRT2;
+      case "ring": return rad + satRingLineWidth(rad, gs) / 2;
+    }
+  };
+
+  it("궤도가 가장자리 기준이다 — 어떤 모양도 노드·traceOn 링을 덮지 않는다", () => {
+    // 궤도가 중심 기준(node r + 4/globalScale)이면 커진 위성이 노드를 덮는다. 또 traceOn 진행 호가
+    // r + 2.4/globalScale에 선폭 2/globalScale로 그려져 바깥 끝이 노드 edge + 3.4 화면 px —
+    // 위성의 노드 쪽 끝은 모든 모양에서 그보다 밖이어야 한다(가장 먼 점은 사각의 모서리다).
     const TRACE_RING_OUTER_PX = 3.4;
     const nodeRads = [7, 12, 30]; // nodeRadiusByCitations 치역(그래프 단위)
-    const satSets: number[][] = [
-      [SAT_BASE_RAD],
-      [SAT_BASE_RAD, SAT_BASE_RAD],
-      [satRepoBaseRad(99_999), SAT_BASE_RAD, SAT_BASE_RAD], // 최대 크기 레포 동반(최악)
+    const satSets: { shape: SatShape; rad: number }[][] = [
+      [{ shape: SAT_SHAPE.model, rad: SAT_BASE_RAD }],                                   // 사각 단독(최악: 모서리가 최대 발자국)
+      [{ shape: SAT_SHAPE.model, rad: SAT_BASE_RAD }, { shape: SAT_SHAPE.dataset, rad: SAT_BASE_RAD }],
+      [{ shape: SAT_SHAPE.repo, rad: satRepoBaseRad(5) }, { shape: SAT_SHAPE.model, rad: SAT_BASE_RAD }], // 저스타 레포 + 사각
+      [{ shape: SAT_SHAPE.repo, rad: satRepoBaseRad(99_999) },                           // 최대 레포가 최대 발자국인 구성
+       { shape: SAT_SHAPE.model, rad: SAT_BASE_RAD },
+       { shape: SAT_SHAPE.dataset, rad: SAT_BASE_RAD }],
     ];
     const gapsPx: number[] = [];
     for (const gs of zooms(MIN_GS, MAX_GS, 0.25)) {
       for (const r of nodeRads) {
         for (const set of satSets) {
           const orbit = satOrbit(r, set, gs);
-          for (const base of set) {
-            const rad = satRadius(base, gs);
-            // 위성의 노드 쪽 끝(윤곽 원은 선폭 절반이 rad 밖으로 나간다)까지의 화면 px 간격.
-            const innerGapPx = (orbit - rad - satRingLineWidth(rad, gs) / 2 - r) * gs;
-            expect(innerGapPx, `gs=${gs} r=${r} base=${base}`).toBeGreaterThan(TRACE_RING_OUTER_PX);
+          let minGap = Infinity;
+          for (const sat of set) {
+            const innerGapPx = (orbit - footprint(sat.shape, sat.rad, gs) - r) * gs;
+            expect(innerGapPx, `gs=${gs} r=${r} ${sat.shape}(${sat.rad})`).toBeGreaterThan(TRACE_RING_OUTER_PX);
+            minGap = Math.min(minGap, innerGapPx);
           }
-          const maxBase = Math.max(...set);
-          const maxRad = satRadius(maxBase, gs);
-          gapsPx.push((orbit - maxRad - satRingLineWidth(maxRad, gs) / 2 - r) * gs);
+          gapsPx.push(minGap); // 가장 바깥까지 뻗는 위성 기준 간격
         }
       }
     }
-    // 가장 큰 위성 기준 간격은 배율·노드 크기·위성 구성과 무관한 상수 — 궤도가 화면에서 일정하게 읽힌다.
+    // 그 간격은 배율·노드 크기·위성 구성과 무관한 상수 — 궤도가 화면에서 일정하게 읽힌다.
     for (const g of gapsPx) expect(g).toBeCloseTo(gapsPx[0], 6);
+  });
+
+  it("사각은 모서리가 원보다 멀리 뻗는다 — 궤도 여유가 그 대각선을 반영해야 한다", () => {
+    // 결함의 형태를 직접 못박는다: 사각의 최대 반경은 반변이 아니라 대각선이다.
+    // (윤곽 원 공식 rad+선폭/2 = 최대 1.15×rad로는 1.315×rad인 이 모서리를 절대 덮지 못한다.)
+    for (const gs of [MIN_GS, 1.5, 4, MAX_GS]) {
+      const rad = satRadius(SAT_BASE_RAD, gs);
+      expect(footprint(SAT_SHAPE.model, SAT_BASE_RAD, gs), `gs=${gs}`)
+        .toBeGreaterThan(footprint(SAT_SHAPE.dataset, SAT_BASE_RAD, gs));
+      expect(footprint(SAT_SHAPE.model, SAT_BASE_RAD, gs)).toBeCloseTo(rad * 1.3152, 3);
+    }
   });
 
   it("한 노드의 위성들은 하나의 궤도를 공유한다(위성마다 다른 반경 금지)", () => {
     // 궤도로 읽히려면 세 점이 같은 원 위에 있어야 한다 — satOrbit은 위성 목록 전체에 대해 값 하나를 준다.
-    const set = [satRepoBaseRad(1_000), SAT_BASE_RAD, SAT_BASE_RAD];
+    const set: { shape: SatShape; rad: number }[] = [
+      { shape: SAT_SHAPE.repo, rad: satRepoBaseRad(1_000) },
+      { shape: SAT_SHAPE.model, rad: SAT_BASE_RAD },
+      { shape: SAT_SHAPE.dataset, rad: SAT_BASE_RAD },
+    ];
     for (const gs of [MIN_GS, 1, 2, 4, MAX_GS]) {
       expect(typeof satOrbit(12, set, gs)).toBe("number");
       // 구성 순서가 바뀌어도 같은 궤도(정렬 의존 없음).

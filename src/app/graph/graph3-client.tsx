@@ -27,6 +27,7 @@ import {
   SAT_COLOR,
   SAT_SHAPE,
   SAT_BASE_RAD,
+  SAT_SQUARE_FACTOR,
   satRepoBaseRad,
   satRadius,
   satRingLineWidth,
@@ -2767,7 +2768,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             if (sats.length > 0) {
               const shown = sats.slice(0, 3);
               // 노드 가장자리 기준 공유 궤도 — 커진 위성이 노드·흔적 링을 덮지 않게(중심 기준 금지).
-              const orbit = satOrbit(r, shown.map((s) => s.rad), globalScale);
+              const orbit = satOrbit(r, shown, globalScale);
               const j = jitters.get(n.id);
               const phase0 = j ? j.phase : 0; // id 해시 위상(결정적 시작각)
               ctx.save(); // 이웃 관례(스텁·흔적 블록)와 동일 — strokeStyle·lineWidth·alpha를 밖으로 흘리지 않는다
@@ -2784,8 +2785,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
                     ctx.fill();
                     break;
                   case "square": {
-                    // 사각 반변 = 디스크 반경 × 0.93(시각 면적 등가 근사 √π/2≈0.886에 근접) — 크기 입구는 rad 하나
-                    const s = rad * 0.93;
+                    // 사각 반변 — 계수는 satellite-encoding 단일 원천(궤도 여유 계산이 같은 값을 봐야 한다)
+                    const s = rad * SAT_SQUARE_FACTOR;
                     ctx.fillStyle = SAT_COLOR;
                     ctx.fillRect(sx - s, sy - s, s * 2, s * 2);
                     break;
