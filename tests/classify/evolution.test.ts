@@ -69,7 +69,7 @@ async function makeMergeProposal(
   return row.id;
 }
 
-// F-1 실측: seedMyAreas 직후만으로 이미 PALETTE 6색이 전부 소진된다(비-misc 7개 중 audio가
+// F-1 실측: seedMyAreas 직후만으로 이미 AREA_PALETTE 6색이 전부 소진된다(비-misc 7개 중 audio가
 // multimodal과 색을 공유 — 6개 고유 색이 6색 팔레트를 정확히 다 씀). 그래서 "성공하는 split" 시나리오를
 // 만들려면 먼저 색 자리를 연다 — 대상 외 Area 2개를 merged로 비활성화(활성 비-misc 7→5,
 // TOP_CAP=6 이내로도 들어오고 고유 색 2자리도 함께 열린다). foundations·rl-agents는 어느 성공 테스트의
@@ -158,7 +158,7 @@ describe("executeSplit — 분화 실행", () => {
 
   it("팔레트 소진 시 executeSplit은 회색으로 성공하지 않고 거부한다(색 자리 없음)", async () => {
     const db = await createTestDb();
-    // 실측(2026-07-25): seedMyAreas 직후만으로 이미 PALETTE 6색이 전부 소진된다(비-misc 7개 중
+    // 실측(2026-07-25): seedMyAreas 직후만으로 이미 AREA_PALETTE 6색이 전부 소진된다(비-misc 7개 중
     // audio가 multimodal과 색을 공유 — 6개 고유 색이 팔레트 6색을 정확히 다 씀). 색 자리를 별도로
     // 비우지 않고 그대로 split을 시도 — 회색(MISC_HUE)으로 조용히 성공해서는 안 된다.
     await seedMyAreas(db);

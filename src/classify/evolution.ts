@@ -9,7 +9,7 @@
  *  - taskAreaMap 재배치는 source(seed|manual|inbox|cwc_area)를 절대 바꾸지 않는다(수동 판단 보존, 가드레일 §6.5).
  *  - merge는 멱등(이미 merged면 no-op).
  *  - 색은 새로 발명하지 않는다 — LANE_HUE 팔레트에서 미사용 슬롯을 재배정.
- *    F-1(2026-07-25 실측): PALETTE 6색 전부 소진 시 과거엔 misc 회색으로 조용히 폴백했다 —
+ *    F-1(2026-07-25 실측): AREA_PALETTE 6색 전부 소진 시 과거엔 misc 회색으로 조용히 폴백했다 —
  *    이는 "색 자리 없음"을 사용자에게 은폐하는 실버그였다. 지금은 회색 생성 없이 정직하게 거부한다
  *    ({ok:false, error:"색 자리 없음 — 기존 분야 반납(강등·병합) 먼저"}). 정리는 사람 결정(F-2 이후).
  */
@@ -21,7 +21,9 @@ import { myAreas, taskAreaMap, classifyInbox, tasks, paperTasks } from "@/db/sch
 type Db = any;
 
 // LANE_HUE 팔레트(my-areas.ts HUE와 동기화 — 새 색 발명 금지). 분화 시 미사용 슬롯 우선 재배정.
-const PALETTE = [
+// export 이유(G-1): 분화로 태어난 Area가 받는 hue의 원천이라, "Area 색과 충돌 금지" 계약 테스트가
+// MY_AREA_SEED와 함께 이 배열도 순회해야 한다(한쪽만 검사하면 다른 쪽이 고명도 슬롯을 얻을 때 구멍).
+export const AREA_PALETTE = [
   "#6f9dff", // lm (G-2b: --link 충돌 해소 — my-areas.ts HUE와 동기화)
   "#5ecb8a", // vision
   "#f2994a", // generative
@@ -30,7 +32,7 @@ const PALETTE = [
   "#8a9bb5", // foundations
 ] as const;
 // TOP_CAP: 활성 Area 상한(misc 제외). 스펙 §5c "6+misc=7" 정합(구 CAP=8은 2 어긋나 있었다 — F-1).
-// PALETTE.length(6)와 의도적으로 동일 — 상한과 색 예산이 같은 6이라 "상한 이내 = 색 자리 있음"이 보장된다.
+// AREA_PALETTE.length(6)와 의도적으로 동일 — 상한과 색 예산이 같은 6이라 "상한 이내 = 색 자리 있음"이 보장된다.
 const TOP_CAP = 6;
 
 export type EvolutionResult = { ok: boolean; error?: string; areaId?: string };
@@ -100,7 +102,7 @@ export async function computeSplitLine(
  *  - 새 Area 이름 = dominantName(지배 태스크명), hue = 미사용 팔레트 슬롯, position = 말미.
  *  - 활성(misc 제외) 7번째가 되면 거부(TOP_CAP=6).
  *  - F-1: 미사용 팔레트 슬롯이 없으면 회색으로 성공시키지 않고 정직 실패({ok:false, error:"색 자리 없음"}).
- *    이 체크를 상한 체크보다 먼저 한다 — PALETTE.length === TOP_CAP(둘 다 6)이라 "상한 이내"이면
+ *    이 체크를 상한 체크보다 먼저 한다 — AREA_PALETTE.length === TOP_CAP(둘 다 6)이라 "상한 이내"이면
  *    수학적으로 항상 빈 색이 최소 1개 보장되므로(활성 비-misc ≤ 5 → 서로 다른 색 최대 5개 소비),
  *    "색 자리 없음"이 뜨는 상황은 이미 상한도 넘긴 상태(또는 그와 동치)뿐이다 — 더 구체적인 사유를 먼저 알린다.
  */
@@ -122,7 +124,7 @@ export async function executeSplit(db: Db, proposalId: string): Promise<Evolutio
 
   // 미사용 팔레트 슬롯 확인 — 없으면 회색(MISC_HUE)으로 조용히 성공시키지 않고 거부한다(F-1).
   const usedHues = new Set(activeAreas.map((a: typeof myAreas.$inferSelect) => a.hue));
-  const freeHue = PALETTE.find((h) => !usedHues.has(h));
+  const freeHue = AREA_PALETTE.find((h) => !usedHues.has(h));
   if (!freeHue) {
     return { ok: false, error: "색 자리 없음 — 기존 분야 반납(강등·병합) 먼저" };
   }

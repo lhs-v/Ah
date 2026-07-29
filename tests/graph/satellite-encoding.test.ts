@@ -1,0 +1,264 @@
+import { describe, it, expect } from "vitest";
+import {
+  SAT_COLOR,
+  SAT_SHAPE,
+  SAT_BASE_RAD,
+  SAT_ZOOM_PIVOT,
+  SAT_SQUARE_FACTOR,
+  type SatShape,
+  satRadius,
+  satRingLineWidth,
+  satRepoBaseRad,
+  satOrbit,
+} from "@/app/graph/satellite-encoding";
+import { COMET_RGB } from "@/app/graph/comet-color";
+import { MY_AREA_SEED } from "@/classify/my-areas";
+import { AREA_PALETTE } from "@/classify/evolution";
+
+// 지도의 비-Area 채널(위성·혜성)이 Area 색 예산을 먹지 않는다는 계약(G-1). 실사고 3건:
+//   · satModel=#f2994a = HUE.generative 완전 동일, satDataset=#5ecb8a = HUE.vision 동일
+//     → 궤도 점이 "생성모델 논문"인지 "HF 모델 아티팩트"인지 지도에서 구분 불가.
+//   · 계보 카드 🔥 트렌딩도 #f2994a(=HUE.generative) — 카드는 지도 점의 범례를 겸하는 자리다.
+// 위성은 모양으로, 혜성은 자기 머리색으로 구분한다 — 둘 다 Area hue를 침범하지 않는다.
+
+/** 명도 차 임계 — 위성(무채 고명도)이 어느 Area hue와도 이만큼은 벌어져야 한다.
+ *  회청 근접 재발 방지: satRepo=#cbd2ea가 HUE.foundations=#8a9bb5와 같은 회청 대역이었다. */
+const MIN_LUMINANCE_GAP = 0.18;
+
+/** Area hue의 두 원천을 모두 덮는다(중복 제거·출처 표기):
+ *   · MY_AREA_SEED — 시드 8종의 hue.
+ *   · AREA_PALETTE — 분화로 태어난 Area가 받는 슬롯(evolution.ts의 독립 선언).
+ *  현재 두 배열의 값은 겹치지만 선언이 독립이라, 한쪽만 순회하면 다른 쪽이 고명도 슬롯을 얻을 때
+ *  테스트는 통과한 채 지도에서 충돌한다. */
+const AREA_HUES: { hue: string; src: string }[] = (() => {
+  const seen = new Map<string, string>();
+  for (const a of MY_AREA_SEED) seen.set(a.hue.toLowerCase(), `MY_AREA_SEED:${a.slug}`);
+  for (const h of AREA_PALETTE) if (!seen.has(h.toLowerCase())) seen.set(h.toLowerCase(), "AREA_PALETTE");
+  return [...seen].map(([hue, src]) => ({ hue, src }));
+})();
+
+/** hex(#rrggbb) → WCAG 상대휘도(0~1). 표준식을 테스트 내부에 순수 구현(구현 코드와 독립적으로 검증).
+ *  L = 0.2126R + 0.7152G + 0.0722B, 각 채널은 sRGB 역감마 적용. */
+function relativeLuminance(hex: string): number {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) throw new Error(`relativeLuminance: 잘못된 hex — ${hex}`);
+  const n = parseInt(m[1], 16);
+  const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  const r = lin(((n >> 16) & 255) / 255);
+  const g = lin(((n >> 8) & 255) / 255);
+  const b = lin((n & 255) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** 두 색의 상대휘도 차(절댓값). */
+const luminanceGap = (a: string, b: string) => Math.abs(relativeLuminance(a) - relativeLuminance(b));
+
+/** hex → "r,g,b"(COMET_RGB와 같은 표기)로. 표기가 달라 충돌을 못 보는 일이 없게 한쪽으로 모은다. */
+const rgbTriple = (hex: string): string => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) throw new Error(`rgbTriple: 잘못된 hex — ${hex}`);
+  const n = parseInt(m[1], 16);
+  return `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`;
+};
+
+/** "r,g,b" → hex(휘도 헬퍼 재사용용 — 임계·계산식을 혜성용으로 복제하지 않는다). */
+const hexOfTriple = (t: string): string =>
+  "#" + t.split(",").map((c) => Number(c).toString(16).padStart(2, "0")).join("");
+
+describe("graph/satellite-encoding — 위성을 색 채널에서 퇴출(G-1)", () => {
+  it("두 hue 원천(시드·분화 팔레트)을 모두 순회한다", () => {
+    // 계약의 커버리지 자체를 못박는다 — 원천이 늘거나 순회가 빠지면 여기서 먼저 깨진다.
+    expect(AREA_HUES.length).toBeGreaterThanOrEqual(new Set(MY_AREA_SEED.map((a) => a.hue.toLowerCase())).size);
+    for (const h of AREA_PALETTE) expect(AREA_HUES.map((a) => a.hue)).toContain(h.toLowerCase());
+  });
+
+  it("위성 색은 어떤 Area hue와도 동일하지 않다(색 예산 반납)", () => {
+    expect(AREA_HUES.map((a) => a.hue)).not.toContain(SAT_COLOR.toLowerCase());
+  });
+
+  it("위성 색은 모든 Area hue와 충분히 밝기 차이가 난다(회청 근접 재발 방지)", () => {
+    // 위성은 무채 고명도이므로 hue 간격은 무의미 → '명도 차 ≥ 임계'를 계약으로 못박는다.
+    for (const a of AREA_HUES) {
+      expect(luminanceGap(SAT_COLOR, a.hue), `${a.src}(${a.hue}) 명도 차`).toBeGreaterThanOrEqual(MIN_LUMINANCE_GAP);
+    }
+  });
+
+  it("위성 3종은 서로 다른 모양으로 구분된다(색 아님)", () => {
+    const shapes = Object.values(SAT_SHAPE);
+    expect(new Set(shapes).size).toBe(shapes.length);
+  });
+});
+
+// ── 크기·궤도 기하 계약 ────────────────────────────────────────────────────────
+// 왜 이 블록이 존재하는가: 위 "모양이 서로 다르다" 테스트는 문자열 3개가 서로 다른지만 봤다.
+// 그 계약을 통과한 채 `rad = sat.rad / globalScale`(=화면 반경 1.5px 상수)이 배포됐고, 실측 결과
+//   · disc와 square가 4×4px bbox에서 peak alpha 0.85로 사실상 동일(차이는 모서리 4픽셀)
+//   · ring은 선폭 0.6px < 1px라 완전히 칠해지는 픽셀이 하나도 없어 '어두운 점'으로 읽힘
+//   · 노드 원은 /globalScale을 안 하므로, 확대할수록 위성만 상대적으로 작아짐(식별하려는 바로 그 순간)
+// 즉 "모양으로 구분한다"는 주장은 픽셀이 그만큼 있어야 성립한다. 아래 테스트는 그 지각적 전제를
+// 산술로 바꿔 못박는다 — 모양 문자열이 아니라 화면 px가 계약이다.
+describe("graph/satellite-encoding — 모양이 판독될 만큼의 화면 픽셀이 있는가(G-1 회귀)", () => {
+  /** 렌더 게이트(graph3-client 위성 블록: globalScale ≥ 0.5)와 실사용 확대 상한. */
+  const MIN_GS = 0.5;
+  const MAX_GS = 8;
+
+  /** [from, to] 구간 표본(부동소수 누적 오차 없이). */
+  const zooms = (from: number, to: number, step: number): number[] => {
+    const out: number[] = [];
+    for (let i = 0; from + i * step <= to + 1e-9; i++) out.push(from + i * step);
+    return out;
+  };
+
+  /** 화면 반경(px). 캔버스 ctx가 globalScale로 스케일되므로 화면 px = 그래프 단위 × globalScale. */
+  const screenRad = (baseRad: number, gs: number): number => satRadius(baseRad, gs) * gs;
+
+  it("피벗 이하에서 화면 반경이 배율과 무관하게 상수다(원경 과밀 방지)", () => {
+    const ref = screenRad(SAT_BASE_RAD, MIN_GS);
+    for (const gs of zooms(MIN_GS, SAT_ZOOM_PIVOT, 0.05)) {
+      expect(screenRad(SAT_BASE_RAD, gs), `gs=${gs}`).toBeCloseTo(ref, 10);
+    }
+    // 상수 구간의 값이 곧 base — "sat.rad = 피벗 이하에서의 화면 px 반경"이라는 단위 약속.
+    expect(ref).toBeCloseTo(SAT_BASE_RAD, 10);
+  });
+
+  it("피벗 위에서 화면 반경이 단조 증가한다 — 구 rad/globalScale이 어긴 바로 그 성질", () => {
+    // 구식은 전 구간에서 화면 반경 1.5px 상수였다: 0.5→4로 확대해도 위성이 1픽셀도 커지지 않았다.
+    const above = zooms(SAT_ZOOM_PIVOT, MAX_GS, 0.25);
+    for (let i = 1; i < above.length; i++) {
+      expect(screenRad(SAT_BASE_RAD, above[i]), `gs=${above[i]}`).toBeGreaterThan(screenRad(SAT_BASE_RAD, above[i - 1]));
+    }
+    // 확대가 실제로 '보상'이 되는 정도인지: 4배율 위성은 1배율보다 2배 넘게 크다.
+    expect(screenRad(SAT_BASE_RAD, 4)).toBeGreaterThan(screenRad(SAT_BASE_RAD, 1) * 2);
+  });
+
+  it("최저 렌더 배율(0.5)에서도 모델·데이터셋 화면 지름이 6px 이상이다", () => {
+    // 임계 6px의 근거: 지름 6px이면 사각의 반변이 ~2.8px이고 모서리가 원보다 반변×(√2−1)≈1.2px
+    //   더 뻗는다 — 안티에일리어싱 후에도 '각'이 면으로 남는다. 윤곽 원도 안에 구멍이 남는다(아래 테스트).
+    //   구식 1.5px(지름 3px)에서는 모서리 차가 0.6px라 모서리 4픽셀의 미세한 명도차로만 남았다.
+    expect(screenRad(SAT_BASE_RAD, MIN_GS) * 2).toBeGreaterThanOrEqual(6);
+  });
+
+  it("윤곽 원 화면 선폭이 [0.5, 8] 전 구간에서 1px 이상이다", () => {
+    // 1px 미만이면 어떤 픽셀도 완전 피복되지 않아 최대 알파가 선폭에 비례해 떨어진다 —
+    // 실측 peak alpha 0.40~0.54. 사용자에게는 '윤곽 원'이 아니라 '어두운 점'이었다.
+    for (const gs of zooms(MIN_GS, MAX_GS, 0.05)) {
+      const rad = satRadius(SAT_BASE_RAD, gs);
+      expect(satRingLineWidth(rad, gs) * gs, `gs=${gs}`).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it("윤곽 원 안쪽 구멍이 모든 배율에서 남는다 — 채운 원과 구분되는 유일한 근거", () => {
+    // 선폭 하한만 두면 고배율에서 선이 반경을 다 먹어 '채운 원'이 될 수 있다(=disc와 충돌).
+    // 선폭이 반경에 비례하는 항을 함께 두는 이유가 이것이다.
+    for (const gs of zooms(MIN_GS, MAX_GS, 0.25)) {
+      const rad = satRadius(SAT_BASE_RAD, gs);
+      const holeDiameterPx = (rad - satRingLineWidth(rad, gs) / 2) * gs * 2;
+      expect(holeDiameterPx, `gs=${gs}`).toBeGreaterThanOrEqual(4);
+    }
+  });
+
+  it("레포 stars 로그 인코딩이 보존된다 — 별이 많으면 반드시 크다(여러 배율에서)", () => {
+    const starSteps = [0, 9, 99, 999, 9_999, 99_999];
+    for (const gs of [MIN_GS, 1, SAT_ZOOM_PIVOT, 4, MAX_GS]) {
+      for (let i = 1; i < starSteps.length; i++) {
+        expect(
+          screenRad(satRepoBaseRad(starSteps[i]), gs),
+          `stars ${starSteps[i - 1]}→${starSteps[i]} @gs=${gs}`,
+        ).toBeGreaterThan(screenRad(satRepoBaseRad(starSteps[i - 1]), gs));
+      }
+    }
+    // 로그다(선형이 아니다): 10배마다 같은 증가폭. 계수 1/2 유지 → 10배당 반경 +0.5px.
+    expect(satRepoBaseRad(999) - satRepoBaseRad(99)).toBeCloseTo(satRepoBaseRad(99) - satRepoBaseRad(9), 10);
+    expect(satRepoBaseRad(99) - satRepoBaseRad(9)).toBeCloseTo(0.5, 10);
+    // 별 0개 레포는 모델·데이터셋과 같은 기준 반경에서 출발한다(크기 입구가 하나라는 뜻).
+    expect(satRepoBaseRad(0)).toBe(SAT_BASE_RAD);
+  });
+
+  /** 모양별 실제 발자국(그래프 단위) — graph3-client가 그리는 도형에서 직접 유도한다.
+   *  이 표를 satOuterExtent에서 가져오지 않는 것이 요점이다: 예전 이 테스트는 모든 모양에
+   *  윤곽 원 공식을 적용해 `4.5 > 3.4`라는 항등식으로 축약됐고, 그래서 어떤 기하를 넣어도
+   *  통과했다(사각 모서리가 궤도 여유를 뚫고 나간 것을 놓친 이유).
+   *    · disc   — ctx.arc(rad) + fill()            → rad
+   *    · square — fillRect(반변 = rad×계수)         → 모서리 대각선 rad×계수×√2
+   *    · ring   — ctx.arc(rad) + stroke(lineWidth) → rad + 선폭/2 */
+  const footprint = (shape: SatShape, base: number, gs: number): number => {
+    const rad = satRadius(base, gs);
+    switch (shape) {
+      case "disc": return rad;
+      case "square": return rad * SAT_SQUARE_FACTOR * Math.SQRT2;
+      case "ring": return rad + satRingLineWidth(rad, gs) / 2;
+    }
+  };
+
+  it("궤도가 가장자리 기준이다 — 어떤 모양도 노드·traceOn 링을 덮지 않는다", () => {
+    // 궤도가 중심 기준(node r + 4/globalScale)이면 커진 위성이 노드를 덮는다. 또 traceOn 진행 호가
+    // r + 2.4/globalScale에 선폭 2/globalScale로 그려져 바깥 끝이 노드 edge + 3.4 화면 px —
+    // 위성의 노드 쪽 끝은 모든 모양에서 그보다 밖이어야 한다(가장 먼 점은 사각의 모서리다).
+    const TRACE_RING_OUTER_PX = 3.4;
+    const nodeRads = [7, 12, 30]; // nodeRadiusByCitations 치역(그래프 단위)
+    const satSets: { shape: SatShape; rad: number }[][] = [
+      [{ shape: SAT_SHAPE.model, rad: SAT_BASE_RAD }],                                   // 사각 단독(최악: 모서리가 최대 발자국)
+      [{ shape: SAT_SHAPE.model, rad: SAT_BASE_RAD }, { shape: SAT_SHAPE.dataset, rad: SAT_BASE_RAD }],
+      [{ shape: SAT_SHAPE.repo, rad: satRepoBaseRad(5) }, { shape: SAT_SHAPE.model, rad: SAT_BASE_RAD }], // 저스타 레포 + 사각
+      [{ shape: SAT_SHAPE.repo, rad: satRepoBaseRad(99_999) },                           // 최대 레포가 최대 발자국인 구성
+       { shape: SAT_SHAPE.model, rad: SAT_BASE_RAD },
+       { shape: SAT_SHAPE.dataset, rad: SAT_BASE_RAD }],
+    ];
+    const gapsPx: number[] = [];
+    for (const gs of zooms(MIN_GS, MAX_GS, 0.25)) {
+      for (const r of nodeRads) {
+        for (const set of satSets) {
+          const orbit = satOrbit(r, set, gs);
+          let minGap = Infinity;
+          for (const sat of set) {
+            const innerGapPx = (orbit - footprint(sat.shape, sat.rad, gs) - r) * gs;
+            expect(innerGapPx, `gs=${gs} r=${r} ${sat.shape}(${sat.rad})`).toBeGreaterThan(TRACE_RING_OUTER_PX);
+            minGap = Math.min(minGap, innerGapPx);
+          }
+          gapsPx.push(minGap); // 가장 바깥까지 뻗는 위성 기준 간격
+        }
+      }
+    }
+    // 그 간격은 배율·노드 크기·위성 구성과 무관한 상수 — 궤도가 화면에서 일정하게 읽힌다.
+    for (const g of gapsPx) expect(g).toBeCloseTo(gapsPx[0], 6);
+  });
+
+  it("사각은 모서리가 원보다 멀리 뻗는다 — 궤도 여유가 그 대각선을 반영해야 한다", () => {
+    // 결함의 형태를 직접 못박는다: 사각의 최대 반경은 반변이 아니라 대각선이다.
+    // (윤곽 원 공식 rad+선폭/2 = 최대 1.15×rad로는 1.315×rad인 이 모서리를 절대 덮지 못한다.)
+    for (const gs of [MIN_GS, 1.5, 4, MAX_GS]) {
+      const rad = satRadius(SAT_BASE_RAD, gs);
+      expect(footprint(SAT_SHAPE.model, SAT_BASE_RAD, gs), `gs=${gs}`)
+        .toBeGreaterThan(footprint(SAT_SHAPE.dataset, SAT_BASE_RAD, gs));
+      expect(footprint(SAT_SHAPE.model, SAT_BASE_RAD, gs)).toBeCloseTo(rad * 1.3152, 3);
+    }
+  });
+
+  it("한 노드의 위성들은 하나의 궤도를 공유한다(위성마다 다른 반경 금지)", () => {
+    // 궤도로 읽히려면 세 점이 같은 원 위에 있어야 한다 — satOrbit은 위성 목록 전체에 대해 값 하나를 준다.
+    const set: { shape: SatShape; rad: number }[] = [
+      { shape: SAT_SHAPE.repo, rad: satRepoBaseRad(1_000) },
+      { shape: SAT_SHAPE.model, rad: SAT_BASE_RAD },
+      { shape: SAT_SHAPE.dataset, rad: SAT_BASE_RAD },
+    ];
+    for (const gs of [MIN_GS, 1, 2, 4, MAX_GS]) {
+      expect(typeof satOrbit(12, set, gs)).toBe("number");
+      // 구성 순서가 바뀌어도 같은 궤도(정렬 의존 없음).
+      expect(satOrbit(12, [...set].reverse(), gs)).toBeCloseTo(satOrbit(12, set, gs), 10);
+    }
+  });
+});
+
+describe("graph/comet-color — 혜성(트렌딩)도 Area 색 예산을 먹지 않는다(G-1)", () => {
+  it("혜성색은 어떤 Area hue와도 동일하지 않다", () => {
+    // 카드 🔥가 #f2994a(=HUE.generative)였던 재발 방지. 표기(#hex vs r,g,b)가 달라도 잡히게 통일 비교.
+    for (const a of AREA_HUES) expect(rgbTriple(a.hue), `${a.src}(${a.hue})`).not.toBe(COMET_RGB);
+  });
+
+  it("혜성색은 모든 Area hue와 충분히 밝기 차이가 난다(위성과 동일 임계)", () => {
+    const cometHex = hexOfTriple(COMET_RGB);
+    for (const a of AREA_HUES) {
+      expect(luminanceGap(cometHex, a.hue), `${a.src}(${a.hue}) 명도 차`).toBeGreaterThanOrEqual(MIN_LUMINANCE_GAP);
+    }
+  });
+});

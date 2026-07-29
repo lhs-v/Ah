@@ -4,6 +4,8 @@
  */
 import { papers, citations, paperReception, paperReferences, paperTasks, myAreas, taskAreaMap } from "@/db/schema";
 import type { Db } from "@/db/client";
+// G-1: 미분류 폴백은 query2(지도 노드)와 같은 상수를 먹는다 — 규칙이 두 곳에서 갈라지지 않게.
+import { MISC_AREA } from "@/classify/my-areas";
 
 // ---------------------------------------------------------------------------
 // normalizeOrg — 소속 기관 별칭 정규화 (폴백 체인에서 호출)
@@ -48,7 +50,9 @@ export type StubEntry = {
 
 export type MapStats = {
   yearHistogram: Map<number, number>;
-  areaCounts: Map<string, number>; // E-3 §1.10: 내 Area(myAreaName)별 primary 논문 수 — 지도 통계 도넛 소스
+  // E-3 §1.10 / G-1: 내 Area(myAreaName)별 **활성(active) 논문 수** — 지도 통계 도넛 소스.
+  //   지도가 실제로 칠하는 것과 같은 모집단·같은 폴백(미매핑·무태스크=기타). 아래 집계 블록 주석 참조.
+  areaCounts: Map<string, number>;
 
   divergenceTop: DivergenceEntry[];
   intentProfile: Map<string, number>; // paperId → methodology 비율
@@ -105,6 +109,7 @@ export async function computeMapStats(db: Db): Promise<MapStats> {
       citationCount: papers.citationCount,
       s2Id: papers.s2Id,
       arxivId: papers.arxivId,
+      mapStatus: papers.mapStatus, // areaCounts 전용(F-1 §6.6) — 다른 키는 이 필드를 보지 않는다.
     }).from(papers),
     db.select().from(citations),
     db.select({
@@ -128,7 +133,8 @@ export async function computeMapStats(db: Db): Promise<MapStats> {
   const corpusArxiv = new Set(paperRows.map((p) => p.arxivId).filter((x): x is string => x != null));
 
   // ── E-3 §1.10: primaryTask → 내 Area(myAreaName) 맵. (taskAreaMap → myAreas) ──
-  //   구 CWC areaName 집계를 대체 — 통계 도넛도 내 Area 기준. 미매핑·무태스크는 집계 제외.
+  //   구 CWC areaName 집계를 대체 — 통계 도넛도 내 Area 기준.
+  //   여기 없는 논문(무태스크·미매핑)은 아래 areaCounts에서 기타로 폴백한다(버리지 않는다 — G-1).
   const myAreaById = new Map(myAreaRows.map((a) => [a.id, a]));
   const myAreaIdByTask = new Map(taskAreaRows.map((t) => [t.taskId, t.myAreaId]));
   const primaryAreaByPaper = new Map<string, string>();
@@ -149,9 +155,19 @@ export async function computeMapStats(db: Db): Promise<MapStats> {
     yearHistogram.set(year, (yearHistogram.get(year) ?? 0) + 1);
   }
 
-  // ── areaCounts (primary task 기준) ──
+  // ── areaCounts (G-1: 지도가 실제로 칠하는 것 = 도넛이 말하는 것 = 범례가 말하는 것) ──
+  //   ① 기타 폴백: primary task가 없거나 taskAreaMap에 미매핑인 논문도 센다. 규칙은 query2의
+  //      `myAreaByPaper.get(p.id) ?? MISC_AREA`와 **같은 상수·같은 뜻** — 지도는 이들을 회색 기타로
+  //      칠하고 있으므로, 도넛만 이들을 버리면 같은 화면의 범례와 다른 Top3·다른 "그 외 N"을 말한다
+  //      (실측 103편 중 20편이 사라져 있었다).
+  //   ② mapStatus='active' 필터: areaCounts 외 이 파일의 모든 키는 서재 전량(내린·미입장 포함)을
+  //      서술하므로 필터를 걸지 않는다. areaCounts만 걸리는 이유는 소비처가 지도 도넛·범례이고,
+  //      그 둘이 서술하는 모집단이 정확히 "지도에 떠 있는 논문(active)"이기 때문.
+  //      다른 키에 이 필터를 전파하지 말 것.
   const areaCounts = new Map<string, number>();
-  for (const [, areaName] of primaryAreaByPaper) {
+  for (const p of paperRows) {
+    if (p.mapStatus !== "active") continue;
+    const areaName = primaryAreaByPaper.get(p.id) ?? MISC_AREA.name;
     areaCounts.set(areaName, (areaCounts.get(areaName) ?? 0) + 1);
   }
 

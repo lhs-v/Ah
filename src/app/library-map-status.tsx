@@ -2,7 +2,8 @@
 
 // 서재 행 지도 상태 컨트롤(F-1 §6.6). Link 안이라 클릭 네비게이션을 막는다(e.preventDefault).
 //   active↔shelved: "지도 표시" 토글(체크). pending_entry: "입장 대기" 뱃지 + [입장] 버튼(도착 카드와 같은 딥링크).
-//   셸빙/복원은 지도 렌더에만 영향(DB·서재·허브·렌즈·통계 무영향) — 여기선 mapStatus만 전환 후 refresh.
+//   셸빙/복원은 지도 렌더에만 영향(DB·서재·허브·렌즈 무영향 — 통계도 무영향, 단 지도 도넛 areaCounts는
+//   active 기준이다(G-1)) — 여기선 mapStatus만 전환 후 refresh.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";

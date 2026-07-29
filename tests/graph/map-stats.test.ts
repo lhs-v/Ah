@@ -70,17 +70,19 @@ describe("computeMapStats — 6키 통계 집계 (PGlite)", () => {
     // worldRanks: p1(100)→1, p2(80)→2, p3(10)→3, p4(5)→4
     // internalRanks: p1(2)→1, p3(1)→2, p2(0)→3.5(동), p4(0)→3.5(동)
     // divergence: p1=0, p2=|3.5-2|=1.5★, p3=|2-3|=1, p4=|3.5-4|=0.5
+    // G-1: mapStatus를 명시한다 — 컬럼 기본값이 pending_entry(미입장)라서 생략하면 "지도에 없는 논문"이
+    //   되고 areaCounts(활성 논문 전량 기준)가 0이 된다. 이 시드의 뜻은 "지도에 떠 있는 논문 4편".
     const [p1] = await db.insert(papers).values({
-      title: "Paper 2020", publicationDate: "2020-06", citationCount: 100, fields: ["LLM"],
+      title: "Paper 2020", publicationDate: "2020-06", citationCount: 100, fields: ["LLM"], mapStatus: "active",
     }).returning();
     const [p2] = await db.insert(papers).values({
-      title: "Paper 2021", publicationDate: "2021-03", citationCount: 80, fields: ["LLM"],
+      title: "Paper 2021", publicationDate: "2021-03", citationCount: 80, fields: ["LLM"], mapStatus: "active",
     }).returning();
     const [p3] = await db.insert(papers).values({
-      title: "Paper 2022", publicationDate: "2022-09", citationCount: 10, fields: ["Vision"],
+      title: "Paper 2022", publicationDate: "2022-09", citationCount: 10, fields: ["Vision"], mapStatus: "active",
     }).returning();
     const [p4] = await db.insert(papers).values({
-      title: "Paper 2023", publicationDate: "2023-01", citationCount: 5, fields: ["Vision"],
+      title: "Paper 2023", publicationDate: "2023-01", citationCount: 5, fields: ["Vision"], mapStatus: "active",
     }).returning();
 
     // primaryTask 매핑

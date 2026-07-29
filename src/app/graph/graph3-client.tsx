@@ -23,6 +23,19 @@ import { loadProgress } from "@/viewer/reading-store";
 import { authorLabel } from "@/graph/authors-format";
 import { LineageCard } from "./lineage-card";
 import { VenueDetailCard, VenueSimpleCard } from "./venue-card";
+import {
+  SAT_COLOR,
+  SAT_SHAPE,
+  SAT_BASE_RAD,
+  SAT_SQUARE_FACTOR,
+  satRepoBaseRad,
+  satRadius,
+  satRingLineWidth,
+  satOrbit,
+  type SatShape,
+} from "./satellite-encoding";
+import { cometColor } from "./comet-color";
+import { topAreaLabels, showsAreaKey, areaCountsFromNodes, type AreaCount } from "@/graph/area-legend";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -30,38 +43,64 @@ const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false 
 // 금은 이정표 제거(2026-07-13 동결)로 조상 전용이 됐다 — "금 = 영향의 과거 방향" 단일 의미.
 const C = { bg: "#0b0e1a", ring: "rgba(90,102,144,0.14)", anc: "#ffd166", desc: "#4ececb" };
 
-// ── 범례(G-2b, V-7): 외워야 하던 인코딩을 컨트롤 창 하단 접이식으로. 색 견본은 렌더 상수 참조
-//    (C.anc/C.desc·상시 크림·형제 백·위성 3색·스텁 윤곽·혜성 꼬리 — 렌더 코드와 동일 리터럴, 이중화 시 여기만 갱신). ──
+// 혜성 꼬리 그라데이션 양 끝(comet-color 단일 원천). 프레임 루프(혜성 렌더)가 매 노드마다 쓰므로
+// 문자열을 여기서 1회만 만든다 — cometColor()를 루프 안에서 호출하면 프레임당 할당이 생긴다.
+const COMET_HEAD = cometColor(0.25); // 머리(노드측) 밝음 — 범례 견본도 이 값
+const COMET_TAIL = cometColor(0);    // 꼬리 끝 투명
+
+// ── 범례(G-2b, V-7): 외워야 하던 인코딩을 컨트롤 창 하단 접이식으로. 키마다 원천이 다르므로 구분해 둔다:
+//    · 렌더 리터럴 사본(ambient·sibling·stub) — 렌더 코드와 동일 리터럴, 이중화 시 여기만 갱신.
+//    · 렌더 파생(sat·comet) — satellite-encoding·comet-color의 상수를 그대로 참조하므로 사본이 아니다.
+//    · 대표 견본(lane) — 파생도 사본도 아니다. 실제 레인색은 출처별 venueLaneRGB가 만드는 회색 계단이고
+//      이 값은 그 대역을 대표하는 별개 색이다(범례가 색이 아니라 "레인=출처"를 가르치는 줄이라 무해).
+//    G-1: 위성 3색 키(satRepo·satModel·satDataset)를 sat 1키로 반납 — 구분은 모양(disc·square·ring)이 진다. ──
 const LEGEND = {
   ambient: "rgba(235,225,200,1)",  // paintSpiralEdge 상시 잉크(크림)
   sibling: "rgba(255,255,255,1)",  // paintSpiralEdge 형제선(백)
-  satRepo: "#cbd2ea",              // 위성: 공식 레포(밝은 회청)
-  satModel: "#f2994a",             // 위성: HF 모델(주황)
-  satDataset: "#5ecb8a",           // 위성: HF 데이터셋(녹)
+  sat: SAT_COLOR,                  // 위성 3종 공통 무채 고명도(satellite-encoding 단일 원천)
+  lane: "#cbd2ea",                 // 레인 견본 = 대표 밝은 회청(실제 레인색은 출처별 venueLaneRGB — drawVenueStreams)
   stub: "rgba(140,152,190,0.9)",   // 스텁 윤곽원(muted)
-  comet: "rgba(255,240,200,0.25)", // 혜성 꼬리 그라데이션 머리색
+  comet: COMET_HEAD,               // 혜성 꼬리 머리색 — 렌더 그라데이션과 같은 상수(사본 아님)
 } as const;
 
-/** 범례 한 줄 — [견본][설명]. kind로 견본 형태(점·선·점선원) 분기. */
-function LegendRow({ color, label, kind = "dot" }: { color: string; label: string; kind?: "dot" | "line" | "ring" }) {
+/** 범례 한 줄 — [견본][설명]. kind로 견본 형태(점·선·사각·윤곽원) 분기 — 위성 모양 3종과 1:1.
+ *  kind="none"은 견본 없이 슬롯만 유지한다(색·모양으로 요약할 수 없는 인코딩 설명 줄 — 라벨 정렬 불변).
+ *  색을 안 쓰는 줄이 무의미한 색 키를 차용하지 않도록 color를 타입에서 배제한다. */
+type LegendRowProps = { label: string } & (
+  | { kind: "none"; color?: never }
+  | { kind?: "dot" | "line" | "ring" | "square"; color: string }
+);
+function LegendRow(props: LegendRowProps) {
   const swatch: CSSProperties =
-    kind === "line"
-      ? { width: 14, height: 0, borderTop: `2px solid ${color}`, alignSelf: "center" }
-      : kind === "ring"
-        ? { width: 9, height: 9, borderRadius: "50%", border: `1.5px solid ${color}` }
-        : { width: 9, height: 9, borderRadius: "50%", background: color };
+    props.kind === "none"
+      ? {}
+      : props.kind === "line"
+        ? { width: 14, height: 0, borderTop: `2px solid ${props.color}`, alignSelf: "center" }
+        : props.kind === "ring"
+          // border-box: 테두리가 9×9 밖에 붙으면 외곽이 12px이 된다(전역 box-sizing 리셋 없음).
+          //   점·사각 견본은 9px이라 ring 두 줄(HF 데이터셋·스텁)만 커져, 범례가 인코딩에 없는
+          //   "윤곽 원 = 큰 마크"라는 크기 단서를 가르친다 — lineage-card satDotForm과 같은 처방.
+          ? { width: 9, height: 9, borderRadius: "50%", border: `1.5px solid ${props.color}`, boxSizing: "border-box" }
+          : props.kind === "square"
+            ? { width: 9, height: 9, borderRadius: 2, background: props.color }
+            : { width: 9, height: 9, borderRadius: "50%", background: props.color };
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
       <span style={{ flex: "0 0 14px", display: "flex", justifyContent: "center" }}><span style={swatch} /></span>
-      <span>{label}</span>
+      <span>{props.label}</span>
     </div>
   );
 }
 
 /** 범례 패널(V-7) — 기본 접힘(<details> — secondary-row 접이식 문법 재사용). 모드별로 무의미한 항목 숨김:
- *  venue=레인·별·분야색만 + 점화색 / 그 외 모드=점화·엣지·노드·위성·스텁, 혜성·시대 서사는 계보 전용. */
-function LegendPanel({ mode }: { mode: string }) {
+ *  venue=레인·별·분야색만 + 점화색 / 그 외 모드=점화·엣지·노드·위성·스텁, 혜성·시대 서사는 계보 전용.
+ *  G-1: 마지막 절 = 분야색 키. 노드 채움이 myAreaHue인데(전 모드) Area 키는 계보 전용 칩 행뿐이라
+ *  비계보 4모드에선 색이 무엇을 뜻하는지 알 방법이 없었다 — 노출 조건은 showsAreaKey가 판정한다. */
+function LegendPanel({ mode, areas, venueFieldColor }: { mode: string; areas: AreaCount[]; venueFieldColor: boolean }) {
   const venue = mode === "venue";
+  // 칩 행과 달리 읽기 전용(클릭 없음) — 격리 토글은 계보 좌표 전제라 여기로 오지 않는다.
+  //   도넛 Top3와 같은 topAreaLabels를 쓴다: 같은 순서·같은 접기 규칙(두 범례가 다른 말을 하지 않게).
+  const areaKey = showsAreaKey(mode, venueFieldColor) ? topAreaLabels(areas) : null;
   return (
     <details style={{ marginTop: 6, fontSize: 11, color: "var(--muted)" }}>
       <summary style={{ cursor: "pointer", listStyle: "revert" }}>범례</summary>
@@ -70,19 +109,34 @@ function LegendPanel({ mode }: { mode: string }) {
         <LegendRow kind="line" color={C.desc} label="청록 = 후손(미래로 · 이 논문을 인용)" />
         {venue ? (
           <>
-            <LegendRow kind="line" color={LEGEND.satRepo} label="레인 = 출처(면적=편수)" />
+            <LegendRow kind="line" color={LEGEND.lane} label="레인 = 출처(면적=편수)" />
             <LegendRow color={LEGEND.sibling} label="별 = 논문(분야색 토글=내 Area색)" />
           </>
         ) : (
           <>
             <LegendRow kind="line" color={LEGEND.ambient} label="크림 선 = 상시 인용" />
             <LegendRow kind="line" color={LEGEND.sibling} label="백색 선 = 형제(점화 중 계보 내부 결속)" />
-            <LegendRow color={LEGEND.sibling} label="노드 크기 = 피인용 · 밝기 = 영향력 인용" />
-            <LegendRow color={LEGEND.satRepo} label="위성(회청) = 공식 레포" />
-            <LegendRow color={LEGEND.satModel} label="위성(주황) = HF 모델" />
-            <LegendRow color={LEGEND.satDataset} label="위성(녹) = HF 데이터셋" />
-            <LegendRow kind="ring" color={LEGEND.stub} label="윤곽 원 = 코퍼스 밖(스텁)" />
+            {/* 노드 채움색은 Area hue(drawHue = n.myAreaHue)라 단일 견본이 존재할 수 없다 — 이 줄은
+                색이 아니라 크기·밝기 축을 가르치므로 견본을 비운다(구 구현은 형제선 백색을 차용해
+                바로 아래 위성 disc 견본과 붙어 판독이 어려웠다). */}
+            <LegendRow kind="none" label="노드 크기 = 피인용 · 밝기 = 영향력 인용" />
+            <LegendRow color={LEGEND.sat} label="위성 채운 원 = 공식 레포(크기=stars)" />
+            <LegendRow kind="square" color={LEGEND.sat} label="위성 사각 = HF 모델" />
+            <LegendRow kind="ring" color={LEGEND.sat} label="위성 윤곽 원 = HF 데이터셋" />
+            {/* 위성 ring과 형태가 겹치므로 판별자(노드 크기 vs 1.5px)를 문구로 명시한다. */}
+            <LegendRow kind="ring" color={LEGEND.stub} label="윤곽 원(노드 크기) = 코퍼스 밖(스텁)" />
             {mode === "geneology" && <LegendRow kind="line" color={LEGEND.comet} label="혜성 꼬리 = 급상승(트렌딩)" />}
+          </>
+        )}
+        {/* 분야색 키(G-1): 편수 상위 3개만 — Area는 분화로 계속 늘어나므로(진화 레이어) 전량 나열은
+            범례가 무한히 자란다. 나머지는 "그 외 N편"으로 접어 생략을 숨기지 않는다. */}
+        {areaKey && areaKey.rows.length > 0 && (
+          <>
+            <div style={{ marginTop: 3, opacity: 0.75 }}>분야색 = 내 Area(편수 상위)</div>
+            {areaKey.rows.map((a) => (
+              <LegendRow key={a.name} color={a.hue} label={a.name} />
+            ))}
+            {areaKey.restCount > 0 && <LegendRow kind="none" label={`그 외 ${areaKey.restCount}편`} />}
           </>
         )}
       </div>
@@ -349,6 +403,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     const taskOfNode = new Map<string, string>(); // nodeId → taskSlug(가상 포함)
     const areaByNode = new Map<string, string>();  // nodeId → 내 Area명(myAreaName)
     const areaHueByName = new Map<string, string>(); // 내 Area명 → hue(노드가 들고 온 myAreaHue)
+    // 범례 Top-N 입력(G-1). 위 루프에 끼워 넣지 않고 area-legend의 공유 규칙에 맡긴다 — 통계 도넛
+    //   (map-stats.areaCounts)과 같은 규칙임을 계약 테스트가 사본이 아닌 실물로 검증할 수 있게.
+    //   노드 ~100개에 대한 2회차 O(n) 순회 비용으로 "두 범례가 다른 말을 하지 않게"를 산다.
+    const areaCounts = areaCountsFromNodes(graph.nodes);
     for (const n of papers) {
       const slug = n.primaryTaskSlug ?? MISC_TASK;
       const area = n.myAreaName;
@@ -430,10 +488,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       pos.set(n.id, { baseAngle: a, baseRadius: r, area: MISC_AREA_NAME, absorbed: false });
     });
 
-    return { pos, areas, tasks, areaOrder, areaHueByName };
+    return { pos, areas, tasks, areaOrder, areaHueByName, areaCounts };
   }, [graph, radial, maxYear]);
   // 내 Area명 → hue 조회(노드가 들고 온 myAreaHue). 섹터·칩·라벨이 areaHue(name) 대신 소비.
   const areaHueOf = (name: string): string => layout.areaHueByName.get(name) ?? MISC_AREA_HUE;
+  // 범례 분야색 절 입력(G-1) — 칩 행과 같은 원천(areaOrder·areaHueOf)에 활성 편수만 얹는다.
+  //   Top-N 선별·0편 제외는 topAreaLabels가 한다(여기서 걸러 두 규칙이 갈라지지 않게).
+  const legendAreas: AreaCount[] = layout.areaOrder.map((name) => ({
+    name, hue: areaHueOf(name), count: layout.areaCounts.get(name) ?? 0,
+  }));
 
   // 결정적 진동 파라미터 캐시(§1): 노드별 위상·주기. graph 불변이면 고정.
   const jitters = useMemo(() => {
@@ -536,6 +599,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       });
     } catch { /* 네트워크 실패 시에도 전이는 무해하게 소진(400ms 후 클리어) */ }
     router.refresh(); // 서버 graph 재로드 → layout 재계산 → 남은 노드 lerp
+    // router.refresh는 서버 컴포넌트만 다시 실어 클라 상태(stats)는 보존한다 → 도넛이 방금 내린 논문을
+    //   계속 센다. areaCounts는 G-1에서 active 기준이 됐으므로 셸브·복원 양쪽 모두 무효화 대상이다.
+    //   (statsVersion 선언·소비는 아래 "통계 패널" 절.)
+    setStatsVersion((v) => v + 1);
   };
   // 도크 목록(§6.6 ③): shelved 실물 논문 — 결정적 순서(dockItems 순수 함수). 0편이면 도크 미렌더.
   const dockList = useMemo(() => dockItems(graph.nodes), [graph]);
@@ -800,14 +867,20 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   };
   const [stats, setStats] = useState<MapStatsJson | null>(null);
   const [statsOpen, setStatsOpen] = useState(false);
-  const statsFetchedRef = useRef(false);
+  // 통계 캐시 무효화 토큰(G-1). areaCounts가 mapStatus 의존이 된 뒤로 셸브·복원은 범례(layout.areaCounts —
+  //   router.refresh가 서버 graph를 다시 실어 즉시 갱신)만 움직이고 도넛(이 fetch 결과)은 그대로 뒀다.
+  //   그러면 같은 화면이 다시 서로 다른 Top3를 말한다 — 이 커밋들이 없애려는 바로 그 모순이, 이번엔
+  //   페이지 로드가 아니라 평범한 사용자 조작으로 도달 가능해진다.
+  //   changeMapStatus가 이 토큰을 올려 재fetch를 강제한다. "마운트당 1회"로 되돌리지 말 것.
+  const [statsVersion, setStatsVersion] = useState(0);
+  const statsFetchedRef = useRef(-1); // 마지막으로 가져온 statsVersion(-1=미fetch). 재열기는 재fetch 없음.
   useEffect(() => {
-    if (!statsOpen || statsFetchedRef.current) return;
-    statsFetchedRef.current = true;
+    if (!statsOpen || statsFetchedRef.current === statsVersion) return;
+    statsFetchedRef.current = statsVersion;
     let cancelled = false;
     fetch("/api/graph/stats").then((r) => r.json()).then((d: MapStatsJson) => { if (!cancelled) setStats(d); }).catch(() => {});
     return () => { cancelled = true; };
-  }, [statsOpen]);
+  }, [statsOpen, statsVersion]);
   // 미읽음 %(reading-store 클라 계산): 진행률>0 논문 / 전체 논문. traceOn과 독립(패널 열 때 1회 스캔).
   const [unreadPct, setUnreadPct] = useState<number | null>(null);
   useEffect(() => {
@@ -2012,7 +2085,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           <div style={{ marginTop: 6, color: "var(--text)", fontSize: 12 }}>지난 방문 이후 +논문 {growth.papers}</div>
         )}
         {/* 범례(G-2b, V-7): 접이식·기본 접힘 — 모드별 무의미 항목 숨김. */}
-        <LegendPanel mode={mode} />
+        <LegendPanel mode={mode} areas={legendAreas} venueFieldColor={venueFieldColor} />
         {/* 하단 힌트(§6): muted 9px 한 줄. 상호작용 관례 요약. (G 계보만·shift 비교·깊이는 폐지 — 07-16~17) */}
         <div style={{ marginTop: 6, fontSize: 11, color: "var(--muted)", lineHeight: 1.4 }}>
           클릭 <span style={{ color: C.anc }}>점화</span> · 재클릭/배경/Esc 해제 · 카드 목록 호버 = 지도 강조
@@ -2322,8 +2395,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
               const dir = -1; // 회전 반대측
               const ex = x + tanX * tailLen * dir, ey = y + tanY * tailLen * dir;
               const grad = ctx.createLinearGradient(x, y, ex, ey);
-              grad.addColorStop(0, "rgba(255,240,200,0.25)"); // 머리(노드측) 밝음
-              grad.addColorStop(1, "rgba(255,240,200,0)");    // 꼬리 끝 투명
+              grad.addColorStop(0, COMET_HEAD);
+              grad.addColorStop(1, COMET_TAIL);
               ctx.strokeStyle = grad;
               ctx.lineWidth = Math.max(1, nodeR * 0.5) / globalScale;
               ctx.lineCap = "round";
@@ -2682,27 +2755,59 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             }
           }
           // ⑦ 위성(§1.7 Task 8 Step 1): zoom≥0.5에서 노드별 최대 3점(공식 레포·모델·데이터셋).
-          //   궤도 nodeR+4, 120° 간격(id 해시 위상), 장식 회전 없음 — 노드 좌표(x,y) 기준이라 진동만 동행.
-          //   공식 레포=log 크기(1.5+log10(1+stars)/2), 모델·데이터셋=1.5px 고정.
+          //   120° 간격(id 해시 위상), 장식 회전 없음 — 노드 좌표(x,y) 기준이라 진동만 동행.
+          //   G-1: 색은 SAT_COLOR 단일(Area 팔레트에서 반납) — 3종 구분은 모양(채운 원·사각·윤곽 원)이 진다.
+          //   크기·궤도 기하는 satellite-encoding 단일 원천(여기에 크기 리터럴을 두지 않는다):
+          //   구 `sat.rad / globalScale`은 화면 반경 1.5px 상수라 확대해도 위성이 커지지 않았고,
+          //   그 크기에서는 disc·square가 사실상 같은 실루엣이었다 — 모양 인코딩이 성립하지 않았다.
           if (globalScale >= 0.5) {
-            const sats: { rad: number; color: string }[] = [];
-            if (n.hasOfficialRepo) sats.push({ rad: 1.5 + Math.log10(1 + n.officialRepoStars) / 2, color: "#cbd2ea" }); // 레포: 밝은 회청
-            if (n.artifactKinds.includes("model")) sats.push({ rad: 1.5, color: "#f2994a" });    // 모델: 주황(Generative 톤)
-            if (n.artifactKinds.includes("dataset")) sats.push({ rad: 1.5, color: "#5ecb8a" });  // 데이터셋: 녹(Vision 톤)
+            const sats: { shape: SatShape; rad: number }[] = [];
+            if (n.hasOfficialRepo) sats.push({ shape: SAT_SHAPE.repo, rad: satRepoBaseRad(n.officialRepoStars) });
+            if (n.artifactKinds.includes("model")) sats.push({ shape: SAT_SHAPE.model, rad: SAT_BASE_RAD });
+            if (n.artifactKinds.includes("dataset")) sats.push({ shape: SAT_SHAPE.dataset, rad: SAT_BASE_RAD });
             if (sats.length > 0) {
-              const orbit = r + 4 / globalScale;
+              const shown = sats.slice(0, 3);
+              // 노드 가장자리 기준 공유 궤도 — 커진 위성이 노드·흔적 링을 덮지 않게(중심 기준 금지).
+              const orbit = satOrbit(r, shown, globalScale);
               const j = jitters.get(n.id);
               const phase0 = j ? j.phase : 0; // id 해시 위상(결정적 시작각)
-              sats.slice(0, 3).forEach((sat, i) => {
+              ctx.save(); // 이웃 관례(스텁·흔적 블록)와 동일 — strokeStyle·lineWidth·alpha를 밖으로 흘리지 않는다
+              ctx.globalAlpha = 0.85;
+              shown.forEach((sat, i) => {
                 const a = phase0 + (i * 2 * Math.PI) / 3; // 120° 간격
                 const sx = x + Math.cos(a) * orbit, sy = y + Math.sin(a) * orbit;
-                ctx.globalAlpha = 0.85;
-                ctx.fillStyle = sat.color;
-                ctx.beginPath();
-                ctx.arc(sx, sy, sat.rad / globalScale, 0, 2 * Math.PI);
-                ctx.fill();
+                const rad = satRadius(sat.rad, globalScale);
+                switch (sat.shape) {
+                  case "disc":
+                    ctx.fillStyle = SAT_COLOR;
+                    ctx.beginPath();
+                    ctx.arc(sx, sy, rad, 0, 2 * Math.PI);
+                    ctx.fill();
+                    break;
+                  case "square": {
+                    // 사각 반변 — 계수는 satellite-encoding 단일 원천(궤도 여유 계산이 같은 값을 봐야 한다)
+                    const s = rad * SAT_SQUARE_FACTOR;
+                    ctx.fillStyle = SAT_COLOR;
+                    ctx.fillRect(sx - s, sy - s, s * 2, s * 2);
+                    break;
+                  }
+                  case "ring":
+                    // 윤곽 원: 채움 없음(채움-윤곽 대비로 디스크와 구분).
+                    // 선폭은 화면 1px 하한이 있어야 완전히 칠해지는 픽셀이 생긴다 — 구 0.6px는 '어두운 점'이었다.
+                    ctx.strokeStyle = SAT_COLOR;
+                    ctx.lineWidth = satRingLineWidth(rad, globalScale);
+                    ctx.beginPath();
+                    ctx.arc(sx, sy, rad, 0, 2 * Math.PI);
+                    ctx.stroke();
+                    break;
+                  default: {
+                    // 망라 검사: SAT_SHAPE에 모양이 추가되면 여기서 타입 오류가 나 이 렌더러를 끌고 온다.
+                    const _exhaustive: never = sat.shape;
+                    void _exhaustive; // 도달 불가 — 페인트 핫패스에서 throw 하지 않는다
+                  }
+                }
               });
-              ctx.globalAlpha = 1;
+              ctx.restore(); // globalAlpha 1 복귀(진입 시 1 — :2640·:2684가 보장)
             }
           }
           // 내 흔적 오버레이(§1.6 Step 4): 읽기 진행률=테두리 호(0~360°, 12시 시작 시계방향), 하이라이트 수=글로우 강도.
@@ -3032,6 +3137,13 @@ function StatsPanel({
 }) {
   const histRef = useRef<HTMLCanvasElement | null>(null);
   const donutRef = useRef<HTMLCanvasElement | null>(null);
+  // 도넛 판독용 Top3 라벨(G-1): 72px 아크는 색 단독 채널이라 조각을 판독할 수 없다. 캔버스에 글자를
+  //   얹지 않고 아래 DOM 줄로 내려 적는다 — 아크는 stats 변경 시 useEffect 1회만 그리므로 텍스트가
+  //   프레임 루프에 얹히지 않는다(범례 절과 동일 함수 = 도넛과 범례가 같은 순서·같은 접기 규칙).
+  const areaTop = useMemo(
+    () => (stats ? topAreaLabels(Object.entries(stats.areaCounts).map(([name, count]) => ({ name, hue: areaHueOf(name), count }))) : null),
+    [stats, areaHueOf],
+  );
   useEffect(() => {
     if (!stats) return;
     // 연도 미니 히스토그램(24px 높이): 연도별 카운트 막대.
@@ -3122,6 +3234,27 @@ function StatsPanel({
               </div>
             </div>
           </div>
+          {/* 도넛 Top3 텍스트(G-1 — 색 단독 채널 해소): [색점][분야명][편수]. 나머지는 "그 외 N"으로 접는다
+              ("기타"는 실제 Area명(MISC_AREA_NAME)이라 접기 라벨로 쓰면 같은 줄 문법이 두 뜻을 갖는다).
+              도넛 아래 전폭 배치 — 72px 열 안에 넣으면 한글 분야명이 대부분 말줄임된다. */}
+          {areaTop && areaTop.rows.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 2, marginTop: 6 }}>
+              {areaTop.rows.map((a) => (
+                <div key={a.name} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11 }}>
+                  <span style={{ flex: "0 0 8px", width: 8, height: 8, borderRadius: "50%", background: a.hue }} />
+                  <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={a.name}>{a.name}</span>
+                  <span style={{ color: "var(--muted)", flexShrink: 0 }}>{a.count}</span>
+                </div>
+              ))}
+              {areaTop.restCount > 0 && (
+                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--muted)" }}>
+                  <span style={{ flex: "0 0 8px" }} />
+                  <span style={{ flex: 1, minWidth: 0 }}>그 외</span>
+                  <span style={{ flexShrink: 0 }}>{areaTop.restCount}</span>
+                </div>
+              )}
+            </div>
+          )}
           {/* 스텁 Top5(클릭 → centerAt) */}
           {stats.stubTop.length > 0 && (
             <>
