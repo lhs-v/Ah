@@ -123,8 +123,12 @@ function LegendPanel({ mode, areas, venueFieldColor }: { mode: string; areas: Ar
             <LegendRow color={LEGEND.sat} label="위성 채운 원 = 공식 레포(크기=stars)" />
             <LegendRow kind="square" color={LEGEND.sat} label="위성 사각 = HF 모델" />
             <LegendRow kind="ring" color={LEGEND.sat} label="위성 윤곽 원 = HF 데이터셋" />
-            {/* 위성 ring과 형태가 겹치므로 판별자(노드 크기 vs 1.5px)를 문구로 명시한다. */}
-            <LegendRow kind="ring" color={LEGEND.stub} label="윤곽 원(노드 크기) = 코퍼스 밖(스텁)" />
+            {/* 위성 ring과 형태가 겹치므로 판별자를 문구로 명시한다. **크기는 판별자가 될 수 없다** —
+                스텁은 그래프 단위(sr=5 → 화면 5·globalScale)라 축소하면 줄고, 위성은 피벗 이하에서
+                화면 고정(SAT_BASE_RAD 3.2)이라 안 줄어든다. gs<0.64에서 크기 관계가 뒤집히는데
+                지도 전체 보기가 gs≈0.55라 일상 구간이다. 뒤집히지 않는 판별자는 **자리**다:
+                스텁은 노드 자체(라벨을 달고 배치 좌표를 차지), 위성은 노드를 도는 궤도 점. */}
+            <LegendRow kind="ring" color={LEGEND.stub} label="윤곽 원(노드 자리) = 코퍼스 밖(스텁)" />
             {mode === "geneology" && <LegendRow kind="line" color={LEGEND.comet} label="혜성 꼬리 = 급상승(트렌딩)" />}
           </>
         )}
@@ -855,7 +859,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     setReadProgress(m);
   }, [traceOn, graph]);
 
-  // ── 통계 패널(§1.9 Task 10 Step 3): /api/graph/stats 1회 fetch. 우하단 접이식 260px. ──
+  // ── 통계 패널(§1.9 Task 10 Step 3): /api/graph/stats를 statsOpen ∧ statsVersion 변화 시 fetch.
+  //    (G-1: mapStatus를 바꾸면 도넛이 낡으므로 "마운트당 1회"가 아니다 — 아래 statsVersion 주석 참조.)
+  //    우하단 접이식 260px. ──
   type MapStatsJson = {
     yearHistogram: Record<string, number>;
     areaCounts: Record<string, number>;
@@ -2807,7 +2813,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
                   }
                 }
               });
-              ctx.restore(); // globalAlpha 1 복귀(진입 시 1 — :2640·:2684가 보장)
+              ctx.restore(); // globalAlpha 1 복귀(진입 시 1 — 노드 채움 직후·라벨 직후의 리셋이 보장.
+              //                줄 번호로 적지 않는다: 이 파일은 자주 밀려 절대 참조가 금방 딴 곳을 가리킨다)
             }
           }
           // 내 흔적 오버레이(§1.6 Step 4): 읽기 진행률=테두리 호(0~360°, 12시 시작 시계방향), 하이라이트 수=글로우 강도.
@@ -3218,7 +3225,10 @@ function StatsPanel({
           <canvas ref={histRef} width={236} height={24} style={{ width: "100%", height: 24, display: "block", marginTop: 2 }} />
           <div style={{ display: "flex", gap: 12, marginTop: 10, alignItems: "center" }}>
             <div>
-              <div style={{ color: "var(--muted)", fontSize: 11 }}>분야 구성</div>
+              {/* G-1: 이 패널에서 분야 구성만 모집단이 다르다 — 연도 분포·미읽음%는 서재 전량,
+                  분야 구성은 지도에 떠 있는 논문(active)뿐이다(범례와 같은 답을 내야 하므로).
+                  내린 논문이 도넛만 움직이고 히스토그램은 안 움직이는 이유를 캡션으로 밝힌다. */}
+              <div style={{ color: "var(--muted)", fontSize: 11 }}>분야 구성 <span style={{ opacity: 0.65 }}>· 지도 기준</span></div>
               <canvas ref={donutRef} width={72} height={72} style={{ width: 72, height: 72, marginTop: 2 }} />
             </div>
             <div style={{ flex: 1 }}>
