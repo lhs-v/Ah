@@ -5,9 +5,9 @@ import { nodeAlias } from "./node-alias";
 import { slugify } from "@/wiki/slug";
 import { orderedPair } from "./edges";
 import { normalizeOrg } from "./map-stats";
-
 // E-3 §1.10: lane 철거 — 노드의 상위 그룹·색은 내 Area(myAreas)가 든다. 태스크 없음/미매핑=misc.
-const MISC_AREA = { slug: "misc", name: "기타", hue: "#6b7280" } as const;
+//   MISC_AREA는 my-areas.ts(팔레트 소유자)의 단일 원천 — map-stats 도넛도 같은 상수를 먹는다(G-1).
+import { MISC_AREA } from "@/classify/my-areas";
 
 export const CONCEPT_MIN_PAPERS = 3; // 유령 개념(슬러그 드리프트) 필터 — 실측 29개 승격 (스펙 §4)
 

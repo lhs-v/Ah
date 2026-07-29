@@ -1,4 +1,10 @@
 import { describe, it, expect } from "vitest";
+import { eq } from "drizzle-orm";
+import { createTestDb } from "../helpers/db";
+import { papers, tasks, paperTasks, myAreas, taskAreaMap } from "@/db/schema";
+import { loadGraph2 } from "@/graph/query2";
+import { computeMapStats } from "@/graph/map-stats";
+import { seedMyAreas } from "@/classify/my-areas";
 import { topAreaLabels, showsAreaKey, type AreaCount } from "@/graph/area-legend";
 
 // G-1 Task 2·3: 통계 도넛(72px·무라벨)이 색 단독 채널이라 어느 조각이 무엇인지 알 수 없었다.
@@ -79,5 +85,125 @@ describe("graph/area-legend — showsAreaKey(범례 분야색 절 노출 조건)
   it("출처 모드는 분야색 토글을 따른다(꺼짐이면 별이 중립 청백 — 키가 거짓이 된다)", () => {
     expect(showsAreaKey("venue", true)).toBe(true);
     expect(showsAreaKey("venue", false)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 두 집계의 동일성 계약 (PGlite) — 이 블록이 존재하는 이유
+// ---------------------------------------------------------------------------
+// 같은 화면에 범례("분야색" 절)와 통계 도넛(Top3 라벨)이 동시에 떠 있고, 둘 다
+// topAreaLabels라는 같은 순수 함수를 먹는다. 그런데 입력이 서로 다른 두 집계에서 온다:
+//   범례  = graph3-client layout.areaCounts  ← loadGraph2 노드(active 논문 전량, 미매핑=기타 폴백)
+//   도넛  = /api/graph/stats areaCounts      ← computeMapStats
+// 순수 함수만 테스트하면(이 파일의 위 두 describe가 그랬다) 두 입력이 갈라져도 초록이다.
+// 실제로 갈라져서 같은 화면이 서로 다른 Top3와 서로 다른 "그 외 N"을 말했다
+// (도넛이 무태스크·미매핑 논문을 통째로 버렸다 — 103편 중 20편).
+// 지도가 그 20편을 회색 기타로 "칠하고 있으므로" 진실은 범례 쪽이다.
+// 따라서 이 계약은 순수 함수가 아니라 **같은 DB에서 두 집계가 같은 맵을 내는가**를 못박는다.
+// 순수 함수 테스트로 "단순화"하지 말 것 — 그러면 이 결함이 그대로 되돌아온다.
+describe("graph/area-legend — 범례 집계 ≡ 통계 도넛 집계 (같은 화면 모순 금지)", () => {
+  /** Map을 이름순 평민 객체로 — 삽입 순서에 흔들리지 않는 비교용. */
+  const toObj = (m: Map<string, number>): Record<string, number> =>
+    Object.fromEntries([...m.entries()].sort(([a], [b]) => a.localeCompare(b)));
+
+  /**
+   * 의도적 혼합 시드:
+   *   활성 5편 = lm 매핑 2 · vision 매핑 1 · 미매핑 태스크 1 · 무태스크 1
+   *   비활성 2편 = shelved 1 · pending_entry 1 (양쪽 모두에서 빠져야 한다)
+   */
+  async function seedMixed() {
+    const db = await createTestDb();
+    await seedMyAreas(db);
+    const [maLm] = await db.select().from(myAreas).where(eq(myAreas.slug, "lm"));
+    const [maVision] = await db.select().from(myAreas).where(eq(myAreas.slug, "vision"));
+
+    const [taskLm] = await db.insert(tasks).values({
+      cwcId: "t-lm", name: "Language Modeling", slug: "language-modeling",
+    }).returning();
+    const [taskVision] = await db.insert(tasks).values({
+      cwcId: "t-vis", name: "Object Detection", slug: "object-detection",
+    }).returning();
+    // taskAreaMap에 넣지 않는다 — "primary task는 있는데 미매핑"(인박스 수집 대상)
+    const [taskUnmapped] = await db.insert(tasks).values({
+      cwcId: "t-weird", name: "Weird Task", slug: "weird-task",
+    }).returning();
+
+    await db.insert(taskAreaMap).values([
+      { taskId: taskLm.id, myAreaId: maLm.id, source: "seed" },
+      { taskId: taskVision.id, myAreaId: maVision.id, source: "seed" },
+    ]);
+
+    const mk = async (title: string, mapStatus: "active" | "shelved" | "pending_entry") => {
+      const [p] = await db.insert(papers).values({
+        title, publicationDate: "2021-01", mapStatus,
+      }).returning();
+      return p;
+    };
+
+    const pLm1 = await mk("LM 1", "active");
+    const pLm2 = await mk("LM 2", "active");
+    const pVision = await mk("Vision 1", "active");
+    const pUnmapped = await mk("Unmapped primary", "active");
+    const pNoTask = await mk("No task at all", "active"); // paperTasks 행 자체가 없다
+    const pShelved = await mk("Shelved", "shelved");
+    const pPending = await mk("Pending entry", "pending_entry");
+
+    await db.insert(paperTasks).values([
+      { paperId: pLm1.id, taskId: taskLm.id, isPrimary: true },
+      { paperId: pLm2.id, taskId: taskLm.id, isPrimary: true },
+      { paperId: pVision.id, taskId: taskVision.id, isPrimary: true },
+      { paperId: pUnmapped.id, taskId: taskUnmapped.id, isPrimary: true },
+      // pNoTask: 의도적으로 없음
+      { paperId: pShelved.id, taskId: taskLm.id, isPrimary: true },
+      { paperId: pPending.id, taskId: taskVision.id, isPrimary: true },
+    ]);
+
+    return { db, activeCount: 5 };
+  }
+
+  /** graph3-client layout(:386-399)이 하는 집계를 그대로 재현 — 범례의 진짜 입력. */
+  async function legendAreaCounts(db: Awaited<ReturnType<typeof createTestDb>>) {
+    const g = await loadGraph2(db);
+    const counts = new Map<string, number>();
+    for (const n of g.nodes) {
+      if (n.kind !== "paper" || n.mapStatus !== "active") continue;
+      counts.set(n.myAreaName, (counts.get(n.myAreaName) ?? 0) + 1);
+    }
+    return counts;
+  }
+
+  it("같은 DB에서 범례 집계와 도넛 집계가 완전히 같은 맵이다", async () => {
+    const { db } = await seedMixed();
+    const legend = await legendAreaCounts(db);
+    const stats = await computeMapStats(db);
+    expect(toObj(stats.areaCounts)).toEqual(toObj(legend));
+  });
+
+  it("두 집계의 합계가 모두 활성 논문 전량과 같다(버려지는 논문 0편)", async () => {
+    const { db, activeCount } = await seedMixed();
+    const legend = await legendAreaCounts(db);
+    const stats = await computeMapStats(db);
+    const sum = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0);
+    expect(sum(legend)).toBe(activeCount);
+    expect(sum(stats.areaCounts)).toBe(activeCount);
+  });
+
+  it("기타(회색)에 미매핑·무태스크 활성 논문이 담긴다 — 지도가 실제로 칠하는 색", async () => {
+    const { db } = await seedMixed();
+    const stats = await computeMapStats(db);
+    expect(stats.areaCounts.get("기타")).toBe(2); // 미매핑 1 + 무태스크 1
+    expect(stats.areaCounts.get("언어모델")).toBe(2);
+    expect(stats.areaCounts.get("비전")).toBe(1);
+  });
+
+  it("shelved·pending_entry 논문은 양쪽 모두에서 빠진다(지도에 없는 것은 세지 않는다)", async () => {
+    const { db } = await seedMixed();
+    const legend = await legendAreaCounts(db);
+    const stats = await computeMapStats(db);
+    // shelved는 lm(언어모델), pending_entry는 vision(비전)에 붙어 있다 — 새어들면 3·2가 된다.
+    expect(legend.get("언어모델")).toBe(2);
+    expect(stats.areaCounts.get("언어모델")).toBe(2);
+    expect(legend.get("비전")).toBe(1);
+    expect(stats.areaCounts.get("비전")).toBe(1);
   });
 });
