@@ -34,7 +34,7 @@ import {
   type SatShape,
 } from "./satellite-encoding";
 import { cometColor } from "./comet-color";
-import { topAreaLabels, showsAreaKey, type AreaCount } from "@/graph/area-legend";
+import { topAreaLabels, showsAreaKey, areaCountsFromNodes, type AreaCount } from "@/graph/area-legend";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -399,13 +399,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     const taskOfNode = new Map<string, string>(); // nodeId → taskSlug(가상 포함)
     const areaByNode = new Map<string, string>();  // nodeId → 내 Area명(myAreaName)
     const areaHueByName = new Map<string, string>(); // 내 Area명 → hue(노드가 들고 온 myAreaHue)
-    const areaCounts = new Map<string, number>();    // 내 Area명 → 활성 논문 수(G-1 범례 Top-N 입력)
+    // 범례 Top-N 입력(G-1). 위 루프에 끼워 넣지 않고 area-legend의 공유 규칙에 맡긴다 — 통계 도넛
+    //   (map-stats.areaCounts)과 같은 규칙임을 계약 테스트가 사본이 아닌 실물로 검증할 수 있게.
+    //   노드 ~100개에 대한 2회차 O(n) 순회 비용으로 "두 범례가 다른 말을 하지 않게"를 산다.
+    const areaCounts = areaCountsFromNodes(graph.nodes);
     for (const n of papers) {
       const slug = n.primaryTaskSlug ?? MISC_TASK;
       const area = n.myAreaName;
       taskOfNode.set(n.id, slug);
       areaByNode.set(n.id, area);
-      areaCounts.set(area, (areaCounts.get(area) ?? 0) + 1);
       if (!areaHueByName.has(area)) areaHueByName.set(area, n.myAreaHue);
       const t = taskMap.get(slug);
       // 한 태스크의 상위 Area는 노드의 myArea로 확정(taskAreaMap 1:1). 첫 노드 기준(동일 태스크=동일 area).
@@ -593,6 +595,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       });
     } catch { /* 네트워크 실패 시에도 전이는 무해하게 소진(400ms 후 클리어) */ }
     router.refresh(); // 서버 graph 재로드 → layout 재계산 → 남은 노드 lerp
+    // router.refresh는 서버 컴포넌트만 다시 실어 클라 상태(stats)는 보존한다 → 도넛이 방금 내린 논문을
+    //   계속 센다. areaCounts는 G-1에서 active 기준이 됐으므로 셸브·복원 양쪽 모두 무효화 대상이다.
+    //   (statsVersion 선언·소비는 아래 "통계 패널" 절.)
+    setStatsVersion((v) => v + 1);
   };
   // 도크 목록(§6.6 ③): shelved 실물 논문 — 결정적 순서(dockItems 순수 함수). 0편이면 도크 미렌더.
   const dockList = useMemo(() => dockItems(graph.nodes), [graph]);
@@ -857,14 +863,20 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   };
   const [stats, setStats] = useState<MapStatsJson | null>(null);
   const [statsOpen, setStatsOpen] = useState(false);
-  const statsFetchedRef = useRef(false);
+  // 통계 캐시 무효화 토큰(G-1). areaCounts가 mapStatus 의존이 된 뒤로 셸브·복원은 범례(layout.areaCounts —
+  //   router.refresh가 서버 graph를 다시 실어 즉시 갱신)만 움직이고 도넛(이 fetch 결과)은 그대로 뒀다.
+  //   그러면 같은 화면이 다시 서로 다른 Top3를 말한다 — 이 커밋들이 없애려는 바로 그 모순이, 이번엔
+  //   페이지 로드가 아니라 평범한 사용자 조작으로 도달 가능해진다.
+  //   changeMapStatus가 이 토큰을 올려 재fetch를 강제한다. "마운트당 1회"로 되돌리지 말 것.
+  const [statsVersion, setStatsVersion] = useState(0);
+  const statsFetchedRef = useRef(-1); // 마지막으로 가져온 statsVersion(-1=미fetch). 재열기는 재fetch 없음.
   useEffect(() => {
-    if (!statsOpen || statsFetchedRef.current) return;
-    statsFetchedRef.current = true;
+    if (!statsOpen || statsFetchedRef.current === statsVersion) return;
+    statsFetchedRef.current = statsVersion;
     let cancelled = false;
     fetch("/api/graph/stats").then((r) => r.json()).then((d: MapStatsJson) => { if (!cancelled) setStats(d); }).catch(() => {});
     return () => { cancelled = true; };
-  }, [statsOpen]);
+  }, [statsOpen, statsVersion]);
   // 미읽음 %(reading-store 클라 계산): 진행률>0 논문 / 전체 논문. traceOn과 독립(패널 열 때 1회 스캔).
   const [unreadPct, setUnreadPct] = useState<number | null>(null);
   useEffect(() => {

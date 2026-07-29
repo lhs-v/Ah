@@ -9,6 +9,30 @@
 /** 범례 한 줄의 재료 — 이름·색점·편수. 호출자는 areaCounts(name→n)와 areaHueOf(name)로 만든다. */
 export type AreaCount = { name: string; hue: string; count: number };
 
+/**
+ * 내 Area명 → 활성 논문 수. 범례("분야색" 절)의 입력이자, 통계 도넛(map-stats.areaCounts)이
+ * 반드시 일치해야 하는 상대편이다.
+ *
+ * 왜 여기 있나: 이 집계가 graph3-client의 layout useMemo 안에만 있었을 때, 계약 테스트는 그 루프를
+ * 손으로 베껴 map-stats와 비교할 수밖에 없었다 — 즉 클라 규칙의 *사본*에 대고 검증하는 것이라
+ * 진짜 루프를 고치면 테스트는 초록인 채 화면만 갈라진다. topAreaLabels를 이 모듈로 뽑은 이유와 같다.
+ *
+ * 세는 대상 = 지도에 실제로 떠 있는 논문(kind='paper' ∧ mapStatus='active').
+ * 필터를 호출자에게 맡기지 않고 여기서 드는 이유: map-stats가 고정하는 계약이 바로 이 모집단이라,
+ * 모집단 판정이 규칙 밖에 있으면 공유되는 것이 절반뿐이다.
+ * (노드 타입을 G2Node로 좁히지 않는다 — showsAreaKey가 mode를 유니온으로 좁히지 않는 것과 같은 이유.)
+ */
+export function areaCountsFromNodes(
+  nodes: readonly { kind: string; mapStatus: string; myAreaName: string }[],
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const n of nodes) {
+    if (n.kind !== "paper" || n.mapStatus !== "active") continue;
+    counts.set(n.myAreaName, (counts.get(n.myAreaName) ?? 0) + 1);
+  }
+  return counts;
+}
+
 /** Top-N 행 + 접은 나머지 편수(0이면 접을 것이 없다). */
 export type AreaLegend = { rows: AreaCount[]; restCount: number };
 

@@ -160,10 +160,10 @@ export async function computeMapStats(db: Db): Promise<MapStats> {
   //      `myAreaByPaper.get(p.id) ?? MISC_AREA`와 **같은 상수·같은 뜻** — 지도는 이들을 회색 기타로
   //      칠하고 있으므로, 도넛만 이들을 버리면 같은 화면의 범례와 다른 Top3·다른 "그 외 N"을 말한다
   //      (실측 103편 중 20편이 사라져 있었다).
-  //   ② mapStatus='active' 필터: 이 파일의 다른 키(yearHistogram·divergenceTop·generationDepth·
-  //      stubTop·pendingCitations)는 서재 전량(내린·미입장 논문 포함)을 서술하므로 필터를 걸지 않는다.
-  //      areaCounts만 걸리는 이유는 소비처가 지도 도넛·범례이고, 그 둘이 서술하는 모집단이 정확히
-  //      "지도에 떠 있는 논문(active)"이기 때문. 다른 키에 이 필터를 전파하지 말 것.
+  //   ② mapStatus='active' 필터: areaCounts 외 이 파일의 모든 키는 서재 전량(내린·미입장 포함)을
+  //      서술하므로 필터를 걸지 않는다. areaCounts만 걸리는 이유는 소비처가 지도 도넛·범례이고,
+  //      그 둘이 서술하는 모집단이 정확히 "지도에 떠 있는 논문(active)"이기 때문.
+  //      다른 키에 이 필터를 전파하지 말 것.
   const areaCounts = new Map<string, number>();
   for (const p of paperRows) {
     if (p.mapStatus !== "active") continue;

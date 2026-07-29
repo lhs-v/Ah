@@ -1,11 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { papers, tasks, paperTasks, myAreas, taskAreaMap } from "@/db/schema";
 import { loadGraph2 } from "@/graph/query2";
 import { computeMapStats } from "@/graph/map-stats";
 import { seedMyAreas } from "@/classify/my-areas";
-import { topAreaLabels, showsAreaKey, type AreaCount } from "@/graph/area-legend";
+import { topAreaLabels, showsAreaKey, areaCountsFromNodes, type AreaCount } from "@/graph/area-legend";
 
 // G-1 Task 2·3: 통계 도넛(72px·무라벨)이 색 단독 채널이라 어느 조각이 무엇인지 알 수 없었다.
 // 캔버스는 테스트할 수 없으므로 "무엇을 몇 줄 쓸지"를 정하는 순수 로직만 분리해 계약을 못박는다.
@@ -158,20 +158,25 @@ describe("graph/area-legend — 범례 집계 ≡ 통계 도넛 집계 (같은 �
       { paperId: pPending.id, taskId: taskVision.id, isPrimary: true },
     ]);
 
-    return { db, activeCount: 5 };
+    // activeCount는 세지 않고 DB에 되묻는다 — 시드에 논문을 더해도 기대값이 어긋나지 않게(독립 경로라
+    //   두 집계와 같은 코드를 타지 않는다 = 동어반복이 아니다).
+    const [{ n }] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(papers)
+      .where(eq(papers.mapStatus, "active"));
+    return { db, activeCount: Number(n) };
   }
 
-  /** graph3-client layout(:386-399)이 하는 집계를 그대로 재현 — 범례의 진짜 입력. */
+  /**
+   * 범례의 진짜 입력 — graph3-client의 layout useMemo가 부르는 바로 그 함수(사본 아님).
+   * 손으로 베낀 루프였다면 클라 규칙이 바뀌어도 이 테스트는 초록인 채 화면만 갈라진다.
+   */
   async function legendAreaCounts(db: Awaited<ReturnType<typeof createTestDb>>) {
     const g = await loadGraph2(db);
-    const counts = new Map<string, number>();
-    for (const n of g.nodes) {
-      if (n.kind !== "paper" || n.mapStatus !== "active") continue;
-      counts.set(n.myAreaName, (counts.get(n.myAreaName) ?? 0) + 1);
-    }
-    return counts;
+    return areaCountsFromNodes(g.nodes);
   }
 
+  // ★ G-1 회귀 가드는 이 테스트다 — 두 집계가 같은 맵인가. 아래 합계·기타 테스트는 보조.
   it("같은 DB에서 범례 집계와 도넛 집계가 완전히 같은 맵이다", async () => {
     const { db } = await seedMixed();
     const legend = await legendAreaCounts(db);
@@ -179,11 +184,15 @@ describe("graph/area-legend — 범례 집계 ≡ 통계 도넛 집계 (같은 �
     expect(toObj(stats.areaCounts)).toEqual(toObj(legend));
   });
 
-  it("두 집계의 합계가 모두 활성 논문 전량과 같다(버려지는 논문 0편)", async () => {
+  // 이 테스트는 G-1 회귀 가드가 아니다(그건 위의 동일성 테스트). 여기가 잡는 건 "둘이 사이좋게 같이
+  // 틀린" 경우 — 동일성만으로는 양쪽에 똑같은 유령 키가 있어도 통과하므로 모집단 크기를 따로 못박는다.
+  // 실제로 결함 당시 이 합계는 통과했다(2편이 빠지고 2편이 새어들어 우연히 5). 지우지 말 것.
+  it("두 집계의 합계가 모두 활성 논문 전량과 같다(버려지는 논문 0편 — 동일성 가드의 보완재)", async () => {
     const { db, activeCount } = await seedMixed();
     const legend = await legendAreaCounts(db);
     const stats = await computeMapStats(db);
     const sum = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0);
+    expect(activeCount).toBe(5); // 시드 의도 확인 — 이 줄이 깨지면 시드가 변한 것
     expect(sum(legend)).toBe(activeCount);
     expect(sum(stats.areaCounts)).toBe(activeCount);
   });
@@ -191,9 +200,8 @@ describe("graph/area-legend — 범례 집계 ≡ 통계 도넛 집계 (같은 �
   it("기타(회색)에 미매핑·무태스크 활성 논문이 담긴다 — 지도가 실제로 칠하는 색", async () => {
     const { db } = await seedMixed();
     const stats = await computeMapStats(db);
-    expect(stats.areaCounts.get("기타")).toBe(2); // 미매핑 1 + 무태스크 1
-    expect(stats.areaCounts.get("언어모델")).toBe(2);
-    expect(stats.areaCounts.get("비전")).toBe(1);
+    // 낱개 get()이 아니라 맵 전체를 못박는다 — 예상 밖의 버킷이 하나 더 생기면 실패해야 한다.
+    expect(toObj(stats.areaCounts)).toEqual({ "기타": 2, "비전": 1, "언어모델": 2 });
   });
 
   it("shelved·pending_entry 논문은 양쪽 모두에서 빠진다(지도에 없는 것은 세지 않는다)", async () => {

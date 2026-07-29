@@ -48,7 +48,9 @@ export const MY_AREA_SEED = [
   { slug: "vision",       name: "비전",            hue: HUE.vision,         position: 4 },
   { slug: "lm",           name: "언어모델",        hue: HUE.lm,             position: 5 },
   { slug: "foundations",  name: "기반",            hue: HUE.foundations,    position: 6 },
-  { slug: "misc",         name: "기타",            hue: HUE.misc,           position: 7 },
+  // misc는 MISC_AREA에서 파생 — 여기서 slug·name을 다시 적으면 DB misc 행(매핑된 논문이 읽는 이름)과
+  //   폴백 리터럴(미매핑 논문이 받는 이름)이 갈라져 같은 도넛에 버킷이 둘 생긴다(G-1 결함의 재발 경로).
+  { ...MISC_AREA, position: 7 },
 ] as const;
 
 // ── 시드 룰 키워드 (소문자 매칭, 첫 매치 승 — 순서 중요) ─────────────────

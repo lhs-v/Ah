@@ -39,7 +39,8 @@ export const papers = pgTable("papers", {
   s2FetchedAt: timestamp("s2_fetched_at"),
   // ── 지도 멤버십(F-1 §6.6) — 온보딩·셸빙 ──
   //   pending_entry=수집됐으나 미입장(지도 미표시·도착 라운지 체크리스트 대상) / active=지도 표시 실물
-  //   / shelved=지도 렌더만 제외(DB·서재·허브·렌즈·통계 무영향). 기존 전량 active 백필, 신규=pending_entry.
+  //   / shelved=지도 렌더만 제외(DB·서재·허브·렌즈 무영향 — 통계도 무영향, 단 지도 도넛 areaCounts는
+  //   지도가 칠하는 것과 같아야 하므로 active 기준이다(G-1)). 기존 전량 active 백필, 신규=pending_entry.
   mapStatus: text("map_status", { enum: ["pending_entry", "active", "shelved"] })
     .notNull()
     .default("pending_entry"),
