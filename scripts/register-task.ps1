@@ -22,7 +22,7 @@ param(
   [ValidateSet("weekly", "notes")]
   [string]$Job = "weekly",
   [string]$TaskName = $(if ($Job -eq "notes") { "Ah-NotesRunner" } else { "Ah-WeeklyRunner" }),
-  [int]$IntervalMinutes = 35,
+  [int]$IntervalMinutes = 60,
   [switch]$Remove
 )
 
@@ -48,12 +48,22 @@ Write-Host "프로젝트: $ProjectDir"
 Write-Host "npm:      $Npm"
 Write-Host "Job:      $Job"
 
-# npm run <script> 를 프로젝트 폴더에서 실행(Interactive 로그온 principal이라 콘솔 창이 잠깐 뜬다 —
-# 진행이 눈에 보이는 편이 로컬 단일 사용자엔 오히려 나음. 완전 무창이 필요하면 cmd /c + Hidden 래핑).
 # --force는 절대 넣지 않는다 — 스케줄 등록에서 동시 실행 가드를 우회하면 구독 한도 이중 소모 위험(H-5).
+#
+# notes는 run-hidden.vbs를 거쳐 **창 없이** 실행한다(2026-08-04). 백로그를 소진하고 나면 틱의 거의
+# 전부가 "돌 때인가·할 논문이 있나"만 확인하고 즉시 끝나는데, 그때마다 콘솔이 떴다 꺼지면 하루 수십 번
+# 화면을 가린다. 진행 상황은 /status(정책 폼 + job_runs 이력)가 보여주므로 터미널은 필요 없다.
+# 셰임은 종료까지 대기해 종료 코드를 보존한다 — 그래야 LastTaskResult로 실패를 볼 수 있다(실제로
+# Docker가 꺼져 러너가 exit 1로 죽던 것을 그 값으로 발견했다). stdout은 logs\notes-run.log로 간다.
+# weekly는 주 1회라 창이 떠도 방해가 아니므로 그대로 둔다(변경 표면 최소화).
 if ($Job -eq "notes") {
   # F-2: --limit 등 인자를 넣지 않는다 — limit·model·시간 창·활성 여부는 전부 note_run_policy가 결정.
-  $Argument = "run notes:run"
+  $Vbs = Join-Path $PSScriptRoot "run-hidden.vbs"
+  if (-not (Test-Path $Vbs)) { throw "run-hidden.vbs 없음: $Vbs" }
+  $Exec = Join-Path $env:SystemRoot "System32\wscript.exe"
+  # 인자 4개(셰임 경로·프로젝트·npm 경로·npm 인자). "run notes:run"은 반드시 한 덩어리로 인용한다 —
+  # 쪼개지면 셰임이 "run"만 받아 npm이 스크립트 목록만 출력하고 조용히 성공한다(실측으로 확인한 함정).
+  $Argument = "`"$Vbs`" `"$ProjectDir`" `"$Npm`" `"run notes:run`""
   # 오늘 자정부터 $IntervalMinutes분마다 24시간 내내 반복(시간 창은 앱 정책이 걸러낸다).
   # PS 5.1 주의: -RepetitionDuration을 생략하면(Duration 빈 값 + StopAtDurationEnd=True 기본값)
   # 등록 후 반복이 걸리지 않는 사례가 보고되어 있다(커뮤니티에 널리 알려진 함정) — 충분히 긴
@@ -65,6 +75,7 @@ if ($Job -eq "notes") {
   $TriggerDesc = "오늘 자정부터 ${IntervalMinutes}분마다 반복(24시간 틱·최대 3650일 — 로그온 트리거 없음)"
   $Description = "Ah 논문 서재 노트 생성 러너(F-2). npm run notes:run — 활성 여부·편수·시간 창·모델은 note_run_policy(웹 /status 편집)가 결정. ${IntervalMinutes}분 간격 반복 틱, job_runs(notes) 동시 실행 가드."
 } else {
+  $Exec = $Npm
   $Argument = "run ops:weekly"
   $T1 = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 3am
   $T2 = New-ScheduledTaskTrigger -AtLogOn
@@ -73,7 +84,7 @@ if ($Job -eq "notes") {
   $Description = "Ah 논문 서재 주간 수확·판정 러너(§10). 러너 신선도 가드로 중복 방지."
 }
 
-$Action = New-ScheduledTaskAction -Execute $Npm -Argument $Argument -WorkingDirectory $ProjectDir
+$Action = New-ScheduledTaskAction -Execute $Exec -Argument $Argument -WorkingDirectory $ProjectDir
 
 # 놓친 일정 만회 + 배터리에서도 실행 + 12시간 안에 못 끝나면 중단(Job 공통).
 $Settings = New-ScheduledTaskSettingsSet `
@@ -90,7 +101,7 @@ Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Triggers `
 
 Write-Host ""
 Write-Host "등록 완료: $TaskName"
-Write-Host "  Action(실행 명령): $Npm $Argument"
+Write-Host "  Action(실행 명령): $Exec $Argument"
 Write-Host "  Trigger(트리거):   $TriggerDesc"
 Write-Host "  확인:   Get-ScheduledTask -TaskName $TaskName"
 Write-Host "  즉시 실행 테스트: Start-ScheduledTask -TaskName $TaskName"
