@@ -5,6 +5,13 @@
  *
  * model·effort 모두 null이면 `-p`만 넘어간다 = 두 옵션 도입 전과 완전히 동일한 호출.
  */
+
+/** 기록용 센티널 — "플래그를 안 넘겨 CLI 기본을 썼다"는 **사실의 기록**이다(≠ 기록 자체가 없음).
+ *  여기 사는 이유: null → 플래그 미전달 변환이 buildClaudeArgs의 일이고, 그 null을 기록할 때
+ *  무슨 문자열이 되는지는 같은 규약의 뒷면이라 한곳에 둔다.
+ *  bare 문자열로 흩어 두면 한 군데 오타가 그럴듯한 가짜 provenance가 되는데 tsc도 테스트도 못 잡는다
+ *  (러너는 scripts/라 테스트가 없다) — 그래서 상수 하나로 묶는다. */
+export const CLI_DEFAULT = "cli-default";
 export function buildClaudeArgs(model: string | null, effort: string | null): string[] {
   const args = ["-p"];
   if (model) args.push("--model", model);

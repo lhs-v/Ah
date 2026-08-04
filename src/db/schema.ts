@@ -492,8 +492,12 @@ export const paperNotes = pgTable("paper_notes", {
   // 생성 추론 강도(claude -p --effort). model과 같은 재현성 재료지만 **nullable**인 이유는 도입 시점 때문이다:
   // effort 도입 전에 만들어진 노트는 러너가 effort를 넘기지 않았으므로 "미기록"이 사실이고, 백필하면
   // 쓰지 않은 effort를 쓴 것처럼 속인다. NULL = 미기록, 그 외 = 그때 실제로 넘긴 값('cli-default' 포함).
-  // 'cli-default' 센티널은 model과 같은 관례(note-run.ts) — "정책이 null이라 CLI 기본을 썼다"는 기록이지
-  // "안 남겼다"가 아니다. 이 구분이 있어야 "effort를 올렸더니 노트가 나아졌나"를 노트 단위로 비교할 수 있다.
+  // 'cli-default' 센티널은 model과 같은 관례(claude-args.ts CLI_DEFAULT) — "정책이 null이라 CLI 기본을 썼다"는
+  // 기록이지 "안 남겼다"가 아니다. 이 구분이 있어야 "effort를 올렸더니 노트가 나아졌나"를 노트 단위로 비교한다.
+  // 값 domain은 note_run_policy.effort와 같다(low|medium|high|xhigh|max) + 'cli-default'.
+  // ⚠ 아래 note_run_policy.effort와 이름은 같지만 **NULL의 뜻이 정반대다**: 저기서 NULL은 "플래그 미전달"이고,
+  //   그 NULL이 여기로 올 때는 'cli-default'로 착지한다. 여기 NULL은 오직 "이 컬럼 생기기 전 노트"다.
+  //   두 컬럼을 같은 규약으로 묶거나 한쪽을 다른 쪽으로 정규화하면 provenance가 조용히 망가진다.
   effort: text("effort"),
   promptVersion: text("prompt_version").notNull(), // Pass A 프롬프트 버전 — 개정 시 노트 재생성 판정(§7)
   // Pass B(분류 제안)를 어느 버전이 처리했는가. B는 paper_notes에 산출물을 쓰지 않지만(제안은 classify_inbox·
