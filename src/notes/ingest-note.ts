@@ -7,7 +7,7 @@ import { papers, paperNotes, classifyInbox, methods, tasks, paperTasks, paperMet
 import type { Db } from "@/db/client";
 import { parsePassAOutput, parsePassBOutput, SUMMARY_KEY, type NoteSections } from "./types";
 import { verifyAnchors } from "./verify-anchors";
-import { PROMPT_VERSION } from "./prompts";
+import { PASS_A_VERSION, PASS_B_VERSION } from "./prompts";
 import { resolveNewConcepts } from "./concept-dedup";
 
 export function sourceHashOf(fullText: string | null): string {
@@ -38,7 +38,10 @@ export async function ingestPassA(
     signals: out.signals,
     contextSnapshot: meta.contextSnapshot,
     model: meta.model,
-    promptVersion: PROMPT_VERSION,
+    promptVersion: PASS_A_VERSION,
+    // Pass A가 노트를 새로 쓰면 그 노트를 입력으로 삼았던 Pass B 결과는 낡는다 → null로 리셋해
+    // 다음 틱에 B 대상으로 잡히게 한다(set: values로 재사용되므로 upsert 재생성 시에도 리셋된다).
+    passBVersion: null,
     sourceHash: sourceHashOf(paper.fullText),
     updatedAt: new Date(), // 재생성 추적(H-2) — set: values로 재사용되어 upsert 시에도 갱신
   };
@@ -60,7 +63,12 @@ const KIND_OF = { area: NOTE_INBOX_KINDS[0], task: NOTE_INBOX_KINDS[1], concept:
 export type IngestPassBResult = { deposited: number; autoApplied: number; skippedUnknown: number; skippedRejected: number };
 
 /** 인박스 적립 + 기존 어휘 자동 링크(§5f #1). 재상정 가드: (paperId, kind, slug) 기존 rejected/pending 존재 시
- *  스킵 — 이 가드는 인박스 적립뿐 아니라 자동 적용에도 동일하게 적용된다(거절을 자동 적용이 무시하면 안 됨). */
+ *  스킵 — 이 가드는 인박스 적립뿐 아니라 자동 적용에도 동일하게 적용된다(거절을 자동 적용이 무시하면 안 됨).
+ *
+ *  성공 시 paper_notes.passBVersion을 현행 PASS_B_VERSION으로 찍는다(= 이 노트는 이 B 버전이 처리했다).
+ *  기록을 러너가 아니라 여기서 하는 이유: "B 출력이 인입됐다"와 "그 B 버전을 기록한다"는 같은 사건이라,
+ *  둘을 떼면 호출부가 늘 때 조용히 어긋난다(기록 누락 = B 무한 재실행). throw로 빠지면 아무것도 안 찍히고
+ *  다음 틱에 다시 대상이 되는 것이 옳은 동작이다. 노트 행이 없는 논문이면 UPDATE 0행 — 무해한 no-op. */
 export async function ingestPassB(db: Db, paperId: string, raw: string): Promise<IngestPassBResult> {
   const out = parsePassBOutput(raw);
   // 개념 dedup 게이트(§5f): 신규 개념 제안을 기존 methods와 보수적 대조해 false-new를 기존 링크로 강등.
@@ -122,7 +130,8 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
     ...depositTasks.map((p) => ({ kind: KIND_OF.task, p })),
     ...depositConcepts.map((p) => ({ kind: KIND_OF.concept, p })),
   ];
-  if (candidates.length === 0) return { deposited: 0, autoApplied, skippedUnknown, skippedRejected };
+  // 후보 0건 조기 반환은 두지 않는다 — 빈 배열 순회는 어차피 no-op이고, 출구가 하나여야
+  // 아래 passBVersion 기록이 "제안 0건" 경로에서 빠지지 않는다(0건도 B가 정상 처리한 것이다).
   let n = 0;
   for (const c of candidates) {
     if (seen.has(`${c.kind}:${c.p.slug}`)) continue;
@@ -134,5 +143,6 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
     seen.add(`${c.kind}:${c.p.slug}`); // 같은 출력 안의 동일 (kind,slug) 반복도 차단 — LLM 출력 불신
     n++;
   }
+  await db.update(paperNotes).set({ passBVersion: PASS_B_VERSION }).where(eq(paperNotes.paperId, paperId));
   return { deposited: n, autoApplied, skippedUnknown, skippedRejected };
 }

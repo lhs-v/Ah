@@ -1,6 +1,6 @@
 // Pass A/B 프롬프트(H-1 §2·§4b) — 순수 문자열 조립. 스키마 문서(Karpathy ③)의 실현체가 이 주입이다(§5b).
-// 개정 시 PROMPT_VERSION을 올려야 재생성 판정이 작동한다(§7 리스크 3).
-import { NOTE_SECTIONS, type NoteSignals } from "./types";
+// 개정 시 해당 pass의 버전을 올려야 재생성 판정이 작동한다(§7 리스크 3).
+import { NOTE_SECTIONS, type NoteSection, type NoteSections, type NoteSignals } from "./types";
 import type { FactPackage, SystemPackage } from "./context-package";
 
 // h1-3(사용자 검수): mermaid 제거 — 순수 markdown(표·화살표·목록)으로 흐름을 표현해 앱·Confluence
@@ -9,7 +9,14 @@ import type { FactPackage, SystemPackage } from "./context-package";
 //   핵심 기여 중심으로 앞머리에. (E) 실험/비교 표에 원본 Table 번호 명시 + 캡션 앵커로 원문 표 역점프.
 //   (G) 화자 구분 강화 — 저자 주장은 앵커로 뒷받침, 정리자 해석은 '(정리자 해석)' 마커로 명시(날조 금지 강화).
 //   (I) 데이터셋·지표 정형화 — 성능은 가능하면 markdown 표(| 데이터셋 | 지표 | 값 | 대비 |).
-export const PROMPT_VERSION = "h1-4";
+//
+// 버전은 pass별로 분리한다(단일 PROMPT_VERSION 폐지). 이유: 두 pass는 비용이 다르다 —
+//   Pass A는 본문 전체를 투입하는 비싼 쪽이고, Pass B는 노트 요약만 먹는 싼 쪽이다. 공유 상수였을 때는
+//   B 프롬프트를 한 줄만 고쳐도 selectPassATargets가 전편을 A까지 재생성해, 검증 통과한 앵커까지 버렸다.
+//   두 값이 같은 "h1-4"에서 출발하는 것은 기존 노트가 그 값으로 기록돼 있기 때문이다(분리 자체는 무손).
+// 올릴 때 무슨 일이 일어나는지: PASS_A_VERSION↑ → 노트 재생성(A+B 전부·비쌈) · PASS_B_VERSION↑ → 분류 제안만 재실행.
+export const PASS_A_VERSION = "h1-4";
+export const PASS_B_VERSION = "h1-4";
 
 const TERM_RULE =
   "연구 용어(모델명·기법·지표 — 예: transformer, attention, ablation, BLEU)는 영어 원형을 보존하고 번역하지 마라. 설명 문장은 한국어로 쓴다.";
@@ -55,6 +62,24 @@ export function buildPassAPrompt(input: { title: string; context: string; fact: 
     `# 논문: ${input.title}`,
     `# 본문:\n${input.context}`,
   ].join("\n\n");
+}
+
+/** Pass B에 넘길 노트 요약 — 섹션별 첫 200자를 `## 라벨` 헤더와 함께 NOTE_SECTIONS 순서로 잇는다.
+ *  na 섹션은 뺀다("해당 없음"을 분류 근거로 주면 노이즈).
+ *
+ *  이 함수의 존재 이유는 **경로 이중화 방지**다. 러너는 두 곳에서 이 요약을 만든다 —
+ *  (1) `--pass both/a` 직후: 방금 파스한 Pass A 출력에서, (2) `--pass b`: DB에 저장된 노트에서.
+ *  규칙이 두 벌이면 B만 재실행할 때 A 때와 다른 입력이 들어가 제안이 미묘하게 달라진다. 그래서
+ *  양쪽이 이 함수 하나를 호출한다(러너에 인라인돼 있던 로직을 그대로 들어낸 것 — 형식은 prompts.test.ts가 못박음).
+ *
+ *  섹션 키가 비어 있으면 건너뛴다: 정상 노트는 parsePassAOutput이 11키를 항상 채우므로 이 분기는
+ *  타지 않지만, 손상된 jsonb 행 하나가 러너 전체를 죽이지 않게 하는 방어다(출력은 동일). */
+export function buildSectionsDigest(sections: NoteSections): string {
+  const bySection = sections as Partial<Record<string, NoteSection>>;
+  return NOTE_SECTIONS.flatMap((s) => {
+    const sec = bySection[s.key];
+    return sec == null || sec.status === "na" ? [] : [`## ${s.label}\n${sec.md.slice(0, 200)}`];
+  }).join("\n");
 }
 
 export function buildPassBPrompt(input: {
