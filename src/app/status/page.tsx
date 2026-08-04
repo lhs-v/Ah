@@ -77,6 +77,9 @@ function summarize(summary: Record<string, unknown>): string {
   pick("promoted", "승격");
   pick("judged", "판정");
   pick("steps", "스텝");
+  // 노트 러너는 한 회차에 두 큐를 돈다(both) — 합계만 보이면 "B 백로그가 줄고 있나"를 이력에서 못 읽는다.
+  pick("doneA", "Pass A");
+  pick("doneB", "Pass B");
   pick("value", "결과"); // authors 등 숫자 원반환은 recordRun이 {value:N}으로 감싼다.
   if (Array.isArray(summary.unrecognizedStyle) && summary.unrecognizedStyle.length > 0) {
     parts.push(`형식 미인식 ${summary.unrecognizedStyle.length}`);
@@ -111,7 +114,7 @@ export default async function StatusPage() {
     // Pass B 큐를 A와 별도 카드로 세우는 이유: PASS_B_VERSION을 올리면 노트가 있는 논문 전량이 B 큐로
     // 돌아오는데, A만 세던 동안엔 그 백로그가 화면에 안 잡힌 채 소진됐다. 한 숫자로 합치면 "본문 → 노트"와
     // "노트 → 분류 제안"이 뭉개져 어느 쪽이 밀렸는지 못 읽는다(비용·소진 수단이 다르다).
-    { label: "노트 분류 제안 대기", n: queue.notesPendingB, href: null, hint: "노트 → 분류 제안(Pass B) — 저장된 노트를 현행 Pass B가 아직 처리하지 않은 편수(프롬프트 개정 시 전량 재큐잉). 정책 '지금 실행'은 Pass A 큐를 도므로, 이 큐는 npm run notes:run -- --pass b 로 소진" },
+    { label: "노트 분류 제안 대기", n: queue.notesPendingB, href: null, hint: "노트 → 분류 제안(Pass B) — 저장된 노트를 현행 Pass B가 아직 처리하지 않은 편수(프롬프트 개정 시 전량 재큐잉). 예약 실행과 '지금 실행'도 이 큐를 비운다: 회당 편수를 A가 먼저 쓰고 남은 만큼 B가 가져간다(A가 밀려 있으면 B는 그만큼 늦게 준다). B만 몰아서 비우려면 npm run notes:run -- --pass b" },
   ];
 
   return (

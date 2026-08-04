@@ -1,7 +1,11 @@
 // 노트 러너 실행 모드(`--pass a|b|both`) — 순수 파서. 러너 본체는 import 시 main()이 돌아 테스트에서
 // 못 부르므로, 판단 조각만 여기로 뺀다(claude-args.ts·note-run-guard.ts와 같은 관례).
 //
-//   both(기본) = Pass A → B 연속(분리 이전과 동일 동작) · a = A만 · b = 저장된 노트로 B만.
+//   both(기본) = **두 큐 모두** — A 큐(논문당 A→B 연속)를 먼저 채우고 남은 예산으로 B 큐(B만).
+//   a = A 큐만(논문당 A만) · b = B 큐만(저장된 노트로 B만).
+//   both이 두 큐를 다 도는 이유: 예약 러너와 /status '지금 실행'은 --pass를 넘기지 않으므로(=both)
+//   both이 A 큐만 보면 PASS_B_VERSION을 올려 만든 B 백로그를 사람이 손으로 쳐야만 비울 수 있다.
+//   큐 배분·예산은 select-targets.ts의 selectTargetsForMode가 판단한다(여기는 파싱만).
 export const PASS_MODES = ["a", "b", "both"] as const;
 export type PassMode = (typeof PASS_MODES)[number];
 
