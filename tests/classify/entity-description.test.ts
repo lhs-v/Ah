@@ -89,7 +89,10 @@ describe("loadEntitySections — 엔티티 id 배열 → 절 맵", () => {
     expect((await loadEntitySections(db, "task", [id])).get(id)?.definition?.text).toBe("분야");
   });
 
-  it("빈 id 목록이면 조회 없이 빈 맵", async () => {
+  // 단언하는 것은 **결과가 빈 맵이라는 것 하나뿐**이다. 로더의 빈 배열 가드가 아끼는 DB 왕복은
+  // 여기서 검증되지 않는다 — drizzle의 inArray가 빈 배열에 `false`를 돌려주므로 가드를 지워도
+  // 이 테스트는 초록이다(loadEntitySections의 가드 주석 참고). 이름이 그 이상을 약속하지 않게 둔다.
+  it("빈 id 목록이면 빈 맵", async () => {
     const db = await createTestDb();
     await db.insert(entitySections).values({
       entityKind: "method", entityId: crypto.randomUUID(), sectionKey: "definition", text: "x", actor: "llm",

@@ -47,8 +47,21 @@ export function entityDescription(row: DescriptionLayers): ResolvedDescription {
 
 export type EntityKind = "method" | "task";
 export type SectionKey = "definition" | "usage";
+
+/**
+ * 절 한 행의 읽기 형태.
+ *
+ * 컬럼 선택 기준: **읽는 쪽이 화면에 쓰는 값 + Pass D 게이트 판정에 필요한 값**만 노출한다.
+ * `passDVersion`이 빠진 건 그것이 Pass D 내부 판정(재검토 큐잉)에만 쓰이고 그 판정은 절이 아니라
+ * `entity_revisions`의 "마지막 LLM 검토"를 보기 때문이다(schema.ts entityRevisions 헤더의 게이트 규칙).
+ * 로더는 `db.select()`로 어차피 전 컬럼을 가져오므로 **필드를 늘려도 쿼리 비용은 그대로다** — 이 타입은
+ * 성능이 아니라 노출 범위의 선택이니, 실제 독자가 생기면 늘려도 된다(추측으로 미리 늘리지는 말 것).
+ */
 export type SectionRow = { text: string; actor: "llm" | "user"; lockedAt: Date | null; updatedAt: Date };
-export type EntitySectionMap = Map<string, Partial<Record<SectionKey, SectionRow>>>;
+
+/** 엔티티 하나 몫의 절들. 없는 절은 키 자체가 없다(빈 문자열이 아니다). */
+export type EntitySectionEntry = Partial<Record<SectionKey, SectionRow>>;
+export type EntitySectionMap = Map<string, EntitySectionEntry>;
 
 /**
  * 엔티티 id 목록 → 절 맵. 소비처가 절 테이블을 직접 조회하지 않게 하는 단일 진입점.
@@ -62,7 +75,11 @@ export type EntitySectionMap = Map<string, Partial<Record<SectionKey, SectionRow
  */
 export async function loadEntitySections(db: Db, kind: EntityKind, ids: string[]): Promise<EntitySectionMap> {
   const out: EntitySectionMap = new Map();
-  if (ids.length === 0) return out; // inArray(빈 배열)로 DB를 왕복하지 않는다
+  // ⚠ 지우지 말 것 — 그리고 **테스트로는 이 가드의 존재를 증명할 수 없다**.
+  // drizzle 0.45.2의 inArray는 빈 배열에 `sql`false``를 돌려주므로, 가드를 지워도 결과는 똑같이
+  // 0행이고 테스트는 초록으로 남는다. 가드가 아끼는 건 결과가 아니라 **DB 왕복 1회**다
+  // (`... AND false`도 커넥션을 잡고 서버까지 갔다 온다).
+  if (ids.length === 0) return out;
   const rows = await db
     .select()
     .from(entitySections)
@@ -73,6 +90,25 @@ export async function loadEntitySections(db: Db, kind: EntityKind, ids: string[]
     out.set(r.entityId, e);
   }
   return out;
+}
+
+/**
+ * CWC 원천 행 + 그 엔티티 몫의 절 → 화면용 본문·출처.
+ *
+ * **"우리 층 = `definition` 절의 text"를 아는 유일한 곳.** 소비처는 절 키를 모르고 이 함수만 부른다 —
+ * 모듈 도크가 약속한 "저장소가 바뀌어도 소비처를 다시 안 고친다"가 렌즈 층에서도 지켜지는 지점이다.
+ * 우리 층 해석이 바뀌어도(예: `definition`이 비면 `usage` 폴백, 잠긴 절 우선) 여기 한 곳만 고치면 된다.
+ *
+ * 왜 `definition`인가: 이 자리가 대체하는 것이 CWC의 `description`(= 이 개념/분야가 **무엇인가**)이고,
+ * `definition` 절이 같은 질문에 답한다. `usage`(= 내 서재에서 **어떻게 쓰이는가**)는 CWC에 대응하는
+ * 원천이 아예 없어 "폴백"이라는 개념이 성립하지 않는다 — 비면 그냥 없는 것이라 이 두 층 결합에
+ * 낄 자리가 없고, 화면에서도 별도 자리를 갖는다.
+ */
+export function descriptionFromSections(
+  row: { description: string | null },
+  entry: EntitySectionEntry | undefined,
+): ResolvedDescription {
+  return entityDescription({ description: row.description, curated: entry?.definition?.text ?? null });
 }
 
 /** 출처 배지 문구 단일 원천 — 개념·분야 페이지가 같은 말을 쓰게 한다. */
