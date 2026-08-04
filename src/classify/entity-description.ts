@@ -4,8 +4,8 @@
  * - `description` = **CWC 원천의 정직한 사본**. 주간 재수확(`harvest-cwc.ts`)이 자유롭게 덮어쓴다.
  *   우리가 여기에 쓰면 다음 일요일에 사라진다(`Ah-WeeklyRunner` 03:00).
  * - `curated` = **우리 층**. 재수확이 닿지 않는 `entity_sections`의 `definition` 절에서 온다.
- *   (2026-08-05 이전에는 `methods/tasks.curatedDescription` 컬럼이었다. 컬럼은 Task 3에서 제거되고
- *   그때까지 아무도 읽지 않는다 — 키 이름을 `curated`로 바꾼 것이 "출처가 컬럼이 아니다"의 표시다.)
+ *   (2026-08-05 이전에는 `methods/tasks.curated_description` 컬럼이었다. 그 컬럼은 이 절로 이관하고
+ *   제거했다(drizzle/0040) — 키 이름이 `curated`인 것이 "출처가 컬럼이 아니다"의 표시다.)
  *
  * 소비처는 저장소를 직접 읽지 않고 이 함수만 거친다. 이유 ① 저장소가 컬럼→절로 바뀌어도 소비처를
  * 다시 안 고친다(실제로 이 교체에서 화면 코드는 한 줄도 바뀌지 않았다) ② 화면이 출처를 표시할 수

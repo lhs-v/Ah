@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts, papers, activityLog } from "@/db/schema";
+import { areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts, papers, activityLog, entitySections } from "@/db/schema";
 import { syncCwcTaxonomy, seedCwcMethods, harvestCwcPaper, harvestCwcBatch, countDescriptionChanges, logCwcDescriptionChanges, type CwcHarvestDeps } from "@/ingest/harvest-cwc";
 import type { CwcArea, CwcTask, CwcMethod, CwcPaper } from "@/ingest/cwc";
 
@@ -462,16 +462,51 @@ describe("harvestCwcBatch", () => {
   });
 });
 
+/**
+ * "우리 층은 지금 이 텍스트다"를 **무조건** 성립시키는 시드(아래 불가침 계약 전용).
+ *
+ * 평범한 insert를 쓰면 안 된다: 재수확이 절을 덮는 결함이 들어온 순간 시드가 PK 충돌로 먼저
+ * 터져, 테스트는 빨개지되 이유가 "우리 층이 덮였다"가 아니라 "시드가 충돌했다"가 된다(결함
+ * 주입에서 실제로 그렇게 났다). 그러면 다음 사람이 빨간 이유를 오해한다. upsert로 시드하면
+ * 절의 사전 존재 여부와 무관하게 **단언이 계약을 말하는 유일한 문장**으로 남는다.
+ */
+async function putSection(
+  db: Awaited<ReturnType<typeof createTestDb>>,
+  entityKind: "method" | "task",
+  entityId: string,
+  text: string,
+  actor: "llm" | "user" = "llm",
+) {
+  await db.insert(entitySections)
+    .values({ entityKind, entityId, sectionKey: "definition", text, actor })
+    .onConflictDoUpdate({
+      target: [entitySections.entityKind, entitySections.entityId, entitySections.sectionKey],
+      set: { text, actor },
+    });
+}
+
 // ── 층 계약: 재수확은 CWC 원천(description)만 덮고 우리 층은 못 건드린다 ──────
-// 이 절이 없으면 누군가 harvest-cwc.ts의 set:에 curatedDescription을 끼워 넣는 순간
+// 이 절이 없으면 누군가 harvest-cwc.ts에 entity_sections 쓰기를 끼워 넣는 순간
 // 주간 러너가 우리가 쓴 개념 설명을 조용히 지운다(그게 이 층 분리의 이유).
-describe("재수확 불가침 계약 — curatedDescription", () => {
-  it("syncCwcTaxonomy: task의 description만 갱신되고 우리 층은 불변", async () => {
+//
+// 2026-08-05: 우리 층이 methods/tasks.curatedDescription **컬럼**에서 entity_sections의
+// `definition` 절로 옮겨졌다. 계약도 같이 옮긴다 — 컬럼이 사라지면 컬럼을 보던 계약은
+// 아무것도 지키지 않게 되기 때문이다(동결된 빈 테이블을 남겨 사고 낸 전례).
+//
+// ⚠ 이 절의 테스트들은 "쓰지 않는다"를 단언하므로 **가만히 있어도 초록**이다(항등식 위험).
+// 그래서 각 테스트는 CWC 원천이 실제로 갱신됐음을 함께 단언한다 — 수확 경로가 돌지 않으면
+// 그쪽이 먼저 빨개져서, 절이 안 바뀐 것이 "수확이 아무것도 안 해서"가 아님이 증명된다.
+//
+// 그 위에, 이 계약이 잡아야 할 결함을 실제로 잡는지 결함 주입으로 확인했다(2026-08-05):
+// 세 수확 경로(syncCwcTaxonomy·seedCwcMethods·harvestCwcPaper lazy upsert)에 절을 CWC 값으로
+// 덮는 upsert를 임시로 넣자 세 테스트가 모두 빨개졌고, 실패 문구가 정확히 이 층 분리가 막으려는
+// 사고였다 — expected '우리가 쓴 분야 설명' / received 'CWC가 바꾼 새 설명'.
+describe("재수확 불가침 계약 — entity_sections(우리 층)", () => {
+  it("syncCwcTaxonomy: task의 description만 갱신되고 우리 층 절은 불변", async () => {
     const db = await createTestDb();
     await syncCwcTaxonomy(db, async () => ({ areas: [AREA], tasks: [TASK] }));
-    await db.update(tasks)
-      .set({ curatedDescription: "우리가 쓴 분야 설명" })
-      .where(eq(tasks.cwcId, TASK.cwcId));
+    const [seeded] = await db.select().from(tasks).where(eq(tasks.cwcId, TASK.cwcId));
+    await putSection(db, "task", seeded.id, "우리가 쓴 분야 설명");
 
     // 같은 cwcId로 다른 description 주입 = 다음 주 일요일 재수확
     await syncCwcTaxonomy(db, async () => ({
@@ -481,16 +516,18 @@ describe("재수확 불가침 계약 — curatedDescription", () => {
 
     const [t] = await db.select().from(tasks).where(eq(tasks.cwcId, TASK.cwcId));
     expect(t.description).toBe("CWC가 바꾼 새 설명"); // 원천 층은 갱신된다
-    expect(t.curatedDescription).toBe("우리가 쓴 분야 설명"); // 우리 층은 불변
+    const secs = await db.select().from(entitySections);
+    expect(secs).toHaveLength(1);
+    expect(secs[0].text).toBe("우리가 쓴 분야 설명"); // 우리 층은 불변
+    expect(secs[0].actor).toBe("llm");
   });
 
-  it("seedCwcMethods: method의 description만 갱신되고 우리 층은 불변", async () => {
+  it("seedCwcMethods: method의 description만 갱신되고 우리 층 절은 불변", async () => {
     const db = await createTestDb();
     const one = async () => ({ methods: [METHOD], nextPage: null });
     await seedCwcMethods(db, one);
-    await db.update(methods)
-      .set({ curatedDescription: "우리가 쓴 개념 설명" })
-      .where(eq(methods.cwcId, METHOD.cwcId));
+    const [seeded] = await db.select().from(methods).where(eq(methods.cwcId, METHOD.cwcId));
+    await putSection(db, "method", seeded.id, "우리가 쓴 개념 설명");
 
     await seedCwcMethods(db, async () => ({
       methods: [{ ...METHOD, description: "CWC가 바꾼 새 정의" }],
@@ -498,23 +535,47 @@ describe("재수확 불가침 계약 — curatedDescription", () => {
     }));
 
     const [m] = await db.select().from(methods).where(eq(methods.cwcId, METHOD.cwcId));
-    expect(m.description).toBe("CWC가 바꾼 새 정의");
-    expect(m.curatedDescription).toBe("우리가 쓴 개념 설명");
+    expect(m.description).toBe("CWC가 바꾼 새 정의"); // 원천 층은 갱신된다
+    const secs = await db.select().from(entitySections);
+    expect(secs).toHaveLength(1);
+    expect(secs[0].text).toBe("우리가 쓴 개념 설명"); // 우리 층은 불변
+    expect(secs[0].actor).toBe("llm");
   });
 
-  it("harvestCwcPaper의 lazy upsert도 우리 층을 건드리지 않는다", async () => {
+  it("harvestCwcPaper의 lazy upsert도 우리 층 절을 건드리지 않는다", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
     await harvestCwcPaper(db, { paper: async () => CWC_PAPER }, p.id);
-    await db.update(tasks).set({ curatedDescription: "우리 분야 설명" }).where(eq(tasks.cwcId, "6"));
-    await db.update(methods).set({ curatedDescription: "우리 개념 설명" }).where(eq(methods.cwcId, "50"));
+    const [t0] = await db.select().from(tasks).where(eq(tasks.cwcId, "6"));
+    const [m0] = await db.select().from(methods).where(eq(methods.cwcId, "50"));
+    await putSection(db, "task", t0.id, "우리 분야 설명");
+    await putSection(db, "method", m0.id, "우리 개념 설명", "user");
 
-    await harvestCwcPaper(db, { paper: async () => CWC_PAPER }, p.id); // 재수확
+    // 재수확 — lazy upsert가 name을 실제로 갱신하는 응답으로 돌려, 이 경로가 돌았음을 증명한다
+    const renamed = {
+      ...CWC_PAPER,
+      tasks: [
+        { cwcId: "6", name: "CWC가 바꾼 분야 이름", slug: "machine-translation" },
+        { cwcId: "5", name: "Language Modeling", slug: "language-modeling" },
+      ],
+      methods: [{ cwcId: "50", name: "CWC가 바꾼 개념 이름", slug: "attention" }],
+    };
+    await harvestCwcPaper(db, { paper: async () => renamed }, p.id);
 
     const [t] = await db.select().from(tasks).where(eq(tasks.cwcId, "6"));
     const [m] = await db.select().from(methods).where(eq(methods.cwcId, "50"));
-    expect(t.curatedDescription).toBe("우리 분야 설명");
-    expect(m.curatedDescription).toBe("우리 개념 설명");
+    expect(t.name).toBe("CWC가 바꾼 분야 이름"); // lazy upsert 경로가 실제로 돌았다
+    expect(m.name).toBe("CWC가 바꾼 개념 이름");
+
+    const taskSec = await db.select().from(entitySections)
+      .where(and(eq(entitySections.entityKind, "task"), eq(entitySections.entityId, t0.id)));
+    const methodSec = await db.select().from(entitySections)
+      .where(and(eq(entitySections.entityKind, "method"), eq(entitySections.entityId, m0.id)));
+    expect(taskSec).toHaveLength(1);
+    expect(taskSec[0].text).toBe("우리 분야 설명");
+    expect(methodSec).toHaveLength(1);
+    expect(methodSec[0].text).toBe("우리 개념 설명");
+    expect(methodSec[0].actor).toBe("user"); // 사용자가 쓴 절도 재수확이 actor를 뒤집지 않는다
   });
 });
 
@@ -582,7 +643,8 @@ describe("재수확 설명 변경 집계·기록", () => {
   it("우리 층 값은 변경 판정에 끼어들지 않는다(원천끼리만 비교)", async () => {
     const db = await createTestDb();
     await syncCwcTaxonomy(db, async () => ({ areas: [AREA], tasks: [TASK] }));
-    await db.update(tasks).set({ curatedDescription: "우리 글" }).where(eq(tasks.cwcId, TASK.cwcId));
+    const [seeded] = await db.select().from(tasks).where(eq(tasks.cwcId, TASK.cwcId));
+    await putSection(db, "task", seeded.id, "우리 글");
     const again = await syncCwcTaxonomy(db, async () => ({ areas: [AREA], tasks: [TASK] }));
     expect(again.descriptionChanges).toBe(0);
   });

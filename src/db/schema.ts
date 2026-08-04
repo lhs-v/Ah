@@ -380,11 +380,9 @@ export const tasks = pgTable("tasks", {
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
   // CWC 원천의 정직한 사본 — 재수확이 덮어쓴다. 여기에 우리 글을 쓰면 다음 주 일요일에 사라진다.
+  // 우리 층(재수확 불가침)은 이 테이블이 아니라 entity_sections의 `definition` 절이다.
+  // 읽기는 classify/entity-description.ts만 거친다(구 curated_description 컬럼은 0040에서 이관·제거).
   description: text("description"),
-  // 우리 층 — 재수확 불가침(계약 테스트: tests/ingest/harvest-cwc.test.ts).
-  // ⚠ 08-05부터 **아무도 이 컬럼을 읽지 않는다**. 우리 층은 entity_sections의 definition 절로
-  // 옮겼고(entity-description.ts loadEntitySections), 컬럼은 Task 3에서 제거된다. 채워진 행 0.
-  curatedDescription: text("curated_description"),
   areaCwcId: text("area_cwc_id"),
   parentCwcId: text("parent_cwc_id"),
   level: integer("level").notNull().default(0),
@@ -410,10 +408,8 @@ export const methods = pgTable("methods", {
   slug: text("slug").notNull().unique(),
   fullName: text("full_name"),
   // CWC 원천의 정직한 사본 — 재수확이 덮어쓴다(promoted 41종은 cwcId null이라 재수확 대상 밖).
+  // 우리 층은 위 tasks.description과 같은 자리 — entity_sections의 `definition` 절이다.
   description: text("description"),
-  // 우리 층 — 재수확 불가침(계약 테스트: tests/ingest/harvest-cwc.test.ts).
-  // ⚠ 위 tasks.curatedDescription과 같은 상태 — 08-05부터 읽는 코드 없음, Task 3에서 제거.
-  curatedDescription: text("curated_description"),
   areaCwcId: text("area_cwc_id"),
   introducedYear: integer("introduced_year"),
   sourcePaperArxivId: text("source_paper_arxiv_id"),
