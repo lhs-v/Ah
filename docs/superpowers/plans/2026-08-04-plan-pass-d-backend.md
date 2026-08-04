@@ -10,7 +10,8 @@
 
 **설계 근거:** `docs/superpowers/specs/2026-08-04-concept-enrichment-design.md` (§4 데이터 모델 · §5 Pass D · §9 실측). 이 플랜은 그 스펙의 구현 순서 1~2단계다. 3~5단계(페이지 IA·편집·잠금·갱신 알림)는 후속 플랜.
 
-**시작 상태:** master `0b2455f` · 테스트 **1211** · tsc 클린 · `curatedDescription` 채워진 행 **0**.
+**시작 상태:** master `0b2455f` · 테스트 **1194** · tsc 클린 · `curatedDescription` 채워진 행 **0**.
+(초안에 1211로 적었던 것은 위키 정리 커밋 `b69048d`가 테스트 3파일을 지운 것을 반영하지 못한 낡은 값이었다 — Task 1 구현자가 `git merge-base`로 확인해 정정했다.)
 
 ---
 
