@@ -19,6 +19,7 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
 
   const linkStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none" };
   const arxivUrl = detail.sourcePaperArxivId ? `https://arxiv.org/abs/${detail.sourcePaperArxivId}` : null;
+  const sourceLabel = descriptionSourceLabel(detail.description.source);
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
@@ -60,10 +61,8 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
       {/* 정의(마크다운 + KaTeX 수식) — 본문과 출처는 entityDescription 단일 원천에서만 온다 */}
       {detail.description.text ? (
         <div style={{ marginTop: 16, maxWidth: 760 }}>
-          {descriptionSourceLabel(detail.description.source) && (
-            <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>
-              {descriptionSourceLabel(detail.description.source)}
-            </div>
+          {sourceLabel && (
+            <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>{sourceLabel}</div>
           )}
           <ConceptMarkdown content={detail.description.text} />
         </div>
