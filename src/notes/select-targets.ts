@@ -6,6 +6,10 @@
 //   B 대상 = 노트 있음 & passBVersion 불일치(null 포함)                      → 저장된 노트만 재투입(쌈)
 // 후보 질의·pinned 우선·limit은 두 경로가 공유한다(술어만 갈린다 — 정렬 규칙이 두 벌이 되면 드리프트).
 // 러너는 이 둘을 직접 부르지 않고 selectTargetsForMode(파일 끝)를 부른다 — 회차 예산과 겹침 제외가 거기 산다.
+//
+// 형제: 개념·분야 보강(Pass D) 쪽 대상 선정은 classify/enrich-targets.ts다. **"limit은 그 회차에
+// 손대는 총수"**라는 예산 규칙을 두 파일이 각자 갖고 있다(단위가 논문 vs 개념·분야라 합칠 수 없다) —
+// 한쪽을 바꿀 땐 다른 쪽도 같이 볼 것. 조용히 갈리면 회당 `claude -p` 호출 수 예측이 깨진다.
 import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { papers, paperNotes } from "@/db/schema";
 import type { Db } from "@/db/client";

@@ -13,7 +13,7 @@
  */
 
 import { and, eq, inArray } from "drizzle-orm";
-import { entitySections } from "@/db/schema";
+import { entitySections, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
 
 export type DescriptionSource = "curated" | "cwc";
@@ -48,13 +48,11 @@ export function entityDescription(row: DescriptionLayers): ResolvedDescription {
 export type EntityKind = "method" | "task";
 
 /**
- * 절 어휘의 단일 원천. 타입을 이 목록에서 **파생**해 둘이 갈라지지 않게 한다.
- *
- * 값(배열)이 필요한 이유: Pass D 게이트가 "이 엔티티는 전 절이 잠겨 손댈 곳이 없다"를 판정하려면
- * 절 목록을 순회해야 한다(enrich-targets.ts). 절이 늘면 여기 한 줄만 늘리면 그 판정이 따라온다 —
- * 게이트에 절 이름을 하드코딩해 두면 새 절이 생긴 회차에 조용히 틀린다.
+ * 절 키 타입. 원천은 여기가 아니라 `schema.ts`의 `SECTION_KEYS`이고 이 타입은 거기서 **파생**한다 —
+ * 그 배열이 두 테이블의 `section_key` enum도 함께 만든다(값·타입·DDL이 한 줄에서 나온다).
+ * 값(배열)이 필요한 곳은 절 목록을 순회하는 쪽이다(Pass D 게이트의 "전 절 잠김" 판정) — 그쪽은
+ * `schema.ts`에서 직접 가져간다.
  */
-export const SECTION_KEYS = ["definition", "usage"] as const;
 export type SectionKey = (typeof SECTION_KEYS)[number];
 
 /**

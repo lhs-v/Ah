@@ -579,12 +579,20 @@ export const jobRuns = pgTable("job_runs", {
 // 소비처가 이 테이블을 직접 select 하지 않는다. `entityKind`+`entityId`가 두 테이블 중 하나를
 // 가리키는 다형 설계라 **FK 제약이 없고**(한 컬럼이 두 테이블을 못 가리킨다), 참조 무결성이 DB가
 // 아니라 그 로더의 kind 필터에 있다. 새 읽기 경로를 만들 땐 반드시 로더를 거칠 것.
+
+// 절 어휘의 **단일 원천**. 아래 두 테이블의 enum과 classify/entity-description.ts의 `SectionKey`
+// 타입이 전부 이 배열에서 파생한다 — 절 목록을 순회해야 하는 곳(Pass D 게이트의 "전 절 잠김" 판정)이
+// 생기면서 값이 필요해졌고, 값과 타입이 갈라지지 않으려면 원천이 하나여야 한다. 여기 두는 이유는
+// import 방향이다: entity-description은 이 파일을 이미 import하지만 반대는 순환이 된다.
+// 절을 늘리면 이 배열만 고친다(단, 절 추가는 마이그레이션이 아니라 text-enum이라 DDL 변경은 없다).
+export const SECTION_KEYS = ["definition", "usage"] as const;
+
 export const entitySections = pgTable(
   "entity_sections",
   {
     entityKind: text("entity_kind", { enum: ["method", "task"] }).notNull(),
     entityId: uuid("entity_id").notNull(),
-    sectionKey: text("section_key", { enum: ["definition", "usage"] }).notNull(),
+    sectionKey: text("section_key", { enum: SECTION_KEYS }).notNull(),
     text: text("text").notNull(),
     // 이 절의 현재 텍스트를 **마지막으로 쓴 주체**(provenance) — 화면이 "내가 수정"/"LLM 생성"을
     // 표시할 때 이력(entity_revisions)을 매번 조회하지 않게 하는 비정규화다.
@@ -623,7 +631,7 @@ export const entityRevisions = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     entityKind: text("entity_kind", { enum: ["method", "task"] }).notNull(),
     entityId: uuid("entity_id").notNull(),
-    sectionKey: text("section_key", { enum: ["definition", "usage"] }).notNull(),
+    sectionKey: text("section_key", { enum: SECTION_KEYS }).notNull(),
     action: text("action", {
       // user_edit·revert는 아직 생산자가 없다(설계 §7 "되돌리기 UI는 후속"). 이 리포의 기본값은
       // 반대 방향(값은 필요해질 때 추가 — text-enum이라 마이그레이션 불필요, taskAreaMap 소스
@@ -653,10 +661,16 @@ export const entityRevisions = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
-    // 화면의 절별 이력 조회(entityKind+entityId, 최신순)와 게이트의 "마지막 LLM 검토" 조회가
-    // 같은 접두열(entityKind, entityId)을 쓰고 둘 다 createdAt 최신순이 필요하다. no_change도
-    // 남기는 설계라 이 테이블은 단조 증가하므로, 인덱스 없이는 엔티티 하나의 이력 조회가 전체
-    // 스캔이 된다(job_runs의 (job, startedAt) 인덱스와 동형 패턴, 08-05 리뷰 Important 3).
+    // 이 인덱스가 실제로 받는 것은 **화면의 절별 이력 조회**다(entityKind+entityId로 좁히고
+    // createdAt 최신순). no_change도 남기는 설계라 이 테이블은 단조 증가하므로, 인덱스가 없으면
+    // 엔티티 하나의 이력 조회가 전체 스캔이 된다(job_runs의 (job, startedAt)와 동형 패턴).
+    //
+    // ⚠ 게이트(classify/enrich-targets.ts의 llmBaselines)는 이 인덱스를 **못 받는다**. 게이트는
+    // entityId로 좁히지 않고 kind 한 쪽 전량을 createdAt 내림차순으로 훑어 엔티티별 첫 행만 취하므로
+    // 쓸 수 있는 선행열이 entityKind 하나뿐이다(08-05 품질 리뷰 M-5 — 여기 "게이트도 같은 접두열을
+    // 쓴다"고 적혀 있던 것은 사실이 아니었다). 지금 규모(개념 255 + 분야 86, 회차당 엔티티마다 최대
+    // 2행)에서는 그 전량 스캔이 더 싸고 단순해 그대로 둔다. 바꿔야 하는 조건은 enrich-targets.ts의
+    // llmBaselines 도크에 적어 뒀다.
     index("entity_revisions_entity_created_idx").on(t.entityKind, t.entityId, t.createdAt),
   ],
 );

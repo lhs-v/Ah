@@ -15,50 +15,110 @@
  *
  * 뒤 조건이 없으면 새 논문이 안 붙는 한 프롬프트를 고쳐도 재검토가 영원히 안 걸린다 —
  * PASS_A_VERSION·PASS_B_VERSION은 올리면 재큐잉되는데 D만 안 되던 구멍이었다.
+ *
+ * 형제: 논문 노트 쪽 대상 선정은 `notes/select-targets.ts`다. **"limit은 그 회차에 손대는 총수"**라는
+ * 예산 규칙을 두 파일이 각자 갖고 있으니(단위가 논문 vs 개념·분야라 합칠 수 없다) 한쪽을 바꿀 땐
+ * 다른 쪽도 같이 볼 것 — 조용히 갈리면 회당 `claude -p` 호출 수 예측이 깨진다.
  */
 import { and, desc, eq } from "drizzle-orm";
-import { entityRevisions, methods, paperMethods, paperTasks, tasks } from "@/db/schema";
+import { entityRevisions, methods, paperMethods, paperTasks, tasks, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { PASS_D_VERSION } from "@/notes/prompts";
-import {
-  loadEntitySections, SECTION_KEYS, type EntityKind, type EntitySectionEntry,
-} from "./entity-description";
+import { loadEntitySections, type EntityKind, type EntitySectionEntry } from "./entity-description";
 
 export type EnrichTarget = {
   kind: EntityKind;
   id: string;
   slug: string;
   name: string;
+  /**
+   * CWC 원천 설명(재수확이 덮어쓰는 층). 이름에 `cwc`를 남긴 건 이 타입이 **두 층을 다 들고** 있기
+   * 때문이다 — 우리 층은 `sections.definition?.text`다. 프롬프트(Task 6)가 "CWC는 이렇게 말한다"를
+   * 맥락으로 주려면 이 값이 필요하다.
+   */
+  cwcDescription: string | null;
+  /**
+   * 표기 변형·병합 흡수 slug(`methods.aliases`). 발췌 수집(Task 5)이 노트 본문에서 개념을 찾을 때
+   * name·slug와 함께 쓰는 값이라 매칭률에 직접 걸린다(softmax는 47편 중 19편에서만 이름이 나온다).
+   * `tasks`에는 이 컬럼이 **없어** 분야는 항상 빈 배열이다 — 호출자가 kind 분기를 또 쓰지 않도록
+   * 여기서 정규화한다(없는 값을 만들어 채우는 게 아니라, "분야엔 별칭 개념이 없다"를 빈 집합으로 표현).
+   */
+  aliases: string[];
+  /**
+   * 이 엔티티의 현재 절(본문·잠금). 게이트가 "전 절 잠김"을 판정하려고 **이미 읽은** 값이라 그냥
+   * 넘긴다 — 안 넘기면 러너가 같은 로더를 한 번 더 부른다. 로더의 타입을 그대로 쓰는 이유는 절의
+   * 읽기 형태를 두 벌로 만들지 않기 위함이다(Task 6이 필요로 하는 `locked`는 `lockedAt != null`).
+   */
+  sections: EntitySectionEntry;
   /** 마지막 LLM 검토 이후 붙은 논문. 버전 조건만으로 뽑힌 후보는 **빈 배열**이다(재검토지 신규 유입이 아니다). */
   newPaperIds: string[];
   /** 현재 링크 전량 — 인입(Task 7)이 이력에 reviewedPaperIds로 남길 값. 이게 다음 회차의 기준선이 된다. */
   allPaperIds: string[];
 };
 
-/** 문자열 코드포인트 비교. localeCompare는 실행 환경 로케일에 따라 순서가 바뀌어 "결정론"이 깨진다. */
-function byCodePoint(a: string, b: string): number {
+/**
+ * UTF-16 코드유닛 비교(JS의 `<`가 하는 그것). 입력이 slug·uuid라 코드포인트 순서와 결과가 같다.
+ *
+ * 이 리포의 다른 정렬 20여 곳은 `localeCompare`를 쓴다 — 그쪽은 **사람이 보는 목록 순서**라 로케일
+ * 규칙이 맞는 답이다. 여기만 다른 이유: 이 순서가 화면에 그치지 않고 `reviewed_paper_ids`로
+ * **저장돼 다음 회차의 기준선이 된다**. 로케일에 따라 순서가 달라지면 같은 DB가 실행 환경마다 다른
+ * 이력을 남기고, 그 차이가 diff·재현에 그대로 새어 나온다.
+ */
+function byCodeUnit(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/**
- * 순위·절단(순수 함수). **새 논문 수 내림차순 → slug 오름차순 → kind 오름차순.**
- *
- * 동수 tie-break가 두 단계인 이유: 개념(methods)과 분야(tasks)는 slug 유일성을 각자 따로 가지므로
- * 같은 slug(예: `transformer`)가 양쪽에 있을 수 있다. slug까지 같으면 kind로 갈라야 순서가 확정된다.
- * limit은 회차 예산이라 두 kind를 합친 뒤 자른다(kind마다 limit을 따로 주면 회당 호출 수가 배로 뛴다).
- */
-export function rankEnrichTargets(targets: EnrichTarget[], limit: number): EnrichTarget[] {
+/** 한 큐 안의 순서: 새 논문 수 내림차순 → slug 오름차순 → kind 오름차순. */
+function ordered(targets: EnrichTarget[]): EnrichTarget[] {
   return [...targets] // sort는 제자리 변형이라 호출자의 배열을 건드리지 않게 복사한다.
     .sort(
       (a, b) =>
         b.newPaperIds.length - a.newPaperIds.length ||
-        byCodePoint(a.slug, b.slug) ||
-        byCodePoint(a.kind, b.kind),
-    )
-    .slice(0, limit);
+        byCodeUnit(a.slug, b.slug) ||
+        byCodeUnit(a.kind, b.kind),
+    );
 }
 
-type LinkedEntity = { id: string; slug: string; name: string; paperIds: string[] };
+/**
+ * 순위·절단(순수 함수). **두 큐를 번갈아 뽑는다** — 신선(새 논문이 붙었다) 먼저, 그다음 재검토
+ * (버전만 낡았다), 다시 신선… 한쪽이 마르면 다른 쪽이 남은 자리를 전부 채운다.
+ *
+ * 왜 단순 정렬이 아닌가(이 파일에서 제일 무거운 판단이다). 처음엔 "새 논문 수 내림차순" 한 줄이었다.
+ * 그런데 버전 조건으로만 뽑힌 후보는 정의상 `newPaperIds.length === 0`이라 **항상 최하위**가 된다.
+ * `PASS_D_VERSION`을 올리면 341종(개념 255 + 분야 86)이 큐에 서는데, 그 회차에 새 논문이 붙은
+ * 엔티티가 회차 예산만큼만 있어도 버전 백로그는 **그날 0종 진행**한다. 즉 게이트에 버전 조건을 넣은
+ * 이유("프롬프트를 개선하면 재검토를 강제할 수 있어야 한다")를 정렬이 도로 무력화한다.
+ *
+ * 그래서 두 목적에 각각 자리를 준다. 비율을 상수로 두지 않고 **번갈아**로 표현한 이유는 임의의 숫자를
+ * 만들지 않기 위해서다(예산이 홀수면 신선이 하나 더 가져간다 — 사실 관계가 밀린 페이지가 먼저다).
+ * 결과: 버전 백로그는 신선 큐가 아무리 길어도 회차당 ⌊limit/2⌋종씩은 확실히 빠지고, 신선 큐가 짧은
+ * 보통 회차에는 남은 자리를 전부 가져간다. 백로그를 빨리 태우고 싶으면 `enrichLimitPerRun`을 올린다.
+ *
+ * 두 큐 각각은 `ordered()`로 완전히 결정론이고, 큐 배정도 `newPaperIds.length`만 보므로 전체가 결정론이다.
+ * limit은 회차 예산이라 **두 kind를 합친 뒤** 자른다(kind마다 limit을 따로 주면 회당 호출 수가 배로 뛴다).
+ *
+ * export인 이유: 이 정책이 이 파일에서 가장 손댈 만한 부분인데, 큐 고갈·홀수 예산·한쪽만 존재 같은
+ * 경계를 DB 시드로 만들어 내려면 테스트가 훨씬 길고 둔해진다(형제 `select-targets.ts`의 `rank`는
+ * private인데, 그쪽은 규칙이 "pinned 먼저" 한 줄이라 통합 테스트로 충분하다). 이 파일 밖 생산 소비처는 없다.
+ */
+export function rankEnrichTargets(targets: EnrichTarget[], limit: number): EnrichTarget[] {
+  const fresh = ordered(targets.filter((t) => t.newPaperIds.length > 0));
+  const stale = ordered(targets.filter((t) => t.newPaperIds.length === 0));
+  const out: EnrichTarget[] = [];
+  while (out.length < limit && (fresh.length > 0 || stale.length > 0)) {
+    const next = fresh.shift();
+    if (next !== undefined) out.push(next);
+    if (out.length >= limit) break;
+    const other = stale.shift();
+    if (other !== undefined) out.push(other);
+  }
+  return out;
+}
+
+type LinkedEntity = {
+  id: string; slug: string; name: string;
+  cwcDescription: string | null; aliases: string[]; paperIds: string[];
+};
 
 /**
  * 논문이 한 편이라도 붙은 엔티티 전량 + 그 논문 id들. 조인 1회(엔티티마다 조회하지 않는다).
@@ -76,25 +136,39 @@ type LinkedEntity = { id: string; slug: string; name: string; paperIds: string[]
  * (계약: tests "같은 논문·같은 개념 링크는 source가 달라도 두 번 들어갈 수 없다(PK)").
  */
 async function linkedEntities(db: Db, kind: EntityKind): Promise<LinkedEntity[]> {
+  // 발췌(Task 5)의 aliases와 프롬프트(Task 6)의 cwcDescription을 여기서 같이 길어 온다 — 어차피
+  // 조인 중인 테이블의 컬럼이라 추가 비용이 0이고, 러너가 엔티티를 다시 조회하지 않아도 된다.
   const rows =
     kind === "method"
       ? await db
-          .select({ id: methods.id, slug: methods.slug, name: methods.name, paperId: paperMethods.paperId })
+          .select({
+            id: methods.id, slug: methods.slug, name: methods.name,
+            cwcDescription: methods.description, aliases: methods.aliases,
+            paperId: paperMethods.paperId,
+          })
           .from(paperMethods)
           .innerJoin(methods, eq(methods.id, paperMethods.methodId))
-      : await db
-          .select({ id: tasks.id, slug: tasks.slug, name: tasks.name, paperId: paperTasks.paperId })
-          .from(paperTasks)
-          .innerJoin(tasks, eq(tasks.id, paperTasks.taskId));
+      : (
+          await db
+            .select({
+              id: tasks.id, slug: tasks.slug, name: tasks.name,
+              cwcDescription: tasks.description, paperId: paperTasks.paperId,
+            })
+            .from(paperTasks)
+            .innerJoin(tasks, eq(tasks.id, paperTasks.taskId))
+        ).map((r) => ({ ...r, aliases: [] as string[] })); // tasks엔 aliases 컬럼이 없다(위 타입 주석)
 
   const out = new Map<string, LinkedEntity>();
   for (const r of rows) {
-    const e = out.get(r.id) ?? { id: r.id, slug: r.slug, name: r.name, paperIds: [] };
+    const e = out.get(r.id) ?? {
+      id: r.id, slug: r.slug, name: r.name,
+      cwcDescription: r.cwcDescription, aliases: r.aliases, paperIds: [],
+    };
     e.paperIds.push(r.paperId);
     out.set(r.id, e);
   }
   // 논문 id 순서를 확정한다 — allPaperIds는 이력에 그대로 저장되고 newPaperIds도 이 순서를 물려받는다.
-  for (const e of out.values()) e.paperIds.sort(byCodePoint);
+  for (const e of out.values()) e.paperIds.sort(byCodeUnit);
   return [...out.values()];
 }
 
@@ -109,9 +183,19 @@ type Baseline = { reviewedPaperIds: string[]; passDVersion: string | null };
  * 그 행(reviewedPaperIds=[])이 기준선이 되어 링크 전량이 새 논문으로 보이고, 그 개념은 사용자가 손댄
  * 뒤부터 영원히 매 회차 후보가 된다.
  *
- * 쿼리 1회 + JS 축약이다(엔티티당 조회 = N+1 금지). 이 테이블은 no_change까지 남겨 단조 증가하므로
- * 언젠가는 `DISTINCT ON (entity_id)`로 바꿔야 할 수 있다 — 지금 규모(개념 255 + 분야 86, 회차당 최대
- * 2행씩)에서는 kind 한 쪽 전량 스캔이 더 싸고 단순하다.
+ * 쿼리 1회 + JS 축약이다(엔티티당 조회 = N+1 금지). 대신 **버리는 payload로 값을 치른다**: 엔티티별
+ * 최신 1건만 쓰면서 과거 행 전부의 `reviewedPaperIds`를 끌어온다(논문 47편짜리 개념이면 jsonb 한 행이
+ * ≈1.7KB다). 부담의 축은 행 수가 아니라 이 payload이고, 그것이 회차마다 단조 증가한다 — no_change까지
+ * 남기는 설계라 행이 줄지 않기 때문이다.
+ *
+ * ⚠ `entity_revisions_entity_created_idx`(entityKind, entityId, createdAt)는 이 쿼리를 **못 받는다**.
+ * 여기는 entityId로 좁히지 않아 쓸 수 있는 선행열이 `entityKind` 하나뿐이다(그 인덱스가 실제로 받는
+ * 것은 화면의 절별 이력 조회다). 지금 규모(개념 255 + 분야 86, 엔티티마다 회차당 최대 2행)에서는
+ * kind 한 쪽 전량 스캔이 더 싸고 단순해 그대로 둔다.
+ *
+ * 바꿔야 하는 조건: 이 쿼리가 끌어오는 총 payload가 눈에 띄게 무거워질 때(회차 수 × 엔티티 × 링크 수).
+ * 그때는 `DISTINCT ON (entity_id) … ORDER BY entity_id, created_at DESC`로 바꾸고, 그 형태에 맞는
+ * (entityKind, actor, entityId, createdAt) 인덱스를 함께 얹어야 한다 — 지금 인덱스로는 부족하다.
  */
 async function llmBaselines(db: Db, kind: EntityKind): Promise<Map<string, Baseline>> {
   const rows = await db
@@ -144,10 +228,12 @@ function allSectionsLocked(entry: EntitySectionEntry | undefined): boolean {
   return SECTION_KEYS.every((key) => entry[key]?.lockedAt != null);
 }
 
+type GatedEntity = Omit<EnrichTarget, "sections">;
+
 async function candidatesOfKind(db: Db, kind: EntityKind): Promise<EnrichTarget[]> {
   const [linked, baselines] = await Promise.all([linkedEntities(db, kind), llmBaselines(db, kind)]);
 
-  const gated: EnrichTarget[] = [];
+  const gated: GatedEntity[] = [];
   for (const e of linked) {
     const baseline = baselines.get(e.id);
     const seen = new Set(baseline?.reviewedPaperIds ?? []);
@@ -156,14 +242,19 @@ async function candidatesOfKind(db: Db, kind: EntityKind): Promise<EnrichTarget[
     // (링크가 1편 이상이라 집합 조건으로도 걸리지만, 그 불변식에 기대지 않고 여기서 명시한다.)
     const staleVersion = baseline === undefined || baseline.passDVersion !== PASS_D_VERSION;
     if (newPaperIds.length === 0 && !staleVersion) continue;
-    gated.push({ kind, id: e.id, slug: e.slug, name: e.name, newPaperIds, allPaperIds: e.paperIds });
+    gated.push({
+      kind, id: e.id, slug: e.slug, name: e.name,
+      cwcDescription: e.cwcDescription, aliases: e.aliases,
+      newPaperIds, allPaperIds: e.paperIds,
+    });
   }
-  if (gated.length === 0) return [];
 
   // 절 읽기는 loadEntitySections 하나만 거친다(schema.ts entity_sections 헤더의 계약). 배열을 넘겨
-  // 후보 전량을 한 번에 — 엔티티마다 잠금을 조회하면 N+1이 된다.
+  // 후보 전량을 한 번에 — 엔티티마다 잠금을 조회하면 N+1이 된다. 빈 배열 가드는 로더 안에 있다.
   const sections = await loadEntitySections(db, kind, gated.map((g) => g.id));
-  return gated.filter((g) => !allSectionsLocked(sections.get(g.id)));
+  return gated
+    .filter((g) => !allSectionsLocked(sections.get(g.id)))
+    .map((g) => ({ ...g, sections: sections.get(g.id) ?? {} }));
 }
 
 /** 이번 회차의 보강 대상. 두 kind를 합쳐 순위를 매기고 limit(회차 예산)으로 자른다. */
