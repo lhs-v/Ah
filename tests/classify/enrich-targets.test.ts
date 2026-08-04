@@ -15,25 +15,43 @@ import { PASS_D_VERSION } from "@/notes/prompts";
 import { selectEnrichTargets, rankEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
 import type { EntityKind, SectionKey } from "@/classify/entity-description";
 
-/** 개념 하나 + 논문 n편 링크. 반환 paperIds는 삽입 순서(정렬 기대값은 테스트가 직접 sort한다). */
+/**
+ * 논문 uuid를 **손으로 정한다**. `defaultRandom()`이면 "삽입 순서 ≠ 정렬 순서"를 보장할 수 없어,
+ * allPaperIds의 정렬을 지워도 자연 순서와 우연히 일치하는 회차가 나온다(논문 2편이면 회당 ≈½ —
+ * 리뷰어가 정렬을 빼고 5회 돌려 실패 수가 2·1·2·2·1로 흔들리는 것을 실측했다).
+ *
+ * 그래서 엔티티 안에서 **삽입 순서의 역순**이 코드포인트 정렬 순서가 되게 심는다. 정렬이 빠지면
+ * 결과는 삽입 순서(내림차순)로 나와 오름차순 기대값과 반드시 어긋난다.
+ * 상위 4자리에 엔티티 일련번호를 넣어 엔티티가 여럿인 테스트에서도 논문 id가 겹치지 않는다.
+ */
+let seedSeq = 0;
+function fixedPaperId(entitySeq: number, key: number): string {
+  return `${entitySeq.toString(16).padStart(4, "0")}${key.toString(16).padStart(4, "0")}-0000-4000-8000-000000000000`;
+}
+
+/** 개념 하나 + 논문 n편 링크. 반환 paperIds는 삽입 순서 = **정렬 순서의 역순**(위 주석). */
 async function seedMethod(db: TestDb, slug: string, paperCount: number) {
   const [m] = await db.insert(methods).values({ name: slug, slug }).returning();
+  const seq = ++seedSeq;
   const paperIds: string[] = [];
   for (let i = 0; i < paperCount; i++) {
-    const [p] = await db.insert(papers).values({ title: `${slug}-p${i}` }).returning();
-    await db.insert(paperMethods).values({ paperId: p.id, methodId: m.id });
-    paperIds.push(p.id);
+    const id = fixedPaperId(seq, paperCount - 1 - i); // 삽입이 진행될수록 id는 작아진다
+    await db.insert(papers).values({ id, title: `${slug}-p${i}` });
+    await db.insert(paperMethods).values({ paperId: id, methodId: m.id });
+    paperIds.push(id);
   }
   return { id: m.id, slug, paperIds };
 }
 
 async function seedTask(db: TestDb, slug: string, paperCount: number) {
   const [t] = await db.insert(tasks).values({ name: slug, slug }).returning();
+  const seq = ++seedSeq;
   const paperIds: string[] = [];
   for (let i = 0; i < paperCount; i++) {
-    const [p] = await db.insert(papers).values({ title: `${slug}-p${i}` }).returning();
-    await db.insert(paperTasks).values({ paperId: p.id, taskId: t.id });
-    paperIds.push(p.id);
+    const id = fixedPaperId(seq, paperCount - 1 - i);
+    await db.insert(papers).values({ id, title: `${slug}-p${i}` });
+    await db.insert(paperTasks).values({ paperId: id, taskId: t.id });
+    paperIds.push(id);
   }
   return { id: t.id, slug, paperIds };
 }
@@ -128,6 +146,39 @@ describe("selectEnrichTargets — 집합 조건", () => {
     await seedTask(db, "t-orphan", 0);
 
     expect(await selectEnrichTargets(db, 10)).toEqual([]);
+  });
+});
+
+describe("selectEnrichTargets — 논문 id 집합의 모양", () => {
+  it("allPaperIds는 코드포인트 오름차순으로 확정된다 — 이력에 그대로 저장돼 다음 회차 기준선이 된다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "m-1", 3);
+    // 시드 전제를 먼저 못박는다: 삽입 순서는 정렬 순서의 역순이다. 누가 시드를 오름차순으로 "고치면"
+    // 아래 두 단언이 정렬을 검증하지 못하게 되는데, 그때 조용히 약해지지 않고 이 줄이 먼저 깨진다.
+    expect(m.paperIds).toEqual([...m.paperIds].sort().reverse());
+
+    const [t] = await selectEnrichTargets(db, 10);
+    expect(t.allPaperIds).toEqual([...m.paperIds].sort());
+    expect(t.newPaperIds).toEqual([...m.paperIds].sort());
+  });
+
+  // linkedEntities는 조인 결과의 paperId를 중복 제거 없이 모은다 — 그게 안전한 것은 링크 PK가
+  // (paper_id, method_id)라 논문당 최대 1행이기 때문이다. 그 전제를 여기서 실제로 확인한다.
+  // source가 PK에 들어가면 이 두 테스트가 먼저 깨지고, 그때 중복 제거를 넣어야 한다.
+  it("같은 논문·같은 개념 링크는 source가 달라도 두 번 들어갈 수 없다(PK)", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "m-1", 1); // 위 시드는 source 기본값 'cwc'로 넣는다
+    await expect(
+      db.insert(paperMethods).values({ paperId: m.paperIds[0], methodId: m.id, source: "note" }),
+    ).rejects.toThrow();
+  });
+
+  it("같은 논문·같은 분야 링크도 source가 달라도 두 번 들어갈 수 없다(PK)", async () => {
+    const db = await createTestDb();
+    const t = await seedTask(db, "t-1", 1);
+    await expect(
+      db.insert(paperTasks).values({ paperId: t.paperIds[0], taskId: t.id, source: "manual" }),
+    ).rejects.toThrow();
   });
 });
 

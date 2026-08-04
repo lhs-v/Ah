@@ -9,8 +9,9 @@
  *          또는 (마지막 LLM 검토의 passDVersion !== PASS_D_VERSION)   ← 프롬프트가 바뀌었다
  *
  * 앞 조건이 시각(timestamp)이 아니라 **집합**인 이유: paper_methods·paper_tasks에는 시각 컬럼이 없다
- * (PK가 (paper_id, method_id, source)로 끝난다). "마지막 검토 이후 새로 붙은 논문"을 시각으로 구할
- * 방법이 없어, 이력에 그 검토가 실제로 본 논문 집합을 남기고 차집합을 낸다.
+ * (컬럼은 paper_id·method_id·source뿐이고 PK는 (paper_id, method_id) — schema.ts:429·drizzle/0012).
+ * "마지막 검토 이후 새로 붙은 논문"을 시각으로 구할 방법이 없어, 이력에 그 검토가 실제로 본 논문
+ * 집합을 남기고 차집합을 낸다.
  *
  * 뒤 조건이 없으면 새 논문이 안 붙는 한 프롬프트를 고쳐도 재검토가 영원히 안 걸린다 —
  * PASS_A_VERSION·PASS_B_VERSION은 올리면 재큐잉되는데 D만 안 되던 구멍이었다.
@@ -66,6 +67,13 @@ type LinkedEntity = { id: string; slug: string; name: string; paperIds: string[]
  * LLM에 빈손으로 묻게 된다. 병합된 개념(status='merged')도 mergeMethod가 paper_methods를 to로
  * 재지정하며 from의 링크 행을 지우므로 같은 이유로 빠진다(merge-method.ts:29) — 그래서 status 필터를
  * 따로 걸지 않는다. 병합이 링크를 남기는 쪽으로 바뀌면 여기에 필터가 필요해진다.
+ *
+ * ⚠ paperId를 **중복 제거하지 않는다**. 그래도 되는 근거는 링크 PK가 `(paper_id, method_id)`라는 사실
+ * 하나다(schema.ts:429·`paper_tasks`도 동형) — `source`가 PK에 없으므로 한 논문이 같은 개념에 두
+ * source(cwc+note)로 붙을 수 없고, 조인이 논문당 최대 1행을 낸다. PK에 `source`를 넣는 순간 이 조인이
+ * 2행을 내고 그 중복이 allPaperIds에 실려 ① 정렬 키인 newPaperIds.length가 부풀고 ② 그 중복 집합이
+ * 그대로 다음 회차의 기준선으로 저장된다. PK를 바꾸려면 여기에 중복 제거를 함께 넣을 것
+ * (계약: tests "같은 논문·같은 개념 링크는 source가 달라도 두 번 들어갈 수 없다(PK)").
  */
 async function linkedEntities(db: Db, kind: EntityKind): Promise<LinkedEntity[]> {
   const rows =
