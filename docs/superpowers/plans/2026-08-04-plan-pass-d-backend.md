@@ -154,8 +154,8 @@ Run: `npx tsc --noEmit` → exit 0
 
 **Files:**
 - Modify: `src/classify/entity-description.ts`
-- Modify: `src/classify/lens-queries.ts:217,395` (호출부)
-- Modify: `src/app/concepts/[slug]/page.tsx`, `src/app/tasks/[slug]/page.tsx` (호출부)
+- Modify: `src/classify/lens-queries.ts` — `taskDetail`·`conceptDetail` **2곳이 전부다**
+- (정정) 페이지 2개는 `entityDescription()`을 **부르지 않는다** — 렌즈 쿼리가 내려준 `ResolvedDescription`을 받아 배지만 그린다. 이음매가 플랜 초안이 예상한 것보다 한 겹 안쪽에 있었고, 그래서 화면 코드는 아예 diff에 없다(Task 2 구현자가 확인).
 - Test: `tests/classify/entity-description.test.ts` (기존 파일 갱신)
 
 - [ ] **Step 1: 실패 테스트를 쓴다**
@@ -182,13 +182,20 @@ it("loadEntitySections: 엔티티별·절별로 묶어 돌려준다", async () =
   expect(map.get(b)?.usage).toBeUndefined();
 });
 
-it("loadEntitySections: kind가 다르면 섞이지 않는다", async () => {
+// ⚠ 양방향을 다 단언할 것. 한 방향만 단언하면 kind 필터를 빼도 통과한다 — 두 행이 같은 맵
+// 키(definition)를 놓고 경쟁해 마지막에 읽힌 행이 이기므로, 하필 그 승자를 기대값으로 고르면
+// 필터 없는 구현도 초록이 된다(이 플랜의 초안이 정확히 그 실수를 했고 08-05 스펙 리뷰가 잡았다:
+// pglite 행 순서가 method → task라 `task`쪽만 단언한 초안은 필터 없이도 통과했다).
+// 양쪽을 단언하면 필터 없는 구현은 두 호출에 같은 값을 주는데 기대값이 서로 달라, 행 순서가
+// 무엇이든 반드시 한쪽이 빨개진다.
+it("loadEntitySections: kind가 다르면 섞이지 않는다(양방향)", async () => {
   const db = await createTestDb();
   const id = crypto.randomUUID();
   await db.insert(entitySections).values([
     { entityKind: "method", entityId: id, sectionKey: "definition", text: "개념", actor: "llm" },
     { entityKind: "task", entityId: id, sectionKey: "definition", text: "분야", actor: "llm" },
   ]);
+  expect((await loadEntitySections(db, "method", [id])).get(id)?.definition?.text).toBe("개념");
   expect((await loadEntitySections(db, "task", [id])).get(id)?.definition?.text).toBe("분야");
 });
 
@@ -231,7 +238,9 @@ export async function loadEntitySections(db: Db, kind: EntityKind, ids: string[]
 }
 ```
 
-`DescriptionLayers`는 `{ description: string | null; curated: string | null }`로. 호출부 4곳은 `curated: sections.get(id)?.definition?.text ?? null`을 넘긴다.
+`DescriptionLayers`는 `{ description: string | null; curated: string | null }`로. 호출부는 **`lens-queries.ts` 2곳(`taskDetail`·`conceptDetail`)이 전부이며**(위 Files의 정정 참고 — 페이지 2개는 `entityDescription()`을 부르지 않는다), 각각 `curated: sections.get(id)?.definition?.text ?? null`을 넘긴다. 둘 다 단일 엔티티 상세라 로더 호출도 1회씩이다 — 배열 API는 목록 소비처가 생겼을 때 N+1이 구조적으로 안 나오게 하기 위한 것이다.
+
+호출부 단위에서도 kind 필터를 지키는 계약 테스트를 `tests/classify/lens-queries.test.ts`에 둔다(같은 uuid에 반대 kind 절을 넣고 `source`가 `cwc`로 남는지). 로더 단위 테스트와 달리 절 행이 하나뿐이라 순서 의존이 없고, 필터가 빠지면 `cwc`→`curated`로 확정적으로 바뀐다.
 
 - [ ] **Step 4: 통과 확인**
 

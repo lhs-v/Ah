@@ -72,13 +72,20 @@ describe("loadEntitySections — 엔티티 id 배열 → 절 맵", () => {
 
   // 다형 설계라 같은 uuid가 method·task 양쪽에 존재할 수 있고 FK가 막아주지 않는다.
   // 로더가 kind를 안 걸면 조용히 섞인다 — 참조 무결성이 애플리케이션 층에만 있는 대가다.
-  it("kind가 다르면 섞이지 않는다", async () => {
+  //
+  // ⚠ **양방향을 다 단언한다.** 한 방향만 단언하면 kind 필터를 빼도 통과한다(08-05 스펙 리뷰가
+  // 잡은 결함): 두 행이 같은 맵 키(definition)를 놓고 경쟁해 마지막에 읽힌 행이 이기므로,
+  // 하필 그 승자를 기대값으로 고르면 필터 없는 구현도 초록이 된다. 양쪽을 다 단언하면 필터 없는
+  // 구현은 두 호출에 **같은 값**을 주는데 기대값은 서로 다르므로, 행 순서가 무엇이든 반드시
+  // 한쪽이 빨개진다. 순서에 기대지 않는 것이 이 테스트의 요점이다.
+  it("kind가 다르면 섞이지 않는다(양방향 — 각 kind는 자기 행만 본다)", async () => {
     const db = await createTestDb();
     const id = crypto.randomUUID();
     await db.insert(entitySections).values([
       { entityKind: "method", entityId: id, sectionKey: "definition", text: "개념", actor: "llm" },
       { entityKind: "task", entityId: id, sectionKey: "definition", text: "분야", actor: "llm" },
     ]);
+    expect((await loadEntitySections(db, "method", [id])).get(id)?.definition?.text).toBe("개념");
     expect((await loadEntitySections(db, "task", [id])).get(id)?.definition?.text).toBe("분야");
   });
 
