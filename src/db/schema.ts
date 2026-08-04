@@ -342,7 +342,12 @@ export const edges = pgTable(
     srcId: uuid("src_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
     dstId: uuid("dst_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
     // W1-E22: "citation" 제거 — 07-18h 캐시 폐지(citations 단일 원천화) 후 잔존 행 0 확인.
-    type: text("type", { enum: ["semantic", "wiki"] }).notNull(),
+    // 08-04: "wiki" 제거 — 위키 동결로 생산자(wikiCorefEdges) 소멸, 실DB 잔존 행 0 확인.
+    // 이 enum은 drizzle의 TS 전용 좁힘이다 — 컬럼은 plain text이고 DB에 CHECK도 PG enum도 없다
+    // (실측: \d+ edges의 제약은 edges_ordered 하나. 0004 생성 DDL도 "type" text NOT NULL).
+    // 따라서 값을 빼도 마이그레이션이 필요 없다 — W1-E22의 "citation" 제거도 0024·0027이 잔존
+    // 행만 DELETE했을 뿐 ALTER는 없었다. 이번엔 잔존 행이 0이라 DELETE조차 불요.
+    type: text("type", { enum: ["semantic"] }).notNull(),
     weight: integer("weight").notNull().default(1),
   },
   (t) => [

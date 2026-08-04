@@ -25,7 +25,7 @@ export type DeleteResult = { ok: true } | { ok: false; reason: "not_found" };
  * 멱등: 없는 id는 not_found(throw 안 함). PDF는 커밋 후 삭제(역순이면 "DB엔 있는데 파일 없는 좀비").
  */
 export async function deletePaper(db: Db, id: string): Promise<DeleteResult> {
-  let neighborIds: string[] = []; // semantic/wiki 이웃(top-K 복원)
+  let neighborIds: string[] = []; // semantic 이웃(top-K 복원)
   let crossCitingIds: string[] = []; // 이 논문을 cited로 인용하던 논문 Q(교차 캐시 무효화)
   let pdfPath: string | null = null;
   let title: string | null = null;

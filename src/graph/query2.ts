@@ -62,12 +62,12 @@ export type G2Node = {
 };
 // cites: source=인용자(신)→피인용(구) — citations 방향쌍 고유·항상 directed(07-18 단일 원천화,
 // 동월 쌍은 build 시간 게이트가 원천 배제) / concept: 논문→개념(08-04 현재 서버 산출 없음 — kind 주석 참조)
-// / semantic·wiki: 무방향
+// / semantic: 무방향(edges 잔여 1종 — "wiki"는 08-04 enum에서 제거)
 // stub: 코퍼스 밖 스텁으로의 간선 (E-2 §1.9)
 export type G2Link = {
   source: string;
   target: string;
-  type: "cites" | "concept" | "semantic" | "wiki" | "stub";
+  type: "cites" | "concept" | "semantic" | "stub";
   weight: number;
   directed: boolean;
   tier?: "load" | "nominal"; // cites 전용 (§3.3 — 상시 잉크 필터의 술어)
@@ -185,7 +185,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
 
   const receptionMap = new Map(receptionRows.map((r) => [r.paperId, r.n]));
   // degree = 인용(citations 직접 — 07-18 단일 원천화 후속: edges에서 citation이 빠져 라벨
-  // "연결 N"·반지름 폴백이 축소되던 리뷰 발견) + semantic·wiki(edges 잔여 2종).
+  // "연결 N"·반지름 폴백이 축소되던 리뷰 발견) + semantic(08-04 위키 동결 정리 후 edges 잔여 1종).
   const degreeMap = new Map<string, number>();
   for (const r of citationRows) {
     degreeMap.set(r.citingId, (degreeMap.get(r.citingId) ?? 0) + 1);

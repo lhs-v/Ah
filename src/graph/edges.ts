@@ -14,7 +14,7 @@ const SEMANTIC_MIN_SCORE = 0.6; // 이 미만 유사도는 엣지로 만들지 �
 // 07-18 단일 원천화: citation 파생 캐시 폐지 — 지도(query2)·계보(lineage)가 1급 진실 citations를
 // 직접 읽는다(§6.5 ④ "재계산 가능한 것은 저장하지 않는다"). 08-04 위키 동결 정리 후 edges는 semantic 전용.
 // 잔존 citation 행은 0024 마이그레이션이 정리, enum 값 자체는 W1-E22(0026)에서 제거.
-type EdgeRow = { srcId: string; dstId: string; type: "semantic" | "wiki"; weight: number };
+type EdgeRow = { srcId: string; dstId: string; type: "semantic"; weight: number };
 
 async function semanticEdges(db: Db, paperId: string): Promise<EdgeRow[]> {
   const [self] = await db.select().from(embeddings).where(eq(embeddings.paperId, paperId));

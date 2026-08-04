@@ -17,8 +17,8 @@ describe("backfillMissingReferences (일회성·idempotent — 잡 큐 밖: 위�
     const n = await backfillMissingReferences(db, fetchRefs);
     expect(n).toBe(1); // gpt3만 (tr은 s2Id 없음)
     expect(await db.select().from(paperReferences).where(eq(paperReferences.paperId, gpt3.id))).toHaveLength(1);
-    // 07-18 단일 원천화 + W1-E22(enum 제거): 백필의 rebuildEdgesForPaper는 semantic·wiki 전용.
-    expect((await db.select().from(edges)).every((r) => r.type === "semantic" || r.type === "wiki")).toBe(true);
+    // 07-18 단일 원천화 + W1-E22·08-04 위키 동결 정리(enum 제거): 백필의 rebuildEdgesForPaper는 semantic 전용.
+    expect((await db.select().from(edges)).every((r) => r.type === "semantic")).toBe(true);
     expect(await db.select().from(ingestJobs)).toHaveLength(0); // 잡 큐 무접촉 — 위키 재생성 없음
   });
 

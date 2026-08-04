@@ -99,18 +99,18 @@ describe("loadGraph2", () => {
 
   // (구 "잔존 citation 캐시 행 무시" 케이스는 W1-E22로 시나리오 자체가 타입상 불가능 — 삭제.)
 
-  it("semantic·wiki 엣지는 타입 그대로 무방향 통과한다", async () => {
+  // (구 케이스명 "semantic·wiki" — 08-04 enum에서 "wiki"가 빠져 edges 잔여 1종.)
+  it("semantic 엣지는 타입 그대로 무방향 통과한다", async () => {
     const db = await createTestDb();
     const [a] = await db.insert(papers).values({ title: "A", publicationDate: "2020-01", fields: ["LLM"] }).returning();
     const [b] = await db.insert(papers).values({ title: "B", publicationDate: "2021-01", fields: ["LLM"] }).returning();
     const pair: [string, string] = a.id <= b.id ? [a.id, b.id] : [b.id, a.id];
     await db.insert(edges).values([
       { srcId: pair[0], dstId: pair[1], type: "semantic", weight: 80 },
-      { srcId: pair[0], dstId: pair[1], type: "wiki", weight: 2 },
     ]);
     const g = await loadGraph2(db);
     const types = g.links.map((l) => l.type).sort();
-    expect(types).toEqual(["semantic", "wiki"]);
+    expect(types).toEqual(["semantic"]);
     expect(g.links.every((l) => !l.directed)).toBe(true);
   });
 
