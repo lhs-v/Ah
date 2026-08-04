@@ -314,6 +314,11 @@ export const activityLog = pgTable("activity_log", {
   // W1-E23: milestone_propose/decide 제거 — 이정표 제안 시스템 완전 철거(07-18i)의 미반영 잔재.
   // cwc_update = CWC 재수확이 바꾼 원천 설명 수(2026-08-04 층 분리). 컬럼은 평문 text라
   // 값 추가에 마이그레이션이 필요 없다.
+  // "wiki_update"는 08-04 위키 생성기 삭제로 생산자가 0이 됐지만 **일부러 남긴다** — 같은 날
+  // edges.type에서 "wiki"를 뺀 것과 반대 판단이라 근거를 적는다. edges는 재생성 가능한 캐시고
+  // 잔존 행이 0이라 값을 빼도 잃는 과거가 없다. activity_log는 append-only 원장이고 동결 전
+  // 페이지 생성이 남긴 wiki_update 행이 실측 97개 있다 — enum에서 빼면 실재하는 과거 행이
+  // 타입상 읽을 수 없는 값이 된다. 즉 "생산자 0"은 원장에서 값을 뺄 근거가 되지 못한다.
   action: text("action", {
     enum: ["wiki_update", "graph_update", "embed", "cwc_update"],
   }).notNull(),

@@ -2416,6 +2416,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           // 개념 버블·시대 띠·드래그 피드백은 계보 모드 전용(시간 링·wiki 개념 hull은 시간 배치 전제).
           if (mode === "geneology") {
           // 개념 버블: 각 승격 개념의 소속 논문 좌표 볼록 껍질 (스펙 §3 — 저투명·라운딩·라벨)
+          // ※ 08-04 위키 동결 정리 이후 이 블록은 상시 무동작이다 — 서버가 kind "concept" 노드와
+          //   type "concept" 링크를 더 이상 만들지 않는다(승격 원천 wiki_links가 0행이라 제거.
+          //   경위는 query2.ts G2Node.kind 주석). 계약(kind·type)은 남겨 뒀으므로 개념 층을
+          //   methods/tasks 위에 다시 세워 서버가 채우기 시작하면 이 코드가 그대로 살아난다.
+          //   아래 mode === "concept"(개념 모드)와 혼동 금지 — 그건 클라가 methodSlugs로 `method:`
+          //   허브를 직접 배치하는 별개 기능이고 지금도 정상 동작한다.
           const conceptMembers = new Map<string, { x: number; y: number }[]>();
           const conceptTitle = new Map<string, string>();
           for (const n of graph.nodes) if (n.kind === "concept") conceptTitle.set(n.id, n.title);
