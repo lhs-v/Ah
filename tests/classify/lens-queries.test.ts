@@ -22,6 +22,7 @@ import {
   paperReferences,
   methods,
   paperMethods,
+  entitySections,
 } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
@@ -203,13 +204,17 @@ describe("conceptDetail — 정의·도입 논문·사용 타임라인", () => {
 });
 
 // ── 설명 두 층(CWC 원천 ↔ 우리 층) ─────────────────────────────────────────
-// 소비처(페이지)는 컬럼을 직접 읽지 않는다 — 렌즈 쿼리가 entityDescription을 거쳐
+// 소비처(페이지)는 저장소를 직접 읽지 않는다 — 렌즈 쿼리가 entityDescription을 거쳐
 // { text, source }로 내려주고, 화면은 그 source로 출처를 표기한다.
+// 우리 층의 저장소는 컬럼이 아니라 절(entity_sections.definition)이다(Pass D Task 2).
 describe("설명 층 — 렌즈 쿼리가 우리 층 우선·출처까지 내려준다", () => {
   it("taskDetail: 우리 층이 있으면 그것과 source=curated", async () => {
     const db = await createTestDb();
     const s = await seedTree(db);
-    await db.update(tasks).set({ curatedDescription: "우리가 정리한 RL 설명" }).where(eq(tasks.id, s.rlTask.id));
+    await db.insert(entitySections).values({
+      entityKind: "task", entityId: s.rlTask.id, sectionKey: "definition",
+      text: "우리가 정리한 RL 설명", actor: "llm",
+    });
     const d = await taskDetail(db, "reinforcement-learning");
     expect(d!.description).toEqual({ text: "우리가 정리한 RL 설명", source: "curated" });
   });
@@ -225,9 +230,25 @@ describe("설명 층 — 렌즈 쿼리가 우리 층 우선·출처까지 내려
   it("conceptDetail: 우리 층이 있으면 그것과 source=curated", async () => {
     const db = await createTestDb();
     const s = await seedConcepts(db);
-    await db.update(methods).set({ curatedDescription: "우리가 정리한 어텐션 설명" }).where(eq(methods.id, s.attn.id));
+    await db.insert(entitySections).values({
+      entityKind: "method", entityId: s.attn.id, sectionKey: "definition",
+      text: "우리가 정리한 어텐션 설명", actor: "llm",
+    });
     const d = await conceptDetail(db, "attention");
     expect(d!.description).toEqual({ text: "우리가 정리한 어텐션 설명", source: "curated" });
+  });
+
+  // 다형 저장소라 method와 task가 같은 uuid를 가질 수 있고 FK가 막지 않는다 — 렌즈 쿼리가
+  // kind를 걸지 않으면 남의 절이 새어 들어온다(entity-description.ts loadEntitySections 주석).
+  it("conceptDetail: 같은 id의 task 절은 개념 설명에 새어 들어오지 않는다", async () => {
+    const db = await createTestDb();
+    const s = await seedConcepts(db);
+    await db.insert(entitySections).values({
+      entityKind: "task", entityId: s.attn.id, sectionKey: "definition",
+      text: "분야 절(개념이 읽으면 안 됨)", actor: "llm",
+    });
+    const d = await conceptDetail(db, "attention");
+    expect(d!.description.source).toBe("cwc");
   });
 
   it("conceptDetail: 두 층 모두 비면 text·source 모두 null(promoted 개념의 현 상태)", async () => {

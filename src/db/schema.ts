@@ -382,7 +382,8 @@ export const tasks = pgTable("tasks", {
   // CWC 원천의 정직한 사본 — 재수확이 덮어쓴다. 여기에 우리 글을 쓰면 다음 주 일요일에 사라진다.
   description: text("description"),
   // 우리 층 — 재수확 불가침(계약 테스트: tests/ingest/harvest-cwc.test.ts).
-  // 읽을 땐 컬럼이 아니라 classify/entity-description.ts의 entityDescription()을 거친다.
+  // ⚠ 08-05부터 **아무도 이 컬럼을 읽지 않는다**. 우리 층은 entity_sections의 definition 절로
+  // 옮겼고(entity-description.ts loadEntitySections), 컬럼은 Task 3에서 제거된다. 채워진 행 0.
   curatedDescription: text("curated_description"),
   areaCwcId: text("area_cwc_id"),
   parentCwcId: text("parent_cwc_id"),
@@ -411,7 +412,7 @@ export const methods = pgTable("methods", {
   // CWC 원천의 정직한 사본 — 재수확이 덮어쓴다(promoted 41종은 cwcId null이라 재수확 대상 밖).
   description: text("description"),
   // 우리 층 — 재수확 불가침(계약 테스트: tests/ingest/harvest-cwc.test.ts).
-  // 읽을 땐 컬럼이 아니라 classify/entity-description.ts의 entityDescription()을 거친다.
+  // ⚠ 위 tasks.curatedDescription과 같은 상태 — 08-05부터 읽는 코드 없음, Task 3에서 제거.
   curatedDescription: text("curated_description"),
   areaCwcId: text("area_cwc_id"),
   introducedYear: integer("introduced_year"),
@@ -578,9 +579,10 @@ export const jobRuns = pgTable("job_runs", {
 // ── Pass D 절 저장소(2026-08-04) ───────────────────────────────────────────
 // 개념·분야 페이지 내용을 **절 단위**로 저장한다. 절마다 잠금·출처·버전이 따로 필요해
 // 컬럼으로는 절이 늘 때마다 스키마가 늘어난다(설계 §4).
-// 단일 읽기 접근점은 classify/entity-description.ts의 entityDescription()이 **될 예정**이다 —
-// 그 모듈이 절을 인식하도록 만드는 건 Task 2의 몫이고, 이 시점엔 아직 이 테이블을 읽는 코드가
-// 없다(08-05 리뷰 Minor 2 — 예전 주석이 "거친다"고 과거·현재형으로 적어 사실이 아닌 걸 사실처럼 적었다).
+// 읽기는 classify/entity-description.ts의 loadEntitySections() 하나만 거친다(Task 2에서 붙었다) —
+// 소비처가 이 테이블을 직접 select 하지 않는다. `entityKind`+`entityId`가 두 테이블 중 하나를
+// 가리키는 다형 설계라 **FK 제약이 없고**(한 컬럼이 두 테이블을 못 가리킨다), 참조 무결성이 DB가
+// 아니라 그 로더의 kind 필터에 있다. 새 읽기 경로를 만들 땐 반드시 로더를 거칠 것.
 export const entitySections = pgTable(
   "entity_sections",
   {

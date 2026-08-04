@@ -23,7 +23,7 @@ import {
   paperMethods,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { entityDescription, type ResolvedDescription } from "@/classify/entity-description";
+import { entityDescription, loadEntitySections, type ResolvedDescription } from "@/classify/entity-description";
 
 const MISC_HUE = "#6b7280"; // 미매핑 폴백(library MISC_AREA와 동일)
 
@@ -212,11 +212,18 @@ export async function taskDetail(db: Db, slug: string): Promise<TaskDetail | nul
   // 수집 후보: 이 태스크 논문들이 공통 인용하는 코퍼스 밖 참고문헌 상위 3(gaps 축소판).
   const candidates = await taskCollectCandidates(db, paperIds, 3);
 
+  // 우리 층은 컬럼이 아니라 절(entity_sections.definition)에서 온다. 상세는 엔티티 하나라 조회도
+  // 한 번 — 로더가 배열을 받는 건 목록 소비처가 N+1이 되지 않게 하기 위함이다.
+  const sections = await loadEntitySections(db, "task", [task.id]);
+
   return {
     taskId: task.id,
     slug: task.slug,
     name: task.name,
-    description: entityDescription(task),
+    description: entityDescription({
+      description: task.description,
+      curated: sections.get(task.id)?.definition?.text ?? null,
+    }),
     area,
     papers: myPapers,
     topRepo,
@@ -390,12 +397,18 @@ export async function conceptDetail(db: Db, slug: string): Promise<ConceptDetail
     year: p.publicationDate?.slice(0, 4) ?? null,
   }));
 
+  // 우리 층은 컬럼이 아니라 절(entity_sections.definition)에서 온다 — taskDetail과 같은 계약.
+  const sections = await loadEntitySections(db, "method", [method.id]);
+
   return {
     methodId: method.id,
     slug: method.slug,
     name: method.name,
     fullName: method.fullName,
-    description: entityDescription(method),
+    description: entityDescription({
+      description: method.description,
+      curated: sections.get(method.id)?.definition?.text ?? null,
+    }),
     introducedYear: method.introducedYear,
     imageUrl: method.imageUrl,
     sourcePaperArxivId: method.sourcePaperArxivId,
