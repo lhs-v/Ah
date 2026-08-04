@@ -18,6 +18,14 @@ import type { FactPackage, SystemPackage } from "./context-package";
 export const PASS_A_VERSION = "h1-4";
 export const PASS_B_VERSION = "h1-4";
 
+// Pass D(개념·분야 절 보강)는 논문이 아니라 **개념·분야**가 단위라 A/B와 값 계열을 공유하지 않는다 —
+// 그래서 "h1-4"가 아니라 자기 계열("d1-0")에서 출발한다. A/B가 논문 노트를 다시 만드는 것과 달리
+// D를 올리면 재검토되는 것은 절이고, 두 축은 서로를 무효화하지 않는다.
+// 올릴 때 무슨 일이 일어나는지: PASS_D_VERSION↑ → **새 논문이 한 편도 안 붙었어도** 개념·분야 전량이
+//   보강 후보로 돌아온다(selectEnrichTargets의 게이트 둘째 항 — schema.ts entityRevisions 헤더의 계약).
+//   즉 이 값을 올리는 것은 그 회차부터 255+86개가 큐에 서는 일이니, 프롬프트를 실제로 고쳤을 때만 올린다.
+export const PASS_D_VERSION = "d1-0";
+
 const TERM_RULE =
   "연구 용어(모델명·기법·지표 — 예: transformer, attention, ablation, BLEU)는 영어 원형을 보존하고 번역하지 마라. 설명 문장은 한국어로 쓴다.";
 // h1-4 G(화자 구분): NO_FABRICATION 강화 — 저자 주장·수치는 반드시 앵커로 뒷받침, 정리자 해석은 명시 마커.

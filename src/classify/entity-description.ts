@@ -46,7 +46,16 @@ export function entityDescription(row: DescriptionLayers): ResolvedDescription {
 // ── 절 저장소 읽기 ─────────────────────────────────────────────────────────
 
 export type EntityKind = "method" | "task";
-export type SectionKey = "definition" | "usage";
+
+/**
+ * 절 어휘의 단일 원천. 타입을 이 목록에서 **파생**해 둘이 갈라지지 않게 한다.
+ *
+ * 값(배열)이 필요한 이유: Pass D 게이트가 "이 엔티티는 전 절이 잠겨 손댈 곳이 없다"를 판정하려면
+ * 절 목록을 순회해야 한다(enrich-targets.ts). 절이 늘면 여기 한 줄만 늘리면 그 판정이 따라온다 —
+ * 게이트에 절 이름을 하드코딩해 두면 새 절이 생긴 회차에 조용히 틀린다.
+ */
+export const SECTION_KEYS = ["definition", "usage"] as const;
+export type SectionKey = (typeof SECTION_KEYS)[number];
 
 /**
  * 절 한 행의 읽기 형태.
