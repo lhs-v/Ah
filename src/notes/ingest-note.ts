@@ -18,7 +18,9 @@ export async function ingestPassA(
   db: Db,
   paperId: string,
   raw: string,
-  meta: { model: string; contextSnapshot: unknown },
+  // effort는 model과 같은 필수 인자다(optional로 두면 호출부가 조용히 빠뜨려 provenance가 다시 비는데,
+  // 그게 이 컬럼이 생긴 이유다). "안 넘김"을 표현하고 싶으면 model과 같은 'cli-default' 센티널을 쓴다.
+  meta: { model: string; effort: string; contextSnapshot: unknown },
 ): Promise<void> {
   const [paper] = await db.select({ pages: papers.pages, fullText: papers.fullText }).from(papers).where(eq(papers.id, paperId));
   if (!paper) throw new Error(`paper ${paperId} not found`);
@@ -38,6 +40,7 @@ export async function ingestPassA(
     signals: out.signals,
     contextSnapshot: meta.contextSnapshot,
     model: meta.model,
+    effort: meta.effort,
     promptVersion: PASS_A_VERSION,
     // Pass A가 노트를 새로 쓰면 그 노트를 입력으로 삼았던 Pass B 결과는 낡는다 → null로 리셋해
     // 다음 틱에 B 대상으로 잡히게 한다(set: values로 재사용되므로 upsert 재생성 시에도 리셋된다).

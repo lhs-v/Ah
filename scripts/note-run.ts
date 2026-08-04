@@ -38,7 +38,7 @@ import { recordRun } from "@/ops/job-runs";
 import { isNoteRunLocked } from "@/notes/note-run-guard";
 import { shouldRunNow } from "@/notes/run-policy";
 import { loadOrInitPolicy, consumeRunNow } from "@/notes/policy-store";
-import { buildClaudeArgs } from "@/notes/claude-args";
+import { buildClaudeArgs, CLI_DEFAULT } from "@/notes/claude-args";
 
 function log(msg: string) { console.log(`[note-run ${new Date().toISOString()}] ${msg}`); }
 
@@ -70,7 +70,8 @@ async function runPassA(db: Db, p: PaperRow, opts: RunOpts): Promise<PassBInput>
   const rawA = claudeP(buildPassAPrompt({ title: p.title ?? "(무제)", context, fact }), opts.model, opts.effort);
   const system = await buildSystemPackage(db, p.id);
   await ingestPassA(db, p.id, rawA, {
-    model: opts.model ?? "cli-default",
+    model: opts.model ?? CLI_DEFAULT,
+    effort: opts.effort ?? CLI_DEFAULT, // model과 같은 센티널 — null(=--effort 미전달)도 "그때의 선택"으로 남긴다
     contextSnapshot: { areaSlugs: system.areas.map((a) => a.slug), taskCount: system.taskSlugs.length, conceptCount: system.conceptSlugs.length },
   });
   const a = parsePassAOutput(rawA);
@@ -178,7 +179,7 @@ async function main() {
       }
       return {
         targets: targets.length, done, failed, pass: mode, deposited, autoApplied,
-        skippedRejected, skippedUnknown, model: model ?? "cli-default", effort: effort ?? "cli-default",
+        skippedRejected, skippedUnknown, model: model ?? CLI_DEFAULT, effort: effort ?? CLI_DEFAULT,
       };
     });
   } finally {
