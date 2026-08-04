@@ -5,7 +5,7 @@ import { isVenueCandidate, loadStatusData } from "@/ops/status-data";
 import { recordRun } from "@/ops/job-runs";
 import { papers, citations, classifyInbox, ingestJobs, paperReferences, paperNotes } from "@/db/schema";
 import { sourceHashOf } from "@/notes/ingest-note";
-import { PASS_A_VERSION } from "@/notes/prompts";
+import { PASS_A_VERSION, PASS_B_VERSION } from "@/notes/prompts";
 
 describe("isVenueCandidate (순수 술어)", () => {
   it("정본 연결된 논문은 후보 아님", () => {
@@ -117,9 +117,39 @@ describe("loadStatusData 대기열 카운트", () => {
     await db.insert(paperNotes).values({
       paperId: E, sections: {}, signals: {}, contextSnapshot: {},
       model: "m", promptVersion: PASS_A_VERSION, sourceHash: sourceHashOf("x"),
+      passBVersion: PASS_B_VERSION, // B도 처리 완료 — A 카운트가 B에 오염되지 않음을 같이 고정
     }); // sourceHash 일치 — 대상 아님
     const data = await loadStatusData(db);
-    expect(data.queue.notesPending).toBe(1); // F만 대상
+    expect(data.queue.notesPendingA).toBe(1); // F만 대상
+    expect(data.queue.notesPendingB).toBe(0); // 노트 있는 E는 현행 B가 처리함, F는 노트가 없어 B 대상 아님
+  });
+
+  // PASS_B_VERSION을 올리면 노트 있는 논문 전량이 B 큐로 돌아온다. 그 백로그가 /status에 안 보이면
+  // 103편이 화면 밖에서 소진된다 — A 큐(본문→노트)와 B 큐(노트→분류 제안)는 성격이 달라 합치지 않는다.
+  it("노트 분류 제안 대기(selectPassBTargets 재사용) — 노트가 있고 현행 B가 아직 안 본 편만 센다", async () => {
+    const db = await createTestDb();
+    const G = "77777777-7777-7777-7777-777777777777";
+    const H = "88888888-8888-8888-8888-888888888888";
+    const I = "99999999-9999-9999-9999-999999999999";
+    const J = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    await db.insert(papers).values([
+      { id: G, title: "B 처리됨", status: "ready", mapStatus: "active", fullText: "g" },
+      { id: H, title: "B 미처리(null)", status: "ready", mapStatus: "active", fullText: "h" },
+      { id: I, title: "B 구버전", status: "ready", mapStatus: "active", fullText: "i" },
+      { id: J, title: "노트 없음", status: "ready", mapStatus: "active", fullText: "j" },
+    ]);
+    const note = (id: string, text: string, passBVersion: string | null) => ({
+      paperId: id, sections: {}, signals: {}, contextSnapshot: {},
+      model: "m", promptVersion: PASS_A_VERSION, sourceHash: sourceHashOf(text), passBVersion,
+    });
+    await db.insert(paperNotes).values([
+      note(G, "g", PASS_B_VERSION), // 현행 B가 처리함 — 대상 아님
+      note(H, "h", null),           // 신규 노트·A 재실행으로 리셋 — 대상
+      note(I, "i", "pass-b-v0"),    // 구 B 버전 — 대상
+    ]);
+    const data = await loadStatusData(db);
+    expect(data.queue.notesPendingB).toBe(2); // H·I
+    expect(data.queue.notesPendingA).toBe(1); // J만(노트 없음) — 두 큐는 서로 다른 숫자다
   });
 
   it("신선도 카드 4개(s2·cwc·github·conferences) + 이력을 함께 반환", async () => {

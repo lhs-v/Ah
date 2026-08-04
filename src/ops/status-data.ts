@@ -12,7 +12,7 @@ import { citations, classifyInbox, papers, jobRuns, ingestJobs } from "@/db/sche
 import { buildFreshnessCards, type FreshnessCard } from "./schedule";
 import { recentRuns, lastOkBySource, type JobRunRow } from "./job-runs";
 import { citationGaps } from "@/citations/gaps";
-import { selectPassATargets } from "@/notes/select-targets";
+import { selectPassATargets, selectPassBTargets } from "@/notes/select-targets";
 
 /** venue 수동 확정 후보 여부(§9): 정본 미연결 + 원문 문자열이 유의미(arXiv/저장소류 아님). 순수. */
 export function isVenueCandidate(venueId: string | null, venue: string | null): boolean {
@@ -30,7 +30,10 @@ export type StatusQueue = {
   unrecognizedStyle: number; // 최근 rebuild가 보고한 형식 미인식 논문 수
   venueCandidates: number; // 정본 미연결 + 유의미 venue 문자열
   gaps: number; // Citation Gaps 수집 후보 수(G-3 F — gaps의 정면 거처=/status)
-  notesPending: number; // H-5: 노트 생성 대기(selectPassATargets 재사용 — 새 술어 아님)
+  // 노트 큐는 두 갈래다(합치지 않는다 — 소진 수단도 의미도 다르다). 이름을 A/B로 대칭시킨 이유:
+  // 한쪽만 `notesPending`이면 나중에 어느 pass인지 헷갈려 다시 합쳐지는 압력이 생긴다.
+  notesPendingA: number; // H-5: 본문 → 노트 대기(selectPassATargets 재사용 — 새 술어 아님)
+  notesPendingB: number; // 노트 → 분류 제안 대기(selectPassBTargets 재사용 — 새 술어 아님)
 };
 
 // 실패 잡을 안은 논문(§8 은닉 정지 가시화, 07-19) — 비필수 스텝은 사슬 복구로 다음이 진행되지만,
@@ -98,10 +101,13 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   // /status 방문 시에만 계산하고 뱃지 총량엔 미포함(트리아지 덱이 아니라 성장 후보 목록).
   const gapsCount = (await citationGaps(db, Number.MAX_SAFE_INTEGER)).length;
 
-  // H-5: 노트 생성 대기 — selectPassATargets(무저장 파생 큐)를 큰 limit으로 호출해 길이만 센다
-  // (술어 중복 금지 — 큐 계산의 단일 원천은 selectPassATargets 하나). Pass B 대기는 여기 안 센다:
-  // 이 카드가 말하는 "노트 생성"은 본문→노트(Pass A)이고, B 대기는 노트가 이미 있는 상태라 성격이 다르다.
-  const notesPending = (await selectPassATargets(db, 9999)).length;
+  // H-5: 노트 대기 — select*Targets(무저장 파생 큐)를 큰 limit으로 호출해 길이만 센다
+  // (술어 중복 금지 — 큐 계산의 단일 원천은 select-targets.ts 두 함수).
+  // A와 B를 한 숫자로 합치지 않는 이유: A는 본문 → 노트(비쌈, 본문 전량 재투입), B는 노트 → 분류 제안
+  // (쌈, 저장된 노트만 재투입)이라 소진 수단도 비용도 다르다. 특히 PASS_B_VERSION을 올리면 노트가 있는
+  // 논문 전량이 B 큐로 돌아오는데, B만 세지 않으면 그 백로그가 화면 밖에서 조용히 소진된다.
+  const notesPendingA = (await selectPassATargets(db, 9999)).length;
+  const notesPendingB = (await selectPassBTargets(db, 9999)).length;
 
   // needsLlm: llm-judge.ts와 술어 완전 일치 — status in (auto,pending) 사전 필터 + signals 검사.
   // status 필터 없으면 rejected 회색지대 인용(거절해도 signals.needsLlm 잔존 — decide.ts)이 과다
@@ -158,7 +164,8 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
       unrecognizedStyle,
       venueCandidates: deck.venueCandidates,
       gaps: gapsCount,
-      notesPending,
+      notesPendingA,
+      notesPendingB,
     },
     failedPapers,
   };

@@ -107,7 +107,11 @@ export default async function StatusPage() {
     { label: `${t("gaps")} — 수집 후보`, n: queue.gaps, href: withFrom("/gaps", "/status") },
     // H-5에선 "CLI(claude -p)라 웹에서 실행 버튼을 못 붙인다"며 미채택했으나, F-2에서 플래그 방식
     // (웹은 DB runNowRequested만 세우고 CLI 러너가 읽어 판단·소비)으로 가능해졌다 — 아래 "노트 배치 정책" 블록.
-    { label: "노트 생성 대기", n: queue.notesPending, href: null, hint: "아래 '노트 배치 정책'에서 편수·시간 창 조정 또는 '지금 실행'" },
+    { label: "노트 생성 대기", n: queue.notesPendingA, href: null, hint: "본문 → 노트(Pass A). 아래 '노트 배치 정책'에서 편수·시간 창 조정 또는 '지금 실행'" },
+    // Pass B 큐를 A와 별도 카드로 세우는 이유: PASS_B_VERSION을 올리면 노트가 있는 논문 전량이 B 큐로
+    // 돌아오는데, A만 세던 동안엔 그 백로그가 화면에 안 잡힌 채 소진됐다. 한 숫자로 합치면 "본문 → 노트"와
+    // "노트 → 분류 제안"이 뭉개져 어느 쪽이 밀렸는지 못 읽는다(비용·소진 수단이 다르다).
+    { label: "노트 분류 제안 대기", n: queue.notesPendingB, href: null, hint: "노트 → 분류 제안(Pass B) — 저장된 노트를 현행 Pass B가 아직 처리하지 않은 편수(프롬프트 개정 시 전량 재큐잉). 정책 '지금 실행'은 Pass A 큐를 도므로, 이 큐는 npm run notes:run -- --pass b 로 소진" },
   ];
 
   return (
