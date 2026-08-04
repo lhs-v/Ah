@@ -1,18 +1,21 @@
 import { sql, eq, asc, inArray } from "drizzle-orm";
-import { papers, edges, paperReception, wikiPages, wikiLinks, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods, myAreas, taskAreaMap, repoStats, venues, authors, paperAuthors } from "@/db/schema";
+import { papers, edges, paperReception, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods, myAreas, taskAreaMap, repoStats, venues, authors, paperAuthors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { nodeAlias } from "./node-alias";
-import { slugify } from "@/wiki/slug";
 import { orderedPair } from "./edges";
 import { normalizeOrg } from "./map-stats";
 // E-3 §1.10: lane 철거 — 노드의 상위 그룹·색은 내 Area(myAreas)가 든다. 태스크 없음/미매핑=misc.
 //   MISC_AREA는 my-areas.ts(팔레트 소유자)의 단일 원천 — map-stats 도넛도 같은 상수를 먹는다(G-1).
 import { MISC_AREA } from "@/classify/my-areas";
 
-export const CONCEPT_MIN_PAPERS = 3; // 유령 개념(슬러그 드리프트) 필터 — 실측 29개 승격 (스펙 §4)
+// (구 CONCEPT_MIN_PAPERS(개념 승격 하한 3편)는 08-04 제거 — 승격 원천이던 wiki_links가 동결로 0행.)
 
 export type G2Node = {
   id: string; // 논문 uuid, "concept:{slug}", 또는 "stub:{arxivId}"
+  // 08-04 위키 동결 정리: "concept"의 서버 산출은 현재 없다(승격 원천 wiki_links가 0행이라 제거).
+  //   유니온에 남긴 이유는 graph3-client의 개념 hull 렌더가 이 계약을 그대로 쓰기 때문 — 개념 층을
+  //   methods/tasks 위에 다시 세울 때 이 kind로 채우면 클라 변경 없이 붙는다. 지도 "개념 모드"는
+  //   별개다(클라가 methodSlugs로 `method:` 허브를 직접 배치 — 서버 concept 노드와 무관).
   kind: "paper" | "concept" | "stub";
   title: string;
   alias: string;
@@ -58,7 +61,8 @@ export type G2Node = {
   venueShort: string | null;
 };
 // cites: source=인용자(신)→피인용(구) — citations 방향쌍 고유·항상 directed(07-18 단일 원천화,
-// 동월 쌍은 build 시간 게이트가 원천 배제) / concept: 논문→개념 / semantic·wiki: 무방향
+// 동월 쌍은 build 시간 게이트가 원천 배제) / concept: 논문→개념(08-04 현재 서버 산출 없음 — kind 주석 참조)
+// / semantic·wiki: 무방향
 // stub: 코퍼스 밖 스텁으로의 간선 (E-2 §1.9)
 export type G2Link = {
   source: string;
@@ -83,8 +87,6 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     paperRows,
     edgeRows,
     receptionRows,
-    pages,
-    links,
     citationRows,
     paperTaskRows,
     taskRows,
@@ -128,8 +130,6 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       .select({ paperId: paperReception.paperId, n: sql<number>`count(*)::int` })
       .from(paperReception)
       .groupBy(paperReception.paperId),
-    db.select({ slug: wikiPages.slug, paperId: wikiPages.paperId }).from(wikiPages).where(eq(wikiPages.type, "paper")),
-    db.select().from(wikiLinks),
     db.select().from(citations).where(inArray(citations.status, ["auto", "approved"])),
     db.select().from(paperTasks),
     db.select().from(tasks),
@@ -275,19 +275,10 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     methodSlugsByPaper.set(r.paperId, arr);
   }
 
-  // paper 페이지 → 논문 매핑 + 개념 승격 집계 (서로 다른 논문 수 기준, slugify로 드리프트 재정규화)
-  const pageToPaper = new Map(pages.filter((p) => p.paperId).map((p) => [p.slug, p.paperId!] as const));
-  const conceptPapers = new Map<string, Set<string>>();
-  for (const l of links) {
-    const paperId = pageToPaper.get(l.fromSlug);
-    if (!paperId) continue;
-    const concept = slugify(l.toSlug);
-    if (!concept) continue; // 빈/정크 slug 방어 — 상류(parseWikiLinks) 불변식에 기대지 않고 자체 방어
-    const set = conceptPapers.get(concept) ?? new Set<string>();
-    set.add(paperId);
-    conceptPapers.set(concept, set);
-  }
-  const promoted = [...conceptPapers.entries()].filter(([, s]) => s.size >= CONCEPT_MIN_PAPERS);
+  // (구 개념 승격(wiki_pages paper 페이지 → wiki_links 대상 slug를 3편 이상이 공유하면 concept 노드로
+  //  승격 + uses-concept 링크)은 08-04 제거 — 2026-07-13 위키 동결로 두 테이블이 0행이라 실측
+  //  /api/graph에서 개념 노드·링크가 이미 0개였다. G2Node.kind·G2Link.type의 "concept"은 유지하되
+  //  현재 서버 산출은 없다(아래 타입 주석 참조). 회귀 방어는 tests/graph/wiki-freeze.test.ts.)
 
   // (E-3 §1.10: 구 lane 2패스 추정 — fields/semantic 이웃/개념 다수결 — 은 lane 철거로 제거.
   //  노드 색·상위 그룹은 이제 myArea(primary task 조인)가 든다. 개념·스텁·미매핑은 misc 기본.)
@@ -395,48 +386,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         venueShort: p.venueId ? venueById.get(p.venueId)?.shortName ?? null : null,
       };
     }),
-    ...promoted.map(([concept, ids]) => ({
-      id: `concept:${concept}`,
-      kind: "concept" as const,
-      title: concept,
-      alias: concept,
-      // 개념 노드는 misc 기본(§1.10) — 지도는 개념을 버블로 그리며 색 소비 없음.
-      myAreaSlug: MISC_AREA.slug,
-      myAreaName: MISC_AREA.name,
-      myAreaHue: MISC_AREA.hue,
-      t: null,
-      isMilestone: false,
-      degree: ids.size,
-      reception: 0,
-      org: null,
-      createdAtMs: 0,
-      citationCount: null,
-      influentialCitationCount: null,
-      // E-2 확장 필드 (개념 노드 기본값)
-      primaryTaskSlug: null,
-      areaName: null,
-      trendingScore: null,
-      trendingSource: null,
-      isStub: false,
-      orgs: [],
-      firstAuthorName: null, // 개념·스텁은 논문 실물 아님 — 저자 없음
-      authorCount: 0,
-      repoKeys: [],
-      hasOfficialRepo: false,
-      officialRepoStars: 0,
-      artifactKinds: [],
-      hfModelUrl: null,
-      hfModelId: null,
-      hfModelCount: 0,
-      hfDatasetUrl: null,
-      hfDatasetId: null,
-      hfDatasetCount: 0,
-      highlightCount: 0,
-      methodSlugs: [],
-      mapStatus: "active" as const, // 개념 노드는 논문이 아니므로 상시 렌더 대상
-      venueSlug: null,
-      venueShort: null,
-    })),
+    // (구 개념 노드 주입은 08-04 제거 — 위 승격 집계와 함께 소멸. 부활 시 kind "concept"을 그대로 쓰면 된다.)
   ];
 
   // ── 스텁 노드 주입 (E-2 §1.9) ──
@@ -609,11 +559,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     // (W1-E22: 구 "citation 잔존 캐시" 방어 가드 제거 — enum에서 citation 자체가 사라짐)
     linksOut.push({ source: e.srcId, target: e.dstId, type: e.type, weight: e.weight, directed: false });
   }
-  for (const [concept, ids] of promoted) {
-    for (const id of ids) {
-      linksOut.push({ source: id, target: `concept:${concept}`, type: "concept", weight: 1, directed: false });
-    }
-  }
+  // (구 uses-concept 링크 주입은 08-04 제거 — 개념 승격 집계와 함께 소멸.)
 
   const allNodes = [...nodes, ...stubNodes];
   // F-1 §6.6: pending_entry 제외로 끊긴 간선(양 끝 중 하나가 노드 집합에 없음)을 걸러 낸다 —

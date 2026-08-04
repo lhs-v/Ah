@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { directCitationNeighbors } from "@/graph/lineage";
 import { createTestDb } from "../helpers/db";
 import { loadLineage } from "@/graph/lineage";
-import { papers, paperReferences, wikiPages, citations } from "@/db/schema";
+import { papers, paperReferences, citations } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
 type Row = { srcId: string; dstId: string; type: string };
@@ -83,30 +83,8 @@ describe("loadLineage — 조립", () => {
     expect(res.descendants[0].intent).toBe("background");
   });
 
-  it("wiki 페이지가 있으면 wikiSlug를 반환한다", async () => {
-    const db = await createTestDb();
-    const A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
-    await db.insert(papers).values({ id: A, title: "Self", publicationDate: "2020-01", status: "ready" });
-    await db.insert(wikiPages).values({
-      slug: "paper-self",
-      type: "paper",
-      title: "Self",
-      content: "# Self\n본문",
-      paperId: A,
-    });
-
-    const res = (await loadLineage(db, A))!; // 존재하는 논문 — non-null 보장
-    expect(res.wikiSlug).toBe("paper-self");
-  });
-
-  it("wiki 페이지가 없는 논문이면 wikiSlug가 null이다", async () => {
-    const db = await createTestDb();
-    const A = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
-    await db.insert(papers).values({ id: A, title: "No Wiki", publicationDate: "2020-01", status: "ready" });
-
-    const res = (await loadLineage(db, A))!; // 존재하는 논문 — non-null 보장
-    expect(res.wikiSlug).toBeNull();
-  });
+  // (구 wikiSlug 2케이스는 08-04 제거 — 계보 응답에서 wikiSlug 필드 자체가 사라졌다. 위키 행이 있어도
+  //  계보 응답이 달라지지 않음은 tests/graph/wiki-freeze.test.ts.)
 
   it("계보 항목에 인용 신호(tier·grade·influential·멘션 요약)가 실린다 (§3.3 뱃지)", async () => {
     const db = await createTestDb();
