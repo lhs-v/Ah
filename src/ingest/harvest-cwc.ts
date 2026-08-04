@@ -19,6 +19,9 @@ export async function syncCwcTaxonomy(
     });
   }
   for (const t of ts) {
+    // set:에 curatedDescription(우리 층)을 절대 넣지 말 것 — 주간 러너가 우리가 쓴 설명을
+    // 조용히 지운다. description은 CWC 원천의 사본이라 덮어써도 된다(층 분리, 2026-08-04).
+    // 계약: tests/ingest/harvest-cwc.test.ts "재수확 불가침 계약 — curatedDescription".
     await db.insert(tasks).values(t).onConflictDoUpdate({
       target: tasks.cwcId,
       set: {
@@ -40,6 +43,7 @@ export async function seedCwcMethods(
   while (page != null) {
     const { methods: ms, nextPage } = await fetchPage(page);
     for (const m of ms) {
+      // 위 syncCwcTaxonomy와 같은 계약 — curatedDescription은 set:에서 영구 제외.
       await db.insert(methods).values({ ...m, origin: "cwc", status: "active" }).onConflictDoUpdate({
         target: methods.cwcId,
         set: {

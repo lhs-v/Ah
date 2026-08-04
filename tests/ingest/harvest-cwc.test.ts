@@ -461,3 +461,59 @@ describe("harvestCwcBatch", () => {
     expect(report.remaining).toBe(0); // arxivId null은 대상 아님
   });
 });
+
+// ── 층 계약: 재수확은 CWC 원천(description)만 덮고 우리 층은 못 건드린다 ──────
+// 이 절이 없으면 누군가 harvest-cwc.ts의 set:에 curatedDescription을 끼워 넣는 순간
+// 주간 러너가 우리가 쓴 개념 설명을 조용히 지운다(그게 이 층 분리의 이유).
+describe("재수확 불가침 계약 — curatedDescription", () => {
+  it("syncCwcTaxonomy: task의 description만 갱신되고 우리 층은 불변", async () => {
+    const db = await createTestDb();
+    await syncCwcTaxonomy(db, async () => ({ areas: [AREA], tasks: [TASK] }));
+    await db.update(tasks)
+      .set({ curatedDescription: "우리가 쓴 분야 설명" })
+      .where(eq(tasks.cwcId, TASK.cwcId));
+
+    // 같은 cwcId로 다른 description 주입 = 다음 주 일요일 재수확
+    await syncCwcTaxonomy(db, async () => ({
+      areas: [AREA],
+      tasks: [{ ...TASK, description: "CWC가 바꾼 새 설명" }],
+    }));
+
+    const [t] = await db.select().from(tasks).where(eq(tasks.cwcId, TASK.cwcId));
+    expect(t.description).toBe("CWC가 바꾼 새 설명"); // 원천 층은 갱신된다
+    expect(t.curatedDescription).toBe("우리가 쓴 분야 설명"); // 우리 층은 불변
+  });
+
+  it("seedCwcMethods: method의 description만 갱신되고 우리 층은 불변", async () => {
+    const db = await createTestDb();
+    const one = async () => ({ methods: [METHOD], nextPage: null });
+    await seedCwcMethods(db, one);
+    await db.update(methods)
+      .set({ curatedDescription: "우리가 쓴 개념 설명" })
+      .where(eq(methods.cwcId, METHOD.cwcId));
+
+    await seedCwcMethods(db, async () => ({
+      methods: [{ ...METHOD, description: "CWC가 바꾼 새 정의" }],
+      nextPage: null,
+    }));
+
+    const [m] = await db.select().from(methods).where(eq(methods.cwcId, METHOD.cwcId));
+    expect(m.description).toBe("CWC가 바꾼 새 정의");
+    expect(m.curatedDescription).toBe("우리가 쓴 개념 설명");
+  });
+
+  it("harvestCwcPaper의 lazy upsert도 우리 층을 건드리지 않는다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+    await harvestCwcPaper(db, { paper: async () => CWC_PAPER }, p.id);
+    await db.update(tasks).set({ curatedDescription: "우리 분야 설명" }).where(eq(tasks.cwcId, "6"));
+    await db.update(methods).set({ curatedDescription: "우리 개념 설명" }).where(eq(methods.cwcId, "50"));
+
+    await harvestCwcPaper(db, { paper: async () => CWC_PAPER }, p.id); // 재수확
+
+    const [t] = await db.select().from(tasks).where(eq(tasks.cwcId, "6"));
+    const [m] = await db.select().from(methods).where(eq(methods.cwcId, "50"));
+    expect(t.curatedDescription).toBe("우리 분야 설명");
+    expect(m.curatedDescription).toBe("우리 개념 설명");
+  });
+});
