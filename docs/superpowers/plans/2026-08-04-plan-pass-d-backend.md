@@ -331,6 +331,15 @@ it("검토 이후 새 논문이 붙으면 후보다", async () => {
 
 it("이력이 아예 없으면 후보다(첫 보강)", async () => { /* ... */ });
 
+it("링크는 그대로여도 PASS_D_VERSION이 오르면 후보다", async () => {
+  // reviewedPaperIds=[P1] · 링크도 [P1] 그대로 · 다만 이력의 passDVersion이 구버전
+  // → 프롬프트를 개선했으면 재검토할 수 있어야 한다. A/B는 버전을 올리면 재큐잉되는데
+  //   D만 안 되면 프롬프트 개선이 기존 개념에 영원히 반영되지 않는다.
+  expect((await selectEnrichTargets(db, 10)).map((x) => x.slug)).toEqual(["m-1"]);
+});
+
+it("버전이 같고 새 논문도 없으면 후보가 아니다", async () => { /* 두 조건 모두 불만족 */ });
+
 it("no_change 이력도 기준선을 갱신한다 — 같은 논문으로 다시 묻지 않는다", async () => {
   // action='no_change', reviewedPaperIds=[P1] 이후 링크 변화 없음 → 후보 아님
   expect(await selectEnrichTargets(db, 10)).toEqual([]);
@@ -367,9 +376,15 @@ export type EnrichTarget = {
   allPaperIds: string[];      // 현재 링크 전량(이력에 reviewedPaperIds로 남길 값)
 };
 
-/** 후보 = 현재 링크 집합 − 마지막 LLM 검토의 reviewedPaperIds ≠ ∅.
- *  paper_methods/paper_tasks에 시각 컬럼이 없어 시각으로는 구할 수 없다(설계 §4).
- *  기준선은 **actor='llm'인 최신 이력**만 세운다 — 사용자 편집은 "LLM이 봤다"는 뜻이 아니다. */
+/** 후보 = (현재 링크 − 마지막 LLM 검토의 reviewedPaperIds ≠ ∅) **또는**
+ *         (마지막 LLM 검토의 passDVersion !== PASS_D_VERSION).
+ *
+ *  전자: paper_methods/paper_tasks에 시각 컬럼이 없어 "새로 붙은 논문"을 시각으로는 구할 수 없다(설계 §4).
+ *  후자: 이게 없으면 프롬프트를 개선해도 재검토를 강제할 방법이 없다 — A/B는 버전을 올리면 재큐잉되는데
+ *        D만 안 되면 개선이 기존 개념에 영원히 반영되지 않는다(Task 1 품질 리뷰가 지적).
+ *
+ *  기준선은 **actor='llm'인 최신 이력**만 세운다 — 사용자 편집은 "LLM이 봤다"는 뜻이 아니다.
+ *  사용자 이력의 passDVersion은 null이라 이 식에 들어오지 않는다. */
 export async function selectEnrichTargets(db: Db, limit: number): Promise<EnrichTarget[]>
 ```
 
