@@ -9,6 +9,7 @@ export type NoteRunPolicy = {
   windowStartHour: number; // 로컬 시(포함)
   windowEndHour: number; // 로컬 시(제외). start>end면 자정 넘김. start==end면 24시간.
   model: string | null;
+  effort: string | null; // claude -p --effort. null = CLI 기본(전달 안 함)
   runNowRequested: boolean;
 };
 
@@ -18,6 +19,7 @@ export const DEFAULT_POLICY: NoteRunPolicy = {
   windowStartHour: 0,
   windowEndHour: 8,
   model: null,
+  effort: null,
   runNowRequested: false,
 };
 

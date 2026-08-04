@@ -40,6 +40,35 @@ describe("validatePolicyPatch", () => {
     expect(validatePolicyPatch({ model: "" }).ok).toBe(false);
   });
 
+  it("effort 화이트리스트 5단계를 모두 허용", () => {
+    for (const e of ["low", "medium", "high", "xhigh", "max"]) {
+      expect(validatePolicyPatch({ effort: e })).toEqual({ ok: true, patch: { effort: e } });
+    }
+  });
+
+  it("effort null(CLI 기본)도 허용", () => {
+    expect(validatePolicyPatch({ effort: null })).toEqual({ ok: true, patch: { effort: null } });
+  });
+
+  it("effort가 화이트리스트 밖이면 오류", () => {
+    expect(validatePolicyPatch({ effort: "ultra" }).ok).toBe(false);
+    expect(validatePolicyPatch({ effort: "" }).ok).toBe(false);
+    expect(validatePolicyPatch({ effort: "LOW" }).ok).toBe(false);
+    expect(validatePolicyPatch({ effort: 3 }).ok).toBe(false);
+  });
+
+  it("effort를 안 보내면 patch에 키가 생기지 않는다(부분 갱신이 기존 값을 지우지 않음)", () => {
+    const r = validatePolicyPatch({ model: "sonnet" });
+    expect(r.ok && "effort" in r.patch).toBe(false);
+  });
+
+  it("model과 effort를 함께 갱신할 수 있다", () => {
+    expect(validatePolicyPatch({ model: "opus", effort: "high" })).toEqual({
+      ok: true,
+      patch: { model: "opus", effort: "high" },
+    });
+  });
+
   it("runNowRequested는 true만 허용 — false는 러너 몫이라 거절", () => {
     expect(validatePolicyPatch({ runNowRequested: true })).toEqual({ ok: true, patch: { runNowRequested: true } });
     const r = validatePolicyPatch({ runNowRequested: false });

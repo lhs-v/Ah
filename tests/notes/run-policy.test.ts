@@ -34,3 +34,22 @@ describe("run-policy/shouldRunNow", () => {
     expect(shouldRunNow({ ...DEFAULT_POLICY, enabled: false, runNowRequested: true }, at(14)).run).toBe(true);
   });
 });
+
+// effort 도입 후에도 "아무것도 안 하면 지금과 동일" — 기본값이 CLI 기본(null)임을 못박는다.
+describe("run-policy/DEFAULT_POLICY", () => {
+  it("effort 기본값은 null(= claude CLI 기본 — 도입 전 동작 그대로)", () => {
+    expect(DEFAULT_POLICY.effort).toBeNull();
+  });
+
+  it("effort 도입이 다른 기본값을 흔들지 않는다", () => {
+    expect(DEFAULT_POLICY).toEqual({
+      enabled: true,
+      limitPerRun: 10,
+      windowStartHour: 0,
+      windowEndHour: 8,
+      model: null,
+      effort: null,
+      runNowRequested: false,
+    });
+  });
+});
