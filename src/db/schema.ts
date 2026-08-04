@@ -190,6 +190,11 @@ export const highlightAnswers = pgTable("highlight_answers", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+// 동결(0행) — 위키 스텝은 D-2c에서 "페이지=뷰"로 대체됐고, 개념층은 이제 methods/tasks다.
+// **읽지 말 것**: 과거 buildSystemPackage.conceptSlugs가 이 빈 테이블을 읽어 dedup이 무력화됐고
+// 그것이 "11개 신규 개념 오제안"의 직접 원인이었다(spec §9 2026-07-24). 빈 테이블을 읽는 코드는
+// 조용히 "없음"을 반환하기 때문에 실패가 드러나지 않는다.
+// 남겨둔 이유는 되돌리기 비용과 별건 결정 — 삭제 경로(cleanup/dedupe/delete-paper)만 유지한다.
 export const wikiPages = pgTable("wiki_pages", {
   id: uuid("id").primaryKey().defaultRandom(),
   slug: text("slug").notNull().unique(),

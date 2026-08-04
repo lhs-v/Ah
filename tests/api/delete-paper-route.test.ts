@@ -29,7 +29,8 @@ describe("deletePreview", () => {
     ]);
     await db.insert(citations).values({ citingId: p.id, citedId: r.id, tier: "nominal", grade: 0, signals: {}, origin: "local", status: "auto" });
     const pv = await deletePreview(db, p.id);
-    expect(pv).toEqual({ title: "대상", highlights: 2, citations: 1, wikiPages: 0 });
+    // 동결 wiki_pages(0행)는 미리보기에서 세지 않는다 — 빈 테이블을 읽는 경로를 없앤다.
+    expect(pv).toEqual({ title: "대상", highlights: 2, citations: 1 });
   });
   it("없는 논문은 null", async () => {
     const db = await createTestDb();
