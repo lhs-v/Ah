@@ -10,6 +10,17 @@
 -- 절 테이블은 08-05부터 유일한 현행 저장소이고 컬럼은 아무도 읽지 않는 잔재라, 컬럼 값으로
 -- 절을 덮으면 최신 글을 옛 글로 되돌리게 된다. (DO NOTHING이 없으면 PK 충돌로 마이그레이션이
 -- 통째로 중단된다.)
+--
+-- actor='llm'인 이유(추정이라 근거를 남긴다): curated_description에 **값을 쓰는 코드 경로는
+-- 존재한 적이 없다** — 컬럼은 0036에서 생겨 읽는 쪽만 붙었다 떨어졌고 실측은 내내 0행이었다.
+-- 그래서 이 INSERT가 실제로 옮길 행이 생긴다면 그건 사람이 psql로 직접 넣은 것일 텐데, 그
+-- provenance를 여기서 가릴 방법이 없다. 둘 중 덜 위험한 쪽을 고른 것이다: actor는 화면이
+-- "내가 수정"/"LLM 생성"을 표시하는 값이라(schema.ts entity_sections.actor), 'user'로 넣으면
+-- 사용자가 **자기가 쓰지 않은 글을 자기 것으로 오인**한다. 'llm'이면 최악이 "내가 쓴 글이 LLM
+-- 생성으로 표시됨"이고, 그건 눈에 띄고 고칠 수 있다.
+-- ⚠ 'user'가 더 안전해 보이는 직관에 주의: Pass D 게이트는 actor가 아니라 **locked_at 하나**다
+-- (schema.ts 같은 블록). 이 INSERT는 locked_at을 채우지 않으므로 어느 값을 넣든 Pass D가 덮을
+-- 수 있다 — 'user'는 보호를 주지 않으면서 오인만 만든다.
 INSERT INTO "entity_sections" ("entity_kind","entity_id","section_key","text","actor")
 SELECT 'method', "id", 'definition', "curated_description", 'llm'
 FROM "methods" WHERE "curated_description" IS NOT NULL AND btrim("curated_description") <> ''
