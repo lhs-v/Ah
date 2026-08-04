@@ -431,6 +431,12 @@ const newPaperIds = currentPaperIds.filter((p) => !seen.has(p));
 - Create: `src/classify/enrich-excerpts.ts`
 - Test: `tests/classify/enrich-excerpts.test.ts`
 
+**⚠️ Task 4가 드러낸 제약 — 어느 논문 집합을 쓸 것인가**
+
+게이트는 두 조건의 OR다: `새 논문 ≠ ∅` **또는** `버전 불일치`. 후자로만 뽑힌 후보는 **`newPaperIds`가 빈 배열**이다(Task 4가 테스트로 못박음). 그 경우 `newPaperIds`로 발췌를 돌리면 빈손이 되어 LLM이 아무 재료 없이 판단하게 된다.
+
+→ **규칙**: `newPaperIds`가 비어 있지 않으면 그것으로, 비어 있으면 **`allPaperIds`**로 발췌한다. 전자는 "새로 들어온 것만 보고 갱신할지 판단", 후자는 "개선된 프롬프트로 전량 재검토"라 의미가 서로 맞는다. 이 분기를 테스트로 고정할 것.
+
 **실측 근거:** 개념명이 노트 본문에 나타나는 비율이 낮다 — `flash-attention` 5편 중 1편 · `layer-normalization` 37편 중 7편 · `softmax` 47편 중 19편. Pass B가 `signals`로 링크를 붙이지 본문에 이름이 있어서 붙이지 않기 때문이다.
 
 - [ ] **Step 1: 실패 테스트**
