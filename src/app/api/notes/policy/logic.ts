@@ -6,8 +6,11 @@ import type { PolicyPatch } from "@/notes/policy-store";
 
 export type ValidatePolicyPatchResult = { ok: true; patch: PolicyPatch } | { ok: false; error: string };
 
+/** `claude -p --effort <level>`가 받는 값(claude --help 확인). null이면 플래그를 아예 넘기지 않는다. */
+export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+
 /**
- * POST 바디 검증. 구독 폭주 차단(limitPerRun 1~50)·시간 값 정합(0~23)·모델 화이트리스트·
+ * POST 바디 검증. 구독 폭주 차단(limitPerRun 1~50)·시간 값 정합(0~23)·모델/effort 화이트리스트·
  * runNowRequested는 true로만 세울 수 있게 한다(false로 내리는 건 러너의 1회성 소비 몫 — §Plan Task2).
  */
 export function validatePolicyPatch(body: unknown): ValidatePolicyPatchResult {
@@ -52,6 +55,14 @@ export function validatePolicyPatch(body: unknown): ValidatePolicyPatchResult {
       return { ok: false, error: "model은 null|sonnet|opus만 허용됩니다" };
     }
     patch.model = m;
+  }
+
+  if ("effort" in b) {
+    const e = b.effort;
+    if (e !== null && (typeof e !== "string" || !(EFFORT_LEVELS as readonly string[]).includes(e))) {
+      return { ok: false, error: `effort는 null|${EFFORT_LEVELS.join("|")}만 허용됩니다` };
+    }
+    patch.effort = e;
   }
 
   if ("runNowRequested" in b) {

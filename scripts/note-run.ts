@@ -1,14 +1,16 @@
 /**
  * H-1 노트 러너 — dev 서버 없이 tsx로 직접 실행. Pass A→B를 논문당 연속 실행(§0).
- * 실행: `npm run notes:run`(정책 limitPerRun 기본) · `npm run notes:run -- --limit 5` · `-- --paper <id>` · `-- --model sonnet`
+ * 실행: `npm run notes:run`(정책 limitPerRun 기본) · `npm run notes:run -- --limit 5` · `-- --paper <id>`
+ *   · `-- --model sonnet` · `-- --effort high`
  * 모델(§4b): 기본 = 정책 model(null이면 claude CLI 기본=Opus). 한도 압박 시 --model sonnet 폴백.
+ * effort: 기본 = 정책 effort(null이면 --effort 미전달 = CLI 기본). low|medium|high|xhigh|max.
  * claude -p는 stdin으로 프롬프트를 받는다(긴 프롬프트 — 인자 길이 한계 회피).
  *
  * F-2: "언제 깨우나"(OS 고정 틱)와 "무엇을 할지"(정책 — DB note_run_policy 1행)를 분리.
  * 순서: 정책 로드(없으면 자동 초기화) → shouldRunNow 판정(false면 job_runs 기록 없이 조용히 종료)
- *   → runNowRequested 1회 소비 → 동시 실행 가드 → limit/model(정책 기본·CLI 인자 우선)
+ *   → runNowRequested 1회 소비 → 동시 실행 가드 → limit/model/effort(정책 기본·CLI 인자 우선)
  *   → 대상 0편이면 job_runs 기록 없이 종료 → recordRun으로 실행.
- * --limit/--model CLI 인자는 정책보다 우선(수동 디버깅 존중). 스케줄 Argument에는 인자를 넣지
+ * --limit/--model/--effort CLI 인자는 정책보다 우선(수동 디버깅 존중). 스케줄 Argument에는 인자를 넣지
  * 않아야 정책(웹 제어)이 유효하다(register-task.ps1 §Task4).
  */
 import postgres from "postgres";
@@ -28,6 +30,7 @@ import { recordRun } from "@/ops/job-runs";
 import { isNoteRunLocked } from "@/notes/note-run-guard";
 import { shouldRunNow } from "@/notes/run-policy";
 import { loadOrInitPolicy, consumeRunNow } from "@/notes/policy-store";
+import { buildClaudeArgs } from "@/notes/claude-args";
 
 function log(msg: string) { console.log(`[note-run ${new Date().toISOString()}] ${msg}`); }
 
@@ -39,9 +42,8 @@ function arg(name: string): string | null {
 /** claude -p 호출 — stdin 프롬프트·stdout 텍스트. 실패는 throw(호출부가 논문 단위로 격리).
  *  Windows: claude는 npm 심(claude.cmd)이라 확장자 없는 execFile은 ENOENT, .cmd 직접 spawn은
  *  Node의 EINVAL 가드에 걸린다 — win32는 claude.cmd + shell 경유(인자가 고정 플래그뿐이라 안전). */
-function claudeP(prompt: string, model: string | null): string {
-  const args = ["-p"];
-  if (model) args.push("--model", model);
+function claudeP(prompt: string, model: string | null, effort: string | null): string {
+  const args = buildClaudeArgs(model, effort);
   const isWin = process.platform === "win32";
   return execFileSync(isWin ? "claude.cmd" : "claude", args, {
     input: prompt, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 15 * 60_000, shell: isWin,
@@ -84,9 +86,11 @@ async function main() {
       process.exit(0);
     }
 
-    // 5. limit·model은 정책값이 기본, CLI 인자가 있으면 인자 우선(수동 디버깅 존중).
+    // 5. limit·model·effort는 정책값이 기본, CLI 인자가 있으면 인자 우선(수동 디버깅 존중).
     const modelArg = arg("model");
     const model = modelArg ?? policy.model; // null이면 CLI 기본(Opus)
+    const effortArg = arg("effort");
+    const effort = effortArg ?? policy.effort; // null이면 --effort를 아예 넘기지 않음(CLI 기본)
     const paperArg = arg("paper");
     const limitArg = arg("limit");
     const limit = paperArg ? 1 : Number(limitArg ?? policy.limitPerRun);
@@ -100,7 +104,7 @@ async function main() {
 
     // 7. 그 외는 기존대로 recordRun 래핑.
     await recordRun(db, "notes", async () => {
-      log(`대상 ${targets.length}편 (limit ${limit}${model ? `, model ${model}` : ""})`);
+      log(`대상 ${targets.length}편 (limit ${limit}${model ? `, model ${model}` : ""}${effort ? `, effort ${effort}` : ""})`);
       let done = 0, failed = 0, deposited = 0, autoApplied = 0, skippedRejected = 0, skippedUnknown = 0;
       for (const t of targets) {
         try {
@@ -109,7 +113,7 @@ async function main() {
           const fact = await buildFactPackage(db, p.id);
           const context = buildPaperContext({ pages: p.pages as string[] | null, fullText: p.fullText });
           log(`Pass A: ${p.title}`);
-          const rawA = claudeP(buildPassAPrompt({ title: p.title ?? "(무제)", context, fact }), model);
+          const rawA = claudeP(buildPassAPrompt({ title: p.title ?? "(무제)", context, fact }), model, effort);
           const system = await buildSystemPackage(db, p.id);
           await ingestPassA(db, p.id, rawA, {
             model: model ?? "cli-default",
@@ -123,7 +127,7 @@ async function main() {
             .map(({ s, sec }) => `## ${s.label}\n${sec.md.slice(0, 200)}`)
             .join("\n");
           log(`Pass B: ${p.title}`);
-          const rawB = claudeP(buildPassBPrompt({ title: p.title ?? "(무제)", signals: a.signals, sectionsDigest: digest, system }), model);
+          const rawB = claudeP(buildPassBPrompt({ title: p.title ?? "(무제)", signals: a.signals, sectionsDigest: digest, system }), model, effort);
           const passB = await ingestPassB(db, p.id, rawB);
           deposited += passB.deposited;
           autoApplied += passB.autoApplied;
@@ -140,7 +144,7 @@ async function main() {
       }
       return {
         targets: targets.length, done, failed, deposited, autoApplied,
-        skippedRejected, skippedUnknown, model: model ?? "cli-default",
+        skippedRejected, skippedUnknown, model: model ?? "cli-default", effort: effort ?? "cli-default",
       };
     });
   } finally {

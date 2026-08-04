@@ -15,6 +15,7 @@ describe("policy-store", () => {
     expect(policy.windowStartHour).toBe(DEFAULT_POLICY.windowStartHour);
     expect(policy.windowEndHour).toBe(DEFAULT_POLICY.windowEndHour);
     expect(policy.model).toBeNull();
+    expect(policy.effort).toBeNull(); // 마이그레이션 후에도 CLI 기본 — 도입 전 동작 유지
     expect(policy.runNowRequested).toBe(false);
 
     const rows = await db.select().from(noteRunPolicy).where(eq(noteRunPolicy.id, "default"));
@@ -51,5 +52,22 @@ describe("policy-store", () => {
     const updated = await updatePolicy(db, { enabled: false });
     expect(updated.enabled).toBe(false);
     expect(updated.limitPerRun).toBe(DEFAULT_POLICY.limitPerRun); // 나머지는 DEFAULT_POLICY
+    expect(updated.effort).toBeNull();
+  });
+
+  it("updatePolicy — effort를 왕복 저장하고, 되돌릴 때 null도 받는다", async () => {
+    const db = await createTestDb();
+    const set = await updatePolicy(db, { effort: "high" });
+    expect(set.effort).toBe("high");
+    const cleared = await updatePolicy(db, { effort: null });
+    expect(cleared.effort).toBeNull();
+  });
+
+  it("updatePolicy — effort를 안 건드리는 갱신은 기존 effort를 보존", async () => {
+    const db = await createTestDb();
+    await updatePolicy(db, { effort: "max" });
+    const updated = await updatePolicy(db, { limitPerRun: 3 });
+    expect(updated.limitPerRun).toBe(3);
+    expect(updated.effort).toBe("max");
   });
 });

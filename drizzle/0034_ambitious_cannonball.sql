@@ -1,0 +1,1 @@
+ALTER TABLE "note_run_policy" ADD COLUMN "effort" text;

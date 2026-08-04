@@ -511,6 +511,7 @@ export const noteRunPolicy = pgTable("note_run_policy", {
   windowStartHour: integer("window_start_hour").notNull().default(0), // 로컬 시(포함)
   windowEndHour: integer("window_end_hour").notNull().default(8),     // 로컬 시(제외). start>end면 자정 넘김
   model: text("model"), // null = claude CLI 기본(Opus). 한도 압박 시 'sonnet'
+  effort: text("effort"), // null = claude CLI 기본. 'low'|'medium'|'high'|'xhigh'|'max' (claude -p --effort)
   runNowRequested: boolean("run_now_requested").notNull().default(false), // 웹 "지금 실행" — 창 무시 1회
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });

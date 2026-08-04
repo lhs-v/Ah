@@ -16,6 +16,16 @@ const MODEL_OPTIONS: { value: string; label: string }[] = [
   { value: "opus", label: "Opus" },
 ];
 
+// claude -p --effort <level>. ""(=null)이면 플래그를 넘기지 않아 CLI 기본이 그대로 쓰인다.
+const EFFORT_OPTIONS: { value: string; label: string }[] = [
+  { value: "", label: "기본(CLI)" },
+  { value: "low", label: "low" },
+  { value: "medium", label: "medium" },
+  { value: "high", label: "high" },
+  { value: "xhigh", label: "xhigh" },
+  { value: "max", label: "max" },
+];
+
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 
 export default function NotePolicy() {
@@ -47,6 +57,7 @@ export default function NotePolicy() {
           windowStartHour: policy.windowStartHour,
           windowEndHour: policy.windowEndHour,
           model: policy.model,
+          effort: policy.effort,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -109,6 +120,7 @@ export default function NotePolicy() {
       <div style={{ fontSize: 13, color: "var(--text)", marginBottom: 10 }}>
         {statusLine} · 회당 {policy.limitPerRun}편 · {policy.windowStartHour}~{policy.windowEndHour}시
         {policy.model ? ` · ${policy.model}` : " · 기본(Opus)"}
+        {policy.effort ? ` · effort ${policy.effort}` : " · effort 기본(CLI)"}
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end" }}>
@@ -163,6 +175,17 @@ export default function NotePolicy() {
             style={inputStyle}
           >
             {MODEL_OPTIONS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+          </select>
+        </label>
+
+        <label style={labelStyle}>
+          effort
+          <select
+            value={policy.effort ?? ""}
+            onChange={(e) => setPolicy({ ...policy, effort: e.target.value === "" ? null : e.target.value })}
+            style={inputStyle}
+          >
+            {EFFORT_OPTIONS.map((e) => <option key={e.value} value={e.value}>{e.label}</option>)}
           </select>
         </label>
 
