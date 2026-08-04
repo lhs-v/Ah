@@ -392,6 +392,49 @@ export const tasks = pgTable("tasks", {
   origin: text("origin", { enum: ["cwc", "approved"] }).notNull().default("cwc"),
 });
 
+// ── Pass D 절 저장소(2026-08-04) ───────────────────────────────────────────
+// 개념·분야 페이지 내용을 **절 단위**로 저장한다. 절마다 잠금·출처·버전이 따로 필요해
+// 컬럼으로는 절이 늘 때마다 스키마가 늘어난다(설계 §4).
+// 읽을 땐 이 테이블을 직접 조회하지 않고 classify/entity-description.ts를 거친다.
+export const entitySections = pgTable(
+  "entity_sections",
+  {
+    entityKind: text("entity_kind", { enum: ["method", "task"] }).notNull(),
+    entityId: uuid("entity_id").notNull(),
+    sectionKey: text("section_key", { enum: ["definition", "usage"] }).notNull(),
+    text: text("text").notNull(),
+    // 이 절을 마지막으로 쓴 주체. user면 Pass D가 이 절을 건드리지 않는다.
+    actor: text("actor", { enum: ["llm", "user"] }).notNull(),
+    // 사용자가 저장하면 세팅. null = 잠기지 않음.
+    lockedAt: timestamp("locked_at"),
+    // 자기 산출물이 사는 테이블에 자기 버전을 기록한다(§9 Pass 구조 리뷰 ④).
+    passDVersion: text("pass_d_version"),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.entityKind, t.entityId, t.sectionKey] })],
+);
+
+// 이력. no_change를 남기는 것이 게이트 수렴의 핵심이다 — 이게 없으면 같은 논문으로 매 회차 다시 묻는다.
+export const entityRevisions = pgTable("entity_revisions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  entityKind: text("entity_kind", { enum: ["method", "task"] }).notNull(),
+  entityId: uuid("entity_id").notNull(),
+  sectionKey: text("section_key", { enum: ["definition", "usage"] }).notNull(),
+  action: text("action", {
+    enum: ["create", "update", "no_change", "user_edit", "revert"],
+  }).notNull(),
+  before: text("before"),
+  after: text("after"),
+  reason: text("reason"),
+  // 이 변경을 촉발한 논문 — 화면의 인라인 출처가 이 논문으로 링크한다.
+  sourcePaperId: uuid("source_paper_id").references(() => papers.id, { onDelete: "set null" }),
+  // 이 검토가 실제로 본 논문 집합. paper_methods에 시각 컬럼이 없어 게이트를 시각으로 계산할 수
+  // 없으므로, 현재 링크 집합에서 이 집합을 빼서 "새로 붙은 논문"을 구한다(설계 §4).
+  reviewedPaperIds: jsonb("reviewed_paper_ids").$type<string[]>().notNull().default([]),
+  actor: text("actor", { enum: ["llm", "user"] }).notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export const paperTasks = pgTable("paper_tasks", {
   paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
   taskId: uuid("task_id").notNull().references(() => tasks.id, { onDelete: "cascade" }),
