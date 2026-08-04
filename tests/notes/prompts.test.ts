@@ -1,9 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { buildPassAPrompt, buildPassBPrompt, PROMPT_VERSION } from "@/notes/prompts";
+import { buildPassAPrompt, buildPassBPrompt, buildSectionsDigest, PASS_A_VERSION, PASS_B_VERSION } from "@/notes/prompts";
+import type { NoteSections } from "@/notes/types";
 
 describe("prompts", () => {
-  it("PROMPT_VERSION은 h1-4(재생성 판정 트리거)", () => {
-    expect(PROMPT_VERSION).toBe("h1-4");
+  it("PASS_A_VERSION·PASS_B_VERSION은 둘 다 h1-4에서 출발한다(기존 노트가 그 값으로 기록됨)", () => {
+    expect(PASS_A_VERSION).toBe("h1-4");
+    expect(PASS_B_VERSION).toBe("h1-4");
   });
   it("Pass A: 용어 보존·JSON-only·섹션 키·원문·이웃이 프롬프트에 들어간다", () => {
     const p = buildPassAPrompt({
@@ -57,5 +59,31 @@ describe("prompts", () => {
     expect(p).toContain("재제안 금지");
     expect(p).toContain("t-linked");
     expect(p).toContain("c-linked");
+  });
+});
+
+// buildSectionsDigest — Pass B 입력 요약(섹션별 첫 200자). 러너가 Pass A 직후 만들던 것을 순수 함수로
+// 뽑아, `--pass b`(저장된 노트로 B만 재실행)가 **같은 함수**를 쓰게 한다. 아래 테스트는 그 산출 형식을
+// 문자열로 못박아, 분리 이전 러너 코드와 바이트 동일함을 회귀로 지킨다.
+describe("buildSectionsDigest", () => {
+  const sec = (md: string, status: "ok" | "insufficient" | "na" = "ok") => ({ md, anchors: [], status });
+
+  it("`## 라벨\\n첫 200자`를 NOTE_SECTIONS 순서로 \\n 결합한다(분리 이전 러너와 동일 형식)", () => {
+    const long = "가".repeat(250);
+    const sections = {
+      background: sec(long),
+      problems: sec("핵심 문제 본문"),
+    } as unknown as NoteSections;
+    expect(buildSectionsDigest(sections)).toBe(
+      `## 연구 배경·동기\n${"가".repeat(200)}\n## 핵심 문제\n핵심 문제 본문`,
+    );
+  });
+
+  it("status가 na인 섹션은 제외한다(insufficient는 포함)", () => {
+    const sections = {
+      background: sec("배경", "na"),
+      prior_limits: sec("한계", "insufficient"),
+    } as unknown as NoteSections;
+    expect(buildSectionsDigest(sections)).toBe("## 기존 접근법 한계\n한계");
   });
 });

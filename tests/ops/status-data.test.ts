@@ -5,7 +5,7 @@ import { isVenueCandidate, loadStatusData } from "@/ops/status-data";
 import { recordRun } from "@/ops/job-runs";
 import { papers, citations, classifyInbox, ingestJobs, paperReferences, paperNotes } from "@/db/schema";
 import { sourceHashOf } from "@/notes/ingest-note";
-import { PROMPT_VERSION } from "@/notes/prompts";
+import { PASS_A_VERSION } from "@/notes/prompts";
 
 describe("isVenueCandidate (순수 술어)", () => {
   it("정본 연결된 논문은 후보 아님", () => {
@@ -106,7 +106,7 @@ describe("loadStatusData 대기열 카운트", () => {
     expect(data.queue.unrecognizedStyle).toBe(2);
   });
 
-  it("노트 생성 대기(selectNoteTargets 재사용) — 노트 없는 편만 센다", async () => {
+  it("노트 생성 대기(selectPassATargets 재사용) — 노트 없는 편만 센다", async () => {
     const db = await createTestDb();
     const E = "55555555-5555-5555-5555-555555555555";
     const F = "66666666-6666-6666-6666-666666666666";
@@ -116,7 +116,7 @@ describe("loadStatusData 대기열 카운트", () => {
     ]);
     await db.insert(paperNotes).values({
       paperId: E, sections: {}, signals: {}, contextSnapshot: {},
-      model: "m", promptVersion: PROMPT_VERSION, sourceHash: sourceHashOf("x"),
+      model: "m", promptVersion: PASS_A_VERSION, sourceHash: sourceHashOf("x"),
     }); // sourceHash 일치 — 대상 아님
     const data = await loadStatusData(db);
     expect(data.queue.notesPending).toBe(1); // F만 대상

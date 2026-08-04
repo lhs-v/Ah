@@ -1,7 +1,13 @@
 /**
  * H-1 노트 러너 — dev 서버 없이 tsx로 직접 실행. Pass A→B를 논문당 연속 실행(§0).
  * 실행: `npm run notes:run`(정책 limitPerRun 기본) · `npm run notes:run -- --limit 5` · `-- --paper <id>`
- *   · `-- --model sonnet` · `-- --effort high`
+ *   · `-- --model sonnet` · `-- --effort high` · `-- --pass a|b|both`
+ *
+ * --pass(기본 both — 분리 이전과 동일): 두 pass의 비용이 달라 따로 돌릴 수 있어야 한다.
+ *   both = 논문당 A→B 연속 · a = A만 · b = **Pass A를 부르지 않고** 저장된 노트(sections·signals)로 B만.
+ *   b가 필요한 이유: Pass B 프롬프트를 고쳤을 때 본문 전량을 다시 넣는 비싼 A까지 재생성하면
+ *   검증 통과한 앵커를 버리게 된다. B의 입력은 이미 DB에 있으므로 그 노트로 B만 다시 돌린다.
+ *   대상도 pass별로 갈린다(selectPassATargets / selectPassBTargets — 판정은 select-targets.ts).
  * 모델(§4b): 기본 = 정책 model(null이면 claude CLI 기본=Opus). 한도 압박 시 --model sonnet 폴백.
  * effort: 기본 = 정책 effort(null이면 --effort 미전달 = CLI 기본). low|medium|high|xhigh|max.
  * claude -p는 stdin으로 프롬프트를 받는다(긴 프롬프트 — 인자 길이 한계 회피).
@@ -22,10 +28,12 @@ import { papers, jobRuns } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { buildPaperContext } from "@/papers/context";
 import { buildFactPackage, buildSystemPackage } from "@/notes/context-package";
-import { buildPassAPrompt, buildPassBPrompt } from "@/notes/prompts";
-import { ingestPassA, ingestPassB } from "@/notes/ingest-note";
-import { selectNoteTargets } from "@/notes/select-targets";
-import { NOTE_SECTIONS, parsePassAOutput } from "@/notes/types";
+import { buildPassAPrompt, buildPassBPrompt, buildSectionsDigest } from "@/notes/prompts";
+import { ingestPassA, ingestPassB, type IngestPassBResult } from "@/notes/ingest-note";
+import { selectPassATargets, selectPassBTargets } from "@/notes/select-targets";
+import { loadPassBInput, type PassBInput } from "@/notes/pass-b-input";
+import { parsePassMode, type PassMode } from "@/notes/pass-mode";
+import { parsePassAOutput } from "@/notes/types";
 import { recordRun } from "@/ops/job-runs";
 import { isNoteRunLocked } from "@/notes/note-run-guard";
 import { shouldRunNow } from "@/notes/run-policy";
@@ -48,6 +56,37 @@ function claudeP(prompt: string, model: string | null, effort: string | null): s
   return execFileSync(isWin ? "claude.cmd" : "claude", args, {
     input: prompt, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 15 * 60_000, shell: isWin,
   });
+}
+
+type PaperRow = { id: string; title: string | null; pages: string[] | null; fullText: string | null };
+type RunOpts = { model: string | null; effort: string | null };
+
+/** Pass A — 본문 전량 투입 → 노트 저장(비싼 쪽). 반환값이 곧 Pass B 입력이라 `both`는 그대로 이어 쓴다.
+ *  요약은 buildSectionsDigest로 만든다 — `--pass b`가 저장된 노트에서 복원할 때와 같은 함수(입력 동일 보장). */
+async function runPassA(db: Db, p: PaperRow, opts: RunOpts): Promise<PassBInput> {
+  const fact = await buildFactPackage(db, p.id);
+  const context = buildPaperContext({ pages: p.pages, fullText: p.fullText });
+  log(`Pass A: ${p.title}`);
+  const rawA = claudeP(buildPassAPrompt({ title: p.title ?? "(무제)", context, fact }), opts.model, opts.effort);
+  const system = await buildSystemPackage(db, p.id);
+  await ingestPassA(db, p.id, rawA, {
+    model: opts.model ?? "cli-default",
+    contextSnapshot: { areaSlugs: system.areas.map((a) => a.slug), taskCount: system.taskSlugs.length, conceptCount: system.conceptSlugs.length },
+  });
+  const a = parsePassAOutput(rawA);
+  return { signals: a.signals, sectionsDigest: buildSectionsDigest(a.sections) };
+}
+
+/** Pass B — 노트 요약+신호로 분류 제안(싼 쪽). 체계 목록은 여기서 다시 읽는다: `--pass b`엔 A가 없고,
+ *  `both`에서도 A 직후와 값이 같다(A는 tasks/methods/inbox를 건드리지 않는다) — 쿼리 1회 비용으로 pass 독립. */
+async function runPassB(db: Db, p: PaperRow, input: PassBInput, opts: RunOpts): Promise<IngestPassBResult> {
+  const system = await buildSystemPackage(db, p.id);
+  log(`Pass B: ${p.title}`);
+  const rawB = claudeP(
+    buildPassBPrompt({ title: p.title ?? "(무제)", signals: input.signals, sectionsDigest: input.sectionsDigest, system }),
+    opts.model, opts.effort,
+  );
+  return ingestPassB(db, p.id, rawB); // 성공 시 passBVersion 기록도 여기서(ingest-note.ts)
 }
 
 async function main() {
@@ -94,9 +133,12 @@ async function main() {
     const paperArg = arg("paper");
     const limitArg = arg("limit");
     const limit = paperArg ? 1 : Number(limitArg ?? policy.limitPerRun);
+    const mode: PassMode = parsePassMode(arg("pass")); // 잘못된 값이면 throw — 아무 pass도 돌지 않는다
 
     // 6. 대상 산정 — 0편이면 job_runs 기록 없이 종료(백로그 소진 후 빈 이력 방지).
-    const targets = paperArg ? [{ id: paperArg, title: "(지정)" }] : await selectNoteTargets(db, limit);
+    //    pass에 따라 큐가 갈린다: b는 "노트는 있는데 현행 B가 아직 안 본" 편, 그 외는 기존 A 큐.
+    const selectTargets = mode === "b" ? selectPassBTargets : selectPassATargets;
+    const targets = paperArg ? [{ id: paperArg, title: "(지정)" }] : await selectTargets(db, limit);
     if (targets.length === 0) {
       log(`대상 0편 — 종료(이력 기록 없음)`);
       process.exit(0);
@@ -104,31 +146,23 @@ async function main() {
 
     // 7. 그 외는 기존대로 recordRun 래핑.
     await recordRun(db, "notes", async () => {
-      log(`대상 ${targets.length}편 (limit ${limit}${model ? `, model ${model}` : ""}${effort ? `, effort ${effort}` : ""})`);
+      log(`대상 ${targets.length}편 (pass ${mode}, limit ${limit}${model ? `, model ${model}` : ""}${effort ? `, effort ${effort}` : ""})`);
+      const opts: RunOpts = { model, effort };
       let done = 0, failed = 0, deposited = 0, autoApplied = 0, skippedRejected = 0, skippedUnknown = 0;
       for (const t of targets) {
         try {
           const [p] = await db.select().from(papers).where(eq(papers.id, t.id));
           if (!p?.fullText) { log(`skip ${t.id} — fullText 없음`); continue; }
-          const fact = await buildFactPackage(db, p.id);
-          const context = buildPaperContext({ pages: p.pages as string[] | null, fullText: p.fullText });
-          log(`Pass A: ${p.title}`);
-          const rawA = claudeP(buildPassAPrompt({ title: p.title ?? "(무제)", context, fact }), model, effort);
-          const system = await buildSystemPackage(db, p.id);
-          await ingestPassA(db, p.id, rawA, {
-            model: model ?? "cli-default",
-            contextSnapshot: { areaSlugs: system.areas.map((a) => a.slug), taskCount: system.taskSlugs.length, conceptCount: system.conceptSlugs.length },
-          });
-          // Pass B — A 출력(신호+요약)을 입력으로 같은 배치 연속(§0). 요약 = 섹션별 첫 200자.
-          const a = parsePassAOutput(rawA);
-          const digest = NOTE_SECTIONS
-            .map((s) => ({ s, sec: a.sections[s.key] }))
-            .filter(({ sec }) => sec.status !== "na")
-            .map(({ s, sec }) => `## ${s.label}\n${sec.md.slice(0, 200)}`)
-            .join("\n");
-          log(`Pass B: ${p.title}`);
-          const rawB = claudeP(buildPassBPrompt({ title: p.title ?? "(무제)", signals: a.signals, sectionsDigest: digest, system }), model, effort);
-          const passB = await ingestPassB(db, p.id, rawB);
+          if (mode === "a") { // A만 — 노트만 갱신하고 분류 제안은 다음 `--pass b`에 맡긴다
+            await runPassA(db, p, opts);
+            done++;
+            log(`완료(Pass A만) ${p.title}`);
+            continue;
+          }
+          // b는 저장된 노트에서 B 입력을 복원(A 미호출·구독 소모 절반), both는 A를 돌려 그 산출을 그대로 쓴다.
+          const input = mode === "b" ? await loadPassBInput(db, p.id) : await runPassA(db, p, opts);
+          if (!input) { log(`skip ${t.id} — 노트 없음(Pass A를 먼저 돌려야 한다)`); continue; }
+          const passB = await runPassB(db, p, input, opts);
           deposited += passB.deposited;
           autoApplied += passB.autoApplied;
           skippedUnknown += passB.skippedUnknown;
@@ -143,7 +177,7 @@ async function main() {
         }
       }
       return {
-        targets: targets.length, done, failed, deposited, autoApplied,
+        targets: targets.length, done, failed, pass: mode, deposited, autoApplied,
         skippedRejected, skippedUnknown, model: model ?? "cli-default", effort: effort ?? "cli-default",
       };
     });

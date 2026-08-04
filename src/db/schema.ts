@@ -474,7 +474,13 @@ export const paperNotes = pgTable("paper_notes", {
   signals: jsonb("signals").notNull(), // NoteSignals — Pass B 입력(개념·방법 후보·핵심 문제 요약)
   contextSnapshot: jsonb("context_snapshot").notNull(), // {areaSlugs, taskCount, conceptCount} 등 체계 요약
   model: text("model").notNull(), // 생성 모델(§4b — 재현성·하향 실측 재료)
-  promptVersion: text("prompt_version").notNull(), // 프롬프트 개정 시 재생성 판정(§7)
+  promptVersion: text("prompt_version").notNull(), // Pass A 프롬프트 버전 — 개정 시 노트 재생성 판정(§7)
+  // Pass B(분류 제안)를 어느 버전이 처리했는가. B는 paper_notes에 산출물을 쓰지 않지만(제안은 classify_inbox·
+  // paper_tasks/paper_methods로 간다) **입력이 곧 이 노트**(signals + 섹션 요약)라, "이 노트를 어느 B가 처리했나"는
+  // 노트 옆에 두는 것이 맞다(별도 테이블은 과함). nullable인 이유는 두 가지 상태를 같은 칸으로 표현하기 때문:
+  //   null = 아직 B가 처리 안 함(신규 노트) 또는 Pass A 재실행으로 무효화됨(ingestPassA가 null로 리셋 —
+  //   노트가 바뀌면 그 노트에 대한 B 결과도 낡은 것이다). → B 대상 판정은 `passBVersion !== PASS_B_VERSION` 하나로 끝난다.
+  passBVersion: text("pass_b_version"),
   sourceHash: text("source_hash").notNull(), // fullText sha256 — 원문 변경 무효화
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(), // 재생성 추적(H-2 설계 노트) — Pass A upsert가 갱신
