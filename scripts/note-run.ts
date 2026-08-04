@@ -3,11 +3,14 @@
  * 실행: `npm run notes:run`(정책 limitPerRun 기본) · `npm run notes:run -- --limit 5` · `-- --paper <id>`
  *   · `-- --model sonnet` · `-- --effort high` · `-- --pass a|b|both`
  *
- * --pass(기본 both — 분리 이전과 동일): 두 pass의 비용이 달라 따로 돌릴 수 있어야 한다.
- *   both = 논문당 A→B 연속 · a = A만 · b = **Pass A를 부르지 않고** 저장된 노트(sections·signals)로 B만.
+ * --pass(기본 both): 두 pass의 비용이 달라 따로 돌릴 수 있어야 한다.
+ *   both = **두 큐 모두**(A 큐 = 논문당 A→B 연속, 남은 예산으로 B 큐 = B만)
+ *   a = A 큐만(논문당 A만) · b = B 큐만 — **Pass A를 부르지 않고** 저장된 노트(sections·signals)로 B만.
  *   b가 필요한 이유: Pass B 프롬프트를 고쳤을 때 본문 전량을 다시 넣는 비싼 A까지 재생성하면
  *   검증 통과한 앵커를 버리게 된다. B의 입력은 이미 DB에 있으므로 그 노트로 B만 다시 돌린다.
- *   대상도 pass별로 갈린다(selectPassATargets / selectPassBTargets — 판정은 select-targets.ts).
+ *   both이 두 큐를 다 도는 이유: 예약 작업과 /status '지금 실행'은 --pass를 넘기지 않으므로(=both)
+ *   both이 A 큐만 보면 B 백로그를 사람이 손으로 `--pass b`를 쳐야만 비울 수 있다(예약이 반쪽이 된다).
+ *   대상 배분·회차 예산·겹침 제외는 selectTargetsForMode 한 곳에서 판단한다(select-targets.ts).
  * 모델(§4b): 기본 = 정책 model(null이면 claude CLI 기본=Opus). 한도 압박 시 --model sonnet 폴백.
  * effort: 기본 = 정책 effort(null이면 --effort 미전달 = CLI 기본). low|medium|high|xhigh|max.
  * claude -p는 stdin으로 프롬프트를 받는다(긴 프롬프트 — 인자 길이 한계 회피).
@@ -30,7 +33,7 @@ import { buildPaperContext } from "@/papers/context";
 import { buildFactPackage, buildSystemPackage } from "@/notes/context-package";
 import { buildPassAPrompt, buildPassBPrompt, buildSectionsDigest } from "@/notes/prompts";
 import { ingestPassA, ingestPassB, type IngestPassBResult } from "@/notes/ingest-note";
-import { selectPassATargets, selectPassBTargets } from "@/notes/select-targets";
+import { selectTargetsForMode, type NoteTarget } from "@/notes/select-targets";
 import { loadPassBInput, type PassBInput } from "@/notes/pass-b-input";
 import { parsePassMode, type PassMode } from "@/notes/pass-mode";
 import { parsePassAOutput } from "@/notes/types";
@@ -137,38 +140,50 @@ async function main() {
     const mode: PassMode = parsePassMode(arg("pass")); // 잘못된 값이면 throw — 아무 pass도 돌지 않는다
 
     // 6. 대상 산정 — 0편이면 job_runs 기록 없이 종료(백로그 소진 후 빈 이력 방지).
-    //    pass에 따라 큐가 갈린다: b는 "노트는 있는데 현행 B가 아직 안 본" 편, 그 외는 기존 A 큐.
-    const selectTargets = mode === "b" ? selectPassBTargets : selectPassATargets;
-    const targets = paperArg ? [{ id: paperArg, title: "(지정)" }] : await selectTargets(db, limit);
-    if (targets.length === 0) {
+    //    큐 배분·예산·겹침 제외는 selectTargetsForMode가 판단한다(여기선 --paper 지정만 우회).
+    //    --paper는 지정한 1편에 mode 그대로 적용: b면 B 큐 자리, 그 외는 A 큐 자리(both = A→B).
+    const forced: NoteTarget[] = paperArg ? [{ id: paperArg, title: "(지정)" }] : [];
+    const { aTargets, bTargets } = paperArg
+      ? { aTargets: mode === "b" ? [] : forced, bTargets: mode === "b" ? forced : [] }
+      : await selectTargetsForMode(db, mode, limit);
+
+    // 큐마다 도는 pass가 다르다: A 큐는 mode a면 A만·그 외 A→B, B 큐는 언제나 B만.
+    const aPasses = mode === "a" ? ("a" as const) : ("ab" as const);
+    const jobs: { t: NoteTarget; passes: "a" | "ab" | "b" }[] = [
+      ...aTargets.map((t) => ({ t, passes: aPasses })),
+      ...bTargets.map((t) => ({ t, passes: "b" as const })),
+    ];
+    if (jobs.length === 0) {
       log(`대상 0편 — 종료(이력 기록 없음)`);
       process.exit(0);
     }
 
     // 7. 그 외는 기존대로 recordRun 래핑.
     await recordRun(db, "notes", async () => {
-      log(`대상 ${targets.length}편 (pass ${mode}, limit ${limit}${model ? `, model ${model}` : ""}${effort ? `, effort ${effort}` : ""})`);
+      log(`대상 ${jobs.length}편 (pass ${mode} — A 큐 ${aTargets.length}편·B 큐 ${bTargets.length}편,`
+        + ` limit ${limit}${model ? `, model ${model}` : ""}${effort ? `, effort ${effort}` : ""})`);
       const opts: RunOpts = { model, effort };
-      let done = 0, failed = 0, deposited = 0, autoApplied = 0, skippedRejected = 0, skippedUnknown = 0;
-      for (const t of targets) {
+      // doneA/doneB를 나눠 센다 — 합계만 남기면 "B 백로그가 줄고 있나"를 이력으로 못 답한다.
+      let doneA = 0, doneB = 0, failed = 0, deposited = 0, autoApplied = 0, skippedRejected = 0, skippedUnknown = 0;
+      for (const { t, passes } of jobs) {
         try {
           const [p] = await db.select().from(papers).where(eq(papers.id, t.id));
           if (!p?.fullText) { log(`skip ${t.id} — fullText 없음`); continue; }
-          if (mode === "a") { // A만 — 노트만 갱신하고 분류 제안은 다음 `--pass b`에 맡긴다
+          if (passes === "a") { // A만 — 노트만 갱신하고 분류 제안은 다음 `--pass b`에 맡긴다
             await runPassA(db, p, opts);
-            done++;
+            doneA++;
             log(`완료(Pass A만) ${p.title}`);
             continue;
           }
-          // b는 저장된 노트에서 B 입력을 복원(A 미호출·구독 소모 절반), both는 A를 돌려 그 산출을 그대로 쓴다.
-          const input = mode === "b" ? await loadPassBInput(db, p.id) : await runPassA(db, p, opts);
+          // b는 저장된 노트에서 B 입력을 복원(A 미호출·구독 소모 절반), ab는 A를 돌려 그 산출을 그대로 쓴다.
+          const input = passes === "b" ? await loadPassBInput(db, p.id) : await runPassA(db, p, opts);
           if (!input) { log(`skip ${t.id} — 노트 없음(Pass A를 먼저 돌려야 한다)`); continue; }
           const passB = await runPassB(db, p, input, opts);
           deposited += passB.deposited;
           autoApplied += passB.autoApplied;
           skippedUnknown += passB.skippedUnknown;
           skippedRejected += passB.skippedRejected;
-          done++;
+          if (passes === "b") doneB++; else doneA++;
           log(`완료 ${p.title} — 적립 ${passB.deposited}건·자동연결 ${passB.autoApplied}건`
             + `${passB.skippedUnknown > 0 ? `·미존재 slug 드롭 ${passB.skippedUnknown}건` : ""}`
             + `${passB.skippedRejected > 0 ? `·거절/pending 스킵 ${passB.skippedRejected}건` : ""}`);
@@ -178,7 +193,9 @@ async function main() {
         }
       }
       return {
-        targets: targets.length, done, failed, pass: mode, deposited, autoApplied,
+        targets: jobs.length, done: doneA + doneB, failed, pass: mode,
+        targetsA: aTargets.length, targetsB: bTargets.length, doneA, doneB,
+        deposited, autoApplied,
         skippedRejected, skippedUnknown, model: model ?? CLI_DEFAULT, effort: effort ?? CLI_DEFAULT,
       };
     });
