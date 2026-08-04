@@ -213,12 +213,21 @@ export function makeSteps(
     },
 
     async wiki(db: Db, paperId: string) {
-      // 위키 동결(2026-07-13, 사용자 지시): 개념·엔티티 추출을 전면 재설계하기 전까지 generateWiki
-      // 호출을 차단한다. 동결 직전 개념·엔티티 780페이지·wiki_links 3137·wiki 엣지 291을 삭제했고
-      // 백업은 storage/backup-wiki-relations-2026-07-13.sql. 동결 중 인제스트된 논문은 위키 페이지
-      // 없이 완료된다(재설계 후 전량 백필). 해제 = 재설계 구현이 이 스텝을 새 생성기로 교체할 때.
-      // 엣지 재계산은 유지 — wiki_links가 비어 있어 wiki 엣지는 0으로 수렴(semantic만 남음 —
-      // citation은 07-18 단일 원천화로 edges에서 소멸).
+      // 위키 동결(2026-07-13, 사용자 지시) — 이 스텝은 이제 이름만 "wiki"이고 위키를 만들지 않는다.
+      // 동결 직전 개념·엔티티 780페이지·wiki_links 3137·wiki 엣지 291을 삭제했고 백업은
+      // storage/backup-wiki-relations-2026-07-13.sql.
+      //
+      // 08-04 정리로 사실관계가 바뀌었다: 이 주석이 설명하던 "generateWiki 호출 차단"의 대상
+      // src/wiki/generate.ts 자체가 삭제됐고, wiki 엣지 종류도 edges.type enum에서 사라졌다.
+      // 그래서 남은 동작은 rebuildEdgesForPaper(=semantic 엣지 재계산) 하나뿐이다.
+      //
+      // 사슬(queue.ts CHAIN_NEXT의 graph→wiki, ingestJobs.step enum)은 일부러 그대로 뒀다 —
+      // 사슬 변경은 인제스트 동작 변경이라 이번 정리(죽은 읽기 제거)와 별건이다. 다만 바로 위
+      // graph 스텝이 이미 rebuildEdgesForPaper를 부르므로 이 호출은 같은 논문에 대한 두 번째
+      // 재계산이다(멱등이라 결과는 같고 낭비만 있다). 사슬을 손볼 때 함께 정리할 것.
+      //
+      // 부활 = 개념 층을 methods/tasks 위에 새로 세우고 이 스텝을 그 생성기로 교체할 때.
+      // 옛 generate.ts의 복원이 아니다(git 이력 b69048d 이전 참조).
       await rebuildEdgesForPaper(db, paperId);
     },
 

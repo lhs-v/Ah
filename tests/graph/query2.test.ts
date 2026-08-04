@@ -1,14 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, edges, wikiPages, wikiLinks, paperReception, citations, paperRepos, tasks, paperTasks, myAreas, taskAreaMap, authors, paperAuthors } from "@/db/schema";
-import { loadGraph2, CONCEPT_MIN_PAPERS } from "@/graph/query2";
+import { papers, edges, paperReception, citations, paperRepos, tasks, paperTasks, myAreas, taskAreaMap, authors, paperAuthors } from "@/db/schema";
+import { loadGraph2 } from "@/graph/query2";
 import { seedMyAreas } from "@/classify/my-areas";
-
-async function paperPage(db: Awaited<ReturnType<typeof createTestDb>>, paperId: string, slug: string, links: string[]) {
-  await db.insert(wikiPages).values({ slug, type: "paper", title: slug, content: "x", paperId, history: [] });
-  if (links.length) await db.insert(wikiLinks).values(links.map((toSlug) => ({ fromSlug: slug, toSlug })));
-}
 
 describe("loadGraph2", () => {
   it("논문 노드에 내 Area·시간값·이정표·org가 실린다 (E-3 §1.10 lane 철거)", async () => {
@@ -56,26 +51,8 @@ describe("loadGraph2", () => {
     expect(n.myAreaSlug).toBe("misc");
   });
 
-  it("서로 다른 논문 3편+가 링크한 개념만 노드로 승격되고 uses-concept 링크가 생긴다", async () => {
-    const db = await createTestDb();
-    const rows = [];
-    for (let i = 0; i < 4; i++) {
-      const [p] = await db.insert(papers).values({ title: `P${i}`, fields: ["LLM"], publicationDate: "2020-01" }).returning();
-      rows.push(p);
-    }
-    await paperPage(db, rows[0].id, "paper-p0", ["transformer", "rare"]);
-    await paperPage(db, rows[1].id, "paper-p1", ["transformer"]);
-    await paperPage(db, rows[2].id, "paper-p2", ["transformer"]);
-    await paperPage(db, rows[3].id, "paper-p3", ["rare"]);
-    const g = await loadGraph2(db);
-    const concepts = g.nodes.filter((n) => n.kind === "concept");
-    expect(concepts).toHaveLength(1); // transformer(3편)만 — rare(2편)는 탈락
-    expect(concepts[0].id).toBe("concept:transformer");
-    expect(concepts[0].myAreaSlug).toBe("misc"); // 개념 노드는 misc 기본(§1.10 lane 철거)
-    const uses = g.links.filter((l) => l.type === "concept");
-    expect(uses).toHaveLength(3);
-    expect(uses.every((l) => l.target === "concept:transformer")).toBe(true);
-  });
+  // (구 "3편+가 링크한 개념만 노드로 승격" 케이스는 08-04 제거 — 승격 원천 wiki_pages·wiki_links가
+  //  동결로 0행이라 승격 코드를 걷어냈다. 위키 행이 있어도 승격되지 않음은 tests/graph/wiki-freeze.test.ts.)
 
   it("cites 링크는 citations의 방향쌍 그대로 — 인용자(신)→피인용(구), 07-18 단일 원천화", async () => {
     const db = await createTestDb();
@@ -122,18 +99,18 @@ describe("loadGraph2", () => {
 
   // (구 "잔존 citation 캐시 행 무시" 케이스는 W1-E22로 시나리오 자체가 타입상 불가능 — 삭제.)
 
-  it("semantic·wiki 엣지는 타입 그대로 무방향 통과한다", async () => {
+  // (구 케이스명 "semantic·wiki" — 08-04 enum에서 "wiki"가 빠져 edges 잔여 1종.)
+  it("semantic 엣지는 타입 그대로 무방향 통과한다", async () => {
     const db = await createTestDb();
     const [a] = await db.insert(papers).values({ title: "A", publicationDate: "2020-01", fields: ["LLM"] }).returning();
     const [b] = await db.insert(papers).values({ title: "B", publicationDate: "2021-01", fields: ["LLM"] }).returning();
     const pair: [string, string] = a.id <= b.id ? [a.id, b.id] : [b.id, a.id];
     await db.insert(edges).values([
       { srcId: pair[0], dstId: pair[1], type: "semantic", weight: 80 },
-      { srcId: pair[0], dstId: pair[1], type: "wiki", weight: 2 },
     ]);
     const g = await loadGraph2(db);
     const types = g.links.map((l) => l.type).sort();
-    expect(types).toEqual(["semantic", "wiki"]);
+    expect(types).toEqual(["semantic"]);
     expect(g.links.every((l) => !l.directed)).toBe(true);
   });
 

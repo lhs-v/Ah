@@ -20,7 +20,7 @@ type Item = {
   tier: "load" | "nominal" | null; grade: number;
   influential: boolean; methodology: boolean; mentionCount: number; sections: string[];
 };
-type Lineage = { ancestors: Item[]; descendants: Item[]; wikiSlug: string | null; selfDate: string | null; crossCount: number };
+type Lineage = { ancestors: Item[]; descendants: Item[]; selfDate: string | null; crossCount: number };
 
 /** L2 카드 확장 데이터 — 부모(graph3-client)가 G2Node에서 계산해 주입. 카드는 표시만(자체 fetch 금지). */
 export type CardExtra = {
@@ -383,7 +383,7 @@ export function LineageCard({
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {/* 허브 열기: 의도적 하드 네비게이션(<a>) — 그래프를 떠나 논문 허브로. Next <Link> 아님 */}
           <a href={withFrom(`/papers/${node.id}`, currentPathWithQuery("/graph"))} style={{ ...actionBtn, textDecoration: "none", color: "var(--link)" }}>허브 열기 →</a>
-          {/* W1-A3: "위키 →" 제거 — /wiki 라우트 봉인(위키 동결). 위키 2.0 부활 시 wikiSlug 링크 복원. */}
+          {/* W1-A3: "위키 →" 제거 — /wiki 라우트 봉인(위키 동결). 08-04 후속으로 계보 응답의 wikiSlug 필드도 제거. */}
           {/* (구 계보만(G)·비교에 추가 버튼은 07-17d 기능 폐지와 함께 제거.) */}
           {node.isStub && onCollect && (
             <button onClick={onCollect} style={{ ...actionBtn, color: GOLD, borderColor: "#6a5a2a" }}>+수집</button>

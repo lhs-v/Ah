@@ -427,8 +427,8 @@ describe("라운드트립 — build→rebuildAllEdges→loadGraph2 관통 (인�
 
     // 논문별 엣지 재파생(구 rebuildAllEdges = papers 순회 — 07-19 제거, 여기서 동형 재현).
     for (const p of await db.select({ id: papers.id }).from(papers)) await rebuildEdgesForPaper(db, p.id);
-    // 07-18 단일 원천화 + W1-E22(enum 제거): edges는 semantic/wiki만 존재할 수 있다.
-    expect((await db.select().from(edges)).every((r) => r.type === "semantic" || r.type === "wiki")).toBe(true);
+    // 07-18 단일 원천화 + W1-E22·08-04 위키 동결 정리(enum 제거): edges는 semantic만 존재할 수 있다.
+    expect((await db.select().from(edges)).every((r) => r.type === "semantic")).toBe(true);
 
     const graph = await loadGraph2(db);
     const cites = graph.links.filter((l) => l.type === "cites");

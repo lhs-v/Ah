@@ -314,6 +314,11 @@ export const activityLog = pgTable("activity_log", {
   // W1-E23: milestone_propose/decide 제거 — 이정표 제안 시스템 완전 철거(07-18i)의 미반영 잔재.
   // cwc_update = CWC 재수확이 바꾼 원천 설명 수(2026-08-04 층 분리). 컬럼은 평문 text라
   // 값 추가에 마이그레이션이 필요 없다.
+  // "wiki_update"는 08-04 위키 생성기 삭제로 생산자가 0이 됐지만 **일부러 남긴다** — 같은 날
+  // edges.type에서 "wiki"를 뺀 것과 반대 판단이라 근거를 적는다. edges는 재생성 가능한 캐시고
+  // 잔존 행이 0이라 값을 빼도 잃는 과거가 없다. activity_log는 append-only 원장이고 동결 전
+  // 페이지 생성이 남긴 wiki_update 행이 실측 97개 있다 — enum에서 빼면 실재하는 과거 행이
+  // 타입상 읽을 수 없는 값이 된다. 즉 "생산자 0"은 원장에서 값을 뺄 근거가 되지 못한다.
   action: text("action", {
     enum: ["wiki_update", "graph_update", "embed", "cwc_update"],
   }).notNull(),
@@ -342,7 +347,12 @@ export const edges = pgTable(
     srcId: uuid("src_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
     dstId: uuid("dst_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
     // W1-E22: "citation" 제거 — 07-18h 캐시 폐지(citations 단일 원천화) 후 잔존 행 0 확인.
-    type: text("type", { enum: ["semantic", "wiki"] }).notNull(),
+    // 08-04: "wiki" 제거 — 위키 동결로 생산자(wikiCorefEdges) 소멸, 실DB 잔존 행 0 확인.
+    // 이 enum은 drizzle의 TS 전용 좁힘이다 — 컬럼은 plain text이고 DB에 CHECK도 PG enum도 없다
+    // (실측: \d+ edges의 제약은 edges_ordered 하나. 0004 생성 DDL도 "type" text NOT NULL).
+    // 따라서 값을 빼도 마이그레이션이 필요 없다 — W1-E22의 "citation" 제거도 0024·0027이 잔존
+    // 행만 DELETE했을 뿐 ALTER는 없었다. 이번엔 잔존 행이 0이라 DELETE조차 불요.
+    type: text("type", { enum: ["semantic"] }).notNull(),
     weight: integer("weight").notNull().default(1),
   },
   (t) => [

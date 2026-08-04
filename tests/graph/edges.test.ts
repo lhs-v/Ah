@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, citations, edges, embeddings, wikiPages, wikiLinks } from "@/db/schema";
+import { papers, citations, edges, embeddings } from "@/db/schema";
 import { rebuildEdgesForPaper, orderedPair } from "@/graph/edges";
 import { upsertEmbedding } from "@/embeddings/store";
 
@@ -14,7 +14,7 @@ describe("orderedPair", () => {
 
 describe("citation 캐시 폐지(07-18 단일 원천화) — rebuildEdgesForPaper는 citation 행을 만들지 않는다", () => {
   // W1-E22: edges.type enum에서 "citation"이 제거돼 잔존 재현 케이스는 타입상 불가능해졌다(불변식이 스키마로 승격).
-  it("auto citations가 있어도 edges는 semantic/wiki만 (지도·계보는 citations 직읽기)", async () => {
+  it("auto citations가 있어도 edges는 semantic만 (지도·계보는 citations 직읽기)", async () => {
     const db = await createTestDb();
     const [a] = await db.insert(papers).values({ title: "GPT-3", publicationDate: "2020-05" }).returning();
     const [b] = await db.insert(papers).values({ title: "Transformer", publicationDate: "2017-06" }).returning();
@@ -23,7 +23,7 @@ describe("citation 캐시 폐지(07-18 단일 원천화) — rebuildEdgesForPape
     });
     await rebuildEdgesForPaper(db, a.id);
     const rows = await db.select().from(edges);
-    expect(rows.every((r) => r.type === "semantic" || r.type === "wiki")).toBe(true);
+    expect(rows.every((r) => r.type === "semantic")).toBe(true);
   });
 });
 
@@ -64,69 +64,5 @@ describe("rebuildEdgesForPaper — semantic", () => {
   });
 });
 
-describe("rebuildEdgesForPaper — wiki 공동참조", () => {
-  it("같은 개념을 링크한 두 논문 페이지를 wiki 엣지로 잇는다", async () => {
-    const db = await createTestDb();
-    const [a] = await db.insert(papers).values({ title: "Paper A" }).returning();
-    const [b] = await db.insert(papers).values({ title: "Paper B" }).returning();
-    await db.insert(wikiPages).values([
-      { slug: "paper-a", type: "paper", title: "Paper A", content: "[[transformer]]", paperId: a.id },
-      { slug: "paper-b", type: "paper", title: "Paper B", content: "[[transformer]]", paperId: b.id },
-    ]);
-    await db.insert(wikiLinks).values([
-      { fromSlug: "paper-a", toSlug: "transformer" },
-      { fromSlug: "paper-b", toSlug: "transformer" },
-    ]);
-    await rebuildEdgesForPaper(db, a.id);
-    const rows = await db.select().from(edges).where(eq(edges.type, "wiki"));
-    expect(rows).toHaveLength(1);
-    const [src, dst] = [a.id, b.id].sort();
-    expect(rows[0].srcId).toBe(src);
-    expect(rows[0].dstId).toBe(dst);
-    expect(rows[0].weight).toBe(1); // 공유 개념 1개
-  });
-
-  it("공유 개념 수가 가중치가 된다", async () => {
-    const db = await createTestDb();
-    const [a] = await db.insert(papers).values({ title: "Paper A" }).returning();
-    const [b] = await db.insert(papers).values({ title: "Paper B" }).returning();
-    await db.insert(wikiPages).values([
-      { slug: "paper-a", type: "paper", title: "A", content: "x", paperId: a.id },
-      { slug: "paper-b", type: "paper", title: "B", content: "x", paperId: b.id },
-    ]);
-    await db.insert(wikiLinks).values([
-      { fromSlug: "paper-a", toSlug: "transformer" },
-      { fromSlug: "paper-a", toSlug: "attention" },
-      { fromSlug: "paper-b", toSlug: "transformer" },
-      { fromSlug: "paper-b", toSlug: "attention" },
-    ]);
-    await rebuildEdgesForPaper(db, a.id);
-    const [row] = await db.select().from(edges).where(eq(edges.type, "wiki"));
-    expect(row.weight).toBe(2);
-  });
-
-  it("공유 개념이 없으면 wiki 엣지 없음", async () => {
-    const db = await createTestDb();
-    const [a] = await db.insert(papers).values({ title: "A" }).returning();
-    const [b] = await db.insert(papers).values({ title: "B" }).returning();
-    await db.insert(wikiPages).values([
-      { slug: "paper-a", type: "paper", title: "A", content: "x", paperId: a.id },
-      { slug: "paper-b", type: "paper", title: "B", content: "x", paperId: b.id },
-    ]);
-    await db.insert(wikiLinks).values([
-      { fromSlug: "paper-a", toSlug: "rnn" },
-      { fromSlug: "paper-b", toSlug: "cnn" },
-    ]);
-    await rebuildEdgesForPaper(db, a.id);
-    const rows = await db.select().from(edges).where(eq(edges.type, "wiki"));
-    expect(rows).toHaveLength(0);
-  });
-
-  it("이 논문에 위키 페이지가 없으면 wiki 엣지 없음", async () => {
-    const db = await createTestDb();
-    const [a] = await db.insert(papers).values({ title: "A" }).returning();
-    await rebuildEdgesForPaper(db, a.id);
-    const rows = await db.select().from(edges).where(eq(edges.type, "wiki"));
-    expect(rows).toHaveLength(0);
-  });
-});
+// (구 "rebuildEdgesForPaper — wiki 공동참조" 4케이스는 08-04 제거 — wikiCorefEdges 삭제와 함께 소멸.
+//  위키 행이 있어도 엣지가 늘지 않는다는 반대 방향 보증은 tests/graph/wiki-freeze.test.ts가 든다.)

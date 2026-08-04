@@ -10,7 +10,7 @@ import type { RelationRow, Relations } from "@/citations/relations-view";
 // 클라에서 1회 fetch(lineage-card와 동일 계약 — 목록 부품을 여기 경량 재현).
 
 type LineageItem = { id: string; title: string; publicationDate: string | null };
-type LineagePayload = { ancestors: LineageItem[]; descendants: LineageItem[]; wikiSlug: string | null };
+type LineagePayload = { ancestors: LineageItem[]; descendants: LineageItem[] };
 
 function RelationList({ title, emptyText, rows }: { title: string; emptyText: string; rows: RelationRow[] }) {
   return (

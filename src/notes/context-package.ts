@@ -1,7 +1,9 @@
 // 컨텍스트 패키지(H-1 §1) — 분리 기준 "사실은 A로, 체계는 B로"(§0 2패스).
 // FactPackage(Pass A): 서재 인용 이웃(결정론 사실 — citations 직읽기, §6b 방향: citing이 cites).
-// SystemPackage(Pass B): Area 전체 리스트·Task slug·개념 slug(현행 원천: 동결 wikiPages concept —
-//   H-3에서 개념층으로 교체 예정 주석)·거절 피드(§5d — 해당 논문 note_* rejected).
+// SystemPackage(Pass B): Area 전체 리스트·Task slug·개념 slug(현행 원천: methods — 아래 buildSystemPackage
+//   주석 참조. 07-24까지 이 머리말이 "현행 원천: 동결 wikiPages concept"이라 적혀 있었는데, 그 원천이
+//   0행이라 dedup이 무력화돼 기존 개념을 '신규'로 오제안한 실사고가 났다. 코드는 07-24에 methods로
+//   고쳤지만 이 줄이 남아 옛 원천을 가리키고 있었다 — 08-04 정정)·거절 피드(§5d — 해당 논문 note_* rejected).
 // 전량 로드 금지 — 컬럼 투영·상한. 예산: 이웃 ≤12·거절 ≤10.
 import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { papers, citations, myAreas, tasks, methods, classifyInbox, paperTasks, paperMethods } from "@/db/schema";

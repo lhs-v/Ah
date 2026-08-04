@@ -1,5 +1,5 @@
-import { eq, or, and, desc, inArray } from "drizzle-orm";
-import { papers, paperReferences, wikiPages, citations } from "@/db/schema";
+import { eq, or, and, inArray } from "drizzle-orm";
+import { papers, paperReferences, citations } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { monthValue } from "./query2";
 import { ensureCrossFor } from "@/insights/cross-attention";
@@ -50,7 +50,9 @@ export type LineageItem = {
 export type Lineage = {
   ancestors: LineageItem[];
   descendants: LineageItem[];
-  wikiSlug: string | null;
+  // (구 wikiSlug(이 논문의 paper 위키 페이지 slug)는 08-04 제거 — W1-A3에서 계보 카드의 "위키 →"
+  //  링크가 사라진 뒤로 아무도 읽지 않는데 0행 wiki_pages를 조회해 항상 null을 싣고 있었다.
+  //  실측: 코퍼스 103편 전량 wikiSlug=null. 위키 2.0 부활 시 새 원천 기준으로 다시 실을 것.)
   /** self의 발행일(카드 헤더 연도) — 없으면 null. */
   selfDate: string | null;
   /** 주목 교차 수(E-4 §5): 내 밑줄 × 세상의 문장 근접 매칭 수. 캐시(attention_cross) lazy 재계산 후 집계.
@@ -146,13 +148,6 @@ export async function loadLineage(db: Db, paperId: string): Promise<Lineage | nu
       }];
     });
 
-  const [wikiRow] = await db
-    .select({ slug: wikiPages.slug })
-    .from(wikiPages)
-    .where(and(eq(wikiPages.paperId, paperId), eq(wikiPages.type, "paper")))
-    .orderBy(desc(wikiPages.updatedAt))
-    .limit(1);
-
   // 주목 교차 수(§5): highlights가 있을 때만 의미 — ensureCrossFor가 lazy 재계산 후 캐시 행 수를 반환한다.
   //   하이라이트 0이면 0(캐시 정리 포함). 실패해도 계보 응답은 지연 없이 내보낸다(교차는 0으로 강등).
   let crossCount = 0;
@@ -165,7 +160,6 @@ export async function loadLineage(db: Db, paperId: string): Promise<Lineage | nu
   return {
     ancestors: build(ancIds, "anc"),
     descendants: build(descIds, "desc"),
-    wikiSlug: wikiRow?.slug ?? null,
     selfDate: self.publicationDate ?? null,
     crossCount,
   };
