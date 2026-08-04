@@ -362,7 +362,11 @@ export const tasks = pgTable("tasks", {
   cwcId: text("cwc_id").unique(),
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
+  // CWC 원천의 정직한 사본 — 재수확이 덮어쓴다. 여기에 우리 글을 쓰면 다음 주 일요일에 사라진다.
   description: text("description"),
+  // 우리 층 — 재수확 불가침(계약 테스트: tests/ingest/harvest-cwc.test.ts).
+  // 읽을 땐 컬럼이 아니라 classify/entity-description.ts의 entityDescription()을 거친다.
+  curatedDescription: text("curated_description"),
   areaCwcId: text("area_cwc_id"),
   parentCwcId: text("parent_cwc_id"),
   level: integer("level").notNull().default(0),
@@ -387,7 +391,11 @@ export const methods = pgTable("methods", {
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
   fullName: text("full_name"),
+  // CWC 원천의 정직한 사본 — 재수확이 덮어쓴다(promoted 41종은 cwcId null이라 재수확 대상 밖).
   description: text("description"),
+  // 우리 층 — 재수확 불가침(계약 테스트: tests/ingest/harvest-cwc.test.ts).
+  // 읽을 땐 컬럼이 아니라 classify/entity-description.ts의 entityDescription()을 거친다.
+  curatedDescription: text("curated_description"),
   areaCwcId: text("area_cwc_id"),
   introducedYear: integer("introduced_year"),
   sourcePaperArxivId: text("source_paper_arxiv_id"),

@@ -7,6 +7,7 @@ import { CollectButton } from "@/app/collect-button";
 import { withFrom } from "@/app/nav-back";
 import { t } from "@/app/terms";
 import { clampInline } from "@/app/ui";
+import { descriptionSourceLabel } from "@/classify/entity-description";
 
 // 분야 렌즈 상세 /tasks/[slug] (E-3 §4): 설명(마크다운·태스크 링크 재작성) · 내 논문 목록 ·
 // 대표 자원 · "지도에서 이 섹터"(/graph?task=) · 수집 후보(CollectButton 재사용).
@@ -67,11 +68,18 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
         </a>
       </div>
 
-      {/* 설명(CWC 마크다운 — 태스크 간 링크 /tasks/... 재작성) */}
-      {detail.description && (
+      {/* 설명(마크다운 — 태스크 간 링크 /tasks/... 재작성). 본문·출처는 entityDescription 단일 원천. */}
+      {detail.description.text ? (
         <div style={{ marginTop: 16, maxWidth: 760 }}>
-          <TaskMarkdown content={detail.description} />
+          {descriptionSourceLabel(detail.description.source) && (
+            <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>
+              {descriptionSourceLabel(detail.description.source)}
+            </div>
+          )}
+          <TaskMarkdown content={detail.description.text} />
         </div>
+      ) : (
+        <p style={{ fontSize: 14, color: "var(--muted)", marginTop: 16 }}>아직 설명이 없습니다.</p>
       )}
 
       {/* 대표 자원: 공식 저장소 최고 스타 1 · 아티팩트 수 */}
