@@ -12,7 +12,9 @@ import { anchorSectionColor } from "@/notes/anchor-color";
 import NoteAnchorChips from "./note-anchor-chips";
 import NoteCopyButton from "./note-copy-button";
 
-export default function NoteView({ title, sections, model, createdAt }: { title: string; sections: NoteSections; model: string; createdAt: Date }) {
+// effort는 model과 달리 null일 수 있다(도입 전 노트 = 미기록). 그 경우 자리를 통째로 비운다 —
+// "미기록"을 매 노트에 찍으면 소음이고, 값이 있는 노트만 비교 대상이라는 사실이 그대로 드러난다.
+export default function NoteView({ title, sections, model, effort, createdAt }: { title: string; sections: NoteSections; model: string; effort: string | null; createdAt: Date }) {
   // 가시 섹션만(na 제외)에 순번(1..N)·id·그룹을 부여 — 그룹 헤더·PDF 앵커 역점프의 단일 원천.
   // (목차는 07-24 제거 — 사용자 "개요 내 목차 링크는 없어도 괜찮다". id는 역점프가 계속 쓴다.)
   const visible = NOTE_SECTIONS.filter((s) => sections[s.key]?.status !== "na").map((s, i) => ({
@@ -27,7 +29,7 @@ export default function NoteView({ title, sections, model, createdAt }: { title:
     <div className="note-view" style={{ display: "flex", flexDirection: "column", gap: 26 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
         <p style={{ margin: 0, fontSize: 11.5, color: "var(--muted)" }}>
-          정리 노트 · {model} · {createdAt.toISOString().slice(0, 10)} — 인용 칩(↳)을 누르면 원문 해당 위치로 이동
+          정리 노트 · {model}{effort ? ` · effort ${effort}` : ""} · {createdAt.toISOString().slice(0, 10)} — 인용 칩(↳)을 누르면 원문 해당 위치로 이동
         </p>
         <NoteCopyButton markdown={noteToMarkdown(title, sections)} />
       </div>

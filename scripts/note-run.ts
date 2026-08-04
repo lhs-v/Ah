@@ -71,6 +71,7 @@ async function runPassA(db: Db, p: PaperRow, opts: RunOpts): Promise<PassBInput>
   const system = await buildSystemPackage(db, p.id);
   await ingestPassA(db, p.id, rawA, {
     model: opts.model ?? "cli-default",
+    effort: opts.effort ?? "cli-default", // model과 같은 센티널 — null(=--effort 미전달)도 "그때의 선택"으로 남긴다
     contextSnapshot: { areaSlugs: system.areas.map((a) => a.slug), taskCount: system.taskSlugs.length, conceptCount: system.conceptSlugs.length },
   });
   const a = parsePassAOutput(rawA);

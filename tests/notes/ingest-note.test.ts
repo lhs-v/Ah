@@ -17,8 +17,8 @@ const RAW_A = JSON.stringify({
 describe("ingest-note", () => {
   it("ingestPassA: 파스→앵커 검증→upsert, 재실행 시 교체(중복 행 없음)", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "we study scaling laws." }).returning();
-    await ingestPassA(db, p.id, RAW_A, { model: "opus", contextSnapshot: { areaSlugs: ["lm"] } });
-    await ingestPassA(db, p.id, RAW_A, { model: "opus", contextSnapshot: { areaSlugs: ["lm"] } });
+    await ingestPassA(db, p.id, RAW_A, { model: "opus", effort: "cli-default", contextSnapshot: { areaSlugs: ["lm"] } });
+    await ingestPassA(db, p.id, RAW_A, { model: "opus", effort: "cli-default", contextSnapshot: { areaSlugs: ["lm"] } });
     const rows = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
     expect(rows).toHaveLength(1);
     const secs = rows[0].sections as Record<string, { anchors: Array<{ verified: boolean }> }>;
@@ -34,7 +34,7 @@ describe("ingest-note", () => {
   it("ingestPassA: summary 없는 출력도 sections._summary 빈값으로 안전 저장(구 노트 하위호환)", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "x" }).returning();
     const rawNoSummary = JSON.stringify({ sections: { background: { md: "본문.", anchors: [], status: "ok" } }, signals: {} });
-    await ingestPassA(db, p.id, rawNoSummary, { model: "opus", contextSnapshot: {} });
+    await ingestPassA(db, p.id, rawNoSummary, { model: "opus", effort: "cli-default", contextSnapshot: {} });
     const [row] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
     const summary = (row.sections as Record<string, unknown>)._summary as { md: string; anchors: unknown[] };
     expect(summary).toEqual({ md: "", anchors: [] });
@@ -202,39 +202,69 @@ describe("ingest-note", () => {
 
   it("ingestPassA: 재생성 시 updatedAt이 createdAt 이후(이상)로 갱신된다", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "we study scaling laws." }).returning();
-    await ingestPassA(db, p.id, RAW_A, { model: "opus", contextSnapshot: {} });
+    await ingestPassA(db, p.id, RAW_A, { model: "opus", effort: "cli-default", contextSnapshot: {} });
     const [n1] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
-    await ingestPassA(db, p.id, RAW_A, { model: "opus2", contextSnapshot: {} }); // 재생성
+    await ingestPassA(db, p.id, RAW_A, { model: "opus2", effort: "cli-default", contextSnapshot: {} }); // 재생성
     const [n2] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
     expect(n2.updatedAt.getTime()).toBeGreaterThanOrEqual(n1.createdAt.getTime());
     expect(n2.updatedAt.getTime()).toBeGreaterThan(n1.updatedAt.getTime());
     expect(n2.model).toBe("opus2");
   });
 
+  // effort provenance — model과 정확히 대칭. "effort를 올렸더니 노트가 나아졌나"를 노트 단위로
+  // 비교하려면 회차 단위 job_runs.summary가 아니라 노트 행에 남아야 한다.
+  it("ingestPassA: meta.effort를 paper_notes.effort에 기록한다(model과 대칭)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "x" }).returning();
+    await ingestPassA(db, p.id, RAW_A, { model: "opus", effort: "high", contextSnapshot: {} });
+    const [row] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
+    expect(row.model).toBe("opus");
+    expect(row.effort).toBe("high");
+  });
+
+  it("ingestPassA: 재생성 시 effort도 교체된다(model과 같은 upsert set)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "x" }).returning();
+    await ingestPassA(db, p.id, RAW_A, { model: "opus", effort: "cli-default", contextSnapshot: {} });
+    await ingestPassA(db, p.id, RAW_A, { model: "opus", effort: "xhigh", contextSnapshot: {} });
+    const [row] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
+    expect(row.effort).toBe("xhigh");
+  });
+
+  // 백필하지 않는다는 계약의 못: 컬럼은 nullable이라 "effort 미기록"(도입 전 생성된 노트)이
+  // NULL로 정직하게 남는다. NOT NULL + 기본값으로 바꾸면 안 쓴 effort를 쓴 것처럼 속인다.
+  it("paper_notes.effort는 nullable — effort 미기록 노트는 NULL로 남는다(백필 없음)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "x" }).returning();
+    await db.insert(paperNotes).values({
+      paperId: p.id, sections: {}, signals: {}, contextSnapshot: {},
+      model: "m", promptVersion: "pv", sourceHash: sourceHashOf("x"),
+    }); // effort 미전달 = 도입 전에 생성된 노트
+    const [row] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
+    expect(row.effort).toBeNull();
+  });
+
   // A/B 버전 분리 — 노트는 Pass A 산출물이고 Pass B의 입력이다. A가 재실행되면 노트가 바뀌므로
   // 그 노트에 대한 B 결과도 무효 → passBVersion을 null로 리셋해 B 대상 판정이 자동으로 참이 된다.
   it("ingestPassA: passBVersion을 null로 리셋한다(노트가 바뀌면 B도 무효)", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "we study scaling laws." }).returning();
-    await ingestPassA(db, p.id, RAW_A, { model: "opus", contextSnapshot: {} });
+    await ingestPassA(db, p.id, RAW_A, { model: "opus", effort: "cli-default", contextSnapshot: {} });
     await ingestPassB(db, p.id, JSON.stringify({ areaSuggest: null, taskLinks: [], conceptLinks: [] }));
     const [before] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
     expect(before.passBVersion).toBe(PASS_B_VERSION); // B가 처리한 상태
 
-    await ingestPassA(db, p.id, RAW_A, { model: "opus", contextSnapshot: {} }); // A 재실행
+    await ingestPassA(db, p.id, RAW_A, { model: "opus", effort: "cli-default", contextSnapshot: {} }); // A 재실행
     const [after] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
     expect(after.passBVersion).toBeNull();
   });
 
   it("ingestPassA: 최초 삽입 시 passBVersion은 null(아직 B가 처리 안 함)", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "x" }).returning();
-    await ingestPassA(db, p.id, RAW_A, { model: "opus", contextSnapshot: {} });
+    await ingestPassA(db, p.id, RAW_A, { model: "opus", effort: "cli-default", contextSnapshot: {} });
     const [row] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
     expect(row.passBVersion).toBeNull();
   });
 
   it("ingestPassB: 제안이 0건이어도 passBVersion을 기록한다(빈 출력도 정상 처리 — 재실행 방지)", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "x" }).returning();
-    await ingestPassA(db, p.id, RAW_A, { model: "opus", contextSnapshot: {} });
+    await ingestPassA(db, p.id, RAW_A, { model: "opus", effort: "cli-default", contextSnapshot: {} });
     const res = await ingestPassB(db, p.id, JSON.stringify({ areaSuggest: null, taskLinks: [], conceptLinks: [] }));
     expect(res.deposited).toBe(0);
     const [row] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
