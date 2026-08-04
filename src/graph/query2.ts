@@ -2,7 +2,6 @@ import { sql, eq, asc, inArray } from "drizzle-orm";
 import { papers, edges, paperReception, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods, myAreas, taskAreaMap, repoStats, venues, authors, paperAuthors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { nodeAlias } from "./node-alias";
-import { orderedPair } from "./edges";
 import { normalizeOrg } from "./map-stats";
 // E-3 §1.10: lane 철거 — 노드의 상위 그룹·색은 내 Area(myAreas)가 든다. 태스크 없음/미매핑=misc.
 //   MISC_AREA는 my-areas.ts(팔레트 소유자)의 단일 원천 — map-stats 도넛도 같은 상수를 먹는다(G-1).
