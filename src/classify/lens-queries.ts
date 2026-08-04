@@ -23,6 +23,7 @@ import {
   paperMethods,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { entityDescription, type ResolvedDescription } from "@/classify/entity-description";
 
 const MISC_HUE = "#6b7280"; // 미매핑 폴백(library MISC_AREA와 동일)
 
@@ -140,7 +141,8 @@ export type TaskDetail = {
   taskId: string;
   slug: string;
   name: string;
-  description: string | null; // CWC 설명(마크다운)
+  // 설명 두 층의 결과(우리 층 우선·CWC 폴백) + 출처. 소비처는 컬럼을 직접 읽지 않는다.
+  description: ResolvedDescription;
   area: { slug: string; name: string; hue: string } | null;
   papers: TaskPaperRow[];
   topRepo: TaskResourceRepo | null; // 대표 저장소(내 논문들의 공식 저장소 최고 스타 1)
@@ -214,7 +216,7 @@ export async function taskDetail(db: Db, slug: string): Promise<TaskDetail | nul
     taskId: task.id,
     slug: task.slug,
     name: task.name,
-    description: task.description,
+    description: entityDescription(task),
     area,
     papers: myPapers,
     topRepo,
@@ -347,7 +349,8 @@ export type ConceptDetail = {
   slug: string;
   name: string;
   fullName: string | null;
-  description: string | null; // 정의(마크다운·KaTeX 수식)
+  // 정의 두 층의 결과(우리 층 우선·CWC 폴백) + 출처. 소비처는 컬럼을 직접 읽지 않는다.
+  description: ResolvedDescription;
   introducedYear: number | null;
   imageUrl: string | null;
   sourcePaperArxivId: string | null;
@@ -392,7 +395,7 @@ export async function conceptDetail(db: Db, slug: string): Promise<ConceptDetail
     slug: method.slug,
     name: method.name,
     fullName: method.fullName,
-    description: method.description,
+    description: entityDescription(method),
     introducedYear: method.introducedYear,
     imageUrl: method.imageUrl,
     sourcePaperArxivId: method.sourcePaperArxivId,

@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 // 오조작 방지. 검색은 팔레트 API 재사용(논문 id·제목·저자) — 별도 검색 API 불요.
 
 type PaperItem = { id: string; label: string; sub: string | null };
-type Preview = { title: string | null; highlights: number; citations: number; wikiPages: number };
+type Preview = { title: string | null; highlights: number; citations: number };
 
 export default function DbAdmin() {
   const router = useRouter();
@@ -103,7 +103,7 @@ export default function DbAdmin() {
           <div style={{ fontSize: 13, color: "var(--err)", fontWeight: 600, marginBottom: 4 }}>⚠ 영구 삭제 — 되돌릴 수 없음</div>
           <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8 }}>
             {preview
-              ? `하이라이트 ${preview.highlights} · 위키 ${preview.wikiPages} · 인용 관계 ${preview.citations} · PDF · 임베딩이 모두 삭제됩니다.`
+              ? `하이라이트 ${preview.highlights} · 인용 관계 ${preview.citations} · PDF · 임베딩이 모두 삭제됩니다.`
               : "관련 데이터가 모두 삭제됩니다."}
           </div>
           <div style={{ fontSize: 12, color: "var(--text)", marginBottom: 4 }}>확인: 아래에 제목을 정확히 입력하세요</div>

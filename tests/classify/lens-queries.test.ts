@@ -100,7 +100,7 @@ describe("taskDetail — 메타·논문·자원·후보", () => {
     await seedTree(db);
     const d = await taskDetail(db, "reinforcement-learning");
     expect(d).not.toBeNull();
-    expect(d!.description).toContain("RL description");
+    expect(d!.description.text).toContain("RL description");
     expect(d!.area?.slug).toBe("rl-agents");
     // 연도 내림: RL Low(2023) 먼저, RL High(2022) 뒤
     expect(d!.papers.map((p) => p.title)).toEqual(["RL Low", "RL High"]);
@@ -186,7 +186,7 @@ describe("conceptDetail — 정의·도입 논문·사용 타임라인", () => {
     await seedConcepts(db);
     const d = await conceptDetail(db, "attention");
     expect(d).not.toBeNull();
-    expect(d!.description).toContain("QK^T");
+    expect(d!.description.text).toContain("QK^T");
     expect(d!.sourcePaperArxivId).toBe("1706.03762");
     // 타임라인 연도 오름: Transformer(2017) 먼저, BERT(2018) 뒤
     expect(d!.usage.map((u) => u.title)).toEqual(["Transformer", "BERT"]);
@@ -199,5 +199,41 @@ describe("conceptDetail — 정의·도입 논문·사용 타임라인", () => {
     await db.update(papers).set({ arxivId: "1706.03762" }).where(eq(papers.id, s.p1.id));
     const d = await conceptDetail(db, "attention");
     expect(d!.sourcePaperId).toBe(s.p1.id);
+  });
+});
+
+// ── 설명 두 층(CWC 원천 ↔ 우리 층) ─────────────────────────────────────────
+// 소비처(페이지)는 컬럼을 직접 읽지 않는다 — 렌즈 쿼리가 entityDescription을 거쳐
+// { text, source }로 내려주고, 화면은 그 source로 출처를 표기한다.
+describe("설명 층 — 렌즈 쿼리가 우리 층 우선·출처까지 내려준다", () => {
+  it("taskDetail: 우리 층이 있으면 그것과 source=curated", async () => {
+    const db = await createTestDb();
+    const s = await seedTree(db);
+    await db.update(tasks).set({ curatedDescription: "우리가 정리한 RL 설명" }).where(eq(tasks.id, s.rlTask.id));
+    const d = await taskDetail(db, "reinforcement-learning");
+    expect(d!.description).toEqual({ text: "우리가 정리한 RL 설명", source: "curated" });
+  });
+
+  it("taskDetail: 우리 층이 비면 CWC 원문과 source=cwc", async () => {
+    const db = await createTestDb();
+    await seedTree(db);
+    const d = await taskDetail(db, "reinforcement-learning");
+    expect(d!.description.source).toBe("cwc");
+    expect(d!.description.text).toContain("RL description");
+  });
+
+  it("conceptDetail: 우리 층이 있으면 그것과 source=curated", async () => {
+    const db = await createTestDb();
+    const s = await seedConcepts(db);
+    await db.update(methods).set({ curatedDescription: "우리가 정리한 어텐션 설명" }).where(eq(methods.id, s.attn.id));
+    const d = await conceptDetail(db, "attention");
+    expect(d!.description).toEqual({ text: "우리가 정리한 어텐션 설명", source: "curated" });
+  });
+
+  it("conceptDetail: 두 층 모두 비면 text·source 모두 null(promoted 개념의 현 상태)", async () => {
+    const db = await createTestDb();
+    await seedConcepts(db); // dropout은 description 없음
+    const d = await conceptDetail(db, "dropout");
+    expect(d!.description).toEqual({ text: null, source: null });
   });
 });

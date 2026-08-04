@@ -6,6 +6,7 @@ import { ConceptMarkdown } from "@/app/lens-markdown";
 import { CollectButton } from "@/app/collect-button";
 import { withFrom } from "@/app/nav-back";
 import { t } from "@/app/terms";
+import { descriptionSourceLabel } from "@/classify/entity-description";
 
 // 개념 렌즈 상세 /concepts/[slug] (E-3 §4): 정의(마크다운·KaTeX) · 도입 논문(코퍼스 매칭 시 허브 링크,
 // 밖이면 arXiv 링크+수집 버튼) · 내 서재 사용 논문 타임라인(연도순) · 지도 개념 모드 링크(/graph?mode=concept).
@@ -18,6 +19,7 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
 
   const linkStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none" };
   const arxivUrl = detail.sourcePaperArxivId ? `https://arxiv.org/abs/${detail.sourcePaperArxivId}` : null;
+  const sourceLabel = descriptionSourceLabel(detail.description.source);
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
@@ -56,10 +58,13 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
         </a>
       </div>
 
-      {/* 정의(마크다운 + KaTeX 수식) */}
-      {detail.description ? (
+      {/* 정의(마크다운 + KaTeX 수식) — 본문과 출처는 entityDescription 단일 원천에서만 온다 */}
+      {detail.description.text ? (
         <div style={{ marginTop: 16, maxWidth: 760 }}>
-          <ConceptMarkdown content={detail.description} />
+          {sourceLabel && (
+            <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>{sourceLabel}</div>
+          )}
+          <ConceptMarkdown content={detail.description.text} />
         </div>
       ) : (
         <p style={{ fontSize: 14, color: "var(--muted)", marginTop: 16 }}>아직 정의가 없습니다.</p>

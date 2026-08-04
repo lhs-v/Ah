@@ -1,17 +1,66 @@
-import { eq, isNull, and, isNotNull, sql as dsql, count } from "drizzle-orm";
+import { eq, isNull, and, isNotNull, inArray, sql as dsql, count } from "drizzle-orm";
 import {
-  papers, areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts,
+  papers, areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts, activityLog,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { CwcArea, CwcTask, CwcMethod, CwcPaper, BenchEval } from "./cwc";
 import { emitPaperEvent } from "@/events/paper-events";
 
-/** Area>Task 스냅샷 동기화 — cwcId 기준 upsert, 삭제는 하지 않는다(참조 안정). */
+/** CWC 원천 설명의 변경 판정 입력 — 우리 층(curatedDescription)은 여기 끼어들지 않는다. */
+export type DescriptionChange = { before: string | null; after: string | null };
+
+/**
+ * upstream이 실제로 고친 설명 수. **첫 수확(이전 null)은 변경이 아니다** —
+ * paper-events의 노이즈 게이트("신규 업로드의 첫 라벨은 뉴스가 아니다")와 같은 사상.
+ * upstream이 설명을 지운 경우(after null)는 변경으로 센다.
+ */
+export function countDescriptionChanges(items: DescriptionChange[]): number {
+  return items.filter((x) => x.before != null && x.before !== x.after).length;
+}
+
+/**
+ * 재수확이 바꾼 원천 설명 수를 activity_log에 한 줄로 남긴다(새 테이블 없음).
+ * 0건이면 남기지 않는다 — 주간 러너가 매주 "0건"을 쌓으면 로그가 소음이 된다.
+ */
+export async function logCwcDescriptionChanges(
+  db: Db,
+  counts: { methods: number; tasks: number },
+): Promise<void> {
+  const total = counts.methods + counts.tasks;
+  if (total === 0) return;
+  await db.insert(activityLog).values({
+    action: "cwc_update",
+    detail: `CWC 설명 변경 ${total}건(methods ${counts.methods}·tasks ${counts.tasks})`,
+  });
+}
+
+/** cwcId→현재 description 맵. upsert 전에 찍어야 '이전 값'이 된다. */
+async function priorTaskDescriptions(db: Db, cwcIds: string[]): Promise<Map<string, string | null>> {
+  if (cwcIds.length === 0) return new Map();
+  const rows = await db
+    .select({ cwcId: tasks.cwcId, description: tasks.description })
+    .from(tasks)
+    .where(inArray(tasks.cwcId, cwcIds));
+  return new Map(rows.filter((r) => r.cwcId != null).map((r) => [r.cwcId as string, r.description]));
+}
+
+async function priorMethodDescriptions(db: Db, cwcIds: string[]): Promise<Map<string, string | null>> {
+  if (cwcIds.length === 0) return new Map();
+  const rows = await db
+    .select({ cwcId: methods.cwcId, description: methods.description })
+    .from(methods)
+    .where(inArray(methods.cwcId, cwcIds));
+  return new Map(rows.filter((r) => r.cwcId != null).map((r) => [r.cwcId as string, r.description]));
+}
+
+/** Area>Task 스냅샷 동기화 — cwcId 기준 upsert, 삭제는 하지 않는다(참조 안정).
+ * descriptionChanges = upstream이 고친 원천 설명 수(첫 수확 제외). */
 export async function syncCwcTaxonomy(
   db: Db,
   fetchTaxonomy: () => Promise<{ areas: CwcArea[]; tasks: CwcTask[] }>,
-): Promise<{ areas: number; tasks: number }> {
+): Promise<{ areas: number; tasks: number; descriptionChanges: number }> {
   const { areas: as, tasks: ts } = await fetchTaxonomy();
+  const prior = await priorTaskDescriptions(db, ts.map((t) => t.cwcId));
   for (const a of as) {
     await db.insert(areas).values(a).onConflictDoUpdate({
       target: areas.cwcId,
@@ -19,6 +68,9 @@ export async function syncCwcTaxonomy(
     });
   }
   for (const t of ts) {
+    // set:에 curatedDescription(우리 층)을 절대 넣지 말 것 — 주간 러너가 우리가 쓴 설명을
+    // 조용히 지운다. description은 CWC 원천의 사본이라 덮어써도 된다(층 분리, 2026-08-04).
+    // 계약: tests/ingest/harvest-cwc.test.ts "재수확 불가침 계약 — curatedDescription".
     await db.insert(tasks).values(t).onConflictDoUpdate({
       target: tasks.cwcId,
       set: {
@@ -27,19 +79,29 @@ export async function syncCwcTaxonomy(
       },
     });
   }
-  return { areas: as.length, tasks: ts.length };
+  const descriptionChanges = countDescriptionChanges(
+    ts.map((t) => ({ before: prior.get(t.cwcId) ?? null, after: t.description })),
+  );
+  return { areas: as.length, tasks: ts.length, descriptionChanges };
 }
 
-/** CWC 메서드 214종 시드 — cwcId 기준 upsert(promoted는 cwcId null이라 불가침). 반환=총 upsert 수. */
+/** CWC 메서드 214종 시드 — cwcId 기준 upsert(promoted는 cwcId null이라 불가침).
+ * methods=총 upsert 수, descriptionChanges=upstream이 고친 원천 설명 수(첫 수확 제외). */
 export async function seedCwcMethods(
   db: Db,
   fetchPage: (page: number) => Promise<{ methods: CwcMethod[]; nextPage: number | null }>,
-): Promise<number> {
+): Promise<{ methods: number; descriptionChanges: number }> {
   let page: number | null = 1;
   let total = 0;
+  let descriptionChanges = 0;
   while (page != null) {
     const { methods: ms, nextPage } = await fetchPage(page);
+    const prior = await priorMethodDescriptions(db, ms.map((m) => m.cwcId));
+    descriptionChanges += countDescriptionChanges(
+      ms.map((m) => ({ before: prior.get(m.cwcId) ?? null, after: m.description })),
+    );
     for (const m of ms) {
+      // 위 syncCwcTaxonomy와 같은 계약 — curatedDescription은 set:에서 영구 제외.
       await db.insert(methods).values({ ...m, origin: "cwc", status: "active" }).onConflictDoUpdate({
         target: methods.cwcId,
         set: {
@@ -53,7 +115,7 @@ export async function seedCwcMethods(
     }
     page = nextPage;
   }
-  return total;
+  return { methods: total, descriptionChanges };
 }
 
 export type CwcHarvestDeps = {

@@ -190,6 +190,11 @@ export const highlightAnswers = pgTable("highlight_answers", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+// 동결(0행) — 위키 스텝은 D-2c에서 "페이지=뷰"로 대체됐고, 개념층은 이제 methods/tasks다.
+// **읽지 말 것**: 과거 buildSystemPackage.conceptSlugs가 이 빈 테이블을 읽어 dedup이 무력화됐고
+// 그것이 "11개 신규 개념 오제안"의 직접 원인이었다(spec §9 2026-07-24). 빈 테이블을 읽는 코드는
+// 조용히 "없음"을 반환하기 때문에 실패가 드러나지 않는다.
+// 남겨둔 이유는 되돌리기 비용과 별건 결정 — 삭제 경로(cleanup/dedupe/delete-paper)만 유지한다.
 export const wikiPages = pgTable("wiki_pages", {
   id: uuid("id").primaryKey().defaultRandom(),
   slug: text("slug").notNull().unique(),
@@ -307,8 +312,10 @@ export const edgeInsights = pgTable(
 export const activityLog = pgTable("activity_log", {
   id: uuid("id").primaryKey().defaultRandom(),
   // W1-E23: milestone_propose/decide 제거 — 이정표 제안 시스템 완전 철거(07-18i)의 미반영 잔재.
+  // cwc_update = CWC 재수확이 바꾼 원천 설명 수(2026-08-04 층 분리). 컬럼은 평문 text라
+  // 값 추가에 마이그레이션이 필요 없다.
   action: text("action", {
-    enum: ["wiki_update", "graph_update", "embed"],
+    enum: ["wiki_update", "graph_update", "embed", "cwc_update"],
   }).notNull(),
   detail: text("detail").notNull(),
   paperId: uuid("paper_id").references(() => papers.id, { onDelete: "set null" }),
@@ -362,7 +369,11 @@ export const tasks = pgTable("tasks", {
   cwcId: text("cwc_id").unique(),
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
+  // CWC 원천의 정직한 사본 — 재수확이 덮어쓴다. 여기에 우리 글을 쓰면 다음 주 일요일에 사라진다.
   description: text("description"),
+  // 우리 층 — 재수확 불가침(계약 테스트: tests/ingest/harvest-cwc.test.ts).
+  // 읽을 땐 컬럼이 아니라 classify/entity-description.ts의 entityDescription()을 거친다.
+  curatedDescription: text("curated_description"),
   areaCwcId: text("area_cwc_id"),
   parentCwcId: text("parent_cwc_id"),
   level: integer("level").notNull().default(0),
@@ -387,7 +398,11 @@ export const methods = pgTable("methods", {
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
   fullName: text("full_name"),
+  // CWC 원천의 정직한 사본 — 재수확이 덮어쓴다(promoted 41종은 cwcId null이라 재수확 대상 밖).
   description: text("description"),
+  // 우리 층 — 재수확 불가침(계약 테스트: tests/ingest/harvest-cwc.test.ts).
+  // 읽을 땐 컬럼이 아니라 classify/entity-description.ts의 entityDescription()을 거친다.
+  curatedDescription: text("curated_description"),
   areaCwcId: text("area_cwc_id"),
   introducedYear: integer("introduced_year"),
   sourcePaperArxivId: text("source_paper_arxiv_id"),
