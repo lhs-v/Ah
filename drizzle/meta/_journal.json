@@ -274,6 +274,13 @@
       "when": 1785855011079,
       "tag": "0038_hard_anita_blake",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1785856736584,
+      "tag": "0039_magical_tinkerer",
+      "breakpoints": true
     }
   ]
 }

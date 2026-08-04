@@ -392,49 +392,6 @@ export const tasks = pgTable("tasks", {
   origin: text("origin", { enum: ["cwc", "approved"] }).notNull().default("cwc"),
 });
 
-// ── Pass D 절 저장소(2026-08-04) ───────────────────────────────────────────
-// 개념·분야 페이지 내용을 **절 단위**로 저장한다. 절마다 잠금·출처·버전이 따로 필요해
-// 컬럼으로는 절이 늘 때마다 스키마가 늘어난다(설계 §4).
-// 읽을 땐 이 테이블을 직접 조회하지 않고 classify/entity-description.ts를 거친다.
-export const entitySections = pgTable(
-  "entity_sections",
-  {
-    entityKind: text("entity_kind", { enum: ["method", "task"] }).notNull(),
-    entityId: uuid("entity_id").notNull(),
-    sectionKey: text("section_key", { enum: ["definition", "usage"] }).notNull(),
-    text: text("text").notNull(),
-    // 이 절을 마지막으로 쓴 주체. user면 Pass D가 이 절을 건드리지 않는다.
-    actor: text("actor", { enum: ["llm", "user"] }).notNull(),
-    // 사용자가 저장하면 세팅. null = 잠기지 않음.
-    lockedAt: timestamp("locked_at"),
-    // 자기 산출물이 사는 테이블에 자기 버전을 기록한다(§9 Pass 구조 리뷰 ④).
-    passDVersion: text("pass_d_version"),
-    updatedAt: timestamp("updated_at").notNull().defaultNow(),
-  },
-  (t) => [primaryKey({ columns: [t.entityKind, t.entityId, t.sectionKey] })],
-);
-
-// 이력. no_change를 남기는 것이 게이트 수렴의 핵심이다 — 이게 없으면 같은 논문으로 매 회차 다시 묻는다.
-export const entityRevisions = pgTable("entity_revisions", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  entityKind: text("entity_kind", { enum: ["method", "task"] }).notNull(),
-  entityId: uuid("entity_id").notNull(),
-  sectionKey: text("section_key", { enum: ["definition", "usage"] }).notNull(),
-  action: text("action", {
-    enum: ["create", "update", "no_change", "user_edit", "revert"],
-  }).notNull(),
-  before: text("before"),
-  after: text("after"),
-  reason: text("reason"),
-  // 이 변경을 촉발한 논문 — 화면의 인라인 출처가 이 논문으로 링크한다.
-  sourcePaperId: uuid("source_paper_id").references(() => papers.id, { onDelete: "set null" }),
-  // 이 검토가 실제로 본 논문 집합. paper_methods에 시각 컬럼이 없어 게이트를 시각으로 계산할 수
-  // 없으므로, 현재 링크 집합에서 이 집합을 빼서 "새로 붙은 논문"을 구한다(설계 §4).
-  reviewedPaperIds: jsonb("reviewed_paper_ids").$type<string[]>().notNull().default([]),
-  actor: text("actor", { enum: ["llm", "user"] }).notNull(),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
-
 export const paperTasks = pgTable("paper_tasks", {
   paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
   taskId: uuid("task_id").notNull().references(() => tasks.id, { onDelete: "cascade" }),
@@ -617,3 +574,91 @@ export const jobRuns = pgTable("job_runs", {
   // 신선도/이력 조회는 (job, startedAt desc) — 잡별 최근 성공을 빠르게.
   index("job_runs_job_started_idx").on(t.job, t.startedAt),
 ]);
+
+// ── Pass D 절 저장소(2026-08-04) ───────────────────────────────────────────
+// 개념·분야 페이지 내용을 **절 단위**로 저장한다. 절마다 잠금·출처·버전이 따로 필요해
+// 컬럼으로는 절이 늘 때마다 스키마가 늘어난다(설계 §4).
+// 단일 읽기 접근점은 classify/entity-description.ts의 entityDescription()이 **될 예정**이다 —
+// 그 모듈이 절을 인식하도록 만드는 건 Task 2의 몫이고, 이 시점엔 아직 이 테이블을 읽는 코드가
+// 없다(08-05 리뷰 Minor 2 — 예전 주석이 "거친다"고 과거·현재형으로 적어 사실이 아닌 걸 사실처럼 적었다).
+export const entitySections = pgTable(
+  "entity_sections",
+  {
+    entityKind: text("entity_kind", { enum: ["method", "task"] }).notNull(),
+    entityId: uuid("entity_id").notNull(),
+    sectionKey: text("section_key", { enum: ["definition", "usage"] }).notNull(),
+    text: text("text").notNull(),
+    // 이 절의 현재 텍스트를 **마지막으로 쓴 주체**(provenance) — 화면이 "내가 수정"/"LLM 생성"을
+    // 표시할 때 이력(entity_revisions)을 매번 조회하지 않게 하는 비정규화다.
+    // ⚠ Pass D의 게이트(이 절을 건드려도 되는지)는 이 컬럼이 **아니라 lockedAt 하나**다.
+    // 지금은 사용자가 저장하면 actor='user'와 lockedAt이 항상 같이 세팅되지만, 나중에 "잠금
+    // 해제" 기능이 생기면 둘은 갈라진다(actor='user'인데 lockedAt=null인 절이 가능해진다) —
+    // 그 시점에도 게이트 판정은 여전히 lockedAt만 본다(08-05 리뷰 Important 1).
+    actor: text("actor", { enum: ["llm", "user"] }).notNull(),
+    // Pass D 금지 표시. null = 잠기지 않음(Pass D가 건드릴 수 있음). 게이트는 이 컬럼 하나다.
+    lockedAt: timestamp("locked_at"),
+    // 자기 산출물이 사는 테이블에 자기 버전을 기록한다(§9 Pass 구조 리뷰 ④). 단, 이 값은 이 절의
+    // **현재 텍스트를 생성한** Pass D 버전이지 "마지막으로 검토한" 버전이 아니다. no_change
+    // 경로는 텍스트를 다시 쓰지 않으므로 이 값을 갱신하지 않는다("검토했다"는 사실은
+    // entity_revisions에만 남는다, 아래 참고). null = 아직 Pass D가 이 절의 텍스트를 생성한 적
+    // 없음(actor='user'로만 존재해 온 절 등) — paperNotes.passBVersion과 같은 관례로, NULL의
+    // 뜻과 판정식을 컬럼 옆에 적는다(schema.ts paper_notes 블록 참고, 08-05 리뷰 Important 2 ②).
+    passDVersion: text("pass_d_version"),
+    // defaultNow()는 insert 전용 — upsert(create/update 경로)에서 손으로 new Date()를 채워야
+    // 실제로 갱신된다. 이 리포의 알려진 함정(ingest-note.ts:49, policy-store.ts:26·37 동형).
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.entityKind, t.entityId, t.sectionKey] })],
+);
+
+// 이력. no_change를 남기는 것이 게이트 수렴의 핵심이다 — 이게 없으면 같은 논문으로 매 회차 다시 묻는다.
+//
+// 게이트 규칙(구현은 Task 4의 몫 — 여기는 계약만 못박는다):
+//   후보 = (현재 링크 집합 − 마지막 LLM 검토의 reviewedPaperIds ≠ ∅)
+//          또는 (마지막 LLM 검토의 passDVersion !== PASS_D_VERSION)
+// 앞 조건만 있으면 새 논문이 안 붙는 한 프롬프트를 개선해 PASS_D_VERSION을 올려도 재검토가
+// 안 걸린다 — PASS_A_VERSION·PASS_B_VERSION은 올리면 재큐잉되는데 D만 안 되던 구멍이었다
+// (08-05 리뷰 Important 2, 이게 이 테이블에서 제일 중요한 계약이다).
+export const entityRevisions = pgTable(
+  "entity_revisions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    entityKind: text("entity_kind", { enum: ["method", "task"] }).notNull(),
+    entityId: uuid("entity_id").notNull(),
+    sectionKey: text("section_key", { enum: ["definition", "usage"] }).notNull(),
+    action: text("action", {
+      // user_edit·revert는 아직 생산자가 없다(설계 §7 "되돌리기 UI는 후속"). 이 리포의 기본값은
+      // 반대 방향(값은 필요해질 때 추가 — text-enum이라 마이그레이션 불필요, taskAreaMap 소스
+      // enum 참고)인데 여기서 값 자리를 미리 두는 건 예외다: revert를 나중에 넣을 때 "no_change와
+      // 뭘로 구분해 남길지"를 다시 설계하지 않도록, 이력 액션의 전체 어휘를 처음부터 확정해 둔다
+      // (08-05 리뷰 Minor 4).
+      enum: ["create", "update", "no_change", "user_edit", "revert"],
+    }).notNull(),
+    before: text("before"),
+    after: text("after"),
+    reason: text("reason"),
+    // 이 변경을 촉발한 논문 — 화면의 인라인 출처가 이 논문으로 링크한다.
+    sourcePaperId: uuid("source_paper_id").references(() => papers.id, { onDelete: "set null" }),
+    // 이 검토가 실제로 본 논문 집합. paper_methods에 시각 컬럼이 없어 게이트를 시각으로 계산할 수
+    // 없으므로, 현재 링크 집합에서 이 집합을 빼서 "새로 붙은 논문"을 구한다(설계 §4).
+    reviewedPaperIds: jsonb("reviewed_paper_ids").$type<string[]>().notNull().default([]),
+    // 이 검토(no_change 포함)를 만든 Pass D 버전. actor='llm' 행에는 애플리케이션이 항상 채운다 —
+    // no_change까지 남기는 이유(위 헤더)와 같은 이유로, "이 버전이 이미 이 논문들을 보고 판단했다"를
+    // 알아야 프롬프트 개선 시 재검토를 강제할 수 있다(위 게이트 규칙 둘째 항).
+    // actor='user' 행은 **nullable로 두고 null**을 채운다(notNull이 아니다) — 사용자 편집은 Pass D
+    // 프롬프트로 만든 게 아니라서, 빈 문자열이나 현재 버전을 채우면 실제로 없었던 사실을 있었던
+    // 것처럼 기록하게 된다(paperNotes.passBVersion과 같은 판단 — 모르거나 해당 없는 값은 만들어
+    // 채우지 않는다). 게이트 판정은 반드시 "마지막 **LLM** 검토"만 보므로(위 헤더), user 행의
+    // null이 판정에 섞일 일도 없다(08-05 리뷰 Important 2 ①).
+    passDVersion: text("pass_d_version"),
+    actor: text("actor", { enum: ["llm", "user"] }).notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    // 화면의 절별 이력 조회(entityKind+entityId, 최신순)와 게이트의 "마지막 LLM 검토" 조회가
+    // 같은 접두열(entityKind, entityId)을 쓰고 둘 다 createdAt 최신순이 필요하다. no_change도
+    // 남기는 설계라 이 테이블은 단조 증가하므로, 인덱스 없이는 엔티티 하나의 이력 조회가 전체
+    // 스캔이 된다(job_runs의 (job, startedAt) 인덱스와 동형 패턴, 08-05 리뷰 Important 3).
+    index("entity_revisions_entity_created_idx").on(t.entityKind, t.entityId, t.createdAt),
+  ],
+);
