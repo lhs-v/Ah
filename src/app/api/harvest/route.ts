@@ -4,7 +4,7 @@ import { harvestBatch, harvestTopAuthors } from "@/ingest/harvest";
 import {
   s2ById, s2References, s2CitationContexts, s2AuthorDetails,
 } from "@/ingest/semantic-scholar";
-import { syncCwcTaxonomy, seedCwcMethods, harvestCwcBatch } from "@/ingest/harvest-cwc";
+import { syncCwcTaxonomy, seedCwcMethods, harvestCwcBatch, logCwcDescriptionChanges } from "@/ingest/harvest-cwc";
 import { cwcAreasWithTasks, cwcMethodsPage, cwcPaperByArxiv, cwcEvalsByPaper, cwcLeaderboardCount } from "@/ingest/cwc";
 import { harvestGithubStats, ghFetchRepo, githubBatchLimit } from "@/ingest/github";
 import { harvestConferences, cwcConferenceList, hfDatasetSha, hfRowsPage } from "@/ingest/conferences";
@@ -28,8 +28,18 @@ export async function POST(req: NextRequest) {
 
     if (body?.cwcSync === true) {
       const taxonomy = await syncCwcTaxonomy(db, cwcAreasWithTasks);
-      const methodsSeeded = await seedCwcMethods(db, cwcMethodsPage);
-      return NextResponse.json({ ...taxonomy, methodsSeeded });
+      const seed = await seedCwcMethods(db, cwcMethodsPage);
+      // upstream이 무엇을 바꿨는지 남긴다 — 재수확이 조용히 덮어쓰던 것의 유일한 흔적.
+      await logCwcDescriptionChanges(db, {
+        methods: seed.descriptionChanges,
+        tasks: taxonomy.descriptionChanges,
+      });
+      return NextResponse.json({
+        areas: taxonomy.areas,
+        tasks: taxonomy.tasks,
+        methodsSeeded: seed.methods,
+        descriptionChanges: { methods: seed.descriptionChanges, tasks: taxonomy.descriptionChanges },
+      });
     }
 
     if (body?.cwc === true) {

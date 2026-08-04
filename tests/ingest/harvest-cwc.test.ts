@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts, papers } from "@/db/schema";
-import { syncCwcTaxonomy, seedCwcMethods, harvestCwcPaper, harvestCwcBatch, type CwcHarvestDeps } from "@/ingest/harvest-cwc";
+import { areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts, papers, activityLog } from "@/db/schema";
+import { syncCwcTaxonomy, seedCwcMethods, harvestCwcPaper, harvestCwcBatch, countDescriptionChanges, logCwcDescriptionChanges, type CwcHarvestDeps } from "@/ingest/harvest-cwc";
 import type { CwcArea, CwcTask, CwcMethod, CwcPaper } from "@/ingest/cwc";
 
 const AREA: CwcArea = { cwcId: "6", name: "Audio", description: "d" };
@@ -41,8 +41,8 @@ describe("seedCwcMethods — 페이지네이션·upsert", () => {
       2: { methods: [{ ...METHOD, cwcId: "13", slug: "conv-13" }], nextPage: null },
     };
     const fetchPage = async (p: number) => pages[p];
-    expect(await seedCwcMethods(db, fetchPage)).toBe(2);
-    expect(await seedCwcMethods(db, fetchPage)).toBe(2); // 재실행에도 2행 유지
+    expect((await seedCwcMethods(db, fetchPage)).methods).toBe(2);
+    expect((await seedCwcMethods(db, fetchPage)).methods).toBe(2); // 재실행에도 2행 유지
     const ms = await db.select().from(methods);
     expect(ms).toHaveLength(2);
     expect(ms.every((m) => m.origin === "cwc" && m.status === "active")).toBe(true);
@@ -515,5 +515,90 @@ describe("재수확 불가침 계약 — curatedDescription", () => {
     const [m] = await db.select().from(methods).where(eq(methods.cwcId, "50"));
     expect(t.curatedDescription).toBe("우리 분야 설명");
     expect(m.curatedDescription).toBe("우리 개념 설명");
+  });
+});
+
+// ── CWC 설명 변경 감지(Task 3) ─────────────────────────────────────────────
+// 층이 나뉘기 전엔 재수확이 조용히 덮어써서 upstream이 무엇을 바꿨는지 아무도 몰랐다.
+describe("countDescriptionChanges — 첫 수확은 변경이 아니다", () => {
+  it("이전이 null이면(첫 수확) 값이 생겨도 변경으로 세지 않는다", () => {
+    expect(countDescriptionChanges([{ before: null, after: "새 설명" }])).toBe(0);
+  });
+
+  it("같은 값은 변경이 아니다", () => {
+    expect(countDescriptionChanges([{ before: "같음", after: "같음" }])).toBe(0);
+  });
+
+  it("이전이 있고 값이 달라졌으면 변경이다", () => {
+    expect(countDescriptionChanges([{ before: "옛 설명", after: "새 설명" }])).toBe(1);
+  });
+
+  it("upstream이 설명을 지운 것(after null)도 변경이다", () => {
+    expect(countDescriptionChanges([{ before: "옛 설명", after: null }])).toBe(1);
+  });
+
+  it("여러 항목을 합산한다", () => {
+    expect(countDescriptionChanges([
+      { before: null, after: "a" },   // 첫 수확
+      { before: "b", after: "b" },    // 무변화
+      { before: "c", after: "c2" },   // 변경
+      { before: "d", after: null },   // 삭제
+    ])).toBe(2);
+  });
+});
+
+describe("재수확 설명 변경 집계·기록", () => {
+  it("syncCwcTaxonomy: 첫 수확은 0, 다음 수확에서 바뀐 설명만 센다", async () => {
+    const db = await createTestDb();
+    const first = await syncCwcTaxonomy(db, async () => ({ areas: [AREA], tasks: [TASK] }));
+    expect(first.descriptionChanges).toBe(0);
+
+    const second = await syncCwcTaxonomy(db, async () => ({
+      areas: [AREA],
+      tasks: [{ ...TASK, description: "upstream이 고친 설명" }],
+    }));
+    expect(second.descriptionChanges).toBe(1);
+
+    const third = await syncCwcTaxonomy(db, async () => ({
+      areas: [AREA],
+      tasks: [{ ...TASK, description: "upstream이 고친 설명" }],
+    }));
+    expect(third.descriptionChanges).toBe(0); // 같은 값 재수확은 변경 아님
+  });
+
+  it("seedCwcMethods: 첫 수확은 0, 다음 수확에서 바뀐 설명만 센다", async () => {
+    const db = await createTestDb();
+    const first = await seedCwcMethods(db, async () => ({ methods: [METHOD], nextPage: null }));
+    expect(first.methods).toBe(1);
+    expect(first.descriptionChanges).toBe(0);
+
+    const second = await seedCwcMethods(db, async () => ({
+      methods: [{ ...METHOD, description: "upstream이 고친 정의" }],
+      nextPage: null,
+    }));
+    expect(second.descriptionChanges).toBe(1);
+  });
+
+  it("우리 층 값은 변경 판정에 끼어들지 않는다(원천끼리만 비교)", async () => {
+    const db = await createTestDb();
+    await syncCwcTaxonomy(db, async () => ({ areas: [AREA], tasks: [TASK] }));
+    await db.update(tasks).set({ curatedDescription: "우리 글" }).where(eq(tasks.cwcId, TASK.cwcId));
+    const again = await syncCwcTaxonomy(db, async () => ({ areas: [AREA], tasks: [TASK] }));
+    expect(again.descriptionChanges).toBe(0);
+  });
+
+  it("activity_log에 한 줄로 남긴다(새 테이블 없음)", async () => {
+    const db = await createTestDb();
+    await logCwcDescriptionChanges(db, { methods: 5, tasks: 2 });
+    const rows = await db.select().from(activityLog);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].action).toBe("cwc_update");
+    expect(rows[0].detail).toBe("CWC 설명 변경 7건(methods 5·tasks 2)");
+  });
+
+  it("변경 0건이면 로그를 남기지 않는다(주간 소음 억제)", async () => {
+    const db = await createTestDb();
+    await logCwcDescriptionChanges(db, { methods: 0, tasks: 0 });
+    expect(await db.select().from(activityLog)).toHaveLength(0);
   });
 });

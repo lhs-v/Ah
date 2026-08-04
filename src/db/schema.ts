@@ -307,8 +307,10 @@ export const edgeInsights = pgTable(
 export const activityLog = pgTable("activity_log", {
   id: uuid("id").primaryKey().defaultRandom(),
   // W1-E23: milestone_propose/decide 제거 — 이정표 제안 시스템 완전 철거(07-18i)의 미반영 잔재.
+  // cwc_update = CWC 재수확이 바꾼 원천 설명 수(2026-08-04 층 분리). 컬럼은 평문 text라
+  // 값 추가에 마이그레이션이 필요 없다.
   action: text("action", {
-    enum: ["wiki_update", "graph_update", "embed"],
+    enum: ["wiki_update", "graph_update", "embed", "cwc_update"],
   }).notNull(),
   detail: text("detail").notNull(),
   paperId: uuid("paper_id").references(() => papers.id, { onDelete: "set null" }),
