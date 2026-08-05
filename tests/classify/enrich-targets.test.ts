@@ -13,7 +13,7 @@ import {
 } from "@/db/schema";
 import { PASS_D_VERSION } from "@/notes/prompts";
 import { selectEnrichTargets, rankEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
-import type { EntityKind, SectionKey } from "@/classify/entity-description";
+import type { EntityKind, SectionKey, SectionRow } from "@/classify/entity-description";
 
 /**
  * 논문 uuid를 **손으로 정한다**. `defaultRandom()`이면 "삽입 순서 ≠ 정렬 순서"를 보장할 수 없어,
@@ -36,8 +36,13 @@ function fixedPaperId(entitySeq: number, key: number): string {
  * 않는다(enrich-targets.ts의 `linkedEntities`). 즉 `{ notes: false }`는 "Pass A가 아직 안 돈 논문"을
  * 뜻하고, 그 상태를 일부러 만드는 곳은 아래 "재료의 실체는 링크가 아니라 노트다" 블록뿐이다.
  */
-async function seedMethod(db: TestDb, slug: string, paperCount: number, opts: { notes?: boolean } = {}) {
-  const [m] = await db.insert(methods).values({ name: slug, slug }).returning();
+async function seedMethod(
+  db: TestDb, slug: string, paperCount: number,
+  opts: { notes?: boolean; description?: string } = {},
+) {
+  const [m] = await db.insert(methods).values({
+    name: slug, slug, ...(opts.description !== undefined ? { description: opts.description } : {}),
+  }).returning();
   const seq = ++seedSeq;
   const paperIds: string[] = [];
   for (let i = 0; i < paperCount; i++) {
@@ -520,6 +525,110 @@ describe("rankEnrichTargets — 신선/재검토 두 큐를 번갈아 뽑는다"
 
   it("후보가 예산보다 적으면 있는 만큼만 낸다", () => {
     expect(rankEnrichTargets([fresh("f1", 1), stale("s1")], 10).map((x) => x.slug)).toEqual(["f1", "s1"]);
+  });
+});
+
+// ── 빈 페이지 우선(2026-08-05 사용자 결정) ─────────────────────────────────────
+// 인박스에서 새 개념 제안을 승인하면 CWC 원문도 절도 없는 **완전 빈 페이지**가 태어나 곧장 후보가
+// 된다. 그런 신생 개념은 논문이 1~2편뿐이라 "새 논문 수 내림차순"만으로는 250종 백로그(대부분 CWC
+// 원문이라도 있다) 맨 뒤에 선다 — 보여줄 것이 하나도 없는 페이지가 보강이 가장 급한데 가장 늦게
+// 온다. 승인은 앞으로도 계속 일어나 빈 페이지가 계속 태어나므로 일회성 백필이 아니라 **상시 규칙**이다.
+//
+// "빈 페이지"의 판정은 hasContent(공백만 = 없음)로, 이 페이지를 실제로 그리는 두 곳과 같은 잣대다 —
+// 화면(entityDescription)과 프롬프트(buildPassDPrompt의 "(아직 없음)"/"(없음 — CWC에 설명이 없다)"
+// 분기). 아래 공백 경계 테스트들이 그 일치를 지킨다.
+describe("rankEnrichTargets — 빈 페이지 우선", () => {
+  const sec = (text: string, locked = false): SectionRow => ({
+    text, actor: "llm",
+    lockedAt: locked ? new Date("2026-08-01T00:00:00Z") : null,
+    updatedAt: new Date("2026-08-01T00:00:00Z"),
+  });
+  const target = (
+    slug: string, newCount: number,
+    opts: { cwc?: string | null; sections?: EnrichTarget["sections"] } = {},
+  ): EnrichTarget => ({
+    kind: "method", id: `id-${slug}`, slug, name: slug,
+    cwcDescription: opts.cwc ?? null, aliases: [], sections: opts.sections ?? {},
+    newPaperIds: Array.from({ length: newCount }, (_, i) => `p${i}`),
+    allPaperIds: Array.from({ length: newCount }, (_, i) => `p${i}`),
+  });
+
+  it("아무것도 없는 신생 개념(논문 1편)이 CWC 원문 있는 기존 개념(논문 47편)보다 앞에 온다", () => {
+    const out = rankEnrichTargets(
+      [target("softmax", 47, { cwc: "CWC 원문 설명" }), target("adam-mini", 1)],
+      10,
+    );
+    expect(out.map((x) => x.slug)).toEqual(["adam-mini", "softmax"]);
+  });
+
+  it("절 본문이 있으면 빈 페이지가 아니다 — CWC 원문이 없어도", () => {
+    const out = rankEnrichTargets(
+      [target("has-section", 5, { sections: { definition: sec("정의 본문") } }), target("empty", 1)],
+      10,
+    );
+    expect(out.map((x) => x.slug)).toEqual(["empty", "has-section"]);
+  });
+
+  it("절이 있어도 본문이 공백뿐이면 빈 페이지다 — 프롬프트가 그 절을 '아직 없음'으로 보여 준다", () => {
+    const out = rankEnrichTargets(
+      [
+        target("full", 5, { cwc: "설명" }),
+        target("blank-section", 1, { sections: { definition: sec("  \n\t") } }),
+      ],
+      10,
+    );
+    expect(out.map((x) => x.slug)).toEqual(["blank-section", "full"]);
+  });
+
+  it("CWC 원문이 공백뿐이면 없는 것과 같다 — 화면·프롬프트 둘 다 같은 판정", () => {
+    const out = rankEnrichTargets(
+      [target("full", 5, { cwc: "설명" }), target("blank-cwc", 1, { cwc: "   " })],
+      10,
+    );
+    expect(out.map((x) => x.slug)).toEqual(["blank-cwc", "full"]);
+  });
+
+  // 잠금은 "쓸 수 있는가"의 문제지 "보여줄 게 있는가"가 아니다 — 잠긴 절의 본문도 화면에는 보인다.
+  // (전 절 잠김은 candidatesOfKind의 allSectionsLocked가 이미 후보에서 빼므로, DB 경로로 여기 오는
+  // 잠긴 절은 항상 일부 잠김이다 — 빈 채로 전 절이 잠긴 엔티티도 같은 필터에 걸려 못 온다.)
+  it("잠긴 절이라도 본문이 있으면 빈 페이지가 아니다", () => {
+    const out = rankEnrichTargets(
+      [
+        target("locked-full", 5, { sections: { definition: sec("사용자가 쓴 본문", true) } }),
+        target("empty", 1),
+      ],
+      10,
+    );
+    expect(out.map((x) => x.slug)).toEqual(["empty", "locked-full"]);
+  });
+
+  it("빈 페이지끼리는 기존 키 그대로다 — 새 논문 수 내림차순, 동수면 slug", () => {
+    const out = rankEnrichTargets([target("zeta", 1), target("alpha", 1), target("mid", 3)], 10);
+    expect(out.map((x) => x.slug)).toEqual(["mid", "alpha", "zeta"]);
+  });
+
+  // 빈 페이지 키는 **큐 내부** 정렬이다 — stale 큐의 빈 페이지가 fresh 큐를 앞지르면 교대 구조
+  // ("버전 백로그 굶기지 않기" 블록)가 도로 무너진다.
+  it("stale 큐의 빈 페이지는 fresh 큐를 앞지르지 않는다 — 교대 구조 유지", () => {
+    const staleEmpty = { ...target("s-empty", 0), allPaperIds: ["p0"] };
+    const staleFull = { ...target("s-full", 0, { cwc: "설명" }), allPaperIds: ["p0"] };
+    const out = rankEnrichTargets(
+      [target("f-full", 5, { cwc: "설명" }), target("f-empty", 1), staleFull, staleEmpty],
+      4,
+    );
+    // 각 큐 안에서는 빈 페이지 먼저, 큐 사이는 여전히 fresh부터 교대.
+    expect(out.map((x) => x.slug)).toEqual(["f-empty", "s-empty", "f-full", "s-full"]);
+  });
+});
+
+describe("selectEnrichTargets — 빈 페이지 우선(DB 경로)", () => {
+  it("승인 직후의 빈 신생 개념이 CWC 원문 있는 다논문 개념보다 앞에 온다", async () => {
+    const db = await createTestDb();
+    await seedMethod(db, "m-established", 3, { description: "CWC 원문 설명" });
+    const newborn = await seedMethod(db, "m-newborn", 1); // description 없음·절 없음 = 완전 빈 페이지
+    const out = await selectEnrichTargets(db, 2);
+    expect(out.map((x) => x.slug)).toEqual(["m-newborn", "m-established"]);
+    expect(out[0].id).toBe(newborn.id);
   });
 });
 

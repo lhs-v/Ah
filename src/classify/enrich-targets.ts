@@ -29,7 +29,9 @@ import {
 } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { PASS_D_VERSION } from "@/notes/prompts";
-import { loadEntitySections, type EntityKind, type EntitySectionEntry } from "./entity-description";
+import {
+  hasContent, loadEntitySections, type EntityKind, type EntitySectionEntry,
+} from "./entity-description";
 
 export type EnrichTarget = {
   kind: EntityKind;
@@ -73,11 +75,41 @@ function byCodeUnit(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** 한 큐 안의 순서: 새 논문 수 내림차순 → slug 오름차순 → kind 오름차순. */
+/**
+ * 빈 페이지 = 화면에 보여줄 것이 하나도 없다: 모든 절에 내용이 없고 CWC 원문(cwcDescription)도 없다.
+ *
+ * "내용 없음"의 잣대는 hasContent(공백만 = 없음) 하나다 — 이 페이지를 실제로 그리는 두 곳,
+ * 화면(entityDescription)과 프롬프트(buildPassDPrompt의 "(아직 없음)"/"(없음 — CWC에 설명이 없다)"
+ * 분기)가 이미 그 잣대를 쓴다. 여기만 다른 판정을 쓰면 화면상 빈 페이지가 정렬에서는 뒤로 밀린다.
+ *
+ * 경계 판정:
+ * - 절이 있는데 본문이 공백뿐 → 빈 페이지다(프롬프트가 그 절을 "아직 없음"으로 보여 준다).
+ * - 잠긴 절이라도 본문이 있으면 → 빈 페이지가 아니다. 잠금은 "쓸 수 있는가"지 "보여줄 게 있는가"가
+ *   아니다. 전 절 잠김(빈 채로 잠긴 경우 포함)은 candidatesOfKind의 allSectionsLocked가 이미
+ *   후보에서 빼므로, 생산 경로로 여기 오는 잠긴 절은 항상 일부 잠김이다.
+ * - CWC 원문이 공백뿐 → 없는 것과 같다(화면·프롬프트 둘 다 같은 판정).
+ */
+function isEmptyPage(t: Pick<EnrichTarget, "sections" | "cwcDescription">): boolean {
+  return !SECTION_KEYS.some((key) => hasContent(t.sections[key]?.text)) && !hasContent(t.cwcDescription);
+}
+
+/**
+ * 한 큐 안의 순서: 빈 페이지 먼저 → 새 논문 수 내림차순 → slug 오름차순 → kind 오름차순.
+ *
+ * 빈 페이지가 첫 키인 이유(2026-08-05 사용자 결정): 인박스에서 새 개념 제안을 승인하면 CWC 원문도
+ * 절도 없는 완전 빈 페이지가 태어나 곧장 후보가 되는데, 그런 신생 개념은 논문이 1~2편뿐이라 "새
+ * 논문 수 내림차순"만으로는 백로그(대부분 CWC 원문이라도 있다) 맨 뒤에 선다 — 보여줄 것이 하나도
+ * 없는 페이지가 보강이 가장 급한데 가장 늦게 온다. 승인은 앞으로도 계속 일어나 빈 페이지가 계속
+ * 태어나므로 일회성 백필이 아니라 **상시 규칙**이다.
+ *
+ * 이 키는 **큐 내부** 정렬에만 들어간다 — stale 큐의 빈 페이지가 fresh 큐를 앞지르면 아래
+ * rankEnrichTargets의 교대 구조(버전 백로그 굶기지 않기)가 도로 무너진다.
+ */
 function ordered(targets: EnrichTarget[]): EnrichTarget[] {
   return [...targets] // sort는 제자리 변형이라 호출자의 배열을 건드리지 않게 복사한다.
     .sort(
       (a, b) =>
+        Number(isEmptyPage(b)) - Number(isEmptyPage(a)) ||
         b.newPaperIds.length - a.newPaperIds.length ||
         byCodeUnit(a.slug, b.slug) ||
         byCodeUnit(a.kind, b.kind),

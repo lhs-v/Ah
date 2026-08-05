@@ -31,8 +31,14 @@ export type ResolvedDescription = {
   source: DescriptionSource | null;
 };
 
-/** 공백만 있는 값은 내용이 아니다 — 빈 문자열이 CWC 폴백을 가리는 것을 막는다. */
-function hasContent(value: string | null): value is string {
+/**
+ * 공백만 있는 값은 내용이 아니다 — 빈 문자열이 CWC 폴백을 가리는 것을 막는다.
+ *
+ * export인 이유: Pass D 게이트의 "빈 페이지" 판정(enrich-targets.ts의 isEmptyPage)이 같은 잣대를
+ * 써야 하기 때문이다 — 판정이 두 벌이 되면 "화면상 비어 보이는 페이지"와 "정렬상 빈 페이지"가
+ * 어긋난다(공백뿐인 절을 화면은 없다고 보는데 정렬은 있다고 보는 식).
+ */
+export function hasContent(value: string | null | undefined): value is string {
   return value != null && value.trim() !== "";
 }
 
