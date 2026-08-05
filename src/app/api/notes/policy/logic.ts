@@ -10,8 +10,9 @@ export type ValidatePolicyPatchResult = { ok: true; patch: PolicyPatch } | { ok:
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 
 /**
- * POST 바디 검증. 구독 폭주 차단(limitPerRun 1~50)·시간 값 정합(0~23)·모델/effort 화이트리스트·
- * runNowRequested는 true로만 세울 수 있게 한다(false로 내리는 건 러너의 1회성 소비 몫 — §Plan Task2).
+ * POST 바디 검증. 구독 폭주 차단(limitPerRun 1~50 · enrichLimitPerRun 0~50)·시간 값 정합(0~23)·
+ * 모델/effort 화이트리스트·runNowRequested는 true로만 세울 수 있게 한다(false로 내리는 건 러너의
+ * 1회성 소비 몫 — §Plan Task2).
  */
 export function validatePolicyPatch(body: unknown): ValidatePolicyPatchResult {
   if (body == null || typeof body !== "object" || Array.isArray(body)) {
@@ -31,6 +32,16 @@ export function validatePolicyPatch(body: unknown): ValidatePolicyPatchResult {
       return { ok: false, error: "limitPerRun은 1~50 사이 정수여야 합니다" };
     }
     patch.limitPerRun = n;
+  }
+
+  // 개념 예산은 **0을 허용**한다(논문 예산과 다른 점). 기본이 0(끔)인데 API가 0을 거부하면 한 번
+  // 올린 사용자가 화면에서 다시 끌 수 없다 — 화면에 있는 값은 화면에서 되돌릴 수 있어야 한다.
+  if ("enrichLimitPerRun" in b) {
+    const n = b.enrichLimitPerRun;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 50) {
+      return { ok: false, error: "enrichLimitPerRun은 0~50 사이 정수여야 합니다(0 = 끔)" };
+    }
+    patch.enrichLimitPerRun = n;
   }
 
   if ("windowStartHour" in b) {

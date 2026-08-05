@@ -10,9 +10,12 @@
 // 형제: 개념·분야 보강(Pass D) 쪽 대상 선정은 classify/enrich-targets.ts다. **"limit은 그 회차에
 // 손대는 총수"**라는 예산 규칙을 두 파일이 각자 갖고 있다(단위가 논문 vs 개념·분야라 합칠 수 없다) —
 // 한쪽을 바꿀 땐 다른 쪽도 같이 볼 것. 조용히 갈리면 회당 `claude -p` 호출 수 예측이 깨진다.
+// 러너가 부르는 진입점은 이 파일의 selectTargetsForMode 하나이고, 그 함수가 두 예산을 각각 들고
+// 양쪽 게이트를 부른다(러너에 큐 분기를 흩뿌리지 않는다).
 import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { papers, paperNotes } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
 import { sourceHashOf } from "./ingest-note";
 import type { PassMode } from "./pass-mode";
 import { PASS_A_VERSION, PASS_B_VERSION } from "./prompts";
@@ -62,32 +65,47 @@ export async function selectPassBTargets(db: Db, limit: number): Promise<NoteTar
   return rank(rows.filter((r) => r.noteId != null && r.passBVersion !== PASS_B_VERSION), limit);
 }
 
-/** 한 회차가 실제로 손댈 대상 — 러너의 두 루프(A 큐 = A→B, B 큐 = B만)에 그대로 먹인다. */
-export type ModeTargets = { aTargets: NoteTarget[]; bTargets: NoteTarget[] };
+/** 한 회차가 실제로 손댈 대상 — 러너의 세 루프(A 큐 = A→B, B 큐 = B만, D 큐 = 보강)에 그대로 먹인다. */
+export type ModeTargets = { aTargets: NoteTarget[]; bTargets: NoteTarget[]; dTargets: EnrichTarget[] };
 
 /**
  * 실행 모드별 대상 선정 — 예산 규칙과 겹침 제외를 여기 한 곳에 모은다(러너에 분기를 흩뿌리지 않는다).
- *   a = A 큐만 · b = B 큐만 · both(기본·예약 러너) = **두 큐 모두**, A 먼저.
+ *   a = A 큐만 · b = B 큐만 · d = D 큐만 · both(기본·예약 러너) = **세 큐 모두**, A→B→D 순서.
  *
- * 예산: limit은 "그 회차에 손대는 논문 총수"다. A를 먼저 채우고 **남은 만큼만** B를 가져온다
+ * 논문 예산: limit은 "그 회차에 손대는 논문 총수"다. A를 먼저 채우고 **남은 만큼만** B를 가져온다
  *   (A가 limit을 다 쓰면 B는 0편). 큐마다 limit을 따로 적용하면 한 회차의 `claude -p` 호출 수가
  *   예고 없이 늘어 구독 예측이 깨진다 — A는 논문당 2회(A+B), B는 1회. 사용자의 심상은 "회당 N편".
  *
- * 겹침: 두 큐는 대체로 배타적이지만 PASS_A_VERSION과 PASS_B_VERSION이 동시에 오르면 같은 논문이
+ * 개념 예산(enrichLimit)이 **논문 예산과 별개 숫자**인 이유는 정반대다: 단위가 논문이 아니라
+ *   개념·분야이고 1종이 `claude -p` 1회라, 한 숫자에 섞으면 "회당 N편"의 뜻이 흐려지고 A가 밀릴수록
+ *   D가 굶는다(설계 §8). 그래서 D는 `remaining`을 받지 않고 자기 숫자만 쓴다.
+ *
+ * enrichLimit이 0이면 게이트를 **아예 부르지 않는다** — 0은 "후보가 없다"가 아니라 "이 회차엔 D를
+ *   돌지 않는다"이고(정책 기본값이 0 = 끔), 그 판정을 한 줄로 보이게 두는 편이 낫다.
+ *
+ * 겹침: A·B 두 큐는 대체로 배타적이지만 PASS_A_VERSION과 PASS_B_VERSION이 동시에 오르면 같은 논문이
  *   양쪽에 뜬다. A 루프가 이미 그 논문의 A→B를 돌므로 B 큐에서는 뺀다(같은 회차 중복 실행 방지).
+ *   D 큐는 단위가 달라 겹칠 수 없다(논문 vs 개념·분야).
  *
  * B를 `remaining`이 아니라 `limit`으로 길어오는 이유: 제외 대상은 A 대상뿐이라 상위 `limit`에서
  *   최대 `aTargets.length`편만 빠진다 → 남는 편수 ≥ limit - aTargets.length = remaining. 즉 `limit`이면
  *   항상 충분하고, `remaining`으로 길어오면 겹친 만큼 자리가 빈 채로 회차가 끝난다.
  */
-export async function selectTargetsForMode(db: Db, mode: PassMode, limit: number): Promise<ModeTargets> {
-  if (mode === "a") return { aTargets: await selectPassATargets(db, limit), bTargets: [] };
-  if (mode === "b") return { aTargets: [], bTargets: await selectPassBTargets(db, limit) };
+export async function selectTargetsForMode(
+  db: Db, mode: PassMode, limit: number, enrichLimit: number,
+): Promise<ModeTargets> {
+  const dTargets = mode === "a" || mode === "b" || enrichLimit <= 0
+    ? []
+    : await selectEnrichTargets(db, enrichLimit);
+
+  if (mode === "a") return { aTargets: await selectPassATargets(db, limit), bTargets: [], dTargets };
+  if (mode === "b") return { aTargets: [], bTargets: await selectPassBTargets(db, limit), dTargets };
+  if (mode === "d") return { aTargets: [], bTargets: [], dTargets };
 
   const aTargets = await selectPassATargets(db, limit);
   const remaining = limit - aTargets.length;
-  if (remaining <= 0) return { aTargets, bTargets: [] };
+  if (remaining <= 0) return { aTargets, bTargets: [], dTargets };
   const aIds = new Set(aTargets.map((t) => t.id));
   const bTargets = (await selectPassBTargets(db, limit)).filter((t) => !aIds.has(t.id)).slice(0, remaining);
-  return { aTargets, bTargets };
+  return { aTargets, bTargets, dTargets };
 }

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, paperNotes } from "@/db/schema";
+import { papers, paperNotes, methods, paperMethods } from "@/db/schema";
 import { selectPassATargets, selectPassBTargets, selectTargetsForMode } from "@/notes/select-targets";
 import { sourceHashOf } from "@/notes/ingest-note";
 import { PASS_A_VERSION, PASS_B_VERSION } from "@/notes/prompts";
@@ -105,31 +105,45 @@ async function mkDual(title: string, extra: object = {}) {
   return p;
 }
 
+/** Pass D 후보 1종(개념 + 논문 1편 링크). 검토 이력이 없으니 게이트의 두 조건 모두에서 후보다. */
+async function mkEnrich(slug: string) {
+  const [m] = await db.insert(methods).values({ name: slug, slug }).returning();
+  const [p] = await db.insert(papers).values({ title: `${slug}-paper` }).returning();
+  await db.insert(paperMethods).values({ paperId: p.id, methodId: m.id });
+  return m;
+}
+
 // 예약 러너(`--pass` 없음 = both)가 B 큐를 못 비우던 결함의 회귀 방어.
 // 예산 규칙: limit은 "그 회차에 손대는 논문 총수"다 — A를 먼저 채우고 남은 만큼만 B.
 //   (A는 claude -p를 2회, B는 1회 부른다. 큐마다 limit을 따로 적용하면 회차 호출 수가 예고 없이 는다.)
+// D 큐만 **예산이 별개**다(enrichLimit) — 단위가 논문이 아니라 개념·분야이고, 개념 1종은 claude -p
+// 1회라 논문 예산에 섞으면 회차 호출 수 예측이 깨진다(설계 §8).
 describe("selectTargetsForMode", () => {
-  it("mode a: A 큐만 — B는 비운다(기존 동작 유지)", async () => {
+  it("mode a: A 큐만 — B·D는 비운다(기존 동작 유지)", async () => {
     const aOnly = await mkAOnly("a1");
     await mkBOnly("b1");
-    const out = await selectTargetsForMode(db, "a", 10);
+    await mkEnrich("m1");
+    const out = await selectTargetsForMode(db, "a", 10, 10);
     expect(out.aTargets.map((t) => t.id)).toEqual([aOnly.id]);
     expect(out.bTargets).toEqual([]);
+    expect(out.dTargets).toEqual([]); // 예산이 있어도 mode a는 D를 안 돈다
   });
 
-  it("mode b: B 큐만 — A는 비운다(기존 동작 유지)", async () => {
+  it("mode b: B 큐만 — A·D는 비운다(기존 동작 유지)", async () => {
     await mkAOnly("a1");
     const b1 = await mkBOnly("b1");
-    const out = await selectTargetsForMode(db, "b", 10);
+    await mkEnrich("m1");
+    const out = await selectTargetsForMode(db, "b", 10, 10);
     expect(out.aTargets).toEqual([]);
     expect(out.bTargets.map((t) => t.id)).toEqual([b1.id]);
+    expect(out.dTargets).toEqual([]);
   });
 
   it("both: A가 limit을 다 쓰면 B는 0편(예산은 두 큐의 합)", async () => {
     await mkAOnly("a1");
     await mkAOnly("a2");
     await mkBOnly("b1");
-    const out = await selectTargetsForMode(db, "both", 2);
+    const out = await selectTargetsForMode(db, "both", 2, 0);
     expect(out.aTargets).toHaveLength(2);
     expect(out.bTargets).toEqual([]);
   });
@@ -139,7 +153,7 @@ describe("selectTargetsForMode", () => {
     await mkBOnly("b1");
     await mkBOnly("b2");
     await mkBOnly("b3");
-    const out = await selectTargetsForMode(db, "both", 3);
+    const out = await selectTargetsForMode(db, "both", 3, 0);
     expect(out.aTargets).toHaveLength(1);
     expect(out.bTargets).toHaveLength(2); // 3 - 1
   });
@@ -148,7 +162,7 @@ describe("selectTargetsForMode", () => {
     await mkBOnly("b1");
     await mkBOnly("b2");
     await mkBOnly("b3");
-    const out = await selectTargetsForMode(db, "both", 2);
+    const out = await selectTargetsForMode(db, "both", 2, 0);
     expect(out.aTargets).toEqual([]);
     expect(out.bTargets).toHaveLength(2);
   });
@@ -156,7 +170,7 @@ describe("selectTargetsForMode", () => {
   it("both: 양쪽 큐에 뜬 논문은 B에서 제외한다(A 루프가 이미 A→B를 돈다)", async () => {
     const dual = await mkDual("dual");
     const b1 = await mkBOnly("b1");
-    const out = await selectTargetsForMode(db, "both", 10);
+    const out = await selectTargetsForMode(db, "both", 10, 0);
     expect(out.aTargets.map((t) => t.id)).toEqual([dual.id]);
     expect(out.bTargets.map((t) => t.id)).toEqual([b1.id]); // dual 없음 — 같은 회차에 B를 두 번 돌리지 않는다
   });
@@ -167,9 +181,52 @@ describe("selectTargetsForMode", () => {
     const b1 = await mkBOnly("b1", { createdAt: new Date("2020-01-02") });
     const b2 = await mkBOnly("b2", { createdAt: new Date("2020-01-03") });
     const dual = await mkDual("dual", { createdAt: new Date("2020-01-09") });
-    const out = await selectTargetsForMode(db, "both", 3);
+    const out = await selectTargetsForMode(db, "both", 3, 0);
     expect(out.aTargets.map((t) => t.id)).toEqual([dual.id]);
     expect(out.bTargets.map((t) => t.id)).toEqual([b2.id, b1.id]); // b0은 예산 밖
     expect(out.bTargets.map((t) => t.id)).not.toContain(b0.id);
+  });
+});
+
+// 논문 예산과 개념 예산은 **각자** 적용된다. 합계만 보는 단언은 한쪽이 0이어도 통과하므로
+// 여기서는 두 숫자를 서로 다르게 주고 각 큐가 **자기 숫자만큼** 채웠는지를 본다.
+describe("selectTargetsForMode — D 큐(개념 예산은 논문 예산과 별개)", () => {
+  it("both는 A·B·D 세 큐를 각자 예산으로 돈다", async () => {
+    await mkAOnly("a1");
+    await mkAOnly("a2");
+    await mkBOnly("b1");
+    for (const s of ["m1", "m2", "m3", "m4", "m5"]) await mkEnrich(s);
+
+    const out = await selectTargetsForMode(db, "both", 2, 3); // 논문 2편 · 개념 3종
+    expect(out.aTargets.length + out.bTargets.length).toBe(2); // 논문 예산을 다 쓴다
+    expect(out.dTargets).toHaveLength(3); // 개념 예산은 논문 예산(2)에 눌리지 않는다
+    expect(out.dTargets.map((t) => t.slug)).toEqual(["m1", "m2", "m3"]);
+  });
+
+  it("논문 큐가 비어 있어도 D는 자기 예산을 쓴다(D는 '남은 논문 예산'을 받지 않는다)", async () => {
+    for (const s of ["m1", "m2", "m3"]) await mkEnrich(s);
+    const out = await selectTargetsForMode(db, "both", 0, 2);
+    expect(out.aTargets).toEqual([]);
+    expect(out.bTargets).toEqual([]);
+    expect(out.dTargets).toHaveLength(2);
+  });
+
+  it("mode d: D 큐만 — A·B는 비운다(논문 예산이 남아 있어도 논문을 건드리지 않는다)", async () => {
+    await mkAOnly("a1");
+    await mkBOnly("b1");
+    await mkEnrich("m1");
+    const out = await selectTargetsForMode(db, "d", 10, 5);
+    expect(out.aTargets).toEqual([]);
+    expect(out.bTargets).toEqual([]);
+    expect(out.dTargets.map((t) => t.slug)).toEqual(["m1"]);
+  });
+
+  // 기본값이 0(끔)이라 이 성질이 곧 "이 커밋이 예약 러너를 자동으로 켜지 않는다"의 보증이다.
+  it("개념 예산 0이면 후보가 있어도 D를 한 종도 돌지 않는다(0 = 끔)", async () => {
+    for (const s of ["m1", "m2", "m3"]) await mkEnrich(s);
+    expect((await selectTargetsForMode(db, "both", 10, 0)).dTargets).toEqual([]);
+    expect((await selectTargetsForMode(db, "d", 10, 0)).dTargets).toEqual([]);
+    // 후보 자체는 존재한다 — 0이 "후보가 없다"가 아니라 "예산이 없다"임을 못박는다.
+    expect((await selectTargetsForMode(db, "d", 10, 1)).dTargets).toHaveLength(1);
   });
 });

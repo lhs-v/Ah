@@ -3,9 +3,12 @@ import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { isVenueCandidate, loadStatusData } from "@/ops/status-data";
 import { recordRun } from "@/ops/job-runs";
-import { papers, citations, classifyInbox, ingestJobs, paperReferences, paperNotes } from "@/db/schema";
+import {
+  papers, citations, classifyInbox, ingestJobs, paperReferences, paperNotes,
+  methods, tasks, paperMethods, paperTasks, entityRevisions,
+} from "@/db/schema";
 import { sourceHashOf } from "@/notes/ingest-note";
-import { PASS_A_VERSION, PASS_B_VERSION } from "@/notes/prompts";
+import { PASS_A_VERSION, PASS_B_VERSION, PASS_D_VERSION } from "@/notes/prompts";
 
 describe("isVenueCandidate (순수 술어)", () => {
   it("정본 연결된 논문은 후보 아님", () => {
@@ -150,6 +153,32 @@ describe("loadStatusData 대기열 카운트", () => {
     const data = await loadStatusData(db);
     expect(data.queue.notesPendingB).toBe(2); // H·I
     expect(data.queue.notesPendingA).toBe(1); // J만(노트 없음) — 두 큐는 서로 다른 숫자다
+  });
+
+  // D 큐는 **정책과 무관하게** 보여야 한다. enrichLimitPerRun 기본이 0(끔)이라 이 숫자가 백로그를
+  // 보여주지 않으면 사용자는 켤 판단의 근거를 못 얻는다(정책 폼과 이 카드는 서로 다른 질문에 답한다:
+  // "회당 몇 종을 돌릴까" vs "지금 밀린 게 몇 종인가").
+  it("개념 보강 대기(selectEnrichTargets 재사용) — 후보 개념·분야 수를 정책과 무관하게 센다", async () => {
+    const db = await createTestDb();
+    const [pending1] = await db.insert(methods).values({ name: "m1", slug: "m1" }).returning();
+    const [pending2] = await db.insert(tasks).values({ name: "t1", slug: "t1" }).returning();
+    const [done] = await db.insert(methods).values({ name: "m2", slug: "m2" }).returning();
+    const [orphan] = await db.insert(methods).values({ name: "m3", slug: "m3" }).returning(); // 링크 0편
+    const P = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+    await db.insert(papers).values({ id: P, title: "링크된 논문", status: "ready" });
+    await db.insert(paperMethods).values([{ paperId: P, methodId: pending1.id }, { paperId: P, methodId: done.id }]);
+    await db.insert(paperTasks).values({ paperId: P, taskId: pending2.id });
+    // done은 현행 버전으로 그 논문을 이미 검토했다 — 후보가 아니다(게이트의 두 조건 모두 불만족).
+    await db.insert(entityRevisions).values({
+      entityKind: "method", entityId: done.id, sectionKey: "definition",
+      action: "update", actor: "llm", reviewedPaperIds: [P], passDVersion: PASS_D_VERSION,
+    });
+
+    const data = await loadStatusData(db);
+    expect(data.queue.notesPendingD).toBe(2); // pending1(개념) + pending2(분야)만 — done·orphan 제외
+    expect(orphan.id).toBeTruthy(); // 고아는 innerJoin에서 자연히 빠진다(위 숫자가 그 증거)
+    expect(data.queue.notesPendingA).toBe(0); // 노트 큐와 서로 다른 숫자다(fullText 없는 논문)
+    expect(data.queue.notesPendingB).toBe(0);
   });
 
   it("신선도 카드 4개(s2·cwc·github·conferences) + 이력을 함께 반환", async () => {
