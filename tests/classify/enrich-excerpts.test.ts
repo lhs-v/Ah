@@ -251,6 +251,39 @@ describe("collectEnrichExcerpts — 발췌 창은 언급을 중심으로 잡는�
     expect(out[0].text).not.toContain("두 번째로");
   });
 
+  it("개행 없는 긴 줄에서도 언급이 담긴다 — 줄 스냅이 못 구하는 자리를 MAX_LEAD가 받는다", async () => {
+    const db = await createTestDb();
+    // 줄 경계가 **없는** 모양. 창 테스트가 전부 `filler\n언급줄`이면 줄 스냅만으로 통과해 버려
+    // MAX_LEAD 클램프가 무검증으로 남는다. 그런데 이 모양이야말로 코드 주석이 줄 스냅의 근거로 든
+    // "매칭 섹션 상당수가 LaTeX 블록"의 실제 형태다(수식 블록은 개행 없이 길게 이어진다).
+    const md = `${"ㄱ".repeat(1000)} flash attention 이 나온다.`;
+    const p = await seedPaper(db, 1, "긴 한 줄", sectionsJson({ background: md }));
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
+    expect(out[0].kind).toBe("section");
+    expect(out[0].text).toContain("flash attention");
+    expect(out[0].text.startsWith("…")).toBe(true);
+  });
+
+  it("바늘이 여럿이면 배열 순서가 아니라 **위치가 앞선** 언급이 창을 잡는다", async () => {
+    const db = await createTestDb();
+    // name은 뒤쪽, alias는 앞쪽에 둔다. 바늘 배열은 [name, slug, ...aliases] 순이라, 배열 순서에
+    // 기대는 구현은 뒤쪽 name을 잡는다. 주석이 "별칭 하나 추가로 창이 조용히 옮겨간다"고 지목한 속성.
+    const md = [
+      "ㄱ".repeat(600),
+      "먼저 IO-aware attention 을 도입한다.",
+      "ㄴ".repeat(900),
+      "그 다음 Flash Attention 이라 부른다.",
+    ].join("\n");
+    const p = await seedPaper(db, 1, "바늘 둘", sectionsJson({ background: md }));
+
+    const out = await collectEnrichExcerpts(
+      db, { ...ENTITY, aliases: ["io-aware-attention"] }, [p],
+    );
+    expect(out[0].text).toContain("IO-aware attention");
+    expect(out[0].text).not.toContain("Flash Attention");
+  });
+
   it("창 이동은 표기 변형에도 걸린다 — slug로 매칭된 언급의 위치를 원문에서 찾는다", async () => {
     const db = await createTestDb();
     // 매칭은 정규화본에서 나지만 창은 **원문**을 잘라야 한다. 원문 표기가 슬러그와 다른 이 경우가
@@ -260,6 +293,66 @@ describe("collectEnrichExcerpts — 발췌 창은 언급을 중심으로 잡는�
 
     const out = await collectEnrichExcerpts(db, ENTITY, [p]);
     expect(out[0].text).toContain("Flash-Attention");
+  });
+
+  it("유니코드 대시 표기도 원문에서 찾는다(정규화가 대시를 접으므로 판정은 이미 통과한다)", async () => {
+    const db = await createTestDb();
+    // normalizeQuotes가 −–—를 -로 접어서 **판정**은 통과한다. 로케이터가 원문의 en dash를 못 물면
+    // 판정과 위치가 갈려 이 섹션이 통째로 버려진다(summary도 없으니 발췌 0건).
+    const md = `${"ㄱ".repeat(700)}\n저자들은 flash–attention 이라 쓴다.`;
+    const p = await seedPaper(db, 1, "en dash", sectionsJson({ background: md }));
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
+    expect(out).toHaveLength(1);
+    expect(out[0].kind).toBe("section");
+    expect(out[0].text).toContain("flash–attention");
+  });
+});
+
+/**
+ * 판정(정규화본)과 위치(원문)가 갈리는 경로. 두 좌표계를 쓰는 대가로 "맞다고는 하는데 원문 어디인지는
+ * 모르는" 상태가 원리적으로 존재한다 — `dehyphenate`는 길이를 바꾸는 정규화라 로케이터가 원문 위에서
+ * 재현할 수 없기 때문이다(`"atten- tion"`).
+ *
+ * 그때 앞 400자를 `section` 딱지로 내보내면 **직전 커밋이 고친 결함이 그대로 되돌아온다**("이 논문이 이
+ * 개념을 다룬 대목"이라 소개해 놓고 언급을 안 보여주는 것). 그래서 못 찾은 섹션은 쓰지 않는다.
+ */
+describe("collectEnrichExcerpts — 위치를 못 찾은 섹션은 section 딱지를 달지 않는다", () => {
+  // 판정만 통과하고 위치는 못 찾는 본문: dehyphenate가 "atten- tion"을 "attention"으로 접어 매칭시키지만
+  // 원문에는 그 형태가 없다. 이 파일에서 두 좌표계가 실제로 갈리는 유일한 재료다.
+  const DEHYPHEN_ONLY = "저자들은 Flash atten- tion 을 쓴다.";
+
+  it("위치를 못 찾으면 그 섹션을 건너뛰고 **다음 매칭 섹션**을 쓴다", async () => {
+    const db = await createTestDb();
+    const p = await seedPaper(db, 1, "건너뛰기", sectionsJson({
+      background: DEHYPHEN_ONLY, // 정의 순서상 먼저지만 위치를 못 찾는다
+      principles: "flash attention 의 원리를 여기서 설명한다.",
+    }));
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
+    expect(out[0]).toMatchObject({ kind: "section", sectionKey: "principles" });
+    expect(out[0].text).toContain("flash attention");
+  });
+
+  it("어느 섹션에서도 위치를 못 찾으면 summary로 강등한다", async () => {
+    const db = await createTestDb();
+    const p = await seedPaper(db, 1, "강등", sectionsJson(
+      { background: DEHYPHEN_ONLY },
+      { summary: "이 논문이 무엇인지에 대한 요약." },
+    ));
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
+    expect(out[0]).toEqual({
+      kind: "summary", paperId: p, paperTitle: "강등",
+      text: "이 논문이 무엇인지에 대한 요약.",
+    });
+  });
+
+  it("강등할 summary조차 없으면 그 논문은 빠진다(빈손이 거짓 딱지보다 낫다)", async () => {
+    const db = await createTestDb();
+    const p = await seedPaper(db, 1, "빈손", sectionsJson({ background: DEHYPHEN_ONLY }));
+
+    expect(await collectEnrichExcerpts(db, ENTITY, [p])).toEqual([]);
   });
 
   it("결과 순서는 넘겨받은 paperIds 순서다(같은 입력 → 같은 프롬프트)", async () => {

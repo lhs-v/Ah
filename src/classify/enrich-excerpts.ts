@@ -22,7 +22,7 @@
 import { eq, inArray } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { papers, paperNotes } from "@/db/schema";
-import { normalizeForMatch } from "@/citations/text-normalize";
+import { normalizeForMatch, normalizeQuotes } from "@/citations/text-normalize";
 import {
   NOTE_SECTIONS, getNoteSummary, type NoteSection, type NoteSections,
 } from "@/notes/types";
@@ -122,11 +122,11 @@ function needleRegex(key: string): RegExp {
  * 입력 `key`는 이미 `matchKey`를 거쳐 공백으로 토큰이 갈린 상태다 — 즉 정규화 규칙의 원천은 여전히
  * `normalizeForMatch` 하나이고, 이 함수는 그 결과를 원문 좌표계로 **투영**할 뿐 새 규칙을 만들지 않는다.
  *
- * 판정(needleRegex)과 위치(여기)가 어긋날 수 있는 자리는 `dehyphenate`에 의존하는 매칭 하나다
- * (원문 `"atten- tion"`이 정규화본에서 `"attention"`이 되는 경우 — 여기서는 못 찾는다). 그때는 호출부가
- * 앞 창으로 폴백한다. 실측(노트 103편)에서 이 폴백이 탄 발췌는 0건이라 관용을 더 넣지 않았다
- * (anchor-layer는 글자 사이 하이픈까지 관용하는데, 그쪽은 PDF 추출물이 대상이라 사정이 다르다 —
- * 여기 건초더미는 LLM이 쓴 마크다운 노트다).
+ * ⚠ 건초더미에는 `normalizeQuotes`를 **먼저 적용해야 한다**(호출부 `firstMentionAt` 참조). 그 함수가
+ * 접는 유니코드 대시(`−`·`–`·`—` → `-`)는 판정 쪽에서 이미 흡수되므로, 여기서 원문을 날것으로 훑으면
+ * `"flash–attention"`(en dash)이 판정은 통과하고 위치는 실패하는 비대칭이 생긴다. `normalizeQuotes`는
+ * 1:1 치환뿐이라 **길이를 바꾸지 않아** 오프셋이 보존된다 — 그래서 여기서만은 정규화본을 훑고 원문을
+ * 자를 수 있다(`dehyphenate`는 문자를 지우므로 같은 수법을 못 쓴다).
  */
 function locatorRegex(key: string): RegExp {
   const tokens = key.split(" ").filter(Boolean).map(escapeRegExp);
@@ -134,8 +134,11 @@ function locatorRegex(key: string): RegExp {
 }
 
 /**
- * 발췌 창 — `at`(언급 시작 위치)를 반드시 담는 최대 EXCERPT_CHARS 자의 창. `at < 0`이면 언급이 없다는
- * 뜻이라 앞에서부터 자른다(summary 폴백·로케이터 실패 경로).
+ * 발췌 창 — `at`(언급 시작 위치)를 반드시 담는 최대 EXCERPT_CHARS 자의 창.
+ *
+ * `at < 0`은 **summary 폴백 전용** 경로다(요약에는 중심으로 삼을 언급이 없어 앞에서부터 자른다).
+ * 섹션은 위치를 못 찾으면 아예 버려지므로(matchingSection) 여기 `at < 0`으로 내려오지 않는다 —
+ * 그 덕에 "`section` 발췌는 예외 없이 언급을 담는다"가 불변식으로 성립한다.
  *
  * 시작점은 **언급이 있는 줄의 처음으로 스냅**하되 언급으로부터 MAX_LEAD 자보다 더 거슬러 가지 않는다.
  * 줄 경계를 고른 이유: 노트는 LLM이 쓴 마크다운이라 불릿·굵은 소제목·문단이 전부 줄 단위로 서 있다.
@@ -177,6 +180,14 @@ function windowAround(raw: string, at: number): string {
  * `status === "na"`는 건너뛴다. 명시적 na는 md가 있어도 "해당 없음" 서술이고(parsePassAOutput이 md를
  * 지우지 않고 status만 남긴다), 그걸 근거로 주면 LLM이 부재를 존재로 읽는다. 형제 `buildSectionsDigest`가
  * Pass B 입력에서 na를 빼는 것과 같은 판단이다.
+ *
+ * **위치를 못 찾은 섹션도 건너뛴다** — 이 파일의 계약 중 제일 값비싼 판단이다. 판정(정규화본)과
+ * 위치(원문)가 두 좌표계라, "맞다고는 하는데 원문 어디인지 모르는" 상태가 원리적으로 남는다
+ * (`dehyphenate`가 길이를 바꾸는 정규화라 로케이터가 원문 위에서 재현할 수 없다 — `"atten- tion"`).
+ * 그때 앞 400자를 `section` 딱지로 내보내는 선택지가 있었지만 버렸다: 그것이 바로 직전 커밋이 고친
+ * 결함이다("이 논문이 이 개념을 다룬 대목"이라 소개해 놓고 언급을 안 보여주는 것). 딱지가 틀린 발췌는
+ * 딱지가 없는 `summary`보다 나쁘다. 건너뛰면 불변식이 절대적이 된다 — **`section` 발췌는 예외 없이
+ * 언급을 담는다.** 못 찾으면 `summary`로 강등되고, 그것도 없으면 그 논문은 빠진다.
  */
 function matchingSection(
   sections: NoteSections, needles: Needle[],
@@ -188,13 +199,32 @@ function matchingSection(
       continue;
     const hay = matchKey(sec.md);
     if (!needles.some((n) => n.matcher.test(hay))) continue;
-    return { sectionKey: key, md: sec.md, at: firstMentionAt(sec.md.trim(), needles) };
+    // 판정은 통과했는데 원문에서 위치를 못 찾으면 **이 섹션은 쓰지 않는다**(아래 계약). 다음 섹션으로
+    // 계속 — 뒤에 위치까지 잡히는 매칭 섹션이 있으면 그쪽이 낫다. 순서는 여전히 정의 순서라 결정론이다.
+    const body = sec.md.trim();
+    const at = firstMentionAt(body, needles);
+    if (at < 0) continue;
+    return { sectionKey: key, md: body, at };
   }
   return undefined;
 }
 
 /**
- * 원문에서 **가장 먼저** 나오는 언급의 위치. 못 찾으면 -1(호출부가 앞 창으로 폴백).
+ * 원문에서 **가장 먼저** 나오는 언급의 위치. 못 찾으면 -1(호출부가 그 섹션을 버린다).
+ *
+ * ⚠ 판정(정규화본)이 통과했는데 여기가 -1을 내는 **비대칭의 정확한 폭**은 다음과 같다. 실측보다 좁게
+ * 적어 두면 노트 표기가 달라지기 시작할 때 아무도 이 자리를 의심하지 않으므로 전수로 남긴다:
+ *
+ *   A. 공백 수·대소문자 차이            → 잡는다(`[-\s]+` + `i` 플래그)
+ *   B. 유니코드 대시 `–`·`—`·`−`        → 잡는다(위 `normalizeQuotes` 선적용 — 길이 보존이라 가능)
+ *   C. 곡선따옴표                        → 무관(바늘 바깥 문자라 위치에 영향 없음)
+ *   D. 줄바꿈 하이픈 분절 `"atten- tion"` → **못 잡는다**. `dehyphenate`가 문자를 지우는(길이를 바꾸는)
+ *      정규화라 원문 좌표계에서 재현할 수 없다. 남은 유일한 비대칭이고, 이 경우 섹션이 버려진다.
+ *
+ * D를 잡으려면 anchor-layer처럼 글자 사이 하이픈 갭까지 관용해야 하는데(`(?:-\s*)?`), 그쪽 건초더미는
+ * PDF 추출물이라 사정이 다르다 — 여기 건초더미는 LLM이 쓴 마크다운 노트다. 실측(노트 103편, 세 개념)에서
+ * 이 경로가 탄 발췌는 0건이라 관용을 더 넣지 않았다. 노트에 PDF 원문을 그대로 옮기는 경로가 생기면
+ * 그때 D를 다시 볼 것.
  *
  * 여러 언급 중 첫 번째를 고르는 규칙의 근거는 둘이다. ① 결정론 — 같은 입력이 같은 창을 내야 한다.
  * 회차마다 다른 대목이 뽑히면 같은 DB가 다른 프롬프트를 만들고, `no_change`였어야 할 자리에 흔들리는
@@ -205,9 +235,12 @@ function matchingSection(
  * 별칭 하나가 추가되는 것만으로 기존 개념의 창이 조용히 옮겨간다.
  */
 function firstMentionAt(md: string, needles: Needle[]): number {
+  // normalizeQuotes는 1:1 치환이라 길이가 보존된다 — 이 정규화본에서 얻은 인덱스는 md에 그대로 쓴다.
+  // (D-1의 규칙을 여기서 다시 적지 않으려고 그 함수를 부른다. 대시 목록을 복사해 두면 원천이 갈린다.)
+  const hay = normalizeQuotes(md);
   let best = -1;
   for (const { locator } of needles) {
-    const m = locator.exec(md);
+    const m = locator.exec(hay);
     if (m !== null && (best < 0 || m.index < best)) best = m.index;
   }
   return best;
