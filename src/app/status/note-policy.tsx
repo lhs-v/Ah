@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { shouldRunNow, type NoteRunPolicy } from "@/notes/run-policy";
+import { policySavePayload, shouldRunNow, type NoteRunPolicy } from "@/notes/run-policy";
+import { requestRunNow, savePolicy } from "@/notes/policy-client";
 
 // F-2 §Task3 — "노트 배치 정책" 블록. 웹은 DB 한 행(note_run_policy)만 바꾸고, CLI 러너(35분 틱)가
 // 그것을 읽어 판단한다(OS 스케줄러는 손대지 않음 — §Plan Why). "지금 실행"은 즉시가 아니라 다음 틱에서
@@ -48,18 +49,11 @@ export default function NotePolicy() {
     setSaving(true);
     setMsg(null);
     try {
-      const res = await fetch("/api/notes/policy", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          enabled: policy.enabled,
-          limitPerRun: policy.limitPerRun,
-          windowStartHour: policy.windowStartHour,
-          windowEndHour: policy.windowEndHour,
-          model: policy.model,
-          effort: policy.effort,
-        }),
-      });
+      // 본문 필드 목록은 아래 입력 컨트롤과 **별개 위치**라, 컨트롤만 늘리면 화면은 바뀌는데 저장이
+      // 조용히 무시된다. 그래서 ① 목록은 policySavePayload 하나가 만들고(구조 테스트가 완전성을 지킨다)
+      // ② 직렬화는 savePolicy 안에 갇혀 있다(인자 타입이 전 필드 필수라 손 나열은 tsc가 거절한다).
+      // 여기서 fetch·JSON.stringify를 직접 쓰지 말 것 — 그 순간 두 장치가 다 무력해진다.
+      const res = await savePolicy(policySavePayload(policy));
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setMsg(`저장 실패: ${data.error ?? res.status}`);
@@ -80,11 +74,7 @@ export default function NotePolicy() {
     setSaving(true);
     setMsg(null);
     try {
-      const res = await fetch("/api/notes/policy", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ runNowRequested: true }),
-      });
+      const res = await requestRunNow();
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setMsg(`요청 실패: ${data.error ?? res.status}`);
@@ -118,7 +108,9 @@ export default function NotePolicy() {
   return (
     <div style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.7rem 0.8rem" }}>
       <div style={{ fontSize: 13, color: "var(--text)", marginBottom: 10 }}>
-        {statusLine} · 회당 {policy.limitPerRun}편 · {policy.windowStartHour}~{policy.windowEndHour}시
+        {statusLine} · 회당 {policy.limitPerRun}편
+        {policy.enrichLimitPerRun > 0 ? ` · 개념 ${policy.enrichLimitPerRun}종` : " · 개념 보강 꺼짐"}
+        {" · "}{policy.windowStartHour}~{policy.windowEndHour}시
         {policy.model ? ` · ${policy.model}` : " · 기본(Opus)"}
         {policy.effort ? ` · effort ${policy.effort}` : " · effort 기본(CLI)"}
       </div>
@@ -141,6 +133,20 @@ export default function NotePolicy() {
             max={50}
             value={policy.limitPerRun}
             onChange={(e) => setPolicy({ ...policy, limitPerRun: Number(e.target.value) })}
+            style={{ ...inputStyle, width: 64 }}
+          />
+        </label>
+
+        {/* 개념 예산은 논문 예산과 **별개 숫자**다(단위가 개념·분야, 1종 = claude -p 1회 — 설계 §8).
+            0이 허용 범위 안인 것이 중요하다: 기본이 0(끔)이라 올린 뒤 다시 끌 수 있어야 한다. */}
+        <label style={labelStyle}>
+          회당 개념 수
+          <input
+            type="number"
+            min={0}
+            max={50}
+            value={policy.enrichLimitPerRun}
+            onChange={(e) => setPolicy({ ...policy, enrichLimitPerRun: Number(e.target.value) })}
             style={{ ...inputStyle, width: 64 }}
           />
         </label>
@@ -209,6 +215,8 @@ export default function NotePolicy() {
 
       <p style={{ fontSize: 11, color: "var(--muted)", marginTop: 8, marginBottom: 0 }}>
         "지금 실행"은 즉시 실행이 아니라 다음 스케줄 틱(최대 35분 후)에서 시간 창을 무시하고 1회 실행하라는 요청입니다.
+        회당 편수는 논문(노트 생성 → 분류 제안), 회당 개념 수는 개념·분야 페이지 보강입니다 — 비용이 달라 숫자가 따로입니다
+        (논문 1편 = LLM 2회, 개념 1종 = 1회). 개념 수 0이면 보강을 아예 돌리지 않습니다.
       </p>
 
       {msg && <div style={{ marginTop: 8, fontSize: 12, color: "var(--muted)" }}>{msg}</div>}

@@ -3,18 +3,25 @@
  *
  * - `description` = **CWC 원천의 정직한 사본**. 주간 재수확(`harvest-cwc.ts`)이 자유롭게 덮어쓴다.
  *   우리가 여기에 쓰면 다음 일요일에 사라진다(`Ah-WeeklyRunner` 03:00).
- * - `curatedDescription` = **우리 층**. 재수확이 건드리지 않는다(계약: `tests/ingest/harvest-cwc.test.ts`).
+ * - `curated` = **우리 층**. 재수확이 닿지 않는 `entity_sections`의 `definition` 절에서 온다.
+ *   (2026-08-05 이전에는 `methods/tasks.curated_description` 컬럼이었다. 그 컬럼은 이 절로 이관하고
+ *   제거했다(drizzle/0040) — 키 이름이 `curated`인 것이 "출처가 컬럼이 아니다"의 표시다.)
  *
- * 소비처는 두 컬럼을 직접 읽지 않고 이 함수만 거친다. 이유 ① 후속 보강 패스가 붙어도 소비처를
- * 다시 안 고친다 ② 화면이 출처를 표시할 수 있다("CWC 원문" vs "정리됨").
+ * 소비처는 저장소를 직접 읽지 않고 이 함수만 거친다. 이유 ① 저장소가 컬럼→절로 바뀌어도 소비처를
+ * 다시 안 고친다(실제로 이 교체에서 화면 코드는 한 줄도 바뀌지 않았다) ② 화면이 출처를 표시할 수
+ * 있다("CWC 원문" vs "정리됨").
  */
+
+import { and, eq, inArray } from "drizzle-orm";
+import { entitySections, SECTION_KEYS } from "@/db/schema";
+import type { Db } from "@/db/client";
 
 export type DescriptionSource = "curated" | "cwc";
 
-/** 두 층 컬럼을 가진 행(methods·tasks 공통 형태). 필요한 두 필드만 요구한다. */
+/** 두 층의 본문(methods·tasks 공통 형태). `curated`는 컬럼이 아니라 절에서 채워 넘긴다. */
 export type DescriptionLayers = {
   description: string | null;
-  curatedDescription: string | null;
+  curated: string | null;
 };
 
 export type ResolvedDescription = {
@@ -31,9 +38,84 @@ function hasContent(value: string | null): value is string {
 
 /** 우리 층 우선, 없으면 CWC 원천, 둘 다 없으면 null. 본문은 원형 그대로(마크다운 보존). */
 export function entityDescription(row: DescriptionLayers): ResolvedDescription {
-  if (hasContent(row.curatedDescription)) return { text: row.curatedDescription, source: "curated" };
+  if (hasContent(row.curated)) return { text: row.curated, source: "curated" };
   if (hasContent(row.description)) return { text: row.description, source: "cwc" };
   return { text: null, source: null };
+}
+
+// ── 절 저장소 읽기 ─────────────────────────────────────────────────────────
+
+export type EntityKind = "method" | "task";
+
+/**
+ * 절 키 타입. 원천은 여기가 아니라 `schema.ts`의 `SECTION_KEYS`이고 이 타입은 거기서 **파생**한다 —
+ * 그 배열이 두 테이블의 `section_key` enum도 함께 만든다(값·타입·DDL이 한 줄에서 나온다).
+ * 값(배열)이 필요한 곳은 절 목록을 순회하는 쪽이다(Pass D 게이트의 "전 절 잠김" 판정) — 그쪽은
+ * `schema.ts`에서 직접 가져간다.
+ */
+export type SectionKey = (typeof SECTION_KEYS)[number];
+
+/**
+ * 절 한 행의 읽기 형태.
+ *
+ * 컬럼 선택 기준: **읽는 쪽이 화면에 쓰는 값 + Pass D 게이트 판정에 필요한 값**만 노출한다.
+ * `passDVersion`이 빠진 건 그것이 Pass D 내부 판정(재검토 큐잉)에만 쓰이고 그 판정은 절이 아니라
+ * `entity_revisions`의 "마지막 LLM 검토"를 보기 때문이다(schema.ts entityRevisions 헤더의 게이트 규칙).
+ * 로더는 `db.select()`로 어차피 전 컬럼을 가져오므로 **필드를 늘려도 쿼리 비용은 그대로다** — 이 타입은
+ * 성능이 아니라 노출 범위의 선택이니, 실제 독자가 생기면 늘려도 된다(추측으로 미리 늘리지는 말 것).
+ */
+export type SectionRow = { text: string; actor: "llm" | "user"; lockedAt: Date | null; updatedAt: Date };
+
+/** 엔티티 하나 몫의 절들. 없는 절은 키 자체가 없다(빈 문자열이 아니다). */
+export type EntitySectionEntry = Partial<Record<SectionKey, SectionRow>>;
+export type EntitySectionMap = Map<string, EntitySectionEntry>;
+
+/**
+ * 엔티티 id 목록 → 절 맵. 소비처가 절 테이블을 직접 조회하지 않게 하는 단일 진입점.
+ *
+ * ⚠ `kind`를 반드시 건다. `entity_sections`는 다형(polymorphic)이라 `entityId`가 두 테이블 중
+ * 하나를 가리키고 **FK 제약이 없다**(한 컬럼이 두 테이블을 가리킬 수 없어서). 참조 무결성이 DB가
+ * 아니라 여기 애플리케이션 층에 있다 — kind를 빼면 method와 task의 절이 조용히 섞인다
+ * (계약: tests/classify/entity-description.test.ts "kind가 다르면 섞이지 않는다").
+ *
+ * 배열을 받는 이유는 목록 소비처가 엔티티마다 한 번씩 조회(N+1)하지 않게 하기 위함이다.
+ */
+export async function loadEntitySections(db: Db, kind: EntityKind, ids: string[]): Promise<EntitySectionMap> {
+  const out: EntitySectionMap = new Map();
+  // ⚠ 지우지 말 것 — 그리고 **테스트로는 이 가드의 존재를 증명할 수 없다**.
+  // drizzle 0.45.2의 inArray는 빈 배열에 `sql`false``를 돌려주므로, 가드를 지워도 결과는 똑같이
+  // 0행이고 테스트는 초록으로 남는다. 가드가 아끼는 건 결과가 아니라 **DB 왕복 1회**다
+  // (`... AND false`도 커넥션을 잡고 서버까지 갔다 온다).
+  if (ids.length === 0) return out;
+  const rows = await db
+    .select()
+    .from(entitySections)
+    .where(and(eq(entitySections.entityKind, kind), inArray(entitySections.entityId, ids)));
+  for (const r of rows) {
+    const e = out.get(r.entityId) ?? {};
+    e[r.sectionKey] = { text: r.text, actor: r.actor, lockedAt: r.lockedAt, updatedAt: r.updatedAt };
+    out.set(r.entityId, e);
+  }
+  return out;
+}
+
+/**
+ * CWC 원천 행 + 그 엔티티 몫의 절 → 화면용 본문·출처.
+ *
+ * **"우리 층 = `definition` 절의 text"를 아는 유일한 곳.** 소비처는 절 키를 모르고 이 함수만 부른다 —
+ * 모듈 도크가 약속한 "저장소가 바뀌어도 소비처를 다시 안 고친다"가 렌즈 층에서도 지켜지는 지점이다.
+ * 우리 층 해석이 바뀌어도(예: `definition`이 비면 `usage` 폴백, 잠긴 절 우선) 여기 한 곳만 고치면 된다.
+ *
+ * 왜 `definition`인가: 이 자리가 대체하는 것이 CWC의 `description`(= 이 개념/분야가 **무엇인가**)이고,
+ * `definition` 절이 같은 질문에 답한다. `usage`(= 내 서재에서 **어떻게 쓰이는가**)는 CWC에 대응하는
+ * 원천이 아예 없어 "폴백"이라는 개념이 성립하지 않는다 — 비면 그냥 없는 것이라 이 두 층 결합에
+ * 낄 자리가 없고, 화면에서도 별도 자리를 갖는다.
+ */
+export function descriptionFromSections(
+  row: { description: string | null },
+  entry: EntitySectionEntry | undefined,
+): ResolvedDescription {
+  return entityDescription({ description: row.description, curated: entry?.definition?.text ?? null });
 }
 
 /** 출처 배지 문구 단일 원천 — 개념·분야 페이지가 같은 말을 쓰게 한다. */

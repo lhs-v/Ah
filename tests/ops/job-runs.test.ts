@@ -1,7 +1,7 @@
 /** §10 job_runs 기록 계층 — recordRun 래퍼·최근 이력·잡별 마지막 성공 로더. */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { recordRun, recentRuns, lastOkBySource } from "@/ops/job-runs";
+import { recordRun, recentRuns, lastOkBySource, summarizeRun } from "@/ops/job-runs";
 import { jobRuns } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
@@ -34,11 +34,23 @@ describe("recordRun", () => {
 });
 
 describe("recentRuns", () => {
+  /**
+   * ⚠ 시각을 손으로 못박는다 — `recordRun`의 `defaultNow()`에 맡기면 흔들린다.
+   * PGlite의 `now()`는 밀리초 해상도라 연달아 들어간 행이 같은 ms에 앉고(실측: 이 시드에서
+   * 30회 중 11회 동률), 동률이면 `ORDER BY … DESC LIMIT n`의 top-N 정렬이 삽입 역순을 뒤집어
+   * **동률 = 100% 실패**였다(30회 중 11회 실패, 시각 고정 후 0회).
+   * 생산 DB는 `now()`가 마이크로초이고 회차 간격이 분 단위라 무관한 순수 테스트 결함이다 —
+   * 그래서 `recentRuns`에 2차 정렬키를 넣지 않고 시드 쪽을 고친다(id는 랜덤 uuid,
+   * finishedAt도 같은 ms라 어차피 타이브레이커가 못 된다).
+   * 형제 선례: select-targets.test.ts가 순위를 볼 때 `createdAt`을 직접 심는다.
+   */
   it("startedAt 내림차순으로 limit개 — 신규가 먼저", async () => {
     const db = await createTestDb();
-    await recordRun(db, "cwc", async () => ({ n: 1 }));
-    await recordRun(db, "s2", async () => ({ n: 2 }));
-    await recordRun(db, "rebuild", async () => ({ n: 3 }));
+    await db.insert(jobRuns).values([
+      { job: "cwc", startedAt: new Date("2026-08-01T00:00:00Z"), ok: true, summary: { n: 1 } },
+      { job: "s2", startedAt: new Date("2026-08-01T01:00:00Z"), ok: true, summary: { n: 2 } },
+      { job: "rebuild", startedAt: new Date("2026-08-01T02:00:00Z"), ok: true, summary: { n: 3 } },
+    ]);
     const rows = await recentRuns(db, 2);
     expect(rows.length).toBe(2);
     expect(rows[0].job).toBe("rebuild"); // 마지막이 먼저
@@ -65,5 +77,55 @@ describe("lastOkBySource", () => {
     const [rows] = await db.select().from(jobRuns).where(eq(jobRuns.job, "conferences"));
     expect(map.conferences).toBeInstanceOf(Date);
     expect(rows).toBeDefined();
+  });
+});
+
+/**
+ * /status 이력 한 줄 요약. 화면(page.tsx)에 살던 순수 함수를 여기로 옮겼다 — 러너가 회차마다
+ * 무엇을 남기는지가 계약인데, 화면 안에 있으면 아무도 못 잡는다(리뷰어가 이 함수를 손으로
+ * 복사해 먹여 보고서야 Pass D가 통째로 안 보이는 것을 발견했다).
+ *
+ * 규율은 러너의 집계와 같다: **단위가 다른 숫자는 갈라 보인다.** doneA/doneB를 가른 이유가
+ * "B 백로그가 줄고 있나"를 이력에서 읽기 위해서인데, D가 빠지면 개념 보강 회차 전체가
+ * "완료" 한 단어로 남는다.
+ */
+describe("summarizeRun", () => {
+  it("pass d 회차가 '완료' 한 단어로 뭉개지지 않는다(Pass D 진행이 이력에 남는다)", () => {
+    const s = summarizeRun({ targets: 0, done: 0, failed: 0, pass: "d", targetsD: 3, doneD: 3, dCreated: 4 });
+    expect(s).toContain("Pass D 3");
+    expect(s).not.toBe("완료");
+  });
+
+  it("both 회차는 세 pass를 나란히 보여준다(한 숫자로 합치지 않는다)", () => {
+    const s = summarizeRun({ doneA: 1, doneB: 1, doneD: 3 });
+    expect(s).toBe("Pass A 1 · Pass B 1 · Pass D 3");
+  });
+
+  it("실패는 pass별로 보인다 — 실패만 있는 회차가 '완료'로 남지 않는다", () => {
+    // Pass D가 2종 연속 죽은 회차. 러너가 failedD를 따로 센 이유가 여기서 값을 한다.
+    const s = summarizeRun({ doneA: 1, doneB: 1, doneD: 0, failedD: 2 });
+    expect(s).toContain("Pass D 실패 2");
+    expect(s).toContain("Pass A 1");
+    // 논문 실패도 같은 이유로 보인다(단위가 달라 한 칸에 합치지 않는다).
+    expect(summarizeRun({ targets: 3, done: 0, failed: 3 })).toContain("실패 3");
+  });
+
+  it("절 집계 불일치는 이력에 뜬다 — 도달 불가여야 정상이지만 뜨면 반드시 보여야 한다", () => {
+    // 이 칸을 요약에 넣은 이유가 "로그 한 줄로만 남으면 사라진다"였다. 집계 쪽은
+    // run-pass-d.test.ts가 잡지만 **띄우는 단계**가 빠지면 그 판단이 통째로 무효가 된다
+    // (pick 한 줄을 지워도 전 스위트가 초록이었다 — 품질 리뷰가 실측).
+    expect(summarizeRun({ doneD: 3, dSectionSumMismatch: 1 })).toContain("절 집계 불일치 1");
+  });
+
+  it("0인 칸은 싣지 않는다(빈 숫자로 줄을 채우지 않는다)", () => {
+    expect(summarizeRun({ doneA: 2, doneB: 0, doneD: 0, failed: 0, failedD: 0 })).toBe("Pass A 2");
+  });
+
+  it("오류 요약은 그대로 앞세운다(기존 동작)", () => {
+    expect(summarizeRun({ error: "boom" })).toBe("오류: boom");
+  });
+
+  it("아무 카운트도 없으면 '완료'(기존 동작)", () => {
+    expect(summarizeRun({})).toBe("완료");
   });
 });

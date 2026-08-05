@@ -1,16 +1,26 @@
 /**
- * H-1 노트 러너 — dev 서버 없이 tsx로 직접 실행. Pass A→B를 논문당 연속 실행(§0).
- * 실행: `npm run notes:run`(정책 limitPerRun 기본) · `npm run notes:run -- --limit 5` · `-- --paper <id>`
- *   · `-- --model sonnet` · `-- --effort high` · `-- --pass a|b|both`
+ * H-1 노트 러너 — dev 서버 없이 tsx로 직접 실행. Pass A→B를 논문당 연속 실행(§0), 그 뒤 Pass D.
+ * 실행: `npm run notes:run`(정책 기본값) · `npm run notes:run -- --limit 5` · `-- --paper <id>`
+ *   · `-- --model sonnet` · `-- --effort high` · `-- --pass a|b|d|both` · `-- --enrich-limit 3`
  *
- * --pass(기본 both): 두 pass의 비용이 달라 따로 돌릴 수 있어야 한다.
- *   both = **두 큐 모두**(A 큐 = 논문당 A→B 연속, 남은 예산으로 B 큐 = B만)
+ * --pass(기본 both): pass마다 비용이 달라 따로 돌릴 수 있어야 한다.
+ *   both = **세 큐 모두**(A 큐 = 논문당 A→B 연속, 남은 논문 예산으로 B 큐 = B만, 별개 예산으로 D 큐)
  *   a = A 큐만(논문당 A만) · b = B 큐만 — **Pass A를 부르지 않고** 저장된 노트(sections·signals)로 B만.
+ *   d = D 큐만(개념·분야 절 보강 — 논문을 건드리지 않는다).
  *   b가 필요한 이유: Pass B 프롬프트를 고쳤을 때 본문 전량을 다시 넣는 비싼 A까지 재생성하면
  *   검증 통과한 앵커를 버리게 된다. B의 입력은 이미 DB에 있으므로 그 노트로 B만 다시 돌린다.
- *   both이 두 큐를 다 도는 이유: 예약 작업과 /status '지금 실행'은 --pass를 넘기지 않으므로(=both)
- *   both이 A 큐만 보면 B 백로그를 사람이 손으로 `--pass b`를 쳐야만 비울 수 있다(예약이 반쪽이 된다).
+ *   both이 세 큐를 다 도는 이유: 예약 작업과 /status '지금 실행'은 --pass를 넘기지 않으므로(=both)
+ *   both이 A 큐만 보면 B·D 백로그를 사람이 손으로 쳐야만 비울 수 있다(예약이 반쪽이 된다).
  *   대상 배분·회차 예산·겹침 제외는 selectTargetsForMode 한 곳에서 판단한다(select-targets.ts).
+ *
+ * 예산이 **둘**이다(논문 1편 = claude -p 2회, 개념·분야 1종 = 1회 — 한 숫자로 합치면 회당 호출 수
+ * 예측이 깨진다. 설계 §8). 해석 규칙은 run-budget.ts의 resolveRunBudget 한 곳에 있다:
+ *   --limit N        논문 예산. **`--pass d`에서는 개념 예산**이다(그 모드엔 논문 큐가 없다).
+ *                    그래서 `npm run notes:run -- --pass d --limit 1`은 **개념 정확히 1종**을 돈다.
+ *   --enrich-limit N 개념 예산(명시). `--pass d`에서 --limit과 함께 오면 이쪽이 이긴다.
+ *   --paper <id>     논문 1편 지정 → 개념 예산 0. `--pass d`와 함께 쓰면 throw(단위가 다르다).
+ * 정책의 enrichLimitPerRun 기본값은 **0(끔)**이라, 인자 없이 도는 예약 러너는 Pass D를 돌리지 않는다
+ * — 사용자가 /status에서 올려야 켜진다(산출을 한 번도 보기 전에 배치가 먼저 달리지 않게).
  * 모델(§4b): 기본 = 정책 model(null이면 claude CLI 기본=Opus). 한도 압박 시 --model sonnet 폴백.
  * effort: 기본 = 정책 effort(null이면 --effort 미전달 = CLI 기본). low|medium|high|xhigh|max.
  * claude -p는 stdin으로 프롬프트를 받는다(긴 프롬프트 — 인자 길이 한계 회피).
@@ -34,10 +44,15 @@ import { buildFactPackage, buildSystemPackage } from "@/notes/context-package";
 import { buildPassAPrompt, buildPassBPrompt, buildSectionsDigest } from "@/notes/prompts";
 import { ingestPassA, ingestPassB, type IngestPassBResult } from "@/notes/ingest-note";
 import { selectTargetsForMode, type NoteTarget } from "@/notes/select-targets";
+import {
+  runPassD, emptyPassDTally, addPassDResult, addPassDFailure, passDDoneLine,
+} from "@/notes/run-pass-d";
+import type { EnrichTarget } from "@/classify/enrich-targets";
 import { loadPassBInput, type PassBInput } from "@/notes/pass-b-input";
 import { parsePassMode, type PassMode } from "@/notes/pass-mode";
+import { resolveRunBudget, readFlag } from "@/notes/run-budget";
 import { parsePassAOutput } from "@/notes/types";
-import { recordRun } from "@/ops/job-runs";
+import { recordRun, type NoteRunSummary } from "@/ops/job-runs";
 import { isNoteRunLocked } from "@/notes/note-run-guard";
 import { shouldRunNow } from "@/notes/run-policy";
 import { loadOrInitPolicy, consumeRunNow } from "@/notes/policy-store";
@@ -45,10 +60,9 @@ import { buildClaudeArgs, CLI_DEFAULT } from "@/notes/claude-args";
 
 function log(msg: string) { console.log(`[note-run ${new Date().toISOString()}] ${msg}`); }
 
-function arg(name: string): string | null {
-  const i = process.argv.indexOf(`--${name}`);
-  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : null;
-}
+// 예산 플래그(--limit·--enrich-limit·--paper)는 resolveRunBudget이 직접 읽는다 — 이름이 여기
+// 문자열로만 있으면 오타가 조용히 무시된다(run-budget.ts 헤더). 여기 남는 것은 그 밖의 플래그뿐.
+const arg = (name: string) => readFlag(process.argv, name);
 
 /** claude -p 호출 — stdin 프롬프트·stdout 텍스트. 실패는 throw(호출부가 논문 단위로 격리).
  *  Windows: claude는 npm 심(claude.cmd)이라 확장자 없는 execFile은 ENOENT, .cmd 직접 spawn은
@@ -93,6 +107,10 @@ async function runPassB(db: Db, p: PaperRow, input: PassBInput, opts: RunOpts): 
   return ingestPassB(db, p.id, rawB); // 성공 시 passBVersion 기록도 여기서(ingest-note.ts)
 }
 
+// Pass D 한 종의 배선(상한 → 발췌 → 프롬프트 → 인입)은 `@/notes/run-pass-d`에 있다 — 여기 두면
+// claudeP가 execFileSync 직결이라 테스트가 그 배선을 못 본다(그 모듈 헤더에 논증). 러너의 몫은
+// 모델·effort를 닫아 `callLlm` 한 줄로 넘기는 것뿐이다.
+
 async function main() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL 없음 — --env-file=.env.local 확인");
@@ -129,23 +147,26 @@ async function main() {
       process.exit(0);
     }
 
-    // 5. limit·model·effort는 정책값이 기본, CLI 인자가 있으면 인자 우선(수동 디버깅 존중).
+    // 5. 예산·model·effort는 정책값이 기본, CLI 인자가 있으면 인자 우선(수동 디버깅 존중).
+    //    예산이 둘(논문·개념)이고 인자 해석 규칙이 mode에 따라 갈리므로 판단은 resolveRunBudget에.
     const modelArg = arg("model");
     const model = modelArg ?? policy.model; // null이면 CLI 기본(Opus)
     const effortArg = arg("effort");
     const effort = effortArg ?? policy.effort; // null이면 --effort를 아예 넘기지 않음(CLI 기본)
-    const paperArg = arg("paper");
-    const limitArg = arg("limit");
-    const limit = paperArg ? 1 : Number(limitArg ?? policy.limitPerRun);
     const mode: PassMode = parsePassMode(arg("pass")); // 잘못된 값이면 throw — 아무 pass도 돌지 않는다
+    // 예산 인자는 값 검증까지 여기서 끝난다 — 잘못된 값이면 throw(조용히 0건으로 끝나지 않는다).
+    const { paperLimit, enrichLimit, paperId, enrichZeroReason } = resolveRunBudget({
+      mode, argv: process.argv, policy,
+    });
 
-    // 6. 대상 산정 — 0편이면 job_runs 기록 없이 종료(백로그 소진 후 빈 이력 방지).
+    // 6. 대상 산정 — 0건이면 job_runs 기록 없이 종료(백로그 소진 후 빈 이력 방지).
     //    큐 배분·예산·겹침 제외는 selectTargetsForMode가 판단한다(여기선 --paper 지정만 우회).
     //    --paper는 지정한 1편에 mode 그대로 적용: b면 B 큐 자리, 그 외는 A 큐 자리(both = A→B).
-    const forced: NoteTarget[] = paperArg ? [{ id: paperArg, title: "(지정)" }] : [];
-    const { aTargets, bTargets } = paperArg
-      ? { aTargets: mode === "b" ? [] : forced, bTargets: mode === "b" ? forced : [] }
-      : await selectTargetsForMode(db, mode, limit);
+    //    --paper는 논문 지정이라 **D 대상은 비어야 한다**(--pass d와 함께 오면 위에서 이미 throw).
+    const forced: NoteTarget[] = paperId ? [{ id: paperId, title: "(지정)" }] : [];
+    const { aTargets, bTargets, dTargets } = paperId
+      ? { aTargets: mode === "b" ? [] : forced, bTargets: mode === "b" ? forced : [], dTargets: [] as EnrichTarget[] }
+      : await selectTargetsForMode(db, mode, paperLimit, enrichLimit);
 
     // 큐마다 도는 pass가 다르다: A 큐는 mode a면 A만·그 외 A→B, B 큐는 언제나 B만.
     const aPasses = mode === "a" ? ("a" as const) : ("ab" as const);
@@ -153,15 +174,21 @@ async function main() {
       ...aTargets.map((t) => ({ t, passes: aPasses })),
       ...bTargets.map((t) => ({ t, passes: "b" as const })),
     ];
-    if (jobs.length === 0) {
-      log(`대상 0편 — 종료(이력 기록 없음)`);
+    if (jobs.length === 0 && dTargets.length === 0) {
+      // 안내는 resolveRunBudget의 판정에서 유도한다 — 0을 강제하는 규칙이 거기 있으므로 여기서
+      // 조건을 다시 적으면 한쪽이 바뀔 때 안내가 조용히 거짓말한다.
+      const hint = enrichZeroReason === "off"
+        ? " · 개념 보강 예산이 0(끔) — /status 정책의 '회당 개념 수'를 올리거나 --enrich-limit으로 지정"
+        : "";
+      log(`대상 0건 — 종료(이력 기록 없음)${hint}`);
       process.exit(0);
     }
 
     // 7. 그 외는 기존대로 recordRun 래핑.
     await recordRun(db, "notes", async () => {
-      log(`대상 ${jobs.length}편 (pass ${mode} — A 큐 ${aTargets.length}편·B 큐 ${bTargets.length}편,`
-        + ` limit ${limit}${model ? `, model ${model}` : ""}${effort ? `, effort ${effort}` : ""})`);
+      log(`대상 논문 ${jobs.length}편·개념 ${dTargets.length}종 (pass ${mode} — A 큐 ${aTargets.length}편·`
+        + `B 큐 ${bTargets.length}편·D 큐 ${dTargets.length}종, 논문 예산 ${paperLimit}·개념 예산 ${enrichLimit}`
+        + `${model ? `, model ${model}` : ""}${effort ? `, effort ${effort}` : ""})`);
       const opts: RunOpts = { model, effort };
       // doneA/doneB를 나눠 센다 — 합계만 남기면 "B 백로그가 줄고 있나"를 이력으로 못 답한다.
       let doneA = 0, doneB = 0, failed = 0, deposited = 0, autoApplied = 0, skippedRejected = 0, skippedUnknown = 0;
@@ -192,12 +219,41 @@ async function main() {
           log(`실패 ${t.id}: ${(e instanceof Error ? e.message : String(e)).slice(0, 300)}`); // 논문 단위 격리 — 다음으로
         }
       }
+      // Pass D — 개념·분야 단위라 논문 루프 뒤에 따로 돈다(A→B→D: 노트가 있어야 분류가 되고
+      // 분류가 붙어야 보강할 개념이 정해진다 — 데이터 흐름과 같은 방향, 설계 §8).
+      // 집계 6칸을 **합치지 않는 것**이 여기의 규율이다. 특히 unparsed(형식 고장 신호)와
+      // identical(설계 §9 경보 — "매번 뭐라도 쓴다")은 뜻이 정반대라 한 숫자로 뭉개면 인입이
+      // 그 칸들을 가른 작업이 무효가 된다(ingest-pass-d.ts IngestPassDResult 도크).
+      // 실패도 논문과 따로 센다 — 한 칸에 합치면 "Pass D가 통째로 죽고 있다"가 논문 실패에 묻힌다
+      // (doneA/doneB를 나눈 것과 같은 판단: 단위가 다른 숫자는 이력에서도 갈라 놔야 읽힌다).
+      let tally = emptyPassDTally(dTargets.length);
+      for (const target of dTargets) {
+        try {
+          const r = await runPassD(db, target, {
+            callLlm: (prompt) => claudeP(prompt, opts.model, opts.effort),
+            log,
+          });
+          tally = addPassDResult(tally, r); // 여섯 칸 누적·정합 검사가 여기 산다(run-pass-d.ts)
+          log(passDDoneLine(target, r));
+        } catch (e) {
+          tally = addPassDFailure(tally); // 개념 단위 격리 — 다음 개념으로
+          log(`실패 ${target.kind}/${target.slug}: ${(e instanceof Error ? e.message : String(e)).slice(0, 300)}`);
+        }
+      }
+      if (tally.dSectionSumMismatch > 0)
+        log(`⚠ 절 집계 불일치 ${tally.dSectionSumMismatch}종 — 인입이 절을 흘렸다(요약에도 남는다)`);
+
+      // `satisfies`가 이 객체와 /status의 summarizeRun을 잇는다 — 키를 하나 바꾸거나 빠뜨리면
+      // 여기서 tsc가 터진다(전에는 이름을 바꿔도 전 스위트가 초록이었다).
       return {
         targets: jobs.length, done: doneA + doneB, failed, pass: mode,
         targetsA: aTargets.length, targetsB: bTargets.length, doneA, doneB,
         deposited, autoApplied,
         skippedRejected, skippedUnknown, model: model ?? CLI_DEFAULT, effort: effort ?? CLI_DEFAULT,
-      };
+        // Pass D는 단위가 개념·분야라 targets/done(논문)에 합치지 않는다 — 합치면 이력에서
+        // "회당 몇 편 돌았나"가 개념 수에 오염된다(비용도 다르다: 논문 2회 vs 개념 1회).
+        ...tally,
+      } satisfies NoteRunSummary;
     });
   } finally {
     await sql.end({ timeout: 5 });

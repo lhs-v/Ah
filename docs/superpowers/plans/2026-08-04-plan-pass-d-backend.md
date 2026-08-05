@@ -10,7 +10,8 @@
 
 **설계 근거:** `docs/superpowers/specs/2026-08-04-concept-enrichment-design.md` (§4 데이터 모델 · §5 Pass D · §9 실측). 이 플랜은 그 스펙의 구현 순서 1~2단계다. 3~5단계(페이지 IA·편집·잠금·갱신 알림)는 후속 플랜.
 
-**시작 상태:** master `0b2455f` · 테스트 **1211** · tsc 클린 · `curatedDescription` 채워진 행 **0**.
+**시작 상태:** master `0b2455f` · 테스트 **1194** · tsc 클린 · `curatedDescription` 채워진 행 **0**.
+(초안에 1211로 적었던 것은 위키 정리 커밋 `b69048d`가 테스트 3파일을 지운 것을 반영하지 못한 낡은 값이었다 — Task 1 구현자가 `git merge-base`로 확인해 정정했다.)
 
 ---
 
@@ -153,8 +154,8 @@ Run: `npx tsc --noEmit` → exit 0
 
 **Files:**
 - Modify: `src/classify/entity-description.ts`
-- Modify: `src/classify/lens-queries.ts:217,395` (호출부)
-- Modify: `src/app/concepts/[slug]/page.tsx`, `src/app/tasks/[slug]/page.tsx` (호출부)
+- Modify: `src/classify/lens-queries.ts` — `taskDetail`·`conceptDetail` **2곳이 전부다**
+- (정정) 페이지 2개는 `entityDescription()`을 **부르지 않는다** — 렌즈 쿼리가 내려준 `ResolvedDescription`을 받아 배지만 그린다. 이음매가 플랜 초안이 예상한 것보다 한 겹 안쪽에 있었고, 그래서 화면 코드는 아예 diff에 없다(Task 2 구현자가 확인).
 - Test: `tests/classify/entity-description.test.ts` (기존 파일 갱신)
 
 - [ ] **Step 1: 실패 테스트를 쓴다**
@@ -181,13 +182,20 @@ it("loadEntitySections: 엔티티별·절별로 묶어 돌려준다", async () =
   expect(map.get(b)?.usage).toBeUndefined();
 });
 
-it("loadEntitySections: kind가 다르면 섞이지 않는다", async () => {
+// ⚠ 양방향을 다 단언할 것. 한 방향만 단언하면 kind 필터를 빼도 통과한다 — 두 행이 같은 맵
+// 키(definition)를 놓고 경쟁해 마지막에 읽힌 행이 이기므로, 하필 그 승자를 기대값으로 고르면
+// 필터 없는 구현도 초록이 된다(이 플랜의 초안이 정확히 그 실수를 했고 08-05 스펙 리뷰가 잡았다:
+// pglite 행 순서가 method → task라 `task`쪽만 단언한 초안은 필터 없이도 통과했다).
+// 양쪽을 단언하면 필터 없는 구현은 두 호출에 같은 값을 주는데 기대값이 서로 달라, 행 순서가
+// 무엇이든 반드시 한쪽이 빨개진다.
+it("loadEntitySections: kind가 다르면 섞이지 않는다(양방향)", async () => {
   const db = await createTestDb();
   const id = crypto.randomUUID();
   await db.insert(entitySections).values([
     { entityKind: "method", entityId: id, sectionKey: "definition", text: "개념", actor: "llm" },
     { entityKind: "task", entityId: id, sectionKey: "definition", text: "분야", actor: "llm" },
   ]);
+  expect((await loadEntitySections(db, "method", [id])).get(id)?.definition?.text).toBe("개념");
   expect((await loadEntitySections(db, "task", [id])).get(id)?.definition?.text).toBe("분야");
 });
 
@@ -230,7 +238,9 @@ export async function loadEntitySections(db: Db, kind: EntityKind, ids: string[]
 }
 ```
 
-`DescriptionLayers`는 `{ description: string | null; curated: string | null }`로. 호출부 4곳은 `curated: sections.get(id)?.definition?.text ?? null`을 넘긴다.
+`DescriptionLayers`는 `{ description: string | null; curated: string | null }`로. 호출부는 **`lens-queries.ts` 2곳(`taskDetail`·`conceptDetail`)이 전부이며**(위 Files의 정정 참고 — 페이지 2개는 `entityDescription()`을 부르지 않는다), 각각 `curated: sections.get(id)?.definition?.text ?? null`을 넘긴다. 둘 다 단일 엔티티 상세라 로더 호출도 1회씩이다 — 배열 API는 목록 소비처가 생겼을 때 N+1이 구조적으로 안 나오게 하기 위한 것이다.
+
+호출부 단위에서도 kind 필터를 지키는 계약 테스트를 `tests/classify/lens-queries.test.ts`에 둔다(같은 uuid에 반대 kind 절을 넣고 `source`가 `cwc`로 남는지). 로더 단위 테스트와 달리 절 행이 하나뿐이라 순서 의존이 없고, 필터가 빠지면 `cwc`→`curated`로 확정적으로 바뀐다.
 
 - [ ] **Step 4: 통과 확인**
 
@@ -330,6 +340,15 @@ it("검토 이후 새 논문이 붙으면 후보다", async () => {
 
 it("이력이 아예 없으면 후보다(첫 보강)", async () => { /* ... */ });
 
+it("링크는 그대로여도 PASS_D_VERSION이 오르면 후보다", async () => {
+  // reviewedPaperIds=[P1] · 링크도 [P1] 그대로 · 다만 이력의 passDVersion이 구버전
+  // → 프롬프트를 개선했으면 재검토할 수 있어야 한다. A/B는 버전을 올리면 재큐잉되는데
+  //   D만 안 되면 프롬프트 개선이 기존 개념에 영원히 반영되지 않는다.
+  expect((await selectEnrichTargets(db, 10)).map((x) => x.slug)).toEqual(["m-1"]);
+});
+
+it("버전이 같고 새 논문도 없으면 후보가 아니다", async () => { /* 두 조건 모두 불만족 */ });
+
 it("no_change 이력도 기준선을 갱신한다 — 같은 논문으로 다시 묻지 않는다", async () => {
   // action='no_change', reviewedPaperIds=[P1] 이후 링크 변화 없음 → 후보 아님
   expect(await selectEnrichTargets(db, 10)).toEqual([]);
@@ -366,9 +385,15 @@ export type EnrichTarget = {
   allPaperIds: string[];      // 현재 링크 전량(이력에 reviewedPaperIds로 남길 값)
 };
 
-/** 후보 = 현재 링크 집합 − 마지막 LLM 검토의 reviewedPaperIds ≠ ∅.
- *  paper_methods/paper_tasks에 시각 컬럼이 없어 시각으로는 구할 수 없다(설계 §4).
- *  기준선은 **actor='llm'인 최신 이력**만 세운다 — 사용자 편집은 "LLM이 봤다"는 뜻이 아니다. */
+/** 후보 = (현재 링크 − 마지막 LLM 검토의 reviewedPaperIds ≠ ∅) **또는**
+ *         (마지막 LLM 검토의 passDVersion !== PASS_D_VERSION).
+ *
+ *  전자: paper_methods/paper_tasks에 시각 컬럼이 없어 "새로 붙은 논문"을 시각으로는 구할 수 없다(설계 §4).
+ *  후자: 이게 없으면 프롬프트를 개선해도 재검토를 강제할 방법이 없다 — A/B는 버전을 올리면 재큐잉되는데
+ *        D만 안 되면 개선이 기존 개념에 영원히 반영되지 않는다(Task 1 품질 리뷰가 지적).
+ *
+ *  기준선은 **actor='llm'인 최신 이력**만 세운다 — 사용자 편집은 "LLM이 봤다"는 뜻이 아니다.
+ *  사용자 이력의 passDVersion은 null이라 이 식에 들어오지 않는다. */
 export async function selectEnrichTargets(db: Db, limit: number): Promise<EnrichTarget[]>
 ```
 
@@ -405,6 +430,12 @@ const newPaperIds = currentPaperIds.filter((p) => !seen.has(p));
 **Files:**
 - Create: `src/classify/enrich-excerpts.ts`
 - Test: `tests/classify/enrich-excerpts.test.ts`
+
+**⚠️ Task 4가 드러낸 제약 — 어느 논문 집합을 쓸 것인가**
+
+게이트는 두 조건의 OR다: `새 논문 ≠ ∅` **또는** `버전 불일치`. 후자로만 뽑힌 후보는 **`newPaperIds`가 빈 배열**이다(Task 4가 테스트로 못박음). 그 경우 `newPaperIds`로 발췌를 돌리면 빈손이 되어 LLM이 아무 재료 없이 판단하게 된다.
+
+→ **규칙**: `newPaperIds`가 비어 있지 않으면 그것으로, 비어 있으면 **`allPaperIds`**로 발췌한다. 전자는 "새로 들어온 것만 보고 갱신할지 판단", 후자는 "개선된 프롬프트로 전량 재검토"라 의미가 서로 맞는다. 이 분기를 테스트로 고정할 것.
 
 **실측 근거:** 개념명이 노트 본문에 나타나는 비율이 낮다 — `flash-attention` 5편 중 1편 · `layer-normalization` 37편 중 7편 · `softmax` 47편 중 19편. Pass B가 `signals`로 링크를 붙이지 본문에 이름이 있어서 붙이지 않기 때문이다.
 

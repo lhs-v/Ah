@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { shouldRunNow, DEFAULT_POLICY } from "@/notes/run-policy";
+import { shouldRunNow, DEFAULT_POLICY, policySavePayload } from "@/notes/run-policy";
 
 // F-2 §Task1 — 판단 순수 함수(DB 접근 없음). "언제 깨우나"(OS 틱)와 분리된 "무엇을 할지" 판정.
 describe("run-policy/shouldRunNow", () => {
@@ -41,15 +41,55 @@ describe("run-policy/DEFAULT_POLICY", () => {
     expect(DEFAULT_POLICY.effort).toBeNull();
   });
 
-  it("effort 도입이 다른 기본값을 흔들지 않는다", () => {
+  /**
+   * Pass D 기본값이 **0(끔)**인 이유. 이 커밋이 병합되는 순간 예약 러너(1시간 틱)와 /status의
+   * "지금 실행"은 `--pass`를 넘기지 않아 both이고, both는 이제 D를 포함한다. 기본이 5면 사람이
+   * Pass D 산출을 **한 번도 보기 전에** 하루 120회 호출이 나간다(Task 9가 1종만 돌려 품질을
+   * 확인하려는 그 확인보다 배치가 먼저 달린다). 사용자가 산출을 본 뒤 /status에서 올린다.
+   */
+  it("enrichLimitPerRun 기본값은 0 — 병합만으로는 Pass D가 자동으로 돌지 않는다", () => {
+    expect(DEFAULT_POLICY.enrichLimitPerRun).toBe(0);
+  });
+
+  it("enrichLimitPerRun 도입이 다른 기본값을 흔들지 않는다", () => {
     expect(DEFAULT_POLICY).toEqual({
       enabled: true,
       limitPerRun: 10,
+      enrichLimitPerRun: 0,
       windowStartHour: 0,
       windowEndHour: 8,
       model: null,
       effort: null,
       runNowRequested: false,
     });
+  });
+});
+
+/**
+ * /status 저장 폼이 POST하는 필드 목록. 화면의 입력 컨트롤과 **별개 위치**라, 컨트롤만 늘리면
+ * 화면은 바뀌는데 저장이 조용히 무시된다(effort 작업에서 실제로 놓칠 뻔한 자리). 그 목록을
+ * 순수 함수로 뽑아 두고 여기서 구조로 잡는다 — 필드가 늘 때마다 이 테스트가 먼저 빨개진다.
+ */
+describe("run-policy/policySavePayload", () => {
+  it("runNowRequested를 뺀 정책 전 필드를 그대로 싣는다", () => {
+    const p = { ...DEFAULT_POLICY, limitPerRun: 3, enrichLimitPerRun: 7, model: "sonnet", effort: "high" };
+    expect(policySavePayload(p)).toEqual({
+      enabled: true,
+      limitPerRun: 3,
+      enrichLimitPerRun: 7,
+      windowStartHour: 0,
+      windowEndHour: 8,
+      model: "sonnet",
+      effort: "high",
+    });
+  });
+
+  it("정책에 필드가 늘면 여기도 늘어야 한다 — runNowRequested만 빠진다", () => {
+    const missing = Object.keys(DEFAULT_POLICY)
+      .filter((k) => k !== "runNowRequested")
+      .filter((k) => !(k in policySavePayload(DEFAULT_POLICY)));
+    expect(missing).toEqual([]);
+    // runNowRequested는 "지금 실행" 버튼의 몫이라 저장 폼이 실으면 안 된다(false는 러너가 소비).
+    expect("runNowRequested" in policySavePayload(DEFAULT_POLICY)).toBe(false);
   });
 });

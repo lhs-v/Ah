@@ -23,7 +23,7 @@ import {
   paperMethods,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { entityDescription, type ResolvedDescription } from "@/classify/entity-description";
+import { descriptionFromSections, loadEntitySections, type ResolvedDescription } from "@/classify/entity-description";
 
 const MISC_HUE = "#6b7280"; // 미매핑 폴백(library MISC_AREA와 동일)
 
@@ -141,7 +141,7 @@ export type TaskDetail = {
   taskId: string;
   slug: string;
   name: string;
-  // 설명 두 층의 결과(우리 층 우선·CWC 폴백) + 출처. 소비처는 컬럼을 직접 읽지 않는다.
+  // 설명 두 층의 결과(우리 층 우선·CWC 폴백) + 출처. 소비처는 저장소를 직접 읽지 않는다.
   description: ResolvedDescription;
   area: { slug: string; name: string; hue: string } | null;
   papers: TaskPaperRow[];
@@ -212,11 +212,15 @@ export async function taskDetail(db: Db, slug: string): Promise<TaskDetail | nul
   // 수집 후보: 이 태스크 논문들이 공통 인용하는 코퍼스 밖 참고문헌 상위 3(gaps 축소판).
   const candidates = await taskCollectCandidates(db, paperIds, 3);
 
+  // 우리 층은 컬럼이 아니라 절 저장소에서 온다. 어느 절인지는 descriptionFromSections만 안다.
+  // 상세는 엔티티 하나라 조회도 한 번 — 로더가 배열을 받는 건 목록 소비처가 N+1이 되지 않게 하기 위함이다.
+  const sections = await loadEntitySections(db, "task", [task.id]);
+
   return {
     taskId: task.id,
     slug: task.slug,
     name: task.name,
-    description: entityDescription(task),
+    description: descriptionFromSections(task, sections.get(task.id)),
     area,
     papers: myPapers,
     topRepo,
@@ -349,7 +353,7 @@ export type ConceptDetail = {
   slug: string;
   name: string;
   fullName: string | null;
-  // 정의 두 층의 결과(우리 층 우선·CWC 폴백) + 출처. 소비처는 컬럼을 직접 읽지 않는다.
+  // 정의 두 층의 결과(우리 층 우선·CWC 폴백) + 출처. 소비처는 저장소를 직접 읽지 않는다.
   description: ResolvedDescription;
   introducedYear: number | null;
   imageUrl: string | null;
@@ -390,12 +394,15 @@ export async function conceptDetail(db: Db, slug: string): Promise<ConceptDetail
     year: p.publicationDate?.slice(0, 4) ?? null,
   }));
 
+  // 우리 층은 절 저장소에서 온다 — taskDetail과 같은 계약.
+  const sections = await loadEntitySections(db, "method", [method.id]);
+
   return {
     methodId: method.id,
     slug: method.slug,
     name: method.name,
     fullName: method.fullName,
-    description: entityDescription(method),
+    description: descriptionFromSections(method, sections.get(method.id)),
     introducedYear: method.introducedYear,
     imageUrl: method.imageUrl,
     sourcePaperArxivId: method.sourcePaperArxivId,

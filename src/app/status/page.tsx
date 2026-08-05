@@ -3,6 +3,7 @@ import { db } from "@/db/client";
 import { loadStatusData } from "@/ops/status-data";
 import { loadRecentEvents } from "@/events/paper-events";
 import { RUNNER_GUARD_DAYS, type Freshness } from "@/ops/schedule";
+import { summarizeRun } from "@/ops/job-runs";
 import RunControls from "./run-controls";
 import RetryButton from "../retry-button";
 import DbAdmin from "./db-admin";
@@ -63,30 +64,6 @@ function fmtWhen(d: Date, now: number): string {
   return `${Math.floor(h / 24)}일 전`;
 }
 
-/** job_run.summary 한 줄 요약 — 잡별 주요 카운트만 뽑는다(전체 JSON은 노이즈). */
-function summarize(summary: Record<string, unknown>): string {
-  if (typeof summary.error === "string") return `오류: ${summary.error.slice(0, 80)}`;
-  const parts: string[] = [];
-  const pick = (key: string, label: string) => {
-    const v = summary[key];
-    if (typeof v === "number" && v > 0) parts.push(`${label} ${v}`);
-  };
-  pick("auto", "확정");
-  pick("pending", "대기");
-  pick("updated", "갱신");
-  pick("promoted", "승격");
-  pick("judged", "판정");
-  pick("steps", "스텝");
-  // 노트 러너는 한 회차에 두 큐를 돈다(both) — 합계만 보이면 "B 백로그가 줄고 있나"를 이력에서 못 읽는다.
-  pick("doneA", "Pass A");
-  pick("doneB", "Pass B");
-  pick("value", "결과"); // authors 등 숫자 원반환은 recordRun이 {value:N}으로 감싼다.
-  if (Array.isArray(summary.unrecognizedStyle) && summary.unrecognizedStyle.length > 0) {
-    parts.push(`형식 미인식 ${summary.unrecognizedStyle.length}`);
-  }
-  return parts.length > 0 ? parts.join(" · ") : "완료";
-}
-
 export default async function StatusPage() {
   const now = Date.now();
   const { freshness, runs, queue, failedPapers } = await loadStatusData(db, now);
@@ -115,6 +92,10 @@ export default async function StatusPage() {
     // 돌아오는데, A만 세던 동안엔 그 백로그가 화면에 안 잡힌 채 소진됐다. 한 숫자로 합치면 "본문 → 노트"와
     // "노트 → 분류 제안"이 뭉개져 어느 쪽이 밀렸는지 못 읽는다(비용·소진 수단이 다르다).
     { label: "노트 분류 제안 대기", n: queue.notesPendingB, href: null, hint: "노트 → 분류 제안(Pass B) — 저장된 노트를 현행 Pass B가 아직 처리하지 않은 편수(프롬프트 개정 시 전량 재큐잉). 예약 실행과 '지금 실행'도 이 큐를 비운다: 회당 편수를 A가 먼저 쓰고 남은 만큼 B가 가져간다(A가 밀려 있으면 B는 그만큼 늦게 준다). B만 몰아서 비우려면 npm run notes:run -- --pass b" },
+    // Pass D 큐. 단위가 **논문이 아니라 개념·분야**라 A·B와 한 숫자로 합칠 수 없고, 예산도 별개다.
+    // 이 숫자는 정책의 "회당 개념 수"가 0(기본=끔)이어도 그대로 보인다 — 백로그가 안 보이면 켤
+    // 판단의 근거가 없다. 그래서 힌트가 켜는 방법을 직접 알려준다.
+    { label: "개념 보강 대기", n: queue.notesPendingD, href: null, hint: "개념·분야 절 보강(Pass D) — 링크된 논문의 노트 발췌로 페이지 절을 다시 쓰는 대상 종수(새 논문이 붙었거나 프롬프트 버전이 낡은 것). 기본값은 꺼짐(0종)이니 켜려면 아래 '노트 배치 정책'에서 회당 개념 수를 올리세요. 1종만 시험해 보려면 npm run notes:run -- --pass d --limit 1" },
   ];
 
   return (
@@ -273,7 +254,7 @@ export default async function StatusPage() {
               <span style={{ flex: "1 1 auto", minWidth: 0 }}>요약</span>
             </div>
             {runs.map((r) => {
-              const summaryText = summarize((r.summary ?? {}) as Record<string, unknown>);
+              const summaryText = summarizeRun((r.summary ?? {}) as Record<string, unknown>);
               return (
                 <div key={r.id} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
                   <span style={{ flex: "0 0 72px", fontSize: 12, color: "var(--muted)" }}>{fmtWhen(r.startedAt, now)}</span>

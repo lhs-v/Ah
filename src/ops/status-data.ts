@@ -13,6 +13,7 @@ import { buildFreshnessCards, type FreshnessCard } from "./schedule";
 import { recentRuns, lastOkBySource, type JobRunRow } from "./job-runs";
 import { citationGaps } from "@/citations/gaps";
 import { selectPassATargets, selectPassBTargets } from "@/notes/select-targets";
+import { selectEnrichTargets } from "@/classify/enrich-targets";
 
 /** venue 수동 확정 후보 여부(§9): 정본 미연결 + 원문 문자열이 유의미(arXiv/저장소류 아님). 순수. */
 export function isVenueCandidate(venueId: string | null, venue: string | null): boolean {
@@ -34,6 +35,10 @@ export type StatusQueue = {
   // 한쪽만 `notesPending`이면 나중에 어느 pass인지 헷갈려 다시 합쳐지는 압력이 생긴다.
   notesPendingA: number; // H-5: 본문 → 노트 대기(selectPassATargets 재사용 — 새 술어 아님)
   notesPendingB: number; // 노트 → 분류 제안 대기(selectPassBTargets 재사용 — 새 술어 아님)
+  // 개념·분야 절 보강 대기(Pass D — selectEnrichTargets 재사용). 단위가 논문이 아니라 개념·분야다.
+  // 정책의 enrichLimitPerRun이 0(기본=끔)이어도 이 숫자는 그대로 보여야 한다 — 백로그가 안 보이면
+  // 사용자가 켤 판단의 근거를 못 얻는다. 두 값은 서로 다른 질문에 답한다("회당 몇 종" vs "몇 종 밀렸나").
+  notesPendingD: number;
 };
 
 // 실패 잡을 안은 논문(§8 은닉 정지 가시화, 07-19) — 비필수 스텝은 사슬 복구로 다음이 진행되지만,
@@ -108,6 +113,21 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   // 논문 전량이 B 큐로 돌아오는데, B만 세지 않으면 그 백로그가 화면 밖에서 조용히 소진된다.
   const notesPendingA = (await selectPassATargets(db, 9999)).length;
   const notesPendingB = (await selectPassBTargets(db, 9999)).length;
+  // D도 같은 형태(게이트 재사용·큰 limit으로 길이만).
+  //
+  // ⚠ 비용에 대해 정확히: **limit을 키운 것 자체는 공짜다**(candidatesOfKind가 limit과 무관하게
+  // 후보 전량을 계산한 뒤 rankEnrichTargets가 자른다). 그러나 이 호출 자체는 공짜가 아니다 —
+  // `llmBaselines`가 kind별로 `entity_revisions` 전량을 스캔하며 **과거 회차의 reviewed_paper_ids
+  // jsonb를 전부** 끌어온다(그 함수 도크가 스스로 경고한다: "부담의 축은 행 수가 아니라 이 payload
+  // 이고, 그것이 회차마다 단조 증가한다"). 게다가 이 페이지는 force-dynamic이라 **조회마다** 돌고,
+  // 러너는 회차당 1회 부르는 반면 화면은 조회당 1회 부른다.
+  //
+  // 오늘은 entity_revisions가 사실상 비어 있어 무시할 수 있다. 손봐야 하는 임계: **entity_revisions가
+  // 수천 행에 이르거나 /status 응답이 눈에 띄게 느려질 때** — 그때는 이 화면용 카운트를
+  // `DISTINCT ON (entity_id) … ORDER BY entity_id, created_at DESC`(엔티티별 최신 1건만)로 바꾸고
+  // 그에 맞는 (entityKind, actor, entityId, createdAt) 인덱스를 얹어야 한다(enrich-targets.ts의
+  // llmBaselines 도크에 같은 처방이 적혀 있다 — 두 곳이 함께 바뀌어야 한다).
+  const notesPendingD = (await selectEnrichTargets(db, 9999)).length;
 
   // needsLlm: llm-judge.ts와 술어 완전 일치 — status in (auto,pending) 사전 필터 + signals 검사.
   // status 필터 없으면 rejected 회색지대 인용(거절해도 signals.needsLlm 잔존 — decide.ts)이 과다
@@ -166,6 +186,7 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
       gaps: gapsCount,
       notesPendingA,
       notesPendingB,
+      notesPendingD,
     },
     failedPapers,
   };

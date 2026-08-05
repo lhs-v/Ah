@@ -39,6 +39,71 @@ export async function recordRun<T>(db: Db, job: JobName, fn: () => Promise<T>): 
   }
 }
 
+/**
+ * 노트 러너가 `job_runs.summary`에 남기는 shape — **생산자와 소비자를 잇는 계약**.
+ *
+ * 생산자는 `scripts/note-run.ts`(import하면 main()이 도는 파일이라 테스트가 못 닿는다)이고
+ * 소비자는 아래 `summarizeRun`이다. 둘을 사람 눈으로만 잇던 동안, 러너에 큐가 하나 늘었는데
+ * 화면이 그 카운트를 통째로 못 읽는 일이 실제로 났다. 이제 러너의 반환이
+ * `satisfies NoteRunSummary`이고 `summarizeRun`의 `pick`이 이 타입의 `keyof`를 받으므로
+ * **한쪽에서 키 이름을 바꾸면 반대쪽에서 tsc가 터진다.**
+ *
+ * 규율: **단위가 다른 숫자는 갈라 둔다.** 논문(A·B)과 개념·분야(D)는 비용도 소진 수단도 달라
+ * `targets`/`done`/`failed`에 합치면 이력에서 어느 쪽이 밀렸는지 못 읽는다.
+ */
+export type NoteRunSummary = {
+  /** 논문 큐(A·B) */
+  targets: number; done: number; failed: number;
+  targetsA: number; targetsB: number; doneA: number; doneB: number;
+  /** Pass B 인입 결과 */
+  deposited: number; autoApplied: number; skippedRejected: number; skippedUnknown: number;
+  /** 개념·분야 큐(D) — `PassDTally`를 그대로 펼친 것(notes/run-pass-d.ts) */
+  targetsD: number; doneD: number; failedD: number;
+  dCreated: number; dUpdated: number; dNoChange: number;
+  dUnparsed: number; dIdentical: number; dSkippedLocked: number;
+  dSectionSumMismatch: number;
+  /** 그 회차의 선택 */
+  pass: string; model: string; effort: string;
+};
+
+/** `summarizeRun`이 읽는 키 — 노트 러너의 shape + 다른 잡들이 남기는 키. */
+type SummarizableKey =
+  | keyof NoteRunSummary
+  | "auto" | "pending" | "updated" | "promoted" | "judged" | "steps" | "value";
+
+/**
+ * job_run.summary 한 줄 요약 — 잡별 주요 카운트만 뽑는다(전체 JSON은 노이즈). /status 이력 ②.
+ *
+ * 화면(status/page.tsx)에 살던 것을 여기로 옮겼다: 러너가 무엇을 남기는지는 계약인데 화면 안
+ * private 함수로 두면 테스트가 못 닿아, 큐가 하나 늘었을 때 그 회차 전체가 "완료" 한 단어로 남았다.
+ */
+export function summarizeRun(summary: Record<string, unknown>): string {
+  if (typeof summary.error === "string") return `오류: ${summary.error.slice(0, 80)}`;
+  const parts: string[] = [];
+  const pick = (key: SummarizableKey, label: string) => {
+    const v = summary[key];
+    if (typeof v === "number" && v > 0) parts.push(`${label} ${v}`);
+  };
+  pick("auto", "확정");
+  pick("pending", "대기");
+  pick("updated", "갱신");
+  pick("promoted", "승격");
+  pick("judged", "판정");
+  pick("steps", "스텝");
+  // 노트 러너는 한 회차에 세 큐를 돈다(both) — 합계만 보이면 어느 큐가 밀렸는지 이력에서 못 읽는다.
+  pick("doneA", "Pass A");
+  pick("doneB", "Pass B");
+  pick("doneD", "Pass D");
+  pick("failed", "실패"); // 논문(A·B) 실패. 지금은 notes 잡만 이 키를 남긴다.
+  pick("failedD", "Pass D 실패");
+  pick("dSectionSumMismatch", "⚠ 절 집계 불일치"); // 도달 불가여야 정상 — 보이면 인입이 절을 흘린 것
+  pick("value", "결과"); // authors 등 숫자 원반환은 recordRun이 {value:N}으로 감싼다.
+  if (Array.isArray(summary.unrecognizedStyle) && summary.unrecognizedStyle.length > 0) {
+    parts.push(`형식 미인식 ${summary.unrecognizedStyle.length}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : "완료";
+}
+
 /** 최근 실행 이력(startedAt 내림) — 상태 탭 ②. */
 export async function recentRuns(db: Db, limit: number = 20): Promise<JobRunRow[]> {
   return db.select().from(jobRuns).orderBy(desc(jobRuns.startedAt)).limit(limit);

@@ -12,6 +12,9 @@ describe("policy-store", () => {
     const policy = await loadOrInitPolicy(db);
     expect(policy.enabled).toBe(DEFAULT_POLICY.enabled);
     expect(policy.limitPerRun).toBe(DEFAULT_POLICY.limitPerRun);
+    // 마이그레이션의 컬럼 default가 DEFAULT_POLICY와 같은 값(0 = 끔)이어야 한다 — 여기서 갈리면
+    // 기존 싱글턴 1행이 코드가 모르는 값으로 채워져 Pass D가 예고 없이 돈다.
+    expect(policy.enrichLimitPerRun).toBe(0);
     expect(policy.windowStartHour).toBe(DEFAULT_POLICY.windowStartHour);
     expect(policy.windowEndHour).toBe(DEFAULT_POLICY.windowEndHour);
     expect(policy.model).toBeNull();
@@ -61,6 +64,15 @@ describe("policy-store", () => {
     expect(set.effort).toBe("high");
     const cleared = await updatePolicy(db, { effort: null });
     expect(cleared.effort).toBeNull();
+  });
+
+  it("updatePolicy — enrichLimitPerRun을 왕복 저장하고 0으로 되돌릴 수 있다(끄기 경로)", async () => {
+    const db = await createTestDb();
+    const set = await updatePolicy(db, { enrichLimitPerRun: 5 });
+    expect(set.enrichLimitPerRun).toBe(5);
+    expect(set.limitPerRun).toBe(DEFAULT_POLICY.limitPerRun); // 논문 예산은 안 건드린다(별개 숫자)
+    const off = await updatePolicy(db, { enrichLimitPerRun: 0 });
+    expect(off.enrichLimitPerRun).toBe(0);
   });
 
   it("updatePolicy — effort를 안 건드리는 갱신은 기존 effort를 보존", async () => {

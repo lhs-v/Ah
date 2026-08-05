@@ -1,6 +1,10 @@
 // 개념 병합 primitive(H-3a·§5f #2) — from 개념을 to로 병합. paper_methods 재지정(포인터만·논문 행 무접촉)
 // + from의 slug/name/aliases를 to.aliases로 흡수(딥링크·재제안 차단) + from status=merged.
 // Area executeMerge(taskAreaMap 재지정) 동형. 트리거(Pass C 제안/수동)는 별도 — 여긴 원자 기계만.
+// ⚠ 08-05 리뷰 Minor 5: entity_sections/entity_revisions(Pass D 절 저장소, schema.ts)는 아직 여기
+// 목록에 없다 — Pass D가 아직 안 돌아 절이 존재하지 않기 때문. Pass D가 붙기 시작하면 이 함수는
+// from의 절도 to로 옮겨야 한다(지금처럼 두면 병합된 개념의 절이 죽은 from 행에 남고 to는 빈 절로
+// 시작한다). 구현은 범위 밖 — 여기 기록만 남긴다.
 import { eq } from "drizzle-orm";
 import { methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";

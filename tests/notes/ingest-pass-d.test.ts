@@ -1,0 +1,477 @@
+/**
+ * TDD tests: notes/ingest-pass-d.ts (Pass D 인입)
+ *
+ * 이 파일이 지키는 것은 **단일 출구 원칙**이다: 어떤 경로로 끝나든(제안·no_change·파싱 실패·빈 응답)
+ * `entity_revisions`에 그 회차의 `reviewedPaperIds`와 `passDVersion`이 남아야 한다. 남지 않으면
+ * 게이트(`selectEnrichTargets`)의 기준선이 갱신되지 않아 그 개념이 **매 회차** 후보로 돌아온다 —
+ * 무한 재검토·구독 소모. `ingestPassB`가 같은 이유로 "제안 0건 조기 return"을 없앴다(2ac637f).
+ *
+ * 그래서 수렴 계약은 인입 결과값이 아니라 **게이트를 실제로 다시 불러** 확인한다(아래 "수렴" 블록).
+ * 인입이 무엇을 썼는지가 아니라, 쓴 것이 게이트를 실제로 멈추는지가 이 설계의 성패다.
+ *
+ * 예외는 잠긴 절 하나뿐이다 — 검토하지 않았으므로 이력이 없다. 그 경우의 수렴은 인입이 아니라
+ * 게이트가 책임진다(전 절 잠김 = 후보에서 제외). 그 맞물림도 여기서 확인한다(마지막 블록).
+ */
+import { describe, it, expect } from "vitest";
+import { and, eq, sql } from "drizzle-orm";
+import { createTestDb, seedMinimalNote, type TestDb } from "../helpers/db";
+import {
+  papers, methods, tasks, paperMethods, paperTasks, entitySections, entityRevisions, SECTION_KEYS,
+} from "@/db/schema";
+import { PASS_D_VERSION } from "@/notes/prompts";
+import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
+import { loadEntitySections, type EntityKind, type SectionKey } from "@/classify/entity-description";
+import { ingestPassD, type IngestPassDResult } from "@/notes/ingest-pass-d";
+
+/**
+ * 기대 집계. 0인 칸을 일일이 적지 않게 한다 — 칸이 늘 때(파싱 실패·본문 동일을 가르며 실제로 늘었다)
+ * 모든 단언을 손대야 하면 그 압력이 "칸을 나누지 말자"로 작용한다. toEqual이므로 검사는 여전히 전 칸이다.
+ */
+function counts(over: Partial<IngestPassDResult>): IngestPassDResult {
+  return { created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0, ...over };
+}
+
+/**
+ * 개념 하나 + 논문 n편 링크(+ 논문마다 노트 1건). 이력이 없으므로 이 엔티티는 게이트의 후보가 된다(첫 보강).
+ *
+ * 노트를 함께 심는 것이 필수다 — 게이트의 재료는 링크 ∧ 노트라(`linkedEntities`) 노트 없는 논문은
+ * 후보를 만들지도, `allPaperIds`에 들어가지도 않는다. 이 파일의 시드는 게이트를 **실제로 통과시켜**
+ * `targetOf`가 대상을 얻는 것이 전제이므로, 노트가 빠지면 시드 자체가 성립하지 않는다.
+ */
+async function seedMethod(db: TestDb, slug: string, paperCount: number) {
+  const [m] = await db.insert(methods).values({ name: slug, slug }).returning();
+  const paperIds: string[] = [];
+  for (let i = 0; i < paperCount; i++) {
+    const [p] = await db.insert(papers).values({ title: `${slug}-p${i}` }).returning();
+    await seedMinimalNote(db, p.id);
+    await db.insert(paperMethods).values({ paperId: p.id, methodId: m.id });
+    paperIds.push(p.id);
+  }
+  return { id: m.id, slug, paperIds: paperIds.sort() };
+}
+
+async function seedTask(db: TestDb, slug: string, paperCount: number) {
+  const [t] = await db.insert(tasks).values({ name: slug, slug }).returning();
+  const paperIds: string[] = [];
+  for (let i = 0; i < paperCount; i++) {
+    const [p] = await db.insert(papers).values({ title: `${slug}-p${i}` }).returning();
+    await seedMinimalNote(db, p.id);
+    await db.insert(paperTasks).values({ paperId: p.id, taskId: t.id });
+    paperIds.push(p.id);
+  }
+  return { id: t.id, slug, paperIds: paperIds.sort() };
+}
+
+const OLD_AT = new Date("2026-01-01T00:00:00Z");
+
+/** 기존 절 하나. `updatedAt`을 과거로 못박아 upsert가 손으로 갱신하는지 볼 수 있게 한다. */
+async function seedSection(
+  db: TestDb,
+  kind: EntityKind,
+  entityId: string,
+  key: SectionKey,
+  opts: { text?: string; locked?: boolean; actor?: "llm" | "user"; version?: string | null } = {},
+) {
+  await db.insert(entitySections).values({
+    entityKind: kind,
+    entityId,
+    sectionKey: key,
+    text: opts.text ?? `${key} 옛 본문`,
+    actor: opts.actor ?? "llm",
+    lockedAt: opts.locked ? new Date("2026-08-01T00:00:00Z") : null,
+    passDVersion: opts.version === undefined ? "d0-old" : opts.version,
+    updatedAt: OLD_AT,
+  });
+}
+
+/** 게이트가 실제로 내놓은 대상. 인입이 받는 값을 손으로 만들지 않는 것이 이 테스트의 핵심이다. */
+async function targetOf(db: TestDb, slug: string): Promise<EnrichTarget> {
+  const found = (await selectEnrichTargets(db, 10)).find((t) => t.slug === slug);
+  if (!found) throw new Error(`게이트가 ${slug}를 후보로 내지 않았다 — 시드를 확인할 것`);
+  return found;
+}
+
+/** 게이트가 후보로 내지 않는 엔티티(전 절 잠김)에 대해 인입을 강제로 불러 보기 위한 손제작 대상. */
+async function handMadeTarget(
+  db: TestDb, kind: EntityKind, e: { id: string; slug: string; paperIds: string[] },
+): Promise<EnrichTarget> {
+  const sections = await loadEntitySections(db, kind, [e.id]);
+  return {
+    kind, id: e.id, slug: e.slug, name: e.slug,
+    cwcDescription: null, aliases: [],
+    sections: sections.get(e.id) ?? {},
+    newPaperIds: e.paperIds, allPaperIds: e.paperIds,
+  };
+}
+
+/** 이력 전량을 절 키 순으로. 두 절의 이력이 같은 트랜잭션에서 나와 createdAt이 같을 수 있어 키로 정렬한다. */
+async function revisionsOf(db: TestDb) {
+  const rows = await db.select().from(entityRevisions);
+  return rows.sort((a, b) => (a.sectionKey < b.sectionKey ? -1 : a.sectionKey > b.sectionKey ? 1 : 0));
+}
+
+async function sectionOf(db: TestDb, kind: EntityKind, entityId: string, key: SectionKey) {
+  const [row] = await db
+    .select()
+    .from(entitySections)
+    .where(and(
+      eq(entitySections.entityKind, kind),
+      eq(entitySections.entityId, entityId),
+      eq(entitySections.sectionKey, key),
+    ));
+  return row;
+}
+
+const BOTH_NO_CHANGE = '{"definition":"no_change","usage":"no_change"}';
+
+describe("ingestPassD — 절 쓰기와 이력", () => {
+  it("새 절을 만들고 create 이력을 남긴다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "flash-attention", 1);
+    const target = await targetOf(db, "flash-attention");
+
+    const r = await ingestPassD(
+      db, target,
+      '{"definition":{"text":"IO를 줄이는 attention 구현","reason":"첫 보강"},"usage":"no_change"}',
+    );
+
+    expect(r).toEqual(counts({ created: 1, noChange: 1 }));
+    const sec = await sectionOf(db, "method", m.id, "definition");
+    expect(sec.text).toBe("IO를 줄이는 attention 구현");
+    expect(sec.actor).toBe("llm");
+    expect(sec.lockedAt).toBeNull();
+
+    const [defRev] = await revisionsOf(db);
+    expect(defRev.action).toBe("create");
+    expect(defRev.before).toBeNull();
+    expect(defRev.after).toBe("IO를 줄이는 attention 구현");
+    expect(defRev.reason).toBe("첫 보강");
+    expect(defRev.actor).toBe("llm");
+    expect(defRev.entityKind).toBe("method");
+    expect(defRev.entityId).toBe(m.id);
+  });
+
+  it("기존 절을 갱신하면 before/after가 이력에 남고 updatedAt이 전진한다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "softmax", 1);
+    await seedSection(db, "method", m.id, "definition", { text: "옛 정의" });
+    const target = await targetOf(db, "softmax");
+
+    const r = await ingestPassD(
+      db, target,
+      '{"definition":{"text":"새 정의","reason":"새 논문 1편 반영"},"usage":"no_change"}',
+    );
+
+    expect(r).toEqual(counts({ updated: 1, noChange: 1 }));
+    const sec = await sectionOf(db, "method", m.id, "definition");
+    expect(sec.text).toBe("새 정의");
+    // defaultNow()는 insert 전용이라 upsert에서 손으로 넣지 않으면 옛 값이 그대로 남는다.
+    expect(sec.updatedAt.getTime()).toBeGreaterThan(OLD_AT.getTime());
+
+    const [defRev] = await revisionsOf(db);
+    expect(defRev.action).toBe("update");
+    expect(defRev.before).toBe("옛 정의");
+    expect(defRev.after).toBe("새 정의");
+    expect(defRev.reason).toBe("새 논문 1편 반영");
+  });
+
+  // 이름이 "섞이지 않는다"였으나 이 시드에는 method 엔티티가 없어 섞임을 만들 수 없다 — 실제로 검사하는
+  // 것은 "kind를 하드코딩하지 않고 target에서 가져온다"뿐이다(다형 저장소의 kind 격리는 로더의 책임이고
+  // tests/classify/entity-description.test.ts가 잡는다). 이름을 검사 내용에 맞췄다.
+  it("분야(task)도 같은 경로로 처리된다 — 절·이력의 kind를 target에서 가져온다", async () => {
+    const db = await createTestDb();
+    const t = await seedTask(db, "language-modeling", 1);
+    const target = await targetOf(db, "language-modeling");
+
+    const r = await ingestPassD(db, target, '{"definition":{"text":"분야 정의","reason":"첫 보강"},"usage":"no_change"}');
+
+    expect(r.created).toBe(1);
+    const sec = await sectionOf(db, "task", t.id, "definition");
+    expect(sec.text).toBe("분야 정의");
+    // ⚠ 행 수를 먼저 못박는다 — 이것이 없으면 이력 0행에서 아래 every()가 공허하게 참이 되어,
+    // 이력 기록을 통째로 없애도 이 테스트만 초록으로 남는다(리뷰어가 실제로 그 구멍을 실측했다).
+    const revs = await revisionsOf(db);
+    expect(revs).toHaveLength(2);
+    expect(revs.every((x) => x.entityKind === "task")).toBe(true);
+  });
+});
+
+/**
+ * 원자성·입도. 이 두 판단(트랜잭션을 쓴다 / 절이 아니라 **엔티티** 단위로 묶는다)은 성공 경로에서
+ * 아무 흔적도 남기지 않아, 실패를 주입하지 않으면 트랜잭션을 통째로 빼도 테스트가 초록이었다.
+ *
+ * 실패를 **마지막 절에서만** 일으키는 것이 이 테스트의 핵심이다. 첫 절에서 터뜨리면 절 단위 트랜잭션도
+ * 같은 결과(0행·0행)를 내 입도가 구분되지 않는다. 앞 절들을 성공시키고 마지막에서 터뜨리면 세 구현이
+ * 서로 다른 상태를 남긴다(절이 2개일 때):
+ *   엔티티 단위(현행) → 절 0 · 이력 0   (전부 되돌아간다)
+ *   절 단위          → 절 1 · 이력 1   (첫 절만 커밋 = "검토 완료"인데 나머지는 영영 미검토)
+ *   트랜잭션 없음     → 절 2 · 이력 1   (본문은 둘 다 바뀌었는데 이력은 하나뿐)
+ *
+ * ⚠ 그래서 주입 지점을 `"usage"`로 **적지 않고** SECTION_KEYS의 마지막 원소로 **유도한다**. 하드코딩하면
+ * 이 테스트의 판별력이 SECTION_KEYS의 순서에 조용히 묶인다 — 순서를 뒤집으면(그 배열은 절 어휘의 단일
+ * 원천이라 절이 늘거나 재배열될 수 있다) 주입이 첫 절로 옮겨가 입도를 못 가르고, 그 뒤에 트랜잭션을 절
+ * 단위로 좁혀도 아무도 못 잡는다(리뷰어가 두 무력화를 겹쳐 실측한 구멍이다). 유도하면 주입 지점이 함께
+ * 움직여 테스트가 계속 유효하다.
+ */
+const FAIL_KEY = SECTION_KEYS[SECTION_KEYS.length - 1];
+
+describe("ingestPassD — 원자성(엔티티 단위)", () => {
+  it("이력 기록이 깨지면 그 회차의 절 쓰기도 함께 되돌아간다", async () => {
+    // 유도가 성립하는 전제: 절이 2개 이상이어야 "마지막 절 ≠ 첫 절"이라 입도가 갈린다. 절이 하나로
+    // 줄면 이 테스트는 원자성만 잡고 입도는 못 잡으므로, 조용히 약해지지 않게 여기서 먼저 깨진다.
+    expect(SECTION_KEYS.length).toBeGreaterThanOrEqual(2);
+
+    const db = await createTestDb();
+    await seedMethod(db, "atomic", 1);
+    const target = await targetOf(db, "atomic");
+    // 실패 주입: 마지막 절의 이력 insert만 깨뜨린다(FK·NOT NULL 위반과 달리 **절을 고르는** 조건이라
+    // "마지막 절에서만 터진다"를 정확히 만들 수 있다). 절 쓰기는 모든 절에서 정상 동작한다.
+    // sql.raw인 이유: DDL은 바인드 파라미터를 못 받는다(`$1`을 쓰면 08P01로 파싱 단계에서 거절된다).
+    // 보간값은 SECTION_KEYS의 원소라 리터럴 유니온이고 외부 입력이 아니다.
+    await db.execute(
+      sql.raw(`alter table entity_revisions add constraint probe_break_last check (section_key <> '${FAIL_KEY}')`),
+    );
+    // 출력도 어휘에서 만든다 — 절이 늘거나 이름이 바뀌어도 모든 절이 실제로 쓰기를 시도하게 유지한다.
+    const raw = JSON.stringify(
+      Object.fromEntries(SECTION_KEYS.map((k) => [k, { text: `${k} 본문`, reason: "r" }])),
+    );
+
+    await expect(ingestPassD(db, target, raw)).rejects.toThrow();
+
+    // 절만 남고 이력이 없는 상태가 최악이다 — 페이지는 이미 바뀌었는데 게이트는 그 회차를 없던 것으로
+    // 보아 같은 논문으로 또 묻는다. 반대(이력만 남음)도 나쁘다: 기준선은 전진하는데 페이지는 낡은 채다.
+    expect(await db.select().from(entitySections)).toEqual([]);
+    expect(await revisionsOf(db)).toEqual([]);
+  });
+});
+
+describe("ingestPassD — no_change와 수렴", () => {
+  it("no_change도 이력을 남기고 reviewedPaperIds가 현재 링크 전량이다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "dropout", 3);
+    await seedSection(db, "method", m.id, "definition", { text: "옛 정의" });
+    const target = await targetOf(db, "dropout");
+
+    const r = await ingestPassD(db, target, BOTH_NO_CHANGE);
+
+    expect(r).toEqual(counts({ noChange: 2 }));
+    const revs = await revisionsOf(db);
+    expect(revs.map((x) => x.sectionKey)).toEqual(["definition", "usage"]);
+    expect(revs.map((x) => x.action)).toEqual(["no_change", "no_change"]);
+    for (const rev of revs) {
+      expect(rev.reviewedPaperIds).toEqual(target.allPaperIds);
+      expect(rev.reviewedPaperIds).toEqual(m.paperIds);
+      expect(rev.after).toBeNull();
+      expect(rev.reason).toBeNull();
+    }
+    // 절 본문은 손대지 않는다(no_change는 "봤고 바꿀 게 없었다"이지 재작성이 아니다).
+    expect((await sectionOf(db, "method", m.id, "definition")).text).toBe("옛 정의");
+  });
+
+  it("🔴 no_change 이후 같은 개념이 다시 후보가 되지 않는다(수렴)", async () => {
+    const db = await createTestDb();
+    await seedMethod(db, "layer-normalization", 2);
+    const target = await targetOf(db, "layer-normalization");
+
+    await ingestPassD(db, target, BOTH_NO_CHANGE);
+
+    // 게이트를 실제로 다시 부른다 — 인입이 남긴 것이 기준선으로 먹히는지가 이 설계의 성패다.
+    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+  });
+
+  // it.each로 편 이유: for 루프였을 때는 첫 입력이 깨지면 나머지가 돌지 않아 "어떤 종류의 응답이
+  // 깨졌는가"의 폭을 못 봤다(전면 실패인지 한 형태만 회귀인지가 진단의 갈림길이다).
+  //
+  // 기대 집계가 `unparsed: 2`인 것이 이 블록의 핵심이다 — 쓰기는 정상 no_change와 같지만(이력 2행),
+  // **집계에서는 갈린다**. 합쳐 두면 프롬프트 회귀로 응답이 통째로 깨져도 로그가 건강한 회차와 똑같이
+  // 보인다(설계 §9의 "no_change 비율" 지표도 전면 고장을 "거절 100%"로 읽는다).
+  it.each([
+    ["빈 응답", ""],
+    ["빈 객체", "{}"],
+    ["깨진 JSON", "{ 이건 JSON이 아니다 "],
+    ["JSON이 아닌 산문", "no_change"],
+    ["reason 없는 제안", '{"definition":{"text":"이유 없음"}}'],
+  ])("🔴 %s도 기준선을 갱신한다(다시 후보가 되지 않는다)", async (_label, raw) => {
+    const db = await createTestDb();
+    await seedMethod(db, "gelu", 1);
+    const target = await targetOf(db, "gelu");
+
+    const r = await ingestPassD(db, target, raw);
+
+    expect(r).toEqual(counts({ unparsed: 2 }));
+    expect((await revisionsOf(db)).map((x) => x.action)).toEqual(["no_change", "no_change"]);
+    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+  });
+
+  it("파싱 실패는 정상 no_change와 집계에서 갈린다 — 고장을 알아챌 계기", async () => {
+    const db = await createTestDb();
+    await seedMethod(db, "silu", 1);
+    // 한 절은 LLM이 판단해 거절했고, 다른 절은 판정 자체가 없다(형식 위반).
+    const r = await ingestPassD(db, await targetOf(db, "silu"), '{"definition":"no_change","usage":{"text":"이유 없음"}}');
+
+    expect(r).toEqual(counts({ noChange: 1, unparsed: 1 }));
+    // 쓰기는 둘이 같다 — 갈리는 곳은 집계뿐이고, 그래서 기준선은 어느 쪽이든 전진한다.
+    expect((await revisionsOf(db)).map((x) => x.action)).toEqual(["no_change", "no_change"]);
+    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+  });
+
+  it("제안 본문이 현재와 글자 그대로 같으면 no_change로 착지한다(빈 diff 이력을 만들지 않는다)", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "relu", 1);
+    await seedSection(db, "method", m.id, "definition", { text: "똑같은 본문", version: "d0-old" });
+
+    const r = await ingestPassD(
+      db, await targetOf(db, "relu"),
+      '{"definition":{"text":"똑같은 본문","reason":"바꿨다고 주장"},"usage":"no_change"}',
+    );
+
+    // 거절(noChange)과도 갈라 센다 — LLM은 거절한 게 아니라 같은 것을 다시 썼다(§9 "매번 뭐라도 쓴다"의 증거).
+    expect(r).toEqual(counts({ noChange: 1, identical: 1 }));
+    const [defRev] = await revisionsOf(db);
+    // before === after인 행이 남으면 화면이 "마지막 실제 변경"으로 그걸 뽑아(설계 §6·§11) 아무것도 안 바뀐
+    // 회차를 "이 논문 때문에 갱신"으로 주장한다.
+    expect(defRev.action).toBe("no_change");
+    expect(defRev.after).toBeNull();
+    // 절도 다시 쓰지 않는다 — updatedAt·passDVersion이 전진하면 "이 버전이 이 텍스트를 만들었다"가 거짓이 된다.
+    const sec = await sectionOf(db, "method", m.id, "definition");
+    expect(sec.updatedAt.getTime()).toBe(OLD_AT.getTime());
+    expect(sec.passDVersion).toBe("d0-old");
+  });
+
+  it("보강한 뒤 새 논문이 붙으면 다시 후보다(수렴이 영구 침묵이 아니다)", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "adam", 1);
+    await ingestPassD(db, await targetOf(db, "adam"), BOTH_NO_CHANGE);
+    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+
+    const [p] = await db.insert(papers).values({ title: "새 논문" }).returning();
+    await seedMinimalNote(db, p.id); // 노트가 있어야 게이트가 "새 논문"으로 센다(재료 = 링크 ∧ 노트)
+    await db.insert(paperMethods).values({ paperId: p.id, methodId: m.id });
+
+    const again = await selectEnrichTargets(db, 10);
+    expect(again.map((x) => x.slug)).toEqual(["adam"]);
+    expect(again[0].newPaperIds).toEqual([p.id]);
+  });
+});
+
+describe("ingestPassD — passDVersion 기록", () => {
+  it("생성·갱신한 절과 그 이력에 현행 PASS_D_VERSION을 찍는다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "rmsnorm", 1);
+    await seedSection(db, "method", m.id, "usage", { text: "옛 쓰임", version: "d0-old" });
+    const target = await targetOf(db, "rmsnorm");
+
+    await ingestPassD(
+      db, target,
+      '{"definition":{"text":"정의","reason":"첫 보강"},"usage":{"text":"새 쓰임","reason":"갱신"}}',
+    );
+
+    expect((await sectionOf(db, "method", m.id, "definition")).passDVersion).toBe(PASS_D_VERSION);
+    expect((await sectionOf(db, "method", m.id, "usage")).passDVersion).toBe(PASS_D_VERSION);
+    expect((await revisionsOf(db)).map((x) => x.passDVersion)).toEqual([PASS_D_VERSION, PASS_D_VERSION]);
+  });
+
+  it("no_change는 절의 passDVersion을 갱신하지 않는다 — 검토 사실은 이력에만 남는다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "swiglu", 1);
+    await seedSection(db, "method", m.id, "definition", { text: "옛 정의", version: "d0-old" });
+    const target = await targetOf(db, "swiglu");
+
+    await ingestPassD(db, target, BOTH_NO_CHANGE);
+
+    // 절의 passDVersion은 "이 텍스트를 만든 버전"이지 "마지막으로 검토한 버전"이 아니다(schema.ts 컬럼 주석).
+    const sec = await sectionOf(db, "method", m.id, "definition");
+    expect(sec.passDVersion).toBe("d0-old");
+    expect(sec.updatedAt.getTime()).toBe(OLD_AT.getTime());
+    // 반면 이력에는 현행 버전이 찍혀야 게이트의 버전 조건이 수렴한다.
+    expect((await revisionsOf(db))[0].passDVersion).toBe(PASS_D_VERSION);
+  });
+});
+
+describe("ingestPassD — sourcePaperId", () => {
+  it("새 논문이 한 편이면 그 논문을 출처로 남긴다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "rope", 2);
+    // 두 편 중 한 편만 아직 안 본 상태를 만든다.
+    await db.insert(entityRevisions).values({
+      entityKind: "method", entityId: m.id, sectionKey: "definition",
+      action: "no_change", actor: "llm", passDVersion: PASS_D_VERSION,
+      reviewedPaperIds: [m.paperIds[0]],
+    });
+    const target = await targetOf(db, "rope");
+    expect(target.newPaperIds).toEqual([m.paperIds[1]]);
+
+    await ingestPassD(db, target, '{"definition":{"text":"정의","reason":"새 논문 1편"},"usage":"no_change"}');
+
+    // 이번 회차가 남긴 행만 본다(위 시드 이력은 논문 1편만 봤다).
+    const revs = (await revisionsOf(db)).filter((x) => x.reviewedPaperIds.length === 2);
+    expect(revs.map((x) => x.sectionKey)).toEqual(["definition", "usage"]);
+    expect(revs.map((x) => x.sourcePaperId)).toEqual([m.paperIds[1], m.paperIds[1]]);
+  });
+
+  it("새 논문이 여럿이면 출처는 null이다(한 편 탓으로 돌리지 않는다)", async () => {
+    const db = await createTestDb();
+    await seedMethod(db, "moe", 3);
+    const target = await targetOf(db, "moe");
+    expect(target.newPaperIds).toHaveLength(3);
+
+    await ingestPassD(db, target, '{"definition":{"text":"정의","reason":"새 논문 3편"},"usage":"no_change"}');
+
+    const revs = await revisionsOf(db);
+    expect(revs.map((x) => x.sectionKey)).toEqual(["definition", "usage"]);
+    expect(revs.map((x) => x.sourcePaperId)).toEqual([null, null]);
+  });
+});
+
+describe("ingestPassD — 잠긴 절", () => {
+  it("🔴 잠긴 절은 LLM이 값을 보내도 절도 이력도 건드리지 않는다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "mla", 1);
+    await seedSection(db, "method", m.id, "definition", { text: "내가 쓴 정의", locked: true, actor: "user" });
+    const target = await targetOf(db, "mla");
+
+    const r = await ingestPassD(
+      db, target,
+      '{"definition":{"text":"덮어쓰기","reason":"LLM이 잠금을 모른다"},"usage":"no_change"}',
+    );
+
+    expect(r).toEqual(counts({ noChange: 1, skippedLocked: 1 }));
+    const sec = await sectionOf(db, "method", m.id, "definition");
+    expect(sec.text).toBe("내가 쓴 정의");
+    expect(sec.actor).toBe("user");
+    expect(sec.passDVersion).toBe("d0-old");
+    expect(sec.updatedAt.getTime()).toBe(OLD_AT.getTime());
+    // 검토하지 않았으므로 no_change가 아니다 — 이력 자체가 없다("봤고 바꿀 게 없었다"와 뜻이 다르다).
+    const revs = await revisionsOf(db);
+    expect(revs.map((x) => x.sectionKey)).toEqual(["usage"]);
+  });
+
+  it("잠긴 절이 하나여도 남은 절의 이력이 기준선을 갱신한다(수렴)", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "gqa", 1);
+    await seedSection(db, "method", m.id, "definition", { text: "내가 쓴 정의", locked: true, actor: "user" });
+
+    await ingestPassD(db, await targetOf(db, "gqa"), BOTH_NO_CHANGE);
+
+    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+  });
+
+  it("두 절이 다 잠기면 인입은 아무것도 남기지 않는다 — 그 수렴은 게이트가 책임진다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "sdpa", 1);
+    await seedSection(db, "method", m.id, "definition", { text: "내 정의", locked: true, actor: "user" });
+    await seedSection(db, "method", m.id, "usage", { text: "내 쓰임", locked: true, actor: "user" });
+
+    // ① 게이트가 애초에 이 엔티티를 후보로 내지 않는다(전 절 잠김 제외 — enrich-targets.ts).
+    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+
+    // ② 그래서 인입은 불릴 일이 없지만, 불려도 절·이력을 건드리지 않는다. 이력이 없으니 기준선도
+    //    갱신되지 않는데, 그것이 무한 재선정이 되지 않는 이유가 바로 ①이다(둘이 맞물려야 수렴한다).
+    const r = await ingestPassD(db, await handMadeTarget(db, "method", m), BOTH_NO_CHANGE);
+
+    expect(r).toEqual(counts({ skippedLocked: 2 }));
+    expect(await revisionsOf(db)).toEqual([]);
+    expect((await sectionOf(db, "method", m.id, "definition")).text).toBe("내 정의");
+    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+  });
+});

@@ -5,7 +5,12 @@
  */
 export type NoteRunPolicy = {
   enabled: boolean;
-  limitPerRun: number;
+  limitPerRun: number; // 회당 논문 수(Pass A→B)
+  /**
+   * 회당 개념·분야 수(Pass D). 논문 예산과 **별개 숫자**다 — 논문 1편은 claude -p 2회, 개념 1종은
+   * 1회라 한 숫자로 합치면 회당 호출 수 예측이 깨진다(설계 §8). 0 = 끔(아래 기본값 주석).
+   */
+  enrichLimitPerRun: number;
   windowStartHour: number; // 로컬 시(포함)
   windowEndHour: number; // 로컬 시(제외). start>end면 자정 넘김. start==end면 24시간.
   model: string | null;
@@ -16,12 +21,39 @@ export type NoteRunPolicy = {
 export const DEFAULT_POLICY: NoteRunPolicy = {
   enabled: true,
   limitPerRun: 10,
+  /**
+   * Pass D 기본값이 **0(끔)**인 이유. 예약 러너와 /status "지금 실행"은 `--pass`를 넘기지 않아
+   * both이고, both는 이제 D를 포함한다. 스케줄 간격이 1시간이라 기본값이 5면 사람이 Pass D 산출을
+   * **한 번도 보기 전에** 하루 120회 호출이 나간다. 사용자가 산출을 확인한 뒤 /status에서 올린다.
+   * (그래서 API도 0을 **허용**한다 — 올린 뒤 다시 끌 수 없으면 그 판단이 일방통행이 된다.)
+   */
+  enrichLimitPerRun: 0,
   windowStartHour: 0,
   windowEndHour: 8,
   model: null,
   effort: null,
   runNowRequested: false,
 };
+
+/**
+ * /status 저장 폼이 POST하는 필드 — **입력 컨트롤과 별개 위치**라 컨트롤만 늘리면 화면은 바뀌는데
+ * 저장이 조용히 무시된다(effort 작업에서 실제로 놓칠 뻔한 자리). 그 목록을 화면에서 떼어 여기 두고
+ * 테스트가 구조로 잡는다(tests/notes/run-policy.test.ts — 정책에 필드가 늘면 먼저 빨개진다).
+ *
+ * `runNowRequested`만 빠진다: 저장 폼이 아니라 "지금 실행" 버튼의 몫이고(true로만 세울 수 있다),
+ * false는 러너가 1회성으로 소비한다.
+ */
+export function policySavePayload(p: NoteRunPolicy): Omit<NoteRunPolicy, "runNowRequested"> {
+  return {
+    enabled: p.enabled,
+    limitPerRun: p.limitPerRun,
+    enrichLimitPerRun: p.enrichLimitPerRun,
+    windowStartHour: p.windowStartHour,
+    windowEndHour: p.windowEndHour,
+    model: p.model,
+    effort: p.effort,
+  };
+}
 
 export type RunDecision = {
   run: boolean;

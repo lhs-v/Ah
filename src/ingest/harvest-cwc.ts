@@ -6,7 +6,7 @@ import type { Db } from "@/db/client";
 import type { CwcArea, CwcTask, CwcMethod, CwcPaper, BenchEval } from "./cwc";
 import { emitPaperEvent } from "@/events/paper-events";
 
-/** CWC 원천 설명의 변경 판정 입력 — 우리 층(curatedDescription)은 여기 끼어들지 않는다. */
+/** CWC 원천 설명의 변경 판정 입력 — 우리 층(entity_sections)은 여기 끼어들지 않는다. */
 export type DescriptionChange = { before: string | null; after: string | null };
 
 /**
@@ -68,9 +68,10 @@ export async function syncCwcTaxonomy(
     });
   }
   for (const t of ts) {
-    // set:에 curatedDescription(우리 층)을 절대 넣지 말 것 — 주간 러너가 우리가 쓴 설명을
-    // 조용히 지운다. description은 CWC 원천의 사본이라 덮어써도 된다(층 분리, 2026-08-04).
-    // 계약: tests/ingest/harvest-cwc.test.ts "재수확 불가침 계약 — curatedDescription".
+    // 이 파일은 **entity_sections에 절대 쓰지 않는다** — 그게 우리 층이고, 주간 러너(일요일 03:00)가
+    // 우리가 쓴 설명을 조용히 지우는 것을 막는 것이 층 분리의 이유다. description은 CWC 원천의
+    // 사본이라 덮어써도 된다(2026-08-04 층 분리 → 08-05 컬럼→절 이관).
+    // 계약: tests/ingest/harvest-cwc.test.ts "재수확 불가침 계약 — entity_sections(우리 층)".
     await db.insert(tasks).values(t).onConflictDoUpdate({
       target: tasks.cwcId,
       set: {
@@ -101,7 +102,7 @@ export async function seedCwcMethods(
       ms.map((m) => ({ before: prior.get(m.cwcId) ?? null, after: m.description })),
     );
     for (const m of ms) {
-      // 위 syncCwcTaxonomy와 같은 계약 — curatedDescription은 set:에서 영구 제외.
+      // 위 syncCwcTaxonomy와 같은 계약 — 이 경로도 entity_sections를 건드리지 않는다.
       await db.insert(methods).values({ ...m, origin: "cwc", status: "active" }).onConflictDoUpdate({
         target: methods.cwcId,
         set: {

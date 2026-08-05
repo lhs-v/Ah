@@ -2,6 +2,12 @@
 // 개정 시 해당 pass의 버전을 올려야 재생성 판정이 작동한다(§7 리스크 3).
 import { NOTE_SECTIONS, type NoteSection, type NoteSections, type NoteSignals } from "./types";
 import type { FactPackage, SystemPackage } from "./context-package";
+import { SECTION_KEYS } from "@/db/schema";
+import type { EntityKind, EntitySectionEntry, SectionKey } from "@/classify/entity-description";
+// EXCERPT_CHARS는 값으로 가져온다 — 아래 PASS_D_EXCERPT_RULE이 그 숫자를 LLM에게 말해 주기 때문에
+// 문자열로 복제하면 수집 쪽 상수를 고치는 순간 프롬프트가 조용히 거짓말을 한다(같은 사실을 두 곳이
+// 각자 선언하는 패턴). 순환은 없다: enrich-excerpts는 이 파일을 import하지 않는다.
+import { EXCERPT_CHARS, type Excerpt } from "@/classify/enrich-excerpts";
 
 // h1-3(사용자 검수): mermaid 제거 — 순수 markdown(표·화살표·목록)으로 흐름을 표현해 앱·Confluence
 //   어디서든 별도 렌더러 없이 읽히게(§2). mermaid는 렌더러 의존이라 붙여넣는 곳에서 코드로 보임.
@@ -17,6 +23,23 @@ import type { FactPackage, SystemPackage } from "./context-package";
 // 올릴 때 무슨 일이 일어나는지: PASS_A_VERSION↑ → 노트 재생성(A+B 전부·비쌈) · PASS_B_VERSION↑ → 분류 제안만 재실행.
 export const PASS_A_VERSION = "h1-4";
 export const PASS_B_VERSION = "h1-4";
+
+// Pass D(개념·분야 절 보강)는 논문이 아니라 **개념·분야**가 단위라 A/B와 값 계열을 공유하지 않는다 —
+// 그래서 "h1-4"가 아니라 자기 계열("d1-0")에서 출발한다. A/B가 논문 노트를 다시 만드는 것과 달리
+// D를 올리면 재검토되는 것은 절이고, 두 축은 서로를 무효화하지 않는다.
+//
+// ⚠ **그 분리의 대가 — 노트가 바뀌어도 D는 모른다.** D 게이트의 기준선은 "논문 집합 + 자기 버전"이라
+//   (enrich-targets.ts) 노트 **내용**의 변화에는 눈이 없다. PASS_A_VERSION이나 PASS_B_VERSION을 올려
+//   노트를 통째로 다시 만들어도 **링크 집합이 그대로면 그 개념은 D의 후보가 되지 않고**, 그 페이지의
+//   절은 이미 존재하지 않는 노트에서 뽑은 문장을 계속 보여준다(실측: 노트 본문 전면 교체 → A 큐 1편·
+//   D 큐 0종·절 텍스트 그대로). 로그·카운터에도 신호가 없다 — 게이트는 침묵한다.
+//   대처는 하나뿐이다: **A·B를 올려 노트를 다시 만들었고 그 결과가 개념·분야 페이지에 닿아야 한다면
+//   PASS_D_VERSION도 함께 올린다.** (동반 상향의 비용은 아래 "올릴 때 무슨 일이" 문단 그대로다.)
+//
+// 올릴 때 무슨 일이 일어나는지: PASS_D_VERSION↑ → **새 논문이 한 편도 안 붙었어도** 개념·분야 전량이
+//   보강 후보로 돌아온다(selectEnrichTargets의 게이트 둘째 항 — schema.ts entityRevisions 헤더의 계약).
+//   즉 이 값을 올리는 것은 그 회차부터 255+86개가 큐에 서는 일이니, 프롬프트를 실제로 고쳤을 때만 올린다.
+export const PASS_D_VERSION = "d1-0";
 
 const TERM_RULE =
   "연구 용어(모델명·기법·지표 — 예: transformer, attention, ablation, BLEU)는 영어 원형을 보존하고 번역하지 마라. 설명 문장은 한국어로 쓴다.";
@@ -110,5 +133,169 @@ export function buildPassBPrompt(input: {
     `# 논문: ${input.title}`,
     `# 노트 신호: ${JSON.stringify(input.signals)}`,
     `# 노트 요약:\n${input.sectionsDigest}`,
+  ].join("\n\n");
+}
+
+// ── Pass D(개념·분야 절 보강) ──────────────────────────────────────────────
+//
+// A/B와 다른 점 하나가 이 아래 전부를 지배한다: **아무것도 안 하는 것이 정답인 경우가 많다.**
+// Pass A는 노트가 없어서 부르고 Pass B는 분류가 없어서 부르지만, D는 이미 쓸 만한 절이 있는 개념에도
+// 새 논문이 붙을 때마다 다시 묻는다. 그래서 프롬프트가 은연중에 "뭐라도 써라"로 읽히면 절이 회차마다
+// 흔들리고(설계 §9 지표: `no_change` 비율이 0%에 가까우면 매번 뭐라도 쓰는 것), 사용자는 자기가 읽던
+// 문장이 이유 없이 바뀌는 페이지를 갖게 된다. 아래 규칙들은 그 압력을 빼는 데 대부분을 쓴다.
+//
+// 규칙 재사용: `TERM_RULE`은 **그대로** 쓴다(개념 페이지와 논문 노트의 어투·용어가 갈리면 안 된다).
+// `NO_FABRICATION`은 못 쓴다 — 그 문장은 `anchors`에 원문 인용을 담고 근거가 없으면 섹션 `status`를
+// `insufficient`/`na`로 표기하라고 지시하는데, Pass D 출력에는 그 두 필드가 아예 없다. 없는 필드를
+// 요구하는 지시를 섞으면 LLM이 출력 형식을 창작한다. 그래서 **취지만** `PASS_D_GROUNDING_RULE`로 옮겼다.
+// 나머지(`SUMMARY_RULE`·`MD_STRUCTURE`·`TABLE_ANCHOR_RULE`·`DATASET_RULE`)는 전부 "논문 본문을 읽고
+// 11섹션 노트를 쓴다"는 Pass A의 과업에 묶인 문장이라 여기 올 자리가 없다.
+//
+// 아래 규칙 문장이 개념("이 개념")·분야("이 분야")를 가리지 않고 **"이 항목"**으로 말하는 이유는
+// 한국어 조사 때문이다: `개념`은 받침이 있고 `분야`는 없어 "이 개념이/이 분야가"처럼 조사가 갈린다.
+// 규칙을 kind별 함수로 만들면 문구가 두 벌이 되고 한쪽만 고쳐지는 드리프트가 생긴다 — 받침이 고정된
+// 낱말 하나를 쓰면 상수 한 벌로 끝난다. 어느 항목인지는 바로 아래 `# 개념:`/`# 분야:` 헤더가 밝힌다.
+
+const PASS_D_NO_CHANGE_RULE =
+  "절마다 **먼저 판단하라 — 바꿀 것이 있는가.** 없으면 그 절의 답을 \"no_change\"로 하라. 이것은 정상적이고 흔한 답이다. " +
+  "발췌가 현재 본문에 이미 담긴 내용만 되풀이하거나 이 항목에 대해 새로 알려 주는 것이 없으면 no_change다. " +
+  "표현을 다듬거나 문장을 매끄럽게 하려고 고쳐 쓰지 마라 — 내용이 실제로 늘거나 틀린 것이 바로잡힐 때만 새 본문을 써라. " +
+  "요청된 절이 전부 no_change여도 된다. 나는 절이 흔들리지 않는 쪽을 더 원한다.";
+
+// NO_FABRICATION의 취지(발췌에 없는 것을 지어내지 마라)를 Pass D의 재료 구성에 맞춰 옮긴 것.
+// "근거는 셋뿐"이라고 못박는 이유: 개념 이름만 보면 LLM은 일반 지식으로 그럴듯한 정의를 얼마든지
+// 쓸 수 있고, 그러면 이 페이지는 내 서재를 안 읽어도 나오는 백과사전 문장으로 채워진다.
+const PASS_D_GROUNDING_RULE =
+  "근거는 셋뿐이다 — 아래 CWC 원문 · 발췌 · 현재 절 본문. 이 셋에 없는 사실을 지어내지 마라. " +
+  "네가 이 항목에 대해 따로 아는 지식을 끌어와 채우지 마라: 이 페이지는 일반 백과사전이 아니라 **내 서재가 실제로 담고 있는 것**을 적는 자리다. " +
+  "재료가 얇으면 얇은 대로 짧게 쓰고, 쓸 것이 없으면 no_change다. 확실하지 않은 것을 단정하지 마라.";
+
+// 발췌 두 층의 무게 차이(설계 §5 "결과의 성격을 정직하게 적어둔다"). 이 문단이 없으면 LLM은 `요약`
+// 발췌를 `언급` 발췌처럼 읽어 "이 개념은 …이다"를 논문 요약에서 길어 온다 — 매칭률이 20~40%라
+// 그 오독이 다수 경로가 된다(enrich-excerpts.ts 헤더의 실측).
+//
+// 마지막 문장("전혀 다루지 않는 요약도 있다")은 조립된 프롬프트를 실 DB로 눈으로 보고 넣었다.
+// `agent-skills`에 딸려 온 요약 발췌 3건이 DPO·Gemini 2.5·TÜLU 3였는데 **셋 다 agent skills를 한
+// 글자도 다루지 않는다.** 링크가 Pass B의 signals로 붙지 본문 언급으로 붙지 않으니 결함이 아니라
+// 정상 경로다 — 그런데 그 사실을 말해 주지 않으면 LLM은 건네받은 발췌를 전부 관련 있는 것으로 읽고,
+// usage 절이 "이 개념에 이런 논문들이 걸려 있다"는 논문 나열이 된다(설계 §9가 예고한 위험 그대로).
+// 발췌를 **뺄 수 있다**고 알려 주는 것이 그 자리에서 no_change로 가는 유일한 길이다.
+const PASS_D_EXCERPT_RULE =
+  "발췌는 두 층이고 무게가 다르다. `언급` 발췌는 그 논문 노트가 이 항목을 실제로 다룬 대목이라, 이 항목이 무엇인지에 대한 근거로 쓸 수 있다. " +
+  "`요약` 발췌는 그 논문이 무엇인지에 대한 요약일 뿐 이 항목을 설명한 것이 아니다 — 요약 발췌만 보고 \"이 항목은 …이다\"를 쓰지 마라. " +
+  "요약 발췌가 뒷받침하는 것은 \"이 항목이 어떤 논문들에서 쓰이는가\"까지다. " +
+  "요약 발췌가 이 항목을 전혀 다루지 않는 경우도 흔하다(링크는 노트 본문의 언급이 아니라 다른 신호로 붙는다) — 그런 발췌는 근거로 쓰지 말고 빼라. 남는 재료가 없으면 no_change다. " +
+  `발췌는 ${EXCERPT_CHARS}자에서 잘리고 잘린 자리에 …가 붙어 있다 — 잘린 문장 너머를 추측하지 마라.`;
+
+/** 절이 답해야 하는 질문. 화면 라벨이 아니라 **프롬프트용 문구**라 여기 산다(설계 §4 층 우선순위). */
+const PASS_D_SECTION_LABEL: Record<SectionKey, string> = {
+  definition: "무엇인가(화면에서 CWC 원문을 대체하는 자리)",
+  usage: "내 서재에서 어떻게 쓰이는가(CWC에 대응 원천이 없는 자리)",
+};
+
+/** 노트 섹션 키 → 한국어 라벨. `언급` 발췌가 노트의 어느 대목에서 왔는지 밝히는 데만 쓴다. */
+const NOTE_SECTION_LABEL = new Map<string, string>(NOTE_SECTIONS.map((s) => [s.key, s.label]));
+
+/**
+ * 제목이 없는 논문의 표기.
+ *
+ * `papers.title`이 nullable이라 발췌가 빈 제목을 들고 올 수 있다(enrich-excerpts.ts가 "Task 6이
+ * 정하라"로 넘긴 자리). 셋 중에서 골랐다:
+ *   ① 논문 id 노출 — 36자짜리 uuid가 항목마다 붙는데 LLM에게 아무 의미도 없다(제목 대신 쓸 수 없다).
+ *   ② 그 발췌를 제외 — 본문은 멀쩡한데 제목이 없다는 이유로 근거를 버리는 것이고, 수집 비용도 이미 치렀다.
+ *   ③ **이 표기로 세운다** ← 채택.
+ * 근거는 발췌를 `[1]`·`[2]`로 **번호 매겨 내보낸다**는 점이다 — 항목을 서로 구분하는 일은 번호가
+ * 이미 하고 있어서, 제목이 비어도 두 논문이 한 논문으로 뭉쳐 읽히지 않는다. 빈 자리를 그대로 두면
+ * LLM이 그것을 서식 오류로 읽거나 앞 항목의 제목을 이어 붙일 수 있으니 없다는 사실만 명시한다.
+ * 잃는 것은 그 한 편을 이름으로 지칭하는 능력뿐이고, 그건 ①·②로도 못 얻는다.
+ */
+const UNTITLED_PAPER = "(제목 없음)";
+
+/**
+ * Pass D 프롬프트. 게이트(`selectEnrichTargets`)의 `EnrichTarget`과 발췌 수집(`collectEnrichExcerpts`)의
+ * `Excerpt[]`를 **그대로** 받는다 — 러너가 중간 변환을 하지 않게 하는 것이 이 시그니처의 목적이다.
+ * (`target`은 구조적 부분집합으로 받는다. 이 파일이 `enrich-targets`를 import하면 그쪽이 이미 여기서
+ * `PASS_D_VERSION`을 가져가므로 import 순환이 된다 — 타입만 쓰더라도 방향을 만들지 않는 편이 낫다.)
+ *
+ * 잠긴 절은 **맥락으로는 주되 출력 형식에서 뺀다.** 아예 안 보여주면 LLM이 나머지 절을 쓸 때 이미
+ * 잠긴 절이 말한 것을 모르고 중복해 쓴다(두 절이 같은 말을 하는 페이지가 된다). 반대로 출력에 넣게
+ * 두면 인입이 버릴 값을 생성하느라 토큰을 쓰고, 무엇보다 "고쳐도 된다"는 신호를 준다.
+ *
+ * 전 절이 잠긴 엔티티는 게이트가 후보에서 제외하므로(enrich-targets.ts `allSectionsLocked`) 요청할
+ * 절이 0개인 프롬프트는 정상 경로에서 나오지 않는다. 그래도 그 입력이 오면 출력 형식이 `{}`가 되고
+ * 잠금 안내가 두 절을 다 열거하므로, 결과는 "답할 것이 없다"로 정직하게 읽힌다.
+ */
+export function buildPassDPrompt(input: {
+  target: {
+    kind: EntityKind;
+    name: string;
+    slug: string;
+    cwcDescription: string | null;
+    aliases: string[];
+    sections: EntitySectionEntry;
+  };
+  excerpts: readonly Excerpt[];
+}): string {
+  const { target, excerpts } = input;
+  const noun = target.kind === "method" ? "개념" : "분야";
+
+  // 잠금 판정은 `lockedAt` 하나다(entity_sections 컬럼 주석 — `actor='user'`가 아니다). 절이 아예
+  // 없으면 잠기지 않은 것이고, 빈 절도 쓸 자리다.
+  const openKeys = SECTION_KEYS.filter((k) => target.sections[k]?.lockedAt == null);
+  const lockedKeys = SECTION_KEYS.filter((k) => target.sections[k]?.lockedAt != null);
+
+  const sectionBlock = SECTION_KEYS.map((key) => {
+    const cur = target.sections[key];
+    const head = `## ${key} — ${PASS_D_SECTION_LABEL[key]}`;
+    if (cur?.lockedAt != null)
+      return `${head} [잠김]\n(사용자가 직접 쓴 절이다. 맥락으로만 읽고 **출력에 포함하지 마라** — 이 절은 고칠 수 없다.)\n${cur.text}`;
+    if (cur == null || cur.text.trim() === "")
+      return `${head}\n(아직 없음 — 이번에 새로 만들 수 있는 자리다. 재료가 없으면 만들지 않아도 된다.)`;
+    return `${head}\n${cur.text}`;
+  }).join("\n\n");
+
+  const excerptBlock =
+    excerpts.length === 0
+      ? "(없음 — 이번에 보여줄 발췌가 없다. 새 근거가 없으므로 no_change가 맞는 답이다.)"
+      : excerpts
+          .map((ex, i) => {
+            const title = ex.paperTitle.trim() === "" ? UNTITLED_PAPER : ex.paperTitle;
+            const head =
+              ex.kind === "section"
+                ? `## [${i + 1}] 언급 — 이 논문 노트가 이 항목을 실제로 다룬 대목 (노트 절: ${NOTE_SECTION_LABEL.get(ex.sectionKey) ?? ex.sectionKey})`
+                : `## [${i + 1}] 요약 — 이 논문이 무엇인지에 대한 요약(이 항목을 설명한 것이 아니다)`;
+            return `${head}\n논문: ${title}\n${ex.text}`;
+          })
+          .join("\n\n");
+
+  const format = openKeys.map((k) => `"${k}": {"text": string, "reason": string} | "no_change"`).join(", ");
+  const cwc =
+    target.cwcDescription != null && target.cwcDescription.trim() !== ""
+      ? target.cwcDescription
+      : `(없음 — CWC에 이 ${noun}의 설명이 없다. definition 절은 발췌만으로 써야 한다.)`;
+
+  return [
+    `너는 개인 논문 서재의 ${noun} 페이지를 관리한다. 아래 ${noun}의 절을 하나씩 검토하고, **바꿀 것이 있는 절만** 새 본문을 써라. JSON으로만 출력(설명·서문 금지).`,
+    TERM_RULE,
+    PASS_D_NO_CHANGE_RULE,
+    PASS_D_GROUNDING_RULE,
+    PASS_D_EXCERPT_RULE,
+    [
+      `출력 형식(JSON): {${format}}`,
+      // 길이 지침. 숫자를 주지 않는 이유는 그 숫자가 곧 채워야 할 분량으로 읽히기 때문이다 —
+      // 이 프롬프트에서 제일 경계하는 것이 "뭐라도 써라"라는 압력이라 상한이 아니라 허가로 적는다.
+      `reason은 무엇이 왜 바뀌었는지 한국어 한 줄. 본문(text)은 마크다운 산문으로, 표제 없이 바로 내용부터. 짧아도 된다 — 근거가 뒷받침하는 만큼만 쓰고 길이를 채우려 하지 마라.`,
+      ...(lockedKeys.length > 0
+        ? [`잠긴 절(${lockedKeys.join(", ")})은 출력에 넣지 마라 — 넣어도 버려진다.`]
+        : []),
+    ].join("\n"),
+    `# ${noun}: ${target.name} (slug: ${target.slug})` +
+      (target.aliases.length > 0 ? `\n표기 변형(발췌에 이 이름으로 나올 수 있다): ${target.aliases.join(", ")}` : ""),
+    `# CWC 원문 설명(영어 원천 — 참고용):\n${cwc}`,
+    `# 현재 절\n${sectionBlock}`,
+    `# 발췌 ${excerpts.length}건 — 이 ${noun}에 링크된 논문의 노트에서\n${excerptBlock}`,
+    // 마지막 한 줄. 발췌가 최대 47편 × 400자라 위 지시가 멀어지는데, 여기서 압박이 아니라 **허가**를
+    // 되풀이하는 것이 요점이다 — 프롬프트의 마지막 문장이 "써라"로 끝나면 no_change가 어려워진다.
+    `이제 위 출력 형식의 JSON만 출력하라. 바꿀 것이 없는 절은 "no_change"다.`,
   ].join("\n\n");
 }

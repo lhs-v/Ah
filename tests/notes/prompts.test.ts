@@ -1,6 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { buildPassAPrompt, buildPassBPrompt, buildSectionsDigest, PASS_A_VERSION, PASS_B_VERSION } from "@/notes/prompts";
+import {
+  buildPassAPrompt, buildPassBPrompt, buildPassDPrompt, buildSectionsDigest,
+  PASS_A_VERSION, PASS_B_VERSION,
+} from "@/notes/prompts";
 import type { NoteSections } from "@/notes/types";
+import type { EnrichTarget } from "@/classify/enrich-targets";
+import { EXCERPT_CHARS, type Excerpt } from "@/classify/enrich-excerpts";
 
 describe("prompts", () => {
   it("PASS_A_VERSION·PASS_B_VERSION은 둘 다 h1-4에서 출발한다(기존 노트가 그 값으로 기록됨)", () => {
@@ -85,5 +90,132 @@ describe("buildSectionsDigest", () => {
       prior_limits: sec("한계", "insufficient"),
     } as unknown as NoteSections;
     expect(buildSectionsDigest(sections)).toBe("## 기존 접근법 한계\n한계");
+  });
+});
+
+// buildPassDPrompt — 개념·분야 절 보강(Pass D). 이 프롬프트 하나가 LLM에게 "절별로 바꿀 게 있나,
+// 없으면 no_change"를 묻는다. 아래 계약들은 그 판단이 성립하기 위한 최소 조건이다.
+describe("buildPassDPrompt", () => {
+  // ⚠ 타입을 EnrichTarget으로 못박는다 — 게이트(selectEnrichTargets)의 산출을 러너가 **중간 변환 없이**
+  // 그대로 넘길 수 있어야 한다는 계약이다. 필드가 하나라도 안 맞으면 여기서 tsc가 빨개진다.
+  const target = (over: Partial<EnrichTarget> = {}): EnrichTarget => ({
+    kind: "method",
+    id: "11111111-1111-1111-1111-111111111111",
+    slug: "flash-attention",
+    name: "Flash Attention",
+    cwcDescription: "FlashAttention is an IO-aware exact attention algorithm.",
+    aliases: [],
+    sections: {},
+    newPaperIds: [],
+    allPaperIds: [],
+    ...over,
+  });
+  const row = (text: string, lockedAt: Date | null = null) =>
+    ({ text, actor: "llm" as const, lockedAt, updatedAt: new Date("2026-08-05") });
+
+  const sectionEx: Excerpt = {
+    kind: "section", paperId: "p1", paperTitle: "Attention Is All You Need",
+    sectionKey: "components", text: "…Flash Attention을 각 블록에 두어 IO를 줄인다…",
+  };
+  const summaryEx: Excerpt = {
+    kind: "summary", paperId: "p2", paperTitle: "GPT-3",
+    text: "이 논문은 175B 파라미터 언어모델의 few-shot 능력을 보인다.",
+  };
+  /** 출력 형식 한 줄만 떼어 본다 — "무엇을 답하라고 요청했는가"는 이 줄이 전부다. */
+  const formatLine = (p: string) => p.split("\n").find((l) => l.startsWith("출력 형식(JSON):")) ?? "";
+
+  it("잠긴 절은 맥락으로 주되 출력 대상에서 뺀다", () => {
+    const p = buildPassDPrompt({
+      target: target({ sections: { definition: row("내가 직접 쓴 정의", new Date("2026-08-01")) } }),
+      excerpts: [sectionEx],
+    });
+    expect(p).toContain("내가 직접 쓴 정의"); // 맥락으로는 준다(나머지를 일관되게 쓰려면 알아야 한다)
+    expect(p).toMatch(/\[잠김\][\s\S]*출력에 포함하지 마라/);
+    expect(formatLine(p)).toContain('"usage"');
+    expect(formatLine(p)).not.toContain("definition"); // 수정 대상에서 제외
+  });
+
+  it("아직 없는 절은 '새로 만드는 자리'임이 드러난다", () => {
+    const p = buildPassDPrompt({ target: target(), excerpts: [] });
+    expect(p).toContain("(아직 없음");
+    expect(formatLine(p)).toContain('"definition"');
+    expect(formatLine(p)).toContain('"usage"');
+  });
+
+  it("발췌의 두 층을 다르게 소개한다 — 요약을 언급처럼 믿지 않게", () => {
+    const p = buildPassDPrompt({ target: target(), excerpts: [sectionEx, summaryEx] });
+    expect(p).toContain("[1] 언급");
+    expect(p).toContain("[2] 요약");
+    expect(p).toContain("주요 구성요소"); // 노트 절 라벨(NOTE_SECTIONS)로 어느 대목인지 밝힌다
+    expect(p).toContain("요약 발췌만 보고"); // 후자를 전자처럼 쓰지 말라는 명시 지시
+    expect(p).toContain("Attention Is All You Need");
+    expect(p).toContain("GPT-3");
+  });
+
+  // 실 DB 실측(2026-08-05)에서 나온 계약. `agent-skills`의 발췌 3건이 DPO·Gemini 2.5·TÜLU 3의 노트
+  // 요약이었는데 **셋 다 agent skills를 한 글자도 다루지 않는다** — 링크는 Pass B의 signals로 붙지
+  // 본문 언급으로 붙지 않으니 정상 경로다. 그걸 말해 주지 않으면 LLM은 건네받은 발췌를 전부 관련 있는
+  // 것으로 읽고, usage 절이 "이 개념에 이런 논문들이 걸려 있다"는 무의미한 논문 나열이 된다(설계 §9 위험).
+  it("이 항목과 이어지지 않는 요약 발췌는 빼라고 알려 준다", () => {
+    const p = buildPassDPrompt({ target: target(), excerpts: [summaryEx] });
+    expect(p).toContain("이 항목을 전혀 다루지 않는");
+    expect(p).toContain("근거로 쓰지 말고 빼라");
+  });
+
+  // 프롬프트가 LLM에게 말해 주는 발췌 상한은 **수집 쪽 상수에서 온다**. 이 단언은 오늘 자명하게
+  // 통과하지만(둘이 같으므로) 그게 정확히 지켜야 할 상태다 — EXCERPT_CHARS를 500으로 바꿨는데
+  // 프롬프트가 400이라고 말하고 있으면 빨개진다. 드리프트를 조용한 거짓말에서 빨간 테스트로 바꾼다.
+  it("발췌 상한을 수집 쪽 상수에서 가져와 말한다(숫자를 복제하지 않는다)", () => {
+    const p = buildPassDPrompt({ target: target(), excerpts: [] });
+    expect(p).toContain(`발췌는 ${EXCERPT_CHARS}자에서 잘리고`);
+  });
+
+  it("본문 길이를 채우라고 압박하지 않는다", () => {
+    const p = buildPassDPrompt({ target: target(), excerpts: [] });
+    expect(p).toContain("길이를 채우려 하지 마라");
+  });
+
+  it("cwcDescription이 없어도 프롬프트가 깨지지 않는다", () => {
+    expect(buildPassDPrompt({ target: target(), excerpts: [] })).toContain("IO-aware exact attention");
+    const p = buildPassDPrompt({ target: target({ cwcDescription: null }), excerpts: [] });
+    expect(p).toContain("CWC");
+    expect(p).not.toContain("undefined");
+    expect(p).not.toContain("null");
+  });
+
+  it("no_change를 명시적으로 허용하고 억지 수정을 금지한다", () => {
+    const p = buildPassDPrompt({ target: target(), excerpts: [sectionEx] });
+    // ⚠ 허가는 **두 벌**이라 둘 다 단언한다. 산문(아래 셋)만 잠그면 출력 스키마에서 `| "no_change"`를
+    // 떼어내도 초록으로 남는다 — 이 산문 자체가 문자열 `"no_change"`를 담고 있어 전문 단언을
+    // 만족시키기 때문이다(스펙 리뷰가 뮤테이션으로 실증). 그 상태의 프롬프트는 산문은 허용하고
+    // 스키마는 금지하는 자기모순이고, LLM이 실제로 형식을 따르는 쪽은 스키마 줄이다.
+    expect(formatLine(p)).toContain('| "no_change"'); // 기계가 읽는 절반
+    expect(p).toContain("정상적이고 흔한 답이다"); // 사람이 읽는 절반
+    expect(p).toContain("고쳐 쓰지 마라");
+    expect(p).toContain("전부 no_change여도 된다");
+  });
+
+  it("TERM_RULE을 그대로 재사용하고 날조 금지 취지를 싣는다", () => {
+    const p = buildPassDPrompt({ target: target(), excerpts: [] });
+    // TERM_RULE 원문 — 새로 쓰지 않고 Pass A/B와 같은 문장을 쓴다(용어 규칙이 갈리면 페이지 어투가 갈린다)
+    expect(p).toContain("연구 용어(모델명·기법·지표");
+    expect(p).toContain("설명 문장은 한국어로 쓴다");
+    expect(p).toContain("지어내지 마라");
+  });
+
+  it("제목이 빈 논문은 (제목 없음)으로 세우되 발췌를 버리지 않는다", () => {
+    const p = buildPassDPrompt({ target: target(), excerpts: [{ ...summaryEx, paperTitle: "" }] });
+    expect(p).toContain("(제목 없음)");
+    expect(p).toContain("175B"); // 본문은 살아 있다
+    expect(p).toContain("[1]"); // 번호가 항목을 구분한다(제목이 없어도 섞이지 않는다)
+  });
+
+  it("분야(task)면 '개념'이 아니라 '분야'로 말한다", () => {
+    const p = buildPassDPrompt({
+      target: target({ kind: "task", slug: "image-classification", name: "Image Classification" }),
+      excerpts: [],
+    });
+    expect(p).toContain("# 분야: Image Classification");
+    expect(p).not.toContain("# 개념:");
   });
 });

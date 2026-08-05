@@ -380,10 +380,9 @@ export const tasks = pgTable("tasks", {
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
   // CWC 원천의 정직한 사본 — 재수확이 덮어쓴다. 여기에 우리 글을 쓰면 다음 주 일요일에 사라진다.
+  // 우리 층(재수확 불가침)은 이 테이블이 아니라 entity_sections의 `definition` 절이다.
+  // 읽기는 classify/entity-description.ts만 거친다(구 curated_description 컬럼은 0040에서 이관·제거).
   description: text("description"),
-  // 우리 층 — 재수확 불가침(계약 테스트: tests/ingest/harvest-cwc.test.ts).
-  // 읽을 땐 컬럼이 아니라 classify/entity-description.ts의 entityDescription()을 거친다.
-  curatedDescription: text("curated_description"),
   areaCwcId: text("area_cwc_id"),
   parentCwcId: text("parent_cwc_id"),
   level: integer("level").notNull().default(0),
@@ -409,10 +408,8 @@ export const methods = pgTable("methods", {
   slug: text("slug").notNull().unique(),
   fullName: text("full_name"),
   // CWC 원천의 정직한 사본 — 재수확이 덮어쓴다(promoted 41종은 cwcId null이라 재수확 대상 밖).
+  // 우리 층은 위 tasks.description과 같은 자리 — entity_sections의 `definition` 절이다.
   description: text("description"),
-  // 우리 층 — 재수확 불가침(계약 테스트: tests/ingest/harvest-cwc.test.ts).
-  // 읽을 땐 컬럼이 아니라 classify/entity-description.ts의 entityDescription()을 거친다.
-  curatedDescription: text("curated_description"),
   areaCwcId: text("area_cwc_id"),
   introducedYear: integer("introduced_year"),
   sourcePaperArxivId: text("source_paper_arxiv_id"),
@@ -549,6 +546,11 @@ export const noteRunPolicy = pgTable("note_run_policy", {
   id: text("id").primaryKey().default("default"),
   enabled: boolean("enabled").notNull().default(true),
   limitPerRun: integer("limit_per_run").notNull().default(10), // 회당 편수(구독 한도 1차 방어·§4b)
+  // 회당 개념·분야 수(Pass D). 논문 예산과 **별개 숫자**다 — 단위가 다르고(논문 vs 개념·분야)
+  // 논문 1편은 claude -p 2회, 개념 1종은 1회라 한 숫자로 합치면 회당 호출 수 예측이 깨진다(설계 §8).
+  // 기본 **0 = 끔**: 이 컬럼이 생기는 순간 예약 러너(both)가 Pass D를 포함하게 되는데, 사람이 산출을
+  // 한 번도 보기 전에 배치가 먼저 도는 것을 막는다. /status에서 올려야 실제로 돈다.
+  enrichLimitPerRun: integer("enrich_limit_per_run").notNull().default(0),
   windowStartHour: integer("window_start_hour").notNull().default(0), // 로컬 시(포함)
   windowEndHour: integer("window_end_hour").notNull().default(8),     // 로컬 시(제외). start>end면 자정 넘김
   model: text("model"), // null = claude CLI 기본(Opus). 한도 압박 시 'sonnet'
@@ -574,3 +576,111 @@ export const jobRuns = pgTable("job_runs", {
   // 신선도/이력 조회는 (job, startedAt desc) — 잡별 최근 성공을 빠르게.
   index("job_runs_job_started_idx").on(t.job, t.startedAt),
 ]);
+
+// ── Pass D 절 저장소(2026-08-04) ───────────────────────────────────────────
+// 개념·분야 페이지 내용을 **절 단위**로 저장한다. 절마다 잠금·출처·버전이 따로 필요해
+// 컬럼으로는 절이 늘 때마다 스키마가 늘어난다(설계 §4).
+// 읽기는 classify/entity-description.ts의 loadEntitySections() 하나만 거친다(Task 2에서 붙었다) —
+// 소비처가 이 테이블을 직접 select 하지 않는다. `entityKind`+`entityId`가 두 테이블 중 하나를
+// 가리키는 다형 설계라 **FK 제약이 없고**(한 컬럼이 두 테이블을 못 가리킨다), 참조 무결성이 DB가
+// 아니라 그 로더의 kind 필터에 있다. 새 읽기 경로를 만들 땐 반드시 로더를 거칠 것.
+
+// 절 어휘의 **단일 원천**. 아래 두 테이블의 enum과 classify/entity-description.ts의 `SectionKey`
+// 타입이 전부 이 배열에서 파생한다 — 절 목록을 순회해야 하는 곳(Pass D 게이트의 "전 절 잠김" 판정)이
+// 생기면서 값이 필요해졌고, 값과 타입이 갈라지지 않으려면 원천이 하나여야 한다. 여기 두는 이유는
+// import 방향이다: entity-description은 이 파일을 이미 import하지만 반대는 순환이 된다.
+// 절을 늘리면 이 배열만 고친다(단, 절 추가는 마이그레이션이 아니라 text-enum이라 DDL 변경은 없다).
+export const SECTION_KEYS = ["definition", "usage"] as const;
+
+export const entitySections = pgTable(
+  "entity_sections",
+  {
+    entityKind: text("entity_kind", { enum: ["method", "task"] }).notNull(),
+    entityId: uuid("entity_id").notNull(),
+    sectionKey: text("section_key", { enum: SECTION_KEYS }).notNull(),
+    text: text("text").notNull(),
+    // 이 절의 현재 텍스트를 **마지막으로 쓴 주체**(provenance) — 화면이 "내가 수정"/"LLM 생성"을
+    // 표시할 때 이력(entity_revisions)을 매번 조회하지 않게 하는 비정규화다.
+    // ⚠ Pass D의 게이트(이 절을 건드려도 되는지)는 이 컬럼이 **아니라 lockedAt 하나**다.
+    // 지금은 사용자가 저장하면 actor='user'와 lockedAt이 항상 같이 세팅되지만, 나중에 "잠금
+    // 해제" 기능이 생기면 둘은 갈라진다(actor='user'인데 lockedAt=null인 절이 가능해진다) —
+    // 그 시점에도 게이트 판정은 여전히 lockedAt만 본다(08-05 리뷰 Important 1).
+    actor: text("actor", { enum: ["llm", "user"] }).notNull(),
+    // Pass D 금지 표시. null = 잠기지 않음(Pass D가 건드릴 수 있음). 게이트는 이 컬럼 하나다.
+    lockedAt: timestamp("locked_at"),
+    // 자기 산출물이 사는 테이블에 자기 버전을 기록한다(§9 Pass 구조 리뷰 ④). 단, 이 값은 이 절의
+    // **현재 텍스트를 생성한** Pass D 버전이지 "마지막으로 검토한" 버전이 아니다. no_change
+    // 경로는 텍스트를 다시 쓰지 않으므로 이 값을 갱신하지 않는다("검토했다"는 사실은
+    // entity_revisions에만 남는다, 아래 참고). null = 아직 Pass D가 이 절의 텍스트를 생성한 적
+    // 없음(actor='user'로만 존재해 온 절 등) — paperNotes.passBVersion과 같은 관례로, NULL의
+    // 뜻과 판정식을 컬럼 옆에 적는다(schema.ts paper_notes 블록 참고, 08-05 리뷰 Important 2 ②).
+    passDVersion: text("pass_d_version"),
+    // defaultNow()는 insert 전용 — upsert(create/update 경로)에서 손으로 new Date()를 채워야
+    // 실제로 갱신된다. 이 리포의 알려진 함정(ingest-note.ts:49, policy-store.ts:26·37 동형).
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.entityKind, t.entityId, t.sectionKey] })],
+);
+
+// 이력. no_change를 남기는 것이 게이트 수렴의 핵심이다 — 이게 없으면 같은 논문으로 매 회차 다시 묻는다.
+//
+// 게이트 규칙(구현은 Task 4의 몫 — 여기는 계약만 못박는다):
+//   후보 = (현재 링크 집합 − 마지막 LLM 검토의 reviewedPaperIds ≠ ∅)
+//          또는 (마지막 LLM 검토의 passDVersion !== PASS_D_VERSION)
+// 앞 조건만 있으면 새 논문이 안 붙는 한 프롬프트를 개선해 PASS_D_VERSION을 올려도 재검토가
+// 안 걸린다 — PASS_A_VERSION·PASS_B_VERSION은 올리면 재큐잉되는데 D만 안 되던 구멍이었다
+// (08-05 리뷰 Important 2, 이게 이 테이블에서 제일 중요한 계약이다).
+export const entityRevisions = pgTable(
+  "entity_revisions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    entityKind: text("entity_kind", { enum: ["method", "task"] }).notNull(),
+    entityId: uuid("entity_id").notNull(),
+    sectionKey: text("section_key", { enum: SECTION_KEYS }).notNull(),
+    action: text("action", {
+      // user_edit·revert는 아직 생산자가 없다(설계 §7 "되돌리기 UI는 후속"). 이 리포의 기본값은
+      // 반대 방향(값은 필요해질 때 추가 — text-enum이라 마이그레이션 불필요, taskAreaMap 소스
+      // enum 참고)인데 여기서 값 자리를 미리 두는 건 예외다: revert를 나중에 넣을 때 "no_change와
+      // 뭘로 구분해 남길지"를 다시 설계하지 않도록, 이력 액션의 전체 어휘를 처음부터 확정해 둔다
+      // (08-05 리뷰 Minor 4).
+      enum: ["create", "update", "no_change", "user_edit", "revert"],
+    }).notNull(),
+    before: text("before"),
+    after: text("after"),
+    reason: text("reason"),
+    // 이 회차가 근거로 삼은 논문 — 변경 행(create/update)에서는 **그 변경을 촉발한** 논문이고, 화면의
+    // 인라인 출처가 이 논문으로 링크한다. no_change 행에도 같은 값이 실린다: 그 회차가 무엇을 보고
+    // "바꿀 것 없음"으로 판단했는지도 진짜 정보라 버리지 않는다(화면이 출처로 뽑는 것은 **마지막 실제
+    // 변경**뿐이므로 — 설계 §11 — no_change 행의 이 값이 "이 논문 때문에 갱신"으로 오독될 자리는 없다).
+    // 값 규칙은 인입에 있다(ingestPassD): 새 논문이 정확히 한 편일 때만 그 논문, 여럿이면 null —
+    // 여럿 중 하나를 고르면 실제로 없었던 인과를 만든다.
+    sourcePaperId: uuid("source_paper_id").references(() => papers.id, { onDelete: "set null" }),
+    // 이 검토가 실제로 본 논문 집합. paper_methods에 시각 컬럼이 없어 게이트를 시각으로 계산할 수
+    // 없으므로, 현재 링크 집합에서 이 집합을 빼서 "새로 붙은 논문"을 구한다(설계 §4).
+    reviewedPaperIds: jsonb("reviewed_paper_ids").$type<string[]>().notNull().default([]),
+    // 이 검토(no_change 포함)를 만든 Pass D 버전. actor='llm' 행에는 애플리케이션이 항상 채운다 —
+    // no_change까지 남기는 이유(위 헤더)와 같은 이유로, "이 버전이 이미 이 논문들을 보고 판단했다"를
+    // 알아야 프롬프트 개선 시 재검토를 강제할 수 있다(위 게이트 규칙 둘째 항).
+    // actor='user' 행은 **nullable로 두고 null**을 채운다(notNull이 아니다) — 사용자 편집은 Pass D
+    // 프롬프트로 만든 게 아니라서, 빈 문자열이나 현재 버전을 채우면 실제로 없었던 사실을 있었던
+    // 것처럼 기록하게 된다(paperNotes.passBVersion과 같은 판단 — 모르거나 해당 없는 값은 만들어
+    // 채우지 않는다). 게이트 판정은 반드시 "마지막 **LLM** 검토"만 보므로(위 헤더), user 행의
+    // null이 판정에 섞일 일도 없다(08-05 리뷰 Important 2 ①).
+    passDVersion: text("pass_d_version"),
+    actor: text("actor", { enum: ["llm", "user"] }).notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    // 이 인덱스가 실제로 받는 것은 **화면의 절별 이력 조회**다(entityKind+entityId로 좁히고
+    // createdAt 최신순). no_change도 남기는 설계라 이 테이블은 단조 증가하므로, 인덱스가 없으면
+    // 엔티티 하나의 이력 조회가 전체 스캔이 된다(job_runs의 (job, startedAt)와 동형 패턴).
+    //
+    // ⚠ 게이트(classify/enrich-targets.ts의 llmBaselines)는 이 인덱스를 **못 받는다**. 게이트는
+    // entityId로 좁히지 않고 kind 한 쪽 전량을 createdAt 내림차순으로 훑어 엔티티별 첫 행만 취하므로
+    // 쓸 수 있는 선행열이 entityKind 하나뿐이다(08-05 품질 리뷰 M-5 — 여기 "게이트도 같은 접두열을
+    // 쓴다"고 적혀 있던 것은 사실이 아니었다). 지금 규모(개념 255 + 분야 86, 회차당 엔티티마다 최대
+    // 2행)에서는 그 전량 스캔이 더 싸고 단순해 그대로 둔다. 바꿔야 하는 조건은 enrich-targets.ts의
+    // llmBaselines 도크에 적어 뒀다.
+    index("entity_revisions_entity_created_idx").on(t.entityKind, t.entityId, t.createdAt),
+  ],
+);

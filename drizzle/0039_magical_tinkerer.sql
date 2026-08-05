@@ -1,0 +1,2 @@
+ALTER TABLE "entity_revisions" ADD COLUMN "pass_d_version" text;--> statement-breakpoint
+CREATE INDEX "entity_revisions_entity_created_idx" ON "entity_revisions" USING btree ("entity_kind","entity_id","created_at");

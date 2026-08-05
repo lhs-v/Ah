@@ -267,6 +267,34 @@
       "when": 1785844035956,
       "tag": "0037_closed_black_queen",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1785855011079,
+      "tag": "0038_hard_anita_blake",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1785856736584,
+      "tag": "0039_magical_tinkerer",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1785882907976,
+      "tag": "0040_numerous_the_fallen",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1785907199858,
+      "tag": "0041_reflective_marvel_boy",
+      "breakpoints": true
     }
   ]
 }

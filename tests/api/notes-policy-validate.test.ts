@@ -28,6 +28,27 @@ describe("validatePolicyPatch", () => {
     expect(validatePolicyPatch({ limitPerRun: 50 }).ok).toBe(true);
   });
 
+  // 개념 예산은 **0을 허용**한다(논문 예산과 다른 점). 기본이 0(끔)인데 API가 0을 거부하면
+  // 한 번 올린 사용자가 다시 끌 수 없다 — 화면에 있는 값은 화면에서 되돌릴 수 있어야 한다.
+  it("enrichLimitPerRun은 0~50만 허용(0 = 끔)", () => {
+    expect(validatePolicyPatch({ enrichLimitPerRun: 0 })).toEqual({ ok: true, patch: { enrichLimitPerRun: 0 } });
+    expect(validatePolicyPatch({ enrichLimitPerRun: 50 }).ok).toBe(true);
+    expect(validatePolicyPatch({ enrichLimitPerRun: -1 }).ok).toBe(false);
+    expect(validatePolicyPatch({ enrichLimitPerRun: 51 }).ok).toBe(false);
+    expect(validatePolicyPatch({ enrichLimitPerRun: 1.5 }).ok).toBe(false);
+    expect(validatePolicyPatch({ enrichLimitPerRun: "3" }).ok).toBe(false);
+  });
+
+  it("enrichLimitPerRun을 안 보내면 patch에 키가 생기지 않는다(부분 갱신이 기존 값을 지우지 않음)", () => {
+    const r = validatePolicyPatch({ limitPerRun: 5 });
+    expect(r.ok && "enrichLimitPerRun" in r.patch).toBe(false);
+  });
+
+  it("두 예산은 서로 독립이다 — 논문 예산 0은 여전히 거절", () => {
+    expect(validatePolicyPatch({ limitPerRun: 0 }).ok).toBe(false);
+    expect(validatePolicyPatch({ enrichLimitPerRun: 0 }).ok).toBe(true);
+  });
+
   it("windowStartHour/EndHour 범위 밖(-1, 24)은 오류", () => {
     expect(validatePolicyPatch({ windowStartHour: -1 }).ok).toBe(false);
     expect(validatePolicyPatch({ windowStartHour: 24 }).ok).toBe(false);
