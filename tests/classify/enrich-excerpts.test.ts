@@ -173,23 +173,93 @@ describe("collectEnrichExcerpts — 폴백과 경계", () => {
     expect(out.filter((e) => e.paperId === a)).toHaveLength(1);
   });
 
-  it("발췌는 앞 400자로 자른다(회당 논문 47편까지 가는 프롬프트 예산)", async () => {
-    const db = await createTestDb();
-    const long = `flash attention ${"가".repeat(600)}`;
-    const p = await seedPaper(db, 1, "긴 섹션", sectionsJson({ background: long }));
-
-    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
-    expect(out[0].text).toBe(long.slice(0, 400));
-    expect(out[0].text).toHaveLength(400);
-  });
-
-  it("summary 폴백도 앞 400자로 자른다", async () => {
+  it("summary 폴백은 앞부분을 자른다 — 뒤가 잘렸으면 후행 …", async () => {
     const db = await createTestDb();
     const long = "요".repeat(600);
     const p = await seedPaper(db, 1, "긴 요약", sectionsJson({}, { summary: long }));
 
     const out = await collectEnrichExcerpts(db, ENTITY, [p]);
     expect(out[0].text).toHaveLength(400);
+    expect(out[0].text).toBe(`${"요".repeat(399)}…`);
+  });
+});
+
+/**
+ * 발췌 창(D 실측 후속). 1차 구현은 섹션 **앞 400자**를 잘랐는데, 실 DB 실측에서 그 창이 정작 매칭된
+ * 언급을 안 보여주는 경우가 과반이었다(layer-normalization 5/7 · softmax 8/19 — 예: ELMo 논문
+ * components 섹션은 "Layer Normalization"이 598자 지점인데 발췌는 앞 400자라 biLM 수식만 나왔다).
+ *
+ * 그러면 그 발췌는 `section`이라는 **이름값을 못 한다** — LLM에게 "이 논문이 이 개념을 다룬 대목"이라고
+ * 소개해 놓고 무관한 앞부분을 주는 셈이라, 딱지가 없는 `summary` 폴백보다 오히려 나쁘다.
+ */
+describe("collectEnrichExcerpts — 발췌 창은 언급을 중심으로 잡는다", () => {
+  it("언급이 앞 400자 밖에 있어도 발췌에 반드시 포함된다(수용 조건)", async () => {
+    const db = await createTestDb();
+    const md = `${"ㄱ".repeat(900)}\n여기서 flash attention 이 등장한다.`;
+    const p = await seedPaper(db, 1, "언급이 뒤에", sectionsJson({ background: md }));
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
+    expect(out[0].kind).toBe("section");
+    expect(out[0].text).toContain("flash attention");
+    // 앞 400자를 잘랐다면 "ㄱ"만 나왔을 자리다 — 창이 실제로 옮겨졌는지 못박는다.
+    expect(md.slice(0, 400)).not.toContain("flash attention");
+  });
+
+  it("창은 언급이 있는 줄의 시작으로 스냅한다(문장 중간에서 시작하지 않게)", async () => {
+    const db = await createTestDb();
+    const md = `${"ㄱ".repeat(500)}\n이 줄에서 flash attention 을 설명한다.`;
+    const p = await seedPaper(db, 1, "줄 스냅", sectionsJson({ background: md }));
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
+    expect(out[0].text).toBe("…이 줄에서 flash attention 을 설명한다.");
+  });
+
+  it("앞이 잘리면 선행 …, 뒤가 잘리면 후행 … — 총 길이는 상한을 넘지 않는다", async () => {
+    const db = await createTestDb();
+    const md = `${"ㄱ".repeat(500)}\nflash attention\n${"ㄴ".repeat(500)}`;
+    const p = await seedPaper(db, 1, "양쪽 잘림", sectionsJson({ background: md }));
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
+    expect(out[0].text.startsWith("…")).toBe(true);
+    expect(out[0].text.endsWith("…")).toBe(true);
+    expect(out[0].text).toHaveLength(400); // 표시(…) 2자를 **포함해** 400
+    expect(out[0].text).toContain("flash attention");
+  });
+
+  it("섹션이 상한보다 짧으면 잘림 표시가 붙지 않는다", async () => {
+    const db = await createTestDb();
+    const p = await seedPaper(db, 1, "짧은 섹션", sectionsJson({
+      background: "flash attention 을 짧게 쓴 섹션.",
+    }));
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
+    expect(out[0].text).toBe("flash attention 을 짧게 쓴 섹션.");
+  });
+
+  it("언급이 여러 번이면 **첫 언급**을 중심으로 잡는다(결정론)", async () => {
+    const db = await createTestDb();
+    const md = [
+      "ㄱ".repeat(500),
+      "첫 언급에서 flash attention 을 도입한다.",
+      "ㄴ".repeat(900),
+      "두 번째로 flash attention 을 또 쓴다.",
+    ].join("\n");
+    const p = await seedPaper(db, 1, "언급 둘", sectionsJson({ background: md }));
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
+    expect(out[0].text).toContain("첫 언급에서 flash attention");
+    expect(out[0].text).not.toContain("두 번째로");
+  });
+
+  it("창 이동은 표기 변형에도 걸린다 — slug로 매칭된 언급의 위치를 원문에서 찾는다", async () => {
+    const db = await createTestDb();
+    // 매칭은 정규화본에서 나지만 창은 **원문**을 잘라야 한다. 원문 표기가 슬러그와 다른 이 경우가
+    // 두 좌표계가 어긋나는 자리다(오프셋이 안 맞으면 언급이 창 밖으로 밀린다).
+    const md = `${"ㄱ".repeat(700)}\n저자들은 Flash-Attention 이라 부른다.`;
+    const p = await seedPaper(db, 1, "표기 변형 + 뒤쪽", sectionsJson({ background: md }));
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
+    expect(out[0].text).toContain("Flash-Attention");
   });
 
   it("결과 순서는 넘겨받은 paperIds 순서다(같은 입력 → 같은 프롬프트)", async () => {
