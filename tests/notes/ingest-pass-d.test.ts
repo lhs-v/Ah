@@ -13,7 +13,7 @@
  * 게이트가 책임진다(전 절 잠김 = 후보에서 제외). 그 맞물림도 여기서 확인한다(마지막 블록).
  */
 import { describe, it, expect } from "vitest";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { papers, methods, tasks, paperMethods, paperTasks, entitySections, entityRevisions } from "@/db/schema";
 import { PASS_D_VERSION } from "@/notes/prompts";
@@ -167,7 +167,44 @@ describe("ingestPassD — 절 쓰기와 이력", () => {
     expect(r.created).toBe(1);
     const sec = await sectionOf(db, "task", t.id, "definition");
     expect(sec.text).toBe("분야 정의");
-    expect((await revisionsOf(db)).every((x) => x.entityKind === "task")).toBe(true);
+    // ⚠ 행 수를 먼저 못박는다 — 이것이 없으면 이력 0행에서 아래 every()가 공허하게 참이 되어,
+    // 이력 기록을 통째로 없애도 이 테스트만 초록으로 남는다(리뷰어가 실제로 그 구멍을 실측했다).
+    const revs = await revisionsOf(db);
+    expect(revs).toHaveLength(2);
+    expect(revs.every((x) => x.entityKind === "task")).toBe(true);
+  });
+});
+
+/**
+ * 원자성·입도. 이 두 판단(트랜잭션을 쓴다 / 절이 아니라 **엔티티** 단위로 묶는다)은 성공 경로에서
+ * 아무 흔적도 남기지 않아, 실패를 주입하지 않으면 트랜잭션을 통째로 빼도 테스트가 초록이었다.
+ *
+ * 실패를 **두 번째 절에서만** 일으키는 것이 이 테스트의 핵심이다. 첫 절에서 터뜨리면 절 단위
+ * 트랜잭션도 같은 결과(0행·0행)를 내 입도가 구분되지 않는다. definition을 성공시키고 usage에서
+ * 터뜨리면 세 구현이 서로 다른 상태를 남긴다:
+ *   엔티티 단위(현행) → 절 0 · 이력 0   (전부 되돌아간다)
+ *   절 단위          → 절 1 · 이력 1   (definition만 커밋 = "검토 완료"인데 usage는 영영 미검토)
+ *   트랜잭션 없음     → 절 2 · 이력 1   (본문은 둘 다 바뀌었는데 이력은 하나뿐)
+ */
+describe("ingestPassD — 원자성(엔티티 단위)", () => {
+  it("이력 기록이 깨지면 그 회차의 절 쓰기도 함께 되돌아간다", async () => {
+    const db = await createTestDb();
+    await seedMethod(db, "atomic", 1);
+    const target = await targetOf(db, "atomic");
+    // 실패 주입: usage 절의 이력 insert만 깨뜨린다(FK·NOT NULL 위반과 달리 절을 고르는 조건이라
+    // "두 번째 절에서만 터진다"를 정확히 만들 수 있다). 절 쓰기는 두 절 다 정상 동작한다.
+    await db.execute(
+      sql`alter table entity_revisions add constraint probe_break_usage check (section_key <> 'usage')`,
+    );
+
+    await expect(
+      ingestPassD(db, target, '{"definition":{"text":"정의","reason":"r"},"usage":{"text":"쓰임","reason":"r"}}'),
+    ).rejects.toThrow();
+
+    // 절만 남고 이력이 없는 상태가 최악이다 — 페이지는 이미 바뀌었는데 게이트는 그 회차를 없던 것으로
+    // 보아 같은 논문으로 또 묻는다. 반대(이력만 남음)도 나쁘다: 기준선은 전진하는데 페이지는 낡은 채다.
+    expect(await db.select().from(entitySections)).toEqual([]);
+    expect(await revisionsOf(db)).toEqual([]);
   });
 });
 

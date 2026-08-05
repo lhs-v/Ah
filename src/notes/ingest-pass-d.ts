@@ -51,9 +51,17 @@ export async function ingestPassD(db: Db, target: EnrichTarget, raw: string): Pr
     for (const key of SECTION_KEYS) {
       /**
        * 현재 절은 게이트가 **이미 읽어 실어 보낸 값**을 쓴다(EnrichTarget.sections) — 여기서 다시 조회하면
-       * 러너가 엔티티마다 같은 로더를 두 번 부른다. 게이트 조회와 이 인입 사이에 사용자가 절을 잠그면 그
-       * 잠금은 이 회차엔 안 보이지만, 그 창은 러너 한 틱 안이고 덮어쓴 본문은 이력의 `before`로 남아
-       * 되돌릴 수 있다. 판정은 `lockedAt` 하나만 본다 — `actor='user'`가 아니다(schema.ts 컬럼 주석).
+       * 러너가 엔티티마다 같은 로더를 두 번 부른다. 판정은 `lockedAt` 하나만 본다 — `actor='user'`가
+       * 아니다(schema.ts 컬럼 주석).
+       *
+       * ⚠ 대가: 게이트 조회와 이 인입 사이(러너 한 틱)에 사용자가 잠그면 그 잠금은 이 회차에 안 보인다.
+       * 그때 결과가 **두 갈래로 갈리고 한쪽에는 안전망이 없다**:
+       *   - 그 절이 이미 있었고 잠금만 걸린 경우 → action='update'이고 `before`에 사용자 본문이 남는다(복구 가능).
+       *   - 그 창에서 절을 **새로 만들어** 잠근 경우(`cur === undefined`) → action='create'이고 `before`는
+       *     null이다. 사용자 본문은 upsert가 덮는데 **이력에 되돌릴 원본이 없다.**
+       * 창이 한 틱이라 지금은 감수하지만, "이력이 있으니 괜찮다"는 절반만 참이다. 이 창을 닫으려면 잠금을
+       * 여기서(트랜잭션 안에서) 다시 읽어야 한다 — 그때 로더는 그대로 쓸 수 있다(loadEntitySections는
+       * 트랜잭션 핸들을 받는다).
        */
       const cur = target.sections[key];
       if (cur?.lockedAt != null) {
