@@ -5,7 +5,7 @@ import {
 } from "@/notes/prompts";
 import type { NoteSections } from "@/notes/types";
 import type { EnrichTarget } from "@/classify/enrich-targets";
-import type { Excerpt } from "@/classify/enrich-excerpts";
+import { EXCERPT_CHARS, type Excerpt } from "@/classify/enrich-excerpts";
 
 describe("prompts", () => {
   it("PASS_A_VERSION·PASS_B_VERSION은 둘 다 h1-4에서 출발한다(기존 노트가 그 값으로 기록됨)", () => {
@@ -162,6 +162,14 @@ describe("buildPassDPrompt", () => {
     expect(p).toContain("근거로 쓰지 말고 빼라");
   });
 
+  // 프롬프트가 LLM에게 말해 주는 발췌 상한은 **수집 쪽 상수에서 온다**. 이 단언은 오늘 자명하게
+  // 통과하지만(둘이 같으므로) 그게 정확히 지켜야 할 상태다 — EXCERPT_CHARS를 500으로 바꿨는데
+  // 프롬프트가 400이라고 말하고 있으면 빨개진다. 드리프트를 조용한 거짓말에서 빨간 테스트로 바꾼다.
+  it("발췌 상한을 수집 쪽 상수에서 가져와 말한다(숫자를 복제하지 않는다)", () => {
+    const p = buildPassDPrompt({ target: target(), excerpts: [] });
+    expect(p).toContain(`발췌는 ${EXCERPT_CHARS}자에서 잘리고`);
+  });
+
   it("본문 길이를 채우라고 압박하지 않는다", () => {
     const p = buildPassDPrompt({ target: target(), excerpts: [] });
     expect(p).toContain("길이를 채우려 하지 마라");
@@ -177,8 +185,12 @@ describe("buildPassDPrompt", () => {
 
   it("no_change를 명시적으로 허용하고 억지 수정을 금지한다", () => {
     const p = buildPassDPrompt({ target: target(), excerpts: [sectionEx] });
-    expect(p).toContain('"no_change"');
-    expect(p).toContain("정상적이고 흔한 답이다");
+    // ⚠ 허가는 **두 벌**이라 둘 다 단언한다. 산문(아래 셋)만 잠그면 출력 스키마에서 `| "no_change"`를
+    // 떼어내도 초록으로 남는다 — 이 산문 자체가 문자열 `"no_change"`를 담고 있어 전문 단언을
+    // 만족시키기 때문이다(스펙 리뷰가 뮤테이션으로 실증). 그 상태의 프롬프트는 산문은 허용하고
+    // 스키마는 금지하는 자기모순이고, LLM이 실제로 형식을 따르는 쪽은 스키마 줄이다.
+    expect(formatLine(p)).toContain('| "no_change"'); // 기계가 읽는 절반
+    expect(p).toContain("정상적이고 흔한 답이다"); // 사람이 읽는 절반
     expect(p).toContain("고쳐 쓰지 마라");
     expect(p).toContain("전부 no_change여도 된다");
   });

@@ -4,7 +4,10 @@ import { NOTE_SECTIONS, type NoteSection, type NoteSections, type NoteSignals } 
 import type { FactPackage, SystemPackage } from "./context-package";
 import { SECTION_KEYS } from "@/db/schema";
 import type { EntityKind, EntitySectionEntry, SectionKey } from "@/classify/entity-description";
-import type { Excerpt } from "@/classify/enrich-excerpts";
+// EXCERPT_CHARS는 값으로 가져온다 — 아래 PASS_D_EXCERPT_RULE이 그 숫자를 LLM에게 말해 주기 때문에
+// 문자열로 복제하면 수집 쪽 상수를 고치는 순간 프롬프트가 조용히 거짓말을 한다(같은 사실을 두 곳이
+// 각자 선언하는 패턴). 순환은 없다: enrich-excerpts는 이 파일을 import하지 않는다.
+import { EXCERPT_CHARS, type Excerpt } from "@/classify/enrich-excerpts";
 
 // h1-3(사용자 검수): mermaid 제거 — 순수 markdown(표·화살표·목록)으로 흐름을 표현해 앱·Confluence
 //   어디서든 별도 렌더러 없이 읽히게(§2). mermaid는 렌더러 의존이라 붙여넣는 곳에서 코드로 보임.
@@ -173,7 +176,7 @@ const PASS_D_EXCERPT_RULE =
   "`요약` 발췌는 그 논문이 무엇인지에 대한 요약일 뿐 이 항목을 설명한 것이 아니다 — 요약 발췌만 보고 \"이 항목은 …이다\"를 쓰지 마라. " +
   "요약 발췌가 뒷받침하는 것은 \"이 항목이 어떤 논문들에서 쓰이는가\"까지다. " +
   "요약 발췌가 이 항목을 전혀 다루지 않는 경우도 흔하다(링크는 노트 본문의 언급이 아니라 다른 신호로 붙는다) — 그런 발췌는 근거로 쓰지 말고 빼라. 남는 재료가 없으면 no_change다. " +
-  "발췌는 400자에서 잘리고 잘린 자리에 …가 붙어 있다 — 잘린 문장 너머를 추측하지 마라.";
+  `발췌는 ${EXCERPT_CHARS}자에서 잘리고 잘린 자리에 …가 붙어 있다 — 잘린 문장 너머를 추측하지 마라.`;
 
 /** 절이 답해야 하는 질문. 화면 라벨이 아니라 **프롬프트용 문구**라 여기 산다(설계 §4 층 우선순위). */
 const PASS_D_SECTION_LABEL: Record<SectionKey, string> = {

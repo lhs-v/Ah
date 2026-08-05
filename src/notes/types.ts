@@ -180,6 +180,9 @@ export type PassDOutput = Record<SectionKey, PassDSectionOutput>;
  */
 function toPassDSection(v: unknown): PassDSectionOutput {
   if (v === "no_change") return "no_change";
+  // `Array.isArray`는 **동치 가드**다(스펙 리뷰 확인) — 배열은 문자열 `text`/`reason` 속성을 가질 수
+  // 없어 아래 검사에서 어차피 null이 된다. 그래도 남기는 이유는 의도 표기다: 절 제안은 객체 하나이지
+  // 목록이 아니라는 것을, 다음 사람이 배열 케이스를 만났을 때 여기서 바로 읽게 한다.
   if (v == null || typeof v !== "object" || Array.isArray(v)) return null;
   const p = v as { text?: unknown; reason?: unknown };
   if (typeof p.text !== "string" || typeof p.reason !== "string") return null;
