@@ -34,11 +34,23 @@ describe("recordRun", () => {
 });
 
 describe("recentRuns", () => {
+  /**
+   * ⚠ 시각을 손으로 못박는다 — `recordRun`의 `defaultNow()`에 맡기면 흔들린다.
+   * PGlite의 `now()`는 밀리초 해상도라 연달아 들어간 행이 같은 ms에 앉고(실측: 이 시드에서
+   * 30회 중 11회 동률), 동률이면 `ORDER BY … DESC LIMIT n`의 top-N 정렬이 삽입 역순을 뒤집어
+   * **동률 = 100% 실패**였다(30회 중 11회 실패, 시각 고정 후 0회).
+   * 생산 DB는 `now()`가 마이크로초이고 회차 간격이 분 단위라 무관한 순수 테스트 결함이다 —
+   * 그래서 `recentRuns`에 2차 정렬키를 넣지 않고 시드 쪽을 고친다(id는 랜덤 uuid,
+   * finishedAt도 같은 ms라 어차피 타이브레이커가 못 된다).
+   * 형제 선례: select-targets.test.ts가 순위를 볼 때 `createdAt`을 직접 심는다.
+   */
   it("startedAt 내림차순으로 limit개 — 신규가 먼저", async () => {
     const db = await createTestDb();
-    await recordRun(db, "cwc", async () => ({ n: 1 }));
-    await recordRun(db, "s2", async () => ({ n: 2 }));
-    await recordRun(db, "rebuild", async () => ({ n: 3 }));
+    await db.insert(jobRuns).values([
+      { job: "cwc", startedAt: new Date("2026-08-01T00:00:00Z"), ok: true, summary: { n: 1 } },
+      { job: "s2", startedAt: new Date("2026-08-01T01:00:00Z"), ok: true, summary: { n: 2 } },
+      { job: "rebuild", startedAt: new Date("2026-08-01T02:00:00Z"), ok: true, summary: { n: 3 } },
+    ]);
     const rows = await recentRuns(db, 2);
     expect(rows.length).toBe(2);
     expect(rows[0].job).toBe("rebuild"); // 마지막이 먼저
