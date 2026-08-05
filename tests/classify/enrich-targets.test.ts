@@ -7,7 +7,7 @@
  *   후보 = (현재 링크 − 마지막 LLM 검토의 reviewedPaperIds ≠ ∅) 또는 (그 검토의 passDVersion !== PASS_D_VERSION)
  */
 import { describe, it, expect } from "vitest";
-import { createTestDb, type TestDb } from "../helpers/db";
+import { createTestDb, seedMinimalNote as seedNote, type TestDb } from "../helpers/db";
 import {
   papers, methods, tasks, paperMethods, paperTasks, entitySections, entityRevisions,
 } from "@/db/schema";
@@ -29,27 +29,35 @@ function fixedPaperId(entitySeq: number, key: number): string {
   return `${entitySeq.toString(16).padStart(4, "0")}${key.toString(16).padStart(4, "0")}-0000-4000-8000-000000000000`;
 }
 
-/** 개념 하나 + 논문 n편 링크. 반환 paperIds는 삽입 순서 = **정렬 순서의 역순**(위 주석). */
-async function seedMethod(db: TestDb, slug: string, paperCount: number) {
+/**
+ * 개념 하나 + 논문 n편 링크. 반환 paperIds는 삽입 순서 = **정렬 순서의 역순**(위 주석).
+ *
+ * 노트를 **기본으로 함께 심는다** — 게이트의 재료는 링크 ∧ 노트라, 노트 없는 논문은 아예 세지
+ * 않는다(enrich-targets.ts의 `linkedEntities`). 즉 `{ notes: false }`는 "Pass A가 아직 안 돈 논문"을
+ * 뜻하고, 그 상태를 일부러 만드는 곳은 아래 "재료의 실체는 링크가 아니라 노트다" 블록뿐이다.
+ */
+async function seedMethod(db: TestDb, slug: string, paperCount: number, opts: { notes?: boolean } = {}) {
   const [m] = await db.insert(methods).values({ name: slug, slug }).returning();
   const seq = ++seedSeq;
   const paperIds: string[] = [];
   for (let i = 0; i < paperCount; i++) {
     const id = fixedPaperId(seq, paperCount - 1 - i); // 삽입이 진행될수록 id는 작아진다
     await db.insert(papers).values({ id, title: `${slug}-p${i}` });
+    if (opts.notes !== false) await seedNote(db, id);
     await db.insert(paperMethods).values({ paperId: id, methodId: m.id });
     paperIds.push(id);
   }
   return { id: m.id, slug, paperIds };
 }
 
-async function seedTask(db: TestDb, slug: string, paperCount: number) {
+async function seedTask(db: TestDb, slug: string, paperCount: number, opts: { notes?: boolean } = {}) {
   const [t] = await db.insert(tasks).values({ name: slug, slug }).returning();
   const seq = ++seedSeq;
   const paperIds: string[] = [];
   for (let i = 0; i < paperCount; i++) {
     const id = fixedPaperId(seq, paperCount - 1 - i);
     await db.insert(papers).values({ id, title: `${slug}-p${i}` });
+    if (opts.notes !== false) await seedNote(db, id);
     await db.insert(paperTasks).values({ paperId: id, taskId: t.id });
     paperIds.push(id);
   }
@@ -142,6 +150,70 @@ describe("selectEnrichTargets — 집합 조건", () => {
     await seedTask(db, "t-orphan", 0);
 
     expect(await selectEnrichTargets(db, 10)).toEqual([]);
+  });
+});
+
+// ── 게이트가 세는 논문 = 발췌가 볼 수 있는 논문(08-05 통합 리뷰) ─────────────────
+// 게이트의 술어는 **링크 ∧ 노트**여야 한다. 링크만 보면 게이트가 세는 논문과 발췌
+// (`collectEnrichExcerpts`가 paper_notes를 innerJoin한다)가 볼 수 있는 논문이 갈리고, 인입이 그 차이를
+// 모른 채 링크 전량을 `reviewedPaperIds`에 적어 **LLM이 한 글자도 못 본 논문이 "검토됨"으로 굳는다.**
+// 실제 경로: 인입 체인의 `cwc` 스텝이 Pass A보다 먼저 30편 전부에 링크를 달고, 그 회차 Pass A는
+// `limitPerRun`(기본 10)편만 노트를 만든다 → 나머지 20편은 기준선 안에 갇혀 영영 페이지에 안 닿는다.
+//
+// ⚠ 이 블록을 지우거나 아래 시드에 노트를 채워 넣지 말 것. 다른 시드는 전부 노트를 갖게 되어
+// 두 술어의 차이를 아무도 못 보므로, **노트 없는 링크를 일부러 심는 여기가 유일한 감시자**다.
+describe("selectEnrichTargets — 재료의 실체는 링크가 아니라 노트다", () => {
+  it("링크된 논문 중 노트 있는 것만 allPaperIds·newPaperIds에 들어간다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "m-1", 2, { notes: false }); // 링크 2편, 노트 0편
+    const [pWithNote, pNoNote] = [...m.paperIds].sort(); // 코드포인트 오름차순
+    await seedNote(db, pWithNote); // 그중 한 편만 Pass A를 마쳤다
+
+    const [t] = await selectEnrichTargets(db, 10);
+    expect(t.allPaperIds).toEqual([pWithNote]);
+    expect(t.newPaperIds).toEqual([pWithNote]);
+    expect(t.allPaperIds).not.toContain(pNoNote);
+  });
+
+  it("분야(paper_tasks)도 같은 술어다 — 두 조인 중 한쪽만 고치면 절반이 샌다", async () => {
+    const db = await createTestDb();
+    const task = await seedTask(db, "t-1", 2, { notes: false });
+    const [pWithNote] = [...task.paperIds].sort();
+    await seedNote(db, pWithNote);
+
+    const [t] = await selectEnrichTargets(db, 10);
+    expect(t.kind).toBe("task");
+    expect(t.allPaperIds).toEqual([pWithNote]);
+    expect(t.newPaperIds).toEqual([pWithNote]);
+  });
+
+  it("링크는 있는데 노트가 하나도 없으면 후보가 아니다 — LLM에 빈손으로 묻지 않는다", async () => {
+    const db = await createTestDb();
+    await seedMethod(db, "m-1", 2, { notes: false });
+    await seedTask(db, "t-1", 2, { notes: false });
+
+    // 발췌는 0건이 나올 자리다(collectEnrichExcerpts가 노트 없는 논문을 그냥 뺀다).
+    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+  });
+
+  it("노트 없는 링크는 기준선에 굳지 않는다 — 노트가 생긴 회차에 새 논문으로 잡힌다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "m-1", 2, { notes: false });
+    const [pA, pB] = [...m.paperIds].sort();
+    await seedNote(db, pA); // 1회차에 Pass A가 처리한 편
+
+    // 1회차: LLM이 실제로 본 것은 pA뿐이고, 인입이 그것만 기준선으로 남긴다.
+    const [first] = await selectEnrichTargets(db, 10);
+    expect(first.allPaperIds).toEqual([pA]);
+    await llmReview(db, "method", m.id, first.allPaperIds);
+    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+
+    // 2회차: pB가 노트를 얻는다 → 게이트가 그때 새 논문으로 잡아야 한다.
+    // (게이트가 링크만 보면 pB가 1회차 기준선에 이미 들어가 여기서 영원히 안 잡힌다.)
+    await seedNote(db, pB);
+    const [second] = await selectEnrichTargets(db, 10);
+    expect(second.newPaperIds).toEqual([pB]);
+    expect(second.allPaperIds).toEqual([pA, pB]);
   });
 });
 
@@ -276,6 +348,7 @@ describe("selectEnrichTargets — method·task", () => {
     const db = await createTestDb();
     // entity_sections·entity_revisions는 다형이라 FK가 없다 — kind를 안 걸면 두 테이블이 섞인다.
     const [p] = await db.insert(papers).values({ title: "P" }).returning();
+    await seedNote(db, p.id);
     const shared = crypto.randomUUID();
     const [m] = await db.insert(methods).values({ id: shared, name: "x", slug: "m-x" }).returning();
     const [t] = await db.insert(tasks).values({ id: shared, name: "x", slug: "t-x" }).returning();
@@ -297,6 +370,7 @@ describe("selectEnrichTargets — 발췌·프롬프트가 쓸 필드(Task 5·6)"
       description: "CWC 원문 설명", aliases: ["flashattention", "flash-attn"],
     }).returning();
     const [p] = await db.insert(papers).values({ title: "P" }).returning();
+    await seedNote(db, p.id);
     await db.insert(paperMethods).values({ paperId: p.id, methodId: m.id });
     await seedSection(db, "method", m.id, "definition", true); // 한 절만 잠김 = 여전히 후보
 
@@ -314,6 +388,7 @@ describe("selectEnrichTargets — 발췌·프롬프트가 쓸 필드(Task 5·6)"
       name: "language modeling", slug: "language-modeling", description: "CWC 분야 설명",
     }).returning();
     const [p] = await db.insert(papers).values({ title: "P" }).returning();
+    await seedNote(db, p.id);
     await db.insert(paperTasks).values({ paperId: p.id, taskId: task.id });
 
     const [t] = await selectEnrichTargets(db, 10);

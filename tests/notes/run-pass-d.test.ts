@@ -284,6 +284,28 @@ describe("runPassD — 상한→발췌→프롬프트→인입 배선", () => {
     expect(await selectEnrichTargets(db, 10)).toEqual([]); // 기준선이 전진해 다음 회차에 안 뽑힌다
     expect(await db.select().from(entitySections)).toEqual([]); // 절은 안 건드린다
   });
+
+  /**
+   * 🔴 게이트 술어가 발췌 술어와 어긋나면 걸리는 자리(08-05 통합 리뷰). 여기가 `callLlm`을 **실제로
+   * 관측하는** 유일한 층이라, "빈손으로 묻지 않는다"를 호출 수로 못박는 것은 여기서만 된다.
+   * 게이트가 링크만 보면 이 개념이 후보로 올라오고 발췌 0건짜리 프롬프트가 `claude -p`에 나간 뒤,
+   * LLM이 못 본 논문이 기준선에 굳는다.
+   */
+  it("노트 없는 링크뿐인 개념은 회차에 오르지 않는다 — 발췌 0건으로 claude -p를 부르지 않는다", async () => {
+    const db = await createTestDb();
+    // 인입 체인의 `cwc` 스텝이 Pass A보다 먼저 링크를 다는 상태(노트는 아직 없다).
+    const [m] = await db.insert(methods).values({ name: "softmax", slug: "softmax" }).returning();
+    await db.insert(papers).values({ id: pid(1), title: titleOf(1) });
+    await db.insert(paperMethods).values({ paperId: pid(1), methodId: m.id });
+
+    const llm = recorder();
+    const targets = await selectEnrichTargets(db, 10);
+    for (const t of targets) await runPassD(db, t, { callLlm: llm.call });
+
+    expect(targets).toEqual([]);
+    expect(llm.prompts).toEqual([]); // 한 번도 안 불렀다
+    expect(await db.select().from(entityRevisions)).toEqual([]); // 기준선도 안 굳었다
+  });
 });
 
 /**

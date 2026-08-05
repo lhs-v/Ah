@@ -14,7 +14,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
-import { createTestDb, type TestDb } from "../helpers/db";
+import { createTestDb, seedMinimalNote, type TestDb } from "../helpers/db";
 import {
   papers, methods, tasks, paperMethods, paperTasks, entitySections, entityRevisions, SECTION_KEYS,
 } from "@/db/schema";
@@ -31,12 +31,19 @@ function counts(over: Partial<IngestPassDResult>): IngestPassDResult {
   return { created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0, ...over };
 }
 
-/** 개념 하나 + 논문 n편 링크. 이력이 없으므로 이 엔티티는 게이트의 후보가 된다(첫 보강). */
+/**
+ * 개념 하나 + 논문 n편 링크(+ 논문마다 노트 1건). 이력이 없으므로 이 엔티티는 게이트의 후보가 된다(첫 보강).
+ *
+ * 노트를 함께 심는 것이 필수다 — 게이트의 재료는 링크 ∧ 노트라(`linkedEntities`) 노트 없는 논문은
+ * 후보를 만들지도, `allPaperIds`에 들어가지도 않는다. 이 파일의 시드는 게이트를 **실제로 통과시켜**
+ * `targetOf`가 대상을 얻는 것이 전제이므로, 노트가 빠지면 시드 자체가 성립하지 않는다.
+ */
 async function seedMethod(db: TestDb, slug: string, paperCount: number) {
   const [m] = await db.insert(methods).values({ name: slug, slug }).returning();
   const paperIds: string[] = [];
   for (let i = 0; i < paperCount; i++) {
     const [p] = await db.insert(papers).values({ title: `${slug}-p${i}` }).returning();
+    await seedMinimalNote(db, p.id);
     await db.insert(paperMethods).values({ paperId: p.id, methodId: m.id });
     paperIds.push(p.id);
   }
@@ -48,6 +55,7 @@ async function seedTask(db: TestDb, slug: string, paperCount: number) {
   const paperIds: string[] = [];
   for (let i = 0; i < paperCount; i++) {
     const [p] = await db.insert(papers).values({ title: `${slug}-p${i}` }).returning();
+    await seedMinimalNote(db, p.id);
     await db.insert(paperTasks).values({ paperId: p.id, taskId: t.id });
     paperIds.push(p.id);
   }
@@ -337,6 +345,7 @@ describe("ingestPassD — no_change와 수렴", () => {
     expect(await selectEnrichTargets(db, 10)).toEqual([]);
 
     const [p] = await db.insert(papers).values({ title: "새 논문" }).returning();
+    await seedMinimalNote(db, p.id); // 노트가 있어야 게이트가 "새 논문"으로 센다(재료 = 링크 ∧ 노트)
     await db.insert(paperMethods).values({ paperId: p.id, methodId: m.id });
 
     const again = await selectEnrichTargets(db, 10);

@@ -105,10 +105,18 @@ async function mkDual(title: string, extra: object = {}) {
   return p;
 }
 
-/** Pass D 후보 1종(개념 + 논문 1편 링크). 검토 이력이 없으니 게이트의 두 조건 모두에서 후보다. */
+/**
+ * Pass D 후보 1종(개념 + 논문 1편 링크 + 그 논문의 노트). 검토 이력이 없으니 게이트의 두 조건 모두에서 후보다.
+ *
+ * 노트가 필요한 이유: D 게이트의 재료는 링크가 아니라 **링크 ∧ 노트**다(enrich-targets.ts의
+ * `linkedEntities`) — 발췌가 노트에서만 나오므로 노트 없는 논문은 후보를 만들지 않는다.
+ * 그 논문은 `status`·`mapStatus`·`fullText`가 없어 A·B 후보 질의(`candidates`)에 애초에 안 걸리므로
+ * 노트를 붙여도 아래 A·B 예산 단언은 그대로다(이 파일의 관심사는 큐별 예산 배분이다).
+ */
 async function mkEnrich(slug: string) {
   const [m] = await db.insert(methods).values({ name: slug, slug }).returning();
   const [p] = await db.insert(papers).values({ title: `${slug}-paper` }).returning();
+  await insertNote(p.id);
   await db.insert(paperMethods).values({ paperId: p.id, methodId: m.id });
   return m;
 }

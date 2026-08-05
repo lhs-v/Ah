@@ -5,8 +5,11 @@
  * softmax(47편)·dropout(43편)처럼 논문이 많이 붙은 개념이 **매 회차** 후보로 올라와 구독을 태우고,
  * 좁으면 새 논문이 들어와도 페이지가 낡은 채 남는다. 그래서 조건이 둘이고 **OR**다:
  *
- *   후보 = (현재 링크 − 마지막 LLM 검토의 reviewedPaperIds ≠ ∅)      ← 새 논문이 붙었다
+ *   후보 = (현재 재료 − 마지막 LLM 검토의 reviewedPaperIds ≠ ∅)      ← 새 논문이 붙었다
  *          또는 (마지막 LLM 검토의 passDVersion !== PASS_D_VERSION)   ← 프롬프트가 바뀌었다
+ *
+ * 여기서 **재료 = 링크 ∧ 노트**다(링크만이 아니다). 발췌가 노트에서만 나오므로 노트 없는 논문을 세면
+ * 게이트가 세는 논문과 LLM이 보는 논문이 갈리고, 그 차이가 기준선으로 굳는다 — 근거는 `linkedEntities` 도크.
  *
  * 앞 조건이 시각(timestamp)이 아니라 **집합**인 이유: paper_methods·paper_tasks에는 시각 컬럼이 없다
  * (컬럼은 paper_id·method_id·source뿐이고 PK는 (paper_id, method_id) — schema.ts:429·drizzle/0012).
@@ -21,7 +24,9 @@
  * 다른 쪽도 같이 볼 것 — 조용히 갈리면 회당 `claude -p` 호출 수 예측이 깨진다.
  */
 import { and, desc, eq } from "drizzle-orm";
-import { entityRevisions, methods, paperMethods, paperTasks, tasks, SECTION_KEYS } from "@/db/schema";
+import {
+  entityRevisions, methods, paperMethods, paperNotes, paperTasks, tasks, SECTION_KEYS,
+} from "@/db/schema";
 import type { Db } from "@/db/client";
 import { PASS_D_VERSION } from "@/notes/prompts";
 import { loadEntitySections, type EntityKind, type EntitySectionEntry } from "./entity-description";
@@ -121,18 +126,32 @@ type LinkedEntity = {
 };
 
 /**
- * 논문이 한 편이라도 붙은 엔티티 전량 + 그 논문 id들. 조인 1회(엔티티마다 조회하지 않는다).
+ * **노트가 있는** 논문이 한 편이라도 붙은 엔티티 전량 + 그 논문 id들. 조인 1회(엔티티마다 조회하지 않는다).
  *
- * innerJoin이라 **링크 0편인 고아 개념은 여기서 자연히 빠진다** — 보강할 재료가 없는데 후보로 올리면
- * LLM에 빈손으로 묻게 된다. 병합된 개념(status='merged')도 mergeMethod가 paper_methods를 to로
- * 재지정하며 from의 링크 행을 지우므로 같은 이유로 빠진다(merge-method.ts:29) — 그래서 status 필터를
- * 따로 걸지 않는다. 병합이 링크를 남기는 쪽으로 바뀌면 여기에 필터가 필요해진다.
+ * innerJoin이라 **재료가 0편인 엔티티는 여기서 자연히 빠진다** — 보강할 재료가 없는데 후보로 올리면
+ * LLM에 빈손으로 묻게 된다. 그 "재료"가 링크가 아니라 **노트**인 것이 `paper_notes` 조인의 이유다:
+ * 발췌 수집(`enrich-excerpts.ts`의 collectEnrichExcerpts)이 `paper_notes`를 innerJoin해 **노트 있는
+ * 논문만** 보므로, 여기서 링크만 세면 게이트가 세는 논문과 LLM이 실제로 보는 논문이 갈린다.
  *
- * ⚠ paperId를 **중복 제거하지 않는다**. 그래도 되는 근거는 링크 PK가 `(paper_id, method_id)`라는 사실
- * 하나다(schema.ts:429·`paper_tasks`도 동형) — `source`가 PK에 없으므로 한 논문이 같은 개념에 두
- * source(cwc+note)로 붙을 수 없고, 조인이 논문당 최대 1행을 낸다. PK에 `source`를 넣는 순간 이 조인이
- * 2행을 내고 그 중복이 allPaperIds에 실려 ① 정렬 키인 newPaperIds.length가 부풀고 ② 그 중복 집합이
- * 그대로 다음 회차의 기준선으로 저장된다. PK를 바꾸려면 여기에 중복 제거를 함께 넣을 것
+ * 그 차이는 조용하지 않다. 인입(`ingest-pass-d.ts`)이 이 `allPaperIds`를 그대로
+ * `reviewedPaperIds`(= 다음 회차의 기준선)로 적으므로, **LLM이 한 글자도 못 본 논문이 "검토됨"으로
+ * 굳어 그 페이지에 영영 반영되지 않는다.** 실제 경로: 인입 체인의 `cwc` 스텝(`ingest/steps.ts` →
+ * `harvest-cwc.ts`)이 Pass A보다 **먼저** 새 논문 전량에 링크를 달고, 그 회차 Pass A는
+ * `limitPerRun`(기본 10)편만 노트를 만든다 → 나머지는 노트를 얻어도 이미 기준선 안이라 다시 후보가
+ * 되지 않는다. 탈출구는 전량을 다시 도는 `PASS_D_VERSION` 상향뿐이고 로그·카운터에는 신호가 없다.
+ * (덤: 새 논문이 정확히 1편이면 그 이력 행의 `sourcePaperId`가 LLM이 못 본 논문을 가리켰다.)
+ * **두 술어를 갈라 놓지 말 것** — 계약: tests "재료의 실체는 링크가 아니라 노트다".
+ *
+ * 병합된 개념(status='merged')도 mergeMethod가 paper_methods를 to로 재지정하며 from의 링크 행을
+ * 지우므로 같은 이유로 빠진다(merge-method.ts:29) — 그래서 status 필터를 따로 걸지 않는다.
+ * 병합이 링크를 남기는 쪽으로 바뀌면 여기에 필터가 필요해진다.
+ *
+ * ⚠ paperId를 **중복 제거하지 않는다**. 그래도 되는 근거는 두 PK다: 링크 PK가 `(paper_id, method_id)`
+ * (schema.ts:429·`paper_tasks`도 동형)라 `source`가 PK에 없으므로 한 논문이 같은 개념에 두
+ * source(cwc+note)로 붙을 수 없고, `paper_notes`는 `paper_id`가 **단독 PK**라 논문당 노트가 최대 1행이다.
+ * 둘이 함께여야 조인이 논문당 최대 1행을 낸다. 어느 쪽 PK든 넓어지는 순간 이 조인이 2행을 내고 그
+ * 중복이 allPaperIds에 실려 ① 정렬 키인 newPaperIds.length가 부풀고 ② 그 중복 집합이 그대로 다음
+ * 회차의 기준선으로 저장된다. PK를 바꾸려면 여기에 중복 제거를 함께 넣을 것
  * (계약: tests "같은 논문·같은 개념 링크는 source가 달라도 두 번 들어갈 수 없다(PK)").
  */
 async function linkedEntities(db: Db, kind: EntityKind): Promise<LinkedEntity[]> {
@@ -148,6 +167,8 @@ async function linkedEntities(db: Db, kind: EntityKind): Promise<LinkedEntity[]>
           })
           .from(paperMethods)
           .innerJoin(methods, eq(methods.id, paperMethods.methodId))
+          // 재료 = 링크 ∧ 노트(위 도크). 발췌가 보는 술어와 같아야 기준선이 거짓말을 하지 않는다.
+          .innerJoin(paperNotes, eq(paperNotes.paperId, paperMethods.paperId))
       : (
           await db
             .select({
@@ -156,6 +177,7 @@ async function linkedEntities(db: Db, kind: EntityKind): Promise<LinkedEntity[]>
             })
             .from(paperTasks)
             .innerJoin(tasks, eq(tasks.id, paperTasks.taskId))
+            .innerJoin(paperNotes, eq(paperNotes.paperId, paperTasks.paperId))
         ).map((r) => ({ ...r, aliases: [] as string[] })); // tasks엔 aliases 컬럼이 없다(위 타입 주석)
 
   const out = new Map<string, LinkedEntity>();

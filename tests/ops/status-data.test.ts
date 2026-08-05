@@ -1,6 +1,6 @@
 /** §10 상태 탭 데이터 — venue 후보 순수 술어 + 대기열 카운트 통합(신선도·이력 포함). */
 import { describe, it, expect } from "vitest";
-import { createTestDb } from "../helpers/db";
+import { createTestDb, seedMinimalNote } from "../helpers/db";
 import { isVenueCandidate, loadStatusData } from "@/ops/status-data";
 import { recordRun } from "@/ops/job-runs";
 import {
@@ -166,6 +166,10 @@ describe("loadStatusData 대기열 카운트", () => {
     const [orphan] = await db.insert(methods).values({ name: "m3", slug: "m3" }).returning(); // 링크 0편
     const P = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
     await db.insert(papers).values({ id: P, title: "링크된 논문", status: "ready" });
+    // D 게이트의 재료는 링크가 아니라 **링크 ∧ 노트**다(enrich-targets.ts `linkedEntities`) — 노트가
+    // 없으면 아래 두 후보가 세지지 않는다. 이 논문은 fullText가 없어 A·B 후보 질의에는 안 걸리므로
+    // 아래 notesPendingA·B 단언(둘 다 0)은 그대로다.
+    await seedMinimalNote(db, P);
     await db.insert(paperMethods).values([{ paperId: P, methodId: pending1.id }, { paperId: P, methodId: done.id }]);
     await db.insert(paperTasks).values({ paperId: P, taskId: pending2.id });
     // done은 현행 버전으로 그 논문을 이미 검토했다 — 후보가 아니다(게이트의 두 조건 모두 불만족).
