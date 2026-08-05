@@ -27,10 +27,8 @@ import { PASS_D_VERSION } from "./prompts";
  * `noChange`와 `unparsed`를 가른 것이 이 타입에서 제일 중요한 결정이다. 둘 다 쓰기는 같지만(이력에
  * `no_change` 1행) 뜻이 정반대다: `noChange`는 LLM이 **판단해서 거절한 것**이고, `unparsed`는 판단이
  * 아예 없는 것이다(무응답·형식 위반·`reason` 없는 제안 — `parsePassDOutput`이 null로 착지시킨 전부).
- * 합쳐 두면 프롬프트 회귀나 모델 교체로 응답이 통째로 깨져도 로그에는 `noChange: 30`만 찍혀 건강한
- * 회차와 구별되지 않는다. 게이트는 정상적으로 침묵하므로(기준선은 갱신된다) **고장을 알아챌 계기가
- * 사라지고** 341종이 조용히 소진된다. 설계 §9의 지표("no_change 비율 — LLM이 실제로 거절하는가")도
- * 합친 값으로는 거꾸로 거짓말을 한다: 전면 고장이 "거절 100%"라는 건강한 숫자로 보인다.
+ * **합치지 말 것** — 설계 §9의 지표가 `noChange` 비율로 "LLM이 실제로 거절하는가"를 묻는데, 합친 값은
+ * 전면 고장을 "거절 100%"라는 건강한 숫자로 읽는다(그 논증 전문은 커밋 `1c9efc9`).
  *
  * ⚠ `unparsed`가 **구별하지 못하는 것**: 무응답·형식 위반·근거 없는 제안이 한 칸에 섞여 있다. 한
  * 엔티티에서 `unparsed`가 절 개수와 같으면 전면 실패(응답이 통째로 JSON이 아니었다), 그보다 작으면
@@ -98,8 +96,7 @@ export async function ingestPassD(db: Db, target: EnrichTarget, raw: string): Pr
 
       const proposal = out[key];
       // 세 갈래가 **쓰기는 같고(이력에 no_change 1행) 뜻이 다르다**. 집계에서 가르는 이유는 타입 도크에.
-      //   null      → 판정 자체가 없다(무응답·형식 위반·근거 없는 제안). 여기서 조기 return을 하면
-      //               기준선이 안 갱신돼 그 개념이 매 회차 후보로 돌아온다 — 반드시 착지시킨다.
+      //   null      → 판정 자체가 없다(무응답·형식 위반·근거 없는 제안). 조기 return 금지(모듈 헤더).
       //   no_change → LLM이 보고 거절했다.
       //   본문 동일 → 제안은 왔는데 현재 본문과 글자 그대로 같다. **정규화 없이 비교한다**(공백까지 같아야
       //               같다) — 여기서 정규화하면 "무엇이 같은가"가 이 파일에만 있는 숨은 규칙이 된다.
@@ -112,9 +109,7 @@ export async function ingestPassD(db: Db, target: EnrichTarget, raw: string): Pr
           entityKind: target.kind,
           entityId: target.id,
           sectionKey: key,
-          // 길이 상한이 없다(컬럼도 text). 프롬프트의 분량 지시만이 유일한 제어라, 모델이 장황해지면
-          // 절이 그대로 길어진다 — 설계 §9가 "절 길이 분포"를 실측 지표로 둔 이유다. 지금 상한을 두면
-          // 그 실측 전에 임의의 숫자를 만들게 되므로, 사실만 적고 판단은 실측 뒤로 미룬다.
+          // 길이 상한이 없다(컬럼도 text). 프롬프트의 분량 지시만이 유일한 제어다.
           text: proposal.text,
           actor: "llm" as const,
           passDVersion: PASS_D_VERSION,
@@ -135,9 +130,8 @@ export async function ingestPassD(db: Db, target: EnrichTarget, raw: string): Pr
         // "이 텍스트를 만든 버전"이지 "마지막으로 검토한 버전"이 아니다(schema.ts 컬럼 주석).
         // 검토했다는 사실은 아래 이력에만 남고, 게이트는 그 이력을 본다.
         //
-        // 본문이 같은데도 update로 남기면 `before === after`인 빈 diff 행이 쌓인다. 이력을 커밋처럼
-        // 읽는 것이 이 저장소의 설계인데(설계 §6 인라인 출처) 화면은 "마지막 **실제** 변경"을 출처로
-        // 뽑으므로(설계 §11), 그 행이 아무것도 안 바뀐 회차를 "gpt-oss 때문에 갱신"으로 주장하게 된다.
+        // 본문이 같은 경우도 여기로 온다 — update로 남기면 `before === after`인 빈 diff 행이 쌓이고,
+        // 화면이 그 행을 "이 논문 때문에 갱신"으로 주장한다(설계 §6·§11 · 커밋 `1c9efc9`).
         if (unparsed) result.unparsed++;
         else if (identical) result.identical++;
         else result.noChange++;
