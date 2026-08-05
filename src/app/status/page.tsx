@@ -3,6 +3,7 @@ import { db } from "@/db/client";
 import { loadStatusData } from "@/ops/status-data";
 import { loadRecentEvents } from "@/events/paper-events";
 import { RUNNER_GUARD_DAYS, type Freshness } from "@/ops/schedule";
+import { summarizeRun } from "@/ops/job-runs";
 import RunControls from "./run-controls";
 import RetryButton from "../retry-button";
 import DbAdmin from "./db-admin";
@@ -63,29 +64,8 @@ function fmtWhen(d: Date, now: number): string {
   return `${Math.floor(h / 24)}일 전`;
 }
 
-/** job_run.summary 한 줄 요약 — 잡별 주요 카운트만 뽑는다(전체 JSON은 노이즈). */
-function summarize(summary: Record<string, unknown>): string {
-  if (typeof summary.error === "string") return `오류: ${summary.error.slice(0, 80)}`;
-  const parts: string[] = [];
-  const pick = (key: string, label: string) => {
-    const v = summary[key];
-    if (typeof v === "number" && v > 0) parts.push(`${label} ${v}`);
-  };
-  pick("auto", "확정");
-  pick("pending", "대기");
-  pick("updated", "갱신");
-  pick("promoted", "승격");
-  pick("judged", "판정");
-  pick("steps", "스텝");
-  // 노트 러너는 한 회차에 두 큐를 돈다(both) — 합계만 보이면 "B 백로그가 줄고 있나"를 이력에서 못 읽는다.
-  pick("doneA", "Pass A");
-  pick("doneB", "Pass B");
-  pick("value", "결과"); // authors 등 숫자 원반환은 recordRun이 {value:N}으로 감싼다.
-  if (Array.isArray(summary.unrecognizedStyle) && summary.unrecognizedStyle.length > 0) {
-    parts.push(`형식 미인식 ${summary.unrecognizedStyle.length}`);
-  }
-  return parts.length > 0 ? parts.join(" · ") : "완료";
-}
+// 이력 한 줄 요약은 `@/ops/job-runs`의 summarizeRun이다 — 여기 private 함수로 두었더니 러너가
+// 남기는 새 카운트(Pass D)를 모르는 채로 초록이었다(그 논증은 그 함수 도크에).
 
 export default async function StatusPage() {
   const now = Date.now();
@@ -277,7 +257,7 @@ export default async function StatusPage() {
               <span style={{ flex: "1 1 auto", minWidth: 0 }}>요약</span>
             </div>
             {runs.map((r) => {
-              const summaryText = summarize((r.summary ?? {}) as Record<string, unknown>);
+              const summaryText = summarizeRun((r.summary ?? {}) as Record<string, unknown>);
               return (
                 <div key={r.id} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
                   <span style={{ flex: "0 0 72px", fontSize: 12, color: "var(--muted)" }}>{fmtWhen(r.startedAt, now)}</span>

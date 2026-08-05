@@ -39,6 +39,45 @@ export async function recordRun<T>(db: Db, job: JobName, fn: () => Promise<T>): 
   }
 }
 
+/**
+ * job_run.summary 한 줄 요약 — 잡별 주요 카운트만 뽑는다(전체 JSON은 노이즈). /status 이력 ②.
+ *
+ * 화면(status/page.tsx)에 살던 것을 여기로 옮겼다. 러너가 회차마다 무엇을 남기는지는 **계약**인데
+ * 화면 안 private 함수로 두면 아무도 못 잡는다 — 실제로 Pass D를 러너에 배선한 뒤에도 이 함수가
+ * `doneD`를 모르는 바람에 개념 3종을 보강한 회차가 이력에 "완료" 한 단어로 남았고, 그것을 발견한
+ * 것은 테스트가 아니라 사람이 함수를 손으로 복사해 먹여 본 것이었다.
+ *
+ * 규율: **단위가 다른 숫자는 갈라 보인다.** doneA/doneB를 가른 이유가 "B 백로그가 줄고 있나"를
+ * 이력에서 읽기 위해서고, D는 단위가 논문이 아니라 개념·분야라 더더욱 합칠 수 없다. 실패도
+ * 같은 이유로 논문(`failed`)과 개념(`failedD`)을 따로 보인다 — 러너가 굳이 나눠 센 것이
+ * 표시 단계에서 도로 뭉개지면 나눈 일이 무효가 된다.
+ */
+export function summarizeRun(summary: Record<string, unknown>): string {
+  if (typeof summary.error === "string") return `오류: ${summary.error.slice(0, 80)}`;
+  const parts: string[] = [];
+  const pick = (key: string, label: string) => {
+    const v = summary[key];
+    if (typeof v === "number" && v > 0) parts.push(`${label} ${v}`);
+  };
+  pick("auto", "확정");
+  pick("pending", "대기");
+  pick("updated", "갱신");
+  pick("promoted", "승격");
+  pick("judged", "판정");
+  pick("steps", "스텝");
+  // 노트 러너는 한 회차에 세 큐를 돈다(both) — 합계만 보이면 어느 큐가 밀렸는지 이력에서 못 읽는다.
+  pick("doneA", "Pass A");
+  pick("doneB", "Pass B");
+  pick("doneD", "Pass D");
+  pick("failed", "실패"); // 논문(A·B) 실패. 지금은 notes 잡만 이 키를 남긴다.
+  pick("failedD", "Pass D 실패");
+  pick("value", "결과"); // authors 등 숫자 원반환은 recordRun이 {value:N}으로 감싼다.
+  if (Array.isArray(summary.unrecognizedStyle) && summary.unrecognizedStyle.length > 0) {
+    parts.push(`형식 미인식 ${summary.unrecognizedStyle.length}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : "완료";
+}
+
 /** 최근 실행 이력(startedAt 내림) — 상태 탭 ②. */
 export async function recentRuns(db: Db, limit: number = 20): Promise<JobRunRow[]> {
   return db.select().from(jobRuns).orderBy(desc(jobRuns.startedAt)).limit(limit);

@@ -41,12 +41,11 @@ import { papers, jobRuns, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { buildPaperContext } from "@/papers/context";
 import { buildFactPackage, buildSystemPackage } from "@/notes/context-package";
-import { buildPassAPrompt, buildPassBPrompt, buildPassDPrompt, buildSectionsDigest } from "@/notes/prompts";
+import { buildPassAPrompt, buildPassBPrompt, buildSectionsDigest } from "@/notes/prompts";
 import { ingestPassA, ingestPassB, type IngestPassBResult } from "@/notes/ingest-note";
-import { ingestPassD, type IngestPassDResult } from "@/notes/ingest-pass-d";
+import type { IngestPassDResult } from "@/notes/ingest-pass-d";
 import { selectTargetsForMode, type NoteTarget } from "@/notes/select-targets";
-import { collectEnrichExcerpts } from "@/classify/enrich-excerpts";
-import { capEnrichTarget } from "@/notes/enrich-cap";
+import { runPassD } from "@/notes/run-pass-d";
 import type { EnrichTarget } from "@/classify/enrich-targets";
 import { loadPassBInput, type PassBInput } from "@/notes/pass-b-input";
 import { parsePassMode, type PassMode } from "@/notes/pass-mode";
@@ -108,22 +107,9 @@ async function runPassB(db: Db, p: PaperRow, input: PassBInput, opts: RunOpts): 
   return ingestPassB(db, p.id, rawB); // 성공 시 passBVersion 기록도 여기서(ingest-note.ts)
 }
 
-/**
- * Pass D — 한 개념·분야의 절을 링크된 논문 노트 발췌로 다시 쓴다(1종당 claude -p 1회).
- *
- * 프롬프트 크기 상한은 여기서 건다(`capEnrichTarget`) — 빌더는 받은 것을 다 쓰는 게 맞고, "이번
- * 회차에 무엇을 보여줄지"는 회차 정책이라 러너의 몫이다. ⚠ 자를 땐 **기준선도 함께** 잘려야 한다:
- * `ingestPassD`가 `target.allPaperIds`를 그 회차의 reviewedPaperIds로 저장하므로, 안 보여준 논문을
- * 기준선에 적으면 LLM이 본 적 없는 논문이 "검토됨"으로 굳는다. 그 계산 전부가 enrich-cap.ts에 있다.
- */
-async function runPassD(db: Db, target: EnrichTarget, opts: RunOpts): Promise<IngestPassDResult> {
-  const capped = capEnrichTarget(target);
-  const excerpts = await collectEnrichExcerpts(db, capped.target, capped.shownPaperIds);
-  log(`Pass D: ${target.kind}/${target.slug} — 논문 ${capped.shownPaperIds.length}편·발췌 ${excerpts.length}건`
-    + `${capped.deferred > 0 ? `(상한으로 ${capped.deferred}편은 다음 회차로)` : ""}`);
-  const raw = claudeP(buildPassDPrompt({ target: capped.target, excerpts }), opts.model, opts.effort);
-  return ingestPassD(db, capped.target, raw);
-}
+// Pass D 한 종의 배선(상한 → 발췌 → 프롬프트 → 인입)은 `@/notes/run-pass-d`에 있다 — 여기 두면
+// claudeP가 execFileSync 직결이라 테스트가 그 배선을 못 본다(그 모듈 헤더에 논증). 러너의 몫은
+// 모델·effort를 닫아 `callLlm` 한 줄로 넘기는 것뿐이다.
 
 async function main() {
   const url = process.env.DATABASE_URL;
@@ -241,7 +227,10 @@ async function main() {
       const d = { created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0 };
       for (const target of dTargets) {
         try {
-          const r = await runPassD(db, target, opts);
+          const r = await runPassD(db, target, {
+            callLlm: (prompt) => claudeP(prompt, opts.model, opts.effort),
+            log,
+          });
           doneD++;
           for (const k of Object.keys(d) as (keyof IngestPassDResult)[]) d[k] += r[k];
           // 무료 정합 검사: 여섯 칸의 합은 언제나 절 개수다(잠긴 절도 skippedLocked로 센다).

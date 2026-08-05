@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { policySavePayload, shouldRunNow, type NoteRunPolicy } from "@/notes/run-policy";
+import { requestRunNow, savePolicy } from "@/notes/policy-client";
 
 // F-2 §Task3 — "노트 배치 정책" 블록. 웹은 DB 한 행(note_run_policy)만 바꾸고, CLI 러너(35분 틱)가
 // 그것을 읽어 판단한다(OS 스케줄러는 손대지 않음 — §Plan Why). "지금 실행"은 즉시가 아니라 다음 틱에서
@@ -48,14 +49,11 @@ export default function NotePolicy() {
     setSaving(true);
     setMsg(null);
     try {
-      const res = await fetch("/api/notes/policy", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        // 본문 필드 목록은 아래 입력 컨트롤과 **별개 위치**라 컨트롤만 늘리면 화면은 바뀌는데 저장이
-        // 조용히 무시된다. 그 목록을 policySavePayload(run-policy.ts) 한 곳으로 모아 테스트가 구조로
-        // 잡게 했다 — 여기서 손으로 나열하지 말 것.
-        body: JSON.stringify(policySavePayload(policy)),
-      });
+      // 본문 필드 목록은 아래 입력 컨트롤과 **별개 위치**라, 컨트롤만 늘리면 화면은 바뀌는데 저장이
+      // 조용히 무시된다. 그래서 ① 목록은 policySavePayload 하나가 만들고(구조 테스트가 완전성을 지킨다)
+      // ② 직렬화는 savePolicy 안에 갇혀 있다(인자 타입이 전 필드 필수라 손 나열은 tsc가 거절한다).
+      // 여기서 fetch·JSON.stringify를 직접 쓰지 말 것 — 그 순간 두 장치가 다 무력해진다.
+      const res = await savePolicy(policySavePayload(policy));
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setMsg(`저장 실패: ${data.error ?? res.status}`);
@@ -76,11 +74,7 @@ export default function NotePolicy() {
     setSaving(true);
     setMsg(null);
     try {
-      const res = await fetch("/api/notes/policy", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ runNowRequested: true }),
-      });
+      const res = await requestRunNow();
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setMsg(`요청 실패: ${data.error ?? res.status}`);

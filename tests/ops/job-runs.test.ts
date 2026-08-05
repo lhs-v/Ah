@@ -1,7 +1,7 @@
 /** §10 job_runs 기록 계층 — recordRun 래퍼·최근 이력·잡별 마지막 성공 로더. */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { recordRun, recentRuns, lastOkBySource } from "@/ops/job-runs";
+import { recordRun, recentRuns, lastOkBySource, summarizeRun } from "@/ops/job-runs";
 import { jobRuns } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
@@ -65,5 +65,48 @@ describe("lastOkBySource", () => {
     const [rows] = await db.select().from(jobRuns).where(eq(jobRuns.job, "conferences"));
     expect(map.conferences).toBeInstanceOf(Date);
     expect(rows).toBeDefined();
+  });
+});
+
+/**
+ * /status 이력 한 줄 요약. 화면(page.tsx)에 살던 순수 함수를 여기로 옮겼다 — 러너가 회차마다
+ * 무엇을 남기는지가 계약인데, 화면 안에 있으면 아무도 못 잡는다(리뷰어가 이 함수를 손으로
+ * 복사해 먹여 보고서야 Pass D가 통째로 안 보이는 것을 발견했다).
+ *
+ * 규율은 러너의 집계와 같다: **단위가 다른 숫자는 갈라 보인다.** doneA/doneB를 가른 이유가
+ * "B 백로그가 줄고 있나"를 이력에서 읽기 위해서인데, D가 빠지면 개념 보강 회차 전체가
+ * "완료" 한 단어로 남는다.
+ */
+describe("summarizeRun", () => {
+  it("pass d 회차가 '완료' 한 단어로 뭉개지지 않는다(Pass D 진행이 이력에 남는다)", () => {
+    const s = summarizeRun({ targets: 0, done: 0, failed: 0, pass: "d", targetsD: 3, doneD: 3, dCreated: 4 });
+    expect(s).toContain("Pass D 3");
+    expect(s).not.toBe("완료");
+  });
+
+  it("both 회차는 세 pass를 나란히 보여준다(한 숫자로 합치지 않는다)", () => {
+    const s = summarizeRun({ doneA: 1, doneB: 1, doneD: 3 });
+    expect(s).toBe("Pass A 1 · Pass B 1 · Pass D 3");
+  });
+
+  it("실패는 pass별로 보인다 — 실패만 있는 회차가 '완료'로 남지 않는다", () => {
+    // Pass D가 2종 연속 죽은 회차. 러너가 failedD를 따로 센 이유가 여기서 값을 한다.
+    const s = summarizeRun({ doneA: 1, doneB: 1, doneD: 0, failedD: 2 });
+    expect(s).toContain("Pass D 실패 2");
+    expect(s).toContain("Pass A 1");
+    // 논문 실패도 같은 이유로 보인다(단위가 달라 한 칸에 합치지 않는다).
+    expect(summarizeRun({ targets: 3, done: 0, failed: 3 })).toContain("실패 3");
+  });
+
+  it("0인 칸은 싣지 않는다(빈 숫자로 줄을 채우지 않는다)", () => {
+    expect(summarizeRun({ doneA: 2, doneB: 0, doneD: 0, failed: 0, failedD: 0 })).toBe("Pass A 2");
+  });
+
+  it("오류 요약은 그대로 앞세운다(기존 동작)", () => {
+    expect(summarizeRun({ error: "boom" })).toBe("오류: boom");
+  });
+
+  it("아무 카운트도 없으면 '완료'(기존 동작)", () => {
+    expect(summarizeRun({})).toBe("완료");
   });
 });

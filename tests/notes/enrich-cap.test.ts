@@ -28,14 +28,39 @@ describe("capEnrichTarget", () => {
     expect(capped.shownPaperIds).toEqual(all);
     expect(capped.target.allPaperIds).toEqual(all); // 기준선 = 전량(기존 계약 그대로)
     expect(capped.target.newPaperIds).toEqual([pid(3)]);
-    expect(capped.deferred).toBe(0);
+    expect(capped.deferredNew).toBe(0);
+    expect(capped.deferredSeen).toBe(0);
   });
 
   it("상한 초과면 상한만큼만 보여주고 나머지는 이월 수로 센다", () => {
     const all = [1, 2, 3, 4, 5].map(pid);
     const capped = capEnrichTarget(mkTarget(all, all), 3);
     expect(capped.shownPaperIds).toHaveLength(3);
-    expect(capped.deferred).toBe(2);
+    expect(capped.deferredNew).toBe(2); // 전부 새 논문이었으니 남은 둘은 다음 회차에 다시 온다
+    expect(capped.deferredSeen).toBe(0);
+  });
+
+  /**
+   * 이월을 **두 칸으로 가른** 이유. 상한에 걸린 논문의 운명이 두 갈래인데 한 숫자로 세면 로그가
+   * 거짓말을 한다. 새 논문은 기준선에 안 들어가 다음 회차에 다시 오지만, **이미 검토된 논문은
+   * 안 보여줘도 기준선에 남으므로 다시 오지 않는다**(게이트의 버전 조건이 논문별이 아니라
+   * 엔티티별이라 구조상 그렇다 — enrich-cap.ts 헤더).
+   */
+  it("버전 재검토(새 논문 0)에서 잘린 논문은 '다음 회차'가 없다 — 이월 두 칸이 갈린다", () => {
+    const all = [1, 2, 3, 4, 5].map(pid);
+    const capped = capEnrichTarget(mkTarget(all, []), 3); // 프롬프트 개정으로 뽑힌 후보
+    expect(capped.deferredNew).toBe(0); // 다시 올 논문이 없다
+    expect(capped.deferredSeen).toBe(2); // 이 버전으로는 영영 안 보이는 논문
+    expect(capped.target.allPaperIds).toEqual(all); // 기준선이 전량으로 굳어 게이트에서 빠진다
+  });
+
+  it("새 논문과 기존 논문이 함께 잘리면 두 칸이 각각 센다", () => {
+    const all = [1, 2, 3, 4, 5, 6].map(pid);
+    // 새 논문 4편 중 2편만 자리에 들어가고, 기존 2편은 한 편도 못 들어간다.
+    const capped = capEnrichTarget(mkTarget(all, [pid(3), pid(4), pid(5), pid(6)]), 2);
+    expect(capped.shownPaperIds).toEqual([pid(3), pid(4)]);
+    expect(capped.deferredNew).toBe(2); // p005·p006 — 다음 회차에 다시 온다
+    expect(capped.deferredSeen).toBe(2); // p001·p002 — 기준선에 남아 다시 안 온다
   });
 
   it("새 논문을 먼저 보여준다 — 이 회차를 촉발한 논문이 상한에 밀려 잘리지 않는다", () => {
