@@ -37,21 +37,22 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { execFileSync } from "node:child_process";
 import { desc, eq } from "drizzle-orm";
 import * as schema from "@/db/schema";
-import { papers, jobRuns, SECTION_KEYS } from "@/db/schema";
+import { papers, jobRuns } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { buildPaperContext } from "@/papers/context";
 import { buildFactPackage, buildSystemPackage } from "@/notes/context-package";
 import { buildPassAPrompt, buildPassBPrompt, buildSectionsDigest } from "@/notes/prompts";
 import { ingestPassA, ingestPassB, type IngestPassBResult } from "@/notes/ingest-note";
-import type { IngestPassDResult } from "@/notes/ingest-pass-d";
 import { selectTargetsForMode, type NoteTarget } from "@/notes/select-targets";
-import { runPassD } from "@/notes/run-pass-d";
+import {
+  runPassD, emptyPassDTally, addPassDResult, addPassDFailure, passDDoneLine,
+} from "@/notes/run-pass-d";
 import type { EnrichTarget } from "@/classify/enrich-targets";
 import { loadPassBInput, type PassBInput } from "@/notes/pass-b-input";
 import { parsePassMode, type PassMode } from "@/notes/pass-mode";
-import { resolveRunBudget } from "@/notes/run-budget";
+import { resolveRunBudget, readFlag } from "@/notes/run-budget";
 import { parsePassAOutput } from "@/notes/types";
-import { recordRun } from "@/ops/job-runs";
+import { recordRun, type NoteRunSummary } from "@/ops/job-runs";
 import { isNoteRunLocked } from "@/notes/note-run-guard";
 import { shouldRunNow } from "@/notes/run-policy";
 import { loadOrInitPolicy, consumeRunNow } from "@/notes/policy-store";
@@ -59,10 +60,9 @@ import { buildClaudeArgs, CLI_DEFAULT } from "@/notes/claude-args";
 
 function log(msg: string) { console.log(`[note-run ${new Date().toISOString()}] ${msg}`); }
 
-function arg(name: string): string | null {
-  const i = process.argv.indexOf(`--${name}`);
-  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : null;
-}
+// 예산 플래그(--limit·--enrich-limit·--paper)는 resolveRunBudget이 직접 읽는다 — 이름이 여기
+// 문자열로만 있으면 오타가 조용히 무시된다(run-budget.ts 헤더). 여기 남는 것은 그 밖의 플래그뿐.
+const arg = (name: string) => readFlag(process.argv, name);
 
 /** claude -p 호출 — stdin 프롬프트·stdout 텍스트. 실패는 throw(호출부가 논문 단위로 격리).
  *  Windows: claude는 npm 심(claude.cmd)이라 확장자 없는 execFile은 ENOENT, .cmd 직접 spawn은
@@ -153,18 +153,18 @@ async function main() {
     const model = modelArg ?? policy.model; // null이면 CLI 기본(Opus)
     const effortArg = arg("effort");
     const effort = effortArg ?? policy.effort; // null이면 --effort를 아예 넘기지 않음(CLI 기본)
-    const paperArg = arg("paper");
     const mode: PassMode = parsePassMode(arg("pass")); // 잘못된 값이면 throw — 아무 pass도 돌지 않는다
-    const { paperLimit, enrichLimit } = resolveRunBudget({
-      mode, limitArg: arg("limit"), enrichLimitArg: arg("enrich-limit"), paperArg, policy,
+    // 예산 인자는 값 검증까지 여기서 끝난다 — 잘못된 값이면 throw(조용히 0건으로 끝나지 않는다).
+    const { paperLimit, enrichLimit, paperId, enrichZeroReason } = resolveRunBudget({
+      mode, argv: process.argv, policy,
     });
 
     // 6. 대상 산정 — 0건이면 job_runs 기록 없이 종료(백로그 소진 후 빈 이력 방지).
     //    큐 배분·예산·겹침 제외는 selectTargetsForMode가 판단한다(여기선 --paper 지정만 우회).
     //    --paper는 지정한 1편에 mode 그대로 적용: b면 B 큐 자리, 그 외는 A 큐 자리(both = A→B).
     //    --paper는 논문 지정이라 **D 대상은 비어야 한다**(--pass d와 함께 오면 위에서 이미 throw).
-    const forced: NoteTarget[] = paperArg ? [{ id: paperArg, title: "(지정)" }] : [];
-    const { aTargets, bTargets, dTargets } = paperArg
+    const forced: NoteTarget[] = paperId ? [{ id: paperId, title: "(지정)" }] : [];
+    const { aTargets, bTargets, dTargets } = paperId
       ? { aTargets: mode === "b" ? [] : forced, bTargets: mode === "b" ? forced : [], dTargets: [] as EnrichTarget[] }
       : await selectTargetsForMode(db, mode, paperLimit, enrichLimit);
 
@@ -175,9 +175,12 @@ async function main() {
       ...bTargets.map((t) => ({ t, passes: "b" as const })),
     ];
     if (jobs.length === 0 && dTargets.length === 0) {
-      log(`대상 0건 — 종료(이력 기록 없음)`
-        + `${enrichLimit <= 0 && mode !== "a" && mode !== "b" && !paperArg
-          ? " · 개념 보강은 회당 개념 수 0(끔) — /status 정책에서 올리면 켜진다" : ""}`);
+      // 안내는 resolveRunBudget의 판정에서 유도한다 — 0을 강제하는 규칙이 거기 있으므로 여기서
+      // 조건을 다시 적으면 한쪽이 바뀔 때 안내가 조용히 거짓말한다.
+      const hint = enrichZeroReason === "off"
+        ? " · 개념 보강 예산이 0(끔) — /status 정책의 '회당 개념 수'를 올리거나 --enrich-limit으로 지정"
+        : "";
+      log(`대상 0건 — 종료(이력 기록 없음)${hint}`);
       process.exit(0);
     }
 
@@ -223,30 +226,25 @@ async function main() {
       // 그 칸들을 가른 작업이 무효가 된다(ingest-pass-d.ts IngestPassDResult 도크).
       // 실패도 논문과 따로 센다 — 한 칸에 합치면 "Pass D가 통째로 죽고 있다"가 논문 실패에 묻힌다
       // (doneA/doneB를 나눈 것과 같은 판단: 단위가 다른 숫자는 이력에서도 갈라 놔야 읽힌다).
-      let doneD = 0, failedD = 0;
-      const d = { created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0 };
+      let tally = emptyPassDTally(dTargets.length);
       for (const target of dTargets) {
         try {
           const r = await runPassD(db, target, {
             callLlm: (prompt) => claudeP(prompt, opts.model, opts.effort),
             log,
           });
-          doneD++;
-          for (const k of Object.keys(d) as (keyof IngestPassDResult)[]) d[k] += r[k];
-          // 무료 정합 검사: 여섯 칸의 합은 언제나 절 개수다(잠긴 절도 skippedLocked로 센다).
-          // 어긋나면 인입이 어떤 절을 조용히 흘린 것이라 로그로 띄운다(요약에서도 doneD × 절 수와
-          // 여섯 칸 합을 비교하면 같은 판정이 나온다 — 그래서 요약에 별도 칸을 두지 않는다).
-          const sum = Object.values(r).reduce((x, y) => x + y, 0);
-          if (sum !== SECTION_KEYS.length)
-            log(`⚠ 집계 불일치 ${target.slug}: 절 ${SECTION_KEYS.length}개인데 합 ${sum} — 인입이 절을 흘렸다`);
-          log(`완료(Pass D) ${target.kind}/${target.slug} — 생성 ${r.created}·갱신 ${r.updated}`
-            + `·no_change ${r.noChange}·동일 ${r.identical}·파싱실패 ${r.unparsed}·잠김 ${r.skippedLocked}`);
+          tally = addPassDResult(tally, r); // 여섯 칸 누적·정합 검사가 여기 산다(run-pass-d.ts)
+          log(passDDoneLine(target, r));
         } catch (e) {
-          failedD++; // 개념 단위 격리 — 다음 개념으로
+          tally = addPassDFailure(tally); // 개념 단위 격리 — 다음 개념으로
           log(`실패 ${target.kind}/${target.slug}: ${(e instanceof Error ? e.message : String(e)).slice(0, 300)}`);
         }
       }
+      if (tally.dSectionSumMismatch > 0)
+        log(`⚠ 절 집계 불일치 ${tally.dSectionSumMismatch}종 — 인입이 절을 흘렸다(요약에도 남는다)`);
 
+      // `satisfies`가 이 객체와 /status의 summarizeRun을 잇는다 — 키를 하나 바꾸거나 빠뜨리면
+      // 여기서 tsc가 터진다(전에는 이름을 바꿔도 전 스위트가 초록이었다).
       return {
         targets: jobs.length, done: doneA + doneB, failed, pass: mode,
         targetsA: aTargets.length, targetsB: bTargets.length, doneA, doneB,
@@ -254,10 +252,8 @@ async function main() {
         skippedRejected, skippedUnknown, model: model ?? CLI_DEFAULT, effort: effort ?? CLI_DEFAULT,
         // Pass D는 단위가 개념·분야라 targets/done(논문)에 합치지 않는다 — 합치면 이력에서
         // "회당 몇 편 돌았나"가 개념 수에 오염된다(비용도 다르다: 논문 2회 vs 개념 1회).
-        targetsD: dTargets.length, doneD, failedD,
-        dCreated: d.created, dUpdated: d.updated, dNoChange: d.noChange,
-        dUnparsed: d.unparsed, dIdentical: d.identical, dSkippedLocked: d.skippedLocked,
-      };
+        ...tally,
+      } satisfies NoteRunSummary;
     });
   } finally {
     await sql.end({ timeout: 5 });

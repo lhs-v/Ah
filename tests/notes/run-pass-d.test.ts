@@ -1,14 +1,8 @@
 /**
- * Pass D 한 종의 오케스트레이션 — **배선 자체**를 잡는 테스트.
+ * Pass D 한 종 — 상한 계산(순수)과 **배선**(상한→발췌→프롬프트→인입)을 함께 잡는다.
  *
- * 왜 별도 모듈인가: 이 작업에서 제일 미묘한 판단(상한을 걸 때 기준선도 함께 잘라야 한다)이 사는
- * 자리인데, `enrich-cap.ts`의 순수 테스트는 **계산만** 지킨다. 리뷰어가 러너에서 상한을 계산만
- * 하고 안 쓰도록(원본 target을 발췌·프롬프트·인입에 그대로 넘기도록) 무력화했을 때 1335건이
- * 전부 초록이었다 — 상한→발췌→프롬프트→인입의 배선이 통째로 무방비였다.
- *
- * `claude -p`는 주입받는다(`callLlm`). 러너 본체는 import하면 main()이 돌고 claudeP가
- * execFileSync 직결이라 테스트가 못 부르는데, 그 한 줄 때문에 나머지 배선까지 테스트 밖에 둘
- * 이유는 없다(claude-args.ts·note-run-guard.ts·run-budget.ts와 같은 관례의 연장).
+ * 순수 테스트만으로는 부족하다: 상한을 계산해 놓고 원본 `target`을 그대로 넘겨도 계산 쪽 단언은
+ * 전부 통과한다. 그래서 `claude -p`만 주입받고(`callLlm`) 배선을 실DB 경로로 확인한다.
  */
 import { describe, it, expect } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
@@ -19,7 +13,10 @@ import { eq } from "drizzle-orm";
 import { PASS_A_VERSION, PASS_B_VERSION, PASS_D_VERSION } from "@/notes/prompts";
 import { sourceHashOf } from "@/notes/ingest-note";
 import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
-import { runPassD, passDStartLine } from "@/notes/run-pass-d";
+import {
+  runPassD, passDStartLine, capEnrichTarget, ENRICH_MAX_PAPERS,
+  emptyPassDTally, addPassDResult, addPassDFailure,
+} from "@/notes/run-pass-d";
 
 /** 코드포인트 정렬 = 번호 순서(게이트가 그 순서로 실어 보낸다 — allPaperIds는 이력에 그대로 저장된다). */
 const pid = (n: number) => `${n.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`;
@@ -65,6 +62,130 @@ async function onlyTarget(db: TestDb): Promise<EnrichTarget> {
   return t;
 }
 
+/** 순수 테스트용 EnrichTarget — DB를 태우지 않고 상한 계산만 본다. */
+function mkTarget(all: string[], newOnes: string[]): EnrichTarget {
+  return {
+    kind: "method", id: "m-1", slug: "m-1", name: "M1",
+    cwcDescription: null, aliases: [], sections: {},
+    newPaperIds: newOnes, allPaperIds: all,
+  };
+}
+
+describe("capEnrichTarget", () => {
+  it("상한 이하면 아무것도 자르지 않는다(오늘의 동작을 바꾸지 않는다)", () => {
+    const all = [pid(1), pid(2), pid(3)];
+    const t = mkTarget(all, [pid(3)]);
+    const capped = capEnrichTarget(t, 10);
+    expect(capped.shownPaperIds).toEqual(all);
+    expect(capped.target.allPaperIds).toEqual(all); // 기준선 = 전량(기존 계약 그대로)
+    expect(capped.target.newPaperIds).toEqual([pid(3)]);
+    expect(capped.deferredNew).toBe(0);
+    expect(capped.deferredSeen).toBe(0);
+  });
+
+  it("상한 초과면 상한만큼만 보여주고 나머지는 이월 수로 센다", () => {
+    const all = [1, 2, 3, 4, 5].map(pid);
+    const capped = capEnrichTarget(mkTarget(all, all), 3);
+    expect(capped.shownPaperIds).toHaveLength(3);
+    expect(capped.deferredNew).toBe(2); // 전부 새 논문이었으니 남은 둘은 다음 회차에 다시 온다
+    expect(capped.deferredSeen).toBe(0);
+  });
+
+  /**
+   * 이월을 **두 칸으로 가른** 이유. 상한에 걸린 논문의 운명이 두 갈래인데 한 숫자로 세면 로그가
+   * 거짓말을 한다. 새 논문은 기준선에 안 들어가 다음 회차에 다시 오지만, **이미 검토된 논문은
+   * 안 보여줘도 기준선에 남으므로 다시 오지 않는다**(게이트의 버전 조건이 논문별이 아니라
+   * 엔티티별이라 구조상 그렇다 — run-pass-d.ts 헤더).
+   */
+  it("버전 재검토(새 논문 0)에서 잘린 논문은 '다음 회차'가 없다 — 이월 두 칸이 갈린다", () => {
+    const all = [1, 2, 3, 4, 5].map(pid);
+    const capped = capEnrichTarget(mkTarget(all, []), 3); // 프롬프트 개정으로 뽑힌 후보
+    expect(capped.deferredNew).toBe(0); // 다시 올 논문이 없다
+    expect(capped.deferredSeen).toBe(2); // 이 버전으로는 영영 안 보이는 논문
+    expect(capped.target.allPaperIds).toEqual(all); // 기준선이 전량으로 굳어 게이트에서 빠진다
+  });
+
+  it("새 논문과 기존 논문이 함께 잘리면 두 칸이 각각 센다", () => {
+    const all = [1, 2, 3, 4, 5, 6].map(pid);
+    // 새 논문 4편 중 2편만 자리에 들어가고, 기존 2편은 한 편도 못 들어간다.
+    const capped = capEnrichTarget(mkTarget(all, [pid(3), pid(4), pid(5), pid(6)]), 2);
+    expect(capped.shownPaperIds).toEqual([pid(3), pid(4)]);
+    expect(capped.deferredNew).toBe(2); // p005·p006 — 다음 회차에 다시 온다
+    expect(capped.deferredSeen).toBe(2); // p001·p002 — 기준선에 남아 다시 안 온다
+  });
+
+  it("새 논문을 먼저 보여준다 — 이 회차를 촉발한 논문이 상한에 밀려 잘리지 않는다", () => {
+    const all = [1, 2, 3, 4, 5].map(pid);
+    // 새 논문은 정렬 뒤쪽(p004·p005) — 앞에서부터 자르면 이번 회차에 한 편도 안 보인다.
+    const capped = capEnrichTarget(mkTarget(all, [pid(4), pid(5)]), 3);
+    expect(capped.shownPaperIds).toContain(pid(4));
+    expect(capped.shownPaperIds).toContain(pid(5));
+    expect(capped.shownPaperIds).toHaveLength(3); // 남은 한 자리는 기존 논문이 채운다
+  });
+
+  // ⚠ 제일 중요한 계약. 이게 깨지면 잘린 논문이 "검토됨"으로 굳어 영영 안 보인다.
+  it("자른 회차의 기준선은 보여준 논문까지만 전진한다(전량보다 작다)", () => {
+    const all = [1, 2, 3, 4, 5].map(pid);
+    const capped = capEnrichTarget(mkTarget(all, all), 3); // 첫 보강 — 전부가 새 논문
+    const baseline = capped.target.allPaperIds;
+    expect(baseline).toEqual(capped.shownPaperIds); // 이미 검토한 것이 없으니 기준선 = 보여준 집합
+    expect(baseline.length).toBeLessThan(all.length);
+    for (const id of all) {
+      if (!capped.shownPaperIds.includes(id)) expect(baseline).not.toContain(id);
+    }
+  });
+
+  it("이미 검토한 논문은 안 보여줘도 기준선에 남는다(기준선은 누적 — 수렴의 열쇠)", () => {
+    const all = [1, 2, 3, 4, 5].map(pid);
+    // p001~p003은 지난 회차에 이미 검토됨(= new가 아니다), p004·p005만 새 논문.
+    const capped = capEnrichTarget(mkTarget(all, [pid(4), pid(5)]), 3);
+    // 이번에 보여준 것은 3편뿐이지만 기준선은 "예전에 본 것 ∪ 이번에 본 것" = 전량이라 수렴한다.
+    expect(capped.target.allPaperIds).toEqual(all);
+    expect(capped.shownPaperIds).toHaveLength(3);
+  });
+
+  it("회차를 거듭하면 새 논문이 0이 되어 수렴한다(무한 재검토가 아니다)", () => {
+    const all = Array.from({ length: 10 }, (_, i) => pid(i + 1));
+    let baseline: string[] = []; // 첫 보강 — 검토 이력 없음
+    const seen = new Set<string>();
+    let rounds = 0;
+    for (;;) {
+      const newOnes = all.filter((id) => !baseline.includes(id));
+      if (newOnes.length === 0) break; // 게이트가 더는 이 개념을 뽑지 않는다
+      expect(++rounds).toBeLessThanOrEqual(4); // ⌈10/3⌉ — 늘어나면 수렴하지 않는 것
+      const capped = capEnrichTarget(mkTarget(all, newOnes), 3);
+      for (const id of capped.shownPaperIds) seen.add(id);
+      expect(capped.target.allPaperIds.length).toBeGreaterThan(baseline.length); // 매 회차 전진
+      baseline = capped.target.allPaperIds;
+    }
+    expect(rounds).toBe(4);
+    expect([...seen].sort()).toEqual(all); // 잘린 논문도 결국 전부 LLM에 보였다
+  });
+
+  it("newPaperIds는 보여준 것만 남는다(이력의 sourcePaperId가 안 보여준 논문을 지목하지 않게)", () => {
+    const all = [1, 2, 3, 4, 5].map(pid);
+    const capped = capEnrichTarget(mkTarget(all, [pid(2), pid(4), pid(5)]), 2);
+    expect(capped.shownPaperIds).toEqual([pid(2), pid(4)]); // 새 논문 셋 중 앞의 둘만 자리에 들어간다
+    expect(capped.target.newPaperIds).toEqual([pid(2), pid(4)]); // 못 보여준 p005는 빠진다
+    // 기준선 = 이미 검토한 p001·p003 ∪ 이번에 보여준 p002·p004. p005는 다음 회차에 새 논문으로 남는다.
+    expect(capped.target.allPaperIds).toEqual([pid(1), pid(2), pid(3), pid(4)]);
+  });
+
+  it("보여줄 목록과 기준선은 코드포인트 정렬을 유지한다(프롬프트 순서 = 이력 순서)", () => {
+    const all = [1, 2, 3, 4, 5, 6].map(pid);
+    const capped = capEnrichTarget(mkTarget(all, [pid(5), pid(6)]), 4);
+    // 선별은 새 논문 먼저지만(p005·p006이 먼저 뽑힌다) 나열은 코드포인트 순서여야 한다.
+    expect(capped.shownPaperIds).toEqual([pid(1), pid(2), pid(5), pid(6)]);
+  });
+
+  // 실측(2026-08-05, 실DB): 후보 251종 중 최대 링크 58편·최대 프롬프트 30584자.
+  // 상한이 그보다 커야 이 커밋이 오늘의 프롬프트를 한 건도 바꾸지 않는다(순수한 꼬리 위험 방어).
+  it("기본 상한은 실측 최대(58편)보다 크다 — 오늘은 한 종도 잘리지 않는다", () => {
+    expect(ENRICH_MAX_PAPERS).toBeGreaterThan(58);
+  });
+});
+
+/** 아래는 실DB를 태우는 배선 테스트. */
 describe("runPassD — 상한→발췌→프롬프트→인입 배선", () => {
   it("상한에 안 걸리면 링크 전량이 프롬프트에 실리고 기준선도 전량이다(기존 계약)", async () => {
     const db = await createTestDb();
@@ -198,5 +319,39 @@ describe("passDStartLine", () => {
     expect(line).toContain("새 논문 2편은 다음 회차로");
     expect(line).toContain("5편");
     expect(line).toContain("다시 검토되지 않는다");
+  });
+});
+
+/**
+ * 회차 합계. 러너가 손으로 더하던 것을 여기로 옮긴 이유는 **정합 검사가 러너에 있으면 지워도
+ * 아무도 모르기 때문**이다(러너는 테스트가 못 닿는 파일이다). 이제 검사는 합계 함수 안에 있고,
+ * 인입이 절을 흘린 결과를 손으로 만들어 먹이면 그 칸이 올라간다.
+ */
+describe("PassDTally", () => {
+  const ok = { created: 1, updated: 0, noChange: 1, unparsed: 0, identical: 0, skippedLocked: 0 };
+
+  it("여섯 칸을 각각 누적한다(합치지 않는다)", () => {
+    let t = emptyPassDTally(3);
+    t = addPassDResult(t, ok);
+    t = addPassDResult(t, { created: 0, updated: 1, noChange: 0, unparsed: 1, identical: 0, skippedLocked: 0 });
+    expect(t).toEqual({
+      targetsD: 3, doneD: 2, failedD: 0,
+      dCreated: 1, dUpdated: 1, dNoChange: 1, dUnparsed: 1, dIdentical: 0, dSkippedLocked: 0,
+      dSectionSumMismatch: 0,
+    });
+  });
+
+  it("실패는 doneD가 아니라 failedD로 간다(단위가 같아도 뜻이 다르다)", () => {
+    const t = addPassDFailure(addPassDResult(emptyPassDTally(2), ok));
+    expect(t.doneD).toBe(1);
+    expect(t.failedD).toBe(1);
+  });
+
+  // 무료 정합 검사: 여섯 칸의 합은 언제나 절 개수다(잠긴 절도 skippedLocked로 센다).
+  it("여섯 칸의 합이 절 개수와 다르면 불일치로 센다 — 인입이 절을 흘렸다는 신호", () => {
+    const short = { created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0 };
+    expect(addPassDResult(emptyPassDTally(1), short).dSectionSumMismatch).toBe(1);
+    expect(addPassDResult(emptyPassDTally(1), ok).dSectionSumMismatch).toBe(0);
+    expect(ok.created + ok.noChange).toBe(SECTION_KEYS.length); // 시드가 계약을 실제로 만족하는지
   });
 });

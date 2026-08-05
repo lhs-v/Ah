@@ -64,9 +64,6 @@ function fmtWhen(d: Date, now: number): string {
   return `${Math.floor(h / 24)}일 전`;
 }
 
-// 이력 한 줄 요약은 `@/ops/job-runs`의 summarizeRun이다 — 여기 private 함수로 두었더니 러너가
-// 남기는 새 카운트(Pass D)를 모르는 채로 초록이었다(그 논증은 그 함수 도크에).
-
 export default async function StatusPage() {
   const now = Date.now();
   const { freshness, runs, queue, failedPapers } = await loadStatusData(db, now);

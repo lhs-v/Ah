@@ -198,7 +198,8 @@ describe("selectTargetsForMode — D 큐(개념 예산은 논문 예산과 별�
     for (const s of ["m1", "m2", "m3", "m4", "m5"]) await mkEnrich(s);
 
     const out = await selectTargetsForMode(db, "both", 2, 3); // 논문 2편 · 개념 3종
-    expect(out.aTargets.length + out.bTargets.length).toBe(2); // 논문 예산을 다 쓴다
+    expect(out.aTargets).toHaveLength(2); // 논문 예산 2를 A가 다 쓰고
+    expect(out.bTargets).toHaveLength(0); // B는 남은 0편 — 합계가 아니라 각 큐를 본다
     expect(out.dTargets).toHaveLength(3); // 개념 예산은 논문 예산(2)에 눌리지 않는다
     expect(out.dTargets.map((t) => t.slug)).toEqual(["m1", "m2", "m3"]);
   });
