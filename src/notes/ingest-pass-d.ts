@@ -79,14 +79,19 @@ export async function ingestPassD(db: Db, target: EnrichTarget, raw: string): Pr
        * 현재 절은 게이트가 **이미 읽어 실어 보낸 값**을 쓴다(EnrichTarget.sections) — 여기서 다시 조회하면
        * 러너가 엔티티마다 같은 로더를 두 번 부른다. 판정 기준은 `lockedAt` 하나(근거는 schema.ts 컬럼 주석).
        *
-       * ⚠ 대가: 게이트 조회와 이 인입 사이(러너 한 틱)에 사용자가 잠그면 그 잠금은 이 회차에 안 보인다.
+       * ⚠ 대가: 게이트 조회와 이 인입 사이에 사용자가 잠그면 그 잠금은 이 회차에 안 보인다.
+       * **그 창은 "러너 한 틱"이 아니다.** `dTargets`는 — 이 `sections` 스냅샷까지 포함해 —
+       * `selectTargetsForMode`가 **논문 루프가 시작되기 전에 통째로** 만든다(scripts/note-run.ts:169).
+       * 그래서 `both` 회차의 실제 창은 A/B 논문 루프 전체(기본 10편 × `claude -p` 2회) + 이 종보다
+       * 앞선 D 종들의 처리 시간(실측 종당 57초)이고, 단위는 초가 아니라 **분~시간**이다.
        * 그때 결과가 **두 갈래로 갈리고 한쪽에는 안전망이 없다**:
        *   - 그 절이 이미 있었고 잠금만 걸린 경우 → action='update'이고 `before`에 사용자 본문이 남는다(복구 가능).
        *   - 그 창에서 절을 **새로 만들어** 잠근 경우(`cur === undefined`) → action='create'이고 `before`는
        *     null이다. 사용자 본문은 upsert가 덮는데 **이력에 되돌릴 원본이 없다.**
-       * 창이 한 틱이라 지금은 감수하지만, "이력이 있으니 괜찮다"는 절반만 참이다. 이 창을 닫으려면 잠금을
-       * 여기서(트랜잭션 안에서) 다시 읽어야 한다 — 그때 로더는 그대로 쓸 수 있다(loadEntitySections는
-       * 트랜잭션 핸들을 받는다).
+       * 지금 감수하는 근거는 창의 **크기가 아니라 그 창에 들어올 쓰기가 아직 없다는 것**이다:
+       * `entity_sections`에 쓰는 경로가 `ingestPassD` 하나뿐이고 편집·잠금 UI는 후속 플랜이다.
+       * 그 UI가 생기는 순간 창의 크기가 곧 실害가 되니 그때는 반드시 닫을 것 — 잠금을 여기서
+       * (트랜잭션 안에서) 다시 읽으면 된다(loadEntitySections는 트랜잭션 핸들을 받는다).
        */
       const cur = target.sections[key];
       if (cur?.lockedAt != null) {
