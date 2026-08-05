@@ -1,5 +1,9 @@
 // 노트 타입·파서(H-1 §2·§3) — LLM 출력의 수동 검증(zod 미사용 — 저장소 관례: 검증 실패는 throw→재시도).
 // 용어 규칙(§2): 연구 용어 영어 보존은 프롬프트(§ Task 4) 책임 — 파서는 구조만 검증한다.
+//
+// ⚠ 이 파일은 **클라이언트 번들에 실린다**("use client" 컴포넌트가 import한다). 런타임 import는
+// 순수 타입·순수 함수로 유지할 것 — DB 스키마·drizzle을 값으로 끌어오면 브라우저 번들이 따라 무거워진다.
+import type { SectionKey } from "@/classify/entity-description";
 
 // group(H-1e C+D): 11섹션을 4개 서사 단계로 묶는다(왜→무엇·어떻게→결과→평가). 순수 상수라 재생성 불요.
 //   note-view가 그룹 경계에 헤더를 넣고 목차를 그룹으로 접는다.
@@ -150,4 +154,61 @@ export function parsePassBOutput(raw: string): PassBOutput {
   const j = extractJson(raw) as { areaSuggest?: unknown; taskLinks?: unknown; conceptLinks?: unknown };
   const arr = (v: unknown) => (Array.isArray(v) ? v.map(toProposal).filter((x): x is NoteProposal => x !== null) : []);
   return { areaSuggest: toProposal(j.areaSuggest), taskLinks: arr(j.taskLinks), conceptLinks: arr(j.conceptLinks) };
+}
+
+// ── Pass D(개념·분야 절 보강) 출력 ────────────────────────────────────────────
+
+/** 절 하나를 이 본문으로 바꾸자는 제안. `reason`은 화면 이력에 그대로 실린다(한국어 한 줄). */
+export type PassDSectionProposal = { text: string; reason: string };
+/** 절 하나에 대한 판정. `null` = **LLM이 그 절을 답하지 않았다**(무응답·형식 위반·근거 없음). */
+export type PassDSectionOutput = PassDSectionProposal | "no_change" | null;
+/**
+ * 절 어휘의 원천은 `db/schema.ts`의 `SECTION_KEYS`다. 여기서 **값이 아니라 타입만** 끌어오는 이유는
+ * 이 파일이 클라이언트 번들에 실리기 때문이다(`note-anchor-chips.tsx`·`paper-tabs.tsx`가 "use client").
+ * 값을 import하면 drizzle·pg 스키마가 브라우저 번들을 따라 들어간다. `import type`은 컴파일에서
+ * 지워지므로 그 비용 없이 원천에는 묶인다 — 절이 늘면 아래 객체 리터럴에 키가 빠져 tsc가 빨개진다.
+ */
+export type PassDOutput = Record<SectionKey, PassDSectionOutput>;
+
+/**
+ * 절 제안 하나를 읽는다. **근거 없는 변경은 버린다**(§0 블랙박스 금지 — Pass B의 `toProposal`과 같은 판단).
+ *
+ * `text`가 비면 버리는 건 안전 문제다(빈 본문으로 절을 덮으면 페이지가 지워진다). `reason`이 없을 때도
+ * 버리는 것은 선택이었다: 본문을 살리고 이유만 비울 수도 있었지만, 그러면 화면 이력에 "무엇이 왜
+ * 바뀌었는지 없는 변경"이 남고 프롬프트의 `reason` 요구가 장식이 된다. 버려도 파괴적이지 않다 —
+ * null은 인입에서 `no_change`로 착지해 기준선을 갱신하고, 다음 회차(새 논문·버전 상향)에 다시 묻는다.
+ */
+function toPassDSection(v: unknown): PassDSectionOutput {
+  if (v === "no_change") return "no_change";
+  if (v == null || typeof v !== "object" || Array.isArray(v)) return null;
+  const p = v as { text?: unknown; reason?: unknown };
+  if (typeof p.text !== "string" || typeof p.reason !== "string") return null;
+  const text = p.text.trim();
+  const reason = p.reason.trim();
+  return text === "" || reason === "" ? null : { text, reason };
+}
+
+/**
+ * Pass D 출력 파서. **던지지 않는다** — Pass A/B(`parsePassAOutput`은 sections가 없으면 throw)와
+ * 어긋나는 유일한 계약이고, 근거는 인입(`ingestPassD`)의 단일 출구 원칙이다.
+ *
+ * 그쪽은 어떤 경로로 끝나든 `entity_revisions`에 그 회차의 `reviewedPaperIds`를 남겨야 게이트가
+ * 수렴한다. 여기서 던지면 러너가 인입을 건너뛰고 → 기준선이 갱신되지 않고 → 그 개념이 **매 회차**
+ * 후보로 돌아와 구독을 태운다. A/B는 실패를 재시도로 갚지만(논문 노트는 다시 만들면 그만), D는
+ * 실패가 게이트 상태를 오염시키므로 "빈손으로라도 착지"가 맞는 답이다.
+ *
+ * ⚠ **잠긴 절을 여기서 거르지 않는다.** 파서는 대상(EnrichTarget)을 받지 않아 무엇이 잠겼는지 모르고,
+ * 알더라도 여기서 버리면 "LLM이 잠긴 절에 값을 보냈다"는 사실이 인입에 도달하지 않는다.
+ * **버리는 책임은 인입(ingestPassD)에 있다** — 그쪽이 `lockedAt`을 보고 절도 이력도 건드리지 않는다.
+ */
+export function parsePassDOutput(raw: string): PassDOutput {
+  let j: { definition?: unknown; usage?: unknown };
+  try {
+    j = extractJson(raw) as { definition?: unknown; usage?: unknown };
+  } catch {
+    return { definition: null, usage: null }; // JSON이 아예 없거나 복구 불가 — 빈손 착지
+  }
+  if (typeof j !== "object" || j === null) return { definition: null, usage: null };
+  // 알 수 없는 키는 읽지 않는 것으로 자연히 무시된다(키를 열거해 꺼내므로).
+  return { definition: toPassDSection(j.definition), usage: toPassDSection(j.usage) };
 }
