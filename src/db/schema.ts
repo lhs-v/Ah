@@ -643,7 +643,12 @@ export const entityRevisions = pgTable(
     before: text("before"),
     after: text("after"),
     reason: text("reason"),
-    // 이 변경을 촉발한 논문 — 화면의 인라인 출처가 이 논문으로 링크한다.
+    // 이 회차가 근거로 삼은 논문 — 변경 행(create/update)에서는 **그 변경을 촉발한** 논문이고, 화면의
+    // 인라인 출처가 이 논문으로 링크한다. no_change 행에도 같은 값이 실린다: 그 회차가 무엇을 보고
+    // "바꿀 것 없음"으로 판단했는지도 진짜 정보라 버리지 않는다(화면이 출처로 뽑는 것은 **마지막 실제
+    // 변경**뿐이므로 — 설계 §11 — no_change 행의 이 값이 "이 논문 때문에 갱신"으로 오독될 자리는 없다).
+    // 값 규칙은 인입에 있다(ingestPassD): 새 논문이 정확히 한 편일 때만 그 논문, 여럿이면 null —
+    // 여럿 중 하나를 고르면 실제로 없었던 인과를 만든다.
     sourcePaperId: uuid("source_paper_id").references(() => papers.id, { onDelete: "set null" }),
     // 이 검토가 실제로 본 논문 집합. paper_methods에 시각 컬럼이 없어 게이트를 시각으로 계산할 수
     // 없으므로, 현재 링크 집합에서 이 집합을 빼서 "새로 붙은 논문"을 구한다(설계 §4).
