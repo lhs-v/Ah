@@ -3,7 +3,7 @@ import { db } from "@/db/client";
 import { loadStatusData } from "@/ops/status-data";
 import { loadRecentEvents } from "@/events/paper-events";
 import { RUNNER_GUARD_DAYS, type Freshness } from "@/ops/schedule";
-import { summarizeRun } from "@/ops/job-runs";
+import { summarizeRun, type JobRunRow } from "@/ops/job-runs";
 import RunControls from "./run-controls";
 import RetryButton from "../retry-button";
 import DbAdmin from "./db-admin";
@@ -62,6 +62,36 @@ function fmtWhen(d: Date, now: number): string {
   const h = Math.floor(min / 60);
   if (h < 24) return `${h}시간 전`;
   return `${Math.floor(h / 24)}일 전`;
+}
+
+/** "MM-DD HH:mm" — 상대 시각("9시간 전")만으로는 "그게 언제였지"를 되짚어야 해서 병기한다(사용자 요청 08-06).
+ *  서버가 사용자 PC에서 돌므로 로컬 시각 = KST. */
+function fmtAbs(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** 이력에서 항상 펼쳐 보이는 줄 수 — 그 아래는 details로 접는다(목록이 자라도 화면 높이는 고정). */
+const VISIBLE_RUNS = 8;
+
+function runRow(r: JobRunRow, now: number) {
+  const summaryText = summarizeRun((r.summary ?? {}) as Record<string, unknown>);
+  return (
+    <div key={r.id} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
+      <span style={{ flex: "0 0 84px", display: "flex", flexDirection: "column", gap: 1 }}>
+        <span style={{ fontSize: 12, color: "var(--muted)" }}>{fmtWhen(r.startedAt, now)}</span>
+        <span style={{ fontSize: 10, color: "var(--muted)", opacity: 0.75 }}>{fmtAbs(r.startedAt)}</span>
+      </span>
+      <span style={{ flex: "0 0 80px", fontSize: 13, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{JOB_LABEL[r.job] ?? r.job}</span>
+      <span style={{ flex: "0 0 40px", fontSize: 12, color: r.finishedAt == null ? "var(--accent-gold)" : r.ok ? "var(--ok)" : "var(--err)" }}>
+        {r.finishedAt == null ? "진행" : r.ok ? "성공" : "실패"}
+      </span>
+      <span style={{ flex: "0 0 60px", fontSize: 12, color: "var(--muted)" }}>{fmtDuration(r.startedAt, r.finishedAt)}</span>
+      <span style={{ flex: "1 1 auto", minWidth: 0, fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={summaryText}>
+        {summaryText}
+      </span>
+    </div>
+  );
 }
 
 export default async function StatusPage() {
@@ -239,36 +269,30 @@ export default async function StatusPage() {
         )}
       </section>
 
-      {/* ② 잡 실행 이력(최근 20) */}
+      {/* ② 잡 실행 이력(최근 20) — 8건까지 펼치고 나머지는 접는다(사용자 08-06: 밑으로 계속 길어짐). */}
       <section>
         <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>실행 이력</h2>
         {runs.length === 0 && <p style={{ fontSize: 13, color: "var(--muted)" }}>아직 실행 이력이 없습니다. 위에서 수동으로 돌려볼 수 있습니다.</p>}
         {runs.length > 0 && (
           <div>
-            {/* 열 머리 — 고정 열 합을 320px에서도 요약이 살도록 축소(07-19 리뷰: 84+96→72+80). */}
+            {/* 열 머리 — 고정 열 합을 320px에서도 요약이 살도록 축소(07-19 리뷰). 언제 열은 상대+절대 2줄이라 84px. */}
             <div style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.3rem 0.4rem", borderBottom: "1px solid var(--border)", fontSize: 11, color: "var(--muted)" }}>
-              <span style={{ flex: "0 0 72px" }}>언제</span>
+              <span style={{ flex: "0 0 84px" }}>언제</span>
               <span style={{ flex: "0 0 80px" }}>무엇</span>
               <span style={{ flex: "0 0 40px" }}>결과</span>
               <span style={{ flex: "0 0 60px" }}>소요</span>
               <span style={{ flex: "1 1 auto", minWidth: 0 }}>요약</span>
             </div>
-            {runs.map((r) => {
-              const summaryText = summarizeRun((r.summary ?? {}) as Record<string, unknown>);
-              return (
-                <div key={r.id} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
-                  <span style={{ flex: "0 0 72px", fontSize: 12, color: "var(--muted)" }}>{fmtWhen(r.startedAt, now)}</span>
-                  <span style={{ flex: "0 0 80px", fontSize: 13, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{JOB_LABEL[r.job] ?? r.job}</span>
-                  <span style={{ flex: "0 0 40px", fontSize: 12, color: r.finishedAt == null ? "var(--accent-gold)" : r.ok ? "var(--ok)" : "var(--err)" }}>
-                    {r.finishedAt == null ? "진행" : r.ok ? "성공" : "실패"}
-                  </span>
-                  <span style={{ flex: "0 0 60px", fontSize: 12, color: "var(--muted)" }}>{fmtDuration(r.startedAt, r.finishedAt)}</span>
-                  <span style={{ flex: "1 1 auto", minWidth: 0, fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={summaryText}>
-                    {summaryText}
-                  </span>
-                </div>
-              );
-            })}
+            {runs.slice(0, VISIBLE_RUNS).map((r) => runRow(r, now))}
+            {runs.length > VISIBLE_RUNS && (
+              /* details/summary — 서버 컴포넌트라 클라 상태 없이 접힘. 기본 닫힘 = 목록이 자라도 화면은 고정. */
+              <details>
+                <summary style={{ padding: "0.45rem 0.4rem", fontSize: 12, color: "var(--muted)", cursor: "pointer" }}>
+                  이전 {runs.length - VISIBLE_RUNS}건 더 보기
+                </summary>
+                {runs.slice(VISIBLE_RUNS).map((r) => runRow(r, now))}
+              </details>
+            )}
           </div>
         )}
       </section>

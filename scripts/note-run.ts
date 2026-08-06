@@ -52,7 +52,7 @@ import { loadPassBInput, type PassBInput } from "@/notes/pass-b-input";
 import { parsePassMode, type PassMode } from "@/notes/pass-mode";
 import { resolveRunBudget, readFlag } from "@/notes/run-budget";
 import { parsePassAOutput } from "@/notes/types";
-import { recordRun, type NoteRunSummary } from "@/ops/job-runs";
+import { formatRunError, recordRun, type NoteRunSummary } from "@/ops/job-runs";
 import { isNoteRunLocked } from "@/notes/note-run-guard";
 import { shouldRunNow } from "@/notes/run-policy";
 import { loadOrInitPolicy, consumeRunNow } from "@/notes/policy-store";
@@ -216,7 +216,7 @@ async function main() {
             + `${passB.skippedRejected > 0 ? `·거절/pending 스킵 ${passB.skippedRejected}건` : ""}`);
         } catch (e) {
           failed++;
-          log(`실패 ${t.id}: ${(e instanceof Error ? e.message : String(e)).slice(0, 300)}`); // 논문 단위 격리 — 다음으로
+          log(`실패 ${t.id}: ${formatRunError(e)}`); // 논문 단위 격리 — 다음으로
         }
       }
       // Pass D — 개념·분야 단위라 논문 루프 뒤에 따로 돈다(A→B→D: 노트가 있어야 분류가 되고
@@ -237,7 +237,7 @@ async function main() {
           log(passDDoneLine(target, r));
         } catch (e) {
           tally = addPassDFailure(tally); // 개념 단위 격리 — 다음 개념으로
-          log(`실패 ${target.kind}/${target.slug}: ${(e instanceof Error ? e.message : String(e)).slice(0, 300)}`);
+          log(`실패 ${target.kind}/${target.slug}: ${formatRunError(e)}`);
         }
       }
       if (tally.dSectionSumMismatch > 0)

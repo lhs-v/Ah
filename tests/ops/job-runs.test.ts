@@ -1,7 +1,7 @@
 /** §10 job_runs 기록 계층 — recordRun 래퍼·최근 이력·잡별 마지막 성공 로더. */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { recordRun, recentRuns, lastOkBySource, summarizeRun } from "@/ops/job-runs";
+import { recordRun, recentRuns, lastOkBySource, summarizeRun, formatRunError } from "@/ops/job-runs";
 import { jobRuns } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
@@ -127,5 +127,26 @@ describe("summarizeRun", () => {
 
   it("아무 카운트도 없으면 '완료'(기존 동작)", () => {
     expect(summarizeRun({})).toBe("완료");
+  });
+});
+
+describe("formatRunError", () => {
+  it("stderr가 있으면 message에 덧붙인다 — 'Command failed'만으로는 왜 죽었는지 로그가 못 말한다", () => {
+    // execFileSync 실패 오류의 형태: message는 명령뿐, 진짜 사유는 stderr에.
+    const e = Object.assign(new Error("Command failed: claude.cmd -p"), { stderr: "usage limit reached\n" });
+    expect(formatRunError(e)).toBe("Command failed: claude.cmd -p — usage limit reached");
+  });
+
+  it("stderr가 없으면 message만(덧붙일 것이 없다)", () => {
+    expect(formatRunError(new Error("boom"))).toBe("boom");
+  });
+
+  it("Error가 아닌 throw도 문자열로 받는다", () => {
+    expect(formatRunError("문자열 오류")).toBe("문자열 오류");
+  });
+
+  it("300자에서 자른다 — 로그 한 줄이 stderr 전문으로 밀리지 않게", () => {
+    const e = Object.assign(new Error("x"), { stderr: "y".repeat(500) });
+    expect(formatRunError(e)).toHaveLength(300);
   });
 });

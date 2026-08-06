@@ -72,6 +72,19 @@ type SummarizableKey =
   | "auto" | "pending" | "updated" | "promoted" | "judged" | "steps" | "value";
 
 /**
+ * 실패 로그 한 줄 — message에 stderr를 덧붙인다. `execFileSync`가 던지는 오류의 message는
+ * "Command failed: claude.cmd -p"뿐이라 **왜** 죽었는지(사용 한도·인증·네트워크)가 로그에 안 남는다.
+ * 08-06 자정 회차의 실패 18건이 정확히 이 상태였다 — 원인(한도)을 로그가 스스로 말했어야 했다.
+ * 진짜 사유는 stderr에 있고 `execFileSync` 오류 객체가 그것을 `stderr` 필드로 들고 온다.
+ */
+export function formatRunError(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  const stderr = (e as { stderr?: unknown } | null)?.stderr;
+  const detail = stderr == null ? "" : String(stderr).trim();
+  return (detail ? `${msg} — ${detail}` : msg).slice(0, 300);
+}
+
+/**
  * job_run.summary 한 줄 요약 — 잡별 주요 카운트만 뽑는다(전체 JSON은 노이즈). /status 이력 ②.
  *
  * 화면(status/page.tsx)에 살던 것을 여기로 옮겼다: 러너가 무엇을 남기는지는 계약인데 화면 안
