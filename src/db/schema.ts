@@ -602,9 +602,10 @@ export const entitySections = pgTable(
     // 이 절의 현재 텍스트를 **마지막으로 쓴 주체**(provenance) — 화면이 "내가 수정"/"LLM 생성"을
     // 표시할 때 이력(entity_revisions)을 매번 조회하지 않게 하는 비정규화다.
     // ⚠ Pass D의 게이트(이 절을 건드려도 되는지)는 이 컬럼이 **아니라 lockedAt 하나**다.
-    // 지금은 사용자가 저장하면 actor='user'와 lockedAt이 항상 같이 세팅되지만, 나중에 "잠금
-    // 해제" 기능이 생기면 둘은 갈라진다(actor='user'인데 lockedAt=null인 절이 가능해진다) —
-    // 그 시점에도 게이트 판정은 여전히 lockedAt만 본다(08-05 리뷰 Important 1).
+    // 저장(saveUserSection)은 actor='user'와 lockedAt을 항상 같이 세팅하지만, 잠금 해제
+    // (unlockSection — classify/section-edit.ts)가 있어 둘은 실제로 갈라진다(actor='user'인데
+    // lockedAt=null인 절이 존재한다) — 그때도 게이트 판정은 여전히 lockedAt만 본다
+    // (08-05 리뷰 Important 1).
     actor: text("actor", { enum: ["llm", "user"] }).notNull(),
     // Pass D 금지 표시. null = 잠기지 않음(Pass D가 건드릴 수 있음). 게이트는 이 컬럼 하나다.
     lockedAt: timestamp("locked_at"),
@@ -638,7 +639,8 @@ export const entityRevisions = pgTable(
     entityId: uuid("entity_id").notNull(),
     sectionKey: text("section_key", { enum: SECTION_KEYS }).notNull(),
     action: text("action", {
-      // user_edit·revert는 아직 생산자가 없다(설계 §7 "되돌리기 UI는 후속"). 이 리포의 기본값은
+      // user_edit의 생산자는 classify/section-edit.ts(saveUserSection — 사용자 절 편집)다.
+      // revert만 아직 생산자가 없다(설계 §7 "되돌리기 UI는 후속"). 이 리포의 기본값은
       // 반대 방향(값은 필요해질 때 추가 — text-enum이라 마이그레이션 불필요, taskAreaMap 소스
       // enum 참고)인데 여기서 값 자리를 미리 두는 건 예외다: revert를 나중에 넣을 때 "no_change와
       // 뭘로 구분해 남길지"를 다시 설계하지 않도록, 이력 액션의 전체 어휘를 처음부터 확정해 둔다

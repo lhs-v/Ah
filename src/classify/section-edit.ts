@@ -17,7 +17,7 @@
 import { and, eq } from "drizzle-orm";
 import { entityRevisions, entitySections, methods, tasks } from "@/db/schema";
 import type { Db } from "@/db/client";
-import type { EntityKind, SectionKey } from "./entity-description";
+import { loadEntitySections, type EntityKind, type SectionKey } from "./entity-description";
 
 export type SectionEditResult = { ok: true } | { ok: false; error: string };
 
@@ -47,13 +47,10 @@ export async function saveUserSection(
   if (!(await entityExists(db, kind, id))) return { ok: false, error: NOT_FOUND(kind) };
 
   await db.transaction(async (tx) => {
-    // before용 현재 절 조회. ingestPassD는 게이트가 실어 보낸 스냅샷을 쓰지만(러너 경로의 이중 조회
-    // 회피) 여기는 사용자 요청 단발이라 스냅샷이 없다 — 트랜잭션 안에서 읽는 것이 곧 정합이다.
-    const [cur] = await tx.select().from(entitySections).where(and(
-      eq(entitySections.entityKind, kind),
-      eq(entitySections.entityId, id),
-      eq(entitySections.sectionKey, key),
-    ));
+    // before용 현재 절 조회 — 트랜잭션 안에서 읽는 것이 곧 정합이고, 읽기는 로더 하나만 거친다
+    // (schema.ts entity_sections 헤더 "새 읽기 경로는 반드시 로더를 거칠 것" — ingestPassD의
+    // 재독과 같은 관용구다).
+    const cur = (await loadEntitySections(tx, kind, [id])).get(id)?.[key];
 
     const now = new Date();
     const values = {

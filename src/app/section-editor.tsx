@@ -71,6 +71,7 @@ export function SectionEditor(props: {
       <span style={{ display: "inline-flex", alignItems: "baseline", gap: 6 }}>
         <button
           onClick={() => { setText(currentText ?? ""); setError(null); setEditing(true); }}
+          disabled={busy}
           title="이 절 직접 수정(저장하면 잠깁니다)"
           style={smallBtn}
         >
