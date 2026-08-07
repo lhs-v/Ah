@@ -13,7 +13,7 @@
  */
 
 import { and, eq, inArray } from "drizzle-orm";
-import { entitySections, SECTION_KEYS } from "@/db/schema";
+import { entitySections, methods, tasks, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
 
 export type DescriptionSource = "curated" | "cwc";
@@ -122,6 +122,18 @@ export function descriptionFromSections(
   entry: EntitySectionEntry | undefined,
 ): ResolvedDescription {
   return entityDescription({ description: row.description, curated: entry?.definition?.text ?? null });
+}
+
+/**
+ * CWC 원천 층의 원문 그 자체. 결합 결과(entityDescription)가 아니라 **가려진 층을 보여줄 때만** 쓴다 —
+ * 화면의 접이식 "원문(CWC) 보기"(설계 §6 "우리 층은 원문을 지우는 게 아니라 가린다"). 소비처가
+ * methods/tasks 컬럼을 직접 읽지 않게 하는 모듈 계약(파일 도크)의 연장이라 여기 산다.
+ */
+export async function loadCwcDescription(db: Db, kind: EntityKind, id: string): Promise<string | null> {
+  const rows = kind === "method"
+    ? await db.select({ description: methods.description }).from(methods).where(eq(methods.id, id))
+    : await db.select({ description: tasks.description }).from(tasks).where(eq(tasks.id, id));
+  return rows[0]?.description ?? null;
 }
 
 /** 출처 배지 문구 단일 원천 — 개념·분야 페이지가 같은 말을 쓰게 한다. */

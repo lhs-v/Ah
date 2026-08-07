@@ -7,7 +7,11 @@ import { CollectButton } from "@/app/collect-button";
 import { withFrom } from "@/app/nav-back";
 import { t } from "@/app/terms";
 import { clampInline } from "@/app/ui";
-import { descriptionSourceLabel } from "@/classify/entity-description";
+import {
+  descriptionSourceLabel, loadCwcDescription, loadEntitySections,
+} from "@/classify/entity-description";
+import { loadEntityHistory } from "@/classify/entity-history";
+import { EntitySectionsView } from "@/app/entity-sections-view";
 
 // 분야 렌즈 상세 /tasks/[slug] (E-3 §4): 설명(마크다운·태스크 링크 재작성) · 내 논문 목록 ·
 // 대표 자원 · "지도에서 이 섹터"(/graph?task=) · 수집 후보(CollectButton 재사용).
@@ -26,6 +30,14 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
   const { slug } = await props.params;
   const detail = await taskDetail(db, decodeURIComponent(slug));
   if (!detail) notFound();
+
+  // 절 블록 재료 — 절 스냅샷은 렌더용으로 한 번만 읽어 이력 로더에 넘긴다(이중 로드 제거,
+  // loadEntityHistory 시그니처 계약). CWC 원문은 curated가 가리고 있을 때만 필요하다(접이식 ③).
+  const sectionEntry = (await loadEntitySections(db, "task", [detail.taskId])).get(detail.taskId) ?? {};
+  const [historyView, cwcDescription] = await Promise.all([
+    loadEntityHistory(db, "task", detail.taskId, sectionEntry),
+    detail.description.source === "curated" ? loadCwcDescription(db, "task", detail.taskId) : null,
+  ]);
 
   const linkStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none" };
   const sourceLabel = descriptionSourceLabel(detail.description.source);
@@ -80,6 +92,16 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
       ) : (
         <p style={{ fontSize: 14, color: "var(--muted)", marginTop: 16 }}>아직 설명이 없습니다.</p>
       )}
+
+      {/* 절 블록(Pass D 프런트 Task 2) — 설명 인라인 출처·"내 서재에서"·CWC 원문·이력 접이식 */}
+      <EntitySectionsView
+        kind="task"
+        slug={detail.slug}
+        descriptionSource={detail.description.source}
+        cwcDescription={cwcDescription}
+        sections={sectionEntry}
+        view={historyView}
+      />
 
       {/* 대표 자원: 공식 저장소 최고 스타 1 · 아티팩트 수 */}
       {(detail.topRepo || detail.artifactCount > 0) && (

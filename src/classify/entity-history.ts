@@ -16,7 +16,9 @@ import {
   entityRevisions, methods, paperMethods, paperNotes, paperTasks, papers, tasks, SECTION_KEYS,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { loadEntitySections, type EntityKind, type SectionKey } from "./entity-description";
+import {
+  loadEntitySections, type EntityKind, type EntitySectionEntry, type SectionKey,
+} from "./entity-description";
 
 export type SectionProvenance = {
   action: "create" | "update" | "user_edit" | "revert";
@@ -103,9 +105,16 @@ async function linkedPapers(db: Db, kind: EntityKind, id: string): Promise<Updat
     .sort((a, b) => a.title.localeCompare(b.title) || byCodeUnit(a.paperId, b.paperId));
 }
 
-export async function loadEntityHistory(db: Db, kind: EntityKind, id: string): Promise<EntityHistoryView> {
+/**
+ * @param sections 호출자(페이지)가 렌더용으로 **이미 읽은** 절 스냅샷 — 넘기면 내부 로드를 생략한다.
+ *   안 넘기면 여기가 같은 로더를 한 번 더 부른다(enrich-targets.ts sections 필드와 같은 판단).
+ *   빈 엔티티는 `{}`로 넘긴다(undefined는 "안 읽었다"라 재로드를 뜻한다).
+ */
+export async function loadEntityHistory(
+  db: Db, kind: EntityKind, id: string, sections?: EntitySectionEntry,
+): Promise<EntityHistoryView> {
   // 세 읽기는 서로 독립이라 병렬. revisions는 (entityKind, entityId, createdAt) 인덱스가 받는 조회다.
-  const [rows, sectionMap, links] = await Promise.all([
+  const [rows, sectionEntry, links] = await Promise.all([
     // 2차 키 sectionKey가 필수다: 인입이 엔티티 단위 한 트랜잭션에서 절마다 insert하고
     // defaultNow()는 트랜잭션 시각이라, 같은 회차의 definition·usage 행은 **생산 DB에서도**
     // createdAt이 정확히 같다(ingest-pass-d.ts:76). job-runs가 2차 키 없이 시드만 고친 것과 출처가
@@ -121,7 +130,7 @@ export async function loadEntityHistory(db: Db, kind: EntityKind, id: string): P
     db.select().from(entityRevisions)
       .where(and(eq(entityRevisions.entityKind, kind), eq(entityRevisions.entityId, id)))
       .orderBy(desc(entityRevisions.createdAt), asc(entityRevisions.sectionKey)),
-    loadEntitySections(db, kind, [id]),
+    sections ?? loadEntitySections(db, kind, [id]).then((m) => m.get(id)),
     linkedPapers(db, kind, id),
   ]);
 
@@ -149,9 +158,8 @@ export async function loadEntityHistory(db: Db, kind: EntityKind, id: string): P
   }
 
   const updateCandidates: EntityHistoryView["updateCandidates"] = {};
-  const sections = sectionMap.get(id);
   for (const key of SECTION_KEYS) {
-    if (sections?.[key]?.lockedAt == null) continue; // 잠긴 절만 — 열린 절은 게이트의 몫
+    if (sectionEntry?.[key]?.lockedAt == null) continue; // 잠긴 절만 — 열린 절은 게이트의 몫
     // 기준선은 **절별** 최신 LLM 행이다(게이트의 엔티티 단위 기준선과 다르다 — 사용자가 definition만
     // 만들어 잠갔으면 usage를 검토한 회차가 definition의 알리바이가 될 수 없다). no_change도 검토다.
     // actor='llm' 필터가 이 계산의 핵심: user_edit 행은 reviewedPaperIds가 []라 기준선으로 삼는

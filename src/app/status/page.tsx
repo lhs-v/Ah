@@ -10,6 +10,7 @@ import DbAdmin from "./db-admin";
 import NotePolicy from "./note-policy";
 import { withFrom } from "@/app/nav-back";
 import { t, tFull } from "@/app/terms";
+import { fmtAbs, fmtWhen } from "@/app/format-time";
 
 // §10 상태 탭 — 유지보수 가시성(주목적과 분리): 신선도 3색·잡 이력 20·대기열 잔량·수동 실행.
 // 글로벌 내비 제외(주목적 아님) — 홈 하단 링크 + ⌘K 등록으로 진입.
@@ -55,21 +56,7 @@ function fmtDuration(startedAt: Date, finishedAt: Date | null): string {
   return `${Math.floor(s / 60)}분 ${s % 60}초`;
 }
 
-function fmtWhen(d: Date, now: number): string {
-  const min = Math.round((now - d.getTime()) / 60000);
-  if (min < 1) return "방금";
-  if (min < 60) return `${min}분 전`;
-  const h = Math.floor(min / 60);
-  if (h < 24) return `${h}시간 전`;
-  return `${Math.floor(h / 24)}일 전`;
-}
-
-/** "MM-DD HH:mm" — 상대 시각("9시간 전")만으로는 "그게 언제였지"를 되짚어야 해서 병기한다(사용자 요청 08-06).
- *  서버가 사용자 PC에서 돌므로 로컬 시각 = KST. */
-function fmtAbs(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
+// fmtWhen·fmtAbs는 format-time.ts로 추출 — 절 블록(entity-sections-view)과 표기 단일 원천.
 
 /** 이력에서 항상 펼쳐 보이는 줄 수 — 그 아래는 details로 접는다(목록이 자라도 화면 높이는 고정). */
 const VISIBLE_RUNS = 8;

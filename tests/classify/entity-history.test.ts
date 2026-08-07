@@ -278,6 +278,24 @@ describe("loadEntityHistory — 잠긴 절의 갱신 후보", () => {
   });
 });
 
+describe("loadEntityHistory — 절 스냅샷 주입(이중 로드 제거)", () => {
+  // 페이지는 렌더용으로 절을 이미 읽는다 — 그 스냅샷을 넘기면 내부 재로드가 없어야 한다.
+  // DB와 **다른** 잠금 상태를 넘겨 판정이 스냅샷을 따르는지 본다: 내부에서 다시 읽으면
+  // DB의 "안 잠김"이 이겨 후보 키가 사라지고 이 테스트가 빨개진다.
+  it("넘긴 스냅샷이 실제로 쓰인다 — 갱신 후보 판정이 DB가 아니라 스냅샷의 잠금을 따른다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db);
+    await seedPaper(db, pid(1), "P1");
+    await link(db, "method", m.id, pid(1));
+    await seedSection(db, "method", m.id, "definition", false); // DB에서는 안 잠김
+
+    const v = await loadEntityHistory(db, "method", m.id, {
+      definition: { text: "definition 본문", actor: "user", lockedAt: at(2), updatedAt: at(2) },
+    });
+    expect(v.updateCandidates.definition).toEqual([{ paperId: pid(1), title: "P1" }]);
+  });
+});
+
 describe("loadEntityHistory — history(접이식 이력)", () => {
   it("최신순이고 no_change를 제외한다 — 커밋 로그처럼 실제 변경만, 논문 제목 포함", async () => {
     const db = await createTestDb();
