@@ -190,8 +190,12 @@ describe("loadEntityHistory — 잠긴 절의 갱신 후보", () => {
   it("그 절의 LLM 검토가 없으면(사용자가 만들어 잠근 절) 링크 전부가 후보다 — 기준선은 절별이다", async () => {
     const db = await createTestDb();
     const m = await seedMethod(db);
-    await seedPaper(db, pid(1), "P1");
-    await seedPaper(db, pid(2), "P2");
+    // 제목 순서를 id 순서의 **역**으로 심는다(형제 enrich-targets.test.ts:19-30과 같은 목적의 장치).
+    // 정렬을 지우면 조인의 자연 순서가 나오는데, 그 자연 순서는 링크 삽입 순서가 아니라 id
+    // 오름차순이었다(실측 — 링크 역순 삽입으로는 정렬 제거가 초록으로 남았다). 제목과 id를
+    // 엇갈리게 두면 자연 순서가 어느 쪽이든 제목 오름차순 기대와 반드시 어긋난다.
+    await seedPaper(db, pid(1), "P2");
+    await seedPaper(db, pid(2), "P1");
     await link(db, "method", m.id, pid(1));
     await link(db, "method", m.id, pid(2));
     await seedSection(db, "method", m.id, "definition", true);
@@ -201,8 +205,8 @@ describe("loadEntityHistory — 잠긴 절의 갱신 후보", () => {
 
     const v = await loadEntityHistory(db, "method", m.id);
     expect(v.updateCandidates.definition).toEqual([
-      { paperId: pid(1), title: "P1" },
-      { paperId: pid(2), title: "P2" },
+      { paperId: pid(2), title: "P1" },
+      { paperId: pid(1), title: "P2" },
     ]);
   });
 
@@ -258,15 +262,19 @@ describe("loadEntityHistory — 잠긴 절의 갱신 후보", () => {
   it("task도 같은 계산이다 — paper_tasks 조인 쪽만 고치면 절반이 샌다", async () => {
     const db = await createTestDb();
     const t = await seedTask(db);
-    await seedPaper(db, pid(1), "P1");
+    // 제목·id 엇갈림 + 기대 2원소 — task 조인 쪽 정렬도 method 쪽과 따로 감시한다(위 테스트의 장치).
+    await seedPaper(db, pid(1), "P3");
     await seedPaper(db, pid(2), "P2");
-    await link(db, "task", t.id, pid(1));
-    await link(db, "task", t.id, pid(2));
+    await seedPaper(db, pid(3), "P1");
+    for (const p of [pid(1), pid(2), pid(3)]) await link(db, "task", t.id, p);
     await seedSection(db, "task", t.id, "usage", true);
-    await rev(db, "task", t.id, { key: "usage", action: "create", at: at(1), reviewed: [pid(1)] });
+    await rev(db, "task", t.id, { key: "usage", action: "create", at: at(1), reviewed: [pid(3)] });
 
     const v = await loadEntityHistory(db, "task", t.id);
-    expect(v.updateCandidates.usage).toEqual([{ paperId: pid(2), title: "P2" }]);
+    expect(v.updateCandidates.usage).toEqual([
+      { paperId: pid(2), title: "P2" },
+      { paperId: pid(1), title: "P3" },
+    ]);
   });
 });
 
@@ -290,6 +298,23 @@ describe("loadEntityHistory — history(접이식 이력)", () => {
     expect(v.history[1].sourcePaperTitle).toBe("P제목");
     expect(v.history[2].reason).toBe("첫 생성");
     expect(v.history[0].sourcePaperTitle).toBeNull(); // user_edit은 촉발 논문이 없다
+  });
+
+  // 인입은 엔티티 단위 한 트랜잭션에서 절마다 insert하고 defaultNow()는 **트랜잭션 시각**이라,
+  // 같은 회차의 definition·usage 행은 생산 DB에서도 createdAt이 정확히 같다(ingest-pass-d.ts:76).
+  // job-runs의 동률(PGlite 밀리초 해상도발 테스트 결함)과 출처가 다르다 — 여기는 트랜잭션 의미론이라
+  // 생산에서도 매 회차 밟는 경로고, 2차 키 없이는 순서가 미정의다. 시드 방향은 실측으로 골랐다:
+  // 이 쿼리(limit 없는 정렬)에서 PGlite는 2행 동률을 **삽입 역순**으로 내므로, 인입과 같은
+  // definition→usage 순서로 심어야 2차 키 부재가 빨강으로 보인다(피드 쿼리는 limit의 top-N 정렬이라
+  // 반대로 삽입 순서를 보존한다 — 같은 동률이 쿼리 형태마다 다르게 갈리는 것 자체가 "미정의"의 증거다).
+  it("같은 회차(같은 createdAt)의 두 절 행은 definition→usage로 고정된다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db);
+    await rev(db, "method", m.id, { key: "definition", action: "create", at: at(1) });
+    await rev(db, "method", m.id, { key: "usage", action: "create", at: at(1) });
+
+    const v = await loadEntityHistory(db, "method", m.id);
+    expect(v.history.map((h) => h.sectionKey)).toEqual(["definition", "usage"]);
   });
 });
 
@@ -321,6 +346,19 @@ describe("recentEntityRevisions — 내부 변경 피드", () => {
   it("이력이 없으면 빈 피드다", async () => {
     const db = await createTestDb();
     expect(await recentEntityRevisions(db, 10)).toEqual([]);
+  });
+
+  // 위 history와 같은 동률(같은 회차 = 같은 createdAt)이 피드에서는 limit 경계를 가른다 —
+  // 2차 키 없이는 같은 회차 쌍 중 어느 절이 잘릴지 임의다. 삽입은 기대의 역순(usage 먼저).
+  it("같은 회차의 두 절 행은 피드에서도 definition→usage — limit 경계가 임의로 갈리지 않는다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db);
+    await rev(db, "method", m.id, { key: "usage", action: "create", at: at(1) });
+    await rev(db, "method", m.id, { key: "definition", action: "create", at: at(1) });
+
+    expect((await recentEntityRevisions(db, 2)).map((f) => f.sectionKey)).toEqual(["definition", "usage"]);
+    // limit이 쌍을 자를 때도 결정론 — definition이 남는다.
+    expect((await recentEntityRevisions(db, 1)).map((f) => f.sectionKey)).toEqual(["definition"]);
   });
 
   // entity_revisions는 다형이라 FK가 없다 — methods·tasks 어디에도 안 풀리는 행을 DB가 못 막는다.

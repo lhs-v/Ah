@@ -11,7 +11,7 @@
  * 셋을 한 필터로 뭉치면 어느 한쪽이 반드시 틀리므로, 필터마다 테스트가 따로 못박혀 있다
  * (tests/classify/entity-history.test.ts).
  */
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import {
   entityRevisions, methods, paperMethods, paperNotes, paperTasks, papers, tasks, SECTION_KEYS,
 } from "@/db/schema";
@@ -27,7 +27,14 @@ export type SectionProvenance = {
 };
 export type UpdateCandidate = { paperId: string; title: string };
 export type HistoryRow = {
-  sectionKey: SectionKey; action: string; actor: "llm" | "user";
+  sectionKey: SectionKey;
+  /**
+   * no_change가 빠진 정밀 유니언(SectionProvenance.action과 같은 어휘) — 스킵의 내로잉이 이미
+   * 이 타입을 흘려보내고, 소비처(action→라벨 매핑)가 전수성 검사를 얻는다. FeedRow.action이
+   * string인 것과 다른 이유: 그쪽 제외는 SQL 필터라 타입이 좁혀지지 않아 string이 정직하다.
+   */
+  action: "create" | "update" | "user_edit" | "revert";
+  actor: "llm" | "user";
   before: string | null; after: string | null; reason: string | null;
   sourcePaperTitle: string | null; createdAt: Date;
 };
@@ -48,8 +55,8 @@ export type FeedRow = {
 };
 
 /**
- * UTF-16 코드유닛 비교 — enrich-targets.ts의 byCodeUnit과 같은 판단(입력이 uuid라 로케일 규칙이
- * 낄 자리가 없고, 후보 배열의 순서가 실행 환경마다 달라지지 않아야 한다).
+ * UTF-16 코드유닛 비교 — enrich-targets.ts의 byCodeUnit과 같은 판단. 여기서는 동제목 후보의
+ * 타이브레이커로만 쓴다(입력이 uuid라 로케일 규칙이 낄 자리가 없고, 실행 환경 무관 결정론이 목적).
  */
 function byCodeUnit(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -88,17 +95,32 @@ async function linkedPapers(db: Db, kind: EntityKind, id: string): Promise<Updat
           .innerJoin(paperNotes, eq(paperNotes.paperId, paperTasks.paperId))
           .innerJoin(papers, eq(papers.id, paperTasks.paperId))
           .where(eq(paperTasks.taskId, id));
+  // 배너는 사람이 보는 제목 목록이라 이 리포의 문서화된 관례대로 localeCompare다(enrich-targets.ts
+  // byCodeUnit 도크의 구분 — 저장돼 기준선이 되는 순서만 코드유닛). 동제목(예: "(제목 없음)" 복수)은
+  // paperId 코드유닛으로 결정론을 지킨다.
   return rows
     .map((r) => ({ paperId: r.paperId, title: r.title ?? "(제목 없음)" }))
-    .sort((a, b) => byCodeUnit(a.paperId, b.paperId));
+    .sort((a, b) => a.title.localeCompare(b.title) || byCodeUnit(a.paperId, b.paperId));
 }
 
 export async function loadEntityHistory(db: Db, kind: EntityKind, id: string): Promise<EntityHistoryView> {
   // 세 읽기는 서로 독립이라 병렬. revisions는 (entityKind, entityId, createdAt) 인덱스가 받는 조회다.
   const [rows, sectionMap, links] = await Promise.all([
+    // 2차 키 sectionKey가 필수다: 인입이 엔티티 단위 한 트랜잭션에서 절마다 insert하고
+    // defaultNow()는 트랜잭션 시각이라, 같은 회차의 definition·usage 행은 **생산 DB에서도**
+    // createdAt이 정확히 같다(ingest-pass-d.ts:76). job-runs가 2차 키 없이 시드만 고친 것과 출처가
+    // 다르다 — 그쪽 동률은 PGlite 밀리초 해상도발 테스트 결함이고, 여기는 트랜잭션 의미론이라 매
+    // 회차 생기는 사실이다. 엔티티 간 동률은 트랜잭션이 달라 사실상 없으니 sectionKey면 족하다.
+    //
+    // 엔티티 한 종의 이력 전량 로드는 지금 규모(922행/461종 = 평균 2행)에서 정당하고 인덱스
+    // (entityKind, entityId, createdAt)가 받는다. 단 no_change 행도 before에 절 전문을 실어
+    // payload가 회차마다 단조 증가한다 — llmBaselines(enrich-targets.ts)와 같은 축의 비용이다.
+    // 바꿔야 하는 조건: 핫 엔티티(softmax급)의 이력이 O(100)행에 닿을 때. 그때는 기준선을
+    // `DISTINCT ON (section_key) … WHERE actor='llm' ORDER BY section_key, created_at DESC`
+    // 슬림 쿼리로 분리하고, history는 페이지네이션으로 최근 N행만 끌어온다.
     db.select().from(entityRevisions)
       .where(and(eq(entityRevisions.entityKind, kind), eq(entityRevisions.entityId, id)))
-      .orderBy(desc(entityRevisions.createdAt)),
+      .orderBy(desc(entityRevisions.createdAt), asc(entityRevisions.sectionKey)),
     loadEntitySections(db, kind, [id]),
     linkedPapers(db, kind, id),
   ]);
@@ -145,9 +167,11 @@ export async function loadEntityHistory(db: Db, kind: EntityKind, id: string): P
 /** `/status` 내부 피드 — kind 무관 최신 N건(no_change 제외), 엔티티 이름·slug·논문 제목 포함. */
 export async function recentEntityRevisions(db: Db, limit: number): Promise<FeedRow[]> {
   // no_change 제외는 limit **앞**(SQL)에서 — 뒤에서 거르면 no_change가 피드 자리를 먹어 N-1건이 된다.
+  // 2차 키는 loadEntityHistory와 같은 이유(같은 회차 두 절 행의 트랜잭션 동률) — 여기서는 limit
+  // 경계가 같은 회차 쌍을 임의로 가르는 것까지 막는다(잘리면 definition이 남는다).
   const rows = await db.select().from(entityRevisions)
     .where(ne(entityRevisions.action, "no_change"))
-    .orderBy(desc(entityRevisions.createdAt))
+    .orderBy(desc(entityRevisions.createdAt), asc(entityRevisions.sectionKey))
     .limit(limit);
 
   const idsOf = (kind: EntityKind) =>
