@@ -14,7 +14,7 @@
 import { describe, it, expect } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { createTestDb, seedMinimalNote, type TestDb } from "../helpers/db";
-import { papers, methods, paperMethods, entitySections, entityRevisions } from "@/db/schema";
+import { papers, methods, tasks, paperMethods, entitySections, entityRevisions } from "@/db/schema";
 import type { EntityKind, SectionKey } from "@/classify/entity-description";
 import { loadEntityHistory } from "@/classify/entity-history";
 import { saveUserSection, unlockSection } from "@/classify/section-edit";
@@ -153,6 +153,52 @@ describe("unlockSection — lockedAt만 지운다", () => {
     const m = await seedMethod(db, "no-section");
 
     const r = await unlockSection(db, "method", m.id, "definition");
+    expect(r.ok).toBe(false);
+  });
+
+  it("두 절이 잠겨 있어도 지정한 절만 풀린다 — 다른 절의 잠금은 그대로", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "unlock-scope");
+    await saveUserSection(db, "method", m.id, "definition", "내 정의");
+    await saveUserSection(db, "method", m.id, "usage", "내 쓰임");
+
+    const r = await unlockSection(db, "method", m.id, "definition");
+
+    expect(r).toEqual({ ok: true });
+    expect((await sectionOf(db, "method", m.id, "definition")).lockedAt).toBeNull();
+    // sectionKey 조건이 where에서 빠지면 여기가 빨개진다 — 절 1개 시드만으로는 못 잡는 구멍(무력화 실측).
+    expect((await sectionOf(db, "method", m.id, "usage")).lockedAt).not.toBeNull();
+  });
+});
+
+describe("존재하지 않는 엔티티 — 유령 절·이력을 만들지 않는다", () => {
+  // entity_sections는 다형이라 FK가 없다 — "참조 무결성은 애플리케이션 층에 있다"
+  // (entity-description.ts 도크)는 계약에서, 쓰기 경로가 dangling 행을 만들면 그 층의 약속 위반이다.
+  const GHOST = "00000000-0000-4000-8000-00000000dead";
+
+  it("없는 uuid로 저장하면 {ok:false} — 절도 이력도 생기지 않는다", async () => {
+    const db = await createTestDb();
+
+    const r = await saveUserSection(db, "method", GHOST, "definition", "유령 본문");
+
+    expect(r.ok).toBe(false);
+    expect(await db.select().from(entitySections)).toEqual([]);
+    expect(await db.select().from(entityRevisions)).toEqual([]);
+  });
+
+  it("kind가 어긋나도 유령이다 — task의 uuid에 kind=method로 저장은 거부", async () => {
+    const db = await createTestDb();
+    const [t] = await db.insert(tasks).values({ name: "t", slug: "t-kind" }).returning();
+
+    const r = await saveUserSection(db, "method", t.id, "definition", "kind 어긋난 본문");
+
+    expect(r.ok).toBe(false);
+    expect(await db.select().from(entitySections)).toEqual([]);
+  });
+
+  it("없는 uuid에 unlock도 {ok:false}", async () => {
+    const db = await createTestDb();
+    const r = await unlockSection(db, "method", GHOST, "definition");
     expect(r.ok).toBe(false);
   });
 });

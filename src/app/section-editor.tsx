@@ -46,7 +46,10 @@ export function SectionEditor(props: {
   async function unlock() {
     if (busy) return;
     // 확인 한 번 — 잠금은 사용자가 세운 것이라 해제의 뜻(LLM 재개)을 알리고 지운다.
-    if (!window.confirm("잠금을 해제할까요? 해제하면 다음 보강 회차부터 LLM이 이 절을 다시 다듬을 수 있습니다.")) return;
+    // "다음 회차부터"라고 적지 않는 이유: 게이트 기준선이 엔티티 단위라, 잠긴 동안 다른 절
+    // 검토가 전 링크를 기준선에 남겼으면 해제해도 새 논문·프롬프트 개정 전까지 재선정되지
+    // 않는다 — 조건을 그대로 적는 것이 정직하다(절별 기준선은 설계 공백으로 별도 기록).
+    if (!window.confirm("잠금을 해제할까요? 해제하면 새 논문이 붙거나 프롬프트가 개정될 때 LLM이 이 절을 다시 다듬을 수 있습니다.")) return;
     setBusy(true);
     setError(null);
     const r = await unlockSection({ kind, id, sectionKey });
