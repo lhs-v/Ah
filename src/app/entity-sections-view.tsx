@@ -1,7 +1,8 @@
-// 절 블록 렌더(Pass D 프런트 Task 2) — 개념·분야 상세 공유 서버 컴포넌트.
+// 절 블록 렌더(Pass D 프런트 Task 2·3) — 개념·분야 상세 공유 서버 컴포넌트.
 // 정의 본문은 페이지가 그린다(lens-queries 불변) — 이 컴포넌트는 그 아래 메타 줄부터:
-//   ① 정의 인라인 출처 ② "내 서재에서"(usage 절 — 여기가 usage의 첫 화면) ③ CWC 원문 접이식
-//   ④ 전체 이력 접이식. 갱신 후보 배너(Task 4)·편집 ✎(Task 3)는 아직 렌더하지 않는다.
+//   ① 정의 메타 줄(인라인 출처 + 편집 ✎ — **항상 렌더**: CWC-only 페이지가 첫 사용자 편집의
+//      주 사용처라, 출처 줄이 없어도 ✎만은 선다) ② "내 서재에서"(usage 절 + 절이 있으면 ✎)
+//   ③ CWC 원문 접이식 ④ 전체 이력 접이식. 갱신 후보 배너(Task 4)는 아직 렌더하지 않는다.
 // 조회 없는 순수 렌더 — 절 스냅샷·이력은 페이지가 읽어 내려준다(테스트·재사용이 쉬운 쪽).
 
 import Link from "next/link";
@@ -10,6 +11,7 @@ import {
 } from "@/classify/entity-description";
 import type { EntityHistoryView, HistoryRow, SectionProvenance } from "@/classify/entity-history";
 import { ConceptMarkdown, TaskMarkdown } from "@/app/lens-markdown";
+import { SectionEditor } from "@/app/section-editor";
 import { withFrom } from "@/app/nav-back";
 import { fmtAbs, fmtDate, fmtWhen } from "@/app/format-time";
 
@@ -23,31 +25,44 @@ const ACTION_LABEL: Record<HistoryRow["action"], string> = {
   create: "생성", update: "갱신", user_edit: "직접 수정", revert: "되돌림",
 };
 
-const metaLineStyle: React.CSSProperties = { fontSize: 12, color: "var(--muted)", marginTop: 6 };
+const metaTextStyle: React.CSSProperties = { fontSize: 12, color: "var(--muted)" };
+/** 절 메타 줄(출처 + ✎)의 공용 컨테이너 — maxWidth는 본문과 같은 760(그 아래 한 줄이므로). */
+const metaRowStyle: React.CSSProperties = {
+  display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", marginTop: 6, maxWidth: 760,
+};
 
-/** 절 인라인 출처 한 줄(§6 목업: `08-04 <논문명> 때문에 갱신 ▸`) — 논문명은 그 논문 링크. */
+/** 절 인라인 출처(§6 목업: `08-04 <논문명> 때문에 갱신`) — 논문명은 그 논문 링크. */
 function InlineSource(props: { p: SectionProvenance; backPath: string; locked: boolean }) {
   const { p, backPath, locked } = props;
   if (p.actor === "user") {
     // "잠김"은 출처(마지막 변경 주체)가 아니라 절의 현재 잠금 상태를 따른다 — 사용자가 수정 후
     // 잠금만 해제한 절(Task 3의 unlock)에 "잠김"이 남아 거짓말하는 것을 막는다.
-    return <div style={metaLineStyle}>{fmtDate(p.at)} 내가 수정{locked ? " · 잠김" : ""}</div>;
+    return <span style={metaTextStyle}>{fmtDate(p.at)} 내가 수정{locked ? " · 잠김" : ""}</span>;
   }
   return (
-    <div style={metaLineStyle}>
+    <span style={{ ...metaTextStyle, minWidth: 0 }}>
       {fmtDate(p.at)}{" "}
       {p.sourcePaperId != null && p.sourcePaperTitle != null ? (
         <>
-          <Link href={withFrom(`/papers/${p.sourcePaperId}`, backPath)} style={{ color: "var(--link)", textDecoration: "none" }}>
+          <Link
+            href={withFrom(`/papers/${p.sourcePaperId}`, backPath)}
+            // 긴 제목은 이력 행과 같은 관례로 말줄임+툴팁. maxWidth는 메타 줄(본문과 같은 760) 안에서
+            // 날짜·"때문에 갱신"·✎와 한 줄에 앉는 값이다.
+            title={p.sourcePaperTitle}
+            style={{
+              color: "var(--link)", textDecoration: "none", display: "inline-block", maxWidth: 420,
+              overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom",
+            }}
+          >
             {p.sourcePaperTitle}
           </Link>
-          {" 때문에 갱신 ▸"}
+          {" 때문에 갱신"}
         </>
       ) : (
         // 촉발 논문이 없는 LLM 변경(여러 논문 일괄 반영 등 — sourcePaperId는 단일일 때만 남는다).
         "LLM 갱신"
       )}
-    </div>
+    </span>
   );
 }
 
@@ -73,13 +88,20 @@ function historyRow(r: HistoryRow, i: number, now: number) {
 
 export function EntitySectionsView(props: {
   kind: EntityKind;
+  /** 엔티티 uuid — 에디터가 (kind, id, sectionKey)로 저장 API를 부른다. */
+  id: string;
   slug: string;
   descriptionSource: DescriptionSource | null;
+  /**
+   * CWC 원천 층의 원문(층 결합 결과가 아니다). 페이지가 채우는 규칙: curated 페이지는
+   * loadCwcDescription 재조회, source가 'cwc'면 **본문이 곧 CWC 원문**이라 그 값을 그대로 넘긴다 —
+   * 편집 중 대조(목업 ②)가 어느 페이지에서든 가능해야 해서 폴백이 여기까지 온다.
+   */
   cwcDescription: string | null;
   sections: EntitySectionEntry;
   view: EntityHistoryView;
 }) {
-  const { kind, slug, descriptionSource, cwcDescription, sections, view } = props;
+  const { kind, id, slug, descriptionSource, cwcDescription, sections, view } = props;
   const now = Date.now();
   const backPath = kind === "method" ? `/concepts/${slug}` : `/tasks/${slug}`;
   // 마크다운은 kind로 가른다 — 개념은 KaTeX, 분야는 CWC 내부 링크(/task/…) 재작성이 필요하다.
@@ -88,24 +110,48 @@ export function EntitySectionsView(props: {
 
   return (
     <>
-      {/* ① 정의 인라인 출처 — 위에서 페이지가 그린 본문이 우리 층(curated)일 때만. 본문이 CWC
-          폴백인데(정의 절이 공백뿐인 경우) 출처 줄을 달면 CWC 글을 LLM·사용자 것으로 오표기한다. */}
-      {descriptionSource === "curated" && view.provenance.definition && (
-        <InlineSource p={view.provenance.definition} backPath={backPath} locked={sections.definition?.lockedAt != null} />
-      )}
+      {/* ① 정의 메타 줄 — **항상 렌더**(첫 사용자 편집의 주 사용처가 CWC-only 페이지라 ✎가 늘 서야
+          한다). 출처 줄만은 curated일 때로 한정 — 본문이 CWC 폴백인데 출처를 달면 CWC 글을
+          LLM·사용자 것으로 오표기한다. */}
+      <div style={metaRowStyle}>
+        {descriptionSource === "curated" && view.provenance.definition && (
+          <InlineSource p={view.provenance.definition} backPath={backPath} locked={sections.definition?.lockedAt != null} />
+        )}
+        <SectionEditor
+          kind={kind}
+          id={id}
+          sectionKey="definition"
+          currentText={sections.definition?.text ?? null}
+          locked={sections.definition?.lockedAt != null}
+          cwcText={cwcDescription}
+        />
+      </div>
 
-      {/* ② "내 서재에서" — usage 절. CWC에 대응 원천이 없는 자리라 없으면 블록째 생략(§4 층 계약). */}
+      {/* ② "내 서재에서" — usage 절. CWC에 대응 원천이 없는 자리라 없으면 블록째 생략(§4 층 계약 —
+          절 없는 usage에 "추가" 진입점을 둘지는 스펙에 없어 이번 범위 밖). */}
       {hasContent(usageText) && (
         <section style={{ marginTop: 20, maxWidth: 760 }}>
           <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>{SECTION_LABEL.usage}</h2>
           <Markdown content={usageText} />
-          {view.provenance.usage && (
-            <InlineSource p={view.provenance.usage} backPath={backPath} locked={sections.usage?.lockedAt != null} />
-          )}
+          <div style={metaRowStyle}>
+            {view.provenance.usage && (
+              <InlineSource p={view.provenance.usage} backPath={backPath} locked={sections.usage?.lockedAt != null} />
+            )}
+            {/* cwcText가 null인 이유: usage는 CWC에 대응 원천이 없어(§4) 대조할 원문 자체가 없다. */}
+            <SectionEditor
+              kind={kind}
+              id={id}
+              sectionKey="usage"
+              currentText={sections.usage?.text ?? null}
+              locked={sections.usage?.lockedAt != null}
+              cwcText={null}
+            />
+          </div>
         </section>
       )}
 
-      {/* ③ CWC 원문 접이식 — 우리 층은 원문을 지우는 게 아니라 가린다(§6). curated가 가리고 있을 때만. */}
+      {/* ③ CWC 원문 접이식 — 우리 층은 원문을 지우는 게 아니라 가린다(§6). curated가 가리고 있을 때만
+          (source가 'cwc'면 본문 자체가 CWC 원문이라 접이식은 중복이다). */}
       {descriptionSource === "curated" && hasContent(cwcDescription) && (
         <details style={{ marginTop: 16, maxWidth: 760 }}>
           <summary style={{ fontSize: 12, color: "var(--muted)", cursor: "pointer" }}>원문(CWC) 보기</summary>

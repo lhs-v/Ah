@@ -21,12 +21,16 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
   const detail = await conceptDetail(db, decodeURIComponent(slug));
   if (!detail) notFound();
 
-  // 절 블록 재료 — 절 스냅샷은 렌더용으로 한 번만 읽어 이력 로더에 넘긴다(이중 로드 제거,
-  // loadEntityHistory 시그니처 계약). CWC 원문은 curated가 가리고 있을 때만 필요하다(접이식 ③).
+  // 절 블록 재료 — 절 스냅샷은 렌더용으로 한 번만 읽어 이력 로더에 넘긴다(이력 로더와의 이중 로드
+  // 제거, loadEntityHistory 시그니처 계약 — lens-queries 내부 1회는 동결 제약으로 잔존). CWC 원문은
+  // curated가 가리고 있을 때만 재조회한다 — source가 'cwc'면 본문이 곧 CWC 원문이라 그대로 쓴다
+  // (편집 중 대조가 어느 페이지에서든 가능해야 함, 목업 ②).
   const sectionEntry = (await loadEntitySections(db, "method", [detail.methodId])).get(detail.methodId) ?? {};
   const [historyView, cwcDescription] = await Promise.all([
     loadEntityHistory(db, "method", detail.methodId, sectionEntry),
-    detail.description.source === "curated" ? loadCwcDescription(db, "method", detail.methodId) : null,
+    detail.description.source === "curated"
+      ? loadCwcDescription(db, "method", detail.methodId)
+      : detail.description.text,
   ]);
 
   const linkStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none" };
@@ -82,9 +86,10 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
         <p style={{ fontSize: 14, color: "var(--muted)", marginTop: 16 }}>아직 정의가 없습니다.</p>
       )}
 
-      {/* 절 블록(Pass D 프런트 Task 2) — 정의 인라인 출처·"내 서재에서"·CWC 원문·이력 접이식 */}
+      {/* 절 블록(Pass D 프런트 Task 2·3) — 정의 인라인 출처·편집 ✎·"내 서재에서"·CWC 원문·이력 접이식 */}
       <EntitySectionsView
         kind="method"
+        id={detail.methodId}
         slug={detail.slug}
         descriptionSource={detail.description.source}
         cwcDescription={cwcDescription}
