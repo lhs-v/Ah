@@ -222,6 +222,24 @@ describe("loadEntityHistory — 잠긴 절의 갱신 후보", () => {
     expect(v.updateCandidates.definition).toEqual([{ paperId: pid(3), title: "P3" }]);
   });
 
+  // papers.title은 nullable인데 계약상 sourcePaperTitle: null의 뜻은 "촉발 논문 없음" 하나다 —
+  // 제목 없는 논문까지 null로 내리면 두 사실이 화면에서 구분되지 않아 자리 문구로 갈라 둔다.
+  it("제목이 null인 논문은 '(제목 없음)'으로 나온다 — null은 '촉발 논문 없음' 전용", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db);
+    await db.insert(papers).values({ id: pid(1), title: null });
+    await seedNote(db, pid(1));
+    await link(db, "method", m.id, pid(1));
+    await seedSection(db, "method", m.id, "definition", true);
+    await rev(db, "method", m.id, { action: "create", at: at(1), sourcePaperId: pid(1) });
+
+    const v = await loadEntityHistory(db, "method", m.id);
+    expect(v.updateCandidates.definition).toEqual([{ paperId: pid(1), title: "(제목 없음)" }]);
+    // 폴백은 한 벌(paperTitles)이라 provenance·history 쪽도 같은 문구여야 한다.
+    expect(v.provenance.definition?.sourcePaperTitle).toBe("(제목 없음)");
+    expect(v.history[0].sourcePaperTitle).toBe("(제목 없음)");
+  });
+
   // 게이트 술어 정합: 재료 = 링크 ∧ 노트(enrich-targets.ts linkedEntities). 여기만 링크로 세면
   // 화면 배너가 게이트와 다른 답을 낸다 — LLM이 볼 수 없는(발췌 0건) 논문을 "새 논문"으로 조른다.
   it("노트 없는 링크는 후보가 아니다 — 게이트가 세는 논문과 같은 술어", async () => {
@@ -303,5 +321,19 @@ describe("recentEntityRevisions — 내부 변경 피드", () => {
   it("이력이 없으면 빈 피드다", async () => {
     const db = await createTestDb();
     expect(await recentEntityRevisions(db, 10)).toEqual([]);
+  });
+
+  // entity_revisions는 다형이라 FK가 없다 — methods·tasks 어디에도 안 풀리는 행을 DB가 못 막는다.
+  // 생산 경로에는 hard delete가 없어(병합도 status='merged') 정상적으로는 안 생기지만, 생기면
+  // 가드 없는 피드는 entity.slug에서 크래시한다. 이름 없는 행은 세우지 않고 건너뛰는 것이 계약이다.
+  it("엔티티가 안 풀리는 dangling 행은 크래시 없이 건너뛴다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db);
+    await rev(db, "method", m.id, { action: "create", at: at(1) });
+    // methods에도 tasks에도 없는 uuid — FK가 없어 insert가 그냥 통과한다.
+    await rev(db, "method", crypto.randomUUID(), { action: "create", at: at(2) });
+
+    const feed = await recentEntityRevisions(db, 10);
+    expect(feed.map((f) => [f.slug, f.action])).toEqual([["m-1", "create"]]);
   });
 });
