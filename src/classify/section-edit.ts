@@ -102,7 +102,9 @@ export async function saveUserSection(
  * 잠금 해제 — lockedAt만 null. 본문·actor·updatedAt·이력 전부 불변: 내용이 바뀌지 않았으므로
  * 이력 행을 남기지 않는다(no_change조차 아니다 — 검토가 아니라 게이트 문만 다시 연 것이다).
  * 해제 후 상태(actor='user'·lockedAt=null)는 스키마가 예비한 그 상태다 — Pass D 게이트 판정은
- * lockedAt 하나만 보므로(schema.ts 컬럼 주석) 다음 보강 회차부터 LLM이 이 절을 다시 다듬을 수 있다.
+ * lockedAt 하나만 본다(schema.ts 컬럼 주석). 단 해제는 게이트 **문만** 연다 — 기준선이 엔티티 단위라
+ * 잠긴 동안 다른 절 검토가 전 링크를 기준선에 남겼으면, 새 논문이 붙거나 버전이 오르기 전까지 이 절은
+ * 재선정되지 않는다(에디터의 해제 확인 문구가 같은 사실을 말한다).
  */
 export async function unlockSection(
   db: Db, kind: EntityKind, id: string, key: SectionKey,
