@@ -17,8 +17,9 @@ import { ConceptMarkdown, TaskMarkdown } from "@/app/lens-markdown";
 import { SectionEditor } from "@/app/section-editor";
 import { withFrom } from "@/app/nav-back";
 import { fmtAbs, fmtDate, fmtWhen } from "@/app/format-time";
-// 라벨은 entity-labels.ts로 추출(Task 5) — /status 내부 피드와 단일 원천. 여기 Record 직접 인덱싱이
-// ACTION_LABEL 전수성 장치다(HistoryRow.action 정밀 유니언 — 값이 늘면 그쪽이 컴파일에서 깨진다).
+// 라벨은 entity-labels.ts로 추출(Task 5) — /status 내부 피드와 단일 원천. 전수성 장치는 그쪽의
+// `Record<HistoryRow["action"], string>` 타입 주석 자체다(action 값이 늘면 정의 지점이 컴파일에서
+// 깨진다 — F-Task 5 리뷰 무력화 실측). 여기 직접 인덱싱은 그 정밀 타입의 수혜자다.
 import { ACTION_LABEL, SECTION_LABEL } from "@/app/entity-labels";
 
 const metaTextStyle: React.CSSProperties = { fontSize: 12, color: "var(--muted)" };
