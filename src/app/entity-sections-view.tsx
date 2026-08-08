@@ -1,15 +1,18 @@
-// 절 블록 렌더(Pass D 프런트 Task 2·3) — 개념·분야 상세 공유 서버 컴포넌트.
+// 절 블록 렌더(Pass D 프런트 Task 2·3·4) — 개념·분야 상세 공유 서버 컴포넌트.
 // 정의 본문은 페이지가 그린다(lens-queries 불변) — 이 컴포넌트는 그 아래 메타 줄부터:
 //   ① 정의 메타 줄(인라인 출처 + 편집 ✎ — **항상 렌더**: CWC-only 페이지가 첫 사용자 편집의
-//      주 사용처라, 출처 줄이 없어도 ✎만은 선다) ② "내 서재에서"(usage 절 + 절이 있으면 ✎)
-//   ③ CWC 원문 접이식 ④ 전체 이력 접이식. 갱신 후보 배너(Task 4)는 아직 렌더하지 않는다.
+//      주 사용처라, 출처 줄이 없어도 ✎만은 선다) + 갱신 후보 배너(잠긴 절 · 목업 ④)
+//   ② "내 서재에서"(usage 절 + 절이 있으면 ✎ + 같은 배너 — 절별 독립 판정)
+//   ③ CWC 원문 접이식 ④ 전체 이력 접이식.
 // 조회 없는 순수 렌더 — 절 스냅샷·이력은 페이지가 읽어 내려준다(테스트·재사용이 쉬운 쪽).
 
 import Link from "next/link";
 import {
   hasContent, type DescriptionSource, type EntityKind, type EntitySectionEntry, type SectionKey,
 } from "@/classify/entity-description";
-import type { EntityHistoryView, HistoryRow, SectionProvenance } from "@/classify/entity-history";
+import type {
+  EntityHistoryView, HistoryRow, SectionProvenance, UpdateCandidate,
+} from "@/classify/entity-history";
 import { ConceptMarkdown, TaskMarkdown } from "@/app/lens-markdown";
 import { SectionEditor } from "@/app/section-editor";
 import { withFrom } from "@/app/nav-back";
@@ -63,6 +66,65 @@ function InlineSource(props: { p: SectionProvenance; backPath: string; locked: b
         "LLM 갱신"
       )}
     </span>
+  );
+}
+
+/** 갱신 후보 배너의 제목 표시 상한(목업 ④) — 3편까지 이름을 부르고 나머지는 "외 N편" 숫자로. */
+const BANNER_TITLE_MAX = 3;
+
+/**
+ * 배너 표시 목록 자르기(순수 — tests/home/entity-sections-banner.test.ts).
+ * rest는 음수가 없다(상한 이하면 0) — "외 0편"을 세울지 말지는 소비처가 rest > 0로 거른다.
+ */
+export function splitBannerTitles(
+  candidates: readonly UpdateCandidate[],
+): { shown: UpdateCandidate[]; rest: number } {
+  return {
+    shown: candidates.slice(0, BANNER_TITLE_MAX),
+    rest: Math.max(0, candidates.length - BANNER_TITLE_MAX),
+  };
+}
+
+/** 배너 블록 — gold 배지 테두리(#6a5a2a, globals.css 공유 상수)에 surface 배경으로 "주의하되 덜 튀게"
+ *  (H-1c와 같은 판단 — accent-gold 면적을 넓히면 본문보다 배너가 강조된다). 메타 줄과 별도 블록인
+ *  이유: 그 줄엔 이미 말줄임 출처 링크(maxWidth 420)+✎가 앉아 있어 배너까지 넣으면 줄바꿈 경쟁이 난다. */
+const bannerStyle: React.CSSProperties = {
+  marginTop: 8, maxWidth: 760, padding: "6px 10px", borderRadius: 6,
+  border: "1px solid #6a5a2a", background: "var(--surface)",
+  fontSize: 12.5, lineHeight: 1.7, color: "var(--text)",
+};
+/** 배너 속 논문 링크 — 인라인 출처 링크와 같은 말줄임 문법, 여러 편이 한 블록에 앉으므로 더 짧게. */
+const bannerLinkStyle: React.CSSProperties = {
+  color: "var(--link)", textDecoration: "none", display: "inline-block", maxWidth: 260,
+  overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom",
+};
+
+/**
+ * 잠긴 절의 갱신 후보 배너(목업 ④ · 스펙 §7-5). 잠긴 절은 Pass D가 요청 자체를 안 해 조용히
+ * 낡으므로, 새 논문이 붙었다는 **표시만** 한다 — LLM 대안 생성·"제안 보기"는 §7-5가 표시만으로
+ * 확정(Pass D 변경이라 후속). 볼지 말지는 사용자가 정한다.
+ *
+ * 판정은 키 존재가 아니라 길이다 — updateCandidates의 계약이 "키 존재 = 잠김"(후보 0이어도 빈
+ * 배열 키가 있다, entity-history.ts)이라, 키 존재로 판정하면 잠긴 무후보 절에 빈 배너가 선다.
+ */
+function UpdateBanner(props: { candidates: UpdateCandidate[] | undefined; backPath: string }) {
+  const { candidates, backPath } = props;
+  if (candidates == null || candidates.length === 0) return null;
+  const { shown, rest } = splitBannerTitles(candidates);
+  return (
+    <div style={bannerStyle}>
+      <span style={{ color: "var(--accent-gold)" }}>◆</span> 이 절과 관련된 새 논문 {candidates.length}편
+      {" — "}
+      {shown.map((c, i) => (
+        <span key={c.paperId}>
+          {i > 0 && ", "}
+          <Link href={withFrom(`/papers/${c.paperId}`, backPath)} title={c.title} style={bannerLinkStyle}>
+            {c.title}
+          </Link>
+        </span>
+      ))}
+      {rest > 0 && ` 외 ${rest}편`}
+    </div>
   );
 }
 
@@ -126,6 +188,7 @@ export function EntitySectionsView(props: {
           cwcText={cwcDescription}
         />
       </div>
+      <UpdateBanner candidates={view.updateCandidates.definition} backPath={backPath} />
 
       {/* ② "내 서재에서" — usage 절. CWC에 대응 원천이 없는 자리라 없으면 블록째 생략(§4 층 계약 —
           절 없는 usage에 "추가" 진입점을 둘지는 스펙에 없어 이번 범위 밖). */}
@@ -147,6 +210,8 @@ export function EntitySectionsView(props: {
               cwcText={null}
             />
           </div>
+          {/* definition과 독립 판정 — 사용자가 definition만 잠갔으면 usage엔 후보 키 자체가 없다. */}
+          <UpdateBanner candidates={view.updateCandidates.usage} backPath={backPath} />
         </section>
       )}
 
