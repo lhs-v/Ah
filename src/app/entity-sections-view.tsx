@@ -8,7 +8,7 @@
 
 import Link from "next/link";
 import {
-  hasContent, type DescriptionSource, type EntityKind, type EntitySectionEntry, type SectionKey,
+  hasContent, type DescriptionSource, type EntityKind, type EntitySectionEntry,
 } from "@/classify/entity-description";
 import type {
   EntityHistoryView, HistoryRow, SectionProvenance, UpdateCandidate,
@@ -17,16 +17,9 @@ import { ConceptMarkdown, TaskMarkdown } from "@/app/lens-markdown";
 import { SectionEditor } from "@/app/section-editor";
 import { withFrom } from "@/app/nav-back";
 import { fmtAbs, fmtDate, fmtWhen } from "@/app/format-time";
-
-/** 절 화면 라벨. prompts.ts의 PASS_D_SECTION_LABEL은 스스로 "화면 라벨이 아니라 프롬프트용 문구"라
- *  밝힌 질문 형태라 재사용하지 않는다 — 화면은 짧은 이름이 맞고, 그 단일 원천이 여기다. */
-const SECTION_LABEL: Record<SectionKey, string> = { definition: "정의", usage: "내 서재에서" };
-
-/** action → 화면 라벨. HistoryRow.action이 no_change 빠진 정밀 유니언이라 Record가 전수성을 강제한다 —
- *  action 값이 늘면 여기가 컴파일에서 깨진다(폴백 문자열로 새 값이 조용히 새는 것을 막는다). */
-const ACTION_LABEL: Record<HistoryRow["action"], string> = {
-  create: "생성", update: "갱신", user_edit: "직접 수정", revert: "되돌림",
-};
+// 라벨은 entity-labels.ts로 추출(Task 5) — /status 내부 피드와 단일 원천. 여기 Record 직접 인덱싱이
+// ACTION_LABEL 전수성 장치다(HistoryRow.action 정밀 유니언 — 값이 늘면 그쪽이 컴파일에서 깨진다).
+import { ACTION_LABEL, SECTION_LABEL } from "@/app/entity-labels";
 
 const metaTextStyle: React.CSSProperties = { fontSize: 12, color: "var(--muted)" };
 /** 절 메타 줄(출처 + ✎)의 공용 컨테이너 — maxWidth는 본문과 같은 760(그 아래 한 줄이므로). */

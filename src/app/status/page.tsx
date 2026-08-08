@@ -2,6 +2,8 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { loadStatusData } from "@/ops/status-data";
 import { loadRecentEvents } from "@/events/paper-events";
+import { recentEntityRevisions } from "@/classify/entity-history";
+import { EntityFeedSection } from "./entity-feed";
 import { RUNNER_GUARD_DAYS, type Freshness } from "@/ops/schedule";
 import { summarizeRun, type JobRunRow } from "@/ops/job-runs";
 import RunControls from "./run-controls";
@@ -87,6 +89,8 @@ export default async function StatusPage() {
   // 변경 소식(G-3): NewsCard 폐지 후 paper_events 목록의 정면 거처 — 홈 "소식 N건 →"의 목적지.
   //   감사 G-3: 인라인 쿼리(기간 무제한)가 홈 카운트 창(14일)과 어긋나던 SSOT 결함 → loadRecentEvents로 통일.
   const events = await loadRecentEvents(db, 14, 15);
+  // 페이지 갱신(§7-6): 내부 피드 — 위 events(외부發)와 축이 다른 별도 창(entity-feed.tsx 도크).
+  const feed = await recentEntityRevisions(db, 15);
 
   // 딥링크(href)는 그 화면에서 실제로 처리 가능한 것만 — 나머지는 지표(hint로 해소 경로 안내).
   // needsLlm은 status=auto 회색지대라 /reconcile(pending만 표시)에 안 나타난다 → 아래 "LLM 판정"
@@ -177,6 +181,9 @@ export default async function StatusPage() {
           </ul>
         </section>
       )}
+
+      {/* ③c 페이지 갱신 — 내부 피드(§7-6). 0건 생략은 컴포넌트 안 가드(렌더 테스트가 지킨다). */}
+      <EntityFeedSection rows={feed} now={now} />
 
       <section>
         <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>소스 신선도</h2>
