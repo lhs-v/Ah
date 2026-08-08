@@ -1,0 +1,62 @@
+/**
+ * EntitySectionsView 정적 렌더 — 이 리포 최초의 컴포넌트 렌더 테스트.
+ *
+ * "컴포넌트 테스트 인프라가 없다"는 그동안의 전제는 절반만 참이었다 — jsdom·testing-library 없이도
+ * `renderToStaticMarkup` + 라우터 컨텍스트 스텁이면 서버 컴포넌트 트리를 문자열로 뽑을 수 있다
+ * (F-Task 4 리뷰가 12줄 스크래치로 실증). 여기서 잡는 계약은 **JSX 조건 가드**다 — 순수 함수
+ * (splitBannerTitles) 테스트는 빈 배열에도 {shown:[], rest:0}을 돌려주므로, 가드가 죽어 빈 배너가
+ * 서도 초록이었다(리뷰 무력화 실측: 가드 제거 후 1433건 전부 통과). 렌더까지 봐야 닫힌다.
+ */
+import { describe, it, expect } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { EntitySectionsView } from "@/app/entity-sections-view";
+import type { EntityHistoryView } from "@/classify/entity-history";
+
+// useRouter()를 쓰는 클라 자식(SectionEditor)이 트리에 있어 컨텍스트만 스텁한다 — 메서드는 호출 안 됨.
+const routerStub = {
+  push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {},
+} as never;
+
+const at = new Date("2026-08-07T00:00:00Z");
+
+function render(view: EntityHistoryView, locked: boolean) {
+  return renderToStaticMarkup(
+    <AppRouterContext.Provider value={routerStub}>
+      <EntitySectionsView
+        kind="method"
+        id="00000000-0000-4000-8000-000000000001"
+        slug="probe"
+        descriptionSource="curated"
+        cwcDescription={null}
+        sections={{ definition: { text: "정의 본문", actor: "user", lockedAt: locked ? at : null, updatedAt: at } }}
+        view={view}
+      />
+    </AppRouterContext.Provider>,
+  );
+}
+
+const candidates = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({ paperId: `00000000-0000-4000-8000-00000000010${i}`, title: `논문${i}` }));
+
+describe("EntitySectionsView 배너 가드", () => {
+  it("잠긴 절에 후보가 있으면 배너가 선다 — 3편 호명 + 외 N편", () => {
+    const html = render(
+      { provenance: {}, updateCandidates: { definition: candidates(5) }, history: [] },
+      true,
+    );
+    expect(html).toContain("이 절과 관련된 새 논문 5편");
+    expect(html).toContain("논문0");
+    expect(html).toContain("논문2");
+    expect(html).not.toContain("논문3"); // 상한 3편 — 나머지는 숫자로
+    expect(html).toContain("외 2편");
+  });
+
+  it("잠긴 무후보 절(빈 배열 키)에는 배너가 없다 — 키 존재로 판정하면 여기서 빈 배너가 선다", () => {
+    const html = render(
+      { provenance: {}, updateCandidates: { definition: [] }, history: [] },
+      true,
+    );
+    expect(html).not.toContain("새 논문");
+  });
+});

@@ -423,6 +423,70 @@ describe("ingestPassD — sourcePaperId", () => {
   });
 });
 
+/**
+ * 저장 경쟁 창. 게이트 스냅샷(EnrichTarget.sections)은 논문 루프 시작 전에 통째로 만들어지고
+ * (scripts/note-run.ts:169), 이 인입까지의 창은 분~시간이다(both 회차의 A/B 루프 + 앞선 D 종들).
+ * 편집 UI(app/section-editor.tsx)가 생긴 뒤로는 그 창에서 사용자가 저장(=잠금)할 수 있다 —
+ * 인입이 스냅샷으로 잠금을 판정하면 그 잠금이 안 보여 사용자 본문을 덮고, 절이 스냅샷에
+ * 없었다면 before가 null이라 이력에 되돌릴 원본조차 없다(최악의 갈래). 그래서 인입은
+ * 트랜잭션 안에서 절을 **재독**해야 한다 — 이 테스트가 그 방어선의 계약이다.
+ */
+describe("ingestPassD — 저장 경쟁 창(게이트 스냅샷 이후의 잠금)", () => {
+  it("🔴 스냅샷엔 없던 절을 사용자가 만들어 잠갔으면 인입이 덮지 않는다 — 트랜잭션 안 재독", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "race-lock", 1);
+    // 게이트 스냅샷: definition 절이 아직 없다(잠기지 않은 것으로 보인다).
+    const target = await targetOf(db, "race-lock");
+    expect(target.sections.definition).toBeUndefined();
+
+    // 창: 게이트 이후 사용자가 definition을 만들어 잠근다(section-editor의 저장과 같은 상태).
+    await seedSection(db, "method", m.id, "definition", {
+      text: "창에서 쓴 내 정의", locked: true, actor: "user", version: null,
+    });
+
+    const r = await ingestPassD(
+      db, target,
+      '{"definition":{"text":"낡은 스냅샷으로 덮어쓰기","reason":"경쟁"},"usage":"no_change"}',
+    );
+
+    // 스냅샷 판정이면 created 1이 되고 사용자 본문이 사라진다(before null — 복구 원본도 없다).
+    expect(r).toEqual(counts({ noChange: 1, skippedLocked: 1 }));
+    const sec = await sectionOf(db, "method", m.id, "definition");
+    expect(sec.text).toBe("창에서 쓴 내 정의");
+    expect(sec.actor).toBe("user");
+    expect(sec.lockedAt).not.toBeNull();
+    // 잠긴 절은 검토하지 않았으므로 그 절의 이력도 없다(usage의 no_change 1행만).
+    expect((await revisionsOf(db)).map((x) => x.sectionKey)).toEqual(["usage"]);
+  });
+
+  it("스냅샷에 있던 절이 창에서 잠겨도 같다 — 갱신 갈래도 재독 값으로 판정한다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "race-update", 1);
+    await seedSection(db, "method", m.id, "definition", { text: "LLM 옛 정의" });
+    // 스냅샷: 절이 있고 잠기지 않았다.
+    const target = await targetOf(db, "race-update");
+    expect(target.sections.definition?.lockedAt).toBeNull();
+
+    // 창: 사용자가 본문을 고쳐 저장(=잠금)했다.
+    await db.update(entitySections).set({
+      text: "창에서 고친 내 정의", actor: "user", lockedAt: new Date("2026-08-07T00:00:00Z"), passDVersion: null,
+    }).where(and(
+      eq(entitySections.entityKind, "method"),
+      eq(entitySections.entityId, m.id),
+      eq(entitySections.sectionKey, "definition"),
+    ));
+
+    const r = await ingestPassD(
+      db, target,
+      '{"definition":{"text":"덮어쓰기 시도","reason":"경쟁"},"usage":"no_change"}',
+    );
+
+    expect(r).toEqual(counts({ noChange: 1, skippedLocked: 1 }));
+    expect((await sectionOf(db, "method", m.id, "definition")).text).toBe("창에서 고친 내 정의");
+    expect((await revisionsOf(db)).map((x) => x.sectionKey)).toEqual(["usage"]);
+  });
+});
+
 describe("ingestPassD — 잠긴 절", () => {
   it("🔴 잠긴 절은 LLM이 값을 보내도 절도 이력도 건드리지 않는다", async () => {
     const db = await createTestDb();

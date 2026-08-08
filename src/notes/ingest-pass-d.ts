@@ -18,6 +18,7 @@
 import { entityRevisions, entitySections, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { EnrichTarget } from "@/classify/enrich-targets";
+import { loadEntitySections } from "@/classify/entity-description";
 import { parsePassDOutput } from "./types";
 import { PASS_D_VERSION } from "./prompts";
 
@@ -74,26 +75,23 @@ export async function ingestPassD(db: Db, target: EnrichTarget, raw: string): Pr
    * usage만 영영 미검토로 굳는다. 두 판단 다 실패 주입 테스트가 지킨다("원자성(엔티티 단위)").
    */
   await db.transaction(async (tx) => {
+    /**
+     * 절의 현재 상태는 **트랜잭션 안에서 재독한다** — 게이트가 실어 보낸 스냅샷(target.sections)을
+     * 판정에 쓰면 안 된다. 그 스냅샷은 논문 루프가 시작되기 전에 통째로 만들어지므로
+     * (scripts/note-run.ts:169) 이 인입까지의 창이 **분~시간**이고(both 회차의 A/B 논문 루프
+     * 전체 + 앞선 D 종들, 실측 종당 57초), 편집 UI(app/section-editor.tsx — 저장이 곧 잠금)가
+     * 생긴 뒤로는 그 창에서 사용자가 실제로 쓴다. 스냅샷으로 판정하면 그 잠금이 안 보여 사용자
+     * 본문을 덮는데, 절이 스냅샷에 없었다면 action='create'·before null이라 **이력에 되돌릴
+     * 원본조차 없다** — 재독이 마지막 방어선이다(계약: tests "저장 경쟁 창" 2건). 러너가
+     * 엔티티당 로더를 한 번 더 부르는 비용(왕복 1회)이 이 방어의 값이다.
+     *
+     * target.sections는 프롬프트 빌드(prompts.ts:244-248)에만 남는다 — 프롬프트는 어차피 회차
+     * 시작 시점에 만들어진 과거의 것이라 스냅샷이어도 되고, 잠금의 **집행**은 전부 여기 재독
+     * 값이다. 판정 기준은 `lockedAt` 하나(근거는 schema.ts 컬럼 주석).
+     */
+    const fresh = (await loadEntitySections(tx, target.kind, [target.id])).get(target.id) ?? {};
     for (const key of SECTION_KEYS) {
-      /**
-       * 현재 절은 게이트가 **이미 읽어 실어 보낸 값**을 쓴다(EnrichTarget.sections) — 여기서 다시 조회하면
-       * 러너가 엔티티마다 같은 로더를 두 번 부른다. 판정 기준은 `lockedAt` 하나(근거는 schema.ts 컬럼 주석).
-       *
-       * ⚠ 대가: 게이트 조회와 이 인입 사이에 사용자가 잠그면 그 잠금은 이 회차에 안 보인다.
-       * **그 창은 "러너 한 틱"이 아니다.** `dTargets`는 — 이 `sections` 스냅샷까지 포함해 —
-       * `selectTargetsForMode`가 **논문 루프가 시작되기 전에 통째로** 만든다(scripts/note-run.ts:169).
-       * 그래서 `both` 회차의 실제 창은 A/B 논문 루프 전체(기본 10편 × `claude -p` 2회) + 이 종보다
-       * 앞선 D 종들의 처리 시간(실측 종당 57초)이고, 단위는 초가 아니라 **분~시간**이다.
-       * 그때 결과가 **두 갈래로 갈리고 한쪽에는 안전망이 없다**:
-       *   - 그 절이 이미 있었고 잠금만 걸린 경우 → action='update'이고 `before`에 사용자 본문이 남는다(복구 가능).
-       *   - 그 창에서 절을 **새로 만들어** 잠근 경우(`cur === undefined`) → action='create'이고 `before`는
-       *     null이다. 사용자 본문은 upsert가 덮는데 **이력에 되돌릴 원본이 없다.**
-       * 지금 감수하는 근거는 창의 **크기가 아니라 그 창에 들어올 쓰기가 아직 없다는 것**이다:
-       * `entity_sections`에 쓰는 경로가 `ingestPassD` 하나뿐이고 편집·잠금 UI는 후속 플랜이다.
-       * 그 UI가 생기는 순간 창의 크기가 곧 실害가 되니 그때는 반드시 닫을 것 — 잠금을 여기서
-       * (트랜잭션 안에서) 다시 읽으면 된다(loadEntitySections는 트랜잭션 핸들을 받는다).
-       */
-      const cur = target.sections[key];
+      const cur = fresh[key];
       if (cur?.lockedAt != null) {
         result.skippedLocked++;
         continue;

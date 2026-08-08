@@ -2,6 +2,8 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { loadStatusData } from "@/ops/status-data";
 import { loadRecentEvents } from "@/events/paper-events";
+import { recentEntityRevisions } from "@/classify/entity-history";
+import { EntityFeedSection } from "./entity-feed";
 import { RUNNER_GUARD_DAYS, type Freshness } from "@/ops/schedule";
 import { summarizeRun, type JobRunRow } from "@/ops/job-runs";
 import RunControls from "./run-controls";
@@ -10,6 +12,7 @@ import DbAdmin from "./db-admin";
 import NotePolicy from "./note-policy";
 import { withFrom } from "@/app/nav-back";
 import { t, tFull } from "@/app/terms";
+import { fmtAbs, fmtWhen } from "@/app/format-time";
 
 // §10 상태 탭 — 유지보수 가시성(주목적과 분리): 신선도 3색·잡 이력 20·대기열 잔량·수동 실행.
 // 글로벌 내비 제외(주목적 아님) — 홈 하단 링크 + ⌘K 등록으로 진입.
@@ -55,21 +58,7 @@ function fmtDuration(startedAt: Date, finishedAt: Date | null): string {
   return `${Math.floor(s / 60)}분 ${s % 60}초`;
 }
 
-function fmtWhen(d: Date, now: number): string {
-  const min = Math.round((now - d.getTime()) / 60000);
-  if (min < 1) return "방금";
-  if (min < 60) return `${min}분 전`;
-  const h = Math.floor(min / 60);
-  if (h < 24) return `${h}시간 전`;
-  return `${Math.floor(h / 24)}일 전`;
-}
-
-/** "MM-DD HH:mm" — 상대 시각("9시간 전")만으로는 "그게 언제였지"를 되짚어야 해서 병기한다(사용자 요청 08-06).
- *  서버가 사용자 PC에서 돌므로 로컬 시각 = KST. */
-function fmtAbs(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
+// fmtWhen·fmtAbs는 format-time.ts로 추출 — 절 블록(entity-sections-view)과 표기 단일 원천.
 
 /** 이력에서 항상 펼쳐 보이는 줄 수 — 그 아래는 details로 접는다(목록이 자라도 화면 높이는 고정). */
 const VISIBLE_RUNS = 8;
@@ -100,6 +89,8 @@ export default async function StatusPage() {
   // 변경 소식(G-3): NewsCard 폐지 후 paper_events 목록의 정면 거처 — 홈 "소식 N건 →"의 목적지.
   //   감사 G-3: 인라인 쿼리(기간 무제한)가 홈 카운트 창(14일)과 어긋나던 SSOT 결함 → loadRecentEvents로 통일.
   const events = await loadRecentEvents(db, 14, 15);
+  // 페이지 갱신(§7-6): 내부 피드 — 위 events(외부發)와 축이 다른 별도 창(entity-feed.tsx 도크).
+  const feed = await recentEntityRevisions(db, 15);
 
   // 딥링크(href)는 그 화면에서 실제로 처리 가능한 것만 — 나머지는 지표(hint로 해소 경로 안내).
   // needsLlm은 status=auto 회색지대라 /reconcile(pending만 표시)에 안 나타난다 → 아래 "LLM 판정"
@@ -190,6 +181,9 @@ export default async function StatusPage() {
           </ul>
         </section>
       )}
+
+      {/* ③c 페이지 갱신 — 내부 피드(§7-6). 0건 생략은 컴포넌트 안 가드(렌더 테스트가 지킨다). */}
+      <EntityFeedSection rows={feed} now={now} />
 
       <section>
         <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>소스 신선도</h2>

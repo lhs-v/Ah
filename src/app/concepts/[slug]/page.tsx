@@ -6,7 +6,11 @@ import { ConceptMarkdown } from "@/app/lens-markdown";
 import { CollectButton } from "@/app/collect-button";
 import { withFrom } from "@/app/nav-back";
 import { t } from "@/app/terms";
-import { descriptionSourceLabel } from "@/classify/entity-description";
+import {
+  descriptionSourceLabel, loadCwcDescription, loadEntitySections,
+} from "@/classify/entity-description";
+import { loadEntityHistory } from "@/classify/entity-history";
+import { EntitySectionsView } from "@/app/entity-sections-view";
 
 // 개념 렌즈 상세 /concepts/[slug] (E-3 §4): 정의(마크다운·KaTeX) · 도입 논문(코퍼스 매칭 시 허브 링크,
 // 밖이면 arXiv 링크+수집 버튼) · 내 서재 사용 논문 타임라인(연도순) · 지도 개념 모드 링크(/graph?mode=concept).
@@ -16,6 +20,18 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
   const { slug } = await props.params;
   const detail = await conceptDetail(db, decodeURIComponent(slug));
   if (!detail) notFound();
+
+  // 절 블록 재료 — 절 스냅샷은 렌더용으로 한 번만 읽어 이력 로더에 넘긴다(이력 로더와의 이중 로드
+  // 제거, loadEntityHistory 시그니처 계약 — lens-queries 내부 1회는 동결 제약으로 잔존). CWC 원문은
+  // curated가 가리고 있을 때만 재조회한다 — source가 'cwc'면 본문이 곧 CWC 원문이라 그대로 쓴다
+  // (편집 중 대조가 어느 페이지에서든 가능해야 함, 목업 ②).
+  const sectionEntry = (await loadEntitySections(db, "method", [detail.methodId])).get(detail.methodId) ?? {};
+  const [historyView, cwcDescription] = await Promise.all([
+    loadEntityHistory(db, "method", detail.methodId, sectionEntry),
+    detail.description.source === "curated"
+      ? loadCwcDescription(db, "method", detail.methodId)
+      : detail.description.text,
+  ]);
 
   const linkStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none" };
   const arxivUrl = detail.sourcePaperArxivId ? `https://arxiv.org/abs/${detail.sourcePaperArxivId}` : null;
@@ -70,6 +86,17 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
         <p style={{ fontSize: 14, color: "var(--muted)", marginTop: 16 }}>아직 정의가 없습니다.</p>
       )}
 
+      {/* 절 블록(Pass D 프런트 Task 2·3) — 정의 인라인 출처·편집 ✎·"내 서재에서"·CWC 원문·이력 접이식 */}
+      <EntitySectionsView
+        kind="method"
+        id={detail.methodId}
+        slug={detail.slug}
+        descriptionSource={detail.description.source}
+        cwcDescription={cwcDescription}
+        sections={sectionEntry}
+        view={historyView}
+      />
+
       {/* 도입 논문: 코퍼스 매칭 시 허브 링크, 밖이면 arXiv 외부 링크 + 수집 버튼 */}
       {detail.sourcePaperArxivId && (
         <section style={{ marginTop: 20 }}>
@@ -111,12 +138,6 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
         )}
       </section>
 
-      {/* promoted(mentions 승격) 개념 자리 — E-4 크론이 채운다. 지금은 빈 상태 문구만. */}
-      <section style={{ marginTop: 20, paddingTop: 12, borderTop: "1px solid var(--border)" }}>
-        <p style={{ fontSize: 12, color: "var(--muted)", margin: 0 }}>
-          본문 언급 기반 개념 승격은 준비 중입니다.
-        </p>
-      </section>
     </main>
   );
 }
