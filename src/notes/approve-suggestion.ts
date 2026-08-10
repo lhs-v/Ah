@@ -1,13 +1,20 @@
 // note 제안 승인(H-2a §5e) — task_link·concept_link를 기존 매핑 테이블에 착지. area_suggest는 §5e에 따라
 // 개별 승인 대상 아님(제외). approveUnclassifiedPaper 패턴 동형(실존 검증 → 삽입 → inbox approved).
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { classifyInbox, tasks, paperTasks, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { resolveNewConcepts } from "./concept-dedup";
 import { labelFromSlug } from "./label-from-slug";
 
 type ApproveResult = { ok: true } | { ok: false; error: string };
-type NotePayload = { paperId: string; slug: string; isNew?: boolean };
+// quotes는 optional — 링크 quotes Task 1 이전에 적립된 구형 카드에는 키 자체가 없다(null 착지).
+type NotePayload = { paperId: string; slug: string; isNew?: boolean; quotes?: string[] };
+
+/** payload quotes → 링크 컬럼 값. 빈 배열·부재 모두 null — []를 저장하면 coalesce(기존, 새 값)가
+ *  non-null로 보고 이후 재충전(Pass B 재실행·재승인)을 막는다(ingest-note.ts 자동 적용과 같은 규칙). */
+function quotesOf(payload: NotePayload): string[] | null {
+  return Array.isArray(payload.quotes) && payload.quotes.length > 0 ? payload.quotes : null;
+}
 
 type LoadedNoteRow = { error: string } | { payload: NotePayload };
 
@@ -50,12 +57,15 @@ export async function approveNoteTaskLink(db: Db, inboxId: string, override?: Ap
   const existingPrimary = await db.select().from(paperTasks)
     .where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.isPrimary, true)));
   await db.insert(paperTasks)
-    .values({ paperId, taskId: task.id, isPrimary: existingPrimary.length === 0, source: "manual" })
+    .values({ paperId, taskId: task.id, isPrimary: existingPrimary.length === 0, source: "manual", quotes: quotesOf(loaded.payload) })
     // 기존 cwc 링크에 승인이 겹치면 source만 manual로 승격(provenance 기록, G) — isPrimary는
     // set에서 제외해 기존 값 보존(§6b: 승인이 기존 primary 배치를 흔들지 않음).
+    // quotes(링크 quotes Task 1)는 coalesce — 기존 note_auto 링크의 빈 자리만 카드 payload로 채우고,
+    // 이미 있는 quotes는 안 덮는다. `excluded`는 drizzle에 헬퍼가 없어 sql 템플릿 원문(Postgres
+    // ON CONFLICT의 새 행 별칭)이고, 컬럼명 "quotes"는 스키마 jsonb("quotes")와 같은 원천이다.
     .onConflictDoUpdate({
       target: [paperTasks.paperId, paperTasks.taskId],
-      set: { source: "manual" },
+      set: { source: "manual", quotes: sql`coalesce(${paperTasks.quotes}, excluded.quotes)` },
     });
 
   // approvedAs(E-1): 실제로 연결/생성된 최종 slug·name을 감사 기록(다음 배치의 "교정 사례" 학습 재료).
@@ -119,9 +129,15 @@ export async function approveNoteConceptLink(db: Db, inboxId: string, override?:
     }
   }
 
+  // quotes(링크 quotes Task 1)는 coalesce upsert — 기존 링크(note_auto 등)의 빈 자리만 카드 payload로
+  // 채우고, 이미 있는 quotes는 안 덮는다. set이 quotes뿐이라 기존 행의 source는 그대로다(구
+  // onConflictDoNothing과 동일 — task 쪽과 달리 개념 승인은 source를 승격하지 않는 기존 동작 유지).
   await db.insert(paperMethods)
-    .values({ paperId, methodId: method.id, source: "note" })
-    .onConflictDoNothing();
+    .values({ paperId, methodId: method.id, source: "note", quotes: quotesOf(loaded.payload) })
+    .onConflictDoUpdate({
+      target: [paperMethods.paperId, paperMethods.methodId],
+      set: { quotes: sql`coalesce(${paperMethods.quotes}, excluded.quotes)` },
+    });
 
   // approvedAs(E-1): 실제로 연결/생성된 최종 slug·name을 감사 기록(다음 배치의 "교정 사례" 학습 재료).
   await db.update(classifyInbox)

@@ -262,6 +262,76 @@ describe("ingest-note", () => {
     expect(row.passBVersion).toBeNull();
   });
 
+  // ── 링크 quotes(링크 quotes Task 1) — Pass B 근거 인용을 링크 행에 저장 ──────────────
+  // 발췌 수집(Pass D)이 이 인용을 좌표로 쓴다. 규칙: coalesce(기존, 새 값) — null일 때만 채움.
+
+  it("ingestPassB: 자동 적용 링크에 제안 quotes가 실린다(task·method 동형)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
+    const [m] = await db.insert(methods).values({ cwcId: "m1", name: "Attention", slug: "attention" }).returning();
+    const raw = JSON.stringify({
+      areaSuggest: null,
+      taskLinks: [{ slug: "retrieval", reason: "r", quotes: ["retrieval 근거 문장"], isNew: false }],
+      conceptLinks: [{ slug: "attention", reason: "r", quotes: ["attention 근거 문장"], isNew: false }],
+    });
+    await ingestPassB(db, paper.id, raw);
+    const [tl] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, paper.id), eq(paperTasks.taskId, t.id)));
+    expect(tl.quotes).toEqual(["retrieval 근거 문장"]);
+    const [ml] = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, paper.id), eq(paperMethods.methodId, m.id)));
+    expect(ml.quotes).toEqual(["attention 근거 문장"]);
+  });
+
+  it("ingestPassB: 재실행이 quotes 없는 기존 링크를 채운다(재실행 복구 — task·method 동형, 재제안·재카운트 없음)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
+    const [m] = await db.insert(methods).values({ cwcId: "m1", name: "Attention", slug: "attention" }).returning();
+    // 구 링크(quotes 도입 전 note_auto) — quotes null
+    await db.insert(paperTasks).values({ paperId: paper.id, taskId: t.id, isPrimary: false, source: "note_auto" });
+    await db.insert(paperMethods).values({ paperId: paper.id, methodId: m.id, source: "note_auto" });
+    const raw = JSON.stringify({
+      areaSuggest: null,
+      taskLinks: [{ slug: "retrieval", reason: "r", quotes: ["채워질 인용"], isNew: false }],
+      conceptLinks: [{ slug: "attention", reason: "r", quotes: ["채워질 인용 m"], isNew: false }],
+    });
+    const res = await ingestPassB(db, paper.id, raw);
+    expect(res.autoApplied).toBe(0); // 새 링크는 없다 — 기존 행 보강일 뿐(카운터 불변)
+    expect(res.deposited).toBe(0); // 재제안 방지(A-2)도 유지 — 인박스에 안 쌓인다
+    expect(await db.select().from(classifyInbox)).toHaveLength(0);
+    const [tl] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, paper.id), eq(paperTasks.taskId, t.id)));
+    expect(tl.quotes).toEqual(["채워질 인용"]);
+    expect(tl.source).toBe("note_auto"); // quotes 외 컬럼 불변
+    const [ml] = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, paper.id), eq(paperMethods.methodId, m.id)));
+    expect(ml.quotes).toEqual(["채워질 인용 m"]);
+  });
+
+  it("ingestPassB: 이미 quotes가 있는 링크는 재실행이 덮지 않는다(coalesce 기존 우선)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
+    const [m] = await db.insert(methods).values({ cwcId: "m1", name: "Attention", slug: "attention" }).returning();
+    await db.insert(paperTasks).values({ paperId: paper.id, taskId: t.id, isPrimary: false, source: "note_auto", quotes: ["원본"] });
+    await db.insert(paperMethods).values({ paperId: paper.id, methodId: m.id, source: "note_auto", quotes: ["원본 m"] });
+    const raw = JSON.stringify({
+      areaSuggest: null,
+      taskLinks: [{ slug: "retrieval", reason: "r", quotes: ["다른 인용"], isNew: false }],
+      conceptLinks: [{ slug: "attention", reason: "r", quotes: ["다른 인용 m"], isNew: false }],
+    });
+    await ingestPassB(db, paper.id, raw);
+    const [tl] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, paper.id), eq(paperTasks.taskId, t.id)));
+    expect(tl.quotes).toEqual(["원본"]);
+    const [ml] = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, paper.id), eq(paperMethods.methodId, m.id)));
+    expect(ml.quotes).toEqual(["원본 m"]);
+  });
+
+  it("ingestPassB: quotes 빈 제안은 []가 아니라 null로 착지(빈 배열이 이후 재충전을 막지 않게)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
+    // reason만 있고 quotes는 빈 제안 — 파서는 살리지만(근거=reason) 저장은 null이어야 한다.
+    const raw = JSON.stringify({ areaSuggest: null, taskLinks: [{ slug: "retrieval", reason: "r", quotes: [], isNew: false }], conceptLinks: [] });
+    await ingestPassB(db, paper.id, raw);
+    const [tl] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, paper.id), eq(paperTasks.taskId, t.id)));
+    expect(tl.quotes).toBeNull();
+  });
+
   it("ingestPassB: 제안이 0건이어도 passBVersion을 기록한다(빈 출력도 정상 처리 — 재실행 방지)", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "x" }).returning();
     await ingestPassA(db, p.id, RAW_A, { model: "opus", effort: "cli-default", contextSnapshot: {} });
