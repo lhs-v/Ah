@@ -208,6 +208,19 @@ describe("approveNoteTaskLink", () => {
     expect(link.quotes).toEqual(["원본"]);
   });
 
+  it("payload quotes가 빈 배열이면 []가 아니라 null로 착지한다(reason만 있는 카드)", async () => {
+    // task 한쪽으로 충분: task·concept 승인 둘 다 같은 quotesOf 헬퍼(단일 원천)를 지나므로
+    // 정규화는 호출부 하나로 고정된다. []를 저장하면 coalesce가 non-null로 보고 이후 재충전을 막는다.
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ name: "LM", slug: "language-modelling" }).returning();
+    const inboxId = await seedInbox(db, p.id, "language-modelling", false, []);
+
+    const res = await approveNoteTaskLink(db, inboxId);
+    expect(res.ok).toBe(true);
+    const [link] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p.id), eq(paperTasks.taskId, t.id)));
+    expect(link.quotes).toBeNull();
+  });
+
   it("quotes 필드가 없는 구형 payload는 null로 착지한다(task)", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
     const [t] = await db.insert(tasks).values({ name: "LM", slug: "language-modelling" }).returning();
