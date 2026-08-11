@@ -56,7 +56,9 @@ export async function ingestPassA(
  *  · inbox-data는 note_task_link·note_concept_link를 별도 쿼리로 노출(area_suggest는 §5e에 따라 제외). */
 export const NOTE_INBOX_KINDS = ["note_area_suggest", "note_task_link", "note_concept_link"] as const;
 
-const KIND_OF = { area: NOTE_INBOX_KINDS[0], task: NOTE_INBOX_KINDS[1], concept: NOTE_INBOX_KINDS[2] } as const;
+/** kind별 이름 접근자 — 값의 단일 원천은 NOTE_INBOX_KINDS. 승인분 백필(corpus/backfill-link-quotes.ts)이
+ *  같은 문자열을 재타이핑하지 않도록 여기서 export한다(어긋나면 백필이 조용히 0건이 된다). */
+export const KIND_OF = { area: NOTE_INBOX_KINDS[0], task: NOTE_INBOX_KINDS[1], concept: NOTE_INBOX_KINDS[2] } as const;
 
 /** Pass B 인입 결과. deposited=인박스 적립 건수(발명·area 제안). autoApplied=기존 어휘 즉시 링크 건수(§5f #1).
  *  skippedUnknown=isNew=false인데 slug 미존재라 드롭된 건수(task+concept 합산) — 승인해도 실패하는 무효
