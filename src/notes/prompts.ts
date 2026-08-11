@@ -43,7 +43,10 @@ export const PASS_B_VERSION = "h1-5";
 // 올릴 때 무슨 일이 일어나는지: PASS_D_VERSION↑ → **새 논문이 한 편도 안 붙었어도** 개념·분야 전량이
 //   보강 후보로 돌아온다(selectEnrichTargets의 게이트 둘째 항 — schema.ts entityRevisions 헤더의 계약).
 //   즉 이 값을 올리는 것은 그 회차부터 255+86개가 큐에 서는 일이니, 프롬프트를 실제로 고쳤을 때만 올린다.
-export const PASS_D_VERSION = "d1-0";
+// d1-1 (2026-08-11): 프롬프트 변경 없음 — 발췌 품질 캠페인의 2단. 링크 quotes(백필 283 + B 재실행
+// 신규 205)를 수집기가 좌표로 쓰게 된 뒤의 전량 재검토다(매칭률 50.7%→58.2% 상태에서 페이지에 반영).
+// B 큐 소진(0) 확인 후 올렸다 — 순서 가드(위 PASS_B_VERSION 주석·플랜 2026-08-08 Task 5).
+export const PASS_D_VERSION = "d1-1";
 
 const TERM_RULE =
   "연구 용어(모델명·기법·지표 — 예: transformer, attention, ablation, BLEU)는 영어 원형을 보존하고 번역하지 마라. 설명 문장은 한국어로 쓴다.";
