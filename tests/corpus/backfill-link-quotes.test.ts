@@ -121,12 +121,15 @@ describe("backfillLinkQuotes (승인분 일회성 백필 — 잡 큐 밖·idempo
     expect(await methodQuotes(p.id, e3.id)).toBeNull();
   });
 
-  it("task kind도 동형이다 — 채움·approvedAs 우선·빈 quotes 건너뜀", async () => {
+  it("task kind도 동형이다 — 채움·approvedAs 우선·빈 quotes 건너뜀·선충전 안 덮음", async () => {
     const p = await seedPaper();
     const tx = await taskLink(p.id, "tx");
     const tright = await taskLink(p.id, "tright");
     const twrong = await taskLink(p.id, "twrong");
     const tempty = await taskLink(p.id, "tempty");
+    // 선충전 링크 — 리뷰 무력화 E가 잡은 구멍: task 쪽 skippedHasQuotes 선판정을 지워도
+    // 이 케이스 없이는 전부 초록이었다(집계만 왜곡 — filled 오산). method 쪽과 동형으로 문다.
+    const tfull = await taskLink(p.id, "tfull", ["선충전"]);
     await db.insert(classifyInbox).values([
       { kind: "note_task_link", status: "approved", payload: { paperId: p.id, slug: "tx", reason: "r", quotes: ["t 근거"], isNew: false } },
       {
@@ -134,12 +137,14 @@ describe("backfillLinkQuotes (승인분 일회성 백필 — 잡 큐 밖·idempo
         payload: { paperId: p.id, slug: "twrong", reason: "r", quotes: ["t 교정 근거"], isNew: false, approvedAs: { slug: "tright", name: "TRight" } },
       },
       { kind: "note_task_link", status: "approved", payload: { paperId: p.id, slug: "tempty", reason: "r", quotes: [], isNew: false } },
+      { kind: "note_task_link", status: "approved", payload: { paperId: p.id, slug: "tfull", reason: "r", quotes: ["새 값"], isNew: false } },
     ]);
     const res = await backfillLinkQuotes(db);
-    expect(res).toEqual({ filled: 2, skippedHasQuotes: 0, skippedEmpty: 1, noLink: 0 });
+    expect(res).toEqual({ filled: 2, skippedHasQuotes: 1, skippedEmpty: 1, noLink: 0 });
     expect(await taskQuotes(p.id, tx.id)).toEqual(["t 근거"]);
     expect(await taskQuotes(p.id, tright.id)).toEqual(["t 교정 근거"]);
     expect(await taskQuotes(p.id, twrong.id)).toBeNull();
     expect(await taskQuotes(p.id, tempty.id)).toBeNull();
+    expect(await taskQuotes(p.id, tfull.id)).toEqual(["선충전"]);
   });
 });
