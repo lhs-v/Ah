@@ -16,16 +16,29 @@
  * 맞춤 문장보다 약하지만 빈손보다는 확실히 낫고, `kind`로 구분해 두면 프롬프트(Task 6)가 두 층을 다르게
  * 소개할 수 있다("이 섹션이 개념을 직접 언급한다" vs "이 개념을 쓰는 논문의 요약이다").
  *
+ * **링크 quotes가 이름 매칭보다 먼저다**(링크 quotes 플랜 Task 3). 위 실측이 말하는 것은 이름
+ * 재매칭이 원리적으로 못 이기는 싸움이라는 것이다 — Pass B가 링크를 붙인 근거는 이름이 아니라
+ * `signals`였으니까. 그런데 그 Pass B가 링크를 붙일 때 **노트에서 직접 찍은 근거 문장**이 이제 링크에
+ * 남는다(`paper_methods.quotes`·`paper_tasks.quotes` — null = 저장 전 링크, []와 같은 뜻). 그 문장은
+ * 정의상 그 노트의 문장이라 이름 표기와 무관하게 원문 좌표가 된다. 그래서 순서가 이렇다:
+ *
+ *   quote 위치 매칭(있으면) → 이름·별칭 매칭(quote 실패 — LLM 의역·노트 개정) → summary 폴백
+ *
+ * quote가 실패하는 경우가 실재해서 폴백 사슬을 끊지 않는다: Pass B가 문장을 의역해 적었거나, 노트가
+ * Pass A 재실행으로 개정돼 문장이 사라졌을 수 있다. 그때 발췌를 포기하면 quotes 도입이 **개선이 아니라
+ * 퇴행**이 되는 논문이 생긴다(이름은 있는데 quote만 낡은 경우).
+ *
  * 범위: 받은 `paperIds`로만 일한다. **어느 논문 집합을 넘길지(newPaperIds vs allPaperIds)는 호출자의
  * 몫**이다 — 신규 유입만 볼지 전량을 다시 볼지는 회차 정책이고, 그 정책이 여기 숨으면 러너가 못 바꾼다.
  */
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { papers, paperNotes } from "@/db/schema";
+import { papers, paperNotes, paperMethods, paperTasks } from "@/db/schema";
 import { normalizeForMatch, normalizeQuotes } from "@/citations/text-normalize";
 import {
   NOTE_SECTIONS, getNoteSummary, type NoteSection, type NoteSections,
 } from "@/notes/types";
+import type { EntityKind } from "./entity-description";
 
 export type Excerpt =
   | { kind: "section"; paperId: string; paperTitle: string; sectionKey: string; text: string }
@@ -170,6 +183,16 @@ function windowAround(raw: string, at: number): string {
 }
 
 /**
+ * 매칭 대상 섹션인가 — `na`·빈 본문 제외. 두 탐색(quote 위치·이름)이 **같은 판단**을 쓰게 하는 한 곳이다.
+ * `na` 제외의 근거는 아래 `matchingSection` 도크("해당 없음" 서술을 근거로 주면 LLM이 부재를 존재로
+ * 읽는다) — quote 경로도 같다: Pass B가 문장을 찍은 뒤 노트가 개정돼 그 섹션이 na로 내려갔다면,
+ * 문장이 md에 남아 있어도 그것은 이제 "해당 없음" 서술의 일부다.
+ */
+function isMatchableSection(sec: NoteSection | undefined): sec is NoteSection {
+  return sec != null && sec.status !== "na" && typeof sec.md === "string" && sec.md.trim() !== "";
+}
+
+/**
  * 이 논문 노트에서 개념을 언급한 섹션 하나. 없으면 undefined(호출자가 summary로 폴백).
  *
  * **선택 규칙: `NOTE_SECTIONS` 정의 순서로 첫 매칭.** 결정론이어야 하는 이유부터 — 같은 DB·같은 개념에
@@ -200,8 +223,7 @@ function matchingSection(
   const bySection = sections as Partial<Record<string, NoteSection>>;
   for (const { key } of NOTE_SECTIONS) {
     const sec = bySection[key];
-    if (sec == null || sec.status === "na" || typeof sec.md !== "string" || sec.md.trim() === "")
-      continue;
+    if (!isMatchableSection(sec)) continue;
     const hay = matchKey(sec.md);
     if (!needles.some((n) => n.matcher.test(hay))) continue;
     // 판정은 통과했는데 원문에서 위치를 못 찾으면 **이 섹션은 쓰지 않는다**(아래 계약). 다음 섹션으로
@@ -239,7 +261,7 @@ function matchingSection(
  * 바늘이 여럿(이름·슬러그·별칭)일 때도 **위치가 가장 앞선 것**이 이긴다 — 바늘 배열 순서에 기대면
  * 별칭 하나가 추가되는 것만으로 기존 개념의 창이 조용히 옮겨간다.
  */
-function firstMentionAt(md: string, needles: Needle[]): number {
+function firstMentionAt(md: string, needles: Array<Pick<Needle, "locator">>): number {
   // normalizeQuotes는 1:1 치환이라 길이가 보존된다 — 이 정규화본에서 얻은 인덱스는 md에 그대로 쓴다.
   // (D-1의 규칙을 여기서 다시 적지 않으려고 그 함수를 부른다. 대시 목록을 복사해 두면 원천이 갈린다.)
   const hay = normalizeQuotes(md);
@@ -249,6 +271,79 @@ function firstMentionAt(md: string, needles: Needle[]): number {
     if (m !== null && (best < 0 || m.index < best)) best = m.index;
   }
   return best;
+}
+
+/**
+ * quote 위치를 원문에서 잡을 때 로케이터로 쓰는 **선두 토큰 수**. 전문(全文)을 정규식으로 만들지 않는
+ * 이유: 인용이 길수록 원문과 어긋날 자리가 늘어(공백·문장부호·의역 꼬리) 전문 정규식은 긴 quote에서
+ * 깨지기 쉽다. 창을 잡는 데 필요한 것은 **시작 위치 하나**고, 그건 선두 몇 토큰이면 충분하다 —
+ * 8토큰이면 우연히 다른 자리에 또 있을 만큼 짧지 않다(판정은 아래 quoteMatchingSection에서 전문
+ * 포함 검사로 이미 끝났으니, 로케이터가 앞쪽의 다른 자리를 물어도 그 섹션에 quote가 있다는 사실은
+ * 참이다 — 창이 quote 시작이 아니라 같은 표현의 앞선 등장을 담는 정도의 어긋남만 남는다).
+ */
+const QUOTE_LEAD_TOKENS = 8;
+
+/**
+ * 링크 quotes로 섹션·위치를 잡는다. 없으면 undefined(호출자가 이름 매칭 → summary로 폴백).
+ *
+ * 순회 순서가 계약이다: **quote가 바깥, 섹션이 안쪽.** Pass B가 찍은 순서대로 각 quote를 노트 전체에서
+ * 찾고, **첫 성공 quote에서 멈춘다**(논문당 발췌 1개 계약 — 어느 quote를 쓸지는 Pass B가 근거를 적은
+ * 순서가 정한다). 한 quote가 여러 섹션에 있으면 `NOTE_SECTIONS` 정의 순서 첫 섹션이다 —
+ * `matchingSection`과 같은 결정론 근거(같은 입력 → 같은 프롬프트).
+ *
+ * 판정과 위치가 여기서도 두 좌표계다(이름 매칭과 동형):
+ *   판정 — `matchKey(quote)`가 `matchKey(sec.md)`에 **부분 문자열로 포함**되는가. 단어 경계를 안 거는
+ *   이유는 바늘이 개념명(짧다 — `gan` ⊂ `organ` 오탐)이 아니라 문장(길다 — 우연 포함이 사실상
+ *   불가능)이기 때문이다.
+ *   위치 — quote 선두 QUOTE_LEAD_TOKENS 토큰으로 만든 `locatorRegex`를 원문에서 실행(`windowAround`가
+ *   원본 인덱스를 요구한다). 판정은 통과했는데 위치를 못 찾는 비대칭(`firstMentionAt` 도크의 D —
+ *   줄바꿈 하이픈 분절)은 여기도 남고, 그때 그 섹션을 건너뛰는 계약도 같다 — **`section` 발췌는 예외
+ *   없이 그 문장을 담는다**가 quote 경로에서도 불변식이다.
+ */
+function quoteMatchingSection(
+  sections: NoteSections, quotes: string[],
+): { sectionKey: string; md: string; at: number } | undefined {
+  const bySection = sections as Partial<Record<string, NoteSection>>;
+  for (const quote of quotes) {
+    const qKey = matchKey(quote);
+    if (qKey === "") continue; // 빈 quote — 빈 문자열은 모든 본문에 "포함"돼 전 섹션이 거짓 매칭된다
+    const locator = locatorRegex(qKey.split(" ").slice(0, QUOTE_LEAD_TOKENS).join(" "));
+    for (const { key } of NOTE_SECTIONS) {
+      const sec = bySection[key];
+      if (!isMatchableSection(sec)) continue;
+      if (!matchKey(sec.md).includes(qKey)) continue;
+      const body = sec.md.trim();
+      const at = firstMentionAt(body, [{ locator }]);
+      if (at < 0) continue;
+      return { sectionKey: key, md: body, at };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 링크 quotes 일괄 로드 — kind에 맞는 링크 테이블(`paper_methods`/`paper_tasks`)에서 (엔티티 id,
+ * paperIds) 몫을 **1회 조회**로 가져온다(N+1 금지 — 노트 조회와 같은 규율, `paperIds`는 47편까지 간다).
+ * 빈 배열 가드는 호출자(collectEnrichExcerpts 첫 줄)가 이미 섰다.
+ *
+ * quotes가 없는 링크(null·[])는 맵에서 아예 뺀다 — 스키마 주석의 "null과 []를 가르지 않는다(둘 다
+ * '쓸 인용 없음')"를 여기서 한 번 접어, 소비처는 `get() === undefined` 하나만 본다.
+ */
+async function loadLinkQuotes(
+  db: Db, entity: { kind: EntityKind; id: string }, paperIds: string[],
+): Promise<Map<string, string[]>> {
+  const rows = entity.kind === "method"
+    ? await db
+        .select({ paperId: paperMethods.paperId, quotes: paperMethods.quotes })
+        .from(paperMethods)
+        .where(and(eq(paperMethods.methodId, entity.id), inArray(paperMethods.paperId, paperIds)))
+    : await db
+        .select({ paperId: paperTasks.paperId, quotes: paperTasks.quotes })
+        .from(paperTasks)
+        .where(and(eq(paperTasks.taskId, entity.id), inArray(paperTasks.paperId, paperIds)));
+  const out = new Map<string, string[]>();
+  for (const r of rows) if (r.quotes != null && r.quotes.length > 0) out.set(r.paperId, r.quotes);
+  return out;
 }
 
 /**
@@ -264,7 +359,9 @@ function firstMentionAt(md: string, needles: Needle[]): number {
  */
 export async function collectEnrichExcerpts(
   db: Db,
-  entity: { name: string; slug: string; aliases: string[] },
+  // kind·id는 링크 quotes의 조회 좌표다(어느 링크 테이블의 어느 행인가). 호출자(run-pass-d.ts)의
+  // EnrichTarget이 이미 둘 다 들고 있어 구조적으로 그대로 맞는다.
+  entity: { kind: EntityKind; id: string; name: string; slug: string; aliases: string[] },
   paperIds: string[],
 ): Promise<Excerpt[]> {
   if (paperIds.length === 0) return [];
@@ -276,6 +373,8 @@ export async function collectEnrichExcerpts(
     .map(matchKey)
     .filter((k) => k !== "")
     .map((k) => ({ matcher: needleRegex(k), locator: locatorRegex(k) }));
+
+  const quotesByPaper = await loadLinkQuotes(db, entity, paperIds);
 
   const rows = await db
     .select({
@@ -300,7 +399,12 @@ export async function collectEnrichExcerpts(
     // 이 빈 값을 어떻게 소개할지 정해야 한다(id 노출·해당 항목 제외 등).
     const paperTitle = row.title ?? "";
 
-    const hit = matchingSection(sections, needles);
+    // 우선순위(파일 헤더): quote 위치 → 이름·별칭 → summary. `??`가 폴백 사슬이다 — quote가 있는데
+    // 전부 실패해도(의역·노트 개정) 이름 매칭 기회는 남는다. 여기를 삼항으로 바꾸면(quote 있으면
+    // quote만) 이름은 있는데 quote만 낡은 논문이 summary로 떨어져 quotes 도입이 퇴행이 된다.
+    const quotes = quotesByPaper.get(paperId);
+    const hit = (quotes !== undefined ? quoteMatchingSection(sections, quotes) : undefined)
+      ?? matchingSection(sections, needles);
     if (hit !== undefined) {
       out.push({
         kind: "section", paperId, paperTitle,

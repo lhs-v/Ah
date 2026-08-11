@@ -12,7 +12,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { papers, paperNotes } from "@/db/schema";
+import { papers, paperNotes, methods, paperMethods, tasks, paperTasks } from "@/db/schema";
 import { NOTE_SECTIONS, SUMMARY_KEY, type NoteSectionKey } from "@/notes/types";
 import { collectEnrichExcerpts } from "@/classify/enrich-excerpts";
 
@@ -48,7 +48,12 @@ async function seedPaper(
   return id;
 }
 
-const ENTITY = { name: "Flash Attention", slug: "flash-attention", aliases: [] as string[] };
+// kind·id는 링크 quotes 조회 좌표다(어느 링크 테이블의 어느 행인가). 링크를 안 심는 기존 테스트에서는
+// 조회가 0행이라 이름 매칭 경로 그대로다 — id에 대응하는 methods 행도 필요 없다(조회지 FK가 아니다).
+const ENTITY = {
+  kind: "method" as const, id: uuid(900),
+  name: "Flash Attention", slug: "flash-attention", aliases: [] as string[],
+};
 
 describe("collectEnrichExcerpts — 섹션 매칭", () => {
   it("개념명이 섹션 본문에 있으면 그 섹션을 발췌한다(kind='section' + 어느 섹션인지)", async () => {
@@ -125,7 +130,9 @@ describe("collectEnrichExcerpts — 섹션 매칭", () => {
       { summary: "요약 폴백" },
     ));
 
-    const out = await collectEnrichExcerpts(db, { name: "GAN", slug: "gan", aliases: [] }, [p]);
+    const out = await collectEnrichExcerpts(
+      db, { kind: "method", id: uuid(901), name: "GAN", slug: "gan", aliases: [] }, [p],
+    );
     expect(out[0]).toMatchObject({ kind: "summary" });
   });
 });
@@ -368,5 +375,157 @@ describe("collectEnrichExcerpts — 위치를 못 찾은 섹션은 section 딱�
   it("paperIds가 비면 조회 없이 0건이다", async () => {
     const db = await createTestDb();
     expect(await collectEnrichExcerpts(db, ENTITY, [])).toEqual([]);
+  });
+});
+
+/**
+ * 링크 quotes 우선(링크 quotes 플랜 Task 3). 이름 재매칭의 실측 한계 — Pass B는 본문에 이름이 있어서가
+ * 아니라 signals를 보고 링크를 붙이므로, 이름 표기가 없는 노트에서는 발췌가 summary로 떨어진다(실측 52%).
+ * 링크 quotes(paper_methods·paper_tasks의 quotes jsonb)는 Pass B가 **그 노트에서 직접 찍은 문장**이라
+ * 이름 표기와 무관하게 원문 좌표가 된다 — 있으면 그것이 우선이고, 실패(LLM 의역·노트 개정)하면
+ * 기존 이름 매칭 → summary 순서로 폴백한다. null과 []는 같은 뜻("쓸 인용 없음" — 스키마 주석)이다.
+ */
+describe("collectEnrichExcerpts — 링크 quotes 우선", () => {
+  /** ENTITY 몫의 methods 행(FK 대상) + quotes를 단 링크 한 줄. 논문 여러 편이 같은 엔티티에 붙도록 멱등. */
+  async function seedLink(db: TestDb, paperId: string, quotes: string[] | null): Promise<void> {
+    await db.insert(methods)
+      .values({ id: ENTITY.id, name: ENTITY.name, slug: ENTITY.slug })
+      .onConflictDoNothing();
+    await db.insert(paperMethods).values({ paperId, methodId: ENTITY.id, source: "note_auto", quotes });
+  }
+
+  it("링크에 quotes가 있으면 그 문장 위치의 창이 발췌가 된다 — 이름이 본문에 없어도", async () => {
+    const db = await createTestDb();
+    const quote = "타일 단위 재계산이 HBM 왕복을 줄인다는 것이 핵심 관찰이다.";
+    // 본문 어디에도 개념 이름 표기가 없다 — 이름 매칭이었다면 summary 폴백이었을 상황.
+    const p = await seedPaper(db, 1, "이름 없는 논문", sectionsJson(
+      { principles: `개념 이름 표기가 전혀 없는 본문. ${quote} 그 뒤 설명.` },
+      { summary: "이름 매칭이면 이 폴백이 나왔을 것" },
+    ));
+    await seedLink(db, p, [quote]);
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ kind: "section", sectionKey: "principles" });
+    expect(out[0].text).toContain(quote);
+  });
+
+  it("quote가 노트에 없으면(LLM 의역·노트 개정) 기존 이름 매칭으로 폴백한다", async () => {
+    const db = await createTestDb();
+    const p = await seedPaper(db, 1, "의역 논문", sectionsJson(
+      { background: "본문에는 flash attention 이 이름으로 등장한다." },
+      { summary: "여기까지 떨어지면 폴백 사슬이 끊긴 것" },
+    ));
+    await seedLink(db, p, ["노트 어디에도 없는 의역 문장이다."]);
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
+    expect(out[0]).toMatchObject({ kind: "section", sectionKey: "background" });
+    expect(out[0].text).toContain("flash attention");
+  });
+
+  it("quotes 여러 개면 첫 성공 quote에서 멈춘다 — 발췌는 논문당 1개(기존 계약)", async () => {
+    const db = await createTestDb();
+    const hit2 = "두 번째 근거 문장은 실험 절에 실재한다.";
+    const hit3 = "세 번째 근거 문장은 배경 절에 실재한다.";
+    // 세 번째 quote가 정의 순서상 **앞** 섹션(background)에 있어도, 성공한 첫 quote(두 번째)가 이긴다 —
+    // quote 순서(Pass B가 찍은 순서)가 섹션 순서보다 먼저다. 전 quote를 모아 섹션 순서로 고르는 구현이면
+    // background가 나와 빨개진다.
+    const p = await seedPaper(db, 1, "quotes 셋", sectionsJson({
+      background: `무관한 서두. ${hit3}`,
+      experiments: `실험 절 서두. ${hit2}`,
+    }));
+    await seedLink(db, p, ["노트에 없는 첫 quote 문장.", hit2, hit3]);
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ kind: "section", sectionKey: "experiments" });
+    expect(out[0].text).toContain(hit2);
+  });
+
+  it("quotes 없는 링크(null)는 기존 경로 그대로다", async () => {
+    const db = await createTestDb();
+    const p = await seedPaper(db, 1, "저장 전 링크", sectionsJson(
+      { background: "본문에 flash attention 이 있다." },
+    ));
+    await seedLink(db, p, null);
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
+    expect(out[0]).toMatchObject({ kind: "section", sectionKey: "background" });
+  });
+
+  it("task 엔티티는 paper_tasks의 quotes를 쓴다(kind 분기 동형)", async () => {
+    const db = await createTestDb();
+    const quote = "이 분야의 표준 벤치마크가 여기서 정의된다.";
+    const p = await seedPaper(db, 1, "분야 논문", sectionsJson(
+      { background: `분야 이름 표기가 없는 본문. ${quote}` },
+      { summary: "task 갈래가 빠지면 이 폴백이 나온다" },
+    ));
+    const taskId = uuid(902);
+    await db.insert(tasks).values({ id: taskId, name: "Language Modeling", slug: "language-modeling" });
+    await db.insert(paperTasks).values({ paperId: p, taskId, source: "note_auto", quotes: [quote] });
+
+    const out = await collectEnrichExcerpts(
+      db,
+      { kind: "task", id: taskId, name: "Language Modeling", slug: "language-modeling", aliases: [] },
+      [p],
+    );
+    expect(out[0]).toMatchObject({ kind: "section", sectionKey: "background" });
+    expect(out[0].text).toContain(quote);
+  });
+
+  it("quote가 여러 섹션에 있으면 NOTE_SECTIONS 정의 순서 첫 섹션이다(결정론)", async () => {
+    const db = await createTestDb();
+    const quote = "같은 문장이 두 절에 나란히 있다.";
+    const p = await seedPaper(db, 1, "중복 문장", sectionsJson({
+      limitations: `한계 절에서도: ${quote}`,
+      background: `배경 절에서 먼저: ${quote}`,
+    }));
+    await seedLink(db, p, [quote]);
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
+    expect(out[0]).toMatchObject({ kind: "section", sectionKey: "background" });
+  });
+
+  it("quote가 앞 400자 밖에 있어도 창이 quote 위치로 옮겨져 문장을 담는다", async () => {
+    const db = await createTestDb();
+    const quote = "구백 자 뒤에서 시작하는 근거 문장을 창이 반드시 담아야 한다.";
+    const md = `${"ㄱ".repeat(900)}\n${quote}`;
+    const p = await seedPaper(db, 1, "quote가 뒤에", sectionsJson({ background: md }));
+    await seedLink(db, p, [quote]);
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
+    expect(out[0].kind).toBe("section");
+    expect(out[0].text).toContain(quote);
+    // 앞 400자를 잘랐다면 "ㄱ"만 나왔을 자리다 — 창 이동이 quote 경로에서도 걸리는지 못박는다.
+    expect(md.slice(0, 400)).not.toContain(quote);
+  });
+
+  it("status='na' 섹션의 문장은 quote 좌표로도 쓰지 않는다(이름 매칭과 같은 판단)", async () => {
+    const db = await createTestDb();
+    const quote = "해당 없음 서술 속에 든 문장이다.";
+    const p = await seedPaper(db, 1, "na 속 quote", sectionsJson(
+      { background: `이 절은 na다. ${quote}` },
+      { na: ["background"], summary: "na를 건너뛰면 여기로 온다" },
+    ));
+    await seedLink(db, p, [quote]);
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [p]);
+    expect(out[0]).toMatchObject({ kind: "summary" });
+  });
+
+  it("quotes는 링크(논문) 단위다 — 다른 논문의 quotes가 새지 않는다", async () => {
+    const db = await createTestDb();
+    const qa = "논문 A의 링크에만 실린 근거 문장.";
+    // B의 노트에도 같은 문장이 있지만 B의 링크에는 quotes가 없다(null) — A의 quotes로 B를 뜨면 안 된다.
+    const a = await seedPaper(db, 1, "A", sectionsJson({ principles: `A: ${qa}` }, { summary: "요약 A" }));
+    const b = await seedPaper(db, 2, "B", sectionsJson({ principles: `B에도 ${qa}` }, { summary: "요약 B" }));
+    await seedLink(db, a, [qa]);
+    await seedLink(db, b, null);
+
+    const out = await collectEnrichExcerpts(db, ENTITY, [a, b]);
+    expect(out).toEqual([
+      expect.objectContaining({ paperId: a, kind: "section", sectionKey: "principles" }),
+      expect.objectContaining({ paperId: b, kind: "summary" }),
+    ]);
   });
 });
