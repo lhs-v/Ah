@@ -8,9 +8,11 @@ import type { EnrichTarget } from "@/classify/enrich-targets";
 import { EXCERPT_CHARS, type Excerpt } from "@/classify/enrich-excerpts";
 
 describe("prompts", () => {
-  it("PASS_A_VERSION·PASS_B_VERSION은 둘 다 h1-4에서 출발한다(기존 노트가 그 값으로 기록됨)", () => {
+  it("버전 트립와이어 — 상향은 이 테스트를 의식적으로 고치면서만(우발적 변경·되돌림 방지)", () => {
+    // A는 h1-4 유지(노트 재생성은 비싸다 — 전 노트가 이 값으로 기록됨).
+    // B는 h1-5(08-11 quotes 복구 캠페인 — 프롬프트 무변경, coalesce upsert가 재실행을 복구로 만듦).
     expect(PASS_A_VERSION).toBe("h1-4");
-    expect(PASS_B_VERSION).toBe("h1-4");
+    expect(PASS_B_VERSION).toBe("h1-5");
   });
   it("Pass A: 용어 보존·JSON-only·섹션 키·원문·이웃이 프롬프트에 들어간다", () => {
     const p = buildPassAPrompt({

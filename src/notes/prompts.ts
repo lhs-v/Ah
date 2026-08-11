@@ -22,7 +22,11 @@ import { EXCERPT_CHARS, type Excerpt } from "@/classify/enrich-excerpts";
 //   두 값이 같은 "h1-4"에서 출발하는 것은 기존 노트가 그 값으로 기록돼 있기 때문이다(분리 자체는 무손).
 // 올릴 때 무슨 일이 일어나는지: PASS_A_VERSION↑ → 노트 재생성(A+B 전부·비쌈) · PASS_B_VERSION↑ → 분류 제안만 재실행.
 export const PASS_A_VERSION = "h1-4";
-export const PASS_B_VERSION = "h1-4";
+// h1-5 (2026-08-11): 프롬프트 변경 없음 — 링크 quotes 복구 캠페인. 자동 적용 upsert가 coalesce로
+// 빈 링크만 채우므로(ingest-note.ts), 재실행 103편이 note_auto 334링크의 버려졌던 근거 인용을
+// 되살린다. ⚠ PASS_D_VERSION은 이 큐가 소진된 **뒤에** 올린다 — 먼저 올리면 D가 낡은 발췌로
+// 도장을 받아 개선이 페이지에 영영 안 닿는다(플랜 2026-08-08 Task 4·5의 순서 가드).
+export const PASS_B_VERSION = "h1-5";
 
 // Pass D(개념·분야 절 보강)는 논문이 아니라 **개념·분야**가 단위라 A/B와 값 계열을 공유하지 않는다 —
 // 그래서 "h1-4"가 아니라 자기 계열("d1-0")에서 출발한다. A/B가 논문 노트를 다시 만드는 것과 달리
