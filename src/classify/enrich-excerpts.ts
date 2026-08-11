@@ -297,8 +297,10 @@ const QUOTE_LEAD_TOKENS = 8;
  *   불가능)이기 때문이다.
  *   위치 — quote 선두 QUOTE_LEAD_TOKENS 토큰으로 만든 `locatorRegex`를 원문에서 실행(`windowAround`가
  *   원본 인덱스를 요구한다). 판정은 통과했는데 위치를 못 찾는 비대칭(`firstMentionAt` 도크의 D —
- *   줄바꿈 하이픈 분절)은 여기도 남고, 그때 그 섹션을 건너뛰는 계약도 같다 — **`section` 발췌는 예외
- *   없이 그 문장을 담는다**가 quote 경로에서도 불변식이다.
+ *   줄바꿈 하이픈 분절)은 여기도 남고, 그때 그 섹션을 건너뛰는 계약도 같다. quote 경로의 불변식은
+ *   정확히는 **창이 quote 선두 표현의 등장을 담는다**까지다 — 같은 선두 표현이 섹션 앞쪽에 또 있으면
+ *   창이 그쪽에 앵커돼 quote 본체를 놓칠 수 있다(리뷰 실측 — QUOTE_LEAD_TOKENS 도크가 그 감수를
+ *   적어 둔 그 어긋남). 그래도 창이 담는 것은 그 개념의 실제 언급 표현이다.
  */
 function quoteMatchingSection(
   sections: NoteSections, quotes: string[],
