@@ -339,6 +339,34 @@ describe("ingest-note", () => {
     expect(ml.quotes).toBeNull();
   });
 
+  it("ingestPassB: 이미 링크된 slug라도 rejected/pending 카드가 있으면 재충전(quotes 채움)도 건너뛴다(§5d 가드가 coalesce 복구보다 우선 — task·method 동형)", async () => {
+    // A-2 필터 이동으로 이미 링크된 제안도 upsert 루프에 도달하게 됐다(재실행 복구 경로). 그 앞에 선
+    // §5d 가드가 이제 "자동 적용 차단"만이 아니라 "기존 링크 재충전 차단"까지 뜻한다 — 그 넓어진
+    // 의미를 여기서 못박는다: 거절/pending 기억이 있으면 quotes null인 기존 링크도 보수적으로 안 채운다.
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
+    const [m] = await db.insert(methods).values({ cwcId: "m1", name: "Attention", slug: "attention" }).returning();
+    await db.insert(paperTasks).values({ paperId: paper.id, taskId: t.id, source: "note_auto" }); // quotes null
+    await db.insert(paperMethods).values({ paperId: paper.id, methodId: m.id, source: "note_auto" }); // quotes null
+    await db.insert(classifyInbox).values([
+      { kind: "note_task_link", status: "rejected", payload: { paperId: paper.id, slug: "retrieval" } },
+      { kind: "note_concept_link", status: "pending", payload: { paperId: paper.id, slug: "attention" } },
+    ]);
+    const raw = JSON.stringify({
+      areaSuggest: null,
+      taskLinks: [{ slug: "retrieval", reason: "r", quotes: ["채우려는 인용"], isNew: false }],
+      conceptLinks: [{ slug: "attention", reason: "r", quotes: ["채우려는 인용 m"], isNew: false }],
+    });
+    const res = await ingestPassB(db, paper.id, raw);
+    expect(res.skippedRejected).toBe(2);
+    expect(res.autoApplied).toBe(0);
+    expect(res.deposited).toBe(0);
+    const [tl] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, paper.id), eq(paperTasks.taskId, t.id)));
+    expect(tl.quotes).toBeNull(); // 거절 기억이 있는 링크는 재충전하지 않는다
+    const [ml] = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, paper.id), eq(paperMethods.methodId, m.id)));
+    expect(ml.quotes).toBeNull();
+  });
+
   it("ingestPassB: isNew=true라도 이미 연결된 slug는 인박스에 적립하지 않는다(task·method 동형 — 구 사전 필터의 적립 보호 유지)", async () => {
     const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
     const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "T Linked", slug: "t-linked" }).returning();
