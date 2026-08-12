@@ -106,6 +106,7 @@ it("kind=benchmark 요청이 통과한다(그 외 kind 거부는 기존 그대�
 ```
 
 - [ ] **Step 2: 구현** — 각 분기는 기존 method/task 갈래와 **같은 문법**으로(예: 게이트는 `paperBenchmarks` innerJoin `paperNotes`, `cwcDescription`은 벤치마크에 원천 설명이 없으므로 `null` 고정 — `isEmptyPage` 판정은 절 유무만으로 자연 동작). `EnrichTarget.kind`에 `'benchmark'`가 흐르면 하위(캡·프롬프트·인입)는 Task 5에서.
+- [ ] **Step 2b (Task 1 리뷰가 찾은 구멍)**: `section-edit.ts:36` `NOT_FOUND` 라벨이 benchmark에 "해당 분야가 없습니다"를 낸다 — kind별 명사로 정직하게.
 - [ ] **Step 3: GREEN + 무력화 1건**(게이트 benchmark 갈래에서 `paperNotes` innerJoin 제거 → 술어 정합 테스트 빨강) **+ Commit**
 
 ### Task 4: Pass B 벤치마크 채널 (h1-6)
@@ -146,6 +147,7 @@ it("러너 경로: benchmark target은 WebSearch 허용, method/task는 불허(�
 **Files:** Create `src/app/benchmarks/page.tsx`·`src/app/benchmarks/[slug]/page.tsx` · Modify `src/app/entity-sections-view.tsx`(kind benchmark)·`src/app/entity-labels.ts`(피드 라벨)·논문 허브 칩(개념 레인 문법 — 해당 파일 grep) · `src/classify/lens-queries.ts`에 **신규 함수** `benchmarkDetail`(기존 함수 수정 금지 — 동결 존중) · Test `tests/home/` 렌더 테스트(기존 기법)
 
 - [ ] **Step 1**: `benchmarkDetail(db, slug)` — 이름·링크 카드 데이터·사용 논문 타임라인·절(loadEntitySections). 상세 페이지는 개념 페이지 동형 + **링크 카드 블록**(kind 라벨: 공식/HF/GitHub/논문 · 클릭 → 새 탭 · reason 툴팁 · links null이면 블록 생략). 목록은 tasks 목록 동형.
+- [ ] **Step 1b (Task 1 리뷰가 찾은 구멍 3곳)**: ① `src/app/status/entity-feed.tsx:23` href 삼항이 benchmark를 `/tasks/<slug>` **404**로 보냄 — `/benchmarks/<slug>` 갈래 + `:57` 설명문 갱신(스펙 §6의 "피드 자동 포함" 주장이 이 줄에서 거짓이었음). ② `entity-sections-view.tsx:164` Markdown 선택 삼항 — benchmark는 `ConceptMarkdown`(KaTeX — 벤치마크 절에 수식·지표가 옴, CWC 내부 링크 재작성 불필요) 명시. ③ `api/palette/route.ts:97·124`가 tasks·concepts만 실음 — 벤치마크 팔레트(⌘K 검색 노출)는 **포함**(사용자가 벤치마크명으로 찾는 것이 자연스러움 — 근거 주석).
 - [ ] **Step 2**: 렌더 테스트(renderToStaticMarkup) — 링크 카드: links 있으면 앵커 4종 라벨, null이면 블록 없음, reason 툴팁.
 - [ ] **Step 3: curl 실측**(시드 전이라 벤치마크 0종이면 PGlite 렌더 테스트로 갈음 + 404 동작 확인) **+ Commit**
 
