@@ -86,6 +86,8 @@ describe("benchmarks / paper_benchmarks", () => {
     const [b] = await db.insert(benchmarks).values({
       name: "AIME 2024", slug: "aime-2024", origin: "cwc",
     }).returning();
+    expect(b.aliases).toEqual([]); // notNull·[] 기본(methods.aliases 동형) — null 상태가 아예 없다
+    expect(b.links).toBeNull(); // 반면 links의 null은 뜻이 있다(미탐색) — 기본이 null이어야 한다
     // 같은 uuid에 method 절도 심어 kind 격리를 함께 확인한다
     // (entity-description.test.ts "kind가 다르면 섞이지 않는다" 동형 — 다형 저장소의 무결성은 kind 필터다).
     await db.insert(entitySections).values([

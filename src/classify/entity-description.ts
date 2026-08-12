@@ -85,8 +85,8 @@ export type EntitySectionMap = Map<string, EntitySectionEntry>;
 /**
  * 엔티티 id 목록 → 절 맵. 소비처가 절 테이블을 직접 조회하지 않게 하는 단일 진입점.
  *
- * ⚠ `kind`를 반드시 건다. `entity_sections`는 다형(polymorphic)이라 `entityId`가 두 테이블 중
- * 하나를 가리키고 **FK 제약이 없다**(한 컬럼이 두 테이블을 가리킬 수 없어서). 참조 무결성이 DB가
+ * ⚠ `kind`를 반드시 건다. `entity_sections`는 다형(polymorphic)이라 `entityId`가 세 테이블 중
+ * 하나를 가리키고 **FK 제약이 없다**(한 컬럼이 여러 테이블을 가리킬 수 없어서). 참조 무결성이 DB가
  * 아니라 여기 애플리케이션 층에 있다 — kind를 빼면 method와 task의 절이 조용히 섞인다
  * (계약: tests/classify/entity-description.test.ts "kind가 다르면 섞이지 않는다").
  *

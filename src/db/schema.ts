@@ -441,6 +441,12 @@ export const paperMethods = pgTable("paper_methods", {
 // 않고 번진다(§5e/§5f 미결 — 보류 5건 MMLU·HumanEval·BIG-bench·C4·SWE-bench의 종착지가 여기다).
 // 절·이력·편집은 새 테이블 없이 다형 저장소(entity_sections/entity_revisions)의
 // entityKind='benchmark'를 재사용한다 — 이 테이블은 정체성·링크 카드만 담는다.
+
+// links 카드의 kind 어휘 — 값·타입 한 줄(SECTION_KEYS 선례·같은 이유): 링크 파서의 런타임 kind
+// 검증이 값 배열을 필요로 하는데, 타입에서는 값을 못 뽑아 리터럴 재선언(= 어휘 두 벌)이 강제된다.
+// jsonb 안 필드라 값을 늘려도 DDL 불변.
+export const BENCHMARK_LINK_KINDS = ["official", "hf", "github", "paper"] as const;
+
 export const benchmarks = pgTable("benchmarks", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(), // 원 표기 보존("AIME 2024") — 정규화는 slug의 몫, 화면은 이걸 쓴다
@@ -448,8 +454,9 @@ export const benchmarks = pgTable("benchmarks", {
   // 시드 정규화(§4)를 거쳐 여기서 한 행으로 접힌다.
   slug: text("slug").notNull().unique(),
   // 표기 변형·병합된 벤치마크 slug 흡수(methods.aliases 동형) — 병합은 행 삭제가 아니라
-  // status='merged'라 옛 이름이 여기로 온다.
-  aliases: jsonb("aliases").$type<string[]>(),
+  // status='merged'라 옛 이름이 여기로 온다. notNull·[] 기본도 동형이다 — links의 null("미탐색")과
+  // 달리 aliases의 null에는 []와 다른 뜻이 없어, 두 상태를 두면 하류가 전부 `?? []`를 강제당한다.
+  aliases: jsonb("aliases").$type<string[]>().notNull().default([]),
   // 어휘 출처: cwc = papers.benchmark_dataset 시드 / promoted = 노트 언급 승격(methods.origin 동형).
   origin: text("origin", { enum: ["cwc", "promoted"] }).notNull(),
   // merged = 병합의 잔존 행(개념 mergeMethod 동형 — 지우면 링크·이력의 출처가 끊긴다).
@@ -463,7 +470,7 @@ export const benchmarks = pgTable("benchmarks", {
   // (coalesce 패턴 — 사람 확인을 거친 값을 나중 LLM 출력이 덮는 경로를 안 만든다, §5 인입 규칙).
   // reason 필수는 DB가 아니라 **파서가 강제**한다(jsonb에 CHECK가 없다) — 근거 없는 링크는
   // 파서가 버린다(quotes의 "근거 없는 링크는 파서가 버림"과 같은 강제).
-  links: jsonb("links").$type<{ kind: "official" | "hf" | "github" | "paper"; url: string; reason: string }[]>(),
+  links: jsonb("links").$type<{ kind: (typeof BENCHMARK_LINK_KINDS)[number]; url: string; reason: string }[]>(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

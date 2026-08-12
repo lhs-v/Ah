@@ -1,5 +1,5 @@
 {
-  "id": "b68f5ca6-64f4-44a9-992b-a3ad5a8ae8a9",
+  "id": "b4a856af-f33e-440f-9680-99db091012a5",
   "prevId": "b6cf1f2d-95fd-449a-b0b1-070eeb7ae119",
   "version": "7",
   "dialect": "postgresql",
@@ -309,7 +309,8 @@
           "name": "aliases",
           "type": "jsonb",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "origin": {
           "name": "origin",

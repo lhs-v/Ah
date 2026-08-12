@@ -2,7 +2,7 @@ CREATE TABLE "benchmarks" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"name" text NOT NULL,
 	"slug" text NOT NULL,
-	"aliases" jsonb,
+	"aliases" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"origin" text NOT NULL,
 	"status" text DEFAULT 'active' NOT NULL,
 	"hf_id" text,
