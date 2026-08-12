@@ -1,0 +1,166 @@
+# 벤치마크·데이터셋 엔티티 구현 플랜
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 벤치마크·데이터셋을 세 번째 엔티티로 세운다 — CWC 자동 시드, Pass B 제안 채널, Pass D 보강(웹 링크 카드 포함), 개념 동형 페이지.
+
+**Architecture:** 새 테이블 둘(`benchmarks`·`paper_benchmarks`) + `entityKind` 확장으로 절·이력·편집·피드를 전부 재사용하고, 보강은 Pass D 사슬에 세 번째 kind로 편입한다(프롬프트 변형 + benchmark kind만 WebSearch 허용). 시드는 CWC가 이미 실어온 `papers.benchmark_dataset`(32편)에서 결정론으로.
+
+**Tech Stack:** Drizzle · PGlite 테스트 · claude 헤드리스(`--allowedTools WebSearch`) · Next.js 16.
+
+**원 스펙:** `docs/superpowers/specs/2026-08-12-benchmark-entity-design.md` (사용자 승인 08-12).
+
+---
+
+## 전제 — 확인된 편입 지점 (구현자 재확인 불요)
+
+- `NOTE_INBOX_KINDS = ["note_area_suggest", "note_task_link", "note_concept_link"]` · `KIND_OF`(`src/notes/ingest-note.ts:57-61`) — 여기에 benchmark 추가.
+- harvest 스텝 함수들: `syncCwcTaxonomy`·`seedCwcMethods`(`src/ingest/harvest-cwc.ts:58·91`) — `seedCwcBenchmarks`를 동형으로.
+- `buildClaudeArgs(model, effort)`(`src/notes/claude-args.ts:15`) — 도구 허용 파라미터 확장 지점.
+- `buildPassBPrompt`의 어휘는 `SystemPackage`로 주입(`src/notes/prompts.ts:115` — areas·rejected·linked 슬러그들) — 벤치마크 어휘·linked도 같은 자리.
+- `EntityKind = "method" | "task"`(`src/classify/entity-description.ts`) — 확장 시 kind 분기 5곳: 게이트 `linkedEntities`(enrich-targets) · 발췌 `loadLinkQuotes`(enrich-excerpts) · 이력 링크 조회(entity-history) · `entityExists`(section-edit) · API kind 검증(api/entity-sections/logic).
+- Pass D 버전 상향 **불필요** — 벤치마크는 전부 신규 엔티티라 fresh 큐로 들어오고, 개념·분야 재검토를 유발하지 않는다.
+
+## 파일 구조
+
+| 파일 | 책임 |
+|---|---|
+| Modify `src/db/schema.ts` + Create `drizzle/0043_*.sql` | `benchmarks`·`paper_benchmarks` + entityKind enum `'benchmark'` |
+| Modify `src/ingest/harvest-cwc.ts` | `seedCwcBenchmarks`(idempotent) + 주간 러너 배선 |
+| Modify kind 분기 5곳 | benchmark 갈래(각각 기존 두 kind와 동형 테스트) |
+| Modify `src/notes/ingest-note.ts`·`prompts.ts`·`types.ts`·`approve-suggestion.ts` | Pass B 벤치마크 채널(h1-6) |
+| Modify `src/notes/prompts.ts`·`types.ts`·`ingest-pass-d.ts`·`run-pass-d.ts`·`claude-args.ts`·`scripts/note-run.ts` | Pass D 벤치마크 변형 + links·hfId + WebSearch |
+| Create `src/app/benchmarks/page.tsx`·`[slug]/page.tsx` + Modify `entity-sections-view.tsx`·`entity-labels.ts`·허브 칩 | 페이지 |
+| Test | 각 기존 테스트 파일에 절 추가 + `tests/ingest/seed-benchmarks.test.ts` |
+
+---
+
+### Task 1: 스키마 + entityKind 확장
+
+**Files:** Modify `src/db/schema.ts` · Create `drizzle/0043_*.sql`(생성만·적용 금지) · Test `tests/classify/entity-sections.test.ts`(절 추가)
+
+- [ ] **Step 1: 실패 테스트** — `entity_sections`에 `entityKind: 'benchmark'` 행을 넣고 `loadEntitySections(db, 'benchmark', [id])`로 읽힌다(타입이 아직 좁아 컴파일부터 실패할 것).
+- [ ] **Step 2: 구현**
+
+```typescript
+export const benchmarks = pgTable("benchmarks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),           // 원 표기 보존("AIME 2024")
+  slug: text("slug").notNull().unique(),  // 소문자 kebab("aime-2024") — 개념 slug 관례
+  aliases: jsonb("aliases").$type<string[]>(), // 표기 변형·병합 흡수(methods 동형)
+  origin: text("origin", { enum: ["cwc", "promoted"] }).notNull(),
+  status: text("status", { enum: ["active", "merged"] }).notNull().default("active"),
+  hfId: text("hf_id").unique(),           // HF dataset id — 정경 식별자 앵커(s2AuthorId 동형)
+  // 원본 링크 — LLM(Pass D)이 웹 검색으로 찾음. null=미탐색. 비어 있을 때만 채움(coalesce —
+  // 사람 확인 거친 값을 LLM이 덮지 않게). reason 필수는 파서가 강제.
+  links: jsonb("links").$type<{ kind: "official" | "hf" | "github" | "paper"; url: string; reason: string }[]>(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+export const paperBenchmarks = pgTable("paper_benchmarks", {
+  paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+  benchmarkId: uuid("benchmark_id").notNull().references(() => benchmarks.id, { onDelete: "cascade" }),
+  source: text("source", { enum: ["cwc", "note", "note_auto", "manual"] }).notNull(),
+  quotes: jsonb("quotes").$type<string[]>(), // 개념 링크와 동형 — 발췌 좌표
+}, (t) => [primaryKey({ columns: [t.paperId, t.benchmarkId] })]);
+```
+- `entity_sections`·`entity_revisions`의 `entityKind` enum에 `"benchmark"` 추가(text enum — 기존 두 테이블 DDL 불변). `EntityKind` 타입은 schema에서 파생되므로 `entity-description.ts`의 타입이 자동 확장되는지 확인(수동 유니언이면 그쪽도).
+- 마이그레이션: `npx drizzle-kit generate` — 새 테이블 2개만 담겨야 함.
+- [ ] **Step 3: GREEN + Commit**
+
+### Task 2: CWC 시드 스텝
+
+**Files:** Modify `src/ingest/harvest-cwc.ts` · 주간 러너 배선(`seedCwcMethods` 호출부 grep — 같은 자리) · Test `tests/ingest/seed-benchmarks.test.ts`
+
+- [ ] **Step 1: 실패 테스트**
+
+```typescript
+it("papers.benchmark_dataset 문자열이 벤치마크 엔티티 + 링크가 된다 — slug 정규화·원 표기 보존", async () => {
+  // 시드: 논문 2편, benchmark_dataset "AIME 2024"·"AG News" → seedCwcBenchmarks 후
+  // benchmarks: {slug: "aime-2024", name: "AIME 2024", origin: "cwc"} 등 2종, paper_benchmarks 2행(source cwc)
+});
+it("idempotent — 두 번 돌려도 같고, 같은 벤치마크를 쓰는 두 논문은 엔티티 1종·링크 2행", async () => {});
+it("promoted 벤치마크는 불가침 — 같은 slug가 이미 promoted면 origin을 덮지 않는다(seedCwcMethods 동형)", async () => {});
+it("benchmark_dataset null·빈 문자열은 건너뛴다", async () => {});
+```
+
+- [ ] **Step 2: 구현** — `seedCwcBenchmarks(db): Promise<{benchmarks: number; links: number}>`: `benchmark_dataset`이 있는 논문 순회 → slug 정규화(소문자·비영숫자→대시·연속 대시 접기 — 기존 slug 유틸이 있으면 재사용, 없으면 지역 함수+근거) → `benchmarks` upsert(slug conflict 시 `onConflictDoNothing` — name·origin 불변) → `paper_benchmarks` upsert. 주간 러너의 `seedCwcMethods` 호출 옆에 배선.
+- [ ] **Step 3: GREEN + 무력화 1건**(idempotent — upsert를 insert로 바꾸면 재실행 테스트 빨강) **+ Commit**
+
+### Task 3: 공통 기반 — kind 분기 5곳
+
+**Files:** Modify `src/classify/enrich-targets.ts`·`enrich-excerpts.ts`·`entity-history.ts`·`section-edit.ts`·`src/app/api/entity-sections/logic.ts` · Test 각 기존 파일에 benchmark 절
+
+- [ ] **Step 1: 실패 테스트(대표 계약 — 각 파일에 동형으로)**
+
+```typescript
+// enrich-targets: 벤치마크도 게이트 술어(링크∧노트)와 기준선·빈 페이지 우선을 그대로 탄다
+it("benchmark kind도 후보가 된다 — 노트 있는 링크·기준선 차집합·전 절 잠김 제외 동형", async () => {});
+// enrich-excerpts: loadLinkQuotes가 paper_benchmarks.quotes를 읽는다
+it("benchmark 링크 quotes가 발췌 좌표가 된다(개념 동형)", async () => {});
+// entity-history: provenance·updateCandidates·피드가 benchmark 행을 다룬다
+it("benchmark 절의 이력·갱신 후보 계산이 개념과 동형이다", async () => {});
+// section-edit: entityExists가 benchmarks를 조회한다
+it("benchmark 절 저장·잠금·해제가 동작하고 유령 id는 거부된다", async () => {});
+// api logic: kind 화이트리스트에 benchmark
+it("kind=benchmark 요청이 통과한다(그 외 kind 거부는 기존 그대로)", async () => {});
+```
+
+- [ ] **Step 2: 구현** — 각 분기는 기존 method/task 갈래와 **같은 문법**으로(예: 게이트는 `paperBenchmarks` innerJoin `paperNotes`, `cwcDescription`은 벤치마크에 원천 설명이 없으므로 `null` 고정 — `isEmptyPage` 판정은 절 유무만으로 자연 동작). `EnrichTarget.kind`에 `'benchmark'`가 흐르면 하위(캡·프롬프트·인입)는 Task 5에서.
+- [ ] **Step 3: GREEN + 무력화 1건**(게이트 benchmark 갈래에서 `paperNotes` innerJoin 제거 → 술어 정합 테스트 빨강) **+ Commit**
+
+### Task 4: Pass B 벤치마크 채널 (h1-6)
+
+**Files:** Modify `src/notes/ingest-note.ts`(KIND_OF·자동 링크 루프·어휘 로드) · `src/notes/prompts.ts`(SystemPackage·프롬프트·`PASS_B_VERSION` h1-6) · `src/notes/types.ts`(파서 benchmarkLinks) · `src/notes/approve-suggestion.ts`(`approveNoteBenchmarkLink`) · 인박스 카드 렌더(`src/app/inbox/inbox-client.tsx` — 기존 개념 카드 문법) · Test 각 기존 파일 절 추가
+
+- [ ] **Step 1: 실패 테스트**
+
+```typescript
+it("기존 벤치마크 어휘 언급은 자동 링크(quotes 동반·coalesce) — 개념 자동 적용과 동형", async () => {});
+it("신규 벤치마크 제안은 note_benchmark_link 카드로 적립(재상정 가드·이미 링크됨 가드 동형)", async () => {});
+it("승인이 벤치마크를 생성(origin promoted)·링크(quotes 동승)한다 — dedup 게이트·E-1 교정 동형", async () => {});
+it("버전 트립와이어: PASS_B_VERSION은 h1-6", () => {});
+```
+
+- [ ] **Step 2: 구현** — `NOTE_INBOX_KINDS`에 `"note_benchmark_link"` 추가 + `KIND_OF.benchmark`. `SystemPackage`에 벤치마크 어휘(active 전량 slug·name)와 `linkedBenchmarkSlugs`. 프롬프트: 출력 JSON에 `benchmarkLinks` 채널(개념과 같은 `{slug, reason, quotes, isNew}` — 재제안 금지 줄에 벤치마크 linked도 합류). 파서 `strArr` 재사용. `ingestPassB`에 벤치마크 루프(자동 링크는 `paperBenchmarks` coalesce upsert — Q-Task 1과 같은 `excluded` 문법). `approveNoteBenchmarkLink`는 `approveNoteConceptLink`와 동형(dedup은 벤치마크 카탈로그 상대 — `resolveNewConcepts`를 일반화하거나 벤치마크판 지역 함수+근거). 버전 h1-5→h1-6(주석: 벤치마크 채널 — 103편 재큐잉이 과거 언급 62편 회수 겸용).
+- [ ] **Step 3: GREEN + 무력화 2건**(자동 링크 coalesce 덮어쓰기化 → 안 덮음 테스트 빨강 · 어휘 미주입 → 자동 링크 테스트 빨강) **+ Commit**
+
+### Task 5: Pass D 벤치마크 변형 + links + WebSearch
+
+**Files:** Modify `src/notes/prompts.ts`(buildPassDPrompt 변형) · `src/notes/types.ts`(PassDOutput에 links·hfId — benchmark 전용) · `src/notes/ingest-pass-d.ts`(links·hfId 인입) · `src/notes/run-pass-d.ts`(callLlm에 도구 플래그 전달) · `src/notes/claude-args.ts`(`allowedTools` 파라미터) · `scripts/note-run.ts`(benchmark kind → WebSearch) · Test 각 기존 파일 절
+
+- [ ] **Step 1: 실패 테스트**
+
+```typescript
+it("benchmark 프롬프트는 측정 질문·웹 링크 지시를 담고 links 출력 스키마를 요구한다", () => {});
+it("파서: links는 reason 없는 항목을 버린다(quotes 근거 강제와 동형) · kind·url 형식 검증", () => {});
+it("인입: links·hfId는 비어 있을 때만 채운다 — 절 판정(no_change 등)과 독립", async () => {});
+it("buildClaudeArgs(model, effort, {allowedTools})가 --allowedTools를 조립한다 — 미지정 시 기존과 바이트 동일", () => {});
+it("러너 경로: benchmark target은 WebSearch 허용, method/task는 불허(호출 인자 실측)", async () => {});
+```
+
+- [ ] **Step 2: 구현** — 프롬프트: kind가 benchmark면 명사·절 질문 교체("무엇을 어떻게 측정하는가"/"어느 논문이 어떤 용도·성적으로") + links 지시(공식/HF/GitHub/논문 — 각 항목 reason 필수, 못 찾으면 빈 배열, **추측 URL 금지**) + hfId. 파서: benchmark 출력만 `links`·`hfId` 허용(개념·분야 출력에 오면 무시 — 관용). 인입: `ingestPassD`가 target.kind benchmark일 때 절 처리 후 같은 트랜잭션에서 `benchmarks` UPDATE(`links`/`hfId` — `coalesce` SQL, 비어 있을 때만). 러너: `callLlm`이 target.kind를 받아 benchmark면 `buildClaudeArgs(..., {allowedTools: ["WebSearch"]})`.
+- [ ] **Step 3: GREEN + 무력화 2건**(links coalesce 제거 → "비어 있을 때만" 빨강 · reason 필수 제거 → 파서 테스트 빨강) **+ Commit**
+
+### Task 6: 페이지
+
+**Files:** Create `src/app/benchmarks/page.tsx`·`src/app/benchmarks/[slug]/page.tsx` · Modify `src/app/entity-sections-view.tsx`(kind benchmark)·`src/app/entity-labels.ts`(피드 라벨)·논문 허브 칩(개념 레인 문법 — 해당 파일 grep) · `src/classify/lens-queries.ts`에 **신규 함수** `benchmarkDetail`(기존 함수 수정 금지 — 동결 존중) · Test `tests/home/` 렌더 테스트(기존 기법)
+
+- [ ] **Step 1**: `benchmarkDetail(db, slug)` — 이름·링크 카드 데이터·사용 논문 타임라인·절(loadEntitySections). 상세 페이지는 개념 페이지 동형 + **링크 카드 블록**(kind 라벨: 공식/HF/GitHub/논문 · 클릭 → 새 탭 · reason 툴팁 · links null이면 블록 생략). 목록은 tasks 목록 동형.
+- [ ] **Step 2**: 렌더 테스트(renderToStaticMarkup) — 링크 카드: links 있으면 앵커 4종 라벨, null이면 블록 없음, reason 툴팁.
+- [ ] **Step 3: curl 실측**(시드 전이라 벤치마크 0종이면 PGlite 렌더 테스트로 갈음 + 404 동작 확인) **+ Commit**
+
+### Task 7: 운영 (코디네이터)
+
+- [ ] **선행**: 브랜치 시작 시 꺼둔 러너(`note_run_policy.enabled=false` — Self-Review ⚠ 참조)를 여기서만 되살린다
+- [ ] 마이그레이션 0043 적용 → `seedCwcBenchmarks` 수동 1회 실행 → 시드 실측(32편 → 몇 종·몇 링크) → **러너 재활성**
+- [ ] 보류 5건 이관(카드 거절 + 벤치마크 직접 생성 — MMLU·HumanEval·BIG-bench·C4·SWE-bench)
+- [ ] B 재큐잉(103편) 소진 관망 → 벤치마크 자동 링크·카드 수 실측 · 개념 링크 무손 확인
+- [ ] 1종 실보강(claude -p 1회 — WebSearch 포함): 절 품질·links 클릭 검증·호출 시간 실측 → 이상 없으면 전량(예산 그대로)
+- [ ] 수렴(게이트 잔여 0) · §9 기록(종수·links 채움률·hfId 매칭률) · master 병합
+
+## Self-Review 메모
+
+- **스펙 커버리지**: §3→Task 1 / §4-1→Task 2 / §4-2→Task 4 / §4-3·§9→Task 7 / §5→Task 3·5 / §6→Task 6 / §8 위험은 각 태스크 무력화·Task 7 실측이 커버. §10 범위 밖 항목은 어느 태스크에도 없음(확인).
+- **타입 일관성**: `benchmarks.links`의 kind 유니언(`official|hf|github|paper`)이 Task 5 파서·Task 6 렌더와 같은 원천(schema `$type`)에서 파생되게 — 구현자는 리터럴 재선언 대신 `typeof benchmarks.$inferSelect` 계열로.
+- **⚠ 순서 — 러너는 체크아웃된 브랜치를 돈다**(작업 트리 실행): 브랜치 개발 중 Task 4가 커밋되면 다음 정시 틱이 h1-6을 보고 재큐잉을 시작하는데, 그 시점에 마이그레이션 0043이 미적용이면 `paper_benchmarks` 쓰기에서 죽고, Task 3만 있고 5가 없으면 D가 benchmark 후보를 미완성 프롬프트로 처리한다. **처방: 브랜치 시작 시 코디네이터가 `note_run_policy.enabled=false`**(러너 즉시 종료 — 신규 논문 유입도 없는 기간이라 무해) → Task 7에서 마이그레이션·시드 후 재활성. 이 순서를 Task 1 운영 노트와 Task 7 첫 항목으로 못박는다.
+- **위험 재확인**: 벤치마크는 cwcDescription이 없으므로 시드 직후 전부 "빈 페이지" — 빈 페이지 우선 순위가 이들을 앞세우는 것이 의도된 동작(신생 개념과 동형).
