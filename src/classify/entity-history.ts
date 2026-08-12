@@ -201,6 +201,9 @@ export async function recentEntityRevisions(db: Db, limit: number): Promise<Feed
   const nameOf = {
     method: new Map(methodRows.map((r) => [r.id, r])),
     task: new Map(taskRows.map((r) => [r.id, r])),
+    // benchmark 이름 조회는 후속(설계 §3 kind 분기 — 이력 갈래)의 몫이고 아직 그 행의 생산자도 없다.
+    // 빈 맵이면 benchmark 행이 와도 아래 entity===undefined 가드로 빠진다 — 자리만 정직하게 채운다.
+    benchmark: new Map<string, { id: string; slug: string; name: string }>(),
   };
 
   const out: FeedRow[] = [];

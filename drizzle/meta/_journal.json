@@ -302,6 +302,13 @@
       "when": 1786371177434,
       "tag": "0042_outgoing_molten_man",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1786540080866,
+      "tag": "0043_fluffy_vance_astro",
+      "breakpoints": true
     }
   ]
 }

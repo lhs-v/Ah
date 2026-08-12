@@ -436,6 +436,49 @@ export const paperMethods = pgTable("paper_methods", {
   quotes: jsonb("quotes").$type<string[]>(),
 }, (t) => [primaryKey({ columns: [t.paperId, t.methodId] })]);
 
+// ── 벤치마크·데이터셋 — 개념(methods)·분야(tasks)와 나란한 세 번째 엔티티(2026-08-12 설계 §3) ──
+// 별도 kind로 세우는 이유: 개념 카탈로그에 벤치마크를 넣으면 카탈로그 오염 문제 자체가 사라지지
+// 않고 번진다(§5e/§5f 미결 — 보류 5건 MMLU·HumanEval·BIG-bench·C4·SWE-bench의 종착지가 여기다).
+// 절·이력·편집은 새 테이블 없이 다형 저장소(entity_sections/entity_revisions)의
+// entityKind='benchmark'를 재사용한다 — 이 테이블은 정체성·링크 카드만 담는다.
+export const benchmarks = pgTable("benchmarks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(), // 원 표기 보존("AIME 2024") — 정규화는 slug의 몫, 화면은 이걸 쓴다
+  // 소문자 kebab("aime-2024") — 개념 slug 관례 그대로. CWC benchmark_dataset 문자열의 표기 변형이
+  // 시드 정규화(§4)를 거쳐 여기서 한 행으로 접힌다.
+  slug: text("slug").notNull().unique(),
+  // 표기 변형·병합된 벤치마크 slug 흡수(methods.aliases 동형) — 병합은 행 삭제가 아니라
+  // status='merged'라 옛 이름이 여기로 온다.
+  aliases: jsonb("aliases").$type<string[]>(),
+  // 어휘 출처: cwc = papers.benchmark_dataset 시드 / promoted = 노트 언급 승격(methods.origin 동형).
+  origin: text("origin", { enum: ["cwc", "promoted"] }).notNull(),
+  // merged = 병합의 잔존 행(개념 mergeMethod 동형 — 지우면 링크·이력의 출처가 끊긴다).
+  status: text("status", { enum: ["active", "merged"] }).notNull().default("active"),
+  // HF dataset id — 정경 식별자 앵커(authors.s2AuthorId 동형: unique·null 허용). 이름이 갈라져도
+  // ("AIME 2024" vs "AIME24") 같은 HF id면 같은 벤치마크다 — dedup 게이트가 이 컬럼을 본다.
+  // null = Pass D가 아직 못 찾았거나 HF에 없는 벤치마크(둘을 가르지 않는다 — links가 null이면 미탐색).
+  hfId: text("hf_id").unique(),
+  // 원본 링크 카드(공식 페이지·HF·GitHub·원 논문). null = 미탐색(Pass D benchmark kind가 아직 안 봄) —
+  // "탐색했는데 못 찾음"은 빈 배열로 남아 재탐색 큐잉과 구분된다. 인입은 **비어 있을 때만 채운다**
+  // (coalesce 패턴 — 사람 확인을 거친 값을 나중 LLM 출력이 덮는 경로를 안 만든다, §5 인입 규칙).
+  // reason 필수는 DB가 아니라 **파서가 강제**한다(jsonb에 CHECK가 없다) — 근거 없는 링크는
+  // 파서가 버린다(quotes의 "근거 없는 링크는 파서가 버림"과 같은 강제).
+  links: jsonb("links").$type<{ kind: "official" | "hf" | "github" | "paper"; url: string; reason: string }[]>(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const paperBenchmarks = pgTable("paper_benchmarks", {
+  paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+  benchmarkId: uuid("benchmark_id").notNull().references(() => benchmarks.id, { onDelete: "cascade" }),
+  // cwc = papers.benchmark_dataset 시드 / note = Pass B 신규 제안 승인 / manual = 사용자.
+  // note_auto = Pass B 기존 어휘 링크 자동 적용(§5f #1 — 사람 승인 아님·재수확 보존, paper_methods 동형).
+  source: text("source", { enum: ["cwc", "note", "note_auto", "manual"] }).notNull(),
+  // 이 링크의 근거 인용(Pass B가 노트에서 찍은 문장들) — 개념 링크와 동형(paper_methods.quotes 주석의
+  // 계약 그대로): null = 저장 전 링크(cwc 전부) — 발췌 수집(enrich-excerpts.ts)이 이걸 좌표로 쓰고
+  // 없으면 이름 재매칭으로 폴백한다. []와 null을 가르지 않는다(둘 다 "쓸 인용 없음").
+  quotes: jsonb("quotes").$type<string[]>(),
+}, (t) => [primaryKey({ columns: [t.paperId, t.benchmarkId] })]);
+
 export const paperRepos = pgTable("paper_repos", {
   id: uuid("id").primaryKey().defaultRandom(),
   paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
@@ -585,12 +628,12 @@ export const jobRuns = pgTable("job_runs", {
   index("job_runs_job_started_idx").on(t.job, t.startedAt),
 ]);
 
-// ── Pass D 절 저장소(2026-08-04) ───────────────────────────────────────────
-// 개념·분야 페이지 내용을 **절 단위**로 저장한다. 절마다 잠금·출처·버전이 따로 필요해
+// ── Pass D 절 저장소(2026-08-04 · benchmark kind는 2026-08-12) ─────────────
+// 개념·분야·벤치마크 페이지 내용을 **절 단위**로 저장한다. 절마다 잠금·출처·버전이 따로 필요해
 // 컬럼으로는 절이 늘 때마다 스키마가 늘어난다(설계 §4).
 // 읽기는 classify/entity-description.ts의 loadEntitySections() 하나만 거친다(Task 2에서 붙었다) —
-// 소비처가 이 테이블을 직접 select 하지 않는다. `entityKind`+`entityId`가 두 테이블 중 하나를
-// 가리키는 다형 설계라 **FK 제약이 없고**(한 컬럼이 두 테이블을 못 가리킨다), 참조 무결성이 DB가
+// 소비처가 이 테이블을 직접 select 하지 않는다. `entityKind`+`entityId`가 세 테이블 중 하나를
+// 가리키는 다형 설계라 **FK 제약이 없고**(한 컬럼이 여러 테이블을 못 가리킨다), 참조 무결성이 DB가
 // 아니라 그 로더의 kind 필터에 있다. 새 읽기 경로를 만들 땐 반드시 로더를 거칠 것.
 
 // 절 어휘의 **단일 원천**. 아래 두 테이블의 enum과 classify/entity-description.ts의 `SectionKey`
@@ -603,7 +646,9 @@ export const SECTION_KEYS = ["definition", "usage"] as const;
 export const entitySections = pgTable(
   "entity_sections",
   {
-    entityKind: text("entity_kind", { enum: ["method", "task"] }).notNull(),
+    // text enum이라 값 추가는 DDL 불변(taskAreaMap.source 관례) — 'benchmark'는 벤치마크 엔티티
+    // (2026-08-12 설계)의 세 번째 kind. 아래 entity_revisions와 EntityKind 타입이 같이 움직인다.
+    entityKind: text("entity_kind", { enum: ["method", "task", "benchmark"] }).notNull(),
     entityId: uuid("entity_id").notNull(),
     sectionKey: text("section_key", { enum: SECTION_KEYS }).notNull(),
     text: text("text").notNull(),
@@ -643,7 +688,7 @@ export const entityRevisions = pgTable(
   "entity_revisions",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    entityKind: text("entity_kind", { enum: ["method", "task"] }).notNull(),
+    entityKind: text("entity_kind", { enum: ["method", "task", "benchmark"] }).notNull(),
     entityId: uuid("entity_id").notNull(),
     sectionKey: text("section_key", { enum: SECTION_KEYS }).notNull(),
     action: text("action", {

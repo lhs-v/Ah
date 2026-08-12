@@ -51,7 +51,13 @@ export function entityDescription(row: DescriptionLayers): ResolvedDescription {
 
 // ── 절 저장소 읽기 ─────────────────────────────────────────────────────────
 
-export type EntityKind = "method" | "task";
+// schema.ts의 entity_sections/entity_revisions `entityKind` enum과 손으로 맞춘다(SECTION_KEYS처럼
+// 한 원천에서 파생하지 못하는 이유: enum 배열은 저쪽 파일 소유인데 값 export가 없고, 여기서
+// 가져가면 타입만 필요한 소비처 전부가 schema를 물게 된다 — 셋뿐인 어휘라 수동 동기가 더 싸다).
+// ⚠ "benchmark"(2026-08-12 세 번째 엔티티): 절 저장소(loadEntitySections)는 kind 값에 무관하게
+// 동작하지만, 이 파일 아래 loadCwcDescription을 포함한 method/task 이분 분기들의 benchmark 갈래는
+// 후속(설계 §3 "kind 분기 5곳")에서 붙는다 — 그 전까지 benchmark를 그 경로에 넘기지 말 것.
+export type EntityKind = "method" | "task" | "benchmark";
 
 /**
  * 절 키 타입. 원천은 여기가 아니라 `schema.ts`의 `SECTION_KEYS`이고 이 타입은 거기서 **파생**한다 —
