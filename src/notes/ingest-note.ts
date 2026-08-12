@@ -2,7 +2,7 @@
 // Pass B는 인박스 적립만(§0 판단 계층 — 표시·승인은 H-2). 재상정 가드(§5d)는 결정론:
 // 같은 (paperId, kind, slug)의 rejected/pending 이 있으면 스킵. LLM 판단이 아니라 대조다.
 import { createHash } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { papers, paperNotes, classifyInbox, methods, tasks, paperTasks, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { parsePassAOutput, parsePassBOutput, SUMMARY_KEY, type NoteSections } from "./types";
@@ -56,7 +56,9 @@ export async function ingestPassA(
  *  · inbox-data는 note_task_link·note_concept_link를 별도 쿼리로 노출(area_suggest는 §5e에 따라 제외). */
 export const NOTE_INBOX_KINDS = ["note_area_suggest", "note_task_link", "note_concept_link"] as const;
 
-const KIND_OF = { area: NOTE_INBOX_KINDS[0], task: NOTE_INBOX_KINDS[1], concept: NOTE_INBOX_KINDS[2] } as const;
+/** kind별 이름 접근자 — 값의 단일 원천은 NOTE_INBOX_KINDS. 승인분 백필(corpus/backfill-link-quotes.ts)이
+ *  같은 문자열을 재타이핑하지 않도록 여기서 export한다(어긋나면 백필이 조용히 0건이 된다). */
+export const KIND_OF = { area: NOTE_INBOX_KINDS[0], task: NOTE_INBOX_KINDS[1], concept: NOTE_INBOX_KINDS[2] } as const;
 
 /** Pass B 인입 결과. deposited=인박스 적립 건수(발명·area 제안). autoApplied=기존 어휘 즉시 링크 건수(§5f #1).
  *  skippedUnknown=isNew=false인데 slug 미존재라 드롭된 건수(task+concept 합산) — 승인해도 실패하는 무효
@@ -77,16 +79,17 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
   // 개념 dedup 게이트(§5f): 신규 개념 제안을 기존 methods와 보수적 대조해 false-new를 기존 링크로 강등.
   const existingMethods = await db.select({ slug: methods.slug, name: methods.name, aliases: methods.aliases }).from(methods).where(eq(methods.status, "active")).orderBy(methods.slug);
   const conceptLinks = resolveNewConcepts(out.conceptLinks, existingMethods.map((m) => ({ slug: m.slug, name: m.name, aliases: m.aliases ?? [] })));
-  // 이미 연결된 task/concept 재제안 방지(A-2·§1) — 이 논문의 현재 paperTasks/paperMethods와 대조해 드롭.
-  // resolveNewConcepts의 기존-강등 **이후** 적용해, 강등된 slug가 이미 linked면 그것도 드롭한다.
+  // 이미 연결된 task/concept 재제안 방지(A-2·§1) — 이 논문의 현재 paperTasks/paperMethods와 대조.
+  // resolveNewConcepts의 기존-강등 **이후** 적용해, 강등된 slug가 이미 linked면 그것도 재제안하지 않는다.
+  // ⚠ 여기서 목록을 미리 걸러내면 안 된다(링크 quotes Task 1): 이 필터의 목적은 **인박스 재적립 방지**지
+  // 자동 적용 차단이 아니다. isNew=false 제안은 이미 링크된 slug라도 아래 upsert에 도달해야
+  // coalesce가 quotes 없는 구 링크를 채운다(PASS_B_VERSION 재실행 = 복구 경로). 판별은 루프 안에서.
   const linkedTasks = new Set(
     (await db.select({ slug: tasks.slug }).from(paperTasks).innerJoin(tasks, eq(tasks.id, paperTasks.taskId)).where(eq(paperTasks.paperId, paperId))).map((r) => r.slug),
   );
   const linkedConcepts = new Set(
     (await db.select({ slug: methods.slug }).from(paperMethods).innerJoin(methods, eq(methods.id, paperMethods.methodId)).where(eq(paperMethods.paperId, paperId))).map((r) => r.slug),
   );
-  const taskLinks = out.taskLinks.filter((p) => !linkedTasks.has(p.slug));
-  const conceptLinksNew = conceptLinks.filter((p) => !linkedConcepts.has(p.slug));
   // 재상정 가드(§5d) 대조 집합 — 자동 적용 루프보다 먼저 계산해야 한다. 거절/pending인 (kind,slug)는
   // 인박스 적립뿐 아니라 자동 적용도 건너뛴다(거절 기억 우회 차단·중복 방지).
   const existing = await db
@@ -110,23 +113,47 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
   let autoApplied = 0;
   let skippedUnknown = 0;
   let skippedRejected = 0;
-  const depositTasks: typeof taskLinks = [];
-  for (const p of taskLinks) {
-    if (p.isNew === true) { depositTasks.push(p); continue; }
-    if (seen.has(`${KIND_OF.task}:${p.slug}`)) { skippedRejected++; continue; } // 거절/pending 제안은 자동 적용 안 함(§5d)
+  // 링크 quotes(Task 1): 자동 적용은 insert가 아니라 **coalesce upsert**다 — 신규면 quotes를 싣고,
+  // 기존 행이면 quotes가 null일 때만 채운다(있는 quotes는 안 덮음). 이 coalesce가 재실행 복구의
+  // 메커니즘: PASS_B_VERSION을 올려 재실행하면 quotes 없는 구 note_auto 링크가 채워진다.
+  // `excluded`는 drizzle에 헬퍼가 없어 sql 템플릿에 원문으로 쓴다 — Postgres ON CONFLICT의 예약
+  // 별칭(제안된 새 행)이고, 컬럼명 "quotes"는 스키마의 jsonb("quotes")와 같은 원천이다.
+  // 빈 quotes는 []가 아니라 null로 착지 — []를 저장하면 coalesce가 non-null로 보고 이후 재충전을 막는다.
+  const depositTasks: typeof out.taskLinks = [];
+  for (const p of out.taskLinks) {
+    const alreadyLinked = linkedTasks.has(p.slug);
+    if (p.isNew === true) {
+      if (!alreadyLinked) depositTasks.push(p); // 이미 연결된 slug는 재제안하지 않는다(A-2·§1)
+      continue;
+    }
+    if (seen.has(`${KIND_OF.task}:${p.slug}`)) { skippedRejected++; continue; } // 거절/pending 제안은 자동 적용 안 함(§5d) — 링크가 이미 있어도 보수적으로 손대지 않는다
     const taskId = taskBySlug.get(p.slug);
     if (!taskId) { skippedUnknown++; continue; } // 무효 제안 드롭·카운트
-    await db.insert(paperTasks).values({ paperId, taskId, isPrimary: false, source: "note_auto" }).onConflictDoNothing();
-    autoApplied++;
+    await db.insert(paperTasks)
+      .values({ paperId, taskId, isPrimary: false, source: "note_auto", quotes: p.quotes.length > 0 ? p.quotes : null })
+      .onConflictDoUpdate({
+        target: [paperTasks.paperId, paperTasks.taskId],
+        set: { quotes: sql`coalesce(${paperTasks.quotes}, excluded.quotes)` }, // quotes만 — source·isPrimary 불변
+      });
+    if (!alreadyLinked) autoApplied++; // 기존 링크 보강은 "즉시 링크 건수"가 아니다(카운터 의미 보존)
   }
-  const depositConcepts: typeof conceptLinksNew = [];
-  for (const p of conceptLinksNew) {
-    if (p.isNew === true) { depositConcepts.push(p); continue; }
-    if (seen.has(`${KIND_OF.concept}:${p.slug}`)) { skippedRejected++; continue; } // 거절/pending 제안은 자동 적용 안 함(§5d)
+  const depositConcepts: typeof conceptLinks = [];
+  for (const p of conceptLinks) {
+    const alreadyLinked = linkedConcepts.has(p.slug);
+    if (p.isNew === true) {
+      if (!alreadyLinked) depositConcepts.push(p); // 이미 연결된 slug는 재제안하지 않는다(A-2·§1)
+      continue;
+    }
+    if (seen.has(`${KIND_OF.concept}:${p.slug}`)) { skippedRejected++; continue; } // 거절/pending 제안은 자동 적용 안 함(§5d) — 링크가 이미 있어도 보수적으로 손대지 않는다
     const methodId = methodBySlug.get(p.slug);
     if (!methodId) { skippedUnknown++; continue; } // 무효 제안 드롭·카운트
-    await db.insert(paperMethods).values({ paperId, methodId, source: "note_auto" }).onConflictDoNothing();
-    autoApplied++;
+    await db.insert(paperMethods)
+      .values({ paperId, methodId, source: "note_auto", quotes: p.quotes.length > 0 ? p.quotes : null })
+      .onConflictDoUpdate({
+        target: [paperMethods.paperId, paperMethods.methodId],
+        set: { quotes: sql`coalesce(${paperMethods.quotes}, excluded.quotes)` }, // quotes만 — source 불변
+      });
+    if (!alreadyLinked) autoApplied++; // 기존 링크 보강은 "즉시 링크 건수"가 아니다(카운터 의미 보존)
   }
   const candidates = [
     ...(out.areaSuggest ? [{ kind: KIND_OF.area, p: out.areaSuggest }] : []),

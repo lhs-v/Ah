@@ -12,13 +12,14 @@ async function seedInbox(
   paperId: string,
   slug: string,
   isNew: boolean,
+  quotes: string[] = ["q"],
 ) {
   const [row] = await db
     .insert(classifyInbox)
     .values({
       kind: "note_task_link",
       status: "pending",
-      payload: { paperId, slug, reason: "r", quotes: ["q"], isNew },
+      payload: { paperId, slug, reason: "r", quotes, isNew },
     })
     .returning();
   return row.id;
@@ -169,6 +170,70 @@ describe("approveNoteTaskLink", () => {
     const [newTask] = await db.select().from(tasks).where(eq(tasks.slug, "new-task-x"));
     expect(newTask.name).toBe("New Task X (Custom)");
   });
+
+  // ── 링크 quotes(링크 quotes Task 1) — 승인 시 카드 payload의 근거 인용 동승 ──────────────
+  it("승인 시 payload quotes가 신규 링크에 실린다(task)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ name: "LM", slug: "language-modelling" }).returning();
+    const inboxId = await seedInbox(db, p.id, "language-modelling", false, ["승인 근거 문장"]);
+
+    const res = await approveNoteTaskLink(db, inboxId);
+    expect(res.ok).toBe(true);
+    const [link] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p.id), eq(paperTasks.taskId, t.id)));
+    expect(link.quotes).toEqual(["승인 근거 문장"]);
+  });
+
+  it("기존 note_auto 링크(quotes null)에 승인이 겹치면 payload quotes로 채운다(coalesce·source 승격 병행)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ name: "LM", slug: "language-modelling" }).returning();
+    await db.insert(paperTasks).values({ paperId: p.id, taskId: t.id, isPrimary: false, source: "note_auto" });
+    const inboxId = await seedInbox(db, p.id, "language-modelling", false, ["카드 인용"]);
+
+    const res = await approveNoteTaskLink(db, inboxId);
+    expect(res.ok).toBe(true);
+    const [link] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p.id), eq(paperTasks.taskId, t.id)));
+    expect(link.quotes).toEqual(["카드 인용"]);
+    expect(link.source).toBe("manual"); // 기존 승격 동작 유지
+  });
+
+  it("기존 링크에 이미 quotes가 있으면 승인이 덮지 않는다(coalesce 기존 우선)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ name: "LM", slug: "language-modelling" }).returning();
+    await db.insert(paperTasks).values({ paperId: p.id, taskId: t.id, isPrimary: false, source: "note_auto", quotes: ["원본"] });
+    const inboxId = await seedInbox(db, p.id, "language-modelling", false, ["다른 인용"]);
+
+    const res = await approveNoteTaskLink(db, inboxId);
+    expect(res.ok).toBe(true);
+    const [link] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p.id), eq(paperTasks.taskId, t.id)));
+    expect(link.quotes).toEqual(["원본"]);
+  });
+
+  it("payload quotes가 빈 배열이면 []가 아니라 null로 착지한다(reason만 있는 카드)", async () => {
+    // task 한쪽으로 충분: task·concept 승인 둘 다 같은 quotesOf 헬퍼(단일 원천)를 지나므로
+    // 정규화는 호출부 하나로 고정된다. []를 저장하면 coalesce가 non-null로 보고 이후 재충전을 막는다.
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ name: "LM", slug: "language-modelling" }).returning();
+    const inboxId = await seedInbox(db, p.id, "language-modelling", false, []);
+
+    const res = await approveNoteTaskLink(db, inboxId);
+    expect(res.ok).toBe(true);
+    const [link] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p.id), eq(paperTasks.taskId, t.id)));
+    expect(link.quotes).toBeNull();
+  });
+
+  it("quotes 필드가 없는 구형 payload는 null로 착지한다(task)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ name: "LM", slug: "language-modelling" }).returning();
+    const [row] = await db.insert(classifyInbox).values({
+      kind: "note_task_link", status: "pending",
+      payload: { paperId: p.id, slug: "language-modelling", reason: "r", isNew: false }, // quotes 키 자체가 없음
+    }).returning();
+
+    const res = await approveNoteTaskLink(db, row.id);
+    expect(res.ok).toBe(true);
+    const [link] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p.id), eq(paperTasks.taskId, t.id)));
+    expect(link.quotes).toBeNull();
+  });
 });
 
 async function seedConcept(
@@ -176,13 +241,14 @@ async function seedConcept(
   paperId: string,
   slug: string,
   isNew: boolean,
+  quotes: string[] = ["q"],
 ) {
   const [row] = await db
     .insert(classifyInbox)
     .values({
       kind: "note_concept_link",
       status: "pending",
-      payload: { paperId, slug, reason: "r", quotes: ["q"], isNew },
+      payload: { paperId, slug, reason: "r", quotes, isNew },
     })
     .returning();
   return row.id;
@@ -327,6 +393,37 @@ describe("approveNoteConceptLink", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].status).toBe("merged"); // 여전히 merged, active로 바뀌지 않음
     expect(await db.select().from(paperMethods)).toHaveLength(0);
+  });
+
+  // ── 링크 quotes(링크 quotes Task 1) — 승인 시 카드 payload의 근거 인용 동승 ──────────────
+  it("승인 시 payload quotes가 신규 링크에 실린다(concept — isNew 신규 생성 갈래 포함)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const inboxId = await seedConcept(db, p.id, "brand-new-concept", true, ["개념 근거 문장"]);
+
+    const res = await approveNoteConceptLink(db, inboxId);
+    expect(res.ok).toBe(true);
+    const [newMethod] = await db.select().from(methods).where(eq(methods.slug, "brand-new-concept"));
+    const [link] = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, p.id), eq(paperMethods.methodId, newMethod.id)));
+    expect(link.quotes).toEqual(["개념 근거 문장"]);
+  });
+
+  it("기존 note_auto 링크(quotes null)에 개념 승인이 겹치면 payload quotes로 채우고, 이미 있으면 덮지 않는다", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [m1] = await db.insert(methods).values({ name: "Attention", slug: "attention" }).returning();
+    const [m2] = await db.insert(methods).values({ name: "MoE", slug: "moe" }).returning();
+    await db.insert(paperMethods).values({ paperId: p.id, methodId: m1.id, source: "note_auto" }); // quotes null
+    await db.insert(paperMethods).values({ paperId: p.id, methodId: m2.id, source: "note_auto", quotes: ["원본 m"] });
+
+    const idFill = await seedConcept(db, p.id, "attention", false, ["카드 인용"]);
+    const idKeep = await seedConcept(db, p.id, "moe", false, ["다른 인용"]);
+    expect((await approveNoteConceptLink(db, idFill)).ok).toBe(true);
+    expect((await approveNoteConceptLink(db, idKeep)).ok).toBe(true);
+
+    const [l1] = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, p.id), eq(paperMethods.methodId, m1.id)));
+    expect(l1.quotes).toEqual(["카드 인용"]); // null → 채움
+    expect(l1.source).toBe("note_auto"); // 개념 승인은 source를 승격하지 않는 기존 동작 유지
+    const [l2] = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, p.id), eq(paperMethods.methodId, m2.id)));
+    expect(l2.quotes).toEqual(["원본 m"]); // 기존 quotes 보존
   });
 });
 
