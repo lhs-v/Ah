@@ -1,6 +1,7 @@
 import { eq, isNull, and, isNotNull, inArray, sql as dsql, count } from "drizzle-orm";
 import {
   papers, areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts, activityLog,
+  benchmarks, paperBenchmarks,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { CwcArea, CwcTask, CwcMethod, CwcPaper, BenchEval } from "./cwc";
@@ -117,6 +118,50 @@ export async function seedCwcMethods(
     page = nextPage;
   }
   return { methods: total, descriptionChanges };
+}
+
+/** benchmark_dataset 표기 → slug(소문자·비영숫자→대시·연속 대시 접기·앞뒤 대시 제거).
+ * 지역 함수를 두는 근거: 이 저장소의 slugify는 모듈마다 자기 규칙의 지역 함수다 —
+ * wiki/slug.ts의 것은 위키 전용(한글 등 유니코드 문자 보존·머리주석이 타 모듈 재사용을 금함),
+ * classify/evolution.ts의 것도 자기 규칙(24자 절단·fallback)의 비공개 함수. 섞으면 슬러그
+ * 드리프트가 조용히 생긴다(wiki/slug.ts:3-6 주석). 여기 규칙은 개념 slug 관례(schema §benchmarks 주석). */
+function benchmarkSlug(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/** papers.benchmark_dataset(리더보드 수확이 실어온 문자열)을 벤치마크 엔티티+링크로 승격 —
+ * 결정론 시드(§6b — CWC는 외부 사실, seedCwcMethods 동형). slug conflict는 DoNothing:
+ * 먼저 온 표기(name)·origin이 이기고, 특히 이미 promoted(사람 승인 출신)인 행을 cwc가 덮지
+ * 않는다(seedCwcMethods의 "promoted는 cwcId null이라 불가침"과 같은 정신 — 여기선 slug가 열쇠).
+ * 반환은 이번 실행이 보장한 총량(벤치마크 종수·링크 행수) — 멱등 재실행에도 같다. */
+export async function seedCwcBenchmarks(db: Db): Promise<{ benchmarks: number; links: number }> {
+  const rows = await db
+    .select({ id: papers.id, dataset: papers.benchmarkDataset })
+    .from(papers)
+    .where(isNotNull(papers.benchmarkDataset));
+  const idBySlug = new Map<string, string>();
+  let links = 0;
+  for (const r of rows) {
+    const name = r.dataset?.trim();
+    if (!name) continue; // 빈 문자열·공백뿐 — 데이터 없음
+    const slug = benchmarkSlug(name);
+    if (!slug) continue; // 특수문자뿐인 이름 — slug가 비면 unique 열쇠가 못 된다
+    let benchmarkId = idBySlug.get(slug);
+    if (benchmarkId == null) {
+      await db.insert(benchmarks).values({ name, slug, origin: "cwc" }).onConflictDoNothing();
+      const [b] = await db.select({ id: benchmarks.id }).from(benchmarks).where(eq(benchmarks.slug, slug));
+      benchmarkId = b.id;
+      idBySlug.set(slug, benchmarkId);
+    }
+    await db.insert(paperBenchmarks)
+      .values({ paperId: r.id, benchmarkId, source: "cwc", quotes: null })
+      .onConflictDoNothing();
+    links++;
+  }
+  return { benchmarks: idBySlug.size, links };
 }
 
 export type CwcHarvestDeps = {
