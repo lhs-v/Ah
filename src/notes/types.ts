@@ -63,7 +63,9 @@ export function noteSectionElementId(sectionKey: string): string {
 
 export type PassAOutput = { summary: NoteSummary; sections: NoteSections; signals: NoteSignals };
 export type NoteProposal = { slug: string; reason: string; quotes: string[]; isNew?: boolean };
-export type PassBOutput = { areaSuggest: NoteProposal | null; taskLinks: NoteProposal[]; conceptLinks: NoteProposal[] };
+// benchmarkLinks(벤치마크 엔티티 Task 4·h1-6): conceptLinks와 완전 동형 채널 — 같은 NoteProposal·같은
+// toProposal 근거 판정(quotes 없어도 reason이면 생존). 구 출력(h1-5 이전)엔 키가 없어 []로 착지.
+export type PassBOutput = { areaSuggest: NoteProposal | null; taskLinks: NoteProposal[]; conceptLinks: NoteProposal[]; benchmarkLinks: NoteProposal[] };
 
 const EMPTY_SECTION: NoteSection = { md: "", anchors: [], status: "na" };
 
@@ -151,9 +153,9 @@ function toProposal(v: unknown): NoteProposal | null {
 }
 
 export function parsePassBOutput(raw: string): PassBOutput {
-  const j = extractJson(raw) as { areaSuggest?: unknown; taskLinks?: unknown; conceptLinks?: unknown };
+  const j = extractJson(raw) as { areaSuggest?: unknown; taskLinks?: unknown; conceptLinks?: unknown; benchmarkLinks?: unknown };
   const arr = (v: unknown) => (Array.isArray(v) ? v.map(toProposal).filter((x): x is NoteProposal => x !== null) : []);
-  return { areaSuggest: toProposal(j.areaSuggest), taskLinks: arr(j.taskLinks), conceptLinks: arr(j.conceptLinks) };
+  return { areaSuggest: toProposal(j.areaSuggest), taskLinks: arr(j.taskLinks), conceptLinks: arr(j.conceptLinks), benchmarkLinks: arr(j.benchmarkLinks) };
 }
 
 // ── Pass D(개념·분야 절 보강) 출력 ────────────────────────────────────────────

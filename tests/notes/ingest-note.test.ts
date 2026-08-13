@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, paperNotes, classifyInbox, tasks, paperTasks, methods, paperMethods } from "@/db/schema";
+import { papers, paperNotes, classifyInbox, tasks, paperTasks, methods, paperMethods, benchmarks, paperBenchmarks } from "@/db/schema";
 import { and, eq } from "drizzle-orm";
 import { ingestPassA, ingestPassB, sourceHashOf } from "@/notes/ingest-note";
 import { PASS_B_VERSION } from "@/notes/prompts";
@@ -382,6 +382,99 @@ describe("ingest-note", () => {
       conceptLinks: [{ slug: "c-linked", reason: "r", quotes: ["q"], isNew: true }],
     });
     const res = await ingestPassB(db, paper.id, raw);
+    expect(res.deposited).toBe(0);
+    expect(res.autoApplied).toBe(0);
+    expect(await db.select().from(classifyInbox)).toHaveLength(0);
+  });
+
+  // ── 벤치마크 채널(벤치마크 엔티티 Task 4·h1-6) — 개념 채널과 완전 동형 ──────────────
+  // raw에 benchmarkLinks만 싣는 헬퍼 — 개념·태스크 채널이 비어 있어도 벤치마크 루프는 독립 동작해야 한다.
+  const rawBench = (benchmarkLinks: unknown[]) =>
+    JSON.stringify({ areaSuggest: null, taskLinks: [], conceptLinks: [], benchmarkLinks });
+
+  it("ingestPassB: 기존 벤치마크 어휘 언급은 자동 링크(note_auto·quotes 동반), 발명은 note_benchmark_link 카드", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [b] = await db.insert(benchmarks).values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc" }).returning();
+    const res = await ingestPassB(db, paper.id, rawBench([
+      { slug: "aime-2024", reason: "수학 평가", quotes: ["evaluated on AIME 2024"], isNew: false },
+      { slug: "brand-new-bench", reason: "신규", quotes: ["q"], isNew: true },
+    ]));
+    expect(res.autoApplied).toBe(1); // 기존 어휘 즉시 링크(개념 동형)
+    expect(res.deposited).toBe(1); // 발명만 인박스
+    const [link] = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, paper.id), eq(paperBenchmarks.benchmarkId, b.id)));
+    expect(link.source).toBe("note_auto");
+    expect(link.quotes).toEqual(["evaluated on AIME 2024"]);
+    const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
+    expect(pend).toHaveLength(1);
+    expect(pend[0].kind).toBe("note_benchmark_link");
+    expect((pend[0].payload as { slug: string; isNew: boolean }).slug).toBe("brand-new-bench");
+    expect((pend[0].payload as { slug: string; isNew: boolean }).isNew).toBe(true);
+  });
+
+  it("ingestPassB: 재실행이 quotes 없는 벤치마크 링크를 채우되 이미 있으면 덮지 않는다(coalesce — 개념 동형)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [bFill] = await db.insert(benchmarks).values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc" }).returning();
+    const [bKeep] = await db.insert(benchmarks).values({ name: "GSM8K", slug: "gsm8k", origin: "cwc" }).returning();
+    await db.insert(paperBenchmarks).values({ paperId: paper.id, benchmarkId: bFill.id, source: "note_auto" }); // quotes null(구 링크)
+    await db.insert(paperBenchmarks).values({ paperId: paper.id, benchmarkId: bKeep.id, source: "note_auto", quotes: ["원본 b"] });
+    const res = await ingestPassB(db, paper.id, rawBench([
+      { slug: "aime-2024", reason: "r", quotes: ["채워질 인용 b"], isNew: false },
+      { slug: "gsm8k", reason: "r", quotes: ["다른 인용 b"], isNew: false },
+    ]));
+    expect(res.autoApplied).toBe(0); // 기존 링크 보강은 즉시 링크 건수가 아니다(카운터 의미 보존)
+    expect(res.deposited).toBe(0); // 재제안도 없다(A-2 동형)
+    const [lFill] = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, paper.id), eq(paperBenchmarks.benchmarkId, bFill.id)));
+    expect(lFill.quotes).toEqual(["채워질 인용 b"]); // null → 채움(재실행 복구)
+    expect(lFill.source).toBe("note_auto"); // quotes 외 컬럼 불변
+    const [lKeep] = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, paper.id), eq(paperBenchmarks.benchmarkId, bKeep.id)));
+    expect(lKeep.quotes).toEqual(["원본 b"]); // 기존 quotes는 안 덮는다
+  });
+
+  it("ingestPassB: 거절/pending 벤치마크 카드가 있으면 자동 적용·재충전 모두 건너뛴다(§5d 동형)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [b] = await db.insert(benchmarks).values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc" }).returning();
+    await db.insert(classifyInbox).values({
+      kind: "note_benchmark_link", status: "rejected", payload: { paperId: paper.id, slug: "aime-2024" },
+    });
+    const res = await ingestPassB(db, paper.id, rawBench([{ slug: "aime-2024", reason: "r", quotes: ["q"], isNew: false }]));
+    expect(res.skippedRejected).toBe(1);
+    expect(res.autoApplied).toBe(0);
+    expect(res.deposited).toBe(0);
+    const linked = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, paper.id), eq(paperBenchmarks.benchmarkId, b.id)));
+    expect(linked).toHaveLength(0); // 거절된 링크가 부활하면 안 된다
+  });
+
+  it("ingestPassB: isNew=false인데 미존재·merged 벤치마크 slug는 드롭(skippedUnknown — active만 자동 링크 대상)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    await db.insert(benchmarks).values({ name: "Dead", slug: "dead-bench", origin: "cwc", status: "merged" });
+    const res = await ingestPassB(db, paper.id, rawBench([
+      { slug: "ghost-bench", reason: "r", quotes: ["q"], isNew: false },
+      { slug: "dead-bench", reason: "r", quotes: ["q"], isNew: false },
+    ]));
+    expect(res.skippedUnknown).toBe(2);
+    expect(res.autoApplied).toBe(0);
+    expect(res.deposited).toBe(0);
+    expect(await db.select().from(paperBenchmarks)).toHaveLength(0);
+    expect(await db.select().from(classifyInbox)).toHaveLength(0);
+  });
+
+  it("ingestPassB: isNew=true라도 표기 변형이 기존 active 벤치마크와 접히면 강등해 자동 링크(dedup 게이트 동형)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [b] = await db.insert(benchmarks).values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc", aliases: ["aime24"] }).returning();
+    const res = await ingestPassB(db, paper.id, rawBench([{ slug: "aime24", reason: "r", quotes: ["q"], isNew: true }]));
+    expect(res.autoApplied).toBe(1); // 발명이 아니라 기존 어휘의 표기 변형 — alias 히트로 강등
+    expect(res.deposited).toBe(0);
+    const [link] = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, paper.id), eq(paperBenchmarks.benchmarkId, b.id)));
+    expect(link.source).toBe("note_auto");
+  });
+
+  it("ingestPassB: isNew=true라도 이미 링크된 벤치마크 slug는 인박스에 적립하지 않는다(적립 보호 동형)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    // merged로 시드 — active면 dedup(active 대조)이 먼저 isNew=false로 강등해 이 가드에 도달하지 못한다
+    // (개념 쪽 non-active 시드와 같은 이유 — linked 대조는 status 무관이라 실제 갈래는 non-active 링크).
+    const [b] = await db.insert(benchmarks).values({ name: "Dead", slug: "dead-bench", origin: "cwc", status: "merged" }).returning();
+    await db.insert(paperBenchmarks).values({ paperId: paper.id, benchmarkId: b.id, source: "cwc" });
+    const res = await ingestPassB(db, paper.id, rawBench([{ slug: "dead-bench", reason: "r", quotes: ["q"], isNew: true }]));
     expect(res.deposited).toBe(0);
     expect(res.autoApplied).toBe(0);
     expect(await db.select().from(classifyInbox)).toHaveLength(0);

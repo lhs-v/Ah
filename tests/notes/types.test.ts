@@ -116,6 +116,26 @@ describe("notes/types", () => {
     expect(out.taskLinks).toHaveLength(0); // 근거 없는 제안은 버린다(블랙박스 금지)
     expect(out.conceptLinks[0].slug).toBe("scaling-law");
   });
+
+  // 벤치마크 채널(벤치마크 엔티티 Task 4·h1-6) — conceptLinks와 완전 동형: 같은 toProposal 판정이라
+  // quotes가 없어도 reason이 있으면 생존하고(근거=reason), 둘 다 없으면 드롭된다.
+  it("parsePassBOutput: benchmarkLinks 채널 — 개념과 동형(근거 판정·키 부재는 [] 하위호환)", () => {
+    const raw = JSON.stringify({
+      areaSuggest: null, taskLinks: [], conceptLinks: [],
+      benchmarkLinks: [
+        { slug: "aime-2024", reason: "수학 벤치마크로 평가", quotes: ["evaluated on AIME 2024"], isNew: false },
+        { slug: "quote-less", reason: "근거 한 줄만", quotes: [] }, // quotes 없어도 reason으로 생존(개념 동형)
+        { slug: "no-evidence", reason: "", quotes: [] }, // 근거 전무 — 드롭
+      ],
+    });
+    const out = parsePassBOutput(raw);
+    expect(out.benchmarkLinks.map((b) => b.slug)).toEqual(["aime-2024", "quote-less"]);
+    expect(out.benchmarkLinks[0].isNew).toBe(false);
+    expect(out.benchmarkLinks[1].quotes).toEqual([]);
+    // 구 출력(h1-5 이전)엔 benchmarkLinks 키 자체가 없다 — 빈 배열 착지(하위호환·재파싱 안전)
+    const old = parsePassBOutput(JSON.stringify({ areaSuggest: null, taskLinks: [], conceptLinks: [] }));
+    expect(old.benchmarkLinks).toEqual([]);
+  });
 });
 
 import { sanitizeJsonEscapes } from "@/notes/types";

@@ -10,9 +10,11 @@ import { EXCERPT_CHARS, type Excerpt } from "@/classify/enrich-excerpts";
 describe("prompts", () => {
   it("버전 트립와이어 — 상향은 이 테스트를 의식적으로 고치면서만(우발적 변경·되돌림 방지)", () => {
     // A는 h1-4 유지(노트 재생성은 비싸다 — 전 노트가 이 값으로 기록됨).
-    // B는 h1-5(08-11 quotes 복구 캠페인 — 프롬프트 무변경, coalesce upsert가 재실행을 복구로 만듦).
+    // B는 h1-6(08-13 벤치마크 채널 — 어휘 주입 + benchmarkLinks 출력, 개념 채널과 완전 동형).
+    // 상향으로 103편이 재큐잉되는 것은 의도다 — 재실행이 과거 노트의 벤치마크 언급(실측 62편)을
+    // 자동 링크·카드로 회수하는 경로를 겸한다(coalesce upsert라 기존 링크·quotes는 안 덮는다).
     expect(PASS_A_VERSION).toBe("h1-4");
-    expect(PASS_B_VERSION).toBe("h1-5");
+    expect(PASS_B_VERSION).toBe("h1-6");
   });
   it("Pass A: 용어 보존·JSON-only·섹션 키·원문·이웃이 프롬프트에 들어간다", () => {
     const p = buildPassAPrompt({
@@ -49,6 +51,8 @@ describe("prompts", () => {
         rejectedRecent: [{ kind: "note_area_suggest", slug: "vision" }],
         linkedTaskSlugs: [],
         linkedConceptSlugs: [],
+        benchmarks: [],
+        linkedBenchmarkSlugs: [],
       },
     });
     for (const s of ["lm", "language-modelling", "attention", "vision", "재상정하지", "areaSuggest"]) expect(p).toContain(s);
@@ -61,11 +65,33 @@ describe("prompts", () => {
       system: {
         areas: [], taskSlugs: ["t-new"], conceptSlugs: ["c-new"], rejectedRecent: [],
         linkedTaskSlugs: ["t-linked"], linkedConceptSlugs: ["c-linked"],
+        benchmarks: [], linkedBenchmarkSlugs: ["b-linked"],
       },
     });
     expect(p).toContain("재제안 금지");
     expect(p).toContain("t-linked");
     expect(p).toContain("c-linked");
+    expect(p).toContain("b-linked"); // 벤치마크 linked도 같은 줄에 합류(h1-6)
+  });
+
+  // 벤치마크 채널(벤치마크 엔티티 Task 4·h1-6) — 어휘가 프롬프트에 실제로 실리는지. 이 주입이
+  // 자동 링크의 전제다: LLM이 기존 slug를 모르면 전부 isNew=true 발명으로 내고 자동 적용이 0이 된다
+  // (07-24 wiki_pages 0행 실사고와 같은 무력화 경로 — 어휘가 비면 dedup·자동 링크가 조용히 죽는다).
+  it("Pass B(h1-6): 벤치마크 어휘(slug·name)와 benchmarkLinks 출력 형식이 들어간다", () => {
+    const p = buildPassBPrompt({
+      title: "T",
+      signals: { concepts: [], methods: [], problems: [] },
+      sectionsDigest: "d",
+      system: {
+        areas: [], taskSlugs: [], conceptSlugs: [], rejectedRecent: [],
+        linkedTaskSlugs: [], linkedConceptSlugs: [],
+        benchmarks: [{ slug: "aime-2024", name: "AIME 2024" }],
+        linkedBenchmarkSlugs: [],
+      },
+    });
+    expect(p).toContain("aime-2024");
+    expect(p).toContain("AIME 2024"); // name도 싣는다 — 노트의 원 표기("AIME 2024")를 slug로 접는 재료
+    expect(p).toContain("benchmarkLinks"); // 출력 채널이 형식 줄에 요청된다
   });
 });
 

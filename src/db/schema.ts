@@ -535,7 +535,8 @@ export const classifyInbox = pgTable("classify_inbox", {
     enum: [
       "unmapped_task", "unclassified_paper", "split_proposal", "merge_proposal",
       // H-1 Pass B(§0 판단 계층) — 적립만, 표시·승인 동작은 H-2. inbox-data가 아직 노출하지 않는다.
-      "note_area_suggest", "note_task_link", "note_concept_link",
+      // note_benchmark_link는 벤치마크 엔티티 Task 4(h1-6) — text enum이라 값 추가에 DDL 불변.
+      "note_area_suggest", "note_task_link", "note_concept_link", "note_benchmark_link",
     ],
   }).notNull(),
   payload: jsonb("payload").notNull(),

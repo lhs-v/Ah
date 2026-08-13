@@ -1,7 +1,8 @@
-// note 제안 승인(H-2a §5e) — task_link·concept_link를 기존 매핑 테이블에 착지. area_suggest는 §5e에 따라
-// 개별 승인 대상 아님(제외). approveUnclassifiedPaper 패턴 동형(실존 검증 → 삽입 → inbox approved).
+// note 제안 승인(H-2a §5e) — task_link·concept_link·benchmark_link를 기존 매핑 테이블에 착지.
+// area_suggest는 §5e에 따라 개별 승인 대상 아님(제외). approveUnclassifiedPaper 패턴 동형
+// (실존 검증 → 삽입 → inbox approved).
 import { and, eq, sql } from "drizzle-orm";
-import { classifyInbox, tasks, paperTasks, methods, paperMethods } from "@/db/schema";
+import { classifyInbox, tasks, paperTasks, methods, paperMethods, benchmarks, paperBenchmarks } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { resolveNewConcepts } from "./concept-dedup";
 import { labelFromSlug } from "./label-from-slug";
@@ -18,7 +19,7 @@ function quotesOf(payload: NotePayload): string[] | null {
 
 type LoadedNoteRow = { error: string } | { payload: NotePayload };
 
-async function loadNoteRow(db: Db, inboxId: string, kind: "note_task_link" | "note_concept_link"): Promise<LoadedNoteRow> {
+async function loadNoteRow(db: Db, inboxId: string, kind: "note_task_link" | "note_concept_link" | "note_benchmark_link"): Promise<LoadedNoteRow> {
   const [row] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
   if (!row) return { error: "인박스 행 없음" };
   if (row.status !== "pending") return { error: "이미 처리된 행" };
@@ -142,6 +143,64 @@ export async function approveNoteConceptLink(db: Db, inboxId: string, override?:
   // approvedAs(E-1): 실제로 연결/생성된 최종 slug·name을 감사 기록(다음 배치의 "교정 사례" 학습 재료).
   await db.update(classifyInbox)
     .set({ status: "approved", payload: { ...(loaded.payload as object), approvedAs: { slug: method.slug, name: method.name } } })
+    .where(eq(classifyInbox.id, inboxId));
+  return { ok: true };
+}
+
+/** 벤치마크 카드 승인(벤치마크 엔티티 Task 4·h1-6) — 위 approveNoteConceptLink와 완전 동형.
+ *  dedup 게이트는 벤치마크 카탈로그 상대다: resolveNewConcepts가 카탈로그를 인자로 받는 순수 함수라
+ *  (ExistingConcept {slug,name,aliases} = benchmarks 행과 동형) 벤치마크판 함수를 따로 만들지 않는다 —
+ *  두 벌이 되면 매칭 규칙(토큰집합·prefix·alias)이 드리프트한다(ingestPassB의 벤치마크 게이트와 같은 판단).
+ *  merged 가드·override 통과 규칙·approvedAs 기록·coalesce quotes 전부 개념 승인 주석의 계약 그대로. */
+export async function approveNoteBenchmarkLink(db: Db, inboxId: string, override?: ApproveOverride): Promise<ApproveResult> {
+  const loaded = await loadNoteRow(db, inboxId, "note_benchmark_link");
+  if ("error" in loaded) return { ok: false, error: loaded.error };
+  const { paperId, isNew } = loaded.payload;
+  const slug = override?.slug ?? loaded.payload.slug;
+
+  // active만 대상 — merged 벤치마크는 죽은 포인터(개념 D 가드 동형). override.slug도 동일 필터 통과.
+  let [bench] = await db.select({ id: benchmarks.id, slug: benchmarks.slug, name: benchmarks.name }).from(benchmarks)
+    .where(and(eq(benchmarks.slug, slug), eq(benchmarks.status, "active")));
+  if (!bench) {
+    if (!isNew) return { ok: false, error: "벤치마크 없음(isNew 아님)" };
+
+    // 승인 시에도 dedup 게이트(B 동형 — pending 대기 중 다른 벤치마크가 먼저 승인/시드돼
+    // 표기 변형 관계가 생겼을 수 있음). override.slug도 동일하게 태운다.
+    const activeBenchmarks = await db.select({ slug: benchmarks.slug, name: benchmarks.name, aliases: benchmarks.aliases })
+      .from(benchmarks).where(eq(benchmarks.status, "active")).orderBy(benchmarks.slug);
+    const [resolved] = resolveNewConcepts([{ slug, reason: "", quotes: [], isNew: true }], activeBenchmarks);
+
+    if (resolved.isNew === false) {
+      // dedup이 기존 벤치마크를 찾음 — 새로 만들지 않고 그 벤치마크에 링크.
+      [bench] = await db.select({ id: benchmarks.id, slug: benchmarks.slug, name: benchmarks.name }).from(benchmarks)
+        .where(and(eq(benchmarks.slug, resolved.slug), eq(benchmarks.status, "active")));
+      if (!bench) return { ok: false, error: "벤치마크 생성 실패" };
+    } else {
+      // 신규 벤치마크 = promoted(§5e — 개념 승격과 동형). name은 labelFromSlug 표시명, override.name 우선.
+      const inserted = await db.insert(benchmarks)
+        .values({ name: override?.name ?? labelFromSlug(slug), slug, origin: "promoted", status: "active" })
+        .onConflictDoNothing()
+        .returning({ id: benchmarks.id, slug: benchmarks.slug, name: benchmarks.name });
+      // 동시 승인 레이스 또는 slug가 이미 merged로 존재 → returning 비고, active 재조회도 못 찾으면
+      // 실패(merged 위로 덮어쓰지 않음 — dead pointer를 override로 되살리지 않는다).
+      bench = inserted[0] ?? (await db.select({ id: benchmarks.id, slug: benchmarks.slug, name: benchmarks.name }).from(benchmarks)
+        .where(and(eq(benchmarks.slug, slug), eq(benchmarks.status, "active"))))[0];
+      if (!bench) return { ok: false, error: "벤치마크 생성 실패" };
+    }
+  }
+
+  // quotes coalesce upsert — 기존 링크(note_auto 등)의 빈 자리만 카드 payload로 채우고 있는 quotes는
+  // 안 덮는다. set이 quotes뿐이라 기존 행 source 불변(개념 승인과 동형 — source 승격 없음).
+  await db.insert(paperBenchmarks)
+    .values({ paperId, benchmarkId: bench.id, source: "note", quotes: quotesOf(loaded.payload) })
+    .onConflictDoUpdate({
+      target: [paperBenchmarks.paperId, paperBenchmarks.benchmarkId],
+      set: { quotes: sql`coalesce(${paperBenchmarks.quotes}, excluded.quotes)` },
+    });
+
+  // approvedAs(E-1): 실제로 연결/생성된 최종 slug·name을 감사 기록.
+  await db.update(classifyInbox)
+    .set({ status: "approved", payload: { ...(loaded.payload as object), approvedAs: { slug: bench.slug, name: bench.name } } })
     .where(eq(classifyInbox.id, inboxId));
   return { ok: true };
 }

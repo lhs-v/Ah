@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, citations, myAreas, methods, classifyInbox, tasks, paperTasks, paperMethods } from "@/db/schema";
+import { papers, citations, myAreas, methods, classifyInbox, tasks, paperTasks, paperMethods, benchmarks, paperBenchmarks } from "@/db/schema";
 import { buildFactPackage, buildSystemPackage } from "@/notes/context-package";
 
 let db: Awaited<ReturnType<typeof createTestDb>>;
@@ -41,6 +41,22 @@ describe("context-package", () => {
     const pkg = await buildSystemPackage(db, p.id);
     expect(pkg.conceptSlugs).toContain("multi-latent-attention-mla");
     expect(pkg.conceptSlugs).not.toContain("pending-concept");
+  });
+
+  // 벤치마크 채널(벤치마크 엔티티 Task 4·h1-6) — 어휘는 active만(merged는 죽은 slug — 개념 conceptSlugs의
+  // pending 제외와 같은 "활성 어휘만 대조" 원칙), name도 싣는다(노트의 원 표기 "AIME 2024"를 slug로 접는 재료).
+  it("buildSystemPackage: benchmarks는 active 벤치마크 slug·name, linkedBenchmarkSlugs는 이 논문의 연결", async () => {
+    await db.insert(benchmarks).values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc" });
+    await db.insert(benchmarks).values({ name: "Old Bench", slug: "old-bench", origin: "cwc", status: "merged" });
+    const [linked] = await db.insert(benchmarks).values({ name: "GSM8K", slug: "gsm8k", origin: "cwc" }).returning();
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    await db.insert(paperBenchmarks).values({ paperId: p.id, benchmarkId: linked.id, source: "cwc" });
+    const pkg = await buildSystemPackage(db, p.id);
+    expect(pkg.benchmarks).toEqual(
+      expect.arrayContaining([{ slug: "aime-2024", name: "AIME 2024" }, { slug: "gsm8k", name: "GSM8K" }]),
+    );
+    expect(pkg.benchmarks.map((b) => b.slug)).not.toContain("old-bench"); // merged 제외
+    expect(pkg.linkedBenchmarkSlugs).toEqual(["gsm8k"]);
   });
 
   it("buildSystemPackage: linkedTaskSlugs·linkedConceptSlugs는 이 논문에 이미 연결된 task/concept(재제안 금지용)", async () => {

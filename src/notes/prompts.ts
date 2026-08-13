@@ -26,7 +26,11 @@ export const PASS_A_VERSION = "h1-4";
 // 빈 링크만 채우므로(ingest-note.ts), 재실행 103편이 note_auto 334링크의 버려졌던 근거 인용을
 // 되살린다. ⚠ PASS_D_VERSION은 이 큐가 소진된 **뒤에** 올린다 — 먼저 올리면 D가 낡은 발췌로
 // 도장을 받아 개선이 페이지에 영영 안 닿는다(플랜 2026-08-08 Task 4·5의 순서 가드).
-export const PASS_B_VERSION = "h1-5";
+// h1-6 (2026-08-13): 벤치마크 채널(벤치마크 엔티티 Task 4) — SystemPackage의 벤치마크 어휘 주입 +
+// 출력에 benchmarkLinks(개념 채널과 완전 동형: 기존 어휘는 자동 링크, 발명은 note_benchmark_link 카드).
+// 상향으로 103편이 재큐잉되는 것은 의도다 — 재실행이 과거 노트의 벤치마크 언급(실측 62편)을 자동
+// 링크·카드로 회수하는 경로를 겸한다(자동 적용이 coalesce upsert라 기존 개념·태스크 링크는 안 덮는다).
+export const PASS_B_VERSION = "h1-6";
 
 // Pass D(개념·분야 절 보강)는 논문이 아니라 **개념·분야**가 단위라 A/B와 값 계열을 공유하지 않는다 —
 // 그래서 "h1-4"가 아니라 자기 계열("d1-0")에서 출발한다. A/B가 논문 노트를 다시 만드는 것과 달리
@@ -123,11 +127,14 @@ export function buildPassBPrompt(input: {
     input.system.rejectedRecent.length > 0
       ? input.system.rejectedRecent.map((r) => `- ${r.kind}: ${r.slug}`).join("\n")
       : "(없음)";
-  // A-2(§1) 2차 방어(LLM 안내 — 1차는 ingestPassB의 결정론 드롭): 이 논문에 이미 붙은 task/concept은
-  // 재제안하지 말라고 명시. 둘 다 없으면 줄 자체를 생략(빈 목록 노이즈 방지).
-  const linked = [...input.system.linkedTaskSlugs, ...input.system.linkedConceptSlugs];
+  // A-2(§1) 2차 방어(LLM 안내 — 1차는 ingestPassB의 결정론 드롭): 이 논문에 이미 붙은
+  // task/concept/benchmark는 재제안하지 말라고 명시. 전부 없으면 줄 자체를 생략(빈 목록 노이즈 방지).
+  const linked = [...input.system.linkedTaskSlugs, ...input.system.linkedConceptSlugs, ...input.system.linkedBenchmarkSlugs];
   const linkedLine =
     linked.length > 0 ? `이미 연결됨(재제안 금지): ${linked.join(", ")}` : null;
+  // 벤치마크 어휘(h1-6): slug만이 아니라 원 표기 name도 병기 — 노트가 "AIME 2024"로 언급한 것을
+  // aime-2024로 접는 재료다(어휘 재사용이 1차 방어, dedup 강등은 2차).
+  const benchmarkVocab = input.system.benchmarks.map((b) => `${b.slug}(${b.name})`).join(", ") || "(없음)";
   return [
     `너는 논문 분류 보조자다. 아래 노트 요약을 근거로 분류·연결을 제안하라. JSON으로만 출력(설명 금지).`,
     `규칙: 확신 없으면 제안하지 마라(빈 값 허용). 모든 제안에 reason(한국어 한 줄)과 quotes(노트 anchors에서 재인용)를 달아라.`,
@@ -136,7 +143,8 @@ export function buildPassBPrompt(input: {
     `내 Area 전체 목록(이 중에서만 areaSuggest 선택):\n${areas}`,
     `Task slug 목록(이 중에서만 taskLinks 선택): ${input.system.taskSlugs.join(", ") || "(없음)"}`,
     `기존 개념 slug 목록(같은 개념이면 기존 slug 재사용, 정말 새로우면 isNew:true): ${input.system.conceptSlugs.join(", ") || "(없음)"}`,
-    `출력 형식: {"areaSuggest": {"slug","reason","quotes"}|null, "taskLinks": [{"slug","reason","quotes"}], "conceptLinks": [{"slug","reason","quotes","isNew"}]}`,
+    `기존 벤치마크 slug 목록(이 논문이 평가·실험에 실제로 쓴 벤치마크·데이터셋만 benchmarkLinks로 — 같은 벤치마크면 기존 slug 재사용, 정말 새로우면 isNew:true): ${benchmarkVocab}`,
+    `출력 형식: {"areaSuggest": {"slug","reason","quotes"}|null, "taskLinks": [{"slug","reason","quotes"}], "conceptLinks": [{"slug","reason","quotes","isNew"}], "benchmarkLinks": [{"slug","reason","quotes","isNew"}]}`,
     `# 논문: ${input.title}`,
     `# 노트 신호: ${JSON.stringify(input.signals)}`,
     `# 노트 요약:\n${input.sectionsDigest}`,
