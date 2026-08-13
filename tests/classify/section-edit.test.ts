@@ -14,7 +14,9 @@
 import { describe, it, expect } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { createTestDb, seedMinimalNote, type TestDb } from "../helpers/db";
-import { papers, methods, tasks, paperMethods, entitySections, entityRevisions } from "@/db/schema";
+import {
+  papers, methods, tasks, benchmarks, paperMethods, entitySections, entityRevisions,
+} from "@/db/schema";
 import type { EntityKind, SectionKey } from "@/classify/entity-description";
 import { loadEntityHistory } from "@/classify/entity-history";
 import { saveUserSection, unlockSection } from "@/classify/section-edit";
@@ -200,6 +202,51 @@ describe("존재하지 않는 엔티티 — 유령 절·이력을 만들지 않�
     const db = await createTestDb();
     const r = await unlockSection(db, "method", GHOST, "definition");
     expect(r.ok).toBe(false);
+  });
+});
+
+// ── benchmark — 세 번째 갈래(벤치마크 엔티티 플랜 Task 3) ────────────────────────
+// entityExists가 benchmarks를 조회하고, NOT_FOUND 라벨이 kind별 명사로 정직해야 한다 —
+// Task 1 리뷰가 찾은 구멍: 이분 폴백이 benchmark 유령에 "해당 분야가 없습니다"를 냈다.
+describe("benchmark — 절 저장·잠금·해제 동형", () => {
+  const GHOST = "00000000-0000-4000-8000-00000000dead";
+
+  it("benchmark 절 저장·잠금·해제가 동작하고 유령 id는 '해당 벤치마크가 없습니다'", async () => {
+    const db = await createTestDb();
+    const [b] = await db.insert(benchmarks)
+      .values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc" }).returning();
+
+    // 저장이 곧 잠금(§6) — 개념과 같은 계약이 세 번째 kind에도 걸린다.
+    const r = await saveUserSection(db, "benchmark", b.id, "definition", "내가 쓴 벤치마크 정의");
+    expect(r).toEqual({ ok: true });
+    const sec = await sectionOf(db, "benchmark", b.id, "definition");
+    expect(sec.text).toBe("내가 쓴 벤치마크 정의");
+    expect(sec.actor).toBe("user");
+    expect(sec.lockedAt).not.toBeNull();
+    expect(sec.passDVersion).toBeNull();
+    const revs = await db.select().from(entityRevisions);
+    expect(revs).toHaveLength(1);
+    expect(revs[0]).toMatchObject({ entityKind: "benchmark", entityId: b.id, action: "user_edit" });
+
+    // 해제 — lockedAt만 null, 이력 불변.
+    expect(await unlockSection(db, "benchmark", b.id, "definition")).toEqual({ ok: true });
+    expect((await sectionOf(db, "benchmark", b.id, "definition")).lockedAt).toBeNull();
+    expect(await db.select().from(entityRevisions)).toHaveLength(1);
+
+    // 유령 id — kind에 맞는 명사다("해당 분야가 없습니다"가 아니다). save·unlock 같은 문구.
+    expect(await saveUserSection(db, "benchmark", GHOST, "definition", "유령 본문"))
+      .toEqual({ ok: false, error: "해당 벤치마크가 없습니다" });
+    expect(await unlockSection(db, "benchmark", GHOST, "definition"))
+      .toEqual({ ok: false, error: "해당 벤치마크가 없습니다" });
+  });
+
+  it("kind가 어긋나면 유령이다 — method의 uuid에 kind=benchmark로 저장은 거부", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "not-a-benchmark");
+
+    const r = await saveUserSection(db, "benchmark", m.id, "definition", "kind 어긋난 본문");
+    expect(r).toEqual({ ok: false, error: "해당 벤치마크가 없습니다" });
+    expect(await db.select().from(entitySections)).toEqual([]);
   });
 });
 

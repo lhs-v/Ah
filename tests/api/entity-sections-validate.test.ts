@@ -19,6 +19,15 @@ describe("validateSectionPost", () => {
     expect(r).toEqual({ ok: true, cmd: { action: "unlock", kind: "task", id: UUID, sectionKey: "usage" } });
   });
 
+  it("kind=benchmark가 통과한다 — 세 번째 엔티티(벤치마크 플랜 Task 3)", () => {
+    const r = validateSectionPost({ action: "save", kind: "benchmark", id: UUID, sectionKey: "definition", text: "본문" });
+    expect(r).toEqual({
+      ok: true,
+      cmd: { action: "save", kind: "benchmark", id: UUID, sectionKey: "definition", text: "본문" },
+    });
+    expect(validateSectionPost({ action: "unlock", kind: "benchmark", id: UUID, sectionKey: "usage" }).ok).toBe(true);
+  });
+
   it("kind 화이트리스트 밖은 거절 — 다형 테이블이라 kind가 곧 참조 무결성이다", () => {
     expect(validateSectionPost({ action: "save", kind: "paper", id: UUID, sectionKey: "definition", text: "x" }).ok).toBe(false);
     expect(validateSectionPost({ action: "save", kind: "", id: UUID, sectionKey: "definition", text: "x" }).ok).toBe(false);

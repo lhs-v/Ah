@@ -31,8 +31,8 @@ export function validateSectionPost(body: unknown): ValidateSectionPostResult {
   const b = body as Record<string, unknown>;
 
   const kind = b.kind;
-  if (kind !== "method" && kind !== "task") {
-    return { ok: false, error: "kind는 method|task만 허용됩니다" };
+  if (kind !== "method" && kind !== "task" && kind !== "benchmark") {
+    return { ok: false, error: "kind는 method|task|benchmark만 허용됩니다" };
   }
 
   const id = b.id;

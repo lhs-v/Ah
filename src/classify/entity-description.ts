@@ -54,9 +54,8 @@ export function entityDescription(row: DescriptionLayers): ResolvedDescription {
 // schema.ts의 entity_sections/entity_revisions `entityKind` enum과 손으로 맞춘다(SECTION_KEYS처럼
 // 한 원천에서 파생하지 못하는 이유: enum 배열은 저쪽 파일 소유인데 값 export가 없고, 여기서
 // 가져가면 타입만 필요한 소비처 전부가 schema를 물게 된다 — 셋뿐인 어휘라 수동 동기가 더 싸다).
-// ⚠ "benchmark"(2026-08-12 세 번째 엔티티): 절 저장소(loadEntitySections)는 kind 값에 무관하게
-// 동작하지만, 이 파일 아래 loadCwcDescription을 포함한 method/task 이분 분기들의 benchmark 갈래는
-// 후속(설계 §3 "kind 분기 5곳")에서 붙는다 — 그 전까지 benchmark를 그 경로에 넘기지 말 것.
+// "benchmark"(2026-08-12 세 번째 엔티티)는 kind 분기 전부에 갈래가 붙어 있다(설계 §3 — 게이트·
+// 발췌·이력·편집·API·피드 href, 벤치마크 플랜 Task 3에서 완성).
 export type EntityKind = "method" | "task" | "benchmark";
 
 /**
@@ -136,6 +135,10 @@ export function descriptionFromSections(
  * methods/tasks 컬럼을 직접 읽지 않게 하는 모듈 계약(파일 도크)의 연장이라 여기 산다.
  */
 export async function loadCwcDescription(db: Db, kind: EntityKind, id: string): Promise<string | null> {
+  // 벤치마크엔 CWC 원천 설명 층이 없다 — benchmarks에 description 컬럼 자체가 없다(가려진 원문이
+  // 존재하지 않는다는 사실을 null로 답한다). 게이트(enrich-targets)의 cwcDescription null 고정과
+  // 같은 판단이고, 조회 없이 즉답하는 이유도 같다 — 없는 컬럼을 물을 테이블이 없다.
+  if (kind === "benchmark") return null;
   const rows = kind === "method"
     ? await db.select({ description: methods.description }).from(methods).where(eq(methods.id, id))
     : await db.select({ description: tasks.description }).from(tasks).where(eq(tasks.id, id));

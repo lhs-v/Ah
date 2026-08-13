@@ -33,7 +33,7 @@
  */
 import { and, eq, inArray } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { papers, paperNotes, paperMethods, paperTasks } from "@/db/schema";
+import { papers, paperBenchmarks, paperNotes, paperMethods, paperTasks } from "@/db/schema";
 import { normalizeForMatch, normalizeQuotes } from "@/citations/text-normalize";
 import {
   NOTE_SECTIONS, getNoteSummary, type NoteSection, type NoteSections,
@@ -324,7 +324,7 @@ function quoteMatchingSection(
 }
 
 /**
- * 링크 quotes 일괄 로드 — kind에 맞는 링크 테이블(`paper_methods`/`paper_tasks`)에서 (엔티티 id,
+ * 링크 quotes 일괄 로드 — kind에 맞는 링크 테이블(`paper_methods`/`paper_tasks`/`paper_benchmarks`)에서 (엔티티 id,
  * paperIds) 몫을 **1회 조회**로 가져온다(N+1 금지 — 노트 조회와 같은 규율, `paperIds`는 47편까지 간다).
  * 빈 배열 가드는 호출자(collectEnrichExcerpts 첫 줄)가 이미 섰다.
  *
@@ -339,10 +339,17 @@ async function loadLinkQuotes(
         .select({ paperId: paperMethods.paperId, quotes: paperMethods.quotes })
         .from(paperMethods)
         .where(and(eq(paperMethods.methodId, entity.id), inArray(paperMethods.paperId, paperIds)))
-    : await db
-        .select({ paperId: paperTasks.paperId, quotes: paperTasks.quotes })
-        .from(paperTasks)
-        .where(and(eq(paperTasks.taskId, entity.id), inArray(paperTasks.paperId, paperIds)));
+    : entity.kind === "task"
+      ? await db
+          .select({ paperId: paperTasks.paperId, quotes: paperTasks.quotes })
+          .from(paperTasks)
+          .where(and(eq(paperTasks.taskId, entity.id), inArray(paperTasks.paperId, paperIds)))
+      : await db
+          .select({ paperId: paperBenchmarks.paperId, quotes: paperBenchmarks.quotes })
+          .from(paperBenchmarks)
+          .where(and(
+            eq(paperBenchmarks.benchmarkId, entity.id), inArray(paperBenchmarks.paperId, paperIds),
+          ));
   const out = new Map<string, string[]>();
   for (const r of rows) if (r.quotes != null && r.quotes.length > 0) out.set(r.paperId, r.quotes);
   return out;
