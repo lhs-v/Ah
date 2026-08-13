@@ -4,7 +4,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { classifyInbox, tasks, paperTasks, methods, paperMethods, benchmarks, paperBenchmarks } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { resolveNewConcepts } from "./concept-dedup";
+import { resolveNewConcepts, resolveNewBenchmarks } from "./concept-dedup";
 import { labelFromSlug } from "./label-from-slug";
 
 type ApproveResult = { ok: true } | { ok: false; error: string };
@@ -148,9 +148,8 @@ export async function approveNoteConceptLink(db: Db, inboxId: string, override?:
 }
 
 /** 벤치마크 카드 승인(벤치마크 엔티티 Task 4·h1-6) — 위 approveNoteConceptLink와 완전 동형.
- *  dedup 게이트는 벤치마크 카탈로그 상대다: resolveNewConcepts가 카탈로그를 인자로 받는 순수 함수라
- *  (ExistingConcept {slug,name,aliases} = benchmarks 행과 동형) 벤치마크판 함수를 따로 만들지 않는다 —
- *  두 벌이 되면 매칭 규칙(토큰집합·prefix·alias)이 드리프트한다(ingestPassB의 벤치마크 게이트와 같은 판단).
+ *  dedup 게이트는 벤치마크 카탈로그 상대이되 **벤치마크판**(resolveNewBenchmarks = prefix 접기 없음)이다 —
+ *  -hard/-verified 접미는 표기 변형이 아니라 별개 벤치마크의 이름(근거는 concept-dedup.ts 벤치마크판 주석).
  *  merged 가드·override 통과 규칙·approvedAs 기록·coalesce quotes 전부 개념 승인 주석의 계약 그대로. */
 export async function approveNoteBenchmarkLink(db: Db, inboxId: string, override?: ApproveOverride): Promise<ApproveResult> {
   const loaded = await loadNoteRow(db, inboxId, "note_benchmark_link");
@@ -168,7 +167,7 @@ export async function approveNoteBenchmarkLink(db: Db, inboxId: string, override
     // 표기 변형 관계가 생겼을 수 있음). override.slug도 동일하게 태운다.
     const activeBenchmarks = await db.select({ slug: benchmarks.slug, name: benchmarks.name, aliases: benchmarks.aliases })
       .from(benchmarks).where(eq(benchmarks.status, "active")).orderBy(benchmarks.slug);
-    const [resolved] = resolveNewConcepts([{ slug, reason: "", quotes: [], isNew: true }], activeBenchmarks);
+    const [resolved] = resolveNewBenchmarks([{ slug, reason: "", quotes: [], isNew: true }], activeBenchmarks);
 
     if (resolved.isNew === false) {
       // dedup이 기존 벤치마크를 찾음 — 새로 만들지 않고 그 벤치마크에 링크.

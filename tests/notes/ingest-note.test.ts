@@ -458,6 +458,18 @@ describe("ingest-note", () => {
     expect(await db.select().from(classifyInbox)).toHaveLength(0);
   });
 
+  it("ingestPassB: 벤치마크 패밀리 접미(-hard 등)는 기존 벤치마크로 접지 않는다 — 카드로 적립(리뷰 반영: prefix 접기 없음)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [b] = await db.insert(benchmarks).values({ name: "BIG-bench", slug: "big-bench", origin: "cwc" }).returning();
+    const res = await ingestPassB(db, paper.id, rawBench([{ slug: "big-bench-hard", reason: "r", quotes: ["q"], isNew: true }]));
+    // BBH는 BIG-bench의 표기 변형이 아니라 별개 벤치마크 — 접히면 카드조차 없이 잘못된 자동 링크가 된다.
+    expect(res.autoApplied).toBe(0);
+    expect(res.deposited).toBe(1);
+    expect(await db.select().from(paperBenchmarks).where(eq(paperBenchmarks.benchmarkId, b.id))).toHaveLength(0);
+    const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
+    expect((pend[0].payload as { slug: string }).slug).toBe("big-bench-hard");
+  });
+
   it("ingestPassB: isNew=true라도 표기 변형이 기존 active 벤치마크와 접히면 강등해 자동 링크(dedup 게이트 동형)", async () => {
     const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
     const [b] = await db.insert(benchmarks).values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc", aliases: ["aime24"] }).returning();

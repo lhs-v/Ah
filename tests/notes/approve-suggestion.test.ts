@@ -488,8 +488,8 @@ describe("approveNoteBenchmarkLink", () => {
   it("승인 시 dedup — false-new 벤치마크는 기존 active에 링크(새 benchmarks 생성 없음)", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
     const [exist] = await db.insert(benchmarks).values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc" }).returning();
-    // prefix 확장(알파벳 접미) — concept dedup과 같은 규칙으로 접힌다
-    const inboxId = await seedBenchmarkCard(db, p.id, "aime-2024-benchmark", true);
+    // 토큰집합 동일(순서 무관) — 벤치마크 해소는 exact·alias만 쓴다(prefix 접기 없음 — 리뷰 반영).
+    const inboxId = await seedBenchmarkCard(db, p.id, "2024-aime", true);
 
     const before = (await db.select().from(benchmarks)).length;
     const res = await approveNoteBenchmarkLink(db, inboxId);
@@ -497,6 +497,22 @@ describe("approveNoteBenchmarkLink", () => {
     expect((await db.select().from(benchmarks)).length).toBe(before); // 새 벤치마크 없음
     const links = await db.select().from(paperBenchmarks).where(eq(paperBenchmarks.benchmarkId, exist.id));
     expect(links).toHaveLength(1); // 기존에 링크
+  });
+
+  it("승인 시 벤치마크 패밀리 접미는 기존에 접지 않고 새로 생성한다(prefix 접기 없음 — 리뷰 실측 5쌍 반영)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [base] = await db.insert(benchmarks).values({ name: "SWE-bench", slug: "swe-bench", origin: "cwc" }).returning();
+    const inboxId = await seedBenchmarkCard(db, p.id, "swe-bench-verified", true);
+
+    const res = await approveNoteBenchmarkLink(db, inboxId);
+    expect(res.ok).toBe(true);
+    // Verified는 SWE-bench의 표기 변형이 아니라 별개 벤치마크 — 기존으로 접으면 잘못된 링크가 된다.
+    const [created] = await db.select().from(benchmarks).where(eq(benchmarks.slug, "swe-bench-verified"));
+    expect(created).toBeDefined();
+    expect(created.origin).toBe("promoted");
+    const links = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, p.id), eq(paperBenchmarks.benchmarkId, created.id)));
+    expect(links).toHaveLength(1);
+    expect(await db.select().from(paperBenchmarks).where(eq(paperBenchmarks.benchmarkId, base.id))).toHaveLength(0);
   });
 
   it("merged 벤치마크 slug(isNew=false)는 승인 실패(dead pointer 방지 — 개념 동형)", async () => {

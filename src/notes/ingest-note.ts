@@ -8,7 +8,7 @@ import type { Db } from "@/db/client";
 import { parsePassAOutput, parsePassBOutput, SUMMARY_KEY, type NoteSections } from "./types";
 import { verifyAnchors } from "./verify-anchors";
 import { PASS_A_VERSION, PASS_B_VERSION } from "./prompts";
-import { resolveNewConcepts } from "./concept-dedup";
+import { resolveNewConcepts, resolveNewBenchmarks } from "./concept-dedup";
 
 export function sourceHashOf(fullText: string | null): string {
   return createHash("sha256").update(fullText ?? "").digest("hex").slice(0, 32);
@@ -80,11 +80,11 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
   // 개념 dedup 게이트(§5f): 신규 개념 제안을 기존 methods와 보수적 대조해 false-new를 기존 링크로 강등.
   const existingMethods = await db.select({ slug: methods.slug, name: methods.name, aliases: methods.aliases }).from(methods).where(eq(methods.status, "active")).orderBy(methods.slug);
   const conceptLinks = resolveNewConcepts(out.conceptLinks, existingMethods.map((m) => ({ slug: m.slug, name: m.name, aliases: m.aliases ?? [] })));
-  // 벤치마크 dedup 게이트(h1-6) — resolveNewConcepts는 카탈로그를 인자로 받는 순수 함수라 벤치마크
-  // 카탈로그(slug·name·aliases — benchmarks 행과 동형)를 넘기면 그대로 일반화된다. 이름만 개념 시절
-  // 것일 뿐, 벤치마크판을 따로 만들면 매칭 규칙(토큰집합·prefix·alias)이 두 벌이 돼 드리프트한다.
+  // 벤치마크 dedup 게이트(h1-6) — 개념과 같은 카탈로그 해소 함수 계열을 쓰되 **벤치마크판**
+  // (resolveNewBenchmarks = prefix 접기 없음)이다. 근거는 concept-dedup.ts의 벤치마크판 주석 —
+  // -hard/-verified 접미는 표기 변형이 아니라 별개 벤치마크의 이름이라 prefix로 접으면 안 된다.
   const existingBenchmarks = await db.select({ slug: benchmarks.slug, name: benchmarks.name, aliases: benchmarks.aliases }).from(benchmarks).where(eq(benchmarks.status, "active")).orderBy(benchmarks.slug);
-  const benchmarkLinks = resolveNewConcepts(out.benchmarkLinks, existingBenchmarks);
+  const benchmarkLinks = resolveNewBenchmarks(out.benchmarkLinks, existingBenchmarks);
   // 이미 연결된 task/concept 재제안 방지(A-2·§1) — 이 논문의 현재 paperTasks/paperMethods와 대조.
   // resolveNewConcepts의 기존-강등 **이후** 적용해, 강등된 slug가 이미 linked면 그것도 재제안하지 않는다.
   // ⚠ 여기서 목록을 미리 걸러내면 안 된다(링크 quotes Task 1): 이 필터의 목적은 **인박스 재적립 방지**지

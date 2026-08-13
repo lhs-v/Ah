@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { resolveNewConcepts } from "@/notes/concept-dedup";
+import { resolveNewConcepts, resolveNewBenchmarks } from "@/notes/concept-dedup";
 import type { NoteProposal } from "@/notes/types";
 
 const P = (slug: string, isNew = true): NoteProposal => ({ slug, reason: "r", quotes: ["q"], isNew });
@@ -69,5 +69,43 @@ describe("concept-dedup/resolveNewConcepts", () => {
   it("방향 연결어는 순서 일치 요구(text-to-image ≠ image-to-text)", () => {
     const ex = [{ slug: "image-to-text", name: "Image to Text", aliases: [] as string[] }];
     expect(resolveNewConcepts([P("text-to-image")], ex)[0].isNew).toBe(true);
+  });
+});
+
+// 벤치마크 해소(벤치마크 엔티티 Task 4 리뷰 반영) — exact(토큰집합·방향 연결어·alias)는 개념과 같지만
+// **prefix 접기는 끈다**. 개념에서는 접미가 표기 변형(chain-of-thought-cot ← chain-of-thought)이지만
+// 벤치마크에서는 -hard/-verified/-v2/-plus가 별개 벤치마크의 이름이다(리뷰 실측 5쌍).
+describe("concept-dedup/resolveNewBenchmarks", () => {
+  it("벤치마크 패밀리 접미는 접지 않는다 — big-bench-hard ≠ big-bench, swe-bench-verified ≠ swe-bench, human-eval-plus ≠ human-eval", () => {
+    const existing = [
+      { slug: "big-bench", name: "BIG-bench", aliases: [] as string[] },
+      { slug: "swe-bench", name: "SWE-bench", aliases: [] as string[] },
+      { slug: "human-eval", name: "HumanEval", aliases: [] as string[] },
+    ];
+    const out = resolveNewBenchmarks(
+      [P("big-bench-hard"), P("swe-bench-verified"), P("human-eval-plus")],
+      existing,
+    );
+    // 접히면 카드조차 없이 조용히 잘못된 자동 링크가 된다 — 셋 다 isNew 생존이 정답.
+    expect(out.map((p) => ({ slug: p.slug, isNew: p.isNew }))).toEqual([
+      { slug: "big-bench-hard", isNew: true },
+      { slug: "swe-bench-verified", isNew: true },
+      { slug: "human-eval-plus", isNew: true },
+    ]);
+  });
+
+  it("정확 매칭은 유지 — 토큰집합 동일(순서 무관)·alias 히트(진짜 표기 변형은 alias로 관리)", () => {
+    const existing = [{ slug: "aime-2024", name: "AIME 2024", aliases: ["aime24"] }];
+    const byAlias = resolveNewBenchmarks([P("aime24")], existing);
+    expect(byAlias[0]).toMatchObject({ slug: "aime-2024", isNew: false });
+    const byTokens = resolveNewBenchmarks([P("2024-aime")], existing);
+    expect(byTokens[0]).toMatchObject({ slug: "aime-2024", isNew: false });
+  });
+
+  it("개념 경로(resolveNewConcepts)의 prefix 접기는 불변 — 같은 입력이 개념에서는 접힌다(대조)", () => {
+    const existing = [{ slug: "big-bench", name: "BIG-bench", aliases: [] as string[] }];
+    // 벤치마크 경로가 prefix를 끈 것이지 공용 규칙을 바꾼 것이 아님을 못박는다.
+    expect(resolveNewConcepts([P("big-bench-hard")], existing)[0].isNew).toBe(false);
+    expect(resolveNewBenchmarks([P("big-bench-hard")], existing)[0].isNew).toBe(true);
   });
 });
