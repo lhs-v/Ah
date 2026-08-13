@@ -69,7 +69,7 @@ export const paperBenchmarks = pgTable("paper_benchmarks", {
 
 ### Task 2: CWC 시드 스텝
 
-**Files:** Modify `src/ingest/harvest-cwc.ts` · 주간 러너 배선(`seedCwcMethods` 호출부 grep — 같은 자리) · Test `tests/ingest/seed-benchmarks.test.ts`
+**Files:** Modify `src/ingest/harvest-cwc.ts` · 배선 **두 곳**(Task 2 리뷰 정정 — "seedCwcMethods 옆"은 수동 curl 전용 cwcSync 분기였다): ① `src/ops/weekly-steps.ts`의 cwc 스텝(`harvestCwcBatch` 다음 — `benchmark_dataset`을 매주 채우는 곳이 여기라 승격도 여기 있어야 스펙 §4-1 "주간 수확에 스텝 추가"가 참이 됨) ② cwcSync 라우트(수동 전체 재시드 경로) · Test `tests/ingest/seed-benchmarks.test.ts`
 
 - [ ] **Step 1: 실패 테스트**
 
