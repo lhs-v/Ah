@@ -76,6 +76,18 @@ describe("seedCwcBenchmarks — papers.benchmark_dataset → 엔티티+링크 (�
     expect(await db.select().from(paperBenchmarks)).toHaveLength(0);
   });
 
+  it('연속 비영숫자는 대시 하나로 접힌다 — "MNLI (GLUE dev)" → mnli-glue-dev', async () => {
+    // 리뷰 생존 변이 회수: 실데이터 31종 중 6종이 " ("처럼 비영숫자 연쇄를 품는데,
+    // 위 케이스들은 단일 공백뿐이라 접기(+)를 빼도 초록이었다.
+    const db = await createTestDb();
+    await seedPaper(db, "MNLI (GLUE dev)");
+    await seedCwcBenchmarks(db);
+    const bs = await db.select().from(benchmarks);
+    expect(bs.map((b) => ({ slug: b.slug, name: b.name }))).toEqual([
+      { slug: "mnli-glue-dev", name: "MNLI (GLUE dev)" },
+    ]);
+  });
+
   it("정규화 결과가 빈 slug가 되는 이름(특수문자뿐)은 건너뛰고 집계에도 안 잡힌다", async () => {
     const db = await createTestDb();
     await seedPaper(db, "###"); // trim은 통과하지만 slug가 ""가 되는 경계

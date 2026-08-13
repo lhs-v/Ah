@@ -2,9 +2,9 @@
  * 잡 이름은 리터럴 문자열이라 tsc가 오배선을 못 잡는다 — 신선도 대시보드 조용한 오염 방지 테스트. */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { recordedWeeklySteps } from "@/ops/weekly-steps";
+import { recordedWeeklySteps, buildWeeklySteps } from "@/ops/weekly-steps";
 import type { WeeklySteps } from "@/app/api/cron/weekly/logic";
-import { jobRuns } from "@/db/schema";
+import { jobRuns, papers, benchmarks, paperBenchmarks } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
 // 각 스텝이 자기 이름을 반환하는 목 — 기록된 job과 summary가 일치해야 오배선이 아니다.
@@ -21,6 +21,19 @@ function taggedBase(): WeeklySteps {
     evolution: tag("evolution"),
   };
 }
+
+describe("buildWeeklySteps.cwc — 벤치마크 시드 합류 (§4-1)", () => {
+  it("cwc 스텝이 수확 뒤 seedCwcBenchmarks를 돌려 리포트에 집계를 싣는다", async () => {
+    const db = await createTestDb();
+    // arxivId 없는 논문 — harvestCwcBatch는 skip(외부 콜 0)하고, 시드 입력(benchmark_dataset)만 남는다.
+    // 이 배선이 없으면 주간 러너는 수확만 하고 승격을 영영 안 한다(cwcSync 라우트는 수동 전용).
+    await db.insert(papers).values({ title: "P", benchmarkDataset: "AIME 2024" });
+    const report = (await buildWeeklySteps(db).cwc()) as Record<string, unknown>;
+    expect(report.benchmarkSeed).toEqual({ benchmarks: 1, links: 1 });
+    expect(await db.select().from(benchmarks)).toHaveLength(1);
+    expect(await db.select().from(paperBenchmarks)).toHaveLength(1);
+  });
+});
 
 describe("recordedWeeklySteps 1:1 배선", () => {
   it("각 스텝을 실행하면 그 스텝 이름으로 job_run이 남고 summary도 그 스텝 값이다", async () => {
