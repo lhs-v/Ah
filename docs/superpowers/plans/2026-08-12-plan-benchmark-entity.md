@@ -129,7 +129,7 @@ it("버전 트립와이어: PASS_B_VERSION은 h1-6", () => {});
 
 **Files:** Modify `src/notes/prompts.ts`(buildPassDPrompt 변형) · `src/notes/types.ts`(PassDOutput에 links·hfId — benchmark 전용) · `src/notes/ingest-pass-d.ts`(links·hfId 인입) · `src/notes/run-pass-d.ts`(callLlm에 도구 플래그 전달) · `src/notes/claude-args.ts`(`allowedTools` 파라미터) · `scripts/note-run.ts`(benchmark kind → WebSearch) · Test 각 기존 파일 절
 
-- [ ] **Step 1: 실패 테스트**
+- [x] **Step 1: 실패 테스트**
 
 ```typescript
 it("benchmark 프롬프트는 측정 질문·웹 링크 지시를 담고 links 출력 스키마를 요구한다", () => {});
@@ -139,8 +139,10 @@ it("buildClaudeArgs(model, effort, {allowedTools})가 --allowedTools를 조립�
 it("러너 경로: benchmark target은 WebSearch 허용, method/task는 불허(호출 인자 실측)", async () => {});
 ```
 
-- [ ] **Step 2: 구현** — 프롬프트: kind가 benchmark면 명사·절 질문 교체("무엇을 어떻게 측정하는가"/"어느 논문이 어떤 용도·성적으로") + links 지시(공식/HF/GitHub/논문 — 각 항목 reason 필수, 못 찾으면 빈 배열, **추측 URL 금지**) + hfId. 파서: benchmark 출력만 `links`·`hfId` 허용(개념·분야 출력에 오면 무시 — 관용). 인입: `ingestPassD`가 target.kind benchmark일 때 절 처리 후 같은 트랜잭션에서 `benchmarks` UPDATE(`links`/`hfId` — `coalesce` SQL, 비어 있을 때만). 러너: `callLlm`이 target.kind를 받아 benchmark면 `buildClaudeArgs(..., {allowedTools: ["WebSearch"]})`.
-- [ ] **Step 3: GREEN + 무력화 2건**(links coalesce 제거 → "비어 있을 때만" 빨강 · reason 필수 제거 → 파서 테스트 빨강) **+ Commit**
+- [x] **Step 2: 구현** — 프롬프트: kind가 benchmark면 명사·절 질문 교체("무엇을 어떻게 측정하는가"/"어느 논문이 어떤 용도·성적으로") + links 지시(공식/HF/GitHub/논문 — 각 항목 reason 필수, 못 찾으면 빈 배열, **추측 URL 금지**) + hfId. 파서: benchmark 출력만 `links`·`hfId` 허용(개념·분야 출력에 오면 무시 — 관용). 인입: `ingestPassD`가 target.kind benchmark일 때 절 처리 후 같은 트랜잭션에서 `benchmarks` UPDATE(`links`/`hfId` — `coalesce` SQL, 비어 있을 때만). 러너: `callLlm`이 target.kind를 받아 benchmark면 `buildClaudeArgs(..., {allowedTools: ["WebSearch"]})`.
+- [x] **Step 3: GREEN + 무력화 2건**(links coalesce 제거 → "비어 있을 때만" 빨강 · reason 필수 제거 → 파서 테스트 빨강) **+ Commit**
+
+> **완료(e2358d5 + 리뷰 반영 c52f59b)** — 계획과 다른 판단 2곳(리뷰 타당 판정): ① 인입은 coalesce 대신 `WHERE isNull`+`returning` — 기존 행 UPDATE라 최종 상태 동일 + "실제로 채웠는가" 관측(`linksFilled`)이 공짜. ② hfId unique 충돌은 트랜잭션 안 사전 SELECT(ne(id)) 후 **그 필드만 포기**+`hfIdConflict` 집계 — 충돌로 죽으면 트랜잭션 전체 롤백→기준선 미전진→매 회차 동일 충돌 재시도 루프. 리뷰 확정 2건(개념·분야 절 라벨 긍정 단언 부재·links/hfId 상호 독립 미핀)은 c52f59b가 닫음(뮤턴트 킬 4건 실측). PASS_D_VERSION은 d1-1 유지 — 개념·분야 프롬프트 바이트 불변이 그 근거고, prompts.test의 라벨 긍정 단언 2줄이 이제 그 동결 계약의 테스트 반쪽이다(라벨을 고치면 버전 상향을 강제 상기).
 
 ### Task 6: 페이지
 
@@ -161,6 +163,8 @@ it("러너 경로: benchmark target은 WebSearch 허용, method/task는 불허(�
 - [ ] B 재큐잉(103편) 소진 관망 → 벤치마크 자동 링크·카드 수 실측 · 개념 링크 무손 확인
 - [ ] 1종 실보강(claude -p 1회 — WebSearch 포함): 절 품질·links 클릭 검증·호출 시간 실측 → 이상 없으면 전량(예산 그대로)
 - [ ] 수렴(게이트 잔여 0) · §9 기록(종수·links 채움률·hfId 매칭률) · master 병합
+
+> **Task 5 리뷰가 Task 7에 넘긴 관찰**: ① headless `claude -p`가 `--allowedTools WebSearch`를 권한 프롬프트 없이 실제 허용하는지는 1종 실보강이 첫 확인 지점(인자 조립은 테스트로 검증됐지만 CLI 동작은 미실측). ② §9 기록 시 러너 로그에서 "hfId 충돌로 포기"를 grep — 관측되면 같은 HF id를 주장하는 두 벤치마크 행 = dedup 누락 신호. ③ hfId에 형식 검증 없음(플랜이 links에만 요구 — 리뷰에서 결함 아님 판정, 방어선은 1종 실보강의 사람 검수). 검수 전 착지한 오류 hfId는 수동 SQL로만 복구되며, 미래에 dedup 게이트가 hfId를 소비하기 시작하면 그때 하드닝할 것. ④ 렌더 계약: `benchmarks.links`는 DB에 `null | 비어 있지 않은 배열`만 존재한다(인입이 `[]`를 저장하지 않음 — Task 6 링크 카드는 그 둘만 상대하면 됨).
 
 ## Self-Review 메모
 
