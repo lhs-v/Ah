@@ -15,7 +15,7 @@ import { PASS_A_VERSION, PASS_B_VERSION, PASS_D_VERSION } from "@/notes/prompts"
 import { sourceHashOf } from "@/notes/ingest-note";
 import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
 import {
-  runPassD, passDStartLine, capEnrichTarget, ENRICH_MAX_PAPERS, passDAllowedTools,
+  runPassD, passDStartLine, passDDoneLine, capEnrichTarget, ENRICH_MAX_PAPERS, passDAllowedTools,
   emptyPassDTally, addPassDResult, addPassDFailure,
 } from "@/notes/run-pass-d";
 
@@ -412,6 +412,40 @@ describe("passDStartLine", () => {
     expect(line).toContain("새 논문 2편은 다음 회차로");
     expect(line).toContain("5편");
     expect(line).toContain("다시 검토되지 않는다");
+  });
+});
+
+/**
+ * 완료 로그의 benchmark 갈래(Task 5). links·hfId 결과는 PassDTally(= job_runs.summary 계약)에 안
+ * 올라가므로 이 한 줄이 운영자가 채움·충돌을 보는 **유일한 창**이다 — 문구가 거짓이 되면 볼 곳이
+ * 없다(위 passDStartLine 블록과 같은 로그 진실성 계약).
+ */
+describe("passDDoneLine — benchmark 갈래", () => {
+  const bench = { kind: "benchmark" as const, slug: "humaneval" };
+  const sections = { created: 0, updated: 0, noChange: 2, unparsed: 0, identical: 0, skippedLocked: 0 };
+
+  it("비benchmark(개념·분야)는 기존 문구 그대로 — links·hfId 문구가 없다", () => {
+    const line = passDDoneLine({ kind: "method", slug: "softmax" }, { ...sections, benchmark: null });
+    expect(line).toBe("완료(Pass D) method/softmax — 생성 0·갱신 0·no_change 2·동일 0·파싱실패 0·잠김 0");
+  });
+
+  it("채움 문구 — links·hfId가 채워졌으면 그렇게 말한다", () => {
+    const line = passDDoneLine(bench, {
+      ...sections, benchmark: { linksFilled: true, hfIdFilled: true, hfIdConflict: false },
+    });
+    expect(line).toContain("links 채움");
+    expect(line).toContain("hfId 채움");
+    expect(line).not.toContain("충돌");
+  });
+
+  it("충돌 문구 — hfId 선점은 '채움/안 채움'이 아니라 포기라고 말한다", () => {
+    const line = passDDoneLine(bench, {
+      ...sections, benchmark: { linksFilled: true, hfIdFilled: false, hfIdConflict: true },
+    });
+    expect(line).toContain("links 채움");
+    expect(line).toContain("hfId 충돌로 포기");
+    expect(line).not.toContain("hfId 채움");
+    expect(line).not.toContain("hfId 안 채움");
   });
 });
 

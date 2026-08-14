@@ -14,6 +14,11 @@
  * **두 절이 다 잠긴 엔티티는 여기서 아무것도 남기지 않고, 그 수렴은 게이트가 책임진다** — 게이트가 전 절
  * 잠김 엔티티를 애초에 후보로 내지 않는다(enrich-targets.ts의 `allSectionsLocked`). 두 곳이 맞물려야
  * 수렴하므로 한쪽만 고치지 말 것(계약: tests "두 절이 다 잠기면 인입은 아무것도 남기지 않는다").
+ *
+ * ⚠ benchmark의 links·hfId(Task 5)는 이 예외의 **바깥**이다 — 절이 아니라 benchmarks 행의 정체성
+ * 카드라 잠금의 대상이 아니고(설계 §3 — 잠금은 entity_sections의 것), 전 절 잠김의 퇴화 입력에서도
+ * (정상 경로엔 없다 — 게이트가 제외) links·hfId 인입은 실행된다. 위 "아무것도 남기지 않는다"는
+ * **절·이력에 대한 말**이다(그 계약 테스트의 시드도 method다).
  */
 import { and, eq, isNull, ne } from "drizzle-orm";
 import { benchmarks, entityRevisions, entitySections, SECTION_KEYS } from "@/db/schema";

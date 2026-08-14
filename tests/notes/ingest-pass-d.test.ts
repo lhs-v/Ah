@@ -645,4 +645,88 @@ describe("ingestPassD — benchmark links·hfId", () => {
     expect(r.benchmark).toBeNull();
     expect(await db.select().from(benchmarks)).toEqual([]);
   });
+
+  // 아래 두 케이스가 없으면 hfId 블록을 links 블록 안으로 중첩하는(또는 반대) 뮤턴트가 통과한다 —
+  // 위 케이스들은 전부 두 필드 동반이거나 둘 다 무효라 결합을 못 가른다(리뷰 실측). 실전 최빈형이
+  // 정확히 "한쪽만 발견"이라(공식 페이지·github만 찾고 HF엔 없는 벤치마크) 결합은 그 최빈형에서
+  // 찾은 것을 영구 유실시킨다.
+  it("links만 와도(hfId null) 저장된다 — 실전 최빈형(HF 미발견·github만 발견)", async () => {
+    const db = await createTestDb();
+    const b = await seedBenchmark(db, "humaneval", 1);
+    const gh = { kind: "github" as const, url: "https://github.com/openai/human-eval", reason: "저장소 확인" };
+    const raw = JSON.stringify({ definition: "no_change", usage: "no_change", links: [gh], hfId: null });
+
+    const r = await ingestPassD(db, await targetOf(db, "humaneval"), raw);
+
+    expect(r.benchmark).toEqual({ linksFilled: true, hfIdFilled: false, hfIdConflict: false });
+    const row = await benchRow(db, b.id);
+    expect(row.links).toEqual([gh]);
+    expect(row.hfId).toBeNull();
+  });
+
+  it("hfId만 와도(links 무응답) 저장된다 — 두 필드는 상호 독립", async () => {
+    const db = await createTestDb();
+    const b = await seedBenchmark(db, "humaneval", 1);
+    const raw = JSON.stringify({ definition: "no_change", usage: "no_change", hfId: "openai/humaneval" });
+
+    const r = await ingestPassD(db, await targetOf(db, "humaneval"), raw);
+
+    expect(r.benchmark).toEqual({ linksFilled: false, hfIdFilled: true, hfIdConflict: false });
+    const row = await benchRow(db, b.id);
+    expect(row.hfId).toBe("openai/humaneval");
+    expect(row.links).toBeNull();
+  });
+
+  it("links가 선채움이어도 hfId는 채워진다 — 가드는 필드별이다(두 isNull을 한 WHERE로 합치면 빨개진다)", async () => {
+    const db = await createTestDb();
+    const existing = [{ kind: "official" as const, url: "https://humaneval.example.com", reason: "사람이 확인" }];
+    const b = await seedBenchmark(db, "humaneval", 1, { links: existing });
+
+    const r = await ingestPassD(db, await targetOf(db, "humaneval"), LINKS_RAW);
+
+    expect(r.benchmark).toEqual({ linksFilled: false, hfIdFilled: true, hfIdConflict: false });
+    const row = await benchRow(db, b.id);
+    expect(row.links).toEqual(existing); // 선채움 불변
+    expect(row.hfId).toBe("openai/humaneval");
+  });
+
+  // it.each(파싱 전면 실패 계열, 위 no_change 블록)의 벤치마크판 1건 — unparsed 착지가 links·hfId
+  // 무기록·기준선 전진과 **함께** 성립하는지는 kind 갈래가 있는 이쪽에서만 볼 수 있다.
+  it("파싱 전면 실패도 벤치마크에서 같은 계약 — unparsed 착지·links·hfId 무기록·기준선 전진", async () => {
+    const db = await createTestDb();
+    const b = await seedBenchmark(db, "humaneval", 1);
+
+    const r = await ingestPassD(db, await targetOf(db, "humaneval"), "{ 이건 JSON이 아니다 ");
+
+    expect(r).toEqual(counts({ unparsed: 2, benchmark: { linksFilled: false, hfIdFilled: false, hfIdConflict: false } }));
+    const row = await benchRow(db, b.id);
+    expect(row.links).toBeNull();
+    expect(row.hfId).toBeNull();
+    expect((await revisionsOf(db)).map((x) => x.action)).toEqual(["no_change", "no_change"]);
+    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+  });
+
+  // 원자성 프로브의 벤치마크판(기법은 위 "원자성(엔티티 단위)" 블록의 probe_break_last 그대로).
+  // links·hfId 인입이 트랜잭션 **밖**(특히 앞)으로 옮겨지면, 이력이 깨진 회차에 links만 남아
+  // "기준선은 옛것인데 links만 새것"이 된다 — 그 뮤턴트가 여기서만 빨개진다.
+  it("이력 기록이 깨지면 links·hfId도 함께 되돌아간다(같은 트랜잭션 — 원자성의 벤치마크판)", async () => {
+    const db = await createTestDb();
+    const b = await seedBenchmark(db, "atomic-bench", 1);
+    const target = await targetOf(db, "atomic-bench");
+    await db.execute(
+      sql.raw(`alter table entity_revisions add constraint probe_break_last check (section_key <> '${FAIL_KEY}')`),
+    );
+    const raw = JSON.stringify({
+      ...Object.fromEntries(SECTION_KEYS.map((k) => [k, { text: `${k} 본문`, reason: "r" }])),
+      links: [HF_LINK], hfId: "openai/humaneval",
+    });
+
+    await expect(ingestPassD(db, target, raw)).rejects.toThrow();
+
+    expect(await db.select().from(entitySections)).toEqual([]);
+    expect(await revisionsOf(db)).toEqual([]);
+    const row = await benchRow(db, b.id);
+    expect(row.links).toBeNull();
+    expect(row.hfId).toBeNull();
+  });
 });

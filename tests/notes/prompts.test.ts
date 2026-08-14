@@ -291,10 +291,23 @@ describe("buildPassDPrompt", () => {
       expect(p).toContain("벤치마크에는 CWC 원문 층이 없다");
     });
 
-    it("🔴 개념·분야 프롬프트에는 벤치마크 재료가 한 글자도 없다(바이트 불변의 부정 단언)", () => {
-      const conceptish = [target(), target({ kind: "task", slug: "s", name: "S" })];
+    it("🔴 개념·분야 프롬프트에는 벤치마크 재료가 한 글자도 없다(바이트 불변의 부정+긍정 단언)", () => {
+      // cwcDescription: null 변형이 있는 이유: cwc 폴백 갈래가 kind 삼항을 품고 있어(벤치마크는
+      // "CWC 원문 층이 없다"로 갈린다) 그 갈래를 개념·분야에서도 실행시켜야 문구 미유입이 단언된다.
+      const conceptish = [
+        target(),
+        target({ cwcDescription: null }),
+        target({ kind: "task", slug: "s", name: "S" }),
+        target({ kind: "task", slug: "s", name: "S", cwcDescription: null }),
+      ];
       for (const t of conceptish) {
         const p = buildPassDPrompt({ target: t, excerpts: [] });
+        // 긍정 단언 — 개념·분야의 절 질문 원문이 그대로 산다. 부정 단언만으로는 절 라벨이 벤치마크
+        // 질문("무엇을 어떻게 측정하는가…")으로 통째로 바뀌는 뮤턴트를 못 잡는다 — 금지어 4종이 그
+        // 라벨 원문과 한 글자도 안 겹친다(리뷰 실측). PASS_D_VERSION d1-1 동결의 근거가 정확히 이
+        // 바이트 불변이라, 이 두 줄이 버전 동결 계약의 테스트 반쪽이다.
+        expect(p).toContain("무엇인가(화면에서 CWC 원문을 대체하는 자리)");
+        expect(p).toContain("내 서재에서 어떻게 쓰이는가(CWC에 대응 원천이 없는 자리)");
         expect(p).not.toContain("links");
         expect(p).not.toContain("WebSearch");
         expect(p).not.toContain("hfId");
