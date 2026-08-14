@@ -14,6 +14,7 @@ const TYPE_LABEL: Record<PaletteItem["type"], string> = {
   paper: "논문",
   task: "분야",
   concept: "개념",
+  benchmark: "벤치마크",
   page: "페이지",
 };
 

@@ -56,14 +56,16 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     taskChips: [],
     paperArea: null,
     conceptChips: [],
+    benchmarkChips: [],
     officialRepos: [],
     communityRepos: [],
     artifacts: [],
   }));
   // 관계 탭(유래·파급 Top5+문맥·미니 계보) — Task 7.
   const relations = await loadRelations(db, id).catch(() => ({ origins: [], impacts: [] }));
-  // 제안 탭(A-1b) — 전역 /inbox와 동일 원천(classify_inbox pending note_task_link/note_concept_link).
-  const suggestions = await loadPaperSuggestions(db, id).catch(() => ({ taskLinks: [], conceptLinks: [] }));
+  // 제안 탭(A-1b) — 전역 /inbox와 동일 원천(classify_inbox pending note_task_link/note_concept_link/
+  // note_benchmark_link — 벤치마크 편입은 플랜 Task 6 Step 1c).
+  const suggestions = await loadPaperSuggestions(db, id).catch(() => ({ taskLinks: [], conceptLinks: [], benchmarkLinks: [] }));
   // 정리 노트(H-1 §5) — 개요 탭 예약석 실현. 없으면 undefined(기존 개요는 그대로 유지).
   const [note] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, id));
   // 리드 요약(h1-4) 유무 — 있으면 S2 tldr 박스를 숨긴다(중복 제거, 사용자 07-24).
@@ -196,7 +198,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
               // 라벨 수치 = 문맥 "문장" 수(07-17 사용자 — 그룹 수 21은 46.5k 피인용과 혼동됐다. 묶음은 화면 구조가 전달).
               citedByCount={citedByGroups.reduce((s, g) => s + g.sentences.length, 0)}
               highlightCount={highlightItems.length}
-              suggestionCount={suggestions.taskLinks.length + suggestions.conceptLinks.length}
+              suggestionCount={suggestions.taskLinks.length + suggestions.conceptLinks.length + suggestions.benchmarkLinks.length}
               exportData={{
                 paperId: id,
                 paperTitle: paper.title ?? null,
@@ -230,7 +232,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                       사용자 피드백: 서로 다른 디자인으로 줄 바꿔 구분 + +K 숨김 폐지(전부 표시).
                       라벨은 terms.ts 단일 원천(tKo). provenance(cwc/note_auto)는 칩에 안 보임 —
                       title 툴팁 한 마디만(감사 표면 아님). */}
-                  {(hub.paperArea || hub.taskChips.length > 0 || hub.conceptChips.length > 0) && (
+                  {(hub.paperArea || hub.taskChips.length > 0 || hub.conceptChips.length > 0 || hub.benchmarkChips.length > 0) && (
                     <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
                       {hub.paperArea && (
                         <Link
@@ -325,6 +327,37 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                                 }}
                               >
                                 {c.name}
+                              </Link>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {/* 벤치마크 레인(벤치마크 플랜 Task 6) — 개념 레인 문법 그대로(라벨+점선 칩·전량),
+                          목적지만 /benchmarks/<slug>. 라벨은 terms.ts 단일 원천(tKo). */}
+                      {hub.benchmarkChips.length > 0 && (
+                        <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
+                          <span style={{ flex: "0 0 auto", minWidth: 34, fontSize: 11, color: "var(--muted)", letterSpacing: 0.3 }}>
+                            {tKo("benchmarks")}
+                          </span>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, minWidth: 0 }}>
+                            {hub.benchmarkChips.map((b) => (
+                              <Link
+                                key={b.benchmarkId}
+                                href={`/benchmarks/${b.slug}`}
+                                title={`${b.name} · 벤치마크`}
+                                aria-label={`${b.name} · 벤치마크`}
+                                style={{
+                                  fontSize: 12,
+                                  padding: "6px 10px",
+                                  borderRadius: 999,
+                                  border: "1px dashed var(--border)",
+                                  background: "transparent",
+                                  color: "var(--muted)",
+                                  textDecoration: "none",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {b.name}
                               </Link>
                             ))}
                           </div>
@@ -427,7 +460,11 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                 <HighlightJumpList items={highlightItems} crossByHighlight={crossByHighlight} />
               }
               suggestions={
-                <PaperSuggestionsTab taskLinks={suggestions.taskLinks} conceptLinks={suggestions.conceptLinks} />
+                <PaperSuggestionsTab
+                  taskLinks={suggestions.taskLinks}
+                  conceptLinks={suggestions.conceptLinks}
+                  benchmarkLinks={suggestions.benchmarkLinks}
+                />
               }
             />
           }

@@ -60,3 +60,44 @@ describe("EntitySectionsView 배너 가드", () => {
     expect(html).not.toContain("새 논문");
   });
 });
+
+// ── kind=benchmark 디스패치(벤치마크 플랜 Task 6) — backPath·Markdown 두 분기 핀 ─────────────
+describe("EntitySectionsView kind=benchmark", () => {
+  const emptyView = { provenance: {}, updateCandidates: {}, history: [] };
+
+  it("backPath가 /benchmarks/<slug>다 — 배너 논문 링크의 ?from이 벤치마크 페이지로 복귀한다", () => {
+    const html = renderToStaticMarkup(
+      <AppRouterContext.Provider value={routerStub}>
+        <EntitySectionsView
+          kind="benchmark"
+          id="00000000-0000-4000-8000-000000000002"
+          slug="aime-2024"
+          descriptionSource="curated"
+          cwcDescription={null}
+          sections={{ definition: { text: "정의 본문", actor: "user", lockedAt: at, updatedAt: at } }}
+          view={{ ...emptyView, updateCandidates: { definition: candidates(1) } }}
+        />
+      </AppRouterContext.Provider>,
+    );
+    expect(html).toContain(`from=${encodeURIComponent("/benchmarks/aime-2024")}`);
+    expect(html).not.toContain(`from=${encodeURIComponent("/tasks/aime-2024")}`);
+  });
+
+  it("벤치마크 절은 ConceptMarkdown(KaTeX)로 렌더된다 — 수식·지표가 오는 절이라 분야식 링크 재작성이 아니다", () => {
+    const html = renderToStaticMarkup(
+      <AppRouterContext.Provider value={routerStub}>
+        <EntitySectionsView
+          kind="benchmark"
+          id="00000000-0000-4000-8000-000000000002"
+          slug="aime-2024"
+          descriptionSource={null}
+          cwcDescription={null}
+          sections={{ usage: { text: "정확도 $\\frac{k}{n}$ 지표.", actor: "llm", lockedAt: null, updatedAt: at } }}
+          view={emptyView}
+        />
+      </AppRouterContext.Provider>,
+    );
+    // KaTeX 산출물 마커 — TaskMarkdown(수식 미지원)이면 $ 원문이 그대로 남고 katex 클래스가 없다.
+    expect(html).toContain("katex");
+  });
+});

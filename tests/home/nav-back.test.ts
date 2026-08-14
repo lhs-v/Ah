@@ -8,6 +8,9 @@ describe("isInternalFrom", () => {
     expect(isInternalFrom("/library")).toBe(true);
     expect(isInternalFrom("/library?venue=neurips&sort=year")).toBe(true);
     expect(isInternalFrom("/papers/abc-123")).toBe(true);
+    // 벤치마크 플랜 Task 6: /benchmarks가 허용 목록에 없으면 벤치마크 상세발 링크의 ?from이
+    // withFrom에서 조용히 탈락해 논문 허브 백링크가 복귀를 잃는다(개념 페이지 동형 계약).
+    expect(isInternalFrom("/benchmarks/aime-2024")).toBe(true);
     expect(isInternalFrom("/")).toBe(true);
     expect(isInternalFrom("/graph?mode=venue&h=2019")).toBe(true);
   });
@@ -60,6 +63,7 @@ describe("backLabel", () => {
     expect(backLabel("/tasks/nlp")).toBe("← Fields");
     expect(backLabel("/papers/p1")).toBe("← Paper");
     expect(backLabel("/reconcile")).toBe("← Citation Review");
+    expect(backLabel("/benchmarks/aime-2024")).toBe("← Benchmarks");
   });
 });
 

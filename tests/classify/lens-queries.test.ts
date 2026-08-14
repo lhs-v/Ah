@@ -10,6 +10,8 @@ import {
   taskDetail,
   conceptList,
   conceptDetail,
+  benchmarkList,
+  benchmarkDetail,
 } from "@/classify/lens-queries";
 import {
   papers,
@@ -23,6 +25,8 @@ import {
   methods,
   paperMethods,
   entitySections,
+  benchmarks,
+  paperBenchmarks,
 } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
@@ -255,6 +259,121 @@ describe("설명 층 — 렌즈 쿼리가 우리 층 우선·출처까지 내려
     const db = await createTestDb();
     await seedConcepts(db); // dropout은 description 없음
     const d = await conceptDetail(db, "dropout");
+    expect(d!.description).toEqual({ text: null, source: null });
+  });
+});
+
+// ── 벤치마크 렌즈(벤치마크 플랜 Task 6) ────────────────────────────────────
+// 기존 함수 동결 — benchmarkList·benchmarkDetail은 신규 추가만. 시드는 seedConcepts와 같은 결로:
+// 2편 벤치마크(aime-2024) + 0편 벤치마크(gsm8k) + merged 잔존 행(aime24-old).
+
+async function seedBenchmarks(db: TestDb) {
+  const [aime] = await db.insert(benchmarks).values({
+    name: "AIME 2024", slug: "aime-2024", origin: "cwc", aliases: ["aime24"],
+    hfId: "org/aime-2024",
+    links: [
+      { kind: "official", url: "https://aime.example", reason: "공식 페이지" },
+      { kind: "hf", url: "https://huggingface.co/datasets/x/aime", reason: "HF 데이터셋" },
+    ],
+  }).returning();
+  const [gsm] = await db.insert(benchmarks).values({
+    name: "GSM8K", slug: "gsm8k", origin: "cwc",
+  }).returning();
+  const [merged] = await db.insert(benchmarks).values({
+    name: "AIME24", slug: "aime24-old", origin: "cwc", status: "merged",
+  }).returning();
+
+  const [p1] = await db.insert(papers).values({ title: "Math LLM", citationCount: 10, publicationDate: "2024-05-01" }).returning();
+  const [p2] = await db.insert(papers).values({ title: "Reasoner", citationCount: 99, publicationDate: "2023-03-01" }).returning();
+  await db.insert(paperBenchmarks).values({ paperId: p1.id, benchmarkId: aime.id, source: "cwc" });
+  await db.insert(paperBenchmarks).values({ paperId: p2.id, benchmarkId: aime.id, source: "note" });
+
+  return { aime, gsm, merged, p1, p2 };
+}
+
+describe("benchmarkList — active 전량(0편 포함), 편수 내림·이름 오름", () => {
+  it("편수·대표작(피인용 최대)이 정확하고, 0편 벤치마크도 목록에 남는다", async () => {
+    const db = await createTestDb();
+    await seedBenchmarks(db);
+    const list = await benchmarkList(db);
+    const aime = list.find((b) => b.slug === "aime-2024")!;
+    expect(aime.count).toBe(2);
+    expect(aime.topTitle).toBe("Reasoner"); // 피인용 99 > 10
+    // 개념(2편+ 임계)과 다른 판단: benchmarks 테이블 자체가 실체화된 카탈로그라 전량 노출 —
+    // 시드 직후 0편(링크가 아직 안 붙은) 벤치마크를 숨기면 카탈로그가 화면에서 사라진다.
+    const gsm = list.find((b) => b.slug === "gsm8k")!;
+    expect(gsm.count).toBe(0);
+    expect(gsm.topTitle).toBeNull();
+    // 편수 내림 정렬 — aime(2)가 gsm(0)보다 앞.
+    expect(list.map((b) => b.slug).indexOf("aime-2024")).toBeLessThan(list.map((b) => b.slug).indexOf("gsm8k"));
+  });
+
+  it("merged 잔존 행은 목록에 없다", async () => {
+    const db = await createTestDb();
+    await seedBenchmarks(db);
+    const list = await benchmarkList(db);
+    expect(list.map((b) => b.slug)).not.toContain("aime24-old");
+  });
+});
+
+describe("benchmarkDetail — 정체성·links·절·사용 타임라인", () => {
+  it("존재하지 않는 slug는 null", async () => {
+    const db = await createTestDb();
+    expect(await benchmarkDetail(db, "no-such")).toBeNull();
+  });
+
+  it("이름·aliases·hfId·links·사용 타임라인(연도 오름)을 반환한다", async () => {
+    const db = await createTestDb();
+    await seedBenchmarks(db);
+    const d = await benchmarkDetail(db, "aime-2024");
+    expect(d).not.toBeNull();
+    expect(d!.name).toBe("AIME 2024");
+    expect(d!.aliases).toEqual(["aime24"]);
+    expect(d!.hfId).toBe("org/aime-2024");
+    expect(d!.links).toHaveLength(2);
+    expect(d!.links![0]).toEqual({ kind: "official", url: "https://aime.example", reason: "공식 페이지" });
+    // 타임라인 연도 오름: Reasoner(2023) 먼저, Math LLM(2024) 뒤 — conceptDetail.usage와 동형.
+    expect(d!.usage.map((u) => u.title)).toEqual(["Reasoner", "Math LLM"]);
+  });
+
+  it("merged 잔존 행도 상세는 푼다 — 이력·피드의 옛 링크가 404로 끊기지 않게(목록 제외와 독립)", async () => {
+    const db = await createTestDb();
+    await seedBenchmarks(db);
+    const d = await benchmarkDetail(db, "aime24-old");
+    expect(d).not.toBeNull();
+    expect(d!.name).toBe("AIME24");
+  });
+
+  it("links 미탐색(null)은 null 그대로 내려온다 — 렌더의 '블록 생략' 재료", async () => {
+    const db = await createTestDb();
+    await seedBenchmarks(db);
+    const d = await benchmarkDetail(db, "gsm8k");
+    expect(d!.links).toBeNull();
+  });
+
+  it("정의 절이 있으면 description=curated, 없으면 null·null — 벤치마크엔 CWC 층이 없다", async () => {
+    const db = await createTestDb();
+    const s = await seedBenchmarks(db);
+    // 절 없음 → 두 값 모두 null(CWC 폴백 자체가 존재하지 않는다 — loadCwcDescription benchmark 즉답 null).
+    const before = await benchmarkDetail(db, "aime-2024");
+    expect(before!.description).toEqual({ text: null, source: null });
+    await db.insert(entitySections).values({
+      entityKind: "benchmark", entityId: s.aime.id, sectionKey: "definition",
+      text: "우리가 정리한 AIME 설명", actor: "llm",
+    });
+    const after = await benchmarkDetail(db, "aime-2024");
+    expect(after!.description).toEqual({ text: "우리가 정리한 AIME 설명", source: "curated" });
+  });
+
+  // 다형 저장소 누수 가드 — conceptDetail의 같은 이름 테스트와 동형(kind를 안 걸면 남의 절이 샌다).
+  it("같은 id의 method 절은 벤치마크 설명에 새어 들어오지 않는다", async () => {
+    const db = await createTestDb();
+    const s = await seedBenchmarks(db);
+    await db.insert(entitySections).values({
+      entityKind: "method", entityId: s.aime.id, sectionKey: "definition",
+      text: "개념 절(벤치마크가 읽으면 안 됨)", actor: "llm",
+    });
+    const d = await benchmarkDetail(db, "aime-2024");
     expect(d!.description).toEqual({ text: null, source: null });
   });
 });

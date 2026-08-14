@@ -16,6 +16,8 @@ import {
   tasks,
   methods,
   paperMethods,
+  benchmarks,
+  paperBenchmarks,
 } from "@/db/schema";
 import { nodeAlias } from "@/graph/node-alias";
 import { t } from "@/app/terms";
@@ -23,7 +25,7 @@ import { t } from "@/app/terms";
 // 팔레트 항목: 이동 대상(href)+표시(label/sub)+matchNodes용 매칭 필드(제목·별칭·org·태스크·Area·메서드).
 export type PaletteItem = {
   id: string;
-  type: "paper" | "task" | "concept" | "page";
+  type: "paper" | "task" | "concept" | "benchmark" | "page";
   label: string; // 표시 제목
   sub: string | null; // 보조 라인(저자·편수·설명)
   href: string;
@@ -125,6 +127,33 @@ export async function GET() {
       title: m.name,
       alias: m.slug,
       methodSlugs: [m.slug],
+    });
+  }
+
+  // ── 벤치마크: 이름·slug·별칭 → /benchmarks/<slug> (벤치마크 플랜 Task 6 Step 1b ③). 포함 근거:
+  //    사용자가 "AIME"처럼 벤치마크명으로 찾는 것이 자연스럽다(⌘K가 전역 점프의 정면 진입로).
+  //    개념의 2편+ 임계가 없는 이유: benchmarks 테이블 자체가 이미 실체화된 소수 카탈로그다(시드·
+  //    승인만 행을 만든다 — benchmarkList와 같은 판단). merged 잔존 행만 제외. aliases는 alias
+  //    필드에 합쳐 "aime24"류 표기 변형 질의도 맞는다(matchNodes는 소문자 contains). ──
+  const benchmarkCountRows = await db
+    .select({ benchmarkId: paperBenchmarks.benchmarkId, n: count() })
+    .from(paperBenchmarks)
+    .groupBy(paperBenchmarks.benchmarkId);
+  const countByBenchmark = new Map(benchmarkCountRows.map((r) => [r.benchmarkId, Number(r.n)]));
+  const benchmarkRows = await db
+    .select({ id: benchmarks.id, slug: benchmarks.slug, name: benchmarks.name, aliases: benchmarks.aliases })
+    .from(benchmarks)
+    .where(eq(benchmarks.status, "active"));
+  for (const b of benchmarkRows) {
+    const n = countByBenchmark.get(b.id) ?? 0;
+    items.push({
+      id: `benchmark:${b.slug}`,
+      type: "benchmark",
+      label: b.name,
+      sub: `벤치마크 · ${n}편`,
+      href: `/benchmarks/${b.slug}`,
+      title: b.name,
+      alias: [b.slug, ...b.aliases].join(" "),
     });
   }
 
