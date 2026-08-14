@@ -50,6 +50,8 @@ describe("EntitySectionsView 배너 가드", () => {
     expect(html).toContain("논문2");
     expect(html).not.toContain("논문3"); // 상한 3편 — 나머지는 숫자로
     expect(html).toContain("외 2편");
+    // method 갈래 backPath 핀(Task 6 리뷰 minor 3) — 배너 논문 링크의 ?from이 개념 페이지로 복귀.
+    expect(html).toContain(`from=${encodeURIComponent("/concepts/probe")}`);
   });
 
   it("잠긴 무후보 절(빈 배열 키)에는 배너가 없다 — 키 존재로 판정하면 여기서 빈 배너가 선다", () => {
@@ -64,6 +66,34 @@ describe("EntitySectionsView 배너 가드", () => {
 // ── kind=benchmark 디스패치(벤치마크 플랜 Task 6) — backPath·Markdown 두 분기 핀 ─────────────
 describe("EntitySectionsView kind=benchmark", () => {
   const emptyView = { provenance: {}, updateCandidates: {}, history: [] };
+
+  // 반대 갈래 핀(Task 6 리뷰 minor 3 — 6681a8b 분기 핀 규율 동형): benchmark 갈래만 핀하면
+  // 삼항을 상수로 접는 회귀(전부 ConceptMarkdown·전부 /benchmarks)가 초록으로 남는다.
+  it("kind=task — TaskMarkdown(CWC 내부 링크 재작성)과 /tasks backPath를 받는다", () => {
+    const html = renderToStaticMarkup(
+      <AppRouterContext.Provider value={routerStub}>
+        <EntitySectionsView
+          kind="task"
+          id="00000000-0000-4000-8000-000000000003"
+          slug="probe"
+          descriptionSource="curated"
+          cwcDescription={null}
+          sections={{
+            definition: { text: "정의 본문", actor: "user", lockedAt: at, updatedAt: at },
+            usage: { text: "관련: [정책](/task/policy-gradient)", actor: "llm", lockedAt: null, updatedAt: at },
+          }}
+          view={{ ...emptyView, updateCandidates: { definition: candidates(1) } }}
+        />
+      </AppRouterContext.Provider>,
+    );
+    // TaskMarkdown 핀 — rewriteTaskLinks가 CWC 내부 링크를 /tasks/<slug>로 재작성한다.
+    // ConceptMarkdown으로 접히면 재작성이 없어 /task/policy-gradient 원문이 남는다.
+    expect(html).toContain('href="/tasks/policy-gradient"');
+    expect(html).not.toContain('href="/task/policy-gradient"');
+    // backPath 핀 — 배너 논문 링크의 ?from이 분야 페이지로 복귀(벤치마크로 접히면 여기서 빨강).
+    expect(html).toContain(`from=${encodeURIComponent("/tasks/probe")}`);
+    expect(html).not.toContain(`from=${encodeURIComponent("/benchmarks/probe")}`);
+  });
 
   it("backPath가 /benchmarks/<slug>다 — 배너 논문 링크의 ?from이 벤치마크 페이지로 복귀한다", () => {
     const html = renderToStaticMarkup(

@@ -314,6 +314,19 @@ describe("benchmarkList — active 전량(0편 포함), 편수 내림·이름 �
     const list = await benchmarkList(db);
     expect(list.map((b) => b.slug)).not.toContain("aime24-old");
   });
+
+  // Task 6 리뷰 minor 4: 동편수 타이브레이크(이름 오름) 갈래 실행 검증. ARC를 GSM8K보다 **뒤에
+  // 삽입**하는 것이 핵심이다 — sort는 안정 정렬이라 타이브레이크가 죽으면 동편수는 삽입순(gsm8k 먼저)
+  // 으로 남아, 이름이 뒤인 벤치마크를 뒤에 넣는 픽스처로는 죽은 갈래가 초록으로 샌다.
+  it("동편수는 이름 오름 — 뒤에 삽입된 ARC(0편)가 GSM8K(0편)보다 앞", async () => {
+    const db = await createTestDb();
+    await seedBenchmarks(db);
+    await db.insert(benchmarks).values({ name: "ARC", slug: "arc", origin: "cwc" });
+    const list = await benchmarkList(db);
+    const slugs = list.map((b) => b.slug);
+    expect(slugs.indexOf("gsm8k")).toBeGreaterThan(slugs.indexOf("aime-2024")); // 편수 내림 유지
+    expect(slugs.indexOf("arc")).toBeLessThan(slugs.indexOf("gsm8k")); // 동편수(0) → 이름 오름
+  });
 });
 
 describe("benchmarkDetail — 정체성·links·절·사용 타임라인", () => {

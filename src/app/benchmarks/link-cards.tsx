@@ -25,11 +25,19 @@ const LINK_KIND_LABEL: Record<BenchmarkLinkKind, string> = {
  */
 export function BenchmarkLinkCards({ links }: { links: BenchmarkLink[] | null }) {
   if (links == null) return null;
+  // SSOT(4종) 밖 kind는 렌더 전에 버린다 — 수동 SQL·미래 동기화로 미지 kind 행이 와도 라벨 없는
+  // "↗" 필이 조용히 서지 않게(Task 6 리뷰 minor 5). 소속 검사는 라벨 Record 그 자체다 —
+  // Record<K, string>이 이미 SSOT 타입 전수의 런타임 집합이라(notes/types.ts BENCHMARK_LINK_KIND_SET과
+  // 같은 규율) 별도 집합 재선언 없이 키 존재로 판정한다.
+  const shown = links.filter((l) => (LINK_KIND_LABEL as Record<string, string | undefined>)[l.kind] != null);
+  if (shown.length === 0) return null; // 전부 미지 kind면 null과 같은 결말 — 빈 틀은 정보가 없다
   return (
     <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-      {links.map((l) => (
+      {shown.map((l, i) => (
         <a
-          key={`${l.kind}:${l.url}`}
+          // index를 덧붙이는 이유(리뷰 minor 2): 파서가 (kind,url) 중복을 안 걸러 동일 항목 2건이
+          // 인입될 수 있다 — 데이터 문제를 렌더에서 숨기지 않으면서 React key 계약만 회복한다.
+          key={`${l.kind}:${l.url}:${i}`}
           href={l.url}
           target="_blank"
           rel="noopener noreferrer"

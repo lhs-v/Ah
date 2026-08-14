@@ -164,6 +164,8 @@ export async function GET() {
     { label: t("graph"), href: "/graph", keywords: "graph map 지도 연구 그래프 특이점" },
     { label: t("fields"), href: "/tasks", keywords: "tasks area 분야 렌즈 탐색 explore" },
     { label: t("concepts"), href: "/concepts", keywords: "concepts method 개념 렌즈" },
+    // Task 6 리뷰 minor 1: 목록 페이지 진입로 — 없으면 /benchmarks가 백링크로만 닿는다.
+    { label: t("benchmarks"), href: "/benchmarks", keywords: "benchmarks benchmark 벤치마크 평가" },
     { label: t("venues"), href: "/venues", keywords: "venues venue 출처 학회 저널 렌즈" },
     { label: t("gaps"), href: "/gaps", keywords: "gaps 빈틈 인용 빈틈 수집 후보" },
     { label: t("authors"), href: "/authors", keywords: "authors 저자" },
