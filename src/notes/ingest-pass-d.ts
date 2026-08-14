@@ -15,7 +15,8 @@
  * 잠김 엔티티를 애초에 후보로 내지 않는다(enrich-targets.ts의 `allSectionsLocked`). 두 곳이 맞물려야
  * 수렴하므로 한쪽만 고치지 말 것(계약: tests "두 절이 다 잠기면 인입은 아무것도 남기지 않는다").
  */
-import { entityRevisions, entitySections, SECTION_KEYS } from "@/db/schema";
+import { and, eq, isNull, ne } from "drizzle-orm";
+import { benchmarks, entityRevisions, entitySections, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { EnrichTarget } from "@/classify/enrich-targets";
 import { loadEntitySections } from "@/classify/entity-description";
@@ -50,10 +51,18 @@ export type IngestPassDResult = {
   unparsed: number;
   identical: number;
   skippedLocked: number;
+  /**
+   * benchmark 전용 links·hfId 인입 결과(Task 5) — benchmark가 아니면 null. 위 여섯 칸(단위: 절)과
+   * 합산되지 않고 `PassDTally`에도 안 올라간다(job_runs.summary의 키 집합은 계약이라 가볍게 못 늘린다
+   * — NoteRunSummary satisfies) — 소비처는 러너 로그 한 줄(`passDDoneLine`)이다.
+   * `hfIdConflict` = 다른 벤치마크가 이미 그 hfId를 갖고 있어 **그 필드만 포기**했다(아래 판정부의
+   * 근거 주석). 참이면 hfIdFilled는 항상 false다.
+   */
+  benchmark: null | { linksFilled: boolean; hfIdFilled: boolean; hfIdConflict: boolean };
 };
 
 export async function ingestPassD(db: Db, target: EnrichTarget, raw: string): Promise<IngestPassDResult> {
-  const out = parsePassDOutput(raw);
+  const out = parsePassDOutput(raw, target.kind);
   /**
    * 이 변경을 촉발한 논문. 새 논문이 **정확히 한 편**일 때만 그 논문을 적고, 여럿이면 null이다 —
    * 여럿 중 하나를 고르면 화면의 인라인 출처가 실제로 없었던 인과("이 논문 때문에 바뀌었다")를 만든다.
@@ -61,7 +70,7 @@ export async function ingestPassD(db: Db, target: EnrichTarget, raw: string): Pr
    */
   const sourcePaperId = target.newPaperIds.length === 1 ? target.newPaperIds[0] : null;
   const result: IngestPassDResult = {
-    created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0,
+    created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null,
   };
 
   /**
@@ -156,6 +165,50 @@ export async function ingestPassD(db: Db, target: EnrichTarget, raw: string): Pr
         passDVersion: PASS_D_VERSION,
         actor: "llm",
       });
+    }
+
+    // ── benchmark 전용: links·hfId 인입(벤치마크 엔티티 Task 5) ─────────────────────────────
+    // 절 판정과 **독립**이다 — 절이 전부 no_change·unparsed여도 웹에서 확인해 온 링크는 여기서
+    // 인입된다(links는 절이 아니라 benchmarks 행의 정체성 카드다). 같은 트랜잭션에 두는 이유는
+    // 절·이력과 같다(반쪽 적용 방지): 이력이 실패해 회차가 되돌아가면 links도 함께 되돌아가,
+    // "기준선은 옛것인데 links만 새것"인 상태가 안 남는다.
+    if (target.kind === "benchmark") {
+      const bm = { linksFilled: false, hfIdFilled: false, hfIdConflict: false };
+      // **비어 있을 때만** 채운다(WHERE isNull) — 사람 확인을 거친 값을 나중 LLM 출력이 덮지 않는다
+      // (§5 인입 규칙). 형제 경로(링크 quotes)의 coalesce upsert와 같은 의미인데, 여기는 insert 충돌이
+      // 아니라 **기존 행 UPDATE**라 isNull 가드가 그 자리다 — returning이 "실제로 채웠는가"까지 공짜로
+      // 답해 준다(coalesce는 못 한다).
+      //
+      // 빈 배열은 저장하지 않는다(null 유지). []를 저장하면 이 가드가 그 행을 영구히 "채워짐"으로 보아
+      // 이후 회차의 탐색 성공이 인입되지 못한다(링크 quotes의 [] 금지와 같은 함정 — approve-suggestion.ts
+      // quotesOf 주석). 재탐색 기회는 게이트가 준다(새 논문·버전 상향 재선정).
+      if (out.links != null && out.links.length > 0) {
+        const filled = await tx.update(benchmarks)
+          .set({ links: out.links })
+          .where(and(eq(benchmarks.id, target.id), isNull(benchmarks.links)))
+          .returning({ id: benchmarks.id });
+        bm.linksFilled = filled.length > 0;
+      }
+      if (out.hfId != null) {
+        // hfId는 unique다(schema — 정경 식별자 앵커). 다른 벤치마크가 선점한 id를 그대로 쓰면 여기서
+        // 죽는데, 죽으면 **트랜잭션 전체(절·기준선)가 되돌아가** 이 벤치마크가 매 회차 같은 충돌로
+        // 재시도되는 무한 루프가 된다 — 그래서 사전 확인으로 **그 필드만 포기**하고 집계에 남긴다
+        // (links·절·이력은 산다). 확인과 쓰기 사이의 경쟁 창은 러너가 단일 실행이라(note-run의 동시
+        // 실행 가드) 실질 0이고, 뚫려도 그 회차만 실패하고 다음 회차엔 사전 확인이 잡는다(수렴).
+        const dupe = await tx.select({ id: benchmarks.id }).from(benchmarks)
+          .where(and(eq(benchmarks.hfId, out.hfId), ne(benchmarks.id, target.id)))
+          .limit(1);
+        if (dupe.length > 0) {
+          bm.hfIdConflict = true;
+        } else {
+          const filled = await tx.update(benchmarks)
+            .set({ hfId: out.hfId })
+            .where(and(eq(benchmarks.id, target.id), isNull(benchmarks.hfId)))
+            .returning({ id: benchmarks.id });
+          bm.hfIdFilled = filled.length > 0;
+        }
+      }
+      result.benchmark = bm;
     }
   });
 

@@ -7,14 +7,15 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
 import {
-  papers, paperNotes, methods, paperMethods, entityRevisions, entitySections, SECTION_KEYS,
+  papers, paperNotes, methods, paperMethods, benchmarks, paperBenchmarks,
+  entityRevisions, entitySections, SECTION_KEYS,
 } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { PASS_A_VERSION, PASS_B_VERSION, PASS_D_VERSION } from "@/notes/prompts";
 import { sourceHashOf } from "@/notes/ingest-note";
 import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
 import {
-  runPassD, passDStartLine, capEnrichTarget, ENRICH_MAX_PAPERS,
+  runPassD, passDStartLine, capEnrichTarget, ENRICH_MAX_PAPERS, passDAllowedTools,
   emptyPassDTally, addPassDResult, addPassDFailure,
 } from "@/notes/run-pass-d";
 
@@ -309,6 +310,76 @@ describe("runPassD — 상한→발췌→프롬프트→인입 배선", () => {
 });
 
 /**
+ * 도구 의사 전달(벤치마크 엔티티 Task 5). 러너의 callLlm 람다는 테스트가 못 닿으므로(scripts/)
+ * "어느 종에 어떤 도구를 허용하는가"의 판단은 여기 run-pass-d에 산다 — callLlm 주입을 목킹해
+ * **두 번째 인자로 실제 무엇이 넘어갔는지**를 실측한다(claude-args의 조립 계약과 맞물리는 반쪽).
+ */
+describe("runPassD — benchmark 종의 도구 의사(WebSearch)", () => {
+  /** 벤치마크 1종 + 논문 1편(노트에 벤치마크명이 나오는 절 — seedConcept와 동형). */
+  async function seedBenchmark(db: TestDb, slug: string) {
+    const [b] = await db.insert(benchmarks).values({ name: slug, slug, origin: "cwc" }).returning();
+    const id = pid(1);
+    await db.insert(papers).values({ id, title: titleOf(1), status: "ready", mapStatus: "active", fullText: "x" });
+    await db.insert(paperNotes).values({
+      paperId: id, signals: {}, contextSnapshot: {}, model: "m",
+      promptVersion: PASS_A_VERSION, passBVersion: PASS_B_VERSION, sourceHash: sourceHashOf("x"),
+      sections: { experiments: { md: `${slug}에서 88.9를 기록했다.`, anchors: [], status: "ok" } },
+    });
+    await db.insert(paperBenchmarks).values({ paperId: id, benchmarkId: b.id, source: "cwc" });
+    return b;
+  }
+
+  const PROPOSE_BENCH = JSON.stringify({
+    definition: "no_change", usage: "no_change",
+    links: [{ kind: "hf", url: "https://huggingface.co/datasets/openai/humaneval", reason: "HF 공식 dataset" }],
+    hfId: "openai/humaneval",
+  });
+
+  /** callLlm 스텁 — 프롬프트와 **도구 인자**를 함께 기록한다(recorder의 확장판). */
+  function toolRecorder(reply: string) {
+    const calls: { prompt: string; tools: readonly string[] | undefined }[] = [];
+    return {
+      calls,
+      call: (p: string, tools?: readonly string[]) => { calls.push({ prompt: p, tools }); return reply; },
+    };
+  }
+
+  it("passDAllowedTools: benchmark만 WebSearch — 개념·분야는 undefined(플래그 미전달)", () => {
+    expect(passDAllowedTools("benchmark")).toEqual(["WebSearch"]);
+    expect(passDAllowedTools("method")).toBeUndefined();
+    expect(passDAllowedTools("task")).toBeUndefined();
+  });
+
+  it("🔴 benchmark 종은 callLlm에 WebSearch를 넘기고, 응답의 links·hfId가 인입까지 흐른다", async () => {
+    const db = await createTestDb();
+    const b = await seedBenchmark(db, "humaneval");
+    const llm = toolRecorder(PROPOSE_BENCH);
+
+    await runPassD(db, await onlyTarget(db), { callLlm: llm.call });
+
+    expect(llm.calls).toHaveLength(1);
+    expect(llm.calls[0].tools).toEqual(["WebSearch"]);
+    expect(llm.calls[0].prompt).toContain("# 벤치마크: humaneval"); // 프롬프트도 벤치마크 변형이다
+    const [row] = await db.select().from(benchmarks).where(eq(benchmarks.id, b.id));
+    expect(row.hfId).toBe("openai/humaneval");
+    expect(row.links).toEqual([
+      { kind: "hf", url: "https://huggingface.co/datasets/openai/humaneval", reason: "HF 공식 dataset" },
+    ]);
+  });
+
+  it("개념 종은 도구를 넘기지 않는다(undefined — 기존 호출과 동일)", async () => {
+    const db = await createTestDb();
+    await seedConcept(db, "softmax", 1);
+    const llm = toolRecorder(PROPOSE);
+
+    await runPassD(db, await onlyTarget(db), { callLlm: llm.call });
+
+    expect(llm.calls).toHaveLength(1);
+    expect(llm.calls[0].tools).toBeUndefined();
+  });
+});
+
+/**
  * 로그 문구. 이월 논문의 운명이 두 갈래인데(새 논문은 다시 온다·이미 검토된 논문은 안 온다)
  * 한 문장으로 뭉개면 로그가 거짓을 말한다 — 운영자가 오지 않을 회차를 기다린다.
  */
@@ -350,12 +421,12 @@ describe("passDStartLine", () => {
  * 인입이 절을 흘린 결과를 손으로 만들어 먹이면 그 칸이 올라간다.
  */
 describe("PassDTally", () => {
-  const ok = { created: 1, updated: 0, noChange: 1, unparsed: 0, identical: 0, skippedLocked: 0 };
+  const ok = { created: 1, updated: 0, noChange: 1, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null };
 
   it("여섯 칸을 각각 누적한다(합치지 않는다)", () => {
     let t = emptyPassDTally(3);
     t = addPassDResult(t, ok);
-    t = addPassDResult(t, { created: 0, updated: 1, noChange: 0, unparsed: 1, identical: 0, skippedLocked: 0 });
+    t = addPassDResult(t, { created: 0, updated: 1, noChange: 0, unparsed: 1, identical: 0, skippedLocked: 0, benchmark: null });
     expect(t).toEqual({
       targetsD: 3, doneD: 2, failedD: 0,
       dCreated: 1, dUpdated: 1, dNoChange: 1, dUnparsed: 1, dIdentical: 0, dSkippedLocked: 0,
@@ -371,7 +442,7 @@ describe("PassDTally", () => {
 
   // 무료 정합 검사: 여섯 칸의 합은 언제나 절 개수다(잠긴 절도 skippedLocked로 센다).
   it("여섯 칸의 합이 절 개수와 다르면 불일치로 센다 — 인입이 절을 흘렸다는 신호", () => {
-    const short = { created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0 };
+    const short = { created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null };
     expect(addPassDResult(emptyPassDTally(1), short).dSectionSumMismatch).toBe(1);
     expect(addPassDResult(emptyPassDTally(1), ok).dSectionSumMismatch).toBe(0);
     expect(ok.created + ok.noChange).toBe(SECTION_KEYS.length); // 시드가 계약을 실제로 만족하는지

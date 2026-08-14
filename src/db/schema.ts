@@ -465,9 +465,11 @@ export const benchmarks = pgTable("benchmarks", {
   // ("AIME 2024" vs "AIME24") 같은 HF id면 같은 벤치마크다 — dedup 게이트가 이 컬럼을 본다.
   // null = Pass D가 아직 못 찾았거나 HF에 없는 벤치마크(둘을 가르지 않는다 — links가 null이면 미탐색).
   hfId: text("hf_id").unique(),
-  // 원본 링크 카드(공식 페이지·HF·GitHub·원 논문). null = 미탐색(Pass D benchmark kind가 아직 안 봄) —
-  // "탐색했는데 못 찾음"은 빈 배열로 남아 재탐색 큐잉과 구분된다. 인입은 **비어 있을 때만 채운다**
-  // (coalesce 패턴 — 사람 확인을 거친 값을 나중 LLM 출력이 덮는 경로를 안 만든다, §5 인입 규칙).
+  // 원본 링크 카드(공식 페이지·HF·GitHub·원 논문). null = 아직 안 채워짐 — 미탐색이든 "탐색했는데
+  // 못 찾음"이든 null이다: 인입(ingest-pass-d.ts)이 빈 배열을 **저장하지 않는다**. []가 남으면 아래
+  // "비어 있을 때만" 가드가 그 행을 영구히 채워진 것으로 보아 이후 탐색 성공이 못 들어온다(링크
+  // quotes의 [] 금지와 같은 함정 — approve-suggestion.ts quotesOf). 인입은 **비어 있을 때만 채운다**
+  // (사람 확인을 거친 값을 나중 LLM 출력이 덮는 경로를 안 만든다, §5 인입 규칙).
   // reason 필수는 DB가 아니라 **파서가 강제**한다(jsonb에 CHECK가 없다) — 근거 없는 링크는
   // 파서가 버린다(quotes의 "근거 없는 링크는 파서가 버림"과 같은 강제).
   links: jsonb("links").$type<{ kind: (typeof BENCHMARK_LINK_KINDS)[number]; url: string; reason: string }[]>(),

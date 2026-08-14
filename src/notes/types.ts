@@ -3,7 +3,12 @@
 //
 // ⚠ 이 파일은 **클라이언트 번들에 실린다**("use client" 컴포넌트가 import한다). 런타임 import는
 // 순수 타입·순수 함수로 유지할 것 — DB 스키마·drizzle을 값으로 끌어오면 브라우저 번들이 따라 무거워진다.
-import type { SectionKey } from "@/classify/entity-description";
+import type { EntityKind, SectionKey } from "@/classify/entity-description";
+// links 어휘·형태의 SSOT는 schema.ts(benchmarks.links의 $type ← BENCHMARK_LINK_KINDS)다. 여기서는
+// **타입만** 끌어온다 — 위 헤더의 이유(클라이언트 번들) 그대로라 값 import가 금지고, SectionKey가
+// SECTION_KEYS를 타입으로만 무는 것과 같은 규율이다. 런타임 검증용 값 집합은 아래
+// BENCHMARK_LINK_KIND_SET이 Record<K, true>로 다시 세운다(kind가 늘거나 줄면 tsc가 거기서 빨개진다).
+import type { benchmarks } from "@/db/schema";
 
 // group(H-1e C+D): 11섹션을 4개 서사 단계로 묶는다(왜→무엇·어떻게→결과→평가). 순수 상수라 재생성 불요.
 //   note-view가 그룹 경계에 헤더를 넣고 목차를 그룹으로 접는다.
@@ -164,13 +169,27 @@ export function parsePassBOutput(raw: string): PassBOutput {
 export type PassDSectionProposal = { text: string; reason: string };
 /** 절 하나에 대한 판정. `null` = **LLM이 그 절을 답하지 않았다**(무응답·형식 위반·근거 없음). */
 export type PassDSectionOutput = PassDSectionProposal | "no_change" | null;
+/** 벤치마크 원본 링크 한 장 — `benchmarks.links`(jsonb `$type`)의 원소에서 **파생**한다(리터럴 재선언
+ *  금지 — 두 벌이 되면 한쪽만 고쳐지는 드리프트가 생긴다. 플랜 Self-Review "타입 일관성"). */
+export type PassDBenchmarkLink = NonNullable<typeof benchmarks.$inferSelect["links"]>[number];
+export type BenchmarkLinkKind = PassDBenchmarkLink["kind"];
+
 /**
  * 절 어휘의 원천은 `db/schema.ts`의 `SECTION_KEYS`다. 여기서 **값이 아니라 타입만** 끌어오는 이유는
  * 이 파일이 클라이언트 번들에 실리기 때문이다(`note-anchor-chips.tsx`·`paper-tabs.tsx`가 "use client").
  * 값을 import하면 drizzle·pg 스키마가 브라우저 번들을 따라 들어간다. `import type`은 컴파일에서
  * 지워지므로 그 비용 없이 원천에는 묶인다 — 절이 늘면 아래 객체 리터럴에 키가 빠져 tsc가 빨개진다.
+ *
+ * `links`·`hfId`(벤치마크 엔티티 Task 5)는 **benchmark 출력 전용**이다 — 개념·분야 파싱에서는 항상
+ * null(출력에 실려 와도 무시 — 프롬프트가 요구한 적 없는 창작이라 관용으로 버린다). benchmark에서
+ * links의 null과 []는 다르다: null = 무응답·비배열(판정 없음), [] = 탐색했는데 못 찾음(판정 있음).
+ * 다만 인입은 둘 다 저장하지 않으므로(ingest-pass-d.ts — []를 저장하면 "비어 있을 때만" 가드가 영구히
+ * 닫힌다) 그 구분은 지금 집계·로그 재료일 뿐이다.
  */
-export type PassDOutput = Record<SectionKey, PassDSectionOutput>;
+export type PassDOutput = Record<SectionKey, PassDSectionOutput> & {
+  links: PassDBenchmarkLink[] | null;
+  hfId: string | null;
+};
 
 /**
  * 절 제안 하나를 읽는다. **근거 없는 변경은 버린다**(§0 블랙박스 금지 — Pass B의 `toProposal`과 같은 판단).
@@ -193,6 +212,50 @@ function toPassDSection(v: unknown): PassDSectionOutput {
   return text === "" || reason === "" ? null : { text, reason };
 }
 
+/** 링크 kind의 런타임 검증 집합. `readonly K[]`가 아니라 `Record<K, true>`인 이유: 배열 타입은 SSOT에
+ *  kind가 늘어도 옛 4종 배열이 그대로 만족해 드리프트가 조용하다 — 전 키를 강제하는 형태만 tsc가 잡는다
+ *  (위 PASS_D 절 어휘·prompts.ts의 라벨 맵과 같은 규율). */
+const BENCHMARK_LINK_KIND_SET: Record<BenchmarkLinkKind, true> = {
+  official: true, hf: true, github: true, paper: true,
+};
+
+function isBenchmarkLinkKind(v: unknown): v is BenchmarkLinkKind {
+  // 인덱스 접근은 프로토타입 체인을 탄다("toString"이 함수를 돌려준다) — `=== true`까지 봐야 안전하다.
+  return typeof v === "string" && (BENCHMARK_LINK_KIND_SET as Record<string, unknown>)[v] === true;
+}
+
+/** http(s)만 통과 — LLM이 지어내기 쉬운 상대경로·프로토콜 생략·비웹 스킴(javascript: 등)을 막는다. */
+function isHttpUrl(v: string): boolean {
+  try {
+    const protocol = new URL(v).protocol;
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * links 배열 읽기. **reason 없는 항목은 버린다** — 근거 없는 링크 금지(Pass B `toProposal`의 quotes
+ * 강제와 동형·schema.ts links 컬럼 주석의 "파서가 강제"가 이 자리다). kind가 SSOT 밖이거나 url이
+ * http(s)가 아닌 항목도 버린다. 비배열·부재는 null(무응답) — 걸러서 남은 것이 없으면 [](탐색했는데
+ * 전부 무효/못 찾음)로, 두 갈래를 가른다(구분의 소비처는 PassDOutput 도크).
+ */
+function parseBenchmarkLinks(v: unknown): PassDBenchmarkLink[] | null {
+  if (!Array.isArray(v)) return null;
+  const out: PassDBenchmarkLink[] = [];
+  for (const item of v) {
+    const l = item as { kind?: unknown; url?: unknown; reason?: unknown } | null;
+    if (l == null || typeof l !== "object") continue;
+    const reason = typeof l.reason === "string" ? l.reason.trim() : "";
+    if (reason === "") continue;
+    if (!isBenchmarkLinkKind(l.kind)) continue;
+    const url = typeof l.url === "string" ? l.url.trim() : "";
+    if (!isHttpUrl(url)) continue;
+    out.push({ kind: l.kind, url, reason });
+  }
+  return out;
+}
+
 /**
  * Pass D 출력 파서. **던지지 않는다** — Pass A/B(`parsePassAOutput`은 sections가 없으면 throw)와
  * 어긋나는 유일한 계약이고, 근거는 인입(`ingestPassD`)의 단일 출구 원칙이다.
@@ -202,18 +265,30 @@ function toPassDSection(v: unknown): PassDSectionOutput {
  * 후보로 돌아와 구독을 태운다. A/B는 실패를 재시도로 갚지만(논문 노트는 다시 만들면 그만), D는
  * 실패가 게이트 상태를 오염시키므로 "빈손으로라도 착지"가 맞는 답이다.
  *
+ * `kind`(벤치마크 엔티티 Task 5): links·hfId는 benchmark 프롬프트만 요구하는 필드라 파서가 대상
+ * kind를 알아야 한다 — 개념·분야 출력에 실려 온 links는 여기서 무시한다(관용). 이 판단을 인입에
+ * 미루지 않는 이유: 잠긴 절과 달리(그쪽은 "LLM이 잠긴 절에 값을 보냈다"는 사실이 인입에 도달해야
+ * 한다) 요구한 적 없는 필드는 도달할 가치가 있는 사실이 아니다 — 형식 위반 quotes를 버리는 것과 같다.
+ *
  * ⚠ **잠긴 절을 여기서 거르지 않는다.** 파서는 대상(EnrichTarget)을 받지 않아 무엇이 잠겼는지 모르고,
  * 알더라도 여기서 버리면 "LLM이 잠긴 절에 값을 보냈다"는 사실이 인입에 도달하지 않는다.
  * **버리는 책임은 인입(ingestPassD)에 있다** — 그쪽이 `lockedAt`을 보고 절도 이력도 건드리지 않는다.
  */
-export function parsePassDOutput(raw: string): PassDOutput {
-  let j: { definition?: unknown; usage?: unknown };
+export function parsePassDOutput(raw: string, kind: EntityKind): PassDOutput {
+  const empty: PassDOutput = { definition: null, usage: null, links: null, hfId: null };
+  let j: { definition?: unknown; usage?: unknown; links?: unknown; hfId?: unknown };
   try {
-    j = extractJson(raw) as { definition?: unknown; usage?: unknown };
+    j = extractJson(raw) as typeof j;
   } catch {
-    return { definition: null, usage: null }; // JSON이 아예 없거나 복구 불가 — 빈손 착지
+    return empty; // JSON이 아예 없거나 복구 불가 — 빈손 착지
   }
-  if (typeof j !== "object" || j === null) return { definition: null, usage: null };
+  if (typeof j !== "object" || j === null) return empty;
   // 알 수 없는 키는 읽지 않는 것으로 자연히 무시된다(키를 열거해 꺼내므로).
-  return { definition: toPassDSection(j.definition), usage: toPassDSection(j.usage) };
+  return {
+    definition: toPassDSection(j.definition),
+    usage: toPassDSection(j.usage),
+    links: kind === "benchmark" ? parseBenchmarkLinks(j.links) : null,
+    hfId:
+      kind === "benchmark" && typeof j.hfId === "string" && j.hfId.trim() !== "" ? j.hfId.trim() : null,
+  };
 }

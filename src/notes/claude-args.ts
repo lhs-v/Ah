@@ -12,9 +12,19 @@
  *  bare 문자열로 흩어 두면 한 군데 오타가 그럴듯한 가짜 provenance가 되는데 tsc도 테스트도 못 잡는다
  *  (러너는 scripts/라 테스트가 없다) — 그래서 상수 하나로 묶는다. */
 export const CLI_DEFAULT = "cli-default";
-export function buildClaudeArgs(model: string | null, effort: string | null): string[] {
+export function buildClaudeArgs(
+  model: string | null,
+  effort: string | null,
+  opts?: { allowedTools?: readonly string[] },
+): string[] {
   const args = ["-p"];
   if (model) args.push("--model", model);
   if (effort) args.push("--effort", effort);
+  // allowedTools(벤치마크 엔티티 Task 5 — Pass D benchmark 종의 WebSearch). 미지정·빈 배열이면 플래그
+  // 자체를 안 붙인다 = 기존 호출(Pass A/B·개념·분야 D)과 **바이트 동일**(계약 테스트가 못박음).
+  // 쉼표 결합인 이유: 러너의 win32 경로가 shell 경유(execFileSync shell:true — note-run.ts claudeP)라
+  // 공백 포함 인자는 셸에서 쪼개진다. claude CLI는 쉼표 구분 목록을 받는다.
+  if (opts?.allowedTools != null && opts.allowedTools.length > 0)
+    args.push("--allowedTools", opts.allowedTools.join(","));
   return args;
 }

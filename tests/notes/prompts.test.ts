@@ -6,6 +6,7 @@ import {
 import type { NoteSections } from "@/notes/types";
 import type { EnrichTarget } from "@/classify/enrich-targets";
 import { EXCERPT_CHARS, type Excerpt } from "@/classify/enrich-excerpts";
+import { BENCHMARK_LINK_KINDS } from "@/db/schema";
 
 describe("prompts", () => {
   it("버전 트립와이어 — 상향은 이 테스트를 의식적으로 고치면서만(우발적 변경·되돌림 방지)", () => {
@@ -245,5 +246,60 @@ describe("buildPassDPrompt", () => {
     });
     expect(p).toContain("# 분야: Image Classification");
     expect(p).not.toContain("# 개념:");
+  });
+
+  // 벤치마크 변형(벤치마크 엔티티 Task 5). kind가 benchmark면 명사·절 질문이 바뀌고 links·hfId 수집
+  // 지시(웹 검색)가 붙는다. 개념·분야 프롬프트는 **바이트 불변**이어야 한다 — 위 기존 단언 전부가 그
+  // 절반이고, 마지막 부정 단언이 나머지 절반이다(벤치마크 재료가 그쪽 프롬프트로 새면 빨개진다).
+  describe("벤치마크 변형", () => {
+    const bench = (over: Partial<EnrichTarget> = {}): EnrichTarget =>
+      target({ kind: "benchmark", slug: "humaneval", name: "HumanEval", cwcDescription: null, ...over });
+
+    it("명사가 '벤치마크'다", () => {
+      const p = buildPassDPrompt({ target: bench(), excerpts: [] });
+      expect(p).toContain("# 벤치마크: HumanEval");
+      expect(p).not.toContain("# 분야:");
+      expect(p).not.toContain("# 개념:");
+    });
+
+    it("절 질문이 측정(definition)·용도와 성적(usage)을 묻는다", () => {
+      const p = buildPassDPrompt({ target: bench(), excerpts: [] });
+      expect(p).toContain("무엇을 어떻게 측정하는가");
+      expect(p).toContain("어느 논문이 어떤 용도·성적으로");
+    });
+
+    it("웹 검색 links 지시 — SSOT kind 전부·reason 필수·추측 URL 금지·빈 배열 허용·hfId 예시", () => {
+      const p = buildPassDPrompt({ target: bench(), excerpts: [] });
+      expect(p).toContain("WebSearch");
+      // kind(라벨) 나열이 SSOT에서 파생됨 — schema에 kind가 늘면 여기서 빨개진다(어휘 두 벌 방지).
+      for (const k of BENCHMARK_LINK_KINDS) expect(p).toContain(`${k}(`);
+      expect(p).toContain("추측 URL 금지");
+      expect(p).toContain("reason 없는 항목은 버려진다");
+      expect(p).toContain("links는 빈 배열");
+      expect(p).toContain("openai/humaneval"); // hfId 형식 예시
+    });
+
+    it("출력 형식에 links·hfId 스키마가 실린다(kind 어휘도 SSOT에서)", () => {
+      const line = formatLine(buildPassDPrompt({ target: bench(), excerpts: [] }));
+      expect(line).toContain('"links"');
+      expect(line).toContain('"hfId"');
+      for (const k of BENCHMARK_LINK_KINDS) expect(line).toContain(`"${k}"`);
+    });
+
+    it("벤치마크에는 CWC 원문 층이 없다고 정직하게 말한다(분야의 '설명이 없다' 문구를 빌리지 않는다)", () => {
+      const p = buildPassDPrompt({ target: bench(), excerpts: [] });
+      expect(p).toContain("벤치마크에는 CWC 원문 층이 없다");
+    });
+
+    it("🔴 개념·분야 프롬프트에는 벤치마크 재료가 한 글자도 없다(바이트 불변의 부정 단언)", () => {
+      const conceptish = [target(), target({ kind: "task", slug: "s", name: "S" })];
+      for (const t of conceptish) {
+        const p = buildPassDPrompt({ target: t, excerpts: [] });
+        expect(p).not.toContain("links");
+        expect(p).not.toContain("WebSearch");
+        expect(p).not.toContain("hfId");
+        expect(p).not.toContain("벤치마크");
+      }
+    });
   });
 });

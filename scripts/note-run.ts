@@ -66,9 +66,14 @@ const arg = (name: string) => readFlag(process.argv, name);
 
 /** claude -p 호출 — stdin 프롬프트·stdout 텍스트. 실패는 throw(호출부가 논문 단위로 격리).
  *  Windows: claude는 npm 심(claude.cmd)이라 확장자 없는 execFile은 ENOENT, .cmd 직접 spawn은
- *  Node의 EINVAL 가드에 걸린다 — win32는 claude.cmd + shell 경유(인자가 고정 플래그뿐이라 안전). */
-function claudeP(prompt: string, model: string | null, effort: string | null): string {
-  const args = buildClaudeArgs(model, effort);
+ *  Node의 EINVAL 가드에 걸린다 — win32는 claude.cmd + shell 경유(인자가 고정 플래그뿐이고
+ *  allowedTools도 쉼표 결합 한 토큰이라 안전 — buildClaudeArgs 주석).
+ *  allowedTools(Task 5): Pass D benchmark 종의 WebSearch — 값은 run-pass-d의 passDAllowedTools가
+ *  판단해 callLlm으로 넘어오고, 여기는 통과시킬 뿐이다(러너에 판단을 두면 테스트가 못 본다). */
+function claudeP(
+  prompt: string, model: string | null, effort: string | null, allowedTools?: readonly string[],
+): string {
+  const args = buildClaudeArgs(model, effort, { allowedTools });
   const isWin = process.platform === "win32";
   return execFileSync(isWin ? "claude.cmd" : "claude", args, {
     input: prompt, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 15 * 60_000, shell: isWin,
@@ -230,7 +235,8 @@ async function main() {
       for (const target of dTargets) {
         try {
           const r = await runPassD(db, target, {
-            callLlm: (prompt) => claudeP(prompt, opts.model, opts.effort),
+            // allowedTools는 runPassD가 kind로 판단해 넘긴다(benchmark만 WebSearch) — 여기는 통과뿐.
+            callLlm: (prompt, allowedTools) => claudeP(prompt, opts.model, opts.effort, allowedTools),
             log,
           });
           tally = addPassDResult(tally, r); // 여섯 칸 누적·정합 검사가 여기 산다(run-pass-d.ts)
