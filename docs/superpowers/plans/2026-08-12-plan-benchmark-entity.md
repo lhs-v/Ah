@@ -158,10 +158,12 @@ it("러너 경로: benchmark target은 WebSearch 허용, method/task는 불허(�
 
 ### Task 7: 운영 (코디네이터)
 
-- [ ] **선행**: 브랜치 시작 시 꺼둔 러너(`note_run_policy.enabled=false` — Self-Review ⚠ 참조)를 여기서만 되살린다
+- [x] **선행**: 브랜치 시작 시 꺼둔 러너(`note_run_policy.enabled=false` — Self-Review ⚠ 참조)를 여기서만 되살린다
 - [x] ~~마이그레이션 0043 적용~~ — **Task 3 직후로 앞당겨 실행됨**(Task 3 리뷰 발견: 게이트가 무조건 새 테이블을 조회하는데 `/status`가 정책 게이트 없이 매 로드 게이트를 부름 → 미적용 상태에서 운영 콘솔 통째 500. 러너-끄기 방어가 페이지 읽기 판을 못 덮었다 — 테이블 추가는 양방향 안전이라 선적용이 정답)
-- [ ] `seedCwcBenchmarks` 수동 1회 실행 → 시드 실측(32편 → 예상 {31종, 32링크} — Task 2 리뷰 드라이런 대조) → **러너 재활성**
-- [ ] 보류 5건 이관(카드 거절 + 벤치마크 직접 생성 — MMLU·HumanEval·BIG-bench·C4·SWE-bench)
+- [x] `seedCwcBenchmarks` 수동 1회 실행 → 시드 실측(32편 → 예상 {31종, 32링크} — Task 2 리뷰 드라이런 대조) → **러너 재활성**
+- [x] 보류 5건 이관(카드 거절 + 벤치마크 직접 생성 — MMLU·HumanEval·BIG-bench·C4·SWE-bench)
+
+> **시드·이관 실측(2026-08-14)**: seedCwcBenchmarks 1회 = 정확히 **{31종, 32링크}**(드라이런 일치·hfId·links 전부 null). 보류 이관에서 플랜 전제 하나가 거짓 — **MMLU 카드는 보류가 아니라 승인돼 개념(methods `mmlu`)으로 존재**했다(d1-1 절 2·이력 4·논문 링크 4). 파편화 방지를 위해 개념→벤치마크 완전 이관: promoted 벤치마크 생성 → 링크 4건 source(note·note_auto)·quotes 보존 이동 → 개념 절·이력·행 삭제(개념 질문의 산물이라 벤치마크 Pass D가 측정 질문·links로 재생성하는 편이 옳고, 이력을 남기면 /concepts/mmlu 404 포인터가 피드에 잔존). **삭제분 백업: `storage/backups/2026-08-14-benchmark-migration-backup.json`**. 나머지 4건은 카드 거절 + source note·quotes 원문 이관(swe-bench·big-bench·c4 신규 promoted, humaneval은 시드 행에 링크만). 결과: **벤치마크 35종(cwc 31·promoted 4)·링크 40행(cwc 32·note 5·note_auto 3)**. 러너 재활성은 **enrich_limit_per_run=0**으로 — 예약 틱은 B 재큐잉만 소진하고 Pass D는 1종 실보강 검수 후 50 복원(검수-먼저).
 - [ ] B 재큐잉(103편) 소진 관망 → 벤치마크 자동 링크·카드 수 실측 · 개념 링크 무손 확인
 - [ ] 1종 실보강(claude -p 1회 — WebSearch 포함): 절 품질·links 클릭 검증·호출 시간 실측 → 이상 없으면 전량(예산 그대로)
 - [ ] 수렴(게이트 잔여 0) · §9 기록(종수·links 채움률·hfId 매칭률) · master 병합
