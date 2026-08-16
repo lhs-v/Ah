@@ -11,7 +11,7 @@ import { resolveRunBudget, readFlag } from "@/notes/run-budget";
 import { DEFAULT_POLICY } from "@/notes/run-policy";
 import type { PassMode } from "@/notes/pass-mode";
 
-const policy = { ...DEFAULT_POLICY, limitPerRun: 10, enrichLimitPerRun: 4 };
+const policy = { ...DEFAULT_POLICY, limitPerRun: 10, enrichLimitPerRun: 4, verifyLimitPerRun: 2 };
 /** 실제 실행처럼 node·스크립트 경로를 앞에 둔다(플래그 위치에 기대지 않는다). */
 const run = (mode: PassMode, ...flags: string[]) =>
   resolveRunBudget({ mode, argv: ["node", "note-run.ts", ...flags], policy });
@@ -25,8 +25,11 @@ describe("readFlag", () => {
 });
 
 describe("resolveRunBudget", () => {
-  it("인자가 없으면 두 예산 다 정책값", () => {
-    expect(run("both")).toEqual({ paperLimit: 10, enrichLimit: 4, paperId: null, enrichZeroReason: null });
+  it("인자가 없으면 세 예산 다 정책값", () => {
+    expect(run("both")).toEqual({
+      paperLimit: 10, enrichLimit: 4, verifyLimit: 2, paperId: null,
+      enrichZeroReason: null, verifyZeroReason: null,
+    });
   });
 
   it("--limit은 논문 예산만 바꾼다(개념 예산은 정책 그대로)", () => {
@@ -65,8 +68,10 @@ describe("resolveRunBudget", () => {
   });
 
   it("--paper는 논문 1편 지정이라 개념 예산이 0이다(D 대상은 비어야 한다)", () => {
-    expect(run("both", "--paper", "some-id"))
-      .toEqual({ paperLimit: 1, enrichLimit: 0, paperId: "some-id", enrichZeroReason: "paper" });
+    expect(run("both", "--paper", "some-id")).toEqual({
+      paperLimit: 1, enrichLimit: 0, verifyLimit: 0, paperId: "some-id",
+      enrichZeroReason: "paper", verifyZeroReason: "paper",
+    });
     expect(run("both", "--paper", "some-id", "--limit", "9").paperLimit).toBe(1); // --paper가 이긴다
   });
 
@@ -74,6 +79,43 @@ describe("resolveRunBudget", () => {
   // 사용자가 예상 못 한 구독을 쓴다 — parsePassMode가 오타를 throw로 막는 것과 같은 이유.
   it("--paper와 --pass d를 함께 주면 throw(조용히 다른 pass를 돌지 않는다)", () => {
     expect(() => run("d", "--paper", "some-id")).toThrow();
+  });
+
+  // V 큐(검증 라인) 예산 — **세 번째 숫자**. 단위가 논문도 개념도 아닌 "신규 벤치마크 제안 slug 1종"
+  // (1종 = claude -p 1회·WebSearch)라 역시 따로 센다(검증 라인 설계 §3). 해석 규칙은 D와 동형이다.
+  describe("검증 예산(verifyLimit — d 규칙 동형)", () => {
+    it("--pass v에서 --limit은 검증 예산이다(개념 예산 0)", () => {
+      // v 모드엔 논문 큐가 없어 --limit이 가리킬 대상이 검증뿐이다(--pass d --limit 1과 같은 판단).
+      expect(run("v", "--limit", "1")).toMatchObject({
+        paperLimit: 0, enrichLimit: 0, verifyLimit: 1, enrichZeroReason: "mode",
+      });
+    });
+
+    it("--verify-limit이 정책보다 이긴다 · both는 네 큐 예산을 다 싣는다", () => {
+      expect(run("both", "--verify-limit", "9")).toMatchObject({ paperLimit: 10, enrichLimit: 4, verifyLimit: 9 });
+      // both는 인자가 없으면 네 예산 전부 정책값 — V만 빠지면 예약 러너(both)가 V 큐를 영영 못 돈다.
+      expect(run("both")).toMatchObject({ paperLimit: 10, enrichLimit: 4, verifyLimit: 2 });
+      // --pass v에서 --limit과 함께 오면 더 명시적인 쪽이 이긴다(d의 --enrich-limit 동형).
+      expect(run("v", "--limit", "1", "--verify-limit", "6").verifyLimit).toBe(6);
+    });
+
+    it("mode a·b·d는 검증 예산이 0 — pass 선택이 예산보다 상위 판단이다", () => {
+      expect(run("a").verifyLimit).toBe(0);
+      expect(run("b", "--verify-limit", "5").verifyLimit).toBe(0);
+      expect(run("d")).toMatchObject({ verifyLimit: 0, verifyZeroReason: "mode" });
+    });
+
+    it("--paper는 검증 예산도 0이다 · --pass v와 함께 주면 throw(단위가 다르다 — d 동형)", () => {
+      expect(run("both", "--paper", "some-id")).toMatchObject({ verifyLimit: 0, verifyZeroReason: "paper" });
+      expect(() => run("v", "--paper", "some-id")).toThrow();
+    });
+
+    it("0은 정상 값(끄기 경로) — 이유가 'off'로 드러난다 · 못 읽는 값은 throw", () => {
+      expect(run("both", "--verify-limit", "0")).toMatchObject({ verifyLimit: 0, verifyZeroReason: "off" });
+      expect(() => run("both", "--verify-limit", "x2")).toThrow("--verify-limit");
+      // --pass v에서 --limit이 검증 예산 자리에 설 때도 이름은 --limit이다(사용자가 친 그것 — d 동형).
+      expect(() => run("v", "--limit", "abc")).toThrow("--limit");
+    });
   });
 
   /**

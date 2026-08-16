@@ -94,6 +94,12 @@ export type ModeTargets = { aTargets: NoteTarget[]; bTargets: NoteTarget[]; dTar
 export async function selectTargetsForMode(
   db: Db, mode: PassMode, limit: number, enrichLimit: number,
 ): Promise<ModeTargets> {
+  // v = V 큐(신규 벤치마크 제안 검증) 전용 모드. 이 함수의 소관은 A·B·D 큐뿐이라 전부 빈손으로
+  // 돌려준다 — mode v로 불려도 대상 0으로 무해해야 한다(예산이 mode v에서 paperLimit=enrichLimit=0
+  // 이라 아래로 흘러도 결과는 같지만, 그 불변식을 run-budget에 기대지 않고 여기서 명시한다).
+  // V 큐 선별·배선은 src/verify/run-verify.ts의 몫(검증 라인 플랜 V-Task 5가 채운다).
+  if (mode === "v") return { aTargets: [], bTargets: [], dTargets: [] };
+
   const dTargets = mode === "a" || mode === "b" || enrichLimit <= 0
     ? []
     : await selectEnrichTargets(db, enrichLimit);

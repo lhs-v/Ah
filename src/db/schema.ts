@@ -612,6 +612,12 @@ export const noteRunPolicy = pgTable("note_run_policy", {
   // 기본 **0 = 끔**: 이 컬럼이 생기는 순간 예약 러너(both)가 Pass D를 포함하게 되는데, 사람이 산출을
   // 한 번도 보기 전에 배치가 먼저 도는 것을 막는다. /status에서 올려야 실제로 돈다.
   enrichLimitPerRun: integer("enrich_limit_per_run").notNull().default(0),
+  // 회당 검증 수(V 큐 — 신규 벤치마크 제안 자동 검증, 검증 라인 설계 §3). **세 번째 별개 숫자**인
+  // 이유도 같다 — 단위가 논문도 개념도 아닌 "제안 slug 1종"이고 1종 = claude -p 1회(WebSearch)라
+  // 한 숫자로 합치면 회당 호출 수 예측이 깨진다.
+  // 기본 **0 = 끔**(enrich 동형): 이 컬럼이 생기는 순간 예약 러너(both)가 V 큐를 포함하게 되는데,
+  // 사람이 산출을 한 번도 검수하기 전에 배치가 먼저 도는 것을 막는다. /status에서 올려야 실제로 돈다.
+  verifyLimitPerRun: integer("verify_limit_per_run").notNull().default(0),
   windowStartHour: integer("window_start_hour").notNull().default(0), // 로컬 시(포함)
   windowEndHour: integer("window_end_hour").notNull().default(8),     // 로컬 시(제외). start>end면 자정 넘김
   model: text("model"), // null = claude CLI 기본(Opus). 한도 압박 시 'sonnet'

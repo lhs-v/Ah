@@ -110,6 +110,7 @@ export default function NotePolicy() {
       <div style={{ fontSize: 13, color: "var(--text)", marginBottom: 10 }}>
         {statusLine} · 회당 {policy.limitPerRun}편
         {policy.enrichLimitPerRun > 0 ? ` · 개념 ${policy.enrichLimitPerRun}종` : " · 개념 보강 꺼짐"}
+        {policy.verifyLimitPerRun > 0 ? ` · 검증 ${policy.verifyLimitPerRun}종` : " · 검증 꺼짐"}
         {" · "}{policy.windowStartHour}~{policy.windowEndHour}시
         {policy.model ? ` · ${policy.model}` : " · 기본(Opus)"}
         {policy.effort ? ` · effort ${policy.effort}` : " · effort 기본(CLI)"}
@@ -147,6 +148,21 @@ export default function NotePolicy() {
             max={50}
             value={policy.enrichLimitPerRun}
             onChange={(e) => setPolicy({ ...policy, enrichLimitPerRun: Number(e.target.value) })}
+            style={{ ...inputStyle, width: 64 }}
+          />
+        </label>
+
+        {/* 검증 예산(V 큐 — 신규 벤치마크 제안 자동 검증)도 별개 숫자다(단위가 제안 slug 1종,
+            1종 = claude -p 1회 — 검증 라인 설계 §3). 0 허용이 중요한 것도 같다: 기본이 0(끔)이라
+            올린 뒤 다시 끌 수 있어야 한다. */}
+        <label style={labelStyle}>
+          회당 검증(V)
+          <input
+            type="number"
+            min={0}
+            max={50}
+            value={policy.verifyLimitPerRun}
+            onChange={(e) => setPolicy({ ...policy, verifyLimitPerRun: Number(e.target.value) })}
             style={{ ...inputStyle, width: 64 }}
           />
         </label>
@@ -215,8 +231,8 @@ export default function NotePolicy() {
 
       <p style={{ fontSize: 11, color: "var(--muted)", marginTop: 8, marginBottom: 0 }}>
         "지금 실행"은 즉시 실행이 아니라 다음 스케줄 틱(최대 35분 후)에서 시간 창을 무시하고 1회 실행하라는 요청입니다.
-        회당 편수는 논문(노트 생성 → 분류 제안), 회당 개념 수는 개념·분야 페이지 보강입니다 — 비용이 달라 숫자가 따로입니다
-        (논문 1편 = LLM 2회, 개념 1종 = 1회). 개념 수 0이면 보강을 아예 돌리지 않습니다.
+        회당 편수는 논문(노트 생성 → 분류 제안), 회당 개념 수는 개념·분야 페이지 보강, 회당 검증(V)은 신규 벤치마크 제안
+        자동 검증입니다 — 비용이 달라 숫자가 따로입니다(논문 1편 = LLM 2회, 개념·검증 1종 = 1회). 0이면 그 큐를 아예 돌리지 않습니다.
       </p>
 
       {msg && <div style={{ marginTop: 8, fontSize: 12, color: "var(--muted)" }}>{msg}</div>}

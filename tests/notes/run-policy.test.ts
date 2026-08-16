@@ -51,11 +51,17 @@ describe("run-policy/DEFAULT_POLICY", () => {
     expect(DEFAULT_POLICY.enrichLimitPerRun).toBe(0);
   });
 
-  it("enrichLimitPerRun 도입이 다른 기본값을 흔들지 않는다", () => {
+  // V 큐(검증 라인)도 같은 논거 — 코디네이터가 1종 실측 검수 후 /status에서 올린다(플랜 V-Task 6).
+  it("verifyLimitPerRun 기본값도 0 — 병합만으로는 V 큐(신규 벤치마크 검증)가 자동으로 돌지 않는다", () => {
+    expect(DEFAULT_POLICY.verifyLimitPerRun).toBe(0);
+  });
+
+  it("enrichLimitPerRun·verifyLimitPerRun 도입이 다른 기본값을 흔들지 않는다", () => {
     expect(DEFAULT_POLICY).toEqual({
       enabled: true,
       limitPerRun: 10,
       enrichLimitPerRun: 0,
+      verifyLimitPerRun: 0,
       windowStartHour: 0,
       windowEndHour: 8,
       model: null,
@@ -72,11 +78,12 @@ describe("run-policy/DEFAULT_POLICY", () => {
  */
 describe("run-policy/policySavePayload", () => {
   it("runNowRequested를 뺀 정책 전 필드를 그대로 싣는다", () => {
-    const p = { ...DEFAULT_POLICY, limitPerRun: 3, enrichLimitPerRun: 7, model: "sonnet", effort: "high" };
+    const p = { ...DEFAULT_POLICY, limitPerRun: 3, enrichLimitPerRun: 7, verifyLimitPerRun: 2, model: "sonnet", effort: "high" };
     expect(policySavePayload(p)).toEqual({
       enabled: true,
       limitPerRun: 3,
       enrichLimitPerRun: 7,
+      verifyLimitPerRun: 2,
       windowStartHour: 0,
       windowEndHour: 8,
       model: "sonnet",

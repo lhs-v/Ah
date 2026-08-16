@@ -11,6 +11,12 @@ export type NoteRunPolicy = {
    * 1회라 한 숫자로 합치면 회당 호출 수 예측이 깨진다(설계 §8). 0 = 끔(아래 기본값 주석).
    */
   enrichLimitPerRun: number;
+  /**
+   * 회당 검증 수(V 큐 — 신규 벤치마크 제안 자동 검증). 역시 **별개 숫자** — 단위가 "제안 slug 1종"
+   * 이고 1종 = claude -p 1회(WebSearch)라 논문·개념 예산에 섞으면 회당 호출 수 예측이 깨진다
+   * (검증 라인 설계 §3). 0 = 끔(아래 기본값 주석).
+   */
+  verifyLimitPerRun: number;
   windowStartHour: number; // 로컬 시(포함)
   windowEndHour: number; // 로컬 시(제외). start>end면 자정 넘김. start==end면 24시간.
   model: string | null;
@@ -28,6 +34,9 @@ export const DEFAULT_POLICY: NoteRunPolicy = {
    * (그래서 API도 0을 **허용**한다 — 올린 뒤 다시 끌 수 없으면 그 판단이 일방통행이 된다.)
    */
   enrichLimitPerRun: 0,
+  // V 큐 기본값도 **0(끔)** — enrich와 같은 논거(산출을 한 번도 검수하기 전에 배치가 먼저 달리지
+  // 않게). 코디네이터가 1종 실측 검수 후 /status에서 올린다(검증 라인 플랜 V-Task 6).
+  verifyLimitPerRun: 0,
   windowStartHour: 0,
   windowEndHour: 8,
   model: null,
@@ -48,6 +57,7 @@ export function policySavePayload(p: NoteRunPolicy): Omit<NoteRunPolicy, "runNow
     enabled: p.enabled,
     limitPerRun: p.limitPerRun,
     enrichLimitPerRun: p.enrichLimitPerRun,
+    verifyLimitPerRun: p.verifyLimitPerRun,
     windowStartHour: p.windowStartHour,
     windowEndHour: p.windowEndHour,
     model: p.model,
