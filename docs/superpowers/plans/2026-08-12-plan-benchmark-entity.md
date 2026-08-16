@@ -164,9 +164,11 @@ it("러너 경로: benchmark target은 WebSearch 허용, method/task는 불허(�
 - [x] 보류 5건 이관(카드 거절 + 벤치마크 직접 생성 — MMLU·HumanEval·BIG-bench·C4·SWE-bench)
 
 > **시드·이관 실측(2026-08-14)**: seedCwcBenchmarks 1회 = 정확히 **{31종, 32링크}**(드라이런 일치·hfId·links 전부 null). 보류 이관에서 플랜 전제 하나가 거짓 — **MMLU 카드는 보류가 아니라 승인돼 개념(methods `mmlu`)으로 존재**했다(d1-1 절 2·이력 4·논문 링크 4). 파편화 방지를 위해 개념→벤치마크 완전 이관: promoted 벤치마크 생성 → 링크 4건 source(note·note_auto)·quotes 보존 이동 → 개념 절·이력·행 삭제(개념 질문의 산물이라 벤치마크 Pass D가 측정 질문·links로 재생성하는 편이 옳고, 이력을 남기면 /concepts/mmlu 404 포인터가 피드에 잔존). **삭제분 백업: `storage/backups/2026-08-14-benchmark-migration-backup.json`**. 나머지 4건은 카드 거절 + source note·quotes 원문 이관(swe-bench·big-bench·c4 신규 promoted, humaneval은 시드 행에 링크만). 결과: **벤치마크 35종(cwc 31·promoted 4)·링크 40행(cwc 32·note 5·note_auto 3)**. 러너 재활성은 **enrich_limit_per_run=0**으로 — 예약 틱은 B 재큐잉만 소진하고 Pass D는 1종 실보강 검수 후 50 복원(검수-먼저).
-- [ ] B 재큐잉(103편) 소진 관망 → 벤치마크 자동 링크·카드 수 실측 · 개념 링크 무손 확인
-- [ ] 1종 실보강(claude -p 1회 — WebSearch 포함): 절 품질·links 클릭 검증·호출 시간 실측 → 이상 없으면 전량(예산 그대로)
-- [ ] 수렴(게이트 잔여 0) · §9 기록(종수·links 채움률·hfId 매칭률) · master 병합
+- [x] B 재큐잉(103편) 소진 관망 → 벤치마크 자동 링크·카드 수 실측 · 개념 링크 무손 확인
+- [x] 1종 실보강(claude -p 1회 — WebSearch 포함): 절 품질·links 클릭 검증·호출 시간 실측 → 이상 없으면 전량(예산 그대로)
+- [x] 수렴(게이트 잔여 0) · §9 기록(종수·links 채움률·hfId 매칭률) · master 병합
+
+> **§9 기록(2026-08-16 마감 실측)** — **재큐잉**: 103편 전량 h1-6, 벤치마크 자동 링크 +49(note_auto 3→52·전부 quotes 동반), 신규 카드 217장(전부 isNew — V 큐 스펙 2026-08-15-verification-line-design.md가 소급 처리 예정), 실패 0. **1종 실보강(mmlu)**: 79초·links 3건 전부 HTTP 200·hfId `cais/mmlu` 정경·절 품질 양호(KaTeX 렌더 확인) — headless WebSearch 첫 실측 성공. **전량**: D 총 99종 처리(벤치마크 35 전부 + B 재큐잉이 촉발한 개념·분야 재검토 64) — 생성 46·no_change 113·**unparsed 0·실패 0**. 벤치마크 절은 19종 생성·16종 정직 no_change(재료 부족한 마이너 종에서 무리하게 안 씀 — 원문 그대로의 의도). **links 채움률 35/35(100%)** — kind 분포 paper 30·hf 23·github 19·official 17. **hfId 매칭률 22/35(63%)**. 호출 시간: 벤치마크 종당 ~53초(50종 틱 실측). hfId 충돌("포기" 로그)은 예약 틱 stdout이 보존되지 않아 사후 grep 불가 — 수동 1종에서 0·unique 위반 0으로 정직 기록(차기 사이클에 hfIdConflict를 job_runs 요약으로 승격 검토). 수렴: 2026-08-16 21:03 실측 — 세 큐 대상 0(runNow 소비 후 기록 없이 종료).
 
 > **Task 5 리뷰가 Task 7에 넘긴 관찰**: ① headless `claude -p`가 `--allowedTools WebSearch`를 권한 프롬프트 없이 실제 허용하는지는 1종 실보강이 첫 확인 지점(인자 조립은 테스트로 검증됐지만 CLI 동작은 미실측). ② §9 기록 시 러너 로그에서 "hfId 충돌로 포기"를 grep — 관측되면 같은 HF id를 주장하는 두 벤치마크 행 = dedup 누락 신호. ③ hfId에 형식 검증 없음(플랜이 links에만 요구 — 리뷰에서 결함 아님 판정, 방어선은 1종 실보강의 사람 검수). 검수 전 착지한 오류 hfId는 수동 SQL로만 복구되며, 미래에 dedup 게이트가 hfId를 소비하기 시작하면 그때 하드닝할 것. ④ 렌더 계약: `benchmarks.links`는 DB에 `null | 비어 있지 않은 배열`만 존재한다(인입이 `[]`를 저장하지 않음 — Task 6 링크 카드는 그 둘만 상대하면 됨).
 
