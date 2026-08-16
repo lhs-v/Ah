@@ -239,8 +239,11 @@ function isHttpUrl(v: string): boolean {
  * 강제와 동형·schema.ts links 컬럼 주석의 "파서가 강제"가 이 자리다). kind가 SSOT 밖이거나 url이
  * http(s)가 아닌 항목도 버린다. 비배열·부재는 null(무응답) — 걸러서 남은 것이 없으면 [](탐색했는데
  * 전부 무효/못 찾음)로, 두 갈래를 가른다(구분의 소비처는 PassDOutput 도크).
+ *
+ * export인 이유(검증 라인 V-Task 2): 벤치마크 검증기의 verdict 파서(src/verify/benchmark/parse.ts —
+ * 스펙 §4 "links 파서는 Pass D의 parseBenchmarkLinks 재사용")가 같은 links 규율로 읽는다.
  */
-function parseBenchmarkLinks(v: unknown): PassDBenchmarkLink[] | null {
+export function parseBenchmarkLinks(v: unknown): PassDBenchmarkLink[] | null {
   if (!Array.isArray(v)) return null;
   const out: PassDBenchmarkLink[] = [];
   for (const item of v) {
