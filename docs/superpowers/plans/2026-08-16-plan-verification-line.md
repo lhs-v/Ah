@@ -51,7 +51,9 @@ it("parsePassMode('v') — PASS_MODES에 v 편입, 미지 값은 기존과 동�
 ```
 
 - [ ] **Step 2: 구현** — `verifyLimitPerRun: integer notNull default 0`(enrich 동형 — 산출 검수 전 배치 방지가 기본값의 근거 주석). `npx drizzle-kit generate`로 0044 생성(적용 금지). run-budget: `--verify-limit` 플래그 + `--pass v`에서 `--limit`=검증 예산(d 규칙 동형·`--paper`와 함께면 throw 동형). pass-mode `v` 추가. /status 정책 패널·API에 enrich 노브 문법 복제(라벨 "회당 검증(V)").
-- [ ] **Step 3: GREEN + 전량 + tsc + Commit**
+- [x] **Step 3: GREEN + 전량 + tsc + Commit**
+
+> **완료(1c79350)** — 리뷰 확정 0. 판단 이탈(전부 타당 판정): DEFAULT_POLICY·타입의 실제 자리가 run-policy.ts라 플랜 Files 전제를 교정 · verifyZeroReason 선확보(enrich 동형) · selectTargetsForMode v 명시 빈손 분기. 0044는 커밋 직후 실DB 적용 완료(기록 정합 45/45). 리뷰 minor(문서 표류)와 v 빈손 분기 핀 테스트는 V-Task 5 인계 항목으로.
 
 ### V-Task 2: 검증기 계약 + 로컬 증거(결정론)
 
@@ -68,9 +70,9 @@ it("매칭된 참고문헌의 arXiv id가 있으면 paper 후보 URL(https://arx
 ```
 
 - [ ] **Step 2: 구현** — `verifier.ts`: 4조각 계약 타입(제네릭 `Verifier<T>` — select는 **순수 읽기**로 3버킷 반환, apply가 모든 쓰기 담당·머리주석에 §3 계약: 파서 빈손 착지·apply 단일 트랜잭션·수렴은 카드 상태 전이) + `VERIFIERS` 목록. `local-evidence.ts`: `extractFootnoteUrls(fullText, name)`·`matchReferenceCandidates(refs, name)` 순수 함수(카드 slug가 아니라 **name·slug 양쪽 표기**로 창을 찾는다 — 원문은 "HumanEval"이지 "humaneval"이 아니다).
-- [ ] **Step 3: GREEN + Commit**
+- [x] **Step 3: GREEN + Commit**
 
-### V-Task 3: 벤치마크 검증기 — 선별·프롬프트·파서
+> **완료(f3de55c + 리뷰 반영 8904a9b)** — **플랜 정정**: Step 1의 "명칭 토큰이 제목에 전부 들어간 항목만 후보" 문구가 스펙 §4보다 좁았다(mmlu ← "Measuring Massive Multitask Language Understanding" 대표 예가 그 규칙으로는 알고리즘상 불성립 — 리뷰 확정). 리뷰 반영으로 **약어 채널**(정규화 표기 길이≥3이 제목 이니셜 문자열의 연속 부분열) 추가 — 스펙 정렬. GSM8K·HumanEval류(명칭≠제목)는 로컬 매칭 밖(웹 폴백 — 도크·불매칭 테스트로 정직 고정). 그 외 이탈(Verifier<T,V> 판정 이음새·메서드 문법 이변성·spellings 배열·스팬×창 겹침·짝 괄호·ASCII 단어 경계·약어 하이픈 구분자) 전부 리뷰 타당 판정. 뮤턴트 킬 3건 실측.
 
 **Files:** Create `src/verify/benchmark/select.ts`·`prompt.ts`·`parse.ts` · Test Create `tests/verify/benchmark-select.test.ts`·`benchmark-parse.test.ts`·`benchmark-prompt.test.ts`
 
@@ -138,6 +140,7 @@ it("passVDoneLine — '검증 N종: 생성 a·접힘 b·원논문 c·거절 d·�
 ```
 
 - [ ] **Step 2: 구현** — note-run 큐 순서 `A→B → V → D`(V가 만든 벤치마크는 그 회차 D 스냅샷 밖 — 다음 회차 게이트가 잡음, 주석으로 계약 명시). 실패 격리는 D 동형(종 단위 try·failedV).
+- [ ] **Step 2b (T1·T2 리뷰 인계)**: note-run.ts 머리말 사용법 동기화(--pass v·--verify-limit·"네 큐"·예산 셋 — run-budget.ts:13 패리티 주장 회복) + selectTargetsForMode v 빈손 분기 핀 테스트 1건(tests/notes/select-targets.test.ts).
 - [ ] **Step 3: GREEN + 무력화 1건**(V의 allowedTools 제거 → WebSearch 인자 테스트만 빨강) **+ 전량 + tsc + Commit**
 
 ### V-Task 6: 운영 (코디네이터 전담 — 서브에이전트 금지)
