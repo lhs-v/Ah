@@ -12,7 +12,9 @@
  */
 import { describe, it, expect } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { papers, paperNotes, methods, paperMethods, tasks, paperTasks } from "@/db/schema";
+import {
+  papers, paperNotes, methods, paperMethods, tasks, paperTasks, benchmarks, paperBenchmarks,
+} from "@/db/schema";
 import { NOTE_SECTIONS, SUMMARY_KEY, type NoteSectionKey } from "@/notes/types";
 import { collectEnrichExcerpts } from "@/classify/enrich-excerpts";
 
@@ -467,6 +469,27 @@ describe("collectEnrichExcerpts — 링크 quotes 우선", () => {
     const out = await collectEnrichExcerpts(
       db,
       { kind: "task", id: taskId, name: "Language Modeling", slug: "language-modeling", aliases: [] },
+      [p],
+    );
+    expect(out[0]).toMatchObject({ kind: "section", sectionKey: "background" });
+    expect(out[0].text).toContain(quote);
+  });
+
+  it("benchmark 엔티티는 paper_benchmarks의 quotes를 쓴다(kind 분기 동형)", async () => {
+    const db = await createTestDb();
+    const quote = "이 벤치마크가 무엇을 측정하는지가 여기서 정의된다.";
+    // 본문에 벤치마크 이름 표기가 없다 — benchmark 갈래가 없으면 quotes 조회가 0행이라 summary로 떨어진다.
+    const p = await seedPaper(db, 1, "벤치마크 논문", sectionsJson(
+      { background: `벤치마크 이름 표기가 없는 본문. ${quote}` },
+      { summary: "benchmark 갈래가 빠지면 이 폴백이 나온다" },
+    ));
+    const benchmarkId = uuid(903);
+    await db.insert(benchmarks).values({ id: benchmarkId, name: "AIME 2024", slug: "aime-2024", origin: "cwc" });
+    await db.insert(paperBenchmarks).values({ paperId: p, benchmarkId, source: "note_auto", quotes: [quote] });
+
+    const out = await collectEnrichExcerpts(
+      db,
+      { kind: "benchmark", id: benchmarkId, name: "AIME 2024", slug: "aime-2024", aliases: [] },
       [p],
     );
     expect(out[0]).toMatchObject({ kind: "section", sectionKey: "background" });

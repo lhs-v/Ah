@@ -8,6 +8,8 @@ import {
   methods,
   paperRepos,
   paperArtifacts,
+  paperBenchmarks,
+  benchmarks,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
 
@@ -18,9 +20,10 @@ const MISC_HUE = "#6b7280"; // 미매핑 태스크 색점(library MISC_AREA와 �
 // C-1④: 논문 Area 폴백 — library/page.tsx MISC_AREA와 동일 값(새 색·새 slug 발명 금지).
 const MISC_AREA = { slug: "misc", name: "기타", hue: MISC_HUE } as const;
 
-// C-1④: task/concept 출처 정렬 — cwc(수확) 우선, note_auto(비승인 자동 링크) 후순위,
+// C-1④: task/concept/benchmark 출처 정렬 — cwc(수확) 우선, note_auto(비승인 자동 링크) 후순위,
 // 그 사이(manual/mentions/note)는 동순위. 출처 뒤섞임으로 인한 비결정적 나열 방지.
-const SOURCE_RANK_SQL = (col: typeof paperTasks.source | typeof paperMethods.source) =>
+// (paperBenchmarks.source도 같은 어휘 부분집합이라 같은 case 식이 맞다 — 벤치마크 플랜 Task 6.)
+const SOURCE_RANK_SQL = (col: typeof paperTasks.source | typeof paperMethods.source | typeof paperBenchmarks.source) =>
   sql`case ${col} when 'cwc' then 0 when 'note_auto' then 2 else 1 end`;
 
 export type PaperTaskChip = {
@@ -36,6 +39,8 @@ export type PaperTaskChip = {
 export type PaperArea = { name: string; slug: string; hue: string };
 
 export type PaperConceptChip = { methodId: string; slug: string; name: string };
+
+export type PaperBenchmarkChip = { benchmarkId: string; slug: string; name: string };
 
 export type PaperRepoRow = {
   id: string;
@@ -59,6 +64,7 @@ export type PaperHubData = {
   // 자체가 없으면 null(그 외엔 서재처럼 항상 MISC_AREA로 폴백해 "미분류"를 감추지 않는다).
   paperArea: PaperArea | null;
   conceptChips: PaperConceptChip[];
+  benchmarkChips: PaperBenchmarkChip[]; // 벤치마크 플랜 Task 6 — 개념 칩과 동형(레인만 추가)
   officialRepos: PaperRepoRow[];
   communityRepos: PaperRepoRow[];
   artifacts: PaperArtifactRow[];
@@ -119,6 +125,20 @@ export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHu
     name: r.name,
   }));
 
+  // ── 벤치마크 칩: paperBenchmarks → benchmarks. 개념 칩과 같은 결정론(출처 cwc→…→note_auto →
+  //    이름 오름·전량). 벤치마크 플랜 Task 6 — 논문 허브 칩 레인의 세 번째 줄 재료. ──
+  const pbRows = await db
+    .select({ benchmarkId: benchmarks.id, slug: benchmarks.slug, name: benchmarks.name })
+    .from(paperBenchmarks)
+    .innerJoin(benchmarks, eq(benchmarks.id, paperBenchmarks.benchmarkId))
+    .where(eq(paperBenchmarks.paperId, paperId))
+    .orderBy(SOURCE_RANK_SQL(paperBenchmarks.source), asc(benchmarks.name));
+  const benchmarkChips: PaperBenchmarkChip[] = pbRows.map((r) => ({
+    benchmarkId: r.benchmarkId,
+    slug: r.slug,
+    name: r.name,
+  }));
+
   // ── 저장소: 공식(스타 내림) + 커뮤니티(스타 내림). 개요에서 공식 1행 + 커뮤니티 상위 2 접이식. ──
   const repoRows = await db
     .select({
@@ -151,6 +171,7 @@ export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHu
     taskChips,
     paperArea,
     conceptChips,
+    benchmarkChips,
     officialRepos,
     communityRepos,
     artifacts: artifactRows,

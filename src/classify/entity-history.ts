@@ -13,7 +13,8 @@
  */
 import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import {
-  entityRevisions, methods, paperMethods, paperNotes, paperTasks, papers, tasks, SECTION_KEYS,
+  benchmarks, entityRevisions, methods, paperBenchmarks, paperMethods, paperNotes, paperTasks,
+  papers, tasks, SECTION_KEYS,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
 import {
@@ -92,11 +93,17 @@ async function linkedPapers(db: Db, kind: EntityKind, id: string): Promise<Updat
           .innerJoin(paperNotes, eq(paperNotes.paperId, paperMethods.paperId))
           .innerJoin(papers, eq(papers.id, paperMethods.paperId))
           .where(eq(paperMethods.methodId, id))
-      : await db.select({ paperId: paperTasks.paperId, title: papers.title })
-          .from(paperTasks)
-          .innerJoin(paperNotes, eq(paperNotes.paperId, paperTasks.paperId))
-          .innerJoin(papers, eq(papers.id, paperTasks.paperId))
-          .where(eq(paperTasks.taskId, id));
+      : kind === "task"
+        ? await db.select({ paperId: paperTasks.paperId, title: papers.title })
+            .from(paperTasks)
+            .innerJoin(paperNotes, eq(paperNotes.paperId, paperTasks.paperId))
+            .innerJoin(papers, eq(papers.id, paperTasks.paperId))
+            .where(eq(paperTasks.taskId, id))
+        : await db.select({ paperId: paperBenchmarks.paperId, title: papers.title })
+            .from(paperBenchmarks)
+            .innerJoin(paperNotes, eq(paperNotes.paperId, paperBenchmarks.paperId))
+            .innerJoin(papers, eq(papers.id, paperBenchmarks.paperId))
+            .where(eq(paperBenchmarks.benchmarkId, id));
   // 배너는 사람이 보는 제목 목록이라 이 리포의 문서화된 관례대로 localeCompare다(enrich-targets.ts
   // byCodeUnit 도크의 구분 — 저장돼 기준선이 되는 순서만 코드유닛). 동제목(예: "(제목 없음)" 복수)은
   // paperId 코드유닛으로 결정론을 지킨다.
@@ -186,8 +193,9 @@ export async function recentEntityRevisions(db: Db, limit: number): Promise<Feed
     [...new Set(rows.filter((r) => r.entityKind === kind).map((r) => r.entityId))];
   const methodIds = idsOf("method");
   const taskIds = idsOf("task");
+  const benchmarkIds = idsOf("benchmark");
   // kind별 한 번 + 제목 한 번(N+1 금지). 빈 배열 가드는 왕복 절약(paperTitles와 같은 관례).
-  const [methodRows, taskRows, titleOf] = await Promise.all([
+  const [methodRows, taskRows, benchmarkRows, titleOf] = await Promise.all([
     methodIds.length === 0
       ? []
       : db.select({ id: methods.id, slug: methods.slug, name: methods.name }).from(methods)
@@ -196,19 +204,24 @@ export async function recentEntityRevisions(db: Db, limit: number): Promise<Feed
       ? []
       : db.select({ id: tasks.id, slug: tasks.slug, name: tasks.name }).from(tasks)
           .where(inArray(tasks.id, taskIds)),
+    benchmarkIds.length === 0
+      ? []
+      : db.select({ id: benchmarks.id, slug: benchmarks.slug, name: benchmarks.name }).from(benchmarks)
+          .where(inArray(benchmarks.id, benchmarkIds)),
     paperTitles(db, [...new Set(rows.map((r) => r.sourcePaperId).filter((x): x is string => x != null))]),
   ]);
   const nameOf = {
     method: new Map(methodRows.map((r) => [r.id, r])),
     task: new Map(taskRows.map((r) => [r.id, r])),
+    benchmark: new Map(benchmarkRows.map((r) => [r.id, r])),
   };
 
   const out: FeedRow[] = [];
   for (const r of rows) {
     const entity = nameOf[r.entityKind].get(r.entityId);
-    // 엔티티가 안 풀리면 행을 버린다. 생산 경로엔 method·task의 hard delete가 없어(병합도
-    // status='merged'로 남는다) 오는 일이 없지만, 다형 테이블이라 FK가 못 막아 주는 자리다 —
-    // 이름 없는 행을 피드에 세우는 것보다 빼는 쪽이 덜 틀린다.
+    // 엔티티가 안 풀리면 행을 버린다. 생산 경로엔 세 엔티티 모두 hard delete가 없어(병합도
+    // status='merged'로 남는다 — benchmarks.status도 동형) 오는 일이 없지만, 다형 테이블이라
+    // FK가 못 막아 주는 자리다 — 이름 없는 행을 피드에 세우는 것보다 빼는 쪽이 덜 틀린다.
     if (entity === undefined) continue;
     out.push({
       kind: r.entityKind, slug: entity.slug, name: entity.name, sectionKey: r.sectionKey,

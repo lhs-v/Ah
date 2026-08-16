@@ -16,7 +16,8 @@ import { describe, it, expect } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { createTestDb, seedMinimalNote, type TestDb } from "../helpers/db";
 import {
-  papers, methods, tasks, paperMethods, paperTasks, entitySections, entityRevisions, SECTION_KEYS,
+  papers, methods, tasks, benchmarks, paperMethods, paperTasks, paperBenchmarks,
+  entitySections, entityRevisions, SECTION_KEYS,
 } from "@/db/schema";
 import { PASS_D_VERSION } from "@/notes/prompts";
 import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
@@ -28,7 +29,7 @@ import { ingestPassD, type IngestPassDResult } from "@/notes/ingest-pass-d";
  * 모든 단언을 손대야 하면 그 압력이 "칸을 나누지 말자"로 작용한다. toEqual이므로 검사는 여전히 전 칸이다.
  */
 function counts(over: Partial<IngestPassDResult>): IngestPassDResult {
-  return { created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0, ...over };
+  return { created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null, ...over };
 }
 
 /**
@@ -48,6 +49,22 @@ async function seedMethod(db: TestDb, slug: string, paperCount: number) {
     paperIds.push(p.id);
   }
   return { id: m.id, slug, paperIds: paperIds.sort() };
+}
+
+/** 벤치마크 하나 + 논문 n편 — seedMethod와 동형(링크 테이블만 paper_benchmarks). `over`로 links·hfId를
+ *  미리 채워 "비어 있을 때만" 가드를 상대할 수 있다. */
+async function seedBenchmark(
+  db: TestDb, slug: string, paperCount: number, over: Partial<typeof benchmarks.$inferInsert> = {},
+) {
+  const [b] = await db.insert(benchmarks).values({ name: slug, slug, origin: "cwc", ...over }).returning();
+  const paperIds: string[] = [];
+  for (let i = 0; i < paperCount; i++) {
+    const [p] = await db.insert(papers).values({ title: `${slug}-p${i}` }).returning();
+    await seedMinimalNote(db, p.id);
+    await db.insert(paperBenchmarks).values({ paperId: p.id, benchmarkId: b.id, source: "cwc" });
+    paperIds.push(p.id);
+  }
+  return { id: b.id, slug, paperIds: paperIds.sort() };
 }
 
 async function seedTask(db: TestDb, slug: string, paperCount: number) {
@@ -537,5 +554,179 @@ describe("ingestPassD — 잠긴 절", () => {
     expect(await revisionsOf(db)).toEqual([]);
     expect((await sectionOf(db, "method", m.id, "definition")).text).toBe("내 정의");
     expect(await selectEnrichTargets(db, 10)).toEqual([]);
+  });
+});
+
+/**
+ * benchmark links·hfId 인입(벤치마크 엔티티 Task 5). 계약 셋:
+ *   ① **비어 있을 때만** 채운다 — 사람 확인을 거친 값을 나중 LLM 출력이 덮지 않는다(§5 인입 규칙).
+ *   ② 빈 배열은 저장하지 않는다(null 유지) — []가 저장되면 ①의 가드가 그 행을 영구히 "채워짐"으로
+ *      보아 이후 회차의 탐색 성공이 인입되지 못한다(링크 quotes의 [] 금지와 같은 함정).
+ *   ③ 절 판정과 **독립** — 절이 전부 no_change여도 links는 채워지고 기준선도 전진한다.
+ * 그리고 경계 하나: hfId는 unique라 다른 벤치마크가 선점했으면 **그 필드만 포기**한다 — 여기서 죽으면
+ * 트랜잭션 전체(절·기준선)가 되돌아가 이 벤치마크가 매 회차 같은 충돌로 재시도되는 무한 루프가 된다.
+ */
+describe("ingestPassD — benchmark links·hfId", () => {
+  const HF_LINK = {
+    kind: "hf" as const, url: "https://huggingface.co/datasets/openai/humaneval", reason: "HF 공식 dataset",
+  };
+  const LINKS_RAW = JSON.stringify({
+    definition: "no_change", usage: "no_change", links: [HF_LINK], hfId: "openai/humaneval",
+  });
+
+  async function benchRow(db: TestDb, id: string) {
+    const [row] = await db.select().from(benchmarks).where(eq(benchmarks.id, id));
+    return row;
+  }
+
+  it("비어 있던 links·hfId를 채운다 — 절 전부 no_change여도(독립) 기준선도 전진한다", async () => {
+    const db = await createTestDb();
+    const b = await seedBenchmark(db, "humaneval", 1);
+    const r = await ingestPassD(db, await targetOf(db, "humaneval"), LINKS_RAW);
+
+    expect(r).toEqual(counts({ noChange: 2, benchmark: { linksFilled: true, hfIdFilled: true, hfIdConflict: false } }));
+    const row = await benchRow(db, b.id);
+    expect(row.links).toEqual([HF_LINK]);
+    expect(row.hfId).toBe("openai/humaneval");
+    expect(await selectEnrichTargets(db, 10)).toEqual([]); // links 인입이 수렴을 깨지 않는다
+  });
+
+  it("🔴 이미 채워진 links·hfId는 덮지 않는다(비어 있을 때만 — 사람 확인 값 보호)", async () => {
+    const db = await createTestDb();
+    const existing = [{ kind: "official" as const, url: "https://humaneval.example.com", reason: "사람이 확인" }];
+    const b = await seedBenchmark(db, "humaneval", 1, { links: existing, hfId: "human/checked" });
+
+    const r = await ingestPassD(db, await targetOf(db, "humaneval"), LINKS_RAW);
+
+    expect(r.benchmark).toEqual({ linksFilled: false, hfIdFilled: false, hfIdConflict: false });
+    const row = await benchRow(db, b.id);
+    expect(row.links).toEqual(existing);
+    expect(row.hfId).toBe("human/checked");
+  });
+
+  it("빈 배열(탐색했는데 못 찾음)은 저장하지 않는다 — null 유지라 다음 탐색 성공이 인입된다", async () => {
+    const db = await createTestDb();
+    const b = await seedBenchmark(db, "humaneval", 1);
+    const target = await targetOf(db, "humaneval");
+
+    const empty = JSON.stringify({ definition: "no_change", usage: "no_change", links: [], hfId: null });
+    const r1 = await ingestPassD(db, target, empty);
+    expect(r1.benchmark).toEqual({ linksFilled: false, hfIdFilled: false, hfIdConflict: false });
+    expect((await benchRow(db, b.id)).links).toBeNull(); // []가 저장되면 아래 두 번째 인입이 막힌다
+
+    // 다음 회차(새 논문 등으로 재선정)의 탐색 성공이 실제로 들어온다 — ②가 지키는 경로.
+    const r2 = await ingestPassD(db, target, LINKS_RAW);
+    expect(r2.benchmark?.linksFilled).toBe(true);
+    expect((await benchRow(db, b.id)).links).toEqual([HF_LINK]);
+  });
+
+  it("hfId를 다른 벤치마크가 선점했으면 그 필드만 포기한다 — 인입(절·이력·links)은 산다", async () => {
+    const db = await createTestDb();
+    // 충돌 상대 — 게이트에 안 걸리게 논문 없이 행만 만든다.
+    await db.insert(benchmarks).values({ name: "선점", slug: "taken", origin: "cwc", hfId: "openai/humaneval" });
+    const b = await seedBenchmark(db, "humaneval", 1);
+
+    const r = await ingestPassD(db, await targetOf(db, "humaneval"), LINKS_RAW);
+
+    expect(r).toEqual(counts({ noChange: 2, benchmark: { linksFilled: true, hfIdFilled: false, hfIdConflict: true } }));
+    const row = await benchRow(db, b.id);
+    expect(row.hfId).toBeNull(); // 포기 — 죽으면 매 회차 같은 충돌로 재시도된다
+    expect(row.links).toEqual([HF_LINK]); // 나머지 필드는 산다
+    expect((await revisionsOf(db)).map((x) => x.action)).toEqual(["no_change", "no_change"]); // 기준선도 산다
+    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+  });
+
+  it("개념 대상이면 result.benchmark가 null이고 벤치마크 테이블을 건드리지 않는다", async () => {
+    const db = await createTestDb();
+    await seedMethod(db, "softmax", 1);
+
+    const r = await ingestPassD(db, await targetOf(db, "softmax"), LINKS_RAW);
+
+    expect(r.benchmark).toBeNull();
+    expect(await db.select().from(benchmarks)).toEqual([]);
+  });
+
+  // 아래 두 케이스가 없으면 hfId 블록을 links 블록 안으로 중첩하는(또는 반대) 뮤턴트가 통과한다 —
+  // 위 케이스들은 전부 두 필드 동반이거나 둘 다 무효라 결합을 못 가른다(리뷰 실측). 실전 최빈형이
+  // 정확히 "한쪽만 발견"이라(공식 페이지·github만 찾고 HF엔 없는 벤치마크) 결합은 그 최빈형에서
+  // 찾은 것을 영구 유실시킨다.
+  it("links만 와도(hfId null) 저장된다 — 실전 최빈형(HF 미발견·github만 발견)", async () => {
+    const db = await createTestDb();
+    const b = await seedBenchmark(db, "humaneval", 1);
+    const gh = { kind: "github" as const, url: "https://github.com/openai/human-eval", reason: "저장소 확인" };
+    const raw = JSON.stringify({ definition: "no_change", usage: "no_change", links: [gh], hfId: null });
+
+    const r = await ingestPassD(db, await targetOf(db, "humaneval"), raw);
+
+    expect(r.benchmark).toEqual({ linksFilled: true, hfIdFilled: false, hfIdConflict: false });
+    const row = await benchRow(db, b.id);
+    expect(row.links).toEqual([gh]);
+    expect(row.hfId).toBeNull();
+  });
+
+  it("hfId만 와도(links 무응답) 저장된다 — 두 필드는 상호 독립", async () => {
+    const db = await createTestDb();
+    const b = await seedBenchmark(db, "humaneval", 1);
+    const raw = JSON.stringify({ definition: "no_change", usage: "no_change", hfId: "openai/humaneval" });
+
+    const r = await ingestPassD(db, await targetOf(db, "humaneval"), raw);
+
+    expect(r.benchmark).toEqual({ linksFilled: false, hfIdFilled: true, hfIdConflict: false });
+    const row = await benchRow(db, b.id);
+    expect(row.hfId).toBe("openai/humaneval");
+    expect(row.links).toBeNull();
+  });
+
+  it("links가 선채움이어도 hfId는 채워진다 — 가드는 필드별이다(두 isNull을 한 WHERE로 합치면 빨개진다)", async () => {
+    const db = await createTestDb();
+    const existing = [{ kind: "official" as const, url: "https://humaneval.example.com", reason: "사람이 확인" }];
+    const b = await seedBenchmark(db, "humaneval", 1, { links: existing });
+
+    const r = await ingestPassD(db, await targetOf(db, "humaneval"), LINKS_RAW);
+
+    expect(r.benchmark).toEqual({ linksFilled: false, hfIdFilled: true, hfIdConflict: false });
+    const row = await benchRow(db, b.id);
+    expect(row.links).toEqual(existing); // 선채움 불변
+    expect(row.hfId).toBe("openai/humaneval");
+  });
+
+  // it.each(파싱 전면 실패 계열, 위 no_change 블록)의 벤치마크판 1건 — unparsed 착지가 links·hfId
+  // 무기록·기준선 전진과 **함께** 성립하는지는 kind 갈래가 있는 이쪽에서만 볼 수 있다.
+  it("파싱 전면 실패도 벤치마크에서 같은 계약 — unparsed 착지·links·hfId 무기록·기준선 전진", async () => {
+    const db = await createTestDb();
+    const b = await seedBenchmark(db, "humaneval", 1);
+
+    const r = await ingestPassD(db, await targetOf(db, "humaneval"), "{ 이건 JSON이 아니다 ");
+
+    expect(r).toEqual(counts({ unparsed: 2, benchmark: { linksFilled: false, hfIdFilled: false, hfIdConflict: false } }));
+    const row = await benchRow(db, b.id);
+    expect(row.links).toBeNull();
+    expect(row.hfId).toBeNull();
+    expect((await revisionsOf(db)).map((x) => x.action)).toEqual(["no_change", "no_change"]);
+    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+  });
+
+  // 원자성 프로브의 벤치마크판(기법은 위 "원자성(엔티티 단위)" 블록의 probe_break_last 그대로).
+  // links·hfId 인입이 트랜잭션 **밖**(특히 앞)으로 옮겨지면, 이력이 깨진 회차에 links만 남아
+  // "기준선은 옛것인데 links만 새것"이 된다 — 그 뮤턴트가 여기서만 빨개진다.
+  it("이력 기록이 깨지면 links·hfId도 함께 되돌아간다(같은 트랜잭션 — 원자성의 벤치마크판)", async () => {
+    const db = await createTestDb();
+    const b = await seedBenchmark(db, "atomic-bench", 1);
+    const target = await targetOf(db, "atomic-bench");
+    await db.execute(
+      sql.raw(`alter table entity_revisions add constraint probe_break_last check (section_key <> '${FAIL_KEY}')`),
+    );
+    const raw = JSON.stringify({
+      ...Object.fromEntries(SECTION_KEYS.map((k) => [k, { text: `${k} 본문`, reason: "r" }])),
+      links: [HF_LINK], hfId: "openai/humaneval",
+    });
+
+    await expect(ingestPassD(db, target, raw)).rejects.toThrow();
+
+    expect(await db.select().from(entitySections)).toEqual([]);
+    expect(await revisionsOf(db)).toEqual([]);
+    const row = await benchRow(db, b.id);
+    expect(row.links).toBeNull();
+    expect(row.hfId).toBeNull();
   });
 });

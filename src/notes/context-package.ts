@@ -6,7 +6,7 @@
 //   고쳤지만 이 줄이 남아 옛 원천을 가리키고 있었다 — 08-04 정정)·거절 피드(§5d — 해당 논문 note_* rejected).
 // 전량 로드 금지 — 컬럼 투영·상한. 예산: 이웃 ≤12·거절 ≤10.
 import { and, desc, eq, inArray, or } from "drizzle-orm";
-import { papers, citations, myAreas, tasks, methods, classifyInbox, paperTasks, paperMethods } from "@/db/schema";
+import { papers, citations, myAreas, tasks, methods, benchmarks, classifyInbox, paperTasks, paperMethods, paperBenchmarks } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { NOTE_INBOX_KINDS } from "./ingest-note";
 
@@ -22,6 +22,11 @@ export type SystemPackage = {
   // 1차는 ingestPassB의 결정론 드롭). 결정론 드롭이 최종 보루라 이건 LLM 안내용일 뿐이다.
   linkedTaskSlugs: string[];
   linkedConceptSlugs: string[];
+  // 벤치마크 채널(벤치마크 엔티티 Task 4·h1-6): active 벤치마크 어휘. 개념(conceptSlugs)과 달리 name도
+  // 싣는 이유 — 노트는 원 표기("AIME 2024")로 언급하는데 slug(aime-2024)만 주면 LLM이 같은 것임을
+  // 못 접고 isNew 발명으로 낸다(dedup이 뒤에서 접긴 하지만 어휘 재사용이 1차다). linked는 재제안 금지 줄 합류.
+  benchmarks: Array<{ slug: string; name: string }>;
+  linkedBenchmarkSlugs: string[];
 };
 
 export async function buildFactPackage(db: Db, paperId: string): Promise<FactPackage> {
@@ -49,7 +54,7 @@ export async function buildFactPackage(db: Db, paperId: string): Promise<FactPac
 }
 
 export async function buildSystemPackage(db: Db, paperId: string): Promise<SystemPackage> {
-  const [areaRows, taskRows, conceptRows, rejectedRows, linkedTaskRows, linkedConceptRows] = await Promise.all([
+  const [areaRows, taskRows, conceptRows, rejectedRows, linkedTaskRows, linkedConceptRows, benchmarkRows, linkedBenchmarkRows] = await Promise.all([
     // active만 — merged Area가 Pass B 후보로 나가면 "병합돼 사라진 Area 제안"이 된다(Task 4 자가 리뷰 ①).
     db.select({ slug: myAreas.slug, name: myAreas.name }).from(myAreas).where(eq(myAreas.status, "active")),
     db.select({ slug: tasks.slug }).from(tasks),
@@ -67,6 +72,9 @@ export async function buildSystemPackage(db: Db, paperId: string): Promise<Syste
     // A-2(§1) — 이 논문에 이미 연결된 task/concept(재제안 금지 안내용, 2차 방어).
     db.select({ slug: tasks.slug }).from(paperTasks).innerJoin(tasks, eq(tasks.id, paperTasks.taskId)).where(eq(paperTasks.paperId, paperId)),
     db.select({ slug: methods.slug }).from(paperMethods).innerJoin(methods, eq(methods.id, paperMethods.methodId)).where(eq(paperMethods.paperId, paperId)),
+    // 벤치마크 어휘(h1-6) — active만(merged는 죽은 slug: conceptSlugs의 pending 제외와 같은 원칙).
+    db.select({ slug: benchmarks.slug, name: benchmarks.name }).from(benchmarks).where(eq(benchmarks.status, "active")),
+    db.select({ slug: benchmarks.slug }).from(paperBenchmarks).innerJoin(benchmarks, eq(benchmarks.id, paperBenchmarks.benchmarkId)).where(eq(paperBenchmarks.paperId, paperId)),
   ]);
   const rejectedRecent = rejectedRows
     .filter((r) => (r.payload as { paperId?: string })?.paperId === paperId)
@@ -79,5 +87,7 @@ export async function buildSystemPackage(db: Db, paperId: string): Promise<Syste
     rejectedRecent,
     linkedTaskSlugs: linkedTaskRows.map((r) => r.slug).filter(Boolean),
     linkedConceptSlugs: linkedConceptRows.map((r) => r.slug).filter(Boolean),
+    benchmarks: benchmarkRows,
+    linkedBenchmarkSlugs: linkedBenchmarkRows.map((r) => r.slug).filter(Boolean),
   };
 }

@@ -15,7 +15,7 @@
  *     삼으면 []와의 차집합 = 링크 전량이 새 논문으로 오판된다).
  */
 import { and, eq } from "drizzle-orm";
-import { entityRevisions, entitySections, methods, tasks } from "@/db/schema";
+import { benchmarks, entityRevisions, entitySections, methods, tasks } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { loadEntitySections, type EntityKind, type SectionKey } from "./entity-description";
 
@@ -29,11 +29,17 @@ export type SectionEditResult = { ok: true } | { ok: false; error: string };
 async function entityExists(db: Db, kind: EntityKind, id: string): Promise<boolean> {
   const rows = kind === "method"
     ? await db.select({ id: methods.id }).from(methods).where(eq(methods.id, id))
-    : await db.select({ id: tasks.id }).from(tasks).where(eq(tasks.id, id));
+    : kind === "task"
+      ? await db.select({ id: tasks.id }).from(tasks).where(eq(tasks.id, id))
+      : await db.select({ id: benchmarks.id }).from(benchmarks).where(eq(benchmarks.id, id));
   return rows.length > 0;
 }
 
-const NOT_FOUND = (kind: EntityKind) => (kind === "method" ? "해당 개념이 없습니다" : "해당 분야가 없습니다");
+// kind별 명사를 명시 분기로 둔다(템플릿 문자열이 아니라) — 조사(이/가)가 받침에 갈려 한 틀로 못 접는다.
+const NOT_FOUND = (kind: EntityKind) =>
+  kind === "method" ? "해당 개념이 없습니다"
+  : kind === "task" ? "해당 분야가 없습니다"
+  : "해당 벤치마크가 없습니다";
 
 export async function saveUserSection(
   db: Db, kind: EntityKind, id: string, key: SectionKey, text: string,
@@ -41,7 +47,7 @@ export async function saveUserSection(
   // 빈 본문(공백뿐 포함) 거부 — "절을 지우고 싶은 것"과 "잠그고 싶은 것"은 다른 행위다.
   // 지우기(절 삭제)는 이 API의 어휘에 없고, 필요해지면 별도 이름으로 만든다(revert처럼).
   if (text.trim() === "") return { ok: false, error: "빈 본문은 저장할 수 없습니다" };
-  // 트랜잭션 밖 검증으로 충분한 이유: method·task에는 hard delete 경로가 없다(병합도
+  // 트랜잭션 밖 검증으로 충분한 이유: 세 엔티티 모두 hard delete 경로가 없다(병합도
   // status='merged'로 남는다 — entity-history.ts recentEntityRevisions 주석과 같은 사실).
   // "있다가 사라지는" 경쟁이 없으므로 존재 확인을 쓰기와 묶을 필요가 없다.
   if (!(await entityExists(db, kind, id))) return { ok: false, error: NOT_FOUND(kind) };

@@ -1,7 +1,7 @@
 /**
  * Pass D 후보 선별(설계 §5 / 스키마 계약은 schema.ts entityRevisions 헤더).
  *
- * 이 파일이 정하는 것은 "이번 회차에 어느 개념·분야를 LLM에 다시 물을 것인가"다. 넓으면
+ * 이 파일이 정하는 것은 "이번 회차에 어느 개념·분야·벤치마크를 LLM에 다시 물을 것인가"다. 넓으면
  * softmax(47편)·dropout(43편)처럼 논문이 많이 붙은 개념이 **매 회차** 후보로 올라와 구독을 태우고,
  * 좁으면 새 논문이 들어와도 페이지가 낡은 채 남는다. 그래서 조건이 둘이고 **OR**다:
  *
@@ -25,7 +25,8 @@
  */
 import { and, desc, eq } from "drizzle-orm";
 import {
-  entityRevisions, methods, paperMethods, paperNotes, paperTasks, tasks, SECTION_KEYS,
+  benchmarks, entityRevisions, methods, paperBenchmarks, paperMethods, paperNotes, paperTasks,
+  tasks, SECTION_KEYS,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { PASS_D_VERSION } from "@/notes/prompts";
@@ -49,6 +50,7 @@ export type EnrichTarget = {
    * name·slug와 함께 쓰는 값이라 매칭률에 직접 걸린다(softmax는 47편 중 19편에서만 이름이 나온다).
    * `tasks`에는 이 컬럼이 **없어** 분야는 항상 빈 배열이다 — 호출자가 kind 분기를 또 쓰지 않도록
    * 여기서 정규화한다(없는 값을 만들어 채우는 게 아니라, "분야엔 별칭 개념이 없다"를 빈 집합으로 표현).
+   * `benchmarks`에는 컬럼이 실재해(methods.aliases 동형) 그대로 싣는다.
    */
   aliases: string[];
   /**
@@ -132,7 +134,7 @@ function ordered(targets: EnrichTarget[]): EnrichTarget[] {
  * 보통 회차에는 남은 자리를 전부 가져간다. 백로그를 빨리 태우고 싶으면 `enrichLimitPerRun`을 올린다.
  *
  * 두 큐 각각은 `ordered()`로 완전히 결정론이고, 큐 배정도 `newPaperIds.length`만 보므로 전체가 결정론이다.
- * limit은 회차 예산이라 **두 kind를 합친 뒤** 자른다(kind마다 limit을 따로 주면 회당 호출 수가 배로 뛴다).
+ * limit은 회차 예산이라 **세 kind를 합친 뒤** 자른다(kind마다 limit을 따로 주면 회당 호출 수가 배로 뛴다).
  *
  * export인 이유: 이 정책이 이 파일에서 가장 손댈 만한 부분인데, 큐 고갈·홀수 예산·한쪽만 존재 같은
  * 경계를 DB 시드로 만들어 내려면 테스트가 훨씬 길고 둔해진다(형제 `select-targets.ts`의 `rank`는
@@ -201,16 +203,31 @@ async function linkedEntities(db: Db, kind: EntityKind): Promise<LinkedEntity[]>
           .innerJoin(methods, eq(methods.id, paperMethods.methodId))
           // 재료 = 링크 ∧ 노트(위 도크). 발췌가 보는 술어와 같아야 기준선이 거짓말을 하지 않는다.
           .innerJoin(paperNotes, eq(paperNotes.paperId, paperMethods.paperId))
-      : (
-          await db
-            .select({
-              id: tasks.id, slug: tasks.slug, name: tasks.name,
-              cwcDescription: tasks.description, paperId: paperTasks.paperId,
-            })
-            .from(paperTasks)
-            .innerJoin(tasks, eq(tasks.id, paperTasks.taskId))
-            .innerJoin(paperNotes, eq(paperNotes.paperId, paperTasks.paperId))
-        ).map((r) => ({ ...r, aliases: [] as string[] })); // tasks엔 aliases 컬럼이 없다(위 타입 주석)
+      : kind === "task"
+        ? (
+            await db
+              .select({
+                id: tasks.id, slug: tasks.slug, name: tasks.name,
+                cwcDescription: tasks.description, paperId: paperTasks.paperId,
+              })
+              .from(paperTasks)
+              .innerJoin(tasks, eq(tasks.id, paperTasks.taskId))
+              .innerJoin(paperNotes, eq(paperNotes.paperId, paperTasks.paperId))
+          ).map((r) => ({ ...r, aliases: [] as string[] })) // tasks엔 aliases 컬럼이 없다(위 타입 주석)
+        : (
+            await db
+              .select({
+                id: benchmarks.id, slug: benchmarks.slug, name: benchmarks.name,
+                aliases: benchmarks.aliases, paperId: paperBenchmarks.paperId,
+              })
+              .from(paperBenchmarks)
+              .innerJoin(benchmarks, eq(benchmarks.id, paperBenchmarks.benchmarkId))
+              // 술어 동형 — 이 innerJoin을 빼면 게이트가 세는 논문과 발췌가 보는 논문이 갈린다(위 도크).
+              .innerJoin(paperNotes, eq(paperNotes.paperId, paperBenchmarks.paperId))
+            // 벤치마크엔 CWC 원천 설명 층이 없다(benchmarks에 description 컬럼 자체가 없다) — null 고정.
+            // isEmptyPage가 절 유무만으로 자연 판정하고, 시드 직후 전부 빈 페이지라 빈 페이지 우선이
+            // 이들을 앞세우는 것이 **의도된 동작**이다(신생 개념과 동형 — 플랜 Self-Review).
+          ).map((r) => ({ ...r, cwcDescription: null }));
 
   const out = new Map<string, LinkedEntity>();
   for (const r of rows) {
@@ -311,11 +328,12 @@ async function candidatesOfKind(db: Db, kind: EntityKind): Promise<EnrichTarget[
     .map((g) => ({ ...g, sections: sections.get(g.id) ?? {} }));
 }
 
-/** 이번 회차의 보강 대상. 두 kind를 합쳐 순위를 매기고 limit(회차 예산)으로 자른다. */
+/** 이번 회차의 보강 대상. 세 kind를 합쳐 순위를 매기고 limit(회차 예산)으로 자른다. */
 export async function selectEnrichTargets(db: Db, limit: number): Promise<EnrichTarget[]> {
-  const [methodTargets, taskTargets] = await Promise.all([
+  const [methodTargets, taskTargets, benchmarkTargets] = await Promise.all([
     candidatesOfKind(db, "method"),
     candidatesOfKind(db, "task"),
+    candidatesOfKind(db, "benchmark"),
   ]);
-  return rankEnrichTargets([...methodTargets, ...taskTargets], limit);
+  return rankEnrichTargets([...methodTargets, ...taskTargets, ...benchmarkTargets], limit);
 }

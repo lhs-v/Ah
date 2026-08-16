@@ -3,12 +3,12 @@
 // 같은 (paperId, kind, slug)의 rejected/pending 이 있으면 스킵. LLM 판단이 아니라 대조다.
 import { createHash } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { papers, paperNotes, classifyInbox, methods, tasks, paperTasks, paperMethods } from "@/db/schema";
+import { papers, paperNotes, classifyInbox, methods, tasks, paperTasks, paperMethods, benchmarks, paperBenchmarks } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { parsePassAOutput, parsePassBOutput, SUMMARY_KEY, type NoteSections } from "./types";
 import { verifyAnchors } from "./verify-anchors";
 import { PASS_A_VERSION, PASS_B_VERSION } from "./prompts";
-import { resolveNewConcepts } from "./concept-dedup";
+import { resolveNewConcepts, resolveNewBenchmarks } from "./concept-dedup";
 
 export function sourceHashOf(fullText: string | null): string {
   return createHash("sha256").update(fullText ?? "").digest("hex").slice(0, 32);
@@ -51,17 +51,18 @@ export async function ingestPassA(
   await db.insert(paperNotes).values(values).onConflictDoUpdate({ target: paperNotes.paperId, set: values });
 }
 
-/** note_* 인박스 kind 3종 — 단일 원천(SSOT). 적립은 여기, 노출은 H-2a부터 갈린다:
- *  classify GET(4섹션)은 전량 제외 · status-data(nav 뱃지)는 note_area_suggest만 제외(task_link·concept_link는 포함)
- *  · inbox-data는 note_task_link·note_concept_link를 별도 쿼리로 노출(area_suggest는 §5e에 따라 제외). */
-export const NOTE_INBOX_KINDS = ["note_area_suggest", "note_task_link", "note_concept_link"] as const;
+/** note_* 인박스 kind 4종 — 단일 원천(SSOT). 적립은 여기, 노출은 H-2a부터 갈린다:
+ *  classify GET(4섹션)은 전량 제외 · status-data(nav 뱃지)는 note_area_suggest만 제외(link 3종은 포함)
+ *  · inbox-data는 note_task_link·note_concept_link·note_benchmark_link를 별도 쿼리로 노출(area_suggest는
+ *  §5e에 따라 제외). note_benchmark_link는 벤치마크 엔티티 Task 4(h1-6) — 개념 채널과 완전 동형. */
+export const NOTE_INBOX_KINDS = ["note_area_suggest", "note_task_link", "note_concept_link", "note_benchmark_link"] as const;
 
 /** kind별 이름 접근자 — 값의 단일 원천은 NOTE_INBOX_KINDS. 승인분 백필(corpus/backfill-link-quotes.ts)이
  *  같은 문자열을 재타이핑하지 않도록 여기서 export한다(어긋나면 백필이 조용히 0건이 된다). */
-export const KIND_OF = { area: NOTE_INBOX_KINDS[0], task: NOTE_INBOX_KINDS[1], concept: NOTE_INBOX_KINDS[2] } as const;
+export const KIND_OF = { area: NOTE_INBOX_KINDS[0], task: NOTE_INBOX_KINDS[1], concept: NOTE_INBOX_KINDS[2], benchmark: NOTE_INBOX_KINDS[3] } as const;
 
 /** Pass B 인입 결과. deposited=인박스 적립 건수(발명·area 제안). autoApplied=기존 어휘 즉시 링크 건수(§5f #1).
- *  skippedUnknown=isNew=false인데 slug 미존재라 드롭된 건수(task+concept 합산) — 승인해도 실패하는 무효
+ *  skippedUnknown=isNew=false인데 slug 미존재라 드롭된 건수(task+concept+benchmark 합산) — 승인해도 실패하는 무효
  *  제안이라 인박스에 넣지 않지만, 신호가 조용히 사라지지 않게 러너 로그로 가시화한다.
  *  skippedRejected=재상정 가드(§5d)에 걸려 자동 적용을 건너뛴 건수 — 사람이 거절했거나 이미 인박스에
  *  pending으로 대기 중인 (paperId, kind, slug)는 자동 적용도 우회하면 안 된다(거절 기억 우회 차단). */
@@ -79,6 +80,11 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
   // 개념 dedup 게이트(§5f): 신규 개념 제안을 기존 methods와 보수적 대조해 false-new를 기존 링크로 강등.
   const existingMethods = await db.select({ slug: methods.slug, name: methods.name, aliases: methods.aliases }).from(methods).where(eq(methods.status, "active")).orderBy(methods.slug);
   const conceptLinks = resolveNewConcepts(out.conceptLinks, existingMethods.map((m) => ({ slug: m.slug, name: m.name, aliases: m.aliases ?? [] })));
+  // 벤치마크 dedup 게이트(h1-6) — 개념과 같은 카탈로그 해소 함수 계열을 쓰되 **벤치마크판**
+  // (resolveNewBenchmarks = prefix 접기 없음)이다. 근거는 concept-dedup.ts의 벤치마크판 주석 —
+  // -hard/-verified 접미는 표기 변형이 아니라 별개 벤치마크의 이름이라 prefix로 접으면 안 된다.
+  const existingBenchmarks = await db.select({ slug: benchmarks.slug, name: benchmarks.name, aliases: benchmarks.aliases }).from(benchmarks).where(eq(benchmarks.status, "active")).orderBy(benchmarks.slug);
+  const benchmarkLinks = resolveNewBenchmarks(out.benchmarkLinks, existingBenchmarks);
   // 이미 연결된 task/concept 재제안 방지(A-2·§1) — 이 논문의 현재 paperTasks/paperMethods와 대조.
   // resolveNewConcepts의 기존-강등 **이후** 적용해, 강등된 slug가 이미 linked면 그것도 재제안하지 않는다.
   // ⚠ 여기서 목록을 미리 걸러내면 안 된다(링크 quotes Task 1): 이 필터의 목적은 **인박스 재적립 방지**지
@@ -89,6 +95,9 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
   );
   const linkedConcepts = new Set(
     (await db.select({ slug: methods.slug }).from(paperMethods).innerJoin(methods, eq(methods.id, paperMethods.methodId)).where(eq(paperMethods.paperId, paperId))).map((r) => r.slug),
+  );
+  const linkedBenchmarks = new Set(
+    (await db.select({ slug: benchmarks.slug }).from(paperBenchmarks).innerJoin(benchmarks, eq(benchmarks.id, paperBenchmarks.benchmarkId)).where(eq(paperBenchmarks.paperId, paperId))).map((r) => r.slug),
   );
   // 재상정 가드(§5d) 대조 집합 — 자동 적용 루프보다 먼저 계산해야 한다. 거절/pending인 (kind,slug)는
   // 인박스 적립뿐 아니라 자동 적용도 건너뛴다(거절 기억 우회 차단·중복 방지).
@@ -109,6 +118,9 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
   );
   const methodBySlug = new Map(
     (await db.select({ id: methods.id, slug: methods.slug }).from(methods).where(eq(methods.status, "active"))).map((m) => [m.slug, m.id] as const),
+  );
+  const benchmarkBySlug = new Map(
+    (await db.select({ id: benchmarks.id, slug: benchmarks.slug }).from(benchmarks).where(eq(benchmarks.status, "active"))).map((b) => [b.slug, b.id] as const),
   );
   let autoApplied = 0;
   let skippedUnknown = 0;
@@ -155,10 +167,31 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
       });
     if (!alreadyLinked) autoApplied++; // 기존 링크 보강은 "즉시 링크 건수"가 아니다(카운터 의미 보존)
   }
+  // 벤치마크 루프(h1-6) — 위 개념 루프와 완전 동형: isNew 발명은 인박스, 기존 어휘는 coalesce upsert
+  // 자동 링크(quotes는 null일 때만 채움·source 불변), §5d 가드·미존재 드롭·적립 보호 전부 같은 판정.
+  const depositBenchmarks: typeof benchmarkLinks = [];
+  for (const p of benchmarkLinks) {
+    const alreadyLinked = linkedBenchmarks.has(p.slug);
+    if (p.isNew === true) {
+      if (!alreadyLinked) depositBenchmarks.push(p); // 이미 연결된 slug는 재제안하지 않는다(A-2·§1)
+      continue;
+    }
+    if (seen.has(`${KIND_OF.benchmark}:${p.slug}`)) { skippedRejected++; continue; } // 거절/pending 제안은 자동 적용 안 함(§5d)
+    const benchmarkId = benchmarkBySlug.get(p.slug);
+    if (!benchmarkId) { skippedUnknown++; continue; } // 무효 제안 드롭·카운트(merged 포함 — active만 링크 대상)
+    await db.insert(paperBenchmarks)
+      .values({ paperId, benchmarkId, source: "note_auto", quotes: p.quotes.length > 0 ? p.quotes : null })
+      .onConflictDoUpdate({
+        target: [paperBenchmarks.paperId, paperBenchmarks.benchmarkId],
+        set: { quotes: sql`coalesce(${paperBenchmarks.quotes}, excluded.quotes)` }, // quotes만 — source 불변
+      });
+    if (!alreadyLinked) autoApplied++; // 기존 링크 보강은 "즉시 링크 건수"가 아니다(카운터 의미 보존)
+  }
   const candidates = [
     ...(out.areaSuggest ? [{ kind: KIND_OF.area, p: out.areaSuggest }] : []),
     ...depositTasks.map((p) => ({ kind: KIND_OF.task, p })),
     ...depositConcepts.map((p) => ({ kind: KIND_OF.concept, p })),
+    ...depositBenchmarks.map((p) => ({ kind: KIND_OF.benchmark, p })),
   ];
   // 후보 0건 조기 반환은 두지 않는다 — 빈 배열 순회는 어차피 no-op이고, 출구가 하나여야
   // 아래 passBVersion 기록이 "제안 0건" 경로에서 빠지지 않는다(0건도 B가 정상 처리한 것이다).

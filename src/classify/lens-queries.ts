@@ -21,6 +21,8 @@ import {
   paperReferences,
   methods,
   paperMethods,
+  benchmarks,
+  paperBenchmarks,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { descriptionFromSections, loadEntitySections, type ResolvedDescription } from "@/classify/entity-description";
@@ -407,6 +409,124 @@ export async function conceptDetail(db: Db, slug: string): Promise<ConceptDetail
     imageUrl: method.imageUrl,
     sourcePaperArxivId: method.sourcePaperArxivId,
     sourcePaperId,
+    usage,
+  };
+}
+
+// ── 벤치마크 렌즈(/benchmarks) — 벤치마크 플랜 Task 6 ─────────────────────────
+// 위 함수들은 동결 — 여기부터는 신규 추가만(플랜 Files 제약). 목록은 tasks 목록의 행 문법
+// (이름·편수·대표작), 상세는 conceptDetail 동형 + 정체성 재료(links·hfId·aliases)다.
+
+export type BenchmarkListItem = {
+  benchmarkId: string;
+  slug: string;
+  name: string;
+  count: number; // 내 서재에서 이 벤치마크를 쓴 논문 수(distinct)
+  topTitle: string | null; // 대표작(피인용 최대 1편 제목 — taskTree와 같은 결정론)
+};
+
+/**
+ * active 벤치마크 전량(0편 포함), 편수 내림 → 이름 오름.
+ * 개념(2편+ 자동 실체화)과 다른 판단: benchmarks 테이블 자체가 이미 실체화된 카탈로그(시드·승인만
+ * 행을 만든다)라 임계가 없고, 시드 직후 링크가 아직 안 붙은 벤치마크를 숨기면 카탈로그가 화면에서
+ * 통째로 사라진다. merged 잔존 행만 제외(병합의 흔적 보존용이지 목록 대상이 아니다).
+ */
+export async function benchmarkList(db: Db): Promise<BenchmarkListItem[]> {
+  const rows = await db
+    .select({ benchmarkId: benchmarks.id, slug: benchmarks.slug, name: benchmarks.name })
+    .from(benchmarks)
+    .where(eq(benchmarks.status, "active"));
+
+  // 편수·대표작은 링크 전량을 한 번에 끌어와 메모리 집계(taskTree와 같은 방식 — N+1 금지).
+  const linkRows = await db
+    .select({
+      benchmarkId: paperBenchmarks.benchmarkId,
+      paperId: papers.id,
+      citationCount: papers.citationCount,
+      title: papers.title,
+    })
+    .from(paperBenchmarks)
+    .innerJoin(papers, eq(papers.id, paperBenchmarks.paperId));
+  type Agg = { papers: Set<string>; top: { cc: number; title: string | null } | null };
+  const agg = new Map<string, Agg>();
+  for (const r of linkRows) {
+    let a = agg.get(r.benchmarkId);
+    if (!a) {
+      a = { papers: new Set(), top: null };
+      agg.set(r.benchmarkId, a);
+    }
+    a.papers.add(r.paperId);
+    const cc = r.citationCount ?? -1;
+    // 대표작 = 피인용 최대(동률은 제목 오름 — taskTree와 같은 결정론)
+    if (a.top == null || cc > a.top.cc || (cc === a.top.cc && (r.title ?? "") < (a.top.title ?? ""))) {
+      a.top = { cc, title: r.title };
+    }
+  }
+
+  return rows
+    .map((b) => ({
+      benchmarkId: b.benchmarkId,
+      slug: b.slug,
+      name: b.name,
+      count: agg.get(b.benchmarkId)?.papers.size ?? 0,
+      topTitle: agg.get(b.benchmarkId)?.top?.title ?? null,
+    }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
+export type BenchmarkUsageRow = { id: string; title: string | null; year: string | null };
+
+/** links 한 항목 — 어휘·형태의 SSOT는 schema의 $type(← BENCHMARK_LINK_KINDS)이고 여기서 파생만 한다. */
+export type BenchmarkLinkRow = NonNullable<(typeof benchmarks.$inferSelect)["links"]>[number];
+
+export type BenchmarkDetail = {
+  benchmarkId: string;
+  slug: string;
+  name: string;
+  aliases: string[];
+  hfId: string | null;
+  /** 원본 링크 카드 재료. DB 계약(schema.ts 주석): null | 비어 있지 않은 배열 뿐 — null이면 블록 생략. */
+  links: BenchmarkLinkRow[] | null;
+  // 벤치마크엔 CWC 원천 설명 층이 없다(loadCwcDescription benchmark 즉답 null과 같은 사실) —
+  // description은 우리 층(definition 절)만으로 풀리고, 절이 없으면 { null, null }이다.
+  description: ResolvedDescription;
+  usage: BenchmarkUsageRow[]; // 내 서재 사용 논문 타임라인(연도순 — conceptDetail.usage 동형)
+};
+
+/**
+ * 벤치마크 상세: 정체성(이름·aliases·hfId)·링크 카드·정의(절)·사용 타임라인.
+ * slug 미존재 시 null(page가 notFound 처리). status를 걸지 않는 이유: merged 잔존 행의 slug가
+ * 이력·피드에 남아 있어(hard delete 없음 — entity-history.ts 주석) 상세까지 걸면 그 링크가 404가 된다.
+ */
+export async function benchmarkDetail(db: Db, slug: string): Promise<BenchmarkDetail | null> {
+  const [bench] = await db.select().from(benchmarks).where(eq(benchmarks.slug, slug));
+  if (!bench) return null;
+
+  // 내 서재 사용 논문 타임라인(연도 오름 nulls last → 제목 오름) — conceptDetail.usage와 같은 정렬.
+  const usageRows = await db
+    .select({ id: papers.id, title: papers.title, publicationDate: papers.publicationDate })
+    .from(paperBenchmarks)
+    .innerJoin(papers, eq(papers.id, paperBenchmarks.paperId))
+    .where(eq(paperBenchmarks.benchmarkId, bench.id))
+    .orderBy(sql`${papers.publicationDate} ASC NULLS LAST`, asc(papers.title));
+  const usage: BenchmarkUsageRow[] = usageRows.map((p) => ({
+    id: p.id,
+    title: p.title,
+    year: p.publicationDate?.slice(0, 4) ?? null,
+  }));
+
+  // 우리 층은 절 저장소에서 온다 — taskDetail·conceptDetail과 같은 계약. CWC 층이 없어
+  // description:null을 넘긴다(descriptionFromSections가 curated 없음 → { null, null }로 정직하게 답한다).
+  const sections = await loadEntitySections(db, "benchmark", [bench.id]);
+
+  return {
+    benchmarkId: bench.id,
+    slug: bench.slug,
+    name: bench.name,
+    aliases: bench.aliases,
+    hfId: bench.hfId,
+    links: bench.links,
+    description: descriptionFromSections({ description: null }, sections.get(bench.id)),
     usage,
   };
 }

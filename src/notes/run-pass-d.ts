@@ -45,6 +45,7 @@
  */
 import type { Db } from "@/db/client";
 import type { EnrichTarget } from "@/classify/enrich-targets";
+import type { EntityKind } from "@/classify/entity-description";
 import { collectEnrichExcerpts } from "@/classify/enrich-excerpts";
 import { SECTION_KEYS } from "@/db/schema";
 import { buildPassDPrompt } from "./prompts";
@@ -115,9 +116,24 @@ export function passDStartLine(
   return parts.join(" · ");
 }
 
+/**
+ * kind별 도구 정책(벤치마크 엔티티 Task 5) — benchmark 종만 WebSearch를 허용한다: links·hfId 수집이
+ * 그 프롬프트의 요구다(buildPassDPrompt 벤치마크 변형). 개념·분야는 undefined = `--allowedTools`
+ * 플래그 자체가 안 붙는다(buildClaudeArgs 계약 — 기존 호출과 바이트 동일).
+ *
+ * 여기 사는 이유: 러너의 callLlm 람다는 scripts/라 테스트가 못 닿는다 — "어느 종에 어떤 도구"라는
+ * **판단**은 테스트가 닿는 이 층에 두고, 람다에는 값을 그대로 claudeP로 넘기는 통과만 남긴다
+ * (claude-args.ts·note-run-guard.ts와 같은 관례).
+ */
+export function passDAllowedTools(kind: EntityKind): readonly string[] | undefined {
+  return kind === "benchmark" ? ["WebSearch"] : undefined;
+}
+
 export type PassDDeps = {
-  /** `claude -p` 호출. 러너가 모델·effort를 이미 닫아 넘긴다(여기는 프롬프트만 안다). */
-  callLlm: (prompt: string) => string;
+  /** `claude -p` 호출. 러너가 모델·effort를 이미 닫아 넘긴다(여기는 프롬프트만 안다).
+   *  `allowedTools`(Task 5)는 runPassD가 `passDAllowedTools`로 판단해 넘긴다 — undefined면 도구 플래그
+   *  없음(기존 호출과 동일). 러너 람다는 이 값을 claudeP 넷째 인자로 통과시키기만 한다. */
+  callLlm: (prompt: string, allowedTools?: readonly string[]) => string;
   /** 진행 로그. LLM 호출 **전에** 찍는다 — 회차가 길어 어느 종에서 멈췄는지 보여야 한다. */
   log?: (msg: string) => void;
   /** 프롬프트 크기 상한(논문 수). 테스트가 작은 값으로 상한 경로를 태운다. */
@@ -133,7 +149,10 @@ export async function runPassD(db: Db, target: EnrichTarget, deps: PassDDeps): P
   const capped = capEnrichTarget(target, deps.maxPapers ?? ENRICH_MAX_PAPERS);
   const excerpts = await collectEnrichExcerpts(db, capped.target, capped.shownPaperIds);
   deps.log?.(passDStartLine(target, capped, excerpts.length));
-  const raw = deps.callLlm(buildPassDPrompt({ target: capped.target, excerpts }));
+  const raw = deps.callLlm(
+    buildPassDPrompt({ target: capped.target, excerpts }),
+    passDAllowedTools(capped.target.kind),
+  );
   return ingestPassD(db, capped.target, raw);
 }
 
@@ -193,8 +212,15 @@ export function addPassDFailure(t: PassDTally): PassDTally {
   return { ...t, failedD: t.failedD + 1 };
 }
 
-/** 한 종의 결과 로그 — 여섯 칸을 그대로 노출한다(합치면 인입이 칸을 가른 일이 무효가 된다). */
+/** 한 종의 결과 로그 — 여섯 칸을 그대로 노출한다(합치면 인입이 칸을 가른 일이 무효가 된다).
+ *  benchmark면 links·hfId 결과도 잇는다 — 이 필드는 PassDTally(= job_runs.summary 계약)에 안 올라가므로
+ *  (IngestPassDResult 도크) 이 한 줄이 운영자가 채움·충돌을 보는 유일한 창이다. */
 export function passDDoneLine(target: { kind: string; slug: string }, r: IngestPassDResult): string {
-  return `완료(Pass D) ${target.kind}/${target.slug} — 생성 ${r.created}·갱신 ${r.updated}`
+  const base = `완료(Pass D) ${target.kind}/${target.slug} — 생성 ${r.created}·갱신 ${r.updated}`
     + `·no_change ${r.noChange}·동일 ${r.identical}·파싱실패 ${r.unparsed}·잠김 ${r.skippedLocked}`;
+  if (r.benchmark == null) return base;
+  const hf = r.benchmark.hfIdConflict
+    ? "hfId 충돌로 포기" // 다른 벤치마크가 선점 — 인입은 살았고 이 필드만 비었다(ingest-pass-d.ts)
+    : `hfId ${r.benchmark.hfIdFilled ? "채움" : "안 채움"}`;
+  return `${base}·links ${r.benchmark.linksFilled ? "채움" : "안 채움"}·${hf}`;
 }

@@ -298,16 +298,18 @@ function EvolutionRowView({ row, onDone }: { row: EvolutionRow; onDone: () => vo
   );
 }
 
-// ── 정리 노트 제안 카드(H-2a) — note_task_link·note_concept_link 공용 ───────
+// ── 정리 노트 제안 카드(H-2a) — note_task_link·note_concept_link·note_benchmark_link 공용 ───────
 // A-1b: 허브 "제안" 탭(paper-suggestions-tab.tsx)이 재사용하도록 export — 전역 인박스와
 // 동일 카드로 파편화 0(승인/거절 액션·스타일 모두 여기 한 곳에서만 정의).
+// benchmark(벤치마크 엔티티 Task 4)도 같은 카드다 — 승인/거절·교정 접이식은 kind 무관 공통이고
+// (같은 /api/classify 왕복, 서버가 row.kind로 분기), kind는 라벨·문구 분기에만 쓰인다.
 export function NoteSuggestionCard({
   row,
   kind,
   onDone,
 }: {
   row: NoteSuggestionRow;
-  kind: "task" | "concept";
+  kind: "task" | "concept" | "benchmark";
   onDone: () => void;
 }) {
   const [reason, setReason] = useState("");
@@ -363,7 +365,8 @@ export function NoteSuggestionCard({
     onDone();
   };
 
-  const kindLabel = kind === "task" ? "태스크 연결" : "개념 연결";
+  // Task 3 리뷰 인계: 이분(task ? A : B)이었던 라벨 — benchmark가 "개념 연결"로 오표기되지 않게 3분기.
+  const kindLabel = kind === "task" ? "태스크 연결" : kind === "concept" ? "개념 연결" : "벤치마크 연결";
 
   return (
     <Card>
@@ -394,10 +397,13 @@ export function NoteSuggestionCard({
             신규
           </span>
         )}
-        {row.isNew && kind === "concept" && (
-          // E-1 Task 4: isNew=발명(카탈로그에 없던 개념)임을 사용자가 인지하게(개념 링크에만 — task는
-          // CWC 고정 어휘라 "생성"이 아니라 인박스 확장일 뿐이라 문구가 오해를 줄 수 있어 제외).
-          <span style={{ fontSize: 11, color: "var(--muted)" }}>새 개념 생성</span>
+        {row.isNew && kind !== "task" && (
+          // E-1 Task 4: isNew=발명(카탈로그에 없던 개념/벤치마크)임을 사용자가 인지하게. task는
+          // CWC 고정 어휘라 "생성"이 아니라 인박스 확장일 뿐이라 문구가 오해를 줄 수 있어 제외.
+          // benchmark(Task 4): 승인이 benchmarks 행을 실제로 생성(origin promoted)하므로 개념과 동형 표기.
+          <span style={{ fontSize: 11, color: "var(--muted)" }}>
+            {kind === "concept" ? "새 개념 생성" : "새 벤치마크 생성"}
+          </span>
         )}
         <span style={{ fontSize: 12, color: "var(--muted)", flex: "1 1 160px", minWidth: 0 }}>
           {row.paperTitle ?? "(제목 없음)"}
@@ -636,6 +642,7 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
   const [stalled, setStalled] = useState(initial.stalled);
   const [noteTaskLinks, setNoteTaskLinks] = useState(initial.noteTaskLinks);
   const [noteConceptLinks, setNoteConceptLinks] = useState(initial.noteConceptLinks);
+  const [noteBenchmarkLinks, setNoteBenchmarkLinks] = useState(initial.noteBenchmarkLinks);
 
   const empty =
     unmapped.length === 0 &&
@@ -643,7 +650,8 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
     evolution.length === 0 &&
     stalled.length === 0 &&
     noteTaskLinks.length === 0 &&
-    noteConceptLinks.length === 0;
+    noteConceptLinks.length === 0 &&
+    noteBenchmarkLinks.length === 0;
 
   return (
     <main style={{ maxWidth: 820, margin: "0 auto", padding: "1rem" }}>
@@ -725,12 +733,12 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
         </>
       )}
 
-      {(noteTaskLinks.length > 0 || noteConceptLinks.length > 0) && (
+      {(noteTaskLinks.length > 0 || noteConceptLinks.length > 0 || noteBenchmarkLinks.length > 0) && (
         <>
           <SectionHeader
             title="정리 노트 제안"
-            count={noteTaskLinks.length + noteConceptLinks.length}
-            hint="논문 정리 노트에서 추출한 태스크·개념 연결 제안입니다. 근거 인용을 확인하고 승인·거절하세요."
+            count={noteTaskLinks.length + noteConceptLinks.length + noteBenchmarkLinks.length}
+            hint="논문 정리 노트에서 추출한 태스크·개념·벤치마크 연결 제안입니다. 근거 인용을 확인하고 승인·거절하세요."
           />
           {noteTaskLinks.map((r) => (
             <NoteSuggestionCard
@@ -746,6 +754,15 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
               row={r}
               kind="concept"
               onDone={() => setNoteConceptLinks((xs) => xs.filter((x) => x.id !== r.id))}
+            />
+          ))}
+          {/* 벤치마크 카드(벤치마크 엔티티 Task 4) — 개념 카드와 같은 문법·같은 API 왕복(서버가 kind 분기) */}
+          {noteBenchmarkLinks.map((r) => (
+            <NoteSuggestionCard
+              key={r.id}
+              row={r}
+              kind="benchmark"
+              onDone={() => setNoteBenchmarkLinks((xs) => xs.filter((x) => x.id !== r.id))}
             />
           ))}
         </>

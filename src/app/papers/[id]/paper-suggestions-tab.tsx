@@ -1,7 +1,8 @@
 "use client";
 
-// 허브 "제안" 탭(A-1b) — 논문별 note_task_link·note_concept_link를 TASK/CONCEPT 섹션으로
-// 분리 표시. 전역 /inbox와 **동일** NoteSuggestionCard·동일 /api/classify를 재사용해
+// 허브 "제안" 탭(A-1b) — 논문별 note_task_link·note_concept_link·note_benchmark_link를
+// TASK/CONCEPT/BENCHMARK 섹션으로 분리 표시(벤치마크 편입은 벤치마크 플랜 Task 6 Step 1c).
+// 전역 /inbox와 **동일** NoteSuggestionCard·동일 /api/classify를 재사용해
 // 파편화 0(한 곳 승인이 양쪽에서 즉시 소멸). 데이터는 paper-suggestions-data.loadPaperSuggestions.
 import { useState } from "react";
 import { NoteSuggestionCard } from "@/app/inbox/inbox-client";
@@ -19,14 +20,17 @@ function SectionHeader({ title, count }: { title: string; count: number }) {
 export default function PaperSuggestionsTab({
   taskLinks: initialTaskLinks,
   conceptLinks: initialConceptLinks,
+  benchmarkLinks: initialBenchmarkLinks,
 }: {
   taskLinks: NoteSuggestionRow[];
   conceptLinks: NoteSuggestionRow[];
+  benchmarkLinks: NoteSuggestionRow[];
 }) {
   const [taskLinks, setTaskLinks] = useState(initialTaskLinks);
   const [conceptLinks, setConceptLinks] = useState(initialConceptLinks);
+  const [benchmarkLinks, setBenchmarkLinks] = useState(initialBenchmarkLinks);
 
-  if (taskLinks.length === 0 && conceptLinks.length === 0) {
+  if (taskLinks.length === 0 && conceptLinks.length === 0 && benchmarkLinks.length === 0) {
     return (
       <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>
         제안 없음 — npm run notes:run으로 생성(H-1).
@@ -58,6 +62,20 @@ export default function PaperSuggestionsTab({
               row={r}
               kind="concept"
               onDone={() => setConceptLinks((xs) => xs.filter((x) => x.id !== r.id))}
+            />
+          ))}
+        </>
+      )}
+      {/* 벤치마크 섹션 — 개념 섹션 문법 그대로(카드·승인 API 공용, kind만 다름 — Task 6 Step 1c). */}
+      {benchmarkLinks.length > 0 && (
+        <>
+          <SectionHeader title="BENCHMARK" count={benchmarkLinks.length} />
+          {benchmarkLinks.map((r) => (
+            <NoteSuggestionCard
+              key={r.id}
+              row={r}
+              kind="benchmark"
+              onDone={() => setBenchmarkLinks((xs) => xs.filter((x) => x.id !== r.id))}
             />
           ))}
         </>

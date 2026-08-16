@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, tasks, paperTasks, classifyInbox, methods, paperMethods } from "@/db/schema";
-import { approveNoteTaskLink, approveNoteConceptLink, rejectSuggestion } from "@/notes/approve-suggestion";
+import { papers, tasks, paperTasks, classifyInbox, methods, paperMethods, benchmarks, paperBenchmarks } from "@/db/schema";
+import { approveNoteTaskLink, approveNoteConceptLink, approveNoteBenchmarkLink, rejectSuggestion } from "@/notes/approve-suggestion";
 
 let db: Awaited<ReturnType<typeof createTestDb>>;
 beforeEach(async () => { db = await createTestDb(); });
@@ -424,6 +424,167 @@ describe("approveNoteConceptLink", () => {
     expect(l1.source).toBe("note_auto"); // 개념 승인은 source를 승격하지 않는 기존 동작 유지
     const [l2] = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, p.id), eq(paperMethods.methodId, m2.id)));
     expect(l2.quotes).toEqual(["원본 m"]); // 기존 quotes 보존
+  });
+});
+
+// ── 벤치마크 채널(벤치마크 엔티티 Task 4·h1-6) — approveNoteConceptLink와 완전 동형 ──────────────
+async function seedBenchmarkCard(
+  db: Awaited<ReturnType<typeof createTestDb>>,
+  paperId: string,
+  slug: string,
+  isNew: boolean,
+  quotes: string[] = ["q"],
+) {
+  const [row] = await db
+    .insert(classifyInbox)
+    .values({
+      kind: "note_benchmark_link",
+      status: "pending",
+      payload: { paperId, slug, reason: "r", quotes, isNew },
+    })
+    .returning();
+  return row.id;
+}
+
+describe("approveNoteBenchmarkLink", () => {
+  it("기존 벤치마크 slug: paperBenchmarks에 source=note·quotes 동승으로 삽입, 인박스 approved + approvedAs", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [b] = await db.insert(benchmarks).values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc" }).returning();
+    const inboxId = await seedBenchmarkCard(db, p.id, "aime-2024", false, ["승인 근거 b"]);
+
+    const result = await approveNoteBenchmarkLink(db, inboxId);
+    expect(result).toEqual({ ok: true });
+
+    const links = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, p.id), eq(paperBenchmarks.benchmarkId, b.id)));
+    expect(links).toHaveLength(1);
+    expect(links[0].source).toBe("note");
+    expect(links[0].quotes).toEqual(["승인 근거 b"]);
+
+    const [inboxRow] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
+    expect(inboxRow.status).toBe("approved");
+    expect((inboxRow.payload as { approvedAs?: { slug: string; name: string } }).approvedAs).toEqual({
+      slug: "aime-2024", name: "AIME 2024",
+    });
+  });
+
+  it("isNew 벤치마크: benchmarks에 origin=promoted·status=active로 생성 후 연결(name은 labelFromSlug)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const inboxId = await seedBenchmarkCard(db, p.id, "brand-new-bench", true);
+
+    const result = await approveNoteBenchmarkLink(db, inboxId);
+    expect(result).toEqual({ ok: true });
+
+    const [newBench] = await db.select().from(benchmarks).where(eq(benchmarks.slug, "brand-new-bench"));
+    expect(newBench).toBeDefined();
+    expect(newBench.origin).toBe("promoted");
+    expect(newBench.status).toBe("active");
+    expect(newBench.name).toBe("Brand New Bench"); // C-2③ 동형: 사람이 읽는 표시명
+
+    const links = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, p.id), eq(paperBenchmarks.benchmarkId, newBench.id)));
+    expect(links).toHaveLength(1);
+    expect(links[0].source).toBe("note");
+  });
+
+  it("승인 시 dedup — false-new 벤치마크는 기존 active에 링크(새 benchmarks 생성 없음)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [exist] = await db.insert(benchmarks).values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc" }).returning();
+    // 토큰집합 동일(순서 무관) — 벤치마크 해소는 exact·alias만 쓴다(prefix 접기 없음 — 리뷰 반영).
+    const inboxId = await seedBenchmarkCard(db, p.id, "2024-aime", true);
+
+    const before = (await db.select().from(benchmarks)).length;
+    const res = await approveNoteBenchmarkLink(db, inboxId);
+    expect(res.ok).toBe(true);
+    expect((await db.select().from(benchmarks)).length).toBe(before); // 새 벤치마크 없음
+    const links = await db.select().from(paperBenchmarks).where(eq(paperBenchmarks.benchmarkId, exist.id));
+    expect(links).toHaveLength(1); // 기존에 링크
+  });
+
+  it("승인 시 벤치마크 패밀리 접미는 기존에 접지 않고 새로 생성한다(prefix 접기 없음 — 리뷰 실측 5쌍 반영)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [base] = await db.insert(benchmarks).values({ name: "SWE-bench", slug: "swe-bench", origin: "cwc" }).returning();
+    const inboxId = await seedBenchmarkCard(db, p.id, "swe-bench-verified", true);
+
+    const res = await approveNoteBenchmarkLink(db, inboxId);
+    expect(res.ok).toBe(true);
+    // Verified는 SWE-bench의 표기 변형이 아니라 별개 벤치마크 — 기존으로 접으면 잘못된 링크가 된다.
+    const [created] = await db.select().from(benchmarks).where(eq(benchmarks.slug, "swe-bench-verified"));
+    expect(created).toBeDefined();
+    expect(created.origin).toBe("promoted");
+    const links = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, p.id), eq(paperBenchmarks.benchmarkId, created.id)));
+    expect(links).toHaveLength(1);
+    expect(await db.select().from(paperBenchmarks).where(eq(paperBenchmarks.benchmarkId, base.id))).toHaveLength(0);
+  });
+
+  it("merged 벤치마크 slug(isNew=false)는 승인 실패(dead pointer 방지 — 개념 동형)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    await db.insert(benchmarks).values({ name: "dead", slug: "dead-bench", origin: "promoted", status: "merged" });
+    const inboxId = await seedBenchmarkCard(db, p.id, "dead-bench", false);
+
+    const res = await approveNoteBenchmarkLink(db, inboxId);
+    expect(res.ok).toBe(false);
+    expect(await db.select().from(paperBenchmarks)).toHaveLength(0);
+  });
+
+  it("승인 시 slug override로 다른 기존 벤치마크에 연결한다(E-1 교정 동형 — 신규 생성 없음·approvedAs 기록)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [exist] = await db.insert(benchmarks).values({ name: "GSM8K", slug: "gsm8k", origin: "cwc" }).returning();
+    const inboxId = await seedBenchmarkCard(db, p.id, "grade-school-math", true);
+
+    const before = (await db.select().from(benchmarks)).length;
+    const res = await approveNoteBenchmarkLink(db, inboxId, { slug: "gsm8k" });
+    expect(res.ok).toBe(true);
+    expect((await db.select().from(benchmarks)).length).toBe(before); // grade-school-math는 생성되지 않음
+    const links = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, p.id), eq(paperBenchmarks.benchmarkId, exist.id)));
+    expect(links).toHaveLength(1);
+
+    const [inboxRow] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
+    expect((inboxRow.payload as { approvedAs?: { slug: string; name: string } }).approvedAs).toEqual({
+      slug: "gsm8k", name: "GSM8K",
+    });
+  });
+
+  it("override.slug가 merged 벤치마크면 연결·생성 둘 다 실패(merged 가드는 override에도 적용)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    await db.insert(benchmarks).values({ name: "dead", slug: "dead-bench", origin: "promoted", status: "merged" });
+    const inboxId = await seedBenchmarkCard(db, p.id, "brand-new-bench", true);
+
+    const res = await approveNoteBenchmarkLink(db, inboxId, { slug: "dead-bench" });
+    // isNew=true라 신규 생성 경로로 가지만 slug unique 제약(merged 행이 점유)에 막혀 실패해야 한다.
+    expect(res.ok).toBe(false);
+    const rows = await db.select().from(benchmarks).where(eq(benchmarks.slug, "dead-bench"));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe("merged"); // active로 부활하지 않는다
+    expect(await db.select().from(paperBenchmarks)).toHaveLength(0);
+  });
+
+  it("기존 note_auto 링크(quotes null)에 승인이 겹치면 coalesce로 채우고, 이미 있으면 덮지 않는다", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [b1] = await db.insert(benchmarks).values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc" }).returning();
+    const [b2] = await db.insert(benchmarks).values({ name: "GSM8K", slug: "gsm8k", origin: "cwc" }).returning();
+    await db.insert(paperBenchmarks).values({ paperId: p.id, benchmarkId: b1.id, source: "note_auto" }); // quotes null
+    await db.insert(paperBenchmarks).values({ paperId: p.id, benchmarkId: b2.id, source: "note_auto", quotes: ["원본 b"] });
+
+    const idFill = await seedBenchmarkCard(db, p.id, "aime-2024", false, ["카드 인용 b"]);
+    const idKeep = await seedBenchmarkCard(db, p.id, "gsm8k", false, ["다른 인용 b"]);
+    expect((await approveNoteBenchmarkLink(db, idFill)).ok).toBe(true);
+    expect((await approveNoteBenchmarkLink(db, idKeep)).ok).toBe(true);
+
+    const [l1] = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, p.id), eq(paperBenchmarks.benchmarkId, b1.id)));
+    expect(l1.quotes).toEqual(["카드 인용 b"]); // null → 채움
+    expect(l1.source).toBe("note_auto"); // 개념 동형: 승인이 source를 승격하지 않는다
+    const [l2] = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, p.id), eq(paperBenchmarks.benchmarkId, b2.id)));
+    expect(l2.quotes).toEqual(["원본 b"]); // 기존 quotes 보존
+  });
+
+  it("kind 불일치(note_benchmark_link 행에 approveNoteConceptLink 호출) → {ok:false}, 부작용 없음", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const inboxId = await seedBenchmarkCard(db, p.id, "aime-2024", false);
+
+    const result = await approveNoteConceptLink(db, inboxId);
+    expect(result.ok).toBe(false);
+
+    const [inboxRow] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
+    expect(inboxRow.status).toBe("pending");
   });
 });
 

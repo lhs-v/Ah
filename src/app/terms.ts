@@ -16,6 +16,8 @@ export const TERM = {
   explore: { en: "Explore", ko: "탐색" },
   fields: { en: "Fields", ko: "분야" },
   concepts: { en: "Concepts", ko: "개념" },
+  // 벤치마크 엔티티 Task 6: /benchmarks h1·백링크(nav-back)·허브 칩 레인 라벨.
+  benchmarks: { en: "Benchmarks", ko: "벤치마크" },
   venues: { en: "Venues", ko: "출처" },
   authors: { en: "Authors", ko: "저자" },
   inbox: { en: "Inbox", ko: "분류 인박스" },

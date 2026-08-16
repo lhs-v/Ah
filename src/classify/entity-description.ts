@@ -51,7 +51,12 @@ export function entityDescription(row: DescriptionLayers): ResolvedDescription {
 
 // ── 절 저장소 읽기 ─────────────────────────────────────────────────────────
 
-export type EntityKind = "method" | "task";
+// schema.ts의 entity_sections/entity_revisions `entityKind` enum과 손으로 맞춘다(SECTION_KEYS처럼
+// 한 원천에서 파생하지 못하는 이유: enum 배열은 저쪽 파일 소유인데 값 export가 없고, 여기서
+// 가져가면 타입만 필요한 소비처 전부가 schema를 물게 된다 — 셋뿐인 어휘라 수동 동기가 더 싸다).
+// "benchmark"(2026-08-12 세 번째 엔티티)는 kind 분기 전부에 갈래가 붙어 있다(설계 §3 — 게이트·
+// 발췌·이력·편집·API·피드 href, 벤치마크 플랜 Task 3에서 완성).
+export type EntityKind = "method" | "task" | "benchmark";
 
 /**
  * 절 키 타입. 원천은 여기가 아니라 `schema.ts`의 `SECTION_KEYS`이고 이 타입은 거기서 **파생**한다 —
@@ -79,8 +84,8 @@ export type EntitySectionMap = Map<string, EntitySectionEntry>;
 /**
  * 엔티티 id 목록 → 절 맵. 소비처가 절 테이블을 직접 조회하지 않게 하는 단일 진입점.
  *
- * ⚠ `kind`를 반드시 건다. `entity_sections`는 다형(polymorphic)이라 `entityId`가 두 테이블 중
- * 하나를 가리키고 **FK 제약이 없다**(한 컬럼이 두 테이블을 가리킬 수 없어서). 참조 무결성이 DB가
+ * ⚠ `kind`를 반드시 건다. `entity_sections`는 다형(polymorphic)이라 `entityId`가 세 테이블 중
+ * 하나를 가리키고 **FK 제약이 없다**(한 컬럼이 여러 테이블을 가리킬 수 없어서). 참조 무결성이 DB가
  * 아니라 여기 애플리케이션 층에 있다 — kind를 빼면 method와 task의 절이 조용히 섞인다
  * (계약: tests/classify/entity-description.test.ts "kind가 다르면 섞이지 않는다").
  *
@@ -130,6 +135,10 @@ export function descriptionFromSections(
  * methods/tasks 컬럼을 직접 읽지 않게 하는 모듈 계약(파일 도크)의 연장이라 여기 산다.
  */
 export async function loadCwcDescription(db: Db, kind: EntityKind, id: string): Promise<string | null> {
+  // 벤치마크엔 CWC 원천 설명 층이 없다 — benchmarks에 description 컬럼 자체가 없다(가려진 원문이
+  // 존재하지 않는다는 사실을 null로 답한다). 게이트(enrich-targets)의 cwcDescription null 고정과
+  // 같은 판단이고, 조회 없이 즉답하는 이유도 같다 — 없는 컬럼을 물을 테이블이 없다.
+  if (kind === "benchmark") return null;
   const rows = kind === "method"
     ? await db.select({ description: methods.description }).from(methods).where(eq(methods.id, id))
     : await db.select({ description: tasks.description }).from(tasks).where(eq(tasks.id, id));

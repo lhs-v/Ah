@@ -1,5 +1,5 @@
 // /status 내부 피드 "페이지 갱신"(Pass D 프런트 Task 5 · 스펙 §7-6) — LLM(Pass D)·사용자가 우리 층
-// (개념·분야 절)의 **본문을 실제로 바꾼** 기록. "변경 소식(Events)"과 별도 섹션인 이유: 그쪽은 외부가
+// (개념·분야·벤치마크 절)의 **본문을 실제로 바꾼** 기록. "변경 소식(Events)"과 별도 섹션인 이유: 그쪽은 외부가
 // 논문에 대해 알려온 것(피인용·게재 — paper_events)이고 여기는 내부 변경이라 축이 다르다(사용자 확정
 // §7-6 — 한 피드에 섞지 않는다). 잠금 해제는 여기 못 나온다 — 해제는 이력 무기록이 계약이다
 // (section-edit.ts unlockSection: 본문 불변이라 행을 안 남긴다).
@@ -19,8 +19,15 @@ function feedRow(r: FeedRow, i: number, now: number) {
   // null(section-edit.ts:87)이고, 설령 값이 있어도 사용자 행위에 "~때문에"류 인과 덧말을 붙이면
   // 거짓이 된다(앞 리뷰 경고 1). user 행은 action 라벨 "직접 수정"이 전부다.
   const detail = r.actor === "llm" ? [r.sourcePaperTitle, r.reason].filter((x) => x != null).join(" · ") : "";
-  // 엔티티 이름 → 그 페이지(개념/분야). ?from=으로 백링크가 상태로 복귀(W2-1 규약).
-  const href = withFrom(r.kind === "method" ? `/concepts/${r.slug}` : `/tasks/${r.slug}`, "/status");
+  // 엔티티 이름 → 그 페이지(개념/분야/벤치마크). ?from=으로 백링크가 상태로 복귀(W2-1 규약).
+  // benchmark 갈래가 빠지면 이분 폴백이 /tasks/<slug> 404로 흘린다(Task 1 리뷰가 찾은 구멍 —
+  // 페이지 자체는 벤치마크 플랜 Task 6에서 생기지만 href 계약은 여기 렌더 테스트가 못박는다).
+  const href = withFrom(
+    r.kind === "method" ? `/concepts/${r.slug}`
+    : r.kind === "task" ? `/tasks/${r.slug}`
+    : `/benchmarks/${r.slug}`,
+    "/status",
+  );
   return (
     /* 실행 이력 행과 같은 행 문법 — flex·상대+절대 시각 2줄 84px 열(status/page.tsx runRow). */
     <div key={i} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
@@ -54,7 +61,7 @@ export function EntityFeedSection(props: { rows: FeedRow[]; now: number }) {
     <section>
       <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>페이지 갱신</h2>
       <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 0, marginBottom: 8 }}>
-        개념·분야 페이지의 절 본문이 실제로 바뀐 기록 — LLM 보강(Pass D)과 내 직접 수정.
+        개념·분야·벤치마크 페이지의 절 본문이 실제로 바뀐 기록 — LLM 보강(Pass D)과 내 직접 수정.
       </p>
       <div>{rows.map((r, i) => feedRow(r, i, now))}</div>
     </section>

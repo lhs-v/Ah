@@ -69,7 +69,7 @@ export const paperBenchmarks = pgTable("paper_benchmarks", {
 
 ### Task 2: CWC 시드 스텝
 
-**Files:** Modify `src/ingest/harvest-cwc.ts` · 주간 러너 배선(`seedCwcMethods` 호출부 grep — 같은 자리) · Test `tests/ingest/seed-benchmarks.test.ts`
+**Files:** Modify `src/ingest/harvest-cwc.ts` · 배선 **두 곳**(Task 2 리뷰 정정 — "seedCwcMethods 옆"은 수동 curl 전용 cwcSync 분기였다): ① `src/ops/weekly-steps.ts`의 cwc 스텝(`harvestCwcBatch` 다음 — `benchmark_dataset`을 매주 채우는 곳이 여기라 승격도 여기 있어야 스펙 §4-1 "주간 수확에 스텝 추가"가 참이 됨) ② cwcSync 라우트(수동 전체 재시드 경로) · Test `tests/ingest/seed-benchmarks.test.ts`
 
 - [ ] **Step 1: 실패 테스트**
 
@@ -106,6 +106,7 @@ it("kind=benchmark 요청이 통과한다(그 외 kind 거부는 기존 그대�
 ```
 
 - [ ] **Step 2: 구현** — 각 분기는 기존 method/task 갈래와 **같은 문법**으로(예: 게이트는 `paperBenchmarks` innerJoin `paperNotes`, `cwcDescription`은 벤치마크에 원천 설명이 없으므로 `null` 고정 — `isEmptyPage` 판정은 절 유무만으로 자연 동작). `EnrichTarget.kind`에 `'benchmark'`가 흐르면 하위(캡·프롬프트·인입)는 Task 5에서.
+- [ ] **Step 2b (Task 1 리뷰가 찾은 구멍)**: `section-edit.ts:36` `NOT_FOUND` 라벨이 benchmark에 "해당 분야가 없습니다"를 낸다 — kind별 명사로 정직하게.
 - [ ] **Step 3: GREEN + 무력화 1건**(게이트 benchmark 갈래에서 `paperNotes` innerJoin 제거 → 술어 정합 테스트 빨강) **+ Commit**
 
 ### Task 4: Pass B 벤치마크 채널 (h1-6)
@@ -128,7 +129,7 @@ it("버전 트립와이어: PASS_B_VERSION은 h1-6", () => {});
 
 **Files:** Modify `src/notes/prompts.ts`(buildPassDPrompt 변형) · `src/notes/types.ts`(PassDOutput에 links·hfId — benchmark 전용) · `src/notes/ingest-pass-d.ts`(links·hfId 인입) · `src/notes/run-pass-d.ts`(callLlm에 도구 플래그 전달) · `src/notes/claude-args.ts`(`allowedTools` 파라미터) · `scripts/note-run.ts`(benchmark kind → WebSearch) · Test 각 기존 파일 절
 
-- [ ] **Step 1: 실패 테스트**
+- [x] **Step 1: 실패 테스트**
 
 ```typescript
 it("benchmark 프롬프트는 측정 질문·웹 링크 지시를 담고 links 출력 스키마를 요구한다", () => {});
@@ -138,25 +139,38 @@ it("buildClaudeArgs(model, effort, {allowedTools})가 --allowedTools를 조립�
 it("러너 경로: benchmark target은 WebSearch 허용, method/task는 불허(호출 인자 실측)", async () => {});
 ```
 
-- [ ] **Step 2: 구현** — 프롬프트: kind가 benchmark면 명사·절 질문 교체("무엇을 어떻게 측정하는가"/"어느 논문이 어떤 용도·성적으로") + links 지시(공식/HF/GitHub/논문 — 각 항목 reason 필수, 못 찾으면 빈 배열, **추측 URL 금지**) + hfId. 파서: benchmark 출력만 `links`·`hfId` 허용(개념·분야 출력에 오면 무시 — 관용). 인입: `ingestPassD`가 target.kind benchmark일 때 절 처리 후 같은 트랜잭션에서 `benchmarks` UPDATE(`links`/`hfId` — `coalesce` SQL, 비어 있을 때만). 러너: `callLlm`이 target.kind를 받아 benchmark면 `buildClaudeArgs(..., {allowedTools: ["WebSearch"]})`.
-- [ ] **Step 3: GREEN + 무력화 2건**(links coalesce 제거 → "비어 있을 때만" 빨강 · reason 필수 제거 → 파서 테스트 빨강) **+ Commit**
+- [x] **Step 2: 구현** — 프롬프트: kind가 benchmark면 명사·절 질문 교체("무엇을 어떻게 측정하는가"/"어느 논문이 어떤 용도·성적으로") + links 지시(공식/HF/GitHub/논문 — 각 항목 reason 필수, 못 찾으면 빈 배열, **추측 URL 금지**) + hfId. 파서: benchmark 출력만 `links`·`hfId` 허용(개념·분야 출력에 오면 무시 — 관용). 인입: `ingestPassD`가 target.kind benchmark일 때 절 처리 후 같은 트랜잭션에서 `benchmarks` UPDATE(`links`/`hfId` — `coalesce` SQL, 비어 있을 때만). 러너: `callLlm`이 target.kind를 받아 benchmark면 `buildClaudeArgs(..., {allowedTools: ["WebSearch"]})`.
+- [x] **Step 3: GREEN + 무력화 2건**(links coalesce 제거 → "비어 있을 때만" 빨강 · reason 필수 제거 → 파서 테스트 빨강) **+ Commit**
+
+> **완료(e2358d5 + 리뷰 반영 c52f59b)** — 계획과 다른 판단 2곳(리뷰 타당 판정): ① 인입은 coalesce 대신 `WHERE isNull`+`returning` — 기존 행 UPDATE라 최종 상태 동일 + "실제로 채웠는가" 관측(`linksFilled`)이 공짜. ② hfId unique 충돌은 트랜잭션 안 사전 SELECT(ne(id)) 후 **그 필드만 포기**+`hfIdConflict` 집계 — 충돌로 죽으면 트랜잭션 전체 롤백→기준선 미전진→매 회차 동일 충돌 재시도 루프. 리뷰 확정 2건(개념·분야 절 라벨 긍정 단언 부재·links/hfId 상호 독립 미핀)은 c52f59b가 닫음(뮤턴트 킬 4건 실측). PASS_D_VERSION은 d1-1 유지 — 개념·분야 프롬프트 바이트 불변이 그 근거고, prompts.test의 라벨 긍정 단언 2줄이 이제 그 동결 계약의 테스트 반쪽이다(라벨을 고치면 버전 상향을 강제 상기).
 
 ### Task 6: 페이지
 
 **Files:** Create `src/app/benchmarks/page.tsx`·`src/app/benchmarks/[slug]/page.tsx` · Modify `src/app/entity-sections-view.tsx`(kind benchmark)·`src/app/entity-labels.ts`(피드 라벨)·논문 허브 칩(개념 레인 문법 — 해당 파일 grep) · `src/classify/lens-queries.ts`에 **신규 함수** `benchmarkDetail`(기존 함수 수정 금지 — 동결 존중) · Test `tests/home/` 렌더 테스트(기존 기법)
 
-- [ ] **Step 1**: `benchmarkDetail(db, slug)` — 이름·링크 카드 데이터·사용 논문 타임라인·절(loadEntitySections). 상세 페이지는 개념 페이지 동형 + **링크 카드 블록**(kind 라벨: 공식/HF/GitHub/논문 · 클릭 → 새 탭 · reason 툴팁 · links null이면 블록 생략). 목록은 tasks 목록 동형.
-- [ ] **Step 2**: 렌더 테스트(renderToStaticMarkup) — 링크 카드: links 있으면 앵커 4종 라벨, null이면 블록 없음, reason 툴팁.
-- [ ] **Step 3: curl 실측**(시드 전이라 벤치마크 0종이면 PGlite 렌더 테스트로 갈음 + 404 동작 확인) **+ Commit**
+- [x] **Step 1**: `benchmarkDetail(db, slug)` — 이름·링크 카드 데이터·사용 논문 타임라인·절(loadEntitySections). 상세 페이지는 개념 페이지 동형 + **링크 카드 블록**(kind 라벨: 공식/HF/GitHub/논문 · 클릭 → 새 탭 · reason 툴팁 · links null이면 블록 생략). 목록은 tasks 목록 동형.
+- [x] **Step 1b (Task 1 리뷰가 찾은 구멍 3곳)**: ① `src/app/status/entity-feed.tsx:23` href 삼항이 benchmark를 `/tasks/<slug>` **404**로 보냄 — `/benchmarks/<slug>` 갈래 + `:57` 설명문 갱신(스펙 §6의 "피드 자동 포함" 주장이 이 줄에서 거짓이었음). ~~Task 3에서 처리됨~~ ② `entity-sections-view.tsx:164` Markdown 선택 삼항 — benchmark는 `ConceptMarkdown`(KaTeX — 벤치마크 절에 수식·지표가 옴, CWC 내부 링크 재작성 불필요) 명시. ③ `api/palette/route.ts:97·124`가 tasks·concepts만 실음 — 벤치마크 팔레트(⌘K 검색 노출)는 **포함**(사용자가 벤치마크명으로 찾는 것이 자연스러움 — 근거 주석).
+- [x] **Step 1c (Task 4 리뷰가 찾은 구멍)**: 허브 "제안" 탭 미편입 — `src/app/papers/[id]/paper-suggestions-data.ts:16`이 kind 2종 하드코드라 벤치마크 카드가 전역 /inbox에만 뜨고 해당 논문 허브 탭엔 안 뜸. kind 배열에 `note_benchmark_link` + 탭에 벤치마크 섹션(개념 섹션 문법).
+- [x] **Step 2**: 렌더 테스트(renderToStaticMarkup) — 링크 카드: links 있으면 앵커 4종 라벨, null이면 블록 없음, reason 툴팁.
+- [x] **Step 3: curl 실측**(시드 전이라 벤치마크 0종이면 PGlite 렌더 테스트로 갈음 + 404 동작 확인) **+ Commit**
+
+> **완료(50b79f8 + 리뷰 반영 9e09776)** — Files의 `entity-labels.ts`는 무변경(두 맵이 sectionKey·action 키라 kind 무관 — 플랜 작성 시점 잔재, 피드 몫은 Task 3에서 착지). 계획 밖 필요물 3건 추가(benchmarkList·terms `benchmarks`·nav-back 허용 목록 — 없으면 `?from` 조용히 탈락). 목록은 active만·0편 포함, 상세는 merged slug도 해석(옛 링크 404 방지), LensTabs 미부착(4렌즈 동결 어휘 밖 — 진입은 피드·⌘K·허브 칩 + 리뷰 반영으로 ⌘K 정적 pages에 /benchmarks 추가). 리뷰 확정 2건(라벨 단언 동어반복·제안 탭 렌더 미핀)은 9e09776이 닫음 — 뮤턴트 킬 4건 실측. 링크 카드는 SSOT 밖 kind를 필터-후-렌더로 버림(전부 미지면 null) — **미지 kind 존재 여부는 화면이 아니라 DB 직query로 봐야 함**(§9 기록 시).
 
 ### Task 7: 운영 (코디네이터)
 
-- [ ] **선행**: 브랜치 시작 시 꺼둔 러너(`note_run_policy.enabled=false` — Self-Review ⚠ 참조)를 여기서만 되살린다
-- [ ] 마이그레이션 0043 적용 → `seedCwcBenchmarks` 수동 1회 실행 → 시드 실측(32편 → 몇 종·몇 링크) → **러너 재활성**
-- [ ] 보류 5건 이관(카드 거절 + 벤치마크 직접 생성 — MMLU·HumanEval·BIG-bench·C4·SWE-bench)
-- [ ] B 재큐잉(103편) 소진 관망 → 벤치마크 자동 링크·카드 수 실측 · 개념 링크 무손 확인
-- [ ] 1종 실보강(claude -p 1회 — WebSearch 포함): 절 품질·links 클릭 검증·호출 시간 실측 → 이상 없으면 전량(예산 그대로)
-- [ ] 수렴(게이트 잔여 0) · §9 기록(종수·links 채움률·hfId 매칭률) · master 병합
+- [x] **선행**: 브랜치 시작 시 꺼둔 러너(`note_run_policy.enabled=false` — Self-Review ⚠ 참조)를 여기서만 되살린다
+- [x] ~~마이그레이션 0043 적용~~ — **Task 3 직후로 앞당겨 실행됨**(Task 3 리뷰 발견: 게이트가 무조건 새 테이블을 조회하는데 `/status`가 정책 게이트 없이 매 로드 게이트를 부름 → 미적용 상태에서 운영 콘솔 통째 500. 러너-끄기 방어가 페이지 읽기 판을 못 덮었다 — 테이블 추가는 양방향 안전이라 선적용이 정답)
+- [x] `seedCwcBenchmarks` 수동 1회 실행 → 시드 실측(32편 → 예상 {31종, 32링크} — Task 2 리뷰 드라이런 대조) → **러너 재활성**
+- [x] 보류 5건 이관(카드 거절 + 벤치마크 직접 생성 — MMLU·HumanEval·BIG-bench·C4·SWE-bench)
+
+> **시드·이관 실측(2026-08-14)**: seedCwcBenchmarks 1회 = 정확히 **{31종, 32링크}**(드라이런 일치·hfId·links 전부 null). 보류 이관에서 플랜 전제 하나가 거짓 — **MMLU 카드는 보류가 아니라 승인돼 개념(methods `mmlu`)으로 존재**했다(d1-1 절 2·이력 4·논문 링크 4). 파편화 방지를 위해 개념→벤치마크 완전 이관: promoted 벤치마크 생성 → 링크 4건 source(note·note_auto)·quotes 보존 이동 → 개념 절·이력·행 삭제(개념 질문의 산물이라 벤치마크 Pass D가 측정 질문·links로 재생성하는 편이 옳고, 이력을 남기면 /concepts/mmlu 404 포인터가 피드에 잔존). **삭제분 백업: `storage/backups/2026-08-14-benchmark-migration-backup.json`**. 나머지 4건은 카드 거절 + source note·quotes 원문 이관(swe-bench·big-bench·c4 신규 promoted, humaneval은 시드 행에 링크만). 결과: **벤치마크 35종(cwc 31·promoted 4)·링크 40행(cwc 32·note 5·note_auto 3)**. 러너 재활성은 **enrich_limit_per_run=0**으로 — 예약 틱은 B 재큐잉만 소진하고 Pass D는 1종 실보강 검수 후 50 복원(검수-먼저).
+- [x] B 재큐잉(103편) 소진 관망 → 벤치마크 자동 링크·카드 수 실측 · 개념 링크 무손 확인
+- [x] 1종 실보강(claude -p 1회 — WebSearch 포함): 절 품질·links 클릭 검증·호출 시간 실측 → 이상 없으면 전량(예산 그대로)
+- [x] 수렴(게이트 잔여 0) · §9 기록(종수·links 채움률·hfId 매칭률) · master 병합
+
+> **§9 기록(2026-08-16 마감 실측)** — **재큐잉**: 103편 전량 h1-6, 벤치마크 자동 링크 +49(note_auto 3→52·전부 quotes 동반), 신규 카드 217장(전부 isNew — V 큐 스펙 2026-08-15-verification-line-design.md가 소급 처리 예정), 실패 0. **1종 실보강(mmlu)**: 79초·links 3건 전부 HTTP 200·hfId `cais/mmlu` 정경·절 품질 양호(KaTeX 렌더 확인) — headless WebSearch 첫 실측 성공. **전량**: D 총 99종 처리(벤치마크 35 전부 + B 재큐잉이 촉발한 개념·분야 재검토 64) — 생성 46·no_change 113·**unparsed 0·실패 0**. 벤치마크 절은 19종 생성·16종 정직 no_change(재료 부족한 마이너 종에서 무리하게 안 씀 — 원문 그대로의 의도). **links 채움률 35/35(100%)** — kind 분포 paper 30·hf 23·github 19·official 17. **hfId 매칭률 22/35(63%)**. 호출 시간: 벤치마크 종당 ~53초(50종 틱 실측). hfId 충돌("포기" 로그)은 예약 틱 stdout이 보존되지 않아 사후 grep 불가 — 수동 1종에서 0·unique 위반 0으로 정직 기록(차기 사이클에 hfIdConflict를 job_runs 요약으로 승격 검토). 수렴: 2026-08-16 21:03 실측 — 세 큐 대상 0(runNow 소비 후 기록 없이 종료).
+
+> **Task 5 리뷰가 Task 7에 넘긴 관찰**: ① headless `claude -p`가 `--allowedTools WebSearch`를 권한 프롬프트 없이 실제 허용하는지는 1종 실보강이 첫 확인 지점(인자 조립은 테스트로 검증됐지만 CLI 동작은 미실측). ② §9 기록 시 러너 로그에서 "hfId 충돌로 포기"를 grep — 관측되면 같은 HF id를 주장하는 두 벤치마크 행 = dedup 누락 신호. ③ hfId에 형식 검증 없음(플랜이 links에만 요구 — 리뷰에서 결함 아님 판정, 방어선은 1종 실보강의 사람 검수). 검수 전 착지한 오류 hfId는 수동 SQL로만 복구되며, 미래에 dedup 게이트가 hfId를 소비하기 시작하면 그때 하드닝할 것. ④ 렌더 계약: `benchmarks.links`는 DB에 `null | 비어 있지 않은 배열`만 존재한다(인입이 `[]`를 저장하지 않음 — Task 6 링크 카드는 그 둘만 상대하면 됨).
 
 ## Self-Review 메모
 

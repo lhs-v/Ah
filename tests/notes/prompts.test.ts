@@ -6,13 +6,16 @@ import {
 import type { NoteSections } from "@/notes/types";
 import type { EnrichTarget } from "@/classify/enrich-targets";
 import { EXCERPT_CHARS, type Excerpt } from "@/classify/enrich-excerpts";
+import { BENCHMARK_LINK_KINDS } from "@/db/schema";
 
 describe("prompts", () => {
   it("버전 트립와이어 — 상향은 이 테스트를 의식적으로 고치면서만(우발적 변경·되돌림 방지)", () => {
     // A는 h1-4 유지(노트 재생성은 비싸다 — 전 노트가 이 값으로 기록됨).
-    // B는 h1-5(08-11 quotes 복구 캠페인 — 프롬프트 무변경, coalesce upsert가 재실행을 복구로 만듦).
+    // B는 h1-6(08-13 벤치마크 채널 — 어휘 주입 + benchmarkLinks 출력, 개념 채널과 완전 동형).
+    // 상향으로 103편이 재큐잉되는 것은 의도다 — 재실행이 과거 노트의 벤치마크 언급(실측 62편)을
+    // 자동 링크·카드로 회수하는 경로를 겸한다(coalesce upsert라 기존 링크·quotes는 안 덮는다).
     expect(PASS_A_VERSION).toBe("h1-4");
-    expect(PASS_B_VERSION).toBe("h1-5");
+    expect(PASS_B_VERSION).toBe("h1-6");
   });
   it("Pass A: 용어 보존·JSON-only·섹션 키·원문·이웃이 프롬프트에 들어간다", () => {
     const p = buildPassAPrompt({
@@ -49,6 +52,8 @@ describe("prompts", () => {
         rejectedRecent: [{ kind: "note_area_suggest", slug: "vision" }],
         linkedTaskSlugs: [],
         linkedConceptSlugs: [],
+        benchmarks: [],
+        linkedBenchmarkSlugs: [],
       },
     });
     for (const s of ["lm", "language-modelling", "attention", "vision", "재상정하지", "areaSuggest"]) expect(p).toContain(s);
@@ -61,11 +66,33 @@ describe("prompts", () => {
       system: {
         areas: [], taskSlugs: ["t-new"], conceptSlugs: ["c-new"], rejectedRecent: [],
         linkedTaskSlugs: ["t-linked"], linkedConceptSlugs: ["c-linked"],
+        benchmarks: [], linkedBenchmarkSlugs: ["b-linked"],
       },
     });
     expect(p).toContain("재제안 금지");
     expect(p).toContain("t-linked");
     expect(p).toContain("c-linked");
+    expect(p).toContain("b-linked"); // 벤치마크 linked도 같은 줄에 합류(h1-6)
+  });
+
+  // 벤치마크 채널(벤치마크 엔티티 Task 4·h1-6) — 어휘가 프롬프트에 실제로 실리는지. 이 주입이
+  // 자동 링크의 전제다: LLM이 기존 slug를 모르면 전부 isNew=true 발명으로 내고 자동 적용이 0이 된다
+  // (07-24 wiki_pages 0행 실사고와 같은 무력화 경로 — 어휘가 비면 dedup·자동 링크가 조용히 죽는다).
+  it("Pass B(h1-6): 벤치마크 어휘(slug·name)와 benchmarkLinks 출력 형식이 들어간다", () => {
+    const p = buildPassBPrompt({
+      title: "T",
+      signals: { concepts: [], methods: [], problems: [] },
+      sectionsDigest: "d",
+      system: {
+        areas: [], taskSlugs: [], conceptSlugs: [], rejectedRecent: [],
+        linkedTaskSlugs: [], linkedConceptSlugs: [],
+        benchmarks: [{ slug: "aime-2024", name: "AIME 2024" }],
+        linkedBenchmarkSlugs: [],
+      },
+    });
+    expect(p).toContain("aime-2024");
+    expect(p).toContain("AIME 2024"); // name도 싣는다 — 노트의 원 표기("AIME 2024")를 slug로 접는 재료
+    expect(p).toContain("benchmarkLinks"); // 출력 채널이 형식 줄에 요청된다
   });
 });
 
@@ -219,5 +246,73 @@ describe("buildPassDPrompt", () => {
     });
     expect(p).toContain("# 분야: Image Classification");
     expect(p).not.toContain("# 개념:");
+  });
+
+  // 벤치마크 변형(벤치마크 엔티티 Task 5). kind가 benchmark면 명사·절 질문이 바뀌고 links·hfId 수집
+  // 지시(웹 검색)가 붙는다. 개념·분야 프롬프트는 **바이트 불변**이어야 한다 — 위 기존 단언 전부가 그
+  // 절반이고, 마지막 부정 단언이 나머지 절반이다(벤치마크 재료가 그쪽 프롬프트로 새면 빨개진다).
+  describe("벤치마크 변형", () => {
+    const bench = (over: Partial<EnrichTarget> = {}): EnrichTarget =>
+      target({ kind: "benchmark", slug: "humaneval", name: "HumanEval", cwcDescription: null, ...over });
+
+    it("명사가 '벤치마크'다", () => {
+      const p = buildPassDPrompt({ target: bench(), excerpts: [] });
+      expect(p).toContain("# 벤치마크: HumanEval");
+      expect(p).not.toContain("# 분야:");
+      expect(p).not.toContain("# 개념:");
+    });
+
+    it("절 질문이 측정(definition)·용도와 성적(usage)을 묻는다", () => {
+      const p = buildPassDPrompt({ target: bench(), excerpts: [] });
+      expect(p).toContain("무엇을 어떻게 측정하는가");
+      expect(p).toContain("어느 논문이 어떤 용도·성적으로");
+    });
+
+    it("웹 검색 links 지시 — SSOT kind 전부·reason 필수·추측 URL 금지·빈 배열 허용·hfId 예시", () => {
+      const p = buildPassDPrompt({ target: bench(), excerpts: [] });
+      expect(p).toContain("WebSearch");
+      // kind(라벨) 나열이 SSOT에서 파생됨 — schema에 kind가 늘면 여기서 빨개진다(어휘 두 벌 방지).
+      for (const k of BENCHMARK_LINK_KINDS) expect(p).toContain(`${k}(`);
+      expect(p).toContain("추측 URL 금지");
+      expect(p).toContain("reason 없는 항목은 버려진다");
+      expect(p).toContain("links는 빈 배열");
+      expect(p).toContain("openai/humaneval"); // hfId 형식 예시
+    });
+
+    it("출력 형식에 links·hfId 스키마가 실린다(kind 어휘도 SSOT에서)", () => {
+      const line = formatLine(buildPassDPrompt({ target: bench(), excerpts: [] }));
+      expect(line).toContain('"links"');
+      expect(line).toContain('"hfId"');
+      for (const k of BENCHMARK_LINK_KINDS) expect(line).toContain(`"${k}"`);
+    });
+
+    it("벤치마크에는 CWC 원문 층이 없다고 정직하게 말한다(분야의 '설명이 없다' 문구를 빌리지 않는다)", () => {
+      const p = buildPassDPrompt({ target: bench(), excerpts: [] });
+      expect(p).toContain("벤치마크에는 CWC 원문 층이 없다");
+    });
+
+    it("🔴 개념·분야 프롬프트에는 벤치마크 재료가 한 글자도 없다(바이트 불변의 부정+긍정 단언)", () => {
+      // cwcDescription: null 변형이 있는 이유: cwc 폴백 갈래가 kind 삼항을 품고 있어(벤치마크는
+      // "CWC 원문 층이 없다"로 갈린다) 그 갈래를 개념·분야에서도 실행시켜야 문구 미유입이 단언된다.
+      const conceptish = [
+        target(),
+        target({ cwcDescription: null }),
+        target({ kind: "task", slug: "s", name: "S" }),
+        target({ kind: "task", slug: "s", name: "S", cwcDescription: null }),
+      ];
+      for (const t of conceptish) {
+        const p = buildPassDPrompt({ target: t, excerpts: [] });
+        // 긍정 단언 — 개념·분야의 절 질문 원문이 그대로 산다. 부정 단언만으로는 절 라벨이 벤치마크
+        // 질문("무엇을 어떻게 측정하는가…")으로 통째로 바뀌는 뮤턴트를 못 잡는다 — 금지어 4종이 그
+        // 라벨 원문과 한 글자도 안 겹친다(리뷰 실측). PASS_D_VERSION d1-1 동결의 근거가 정확히 이
+        // 바이트 불변이라, 이 두 줄이 버전 동결 계약의 테스트 반쪽이다.
+        expect(p).toContain("무엇인가(화면에서 CWC 원문을 대체하는 자리)");
+        expect(p).toContain("내 서재에서 어떻게 쓰이는가(CWC에 대응 원천이 없는 자리)");
+        expect(p).not.toContain("links");
+        expect(p).not.toContain("WebSearch");
+        expect(p).not.toContain("hfId");
+        expect(p).not.toContain("벤치마크");
+      }
+    });
   });
 });

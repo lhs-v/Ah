@@ -54,6 +54,7 @@ export type InboxPayload = {
   totalPending: number;
   noteTaskLinks: NoteSuggestionRow[]; // H-2a: note_task_link 제안(area_suggest는 §5e에 따라 제외)
   noteConceptLinks: NoteSuggestionRow[]; // H-2a: note_concept_link 제안
+  noteBenchmarkLinks: NoteSuggestionRow[]; // 벤치마크 엔티티 Task 4(h1-6): note_benchmark_link 제안 — 개념 카드와 동형
 };
 
 export async function loadInboxData(db: Db): Promise<InboxPayload> {
@@ -148,11 +149,12 @@ export async function loadInboxData(db: Db): Promise<InboxPayload> {
     }),
   );
 
-  // note_task_link·note_concept_link 제안(H-2a) — area_suggest는 §5e에 따라 개별 승인 대상 아님(제외).
+  // note_task_link·note_concept_link·note_benchmark_link 제안(H-2a·벤치마크 Task 4) — area_suggest는
+  // §5e에 따라 개별 승인 대상 아님(제외).
   const notePending = await db
     .select()
     .from(classifyInbox)
-    .where(and(eq(classifyInbox.status, "pending"), inArray(classifyInbox.kind, ["note_task_link", "note_concept_link"])))
+    .where(and(eq(classifyInbox.status, "pending"), inArray(classifyInbox.kind, ["note_task_link", "note_concept_link", "note_benchmark_link"])))
     .orderBy(asc(classifyInbox.createdAt));
   const paperTitleById = new Map(
     (await db.select({ id: papers.id, title: papers.title }).from(papers)).map(
@@ -179,6 +181,13 @@ export async function loadInboxData(db: Db): Promise<InboxPayload> {
     .map(toNoteRow);
   // E-1: 승인 시 파편화 판단 재료(유사 후보) — 두 로더 공통 헬퍼(attachSimilarConcepts)로 채운다.
   const noteConceptLinks: NoteSuggestionRow[] = await attachSimilarConcepts(db, noteConceptLinksRaw);
+  // 벤치마크 카드(Task 4)는 유사 후보(similar)를 붙이지 않는다 — 벤치마크 표기 변형(AIME24 vs AIME 2024)은
+  // 대부분 결정론 dedup(토큰집합·prefix·alias)이 인입·승인 양쪽에서 이미 접고, "다른 이름 같은 벤치마크"의
+  // 최종 앵커는 hfId(Pass D·스키마 주석)가 맡는 설계다. 필요해지면 attachSimilarConcepts에 카탈로그
+  // 인자를 얹는 것으로 충분하다(similarConcepts 자체는 {slug,name,aliases} 대상 순수 함수).
+  const noteBenchmarkLinks: NoteSuggestionRow[] = notePending
+    .filter((r: typeof classifyInbox.$inferSelect) => r.kind === "note_benchmark_link")
+    .map(toNoteRow);
 
   // ① 승인용 Area 선택지(active만, position順).
   const areaRows = await db
@@ -199,6 +208,7 @@ export async function loadInboxData(db: Db): Promise<InboxPayload> {
     totalPending: pending.length,
     noteTaskLinks,
     noteConceptLinks,
+    noteBenchmarkLinks,
   };
 }
 

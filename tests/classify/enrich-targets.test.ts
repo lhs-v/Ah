@@ -9,7 +9,8 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb, seedMinimalNote as seedNote, type TestDb } from "../helpers/db";
 import {
-  papers, methods, tasks, paperMethods, paperTasks, entitySections, entityRevisions,
+  papers, methods, tasks, benchmarks, paperMethods, paperTasks, paperBenchmarks,
+  entitySections, entityRevisions,
 } from "@/db/schema";
 import { PASS_D_VERSION } from "@/notes/prompts";
 import { selectEnrichTargets, rankEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
@@ -67,6 +68,29 @@ async function seedTask(db: TestDb, slug: string, paperCount: number, opts: { no
     paperIds.push(id);
   }
   return { id: t.id, slug, paperIds };
+}
+
+/**
+ * 벤치마크 하나 + 논문 n편 링크(seedMethod 동형 — 새 벌이 아니라 세 번째 판이다).
+ * paper_benchmarks.source는 기본값이 없어 명시한다(cwc = CWC 시드 경로 — Task 2의 생산 경로와 같다).
+ */
+async function seedBenchmark(
+  db: TestDb, slug: string, paperCount: number,
+  opts: { notes?: boolean; aliases?: string[] } = {},
+) {
+  const [b] = await db.insert(benchmarks).values({
+    name: slug, slug, origin: "cwc", ...(opts.aliases !== undefined ? { aliases: opts.aliases } : {}),
+  }).returning();
+  const seq = ++seedSeq;
+  const paperIds: string[] = [];
+  for (let i = 0; i < paperCount; i++) {
+    const id = fixedPaperId(seq, paperCount - 1 - i);
+    await db.insert(papers).values({ id, title: `${slug}-p${i}` });
+    if (opts.notes !== false) await seedNote(db, id);
+    await db.insert(paperBenchmarks).values({ paperId: id, benchmarkId: b.id, source: "cwc" });
+    paperIds.push(id);
+  }
+  return { id: b.id, slug, paperIds };
 }
 
 /** LLM 검토 이력 1건. 실제 회차는 절마다 행을 남기지만 게이트는 최신 1건만 보므로 여기선 한 절이면 족하다. */
@@ -364,6 +388,98 @@ describe("selectEnrichTargets — method·task", () => {
 
     const out = await selectEnrichTargets(db, 10);
     expect(out.map((x) => [x.kind, x.slug])).toEqual([["task", "t-x"]]);
+  });
+});
+
+// ── benchmark — 세 번째 갈래(벤치마크 엔티티 플랜 Task 3) ────────────────────────
+// 게이트의 모든 규칙(링크∧노트 술어·기준선 차집합·전 절 잠김 제외·빈 페이지 우선)이 세 번째 kind에도
+// **같은 문법**으로 걸려야 한다. benchmark만의 차이는 하나 — cwcDescription 원천이 아예 없다
+// (benchmarks에 description 컬럼이 없다). 그래서 시드 직후 전부 빈 페이지고, 빈 페이지 우선이
+// 이들을 앞세우는 것이 의도된 동작이다(플랜 Self-Review — 신생 개념과 동형).
+describe("selectEnrichTargets — benchmark(세 번째 갈래)", () => {
+  it("benchmark도 후보가 된다 — 링크∧노트 술어·기준선 차집합 동형", async () => {
+    const db = await createTestDb();
+    const b = await seedBenchmark(db, "b-1", 2, { notes: false }); // 링크 2편, 노트 0편
+    const [pWithNote, pNoNote] = [...b.paperIds].sort();
+    await seedNote(db, pWithNote); // 한 편만 Pass A를 마쳤다
+
+    // 술어 동형: 노트 있는 편만 재료다 — 노트 없는 링크가 세이면 기준선이 거짓말을 시작한다.
+    const [t] = await selectEnrichTargets(db, 10);
+    expect(t.kind).toBe("benchmark");
+    expect(t.id).toBe(b.id);
+    expect(t.allPaperIds).toEqual([pWithNote]);
+    expect(t.newPaperIds).toEqual([pWithNote]);
+    expect(t.allPaperIds).not.toContain(pNoNote);
+
+    // 기준선 차집합 동형: 검토된 논문으로는 다시 조르지 않는다.
+    await llmReview(db, "benchmark", b.id, [pWithNote]);
+    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+
+    // 노트 없는 링크는 기준선에 굳지 않는다 — 노트가 생긴 회차에 새 논문으로 잡힌다(개념 동형).
+    await seedNote(db, pNoNote);
+    const [second] = await selectEnrichTargets(db, 10);
+    expect(second.newPaperIds).toEqual([pNoNote]);
+    expect(second.allPaperIds).toEqual([pWithNote, pNoNote].sort());
+  });
+
+  it("benchmark는 cwcDescription이 없어 시드 직후 전부 빈 페이지 — 빈 페이지 우선이 앞세운다", async () => {
+    const db = await createTestDb();
+    // 논문 수로는 진다(1 < 3). CWC 원문이 있는 기존 개념을 빈 페이지 우선으로 이겨야 한다.
+    await seedMethod(db, "m-established", 3, { description: "CWC 원문 설명" });
+    const b = await seedBenchmark(db, "b-newborn", 1);
+
+    const out = await selectEnrichTargets(db, 10);
+    expect(out.map((x) => [x.kind, x.slug])).toEqual(
+      [["benchmark", "b-newborn"], ["method", "m-established"]],
+    );
+    expect(out[0].id).toBe(b.id);
+    expect(out[0].cwcDescription).toBeNull(); // 원천 층 부재의 표현 — 빈 문자열이 아니라 null이다
+  });
+
+  it("세 kind가 한 목록에 섞여 나오고 limit은 여전히 합산 예산이다", async () => {
+    const db = await createTestDb();
+    await seedMethod(db, "m-1", 3);
+    await seedTask(db, "t-1", 2);
+    const b = await seedBenchmark(db, "b-1", 1);
+
+    // 전부 빈 페이지·전부 신선이라 순서는 새 논문 수 내림차순이다.
+    const out = await selectEnrichTargets(db, 10);
+    expect(out.map((x) => [x.kind, x.slug])).toEqual(
+      [["method", "m-1"], ["task", "t-1"], ["benchmark", "b-1"]],
+    );
+    expect(out[2].allPaperIds).toEqual(b.paperIds);
+
+    // kind별 limit이면 3이 나온다 — 세 kind를 합친 뒤 자르는 회차 예산이다(두 kind 시절 계약 그대로).
+    expect(await selectEnrichTargets(db, 2)).toHaveLength(2);
+  });
+
+  it("같은 uuid를 쓰는 세 kind의 이력이 섞이지 않는다 — benchmark만 검토돼도 나머지는 후보다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "P" }).returning();
+    await seedNote(db, p.id);
+    const shared = crypto.randomUUID();
+    await db.insert(methods).values({ id: shared, name: "x", slug: "m-x" });
+    await db.insert(tasks).values({ id: shared, name: "x", slug: "t-x" });
+    await db.insert(benchmarks).values({ id: shared, name: "x", slug: "b-x", origin: "cwc" });
+    await db.insert(paperMethods).values({ paperId: p.id, methodId: shared });
+    await db.insert(paperTasks).values({ paperId: p.id, taskId: shared });
+    await db.insert(paperBenchmarks).values({ paperId: p.id, benchmarkId: shared, source: "cwc" });
+    await llmReview(db, "benchmark", shared, [p.id]);
+
+    const out = await selectEnrichTargets(db, 10);
+    expect(out.map((x) => [x.kind, x.slug])).toEqual([["method", "m-x"], ["task", "t-x"]]);
+  });
+
+  it("benchmark의 aliases 컬럼이 그대로 실리고, 전 절 잠김은 후보에서 빠진다(동형)", async () => {
+    const db = await createTestDb();
+    const b = await seedBenchmark(db, "aime-2024", 1, { aliases: ["aime24"] });
+
+    const [t] = await selectEnrichTargets(db, 10);
+    expect(t.aliases).toEqual(["aime24"]); // 발췌(Task 5)의 바늘 — 분야와 달리 컬럼이 실재한다
+
+    await seedSection(db, "benchmark", b.id, "definition", true);
+    await seedSection(db, "benchmark", b.id, "usage", true);
+    expect(await selectEnrichTargets(db, 10)).toEqual([]);
   });
 });
 

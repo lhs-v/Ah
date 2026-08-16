@@ -27,4 +27,25 @@ describe("buildClaudeArgs", () => {
   it("-p는 항상 첫 인자", () => {
     expect(buildClaudeArgs("sonnet", "low")[0]).toBe("-p");
   });
+
+  // allowedTools(벤치마크 엔티티 Task 5) — Pass D benchmark 종만 WebSearch를 허용한다. 계약의 핵심은
+  // **미지정 시 기존과 바이트 동일**이다: 이 옵션 도입이 개념·분야·Pass A/B의 기존 호출을 한 글자도
+  // 바꾸지 않아야 한다(바뀌면 그 호출들의 CLI 동작이 조용히 달라진다).
+  describe("allowedTools", () => {
+    it("allowedTools가 있으면 --allowedTools를 붙인다", () => {
+      expect(buildClaudeArgs("opus", "high", { allowedTools: ["WebSearch"] }))
+        .toEqual(["-p", "--model", "opus", "--effort", "high", "--allowedTools", "WebSearch"]);
+    });
+
+    it("여러 도구는 쉼표로 잇는다 — win32 claudeP가 shell 경유라 공백 인자를 만들지 않는다", () => {
+      expect(buildClaudeArgs(null, null, { allowedTools: ["WebSearch", "WebFetch"] }))
+        .toEqual(["-p", "--allowedTools", "WebSearch,WebFetch"]);
+    });
+
+    it("🔴 미지정·빈 옵션·빈 배열은 기존 조립과 바이트 동일(기존 호출 불변 계약)", () => {
+      expect(buildClaudeArgs("sonnet", "low", undefined)).toEqual(buildClaudeArgs("sonnet", "low"));
+      expect(buildClaudeArgs("sonnet", "low", {})).toEqual(["-p", "--model", "sonnet", "--effort", "low"]);
+      expect(buildClaudeArgs(null, null, { allowedTools: [] })).toEqual(["-p"]);
+    });
+  });
 });

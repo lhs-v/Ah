@@ -2,7 +2,7 @@
 // 개정 시 해당 pass의 버전을 올려야 재생성 판정이 작동한다(§7 리스크 3).
 import { NOTE_SECTIONS, type NoteSection, type NoteSections, type NoteSignals } from "./types";
 import type { FactPackage, SystemPackage } from "./context-package";
-import { SECTION_KEYS } from "@/db/schema";
+import { BENCHMARK_LINK_KINDS, SECTION_KEYS } from "@/db/schema";
 import type { EntityKind, EntitySectionEntry, SectionKey } from "@/classify/entity-description";
 // EXCERPT_CHARS는 값으로 가져온다 — 아래 PASS_D_EXCERPT_RULE이 그 숫자를 LLM에게 말해 주기 때문에
 // 문자열로 복제하면 수집 쪽 상수를 고치는 순간 프롬프트가 조용히 거짓말을 한다(같은 사실을 두 곳이
@@ -26,7 +26,11 @@ export const PASS_A_VERSION = "h1-4";
 // 빈 링크만 채우므로(ingest-note.ts), 재실행 103편이 note_auto 334링크의 버려졌던 근거 인용을
 // 되살린다. ⚠ PASS_D_VERSION은 이 큐가 소진된 **뒤에** 올린다 — 먼저 올리면 D가 낡은 발췌로
 // 도장을 받아 개선이 페이지에 영영 안 닿는다(플랜 2026-08-08 Task 4·5의 순서 가드).
-export const PASS_B_VERSION = "h1-5";
+// h1-6 (2026-08-13): 벤치마크 채널(벤치마크 엔티티 Task 4) — SystemPackage의 벤치마크 어휘 주입 +
+// 출력에 benchmarkLinks(개념 채널과 완전 동형: 기존 어휘는 자동 링크, 발명은 note_benchmark_link 카드).
+// 상향으로 103편이 재큐잉되는 것은 의도다 — 재실행이 과거 노트의 벤치마크 언급(실측 62편)을 자동
+// 링크·카드로 회수하는 경로를 겸한다(자동 적용이 coalesce upsert라 기존 개념·태스크 링크는 안 덮는다).
+export const PASS_B_VERSION = "h1-6";
 
 // Pass D(개념·분야 절 보강)는 논문이 아니라 **개념·분야**가 단위라 A/B와 값 계열을 공유하지 않는다 —
 // 그래서 "h1-4"가 아니라 자기 계열("d1-0")에서 출발한다. A/B가 논문 노트를 다시 만드는 것과 달리
@@ -46,6 +50,9 @@ export const PASS_B_VERSION = "h1-5";
 // d1-1 (2026-08-11): 프롬프트 변경 없음 — 발췌 품질 캠페인의 2단. 링크 quotes(백필 283 + B 재실행
 // 신규 205)를 수집기가 좌표로 쓰게 된 뒤의 전량 재검토다(매칭률 50.7%→58.2% 상태에서 페이지에 반영).
 // B 큐 소진(0) 확인 후 올렸다 — 순서 가드(위 PASS_B_VERSION 주석·플랜 2026-08-08 Task 5).
+// 벤치마크 변형(2026-08-14, 벤치마크 엔티티 Task 5)은 **상향 없음** — 개념·분야 프롬프트는 바이트
+// 불변이고(변형은 전부 kind==='benchmark' 분기 뒤에 있다), benchmark는 신설 kind라 이력이 0 =
+// 전량이 이미 "첫 보강" 후보다(버전을 올려 재큐잉시킬 과거 검토 자체가 없다).
 export const PASS_D_VERSION = "d1-1";
 
 const TERM_RULE =
@@ -123,11 +130,14 @@ export function buildPassBPrompt(input: {
     input.system.rejectedRecent.length > 0
       ? input.system.rejectedRecent.map((r) => `- ${r.kind}: ${r.slug}`).join("\n")
       : "(없음)";
-  // A-2(§1) 2차 방어(LLM 안내 — 1차는 ingestPassB의 결정론 드롭): 이 논문에 이미 붙은 task/concept은
-  // 재제안하지 말라고 명시. 둘 다 없으면 줄 자체를 생략(빈 목록 노이즈 방지).
-  const linked = [...input.system.linkedTaskSlugs, ...input.system.linkedConceptSlugs];
+  // A-2(§1) 2차 방어(LLM 안내 — 1차는 ingestPassB의 결정론 드롭): 이 논문에 이미 붙은
+  // task/concept/benchmark는 재제안하지 말라고 명시. 전부 없으면 줄 자체를 생략(빈 목록 노이즈 방지).
+  const linked = [...input.system.linkedTaskSlugs, ...input.system.linkedConceptSlugs, ...input.system.linkedBenchmarkSlugs];
   const linkedLine =
     linked.length > 0 ? `이미 연결됨(재제안 금지): ${linked.join(", ")}` : null;
+  // 벤치마크 어휘(h1-6): slug만이 아니라 원 표기 name도 병기 — 노트가 "AIME 2024"로 언급한 것을
+  // aime-2024로 접는 재료다(어휘 재사용이 1차 방어, dedup 강등은 2차).
+  const benchmarkVocab = input.system.benchmarks.map((b) => `${b.slug}(${b.name})`).join(", ") || "(없음)";
   return [
     `너는 논문 분류 보조자다. 아래 노트 요약을 근거로 분류·연결을 제안하라. JSON으로만 출력(설명 금지).`,
     `규칙: 확신 없으면 제안하지 마라(빈 값 허용). 모든 제안에 reason(한국어 한 줄)과 quotes(노트 anchors에서 재인용)를 달아라.`,
@@ -136,7 +146,8 @@ export function buildPassBPrompt(input: {
     `내 Area 전체 목록(이 중에서만 areaSuggest 선택):\n${areas}`,
     `Task slug 목록(이 중에서만 taskLinks 선택): ${input.system.taskSlugs.join(", ") || "(없음)"}`,
     `기존 개념 slug 목록(같은 개념이면 기존 slug 재사용, 정말 새로우면 isNew:true): ${input.system.conceptSlugs.join(", ") || "(없음)"}`,
-    `출력 형식: {"areaSuggest": {"slug","reason","quotes"}|null, "taskLinks": [{"slug","reason","quotes"}], "conceptLinks": [{"slug","reason","quotes","isNew"}]}`,
+    `기존 벤치마크 slug 목록(이 논문이 평가·실험에 실제로 쓴 벤치마크·데이터셋만 benchmarkLinks로 — 같은 벤치마크면 기존 slug 재사용, 정말 새로우면 isNew:true): ${benchmarkVocab}`,
+    `출력 형식: {"areaSuggest": {"slug","reason","quotes"}|null, "taskLinks": [{"slug","reason","quotes"}], "conceptLinks": [{"slug","reason","quotes","isNew"}], "benchmarkLinks": [{"slug","reason","quotes","isNew"}]}`,
     `# 논문: ${input.title}`,
     `# 노트 신호: ${JSON.stringify(input.signals)}`,
     `# 노트 요약:\n${input.sectionsDigest}`,
@@ -200,6 +211,33 @@ const PASS_D_SECTION_LABEL: Record<SectionKey, string> = {
   usage: "내 서재에서 어떻게 쓰이는가(CWC에 대응 원천이 없는 자리)",
 };
 
+/** 벤치마크 변형(Task 5)의 절 질문. 개념·분야의 "무엇인가/어떻게 쓰이는가"를 그대로 쓰면 definition이
+ *  백과사전식 소개가 되고 usage가 논문 나열이 된다 — 벤치마크 페이지에서 실제로 궁금한 것은 "무엇을
+ *  재는가"와 "누가 어떤 성적을 냈는가"다. Record<SectionKey, ...>라 절이 늘면 여기도 tsc가 빨개진다. */
+const PASS_D_BENCHMARK_SECTION_LABEL: Record<SectionKey, string> = {
+  definition: "무엇을 어떻게 측정하는가(대상 과업·지표·구성 — 화면의 설명 자리)",
+  usage: "내 서재에서 어느 논문이 어떤 용도·성적으로 썼는가(CWC에 대응 원천이 없는 자리)",
+};
+
+/** 링크 kind → 프롬프트 라벨. Record라 SSOT(BENCHMARK_LINK_KINDS)에 kind가 늘면 tsc가 여기서 빨개져,
+ *  아래 지시문의 kind 나열과 출력 스키마가 어휘 두 벌로 갈리는 일이 없다. */
+const BENCHMARK_LINK_KIND_LABEL: Record<(typeof BENCHMARK_LINK_KINDS)[number], string> = {
+  official: "공식 페이지", hf: "Hugging Face dataset", github: "GitHub 저장소", paper: "원 논문",
+};
+
+// links·hfId 수집 지시(benchmark 전용 — 개념·분야 프롬프트는 바이트 불변이어야 하므로 이 문단 전체가
+// kind 분기 뒤에 있다). "추측 URL 금지"가 이 문단의 심장이다: LLM은 관례("github.com/<org>/<name>")로
+// 그럴듯한 URL을 얼마든지 만들 수 있고, 그 URL은 화면에서 클릭되는 순간까지 아무도 검증하지 않는다.
+// 못 찾으면 빈 배열이 정답이라고 명시하는 것은 no_change 허가와 같은 압력 빼기다. 마지막 문장은
+// 웹 검색이 절 본문의 근거로 새는 것을 막는다 — PASS_D_GROUNDING_RULE("근거는 셋뿐")과의 정합.
+const PASS_D_BENCHMARK_LINKS_RULE =
+  "이 벤치마크의 원본 링크를 웹 검색(WebSearch)으로 **실제로 확인해** links에 담아라 — kind는 " +
+  `${BENCHMARK_LINK_KINDS.map((k) => `${k}(${BENCHMARK_LINK_KIND_LABEL[k]})`).join("·")} 중에서만 쓴다. ` +
+  "확인한 URL만 담고 기억·관례로 URL을 만들지 마라(추측 URL 금지). 못 찾은 kind는 빼라 — 하나도 못 찾으면 links는 빈 배열이다. " +
+  "각 항목의 reason에는 그 URL이 이 벤치마크의 원본이라고 판단한 근거를 한국어 한 줄로 적어라 — reason 없는 항목은 버려진다. " +
+  'Hugging Face dataset을 찾았으면 hfId에 그 dataset id(예: "openai/humaneval")를 적고, 못 찾았으면 null로 두라. ' +
+  "웹 검색은 links·hfId 확인용이다 — 절 본문(text)의 근거는 여전히 위 셋뿐이다(웹에서 읽은 설명으로 절을 쓰지 마라).";
+
 /** 노트 섹션 키 → 한국어 라벨. `언급` 발췌가 노트의 어느 대목에서 왔는지 밝히는 데만 쓴다. */
 const NOTE_SECTION_LABEL = new Map<string, string>(NOTE_SECTIONS.map((s) => [s.key, s.label]));
 
@@ -231,6 +269,11 @@ const UNTITLED_PAPER = "(제목 없음)";
  * 전 절이 잠긴 엔티티는 게이트가 후보에서 제외하므로(enrich-targets.ts `allSectionsLocked`) 요청할
  * 절이 0개인 프롬프트는 정상 경로에서 나오지 않는다. 그래도 그 입력이 오면 출력 형식이 `{}`가 되고
  * 잠금 안내가 두 절을 다 열거하므로, 결과는 "답할 것이 없다"로 정직하게 읽힌다.
+ *
+ * 벤치마크 변형(벤치마크 엔티티 Task 5): kind가 benchmark면 명사·절 질문이 바뀌고 links·hfId 수집
+ * 지시(웹 검색 — 러너가 이 종에만 WebSearch를 허용한다, run-pass-d.ts `passDAllowedTools`)와 출력
+ * 스키마가 붙는다. 갈래는 전부 `isBenchmark` 뒤에 있어 **개념·분야 프롬프트는 바이트 불변**이다 —
+ * 그래서 이 변형은 PASS_D_VERSION 상향 없이 들어간다(상수 주석의 근거).
  */
 export function buildPassDPrompt(input: {
   target: {
@@ -244,7 +287,11 @@ export function buildPassDPrompt(input: {
   excerpts: readonly Excerpt[];
 }): string {
   const { target, excerpts } = input;
-  const noun = target.kind === "method" ? "개념" : "분야";
+  const noun = target.kind === "method" ? "개념" : target.kind === "task" ? "분야" : "벤치마크";
+  // 벤치마크 변형의 갈래는 넷 전부 이 불리언 뒤에 있다(절 질문·links 지시·출력 스키마·CWC 문구) —
+  // 개념·분야 프롬프트가 바이트 불변이어야 한다는 계약의 형태다(테스트: "바이트 불변의 부정 단언").
+  const isBenchmark = target.kind === "benchmark";
+  const sectionLabel = isBenchmark ? PASS_D_BENCHMARK_SECTION_LABEL : PASS_D_SECTION_LABEL;
 
   // 잠금 판정은 `lockedAt` 하나다(entity_sections 컬럼 주석 — `actor='user'`가 아니다). 절이 아예
   // 없으면 잠기지 않은 것이고, 빈 절도 쓸 자리다.
@@ -253,7 +300,7 @@ export function buildPassDPrompt(input: {
 
   const sectionBlock = SECTION_KEYS.map((key) => {
     const cur = target.sections[key];
-    const head = `## ${key} — ${PASS_D_SECTION_LABEL[key]}`;
+    const head = `## ${key} — ${sectionLabel[key]}`;
     if (cur?.lockedAt != null)
       return `${head} [잠김]\n(사용자가 직접 쓴 절이다. 맥락으로만 읽고 **출력에 포함하지 마라** — 이 절은 고칠 수 없다.)\n${cur.text}`;
     if (cur == null || cur.text.trim() === "")
@@ -275,11 +322,27 @@ export function buildPassDPrompt(input: {
           })
           .join("\n\n");
 
-  const format = openKeys.map((k) => `"${k}": {"text": string, "reason": string} | "no_change"`).join(", ");
+  // benchmark만 절 스키마 뒤에 links·hfId가 붙는다 — kind 어휘는 지시문의 라벨 나열과 같은
+  // SSOT(BENCHMARK_LINK_KINDS)에서 파생돼 둘이 갈릴 수 없다. 배열로 모아 join하는 것은 전 절 잠김의
+  // 퇴화 입력(정상 경로에 없음 — 함수 도크)에서 `{, "links"…}` 같은 깨진 스키마를 안 만들기 위함이다.
+  const format = [
+    ...openKeys.map((k) => `"${k}": {"text": string, "reason": string} | "no_change"`),
+    ...(isBenchmark
+      ? [
+          `"links": [{"kind": ${BENCHMARK_LINK_KINDS.map((k) => `"${k}"`).join("|")}, "url": string, "reason": string}]`,
+          `"hfId": string|null`,
+        ]
+      : []),
+  ].join(", ");
   const cwc =
     target.cwcDescription != null && target.cwcDescription.trim() !== ""
       ? target.cwcDescription
-      : `(없음 — CWC에 이 ${noun}의 설명이 없다. definition 절은 발췌만으로 써야 한다.)`;
+      : isBenchmark
+        ? // 게이트가 벤치마크의 cwcDescription을 null로 고정하므로(benchmarks에 description 컬럼 자체가
+          // 없다 — enrich-targets.ts) 벤치마크는 항상 이 갈래다. "CWC에 설명이 없다"를 빌리면 있을 수도
+          // 있는 층이 비어 있다는 거짓말이 된다 — 층 자체가 없다고 정직하게 말한다.
+          "(없음 — 벤치마크에는 CWC 원문 층이 없다. definition 절은 발췌만으로 써야 한다.)"
+        : `(없음 — CWC에 이 ${noun}의 설명이 없다. definition 절은 발췌만으로 써야 한다.)`;
 
   return [
     `너는 개인 논문 서재의 ${noun} 페이지를 관리한다. 아래 ${noun}의 절을 하나씩 검토하고, **바꿀 것이 있는 절만** 새 본문을 써라. JSON으로만 출력(설명·서문 금지).`,
@@ -287,6 +350,7 @@ export function buildPassDPrompt(input: {
     PASS_D_NO_CHANGE_RULE,
     PASS_D_GROUNDING_RULE,
     PASS_D_EXCERPT_RULE,
+    ...(isBenchmark ? [PASS_D_BENCHMARK_LINKS_RULE] : []),
     [
       `출력 형식(JSON): {${format}}`,
       // 길이 지침. 숫자를 주지 않는 이유는 그 숫자가 곧 채워야 할 분량으로 읽히기 때문이다 —

@@ -11,7 +11,8 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb, seedMinimalNote as seedNote, type TestDb } from "../helpers/db";
 import {
-  papers, methods, tasks, paperMethods, paperTasks, entitySections, entityRevisions,
+  papers, methods, tasks, benchmarks, paperMethods, paperTasks, paperBenchmarks,
+  entitySections, entityRevisions,
 } from "@/db/schema";
 import { loadEntityHistory, recentEntityRevisions } from "@/classify/entity-history";
 import type { EntityKind, SectionKey } from "@/classify/entity-description";
@@ -45,9 +46,11 @@ async function seedTask(db: TestDb, slug = "t-1") {
   return t;
 }
 
+/** paper_benchmarks만 source 기본값이 없어 명시한다(cwc = Task 2 시드 경로와 같은 값). */
 async function link(db: TestDb, kind: EntityKind, entityId: string, paperId: string) {
   if (kind === "method") await db.insert(paperMethods).values({ paperId, methodId: entityId });
-  else await db.insert(paperTasks).values({ paperId, taskId: entityId });
+  else if (kind === "task") await db.insert(paperTasks).values({ paperId, taskId: entityId });
+  else await db.insert(paperBenchmarks).values({ paperId, benchmarkId: entityId, source: "cwc" });
 }
 
 /** 이력 1행. 스키마 계약대로 user 행은 passDVersion null·reviewedPaperIds []가 기본이다. */
@@ -333,6 +336,53 @@ describe("loadEntityHistory — history(접이식 이력)", () => {
 
     const v = await loadEntityHistory(db, "method", m.id);
     expect(v.history.map((h) => h.sectionKey)).toEqual(["definition", "usage"]);
+  });
+});
+
+// ── benchmark — 세 번째 갈래(벤치마크 엔티티 플랜 Task 3) ────────────────────────
+// 이 파일의 두 분기(잠긴 절 갱신 후보의 링크 조회 · 피드 nameOf)가 benchmark를 다뤄야 한다.
+// Task 1은 피드 쪽을 빈 맵으로 임시 처리해 benchmark 행이 dangling 가드로 **조용히 버려졌다** —
+// 여기가 그 임시 처리를 실제 이름 조회로 바꾸는 계약이다.
+describe("benchmark — provenance·updateCandidates·피드 이름 조회 동형", () => {
+  it("benchmark 절의 provenance·updateCandidates·피드 이름 조회가 동형이다", async () => {
+    const db = await createTestDb();
+    const [b] = await db.insert(benchmarks)
+      .values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc" }).returning();
+    await seedPaper(db, pid(1), "P1");
+    await seedPaper(db, pid(2), "P2");
+    await seedPaper(db, pid(3), "P3", { note: false }); // 링크만 있고 노트 없음 — 술어 동형 감시
+    for (const p of [pid(1), pid(2), pid(3)]) await link(db, "benchmark", b.id, p);
+    await seedSection(db, "benchmark", b.id, "definition", true);
+    await rev(db, "benchmark", b.id, {
+      action: "create", at: at(1), reviewed: [pid(1)], sourcePaperId: pid(1), reason: "첫 생성",
+    });
+
+    const v = await loadEntityHistory(db, "benchmark", b.id);
+    // provenance — 마지막 실제 변경(개념 동형).
+    expect(v.provenance.definition).toMatchObject({
+      action: "create", actor: "llm", sourcePaperId: pid(1), sourcePaperTitle: "P1",
+    });
+    // 갱신 후보 = (링크∧노트) − 기준선: 노트 없는 pid(3)은 서지 않고, 검토된 pid(1)도 빠진다.
+    expect(v.updateCandidates.definition).toEqual([{ paperId: pid(2), title: "P2" }]);
+    expect(v.history.map((h) => [h.sectionKey, h.action])).toEqual([["definition", "create"]]);
+
+    // 피드 — benchmark 행이 이름·slug를 얻어 선다(빈 맵이면 dangling 가드가 이 행을 버린다).
+    const feed = await recentEntityRevisions(db, 10);
+    expect(feed.map((f) => [f.kind, f.slug, f.name, f.action])).toEqual(
+      [["benchmark", "aime-2024", "AIME 2024", "create"]],
+    );
+  });
+
+  it("같은 uuid를 쓰는 benchmark의 이력이 method 조회에 섞이지 않는다(다형 kind 격리)", async () => {
+    const db = await createTestDb();
+    const shared = crypto.randomUUID();
+    await db.insert(methods).values({ id: shared, name: "x", slug: "m-x" });
+    await db.insert(benchmarks).values({ id: shared, name: "x", slug: "b-x", origin: "cwc" });
+    await rev(db, "benchmark", shared, { action: "create", at: at(1) });
+
+    const v = await loadEntityHistory(db, "method", shared);
+    expect(v.provenance).toEqual({});
+    expect(v.history).toEqual([]);
   });
 });
 

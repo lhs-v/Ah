@@ -54,6 +54,19 @@ describe("EntityFeedSection", () => {
     expect(html).toContain("생성");
   });
 
+  // Task 1 리뷰가 찾은 구멍: 이분 삼항이 benchmark를 /tasks/<slug>로 보냈다 — 그 경로엔 그 slug가
+  // 없어 404다. 페이지 자체는 Task 6에서 생기지만 href **계약**은 렌더 테스트가 있는 여기서 못박는다.
+  it("benchmark 행의 href는 /benchmarks/<slug>다 — /tasks 404로 흘리지 않는다", () => {
+    const html = render([
+      { ...base, kind: "benchmark", slug: "aime-2024", name: "AIME 2024",
+        action: "create", actor: "llm", reason: "첫 생성" },
+    ]);
+    expect(html).toContain(`href="/benchmarks/aime-2024?from=${encodeURIComponent("/status")}"`);
+    expect(html).not.toContain("/tasks/aime-2024");
+    // 섹션 설명문도 세 번째 엔티티를 안다 — "개념·분야 페이지의…"는 이제 반쪽 사실이다.
+    expect(html).toContain("개념·분야·벤치마크 페이지의");
+  });
+
   it("user 행 — '직접 수정'뿐, 값이 새어 들어와도 인과 덧말을 만들지 않는다", () => {
     const html = render([
       // 생산 계약(section-edit.ts)상 user_edit은 둘 다 null이지만, 렌더가 actor로 거르는지를 못박기
