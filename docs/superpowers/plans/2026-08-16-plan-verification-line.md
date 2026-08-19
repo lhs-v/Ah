@@ -126,9 +126,9 @@ it("기존 링크(quotes 있음)는 안 덮는다 — quotes coalesce(approveNot
 ```
 
 - [ ] **Step 2: 구현** — `applyBenchmarkVerdict(db, target, verdict, deps: { httpCheck })`. httpCheck는 `(url) => Promise<boolean>` 주입(실전은 GET·redirect 추적·8초 타임아웃·2xx/3xx — run-verify가 조립). slug당 한 트랜잭션. 같은 회차 순차 처리 전제(어휘 재독은 run-verify가 담당).
-- [ ] **Step 3: GREEN + 무력화 2건**(HTTP 실측 우회 → 죽은 링크 테스트만 빨강 · hfId 사전확인 제거 → 선점 테스트만 빨강) **+ Commit**
+- [x] **Step 3: GREEN + 무력화 2건**(HTTP 실측 우회 → 죽은 링크 테스트만 빨강 · hfId 사전확인 제거 → 선점 테스트만 빨강) **+ Commit**
 
-### V-Task 5: 러너 V 큐 배선 + 요약 계약
+> **완료(3779d64 + 리뷰 반영 6ba5cdc)** — 판단 이탈 7건 리뷰 타당 판정(HTTP 실측은 트랜잭션 밖 — 쓰기만 한 트랜잭션·fold는 httpCheck 안 부름·origin_paper 앵커 dedup·arXiv 없으면 LLM links 폐기(스펙 문면)·origin+foldInto는 생성(보수성)·pending 가드+jsonb 병합·auto 버킷 별도 export). **리뷰 확정 1건은 라이브 버그** — 링크 INSERT가 pending 가드 밖이라 선별~인입 창에서 수동 거절된 카드의 논문에 링크 생성(리뷰어 PGlite 재현) → 가드 UPDATE 선행·returning 논문만 upsert로 봉합. minor 반영: 주석 키 정렬(`autoRejected→vListRejected` 예외 명시 — T5 원천), quotes 대표="비어 있지 않은 quotes의 첫 카드", fold merged 실패 착지 핀, **hfId 조립 URL도 HTTP 실측**(스펙 §4 실측 범위의 의식적 확장 — 환각 hfId의 정경 슬롯 점유 차단, 실패 시 그 필드만 포기). 뮤턴트 킬 6건(feat 3+fix 3) 실측. T5 참고: httpCheck 호출 수 = links 항목 + hfId 1 — 회차 시간 추정에 반영.
 
 **Files:** Create `src/verify/run-verify.ts` · Modify `scripts/note-run.ts`·`src/ops/job-runs.ts`(NoteRunSummary)·`src/ops/status-data.ts`(이력 표기 — done-line에 V 칸) · Test Create `tests/verify/run-verify.test.ts` · Modify `tests/ops/job-runs.test.ts` 계열(요약 키 트립와이어 — 의식적 갱신)
 
