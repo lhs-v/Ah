@@ -154,8 +154,9 @@ export function addPassVUnparsed(t: PassVTally): PassVTally {
   return { ...t, vUnparsed: t.vUnparsed + 1 };
 }
 
-/** 회차 로그 1줄(스펙 §3 관측). 일곱 칸이 기본이고 파싱 실패는 있을 때만 잇는다 — 없는데 매번 찍으면
- *  소음이고, 있는데 안 찍으면 재선정 루프(다음 회차 같은 대상 재호출)가 로그에서 안 보인다. */
+/** 회차 로그 1줄(스펙 §3 관측 — 칸 구성은 플랜 V-Task 5 문구가 정본: 스펙의 여섯 칸에 '어휘' 칸을
+ *  더한 일곱 칸). 파싱 실패는 있을 때만 잇는다 — 없는데 매번 찍으면 소음이고, 있는데 안 찍으면
+ *  재선정 루프(다음 회차 같은 대상 재호출)가 로그에서 안 보인다. */
 export function passVDoneLine(t: PassVTally): string {
   const base = `검증 ${t.targetsV}종: 생성 ${t.vCreated}·접힘 ${t.vFolded}·원논문 ${t.vOriginPaper}`
     + `·거절 ${t.vRejected}·어휘 ${t.vAutoApproved}·명부 ${t.vListRejected}·실패 ${t.failedV}`;
@@ -166,15 +167,19 @@ export function passVDoneLine(t: PassVTally): string {
  *  (플랜 키 집합이 정본) 이 한 줄이 운영자가 죽은 링크·hfId 선점을 보는 **유일한 창**이다
  *  (passDDoneLine benchmark 갈래와 같은 로그 진실성 계약 — "hfId 충돌로 포기"는 스펙 §9 grep 재료). */
 export function passVTargetLine(target: Pick<BenchmarkTarget, "slug">, r: BenchmarkApplyResult): string {
-  const label: Record<BenchmarkApplyOutcome, string> = {
+  // failed 착지(apply의 던지지 않는 실패)는 예외 경로(runVerify catch)와 **한 형식**이다(V-Task 5
+  // 리뷰 minor 4 — D의 '실패 kind/slug' 관례): '완료(Pass V) … → 실패'는 접두가 착지 오독을
+  // 만든다(완료가 아니다 — 카드 pending 유지·다음 회차 재선정). passDDoneLine이 성공 전용인 것과
+  // 동형 판단이되, 형식 분기를 호출부에 두 번 적지 않으려고 여기서 가른다.
+  if (r.outcome === "failed") return `실패 benchmark/${target.slug}: ${r.failReason ?? "사유 미상"}`;
+  const label: Record<Exclude<BenchmarkApplyOutcome, "failed">, string> = {
     created: "생성", folded: "접힘", originPaper: "원논문", rejected: "거절",
-    autoApproved: "어휘 일치 승인(호출 0)", autoRejected: "명부 일치 거절(호출 0)", failed: "실패",
+    autoApproved: "어휘 일치 승인(호출 0)", autoRejected: "명부 일치 거절(호출 0)",
   };
   const parts = [`완료(Pass V) benchmark/${target.slug} → ${label[r.outcome]}(${r.slug}) — 카드 ${r.cards}장`];
   if (r.links > 0) parts.push(`links ${r.links}`);
   if (r.droppedLinks > 0) parts.push(`죽은 링크 ${r.droppedLinks} 버림`);
   if (r.hfIdConflict) parts.push("hfId 충돌로 포기");
-  if (r.failReason) parts.push(r.failReason);
   return parts.join("·");
 }
 
@@ -200,7 +205,19 @@ export async function countVerifyTargets(db: Db, limit: number): Promise<number>
 export async function runVerify(db: Db, limit: number, deps: RunVerifyDeps): Promise<PassVTally> {
   if (limit <= 0) return emptyPassVTally(0);
   const verifier = createBenchmarkVerifier({ httpCheck: deps.httpCheck ?? defaultHttpCheck });
-  const sel = await verifier.select(db, limit);
+  // 선별 격리(V-Task 5 리뷰 minor 1) — 선별은 recordRun 안에서 유일하게 종 단위 try 밖이던 던짐
+  // 지점이다: 여기서 던지면 러너의 recordRun이 회차 summary를 {error}로 대체해 **이미 끝난 A·B
+  // 집계가 이력에서 사라진다**. 격리를 러너(scripts/ — 테스트가 못 닿는다)가 아니라 여기 두는
+  // 이유는 D와 달리 V의 루프 전체가 이 파일에 살기 때문이다: 이 try로 runVerify는 **던지지 않는
+  // 계약**이 되고(아래 종 단위 try와 합쳐서), 러너는 반환 tally를 요약에 싣기만 한다. 실패 시
+  // V만 스킵(빈 tally — 로그가 말한다)·A·B 요약 보존·D 진행은 러너 구조상 자동이다.
+  let sel: VerifierSelection<BenchmarkTarget>;
+  try {
+    sel = await verifier.select(db, limit);
+  } catch (e) {
+    deps.log?.(`실패 V 큐 선별: ${formatRunError(e)} — 이 회차 V 큐 스킵(A·B·D 집계 보존)`);
+    return emptyPassVTally(0);
+  }
   let tally = emptyPassVTally(sel.autoApprove.length + sel.autoReject.length + sel.verify.length);
   deps.log?.(
     `V 큐 선별 — 어휘 ${sel.autoApprove.length}·명부 ${sel.autoReject.length}·검증 ${sel.verify.length}종(예산 ${limit})`,

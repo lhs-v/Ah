@@ -192,6 +192,21 @@ describe("runVerify — 큐 배선(순서·순차·격리)", () => {
     expect(fCard.status).toBe("approved");
   });
 
+  it("선별이 던져도 runVerify는 던지지 않는다 — V만 스킵(빈 tally)·회차 요약(A·B) 보존의 근거", async () => {
+    // V-Task 5 리뷰 minor 1: 선별은 recordRun 안에서 유일하게 종 단위 try 밖이던 던짐 지점이었다.
+    // 여기서 던지면 러너의 recordRun이 회차 summary를 {error}로 대체해 이미 끝난 A·B 집계가
+    // 이력에서 사라진다 — 격리는 테스트가 닿는 이 층(runVerify)에 산다(러너는 scripts/라 못 닿는다).
+    const broken = { select() { throw new Error("일시 DB 오류"); } } as unknown as TestDb;
+    const llm = llmMock(() => publicJson());
+    const logs: string[] = [];
+
+    const tally = await runVerify(broken, 10, { callLlm: llm.call, httpCheck: httpOk, log: (m) => logs.push(m) });
+
+    expect(tally).toEqual(emptyPassVTally(0)); // V만 스킵 — 러너는 이 반환을 요약에 싣기만 한다
+    expect(llm.calls).toHaveLength(0);
+    expect(logs.some((l) => l.includes("실패 V 큐 선별"))).toBe(true); // 조용한 스킵 금지 — 로그가 말한다
+  });
+
   it("예산 0이면 V 큐를 아예 돌지 않는다 — auto 버킷도 손대지 않는다(0 = 끔·검수 전 배치 방지)", async () => {
     const p1 = await seedPaper();
     await db.insert(benchmarks).values({ name: "MMLU", slug: "mmlu", origin: "cwc" });
@@ -243,7 +258,8 @@ describe("passVDoneLine·passVTargetLine — 로그 진실성", () => {
       vAutoApproved: 1, vListRejected: 1, vUnparsed: 1,
     };
     expect(passVDoneLine(t9)).toBe("검증 9종: 생성 2·접힘 1·원논문 1·거절 1·어휘 1·명부 1·실패 1·파싱실패 1");
-    // 파싱 실패 0이면 그 칸이 없다 — 스펙 §3 문구 그대로 일곱 칸.
+    // 파싱 실패 0이면 그 칸이 없다 — 플랜 V-Task 5 문구 그대로 일곱 칸(스펙 §3의 여섯 칸에
+    // '어휘' 칸을 더한 확장형 — 스펙 문구 갱신은 코디네이터 문서 커밋 몫).
     expect(passVDoneLine({ ...t9, targetsV: 8, doneV: 7, vUnparsed: 0 }))
       .toBe("검증 8종: 생성 2·접힘 1·원논문 1·거절 1·어휘 1·명부 1·실패 1");
   });
@@ -256,18 +272,38 @@ describe("passVDoneLine·passVTargetLine — 로그 진실성", () => {
     expect(line).toContain("hfId 충돌로 포기");
     expect(line).toContain("죽은 링크 1"); // droppedLinks는 요약 키 밖 — 이 한 줄이 유일한 창
   });
+
+  it("failed 착지는 '실패 benchmark/slug: 사유' 한 형식 — 예외 경로·D 관례와 같고 '완료' 접두를 안 쓴다", () => {
+    // V-Task 5 리뷰 minor 4: '완료(Pass V) … → 실패'는 접두가 착지 오독을 만든다(완료가 아니다 —
+    // 카드 pending 유지·다음 회차 재선정). 실패의 로그 문법은 큐마다 한 벌(D의 '실패 kind/slug' 관례).
+    const line = passVTargetLine(
+      { slug: "x-bench" },
+      { outcome: "failed", slug: "x-bench", cards: 0, links: 0, droppedLinks: 0, hfIdConflict: false, failReason: "slug 점유(원 slug까지): x-bench" },
+    );
+    expect(line).toBe("실패 benchmark/x-bench: slug 점유(원 slug까지): x-bench");
+    expect(line).not.toContain("완료");
+  });
 });
 
 describe("defaultHttpCheck — 던지지 않는 계약(실 네트워크 0 — global fetch 스텁)", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("2xx/3xx만 true — 4xx·5xx는 false", async () => {
-    vi.stubGlobal("fetch", async () => ({ status: 200, body: null }) as unknown as Response);
+    // 스텁에 ok를 실물대로 싣는다(ok = 2xx 전용) — 아래 3xx 테스트가 res.ok 좁힘 변이를 잡는 전제.
+    vi.stubGlobal("fetch", async () => ({ status: 200, ok: true, body: null }) as unknown as Response);
     expect(await defaultHttpCheck("https://ok.test")).toBe(true);
-    vi.stubGlobal("fetch", async () => ({ status: 404, body: null }) as unknown as Response);
+    vi.stubGlobal("fetch", async () => ({ status: 404, ok: false, body: null }) as unknown as Response);
     expect(await defaultHttpCheck("https://gone.test")).toBe(false);
-    vi.stubGlobal("fetch", async () => ({ status: 500, body: null }) as unknown as Response);
+    vi.stubGlobal("fetch", async () => ({ status: 500, ok: false, body: null }) as unknown as Response);
     expect(await defaultHttpCheck("https://boom.test")).toBe(false);
+  });
+
+  it("3xx도 true — redirect 추적 뒤 남는 304류(res.ok는 2xx 전용이라 그걸로 좁히면 여기가 빨개진다)", async () => {
+    // V-Task 5 리뷰 minor 3: 200/404/500만으로는 `< 400` 경계의 3xx 절반이 미핀이었다.
+    // redirect:"follow"라 3xx가 최종 응답으로 남는 경우는 Location 없는 304/302류 — 스펙 §4
+    // "2xx/3xx만 통과"의 3xx 쪽 실물 핀.
+    vi.stubGlobal("fetch", async () => ({ status: 304, ok: false, body: null }) as unknown as Response);
+    expect(await defaultHttpCheck("https://cached.test")).toBe(true);
   });
 
   it("네트워크 오류·타임아웃(AbortError)은 던지지 않고 false — apply는 이 계약을 전제로 예외를 안 잡는다", async () => {
@@ -281,7 +317,7 @@ describe("defaultHttpCheck — 던지지 않는 계약(실 네트워크 0 — gl
     let captured: RequestInit | undefined;
     vi.stubGlobal("fetch", async (_url: string | URL, init?: RequestInit) => {
       captured = init;
-      return { status: 200, body: null } as unknown as Response;
+      return { status: 200, ok: true, body: null } as unknown as Response;
     });
     await defaultHttpCheck("https://spec.test");
     expect(captured?.method).toBe("GET");

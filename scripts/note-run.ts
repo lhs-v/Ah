@@ -247,9 +247,11 @@ async function main() {
       // 벤치마크는 이 회차 D 스냅샷 밖이다** — 다음 회차 게이트(enrich-targets)가 잡는다(같은 회차
       // 재스냅샷 금지 — 검증 라인 설계 §3 수렴 계약. 이 순서를 D 뒤로 옮겨도 이 계약은 깨지지 않지만,
       // V 앞으로 dTargets 선별을 옮기면 조용히 깨진다).
-      // 선별·auto 버킷 선처리·순차 처리·종 단위 실패 격리는 전부 runVerify(src/verify/run-verify.ts)에
-      // 산다(run-pass-d 동형 — 러너는 claudeP를 닫아 넘길 뿐이고, allowedTools(WebSearch)는 검증기
-      // 선언이 callLlm 둘째 인자로 흐른다). httpCheck는 미주입 = 그쪽의 defaultHttpCheck 실전 조립.
+      // 선별·auto 버킷 선처리·순차 처리·실패 격리(종 단위 + 선별 실패 — **runVerify는 던지지 않는
+      // 계약**이라, V의 일시 DB 오류가 recordRun의 catch로 흘러 이미 끝난 A·B 집계를 {error}로
+      // 지우는 일이 없다)는 전부 runVerify(src/verify/run-verify.ts)에 산다(run-pass-d 동형 — 러너는
+      // claudeP를 닫아 넘길 뿐이고, allowedTools(WebSearch)는 검증기 선언이 callLlm 둘째 인자로
+      // 흐른다). httpCheck는 미주입 = 그쪽의 defaultHttpCheck 실전 조립.
       let vTally = emptyPassVTally(0);
       if (verifyLimit > 0) {
         vTally = await runVerify(db, verifyLimit, {
