@@ -27,8 +27,11 @@ export type BenchmarkApplyDeps = {
   httpCheck: (url: string) => Promise<boolean>;
 };
 
-/** 인입 갈래 — run-verify(V-Task 5)가 요약 키(vCreated·vFolded·vOriginPaper·vRejected·vAutoApproved·
- *  vAutoRejected·failedV)로 그대로 옮기는 이름이다(플랜 V-Task 5 Step 1의 키 집합과 1:1). */
+/** 인입 갈래 — run-verify(V-Task 5)가 요약 키로 옮기는 이름(플랜 V-Task 5 Step 1의 키 집합이 정본:
+ *  created→vCreated · folded→vFolded · originPaper→vOriginPaper · rejected→vRejected ·
+ *  autoApproved→vAutoApproved · failed→failedV. **예외 1곳: autoRejected→vListRejected** — 요약·로그
+ *  어휘는 "명부"(passVDoneLine의 "명부 f" — 거절 명부 적중)이고, 내부 outcome은 선별 버킷 이름
+ *  (autoReject)과 짝을 맞춘다). */
 export type BenchmarkApplyOutcome =
   | "created" | "folded" | "originPaper" | "rejected" | "autoApproved" | "autoRejected" | "failed";
 
@@ -68,11 +71,33 @@ async function approveCardsTo(
   bench: { id: string; slug: string; name: string },
 ): Promise<number> {
   if (cards.length === 0) return 0;
+  // **전이(가드 UPDATE)가 먼저다** — returning이 "지금 실제로 전이된 pending 카드"의 명부이고, 링크
+  // upsert는 그 명부의 논문에만 건다(V-Task 4 리뷰 확정 1). 선별~인입 창(순차 처리라 뒤 대상은
+  // 시간급)에서 사람이 인박스에서 먼저 거절한 카드가 있을 수 있는데, INSERT를 먼저(카드 전량으로)
+  // 하면 pending 가드가 링크를 안 닫아 거절된 카드의 논문에도 note_auto 링크가 남는다 — 수동 경로
+  // 우회 보장(스펙 §6)의 정면 위반이고 자동 청소 경로도 없다.
+  // payload는 jsonb `||` 병합으로 approvedAs만 얹는다(감사 기록 — approve-suggestion의 approvedAs
+  // 관례를, 행 재독 없이 원 payload(isNew 등) 보존으로).
+  const patch = JSON.stringify({ approvedAs: { slug: bench.slug, name: bench.name } });
+  const moved = await tx
+    .update(classifyInbox)
+    .set({ status: "approved", payload: sql`${classifyInbox.payload} || ${patch}::jsonb` })
+    .where(and(inArray(classifyInbox.id, cards.map((c) => c.inboxId)), eq(classifyInbox.status, "pending")))
+    .returning({ id: classifyInbox.id });
+  if (moved.length === 0) return 0; // 전부 사람이 먼저 처리 — 링크도 안 건다
+  const movedIds = new Set(moved.map((m) => m.id));
+
   // 같은 논문의 중복 카드(quotes 차이로 적립 해시가 갈린 재적립)는 링크 1행으로 접는다 — 한 INSERT에
   // 같은 (paperId, benchmarkId)가 두 번 실리면 Postgres가 "cannot affect row a second time"으로
-  // 던진다. 첫 카드(cards는 created_at asc — select 정렬 계약)가 quotes를 댄다(결정론).
+  // 던진다. 대표는 **비어 있지 않은 quotes를 가진 첫 카드**(없으면 첫 카드 — cards는 created_at asc라
+  // "첫"이 결정론)다: 링크 quotes 도입 전 구형 카드(quotes 없음)가 앞서 있으면 무조건 첫 카드 규칙이
+  // 뒤 카드의 실제 quotes를 유실시킨다(리뷰 minor 2).
   const byPaper = new Map<string, BenchmarkCard>();
-  for (const c of cards) if (!byPaper.has(c.paperId)) byPaper.set(c.paperId, c);
+  for (const c of cards) {
+    if (!movedIds.has(c.inboxId)) continue;
+    const cur = byPaper.get(c.paperId);
+    if (cur == null || (cur.quotes.length === 0 && c.quotes.length > 0)) byPaper.set(c.paperId, c);
+  }
   await tx
     .insert(paperBenchmarks)
     .values([...byPaper.values()].map((c) => ({
@@ -85,16 +110,6 @@ async function approveCardsTo(
       target: [paperBenchmarks.paperId, paperBenchmarks.benchmarkId],
       set: { quotes: sql`coalesce(${paperBenchmarks.quotes}, excluded.quotes)` },
     });
-
-  // 전이는 pending 가드 배치 UPDATE. payload는 jsonb `||` 병합으로 approvedAs만 얹는다(감사 기록 —
-  // approve-suggestion의 approvedAs 관례를, 행 재독 없이 원 payload(isNew 등) 보존으로). returning이
-  // 실제 전이 수다 — 선별과 인입 사이에 사람이 인박스에서 먼저 처리한 카드는 그대로 둔다.
-  const patch = JSON.stringify({ approvedAs: { slug: bench.slug, name: bench.name } });
-  const moved = await tx
-    .update(classifyInbox)
-    .set({ status: "approved", payload: sql`${classifyInbox.payload} || ${patch}::jsonb` })
-    .where(and(inArray(classifyInbox.id, cards.map((c) => c.inboxId)), eq(classifyInbox.status, "pending")))
-    .returning({ id: classifyInbox.id });
   return moved.length;
 }
 
@@ -206,6 +221,14 @@ export async function applyBenchmarkVerdict(
     links = measured.alive.length > 0 ? measured.alive : null;
   }
 
+  // hfId 실측(V-Task 4 리뷰 minor 4 — 스펙 §4 실측 범위의 의식적 확장): hfId는 화면 링크 카드가
+  // 아니지만 **정경 식별자 앵커(unique)**라, 죽은·환각 값이 슬롯을 점유하면 이후 진짜 벤치마크가
+  // 왔을 때 unique 사전 확인이 **진짜 쪽을** 포기시키는 역전이 생긴다. HF dataset id는 URL을
+  // 결정론으로 조립할 수 있으므로 links와 같은 실측을 태우고, 실패하면 그 필드만 포기한다
+  // (hfIdConflict와 같은 정신 — null로 남으면 Pass D isNull 가드가 다음 기회를 준다, 스펙 §5).
+  let hfId = verdict.hfId;
+  if (hfId != null && !(await deps.httpCheck(`https://huggingface.co/datasets/${hfId}`))) hfId = null;
+
   return db.transaction(async (tx): Promise<BenchmarkApplyResult> => {
     // slug 충돌 사다리(T3 리뷰 인계 — 파서는 **형식만** 보장, DB 충돌 판정은 apply의 몫):
     //   1단 — 교정 slug로 생성. 기존 행(상태 불문 — unique 제약은 merged 행도 점유한다)과 충돌하면
@@ -229,9 +252,8 @@ export async function applyBenchmarkVerdict(
       finalSlug = target.slug;
     }
 
-    // hfId unique 사전 확인 — 선점 시 **그 필드만** 포기하고 나머지는 커밋(ingest-pass-d 동형: 위반이
-    // 트랜잭션 전체를 되돌리면 매 회차 같은 충돌로 재시도하는 무한 루프가 된다).
-    let hfId = verdict.hfId;
+    // hfId unique 사전 확인(실측 생존값 대상) — 선점 시 **그 필드만** 포기하고 나머지는 커밋
+    // (ingest-pass-d 동형: 위반이 트랜잭션 전체를 되돌리면 매 회차 같은 충돌로 재시도하는 무한 루프).
     let hfIdConflict = false;
     if (hfId != null) {
       const dupe = await tx.select({ id: benchmarks.id }).from(benchmarks).where(eq(benchmarks.hfId, hfId)).limit(1);

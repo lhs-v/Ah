@@ -13,6 +13,7 @@ import {
   applyBenchmarkAutoApprove,
   applyBenchmarkAutoReject,
 } from "@/verify/benchmark/apply";
+import { rejectSuggestion } from "@/notes/approve-suggestion";
 
 let db: TestDb;
 beforeEach(async () => {
@@ -409,6 +410,108 @@ describe("applyBenchmarkVerdict — verdict 4갈래 인입", () => {
     const [card] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, cardId));
     expect(card.status).toBe("pending");
   });
+
+  it("🔴 거절 경쟁 창: 선별 뒤 사람이 거절한 카드의 논문에는 링크를 안 건다 — 전이된 카드만 링크 upsert", async () => {
+    const p1 = await seedPaper();
+    const p2 = await seedPaper();
+    await seedCard("race-bench", { paperId: p1, createdAt: t("2026-08-01T00:00:00Z") });
+    const humanCard = await seedCard("race-bench", { paperId: p2, createdAt: t("2026-08-02T00:00:00Z") });
+    const target = await targetOf("race-bench"); // 선별 스냅샷
+    // 선별~인입 창(순차 처리라 뒤 대상은 시간급)에서 사람이 인박스에서 거절 — 실제 수동 경로 그대로.
+    await rejectSuggestion(db, humanCard, "사람 거절");
+
+    const res = await applyBenchmarkVerdict(
+      db,
+      target,
+      verdictOf({
+        verdict: "public",
+        slug: "race-bench",
+        links: [{ kind: "official", url: "https://race.org", reason: "웹 확인" }],
+      }),
+      { httpCheck: httpOk },
+    );
+
+    expect(res.cards).toBe(1); // pending 카드만 전이
+    // 판정 자체(웹 실체 확인)는 유효 — 생성은 되고, 링크는 실제로 전이된 카드의 논문에만 걸린다
+    // (수동 경로는 언제나 검증기를 우회할 수 있다 — 스펙 §6).
+    const [bench] = await db.select().from(benchmarks).where(eq(benchmarks.slug, "race-bench"));
+    const rows = await db.select().from(paperBenchmarks).where(eq(paperBenchmarks.benchmarkId, bench.id));
+    expect(rows.map((r) => r.paperId)).toEqual([p1]); // 거절된 카드의 논문(p2)에는 링크가 없다
+    const [hCard] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, humanCard));
+    expect(hCard.status).toBe("rejected"); // 사람 판정 그대로 — 검증기가 안 만졌다
+    expect((hCard.payload as { approvedAs?: unknown }).approvedAs).toBeUndefined();
+  });
+
+  it("fold 실패 착지: foldInto가 merged 행을 가리키면 접지 않는다 — dead pointer 안 되살림(active만 fold 대상)", async () => {
+    const p1 = await seedPaper();
+    await db.insert(benchmarks).values({ name: "OldName", slug: "old-name", origin: "cwc", status: "merged" });
+    const cardId = await seedCard("variant-x", { paperId: p1 });
+
+    const res = await applyBenchmarkVerdict(
+      db,
+      await targetOf("variant-x"),
+      verdictOf({
+        verdict: "public",
+        slug: "variant-x",
+        foldInto: "old-name", // 파서 화이트리스트는 active 어휘지만, apply의 active 필터는 자체 가드다
+        links: [{ kind: "official", url: "https://variant.org", reason: "웹 확인" }],
+      }),
+      { httpCheck: httpOk },
+    );
+
+    expect(res.outcome).toBe("failed");
+    expect(res.cards).toBe(0);
+    expect(res.failReason).toBeTruthy();
+    const [card] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, cardId));
+    expect(card.status).toBe("pending"); // 전이 없음 — failedV·다음 회차 재선정
+    const rows = await db.select().from(benchmarks);
+    expect(rows).toHaveLength(1); // 신규 생성도 없다
+    expect(rows[0].aliases).toEqual([]); // merged 행도 안 만졌다
+    expect(await db.select().from(paperBenchmarks)).toHaveLength(0);
+  });
+
+  it("🔴 hfId도 실측한다 — 조립 URL 실패 시 그 필드만 포기(links 전멸이어도 생성·승인 유지), 생존 시 저장", async () => {
+    const p1 = await seedPaper();
+    await seedCard("dead-all", { paperId: p1, createdAt: t("2026-08-01T00:00:00Z") });
+    await seedCard("hf-alive", { paperId: p1, createdAt: t("2026-08-02T00:00:00Z") });
+
+    // 전멸: links도 hfId 조립 URL도 죽음 → 생성·카드 승인은 유지하되 links null·hfId null.
+    const res1 = await applyBenchmarkVerdict(
+      db,
+      await targetOf("dead-all"),
+      verdictOf({
+        verdict: "public",
+        slug: "dead-all",
+        hfId: "org/dead",
+        links: [{ kind: "official", url: "https://dead.org", reason: "웹 확인" }],
+      }),
+      { httpCheck: async () => false },
+    );
+    expect(res1.outcome).toBe("created");
+    const [deadRow] = await db.select().from(benchmarks).where(eq(benchmarks.slug, "dead-all"));
+    expect(deadRow.hfId).toBeNull(); // 죽은·환각 식별자가 정경 unique 슬롯을 점유하지 않는다
+    expect(deadRow.links).toBeNull();
+    expect(res1.hfIdConflict).toBe(false); // 선점 포기(unique)와는 다른 갈래
+
+    // 생존: hfId 조립 URL만 살아 있음 → 저장. 실측 URL은 결정론 조립(https://huggingface.co/datasets/<hfId>).
+    const measured: string[] = [];
+    const res2 = await applyBenchmarkVerdict(
+      db,
+      await targetOf("hf-alive"),
+      verdictOf({
+        verdict: "public",
+        slug: "hf-alive",
+        hfId: "org/alive",
+        links: [{ kind: "official", url: "https://dead2.org", reason: "웹 확인" }],
+      }),
+      { httpCheck: async (u) => (measured.push(u), u === "https://huggingface.co/datasets/org/alive") },
+    );
+    expect(res2.outcome).toBe("created");
+    const [aliveRow] = await db.select().from(benchmarks).where(eq(benchmarks.slug, "hf-alive"));
+    expect(aliveRow.hfId).toBe("org/alive");
+    expect(aliveRow.links).toBeNull();
+    expect(measured).toContain("https://huggingface.co/datasets/org/alive"); // 조립 URL 핀
+  });
 });
 
 describe("auto 버킷 인입 — 호출 0(select가 걸러 온 즉시 처리)", () => {
@@ -467,5 +570,21 @@ describe("auto 버킷 인입 — 호출 0(select가 걸러 온 즉시 처리)", 
     expect(byPaper.get(p1)?.source).toBe("cwc"); // set이 quotes뿐이라 기존 행 source 불변
     expect(byPaper.get(p2)?.quotes).toEqual(["새 인용2"]); // 빈 자리만 coalesce로 채운다
     expect(byPaper.get(p2)?.source).toBe("cwc");
+  });
+
+  it("같은 논문 중복 카드의 quotes 대표는 '비어 있지 않은 quotes의 첫 카드' — 구형(quotes 없음) 카드가 앞서도 유실 없음", async () => {
+    const p1 = await seedPaper();
+    await db.insert(benchmarks).values({ name: "Dup", slug: "dup-bench", origin: "cwc" });
+    // 링크 quotes Task 1 이전 적립 구형 카드(quotes 없음)가 먼저 — 뒤 카드의 quotes가 대표가 돼야 한다.
+    await seedCard("dup-bench", { paperId: p1, quotes: [], createdAt: t("2026-08-01T00:00:00Z") });
+    await seedCard("dup-bench", { paperId: p1, quotes: ["late-q"], createdAt: t("2026-08-02T00:00:00Z") });
+
+    const sel = await selectBenchmarkTargets(db, 10);
+    const res = await applyBenchmarkAutoApprove(db, sel.autoApprove[0]);
+    expect(res.cards).toBe(2);
+
+    const rows = await db.select().from(paperBenchmarks);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].quotes).toEqual(["late-q"]);
   });
 });
