@@ -144,7 +144,9 @@ it("passVDoneLine — '검증 N종: 생성 a·접힘 b·원논문 c·거절 d·�
 
 - [ ] **Step 2: 구현** — note-run 큐 순서 `A→B → V → D`(V가 만든 벤치마크는 그 회차 D 스냅샷 밖 — 다음 회차 게이트가 잡음, 주석으로 계약 명시). 실패 격리는 D 동형(종 단위 try·failedV).
 - [ ] **Step 2b (T1·T2 리뷰 인계)**: note-run.ts 머리말 사용법 동기화(--pass v·--verify-limit·"네 큐"·예산 셋 — run-budget.ts:13 패리티 주장 회복) + selectTargetsForMode v 빈손 분기 핀 테스트 1건(tests/notes/select-targets.test.ts).
-- [ ] **Step 3: GREEN + 무력화 1건**(V의 allowedTools 제거 → WebSearch 인자 테스트만 빨강) **+ 전량 + tsc + Commit**
+- [x] **Step 3: GREEN + 무력화 1건**(V의 allowedTools 제거 → WebSearch 인자 테스트만 빨강) **+ 전량 + tsc + Commit**
+
+> **완료(f3bad2a + 리뷰 반영 8f28bf4)** — 리뷰 확정 0(기존 A·B·D 무손 전수 확인·요약 키 삼중 핀). 판단 이탈 타당 판정: done-line 렌더는 status-data가 아니라 summarizeRun(플랜 파일 지목이 낡음)·VERIFIERS 범용 루프는 둘째 검증기 때 설계 과제(주석 예약)·**limit 0이면 auto 버킷도 안 돎**(0=끔의 일관 — auto 승인도 '산출')·V 선별은 recordRun 안(같은 틱 B 적립 카드 포함)·파싱실패 조건부 칸. 리뷰 minor 반영: 선별 실패 격리를 runVerify 안에(던지지 않는 계약 — 일시 DB 오류가 그 회차 A·B 이력을 지우지 않음)·failed 착지 로그를 '실패 benchmark/slug' 한 형식으로(§9 grep 정합)·3xx 핀·주석 귀속. 스펙 §3 관측 문구는 일곱 칸+조건부 파싱실패로 갱신(플랜·코드가 정본). 뮤턴트 킬 3건 실측. **T6 메모**: defaultHttpCheck는 UA 없는 Node fetch — 봇 차단성 403으로 산 링크가 버려질 수 있음(수동 SQL 구제 수용). grep 어휘: `→ 접힘(`·`hfId 충돌로 포기`·`실패 benchmark/`·`실패 V 큐 선별`·이력 `Pass V 파싱실패`.
 
 ### V-Task 6: 운영 (코디네이터 전담 — 서브에이전트 금지)
 
