@@ -102,7 +102,9 @@ it("'로컬 후보 우선 검증·추측 URL 금지·확신 없으면 foldInto �
   "foldInto": null, "links": [{"kind":"...","url":"...","reason":"..."}], "hfId": null, "reason": "..." }
 ```
 
-- [ ] **Step 3: GREEN + 무력화 1건**(foldInto 화이트리스트 제거 → 어휘 밖 접기 테스트만 빨강) **+ Commit**
+- [x] **Step 3: GREEN + 무력화 1건**(foldInto 화이트리스트 제거 → 어휘 밖 접기 테스트만 빨강) **+ Commit**
+
+> **완료(d27998a + 리뷰 반영 cd4870f)** — 판단 이탈 6건 전부 리뷰 타당 판정: extractJson export(관용 규칙 드리프트 방지)·parse(raw, ctx)(vocabSlugs는 buildPrompt 반환과 단일 원천 — 어댑트는 run-verify 조립 몫)·{prompt, vocabSlugs} 반환·각주 스캔 fullText 우선 무절단(각주는 문서 꼬리)·**어휘>명부 우선**(§6 수동 생성 구제 경로)·지역 slugify(harvest-cwc 동형). 리뷰 반영: 붙임 표기 폴백(spellings에 하이픈 제거 — "TruthfulQA"류 각주 포착)·명부는 isNew=true 거절만(링크 부정과 실체 무효의 의미 분리)·프롬프트 단언 좁힘. 뮤턴트 킬 3건 실측. **스펙 §4의 "slug 교정값이 기존 unique와 충돌하면 원 slug 유지"는 파서가 아니라 apply의 몫으로 이관됨** — 아래 T4 Step 1에 테스트로 추가(리뷰 발견: 누락 시 unique 위반→롤백→매 회차 재선정 예산 누수).
 
 ### V-Task 4: 인입 apply + HTTP 실측
 
@@ -118,6 +120,7 @@ it("not_found: 카드 전부 rejected + payload에 판정 reason 병기", async 
 it("autoApprove 버킷: 호출 없이 기존 벤치마크로 카드 승인 · autoReject 버킷: 호출 없이 거절", async () => {});
 it("🔴 HTTP 실측: 실패(404·타임아웃) URL 항목만 버린다 — 남은 링크 1+면 public 유지, 0이면 links null 저장", async () => {});
 it("🔴 hfId 선점 시 그 필드만 포기(ingest-pass-d 동형) — 나머지는 커밋", async () => {});
+it("🔴 slug 교정값이 기존 벤치마크와 충돌하면(foldInto 아님) 원 slug로 생성한다 — unique 위반 롤백·매 회차 재선정 예산 누수 차단(T3 리뷰 인계: 파서는 형식만 보장)", async () => {});
 it("한 트랜잭션: 카드 전이 실패 주입 시 벤치마크 생성도 롤백", async () => {});
 it("기존 링크(quotes 있음)는 안 덮는다 — quotes coalesce(approveNoteBenchmarkLink 동형)", async () => {});
 ```
