@@ -62,6 +62,13 @@ export type NoteRunSummary = {
   dCreated: number; dUpdated: number; dNoChange: number;
   dUnparsed: number; dIdentical: number; dSkippedLocked: number;
   dSectionSumMismatch: number;
+  /** 검증 큐(V — 신규 벤치마크 제안 자동 검증) — `PassVTally`를 그대로 펼친 것(verify/run-verify.ts).
+   *  outcome→키 매핑의 원천은 verify/benchmark/apply.ts BenchmarkApplyOutcome 도크
+   *  (autoRejected→vListRejected 예외 포함). 이 키 확장은 검증 라인 플랜 V-Task 5의 의식적 계약
+   *  변경이다 — 트립와이어(tests/ops/job-runs.test.ts summarizeRun V 칸)를 같은 커밋에서 갱신했다. */
+  targetsV: number; doneV: number; failedV: number;
+  vCreated: number; vFolded: number; vOriginPaper: number; vRejected: number;
+  vAutoApproved: number; vListRejected: number; vUnparsed: number;
   /** 그 회차의 선택 */
   pass: string; model: string; effort: string;
 };
@@ -103,11 +110,17 @@ export function summarizeRun(summary: Record<string, unknown>): string {
   pick("promoted", "승격");
   pick("judged", "판정");
   pick("steps", "스텝");
-  // 노트 러너는 한 회차에 세 큐를 돈다(both) — 합계만 보이면 어느 큐가 밀렸는지 이력에서 못 읽는다.
+  // 노트 러너는 한 회차에 네 큐를 돈다(both) — 합계만 보이면 어느 큐가 밀렸는지 이력에서 못 읽는다.
+  // 나열은 큐 순서(A→B→V→D) 그대로.
   pick("doneA", "Pass A");
   pick("doneB", "Pass B");
+  pick("doneV", "Pass V"); // V 큐(신규 벤치마크 제안 검증) — 착지한 종수(검증 라인 V-Task 5)
   pick("doneD", "Pass D");
   pick("failed", "실패"); // 논문(A·B) 실패. 지금은 notes 잡만 이 키를 남긴다.
+  pick("failedV", "Pass V 실패");
+  // 파싱 실패는 실패(failedV)와 뜻이 다르지만(카드 pending 유지·재선정) 이력에는 떠야 한다 —
+  // 전량 파싱 실패 회차가 '완료'로 남으면 재선정 루프(다음 회차 같은 대상 재호출)가 숨는다.
+  pick("vUnparsed", "Pass V 파싱실패");
   pick("failedD", "Pass D 실패");
   pick("dSectionSumMismatch", "⚠ 절 집계 불일치"); // 도달 불가여야 정상 — 보이면 인입이 절을 흘린 것
   pick("value", "결과"); // authors 등 숫자 원반환은 recordRun이 {value:N}으로 감싼다.

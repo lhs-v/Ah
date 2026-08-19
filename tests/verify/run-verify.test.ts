@@ -1,0 +1,292 @@
+// V 큐 배선(검증 라인 스펙 §3·§4 — V-Task 5) — run-pass-d 동형: callLlm 주입(mock 실측)·auto 버킷
+// 선처리(호출 0)·verify 순차(생성 즉시 어휘 반영)·실패 격리(종 단위 try)·요약 키 계약.
+// 실 네트워크 0 — httpCheck는 스텁 주입, defaultHttpCheck 계약은 global fetch 스텁으로만 본다.
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { eq } from "drizzle-orm";
+import { createTestDb, type TestDb } from "../helpers/db";
+import { benchmarks, classifyInbox, papers } from "@/db/schema";
+import { selectBenchmarkTargets } from "@/verify/benchmark/select";
+import {
+  runVerify, countVerifyTargets, createBenchmarkVerifier, defaultHttpCheck, HTTP_CHECK_TIMEOUT_MS,
+  emptyPassVTally, passVDoneLine, passVTargetLine,
+} from "@/verify/run-verify";
+import { VERIFIERS } from "@/verify/verifier";
+import type { NoteRunSummary } from "@/ops/job-runs";
+
+let db: TestDb;
+beforeEach(async () => {
+  db = await createTestDb();
+});
+
+const t = (iso: string) => new Date(iso);
+
+/** paper_benchmarks FK 때문에 카드의 paperId는 실존 행이어야 한다(benchmark-apply.test.ts 동형). */
+async function seedPaper(title = "출처 논문"): Promise<string> {
+  const [row] = await db.insert(papers).values({ title, status: "ready" }).returning({ id: papers.id });
+  return row.id;
+}
+
+/** note_benchmark_link 카드 1장 — payload는 ingest-note.ts 적립 실물 형태(benchmark-apply.test.ts 동형). */
+async function seedCard(
+  slug: string,
+  opts: { paperId: string; createdAt?: Date; status?: "pending" | "rejected"; quotes?: string[] },
+): Promise<string> {
+  const [row] = await db
+    .insert(classifyInbox)
+    .values({
+      kind: "note_benchmark_link",
+      status: opts.status ?? "pending",
+      payload: { paperId: opts.paperId, slug, reason: `r-${slug}`, quotes: opts.quotes ?? [`q-${slug}`], isNew: true },
+      ...(opts.createdAt ? { createdAt: opts.createdAt } : {}),
+    })
+    .returning();
+  return row.id;
+}
+
+/** callLlm mock — 프롬프트·도구 인자를 기록하고 호출 순번으로 응답을 고른다(run-pass-d recorder 확장판). */
+function llmMock(script: (index: number, prompt: string) => string) {
+  const calls: { prompt: string; tools: readonly string[] | undefined }[] = [];
+  return {
+    calls,
+    call: (prompt: string, tools?: readonly string[]) => {
+      calls.push({ prompt, tools });
+      return script(calls.length - 1, prompt);
+    },
+  };
+}
+
+/** 파서 규율을 통과하는 public verdict 원문(reason 필수·links 1+·SSOT kind·http). */
+const publicJson = (over: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    verdict: "public",
+    name: null,
+    slug: null,
+    aliases: [],
+    foldInto: null,
+    links: [{ kind: "official", url: "https://example.org/x", reason: "웹 확인" }],
+    hfId: null,
+    reason: "공개 실체 확인",
+    ...over,
+  });
+
+const httpOk = async () => true;
+
+describe("runVerify — 큐 배선(순서·순차·격리)", () => {
+  it("순서: autoApprove·autoReject 먼저(호출 0) → verify 순차 — 생성 직후 다음 프롬프트 어휘에 반영(같은 회차 wmt 변형 2종이 1생성+1접힘)", async () => {
+    const p1 = await seedPaper();
+    const p2 = await seedPaper();
+    const p3 = await seedPaper();
+    const p4 = await seedPaper();
+    // 갈래 1(어휘 일치): 기존 active 벤치마크와 같은 slug — 호출 없이 승인.
+    await db.insert(benchmarks).values({ name: "MMLU", slug: "mmlu", origin: "cwc" });
+    const mmluCard = await seedCard("mmlu", { paperId: p1, createdAt: t("2026-08-01T00:00:00Z") });
+    // 갈래 2(명부): 같은 slug의 rejected isNew 카드가 명부 — 호출 없이 거절.
+    await seedCard("listed", { paperId: p2, status: "rejected", createdAt: t("2026-07-01T00:00:00Z") });
+    const listedCard = await seedCard("listed", { paperId: p2, createdAt: t("2026-08-02T00:00:00Z") });
+    // verify 버킷 — created_at asc 순서: wmt-14-en-de 먼저, wmt-2014-en-de 다음.
+    await seedCard("wmt-14-en-de", { paperId: p3, createdAt: t("2026-08-03T00:00:00Z") });
+    await seedCard("wmt-2014-en-de", { paperId: p4, createdAt: t("2026-08-04T00:00:00Z") });
+
+    expect(await countVerifyTargets(db, 10)).toBe(4); // 어휘 1 + 명부 1 + 검증 2
+
+    const llm = llmMock((i) =>
+      i === 0
+        ? publicJson({ slug: "wmt-14-en-de", name: "WMT14 En-De", links: [{ kind: "official", url: "https://statmt.org/wmt14", reason: "웹 확인" }] })
+        : publicJson({ slug: "wmt-2014-en-de", foldInto: "wmt-14-en-de", links: [{ kind: "official", url: "https://statmt.org/wmt14", reason: "웹 확인" }] }),
+    );
+    const logs: string[] = [];
+    const tally = await runVerify(db, 10, { callLlm: llm.call, httpCheck: httpOk, log: (m) => logs.push(m) });
+
+    // 호출은 verify 버킷의 2회뿐 — auto 버킷은 LLM 예산을 안 쓴다.
+    expect(llm.calls).toHaveLength(2);
+
+    // 순서: auto 처리 로그가 첫 verify 로그(Pass V:)보다 앞이다.
+    const firstVerify = logs.findIndex((l) => l.startsWith("Pass V:"));
+    const autoApproveAt = logs.findIndex((l) => l.includes("어휘 일치"));
+    const autoRejectAt = logs.findIndex((l) => l.includes("명부 일치"));
+    expect(autoApproveAt).toBeGreaterThanOrEqual(0);
+    expect(autoRejectAt).toBeGreaterThanOrEqual(0);
+    expect(firstVerify).toBeGreaterThan(autoApproveAt);
+    expect(firstVerify).toBeGreaterThan(autoRejectAt);
+
+    // 순차 계약의 핀: 첫 생성(wmt-14-en-de)이 **둘째 프롬프트의 어휘**에 실렸다(vocab 행 형식 그대로).
+    // 첫 프롬프트에는 그 행이 없다(아직 생성 전 — 어휘는 mmlu뿐).
+    expect(llm.calls[0].prompt).not.toContain("- wmt-14-en-de — WMT14 En-De");
+    expect(llm.calls[1].prompt).toContain("- wmt-14-en-de — WMT14 En-De");
+    // 파서 화이트리스트도 같은 원천(둘째 빌드의 vocabSlugs) — 접힘이 실제로 성립했다.
+    const wmtRows = await db.select().from(benchmarks).where(eq(benchmarks.slug, "wmt-14-en-de"));
+    expect(wmtRows).toHaveLength(1);
+    expect(wmtRows[0].aliases).toContain("wmt-2014-en-de"); // 접힘 — 신규 행 없이 alias 흡수
+    expect(await db.select().from(benchmarks)).toHaveLength(2); // mmlu + wmt-14-en-de뿐
+
+    // 카드 전이: 어휘 승인·명부 거절·verify 2종 전부 approved.
+    const [mCard] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, mmluCard));
+    expect(mCard.status).toBe("approved");
+    const [lCard] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, listedCard));
+    expect(lCard.status).toBe("rejected");
+
+    expect(tally).toEqual({
+      targetsV: 4, doneV: 4, failedV: 0,
+      vCreated: 1, vFolded: 1, vOriginPaper: 0, vRejected: 0,
+      vAutoApproved: 1, vListRejected: 1, vUnparsed: 0,
+    });
+  });
+
+  it("callLlm 둘째 인자: 검증 호출만 WebSearch — A·B·D 경로 인자 불변", async () => {
+    // V 갈래의 도구 의사는 검증기 선언(createBenchmarkVerifier의 allowedTools)이 원천이고 runVerify는
+    // 그 값을 그대로 통과시킨다(passDAllowedTools 관례 — 람다는 통과뿐). A·B 경로는 claudeP 넷째 인자
+    // 자체가 없고(note-run.ts — undefined면 buildClaudeArgs가 플래그를 안 붙인다, claude-args.test.ts),
+    // D 경로의 kind별 판단은 tests/notes/run-pass-d.test.ts가 핀한다 — 여기는 V 갈래의 경계만 본다.
+    const p1 = await seedPaper();
+    await seedCard("solo-bench", { paperId: p1 });
+
+    const llm = llmMock(() => publicJson({ slug: "solo-bench" }));
+    await runVerify(db, 10, { callLlm: llm.call, httpCheck: httpOk });
+
+    expect(llm.calls).toHaveLength(1);
+    expect(llm.calls[0].tools).toEqual(["WebSearch"]);
+    expect(createBenchmarkVerifier({ httpCheck: httpOk }).allowedTools).toEqual(["WebSearch"]);
+  });
+
+  it("파싱 실패는 카드 pending 유지 + vUnparsed 집계 — 다음 회차 재선정", async () => {
+    const p1 = await seedPaper();
+    const cardId = await seedCard("garbled", { paperId: p1 });
+
+    const llm = llmMock(() => "JSON이 아님 — 파서 빈손 착지");
+    const tally = await runVerify(db, 10, { callLlm: llm.call, httpCheck: httpOk });
+
+    expect(llm.calls).toHaveLength(1); // 호출은 나갔다(예산 소비) — 그 사실이 회차 예산이 재시도 상한인 이유
+    expect(tally.vUnparsed).toBe(1);
+    expect(tally.doneV).toBe(0);
+    expect(tally.failedV).toBe(0); // 파싱 실패는 실패(failedV)가 아니다 — 뜻이 다르니 칸도 다르다
+    const [card] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, cardId));
+    expect(card.status).toBe("pending"); // 전이 없음 — 인박스 수동 탈출구 유지
+    // 재선정: 같은 선별을 다시 돌리면 그대로 verify 버킷에 온다(수렴은 카드 상태 전이가 담보).
+    const again = await selectBenchmarkTargets(db, 10);
+    expect(again.verify.map((g) => g.slug)).toEqual(["garbled"]);
+  });
+
+  it("실패 격리(D 동형): 한 종의 예외·failed 착지가 다음 종을 막지 않는다 — 둘을 합산해 failedV 한 칸", async () => {
+    const p1 = await seedPaper();
+    // 종 1: callLlm 예외(구독 한도류) — 종 단위 try가 격리한다.
+    await seedCard("boom", { paperId: p1, createdAt: t("2026-08-01T00:00:00Z") });
+    // 종 2: apply의 던지지 않는 실패 착지(slug 사다리 3단 — merged 행이 원 slug까지 점유).
+    await db.insert(benchmarks).values({ name: "GhostOld", slug: "ghost-bench", origin: "cwc", status: "merged" });
+    await seedCard("ghost-bench", { paperId: p1, createdAt: t("2026-08-02T00:00:00Z") });
+    // 종 3: 정상 — 앞의 실패들이 여기 도달을 막으면 안 된다.
+    const fineCard = await seedCard("fine-bench", { paperId: p1, createdAt: t("2026-08-03T00:00:00Z") });
+
+    const llm = llmMock((i) => {
+      if (i === 0) throw new Error("LLM 폭발");
+      return publicJson();
+    });
+    const tally = await runVerify(db, 10, { callLlm: llm.call, httpCheck: httpOk });
+
+    expect(llm.calls).toHaveLength(3);
+    expect(tally.failedV).toBe(2); // 예외 1 + failed 착지 1 — 한 칸 합산(회차 예산이 상한·카드 pending이 탈출구)
+    expect(tally.vCreated).toBe(1);
+    expect(tally.doneV).toBe(1);
+    const [fine] = await db.select().from(benchmarks).where(eq(benchmarks.slug, "fine-bench"));
+    expect(fine.origin).toBe("promoted");
+    const [fCard] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, fineCard));
+    expect(fCard.status).toBe("approved");
+  });
+
+  it("예산 0이면 V 큐를 아예 돌지 않는다 — auto 버킷도 손대지 않는다(0 = 끔·검수 전 배치 방지)", async () => {
+    const p1 = await seedPaper();
+    await db.insert(benchmarks).values({ name: "MMLU", slug: "mmlu", origin: "cwc" });
+    const cardId = await seedCard("mmlu", { paperId: p1 }); // 어휘 일치 — 예산이 있었다면 즉시 승인됐을 카드
+
+    const llm = llmMock(() => publicJson());
+    const tally = await runVerify(db, 0, { callLlm: llm.call, httpCheck: httpOk });
+
+    expect(llm.calls).toHaveLength(0);
+    expect(tally).toEqual(emptyPassVTally(0));
+    const [card] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, cardId));
+    expect(card.status).toBe("pending"); // auto 승인도 '산출'이다 — 0이면 아무것도 안 한다
+  });
+
+  it("VERIFIERS 등록: 벤치마크 검증기가 목록에 실렸다(T2가 예약한 자리 — 다음 검증기의 이음새)", () => {
+    // 도구 선언(WebSearch)의 핀은 위 callLlm 둘째 인자 테스트의 몫 — 여기는 등록 사실만 본다
+    // (무력화 "allowedTools 제거"가 그 테스트 하나만 빨갛게 하는 경계 유지).
+    expect(VERIFIERS).toHaveLength(1);
+    expect(VERIFIERS[0].name).toBe("benchmark");
+  });
+});
+
+describe("요약 키 계약(NoteRunSummary — 의식적 확장)", () => {
+  it("요약 키: targetsV·doneV·failedV·vCreated·vFolded·vOriginPaper·vRejected·vAutoApproved·vListRejected·vUnparsed — satisfies 계약 갱신", () => {
+    const tally = emptyPassVTally(3);
+    expect(Object.keys(tally).sort()).toEqual([
+      "doneV", "failedV", "targetsV",
+      "vAutoApproved", "vCreated", "vFolded", "vListRejected", "vOriginPaper", "vRejected", "vUnparsed",
+    ]);
+    // 컴파일 타임 핀 — 러너(note-run.ts)의 `...vTally` 전개와 같은 형태. 키가 한쪽에서 바뀌면 tsc가
+    // 여기서 터진다(satisfies — outcome→키 매핑의 원천은 apply.ts BenchmarkApplyOutcome 도크).
+    const summary = {
+      targets: 0, done: 0, failed: 0, targetsA: 0, targetsB: 0, doneA: 0, doneB: 0,
+      deposited: 0, autoApplied: 0, skippedRejected: 0, skippedUnknown: 0,
+      targetsD: 0, doneD: 0, failedD: 0, dCreated: 0, dUpdated: 0, dNoChange: 0,
+      dUnparsed: 0, dIdentical: 0, dSkippedLocked: 0, dSectionSumMismatch: 0,
+      pass: "v", model: "m", effort: "e",
+      ...tally,
+    } satisfies NoteRunSummary;
+    expect(summary.targetsV).toBe(3);
+  });
+});
+
+describe("passVDoneLine·passVTargetLine — 로그 진실성", () => {
+  it("passVDoneLine — '검증 N종: 생성 a·접힘 b·원논문 c·거절 d·어휘 e·명부 f·실패 g'", () => {
+    const t9 = {
+      targetsV: 9, doneV: 7, failedV: 1,
+      vCreated: 2, vFolded: 1, vOriginPaper: 1, vRejected: 1,
+      vAutoApproved: 1, vListRejected: 1, vUnparsed: 1,
+    };
+    expect(passVDoneLine(t9)).toBe("검증 9종: 생성 2·접힘 1·원논문 1·거절 1·어휘 1·명부 1·실패 1·파싱실패 1");
+    // 파싱 실패 0이면 그 칸이 없다 — 스펙 §3 문구 그대로 일곱 칸.
+    expect(passVDoneLine({ ...t9, targetsV: 8, doneV: 7, vUnparsed: 0 }))
+      .toBe("검증 8종: 생성 2·접힘 1·원논문 1·거절 1·어휘 1·명부 1·실패 1");
+  });
+
+  it("passVTargetLine — hfId 충돌은 'hfId 충돌로 포기'로 말한다(스펙 §9 grep 재료·passDDoneLine 동형)", () => {
+    const line = passVTargetLine(
+      { slug: "x-bench" },
+      { outcome: "created", slug: "x-bench", cards: 2, links: 1, droppedLinks: 1, hfIdConflict: true },
+    );
+    expect(line).toContain("hfId 충돌로 포기");
+    expect(line).toContain("죽은 링크 1"); // droppedLinks는 요약 키 밖 — 이 한 줄이 유일한 창
+  });
+});
+
+describe("defaultHttpCheck — 던지지 않는 계약(실 네트워크 0 — global fetch 스텁)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("2xx/3xx만 true — 4xx·5xx는 false", async () => {
+    vi.stubGlobal("fetch", async () => ({ status: 200, body: null }) as unknown as Response);
+    expect(await defaultHttpCheck("https://ok.test")).toBe(true);
+    vi.stubGlobal("fetch", async () => ({ status: 404, body: null }) as unknown as Response);
+    expect(await defaultHttpCheck("https://gone.test")).toBe(false);
+    vi.stubGlobal("fetch", async () => ({ status: 500, body: null }) as unknown as Response);
+    expect(await defaultHttpCheck("https://boom.test")).toBe(false);
+  });
+
+  it("네트워크 오류·타임아웃(AbortError)은 던지지 않고 false — apply는 이 계약을 전제로 예외를 안 잡는다", async () => {
+    vi.stubGlobal("fetch", async () => { throw new Error("ECONNREFUSED"); });
+    await expect(defaultHttpCheck("https://down.test")).resolves.toBe(false);
+    vi.stubGlobal("fetch", async () => { throw Object.assign(new Error("aborted"), { name: "TimeoutError" }); });
+    await expect(defaultHttpCheck("https://slow.test")).resolves.toBe(false);
+  });
+
+  it("GET·리다이렉트 추적·8초 타임아웃 시그널을 싣는다", async () => {
+    let captured: RequestInit | undefined;
+    vi.stubGlobal("fetch", async (_url: string | URL, init?: RequestInit) => {
+      captured = init;
+      return { status: 200, body: null } as unknown as Response;
+    });
+    await defaultHttpCheck("https://spec.test");
+    expect(captured?.method).toBe("GET");
+    expect(captured?.redirect).toBe("follow");
+    expect(captured?.signal).toBeInstanceOf(AbortSignal);
+    expect(HTTP_CHECK_TIMEOUT_MS).toBe(8_000);
+  });
+});

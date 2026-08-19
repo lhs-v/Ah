@@ -110,6 +110,17 @@ describe("summarizeRun", () => {
     expect(summarizeRun({ targets: 3, done: 0, failed: 3 })).toContain("실패 3");
   });
 
+  // V 큐(검증 라인 V-Task 5) — 요약 키 확장은 의식적 계약 변경이라 이 트립와이어를 같은 커밋에서
+  // 갱신한다(NoteRunSummary 도크). D와 같은 규율: 킬 스위치는 "뭉개지지 않는다"다.
+  it("pass v 회차가 '완료' 한 단어로 뭉개지지 않는다 — V 칸(Pass V·실패·파싱실패)이 이력에 남는다", () => {
+    const s = summarizeRun({ pass: "v", targetsV: 5, doneV: 3, vCreated: 1, vFolded: 1, vAutoApproved: 1, failedV: 1 });
+    expect(s).toContain("Pass V 3");
+    expect(s).toContain("Pass V 실패 1");
+    expect(s).not.toBe("완료");
+    // 전량 파싱 실패 회차 — doneV·failedV 다 0이라 이 칸이 없으면 '완료'로 남아 재선정 루프가 숨는다.
+    expect(summarizeRun({ pass: "v", targetsV: 2, vUnparsed: 2 })).toBe("Pass V 파싱실패 2");
+  });
+
   it("절 집계 불일치는 이력에 뜬다 — 도달 불가여야 정상이지만 뜨면 반드시 보여야 한다", () => {
     // 이 칸을 요약에 넣은 이유가 "로그 한 줄로만 남으면 사라진다"였다. 집계 쪽은
     // run-pass-d.test.ts가 잡지만 **띄우는 단계**가 빠지면 그 판단이 통째로 무효가 된다

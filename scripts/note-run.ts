@@ -1,26 +1,34 @@
 /**
- * H-1 노트 러너 — dev 서버 없이 tsx로 직접 실행. Pass A→B를 논문당 연속 실행(§0), 그 뒤 Pass D.
+ * H-1 노트 러너 — dev 서버 없이 tsx로 직접 실행. Pass A→B를 논문당 연속 실행(§0), 그 뒤 V(검증)·D.
  * 실행: `npm run notes:run`(정책 기본값) · `npm run notes:run -- --limit 5` · `-- --paper <id>`
- *   · `-- --model sonnet` · `-- --effort high` · `-- --pass a|b|d|both` · `-- --enrich-limit 3`
+ *   · `-- --model sonnet` · `-- --effort high` · `-- --pass a|b|d|v|both` · `-- --enrich-limit 3`
+ *   · `-- --verify-limit 3`
  *
  * --pass(기본 both): pass마다 비용이 달라 따로 돌릴 수 있어야 한다.
- *   both = **세 큐 모두**(A 큐 = 논문당 A→B 연속, 남은 논문 예산으로 B 큐 = B만, 별개 예산으로 D 큐)
+ *   both = **네 큐 모두**(A 큐 = 논문당 A→B 연속, 남은 논문 예산으로 B 큐 = B만, 각자 별개 예산으로
+ *          V 큐(신규 벤치마크 제안 검증)·D 큐). 순서는 A→B → V → D(검증 라인 설계 §3).
  *   a = A 큐만(논문당 A만) · b = B 큐만 — **Pass A를 부르지 않고** 저장된 노트(sections·signals)로 B만.
  *   d = D 큐만(개념·분야 절 보강 — 논문을 건드리지 않는다).
+ *   v = V 큐만(신규 벤치마크 제안 자동 검증 — 논문을 건드리지 않는다. 검증 라인 설계 §3).
  *   b가 필요한 이유: Pass B 프롬프트를 고쳤을 때 본문 전량을 다시 넣는 비싼 A까지 재생성하면
  *   검증 통과한 앵커를 버리게 된다. B의 입력은 이미 DB에 있으므로 그 노트로 B만 다시 돌린다.
- *   both이 세 큐를 다 도는 이유: 예약 작업과 /status '지금 실행'은 --pass를 넘기지 않으므로(=both)
- *   both이 A 큐만 보면 B·D 백로그를 사람이 손으로 쳐야만 비울 수 있다(예약이 반쪽이 된다).
- *   대상 배분·회차 예산·겹침 제외는 selectTargetsForMode 한 곳에서 판단한다(select-targets.ts).
+ *   both이 네 큐를 다 도는 이유: 예약 작업과 /status '지금 실행'은 --pass를 넘기지 않으므로(=both)
+ *   both이 A 큐만 보면 B·V·D 백로그를 사람이 손으로 쳐야만 비울 수 있다(예약이 반쪽이 된다).
+ *   대상 배분·회차 예산·겹침 제외는 selectTargetsForMode 한 곳에서 판단한다(select-targets.ts —
+ *   단, V 큐 선별·배선은 runVerify(src/verify/run-verify.ts)의 몫이다).
  *
- * 예산이 **둘**이다(논문 1편 = claude -p 2회, 개념·분야 1종 = 1회 — 한 숫자로 합치면 회당 호출 수
- * 예측이 깨진다. 설계 §8). 해석 규칙은 run-budget.ts의 resolveRunBudget 한 곳에 있다:
- *   --limit N        논문 예산. **`--pass d`에서는 개념 예산**이다(그 모드엔 논문 큐가 없다).
- *                    그래서 `npm run notes:run -- --pass d --limit 1`은 **개념 정확히 1종**을 돈다.
+ * 예산이 **셋**이다(논문 1편 = claude -p 2회, 개념·분야 1종 = 1회, 검증 대상 1종 = 1회 — 한 숫자로
+ * 합치면 회당 호출 수 예측이 깨진다. 설계 §8·검증 라인 설계 §3). 해석 규칙은 run-budget.ts의
+ * resolveRunBudget 한 곳에 있다:
+ *   --limit N        논문 예산. **`--pass d`에서는 개념 예산, `--pass v`에서는 검증 예산**이다(그
+ *                    모드엔 논문 큐가 없다). 그래서 `npm run notes:run -- --pass v --limit 1`은
+ *                    **검증 정확히 1종**을 돈다(`--pass d --limit 1`의 개념 1종과 같은 문법).
  *   --enrich-limit N 개념 예산(명시). `--pass d`에서 --limit과 함께 오면 이쪽이 이긴다.
- *   --paper <id>     논문 1편 지정 → 개념 예산 0. `--pass d`와 함께 쓰면 throw(단위가 다르다).
- * 정책의 enrichLimitPerRun 기본값은 **0(끔)**이라, 인자 없이 도는 예약 러너는 Pass D를 돌리지 않는다
- * — 사용자가 /status에서 올려야 켜진다(산출을 한 번도 보기 전에 배치가 먼저 달리지 않게).
+ *   --verify-limit N 검증 예산(명시). `--pass v`에서 --limit과 함께 오면 이쪽이 이긴다.
+ *   --paper <id>     논문 1편 지정 → 개념·검증 예산 0. `--pass d`·`--pass v`와 함께 쓰면 throw(단위가 다르다).
+ * 정책의 enrichLimitPerRun·verifyLimitPerRun 기본값은 **0(끔)**이라, 인자 없이 도는 예약 러너는
+ * Pass D·V 큐를 돌리지 않는다 — 사용자가 /status에서 올려야 켜진다(산출을 한 번도 보기 전에 배치가
+ * 먼저 달리지 않게).
  * 모델(§4b): 기본 = 정책 model(null이면 claude CLI 기본=Opus). 한도 압박 시 --model sonnet 폴백.
  * effort: 기본 = 정책 effort(null이면 --effort 미전달 = CLI 기본). low|medium|high|xhigh|max.
  * claude -p는 stdin으로 프롬프트를 받는다(긴 프롬프트 — 인자 길이 한계 회피).
@@ -47,6 +55,7 @@ import { selectTargetsForMode, type NoteTarget } from "@/notes/select-targets";
 import {
   runPassD, emptyPassDTally, addPassDResult, addPassDFailure, passDDoneLine,
 } from "@/notes/run-pass-d";
+import { runVerify, countVerifyTargets, emptyPassVTally, passVDoneLine } from "@/verify/run-verify";
 import type { EnrichTarget } from "@/classify/enrich-targets";
 import { loadPassBInput, type PassBInput } from "@/notes/pass-b-input";
 import { parsePassMode, type PassMode } from "@/notes/pass-mode";
@@ -160,9 +169,8 @@ async function main() {
     const effort = effortArg ?? policy.effort; // null이면 --effort를 아예 넘기지 않음(CLI 기본)
     const mode: PassMode = parsePassMode(arg("pass")); // 잘못된 값이면 throw — 아무 pass도 돌지 않는다
     // 예산 인자는 값 검증까지 여기서 끝난다 — 잘못된 값이면 throw(조용히 0건으로 끝나지 않는다).
-    const { paperLimit, enrichLimit, paperId, enrichZeroReason } = resolveRunBudget({
-      mode, argv: process.argv, policy,
-    });
+    const { paperLimit, enrichLimit, verifyLimit, paperId, enrichZeroReason, verifyZeroReason } =
+      resolveRunBudget({ mode, argv: process.argv, policy });
 
     // 6. 대상 산정 — 0건이면 job_runs 기록 없이 종료(백로그 소진 후 빈 이력 방지).
     //    큐 배분·예산·겹침 제외는 selectTargetsForMode가 판단한다(여기선 --paper 지정만 우회).
@@ -179,21 +187,30 @@ async function main() {
       ...aTargets.map((t) => ({ t, passes: aPasses })),
       ...bTargets.map((t) => ({ t, passes: "b" as const })),
     ];
-    if (jobs.length === 0 && dTargets.length === 0) {
+    // V 큐 대상 유무도 recordRun 판정에 든다("대상 0편이면 기록 없이 종료"). 수는 선별로 세되
+    // (countVerifyTargets — 순수 읽기·결정론이라 본 실행의 재선별과 안 어긋난다), 실제 선별·처리는
+    // recordRun 안의 runVerify가 다시 한다 — 그 시점 선별이어야 이 회차 B가 갓 적립한 카드도 본다.
+    const vCount = await countVerifyTargets(db, verifyLimit);
+    if (jobs.length === 0 && dTargets.length === 0 && vCount === 0) {
       // 안내는 resolveRunBudget의 판정에서 유도한다 — 0을 강제하는 규칙이 거기 있으므로 여기서
       // 조건을 다시 적으면 한쪽이 바뀔 때 안내가 조용히 거짓말한다.
-      const hint = enrichZeroReason === "off"
+      const hint = (enrichZeroReason === "off"
         ? " · 개념 보강 예산이 0(끔) — /status 정책의 '회당 개념 수'를 올리거나 --enrich-limit으로 지정"
-        : "";
+        : "")
+        + (verifyZeroReason === "off"
+          ? " · 검증(V) 예산이 0(끔) — /status 정책의 '회당 검증(V)'을 올리거나 --verify-limit으로 지정"
+          : "");
       log(`대상 0건 — 종료(이력 기록 없음)${hint}`);
       process.exit(0);
     }
 
     // 7. 그 외는 기존대로 recordRun 래핑.
     await recordRun(db, "notes", async () => {
+      // V 큐 대상 수는 여기 안 싣는다 — 선별이 runVerify 실행 시점(아래)이라 이 줄에 적으면 A→B가
+      // 갓 적립한 카드만큼 어긋날 수 있다. runVerify의 "V 큐 선별" 로그가 그 시점 수를 말한다.
       log(`대상 논문 ${jobs.length}편·개념 ${dTargets.length}종 (pass ${mode} — A 큐 ${aTargets.length}편·`
         + `B 큐 ${bTargets.length}편·D 큐 ${dTargets.length}종, 논문 예산 ${paperLimit}·개념 예산 ${enrichLimit}`
-        + `${model ? `, model ${model}` : ""}${effort ? `, effort ${effort}` : ""})`);
+        + `·검증 예산 ${verifyLimit}${model ? `, model ${model}` : ""}${effort ? `, effort ${effort}` : ""})`);
       const opts: RunOpts = { model, effort };
       // doneA/doneB를 나눠 센다 — 합계만 남기면 "B 백로그가 줄고 있나"를 이력으로 못 답한다.
       let doneA = 0, doneB = 0, failed = 0, deposited = 0, autoApplied = 0, skippedRejected = 0, skippedUnknown = 0;
@@ -224,7 +241,25 @@ async function main() {
           log(`실패 ${t.id}: ${formatRunError(e)}`); // 논문 단위 격리 — 다음으로
         }
       }
-      // Pass D — 개념·분야 단위라 논문 루프 뒤에 따로 돈다(A→B→D: 노트가 있어야 분류가 되고
+      // V 큐 — 신규 벤치마크 제안 자동 검증(검증 라인 설계 §3). 큐 순서는 A→B → **V** → D:
+      // A→B **뒤**라 이 회차 B가 갓 적립한 신규 제안 카드까지 그 자리에서 선별되고(선별은 runVerify
+      // 안·실행 시점), D **앞**이지만 dTargets 스냅샷은 위(6)에서 이미 잡혔으므로 **V가 만든
+      // 벤치마크는 이 회차 D 스냅샷 밖이다** — 다음 회차 게이트(enrich-targets)가 잡는다(같은 회차
+      // 재스냅샷 금지 — 검증 라인 설계 §3 수렴 계약. 이 순서를 D 뒤로 옮겨도 이 계약은 깨지지 않지만,
+      // V 앞으로 dTargets 선별을 옮기면 조용히 깨진다).
+      // 선별·auto 버킷 선처리·순차 처리·종 단위 실패 격리는 전부 runVerify(src/verify/run-verify.ts)에
+      // 산다(run-pass-d 동형 — 러너는 claudeP를 닫아 넘길 뿐이고, allowedTools(WebSearch)는 검증기
+      // 선언이 callLlm 둘째 인자로 흐른다). httpCheck는 미주입 = 그쪽의 defaultHttpCheck 실전 조립.
+      let vTally = emptyPassVTally(0);
+      if (verifyLimit > 0) {
+        vTally = await runVerify(db, verifyLimit, {
+          callLlm: (prompt, allowedTools) => claudeP(prompt, opts.model, opts.effort, allowedTools),
+          log,
+        });
+        log(passVDoneLine(vTally));
+      }
+
+      // Pass D — 개념·분야 단위라 논문 루프 뒤에 따로 돈다(A→B→V→D: 노트가 있어야 분류가 되고
       // 분류가 붙어야 보강할 개념이 정해진다 — 데이터 흐름과 같은 방향, 설계 §8).
       // 집계 6칸을 **합치지 않는 것**이 여기의 규율이다. 특히 unparsed(형식 고장 신호)와
       // identical(설계 §9 경보 — "매번 뭐라도 쓴다")은 뜻이 정반대라 한 숫자로 뭉개면 인입이
@@ -259,6 +294,8 @@ async function main() {
         // Pass D는 단위가 개념·분야라 targets/done(논문)에 합치지 않는다 — 합치면 이력에서
         // "회당 몇 편 돌았나"가 개념 수에 오염된다(비용도 다르다: 논문 2회 vs 개념 1회).
         ...tally,
+        // V 큐도 같은 규율 — 단위가 "제안 slug 1종"이라 어느 칸에도 안 합친다(검증 라인 설계 §3).
+        ...vTally,
       } satisfies NoteRunSummary;
     });
   } finally {

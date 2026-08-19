@@ -17,6 +17,8 @@
  * 보이므로 사람이 수동 승인/거절로 언제든 탈출시킬 수 있다(무한 루프 없음·조용한 유실 없음).
  */
 import type { Db } from "@/db/client";
+// 순환 없음: run-verify는 이 파일에서 **타입만** 가져간다(import type — 런타임에 지워진다).
+import { createBenchmarkVerifier, defaultHttpCheck } from "@/verify/run-verify";
 
 /**
  * 선별의 3버킷(스펙 §4). 각 버킷 안 순서는 결정론(select 계약). autoApprove·autoReject도 T를 그대로
@@ -49,8 +51,16 @@ export type Verifier<T, V> = {
 };
 
 /**
- * 등록된 검증기 목록 — 러너가 이 순서대로 돈다. 지금은 빈 배열이 정직하다: 벤치마크 검증기의 네
- * 조각은 V-Task 3~5가 채우고(src/verify/benchmark/), 조립(의존 주입·등록)은 run-verify가 한다.
- * 다음 사이클의 저자·기관 검증기도 여기 꽂힌다(스펙 §2 확장성 — 이번 사이클은 자리만 보장).
+ * 등록된 검증기 목록 — "어떤 검증기가 존재하는가"의 단일 원천이고, 이 대입 자체가 구체 검증기의
+ * 계약 적합을 tsc로 잡는 핀이다(위 메서드 이변성 주석의 그 대입). 다음 사이클의 저자·기관 검증기도
+ * 여기 꽂힌다(스펙 §2 확장성).
+ *
+ * 목록의 실체는 **실전 조립**(defaultHttpCheck를 닫은 것)이다. 이번 사이클의 러너(run-verify의
+ * runVerify)는 검증기가 벤치마크 1개뿐이라 같은 팩토리(createBenchmarkVerifier)를 자기 deps
+ * (테스트 스텁 주입 가능)로 직접 조립해 돈다 — 두 경로가 팩토리 하나를 공유하므로 로직은 한 벌이고,
+ * 이 목록을 도는 범용 루프는 둘째 검증기가 생길 때의 몫이다(그때 auto 버킷 인입·집계 어휘를 계약에
+ * 올리는 설계가 함께 필요하다 — 스펙 §3 "이번 사이클 구현 범위는 이음새 + 벤치마크 검증기 1개").
  */
-export const VERIFIERS: readonly Verifier<unknown, unknown>[] = [];
+export const VERIFIERS: readonly Verifier<unknown, unknown>[] = [
+  createBenchmarkVerifier({ httpCheck: defaultHttpCheck }),
+];
