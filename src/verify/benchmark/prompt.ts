@@ -48,7 +48,12 @@ export async function buildBenchmarkVerifyPrompt(db: Db, target: BenchmarkTarget
   // 아니다). 카드에는 slug만 있으므로 표시명은 labelFromSlug로 세운다(approve-suggestion 생성 관례와
   // 같은 함수라, 이 표기가 곧 생성 시 기본 name이기도 하다).
   const displayName = labelFromSlug(target.slug);
-  const spellings = [...new Set([displayName, target.slug])];
+  // 하이픈 제거 표기를 셋째로 — 원문 관례는 붙임 표기(TruthfulQA·HumanEval·LongBench)인데 slug는
+  // kebab이라 표시명("Truthful Qa")·slug("truthful-qa") 어느 쪽도 원문에 못 닿는다(리뷰 확정 1 —
+  // tsx 실증: 붙임 표기 원문에서 각주 후보 빈손). 매칭이 대소문자 무시라 소문자 붙임(truthfulqa)이
+  // 원문 대문자 혼합 표기에 닿는다. 참고문헌 채널은 tokensOf가 하이픈을 무(無) 처리해 이 폴백이
+  // 불요 — 각주 채널 전용 구멍 메움. Set이라 하이픈 없는 slug(mmlu류)의 중복은 무해.
+  const spellings = [...new Set([displayName, target.slug, target.slug.replace(/-/g, "")])];
 
   // 출처 논문(카드 순서 보존·중복 제거) — 발췌는 카드 상한을 따르지만 로컬 증거는 전 출처에서 캔다
   // (증거 수집은 결정론·저비용이고, 발췌 상한은 프롬프트 지면의 문제다).

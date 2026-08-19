@@ -109,10 +109,25 @@ describe("buildBenchmarkVerifyPrompt", () => {
     expect(prompt).toContain("로컬 후보를 우선 검증");
     expect(prompt).toContain("추측 URL 금지");
     expect(prompt).toContain("foldInto 대신 신규");
-    // 판정 근거에 출처(원문 각주/참고문헌인지 웹인지)를 남기라는 지시(스펙 §4).
-    expect(prompt).toContain("출처");
+    // 판정 근거에 출처를 남기라는 지시(스펙 §4) — 고정 헤더의 "출처"와 준동어반복이 되지 않게
+    // 지시문 고유 구절로 좁힌다(리뷰 minor 2: 넓은 단언은 규칙 문장을 지워도 초록).
+    expect(prompt).toContain("원문 각주/참고문헌인지 웹 확인인지");
     // GSM8K류 로컬 빈손 — 스펙 §4 "없으면 웹검색이 주가 된다" 정합 문구(플랜 V-Task 3 지침).
     expect(prompt).toContain("웹검색이 주");
+  });
+
+  it("붙임 표기 폴백 — kebab slug의 하이픈 제거 표기로도 각주 창이 열린다(TruthfulQA류)", async () => {
+    // 원문 관례는 붙임 표기("TruthfulQA")인데 카드 slug는 kebab("truthful-qa") — 표시명("Truthful Qa")·
+    // slug 어느 쪽도 원문에 없다. 하이픈 제거 표기(truthfulqa)가 대소문자 무시 매칭으로 창을 연다
+    // (local-evidence 헤더 ⚠ "하이픈 차이는 표기를 여러 개 넘겨야만 메워진다" — 호출자 계약. 리뷰 확정 1:
+    // truthful-qa·human-eval·long-bench·big-bench 부류가 실데이터에 흔하다).
+    const [p] = await db.insert(papers).values({
+      title: "Calibration Study", status: "ready",
+      fullText: "We evaluate truthfulness on TruthfulQA (code at https://github.com/sylinrl/TruthfulQA) benchmark.",
+    }).returning();
+    const target = targetOf("truthful-qa", [{ paperId: p.id, reason: "r" }]);
+    const { prompt } = await buildBenchmarkVerifyPrompt(db, target);
+    expect(prompt).toContain("https://github.com/sylinrl/TruthfulQA");
   });
 
   it("어휘는 호출 직전 재독 — 같은 회차의 직전 생성이 다음 프롬프트 어휘에 실린다", async () => {

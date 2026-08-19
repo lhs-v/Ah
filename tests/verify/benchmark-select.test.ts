@@ -122,6 +122,19 @@ describe("selectBenchmarkTargets — 3버킷 선별", () => {
     expect(sel.verify.map((g) => g.slug)).toEqual(["fresh-bench"]);
   });
 
+  it("명부는 isNew=true 거절만 본다 — isNew=false 링크 거절은 벤치마크 무효 판정이 아니다", async () => {
+    // 두 거절의 의미가 다르다(리뷰 minor 1): isNew=false 거절 = "이 논문은 이 벤치마크를 안 쓴다"
+    // (링크 부정 — 논문 하나에 대한 판정), isNew=true 거절 = "이 벤치마크는 실체가 없다"(명부).
+    // 링크 거절이 명부가 되면 그 slug의 정당한 신규 제안이 호출 없이 자동 오거절된다(행이 alias
+    // 승계 없이 어휘를 떠난 예외 상태에서 어휘 우선 갈래가 못 가리는 구멍).
+    await seedCard("linked-reject", { status: "rejected", isNew: false, createdAt: t("2026-07-01T00:00:00Z") });
+    await seedCard("linked-reject", { createdAt: t("2026-08-01T00:00:00Z") });
+
+    const sel = await selectBenchmarkTargets(db, 10);
+    expect(sel.autoReject).toEqual([]);
+    expect(sel.verify.map((g) => g.slug)).toEqual(["linked-reject"]);
+  });
+
   it("verify 버킷만 limit을 소비한다 — autoApprove·autoReject는 무제한", async () => {
     await db.insert(benchmarks).values({ name: "Known", slug: "known-bench", origin: "cwc" });
     await seedCard("known-bench", { createdAt: t("2026-08-01T00:00:00Z") }); // autoApprove

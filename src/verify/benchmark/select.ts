@@ -103,14 +103,20 @@ export async function selectBenchmarkTargets(db: Db, limit: number): Promise<Ver
   );
 
   // 갈래 2 — 거절 명부(스펙 §6): 같은 slug의 rejected 카드 존재 = 명부(별도 테이블 없음).
+  // **isNew=true 거절만** 명부다(리뷰 minor 1) — 두 거절의 의미가 다르다: isNew=true 거절은
+  // "이 벤치마크는 실체가 없다"(slug 전체에 대한 판정), isNew=false 거절은 "이 논문은 이 벤치마크를
+  // 안 쓴다"(링크 부정 — 논문 하나에 대한 판정)라 다른 논문의 정당한 신규 제안을 막을 근거가 못 된다.
+  // 어휘 우선 갈래가 현실 경로 대부분을 가리지만, 행이 alias 승계 없이 어휘를 떠난 예외 상태에서
+  // 링크 거절이 명부 행세를 하면 호출 없는 자동 오거절이 된다.
   const rejectedRows = await db
     .select({ payload: classifyInbox.payload })
     .from(classifyInbox)
     .where(and(eq(classifyInbox.kind, "note_benchmark_link"), eq(classifyInbox.status, "rejected")));
   const roster = new Set(
     rejectedRows
-      .map((r) => (r.payload as { slug?: unknown } | null)?.slug)
-      .filter((s): s is string => typeof s === "string" && s !== ""),
+      .map((r) => r.payload as { slug?: unknown; isNew?: unknown } | null)
+      .filter((p): p is { slug: string; isNew: true } => p != null && p.isNew === true && typeof p.slug === "string" && p.slug !== "")
+      .map((p) => p.slug),
   );
 
   const autoApprove: BenchmarkTarget[] = [];
