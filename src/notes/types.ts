@@ -94,8 +94,10 @@ export function sanitizeJsonEscapes(s: string): string {
 }
 
 /** 코드펜스·전후 잡담 허용 — 첫 { 부터 마지막 } 까지를 JSON으로 시도(기존 stripJsonFences 계열 관례).
- *  1차 실패 시 유효하지 않은 이스케이프를 정리하고 재시도(LLM 출력 관용 — 실사고 이력). */
-function extractJson(raw: string): unknown {
+ *  1차 실패 시 유효하지 않은 이스케이프를 정리하고 재시도(LLM 출력 관용 — 실사고 이력).
+ *  export인 이유(검증 라인 V-Task 3): 벤치마크 검증 verdict 파서(src/verify/benchmark/parse.ts)가
+ *  같은 관용 규칙으로 JSON을 꺼낸다 — 지역 복제는 펜스·이스케이프 규칙의 드리프트를 만든다. */
+export function extractJson(raw: string): unknown {
   const s = raw.indexOf("{");
   const e = raw.lastIndexOf("}");
   if (s < 0 || e <= s) throw new Error("노트 출력에서 JSON을 찾지 못했다");
