@@ -14,7 +14,8 @@
 # --limit 등 정책을 덮어쓸 인자를 절대 넣지 않는다(넣으면 웹 제어가 무력화된다).
 #
 # 러너 자체가 신선도/동시 실행 가드를 가지므로 트리거가 과하게 잦아도 중복 실행되지 않는다
-# (weekly: 러너 신선도 가드 6일 · notes: job_runs 기반 동시 실행 가드 2시간 + 정책 시간 창, note-run-guard.ts·run-policy.ts).
+# (weekly: 러너 신선도 가드 6일 · notes: job_runs 기반 동시 실행 가드(창은 회차 예산에서 산출,
+#  2h~24h — note-run-guard.ts noteRunStaleMsFor) + 정책 시간 창, run-policy.ts).
 # weekly는 "요일이 지나서 켠" 경우도 로그온 트리거 + StartWhenAvailable 로 다음 부팅에서 자동 만회.
 # notes는 로그온 트리거를 넣지 않는다(로그온마다 구독 소모 방지) — 24시간 반복 틱이 알아서 다음 창에 진입.
 

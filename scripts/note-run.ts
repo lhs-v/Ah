@@ -35,7 +35,8 @@
  *
  * F-2: "언제 깨우나"(OS 고정 틱)와 "무엇을 할지"(정책 — DB note_run_policy 1행)를 분리.
  * 순서: 정책 로드(없으면 자동 초기화) → shouldRunNow 판정(false면 job_runs 기록 없이 조용히 종료)
- *   → runNowRequested 1회 소비 → 동시 실행 가드 → limit/model/effort(정책 기본·CLI 인자 우선)
+ *   → runNowRequested 1회 소비 → limit/model/effort(정책 기본·CLI 인자 우선) → 동시 실행 가드
+ *   (stale 창을 그 예산에서 산출 — 그래서 예산이 가드보다 먼저다, note-run-guard.ts)
  *   → 대상 0편이면 job_runs 기록 없이 종료 → recordRun으로 실행.
  * --limit/--model/--effort CLI 인자는 정책보다 우선(수동 디버깅 존중). 스케줄 Argument에는 인자를 넣지
  * 않아야 정책(웹 제어)이 유효하다(register-task.ps1 §Task4).
@@ -62,7 +63,7 @@ import { parsePassMode, type PassMode } from "@/notes/pass-mode";
 import { resolveRunBudget, readFlag } from "@/notes/run-budget";
 import { parsePassAOutput } from "@/notes/types";
 import { formatRunError, recordRun, type NoteRunSummary } from "@/ops/job-runs";
-import { isNoteRunLocked } from "@/notes/note-run-guard";
+import { CLAUDE_CALL_TIMEOUT_MS, isNoteRunLocked, noteRunStaleMsFor } from "@/notes/note-run-guard";
 import { shouldRunNow } from "@/notes/run-policy";
 import { loadOrInitPolicy, consumeRunNow } from "@/notes/policy-store";
 import { buildClaudeArgs, CLI_DEFAULT } from "@/notes/claude-args";
@@ -85,7 +86,9 @@ function claudeP(
   const args = buildClaudeArgs(model, effort, { allowedTools });
   const isWin = process.platform === "win32";
   return execFileSync(isWin ? "claude.cmd" : "claude", args, {
-    input: prompt, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 15 * 60_000, shell: isWin,
+    // timeout은 note-run-guard의 상수와 한 원천 — 좌초 판정 창(noteRunStaleMsFor)이 "호출당 최악
+    // 소요 = 이 timeout"을 근거로 계산되므로, 여기만 바꾸면 가드가 조용히 거짓 산수를 하게 된다.
+    input: prompt, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: CLAUDE_CALL_TIMEOUT_MS, shell: isWin,
   });
 }
 
@@ -149,20 +152,11 @@ async function main() {
       log(`runNowRequested 소비(false로 갱신) — 창 무시하고 지금 실행`);
     }
 
-    // 4. 동시 실행 가드(기존 그대로).
-    const [last] = await db
-      .select({ startedAt: jobRuns.startedAt, finishedAt: jobRuns.finishedAt })
-      .from(jobRuns)
-      .where(eq(jobRuns.job, "notes"))
-      .orderBy(desc(jobRuns.startedAt))
-      .limit(1);
-    if (!force && isNoteRunLocked(last ?? null, new Date())) {
-      log(`이미 실행 중(미완 실행 감지) — 중단(--force로 우회 가능)`);
-      process.exit(0);
-    }
-
-    // 5. 예산·model·effort는 정책값이 기본, CLI 인자가 있으면 인자 우선(수동 디버깅 존중).
+    // 4. 예산·model·effort는 정책값이 기본, CLI 인자가 있으면 인자 우선(수동 디버깅 존중).
     //    예산이 둘(논문·개념)이고 인자 해석 규칙이 mode에 따라 갈리므로 판단은 resolveRunBudget에.
+    //    가드(아래 5)보다 **먼저**인 이유(S-Task A3): 좌초 판정 창(staleMs)이 이 예산에서 나온다.
+    //    resolveRunBudget은 순수(argv+정책)라 순서 이동에 부작용이 없다 — 잘못된 플래그 값의 throw가
+    //    가드보다 먼저 터지게 되는 것뿐이고, 어차피 실행 없이 죽는 경로라 의미 차이가 없다.
     const modelArg = arg("model");
     const model = modelArg ?? policy.model; // null이면 CLI 기본(Opus)
     const effortArg = arg("effort");
@@ -171,6 +165,21 @@ async function main() {
     // 예산 인자는 값 검증까지 여기서 끝난다 — 잘못된 값이면 throw(조용히 0건으로 끝나지 않는다).
     const { paperLimit, enrichLimit, verifyLimit, paperId, enrichZeroReason, verifyZeroReason } =
       resolveRunBudget({ mode, argv: process.argv, policy });
+
+    // 5. 동시 실행 가드 — stale 창은 고정 2h가 아니라 이번 회차 예산에서 산출한다(고정 2h는 기본
+    //    limitPerRun 10 + V·D 큐의 정상 회차가 2h를 넘기는 순간 좌초로 오판해, 가드가 막으려던
+    //    병행 실행을 도리어 냈다). 직전(미완) 회차의 예산은 job_runs에 없어 이번 예산이 근사다 —
+    //    산식·하한 2h·상한 캡 24h의 논증은 noteRunStaleMsFor(note-run-guard.ts) 도크에 있다.
+    const [last] = await db
+      .select({ startedAt: jobRuns.startedAt, finishedAt: jobRuns.finishedAt })
+      .from(jobRuns)
+      .where(eq(jobRuns.job, "notes"))
+      .orderBy(desc(jobRuns.startedAt))
+      .limit(1);
+    if (!force && isNoteRunLocked(last ?? null, new Date(), noteRunStaleMsFor({ paperLimit, enrichLimit, verifyLimit }))) {
+      log(`이미 실행 중(미완 실행 감지) — 중단(--force로 우회 가능)`);
+      process.exit(0);
+    }
 
     // 6. 대상 산정 — 0건이면 job_runs 기록 없이 종료(백로그 소진 후 빈 이력 방지).
     //    큐 배분·예산·겹침 제외는 selectTargetsForMode가 판단한다(여기선 --paper 지정만 우회).

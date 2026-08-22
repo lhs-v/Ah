@@ -159,6 +159,10 @@ type LinkedEntity = {
   cwcDescription: string | null; aliases: string[]; paperIds: string[];
 };
 
+/** linkedEntities의 산출 — 엔티티 목록 + 논문별 **노트 생성 시각**(기준선 오염 판정의 재료, 아래
+ *  candidatesOfKind 도크). createdAt은 어차피 조인 중인 paper_notes의 컬럼이라 추가 비용이 0이다. */
+type LinkedOfKind = { entities: LinkedEntity[]; noteCreatedAt: Map<string, Date> };
+
 /**
  * **노트가 있는** 논문이 한 편이라도 붙은 엔티티 전량 + 그 논문 id들. 조인 1회(엔티티마다 조회하지 않는다).
  *
@@ -172,7 +176,9 @@ type LinkedEntity = {
  * 굳어 그 페이지에 영영 반영되지 않는다.** 실제 경로: 인입 체인의 `cwc` 스텝(`ingest/steps.ts` →
  * `harvest-cwc.ts`)이 Pass A보다 **먼저** 새 논문 전량에 링크를 달고, 그 회차 Pass A는
  * `limitPerRun`(기본 10)편만 노트를 만든다 → 나머지는 노트를 얻어도 이미 기준선 안이라 다시 후보가
- * 되지 않는다. 탈출구는 전량을 다시 도는 `PASS_D_VERSION` 상향뿐이고 로그·카운터에는 신호가 없다.
+ * 되지 않는다. 탈출구는 전량을 다시 도는 `PASS_D_VERSION` 상향뿐이다 — 이 상태의 실측 카운터가
+ * candidatesOfKind의 기준선 오염(polluted, S-Task A2②)이고 /status가 지표로 노출한다(전에는
+ * 로그·카운터 어디에도 신호가 없었다).
  * (덤: 새 논문이 정확히 1편이면 그 이력 행의 `sourcePaperId`가 LLM이 못 본 논문을 가리켰다.)
  * **두 술어를 갈라 놓지 말 것** — 계약: tests "재료의 실체는 링크가 아니라 노트다".
  *
@@ -188,16 +194,17 @@ type LinkedEntity = {
  * 회차의 기준선으로 저장된다. PK를 바꾸려면 여기에 중복 제거를 함께 넣을 것
  * (계약: tests "같은 논문·같은 개념 링크는 source가 달라도 두 번 들어갈 수 없다(PK)").
  */
-async function linkedEntities(db: Db, kind: EntityKind): Promise<LinkedEntity[]> {
+async function linkedEntities(db: Db, kind: EntityKind): Promise<LinkedOfKind> {
   // 발췌(Task 5)의 aliases와 프롬프트(Task 6)의 cwcDescription을 여기서 같이 길어 온다 — 어차피
   // 조인 중인 테이블의 컬럼이라 추가 비용이 0이고, 러너가 엔티티를 다시 조회하지 않아도 된다.
+  // noteCreatedAt(paper_notes.createdAt)도 같은 이유로 함께 — 기준선 오염 카운터(A2②)의 재료다.
   const rows =
     kind === "method"
       ? await db
           .select({
             id: methods.id, slug: methods.slug, name: methods.name,
             cwcDescription: methods.description, aliases: methods.aliases,
-            paperId: paperMethods.paperId,
+            paperId: paperMethods.paperId, noteCreatedAt: paperNotes.createdAt,
           })
           .from(paperMethods)
           .innerJoin(methods, eq(methods.id, paperMethods.methodId))
@@ -209,6 +216,7 @@ async function linkedEntities(db: Db, kind: EntityKind): Promise<LinkedEntity[]>
               .select({
                 id: tasks.id, slug: tasks.slug, name: tasks.name,
                 cwcDescription: tasks.description, paperId: paperTasks.paperId,
+                noteCreatedAt: paperNotes.createdAt,
               })
               .from(paperTasks)
               .innerJoin(tasks, eq(tasks.id, paperTasks.taskId))
@@ -219,6 +227,7 @@ async function linkedEntities(db: Db, kind: EntityKind): Promise<LinkedEntity[]>
               .select({
                 id: benchmarks.id, slug: benchmarks.slug, name: benchmarks.name,
                 aliases: benchmarks.aliases, paperId: paperBenchmarks.paperId,
+                noteCreatedAt: paperNotes.createdAt,
               })
               .from(paperBenchmarks)
               .innerJoin(benchmarks, eq(benchmarks.id, paperBenchmarks.benchmarkId))
@@ -230,6 +239,7 @@ async function linkedEntities(db: Db, kind: EntityKind): Promise<LinkedEntity[]>
           ).map((r) => ({ ...r, cwcDescription: null }));
 
   const out = new Map<string, LinkedEntity>();
+  const noteCreatedAt = new Map<string, Date>();
   for (const r of rows) {
     const e = out.get(r.id) ?? {
       id: r.id, slug: r.slug, name: r.name,
@@ -237,13 +247,14 @@ async function linkedEntities(db: Db, kind: EntityKind): Promise<LinkedEntity[]>
     };
     e.paperIds.push(r.paperId);
     out.set(r.id, e);
+    noteCreatedAt.set(r.paperId, r.noteCreatedAt); // 논문당 노트 1행(단독 PK — 위 도크)이라 마지막 승자 걱정이 없다
   }
   // 논문 id 순서를 확정한다 — allPaperIds는 이력에 그대로 저장되고 newPaperIds도 이 순서를 물려받는다.
   for (const e of out.values()) e.paperIds.sort(byCodeUnit);
-  return [...out.values()];
+  return { entities: [...out.values()], noteCreatedAt };
 }
 
-type Baseline = { reviewedPaperIds: string[]; passDVersion: string | null };
+type Baseline = { reviewedPaperIds: string[]; passDVersion: string | null; createdAt: Date };
 
 /**
  * 엔티티별 **마지막 LLM 검토** — 절 무관, createdAt 최신 1건.
@@ -274,6 +285,7 @@ async function llmBaselines(db: Db, kind: EntityKind): Promise<Map<string, Basel
       entityId: entityRevisions.entityId,
       reviewedPaperIds: entityRevisions.reviewedPaperIds,
       passDVersion: entityRevisions.passDVersion,
+      createdAt: entityRevisions.createdAt, // 기준선 "기록 시각" — 오염 판정(노트가 이보다 늦은가)의 축
     })
     .from(entityRevisions)
     .where(and(eq(entityRevisions.entityKind, kind), eq(entityRevisions.actor, "llm")))
@@ -301,13 +313,34 @@ function allSectionsLocked(entry: EntitySectionEntry | undefined): boolean {
 
 type GatedEntity = Omit<EnrichTarget, "sections">;
 
-async function candidatesOfKind(db: Db, kind: EntityKind): Promise<EnrichTarget[]> {
-  const [linked, baselines] = await Promise.all([linkedEntities(db, kind), llmBaselines(db, kind)]);
+type KindCandidates = { targets: EnrichTarget[]; polluted: Set<string> };
+
+async function candidatesOfKind(db: Db, kind: EntityKind): Promise<KindCandidates> {
+  const [{ entities, noteCreatedAt }, baselines] = await Promise.all([
+    linkedEntities(db, kind), llmBaselines(db, kind),
+  ]);
 
   const gated: GatedEntity[] = [];
-  for (const e of linked) {
+  // 기준선 오염(S-Task A2② — linkedEntities 도크의 "링크 선행·노트 후행" 경로의 유일한 신호):
+  // 기준선(reviewedPaperIds) 안에 "검토됨"으로 굳어 있는데 노트 생성(paper_notes.createdAt)이 그
+  // 기준선 기록(revision.createdAt)보다 **늦은** 논문 — 그 검토는 노트를 본 적이 없고, 차집합
+  // 게이트는 그 논문을 다시 잡지 않는다(탈출구는 PASS_D_VERSION 상향뿐). 판정 축이 createdAt인
+  // 이유: 노트 재생성 upsert는 updatedAt만 갱신하고 createdAt은 불변이라(ingest-note.ts set에
+  // createdAt 없음) 정상 재생성이 오탐을 내지 않는다. 게이트에서 걸러지는(후보가 아닌) 엔티티도
+  // 오염은 품을 수 있으므로 continue **앞**에서 센다 — 계약: tests "게이트는 침묵하는 자리다".
+  const polluted = new Set<string>();
+  for (const e of entities) {
     const baseline = baselines.get(e.id);
     const seen = new Set(baseline?.reviewedPaperIds ?? []);
+    if (baseline !== undefined) {
+      for (const p of e.paperIds) {
+        // e.paperIds는 링크∧노트라 noteCreatedAt이 반드시 있다 — get이 비면 그건 위 조인이 깨진 것.
+        const noteAt = noteCreatedAt.get(p);
+        if (seen.has(p) && noteAt !== undefined && noteAt.getTime() > baseline.createdAt.getTime()) {
+          polluted.add(p);
+        }
+      }
+    }
     const newPaperIds = e.paperIds.filter((p) => !seen.has(p));
     // 검토 이력이 없으면(첫 보강) 현행 버전이 이 엔티티를 본 적이 없다 — 버전 조건 쪽에서도 참이다.
     // (링크가 1편 이상이라 집합 조건으로도 걸리지만, 그 불변식에 기대지 않고 여기서 명시한다.)
@@ -323,17 +356,40 @@ async function candidatesOfKind(db: Db, kind: EntityKind): Promise<EnrichTarget[
   // 절 읽기는 loadEntitySections 하나만 거친다(schema.ts entity_sections 헤더의 계약). 배열을 넘겨
   // 후보 전량을 한 번에 — 엔티티마다 잠금을 조회하면 N+1이 된다. 빈 배열 가드는 로더 안에 있다.
   const sections = await loadEntitySections(db, kind, gated.map((g) => g.id));
-  return gated
+  const targets = gated
     .filter((g) => !allSectionsLocked(sections.get(g.id)))
     .map((g) => ({ ...g, sections: sections.get(g.id) ?? {} }));
+  return { targets, polluted };
 }
 
-/** 이번 회차의 보강 대상. 세 kind를 합쳐 순위를 매기고 limit(회차 예산)으로 자른다. */
-export async function selectEnrichTargets(db: Db, limit: number): Promise<EnrichTarget[]> {
-  const [methodTargets, taskTargets, benchmarkTargets] = await Promise.all([
+export type EnrichTargetStats = {
+  targets: EnrichTarget[];
+  /**
+   * 기준선 오염 논문 수(위 candidatesOfKind 도크 — 세 kind 합산·논문 단위 중복 제거: 한 논문이 여러
+   * 엔티티의 기준선에 갇혀 있어도 1이다). 0이 정상이고, 0이 아니면 그 노트들은 PASS_D_VERSION을
+   * 올리기 전까지 해당 페이지에 반영되지 않는다 — /status가 지표로 노출한다(status-data.ts).
+   */
+  baselinePolluted: number;
+};
+
+/**
+ * 보강 대상 + 기준선 오염 실측을 **한 스캔**으로. /status(status-data.ts)가 이걸 쓴다 — 대기 수와
+ * 오염 수를 따로 부르면 llmBaselines의 전량 스캔(도크의 payload 경고)이 조회마다 두 번 돈다.
+ */
+export async function selectEnrichTargetsWithStats(db: Db, limit: number): Promise<EnrichTargetStats> {
+  const [m, t, b] = await Promise.all([
     candidatesOfKind(db, "method"),
     candidatesOfKind(db, "task"),
     candidatesOfKind(db, "benchmark"),
   ]);
-  return rankEnrichTargets([...methodTargets, ...taskTargets, ...benchmarkTargets], limit);
+  return {
+    targets: rankEnrichTargets([...m.targets, ...t.targets, ...b.targets], limit),
+    baselinePolluted: new Set([...m.polluted, ...t.polluted, ...b.polluted]).size,
+  };
+}
+
+/** 이번 회차의 보강 대상. 세 kind를 합쳐 순위를 매기고 limit(회차 예산)으로 자른다(러너 경로 —
+ *  오염 수가 필요 없는 소비처의 기존 시그니처 그대로). */
+export async function selectEnrichTargets(db: Db, limit: number): Promise<EnrichTarget[]> {
+  return (await selectEnrichTargetsWithStats(db, limit)).targets;
 }

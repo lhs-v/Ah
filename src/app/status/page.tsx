@@ -117,6 +117,13 @@ export default async function StatusPage() {
     // 이 숫자는 정책의 "회당 개념 수"가 0(기본=끔)이어도 그대로 보인다 — 백로그가 안 보이면 켤
     // 판단의 근거가 없다. 그래서 힌트가 켜는 방법을 직접 알려준다.
     { label: "개념 보강 대기", n: queue.notesPendingD, href: null, hint: "개념·분야 절 보강(Pass D) — 링크된 논문의 노트 발췌로 페이지 절을 다시 쓰는 대상 종수(새 논문이 붙었거나 프롬프트 버전이 낡은 것). 기본값은 꺼짐(0종)이니 켜려면 아래 '노트 배치 정책'에서 회당 개념 수를 올리세요. 1종만 시험해 보려면 npm run notes:run -- --pass d --limit 1" },
+    // 기준선 오염(S-Task A2②) — 지표. 0이 정상이고 카드가 0을 보여주는 것 자체가 안심 신호다.
+    // 게이트·로그가 침묵하는 상태의 유일한 화면 신호(status-data.ts StatusQueue.baselinePolluted 주석).
+    { label: "기준선 오염", n: queue.baselinePolluted, href: null, hint: "링크 선행·노트 후행 — 어떤 개념·분야·벤치마크의 기준선(검토된 논문 집합)에 '검토됨'으로 굳었는데 노트가 그 기록보다 늦게 생긴 논문 수. 0이 정상. 0이 아니면 그 노트들은 페이지에 반영되지 않은 채 갇힌 것 — 소진 수단은 PASS_D_VERSION 상향(전량 재검토)뿐" },
+    // 성장 임계 카운터(S-Task A4 · ARCHITECTURE §4 🟡→G1) — 대기열이 아니라 성장 축(총 행수).
+    // 임계 감시를 사람 기억에서 화면으로: 처방과 임계는 hint에(정본은 ARCHITECTURE 위험 대장).
+    { label: "절 이력 총량", n: queue.revisionsTotal, href: null, hint: "entity_revisions 총 행수 — no_change까지 남겨 단조 증가(R17). 수천 행이면 /status·게이트의 전량 스캔을 DISTINCT ON+인덱스로 바꿀 임계(R12)" },
+    { label: "인박스 총량", n: queue.inboxTotal, href: null, hint: "classify_inbox 총 행수 — approved/rejected도 잔존해 단조 증가. jsonb 전량 스캔 2곳(R13)의 비용 축 — 눈에 띄게 커지면 payload paperId 컬럼 승격(G2)" },
   ];
 
   return (

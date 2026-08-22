@@ -10,10 +10,12 @@ import { describe, it, expect } from "vitest";
 import { createTestDb, seedMinimalNote as seedNote, type TestDb } from "../helpers/db";
 import {
   papers, methods, tasks, benchmarks, paperMethods, paperTasks, paperBenchmarks,
-  entitySections, entityRevisions,
+  entitySections, entityRevisions, paperNotes,
 } from "@/db/schema";
 import { PASS_D_VERSION } from "@/notes/prompts";
-import { selectEnrichTargets, rankEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
+import {
+  selectEnrichTargets, selectEnrichTargetsWithStats, rankEnrichTargets, type EnrichTarget,
+} from "@/classify/enrich-targets";
 import type { EntityKind, SectionKey, SectionRow } from "@/classify/entity-description";
 
 /**
@@ -745,6 +747,93 @@ describe("selectEnrichTargets — 빈 페이지 우선(DB 경로)", () => {
     const out = await selectEnrichTargets(db, 2);
     expect(out.map((x) => x.slug)).toEqual(["m-newborn", "m-established"]);
     expect(out[0].id).toBe(newborn.id);
+  });
+});
+
+// ── 기준선 오염 카운터(S-Task A2② · 위험 대장 ⚪ "기준선 오염 무신호 수용") ─────────────
+// linkedEntities 도크가 서술하는 경로: 링크가 노트보다 먼저 붙은 논문이 기준선(reviewedPaperIds)에
+// "검토됨"으로 굳으면, 나중에 노트가 생겨도 게이트의 차집합이 그 논문을 새 논문으로 보지 않아
+// 그 페이지에 영영 반영되지 않는다 — 탈출구는 PASS_D_VERSION 상향(전량 재검토)뿐인데 로그·카운터에
+// 신호가 없었다. 판정: 기준선(마지막 LLM 검토) 안에 있는 논문인데 paper_notes.createdAt이 그 검토
+// 행의 createdAt보다 **늦은** 것 = 그 검토는 노트를 본 적이 없다(노트 재생성은 updatedAt만 갱신하고
+// createdAt은 불변이라 — ingest-note.ts upsert set에 createdAt 없음 — 재생성이 오탐을 내지 않는다).
+describe("selectEnrichTargetsWithStats — 기준선 오염 카운터", () => {
+  /** 노트 생성 시각을 손으로 박는 시드 — 오염 판정의 축이 createdAt이라 기본값(now)으로는 못 만든다. */
+  async function seedNoteAt(db: TestDb, paperId: string, at: Date) {
+    await db.insert(paperNotes).values({
+      paperId, sections: {}, signals: {}, contextSnapshot: {},
+      model: "test-model", promptVersion: "test", sourceHash: `h-${paperId}`, createdAt: at,
+    });
+  }
+  const T0 = new Date("2026-08-01T00:00:00Z"); // 노트 선행
+  const T1 = new Date("2026-08-10T00:00:00Z"); // 기준선 기록(LLM 검토)
+  const T2 = new Date("2026-08-20T00:00:00Z"); // 노트 후행(오염)
+
+  it("기준선 안에 있는데 노트가 그 기록보다 늦게 생긴 논문을 센다 — 게이트는 침묵하는 자리다", async () => {
+    const db = await createTestDb();
+    const [m] = await db.insert(methods).values({ name: "m1", slug: "m1" }).returning();
+    const P1 = "00010001-0000-4000-8000-000000000000"; // 정상: 노트가 검토보다 먼저
+    const P2 = "00010002-0000-4000-8000-000000000000"; // 오염: 검토가 노트를 본 적 없다
+    await db.insert(papers).values([{ id: P1, title: "p1" }, { id: P2, title: "p2" }]);
+    await seedNoteAt(db, P1, T0);
+    await seedNoteAt(db, P2, T2);
+    await db.insert(paperMethods).values([{ paperId: P1, methodId: m.id }, { paperId: P2, methodId: m.id }]);
+    await llmReview(db, "method", m.id, [P1, P2], { at: T1 }); // 현행 버전·링크 전량 "검토됨"
+
+    const { targets, baselinePolluted } = await selectEnrichTargetsWithStats(db, 10);
+    expect(targets).toEqual([]); // 게이트의 두 조건 모두 불만족 — 바로 이 침묵이 카운터가 필요한 이유다
+    expect(baselinePolluted).toBe(1); // P2만
+  });
+
+  it("노트가 기준선 기록보다 앞서면 오염이 아니다(0)", async () => {
+    const db = await createTestDb();
+    const [m] = await db.insert(methods).values({ name: "m1", slug: "m1" }).returning();
+    const P = "00020001-0000-4000-8000-000000000000";
+    await db.insert(papers).values({ id: P, title: "p" });
+    await seedNoteAt(db, P, T0);
+    await db.insert(paperMethods).values({ paperId: P, methodId: m.id });
+    await llmReview(db, "method", m.id, [P], { at: T1 });
+
+    expect((await selectEnrichTargetsWithStats(db, 10)).baselinePolluted).toBe(0);
+  });
+
+  it("같은 논문이 여러 엔티티(kind 불문)의 기준선에 갇혀도 논문 수로는 1이다", async () => {
+    const db = await createTestDb();
+    const [m] = await db.insert(methods).values({ name: "m1", slug: "m1" }).returning();
+    const [b] = await db.insert(benchmarks).values({ name: "b1", slug: "b1", origin: "cwc" }).returning();
+    const P = "00030001-0000-4000-8000-000000000000";
+    await db.insert(papers).values({ id: P, title: "p" });
+    await seedNoteAt(db, P, T2); // 두 기준선(T1) 모두보다 늦다
+    await db.insert(paperMethods).values({ paperId: P, methodId: m.id });
+    await db.insert(paperBenchmarks).values({ paperId: P, benchmarkId: b.id, source: "cwc" });
+    await llmReview(db, "method", m.id, [P], { at: T1 });
+    await llmReview(db, "benchmark", b.id, [P], { at: T1 });
+
+    expect((await selectEnrichTargetsWithStats(db, 10)).baselinePolluted).toBe(1);
+  });
+
+  it("기준선이 없으면(이력 없음·사용자 편집뿐) 오염도 없다 — 그 논문들은 게이트가 새 논문으로 잡는다", async () => {
+    const db = await createTestDb();
+    const [m] = await db.insert(methods).values({ name: "m1", slug: "m1" }).returning();
+    const P = "00040001-0000-4000-8000-000000000000";
+    await db.insert(papers).values({ id: P, title: "p" });
+    await seedNoteAt(db, P, T2);
+    await db.insert(paperMethods).values({ paperId: P, methodId: m.id });
+    await userEdit(db, "method", m.id, T1); // actor='user'는 기준선이 아니다(llmBaselines 계약)
+
+    const { targets, baselinePolluted } = await selectEnrichTargetsWithStats(db, 10);
+    expect(baselinePolluted).toBe(0);
+    expect(targets.map((x) => x.slug)).toEqual(["m1"]); // 후보로 살아 있다 — 오염과 정확히 반대 상태
+  });
+
+  it("targets는 selectEnrichTargets와 같다 — 같은 스캔의 두 얼굴이지 두 번째 술어가 아니다", async () => {
+    const db = await createTestDb();
+    await seedMethod(db, "m-1", 2);
+    await seedTask(db, "t-1", 1);
+
+    const stats = await selectEnrichTargetsWithStats(db, 10);
+    expect(stats.targets).toEqual(await selectEnrichTargets(db, 10));
+    expect(stats.baselinePolluted).toBe(0); // 이력이 없으니 기준선도 오염도 없다
   });
 });
 
