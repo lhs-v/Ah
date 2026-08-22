@@ -25,7 +25,8 @@ function taggedBase(): WeeklySteps {
 describe("buildWeeklySteps.cwc — 벤치마크 시드 합류 (§4-1)", () => {
   it("cwc 스텝이 수확 뒤 seedCwcBenchmarks를 돌려 리포트에 집계를 싣는다", async () => {
     const db = await createTestDb();
-    // arxivId 없는 논문 — harvestCwcBatch는 skip(외부 콜 0)하고, 시드 입력(benchmark_dataset)만 남는다.
+    // arxivId 없는 논문 — harvestCwcBatch 대상 선정에서 제외돼(S-Task B3 where) 외부 콜 0,
+    // 시드 입력(benchmark_dataset)만 남는다.
     // 이 배선이 없으면 주간 러너는 수확만 하고 승격을 영영 안 한다(cwcSync 라우트는 수동 전용).
     await db.insert(papers).values({ title: "P", benchmarkDataset: "AIME 2024" });
     const report = (await buildWeeklySteps(db).cwc()) as Record<string, unknown>;

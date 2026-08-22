@@ -306,7 +306,8 @@ export async function harvestCwcBatch(db: Db, deps: CwcHarvestDeps, limit: numbe
     .limit(limit);
   const report: CwcHarvestReport = { done: 0, skipped: 0, failed: [], remaining: 0 };
   for (const t of targets) {
-    // where가 걸러 평시 0 — select·순회 사이 arxivId 소실 방어만 남는다(리포트 계약 유지).
+    // where가 걸러 평시 0 — where 회귀(무력화) 대비 이중 방어 + 빈 문자열 등 falsy 식별자
+    // 방어(리포트 skipped 계약 유지). select 후 경합 소실은 여기 아닌 harvestCwcPaper throw→failed로 간다.
     if (!t.arxivId) { report.skipped++; continue; }
     try {
       await harvestCwcPaper(db, deps, t.id);

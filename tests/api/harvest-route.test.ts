@@ -46,6 +46,16 @@ vi.mock("@/ingest/conferences", async (importOriginal) => {
     })),
   };
 });
+// cwcSync 분기는 runCwcSync 실물을 관통시키되(수확과 달리 로컬 DB 시드가 본체), 외부 fetch 2종만
+// 빈 응답으로 목한다 — 실 네트워크 금지.
+vi.mock("@/ingest/cwc", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/ingest/cwc")>();
+  return {
+    ...actual,
+    cwcAreasWithTasks: vi.fn(async () => ({ areas: [], tasks: [] })),
+    cwcMethodsPage: vi.fn(async () => ({ methods: [], nextPage: null })),
+  };
+});
 
 import { POST } from "@/app/api/harvest/route";
 import { buildWeeklySteps } from "@/ops/weekly-steps";
@@ -130,6 +140,20 @@ describe("POST /api/harvest — 조립 단일 원천(주간 스텝과 deps 동�
     expect(weeklyDeps.paceMs).toBe(1100); // 주간 고정
     expect(calls[0][2]).toBe(3);
     expect(calls[1][2]).toBe(10);
+  });
+
+  it("cwcSync: 수동 전체 재시드 분기 — 응답 6키 형상 유지(수동 재시드 절차가 읽는 계약)", async () => {
+    const res = await post({ cwcSync: true });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({
+      areas: 0,
+      tasks: 0,
+      methodsSeeded: 0,
+      benchmarksSeeded: 0,
+      benchmarkLinks: 0,
+      descriptionChanges: { methods: 0, tasks: 0 },
+    });
   });
 
   it("authors: 동일 details fetch + paceMs 기본 1100", async () => {

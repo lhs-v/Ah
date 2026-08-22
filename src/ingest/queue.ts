@@ -10,6 +10,12 @@ export type StepRegistry = Record<
   (db: Db, paperId: string) => Promise<void>
 >;
 
+// 은퇴 스텝 명부(S-Task B2 리뷰) — 레지스트리·사슬에서 제거됐지만 enum·과거 원장 행이 남는 스텝.
+// 잔존 pending 잡은 할 일이 없으므로 done으로 정직 종결한다(runNextJob 서두). 명부 **밖** 미등록
+// 스텝은 반대로 배선 누락 신호라 failed로 만든다 — 전부 done으로 삼키면 "enum·인큐만 추가하고
+// 레지스트리 등록을 빠뜨린" 새 스텝이 무관측 영구 미실행이 된다(종전 TypeError→failed의 가시성 보존).
+export const RETIRED_STEPS: ReadonlySet<string> = new Set(["wiki"]);
+
 const MAX_ATTEMPTS = 3;
 const BACKOFF_BASE_MS = 30_000;
 // 이 스텝들의 영구 실패는 논문을 failed로 만든다(본문 자체를 못 만든 상태) — reception 등 비필수 스텝 실패는 등록을 막지 않는다 (스펙 §8).
@@ -43,13 +49,22 @@ export async function runNextJob(db: Db, registry: StepRegistry = steps): Promis
     .limit(1);
   if (!job) return false;
 
-  // S-Task B2 방어(08-22): 레지스트리에서 제거된 스텝(구 'wiki')의 잔존 pending 잡.
-  // 과거 원장 행(done/failed)은 존치 관례로 남지만 큐는 pending만 집으므로 무해하고, pending으로
-  // 남을 수 있는 건 제거 배포 직전 graph가 인큐한 창 + retryPaper가 되살린 옛 failed 행뿐이다 —
-  // 할 일이 없으므로(그 재계산은 graph가 이미 수행) 재시도·failed 소음 없이 done으로 종결한다.
+  // S-Task B2 방어(08-22): 레지스트리에 없는 스텝의 pending 잡 — 명부 기반 두 갈래.
   const run = (registry as Partial<Record<typeof job.step, (db: Db, paperId: string) => Promise<void>>>)[job.step];
   if (!run) {
-    await db.update(ingestJobs).set({ status: "done" }).where(eq(ingestJobs.id, job.id));
+    if (RETIRED_STEPS.has(job.step)) {
+      // 은퇴 스텝(구 'wiki')의 잔존 pending 잡. 과거 원장 행(done/failed)은 존치 관례로 남지만
+      // 큐는 pending만 집으므로 무해하고, pending으로 남을 수 있는 건 제거 배포 직전 graph가
+      // 인큐한 창 + retryPaper가 되살린 옛 failed 행뿐이다 — 할 일이 없으므로(그 재계산은 graph가
+      // 이미 수행) 재시도·failed 소음 없이 done으로 종결한다.
+      await db.update(ingestJobs).set({ status: "done" }).where(eq(ingestJobs.id, job.id));
+    } else {
+      // 명부 밖 미등록 스텝 — 배선 누락은 소음이 아니라 신호: 명시 failed로 목록에 노출한다.
+      await db
+        .update(ingestJobs)
+        .set({ status: "failed", error: `레지스트리 밖 스텝 '${job.step}' — 스텝 추가 시 큐 레지스트리 배선 누락(의도된 은퇴면 RETIRED_STEPS 명부에 등재)` })
+        .where(eq(ingestJobs.id, job.id));
+    }
     return true;
   }
 

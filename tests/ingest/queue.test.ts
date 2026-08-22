@@ -177,13 +177,15 @@ describe("runNextJob", () => {
       graph: vi.fn(async () => { throw new Error("boom"); }),
     } as unknown as StepRegistry;
     await runNextJob(db, registry);
-    const [job] = await db.select().from(ingestJobs);
-    expect(job.status).toBe("failed");
+    const jobs = await db.select().from(ingestJobs);
+    // 길이 1 = 사슬 이어붙임 없음 — CHAIN_NEXT에 graph 항목(구 graph→wiki)이 복원되면 여기서 빨개진다.
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0].status).toBe("failed");
     const [p] = await db.select().from(papers);
     expect(p.status).toBe("ready"); // 지도 반영 실패는 논문 등록을 막지 않는다 (스펙 §8)
   });
 
-  it("레지스트리에 없는 스텝(구 wiki)의 잔존 pending 잡은 재시도 없이 done으로 종결한다 (S-Task B2 방어)", async () => {
+  it("은퇴 스텝(RETIRED_STEPS의 구 wiki) 잔존 pending 잡은 재시도 없이 done으로 종결한다 (S-Task B2 방어)", async () => {
     // 과거 원장 행 존치 관례로 step='wiki' 행은 enum에 남는다(schema.ts 주석) — 제거 배포 직전
     // graph가 인큐한 pending 창이나 retryPaper가 되살린 옛 failed 행이 큐에 걸려도 무해해야 한다.
     const db = await createTestDb();
@@ -197,6 +199,21 @@ describe("runNextJob", () => {
     expect(registry.graph).not.toHaveBeenCalled();
     const [p] = await db.select().from(papers);
     expect(p.status).toBe("ready");
+  });
+
+  it("명부 밖 미등록 스텝은 명시 failed — 배선 누락은 삼키지 않고 신호로 남긴다 (S-Task B2 리뷰)", async () => {
+    // 미등록 스텝을 전부 done으로 삼키면, enum·인큐만 추가하고 레지스트리 등록을 빠뜨린 새 스텝이
+    // 무관측 영구 미실행이 된다 — 은퇴 명부(RETIRED_STEPS) 밖이면 failed + error 마킹이어야 한다.
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ status: "ready" }).returning();
+    await db.insert(ingestJobs).values({ paperId: paper.id, step: "cwc" });
+    const registry = { graph: vi.fn() } as unknown as StepRegistry; // cwc 배선 누락 시뮬레이션
+    expect(await runNextJob(db, registry)).toBe(true);
+    const [job] = await db.select().from(ingestJobs);
+    expect(job.status).toBe("failed");
+    expect(job.error).toContain("레지스트리 밖 스텝");
+    const [p] = await db.select().from(papers);
+    expect(p.status).toBe("ready"); // 논문 상태는 건드리지 않는다(배선 문제 ≠ 논문 문제)
   });
 });
 

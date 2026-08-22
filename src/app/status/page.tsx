@@ -218,7 +218,7 @@ export default async function StatusPage() {
         <RunControls />
       </section>
 
-      {/* 노트 배치 정책(F-2) — "언제 깨우나"(OS 35분 고정 틱)와 "무엇을 할지"(이 정책)를 분리.
+      {/* 노트 배치 정책(F-2) — "언제 깨우나"(OS 60분 고정 틱)와 "무엇을 할지"(이 정책)를 분리.
           웹은 DB 한 행만 바꾸고 CLI 러너가 읽어 판단한다(무인증 앱에 OS 권한을 주지 않음). */}
       <section>
         <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>노트 배치 정책</h2>

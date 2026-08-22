@@ -7,6 +7,8 @@
  * S-Task B1(위험 R2): 수확 함수별 실전 deps도 아래 상수/함수 한 벌뿐이다 — 수동 진입점
  * (/api/harvest)이 독자 조립을 유지하다 conferences filter를 빠뜨린 표류가 실재해(08-22 실측),
  * 두 진입점 모두 여기 조립만 쓰도록 모았다. 동일성 핀: tests/api/harvest-route.test.ts.
+ * 스코프의 정직 기록: "한 벌뿐"은 **배치 진입점 2곳(주간·수동) 한정** — 논문별 인제스트의
+ * cwc 스텝(steps.ts) deps는 makeSteps 주입 체계가 별도 관할이라 여기 통합 대상이 아니다.
  */
 import type { Db } from "@/db/client";
 import { harvestBatch, harvestTopAuthors, type HarvestDeps } from "@/ingest/harvest";

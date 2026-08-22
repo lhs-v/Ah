@@ -144,7 +144,8 @@ export async function harvestBatch(db: Db, deps: HarvestDeps, limit: number): Pr
     .limit(limit);
   const report: HarvestReport = { done: 0, skipped: 0, failed: [], remaining: 0 };
   for (const t of targets) {
-    // where가 걸러 평시 0 — select·순회 사이 s2Id 소실(병합 등) 방어만 남는다(리포트 계약 유지).
+    // where가 걸러 평시 0 — where 회귀(무력화) 대비 이중 방어 + 빈 문자열 등 falsy 식별자
+    // 방어(리포트 skipped 계약 유지). select 후 경합 소실은 여기 아닌 harvestPaper throw→failed로 간다.
     if (!t.s2Id) {
       report.skipped++;
       continue;

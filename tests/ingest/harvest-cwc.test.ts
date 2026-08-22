@@ -472,6 +472,18 @@ describe("harvestCwcBatch", () => {
     expect(report.skipped).toBe(0);
     expect(report.remaining).toBe(0);
   });
+
+  it("cwcFetchedAt 오래된(null 우선) 순으로 대상을 고른다 — orderBy 핀 (S2 harvestBatch 대응물)", async () => {
+    // S2 쪽은 기존 핀(harvest.test.ts "null 우선 순서 검증")이 있었지만 CWC엔 없었다 —
+    // orderBy를 지워도 전량 초록이던 공백. 삽입 순서상 과거분이 앞이라 정렬 없이는 old가 뽑힌다.
+    const db = await createTestDb();
+    await db.insert(papers).values({ title: "old", arxivId: "1111.11111", cwcFetchedAt: new Date("2020-01-01") });
+    await db.insert(papers).values({ title: "fresh-null", arxivId: "2222.22222" }); // cwcFetchedAt null
+    const seen: string[] = [];
+    const report = await harvestCwcBatch(db, { paper: async (arxivId) => { seen.push(arxivId); return CWC_PAPER; } }, 1);
+    expect(report.done).toBe(1);
+    expect(seen).toEqual(["2222.22222"]); // null(미수확) 우선
+  });
 });
 
 /**

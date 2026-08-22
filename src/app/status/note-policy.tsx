@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { policySavePayload, shouldRunNow, type NoteRunPolicy } from "@/notes/run-policy";
 import { requestRunNow, savePolicy } from "@/notes/policy-client";
 
-// F-2 §Task3 — "노트 배치 정책" 블록. 웹은 DB 한 행(note_run_policy)만 바꾸고, CLI 러너(35분 틱)가
+// F-2 §Task3 — "노트 배치 정책" 블록. 웹은 DB 한 행(note_run_policy)만 바꾸고, CLI 러너(60분 틱 —
+// register-task.ps1 -IntervalMinutes 기본값·실등록 실측, S-Task B4 리뷰에서 35분 표류 정정)가
 // 그것을 읽어 판단한다(OS 스케줄러는 손대지 않음 — §Plan Why). "지금 실행"은 즉시가 아니라 다음 틱에서
 // 창을 무시하고 실행하는 플래그일 뿐 — UI가 정직하게 그렇게 표기한다.
 
@@ -80,7 +81,7 @@ export default function NotePolicy() {
         setMsg(`요청 실패: ${data.error ?? res.status}`);
       } else {
         setPolicy(data);
-        setMsg("다음 틱(최대 35분)에서 창을 무시하고 실행합니다 — 지금 바로 실행되는 것은 아닙니다.");
+        setMsg("다음 틱(최대 60분)에서 창을 무시하고 실행합니다 — 지금 바로 실행되는 것은 아닙니다.");
       }
     } catch (e) {
       setMsg(`오류: ${e instanceof Error ? e.message : String(e)}`);
@@ -222,7 +223,7 @@ export default function NotePolicy() {
         <button
           onClick={runNow}
           disabled={saving}
-          title="다음 틱(최대 35분)에서 창을 무시하고 실행합니다"
+          title="다음 틱(최대 60분)에서 창을 무시하고 실행합니다"
           style={{ fontSize: 12, padding: "0.35rem 0.9rem", borderRadius: 6, border: "1px solid var(--accent-teal)", background: "var(--surface)", color: "var(--accent-teal)", cursor: saving ? "default" : "pointer", fontWeight: 600 }}
         >
           지금 실행
@@ -230,7 +231,7 @@ export default function NotePolicy() {
       </div>
 
       <p style={{ fontSize: 11, color: "var(--muted)", marginTop: 8, marginBottom: 0 }}>
-        "지금 실행"은 즉시 실행이 아니라 다음 스케줄 틱(최대 35분 후)에서 시간 창을 무시하고 1회 실행하라는 요청입니다.
+        "지금 실행"은 즉시 실행이 아니라 다음 스케줄 틱(최대 60분 후)에서 시간 창을 무시하고 1회 실행하라는 요청입니다.
         회당 편수는 논문(노트 생성 → 분류 제안), 회당 개념 수는 개념·분야 페이지 보강, 회당 검증(V)은 신규 벤치마크 제안
         자동 검증입니다 — 비용이 달라 숫자가 따로입니다(논문 1편 = LLM 2회, 개념·검증 1종 = 1회). 0이면 그 큐를 아예 돌리지 않습니다.
       </p>
