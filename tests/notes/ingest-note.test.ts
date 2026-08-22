@@ -209,6 +209,11 @@ describe("ingest-note", () => {
     expect(n2.updatedAt.getTime()).toBeGreaterThanOrEqual(n1.createdAt.getTime());
     expect(n2.updatedAt.getTime()).toBeGreaterThan(n1.updatedAt.getTime());
     expect(n2.model).toBe("opus2");
+    // ⚠ createdAt은 재생성에도 **불변**이다(upsert set에 createdAt이 없다 — ingest-note.ts values
+    // 주석). 기준선 오염 카운터(enrich-targets.ts candidatesOfKind)가 이 불변에 기댄다: 판정이
+    // "노트 생성이 기준선 기록보다 늦은가"라, 재생성이 createdAt을 밀면 정상 재생성 전량이 오염
+    // 오탐이 되고 유일 처방(PASS_D_VERSION 상향 = 전량 LLM 재검토)이 유령 신호로 집행된다.
+    expect(n2.createdAt.getTime()).toBe(n1.createdAt.getTime());
   });
 
   // effort provenance — model과 정확히 대칭. "effort를 올렸더니 노트가 나아졌나"를 노트 단위로

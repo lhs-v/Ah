@@ -812,6 +812,25 @@ describe("selectEnrichTargetsWithStats — 기준선 오염 카운터", () => {
     expect((await selectEnrichTargetsWithStats(db, 10)).baselinePolluted).toBe(1);
   });
 
+  // 리뷰 minor 4 — llmBaselines의 "기준선 = **최신** LLM 검토"(createdAt desc + 선착 맵)를 스위트에서
+  // 유일하게 핀하는 자리다: 정렬이 asc로 뒤집히면 옛 검토가 기준선이 되어 아래 두 단언이 함께
+  // 빨개진다(오염 1 + 후보 승격). 같은 시드가 오염의 치유 경로도 증명한다 — 노트 **이후**의 새 LLM
+  // 검토(그 노트를 실제로 본 회차)가 서면 옛 검토의 오염은 신호에서 사라진다.
+  it("기준선은 최신 LLM 검토다 — 노트 이후의 새 검토가 오염을 치유하고 게이트도 닫는다", async () => {
+    const db = await createTestDb();
+    const [m] = await db.insert(methods).values({ name: "m1", slug: "m1" }).returning();
+    const P = "00050001-0000-4000-8000-000000000000";
+    await db.insert(papers).values({ id: P, title: "p" });
+    await seedNoteAt(db, P, T1); // 노트는 옛 검토(T0) 뒤·새 검토(T2) 앞
+    await db.insert(paperMethods).values({ paperId: P, methodId: m.id });
+    await llmReview(db, "method", m.id, [P], { at: T0, version: "d0-old" }); // 옛 검토 — 노트 이전·구버전
+    await llmReview(db, "method", m.id, [P], { at: T2 }); // 새 검토 — 노트 이후·현행 버전
+
+    const { targets, baselinePolluted } = await selectEnrichTargetsWithStats(db, 10);
+    expect(baselinePolluted).toBe(0); // 최신 검토(T2)가 기준선 — 노트(T1)를 실제로 본 회차다
+    expect(targets).toEqual([]); // 버전도 현행·새 논문도 없음 — 옛 검토가 이기면 구버전이라 후보가 된다
+  });
+
   it("기준선이 없으면(이력 없음·사용자 편집뿐) 오염도 없다 — 그 논문들은 게이트가 새 논문으로 잡는다", async () => {
     const db = await createTestDb();
     const [m] = await db.insert(methods).values({ name: "m1", slug: "m1" }).returning();

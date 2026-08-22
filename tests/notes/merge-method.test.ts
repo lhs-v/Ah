@@ -104,6 +104,36 @@ describe("merge-method", () => {
       expect(revs[0].reviewedPaperIds).toEqual(["p-1"]);
     });
 
+    // to 우선의 비대칭 코너(리뷰 minor 1) — 규칙은 actor·잠금을 **보지 않는다**. from의 사용자
+    // 큐레이션이 절에서는 사라지는 의도된 트레이드오프(merge-method.ts 머리주석)라, 병합 전 from의
+    // 잠긴 절 확인은 사람 몫이고 사후 복구는 이관된 이력(user_edit의 after)에서만 가능하다.
+    it("from의 사용자 잠금 절도 to의 LLM 비잠금 절에 진다 — to 유지·이력만 이관", async () => {
+      const db = await createTestDb();
+      const [to] = await db.insert(methods).values({ cwcId: "c1", name: "A", slug: "a" }).returning();
+      const [from] = await db.insert(methods).values({ name: "A2", slug: "a2", origin: "promoted" }).returning();
+      await db.insert(entitySections).values([
+        { entityKind: "method", entityId: to.id, sectionKey: "definition", text: "to의 LLM 정의", actor: "llm", lockedAt: null },
+        { entityKind: "method", entityId: from.id, sectionKey: "definition", text: "from의 사용자 잠금 정의", actor: "user", lockedAt: new Date("2026-08-10T00:00:00Z") },
+      ]);
+      // 그 사용자 큐레이션의 유일한 생존 경로 — 이관된 이력의 after.
+      await db.insert(entityRevisions).values({
+        entityKind: "method", entityId: from.id, sectionKey: "definition",
+        action: "user_edit", actor: "user", after: "from의 사용자 잠금 정의", passDVersion: null,
+      });
+
+      expect((await mergeMethod(db, from.id, to.id)).ok).toBe(true);
+      const sections = await db.select().from(entitySections)
+        .where(and(eq(entitySections.entityKind, "method"), eq(entitySections.entityId, to.id)));
+      expect(sections).toHaveLength(1);
+      expect(sections[0].text).toBe("to의 LLM 정의"); // actor·잠금 무관 to 우선
+      expect(sections[0].actor).toBe("llm");
+      expect(sections[0].lockedAt).toBeNull(); // from의 잠금이 to 절로 옮겨 붙지도 않는다
+      const revs = await db.select().from(entityRevisions)
+        .where(and(eq(entityRevisions.entityKind, "method"), eq(entityRevisions.entityId, to.id)));
+      expect(revs).toHaveLength(1);
+      expect(revs[0].after).toBe("from의 사용자 잠금 정의"); // 발굴 복구의 재료는 남는다
+    });
+
     it("이력은 전량 entityId 재지정 — llm·user 행 모두, from에는 0행", async () => {
       const db = await createTestDb();
       const [to] = await db.insert(methods).values({ cwcId: "c1", name: "A", slug: "a" }).returning();

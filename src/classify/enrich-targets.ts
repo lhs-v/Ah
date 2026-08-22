@@ -289,6 +289,8 @@ async function llmBaselines(db: Db, kind: EntityKind): Promise<Map<string, Basel
     })
     .from(entityRevisions)
     .where(and(eq(entityRevisions.entityKind, kind), eq(entityRevisions.actor, "llm")))
+    // desc = "마지막 검토"의 실체 — 계약: tests "기준선은 최신 LLM 검토다"(오염 치유·게이트 닫힘을
+    // 명시 시각으로 핀한다. run-pass-d의 수렴 테스트는 트랜잭션 시각 동률 탓에 이 정렬을 비결정적으로만 잡는다).
     .orderBy(desc(entityRevisions.createdAt));
 
   const out = new Map<string, Baseline>();

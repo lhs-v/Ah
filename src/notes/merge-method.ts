@@ -8,6 +8,20 @@
 // 흔적을 보존한다), 없으면 from 절 이동(lockedAt·actor·본문·updatedAt 그대로 — 이동은 편집이
 // 아니다). 이력(entity_revisions)은 절의 승패와 무관하게 **전량** entityId 재지정(인과 보존 —
 // LLM 기준선(reviewedPaperIds)·사용자 편집 흔적이 to의 이력으로 이어진다).
+//
+// ⚠ to 우선은 **방향 없는 규칙**이다 — from이 사용자 잠금 절이고 to가 LLM 비잠금 절인 코너에서도
+// to가 이겨 사용자 큐레이션이 절에서는 사라진다(의도된 트레이드오프: 절별 actor·잠금 비교로 규칙을
+// 쪼개면 "어느 쪽 절이 남는가"를 병합 전에 예측할 수 없게 되고, from은 어차피 죽는 쪽이라 to의
+// 현재 상태가 곧 살아남는 페이지의 상태다). 버려진 from 사용자 절은 이관된 이력(user_edit 행의
+// after)에서만 발굴 복구할 수 있다 — **병합 전 from의 잠긴 절 확인은 사람 몫**이다(트리거 UI 층).
+// 계약: tests "from의 사용자 잠금 절도 to의 LLM 비잠금 절에 진다".
+//
+// ⚠ 이력 그림자(수용한 비용): 충돌로 절이 폐기된 from의 이관 이력이 to의 이력보다 **최신**이면,
+// entity-history.ts의 절 provenance(최신 비-no_change 행)와 잠긴 절 갱신 후보 기준선(절별 최신
+// LLM 행)에서 from발 행이 이긴다 — 화면 출처가 현재 절 텍스트를 만들지 않은 행으로 오귀속되고,
+// from 기준선의 reviewedPaperIds가 후보를 가릴 수 있다. 이력을 버리거나(소실) 시각을 조작하는
+// (인과 날조) 대안보다 이 그림자를 수용하는 쪽이 덜 틀리다 — 병합은 드문 사람 행위고 다음 실제
+// 변경 회차가 그림자를 자연 청산한다. entity-history.ts 해당 계산부에 상호 참조를 남겼다.
 // Area executeMerge(taskAreaMap 재지정) 동형. 트리거(Pass C 제안/수동)는 별도 — 여긴 원자 기계만.
 import { and, eq } from "drizzle-orm";
 import { entityRevisions, entitySections, methods, paperMethods } from "@/db/schema";

@@ -47,6 +47,10 @@ export async function ingestPassA(
     passBVersion: null,
     sourceHash: sourceHashOf(paper.fullText),
     updatedAt: new Date(), // 재생성 추적(H-2) — set: values로 재사용되어 upsert 시에도 갱신
+    // ⚠ createdAt은 **일부러 없다**(insert는 defaultNow, update는 무접촉 = 최초 생성 시각 불변).
+    // 기준선 오염 카운터(enrich-targets.ts candidatesOfKind — "노트 생성이 기준선 기록보다 늦은가")가
+    // 이 불변에 기댄다: set에 createdAt을 넣거나 delete+insert로 리팩터하면 재생성 전량이 오염
+    // 오탐이 된다. 계약: tests/notes/ingest-note.test.ts "재생성 시 updatedAt이…"의 createdAt 단언.
   };
   await db.insert(paperNotes).values(values).onConflictDoUpdate({ target: paperNotes.paperId, set: values });
 }
