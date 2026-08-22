@@ -150,11 +150,13 @@ it("passVDoneLine — '검증 N종: 생성 a·접힘 b·원논문 c·거절 d·�
 
 ### V-Task 6: 운영 (코디네이터 전담 — 서브에이전트 금지)
 
-- [ ] **선행**: 브랜치 `verification-line` 시작 시 `note_run_policy.enabled=false`(러너는 체크아웃 브랜치를 돎 — benchmark-entity 사이클 실증 처방) · **V-Task 1 커밋 직후 0044 적용**(컬럼 추가는 양방향 안전 — 0043을 미루다 /status 500 났던 함정의 역학습: 새 코드가 먼저 돌 위험이 있으면 선적용)
-- [ ] 구현 완료 후: 전량 스위트·tsc → 러너 재활성(enabled=true·**verifyLimitPerRun 0 유지**)
-- [ ] **1종 실측**: `npm run notes:run -- --pass v --limit 1` — 판정 종류·links HTTP 재확인·카드 전이·소요 시간. 산출 검수 통과 시 verifyLimitPerRun=50 개방
-- [ ] 217장 소진 관망(유니크 ~150종·예상 3틱) → **접힘(vFolded) 목록 눈검수**(오접이 가장 비싼 실패) · 생성/거절 비율·명부 적중 기록
-- [ ] 스펙 §9 지표 기록 → master 병합 → 러너 정상 확인(다음 틱 무해 확인)
+- [x] **선행**: 브랜치 `verification-line` 시작 시 `note_run_policy.enabled=false`(러너는 체크아웃 브랜치를 돎 — benchmark-entity 사이클 실증 처방) · **V-Task 1 커밋 직후 0044 적용**(컬럼 추가는 양방향 안전 — 0043을 미루다 /status 500 났던 함정의 역학습: 새 코드가 먼저 돌 위험이 있으면 선적용)
+- [x] 구현 완료 후: 전량 스위트·tsc → 러너 재활성(enabled=true·**verifyLimitPerRun 0 유지**)
+- [x] **1종 실측**: `npm run notes:run -- --pass v --limit 1` — 판정 종류·links HTTP 재확인·카드 전이·소요 시간. 산출 검수 통과 시 verifyLimitPerRun=50 개방
+- [x] 217장 소진 관망(유니크 ~150종·예상 3틱) → **접힘(vFolded) 목록 눈검수**(오접이 가장 비싼 실패) · 생성/거절 비율·명부 적중 기록
+- [x] 스펙 §9 지표 기록 → master 병합 → 러너 정상 확인(다음 틱 무해 확인)
+
+> **§9 기록(2026-08-19~20 소진 실측)** — **카드 217장 전량 자동 처리(사람 개입 0)**: 승인 216·거절 1·잔여 0. 판정 분포: **생성 143·접힘 8·원 논문 2·거절 1·어휘 자동승인 5·명부 0·파싱실패 2**(재시도로 소진). 1종 실측(p3): 50초 — 약어 동명이인(Public Pool of Prompts vs Python Programming Puzzles)을 카드 문맥으로 정확히 갈라 name 교정+원 표기 alias. **접힘 눈검수 오접 0** — wmt 가족(14/2014/2015 En-De·En-Fr·En-Ru → wmt-en-de 등) 붕괴, ms-coco→mscoco, squad-1-1→squad, imagenet 변형 4→imagenet, labyrinth→deepmind-lab(옛 이름 웹 확인), **sst2(CLIP OCR 문맥)→rendered-sst2와 sst-2(GLUE)→sst-2-glue-dev로 같은 표기를 문맥 따라 다른 벤치마크로 분리**. 거절 1건 = google-news-100b(비공개 내부 코퍼스 — 게이트 문면 그대로). 원 논문 예외 실전 2건 = **drawbench**(설계 때 예측한 바로 그 케이스)·platformers. **실패 131건(10~12시 틱 — 세션 한도)이 재시도로 전량 자기 회복** — 카드 pending 유지→다음 틱 소진, §3 수렴 계약의 실전 증명. 최종: 벤치마크 35→**180종**(cwc 31·promoted 149), **links 180/180(100%)** — 항목 445(hf 130·paper 126·official 101·github 88), **hfId 122/180(68%·전부 유일)**, 논문 링크 304행(note_auto 267). 무작위 표본 8/8 링크 HTTP 200. 시간: slug당 ~50-80초. 신설 145종은 빈 페이지라 Pass D가 후속 틱에서 절을 채움(빈 페이지 우선 — 의도된 흐름).
 
 ## Self-Review 메모
 
