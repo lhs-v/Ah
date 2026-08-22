@@ -92,8 +92,8 @@ export function buildWeeklySteps(db: Db): WeeklySteps {
 
 /**
  * 각 스텝을 recordRun으로 감싼 버전 — 개별 잡 이력(신선도 원천)을 남긴다.
- * authors/evolution은 logic.ts가 반환을 {updated}/{ok}로 감싸므로 그 전 단계(원 반환)를 기록한다.
- * recordRun이 예외를 재던지고 logic.ts의 try/catch가 그것을 잡아 result에 남긴다(부분 실패 유지).
+ * authors/evolution은 weekly-handler.ts가 반환을 {updated}/{ok}로 감싸므로 그 전 단계(원 반환)를 기록한다.
+ * recordRun이 예외를 재던지고 weekly-handler.ts의 try/catch가 그것을 잡아 result에 남긴다(부분 실패 유지).
  */
 export function recordedWeeklySteps(db: Db, base: WeeklySteps = buildWeeklySteps(db)): WeeklySteps {
   return {

@@ -34,7 +34,7 @@ export async function recordRun<T>(db: Db, job: JobName, fn: () => Promise<T>): 
     const message = String(e instanceof Error ? e.message : e).slice(0, 300);
     await db
       .update(jobRuns)
-      .set({ ok: false, finishedAt: new Date(), summary: { error: message } })
+      .set({ ok: false, finishedAt: new Date(), summary: { error: message } satisfies ErrorRunSummary })
       .where(eq(jobRuns.id, run.id));
     throw e;
   }
@@ -81,8 +81,9 @@ export type NoteRunSummary = {
  *   · rebuild → buildCitationsForCorpus(BuildReport)                     — satisfies는 조립(weekly-steps)
  *   · judge   → judgeBatch(JudgeBatchResult)                             — satisfies는 조립(weekly-steps)
  *   · authors·evolution 등 비객체 반환 → toSummary가 {value}로 감싼다     — satisfies 그 자리
- * 키를 여기 선언하고 생산자가 satisfies, 소비자(SummarizableKey)가 keyof로 물면
- * **한쪽에서 키가 바뀔 때 tsc가 터진다**(bare 문자열이던 시절엔 무신호 표류).
+ *   · 실패 회차(전 잡 공통) → recordRun catch가 {error} 기록              — satisfies 그 자리
+ * 키를 여기 선언하고 생산자가 satisfies, 소비자(SummarizableKey 또는 Partial 캐스트 참조)가
+ * 같은 타입을 물면 **한쪽에서 키가 바뀔 때 tsc가 터진다**(bare 문자열이던 시절엔 무신호 표류).
  * (cwc·s2·github·conferences 요약(done·remaining류)은 summarizeRun이 현재 아무 키도 읽지 않아
  *  "완료"로 남는다 — 표시 확장은 이 표에 타입을 얹는 의식적 계약 변경으로만.)
  */
@@ -90,8 +91,12 @@ export type WeeklyRunSummary = { ok: boolean; steps: number; ranAt: unknown };
 export type RebuildRunSummary = { auto: number; pending: number; unrecognizedStyle: string[] };
 export type JudgeRunSummary = { judged: number; promoted: number };
 export type ValueRunSummary = { value: unknown };
+/** 실패 회차 shape — 생산자는 아래 recordRun의 catch 한 곳(satisfies 그 자리). */
+export type ErrorRunSummary = { error: string };
 
-/** `summarizeRun`이 읽는 키 — 노트 러너 shape + 주간 계열 shape의 keyof(전부 타입 연결·bare 문자열 0).
+/** `summarizeRun`의 `pick`이 읽는 숫자 키 — 노트 러너 shape + 주간 계열 shape의 keyof(전부 타입
+ *  연결·bare 문자열 0). 비숫자 키(error·unrecognizedStyle)는 pick 밖 — 본문에서 Partial<shape>
+ *  캐스트 참조로 같은 타입에 묶는다(S-Task C 리뷰: bare 접근은 동반 개명 때 무신호 소실).
  *  (구 "updated"는 S-Task C2 실측에서 생산자 0 — recordRun 경로 어느 잡도 그 키를 안 남긴다 — 이라 제거.) */
 type SummarizableKey =
   | keyof NoteRunSummary
@@ -120,7 +125,11 @@ export function formatRunError(e: unknown): string {
  * private 함수로 두면 테스트가 못 닿아, 큐가 하나 늘었을 때 그 회차 전체가 "완료" 한 단어로 남았다.
  */
 export function summarizeRun(summary: Record<string, unknown>): string {
-  if (typeof summary.error === "string") return `오류: ${summary.error.slice(0, 80)}`;
+  // 비숫자 키는 pick(숫자 전용) 밖 — bare 키 접근이면 생산자·shape 동반 개명 때 이 칸만 조용히
+  // 죽는다(S-Task C 리뷰 실측). Partial<shape> 캐스트로 참조를 타입에 묶는다: 키가 개명되면
+  // 여기가 tsc 빨강. 런타임 방어(typeof·isArray)는 유지 — summary는 DB jsonb(과거 행 포함)다.
+  const err = (summary as Partial<ErrorRunSummary>).error;
+  if (typeof err === "string") return `오류: ${err.slice(0, 80)}`;
   const parts: string[] = [];
   const pick = (key: SummarizableKey, label: string) => {
     const v = summary[key];
@@ -145,8 +154,9 @@ export function summarizeRun(summary: Record<string, unknown>): string {
   pick("failedD", "Pass D 실패");
   pick("dSectionSumMismatch", "⚠ 절 집계 불일치"); // 도달 불가여야 정상 — 보이면 인입이 절을 흘린 것
   pick("value", "결과"); // authors 등 숫자 원반환은 recordRun이 {value:N}으로 감싼다.
-  if (Array.isArray(summary.unrecognizedStyle) && summary.unrecognizedStyle.length > 0) {
-    parts.push(`형식 미인식 ${summary.unrecognizedStyle.length}`);
+  const unrecognized = (summary as Partial<RebuildRunSummary>).unrecognizedStyle;
+  if (Array.isArray(unrecognized) && unrecognized.length > 0) {
+    parts.push(`형식 미인식 ${unrecognized.length}`);
   }
   return parts.length > 0 ? parts.join(" · ") : "완료";
 }

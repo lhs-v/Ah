@@ -10,7 +10,7 @@ import { and, count, desc, eq, isNull, notInArray, or } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { citations, classifyInbox, entityRevisions, papers, jobRuns, ingestJobs } from "@/db/schema";
 import { buildFreshnessCards, type FreshnessCard } from "./schedule";
-import { recentRuns, lastOkBySource, type JobRunRow } from "./job-runs";
+import { recentRuns, lastOkBySource, type JobRunRow, type RebuildRunSummary } from "./job-runs";
 import { citationGaps } from "@/citations/gaps";
 import { selectPassATargets, selectPassBTargets } from "@/notes/select-targets";
 import { selectEnrichTargetsWithStats } from "@/classify/enrich-targets";
@@ -165,7 +165,10 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
     .where(and(eq(jobRuns.job, "rebuild"), eq(jobRuns.ok, true)))
     .orderBy(desc(jobRuns.startedAt))
     .limit(1);
-  const us = (lastRebuild?.summary as Record<string, unknown> | undefined)?.unrecognizedStyle;
+  // Partial<RebuildRunSummary> 캐스트(S-Task C 리뷰) — bare 키 접근이면 BuildReport→shape 동반
+  // 개명 때 이 칸이 무신호로 0이 된다. 캐스트가 참조를 타입에 묶어 개명 시 여기가 tsc 빨강.
+  // isArray 방어는 유지 — summary는 DB jsonb(과거 행 포함)다.
+  const us = (lastRebuild?.summary as Partial<RebuildRunSummary> | undefined)?.unrecognizedStyle;
   const unrecognizedStyle = Array.isArray(us) ? us.length : 0;
 
   // 실패 잡을 논문별로 묶는다 — 논문 제목·자체 status 동반(critical 실패면 논문도 failed).

@@ -164,7 +164,8 @@ const MISC_TASK = "_misc";        // primaryTaskSlug 없는 논문의 가상 태
 //   misc myArea의 표시명이 "기타"라 구 OTHER_AREA 가상 처리 로직이 그대로 흡수한다(가상 Area 생성 없음).
 //   ⚠ 리터럴 사본(의도) — 원천은 my-areas.ts MISC_AREA. 이 파일은 클라 컴포넌트라 DB 계층
 //   (my-areas→drizzle·schema)을 import하지 않는 규율(위 NONE_SLUG "클라 안전 상수" 주석과 동일)을
-//   지키느라 값만 복제한다. 원천이 바뀌면 여기도 — 서버 사본 3곳은 S-Task C2에서 import 파생으로 전환됨.
+//   지키느라 값만 복제한다. 원천이 바뀌면 여기도(+view3.ts LANE_HUE["기타"] — 같은 클라 계열 사본).
+//   서버 쪽 사본(library·paper-hub-data·lens-queries·api/sky·authors)은 S-Task C에서 전부 import 파생으로 전환됨.
 const MISC_AREA_NAME = "기타";
 const MISC_AREA_HUE = "#6b7280";
 // 렌더 가시 노드 술어(F-1 §6.6 ①): 지도에 실제 보이는 것 = active 실물 논문 + 스텁.

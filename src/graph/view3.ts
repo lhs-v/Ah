@@ -36,7 +36,9 @@ type Link3 = { source: string; target: string; type: string; directed?: boolean;
 // 분야 hue (다크 캔버스 전제, 색각 친화 명도 차). 각 레인에 고정 — 좌표 안정성처럼 색 안정성.
 // 키는 lanes.ts의 LANES와 정확히 일치해야 한다(테스트가 LANES 순회 — 누락 시 즉시 실패).
 // ── E-3 §1.10 lane 철거 이후: LANE_HUE·laneHue·AREA_HUE·areaHue는 지도 소비 0(노드가 myAreaHue를 든다).
-//    my-areas.ts 시드 팔레트의 원천으로 남아 export 유지 — 값 변경 시 시드 색과 동기화 필요. ──
+//    팔레트 **소유자는 my-areas.ts**(HUE·MISC_AREA — 역사적으로 이 표에서 색을 가져갔지만 이제
+//    저쪽이 정본): 여기는 클라 번들 계열(graph3-client가 import)이라 DB 계층(my-areas)을 물지 않는
+//    규율상 값 사본으로 남는다 — "기타" #6b7280 포함, 값 변경 시 my-areas와 동기(의도 사본). ──
 export const LANE_HUE: Record<string, string> = {
   "NLP·LLM": "#6f9dff", // G-2b: 구 #5b8cff가 --link와 동일했던 충돌 해소(C5) — 한 단계 밝은 블루로 이동
   "Vision": "#5ecb8a",
