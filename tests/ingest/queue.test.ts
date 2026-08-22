@@ -32,7 +32,7 @@ describe("runNextJob", () => {
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({}).returning();
     await db.insert(ingestJobs).values({ paperId: paper.id, step: "extract" });
-    const registry: StepRegistry = { fetch_pdf: vi.fn(async () => {}), extract: vi.fn(async () => {}), metadata: vi.fn(async () => {}), embed: vi.fn(async () => {}), reception: vi.fn(async () => {}), references: vi.fn(async () => {}), graph: vi.fn(async () => {}), wiki: vi.fn(async () => {}), cwc: vi.fn(async () => {}) };
+    const registry: StepRegistry = { fetch_pdf: vi.fn(async () => {}), extract: vi.fn(async () => {}), metadata: vi.fn(async () => {}), embed: vi.fn(async () => {}), reception: vi.fn(async () => {}), references: vi.fn(async () => {}), graph: vi.fn(async () => {}), cwc: vi.fn(async () => {}) };
     expect(await runNextJob(db, registry)).toBe(true);
     const [job] = await db.select().from(ingestJobs);
     expect(job.status).toBe("done");
@@ -51,7 +51,6 @@ describe("runNextJob", () => {
       reception: vi.fn(async () => {}),
       references: vi.fn(async () => {}),
       graph: vi.fn(async () => {}),
-      wiki: vi.fn(async () => {}),
       cwc: vi.fn(async () => {}),
     };
     await runNextJob(db, registry);
@@ -76,7 +75,7 @@ describe("runNextJob", () => {
     await db.insert(ingestJobs).values({ paperId: paper.id, step: "fetch_pdf", attempts: 2 });
     const registry = {
       fetch_pdf: vi.fn(async () => { throw new Error("HTTP 403"); }),
-      extract: vi.fn(), metadata: vi.fn(), embed: vi.fn(), reception: vi.fn(), graph: vi.fn(), wiki: vi.fn(),
+      extract: vi.fn(), metadata: vi.fn(), embed: vi.fn(), reception: vi.fn(), graph: vi.fn(),
     } as unknown as StepRegistry;
     await runNextJob(db, registry);
     const [job] = await db.select().from(ingestJobs);
@@ -102,7 +101,7 @@ describe("runNextJob", () => {
     await db.insert(ingestJobs).values({ paperId: paper.id, step: "extract" });
     const registry = {
       extract: vi.fn(async () => { throw new Error("429"); }),
-      metadata: vi.fn(), reception: vi.fn(), wiki: vi.fn(),
+      metadata: vi.fn(), reception: vi.fn(),
     } as unknown as StepRegistry;
     const before = Date.now();
     await runNextJob(db, registry);
@@ -120,7 +119,7 @@ describe("runNextJob", () => {
     const registry = {
       fetch_pdf: vi.fn(), extract: vi.fn(), metadata: vi.fn(),
       embed: vi.fn(async () => { throw new Error("ollama down"); }),
-      reception: vi.fn(), references: vi.fn(), graph: vi.fn(), wiki: vi.fn(), cwc: vi.fn(),
+      reception: vi.fn(), references: vi.fn(), graph: vi.fn(), cwc: vi.fn(),
     } as unknown as StepRegistry;
     await runNextJob(db, registry);
     // embed 잡은 failed로 남아 목록에 노출 + 재시도 가능
@@ -145,7 +144,7 @@ describe("runNextJob", () => {
     const registry = {
       fetch_pdf: vi.fn(), extract: vi.fn(), metadata: vi.fn(), embed: vi.fn(), reception: vi.fn(),
       references: vi.fn(async () => { throw new Error("s2 500"); }),
-      graph: vi.fn(), wiki: vi.fn(), cwc: vi.fn(),
+      graph: vi.fn(), cwc: vi.fn(),
     } as unknown as StepRegistry;
     await runNextJob(db, registry);
     const graphJobs = await db.select().from(ingestJobs).where(eq(ingestJobs.step, "graph"));
@@ -158,7 +157,7 @@ describe("runNextJob", () => {
     await db.insert(ingestJobs).values({ paperId: paper.id, step: "cwc", attempts: 2 });
     const registry = {
       fetch_pdf: vi.fn(), extract: vi.fn(), metadata: vi.fn(), embed: vi.fn(), reception: vi.fn(),
-      references: vi.fn(), graph: vi.fn(), wiki: vi.fn(),
+      references: vi.fn(), graph: vi.fn(),
       cwc: vi.fn(async () => { throw new Error("cwc 404"); }),
     } as unknown as StepRegistry;
     await runNextJob(db, registry);
@@ -167,19 +166,37 @@ describe("runNextJob", () => {
     expect(jobs[0].status).toBe("failed");
   });
 
-  it("reception/wiki 스텝의 최종 실패는 논문 상태를 건드리지 않는다", async () => {
+  it("비필수 말단 스텝(graph)의 최종 실패는 논문 상태를 건드리지 않는다", async () => {
+    // S-Task B2 갱신 근거: 종전 대표 사례가 wiki 스텝이었으나 스텝 제거로 현행 어휘의 말단
+    // 비필수 스텝인 graph로 교체 — 핀하는 계약(비필수 최종 실패 ≠ 논문 failed, 스펙 §8)은 동일.
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({ status: "ready" }).returning();
-    await db.insert(ingestJobs).values({ paperId: paper.id, step: "wiki", attempts: 2 });
+    await db.insert(ingestJobs).values({ paperId: paper.id, step: "graph", attempts: 2 });
     const registry = {
       extract: vi.fn(), metadata: vi.fn(), reception: vi.fn(),
-      wiki: vi.fn(async () => { throw new Error("boom"); }),
+      graph: vi.fn(async () => { throw new Error("boom"); }),
     } as unknown as StepRegistry;
     await runNextJob(db, registry);
     const [job] = await db.select().from(ingestJobs);
     expect(job.status).toBe("failed");
     const [p] = await db.select().from(papers);
-    expect(p.status).toBe("ready"); // 위키 실패는 논문 등록을 막지 않는다 (스펙 §8)
+    expect(p.status).toBe("ready"); // 지도 반영 실패는 논문 등록을 막지 않는다 (스펙 §8)
+  });
+
+  it("레지스트리에 없는 스텝(구 wiki)의 잔존 pending 잡은 재시도 없이 done으로 종결한다 (S-Task B2 방어)", async () => {
+    // 과거 원장 행 존치 관례로 step='wiki' 행은 enum에 남는다(schema.ts 주석) — 제거 배포 직전
+    // graph가 인큐한 pending 창이나 retryPaper가 되살린 옛 failed 행이 큐에 걸려도 무해해야 한다.
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ status: "ready" }).returning();
+    await db.insert(ingestJobs).values({ paperId: paper.id, step: "wiki" });
+    const registry = { graph: vi.fn(), cwc: vi.fn() } as unknown as StepRegistry;
+    expect(await runNextJob(db, registry)).toBe(true);
+    const [job] = await db.select().from(ingestJobs);
+    expect(job.status).toBe("done");
+    expect(job.attempts).toBe(0); // 실행 시도 자체가 없다
+    expect(registry.graph).not.toHaveBeenCalled();
+    const [p] = await db.select().from(papers);
+    expect(p.status).toBe("ready");
   });
 });
 
@@ -209,7 +226,7 @@ describe("오염된 에러 메시지 견고성 (NUL 포함 PDF 실측 사고)", 
     const poison = `Failed query: update\u0000 ${"x".repeat(5000)}`;
     const registry = {
       extract: vi.fn(async () => { throw new Error(poison); }),
-      metadata: vi.fn(), reception: vi.fn(), wiki: vi.fn(),
+      metadata: vi.fn(), reception: vi.fn(),
     } as unknown as StepRegistry;
     await runNextJob(db, registry); // 에러 기록 자체가 throw하면 잡이 running 좀비로 남는다
     const [job] = await db.select().from(ingestJobs);
@@ -252,6 +269,20 @@ describe("extract step", () => {
     expect(jobs).toHaveLength(1);
     expect(jobs[0].step).toBe("metadata");
     expect(jobs[0].status).toBe("pending");
+  });
+});
+
+describe("graph step", () => {
+  it("사슬 말단 — 후속 잡(구 wiki)을 인큐하지 않는다 (S-Task B2)", async () => {
+    // 종전엔 graph가 wiki를 인큐해 같은 논문의 rebuildEdgesForPaper가 두 번 돌았다(순수 낭비).
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ status: "ready" }).returning();
+    const steps = makeSteps({
+      extractPdf: vi.fn(), resolve: vi.fn(), citations: vi.fn(), references: vi.fn(),
+      embed: vi.fn(), fetchPdf: vi.fn(), fetchPdfUrl: vi.fn(), storageDir: os.tmpdir(),
+    });
+    await steps.graph(db, paper.id); // 임베딩 0행 — semantic 엣지 없이 무해 완주
+    expect(await db.select().from(ingestJobs)).toHaveLength(0);
   });
 });
 

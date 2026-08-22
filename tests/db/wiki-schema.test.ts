@@ -31,6 +31,8 @@ describe("plan 3 schema", () => {
   });
 
   it("ingest_jobs가 reception/wiki 스텝과 run_after 기본값을 가진다", async () => {
+    // 'wiki'는 S-Task B2(08-22)로 스텝 실행부(queue.ts 레지스트리·사슬)에서 제거됐지만 enum에는
+    // 남는다(과거 원장 행 존치 — schema.ts 주석). 이 케이스는 그 enum 잔존을 스키마 수준에서 핀한다.
     const db = await createTestDb();
     const [paper] = await db.insert(papers).values({}).returning();
     const [job] = await db.insert(ingestJobs).values({ paperId: paper.id, step: "reception" }).returning();

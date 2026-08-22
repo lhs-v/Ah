@@ -4,7 +4,8 @@ import type { Db } from "@/db/client";
 import { CORPUS } from "./entries";
 
 /** 코퍼스를 external 논문으로 시드하고 fetch_pdf로 실물화한다 (스펙 §3.4).
- * arxivId로 idempotent. 스텁 위키 페이지는 만들지 않는다 — 파이프라인 wiki 스텝이 실물 기반으로 생성. */
+ * arxivId로 idempotent. 스텁 위키 페이지는 만들지 않는다(07-13 위키 동결 — wiki 스텝 자체도
+ * 08-22 S-Task B2로 제거돼 파이프라인은 위키를 생성하지 않는다). */
 export async function seedCorpus(db: Db): Promise<void> {
   for (const c of CORPUS) {
     // arxivId 유니크는 DB 제약이 아니라 entries 무결성 테스트가 보증 — 중복 행이 생기면 existing[0]은 임의 선택이다.

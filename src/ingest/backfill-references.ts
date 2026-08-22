@@ -7,8 +7,9 @@ import { parseBibliography } from "@/citations/parse-references";
 const THROTTLE_MS = 1_100; // S2 1 rps 준수 (키 보유 기준)
 
 /** 기존 논문의 참고문헌 일회성 백필 (그래프 2.0 §3.1). 부팅 시 fire-and-forget으로 호출.
- * 잡 큐를 쓰지 않는 이유: references→graph→wiki 체인을 타면 전 논문 위키가 LLM으로
- * 재생성된다(수 시간 낭비 + 덮어쓰기). 여기선 수집만 하고 위키는 건드리지 않는다.
+ * 잡 큐를 쓰지 않는 이유(07 당시): references→graph→wiki 체인이 전 논문 위키를 LLM으로
+ * 재생성했다(수 시간 낭비 + 덮어쓰기). wiki 스텝은 08-22 제거(S-Task B2)됐지만 "수집만 한다"는
+ * 결정은 유지 — 지금도 체인을 타면 전 논문 semantic 엣지 재계산이 무익하게 돈다.
  * (07-18 단일 원천화: 새 참조의 지도 반영은 주간 buildCitationsForCorpus 몫 — 엣지 재계산 제거.)
  * idempotent: 이미 references가 있거나 관련 잡이 걸린 논문은 스킵. 개별 실패는 로그 후 계속.
  * 워커와 동시 rebuild가 겹쳐 Postgres 데드락이 나면 한쪽 tx만 중단 — 데이터 손상은 없고
@@ -60,8 +61,10 @@ export async function backfillMissingReferences(
   }
   const done = s2Done + pdfDone + emptyDone;
   if (done > 0) {
+    // S-Task B4: "엣지 재계산 완료" 문구 제거 — 그 재계산은 07-18 단일 원천화로 없어졌는데(위 머리주석)
+    // 로그만 남아 거짓을 찍고 있었다. 이 함수는 수집만 한다.
     console.log(
-      `[backfill-references] s2 ${s2Done}편·pdf ${pdfDone}편(참고문헌 미발견 ${emptyDone}편) 처리·엣지 재계산 완료`,
+      `[backfill-references] s2 ${s2Done}편·pdf ${pdfDone}편(참고문헌 미발견 ${emptyDone}편) 처리 완료`,
     );
   }
   return done;

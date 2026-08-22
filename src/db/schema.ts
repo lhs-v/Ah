@@ -151,6 +151,10 @@ export const paperAuthors = pgTable(
 export const ingestJobs = pgTable("ingest_jobs", {
   id: uuid("id").primaryKey().defaultRandom(),
   paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+  // "wiki"는 08-22 스텝 제거(S-Task B2 — queue.ts 레지스트리·사슬에서 삭제) 후에도 enum에 남긴다 —
+  // activity_log "wiki_update"(아래 activityLog 주석)와 같은 판단: 실DB에 과거 step='wiki' 원장 행이
+  // 실재하고, enum에서 빼면 그 행들이 타입 밖 값이 된다. 큐는 pending만 집고 레지스트리 밖 스텝은
+  // runNextJob 서두가 done으로 종결하므로 무해. 위키 부활 시에도 새 스텝명을 쓸 것(steps.ts graph 주석).
   step: text("step", { enum: ["fetch_pdf", "extract", "metadata", "embed", "reception", "references", "graph", "wiki", "cwc"] }).notNull(),
   status: text("status", { enum: ["pending", "running", "done", "failed"] })
     .notNull()

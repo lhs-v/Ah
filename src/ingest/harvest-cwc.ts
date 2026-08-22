@@ -293,15 +293,20 @@ export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: str
   });
 }
 
-/** cwcFetchedAt 오래된(null 우선) 순 — arxivId 보유 논문만 대상. 재호출 수렴. */
+/** cwcFetchedAt 오래된(null 우선) 순 — arxivId 보유 논문만 대상. 재호출 수렴.
+ * S-Task B3(위험 R4): remaining만 isNotNull(arxivId)이던 비대칭을 수리 — 대상 선정에도 같은
+ * 필터를 건다. 종전엔 비-arXiv 논문이 cwcFetchedAt null(=nulls first 머리)로 매 호출 limit을
+ * 스킵으로 소모했다(S2 harvestBatch와 대칭 규약). */
 export async function harvestCwcBatch(db: Db, deps: CwcHarvestDeps, limit: number): Promise<CwcHarvestReport> {
   const targets = await db
     .select({ id: papers.id, arxivId: papers.arxivId })
     .from(papers)
+    .where(isNotNull(papers.arxivId))
     .orderBy(dsql`${papers.cwcFetchedAt} asc nulls first`)
     .limit(limit);
   const report: CwcHarvestReport = { done: 0, skipped: 0, failed: [], remaining: 0 };
   for (const t of targets) {
+    // where가 걸러 평시 0 — select·순회 사이 arxivId 소실 방어만 남는다(리포트 계약 유지).
     if (!t.arxivId) { report.skipped++; continue; }
     try {
       await harvestCwcPaper(db, deps, t.id);

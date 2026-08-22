@@ -451,14 +451,26 @@ describe("harvestCwcPaper — primary 정합: CWC 0번 task가 기존 행이면 
 });
 
 describe("harvestCwcBatch", () => {
-  it("arxivId 없는 논문은 skipped·remaining에서 제외", async () => {
+  it("arxivId 없는 논문은 대상 선정·remaining 모두에서 제외된다", async () => {
+    // S-Task B3 의식적 갱신: 종전 핀은 "선정 후 스킵 집계"(skipped=1)였으나, remaining만
+    // isNotNull(arxivId)이고 대상 선정엔 where가 없어 스킵이 limit을 소모했다 — 대칭 수리.
     const db = await createTestDb();
     await db.insert(papers).values({ title: "no-arxiv" }); // arxivId null
     await db.insert(papers).values({ title: "A", arxivId: "1706.03762" });
     const report = await harvestCwcBatch(db, { paper: async () => CWC_PAPER }, 10);
-    expect(report.skipped).toBe(1);
+    expect(report.skipped).toBe(0);
     expect(report.done).toBe(1);
     expect(report.remaining).toBe(0); // arxivId null은 대상 아님
+  });
+
+  it("arxivId 없는 논문이 nulls-first 머리에서 limit을 소모하지 않는다 (S-Task B3 예산 누수 핀)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ title: "no-arxiv" }); // cwcFetchedAt null — 정렬 머리
+    await db.insert(papers).values({ title: "A", arxivId: "1706.03762", cwcFetchedAt: new Date("2020-01-01") });
+    const report = await harvestCwcBatch(db, { paper: async () => CWC_PAPER }, 1);
+    expect(report.done).toBe(1); // 예산이 실수확에 쓰인다
+    expect(report.skipped).toBe(0);
+    expect(report.remaining).toBe(0);
   });
 });
 

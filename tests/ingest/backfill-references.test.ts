@@ -5,7 +5,8 @@ import { papers, paperReferences, citations, ingestJobs, edges } from "@/db/sche
 import { backfillMissingReferences } from "@/ingest/backfill-references";
 
 describe("backfillMissingReferences (일회성·idempotent — 잡 큐 밖: 위키 재생성 방지)", () => {
-  it("s2Id 있고 references 없는 논문만 수집하고 엣지를 재계산한다 (wiki 잡 미생성)", async () => {
+  // (S-Task B4: 종전 케이스명 "…엣지를 재계산한다"는 07-18 제거된 동작을 서술하던 표류 — 수집 전용으로 정정.)
+  it("s2Id 있고 references 없는 논문만 수집한다 (엣지 무접촉·잡 큐 무접촉)", async () => {
     const db = await createTestDb();
     const [gpt3] = await db.insert(papers).values({ title: "GPT-3", s2Id: "s2-gpt3" }).returning();
     const [tr] = await db.insert(papers).values({ title: "Transformer", arxivId: "1706.03762" }).returning();
@@ -17,8 +18,8 @@ describe("backfillMissingReferences (일회성·idempotent — 잡 큐 밖: 위�
     const n = await backfillMissingReferences(db, fetchRefs);
     expect(n).toBe(1); // gpt3만 (tr은 s2Id 없음)
     expect(await db.select().from(paperReferences).where(eq(paperReferences.paperId, gpt3.id))).toHaveLength(1);
-    // 07-18 단일 원천화 + W1-E22·08-04 위키 동결 정리(enum 제거): 백필의 rebuildEdgesForPaper는 semantic 전용.
-    expect((await db.select().from(edges)).every((r) => r.type === "semantic")).toBe(true);
+    // 07-18 단일 원천화로 백필의 엣지 재계산 자체가 제거됐다 — 엣지 무접촉을 0행으로 핀.
+    expect(await db.select().from(edges)).toHaveLength(0);
     expect(await db.select().from(ingestJobs)).toHaveLength(0); // 잡 큐 무접촉 — 위키 재생성 없음
   });
 

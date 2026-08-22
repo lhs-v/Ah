@@ -1,8 +1,9 @@
-# §10 작업 스케줄러 등록 — 주간 러너(§10) + 노트 생성 러너(F-2, 35분 반복 틱) 등록/제거.
+# §10 작업 스케줄러 등록 — 주간 러너(§10) + 노트 생성 러너(F-2, 기본 60분 반복 틱) 등록/제거.
+# (S-Task B4: 종전 "35분" 서술은 param 기본값(-IntervalMinutes 60)과 모순이던 표류 — 현행 60분으로 통일.)
 #
 # 실행: 이 프로젝트 폴더에서
 #   .\scripts\register-task.ps1                            # weekly(기존)
-#   .\scripts\register-task.ps1 -Job notes                 # 노트 러너(오늘 자정부터 35분마다 반복)
+#   .\scripts\register-task.ps1 -Job notes                 # 노트 러너(오늘 자정부터 60분마다 반복)
 #   .\scripts\register-task.ps1 -Job notes -IntervalMinutes 20   # 반복 간격 조절
 # 제거:
 #   .\scripts\register-task.ps1 -Remove               # Ah-WeeklyRunner 제거

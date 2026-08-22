@@ -1,4 +1,4 @@
-import { eq, isNull, sql as dsql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, sql as dsql } from "drizzle-orm";
 import { papers, paperReferences, paperReception, paperAuthors, authors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { resolveAuthor } from "./authors";
@@ -130,15 +130,21 @@ export async function harvestTopAuthors(
   return updated;
 }
 
-/** s2FetchedAt 오래된(null 우선) 순 limit개 — 커서 없이 재호출만으로 전량 순회(§2.5). */
+/** s2FetchedAt 오래된(null 우선) 순 limit개 — 커서 없이 재호출만으로 전량 순회(§2.5).
+ * S-Task B3(위험 R4): 대상 선정·remaining 양쪽에 s2Id IS NOT NULL을 대칭으로 건다 —
+ * harvestPaper가 s2Id를 요구하므로("no s2Id" throw) 식별자 없는 논문은 애초에 대상이 아닌데,
+ * 종전엔 s2FetchedAt null(=nulls first 머리)로 매 호출 limit을 스킵으로 소모하고 remaining에도
+ * 영구 잔류해 "remaining 0까지 반복 호출" 운영 지침(route.ts)이 거짓이 됐다. */
 export async function harvestBatch(db: Db, deps: HarvestDeps, limit: number): Promise<HarvestReport> {
   const targets = await db
     .select({ id: papers.id, s2Id: papers.s2Id })
     .from(papers)
+    .where(isNotNull(papers.s2Id))
     .orderBy(dsql`${papers.s2FetchedAt} asc nulls first`)
     .limit(limit);
   const report: HarvestReport = { done: 0, skipped: 0, failed: [], remaining: 0 };
   for (const t of targets) {
+    // where가 걸러 평시 0 — select·순회 사이 s2Id 소실(병합 등) 방어만 남는다(리포트 계약 유지).
     if (!t.s2Id) {
       report.skipped++;
       continue;
@@ -154,7 +160,7 @@ export async function harvestBatch(db: Db, deps: HarvestDeps, limit: number): Pr
   const [{ n }] = await db
     .select({ n: dsql<number>`count(*)::int` })
     .from(papers)
-    .where(isNull(papers.s2FetchedAt));
+    .where(and(isNull(papers.s2FetchedAt), isNotNull(papers.s2Id)));
   report.remaining = n;
   return report;
 }
