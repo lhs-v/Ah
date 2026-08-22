@@ -8,7 +8,7 @@
 import { and, desc, eq, count, inArray, notInArray } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { papers, highlights, classifyInbox, paperAuthors, authors, venues } from "@/db/schema";
-import { venueLabel } from "@/ingest/venues";
+import { venueLabel } from "@/app/display-helpers";
 import { orderQueue, type QueueStateValue } from "@/insights/reading-queue";
 import { loadNextReadCandidates, type NextReadItem } from "@/insights/next-read";
 import { pendingEntryList, type PendingEntryItem } from "@/onboarding/readiness";

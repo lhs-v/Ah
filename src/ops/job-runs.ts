@@ -16,7 +16,8 @@ function toSummary(value: unknown): Record<string, unknown> {
   if (value != null && typeof value === "object" && !Array.isArray(value)) {
     return value as Record<string, unknown>;
   }
-  return { value };
+  // ValueRunSummary 생산 지점(단일) — authors처럼 숫자 원반환하는 잡의 summary 형상.
+  return { value } satisfies ValueRunSummary;
 }
 
 /** 잡 실행을 감싸 이력을 남긴다 — fn의 반환을 그대로 통과시키므로 기존 호출부를 감싸기만 하면 된다. */
@@ -73,10 +74,31 @@ export type NoteRunSummary = {
   pass: string; model: string; effort: string;
 };
 
-/** `summarizeRun`이 읽는 키 — 노트 러너의 shape + 다른 잡들이 남기는 키. */
+/**
+ * 주간 계열 잡 요약 shape(S-Task C2) — NoteRunSummary에서 증명된 satisfies 계약을 비-notes
+ * 잡으로 확장한 것. 생산자 실측(생산 경로는 recordRun 8스텝(weekly-steps)+weekly 행(run-weekly)뿐):
+ *   · weekly  → run-weekly.ts가 직접 기록({ok, steps, ranAt})            — satisfies 그 자리
+ *   · rebuild → buildCitationsForCorpus(BuildReport)                     — satisfies는 조립(weekly-steps)
+ *   · judge   → judgeBatch(JudgeBatchResult)                             — satisfies는 조립(weekly-steps)
+ *   · authors·evolution 등 비객체 반환 → toSummary가 {value}로 감싼다     — satisfies 그 자리
+ * 키를 여기 선언하고 생산자가 satisfies, 소비자(SummarizableKey)가 keyof로 물면
+ * **한쪽에서 키가 바뀔 때 tsc가 터진다**(bare 문자열이던 시절엔 무신호 표류).
+ * (cwc·s2·github·conferences 요약(done·remaining류)은 summarizeRun이 현재 아무 키도 읽지 않아
+ *  "완료"로 남는다 — 표시 확장은 이 표에 타입을 얹는 의식적 계약 변경으로만.)
+ */
+export type WeeklyRunSummary = { ok: boolean; steps: number; ranAt: unknown };
+export type RebuildRunSummary = { auto: number; pending: number; unrecognizedStyle: string[] };
+export type JudgeRunSummary = { judged: number; promoted: number };
+export type ValueRunSummary = { value: unknown };
+
+/** `summarizeRun`이 읽는 키 — 노트 러너 shape + 주간 계열 shape의 keyof(전부 타입 연결·bare 문자열 0).
+ *  (구 "updated"는 S-Task C2 실측에서 생산자 0 — recordRun 경로 어느 잡도 그 키를 안 남긴다 — 이라 제거.) */
 type SummarizableKey =
   | keyof NoteRunSummary
-  | "auto" | "pending" | "updated" | "promoted" | "judged" | "steps" | "value";
+  | keyof WeeklyRunSummary
+  | keyof RebuildRunSummary
+  | keyof JudgeRunSummary
+  | keyof ValueRunSummary;
 
 /**
  * 실패 로그 한 줄 — message에 stderr를 덧붙인다. `execFileSync`가 던지는 오류의 message는
@@ -106,7 +128,6 @@ export function summarizeRun(summary: Record<string, unknown>): string {
   };
   pick("auto", "확정");
   pick("pending", "대기");
-  pick("updated", "갱신");
   pick("promoted", "승격");
   pick("judged", "판정");
   pick("steps", "스텝");

@@ -1,7 +1,7 @@
 /**
- * §10 주간 스텝 조립 — route.ts와 헤드리스 러너가 공유하는 단일 원천.
+ * §10 주간 스텝 조립 — 진입점(헤드리스 러너·/api/ops/run)이 공유하는 단일 원천.
  *
- * 조립(어떤 함수를 어떤 인자로)은 여기 한 곳. weeklyHandler(logic.ts)는 순수하게 두고,
+ * 조립(어떤 함수를 어떤 인자로)은 여기 한 곳. weeklyHandler(weekly-handler.ts)는 순수하게 두고,
  * job_runs 기록은 이 계층에서 각 스텝·전체를 recordRun으로 감싸 얹는다(logic 불변·이력만 추가).
  *
  * S-Task B1(위험 R2): 수확 함수별 실전 deps도 아래 상수/함수 한 벌뿐이다 — 수동 진입점
@@ -25,8 +25,8 @@ import {
 import { buildCitationsForCorpus } from "@/citations/build";
 import { judgeBatch } from "@/citations/llm-judge";
 import { evolutionProposals } from "@/classify/my-areas";
-import type { WeeklySteps } from "@/app/api/cron/weekly/logic";
-import { recordRun } from "./job-runs";
+import type { WeeklySteps } from "./weekly-handler";
+import { recordRun, type RebuildRunSummary, type JudgeRunSummary } from "./job-runs";
 
 // ─── 수확 deps 조립 단일 원천(S-Task B1) ────────────────────────────────────────
 // 진입점(주간 buildWeeklySteps · 수동 /api/harvest)은 아래를 그대로 넘긴다 — 진입점에서
@@ -65,7 +65,7 @@ export async function runCwcSync(db: Db) {
   };
 }
 
-/** 실제 수확·판정 스텝 조립(부수효과 진입점 — route.ts에서 옮겨온 단일 원천). */
+/** 실제 수확·판정 스텝 조립(부수효과 진입점 — 구 cron route에서 옮겨온 단일 원천). */
 export function buildWeeklySteps(db: Db): WeeklySteps {
   return {
     cwc: async () => {
@@ -81,8 +81,11 @@ export function buildWeeklySteps(db: Db): WeeklySteps {
     s2: () => harvestBatch(db, s2HarvestDeps(1100), 10),
     authors: () => harvestTopAuthors(db, authorDetailsDep, 1100),
     // 07-18 단일 원천화: 엣지 재파생 폐지 — 지도는 citations를 직접 읽는다.
-    rebuild: () => buildCitationsForCorpus(db),
-    judge: () => judgeBatch(db, 20),
+    // satisfies(S-Task C2): rebuild·judge 반환이 곧 job_runs.summary(recordRun 경유)라
+    // 이력 화면(summarizeRun)이 읽는 키(auto·pending·unrecognizedStyle / judged·promoted)를
+    // job-runs.ts의 shape와 tsc로 묶는다 — 생산 함수가 키를 바꾸면 여기가 터진다.
+    rebuild: async () => (await buildCitationsForCorpus(db)) satisfies RebuildRunSummary,
+    judge: async () => (await judgeBatch(db, 20)) satisfies JudgeRunSummary,
     evolution: () => evolutionProposals(db),
   };
 }

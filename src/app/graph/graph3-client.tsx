@@ -12,7 +12,7 @@ import {
 import {
   makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath, bundleGroups,
   seriateAreas, buildSectors, assignAngles, actorLayout, conceptLayout, matchNodes, dockItems,
-  venueLayout,
+  venueLayout, VENUE_UNDATED_X, VENUE_UNDATED_BIN,
   R_CORE, R_MAX, GAMMA, type Jitter, type SectorSpan,
 } from "@/graph/singularity";
 import { buildVenueLanes } from "@/graph/venue-lanes";
@@ -150,17 +150,21 @@ function LegendPanel({ mode, areas, venueFieldColor }: { mode: string; areas: Ar
 const LAST_VISIT_KEY = "g3:lastVisit";
 const FIRE_MS = 700; // 4악장 안무 총 길이 (스펙 §7)
 
-// ── venue v2 좌표계 상수(§venueLayout v2·R2) — singularity.ts venueLayout과 동일 값이어야 한다(단일 원천). ──
-//   면적·라벨·맥동·리본·클릭 판정·눈금이 전부 이 상수만 참조 → 하드코딩 산재 제거·통일 좌표계.
+// ── venue v2 좌표계 상수(§venueLayout v2·R2) — 면적·라벨·맥동·리본·클릭 판정·눈금이 전부
+//   이 상수만 참조 → 하드코딩 산재 제거·통일 좌표계.
+//   VENUE_UNDATED_X·VENUE_UNDATED_BIN은 S-Task C2에서 리터럴 사본 → singularity import로
+//   (배치와 렌더가 같은 값을 같은 원천에서 — R_CORE류와 동일 방식). W/H는 호출자 소유가 맞다:
+//   venueLayout opts.width/height로 이쪽이 **넘겨주는** 값이라 사본이 아니다.
 const VENUE_W = 1600, VENUE_H = 1000;      // 배치 폭·높이(원점 중심 → x∈[-W/2,+W/2], y∈[-H/2,+H/2])
-const VENUE_UNDATED_X = -0.06;             // 미상(t=null) 존 x 비율(timeMin 0.04보다 왼쪽 — singularity와 동일)
-const VENUE_UNDATED_BIN = Number.NEGATIVE_INFINITY; // 미상 bin sentinel(실연도 bin과 불충돌 — singularity와 동일)
 
 // E-2 §1.2: force 상시 시뮬레이션 폐지 — 위치=정보 고정. 배치는 useMemo 1회 계산·fx/fy 고정.
 // 좌표 캐시(g3:coords)도 폐지 — 결정적 배치라 재방문 안정성이 캐시 없이 보장된다.
 const MISC_TASK = "_misc";        // primaryTaskSlug 없는 논문의 가상 태스크
 // E-3 §1.10: 상위 그룹 = 내 Area(myAreaName). misc("기타")는 항상 최후미 — seriate에서 제외 후 부착.
 //   misc myArea의 표시명이 "기타"라 구 OTHER_AREA 가상 처리 로직이 그대로 흡수한다(가상 Area 생성 없음).
+//   ⚠ 리터럴 사본(의도) — 원천은 my-areas.ts MISC_AREA. 이 파일은 클라 컴포넌트라 DB 계층
+//   (my-areas→drizzle·schema)을 import하지 않는 규율(위 NONE_SLUG "클라 안전 상수" 주석과 동일)을
+//   지키느라 값만 복제한다. 원천이 바뀌면 여기도 — 서버 사본 3곳은 S-Task C2에서 import 파생으로 전환됨.
 const MISC_AREA_NAME = "기타";
 const MISC_AREA_HUE = "#6b7280";
 // 렌더 가시 노드 술어(F-1 §6.6 ①): 지도에 실제 보이는 것 = active 실물 논문 + 스텁.

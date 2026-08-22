@@ -121,6 +121,32 @@ describe("summarizeRun", () => {
     expect(summarizeRun({ pass: "v", targetsV: 2, vUnparsed: 2 })).toBe("Pass V 파싱실패 2");
   });
 
+  // ── S-Task C2 트립와이어: 주간 계열(비-notes) 잡 요약 키 ─────────────────────────
+  // 생산자 satisfies(run-weekly weekly 행·weekly-steps rebuild/judge 조립·toSummary {value})와
+  // 같은 계약의 소비면. 키 자체는 tsc(SummarizableKey=keyof)가 잡지만, pick 한 줄이 지워지는
+  // 무력화는 tsc가 못 잡는다(실측) — 그 킬 스위치가 이 블록이다.
+  it("weekly 회차는 스텝 수가 남는다(WeeklyRunSummary)", () => {
+    expect(summarizeRun({ ok: true, steps: 8, ranAt: "2026-08-22T00:00:00Z" })).toBe("스텝 8");
+  });
+
+  it("rebuild 회차는 확정·대기·형식 미인식이 남는다(RebuildRunSummary=BuildReport 부분면)", () => {
+    expect(summarizeRun({ auto: 3, pending: 1, unrecognizedStyle: ["superscript"] }))
+      .toBe("확정 3 · 대기 1 · 형식 미인식 1");
+  });
+
+  it("judge 회차는 승격·판정이 남는다(JudgeRunSummary=JudgeBatchResult 부분면)", () => {
+    expect(summarizeRun({ candidates: 9, judged: 5, applied: 4, promoted: 2, parseFailed: 0 }))
+      .toBe("승격 2 · 판정 5");
+  });
+
+  it("숫자 원반환 잡(authors류)은 결과 N — toSummary {value} 감싸기(ValueRunSummary)", () => {
+    expect(summarizeRun({ value: 12 })).toBe("결과 12");
+  });
+
+  it("(구) updated 키는 생산자 0 실측(S-Task C2)으로 제거 — 갱신 칸은 더 뜨지 않는다", () => {
+    expect(summarizeRun({ updated: 4 })).toBe("완료");
+  });
+
   it("절 집계 불일치는 이력에 뜬다 — 도달 불가여야 정상이지만 뜨면 반드시 보여야 한다", () => {
     // 이 칸을 요약에 넣은 이유가 "로그 한 줄로만 남으면 사라진다"였다. 집계 쪽은
     // run-pass-d.test.ts가 잡지만 **띄우는 단계**가 빠지면 그 판단이 통째로 무효가 된다

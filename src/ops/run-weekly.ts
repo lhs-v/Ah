@@ -1,12 +1,15 @@
 /**
- * §10 주간 실행 진입점 — route.ts·헤드리스 러너·상태 탭 수동 실행이 공유하는 단일 함수.
+ * §10 주간 실행 진입점 — 헤드리스 러너(scripts/weekly-run)·상태 탭 수동 실행(/api/ops/run
+ * job=weekly)이 공유하는 단일 함수. (구 POST /api/cron/weekly 진입점은 S-Task C에서 제거 —
+ * 소비자 0 실측·중복 진입점.)
  *
  * weeklyHandler(순수 조립)를 recordedSteps로 돌리고, 전체를 job_runs "weekly"로 감싼다.
  * ok 판정: 각 스텝 결과에 error 키가 하나도 없을 때만 성공(부분 실패는 weekly ok=false — 신선도가 안 잡음).
  */
 import type { Db } from "@/db/client";
-import { weeklyHandler, type WeeklyResult, type WeeklySteps } from "@/app/api/cron/weekly/logic";
+import { weeklyHandler, type WeeklyResult, type WeeklySteps } from "./weekly-handler";
 import { recordedWeeklySteps } from "./weekly-steps";
+import type { WeeklyRunSummary } from "./job-runs";
 import { jobRuns } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
@@ -36,7 +39,9 @@ export async function runWeekly(db: Db, steps: WeeklySteps = recordedWeeklySteps
     .set({
       ok,
       finishedAt: new Date(),
-      summary: { ok, steps: Object.keys(stepResults).length, ranAt: result.body.ranAt },
+      // satisfies(S-Task C2): weekly 행 요약 키는 job-runs.ts WeeklyRunSummary와 tsc로 묶인다
+      // (소비자 summarizeRun의 "스텝" 칸 — 키가 갈라지면 여기서 터진다).
+      summary: { ok, steps: Object.keys(stepResults).length, ranAt: result.body.ranAt } satisfies WeeklyRunSummary,
     })
     .where(eq(jobRuns.id, run.id));
 

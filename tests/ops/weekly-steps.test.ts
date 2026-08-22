@@ -3,7 +3,7 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { recordedWeeklySteps, buildWeeklySteps } from "@/ops/weekly-steps";
-import type { WeeklySteps } from "@/app/api/cron/weekly/logic";
+import type { WeeklySteps } from "@/ops/weekly-handler";
 import { jobRuns, papers, benchmarks, paperBenchmarks } from "@/db/schema";
 import { eq } from "drizzle-orm";
 

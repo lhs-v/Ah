@@ -10,11 +10,9 @@
  */
 import { eq } from "drizzle-orm";
 import { papers } from "@/db/schema";
+import type { Db } from "@/db/client";
 import { retryPaper } from "@/ingest/retry";
 import { requeueNeedsReview } from "@/ingest/requeue-review";
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Db = any;
 
 export type RetryResult =
   | { ok: true }

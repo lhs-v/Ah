@@ -97,23 +97,9 @@ export async function upsertVenueFromS2(db: Db, pv: S2PublicationVenue): Promise
   });
 }
 
-/** 표시 라벨(§9) — 정본 우선("NeurIPS 2025 · oral"), 정본 없으면 원문 venue 문자열 폴백(시드 강등).
- * 연도는 venueYear(게재 인스턴스 — conferences 채널만 확정)가 있을 때만 표기.
- * arXiv 연도 폴백은 07-18 리뷰로 제거 — ICLR 논문이 전년 가을 arXiv에 올라 "ICLR 2024"(실존하는
- * 다른 회차)로 오표기되던 경로. 틀릴 수 있는 연도보다 무연도가 안전(출판월은 메타 줄이 이미 표기). */
-export function venueLabel(v: {
-  shortName?: string | null;
-  venueYear?: number | null;
-  venueNote?: string | null;
-  fallbackVenue?: string | null;
-}): string | null {
-  if (v.shortName) {
-    let s = v.shortName + (v.venueYear ? ` ${v.venueYear}` : "");
-    if (v.venueNote) s += ` · ${v.venueNote}`;
-    return s;
-  }
-  return v.fallbackVenue ?? null;
-}
+// (venueLabel(표시 라벨)은 S-Task C3에서 src/app/display-helpers.ts로 이동 — 소비자가 전부
+//  화면(library·home·papers/[id])이고 ingest 자체 사용 0이라 계층 위반(화면→ingest import)의
+//  원천이었다. 이 파일은 venue **쓰기**(정본 수렴·우선순위 게이트) 전용으로 남는다.)
 
 /** 우선순위 게이트(§9) — papers.venue* 의 유일한 쓰기 지점.
  * 강한 소스가 이미 썼으면 약한 소스는 무시(false), 같은/더 강한 소스는 갱신(true).

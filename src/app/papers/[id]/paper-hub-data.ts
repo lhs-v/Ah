@@ -12,13 +12,14 @@ import {
   benchmarks,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { MISC_AREA } from "@/classify/my-areas";
 
 // 허브 헤더·개요 자원 블록 데이터 (E-3 §3). 논문 1편 스코프라 단순 select — N+1 없이 편당 소수 쿼리.
 // 색은 내 Area(myAreas.hue) — 새 색 발명 금지. 미매핑 태스크는 회색 폴백(칩 목록엔 매핑된 것만 노출).
 
-const MISC_HUE = "#6b7280"; // 미매핑 태스크 색점(library MISC_AREA와 동일)
-// C-1④: 논문 Area 폴백 — library/page.tsx MISC_AREA와 동일 값(새 색·새 slug 발명 금지).
-const MISC_AREA = { slug: "misc", name: "기타", hue: MISC_HUE } as const;
+// S-Task C2: MISC 폴백은 my-areas.ts MISC_AREA(팔레트 소유자)에서 파생 — 구 리터럴 사본
+// ("library MISC_AREA와 동일" 주석 동기화) 제거. 색점(MISC_HUE)도 같은 원천의 hue.
+const MISC_HUE = MISC_AREA.hue; // 미매핑 태스크 색점
 
 // C-1④: task/concept/benchmark 출처 정렬 — cwc(수확) 우선, note_auto(비승인 자동 링크) 후순위,
 // 그 사이(manual/mentions/note)는 동순위. 출처 뒤섞임으로 인한 비결정적 나열 방지.
