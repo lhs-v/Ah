@@ -3,14 +3,22 @@ import { ingestJobs, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { steps } from "./steps";
 
+// "wiki"는 S-Task B2(08-22)로 레지스트리에서 제거 — ingestJobs.step enum에는 남아 있어(과거 행
+// 존치, schema.ts 주석) 스키마 enum ⊋ 레지스트리 키가 됐다. runNextJob 서두의 방어가 그 차를 흡수.
 export type StepRegistry = Record<
-  "fetch_pdf" | "extract" | "metadata" | "embed" | "reception" | "references" | "graph" | "wiki" | "cwc",
+  "fetch_pdf" | "extract" | "metadata" | "embed" | "reception" | "references" | "graph" | "cwc",
   (db: Db, paperId: string) => Promise<void>
 >;
 
+// 은퇴 스텝 명부(S-Task B2 리뷰) — 레지스트리·사슬에서 제거됐지만 enum·과거 원장 행이 남는 스텝.
+// 잔존 pending 잡은 할 일이 없으므로 done으로 정직 종결한다(runNextJob 서두). 명부 **밖** 미등록
+// 스텝은 반대로 배선 누락 신호라 failed로 만든다 — 전부 done으로 삼키면 "enum·인큐만 추가하고
+// 레지스트리 등록을 빠뜨린" 새 스텝이 무관측 영구 미실행이 된다(종전 TypeError→failed의 가시성 보존).
+export const RETIRED_STEPS: ReadonlySet<string> = new Set(["wiki"]);
+
 const MAX_ATTEMPTS = 3;
 const BACKOFF_BASE_MS = 30_000;
-// 이 스텝들의 영구 실패는 논문을 failed로 만든다(본문 자체를 못 만든 상태) — reception/wiki 실패는 등록을 막지 않는다 (스펙 §8).
+// 이 스텝들의 영구 실패는 논문을 failed로 만든다(본문 자체를 못 만든 상태) — reception 등 비필수 스텝 실패는 등록을 막지 않는다 (스펙 §8).
 // fetch_pdf도 포함: arXiv 이정표는 PDF를 못 받으면 본문이 없어 처리 자체가 불가하므로 UI에 failed로 노출돼야 한다.
 export const PAPER_CRITICAL_STEPS = new Set(["fetch_pdf", "extract", "metadata"]);
 
@@ -18,12 +26,12 @@ export const PAPER_CRITICAL_STEPS = new Set(["fetch_pdf", "extract", "metadata"]
 // 인큐하지만, 비필수 스텝이 3회 실패하면 그 인큐가 안 돼 후속 사슬이 영구 정지한다("ready인데
 // 임베딩·지도 없는 반쪽 논문"). 실패 시에도 이 맵으로 다음을 이어붙여 "임베딩만 빠진 채 나머지
 // 완성"으로 수렴시킨다. 각 스텝은 DB를 직접 읽어(앞 스텝 리턴값 무의존) 독립 실행 가능.
-// critical(fetch_pdf·extract·metadata)은 논문 자체가 failed라 제외, cwc·wiki는 사슬 말단이라 없음.
+// critical(fetch_pdf·extract·metadata)은 논문 자체가 failed라 제외, cwc·graph는 사슬 말단이라 없음
+// (구 graph→wiki는 S-Task B2에서 wiki 스텝과 함께 제거 — graph가 말단으로 승격).
 const CHAIN_NEXT: Partial<Record<string, string>> = {
   embed: "reception",
   reception: "references",
   references: "graph",
-  graph: "wiki",
 };
 
 export async function resetStaleJobs(db: Db): Promise<void> {
@@ -41,10 +49,29 @@ export async function runNextJob(db: Db, registry: StepRegistry = steps): Promis
     .limit(1);
   if (!job) return false;
 
+  // S-Task B2 방어(08-22): 레지스트리에 없는 스텝의 pending 잡 — 명부 기반 두 갈래.
+  const run = (registry as Partial<Record<typeof job.step, (db: Db, paperId: string) => Promise<void>>>)[job.step];
+  if (!run) {
+    if (RETIRED_STEPS.has(job.step)) {
+      // 은퇴 스텝(구 'wiki')의 잔존 pending 잡. 과거 원장 행(done/failed)은 존치 관례로 남지만
+      // 큐는 pending만 집으므로 무해하고, pending으로 남을 수 있는 건 제거 배포 직전 graph가
+      // 인큐한 창 + retryPaper가 되살린 옛 failed 행뿐이다 — 할 일이 없으므로(그 재계산은 graph가
+      // 이미 수행) 재시도·failed 소음 없이 done으로 종결한다.
+      await db.update(ingestJobs).set({ status: "done" }).where(eq(ingestJobs.id, job.id));
+    } else {
+      // 명부 밖 미등록 스텝 — 배선 누락은 소음이 아니라 신호: 명시 failed로 목록에 노출한다.
+      await db
+        .update(ingestJobs)
+        .set({ status: "failed", error: `레지스트리 밖 스텝 '${job.step}' — 스텝 추가 시 큐 레지스트리 배선 누락(의도된 은퇴면 RETIRED_STEPS 명부에 등재)` })
+        .where(eq(ingestJobs.id, job.id));
+    }
+    return true;
+  }
+
   const attempts = job.attempts + 1;
   await db.update(ingestJobs).set({ status: "running", attempts }).where(eq(ingestJobs.id, job.id));
   try {
-    await registry[job.step](db, job.paperId);
+    await run(db, job.paperId);
     await db.update(ingestJobs).set({ status: "done" }).where(eq(ingestJobs.id, job.id));
   } catch (e) {
     // 에러 메시지가 저장 불가 문자(NUL)나 거대한 실패 쿼리 파라미터(본문 전체)를 담을 수 있다 —

@@ -6,6 +6,7 @@ import { backLabel, backLinkRedundant, backTarget } from "@/app/nav-back";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import LensTabs from "@/app/lens-tabs";
+import { MISC_AREA } from "@/classify/my-areas";
 
 export const dynamic = "force-dynamic";
 
@@ -88,7 +89,8 @@ export default async function AuthorsPage(props: { searchParams: Promise<{ from?
                     width: 10,
                     height: 10,
                     borderRadius: "50%",
-                    background: meta?.hue ?? "#6b7280",
+                    // S-Task C 리뷰: MISC 폴백 리터럴 4번째 사본 → my-areas MISC_AREA 파생(서버 컴포넌트라 제약 없음).
+                    background: meta?.hue ?? MISC_AREA.hue,
                     display: "inline-block",
                     flexShrink: 0,
                   }}

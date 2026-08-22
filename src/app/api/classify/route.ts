@@ -4,16 +4,15 @@
  *   { approve: id }        → classifyInbox 행 approved 처리 (unmapped_task→taskAreaMap, unclassified_paper→paperTasks)
  *   { reject: id }         → classifyInbox 행 rejected 처리
  *
- * GET /api/classify
- *   → classifyInbox pending 목록 + 진화 제안 (split/merge)
+ * (구 GET은 S-Task C에서 제거 — 소비자 0 실측(인박스 화면은 SSR 로더 loadInboxData 사용,
+ *  fetch는 전부 POST). pending 집계·NOTE_INBOX_KINDS 제외 규칙은 inbox-data.ts가 단일 원천.)
  *
  * 로직은 모두 my-areas.ts에 위임 — 이 라우트는 얇은 HTTP 어댑터만.
  */
 import { NextResponse } from "next/server";
-import { and, eq, notInArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@/db/client";
-import { classifyInbox, taskAreaMap, myAreas, tasks } from "@/db/schema";
-import { NOTE_INBOX_KINDS } from "@/notes/ingest-note";
+import { classifyInbox, taskAreaMap, myAreas } from "@/db/schema";
 import { approveNoteTaskLink, approveNoteConceptLink, approveNoteBenchmarkLink, rejectSuggestion } from "@/notes/approve-suggestion";
 import {
   seedMyAreas,
@@ -27,28 +26,6 @@ import { executeSplit, executeMerge, computeSplitLine } from "@/classify/evoluti
 import { ollamaProvider, ollamaAvailable } from "@/llm/ollama";
 import { refineAreaName } from "./refine-name";
 import { parseApproveOverride } from "./parse-approve-override";
-
-export async function GET() {
-  const pending = await db
-    .select()
-    .from(classifyInbox)
-    // H-1: note_* 는 적립만(표시·승인 H-2) — totalPending이 보이지 않는 것을 세면 총량을 속인다(W2-2).
-    .where(and(eq(classifyInbox.status, "pending"), notInArray(classifyInbox.kind, [...NOTE_INBOX_KINDS])))
-    .orderBy(classifyInbox.createdAt);
-
-  const unmappedTasks = pending.filter((r) => r.kind === "unmapped_task");
-  const unclassifiedPapers = pending.filter((r) => r.kind === "unclassified_paper");
-  const splitProposals = pending.filter((r) => r.kind === "split_proposal");
-  const mergeProposals = pending.filter((r) => r.kind === "merge_proposal");
-
-  return NextResponse.json({
-    unmappedTasks,
-    unclassifiedPapers,
-    splitProposals,
-    mergeProposals,
-    totalPending: pending.length,
-  });
-}
 
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;

@@ -1,5 +1,11 @@
 /**
- * weekly 루틴 로직 — route.ts에서 분리해 테스트 가능하게.
+ * weekly 루틴 순수 핸들러 — 스텝 주입을 받아 순차 실행·부분 실패 허용(멱등).
+ *
+ * S-Task C3(경계 위반 수리): app/api/cron/weekly/logic.ts에서 src/ops로 이사.
+ * 소유는 O(운영) — 소비자가 전부 ops 계열(run-weekly·weekly-steps·api/ops/run)인데
+ * app/api 아래 살면 src/ops·scripts가 화면 계층을 역수입하는 유일한 계층 위반이 된다(§2 실측).
+ * (구 POST /api/cron/weekly 진입점은 소비자 0(스케줄러=npm run ops:weekly·상태 탭=/api/ops/run
+ *  job=weekly 실측)이라 같은 커밋에서 제거 — 진입점 중복 해소.)
  *
  * in-flight 가드(I2): 로컬 단일 사용자 전제.
  * 인증은 플랜 5 Auth 몫 — 여기선 동시 이중 실행 차단만.

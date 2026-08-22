@@ -1,12 +1,30 @@
 // 개념 병합 primitive(H-3a·§5f #2) — from 개념을 to로 병합. paper_methods 재지정(포인터만·논문 행 무접촉)
-// + from의 slug/name/aliases를 to.aliases로 흡수(딥링크·재제안 차단) + from status=merged.
+// + from의 slug/name/aliases를 to.aliases로 흡수(딥링크·재제안 차단) + from status=merged
+// + **절·이력 이관**(S-Task A1 · 위험 대장 R1 — 08-05 Minor 5의 "Pass D가 붙기 시작하면" 조건이
+// 참이 된 뒤에도 이관이 없어, 병합마다 절(사용자 잠금 절 포함)·이력이 죽은 from 행에 남아
+// 화면(loadEntitySections는 살아 있는 엔티티 id로만 조회)에서 소실되던 활성 결함의 수리).
+// 절 충돌 정책: to에 같은 sectionKey 절이 있으면 **to 유지**(이 리포의 "사람 값 불가침·비어 있을
+// 때만 채움" 정신 — to의 절은 to의 큐레이션이다. from 절은 버리되 그 절을 만든 이력은 이관해
+// 흔적을 보존한다), 없으면 from 절 이동(lockedAt·actor·본문·updatedAt 그대로 — 이동은 편집이
+// 아니다). 이력(entity_revisions)은 절의 승패와 무관하게 **전량** entityId 재지정(인과 보존 —
+// LLM 기준선(reviewedPaperIds)·사용자 편집 흔적이 to의 이력으로 이어진다).
+//
+// ⚠ to 우선은 **방향 없는 규칙**이다 — from이 사용자 잠금 절이고 to가 LLM 비잠금 절인 코너에서도
+// to가 이겨 사용자 큐레이션이 절에서는 사라진다(의도된 트레이드오프: 절별 actor·잠금 비교로 규칙을
+// 쪼개면 "어느 쪽 절이 남는가"를 병합 전에 예측할 수 없게 되고, from은 어차피 죽는 쪽이라 to의
+// 현재 상태가 곧 살아남는 페이지의 상태다). 버려진 from 사용자 절은 이관된 이력(user_edit 행의
+// after)에서만 발굴 복구할 수 있다 — **병합 전 from의 잠긴 절 확인은 사람 몫**이다(트리거 UI 층).
+// 계약: tests "from의 사용자 잠금 절도 to의 LLM 비잠금 절에 진다".
+//
+// ⚠ 이력 그림자(수용한 비용): 충돌로 절이 폐기된 from의 이관 이력이 to의 이력보다 **최신**이면,
+// entity-history.ts의 절 provenance(최신 비-no_change 행)와 잠긴 절 갱신 후보 기준선(절별 최신
+// LLM 행)에서 from발 행이 이긴다 — 화면 출처가 현재 절 텍스트를 만들지 않은 행으로 오귀속되고,
+// from 기준선의 reviewedPaperIds가 후보를 가릴 수 있다. 이력을 버리거나(소실) 시각을 조작하는
+// (인과 날조) 대안보다 이 그림자를 수용하는 쪽이 덜 틀리다 — 병합은 드문 사람 행위고 다음 실제
+// 변경 회차가 그림자를 자연 청산한다. entity-history.ts 해당 계산부에 상호 참조를 남겼다.
 // Area executeMerge(taskAreaMap 재지정) 동형. 트리거(Pass C 제안/수동)는 별도 — 여긴 원자 기계만.
-// ⚠ 08-05 리뷰 Minor 5: entity_sections/entity_revisions(Pass D 절 저장소, schema.ts)는 아직 여기
-// 목록에 없다 — Pass D가 아직 안 돌아 절이 존재하지 않기 때문. Pass D가 붙기 시작하면 이 함수는
-// from의 절도 to로 옮겨야 한다(지금처럼 두면 병합된 개념의 절이 죽은 from 행에 남고 to는 빈 절로
-// 시작한다). 구현은 범위 밖 — 여기 기록만 남긴다.
-import { eq } from "drizzle-orm";
-import { methods, paperMethods } from "@/db/schema";
+import { and, eq } from "drizzle-orm";
+import { entityRevisions, entitySections, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
 
 type MergeResult = { ok: true } | { ok: false; error: string };
@@ -19,7 +37,7 @@ export async function mergeMethod(db: Db, fromId: string, toId: string): Promise
   if (from.status === "merged") return { ok: false, error: "from 이미 병합됨" };
   if (to.status === "merged") return { ok: false, error: "to가 병합된 dead target" };
 
-  // 크래시 반쪽 방지 — 4개 쓰기를 원자적으로(유령 활성 개념 창 제거). 가드 select는 트랜잭션 밖(위)에서 이미 완료.
+  // 크래시 반쪽 방지 — 쓰기 전부를 원자적으로(유령 활성 개념 창 제거). 가드 select는 트랜잭션 밖(위)에서 이미 완료.
   await db.transaction(async (tx) => {
     // paper_methods 재지정: from을 가리키는 링크를 to로. to에 이미 있으면 onConflictDoNothing 후 from행 삭제.
     const fromLinks = await tx.select().from(paperMethods).where(eq(paperMethods.methodId, fromId));
@@ -27,6 +45,37 @@ export async function mergeMethod(db: Db, fromId: string, toId: string): Promise
       await tx.insert(paperMethods).values({ paperId: l.paperId, methodId: toId, source: l.source }).onConflictDoNothing();
     }
     await tx.delete(paperMethods).where(eq(paperMethods.methodId, fromId));
+
+    // 절 이관(머리주석의 충돌 정책). entity_sections는 다형(FK 없음 — schema.ts 헤더)이라 모든
+    // 조건에 entityKind='method'를 건다 — 같은 uuid를 쓰는 task/benchmark의 절을 끌어오면 안 된다
+    // (계약: tests "다형 테이블이라 kind를 건다"). PK가 (kind, entityId, sectionKey)라 이동은
+    // update로 충분하고, 충돌 절은 to를 남기고 from 행을 지운다(합치지도 덮지도 않는다).
+    const fromSections = await tx.select({ sectionKey: entitySections.sectionKey }).from(entitySections)
+      .where(and(eq(entitySections.entityKind, "method"), eq(entitySections.entityId, fromId)));
+    const toKeys = new Set(
+      (await tx.select({ sectionKey: entitySections.sectionKey }).from(entitySections)
+        .where(and(eq(entitySections.entityKind, "method"), eq(entitySections.entityId, toId))))
+        .map((s) => s.sectionKey),
+    );
+    for (const s of fromSections) {
+      const where = and(
+        eq(entitySections.entityKind, "method"), eq(entitySections.entityId, fromId),
+        eq(entitySections.sectionKey, s.sectionKey),
+      );
+      if (toKeys.has(s.sectionKey)) {
+        await tx.delete(entitySections).where(where); // to 우선 — from 절은 버린다(이력은 아래서 전량 이관)
+      } else {
+        // entityId만 바꾼다 — updatedAt·lockedAt·actor·passDVersion 전부 보존(이동은 편집이 아니다).
+        await tx.update(entitySections).set({ entityId: toId }).where(where);
+      }
+    }
+
+    // 이력 이관 — 전량 entityId 재지정(인과 보존). 절이 충돌로 버려져도 그 절의 생성·편집 흔적은
+    // to의 이력으로 남는다. 다음 회차 Pass D 게이트(llmBaselines)는 to의 이력에서 "마지막 LLM 검토"를
+    // 읽게 되고, from의 기준선이 to의 기준선보다 최신이면 그쪽이 이긴다 — 어느 쪽이든 실제로 있었던
+    // 검토라 거짓 기준선이 아니다(없던 인과를 만들지 않는 것이 이 이관의 전부다).
+    await tx.update(entityRevisions).set({ entityId: toId })
+      .where(and(eq(entityRevisions.entityKind, "method"), eq(entityRevisions.entityId, fromId)));
 
     // alias 흡수: from.slug·name·from.aliases를 to.aliases에 합집합(중복 제거).
     const merged = Array.from(new Set([...(to.aliases ?? []), from.slug, from.name, ...(from.aliases ?? [])].filter(Boolean)));

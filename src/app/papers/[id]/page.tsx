@@ -4,7 +4,7 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { papers, paperAuthors, authors, ingestJobs, venues, paperNotes } from "@/db/schema";
 import { tKo } from "@/app/terms";
-import { venueLabel } from "@/ingest/venues";
+import { venueLabel, parseLeaderboard } from "@/app/display-helpers";
 import VenueConnect from "./venue-connect";
 import { listHighlights, listAnswersByPaper, type HighlightColor } from "@/highlights/service";
 import { paperReferencesView } from "@/citations/references-view";
@@ -20,7 +20,9 @@ import { loadCitedBy } from "@/citations/reception-view";
 import { CitedByTab } from "./cited-by-tab";
 import { HubThumbnail } from "./hub-thumbnail";
 import { OverviewResources } from "./overview-resources";
-import { parseLeaderboard, type BenchEval } from "@/ingest/cwc";
+// BenchEval은 papers.benchEvals 컬럼 형상(C 수출 경계) — 수확이 자체 사용하므로 ingest에 남고
+// 화면은 type-only import(S-Task C3 판단 — parseLeaderboard·venueLabel은 display-helpers로 이동).
+import type { BenchEval } from "@/ingest/cwc";
 import { MetricStrip } from "../../ui";
 import PaperTabs from "./paper-tabs";
 import NoteView from "./note-view";

@@ -38,7 +38,9 @@
 - **소유 상태**: papers(+50컬럼 허브)·paper_authors/references/reception·citations·citation_mentions·
   authors·venues·conference_syncs·repo_stats·ingest_jobs·paper_events·embeddings·edges(그래프 재료)
 - **수출 경계**(다른 도메인이 소비하는 것): papers 계열 테이블(읽기), buildPaperContext(R·K의 프롬프트
-  재료), venueLabel†(표시 헬퍼 — 현재 ingest/venues 안에 있어 이사 대상), paper_events(O 피드)
+  재료), BenchEval(type — papers.benchEvals 컬럼 형상·화면은 type-only import), venueSlug(O의
+  venue-confirm이 소비), paper_events(O 피드). *(표시 헬퍼 venueLabel·parseLeaderboard는 S 사이클에서
+  src/app/display-helpers.ts로 이사 — 더는 C 소속 아님)*
 - **수입**: 없음(최상류). 커널만.
 - **세션 독립성**: **높음** — E·K·M을 몰라도 작업 가능. 계약: 멱등 전량 교체·fetchedAt 완주 후·
   source/manual 불가침·applyVenue 단일 관문·스텝 말단 인큐.
@@ -97,17 +99,21 @@
 
 ### O — 운영·제어 (러너 정책·이력·콘솔·스케줄)
 
-- **소유 코드**: src/ops(719)·app/status(~800)·api/ops·api/cron·api/notes/policy·scripts/
-  register-task·run-hidden | 정책 순수 모듈(run-policy·policy-store 등 — 물리적으론 src/notes에 있으나
-  소유는 O)
+- **소유 코드**: src/ops(719 — weekly-handler 포함)·app/status(~800)·api/ops·api/notes/policy·
+  scripts/register-task·run-hidden | 정책 순수 모듈(run-policy·policy-store 등 — 물리적으론 src/notes에
+  있으나 소유는 O) *(api/cron은 S 사이클에서 소멸 — weekly 진입은 npm run ops:weekly와 /api/ops/run뿐)*
 - **소유 상태**: job_runs·note_run_policy(K와 공유 — 쓰기는 O의 정책 API·소비는 K 러너)
-- **수출 경계**: recordRun·NoteRunSummary(K·C 러너가 satisfies로 계약)·status-data 로더
+- **수출 경계**: recordRun·요약 계약(K·C 생산자가 satisfies — **소비면 문법 2종**: 숫자 키는
+  SummarizableKey(keyof)·비숫자 키는 `Partial<형상>` 캐스트, 새 키는 이 둘 중 하나에 얹을 것)·
+  status-data 로더. K 경계 소비: selectEnrichTargetsWithStats(기준선 오염·D 대기 동시 산출).
+  **스텝 은퇴 절차**: 레지스트리·CHAIN_NEXT 삭제 + RETIRED_STEPS 등재 + enum 존치(과거 원장 행 보호).
 - **수입**: 전 도메인의 잔량 로더(관측이 본업 — 유일하게 전 도메인을 읽는 것이 정당한 도메인).
 - **세션 독립성**: **중간** — 관측 대상이 늘 때마다 같이 자람. 단 계약(요약 키 satisfies)이 통합을 지킴.
 
 ### 공유 커널 (모든 도메인이 기대는 것 — 변경은 특별 취급)
 
 src/db/schema.ts(757 — 데이터 사전 겸 계약 문서)·src/db/client·terms.ts·nav-back.ts·
+**display-helpers.ts**(화면 공용 표시 헬퍼 — S 사이클 신설, 머리주석의 입회 규칙 준수)·
 label-from-slug·src/events·src/llm(claude/Ollama 어댑터)·src/insights(venue-constants가 사실상 커널
 상수 — 재배치 검토 대상)·tests/helpers. **커널 변경 규칙**: 사이클의 독립 첫 태스크로 분리하고 전량
 스위트로 검증(엔티티 kind enum·요약 키·SECTION_KEYS처럼 여러 도메인이 tsc로 묶이는 것이 의도).
@@ -115,7 +121,7 @@ label-from-slug·src/events·src/llm(claude/Ollama 어댑터)·src/insights(venu
 ## 2. 통합 계약 — "한쪽에서 끝낸 작업을 최소·강건하게 합치는" 규칙
 
 **원칙: 도메인 간 결합 채널은 ① DB 테이블(소유권 표) ② 명시된 경계 모듈 ③ 커널, 셋뿐이다.**
-(실측: 현 위반 2건 — 화면→ingest 표시 헬퍼 import·ops→app/api/cron 역수입. 수리 대상 S9.)
+(실측 위반 2건 — 화면→ingest 표시 헬퍼·ops→app/api/cron 역수입 — 은 **S 사이클에서 수리 완료, 현 위반 0**.)
 
 ### 상태 소유권 표 (쓰기 도메인은 표의 주인 — 새 쓰기 경로는 여기 등재가 곧 승인)
 
@@ -157,13 +163,13 @@ label-from-slug·src/events·src/llm(claude/Ollama 어댑터)·src/insights(venu
 
 ## 4. 설계 점검 — 위험 대장 (49건 실측 요약)
 
-### 🔴 활성 결함 (4)
-| # | 내용 | 근거 |
+### 🔴 활성 결함 (4) — **전부 S 사이클에서 해소(2026-08-22)**
+| # | 내용 | 해소 |
 |---|---|---|
-| R1 | **병합 시 절·이력 미이관** — merge-method가 entity_sections/revisions를 안 옮김(주석의 "D가 붙으면" 조건이 이미 참). 병합마다 잠긴 절 포함 큐레이션 소실 | merge-method.ts:4-7 |
-| R2 | 수확 조립 2곳 중복 표류 — 수동 conferences가 filter 미배선 | weekly-steps.ts:32 vs harvest/route.ts:60 |
-| R3 | wiki 죽은 스텝 — 논문마다 엣지 재계산 2회 | steps.ts:215-232 |
-| R4 | harvest 대상 선정 예산 누수(s2Id/arxivId 없는 논문이 limit 소모·remaining 미수렴) | harvest.ts:135-158 |
+| ~~R1~~ | 병합 시 절·이력 미이관 | 이관+트립와이어(19cfedf) — to 우선·잠금 보존·이력 전량. 사용자 잠금 코너·이력 그림자는 수용 명문(530819b) |
+| ~~R2~~ | 수확 조립 2곳 중복 표류 | 조립 단일 원천화·filter 표류 수리(f81da49) — 배치 진입점 2곳 한정(스텝 deps는 makeSteps 관할) |
+| ~~R3~~ | wiki 죽은 스텝 | 제거 + RETIRED_STEPS 은퇴 명부(f81da49·07cae91) — 명부 밖 미등록 스텝은 failed 신호 |
+| ~~R4~~ | harvest 예산 누수 | 식별자 필터 대칭·remaining 수렴(f81da49) + CWC 정렬 핀(07cae91) |
 
 ### 🟠 확장 마찰 (7) — 저자·기관이 4·5번째 kind로 올 때
 R5 새 entityKind = 필수 20자리/13파일(삼항 사슬 ~10곳 무성 폴스루·selectEnrichTargets 하드코딩 무신호) ·
@@ -179,13 +185,13 @@ R14 V 명부 전 행 스캔·프롬프트 어휘 전량(수백 종부터) · R15
 R17 이력 단조 증가 무카운터 · R18 홈 papers 이중 로드·수집 후보 corpus 전량 · R19 S2 게이트 프로세스
 경계(§3 R-d로 수용)
 
-### ⚪ 표류·잔재 (16)
-죽은·중복 API 4(GET /api/status·/api/graph 소비자 0·classify GET 집계 이중·cron/weekly↔ops/run) ·
-문서-코드 표류 5(backfill 로그 거짓·register-task 35↔60분 자기모순·note-run-guard 2h가 정책 상한과
-불일치(정당한 장기 회차와 충돌 가능)·lens-queries 동결발 loadEntitySections 이중 로드 3곳·"렌더 테스트
-인프라 없음" 낡은 주석) · 상수 사본 3(MISC 색 3중·venue 좌표 리터럴·비-notes 잡 요약 키 무형) ·
-동결 잔재 3(wiki 2종·edge_insights — 의도된 잔존) · retry/logic Db=any · A/B↔D 버전 동반 상향이 주석
-서사뿐(무신호) · 기준선 오염(링크 선행·노트 후행) 무신호 수용
+### ⚪ 표류·잔재 (16 → 잔여 3) — **대부분 S 사이클에서 해소**
+해소: 죽은·중복 API 4 삭제 · backfill 로그·register-task 간격·"35분" UI 사본 5곳 정정 ·
+note-run-guard STALE_MS 예산 산출화(2h~24h 클램프) · 상수 SSOT(MISC 색 — 정본 my-areas 파생 5곳·
+venue 좌표 export·요약 키 satisfies 전 잡 확장 — 소비면 2문법) · retry Db=any 수리 · **버전 3종 동반
+상향 트립와이어**(prompts.test 체크리스트) · **기준선 오염 카운터**(/status 노출 — selectEnrichTargetsWithStats).
+잔여 3: lens-queries 동결발 loadEntitySections 이중 로드 3곳(동결 트레이드오프 — E 사이클 판단) ·
+동결 테이블 잔재 3종(의도된 잔존) · graph3-client·view3의 MISC 클라 의도 사본(클라 번들 규율 — 주석 명시).
 
 ### 🔵 비대·무테스트 (7)
 graph3-client 3,317 · 리더 클라 ~3,340(렌더 테스트 0) · inbox-client 789 · 인라인 무테스트 API 6종
@@ -198,12 +204,10 @@ graph3-client 3,317 · 리더 클라 ~3,340(렌더 테스트 0) · inbox-client 
 
 ## 5. 실행 제안
 
-### S — 수리 사이클 (활성 결함·표류·경계 위반 청소 · 1~2일)
-S1 merge-method 절·이력 이관+트립와이어(R1) · S2 수확 조립 단일 원천화(R2) · S3 wiki 스텝 제거(R3) ·
-S4 harvest 대상 필터·remaining 정합(R4) · S5 죽은·중복 API 4건+retry Db=any · S6 문서-코드 표류 일괄
-(STALE_MS 예산 함수화 포함) · S7 상수 SSOT화(MISC·venue 좌표+트립와이어)+summarizeRun satisfies weekly
-확장 · S8 버전 동반 상향·기준선 오염을 트립와이어+카운터로 승격 · **S9 경계 위반 2건 수리**(표시 헬퍼
-(venueLabel·parseLeaderboard)를 화면 커널로 이사·weekly logic을 src/ops로 내려 app/api 역수입 해소)
+### ~~S — 수리 사이클~~ **완료(2026-08-22 · repair-s 병합)** — S1~S9 전부 이행
+커밋 6개(태스크 3 × 본체+리뷰 라운드): 19cfedf·530819b(K·O) / f81da49·07cae91(C) / 40bebd8·25fc673
+(API·상수·경계). 테스트 1638→**1680**(+42) · 리뷰 확정 2건(createdAt 보존 무핀·unrecognizedStyle 소비면
+사슬 구멍) + minor 19건 전부 수정 · 경계 위반 0.
 
 ### E — 확장 준비 사이클 (kind·검증기 경계의 tsc 강제화 · 정식 스펙→플랜)
 E1 kind 삼항 ~10곳 → Record<EntityKind,…> 디스패치(4번째 kind가 컴파일 빨강으로 강제) · E2 Pass B

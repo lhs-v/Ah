@@ -2,7 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { runWeekly, weeklyAllOk } from "@/ops/run-weekly";
-import { weeklyRunning, type WeeklySteps } from "@/app/api/cron/weekly/logic";
+import { weeklyRunning, type WeeklySteps } from "@/ops/weekly-handler";
 import { jobRuns } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { afterEach } from "vitest";

@@ -136,12 +136,28 @@ describe("harvestPaper — s2FetchedAt 완주 후 기록 (Critical)", () => {
 });
 
 describe("harvestBatch — 순서·잔여 (§2.5)", () => {
-  it("s2Id 없는 논문은 스킵 집계", async () => {
+  it("s2Id 없는 논문은 대상 선정·remaining 모두에서 제외된다", async () => {
+    // S-Task B3 의식적 갱신: 종전 핀은 "선정 후 스킵 집계"(skipped=1)였으나, 그 스킵이
+    // limit을 소모하고 remaining(s2FetchedAt IS NULL 전체)에 영구 잔류하는 예산 누수의
+    // 원천이었다 — 이제 where(s2Id IS NOT NULL)로 애초에 뽑지 않는다.
     const db = await createTestDb();
     await db.insert(papers).values({ title: "s2 없음" }); // s2Id null
     const report = await harvestBatch(db, mockDeps(), 10);
-    expect(report.skipped).toBe(1);
+    expect(report.skipped).toBe(0);
     expect(report.done).toBe(0);
+    expect(report.remaining).toBe(0); // 식별자 없는 논문은 잔여로도 안 세인다
+  });
+
+  it("s2Id 없는 논문이 nulls-first 머리에서 limit을 소모하지 않고 remaining이 0으로 수렴한다 (S-Task B3 예산 누수 핀)", async () => {
+    const db = await createTestDb();
+    // 식별자 없는 논문은 s2FetchedAt null이라 정렬 머리에 선다 — 종전엔 limit 1을 스킵으로 소모해
+    // 실수확 0건 + remaining 1(영구)이 됐다.
+    await db.insert(papers).values({ title: "no-id" }); // s2Id null · s2FetchedAt null
+    await db.insert(papers).values({ title: "old", s2Id: "s2-old", s2FetchedAt: new Date("2020-01-01") });
+    const report = await harvestBatch(db, mockDeps(), 1);
+    expect(report.done).toBe(1); // 예산이 실수확에 쓰인다
+    expect(report.skipped).toBe(0);
+    expect(report.remaining).toBe(0); // route.ts "remaining 0까지 반복 호출" 운영 지침이 참이 된다
   });
 
   it("s2FetchedAt 오래된(null 우선) 순 limit개 처리하고 남은 수를 보고한다", async () => {

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { toCwcPaper, toCwcTaxonomy, toCwcMethod, arxivIdFromSourceUrl, toCwcArtifacts, parseLeaderboard, toBenchEval } from "@/ingest/cwc";
+import { toCwcPaper, toCwcTaxonomy, toCwcMethod, arxivIdFromSourceUrl, toCwcArtifacts, toBenchEval } from "@/ingest/cwc";
 
 const fx = (f: string) =>
   JSON.parse(fs.readFileSync(path.join(process.cwd(), "tests/fixtures/cwc", f), "utf8"));
@@ -17,24 +17,7 @@ describe("toCwcPaper — §1.9 보강 3필드", () => {
   });
 });
 
-describe("parseLeaderboard — leaderboard_ranks 표시용 파싱 (07-17)", () => {
-  it("데이터셋별 순위를 rank 오름차순으로 뽑는다(실측 구조: best_rank·best_metric·dataset_name)", () => {
-    const rows = parseLeaderboard([
-      { best_rank: 2, best_metric: "Accuracy", dataset_name: "CIFAR-100", dataset_slug: "cifar-100" },
-      { best_rank: 1, best_metric: "Accuracy", dataset_name: "CIFAR-10", dataset_slug: "cifar-10" },
-    ]);
-    expect(rows).toEqual([
-      { dataset: "CIFAR-10", rank: 1, metric: "Accuracy" },
-      { dataset: "CIFAR-100", rank: 2, metric: "Accuracy" },
-    ]);
-  });
-  it("비배열·결손 항목은 조용히 생략(원문 jsonb 방어)", () => {
-    expect(parseLeaderboard(null)).toEqual([]);
-    expect(parseLeaderboard("junk")).toEqual([]);
-    expect(parseLeaderboard([{ dataset_name: "X" }, { best_rank: 3, dataset_name: null, best_metric: null }]))
-      .toEqual([{ dataset: null, rank: 3, metric: null }]);
-  });
-});
+// (parseLeaderboard 테스트는 S-Task C3의 함수 이동을 따라 tests/home/display-helpers.test.ts로.)
 
 describe("toBenchEval — /evaluations 항목 매핑 (07-17 실측 구조)", () => {
   it("데이터셋·태스크·순위·지표·값·모델을 뽑는다", () => {

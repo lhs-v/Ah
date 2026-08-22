@@ -207,27 +207,13 @@ export function makeSteps(
     },
 
     async graph(db: Db, paperId: string) {
-      await rebuildEdgesForPaper(db, paperId);
-      // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 wiki 잡 중복 생성 방지
-      await db.insert(ingestJobs).values({ paperId, step: "wiki" });
-    },
-
-    async wiki(db: Db, paperId: string) {
-      // 위키 동결(2026-07-13, 사용자 지시) — 이 스텝은 이제 이름만 "wiki"이고 위키를 만들지 않는다.
-      // 동결 직전 개념·엔티티 780페이지·wiki_links 3137·wiki 엣지 291을 삭제했고 백업은
-      // storage/backup-wiki-relations-2026-07-13.sql.
-      //
-      // 08-04 정리로 사실관계가 바뀌었다: 이 주석이 설명하던 "generateWiki 호출 차단"의 대상
-      // src/wiki/generate.ts 자체가 삭제됐고, wiki 엣지 종류도 edges.type enum에서 사라졌다.
-      // 그래서 남은 동작은 rebuildEdgesForPaper(=semantic 엣지 재계산) 하나뿐이다.
-      //
-      // 사슬(queue.ts CHAIN_NEXT의 graph→wiki, ingestJobs.step enum)은 일부러 그대로 뒀다 —
-      // 사슬 변경은 인제스트 동작 변경이라 이번 정리(죽은 읽기 제거)와 별건이다. 다만 바로 위
-      // graph 스텝이 이미 rebuildEdgesForPaper를 부르므로 이 호출은 같은 논문에 대한 두 번째
-      // 재계산이다(멱등이라 결과는 같고 낭비만 있다). 사슬을 손볼 때 함께 정리할 것.
-      //
-      // 부활 = 개념 층을 methods/tasks 위에 새로 세우고 이 스텝을 그 생성기로 교체할 때.
-      // 옛 generate.ts의 복원이 아니다(git 이력 b69048d 이전 참조).
+      // 사슬 말단(S-Task B2, 08-22) — 후속 잡 인큐 없음.
+      // (구 wiki 스텝은 여기서 인큐되던 다음 스텝이었으나 제거 — 2026-07-13 위키 동결 후
+      //  이름만 남아 방금 이 스텝이 돌린 rebuildEdgesForPaper를 논문마다 한 번 더 반복할 뿐이었다
+      //  (멱등이라 결과 동일·순수 낭비). 과거 step='wiki' 원장 행·잔존 pending 처치는 queue.ts,
+      //  enum 존치 근거는 schema.ts ingestJobs 주석. 위키 부활 = 개념 층을 methods/tasks 위에
+      //  새로 세울 때 새 스텝으로(옛 generate.ts 복원 아님 — git 이력 b69048d 이전 참조).
+      //  동결 백업: storage/backup-wiki-relations-2026-07-13.sql.)
       await rebuildEdgesForPaper(db, paperId);
     },
 

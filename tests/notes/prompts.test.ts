@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   buildPassAPrompt, buildPassBPrompt, buildPassDPrompt, buildSectionsDigest,
-  PASS_A_VERSION, PASS_B_VERSION,
+  PASS_A_VERSION, PASS_B_VERSION, PASS_D_VERSION,
 } from "@/notes/prompts";
 import type { NoteSections } from "@/notes/types";
 import type { EnrichTarget } from "@/classify/enrich-targets";
@@ -9,13 +9,29 @@ import { EXCERPT_CHARS, type Excerpt } from "@/classify/enrich-excerpts";
 import { BENCHMARK_LINK_KINDS } from "@/db/schema";
 
 describe("prompts", () => {
-  it("버전 트립와이어 — 상향은 이 테스트를 의식적으로 고치면서만(우발적 변경·되돌림 방지)", () => {
+  // 세 버전을 **한 테스트**에서 핀한다(S-Task A2① — 위험 대장 ⚪ "A/B↔D 동반 상향이 주석
+  // 서사뿐"의 트립와이어). 어느 상수를 올리든 이 테스트가 빨개져 아래 체크리스트를 강제로 읽게
+  // 하는 구조다 — D 게이트는 노트 **내용**의 변화에 눈이 없어(기준선 = 논문 집합 + 자기 버전,
+  // prompts.ts PASS_D_VERSION 블록) 동반 상향을 어떤 코드도 대신 판단해 주지 않는다.
+  //
+  // ── 동반 상향 체크리스트(값을 고치기 전에 답하라) ─────────────────────────────
+  // 1. PASS_A_VERSION 또는 PASS_B_VERSION을 올리는가? → 그 결과 **노트가 전면 교체**되는가?
+  //    교체된 노트가 개념·분야·벤치마크 **페이지 절**에 닿아야 하는가? 그렇다면 PASS_D_VERSION도
+  //    함께 올린다 — 안 올리면 링크 집합이 그대로인 엔티티는 D 후보가 되지 않아, 절이 이미
+  //    존재하지 않는 옛 노트의 문장을 계속 보여준다(실측: A 상향 → D 큐 0종·절 텍스트 그대로).
+  // 2. 동반 상향의 비용을 확인했는가? PASS_D_VERSION↑ = 새 논문이 없어도 개념·분야·벤치마크
+  //    **전량**(255+86+α종)이 재검토 큐로 돌아온다(prompts.ts "올릴 때 무슨 일이" 문단).
+  // 3. 순서 가드: 소진 안 된 하위 큐가 있으면 먼저 비운다 — B 큐 소진 전 D를 올리면 D가 낡은
+  //    발췌로 도장을 받아 개선이 페이지에 영영 안 닿는다(플랜 2026-08-08 Task 4·5).
+  it("버전 트립와이어 — 상향은 이 테스트를 의식적으로 고치면서만(우발적 변경·되돌림·D 동반 상향 누락 방지)", () => {
     // A는 h1-4 유지(노트 재생성은 비싸다 — 전 노트가 이 값으로 기록됨).
     // B는 h1-6(08-13 벤치마크 채널 — 어휘 주입 + benchmarkLinks 출력, 개념 채널과 완전 동형).
     // 상향으로 103편이 재큐잉되는 것은 의도다 — 재실행이 과거 노트의 벤치마크 언급(실측 62편)을
     // 자동 링크·카드로 회수하는 경로를 겸한다(coalesce upsert라 기존 링크·quotes는 안 덮는다).
     expect(PASS_A_VERSION).toBe("h1-4");
     expect(PASS_B_VERSION).toBe("h1-6");
+    // D는 d1-1(08-11 발췌 품질 캠페인 2단 — 이후 벤치마크 변형은 바이트 불변이라 동결, prompts.ts).
+    expect(PASS_D_VERSION).toBe("d1-1");
   });
   it("Pass A: 용어 보존·JSON-only·섹션 키·원문·이웃이 프롬프트에 들어간다", () => {
     const p = buildPassAPrompt({

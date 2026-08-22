@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/db/client";
 import { runWeekly } from "@/ops/run-weekly";
 import { recordedWeeklySteps } from "@/ops/weekly-steps";
-import { weeklyRunning, type WeeklySteps } from "@/app/api/cron/weekly/logic";
+import { weeklyRunning, type WeeklySteps } from "@/ops/weekly-handler";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;

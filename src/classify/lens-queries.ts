@@ -26,8 +26,10 @@ import {
 } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { descriptionFromSections, loadEntitySections, type ResolvedDescription } from "@/classify/entity-description";
+import { MISC_AREA } from "@/classify/my-areas";
 
-const MISC_HUE = "#6b7280"; // 미매핑 폴백(library MISC_AREA와 동일)
+// S-Task C2: 미매핑 폴백 색은 my-areas.ts MISC_AREA(팔레트 소유자)에서 파생 — 리터럴 사본 제거.
+const MISC_HUE = MISC_AREA.hue;
 
 // ── taskTree ─────────────────────────────────────────────────────────────
 

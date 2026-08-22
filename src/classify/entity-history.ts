@@ -149,6 +149,10 @@ export async function loadEntityHistory(
 
   const provenance: EntityHistoryView["provenance"] = {};
   const history: HistoryRow[] = [];
+  // ⚠ 병합 이력 그림자(merge-method.ts 머리주석의 수용 비용): mergeMethod가 from의 이력을 전량
+  // to로 이관하므로, 충돌로 절이 폐기된 from의 행이 to 행보다 최신이면 아래 provenance 선착과
+  // updateCandidates의 절별 기준선에서 그 from발 행이 이긴다(출처 오귀속·후보 가림 가능). 여기서
+  // 걸러내지 않는 것이 의도다 — 실제 있었던 검토·편집이고, 다음 실제 변경 회차가 자연 청산한다.
   for (const r of rows) {
     if (r.action === "no_change") continue; // §11 — 출처·이력에는 마지막 "실제 변경"만
     provenance[r.sectionKey] ??= {

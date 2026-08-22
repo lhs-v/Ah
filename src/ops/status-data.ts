@@ -8,12 +8,12 @@
 import { cache } from "react";
 import { and, count, desc, eq, isNull, notInArray, or } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { citations, classifyInbox, papers, jobRuns, ingestJobs } from "@/db/schema";
+import { citations, classifyInbox, entityRevisions, papers, jobRuns, ingestJobs } from "@/db/schema";
 import { buildFreshnessCards, type FreshnessCard } from "./schedule";
-import { recentRuns, lastOkBySource, type JobRunRow } from "./job-runs";
+import { recentRuns, lastOkBySource, type JobRunRow, type RebuildRunSummary } from "./job-runs";
 import { citationGaps } from "@/citations/gaps";
 import { selectPassATargets, selectPassBTargets } from "@/notes/select-targets";
-import { selectEnrichTargets } from "@/classify/enrich-targets";
+import { selectEnrichTargetsWithStats } from "@/classify/enrich-targets";
 
 /** venue 수동 확정 후보 여부(§9): 정본 미연결 + 원문 문자열이 유의미(arXiv/저장소류 아님). 순수. */
 export function isVenueCandidate(venueId: string | null, venue: string | null): boolean {
@@ -39,6 +39,16 @@ export type StatusQueue = {
   // 정책의 enrichLimitPerRun이 0(기본=끔)이어도 이 숫자는 그대로 보여야 한다 — 백로그가 안 보이면
   // 사용자가 켤 판단의 근거를 못 얻는다. 두 값은 서로 다른 질문에 답한다("회당 몇 종" vs "몇 종 밀렸나").
   notesPendingD: number;
+  // 기준선 오염(S-Task A2② — 링크 선행·노트 후행): 어떤 엔티티의 기준선(reviewedPaperIds)에
+  // "검토됨"으로 굳었는데 노트 생성이 그 기준선 기록보다 늦은 논문 수. 0이 정상. 0이 아니면 그
+  // 노트들은 PASS_D_VERSION 상향(전량 재검토) 전까지 해당 페이지에 영영 반영되지 않는다 — 게이트·
+  // 로그는 침묵하므로(enrich-targets.ts linkedEntities 도크) 이 지표가 유일한 신호다.
+  baselinePolluted: number;
+  // ── 성장 임계 카운터(S-Task A4 · ARCHITECTURE §4 🟡 → G1) — 대기열이 아니라 성장 축이라
+  // 상태 불문 **총 행수**다. 임계 도달 시의 처방이 각 저장소 도크에 적혀 있고, 이 두 숫자가 그
+  // "도달했는가"를 사람 기억 대신 화면이 답하게 한다.
+  revisionsTotal: number; // entity_revisions 총량(no_change까지 남겨 단조 증가 — R17). 수천 행 = R12 처방(DISTINCT ON+인덱스) 임계
+  inboxTotal: number; // classify_inbox 총량(approved/rejected 잔존·단조 증가). jsonb 전량 스캔 2곳(R13)의 비용 축 — 커지면 payload paperId 승격(G2)
 };
 
 // 실패 잡을 안은 논문(§8 은닉 정지 가시화, 07-19) — 비필수 스텝은 사슬 복구로 다음이 진행되지만,
@@ -127,7 +137,14 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   // `DISTINCT ON (entity_id) … ORDER BY entity_id, created_at DESC`(엔티티별 최신 1건만)로 바꾸고
   // 그에 맞는 (entityKind, actor, entityId, createdAt) 인덱스를 얹어야 한다(enrich-targets.ts의
   // llmBaselines 도크에 같은 처방이 적혀 있다 — 두 곳이 함께 바뀌어야 한다).
-  const notesPendingD = (await selectEnrichTargets(db, 9999)).length;
+  // 기준선 오염 수(baselinePolluted)도 이 호출에서 같이 나온다 — 따로 부르면 위 전량 스캔이
+  // 조회마다 두 번 돈다(WithStats가 존재하는 이유 — enrich-targets.ts 도크).
+  const enrichStats = await selectEnrichTargetsWithStats(db, 9999);
+  const notesPendingD = enrichStats.targets.length;
+
+  // 성장 임계 카운터(A4) — count(*) 두 개라 가볍다(위 D 스캔과 달리 payload를 끌어오지 않는다).
+  const [revTotal] = await db.select({ n: count() }).from(entityRevisions);
+  const [inboxTotalRow] = await db.select({ n: count() }).from(classifyInbox);
 
   // needsLlm: llm-judge.ts와 술어 완전 일치 — status in (auto,pending) 사전 필터 + signals 검사.
   // status 필터 없으면 rejected 회색지대 인용(거절해도 signals.needsLlm 잔존 — decide.ts)이 과다
@@ -148,7 +165,10 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
     .where(and(eq(jobRuns.job, "rebuild"), eq(jobRuns.ok, true)))
     .orderBy(desc(jobRuns.startedAt))
     .limit(1);
-  const us = (lastRebuild?.summary as Record<string, unknown> | undefined)?.unrecognizedStyle;
+  // Partial<RebuildRunSummary> 캐스트(S-Task C 리뷰) — bare 키 접근이면 BuildReport→shape 동반
+  // 개명 때 이 칸이 무신호로 0이 된다. 캐스트가 참조를 타입에 묶어 개명 시 여기가 tsc 빨강.
+  // isArray 방어는 유지 — summary는 DB jsonb(과거 행 포함)다.
+  const us = (lastRebuild?.summary as Partial<RebuildRunSummary> | undefined)?.unrecognizedStyle;
   const unrecognizedStyle = Array.isArray(us) ? us.length : 0;
 
   // 실패 잡을 논문별로 묶는다 — 논문 제목·자체 status 동반(critical 실패면 논문도 failed).
@@ -187,6 +207,9 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
       notesPendingA,
       notesPendingB,
       notesPendingD,
+      baselinePolluted: enrichStats.baselinePolluted,
+      revisionsTotal: Number(revTotal?.n ?? 0),
+      inboxTotal: Number(inboxTotalRow?.n ?? 0),
     },
     failedPapers,
   };

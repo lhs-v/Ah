@@ -14,8 +14,9 @@ import {
   paperArtifacts,
   venues,
 } from "@/db/schema";
-import { venueLabel } from "@/ingest/venues";
+import { venueLabel } from "../display-helpers";
 import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants";
+import { MISC_AREA } from "@/classify/my-areas";
 import UploadForm from "../upload-form";
 import RetryButton from "../retry-button";
 import { PaperMetaLine } from "../ui";
@@ -27,7 +28,8 @@ import { withFrom } from "../nav-back";
 import { tFull } from "../terms";
 
 // E-3 §1.10: lane 철거 — 서재 칩·행 색은 내 Area(myAreas). 태스크 없음/미매핑=misc(회색).
-const MISC_AREA = { slug: "misc", name: "기타", hue: "#6b7280" } as const;
+// S-Task C2: 폴백 상수는 my-areas.ts MISC_AREA(팔레트 소유자)에서 파생 — 리터럴 사본 3곳
+// (여기·paper-hub-data·lens-queries)이 주석 상호 참조로만 동기화되던 표류를 SSOT import로 대체.
 
 export const dynamic = "force-dynamic";
 

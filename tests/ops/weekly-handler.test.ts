@@ -1,9 +1,10 @@
 /**
- * I2: weekly 라우트 동시성 가드 테스트.
- * 로직 함수 분리 후 가드 단위 테스트.
+ * I2: weekly 동시성 가드 테스트.
+ * S-Task C3: weeklyHandler가 app/api/cron/weekly/logic → src/ops/weekly-handler로 이사
+ * (계층 위반 수리)하며 이 테스트도 tests/api/weekly-route.test.ts에서 따라왔다 — 가드 동작 불변.
  */
 import { describe, it, expect, afterEach } from "vitest";
-import { weeklyRunning, weeklyHandler } from "@/app/api/cron/weekly/logic";
+import { weeklyRunning, weeklyHandler } from "@/ops/weekly-handler";
 
 // 각 테스트 후 가드 리셋(모듈 상태 오염 방지)
 afterEach(() => {

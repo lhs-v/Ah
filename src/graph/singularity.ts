@@ -404,9 +404,12 @@ export function conceptLayout(
 //   x=시간 정규화(원점 중심), y=진짜 스트림그래프(시점별 누적·경계 공유·원점 중심).
 // ═══════════════════════════════════════════════════════════════════════════
 // 미상 존 x = width 대비 비율(-0.06 → timeMin(0.04)보다 왼쪽). xOf에서 *width - width/2로 중심화.
-const VENUE_UNDATED_X = -0.06;
+// export(S-Task C2): 렌더 쪽(graph3-client venue 모드)이 같은 좌표 문법으로 면적·라벨·클릭 판정을
+// 재계산한다(M 도메인의 배치·렌더 이중 구현 관례) — 리터럴 재선언 사본 대신 여기서 import.
+// R_CORE·R_MAX·GAMMA와 같은 방식(클라가 순수 상수를 import — DB 계층 무의존이라 무해).
+export const VENUE_UNDATED_X = -0.06;
 // 미상(t=null) 논문의 bin 키 — 실연도 bin과 겹치지 않는 sentinel.
-const VENUE_UNDATED_BIN = Number.NEGATIVE_INFINITY;
+export const VENUE_UNDATED_BIN = Number.NEGATIVE_INFINITY;
 // v5: 별의 bin 내 x 소분산 반경 = 인접 bin 간격의 이 비율(±). 별이 연도 열에 세로 일직선으로 겹치지 않고
 //   구름처럼 퍼진다(사용자 07-20 "세로 동일 부자연"). 면적(venueGeom)은 계속 bin 중심 x 앵커라 spline은 매끈.
 //   0.34면 인접 두 bin 별 구름이 서로 겹치지 않음(0.5 미만이면 열 중심 사이 안 침범).

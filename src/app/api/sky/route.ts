@@ -3,6 +3,7 @@ import { db } from "@/db/client";
 import { papers, paperTasks, taskAreaMap, myAreas } from "@/db/schema";
 import { monthValue } from "@/graph/query2";
 import type { SkyRow } from "@/graph/sky";
+import { MISC_AREA } from "@/classify/my-areas";
 
 /**
  * GET /api/sky — "오늘의 하늘" 경량 투영(G-2c §4, C4 처방).
@@ -12,7 +13,9 @@ import type { SkyRow } from "@/graph/sky";
  */
 export const dynamic = "force-dynamic";
 
-const MISC_HUE = "#6b7280"; // 미분류 회색(서재 misc와 동일)
+// S-Task C2 동반 정리: 미분류 회색도 my-areas.ts MISC_AREA(팔레트 소유자)에서 파생 — 서버 라우트라
+// 리터럴 사본을 유지할 이유가 없다(클라 번들 제약 없음).
+const MISC_HUE = MISC_AREA.hue;
 
 export async function GET() {
   const rows = await db

@@ -185,6 +185,55 @@ describe("loadStatusData 대기열 카운트", () => {
     expect(data.queue.notesPendingB).toBe(0);
   });
 
+  // S-Task A2② — 기준선 오염(링크 선행·노트 후행)의 유일한 신호가 이 카운터다(게이트·로그는 침묵 —
+  // enrich-targets.ts linkedEntities 도크). 계산은 K의 selectEnrichTargetsWithStats 한 곳이고 여기는
+  // 노출만 한다 — notesPendingD와 **같은 스캔**에서 나와야 한다(/status가 force-dynamic이라 이중
+  // 스캔은 조회마다 두 번 도는 비용이 된다).
+  it("기준선 오염 논문 수를 D 대기와 같은 스캔으로 센다", async () => {
+    const db = await createTestDb();
+    const [m] = await db.insert(methods).values({ name: "m1", slug: "m1" }).returning();
+    const P = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+    await db.insert(papers).values({ id: P, title: "링크 선행·노트 후행", status: "ready" });
+    await db.insert(paperMethods).values({ paperId: P, methodId: m.id });
+    // 검토(기준선)가 노트보다 먼저 — 그 검토는 노트를 본 적이 없다.
+    await db.insert(entityRevisions).values({
+      entityKind: "method", entityId: m.id, sectionKey: "definition", action: "update", actor: "llm",
+      reviewedPaperIds: [P], passDVersion: PASS_D_VERSION, createdAt: new Date("2026-08-10T00:00:00Z"),
+    });
+    await db.insert(paperNotes).values({
+      paperId: P, sections: {}, signals: {}, contextSnapshot: {}, model: "m", promptVersion: "t",
+      sourceHash: "h", createdAt: new Date("2026-08-20T00:00:00Z"),
+    });
+
+    const data = await loadStatusData(db);
+    expect(data.queue.baselinePolluted).toBe(1);
+    expect(data.queue.notesPendingD).toBe(0); // 게이트는 침묵한다 — 그래서 이 카운터가 필요하다
+  });
+
+  // S-Task A4(G1 편입) — ARCHITECTURE §4 🟡의 성장 축 두 개를 사람 기억에서 화면으로.
+  // entity_revisions는 no_change까지 남겨 단조 증가(R17)·수천 행이 R12 처방(DISTINCT ON+인덱스)의
+  // 임계다. classify_inbox는 approved/rejected도 안 지워 단조 증가·jsonb 전량 스캔 2곳(R13)의 임계다.
+  // 그래서 **총 행수**다 — pending만 세는 위 대기열 숫자와 다른 질문("얼마나 밀렸나" vs "얼마나 컸나").
+  it("성장 임계 카운터 — entity_revisions·classify_inbox 총 행수(상태 불문)를 센다", async () => {
+    const db = await createTestDb();
+    const [m] = await db.insert(methods).values({ name: "m1", slug: "m1" }).returning();
+    await db.insert(entityRevisions).values([
+      { entityKind: "method", entityId: m.id, sectionKey: "definition", action: "create", actor: "llm", passDVersion: PASS_D_VERSION },
+      { entityKind: "method", entityId: m.id, sectionKey: "definition", action: "no_change", actor: "llm", passDVersion: PASS_D_VERSION },
+      { entityKind: "method", entityId: m.id, sectionKey: "usage", action: "user_edit", actor: "user", passDVersion: null },
+    ]);
+    await db.insert(classifyInbox).values([
+      { kind: "unmapped_task", payload: {}, status: "pending" },
+      { kind: "unmapped_task", payload: {}, status: "approved" }, // 대기열에선 빠지지만 성장 축에선 센다
+      { kind: "note_area_suggest", payload: {}, status: "rejected" }, // 뱃지 제외 kind도 행은 행이다
+    ]);
+
+    const data = await loadStatusData(db);
+    expect(data.queue.revisionsTotal).toBe(3);
+    expect(data.queue.inboxTotal).toBe(3);
+    expect(data.queue.classify).toBe(1); // 기존 대기열 숫자는 그대로 — 두 질문이 갈라져 있음을 못박는다
+  });
+
   it("신선도 카드 4개(s2·cwc·github·conferences) + 이력을 함께 반환", async () => {
     const db = await createTestDb();
     await recordRun(db, "s2", async () => ({ n: 1 }));

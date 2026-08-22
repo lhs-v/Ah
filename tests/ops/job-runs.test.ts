@@ -1,7 +1,9 @@
 /** §10 job_runs 기록 계층 — recordRun 래퍼·최근 이력·잡별 마지막 성공 로더. */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { recordRun, recentRuns, lastOkBySource, summarizeRun, formatRunError } from "@/ops/job-runs";
+import { recordRun, recentRuns, lastOkBySource, summarizeRun, formatRunError, type WeeklyRunSummary, type ValueRunSummary, type ErrorRunSummary } from "@/ops/job-runs";
+import type { BuildReport } from "@/citations/build";
+import type { JudgeBatchResult } from "@/citations/llm-judge";
 import { jobRuns } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
@@ -121,6 +123,39 @@ describe("summarizeRun", () => {
     expect(summarizeRun({ pass: "v", targetsV: 2, vUnparsed: 2 })).toBe("Pass V 파싱실패 2");
   });
 
+  // ── S-Task C2 트립와이어: 주간 계열(비-notes) 잡 요약 키 ─────────────────────────
+  // 생산자 satisfies(run-weekly weekly 행·weekly-steps rebuild/judge 조립·toSummary {value})와
+  // 같은 계약의 소비면. 키 자체는 tsc(SummarizableKey=keyof·Partial 캐스트)가 잡지만, pick/push
+  // 한 줄이 지워지는 무력화는 tsc가 못 잡는다(실측) — 그 킬 스위치가 이 블록이다.
+  // 픽스처는 **생산자 타입**으로 묶는다(S-Task C 리뷰): 무타입 리터럴이면 생산자·shape 동반 개명
+  // 때도 초록이라 트립와이어가 헛돈다. (여분 키 리터럴은 satisfies 초과속성 검사와 충돌하므로
+  // 전체 형상은 BuildReport류 생산자 타입 주석으로, 정확 형상은 satisfies로.)
+  it("weekly 회차는 스텝 수가 남는다(WeeklyRunSummary)", () => {
+    expect(summarizeRun({ ok: true, steps: 8, ranAt: "2026-08-22T00:00:00Z" } satisfies WeeklyRunSummary))
+      .toBe("스텝 8");
+  });
+
+  it("rebuild 회차는 확정·대기·형식 미인식이 남는다(생산자 BuildReport → RebuildRunSummary)", () => {
+    const rebuild: BuildReport = {
+      auto: 3, pending: 1, skippedSameMonth: 0, s2Only: 0, removedStale: 0,
+      tierChanged: 0, gradeChanged: 0, zeroMentionPairs: 0, unrecognizedStyle: ["superscript"],
+    };
+    expect(summarizeRun(rebuild)).toBe("확정 3 · 대기 1 · 형식 미인식 1");
+  });
+
+  it("judge 회차는 승격·판정이 남는다(생산자 JudgeBatchResult → JudgeRunSummary)", () => {
+    const judge: JudgeBatchResult = { candidates: 9, judged: 5, applied: 4, promoted: 2, parseFailed: 0, samples: [] };
+    expect(summarizeRun(judge)).toBe("승격 2 · 판정 5");
+  });
+
+  it("숫자 원반환 잡(authors류)은 결과 N — toSummary {value} 감싸기(ValueRunSummary)", () => {
+    expect(summarizeRun({ value: 12 } satisfies ValueRunSummary)).toBe("결과 12");
+  });
+
+  it("(구) updated 키는 생산자 0 실측(S-Task C2)으로 제거 — 갱신 칸은 더 뜨지 않는다", () => {
+    expect(summarizeRun({ updated: 4 })).toBe("완료");
+  });
+
   it("절 집계 불일치는 이력에 뜬다 — 도달 불가여야 정상이지만 뜨면 반드시 보여야 한다", () => {
     // 이 칸을 요약에 넣은 이유가 "로그 한 줄로만 남으면 사라진다"였다. 집계 쪽은
     // run-pass-d.test.ts가 잡지만 **띄우는 단계**가 빠지면 그 판단이 통째로 무효가 된다
@@ -132,8 +167,8 @@ describe("summarizeRun", () => {
     expect(summarizeRun({ doneA: 2, doneB: 0, doneD: 0, failed: 0, failedD: 0 })).toBe("Pass A 2");
   });
 
-  it("오류 요약은 그대로 앞세운다(기존 동작)", () => {
-    expect(summarizeRun({ error: "boom" })).toBe("오류: boom");
+  it("오류 요약은 그대로 앞세운다(기존 동작 — 생산자 recordRun catch의 ErrorRunSummary)", () => {
+    expect(summarizeRun({ error: "boom" } satisfies ErrorRunSummary)).toBe("오류: boom");
   });
 
   it("아무 카운트도 없으면 '완료'(기존 동작)", () => {
