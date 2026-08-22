@@ -44,6 +44,21 @@ describe("validatePolicyPatch", () => {
     expect(r.ok && "enrichLimitPerRun" in r.patch).toBe(false);
   });
 
+  // 검증 예산(V 큐)도 0을 허용한다 — 같은 이유(기본 0=끔인데 API가 0을 거부하면 되돌릴 수 없다).
+  it("verifyLimitPerRun은 0~50만 허용(0 = 끔)", () => {
+    expect(validatePolicyPatch({ verifyLimitPerRun: 0 })).toEqual({ ok: true, patch: { verifyLimitPerRun: 0 } });
+    expect(validatePolicyPatch({ verifyLimitPerRun: 50 }).ok).toBe(true);
+    expect(validatePolicyPatch({ verifyLimitPerRun: -1 }).ok).toBe(false);
+    expect(validatePolicyPatch({ verifyLimitPerRun: 51 }).ok).toBe(false);
+    expect(validatePolicyPatch({ verifyLimitPerRun: 1.5 }).ok).toBe(false);
+    expect(validatePolicyPatch({ verifyLimitPerRun: "3" }).ok).toBe(false);
+  });
+
+  it("verifyLimitPerRun을 안 보내면 patch에 키가 생기지 않는다(부분 갱신이 기존 값을 지우지 않음)", () => {
+    const r = validatePolicyPatch({ limitPerRun: 5 });
+    expect(r.ok && "verifyLimitPerRun" in r.patch).toBe(false);
+  });
+
   it("두 예산은 서로 독립이다 — 논문 예산 0은 여전히 거절", () => {
     expect(validatePolicyPatch({ limitPerRun: 0 }).ok).toBe(false);
     expect(validatePolicyPatch({ enrichLimitPerRun: 0 }).ok).toBe(true);

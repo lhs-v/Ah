@@ -94,8 +94,10 @@ export function sanitizeJsonEscapes(s: string): string {
 }
 
 /** 코드펜스·전후 잡담 허용 — 첫 { 부터 마지막 } 까지를 JSON으로 시도(기존 stripJsonFences 계열 관례).
- *  1차 실패 시 유효하지 않은 이스케이프를 정리하고 재시도(LLM 출력 관용 — 실사고 이력). */
-function extractJson(raw: string): unknown {
+ *  1차 실패 시 유효하지 않은 이스케이프를 정리하고 재시도(LLM 출력 관용 — 실사고 이력).
+ *  export인 이유(검증 라인 V-Task 3): 벤치마크 검증 verdict 파서(src/verify/benchmark/parse.ts)가
+ *  같은 관용 규칙으로 JSON을 꺼낸다 — 지역 복제는 펜스·이스케이프 규칙의 드리프트를 만든다. */
+export function extractJson(raw: string): unknown {
   const s = raw.indexOf("{");
   const e = raw.lastIndexOf("}");
   if (s < 0 || e <= s) throw new Error("노트 출력에서 JSON을 찾지 못했다");
@@ -239,8 +241,11 @@ function isHttpUrl(v: string): boolean {
  * 강제와 동형·schema.ts links 컬럼 주석의 "파서가 강제"가 이 자리다). kind가 SSOT 밖이거나 url이
  * http(s)가 아닌 항목도 버린다. 비배열·부재는 null(무응답) — 걸러서 남은 것이 없으면 [](탐색했는데
  * 전부 무효/못 찾음)로, 두 갈래를 가른다(구분의 소비처는 PassDOutput 도크).
+ *
+ * export인 이유(검증 라인 V-Task 2): 벤치마크 검증기의 verdict 파서(src/verify/benchmark/parse.ts —
+ * 스펙 §4 "links 파서는 Pass D의 parseBenchmarkLinks 재사용")가 같은 links 규율로 읽는다.
  */
-function parseBenchmarkLinks(v: unknown): PassDBenchmarkLink[] | null {
+export function parseBenchmarkLinks(v: unknown): PassDBenchmarkLink[] | null {
   if (!Array.isArray(v)) return null;
   const out: PassDBenchmarkLink[] = [];
   for (const item of v) {

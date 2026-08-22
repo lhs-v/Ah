@@ -183,6 +183,17 @@ describe("selectTargetsForMode", () => {
     expect(out.bTargets.map((t) => t.id)).toEqual([b1.id]); // dual 없음 — 같은 회차에 B를 두 번 돌리지 않는다
   });
 
+  // V-Task 5 Step 2b(T1 리뷰 인계): mode v 빈손 분기의 핀. V 큐 선별은 run-verify(src/verify/)의
+  // 소관이라 이 함수는 A·B·D 전부 빈손이어야 한다 — 예산이 mode v에서 0이 되는 불변식을
+  // run-budget에 기대지 않고 여기서 명시한다(select-targets.ts의 mode v 분기 주석).
+  it("mode v: A·B·D 큐 전부 빈손 — 후보·예산이 있어도 이 함수는 V 큐를 모른다", async () => {
+    await mkAOnly("a1");
+    await mkBOnly("b1");
+    await mkEnrich("m1");
+    const out = await selectTargetsForMode(db, "v", 10, 10);
+    expect(out).toEqual({ aTargets: [], bTargets: [], dTargets: [] });
+  });
+
   it("both: 겹쳐 제외된 자리는 다음 B 후보가 메운다(남은 예산을 놀리지 않는다)", async () => {
     // createdAt으로 순위를 못박는다 — dual이 B 순위 1위라, B를 '남은 예산'만큼만 길어오면 자리가 빈다.
     const b0 = await mkBOnly("b0", { createdAt: new Date("2020-01-01") });

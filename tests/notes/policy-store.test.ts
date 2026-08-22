@@ -75,6 +75,19 @@ describe("policy-store", () => {
     expect(off.enrichLimitPerRun).toBe(0);
   });
 
+  // V 큐(검증 라인)의 예산도 같은 관례 — 마이그레이션 0044의 컬럼 default가 DEFAULT_POLICY와 같은
+  // 값(0 = 끔)이어야 한다. 갈리면 기존 싱글턴 1행이 코드가 모르는 값으로 채워져 검증 배치가 예고 없이 돈다.
+  it("verifyLimitPerRun 기본 0 — 정책 초기화·왕복에 실린다", async () => {
+    const db = await createTestDb();
+    const policy = await loadOrInitPolicy(db);
+    expect(policy.verifyLimitPerRun).toBe(0);
+    const set = await updatePolicy(db, { verifyLimitPerRun: 50 });
+    expect(set.verifyLimitPerRun).toBe(50);
+    expect(set.enrichLimitPerRun).toBe(0); // 개념 예산은 안 건드린다(별개 숫자)
+    const off = await updatePolicy(db, { verifyLimitPerRun: 0 });
+    expect(off.verifyLimitPerRun).toBe(0);
+  });
+
   it("updatePolicy — effort를 안 건드리는 갱신은 기존 effort를 보존", async () => {
     const db = await createTestDb();
     await updatePolicy(db, { effort: "max" });

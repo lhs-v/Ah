@@ -10,7 +10,7 @@ export type ValidatePolicyPatchResult = { ok: true; patch: PolicyPatch } | { ok:
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 
 /**
- * POST 바디 검증. 구독 폭주 차단(limitPerRun 1~50 · enrichLimitPerRun 0~50)·시간 값 정합(0~23)·
+ * POST 바디 검증. 구독 폭주 차단(limitPerRun 1~50 · enrichLimitPerRun 0~50 · verifyLimitPerRun 0~50)·시간 값 정합(0~23)·
  * 모델/effort 화이트리스트·runNowRequested는 true로만 세울 수 있게 한다(false로 내리는 건 러너의
  * 1회성 소비 몫 — §Plan Task2).
  */
@@ -42,6 +42,15 @@ export function validatePolicyPatch(body: unknown): ValidatePolicyPatchResult {
       return { ok: false, error: "enrichLimitPerRun은 0~50 사이 정수여야 합니다(0 = 끔)" };
     }
     patch.enrichLimitPerRun = n;
+  }
+
+  // 검증 예산(V 큐)도 0을 허용한다 — 같은 이유(기본 0=끔인데 API가 0을 거부하면 되돌릴 수 없다).
+  if ("verifyLimitPerRun" in b) {
+    const n = b.verifyLimitPerRun;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 50) {
+      return { ok: false, error: "verifyLimitPerRun은 0~50 사이 정수여야 합니다(0 = 끔)" };
+    }
+    patch.verifyLimitPerRun = n;
   }
 
   if ("windowStartHour" in b) {

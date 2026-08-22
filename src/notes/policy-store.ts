@@ -27,7 +27,7 @@ export async function consumeRunNow(db: Db): Promise<void> {
     .where(eq(noteRunPolicy.id, "default"));
 }
 
-export type PolicyPatch = Partial<Pick<NoteRunPolicy, "enabled" | "limitPerRun" | "enrichLimitPerRun" | "windowStartHour" | "windowEndHour" | "model" | "effort" | "runNowRequested">>;
+export type PolicyPatch = Partial<Pick<NoteRunPolicy, "enabled" | "limitPerRun" | "enrichLimitPerRun" | "verifyLimitPerRun" | "windowStartHour" | "windowEndHour" | "model" | "effort" | "runNowRequested">>;
 
 /** 부분 갱신(API POST) — 행이 없으면 DEFAULT_POLICY 기반으로 먼저 만든 뒤 반영. */
 export async function updatePolicy(db: Db, patch: PolicyPatch): Promise<StoredPolicy> {
