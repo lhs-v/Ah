@@ -7,6 +7,7 @@
  */
 import { SECTION_KEYS } from "@/db/schema";
 import type { EntityKind, SectionKey } from "@/classify/entity-description";
+import { ENTITY_KINDS } from "@/classify/entity-kind-tables";
 
 export type SectionCommand =
   | { action: "save"; kind: EntityKind; id: string; sectionKey: SectionKey; text: string }
@@ -30,10 +31,13 @@ export function validateSectionPost(body: unknown): ValidateSectionPostResult {
   }
   const b = body as Record<string, unknown>;
 
-  const kind = b.kind;
-  if (kind !== "method" && kind !== "task" && kind !== "benchmark") {
-    return { ok: false, error: "kind는 method|task|benchmark만 허용됩니다" };
+  // 화이트리스트는 EntityKind 전수 배열에서 파생한다(sectionKey의 SECTION_KEYS 검증과 같은 문법 —
+  // E-Task 1: 리터럴 3연 비교였던 자리. enum에 kind가 늘면 자동 수용되고 오류 문구도 같이 자란다).
+  const rawKind = b.kind;
+  if (typeof rawKind !== "string" || !(ENTITY_KINDS as readonly string[]).includes(rawKind)) {
+    return { ok: false, error: `kind는 ${ENTITY_KINDS.join("|")}만 허용됩니다` };
   }
+  const kind = rawKind as EntityKind;
 
   const id = b.id;
   if (typeof id !== "string" || !UUID_RE.test(id)) {

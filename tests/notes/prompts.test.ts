@@ -152,7 +152,7 @@ describe("buildPassDPrompt", () => {
     aliases: [],
     sections: {},
     newPaperIds: [],
-    allPaperIds: [],
+    baselinePaperIds: [],
     ...over,
   });
   const row = (text: string, lockedAt: Date | null = null) =>

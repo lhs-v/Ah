@@ -10,6 +10,7 @@
 
 import Link from "next/link";
 import type { FeedRow } from "@/classify/entity-history";
+import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { SECTION_LABEL, actionLabel } from "@/app/entity-labels";
 import { withFrom } from "@/app/nav-back";
 import { fmtAbs, fmtWhen } from "@/app/format-time";
@@ -20,14 +21,10 @@ function feedRow(r: FeedRow, i: number, now: number) {
   // 거짓이 된다(앞 리뷰 경고 1). user 행은 action 라벨 "직접 수정"이 전부다.
   const detail = r.actor === "llm" ? [r.sourcePaperTitle, r.reason].filter((x) => x != null).join(" · ") : "";
   // 엔티티 이름 → 그 페이지(개념/분야/벤치마크). ?from=으로 백링크가 상태로 복귀(W2-1 규약).
-  // benchmark 갈래가 빠지면 이분 폴백이 /tasks/<slug> 404로 흘린다(Task 1 리뷰가 찾은 구멍 —
-  // 페이지 자체는 벤치마크 플랜 Task 6에서 생기지만 href 계약은 여기 렌더 테스트가 못박는다).
-  const href = withFrom(
-    r.kind === "method" ? `/concepts/${r.slug}`
-    : r.kind === "task" ? `/tasks/${r.slug}`
-    : `/benchmarks/${r.slug}`,
-    "/status",
-  );
+  // href는 kind 화면 테이블에서(entity-kind-ui.ts — E-Task 1). 삼항 시절 benchmark 갈래가 빠지면
+  // 이분 폴백이 /tasks/<slug> 404로 흘렸다(Task 1 리뷰가 찾은 구멍 — 이제 Record 전수성이 컴파일에서
+  // 막고, href 계약 자체는 여전히 여기 렌더 테스트가 못박는다).
+  const href = withFrom(ENTITY_PAGE_HREF[r.kind](r.slug), "/status");
   return (
     /* 실행 이력 행과 같은 행 문법 — flex·상대+절대 시각 2줄 84px 열(status/page.tsx runRow). */
     <div key={i} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>

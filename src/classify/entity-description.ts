@@ -13,8 +13,9 @@
  */
 
 import { and, eq, inArray } from "drizzle-orm";
-import { entitySections, methods, tasks, SECTION_KEYS } from "@/db/schema";
+import { entitySections, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { ENTITY_KIND_TABLES } from "./entity-kind-tables";
 
 export type DescriptionSource = "curated" | "cwc";
 
@@ -51,12 +52,15 @@ export function entityDescription(row: DescriptionLayers): ResolvedDescription {
 
 // ── 절 저장소 읽기 ─────────────────────────────────────────────────────────
 
-// schema.ts의 entity_sections/entity_revisions `entityKind` enum과 손으로 맞춘다(SECTION_KEYS처럼
-// 한 원천에서 파생하지 못하는 이유: enum 배열은 저쪽 파일 소유인데 값 export가 없고, 여기서
-// 가져가면 타입만 필요한 소비처 전부가 schema를 물게 된다 — 셋뿐인 어휘라 수동 동기가 더 싸다).
-// "benchmark"(2026-08-12 세 번째 엔티티)는 kind 분기 전부에 갈래가 붙어 있다(설계 §3 — 게이트·
-// 발췌·이력·편집·API·피드 href, 벤치마크 플랜 Task 3에서 완성).
-export type EntityKind = "method" | "task" | "benchmark";
+// schema.ts의 entity_sections `entityKind` enum에서 **파생**한다(SECTION_KEYS와 같은 원리 — 값·
+// 타입·DDL이 한 원천). 2026-08-22 이전에는 수동 동기 리터럴 유니언이었다("enum 값 export가 없다"가
+// 근거였는데, drizzle 컬럼의 `enumValues`가 값·타입을 이미 들고 있어 전제가 사실이 아니었다). 파생으로
+// 바꾼 이유는 E-Task 1의 계약이다: schema enum에 kind가 늘면 이 타입이 **즉시** 넓어져 디스패치
+// 테이블(entity-kind-tables.ts·entity-kind-ui.ts)의 Record 전수성이 컴파일에서 깨져야 한다 — 수동
+// 동기면 여기를 같이 고칠 때까지 전부 침묵한다. 타입만 필요한 소비처(클라 포함)는 여전히 여기서
+// type-only로 가져간다 — 이 파일은 어차피 schema 값을 물고 있고, 타입 파생은 컴파일에서 지워진다.
+// 전수 **배열**(값)이 필요한 소비처는 entity-kind-tables.ts의 ENTITY_KINDS를 쓴다(같은 enum 파생).
+export type EntityKind = (typeof entitySections.entityKind.enumValues)[number];
 
 /**
  * 절 키 타입. 원천은 여기가 아니라 `schema.ts`의 `SECTION_KEYS`이고 이 타입은 거기서 **파생**한다 —
@@ -135,13 +139,16 @@ export function descriptionFromSections(
  * methods/tasks 컬럼을 직접 읽지 않게 하는 모듈 계약(파일 도크)의 연장이라 여기 산다.
  */
 export async function loadCwcDescription(db: Db, kind: EntityKind, id: string): Promise<string | null> {
-  // 벤치마크엔 CWC 원천 설명 층이 없다 — benchmarks에 description 컬럼 자체가 없다(가려진 원문이
-  // 존재하지 않는다는 사실을 null로 답한다). 게이트(enrich-targets)의 cwcDescription null 고정과
-  // 같은 판단이고, 조회 없이 즉답하는 이유도 같다 — 없는 컬럼을 물을 테이블이 없다.
-  if (kind === "benchmark") return null;
-  const rows = kind === "method"
-    ? await db.select({ description: methods.description }).from(methods).where(eq(methods.id, id))
-    : await db.select({ description: tasks.description }).from(tasks).where(eq(tasks.id, id));
+  const d = ENTITY_KIND_TABLES[kind];
+  // CWC 원천 층이 없는 kind(벤치마크 — benchmarks에 description 컬럼 자체가 없다)는 조회 없이
+  // null로 즉답한다: 가려진 원문이 존재하지 않는다는 사실의 답이고, 없는 컬럼을 물을 테이블이
+  // 없다. 게이트(enrich-targets)의 cwcDescription null 고정과 같은 판단 — 그 사실 자체는 테이블의
+  // cwcDescription: null 항목이 말한다(entity-kind-tables.ts).
+  if (d.cwcDescription === null) return null;
+  const rows = await db
+    .select({ description: d.cwcDescription })
+    .from(d.entity.table)
+    .where(eq(d.entity.id, id));
   return rows[0]?.description ?? null;
 }
 

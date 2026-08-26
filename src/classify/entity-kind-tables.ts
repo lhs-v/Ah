@@ -1,0 +1,127 @@
+/**
+ * kind 디스패치 테이블 — **서버 측** kind 분기 재료의 단일 원천(E-Task 1 · 스펙 §2).
+ *
+ * 계약: **새 entityKind가 오면 이 파일부터 tsc가 빨갛다.** `EntityKind`는 schema의 entityKind enum에서
+ * 파생되므로(entity-description.ts), enum에 값이 늘면 아래 모든 `Record<EntityKind, …>`·`satisfies`가
+ * 전수성 검사에 걸려 컴파일이 깨진다. 이것이 이 모듈의 존재 이유다 — 삼항 사슬 시절에는 새 kind가
+ * 마지막 분기(벤치마크)로 **무성 폴스루**했고(위험 대장 R5 — 20자리/13파일 grep 규율), 특히
+ * selectEnrichTargets의 kind 하드코딩은 빠뜨리면 새 kind가 영영 미보강인데 아무 신호가 없었다.
+ * 지금은 `ENTITY_KINDS` 순회라 자동 수용이고, kind별 **차이**(어느 테이블·어느 컬럼·없는 컬럼)는
+ * 아래 테이블 필드로 표면화된다(숨은 분기 금지 — 스펙 §8).
+ *
+ * 서버/클라 분리(스펙 §2 분리 규율): 여기는 drizzle 테이블 객체·컬럼 **실물(값)** 을 들므로 서버
+ * 전용이다. 화면 몫(href·라벨·렌더러)은 src/app/entity-kind-ui.ts — 클라 번들 규율(클라 컴포넌트는
+ * schema 값 import 금지, type-only)이 두 모듈을 가르는 경계고, 공통 원천은 schema의 enum뿐이다.
+ * 두 모듈을 합치면 화면이 이 값 그래프를 물게 되므로 합치지 않는다.
+ */
+import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
+import {
+  benchmarks, entityRevisions, entitySections, methods, paperBenchmarks, paperMethods, paperTasks,
+  tasks,
+} from "@/db/schema";
+import type { EntityKind } from "./entity-description";
+
+/**
+ * EntityKind 전수 배열 — schema enum(값)에서 파생한다(SECTION_KEYS 관례: 값·타입·DDL이 한 원천).
+ * 소비처는 "세 kind를 하드코딩하는 대신 이 배열을 돈다"가 필요한 자리다: selectEnrichTargets의
+ * kind 순회(하드코딩 제거 — 무신호 누락의 주범이었다)·/api/entity-sections의 kind 화이트리스트.
+ * 순서도 계약이다 — enum 선언 순(method → task → benchmark)이 순회 순서가 되고, 그 순서가
+ * selectEnrichTargets의 후보 합류 순서(기존 하드코딩과 동일)를 보존한다.
+ */
+export const ENTITY_KINDS = entitySections.entityKind.enumValues;
+
+/** 두 다형 테이블(entity_sections·entity_revisions)의 entityKind enum 동기 트립와이어 —
+ *  EntityKind는 entity_sections 쪽에서만 파생하므로, revisions 쪽 enum만 늘리거나 빠뜨리면
+ *  여기서 빨갛다(schema.ts entitySections 컬럼 주석 "아래 entity_revisions와 같이 움직인다"의 강제판). */
+type MutuallyEqual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+const _entityKindEnumSync: MutuallyEqual<
+  EntityKind, (typeof entityRevisions.entityKind.enumValues)[number]
+> = true;
+void _entityKindEnumSync;
+
+/**
+ * kind 하나 몫의 서버 분기 재료. 컬럼 타입을 `AnyPgColumn`으로 느슨하게 두고 `satisfies`로만 검사하는
+ * 이유: 선언 타입으로 못박으면 아래 상수의 **정밀 컬럼 타입**(각 컬럼의 data 타입)이 지워져 소비처
+ * 쿼리의 결과 타입이 전부 unknown이 된다 — satisfies는 전수성만 검사하고 추론 타입은 보존한다.
+ */
+type EntityKindTableShape = {
+  /** 엔티티 실물 테이블 + 공용 4열 중 읽기 좌표(id·slug·name — 세 테이블 공통 관례). */
+  entity: { table: PgTable; id: AnyPgColumn; slug: AnyPgColumn; name: AnyPgColumn };
+  /** paper_* 링크 테이블 + 좌표 컬럼. quotes는 발췌 수집(loadLinkQuotes)의 근거 인용 좌표다. */
+  link: { table: PgTable; paperId: AnyPgColumn; entityId: AnyPgColumn; quotes: AnyPgColumn };
+  /**
+   * CWC 원천 설명 컬럼(재수확이 덮어쓰는 층). **null = 그 kind에는 이 층 자체가 없다** —
+   * 소비처(loadCwcDescription·linkedEntities)는 null이면 조회 없이 null로 즉답/고정한다:
+   * 없는 컬럼을 물을 테이블이 없고, "가려진 원문이 존재하지 않는다"를 null로 답하는 것이 정직하다.
+   */
+  cwcDescription: AnyPgColumn | null;
+  /** 표기 변형·병합 흡수 slug 컬럼. **null = 컬럼이 없다** — 소비처는 빈 배열로 정규화한다
+   *  ("그 kind엔 별칭 개념이 없다"를 빈 집합으로 표현 — EnrichTarget.aliases 도크). */
+  aliases: AnyPgColumn | null;
+};
+
+/**
+ * kind → 테이블·컬럼 선택. 삼항 사슬로 각 소비처에 흩어져 있던 "어느 테이블의 어느 컬럼인가"를
+ * 여기 모았다 — 소비처: linkedEntities·llmBaselines류 게이트(enrich-targets.ts)·loadLinkQuotes
+ * (enrich-excerpts.ts)·linkedPapers·recentEntityRevisions(entity-history.ts)·entityExists
+ * (section-edit.ts)·loadCwcDescription(entity-description.ts).
+ */
+export const ENTITY_KIND_TABLES = {
+  method: {
+    entity: { table: methods, id: methods.id, slug: methods.slug, name: methods.name },
+    link: {
+      table: paperMethods, paperId: paperMethods.paperId,
+      entityId: paperMethods.methodId, quotes: paperMethods.quotes,
+    },
+    cwcDescription: methods.description,
+    aliases: methods.aliases,
+  },
+  task: {
+    entity: { table: tasks, id: tasks.id, slug: tasks.slug, name: tasks.name },
+    link: {
+      table: paperTasks, paperId: paperTasks.paperId,
+      entityId: paperTasks.taskId, quotes: paperTasks.quotes,
+    },
+    cwcDescription: tasks.description,
+    // tasks엔 aliases 컬럼이 없다 — 분야는 항상 빈 배열로 정규화된다(EnrichTarget.aliases 도크:
+    // 없는 값을 만들어 채우는 게 아니라 "분야엔 별칭 개념이 없다"를 빈 집합으로 표현).
+    aliases: null,
+  },
+  benchmark: {
+    entity: { table: benchmarks, id: benchmarks.id, slug: benchmarks.slug, name: benchmarks.name },
+    link: {
+      table: paperBenchmarks, paperId: paperBenchmarks.paperId,
+      entityId: paperBenchmarks.benchmarkId, quotes: paperBenchmarks.quotes,
+    },
+    // 벤치마크엔 CWC 원천 설명 층이 없다 — benchmarks에 description 컬럼 자체가 없다. 게이트
+    // (enrich-targets)의 cwcDescription null 고정과 loadCwcDescription의 조회 없는 즉답이 이 값
+    // 하나에서 나온다. 시드 직후 전부 빈 페이지라 빈 페이지 우선 정렬이 이들을 앞세우는 것이
+    // **의도된 동작**이다(신생 개념과 동형 — 벤치마크 플랜 Self-Review).
+    cwcDescription: null,
+    aliases: benchmarks.aliases, // methods.aliases 동형 — 그대로 싣는다
+  },
+} as const satisfies Record<EntityKind, EntityKindTableShape>;
+
+/**
+ * kind → 엔티티 부재 메시지(/api/entity-sections 경로 — section-edit.ts가 소비).
+ * kind별 명사를 명시 항목으로 둔다(템플릿 문자열이 아니라) — 조사(이/가)가 받침에 갈려 한 틀로
+ * 못 접는다(구 NOT_FOUND 삼항의 근거 그대로).
+ */
+export const ENTITY_NOT_FOUND: Record<EntityKind, string> = {
+  method: "해당 개념이 없습니다",
+  task: "해당 분야가 없습니다",
+  benchmark: "해당 벤치마크가 없습니다",
+};
+
+/**
+ * kind별 Pass D 도구 정책(벤치마크 엔티티 Task 5) — benchmark 종만 WebSearch를 허용한다:
+ * links·hfId 수집이 그 프롬프트의 요구다(buildPassDPrompt 벤치마크 변형). 개념·분야는 undefined =
+ * `--allowedTools` 플래그 자체가 안 붙는다(buildClaudeArgs 계약 — 기존 호출과 바이트 동일).
+ * undefined도 **명시 항목**이다 — 새 kind가 오면 "도구를 줄 것인가"를 여기서 반드시 답하게 된다.
+ * 소비 판단 함수는 run-pass-d.ts의 passDAllowedTools(테스트가 닿는 층 — 그쪽 도크가 배치 근거).
+ */
+export const PASS_D_ALLOWED_TOOLS: Record<EntityKind, readonly string[] | undefined> = {
+  method: undefined,
+  task: undefined,
+  benchmark: ["WebSearch"],
+};

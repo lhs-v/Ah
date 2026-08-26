@@ -24,15 +24,13 @@
  * 다른 쪽도 같이 볼 것 — 조용히 갈리면 회당 `claude -p` 호출 수 예측이 깨진다.
  */
 import { and, desc, eq } from "drizzle-orm";
-import {
-  benchmarks, entityRevisions, methods, paperBenchmarks, paperMethods, paperNotes, paperTasks,
-  tasks, SECTION_KEYS,
-} from "@/db/schema";
+import { entityRevisions, paperNotes, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { PASS_D_VERSION } from "@/notes/prompts";
 import {
   hasContent, loadEntitySections, type EntityKind, type EntitySectionEntry,
 } from "./entity-description";
+import { ENTITY_KINDS, ENTITY_KIND_TABLES } from "./entity-kind-tables";
 
 export type EnrichTarget = {
   kind: EntityKind;
@@ -61,8 +59,13 @@ export type EnrichTarget = {
   sections: EntitySectionEntry;
   /** 마지막 LLM 검토 이후 붙은 논문. 버전 조건만으로 뽑힌 후보는 **빈 배열**이다(재검토지 신규 유입이 아니다). */
   newPaperIds: string[];
-  /** 현재 링크 전량 — 인입(Task 7)이 이력에 reviewedPaperIds로 남길 값. 이게 다음 회차의 기준선이 된다. */
-  allPaperIds: string[];
+  /**
+   * 이 회차가 이력에 reviewedPaperIds로 남길 값 = **다음 회차의 기준선**. 게이트는 현재 링크 전량을
+   * 채우고, 상한(capEnrichTarget)이 걸리면 "보여준 새 논문 + 이미 검토된 전부"로 **줄어든다** —
+   * 이름이 "전량"(구 allPaperIds)이던 시절에는 상한 이후를 "링크 전량"으로 읽는 새 소비처가 조용히
+   * 틀릴 수 있었다(위험 대장 R11 — E-Task 1 개명으로 해소: 이름이 상한 전후 불변인 의미를 말한다).
+   */
+  baselinePaperIds: string[];
 };
 
 /**
@@ -171,7 +174,7 @@ type LinkedOfKind = { entities: LinkedEntity[]; noteCreatedAt: Map<string, Date>
  * 발췌 수집(`enrich-excerpts.ts`의 collectEnrichExcerpts)이 `paper_notes`를 innerJoin해 **노트 있는
  * 논문만** 보므로, 여기서 링크만 세면 게이트가 세는 논문과 LLM이 실제로 보는 논문이 갈린다.
  *
- * 그 차이는 조용하지 않다. 인입(`ingest-pass-d.ts`)이 이 `allPaperIds`를 그대로
+ * 그 차이는 조용하지 않다. 인입(`ingest-pass-d.ts`)이 이 `baselinePaperIds`를 그대로
  * `reviewedPaperIds`(= 다음 회차의 기준선)로 적으므로, **LLM이 한 글자도 못 본 논문이 "검토됨"으로
  * 굳어 그 페이지에 영영 반영되지 않는다.** 실제 경로: 인입 체인의 `cwc` 스텝(`ingest/steps.ts` →
  * `harvest-cwc.ts`)이 Pass A보다 **먼저** 새 논문 전량에 링크를 달고, 그 회차 Pass A는
@@ -190,7 +193,7 @@ type LinkedOfKind = { entities: LinkedEntity[]; noteCreatedAt: Map<string, Date>
  * (schema.ts:429·`paper_tasks`도 동형)라 `source`가 PK에 없으므로 한 논문이 같은 개념에 두
  * source(cwc+note)로 붙을 수 없고, `paper_notes`는 `paper_id`가 **단독 PK**라 논문당 노트가 최대 1행이다.
  * 둘이 함께여야 조인이 논문당 최대 1행을 낸다. 어느 쪽 PK든 넓어지는 순간 이 조인이 2행을 내고 그
- * 중복이 allPaperIds에 실려 ① 정렬 키인 newPaperIds.length가 부풀고 ② 그 중복 집합이 그대로 다음
+ * 중복이 baselinePaperIds에 실려 ① 정렬 키인 newPaperIds.length가 부풀고 ② 그 중복 집합이 그대로 다음
  * 회차의 기준선으로 저장된다. PK를 바꾸려면 여기에 중복 제거를 함께 넣을 것
  * (계약: tests "같은 논문·같은 개념 링크는 source가 달라도 두 번 들어갈 수 없다(PK)").
  */
@@ -198,45 +201,33 @@ async function linkedEntities(db: Db, kind: EntityKind): Promise<LinkedOfKind> {
   // 발췌(Task 5)의 aliases와 프롬프트(Task 6)의 cwcDescription을 여기서 같이 길어 온다 — 어차피
   // 조인 중인 테이블의 컬럼이라 추가 비용이 0이고, 러너가 엔티티를 다시 조회하지 않아도 된다.
   // noteCreatedAt(paper_notes.createdAt)도 같은 이유로 함께 — 기준선 오염 카운터(A2②)의 재료다.
-  const rows =
-    kind === "method"
-      ? await db
-          .select({
-            id: methods.id, slug: methods.slug, name: methods.name,
-            cwcDescription: methods.description, aliases: methods.aliases,
-            paperId: paperMethods.paperId, noteCreatedAt: paperNotes.createdAt,
-          })
-          .from(paperMethods)
-          .innerJoin(methods, eq(methods.id, paperMethods.methodId))
-          // 재료 = 링크 ∧ 노트(위 도크). 발췌가 보는 술어와 같아야 기준선이 거짓말을 하지 않는다.
-          .innerJoin(paperNotes, eq(paperNotes.paperId, paperMethods.paperId))
-      : kind === "task"
-        ? (
-            await db
-              .select({
-                id: tasks.id, slug: tasks.slug, name: tasks.name,
-                cwcDescription: tasks.description, paperId: paperTasks.paperId,
-                noteCreatedAt: paperNotes.createdAt,
-              })
-              .from(paperTasks)
-              .innerJoin(tasks, eq(tasks.id, paperTasks.taskId))
-              .innerJoin(paperNotes, eq(paperNotes.paperId, paperTasks.paperId))
-          ).map((r) => ({ ...r, aliases: [] as string[] })) // tasks엔 aliases 컬럼이 없다(위 타입 주석)
-        : (
-            await db
-              .select({
-                id: benchmarks.id, slug: benchmarks.slug, name: benchmarks.name,
-                aliases: benchmarks.aliases, paperId: paperBenchmarks.paperId,
-                noteCreatedAt: paperNotes.createdAt,
-              })
-              .from(paperBenchmarks)
-              .innerJoin(benchmarks, eq(benchmarks.id, paperBenchmarks.benchmarkId))
-              // 술어 동형 — 이 innerJoin을 빼면 게이트가 세는 논문과 발췌가 보는 논문이 갈린다(위 도크).
-              .innerJoin(paperNotes, eq(paperNotes.paperId, paperBenchmarks.paperId))
-            // 벤치마크엔 CWC 원천 설명 층이 없다(benchmarks에 description 컬럼 자체가 없다) — null 고정.
-            // isEmptyPage가 절 유무만으로 자연 판정하고, 시드 직후 전부 빈 페이지라 빈 페이지 우선이
-            // 이들을 앞세우는 것이 **의도된 동작**이다(신생 개념과 동형 — 플랜 Self-Review).
-          ).map((r) => ({ ...r, cwcDescription: null }));
+  //
+  // 테이블·컬럼 선택은 kind 디스패치 테이블에서(entity-kind-tables.ts — E-Task 1). 없는 컬럼
+  // 두 가지가 kind별 차이의 전부고, 테이블 필드(null)로 표면화돼 있다:
+  //   - aliases 없음(task) → 빈 배열로 정규화(EnrichTarget.aliases 도크 — "분야엔 별칭 개념이
+  //     없다"를 빈 집합으로 표현).
+  //   - cwcDescription 없음(benchmark — description 컬럼 자체가 없다) → null 고정. isEmptyPage가
+  //     절 유무만으로 자연 판정하고, 시드 직후 전부 빈 페이지라 빈 페이지 우선이 이들을 앞세우는
+  //     것이 **의도된 동작**이다(신생 개념과 동형 — 벤치마크 플랜 Self-Review).
+  const d = ENTITY_KIND_TABLES[kind];
+  const rows = (
+    await db
+      .select({
+        id: d.entity.id, slug: d.entity.slug, name: d.entity.name,
+        paperId: d.link.paperId, noteCreatedAt: paperNotes.createdAt,
+        // 없는 컬럼은 select에서 아예 뺀다(NULL 상수를 세우지 않는다) — 기존 kind별 쿼리와 SQL 동형.
+        ...(d.cwcDescription !== null ? { cwcDescription: d.cwcDescription } : {}),
+        ...(d.aliases !== null ? { aliases: d.aliases } : {}),
+      })
+      .from(d.link.table)
+      .innerJoin(d.entity.table, eq(d.entity.id, d.link.entityId))
+      // 재료 = 링크 ∧ 노트(위 도크). 발췌가 보는 술어와 같아야 기준선이 거짓말을 하지 않는다.
+      .innerJoin(paperNotes, eq(paperNotes.paperId, d.link.paperId))
+  ).map((r) => ({
+    id: r.id, slug: r.slug, name: r.name, paperId: r.paperId, noteCreatedAt: r.noteCreatedAt,
+    cwcDescription: ("cwcDescription" in r ? r.cwcDescription : null) ?? null,
+    aliases: ("aliases" in r ? r.aliases : undefined) ?? ([] as string[]),
+  }));
 
   const out = new Map<string, LinkedEntity>();
   const noteCreatedAt = new Map<string, Date>();
@@ -249,7 +240,7 @@ async function linkedEntities(db: Db, kind: EntityKind): Promise<LinkedOfKind> {
     out.set(r.id, e);
     noteCreatedAt.set(r.paperId, r.noteCreatedAt); // 논문당 노트 1행(단독 PK — 위 도크)이라 마지막 승자 걱정이 없다
   }
-  // 논문 id 순서를 확정한다 — allPaperIds는 이력에 그대로 저장되고 newPaperIds도 이 순서를 물려받는다.
+  // 논문 id 순서를 확정한다 — baselinePaperIds는 이력에 그대로 저장되고 newPaperIds도 이 순서를 물려받는다.
   for (const e of out.values()) e.paperIds.sort(byCodeUnit);
   return { entities: [...out.values()], noteCreatedAt };
 }
@@ -351,7 +342,7 @@ async function candidatesOfKind(db: Db, kind: EntityKind): Promise<KindCandidate
     gated.push({
       kind, id: e.id, slug: e.slug, name: e.name,
       cwcDescription: e.cwcDescription, aliases: e.aliases,
-      newPaperIds, allPaperIds: e.paperIds,
+      newPaperIds, baselinePaperIds: e.paperIds,
     });
   }
 
@@ -379,14 +370,14 @@ export type EnrichTargetStats = {
  * 오염 수를 따로 부르면 llmBaselines의 전량 스캔(도크의 payload 경고)이 조회마다 두 번 돈다.
  */
 export async function selectEnrichTargetsWithStats(db: Db, limit: number): Promise<EnrichTargetStats> {
-  const [m, t, b] = await Promise.all([
-    candidatesOfKind(db, "method"),
-    candidatesOfKind(db, "task"),
-    candidatesOfKind(db, "benchmark"),
-  ]);
+  // kind 하드코딩이 아니라 ENTITY_KINDS 순회다(E-Task 1 — 하드코딩 시절에는 새 kind를 여기 빠뜨리면
+  // 그 kind가 **영영 미보강**인데 아무 신호가 없었다. 이제 enum에 kind가 늘면 자동 수용된다).
+  // 합류 순서는 배열 순서(method → task → benchmark) — 기존 하드코딩과 동일하고, rankEnrichTargets가
+  // 어차피 전체를 다시 정렬하므로 순서 의존은 타이브레이크의 결정론뿐이다.
+  const perKind = await Promise.all(ENTITY_KINDS.map((kind) => candidatesOfKind(db, kind)));
   return {
-    targets: rankEnrichTargets([...m.targets, ...t.targets, ...b.targets], limit),
-    baselinePolluted: new Set([...m.polluted, ...t.polluted, ...b.polluted]).size,
+    targets: rankEnrichTargets(perKind.flatMap((k) => k.targets), limit),
+    baselinePolluted: new Set(perKind.flatMap((k) => [...k.polluted])).size,
   };
 }
 
