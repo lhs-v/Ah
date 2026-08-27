@@ -13,7 +13,7 @@
  * | 파서 `parse(raw)` | **던지지 않고 빈손(null) 착지**(parsePassDOutput 동형). 형식 위반·근거 없는 판정은 버린다 — null이면 apply를 부르지 않고 대상은 다음 회차에 재선정된다. |
  * | 인입 `apply(db, target, verdict)` | 판정의 적용(모든 쓰기)을 **한 트랜잭션**으로. 실패 시 전체 롤백 → 대상이 다음 회차에 재선정. 외부 의존(HTTP 실측 등)은 검증기 조립 시점에 닫는다(주입 — 계약 시그니처에 안 실린다). 반환은 공통 `VerifyOutcome`(러너 집계 재료). |
  * | auto 인입 `applyAutoApprove`/`applyAutoReject`(db, target) | 선별 auto 2버킷의 *실행*(호출 0) — E-Task 3에서 계약 승격(전에는 run-verify가 applyBenchmarkAuto*를 직수입). 인입과 같은 트랜잭션·반환 규율. |
- * | 로그 훅 `targetLabel`·`cardCount`·`resultLogParts` | 러너 로그의 검증기별 재료: 대상 식별자(로그 접두는 러너가 `name/label`로 조립 — kind 접두 규율의 단일 자리)·카드 수(진행 로그)·요약 키 밖 확장 관측(droppedLinks류 — 결과 로그 뒤에 이어 붙는 조각들). |
+ * | 로그 훅 `targetLabel`·`cardCount`·`resultLogParts` | 러너 로그의 검증기별 재료: 대상 식별자(로그 접두는 러너가 `name/label`로 조립 — kind 접두 규율의 단일 자리)·카드 수(진행 로그)·요약 키 밖 확장 관측(droppedLinks류 — 결과 로그 뒤에 이어 붙는 조각들). **훅은 던지지 않아야 한다** — 던지면 러너가 그 단위(대상)만 실패로 착지시킨다(격리 — 회차·다른 검증기는 산다). 조립(팩토리)도 같은 규율 — 던지면 그 검증기만 스킵된다. |
  *
  * **수렴은 카드 상태 전이가 담보한다**(스펙 §3): 대상이 approved/rejected로 전이되면 select에서
  * 빠진다. 파싱 실패는 pending 유지 — 다음 회차 재시도되지만 회차 예산이 상한이고, 인박스에 그대로
@@ -84,7 +84,9 @@ export type Verifier<T, V> = {
   applyAutoApprove(db: Db, target: T): Promise<VerifyOutcome>;
   /** autoReject 버킷의 실행(거절 명부 일치 — 호출 0). */
   applyAutoReject(db: Db, target: T): Promise<VerifyOutcome>;
-  /** 대상 식별자(예: 벤치마크 slug) — 러너가 진행·실패·파싱 실패 로그의 `name/label` 참조로 쓴다. */
+  /** 대상 식별자(예: 벤치마크 slug) — 러너가 진행·실패·파싱 실패 로그의 `name/label` 참조로 쓴다.
+   *  로그 훅 3종(targetLabel·cardCount·resultLogParts)은 **던지지 않아야 한다** — 던지면 러너의 종
+   *  단위 try가 그 대상만 실패로 착지시킨다(무던짐 계약의 관통 방지 — E-Task 3 리뷰 minor 2). */
   targetLabel(target: T): string;
   /** 대상의 카드 수 — 진행 로그("카드 N장") 재료. 검증 대상은 인박스 카드 그룹이라는 공통 형상. */
   cardCount(target: T): number;

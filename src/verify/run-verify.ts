@@ -23,7 +23,8 @@
 import type { Db } from "@/db/client";
 import {
   VERIFIER_FACTORIES,
-  type VerifierDeps, type VerifierFactory, type VerifierSelection, type VerifyOutcome, type VerifyOutcomeKind,
+  type Verifier, type VerifierDeps, type VerifierFactory, type VerifierSelection,
+  type VerifyOutcome, type VerifyOutcomeKind,
 } from "@/verify/verifier";
 import { defaultHttpCheck } from "@/verify/benchmark/factory";
 import { formatRunError } from "@/ops/job-runs";
@@ -151,8 +152,9 @@ export async function countVerifyTargets(
  * 선별 수만큼 차감하고(선별 수 = LLM 호출 시도 수 — 파싱 실패도 호출은 나갔다) 남은 예산이 다음
  * 검증기의 limit이 된다. 소진되면 뒤 검증기는 **auto 버킷까지 통째로 건너뛴다** — limit 0 게이트와
  * 같은 논리(auto 즉시 처리도 '산출'이라 예산 게이트가 큐를 닫는다). 목록 순서가 곧 우선순위다.
- * 실패 격리는 두 겹: 종 단위 try(한 종의 예외가 회차를 죽이지 않는다 — D 동형) + 검증기 단위 선별
- * try(한 검증기의 선별 실패가 다음 검증기·이미 쌓인 집계를 죽이지 않는다). 파싱 실패는 vUnparsed로
+ * 실패 격리는 두 겹: 종 단위 try(한 종의 예외가 회차를 죽이지 않는다 — D 동형 · ref 조립 훅 포함) +
+ * 검증기 단위 try(조립·선별 — 한 검증기의 실패가 다음 검증기·이미 쌓인 집계를 죽이지 않는다).
+ * 훅·조립을 try 안에 두는 것이 "던지지 않는 계약"의 봉인이다(리뷰 minor 2). 파싱 실패는 vUnparsed로
  * 따로 센다(카드 pending 유지 — 다음 회차 재선정, 회차 예산이 재시도 상한).
  * limit<=0이면 아무것도 안 한다 — auto 버킷 즉시 처리도 '산출'이라(정책 0 = 검수 전 배치 방지·
  * run-budget "0이면 V 큐를 아예 돌지 않는다") 예산 게이트가 큐 전체를 닫는다.
@@ -171,19 +173,21 @@ export async function runVerify(
 
   for (const factory of factories) {
     if (budget <= 0) break; // 예산 소진 — 뒤 검증기는 auto 버킷까지 건너뛴다(헤더의 게이트 논리)
-    const verifier = factory(verifierDeps);
-    // 선별 격리(V-Task 5 리뷰 minor 1) — 선별은 recordRun 안에서 유일하게 종 단위 try 밖이던 던짐
-    // 지점이다: 여기서 던지면 러너의 recordRun이 회차 summary를 {error}로 대체해 **이미 끝난 A·B
-    // 집계가 이력에서 사라진다**. 격리를 러너(scripts/ — 테스트가 못 닿는다)가 아니라 여기 두는
-    // 이유는 D와 달리 V의 루프 전체가 이 파일에 살기 때문이다: 이 try로 runVerify는 **던지지 않는
-    // 계약**이 되고(아래 종 단위 try와 합쳐서), 러너는 반환 tally를 요약에 싣기만 한다. E-Task 3의
-    // 목록화로 격리 단위가 검증기가 됐다 — 한 검증기의 선별 실패는 그 검증기만 스킵(다음 검증기 진행·
-    // 이미 쌓인 tally 보존). 실패 시 A·B 요약 보존·D 진행은 러너 구조상 자동이다.
+    // 검증기 단위 격리(V-Task 5 리뷰 minor 1 → E-Task 3 리뷰 minor 1·2 확장) — 조립(factory)·선별은
+    // 종 단위 try 밖이던 던짐 지점이다: 여기서 던지면 러너의 recordRun이 회차 summary를 {error}로
+    // 대체해 **이미 끝난 A·B 집계가 이력에서 사라진다**. 격리를 러너(scripts/ — 테스트가 못 닿는다)가
+    // 아니라 여기 두는 이유는 D와 달리 V의 루프 전체가 이 파일에 살기 때문이다: 이 try로 runVerify는
+    // **던지지 않는 계약**이 되고(아래 종 단위 try와 합쳐서), 러너는 반환 tally를 요약에 싣기만 한다.
+    // 목록화 후 격리 단위는 검증기다 — 한 검증기의 조립·선별 실패는 **그 검증기만** 스킵(뒤 검증기
+    // 진행·이미 쌓인 tally 보존 — 로그가 검증기 이름을 말한다). A·B 요약 보존·D 진행은 러너 구조상
+    // 자동이다. '?'는 조립 자체가 던져 이름조차 없는 경우의 폴백(식별 불가여도 실패는 로그에 남는다).
+    let verifier: Verifier<unknown, unknown> | undefined;
     let sel: VerifierSelection<unknown>;
     try {
+      verifier = factory(verifierDeps);
       sel = await verifier.select(db, budget);
     } catch (e) {
-      deps.log?.(`실패 V 큐 선별: ${formatRunError(e)} — 이 회차 V 큐 스킵(A·B·D 집계 보존)`);
+      deps.log?.(`실패 V 큐 선별(${verifier?.name ?? "?"}): ${formatRunError(e)} — 이 검증기만 스킵(뒤 검증기·A·B·D 집계 보존)`);
       continue;
     }
     tally = {
@@ -202,8 +206,13 @@ export async function runVerify(
       ...sel.autoReject.map((target) => ({ target, run: (d: Db, t: unknown) => verifier.applyAutoReject(d, t) })),
     ];
     for (const { target, run } of autoJobs) {
-      const ref = `${verifier.name}/${verifier.targetLabel(target)}`;
+      // ref 조립(targetLabel 훅)도 try 안이다 — 훅이 던지면(무던짐 계약 위반 검증기) 그 대상만 실패
+      // 착지시킨다(E-Task 3 리뷰 minor 2: try 밖 훅 호출은 "던지지 않는 계약"의 관통 구멍 —
+      // recordRun의 {error} 대체로 A·B 집계가 소실된다). '?'는 라벨 불명 폴백 — 식별 불가여도 실패는
+      // 로그에 남는다.
+      let ref = `${verifier.name}/?`;
       try {
+        ref = `${verifier.name}/${verifier.targetLabel(target)}`;
         const r = await run(db, target);
         tally = addPassVResult(tally, r);
         deps.log?.(passVTargetLine(ref, r, verifier.resultLogParts(r)));
@@ -215,8 +224,9 @@ export async function runVerify(
 
     // 2. verify 버킷 — 순차(헤더의 계약). await가 대상 사이의 순서를 강제한다.
     for (const target of sel.verify) {
-      const ref = `${verifier.name}/${verifier.targetLabel(target)}`;
+      let ref = `${verifier.name}/?`; // 라벨 훅 실패 폴백 — 위 auto 루프와 동일 근거(리뷰 minor 2)
       try {
+        ref = `${verifier.name}/${verifier.targetLabel(target)}`;
         deps.log?.(`Pass V: ${ref} — 카드 ${verifier.cardCount(target)}장`);
         const prompt = await verifier.buildPrompt(db, target);
         const raw = deps.callLlm(prompt, verifier.allowedTools);

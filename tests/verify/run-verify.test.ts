@@ -206,7 +206,9 @@ describe("runVerify — 큐 배선(순서·순차·격리)", () => {
 
     expect(tally).toEqual(emptyPassVTally(0)); // V만 스킵 — 러너는 이 반환을 요약에 싣기만 한다
     expect(llm.calls).toHaveLength(0);
-    expect(logs.some((l) => l.includes("실패 V 큐 선별"))).toBe(true); // 조용한 스킵 금지 — 로그가 말한다
+    // E-Task 3 리뷰 minor 1 갱신 근거(의식적 로그 변경): 목록화 후 스킵 범위는 "그 검증기만"이고
+    // 어느 검증기의 선별이 깨졌는지 이름이 로그에 실려야 한다(둘째 검증기 등록 시 식별 불가 방지).
+    expect(logs.some((l) => l.includes("실패 V 큐 선별(benchmark):"))).toBe(true); // 조용한 스킵 금지 — 로그가 검증기 이름까지 말한다
   });
 
   it("예산 0이면 V 큐를 아예 돌지 않는다 — auto 버킷도 손대지 않는다(0 = 끔·검수 전 배치 방지)", async () => {

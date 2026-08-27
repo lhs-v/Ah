@@ -89,16 +89,36 @@ describe("runVerify — 목록 루프 일반화(검증기 2개 경로)", () => {
     expect(tally.vAutoApproved).toBe(0);
   });
 
-  it("검증기 단위 선별 격리: 앞 검증기의 선별 실패가 뒤 검증기 진행·쌓인 집계를 죽이지 않는다", async () => {
+  it("검증기 단위 선별 격리: 앞 검증기의 선별 실패가 뒤 검증기 진행을 막지 않는다", async () => {
     const a = stubFactory({ name: "alpha", sel: { autoApprove: [], autoReject: [], verify: [] }, failSelect: true });
     const b = stubFactory({ name: "beta", sel: { autoApprove: [], autoReject: [], verify: ["b1"] } });
     const logs: string[] = [];
 
     const tally = await runVerify(dummyDb, 3, { callLlm: () => "v", log: (m) => logs.push(m) }, [a, b]);
 
-    expect(logs.some((l) => l.startsWith("실패 V 큐 선별:"))).toBe(true); // 조용한 스킵 금지 — 로그가 말한다
+    // E-Task 3 리뷰 minor 1 갱신 근거(의식적 로그 변경): 스킵 범위 문구를 실제 동작("이 검증기만")으로
+    // 교정하고 검증기 이름을 실었다 — 어느 선별이 깨졌는지 로그가 식별해야 한다.
+    expect(logs.some((l) => l.startsWith("실패 V 큐 선별(alpha):"))).toBe(true); // 조용한 스킵 금지
     expect(tally.targetsV).toBe(1);
     expect(tally.vCreated).toBe(1);
+  });
+
+  it("격리 순서 반전: 뒤 검증기의 선별 실패가 앞 검증기의 **쌓인 집계**를 지우지 않는다", async () => {
+    // E-Task 3 리뷰 minor 3: 실패 검증기가 목록 첫째면 실패 시점 tally가 항상 빈 상태라 "쌓인 집계
+    // 보존" 단언이 공허하게 참이다 — 구 코드 형상 부활 뮤턴트(catch에서 tally = emptyPassVTally(0))가
+    // 전량 초록으로 생존함을 리뷰가 실측. 실패를 둘째로 두어 그 뮤턴트를 이 테스트가 죽인다
+    // (주입 실측: 해당 뮤턴트에서 이 테스트만 빨강 — 커밋 전 확인·복원).
+    const a = stubFactory({ name: "alpha", sel: { autoApprove: ["a0"], autoReject: [], verify: ["a1"] } });
+    const b = stubFactory({ name: "beta", sel: { autoApprove: [], autoReject: [], verify: [] }, failSelect: true });
+    const logs: string[] = [];
+
+    const tally = await runVerify(dummyDb, 3, { callLlm: () => "v", log: (m) => logs.push(m) }, [a, b]);
+
+    expect(logs.some((l) => l.startsWith("실패 V 큐 선별(beta):"))).toBe(true);
+    expect(tally.targetsV).toBe(2); // alpha 몫 그대로 — beta의 실패가 앞 집계를 못 지운다
+    expect(tally.vAutoApproved).toBe(1);
+    expect(tally.vCreated).toBe(1);
+    expect(tally.doneV).toBe(2);
   });
 });
 
