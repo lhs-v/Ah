@@ -13,7 +13,8 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { classifyInbox, taskAreaMap, myAreas } from "@/db/schema";
-import { approveNoteTaskLink, approveNoteConceptLink, approveNoteBenchmarkLink, rejectSuggestion } from "@/notes/approve-suggestion";
+import { approveNoteLink, rejectSuggestion } from "@/notes/approve-suggestion";
+import { noteChannelOfInboxKind } from "@/notes/note-channels";
 import {
   seedMyAreas,
   mapAllTasks,
@@ -122,16 +123,17 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, approved: id, areaId: res.areaId });
     }
 
-    if (row.kind === "note_task_link" || row.kind === "note_concept_link" || row.kind === "note_benchmark_link") {
+    // note 링크 채널 3종(구 kind 3분기 삼항 — E-Task 2에서 채널 기술자 조회로 수렴: 채널이 늘면
+    // NOTE_CHANNEL_BY_INBOX_KIND satisfies가 기술자를 강제하고 이 분기는 자동 수용된다).
+    // ⚠ 트립와이어: tests/api/classify-route-dispatch.test.ts — 이 분기가 빠지면 카드가 말단
+    // generic-approve로 떨어져 부작용 없이 조용히 approved가 된다(그 테스트의 존재 이유).
+    const noteChannel = noteChannelOfInboxKind(row.kind);
+    if (noteChannel) {
       // E-1: 승인 시점 slug·표시명 교정(§9) — body.slug/name 없으면 override undefined(기존 동작 보존).
-      // benchmark(벤치마크 엔티티 Task 4)도 같은 override 관문을 지난다 — 교정 규칙이 kind별로 갈리면 안 된다.
+      // 세 채널이 같은 override 관문을 지난다 — 교정 규칙이 kind별로 갈리면 안 된다.
       const overrideResult = parseApproveOverride(body);
       if (!overrideResult.ok) return NextResponse.json({ error: overrideResult.error }, { status: 400 });
-      const res = row.kind === "note_task_link"
-        ? await approveNoteTaskLink(db, id, overrideResult.override)
-        : row.kind === "note_concept_link"
-          ? await approveNoteConceptLink(db, id, overrideResult.override)
-          : await approveNoteBenchmarkLink(db, id, overrideResult.override);
+      const res = await approveNoteLink(db, noteChannel, id, overrideResult.override);
       if (!res.ok) return NextResponse.json({ error: res.error }, { status: 400 });
       return NextResponse.json({ ok: true, approved: id });
     }

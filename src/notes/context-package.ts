@@ -6,9 +6,9 @@
 //   고쳤지만 이 줄이 남아 옛 원천을 가리키고 있었다 — 08-04 정정)·거절 피드(§5d — 해당 논문 note_* rejected).
 // 전량 로드 금지 — 컬럼 투영·상한. 예산: 이웃 ≤12·거절 ≤10.
 import { and, desc, eq, inArray, or } from "drizzle-orm";
-import { papers, citations, myAreas, tasks, methods, benchmarks, classifyInbox, paperTasks, paperMethods, paperBenchmarks } from "@/db/schema";
+import { papers, citations, myAreas, tasks, methods, benchmarks, classifyInbox } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { NOTE_INBOX_KINDS } from "./ingest-note";
+import { NOTE_CHANNELS, NOTE_INBOX_KINDS, linkedEntitySlugs } from "./note-channels";
 
 const NEIGHBOR_CAP = 12;
 
@@ -54,7 +54,10 @@ export async function buildFactPackage(db: Db, paperId: string): Promise<FactPac
 }
 
 export async function buildSystemPackage(db: Db, paperId: string): Promise<SystemPackage> {
-  const [areaRows, taskRows, conceptRows, rejectedRows, linkedTaskRows, linkedConceptRows, benchmarkRows, linkedBenchmarkRows] = await Promise.all([
+  // linked 3종은 채널 순회(E-Task 2 — 구 동형 조인 3쌍의 공통 1벌·linkedEntitySlugs). 순서는
+  // NOTE_CHANNELS 계약(task → concept → benchmark — note-channels.ts 머리주석)이라 아래 구조 분해가
+  // 그 순서에 기댄다. SystemPackage 키 배선(linkedTaskSlugs류)은 프롬프트 계약이라 여전히 수동이다.
+  const [areaRows, taskRows, conceptRows, rejectedRows, benchmarkRows, [linkedTaskRows, linkedConceptRows, linkedBenchmarkRows]] = await Promise.all([
     // active만 — merged Area가 Pass B 후보로 나가면 "병합돼 사라진 Area 제안"이 된다(Task 4 자가 리뷰 ①).
     db.select({ slug: myAreas.slug, name: myAreas.name }).from(myAreas).where(eq(myAreas.status, "active")),
     db.select({ slug: tasks.slug }).from(tasks),
@@ -69,12 +72,10 @@ export async function buildSystemPackage(db: Db, paperId: string): Promise<Syste
       .where(and(eq(classifyInbox.status, "rejected"), inArray(classifyInbox.kind, [...NOTE_INBOX_KINDS])))
       .orderBy(desc(classifyInbox.createdAt))
       .limit(50),
-    // A-2(§1) — 이 논문에 이미 연결된 task/concept(재제안 금지 안내용, 2차 방어).
-    db.select({ slug: tasks.slug }).from(paperTasks).innerJoin(tasks, eq(tasks.id, paperTasks.taskId)).where(eq(paperTasks.paperId, paperId)),
-    db.select({ slug: methods.slug }).from(paperMethods).innerJoin(methods, eq(methods.id, paperMethods.methodId)).where(eq(paperMethods.paperId, paperId)),
     // 벤치마크 어휘(h1-6) — active만(merged는 죽은 slug: conceptSlugs의 pending 제외와 같은 원칙).
     db.select({ slug: benchmarks.slug, name: benchmarks.name }).from(benchmarks).where(eq(benchmarks.status, "active")),
-    db.select({ slug: benchmarks.slug }).from(paperBenchmarks).innerJoin(benchmarks, eq(benchmarks.id, paperBenchmarks.benchmarkId)).where(eq(paperBenchmarks.paperId, paperId)),
+    // A-2(§1) — 이 논문에 이미 연결된 엔티티(재제안 금지 안내용, 2차 방어) — 채널 전 종 순회.
+    Promise.all(NOTE_CHANNELS.map((ch) => linkedEntitySlugs(db, ch, paperId))),
   ]);
   const rejectedRecent = rejectedRows
     .filter((r) => (r.payload as { paperId?: string })?.paperId === paperId)
@@ -85,9 +86,9 @@ export async function buildSystemPackage(db: Db, paperId: string): Promise<Syste
     taskSlugs: taskRows.map((t) => t.slug ?? "").filter(Boolean),
     conceptSlugs: conceptRows.map((c) => c.slug).filter(Boolean),
     rejectedRecent,
-    linkedTaskSlugs: linkedTaskRows.map((r) => r.slug).filter(Boolean),
-    linkedConceptSlugs: linkedConceptRows.map((r) => r.slug).filter(Boolean),
+    linkedTaskSlugs: linkedTaskRows.filter(Boolean),
+    linkedConceptSlugs: linkedConceptRows.filter(Boolean),
     benchmarks: benchmarkRows,
-    linkedBenchmarkSlugs: linkedBenchmarkRows.map((r) => r.slug).filter(Boolean),
+    linkedBenchmarkSlugs: linkedBenchmarkRows.filter(Boolean),
   };
 }

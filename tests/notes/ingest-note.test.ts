@@ -1,3 +1,30 @@
+/**
+ * Pass A/B 인입 계약 — E-Task 2 의식적 통합(스펙 §3).
+ *
+ * 구 구조는 ingestPassB의 task/concept 겸용 테스트 + "개념 채널과 완전 동형" 벤치마크 미러 절이었다.
+ * 구현이 채널 기술자 순회(note-channels.ts) 1벌로 접혔으므로 테스트도 같은 구조로 갱신한다:
+ *   ① 공통 채널 루프 계약 — describe.each로 3채널 전부에 같은 단언(자동 링크·재실행 coalesce·
+ *      §5d 가드·미존재 드롭·적립 보호)을 태운다. 채널별 시드 차이는 픽스처 필드로 표면화.
+ *   ② 채널별 차이 계약 — 기술자 필드가 갈리는 지점만(task: isPrimary 불변·dedup 무게이트 /
+ *      concept: prefix 접기 강등 배선 / benchmark: alias 강등·prefix 접기 없음·merged 드롭).
+ *   ③ 채널 무관 계약(area 재상정 가드·배치 내 중복·passBVersion·카운터 합산)은 개별 유지.
+ *
+ * 흡수 내역(삭제된 구 단언 → 대체):
+ *   - "isNew=false 자동 적용 + isNew=true 인박스"(task·concept 겸용)와 벤치마크판, "자동 적용 링크에
+ *     quotes가 실린다" → ①-자동링크 ×3채널(quotes 단언 포함).
+ *   - "재실행이 quotes 없는 링크를 채운다"·"이미 quotes 있으면 안 덮는다"와 벤치마크판(한 테스트로
+ *     합쳐져 있던 것) → ①-coalesce ×3채널.
+ *   - "거절된 (paperId,kind,slug) 자동 적용 안 함"·"pending 제안도 자동 적용 안 함"·"거절/pending이
+ *     재충전도 차단"과 벤치마크판 → ①-§5d 가드 ×3채널(rejected·pending 카드를 한 테스트에서 둘 다 시드).
+ *   - "isNew=false 미존재 드롭"과 벤치마크판의 ghost 부분 → ①-미존재 드롭 ×3채널(벤치마크 merged
+ *     드롭은 statusCol 채널 고유라 ②에 존치).
+ *   - "이미 연결된 task/concept은 재제안하지 않고 신규만 적립"·"isNew=true라도 이미 연결된 slug는
+ *     적립 안 함"과 벤치마크판 → ①-적립 보호 ×3채널(dedup 어휘 밖 시드 이유는 픽스처 주석) +
+ *     ③-혼합 카운터(교차 채널 합산이 남긴 몫).
+ *   - task "primary 없는 논문에도 isPrimary=false"·겸용 테스트의 isPrimary 단언 → ②-task isPrimary.
+ *   - quotes 빈 제안 → null(task·method 겸용) → ①은 채널 공통 정규화(루프 1벌)라 task 대표 1건만 ②에…
+ *     아니, 정규화는 공통 루프 소속이므로 ③에 대표 1건 존치.
+ */
 import { describe, it, expect, beforeEach } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { papers, paperNotes, classifyInbox, tasks, paperTasks, methods, paperMethods, benchmarks, paperBenchmarks } from "@/db/schema";
@@ -5,7 +32,8 @@ import { and, eq } from "drizzle-orm";
 import { ingestPassA, ingestPassB, sourceHashOf } from "@/notes/ingest-note";
 import { PASS_B_VERSION } from "@/notes/prompts";
 
-let db: Awaited<ReturnType<typeof createTestDb>>;
+type TestDb = Awaited<ReturnType<typeof createTestDb>>;
+let db: TestDb;
 beforeEach(async () => { db = await createTestDb(); });
 
 const RAW_A = JSON.stringify({
@@ -73,38 +101,6 @@ describe("ingest-note", () => {
     expect(pend).toHaveLength(1);
   });
 
-  it("ingestPassB: 이미 연결된 task/concept은 재제안하지 않고 신규만 적립한다", async () => {
-    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    const [t] = await db.insert(tasks).values({ name: "T Linked", slug: "t-linked" }).returning();
-    const [m] = await db.insert(methods).values({ name: "C Linked", slug: "c-linked" }).returning();
-    await db.insert(paperTasks).values({ paperId: p.id, taskId: t.id });
-    await db.insert(paperMethods).values({ paperId: p.id, methodId: m.id });
-    const raw = JSON.stringify({
-      areaSuggest: null,
-      taskLinks: [
-        { slug: "t-linked", reason: "이미 링크된 task", quotes: ["x"], isNew: false },
-        { slug: "t-new", reason: "새 task", quotes: ["y"], isNew: true },
-      ],
-      conceptLinks: [
-        { slug: "c-linked", reason: "이미 링크된 concept", quotes: ["x"], isNew: false },
-        { slug: "c-new", reason: "새 concept", quotes: ["y"], isNew: true },
-      ],
-    });
-    const res = await ingestPassB(db, p.id, raw);
-    expect(res.deposited).toBe(2); // t-new, c-new만
-    expect(res.autoApplied).toBe(0);
-    const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
-    expect(pend).toHaveLength(2);
-    const bySlug = (slug: string) => pend.find((r) => (r.payload as { slug: string }).slug === slug);
-    expect(bySlug("t-linked")).toBeUndefined();
-    expect(bySlug("c-linked")).toBeUndefined();
-    const tNew = bySlug("t-new");
-    expect(tNew?.kind).toBe("note_task_link");
-    const cNew = bySlug("c-new");
-    expect(cNew?.kind).toBe("note_concept_link");
-    expect((cNew?.payload as { isNew: boolean }).isNew).toBe(true); // 신규 개념은 생존
-  });
-
   it("ingestPassB: 같은 pending 제안이 이미 있으면 중복 적립하지 않는다", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
     const raw = JSON.stringify({ areaSuggest: { slug: "lm", reason: "r", quotes: ["q"] }, taskLinks: [], conceptLinks: [] });
@@ -114,13 +110,13 @@ describe("ingest-note", () => {
     expect(pend).toHaveLength(1);
   });
 
-  it("ingestPassB: isNew=false 기존 어휘 링크는 자동 적용(인박스 우회·note_auto·isPrimary 불변), isNew=true는 인박스", async () => {
+  // 카운터는 채널 합산이다(IngestPassBResult 도크 — task+concept+benchmark) — 공통 루프가 채널을
+  // 하나씩 돌아도 합산 의미가 유지되는지의 대표 1건(구 task·concept 겸용 테스트의 교차 채널 몫 흡수).
+  it("ingestPassB: 세 채널 혼합 출력에서 autoApplied·deposited가 채널 합산으로 집계된다", async () => {
     const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    // 시드: 기존 task 'retrieval', 기존 active method 'attention'. 논문은 이미 다른 task로 primary 보유.
-    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
-    const [m] = await db.insert(methods).values({ cwcId: "m1", name: "Attention", slug: "attention" }).returning();
-    const [pt] = await db.insert(tasks).values({ cwcId: "c0", name: "Prim", slug: "prim" }).returning();
-    await db.insert(paperTasks).values({ paperId: paper.id, taskId: pt.id, isPrimary: true, source: "cwc" });
+    await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" });
+    await db.insert(methods).values({ cwcId: "m1", name: "Attention", slug: "attention" });
+    await db.insert(benchmarks).values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc" });
     const raw = JSON.stringify({
       areaSuggest: null,
       taskLinks: [{ slug: "retrieval", reason: "r", quotes: ["q"], isNew: false }],
@@ -128,76 +124,26 @@ describe("ingest-note", () => {
         { slug: "attention", reason: "r", quotes: ["q"], isNew: false },
         { slug: "brand-new-concept", reason: "r", quotes: ["q"], isNew: true },
       ],
+      benchmarkLinks: [{ slug: "aime-2024", reason: "r", quotes: ["q"], isNew: false }],
     });
     const res = await ingestPassB(db, paper.id, raw);
-    expect(res.autoApplied).toBe(2); // 기존 task+concept 즉시 연결
+    expect(res.autoApplied).toBe(3); // 세 채널 즉시 링크 합산
     expect(res.deposited).toBe(1); // 발명만 인박스
-    // 자동 링크: note_auto·isPrimary=false(기존 primary 불변)
-    const [tl] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, paper.id), eq(paperTasks.taskId, t.id)));
-    expect(tl.source).toBe("note_auto");
-    expect(tl.isPrimary).toBe(false);
-    const [ml] = await db.select().from(paperMethods).where(eq(paperMethods.methodId, m.id));
-    expect(ml.source).toBe("note_auto");
-    // 인박스엔 발명 1건만(자동 적용분은 없음)
     const inbox = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
     expect(inbox).toHaveLength(1);
     expect((inbox[0].payload as { slug: string }).slug).toBe("brand-new-concept");
   });
 
-  it("ingestPassB: primary 없는 논문에도 자동 task 링크는 isPrimary=false(Area 파생 불간섭·§5f #5)", async () => {
-    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "R", slug: "retrieval" }).returning();
-    const raw = JSON.stringify({ areaSuggest: null, taskLinks: [{ slug: "retrieval", reason: "r", quotes: ["q"], isNew: false }], conceptLinks: [] });
-    await ingestPassB(db, paper.id, raw);
-    const [tl] = await db.select().from(paperTasks).where(eq(paperTasks.taskId, t.id));
-    expect(tl.isPrimary).toBe(false);
-  });
-
-  it("ingestPassB: isNew=false인데 slug 미존재면 드롭(인박스 적립 안 함·승인 불가 제안 차단)", async () => {
-    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    const raw = JSON.stringify({ areaSuggest: null, taskLinks: [{ slug: "ghost-task", reason: "r", quotes: ["q"], isNew: false }], conceptLinks: [] });
-    const res = await ingestPassB(db, paper.id, raw);
-    expect(res.deposited).toBe(0);
-    expect(res.autoApplied).toBe(0);
-    expect(res.skippedUnknown).toBe(1);
-    expect(await db.select().from(classifyInbox)).toHaveLength(0);
-  });
-
-  it("ingestPassB: 거절된 (paperId,kind,slug)는 자동 적용하지 않는다(§5d 거절 기억)", async () => {
+  // quotes 정규화([] → null)는 공통 루프 1벌 소속이라 대표 1채널(task)로 충분 — []를 저장하면
+  // coalesce가 non-null로 보고 이후 재충전을 막는다(구 task·method 겸용 단언 흡수).
+  it("ingestPassB: quotes 빈 제안은 []가 아니라 null로 착지(빈 배열이 이후 재충전을 막지 않게)", async () => {
     const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
     const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
-    await db.insert(classifyInbox).values({
-      kind: "note_task_link", status: "rejected", payload: { paperId: paper.id, slug: "retrieval" },
-    });
-    const raw = JSON.stringify({
-      areaSuggest: null,
-      taskLinks: [{ slug: "retrieval", reason: "r", quotes: ["q"], isNew: false }],
-      conceptLinks: [],
-    });
-    const res = await ingestPassB(db, paper.id, raw);
-    expect(res.autoApplied).toBe(0);
-    expect(res.skippedRejected).toBe(1);
-    expect(res.deposited).toBe(0);
-    const linked = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, paper.id), eq(paperTasks.taskId, t.id)));
-    expect(linked).toHaveLength(0); // 거절된 링크가 부활하면 안 된다
-  });
-
-  it("ingestPassB: pending 제안이 있는 slug도 자동 적용하지 않는다(중복 방지)", async () => {
-    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    const [m] = await db.insert(methods).values({ cwcId: "m1", name: "Attention", slug: "attention" }).returning();
-    await db.insert(classifyInbox).values({
-      kind: "note_concept_link", status: "pending", payload: { paperId: paper.id, slug: "attention" },
-    });
-    const raw = JSON.stringify({
-      areaSuggest: null,
-      taskLinks: [],
-      conceptLinks: [{ slug: "attention", reason: "r", quotes: ["q"], isNew: false }],
-    });
-    const res = await ingestPassB(db, paper.id, raw);
-    expect(res.autoApplied).toBe(0);
-    expect(res.skippedRejected).toBe(1);
-    const linked = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, paper.id), eq(paperMethods.methodId, m.id)));
-    expect(linked).toHaveLength(0);
+    // reason만 있고 quotes는 빈 제안 — 파서는 살리지만(근거=reason) 저장은 null이어야 한다.
+    const raw = JSON.stringify({ areaSuggest: null, taskLinks: [{ slug: "retrieval", reason: "r", quotes: [], isNew: false }], conceptLinks: [] });
+    await ingestPassB(db, paper.id, raw);
+    const [tl] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, paper.id), eq(paperTasks.taskId, t.id)));
+    expect(tl.quotes).toBeNull();
   });
 
   it("ingestPassA: 재생성 시 updatedAt이 createdAt 이후(이상)로 갱신된다", async () => {
@@ -267,206 +213,223 @@ describe("ingest-note", () => {
     expect(row.passBVersion).toBeNull();
   });
 
-  // ── 링크 quotes(링크 quotes Task 1) — Pass B 근거 인용을 링크 행에 저장 ──────────────
-  // 발췌 수집(Pass D)이 이 인용을 좌표로 쓴다. 규칙: coalesce(기존, 새 값) — null일 때만 채움.
-
-  it("ingestPassB: 자동 적용 링크에 제안 quotes가 실린다(task·method 동형)", async () => {
-    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
-    const [m] = await db.insert(methods).values({ cwcId: "m1", name: "Attention", slug: "attention" }).returning();
-    const raw = JSON.stringify({
-      areaSuggest: null,
-      taskLinks: [{ slug: "retrieval", reason: "r", quotes: ["retrieval 근거 문장"], isNew: false }],
-      conceptLinks: [{ slug: "attention", reason: "r", quotes: ["attention 근거 문장"], isNew: false }],
-    });
-    await ingestPassB(db, paper.id, raw);
-    const [tl] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, paper.id), eq(paperTasks.taskId, t.id)));
-    expect(tl.quotes).toEqual(["retrieval 근거 문장"]);
-    const [ml] = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, paper.id), eq(paperMethods.methodId, m.id)));
-    expect(ml.quotes).toEqual(["attention 근거 문장"]);
-  });
-
-  it("ingestPassB: 재실행이 quotes 없는 기존 링크를 채운다(재실행 복구 — task·method 동형, 재제안·재카운트 없음)", async () => {
-    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
-    const [m] = await db.insert(methods).values({ cwcId: "m1", name: "Attention", slug: "attention" }).returning();
-    // 구 링크(quotes 도입 전 note_auto) — quotes null
-    await db.insert(paperTasks).values({ paperId: paper.id, taskId: t.id, isPrimary: false, source: "note_auto" });
-    await db.insert(paperMethods).values({ paperId: paper.id, methodId: m.id, source: "note_auto" });
-    const raw = JSON.stringify({
-      areaSuggest: null,
-      taskLinks: [{ slug: "retrieval", reason: "r", quotes: ["채워질 인용"], isNew: false }],
-      conceptLinks: [{ slug: "attention", reason: "r", quotes: ["채워질 인용 m"], isNew: false }],
-    });
-    const res = await ingestPassB(db, paper.id, raw);
-    expect(res.autoApplied).toBe(0); // 새 링크는 없다 — 기존 행 보강일 뿐(카운터 불변)
-    expect(res.deposited).toBe(0); // 재제안 방지(A-2)도 유지 — 인박스에 안 쌓인다
-    expect(await db.select().from(classifyInbox)).toHaveLength(0);
-    const [tl] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, paper.id), eq(paperTasks.taskId, t.id)));
-    expect(tl.quotes).toEqual(["채워질 인용"]);
-    expect(tl.source).toBe("note_auto"); // quotes 외 컬럼 불변
-    const [ml] = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, paper.id), eq(paperMethods.methodId, m.id)));
-    expect(ml.quotes).toEqual(["채워질 인용 m"]);
-  });
-
-  it("ingestPassB: 이미 quotes가 있는 링크는 재실행이 덮지 않는다(coalesce 기존 우선)", async () => {
-    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
-    const [m] = await db.insert(methods).values({ cwcId: "m1", name: "Attention", slug: "attention" }).returning();
-    await db.insert(paperTasks).values({ paperId: paper.id, taskId: t.id, isPrimary: false, source: "note_auto", quotes: ["원본"] });
-    await db.insert(paperMethods).values({ paperId: paper.id, methodId: m.id, source: "note_auto", quotes: ["원본 m"] });
-    const raw = JSON.stringify({
-      areaSuggest: null,
-      taskLinks: [{ slug: "retrieval", reason: "r", quotes: ["다른 인용"], isNew: false }],
-      conceptLinks: [{ slug: "attention", reason: "r", quotes: ["다른 인용 m"], isNew: false }],
-    });
-    await ingestPassB(db, paper.id, raw);
-    const [tl] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, paper.id), eq(paperTasks.taskId, t.id)));
-    expect(tl.quotes).toEqual(["원본"]);
-    const [ml] = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, paper.id), eq(paperMethods.methodId, m.id)));
-    expect(ml.quotes).toEqual(["원본 m"]);
-  });
-
-  it("ingestPassB: quotes 빈 제안은 []가 아니라 null로 착지(빈 배열이 이후 재충전을 막지 않게 — task·method 동형)", async () => {
-    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
-    const [m] = await db.insert(methods).values({ cwcId: "m1", name: "Attention", slug: "attention" }).returning();
-    // reason만 있고 quotes는 빈 제안 — 파서는 살리지만(근거=reason) 저장은 null이어야 한다.
-    const raw = JSON.stringify({
-      areaSuggest: null,
-      taskLinks: [{ slug: "retrieval", reason: "r", quotes: [], isNew: false }],
-      conceptLinks: [{ slug: "attention", reason: "r", quotes: [], isNew: false }],
-    });
-    await ingestPassB(db, paper.id, raw);
-    const [tl] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, paper.id), eq(paperTasks.taskId, t.id)));
-    expect(tl.quotes).toBeNull();
-    const [ml] = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, paper.id), eq(paperMethods.methodId, m.id)));
-    expect(ml.quotes).toBeNull();
-  });
-
-  it("ingestPassB: 이미 링크된 slug라도 rejected/pending 카드가 있으면 재충전(quotes 채움)도 건너뛴다(§5d 가드가 coalesce 복구보다 우선 — task·method 동형)", async () => {
-    // A-2 필터 이동으로 이미 링크된 제안도 upsert 루프에 도달하게 됐다(재실행 복구 경로). 그 앞에 선
-    // §5d 가드가 이제 "자동 적용 차단"만이 아니라 "기존 링크 재충전 차단"까지 뜻한다 — 그 넓어진
-    // 의미를 여기서 못박는다: 거절/pending 기억이 있으면 quotes null인 기존 링크도 보수적으로 안 채운다.
-    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
-    const [m] = await db.insert(methods).values({ cwcId: "m1", name: "Attention", slug: "attention" }).returning();
-    await db.insert(paperTasks).values({ paperId: paper.id, taskId: t.id, source: "note_auto" }); // quotes null
-    await db.insert(paperMethods).values({ paperId: paper.id, methodId: m.id, source: "note_auto" }); // quotes null
-    await db.insert(classifyInbox).values([
-      { kind: "note_task_link", status: "rejected", payload: { paperId: paper.id, slug: "retrieval" } },
-      { kind: "note_concept_link", status: "pending", payload: { paperId: paper.id, slug: "attention" } },
-    ]);
-    const raw = JSON.stringify({
-      areaSuggest: null,
-      taskLinks: [{ slug: "retrieval", reason: "r", quotes: ["채우려는 인용"], isNew: false }],
-      conceptLinks: [{ slug: "attention", reason: "r", quotes: ["채우려는 인용 m"], isNew: false }],
-    });
-    const res = await ingestPassB(db, paper.id, raw);
-    expect(res.skippedRejected).toBe(2);
-    expect(res.autoApplied).toBe(0);
+  it("ingestPassB: 제안이 0건이어도 passBVersion을 기록한다(빈 출력도 정상 처리 — 재실행 방지)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "x" }).returning();
+    await ingestPassA(db, p.id, RAW_A, { model: "opus", effort: "cli-default", contextSnapshot: {} });
+    const res = await ingestPassB(db, p.id, JSON.stringify({ areaSuggest: null, taskLinks: [], conceptLinks: [] }));
     expect(res.deposited).toBe(0);
-    const [tl] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, paper.id), eq(paperTasks.taskId, t.id)));
-    expect(tl.quotes).toBeNull(); // 거절 기억이 있는 링크는 재충전하지 않는다
-    const [ml] = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, paper.id), eq(paperMethods.methodId, m.id)));
-    expect(ml.quotes).toBeNull();
+    const [row] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
+    expect(row.passBVersion).toBe(PASS_B_VERSION);
   });
+});
 
-  it("ingestPassB: isNew=true라도 이미 연결된 slug는 인박스에 적립하지 않는다(task·method 동형 — 구 사전 필터의 적립 보호 유지)", async () => {
+// ── 공통 채널 루프 계약(E-Task 2) — 3채널 전부 같은 단언, 시드 차이는 픽스처 필드 ────────────────
+
+type IngestFx = {
+  key: "task" | "concept" | "benchmark";
+  kind: "note_task_link" | "note_concept_link" | "note_benchmark_link";
+  raw: (proposals: unknown[]) => string;
+  seedEntity: (db: TestDb, slug: string, name: string) => Promise<{ id: string }>;
+  /** dedup 어휘(active 카탈로그)에 안 잡히는 엔티티 시드 — 적립 보호 테스트용: active면 dedup이
+   *  slug 동일을 먼저 isNew=false로 강등해 적립 가드에 도달하지 못한다. linked 대조는 status 무관이라
+   *  isNew=true인 채 "이미 링크됨"에 걸리는 실제 갈래는 non-active 링크다(task는 dedup 자체가 없어
+   *  일반 시드 그대로 — 채널 차이의 표면화). */
+  seedEntityOutsideDedupVocab: (db: TestDb, slug: string) => Promise<{ id: string }>;
+  seedLink: (db: TestDb, paperId: string, entityId: string, quotes?: string[]) => Promise<void>;
+  readLink: (db: TestDb, paperId: string, entityId: string) => Promise<{ source: string; quotes: string[] | null } | undefined>;
+};
+
+const INGEST_FIXTURES: IngestFx[] = [
+  {
+    key: "task", kind: "note_task_link",
+    raw: (proposals) => JSON.stringify({ areaSuggest: null, taskLinks: proposals, conceptLinks: [] }),
+    seedEntity: async (db, slug, name) => (await db.insert(tasks).values({ name, slug }).returning())[0],
+    seedEntityOutsideDedupVocab: async (db, slug) => (await db.insert(tasks).values({ name: slug, slug }).returning())[0],
+    seedLink: async (db, paperId, entityId, quotes) => {
+      await db.insert(paperTasks).values({ paperId, taskId: entityId, source: "note_auto", quotes });
+    },
+    readLink: async (db, paperId, entityId) =>
+      (await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.taskId, entityId))))[0],
+  },
+  {
+    key: "concept", kind: "note_concept_link",
+    raw: (proposals) => JSON.stringify({ areaSuggest: null, taskLinks: [], conceptLinks: proposals }),
+    seedEntity: async (db, slug, name) => (await db.insert(methods).values({ name, slug }).returning())[0],
+    seedEntityOutsideDedupVocab: async (db, slug) =>
+      (await db.insert(methods).values({ name: slug, slug, origin: "promoted", status: "pending" }).returning())[0],
+    seedLink: async (db, paperId, entityId, quotes) => {
+      await db.insert(paperMethods).values({ paperId, methodId: entityId, source: "note_auto", quotes });
+    },
+    readLink: async (db, paperId, entityId) =>
+      (await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, paperId), eq(paperMethods.methodId, entityId))))[0],
+  },
+  {
+    key: "benchmark", kind: "note_benchmark_link",
+    raw: (proposals) => JSON.stringify({ areaSuggest: null, taskLinks: [], conceptLinks: [], benchmarkLinks: proposals }),
+    seedEntity: async (db, slug, name) => (await db.insert(benchmarks).values({ name, slug, origin: "cwc" }).returning())[0],
+    seedEntityOutsideDedupVocab: async (db, slug) =>
+      (await db.insert(benchmarks).values({ name: slug, slug, origin: "cwc", status: "merged" }).returning())[0],
+    seedLink: async (db, paperId, entityId, quotes) => {
+      await db.insert(paperBenchmarks).values({ paperId, benchmarkId: entityId, source: "note_auto", quotes });
+    },
+    readLink: async (db, paperId, entityId) =>
+      (await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, paperId), eq(paperBenchmarks.benchmarkId, entityId))))[0],
+  },
+];
+
+describe.each(INGEST_FIXTURES)("ingestPassB 공통 채널 루프 — $key", (fx) => {
+  it("기존 어휘 언급(isNew=false)은 자동 링크(note_auto·quotes 동승), 발명(isNew=true)은 인박스 카드", async () => {
     const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "T Linked", slug: "t-linked" }).returning();
-    // 개념 쪽은 non-active(pending)로 시드 — active면 dedup(resolveNewConcepts, active만 대조)이
-    // slug 동일을 먼저 isNew=false로 강등해 이 적립 가드에 도달하지 못한다. linkedConcepts 대조는
-    // status 무관이라, isNew=true인 채 "이미 링크됨"에 걸리는 실제 갈래는 non-active 링크다.
-    const [m] = await db.insert(methods).values({ cwcId: "m1", name: "C Linked", slug: "c-linked", status: "pending" }).returning();
-    await db.insert(paperTasks).values({ paperId: paper.id, taskId: t.id });
-    await db.insert(paperMethods).values({ paperId: paper.id, methodId: m.id });
-    const raw = JSON.stringify({
-      areaSuggest: null,
-      taskLinks: [{ slug: "t-linked", reason: "r", quotes: ["q"], isNew: true }],
-      conceptLinks: [{ slug: "c-linked", reason: "r", quotes: ["q"], isNew: true }],
-    });
-    const res = await ingestPassB(db, paper.id, raw);
-    expect(res.deposited).toBe(0);
-    expect(res.autoApplied).toBe(0);
-    expect(await db.select().from(classifyInbox)).toHaveLength(0);
-  });
-
-  // ── 벤치마크 채널(벤치마크 엔티티 Task 4·h1-6) — 개념 채널과 완전 동형 ──────────────
-  // raw에 benchmarkLinks만 싣는 헬퍼 — 개념·태스크 채널이 비어 있어도 벤치마크 루프는 독립 동작해야 한다.
-  const rawBench = (benchmarkLinks: unknown[]) =>
-    JSON.stringify({ areaSuggest: null, taskLinks: [], conceptLinks: [], benchmarkLinks });
-
-  it("ingestPassB: 기존 벤치마크 어휘 언급은 자동 링크(note_auto·quotes 동반), 발명은 note_benchmark_link 카드", async () => {
-    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    const [b] = await db.insert(benchmarks).values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc" }).returning();
-    const res = await ingestPassB(db, paper.id, rawBench([
-      { slug: "aime-2024", reason: "수학 평가", quotes: ["evaluated on AIME 2024"], isNew: false },
-      { slug: "brand-new-bench", reason: "신규", quotes: ["q"], isNew: true },
+    const e = await fx.seedEntity(db, "existing-entry", "Existing Entry");
+    const res = await ingestPassB(db, paper.id, fx.raw([
+      { slug: "existing-entry", reason: "r", quotes: ["근거 인용"], isNew: false },
+      { slug: "brand-new-entry", reason: "신규", quotes: ["q"], isNew: true },
     ]));
-    expect(res.autoApplied).toBe(1); // 기존 어휘 즉시 링크(개념 동형)
+    expect(res.autoApplied).toBe(1); // 기존 어휘 즉시 링크
     expect(res.deposited).toBe(1); // 발명만 인박스
-    const [link] = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, paper.id), eq(paperBenchmarks.benchmarkId, b.id)));
-    expect(link.source).toBe("note_auto");
-    expect(link.quotes).toEqual(["evaluated on AIME 2024"]);
+    const link = await fx.readLink(db, paper.id, e.id);
+    expect(link!.source).toBe("note_auto");
+    expect(link!.quotes).toEqual(["근거 인용"]);
     const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
     expect(pend).toHaveLength(1);
-    expect(pend[0].kind).toBe("note_benchmark_link");
-    expect((pend[0].payload as { slug: string; isNew: boolean }).slug).toBe("brand-new-bench");
+    expect(pend[0].kind).toBe(fx.kind);
+    expect((pend[0].payload as { slug: string; isNew: boolean }).slug).toBe("brand-new-entry");
     expect((pend[0].payload as { slug: string; isNew: boolean }).isNew).toBe(true);
   });
 
-  it("ingestPassB: 재실행이 quotes 없는 벤치마크 링크를 채우되 이미 있으면 덮지 않는다(coalesce — 개념 동형)", async () => {
+  it("재실행이 quotes 없는 기존 링크만 채우고(coalesce) 있으면 안 덮으며, 재제안·재카운트 없음", async () => {
     const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    const [bFill] = await db.insert(benchmarks).values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc" }).returning();
-    const [bKeep] = await db.insert(benchmarks).values({ name: "GSM8K", slug: "gsm8k", origin: "cwc" }).returning();
-    await db.insert(paperBenchmarks).values({ paperId: paper.id, benchmarkId: bFill.id, source: "note_auto" }); // quotes null(구 링크)
-    await db.insert(paperBenchmarks).values({ paperId: paper.id, benchmarkId: bKeep.id, source: "note_auto", quotes: ["원본 b"] });
-    const res = await ingestPassB(db, paper.id, rawBench([
-      { slug: "aime-2024", reason: "r", quotes: ["채워질 인용 b"], isNew: false },
-      { slug: "gsm8k", reason: "r", quotes: ["다른 인용 b"], isNew: false },
+    const eFill = await fx.seedEntity(db, "fill-entry", "Fill");
+    const eKeep = await fx.seedEntity(db, "keep-entry", "Keep");
+    await fx.seedLink(db, paper.id, eFill.id); // quotes null(구 링크)
+    await fx.seedLink(db, paper.id, eKeep.id, ["원본"]);
+    const res = await ingestPassB(db, paper.id, fx.raw([
+      { slug: "fill-entry", reason: "r", quotes: ["채워질 인용"], isNew: false },
+      { slug: "keep-entry", reason: "r", quotes: ["다른 인용"], isNew: false },
     ]));
     expect(res.autoApplied).toBe(0); // 기존 링크 보강은 즉시 링크 건수가 아니다(카운터 의미 보존)
-    expect(res.deposited).toBe(0); // 재제안도 없다(A-2 동형)
-    const [lFill] = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, paper.id), eq(paperBenchmarks.benchmarkId, bFill.id)));
-    expect(lFill.quotes).toEqual(["채워질 인용 b"]); // null → 채움(재실행 복구)
-    expect(lFill.source).toBe("note_auto"); // quotes 외 컬럼 불변
-    const [lKeep] = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, paper.id), eq(paperBenchmarks.benchmarkId, bKeep.id)));
-    expect(lKeep.quotes).toEqual(["원본 b"]); // 기존 quotes는 안 덮는다
+    expect(res.deposited).toBe(0); // 재제안 방지(A-2)도 유지 — 인박스에 안 쌓인다
+    expect(await db.select().from(classifyInbox)).toHaveLength(0);
+    const lFill = await fx.readLink(db, paper.id, eFill.id);
+    expect(lFill!.quotes).toEqual(["채워질 인용"]); // null → 채움(재실행 복구)
+    expect(lFill!.source).toBe("note_auto"); // quotes 외 컬럼 불변
+    const lKeep = await fx.readLink(db, paper.id, eKeep.id);
+    expect(lKeep!.quotes).toEqual(["원본"]); // 기존 quotes는 안 덮는다
   });
 
-  it("ingestPassB: 거절/pending 벤치마크 카드가 있으면 자동 적용·재충전 모두 건너뛴다(§5d 동형)", async () => {
+  it("거절/pending 카드가 있는 (paperId,kind,slug)는 자동 적용·재충전 모두 건너뛴다(§5d 거절 기억)", async () => {
+    // §5d 가드는 "자동 적용 차단"만이 아니라 "기존 링크 재충전 차단"까지 뜻한다 — 거절/pending 기억이
+    // 있으면 quotes null인 기존 링크도 보수적으로 안 채운다(A-2 필터 이동으로 넓어진 의미의 핀).
     const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    const [b] = await db.insert(benchmarks).values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc" }).returning();
-    await db.insert(classifyInbox).values({
-      kind: "note_benchmark_link", status: "rejected", payload: { paperId: paper.id, slug: "aime-2024" },
-    });
-    const res = await ingestPassB(db, paper.id, rawBench([{ slug: "aime-2024", reason: "r", quotes: ["q"], isNew: false }]));
-    expect(res.skippedRejected).toBe(1);
-    expect(res.autoApplied).toBe(0);
-    expect(res.deposited).toBe(0);
-    const linked = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, paper.id), eq(paperBenchmarks.benchmarkId, b.id)));
-    expect(linked).toHaveLength(0); // 거절된 링크가 부활하면 안 된다
-  });
-
-  it("ingestPassB: isNew=false인데 미존재·merged 벤치마크 slug는 드롭(skippedUnknown — active만 자동 링크 대상)", async () => {
-    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    await db.insert(benchmarks).values({ name: "Dead", slug: "dead-bench", origin: "cwc", status: "merged" });
-    const res = await ingestPassB(db, paper.id, rawBench([
-      { slug: "ghost-bench", reason: "r", quotes: ["q"], isNew: false },
-      { slug: "dead-bench", reason: "r", quotes: ["q"], isNew: false },
+    const eRej = await fx.seedEntity(db, "rejected-entry", "Rej");
+    const ePend = await fx.seedEntity(db, "pending-entry", "Pend");
+    await fx.seedLink(db, paper.id, eRej.id); // quotes null — 재충전 후보
+    await db.insert(classifyInbox).values([
+      { kind: fx.kind, status: "rejected", payload: { paperId: paper.id, slug: "rejected-entry" } },
+      { kind: fx.kind, status: "pending", payload: { paperId: paper.id, slug: "pending-entry" } },
+    ]);
+    const res = await ingestPassB(db, paper.id, fx.raw([
+      { slug: "rejected-entry", reason: "r", quotes: ["채우려는 인용"], isNew: false },
+      { slug: "pending-entry", reason: "r", quotes: ["q"], isNew: false },
     ]));
-    expect(res.skippedUnknown).toBe(2);
+    expect(res.skippedRejected).toBe(2);
     expect(res.autoApplied).toBe(0);
     expect(res.deposited).toBe(0);
-    expect(await db.select().from(paperBenchmarks)).toHaveLength(0);
+    const lRej = await fx.readLink(db, paper.id, eRej.id);
+    expect(lRej!.quotes).toBeNull(); // 거절 기억이 있는 링크는 재충전하지 않는다
+    expect(await fx.readLink(db, paper.id, ePend.id)).toBeUndefined(); // 거절된 링크가 부활하면 안 된다
+  });
+
+  it("isNew=false인데 slug 미존재면 드롭(skippedUnknown — 인박스 적립 안 함·승인 불가 제안 차단)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const res = await ingestPassB(db, paper.id, fx.raw([{ slug: "ghost-entry", reason: "r", quotes: ["q"], isNew: false }]));
+    expect(res.deposited).toBe(0);
+    expect(res.autoApplied).toBe(0);
+    expect(res.skippedUnknown).toBe(1);
     expect(await db.select().from(classifyInbox)).toHaveLength(0);
   });
 
-  it("ingestPassB: 벤치마크 패밀리 접미(-hard 등)는 기존 벤치마크로 접지 않는다 — 카드로 적립(리뷰 반영: prefix 접기 없음)", async () => {
+  it("isNew=true라도 이미 연결된 slug는 인박스에 적립하지 않는다(적립 보호 — A-2·§1)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const e = await fx.seedEntityOutsideDedupVocab(db, "already-linked");
+    await fx.seedLink(db, paper.id, e.id);
+    const res = await ingestPassB(db, paper.id, fx.raw([{ slug: "already-linked", reason: "r", quotes: ["q"], isNew: true }]));
+    expect(res.deposited).toBe(0);
+    expect(res.autoApplied).toBe(0);
+    expect(await db.select().from(classifyInbox)).toHaveLength(0);
+  });
+});
+
+// ── 채널별 차이 계약 — 기술자 필드가 갈리는 지점만(스펙 §3 "차이는 기술자 필드로 표면화"의 테스트판) ──
+
+describe("ingestPassB 채널 차이 계약", () => {
+  it("task: 자동 링크는 isPrimary=false — 선행 primary 유무 불문(Area 파생 불간섭·§5f #5)", async () => {
+    // 논문 1 — 선행 primary 보유: 기존 primary 불변·새 링크 false.
+    const [p1] = await db.insert(papers).values({ title: "P1", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
+    const [prim] = await db.insert(tasks).values({ cwcId: "c0", name: "Prim", slug: "prim" }).returning();
+    await db.insert(paperTasks).values({ paperId: p1.id, taskId: prim.id, isPrimary: true, source: "cwc" });
+    const raw = JSON.stringify({ areaSuggest: null, taskLinks: [{ slug: "retrieval", reason: "r", quotes: ["q"], isNew: false }], conceptLinks: [] });
+    await ingestPassB(db, p1.id, raw);
+    const [l1] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p1.id), eq(paperTasks.taskId, t.id)));
+    expect(l1.source).toBe("note_auto");
+    expect(l1.isPrimary).toBe(false);
+    // 논문 2 — primary 없음: 그래도 false(자동 적용은 primary를 절대 세우지 않는다).
+    const [p2] = await db.insert(papers).values({ title: "P2", status: "ready" }).returning();
+    await ingestPassB(db, p2.id, raw);
+    const [l2] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p2.id), eq(paperTasks.taskId, t.id)));
+    expect(l2.isPrimary).toBe(false);
+  });
+
+  // E-Task 2 신규 핀: task 채널엔 dedup 게이트가 없다(기술자 dedup: null — 스펙 §3 문언과 달리 실코드
+  // 실측·순수 리팩터라 게이트를 켜지 않았다). 개념이라면 prefix 접기로 자동 링크로 강등됐을 입력이
+  // task에서는 발명 카드로 적립된다 — 게이트가 조용히 생기면 여기가 빨개진다.
+  it("task: dedup 게이트 없음 — 기존 태스크의 prefix 확장 slug도 접지 않고 발명 카드로 적립한다", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [t] = await db.insert(tasks).values({ name: "Language Modelling", slug: "language-modelling" }).returning();
+    const raw = JSON.stringify({
+      areaSuggest: null, taskLinks: [{ slug: "language-modelling-lm", reason: "r", quotes: ["q"], isNew: true }], conceptLinks: [],
+    });
+    const res = await ingestPassB(db, paper.id, raw);
+    expect(res.autoApplied).toBe(0); // 접혔다면 기존 태스크로 자동 링크됐을 것
+    expect(res.deposited).toBe(1);
+    expect(await db.select().from(paperTasks).where(eq(paperTasks.taskId, t.id))).toHaveLength(0);
+    const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
+    expect((pend[0].payload as { slug: string }).slug).toBe("language-modelling-lm");
+  });
+
+  // E-Task 2 신규 핀: 개념 dedup의 인입 배선(기술자 dedup 필드 — resolveNewConcepts·prefix 접기 켬).
+  // 구 스위트는 개념 쪽 인입 강등을 직접 핀하지 않았다(벤치마크 alias 강등만 있었다) — 기술자화로
+  // 채널별 dedup이 필드 하나가 된 지금, 배선이 빠지면 빨개질 대표 1건을 채널마다 둔다.
+  it("concept: isNew=true라도 prefix 확장 관계면 기존 active로 강등해 자동 링크(resolveNewConcepts 배선)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [m] = await db.insert(methods).values({ cwcId: "m1", name: "Multi-latent Attention (MLA)", slug: "multi-latent-attention-mla" }).returning();
+    const raw = JSON.stringify({
+      areaSuggest: null, taskLinks: [], conceptLinks: [{ slug: "multi-latent-attention", reason: "r", quotes: ["q"], isNew: true }],
+    });
+    const res = await ingestPassB(db, paper.id, raw);
+    expect(res.autoApplied).toBe(1); // 발명이 아니라 기존 개념의 prefix 확장 — 강등 후 자동 링크
+    expect(res.deposited).toBe(0);
+    const [link] = await db.select().from(paperMethods).where(and(eq(paperMethods.paperId, paper.id), eq(paperMethods.methodId, m.id)));
+    expect(link.source).toBe("note_auto");
+  });
+
+  it("benchmark: isNew=true라도 표기 변형이 기존 active와 접히면 강등해 자동 링크(alias 히트 — resolveNewBenchmarks 배선)", async () => {
+    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [b] = await db.insert(benchmarks).values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc", aliases: ["aime24"] }).returning();
+    const raw = JSON.stringify({ areaSuggest: null, taskLinks: [], conceptLinks: [], benchmarkLinks: [{ slug: "aime24", reason: "r", quotes: ["q"], isNew: true }] });
+    const res = await ingestPassB(db, paper.id, raw);
+    expect(res.autoApplied).toBe(1); // 발명이 아니라 기존 어휘의 표기 변형 — alias 히트로 강등
+    expect(res.deposited).toBe(0);
+    const [link] = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, paper.id), eq(paperBenchmarks.benchmarkId, b.id)));
+    expect(link.source).toBe("note_auto");
+  });
+
+  it("benchmark: 패밀리 접미(-hard 등)는 기존 벤치마크로 접지 않는다 — 카드로 적립(prefix 접기 없음·리뷰 실측 5쌍)", async () => {
     const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
     const [b] = await db.insert(benchmarks).values({ name: "BIG-bench", slug: "big-bench", origin: "cwc" }).returning();
-    const res = await ingestPassB(db, paper.id, rawBench([{ slug: "big-bench-hard", reason: "r", quotes: ["q"], isNew: true }]));
+    const raw = JSON.stringify({ areaSuggest: null, taskLinks: [], conceptLinks: [], benchmarkLinks: [{ slug: "big-bench-hard", reason: "r", quotes: ["q"], isNew: true }] });
+    const res = await ingestPassB(db, paper.id, raw);
     // BBH는 BIG-bench의 표기 변형이 아니라 별개 벤치마크 — 접히면 카드조차 없이 잘못된 자동 링크가 된다.
     expect(res.autoApplied).toBe(0);
     expect(res.deposited).toBe(1);
@@ -475,34 +438,15 @@ describe("ingest-note", () => {
     expect((pend[0].payload as { slug: string }).slug).toBe("big-bench-hard");
   });
 
-  it("ingestPassB: isNew=true라도 표기 변형이 기존 active 벤치마크와 접히면 강등해 자동 링크(dedup 게이트 동형)", async () => {
+  it("benchmark: isNew=false인데 merged slug면 드롭(skippedUnknown — statusCol 채널은 active만 자동 링크 대상)", async () => {
     const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    const [b] = await db.insert(benchmarks).values({ name: "AIME 2024", slug: "aime-2024", origin: "cwc", aliases: ["aime24"] }).returning();
-    const res = await ingestPassB(db, paper.id, rawBench([{ slug: "aime24", reason: "r", quotes: ["q"], isNew: true }]));
-    expect(res.autoApplied).toBe(1); // 발명이 아니라 기존 어휘의 표기 변형 — alias 히트로 강등
-    expect(res.deposited).toBe(0);
-    const [link] = await db.select().from(paperBenchmarks).where(and(eq(paperBenchmarks.paperId, paper.id), eq(paperBenchmarks.benchmarkId, b.id)));
-    expect(link.source).toBe("note_auto");
-  });
-
-  it("ingestPassB: isNew=true라도 이미 링크된 벤치마크 slug는 인박스에 적립하지 않는다(적립 보호 동형)", async () => {
-    const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    // merged로 시드 — active면 dedup(active 대조)이 먼저 isNew=false로 강등해 이 가드에 도달하지 못한다
-    // (개념 쪽 non-active 시드와 같은 이유 — linked 대조는 status 무관이라 실제 갈래는 non-active 링크).
-    const [b] = await db.insert(benchmarks).values({ name: "Dead", slug: "dead-bench", origin: "cwc", status: "merged" }).returning();
-    await db.insert(paperBenchmarks).values({ paperId: paper.id, benchmarkId: b.id, source: "cwc" });
-    const res = await ingestPassB(db, paper.id, rawBench([{ slug: "dead-bench", reason: "r", quotes: ["q"], isNew: true }]));
-    expect(res.deposited).toBe(0);
+    await db.insert(benchmarks).values({ name: "Dead", slug: "dead-bench", origin: "cwc", status: "merged" });
+    const raw = JSON.stringify({ areaSuggest: null, taskLinks: [], conceptLinks: [], benchmarkLinks: [{ slug: "dead-bench", reason: "r", quotes: ["q"], isNew: false }] });
+    const res = await ingestPassB(db, paper.id, raw);
+    expect(res.skippedUnknown).toBe(1);
     expect(res.autoApplied).toBe(0);
-    expect(await db.select().from(classifyInbox)).toHaveLength(0);
-  });
-
-  it("ingestPassB: 제안이 0건이어도 passBVersion을 기록한다(빈 출력도 정상 처리 — 재실행 방지)", async () => {
-    const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "x" }).returning();
-    await ingestPassA(db, p.id, RAW_A, { model: "opus", effort: "cli-default", contextSnapshot: {} });
-    const res = await ingestPassB(db, p.id, JSON.stringify({ areaSuggest: null, taskLinks: [], conceptLinks: [] }));
     expect(res.deposited).toBe(0);
-    const [row] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
-    expect(row.passBVersion).toBe(PASS_B_VERSION);
+    expect(await db.select().from(paperBenchmarks)).toHaveLength(0);
+    expect(await db.select().from(classifyInbox)).toHaveLength(0);
   });
 });

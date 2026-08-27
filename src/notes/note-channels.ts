@@ -1,0 +1,293 @@
+/**
+ * Pass B 채널 디스크립터 — task·concept·benchmark 링크 채널의 단일 원천(E-Task 2 · 스펙 §3).
+ *
+ * 계약: **채널 +1 = 기술자 1개 + 그 채널의 계약 테스트.** 소비처 세 곳 — 인입 루프(ingest-note.ts
+ * ingestPassB)·승인(approve-suggestion.ts approveNoteLink)·컨텍스트 linked 조회(context-package.ts) —
+ * 은 전부 NOTE_CHANNELS 순회/조회라, 기술자를 하나 더 놓으면 그 세 자리는 코드 무변으로 수용한다.
+ * 전에는 채널 +1 = 동형 루프·함수 복붙 +150줄이었다(위험 대장 R6 — 벤치마크판 주석이 "완전 동형" 자인).
+ * 전수성은 tsc가 강제한다: NOTE_INBOX_KINDS에 kind가 늘면 NoteChannelKey가 늘고, 아래
+ * _noteChannelExhaustive 트립와이어·NOTE_CHANNEL_BY_INBOX_KIND satisfies가 빨개진다.
+ *
+ * **채널 간 차이는 전부 기술자 필드로 표면화한다(숨은 if 금지 — 스펙 §8).** 세 채널이 실제로 다른 것:
+ *   - dedup 게이트: concept=resolveNewConcepts(prefix 접기 켬) · benchmark=resolveNewBenchmarks
+ *     (prefix 접기 끔 — -hard/-verified는 별개 벤치마크) · **task=null(게이트 자체가 없다)**.
+ *     ⚠ 스펙 §3 예시 문언은 "task/concept=resolveNewConcepts"라 적었지만 **실코드 실측은 task 무게이트**다
+ *     (구 ingestPassB는 out.taskLinks를 그대로 썼고 구 approveNoteTaskLink에 dedup 재통과가 없었다).
+ *     순수 리팩터 계약(동작 바이트 불변)이 우선이므로 게이트를 새로 켜지 않고 null로 정직하게 적는다.
+ *   - 승인 신규 생성 정책: task=origin "approved"·status 없음 / concept·benchmark=origin "promoted"·
+ *     status "active"(§5e 승격 어휘). cwcId 컬럼은 benchmarks에만 없다.
+ *   - 승인 링크 정책: task=source "manual"·isPrimary 계산·재승인 시 source 승격 / concept·benchmark=
+ *     source "note"·source 불변(quotes만 coalesce).
+ *   - statusCol: tasks엔 status 컬럼 자체가 없다(null) — 전 행이 조회·링크 대상. merged 가드
+ *     (dead-pointer 차단)는 statusCol 있는 채널에서만 성립한다.
+ *
+ * 컴파일 실험 실측(E-Task 2 Step 4 — 임시 4번째 채널 "note_author_link" 스텁, E5 체크리스트 재료):
+ * tsc가 강제한 자리 = 여기 트립와이어·BY_INBOX_KIND 2곳 + schema classify_inbox kind enum 소비 4곳
+ * (ingest-note §5d inArray·적립 insert / context-package 거절 피드 / inbox-data nav 뱃지 /
+ * corpus/delete-paper 청소). 스텁+schema enum만 넣으면 인입 루프·승인 골격·라우트 디스패치·linked
+ * 순회는 **코드 무변으로 수용**. 수동 잔류 = SystemPackage 키·프롬프트 어휘·EntityKind 축(스텁도
+ * entityKind는 기존 3종을 빌려야 했다 — 새 엔티티 kind는 E-Task 1 축 확장이 선행).
+ *
+ * 축 구분: 채널 kind 어휘(note_task_link류 — classify_inbox.kind)와 EntityKind(entity_sections 다형
+ * 축 — E-Task 1)는 **별개 축**이다. concept 채널의 엔티티 kind가 "method"인 데서 보이듯 1:1 대응이
+ * 어긋나 있어, 채널→EntityKind는 entityKind **매핑 필드**로 명시한다. 테이블·컬럼 좌표는 그 매핑으로
+ * ENTITY_KIND_TABLES(E-Task 1)를 재사용한다 — 같은 실물을 두 벌 선언하지 않는다.
+ *
+ * 서버 전용: drizzle 테이블 실물(값)을 든다 — entity-kind-tables.ts와 같은 분리 규율(클라 금지).
+ */
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { and, eq, sql } from "drizzle-orm";
+import { tasks, methods, benchmarks, paperTasks, paperMethods, paperBenchmarks } from "@/db/schema";
+import type { Db } from "@/db/client";
+import { ENTITY_KIND_TABLES } from "@/classify/entity-kind-tables";
+import type { EntityKind } from "@/classify/entity-description";
+import { resolveNewConcepts, resolveNewBenchmarks } from "./concept-dedup";
+import type { NoteProposal, PassBOutput } from "./types";
+
+/** note_* 인박스 kind 4종 — 단일 원천(SSOT). 적립은 ingestPassB, 노출은 H-2a부터 갈린다:
+ *  classify GET(4섹션)은 전량 제외 · status-data(nav 뱃지)는 note_area_suggest만 제외(link 3종은 포함)
+ *  · inbox-data는 link 3종을 별도 쿼리로 노출(area_suggest는 §5e에 따라 제외).
+ *  (E-Task 2에서 ingest-note.ts → 여기로 이사 — 채널 축의 집이 이 모듈이다. ingest-note가 재수출한다.) */
+export const NOTE_INBOX_KINDS = ["note_area_suggest", "note_task_link", "note_concept_link", "note_benchmark_link"] as const;
+
+/** kind별 이름 접근자 — 값의 단일 원천은 NOTE_INBOX_KINDS. 승인분 백필(corpus/backfill-link-quotes.ts)이
+ *  같은 문자열을 재타이핑하지 않도록 여기서 export한다(어긋나면 백필이 조용히 0건이 된다). */
+export const KIND_OF = { area: NOTE_INBOX_KINDS[0], task: NOTE_INBOX_KINDS[1], concept: NOTE_INBOX_KINDS[2], benchmark: NOTE_INBOX_KINDS[3] } as const;
+
+/** 채널 축 키 — KIND_OF에서 파생하되 area는 제외한다(area_suggest는 링크 채널이 아니다: 카드 적립만
+ *  있고 엔티티·링크 테이블·개별 승인이 없다 — §5e). KIND_OF에 키가 늘면 여기가 늘고, 아래
+ *  전수성 트립와이어가 새 기술자를 강제한다. */
+export type NoteChannelKey = Exclude<keyof typeof KIND_OF, "area">;
+export type NoteLinkInboxKind = (typeof KIND_OF)[NoteChannelKey];
+
+export type NoteEntityRow = { id: string; slug: string; name: string };
+/** 링크 한 건의 채널 무관 재료 — quotes는 이미 정규화된 값([]→null: []를 저장하면 coalesce가
+ *  non-null로 보고 이후 재충전을 막는다 — 정규화는 호출부(ingestPassB·quotesOf)의 몫). */
+export type NoteLinkValues = { paperId: string; entityId: string; quotes: string[] | null };
+
+/**
+ * 채널 하나 몫의 계약. K가 key·inboxKind 짝을 타입으로 묶는다(task 기술자에 concept kind를 꽂으면 빨강).
+ * 쓰기(insert*)가 데이터가 아니라 **클로저**인 이유: drizzle insert의 values() 키가 테이블별 TS 프로퍼티
+ * (taskId/methodId/benchmarkId)라 공통 코드로는 타입이 안 선다 — 대신 채널별 차이 값(origin·source·
+ * isPrimary·coalesce set)이 기술자 리터럴 안에 그대로 보이므로 표면화 원칙은 지켜진다. 읽기는 전부
+ * ENTITY_KIND_TABLES 좌표를 쓰는 공통 헬퍼(아래 findLinkableEntity류)다.
+ */
+export type NoteChannel<K extends NoteChannelKey = NoteChannelKey> = {
+  key: K;
+  /** 인박스 카드 kind(classify_inbox.kind 어휘 — payload 형상은 3채널 동형: {paperId, slug, reason, quotes, isNew}). */
+  inboxKind: (typeof KIND_OF)[K];
+  /** 채널→EntityKind 매핑(별개 축 — 머리주석). 테이블·컬럼 좌표는 ENTITY_KIND_TABLES[entityKind]. */
+  entityKind: EntityKind;
+  /** Pass B 출력에서 이 채널의 제안 배열(payload 키 표면화 — taskLinks/conceptLinks/benchmarkLinks). */
+  proposalsOf: (out: PassBOutput) => NoteProposal[];
+  /** 엔티티 활성 상태 컬럼. **null = 그 테이블엔 status 컬럼이 없다**(tasks — 전 행이 조회·링크 대상).
+   *  non-null이면 조회·자동 링크·승인 실존 검증 전부 status='active'만 대상(merged = dead pointer). */
+  statusCol: AnyPgColumn | null;
+  /** dedup 게이트(§5f #1·#3b) — 인입·승인 양쪽이 같은 게이트를 태운다. **null = 게이트가 없다**(task —
+   *  머리주석의 실측 근거). 대조 어휘 로드까지 클로저가 품는다(인입·승인의 어휘 쿼리가 원래 동일했다). */
+  dedup: ((db: Db, proposals: NoteProposal[]) => Promise<NoteProposal[]>) | null;
+  /** 승인 실존 검증 실패 메시지 — kind별 명사 명시 항목(ENTITY_NOT_FOUND와 같은 이유: 조사·표기가
+   *  한 틀로 안 접힌다). */
+  notFoundError: string;
+  createFailedError: string;
+  /** 승인 신규 생성(§5e 승격) — origin 어휘·status·cwcId 유무가 채널 차이의 본체. onConflictDoNothing
+   *  + returning 관례(동시 승인 레이스는 호출부가 findLinkableEntity 재조회로 수습 — 멱등). */
+  insertEntity: (db: Db, values: { slug: string; name: string }) => Promise<NoteEntityRow | undefined>;
+  /** 자동 적용 링크(§5f #1) — source "note_auto"·coalesce upsert(quotes만 — 기존 행 불변). task만
+   *  isPrimary: false 명시(§5f #5 — primary는 CWC·사람 소관). `excluded`는 drizzle에 헬퍼가 없어 sql
+   *  템플릿 원문(Postgres ON CONFLICT의 새 행 별칭)이고, 컬럼명 "quotes"는 스키마 jsonb("quotes")와 같은 원천. */
+  insertAutoLink: (db: Db, link: NoteLinkValues) => Promise<void>;
+  /** 승인 링크 — task는 source "manual"·isPrimary 계산·재승인 시 source 승격(G provenance·§6b primary
+   *  보존), concept·benchmark는 source "note"·기존 행 source 불변(quotes만 coalesce). */
+  insertApprovedLink: (db: Db, link: NoteLinkValues) => Promise<void>;
+};
+
+const taskChannel = {
+  key: "task",
+  inboxKind: KIND_OF.task,
+  entityKind: "task",
+  proposalsOf: (out) => out.taskLinks,
+  // tasks엔 status 컬럼이 없다 — 전 행이 링크 대상(구 taskBySlug가 무필터 전량이던 그대로).
+  statusCol: null,
+  // 게이트 없음 — 머리주석의 실측 근거(순수 리팩터: 없던 게이트를 켜지 않는다).
+  dedup: null,
+  notFoundError: "태스크 없음(isNew 아님)",
+  createFailedError: "태스크 생성 실패",
+  insertEntity: async (db, { slug, name }) => {
+    // 어휘 출처 origin="approved"(§5e — 사용자 인박스 승인 확장·재수확은 cwc행만 교체).
+    const inserted = await db.insert(tasks)
+      .values({ cwcId: null, name, slug, origin: "approved" })
+      .onConflictDoNothing()
+      .returning({ id: tasks.id, slug: tasks.slug, name: tasks.name });
+    return inserted[0];
+  },
+  insertAutoLink: async (db, { paperId, entityId, quotes }) => {
+    await db.insert(paperTasks)
+      .values({ paperId, taskId: entityId, isPrimary: false, source: "note_auto", quotes })
+      .onConflictDoUpdate({
+        target: [paperTasks.paperId, paperTasks.taskId],
+        set: { quotes: sql`coalesce(${paperTasks.quotes}, excluded.quotes)` }, // quotes만 — source·isPrimary 불변
+      });
+  },
+  insertApprovedLink: async (db, { paperId, entityId, quotes }) => {
+    const existingPrimary = await db.select().from(paperTasks)
+      .where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.isPrimary, true)));
+    await db.insert(paperTasks)
+      .values({ paperId, taskId: entityId, isPrimary: existingPrimary.length === 0, source: "manual", quotes })
+      // 기존 cwc 링크에 승인이 겹치면 source만 manual로 승격(provenance 기록, G) — isPrimary는
+      // set에서 제외해 기존 값 보존(§6b: 승인이 기존 primary 배치를 흔들지 않음). quotes는 coalesce —
+      // 기존 note_auto 링크의 빈 자리만 카드 payload로 채우고, 이미 있는 quotes는 안 덮는다.
+      .onConflictDoUpdate({
+        target: [paperTasks.paperId, paperTasks.taskId],
+        set: { source: "manual", quotes: sql`coalesce(${paperTasks.quotes}, excluded.quotes)` },
+      });
+  },
+} satisfies NoteChannel<"task">;
+
+const conceptChannel = {
+  key: "concept",
+  inboxKind: KIND_OF.concept,
+  // 채널 이름은 concept, 엔티티 kind는 method — 두 축이 어긋나는 실례(머리주석의 매핑 필드 근거).
+  entityKind: "method",
+  proposalsOf: (out) => out.conceptLinks,
+  statusCol: methods.status,
+  // 개념 dedup 게이트(§5f): 신규 제안을 기존 methods(active)와 보수적 대조해 false-new를 기존 링크로
+  // 강등. prefix 접기 켬(개념 접미는 대개 표기 변형 — chain-of-thought-cot류. 근거는 concept-dedup.ts).
+  dedup: async (db, proposals) => {
+    const vocab = await db.select({ slug: methods.slug, name: methods.name, aliases: methods.aliases })
+      .from(methods).where(eq(methods.status, "active")).orderBy(methods.slug);
+    return resolveNewConcepts(proposals, vocab.map((m) => ({ slug: m.slug, name: m.name, aliases: m.aliases ?? [] })));
+  },
+  notFoundError: "개념 없음(isNew 아님)",
+  createFailedError: "개념 생성 실패",
+  insertEntity: async (db, { slug, name }) => {
+    // 신규 개념 = promoted method(§5e — mentions 승격과 동형). 페이지는 조립식 뷰(H-3)라 엔티티+링크만.
+    const inserted = await db.insert(methods)
+      .values({ cwcId: null, name, slug, origin: "promoted", status: "active" })
+      .onConflictDoNothing()
+      .returning({ id: methods.id, slug: methods.slug, name: methods.name });
+    return inserted[0];
+  },
+  insertAutoLink: async (db, { paperId, entityId, quotes }) => {
+    await db.insert(paperMethods)
+      .values({ paperId, methodId: entityId, source: "note_auto", quotes })
+      .onConflictDoUpdate({
+        target: [paperMethods.paperId, paperMethods.methodId],
+        set: { quotes: sql`coalesce(${paperMethods.quotes}, excluded.quotes)` }, // quotes만 — source 불변
+      });
+  },
+  insertApprovedLink: async (db, { paperId, entityId, quotes }) => {
+    // set이 quotes뿐이라 기존 행의 source는 그대로다(구 onConflictDoNothing과 동일 — task 쪽과 달리
+    // 개념 승인은 source를 승격하지 않는 기존 동작 유지).
+    await db.insert(paperMethods)
+      .values({ paperId, methodId: entityId, source: "note", quotes })
+      .onConflictDoUpdate({
+        target: [paperMethods.paperId, paperMethods.methodId],
+        set: { quotes: sql`coalesce(${paperMethods.quotes}, excluded.quotes)` },
+      });
+  },
+} satisfies NoteChannel<"concept">;
+
+const benchmarkChannel = {
+  key: "benchmark",
+  inboxKind: KIND_OF.benchmark,
+  entityKind: "benchmark",
+  proposalsOf: (out) => out.benchmarkLinks,
+  statusCol: benchmarks.status,
+  // 벤치마크 dedup 게이트(h1-6) — 개념과 같은 카탈로그 해소 계열이되 **벤치마크판**(prefix 접기 없음):
+  // -hard/-verified 접미는 표기 변형이 아니라 별개 벤치마크의 이름이다(근거는 concept-dedup.ts 벤치마크판
+  // 주석 — 리뷰 실측 5쌍). 같은 벤치마크의 진짜 표기 변형(AIME24)은 aliases가 exact 히트로 접는다.
+  dedup: async (db, proposals) => {
+    const vocab = await db.select({ slug: benchmarks.slug, name: benchmarks.name, aliases: benchmarks.aliases })
+      .from(benchmarks).where(eq(benchmarks.status, "active")).orderBy(benchmarks.slug);
+    return resolveNewBenchmarks(proposals, vocab);
+  },
+  notFoundError: "벤치마크 없음(isNew 아님)",
+  createFailedError: "벤치마크 생성 실패",
+  insertEntity: async (db, { slug, name }) => {
+    // 신규 벤치마크 = promoted(§5e — 개념 승격과 동형). benchmarks엔 cwcId 컬럼이 없다.
+    const inserted = await db.insert(benchmarks)
+      .values({ name, slug, origin: "promoted", status: "active" })
+      .onConflictDoNothing()
+      .returning({ id: benchmarks.id, slug: benchmarks.slug, name: benchmarks.name });
+    return inserted[0];
+  },
+  insertAutoLink: async (db, { paperId, entityId, quotes }) => {
+    await db.insert(paperBenchmarks)
+      .values({ paperId, benchmarkId: entityId, source: "note_auto", quotes })
+      .onConflictDoUpdate({
+        target: [paperBenchmarks.paperId, paperBenchmarks.benchmarkId],
+        set: { quotes: sql`coalesce(${paperBenchmarks.quotes}, excluded.quotes)` }, // quotes만 — source 불변
+      });
+  },
+  insertApprovedLink: async (db, { paperId, entityId, quotes }) => {
+    // 개념 승인과 동형 — source 승격 없음(기존 행 source 불변·quotes만 coalesce).
+    await db.insert(paperBenchmarks)
+      .values({ paperId, benchmarkId: entityId, source: "note", quotes })
+      .onConflictDoUpdate({
+        target: [paperBenchmarks.paperId, paperBenchmarks.benchmarkId],
+        set: { quotes: sql`coalesce(${paperBenchmarks.quotes}, excluded.quotes)` },
+      });
+  },
+} satisfies NoteChannel<"benchmark">;
+
+/**
+ * 채널 목록 — **순서도 계약이다**: 인입 루프의 처리·인박스 적립 순서(task → concept → benchmark,
+ * 구 3벌 루프의 배치 순서 그대로 — 적립 순서는 createdAt으로 남아 거절 피드 정렬의 재료가 된다)와
+ * context-package linked 순회 순서가 이 배열을 따른다.
+ */
+export const NOTE_CHANNELS = [taskChannel, conceptChannel, benchmarkChannel] as const;
+
+/** 전수성 트립와이어 — NoteChannelKey(=KIND_OF 파생)가 늘었는데 NOTE_CHANNELS에 그 채널 기술자가
+ *  없으면 여기서 빨갛다(entity-kind-tables.ts enum 동기 트립와이어와 같은 기법). */
+type MutuallyEqual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+const _noteChannelExhaustive: MutuallyEqual<(typeof NOTE_CHANNELS)[number]["key"], NoteChannelKey> = true;
+void _noteChannelExhaustive;
+
+/** 라우트 디스패치(api/classify) 재료 — link kind 전수는 satisfies가 강제한다(구 kind 3분기 삼항의 대체). */
+export const NOTE_CHANNEL_BY_INBOX_KIND = {
+  [KIND_OF.task]: taskChannel,
+  [KIND_OF.concept]: conceptChannel,
+  [KIND_OF.benchmark]: benchmarkChannel,
+} as const satisfies Record<NoteLinkInboxKind, NoteChannel>;
+
+/** 임의 인박스 kind 문자열 → 채널(비채널 kind는 null) — 라우트가 8종 kind를 들고 오는 자리용. */
+export function noteChannelOfInboxKind(kind: string): NoteChannel | null {
+  return (NOTE_CHANNEL_BY_INBOX_KIND as Record<string, NoteChannel | undefined>)[kind] ?? null;
+}
+
+// ── 공통 읽기 헬퍼 — 테이블·컬럼 좌표는 ENTITY_KIND_TABLES(E-Task 1)·활성 필터는 statusCol ──────────
+
+/** slug로 링크 가능 엔티티 1행(id·slug·name). statusCol 있으면 active만(merged = dead pointer 제외 —
+ *  승인 실존 검증·dedup 강등 재조회·생성 레이스 재조회가 전부 이 필터를 지난다). */
+export async function findLinkableEntity(db: Db, ch: NoteChannel, slug: string): Promise<NoteEntityRow | undefined> {
+  const t = ENTITY_KIND_TABLES[ch.entityKind];
+  const bySlug = eq(t.entity.slug, slug);
+  const rows = await db
+    .select({ id: t.entity.id, slug: t.entity.slug, name: t.entity.name })
+    .from(t.entity.table)
+    .where(ch.statusCol ? and(bySlug, eq(ch.statusCol, "active")) : bySlug);
+  return rows[0];
+}
+
+/** 이 논문에 이미 연결된 엔티티 slug 목록 — 재제안 방지(A-2·§1)·프롬프트 "재제안 금지" 줄의 재료.
+ *  status 무관(구 linkedTasks/linkedConcepts/linkedBenchmarks 대조가 전부 무필터 조인이던 그대로 —
+ *  non-active 링크도 "이미 연결됨"이다). */
+export async function linkedEntitySlugs(db: Db, ch: NoteChannel, paperId: string): Promise<string[]> {
+  const t = ENTITY_KIND_TABLES[ch.entityKind];
+  const rows = await db
+    .select({ slug: t.entity.slug })
+    .from(t.link.table)
+    .innerJoin(t.entity.table, eq(t.entity.id, t.link.entityId))
+    .where(eq(t.link.paperId, paperId));
+  return rows.map((r) => r.slug);
+}
+
+/** 자동 적용(§5f #1) 대상 slug→id 맵 — statusCol 있으면 active만(merged는 자동 링크 대상 아님),
+ *  없으면 전량(tasks — 구 taskBySlug 무필터 그대로). */
+export async function linkTargetIdBySlug(db: Db, ch: NoteChannel): Promise<Map<string, string>> {
+  const t = ENTITY_KIND_TABLES[ch.entityKind];
+  const q = db.select({ id: t.entity.id, slug: t.entity.slug }).from(t.entity.table);
+  const rows = ch.statusCol ? await q.where(eq(ch.statusCol, "active")) : await q;
+  return new Map(rows.map((r) => [r.slug, r.id] as const));
+}

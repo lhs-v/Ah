@@ -63,7 +63,7 @@ function quotesOf(card: BenchmarkCard): string[] | null {
  * 카드 전부 승인 + paper_benchmarks upsert. 검증기 자동 승인 링크의 source는 **note_auto**(스펙 §4)
  * — "사람 손을 안 탄 링크"의 기존 어휘 그대로(schema paper_benchmarks.source 주석 — Pass B 자동
  * 적용과 같은 값이라 재수확 보존 규칙도 그대로 상속). upsert는 quotes만 coalesce·기존 행 source
- * 불변(approveNoteBenchmarkLink 동형 — 사람 확인을 거친 값을 자동 경로가 못 덮는다).
+ * 불변(approveNoteLink 벤치마크 채널 동형 — 사람 확인을 거친 값을 자동 경로가 못 덮는다).
  */
 async function approveCardsTo(
   tx: Db,
@@ -238,7 +238,7 @@ export async function applyBenchmarkVerdict(
     //   3단 — 원 slug마저 충돌하면(선별 어휘는 active만이라 merged 행과 여기서 처음 만난다) 그 대상만
     //         실패 착지: 생성·전이 없이 반환값에 실패 표시(카드 pending 유지 → failedV 집계, 인박스
     //         수동 탈출구는 그대로). merged 위로 카드를 승인하면 dead pointer를 되살리는 것이다
-    //         (approveNoteBenchmarkLink "merged 위 안 덮음" 정신).
+    //         (approveNoteLink 벤치마크 채널의 "merged 위 안 덮음" 정신).
     // 사전 확인 없이 insert하면 unique 위반 → 전체 롤백 → **매 회차 재선정·재호출**의 예산 누수가
     // 된다(이 사다리가 이 파일에 있는 이유). 확인-쓰기 경쟁 창은 단일 러너라 실질 0(ingest-pass-d
     // hfId 사전 확인의 같은 논증).
