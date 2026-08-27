@@ -22,8 +22,7 @@
  *     적립 안 함"과 벤치마크판 → ①-적립 보호 ×3채널(dedup 어휘 밖 시드 이유는 픽스처 주석) +
  *     ③-혼합 카운터(교차 채널 합산이 남긴 몫).
  *   - task "primary 없는 논문에도 isPrimary=false"·겸용 테스트의 isPrimary 단언 → ②-task isPrimary.
- *   - quotes 빈 제안 → null(task·method 겸용) → ①은 채널 공통 정규화(루프 1벌)라 task 대표 1건만 ②에…
- *     아니, 정규화는 공통 루프 소속이므로 ③에 대표 1건 존치.
+ *   - quotes 빈 제안 → null(task·method 겸용) → 정규화는 공통 루프 1벌 소속이라 ③에 task 대표 1건 존치.
  */
 import { describe, it, expect, beforeEach } from "vitest";
 import { createTestDb } from "../helpers/db";

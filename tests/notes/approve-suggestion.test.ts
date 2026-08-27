@@ -14,6 +14,8 @@
  *   - task/concept/benchmark "기존 slug 승인"·"isNew 생성"·"isNew=false 미존재 실패"·"coalesce
  *     채움/안 덮음" 3벌 → ①의 공통 4계약 ×3채널.
  *   - task "payload quotes가 신규 링크에 실린다" → ① 기존-승인 계약의 quotes 단언에 합류.
+ *   - concept "승인 시 payload quotes가 신규 링크에 실린다(isNew 신규 생성 갈래 포함)" → ① isNew 생성
+ *     계약의 quotes 단언(리뷰 라운드에서 흡수 기록 없이 소실됐던 단언의 복원 — 생성 갈래 quotes 동승).
  *   - task "없는 인박스 id"·"이미 처리된 행", benchmark "kind 불일치" → ② 대표 1건씩(loadNoteRow는
  *     골격 공통 — 채널을 바꿔도 같은 코드가 판정한다).
  *   - task·benchmark의 slug override, task의 name override, concept "override 없으면 기존 동작"
@@ -137,9 +139,9 @@ describe.each(FIXTURES)("approveNoteLink 공통 골격 — $key 채널", (fx) =>
     expect(after.approvedAs).toEqual({ slug: "existing-entry", name: "Existing Entry" });
   });
 
-  it("isNew 승인: 엔티티 생성(origin=채널 정책·labelFromSlug 표시명) 후 연결", async () => {
+  it("isNew 승인: 엔티티 생성(origin=채널 정책·labelFromSlug 표시명) 후 연결·payload quotes 동승", async () => {
     const p = await seedPaper(db);
-    const inboxId = await seedCard(db, fx.ch, p.id, "brand-new-entry", true);
+    const inboxId = await seedCard(db, fx.ch, p.id, "brand-new-entry", true, ["신규 생성 근거"]);
 
     const result = await approveNoteLink(db, fx.ch, inboxId);
     expect(result).toEqual({ ok: true });
@@ -154,6 +156,7 @@ describe.each(FIXTURES)("approveNoteLink 공통 골격 — $key 채널", (fx) =>
     const link = await fx.readLink(db, p.id, created!.id as string);
     expect(link).toBeDefined();
     expect(link!.source).toBe(fx.linkSource);
+    expect(link!.quotes).toEqual(["신규 생성 근거"]); // 신규 생성 갈래도 카드 quotes가 링크에 실린다
   });
 
   it("isNew=false인데 slug 미존재면 생성·연결 없이 실패, 인박스는 pending 유지(실존 검증)", async () => {
@@ -418,6 +421,24 @@ describe("benchmark 채널 차이 계약", () => {
 
     const res = await approveNoteLink(db, chOf("benchmark"), inboxId);
     expect(res.ok).toBe(false);
+    expect(await db.select().from(paperBenchmarks)).toHaveLength(0);
+  });
+
+  // E-Task 2 리뷰 라운드 핀: benchmarkChannel.insertEntity의 onConflictDoNothing — 생성 경로가 merged
+  // 행과 충돌해도 부활시키지 않는다. concept 쪽만 핀돼 있던 비대칭의 보수(insertEntity가 채널별
+  // 클로저라 SQL도 채널별 — DoNothing이 DoUpdate(status 복원)로 바뀌면 이 테스트만 빨갛다. 뮤턴트 킬 실측).
+  it("merged 벤치마크 slug와 충돌하는 isNew 생성은 dead pointer를 되살리지 않는다(생성 경로 비부활)", async () => {
+    const p = await seedPaper(db);
+    await db.insert(benchmarks).values({ name: "dead", slug: "dead-bench", origin: "promoted", status: "merged" });
+    const inboxId = await seedCard(db, chOf("benchmark"), p.id, "dead-bench", true);
+
+    const res = await approveNoteLink(db, chOf("benchmark"), inboxId);
+    // active 조회·dedup(active 어휘라 merged 무히트) 모두 못 찾고 생성 경로로 가지만, slug unique
+    // 제약(merged 행 점유)에 DoNothing으로 막혀 실패해야 한다 — 부활(active 전환)은 병합 해제 행위다.
+    expect(res.ok).toBe(false);
+    const rows = await db.select().from(benchmarks).where(eq(benchmarks.slug, "dead-bench"));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe("merged"); // active로 부활하지 않는다
     expect(await db.select().from(paperBenchmarks)).toHaveLength(0);
   });
 });

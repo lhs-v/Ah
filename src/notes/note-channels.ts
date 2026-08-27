@@ -25,8 +25,18 @@
  * tsc가 강제한 자리 = 여기 트립와이어·BY_INBOX_KIND 2곳 + schema classify_inbox kind enum 소비 4곳
  * (ingest-note §5d inArray·적립 insert / context-package 거절 피드 / inbox-data nav 뱃지 /
  * corpus/delete-paper 청소). 스텁+schema enum만 넣으면 인입 루프·승인 골격·라우트 디스패치·linked
- * 순회는 **코드 무변으로 수용**. 수동 잔류 = SystemPackage 키·프롬프트 어휘·EntityKind 축(스텁도
- * entityKind는 기존 3종을 빌려야 했다 — 새 엔티티 kind는 E-Task 1 축 확장이 선행).
+ * 순회는 **코드 무변으로 수용**. 수동 잔류(tsc 무신호 — 전수 목록이어야 E5가 정직하다):
+ *   ① SystemPackage 키(context-package linkedTaskSlugs류)·프롬프트 어휘.
+ *   ② EntityKind 축 — 스텁도 entityKind는 기존 3종을 빌려야 했다(새 엔티티 kind는 E-Task 1 축 확장 선행).
+ *   ③ **화면 표시 배선** — app/inbox/inbox-data.ts의 kind별 필터→명명 필드 배선(notePending.filter
+ *      (r.kind === "note_task_link")→noteTaskLinks류 + InboxPayload 키)과 app/papers/[id]/
+ *      paper-suggestions-data.ts의 동형 배선(taskLinks류 + PaperSuggestions 키). 비교식이 enum
+ *      **부분집합** 리터럴이라 kind가 늘어도 어떤 식도 빨개지지 않는다 — 채널 +1을 여기서 빠뜨리면
+ *      카드는 적립되는데 /inbox·허브 탭 어디에도 안 뜨고, nav 뱃지(ops/status-data.ts
+ *      loadOpsQueueCounts — note_area_suggest만 제외하는 notInArray)는 그 보이지 않는 카드를 세는
+ *      왜곡(W2-2 금지 패턴)이 재현된다. 두 로더의 **로드 inArray는 NOTE_CHANNELS 파생으로 전환**해
+ *      (리뷰 라운드 — 서버 로더라 값 import 무해) 로드까지는 자동 수용이나, 파생은 로드까지만이고
+ *      표시 배선은 여전히 수동이다(그 자리 주석이 못박는다 — 화면 구조 재설계는 E 도메인 몫).
  *
  * 축 구분: 채널 kind 어휘(note_task_link류 — classify_inbox.kind)와 EntityKind(entity_sections 다형
  * 축 — E-Task 1)는 **별개 축**이다. concept 채널의 엔티티 kind가 "method"인 데서 보이듯 1:1 대응이
