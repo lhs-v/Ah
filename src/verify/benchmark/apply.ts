@@ -6,7 +6,7 @@
  *
  * 외부 의존은 httpCheck 하나(주입 — 계약 시그니처에 안 실린다는 verifier.ts 문장의 그 주입). 실전
  * 조립(GET·리다이렉트 추적·8초 타임아웃·2xx/3xx만 true·오류는 false — 던지지 않는 계약)은
- * run-verify(V-Task 5)의 몫이고, 테스트는 스텁을 꽂는다. **HTTP 실측은 트랜잭션 밖(앞)에서 끝낸다**
+ * benchmark/factory.ts의 defaultHttpCheck(E-Task 3에서 run-verify에서 이사)이고, 테스트는 스텁을 꽂는다. **HTTP 실측은 트랜잭션 밖(앞)에서 끝낸다**
  * — URL당 최대 8초의 네트워크 왕복을 트랜잭션 안에 두면 잠금 창이 그만큼 늘어난다(단일 러너라
  * 치명은 아니지만 이유 없는 비용이고, 실측은 순수 판독이라 롤백할 것도 없다).
  *
@@ -18,6 +18,7 @@ import { benchmarks, classifyInbox, paperBenchmarks, papers } from "@/db/schema"
 import type { Db } from "@/db/client";
 import { labelFromSlug } from "@/notes/label-from-slug";
 import type { PassDBenchmarkLink } from "@/notes/types";
+import type { VerifyOutcome } from "@/verify/verifier";
 import type { BenchmarkVerdict } from "./parse";
 import type { BenchmarkCard, BenchmarkTarget } from "./select";
 
@@ -27,30 +28,24 @@ export type BenchmarkApplyDeps = {
   httpCheck: (url: string) => Promise<boolean>;
 };
 
-/** 인입 갈래 — run-verify(V-Task 5)가 요약 키로 옮기는 이름(플랜 V-Task 5 Step 1의 키 집합이 정본:
- *  created→vCreated · folded→vFolded · originPaper→vOriginPaper · rejected→vRejected ·
- *  autoApproved→vAutoApproved · failed→failedV. **예외 1곳: autoRejected→vListRejected** — 요약·로그
- *  어휘는 "명부"(passVDoneLine의 "명부 f" — 거절 명부 적중)이고, 내부 outcome은 선별 버킷 이름
- *  (autoReject)과 짝을 맞춘다). */
-export type BenchmarkApplyOutcome =
-  | "created" | "folded" | "originPaper" | "rejected" | "autoApproved" | "autoRejected" | "failed";
-
-export type BenchmarkApplyResult = {
-  outcome: BenchmarkApplyOutcome;
-  /** 착지 slug — created·originPaper는 최종 생성 slug(충돌 사다리 반영), folded는 접힌 대상의 slug,
-   *  나머지는 원 slug. 로그·접힘 눈검수 목록(스펙 §9)의 재료. */
-  slug: string;
-  /** 실제 전이된 카드 수(pending→approved/rejected). 선별 뒤 사람이 먼저 처리한 카드는 안 세고
-   *  안 만진다(수동 경로 우선 — 스펙 §6 "수동 경로는 언제나 검증기를 우회할 수 있다"). failed=0. */
-  cards: number;
+/**
+ * 인입 결과 — 공통 형상(VerifyOutcome — outcome 어휘·착지 slug·카드 수·failReason. outcome→요약 키
+ * 매핑 도크는 E-Task 3에서 verifier.ts VerifyOutcomeKind로 승격, autoRejected→vListRejected 예외
+ * 포함) + 벤치마크 확장 필드. 확장 필드는 요약 키(PassVTally)에 안 올라간다 — factory.ts
+ * resultLogParts 훅(로그 문자열 생성)이 유일한 출구다.
+ *
+ * 공통 필드의 벤치마크 의미: slug는 created·originPaper면 최종 생성 slug(충돌 사다리 반영)·folded면
+ * 접힌 대상의 slug·나머지는 원 slug(로그·접힘 눈검수 목록(스펙 §9)의 재료). cards는 실제 전이된
+ * 카드 수 — 선별 뒤 사람이 먼저 처리한 카드는 안 세고 안 만진다(수동 경로 우선 — 스펙 §6 "수동
+ * 경로는 언제나 검증기를 우회할 수 있다"). failed=0.
+ */
+export type BenchmarkApplyResult = VerifyOutcome & {
   /** benchmarks.links에 저장된 항목 수(fold·거절 계열은 0 — links를 안 만진다). */
   links: number;
   /** HTTP 실측에서 버린 항목 수 — 죽은 링크·환각 URL 관측(스펙 §9 links kind 분포의 반대편 지표). */
   droppedLinks: number;
   /** hfId 선점으로 그 필드만 포기했는가 — "hfId 충돌로 포기" grep 재료(스펙 §9). */
   hfIdConflict: boolean;
-  /** failed 전용 — 왜 착지하지 못했는지(run-verify 로그 재료). */
-  failReason?: string;
 };
 
 /** 카드 quotes → 링크 quotes 값. 빈 배열은 null(approve-suggestion quotesOf 동형 — []를 저장하면

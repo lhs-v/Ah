@@ -16,12 +16,14 @@ import { asc, eq, inArray } from "drizzle-orm";
 import { BENCHMARK_LINK_KINDS, benchmarks, paperReferences, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { labelFromSlug } from "@/notes/label-from-slug";
+// E-Task 3 이사: 벤치마크 형상의 로컬 증거(kind 선분류·참고문헌 매칭)는 benchmark/local-evidence.ts —
+// 범용 조각(표기 창 URL 추출)은 그 모듈이 ../local-evidence에서 합성해 온다.
 import {
-  extractFootnoteUrls,
+  extractBenchmarkFootnoteUrls,
   matchReferenceCandidates,
   type FootnoteUrlCandidate,
   type ReferenceCandidate,
-} from "@/verify/local-evidence";
+} from "./local-evidence";
 import { BENCHMARK_VERDICTS } from "./parse";
 import type { BenchmarkTarget } from "./select";
 
@@ -76,7 +78,7 @@ export async function buildBenchmarkVerifyPrompt(db: Db, target: BenchmarkTarget
     const text = p.fullText != null && p.fullText !== ""
       ? p.fullText
       : p.pages?.some((pg) => pg.trim()) ? p.pages.join("\n\n") : null;
-    for (const cand of extractFootnoteUrls(text, spellings)) {
+    for (const cand of extractBenchmarkFootnoteUrls(text, spellings)) {
       if (seenUrls.has(cand.url)) continue;
       seenUrls.add(cand.url);
       footnotes.push(cand);
