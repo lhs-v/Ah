@@ -69,6 +69,8 @@
   엔티티 테이블 쓰기(승인 생성·V 검증 생성·D links — §2 표)
 - **수출 경계**: loadEntitySections(절 읽기 유일 관문)·entity-history 로더·버전 상수(PASS_*_VERSION)·
   paper_notes 앵커 형식(R이 소비)·classify_inbox kind 어휘(E 인박스 화면이 소비)·Verifier<T,V> 계약
+  (E3에서 멤버 확장: auto 인입 2·로그 훅 3·VerifyOutcome — 검문 ② 통보분)·NOTE_CHANNELS(E 로더가
+  로드 kind 파생)·entity-kind-tables(K·E 공용 디스패치 — 사실상 커널급, EntityKind 축의 서버 정본)
 - **수입**: papers·fullText(C 읽기)·buildPaperContext(C)·paper_references(V 로컬 증거)
 - **세션 독립성**: **높음**(화면 없음 — 이번 V 사이클이 실증). 계약 밀도가 가장 높은 도메인: 수렴
   (기준선·카드 전이·fetchedAt류)·근거 필수·결정론 검증·버전 게이트.
@@ -148,6 +150,25 @@ label-from-slug·src/events·src/llm(claude/Ollama 어댑터)·src/insights(venu
 4. **물리 이동 최소주의**: 디렉터리 대개편은 하지 않는다(이 문서의 소유권 선언이 경계다). 이동은 경계
    위반 파일만 점진(venueLabel류 표시 헬퍼·verify의 벤치마크 형상·insights의 커널 상수).
 
+### 확장 체크리스트 — 새 kind·채널·검증기·레인 (E 사이클 컴파일 실험 실측, 2026-08-23)
+
+E 사이클이 확장 비용을 "grep 규율"에서 "tsc 강제"로 바꿨다. 아래 이분 목록이 실측 원본이다 —
+**tsc가 잡는 자리는 컴파일러를 따라가면 되고, 수동 자리만 사람이 기억하면 된다.**
+
+**새 엔티티 kind(저자·기관 예정 — E1, 커밋 33bf46e·519738f)**
+- tsc 강제(schema enum에 kind 추가 시 빨강): 정의 7자리 — `entity-kind-tables.ts`의 ENTITY_KIND_TABLES(테이블·컬럼 좌표)·ENTITY_NOT_FOUND·PASS_D_ALLOWED_TOOLS / `entity-kind-ui.ts`의 ENTITY_PAGE_HREF·ENTITY_MARKDOWN / `prompts.ts`의 PASS_D_NOUN·PASS_D_SECTION_LABELS. 인덱싱 6자리는 테이블을 채우면 자동 소멸. 두 enum(entity_sections/revisions) 동기는 별도 트립와이어.
+- 수동: schema enum 2곳+마이그레이션 · paper_X 링크 테이블 실물 · 페이지 라우트 2(목록·상세) · terms.ts 라벨(G-3 사용자 확정) · 벤치마크류 전용 프롬프트 게이트(isBenchmark·parsePassDOutput) · 시드 경로 · 허브(paper-hub-data 쿼리+필드+레인 호출+**래퍼 조건 수동 열거 page.tsx:239** — 빠뜨리면 그 레인만 있는 논문에서 블록 전체 무성 생략).
+
+**새 노트 채널(E2, 커밋 c2357e9·c131cad)** — 채널 +1 = `note-channels.ts` 기술자 1개 + 계약 테스트.
+- tsc 강제: NOTE_CHANNELS 전수성·BY_INBOX_KIND satisfies·classify_inbox enum 소비 4곳(spread). NoteChannel<K>가 key↔inboxKind 짝 강제.
+- 수동: SystemPackage 키·프롬프트 어휘 · **화면 표시 배선**(inbox-data·paper-suggestions-data의 kind별 필터→명명 필드 — 로드는 NOTE_CHANNELS 파생이지만 표시 배선은 수동. 놓치면 "적립되나 화면 0곳·뱃지만 세는" W2-2 데드엔드) · 엔티티 kind 축 선행.
+
+**새 검증기(저자·기관 — E3, 커밋 d383328·cfd0ef6)** — **팩토리 1줄 등록이 전부**(러너·집계·로그·count 자동 수용 — 빈 스텁 실측).
+- tsc 강제: Verifier 계약 멤버(TS2741)·outcome 어휘(VerifyOutcomeKind TS2322)·어휘 확장 시 정확히 2자리(OUTCOME_KEY satisfies·라벨 Record).
+- 수동/이월: 요약 키 공용 합산(둘째 검증기 스펙으로 명시 이월)·예산 목록 순서 기아(뒤 검증기 굶김 — 주석 근거)·defaultHttpCheck 공용 승격 판단·local-evidence spellings 공급 관례(이름·slug·붙임 표기).
+
+**새 허브 레인(E4, 커밋 d539ed8)** — props 한 벌(라벨=terms.ts tKo·href=ENTITY_PAGE_HREF·비대칭은 title/dot/variant 필드). 수동: 위 허브 항목과 동일(래퍼 조건·데이터 쿼리).
+
 ## 3. 레이어 규율 (가로축 — 전 도메인 공통)
 
 - **L0 상태**: schema.ts 단일 정본·주석=계약·text-enum(DDL 불변)·source/actor 컬럼으로 사람 판단 격리.
@@ -171,11 +192,13 @@ label-from-slug·src/events·src/llm(claude/Ollama 어댑터)·src/insights(venu
 | ~~R3~~ | wiki 죽은 스텝 | 제거 + RETIRED_STEPS 은퇴 명부(f81da49·07cae91) — 명부 밖 미등록 스텝은 failed 신호 |
 | ~~R4~~ | harvest 예산 누수 | 식별자 필터 대칭·remaining 수렴(f81da49) + CWC 정렬 핀(07cae91) |
 
-### 🟠 확장 마찰 (7) — 저자·기관이 4·5번째 kind로 올 때
-R5 새 entityKind = 필수 20자리/13파일(삼항 사슬 ~10곳 무성 폴스루·selectEnrichTargets 하드코딩 무신호) ·
-R6 Pass B kind 3중 복제(채널 +1 = +150줄 복붙) · R7 V 라인 범용화 미완 8항목(VERIFIERS 죽은 추상·auto
-버킷 계약 밖 등) · R8 허브 레인 칩 3벌 동형 · R9 local-evidence 벤치마크 형상이 범용 위치 ·
-R10 다형 FK 부재(무결성=로더 규율 — kind 4종째에 위험 배가) · R11 allPaperIds 의미 변조(타입 무방어)
+### 🟠 확장 마찰 (7 → 잔여 1) — **E 사이클에서 해소(2026-08-23)**
+~~R5~~ kind 삼항 → Record 디스패치(33bf46e — 폴스루 소멸·selectEnrichTargets는 ENTITY_KINDS 파생) ·
+~~R6~~ Pass B 3중 복제 → 채널 디스크립터(c2357e9 — 차이는 필드로 표면화·task 무게이트는 실측 존중
+dedup:null) · ~~R7~~ V 범용화 8항목 이행(d383328 — 팩토리 목록·auto 계약 승격·VerifyOutcome) ·
+~~R8~~ 레인 칩 3벌 → 1컴포넌트(d539ed8 — HTML 바이트 등가 실증) · ~~R9~~ 벤치마크 형상 benchmark/
+이사 완료 · ~~R11~~ baselinePaperIds 개명. **잔여: R10 다형 FK 부재**(무결성=로더 규율 — kind 4종째
+때 재평가. 위 확장 체크리스트가 위험 완화의 실측 지도).
 
 ### 🟡 성장 비용 (8) — 코퍼스·이력 증가에 선형
 R12 /status의 fullText 전량+해시 2회·revisions payload 전량(처방 DISTINCT ON+인덱스가 **3파일 주석
@@ -209,11 +232,12 @@ graph3-client 3,317 · 리더 클라 ~3,340(렌더 테스트 0) · inbox-client 
 (API·상수·경계). 테스트 1638→**1680**(+42) · 리뷰 확정 2건(createdAt 보존 무핀·unrecognizedStyle 소비면
 사슬 구멍) + minor 19건 전부 수정 · 경계 위반 0.
 
-### E — 확장 준비 사이클 (kind·검증기 경계의 tsc 강제화 · 정식 스펙→플랜)
-E1 kind 삼항 ~10곳 → Record<EntityKind,…> 디스패치(4번째 kind가 컴파일 빨강으로 강제) · E2 Pass B
-채널 디스크립터화(3중 복제 → 기술자 1개/채널) · E3 V 라인 범용화 8항목(auto 버킷·집계 계약 승격·
-팩토리 목록 실체화·벤치마크 형상의 benchmark/ 이사) · E4 허브 레인 칩 추출 · E5 본 문서에 "새 kind
-체크리스트" 절 추가(E1 후 잔여 수동 자리)
+### ~~E — 확장 준비 사이클~~ **완료(2026-08-23 · ext-ready 병합)** — E1~E5 전부 이행
+커밋 8개(태스크 4 × 본체+리뷰 라운드): 33bf46e·519738f(kind 디스패치) / c2357e9·c131cad(채널
+디스크립터) / d383328·cfd0ef6(V 범용화) / d539ed8(레인 칩 — 리뷰 무수정 APPROVE). 테스트 1680→**1689**
+· 전 구간 순수 리팩터(바이트 불변을 차등 하니스·213케이스 프롬프트 실측·HTML 등가 4픽스처로 증명) ·
+확장 강제력은 §2 확장 체크리스트(컴파일 실험 실측)로 정본화. 스펙 문언 정정 2건: task 채널은 원래
+무게이트(dedup:null로 표면화)·ENTITY_NOUN은 terms.ts G-3 소유와 충돌해 미도입.
 
 ### G — 성장 관측 (카운터만 지금·전환은 임계 도달 시)
 G1 /status에 이력·인박스 행수 노출(임계 감시를 화면으로 — S에 편입 가능) · G2 payload paperId 승격은
