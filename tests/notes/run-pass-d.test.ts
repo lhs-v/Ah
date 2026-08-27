@@ -19,7 +19,7 @@ import {
   emptyPassDTally, addPassDResult, addPassDFailure,
 } from "@/notes/run-pass-d";
 
-/** 코드포인트 정렬 = 번호 순서(게이트가 그 순서로 실어 보낸다 — allPaperIds는 이력에 그대로 저장된다). */
+/** 코드포인트 정렬 = 번호 순서(게이트가 그 순서로 실어 보낸다 — baselinePaperIds는 이력에 그대로 저장된다). */
 const pid = (n: number) => `${n.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`;
 const titleOf = (n: number) => `논문제목${n}`;
 
@@ -68,7 +68,7 @@ function mkTarget(all: string[], newOnes: string[]): EnrichTarget {
   return {
     kind: "method", id: "m-1", slug: "m-1", name: "M1",
     cwcDescription: null, aliases: [], sections: {},
-    newPaperIds: newOnes, allPaperIds: all,
+    newPaperIds: newOnes, baselinePaperIds: all,
   };
 }
 
@@ -78,7 +78,7 @@ describe("capEnrichTarget", () => {
     const t = mkTarget(all, [pid(3)]);
     const capped = capEnrichTarget(t, 10);
     expect(capped.shownPaperIds).toEqual(all);
-    expect(capped.target.allPaperIds).toEqual(all); // 기준선 = 전량(기존 계약 그대로)
+    expect(capped.target.baselinePaperIds).toEqual(all); // 기준선 = 전량(기존 계약 그대로)
     expect(capped.target.newPaperIds).toEqual([pid(3)]);
     expect(capped.deferredNew).toBe(0);
     expect(capped.deferredSeen).toBe(0);
@@ -103,7 +103,7 @@ describe("capEnrichTarget", () => {
     const capped = capEnrichTarget(mkTarget(all, []), 3); // 프롬프트 개정으로 뽑힌 후보
     expect(capped.deferredNew).toBe(0); // 다시 올 논문이 없다
     expect(capped.deferredSeen).toBe(2); // 이 버전으로는 영영 안 보이는 논문
-    expect(capped.target.allPaperIds).toEqual(all); // 기준선이 전량으로 굳어 게이트에서 빠진다
+    expect(capped.target.baselinePaperIds).toEqual(all); // 기준선이 전량으로 굳어 게이트에서 빠진다
   });
 
   it("새 논문과 기존 논문이 함께 잘리면 두 칸이 각각 센다", () => {
@@ -128,7 +128,7 @@ describe("capEnrichTarget", () => {
   it("자른 회차의 기준선은 보여준 논문까지만 전진한다(전량보다 작다)", () => {
     const all = [1, 2, 3, 4, 5].map(pid);
     const capped = capEnrichTarget(mkTarget(all, all), 3); // 첫 보강 — 전부가 새 논문
-    const baseline = capped.target.allPaperIds;
+    const baseline = capped.target.baselinePaperIds;
     expect(baseline).toEqual(capped.shownPaperIds); // 이미 검토한 것이 없으니 기준선 = 보여준 집합
     expect(baseline.length).toBeLessThan(all.length);
     for (const id of all) {
@@ -141,7 +141,7 @@ describe("capEnrichTarget", () => {
     // p001~p003은 지난 회차에 이미 검토됨(= new가 아니다), p004·p005만 새 논문.
     const capped = capEnrichTarget(mkTarget(all, [pid(4), pid(5)]), 3);
     // 이번에 보여준 것은 3편뿐이지만 기준선은 "예전에 본 것 ∪ 이번에 본 것" = 전량이라 수렴한다.
-    expect(capped.target.allPaperIds).toEqual(all);
+    expect(capped.target.baselinePaperIds).toEqual(all);
     expect(capped.shownPaperIds).toHaveLength(3);
   });
 
@@ -156,8 +156,8 @@ describe("capEnrichTarget", () => {
       expect(++rounds).toBeLessThanOrEqual(4); // ⌈10/3⌉ — 늘어나면 수렴하지 않는 것
       const capped = capEnrichTarget(mkTarget(all, newOnes), 3);
       for (const id of capped.shownPaperIds) seen.add(id);
-      expect(capped.target.allPaperIds.length).toBeGreaterThan(baseline.length); // 매 회차 전진
-      baseline = capped.target.allPaperIds;
+      expect(capped.target.baselinePaperIds.length).toBeGreaterThan(baseline.length); // 매 회차 전진
+      baseline = capped.target.baselinePaperIds;
     }
     expect(rounds).toBe(4);
     expect([...seen].sort()).toEqual(all); // 잘린 논문도 결국 전부 LLM에 보였다
@@ -169,7 +169,7 @@ describe("capEnrichTarget", () => {
     expect(capped.shownPaperIds).toEqual([pid(2), pid(4)]); // 새 논문 셋 중 앞의 둘만 자리에 들어간다
     expect(capped.target.newPaperIds).toEqual([pid(2), pid(4)]); // 못 보여준 p005는 빠진다
     // 기준선 = 이미 검토한 p001·p003 ∪ 이번에 보여준 p002·p004. p005는 다음 회차에 새 논문으로 남는다.
-    expect(capped.target.allPaperIds).toEqual([pid(1), pid(2), pid(3), pid(4)]);
+    expect(capped.target.baselinePaperIds).toEqual([pid(1), pid(2), pid(3), pid(4)]);
   });
 
   it("보여줄 목록과 기준선은 코드포인트 정렬을 유지한다(프롬프트 순서 = 이력 순서)", () => {

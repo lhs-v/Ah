@@ -360,7 +360,7 @@ describe("applyBenchmarkVerdict — verdict 4갈래 인입", () => {
     expect((cCard.payload as { approvedAs?: { slug?: string } }).approvedAs?.slug).toBe("cleanbench");
 
     // 사다리 3단: 원 slug 자체가 merged 행에 점유(선별 어휘는 active만이라 verify로 온다) —
-    // 생성·전이 없이 실패 착지(merged 위 안 덮음·dead pointer 안 되살림 — approveNoteBenchmarkLink 정신).
+    // 생성·전이 없이 실패 착지(merged 위 안 덮음·dead pointer 안 되살림 — approveNoteLink 벤치마크 채널 정신).
     await db.insert(benchmarks).values({ name: "GhostOld", slug: "ghost-bench", origin: "cwc", status: "merged" });
     const ghostCard = await seedCard("ghost-bench", { paperId: p1, createdAt: t("2026-08-02T00:00:00Z") });
 
@@ -547,7 +547,7 @@ describe("auto 버킷 인입 — 호출 0(select가 걸러 온 즉시 처리)", 
     expect(p.isNew).toBe(true); // 이 카드도 명부의 일부로 순환한다(스펙 §6)
   });
 
-  it("기존 링크(quotes 있음)는 안 덮는다 — quotes coalesce(approveNoteBenchmarkLink 동형)", async () => {
+  it("기존 링크(quotes 있음)는 안 덮는다 — quotes coalesce(approveNoteLink 벤치마크 채널 동형)", async () => {
     const p1 = await seedPaper();
     const p2 = await seedPaper();
     const [known] = await db.insert(benchmarks).values({ name: "Known", slug: "known", origin: "cwc" }).returning();

@@ -20,7 +20,7 @@ import type { EntityKind, SectionKey, SectionRow } from "@/classify/entity-descr
 
 /**
  * 논문 uuid를 **손으로 정한다**. `defaultRandom()`이면 "삽입 순서 ≠ 정렬 순서"를 보장할 수 없어,
- * allPaperIds의 정렬을 지워도 자연 순서와 우연히 일치하는 회차가 나온다(논문 2편이면 회당 ≈½ —
+ * baselinePaperIds의 정렬을 지워도 자연 순서와 우연히 일치하는 회차가 나온다(논문 2편이면 회당 ≈½ —
  * 리뷰어가 정렬을 빼고 5회 돌려 실패 수가 2·1·2·2·1로 흔들리는 것을 실측했다).
  *
  * 그래서 엔티티 안에서 **삽입 순서의 역순**이 코드포인트 정렬 순서가 되게 심는다. 정렬이 빠지면
@@ -151,7 +151,7 @@ describe("selectEnrichTargets — 집합 조건", () => {
     const t = await selectEnrichTargets(db, 10);
     expect(t.map((x) => x.slug)).toEqual(["m-1"]);
     expect(t[0].newPaperIds).toEqual([p2]);
-    expect(t[0].allPaperIds).toEqual([p1, p2].sort());
+    expect(t[0].baselinePaperIds).toEqual([p1, p2].sort());
     expect(t[0].kind).toBe("method");
     expect(t[0].id).toBe(m.id);
     expect(t[0].name).toBe("m-1");
@@ -164,7 +164,7 @@ describe("selectEnrichTargets — 집합 조건", () => {
     const t = await selectEnrichTargets(db, 10);
     expect(t.map((x) => x.slug)).toEqual(["m-1"]);
     expect(t[0].newPaperIds).toEqual([...m.paperIds].sort());
-    expect(t[0].allPaperIds).toEqual([...m.paperIds].sort());
+    expect(t[0].baselinePaperIds).toEqual([...m.paperIds].sort());
   });
 
   it("no_change 이력도 기준선을 갱신한다 — 같은 논문으로 다시 묻지 않는다", async () => {
@@ -194,16 +194,16 @@ describe("selectEnrichTargets — 집합 조건", () => {
 // ⚠ 이 블록을 지우거나 아래 시드에 노트를 채워 넣지 말 것. 다른 시드는 전부 노트를 갖게 되어
 // 두 술어의 차이를 아무도 못 보므로, **노트 없는 링크를 일부러 심는 여기가 유일한 감시자**다.
 describe("selectEnrichTargets — 재료의 실체는 링크가 아니라 노트다", () => {
-  it("링크된 논문 중 노트 있는 것만 allPaperIds·newPaperIds에 들어간다", async () => {
+  it("링크된 논문 중 노트 있는 것만 baselinePaperIds·newPaperIds에 들어간다", async () => {
     const db = await createTestDb();
     const m = await seedMethod(db, "m-1", 2, { notes: false }); // 링크 2편, 노트 0편
     const [pWithNote, pNoNote] = [...m.paperIds].sort(); // 코드포인트 오름차순
     await seedNote(db, pWithNote); // 그중 한 편만 Pass A를 마쳤다
 
     const [t] = await selectEnrichTargets(db, 10);
-    expect(t.allPaperIds).toEqual([pWithNote]);
+    expect(t.baselinePaperIds).toEqual([pWithNote]);
     expect(t.newPaperIds).toEqual([pWithNote]);
-    expect(t.allPaperIds).not.toContain(pNoNote);
+    expect(t.baselinePaperIds).not.toContain(pNoNote);
   });
 
   it("분야(paper_tasks)도 같은 술어다 — 두 조인 중 한쪽만 고치면 절반이 샌다", async () => {
@@ -214,7 +214,7 @@ describe("selectEnrichTargets — 재료의 실체는 링크가 아니라 노트
 
     const [t] = await selectEnrichTargets(db, 10);
     expect(t.kind).toBe("task");
-    expect(t.allPaperIds).toEqual([pWithNote]);
+    expect(t.baselinePaperIds).toEqual([pWithNote]);
     expect(t.newPaperIds).toEqual([pWithNote]);
   });
 
@@ -235,8 +235,8 @@ describe("selectEnrichTargets — 재료의 실체는 링크가 아니라 노트
 
     // 1회차: LLM이 실제로 본 것은 pA뿐이고, 인입이 그것만 기준선으로 남긴다.
     const [first] = await selectEnrichTargets(db, 10);
-    expect(first.allPaperIds).toEqual([pA]);
-    await llmReview(db, "method", m.id, first.allPaperIds);
+    expect(first.baselinePaperIds).toEqual([pA]);
+    await llmReview(db, "method", m.id, first.baselinePaperIds);
     expect(await selectEnrichTargets(db, 10)).toEqual([]);
 
     // 2회차: pB가 노트를 얻는다 → 게이트가 그때 새 논문으로 잡아야 한다.
@@ -244,12 +244,12 @@ describe("selectEnrichTargets — 재료의 실체는 링크가 아니라 노트
     await seedNote(db, pB);
     const [second] = await selectEnrichTargets(db, 10);
     expect(second.newPaperIds).toEqual([pB]);
-    expect(second.allPaperIds).toEqual([pA, pB]);
+    expect(second.baselinePaperIds).toEqual([pA, pB]);
   });
 });
 
-describe("allPaperIds의 순서와 그 전제(링크 PK) — 뒤 두 건은 게이트가 아니라 전제를 검사한다", () => {
-  it("allPaperIds는 코드포인트 오름차순으로 확정된다 — 이력에 그대로 저장돼 다음 회차 기준선이 된다", async () => {
+describe("baselinePaperIds의 순서와 그 전제(링크 PK) — 뒤 두 건은 게이트가 아니라 전제를 검사한다", () => {
+  it("baselinePaperIds는 코드포인트 오름차순으로 확정된다 — 이력에 그대로 저장돼 다음 회차 기준선이 된다", async () => {
     const db = await createTestDb();
     const m = await seedMethod(db, "m-1", 3);
     // 시드 전제를 먼저 못박는다: 삽입 순서는 정렬 순서의 역순이다. 누가 시드를 오름차순으로 "고치면"
@@ -257,7 +257,7 @@ describe("allPaperIds의 순서와 그 전제(링크 PK) — 뒤 두 건은 게�
     expect(m.paperIds).toEqual([...m.paperIds].sort().reverse());
 
     const [t] = await selectEnrichTargets(db, 10);
-    expect(t.allPaperIds).toEqual([...m.paperIds].sort());
+    expect(t.baselinePaperIds).toEqual([...m.paperIds].sort());
     expect(t.newPaperIds).toEqual([...m.paperIds].sort());
   });
 
@@ -298,7 +298,7 @@ describe("selectEnrichTargets — 버전 조건", () => {
 
     const [t] = await selectEnrichTargets(db, 10);
     expect(t.newPaperIds).toEqual([]);
-    expect(t.allPaperIds).toEqual(m.paperIds);
+    expect(t.baselinePaperIds).toEqual(m.paperIds);
   });
 
   it("passDVersion이 null인 LLM 이력(옛 행)도 버전 불일치라 후보다", async () => {
@@ -370,9 +370,9 @@ describe("selectEnrichTargets — method·task", () => {
     const out = await selectEnrichTargets(db, 10);
     expect(out.map((x) => [x.kind, x.slug])).toEqual([["method", "m-1"], ["task", "t-1"]]);
     expect(out[0].id).toBe(m.id);
-    expect(out[0].allPaperIds).toEqual([...m.paperIds].sort());
+    expect(out[0].baselinePaperIds).toEqual([...m.paperIds].sort());
     expect(out[1].id).toBe(t.id);
-    expect(out[1].allPaperIds).toEqual(t.paperIds);
+    expect(out[1].baselinePaperIds).toEqual(t.paperIds);
   });
 
   it("같은 uuid를 쓰는 method와 task의 이력·절이 섞이지 않는다", async () => {
@@ -409,9 +409,9 @@ describe("selectEnrichTargets — benchmark(세 번째 갈래)", () => {
     const [t] = await selectEnrichTargets(db, 10);
     expect(t.kind).toBe("benchmark");
     expect(t.id).toBe(b.id);
-    expect(t.allPaperIds).toEqual([pWithNote]);
+    expect(t.baselinePaperIds).toEqual([pWithNote]);
     expect(t.newPaperIds).toEqual([pWithNote]);
-    expect(t.allPaperIds).not.toContain(pNoNote);
+    expect(t.baselinePaperIds).not.toContain(pNoNote);
 
     // 기준선 차집합 동형: 검토된 논문으로는 다시 조르지 않는다.
     await llmReview(db, "benchmark", b.id, [pWithNote]);
@@ -421,7 +421,7 @@ describe("selectEnrichTargets — benchmark(세 번째 갈래)", () => {
     await seedNote(db, pNoNote);
     const [second] = await selectEnrichTargets(db, 10);
     expect(second.newPaperIds).toEqual([pNoNote]);
-    expect(second.allPaperIds).toEqual([pWithNote, pNoNote].sort());
+    expect(second.baselinePaperIds).toEqual([pWithNote, pNoNote].sort());
   });
 
   it("benchmark는 cwcDescription이 없어 시드 직후 전부 빈 페이지 — 빈 페이지 우선이 앞세운다", async () => {
@@ -449,7 +449,7 @@ describe("selectEnrichTargets — benchmark(세 번째 갈래)", () => {
     expect(out.map((x) => [x.kind, x.slug])).toEqual(
       [["method", "m-1"], ["task", "t-1"], ["benchmark", "b-1"]],
     );
-    expect(out[2].allPaperIds).toEqual(b.paperIds);
+    expect(out[2].baselinePaperIds).toEqual(b.paperIds);
 
     // kind별 limit이면 3이 나온다 — 세 kind를 합친 뒤 자르는 회차 예산이다(두 kind 시절 계약 그대로).
     expect(await selectEnrichTargets(db, 2)).toHaveLength(2);
@@ -560,7 +560,7 @@ describe("rankEnrichTargets — 순수 순위 함수", () => {
     kind, id: `id-${kind}-${slug}`, slug, name: slug,
     cwcDescription: null, aliases: [], sections: {},
     newPaperIds: Array.from({ length: newCount }, (_, i) => `p${i}`),
-    allPaperIds: Array.from({ length: newCount }, (_, i) => `p${i}`),
+    baselinePaperIds: Array.from({ length: newCount }, (_, i) => `p${i}`),
   });
 
   it("새 논문 수 내림차순", () => {
@@ -599,13 +599,13 @@ describe("rankEnrichTargets — 신선/재검토 두 큐를 번갈아 뽑는다"
     kind: "method", id: `id-${slug}`, slug, name: slug,
     cwcDescription: null, aliases: [], sections: {},
     newPaperIds: Array.from({ length: newCount }, (_, i) => `p${i}`),
-    allPaperIds: Array.from({ length: newCount }, (_, i) => `p${i}`),
+    baselinePaperIds: Array.from({ length: newCount }, (_, i) => `p${i}`),
   });
   /** 버전 조건으로만 뽑힌 후보 — 링크는 있는데 전부 이미 검토됐다. */
   const stale = (slug: string): EnrichTarget => ({
     kind: "method", id: `id-${slug}`, slug, name: slug,
     cwcDescription: null, aliases: [], sections: {},
-    newPaperIds: [], allPaperIds: ["p0"],
+    newPaperIds: [], baselinePaperIds: ["p0"],
   });
 
   it("신선 후보가 예산을 다 채울 만큼 있어도 재검토 후보가 자리를 얻는다", () => {
@@ -668,7 +668,7 @@ describe("rankEnrichTargets — 빈 페이지 우선", () => {
     kind: "method", id: `id-${slug}`, slug, name: slug,
     cwcDescription: opts.cwc ?? null, aliases: [], sections: opts.sections ?? {},
     newPaperIds: Array.from({ length: newCount }, (_, i) => `p${i}`),
-    allPaperIds: Array.from({ length: newCount }, (_, i) => `p${i}`),
+    baselinePaperIds: Array.from({ length: newCount }, (_, i) => `p${i}`),
   });
 
   it("아무것도 없는 신생 개념(논문 1편)이 CWC 원문 있는 기존 개념(논문 47편)보다 앞에 온다", () => {
@@ -728,8 +728,8 @@ describe("rankEnrichTargets — 빈 페이지 우선", () => {
   // 빈 페이지 키는 **큐 내부** 정렬이다 — stale 큐의 빈 페이지가 fresh 큐를 앞지르면 교대 구조
   // ("버전 백로그 굶기지 않기" 블록)가 도로 무너진다.
   it("stale 큐의 빈 페이지는 fresh 큐를 앞지르지 않는다 — 교대 구조 유지", () => {
-    const staleEmpty = { ...target("s-empty", 0), allPaperIds: ["p0"] };
-    const staleFull = { ...target("s-full", 0, { cwc: "설명" }), allPaperIds: ["p0"] };
+    const staleEmpty = { ...target("s-empty", 0), baselinePaperIds: ["p0"] };
+    const staleFull = { ...target("s-full", 0, { cwc: "설명" }), baselinePaperIds: ["p0"] };
     const out = rankEnrichTargets(
       [target("f-full", 5, { cwc: "설명" }), target("f-empty", 1), staleFull, staleEmpty],
       4,

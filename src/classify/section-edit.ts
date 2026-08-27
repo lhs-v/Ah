@@ -15,9 +15,10 @@
  *     삼으면 []와의 차집합 = 링크 전량이 새 논문으로 오판된다).
  */
 import { and, eq } from "drizzle-orm";
-import { benchmarks, entityRevisions, entitySections, methods, tasks } from "@/db/schema";
+import { entityRevisions, entitySections } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { loadEntitySections, type EntityKind, type SectionKey } from "./entity-description";
+import { ENTITY_KIND_TABLES, ENTITY_NOT_FOUND } from "./entity-kind-tables";
 
 export type SectionEditResult = { ok: true } | { ok: false; error: string };
 
@@ -27,19 +28,12 @@ export type SectionEditResult = { ok: true } | { ok: false; error: string };
  * 만든다(kind가 어긋난 uuid 포함 — kind 필터가 곧 무결성이므로 kind에 맞는 테이블만 본다).
  */
 async function entityExists(db: Db, kind: EntityKind, id: string): Promise<boolean> {
-  const rows = kind === "method"
-    ? await db.select({ id: methods.id }).from(methods).where(eq(methods.id, id))
-    : kind === "task"
-      ? await db.select({ id: tasks.id }).from(tasks).where(eq(tasks.id, id))
-      : await db.select({ id: benchmarks.id }).from(benchmarks).where(eq(benchmarks.id, id));
+  // kind에 맞는 테이블만 본다(kind 필터가 곧 무결성 — 위 도크). 테이블 선택은 디스패치 테이블
+  // (entity-kind-tables.ts — E-Task 1)이고, 부재 메시지(ENTITY_NOT_FOUND)도 같은 곳에 산다.
+  const d = ENTITY_KIND_TABLES[kind];
+  const rows = await db.select({ id: d.entity.id }).from(d.entity.table).where(eq(d.entity.id, id));
   return rows.length > 0;
 }
-
-// kind별 명사를 명시 분기로 둔다(템플릿 문자열이 아니라) — 조사(이/가)가 받침에 갈려 한 틀로 못 접는다.
-const NOT_FOUND = (kind: EntityKind) =>
-  kind === "method" ? "해당 개념이 없습니다"
-  : kind === "task" ? "해당 분야가 없습니다"
-  : "해당 벤치마크가 없습니다";
 
 export async function saveUserSection(
   db: Db, kind: EntityKind, id: string, key: SectionKey, text: string,
@@ -50,7 +44,7 @@ export async function saveUserSection(
   // 트랜잭션 밖 검증으로 충분한 이유: 세 엔티티 모두 hard delete 경로가 없다(병합도
   // status='merged'로 남는다 — entity-history.ts recentEntityRevisions 주석과 같은 사실).
   // "있다가 사라지는" 경쟁이 없으므로 존재 확인을 쓰기와 묶을 필요가 없다.
-  if (!(await entityExists(db, kind, id))) return { ok: false, error: NOT_FOUND(kind) };
+  if (!(await entityExists(db, kind, id))) return { ok: false, error: ENTITY_NOT_FOUND[kind] };
 
   await db.transaction(async (tx) => {
     // before용 현재 절 조회 — 트랜잭션 안에서 읽는 것이 곧 정합이고, 읽기는 로더 하나만 거친다
@@ -114,7 +108,7 @@ export async function unlockSection(
 ): Promise<SectionEditResult> {
   // 절 부재("해제할 절이 없습니다")와 엔티티 부재를 가른다 — 유령 uuid에는 절 유무를 묻기 전에
   // 엔티티부터 없다고 답하는 것이 정직하다(save와 같은 검증, 같은 문구).
-  if (!(await entityExists(db, kind, id))) return { ok: false, error: NOT_FOUND(kind) };
+  if (!(await entityExists(db, kind, id))) return { ok: false, error: ENTITY_NOT_FOUND[kind] };
   const updated = await db.update(entitySections)
     .set({ lockedAt: null })
     .where(and(

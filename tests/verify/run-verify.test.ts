@@ -7,10 +7,12 @@ import { createTestDb, type TestDb } from "../helpers/db";
 import { benchmarks, classifyInbox, papers } from "@/db/schema";
 import { selectBenchmarkTargets } from "@/verify/benchmark/select";
 import {
-  runVerify, countVerifyTargets, createBenchmarkVerifier, defaultHttpCheck, HTTP_CHECK_TIMEOUT_MS,
-  emptyPassVTally, passVDoneLine, passVTargetLine,
+  runVerify, countVerifyTargets, emptyPassVTally, passVDoneLine, passVTargetLine,
 } from "@/verify/run-verify";
-import { VERIFIERS } from "@/verify/verifier";
+// E-Task 3 이사(기계적 경로 수정): 벤치마크 조립(createBenchmarkVerifier·defaultHttpCheck·타임아웃)은
+// run-verify에서 benchmark/factory.ts로, 죽은 VERIFIERS 목록은 팩토리 목록 VERIFIER_FACTORIES로.
+import { createBenchmarkVerifier, defaultHttpCheck, HTTP_CHECK_TIMEOUT_MS } from "@/verify/benchmark/factory";
+import { VERIFIER_FACTORIES } from "@/verify/verifier";
 import type { NoteRunSummary } from "@/ops/job-runs";
 
 let db: TestDb;
@@ -204,7 +206,9 @@ describe("runVerify — 큐 배선(순서·순차·격리)", () => {
 
     expect(tally).toEqual(emptyPassVTally(0)); // V만 스킵 — 러너는 이 반환을 요약에 싣기만 한다
     expect(llm.calls).toHaveLength(0);
-    expect(logs.some((l) => l.includes("실패 V 큐 선별"))).toBe(true); // 조용한 스킵 금지 — 로그가 말한다
+    // E-Task 3 리뷰 minor 1 갱신 근거(의식적 로그 변경): 목록화 후 스킵 범위는 "그 검증기만"이고
+    // 어느 검증기의 선별이 깨졌는지 이름이 로그에 실려야 한다(둘째 검증기 등록 시 식별 불가 방지).
+    expect(logs.some((l) => l.includes("실패 V 큐 선별(benchmark):"))).toBe(true); // 조용한 스킵 금지 — 로그가 검증기 이름까지 말한다
   });
 
   it("예산 0이면 V 큐를 아예 돌지 않는다 — auto 버킷도 손대지 않는다(0 = 끔·검수 전 배치 방지)", async () => {
@@ -221,11 +225,12 @@ describe("runVerify — 큐 배선(순서·순차·격리)", () => {
     expect(card.status).toBe("pending"); // auto 승인도 '산출'이다 — 0이면 아무것도 안 한다
   });
 
-  it("VERIFIERS 등록: 벤치마크 검증기가 목록에 실렸다(T2가 예약한 자리 — 다음 검증기의 이음새)", () => {
+  it("VERIFIER_FACTORIES 등록: 벤치마크 팩토리가 목록에 실렸다(다음 검증기의 이음새 — E-Task 3 실체화)", () => {
     // 도구 선언(WebSearch)의 핀은 위 callLlm 둘째 인자 테스트의 몫 — 여기는 등록 사실만 본다
-    // (무력화 "allowedTools 제거"가 그 테스트 하나만 빨갛게 하는 경계 유지).
-    expect(VERIFIERS).toHaveLength(1);
-    expect(VERIFIERS[0].name).toBe("benchmark");
+    // (무력화 "allowedTools 제거"가 그 테스트 하나만 빨갛게 하는 경계 유지). 목록이 인스턴스가 아니라
+    // 팩토리인 계약(deps 주입 — 테스트 스텁 가능)은 이 조립 호출 자체가 핀이다.
+    expect(VERIFIER_FACTORIES).toHaveLength(1);
+    expect(VERIFIER_FACTORIES[0]({ httpCheck: httpOk }).name).toBe("benchmark");
   });
 });
 
@@ -237,7 +242,7 @@ describe("요약 키 계약(NoteRunSummary — 의식적 확장)", () => {
       "vAutoApproved", "vCreated", "vFolded", "vListRejected", "vOriginPaper", "vRejected", "vUnparsed",
     ]);
     // 컴파일 타임 핀 — 러너(note-run.ts)의 `...vTally` 전개와 같은 형태. 키가 한쪽에서 바뀌면 tsc가
-    // 여기서 터진다(satisfies — outcome→키 매핑의 원천은 apply.ts BenchmarkApplyOutcome 도크).
+    // 여기서 터진다(satisfies — outcome→키 매핑의 원천은 verifier.ts VerifyOutcomeKind 도크(E-Task 3 승격)).
     const summary = {
       targets: 0, done: 0, failed: 0, targetsA: 0, targetsB: 0, doneA: 0, doneB: 0,
       deposited: 0, autoApplied: 0, skippedRejected: 0, skippedUnknown: 0,
@@ -265,10 +270,12 @@ describe("passVDoneLine·passVTargetLine — 로그 진실성", () => {
   });
 
   it("passVTargetLine — hfId 충돌은 'hfId 충돌로 포기'로 말한다(스펙 §9 grep 재료·passDDoneLine 동형)", () => {
-    const line = passVTargetLine(
-      { slug: "x-bench" },
-      { outcome: "created", slug: "x-bench", cards: 2, links: 1, droppedLinks: 1, hfIdConflict: true },
-    );
+    // E-Task 3 갱신 근거(기계적): 확장 관측(droppedLinks류)은 검증기 훅 resultLogParts가 생성하고
+    // 러너가 passVTargetLine(ref, r, extras)로 조립한다 — 러너 호출과 같은 합성으로 바이트 불변을 본다.
+    const v = createBenchmarkVerifier({ httpCheck: httpOk });
+    const r = { outcome: "created" as const, slug: "x-bench", cards: 2, links: 1, droppedLinks: 1, hfIdConflict: true };
+    const line = passVTargetLine("benchmark/x-bench", r, v.resultLogParts(r));
+    expect(line).toBe("완료(Pass V) benchmark/x-bench → 생성(x-bench) — 카드 2장·links 1·죽은 링크 1 버림·hfId 충돌로 포기");
     expect(line).toContain("hfId 충돌로 포기");
     expect(line).toContain("죽은 링크 1"); // droppedLinks는 요약 키 밖 — 이 한 줄이 유일한 창
   });
@@ -276,10 +283,9 @@ describe("passVDoneLine·passVTargetLine — 로그 진실성", () => {
   it("failed 착지는 '실패 benchmark/slug: 사유' 한 형식 — 예외 경로·D 관례와 같고 '완료' 접두를 안 쓴다", () => {
     // V-Task 5 리뷰 minor 4: '완료(Pass V) … → 실패'는 접두가 착지 오독을 만든다(완료가 아니다 —
     // 카드 pending 유지·다음 회차 재선정). 실패의 로그 문법은 큐마다 한 벌(D의 '실패 kind/slug' 관례).
-    const line = passVTargetLine(
-      { slug: "x-bench" },
-      { outcome: "failed", slug: "x-bench", cards: 0, links: 0, droppedLinks: 0, hfIdConflict: false, failReason: "slug 점유(원 slug까지): x-bench" },
-    );
+    const v = createBenchmarkVerifier({ httpCheck: httpOk });
+    const r = { outcome: "failed" as const, slug: "x-bench", cards: 0, links: 0, droppedLinks: 0, hfIdConflict: false, failReason: "slug 점유(원 slug까지): x-bench" };
+    const line = passVTargetLine("benchmark/x-bench", r, v.resultLogParts(r));
     expect(line).toBe("실패 benchmark/x-bench: slug 점유(원 slug까지): x-bench");
     expect(line).not.toContain("완료");
   });

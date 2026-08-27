@@ -50,7 +50,8 @@ context-package linked 조회 3쌍 — 같은 계약(coalesce·§5d·재상정 �
 type NoteChannel = {
   inboxKind: "note_task_link" | …;      // 카드 kind·payload 형상
   linkTable: PgTable; entityTable: PgTable;  // 동형 스키마(paper_*·엔티티 4열 관례)
-  dedup: (proposals, vocab) => …;       // task/concept=resolveNewConcepts · benchmark=resolveNewBenchmarks(prefixFold false)
+  dedup: (proposals, vocab) => …;       // concept=resolveNewConcepts · benchmark=resolveNewBenchmarks(prefixFold false)
+                                        // (2026-08-23 정정: task는 실코드 실측상 원래 무게이트 — dedup:null로 표면화, 게이트 신설은 이월)
   createPolicy: { origin: "promoted"|…, label: … };  // 승인 신규 생성 규칙
 };
 ```

@@ -6,6 +6,7 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { classifyInbox } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { NOTE_CHANNELS } from "@/notes/note-channels";
 import type { NoteSuggestionRow } from "@/app/inbox/inbox-data"; // 동일 타입 재사용(원천 일치)
 import { attachSimilarConcepts } from "@/notes/attach-similar-concepts"; // E-1: /inbox와 같은 공통 헬퍼(중복 구현 금지)
 
@@ -16,10 +17,13 @@ export type PaperSuggestions = {
 };
 
 export async function loadPaperSuggestions(db: Db, paperId: string): Promise<PaperSuggestions> {
+  // kind 목록은 채널 기술자 파생(E-Task 2 리뷰 라운드 — /inbox 로더와 같은 전환). **파생은 이 로드까지만**:
+  // 아래 kind별 명명 필드 배선(taskLinks류·PaperSuggestions 키)은 여전히 수동이라, 채널 +1이면 카드가
+  // 로드까지는 오고도 어느 필드에도 안 실린다(tsc 무신호 — note-channels.ts 머리주석의 수동 잔류 ③).
   const rows = await db
     .select()
     .from(classifyInbox)
-    .where(and(eq(classifyInbox.status, "pending"), inArray(classifyInbox.kind, ["note_task_link", "note_concept_link", "note_benchmark_link"])))
+    .where(and(eq(classifyInbox.status, "pending"), inArray(classifyInbox.kind, NOTE_CHANNELS.map((ch) => ch.inboxKind))))
     .orderBy(asc(classifyInbox.createdAt));
   const mine = rows.filter((r) => (r.payload as { paperId?: string })?.paperId === paperId);
   const toRow = (r: (typeof rows)[number]): NoteSuggestionRow => {

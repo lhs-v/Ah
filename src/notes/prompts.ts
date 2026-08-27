@@ -207,6 +207,14 @@ const PASS_D_EXCERPT_RULE =
   "요약 발췌가 이 항목을 전혀 다루지 않는 경우도 흔하다(링크는 노트 본문의 언급이 아니라 다른 신호로 붙는다) — 그런 발췌는 근거로 쓰지 말고 빼라. 남는 재료가 없으면 no_change다. " +
   `발췌는 ${EXCERPT_CHARS}자에서 잘리고 잘린 자리에 …가 붙어 있다 — 잘린 문장 너머를 추측하지 마라.`;
 
+/** kind → 프롬프트 명사(화면 라벨이 아니라 **프롬프트용 문구** — PASS_D_SECTION_LABEL과 같은 층
+ *  구분. 화면의 kind 명명은 terms.ts가 G-3 사용자 확정 단일 원천으로 소유한다 — 거기와 값이 같아
+ *  보여도 공유하지 않는다). E-Task 1에서 삼항을 Record로 — kind가 늘면 여기가 tsc에서 빨개진다
+ *  (문자열 바이트는 삼항 시절 그대로). */
+const PASS_D_NOUN: Record<EntityKind, string> = {
+  method: "개념", task: "분야", benchmark: "벤치마크",
+};
+
 /** 절이 답해야 하는 질문. 화면 라벨이 아니라 **프롬프트용 문구**라 여기 산다(설계 §4 층 우선순위). */
 const PASS_D_SECTION_LABEL: Record<SectionKey, string> = {
   definition: "무엇인가(화면에서 CWC 원문을 대체하는 자리)",
@@ -219,6 +227,16 @@ const PASS_D_SECTION_LABEL: Record<SectionKey, string> = {
 const PASS_D_BENCHMARK_SECTION_LABEL: Record<SectionKey, string> = {
   definition: "무엇을 어떻게 측정하는가(대상 과업·지표·구성 — 화면의 설명 자리)",
   usage: "내 서재에서 어느 논문이 어떤 용도·성적으로 썼는가(CWC에 대응 원천이 없는 자리)",
+};
+
+/** kind → 절 질문 표(E-Task 1 — isBenchmark 이분 선택을 Record로). method·task가 **같은 표를 공유**
+ *  하는 것이 kind별 차이의 정직한 표면화다: 절 질문 문구는 "이 항목"으로 조사 중립이라(위 문단 도크)
+ *  두 kind가 실제로 한 벌을 쓴다 — 여기서 갈리는 것은 벤치마크뿐이고, 새 kind는 어느 표를 쓸지(또는
+ *  새 표를 만들지) 이 자리에서 반드시 답하게 된다. */
+const PASS_D_SECTION_LABELS: Record<EntityKind, Record<SectionKey, string>> = {
+  method: PASS_D_SECTION_LABEL,
+  task: PASS_D_SECTION_LABEL,
+  benchmark: PASS_D_BENCHMARK_SECTION_LABEL,
 };
 
 /** 링크 kind → 프롬프트 라벨. Record라 SSOT(BENCHMARK_LINK_KINDS)에 kind가 늘면 tsc가 여기서 빨개져,
@@ -289,11 +307,14 @@ export function buildPassDPrompt(input: {
   excerpts: readonly Excerpt[];
 }): string {
   const { target, excerpts } = input;
-  const noun = target.kind === "method" ? "개념" : target.kind === "task" ? "분야" : "벤치마크";
-  // 벤치마크 변형의 갈래는 넷 전부 이 불리언 뒤에 있다(절 질문·links 지시·출력 스키마·CWC 문구) —
-  // 개념·분야 프롬프트가 바이트 불변이어야 한다는 계약의 형태다(테스트: "바이트 불변의 부정 단언").
+  const noun = PASS_D_NOUN[target.kind];
+  const sectionLabel = PASS_D_SECTION_LABELS[target.kind];
+  // 벤치마크 변형의 갈래는 셋 전부 이 불리언 뒤에 있다(links 지시·출력 스키마·CWC 문구 — 절 질문은
+  // E-Task 1에서 위 kind 테이블로) — 개념·분야 프롬프트가 바이트 불변이어야 한다는 계약의 형태다
+  // (테스트: "바이트 불변의 부정 단언"). 벤치마크 **전용 재료**의 유무라 kind 테이블로 펴지 않는다:
+  // Record로 만들면 개념·분야 칸에 "없음"을 세워야 하는데, 이 갈래들의 계약은 kind별 값이 아니라
+  // "benchmark 밖으로는 한 글자도 새지 않는다"이고 그 형태는 불리언 게이트가 정직하다.
   const isBenchmark = target.kind === "benchmark";
-  const sectionLabel = isBenchmark ? PASS_D_BENCHMARK_SECTION_LABEL : PASS_D_SECTION_LABEL;
 
   // 잠금 판정은 `lockedAt` 하나다(entity_sections 컬럼 주석 — `actor='user'`가 아니다). 절이 아예
   // 없으면 잠기지 않은 것이고, 빈 절도 쓸 자리다.

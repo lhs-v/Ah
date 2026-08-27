@@ -13,7 +13,7 @@ import {
 import type {
   EntityHistoryView, HistoryRow, SectionProvenance, UpdateCandidate,
 } from "@/classify/entity-history";
-import { ConceptMarkdown, TaskMarkdown } from "@/app/lens-markdown";
+import { ENTITY_MARKDOWN, ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { SectionEditor } from "@/app/section-editor";
 import { withFrom } from "@/app/nav-back";
 import { fmtAbs, fmtDate, fmtWhen } from "@/app/format-time";
@@ -159,15 +159,10 @@ export function EntitySectionsView(props: {
 }) {
   const { kind, id, slug, descriptionSource, cwcDescription, sections, view } = props;
   const now = Date.now();
-  const backPath =
-    kind === "method" ? `/concepts/${slug}`
-    : kind === "task" ? `/tasks/${slug}`
-    : `/benchmarks/${slug}`;
-  // 마크다운은 kind로 가른다 — 분야만 CWC 내부 링크(/task/…) 재작성이 필요하고(TaskMarkdown),
-  // 개념·벤치마크는 ConceptMarkdown(KaTeX)이다. benchmark가 개념 쪽인 근거(Task 6 Step 1b ②):
-  // 벤치마크 절에는 수식·지표(정확도 식·pass@k류)가 오고, CWC 문서 원천 자체가 없어(스키마 주석 —
-  // benchmarks엔 description 컬럼이 없다) 재작성할 내부 링크가 애초에 없다.
-  const Markdown = kind === "task" ? TaskMarkdown : ConceptMarkdown;
+  // href·렌더러 선택은 kind 화면 테이블에서(entity-kind-ui.ts — E-Task 1: 삼항·이분이던 자리.
+  // "분야만 TaskMarkdown"의 근거는 ENTITY_MARKDOWN 항목 주석에 이사).
+  const backPath = ENTITY_PAGE_HREF[kind](slug);
+  const Markdown = ENTITY_MARKDOWN[kind];
   const usageText = sections.usage?.text;
 
   return (

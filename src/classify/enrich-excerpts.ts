@@ -28,17 +28,18 @@
  * Pass A 재실행으로 개정돼 문장이 사라졌을 수 있다. 그때 발췌를 포기하면 quotes 도입이 **개선이 아니라
  * 퇴행**이 되는 논문이 생긴다(이름은 있는데 quote만 낡은 경우).
  *
- * 범위: 받은 `paperIds`로만 일한다. **어느 논문 집합을 넘길지(newPaperIds vs allPaperIds)는 호출자의
+ * 범위: 받은 `paperIds`로만 일한다. **어느 논문 집합을 넘길지(newPaperIds vs baselinePaperIds)는 호출자의
  * 몫**이다 — 신규 유입만 볼지 전량을 다시 볼지는 회차 정책이고, 그 정책이 여기 숨으면 러너가 못 바꾼다.
  */
 import { and, eq, inArray } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { papers, paperBenchmarks, paperNotes, paperMethods, paperTasks } from "@/db/schema";
+import { papers, paperNotes } from "@/db/schema";
 import { normalizeForMatch, normalizeQuotes } from "@/citations/text-normalize";
 import {
   NOTE_SECTIONS, getNoteSummary, type NoteSection, type NoteSections,
 } from "@/notes/types";
 import type { EntityKind } from "./entity-description";
+import { ENTITY_KIND_TABLES } from "./entity-kind-tables";
 
 export type Excerpt =
   | { kind: "section"; paperId: string; paperTitle: string; sectionKey: string; text: string }
@@ -334,22 +335,13 @@ function quoteMatchingSection(
 async function loadLinkQuotes(
   db: Db, entity: { kind: EntityKind; id: string }, paperIds: string[],
 ): Promise<Map<string, string[]>> {
-  const rows = entity.kind === "method"
-    ? await db
-        .select({ paperId: paperMethods.paperId, quotes: paperMethods.quotes })
-        .from(paperMethods)
-        .where(and(eq(paperMethods.methodId, entity.id), inArray(paperMethods.paperId, paperIds)))
-    : entity.kind === "task"
-      ? await db
-          .select({ paperId: paperTasks.paperId, quotes: paperTasks.quotes })
-          .from(paperTasks)
-          .where(and(eq(paperTasks.taskId, entity.id), inArray(paperTasks.paperId, paperIds)))
-      : await db
-          .select({ paperId: paperBenchmarks.paperId, quotes: paperBenchmarks.quotes })
-          .from(paperBenchmarks)
-          .where(and(
-            eq(paperBenchmarks.benchmarkId, entity.id), inArray(paperBenchmarks.paperId, paperIds),
-          ));
+  // 어느 링크 테이블의 어느 행인가는 kind 디스패치 테이블이 답한다(entity-kind-tables.ts — E-Task 1).
+  // quotes 컬럼은 세 테이블 동형이라(스키마 주석 — paper_methods.quotes 계약 그대로) 분기가 남지 않는다.
+  const d = ENTITY_KIND_TABLES[entity.kind];
+  const rows = await db
+    .select({ paperId: d.link.paperId, quotes: d.link.quotes })
+    .from(d.link.table)
+    .where(and(eq(d.link.entityId, entity.id), inArray(d.link.paperId, paperIds)));
   const out = new Map<string, string[]>();
   for (const r of rows) if (r.quotes != null && r.quotes.length > 0) out.set(r.paperId, r.quotes);
   return out;

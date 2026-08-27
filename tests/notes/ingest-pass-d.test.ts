@@ -36,7 +36,7 @@ function counts(over: Partial<IngestPassDResult>): IngestPassDResult {
  * 개념 하나 + 논문 n편 링크(+ 논문마다 노트 1건). 이력이 없으므로 이 엔티티는 게이트의 후보가 된다(첫 보강).
  *
  * 노트를 함께 심는 것이 필수다 — 게이트의 재료는 링크 ∧ 노트라(`linkedEntities`) 노트 없는 논문은
- * 후보를 만들지도, `allPaperIds`에 들어가지도 않는다. 이 파일의 시드는 게이트를 **실제로 통과시켜**
+ * 후보를 만들지도, `baselinePaperIds`에 들어가지도 않는다. 이 파일의 시드는 게이트를 **실제로 통과시켜**
  * `targetOf`가 대상을 얻는 것이 전제이므로, 노트가 빠지면 시드 자체가 성립하지 않는다.
  */
 async function seedMethod(db: TestDb, slug: string, paperCount: number) {
@@ -117,7 +117,7 @@ async function handMadeTarget(
     kind, id: e.id, slug: e.slug, name: e.slug,
     cwcDescription: null, aliases: [],
     sections: sections.get(e.id) ?? {},
-    newPaperIds: e.paperIds, allPaperIds: e.paperIds,
+    newPaperIds: e.paperIds, baselinePaperIds: e.paperIds,
   };
 }
 
@@ -276,7 +276,7 @@ describe("ingestPassD — no_change와 수렴", () => {
     expect(revs.map((x) => x.sectionKey)).toEqual(["definition", "usage"]);
     expect(revs.map((x) => x.action)).toEqual(["no_change", "no_change"]);
     for (const rev of revs) {
-      expect(rev.reviewedPaperIds).toEqual(target.allPaperIds);
+      expect(rev.reviewedPaperIds).toEqual(target.baselinePaperIds);
       expect(rev.reviewedPaperIds).toEqual(m.paperIds);
       expect(rev.after).toBeNull();
       expect(rev.reason).toBeNull();

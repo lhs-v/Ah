@@ -3,7 +3,7 @@
  *
  * **왜 러너가 아니라 여기인가.** `scripts/note-run.ts`는 import하면 `main()`이 돌고 `claudeP`가
  * `execFileSync` 직결이라 테스트가 못 부른다. 그런데 이 배선에는 Pass D에서 제일 미묘한 판단이
- * 산다 — **상한을 걸 때 기준선(`allPaperIds`)도 함께 잘라야 한다.** 계산을 순수 함수로 두는 것만
+ * 산다 — **상한을 걸 때 기준선(`baselinePaperIds`)도 함께 잘라야 한다.** 계산을 순수 함수로 두는 것만
  * 으로는 부족하다: 계산해 놓고 원본 `target`을 그대로 넘겨도 계산 쪽 테스트는 전부 초록이다.
  * 그래서 LLM 호출만 주입받고(`callLlm`) 나머지 배선을 여기 둔다 — 러너에는 `claudeP`를 넘기는
  * 한 줄과 로그만 남는다(claude-args.ts·note-run-guard.ts·run-budget.ts와 같은 관례).
@@ -17,7 +17,7 @@
  * 발췌는 논문 수에 선형이라 한 개념에 300편이 붙으면 15만 자가 된다. 기본 상한은 오늘의 최대보다
  * 커서 **오늘은 한 종도 자르지 않는다**(동작 변경 0, 순수한 꼬리 방어).
  *
- * `ingestPassD`는 `target.allPaperIds`를 그 회차의 **기준선**(`reviewedPaperIds`)으로 저장하고,
+ * `ingestPassD`는 `target.baselinePaperIds`를 그 회차의 **기준선**(`reviewedPaperIds`)으로 저장하고,
  * 게이트(`enrich-targets.ts`)는 `현재 링크 − 기준선`을 새 논문으로 본다. 그래서 잘라 놓고 기준선에
  * 전량을 적으면 **LLM이 본 적 없는 논문이 "검토했다"로 남아 영영 다시 안 보인다.**
  *
@@ -46,6 +46,7 @@
 import type { Db } from "@/db/client";
 import type { EnrichTarget } from "@/classify/enrich-targets";
 import type { EntityKind } from "@/classify/entity-description";
+import { PASS_D_ALLOWED_TOOLS } from "@/classify/entity-kind-tables";
 import { collectEnrichExcerpts } from "@/classify/enrich-excerpts";
 import { SECTION_KEYS } from "@/db/schema";
 import { buildPassDPrompt } from "./prompts";
@@ -61,10 +62,11 @@ export type CappedEnrichTarget = {
   /**
    * 프롬프트·인입에 넘길 대상.
    *
-   * ⚠ **여기서부터 `allPaperIds`의 뜻이 바뀐다.** 게이트가 채운 값은 "현재 링크 전량"이고, 이
-   * 함수가 덮어쓴 값은 "이 회차 이후에 기록할 기준선"이다. 소비처가 `ingestPassD`의
-   * `reviewedPaperIds` 하나뿐이라 오늘 깨지는 건 없지만, 이 필드를 "링크 전량"으로 읽는 코드를
-   * 새로 붙이면 상한이 걸린 회차에서 조용히 틀린다.
+   * `baselinePaperIds`는 여기서 실제로 줄어든다 — 게이트가 채운 값(현재 링크 전량)에서 "보여준
+   * 새 논문 + 이미 검토된 전부"로. 이름이 `allPaperIds`("전량")이던 시절에는 이 덮어쓰기가 필드의
+   * 뜻을 바꾸는 의미 변조였고(위험 대장 R11 — 상한 회차에 "전량"으로 읽는 새 소비처가 조용히
+   * 틀린다), E-Task 1 개명이 그 자리를 닫았다: 이름이 말하는 "이 회차 이후 기록할 기준선"은
+   * 상한 전후 어느 쪽 값에도 참이라, 컴파일러가 새 소비처에게 처음부터 맞는 뜻을 준다.
    */
   target: EnrichTarget;
   /** 이번 회차에 발췌를 뽑을 논문 = LLM이 실제로 보는 것. 코드포인트 정렬. */
@@ -79,7 +81,7 @@ export function capEnrichTarget(
   target: EnrichTarget,
   max: number = ENRICH_MAX_PAPERS,
 ): CappedEnrichTarget {
-  const all = target.allPaperIds;
+  const all = target.baselinePaperIds; // 상한 전이라 아직 링크 전량과 같다(EnrichTarget 필드 도크)
   if (all.length <= max) return { target, shownPaperIds: all, deferredNew: 0, deferredSeen: 0 };
 
   const isNew = new Set(target.newPaperIds);
@@ -94,7 +96,7 @@ export function capEnrichTarget(
   return {
     target: {
       ...target,
-      allPaperIds: baseline,
+      baselinePaperIds: baseline,
       newPaperIds: shownPaperIds.filter((id) => isNew.has(id)),
     },
     shownPaperIds,
@@ -117,16 +119,15 @@ export function passDStartLine(
 }
 
 /**
- * kind별 도구 정책(벤치마크 엔티티 Task 5) — benchmark 종만 WebSearch를 허용한다: links·hfId 수집이
- * 그 프롬프트의 요구다(buildPassDPrompt 벤치마크 변형). 개념·분야는 undefined = `--allowedTools`
- * 플래그 자체가 안 붙는다(buildClaudeArgs 계약 — 기존 호출과 바이트 동일).
+ * kind별 도구 정책 — 값(어느 종에 어떤 도구)은 kind 디스패치 테이블에 산다(entity-kind-tables.ts
+ * PASS_D_ALLOWED_TOOLS — E-Task 1에서 삼항을 테이블로. 정책의 근거도 그쪽 항목 주석에).
  *
- * 여기 사는 이유: 러너의 callLlm 람다는 scripts/라 테스트가 못 닿는다 — "어느 종에 어떤 도구"라는
- * **판단**은 테스트가 닿는 이 층에 두고, 람다에는 값을 그대로 claudeP로 넘기는 통과만 남긴다
- * (claude-args.ts·note-run-guard.ts와 같은 관례).
+ * 이 함수가 남아 있는 이유: 러너의 callLlm 람다는 scripts/라 테스트가 못 닿는다 — "어느 종에 어떤
+ * 도구"라는 **판단**은 테스트가 닿는 이 층의 이름 있는 자리로 두고, 람다에는 값을 그대로 claudeP로
+ * 넘기는 통과만 남긴다(claude-args.ts·note-run-guard.ts와 같은 관례).
  */
 export function passDAllowedTools(kind: EntityKind): readonly string[] | undefined {
-  return kind === "benchmark" ? ["WebSearch"] : undefined;
+  return PASS_D_ALLOWED_TOOLS[kind];
 }
 
 export type PassDDeps = {

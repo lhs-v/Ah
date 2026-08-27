@@ -164,9 +164,10 @@ export async function ingestPassD(db: Db, target: EnrichTarget, raw: string): Pr
         after: changed ? proposal.text : null,
         reason: changed ? proposal.reason : null,
         sourcePaperId,
-        // 이 회차가 실제로 본 논문 전량 = 다음 회차의 기준선. newPaperIds가 아니라 allPaperIds인 것이
-        // 핵심이다 — 차집합의 피감수라 이미 본 논문을 빼면 그 논문들이 영원히 "새 논문"으로 남는다.
-        reviewedPaperIds: target.allPaperIds,
+        // 다음 회차의 기준선. newPaperIds가 아니라 baselinePaperIds인 것이 핵심이다 — 차집합의
+        // 피감수라 이미 본 논문을 빼면 그 논문들이 영원히 "새 논문"으로 남는다. 상한 회차에는
+        // 게이트의 링크 전량이 아니라 capEnrichTarget이 줄인 값이다(CappedEnrichTarget 도크).
+        reviewedPaperIds: target.baselinePaperIds,
         passDVersion: PASS_D_VERSION,
         actor: "llm",
       });

@@ -8,7 +8,7 @@
 import { and, asc, eq, inArray, notInArray, or, isNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { classifyInbox, myAreas, tasks, papers, paperTasks } from "@/db/schema";
-import { NOTE_INBOX_KINDS } from "@/notes/ingest-note";
+import { NOTE_CHANNELS, NOTE_INBOX_KINDS } from "@/notes/note-channels";
 import { attachSimilarConcepts } from "@/notes/attach-similar-concepts";
 
 export type InboxAreaChoice = { id: string; slug: string; name: string; hue: string };
@@ -149,12 +149,15 @@ export async function loadInboxData(db: Db): Promise<InboxPayload> {
     }),
   );
 
-  // note_task_link·note_concept_link·note_benchmark_link 제안(H-2a·벤치마크 Task 4) — area_suggest는
-  // §5e에 따라 개별 승인 대상 아님(제외).
+  // note 링크 채널 제안(H-2a·벤치마크 Task 4) — area_suggest는 §5e에 따라 개별 승인 대상 아님(제외:
+  // 링크 채널이 아니라 NOTE_CHANNELS에 없다). kind 목록은 손타이핑이 아니라 채널 기술자 파생
+  // (E-Task 2 리뷰 라운드) — 단 **파생은 이 로드까지만**이다: 아래 kind별 명명 필드 배선
+  // (noteTaskLinks류·InboxPayload 키)은 여전히 수동이라, 채널 +1이면 카드가 여기 로드까지는 오고도
+  // 어느 필드에도 안 실려 화면에 못 뜬다(tsc 무신호 — note-channels.ts 머리주석의 수동 잔류 ③).
   const notePending = await db
     .select()
     .from(classifyInbox)
-    .where(and(eq(classifyInbox.status, "pending"), inArray(classifyInbox.kind, ["note_task_link", "note_concept_link", "note_benchmark_link"])))
+    .where(and(eq(classifyInbox.status, "pending"), inArray(classifyInbox.kind, NOTE_CHANNELS.map((ch) => ch.inboxKind))))
     .orderBy(asc(classifyInbox.createdAt));
   const paperTitleById = new Map(
     (await db.select({ id: papers.id, title: papers.title }).from(papers)).map(

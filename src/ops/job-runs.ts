@@ -64,7 +64,7 @@ export type NoteRunSummary = {
   dUnparsed: number; dIdentical: number; dSkippedLocked: number;
   dSectionSumMismatch: number;
   /** 검증 큐(V — 신규 벤치마크 제안 자동 검증) — `PassVTally`를 그대로 펼친 것(verify/run-verify.ts).
-   *  outcome→키 매핑의 원천은 verify/benchmark/apply.ts BenchmarkApplyOutcome 도크
+   *  outcome→키 매핑의 원천은 verify/verifier.ts VerifyOutcomeKind 도크(E-Task 3에서 apply.ts에서 승격)
    *  (autoRejected→vListRejected 예외 포함). 이 키 확장은 검증 라인 플랜 V-Task 5의 의식적 계약
    *  변경이다 — 트립와이어(tests/ops/job-runs.test.ts summarizeRun V 칸)를 같은 커밋에서 갱신했다. */
   targetsV: number; doneV: number; failedV: number;
