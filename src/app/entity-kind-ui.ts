@@ -1,5 +1,8 @@
 /**
  * kind 화면 재료 테이블 — **클라 안전**(문자열·컴포넌트만) kind 분기 재료의 단일 원천(E-Task 1 · 스펙 §2).
+ * 이 모듈이 드는 것은 **href 빌더·렌더러 선택 두 표뿐**이다 — 화면의 kind **명사**는 여기가 아니라
+ * terms.ts가 소유한다(G-3 사용자 확정 단일 원천 — 허브 칩 레인 라벨까지 그쪽 명시 영토라, 여기
+ * 명사 표를 세우면 화면 명명의 두 번째 원천이 된다. E-Task 1 리뷰 확정).
  *
  * 계약: **새 entityKind가 오면 이 파일이 tsc를 빨갛다.** `EntityKind`가 schema enum에서 파생되므로
  * 아래 `Record<EntityKind, …>` 전수성이 컴파일에서 깨진다 — 삼항 사슬 시절의 이분 폴백이 새 kind를
@@ -26,19 +29,6 @@ export const ENTITY_PAGE_HREF: Record<EntityKind, (slug: string) => string> = {
   method: (slug) => `/concepts/${slug}`,
   task: (slug) => `/tasks/${slug}`,
   benchmark: (slug) => `/benchmarks/${slug}`,
-};
-
-/**
- * kind → 화면 명사. 프롬프트 쪽 명사(prompts.ts PASS_D_NOUN — "프롬프트용 문구라 거기 산다",
- * entity-labels.ts SECTION_LABEL의 층 구분과 같은 판단)와 값이 같아도 층이 달라 공유하지 않는다.
- * 지금 화면들은 kind 고정 자리(페이지 제목·칩 title)라 각자 명사를 들고 있고, kind 디스패치로
- * 명사가 필요한 첫 소비처는 허브 레인 칩(E-Task 4)이다 — 스펙 §2가 이 모듈의 구성 요소로 확정해
- * 미리 세운다(새 kind의 화면 재료 세 벌이 이 파일 하나에서 강제되도록).
- */
-export const ENTITY_NOUN: Record<EntityKind, string> = {
-  method: "개념",
-  task: "분야",
-  benchmark: "벤치마크",
 };
 
 /**

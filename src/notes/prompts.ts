@@ -207,9 +207,10 @@ const PASS_D_EXCERPT_RULE =
   "요약 발췌가 이 항목을 전혀 다루지 않는 경우도 흔하다(링크는 노트 본문의 언급이 아니라 다른 신호로 붙는다) — 그런 발췌는 근거로 쓰지 말고 빼라. 남는 재료가 없으면 no_change다. " +
   `발췌는 ${EXCERPT_CHARS}자에서 잘리고 잘린 자리에 …가 붙어 있다 — 잘린 문장 너머를 추측하지 마라.`;
 
-/** kind → 프롬프트 명사. 화면 명사(entity-kind-ui.ts ENTITY_NOUN)와 값이 같아도 층이 달라 공유하지
- *  않는다(PASS_D_SECTION_LABEL이 "화면 라벨이 아니라 프롬프트용 문구"인 것과 같은 구분). E-Task 1에서
- *  삼항을 Record로 — kind가 늘면 여기가 tsc에서 빨개진다(문자열 바이트는 삼항 시절 그대로). */
+/** kind → 프롬프트 명사(화면 라벨이 아니라 **프롬프트용 문구** — PASS_D_SECTION_LABEL과 같은 층
+ *  구분. 화면의 kind 명명은 terms.ts가 G-3 사용자 확정 단일 원천으로 소유한다 — 거기와 값이 같아
+ *  보여도 공유하지 않는다). E-Task 1에서 삼항을 Record로 — kind가 늘면 여기가 tsc에서 빨개진다
+ *  (문자열 바이트는 삼항 시절 그대로). */
 const PASS_D_NOUN: Record<EntityKind, string> = {
   method: "개념", task: "분야", benchmark: "벤치마크",
 };
