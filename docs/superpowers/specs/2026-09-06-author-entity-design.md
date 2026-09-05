@@ -1,0 +1,299 @@
+# 저자 엔티티 사이클 설계 — 4번째 kind 'author' · 둘째 검증기 · 프로필 페이지
+
+2026-09-06. ARCHITECTURE.md §2 **확장 체크리스트의 첫 실전 적용**(K+E 공동 사이클 + C 위탁 태스크 1 +
+O 접촉 2). 목적: 서재 논문 3편+ 저자(실측 110명)에게 **정체성 검증·웹 기반 프로필·서재 궤적·서재 밖
+논문**을 갖춘 페이지를 주고, 그 전 과정을 검증 라인(V)의 둘째 검증기 한 자리로 자동화한다. 설계는
+독립 3안·코드 검증 8건·심사 2인의 패널(읽기 전용)로 만든 종합안이며, 인용한 코드 좌표는 코디네이터가
+재확인했다.
+
+## §0 사용자 결정(확정 — 스펙의 전제)
+
+| # | 결정 |
+|---|---|
+| 1 | 범위 = **저자 먼저**. 기관은 다음 사이클(원천 0 실측) — 단 이번에 확보되는 현 소속 정보가 기관 사이클의 씨앗이 되도록 **3층 provenance**로 저장·표시한다(§3·§9). |
+| 2 | 대상 = **서재 논문 3편+ 저자**(110명, 전원 S2 id 보유). 이후 3편 도달 시 자동 편입. |
+| 3 | S2 정체성 오해소(동명이인) 판정 시 **자동 교정하되 사용자가 되돌릴 수 있게**(이력 + 되돌리기). |
+| 4 | 페이지 = "누구인가" **LLM 프로필 요약**(공개 학술 프로필 범위) + 서재 논문 궤적 + **서재 밖 논문**: 인용 상위 10편 표·최근 2년 논문 표 **두 표 분리**(겹침은 양쪽 표시). 결정론 부분은 LLM 없이 주기 갱신 가능. |
+| 5 | LLM 프로필 갱신은 **주기 없음 — 사용자 버튼만**. 갱신은 덮어쓰기가 아니라 이전 요약 보존 + "그 사이 무엇이 달라졌나" 이력. |
+| 6 | 최초 1회는 **자동**(110명을 손으로 누르지 않음) — 정체성 검증 + 첫 프로필 + 링크를 V 큐 한 호출로. |
+| 7 | 링크(홈페이지·Scholar·GitHub·소속)는 LLM 발견 후 **HTTP 실측 후 저장**. S2 프로필 링크는 id에서 결정론 조립. |
+| 8 | 사용자 잠금(절 직접 편집) 존중 — 잠긴 절은 버튼 갱신도 스킵(Pass D 규칙 동일). |
+| 9 | 접근 = **A. 단일 V 검증기 + 저자 행 마커 수렴 + 별칭 id 승계**(§1). |
+| 10 | 초기 110명 소진 = **30명×4회 수동 분할**(CLI `--verify-limit 30`, 첫 30명 판정 검수 후 다음 분할 — §12). |
+
+## §1 접근 비교(패널 결과 요약)와 채택 근거
+
+- **A(채택)** 단일 V 검증기(mode initial/refresh) · authors 행 마커 2개+재시도 카운터로 수렴 · S2 id 재지정 시 옛 id를 `s2_id_aliases`에 승계해 주간 재수확 생존 · 정체성 원장 테이블 1개로 행 단위 되돌리기 · 버튼 = 플래그+runNowRequested · 결정론(지표·서재 밖 논문)은 주간 authors 스텝. LLM 경로가 하나라 기관 kind가 와도 "검증기 1개 + 정책 항목 1개 + 페이지"로 끝난다.
+- **B(기각)** V 최초 1회 + Pass D 요청 큐 버튼 + S2 id 불가침 그림자 열. 되돌리기 완결성은 최고이나 같은 저자를 두 LLM 계약이 쓰고(prompts/types/ingest-pass-d에 author 갈래), 테스트가 못 닿는 `scripts/note-run.ts` 3곳 수정, 그림자 열은 진짜 인물의 다음 논문이 새 행이 되는 이중 행 사고를 남긴다. 교정 저자의 첫 프로필이 버튼 의존이라 결정 6 위반.
+- **C(기각)** 인박스 `author_identity` 카드 + 버튼의 웹 동기 S2 호출 + author_papers 테이블. 웹 프로세스 S2 호출은 §3 R-d(s2Gate 프로세스 싱글턴, `semantic-scholar.ts:89`) 정면 위반, "무시"만 가능한 카드는 `note-channels.ts` 헤더가 금지한 데드엔드, 재시도 상한 부재.
+
+A에 B·C의 장점을 접목했다: 전이 가드 UPDATE(사람 우선)·재시도 훅 두 경로·절 인입 공용 함수 추출·정체성 원장 links 되돌리기·성(姓) 일치 결정론·S2 소속/홈페이지 컬럼(기관 씨앗 2층)·/status 대기 카드(B) / 절단 가드·결정론 diff 접두·PII 게이트·실행 중 상태 감지·교정 저자 2단 자동 수렴(C).
+
+## §2 실측(2026-09-05, 읽기 전용)
+
+authors 4,050(S2 id 3,124) · paper_authors 5,096 · 편수 분포 8편×2·7편×2·5편×2·4편×26·3편×78 → **3편+ 110명, 전원 s2_author_id 보유** · 그중 h_index 미수확 88(현행 harvestTopAuthors는 Top 10만) · 오해소 의심 1(Naman Goyal s2=39589154 h=2 paper_count=10 — 서재 8편) · 이니셜 축약 표시명 다수("I. Sutskever" h=74·"K. Simonyan"·"O. Vinyals"·"G. Sastry"·"S. Agarwal"·"A. Ramesh"·"M. Lachaux") · 인코딩 잔재 1("Aur'elien Rodriguez") · aliases 전부 `[]` · papers.organizations 전부 `[]`.
+
+함의: 자동 교정의 주 업무는 S2 id 재지정보다 **표시명 정규화·지표 수확 확장**이다. 행 병합·분할이 필요한 실측 사례는 0~1건이라 자동화하지 않는다(§5).
+
+## §3 저장 — 커널 접촉은 이 절이 전부
+
+### 3.1 authors 컬럼 추가(`schema.ts:127-138` 블록 — 소유 층을 주석으로 분리)
+
+**C 소유 결정론 층**(시드·주간 수확이 쓴다)
+- `slug text NOT NULL UNIQUE` — 마이그레이션에서 **전 행(4,050) 백필**: kebab(name)(소문자·비영숫자→`-`·양끝 trim), 충돌은 `row_number()` 접미(`-2`…), 빈 base는 `author-` + id 앞 8자. 이후 신규 행은 `resolveAuthor`의 insert 2곳(`ingest/authors.ts:26·38`)이 같은 순수 함수 `authorSlug()`로 부여. **생성 후 불변**(표시명 정규화가 slug를 바꾸지 않는다 — ENTITY_PAGE_HREF·피드·backPath 링크 안정). 전 행에 주는 이유: 허브 저자 줄·Top 10 표가 어느 저자든 상세로 갈 수 있어야 하고, 3편 도달 자동 편입에 slug 부여 단계가 끼지 않는다.
+- `s2_affiliations jsonb string[] NOT NULL DEFAULT []` · `s2_homepage text NULL` — `s2AuthorDetails` fields 확장(**기관 씨앗 2층**; `paper_authors.affiliation`이 3층).
+- `profile_snapshot jsonb NULL` — 주간 수확이 전량 교체. 형상 `AuthorProfileSnapshot = { fetchedAt, hIndex, paperCount, citationCount, truncated: boolean(응답 길이 == limit), topCited: AuthorPaperSnap[≤10], recent: AuthorPaperSnap[≤30] }`, `AuthorPaperSnap = { s2Id, arxivId|null, title, year|null, venue|null, citationCount|null }`.
+
+**K 소유 정체성·프로필 층**(V 저자 검증기·사용자 API가 쓴다)
+- `identity_verdict text enum ['confirmed','corrected','ambiguous','reverted'] NULL`
+- `identity_checked_at timestamp NULL` — **최초 회차 수렴 마커**
+- `verify_attempts integer NOT NULL DEFAULT 0` — 재시도 상한 카운터
+- `profile_refresh_requested_at timestamp NULL` — **버튼 플래그**
+- `s2_id_aliases jsonb string[] NOT NULL DEFAULT []` — 교정이 밀어낸 옛 S2 id(재수확 생존의 핵심 — §8.3)
+- `links jsonb NULL` `$type<{kind: AuthorLinkKind; url; reason}[]>` — `AUTHOR_LINK_KINDS = ['homepage','scholar','github','affiliation'] as const`(BENCHMARK_LINK_KINDS 선례 `schema.ts:449-452`). **null=미탐색·`[]` 저장 금지**(benchmarks.links 계약 동형). S2 프로필 링크는 저장하지 않는다(렌더 시 `s2AuthorId`로 조립).
+- `current_affiliation text NULL` — LLM 현 소속(provenance 'llm' 주석 — **기관 씨앗 1층**)
+- `profile_snapshot_at_refresh jsonb NULL` — 마지막 LLM 갱신 시점의 스냅샷 복사본(달라진 점 diff 기준 — "직전 주간"이 아니라 "마지막 갱신 이후"여야 결정 5가 성립)
+
+jsonb 2열인 이유: 서재 밖 논문은 주간 전량 교체되는 파생 캐시(repo_stats 2점 창 `schema.ts:114-125` 선례)이고, 테이블+보존 규칙으로 두면 C가 K 컬럼을 읽어 집행해야 해 도메인 결합이 생긴다.
+
+인덱스: `authors_verify_queue_idx (identity_checked_at, profile_refresh_requested_at)`.
+
+### 3.2 신설 테이블 `author_identity_revisions`(이 사이클의 유일한 새 테이블)
+
+`id uuid pk` · `author_id uuid FK authors ON DELETE CASCADE` · `action text enum ['verify','correct','profile_set','revert']` · `verdict text enum ['confirmed','corrected','ambiguous'] NULL` · `before jsonb NULL` · `after jsonb NULL`(둘 다 `IdentitySnapshot = { s2AuthorId, s2IdAliases, name, aliases, currentAffiliation, links }`) · `reason text NULL` · `evidence jsonb NULL`(LLM 근거·후보 id·겹침 k/N·절단 여부) · `actor text enum ['llm','user']` · `reverted_by_id uuid NULL`(자기참조 — 되돌린 행이 가리킴) · `created_at` · index `(author_id, created_at)`.
+
+근거: `entity_revisions`는 `sectionKey NOT NULL`(`schema.ts:713`)이라 정체성 튜플을 못 싣고, authors 컬럼 이전값 하나는 2회 이상 교정의 이력을 잃는다.
+
+### 3.3 커널 enum·상수
+
+- `entity_sections.entityKind`(`schema.ts:671`)·`entity_revisions.entityKind`(`:711`)에 `'author'` — text enum이라 DDL 불변. 동기 트립와이어는 `entity-kind-tables.ts:37-40`의 **타입 상수**(vitest가 아니라 tsc) → 커널 태스크 완료 조건에 `npx tsc --noEmit` 통과를 명시.
+- `SECTION_KEYS` 불변(절 2종 재사용, 라벨만 kind별 — §9). `entity_revisions.passDVersion` 컬럼 주석을 "그 절을 만든 프롬프트 버전(Pass D 또는 저자 검증기 `AUTHOR_PROFILE_VERSION`)"으로 넓힌다.
+- schema 상수 `AUTHOR_LINK_KINDS`·`AUTHOR_ENTITY_MIN_PAPERS = 3`.
+
+### 3.4 무변(의식적)
+
+`paper_authors`(quotes 컬럼 추가 안 함 — 발췌 좌표 계약의 거짓 상속; 대신 `EntityKindTableShape.link.quotes`를 `AnyPgColumn | null`로 완화) · `classify_inbox`(kind 추가 없음 — 저자는 카드가 아니다) · `note_run_policy`(예산 컬럼 추가 없음).
+
+### 3.5 마이그레이션 `drizzle/0045_*.sql`(현재 마지막 idx 44)
+
+drizzle-kit generate 산출 뒤 slug 백필 SQL을 수기 추가(§3.1 규칙). 적용은 코디네이터만(운영 함정 — 마이그레이션 선적용).
+
+## §4 저자 검증기 — V 라인 둘째 검증기
+
+### 4.1 조립
+
+`src/verify/author/{select,prompt,parse,apply,factory,local-evidence}.ts` — 벤치마크 4조각+팩토리 관례 그대로. `VERIFIER_FACTORIES = [createBenchmarkVerifier, createAuthorVerifier]`(`verifier.ts:116-118` — 벤치마크 뒤: 목록 순서 = 예산 우선). `name 'author'` · `allowedTools ['WebSearch']` · `targetLabel = slug` · `cardCount = 서재 논문 수`(도크를 "대상의 단위 수(카드/논문)"로 정정).
+
+`T = AuthorTarget = { authorId, slug, name, aliases, s2AuthorId, mode: 'initial'|'refresh', libraryPaperIds[], libraryPaperCount, snapshotPresent }`.
+
+### 4.2 select(db, limit) — 순수 읽기·결정론
+
+auto 2버킷은 항상 `[]`(저자엔 어휘 일치·거절 명부가 없다 — 계약이 허용). verify 버킷은 셋을 이어 붙인다(limit은 verify만 자른다):
+
+1. **갱신** — `identity_checked_at IS NOT NULL ∧ profile_refresh_requested_at IS NOT NULL ∧ verify_attempts < 3`, requested_at asc → mode `refresh`.
+2. **교정 후속(2단 수렴 — 결정 6)** — `identity_verdict = 'corrected' ∧ profile_snapshot IS NOT NULL ∧ profile_snapshot_at_refresh IS NULL ∧ verify_attempts < 3`, slug asc → mode `refresh`(교정 뒤 주간 수확이 진짜 인물의 스냅샷을 채우면 자동 재선정 → 첫 프로필을 버튼 없이 작성).
+3. **최초** — `count(paper_authors) ≥ AUTHOR_ENTITY_MIN_PAPERS ∧ s2_author_id IS NOT NULL ∧ profile_snapshot IS NOT NULL ∧ identity_checked_at IS NULL ∧ verify_attempts < 3`, 편수 desc → slug asc(코드유닛) → mode `initial`.
+
+3편 도달 자동 편입 = 매 select의 카운트 계산(별도 플래그 없음). 스냅샷 선행 조건은 주간 수확이 ≤1주 내 채운다(초기 소진은 §12에서 선충전).
+
+### 4.3 buildPrompt(db, target) — 호출 직전 재독·네트워크 0
+
+재료(로컬 우선): 서재 논문 표(제목·연도·venue·position·`paper_authors.affiliation`·서재 공저자 상위 5) · authors 행(name·aliases·S2 지표·s2_affiliations·s2_homepage) · 스냅샷 표 2개 · **결정론 겹침 overlap**(`author/local-evidence.ts` — 서재 논문 s2Id/arxivId ∩ 스냅샷 topCited∪recent → k/N; truncated면 "판정 불가"; 0/N이면 "오해소 의심"을 굵게) · 이상 신호 수치(h<3인데 3편+, paperCount ≪ 서재 편수, 이니셜형 표시명) · 현재 절 2종(잠긴 절은 맥락만·출력 제외 — `prompts.ts` 잠금 문법 재사용) · 절 질문 표는 `PASS_D_SECTION_LABELS.author`(export 승격 — 단일 원천) · mode refresh면 `diffAuthorSnapshots`(§8.4) 문단(신규 N편 제목·인용 +M·h +k·최신 llm 행 reviewedPaperIds 대비 서재 신규 논문) + 이전 절 본문 + 작성일.
+
+규율: **공개 학술 프로필 범위**(소속·직위·연구 분야·경력·수상)만 · 금지 목록(연락처·가족·건강·주소·나이·사생활) · 추측 URL 금지 · 문장마다 출처 유형(홈페이지/소속 페이지/S2/서재 논문) 표기 · links 각 reason에 "서재 논문 제목/소속과 어떻게 대응하는가" 필수 · 한국어 문장 + 영어 고유명사 보존.
+
+출력 스키마:
+- initial: `{ identity: { verdict: 'confirmed'|'mismatch'|'ambiguous', s2AuthorId: string|null, reason, evidence: string[] }, canonicalName: string|null, aliases: string[], currentAffiliation: string|null, sections: { definition: {text, reason}|'no_change'|null, usage: 동형 }, links: [{kind, url, reason}] }`
+- refresh: `{ sections, changes: string[], currentAffiliation, links }` — **identity 블록 없음**(정체성 판정은 initial·재검증 경로에서만 — 되돌린 튜플을 갱신 회차가 다시 덮는 경로를 원천 봉쇄).
+
+### 4.4 parse(raw) — 던지지 않는 빈손
+
+팩토리 클로저 ctx `{ mode }`(benchmark/factory.ts ctx 관례). extractJson 실패 · `identity.verdict` 화이트리스트 밖 · reason 빈 문자열 → null. `mismatch`인데 후보 id === 현 id면 모순 → null. sections는 `toPassDSection` 재사용(없어도 됨 — 정체성만으로 인입 성립). links는 `parseLinks(v, AUTHOR_LINK_KINDS)`(`types.ts:248-262` `parseBenchmarkLinks`를 kind 집합 인자화 — 벤치마크 호출은 래퍼로 바이트 동일). **PII 게이트**: 이메일·전화 패턴이 절 본문에 있으면 그 절만 null 착지(unparsed 집계가 아니라 그 절 미저장).
+
+### 4.5 apply(db, target, verdict) — 한 트랜잭션, 첫 문장은 전이 가드
+
+트랜잭션 **앞**: links HTTP 실측(`src/verify/http-check.ts`로 승격한 `defaultHttpCheck` — 실패 항목만 버림, benchmark/apply.ts `measureLinks` 동형) · mismatch 후보 id면 `deps.s2AuthorExists` 실재 확인(실패 → ambiguous 강등 재료).
+
+트랜잭션 첫 문장 = **전이 가드 UPDATE**(benchmark/apply.ts:69-82 "전이 먼저·사람 우선" 계승):
+- initial: `UPDATE authors SET identity_checked_at = now(), verify_attempts = 0 WHERE id = ? AND identity_checked_at IS NULL RETURNING`
+- refresh: `SET profile_refresh_requested_at = NULL, profile_snapshot_at_refresh = profile_snapshot, verify_attempts = 0 WHERE id = ? AND identity_checked_at IS NOT NULL AND (profile_refresh_requested_at IS NOT NULL OR (identity_verdict = 'corrected' AND profile_snapshot_at_refresh IS NULL)) RETURNING`
+- 0행 → outcome `failed`, failReason "사람 우선(되돌리기·재검증과 경쟁)" — **아무것도 쓰지 않는다**.
+
+이어서 initial은 정체성 항(§5) → 절은 공용 `applySectionProposals(tx, {kind:'author', id}, proposals, { reviewedPaperIds: libraryPaperIds, version: AUTHOR_PROFILE_VERSION('ap1'), sourcePaperId: null })`(`ingest-pass-d.ts` 절 루프를 `src/classify/section-write.ts`로 추출 — 잠긴 절 스킵·create/update/no_change 행·본문 동일 판정 상속; ingestPassD도 같은 함수를 부른다, 바이트 불변 테스트 동반) → links 저장(실측 생존분 0건이면 null 유지; 변경 시 원장 `profile_set` 행 before/after) → current_affiliation.
+
+refresh는 절 제안 reason 앞에 러너가 **결정론 diff 요약을 접두**(`'신규 3편·인용 +412 · ' + changes.join(' · ')`) — LLM changes[]가 비어도 사실이 이력에 남는다. no_change면 reason null인 no_change 행(그 자체가 "변화 없음 · 시각" 기록).
+
+반환 `AuthorApplyResult = VerifyOutcome & { mode, identity, links, droppedLinks, skippedLocked, changes }` → `resultLogParts`: `['initial'|'refresh', '정체성 corrected→<id>', 'links 2', '죽은 링크 1 버림', '잠김 1', 'changes 3']`.
+
+### 4.6 outcome 어휘·요약 키(E3 이월 해소)
+
+`VerifyOutcomeKind` +3: `'profiled'`(confirmed 최초·refresh 완료) · `'corrected'`(id 재지정·프로필 보류) · `'ambiguous'`. tsc가 잡는 6자리: `run-verify.ts` PassVTally·emptyPassVTally·OUTCOME_KEY·passVDoneLine(저자 3칸은 >0일 때만 잇는다 — vUnparsed 관례)·라벨 Record, `job-runs.ts` NoteRunSummary + summarizeRun pick 3줄(`vProfiled` "저자 프로필"·`vCorrected` "저자 교정"·`vAmbiguous` "저자 모호") + `tests/ops/job-runs.test.ts` 트립와이어 갱신(의식적 계약 변경). `failedV`·`vUnparsed`는 공용 유지(단위 "대상 1종 = 호출 1회" 동일) — 로그 ref `author/<slug>`가 kind를 말한다.
+
+### 4.7 수렴 마커·재시도 상한
+
+벤치마크의 카드 status 전이 자리를 **authors 행 전이**가 맡는다: 어느 판정이든 가드 UPDATE가 `identity_checked_at`을 세우고(최초 버킷 탈락), refresh는 requested를 내리고 AtRefresh를 채운다(갱신·후속 버킷 탈락). 절 전부 잠김·links 0·no_change여도 마커는 선다(무한 재선정형 원천 차단).
+
+Verifier 계약에 **옵셔널 훅** `noteAttempt?(db, target, cause: 'unparsed'|'failed')` 추가 — 러너가 `run-verify.ts:234-238`(parse null 갈래)·`:242-245`(catch) 둘 다에서 try로 감싸 호출(벤치마크 미구현 = 무동작·바이트 불변). 저자 구현 = `UPDATE authors SET verify_attempts = verify_attempts + 1`(롤백된 트랜잭션 밖 단일 문장). 세 버킷 술어가 `verify_attempts < 3`이라 3회차에서 기아가 끝난다; 페이지 배지 "자동 처리 3회 실패 — 갱신/재검증 버튼으로 재시도"(버튼이 0으로 리셋). 예외도 세는 이유: 영구 실패(데이터 결함) 저자 1명이 매 틱 예산 1을 영원히 먹는 것을 막는다.
+
+`AUTHOR_PROFILE_VERSION` 상향은 자동 재큐잉을 만들지 않는다(결정 5) — 다음 refresh 프롬프트에만 반영.
+
+### 4.8 러너 로그 2줄(굶김 가시화)
+
+`run-verify.ts:198` 선별 줄에 `${verifier.name}` 삽입 · `:175` break 직전 "예산 소진 — <남은 검증기 이름> 건너뜀" 1줄 — `tests/verify/run-verify-list.test.ts` 문자열 단언을 같은 커밋에서 갱신. 옵셔널 훅 `targetNote?(target)`(있으면 "initial · 서재 8편 · 겹침 8/8", 없으면 기존 "카드 N장" — 벤치마크 바이트 불변). `VerifierDeps.s2AuthorExists?(id)` 추가(러너 기본값 = `s2AuthorDetails(id) != null` — K→C 수입 1건 등재). 헤더 `verifier.ts:18-20` "수렴은 카드 상태 전이" 문장을 "대상 상태 전이(카드 status 또는 엔티티 행 마커)"로 개정.
+
+## §5 정체성 교정과 되돌리기
+
+### 5.1 판정별 apply(actor llm — 전부 원장 행 동반)
+
+- **confirmed** → `identity_verdict = 'confirmed'`. `canonicalName`이 현 name과 다르면 **결정론 성(姓) 일치 검사**(canonicalName 마지막 토큰이 현 name·서재 논문 저자 표기·S2 name 중 하나의 성과 일치할 때만) 통과 시 name 교체 + 옛 name을 aliases에 축적("I. Sutskever"→"Ilya Sutskever"; 유니코드 정규화로 인코딩 잔재 정정 포함), 아니면 **그 필드만 포기**(evidence 기록 — hfId 충돌 "그 필드만 포기" 정신). LLM aliases 합류(중복 제거·자기 제외) · current_affiliation · 원장 `verify` 행(변경 없어도 남긴다: "검증됨" 사실).
+- **mismatch + 후보 id** → 사전 확인 3종: (i) `deps.s2AuthorExists(후보)` 참 (ii) 후보가 다른 authors 행의 `s2_author_id`·`s2_id_aliases` 어디에도 없음(unique 사전 확인 — 점유 = 행 병합 상황) (iii) `snapshot.truncated = false` 또는 겹침이 0이 아님. 전부 통과 시: `s2_author_id ← 후보`, 옛 id → `s2_id_aliases` append, **지표 4컬럼·s2_affiliations·s2_homepage·profile_snapshot·profile_snapshot_at_refresh를 null**(남의 수치·논문 목록을 남기지 않는다 — 다음 주간 수확이 `author_fetched_at IS NULL` 술어로 채운다), name/aliases 정규화(같은 성 검사), `identity_verdict = 'corrected'`, 원장 `correct` 행(before/after 튜플 전량, evidence: 후보·겹침 k/N·LLM reason). **이 회차엔 절·links를 쓰지 않는다**(잘못된 사람의 재료로 쓴 프로필이므로) → select 버킷 2가 다음에 refresh로 첫 프로필 작성. 사전 확인 하나라도 실패 → **ambiguous로 강등**(변경 0, 후보·사유 evidence 보존).
+- **mismatch 무후보 · ambiguous** → `identity_verdict = 'ambiguous'`, 원장 `verify` 행(verdict ambiguous), definition·links 미저장, **usage(서재 궤적)만 저장**(서재 재료뿐이라 오인 위험 없음).
+
+### 5.2 자동도 카드도 아닌 것 — 이번 사이클 밖
+
+행 분할(동명이인 논문별 재연결 = `paper_authors` 쓰기, C 소유)·행 병합(같은 사람 두 행 — 절·이력·링크 이관까지 걸려 mergeMethod 동형 설계 필요). 실측 의심 1건이라 자동화 비용 대비 낮다: 페이지 배지 ambiguous + 사유 표시 + 수동 S2 id 지정 API로 감당, 병합 카드/mergeAuthor는 기관 사이클로 이월.
+
+### 5.3 사용자 경로(actor user) — API 4종(`src/app/api/authors/[id]/…`, route 얇게 + logic.ts 순수 검증 + tests/api)
+
+- `POST …/identity { action: 'setS2', s2AuthorId }` — 같은 사전 확인 (i)(ii) 적용, 원장 `correct` 행, `identity_verdict = 'confirmed'`, 지표·스냅샷 null(재수확), 버튼 갱신이 열린다.
+- `POST …/identity-revert { revisionId }` — 대상 행은 `actor = 'llm' ∧ action ∈ {verify, correct, profile_set} ∧ reverted_by_id IS NULL`. before 스냅샷의 키만 authors에 복원(s2AuthorId·s2IdAliases·name·aliases·currentAffiliation·links — 대칭이라 옛 id는 aliases에서 빠지고 현 id는 aliases에 들어가지 않는다). `correct` 되돌리기는 추가로 지표·스냅샷 2열 null(재수확 예약)·`identity_verdict = 'reverted'`. 원장 `revert` 행(before=현재, after=복원값, actor user, reason "사용자 되돌리기 #<원 id>") + 원 행 `reverted_by_id = 새 id`. **`identity_checked_at` 유지** → 최초 버킷에 재선정되지 않는다(자동 재교정 루프 차단). 화면: `reverted_by_id ≠ null` 행에 "되돌림" 배지·버튼 숨김.
+- `POST …/reverify` — `identity_checked_at = null`·`verify_attempts = 0` + `updatePolicy({ runNowRequested: true })`. ambiguous·reverted·attempts ≥ 3에서만 노출(사용자 명시 행위). `correct` 되돌리기 직후처럼 `profile_snapshot`이 null이면 최초 버킷 술어(§4.2)가 스냅샷을 요구하므로 다음 주간 수확(또는 `/api/harvest {authors:true}` 수동 1회) 뒤에 선정된다 — 페이지 문구 "재수확 대기".
+- `POST …/refresh` — §7.
+
+### 5.4 3층 되돌리기 정리
+
+① 정체성·links·소속 = 원장 행 단위(위). ② 절 본문 = `entity_revisions` before/after가 이미 보존(결정 5 "이전 요약 보존") — 이력 접이식에 before 전문이 있어 사용자는 ✎로 그 본문을 다시 저장(=잠금)할 수 있다. `entity_revisions.action 'revert'` 생산자(현재 생산자 없음 — `section-edit.ts`·`api/entity-sections/logic.ts`에 revert 어휘 0)는 **범위 밖**(후속 기록). ③ 스냅샷·지표(C 소유)는 되돌리기 대상이 아니다 — `correct` 되돌리기가 null로 초기화해 재수확만 예약.
+
+경쟁 창: 되돌리기·재검증·setS2 API는 웹(DB만) / apply는 러너 — apply 첫 문장 가드 UPDATE가 어느 순서든 뒤 쓰기를 실패 착지시킨다. refresh 모드는 identity를 안 쓰므로 되돌린 튜플이 갱신 회차에 덮이는 경로 자체가 없다.
+
+## §6 Pass D 정책 — kind 'author'의 자동 보강 제외(tsc 강제)
+
+`enrich-targets.ts:377`은 `ENTITY_KINDS`를 전수 순회하므로 enum에 author를 넣는 순간 주간 Pass D에 **자동 편입**된다(결정 5 위반이 기본 상태). `entity-kind-tables.ts`에 `PASS_D_ALLOWED_TOOLS`(`:123-127`) 옆 셋째 정책 Record:
+
+```ts
+export const ENRICH_SCHEDULE = { method: "periodic", task: "periodic", benchmark: "periodic", author: "on_demand" }
+  as const satisfies Record<EntityKind, "periodic" | "on_demand">;
+export type PeriodicKind = { [K in EntityKind]: (typeof ENRICH_SCHEDULE)[K] extends "periodic" ? K : never }[EntityKind];
+export function isPeriodicKind(k: EntityKind): k is PeriodicKind;
+```
+
+소비: `selectEnrichTargetsWithStats`의 `ENTITY_KINDS.map(candidatesOfKind)` → `ENTITY_KINDS.filter(isPeriodicKind).map(...)`; `EnrichTarget.kind`를 `PeriodicKind`로 좁힌다 → buildPassDPrompt·runPassD·ingestPassD·collectEnrichExcerpts에 author를 넘기는 코드가 tsc 빨강(필터를 지우면 candidatesOfKind가 EntityKind를 EnrichTarget에 넣지 못해 빨강). `parsePassDOutput(raw, kind: EntityKind)`은 넓은 채로 둔다(호출 경로 없음 — 부정 단언 테스트 "author는 links null").
+
+부속: `EntityKindTableShape.link.quotes → AnyPgColumn | null`(paper_authors에 quotes 없음 — task의 `aliases: null`과 같은 "컬럼이 없다" 표면화), `loadLinkQuotes`(enrich-excerpts.ts)가 null이면 빈 Map 즉답. `PASS_D_ALLOWED_TOOLS.author = undefined`(주석 "on_demand — 도달 불가"), `PASS_D_NOUN.author = '저자'`, `PASS_D_SECTION_LABELS.author = AUTHOR_SECTION_LABEL { definition: '누구인가(소속·직위·연구 분야·경력 — 공개 학술 프로필 범위, 사생활 배제)', usage: '내 서재에서의 궤적(어느 논문에 어떤 위치로, 시기·주제 흐름)' }` — `prompts.ts:214·236`의 두 상수는 현재 **비export const**라 export로 승격(프롬프트 본문 바이트 불변). `updateCandidates` 배너(entity-history.ts)는 kind 무관이라 저자 페이지에서도 "잠긴 절에 새 논문 N편"을 보이며 처방 문구만 kind별("프로필 갱신 버튼으로"). ARCHITECTURE §2 "tsc 강제 7자리"를 **9자리**(ENRICH_SCHEDULE·SECTION_LABEL_BY_KIND)로 개정.
+
+## §7 버튼 갱신 경로
+
+F-2 플래그 관례(`status/page.tsx:109-110` 채택 사유 그대로): 클라 `AuthorRefreshButton` → `POST /api/authors/[id]/refresh` → 검증(uuid·존재·`identity_checked_at NOT NULL` 아니면 409 "최초 검증 대기") → 트랜잭션: `profile_refresh_requested_at = now()`, `verify_attempts = 0` → `updatePolicy(db, { runNowRequested: true })`(`policy-store.ts` 재사용 — 정책 API logic "true로만" 규칙 그대로, O 소유 표에 명시 예외 등재) → 응답 `{ ok, policyVerifyLimit, warning?: '검증 예산 0 — /status에서 올려야 실행됩니다' }`.
+
+러너: 다음 OS 틱(60분)에 `shouldRunNow`가 runNowRequested 최우선 → `consumeRunNow` → `countVerifyTargets`가 저자 select(갱신 버킷)를 세어 대상 0건 게이트를 통과 → runVerify 갱신 버킷이 최초 버킷보다 앞이라 남은 예산 1이면 갱신이 먹는다.
+
+**웹 서버는 claude -p·S2·HTTP 실측을 하지 않는다**: (i) claudeP는 execFileSync 동기·CLAUDE_CALL_TIMEOUT_MS라 Next 라우트에 못 둔다 (ii) note-run 동시 실행 가드가 러너 밖 호출을 모른다 (iii) s2Gate 프로세스 싱글턴(§3 R-d).
+
+알려진 지연·소실 창(정직 기록): `consumeRunNow`(`note-run.ts:149-153`)가 가드(`:173-182`)·0건 게이트(`:203`)보다 **앞**이라 러너 실행 중 누르면 runNow만 소비되고 저자 플래그는 남아 다음 정규 창(0~8시) 틱에 처리된다 — `scripts/note-run.ts`는 무변(커널 접촉 회피)하고 페이지 문구가 "다음 러너 회차(최대 60분·러너 실행 중이면 다음 시간 창)"로 말한다.
+
+페이지 상태기(force-dynamic 재조회): idle("마지막 프로필 갱신 <시각>"/"아직 프로필 없음") → requested("갱신 요청됨 <시각> · 대기" + 예산 0 경고 + "요청 취소" = requested null) → running(`job_runs 'notes' finishedAt null ∧ startedAt > requested_at` → "실행 중") → failed(`verify_attempts ≥ 3 ∧ requested ≠ null` → "3회 실패 — 다시 요청") → done(최신 llm 행 — `latestLlmReview(kind, id)` 로더 신설: no_change 포함 최신 1행 → "변화 없음 · <시각>" 또는 reason의 changes 강조). 잠긴 절은 갱신에서 자동 스킵(결정 8 — 버튼은 막지 않고 "잠긴 절은 갱신되지 않습니다" 안내; links·소속은 갱신). 즉시 원하면 `npm run notes:run -- --pass v --verify-limit 1`. 평시 운영 전제: `verifyLimitPerRun ≥ 1`(권장 5).
+
+## §8 결정론 갱신 — C 위탁 태스크(별도 태스크·전량 스위트)
+
+### 8.1 S2 API 함수(`semantic-scholar.ts` 안 — `s2Get`은 비export `:99`)
+
+`s2AuthorPapers(authorId): Promise<{ items: AuthorPaperSnap[]; truncated: boolean }>` = `s2Get('/author/{id}/papers?fields=paperId,title,year,venue,citationCount,externalIds&limit=1000')` 단일 페이지(`s2References :176-180` 관례) → export `toAuthorPaperSnap(raw)` 순수 매핑(3층 동형: 게이트/순수 매핑/API 함수) → `truncated = data.length === 1000`. `s2AuthorDetails` fields를 `hIndex,paperCount,citationCount,affiliations,homepage`로 확장(AuthorDetails +2).
+
+### 8.2 수확(`harvest.ts`)
+
+`harvestAuthorProfiles(db, deps: { details, papers }, paceMs): Promise<number>` — 대상 = Top 목록(harvestTopAuthors 집합) ∪ (paper_authors ≥ 3 ∧ s2 보유) ∪ (`author_fetched_at IS NULL` ∧ s2 보유 ∧ 3편+ — 교정 직후 재수확); 저자마다 details+papers 2호출(s2Gate 자동 상속·개별 실패 무시·pace) → `UPDATE authors SET hIndex, paperCount, citationCount, s2Affiliations, s2Homepage, authorFetchedAt = now, profileSnapshot = pickAuthorSnapshot(items, truncated, now)`(순수: topCited = citationCount desc → year desc → title 상위 10; recent = `year ≥ now.year − 1` year desc → citationCount desc 상한 30; 겹침은 양쪽 그대로 — 결정 4). **반환은 number(갱신 저자 수) 유지** — `weekly-handler.ts:57` `{ updated: … }` 감싸기·job-runs toSummary `{value}`·summarizeRun `pick('value')` 전부 무변. `harvest.ts:95` "전 저자 크롤 금지(§2.2)" 도크를 "Top ∪ 서재 3편+ 한정(110×2 ≈ 4분/주)"으로 정정.
+
+조립: `weekly-steps.ts:40` `authorDetailsDep` → `authorHarvestDeps = { details: s2AuthorDetails, papers: s2AuthorPapers }`, `:82` authors 스텝과 `/api/harvest {authors:true}`(`route.ts:28`)가 같은 `harvestAuthorProfiles`를 부른다(`tests/api/harvest-route.test.ts` 동일성 핀 — 두 진입점을 같은 커밋에서). 갱신 주기 = 주간 authors 스텝(LLM 0).
+
+### 8.3 재수확 생존(리스크 1위 — 이 3줄 없이는 교정이 조용히 무효화된다)
+
+`harvestPaper`가 매주 `paper_authors`를 delete + 재insert하며 `resolveAuthor`를 S2 원 id로 다시 부른다(`harvest.ts:67-76`). → `resolveAuthor`(`ingest/authors.ts:12`)의 byS2 조회를 `s2_author_id = X OR s2_id_aliases @> [X]`로, name 경로(`:35`)를 `name = ? OR aliases @> [?]`로 확장(정규화된 옛 이름 매칭). insert 2곳에 `authorSlug()` 부여. 계약 테스트 "교정 → harvestPaper 재실행(S2가 옛 id 반환) → paper_authors.authorId 불변·새 행 0" · "정규화 이름 + aliases에서 name-only 입력 옛 표기 → 같은 행" · "되돌리기 후 대칭".
+
+### 8.4 diff
+
+순수 함수 `diffAuthorSnapshots(base: AtRefresh | null, latest)` → `{ firstTime, newPapers(s2Id 키 차집합 제목), citationDelta, hIndexDelta, paperCountDelta, enteredTop10[] }` — 소비 2곳(refresh 프롬프트 재료·페이지 "마지막 프로필 갱신 이후" 한 줄, 같은 base).
+
+## §9 화면(E)
+
+- **/authors**(기존 page.tsx 수정): LensTabs·Top 10 전역/Area 표 유지(terms·nav-back·lens-tabs 기존 배선 — 추가 불필요). 이름 링크를 `/library?q=`에서 `ENTITY_PAGE_HREF.author(slug)`로 교체(`TopAuthorRow` +slug·identityVerdict). 새 섹션 "프로필 저자(서재 3편+) N명" 표: 이름·편수·h·정체성 배지(미검증/confirmed/corrected/ambiguous/reverted)·마지막 갱신·"갱신 요청됨" 점 — 첫 소진 진행이 여기서 보인다.
+- **/authors/[slug]**(신설 — `benchmarks/[slug]/page.tsx` 템플릿 동형; `lens-queries.ts` 말미(`:419` 동결 경계 뒤)에 `authorList`/`authorDetail` 신규 추가 — sections를 반환값에 실어 이중 로드 회피):
+  ① 헤더: name h1 · aliases · 지표 3(h/논문/인용 + authorFetchedAt; 교정 후 미수확이면 "재수확 대기") · S2 프로필 앵커(결정론 조립) · 정체성 배지 + 최신 원장 사유 툴팁 · **현 소속 3층 병기**(current_affiliation 'LLM' / s2_affiliations / 최신 논문 affiliation — 기관 사이클 씨앗 주석) · 서재 검색 링크.
+  ② 링크 카드: `benchmarks/link-cards.tsx`를 `EntityLinkCards({ links, labels })`로 일반화(BenchmarkLinkCards는 래퍼 — 렌더 테스트 바이트 불변) + `AuthorLinkCards`(라벨 homepage 홈페이지·scholar Scholar·github GitHub·affiliation 소속). null이면 생략.
+  ③ 누구인가: definition 절(`ENTITY_MARKDOWN.author`) + 출처 배지; 없으면 "아직 프로필이 없습니다"(ambiguous "정체성 미확정 — 프로필 생략", corrected "교정됨 — 다음 주간 수확 후 자동 작성").
+  ④ `EntitySectionsView kind='author'`(✎·잠금·인라인 출처·갱신 후보 배너·이력 접이식 — 코드 무변 재사용). 절 제목은 `entity-labels.ts` `SECTION_LABEL`을 `SECTION_LABEL_BY_KIND: Record<EntityKind, Record<SectionKey, string>>`로 전환(author: definition "누구인가"·usage "서재에서의 궤적"; 기존 3종 문구 그대로 이관) — 소비처 `entity-sections-view.tsx`(historyRow에 kind 인자·usage h2). **체크리스트에 없던 수동 자리 → 전환 후 tsc 강제 자리로 등재.**
+  ⑤ 프로필 갱신 블록: AuthorRefreshButton + 상태기(§7) + "마지막 갱신에서 달라진 것"(latestLlmReview reason) + diffAuthorSnapshots 한 줄.
+  ⑥ 서재 논문 궤적: 연도순 타임라인 + 저자 순번(1저자/교신/공저)·paper_authors.affiliation·서재 공저자 칩(→ /authors/[slug]).
+  ⑦ 서재 밖 논문 표 2개(인용 상위 10 / 최근 2년 — 열: 제목(S2/arXiv 새 탭)·연도·venue·인용·서재 보유). "서재 보유"는 저장하지 않고 렌더 시 `papers.arxivId = snap.arxivId OR papers.s2Id = snap.s2Id` inArray 1쿼리 조인(페이지 = 뷰), 보유 행은 withFrom(/papers/[id]) 링크; 겹치는 논문은 양쪽 표시 + "상위·최근" 마커; 캡션에 fetchedAt·truncated 안내. "서재 밖 인용 상위 미보유 N편"은 문구뿐(자동 인제스트 없음).
+  ⑧ 정체성 블록(접이식): S2 id·alias id·겹침 k/N·수동 S2 id 지정 폼·**정체성 이력**(원장 최신순: 시각·action 라벨·before→after 요약·reason·actor·[되돌리기]; reverted_by_id ≠ null이면 "되돌림" 배지)·"정체성 재검증" 버튼(ambiguous·reverted·attempts ≥ 3).
+- **허브(`papers/[id]/page.tsx`)**: 저자 쿼리(`:49-54`)에 `authors.id·slug` 추가, 1저자 노드와 펼침 목록의 이름을 /authors/[slug]로 링크(withFrom). **4번째 칩 레인은 두지 않는다**: 저자는 position 순서가 의미인 서지 축이지 집합형 분류 레인이 아니며 헤더 저자 줄이 이미 그 자리다 — 래퍼 조건·paper-hub-data·EntityLaneChips 무변 = 의식적 비적용으로 체크리스트에 실측 기록("레인이 아닌 kind는 허브 항목 면제").
+- **/status**: 큐 카드 "저자 검증 대기 N"(status-data가 K 수출 `countAuthorVerifyTargets(db)` 소비 — select 순수 읽기 재사용; 예산 0으로 V가 안 돌아도 백로그가 보이게 — "개념 보강 대기" 관례) + 힌트("초기 소진: `npm run notes:run -- --pass v --verify-limit N`"). 인박스·nav 뱃지 무변.
+- 렌더 테스트: entity-feed(author href)·EntitySectionsView backPath(author)·EntityLinkCards(벤치마크 바이트 불변 + 저자)·AuthorRefreshButton 상태 문구.
+
+## §10 소유권·경계·체크리스트 적용 결과(ARCHITECTURE 갱신 문안 — T8)
+
+**소유권 표**: (1) "엔티티 4종·paper_* 링크" → "엔티티 5종(+authors 프로필 층) · **C**(시드 · 서지 정체성 s2_author_id/slug 생성/aliases 축적(resolveAuthor) · 지표·s2_affiliations·s2_homepage·author_fetched_at·profile_snapshot 주간 수확) · **K**(승인·V·D links · **V 저자 검증기의 authors 예외 쓰기**: s2_author_id 재지정·s2_id_aliases·name 정규화·aliases·current_affiliation·links·identity_verdict/checked_at·verify_attempts·profile_refresh_requested_at 소비·profile_snapshot_at_refresh 복사 — 교정은 author_identity_revisions before/after 동반 필수 · 교정·되돌리기는 C 컬럼(지표·스냅샷·s2 프로필 층)을 **null로만** 만든다) · 사용자(되돌리기·재검증·setS2·갱신 요청 API = K 경로 actor user) | 비고: s2_author_id는 C 정본이되 K 교정을 C(resolveAuthor)가 s2_id_aliases 조회로 존중한다 — C·K 두 도메인 계약(테스트 "교정은 재수확을 이긴다")". (2) 새 행 "author_identity_revisions | K(V apply)·사용자(revert/setS2 API) | E(페이지 이력 블록) | 행 단위 되돌리기 원장". (3) entity_sections/revisions 비고에 "(author kind는 V 저자 검증기가 쓴다 — D 아님, ENRICH_SCHEDULE on_demand · passDVersion = 그 절을 만든 프롬프트 버전)". (4) note_run_policy 쓰기에 "저자 갱신·재검증 API(runNowRequested true만 — 명시 예외)".
+
+**§1 경계**: C 수출에 `s2AuthorPapers·toAuthorPaperSnap·harvestAuthorProfiles·authorHarvestDeps·s2AuthorDetails(K 러너가 s2AuthorExists 기본값으로 수입)`; K 소유 코드에 `src/verify/author/·src/classify/section-write.ts·api/authors/*`; K 수출에 `AUTHOR_LINK_KINDS·ENRICH_SCHEDULE·PeriodicKind·countAuthorVerifyTargets·latestLlmReview·Verifier 옵셔널 훅 2·VerifierDeps.s2AuthorExists`; E 소유 화면에 `app/authors/[slug]·EntityLinkCards·AuthorRefreshButton`. 세션 규약 1 예외 문장에 "저자 사이클 = K+E 공동(체크리스트 첫 적용) + C 위탁 태스크 1 + O 접촉 2(status-data 카드·note_run_policy 예외)" 실측 기록. 통합 검문 ③에서 K→authors 쓰기는 표의 명시 예외로 통과.
+
+**체크리스트 첫 적용 실측**(수동 자리 전수 대응):
+| 자리 | 처리 |
+|---|---|
+| schema enum 2곳 + 마이그레이션 | §3 — 커널 첫 태스크 |
+| ENTITY_KIND_TABLES·NOT_FOUND·PASS_D_ALLOWED_TOOLS·ENTITY_PAGE_HREF·ENTITY_MARKDOWN·PASS_D_NOUN·PASS_D_SECTION_LABELS(tsc 7) | author 항목 — `entity: {authors,id,slug,name}`·`link: {paperAuthors,paperId,entityId: authorId, quotes: null}`·`cwcDescription: null`·`aliases: authors.aliases` |
+| 신설 tsc 자리 2 | ENRICH_SCHEDULE(§6)·SECTION_LABEL_BY_KIND(§9) → 체크리스트 7→9 |
+| paper_X 링크 테이블 | paper_authors 기존 재사용(quotes 없음 — shape null 완화) |
+| 페이지 라우트 2 | /authors 확장 + /authors/[slug] 신설 |
+| terms.ts 라벨(G-3) | `authors` 기존 → **추가 0**(벤치마크 때와 다름 — 실측 기록) |
+| 벤치마크류 프롬프트 게이트(isBenchmark·parsePassDOutput) | 무변(author는 D 경로 없음 — 부정 단언) |
+| 시드 경로 | CWC 시드 없음; authors 행은 C가 이미 시드 → slug 백필 + resolveAuthor(§8.3) |
+| 허브 paper-hub-data·레인·래퍼 조건 | **의식적 비적용**(§9 — 저자 줄 링크만) → 문안 "레인이 아닌 kind는 면제" 추가 |
+| 새 검증기 팩토리 1줄 | verifier.ts VERIFIER_FACTORIES +1 |
+| outcome 어휘 확장 | +3 → tsc 6자리(§4.6) |
+| 요약 키 공용 합산(E3 이월) | 3키 분리로 해소·failedV/vUnparsed 공용 유지 |
+| 예산 목록 순서 기아(E3 이월) | 단일 노브 유지·로그 2줄·/status 카드·초기 소진 CLI(§12) |
+| defaultHttpCheck 공용 승격(E3 이월) | `src/verify/http-check.ts` 이사(둘째 소비자 발생 = 조건 충족) |
+| local-evidence spellings 관례 | 저자 미사용 — 저자 로컬 증거는 `author/local-evidence.ts` overlap(정직 기록: V 스펙 §4 "저자 재사용 가능 유일 조각" 예측은 빗나감) |
+| 새 노트 채널 | 해당 없음(저자 링크는 서지 축) — classify_inbox·inbox-data·api/classify·status-data notInArray·delete-paper 무변 |
+| /api/entity-sections 화이트리스트·recentEntityRevisions·entityExists | ENTITY_KINDS·ENTITY_KIND_TABLES 파생이라 코드 무변 수용(결정 8 잠금 규칙 자동) |
+| note-run-guard 산식·run-budget·scripts/note-run.ts | 무변(저자 1종 = claude -p 1회, verifyLimit에 포함) |
+
+## §11 테스트 전략
+
+무력화 짝(지우면 빨개지는 자리): (1) ENRICH_SCHEDULE 필터 — author 시드(노트 있는 서재 논문 3편·절 없음)에서 selectEnrichTargets 0건 / 필터 제거 뮤턴트 → 빨강 · /status notesPendingD·baselinePolluted에 author 미포함. (2) **컴파일 실험**(E 관례) — 임시 5번째 kind 스텁 → 9자리 tsc 빨강 확인 후 제거·ARCHITECTURE 기록; 완료 조건 `tsc --noEmit`. (3) resolveAuthor 계약 3건(§8.3). (4) apply 가드 — identity_checked_at 선세팅(사람 우선) → failed·authors·원장·절 무쓰기 / refresh 가드 0행 동형. (5) noteAttempt — parse null ×3 → 4회차 select 제외 / apply 예외 경로도 +1 / 벤치마크 스텁 훅 없음 → 무동작·기존 tests/verify 전량 바이트 불변. (6) 판정 갈래 — confirmed(성 일치 정규화·불일치 포기)·mismatch+후보(사전 확인 3종 각각 실패 → ambiguous 강등)·mismatch 무후보·ambiguous(usage만) · 교정 시 지표·스냅샷·s2 층 null. (7) 2단 수렴 — corrected → 스냅샷 채움 시드 → 버킷 2 재선정 refresh → AtRefresh 채워지면 탈락. (8) refresh — 전 절 잠김+links 0 → 플래그 소비·마커·skippedLocked 2 / no_change → reason null 행 / changes[] → reason 접두. (9) links — HTTP 실측 트랜잭션 앞(스텁 호출 순서)·죽은 항목 버림·전부 죽으면 null 유지·kind 밖·reason 없음 파서 탈락·PII 게이트. (10) applySectionProposals 추출 — tests/notes ingest-pass-d 전량 무변 + 저자 kind로 "저장 경쟁 창" 2건 복제. (11) select 결정론 — 버킷 순서·limit은 verify만·auto 2버킷 `[]`. (12) 순수 함수 — authorSlug·pickAuthorSnapshot·diffAuthorSnapshots·overlap·toAuthorPaperSnap. (13) 러너 로그 — 선별 줄 name·break 로그·targetNote 분기(벤치마크 "카드 N장" 불변). (14) 요약 — job-runs 트립와이어 +3키·passVDoneLine 저자 칸 >0에서만. (15) API 4종. (16) 렌더 4종. (17) harvest — 대상 합집합·2호출/저자·개별 실패 무시·number 반환·harvest-route 핀.
+
+**실기 검수**: 스냅샷 선충전 → `--pass v --verify-limit 1`로 1종 실측(Naman Goyal을 첫 대상으로 — 겹침 0/N 경로 관찰) → 초기 소진(§12) → /status 이력 요약 "저자 프로필 N·교정 N·모호 N" 확인.
+
+## §12 태스크 순서·운영
+
+| T | 도메인 | 내용 |
+|---|---|---|
+| T1 | 커널·K+E | schema(enum 2곳·authors 컬럼·원장 테이블·상수) + drizzle/0045(백필) + entity-kind-tables(author 3표·quotes nullable·ENRICH_SCHEDULE·PeriodicKind) + enrich-targets 필터·타입 좁힘 + entity-kind-ui + prompts export·author 표 + entity-labels SECTION_LABEL_BY_KIND — `tsc --noEmit` + 전량 스위트 + 컴파일 실험 기록 |
+| T2 | C 위탁 | semantic-scholar(s2AuthorPapers·toAuthorPaperSnap·details fields) + harvest(harvestAuthorProfiles·pickAuthorSnapshot) + authors.ts resolveAuthor(slug·alias 조회·aliases 이름 매칭) + weekly-steps/harvest route deps — 계약 테스트 "교정은 재수확을 이긴다"·harvest-route 핀 |
+| T3 | K | V 계약 확장 — verifier(outcome +3·훅 2·deps 1) · run-verify(6자리·로그 2줄·훅 호출) · job-runs(+3키·pick·트립와이어) · http-check 이사 · parseLinks 일반화 — 벤치마크 바이트 불변 |
+| T4 | K | applySectionProposals 추출(section-write.ts) — ingestPassD 재배선·tests/notes 전량 무변 |
+| T5 | K | 저자 검증기 4조각+팩토리+local-evidence+등록 — §11 (4)~(12)·1종 실측 검수 |
+| T6 | K API | /api/authors/[id]/{refresh,identity,identity-revert,reverify} logic+route+tests · latestLlmReview·countAuthorVerifyTargets 수출 |
+| T7 | E | lens-queries authorList/authorDetail · /authors/[slug] · EntityLinkCards 일반화+AuthorLinkCards · AuthorRefreshButton · /authors 목록 확장 · 허브 저자 줄 링크 · 렌더 테스트 |
+| T8 | O·docs·운영 | status-data "저자 검증 대기" 카드 · ARCHITECTURE §1/§2/§4 개정(소유권 표·체크리스트 9자리·레인 면제·훅 등재·R10 재평가: authors hard delete 경로 없음 → 유지) · 운영 순서 실행 |
+
+운영(코디네이터 전담): 브랜치 `author-entity` 시작 시 러너 비활성(`note_run_policy.enabled=false` — 러너는 체크아웃 브랜치를 돎) → 각 태스크 = 본체 + 리뷰 라운드(S·E 관례) → 마이그레이션 적용은 코디네이터만 → 사이클 종료: `migrate` → 주간 authors 스텝 1회(`/api/harvest {authors:true}` — 110명 스냅샷 선충전 ≈ 4분) → **초기 소진 = `npm run notes:run -- --pass v --verify-limit 30` ×4회 수동**(첫 30명 = 다작 저자·Naman Goyal 포함 — 판정 품질을 보고 프롬프트 손볼 기회; CLI `parseCount`는 상한을 두지 않는다 — 실측) → 정책 `verifyLimitPerRun` 평시값 5·`enabled=true` → 통합 검문 4항 → master 병합.
+
+## §13 위험
+
+| 위험 | 완화 |
+|---|---|
+| 교정이 주간 재수확에 무효화 | §8.3 alias 조회 + 계약 테스트(T2 완료 조건) |
+| 자동 교정 오판(남의 지표·논문·링크) | 사전 확인 3종 → ambiguous 강등 · 교정 회차 절/links 미작성 · C 컬럼 null 초기화 · 원장 행 단위 되돌리기 · 성 일치 결정론 |
+| 러너 apply vs 사용자 API 경쟁 | apply 첫 문장 가드 UPDATE(0행 → 무쓰기) · refresh는 identity 무쓰기 |
+| 파싱 실패 저자의 예산 영구 점유 | noteAttempt 훅 두 경로 + `verify_attempts < 3` 술어 + 버튼 리셋 |
+| 벤치마크 뒤 순서 굶김 | 로그 2줄 · /status 카드 · 초기 소진 CLI · 평시 예산 ≥ 5 |
+| 버튼이 죽어 보임(예산 0) | API warning + 페이지 경고 + 상태기 |
+| Pass D 자동 편입 | ENRICH_SCHEDULE + PeriodicKind 타입 좁힘(tsc) + 뮤턴트 킬 |
+| slug 부패(링크 404) | slug 생성 후 불변 · 전 행 백필 |
+| PII 유출 | 프롬프트 금지 목록 + 파서 정규식 게이트(그 절 미저장) |
+| 커널 diff(enum·요약 키·계약 멤버) | T1·T3로 분리 + 전량 스위트 + 트립와이어 갱신 동반 |
+| 다른 세션의 작업 트리 변경과 충돌 | 브랜치 분리 · 스펙/플랜 커밋은 경로 지정 |
+
+## §14 범위 밖·이월
+
+행 병합·분할(mergeAuthor·paper_authors 재연결 — 기관 사이클) · `entity_revisions.action 'revert'` 생산자(SectionCommand 3번째 액션 — 후속) · 서재 밖 논문 자동 인제스트 · 기관 엔티티 실물(이번 사이클은 씨앗 3층만) · 저자 전용 예산 노브(단일 verifyLimit 유지) · Pass D 요청 큐(B안 기각) · 인박스 저자 카드(C안 기각) · 다형 FK R10(유지 결론 재기록) · S2 이외의 외부 서지 원천 추가.
