@@ -297,3 +297,20 @@ F-2 플래그 관례(`status/page.tsx:109-110` 채택 사유 그대로): 클라 
 ## §14 범위 밖·이월
 
 행 병합·분할(mergeAuthor·paper_authors 재연결 — 기관 사이클) · `entity_revisions.action 'revert'` 생산자(SectionCommand 3번째 액션 — 후속) · 서재 밖 논문 자동 인제스트 · 기관 엔티티 실물(이번 사이클은 씨앗 3층만) · 저자 전용 예산 노브(단일 verifyLimit 유지) · Pass D 요청 큐(B안 기각) · 인박스 저자 카드(C안 기각) · 다형 FK R10(유지 결론 재기록) · S2 이외의 외부 서지 원천 추가.
+
+## §15 정정 기록(2026-09-16 — 플랜 작성 중 코드 검증·초안 검사로 드러난 문언 오류, 플랜 §0 D1~D20이 근거)
+
+| 스펙 자리 | 원 문언 | 정정 |
+|---|---|---|
+| §4.5 initial links 저장 | "변경 시 원장 `profile_set` 행 before/after" | initial 회차는 원장 **`verify` 행의 after**에 links·소속을 싣는다(회차당 원장 1행). `profile_set` 행은 refresh만. (D11) |
+| §4.8 targetNote 예시 | `'initial · 서재 8편 · 겹침 8/8'` | `'initial · 서재 8편 · 스냅샷 있음'` — 훅이 db 없이 동기라 겹침을 싣지 않는다. 겹침은 프롬프트·원장 evidence. (D10) |
+| §5.1 성(姓) 일치 대조 집합 | "현 name·서재 논문 저자 표기·S2 name" | **현 name·aliases** — paper_authors에 표기 컬럼 없음·S2 name 미저장. (D12) |
+| §5.3 setS2 사전 확인 | "같은 사전 확인 (i)(ii) 적용" | **(ii)만** — 웹 서버는 S2를 호출하지 않는다(§7 (iii) 우선). 오입력 id는 다음 주간 수확이 404로 드러낸다. (D4) |
+| §5.3 API 목록 | 4종 | + 요청 취소 = `DELETE /api/authors/[id]/refresh`(§7 상태기 "요청 취소"의 구현 — 별도 경로 아님). (D2) |
+| §6 updateCandidates 배너 | "처방 문구만 kind별('프로필 갱신 버튼으로')" | **무변** — 실물 UpdateBanner에 처방 문구 자체가 없다. kind별 처방은 범위 밖. (D16) |
+| §8.2 `/api/harvest {authors:true}` | (응답 키 미언급) | 응답 키 `topAuthorsUpdated` → `authorsUpdated`(소비처 0 실측). (D14) |
+| §8.4 formatSnapshotDiff 어휘 | 예시 "신규 3편·인용 +412" | 정본 어휘 `신규 N편`·`인용 ±N`·`h ±N`·`논문 수 ±N`·`상위 10 진입 N편`(`·` 연결, 변화 0이면 빈 문자열). (D9) |
+| §9 ⑥ 저자 순번 | "1저자/교신/공저" | **1저자/말미/공저** — paper_authors에 교신 표지가 없어 없는 사실을 라벨로 만들지 않는다. (D13) |
+| §10 K 수출 목록 | (computeOverlap 없음) | + `computeOverlap`(E lens-queries authorDetail 수입 — 화면 k/N과 검증기 evidence 단일 원천). (D15) |
+| §12 운영 순서 | "사이클 종료: migrate" | 0045 적용 = **T1 커밋 직후, dev 정지 상태**(T1이 slug 부여를 선취). (D8) |
+| §4.5 공용 절 쓰기 시그니처 | proposals 전체 Record | `SectionProposals = Partial<…>` — 키 부재 = 그 절 무접촉(ambiguous 갈래는 usage만). `SectionWriteTally` 6칸(unparsed 포함). (D5·D17) |
