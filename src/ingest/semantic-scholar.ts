@@ -1,3 +1,5 @@
+import type { AuthorPaperSnap } from "@/db/schema"; // 이 파일의 유일한 schema 의존(타입만)
+
 const S2_BASE = "https://api.semanticscholar.org/graph/v1";
 const FIELDS =
   "title,abstract,venue,publicationVenue,publicationDate,externalIds,authors.authorId,authors.name,authors.affiliations,citationCount,influentialCitationCount,referenceCount,fieldsOfStudy,tldr,openAccessPdf";
@@ -182,17 +184,55 @@ export async function s2References(s2Id: string): Promise<ReferenceItem[]> {
   return data.map(toReferenceItem).filter((r): r is ReferenceItem => r !== null);
 }
 
+/** 저자 상세(§2.2 지표) + 기관 씨앗 2층(저자 스펙 §3.1): affiliations·homepage는 S2가 주는 결정론
+ * 값이라 LLM 소속(current_affiliation, 1층)·논문별 소속(paper_authors.affiliation, 3층)과 provenance가
+ * 다르다 — 컬럼도 s2_ 접두로 분리 저장한다. 트립와이어: fields 목록과 아래 매핑 키가 함께 바뀌어야 한다. */
 export type AuthorDetails = {
   hIndex: number | null;
   paperCount: number | null;
   citationCount: number | null;
+  affiliations: string[];
+  homepage: string | null;
 };
 
 export async function s2AuthorDetails(authorId: string): Promise<AuthorDetails | null> {
-  const raw = await s2Get(`/author/${authorId}?fields=hIndex,paperCount,citationCount`);
+  const raw = await s2Get(`/author/${authorId}?fields=hIndex,paperCount,citationCount,affiliations,homepage`);
   return raw
-    ? { hIndex: raw.hIndex ?? null, paperCount: raw.paperCount ?? null, citationCount: raw.citationCount ?? null }
+    ? {
+        hIndex: raw.hIndex ?? null,
+        paperCount: raw.paperCount ?? null,
+        citationCount: raw.citationCount ?? null,
+        affiliations: Array.isArray(raw.affiliations) ? raw.affiliations.filter((x: unknown): x is string => typeof x === "string") : [],
+        homepage: typeof raw.homepage === "string" && raw.homepage ? raw.homepage : null,
+      }
     : null;
+}
+
+/** 저자 논문 1건 매핑 — s2AuthorPapers가 사용, 테스트는 이 순수 함수를 직접 찌른다(toReferenceItem 관례).
+ * paperId·title 없으면 null(스냅샷 표에 제목 없는 행을 두지 않는다). */
+export function toAuthorPaperSnap(raw: unknown): AuthorPaperSnap | null {
+  const r = raw as any;
+  if (!r?.paperId || !r?.title) return null;
+  return {
+    s2Id: r.paperId,
+    arxivId: r.externalIds?.ArXiv ?? null,
+    title: r.title,
+    year: typeof r.year === "number" ? r.year : null,
+    venue: r.venue || null,
+    citationCount: typeof r.citationCount === "number" ? r.citationCount : null,
+  };
+}
+
+/** 저자의 전체 논문 목록 — 저자 스펙 §8.1. limit=1000 단일 페이지(s2References 관례·페이지네이션 없음).
+ * truncated = 응답 길이 == 1000: 꼬리가 잘렸을 수 있다는 신호 — 검증기의 겹침 판정(local-evidence)이
+ * "판정 불가"로 읽고, 교정 사전 확인 (iii)이 이 값을 본다. 1000을 바꾸면 두 자리(경로·비교)를 함께. */
+export async function s2AuthorPapers(authorId: string): Promise<{ items: AuthorPaperSnap[]; truncated: boolean }> {
+  const raw = await s2Get(
+    `/author/${authorId}/papers?fields=paperId,title,year,venue,citationCount,externalIds&limit=1000`,
+  );
+  const data: unknown[] = raw?.data ?? [];
+  const items = data.map(toAuthorPaperSnap).filter((p): p is AuthorPaperSnap => p !== null);
+  return { items, truncated: data.length === 1000 };
 }
 
 /** s2ByArxivId와 동형 — Task 6 harvest가 /paper/{s2Id}?fields=FIELDS 소비 예정. */

@@ -7,6 +7,9 @@ import {
   toReferenceItem,
   makeRateGate,
   retryDelayMs,
+  s2AuthorDetails,
+  s2AuthorPapers,
+  toAuthorPaperSnap,
 } from "@/ingest/semantic-scholar";
 
 describe("makeRateGate — 전역 S2 레이트 게이트 (키 계약: 전 엔드포인트 합산 1rps)", () => {
@@ -221,5 +224,74 @@ describe("retryDelayMs — 429/5xx 지수 백오프 곡선", () => {
     expect([0, 1, 2, 3, 4, 5, 9].map(retryDelayMs)).toEqual([
       5000, 10000, 20000, 40000, 60000, 60000, 60000,
     ]);
+  });
+});
+
+describe("s2AuthorDetails — fields 확장(§8.1: affiliations·homepage = 기관 씨앗 2층)", () => {
+  it("affiliations·homepage를 fields에 싣고 매핑한다(문자열 아닌 항목은 버림)", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      authorId: "A1", hIndex: 74, paperCount: 120, citationCount: 300000,
+      affiliations: ["OpenAI", 7, null, "Google"], homepage: "https://example.org/ilya",
+    })));
+    vi.stubGlobal("fetch", fetchMock);
+    const d = await s2AuthorDetails("A1");
+    const [url] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(url).toContain("/author/A1?fields=hIndex,paperCount,citationCount,affiliations,homepage");
+    expect(d).toEqual({
+      hIndex: 74, paperCount: 120, citationCount: 300000,
+      affiliations: ["OpenAI", "Google"], homepage: "https://example.org/ilya",
+    });
+  });
+  it("affiliations·homepage 부재 시 []·null — 404면 null", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ authorId: "A1" }))));
+    expect(await s2AuthorDetails("A1")).toEqual({
+      hIndex: null, paperCount: null, citationCount: null, affiliations: [], homepage: null,
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("nf", { status: 404 })));
+    expect(await s2AuthorDetails("A1")).toBeNull();
+  });
+});
+
+describe("toAuthorPaperSnap — 저자 논문 1건 순수 매핑(§8.1 — toReferenceItem 관례)", () => {
+  it("paperId·title 필수, 나머지는 null 안전·arxivId는 externalIds.ArXiv", () => {
+    expect(toAuthorPaperSnap({
+      paperId: "p1", title: "T1", year: 2024, venue: "NeurIPS", citationCount: 12,
+      externalIds: { ArXiv: "2401.00001", DOI: "10.1/x" },
+    })).toEqual({ s2Id: "p1", arxivId: "2401.00001", title: "T1", year: 2024, venue: "NeurIPS", citationCount: 12 });
+    expect(toAuthorPaperSnap({ paperId: "p2", title: "T2", year: "2024", venue: "", citationCount: "9" }))
+      .toEqual({ s2Id: "p2", arxivId: null, title: "T2", year: null, venue: null, citationCount: null });
+  });
+  it("paperId 또는 title이 없으면 null(던지지 않는다)", () => {
+    expect(toAuthorPaperSnap({ title: "T" })).toBeNull();
+    expect(toAuthorPaperSnap({ paperId: "p" })).toBeNull();
+    expect(toAuthorPaperSnap(null)).toBeNull();
+  });
+});
+
+describe("s2AuthorPapers — 단일 페이지 limit=1000(§8.1 — s2References 관례)", () => {
+  it("fields·limit을 싣고 항목을 매핑하며 매핑 실패 항목은 버린다 · truncated=false", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      data: [
+        { paperId: "p1", title: "T1", year: 2024, venue: "ICLR", citationCount: 3, externalIds: {} },
+        { title: "no id" },
+      ],
+    })));
+    vi.stubGlobal("fetch", fetchMock);
+    const got = await s2AuthorPapers("A1");
+    const [url] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(url).toContain("/author/A1/papers?fields=paperId,title,year,venue,citationCount,externalIds&limit=1000");
+    expect(got.items).toEqual([{ s2Id: "p1", arxivId: null, title: "T1", year: 2024, venue: "ICLR", citationCount: 3 }]);
+    expect(got.truncated).toBe(false);
+  });
+  it("응답 길이가 정확히 1000이면 truncated=true(꼬리가 잘렸을 수 있다 — 겹침 판정 불가의 근거)", async () => {
+    const data = Array.from({ length: 1000 }, (_, i) => ({ paperId: `p${i}`, title: `T${i}` }));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ data }))));
+    const got = await s2AuthorPapers("A1");
+    expect(got.items).toHaveLength(1000);
+    expect(got.truncated).toBe(true);
+  });
+  it("404면 빈 목록·truncated=false", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("nf", { status: 404 })));
+    expect(await s2AuthorPapers("A1")).toEqual({ items: [], truncated: false });
   });
 });
