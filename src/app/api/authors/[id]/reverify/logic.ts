@@ -1,0 +1,34 @@
+/**
+ * POST /api/authors/[id]/reverify 본체(저자 스펙 §5.3) — 정체성 재검증은 **사용자 명시 행위**다(되돌리기가
+ * identity_checked_at을 유지하는 이유의 반대편: 여기서만 마커를 내린다). 페이지는 ambiguous·reverted·
+ * attempts ≥ 3에서만 버튼을 노출하지만 API는 상태를 안 가른다(사람이 눌렀으면 그 판단을 따른다 —
+ * 멱등: 이미 내려간 마커를 다시 내려도 오류가 아니다).
+ *
+ * 트랜잭션: identity_checked_at = null(최초 버킷 §4.2 ③ 재진입) · verify_attempts = 0(기아 해제) +
+ * updatePolicy({ runNowRequested: true })(refresh와 같은 예외 — true로만). profile_snapshot이 null이면
+ * (correct 되돌리기 직후) 최초 버킷 술어가 스냅샷을 요구하므로 다음 주간 수확 뒤 선정된다 — 여기서
+ * 검사하지 않는다(페이지 문구 "재수확 대기").
+ */
+import { eq } from "drizzle-orm";
+import { authors } from "@/db/schema";
+import type { Db } from "@/db/client";
+import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
+import { updatePolicy } from "@/notes/policy-store";
+import { isUuid, runNowResponse, type RunNowResponse } from "../author-identity";
+
+export type ReverifyResult = RunNowResponse | { ok: false; status: 400 | 404; error: string };
+
+export async function requestReverify(db: Db, authorId: string): Promise<ReverifyResult> {
+  if (!isUuid(authorId)) return { ok: false, status: 400, error: "id는 uuid 형식이어야 합니다" };
+  const policy = await db.transaction(async (tx) => {
+    const updated = await tx
+      .update(authors)
+      .set({ identityCheckedAt: null, verifyAttempts: 0 })
+      .where(eq(authors.id, authorId))
+      .returning({ id: authors.id });
+    if (updated.length === 0) return null;
+    return updatePolicy(tx, { runNowRequested: true });
+  });
+  if (policy == null) return { ok: false, status: 404, error: ENTITY_NOT_FOUND.author };
+  return runNowResponse(policy);
+}
