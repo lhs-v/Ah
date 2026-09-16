@@ -30,10 +30,18 @@ export type AuthorVerdict =
 
 export type ParseAuthorVerdictCtx = { mode: AuthorVerdict["mode"]; currentS2AuthorId: string | null };
 
-/** PII 패턴(스펙 §4.4·§13) — 이메일·전화. 연도 범위(2023-2024)·인용수(12,345)·arXiv id는 잡히지 않는다(테스트 핀). */
+/**
+ * PII 패턴(스펙 §4.4·§13) — 이메일·전화. 연도 범위(2023-2024·"2010-2015 2016-2020")·인용수(12,345)·
+ * arXiv id는 잡히지 않는다(테스트 핀).
+ *
+ * 전화 패턴의 두 조임쇠는 **거짓 양성 대책**이다(리뷰 라운드 1 Minor 2 — 4-4-4 충돌: 옛 패턴은 첫 그룹이
+ * `\d{2,4}`라 "2010-2015 2016"을 전화로 읽어 그 절을 조용히 버렸다):
+ *   - 첫 그룹을 `\d{2,3}`으로 좁힌다(국번은 2~3자리 — 4자리 연도가 시작 토큰이 될 수 없다).
+ *   - 앞뒤에 숫자 경계(`(?<!\d)`·`(?!\d)`)를 세운다 — 없으면 "2010"의 뒤 3자리("010")로 시작해 같은 오독이 산다.
+ */
 export const AUTHOR_PII_PATTERNS: readonly RegExp[] = [
   /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/,
-  /(?:\+\d{1,3}[\s-]?)?\(?\d{2,4}\)?[\s-]\d{3,4}[\s-]\d{4}\b/,
+  /(?<!\d)(?:\+\d{1,3}[\s-]?)?\(?\d{2,3}\)?[\s-]\d{3,4}[\s-]\d{4}(?!\d)/,
 ];
 export function containsPii(text: string): boolean {
   return AUTHOR_PII_PATTERNS.some((re) => re.test(text));
@@ -61,7 +69,12 @@ export function parseAuthorVerdict(raw: string, ctx: ParseAuthorVerdictCtx): Aut
   } catch {
     return null;
   }
-  if (typeof j !== "object" || j === null) return null;
+  // 배열도 typeof "object"다 — j.identity·j.sections를 못 읽으니 빈손이 정직하다(리뷰 라운드 1 Minor 5).
+  // ⚠ `Array.isArray`는 지금 **도달 불가한 방어**다: extractJson이 "첫 { ~ 마지막 }"을 잘라 파싱하므로
+  // 최상위 배열은 여기까지 오지 못한다(원소 2개 이상이면 slice가 깨져 throw → 위 catch가 null, 원소 1개면
+  // 그 객체 자체가 j가 된다 — 관용). extractJson의 반환 계약이 `unknown`이라 그 구현이 바뀌어도 이 파서가
+  // 배열을 객체처럼 읽는 일은 없게 세워 둔다. 테스트는 도달 가능한 경로(원소 2개)만 핀으로 박는다.
+  if (typeof j !== "object" || j === null || Array.isArray(j)) return null;
   const sections = sectionsOf(j.sections);
   const links = parseLinks(j.links, AUTHOR_LINK_KINDS);
   const currentAffiliation = str(j.currentAffiliation);

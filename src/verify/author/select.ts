@@ -3,7 +3,7 @@
  * auto 2버킷은 항상 [](저자엔 어휘 일치·거절 명부가 없다 — verifier.ts 계약이 허용). verify 버킷은 셋을
  * 이어 붙인다(limit은 verify만 자른다):
  *   1. 갱신    — checked ∧ requested ∧ attempts<3, requested asc → refresh
- *   2. 교정 후속 — verdict corrected ∧ snapshot ∧ atRefresh null ∧ attempts<3, slug asc → refresh(2단 수렴 — 결정 6)
+ *   2. 교정 후속 — checked ∧ verdict corrected ∧ snapshot ∧ atRefresh null ∧ attempts<3, slug asc → refresh(2단 수렴 — 결정 6)
  *   3. 최초    — 서재 ≥ AUTHOR_ENTITY_MIN_PAPERS ∧ s2 ∧ snapshot ∧ checked null ∧ attempts<3, 편수 desc → slug asc → initial
  * 3편 도달 자동 편입 = 매 select의 카운트(별도 플래그 없음). 같은 저자가 1·2 술어를 동시에 만족하면
  * 1회만(id dedup — 첫 등장 유지). `verify_attempts < 3`이 세 버킷 공통이라 3회차에서 기아가 끝난다(§4.7).
@@ -42,8 +42,14 @@ export async function selectAuthorTargets(db: Db, limit: number): Promise<Verifi
   const refreshRows = await db.select(cols).from(authors)
     .where(and(isNotNull(authors.identityCheckedAt), isNotNull(authors.profileRefreshRequestedAt), attemptsOk))
     .orderBy(asc(authors.profileRefreshRequestedAt), asc(authors.slug));
+  // `identityCheckedAt is not null`은 apply의 refresh 가드와의 **정합**이다(리뷰 라운드 1 — 수렴 구멍):
+  // 재검증 API가 checked_at을 null로 내린 corrected 저자를 여기서 잡으면 refresh 가드가 0행 → failed →
+  // attempts 3회 → 영구 탈락한다. checked_at이 null인 corrected 저자는 버킷 3(initial)이 잡는다(initial 가드와 정합).
   const followUpRows = await db.select(cols).from(authors)
-    .where(and(eq(authors.identityVerdict, "corrected"), isNotNull(authors.profileSnapshot), isNull(authors.profileSnapshotAtRefresh), attemptsOk))
+    .where(and(
+      isNotNull(authors.identityCheckedAt), eq(authors.identityVerdict, "corrected"),
+      isNotNull(authors.profileSnapshot), isNull(authors.profileSnapshotAtRefresh), attemptsOk,
+    ))
     .orderBy(asc(authors.slug));
   const initialRows = await db.select(cols).from(authors)
     .where(and(

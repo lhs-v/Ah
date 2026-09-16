@@ -65,6 +65,15 @@ describe("selectAuthorTargets — 3버킷·결정론", () => {
     expect(await countAuthorVerifyTargets(db)).toBe(3);
   });
 
+  it("교정 후속 버킷은 checked_at이 선 저자만(apply refresh 가드와 정합) — 재검증으로 checked_at이 내려간 corrected는 initial로 잡힌다", async () => {
+    // 재검증 API가 checked_at을 null로 내린 corrected 저자. 버킷 2가 잡으면 refresh 가드 0행 → failed →
+    // attempts 3회 → 영구 탈락(수렴 구멍)이라, 버킷 3(initial)이 잡아야 initial 가드(checked is null)와 맞는다.
+    await seedAuthor(db, "revalidate", { over: {
+      identityCheckedAt: null, identityVerdict: "corrected", profileSnapshot: snapshotOf(), profileSnapshotAtRefresh: null,
+    } });
+    expect((await selectAuthorTargets(db, 10)).verify.map((x) => [x.slug, x.mode])).toEqual([["revalidate", "initial"]]);
+  });
+
   it("2단 수렴(§4.2 버킷 2): corrected → 스냅샷 채움 → refresh 재선정 → AtRefresh 채워지면 탈락 · 갱신 요청과 겹쳐도 1회만", async () => {
     const a = await seedAuthor(db, "fixed", { over: { identityCheckedAt: t("2026-09-01T00:00:00Z"), identityVerdict: "corrected", profileSnapshot: null } });
     expect((await selectAuthorTargets(db, 10)).verify).toEqual([]); // 스냅샷 없음 — 주간 수확 대기

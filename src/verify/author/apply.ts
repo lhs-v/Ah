@@ -5,7 +5,7 @@
  * 트랜잭션 **앞**: links HTTP 실측(저장할 갈래에서만 — 안 실을 URL에 실 GET 없음) · mismatch 후보의
  * s2AuthorExists 실재 확인(네트워크) · 사전 확인 (iii)용 겹침 계산(읽기).
  * 판정별(§5.1): confirmed → 성 일치 정규화·aliases 합류·절 2·links·소속·원장 verify / mismatch+후보 → 사전 확인
- * 3종 통과 시 id 재지정·옛 id 승계·C 컬럼 null 초기화·원장 correct(**절·links 무쓰기**) · 하나라도 실패 → ambiguous
+ * 3종 통과 시 id 재지정·옛 id 승계·C 컬럼 null 초기화·원장 correct(**절·links·소속 무쓰기**) · 하나라도 실패 → ambiguous
  * 강등 / ambiguous·무후보 mismatch → usage만·원장 verify(ambiguous). refresh(§4.5)는 identity 무쓰기 —
  * 절 reason에 결정론 diff 접두 · links 교체·소속 갱신은 원장 profile_set 행.
  * 수렴 마커(§4.7): 어느 판정이든 가드 UPDATE가 identity_checked_at을 세우고(최초 버킷 탈락), refresh는
@@ -167,7 +167,8 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
       const s2IdAliases = row.s2AuthorId != null && !row.s2IdAliases.includes(row.s2AuthorId) ? [...row.s2IdAliases, row.s2AuthorId] : row.s2IdAliases;
       const [after] = await tx.update(authors).set({
         s2AuthorId: candidate, s2IdAliases, name: norm.name, aliases: norm.aliases, identityVerdict: "corrected",
-        currentAffiliation: verdict.currentAffiliation,
+        // currentAffiliation은 **쓰지 않는다**(리뷰 라운드 1 Minor 1): 이 회차의 "절·links 무쓰기"와 같은 이유로,
+        // 정체성이 틀린 재료(남의 S2 프로필)로 뽑은 LLM 소속도 싣지 않는다 — 다음 refresh 회차가 쓴다.
         // C 컬럼은 null로만(남의 수치·논문 목록을 남기지 않는다 — 다음 주간 수확이 author_fetched_at IS NULL로 채운다).
         hIndex: null, paperCount: null, citationCount: null, authorFetchedAt: null,
         s2Affiliations: [], s2Homepage: null, profileSnapshot: null, profileSnapshotAtRefresh: null,

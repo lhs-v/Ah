@@ -110,13 +110,15 @@ describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
     const x = await row(a.id);
     expect(x.s2AuthorId).toBe("s2-real"); expect(x.s2IdAliases).toEqual(["s2-wrong"]);
     expect(x.identityVerdict).toBe("corrected"); expect(x.identityCheckedAt).not.toBeNull();
+    // 소속도 무쓰기 — 정체성이 틀린 재료로 뽑은 LLM 소속은 싣지 않는다(다음 refresh 회차가 쓴다).
+    expect(x.currentAffiliation).toBeNull();
     for (const k of ["hIndex", "paperCount", "citationCount", "authorFetchedAt", "s2Homepage", "profileSnapshot", "profileSnapshotAtRefresh"] as const) expect(x[k]).toBeNull();
     expect(x.s2Affiliations).toEqual([]); expect(x.links).toBeNull();
     expect(await revisions(a.id)).toEqual([]);
     const L = await ledger(a.id);
     expect(L[0]).toMatchObject({ action: "correct", verdict: "corrected", actor: "llm" });
     expect(L[0].before).toMatchObject({ s2AuthorId: "s2-wrong", s2IdAliases: [] });
-    expect(L[0].after).toMatchObject({ s2AuthorId: "s2-real", s2IdAliases: ["s2-wrong"] });
+    expect(L[0].after).toMatchObject({ s2AuthorId: "s2-real", s2IdAliases: ["s2-wrong"], currentAffiliation: null }); // after = 실제 저장값
     expect(L[0].evidence).toMatchObject({ candidate: "s2-real", overlap: { k: 1, n: 3 } });
   });
 
@@ -128,12 +130,18 @@ describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
     expect(r).toMatchObject({ outcome: "ambiguous", identity: "ambiguous" });
     expect((await row(a.id)).s2AuthorId).toBe("s2-a");
     expect((await ledger(a.id))[0].evidence).toMatchObject({ candidate: "ghost", failedCheck: "exists" });
-    // (ii) 다른 행이 점유(s2AuthorId 또는 s2IdAliases)
+    // (ii) 다른 행이 점유 — s2IdAliases 팔
     await seedAuthor(db, "owner", { s2AuthorId: "s2-owner", over: { s2IdAliases: ["s2-old-owner"] } });
     const b = await seedAuthor(db, "b", { over: { profileSnapshot: snapshotHitting("b", 1) } });
     r = await applyAuthorVerdict(db, await targetOf("b"), mm("s2-old-owner"), { httpCheck: httpOk, s2AuthorExists: exists });
     expect(r.outcome).toBe("ambiguous");
     expect((await ledger(b.id))[0].evidence).toMatchObject({ failedCheck: "taken" });
+    // (ii)' 같은 점유라도 s2AuthorId 직접 팔(별칭이 아니라 현 id를 지목) — 같은 강등
+    const d = await seedAuthor(db, "d", { over: { profileSnapshot: snapshotHitting("d", 1) } });
+    r = await applyAuthorVerdict(db, await targetOf("d"), mm("s2-owner"), { httpCheck: httpOk, s2AuthorExists: exists });
+    expect(r.outcome).toBe("ambiguous");
+    expect((await ledger(d.id))[0].evidence).toMatchObject({ candidate: "s2-owner", failedCheck: "taken" });
+    expect((await row(d.id)).s2AuthorId).toBe("s2-d"); // 재지정 없음
     // (iii) 절단 스냅샷 ∧ 겹침 0
     const c = await seedAuthor(db, "c", { over: { profileSnapshot: snapshotHitting("c", 0, { truncated: true }) } });
     r = await applyAuthorVerdict(db, await targetOf("c"), mm("s2-fine"), { httpCheck: httpOk, s2AuthorExists: exists });
@@ -155,6 +163,8 @@ describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
     const x = await row(a.id);
     expect(x.identityVerdict).toBe("ambiguous"); expect(x.links).toBeNull(); expect(x.currentAffiliation).toBeNull();
     expect((await db.select().from(entitySections).where(eq(entitySections.entityId, a.id))).map((s) => s.sectionKey)).toEqual(["usage"]);
+    // D5(Partial): definition 키를 아예 넘기지 않으므로 이력에 no_change 행조차 없다 — "검토하지 않았다"가 정직하게 남는다.
+    expect((await revisions(a.id)).map((v) => v.sectionKey)).toEqual(["usage"]);
     expect((await ledger(a.id))[0]).toMatchObject({ action: "verify", verdict: "ambiguous" });
     const b = await seedAuthor(db, "nocand", { over: { profileSnapshot: snapshotHitting("nocand", 0) } });
     const r2 = await applyAuthorVerdict(db, await targetOf("nocand"), initial({ identity: { verdict: "mismatch", s2AuthorId: null, reason: "다른 사람 같으나 후보 없음", evidence: [] } }), { httpCheck: httpOk, s2AuthorExists: exists });
@@ -185,6 +195,23 @@ describe("refresh(§4.5·§11 (8))", () => {
     expect(await ledger(a.id)).toEqual([]);
     expect((await selectAuthorTargets(db, 10)).verify.map((v) => v.slug)).not.toContain("locked"); // 버킷 탈락
   });
+  it("버킷 2(교정 후속): requested null이어도 corrected ∧ AtRefresh null이면 가드가 통과시킨다 — profiled·AtRefresh 복사·이후 버킷 탈락", async () => {
+    // 교정 회차(§5.1 correct)가 절·links·소속을 안 쓰고 끝냈으므로, 첫 프로필은 이 refresh 회차가 쓴다(2단 수렴).
+    const a = await seedAuthor(db, "follow", { over: {
+      identityCheckedAt: t("2026-09-01T00:00:00Z"), identityVerdict: "corrected", profileRefreshRequestedAt: null,
+      profileSnapshot: snapshotOf({ citationCount: 2000 }), profileSnapshotAtRefresh: null,
+    } });
+    const target = await targetOf("follow");
+    expect(target.mode).toBe("refresh");
+    const r = await applyAuthorVerdict(db, target, refresh({ sections: { definition: { text: "교정 후 첫 프로필", reason: "첫 작성" }, usage: "no_change" } }), { httpCheck: httpOk, s2AuthorExists: exists });
+    expect(r).toMatchObject({ outcome: "profiled", mode: "refresh", identity: null });
+    const x = await row(a.id);
+    expect(x.profileSnapshotAtRefresh).toEqual(x.profileSnapshot);
+    expect(x.verifyAttempts).toBe(0);
+    expect((await revisions(a.id)).map((v) => [v.sectionKey, v.action])).toEqual([["definition", "create"], ["usage", "no_change"]]);
+    expect((await selectAuthorTargets(db, 10)).verify.map((v) => v.slug)).not.toContain("follow"); // AtRefresh가 찼다 — 버킷 2 탈락
+  });
+
   it("no_change → reason null인 no_change 행 / 제안 → reason 앞에 결정론 diff 접두('신규 1편·인용 +412 · ' + changes) · links 교체·소속 갱신 → 원장 profile_set 행", async () => {
     const a = await seedRefresh("chg");
     await db.insert(entitySections).values({ entityKind: "author", entityId: a.id, sectionKey: "definition", text: "old", actor: "llm" });
