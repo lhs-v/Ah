@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { authors } from "@/db/schema";
 import type { Db } from "@/db/client";
 
@@ -27,14 +27,31 @@ async function newAuthorValues(db: Db, name: string): Promise<{ id: string; name
   return { id, name, slug: taken ? `${base}-${id.slice(0, 8)}` : base };
 }
 
+// jsonb string[] 컬럼이 값 하나를 품는지 — `col @> '["x"]'::jsonb`(benchmark/apply.ts payload 병합의
+// `::jsonb` 파라미터 관례). drizzle에 jsonb 전용 연산자 헬퍼가 없어 sql 조각으로 둔다.
+const jsonbHas = (col: typeof authors.aliases | typeof authors.s2IdAliases, value: string) =>
+  sql`${col} @> ${JSON.stringify([value])}::jsonb`;
+
 /** 저자 정체성 해소(§2.2): s2AuthorId 우선, 레거시 name-only 행 승격, 표기 변형은 aliases 축적.
- * 단일 워커 전제(레이스는 onConflict 재조회로 수렴). 반환: authors.id */
+ * 단일 워커 전제(레이스는 onConflict 재조회로 수렴). 반환: authors.id
+ *
+ * 저자 스펙 §8.3 — **교정은 재수확을 이긴다**: K 검증기가 s2_author_id를 재지정하면 옛 id는
+ * s2_id_aliases로 간다. harvestPaper는 매주 paper_authors를 지우고 S2 원 id(옛 id)로 여기를 다시
+ * 부르므로, byS2 조회가 `s2_author_id = X OR s2_id_aliases @> [X]`가 아니면 옛 id로 새 행이 생겨
+ * 교정이 조용히 무효화된다(tests/ingest/authors.test.ts 계약 1·harvest.test.ts 계약). name 경로도
+ * `name = ? OR aliases @> [?]`로 — 정규화된 표시명("Ilya Sutskever") 행이 옛 표기("I. Sutskever")
+ * name-only 입력을 받는다(계약 2). 되돌리기(K)는 옛 id를 s2_author_id로 되돌리고 aliases에서 빼므로
+ * 대칭이 저절로 선다(계약 3). */
 export async function resolveAuthor(
   db: Db,
   a: { name: string; authorId: string | null },
 ): Promise<string> {
   if (a.authorId) {
-    const [byS2] = await db.select().from(authors).where(eq(authors.s2AuthorId, a.authorId));
+    // 정확 일치 행을 별칭 일치 행보다 앞세운다(둘 다 있는 상태는 K 사전 확인 (ii)가 막지만 방어).
+    const [byS2] = await db.select().from(authors)
+      .where(or(eq(authors.s2AuthorId, a.authorId), jsonbHas(authors.s2IdAliases, a.authorId)))
+      .orderBy(sql`(${authors.s2AuthorId} = ${a.authorId}) desc nulls last`)
+      .limit(1);
     if (byS2) {
       if (byS2.name !== a.name && !byS2.aliases.includes(a.name)) {
         await db.update(authors).set({ aliases: [...byS2.aliases, a.name] }).where(eq(authors.id, byS2.id));
@@ -55,11 +72,12 @@ export async function resolveAuthor(
     const [again] = await db.select().from(authors).where(eq(authors.s2AuthorId, a.authorId));
     return again.id;
   }
-  // authorId 없음: name 매칭 — 정체성(s2AuthorId) 보유 행 우선(동률이면 임의 1행).
+  // authorId 없음: name 또는 aliases 매칭 — 정체성(s2AuthorId) 보유 행 우선(동률이면 정확 name 우선).
   // Postgres DESC 기본값은 NULLS FIRST라 s2 미보유(null) 행이 앞서 정렬돼 정체성 행을
   // 놓친다 — 따라서 `nulls last`를 명시해 s2AuthorId 보유 행을 실제로 우선한다(§2.2).
-  const candidates = await db.select().from(authors).where(eq(authors.name, a.name))
-    .orderBy(sql`${authors.s2AuthorId} desc nulls last`);
+  const candidates = await db.select().from(authors)
+    .where(or(eq(authors.name, a.name), jsonbHas(authors.aliases, a.name)))
+    .orderBy(sql`${authors.s2AuthorId} desc nulls last`, sql`(${authors.name} = ${a.name}) desc`);
   if (candidates[0]) return candidates[0].id;
   const [ins] = await db.insert(authors).values(await newAuthorValues(db, a.name)).returning();
   return ins.id;

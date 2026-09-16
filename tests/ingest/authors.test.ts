@@ -104,3 +104,42 @@ describe("0045 slug 백필 SQL — authorSlug()와 같은 문법", () => {
     for (const r of rows) expect(r.slug.startsWith(authorSlug(r.name, r.id))).toBe(true);
   });
 });
+
+describe("resolveAuthor — 별칭 id 승계(§8.3 '교정은 재수확을 이긴다')", () => {
+  it("계약 1: 교정된 행(s2AuthorId=NEW, s2IdAliases=[OLD])은 S2가 옛 id OLD를 줘도 같은 행 — 새 행 0", async () => {
+    const db = await createTestDb();
+    const [corrected] = await db.insert(authors).values({
+      name: "Naman Goyal", slug: "naman-goyal", s2AuthorId: "NEW", s2IdAliases: ["OLD"],
+    }).returning();
+    const id = await resolveAuthor(db, { name: "Naman Goyal", authorId: "OLD" });
+    expect(id).toBe(corrected.id);
+    expect(await db.select().from(authors)).toHaveLength(1);
+    const [a] = await db.select().from(authors).where(eq(authors.id, id));
+    expect(a.s2AuthorId).toBe("NEW"); // 재수확이 교정을 되돌리지 않는다
+  });
+  it("계약 2: 정규화된 name + aliases 행에 옛 표기 name-only 입력 → 같은 행", async () => {
+    const db = await createTestDb();
+    const [row] = await db.insert(authors).values({
+      name: "Ilya Sutskever", slug: "ilya-sutskever", s2AuthorId: "1701686", aliases: ["I. Sutskever"],
+    }).returning();
+    const id = await resolveAuthor(db, { name: "I. Sutskever", authorId: null });
+    expect(id).toBe(row.id);
+    expect(await db.select().from(authors)).toHaveLength(1);
+  });
+  it("계약 3: 되돌리기 대칭 — s2AuthorId=OLD·aliases=[]로 복원된 행은 OLD로 같은 행, NEW는 더 이상 우리 행이 아니다", async () => {
+    const db = await createTestDb();
+    const [reverted] = await db.insert(authors).values({
+      name: "Naman Goyal", slug: "naman-goyal", s2AuthorId: "OLD", s2IdAliases: [],
+    }).returning();
+    expect(await resolveAuthor(db, { name: "Naman Goyal", authorId: "OLD" })).toBe(reverted.id);
+    const other = await resolveAuthor(db, { name: "Naman Goyal", authorId: "NEW" });
+    expect(other).not.toBe(reverted.id); // NEW는 별칭에도 없으니 새 행(다른 사람)
+    expect(await db.select().from(authors)).toHaveLength(2);
+  });
+  it("s2 경로: 정확 일치 행이 별칭 일치 행보다 우선한다(둘 다 있을 때)", async () => {
+    const db = await createTestDb();
+    const [exact] = await db.insert(authors).values({ name: "A", slug: "a", s2AuthorId: "X" }).returning();
+    await db.insert(authors).values({ name: "B", slug: "b", s2AuthorId: "Y", s2IdAliases: ["X"] });
+    expect(await resolveAuthor(db, { name: "A", authorId: "X" })).toBe(exact.id);
+  });
+});

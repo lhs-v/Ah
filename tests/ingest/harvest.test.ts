@@ -229,3 +229,24 @@ describe("harvestPaper — arXiv YYMM 폴백 (pubdate null 복구)", () => {
     expect(got.publicationDate).toBeNull();
   });
 });
+
+describe("harvestPaper — 교정은 재수확을 이긴다(저자 스펙 §8.3 계약 테스트)", () => {
+  it("교정된 저자(s2AuthorId=NEW·aliases=[OLD])에 S2가 OLD를 다시 줘도 paper_authors.authorId 불변·새 행 0", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", s2Id: "s2-seed" }).returning();
+    const [vaswani] = await db.insert(authors).values({
+      name: "Ashish Vaswani", slug: "ashish-vaswani", s2AuthorId: "1741101-real", s2IdAliases: ["1741101"],
+    }).returning();
+    await db.insert(paperAuthors).values({ paperId: p.id, authorId: vaswani.id, position: 0 });
+
+    await harvestPaper(db, mockDeps(), p.id); // META.authors[0].authorId === "1741101"(옛 id)
+
+    const links = await db.select().from(paperAuthors).where(eq(paperAuthors.paperId, p.id));
+    expect(links.find((l) => l.position === 0)?.authorId).toBe(vaswani.id);
+    const all = await db.select().from(authors);
+    expect(all).toHaveLength(2); // Vaswani(기존) + Shazeer(신규)뿐 — 옛 id로 새 행이 생기지 않는다
+    const [again] = await db.select().from(authors).where(eq(authors.id, vaswani.id));
+    expect(again.s2AuthorId).toBe("1741101-real");
+    expect(again.s2IdAliases).toEqual(["1741101"]);
+  });
+});
