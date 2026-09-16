@@ -10,12 +10,13 @@ import { describe, it, expect } from "vitest";
 import { createTestDb, seedMinimalNote as seedNote, type TestDb } from "../helpers/db";
 import {
   papers, methods, tasks, benchmarks, paperMethods, paperTasks, paperBenchmarks,
-  entitySections, entityRevisions, paperNotes,
+  entitySections, entityRevisions, paperNotes, authors, paperAuthors,
 } from "@/db/schema";
 import { PASS_D_VERSION } from "@/notes/prompts";
 import {
   selectEnrichTargets, selectEnrichTargetsWithStats, rankEnrichTargets, type EnrichTarget,
 } from "@/classify/enrich-targets";
+import type { PeriodicKind } from "@/classify/entity-kind-tables";
 import type { EntityKind, SectionKey, SectionRow } from "@/classify/entity-description";
 
 /**
@@ -93,6 +94,25 @@ async function seedBenchmark(
     paperIds.push(id);
   }
   return { id: b.id, slug, paperIds };
+}
+
+/**
+ * 저자 하나 + 서재 논문 n편(노트 포함·position 0). 네 번째 kind 'author'는 Pass D **후보가 아니어야** 한다
+ * (ENRICH_SCHEDULE.author = on_demand — 저자 사이클 §6·결정 5). 이 시드는 그 부정 단언 전용이다: 링크∧노트가
+ * 있어 게이트 술어로는 완전히 후보 자격을 갖춘 저자를 심고, 그래도 0건임을 본다.
+ */
+async function seedAuthor(db: TestDb, slug: string, paperCount: number) {
+  const [a] = await db.insert(authors).values({ name: slug, slug, s2AuthorId: `s2-${slug}` }).returning();
+  const seq = ++seedSeq;
+  const paperIds: string[] = [];
+  for (let i = 0; i < paperCount; i++) {
+    const id = fixedPaperId(seq, paperCount - 1 - i);
+    await db.insert(papers).values({ id, title: `${slug}-p${i}` });
+    await seedNote(db, id);
+    await db.insert(paperAuthors).values({ paperId: id, authorId: a.id, position: 0 });
+    paperIds.push(id);
+  }
+  return { id: a.id, slug, paperIds };
 }
 
 /** LLM 검토 이력 1건. 실제 회차는 절마다 행을 남기지만 게이트는 최신 1건만 보므로 여기선 한 절이면 족하다. */
@@ -485,6 +505,39 @@ describe("selectEnrichTargets — benchmark(세 번째 갈래)", () => {
   });
 });
 
+// ── author — 네 번째 kind는 Pass D 후보가 **아니다**(저자 사이클 §6 · ENRICH_SCHEDULE on_demand) ─────────
+// 게이트가 ENTITY_KINDS를 전수 순회하므로 enum에 author를 넣는 순간 주간 Pass D에 자동 편입된다 — 결정 5
+// (LLM 프로필 갱신은 버튼만)의 위반이 기본 상태다. `.filter(isPeriodicKind)` 한 줄이 그 편입을 막고, 여기가
+// 그 줄의 유일한 런타임 감시자다(타입 쪽 감시자는 candidatesOfKind의 PeriodicKind 인자 — 필터를 지우면 tsc도
+// 같이 빨갛다). 시드는 일부러 "게이트 술어로는 완전한 후보"(링크∧노트 3편·절 없음·이력 없음)로 만든다.
+describe("selectEnrichTargets — author kind는 Pass D 경로가 없다(ENRICH_SCHEDULE)", () => {
+  it("링크∧노트 3편·절 없음·이력 없음인 저자가 0건이다", async () => {
+    const db = await createTestDb();
+    const a = await seedAuthor(db, "ilya-sutskever", 3);
+    expect(a.paperIds).toHaveLength(3); // 시드 전제 — 술어상 후보 자격이 있다
+    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+  });
+
+  it("주기 kind는 그대로 후보다 — 필터가 author만 걷어낸다(과잉 필터 부정)", async () => {
+    const db = await createTestDb();
+    await seedAuthor(db, "a-1", 3);
+    const m = await seedMethod(db, "m-1", 1);
+    const out = await selectEnrichTargets(db, 10);
+    expect(out.map((x) => [x.kind, x.slug])).toEqual([["method", "m-1"]]);
+    expect(out[0].id).toBe(m.id);
+  });
+
+  it("author의 기준선 오염도 세지 않는다 — D 게이트 밖의 kind는 카운터 밖이다", async () => {
+    const db = await createTestDb();
+    const a = await seedAuthor(db, "a-1", 3); // 노트는 now에 생긴다
+    // 노트보다 앞선 시각의 author LLM 이력(현행 버전·링크 전량) — author가 주기 kind였다면 후보 0·오염 3인 시드
+    await llmReview(db, "author", a.id, a.paperIds, { at: new Date("2020-01-01T00:00:00Z") });
+    const stats = await selectEnrichTargetsWithStats(db, 10);
+    expect(stats.targets).toEqual([]);
+    expect(stats.baselinePolluted).toBe(0);
+  });
+});
+
 describe("selectEnrichTargets — 발췌·프롬프트가 쓸 필드(Task 5·6)", () => {
   it("cwcDescription·aliases·sections를 함께 실어 러너가 다시 조회하지 않게 한다", async () => {
     const db = await createTestDb();
@@ -556,7 +609,7 @@ describe("selectEnrichTargets — limit은 두 kind 합산 예산", () => {
 });
 
 describe("rankEnrichTargets — 순수 순위 함수", () => {
-  const mk = (kind: EntityKind, slug: string, newCount: number): EnrichTarget => ({
+  const mk = (kind: PeriodicKind, slug: string, newCount: number): EnrichTarget => ({
     kind, id: `id-${kind}-${slug}`, slug, name: slug,
     cwcDescription: null, aliases: [], sections: {},
     newPaperIds: Array.from({ length: newCount }, (_, i) => `p${i}`),

@@ -30,10 +30,16 @@ import { PASS_D_VERSION } from "@/notes/prompts";
 import {
   hasContent, loadEntitySections, type EntityKind, type EntitySectionEntry,
 } from "./entity-description";
-import { ENTITY_KINDS, ENTITY_KIND_TABLES } from "./entity-kind-tables";
+import { ENTITY_KINDS, isPeriodicKind, type PeriodicKind } from "./entity-kind-tables";
+import { ENTITY_KIND_TABLES } from "./entity-kind-tables";
 
 export type EnrichTarget = {
-  kind: EntityKind;
+  /**
+   * Pass D가 **주기 보강하는** kind만(PeriodicKind — entity-kind-tables.ts ENRICH_SCHEDULE 파생). EntityKind가
+   * 아닌 이유: author(on_demand)를 Pass D 경로(buildPassDPrompt·runPassD·ingestPassD·collectEnrichExcerpts)에
+   * 넘기는 코드가 **tsc에서** 빨개져야 한다(저자 사이클 §6 — 결정 5의 컴파일 강제판).
+   */
+  kind: PeriodicKind;
   id: string;
   slug: string;
   name: string;
@@ -308,7 +314,7 @@ type GatedEntity = Omit<EnrichTarget, "sections">;
 
 type KindCandidates = { targets: EnrichTarget[]; polluted: Set<string> };
 
-async function candidatesOfKind(db: Db, kind: EntityKind): Promise<KindCandidates> {
+async function candidatesOfKind(db: Db, kind: PeriodicKind): Promise<KindCandidates> {
   const [{ entities, noteCreatedAt }, baselines] = await Promise.all([
     linkedEntities(db, kind), llmBaselines(db, kind),
   ]);
@@ -371,10 +377,13 @@ export type EnrichTargetStats = {
  */
 export async function selectEnrichTargetsWithStats(db: Db, limit: number): Promise<EnrichTargetStats> {
   // kind 하드코딩이 아니라 ENTITY_KINDS 순회다(E-Task 1 — 하드코딩 시절에는 새 kind를 여기 빠뜨리면
-  // 그 kind가 **영영 미보강**인데 아무 신호가 없었다. 이제 enum에 kind가 늘면 자동 수용된다).
+  // 그 kind가 **영영 미보강**인데 아무 신호가 없었다). 단 **전수가 아니라 주기 kind만**이다(저자 사이클 §6):
+  // enum에 kind가 늘면 자동 편입되는 기본 상태가 author(LLM 프로필은 버튼·V 검증기 — 결정 5)에서는 곧 위반이라,
+  // ENRICH_SCHEDULE이 kind마다 답하고 여기서 거른다. 이 필터를 지우면 candidatesOfKind(kind: PeriodicKind)가
+  // EntityKind를 못 받아 tsc 빨강 + 계약 테스트("author kind는 Pass D 경로가 없다") 빨강.
   // 합류 순서는 배열 순서(method → task → benchmark) — 기존 하드코딩과 동일하고, rankEnrichTargets가
   // 어차피 전체를 다시 정렬하므로 순서 의존은 타이브레이크의 결정론뿐이다.
-  const perKind = await Promise.all(ENTITY_KINDS.map((kind) => candidatesOfKind(db, kind)));
+  const perKind = await Promise.all(ENTITY_KINDS.filter(isPeriodicKind).map((kind) => candidatesOfKind(db, kind)));
   return {
     targets: rankEnrichTargets(perKind.flatMap((k) => k.targets), limit),
     baselinePolluted: new Set(perKind.flatMap((k) => [...k.polluted])).size,

@@ -22,6 +22,7 @@ import {
 import { PASS_D_VERSION } from "@/notes/prompts";
 import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
 import { loadEntitySections, type EntityKind, type SectionKey } from "@/classify/entity-description";
+import type { PeriodicKind } from "@/classify/entity-kind-tables";
 import { ingestPassD, type IngestPassDResult } from "@/notes/ingest-pass-d";
 
 /**
@@ -110,7 +111,7 @@ async function targetOf(db: TestDb, slug: string): Promise<EnrichTarget> {
 
 /** 게이트가 후보로 내지 않는 엔티티(전 절 잠김)에 대해 인입을 강제로 불러 보기 위한 손제작 대상. */
 async function handMadeTarget(
-  db: TestDb, kind: EntityKind, e: { id: string; slug: string; paperIds: string[] },
+  db: TestDb, kind: PeriodicKind, e: { id: string; slug: string; paperIds: string[] },
 ): Promise<EnrichTarget> {
   const sections = await loadEntitySections(db, kind, [e.id]);
   return {

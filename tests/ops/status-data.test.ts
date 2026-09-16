@@ -5,7 +5,7 @@ import { isVenueCandidate, loadStatusData } from "@/ops/status-data";
 import { recordRun } from "@/ops/job-runs";
 import {
   papers, citations, classifyInbox, ingestJobs, paperReferences, paperNotes,
-  methods, tasks, paperMethods, paperTasks, entityRevisions,
+  methods, tasks, paperMethods, paperTasks, entityRevisions, authors, paperAuthors,
 } from "@/db/schema";
 import { sourceHashOf } from "@/notes/ingest-note";
 import { PASS_A_VERSION, PASS_B_VERSION, PASS_D_VERSION } from "@/notes/prompts";
@@ -208,6 +208,21 @@ describe("loadStatusData 대기열 카운트", () => {
     const data = await loadStatusData(db);
     expect(data.queue.baselinePolluted).toBe(1);
     expect(data.queue.notesPendingD).toBe(0); // 게이트는 침묵한다 — 그래서 이 카운터가 필요하다
+  });
+
+  // 저자 사이클 §6·§11 (1) — /status의 "개념 보강 대기"·오염 카운터에 author가 섞이지 않는다(ENRICH_SCHEDULE
+  // on_demand). 계산은 K의 selectEnrichTargetsWithStats 한 곳이라 여기는 노출 경로의 핀이다.
+  it("author kind는 개념 보강 대기(notesPendingD)·오염 카운터에 세지 않는다", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(authors).values({ name: "A", slug: "a", s2AuthorId: "s2-a" }).returning();
+    const P = "dddddddd-dddd-dddd-dddd-dddddddddddd";
+    await db.insert(papers).values({ id: P, title: "저자 논문", status: "ready" });
+    await seedMinimalNote(db, P);
+    await db.insert(paperAuthors).values({ paperId: P, authorId: a.id, position: 0 });
+
+    const data = await loadStatusData(db);
+    expect(data.queue.notesPendingD).toBe(0);
+    expect(data.queue.baselinePolluted).toBe(0);
   });
 
   // S-Task A4(G1 편입) — ARCHITECTURE §4 🟡의 성장 축 두 개를 사람 기억에서 화면으로.
