@@ -15,6 +15,7 @@ import { loadRelations } from "@/citations/relations-view";
 import { loadPaperHubData } from "./paper-hub-data";
 import { EntityLaneChips } from "./entity-lane-chips";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
+import { withFrom } from "@/app/nav-back";
 import { loadPaperSuggestions } from "./paper-suggestions-data";
 import PaperSuggestionsTab from "./paper-suggestions-tab";
 import { ensureCrossFor, crossHitsByHighlight, type CrossHit } from "@/insights/cross-attention";
@@ -43,7 +44,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   const [paper] = await db.select().from(papers).where(eq(papers.id, id)).catch(() => []);
   if (!paper) notFound();
   const authorRows = await db
-    .select({ name: authors.name, affiliation: paperAuthors.affiliation })
+    .select({ id: authors.id, slug: authors.slug, name: authors.name, affiliation: paperAuthors.affiliation })
     .from(paperAuthors)
     .innerJoin(authors, eq(paperAuthors.authorId, authors.id))
     .where(eq(paperAuthors.paperId, id))
@@ -107,8 +108,11 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     venueNote: paper.venueNote,
     fallbackVenue: paper.venue,
   });
-  // W1-A4: 출처는 렌즈(/library?venue=)로, 1저자는 서재 검색(/library?q=)으로 이동 가능한 링크 —
-  //   허브가 막다른 표기가 되지 않게. 정본 없으면 원문 문자열이라 링크 대상이 없어 텍스트 유지.
+  // W1-A4: 출처는 렌즈(/library?venue=)로 이동 가능한 링크 — 허브가 막다른 표기가 되지 않게. 정본 없으면
+  //   원문 문자열이라 링크 대상이 없어 텍스트 유지. 1저자는 저자 사이클(스펙 §9)부터 /authors/[slug](서재
+  //   검색 링크는 그 페이지 헤더가 가진다) — ?from=/papers/<id>로 백링크가 허브로 복귀(W2-1).
+  //   **4번째 칩 레인은 두지 않는다**: 저자는 position 순서가 의미인 서지 축이지 집합형 분류 레인이 아니며
+  //   이 저자 줄이 이미 그 자리다(paper-hub-data·EntityLaneChips·아래 래퍼 조건 무변 — 의식적 비적용).
   const venueNode = venueDisplay ? (
     venueRow?.slug ? (
       <Link href={`/library?venue=${encodeURIComponent(venueRow.slug)}`} style={{ color: "var(--link)", textDecoration: "none" }}>
@@ -119,7 +123,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     )
   ) : null;
   const firstNameNode = first ? (
-    <Link href={`/library?q=${encodeURIComponent(first.name)}`} style={{ color: "inherit" }}>{first.name}</Link>
+    <Link href={withFrom(ENTITY_PAGE_HREF.author(first.slug), `/papers/${id}`)} style={{ color: "inherit" }}>{first.name}</Link>
   ) : null;
   // 연도·출처·기관 꼬리 — 문자열 join에서 노드 배열로(출처 링크 삽입 위해). 구분자 " · " 유지.
   const metaTail: React.ReactNode[] = [];
@@ -141,7 +145,12 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
           {metaSuffix}
         </summary>
         <span style={{ display: "block", marginTop: 4, color: "var(--muted)" }}>
-          {authorRows.map((a) => a.name).join(", ")}
+          {authorRows.map((a, i) => (
+            <span key={a.id}>
+              {i > 0 && ", "}
+              <Link href={withFrom(ENTITY_PAGE_HREF.author(a.slug), `/papers/${id}`)} style={{ color: "inherit" }}>{a.name}</Link>
+            </span>
+          ))}
         </span>
       </details>
     ) : (
