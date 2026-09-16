@@ -314,3 +314,5 @@ F-2 플래그 관례(`status/page.tsx:109-110` 채택 사유 그대로): 클라 
 | §10 K 수출 목록 | (computeOverlap 없음) | + `computeOverlap`(E lens-queries authorDetail 수입 — 화면 k/N과 검증기 evidence 단일 원천). (D15) |
 | §12 운영 순서 | "사이클 종료: migrate" | 0045 적용 = **T1 커밋 직후, dev 정지 상태**(T1이 slug 부여를 선취). (D8) |
 | §4.5 공용 절 쓰기 시그니처 | proposals 전체 Record | `SectionProposals = Partial<…>` — 키 부재 = 그 절 무접촉(ambiguous 갈래는 usage만). `SectionWriteTally` 6칸(unparsed 포함). (D5·D17) |
+| §4.2 버킷 2(교정 후속) 술어 | `identity_verdict='corrected' ∧ profile_snapshot IS NOT NULL ∧ profile_snapshot_at_refresh IS NULL ∧ verify_attempts<3` | + **`identity_checked_at IS NOT NULL`** — apply의 refresh 가드와 정합. 재검증 API가 checked_at을 내린 corrected 저자는 버킷 3(initial)이 잡는다(T5 리뷰 실측: 없으면 select→refresh→가드 0행→failed 3회→영구 탈락). |
+| §5.1 mismatch+후보 통과 시 저장 | "name/aliases 정규화 … identity_verdict='corrected' … 이 회차엔 절·links를 쓰지 않는다" | **current_affiliation도 쓰지 않는다** — 정체성이 틀린 재료로 뽑은 LLM 소속은 다음 refresh 회차의 몫(절·links 무쓰기 원칙과 일관). |
