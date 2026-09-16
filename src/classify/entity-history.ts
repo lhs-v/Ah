@@ -11,7 +11,7 @@
  * 셋을 한 필터로 뭉치면 어느 한쪽이 반드시 틀리므로, 필터마다 테스트가 따로 못박혀 있다
  * (tests/classify/entity-history.test.ts).
  */
-import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { entityRevisions, paperNotes, papers, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
 import {
@@ -215,4 +215,36 @@ export async function recentEntityRevisions(db: Db, limit: number): Promise<Feed
     });
   }
   return out;
+}
+
+export type LatestLlmReview = { createdAt: Date; action: string; reason: string | null };
+
+/**
+ * 엔티티 단위 최신 **actor='llm'** 행 1건 — no_change **포함**. 소비처는 저자 페이지 프로필 갱신 상태기의
+ * done 단계(저자 스펙 §7 — "변화 없음 · <시각>" 또는 reason의 changes 강조; T7)다. 위 두 필터와 또 다른
+ * **넷째 필터**라 이 파일에 산다(머리주석 — 이력·출처는 no_change 제외, 기준선은 절별 llm 최신, 이것은
+ * 엔티티 단위 llm 최신). 절 구분이 없는 이유: 갱신 회차는 두 절을 한 트랜잭션에 쓰므로 "마지막 갱신"은
+ * 절이 아니라 회차의 속성이다.
+ *
+ * 동률 규칙: 같은 회차의 definition·usage 행은 createdAt이 트랜잭션 시각으로 **정확히 같다**
+ * (loadEntityHistory 주석) — 그때 **실제 변경 행 우선**(no_change를 뒤로) → sectionKey asc. definition이
+ * no_change고 usage가 update인 회차를 "변화 없음"으로 읽지 않기 위한 순서다(sectionKey asc만으로는
+ * definition의 no_change가 이긴다).
+ */
+export async function latestLlmReview(db: Db, kind: EntityKind, id: string): Promise<LatestLlmReview | null> {
+  const [row] = await db
+    .select({ createdAt: entityRevisions.createdAt, action: entityRevisions.action, reason: entityRevisions.reason })
+    .from(entityRevisions)
+    .where(and(
+      eq(entityRevisions.entityKind, kind),
+      eq(entityRevisions.entityId, id),
+      eq(entityRevisions.actor, "llm"),
+    ))
+    .orderBy(
+      desc(entityRevisions.createdAt),
+      sql`case when ${entityRevisions.action} = 'no_change' then 1 else 0 end`,
+      asc(entityRevisions.sectionKey),
+    )
+    .limit(1);
+  return row ?? null;
 }

@@ -14,7 +14,7 @@ import {
   papers, methods, tasks, benchmarks, paperMethods, paperTasks, paperBenchmarks,
   entitySections, entityRevisions,
 } from "@/db/schema";
-import { loadEntityHistory, recentEntityRevisions } from "@/classify/entity-history";
+import { loadEntityHistory, recentEntityRevisions, latestLlmReview } from "@/classify/entity-history";
 import type { EntityKind, SectionKey } from "@/classify/entity-description";
 
 /**
@@ -441,5 +441,43 @@ describe("recentEntityRevisions — 내부 변경 피드", () => {
 
     const feed = await recentEntityRevisions(db, 10);
     expect(feed.map((f) => [f.slug, f.action])).toEqual([["m-1", "create"]]);
+  });
+});
+
+describe("latestLlmReview — 엔티티 단위 최신 LLM 검토 1행(no_change 포함 — 저자 페이지 갱신 상태기 done)", () => {
+  it("행이 없거나 user 행뿐이면 null", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db);
+    expect(await latestLlmReview(db, "method", m.id)).toBeNull();
+    await rev(db, "method", m.id, { action: "user_edit", actor: "user", at: at(5) });
+    expect(await latestLlmReview(db, "method", m.id)).toBeNull();
+  });
+
+  it("no_change도 검토다 — 최신이 no_change면 그 행(action·reason·createdAt)", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db);
+    await rev(db, "method", m.id, { action: "update", at: at(1), reason: "신규 2편" });
+    await rev(db, "method", m.id, { action: "no_change", at: at(3), reason: null });
+    // 더 늦은 user_edit은 LLM 검토가 아니다 — 기준선(updateCandidates)과 같은 actor='llm' 한정.
+    await rev(db, "method", m.id, { action: "user_edit", actor: "user", at: at(4) });
+    expect(await latestLlmReview(db, "method", m.id)).toEqual({ createdAt: at(3), action: "no_change", reason: null });
+  });
+
+  it("같은 회차 동률(createdAt 동일)은 실제 변경 행 우선 — definition no_change + usage update면 update", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db);
+    await rev(db, "method", m.id, { key: "definition", action: "no_change", at: at(2) });
+    await rev(db, "method", m.id, { key: "usage", action: "update", at: at(2), reason: "신규 3편·인용 +412 · 소속 변경" });
+    expect(await latestLlmReview(db, "method", m.id)).toEqual({
+      createdAt: at(2), action: "update", reason: "신규 3편·인용 +412 · 소속 변경",
+    });
+  });
+
+  it("kind='author'로도 읽힌다(entity_revisions enum — T1) · 다른 엔티티의 행은 섞이지 않는다", async () => {
+    const db = await createTestDb();
+    const a = pid(7); // entity_revisions는 다형(FK 없음) — 저자 행 없이 uuid만으로 시드 가능
+    await rev(db, "author", a, { action: "create", at: at(1), reason: "첫 프로필" });
+    await rev(db, "author", pid(8), { action: "update", at: at(9) });
+    expect(await latestLlmReview(db, "author", a)).toEqual({ createdAt: at(1), action: "create", reason: "첫 프로필" });
   });
 });
