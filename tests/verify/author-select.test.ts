@@ -1,0 +1,81 @@
+// 저자 검증기 선별(스펙 §4.2) — 순수 읽기 3버킷. auto 2버킷은 항상 []. verify 버킷 = 갱신 → 교정 후속 → 최초.
+import { describe, it, expect, beforeEach } from "vitest";
+import { eq } from "drizzle-orm";
+import { createTestDb, type TestDb } from "../helpers/db";
+import { authors } from "@/db/schema";
+import { selectAuthorTargets, countAuthorVerifyTargets } from "@/verify/author/select";
+import { seedAuthor, snapshotOf } from "./author-fixture";
+
+let db: TestDb;
+beforeEach(async () => { db = await createTestDb(); });
+const t = (iso: string) => new Date(iso);
+
+describe("selectAuthorTargets — 3버킷·결정론", () => {
+  it("버킷 순서: 갱신(requested asc) → 교정 후속(slug asc) → 최초(편수 desc→slug asc) · mode · auto []", async () => {
+    // 최초: 편수 desc → slug asc(코드유닛). b-first(4편)가 a-second(3편)보다 앞, 동률은 slug.
+    await seedAuthor(db, "b-first", { papers: 4, over: { profileSnapshot: snapshotOf() } });
+    await seedAuthor(db, "a-second", { papers: 3, over: { profileSnapshot: snapshotOf() } });
+    await seedAuthor(db, "c-third", { papers: 3, over: { profileSnapshot: snapshotOf() } });
+    // 갱신: requested asc — late가 early보다 뒤.
+    await seedAuthor(db, "late", { over: { identityCheckedAt: t("2026-09-01T00:00:00Z"), profileRefreshRequestedAt: t("2026-09-03T00:00:00Z") } });
+    await seedAuthor(db, "early", { over: { identityCheckedAt: t("2026-09-01T00:00:00Z"), profileRefreshRequestedAt: t("2026-09-02T00:00:00Z") } });
+    // 교정 후속(2단 수렴): corrected ∧ snapshot ∧ atRefresh null.
+    await seedAuthor(db, "fixed", { over: { identityCheckedAt: t("2026-09-01T00:00:00Z"), identityVerdict: "corrected", profileSnapshot: snapshotOf(), profileSnapshotAtRefresh: null } });
+
+    const sel = await selectAuthorTargets(db, 10);
+    expect(sel.autoApprove).toEqual([]);
+    expect(sel.autoReject).toEqual([]);
+    expect(sel.verify.map((x) => [x.slug, x.mode])).toEqual([
+      ["early", "refresh"], ["late", "refresh"], ["fixed", "refresh"],
+      ["b-first", "initial"], ["a-second", "initial"], ["c-third", "initial"],
+    ]);
+    const b = sel.verify.find((x) => x.slug === "b-first")!;
+    expect(b.libraryPaperCount).toBe(4);
+    expect(b.libraryPaperIds).toHaveLength(4);
+    expect(b.snapshotPresent).toBe(true);
+    expect(b.s2AuthorId).toBe("s2-b-first");
+    // 순수 읽기 — 마커가 안 변했다.
+    const rows = await db.select({ c: authors.identityCheckedAt }).from(authors).where(eq(authors.slug, "b-first"));
+    expect(rows[0].c).toBeNull();
+  });
+
+  it("최초 버킷 자격: 3편 미만·s2 없음·스냅샷 없음·이미 검증·attempts≥3은 제외 — 3편 도달은 매 select 카운트", async () => {
+    await seedAuthor(db, "two", { papers: 2, over: { profileSnapshot: snapshotOf() } });
+    await seedAuthor(db, "no-s2", { s2AuthorId: null, over: { profileSnapshot: snapshotOf() } });
+    await seedAuthor(db, "no-snap", { over: { profileSnapshot: null } });
+    await seedAuthor(db, "done", { over: { profileSnapshot: snapshotOf(), identityCheckedAt: t("2026-09-01T00:00:00Z") } });
+    await seedAuthor(db, "tired", { over: { profileSnapshot: snapshotOf(), verifyAttempts: 3 } });
+    const ok = await seedAuthor(db, "ok", { over: { profileSnapshot: snapshotOf() } });
+    expect((await selectAuthorTargets(db, 10)).verify.map((x) => x.slug)).toEqual(["ok"]);
+    // 3편 도달 자동 편입(별도 플래그 없음): two에 논문 1편이 더 붙으면 다음 select에 나타난다.
+    const [p] = await db.insert((await import("@/db/schema")).papers).values({ title: "third", status: "ready" }).returning();
+    const [two] = await db.select({ id: authors.id }).from(authors).where(eq(authors.slug, "two"));
+    await db.insert((await import("@/db/schema")).paperAuthors).values({ paperId: p.id, authorId: two.id, position: 0 });
+    expect((await selectAuthorTargets(db, 10)).verify.map((x) => x.slug)).toEqual(["ok", "two"]);
+    void ok;
+  });
+
+  it("limit은 verify만 자른다 · attempts≥3은 갱신·후속 버킷에서도 제외 · countAuthorVerifyTargets = 전량", async () => {
+    await seedAuthor(db, "r1", { over: { identityCheckedAt: t("2026-09-01T00:00:00Z"), profileRefreshRequestedAt: t("2026-09-02T00:00:00Z") } });
+    await seedAuthor(db, "r-tired", { over: { identityCheckedAt: t("2026-09-01T00:00:00Z"), profileRefreshRequestedAt: t("2026-09-02T00:00:00Z"), verifyAttempts: 3 } });
+    await seedAuthor(db, "i1", { over: { profileSnapshot: snapshotOf() } });
+    await seedAuthor(db, "i2", { over: { profileSnapshot: snapshotOf() } });
+    expect((await selectAuthorTargets(db, 2)).verify.map((x) => x.slug)).toEqual(["r1", "i1"]);
+    expect((await selectAuthorTargets(db, 0)).verify).toEqual([]);
+    expect(await countAuthorVerifyTargets(db)).toBe(3);
+  });
+
+  it("2단 수렴(§4.2 버킷 2): corrected → 스냅샷 채움 → refresh 재선정 → AtRefresh 채워지면 탈락 · 갱신 요청과 겹쳐도 1회만", async () => {
+    const a = await seedAuthor(db, "fixed", { over: { identityCheckedAt: t("2026-09-01T00:00:00Z"), identityVerdict: "corrected", profileSnapshot: null } });
+    expect((await selectAuthorTargets(db, 10)).verify).toEqual([]); // 스냅샷 없음 — 주간 수확 대기
+    await db.update(authors).set({ profileSnapshot: snapshotOf() }).where(eq(authors.id, a.id));
+    let sel = await selectAuthorTargets(db, 10);
+    expect(sel.verify.map((x) => [x.slug, x.mode])).toEqual([["fixed", "refresh"]]);
+    // 갱신 버튼까지 눌린 상태 — 버킷 1·2 둘 다 술어를 만족해도 대상은 1회(id dedup).
+    await db.update(authors).set({ profileRefreshRequestedAt: t("2026-09-05T00:00:00Z") }).where(eq(authors.id, a.id));
+    sel = await selectAuthorTargets(db, 10);
+    expect(sel.verify).toHaveLength(1);
+    await db.update(authors).set({ profileRefreshRequestedAt: null, profileSnapshotAtRefresh: snapshotOf() }).where(eq(authors.id, a.id));
+    expect((await selectAuthorTargets(db, 10)).verify).toEqual([]);
+  });
+});
