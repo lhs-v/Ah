@@ -138,8 +138,17 @@ describe("resolveAuthor — 별칭 id 승계(§8.3 '교정은 재수확을 이�
   });
   it("s2 경로: 정확 일치 행이 별칭 일치 행보다 우선한다(둘 다 있을 때)", async () => {
     const db = await createTestDb();
-    const [exact] = await db.insert(authors).values({ name: "A", slug: "a", s2AuthorId: "X" }).returning();
+    // 별칭 행을 **먼저** 넣는다 — 삽입 순서로 우연히 통과하는 길을 막는다(리뷰 라운드 1).
     await db.insert(authors).values({ name: "B", slug: "b", s2AuthorId: "Y", s2IdAliases: ["X"] });
+    const [exact] = await db.insert(authors).values({ name: "A", slug: "a", s2AuthorId: "X" }).returning();
     expect(await resolveAuthor(db, { name: "A", authorId: "X" })).toBe(exact.id);
+  });
+  it("name 경로: 정확 name 행이 타인의 aliases 일치 행보다 우선한다(name-only는 약한 증거 — 리뷰 라운드 1)", async () => {
+    const db = await createTestDb();
+    // 타인(s2=B)의 aliases에 같은 표기가 들어 있고 정확 name 행(s2=A)은 나중에 들어온다.
+    // s2AuthorId 1순위 정렬이면 "B" > "A"라 타인으로 해소된다.
+    await db.insert(authors).values({ name: "Other Person", slug: "other-person", s2AuthorId: "B", aliases: ["J. Smith"] });
+    const [exact] = await db.insert(authors).values({ name: "J. Smith", slug: "j-smith", s2AuthorId: "A" }).returning();
+    expect(await resolveAuthor(db, { name: "J. Smith", authorId: null })).toBe(exact.id);
   });
 });

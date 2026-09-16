@@ -320,6 +320,22 @@ describe("harvestAuthorProfiles — Top ∪ 서재 3편+ · 2호출/저자 · �
     expect(bad.authorFetchedAt).toBeNull(); // 2호출 중 하나라도 실패하면 미갱신(부분 기록 없음)
   });
 
+  it("Top 합집합 분기: 서재 1편(3편 미만)이라도 Top 목록에 오른 s2 보유 저자는 대상 — shelf 버킷이 못 잡는 자리", async () => {
+    const db = await createTestDb();
+    await seedShelf(db, ["three"], 3); // 3편 = shelf 버킷
+    const [p0] = await db.select().from(papers);
+    const [one] = await db.insert(authors).values({ name: "one-paper", slug: "one-paper", s2AuthorId: "s2-one-paper" }).returning();
+    await db.insert(paperAuthors).values({ paperId: p0.id, authorId: one.id, position: 50 }); // 1편뿐
+
+    const deps = authorDeps();
+    expect(await harvestAuthorProfiles(db, deps, 0)).toBe(2);
+    const called = vi.mocked(deps.details).mock.calls.map((c) => c[0]).sort();
+    // 저자가 10명 미만이라 1편 저자도 전역 Top 10에 오른다 — 이 저자는 Top 루프로만 들어온다.
+    expect(called).toEqual(["s2-one-paper", "s2-three"]);
+    const [got] = await db.select().from(authors).where(eq(authors.id, one.id));
+    expect(got.authorFetchedAt).toBeInstanceOf(Date);
+  });
+
   it("details가 null(404)이면 papers를 부르지 않고 미갱신", async () => {
     const db = await createTestDb();
     await seedShelf(db, ["gone"], 3);

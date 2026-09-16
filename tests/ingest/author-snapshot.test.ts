@@ -43,6 +43,14 @@ describe("pickAuthorSnapshot — 상위 10·최근 2년 ≤30·겹침 양쪽(§8
     expect(s2.recent.map((p) => p.s2Id)).toContain("last-year");
     expect(s2.recent.map((p) => p.s2Id)).not.toContain("too-old");
   });
+  it("recent 컷 연도는 fetchedAt(UTC)과 같은 달력 — 연말 경계에서 로컬 연도로 밀리지 않는다", () => {
+    const eve = new Date("2025-12-31T23:00:00Z"); // TZ에 따라 로컬 연도는 2026일 수 있다(KST 등)
+    const items = [snap({ s2Id: "y2024", year: 2024 }), snap({ s2Id: "y2025", year: 2025 })];
+    const s = pickAuthorSnapshot(items, false, DETAILS, eve);
+    const cut = Number(s.fetchedAt.slice(0, 4)) - 1; // 컷은 fetchedAt과 같은 달력에서 나와야 한다
+    expect(cut).toBe(2024);
+    expect(s.recent.map((p) => p.s2Id)).toEqual(["y2025", "y2024"]); // year desc · 2024도 포함
+  });
   it("겹치는 논문은 양쪽 표에 그대로 · fetchedAt ISO · truncated·지표 3 전달", () => {
     const items = [snap({ s2Id: "both", year: 2026, citationCount: 100 }), snap({ s2Id: "old", year: 2000, citationCount: 50 })];
     const s = pickAuthorSnapshot(items, true, DETAILS, NOW);

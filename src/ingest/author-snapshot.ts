@@ -28,7 +28,9 @@ export function pickAuthorSnapshot(
   const topCited = [...items]
     .sort((a, b) => num(b.citationCount) - num(a.citationCount) || num(b.year) - num(a.year) || cmpTitle(a, b))
     .slice(0, TOP_CITED);
-  const minYear = now.getFullYear() - 1; // "최근 2년" = 올해 + 작년(경계 포함)
+  // "최근 2년" = 올해 + 작년(경계 포함). UTC 기준 — fetchedAt이 toISOString(UTC)이라 로컬 연도를
+  // 쓰면 연말 경계(예: 12-31 23:00Z)에 컷이 1년 밀려 두 값이 서로 다른 달력을 가리킨다.
+  const minYear = now.getUTCFullYear() - 1;
   const recent = items
     .filter((p) => p.year != null && p.year >= minYear)
     .sort((a, b) => num(b.year) - num(a.year) || num(b.citationCount) - num(a.citationCount) || cmpTitle(a, b))

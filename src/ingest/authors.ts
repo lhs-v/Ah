@@ -72,12 +72,15 @@ export async function resolveAuthor(
     const [again] = await db.select().from(authors).where(eq(authors.s2AuthorId, a.authorId));
     return again.id;
   }
-  // authorId 없음: name 또는 aliases 매칭 — 정체성(s2AuthorId) 보유 행 우선(동률이면 정확 name 우선).
+  // authorId 없음: name 또는 aliases 매칭 — **정확 name 우선** → 동률(둘 다 정확, 또는 둘 다 별칭)이면
+  // 정체성(s2AuthorId) 보유 행 우선. 순서가 반대면(s2 1순위) s2AuthorId가 유니크라 정확 name 키가
+  // 죽은 키가 되고, 정확 name 행(s2=A)과 타인의 aliases에 같은 표기가 든 행(s2=B)이 공존할 때
+  // name-only 입력이 타인으로 해소된다 — name-only 매칭은 약한 증거라 정확 일치가 별칭 일치를 이긴다.
   // Postgres DESC 기본값은 NULLS FIRST라 s2 미보유(null) 행이 앞서 정렬돼 정체성 행을
   // 놓친다 — 따라서 `nulls last`를 명시해 s2AuthorId 보유 행을 실제로 우선한다(§2.2).
   const candidates = await db.select().from(authors)
     .where(or(eq(authors.name, a.name), jsonbHas(authors.aliases, a.name)))
-    .orderBy(sql`${authors.s2AuthorId} desc nulls last`, sql`(${authors.name} = ${a.name}) desc`);
+    .orderBy(sql`(${authors.name} = ${a.name}) desc`, sql`${authors.s2AuthorId} desc nulls last`);
   if (candidates[0]) return candidates[0].id;
   const [ins] = await db.insert(authors).values(await newAuthorValues(db, a.name)).returning();
   return ins.id;
