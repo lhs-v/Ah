@@ -5,8 +5,9 @@
 import { describe, it, expect } from "vitest";
 import {
   IDENTITY_VERDICT_LABEL, identityBadge, authorPositionLabel, s2AuthorUrl, snapPaperUrl,
-  summarizeIdentityChange, AUTO_FAILED_BADGE, IDENTITY_ACTION_LABEL,
+  summarizeIdentityChange, AUTO_FAILED_BADGE, IDENTITY_ACTION_LABEL, reverifyMessage,
 } from "@/app/authors/author-labels";
+import { VERIFY_BUDGET_ZERO_WARNING } from "@/app/api/authors/[id]/author-identity";
 
 describe("identityBadge", () => {
   it("null은 '미검증', 4 verdict은 표의 라벨 — 표는 enum 전수(4종)", () => {
@@ -18,6 +19,15 @@ describe("identityBadge", () => {
     expect(Object.keys(IDENTITY_VERDICT_LABEL).sort()).toEqual(["ambiguous", "confirmed", "corrected", "reverted"]);
     expect(Object.keys(IDENTITY_ACTION_LABEL).sort()).toEqual(["correct", "profile_set", "revert", "verify"]);
     expect(AUTO_FAILED_BADGE).toContain("3회 실패");
+  });
+});
+
+describe("reverifyMessage — 재검증 성공 문구(§5.3)", () => {
+  it("🔴 응답 warning(예산 0)이 있으면 그 문구가 먼저 — 없을 때만 스냅샷 유무로 갈린다", () => {
+    expect(reverifyMessage(VERIFY_BUDGET_ZERO_WARNING, true)).toBe(`재검증을 요청했습니다 — ${VERIFY_BUDGET_ZERO_WARNING}`);
+    expect(reverifyMessage(VERIFY_BUDGET_ZERO_WARNING, false)).toContain("/status에서 올려야 실행됩니다");
+    expect(reverifyMessage(undefined, true)).toBe("재검증을 요청했습니다 — 다음 러너 회차에 처리됩니다");
+    expect(reverifyMessage(undefined, false)).toContain("재수확 대기");
   });
 });
 

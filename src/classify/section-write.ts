@@ -32,7 +32,9 @@
  * ⚠ 트랜잭션을 **열지 않는다** — `tx`를 받는다. 원자성의 단위는 호출자의 것이다(ingestPassD = 절 전부 +
  * 이력 + benchmark 카드 · 저자 apply = 전이 가드 + 정체성 + 절 + links가 한 tx — 스펙 §4.5). 여기서
  * 트랜잭션을 열면 중첩 세이브포인트가 되어 호출자의 나머지 쓰기와 절이 따로 되돌아갈 수 있다.
- * ⚠ 조기 return 없음 — 잠기지 않은 모든 절이 이력 1행을 남긴다(기준선 갱신 = 수렴).
+ * ⚠ 조기 return 없음 — 잠기지 않은 모든 절이 이력 1행을 남긴다(기준선 갱신 = 수렴). **넘겨진 키에 한해
+ *   — 키 부재 절은 무접촉**(Partial 계약: 행도 이력도 없다 — 저자 ambiguous 갈래 §5.1). ingestPassD는
+ *   언제나 두 키를 넘기므로 그 경로에서는 "모든 절 = SECTION_KEYS 전부"가 그대로 성립한다.
  */
 import { entityRevisions, entitySections, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
@@ -60,8 +62,10 @@ export type SectionProposals = Partial<Record<SectionKey, PassDSectionOutput>>;
  * `identical`은 LLM이 제안을 보냈는데 본문이 현재와 글자 그대로 같은 경우다(거절한 것이 아니라 같은 것을
  * 다시 쓴 것이라 "매번 뭐라도 쓴다"의 증거). 쓰기는 `no_change`로 착지한다(아래 판정부).
  *
- * `skippedLocked`는 잠김이 아닌 나머지 다섯 칸과 달리 **이력조차 없다**. 여섯 칸의 합은 항상
- * `SECTION_KEYS.length`다(run-pass-d.ts `addPassDResult`의 dSectionSumMismatch가 그 정합을 감시한다).
+ * `skippedLocked`는 잠김이 아닌 나머지 다섯 칸과 달리 **이력조차 없다**. 여섯 칸의 합은 **넘겨진 키의
+ * 개수**다 — 키 부재 절은 무접촉이라 어느 칸에도 안 센다(Partial 계약). ingestPassD는 언제나 두 키를
+ * 넘기므로 그 경로에서는 합 = `SECTION_KEYS.length`이고, run-pass-d.ts `addPassDResult`의
+ * dSectionSumMismatch가 감시하는 정합도 그 경로의 것이다(저자 apply의 usage 전용 호출은 그 집계 밖).
  *
  * ⚠ **재시도할지 기준선을 전진시킬지는 여기서 정하지 않는다** — 호출자·러너의 몫이다. 이 함수는 어떤
  * 경로로 끝나든 기준선을 남기고, 그 사실을 이 숫자로 **보이게만** 만든다.

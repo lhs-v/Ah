@@ -1,6 +1,6 @@
 // 저자 verdict 파서(스펙 §4.4) — 던지지 않는 빈손. ctx = { mode, currentS2AuthorId }(팩토리 클로저).
 import { describe, it, expect } from "vitest";
-import { containsPii, parseAuthorVerdict } from "@/verify/author/parse";
+import { containsPii, parseAuthorVerdict, PII_REASON_DISCARDED } from "@/verify/author/parse";
 
 const initCtx = { mode: "initial" as const, currentS2AuthorId: "s2-cur" };
 const valid = {
@@ -45,6 +45,22 @@ describe("parseAuthorVerdict — initial", () => {
     const ok = parseAuthorVerdict(JSON.stringify({ ...valid, sections: { definition: { text: "2023-2024 NeurIPS 논문 12,345회 인용", reason: "r" }, usage: "no_change" } }), initCtx);
     expect(ok?.sections.definition).toEqual({ text: "2023-2024 NeurIPS 논문 12,345회 인용", reason: "r" }); // 연도·인용수는 PII가 아니다
   });
+  it("🔴 PII 게이트는 identity.reason에도 — 문구만 갈아 끼우고 verdict·후보는 산다(판정을 버리면 그 저자가 3회 실패로 멈춘다)", () => {
+    const v = parseAuthorVerdict(JSON.stringify({
+      ...valid, identity: { ...valid.identity, reason: "본인 확인 ilya@example.com 회신" },
+    }), initCtx);
+    expect(v?.mode === "initial" && v.identity).toEqual({
+      verdict: "confirmed", s2AuthorId: "s2-cur", reason: PII_REASON_DISCARDED, evidence: ["겹침 8/8"],
+    });
+    // reason 자체가 빈 문자열인 것과는 다르다 — 그건 여전히 빈손.
+    expect(parseAuthorVerdict(JSON.stringify({ ...valid, identity: { ...valid.identity, reason: "" } }), initCtx)).toBeNull();
+  });
+  it("🔴 PII 게이트는 currentAffiliation에도 — 걸리면 null(다음 회차가 다시 제안한다)", () => {
+    const v = parseAuthorVerdict(JSON.stringify({ ...valid, currentAffiliation: "SSI (contact: ilya@example.com)" }), initCtx);
+    expect(v?.currentAffiliation).toBeNull();
+    expect(v?.mode === "initial" && v.identity.verdict).toBe("confirmed"); // 판정은 산다
+    expect(parseAuthorVerdict(JSON.stringify(valid), initCtx)?.currentAffiliation).toBe("SSI");
+  });
   it("PII 전화 패턴의 4-4-4 충돌 방지: 연속 연도 범위는 통과·실제 전화 표기는 차단", () => {
     expect(containsPii("2010-2015 2016-2020 두 시기의 논문")).toBe(false); // 4-4-4 거짓 양성(리뷰 라운드 1)
     expect(containsPii("1998-2002 2003-2007 재직")).toBe(false);
@@ -62,6 +78,13 @@ describe("parseAuthorVerdict — refresh", () => {
   it("identity 블록은 무시(있어도 mode refresh 판정) · changes[] 문자열만 · sections 없으면 성립", () => {
     const v = parseAuthorVerdict(JSON.stringify({ identity: valid.identity, changes: ["신규 3편", 7, ""], currentAffiliation: null, links: [] }), ctx);
     expect(v).toEqual({ mode: "refresh", sections: { definition: null, usage: null }, changes: ["신규 3편"], currentAffiliation: null, links: [] });
+  });
+  it("🔴 PII 게이트는 changes[] 원소에도 — 걸린 원소만 탈락(나머지 변경 요약·소속은 산다)", () => {
+    const v = parseAuthorVerdict(JSON.stringify({
+      changes: ["신규 3편", "연락처 ilya@example.com 추가", "인용 +412"], currentAffiliation: "SSI", links: [],
+    }), ctx);
+    expect(v?.mode === "refresh" && v.changes).toEqual(["신규 3편", "인용 +412"]);
+    expect(v?.currentAffiliation).toBe("SSI");
   });
   it("JSON 없음은 빈손", () => { expect(parseAuthorVerdict("", ctx)).toBeNull(); });
 });

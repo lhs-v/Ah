@@ -5,8 +5,11 @@
  * DB를 import하지 않는다(클라 번들). 엔드포인트는 T6 `src/app/api/authors/[id]/{refresh,identity,identity-revert,reverify}`.
  */
 export type AuthorClientResult<T> = { ok: true; data: T } | { ok: false; error: string };
-/** T6 requestProfileRefresh ok 응답 형상. warning은 정책 verifyLimitPerRun 0일 때만 온다. */
-export type RefreshOk = { ok: true; policyVerifyLimit: number; warning?: string };
+/**
+ * T6 runNowResponse ok 형상 — refresh·reverify **둘 다** 이걸 돌려준다(author-identity.ts RunNowResponse).
+ * warning은 정책 verifyLimitPerRun 0일 때만 온다(키 자체가 없다 — 화면이 `??`로 본다).
+ */
+export type RunNowOk = { ok: true; policyVerifyLimit: number; warning?: string };
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
@@ -22,8 +25,8 @@ async function call<T>(url: string, method: "POST" | "DELETE", body?: Record<str
 }
 
 /** 프로필 갱신 요청(§7) — 플래그+runNowRequested. 본문 없음. */
-export function requestAuthorRefresh(authorId: string): Promise<AuthorClientResult<RefreshOk>> {
-  return call<RefreshOk>(`/api/authors/${authorId}/refresh`, "POST");
+export function requestAuthorRefresh(authorId: string): Promise<AuthorClientResult<RunNowOk>> {
+  return call<RunNowOk>(`/api/authors/${authorId}/refresh`, "POST");
 }
 /** 요청 취소(§7 requested 상태의 "요청 취소" = profile_refresh_requested_at null). DELETE 같은 경로. */
 export function cancelAuthorRefresh(authorId: string): Promise<AuthorClientResult<{ ok: true }>> {
@@ -37,7 +40,7 @@ export function setAuthorS2Id(authorId: string, s2AuthorId: string): Promise<Aut
 export function revertAuthorIdentity(authorId: string, revisionId: string): Promise<AuthorClientResult<{ ok: true }>> {
   return call(`/api/authors/${authorId}/identity-revert`, "POST", { revisionId });
 }
-/** 정체성 재검증(§5.3) — identity_checked_at null + runNowRequested. */
-export function reverifyAuthor(authorId: string): Promise<AuthorClientResult<{ ok: true }>> {
-  return call(`/api/authors/${authorId}/reverify`, "POST");
+/** 정체성 재검증(§5.3) — identity_checked_at null + runNowRequested. 응답은 refresh와 같은 RunNowOk(예산 0 warning 포함). */
+export function reverifyAuthor(authorId: string): Promise<AuthorClientResult<RunNowOk>> {
+  return call<RunNowOk>(`/api/authors/${authorId}/reverify`, "POST");
 }

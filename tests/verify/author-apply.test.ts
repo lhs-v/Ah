@@ -122,6 +122,19 @@ describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
     expect(L[0].evidence).toMatchObject({ candidate: "s2-real", overlap: { k: 1, n: 3 } });
   });
 
+  it("🔴 alias 대칭: 후보가 이미 자기 s2IdAliases에 있으면 빠진다 — '현 id는 alias가 아니다'(setS2·되돌리기와 같은 불변식)", async () => {
+    // 되감기 한 번 뒤 다시 교정하는 경로: 현 id s2-back, 옛 별칭에 후보 s2-fwd가 남아 있다.
+    const a = await seedAuthor(db, "sym", { s2AuthorId: "s2-back", over: { s2IdAliases: ["s2-fwd", "s2-older"], profileSnapshot: snapshotHitting("sym", 1) } });
+    const r = await applyAuthorVerdict(db, await targetOf("sym"),
+      initial({ identity: { verdict: "mismatch", s2AuthorId: "s2-fwd", reason: "다시 교정", evidence: [] } }),
+      { httpCheck: httpOk, s2AuthorExists: async (id) => id === "s2-fwd" });
+    expect(r).toMatchObject({ outcome: "corrected", identity: "corrected→s2-fwd" });
+    const x = await row(a.id);
+    expect(x.s2AuthorId).toBe("s2-fwd");
+    expect(x.s2IdAliases).toEqual(["s2-older", "s2-back"]); // 후보 제거 + 옛 id 승계 · 중복 없음
+    expect((await ledger(a.id))[0].after).toMatchObject({ s2AuthorId: "s2-fwd", s2IdAliases: ["s2-older", "s2-back"] });
+  });
+
   it("🔴 mismatch 사전 확인 3종 각각 실패 → ambiguous 강등(변경 0·후보·사유 evidence 보존)", async () => {
     // (i) 실재하지 않음
     const a = await seedAuthor(db, "a", { over: { profileSnapshot: snapshotHitting("a", 1) } });

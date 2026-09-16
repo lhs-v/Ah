@@ -2,9 +2,17 @@
  * 저자 verdict 파서(스펙 §4.4) — **던지지 않고 빈손(null) 착지**(benchmark/parse.ts·parsePassDOutput 규율).
  * 계약 시그니처 parse(raw)와의 차이: mode·현 S2 id는 대상마다 다르므로 ctx로 받고 팩토리가 클로저로 닫는다.
  * 빈손 조건: JSON 부재 · initial에서 identity.verdict 화이트리스트 밖 · reason 빈 문자열 · mismatch인데 후보 id가
- * 현 id(모순). 절은 없어도 성립(정체성만으로 인입 성립). **PII 게이트**: 이메일·전화 패턴이 절 본문에 있으면
- * 그 절만 null(미저장 — unparsed 집계가 아니다). refresh에는 identity 블록이 없다 — 실려 와도 읽지 않는다
+ * 현 id(모순). 절은 없어도 성립(정체성만으로 인입 성립). refresh에는 identity 블록이 없다 — 실려 와도 읽지 않는다
  * (되돌린 튜플을 갱신 회차가 덮는 경로의 원천 봉쇄 — §4.3).
+ *
+ * **PII 게이트**(§4.4·§13)는 LLM이 돌려주는 **자유 문자열 전부**에 건다 — 절 본문만 막으면 같은 이메일이
+ * 원장 reason·러너 로그·화면 이력 한 줄로 그대로 샌다. 걸린 문자열 **하나만** 버린다(판정은 산다):
+ *   • 절 본문 → 그 절만 null(미저장 — unparsed 집계가 아니다)
+ *   • identity.reason → PII_REASON_DISCARDED로 치환(reason은 verdict의 필수 짝이라 통째 빈손은 과하다 —
+ *     판정을 버리면 그 저자는 attempts만 쌓다가 3회 실패로 멈춘다)
+ *   • changes[] 원소 → 그 원소만 탈락 · currentAffiliation → null(다음 회차가 다시 제안한다)
+ * evidence[]는 게이트 밖이다 — 겹침 근거(논문 제목·k/N)라 사람 연락처가 들어올 자리가 아니고, 화면에
+ * 직접 뜨지 않고 원장 evidence JSON에만 남는다.
  */
 import { AUTHOR_LINK_KINDS, SECTION_KEYS, type AuthorLink } from "@/db/schema";
 import type { SectionProposals } from "@/classify/section-write";
@@ -47,6 +55,12 @@ export function containsPii(text: string): boolean {
   return AUTHOR_PII_PATTERNS.some((re) => re.test(text));
 }
 
+/** identity.reason이 PII에 걸렸을 때 그 자리에 남기는 문구(verdict는 그대로 산다 — 머리주석). */
+export const PII_REASON_DISCARDED = "개인정보 패턴으로 사유 폐기";
+
+/** PII에 걸리면 버리는 단일 문자열용 — null 착지(currentAffiliation 등). */
+const piiSafe = (v: string | null): string | null => (v != null && containsPii(v) ? null : v);
+
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
 const strArr = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim()) : [];
@@ -77,10 +91,11 @@ export function parseAuthorVerdict(raw: string, ctx: ParseAuthorVerdictCtx): Aut
   if (typeof j !== "object" || j === null || Array.isArray(j)) return null;
   const sections = sectionsOf(j.sections);
   const links = parseLinks(j.links, AUTHOR_LINK_KINDS);
-  const currentAffiliation = str(j.currentAffiliation);
+  const currentAffiliation = piiSafe(str(j.currentAffiliation));
 
   if (ctx.mode === "refresh") {
-    return { mode: "refresh", sections, changes: strArr(j.changes), currentAffiliation, links };
+    // changes[]는 원장 reason 접두·러너 로그로 그대로 나간다 — 걸린 원소만 뺀다(나머지 변경 요약은 산다).
+    return { mode: "refresh", sections, changes: strArr(j.changes).filter((c) => !containsPii(c)), currentAffiliation, links };
   }
 
   const id = (j.identity != null && typeof j.identity === "object" ? j.identity : null) as Record<string, unknown> | null;
@@ -95,7 +110,12 @@ export function parseAuthorVerdict(raw: string, ctx: ParseAuthorVerdictCtx): Aut
 
   return {
     mode: "initial",
-    identity: { verdict: verdict as AuthorIdentityVerdictKind, s2AuthorId, reason, evidence: strArr(id.evidence) },
+    // reason은 원장 행·화면 이력 한 줄로 그대로 나간다 — PII면 문구를 갈아 끼우고 판정은 살린다.
+    identity: {
+      verdict: verdict as AuthorIdentityVerdictKind, s2AuthorId,
+      reason: containsPii(reason) ? PII_REASON_DISCARDED : reason,
+      evidence: strArr(id.evidence),
+    },
     canonicalName: str(j.canonicalName),
     aliases: strArr(j.aliases),
     currentAffiliation,

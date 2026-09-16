@@ -113,6 +113,11 @@ describe("AuthorProfileSection — ③", () => {
     expect(render(<AuthorProfileSection detail={{ ...detail, identityVerdict: "corrected" }} />)).toContain("교정됨 — 다음 주간 수확 후 자동 작성");
     expect(render(<AuthorProfileSection detail={detail} />)).toContain("아직 프로필이 없습니다");
   });
+  it("🔴 corrected라도 profile_snapshot_at_refresh가 섰으면 '자동 작성' 약속을 하지 않는다 — 갱신 회차가 이미 돌았다", () => {
+    const html = render(<AuthorProfileSection detail={{ ...detail, identityVerdict: "corrected", profileSnapshotAtRefresh: detail.profileSnapshot }} />);
+    expect(html).toContain("아직 프로필이 없습니다");
+    expect(html).not.toContain("다음 주간 수확 후 자동 작성");
+  });
 });
 
 describe("AuthorLibraryTimeline — ⑥", () => {
@@ -178,6 +183,15 @@ describe("AuthorIdentityBlock — ⑧", () => {
     ] }} />);
     expect(html).toContain("되돌림");
     expect(html).not.toContain(">되돌리기<");
+  });
+  it("🔴 되돌릴 수 있는 행이 둘이어도 버튼은 **최신 1개** — 스택 규율(API 409와 같은 말)", () => {
+    const html = render(<AuthorIdentityBlock detail={{ ...detail, identityRevisions: [
+      rev({ id: "00000000-0000-4000-8000-0000000000b2", action: "correct", createdAt: new Date("2026-09-11T03:00:00Z") }), // 최신
+      rev({ id: "00000000-0000-4000-8000-0000000000b1" }), // 옛 verify — 여전히 미되돌림
+    ] }} />);
+    expect((html.match(/>되돌리기</g) ?? [])).toHaveLength(1);
+    // 버튼이 붙은 행 = 최신(첫) 행 — 목록 순서상 '교정' 라벨보다 '되돌리기'가 먼저 오는 것으로 확인.
+    expect(html.indexOf(">되돌리기<")).toBeLessThan(html.lastIndexOf("성 일치 정규화"));
   });
   it("재검증 버튼은 ambiguous·reverted·attempts≥3에서만 · 겹침 판정 불가(절단)", () => {
     expect(render(<AuthorIdentityBlock detail={{ ...detail, identityVerdict: "ambiguous" }} />)).toContain("정체성 재검증");

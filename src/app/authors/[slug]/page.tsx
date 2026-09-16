@@ -40,6 +40,7 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
   const policy = await loadOrInitPolicy(db);
   const refresh = authorRefreshState({
     identityCheckedAt: detail.identityCheckedAt,
+    identityVerdict: detail.identityVerdict,
     profileRefreshRequestedAt: detail.profileRefreshRequestedAt,
     verifyAttempts: detail.verifyAttempts,
     runnerActiveSinceRequest: detail.runnerActiveSinceRequest,

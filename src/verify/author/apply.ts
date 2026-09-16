@@ -164,7 +164,12 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
 
     if (kind === "corrected" && candidate != null) {
       const norm = normalizeName(row, verdict.canonicalName, verdict.aliases);
-      const s2IdAliases = row.s2AuthorId != null && !row.s2IdAliases.includes(row.s2AuthorId) ? [...row.s2IdAliases, row.s2AuthorId] : row.s2IdAliases;
+      // 옛 id 승계 + 후보가 자기 alias였으면 제거 — **현 id는 alias가 아니다**가 불변식이다(setS2 logic.ts·
+      // 되돌리기 대칭과 한 벌: 되감기 한 번 뒤 다시 교정하면 후보가 이미 alias 목록에 있다).
+      const s2IdAliases = [...new Set([
+        ...row.s2IdAliases.filter((a) => a !== candidate),
+        ...(row.s2AuthorId != null && row.s2AuthorId !== candidate ? [row.s2AuthorId] : []),
+      ])];
       const [after] = await tx.update(authors).set({
         s2AuthorId: candidate, s2IdAliases, name: norm.name, aliases: norm.aliases, identityVerdict: "corrected",
         // currentAffiliation은 **쓰지 않는다**(리뷰 라운드 1 Minor 1): 이 회차의 "절·links 무쓰기"와 같은 이유로,

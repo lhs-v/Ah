@@ -9,16 +9,17 @@ import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { authors, noteRunPolicy } from "@/db/schema";
 import { updatePolicy } from "@/notes/policy-store";
-import { requestProfileRefresh, cancelProfileRefresh } from "@/app/api/authors/[id]/refresh/logic";
+import { AMBIGUOUS_BLOCKED_ERROR, requestProfileRefresh, cancelProfileRefresh } from "@/app/api/authors/[id]/refresh/logic";
 import { VERIFY_BUDGET_ZERO_WARNING } from "@/app/api/authors/[id]/author-identity";
 
 const NIL = "00000000-0000-0000-0000-000000000000";
 const at = (day: number) => new Date(`2026-09-${String(day).padStart(2, "0")}T00:00:00Z`);
 
-async function seedAuthor(db: TestDb, opts: { checked?: boolean; attempts?: number } = {}) {
+async function seedAuthor(db: TestDb, opts: { checked?: boolean; attempts?: number; verdict?: "confirmed" | "ambiguous" } = {}) {
   const [a] = await db.insert(authors).values({
     name: "Ilya Sutskever", slug: "ilya-sutskever", s2AuthorId: "1701686",
     identityCheckedAt: opts.checked === false ? null : at(1),
+    identityVerdict: opts.verdict ?? null,
     verifyAttempts: opts.attempts ?? 0,
   }).returning();
   return a;
@@ -57,6 +58,15 @@ describe("requestProfileRefresh — 버튼 = 플래그 + runNowRequested", () =>
     expect((await authorRow(db, a.id)).profileRefreshRequestedAt).toBeNull();
     // 정책 행은 생기지도 않는다(updatePolicy는 행을 만든다 — 호출되지 않았다는 증거).
     expect(await policyRow(db)).toBeUndefined();
+  });
+
+  it("🔴 identity_verdict ambiguous면 409 — 정체성 미확정 저자는 갱신 경로가 닫힌다(무쓰기·정책 무접촉)", async () => {
+    const db = await createTestDb();
+    const a = await seedAuthor(db, { verdict: "ambiguous" }); // 마커는 섰다(최초 검증은 끝났다)
+    const r = await requestProfileRefresh(db, a.id);
+    expect(r).toEqual({ ok: false, status: 409, error: AMBIGUOUS_BLOCKED_ERROR });
+    expect((await authorRow(db, a.id)).profileRefreshRequestedAt).toBeNull();
+    expect(await policyRow(db)).toBeUndefined(); // 정책 행조차 생기지 않는다
   });
 
   it("정상: requested_at 세팅·verify_attempts 0 리셋·runNowRequested true·예산 0이면 warning", async () => {

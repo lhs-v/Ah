@@ -1,6 +1,7 @@
 /**
  * POST /api/authors/[id]/identity-revert { revisionId } — 원장 행 단위 되돌리기(저자 스펙 §5.3).
  * 대상 술어: actor='llm' ∧ action ∈ {verify, correct, profile_set} ∧ reverted_by_id IS NULL ∧ 같은 저자.
+ * **최신 행부터(스택)** — 뒤에 선 미되돌림 llm 행이 있으면 409 무쓰기.
  * before 스냅샷의 6키만 authors에 복원(대칭 — 옛 id는 alias에서 빠지고 현 id는 alias에 안 들어간다).
  * correct 되돌리기는 추가로 C 컬럼 null + identity_verdict 'reverted'. 원장 revert 행(before=현재·
  * after=복원값·actor user·reason "사용자 되돌리기 #<원 id>") + 원 행 reverted_by_id. **identity_checked_at
@@ -10,7 +11,7 @@ import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { authors, authorIdentityRevisions, type IdentitySnapshot } from "@/db/schema";
-import { revertIdentityRevision } from "@/app/api/authors/[id]/identity-revert/logic";
+import { NEWER_ROW_FIRST, revertIdentityRevision } from "@/app/api/authors/[id]/identity-revert/logic";
 
 const NIL = "00000000-0000-0000-0000-000000000000";
 const at = (day: number) => new Date(`2026-09-${String(day).padStart(2, "0")}T00:00:00Z`);
@@ -91,6 +92,29 @@ describe("revertIdentityRevision — 검증", () => {
       expect((r as { ok: false; status: number }).status).toBe(404);
     }
     expect((await authorRow(db, a.id)).name).toBe("Ilya Sutskever"); // 무쓰기
+  });
+
+  it("🔴 최신 미되돌림 llm 행이 뒤에 있으면 409 — 옛 행만 되감으면 원장이 현실과 갈라진다(무쓰기)", async () => {
+    const db = await createTestDb();
+    const a = await seedCorrected(db);
+    // verify(before A) → correct(A→B, 이후 주간 수확이 B의 지표를 채움). 사용자가 1행(verify)을 되돌리려 한다.
+    const verifyRow = await rev(db, a.id, { action: "verify", before: snap({ s2AuthorId: "39589154", name: "N. Goyal" }), at: at(3) });
+    const correctRow = await rev(db, a.id, { action: "correct", before: snap({ s2AuthorId: "39589154", s2IdAliases: [], name: "Naman Goyal" }), at: at(4) });
+
+    const r = await revertIdentityRevision(db, a.id, verifyRow.id);
+    expect(r).toEqual({ ok: false, status: 409, error: NEWER_ROW_FIRST });
+    const row = await authorRow(db, a.id);
+    expect(row.s2AuthorId).toBe("777"); // 무쓰기 — 옛 id가 복원되지 않았다
+    expect(row.name).toBe("Naman Goyal");
+    expect(row.identityVerdict).toBe("corrected");
+    expect(row.hIndex).toBe(30);
+    expect((await revRow(db, verifyRow.id)).revertedById).toBeNull();
+    const all = await db.select().from(authorIdentityRevisions).where(eq(authorIdentityRevisions.authorId, a.id));
+    expect(all).toHaveLength(2); // revert 행이 생기지 않았다
+
+    // 최신 행(correct)부터는 통과하고, 그 뒤엔 verify 행도 열린다(스택).
+    expect((await revertIdentityRevision(db, a.id, correctRow.id)).ok).toBe(true);
+    expect((await revertIdentityRevision(db, a.id, verifyRow.id)).ok).toBe(true);
   });
 
   it("before 스냅샷이 없는 행은 400 — 복원할 것이 없다", async () => {

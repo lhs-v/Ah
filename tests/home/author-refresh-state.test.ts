@@ -4,12 +4,14 @@
  * 시각 포맷은 주입(fmt) — 로컬 시각 의존을 테스트에서 끊는다.
  */
 import { describe, it, expect } from "vitest";
-import { authorRefreshState, BUDGET_ZERO_WARNING, type AuthorRefreshInput } from "@/app/authors/author-refresh-state";
+import {
+  AMBIGUOUS_BLOCKED_TEXT, authorRefreshState, BUDGET_ZERO_WARNING, type AuthorRefreshInput,
+} from "@/app/authors/author-refresh-state";
 
 const at = new Date("2026-09-10T03:00:00Z");
 const fmt = (d: Date) => `T${d.getTime()}`;
 const base: AuthorRefreshInput = {
-  identityCheckedAt: at, profileRefreshRequestedAt: null, verifyAttempts: 0,
+  identityCheckedAt: at, identityVerdict: "confirmed", profileRefreshRequestedAt: null, verifyAttempts: 0,
   runnerActiveSinceRequest: false, latestReview: null, policyVerifyLimit: 5,
 };
 
@@ -19,6 +21,15 @@ describe("authorRefreshState", () => {
     expect(pre).toEqual({ state: "idle", text: "아직 프로필 없음 · 최초 검증 대기", canRequest: false });
     const post = authorRefreshState(base, fmt);
     expect(post).toEqual({ state: "idle", text: "아직 프로필 없음", canRequest: true });
+  });
+
+  it("🔴 ambiguous — 모든 상태보다 앞서 idle·canRequest false(버튼 자체가 닫힌다 · API 409와 한 쌍)", () => {
+    const s = authorRefreshState({ ...base, identityVerdict: "ambiguous" }, fmt);
+    expect(s).toEqual({ state: "idle", text: AMBIGUOUS_BLOCKED_TEXT, canRequest: false });
+    expect(AMBIGUOUS_BLOCKED_TEXT).toContain("S2 id 지정 또는 재검증 먼저");
+    // usage 전용 회차가 남긴 llm 행("마지막 프로필 갱신")이 있어도 done으로 새지 않는다.
+    const withReview = authorRefreshState({ ...base, identityVerdict: "ambiguous", latestReview: { createdAt: at, action: "update", reason: "궤적 갱신" } }, fmt);
+    expect(withReview).toEqual({ state: "idle", text: AMBIGUOUS_BLOCKED_TEXT, canRequest: false });
   });
 
   it("requested — '갱신 요청됨 <시각> · 대기' + 예산 0이면 경고", () => {

@@ -12,8 +12,11 @@
  * 판정 포함)가 뒤에 와서 덮으면 안 되고(apply initial 가드 `identity_checked_at IS NULL`이 0행), 갱신
  * 버튼(refresh 409 술어)이 열려야 한다(§5.3 "버튼 갱신이 열린다"). 첫 프로필은 재수확 뒤 버튼으로.
  *
- * (i)는 S2 호출이라 **트랜잭션 앞**(benchmark/apply.ts "HTTP 실측은 트랜잭션 밖" 관례). 웹 프로세스의
- * S2 1회 호출은 s2Gate 싱글턴(§7 (iii))의 의식적 예외 — 사람이 누른 1회이고 배치가 아니다.
+ * (i)는 주입 deps라 **트랜잭션 앞**에서 부른다(benchmark/apply.ts "HTTP 실측은 트랜잭션 밖" 관례).
+ * 다만 **웹 서버는 S2를 호출하지 않는다**(결정 D4 · §7 (iii) s2Gate 프로세스 싱글턴) — route가
+ * `s2AuthorExists: async () => true`를 주입해 실제로는 (ii) 점유 확인만 한다. 오입력 id는 다음 주간
+ * 수확이 404로 드러낸다(지표 null 유지 → 페이지 "재수확 대기"). logic·테스트는 주입형이라 실호출
+ * deps를 넣으면 (i)가 그대로 산다.
  */
 import { eq } from "drizzle-orm";
 import { authorIdentityRevisions, authors, type IdentitySnapshot } from "@/db/schema";

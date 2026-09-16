@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { reverifyAuthor, revertAuthorIdentity, setAuthorS2Id } from "@/app/authors/author-client";
+import { reverifyMessage } from "@/app/authors/author-labels";
 
 // 정체성 블록의 사용자 경로 3종(저자 스펙 §5.3 actor user) — 수동 S2 id 지정 · 원장 행 되돌리기 · 재검증.
 // 서버 블록(author-identity-block.tsx)이 노출 조건을 판정하고(되돌림 배지·attempts≥3 등) 여기는 호출·인라인
@@ -86,8 +87,8 @@ export function AuthorReverifyButton(props: { authorId: string; snapshotPresent:
     const r = await reverifyAuthor(authorId);
     setBusy(false);
     if (!r.ok) { setMsg(r.error); return; }
-    // §5.3: correct 되돌리기 직후처럼 스냅샷이 null이면 최초 버킷 술어가 스냅샷을 요구해 다음 주간 수확 뒤에 선정된다.
-    setMsg(snapshotPresent ? "재검증을 요청했습니다 — 다음 러너 회차에 처리됩니다" : "재검증을 요청했습니다 — 재수확 대기(다음 주간 수확 또는 /api/harvest {authors:true} 뒤 선정)");
+    // 문구 조립은 순수 라벨(author-labels)에 — 예산 0 warning이 스냅샷 문구보다 앞선다.
+    setMsg(reverifyMessage(r.data.warning, snapshotPresent));
     router.refresh();
   }
 

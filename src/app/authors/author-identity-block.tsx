@@ -1,6 +1,8 @@
 // 정체성 블록 ⑧(저자 스펙 §9 · §5.3) — 접이식: S2 id·alias id·겹침 k/N·수동 S2 id 지정 폼·정체성 이력(원장
 // 최신순: 시각·action 라벨·before→after 요약·reason·actor·[되돌리기])·"정체성 재검증" 버튼.
-//   • [되돌리기] 노출 = actor llm ∧ action ∈ {verify, correct, profile_set} ∧ reverted_by_id null(§5.3 대상 행 술어와 동일).
+//   • [되돌리기] 노출 = 그 술어(actor llm ∧ action ∈ {verify, correct, profile_set} ∧ reverted_by_id null)를
+//     만족하는 **최신 1행에만** — 되돌리기는 스택이다(logic.ts NEWER_ROW_FIRST: 옛 행만 되감으면 뒤 행이
+//     세운 지표·verdict가 남아 원장이 현실과 갈라진다). 목록은 이미 최신순이라 첫 일치가 그 행이다.
 //   • reverted_by_id ≠ null → "되돌림" 배지·버튼 숨김.
 //   • 재검증 버튼 = ambiguous·reverted·attempts ≥ 3(사용자 명시 행위 — 그 밖엔 자동 재교정 루프 차단이 우선).
 // 서버 순수 렌더 + 클라 조각 3종(author-identity-controls.tsx)을 자리마다 심는다.
@@ -13,6 +15,10 @@ import { AuthorReverifyButton, AuthorRevertButton, AuthorS2IdForm } from "@/app/
 export function AuthorIdentityBlock({ detail: d }: { detail: AuthorDetail }) {
   const muted: React.CSSProperties = { fontSize: 12, color: "var(--muted)" };
   const showReverify = d.identityVerdict === "ambiguous" || d.identityVerdict === "reverted" || d.verifyAttempts >= 3;
+  // 목록은 원장 최신순(lens-queries orderBy desc createdAt) — 첫 일치 = 아직 서 있는 가장 최신 llm 행.
+  const newestRevertibleId = d.identityRevisions.find(
+    (r) => r.actor === "llm" && (r.action === "verify" || r.action === "correct" || r.action === "profile_set") && r.revertedById == null,
+  )?.id ?? null;
   const overlapText = d.overlap == null
     ? "겹침 — (스냅샷 없음)"
     : d.overlap.undecidable ? `겹침 판정 불가(절단) · ${d.overlap.k}/${d.overlap.n}` : `겹침 ${d.overlap.k}/${d.overlap.n}`;
@@ -27,7 +33,7 @@ export function AuthorIdentityBlock({ detail: d }: { detail: AuthorDetail }) {
         {showReverify && <AuthorReverifyButton authorId={d.authorId} snapshotPresent={d.profileSnapshot != null} />}
       </div>
       {d.identityRevisions.map((r) => {
-        const revertible = r.actor === "llm" && (r.action === "verify" || r.action === "correct" || r.action === "profile_set") && r.revertedById == null;
+        const revertible = r.id === newestRevertibleId;
         const detailText = [r.verdict, summarizeIdentityChange(r.before, r.after), r.reason].filter((x) => x != null).join(" · ");
         return (
           <div key={r.id} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
