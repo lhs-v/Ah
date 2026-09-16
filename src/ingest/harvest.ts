@@ -1,10 +1,12 @@
 import { and, eq, isNotNull, isNull, sql as dsql } from "drizzle-orm";
-import { papers, paperReferences, paperReception, paperAuthors, authors } from "@/db/schema";
+import { papers, paperReferences, paperReception, paperAuthors, authors, AUTHOR_ENTITY_MIN_PAPERS } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { resolveAuthor } from "./authors";
 import { applyS2Venue } from "./venues";
 import { emitPaperEvent, isCitationSurge, paperOlderThan, citationSurgeHighWater, NEWS_MIN_PAPER_AGE_DAYS } from "@/events/paper-events";
 import type { PaperMeta, ReferenceItem, ReceptionItem, AuthorDetails } from "./semantic-scholar";
+import type { AuthorPaperSnap } from "@/db/schema";
+import { pickAuthorSnapshot } from "./author-snapshot";
 import { topAuthors } from "@/graph/top-authors";
 import { arxivMonthDate } from "./arxiv-date";
 
@@ -92,38 +94,60 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   await db.update(papers).set({ s2FetchedAt: new Date() }).where(eq(papers.id, paperId));
 }
 
-/** Top 저자(전역+내 Area별 합집합)만 저자 상세 수확 — 전 저자 크롤 금지(§2.2). 반환=갱신 수.
- *  E-3 §1.10: 레인별 합집합 → 내 Area별 합집합(byMyArea). 합집합 소비 계약 불변(전역+각 축 union). */
-export async function harvestTopAuthors(
-  db: Db,
-  details: (authorId: string) => Promise<AuthorDetails | null>,
-  paceMs: number,
-): Promise<number> {
+/** 저자 프로필 수확 deps — 두 진입점(주간 authors 스텝·/api/harvest {authors:true})이 같은 조립
+ * (weekly-steps.ts authorHarvestDeps)을 넘긴다(동일성 핀: tests/api/harvest-route.test.ts). */
+export type AuthorHarvestDeps = {
+  details: (authorId: string) => Promise<AuthorDetails | null>;          // /author/{id}?fields=…
+  papers: (authorId: string) => Promise<{ items: AuthorPaperSnap[]; truncated: boolean }>; // /author/{id}/papers
+};
+
+/** 저자 상세·프로필 스냅샷 수확(저자 스펙 §8.2) — 대상은 **Top(전역+내 Area별 합집합) ∪ 서재 3편+
+ * (s2 보유)** 한정(110×2 ≈ 4분/주; 전 저자 4,050 크롤은 여전히 금지). 스펙의 셋째 버킷
+ * "author_fetched_at IS NULL ∧ s2 ∧ 3편+"(교정 직후 재수확)는 둘째의 부분집합이라 — 교정은 s2 id를
+ * 바꿀 뿐 편수는 불변 — 별도 술어 없이 자동 포함된다(테스트가 그 사실을 핀). 저자마다 details+papers
+ * 2호출(s2Gate 1rps 자동 상속·개별 실패 무시·paceMs), 둘 다 성공해야 한 UPDATE로 지표 3·s2 소속·
+ * 홈페이지·author_fetched_at·profile_snapshot을 쓴다(부분 기록 없음). 3편 도달 자동 편입 = 매 실행의
+ * count 계산(플래그 없음). **반환은 number(갱신 저자 수)** — weekly-handler.ts:57 `{ updated }` 감싸기·
+ * job-runs toSummary `{value}`·summarizeRun pick('value')가 이 형상에 묶여 있다. */
+export async function harvestAuthorProfiles(db: Db, deps: AuthorHarvestDeps, paceMs: number): Promise<number> {
+  const targets = new Map<string, string>(); // authors.id → s2AuthorId (합집합·중복 제거)
   const top = await topAuthors(db);
-  // 전역 + 내 Area별 전 목록의 s2AuthorId 보유자 중복 제거
-  const seen = new Set<string>();
-  const allRows = [top.global, ...Object.values(top.byMyArea)].flat();
-  for (const row of allRows) {
-    if (row.s2AuthorId) seen.add(row.s2AuthorId);
+  for (const row of [top.global, ...Object.values(top.byMyArea)].flat()) {
+    if (row.s2AuthorId) targets.set(row.authorId, row.s2AuthorId);
   }
+  const shelf = await db
+    .select({ id: authors.id, s2AuthorId: authors.s2AuthorId })
+    .from(authors)
+    .innerJoin(paperAuthors, eq(paperAuthors.authorId, authors.id))
+    .where(isNotNull(authors.s2AuthorId))
+    .groupBy(authors.id, authors.s2AuthorId, authors.slug)
+    .having(dsql`count(*) >= ${AUTHOR_ENTITY_MIN_PAPERS}`)
+    .orderBy(authors.slug);
+  for (const r of shelf) targets.set(r.id, r.s2AuthorId!);
+
   let updated = 0;
-  for (const s2AuthorId of seen) {
+  for (const [id, s2AuthorId] of targets) {
     try {
-      const d = await details(s2AuthorId);
+      const d = await deps.details(s2AuthorId);
       if (d) {
+        const { items, truncated } = await deps.papers(s2AuthorId);
+        const now = new Date();
         await db
           .update(authors)
           .set({
             hIndex: d.hIndex,
             paperCount: d.paperCount,
             citationCount: d.citationCount,
-            authorFetchedAt: new Date(),
+            s2Affiliations: d.affiliations,
+            s2Homepage: d.homepage,
+            authorFetchedAt: now,
+            profileSnapshot: pickAuthorSnapshot(items, truncated, d, now),
           })
-          .where(eq(authors.s2AuthorId, s2AuthorId));
+          .where(eq(authors.id, id));
         updated++;
       }
     } catch {
-      // 실패 개별 무시 — 다음 진행
+      // 실패 개별 무시 — 다음 진행(다음 주간이 다시 집는다)
     }
     if (paceMs) await new Promise<void>((r) => setTimeout(r, paceMs));
   }

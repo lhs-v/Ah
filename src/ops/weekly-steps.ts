@@ -11,8 +11,8 @@
  * cwc 스텝(steps.ts) deps는 makeSteps 주입 체계가 별도 관할이라 여기 통합 대상이 아니다.
  */
 import type { Db } from "@/db/client";
-import { harvestBatch, harvestTopAuthors, type HarvestDeps } from "@/ingest/harvest";
-import { s2ById, s2References, s2CitationContexts, s2AuthorDetails } from "@/ingest/semantic-scholar";
+import { harvestBatch, harvestAuthorProfiles, type HarvestDeps, type AuthorHarvestDeps } from "@/ingest/harvest";
+import { s2ById, s2References, s2CitationContexts, s2AuthorDetails, s2AuthorPapers } from "@/ingest/semantic-scholar";
 import {
   harvestCwcBatch, seedCwcBenchmarks, syncCwcTaxonomy, seedCwcMethods, logCwcDescriptionChanges,
   type CwcHarvestDeps,
@@ -36,8 +36,9 @@ import { recordRun, type RebuildRunSummary, type JudgeRunSummary } from "./job-r
 export function s2HarvestDeps(paceMs: number): HarvestDeps {
   return { paper: s2ById, references: s2References, reception: s2CitationContexts, paceMs };
 }
-/** Top 저자 상세 fetch — harvestTopAuthors의 details 인자. */
-export const authorDetailsDep = s2AuthorDetails;
+/** 저자 프로필 수확 2연쇄(details·papers) 조립 — harvestAuthorProfiles의 deps 인자. K 러너의
+ * s2AuthorExists 기본값도 s2AuthorDetails를 수입한다(저자 스펙 §10 경계 — C 수출 1건). */
+export const authorHarvestDeps: AuthorHarvestDeps = { details: s2AuthorDetails, papers: s2AuthorPapers };
 export const cwcHarvestDeps: CwcHarvestDeps = { paper: cwcPaperByArxiv, evalsByPaper: cwcEvalsByPaper, leaderboardCount: cwcLeaderboardCount };
 export const confHarvestDeps: ConfDeps = { list: cwcConferenceList, sha: hfDatasetSha, rowsPage: hfRowsPage, filter: hfFilterArxiv };
 export const githubHarvestDeps: GithubDeps = { fetchRepo: ghFetchRepo };
@@ -79,7 +80,7 @@ export function buildWeeklySteps(db: Db): WeeklySteps {
     github: () => harvestGithubStats(db, githubHarvestDeps, githubBatchLimit()),
     conferences: () => harvestConferences(db, confHarvestDeps),
     s2: () => harvestBatch(db, s2HarvestDeps(1100), 10),
-    authors: () => harvestTopAuthors(db, authorDetailsDep, 1100),
+    authors: () => harvestAuthorProfiles(db, authorHarvestDeps, 1100),
     // 07-18 단일 원천화: 엣지 재파생 폐지 — 지도는 citations를 직접 읽는다.
     // satisfies(S-Task C2): rebuild·judge 반환이 곧 job_runs.summary(recordRun 경유)라
     // 이력 화면(summarizeRun)이 읽는 키(auto·pending·unrecognizedStyle / judged·promoted)를

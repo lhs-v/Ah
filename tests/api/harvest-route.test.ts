@@ -23,7 +23,7 @@ vi.mock("@/ingest/harvest", async (importOriginal) => {
   return {
     ...actual,
     harvestBatch: vi.fn(async () => ({ done: 0, skipped: 0, failed: [], remaining: 0 })),
-    harvestTopAuthors: vi.fn(async () => 0),
+    harvestAuthorProfiles: vi.fn(async () => 0),
   };
 });
 vi.mock("@/ingest/harvest-cwc", async (importOriginal) => {
@@ -58,8 +58,9 @@ vi.mock("@/ingest/cwc", async (importOriginal) => {
 });
 
 import { POST } from "@/app/api/harvest/route";
-import { buildWeeklySteps } from "@/ops/weekly-steps";
-import { harvestBatch, harvestTopAuthors } from "@/ingest/harvest";
+import { buildWeeklySteps, authorHarvestDeps } from "@/ops/weekly-steps";
+import { harvestBatch, harvestAuthorProfiles } from "@/ingest/harvest";
+import { s2AuthorDetails, s2AuthorPapers } from "@/ingest/semantic-scholar";
 import { harvestCwcBatch } from "@/ingest/harvest-cwc";
 import { harvestGithubStats } from "@/ingest/github";
 import { harvestConferences, hfFilterArxiv } from "@/ingest/conferences";
@@ -156,13 +157,17 @@ describe("POST /api/harvest — 조립 단일 원천(주간 스텝과 deps 동�
     });
   });
 
-  it("authors: 동일 details fetch + paceMs 기본 1100", async () => {
+  it("authors: 동일 deps(details+papers) + paceMs 기본 1100 — 저자 스펙 §8.2 두 진입점 같은 harvestAuthorProfiles", async () => {
     const db = await dbPromise;
     await post({ authors: true });
     await buildWeeklySteps(db).authors();
-    const calls = vi.mocked(harvestTopAuthors).mock.calls;
+    const calls = vi.mocked(harvestAuthorProfiles).mock.calls;
     expect(calls).toHaveLength(2);
     expect(calls[0][1]).toBe(calls[1][1]);
+    expect(calls[0][1]).toBe(authorHarvestDeps);
+    // 표류 실사고의 핀(conferences filter 동형): papers fetch가 어느 진입점에서도 빠지지 않는다.
+    expect(calls[0][1].details).toBe(s2AuthorDetails);
+    expect(calls[0][1].papers).toBe(s2AuthorPapers);
     expect(calls[0][2]).toBe(1100);
   });
 });

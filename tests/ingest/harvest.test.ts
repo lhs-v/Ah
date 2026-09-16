@@ -4,10 +4,11 @@ import { createTestDb } from "../helpers/db";
 import {
   papers, authors, paperAuthors, paperReferences, paperReception,
 } from "@/db/schema";
-import { harvestPaper, harvestBatch, type HarvestDeps } from "@/ingest/harvest";
+import { harvestPaper, harvestBatch, harvestAuthorProfiles, type HarvestDeps, type AuthorHarvestDeps } from "@/ingest/harvest";
 import type {
-  PaperMeta, ReferenceItem, ReceptionItem,
+  PaperMeta, ReferenceItem, ReceptionItem, AuthorDetails,
 } from "@/ingest/semantic-scholar";
+import type { AuthorPaperSnap } from "@/db/schema";
 import { arxivMonthDate } from "@/ingest/arxiv-date";
 
 // 확장 PaperMeta 목 — citationCount 등 계량 + authorId 보유 저자 2인.
@@ -248,5 +249,82 @@ describe("harvestPaper — 교정은 재수확을 이긴다(저자 스펙 §8.3 
     const [again] = await db.select().from(authors).where(eq(authors.id, vaswani.id));
     expect(again.s2AuthorId).toBe("1741101-real");
     expect(again.s2IdAliases).toEqual(["1741101"]);
+  });
+});
+
+describe("harvestAuthorProfiles — Top ∪ 서재 3편+ · 2호출/저자 · 개별 실패 무시 · number 반환(저자 스펙 §8.2)", () => {
+  const DETAILS: AuthorDetails = { hIndex: 7, paperCount: 30, citationCount: 900, affiliations: ["OpenAI"], homepage: "https://h" };
+  const PAPERS = { items: [{ s2Id: "x1", arxivId: null, title: "X1", year: 2026, venue: null, citationCount: 5 }] as AuthorPaperSnap[], truncated: false };
+  function authorDeps(over: Partial<AuthorHarvestDeps> = {}): AuthorHarvestDeps {
+    return { details: vi.fn(async () => DETAILS), papers: vi.fn(async () => PAPERS), ...over };
+  }
+  /** 논문 n편에 저자 전원을 붙인다 — 저자마다 n편. */
+  async function seedShelf(db: Awaited<ReturnType<typeof createTestDb>>, names: string[], nPapers: number) {
+    const ps = await db.insert(papers).values(Array.from({ length: nPapers }, (_, i) => ({ title: `P${i}` }))).returning();
+    const as = await db.insert(authors).values(names.map((n) => ({ name: n, slug: n, s2AuthorId: `s2-${n}` }))).returning();
+    for (const p of ps) for (const [i, a] of as.entries()) {
+      await db.insert(paperAuthors).values({ paperId: p.id, authorId: a.id, position: i });
+    }
+    return as;
+  }
+
+  it("대상 = Top 목록 ∪ 3편+(s2 보유): Top 10 밖의 3편+ 저자(author_fetched_at null = 교정 직후)도 포함, 0편·s2 없는 저자는 제외", async () => {
+    const db = await createTestDb();
+    // 3편에 11명 → Top 10(편수 동률·이름 asc)은 a01..a10, "zz-last"는 Top 밖이지만 3편+.
+    const names = [...Array.from({ length: 10 }, (_, i) => `a${String(i + 1).padStart(2, "0")}`), "zz-last"];
+    await seedShelf(db, names, 3);
+    await db.insert(authors).values({ name: "no-papers", slug: "no-papers", s2AuthorId: "s2-none" }); // 0편
+    const [noS2] = await db.insert(authors).values({ name: "no-s2", slug: "no-s2" }).returning();      // s2 없음·3편
+    for (const p of await db.select().from(papers)) await db.insert(paperAuthors).values({ paperId: p.id, authorId: noS2.id, position: 99 });
+
+    const deps = authorDeps();
+    const n = await harvestAuthorProfiles(db, deps, 0);
+    expect(n).toBe(11);
+    const called = vi.mocked(deps.details).mock.calls.map((c) => c[0]).sort();
+    expect(called).toEqual(names.map((x) => `s2-${x}`).sort());
+    expect(called).not.toContain("s2-none");
+    const [zz] = await db.select().from(authors).where(eq(authors.name, "zz-last"));
+    expect(zz.authorFetchedAt).toBeInstanceOf(Date); // Top 밖 3편+가 실제로 갱신됐다
+  });
+
+  it("저자마다 details+papers 2호출, 컬럼 6+스냅샷 기록(fetchedAt ISO·truncated 전달)", async () => {
+    const db = await createTestDb();
+    const [a] = await seedShelf(db, ["one"], 3);
+    const deps = authorDeps({ papers: vi.fn(async () => ({ ...PAPERS, truncated: true })) });
+    expect(await harvestAuthorProfiles(db, deps, 0)).toBe(1);
+    expect(vi.mocked(deps.details)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(deps.papers)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(deps.papers).mock.calls[0][0]).toBe("s2-one");
+    const [got] = await db.select().from(authors).where(eq(authors.id, a.id));
+    expect([got.hIndex, got.paperCount, got.citationCount]).toEqual([7, 30, 900]);
+    expect(got.s2Affiliations).toEqual(["OpenAI"]);
+    expect(got.s2Homepage).toBe("https://h");
+    expect(got.authorFetchedAt).toBeInstanceOf(Date);
+    expect(got.profileSnapshot?.truncated).toBe(true);
+    expect(got.profileSnapshot?.topCited.map((p) => p.s2Id)).toEqual(["x1"]);
+    expect(got.profileSnapshot?.recent.map((p) => p.s2Id)).toEqual(["x1"]); // 2026 = 최근 2년(겹침 양쪽)
+    expect(got.profileSnapshot?.fetchedAt).toBe(got.authorFetchedAt!.toISOString());
+  });
+
+  it("개별 실패(details throw·papers throw)는 무시하고 다음으로 — 반환은 실제 갱신 수", async () => {
+    const db = await createTestDb();
+    await seedShelf(db, ["ok", "bad-details", "bad-papers"], 3);
+    const deps = authorDeps({
+      details: vi.fn(async (id: string) => { if (id === "s2-bad-details") throw new Error("S2 500"); return DETAILS; }),
+      papers: vi.fn(async (id: string) => { if (id === "s2-bad-papers") throw new Error("S2 500"); return PAPERS; }),
+    });
+    expect(await harvestAuthorProfiles(db, deps, 0)).toBe(1);
+    const [ok] = await db.select().from(authors).where(eq(authors.name, "ok"));
+    expect(ok.authorFetchedAt).toBeInstanceOf(Date);
+    const [bad] = await db.select().from(authors).where(eq(authors.name, "bad-papers"));
+    expect(bad.authorFetchedAt).toBeNull(); // 2호출 중 하나라도 실패하면 미갱신(부분 기록 없음)
+  });
+
+  it("details가 null(404)이면 papers를 부르지 않고 미갱신", async () => {
+    const db = await createTestDb();
+    await seedShelf(db, ["gone"], 3);
+    const deps = authorDeps({ details: vi.fn(async () => null) });
+    expect(await harvestAuthorProfiles(db, deps, 0)).toBe(0);
+    expect(vi.mocked(deps.papers)).not.toHaveBeenCalled();
   });
 });

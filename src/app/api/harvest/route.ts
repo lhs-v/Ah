@@ -1,18 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db/client";
-import { harvestBatch, harvestTopAuthors } from "@/ingest/harvest";
+import { harvestBatch, harvestAuthorProfiles } from "@/ingest/harvest";
 import { harvestCwcBatch } from "@/ingest/harvest-cwc";
 import { harvestGithubStats, githubBatchLimit } from "@/ingest/github";
 import { harvestConferences } from "@/ingest/conferences";
 import {
-  s2HarvestDeps, authorDetailsDep, cwcHarvestDeps, confHarvestDeps, githubHarvestDeps, runCwcSync,
+  s2HarvestDeps, authorHarvestDeps, cwcHarvestDeps, confHarvestDeps, githubHarvestDeps, runCwcSync,
 } from "@/ops/weekly-steps";
 
 export const dynamic = "force-dynamic";
 
 /** 운영용 배치 수확(§2.5). 로컬 단일 사용자 전제 — 인증 없음.
  * body { limit?: number, paceMs?: number }(기본 10·1100) → s2FetchedAt 오래된(null 우선) 순 재수확.
- * body { authors: true } → Top 저자 hIndex/citationCount 수확 패스(§2.2).
+ * body { authors: true } → 저자 프로필 수확 패스(Top ∪ 서재 3편+ — 지표·s2 소속·프로필 스냅샷, 저자 스펙 §8.2).
  * paceMs는 운영 노브 — S2 키 스로틀이 1rps보다 낮게 조여질 때(07-14 실측: 1.1s에도 429 다발)
  * 3000~5000으로 늦춰 재시도한다. remaining 0까지 반복 호출하면 코퍼스 전량이 1회전한다.
  *
@@ -25,8 +25,8 @@ export async function POST(req: NextRequest) {
     const paceMs = Math.min(10000, Math.max(1100, typeof body?.paceMs === "number" ? body.paceMs : 1100));
 
     if (body?.authors === true) {
-      const topAuthorsUpdated = await harvestTopAuthors(db, authorDetailsDep, paceMs);
-      return NextResponse.json({ topAuthorsUpdated });
+      const authorsUpdated = await harvestAuthorProfiles(db, authorHarvestDeps, paceMs);
+      return NextResponse.json({ authorsUpdated }); // 구 topAuthorsUpdated — 소비처 0 실측, Top 한정이 아니게 돼 개명
     }
 
     // 수동 전체 재시드(주간 스텝 아님) — 조립·응답 형상은 runCwcSync가 정본.
