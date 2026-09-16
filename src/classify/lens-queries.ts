@@ -9,7 +9,7 @@
  * 정렬은 전부 결정론(nulls 명시). 색은 내 Area(myAreas.hue) — 새 색 발명 금지.
  */
 
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   papers,
   paperTasks,
@@ -23,9 +23,21 @@ import {
   paperMethods,
   benchmarks,
   paperBenchmarks,
+  authors,
+  paperAuthors,
+  authorIdentityRevisions,
+  entityRevisions,
+  jobRuns,
+  AUTHOR_ENTITY_MIN_PAPERS,
+  type AuthorLink,
+  type AuthorProfileSnapshot,
+  type AuthorPaperSnap,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { descriptionFromSections, loadEntitySections, type ResolvedDescription } from "@/classify/entity-description";
+import {
+  descriptionFromSections, loadEntitySections, type EntitySectionEntry, type ResolvedDescription,
+} from "@/classify/entity-description";
+import { computeOverlap } from "@/verify/author/local-evidence";
 import { MISC_AREA } from "@/classify/my-areas";
 
 // S-Task C2: 미매핑 폴백 색은 my-areas.ts MISC_AREA(팔레트 소유자)에서 파생 — 리터럴 사본 제거.
@@ -530,5 +542,231 @@ export async function benchmarkDetail(db: Db, slug: string): Promise<BenchmarkDe
     links: bench.links,
     description: descriptionFromSections({ description: null }, sections.get(bench.id)),
     usage,
+  };
+}
+
+// ── 저자 렌즈(/authors) — 저자 스펙 §9 ──────────────────────────────────────
+// 위 함수들은 동결(`:419` 경계 — 벤치마크 블록까지 포함) — 여기부터는 신규 추가만. 목록은 "프로필 저자
+// (서재 3편+)" 표 재료, 상세는 benchmarkDetail 동형 + 정체성·프로필 층(K 소유 컬럼을 **읽기만**) +
+// 서재 밖 논문 표 2개. "서재 보유"는 저장하지 않고 렌더 시 inArray 1쿼리 조인(페이지 = 뷰 — 스펙 §9 ⑦).
+// computeOverlap(K 수출·순수)을 여기서 부르는 이유: 검증기 evidence의 k/N과 화면의 k/N이 한 함수여야
+// 사용자가 원장의 "겹침 2/3"와 페이지의 숫자를 대조할 수 있다(라벨 단일 원천과 같은 판단).
+
+export type AuthorListItem = {
+  authorId: string;
+  slug: string;
+  name: string;
+  libraryPaperCount: number; // paper_authors 행 수(서재 편수 — AUTHOR_ENTITY_MIN_PAPERS 이상만)
+  hIndex: number | null;
+  identityVerdict: (typeof authors.$inferSelect)["identityVerdict"];
+  verifyAttempts: number;
+  /** entity_revisions(kind author, actor llm) 최신 createdAt — no_change 포함(검토는 검토다). 없으면 null. */
+  lastReviewedAt: Date | null;
+  refreshRequestedAt: Date | null;
+};
+
+/**
+ * 서재 3편+ 저자 전량(AUTHOR_ENTITY_MIN_PAPERS — 검증기 select 버킷 3의 같은 임계), 편수 내림 → 이름 오름.
+ * 첫 소진(30명×4회) 진행이 이 표에서 보인다(배지·마지막 갱신·요청 점).
+ */
+export async function authorList(db: Db): Promise<AuthorListItem[]> {
+  const rows = await db
+    .select({
+      authorId: authors.id, slug: authors.slug, name: authors.name, hIndex: authors.hIndex,
+      identityVerdict: authors.identityVerdict, verifyAttempts: authors.verifyAttempts,
+      refreshRequestedAt: authors.profileRefreshRequestedAt,
+      n: sql<number>`count(${paperAuthors.paperId})`,
+    })
+    .from(authors)
+    .innerJoin(paperAuthors, eq(paperAuthors.authorId, authors.id))
+    .groupBy(authors.id, authors.slug, authors.name, authors.hIndex, authors.identityVerdict, authors.verifyAttempts, authors.profileRefreshRequestedAt)
+    .having(sql`count(${paperAuthors.paperId}) >= ${AUTHOR_ENTITY_MIN_PAPERS}`);
+
+  // 최신 llm 검토 시각 — 저자 kind 행 전량을 createdAt 내림으로 끌어와 entityId별 첫 행(TS 집계, N+1 금지).
+  // max() 대신 정렬+첫 행인 이유: sql<Date> 원시 집계는 드라이버가 Date로 안 풀어 줄 수 있어(문자열) 화면
+  // fmtAbs가 깨진다 — 컬럼 select는 drizzle이 timestamp를 Date로 준다.
+  const reviewRows = await db
+    .select({ entityId: entityRevisions.entityId, createdAt: entityRevisions.createdAt })
+    .from(entityRevisions)
+    .where(and(eq(entityRevisions.entityKind, "author"), eq(entityRevisions.actor, "llm")))
+    .orderBy(desc(entityRevisions.createdAt));
+  const lastReviewed = new Map<string, Date>();
+  for (const r of reviewRows) if (!lastReviewed.has(r.entityId)) lastReviewed.set(r.entityId, r.createdAt);
+
+  return rows
+    .map((r) => ({
+      authorId: r.authorId, slug: r.slug, name: r.name, libraryPaperCount: Number(r.n), hIndex: r.hIndex,
+      identityVerdict: r.identityVerdict, verifyAttempts: r.verifyAttempts,
+      lastReviewedAt: lastReviewed.get(r.authorId) ?? null, refreshRequestedAt: r.refreshRequestedAt,
+    }))
+    .sort((a, b) => b.libraryPaperCount - a.libraryPaperCount || a.name.localeCompare(b.name));
+}
+
+export type AuthorLibraryPaperRow = {
+  id: string;
+  title: string | null;
+  year: string | null;
+  position: number; // paper_authors.position(0-base)
+  authorCount: number; // 그 논문의 paper_authors 행 수(자기 포함) — 순번 라벨(1저자/말미/공저) 재료
+  affiliation: string | null; // paper_authors.affiliation — 기관 씨앗 3층
+  coauthors: { authorId: string; slug: string; name: string }[]; // position 순, 자기 제외 → /authors/[slug] 칩
+};
+
+/** 스냅샷 한 편 + 렌더 시 조인한 "서재 보유"(papers.id) + 두 표 겹침 마커(결정 4 — 양쪽 표시). */
+export type AuthorOutsidePaperRow = AuthorPaperSnap & {
+  inLibraryPaperId: string | null;
+  inTopCited: boolean;
+  inRecent: boolean;
+};
+
+export type AuthorIdentityRevisionRow = typeof authorIdentityRevisions.$inferSelect;
+
+export type AuthorDetail = {
+  authorId: string;
+  slug: string;
+  name: string;
+  aliases: string[];
+  s2AuthorId: string | null;
+  s2IdAliases: string[];
+  hIndex: number | null;
+  paperCount: number | null;
+  citationCount: number | null;
+  authorFetchedAt: Date | null;
+  s2Affiliations: string[];
+  s2Homepage: string | null;
+  currentAffiliation: string | null; // provenance 'llm' — 기관 씨앗 1층
+  latestPaperAffiliation: string | null; // 최신 서재 논문의 paper_authors.affiliation — 3층
+  links: AuthorLink[] | null;
+  identityVerdict: (typeof authors.$inferSelect)["identityVerdict"];
+  identityCheckedAt: Date | null;
+  verifyAttempts: number;
+  profileRefreshRequestedAt: Date | null;
+  profileSnapshot: AuthorProfileSnapshot | null;
+  profileSnapshotAtRefresh: AuthorProfileSnapshot | null;
+  description: ResolvedDescription; // 우리 층(definition 절)만 — 저자엔 CWC 층이 없다(벤치마크 동형)
+  sections: EntitySectionEntry; // 페이지가 loadEntityHistory에 그대로 넘긴다(이중 로드 회피)
+  libraryPapers: AuthorLibraryPaperRow[]; // 연도 오름 nulls last → 제목 오름
+  outside: { topCited: AuthorOutsidePaperRow[]; recent: AuthorOutsidePaperRow[] } | null; // 스냅샷 없으면 null
+  overlap: { k: number; n: number; undecidable: boolean } | null; // computeOverlap — 스냅샷 없으면 null
+  identityRevisions: AuthorIdentityRevisionRow[]; // 원장 최신순
+  runnerActiveSinceRequest: boolean; // 상태기 running 재료(author-refresh-state.ts 도크)
+};
+
+/**
+ * 저자 상세: slug 미존재 시 null(page가 notFound 처리). identity_verdict를 걸지 않는다 — ambiguous·reverted
+ * 저자도 페이지가 있어야 수동 S2 id 지정·재검증 버튼(§5.3)이 설 자리가 있다.
+ */
+export async function authorDetail(db: Db, slug: string): Promise<AuthorDetail | null> {
+  const [a] = await db.select().from(authors).where(eq(authors.slug, slug));
+  if (!a) return null;
+
+  // ⑥ 서재 논문 타임라인(연도 오름 nulls last → 제목 오름 — conceptDetail.usage와 같은 정렬) + 이 저자의 순번·소속.
+  const libRows = await db
+    .select({
+      id: papers.id, title: papers.title, publicationDate: papers.publicationDate,
+      s2Id: papers.s2Id, arxivId: papers.arxivId,
+      position: paperAuthors.position, affiliation: paperAuthors.affiliation,
+    })
+    .from(paperAuthors)
+    .innerJoin(papers, eq(papers.id, paperAuthors.paperId))
+    .where(eq(paperAuthors.authorId, a.id))
+    .orderBy(sql`${papers.publicationDate} ASC NULLS LAST`, asc(papers.title));
+  const paperIds = libRows.map((r) => r.id);
+
+  // 공저자 전량 1쿼리(inArray — N+1 금지) → paperId별 position 순. authorCount는 자기 포함 행 수.
+  const coRows = paperIds.length === 0
+    ? []
+    : await db
+        .select({ paperId: paperAuthors.paperId, authorId: authors.id, slug: authors.slug, name: authors.name })
+        .from(paperAuthors)
+        .innerJoin(authors, eq(authors.id, paperAuthors.authorId))
+        .where(inArray(paperAuthors.paperId, paperIds))
+        .orderBy(asc(paperAuthors.position));
+  const coByPaper = new Map<string, AuthorLibraryPaperRow["coauthors"]>();
+  const countByPaper = new Map<string, number>();
+  for (const c of coRows) {
+    countByPaper.set(c.paperId, (countByPaper.get(c.paperId) ?? 0) + 1);
+    if (c.authorId === a.id) continue; // 자기 자신은 칩이 아니다
+    const list = coByPaper.get(c.paperId) ?? [];
+    list.push({ authorId: c.authorId, slug: c.slug, name: c.name });
+    coByPaper.set(c.paperId, list);
+  }
+  const libraryPapers: AuthorLibraryPaperRow[] = libRows.map((r) => ({
+    id: r.id, title: r.title, year: r.publicationDate?.slice(0, 4) ?? null,
+    position: r.position, authorCount: countByPaper.get(r.id) ?? 1,
+    affiliation: r.affiliation, coauthors: coByPaper.get(r.id) ?? [],
+  }));
+
+  // 3층 소속 — 최신(publicationDate 최대) 서재 논문의 paper_authors.affiliation(null 제외). 날짜 없는 논문은 뒤로.
+  const latestPaperAffiliation = libRows
+    .filter((r) => r.affiliation != null)
+    .sort((x, y) => (y.publicationDate ?? "").localeCompare(x.publicationDate ?? ""))[0]?.affiliation ?? null;
+
+  // ⑦ 서재 밖 논문 — "서재 보유"는 저장하지 않고 렌더 시 papers.s2Id/arxivId inArray 1쿼리 조인.
+  // or(inArray([]))가 sql`false`로 접히는 것은 drizzle 0.45 동작(entity-description.ts:100 주석)이라 안전하지만,
+  // 둘 다 빈 목록이면 왕복 자체를 아낀다.
+  const snap = a.profileSnapshot;
+  let outside: AuthorDetail["outside"] = null;
+  if (snap != null) {
+    const all = [...snap.topCited, ...snap.recent];
+    const s2Ids = [...new Set(all.map((s) => s.s2Id))];
+    const arxivIds = [...new Set(all.map((s) => s.arxivId).filter((x): x is string => x != null))];
+    const held = all.length === 0
+      ? []
+      : await db
+          .select({ id: papers.id, s2Id: papers.s2Id, arxivId: papers.arxivId })
+          .from(papers)
+          .where(or(inArray(papers.s2Id, s2Ids), inArray(papers.arxivId, arxivIds)));
+    const byS2 = new Map(held.filter((h) => h.s2Id != null).map((h) => [h.s2Id as string, h.id]));
+    const byArxiv = new Map(held.filter((h) => h.arxivId != null).map((h) => [h.arxivId as string, h.id]));
+    const topSet = new Set(snap.topCited.map((s) => s.s2Id));
+    const recentSet = new Set(snap.recent.map((s) => s.s2Id));
+    const decorate = (s: AuthorPaperSnap): AuthorOutsidePaperRow => ({
+      ...s,
+      inLibraryPaperId: byS2.get(s.s2Id) ?? (s.arxivId != null ? byArxiv.get(s.arxivId) : undefined) ?? null,
+      inTopCited: topSet.has(s.s2Id),
+      inRecent: recentSet.has(s.s2Id),
+    });
+    outside = { topCited: snap.topCited.map(decorate), recent: snap.recent.map(decorate) };
+  }
+
+  // ⑧ 겹침 k/N — 검증기와 같은 함수(T5 local-evidence). truncated면 undecidable.
+  const overlap = snap == null ? null : computeOverlap(libRows.map((r) => ({ s2Id: r.s2Id, arxivId: r.arxivId })), snap);
+
+  // 원장 최신순(§9 ⑧ — 화면은 reverted_by_id로 "되돌림" 배지·버튼 숨김 판정).
+  const identityRevisions = await db
+    .select()
+    .from(authorIdentityRevisions)
+    .where(eq(authorIdentityRevisions.authorId, a.id))
+    .orderBy(desc(authorIdentityRevisions.createdAt));
+
+  // 상태기 running(§7): 요청 뒤에 뜬 미완 notes 러너. 요청 전에 뜬 러너는 다른 회차(consumeRunNow가 가드보다
+  // 앞이라 그 회차는 플래그를 못 본다 — 스펙 §7 지연 창)라 running으로 세지 않는다.
+  let runnerActiveSinceRequest = false;
+  if (a.profileRefreshRequestedAt != null) {
+    const running = await db
+      .select({ id: jobRuns.id })
+      .from(jobRuns)
+      .where(and(eq(jobRuns.job, "notes"), isNull(jobRuns.finishedAt), gt(jobRuns.startedAt, a.profileRefreshRequestedAt)))
+      .limit(1);
+    runnerActiveSinceRequest = running.length > 0;
+  }
+
+  // 우리 층은 절 저장소에서 — benchmarkDetail과 같은 계약(CWC 층 없음 → description:null).
+  const sections = (await loadEntitySections(db, "author", [a.id])).get(a.id) ?? {};
+
+  return {
+    authorId: a.id, slug: a.slug, name: a.name, aliases: a.aliases,
+    s2AuthorId: a.s2AuthorId, s2IdAliases: a.s2IdAliases,
+    hIndex: a.hIndex, paperCount: a.paperCount, citationCount: a.citationCount, authorFetchedAt: a.authorFetchedAt,
+    s2Affiliations: a.s2Affiliations, s2Homepage: a.s2Homepage,
+    currentAffiliation: a.currentAffiliation, latestPaperAffiliation,
+    links: a.links,
+    identityVerdict: a.identityVerdict, identityCheckedAt: a.identityCheckedAt, verifyAttempts: a.verifyAttempts,
+    profileRefreshRequestedAt: a.profileRefreshRequestedAt,
+    profileSnapshot: a.profileSnapshot, profileSnapshotAtRefresh: a.profileSnapshotAtRefresh,
+    description: descriptionFromSections({ description: null }, sections),
+    sections,
+    libraryPapers, outside, overlap, identityRevisions, runnerActiveSinceRequest,
   };
 }
