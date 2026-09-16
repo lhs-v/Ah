@@ -134,4 +134,15 @@ describe("topAuthors — 코퍼스 논문 수 내림차순(동률은 저자 cita
     expect(result.global[0].hIndex).toBe(42);
     expect(result.global[0].citationCount).toBe(9999);
   });
+
+  // 저자 사이클 T7: 이름 링크가 /library?q=에서 /authors/[slug]로 바뀌며 행에 slug·정체성 배지 재료가 실린다.
+  it("TopAuthorRow에 slug·identityVerdict가 저자 행 값으로 반환된다(미검증은 null)", async () => {
+    const db = await createTestDb();
+    const [p1] = await db.insert(papers).values({ title: "P1", status: "ready" }).returning();
+    const [aA] = await db.insert(authors).values({ name: "Slugged", slug: "slugged", identityVerdict: "corrected" }).returning();
+    await db.insert(paperAuthors).values({ paperId: p1.id, authorId: aA.id, position: 0 });
+    const result = await topAuthors(db);
+    expect(result.global[0].slug).toBe("slugged");
+    expect(result.global[0].identityVerdict).toBe("corrected");
+  });
 });

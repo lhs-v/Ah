@@ -2,11 +2,15 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { topAuthors } from "@/graph/top-authors";
 import type { TopAuthorRow } from "@/graph/top-authors";
-import { backLabel, backLinkRedundant, backTarget } from "@/app/nav-back";
+import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-back";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import LensTabs from "@/app/lens-tabs";
 import { MISC_AREA } from "@/classify/my-areas";
+import { authorList } from "@/classify/lens-queries";
+import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
+import { identityBadge } from "@/app/authors/author-labels";
+import { ProfileAuthorTable } from "@/app/authors/profile-author-table";
 
 export const dynamic = "force-dynamic";
 
@@ -27,12 +31,16 @@ function AuthorTable({ rows }: { rows: TopAuthorRow[] }) {
           <tr key={row.authorId} style={{ borderBottom: "1px solid var(--border)" }}>
             <td style={{ padding: "4px 8px", color: "var(--muted)" }}>{i + 1}</td>
             <td style={{ padding: "4px 8px" }}>
-              {/* W1-A5: 막다른 표 탈출 — 이름 클릭 시 서재를 그 저자로 검색(UC③ 즉효분, 본질은 행위자 스펙). */}
-              <Link href={`/library?q=${encodeURIComponent(row.name)}`} style={{ color: "var(--text)" }}>
+              {/* 저자 사이클 T7: 구 W1-A5 서재 검색(/library?q=) 탈출을 저자 상세(/authors/[slug])로 — 서재 검색
+                  링크는 상세 헤더가 가진다. ?from=/authors로 백링크가 여기로 복귀(W2-1 규약). */}
+              <Link href={withFrom(ENTITY_PAGE_HREF.author(row.slug), "/authors")} style={{ color: "var(--text)" }}>
                 {row.name}
               </Link>
               {!row.s2AuthorId && (
                 <span style={{ marginLeft: 6, fontSize: 11, color: "var(--muted)" }}>미정규화</span>
+              )}
+              {row.identityVerdict != null && (
+                <span style={{ marginLeft: 6, fontSize: 11, color: "var(--muted)" }}>{identityBadge(row.identityVerdict)}</span>
               )}
             </td>
             <td style={{ padding: "4px 8px", textAlign: "right" }}>{row.papers}</td>
@@ -54,6 +62,7 @@ export default async function AuthorsPage(props: { searchParams: Promise<{ from?
   // W2-1(?from= 규약): 발신처로 1단계 복귀 — 무효/부재면 서재 폴백.
   const back = backTarget(from, "/library");
   const result = await topAuthors(db);
+  const profiles = await authorList(db);
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
@@ -74,6 +83,14 @@ export default async function AuthorsPage(props: { searchParams: Promise<{ from?
       <section style={{ marginBottom: "2rem" }}>
         <h2 style={{ fontSize: 16, marginBottom: 8 }}>전역</h2>
         <AuthorTable rows={result.global} />
+      </section>
+
+      {/* 저자 사이클(스펙 §9): 서재 3편+ 저자 = 프로필 페이지 대상(AUTHOR_ENTITY_MIN_PAPERS). 첫 소진 진행이
+          여기서 보인다 — 배지·마지막 갱신·요청 점. Top 10 표와 별도 섹션인 이유: 그 표는 편수 상위 10만이고
+          이 표는 임계 이상 전원(110명)이라 질문이 다르다("누가 많이 썼나" vs "누구의 프로필이 있나"). */}
+      <section style={{ marginBottom: "2rem" }}>
+        <h2 style={{ fontSize: 16, marginBottom: 8 }}>프로필 저자(서재 3편+) {profiles.length}명</h2>
+        <ProfileAuthorTable rows={profiles} />
       </section>
 
       {/* E-3 §1.10: 레인별 → 내 Area별. 색·라벨·순서는 topAuthors.areaMeta(myAreas) 소스. */}

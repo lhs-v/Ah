@@ -3,8 +3,10 @@ import type { Db } from "@/db/client";
 
 export type TopAuthorRow = {
   authorId: string;
+  slug: string; // 저자 사이클 T7 — 이름 링크 목적지 ENTITY_PAGE_HREF.author(slug)
   name: string;
   s2AuthorId: string | null;
+  identityVerdict: (typeof authors.$inferSelect)["identityVerdict"]; // 정체성 배지(null = 미검증)
   papers: number;
   hIndex: number | null;
   citationCount: number | null;
@@ -68,8 +70,10 @@ export async function topAuthors(db: Db, limit = 10): Promise<TopAuthors> {
     const a = authorMap.get(authorId);
     return {
       authorId,
+      slug: a?.slug ?? "",
       name: a?.name ?? "",
       s2AuthorId: a?.s2AuthorId ?? null,
+      identityVerdict: a?.identityVerdict ?? null,
       papers: paperCount,
       hIndex: a?.hIndex ?? null,
       citationCount: a?.citationCount ?? null,
