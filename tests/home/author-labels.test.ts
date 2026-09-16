@@ -1,0 +1,51 @@
+/**
+ * 저자 화면 순수 라벨(author-labels.ts) — 정체성 배지·저자 순번·URL 조립·원장 before→after 요약.
+ * 렌더 테스트가 문자열을 단언하기 전에 재료의 결정론을 여기서 못박는다.
+ */
+import { describe, it, expect } from "vitest";
+import {
+  IDENTITY_VERDICT_LABEL, identityBadge, authorPositionLabel, s2AuthorUrl, snapPaperUrl,
+  summarizeIdentityChange, AUTO_FAILED_BADGE, IDENTITY_ACTION_LABEL,
+} from "@/app/authors/author-labels";
+
+describe("identityBadge", () => {
+  it("null은 '미검증', 4 verdict은 표의 라벨 — 표는 enum 전수(4종)", () => {
+    expect(identityBadge(null)).toBe("미검증");
+    expect(identityBadge("confirmed")).toBe("확인됨");
+    expect(identityBadge("corrected")).toBe("교정됨");
+    expect(identityBadge("ambiguous")).toBe("모호");
+    expect(identityBadge("reverted")).toBe("되돌림");
+    expect(Object.keys(IDENTITY_VERDICT_LABEL).sort()).toEqual(["ambiguous", "confirmed", "corrected", "reverted"]);
+    expect(Object.keys(IDENTITY_ACTION_LABEL).sort()).toEqual(["correct", "profile_set", "revert", "verify"]);
+    expect(AUTO_FAILED_BADGE).toContain("3회 실패");
+  });
+});
+
+describe("authorPositionLabel — paper_authors.position(0-base)·저자 수", () => {
+  it("0 → 1저자 · 마지막(2인 이상) → 말미 · 그 외 공저 · 단독 저자는 1저자", () => {
+    expect(authorPositionLabel(0, 5)).toBe("1저자");
+    expect(authorPositionLabel(4, 5)).toBe("말미");
+    expect(authorPositionLabel(2, 5)).toBe("공저");
+    expect(authorPositionLabel(0, 1)).toBe("1저자");
+  });
+});
+
+describe("URL 조립 — 결정론(스펙 §3.1: S2 프로필 링크는 저장하지 않고 id에서 조립)", () => {
+  it("s2AuthorUrl / snapPaperUrl(arXiv 우선, 없으면 S2)", () => {
+    expect(s2AuthorUrl("39589154")).toBe("https://www.semanticscholar.org/author/39589154");
+    expect(snapPaperUrl({ s2Id: "abc", arxivId: "1706.03762" })).toBe("https://arxiv.org/abs/1706.03762");
+    expect(snapPaperUrl({ s2Id: "abc", arxivId: null })).toBe("https://www.semanticscholar.org/paper/abc");
+  });
+});
+
+describe("summarizeIdentityChange — 원장 before→after 한 줄", () => {
+  const base = { s2AuthorId: "1", s2IdAliases: [], name: "I. Sutskever", aliases: [], currentAffiliation: null, links: null };
+  it("바뀐 필드만 '필드 전→후'로 잇고, 변화 없으면 '변경 없음'", () => {
+    expect(summarizeIdentityChange(base, { ...base, s2AuthorId: "2", name: "Ilya Sutskever" }))
+      .toBe("S2 1→2 · 이름 I. Sutskever→Ilya Sutskever");
+    expect(summarizeIdentityChange(base, { ...base, currentAffiliation: "SSI", links: [{ kind: "homepage", url: "https://x", reason: "r" }] }))
+      .toBe("소속 —→SSI · 링크 0→1");
+    expect(summarizeIdentityChange(base, base)).toBe("변경 없음");
+    expect(summarizeIdentityChange(null, base)).toBe("(이전 없음)");
+  });
+});

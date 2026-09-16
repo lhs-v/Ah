@@ -1,0 +1,63 @@
+// 저자 화면 순수 라벨·조립(저자 스펙 §9) — 서버·클라 공용, react·DB 미의존(entity-labels.ts와 같은 판단:
+// 라벨이 두 벌이면 같은 사실이 화면마다 다르게 읽힌다). schema는 **타입만** 가져온다(클라 번들 규율).
+
+import type { authors, authorIdentityRevisions, IdentitySnapshot } from "@/db/schema";
+
+export type IdentityVerdict = NonNullable<(typeof authors.$inferSelect)["identityVerdict"]>;
+export type IdentityAction = (typeof authorIdentityRevisions.$inferSelect)["action"];
+
+/** identity_verdict → 배지. Record가 enum 전수를 강제한다(값이 늘면 여기가 tsc에서 깨진다). */
+export const IDENTITY_VERDICT_LABEL: Record<IdentityVerdict, string> = {
+  confirmed: "확인됨", corrected: "교정됨", ambiguous: "모호", reverted: "되돌림",
+};
+
+/** 원장 action → 라벨(스펙 §9 ⑧ 이력 행). */
+export const IDENTITY_ACTION_LABEL: Record<IdentityAction, string> = {
+  verify: "검증", correct: "교정", profile_set: "프로필 저장", revert: "되돌림", // 행 라벨(명사) — 버튼 "되돌리기"(동사)와 문자열을 갈라 렌더 단언이 섞이지 않게
+};
+
+/** null(identity_checked_at 전) = 미검증. */
+export function identityBadge(verdict: IdentityVerdict | null): string {
+  return verdict == null ? "미검증" : IDENTITY_VERDICT_LABEL[verdict];
+}
+
+/** 스펙 §4.7 — verify_attempts ≥ 3(요청 없이)일 때 헤더 배지 문구. 버튼이 0으로 리셋한다. */
+export const AUTO_FAILED_BADGE = "자동 처리 3회 실패 — 갱신/재검증 버튼으로 재시도";
+
+/**
+ * paper_authors.position(0-base — harvest.ts:74 `position: i`)·저자 수 → 순번 라벨.
+ * "교신"은 데이터에 없다(paper_authors에 corresponding 표지 없음) — 말미 저자를 "말미"로만 부른다
+ * (교신 관례로 읽는 것은 사용자 몫 — 없는 사실을 라벨로 만들지 않는다).
+ */
+export function authorPositionLabel(position: number, authorCount: number): string {
+  if (position === 0) return "1저자";
+  if (authorCount >= 2 && position === authorCount - 1) return "말미";
+  return "공저";
+}
+
+/** S2 프로필 링크 — links 컬럼에 저장하지 않고 id에서 결정론 조립(스펙 §3.1). */
+export function s2AuthorUrl(s2AuthorId: string): string {
+  return `https://www.semanticscholar.org/author/${encodeURIComponent(s2AuthorId)}`;
+}
+
+/** 서재 밖 논문 표의 제목 링크 — arXiv 우선(원문), 없으면 S2(cited-by-tab.tsx:13-15와 같은 우선순위). */
+export function snapPaperUrl(snap: { s2Id: string; arxivId: string | null }): string {
+  return snap.arxivId ? `https://arxiv.org/abs/${snap.arxivId}` : `https://www.semanticscholar.org/paper/${snap.s2Id}`;
+}
+
+/**
+ * 원장 before→after 한 줄 요약(스펙 §9 ⑧) — 바뀐 필드만 "필드 전→후"를 " · "로 잇는다.
+ * 비교 대상은 IdentitySnapshot 6키 중 사람이 읽을 4축(S2 id·이름·소속·링크 수). s2IdAliases·aliases는
+ * 요약에서 생략(전문은 접이식 JSON이 아니라 evidence 툴팁 — 요약이 길어지면 이력 행이 읽히지 않는다).
+ */
+export function summarizeIdentityChange(before: IdentitySnapshot | null, after: IdentitySnapshot | null): string {
+  if (before == null || after == null) return "(이전 없음)";
+  const parts: string[] = [];
+  if (before.s2AuthorId !== after.s2AuthorId) parts.push(`S2 ${before.s2AuthorId ?? "—"}→${after.s2AuthorId ?? "—"}`);
+  if (before.name !== after.name) parts.push(`이름 ${before.name}→${after.name}`);
+  if (before.currentAffiliation !== after.currentAffiliation) parts.push(`소속 ${before.currentAffiliation ?? "—"}→${after.currentAffiliation ?? "—"}`);
+  const lb = before.links?.length ?? 0;
+  const la = after.links?.length ?? 0;
+  if (lb !== la) parts.push(`링크 ${lb}→${la}`);
+  return parts.length === 0 ? "변경 없음" : parts.join(" · ");
+}
