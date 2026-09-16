@@ -9,6 +9,12 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import type { ReactElement } from "react";
 import { ProfileAuthorTable } from "@/app/authors/profile-author-table";
 import type { AuthorListItem } from "@/classify/lens-queries";
+import { AuthorHeader } from "@/app/authors/author-header";
+import { AuthorProfileSection } from "@/app/authors/author-profile-section";
+import { AuthorLibraryTimeline } from "@/app/authors/author-library-timeline";
+import { AuthorOutsideTables } from "@/app/authors/author-outside-tables";
+import { AuthorIdentityBlock } from "@/app/authors/author-identity-block";
+import type { AuthorDetail } from "@/classify/lens-queries";
 
 const routerStub = {
   push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {},
@@ -41,5 +47,142 @@ describe("ProfileAuthorTable — /authors '프로필 저자(서재 3편+)' 표",
     const html = render(<ProfileAuthorTable rows={[]} />);
     expect(html).toContain("아직 서재 3편+ 저자가 없습니다");
     expect(html).not.toContain("<table");
+  });
+});
+
+// ── 상세 블록 픽스처 — authorDetail 반환 형상 그대로(테스트가 타입을 강제한다: 필드가 늘면 여기가 tsc에서 깨진다).
+const detail: AuthorDetail = {
+  authorId: "00000000-0000-4000-8000-000000000001", slug: "ilya-sutskever", name: "Ilya Sutskever", aliases: ["I. Sutskever"],
+  s2AuthorId: "1701686", s2IdAliases: ["999"], hIndex: 74, paperCount: 120, citationCount: 300000, authorFetchedAt: at,
+  s2Affiliations: ["OpenAI"], s2Homepage: null, currentAffiliation: "SSI", latestPaperAffiliation: "Google Brain",
+  links: null, identityVerdict: "confirmed", identityCheckedAt: at, verifyAttempts: 0, profileRefreshRequestedAt: null,
+  profileSnapshot: {
+    fetchedAt: "2026-09-07T03:00:00.000Z", hIndex: 74, paperCount: 120, citationCount: 300000, truncated: false,
+    topCited: [{ s2Id: "s2-attn", arxivId: "1706.03762", title: "Attention Is All You Need", year: 2017, venue: "NeurIPS", citationCount: 100000 }],
+    recent: [{ s2Id: "s2-new", arxivId: null, title: "Brand New", year: 2026, venue: null, citationCount: 3 }],
+  },
+  profileSnapshotAtRefresh: null,
+  description: { text: null, source: null }, sections: {},
+  libraryPapers: [
+    { id: "00000000-0000-4000-8000-000000000010", title: "Attention Is All You Need", year: "2017", position: 2, authorCount: 3, affiliation: "Google Brain",
+      coauthors: [{ authorId: "c", slug: "carol-co", name: "Carol Co" }] },
+    { id: "00000000-0000-4000-8000-000000000011", title: "Solo", year: null, position: 0, authorCount: 1, affiliation: null, coauthors: [] },
+  ],
+  outside: {
+    topCited: [{ s2Id: "s2-attn", arxivId: "1706.03762", title: "Attention Is All You Need", year: 2017, venue: "NeurIPS", citationCount: 100000, inLibraryPaperId: "00000000-0000-4000-8000-000000000010", inTopCited: true, inRecent: true }],
+    recent: [{ s2Id: "s2-new", arxivId: null, title: "Brand New", year: 2026, venue: null, citationCount: 3, inLibraryPaperId: null, inTopCited: false, inRecent: true }],
+  },
+  overlap: { k: 1, n: 2, undecidable: false },
+  identityRevisions: [],
+  runnerActiveSinceRequest: false,
+};
+const backPath = "/authors/ilya-sutskever";
+
+describe("AuthorHeader — ①", () => {
+  it("이름·별칭·지표 3·S2 앵커·배지·3층 소속·서재 검색 링크", () => {
+    const html = render(<AuthorHeader detail={detail} latestReason="첫 검증" />);
+    expect(html).toContain("Ilya Sutskever");
+    expect(html).toContain("I. Sutskever");
+    expect(html).toContain("h 74");
+    expect(html).toContain("논문 120");
+    expect(html).toContain("인용 300,000");
+    expect(html).toContain('href="https://www.semanticscholar.org/author/1701686"');
+    expect(html).toContain('title="첫 검증"');
+    expect(html).toContain("확인됨");
+    expect(html).toContain("LLM: SSI");
+    expect(html).toContain("S2: OpenAI");
+    expect(html).toContain("논문: Google Brain");
+    expect(html).toContain(`href="/library?q=${encodeURIComponent("Ilya Sutskever")}"`);
+    expect(html).not.toContain("재수확 대기");
+  });
+  it("교정 후 미수확(authorFetchedAt null ∧ corrected) → '재수확 대기' · attempts≥3(요청 없음) → 자동 실패 배지", () => {
+    const html = render(<AuthorHeader detail={{ ...detail, identityVerdict: "corrected", authorFetchedAt: null, hIndex: null, verifyAttempts: 3 }} latestReason={null} />);
+    expect(html).toContain("재수확 대기");
+    expect(html).toContain("자동 처리 3회 실패");
+  });
+});
+
+describe("AuthorProfileSection — ③", () => {
+  it("definition 있으면 마크다운 + 출처 배지 '정리됨'", () => {
+    const html = render(<AuthorProfileSection detail={{ ...detail, description: { text: "OpenAI **공동창업자**.", source: "curated" } }} />);
+    expect(html).toContain("<strong>공동창업자</strong>");
+    expect(html).toContain("정리됨");
+  });
+  it("없으면 verdict별 문구 — ambiguous/corrected/그 외", () => {
+    expect(render(<AuthorProfileSection detail={{ ...detail, identityVerdict: "ambiguous" }} />)).toContain("정체성 미확정 — 프로필 생략");
+    expect(render(<AuthorProfileSection detail={{ ...detail, identityVerdict: "corrected" }} />)).toContain("교정됨 — 다음 주간 수확 후 자동 작성");
+    expect(render(<AuthorProfileSection detail={detail} />)).toContain("아직 프로필이 없습니다");
+  });
+});
+
+describe("AuthorLibraryTimeline — ⑥", () => {
+  it("연도·제목(withFrom 허브 링크)·순번 라벨·소속·공저자 칩(/authors/<slug>?from=)", () => {
+    const html = render(<AuthorLibraryTimeline papers={detail.libraryPapers} backPath={backPath} />);
+    expect(html).toContain(`href="/papers/00000000-0000-4000-8000-000000000010?from=${encodeURIComponent(backPath)}"`);
+    expect(html).toContain("말미"); // position 2 of 3
+    expect(html).toContain("1저자"); // Solo
+    expect(html).toContain("Google Brain");
+    expect(html).toContain(`href="/authors/carol-co?from=${encodeURIComponent(backPath)}"`);
+    expect(html).toContain("Carol Co");
+  });
+  it("0편이면 안내 한 줄", () => {
+    expect(render(<AuthorLibraryTimeline papers={[]} backPath={backPath} />)).toContain("아직 서재에 이 저자의 논문이 없습니다");
+  });
+});
+
+describe("AuthorOutsideTables — ⑦", () => {
+  it("두 표·제목 새 탭(arXiv 우선)·서재 보유 링크(withFrom)·양쪽 마커·캡션 fetchedAt", () => {
+    const html = render(<AuthorOutsideTables outside={detail.outside} snapshot={detail.profileSnapshot} backPath={backPath} />);
+    expect(html).toContain("인용 상위 10");
+    expect(html).toContain("최근 2년");
+    expect(html).toContain('href="https://arxiv.org/abs/1706.03762"');
+    expect(html).toContain('href="https://www.semanticscholar.org/paper/s2-new"');
+    expect(html).toContain(`href="/papers/00000000-0000-4000-8000-000000000010?from=${encodeURIComponent(backPath)}"`);
+    expect(html).toContain("상위·최근");
+    expect(html).toContain("서재 밖 인용 상위 미보유 0편");
+    expect(html).toContain("2026-09-07");
+    expect(html).not.toContain("잘려");
+  });
+  it("truncated면 절단 안내 · 스냅샷 없으면 안내 한 줄만", () => {
+    const trunc = render(<AuthorOutsideTables outside={detail.outside} snapshot={{ ...detail.profileSnapshot!, truncated: true }} backPath={backPath} />);
+    expect(trunc).toContain("1,000편에서 잘려");
+    const none = render(<AuthorOutsideTables outside={null} snapshot={null} backPath={backPath} />);
+    expect(none).toContain("서재 밖 논문 스냅샷이 아직 없습니다");
+    expect(none).not.toContain("<table");
+  });
+});
+
+describe("AuthorIdentityBlock — ⑧", () => {
+  const rev = (over: Partial<AuthorDetail["identityRevisions"][number]>): AuthorDetail["identityRevisions"][number] => ({
+    id: "00000000-0000-4000-8000-0000000000a1", authorId: detail.authorId, action: "verify", verdict: "confirmed",
+    before: { s2AuthorId: "1", s2IdAliases: [], name: "I. Sutskever", aliases: [], currentAffiliation: null, links: null },
+    after: { s2AuthorId: "1", s2IdAliases: [], name: "Ilya Sutskever", aliases: ["I. Sutskever"], currentAffiliation: null, links: null },
+    reason: "성 일치 정규화", evidence: null, actor: "llm", revertedById: null, createdAt: at, ...over,
+  });
+  it("S2 id·alias id·겹침 k/N·수동 지정 폼·이력 행(action 라벨·before→after 요약·reason·actor)·[되돌리기]", () => {
+    const html = render(<AuthorIdentityBlock detail={{ ...detail, identityRevisions: [rev({})] }} />);
+    expect(html).toContain("1701686");
+    expect(html).toContain("999");
+    expect(html).toContain("겹침 1/2");
+    expect(html).toContain('placeholder="S2 author id 수동 지정"');
+    expect(html).toContain(">검증<");
+    expect(html).toContain("이름 I. Sutskever→Ilya Sutskever");
+    expect(html).toContain("성 일치 정규화");
+    expect(html).toContain(">되돌리기<");
+    expect(html).not.toContain("정체성 재검증"); // confirmed·attempts 0 → 재검증 버튼 없음
+  });
+  it("reverted_by_id ≠ null → '되돌림' 배지 + 버튼 숨김 · user 행·revert 행도 버튼 없음", () => {
+    const html = render(<AuthorIdentityBlock detail={{ ...detail, identityRevisions: [
+      rev({ revertedById: "00000000-0000-4000-8000-0000000000a2" }),
+      rev({ id: "00000000-0000-4000-8000-0000000000a2", action: "revert", actor: "user", reason: "사용자 되돌리기 #a1" }),
+    ] }} />);
+    expect(html).toContain("되돌림");
+    expect(html).not.toContain(">되돌리기<");
+  });
+  it("재검증 버튼은 ambiguous·reverted·attempts≥3에서만 · 겹침 판정 불가(절단)", () => {
+    expect(render(<AuthorIdentityBlock detail={{ ...detail, identityVerdict: "ambiguous" }} />)).toContain("정체성 재검증");
+    expect(render(<AuthorIdentityBlock detail={{ ...detail, identityVerdict: "reverted" }} />)).toContain("정체성 재검증");
+    expect(render(<AuthorIdentityBlock detail={{ ...detail, verifyAttempts: 3 }} />)).toContain("정체성 재검증");
+    expect(render(<AuthorIdentityBlock detail={{ ...detail, overlap: { k: 0, n: 2, undecidable: true } }} />)).toContain("판정 불가(절단)");
   });
 });

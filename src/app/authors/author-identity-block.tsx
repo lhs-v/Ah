@@ -1,0 +1,45 @@
+// 정체성 블록 ⑧(저자 스펙 §9 · §5.3) — 접이식: S2 id·alias id·겹침 k/N·수동 S2 id 지정 폼·정체성 이력(원장
+// 최신순: 시각·action 라벨·before→after 요약·reason·actor·[되돌리기])·"정체성 재검증" 버튼.
+//   • [되돌리기] 노출 = actor llm ∧ action ∈ {verify, correct, profile_set} ∧ reverted_by_id null(§5.3 대상 행 술어와 동일).
+//   • reverted_by_id ≠ null → "되돌림" 배지·버튼 숨김.
+//   • 재검증 버튼 = ambiguous·reverted·attempts ≥ 3(사용자 명시 행위 — 그 밖엔 자동 재교정 루프 차단이 우선).
+// 서버 순수 렌더 + 클라 조각 3종(author-identity-controls.tsx)을 자리마다 심는다.
+
+import type { AuthorDetail } from "@/classify/lens-queries";
+import { fmtAbs } from "@/app/format-time";
+import { IDENTITY_ACTION_LABEL, summarizeIdentityChange } from "@/app/authors/author-labels";
+import { AuthorReverifyButton, AuthorRevertButton, AuthorS2IdForm } from "@/app/authors/author-identity-controls";
+
+export function AuthorIdentityBlock({ detail: d }: { detail: AuthorDetail }) {
+  const muted: React.CSSProperties = { fontSize: 12, color: "var(--muted)" };
+  const showReverify = d.identityVerdict === "ambiguous" || d.identityVerdict === "reverted" || d.verifyAttempts >= 3;
+  const overlapText = d.overlap == null
+    ? "겹침 — (스냅샷 없음)"
+    : d.overlap.undecidable ? `겹침 판정 불가(절단) · ${d.overlap.k}/${d.overlap.n}` : `겹침 ${d.overlap.k}/${d.overlap.n}`;
+  return (
+    <details style={{ marginTop: 20 }}>
+      <summary style={{ fontSize: 12, color: "var(--muted)", cursor: "pointer" }}>정체성 · 이력 {d.identityRevisions.length}건</summary>
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", marginTop: 8, ...muted }}>
+        <span>S2 id {d.s2AuthorId ?? "—"}</span>
+        {d.s2IdAliases.length > 0 && <span>옛 id {d.s2IdAliases.join(" · ")}</span>}
+        <span>{overlapText}</span>
+        <AuthorS2IdForm authorId={d.authorId} currentS2Id={d.s2AuthorId} />
+        {showReverify && <AuthorReverifyButton authorId={d.authorId} snapshotPresent={d.profileSnapshot != null} />}
+      </div>
+      {d.identityRevisions.map((r) => {
+        const revertible = r.actor === "llm" && (r.action === "verify" || r.action === "correct" || r.action === "profile_set") && r.revertedById == null;
+        const detailText = [r.verdict, summarizeIdentityChange(r.before, r.after), r.reason].filter((x) => x != null).join(" · ");
+        return (
+          <div key={r.id} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
+            <span style={{ ...muted, flex: "0 0 84px" }}>{fmtAbs(r.createdAt)}</span>
+            <span style={{ flex: "0 0 72px", fontSize: 12, color: "var(--text)" }}>{IDENTITY_ACTION_LABEL[r.action]}</span>
+            <span style={{ ...muted, flex: "0 0 40px" }}>{r.actor}</span>
+            <span style={{ ...muted, flex: "1 1 auto", minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={detailText}>{detailText}</span>
+            {r.revertedById != null && <span style={{ ...muted, flex: "0 0 auto" }}>되돌림</span>}
+            {revertible && <AuthorRevertButton authorId={d.authorId} revisionId={r.id} />}
+          </div>
+        );
+      })}
+    </details>
+  );
+}

@@ -1,0 +1,55 @@
+// 저자 헤더 ①(저자 스펙 §9) — name·aliases·지표 3·S2 앵커(결정론 조립)·정체성 배지(최신 원장 사유 툴팁)·
+// **현 소속 3층 병기**(LLM current_affiliation / S2 s2_affiliations / 최신 논문 paper_authors.affiliation —
+// 기관 사이클 씨앗: 다음 사이클이 이 3층을 기관 엔티티로 승격한다, 결정 1)·서재 검색 링크(구 W1-A5 탈출).
+// 순수 렌더 — 페이지가 detail·latestReason을 읽어 내려준다.
+
+import Link from "next/link";
+import type { AuthorDetail } from "@/classify/lens-queries";
+import { fmtAbs } from "@/app/format-time";
+import { AUTO_FAILED_BADGE, identityBadge, s2AuthorUrl } from "@/app/authors/author-labels";
+
+export function AuthorHeader(props: { detail: AuthorDetail; latestReason: string | null }) {
+  const { detail: d, latestReason } = props;
+  const muted: React.CSSProperties = { fontSize: 13, color: "var(--muted)" };
+  // 교정·되돌리기는 C 컬럼(지표·스냅샷)을 null로만 만든다(스펙 §5.1) — 그 뒤 주간 수확 전까지 "재수확 대기".
+  const awaitingHarvest = d.authorFetchedAt == null && (d.identityVerdict === "corrected" || d.identityVerdict === "reverted");
+  const autoFailed = d.verifyAttempts >= 3 && d.profileRefreshRequestedAt == null;
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+        <h1 style={{ margin: 0, fontSize: 17 }}>{d.name}</h1>
+        {d.aliases.length > 0 && <span style={muted}>{d.aliases.join(" · ")}</span>}
+        <span style={muted}>· 서재 {d.libraryPapers.length}편</span>
+        <span style={{ ...muted, fontSize: 11, border: "1px solid var(--border)", borderRadius: 999, padding: "1px 8px" }} title={latestReason ?? undefined}>
+          {identityBadge(d.identityVerdict)}
+        </span>
+        {autoFailed && <span style={{ fontSize: 11, color: "var(--err)" }}>{AUTO_FAILED_BADGE}</span>}
+      </div>
+      <div style={{ ...muted, marginTop: 6, display: "flex", gap: 12, flexWrap: "wrap" }}>
+        {awaitingHarvest ? (
+          <span>지표 재수확 대기(다음 주간 authors 스텝)</span>
+        ) : (
+          <>
+            <span>h {d.hIndex ?? "—"}</span>
+            <span>논문 {d.paperCount ?? "—"}</span>
+            <span>인용 {d.citationCount != null ? d.citationCount.toLocaleString() : "—"}</span>
+            {d.authorFetchedAt && <span>· 수확 {fmtAbs(d.authorFetchedAt)}</span>}
+          </>
+        )}
+        {d.s2AuthorId && (
+          <a href={s2AuthorUrl(d.s2AuthorId)} target="_blank" rel="noopener noreferrer" style={{ color: "var(--link)", textDecoration: "none" }}>S2 프로필 ↗</a>
+        )}
+        <Link href={`/library?q=${encodeURIComponent(d.name)}`} style={{ color: "var(--link)", textDecoration: "none" }}>서재에서 검색</Link>
+      </div>
+      {/* 3층 병기 — 어느 층도 없으면 줄 자체 생략. 라벨이 출처(provenance)다: 화면이 셋을 합쳐 하나로 말하지 않는다. */}
+      {(d.currentAffiliation || d.s2Affiliations.length > 0 || d.latestPaperAffiliation) && (
+        <div style={{ ...muted, marginTop: 4, display: "flex", gap: 12, flexWrap: "wrap" }}>
+          <span>소속</span>
+          {d.currentAffiliation && <span>LLM: {d.currentAffiliation}</span>}
+          {d.s2Affiliations.length > 0 && <span>S2: {d.s2Affiliations.join(" · ")}</span>}
+          {d.latestPaperAffiliation && <span>논문: {d.latestPaperAffiliation}</span>}
+        </div>
+      )}
+    </div>
+  );
+}

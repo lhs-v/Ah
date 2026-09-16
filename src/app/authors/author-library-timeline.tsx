@@ -1,0 +1,40 @@
+// 서재 논문 궤적 ⑥(저자 스펙 §9) — 연도순 타임라인(벤치마크 사용 타임라인 행 문법) + 저자 순번(1저자/말미/공저)·
+// paper_authors.affiliation(기관 씨앗 3층)·서재 공저자 칩(→ /authors/[slug], withFrom backPath).
+
+import Link from "next/link";
+import type { AuthorLibraryPaperRow } from "@/classify/lens-queries";
+import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
+import { withFrom } from "@/app/nav-back";
+import { authorPositionLabel } from "@/app/authors/author-labels";
+
+export function AuthorLibraryTimeline(props: { papers: AuthorLibraryPaperRow[]; backPath: string }) {
+  const { papers, backPath } = props;
+  return (
+    <section style={{ marginTop: 20 }}>
+      <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>서재 논문 궤적</h2>
+      {papers.length === 0 ? (
+        <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>아직 서재에 이 저자의 논문이 없습니다.</p>
+      ) : (
+        papers.map((p) => (
+          <div key={p.id} style={{ display: "flex", alignItems: "baseline", gap: 10, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 12, color: "var(--muted)", flex: "0 0 auto", width: 40 }}>{p.year ?? "—"}</span>
+            <Link href={withFrom(`/papers/${p.id}`, backPath)} title={p.title ?? undefined} style={{ fontSize: 14, color: "var(--text)", textDecoration: "none", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1, minWidth: 0 }}>
+              {p.title ?? "(제목 인식 중)"}
+            </Link>
+            <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }}>{authorPositionLabel(p.position, p.authorCount)}</span>
+            {p.affiliation && <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }}>{p.affiliation}</span>}
+            {p.coauthors.length > 0 && (
+              <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap", flex: "0 0 auto" }}>
+                {p.coauthors.map((c) => (
+                  <Link key={c.authorId} href={withFrom(ENTITY_PAGE_HREF.author(c.slug), backPath)} style={{ fontSize: 11, color: "var(--link)", border: "1px dashed var(--border)", borderRadius: 999, padding: "1px 8px", textDecoration: "none", whiteSpace: "nowrap" }}>
+                    {c.name}
+                  </Link>
+                ))}
+              </span>
+            )}
+          </div>
+        ))
+      )}
+    </section>
+  );
+}
