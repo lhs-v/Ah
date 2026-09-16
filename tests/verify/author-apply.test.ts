@@ -1,0 +1,246 @@
+// 저자 검증기 인입(스펙 §4.5·§5.1) — 한 트랜잭션·첫 문장 전이 가드·사전 확인 3종·강등·null 초기화·원장 행.
+import { describe, it, expect, beforeEach } from "vitest";
+import { asc, eq } from "drizzle-orm";
+import { createTestDb, type TestDb } from "../helpers/db";
+import { authorIdentityRevisions, authors, entityRevisions, entitySections } from "@/db/schema";
+import { selectAuthorTargets, type AuthorTarget } from "@/verify/author/select";
+import type { AuthorVerdict } from "@/verify/author/parse";
+import { applyAuthorVerdict, noteAuthorAttempt, surnameMatches } from "@/verify/author/apply";
+import { AUTHOR_PROFILE_VERSION } from "@/verify/author/prompt";
+import { seedAuthor, snapshotHitting, snapshotOf } from "./author-fixture";
+
+let db: TestDb;
+beforeEach(async () => { db = await createTestDb(); });
+const t = (iso: string) => new Date(iso);
+const httpOk = async () => true;
+const exists = async () => true;
+async function targetOf(slug: string): Promise<AuthorTarget> {
+  const f = (await selectAuthorTargets(db, 50)).verify.find((x) => x.slug === slug);
+  if (!f) throw new Error(`선별에 대상 없음: ${slug}`);
+  return f;
+}
+const initial = (over: Partial<Extract<AuthorVerdict, { mode: "initial" }>> = {}): AuthorVerdict => ({
+  mode: "initial",
+  identity: { verdict: "confirmed", s2AuthorId: null, reason: "겹침 3/3", evidence: ["e1"] },
+  canonicalName: null, aliases: [], currentAffiliation: "Uni X",
+  sections: { definition: { text: "누구인가 본문", reason: "첫 프로필" }, usage: { text: "궤적 본문", reason: "첫 궤적" } },
+  links: [{ kind: "homepage", url: "https://alive.org", reason: "서재 논문 소속과 대응" }],
+  ...over,
+});
+const refresh = (over: Partial<Extract<AuthorVerdict, { mode: "refresh" }>> = {}): AuthorVerdict => ({
+  mode: "refresh", sections: { definition: "no_change", usage: "no_change" }, changes: [], currentAffiliation: null, links: null, ...over,
+});
+const row = async (id: string) => (await db.select().from(authors).where(eq(authors.id, id)))[0];
+const ledger = async (id: string) => db.select().from(authorIdentityRevisions).where(eq(authorIdentityRevisions.authorId, id)).orderBy(asc(authorIdentityRevisions.createdAt));
+const revisions = async (id: string) => db.select().from(entityRevisions).where(eq(entityRevisions.entityId, id)).orderBy(asc(entityRevisions.sectionKey));
+
+describe("전이 가드(§4.5·§11 (4)) — 사람 우선", () => {
+  it("initial: 선별 뒤 identity_checked_at이 먼저 서면 failed·authors·원장·절 전부 무쓰기 · HTTP 실측은 그 전에 끝난다", async () => {
+    const a = await seedAuthor(db, "raced", { over: { profileSnapshot: snapshotHitting("raced", 3) } });
+    const target = await targetOf("raced");
+    await db.update(authors).set({ identityCheckedAt: t("2026-09-06T00:00:00Z") }).where(eq(authors.id, a.id)); // 되돌리기/재검증과 경쟁
+    const measured: string[] = [];
+    const r = await applyAuthorVerdict(db, target, initial(), { httpCheck: async (u) => (measured.push(u), true), s2AuthorExists: exists });
+    expect(r.outcome).toBe("failed");
+    expect(r.failReason).toContain("사람 우선");
+    expect(measured).toEqual(["https://alive.org"]); // 실측은 트랜잭션 앞(가드보다 앞)
+    const x = await row(a.id);
+    expect(x.identityVerdict).toBeNull(); expect(x.links).toBeNull(); expect(x.currentAffiliation).toBeNull();
+    expect(await ledger(a.id)).toEqual([]);
+    expect(await revisions(a.id)).toEqual([]);
+  });
+  it("refresh: requested null이고 교정 후속도 아니면 0행 → failed 무쓰기", async () => {
+    const a = await seedAuthor(db, "r0", { over: { identityCheckedAt: t("2026-09-01T00:00:00Z"), profileRefreshRequestedAt: t("2026-09-05T00:00:00Z"), profileSnapshot: snapshotOf() } });
+    const target = await targetOf("r0");
+    await db.update(authors).set({ profileRefreshRequestedAt: null }).where(eq(authors.id, a.id)); // 사용자 "요청 취소"
+    const r = await applyAuthorVerdict(db, target, refresh({ sections: { definition: { text: "새", reason: "r" }, usage: "no_change" } }), { httpCheck: httpOk, s2AuthorExists: exists });
+    expect(r.outcome).toBe("failed");
+    expect(await revisions(a.id)).toEqual([]);
+    expect((await row(a.id)).profileSnapshotAtRefresh).toBeNull();
+  });
+});
+
+describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
+  it("confirmed: 마커·verdict·절 2(create)·links·소속·원장 verify 행(before/after) · reviewedPaperIds=서재·passDVersion=ap1", async () => {
+    const a = await seedAuthor(db, "ok", { over: { profileSnapshot: snapshotHitting("ok", 3) } });
+    const target = await targetOf("ok");
+    const r = await applyAuthorVerdict(db, target, initial(), { httpCheck: httpOk, s2AuthorExists: exists });
+    expect(r).toMatchObject({ outcome: "profiled", slug: "ok", cards: 3, mode: "initial", identity: "confirmed", links: 1, droppedLinks: 0, skippedLocked: 0, changes: 0 });
+    const x = await row(a.id);
+    expect(x.identityCheckedAt).not.toBeNull(); expect(x.verifyAttempts).toBe(0);
+    expect(x.identityVerdict).toBe("confirmed"); expect(x.currentAffiliation).toBe("Uni X");
+    expect(x.links).toEqual([{ kind: "homepage", url: "https://alive.org", reason: "서재 논문 소속과 대응" }]);
+    const secs = await db.select().from(entitySections).where(eq(entitySections.entityId, a.id));
+    expect(secs.map((s) => [s.sectionKey, s.text, s.passDVersion]).sort()).toEqual([["definition", "누구인가 본문", AUTHOR_PROFILE_VERSION], ["usage", "궤적 본문", AUTHOR_PROFILE_VERSION]]);
+    const revs = await revisions(a.id);
+    expect(revs.map((v) => v.action)).toEqual(["create", "create"]);
+    expect(revs[0].reviewedPaperIds).toEqual(target.libraryPaperIds); expect(revs[0].sourcePaperId).toBeNull();
+    const L = await ledger(a.id);
+    expect(L).toHaveLength(1);
+    expect(L[0]).toMatchObject({ action: "verify", verdict: "confirmed", actor: "llm", reason: "겹침 3/3" });
+    expect(L[0].before).toMatchObject({ s2AuthorId: "s2-ok", name: "ok", links: null, currentAffiliation: null });
+    expect(L[0].after).toMatchObject({ currentAffiliation: "Uni X", links: [{ kind: "homepage", url: "https://alive.org", reason: "서재 논문 소속과 대응" }] });
+  });
+
+  it("confirmed + canonicalName: 성 일치면 name 교체·옛 name→aliases·LLM aliases 합류(중복·자기 제외) / 성 불일치면 그 필드만 포기(evidence 기록)", async () => {
+    const a = await seedAuthor(db, "i-sutskever", { name: "I. Sutskever", over: { profileSnapshot: snapshotHitting("i-sutskever", 3), aliases: ["Sutskever, I."] } });
+    const r = await applyAuthorVerdict(db, await targetOf("i-sutskever"), initial({ canonicalName: "Ilya Sutskever", aliases: ["Ilya Sutskever", "I. Sutskever", "Ilia Sutskever"] }), { httpCheck: httpOk, s2AuthorExists: exists });
+    expect(r.outcome).toBe("profiled");
+    const x = await row(a.id);
+    expect(x.name).toBe("Ilya Sutskever");
+    expect(x.aliases).toEqual(["Sutskever, I.", "I. Sutskever", "Ilia Sutskever"]);
+    expect(x.slug).toBe("i-sutskever"); // slug 불변
+
+    const b = await seedAuthor(db, "naman", { name: "Naman Goyal", over: { profileSnapshot: snapshotHitting("naman", 3) } });
+    await applyAuthorVerdict(db, await targetOf("naman"), initial({ canonicalName: "Naman Agarwal" }), { httpCheck: httpOk, s2AuthorExists: exists });
+    const y = await row(b.id);
+    expect(y.name).toBe("Naman Goyal"); // 포기
+    const L = await ledger(b.id);
+    expect(JSON.stringify(L[0].evidence)).toContain("Naman Agarwal"); // 포기 사실 기록
+  });
+
+  it("🔴 mismatch+후보 통과: s2 재지정·옛 id→s2IdAliases·지표 4·s2 층·스냅샷 2열 null·verdict corrected·원장 correct 행 · 이 회차 절·links 무쓰기·실측 0", async () => {
+    const a = await seedAuthor(db, "wrong", { over: { profileSnapshot: snapshotHitting("wrong", 1), hIndex: 5, paperCount: 10, citationCount: 100, authorFetchedAt: t("2026-09-01T00:00:00Z"), s2Affiliations: ["Other Uni"], s2Homepage: "https://other.org", profileSnapshotAtRefresh: snapshotOf() } });
+    const measured: string[] = [];
+    const r = await applyAuthorVerdict(db, await targetOf("wrong"),
+      initial({ identity: { verdict: "mismatch", s2AuthorId: "s2-real", reason: "다른 사람", evidence: ["e"] } }),
+      { httpCheck: async (u) => (measured.push(u), true), s2AuthorExists: async (id) => id === "s2-real" });
+    expect(r).toMatchObject({ outcome: "corrected", identity: "corrected→s2-real", links: 0 });
+    expect(measured).toEqual([]); // 안 실을 URL에 실 GET 없음
+    const x = await row(a.id);
+    expect(x.s2AuthorId).toBe("s2-real"); expect(x.s2IdAliases).toEqual(["s2-wrong"]);
+    expect(x.identityVerdict).toBe("corrected"); expect(x.identityCheckedAt).not.toBeNull();
+    for (const k of ["hIndex", "paperCount", "citationCount", "authorFetchedAt", "s2Homepage", "profileSnapshot", "profileSnapshotAtRefresh"] as const) expect(x[k]).toBeNull();
+    expect(x.s2Affiliations).toEqual([]); expect(x.links).toBeNull();
+    expect(await revisions(a.id)).toEqual([]);
+    const L = await ledger(a.id);
+    expect(L[0]).toMatchObject({ action: "correct", verdict: "corrected", actor: "llm" });
+    expect(L[0].before).toMatchObject({ s2AuthorId: "s2-wrong", s2IdAliases: [] });
+    expect(L[0].after).toMatchObject({ s2AuthorId: "s2-real", s2IdAliases: ["s2-wrong"] });
+    expect(L[0].evidence).toMatchObject({ candidate: "s2-real", overlap: { k: 1, n: 3 } });
+  });
+
+  it("🔴 mismatch 사전 확인 3종 각각 실패 → ambiguous 강등(변경 0·후보·사유 evidence 보존)", async () => {
+    // (i) 실재하지 않음
+    const a = await seedAuthor(db, "a", { over: { profileSnapshot: snapshotHitting("a", 1) } });
+    const mm = (cand: string) => initial({ identity: { verdict: "mismatch", s2AuthorId: cand, reason: "다른 사람", evidence: [] }, sections: { definition: { text: "정의", reason: "r" }, usage: { text: "궤적", reason: "r" } } });
+    let r = await applyAuthorVerdict(db, await targetOf("a"), mm("ghost"), { httpCheck: httpOk, s2AuthorExists: async () => false });
+    expect(r).toMatchObject({ outcome: "ambiguous", identity: "ambiguous" });
+    expect((await row(a.id)).s2AuthorId).toBe("s2-a");
+    expect((await ledger(a.id))[0].evidence).toMatchObject({ candidate: "ghost", failedCheck: "exists" });
+    // (ii) 다른 행이 점유(s2AuthorId 또는 s2IdAliases)
+    await seedAuthor(db, "owner", { s2AuthorId: "s2-owner", over: { s2IdAliases: ["s2-old-owner"] } });
+    const b = await seedAuthor(db, "b", { over: { profileSnapshot: snapshotHitting("b", 1) } });
+    r = await applyAuthorVerdict(db, await targetOf("b"), mm("s2-old-owner"), { httpCheck: httpOk, s2AuthorExists: exists });
+    expect(r.outcome).toBe("ambiguous");
+    expect((await ledger(b.id))[0].evidence).toMatchObject({ failedCheck: "taken" });
+    // (iii) 절단 스냅샷 ∧ 겹침 0
+    const c = await seedAuthor(db, "c", { over: { profileSnapshot: snapshotHitting("c", 0, { truncated: true }) } });
+    r = await applyAuthorVerdict(db, await targetOf("c"), mm("s2-fine"), { httpCheck: httpOk, s2AuthorExists: exists });
+    expect(r.outcome).toBe("ambiguous");
+    expect((await ledger(c.id))[0].evidence).toMatchObject({ failedCheck: "overlap" });
+    // 강등도 ambiguous 갈래 규칙: usage만 저장·definition·links 미저장·마커는 선다.
+    const secs = await db.select().from(entitySections).where(eq(entitySections.entityId, c.id));
+    expect(secs.map((s) => s.sectionKey)).toEqual(["usage"]);
+    expect((await row(c.id)).identityCheckedAt).not.toBeNull();
+    expect((await row(c.id)).identityVerdict).toBe("ambiguous");
+  });
+
+  it("mismatch 무후보 · ambiguous: verdict ambiguous·원장 verify(ambiguous)·usage만 저장·definition·links·소속 미저장·실측 0", async () => {
+    const a = await seedAuthor(db, "amb", { over: { profileSnapshot: snapshotHitting("amb", 0) } });
+    const measured: string[] = [];
+    const r = await applyAuthorVerdict(db, await targetOf("amb"), initial({ identity: { verdict: "ambiguous", s2AuthorId: null, reason: "겹침 0/3", evidence: [] } }), { httpCheck: async (u) => (measured.push(u), true), s2AuthorExists: exists });
+    expect(r).toMatchObject({ outcome: "ambiguous", links: 0 });
+    expect(measured).toEqual([]);
+    const x = await row(a.id);
+    expect(x.identityVerdict).toBe("ambiguous"); expect(x.links).toBeNull(); expect(x.currentAffiliation).toBeNull();
+    expect((await db.select().from(entitySections).where(eq(entitySections.entityId, a.id))).map((s) => s.sectionKey)).toEqual(["usage"]);
+    expect((await ledger(a.id))[0]).toMatchObject({ action: "verify", verdict: "ambiguous" });
+    const b = await seedAuthor(db, "nocand", { over: { profileSnapshot: snapshotHitting("nocand", 0) } });
+    const r2 = await applyAuthorVerdict(db, await targetOf("nocand"), initial({ identity: { verdict: "mismatch", s2AuthorId: null, reason: "다른 사람 같으나 후보 없음", evidence: [] } }), { httpCheck: httpOk, s2AuthorExists: exists });
+    expect(r2.outcome).toBe("ambiguous");
+    expect((await row(b.id)).identityVerdict).toBe("ambiguous");
+  });
+});
+
+describe("refresh(§4.5·§11 (8))", () => {
+  const seedRefresh = (slug: string) => seedAuthor(db, slug, { over: {
+    identityCheckedAt: t("2026-09-01T00:00:00Z"), identityVerdict: "confirmed", profileRefreshRequestedAt: t("2026-09-05T00:00:00Z"),
+    profileSnapshot: snapshotOf({ citationCount: 1412, topCited: [{ s2Id: "n1", arxivId: null, title: "New One", year: 2026, venue: null, citationCount: 5 }] }),
+    profileSnapshotAtRefresh: snapshotOf({ citationCount: 1000 }), links: [{ kind: "homepage", url: "https://old.org", reason: "옛" }],
+  } });
+  it("전 절 잠김 + links 0: 플래그 소비·AtRefresh 복사·attempts 0·skippedLocked 2·links 유지·원장 행 없음 — 마커는 선다", async () => {
+    const a = await seedRefresh("locked");
+    await db.insert(entitySections).values([
+      { entityKind: "author", entityId: a.id, sectionKey: "definition", text: "u1", actor: "user", lockedAt: t("2026-09-01T00:00:00Z") },
+      { entityKind: "author", entityId: a.id, sectionKey: "usage", text: "u2", actor: "user", lockedAt: t("2026-09-01T00:00:00Z") },
+    ]);
+    const r = await applyAuthorVerdict(db, await targetOf("locked"), refresh({ sections: { definition: { text: "x", reason: "r" }, usage: { text: "y", reason: "r" } } }), { httpCheck: httpOk, s2AuthorExists: exists });
+    expect(r).toMatchObject({ outcome: "profiled", mode: "refresh", identity: null, skippedLocked: 2, links: 0 });
+    const x = await row(a.id);
+    expect(x.profileRefreshRequestedAt).toBeNull(); expect(x.verifyAttempts).toBe(0);
+    expect(x.profileSnapshotAtRefresh).toEqual(x.profileSnapshot);
+    expect(x.links).toEqual([{ kind: "homepage", url: "https://old.org", reason: "옛" }]);
+    expect(await revisions(a.id)).toEqual([]);
+    expect(await ledger(a.id)).toEqual([]);
+    expect((await selectAuthorTargets(db, 10)).verify.map((v) => v.slug)).not.toContain("locked"); // 버킷 탈락
+  });
+  it("no_change → reason null인 no_change 행 / 제안 → reason 앞에 결정론 diff 접두('신규 1편·인용 +412 · ' + changes) · links 교체·소속 갱신 → 원장 profile_set 행", async () => {
+    const a = await seedRefresh("chg");
+    await db.insert(entitySections).values({ entityKind: "author", entityId: a.id, sectionKey: "definition", text: "old", actor: "llm" });
+    const r = await applyAuthorVerdict(db, await targetOf("chg"), refresh({
+      sections: { definition: { text: "new", reason: "소속 변경" }, usage: "no_change" }, changes: ["소속이 A에서 B로", "h +2"],
+      currentAffiliation: "B", links: [{ kind: "scholar", url: "https://scholar.google.com/x", reason: "서재 논문과 대응" }],
+    }), { httpCheck: httpOk, s2AuthorExists: exists });
+    expect(r).toMatchObject({ outcome: "profiled", changes: 2, links: 1 });
+    const revs = await revisions(a.id);
+    expect(revs.map((v) => [v.sectionKey, v.action, v.reason])).toEqual([
+      ["definition", "update", "신규 1편·인용 +412·상위 10 진입 1편 · 소속이 A에서 B로 · h +2 · 소속 변경"], // 접두 어휘는 T2 formatSnapshotDiff 정본(신규·인용·h·논문 수·상위 10 진입)
+      ["usage", "no_change", null],
+    ]);
+    expect(revs[0].passDVersion).toBe(AUTHOR_PROFILE_VERSION);
+    const x = await row(a.id);
+    expect(x.currentAffiliation).toBe("B");
+    expect(x.links).toEqual([{ kind: "scholar", url: "https://scholar.google.com/x", reason: "서재 논문과 대응" }]);
+    const L = await ledger(a.id);
+    expect(L).toHaveLength(1);
+    expect(L[0]).toMatchObject({ action: "profile_set", verdict: null, actor: "llm" });
+    expect(L[0].before).toMatchObject({ links: [{ kind: "homepage", url: "https://old.org", reason: "옛" }], currentAffiliation: null });
+    expect(L[0].after).toMatchObject({ currentAffiliation: "B" });
+  });
+});
+
+describe("links HTTP 실측(§11 (9))", () => {
+  it("죽은 항목만 버림(droppedLinks) · 전부 죽으면 기존 links 유지(null이면 null) · 실측 호출 순서 = 파서 순서", async () => {
+    const a = await seedAuthor(db, "half", { over: { profileSnapshot: snapshotHitting("half", 3) } });
+    const measured: string[] = [];
+    const r = await applyAuthorVerdict(db, await targetOf("half"), initial({ links: [
+      { kind: "homepage", url: "https://alive.org", reason: "a" }, { kind: "github", url: "https://github.com/dead", reason: "b" },
+    ] }), { httpCheck: async (u) => (measured.push(u), !u.includes("dead")), s2AuthorExists: exists });
+    expect(r).toMatchObject({ links: 1, droppedLinks: 1 });
+    expect(measured).toEqual(["https://alive.org", "https://github.com/dead"]);
+    expect((await row(a.id)).links).toEqual([{ kind: "homepage", url: "https://alive.org", reason: "a" }]);
+    const b = await seedAuthor(db, "dead", { over: { profileSnapshot: snapshotHitting("dead", 3) } });
+    const r2 = await applyAuthorVerdict(db, await targetOf("dead"), initial(), { httpCheck: async () => false, s2AuthorExists: exists });
+    expect(r2).toMatchObject({ outcome: "profiled", links: 0, droppedLinks: 1 });
+    expect((await row(b.id)).links).toBeNull(); // [] 저장 금지
+  });
+});
+
+describe("noteAuthorAttempt(§4.7) · surnameMatches", () => {
+  it("verify_attempts +1(트랜잭션 밖 단일 문장) — 3회면 select 제외", async () => {
+    const a = await seedAuthor(db, "flaky", { over: { profileSnapshot: snapshotOf() } });
+    const target = await targetOf("flaky");
+    await noteAuthorAttempt(db, target); await noteAuthorAttempt(db, target);
+    expect((await row(a.id)).verifyAttempts).toBe(2);
+    expect((await selectAuthorTargets(db, 10)).verify.map((v) => v.slug)).toEqual(["flaky"]);
+    await noteAuthorAttempt(db, target);
+    expect((await selectAuthorTargets(db, 10)).verify).toEqual([]);
+  });
+  it("surnameMatches: 마지막 토큰(대소문자·NFC·구두점 무시)이 알려진 이름 중 하나의 성과 같을 때만", () => {
+    expect(surnameMatches("Ilya Sutskever", ["I. Sutskever"])).toBe(true);
+    expect(surnameMatches("Aurélien Rodriguez", ["Aur'elien Rodriguez"])).toBe(true);
+    expect(surnameMatches("Naman Agarwal", ["Naman Goyal", "N. Goyal"])).toBe(false);
+    expect(surnameMatches("Sutskever", [])).toBe(false);
+  });
+});

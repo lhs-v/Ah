@@ -1,0 +1,203 @@
+/**
+ * 저자 검증기 — 인입 apply(스펙 §4.5·§5.1). 모든 쓰기를 **한 트랜잭션**, 첫 문장은 **전이 가드 UPDATE**
+ * (benchmark/apply.ts:69-82 "전이 먼저·사람 우선" 계승): 0행이면 아무것도 쓰지 않고 failed 착지 —
+ * 되돌리기·재검증·setS2 API(웹)와 러너가 어느 순서로 겹쳐도 뒤 쓰기가 실패한다.
+ * 트랜잭션 **앞**: links HTTP 실측(저장할 갈래에서만 — 안 실을 URL에 실 GET 없음) · mismatch 후보의
+ * s2AuthorExists 실재 확인(네트워크) · 사전 확인 (iii)용 겹침 계산(읽기).
+ * 판정별(§5.1): confirmed → 성 일치 정규화·aliases 합류·절 2·links·소속·원장 verify / mismatch+후보 → 사전 확인
+ * 3종 통과 시 id 재지정·옛 id 승계·C 컬럼 null 초기화·원장 correct(**절·links 무쓰기**) · 하나라도 실패 → ambiguous
+ * 강등 / ambiguous·무후보 mismatch → usage만·원장 verify(ambiguous). refresh(§4.5)는 identity 무쓰기 —
+ * 절 reason에 결정론 diff 접두 · links 교체·소속 갱신은 원장 profile_set 행.
+ * 수렴 마커(§4.7): 어느 판정이든 가드 UPDATE가 identity_checked_at을 세우고(최초 버킷 탈락), refresh는
+ * requested를 내리고 AtRefresh를 채운다 — 절 전부 잠김·links 0·no_change여도 마커는 선다.
+ */
+import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { authorIdentityRevisions, authors, papers, type AuthorLink, type IdentitySnapshot } from "@/db/schema";
+import type { Db } from "@/db/client";
+import { applySectionProposals, type SectionWriteTally } from "@/classify/section-write";
+import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
+import type { VerifyOutcome } from "@/verify/verifier";
+import { computeOverlap, type OverlapResult } from "./local-evidence";
+import { s2IdTakenByOther } from "./identity-guards";
+import { AUTHOR_PROFILE_VERSION } from "./prompt";
+import type { AuthorSectionProposals, AuthorVerdict } from "./parse";
+import type { AuthorTarget } from "./select";
+
+export type AuthorApplyDeps = {
+  /** URL 생사 실측 — 던지지 않는 계약(VerifierDeps.httpCheck). */
+  httpCheck: (url: string) => Promise<boolean>;
+  /** mismatch 후보 S2 id의 실재 확인(러너 기본값 = s2AuthorDetails(id) != null — T3). */
+  s2AuthorExists: (id: string) => Promise<boolean>;
+};
+
+export type AuthorApplyResult = VerifyOutcome & {
+  mode: AuthorVerdict["mode"];
+  /** "confirmed" | "corrected→<id>" | "ambiguous" | null(refresh) — resultLogParts 재료. */
+  identity: string | null;
+  links: number;
+  droppedLinks: number;
+  skippedLocked: number;
+  changes: number;
+};
+
+type AuthorRow = typeof authors.$inferSelect;
+
+/** 원장 before/after 튜플(IdentitySnapshot — §3.2). */
+function identitySnapshot(r: Pick<AuthorRow, "s2AuthorId" | "s2IdAliases" | "name" | "aliases" | "currentAffiliation" | "links">): IdentitySnapshot {
+  return { s2AuthorId: r.s2AuthorId, s2IdAliases: r.s2IdAliases, name: r.name, aliases: r.aliases, currentAffiliation: r.currentAffiliation, links: r.links };
+}
+
+/** 성(姓) 일치 결정론(§5.1) — canonicalName 마지막 토큰이 알려진 이름(현 name·aliases) 중 하나의 마지막 토큰과 같을 때만.
+ *  NFC 정규화·소문자·구두점 제거("Aur'elien"류 인코딩 잔재는 성이 아니라 이름 쪽이라 무해). */
+export function surnameMatches(canonicalName: string, knownNames: readonly string[]): boolean {
+  const last = (s: string) => {
+    const toks = s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").trim().split(/\s+/).filter(Boolean);
+    return toks.length > 0 ? toks[toks.length - 1] : null;
+  };
+  const c = last(canonicalName);
+  return c != null && knownNames.some((k) => last(k) === c);
+}
+
+/** 저장 전 HTTP 실측 — 실패 항목만 버린다(benchmark/apply.ts measureLinks 동형·순서 보존). */
+async function measureLinks(links: readonly AuthorLink[], httpCheck: AuthorApplyDeps["httpCheck"]): Promise<{ alive: AuthorLink[]; dropped: number }> {
+  const alive: AuthorLink[] = [];
+  let dropped = 0;
+  for (const l of links) (await httpCheck(l.url)) ? alive.push(l) : dropped++;
+  return { alive, dropped };
+}
+
+/** name 정규화 + aliases 합류(중복 제거·자기 제외). 성 불일치면 name은 포기하고 사유를 돌려준다. */
+function normalizeName(row: AuthorRow, canonicalName: string | null, llmAliases: string[]): { name: string; aliases: string[]; rejected: string | null } {
+  let name = row.name;
+  let rejected: string | null = null;
+  const nfc = canonicalName?.normalize("NFC") ?? null;
+  if (nfc != null && nfc !== row.name) {
+    if (surnameMatches(nfc, [row.name, ...row.aliases])) name = nfc;
+    else rejected = `canonicalName 포기(성 불일치): ${nfc}`;
+  }
+  const merged = [...row.aliases, ...(name !== row.name ? [row.name] : []), ...llmAliases];
+  const aliases = [...new Set(merged.map((a) => a.normalize("NFC")))].filter((a) => a !== name);
+  return { name, aliases, rejected };
+}
+
+export async function noteAuthorAttempt(db: Db, target: AuthorTarget): Promise<void> {
+  // 롤백된 트랜잭션 밖 단일 문장(§4.7) — 세 버킷 술어 verify_attempts < 3이 기아를 끝낸다.
+  await db.update(authors).set({ verifyAttempts: sql`${authors.verifyAttempts} + 1` }).where(eq(authors.id, target.authorId));
+}
+
+export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: AuthorVerdict, deps: AuthorApplyDeps): Promise<AuthorApplyResult> {
+  const base = { slug: target.slug, cards: target.libraryPaperCount, mode: verdict.mode, identity: null as string | null, links: 0, droppedLinks: 0, skippedLocked: 0, changes: 0 };
+  const failed = (failReason: string): AuthorApplyResult => ({ ...base, outcome: "failed", cards: 0, failReason });
+
+  // ── 트랜잭션 앞: 읽기(가드 앞 상태 — diff 기준·사전 확인 (iii) 재료)·네트워크(실측·실재 확인).
+  const [pre] = await db.select().from(authors).where(eq(authors.id, target.authorId)).limit(1);
+  if (!pre) return failed("저자 행 없음");
+
+  // 판정 갈래 확정 — 절·links를 쓰는 갈래에서만 HTTP 실측(안 실을 URL에 실 GET 없음).
+  let kind: "confirmed" | "corrected" | "ambiguous" | "refresh";
+  let failedCheck: "exists" | "taken" | "overlap" | null = null;
+  let overlap: OverlapResult | null = null;
+  const candidate = verdict.mode === "initial" && verdict.identity.verdict === "mismatch" ? verdict.identity.s2AuthorId : null;
+  if (verdict.mode === "refresh") kind = "refresh";
+  else if (verdict.identity.verdict === "confirmed") kind = "confirmed";
+  else if (candidate == null) kind = "ambiguous";
+  else {
+    // 사전 확인 (i)(iii)은 여기(네트워크·읽기), (ii)는 트랜잭션 안(다른 행 점유 — 쓰기 직전 최신값).
+    const keys = target.libraryPaperIds.length === 0 ? [] : await db
+      .select({ s2Id: papers.s2Id, arxivId: papers.arxivId }).from(papers).where(inArray(papers.id, target.libraryPaperIds));
+    overlap = computeOverlap(keys, pre.profileSnapshot);
+    if (!(await deps.s2AuthorExists(candidate))) failedCheck = "exists";
+    else if (pre.profileSnapshot == null || (pre.profileSnapshot.truncated && overlap.k === 0)) failedCheck = "overlap";
+    kind = failedCheck == null ? "corrected" : "ambiguous";
+  }
+  let alive: AuthorLink[] = [];
+  let dropped = 0;
+  if ((kind === "confirmed" || kind === "refresh") && verdict.links != null && verdict.links.length > 0) {
+    ({ alive, dropped } = await measureLinks(verdict.links, deps.httpCheck));
+  }
+  // refresh의 결정론 diff 접두(§4.5) — 가드 UPDATE가 AtRefresh를 덮기 전 값이 기준.
+  const diffPrefix = verdict.mode === "refresh" && pre.profileSnapshot != null
+    ? formatSnapshotDiff(diffAuthorSnapshots(pre.profileSnapshotAtRefresh, pre.profileSnapshot)) : "";
+
+  return db.transaction(async (tx): Promise<AuthorApplyResult> => {
+    // ── 첫 문장: 전이 가드 UPDATE(사람 우선). initial/refresh 두 WHERE(§4.5).
+    const guarded = verdict.mode === "initial"
+      ? await tx.update(authors).set({ identityCheckedAt: new Date(), verifyAttempts: 0 })
+          .where(and(eq(authors.id, target.authorId), sql`${authors.identityCheckedAt} is null`)).returning()
+      : await tx.update(authors).set({ profileRefreshRequestedAt: null, profileSnapshotAtRefresh: sql`${authors.profileSnapshot}`, verifyAttempts: 0 })
+          .where(and(
+            eq(authors.id, target.authorId), sql`${authors.identityCheckedAt} is not null`,
+            or(sql`${authors.profileRefreshRequestedAt} is not null`, and(eq(authors.identityVerdict, "corrected"), sql`${authors.profileSnapshotAtRefresh} is null`)),
+          )).returning();
+    const row = guarded[0];
+    if (!row) return failed("사람 우선(되돌리기·재검증과 경쟁) — 전이 가드 0행");
+    const before = identitySnapshot(row);
+    const sections = async (proposals: AuthorSectionProposals): Promise<SectionWriteTally> =>
+      applySectionProposals(tx, { kind: "author", id: target.authorId }, proposals,
+        { reviewedPaperIds: target.libraryPaperIds, version: AUTHOR_PROFILE_VERSION, sourcePaperId: null });
+    const ledger = async (v: { action: "verify" | "correct" | "profile_set"; verdict: "confirmed" | "corrected" | "ambiguous" | null; after: IdentitySnapshot; reason: string | null; evidence: Record<string, unknown> }) =>
+      tx.insert(authorIdentityRevisions).values({ authorId: target.authorId, action: v.action, verdict: v.verdict, before, after: v.after, reason: v.reason, evidence: v.evidence, actor: "llm" });
+
+    // ── refresh: identity 무쓰기 — 절(접두)·links 교체·소속 갱신·profile_set 행.
+    if (verdict.mode === "refresh") {
+      const prefix = [diffPrefix, ...verdict.changes].filter((s) => s !== "").join(" · ");
+      const proposals = Object.fromEntries(Object.entries(verdict.sections).map(([k, p]) =>
+        [k, p != null && p !== "no_change" && prefix !== "" ? { ...p, reason: `${prefix} · ${p.reason}` } : p])) as AuthorSectionProposals;
+      const tally = await sections(proposals);
+      const patch: Partial<typeof authors.$inferInsert> = {};
+      if (alive.length > 0) patch.links = alive;
+      if (verdict.currentAffiliation != null) patch.currentAffiliation = verdict.currentAffiliation;
+      if (Object.keys(patch).length > 0) {
+        const [after] = await tx.update(authors).set(patch).where(eq(authors.id, target.authorId)).returning();
+        await ledger({ action: "profile_set", verdict: null, after: identitySnapshot(after), reason: prefix || null, evidence: { droppedLinks: dropped } });
+      }
+      return { ...base, outcome: "profiled", links: alive.length, droppedLinks: dropped, skippedLocked: tally.skippedLocked, changes: verdict.changes.length };
+    }
+
+    // ── initial
+    const { identity } = verdict;
+    if (kind === "corrected" && candidate != null) {
+      // 사전 확인 (ii): 다른 행이 s2AuthorId 또는 s2IdAliases로 점유 = 행 병합 상황(이번 사이클 밖 §5.2) → 강등.
+      // 술어는 identity-guards.ts 한 벌(T6 setS2 API도 같은 함수 — K 안 2벌 금지).
+      if (await s2IdTakenByOther(tx, candidate, target.authorId)) { kind = "ambiguous"; failedCheck = "taken"; }
+    }
+
+    if (kind === "corrected" && candidate != null) {
+      const norm = normalizeName(row, verdict.canonicalName, verdict.aliases);
+      const s2IdAliases = row.s2AuthorId != null && !row.s2IdAliases.includes(row.s2AuthorId) ? [...row.s2IdAliases, row.s2AuthorId] : row.s2IdAliases;
+      const [after] = await tx.update(authors).set({
+        s2AuthorId: candidate, s2IdAliases, name: norm.name, aliases: norm.aliases, identityVerdict: "corrected",
+        currentAffiliation: verdict.currentAffiliation,
+        // C 컬럼은 null로만(남의 수치·논문 목록을 남기지 않는다 — 다음 주간 수확이 author_fetched_at IS NULL로 채운다).
+        hIndex: null, paperCount: null, citationCount: null, authorFetchedAt: null,
+        s2Affiliations: [], s2Homepage: null, profileSnapshot: null, profileSnapshotAtRefresh: null,
+      }).where(eq(authors.id, target.authorId)).returning();
+      await ledger({ action: "correct", verdict: "corrected", after: identitySnapshot(after), reason: identity.reason,
+        evidence: { candidate, overlap: overlap && { k: overlap.k, n: overlap.n, undecidable: overlap.undecidable }, llmEvidence: identity.evidence, nameRejected: norm.rejected } });
+      // 이 회차엔 절·links를 쓰지 않는다 — select 버킷 2가 다음에 refresh로 첫 프로필을 쓴다.
+      return { ...base, outcome: "corrected", identity: `corrected→${candidate}` };
+    }
+
+    if (kind === "ambiguous") {
+      // 무후보 mismatch·ambiguous·강등: usage(서재 궤적)만 — 서재 재료뿐이라 오인 위험이 없다. definition·links·소속 미저장.
+      // definition 키를 **아예 넘기지 않는다**(Partial — T4): no_change 행조차 남기지 않아 이력이 '정체성 미확정'과 어긋나지 않는다.
+      const tally = await sections({ usage: verdict.sections.usage });
+      const [after] = await tx.update(authors).set({ identityVerdict: "ambiguous" }).where(eq(authors.id, target.authorId)).returning();
+      await ledger({ action: "verify", verdict: "ambiguous", after: identitySnapshot(after), reason: identity.reason,
+        evidence: { candidate, failedCheck, overlap: overlap && { k: overlap.k, n: overlap.n, undecidable: overlap.undecidable }, llmVerdict: identity.verdict, llmEvidence: identity.evidence } });
+      return { ...base, outcome: "ambiguous", identity: "ambiguous", skippedLocked: tally.skippedLocked };
+    }
+
+    // confirmed
+    const norm = normalizeName(row, verdict.canonicalName, verdict.aliases);
+    const tally = await sections(verdict.sections);
+    const [after] = await tx.update(authors).set({
+      identityVerdict: "confirmed", name: norm.name, aliases: norm.aliases,
+      ...(alive.length > 0 ? { links: alive } : {}), // 실측 생존 0건이면 기존값 유지([] 저장 금지)
+      ...(verdict.currentAffiliation != null ? { currentAffiliation: verdict.currentAffiliation } : {}),
+    }).where(eq(authors.id, target.authorId)).returning();
+    await ledger({ action: "verify", verdict: "confirmed", after: identitySnapshot(after), reason: identity.reason,
+      evidence: { llmEvidence: identity.evidence, nameRejected: norm.rejected, droppedLinks: dropped } });
+    return { ...base, outcome: "profiled", identity: "confirmed", links: alive.length, droppedLinks: dropped, skippedLocked: tally.skippedLocked };
+  });
+}
