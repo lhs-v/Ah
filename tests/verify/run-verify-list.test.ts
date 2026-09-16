@@ -6,7 +6,7 @@
 import { describe, it, expect } from "vitest";
 import type { Db } from "@/db/client";
 import { runVerify, countVerifyTargets } from "@/verify/run-verify";
-import type { Verifier, VerifierFactory, VerifierSelection } from "@/verify/verifier";
+import type { Verifier, VerifierDeps, VerifierFactory, VerifierSelection } from "@/verify/verifier";
 
 const dummyDb = {} as unknown as Db;
 
@@ -16,29 +16,55 @@ type StubSpec = {
   /** select가 받은 limit의 기록 — 예산 배분(목록 순서 소진)의 관측 창. */
   selectLimits?: number[];
   failSelect?: boolean;
+  /** 팩토리가 받은 deps의 기록 — 러너가 닫은 기본값(s2AuthorExists)의 관측 창(저자 T3). */
+  depsSeen?: VerifierDeps[];
+  /** parse 빈손(null) 강제 — noteAttempt "unparsed" 경로. */
+  parseNull?: boolean;
+  /** apply가 던진다 — 종 단위 예외 → noteAttempt "failed" 경로. */
+  applyThrows?: boolean;
+  /** apply의 던지지 않는 failed 착지(전이 가드 0행 = 사람 우선) — noteAttempt를 **안** 부르는 경로. */
+  applyFailed?: boolean;
+  /** 옵셔널 훅 2종(저자 스펙 §4.7·§4.8) — 지정한 스텁만 갖는다(미지정 = 벤치마크처럼 훅 없음). */
+  targetNote?: (target: string) => string;
+  noteAttempt?: (target: string, cause: "unparsed" | "failed") => Promise<void>;
 };
 
 /** 대상 = 문자열 슬러그의 최소 스텁 — 컴파일 실험(스펙 §4 검증)의 빈 스텁 검증기와 같은 형상이고,
- *  이 satisfies가 곧 "러너가 계약 멤버만으로 도는가"의 상시 핀이다. */
+ *  이 satisfies가 곧 "러너가 계약 멤버만으로 도는가"의 상시 핀이다. 옵셔널 훅은 조건부 전개 —
+ *  훅 없는 스텁이 곧 "미구현 = 무동작"의 실측 재료다. */
 function stubFactory(spec: StubSpec): VerifierFactory {
-  return () => ({
-    name: spec.name,
-    allowedTools: undefined,
-    async select(_db, limit) {
-      spec.selectLimits?.push(limit);
-      if (spec.failSelect) throw new Error("선별 폭발");
-      // 실물 select 계약 동형: verify 버킷만 limit으로 자른다(auto 버킷은 무제한).
-      return { ...spec.sel, verify: spec.sel.verify.slice(0, Math.max(0, limit)) };
-    },
-    buildPrompt: async (_db, target) => `p-${String(target)}`,
-    parse: (raw) => raw, // 항상 판정 — 파싱 실패 경로는 기존 테스트의 몫
-    apply: async (_db, target) => ({ outcome: "created" as const, slug: String(target), cards: 1 }),
-    applyAutoApprove: async (_db, target) => ({ outcome: "autoApproved" as const, slug: String(target), cards: 1 }),
-    applyAutoReject: async (_db, target) => ({ outcome: "autoRejected" as const, slug: String(target), cards: 1 }),
-    targetLabel: (target) => String(target),
-    cardCount: () => 1,
-    resultLogParts: () => [],
-  }) satisfies Verifier<unknown, unknown>;
+  const { targetNote, noteAttempt } = spec;
+  return (deps) => {
+    spec.depsSeen?.push(deps);
+    return {
+      name: spec.name,
+      allowedTools: undefined,
+      async select(_db, limit) {
+        spec.selectLimits?.push(limit);
+        if (spec.failSelect) throw new Error("선별 폭발");
+        // 실물 select 계약 동형: verify 버킷만 limit으로 자른다(auto 버킷은 무제한).
+        return { ...spec.sel, verify: spec.sel.verify.slice(0, Math.max(0, limit)) };
+      },
+      buildPrompt: async (_db, target) => `p-${String(target)}`,
+      parse: (raw) => (spec.parseNull ? null : raw),
+      async apply(_db, target) {
+        if (spec.applyThrows) throw new Error("인입 폭발");
+        if (spec.applyFailed) {
+          return { outcome: "failed" as const, slug: String(target), cards: 0, failReason: "사람 우선(되돌리기·재검증과 경쟁)" };
+        }
+        return { outcome: "created" as const, slug: String(target), cards: 1 };
+      },
+      applyAutoApprove: async (_db, target) => ({ outcome: "autoApproved" as const, slug: String(target), cards: 1 }),
+      applyAutoReject: async (_db, target) => ({ outcome: "autoRejected" as const, slug: String(target), cards: 1 }),
+      targetLabel: (target) => String(target),
+      cardCount: () => 1,
+      resultLogParts: () => [],
+      ...(targetNote ? { targetNote: (target: unknown) => targetNote(String(target)) } : {}),
+      ...(noteAttempt
+        ? { noteAttempt: (_db: Db, target: unknown, cause: "unparsed" | "failed") => noteAttempt(String(target), cause) }
+        : {}),
+    } satisfies Verifier<unknown, unknown>;
+  };
 }
 
 describe("runVerify — 목록 루프 일반화(검증기 2개 경로)", () => {
@@ -72,9 +98,10 @@ describe("runVerify — 목록 루프 일반화(검증기 2개 경로)", () => {
     expect(logs).toContain("Pass V: beta/b2 — 카드 1장");
     expect(logs).toContain("완료(Pass V) alpha/a1 → 어휘 일치 승인(호출 0)(a1) — 카드 1장");
     expect(logs).toContain("완료(Pass V) beta/b1 → 명부 일치 거절(호출 0)(b1) — 카드 1장");
-    // 선별 로그는 검증기마다 한 줄 — 예산 칸이 그 시점 잔여 예산을 말한다.
-    expect(logs).toContain("V 큐 선별 — 어휘 1·명부 0·검증 2종(예산 5)");
-    expect(logs).toContain("V 큐 선별 — 어휘 0·명부 1·검증 1종(예산 3)");
+    // 선별 로그는 검증기마다 한 줄 — 검증기 이름(저자 T3: 굶김 가시화 — 어느 검증기의 선별인지)과
+    // 그 시점 잔여 예산을 말한다.
+    expect(logs).toContain("V 큐 선별(alpha) — 어휘 1·명부 0·검증 2종(예산 5)");
+    expect(logs).toContain("V 큐 선별(beta) — 어휘 0·명부 1·검증 1종(예산 3)");
   });
 
   it("예산 소진 시 뒤 검증기는 auto 버킷까지 통째로 건너뛴다 — select도 안 부른다(limit 0 게이트와 같은 논리)", async () => {
@@ -138,5 +165,80 @@ describe("countVerifyTargets — 목록 합산", () => {
     aLimits.length = 0; bLimits.length = 0;
     expect(await countVerifyTargets(dummyDb, 1, [a, b])).toBe(2); // 어휘 1 + 검증 1 — beta 몫 없음
     expect(bLimits).toEqual([]);
+  });
+});
+
+describe("runVerify — 러너 로그 2줄·옵셔널 훅 2·deps 1(저자 스펙 §4.7·§4.8 — T3)", () => {
+  it("예산 소진 break 직전에 남은 검증기 이름 목록을 로그한다(굶김 가시화) — 소진 없이 끝나면 그 줄이 없다", async () => {
+    const a = stubFactory({ name: "alpha", sel: { autoApprove: [], autoReject: [], verify: ["a1", "a2"] } });
+    const b = stubFactory({ name: "beta", sel: { autoApprove: [], autoReject: [], verify: ["b1"] } });
+    const c = stubFactory({ name: "gamma", sel: { autoApprove: [], autoReject: [], verify: [] } });
+    const logs: string[] = [];
+    await runVerify(dummyDb, 2, { callLlm: () => "v", log: (m) => logs.push(m) }, [a, b, c]);
+    expect(logs).toContain("예산 소진 — beta·gamma 건너뜀"); // alpha가 2를 다 썼다 — 뒤 둘은 select도 안 한다
+    // 예산이 남아 목록이 자연히 끝나면 소진 로그가 없다(벤치마크 1개 회차의 로그 바이트 불변).
+    const logs2: string[] = [];
+    await runVerify(dummyDb, 5, { callLlm: () => "v", log: (m) => logs2.push(m) }, [a, b, c]);
+    expect(logs2.some((l) => l.startsWith("예산 소진"))).toBe(false);
+  });
+
+  it("진행 로그: targetNote 훅이 있으면 그 설명, 없으면 '카드 N장'(벤치마크 바이트 불변)", async () => {
+    const a = stubFactory({
+      name: "author", sel: { autoApprove: [], autoReject: [], verify: ["ilya"] },
+      targetNote: (t) => `initial · 서재 8편 · 겹침 8/8 (${t})`,
+    });
+    const b = stubFactory({ name: "beta", sel: { autoApprove: [], autoReject: [], verify: ["b1"] } });
+    const logs: string[] = [];
+    await runVerify(dummyDb, 5, { callLlm: () => "v", log: (m) => logs.push(m) }, [a, b]);
+    expect(logs).toContain("Pass V: author/ilya — initial · 서재 8편 · 겹침 8/8 (ilya)");
+    expect(logs).toContain("Pass V: beta/b1 — 카드 1장");
+  });
+
+  it("noteAttempt 훅: 파싱 실패(unparsed)·종 단위 예외(failed) 두 경로에서 불리고, 던지지 않는 failed 착지(사람 우선)에는 안 불린다", async () => {
+    const seen: [string, string][] = [];
+    const note = async (t: string, cause: "unparsed" | "failed") => { seen.push([t, cause]); };
+    const a = stubFactory({ name: "alpha", sel: { autoApprove: [], autoReject: [], verify: ["a1"] }, parseNull: true, noteAttempt: note });
+    const b = stubFactory({ name: "beta", sel: { autoApprove: [], autoReject: [], verify: ["b1"] }, applyThrows: true, noteAttempt: note });
+    const c = stubFactory({ name: "gamma", sel: { autoApprove: [], autoReject: [], verify: ["c1"] }, applyFailed: true, noteAttempt: note });
+    const tally = await runVerify(dummyDb, 9, { callLlm: () => "v" }, [a, b, c]);
+    expect(seen).toEqual([["a1", "unparsed"], ["b1", "failed"]]); // c1(가드 0행 = 사람 우선)은 재시도가 아니다
+    expect(tally.vUnparsed).toBe(1);
+    expect(tally.failedV).toBe(2); // 예외 1 + failed 착지 1 — 합산 한 칸(기존 계약 불변)
+  });
+
+  it("noteAttempt 미구현(벤치마크형 빈 스텁)이면 무동작 — 파싱 실패·예외 경로 집계가 전과 같다", async () => {
+    const a = stubFactory({ name: "alpha", sel: { autoApprove: [], autoReject: [], verify: ["a1"] }, parseNull: true });
+    const b = stubFactory({ name: "beta", sel: { autoApprove: [], autoReject: [], verify: ["b1"] }, applyThrows: true });
+    const logs: string[] = [];
+    const tally = await runVerify(dummyDb, 9, { callLlm: () => "v", log: (m) => logs.push(m) }, [a, b]);
+    expect(tally.vUnparsed).toBe(1);
+    expect(tally.failedV).toBe(1);
+    expect(logs.some((l) => l.startsWith("재시도 기록 실패"))).toBe(false);
+  });
+
+  it("noteAttempt 훅이 던져도 집계·회차는 산다 — 삼키고 '재시도 기록 실패 <ref>' 로그만(실패를 두 번 세지 않는다)", async () => {
+    const a = stubFactory({
+      name: "alpha", sel: { autoApprove: [], autoReject: [], verify: ["a1"] }, parseNull: true,
+      noteAttempt: async () => { throw new Error("verify_attempts UPDATE 실패"); },
+    });
+    const b = stubFactory({ name: "beta", sel: { autoApprove: [], autoReject: [], verify: ["b1"] } });
+    const logs: string[] = [];
+    const tally = await runVerify(dummyDb, 9, { callLlm: () => "v", log: (m) => logs.push(m) }, [a, b]);
+    expect(tally.vUnparsed).toBe(1);
+    expect(tally.failedV).toBe(0); // 훅 실패는 실패 칸이 아니다 — 대상은 이미 파싱 실패로 셌다
+    expect(tally.vCreated).toBe(1); // 뒤 검증기 진행(회차 생존)
+    expect(logs.some((l) => l.startsWith("재시도 기록 실패 alpha/a1:"))).toBe(true);
+  });
+
+  it("VerifierDeps.s2AuthorExists: 주입값이 그대로 흐르고, 미주입이면 러너가 기본값(함수)을 닫는다 — countVerifyTargets도 같은 닫기", async () => {
+    const seen: VerifierDeps[] = [];
+    const a = stubFactory({ name: "alpha", sel: { autoApprove: [], autoReject: [], verify: [] }, depsSeen: seen });
+    const injected = async () => true;
+    await runVerify(dummyDb, 1, { callLlm: () => "v", s2AuthorExists: injected }, [a]);
+    expect(seen[0].s2AuthorExists).toBe(injected);
+    await runVerify(dummyDb, 1, { callLlm: () => "v" }, [a]);
+    expect(typeof seen[1].s2AuthorExists).toBe("function"); // 기본값(s2AuthorDetails 기반) — **호출하지 않는다**(실 네트워크 0)
+    await countVerifyTargets(dummyDb, 1, [a]);
+    expect(typeof seen[2].s2AuthorExists).toBe("function"); // "대상 0건" 셈과 본 실행이 같은 deps를 닫는다
   });
 });

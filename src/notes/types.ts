@@ -216,15 +216,12 @@ function toPassDSection(v: unknown): PassDSectionOutput {
 
 /** 링크 kind의 런타임 검증 집합. `readonly K[]`가 아니라 `Record<K, true>`인 이유: 배열 타입은 SSOT에
  *  kind가 늘어도 옛 4종 배열이 그대로 만족해 드리프트가 조용하다 — 전 키를 강제하는 형태만 tsc가 잡는다
- *  (위 PASS_D 절 어휘·prompts.ts의 라벨 맵과 같은 규율). */
+ *  (위 PASS_D 절 어휘·prompts.ts의 라벨 맵과 같은 규율). schema의 BENCHMARK_LINK_KINDS를 **값**으로 못
+ *  가져오는 이유는 이 파일 헤더(클라이언트 번들)다 — 그래서 목록은 아래 Object.keys로 여기서 파생한다. */
 const BENCHMARK_LINK_KIND_SET: Record<BenchmarkLinkKind, true> = {
   official: true, hf: true, github: true, paper: true,
 };
-
-function isBenchmarkLinkKind(v: unknown): v is BenchmarkLinkKind {
-  // 인덱스 접근은 프로토타입 체인을 탄다("toString"이 함수를 돌려준다) — `=== true`까지 봐야 안전하다.
-  return typeof v === "string" && (BENCHMARK_LINK_KIND_SET as Record<string, unknown>)[v] === true;
-}
+const BENCHMARK_LINK_KINDS_RUNTIME = Object.keys(BENCHMARK_LINK_KIND_SET) as readonly BenchmarkLinkKind[];
 
 /** http(s)만 통과 — LLM이 지어내기 쉬운 상대경로·프로토콜 생략·비웹 스킴(javascript: 등)을 막는다. */
 function isHttpUrl(v: string): boolean {
@@ -237,28 +234,41 @@ function isHttpUrl(v: string): boolean {
 }
 
 /**
- * links 배열 읽기. **reason 없는 항목은 버린다** — 근거 없는 링크 금지(Pass B `toProposal`의 quotes
- * 강제와 동형·schema.ts links 컬럼 주석의 "파서가 강제"가 이 자리다). kind가 SSOT 밖이거나 url이
- * http(s)가 아닌 항목도 버린다. 비배열·부재는 null(무응답) — 걸러서 남은 것이 없으면 [](탐색했는데
- * 전부 무효/못 찾음)로, 두 갈래를 가른다(구분의 소비처는 PassDOutput 도크).
- *
- * export인 이유(검증 라인 V-Task 2): 벤치마크 검증기의 verdict 파서(src/verify/benchmark/parse.ts —
- * 스펙 §4 "links 파서는 Pass D의 parseBenchmarkLinks 재사용")가 같은 links 규율로 읽는다.
+ * links 배열 읽기 — **kind 집합 인자화**(저자 스펙 §4.4: 저자 검증기 파서가 AUTHOR_LINK_KINDS로 같은
+ * 규율을 쓴다 — src/verify/author/parse.ts, T5). 규율: **reason 없는 항목은 버린다**(근거 없는 링크 금지
+ * — Pass B `toProposal`의 quotes 강제와 동형·schema.ts links 컬럼 주석의 "파서가 강제"가 이 자리다).
+ * `kinds` 밖 kind·http(s) 아닌 url도 버린다. 비배열·부재는 null(무응답) — 걸러서 남은 것이 없으면
+ * [](탐색했는데 전부 무효/못 찾음)로, 두 갈래를 가른다(구분의 소비처는 PassDOutput 도크).
+ * `kinds.includes`는 프로토타입 체인을 안 탄다("toString"은 kinds에 없으니 탈락 — 옛 Record 인덱스
+ * 접근의 `=== true` 방어와 같은 결과, tests/notes/pass-d-parse.test.ts 프로토타입 키 단언이 핀).
+ * 순수 함수·클라 번들 안전(헤더 규율 — 값 import 0). 저자 kinds는 서버 전용 파서가 schema 값으로 넘긴다.
  */
-export function parseBenchmarkLinks(v: unknown): PassDBenchmarkLink[] | null {
+export function parseLinks<K extends string>(
+  v: unknown,
+  kinds: readonly K[],
+): { kind: K; url: string; reason: string }[] | null {
   if (!Array.isArray(v)) return null;
-  const out: PassDBenchmarkLink[] = [];
+  const out: { kind: K; url: string; reason: string }[] = [];
   for (const item of v) {
     const l = item as { kind?: unknown; url?: unknown; reason?: unknown } | null;
     if (l == null || typeof l !== "object") continue;
     const reason = typeof l.reason === "string" ? l.reason.trim() : "";
     if (reason === "") continue;
-    if (!isBenchmarkLinkKind(l.kind)) continue;
+    if (typeof l.kind !== "string" || !(kinds as readonly string[]).includes(l.kind)) continue;
     const url = typeof l.url === "string" ? l.url.trim() : "";
     if (!isHttpUrl(url)) continue;
-    out.push({ kind: l.kind, url, reason });
+    out.push({ kind: l.kind as K, url, reason });
   }
   return out;
+}
+
+/**
+ * 벤치마크 links 파서 — `parseLinks(v, 벤치마크 4종)`의 래퍼(저자 T3에서 일반화 — 바이트 동일 동작:
+ * tests/notes/pass-d-parse.test.ts·tests/verify/benchmark-parse.test.ts 무변이 증명). export인 이유(검증 라인
+ * V-Task 2): 벤치마크 검증기의 verdict 파서(src/verify/benchmark/parse.ts)가 같은 links 규율로 읽는다.
+ */
+export function parseBenchmarkLinks(v: unknown): PassDBenchmarkLink[] | null {
+  return parseLinks(v, BENCHMARK_LINK_KINDS_RUNTIME);
 }
 
 /**

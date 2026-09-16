@@ -14,10 +14,14 @@
  * | 인입 `apply(db, target, verdict)` | 판정의 적용(모든 쓰기)을 **한 트랜잭션**으로. 실패 시 전체 롤백 → 대상이 다음 회차에 재선정. 외부 의존(HTTP 실측 등)은 검증기 조립 시점에 닫는다(주입 — 계약 시그니처에 안 실린다). 반환은 공통 `VerifyOutcome`(러너 집계 재료). |
  * | auto 인입 `applyAutoApprove`/`applyAutoReject`(db, target) | 선별 auto 2버킷의 *실행*(호출 0) — E-Task 3에서 계약 승격(전에는 run-verify가 applyBenchmarkAuto*를 직수입). 인입과 같은 트랜잭션·반환 규율. |
  * | 로그 훅 `targetLabel`·`cardCount`·`resultLogParts` | 러너 로그의 검증기별 재료: 대상 식별자(로그 접두는 러너가 `name/label`로 조립 — kind 접두 규율의 단일 자리)·카드 수(진행 로그)·요약 키 밖 확장 관측(droppedLinks류 — 결과 로그 뒤에 이어 붙는 조각들). **훅은 던지지 않아야 한다** — 던지면 러너가 그 단위(대상)만 실패로 착지시킨다(격리 — 회차·다른 검증기는 산다). 조립(팩토리)도 같은 규율 — 던지면 그 검증기만 스킵된다. |
+ * | (옵셔널) `targetNote`·`noteAttempt` | 저자 스펙 §4.7·§4.8에서 추가. `targetNote(target)`은 진행 로그의 대상 설명(없으면 러너가 "카드 N장"), `noteAttempt(db, target, cause)`는 재시도 기록(파싱 실패·종 단위 예외 두 경로에서 러너가 try로 감싸 호출 — 저자: `verify_attempts + 1`). **미구현 = 무동작·로그 바이트 불변**(벤치마크). |
  *
- * **수렴은 카드 상태 전이가 담보한다**(스펙 §3): 대상이 approved/rejected로 전이되면 select에서
- * 빠진다. 파싱 실패는 pending 유지 — 다음 회차 재시도되지만 회차 예산이 상한이고, 인박스에 그대로
- * 보이므로 사람이 수동 승인/거절로 언제든 탈출시킬 수 있다(무한 루프 없음·조용한 유실 없음).
+ * **수렴은 대상 상태 전이가 담보한다**(검증 라인 스펙 §3 · 저자 스펙 §4.7) — 카드 status 전이(벤치마크:
+ * approved/rejected로 전이되면 select에서 빠진다) **또는 엔티티 행 마커**(저자: identity_checked_at·
+ * profile_refresh_requested_at·profile_snapshot_at_refresh)가 그 자리다. 파싱 실패는 대상을 그대로 둔다 —
+ * 다음 회차 재시도되지만 회차 예산이 상한이고, 카드는 인박스 수동 승인/거절로, 엔티티 행은 `noteAttempt`
+ * 훅의 재시도 카운터(select 술어 `verify_attempts < 3`)와 화면 버튼(0 리셋)으로 사람이 언제든 탈출시킬 수
+ * 있다(무한 루프 없음·조용한 유실 없음).
  */
 import type { Db } from "@/db/client";
 // 순환 없음: benchmark/factory는 이 파일에서 **타입만** 가져간다(import type — 런타임에 지워진다).
@@ -42,11 +46,14 @@ export type VerifierSelection<T> = {
  * originPaper→vOriginPaper · rejected→vRejected · autoApproved→vAutoApproved · failed→failedV.
  * **예외 1곳: autoRejected→vListRejected** — 요약·로그 어휘는 "명부"(passVDoneLine의 "명부 f" —
  * 거절 명부 적중)이고, 내부 outcome은 선별 버킷 이름(autoReject)과 짝을 맞춘다.
- * 검증기별 요약 키 분리(vCreated류를 kind별 칸으로)는 둘째 검증기 스펙의 몫으로 명시 이월(확장 준비
- * 스펙 §4⑦) — 지금은 전 검증기의 outcome이 같은 칸에 합산된다.
+ * 저자 검증기(저자 스펙 §4.6 — E3 이월 "요약 키 공용 합산" 해소): profiled→vProfiled(confirmed 최초·
+ * refresh 완료) · corrected→vCorrected(id 재지정·프로필 보류) · ambiguous→vAmbiguous. failedV·vUnparsed는
+ * 공용 유지(단위 "대상 1종 = 호출 1회" 동일 — 로그 ref `author/<slug>`가 kind를 말한다).
+ * 어휘 확장의 tsc 자리: run-verify.ts OUTCOME_KEY(satisfies)·passVTargetLine 라벨 Record.
  */
 export type VerifyOutcomeKind =
-  | "created" | "folded" | "originPaper" | "rejected" | "autoApproved" | "autoRejected" | "failed";
+  | "created" | "folded" | "originPaper" | "rejected" | "autoApproved" | "autoRejected" | "failed"
+  | "profiled" | "corrected" | "ambiguous";
 
 /**
  * apply 계열(인입·auto 인입)의 공통 반환 — 러너 집계·로그의 재료(스펙 §4②). 검증기별 확장 정보
@@ -88,18 +95,37 @@ export type Verifier<T, V> = {
    *  로그 훅 3종(targetLabel·cardCount·resultLogParts)은 **던지지 않아야 한다** — 던지면 러너의 종
    *  단위 try가 그 대상만 실패로 착지시킨다(무던짐 계약의 관통 방지 — E-Task 3 리뷰 minor 2). */
   targetLabel(target: T): string;
-  /** 대상의 카드 수 — 진행 로그("카드 N장") 재료. 검증 대상은 인박스 카드 그룹이라는 공통 형상. */
+  /** 대상의 단위 수(카드/논문 — 벤치마크는 인박스 카드 그룹, 저자는 서재 논문 수) — 진행 로그
+   *  "카드 N장" 재료(targetNote 훅이 없을 때). */
   cardCount(target: T): number;
   /** 결과 로그 뒤에 이어 붙는 검증기별 확장 조각(요약 키 밖 관측 — 벤치마크의 droppedLinks류).
    *  러너는 자기 검증기의 apply가 돌려준 결과를 그대로 넘긴다(구체 타입은 메서드 이변성으로 좁힌다). */
   resultLogParts(result: VerifyOutcome): string[];
+  /** (옵셔널 — 저자 스펙 §4.8) 진행 로그의 대상 설명. 있으면 "Pass V: <ref> — <targetNote>"(저자:
+   *  "initial · 서재 8편 · 겹침 8/8"), 없으면 러너가 "카드 N장"(cardCount)을 쓴다 — 벤치마크 미구현 =
+   *  로그 바이트 불변. 로그 훅 3종과 같은 무던짐 계약(러너 try 안에서 호출). */
+  targetNote?(target: T): string;
+  /** (옵셔널 — 저자 스펙 §4.7) 재시도 기록 훅. 러너가 **두 경로**에서 부른다: 파서 빈손(cause
+   *  "unparsed")·종 단위 예외(cause "failed" — callLlm·buildPrompt·apply 던짐). 저자 구현은 롤백된
+   *  트랜잭션 밖 단일 문장 `UPDATE authors SET verify_attempts = verify_attempts + 1`(select 술어
+   *  `< 3`이 기아를 끝낸다). apply의 **던지지 않는** failed 착지(전이 가드 0행 = 사람 우선)에는 부르지
+   *  않는다 — 사람이 이긴 것은 실패가 아니다. 훅 자체의 예외는 러너가 삼키고 로그만 남긴다(훅이
+   *  회차를 죽이거나 실패를 두 번 세면 안 된다). 미구현 = 무동작. */
+  noteAttempt?(db: Db, target: T, cause: "unparsed" | "failed"): Promise<void>;
 };
 
-/** 검증기 조립에 주입되는 외부 의존 묶음 — 러너가 실전 기본값(defaultHttpCheck)을 닫아 넘기고,
- *  테스트는 스텁을 꽂는다. 둘째 검증기의 새 의존은 여기 필드로 늘린다(옵셔널·기본값은 러너 몫). */
+/** 검증기 조립에 주입되는 외부 의존 묶음 — 러너가 실전 기본값(defaultHttpCheck·s2AuthorExists)을 닫아
+ *  넘기고, 테스트는 스텁을 꽂는다. 새 의존은 여기 필드로 늘린다(옵셔널·기본값은 러너 몫). */
 export type VerifierDeps = {
-  /** URL 생사 실측 — true=2xx/3xx. **던지지 않는 계약**(benchmark/apply.ts BenchmarkApplyDeps 도크). */
+  /** URL 생사 실측 — true=2xx/3xx. **던지지 않는 계약**(benchmark/apply.ts BenchmarkApplyDeps 도크).
+   *  실전 조립은 src/verify/http-check.ts(저자 스펙 §10 — 둘째 소비자가 생겨 공용 승격). */
   httpCheck: (url: string) => Promise<boolean>;
+  /** S2 저자 id 실재 확인(저자 검증기 mismatch 후보 사전 확인 (i) — 저자 스펙 §5.1). 러너 기본값은
+   *  `s2AuthorDetails(id) != null`(K→C 수입 1건 — §1 경계 등재는 T8). 404 = false. 그 밖의 S2 오류는
+   *  httpCheck와 달리 **던진다**(s2Get 계약 통과) — 일시 장애를 "실재 없음"으로 오판해 ambiguous로
+   *  영구 착지시키지 않고 종 단위 실패(failedV + noteAttempt "failed")로 재시도에 맡긴다. 옵셔널인
+   *  이유: 벤치마크 팩토리(BenchmarkApplyDeps)는 httpCheck만 알고, 러너가 항상 닫아 넘긴다. */
+  s2AuthorExists?: (id: string) => Promise<boolean>;
 };
 
 /** 팩토리 시그니처 — 인스턴스가 아니라 팩토리인 이유: 인스턴스 목록은 조립 시점에 의존이 닫혀

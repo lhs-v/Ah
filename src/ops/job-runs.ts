@@ -63,13 +63,15 @@ export type NoteRunSummary = {
   dCreated: number; dUpdated: number; dNoChange: number;
   dUnparsed: number; dIdentical: number; dSkippedLocked: number;
   dSectionSumMismatch: number;
-  /** 검증 큐(V — 신규 벤치마크 제안 자동 검증) — `PassVTally`를 그대로 펼친 것(verify/run-verify.ts).
-   *  outcome→키 매핑의 원천은 verify/verifier.ts VerifyOutcomeKind 도크(E-Task 3에서 apply.ts에서 승격)
-   *  (autoRejected→vListRejected 예외 포함). 이 키 확장은 검증 라인 플랜 V-Task 5의 의식적 계약
-   *  변경이다 — 트립와이어(tests/ops/job-runs.test.ts summarizeRun V 칸)를 같은 커밋에서 갱신했다. */
+  /** 검증 큐(V — 신규 벤치마크 제안 자동 검증 + 저자 정체성·프로필) — `PassVTally`를 그대로 펼친 것
+   *  (verify/run-verify.ts). outcome→키 매핑의 원천은 verify/verifier.ts VerifyOutcomeKind 도크
+   *  (autoRejected→vListRejected 예외 포함). 키 확장은 의식적 계약 변경이다 — 트립와이어
+   *  (tests/ops/job-runs.test.ts summarizeRun V 칸)를 같은 커밋에서 갱신했다(V-Task 5 → 저자 T3). */
   targetsV: number; doneV: number; failedV: number;
   vCreated: number; vFolded: number; vOriginPaper: number; vRejected: number;
   vAutoApproved: number; vListRejected: number; vUnparsed: number;
+  /** 저자 검증기 칸(저자 스펙 §4.6 — "요약 키 공용 합산" 이월 해소). failedV·vUnparsed는 공용. */
+  vProfiled: number; vCorrected: number; vAmbiguous: number;
   /** 그 회차의 선택 */
   pass: string; model: string; effort: string;
 };
@@ -145,6 +147,11 @@ export function summarizeRun(summary: Record<string, unknown>): string {
   pick("doneA", "Pass A");
   pick("doneB", "Pass B");
   pick("doneV", "Pass V"); // V 큐(신규 벤치마크 제안 검증) — 착지한 종수(검증 라인 V-Task 5)
+  // 저자 검증기(저자 스펙 §4.6) — doneV에 합산되지만 판정 종류가 벤치마크와 달라 칸을 가른다(단위가
+  // 다른 숫자는 갈라 둔다 규율). 벤치마크만 도는 회차는 전부 0이라 줄이 안 바뀐다(0 칸은 안 싣는다).
+  pick("vProfiled", "저자 프로필");
+  pick("vCorrected", "저자 교정");
+  pick("vAmbiguous", "저자 모호");
   pick("doneD", "Pass D");
   pick("failed", "실패"); // 논문(A·B) 실패. 지금은 notes 잡만 이 키를 남긴다.
   pick("failedV", "Pass V 실패");

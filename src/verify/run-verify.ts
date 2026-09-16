@@ -17,8 +17,10 @@
  *
  * **이 러너는 검증기를 모른다** — T·V 불문 계약(verifier.ts)의 조각만 잇고, 로그의 kind 접두
  * (`name/targetLabel`)·집계(VerifyOutcome→요약 키)·예산 배분만 소유한다. 벤치마크 구체 조립
- * (createBenchmarkVerifier·defaultHttpCheck)은 E-Task 3에서 benchmark/factory.ts로 이사했고, 실전
- * 의존의 기본값을 닫는 자리(deps.httpCheck ?? defaultHttpCheck)만 여기 남는다.
+ * (createBenchmarkVerifier)은 E-Task 3에서 benchmark/factory.ts로 이사했고, 실전 의존의 기본값을 닫는
+ * 자리(closeVerifierDeps — httpCheck는 src/verify/http-check.ts, s2AuthorExists는 ingest/semantic-scholar
+ * 수입)만 여기 남는다. 저자 T3(저자 스펙 §4.7·§4.8): 옵셔널 훅 2종(targetNote·noteAttempt)의 호출 자리와
+ * 굶김 가시화 로그 2줄(선별 줄의 검증기 이름·예산 소진 시 건너뛴 이름 목록)이 이 파일에 추가됐다.
  */
 import type { Db } from "@/db/client";
 import {
@@ -26,7 +28,8 @@ import {
   type Verifier, type VerifierDeps, type VerifierFactory, type VerifierSelection,
   type VerifyOutcome, type VerifyOutcomeKind,
 } from "@/verify/verifier";
-import { defaultHttpCheck } from "@/verify/benchmark/factory";
+import { defaultHttpCheck } from "@/verify/http-check";
+import { s2AuthorDetails } from "@/ingest/semantic-scholar";
 import { formatRunError } from "@/ops/job-runs";
 
 export type RunVerifyDeps = {
@@ -35,17 +38,36 @@ export type RunVerifyDeps = {
   callLlm: (prompt: string, allowedTools?: readonly string[]) => string;
   /** 진행 로그. LLM 호출 **전에** 대상을 찍는다(D 동형 — 어느 종에서 멈췄는지 보여야 한다). */
   log?: (msg: string) => void;
-  /** URL 생사 실측 — 미지정이면 defaultHttpCheck(실전 조립·benchmark/factory.ts). 테스트 스텁 자리. */
+  /** URL 생사 실측 — 미지정이면 defaultHttpCheck(실전 조립·src/verify/http-check.ts). 테스트 스텁 자리. */
   httpCheck?: (url: string) => Promise<boolean>;
+  /** S2 저자 id 실재 확인 — 미지정이면 s2AuthorDetails(id) != null(verifier.ts VerifierDeps 도크 — 404만
+   *  false, 그 밖의 S2 오류는 던져 종 단위 실패로). 테스트 스텁 자리(실 네트워크 0). */
+  s2AuthorExists?: (id: string) => Promise<boolean>;
 };
+
+/** VerifierDeps.s2AuthorExists의 실전 기본값 — K→C 수입 1건(저자 스펙 §10 §1 경계). s2AuthorDetails는
+ *  404를 null로 돌려주고 그 밖의 S2 오류는 던진다(semantic-scholar.ts s2Get) → 그 계약을 통과시킨다. */
+function defaultS2AuthorExists(id: string): Promise<boolean> {
+  return s2AuthorDetails(id).then((d) => d != null);
+}
+
+/** 러너 의존 → 검증기 의존 닫기. runVerify·countVerifyTargets가 **같은 함수**로 닫는다 — 두 자리가 다른
+ *  기본값을 닫으면 "대상 0건" 셈(note-run 게이트)과 본 실행의 조립이 어긋날 수 있다. */
+function closeVerifierDeps(deps: Pick<RunVerifyDeps, "httpCheck" | "s2AuthorExists">): VerifierDeps {
+  return {
+    httpCheck: deps.httpCheck ?? defaultHttpCheck,
+    s2AuthorExists: deps.s2AuthorExists ?? defaultS2AuthorExists,
+  };
+}
 
 /**
  * 회차 합계 — `job_runs.summary`에 그대로 실린다(키 이름이 계약 — `NoteRunSummary`가 잡는다).
  * outcome→키 매핑의 원천은 verifier.ts VerifyOutcomeKind 도크(**autoRejected→vListRejected** 예외
  * 포함 — 요약·로그 어휘는 "명부"). vUnparsed(파싱 실패 — pending 유지·재선정)와 failedV(예외 +
  * apply의 던지지 않는 failed 착지 **합산 한 칸**)는 뜻이 달라 안 섞는다: 깨끗한 회차에서
- * targetsV = doneV + failedV + vUnparsed. **키 집합은 전 검증기 공용**(확장 준비 스펙 §4⑦ —
- * 검증기별 칸 분리는 둘째 검증기 스펙으로 명시 이월).
+ * targetsV = doneV + failedV + vUnparsed. 저자 3칸(vProfiled·vCorrected·vAmbiguous — 저자 스펙 §4.6)은
+ * doneV에 합산되되 판정 종류가 벤치마크와 달라 칸을 가른다(E3 이월 "공용 합산" 해소); failedV·
+ * vUnparsed는 공용 유지(단위 동일 — 로그 ref가 kind를 말한다).
  */
 export type PassVTally = {
   targetsV: number;
@@ -58,6 +80,9 @@ export type PassVTally = {
   vAutoApproved: number;
   vListRejected: number;
   vUnparsed: number;
+  vProfiled: number;
+  vCorrected: number;
+  vAmbiguous: number;
 };
 
 export function emptyPassVTally(targetsV: number): PassVTally {
@@ -65,6 +90,7 @@ export function emptyPassVTally(targetsV: number): PassVTally {
     targetsV, doneV: 0, failedV: 0,
     vCreated: 0, vFolded: 0, vOriginPaper: 0, vRejected: 0,
     vAutoApproved: 0, vListRejected: 0, vUnparsed: 0,
+    vProfiled: 0, vCorrected: 0, vAmbiguous: 0,
   };
 }
 
@@ -73,6 +99,7 @@ export function emptyPassVTally(targetsV: number): PassVTally {
 const OUTCOME_KEY = {
   created: "vCreated", folded: "vFolded", originPaper: "vOriginPaper",
   rejected: "vRejected", autoApproved: "vAutoApproved", autoRejected: "vListRejected",
+  profiled: "vProfiled", corrected: "vCorrected", ambiguous: "vAmbiguous", // 저자(저자 스펙 §4.6)
 } as const satisfies Record<Exclude<VerifyOutcomeKind, "failed">, keyof PassVTally>;
 
 export function addPassVResult(t: PassVTally, r: VerifyOutcome): PassVTally {
@@ -93,11 +120,16 @@ export function addPassVUnparsed(t: PassVTally): PassVTally {
 
 /** 회차 로그 1줄(스펙 §3 관측 — 칸 구성은 플랜 V-Task 5 문구가 정본: 스펙의 여섯 칸에 '어휘' 칸을
  *  더한 일곱 칸). 파싱 실패는 있을 때만 잇는다 — 없는데 매번 찍으면 소음이고, 있는데 안 찍으면
- *  재선정 루프(다음 회차 같은 대상 재호출)가 로그에서 안 보인다. */
+ *  재선정 루프(다음 회차 같은 대상 재호출)가 로그에서 안 보인다. 저자 3칸(저자 스펙 §4.6)도 같은
+ *  관례(각각 >0일 때만) — 벤치마크만 도는 회차의 로그 바이트를 바꾸지 않는다. */
 export function passVDoneLine(t: PassVTally): string {
-  const base = `검증 ${t.targetsV}종: 생성 ${t.vCreated}·접힘 ${t.vFolded}·원논문 ${t.vOriginPaper}`
+  let line = `검증 ${t.targetsV}종: 생성 ${t.vCreated}·접힘 ${t.vFolded}·원논문 ${t.vOriginPaper}`
     + `·거절 ${t.vRejected}·어휘 ${t.vAutoApproved}·명부 ${t.vListRejected}·실패 ${t.failedV}`;
-  return t.vUnparsed > 0 ? `${base}·파싱실패 ${t.vUnparsed}` : base;
+  if (t.vUnparsed > 0) line += `·파싱실패 ${t.vUnparsed}`;
+  if (t.vProfiled > 0) line += `·프로필 ${t.vProfiled}`;
+  if (t.vCorrected > 0) line += `·교정 ${t.vCorrected}`;
+  if (t.vAmbiguous > 0) line += `·모호 ${t.vAmbiguous}`;
+  return line;
 }
 
 /**
@@ -115,6 +147,7 @@ export function passVTargetLine(ref: string, r: VerifyOutcome, extras: readonly 
   const label: Record<Exclude<VerifyOutcomeKind, "failed">, string> = {
     created: "생성", folded: "접힘", originPaper: "원논문", rejected: "거절",
     autoApproved: "어휘 일치 승인(호출 0)", autoRejected: "명부 일치 거절(호출 0)",
+    profiled: "프로필", corrected: "교정", ambiguous: "모호", // 저자(저자 스펙 §4.6) — kind는 ref가 말한다
   };
   return [`완료(Pass V) ${ref} → ${label[r.outcome]}(${r.slug}) — 카드 ${r.cards}장`, ...extras].join("·");
 }
@@ -131,7 +164,7 @@ export async function countVerifyTargets(
   factories: readonly VerifierFactory[] = VERIFIER_FACTORIES,
 ): Promise<number> {
   if (limit <= 0) return 0;
-  const verifierDeps: VerifierDeps = { httpCheck: defaultHttpCheck };
+  const verifierDeps = closeVerifierDeps({});
   let budget = limit;
   let count = 0;
   for (const factory of factories) {
@@ -159,6 +192,8 @@ export async function countVerifyTargets(
  * limit<=0이면 아무것도 안 한다 — auto 버킷 즉시 처리도 '산출'이라(정책 0 = 검수 전 배치 방지·
  * run-budget "0이면 V 큐를 아예 돌지 않는다") 예산 게이트가 큐 전체를 닫는다.
  * `factories`는 테스트 전용 주입(목록 순회·예산 소진·격리의 결정 검증) — 실전(note-run)은 기본값.
+ * 예산 소진 break는 남은 검증기 이름을 로그한다(저자 스펙 §4.8 — 목록 순서 기아의 유일한 관측 창).
+ * 옵셔널 훅 targetNote·noteAttempt의 호출 자리(둘 다 try 안·noteAttempt 예외는 삼킨다).
  */
 export async function runVerify(
   db: Db,
@@ -167,12 +202,37 @@ export async function runVerify(
   factories: readonly VerifierFactory[] = VERIFIER_FACTORIES,
 ): Promise<PassVTally> {
   if (limit <= 0) return emptyPassVTally(0);
-  const verifierDeps: VerifierDeps = { httpCheck: deps.httpCheck ?? defaultHttpCheck };
+  const verifierDeps = closeVerifierDeps(deps);
   let tally = emptyPassVTally(0);
   let budget = limit;
 
-  for (const factory of factories) {
-    if (budget <= 0) break; // 예산 소진 — 뒤 검증기는 auto 버킷까지 건너뛴다(헤더의 게이트 논리)
+  // 재시도 기록 훅(저자 스펙 §4.7) — 옵셔널이라 미구현(벤치마크)이면 무동작. 훅의 예외는 **여기서 끝난다**
+  // (삼키고 로그만): 훅이 던져 tally를 한 번 더 실패로 세거나 회차를 죽이면 "던지지 않는 계약"의 관통이다.
+  // 저자 구현은 롤백된 트랜잭션 밖 단일 문장(verify_attempts + 1)이라 실패해도 다음 회차가 같은 대상을
+  // 다시 집을 뿐이다(기아 상한은 그때 센다).
+  const noteAttempt = async (
+    v: Verifier<unknown, unknown>, target: unknown, cause: "unparsed" | "failed", ref: string,
+  ): Promise<void> => {
+    try {
+      await v.noteAttempt?.(db, target, cause);
+    } catch (e) {
+      deps.log?.(`재시도 기록 실패 ${ref}: ${formatRunError(e)}`);
+    }
+  };
+
+  for (let i = 0; i < factories.length; i++) {
+    const factory = factories[i];
+    if (budget <= 0) {
+      // 예산 소진 — 뒤 검증기는 auto 버킷까지 건너뛴다(헤더의 게이트 논리). 굶김을 로그가 말한다(저자 스펙
+      // §4.8 — 목록 순서 기아의 관측 창; /status 대기 카드는 T8). 이름은 조립(팩토리 호출)로만 얻는다 —
+      // 조립은 값싼 클로저이고 select는 부르지 않는다(순수·예산 무소비). 조립이 던지는 검증기는 '?'
+      // (식별 불가여도 건너뜀 사실은 남는다 — 선별 실패 로그의 폴백과 같은 규율).
+      const skipped = factories.slice(i).map((f) => {
+        try { return f(verifierDeps).name; } catch { return "?"; }
+      });
+      deps.log?.(`예산 소진 — ${skipped.join("·")} 건너뜀`);
+      break;
+    }
     // 검증기 단위 격리(V-Task 5 리뷰 minor 1 → E-Task 3 리뷰 minor 1·2 확장) — 조립(factory)·선별은
     // 종 단위 try 밖이던 던짐 지점이다: 여기서 던지면 러너의 recordRun이 회차 summary를 {error}로
     // 대체해 **이미 끝난 A·B 집계가 이력에서 사라진다**. 격리를 러너(scripts/ — 테스트가 못 닿는다)가
@@ -194,8 +254,9 @@ export async function runVerify(
       ...tally,
       targetsV: tally.targetsV + sel.autoApprove.length + sel.autoReject.length + sel.verify.length,
     };
+    // 선별 줄에 검증기 이름(저자 스펙 §4.8 — 둘째 검증기부터 어느 선별인지 식별). 예산 칸은 그 시점 잔여.
     deps.log?.(
-      `V 큐 선별 — 어휘 ${sel.autoApprove.length}·명부 ${sel.autoReject.length}·검증 ${sel.verify.length}종(예산 ${budget})`,
+      `V 큐 선별(${verifier.name}) — 어휘 ${sel.autoApprove.length}·명부 ${sel.autoReject.length}·검증 ${sel.verify.length}종(예산 ${budget})`,
     );
 
     // 1. auto 버킷 — LLM 없이 끝나는 대상부터 비운다(스펙 §4 선별 갈래 1·2의 *실행* — select는 순수
@@ -227,21 +288,26 @@ export async function runVerify(
       let ref = `${verifier.name}/?`; // 라벨 훅 실패 폴백 — 위 auto 루프와 동일 근거(리뷰 minor 2)
       try {
         ref = `${verifier.name}/${verifier.targetLabel(target)}`;
-        deps.log?.(`Pass V: ${ref} — 카드 ${verifier.cardCount(target)}장`);
+        // 진행 로그 — targetNote 훅이 있으면 그 설명(저자: "initial · 서재 8편 · 겹침 8/8"), 없으면
+        // "카드 N장"(벤치마크 — 로그 바이트 불변). 훅 호출은 try 안(무던짐 계약의 봉인 — 위와 같은 근거).
+        const note = verifier.targetNote ? verifier.targetNote(target) : `카드 ${verifier.cardCount(target)}장`;
+        deps.log?.(`Pass V: ${ref} — ${note}`);
         const prompt = await verifier.buildPrompt(db, target);
         const raw = deps.callLlm(prompt, verifier.allowedTools);
         const verdict = verifier.parse(raw);
         if (verdict == null) {
           tally = addPassVUnparsed(tally);
           deps.log?.(`파싱 실패 ${ref} — 카드 pending 유지(다음 회차 재선정)`);
+          await noteAttempt(verifier, target, "unparsed", ref); // 재시도 경로 1(저자 스펙 §4.7)
           continue;
         }
         const r = await verifier.apply(db, target, verdict);
-        tally = addPassVResult(tally, r);
+        tally = addPassVResult(tally, r); // failed 착지(가드 0행 = 사람 우선)는 재시도로 세지 않는다
         deps.log?.(passVTargetLine(ref, r, verifier.resultLogParts(r)));
       } catch (e) {
         tally = addPassVFailure(tally);
         deps.log?.(`실패 ${ref}: ${formatRunError(e)}`);
+        await noteAttempt(verifier, target, "failed", ref); // 재시도 경로 2 — 예외도 센다(영구 실패 저자의 예산 점유 차단)
       }
     }
 

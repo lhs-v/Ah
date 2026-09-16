@@ -114,13 +114,18 @@ describe("summarizeRun", () => {
 
   // V 큐(검증 라인 V-Task 5) — 요약 키 확장은 의식적 계약 변경이라 이 트립와이어를 같은 커밋에서
   // 갱신한다(NoteRunSummary 도크). D와 같은 규율: 킬 스위치는 "뭉개지지 않는다"다.
-  it("pass v 회차가 '완료' 한 단어로 뭉개지지 않는다 — V 칸(Pass V·실패·파싱실패)이 이력에 남는다", () => {
+  it("pass v 회차가 '완료' 한 단어로 뭉개지지 않는다 — V 칸(Pass V·실패·파싱실패·저자 3칸)이 이력에 남는다", () => {
     const s = summarizeRun({ pass: "v", targetsV: 5, doneV: 3, vCreated: 1, vFolded: 1, vAutoApproved: 1, failedV: 1 });
     expect(s).toContain("Pass V 3");
     expect(s).toContain("Pass V 실패 1");
     expect(s).not.toBe("완료");
     // 전량 파싱 실패 회차 — doneV·failedV 다 0이라 이 칸이 없으면 '완료'로 남아 재선정 루프가 숨는다.
     expect(summarizeRun({ pass: "v", targetsV: 2, vUnparsed: 2 })).toBe("Pass V 파싱실패 2");
+    // 저자 검증기 칸(저자 스펙 §4.6 — 요약 키 공용 합산 이월 해소): 셋은 doneV에 합산되지만 판정 종류가
+    // 달라 따로 뜬다(단위가 다른 숫자는 갈라 둔다). 벤치마크만 도는 회차는 0이라 위 줄들이 안 바뀐다.
+    // pick 3줄 중 하나를 지우면 이 단언만 빨강(tsc는 pick 부재를 못 잡는다 — S-Task C2 실측과 같은 킬 스위치).
+    expect(summarizeRun({ pass: "v", targetsV: 4, doneV: 4, vProfiled: 2, vCorrected: 1, vAmbiguous: 1 }))
+      .toBe("Pass V 4 · 저자 프로필 2 · 저자 교정 1 · 저자 모호 1");
   });
 
   // ── S-Task C2 트립와이어: 주간 계열(비-notes) 잡 요약 키 ─────────────────────────

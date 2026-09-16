@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parsePassDOutput } from "@/notes/types";
+import { parsePassDOutput, parseLinks, parseBenchmarkLinks } from "@/notes/types";
 
 // parsePassDOutput — Pass D 출력(절별 {text,reason} 또는 "no_change") 읽기.
 //
@@ -120,5 +120,35 @@ describe("parsePassDOutput — benchmark links·hfId", () => {
       expect(out.hfId).toBeNull();
       expect(out.definition).toBe("no_change");
     }
+  });
+});
+
+// parseLinks(저자 스펙 §4.4) — parseBenchmarkLinks의 kind 집합 인자화. 저자 검증기 파서(T5)가
+// AUTHOR_LINK_KINDS로 같은 규율(reason 필수·kinds 밖 탈락·http(s)만·null/[] 구분)을 쓴다.
+// parseBenchmarkLinks는 래퍼 — 위 "benchmark links·hfId" describe 전량이 바이트 불변의 증명이고, 여기는
+// 일반화 층(임의 kind 집합·래퍼 동치)만 본다.
+describe("parseLinks — kind 집합 인자화", () => {
+  const KINDS = ["homepage", "scholar"] as const;
+
+  it("kinds 밖 kind·reason 없음·비http는 버리고, 비배열은 null·전부 탈락은 []·공백은 다듬는다", () => {
+    expect(parseLinks("none", KINDS)).toBeNull();
+    expect(parseLinks(undefined, KINDS)).toBeNull();
+    expect(parseLinks([{ kind: "github", url: "https://github.com/x", reason: "r" }], KINDS)).toEqual([]); // 벤치마크 kind는 저자 집합 밖
+    expect(parseLinks([{ kind: "homepage", url: "https://x.org" }], KINDS)).toEqual([]); // reason 없음
+    expect(parseLinks([{ kind: "homepage", url: "x.org", reason: "r" }], KINDS)).toEqual([]); // 프로토콜 생략
+    expect(parseLinks([{ kind: "toString", url: "https://x.org", reason: "r" }], KINDS)).toEqual([]); // 프로토타입 키
+    expect(parseLinks([null, 42, { kind: "scholar", url: " https://scholar.google.com/citations?user=abc ", reason: " 프로필 " }], KINDS))
+      .toEqual([{ kind: "scholar", url: "https://scholar.google.com/citations?user=abc", reason: "프로필" }]);
+  });
+
+  it("parseBenchmarkLinks는 parseLinks(v, 벤치마크 4종)의 래퍼 — 같은 입력에 같은 출력(바이트 동일 동작)", () => {
+    const raw = [
+      { kind: "hf", url: "https://huggingface.co/datasets/x", reason: "HF" },
+      { kind: "homepage", url: "https://x.org", reason: "저자 kind는 벤치마크 밖" },
+      { kind: "toString", url: "https://x.org", reason: "프로토타입 키" },
+    ];
+    expect(parseBenchmarkLinks(raw)).toEqual(parseLinks(raw, ["official", "hf", "github", "paper"]));
+    expect(parseBenchmarkLinks(raw)).toEqual([{ kind: "hf", url: "https://huggingface.co/datasets/x", reason: "HF" }]);
+    expect(parseBenchmarkLinks("none")).toBeNull();
   });
 });

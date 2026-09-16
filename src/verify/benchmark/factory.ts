@@ -1,6 +1,7 @@
 /**
  * 벤치마크 검증기 조립(팩토리) — E-Task 3 이사분(스펙 §4 이사): run-verify.ts에 동거하던 벤치마크
- * 구체물(createBenchmarkVerifier·BenchmarkVerifier 타입·defaultHttpCheck)을 benchmark/ 아래로.
+ * 구체물(createBenchmarkVerifier·BenchmarkVerifier 타입·defaultHttpCheck)을 benchmark/ 아래로
+ * (defaultHttpCheck는 저자 T3에서 src/verify/http-check.ts로 재이사 — 재수출).
  * 러너(run-verify)는 이제 T·V 불문 VERIFIER_FACTORIES 목록 루프만 갖고, 구체 조립은 전부 여기 산다.
  * 계약 적합의 컴파일 타임 핀은 verifier.ts의 VERIFIER_FACTORIES 등록(대입 — 메서드 이변성)이다.
  */
@@ -16,31 +17,10 @@ import {
   type BenchmarkApplyDeps, type BenchmarkApplyResult,
 } from "./apply";
 
-/** URL 실측 타임아웃(스펙 §4 "짧은 타임아웃" — 1종 실보강의 수동 curl 검수 감각·플랜 8초 확정). */
-export const HTTP_CHECK_TIMEOUT_MS = 8_000;
-
-/**
- * URL 생사 실측의 실전 조립(BenchmarkApplyDeps.httpCheck의 기본값 — 러너가 VerifierDeps로 닫아
- * 넘긴다). Node 전역 fetch + AbortSignal.timeout. redirect:"follow"라 최종 응답이 2xx면 true —
- * 3xx가 최종으로 남는 경우(Location 없는 3xx)도 통과다(스펙 §4 "2xx/3xx만 통과"). body는 즉시
- * 닫는다(판독은 생사뿐 — 응답 본문에 연결을 잡아 두지 않는다). **던지지 않는 계약**(타임아웃·네트워크
- * 오류는 false) — apply는 이 계약을 전제로 예외를 안 잡는다(스펙 §4 "실패한 항목만 버린다").
- * URL 생사라는 판독 자체는 벤치마크 무관(범용)이지만, 태어난 자리(벤치마크 links 실측)와 함께 여기
- * 둔다 — 둘째 검증기가 실제로 쓰게 되면 그때 공용 자리로 올리는 것이 의식적 결정이다(E5 재료).
- */
-export async function defaultHttpCheck(url: string): Promise<boolean> {
-  try {
-    const res = await fetch(url, {
-      method: "GET",
-      redirect: "follow",
-      signal: AbortSignal.timeout(HTTP_CHECK_TIMEOUT_MS),
-    });
-    res.body?.cancel().catch(() => {});
-    return res.status >= 200 && res.status < 400;
-  } catch {
-    return false; // 던지지 않는 계약 — 타임아웃(TimeoutError)·DNS·연결 거부 전부 "죽은 URL"로 착지
-  }
-}
+// URL 실측은 공용 조각으로 이사(src/verify/http-check.ts — 저자 스펙 §10 E3 이월 해소). 이 재수출은 옛
+// 경로(tests/verify/run-verify.test.ts의 계약 테스트)를 살리는 호환층이다 — 새 소비자는 http-check를 직접
+// import한다(러너 run-verify가 그 첫째).
+export { defaultHttpCheck, HTTP_CHECK_TIMEOUT_MS } from "@/verify/http-check";
 
 /**
  * 벤치마크 검증기의 구체 타입 — `Verifier<BenchmarkTarget, BenchmarkVerdict>`와 조각이 같고
