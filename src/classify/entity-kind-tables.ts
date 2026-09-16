@@ -16,8 +16,8 @@
  */
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import {
-  benchmarks, entityRevisions, entitySections, methods, paperBenchmarks, paperMethods, paperTasks,
-  tasks,
+  authors, benchmarks, entityRevisions, entitySections, methods, paperAuthors, paperBenchmarks,
+  paperMethods, paperTasks, tasks,
 } from "@/db/schema";
 import type { EntityKind } from "./entity-description";
 
@@ -25,7 +25,7 @@ import type { EntityKind } from "./entity-description";
  * EntityKind 전수 배열 — schema enum(값)에서 파생한다(SECTION_KEYS 관례: 값·타입·DDL이 한 원천).
  * 소비처는 "세 kind를 하드코딩하는 대신 이 배열을 돈다"가 필요한 자리다: selectEnrichTargets의
  * kind 순회(하드코딩 제거 — 무신호 누락의 주범이었다)·/api/entity-sections의 kind 화이트리스트.
- * 순서도 계약이다 — enum 선언 순(method → task → benchmark)이 순회 순서가 되고, 그 순서가
+ * 순서도 계약이다 — enum 선언 순(method → task → benchmark → author)이 순회 순서가 되고, 그 순서가
  * selectEnrichTargets의 후보 합류 순서(기존 하드코딩과 동일)를 보존한다.
  */
 export const ENTITY_KINDS = entitySections.entityKind.enumValues;
@@ -47,8 +47,11 @@ void _entityKindEnumSync;
 type EntityKindTableShape = {
   /** 엔티티 실물 테이블 + 공용 4열 중 읽기 좌표(id·slug·name — 세 테이블 공통 관례). */
   entity: { table: PgTable; id: AnyPgColumn; slug: AnyPgColumn; name: AnyPgColumn };
-  /** paper_* 링크 테이블 + 좌표 컬럼. quotes는 발췌 수집(loadLinkQuotes)의 근거 인용 좌표다. */
-  link: { table: PgTable; paperId: AnyPgColumn; entityId: AnyPgColumn; quotes: AnyPgColumn };
+  /** paper_* 링크 테이블 + 좌표 컬럼. quotes는 발췌 수집(loadLinkQuotes)의 근거 인용 좌표다 — **null =
+   *  그 링크 테이블엔 quotes 컬럼이 없다**(author: paper_authors는 서지 축이라 "노트에서 찍은 인용"이라는
+   *  발췌 좌표 계약을 거짓 상속하지 않도록 컬럼을 두지 않았다, 저자 사이클 §3.4). 소비처는 null이면
+   *  조회 없이 빈 맵으로 즉답한다(task의 aliases null과 같은 "컬럼이 없다"의 표면화). */
+  link: { table: PgTable; paperId: AnyPgColumn; entityId: AnyPgColumn; quotes: AnyPgColumn | null };
   /**
    * CWC 원천 설명 컬럼(재수확이 덮어쓰는 층). **null = 그 kind에는 이 층 자체가 없다** —
    * 소비처(loadCwcDescription·linkedEntities)는 null이면 조회 없이 null로 즉답/고정한다:
@@ -100,6 +103,19 @@ export const ENTITY_KIND_TABLES = {
     cwcDescription: null,
     aliases: benchmarks.aliases, // methods.aliases 동형 — 그대로 싣는다
   },
+  author: {
+    entity: { table: authors, id: authors.id, slug: authors.slug, name: authors.name },
+    link: {
+      table: paperAuthors, paperId: paperAuthors.paperId,
+      entityId: paperAuthors.authorId,
+      // paper_authors엔 quotes가 없다(shape 도크) — 발췌는 이름 재매칭 폴백만 탄다. 실제로는 도달하지
+      // 않는 경로다: author는 ENRICH_SCHEDULE on_demand라 Pass D 발췌 수집 자체가 호출되지 않는다.
+      quotes: null,
+    },
+    // 저자엔 CWC 원천 층이 없다(benchmark 동형). 페이지 "누구인가"는 definition 절(V 저자 검증기)뿐.
+    cwcDescription: null,
+    aliases: authors.aliases, // 표기 변형 흡수(resolveAuthor 축적) — methods.aliases 동형
+  },
 } as const satisfies Record<EntityKind, EntityKindTableShape>;
 
 /**
@@ -111,6 +127,7 @@ export const ENTITY_NOT_FOUND: Record<EntityKind, string> = {
   method: "해당 개념이 없습니다",
   task: "해당 분야가 없습니다",
   benchmark: "해당 벤치마크가 없습니다",
+  author: "해당 저자가 없습니다",
 };
 
 /**
@@ -124,4 +141,35 @@ export const PASS_D_ALLOWED_TOOLS: Record<EntityKind, readonly string[] | undefi
   method: undefined,
   task: undefined,
   benchmark: ["WebSearch"],
+  // on_demand(아래 ENRICH_SCHEDULE) — Pass D가 저자에 **도달하지 않는다**. 저자 LLM 경로의 도구 정책은
+  // V 저자 검증기 팩토리(allowedTools ['WebSearch'])가 자기 자리에서 답한다. 명시 undefined는 "여기서
+  // 답했다"의 기록이다(주석 없는 누락과 구별).
+  author: undefined,
 };
+
+/**
+ * kind별 보강 스케줄(저자 사이클 §6). Pass D 게이트(enrich-targets.ts selectEnrichTargetsWithStats)가
+ * `ENTITY_KINDS`를 전수 순회하므로, enum에 kind를 넣는 순간 그 kind는 **주간 Pass D에 자동 편입**된다.
+ * 저자는 결정 5(LLM 프로필 갱신은 버튼만 · 주기 없음)라 그 기본 상태가 곧 위반이다 — 여기서 on_demand로
+ * 답하고, `PeriodicKind`가 EnrichTarget.kind를 좁혀 author를 Pass D 경로(buildPassDPrompt·runPassD·
+ * ingestPassD·collectEnrichExcerpts)에 넘기는 코드가 **tsc에서** 빨개진다. 새 kind는 여기서 스케줄을
+ * 반드시 답한다(체크리스트 tsc 자리 — E 사이클 7 → 9). parsePassDOutput(raw, kind: EntityKind)만 넓게
+ * 남는다(호출 경로 없음 — 부정 단언 테스트 "author는 links null").
+ * 뮤턴트: 게이트의 `.filter(isPeriodicKind)`를 지우면 candidatesOfKind(kind: PeriodicKind)가 EntityKind를
+ * 못 받아 빨강 + 런타임 계약 테스트(tests/classify/enrich-targets.test.ts "author kind는 Pass D 경로가 없다") 빨강.
+ */
+export const ENRICH_SCHEDULE = {
+  method: "periodic",
+  task: "periodic",
+  benchmark: "periodic",
+  author: "on_demand", // LLM 프로필 = V 저자 검증기(최초 1회 자동 + 버튼 refresh) — D 경로 없음
+} as const satisfies Record<EntityKind, "periodic" | "on_demand">;
+
+/** Pass D가 주기 보강하는 kind — ENRICH_SCHEDULE(값)에서 파생한다(표를 고치면 타입이 따라온다). */
+export type PeriodicKind = {
+  [K in EntityKind]: (typeof ENRICH_SCHEDULE)[K] extends "periodic" ? K : never;
+}[EntityKind];
+
+export function isPeriodicKind(k: EntityKind): k is PeriodicKind {
+  return ENRICH_SCHEDULE[k] === "periodic";
+}

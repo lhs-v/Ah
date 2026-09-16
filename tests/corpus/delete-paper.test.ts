@@ -50,7 +50,7 @@ async function seedFullPaper(db: Awaited<ReturnType<typeof createTestDb>>) {
   await db.insert(paperReferences).values({ paperId: P });
   await db.insert(paperEvents).values({ paperId: P, kind: "venue_change", title: "출처 변경", detail: {} });
   // authors (공유 authors 행 + paper_authors 링크)
-  const [au] = await db.insert(authors).values({ name: "공유 저자" }).returning();
+  const [au] = await db.insert(authors).values({ name: "공유 저자", slug: "shared-author" }).returning();
   await db.insert(paperAuthors).values({ paperId: P, authorId: au.id, position: 0 });
   // tasks (공유 tasks 행 + paper_tasks 링크)
   const [tk] = await db.insert(tasks).values({ cwcId: "t1", name: "T", slug: "t" }).returning();

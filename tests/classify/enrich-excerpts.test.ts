@@ -552,3 +552,24 @@ describe("collectEnrichExcerpts — 링크 quotes 우선", () => {
     ]);
   });
 });
+
+// ── author — quotes 좌표가 없는 kind(저자 사이클 §3.4: paper_authors에 quotes 컬럼을 두지 않았다) ─────
+// ENTITY_KIND_TABLES.author.link.quotes === null. 생산 경로로는 도달하지 않지만(author는 ENRICH_SCHEDULE
+// on_demand) loadLinkQuotes가 null 컬럼을 select에 세우면 던지므로, "null이면 조회 없이 빈 맵"을 여기서 핀한다.
+describe("collectEnrichExcerpts — author kind는 링크 quotes 조회 없이 이름 재매칭만", () => {
+  it("quotes 좌표가 null이라 조회를 건너뛰고(빈 맵) 이름 매칭·요약 폴백이 그대로 선다", async () => {
+    const db = await createTestDb();
+    const p = await seedPaper(db, 1, "저자 논문", sectionsJson(
+      { background: "이 접근은 Ilya Sutskever 가 제안했다." },
+      { summary: "요약 폴백" },
+    ));
+
+    const out = await collectEnrichExcerpts(db, {
+      kind: "author", id: uuid(901), name: "Ilya Sutskever", slug: "ilya-sutskever", aliases: [],
+    }, [p]);
+    expect(out).toEqual([{
+      kind: "section", paperId: p, paperTitle: "저자 논문", sectionKey: "background",
+      text: "이 접근은 Ilya Sutskever 가 제안했다.",
+    }]);
+  });
+});

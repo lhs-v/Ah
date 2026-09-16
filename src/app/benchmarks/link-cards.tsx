@@ -13,7 +13,7 @@ export type BenchmarkLink = NonNullable<(typeof benchmarks.$inferSelect)["links"
 export type BenchmarkLinkKind = BenchmarkLink["kind"];
 
 /** kind → 화면 라벨(공식/HF/GitHub/논문 — 플랜 Task 6 Step 1). prompts.ts의 프롬프트용 문구와
- *  별개인 이유는 entity-labels.ts SECTION_LABEL 주석과 같다 — 화면은 짧은 이름이 맞다. */
+ *  별개인 이유는 entity-labels.ts SECTION_LABEL_BY_KIND 주석과 같다 — 화면은 짧은 이름이 맞다. */
 const LINK_KIND_LABEL: Record<BenchmarkLinkKind, string> = {
   official: "공식", hf: "HF", github: "GitHub", paper: "논문",
 };

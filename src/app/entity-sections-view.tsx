@@ -20,7 +20,7 @@ import { fmtAbs, fmtDate, fmtWhen } from "@/app/format-time";
 // 라벨은 entity-labels.ts로 추출(Task 5) — /status 내부 피드와 단일 원천. 전수성 장치는 그쪽의
 // `Record<HistoryRow["action"], string>` 타입 주석 자체다(action 값이 늘면 정의 지점이 컴파일에서
 // 깨진다 — F-Task 5 리뷰 무력화 실측). 여기 직접 인덱싱은 그 정밀 타입의 수혜자다.
-import { ACTION_LABEL, SECTION_LABEL } from "@/app/entity-labels";
+import { ACTION_LABEL, SECTION_LABEL_BY_KIND } from "@/app/entity-labels";
 
 const metaTextStyle: React.CSSProperties = { fontSize: 12, color: "var(--muted)" };
 /** 절 메타 줄(출처 + ✎)의 공용 컨테이너 — maxWidth는 본문과 같은 760(그 아래 한 줄이므로). */
@@ -122,8 +122,9 @@ function UpdateBanner(props: { candidates: UpdateCandidate[] | undefined; backPa
   );
 }
 
-/** 이력 한 행 — /status 실행 이력과 같은 행 문법(flex·상대+절대 시각 2줄). */
-function historyRow(r: HistoryRow, i: number, now: number) {
+/** 이력 한 행 — /status 실행 이력과 같은 행 문법(flex·상대+절대 시각 2줄). 절 라벨은 kind별
+ *  (SECTION_LABEL_BY_KIND — 저자 페이지는 "누구인가/서재에서의 궤적")이라 kind를 받는다. */
+function historyRow(r: HistoryRow, i: number, now: number, kind: EntityKind) {
   const detail = [r.sourcePaperTitle, r.reason].filter((x) => x != null).join(" · ");
   return (
     <div key={i} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
@@ -132,7 +133,7 @@ function historyRow(r: HistoryRow, i: number, now: number) {
         <span style={{ fontSize: 10, color: "var(--muted)", opacity: 0.75 }}>{fmtAbs(r.createdAt)}</span>
       </span>
       <span style={{ flex: "0 0 72px", fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-        {SECTION_LABEL[r.sectionKey]}
+        {SECTION_LABEL_BY_KIND[kind][r.sectionKey]}
       </span>
       <span style={{ flex: "0 0 56px", fontSize: 12, color: "var(--text)" }}>{ACTION_LABEL[r.action]}</span>
       <span style={{ flex: "1 1 auto", minWidth: 0, fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={detail}>
@@ -189,7 +190,7 @@ export function EntitySectionsView(props: {
           절 없는 usage에 "추가" 진입점을 둘지는 스펙에 없어 이번 범위 밖). */}
       {hasContent(usageText) && (
         <section style={{ marginTop: 20, maxWidth: 760 }}>
-          <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>{SECTION_LABEL.usage}</h2>
+          <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>{SECTION_LABEL_BY_KIND[kind].usage}</h2>
           <Markdown content={usageText} />
           <div style={metaRowStyle}>
             {view.provenance.usage && (
@@ -223,7 +224,7 @@ export function EntitySectionsView(props: {
       {view.history.length > 0 && (
         <details style={{ marginTop: 16 }}>
           <summary style={{ fontSize: 12, color: "var(--muted)", cursor: "pointer" }}>수정 이력 {view.history.length}건</summary>
-          {view.history.map((r, i) => historyRow(r, i, now))}
+          {view.history.map((r, i) => historyRow(r, i, now, kind))}
         </details>
       )}
     </>

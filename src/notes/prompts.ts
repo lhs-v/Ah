@@ -211,8 +211,9 @@ const PASS_D_EXCERPT_RULE =
  *  구분. 화면의 kind 명명은 terms.ts가 G-3 사용자 확정 단일 원천으로 소유한다 — 거기와 값이 같아
  *  보여도 공유하지 않는다). E-Task 1에서 삼항을 Record로 — kind가 늘면 여기가 tsc에서 빨개진다
  *  (문자열 바이트는 삼항 시절 그대로). */
-const PASS_D_NOUN: Record<EntityKind, string> = {
+export const PASS_D_NOUN: Record<EntityKind, string> = {
   method: "개념", task: "분야", benchmark: "벤치마크",
+  author: "저자", // 저자 사이클 §6 — Pass D는 author에 도달하지 않지만(ENRICH_SCHEDULE) Record 전수성이 답을 요구한다
 };
 
 /** 절이 답해야 하는 질문. 화면 라벨이 아니라 **프롬프트용 문구**라 여기 산다(설계 §4 층 우선순위). */
@@ -229,14 +230,24 @@ const PASS_D_BENCHMARK_SECTION_LABEL: Record<SectionKey, string> = {
   usage: "내 서재에서 어느 논문이 어떤 용도·성적으로 썼는가(CWC에 대응 원천이 없는 자리)",
 };
 
+/** 저자 변형(저자 사이클 §6)의 절 질문 — V 저자 검증기 프롬프트(verify/author/prompt.ts)가 쓴다. Pass D는
+ *  author에 도달하지 않는다(ENRICH_SCHEDULE on_demand). export인 이유: 절 질문 표의 단일 원천은
+ *  PASS_D_SECTION_LABELS이고, 저자 프롬프트가 같은 표를 참조해야 두 벌이 되지 않는다. definition의 범위
+ *  문구(공개 학술 프로필·사생활 배제)가 PII 게이트(parse)의 프롬프트 쪽 반쪽이다. */
+export const AUTHOR_SECTION_LABEL: Record<SectionKey, string> = {
+  definition: "누구인가(소속·직위·연구 분야·경력 — 공개 학술 프로필 범위, 사생활 배제)",
+  usage: "내 서재에서의 궤적(어느 논문에 어떤 위치로, 시기·주제 흐름)",
+};
+
 /** kind → 절 질문 표(E-Task 1 — isBenchmark 이분 선택을 Record로). method·task가 **같은 표를 공유**
  *  하는 것이 kind별 차이의 정직한 표면화다: 절 질문 문구는 "이 항목"으로 조사 중립이라(위 문단 도크)
  *  두 kind가 실제로 한 벌을 쓴다 — 여기서 갈리는 것은 벤치마크뿐이고, 새 kind는 어느 표를 쓸지(또는
  *  새 표를 만들지) 이 자리에서 반드시 답하게 된다. */
-const PASS_D_SECTION_LABELS: Record<EntityKind, Record<SectionKey, string>> = {
+export const PASS_D_SECTION_LABELS: Record<EntityKind, Record<SectionKey, string>> = {
   method: PASS_D_SECTION_LABEL,
   task: PASS_D_SECTION_LABEL,
   benchmark: PASS_D_BENCHMARK_SECTION_LABEL,
+  author: AUTHOR_SECTION_LABEL,
 };
 
 /** 링크 kind → 프롬프트 라벨. Record라 SSOT(BENCHMARK_LINK_KINDS)에 kind가 늘면 tsc가 여기서 빨개져,

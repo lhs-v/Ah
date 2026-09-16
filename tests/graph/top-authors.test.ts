@@ -31,8 +31,8 @@ describe("topAuthors — 코퍼스 논문 수 내림차순(동률은 저자 cita
     const [p3] = await db.insert(papers).values({ title: "Vision Paper", fields: ["Vision"], status: "ready" }).returning();
 
     // 저자 A: citationCount=1000, B: citationCount=500
-    const [aA] = await db.insert(authors).values({ name: "Author A", s2AuthorId: "s2a", citationCount: 1000 }).returning();
-    const [aB] = await db.insert(authors).values({ name: "Author B", s2AuthorId: "s2b", citationCount: 500 }).returning();
+    const [aA] = await db.insert(authors).values({ name: "Author A", slug: "author-a", s2AuthorId: "s2a", citationCount: 1000 }).returning();
+    const [aB] = await db.insert(authors).values({ name: "Author B", slug: "author-b", s2AuthorId: "s2b", citationCount: 500 }).returning();
 
     // A가 p1, p2(NLP×2) + p3(Vision×1) = 3편, B가 p1(NLP×1)만
     await db.insert(paperAuthors).values({ paperId: p1.id, authorId: aA.id, position: 0 });
@@ -56,8 +56,8 @@ describe("topAuthors — 코퍼스 논문 수 내림차순(동률은 저자 cita
     const [p2] = await db.insert(papers).values({ title: "P2", fields: ["LLM"], status: "ready" }).returning();
 
     // A와 B 각각 1편씩, A가 citationCount 더 높음
-    const [aA] = await db.insert(authors).values({ name: "Author A", citationCount: 800 }).returning();
-    const [aB] = await db.insert(authors).values({ name: "Author B", citationCount: 200 }).returning();
+    const [aA] = await db.insert(authors).values({ name: "Author A", slug: "author-a", citationCount: 800 }).returning();
+    const [aB] = await db.insert(authors).values({ name: "Author B", slug: "author-b", citationCount: 200 }).returning();
 
     await db.insert(paperAuthors).values({ paperId: p1.id, authorId: aA.id, position: 0 });
     await db.insert(paperAuthors).values({ paperId: p2.id, authorId: aB.id, position: 0 });
@@ -80,8 +80,8 @@ describe("topAuthors — 코퍼스 논문 수 내림차순(동률은 저자 cita
     await mapPaperToArea(db, pNlp2.id, "lm", "language-modeling");
     await mapPaperToArea(db, pVis.id, "vision", "image-classification");
 
-    const [aA] = await db.insert(authors).values({ name: "Author A", s2AuthorId: "s2a", citationCount: 1000 }).returning();
-    const [aB] = await db.insert(authors).values({ name: "Author B", s2AuthorId: "s2b", citationCount: 500 }).returning();
+    const [aA] = await db.insert(authors).values({ name: "Author A", slug: "author-a", s2AuthorId: "s2a", citationCount: 1000 }).returning();
+    const [aB] = await db.insert(authors).values({ name: "Author B", slug: "author-b", s2AuthorId: "s2b", citationCount: 500 }).returning();
 
     // A는 lm×2, B는 lm×1 + vision×1
     await db.insert(paperAuthors).values({ paperId: pNlp1.id, authorId: aA.id, position: 0 });
@@ -114,7 +114,7 @@ describe("topAuthors — 코퍼스 논문 수 내림차순(동률은 저자 cita
     const db = await createTestDb();
 
     const [p1] = await db.insert(papers).values({ title: "P1", fields: ["LLM"], status: "ready" }).returning();
-    const [aNoS2] = await db.insert(authors).values({ name: "Unknown Author" }).returning();
+    const [aNoS2] = await db.insert(authors).values({ name: "Unknown Author", slug: "unknown-author" }).returning();
     await db.insert(paperAuthors).values({ paperId: p1.id, authorId: aNoS2.id, position: 0 });
 
     const result = await topAuthors(db);
@@ -126,7 +126,7 @@ describe("topAuthors — 코퍼스 논문 수 내림차순(동률은 저자 cita
     const db = await createTestDb();
 
     const [p1] = await db.insert(papers).values({ title: "P1", fields: ["LLM"], status: "ready" }).returning();
-    const [aA] = await db.insert(authors).values({ name: "H-Index Author", hIndex: 42, citationCount: 9999 }).returning();
+    const [aA] = await db.insert(authors).values({ name: "H-Index Author", slug: "h-index-author", hIndex: 42, citationCount: 9999 }).returning();
     await db.insert(paperAuthors).values({ paperId: p1.id, authorId: aA.id, position: 0 });
 
     const result = await topAuthors(db);

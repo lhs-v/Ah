@@ -1,6 +1,31 @@
+import { randomUUID } from "node:crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { authors } from "@/db/schema";
 import type { Db } from "@/db/client";
+
+/**
+ * 저자 slug(저자 사이클 §3.1) — kebab(name): 소문자 → 비영숫자 연속을 `-`로 → 양끝 `-` trim. 빈 base(비라틴
+ * 표기 등)는 `author-` + id 앞 8자. drizzle/0045의 백필 SQL과 **같은 규칙**(regexp_replace(lower(name),
+ * '[^a-z0-9]+','-') + btrim '-')이라 백필 행과 신규 행이 한 문법을 쓴다(계약 테스트: tests/ingest/authors.test.ts
+ * "0045 slug 백필 SQL"). 생성 후 불변 — 표시명 정규화(V 검증기)가 slug를 바꾸지 않는다.
+ * 순수 함수: 충돌 해소는 여기 없다(newAuthorValues가 담당).
+ */
+export function authorSlug(name: string, id: string): string {
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return base === "" ? `author-${id.slice(0, 8)}` : base;
+}
+
+/**
+ * 신규 저자 행의 값 — id를 먼저 뽑아 slug를 같은 값으로 만든다(slug NOT NULL UNIQUE). 동명 신규 저자(다른
+ * S2 id — 백필의 `-2` 접미와 달리 여기선 row_number가 없다)는 base가 이미 점유됐을 때만 `-<id8>` 접미 —
+ * id 접미는 유일하므로 재시도 루프가 없다. 단일 워커 전제(§2.2 — 레이스는 s2 경로의 onConflict 재조회로 수렴).
+ */
+async function newAuthorValues(db: Db, name: string): Promise<{ id: string; name: string; slug: string }> {
+  const id = randomUUID();
+  const base = authorSlug(name, id);
+  const [taken] = await db.select({ id: authors.id }).from(authors).where(eq(authors.slug, base));
+  return { id, name, slug: taken ? `${base}-${id.slice(0, 8)}` : base };
+}
 
 /** 저자 정체성 해소(§2.2): s2AuthorId 우선, 레거시 name-only 행 승격, 표기 변형은 aliases 축적.
  * 단일 워커 전제(레이스는 onConflict 재조회로 수렴). 반환: authors.id */
@@ -23,7 +48,8 @@ export async function resolveAuthor(
       await db.update(authors).set({ s2AuthorId: a.authorId }).where(eq(authors.id, byName.id));
       return byName.id;
     }
-    const [ins] = await db.insert(authors).values({ name: a.name, s2AuthorId: a.authorId })
+    const [ins] = await db.insert(authors)
+      .values({ ...(await newAuthorValues(db, a.name)), s2AuthorId: a.authorId })
       .onConflictDoNothing({ target: authors.s2AuthorId }).returning();
     if (ins) return ins.id;
     const [again] = await db.select().from(authors).where(eq(authors.s2AuthorId, a.authorId));
@@ -35,6 +61,6 @@ export async function resolveAuthor(
   const candidates = await db.select().from(authors).where(eq(authors.name, a.name))
     .orderBy(sql`${authors.s2AuthorId} desc nulls last`);
   if (candidates[0]) return candidates[0].id;
-  const [ins] = await db.insert(authors).values({ name: a.name }).returning();
+  const [ins] = await db.insert(authors).values(await newAuthorValues(db, a.name)).returning();
   return ins.id;
 }

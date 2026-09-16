@@ -67,6 +67,16 @@ describe("EntityFeedSection", () => {
     expect(html).toContain("개념·분야·벤치마크 페이지의");
   });
 
+  it("author 행 — 절 라벨이 '누구인가'(SECTION_LABEL_BY_KIND.author)·href는 /authors/<slug>", () => {
+    const html = render([
+      { ...base, kind: "author", slug: "ilya-sutskever", name: "Ilya Sutskever",
+        action: "create", actor: "llm", reason: "첫 프로필" },
+    ]);
+    expect(html).toContain(`href="/authors/ilya-sutskever?from=${encodeURIComponent("/status")}"`);
+    expect(html).toContain("누구인가");
+    expect(html).not.toContain(">정의<");
+  });
+
   it("user 행 — '직접 수정'뿐, 값이 새어 들어와도 인과 덧말을 만들지 않는다", () => {
     const html = render([
       // 생산 계약(section-edit.ts)상 user_edit은 둘 다 null이지만, 렌더가 actor로 거르는지를 못박기

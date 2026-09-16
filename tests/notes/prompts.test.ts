@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   buildPassAPrompt, buildPassBPrompt, buildPassDPrompt, buildSectionsDigest,
   PASS_A_VERSION, PASS_B_VERSION, PASS_D_VERSION,
+  AUTHOR_SECTION_LABEL, PASS_D_NOUN, PASS_D_SECTION_LABELS,
 } from "@/notes/prompts";
 import type { NoteSections } from "@/notes/types";
 import type { EnrichTarget } from "@/classify/enrich-targets";
@@ -330,5 +331,18 @@ describe("buildPassDPrompt", () => {
         expect(p).not.toContain("벤치마크");
       }
     });
+  });
+});
+
+// ── 저자 사이클 §6 — PASS_D_NOUN·PASS_D_SECTION_LABELS export 승격(V 저자 검증기 프롬프트가 같은 표를 쓴다)
+describe("PASS_D_SECTION_LABELS.author — 단일 원천·기존 3종 바이트 불변", () => {
+  it("author 표는 AUTHOR_SECTION_LABEL 그 객체이고, method·task는 여전히 한 벌·문구 그대로", () => {
+    expect(PASS_D_SECTION_LABELS.author).toBe(AUTHOR_SECTION_LABEL);
+    expect(AUTHOR_SECTION_LABEL.definition).toBe("누구인가(소속·직위·연구 분야·경력 — 공개 학술 프로필 범위, 사생활 배제)");
+    expect(AUTHOR_SECTION_LABEL.usage).toBe("내 서재에서의 궤적(어느 논문에 어떤 위치로, 시기·주제 흐름)");
+    expect(PASS_D_SECTION_LABELS.method).toBe(PASS_D_SECTION_LABELS.task);
+    expect(PASS_D_SECTION_LABELS.method.definition).toBe("무엇인가(화면에서 CWC 원문을 대체하는 자리)");
+    expect(PASS_D_NOUN.author).toBe("저자");
+    expect(PASS_D_NOUN.method).toBe("개념");
   });
 });

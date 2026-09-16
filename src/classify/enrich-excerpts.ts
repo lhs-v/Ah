@@ -336,8 +336,10 @@ async function loadLinkQuotes(
   db: Db, entity: { kind: EntityKind; id: string }, paperIds: string[],
 ): Promise<Map<string, string[]>> {
   // 어느 링크 테이블의 어느 행인가는 kind 디스패치 테이블이 답한다(entity-kind-tables.ts — E-Task 1).
-  // quotes 컬럼은 세 테이블 동형이라(스키마 주석 — paper_methods.quotes 계약 그대로) 분기가 남지 않는다.
+  // quotes 좌표가 없는 kind(author — paper_authors엔 quotes 컬럼이 없다: 발췌 좌표 계약의 거짓 상속을 피해
+  // 컬럼을 두지 않았다, 저자 사이클 §3.4)는 조회 없이 빈 맵 — 소비처는 이름 재매칭 폴백만 탄다.
   const d = ENTITY_KIND_TABLES[entity.kind];
+  if (d.link.quotes === null) return new Map();
   const rows = await db
     .select({ paperId: d.link.paperId, quotes: d.link.quotes })
     .from(d.link.table)

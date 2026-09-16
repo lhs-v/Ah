@@ -147,8 +147,8 @@ describe("loadGraph2", () => {
   it("논문 노드에 제1저자명(position 0)·총 저자 수가 실린다", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ title: "P", publicationDate: "2021-01", fields: ["LLM"] }).returning();
-    const [a0] = await db.insert(authors).values({ name: "Alice First" }).returning();
-    const [a1] = await db.insert(authors).values({ name: "Bob Second" }).returning();
+    const [a0] = await db.insert(authors).values({ name: "Alice First", slug: "alice-first" }).returning();
+    const [a1] = await db.insert(authors).values({ name: "Bob Second", slug: "bob-second" }).returning();
     await db.insert(paperAuthors).values([
       { paperId: p.id, authorId: a0.id, position: 0 },
       { paperId: p.id, authorId: a1.id, position: 1 },

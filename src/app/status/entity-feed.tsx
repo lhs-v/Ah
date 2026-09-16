@@ -11,7 +11,7 @@
 import Link from "next/link";
 import type { FeedRow } from "@/classify/entity-history";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
-import { SECTION_LABEL, actionLabel } from "@/app/entity-labels";
+import { SECTION_LABEL_BY_KIND, actionLabel } from "@/app/entity-labels";
 import { withFrom } from "@/app/nav-back";
 import { fmtAbs, fmtWhen } from "@/app/format-time";
 
@@ -40,7 +40,7 @@ function feedRow(r: FeedRow, i: number, now: number) {
         {r.name}
       </Link>
       <span style={{ flex: "0 0 72px", fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-        {SECTION_LABEL[r.sectionKey]}
+        {SECTION_LABEL_BY_KIND[r.kind][r.sectionKey]}
       </span>
       {/* actionLabel — FeedRow.action은 string(SQL 필터라 안 좁혀짐)이라 폴백 조회(entity-labels.ts). */}
       <span style={{ flex: "0 0 56px", fontSize: 12, color: "var(--text)" }}>{actionLabel(r.action)}</span>

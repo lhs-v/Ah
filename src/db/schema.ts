@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision, unique, index } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision, unique, index, type AnyPgColumn } from "drizzle-orm/pg-core";
 
 export const papers = pgTable("papers", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -124,6 +124,44 @@ export const repoStats = pgTable("repo_stats", {
   pushedAt: timestamp("pushed_at"), // 마지막 커밋 — "죽은 별" 판별 예비(F-후보)
 });
 
+// ── 저자 엔티티(2026-09-06 설계 §3) — 네 번째 kind 'author' ───────────────────────────────
+// 절·이력은 entity_sections/entity_revisions 다형 저장소의 entityKind='author'를 재사용하고, 이 테이블은
+// 정체성·지표·프로필 층만 담는다. 컬럼은 **소유 층**으로 나뉜다(ARCHITECTURE §1 소유권 표): C 결정론 층
+// (시드·주간 수확) / K 정체성·프로필 층(V 저자 검증기·사용자 API). K가 C 컬럼을 건드리는 유일한 경로는
+// 교정·되돌리기의 **null 초기화**(§5.1·§5.3)다 — 값을 쓰지 않는다.
+
+/** links 카드의 kind 어휘 — BENCHMARK_LINK_KINDS 선례(값·타입 한 줄, jsonb 안 필드라 값을 늘려도 DDL
+ *  불변). S2 프로필 링크는 여기 없다: s2AuthorId에서 렌더 시 결정론 조립하므로 저장하지 않는다(§3.1). */
+export const AUTHOR_LINK_KINDS = ["homepage", "scholar", "github", "affiliation"] as const;
+export type AuthorLinkKind = (typeof AUTHOR_LINK_KINDS)[number];
+export type AuthorLink = { kind: AuthorLinkKind; url: string; reason: string };
+
+/** 저자 엔티티 편입 문턱 — 서재 논문(paper_authors) 편수. 별도 플래그가 아니라 V 저자 select가 매번 센다
+ *  (3편 도달 자동 편입 — §4.2). 값을 바꾸면 검증 대기 큐가 즉시 넓어지거나 좁아진다. */
+export const AUTHOR_ENTITY_MIN_PAPERS = 3;
+
+/** 서재 밖 논문 한 편(S2 /author/{id}/papers의 순수 매핑 toAuthorPaperSnap — C 소유). s2Id·arxivId가
+ *  "서재 보유" 렌더의 조인 키다(저장하지 않고 페이지가 papers와 inArray 1쿼리로 맞춘다 — §9 ⑦). */
+export type AuthorPaperSnap = {
+  s2Id: string; arxivId: string | null; title: string; year: number | null;
+  venue: string | null; citationCount: number | null;
+};
+
+/** profile_snapshot의 형상 — 주간 수확이 **전량 교체**하는 파생 캐시(repo_stats 2점 창 선례 — 위).
+ *  truncated = 응답 길이 == limit(1000): 목록이 잘렸을 수 있다는 표시(겹침 판정 "판정 불가"의 근거, §4.3).
+ *  topCited ≤ 10 · recent ≤ 30, 겹치는 논문은 양쪽에 그대로(결정 4). fetchedAt은 ISO 문자열(jsonb 안). */
+export type AuthorProfileSnapshot = {
+  fetchedAt: string; hIndex: number | null; paperCount: number | null; citationCount: number | null;
+  truncated: boolean; topCited: AuthorPaperSnap[]; recent: AuthorPaperSnap[];
+};
+
+/** 정체성 원장(author_identity_revisions)의 before/after 튜플 — 되돌리기가 복원하는 키 집합이 **정확히
+ *  이 여섯 필드**다(§5.3: 대칭이라 옛 id는 aliases에서 빠지고 현 id는 aliases에 들어가지 않는다). */
+export type IdentitySnapshot = {
+  s2AuthorId: string | null; s2IdAliases: string[]; name: string; aliases: string[];
+  currentAffiliation: string | null; links: AuthorLink[] | null;
+};
+
 export const authors = pgTable("authors", {
   id: uuid("id").primaryKey().defaultRandom(),
   // §2.2 정체성 = s2AuthorId(unique, null 허용 — S2 미매칭 저자는 name 기반 잔존).
@@ -135,7 +173,47 @@ export const authors = pgTable("authors", {
   paperCount: integer("paper_count"),
   citationCount: integer("citation_count"),
   authorFetchedAt: timestamp("author_fetched_at"),
-});
+
+  // ── C 소유 결정론 층(저자 사이클 §3.1 — 시드·주간 수확이 쓴다) ──
+  // 페이지 경로 키(/authors/[slug] — ENTITY_PAGE_HREF.author). 0045가 전 행(4,050)을 백필했다(kebab(name)·
+  // 충돌 -N·빈 base author-<id8>); 이후 신규 행은 resolveAuthor(ingest/authors.ts)가 authorSlug()로 준다.
+  // **생성 후 불변** — 표시명 정규화(V 검증기)가 slug를 바꾸지 않는다(피드·backPath 링크 안정).
+  slug: text("slug").notNull().unique(),
+  // S2 author details의 affiliations/homepage — 기관 씨앗 **2층**(1층 currentAffiliation=LLM, 3층
+  // paper_authors.affiliation). 주간 수확이 덮어쓴다. []/null의 뜻 구분 없음(aliases 동형) — notNull [].
+  s2Affiliations: jsonb("s2_affiliations").$type<string[]>().notNull().default([]),
+  s2Homepage: text("s2_homepage"),
+  // 서재 밖 논문·지표 스냅샷 — 주간 수확이 전량 교체하는 파생 캐시. null = 미수확. 교정 직후에도 null로
+  // 초기화된다(남의 논문 목록을 남기지 않는다, §5.1) — 다음 주간 수확이 author_fetched_at IS NULL로 채운다.
+  profileSnapshot: jsonb("profile_snapshot").$type<AuthorProfileSnapshot>(),
+
+  // ── K 소유 정체성·프로필 층(V 저자 검증기·사용자 API가 쓴다 — ARCHITECTURE §1 명시 예외) ──
+  // null = 미검증. reverted = 사용자가 correct를 되돌린 상태(재검증 버튼 노출 조건, §5.3).
+  identityVerdict: text("identity_verdict", { enum: ["confirmed", "corrected", "ambiguous", "reverted"] }),
+  // **최초 회차 수렴 마커** — 어느 판정이든 apply의 첫 문장(가드 UPDATE)이 세운다(무한 재선정 차단, §4.7).
+  // 되돌리기도 이 값을 **유지**한다(자동 재교정 루프 차단) — 다시 null로 만드는 것은 재검증 API뿐.
+  identityCheckedAt: timestamp("identity_checked_at"),
+  // 재시도 상한 카운터 — parse 실패·apply 예외마다 +1(Verifier.noteAttempt 훅), select 세 버킷 술어가 < 3.
+  // 버튼(갱신·재검증)이 0으로 리셋한다. 예외도 세는 이유: 영구 실패 저자 1명이 매 틱 예산 1을 영원히 먹는 것을 막는다.
+  verifyAttempts: integer("verify_attempts").notNull().default(0),
+  // 버튼 플래그(F-2 관례 — status/page.tsx runNowRequested와 같은 판단): refresh API가 now()로 세우고
+  // apply refresh 가드가 null로 내린다. 웹 서버는 claude -p·S2·HTTP를 직접 부르지 않는다(§7).
+  profileRefreshRequestedAt: timestamp("profile_refresh_requested_at"),
+  // 교정이 밀어낸 옛 S2 id — resolveAuthor의 byS2 조회가 `s2_author_id = X OR s2_id_aliases @> [X]`로
+  // 봐야 주간 재수확(S2가 옛 id를 돌려준다)이 교정을 조용히 무효화하지 않는다(§8.3 — 이 사이클 리스크 1위).
+  s2IdAliases: jsonb("s2_id_aliases").$type<string[]>().notNull().default([]),
+  // LLM 발견 + HTTP 실측 생존 링크. **null = 미탐색 · `[]` 저장 금지**(benchmarks.links 계약 동형 — 실측
+  // 생존분 0건이면 null 유지). reason 필수는 DB가 아니라 파서(parseLinks)가 강제한다.
+  links: jsonb("links").$type<AuthorLink[]>(),
+  // LLM 현 소속 — provenance 'llm'(기관 씨앗 **1층**). 되돌리기 튜플(IdentitySnapshot)에 포함.
+  currentAffiliation: text("current_affiliation"),
+  // 마지막 LLM 프로필 갱신 시점의 profile_snapshot 복사본 — "그 사이 무엇이 달라졌나"(diffAuthorSnapshots)의
+  // 기준. 결정 5: 기준은 "직전 주간"이 아니라 "마지막 갱신 이후"다. refresh 가드 UPDATE가 profile_snapshot을 복사.
+  profileSnapshotAtRefresh: jsonb("profile_snapshot_at_refresh").$type<AuthorProfileSnapshot>(),
+}, (t) => [
+  // V 저자 select의 세 버킷 술어(§4.2)가 두 마커로 갈린다 — 갱신(requested NOT NULL)·최초(checked NULL).
+  index("authors_verify_queue_idx").on(t.identityCheckedAt, t.profileRefreshRequestedAt),
+]);
 
 export const paperAuthors = pgTable(
   "paper_authors",
@@ -146,6 +224,41 @@ export const paperAuthors = pgTable(
     affiliation: text("affiliation"),
   },
   (t) => [primaryKey({ columns: [t.paperId, t.authorId] })],
+);
+
+/**
+ * 정체성 원장(저자 사이클 §3.2) — 이 사이클의 유일한 새 테이블. V 저자 검증기(actor llm)·사용자 API
+ * (actor user)가 authors의 정체성 튜플(IdentitySnapshot)을 바꿀 때마다 before/after를 남기고, 되돌리기는
+ * **행 단위**다(before의 키만 authors에 복원 + revert 행 + 원 행 reverted_by_id). entity_revisions를 못 쓰는
+ * 이유: sectionKey NOT NULL이라 절이 아닌 튜플을 못 싣고, authors 컬럼 이전값 하나는 2회 이상 교정의
+ * 이력을 잃는다. 다형이 아니라 FK(cascade)다 — 저자 행이 지워지면 원장도 따라간다(R10 재평가: authors
+ * hard delete 경로 없음 → 유지).
+ * action: verify(판정 기록 — 변경 없어도 남긴다: "검증됨" 사실) · correct(S2 id 재지정 또는 사용자 setS2) ·
+ * profile_set(links·소속 갱신) · revert(사용자 되돌리기). verdict는 verify/correct 행에만(그 외 null).
+ */
+export const authorIdentityRevisions = pgTable(
+  "author_identity_revisions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    authorId: uuid("author_id").notNull().references(() => authors.id, { onDelete: "cascade" }),
+    action: text("action", { enum: ["verify", "correct", "profile_set", "revert"] }).notNull(),
+    verdict: text("verdict", { enum: ["confirmed", "corrected", "ambiguous"] }),
+    before: jsonb("before").$type<IdentitySnapshot>(),
+    after: jsonb("after").$type<IdentitySnapshot>(),
+    reason: text("reason"),
+    // LLM 근거·후보 id·겹침 k/N·절단 여부 — 형상은 생산자(verify/author/apply.ts)가 정한다. 화면은 접이식 JSON.
+    evidence: jsonb("evidence").$type<Record<string, unknown>>(),
+    actor: text("actor", { enum: ["llm", "user"] }).notNull(),
+    // 자기참조 — **되돌려진** 원 행이 자기를 되돌린 revert 행을 가리킨다. null = 아직 되돌려지지 않음
+    // (화면의 [되돌리기] 버튼 조건 · revert API의 대상 술어). drizzle 자기참조는 반환 타입 주석(AnyPgColumn)이
+    // 없으면 순환 추론으로 tsc가 죽는다(drizzle 문서 관례).
+    revertedById: uuid("reverted_by_id").references((): AnyPgColumn => authorIdentityRevisions.id),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    // 페이지 정체성 블록의 저자별 이력(최신순) — entity_revisions_entity_created_idx와 같은 패턴.
+    index("author_identity_revisions_author_created_idx").on(t.authorId, t.createdAt),
+  ],
 );
 
 export const ingestJobs = pgTable("ingest_jobs", {
@@ -667,8 +780,10 @@ export const entitySections = pgTable(
   "entity_sections",
   {
     // text enum이라 값 추가는 DDL 불변(taskAreaMap.source 관례) — 'benchmark'는 벤치마크 엔티티
-    // (2026-08-12 설계)의 세 번째 kind. 아래 entity_revisions와 EntityKind 타입이 같이 움직인다.
-    entityKind: text("entity_kind", { enum: ["method", "task", "benchmark"] }).notNull(),
+    // (2026-08-12 설계)의 세 번째 kind, 'author'는 저자 엔티티(2026-09-06 설계 §3.3)의 네 번째 kind
+    // (절은 V 저자 검증기가 쓴다 — Pass D 아님: entity-kind-tables.ts ENRICH_SCHEDULE on_demand).
+    // 아래 entity_revisions와 EntityKind 타입이 같이 움직인다(동기 트립와이어: entity-kind-tables.ts).
+    entityKind: text("entity_kind", { enum: ["method", "task", "benchmark", "author"] }).notNull(),
     entityId: uuid("entity_id").notNull(),
     sectionKey: text("section_key", { enum: SECTION_KEYS }).notNull(),
     text: text("text").notNull(),
@@ -708,7 +823,7 @@ export const entityRevisions = pgTable(
   "entity_revisions",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    entityKind: text("entity_kind", { enum: ["method", "task", "benchmark"] }).notNull(),
+    entityKind: text("entity_kind", { enum: ["method", "task", "benchmark", "author"] }).notNull(),
     entityId: uuid("entity_id").notNull(),
     sectionKey: text("section_key", { enum: SECTION_KEYS }).notNull(),
     action: text("action", {
@@ -733,6 +848,9 @@ export const entityRevisions = pgTable(
     // 이 검토가 실제로 본 논문 집합. paper_methods에 시각 컬럼이 없어 게이트를 시각으로 계산할 수
     // 없으므로, 현재 링크 집합에서 이 집합을 빼서 "새로 붙은 논문"을 구한다(설계 §4).
     reviewedPaperIds: jsonb("reviewed_paper_ids").$type<string[]>().notNull().default([]),
+    // 뜻을 넓힌다(저자 사이클 §3.3): "그 절을 만든 **프롬프트 버전**" — kind method/task/benchmark는 Pass D
+    // (PASS_D_VERSION), kind author는 V 저자 검증기(AUTHOR_PROFILE_VERSION 'ap1'). 컬럼 이름은 그대로 두고
+    // (컬럼 개명은 DDL·이력 행 전부를 건드린다) 게이트가 kind별로 자기 버전과 비교한다. 아래 주석의 "Pass D"는 그 특수 사례다.
     // 이 검토(no_change 포함)를 만든 Pass D 버전. actor='llm' 행에는 애플리케이션이 항상 채운다 —
     // no_change까지 남기는 이유(위 헤더)와 같은 이유로, "이 버전이 이미 이 논문들을 보고 판단했다"를
     // 알아야 프롬프트 개선 시 재검토를 강제할 수 있다(위 게이트 규칙 둘째 항).

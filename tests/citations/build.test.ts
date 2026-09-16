@@ -74,7 +74,7 @@ describe("buildCitationsForCorpus — 탐지→기록→마커→티어 (§2.1~2
       { id: A, title: "New LLM", publicationDate: "2020-06", status: "ready", fullText: body },
       { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", s2Id: "s2B", status: "ready" },
     ]);
-    const [au] = await db.insert(authors).values({ name: "Ashish Vaswani" }).returning();
+    const [au] = await db.insert(authors).values({ name: "Ashish Vaswani", slug: "ashish-vaswani" }).returning();
     await db.insert(paperAuthors).values({ paperId: B, authorId: au.id, position: 0 });
     await db.insert(paperReferences).values({ paperId: A, citedS2Id: "s2B", intents: [], isInfluential: false });
 
@@ -133,7 +133,7 @@ describe("buildCitationsForCorpus — 탐지→기록→마커→티어 (§2.1~2
       { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", status: "ready" },
     ]);
     // 1저자 성 시드 — 퍼지 3층은 성+연도 동반 필수
-    const [au] = await db.insert(authors).values({ name: "Ashish Vaswani" }).returning();
+    const [au] = await db.insert(authors).values({ name: "Ashish Vaswani", slug: "ashish-vaswani" }).returning();
     await db.insert(paperAuthors).values({ paperId: B, authorId: au.id, position: 0 });
     const report = await buildCitationsForCorpus(db);
     const [row] = await db.select().from(citations).where(eq(citations.citingId, A));
@@ -158,7 +158,7 @@ describe("buildCitationsForCorpus — 탐지→기록→마커→티어 (§2.1~2
         fullText: "References\n[1] S. van der Walt, S. C. Colbert, and G. Varoquaux. The NumPy array: a structure for efficient numerical computation on large multidimensional arrays. Computing in Science and Engineering, volume 13, pages 22 to 30, 2011.\n[2] A. Vaswani et al. Attentlon Is All You Need transformer. In NeurIPS, 2017." },
       { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", status: "ready" },
     ]);
-    const [au] = await db.insert(authors).values({ name: "Ashish Vaswani" }).returning();
+    const [au] = await db.insert(authors).values({ name: "Ashish Vaswani", slug: "ashish-vaswani" }).returning();
     await db.insert(paperAuthors).values({ paperId: B, authorId: au.id, position: 0 });
     await buildCitationsForCorpus(db);
     const [row] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
@@ -249,7 +249,7 @@ describe("buildCitationsForCorpus — 탐지→기록→마커→티어 (§2.1~2
         fullText: "References\nVaswani, A., et al. Attentlon is a1l you need (OCR). 2017." }, // C→B pending(퍼지)
       { id: D, title: "Old Base", publicationDate: "2010-01", arxivId: "1000.00001", status: "ready" },
     ]);
-    const [au] = await db.insert(authors).values({ name: "Ashish Vaswani" }).returning();
+    const [au] = await db.insert(authors).values({ name: "Ashish Vaswani", slug: "ashish-vaswani" }).returning();
     await db.insert(paperAuthors).values({ paperId: B, authorId: au.id, position: 0 });
 
     await buildCitationsForCorpus(db);

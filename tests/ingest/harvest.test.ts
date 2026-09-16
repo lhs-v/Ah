@@ -75,7 +75,7 @@ describe("harvestPaper — 씨앗 논문 전량 재수확 (§2.5)", () => {
     const [p] = await db.insert(papers).values({
       title: "옛 제목", s2Id: "s2-seed", venue: "옛 학회",
     }).returning();
-    const [legacyAuthor] = await db.insert(authors).values({ name: "Ashish Vaswani" }).returning();
+    const [legacyAuthor] = await db.insert(authors).values({ name: "Ashish Vaswani", slug: "ashish-vaswani" }).returning();
     await db.insert(paperAuthors).values({ paperId: p.id, authorId: legacyAuthor.id, position: 0 });
     await db.insert(paperReferences).values({ paperId: p.id, citedS2Id: "stale-ref" });
     await db.insert(paperReception).values({

@@ -7,12 +7,24 @@
 // "잠금 해제됨"이 여기 없는 것은 누락이 아니라 계약이다 — 해제는 이력 무기록(section-edit.ts
 // unlockSection: 본문이 안 바뀌었으므로 행 자체를 안 남긴다)이라 라벨이 설 자리가 없다.
 
-import type { SectionKey } from "@/classify/entity-description";
+import type { EntityKind, SectionKey } from "@/classify/entity-description";
 import type { HistoryRow } from "@/classify/entity-history";
 
-/** 절 화면 라벨. prompts.ts의 PASS_D_SECTION_LABEL은 스스로 "화면 라벨이 아니라 프롬프트용 문구"라
- *  밝힌 질문 형태라 재사용하지 않는다 — 화면은 짧은 이름이 맞고, 그 단일 원천이 여기다. */
-export const SECTION_LABEL: Record<SectionKey, string> = { definition: "정의", usage: "내 서재에서" };
+/** method·task·benchmark가 공유하는 절 화면 라벨 한 벌 — 2026-09 이전의 단일 SECTION_LABEL 값 그대로(이관,
+ *  문구 불변). prompts.ts의 PASS_D_SECTION_LABEL(S)은 스스로 "화면 라벨이 아니라 프롬프트용 문구"라 밝힌
+ *  질문 형태라 재사용하지 않는다 — 화면은 짧은 이름이 맞고, 그 단일 원천이 여기다. */
+const COMMON_SECTION_LABEL: Record<SectionKey, string> = { definition: "정의", usage: "내 서재에서" };
+
+/** kind → 절 화면 라벨(저자 사이클 §9 ④). 저자 페이지의 두 절은 "정의/내 서재에서"가 아니라 "누구인가/
+ *  서재에서의 궤적"이라 라벨이 kind로 갈린다. Record<EntityKind>라 새 kind가 오면 여기가 tsc에서 빨개진다
+ *  — E 사이클 체크리스트에 없던 **수동 자리였던 것을 tsc 강제 자리로 전환**(7 → 9자리). 소비처:
+ *  entity-sections-view(historyRow·usage h2 — kind 인자)·status/entity-feed(FeedRow.kind). */
+export const SECTION_LABEL_BY_KIND: Record<EntityKind, Record<SectionKey, string>> = {
+  method: COMMON_SECTION_LABEL,
+  task: COMMON_SECTION_LABEL,
+  benchmark: COMMON_SECTION_LABEL,
+  author: { definition: "누구인가", usage: "서재에서의 궤적" },
+};
 
 /** action → 화면 라벨. HistoryRow.action이 no_change 빠진 정밀 유니언이라 Record가 전수성을 강제한다 —
  *  action 값이 늘면 여기가 컴파일에서 깨진다(폴백 문자열로 새 값이 조용히 새는 것을 막는다). */

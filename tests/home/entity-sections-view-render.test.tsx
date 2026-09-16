@@ -131,3 +131,36 @@ describe("EntitySectionsView kind=benchmark", () => {
     expect(html).toContain("katex");
   });
 });
+
+// ── kind=author(저자 사이클 §9 ④) — 절 라벨이 kind로 갈린다. historyRow의 kind 인자를 지우고
+// SECTION_LABEL_BY_KIND.method로 고정하는 뮤턴트는 여기서만 빨갛다.
+describe("EntitySectionsView kind=author — SECTION_LABEL_BY_KIND", () => {
+  it("usage h2가 '서재에서의 궤적', 이력 행 절 라벨이 '누구인가' — '정의'/'내 서재에서'는 나오지 않는다", () => {
+    const html = renderToStaticMarkup(
+      <AppRouterContext.Provider value={routerStub}>
+        <EntitySectionsView
+          kind="author"
+          id="00000000-0000-4000-8000-000000000009"
+          slug="ilya-sutskever"
+          descriptionSource="curated"
+          cwcDescription={null}
+          sections={{
+            definition: { text: "정의 본문", actor: "llm", lockedAt: null, updatedAt: at },
+            usage: { text: "서재 궤적 본문", actor: "llm", lockedAt: null, updatedAt: at },
+          }}
+          view={{
+            provenance: {}, updateCandidates: {},
+            history: [{
+              sectionKey: "definition", action: "create", actor: "llm", before: null, after: "정의 본문",
+              reason: "첫 프로필", sourcePaperTitle: null, createdAt: at,
+            }],
+          }}
+        />
+      </AppRouterContext.Provider>,
+    );
+    expect(html).toContain("서재에서의 궤적");
+    expect(html).toContain("누구인가");
+    expect(html).not.toContain("내 서재에서");
+    expect(html).not.toContain(">정의<");
+  });
+});

@@ -29,6 +29,7 @@ export const ENTITY_PAGE_HREF: Record<EntityKind, (slug: string) => string> = {
   method: (slug) => `/concepts/${slug}`,
   task: (slug) => `/tasks/${slug}`,
   benchmark: (slug) => `/benchmarks/${slug}`,
+  author: (slug) => `/authors/${slug}`, // 저자 사이클 §9 — /authors/[slug](T7 신설). slug는 생성 후 불변(schema 주석).
 };
 
 /**
@@ -41,4 +42,6 @@ export const ENTITY_MARKDOWN: Record<EntityKind, (props: { content: string }) =>
   method: ConceptMarkdown,
   task: TaskMarkdown,
   benchmark: ConceptMarkdown,
+  // 저자 절은 CWC 원천이 없어 재작성할 내부 링크가 없고(benchmark와 같은 근거) 수식도 없다 — ConceptMarkdown.
+  author: ConceptMarkdown,
 };
