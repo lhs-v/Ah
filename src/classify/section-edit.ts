@@ -1,6 +1,6 @@
 /**
  * 사용자 절 편집·잠금(Pass D 프런트 Task 3) — `entity_sections`에 쓰는 **두 번째이자 마지막** 경로다
- * (첫째는 notes/ingest-pass-d.ts). 스펙 §6: "저장하면 그 절이 actor='user' · lockedAt 세팅" —
+ * (첫째는 classify/section-write.ts의 applySectionProposals — LLM 경로: Pass D 인입·저자 검증기). 스펙 §6: "저장하면 그 절이 actor='user' · lockedAt 세팅" —
  * **저장이 곧 잠금이다.** 잠긴 절은 Pass D가 건드리지 않는다(게이트가 전 절 잠김을 후보에서 빼고,
  * 인입이 잠긴 절을 스킵 — 둘 다 이미 테스트로 고정).
  *

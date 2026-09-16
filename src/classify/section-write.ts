@@ -1,0 +1,160 @@
+/**
+ * LLM 절 제안의 공용 쓰기 — `entity_sections` upsert + `entity_revisions` 이력을 **한 함수**로.
+ * `entity_sections`에 쓰는 경로는 둘뿐이다: 이 파일(LLM — Pass D 인입·저자 검증기)과 section-edit.ts
+ * (사용자 — 저장이 곧 잠금).
+ *
+ * 2026-09 저자 사이클(스펙 §4.5)에서 notes/ingest-pass-d.ts의 절 루프를 그대로 옮겼다(바이트 불변 —
+ * tests/notes/ingest-pass-d.test.ts 전량이 증명). 추출한 이유: author kind는 Pass D 경로가 **없고**
+ * (ENRICH_SCHEDULE on_demand — 스펙 §6) 절은 V 저자 검증기가 쓴다. 같은 절 규칙(잠금·create/update/
+ * no_change·본문 동일·단일 출구)을 두 벌로 두면 한쪽만 고쳐지는 드리프트가 생기고, 그 규칙의 핵심이
+ * 사용자 잠금 존중(결정 8)이라 드리프트는 곧 사용자 본문 파괴다.
+ *
+ * 호출자마다 다른 것은 **재료 셋(opts)**뿐이다 — 이 함수는 셋의 뜻을 모르고 그대로 싣는다:
+ *   - reviewedPaperIds — 이력의 기준선. Pass D = target.baselinePaperIds(게이트 차집합의 피감수 —
+ *     ingest-pass-d.ts 주석) · 저자 = libraryPaperIds(서재 논문 전량 — 갱신 후보 배너 "새 논문 N편"의 재료).
+ *   - version — 절·이력의 passDVersion("그 절을 만든 프롬프트 버전" — Pass D = PASS_D_VERSION · 저자 =
+ *     AUTHOR_PROFILE_VERSION. schema.ts 컬럼 주석이 그렇게 넓혀져 있다).
+ *   - sourcePaperId — 촉발 논문(Pass D = 새 논문이 정확히 한 편일 때 그 논문 · 저자 = null).
+ *
+ * 판정 규칙(호출자 불문 하나 — ingest-pass-d.ts 헤더의 단일 출구 원칙 그대로):
+ *   - 잠긴 절(`lockedAt ≠ null`)은 절도 이력도 건드리지 않는다 — 검토하지 않았으므로 no_change가 **아니다**
+ *     (no_change는 "봤고 바꿀 게 없었다"). 전 절 잠김이면 아무것도 남기지 않는다 — 그 수렴은 호출자의
+ *     몫이다(Pass D = 게이트의 allSectionsLocked 제외 · 저자 = apply 첫 문장 마커 UPDATE — 스펙 §4.7).
+ *   - null(판정 없음)·"no_change"·본문 동일은 **쓰기가 같고**(이력에 no_change 1행) 집계만 가른다
+ *     (SectionWriteTally 도크).
+ *   - 변경은 upsert(updatedAt 손으로·lockedAt 미탑재) + create/update 이력(before/after/reason).
+ *   - 절의 현재 상태는 **넘겨받은 tx로 재독한다** — 호출자가 들고 온 스냅샷(EnrichTarget.sections·저자
+ *     프롬프트의 절 본문)을 판정에 쓰지 않는다. 스냅샷과 이 쓰기 사이의 창(분~시간 — Pass D는 논문 루프
+ *     전체, 저자는 프롬프트 빌드~claude -p 응답)에서 사용자가 저장(=잠금)하면 스냅샷 판정은 그 잠금을
+ *     못 보고 본문을 덮는다 — 절이 스냅샷에 없었다면 이력 before가 null이라 되돌릴 원본조차 없다.
+ *     재독이 마지막 방어선이다(계약: tests/notes "저장 경쟁 창" 2건 + tests/classify/section-write 저자판 2건).
+ *
+ * ⚠ 트랜잭션을 **열지 않는다** — `tx`를 받는다. 원자성의 단위는 호출자의 것이다(ingestPassD = 절 전부 +
+ * 이력 + benchmark 카드 · 저자 apply = 전이 가드 + 정체성 + 절 + links가 한 tx — 스펙 §4.5). 여기서
+ * 트랜잭션을 열면 중첩 세이브포인트가 되어 호출자의 나머지 쓰기와 절이 따로 되돌아갈 수 있다.
+ * ⚠ 조기 return 없음 — 잠기지 않은 모든 절이 이력 1행을 남긴다(기준선 갱신 = 수렴).
+ */
+import { entityRevisions, entitySections, SECTION_KEYS } from "@/db/schema";
+import type { Db } from "@/db/client";
+import type { PassDSectionOutput } from "@/notes/types";
+import { loadEntitySections, type EntityKind, type SectionKey } from "./entity-description";
+
+/**
+ * 절별 제안. 원소 어휘는 Pass D 파서의 것(notes/types.ts `toPassDSection` — 제안 {text, reason} ·
+ * "no_change" · null = 판정 없음). 저자 검증기 파서(verify/author/parse.ts)도 같은 어휘로 돌려준다 —
+ * `PassDOutput`은 이 타입에 links·hfId를 얹은 교차 타입이라 그대로 넘길 수 있다.
+ */
+// Partial인 이유(코디네이터 결정 — 저자 ambiguous 갈래 §5.1): 키가 **없는** 절은 아예 건드리지 않는다(행 없음·집계
+// 없음). null(판정 없음 → no_change 행)과 다르다. ingestPassD는 언제나 두 키를 다 넘기므로 바이트 불변.
+export type SectionProposals = Partial<Record<SectionKey, PassDSectionOutput>>;
+
+/**
+ * 절 갈래별 집계. **전부 러너 로그용이고, 존재 이유는 하나다 — 조용히 사라지는 것을 없앤다.**
+ *
+ * `noChange`와 `unparsed`를 가른 것이 이 타입에서 제일 중요한 결정이다. 둘 다 쓰기는 같지만(이력에
+ * `no_change` 1행) 뜻이 정반대다: `noChange`는 LLM이 **판단해서 거절한 것**이고, `unparsed`는 판단이
+ * 아예 없는 것이다(무응답·형식 위반·`reason` 없는 제안·저자 파서의 PII 게이트 — 파서가 null로 착지시킨
+ * 전부). **합치지 말 것** — Pass D 설계 §9의 지표가 `noChange` 비율로 "LLM이 실제로 거절하는가"를 묻는데,
+ * 합친 값은 전면 고장을 "거절 100%"라는 건강한 숫자로 읽는다(그 논증 전문은 커밋 `1c9efc9`).
+ *
+ * `identical`은 LLM이 제안을 보냈는데 본문이 현재와 글자 그대로 같은 경우다(거절한 것이 아니라 같은 것을
+ * 다시 쓴 것이라 "매번 뭐라도 쓴다"의 증거). 쓰기는 `no_change`로 착지한다(아래 판정부).
+ *
+ * `skippedLocked`는 잠김이 아닌 나머지 다섯 칸과 달리 **이력조차 없다**. 여섯 칸의 합은 항상
+ * `SECTION_KEYS.length`다(run-pass-d.ts `addPassDResult`의 dSectionSumMismatch가 그 정합을 감시한다).
+ *
+ * ⚠ **재시도할지 기준선을 전진시킬지는 여기서 정하지 않는다** — 호출자·러너의 몫이다. 이 함수는 어떤
+ * 경로로 끝나든 기준선을 남기고, 그 사실을 이 숫자로 **보이게만** 만든다.
+ */
+export type SectionWriteTally = {
+  created: number;
+  updated: number;
+  noChange: number;
+  unparsed: number;
+  identical: number;
+  skippedLocked: number;
+};
+
+export async function applySectionProposals(
+  tx: Db,
+  entity: { kind: EntityKind; id: string },
+  proposals: SectionProposals,
+  opts: { reviewedPaperIds: string[]; version: string; sourcePaperId: string | null },
+): Promise<SectionWriteTally> {
+  const tally: SectionWriteTally = {
+    created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0,
+  };
+
+  // 재독(헤더의 "마지막 방어선"). 판정 기준은 `lockedAt` 하나(근거는 schema.ts 컬럼 주석 — actor가
+  // 'user'여도 해제된 절은 열려 있다). 읽기는 로더 하나만 거친다(schema.ts entity_sections 헤더).
+  const fresh = (await loadEntitySections(tx, entity.kind, [entity.id])).get(entity.id) ?? {};
+  for (const key of SECTION_KEYS) {
+    if (!(key in proposals)) continue; // 키 부재 = 이 절은 이번 호출의 대상이 아니다(잠김 집계도 안 한다)
+    const cur = fresh[key];
+    if (cur?.lockedAt != null) {
+      tally.skippedLocked++;
+      continue;
+    }
+
+    const proposal = proposals[key];
+    // 세 갈래가 **쓰기는 같고(이력에 no_change 1행) 뜻이 다르다**. 집계에서 가르는 이유는 타입 도크에.
+    //   null      → 판정 자체가 없다(무응답·형식 위반·근거 없는 제안·PII 게이트). 조기 return 금지(헤더).
+    //   no_change → LLM이 보고 거절했다.
+    //   본문 동일 → 제안은 왔는데 현재 본문과 글자 그대로 같다. **정규화 없이 비교한다**(공백까지 같아야
+    //               같다) — 여기서 정규화하면 "무엇이 같은가"가 이 파일에만 있는 숨은 규칙이 된다.
+    const unparsed = proposal == null;
+    const identical = proposal != null && proposal !== "no_change" && proposal.text === cur?.text;
+    const changed = proposal != null && proposal !== "no_change" && !identical;
+
+    if (changed) {
+      const values = {
+        entityKind: entity.kind,
+        entityId: entity.id,
+        sectionKey: key,
+        // 길이 상한이 없다(컬럼도 text). 프롬프트의 분량 지시만이 유일한 제어다.
+        text: proposal.text,
+        actor: "llm" as const,
+        passDVersion: opts.version,
+        // defaultNow()는 insert 전용이라 upsert 경로에서 손으로 넣어야 실제로 갱신된다
+        // (ingest-note.ts:49·policy-store.ts와 같은 함정 — set: values로 재사용되어 update에도 실린다).
+        updatedAt: new Date(),
+      };
+      // `set`에 `lockedAt`이 없는 것이 의도다 — 잠금은 사용자의 것이라 LLM 경로가 만지지 않는다
+      // (위 가드가 이미 잠긴 절을 걸러내므로 여기 오는 절은 잠기지 않았지만, 값을 안 싣는 편이 안전하다).
+      await tx.insert(entitySections).values(values).onConflictDoUpdate({
+        target: [entitySections.entityKind, entitySections.entityId, entitySections.sectionKey],
+        set: values,
+      });
+      if (cur === undefined) tally.created++;
+      else tally.updated++;
+    } else {
+      // 셋 다 절을 다시 쓰지 않으므로 절의 passDVersion·updatedAt도 갱신되지 않는다 — 그 컬럼은
+      // "이 텍스트를 만든 버전"이지 "마지막으로 검토한 버전"이 아니다(schema.ts 컬럼 주석).
+      // 검토했다는 사실은 아래 이력에만 남고, 게이트는 그 이력을 본다.
+      //
+      // 본문이 같은 경우도 여기로 온다 — update로 남기면 `before === after`인 빈 diff 행이 쌓이고,
+      // 화면이 그 행을 "이 논문 때문에 갱신"으로 주장한다(Pass D 설계 §6·§11 · 커밋 `1c9efc9`).
+      if (unparsed) tally.unparsed++;
+      else if (identical) tally.identical++;
+      else tally.noChange++;
+    }
+
+    await tx.insert(entityRevisions).values({
+      entityKind: entity.kind,
+      entityId: entity.id,
+      sectionKey: key,
+      action: changed ? (cur === undefined ? "create" : "update") : "no_change",
+      // before는 어느 갈래든 남긴다 — no_change 행도 "그때 본문이 무엇이었는지"를 알아야 이력이 읽힌다.
+      before: cur?.text ?? null,
+      after: changed ? proposal.text : null,
+      reason: changed ? proposal.reason : null,
+      sourcePaperId: opts.sourcePaperId,
+      // 다음 회차의 기준선 — 값의 규칙(무엇을 넘기는가)은 호출자의 것이다(헤더 opts 도크).
+      reviewedPaperIds: opts.reviewedPaperIds,
+      passDVersion: opts.version,
+      actor: "llm",
+    });
+  }
+
+  return tally;
+}
