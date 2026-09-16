@@ -6,6 +6,7 @@ import { recordRun } from "@/ops/job-runs";
 import {
   papers, citations, classifyInbox, ingestJobs, paperReferences, paperNotes,
   methods, tasks, paperMethods, paperTasks, entityRevisions, authors, paperAuthors,
+  type AuthorProfileSnapshot,
 } from "@/db/schema";
 import { sourceHashOf } from "@/notes/ingest-note";
 import { PASS_A_VERSION, PASS_B_VERSION, PASS_D_VERSION } from "@/notes/prompts";
@@ -223,6 +224,39 @@ describe("loadStatusData 대기열 카운트", () => {
     const data = await loadStatusData(db);
     expect(data.queue.notesPendingD).toBe(0);
     expect(data.queue.baselinePolluted).toBe(0);
+  });
+
+  // 저자 사이클 §9 — V 큐 둘째 검증기(author)의 백로그. 계산은 K의 countAuthorVerifyTargets 한 곳
+  // (verify/author/select.ts — select 3버킷의 순수 읽기 재사용)이고 여기는 노출만 한다(술어 중복 금지 —
+  // notesPendingD가 selectEnrichTargetsWithStats를 재사용하는 것과 같은 관례). 정책 verifyLimitPerRun이
+  // 0이어도 이 숫자는 보여야 한다 — 벤치마크 뒤 목록 순서라 예산이 작으면 굶는 검증기의 유일한 화면 신호.
+  it("저자 검증 대기(countAuthorVerifyTargets 재사용) — 서재 3편+·S2 id·스냅샷 있는 미검증 저자만 센다", async () => {
+    const db = await createTestDb();
+    const P1 = "dddddddd-dddd-dddd-dddd-dddddddddddd";
+    const P2 = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
+    const P3 = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+    await db.insert(papers).values([
+      { id: P1, title: "P1", status: "ready" },
+      { id: P2, title: "P2", status: "ready" },
+      { id: P3, title: "P3", status: "ready" },
+    ]);
+    // 최초 버킷 전제(스펙 §4.2 ③): 스냅샷은 주간 수확이 채운다 — 없으면 대상이 아니다.
+    const snap: AuthorProfileSnapshot = {
+      fetchedAt: "2026-09-01T00:00:00.000Z", hIndex: 10, paperCount: 20, citationCount: 300,
+      truncated: false, topCited: [], recent: [],
+    };
+    const [ready] = await db.insert(authors).values({ name: "Ready Author", slug: "ready-author", s2AuthorId: "s2-ready", profileSnapshot: snap }).returning();
+    const [few] = await db.insert(authors).values({ name: "Few Author", slug: "few-author", s2AuthorId: "s2-few", profileSnapshot: snap }).returning(); // 2편 — 문턱 미달
+    const [checked] = await db.insert(authors).values({ name: "Checked Author", slug: "checked-author", s2AuthorId: "s2-checked", profileSnapshot: snap, identityCheckedAt: new Date("2026-09-02T00:00:00Z") }).returning(); // 이미 최초 검증 — 갱신 요청 없음
+    await db.insert(paperAuthors).values([
+      { paperId: P1, authorId: ready.id, position: 1 }, { paperId: P2, authorId: ready.id, position: 1 }, { paperId: P3, authorId: ready.id, position: 2 },
+      { paperId: P1, authorId: few.id, position: 2 }, { paperId: P2, authorId: few.id, position: 3 },
+      { paperId: P1, authorId: checked.id, position: 3 }, { paperId: P2, authorId: checked.id, position: 2 }, { paperId: P3, authorId: checked.id, position: 1 },
+    ]);
+
+    const data = await loadStatusData(db);
+    expect(data.queue.authorVerifyPending).toBe(1); // ready만 — few(2편)·checked(마커 섰음) 제외
+    expect(data.queue.notesPendingD).toBe(0); // author kind는 Pass D 큐에 안 들어간다(ENRICH_SCHEDULE on_demand — §11 (1) 짝 단언)
   });
 
   // S-Task A4(G1 편입) — ARCHITECTURE §4 🟡의 성장 축 두 개를 사람 기억에서 화면으로.

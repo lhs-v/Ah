@@ -14,6 +14,7 @@ import { recentRuns, lastOkBySource, type JobRunRow, type RebuildRunSummary } fr
 import { citationGaps } from "@/citations/gaps";
 import { selectPassATargets, selectPassBTargets } from "@/notes/select-targets";
 import { selectEnrichTargetsWithStats } from "@/classify/enrich-targets";
+import { countAuthorVerifyTargets } from "@/verify/author/select";
 
 /** venue 수동 확정 후보 여부(§9): 정본 미연결 + 원문 문자열이 유의미(arXiv/저장소류 아님). 순수. */
 export function isVenueCandidate(venueId: string | null, venue: string | null): boolean {
@@ -44,6 +45,12 @@ export type StatusQueue = {
   // 노트들은 PASS_D_VERSION 상향(전량 재검토) 전까지 해당 페이지에 영영 반영되지 않는다 — 게이트·
   // 로그는 침묵하므로(enrich-targets.ts linkedEntities 도크) 이 지표가 유일한 신호다.
   baselinePolluted: number;
+  // 저자 검증 대기(저자 사이클 §9 — V 큐 둘째 검증기 author의 백로그). 단위는 저자(사람)다 — 논문·
+  // 개념·벤치마크 카드와 합칠 수 없다. 계산은 K 수출 countAuthorVerifyTargets 한 곳(select 3버킷:
+  // 갱신 요청·교정 후속·최초 — 순수 읽기 재사용, 술어 중복 금지). 정책 verifyLimitPerRun이 0이어도
+  // 그대로 보인다(notesPendingD 관례). 이 검증기는 VERIFIER_FACTORIES에서 벤치마크 **뒤**라 회당
+  // 예산이 벤치마크 선별에 다 먹히면 굶는다(E3 이월 기아) — 그 굶김을 사람이 보는 유일한 화면 자리.
+  authorVerifyPending: number;
   // ── 성장 임계 카운터(S-Task A4 · ARCHITECTURE §4 🟡 → G1) — 대기열이 아니라 성장 축이라
   // 상태 불문 **총 행수**다. 임계 도달 시의 처방이 각 저장소 도크에 적혀 있고, 이 두 숫자가 그
   // "도달했는가"를 사람 기억 대신 화면이 답하게 한다.
@@ -142,6 +149,10 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   const enrichStats = await selectEnrichTargetsWithStats(db, 9999);
   const notesPendingD = enrichStats.targets.length;
 
+  // 저자 검증 대기 — K의 select 순수 읽기(3버킷 술어 = 러너 선별과 같은 셈). 저자 수(4천)에 선형인
+  // 집계 1회라 D 스캔(위 도크)과 달리 payload를 끌어오지 않는다.
+  const authorVerifyPending = await countAuthorVerifyTargets(db);
+
   // 성장 임계 카운터(A4) — count(*) 두 개라 가볍다(위 D 스캔과 달리 payload를 끌어오지 않는다).
   const [revTotal] = await db.select({ n: count() }).from(entityRevisions);
   const [inboxTotalRow] = await db.select({ n: count() }).from(classifyInbox);
@@ -208,6 +219,7 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
       notesPendingB,
       notesPendingD,
       baselinePolluted: enrichStats.baselinePolluted,
+      authorVerifyPending,
       revisionsTotal: Number(revTotal?.n ?? 0),
       inboxTotal: Number(inboxTotalRow?.n ?? 0),
     },

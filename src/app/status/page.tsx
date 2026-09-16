@@ -120,6 +120,11 @@ export default async function StatusPage() {
     // 기준선 오염(S-Task A2②) — 지표. 0이 정상이고 카드가 0을 보여주는 것 자체가 안심 신호다.
     // 게이트·로그가 침묵하는 상태의 유일한 화면 신호(status-data.ts StatusQueue.baselinePolluted 주석).
     { label: "기준선 오염", n: queue.baselinePolluted, href: null, hint: "링크 선행·노트 후행 — 어떤 개념·분야·벤치마크의 기준선(검토된 논문 집합)에 '검토됨'으로 굳었는데 노트가 그 기록보다 늦게 생긴 논문 수. 0이 정상. 0이 아니면 그 노트들은 페이지에 반영되지 않은 채 갇힌 것 — 소진 수단은 PASS_D_VERSION 상향(전량 재검토)뿐" },
+    // 저자 검증 대기(저자 사이클 §9) — V 큐 저자 검증기(VERIFIER_FACTORIES 둘째)의 select 3버킷 합.
+    // K 수출 countAuthorVerifyTargets 소비(status-data.ts StatusQueue.authorVerifyPending 주석). 개념 보강
+    // 카드와 같은 원칙: 정책 예산이 0이어도 백로그는 보인다. 벤치마크 뒤 순서라 예산이 작으면 굶으므로
+    // 힌트가 초기 소진 CLI를 직접 알려준다(스펙 §12 — 30명×4회).
+    { label: "저자 검증 대기", n: queue.authorVerifyPending, href: null, hint: "저자 프로필 검증(V 큐 author) — 서재 3편+ 저자의 정체성 검증·첫 프로필(최초) + 갱신 요청·교정 후속(갱신) 대상 수. 벤치마크 검증 뒤 순서라 회당 검증(V) 예산이 작으면 밀린다. 초기 소진: npm run notes:run -- --pass v --verify-limit N" },
     // 성장 임계 카운터(S-Task A4 · ARCHITECTURE §4 🟡→G1) — 대기열이 아니라 성장 축(총 행수).
     // 임계 감시를 사람 기억에서 화면으로: 처방과 임계는 hint에(정본은 ARCHITECTURE 위험 대장).
     { label: "절 이력 총량", n: queue.revisionsTotal, href: null, hint: "entity_revisions 총 행수 — no_change까지 남겨 단조 증가(R17). 수천 행이면 /status·게이트의 전량 스캔을 DISTINCT ON+인덱스로 바꿀 임계(R12)" },
