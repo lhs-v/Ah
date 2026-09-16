@@ -230,8 +230,9 @@ describe("runVerify — 큐 배선(순서·순차·격리)", () => {
     // 도구 선언(WebSearch)의 핀은 위 callLlm 둘째 인자 테스트의 몫 — 여기는 등록 사실만 본다
     // (무력화 "allowedTools 제거"가 그 테스트 하나만 빨갛게 하는 경계 유지). 목록이 인스턴스가 아니라
     // 팩토리인 계약(deps 주입 — 테스트 스텁 가능)은 이 조립 호출 자체가 핀이다.
-    expect(VERIFIER_FACTORIES).toHaveLength(1);
+    expect(VERIFIER_FACTORIES).toHaveLength(2); // 저자 사이클 T5: 벤치마크 + 저자(목록 순서 = 예산 우선순위)
     expect(VERIFIER_FACTORIES[0]({ httpCheck: httpOk }).name).toBe("benchmark");
+    expect(VERIFIER_FACTORIES[1]({ httpCheck: httpOk }).name).toBe("author");
   });
 });
 

@@ -1,0 +1,66 @@
+/**
+ * 저자 검증기 조립(팩토리 — 스펙 §4.1). benchmark/factory.ts 관례: ctx(mode·현 S2 id)를 클로저로 닫아 계약
+ * 시그니처 parse(raw)로 어댑트하고, 외부 의존(httpCheck·s2AuthorExists)은 여기서 닫는다. 계약 적합 핀은
+ * verifier.ts VERIFIER_FACTORIES 등록(대입 — 메서드 이변성). 벤치마크 **뒤**에 꽂힌다(목록 순서 = 예산 우선).
+ */
+import type { Db } from "@/db/client";
+import type { VerifierDeps, VerifierSelection } from "@/verify/verifier";
+import { selectAuthorTargets, type AuthorTarget } from "./select";
+import { buildAuthorPrompt } from "./prompt";
+import { parseAuthorVerdict, type AuthorVerdict, type ParseAuthorVerdictCtx } from "./parse";
+import { applyAuthorVerdict, noteAuthorAttempt, type AuthorApplyResult } from "./apply";
+
+export type AuthorVerifier = {
+  name: string;
+  allowedTools: readonly string[] | undefined;
+  select(db: Db, limit: number): Promise<VerifierSelection<AuthorTarget>>;
+  buildPrompt(db: Db, target: AuthorTarget): Promise<string>;
+  parse(raw: string): AuthorVerdict | null;
+  apply(db: Db, target: AuthorTarget, verdict: AuthorVerdict): Promise<AuthorApplyResult>;
+  applyAutoApprove(db: Db, target: AuthorTarget): Promise<AuthorApplyResult>;
+  applyAutoReject(db: Db, target: AuthorTarget): Promise<AuthorApplyResult>;
+  targetLabel(target: AuthorTarget): string;
+  cardCount(target: AuthorTarget): number;
+  resultLogParts(result: AuthorApplyResult): string[];
+  targetNote(target: AuthorTarget): string;
+  noteAttempt(db: Db, target: AuthorTarget, cause: "unparsed" | "failed"): Promise<void>;
+};
+
+export function createAuthorVerifier(deps: VerifierDeps): AuthorVerifier {
+  let ctx: ParseAuthorVerdictCtx | null = null;
+  // s2AuthorExists 미주입은 조립 오류다 — 조용한 강등(false 폴백)이 아니라 mismatch 후보 갈래에서만 던져
+  // 그 대상이 failedV로 표면화되게 한다. 러너 경로에서는 **도달 불가**(T3 closeVerifierDeps가 항상 기본값을
+  // 닫아 넘긴다) — 팩토리를 직접 조립하는 테스트만 이 갈래를 본다. 주입된 함수가 던지면(S2 429/5xx —
+  // s2Get은 던진다) 그대로 통과시켜 종 단위 실패(failedV + noteAttempt "failed")로 재시도에 맡긴다.
+  const s2AuthorExists = deps.s2AuthorExists ?? (async () => { throw new Error("VerifierDeps.s2AuthorExists 미주입"); });
+  return {
+    name: "author",
+    allowedTools: ["WebSearch"],
+    select: (db, limit) => selectAuthorTargets(db, limit),
+    async buildPrompt(db, target) {
+      ctx = { mode: target.mode, currentS2AuthorId: target.s2AuthorId };
+      return buildAuthorPrompt(db, target);
+    },
+    parse(raw) {
+      if (ctx == null) return null; // buildPrompt 선행 계약 밖의 호출 — mode를 모르면 판독 불가
+      return parseAuthorVerdict(raw, ctx);
+    },
+    apply: (db, target, verdict) => applyAuthorVerdict(db, target, verdict, { httpCheck: deps.httpCheck, s2AuthorExists }),
+    // auto 2버킷은 select가 항상 []이라 호출되지 않는다 — 오배선은 던져서 failedV로 표면화(벤치마크 autoApprove 동형).
+    applyAutoApprove: async (_db, target) => { throw new Error(`저자 검증기에 auto 버킷 없음: ${target.slug}`); },
+    applyAutoReject: async (_db, target) => { throw new Error(`저자 검증기에 auto 버킷 없음: ${target.slug}`); },
+    targetLabel: (target) => target.slug,
+    cardCount: (target) => target.libraryPaperCount, // 도크 "대상의 단위 수(카드/논문)" — 저자는 서재 논문 수
+    targetNote: (target) => `${target.mode} · 서재 ${target.libraryPaperCount}편 · 스냅샷 ${target.snapshotPresent ? "있음" : "없음"}`,
+    noteAttempt: (db, target) => noteAuthorAttempt(db, target),
+    resultLogParts(r) {
+      const parts: string[] = [r.mode];
+      if (r.identity != null) parts.push(`정체성 ${r.identity}`);
+      if (r.links > 0) parts.push(`links ${r.links}`);
+      if (r.droppedLinks > 0) parts.push(`죽은 링크 ${r.droppedLinks} 버림`);
+      if (r.skippedLocked > 0) parts.push(`잠김 ${r.skippedLocked}`);
+      if (r.changes > 0) parts.push(`changes ${r.changes}`);
+      return parts;
+    },
+  };
+}
