@@ -733,12 +733,15 @@ export async function authorDetail(db: Db, slug: string): Promise<AuthorDetail |
   // ⑧ 겹침 k/N — 검증기와 같은 함수(T5 local-evidence). truncated면 undecidable.
   const overlap = snap == null ? null : computeOverlap(libRows.map((r) => ({ s2Id: r.s2Id, arxivId: r.arxivId })), snap);
 
-  // 원장 최신순(§9 ⑧ — 화면은 reverted_by_id로 "되돌림" 배지·버튼 숨김 판정).
+  // 원장 최신순(§9 ⑧ — 화면은 reverted_by_id로 "되돌림" 배지·버튼 숨김 판정). 2차 열쇠 id desc는 되돌리기 API의
+  // 스택 규율과 **같은 정렬**이다(identity-revert/logic.ts: created_at 동률이면 id 큰 쪽이 뒤 행): 한 트랜잭션이
+  // 같은 now()로 두 행을 남기면(예: correct + profile_set) 이 키가 없을 때 화면의 "최신 되돌릴 수 있는 행"이
+  // API가 요구하는 행과 엇갈려 409 NEWER_ROW_FIRST가 뜬다.
   const identityRevisions = await db
     .select()
     .from(authorIdentityRevisions)
     .where(eq(authorIdentityRevisions.authorId, a.id))
-    .orderBy(desc(authorIdentityRevisions.createdAt));
+    .orderBy(desc(authorIdentityRevisions.createdAt), desc(authorIdentityRevisions.id));
 
   // 상태기 running(§7): 요청 뒤에 뜬 미완 notes 러너. 요청 전에 뜬 러너는 다른 회차(consumeRunNow가 가드보다
   // 앞이라 그 회차는 플래그를 못 본다 — 스펙 §7 지연 창)라 running으로 세지 않는다.

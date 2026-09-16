@@ -4,7 +4,10 @@
  * attempts ≥ 3에서만 버튼을 노출하지만 API는 상태를 안 가른다(사람이 눌렀으면 그 판단을 따른다 —
  * 멱등: 이미 내려간 마커를 다시 내려도 오류가 아니다).
  *
- * 트랜잭션: identity_checked_at = null(최초 버킷 §4.2 ③ 재진입) · verify_attempts = 0(기아 해제) +
+ * 트랜잭션: identity_checked_at = null(최초 버킷 §4.2 ③ 재진입) · verify_attempts = 0(기아 해제) ·
+ * profile_refresh_requested_at = null(재검증이 대기 중인 갱신 요청을 **대체**한다 — 정체성부터 다시 정하고,
+ * 갱신이 필요한지는 최초 회차의 판정이 정한다. 안 내리면 ambiguous 판정 뒤에도 플래그가 살아남아 갱신
+ * 버킷으로 새던 자리 — §5.1 usage 전용) +
  * updatePolicy({ runNowRequested: true })(refresh와 같은 예외 — true로만). profile_snapshot이 null이면
  * (correct 되돌리기 직후) 최초 버킷 술어가 스냅샷을 요구하므로 다음 주간 수확 뒤 선정된다 — 여기서
  * 검사하지 않는다(페이지 문구 "재수확 대기").
@@ -23,7 +26,7 @@ export async function requestReverify(db: Db, authorId: string): Promise<Reverif
   const policy = await db.transaction(async (tx) => {
     const updated = await tx
       .update(authors)
-      .set({ identityCheckedAt: null, verifyAttempts: 0 })
+      .set({ identityCheckedAt: null, verifyAttempts: 0, profileRefreshRequestedAt: null })
       .where(eq(authors.id, authorId))
       .returning({ id: authors.id });
     if (updated.length === 0) return null;

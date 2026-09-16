@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { cancelAuthorRefresh, requestAuthorRefresh } from "@/app/authors/author-client";
-import { RUNNER_TIMING_NOTE, type AuthorRefreshState } from "@/app/authors/author-refresh-state";
+import { AMBIGUOUS_BLOCKED_TEXT, RUNNER_TIMING_NOTE, type AuthorRefreshState } from "@/app/authors/author-refresh-state";
 
 // 프로필 갱신 블록(저자 스펙 §7·§9 ⑤) — F-2 플래그 관례: 웹은 DB 플래그(profile_refresh_requested_at)와
 // runNowRequested만 세우고 CLI 러너(60분 틱)가 읽어 처리한다. "즉시"는 없다 — 문구가 정직하게 말한다.
@@ -61,7 +61,9 @@ export function AuthorRefreshButton(props: { authorId: string; state: AuthorRefr
         {state.state === "requested" && (
           <button onClick={cancel} disabled={busy} style={btnMuted}>요청 취소</button>
         )}
-        {state.state === "idle" && !state.canRequest && (
+        {/* idle·요청 불가는 두 갈래다(상태기): ① 최초 검증 전 ② ambiguous 차단. 이 안내문은 ①의 말이고,
+            ②는 state.text가 이미 탈출구(S2 id 지정·재검증)를 말하므로 덧붙이면 서로 다른 말이 겹친다. */}
+        {state.state === "idle" && !state.canRequest && state.text !== AMBIGUOUS_BLOCKED_TEXT && (
           <span style={{ fontSize: 12, color: "var(--muted)" }}>검증기가 정체성을 확인한 뒤 갱신할 수 있습니다</span>
         )}
       </div>

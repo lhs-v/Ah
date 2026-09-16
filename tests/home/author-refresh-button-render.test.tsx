@@ -9,7 +9,7 @@ import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { AuthorRefreshButton } from "@/app/authors/author-refresh-button";
-import { BUDGET_ZERO_WARNING, type AuthorRefreshState } from "@/app/authors/author-refresh-state";
+import { AMBIGUOUS_BLOCKED_TEXT, BUDGET_ZERO_WARNING, type AuthorRefreshState } from "@/app/authors/author-refresh-state";
 
 const routerStub = {
   push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {},
@@ -35,6 +35,13 @@ describe("AuthorRefreshButton", () => {
     const html = render({ state: "idle", text: "아직 프로필 없음 · 최초 검증 대기", canRequest: false });
     expect(html).not.toContain("<button");
     expect(html).toContain("최초 검증 대기");
+  });
+  it("idle(ambiguous 차단) — 버튼 없음 · 차단 문구만(최초 검증 안내와 겹치지 않는다)", () => {
+    // 두 idle·요청불가 갈래가 다른 말을 한다: 여기 탈출구는 "기다림"이 아니라 S2 id 지정·재검증이다(§5.2).
+    const html = render({ state: "idle", text: AMBIGUOUS_BLOCKED_TEXT, canRequest: false });
+    expect(html).not.toContain("<button");
+    expect(html).toContain(AMBIGUOUS_BLOCKED_TEXT);
+    expect(html).not.toContain("검증기가 정체성을 확인한 뒤");
   });
   it("requested — '요청 취소'만 + 예산 0 경고", () => {
     const html = render({ state: "requested", text: "갱신 요청됨 09-10 12:00 · 대기", requestedAt: at, warning: BUDGET_ZERO_WARNING });

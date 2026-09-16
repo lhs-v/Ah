@@ -6,7 +6,7 @@
  * s2AuthorExists 실재 확인(네트워크) · 사전 확인 (iii)용 겹침 계산(읽기).
  * 판정별(§5.1): confirmed → 성 일치 정규화·aliases 합류·절 2·links·소속·원장 verify / mismatch+후보 → 사전 확인
  * 3종 통과 시 id 재지정·옛 id 승계·C 컬럼 null 초기화·원장 correct(**절·links·소속 무쓰기**) · 하나라도 실패 → ambiguous
- * 강등 / ambiguous·무후보 mismatch → usage만·원장 verify(ambiguous). refresh(§4.5)는 identity 무쓰기 —
+ * 강등 / ambiguous·무후보 mismatch → usage만·갱신 플래그 해제·원장 verify(ambiguous). refresh(§4.5)는 identity 무쓰기 —
  * 절 reason에 결정론 diff 접두 · links 교체·소속 갱신은 원장 profile_set 행.
  * 수렴 마커(§4.7): 어느 판정이든 가드 UPDATE가 identity_checked_at을 세우고(최초 버킷 탈락), refresh는
  * requested를 내리고 AtRefresh를 채운다 — 절 전부 잠김·links 0·no_change여도 마커는 선다.
@@ -18,7 +18,7 @@ import { applySectionProposals, type SectionWriteTally } from "@/classify/sectio
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
 import type { VerifyOutcome } from "@/verify/verifier";
 import { computeOverlap, type OverlapResult } from "./local-evidence";
-import { s2IdTakenByOther } from "./identity-guards";
+import { NOT_AMBIGUOUS, s2IdTakenByOther } from "./identity-guards";
 import { AUTHOR_PROFILE_VERSION } from "./prompt";
 import type { AuthorSectionProposals, AuthorVerdict } from "./parse";
 import type { AuthorTarget } from "./select";
@@ -127,6 +127,9 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
       : await tx.update(authors).set({ profileRefreshRequestedAt: null, profileSnapshotAtRefresh: sql`${authors.profileSnapshot}`, verifyAttempts: 0 })
           .where(and(
             eq(authors.id, target.authorId), sql`${authors.identityCheckedAt} is not null`,
+            // select 버킷 1과 같은 한 벌(identity-guards NOT_AMBIGUOUS): 선별 뒤 ambiguous로 바뀐 행(되돌리기·
+            // 경쟁 회차)이 남은 플래그를 타고 들어와도 여기서 0행 → "사람 우선" failed 착지 — §5.1 usage 전용.
+            NOT_AMBIGUOUS,
             or(sql`${authors.profileRefreshRequestedAt} is not null`, and(eq(authors.identityVerdict, "corrected"), sql`${authors.profileSnapshotAtRefresh} is null`)),
           )).returning();
     const row = guarded[0];
@@ -188,7 +191,10 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
       // 무후보 mismatch·ambiguous·강등: usage(서재 궤적)만 — 서재 재료뿐이라 오인 위험이 없다. definition·links·소속 미저장.
       // definition 키를 **아예 넘기지 않는다**(Partial — T4): no_change 행조차 남기지 않아 이력이 '정체성 미확정'과 어긋나지 않는다.
       const tally = await sections({ usage: verdict.sections.usage });
-      const [after] = await tx.update(authors).set({ identityVerdict: "ambiguous" }).where(eq(authors.id, target.authorId)).returning();
+      // 판정이 ambiguous면 **대기 중인 갱신 요청도 함께 내린다**: 플래그는 판정 전(또는 재검증 전)에 눌린
+      // 과거의 뜻이고, 이제 §5.1이 갱신을 금지한다. 안 내리면 화면은 닫혀 있는데(상태기 idle — "요청 취소"
+      // 버튼조차 없다) 플래그만 남아 사용자가 손댈 수 없는 유령이 된다. 탈출구는 setS2·재검증이다(§5.2).
+      const [after] = await tx.update(authors).set({ identityVerdict: "ambiguous", profileRefreshRequestedAt: null }).where(eq(authors.id, target.authorId)).returning();
       await ledger({ action: "verify", verdict: "ambiguous", after: identitySnapshot(after), reason: identity.reason,
         evidence: { candidate, failedCheck, overlap: overlap && { k: overlap.k, n: overlap.n, undecidable: overlap.undecidable }, llmVerdict: identity.verdict, llmEvidence: identity.evidence } });
       return { ...base, outcome: "ambiguous", identity: "ambiguous", skippedLocked: tally.skippedLocked };

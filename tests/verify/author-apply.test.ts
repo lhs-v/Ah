@@ -58,6 +58,22 @@ describe("전이 가드(§4.5·§11 (4)) — 사람 우선", () => {
     expect(await revisions(a.id)).toEqual([]);
     expect((await row(a.id)).profileSnapshotAtRefresh).toBeNull();
   });
+  it("refresh: 선별 뒤 ambiguous로 바뀌면 플래그가 살아 있어도 0행 → failed 무쓰기(§5.1 usage 전용 — select 버킷 1과 같은 술어)", async () => {
+    const a = await seedAuthor(db, "amb-race", { over: {
+      identityCheckedAt: t("2026-09-01T00:00:00Z"), identityVerdict: "confirmed",
+      profileRefreshRequestedAt: t("2026-09-05T00:00:00Z"), profileSnapshot: snapshotOf(),
+    } });
+    const target = await targetOf("amb-race");
+    await db.update(authors).set({ identityVerdict: "ambiguous" }).where(eq(authors.id, a.id)); // 되돌리기·경쟁 회차
+    const r = await applyAuthorVerdict(db, target, refresh({ sections: { definition: { text: "새 누구인가", reason: "r" }, usage: "no_change" } }), { httpCheck: httpOk, s2AuthorExists: exists });
+    expect(r.outcome).toBe("failed");
+    expect(r.failReason).toContain("사람 우선");
+    const x = await row(a.id);
+    expect(x.profileSnapshotAtRefresh).toBeNull();
+    expect(x.profileRefreshRequestedAt).toEqual(t("2026-09-05T00:00:00Z")); // 가드가 0행이라 소비조차 안 했다
+    expect(await revisions(a.id)).toEqual([]);
+    expect(await ledger(a.id)).toEqual([]);
+  });
 });
 
 describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
@@ -168,13 +184,17 @@ describe("initial — 판정 갈래(§5.1·§11 (6))", () => {
   });
 
   it("mismatch 무후보 · ambiguous: verdict ambiguous·원장 verify(ambiguous)·usage만 저장·definition·links·소속 미저장·실측 0", async () => {
-    const a = await seedAuthor(db, "amb", { over: { profileSnapshot: snapshotHitting("amb", 0) } });
+    // 대기 중인 갱신 요청을 얹어 둔다 — ambiguous 판정은 그 플래그도 함께 내린다(§5.1: 갱신이 금지되는데
+    // 플래그만 남으면 화면은 닫혀 있고("요청 취소" 버튼조차 없다) 러너만 그것을 본다).
+    const a = await seedAuthor(db, "amb", { over: { profileSnapshot: snapshotHitting("amb", 0), profileRefreshRequestedAt: t("2026-09-05T00:00:00Z") } });
     const measured: string[] = [];
     const r = await applyAuthorVerdict(db, await targetOf("amb"), initial({ identity: { verdict: "ambiguous", s2AuthorId: null, reason: "겹침 0/3", evidence: [] } }), { httpCheck: async (u) => (measured.push(u), true), s2AuthorExists: exists });
     expect(r).toMatchObject({ outcome: "ambiguous", links: 0 });
     expect(measured).toEqual([]);
     const x = await row(a.id);
     expect(x.identityVerdict).toBe("ambiguous"); expect(x.links).toBeNull(); expect(x.currentAffiliation).toBeNull();
+    expect(x.profileRefreshRequestedAt).toBeNull(); // 판정이 대기 중인 갱신 요청을 해제 — 갱신 버킷으로 샐 길이 없다
+    expect((await selectAuthorTargets(db, 10)).verify.map((v) => v.slug)).not.toContain("amb");
     expect((await db.select().from(entitySections).where(eq(entitySections.entityId, a.id))).map((s) => s.sectionKey)).toEqual(["usage"]);
     // D5(Partial): definition 키를 아예 넘기지 않으므로 이력에 no_change 행조차 없다 — "검토하지 않았다"가 정직하게 남는다.
     expect((await revisions(a.id)).map((v) => v.sectionKey)).toEqual(["usage"]);

@@ -74,6 +74,20 @@ describe("selectAuthorTargets — 3버킷·결정론", () => {
     expect((await selectAuthorTargets(db, 10)).verify.map((x) => [x.slug, x.mode])).toEqual([["revalidate", "initial"]]);
   });
 
+  it("갱신 버킷은 ambiguous 저자를 집지 않는다(§5.1 usage 전용) — 남은 플래그도 무효 · 판정 null·confirmed는 통과", async () => {
+    // 도달 경로: 갱신 요청 → 재검증 → 최초 회차가 ambiguous 판정. 플래그가 살아 있으면 이 버킷(판정 무관)이
+    // refresh로 끌어와 definition·links·소속을 의심스러운 정체성으로 쓴다. NOT_AMBIGUOUS를 빼면 이 단언이 깨진다.
+    await seedAuthor(db, "amb", { over: {
+      identityCheckedAt: t("2026-09-01T00:00:00Z"), identityVerdict: "ambiguous",
+      profileRefreshRequestedAt: t("2026-09-02T00:00:00Z"), profileSnapshot: snapshotOf(),
+    } });
+    expect((await selectAuthorTargets(db, 10)).verify).toEqual([]); // 버킷 2(corrected 아님)·3(checked 섰음)도 아니다
+    // NULL 판정(아직 검증 전 마커만 선 경계 행)은 떨구면 안 된다 — SQL ne가 NULL을 먹는 함정.
+    await seedAuthor(db, "novd", { over: { identityCheckedAt: t("2026-09-01T00:00:00Z"), identityVerdict: null, profileRefreshRequestedAt: t("2026-09-03T00:00:00Z") } });
+    await seedAuthor(db, "conf", { over: { identityCheckedAt: t("2026-09-01T00:00:00Z"), identityVerdict: "confirmed", profileRefreshRequestedAt: t("2026-09-04T00:00:00Z") } });
+    expect((await selectAuthorTargets(db, 10)).verify.map((x) => [x.slug, x.mode])).toEqual([["novd", "refresh"], ["conf", "refresh"]]);
+  });
+
   it("2단 수렴(§4.2 버킷 2): corrected → 스냅샷 채움 → refresh 재선정 → AtRefresh 채워지면 탈락 · 갱신 요청과 겹쳐도 1회만", async () => {
     const a = await seedAuthor(db, "fixed", { over: { identityCheckedAt: t("2026-09-01T00:00:00Z"), identityVerdict: "corrected", profileSnapshot: null } });
     expect((await selectAuthorTargets(db, 10)).verify).toEqual([]); // 스냅샷 없음 — 주간 수확 대기

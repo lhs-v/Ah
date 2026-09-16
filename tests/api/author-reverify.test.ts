@@ -30,7 +30,7 @@ describe("requestReverify — 마커 내리기 + runNowRequested", () => {
     expect(await requestReverify(db, NIL)).toEqual({ ok: false, status: 404, error: "해당 저자가 없습니다" });
   });
 
-  it("identity_checked_at null · verify_attempts 0 · runNowRequested true · 예산 0 warning — verdict·플래그는 불변", async () => {
+  it("identity_checked_at null · verify_attempts 0 · 갱신 플래그 해제 · runNowRequested true · 예산 0 warning — verdict는 불변", async () => {
     const db = await createTestDb();
     const a = await seedAuthor(db);
     const r = await requestReverify(db, a.id);
@@ -39,7 +39,9 @@ describe("requestReverify — 마커 내리기 + runNowRequested", () => {
     expect(row.identityCheckedAt).toBeNull();
     expect(row.verifyAttempts).toBe(0);
     expect(row.identityVerdict).toBe("reverted"); // 판정은 러너 initial 회차가 다시 쓴다
-    expect(row.profileRefreshRequestedAt).toEqual(at(3)); // 갱신 플래그는 별개(최초 뒤 갱신 버킷이 집는다)
+    // 재검증은 대기 중인 갱신 요청을 **대체**한다: 남겨 두면 최초 회차가 ambiguous로 판정한 뒤에도 플래그가
+    // 살아남아 갱신 버킷으로 샌다(§5.1 usage 전용). 필요하면 판정 뒤 다시 누른다.
+    expect(row.profileRefreshRequestedAt).toBeNull();
     const [policy] = await db.select().from(noteRunPolicy).where(eq(noteRunPolicy.id, "default"));
     expect(policy.runNowRequested).toBe(true);
   });
