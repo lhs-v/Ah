@@ -63,8 +63,8 @@ describe("EntityFeedSection", () => {
     ]);
     expect(html).toContain(`href="/benchmarks/aime-2024?from=${encodeURIComponent("/status")}"`);
     expect(html).not.toContain("/tasks/aime-2024");
-    // 섹션 설명문도 세 번째 엔티티를 안다 — "개념·분야 페이지의…"는 이제 반쪽 사실이다.
-    expect(html).toContain("개념·분야·벤치마크 페이지의");
+    // 섹션 설명문도 네 번째 엔티티를 안다 — "개념·분야·벤치마크 페이지의…"는 저자 사이클부터 반쪽 사실이다.
+    expect(html).toContain("개념·분야·벤치마크·저자 페이지의");
   });
 
   it("author 행 — 절 라벨이 '누구인가'(SECTION_LABEL_BY_KIND.author)·href는 /authors/<slug>", () => {

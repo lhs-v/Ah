@@ -164,3 +164,29 @@ describe("EntitySectionsView kind=author — SECTION_LABEL_BY_KIND", () => {
     expect(html).not.toContain(">정의<");
   });
 });
+
+// ── kind=author(저자 사이클 T7) — backPath·라벨 표 디스패치 핀 ─────────────────────────────
+describe("EntitySectionsView kind=author", () => {
+  it("backPath가 /authors/<slug>이고 usage h2가 '서재에서의 궤적'(SECTION_LABEL_BY_KIND.author)", () => {
+    const html = renderToStaticMarkup(
+      <AppRouterContext.Provider value={routerStub}>
+        <EntitySectionsView
+          kind="author"
+          id="00000000-0000-4000-8000-000000000004"
+          slug="ilya-sutskever"
+          descriptionSource="curated"
+          cwcDescription={null}
+          sections={{
+            definition: { text: "정의 본문", actor: "user", lockedAt: at, updatedAt: at },
+            usage: { text: "서재 궤적 본문", actor: "llm", lockedAt: null, updatedAt: at },
+          }}
+          view={{ provenance: {}, updateCandidates: { definition: candidates(1) }, history: [] }}
+        />
+      </AppRouterContext.Provider>,
+    );
+    expect(html).toContain(`from=${encodeURIComponent("/authors/ilya-sutskever")}`);
+    expect(html).not.toContain(`from=${encodeURIComponent("/benchmarks/ilya-sutskever")}`);
+    expect(html).toContain("서재에서의 궤적");
+    expect(html).not.toContain("내 서재에서");
+  });
+});
