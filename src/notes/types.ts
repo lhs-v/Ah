@@ -200,8 +200,10 @@ export type PassDOutput = Record<SectionKey, PassDSectionOutput> & {
  * 버리는 것은 선택이었다: 본문을 살리고 이유만 비울 수도 있었지만, 그러면 화면 이력에 "무엇이 왜
  * 바뀌었는지 없는 변경"이 남고 프롬프트의 `reason` 요구가 장식이 된다. 버려도 파괴적이지 않다 —
  * null은 인입에서 `no_change`로 착지해 기준선을 갱신하고, 다음 회차(새 논문·버전 상향)에 다시 묻는다.
+ *
+ * export인 이유(저자 사이클 T5): 저자 검증기 파서(src/verify/author/parse.ts)가 같은 절 제안 규율로 읽는다.
  */
-function toPassDSection(v: unknown): PassDSectionOutput {
+export function toPassDSection(v: unknown): PassDSectionOutput {
   if (v === "no_change") return "no_change";
   // `Array.isArray`는 **동치 가드**다(스펙 리뷰 확인) — 배열은 문자열 `text`/`reason` 속성을 가질 수
   // 없어 아래 검사에서 어차피 null이 된다. 그래도 남기는 이유는 의도 표기다: 절 제안은 객체 하나이지

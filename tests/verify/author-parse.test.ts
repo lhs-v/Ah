@@ -1,0 +1,54 @@
+// 저자 verdict 파서(스펙 §4.4) — 던지지 않는 빈손. ctx = { mode, currentS2AuthorId }(팩토리 클로저).
+import { describe, it, expect } from "vitest";
+import { parseAuthorVerdict } from "@/verify/author/parse";
+
+const initCtx = { mode: "initial" as const, currentS2AuthorId: "s2-cur" };
+const valid = {
+  identity: { verdict: "confirmed", s2AuthorId: "s2-cur", reason: "서재 8편 전부 스냅샷에 있다", evidence: ["겹침 8/8"] },
+  canonicalName: "Ilya Sutskever", aliases: ["I. Sutskever"], currentAffiliation: "SSI",
+  sections: { definition: { text: "OpenAI 공동창업자(출처: 홈페이지)", reason: "첫 프로필" }, usage: "no_change" },
+  links: [{ kind: "homepage", url: "https://example.org/ilya", reason: "서재 논문 소속과 대응" }],
+};
+
+describe("parseAuthorVerdict — initial", () => {
+  it("빈손: JSON 없음·verdict 화이트리스트 밖·reason 빈 문자열·identity 부재", () => {
+    expect(parseAuthorVerdict("잡담", initCtx)).toBeNull();
+    expect(parseAuthorVerdict(JSON.stringify({ ...valid, identity: { ...valid.identity, verdict: "maybe" } }), initCtx)).toBeNull();
+    expect(parseAuthorVerdict(JSON.stringify({ ...valid, identity: { ...valid.identity, reason: " " } }), initCtx)).toBeNull();
+    expect(parseAuthorVerdict(JSON.stringify({ ...valid, identity: undefined }), initCtx)).toBeNull();
+  });
+  it("mismatch인데 후보 id === 현 id면 모순 → null · 후보 없는 mismatch는 s2AuthorId null로 성립", () => {
+    expect(parseAuthorVerdict(JSON.stringify({ ...valid, identity: { ...valid.identity, verdict: "mismatch", s2AuthorId: "s2-cur" } }), initCtx)).toBeNull();
+    const v = parseAuthorVerdict(JSON.stringify({ ...valid, identity: { ...valid.identity, verdict: "mismatch", s2AuthorId: "" } }), initCtx);
+    expect(v?.mode === "initial" && v.identity).toEqual({ verdict: "mismatch", s2AuthorId: null, reason: valid.identity.reason, evidence: ["겹침 8/8"] });
+  });
+  it("sections는 toPassDSection 재사용(없어도 됨) · links는 parseLinks(AUTHOR_LINK_KINDS) — kind 밖·reason 없음 탈락", () => {
+    const v = parseAuthorVerdict(JSON.stringify({ ...valid, sections: undefined, links: [
+      { kind: "hf", url: "https://x.org", reason: "kind 밖" },
+      { kind: "github", url: "https://github.com/x" }, // reason 없음
+      { kind: "scholar", url: "https://scholar.google.com/x", reason: "홈페이지에서 링크" },
+    ] }), initCtx);
+    expect(v?.mode === "initial" && v.sections).toEqual({ definition: null, usage: null });
+    expect(v?.links).toEqual([{ kind: "scholar", url: "https://scholar.google.com/x", reason: "홈페이지에서 링크" }]);
+    expect(v?.mode === "initial" && v.canonicalName).toBe("Ilya Sutskever");
+  });
+  it("🔴 PII 게이트: 이메일·전화가 절 본문에 있으면 **그 절만** null(다른 절·정체성은 산다)", () => {
+    const v = parseAuthorVerdict(JSON.stringify({ ...valid, sections: {
+      definition: { text: "연락처 ilya@example.com", reason: "r" },
+      usage: { text: "전화 +1 415-555-0100 로 문의", reason: "r" },
+    } }), initCtx);
+    expect(v).not.toBeNull();
+    expect(v?.sections).toEqual({ definition: null, usage: null });
+    const ok = parseAuthorVerdict(JSON.stringify({ ...valid, sections: { definition: { text: "2023-2024 NeurIPS 논문 12,345회 인용", reason: "r" }, usage: "no_change" } }), initCtx);
+    expect(ok?.sections.definition).toEqual({ text: "2023-2024 NeurIPS 논문 12,345회 인용", reason: "r" }); // 연도·인용수는 PII가 아니다
+  });
+});
+
+describe("parseAuthorVerdict — refresh", () => {
+  const ctx = { mode: "refresh" as const, currentS2AuthorId: "s2-cur" };
+  it("identity 블록은 무시(있어도 mode refresh 판정) · changes[] 문자열만 · sections 없으면 성립", () => {
+    const v = parseAuthorVerdict(JSON.stringify({ identity: valid.identity, changes: ["신규 3편", 7, ""], currentAffiliation: null, links: [] }), ctx);
+    expect(v).toEqual({ mode: "refresh", sections: { definition: null, usage: null }, changes: ["신규 3편"], currentAffiliation: null, links: [] });
+  });
+  it("JSON 없음은 빈손", () => { expect(parseAuthorVerdict("", ctx)).toBeNull(); });
+});
