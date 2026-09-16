@@ -8,6 +8,14 @@
 
 **Tech Stack:** Next.js 16 App Router · TypeScript strict ESM · Drizzle · PGlite(createTestDb) · Vitest · `claude -p`(V 큐, WebSearch) · S2 API(s2Gate 1.1s 싱글턴).
 
+> **사이클 완료(2026-09-17)** — T1~T8 전부 이행(SDD: 구현 opus·리뷰 opus/fable), 커밋 33개, 테스트 1689→1886, tsc 0, 0045 적용,
+> 초기 소진 110/110(프로필 97·교정 0·모호 13 — 모호는 초다저자 S2 파편 프로필). 실측 정본은 ARCHITECTURE §5 "A — 저자 엔티티 사이클" 배너와
+> 스펙 §15 정정(14건). **플랜 정정(실행 중 드러난 문언 오류)**: ① T2 Step 7 RED 기대 5→3(계약 3·정확 일치 우선은 회귀 가드) ② T4 뮤턴트 기대
+> M1 7→6·M2 2→1(브리프 과대평가) ③ T5 브리프의 `parseAuthorVerdict(raw, mode)`는 ctx `{mode, currentS2AuthorId}`로, initial links는 verify
+> 행 after로 ④ T5 버킷 2 술어에 `identity_checked_at IS NOT NULL` 추가·corrected 회차 소속 무쓰기(리뷰 판정 → 스펙 §15) ⑤ T7 Step 14의
+> entity-feed author it은 T1이 선취 ⑥ T8 Step 8 migrate 시점 = T1 직후(D8) ⑦ 최종 리뷰: ambiguous 저자 갱신 경로 차단은 러너 술어·가드·
+> 판정·재검증까지 일관(`NOT_AMBIGUOUS` 단일 거처) · 되돌리기는 최신 미되돌림 행만.
+
 ---
 
 ## 0. 플랜 생산 방식·코디네이터 결정(구현자는 이 절을 먼저 읽는다)
