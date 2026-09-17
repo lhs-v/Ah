@@ -6,7 +6,7 @@ import { describe, it, expect } from "vitest";
 import {
   ENTITY_KINDS, ENTITY_KIND_TABLES, ENTITY_NOT_FOUND, ENRICH_SCHEDULE, PASS_D_ALLOWED_TOOLS, isPeriodicKind,
 } from "@/classify/entity-kind-tables";
-import { authors, paperAuthors } from "@/db/schema";
+import { authors, paperAuthors, institutions, paperInstitutions } from "@/db/schema";
 import { parsePassDOutput } from "@/notes/types";
 
 describe("ENTITY_KIND_TABLES.author", () => {
@@ -46,5 +46,43 @@ describe("ENTITY_KIND_TABLES.author", () => {
     expect(out.links).toBeNull();
     expect(out.hfId).toBeNull();
     expect(out.definition).toEqual({ text: "누구", reason: "근거" });
+  });
+});
+
+// ── institution — 다섯째 kind(기관 사이클 §9 표). 전수성은 tsc, 여기는 institution 칸의 값을 핀한다. ────────────
+describe("ENTITY_KIND_TABLES.institution", () => {
+  it("실물 institutions · 링크 paper_institutions(quotes 없음 = null) · CWC 원천 없음 · aliases null(별칭은 원장 테이블 — 컬럼 아님)", () => {
+    const d = ENTITY_KIND_TABLES.institution;
+    expect(d.entity.table).toBe(institutions);
+    expect(d.entity.id).toBe(institutions.id);
+    expect(d.entity.slug).toBe(institutions.slug);
+    expect(d.entity.name).toBe(institutions.name);
+    expect(d.link.table).toBe(paperInstitutions);
+    expect(d.link.paperId).toBe(paperInstitutions.paperId);
+    expect(d.link.entityId).toBe(paperInstitutions.institutionId);
+    expect(d.link.quotes).toBeNull();
+    expect(d.cwcDescription).toBeNull();
+    expect(d.aliases).toBeNull();
+  });
+
+  it("ENRICH_SCHEDULE on_demand — 주기 kind 집합은 그대로 3종(Pass D 자동 편입 부정)", () => {
+    expect(ENRICH_SCHEDULE.institution).toBe("on_demand");
+    expect(ENTITY_KINDS.filter(isPeriodicKind)).toEqual(["method", "task", "benchmark"]);
+  });
+
+  it("Pass D 도구 정책 undefined(도달 불가 — 도구는 검증기 팩토리가 답한다) · 부재 메시지", () => {
+    expect(PASS_D_ALLOWED_TOOLS.institution).toBeUndefined();
+    expect(ENTITY_NOT_FOUND.institution).toBe("해당 기관이 없습니다");
+  });
+
+  it("parsePassDOutput(raw, 'institution')는 links·hfId를 읽지 않는다 — D 경로 없음의 부정 단언(author 동형)", () => {
+    const raw = JSON.stringify({
+      definition: { text: "어떤 곳", reason: "근거" },
+      links: [{ kind: "homepage", url: "https://example.org", reason: "r" }], hfId: "x/y",
+    });
+    const out = parsePassDOutput(raw, "institution");
+    expect(out.links).toBeNull();
+    expect(out.hfId).toBeNull();
+    expect(out.definition).toEqual({ text: "어떤 곳", reason: "근거" });
   });
 });

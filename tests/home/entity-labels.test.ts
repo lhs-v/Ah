@@ -20,6 +20,11 @@ describe("SECTION_LABEL_BY_KIND", () => {
     expect(SECTION_LABEL_BY_KIND.author).toEqual({ definition: "누구인가", usage: "서재에서의 궤적" });
   });
 
+  it("institution도 갈린다 — '어떤 곳인가' / '서재에서의 궤적'(화면용 짧은 형. 프롬프트용 긴 형과 별개 객체 — D15)", () => {
+    expect(SECTION_LABEL_BY_KIND.institution).toEqual({ definition: "어떤 곳인가", usage: "서재에서의 궤적" });
+    expect(SECTION_LABEL_BY_KIND.institution).not.toBe(SECTION_LABEL_BY_KIND.author);
+  });
+
   it("전 kind × 전 절에 빈 라벨이 없다", () => {
     for (const k of ENTITY_KINDS) for (const s of SECTION_KEYS) expect(SECTION_LABEL_BY_KIND[k][s].trim()).not.toBe("");
   });

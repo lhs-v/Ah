@@ -28,6 +28,14 @@ describe("validateSectionPost", () => {
     expect(validateSectionPost({ action: "unlock", kind: "benchmark", id: UUID, sectionKey: "usage" }).ok).toBe(true);
   });
 
+  it("kind=institution이 통과한다 — 다섯째 엔티티(화이트리스트는 ENTITY_KINDS 파생이라 자동 수용 — 기관 사이클 §3.5)", () => {
+    expect(validateSectionPost({ action: "save", kind: "institution", id: UUID, sectionKey: "definition", text: "본문" })).toEqual({
+      ok: true,
+      cmd: { action: "save", kind: "institution", id: UUID, sectionKey: "definition", text: "본문" },
+    });
+    expect(validateSectionPost({ action: "unlock", kind: "institution", id: UUID, sectionKey: "usage" }).ok).toBe(true);
+  });
+
   it("kind 화이트리스트 밖은 거절 — 다형 테이블이라 kind가 곧 참조 무결성이다", () => {
     expect(validateSectionPost({ action: "save", kind: "paper", id: UUID, sectionKey: "definition", text: "x" }).ok).toBe(false);
     expect(validateSectionPost({ action: "save", kind: "", id: UUID, sectionKey: "definition", text: "x" }).ok).toBe(false);

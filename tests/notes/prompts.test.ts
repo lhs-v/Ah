@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   buildPassAPrompt, buildPassBPrompt, buildPassDPrompt, buildSectionsDigest,
   PASS_A_VERSION, PASS_B_VERSION, PASS_D_VERSION,
-  AUTHOR_SECTION_LABEL, PASS_D_NOUN, PASS_D_SECTION_LABELS,
+  AUTHOR_SECTION_LABEL, INSTITUTION_SECTION_LABEL, PASS_D_NOUN, PASS_D_SECTION_LABELS,
 } from "@/notes/prompts";
 import type { NoteSections } from "@/notes/types";
 import type { EnrichTarget } from "@/classify/enrich-targets";
@@ -344,5 +344,18 @@ describe("PASS_D_SECTION_LABELS.author — 단일 원천·기존 3종 바이트 
     expect(PASS_D_SECTION_LABELS.method.definition).toBe("무엇인가(화면에서 CWC 원문을 대체하는 자리)");
     expect(PASS_D_NOUN.author).toBe("저자");
     expect(PASS_D_NOUN.method).toBe("개념");
+  });
+});
+
+// ── 기관 사이클 §9 — PASS_D_SECTION_LABELS.institution 단일 원천(V 기관 검증기 프롬프트가 같은 표를 쓴다 — T4).
+// 화면용 짧은 형(SECTION_LABEL_BY_KIND.institution)은 층이 달라 별개 객체다 — 저자 AUTHOR_SECTION_LABEL 관례(D15).
+describe("PASS_D_SECTION_LABELS.institution — 단일 원천·기존 4종 무변", () => {
+  it("institution 표는 INSTITUTION_SECTION_LABEL 그 객체 · 명사 '기관' · author·method 칸은 그대로", () => {
+    expect(PASS_D_SECTION_LABELS.institution).toBe(INSTITUTION_SECTION_LABEL);
+    expect(INSTITUTION_SECTION_LABEL.definition).toBe("어떤 곳인가(설립·상위 조직·연구 분야·대표 그룹 — 공개 정보 범위)");
+    expect(INSTITUTION_SECTION_LABEL.usage).toBe("내 서재에서의 궤적(어느 논문을 언제, 어느 영역으로)");
+    expect(PASS_D_NOUN.institution).toBe("기관");
+    expect(PASS_D_SECTION_LABELS.author).toBe(AUTHOR_SECTION_LABEL);
+    expect(PASS_D_SECTION_LABELS.method).toBe(PASS_D_SECTION_LABELS.task);
   });
 });

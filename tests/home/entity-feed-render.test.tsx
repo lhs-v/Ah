@@ -77,6 +77,16 @@ describe("EntityFeedSection", () => {
     expect(html).not.toContain(">정의<");
   });
 
+  it("institution 행 — 절 라벨이 '어떤 곳인가'(SECTION_LABEL_BY_KIND.institution)·href는 /institutions/<slug>", () => {
+    const html = render([
+      { ...base, kind: "institution", slug: "google-deepmind", name: "Google DeepMind",
+        action: "create", actor: "llm", reason: "첫 프로필" },
+    ]);
+    expect(html).toContain(`href="/institutions/google-deepmind?from=${encodeURIComponent("/status")}"`);
+    expect(html).toContain("어떤 곳인가");
+    expect(html).not.toContain(">정의<");
+  });
+
   it("user 행 — '직접 수정'뿐, 값이 새어 들어와도 인과 덧말을 만들지 않는다", () => {
     const html = render([
       // 생산 계약(section-edit.ts)상 user_edit은 둘 다 null이지만, 렌더가 actor로 거르는지를 못박기
