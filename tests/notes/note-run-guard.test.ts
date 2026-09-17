@@ -40,7 +40,7 @@ describe("note-run-guard/isNoteRunLocked", () => {
 });
 
 // 산식: (논문 예산×2 + 개념 예산 + 검증 예산) = 그 회차의 최대 claude -p 호출 수(논문 1편 = A+B
-// 2회, 개념·검증 1종 = 1회 — run-budget.ts의 예산 단위와 같은 산수). 호출당 상한은 claudeP의
+// 2회, 개념·검증 1종 = 1회 — run-budget.ts의 예산 단위와 같은 산수). 호출당 상한은 execCommand의
 // execFileSync timeout(15분)이 실측 근거다 — 그 상수(CLAUDE_CALL_TIMEOUT_MS)를 러너도 import해
 // 두 값이 한 원천에서 나온다.
 describe("note-run-guard/noteRunStaleMsFor — 예산 → stale 판정 창", () => {
@@ -65,7 +65,7 @@ describe("note-run-guard/noteRunStaleMsFor — 예산 → stale 판정 창", () 
   it("캡 직전 경계: 96호출 × 15분 = 24h는 캡과 같아 그대로 나온다", () => {
     expect(noteRunStaleMsFor({ paperLimit: 48, enrichLimit: 0, verifyLimit: 0 })).toBe(24 * HOUR);
   });
-  it("호출당 상한 상수는 claudeP timeout과 같은 15분이다(SSOT — 러너가 이 값을 timeout에 쓴다)", () => {
+  it("호출당 상한 상수는 execCommand timeout과 같은 15분이다(SSOT — 러너가 이 값을 timeout에 쓴다)", () => {
     expect(CLAUDE_CALL_TIMEOUT_MS).toBe(15 * 60_000);
   });
   // 공급자 이중화(§5): 폴백이 켜진 회차는 한 호출이 주 timeout + 보조 timeout까지 갈 수 있다 —

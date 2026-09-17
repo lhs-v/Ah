@@ -37,7 +37,7 @@ describe("buildClaudeArgs", () => {
         .toEqual(["-p", "--model", "opus", "--effort", "high", "--allowedTools", "WebSearch"]);
     });
 
-    it("여러 도구는 쉼표로 잇는다 — win32 claudeP가 shell 경유라 공백 인자를 만들지 않는다", () => {
+    it("여러 도구는 쉼표로 잇는다 — win32 execCommand가 shell 경유라 공백 인자를 만들지 않는다", () => {
       expect(buildClaudeArgs(null, null, { allowedTools: ["WebSearch", "WebFetch"] }))
         .toEqual(["-p", "--allowedTools", "WebSearch,WebFetch"]);
     });

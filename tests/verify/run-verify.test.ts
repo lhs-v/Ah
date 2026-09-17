@@ -137,7 +137,7 @@ describe("runVerify — 큐 배선(순서·순차·격리)", () => {
 
   it("callLlm 둘째 인자: 검증 호출만 WebSearch — A·B·D 경로 인자 불변", async () => {
     // V 갈래의 도구 의사는 검증기 선언(createBenchmarkVerifier의 allowedTools)이 원천이고 runVerify는
-    // 그 값을 그대로 통과시킨다(passDAllowedTools 관례 — 람다는 통과뿐). A·B 경로는 claudeP 넷째 인자
+    // 그 값을 그대로 통과시킨다(passDAllowedTools 관례 — 람다는 통과뿐). A·B 경로는 callProvider 셋째 인자
     // 자체가 없고(note-run.ts — undefined면 buildClaudeArgs가 플래그를 안 붙인다, claude-args.test.ts),
     // D 경로의 kind별 판단은 tests/notes/run-pass-d.test.ts가 핀한다 — 여기는 V 갈래의 경계만 본다.
     const p1 = await seedPaper();

@@ -62,7 +62,7 @@
 
 ### K — 지식 파이프라인 (LLM이 서재를 읽고 쓰는 모든 경로 · 헤드리스)
 
-- **소유 코드**: src/notes(2,525)·src/verify(1,299→**2,274** — author/ 저자 검증기 7조각(select·prompt·parse·apply·local-evidence·identity-guards·factory)·http-check 추가)·src/classify 중 enrich 계열(enrich-targets·
+- **소유 코드**: src/notes(2,525→**2,906** — llm-provider·llm-fallback 추가)·src/verify(1,299→**2,274** — author/ 저자 검증기 7조각(select·prompt·parse·apply·local-evidence·identity-guards·factory)·http-check 추가)·src/classify 중 enrich 계열(enrich-targets·
   enrich-excerpts·ingest/run-pass-d·section-write(절 인입 공용 — D·V 저자 공유) — ~1,200)·**notes/llm-provider.ts·notes/llm-fallback.ts**(LLM 공급자 이중화 — claude-args는 llm-provider가 import)·scripts/note-run | API: classify(승인 디스패치)·
   entity-sections(절 저장 — 사용자 편집 경로)·authors/[id]/{refresh,identity,identity-revert,reverify}(저자 갱신·정체성 — actor user 경로)
 - **소유 상태**: paper_notes·classify_inbox·entity_sections·entity_revisions·note_run_policy +
@@ -178,7 +178,7 @@ E 사이클이 확장 비용을 "grep 규율"에서 "tsc 강제"로 바꿨다. �
 - **화면**: 조인 전용(파생 사본 금지 — src/app DB 쓰기 0건 실측)·쓰기는 API 경유·API는 route 얇게+
   logic.ts 분리+tests/api(신규 필수·기존 인라인 6종은 손댈 때 전환).
 - **횡단 관례**: 주석=계약+트립와이어+무력화 실측 / 버전 상수 게이트 / 결정론 우선(LLM은 회색지대만) /
-  외부 API는 게이트+백오프/순수 매핑/API 함수 3층 동형 / 새 색·상수 발명 금지(SSOT 파생) / **LLM 호출은 공급자 모듈 경유** — claude 인자·프롬프트 바이트 불변 · codex는 allowedTools→`--search` 번역 · 폴백 사유는 가용성(throw·빈 응답)만, 파싱 실패 비대상 · win32 전용 탐색 · 러너 플래그 `--provider claude|codex`·`--no-fallback`(그 회차만 정책보다 우선).
+  외부 API는 게이트+백오프/순수 매핑/API 함수 3층 동형 / 새 색·상수 발명 금지(SSOT 파생) / **LLM 호출은 공급자 모듈 경유** — claude 인자·프롬프트 바이트 불변 · codex는 allowedTools→`--search` 번역 · 폴백 사유는 가용성(throw·빈 응답)만, 파싱 실패 비대상 · 실행 파일 탐색(PATH `where` → win32는 Codex 데스크톱 번들 glob) · 러너 플래그 `--provider claude|codex`·`--no-fallback`(그 회차만 정책보다 우선).
 - **R-a 거대 클라 파일**(graph3-client 3,317·리더 묶음 3,340·inbox-client 789): 선제 분할하지 않는다 —
   손댈 때 모드/레이어 단위 분할+순수부 탈출(src/graph·src/viewer 관례).
 - **R-d 프로세스 경계**: 주간 러너는 dev 서버 정지 상태에서(S2 게이트가 프로세스 내 싱글턴). 노트 러너 동시 실행 가드(note-run-guard)의 좌초 창은 **fallback이면 호출당 ×2**(주·보조 각 timeout).
@@ -252,12 +252,12 @@ graph3-client 3,317 · 리더 클라 ~3,340(렌더 테스트 0) · inbox-client 
 countAuthorVerifyTargets 상관 count 비용(R 대장)·decodeURIComponent [slug] 4곳 스윕·S2 429 백오프(선충전 110명 = 52분).
 
 ### ~~P — LLM 공급자 이중화~~ **완료(2026-09-17 · llm-provider 병합)** — T1~T5
-커밋 6개(T1 정책·스키마 / T2 공급자 모듈 / T3 폴백 규칙 + 리뷰 라운드 1 / T4 러너 배선 + 리뷰 라운드 1):
-5362f28(T1) / d0c71a9(T2) / 8b9d145·2f4f4be(T3) / 17f4afc·ac7ae28(T4) + 이 커밋(마감 문서 — 각주·관례·배너).
+커밋 8개(T1 정책·스키마 / T2 공급자 모듈 / T3 폴백 규칙 + 리뷰 라운드 1 / T4 러너 배선 + 리뷰 라운드 1 / 마감 문서 / T5 실측):
+5362f28(T1) / d0c71a9(T2) / 8b9d145·2f4f4be(T3) / 17f4afc·ac7ae28(T4) / f9aa4b9(마감 문서 — 각주·관례·배너) + 이 커밋(T5 — stderr pipe·사유 뒤 300자 한 줄·배너 수치).
 테스트 1886→**1911** · tsc 0 · 0046 적용(note_run_policy +provider·fallback·codexModel).
 사전 실측 2건(공급자 모듈 경유 — 러너 밖 직접 호출): codex exec **10.5s** · `--search` **14.5s** 정확.
-(T5 실측: 러너 경유 1종·폴백 — 코디네이터 기록)
-이월: stderr head/tail(현재 앞 300자만) · stdio pipe · timeout 문맥 · effort 공백 · win32 고아 timeout.
+T5 실측(러너 경유, 저자 refresh 1종씩): `--provider codex` **13.5s**(JSON 파싱·refresh 적용·요약 llmCodex 1·model codex:gpt-6-astra·%TEMP% 잔류 0) · 폴백(`CODEX_HOME=C:\nope`) codex 즉시 실패 → claude **71s** 응답(요약 llmClaude 1·llmFallbacks 1). 실측이 낳은 수정 2: codex exec가 stderr에 **프롬프트 전문**을 되뿌려(호출당 80줄+) stderr도 pipe · 사유는 stderr **뒤** 300자를 한 줄로(codex는 Error 줄 앞에 WARNING을 먼저 찍는다).
+이월: timeout 문맥 · effort 공백(정책 effort 비움 = codex 헤더 "reasoning effort: none") · win32 고아 timeout · Node DEP0190(shell:true + args 경고 1회/프로세스 — win32 셸 경유의 대가).
 
 ### G — 성장 관측 (카운터만 지금·전환은 임계 도달 시)
 G1 /status에 이력·인박스 행수 노출(임계 감시를 화면으로 — S에 편입 가능) · G2 payload paperId 승격은

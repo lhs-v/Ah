@@ -140,6 +140,10 @@ function execCommand(cmd: ProviderCommand): string {
       // 소요 = 이 timeout"을 근거로 계산되므로, 여기만 바꾸면 가드가 조용히 거짓 산수를 하게 된다.
       input: cmd.prompt, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: CLAUDE_CALL_TIMEOUT_MS, shell: isWin,
       env: cmd.env ? { ...process.env, ...cmd.env } : process.env,
+      // stderr도 pipe(T5 실측): codex exec는 진행 로그로 **프롬프트 전문**을 stderr에 되뿌린다(호출당 80줄+).
+      // 기본값(부모 stderr 상속)이면 회차 로그가 프롬프트로 덮인다. pipe여도 실패 예외의 .stderr는 채워지므로
+      // primaryFailureReason의 사유는 그대로 살아 있다(claude -p는 성공 시 stderr가 비어 차이가 없다).
+      stdio: ["pipe", "pipe", "pipe"],
     });
   if (cmd.output.via === "stdout-or-file") {
     const outPath = cmd.output.path;
@@ -164,15 +168,17 @@ function quoteForShell(token: string): string {
   return /\s/.test(token) && !token.startsWith('"') ? `"${token}"` : token;
 }
 
-/** 폴백 로그에 실을 주 공급자 실패 사유 — **stderr 우선**.
+/** 폴백 로그에 실을 주 공급자 실패 사유 — **stderr 우선, 뒤 300자, 한 줄**.
  *  execFileSync 예외의 message는 `Command failed: <전체 명령줄>`인데 codex는 인자가 스무 개가 넘어
  *  명령줄만으로 300자를 채운다 — formatRunError(message + " — " + stderr를 300자로 자름)를 그대로
- *  쓰면 진짜 사유(한도·인증·네트워크)가 **잘려 사라진다**. 그래서 stderr가 있으면 그것만 300자로
- *  싣는다(기존 `실패 …` 로그의 formatRunError는 그대로 — 그쪽은 claude 명령줄이라 짧다). */
+ *  쓰면 진짜 사유(한도·인증·네트워크)가 **잘려 사라진다**. 그래서 stderr가 있으면 그것만 싣는다
+ *  (기존 `실패 …` 로그의 formatRunError는 그대로 — 그쪽은 claude 명령줄이라 짧다).
+ *  **뒤** 300자인 이유(T5 실측): codex는 결정적 `Error: …` 줄 **앞에** WARNING·배너를 먼저 찍는다 —
+ *  앞을 자르면 경고만 남고 사유가 떨어진다. 줄바꿈은 ` | `로 접어 '폴백:' 로그가 한 줄로 grep된다. */
 function primaryFailureReason(e: unknown): string {
   const stderr = (e as { stderr?: unknown } | null)?.stderr;
-  const detail = stderr == null ? "" : String(stderr).trim();
-  return detail !== "" ? detail.slice(0, 300) : formatRunError(e);
+  const detail = stderr == null ? "" : String(stderr).trim().replace(/\s*\r?\n\s*/g, " | ");
+  return detail !== "" ? detail.slice(-300) : formatRunError(e);
 }
 
 /** 모든 패스의 LLM 호출 — 정책 공급자 + 폴백(설계 §5). `callLlm(prompt, allowedTools): string` 계약은
