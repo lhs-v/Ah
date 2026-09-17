@@ -68,4 +68,11 @@ describe("note-run-guard/noteRunStaleMsFor — 예산 → stale 판정 창", () 
   it("호출당 상한 상수는 claudeP timeout과 같은 15분이다(SSOT — 러너가 이 값을 timeout에 쓴다)", () => {
     expect(CLAUDE_CALL_TIMEOUT_MS).toBe(15 * 60_000);
   });
+  // 공급자 이중화(§5): 폴백이 켜진 회차는 한 호출이 주 timeout + 보조 timeout까지 갈 수 있다 —
+  // 호출당 최악 소요가 ×2가 되므로 창도 ×2. 하한·캡은 그대로 물린다.
+  it("fallback이면 호출당 최악 소요 ×2 — 10편 = 10h, 캡 24h·하한 2h 유지", () => {
+    expect(noteRunStaleMsFor({ paperLimit: 10, enrichLimit: 0, verifyLimit: 0 }, { fallback: true })).toBe(10 * HOUR);
+    expect(noteRunStaleMsFor({ paperLimit: 50, enrichLimit: 50, verifyLimit: 50 }, { fallback: true })).toBe(NOTE_RUN_STALE_CAP_MS);
+    expect(noteRunStaleMsFor({ paperLimit: 1, enrichLimit: 0, verifyLimit: 0 }, { fallback: true })).toBe(NOTE_RUN_STALE_MS);
+  });
 });

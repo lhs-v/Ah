@@ -26,7 +26,8 @@ export const NOTE_RUN_STALE_CAP_MS = 24 * 60 * 60 * 1000;
 /**
  * 이번 회차의 정책 예산 → stale 판정 창.
  *
- * 산식: (논문 예산×2 + 개념 예산 + 검증 예산) × CLAUDE_CALL_TIMEOUT_MS, [2h, 24h]로 클램프.
+ * 산식: (논문 예산×2 + 개념 예산 + 검증 예산) × CLAUDE_CALL_TIMEOUT_MS(폴백이면 ×2 — 주·보조
+ * 각 timeout), [2h, 24h]로 클램프.
  * 괄호 안은 그 회차의 **최대 claude -p 호출 수**다 — 논문 1편 = A+B 2회, 개념·분야 1종 = 1회,
  * 검증 1종 = 1회(run-budget.ts가 예산을 셋으로 가르는 이유와 같은 산수). 호출당 최악 소요는
  * claudeP의 execFileSync timeout(15분)이 물리적 상한이라 그 상수를 그대로 쓴다 — 즉 이 창을
@@ -38,12 +39,18 @@ export const NOTE_RUN_STALE_CAP_MS = 24 * 60 * 60 * 1000;
  * 예산은 job_runs에 없다(summary는 완주 시에만 쓰인다). 예산의 원천이 정책 한 행이라 회차 간
  * 예산이 거의 같으므로 이번 값이 근사로 성립하고, 정책을 크게 **내린** 직후 한 번은 창이 실제보다
  * 짧을 수 있다 — 그 창도 하한 2h 밑으론 안 내려가니 기존 가드보다 나빠지지는 않는다.
+ *
+ * opts.fallback(공급자 이중화 §5): 폴백이 켜진 회차는 한 호출이 주 timeout을 다 쓰고 보조
+ * timeout까지 갈 수 있으므로 **호출당 최악 소요가 ×2**다. 하한·캡은 그대로 물린다(캡에 물리는
+ * 예산 구간만 넓어진다 — 그만큼 좌초 오판 창이 잔존한다는 뜻이고, 위 캡 주석의 절충과 같다).
  */
 export function noteRunStaleMsFor(
   budget: { paperLimit: number; enrichLimit: number; verifyLimit: number },
+  opts: { fallback?: boolean } = {},
 ): number {
   const calls = budget.paperLimit * 2 + budget.enrichLimit + budget.verifyLimit;
-  return Math.min(NOTE_RUN_STALE_CAP_MS, Math.max(NOTE_RUN_STALE_MS, calls * CLAUDE_CALL_TIMEOUT_MS));
+  const perCallMs = CLAUDE_CALL_TIMEOUT_MS * (opts.fallback ? 2 : 1);
+  return Math.min(NOTE_RUN_STALE_CAP_MS, Math.max(NOTE_RUN_STALE_MS, calls * perCallMs));
 }
 
 export function isNoteRunLocked(
