@@ -39,7 +39,7 @@ A(엔티티 kind + 검증기) / B(2단 사이클 — 결정론 먼저, LLM 다�
 - `links jsonb null`(`InstitutionLink[] = {kind: "homepage"|"research"|"github", url, reason}` — `INSTITUTION_LINK_KINDS` 상수, AUTHOR_LINK_KINDS 동형 · null = 미탐색 · `[]` 저장 금지).
 - 프로필 마커 한 벌(저자 §3.1 동형): `profile_checked_at`(최초 수렴 마커) · `verify_attempts int not null default 0` · `profile_refresh_requested_at` · `profile_snapshot jsonb`(`InstitutionProfileSnapshot`) · `profile_snapshot_at_refresh jsonb`.
 - `created_at`. 인덱스: `(profile_checked_at, profile_refresh_requested_at)`(select 버킷 술어).
-- `InstitutionProfileSnapshot = { takenAt, paperCount, authorCount, byYearArea: Record<year, Record<areaSlug|"misc", n>>, topAuthors: {slug,name,papers}[≤10], latestYear }` — **결정론 지표**(§7 재구축 함수가 계산). "마지막 갱신 이후 달라진 것"은 `diffInstitutionSnapshots(atRefresh, now)`(편수·저자 수·신규 논문·새 연도 칸).
+- `InstitutionProfileSnapshot = { takenAt, paperCount, authorCount, byYearArea: Record<year, Record<areaSlug|"misc", n>>, topAuthors: {slug,name,papers}[≤10], latestYear }` — **결정론 지표**(§7 `computeInstitutionSnapshot`이 계산; 저장은 검증기 apply 시점의 감사값 — 플랜 D13·D19). "마지막 갱신 이후 달라진 것"은 화면·프롬프트가 **라이브로 계산**한 now와 `profile_snapshot_at_refresh`의 `diffInstitutionSnapshots(atRefresh, now)`(편수·저자 수·신규 논문·새 연도 칸).
 
 ### 3.2 `institution_aliases` — 원문 표기 → 기관(규칙·LLM·사용자 결정의 단일 원장)
 - `raw text pk`(전처리 **전** 원문을 trim만 — 원천 문자열과 정확히 조인되어야 재구축이 결정론) · `institution_id uuid null → institutions.id`(null = 아직 못 접음 또는 "기관 아님") · `source text enum ['pending','rule','llm','manual'] not null` · `verify_attempts int not null default 0`(승격 재시도 상한 — pending에만 의미) · `decided_at timestamp null` · `layer text enum ['author_affiliation','paper_org','current_affiliation'] not null`(처음 발견된 층 — 표시용).
@@ -90,7 +90,7 @@ autoApprove·autoReject는 항상 `[]`(저자 동형). 같은 기관이 2·3에 
 promote: `decisions[]` 각 항목 `{raw, action, slug?, name?, parent?, mergedInto?, reason}` — raw가 묶음에 없는 항목은 버리고(로그), action 어휘 밖이면 그 항목만 버린다. 묶음 전체가 비면 null(→ unparsed, 묶음의 raw 각각 attempts+1). profile: 저자 파서 재사용(parseLinks 일반화된 것 — kind 어휘만 INSTITUTION_LINK_KINDS).
 
 ### 5.5 apply(db, target, verdict) — 한 트랜잭션, 첫 문장은 가드 UPDATE
-- promote: 가드 `UPDATE institution_aliases SET source='llm', decided_at=now() WHERE raw IN (...) AND source='pending'` — 0행이면 failed 착지(사람이 먼저 손댐, noteAttempt 안 부름). 항목별: existing → institution_id=slug의 id · new → institutions INSERT(slug 충돌 -N, parent·merged는 **기존 slug만** 허용 — 미지 slug면 null로 강등하고 reason에 기록, 깊이·순환 위반이면 null 강등) · skip → institution_id null. 항목마다 revisions 행(action promote|skip, actor llm, evidence=LLM reason). 끝에 `rebuildPaperInstitutions`. outcome `promoted`(신규 어휘 → 요약 키 `vPromoted`, 단위 = 묶음 1) · resultLogParts `기존 n·신규 n·기관 아님 n`.
+- promote: 가드 `UPDATE institution_aliases SET source='llm', decided_at=now() WHERE raw IN (...) AND source='pending'` — 0행이면 failed 착지(사람이 먼저 손댐, noteAttempt 안 부름). 항목별: existing → institution_id=slug의 id · new → institutions INSERT(slug 충돌 -N, parent·merged는 **기존 slug만** 허용 — 미지 slug면 null로 강등하고 reason에 기록, 깊이·순환 위반이면 null 강등) · skip → institution_id null. 항목마다 revisions 행(action promote|skip, actor llm, evidence=LLM reason). 끝에 `rebuildPaperInstitutions`. outcome `promoted`(신규 어휘 → 요약 키 `vPromoted`, 단위 = 묶음 1) · resultLogParts `기존 n·신규 n·기관 아님 n`(+ `강등·재질문·폐기`는 >0일 때만 — 플랜 D18).
 - initial/refresh: 저자 apply 동형 — 가드(initial: `profile_checked_at is null` / refresh: `profile_refresh_requested_at is not null`) → `applySectionProposals`(section-write.ts 재사용, kind institution) → links는 httpCheck 생존분만(0건이면 null 유지) → 마커 갱신(checked_at·requested null·snapshot_at_refresh ← snapshot·attempts 0) → outcome `profiled`(vProfiled 공용 — 로그 ref `institution/<slug>`가 kind를 말한다).
 - 어휘 확장: `VerifyOutcomeKind` +`promoted` → run-verify OUTCOME_KEY·passVTargetLine·job-runs(+`vPromoted`)·passVDoneLine 칸·tests satisfies 핀 — 저자 §4.6과 같은 6자리.
 
@@ -117,7 +117,7 @@ raw는 URL 경로에 안전하지 않은 문자를 담을 수 있다 — 경로 
 
 ## §8 화면(E)
 
-- `/institutions` — 카드 목록(정본 이름·상위·서재 편수·저자 수·최근 연도, 편수 desc, 흡수 기관 제외) + 상단 **이동 소형 그래프**(`src/app/institutions/movement-graph.tsx` — 정적 SVG, 노드 ≤ 50, 반경 = 편수, 간선 두께 = 이동 저자 수, 방향 화살, title 툴팁에 저자 이름, "상위로 접기" 토글 = 클라이언트 상태). 레이아웃은 d3-force 한 번 돌린 결과를 서버에서 계산(force-config 재사용) — /graph 계약 무접촉.
+- `/institutions` — 카드 목록(정본 이름·상위·서재 편수·저자 수·최근 연도, 편수 desc, 흡수 기관 제외) + 상단 **이동 소형 그래프**(`src/app/institutions/movement-graph.tsx` — 정적 SVG, 노드 ≤ 50, 반경 = 편수, 간선 두께 = 이동 저자 수, 방향 화살, title 툴팁에 저자 이름, "상위로 접기" 토글 = 클라이언트 상태). 레이아웃은 서버의 자체 결정론 배치(`layoutMovementGraph` — 난수 0 고정 반복; d3-force는 package.json에 없고 force-config에 힘 설정이 남아 있지 않아 재사용 불가 — 플랜 D10) — /graph 계약 무접촉.
 - `/institutions/[slug]` — 헤더(이름·상위 링크·흡수 안내 → 흡수처로 이동 링크·links 카드: EntityLinkCards 재사용) · 프로필 절 2(entity-sections-view, SECTION_LABEL_BY_KIND.institution) · 갱신 버튼(AuthorRefreshButton 일반화 → EntityRefreshButton, 상태기 동일) · 이력 "무엇이 달라졌나"(저자 컴포넌트 재사용 — diff 형상만 기관용) · **궤적 막대**(연도 × 영역, my_areas hue, misc 회색) · 연도별 서재 논문 목록(저자 순번·1저자) · 서재 저자 표(편수순 · 현재 소속이 다르면 "→ 현재 X") · **유입·유출 표**(저자·연도·이전/다음 기관·원천 배지 paper/current) · **별칭 표**(raw·layer·source·decided_at·재지정 select(기존 기관 + "새 기관…")·되돌리기 버튼(최신 행만)·pending 배지 "자동 처리 대기 / 3회 실패 → 재시도").
 - 기존 페이지 연결: 저자 페이지 소속 문자열 → 접힌 경우 기관 링크(author-library-timeline·header). terms.ts `institutions: {en:"Institutions", ko:"기관"}`. ENTITY_PAGE_HREF.institution = `/institutions/${slug}`.
 - **무접촉(이월)**: 논문 페이지 소속 칩·팔레트 검색 — 다른 세션의 미커밋 파일(src/app/papers/[id]/page.tsx·src/app/api/palette/route.ts). 허브 레인 없음(체크리스트 "레인이 아닌 kind는 허브 항목 면제").
@@ -132,8 +132,8 @@ raw는 URL 경로에 안전하지 않은 문자를 담을 수 있다 — 경로 
 | PASS_D_ALLOWED_TOOLS | undefined(on_demand — 도구는 검증기 팩토리가 답한다) |
 | ENRICH_SCHEDULE | `on_demand`(PeriodicKind가 D 경로에서 institution을 빼낸다) |
 | ENTITY_PAGE_HREF · ENTITY_MARKDOWN | `/institutions/[slug]` · 기본 마크다운 |
-| PASS_D_NOUN · PASS_D_SECTION_LABELS | "기관" · `{definition:"어떤 곳인가", usage:"서재에서의 궤적"}`(INSTITUTION_SECTION_LABEL 한 원천 — SECTION_LABEL_BY_KIND도 같은 상수) |
-| SECTION_LABEL_BY_KIND | 위 상수 |
+| PASS_D_NOUN · PASS_D_SECTION_LABELS | "기관" · `INSTITUTION_SECTION_LABEL`(prompts.ts — 프롬프트용 긴 형: "어떤 곳인가(설립·상위 조직·연구 분야·대표 그룹 — 공개 정보 범위)" / "내 서재에서의 궤적(어느 논문을 언제, 어느 영역으로)") — 저자 AUTHOR_SECTION_LABEL 관례로 화면 라벨과 **두 층**(플랜 D15) |
+| SECTION_LABEL_BY_KIND | 화면용 짧은 형 `{definition:"어떤 곳인가", usage:"서재에서의 궤적"}`(entity-labels.ts — 별개 객체) |
 | paper_X 링크 테이블 실물 | paper_institutions(§3.4) |
 | 페이지 라우트 2 | /institutions · /institutions/[slug] |
 | terms.ts | `institutions` 추가 |
@@ -183,4 +183,4 @@ raw는 URL 경로에 안전하지 않은 문자를 담을 수 있다 — 경로 
 
 ## §13 범위 밖·이월
 
-논문 페이지 소속 칩·팔레트 검색(타 세션 파일 해제 뒤) · /graph 기관 모드(노드·간선 type 확장) · ingest가 S2 affiliations 첫 항목만 쓰는 것(전체 목록) · papers.organizations 빈 열 · 기관 병합(두 정본을 하나로 — merged_into 수동 설정 UI) · 저자 행 병합·분할(저자 §14 이월 유지) · 국가·기관 종류(company/university) 컬럼(YAGNI).
+논문 페이지 소속 칩·팔레트 검색(타 세션 파일 해제 뒤) · /graph 기관 모드(노드·간선 type 확장) · ingest가 S2 affiliations 첫 항목만 쓰는 것(전체 목록) · papers.organizations 빈 열 · 기관 병합(두 정본을 하나로 — merged_into 수동 설정 UI) · 저자 행 병합·분할(저자 §14 이월 유지) · 국가·기관 종류(company/university) 컬럼(YAGNI) · 별칭 PATCH의 "기관 아님" 직접 지정 body(지금은 repromote → LLM skip 경로만) · `/`가 든 raw의 경로 파라미터 매칭이 실기에서 깨지면 body로도 raw를 받는 route 확장(플랜 D9·D25).
