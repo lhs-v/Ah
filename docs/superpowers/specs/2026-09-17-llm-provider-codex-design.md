@@ -32,7 +32,16 @@
   `--search`(웹 검색) · `--sandbox read-only|workspace-write|danger-full-access` · `-C <dir>` · `--skip-git-repo-check` ·
   `-o/--output-last-message <file>` · `--ephemeral` · `--json`. 최종 응답은 stdout(진행은 stderr). 저장된 로그인 자격 재사용
   (`CODEX_API_KEY`도 가능). 모델: `gpt-6-astra`(최상위)·`gpt-5.6-sol`·`gpt-5.6-terra`·`gpt-5.6-luna`·`gpt-5.5`·`gpt-5.4`.
-  추론 강도: low·medium(기본)·high·xhigh·max·ultra. **설치·로그인은 사용자 몫**(제 환경 미설치 — `npm i -g @openai/codex && codex login`).
+  추론 강도: low·medium(기본)·high·xhigh·max·ultra.
+- **실측(2026-09-17, codex-cli 0.154.0-alpha.6.2 — Codex 데스크톱 앱 번들)**: 실행 파일은 PATH에 없고 `%LOCALAPPDATA%\OpenAI\Codex\bin\<해시>\codex.exe`
+  — **glob으로 찾아 mtime 최신을 쓴다**(상위 저장소 RealtimeEventWorld `youtube_watch/asr/llm.py` `_executable` 관례; `shutil.which` 우선).
+  `CODEX_HOME=%USERPROFILE%\.codex`를 환경에 넣어야 로그인 자격(`login status` → "Logged in using ChatGPT")을 재사용한다.
+  `--ask-for-approval never`·`--search`는 **`exec` 앞의 전역 플래그**. 같은 저장소는 `--ignore-user-config`(사용자 config.toml의 MCP·
+  computer-use 설정 무시 → 모델은 `-m` 명시 필수)와 `--disable browser_use --disable apps --disable computer_use --disable
+  image_generation`으로 도구 폭주를 막고, 프롬프트 앞에 "텍스트로 바로 답하세요. 도구를 호출하거나 파일을 읽지 마세요."를 붙인다.
+  1회 실측: `printf … | codex.exe --ask-for-approval never exec - --sandbox read-only --skip-git-repo-check --ephemeral -C <dir> -m gpt-6-astra
+  -c 'model_reasoning_effort="low"' -o <file>` → exit 0, **최종 JSON이 stdout에 출력**(stderr에 진행·"tokens used 10,318"), `-o`는
+  Windows 정식 경로여야 씀(MSYS 임시 경로는 실패 — Node `os.tmpdir()` 사용). 소요 수 초.
 
 ## §2 접근 비교
 
@@ -78,10 +87,16 @@ export function buildProviderCommand(
 ```
 - claude: `buildClaudeArgs(model, effort, {allowedTools})` **그대로**(바이트 동일 — 기존 claude-args 테스트 전량 무변; 파일은
   claude-args.ts에 남기고 이 모듈이 import) · output stdout · label `claude:<model ?? CLI_DEFAULT>`.
-- codex: `["exec", "-", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "-C", cwd, "-m", codexModel ?? CODEX_DEFAULT_MODEL,
-  ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []), ...(allowedTools?.includes("WebSearch") ? ["--search"] : []),
-  "-o", outputFile]` · output file · label `codex:<모델>`. `--search`의 조건이 `allowedTools`의 "WebSearch"인 이유: 도구 선언 어휘를
-  공급자 중립으로 바꾸지 않는다(검증기·PASS_D_ALLOWED_TOOLS 무변) — 공급자 모듈이 그 어휘를 자기 플래그로 번역한다.
+- codex: `["--ask-for-approval", "never", ...(allowedTools?.includes("WebSearch") ? ["--search"] : []), "exec", "-", "--ephemeral",
+  "--ignore-user-config", "--skip-git-repo-check", "--sandbox", "read-only", "--disable", "browser_use", "--disable", "apps", "--disable",
+  "computer_use", "--disable", "image_generation", "-C", cwd, "-m", codexModel ?? CODEX_DEFAULT_MODEL,
+  ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []), "-o", outputFile]`(전역 플래그는 exec 앞 — 실측 순서) · output:
+  **stdout 우선, `-o` 파일은 stdout이 비었을 때의 보조** · label `codex:<모델>`. 프롬프트 앞에 공급자 모듈이 한 줄을 덧붙인다:
+  "텍스트로 바로 답하세요. 파일을 읽거나 명령을 실행하지 마세요(웹 검색은 허용될 때만)." — claude 프롬프트는 무변(바이트 불변).
+  `--search`의 조건이 `allowedTools`의 "WebSearch"인 이유: 도구 선언 어휘를 공급자 중립으로 바꾸지 않는다(검증기·PASS_D_ALLOWED_TOOLS
+  무변) — 공급자 모듈이 그 어휘를 자기 플래그로 번역한다. 실행 파일 탐색 `resolveCodexExecutable(env)`: PATH의 `codex`/`codex.cmd` →
+  없으면 `%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe` 중 mtime 최신 → 없으면 null(호출 시 throw "codex CLI 없음" → 폴백 경로).
+  환경: `CODEX_HOME` 미설정이면 `%USERPROFILE%\.codex`를 넣어 spawn.
 - 프롬프트 문면 "웹 검색(WebSearch)"은 **무변** — codex에서도 지시 문장으로 읽히고 `--search`가 실제 검색을 준다(벤치마크 프롬프트
   바이트 불변 유지). 문면 중립화는 범위 밖(첫 codex 실측에서 검색 미수행이 관측되면 재검토).
 
