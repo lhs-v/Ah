@@ -10,8 +10,8 @@ import { authors, paperAuthors } from "@/db/schema";
 import { parsePassDOutput } from "@/notes/types";
 
 describe("ENTITY_KIND_TABLES.author", () => {
-  it("ENTITY_KINDS는 enum 선언 순이고 author가 마지막이다(합류 순서 계약)", () => {
-    expect([...ENTITY_KINDS]).toEqual(["method", "task", "benchmark", "author"]);
+  it("ENTITY_KINDS는 enum 선언 순이고 institution이 마지막이다(합류 순서 계약 — 저자 사이클 4 → 기관 5)", () => {
+    expect([...ENTITY_KINDS]).toEqual(["method", "task", "benchmark", "author", "institution"]);
   });
 
   it("실물 authors · 링크 paper_authors(quotes 없음 = null) · CWC 원천 없음 · aliases 실재", () => {

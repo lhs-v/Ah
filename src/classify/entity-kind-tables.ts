@@ -16,8 +16,8 @@
  */
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import {
-  authors, benchmarks, entityRevisions, entitySections, methods, paperAuthors, paperBenchmarks,
-  paperMethods, paperTasks, tasks,
+  authors, benchmarks, entityRevisions, entitySections, institutions, methods, paperAuthors, paperBenchmarks,
+  paperInstitutions, paperMethods, paperTasks, tasks,
 } from "@/db/schema";
 import type { EntityKind } from "./entity-description";
 
@@ -25,7 +25,7 @@ import type { EntityKind } from "./entity-description";
  * EntityKind 전수 배열 — schema enum(값)에서 파생한다(SECTION_KEYS 관례: 값·타입·DDL이 한 원천).
  * 소비처는 "세 kind를 하드코딩하는 대신 이 배열을 돈다"가 필요한 자리다: selectEnrichTargets의
  * kind 순회(하드코딩 제거 — 무신호 누락의 주범이었다)·/api/entity-sections의 kind 화이트리스트.
- * 순서도 계약이다 — enum 선언 순(method → task → benchmark → author)이 순회 순서가 되고, 그 순서가
+ * 순서도 계약이다 — enum 선언 순(method → task → benchmark → author → institution)이 순회 순서가 되고, 그 순서가
  * selectEnrichTargets의 후보 합류 순서(기존 하드코딩과 동일)를 보존한다.
  */
 export const ENTITY_KINDS = entitySections.entityKind.enumValues;
@@ -116,6 +116,22 @@ export const ENTITY_KIND_TABLES = {
     cwcDescription: null,
     aliases: authors.aliases, // 표기 변형 흡수(resolveAuthor 축적) — methods.aliases 동형
   },
+  institution: {
+    entity: { table: institutions, id: institutions.id, slug: institutions.slug, name: institutions.name },
+    link: {
+      table: paperInstitutions, paperId: paperInstitutions.paperId,
+      entityId: paperInstitutions.institutionId,
+      // paper_institutions엔 quotes가 없다(파생 링크 — 기관 사이클 §3.4). author와 같은 근거로 도달하지 않는
+      // 경로다: institution은 ENRICH_SCHEDULE on_demand라 Pass D 발췌 수집 자체가 호출되지 않는다.
+      quotes: null,
+    },
+    // 기관엔 CWC 원천 층이 없다(papers.org는 논문 단위 씨앗이지 기관 설명이 아니다). "어떤 곳인가"는 definition 절뿐.
+    cwcDescription: null,
+    // 별칭은 컬럼이 아니라 **원장 테이블**(institution_aliases — 규칙·LLM·사용자 결정의 단일 원장, §3.2)이다.
+    // EnrichTarget.aliases의 "표기 변형 slug 배열" 계약과 형상이 달라 컬럼 좌표로 싣지 않는다 — task와 같은 null
+    // ("그 kind엔 별칭 **컬럼**이 없다"의 표면화. 별칭 개념이 없다는 뜻이 아니다 — 그 차이는 이 주석이 말한다).
+    aliases: null,
+  },
 } as const satisfies Record<EntityKind, EntityKindTableShape>;
 
 /**
@@ -128,6 +144,7 @@ export const ENTITY_NOT_FOUND: Record<EntityKind, string> = {
   task: "해당 분야가 없습니다",
   benchmark: "해당 벤치마크가 없습니다",
   author: "해당 저자가 없습니다",
+  institution: "해당 기관이 없습니다",
 };
 
 /**
@@ -145,6 +162,9 @@ export const PASS_D_ALLOWED_TOOLS: Record<EntityKind, readonly string[] | undefi
   // V 저자 검증기 팩토리(allowedTools ['WebSearch'])가 자기 자리에서 답한다. 명시 undefined는 "여기서
   // 답했다"의 기록이다(주석 없는 누락과 구별).
   author: undefined,
+  // on_demand — Pass D가 기관에 도달하지 않는다. 도구 정책은 V 기관 검증기 팩토리(allowedTools ['WebSearch'] —
+  // 프로필·승격 둘 다, 기관 사이클 §5.1)가 자기 자리에서 답한다. 명시 undefined = "여기서 답했다"의 기록.
+  institution: undefined,
 };
 
 /**
@@ -163,6 +183,7 @@ export const ENRICH_SCHEDULE = {
   task: "periodic",
   benchmark: "periodic",
   author: "on_demand", // LLM 프로필 = V 저자 검증기(최초 1회 자동 + 버튼 refresh) — D 경로 없음
+  institution: "on_demand", // LLM 프로필 = V 기관 검증기(최초 1회 자동 + 버튼 refresh) — D 경로 없음(기관 사이클 §9)
 } as const satisfies Record<EntityKind, "periodic" | "on_demand">;
 
 /** Pass D가 주기 보강하는 kind — ENRICH_SCHEDULE(값)에서 파생한다(표를 고치면 타입이 따라온다). */

@@ -261,6 +261,161 @@ export const authorIdentityRevisions = pgTable(
   ],
 );
 
+// ── 기관 엔티티(2026-09-17 설계 §3) — 다섯째 kind 'institution' ─────────────────────────────
+// 절·이력은 entity_sections/entity_revisions 다형 저장소의 entityKind='institution'을 재사용한다. 네 테이블은
+// **소유 층**이 다르다(ARCHITECTURE §1 소유권 표 — T7이 등재): institutions·institution_aliases·
+// institution_alias_revisions = K(V 기관 검증기·사용자 API·시드 CLI가 쓴다) / paper_institutions = K의 **파생**
+// (rebuildPaperInstitutions 하나가 전량 교체 — §3.4·§7, 증분 갱신 없음). C는 씨앗 세 층(authors.current_affiliation·
+// paper_authors.affiliation·papers.org)을 **읽기만** 내주고 이 네 테이블에 쓰지 않는다(§3.6 — ingest 무변).
+// 저자 블록(위)과 동형이되 정체성 층(S2 id)이 없다: 기관의 정체성은 slug·name 자체이고, 표기 변형은 컬럼(aliases)이
+// 아니라 **별칭 원장**(institution_aliases)이 흡수한다 — 그래서 ENTITY_KIND_TABLES.institution.aliases는 null이다.
+
+/** links 카드의 kind 어휘 — AUTHOR_LINK_KINDS 동형(값·타입 한 줄, jsonb 안 필드라 값을 늘려도 DDL 불변). */
+export const INSTITUTION_LINK_KINDS = ["homepage", "research", "github"] as const;
+export type InstitutionLinkKind = (typeof INSTITUTION_LINK_KINDS)[number];
+export type InstitutionLink = { kind: InstitutionLinkKind; url: string; reason: string };
+
+/** 프로필 최초 편입 문턱 — 서재 편수(paper_institutions). AUTHOR_ENTITY_MIN_PAPERS 동형: 플래그가 아니라 V 기관
+ *  select의 "최초" 버킷이 매번 센다(§5.2 ③). */
+export const INSTITUTION_ENTITY_MIN_PAPERS = 3;
+/** 승격 묶음 상한 — pending raw를 정렬 뒤 이 크기로 잘라 묶음 1 = LLM 호출 1 = 예산 1(§5.2 ①). */
+export const INSTITUTION_PROMOTE_BATCH = 20;
+/** parent_id 사슬 최대 깊이(D3: 기관 + 선택적 상위 2단). DB 제약이 아니라 apply·API 가드가 강제한다(§3.1). */
+export const INSTITUTION_MAX_DEPTH = 2;
+/** 검증 재시도 상한 — verify_attempts(institutions 프로필 · institution_aliases 승격 묶음) < 이 값인 것만 select가
+ *  집는다. **여기가 한 원천이다**(결정 D21): V 기관 select(T4)·화면의 "좌초" 뱃지·`institutionAliasSummary`(T6)가
+ *  전부 이 상수를 import한다 — 리터럴 3을 두 벌 두면 상한을 올릴 때 화면과 큐가 갈린다. 버튼(refresh·repromote)이
+ *  0으로 리셋하는 것이 사용자 쪽 탈출구(§5.2·§6). */
+export const INSTITUTION_VERIFY_MAX_ATTEMPTS = 3;
+
+/** 별칭 원장의 결정 주체 어휘(§3.2): pending(규칙 미접·검증기 버킷 ①) · rule(씨앗표 일치) · llm(승격 판정 —
+ *  institution_id null이면 "기관 아님") · manual(사용자 재지정 — 규칙 재적용·LLM이 덮지 않는다). */
+export const INSTITUTION_ALIAS_SOURCES = ["pending", "rule", "llm", "manual"] as const;
+export type InstitutionAliasSource = (typeof INSTITUTION_ALIAS_SOURCES)[number];
+/** raw가 처음 발견된 씨앗 층(§2 ①③④ — 표시용). */
+export const INSTITUTION_ALIAS_LAYERS = ["author_affiliation", "paper_org", "current_affiliation"] as const;
+export type InstitutionAliasLayer = (typeof INSTITUTION_ALIAS_LAYERS)[number];
+/** 되돌리기 원장의 action 어휘(§3.3). */
+export const INSTITUTION_ALIAS_ACTIONS = ["promote", "reassign", "revert", "skip"] as const;
+export type InstitutionAliasAction = (typeof INSTITUTION_ALIAS_ACTIONS)[number];
+/** 파생 링크의 원천 층(§3.4) — paper_org는 그 논문에 author_affiliation 링크가 하나도 없을 때만 보탠다(§7). */
+export const PAPER_INSTITUTION_VIA = ["author_affiliation", "paper_org"] as const;
+export type PaperInstitutionVia = (typeof PAPER_INSTITUTION_VIA)[number];
+
+/** profile_snapshot의 형상(§3.1) — 저자와 달리 외부 수확물이 아니라 **결정론 지표**다(computeInstitutionSnapshot이
+ *  paper_institutions·paper_authors·my_areas에서 계산 — T3). byYearArea의 안쪽 키는 areaSlug 또는 "misc".
+ *  topAuthors ≤ 10. takenAt은 ISO 문자열. "마지막 갱신 이후 달라진 것"은 diffInstitutionSnapshots(atRefresh, **now**)
+ *  이고 now는 **그 자리에서 다시 계산한 라이브 값**이다(저장된 profile_snapshot이 아니다 — 결정 D19). */
+export type InstitutionProfileSnapshot = {
+  takenAt: string; paperCount: number; authorCount: number;
+  byYearArea: Record<string, Record<string, number>>;
+  topAuthors: { slug: string; name: string; papers: number }[];
+  latestYear: string | null;
+};
+
+export const institutions = pgTable("institutions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  // 페이지 경로 키(/institutions/[slug] — ENTITY_PAGE_HREF.institution). kebab(name)·충돌 -N. **생성 후 불변**(§3.1).
+  slug: text("slug").notNull().unique(),
+  // 정본 표기(기관의 공식 영문 표기 — 승격 프롬프트 규칙 §5.3).
+  name: text("name").notNull(),
+  // D3 상위(모기업) — 선택적 2단. 자기참조라 반환 타입 주석(AnyPgColumn) 필요(author_identity_revisions.reverted_by_id 관례).
+  // 깊이 ≤ INSTITUTION_MAX_DEPTH·순환 금지는 apply·API 가드가 강제(DB 제약 아님).
+  parentId: uuid("parent_id").references((): AnyPgColumn => institutions.id),
+  // 흡수처 — 합병은 이동으로 세지 않는다(D3). not null이면 링크·궤적·이동이 전부 흡수처로 접힌다(§3.4·§7)
+  // 그리고 V 기관 select의 프로필 버킷 ②③에서 빠진다(§5.2).
+  mergedIntoId: uuid("merged_into_id").references((): AnyPgColumn => institutions.id),
+  // LLM 발견 + HTTP 실측 생존 링크. **null = 미탐색 · `[]` 저장 금지**(authors.links 계약 동형).
+  links: jsonb("links").$type<InstitutionLink[]>(),
+
+  // ── 프로필 마커 한 벌(저자 §3.1 동형 — V 기관 검증기·refresh API가 쓴다) ──
+  // 최초 수렴 마커 — initial apply의 첫 문장(가드 UPDATE)이 세운다. null = 프로필 없음.
+  profileCheckedAt: timestamp("profile_checked_at"),
+  // 재시도 상한 카운터 — parse 실패·apply 예외마다 +1(noteAttempt), select 버킷 술어가 < INSTITUTION_VERIFY_MAX_ATTEMPTS.
+  // 버튼(refresh)이 0으로 리셋.
+  verifyAttempts: integer("verify_attempts").notNull().default(0),
+  // 버튼 플래그 — refresh API가 now()로 세우고 refresh apply 가드가 null로 내린다. 웹 서버는 LLM을 직접 부르지 않는다(§6).
+  profileRefreshRequestedAt: timestamp("profile_refresh_requested_at"),
+  // 결정론 지표 스냅샷(InstitutionProfileSnapshot) — **apply 시점 기록(감사값)**: 생산자는 V 기관 검증기 apply 하나이고
+  // (T4 — initial·refresh 둘 다 이 컬럼과 아래 at_refresh에 같은 값을 쓴다) 재구축(T3)은 이 컬럼을 건드리지 않는다.
+  // 화면·프롬프트가 쓰는 "지금의 지표"와 "달라진 것"은 **라이브 계산**이다(computeInstitutionSnapshot을 그 자리에서
+  // 한 번 불러 아래 at_refresh와 diff — 결정 D19. 저장값끼리 비교하면 둘이 같은 값이라 영구 공백이 된다).
+  profileSnapshot: jsonb("profile_snapshot").$type<InstitutionProfileSnapshot>(),
+  // 마지막 LLM 프로필 갱신 시점의 복사본 — "그 사이 무엇이 달라졌나"의 **기준선**(저자 profile_snapshot_at_refresh 동형).
+  // 비교 상대는 라이브 계산값이다(위 도크 · D19).
+  profileSnapshotAtRefresh: jsonb("profile_snapshot_at_refresh").$type<InstitutionProfileSnapshot>(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [
+  // V 기관 select의 프로필 버킷 ②③ 술어(§5.2) — authors_verify_queue_idx 동형.
+  index("institutions_verify_queue_idx").on(t.profileCheckedAt, t.profileRefreshRequestedAt),
+]);
+
+/**
+ * 별칭 원장(§3.2) — 원문 표기 → 기관. 규칙·LLM·사용자 결정의 **단일 원장**이고 재구축(§7)은 이 표를 **읽기만** 한다
+ * (결정은 여기에만 산다 — §12 "재구축이 사용자 결정을 덮음" 완화). raw는 전처리 **전** 원문을 trim만 한 값 —
+ * 원천 문자열(paper_authors.affiliation·papers.org·authors.current_affiliation)과 정확히 조인돼야 재구축이 결정론이다.
+ * 행은 지우지 않는다. 재지정은 UPDATE + 원장 행(아래 institution_alias_revisions).
+ */
+export const institutionAliases = pgTable("institution_aliases", {
+  raw: text("raw").primaryKey(),
+  // null = 아직 못 접음(pending) 또는 "기관 아님"(llm skip·manual) — source가 뜻을 가른다.
+  institutionId: uuid("institution_id").references(() => institutions.id),
+  source: text("source", { enum: INSTITUTION_ALIAS_SOURCES }).notNull(),
+  // 승격 재시도 상한 — pending에만 의미(묶음 실패 시 묶음의 raw 전부 +1, repromote가 0으로 리셋).
+  // 술어의 상한도 INSTITUTION_VERIFY_MAX_ATTEMPTS 한 원천(D21).
+  verifyAttempts: integer("verify_attempts").notNull().default(0),
+  decidedAt: timestamp("decided_at"),
+  layer: text("layer", { enum: INSTITUTION_ALIAS_LAYERS }).notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+/**
+ * 되돌리기 원장(§3.3 — author_identity_revisions 동형). 되돌리기는 **최신 행만**: before_id를 aliases에 복원(source=manual,
+ * actor user) + revert 행 + 원 행 reverted_by_id. before/after는 FK를 걸지 않는다 — null이 "기관 아님"이라는 값이고,
+ * 되돌리기가 복원하는 것은 id 값이지 행의 생존이 아니다. FK(cascade)는 raw뿐 — 별칭 행이 지워지면 원장도 따라간다.
+ */
+export const institutionAliasRevisions = pgTable(
+  "institution_alias_revisions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    raw: text("raw").notNull().references(() => institutionAliases.raw, { onDelete: "cascade" }),
+    action: text("action", { enum: INSTITUTION_ALIAS_ACTIONS }).notNull(),
+    beforeId: uuid("before_id"),
+    afterId: uuid("after_id"),
+    reason: text("reason"),
+    // LLM 근거·묶음 id — 형상은 생산자(verify/institution/apply.ts)가 정한다. 화면은 접이식 JSON.
+    evidence: jsonb("evidence").$type<Record<string, unknown>>(),
+    // 어휘는 스펙 §3.3 그대로. **`rule`은 현재 생산자가 없다(결정 D6)** — 규칙(씨앗표) 판정은 원장 행을 남기지 않고
+    // 증거를 institution_aliases.source='rule'·decided_at에 둔다(원장은 결정이 **바뀔 때**의 기록이고 action 어휘에도
+    // 초기 규칙 자리가 없다). 값은 예비로 보존한다: 훗날 규칙 재적용이 결정을 덮게 되면 그 행의 actor가 된다.
+    actor: text("actor", { enum: ["rule", "llm", "user"] }).notNull(),
+    // 자기참조 — 되돌려진 원 행이 자기를 되돌린 revert 행을 가리킨다(화면 [되돌리기] 조건 · revert API 술어).
+    revertedById: uuid("reverted_by_id").references((): AnyPgColumn => institutionAliasRevisions.id),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    // 별칭 표의 raw별 이력(최신순) — author_identity_revisions_author_created_idx 동형.
+    index("institution_alias_revisions_raw_created_idx").on(t.raw, t.createdAt),
+  ],
+);
+
+/**
+ * 다섯째 kind의 paper_X 링크 테이블(§3.4) — **파생**. 원천은 rebuildPaperInstitutions(db) 하나(T3): 별칭이 바뀌는
+ * 모든 경로가 같은 트랜잭션에서 DELETE 전량 + INSERT. 흡수된 기관은 링크에 남지 않고 흡수처로 접힌다. quotes 컬럼
+ * 없음(paper_authors 동형 — ENTITY_KIND_TABLES.institution.link.quotes = null, 발췌 폴백은 on_demand라 도달 안 함).
+ */
+export const paperInstitutions = pgTable(
+  "paper_institutions",
+  {
+    paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+    institutionId: uuid("institution_id").notNull().references(() => institutions.id),
+    via: text("via", { enum: PAPER_INSTITUTION_VIA }).notNull(),
+    // 그 논문에서 이 기관 소속 저자 수 — via paper_org면 0.
+    authorCount: integer("author_count").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.paperId, t.institutionId] })],
+);
+
 export const ingestJobs = pgTable("ingest_jobs", {
   id: uuid("id").primaryKey().defaultRandom(),
   paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
@@ -796,8 +951,9 @@ export const entitySections = pgTable(
     // text enum이라 값 추가는 DDL 불변(taskAreaMap.source 관례) — 'benchmark'는 벤치마크 엔티티
     // (2026-08-12 설계)의 세 번째 kind, 'author'는 저자 엔티티(2026-09-06 설계 §3.3)의 네 번째 kind
     // (절은 V 저자 검증기가 쓴다 — Pass D 아님: entity-kind-tables.ts ENRICH_SCHEDULE on_demand).
+    // 'institution'은 기관 엔티티(2026-09-17 설계 §3.5)의 다섯째 kind — 절은 V 기관 검증기(on_demand 동형).
     // 아래 entity_revisions와 EntityKind 타입이 같이 움직인다(동기 트립와이어: entity-kind-tables.ts).
-    entityKind: text("entity_kind", { enum: ["method", "task", "benchmark", "author"] }).notNull(),
+    entityKind: text("entity_kind", { enum: ["method", "task", "benchmark", "author", "institution"] }).notNull(),
     entityId: uuid("entity_id").notNull(),
     sectionKey: text("section_key", { enum: SECTION_KEYS }).notNull(),
     text: text("text").notNull(),
@@ -837,7 +993,7 @@ export const entityRevisions = pgTable(
   "entity_revisions",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    entityKind: text("entity_kind", { enum: ["method", "task", "benchmark", "author"] }).notNull(),
+    entityKind: text("entity_kind", { enum: ["method", "task", "benchmark", "author", "institution"] }).notNull(),
     entityId: uuid("entity_id").notNull(),
     sectionKey: text("section_key", { enum: SECTION_KEYS }).notNull(),
     action: text("action", {
@@ -863,7 +1019,7 @@ export const entityRevisions = pgTable(
     // 없으므로, 현재 링크 집합에서 이 집합을 빼서 "새로 붙은 논문"을 구한다(설계 §4).
     reviewedPaperIds: jsonb("reviewed_paper_ids").$type<string[]>().notNull().default([]),
     // 뜻을 넓힌다(저자 사이클 §3.3): "그 절을 만든 **프롬프트 버전**" — kind method/task/benchmark는 Pass D
-    // (PASS_D_VERSION), kind author는 V 저자 검증기(AUTHOR_PROFILE_VERSION 'ap1'). 컬럼 이름은 그대로 두고
+    // (PASS_D_VERSION), kind author는 V 저자 검증기(AUTHOR_PROFILE_VERSION 'ap1'), kind institution은 V 기관 검증기(T4). 컬럼 이름은 그대로 두고
     // (컬럼 개명은 DDL·이력 행 전부를 건드린다) 게이트가 kind별로 자기 버전과 비교한다. 아래 주석의 "Pass D"는 그 특수 사례다.
     // 이 검토(no_change 포함)를 만든 Pass D 버전. actor='llm' 행에는 애플리케이션이 항상 채운다 —
     // no_change까지 남기는 이유(위 헤더)와 같은 이유로, "이 버전이 이미 이 논문들을 보고 판단했다"를

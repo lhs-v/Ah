@@ -214,6 +214,7 @@ const PASS_D_EXCERPT_RULE =
 export const PASS_D_NOUN: Record<EntityKind, string> = {
   method: "개념", task: "분야", benchmark: "벤치마크",
   author: "저자", // 저자 사이클 §6 — Pass D는 author에 도달하지 않지만(ENRICH_SCHEDULE) Record 전수성이 답을 요구한다
+  institution: "기관", // 기관 사이클 §9 — author와 같은 사정(Pass D 미도달·Record 전수성)
 };
 
 /** 절이 답해야 하는 질문. 화면 라벨이 아니라 **프롬프트용 문구**라 여기 산다(설계 §4 층 우선순위). */
@@ -239,6 +240,16 @@ export const AUTHOR_SECTION_LABEL: Record<SectionKey, string> = {
   usage: "내 서재에서의 궤적(어느 논문에 어떤 위치로, 시기·주제 흐름)",
 };
 
+/** 기관 변형(기관 사이클 §5.3·§9)의 절 질문 — V 기관 검증기 프로필 프롬프트(verify/institution/prompt.ts — T4)가 쓴다.
+ *  export인 이유는 AUTHOR_SECTION_LABEL과 같다(단일 원천 PASS_D_SECTION_LABELS를 검증기 프롬프트가 참조). definition의
+ *  범위 문구("공개 정보 범위")가 승격·프로필 프롬프트의 규칙 반쪽이다. 화면 라벨은 entity-labels.ts SECTION_LABEL_BY_KIND
+ *  .institution("어떤 곳인가"/"서재에서의 궤적")이 **별개 객체로** 따로 든다 — 프롬프트 문구와 화면 라벨은 층이 다르다
+ *  (저자 AUTHOR_SECTION_LABEL 관례 — 이 파일 :235 도크 "화면 라벨이 아니라 프롬프트용 문구". 기관 사이클 결정 D15). */
+export const INSTITUTION_SECTION_LABEL: Record<SectionKey, string> = {
+  definition: "어떤 곳인가(설립·상위 조직·연구 분야·대표 그룹 — 공개 정보 범위)",
+  usage: "내 서재에서의 궤적(어느 논문을 언제, 어느 영역으로)",
+};
+
 /** kind → 절 질문 표(E-Task 1 — isBenchmark 이분 선택을 Record로). method·task가 **같은 표를 공유**
  *  하는 것이 kind별 차이의 정직한 표면화다: 절 질문 문구는 "이 항목"으로 조사 중립이라(위 문단 도크)
  *  두 kind가 실제로 한 벌을 쓴다 — 여기서 갈리는 것은 벤치마크뿐이고, 새 kind는 어느 표를 쓸지(또는
@@ -248,6 +259,7 @@ export const PASS_D_SECTION_LABELS: Record<EntityKind, Record<SectionKey, string
   task: PASS_D_SECTION_LABEL,
   benchmark: PASS_D_BENCHMARK_SECTION_LABEL,
   author: AUTHOR_SECTION_LABEL,
+  institution: INSTITUTION_SECTION_LABEL,
 };
 
 /** 링크 kind → 프롬프트 라벨. Record라 SSOT(BENCHMARK_LINK_KINDS)에 kind가 늘면 tsc가 여기서 빨개져,
