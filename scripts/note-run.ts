@@ -98,8 +98,15 @@ const llmCounters = { llmClaude: 0, llmCodex: 0, llmFallbacks: 0 };
 const codexExecutable = resolveCodexExecutable({
   which: (n) => {
     try {
-      return execFileSync(process.platform === "win32" ? "where" : "which", [n], { encoding: "utf8" })
-        .split(/\r?\n/)[0] || null;
+      // stdio: 미설치 환경에서 `where`가 stderr로 내는 "INFO: …찾을 수 없습니다"가 매 회차 로그에
+      // 섞이지 않게 버린다(없음은 catch·빈 줄로 이미 말한다).
+      const lines = execFileSync(process.platform === "win32" ? "where" : "which", [n],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+        .split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "");
+      // `where`는 **여러 줄**을 낸다. npm 전역 설치는 확장자 없는 sh 스크립트(`codex`)와 `codex.cmd`를
+      // 나란히 놓고 sh 쪽이 먼저 나오는데, 그걸 집으면 cmd.exe가 실행하지 못한다 — 실행 가능한
+      // 확장자를 가진 줄을 우선한다(리눅스 `which`는 한 줄뿐이라 영향 없음).
+      return lines.find((l) => /\.(exe|cmd|bat)$/i.test(l)) ?? lines[0] ?? null;
     } catch { return null; }
   },
   localAppData: process.env.LOCALAPPDATA,
@@ -115,24 +122,51 @@ const codexExecutable = resolveCodexExecutable({
 
 /** 조립된 명령 1회 실행 — stdin 프롬프트·텍스트 반환. 실패는 throw(호출부가 논문/개념 단위로 격리).
  *  Windows: claude는 npm 심(claude.cmd)이라 확장자 없는 execFile은 ENOENT, .cmd 직접 spawn은
- *  Node의 EINVAL 가드에 걸린다 — win32는 shell 경유(인자에 공백 토큰이 없도록 조립하는 것이
- *  llm-provider.ts의 계약이라 안전).
+ *  Node의 EINVAL 가드에 걸린다 — win32는 shell 경유. 셸 경유에서 Node는 file·args를 **인용 없이
+ *  공백으로 잇는다**(quoteForShell 참조 — codex 실행 파일이 `C:\Program Files\…`면 그대로 깨진다).
  *  env: 공급자 모듈이 CODEX_HOME만 돌려준다 — **머지**다(치환하면 PATH·인증 환경이 통째로 날아간다).
  *  codex는 버전에 따라 stdout이 비고 `-o` 파일만 차는 일이 있어 그때만 파일을 본다(조립이 via로 말해준다). */
 function execCommand(cmd: ProviderCommand): string {
   const isWin = process.platform === "win32";
-  const out = execFileSync(cmd.file, cmd.args, {
-    // timeout은 note-run-guard의 상수와 한 원천 — 좌초 판정 창(noteRunStaleMsFor)이 "호출당 최악
-    // 소요 = 이 timeout"을 근거로 계산되므로, 여기만 바꾸면 가드가 조용히 거짓 산수를 하게 된다.
-    input: cmd.prompt, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: CLAUDE_CALL_TIMEOUT_MS, shell: isWin,
-    env: cmd.env ? { ...process.env, ...cmd.env } : process.env,
-  });
+  const run = (): string => execFileSync(isWin ? quoteForShell(cmd.file) : cmd.file,
+    isWin ? cmd.args.map(quoteForShell) : cmd.args, {
+      // timeout은 note-run-guard의 상수와 한 원천 — 좌초 판정 창(noteRunStaleMsFor)이 "호출당 최악
+      // 소요 = 이 timeout"을 근거로 계산되므로, 여기만 바꾸면 가드가 조용히 거짓 산수를 하게 된다.
+      input: cmd.prompt, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: CLAUDE_CALL_TIMEOUT_MS, shell: isWin,
+      env: cmd.env ? { ...process.env, ...cmd.env } : process.env,
+    });
   if (cmd.output.via === "stdout-or-file") {
-    const fromFile = fs.existsSync(cmd.output.path) ? fs.readFileSync(cmd.output.path, "utf8") : "";
-    try { fs.rmSync(cmd.output.path, { force: true }); } catch { /* 임시 파일 정리 실패는 회차를 죽일 일이 아니다 */ }
-    return out.trim() !== "" ? out : fromFile;
+    const outPath = cmd.output.path;
+    // finally인 이유: codex가 던져도(timeout·비정상 종료) 임시 파일은 지운다 — 안 그러면 실패가
+    // 잦은 회차마다 %TEMP%에 ah-llm-*.md가 쌓인다. 삭제 실패는 회차를 죽일 일이 아니다.
+    try {
+      const out = run();
+      const fromFile = fs.existsSync(outPath) ? fs.readFileSync(outPath, "utf8") : "";
+      return out.trim() !== "" ? out : fromFile;
+    } finally {
+      try { fs.rmSync(outPath, { force: true }); } catch { /* 정리 실패는 삼킨다 */ }
+    }
   }
-  return out;
+  return run();
+}
+
+/** win32 셸 경유 전용 인용 — 공백이 든 토큰만 감싼다(이미 `"`로 시작하면 그대로 둔다).
+ *  Node의 `shell: true`는 file·args를 그대로 공백으로 이어 `cmd.exe /d /s /c "…"`에 넘기므로
+ *  공백이 든 경로가 두 토큰으로 쪼개진다. 공급자 조립이 값에 공백을 두지 않는 계약이라
+ *  (`-c model_reasoning_effort="high"`) 실제로 감싸지는 것은 실행 파일 경로 정도다. */
+function quoteForShell(token: string): string {
+  return /\s/.test(token) && !token.startsWith('"') ? `"${token}"` : token;
+}
+
+/** 폴백 로그에 실을 주 공급자 실패 사유 — **stderr 우선**.
+ *  execFileSync 예외의 message는 `Command failed: <전체 명령줄>`인데 codex는 인자가 스무 개가 넘어
+ *  명령줄만으로 300자를 채운다 — formatRunError(message + " — " + stderr를 300자로 자름)를 그대로
+ *  쓰면 진짜 사유(한도·인증·네트워크)가 **잘려 사라진다**. 그래서 stderr가 있으면 그것만 300자로
+ *  싣는다(기존 `실패 …` 로그의 formatRunError는 그대로 — 그쪽은 claude 명령줄이라 짧다). */
+function primaryFailureReason(e: unknown): string {
+  const stderr = (e as { stderr?: unknown } | null)?.stderr;
+  const detail = stderr == null ? "" : String(stderr).trim();
+  return detail !== "" ? detail.slice(0, 300) : formatRunError(e);
 }
 
 /** 모든 패스의 LLM 호출 — 정책 공급자 + 폴백(설계 §5). `callLlm(prompt, allowedTools): string` 계약은
@@ -165,7 +199,7 @@ function callProvider(prompt: string, opts: RunOpts, allowedTools?: readonly str
       if (cmd === primary && out.trim() === "") primaryFailure = "빈 응답";
       return out;
     } catch (e) {
-      if (cmd === primary) primaryFailure = formatRunError(e);
+      if (cmd === primary) primaryFailure = primaryFailureReason(e);
       throw e;
     }
   };
@@ -175,7 +209,9 @@ function callProvider(prompt: string, opts: RunOpts, allowedTools?: readonly str
   if (used === "claude") llmCounters.llmClaude++; else llmCounters.llmCodex++;
   if (r.fellBack) {
     llmCounters.llmFallbacks++;
-    log(`폴백: ${primary.label} 실패(${primaryFailure ?? "사유 미상"}) → ${r.used.label} 성공`);
+    // "성공"이 아니라 "응답"이다 — 보조가 빈 문자열을 돌려줘도 그대로 반환하는 계약(§5)이라
+    // 성공이라 단정하면 로그가 거짓말한다(뒤이어 파서의 빈손 착지 로그가 따라붙는다).
+    log(`폴백: ${primary.label} 실패(${primaryFailure ?? "사유 미상"}) → ${r.used.label} 응답`);
   }
   return r.text;
 }

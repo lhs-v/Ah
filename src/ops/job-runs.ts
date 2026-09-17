@@ -73,8 +73,9 @@ export type NoteRunSummary = {
   /** 저자 검증기 칸(저자 스펙 §4.6 — "요약 키 공용 합산" 이월 해소). failedV·vUnparsed는 공용. */
   vProfiled: number; vCorrected: number; vAmbiguous: number;
   /** LLM 공급자별 호출 수·폴백 횟수(이중화 설계 §6) — 단위가 "LLM 호출 1회"라 논문·개념·검증
-   *  어느 칸에도 안 합친다. llmFallbacks는 주 공급자가 죽어 보조가 답한 횟수(llmClaude+llmCodex의
-   *  부분집합이 아니라 그 중 폴백으로 성사된 수)다 — 0이 아닌 회차는 주 공급자 가용성을 의심하라는 신호. */
+   *  어느 칸에도 안 합친다. llmClaude+llmCodex = 그 회차의 총 호출 수이고, llmFallbacks는 **그 합계의
+   *  부분집합**이다 — 주 공급자가 죽어 보조가 답한 횟수(그 호출도 보조 쪽 칸에 이미 세어져 있다).
+   *  0이 아닌 회차는 주 공급자 가용성을 의심하라는 신호(로그 '폴백:' 줄에 사유가 함께 남는다). */
   llmClaude: number; llmCodex: number; llmFallbacks: number;
   /** 그 회차의 선택. model은 공급자 라벨("claude:sonnet"·"codex:gpt-6-astra" — providerLabel) */
   pass: string; model: string; effort: string;
