@@ -21,6 +21,15 @@ describe("llm-fallback/runWithFallback", () => {
   it("둘 다 throw → 주의 원 예외", () => {
     expect(() => runWithFallback(P, S, (c) => { throw new Error(c === P ? "primary-err" : "secondary-err"); })).toThrow("primary-err");
   });
+  // 주가 "빈 응답"으로 좌초 판정된 뒤 보조까지 throw한 조합 — 던져지는 것은 주 쪽 사유이고
+  // 보조 예외는 새지 않는다(둘 다 실패 시 원인 진단은 주 공급자 쪽이라는 계약과 같은 줄).
+  // ⚠ 여기서 toThrow("빈 응답")(문자열 형태)은 쓰지 않는다 — vitest는 던져진 값이 Error가 아니면
+  // (예: 구현이 primaryError=null 그대로 던지면) 문자열 매처를 **공허하게 통과**시킨다. Error
+  // 인스턴스 매처는 Error임과 message를 함께 보므로 그 구멍을 막는다.
+  it("주 빈 응답 + 보조 throw → 주의 '빈 응답' 예외(보조 예외는 새지 않는다)", () => {
+    const run = () => runWithFallback(P, S, (c) => { if (c === P) return " "; throw new Error("secondary-err"); });
+    expect(run).toThrow(new Error("빈 응답"));
+  });
   it("보조 없음(폴백 off) → 주 예외 그대로·빈 응답은 그대로 반환", () => {
     expect(() => runWithFallback(P, null, () => { throw new Error("only"); })).toThrow("only");
     expect(runWithFallback(P, null, () => "").text).toBe("");
