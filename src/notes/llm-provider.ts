@@ -1,0 +1,118 @@
+/**
+ * LLM 공급자 명령 조립(공급자 이중화 설계 §4) — DB·프로세스 접근 없는 순수 함수. 러너(scripts/note-run.ts)가
+ * 이 조립을 받아 execFileSync 한다. claude 쪽은 buildClaudeArgs 그대로(바이트 동일 — 기존 claude-args 테스트가 핀),
+ * codex 쪽은 실측한 플래그 순서(전역 플래그 → exec) 그대로다. allowedTools의 "WebSearch"는 공급자 중립 어휘로 두고
+ * 여기서 codex `--search`로 번역한다(검증기·PASS_D_ALLOWED_TOOLS 무변).
+ */
+import { CODEX_DEFAULT_MODEL, LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
+import { buildClaudeArgs, CLI_DEFAULT } from "./claude-args";
+import { readFlag } from "./run-budget";
+
+/** codex exec는 도구를 끄고 텍스트만 받게 한다 — 프롬프트 접두로 한 번 더 못박는다(도구 비활성 플래그의 뒷면). */
+export const CODEX_PROMPT_PREFIX =
+  "텍스트로 바로 답하세요. 파일을 읽거나 명령을 실행하지 마세요(웹 검색은 허용될 때만).";
+
+export type ProviderCommand = {
+  file: string;
+  args: string[];
+  prompt: string;
+  /** 응답을 어디서 읽는가. codex는 stdout이 비면 `-o` 파일을 본다(실측 — 버전에 따라 한쪽만 찬다). */
+  output: { via: "stdout" } | { via: "stdout-or-file"; path: string };
+  label: string;
+  env?: Record<string, string>;
+};
+export type ProviderOpts = {
+  model: string | null;
+  codexModel: string | null;
+  effort: string | null;
+  allowedTools?: readonly string[];
+  cwd: string;
+  outputFile: string;
+  isWin: boolean;
+  codexExecutable: string | null;
+  env: NodeJS.ProcessEnv;
+};
+
+/** 폴백 상대. 공급자가 둘뿐이라는 사실을 한곳에만 둔다(러너의 폴백 래퍼가 이걸 쓴다). */
+export function otherProvider(p: LlmProvider): LlmProvider {
+  return p === "claude" ? "codex" : "claude";
+}
+
+/** 이력 기록용 라벨 — "어느 공급자의 어느 모델이 이 응답을 만들었나". null 모델은 각 CLI의 기본 센티널. */
+export function providerLabel(
+  provider: LlmProvider,
+  o: { model: string | null; codexModel: string | null },
+): string {
+  return provider === "claude"
+    ? `claude:${o.model ?? CLI_DEFAULT}`
+    : `codex:${o.codexModel ?? CODEX_DEFAULT_MODEL}`;
+}
+
+export function buildProviderCommand(
+  provider: LlmProvider,
+  prompt: string,
+  o: ProviderOpts,
+): ProviderCommand {
+  const label = providerLabel(provider, o);
+  if (provider === "claude") {
+    return {
+      file: o.isWin ? "claude.cmd" : "claude",
+      args: buildClaudeArgs(o.model, o.effort, { allowedTools: o.allowedTools }),
+      prompt,
+      output: { via: "stdout" },
+      label,
+    };
+  }
+  if (!o.codexExecutable)
+    throw new Error("codex CLI 없음 — PATH 또는 %LOCALAPPDATA%\\OpenAI\\Codex\\bin\\*\\codex.exe");
+  // 전역 플래그(`--ask-for-approval`·`--search`)는 **`exec` 앞**에만 붙는다 — 뒤에 두면 codex가 거부한다(실측).
+  const search = o.allowedTools?.includes("WebSearch") ? ["--search"] : [];
+  // `-c key="value"`는 한 토큰이 아니라 `-c` + `key="value"` 두 토큰이다(값 안에 공백이 없어야 셸 경유에도 안전).
+  const effort = o.effort ? ["-c", `model_reasoning_effort="${o.effort}"`] : [];
+  const args = [
+    "--ask-for-approval", "never", ...search, "exec", "-",
+    "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
+    "--sandbox", "read-only",
+    "--disable", "browser_use", "--disable", "apps", "--disable", "computer_use", "--disable", "image_generation",
+    "-C", o.cwd,
+    "-m", o.codexModel ?? CODEX_DEFAULT_MODEL,
+    ...effort,
+    "-o", o.outputFile,
+  ];
+  // CODEX_HOME: 호출자 환경에 이미 있으면 그대로 존중하고(사용자 설정 위치), 없으면 홈 밑 기본값을 명시한다
+  // — `--ephemeral`·`--ignore-user-config`와 달리 인증 파일은 여기서 읽히므로 비워 두면 로그인을 못 찾는다.
+  const homeBase = o.env.USERPROFILE ?? o.env.HOME;
+  const home = o.env.CODEX_HOME ?? (homeBase ? `${homeBase}\\.codex` : undefined);
+  return {
+    file: o.codexExecutable,
+    args,
+    prompt: `${CODEX_PROMPT_PREFIX}\n\n${prompt}`,
+    output: { via: "stdout-or-file", path: o.outputFile },
+    label,
+    env: home ? { CODEX_HOME: home } : undefined,
+  };
+}
+
+/** 실행 파일 탐색(RealtimeEventWorld llm.py `_executable` 관례): PATH → Codex 데스크톱 번들(mtime 최신) → null. */
+export function resolveCodexExecutable(d: {
+  which: (n: string) => string | null;
+  localAppData: string | undefined;
+  glob: (dir: string) => { path: string; mtimeMs: number }[];
+}): string | null {
+  const onPath = d.which("codex") ?? d.which("codex.cmd");
+  if (onPath) return onPath;
+  if (!d.localAppData) return null;
+  // 데스크톱 앱은 버전마다 bin\<ver>\codex.exe를 남긴다 — 가장 최근에 설치된 것을 고른다.
+  const found = d.glob(`${d.localAppData}\\OpenAI\\Codex\\bin`).sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return found[0]?.path ?? null;
+}
+
+/** 러너 CLI: `--provider claude|codex`(미지정 = 정책값) · `--no-fallback`(그 회차만 폴백 끔). */
+export function readProviderFlags(
+  argv: readonly string[],
+): { provider: LlmProvider | null; noFallback: boolean } {
+  const raw = readFlag(argv, "provider");
+  if (raw != null && !(LLM_PROVIDERS as readonly string[]).includes(raw))
+    throw new Error(`--provider 값이 잘못됐다: "${raw}" (${LLM_PROVIDERS.join("|")})`);
+  return { provider: raw as LlmProvider | null, noFallback: argv.includes("--no-fallback") };
+}
