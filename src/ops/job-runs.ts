@@ -72,7 +72,11 @@ export type NoteRunSummary = {
   vAutoApproved: number; vListRejected: number; vUnparsed: number;
   /** 저자 검증기 칸(저자 스펙 §4.6 — "요약 키 공용 합산" 이월 해소). failedV·vUnparsed는 공용. */
   vProfiled: number; vCorrected: number; vAmbiguous: number;
-  /** 그 회차의 선택 */
+  /** LLM 공급자별 호출 수·폴백 횟수(이중화 설계 §6) — 단위가 "LLM 호출 1회"라 논문·개념·검증
+   *  어느 칸에도 안 합친다. llmFallbacks는 주 공급자가 죽어 보조가 답한 횟수(llmClaude+llmCodex의
+   *  부분집합이 아니라 그 중 폴백으로 성사된 수)다 — 0이 아닌 회차는 주 공급자 가용성을 의심하라는 신호. */
+  llmClaude: number; llmCodex: number; llmFallbacks: number;
+  /** 그 회차의 선택. model은 공급자 라벨("claude:sonnet"·"codex:gpt-6-astra" — providerLabel) */
   pass: string; model: string; effort: string;
 };
 
@@ -146,6 +150,16 @@ export function summarizeRun(summary: Record<string, unknown>): string {
   // 나열은 큐 순서(A→B→V→D) 그대로.
   pick("doneA", "Pass A");
   pick("doneB", "Pass B");
+  // 공급자 이중화(§6) — "누가 이 회차를 돌렸나·폴백이 몇 번 났나". 세 값이 한 사실의 세 면이라
+  // pick 세 줄로 흩지 않고 한 묶음("claude 3·codex 1·폴백 1")으로 붙인다. 0 칸을 빼는 규율은
+  // 다른 칸과 같다 — 단일 공급자로만 도는 보통 회차는 "claude 12" 한 조각만 는다.
+  // 키를 SummarizableKey에 묶는 이유는 pick과 같다(bare 문자열이면 동반 개명 때 무신호 소실).
+  const llmKeys: readonly (readonly [SummarizableKey, string])[] =
+    [["llmClaude", "claude"], ["llmCodex", "codex"], ["llmFallbacks", "폴백"]];
+  const llmParts = llmKeys
+    .filter(([k]) => typeof summary[k] === "number" && (summary[k] as number) > 0)
+    .map(([k, label]) => `${label} ${summary[k] as number}`);
+  if (llmParts.length > 0) parts.push(llmParts.join("·"));
   pick("doneV", "Pass V"); // V 큐(신규 벤치마크 제안 검증) — 착지한 종수(검증 라인 V-Task 5)
   // 저자 검증기(저자 스펙 §4.6) — doneV에 합산되지만 판정 종류가 벤치마크와 달라 칸을 가른다(단위가
   // 다른 숫자는 갈라 둔다 규율). 벤치마크만 도는 회차는 전부 0이라 줄이 안 바뀐다(0 칸은 안 싣는다).

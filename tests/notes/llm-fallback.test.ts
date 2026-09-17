@@ -19,7 +19,8 @@ describe("llm-fallback/runWithFallback", () => {
     expect(runWithFallback(P, S, (c) => (c === P ? "  \n" : "Y")).fellBack).toBe(true);
   });
   it("둘 다 throw → 주의 원 예외", () => {
-    expect(() => runWithFallback(P, S, (c) => { throw new Error(c === P ? "primary-err" : "secondary-err"); })).toThrow("primary-err");
+    // Error 인스턴스 매처(문자열 매처는 던져진 값이 Error가 아니면 공허 통과 — 아래 '빈 응답' 케이스 주석과 같은 구멍).
+    expect(() => runWithFallback(P, S, (c) => { throw new Error(c === P ? "primary-err" : "secondary-err"); })).toThrow(new Error("primary-err"));
   });
   // 주가 "빈 응답"으로 좌초 판정된 뒤 보조까지 throw한 조합 — 던져지는 것은 주 쪽 사유이고
   // 보조 예외는 새지 않는다(둘 다 실패 시 원인 진단은 주 공급자 쪽이라는 계약과 같은 줄).

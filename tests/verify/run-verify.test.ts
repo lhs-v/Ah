@@ -252,6 +252,9 @@ describe("요약 키 계약(NoteRunSummary — 의식적 확장)", () => {
       targetsD: 0, doneD: 0, failedD: 0, dCreated: 0, dUpdated: 0, dNoChange: 0,
       dUnparsed: 0, dIdentical: 0, dSkippedLocked: 0, dSectionSumMismatch: 0,
       pass: "v", model: "m", effort: "e",
+      // 공급자 이중화(§6) — 러너의 `...llmCounters` 전개와 같은 자리. 이 핀이 없으면 러너 쪽
+      // satisfies만 빨강이 되고(테스트 없는 파일) 계약 확장이 테스트에 안 남는다.
+      llmClaude: 0, llmCodex: 0, llmFallbacks: 0,
       ...tally,
     } satisfies NoteRunSummary;
     expect(summary.targetsV).toBe(3);

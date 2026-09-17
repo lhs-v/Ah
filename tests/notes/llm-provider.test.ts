@@ -39,6 +39,13 @@ describe("llm-provider/buildProviderCommand — codex", () => {
     expect(c.args.every((a) => !/\s/.test(a) || a.startsWith("C:\\"))).toBe(true); // 공백 토큰 금지(경로 제외)
     expect(c.env?.CODEX_HOME).toBe("D:\\ch");
   });
+  // 홈 경로가 하나도 없는 환경(예약 작업 계정·컨테이너)에서 문자열 조립이 "undefined\.codex"를
+  // 만들면 codex가 빈 CODEX_HOME으로 떠 로그인을 못 찾는다 — 그 경우엔 env를 아예 안 싣고
+  // 호출자 환경을 그대로 쓰게 둔다(러너가 cmd.env 없으면 process.env 그대로 넘긴다).
+  it("USERPROFILE·HOME·CODEX_HOME이 모두 없으면 env는 undefined('undefined\\.codex' 금지)", () => {
+    const c = buildProviderCommand("codex", "P", { ...base, env: {} as unknown as NodeJS.ProcessEnv });
+    expect(c.env).toBeUndefined();
+  });
   it("codex 실행 파일이 없으면 throw('codex CLI 없음')", () => {
     expect(() => buildProviderCommand("codex", "P", { ...base, codexExecutable: null })).toThrow("codex CLI 없음");
   });

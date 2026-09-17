@@ -2,7 +2,7 @@
  * H-1 노트 러너 — dev 서버 없이 tsx로 직접 실행. Pass A→B를 논문당 연속 실행(§0), 그 뒤 V(검증)·D.
  * 실행: `npm run notes:run`(정책 기본값) · `npm run notes:run -- --limit 5` · `-- --paper <id>`
  *   · `-- --model sonnet` · `-- --effort high` · `-- --pass a|b|d|v|both` · `-- --enrich-limit 3`
- *   · `-- --verify-limit 3`
+ *   · `-- --verify-limit 3` · `-- --provider claude|codex` · `-- --no-fallback`
  *
  * --pass(기본 both): pass마다 비용이 달라 따로 돌릴 수 있어야 한다.
  *   both = **네 큐 모두**(A 큐 = 논문당 A→B 연속, 남은 논문 예산으로 B 큐 = B만, 각자 별개 예산으로
@@ -32,6 +32,12 @@
  * 모델(§4b): 기본 = 정책 model(null이면 claude CLI 기본=Opus). 한도 압박 시 --model sonnet 폴백.
  * effort: 기본 = 정책 effort(null이면 --effort 미전달 = CLI 기본). low|medium|high|xhigh|max.
  * claude -p는 stdin으로 프롬프트를 받는다(긴 프롬프트 — 인자 길이 한계 회피).
+ * 공급자(이중화 설계 §3·§5): 기본 = 정책 provider(claude | codex) + 정책 fallback.
+ *   --provider claude|codex  그 회차의 주 공급자를 정책 대신 지정(수동 디버깅·한도 회피).
+ *   --no-fallback            그 회차만 폴백을 끈다(주 공급자가 죽으면 그대로 실패 — 원인 진단용).
+ *   폴백은 **가용성 사유만**(주가 throw하거나 빈 응답) 1회 — 규칙은 llm-fallback.ts, 명령 조립은
+ *   llm-provider.ts에 산다. 러너는 그 둘을 배선할 뿐이고 판단을 다시 적지 않는다(테스트가 못 본다).
+ *   codex 모델은 정책 codexModel(null이면 CODEX_DEFAULT_MODEL) — --model은 claude 전용이라 안 겹친다.
  *
  * F-2: "언제 깨우나"(OS 고정 틱)와 "무엇을 할지"(정책 — DB note_run_policy 1행)를 분리.
  * 순서: 정책 로드(없으면 자동 초기화) → shouldRunNow 판정(false면 job_runs 기록 없이 조용히 종료)
@@ -44,6 +50,9 @@
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { desc, eq } from "drizzle-orm";
 import * as schema from "@/db/schema";
 import { papers, jobRuns } from "@/db/schema";
@@ -66,7 +75,13 @@ import { formatRunError, recordRun, type NoteRunSummary } from "@/ops/job-runs";
 import { CLAUDE_CALL_TIMEOUT_MS, isNoteRunLocked, noteRunStaleMsFor } from "@/notes/note-run-guard";
 import { shouldRunNow } from "@/notes/run-policy";
 import { loadOrInitPolicy, consumeRunNow } from "@/notes/policy-store";
-import { buildClaudeArgs, CLI_DEFAULT } from "@/notes/claude-args";
+import { CLI_DEFAULT } from "@/notes/claude-args";
+import {
+  buildProviderCommand, providerLabel, resolveCodexExecutable, readProviderFlags, otherProvider,
+  type ProviderCommand,
+} from "@/notes/llm-provider";
+import { runWithFallback } from "@/notes/llm-fallback";
+import type { LlmProvider } from "@/db/schema";
 
 function log(msg: string) { console.log(`[note-run ${new Date().toISOString()}] ${msg}`); }
 
@@ -74,26 +89,102 @@ function log(msg: string) { console.log(`[note-run ${new Date().toISOString()}] 
 // 문자열로만 있으면 오타가 조용히 무시된다(run-budget.ts 헤더). 여기 남는 것은 그 밖의 플래그뿐.
 const arg = (name: string) => readFlag(process.argv, name);
 
-/** claude -p 호출 — stdin 프롬프트·stdout 텍스트. 실패는 throw(호출부가 논문 단위로 격리).
+/** 이 회차의 LLM 호출 집계(요약 §6) — 어느 공급자가 몇 번 답했나·폴백이 몇 번 났나. 러너 수명과
+ *  같은 단일 실행이라 모듈 상태로 둔다(회차 하나 = 프로세스 하나). 요약에 `...llmCounters`로 실린다. */
+const llmCounters = { llmClaude: 0, llmCodex: 0, llmFallbacks: 0 };
+
+/** codex 실행 파일은 회차당 한 번만 찾는다(호출마다 `where`를 띄우면 회당 수십 회 프로세스 낭비).
+ *  탐색 규칙(PATH → Codex 데스크톱 번들 최신)은 llm-provider.ts에 있고 여기는 OS 접근만 주입한다. */
+const codexExecutable = resolveCodexExecutable({
+  which: (n) => {
+    try {
+      return execFileSync(process.platform === "win32" ? "where" : "which", [n], { encoding: "utf8" })
+        .split(/\r?\n/)[0] || null;
+    } catch { return null; }
+  },
+  localAppData: process.env.LOCALAPPDATA,
+  glob: (dir) => {
+    try {
+      return fs.readdirSync(dir)
+        .map((d) => path.join(dir, d, "codex.exe"))
+        .filter((p) => fs.existsSync(p))
+        .map((p) => ({ path: p, mtimeMs: fs.statSync(p).mtimeMs }));
+    } catch { return []; }
+  },
+});
+
+/** 조립된 명령 1회 실행 — stdin 프롬프트·텍스트 반환. 실패는 throw(호출부가 논문/개념 단위로 격리).
  *  Windows: claude는 npm 심(claude.cmd)이라 확장자 없는 execFile은 ENOENT, .cmd 직접 spawn은
- *  Node의 EINVAL 가드에 걸린다 — win32는 claude.cmd + shell 경유(인자가 고정 플래그뿐이고
- *  allowedTools도 쉼표 결합 한 토큰이라 안전 — buildClaudeArgs 주석).
- *  allowedTools(Task 5): Pass D benchmark 종의 WebSearch — 값은 run-pass-d의 passDAllowedTools가
- *  판단해 callLlm으로 넘어오고, 여기는 통과시킬 뿐이다(러너에 판단을 두면 테스트가 못 본다). */
-function claudeP(
-  prompt: string, model: string | null, effort: string | null, allowedTools?: readonly string[],
-): string {
-  const args = buildClaudeArgs(model, effort, { allowedTools });
+ *  Node의 EINVAL 가드에 걸린다 — win32는 shell 경유(인자에 공백 토큰이 없도록 조립하는 것이
+ *  llm-provider.ts의 계약이라 안전).
+ *  env: 공급자 모듈이 CODEX_HOME만 돌려준다 — **머지**다(치환하면 PATH·인증 환경이 통째로 날아간다).
+ *  codex는 버전에 따라 stdout이 비고 `-o` 파일만 차는 일이 있어 그때만 파일을 본다(조립이 via로 말해준다). */
+function execCommand(cmd: ProviderCommand): string {
   const isWin = process.platform === "win32";
-  return execFileSync(isWin ? "claude.cmd" : "claude", args, {
+  const out = execFileSync(cmd.file, cmd.args, {
     // timeout은 note-run-guard의 상수와 한 원천 — 좌초 판정 창(noteRunStaleMsFor)이 "호출당 최악
     // 소요 = 이 timeout"을 근거로 계산되므로, 여기만 바꾸면 가드가 조용히 거짓 산수를 하게 된다.
-    input: prompt, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: CLAUDE_CALL_TIMEOUT_MS, shell: isWin,
+    input: cmd.prompt, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: CLAUDE_CALL_TIMEOUT_MS, shell: isWin,
+    env: cmd.env ? { ...process.env, ...cmd.env } : process.env,
   });
+  if (cmd.output.via === "stdout-or-file") {
+    const fromFile = fs.existsSync(cmd.output.path) ? fs.readFileSync(cmd.output.path, "utf8") : "";
+    try { fs.rmSync(cmd.output.path, { force: true }); } catch { /* 임시 파일 정리 실패는 회차를 죽일 일이 아니다 */ }
+    return out.trim() !== "" ? out : fromFile;
+  }
+  return out;
+}
+
+/** 모든 패스의 LLM 호출 — 정책 공급자 + 폴백(설계 §5). `callLlm(prompt, allowedTools): string` 계약은
+ *  그대로라 검증기·run-pass-d·ingest 쪽은 이 교체를 모른다.
+ *  allowedTools(Task 5): Pass D benchmark 종의 WebSearch — 값은 run-pass-d의 passDAllowedTools가
+ *  판단해 callLlm으로 넘어오고, 여기는 통과시킬 뿐이다(러너에 판단을 두면 테스트가 못 본다.
+ *  공급자별 번역(codex `--search`)도 llm-provider.ts의 몫). */
+function callProvider(prompt: string, opts: RunOpts, allowedTools?: readonly string[]): string {
+  const mk = (p: LlmProvider) => buildProviderCommand(p, prompt, {
+    model: opts.model, codexModel: opts.codexModel, effort: opts.effort, allowedTools, cwd: process.cwd(),
+    outputFile: path.join(os.tmpdir(), `ah-llm-${process.pid}-${Date.now()}.md`), isWin: process.platform === "win32",
+    codexExecutable, env: process.env,
+  });
+  const primary = mk(opts.provider);
+  let secondary: ProviderCommand | null = null;
+  if (opts.fallback) {
+    // 보조 조립 실패(예: codex CLI 미설치)는 이 회차를 죽일 사유가 아니다 — 주 공급자만으로 간다.
+    try { secondary = mk(otherProvider(opts.provider)); }
+    catch (e) { log(`폴백 공급자 조립 불가(${otherProvider(opts.provider)}): ${formatRunError(e)} — 주 공급자만`); }
+  }
+  // 폴백 로그에 "주가 **왜** 죽었나"를 싣기 위한 포착. runWithFallback은 주 예외를 둘 다 실패할 때만
+  // 던지므로(폴백 성공 경로에선 삼킨다 — §5), 사유는 여기서 지나가며 적는다. 판정은 그대로 규칙 쪽에
+  // 두고 이 래퍼는 **관찰만** 한다(사유 판별을 여기 다시 적으면 규칙이 두 곳으로 갈린다).
+  // 08-06 실패 18건의 교훈과 같은 줄: 폴백이 났다는 사실만 남고 원인이 안 남으면 한도인지 인증인지
+  // 네트워크인지를 이력이 못 말한다.
+  let primaryFailure: string | null = null;
+  const exec = (cmd: ProviderCommand): string => {
+    try {
+      const out = execCommand(cmd);
+      if (cmd === primary && out.trim() === "") primaryFailure = "빈 응답";
+      return out;
+    } catch (e) {
+      if (cmd === primary) primaryFailure = formatRunError(e);
+      throw e;
+    }
+  };
+  const r = runWithFallback(primary, secondary, exec);
+  // 라벨 문자열을 파싱하지 않는다 — 어느 명령이 답했는지는 동일성으로 안다(라벨 형식 변경에 안 깨진다).
+  const used: LlmProvider = r.used === primary ? opts.provider : otherProvider(opts.provider);
+  if (used === "claude") llmCounters.llmClaude++; else llmCounters.llmCodex++;
+  if (r.fellBack) {
+    llmCounters.llmFallbacks++;
+    log(`폴백: ${primary.label} 실패(${primaryFailure ?? "사유 미상"}) → ${r.used.label} 성공`);
+  }
+  return r.text;
 }
 
 type PaperRow = { id: string; title: string | null; pages: string[] | null; fullText: string | null };
-type RunOpts = { model: string | null; effort: string | null };
+type RunOpts = {
+  provider: LlmProvider; fallback: boolean;
+  model: string | null; codexModel: string | null; effort: string | null;
+};
 
 /** Pass A — 본문 전량 투입 → 노트 저장(비싼 쪽). 반환값이 곧 Pass B 입력이라 `both`는 그대로 이어 쓴다.
  *  요약은 buildSectionsDigest로 만든다 — `--pass b`가 저장된 노트에서 복원할 때와 같은 함수(입력 동일 보장). */
@@ -101,10 +192,12 @@ async function runPassA(db: Db, p: PaperRow, opts: RunOpts): Promise<PassBInput>
   const fact = await buildFactPackage(db, p.id);
   const context = buildPaperContext({ pages: p.pages, fullText: p.fullText });
   log(`Pass A: ${p.title}`);
-  const rawA = claudeP(buildPassAPrompt({ title: p.title ?? "(무제)", context, fact }), opts.model, opts.effort);
+  const rawA = callProvider(buildPassAPrompt({ title: p.title ?? "(무제)", context, fact }), opts);
   const system = await buildSystemPackage(db, p.id);
   await ingestPassA(db, p.id, rawA, {
-    model: opts.model ?? CLI_DEFAULT,
+    // 공급자 라벨("claude:sonnet"·"codex:gpt-6-astra") — 노트 provenance가 "어느 CLI의 어느 모델이
+    // 이 노트를 썼나"를 말해야 한다(모델명만 남기면 공급자가 둘인 뒤로는 같은 이름이 서로 다른 것을 뜻한다).
+    model: providerLabel(opts.provider, opts),
     effort: opts.effort ?? CLI_DEFAULT, // model과 같은 센티널 — null(=--effort 미전달)도 "그때의 선택"으로 남긴다
     contextSnapshot: { areaSlugs: system.areas.map((a) => a.slug), taskCount: system.taskSlugs.length, conceptCount: system.conceptSlugs.length },
   });
@@ -117,16 +210,16 @@ async function runPassA(db: Db, p: PaperRow, opts: RunOpts): Promise<PassBInput>
 async function runPassB(db: Db, p: PaperRow, input: PassBInput, opts: RunOpts): Promise<IngestPassBResult> {
   const system = await buildSystemPackage(db, p.id);
   log(`Pass B: ${p.title}`);
-  const rawB = claudeP(
+  const rawB = callProvider(
     buildPassBPrompt({ title: p.title ?? "(무제)", signals: input.signals, sectionsDigest: input.sectionsDigest, system }),
-    opts.model, opts.effort,
+    opts,
   );
   return ingestPassB(db, p.id, rawB); // 성공 시 passBVersion 기록도 여기서(ingest-note.ts)
 }
 
 // Pass D 한 종의 배선(상한 → 발췌 → 프롬프트 → 인입)은 `@/notes/run-pass-d`에 있다 — 여기 두면
-// claudeP가 execFileSync 직결이라 테스트가 그 배선을 못 본다(그 모듈 헤더에 논증). 러너의 몫은
-// 모델·effort를 닫아 `callLlm` 한 줄로 넘기는 것뿐이다.
+// callProvider가 execFileSync 직결이라 테스트가 그 배선을 못 본다(그 모듈 헤더에 논증). 러너의 몫은
+// 공급자·모델·effort를 닫아 `callLlm` 한 줄로 넘기는 것뿐이다.
 
 async function main() {
   const url = process.env.DATABASE_URL;
@@ -161,6 +254,12 @@ async function main() {
     const model = modelArg ?? policy.model; // null이면 CLI 기본(Opus)
     const effortArg = arg("effort");
     const effort = effortArg ?? policy.effort; // null이면 --effort를 아예 넘기지 않음(CLI 기본)
+    // 공급자·폴백도 같은 규칙(정책 기본·CLI 인자 우선). 플래그 파싱·검증은 readProviderFlags 한 곳에
+    // 있다 — 여기서 문자열을 다시 읽으면 오타가 조용히 무시되거나 잘못된 값이 실행 직전에야 터진다.
+    const pf = readProviderFlags(process.argv);
+    const provider = pf.provider ?? policy.provider;
+    const fallback = pf.noFallback ? false : policy.fallback; // --no-fallback은 끄기만 한다(켜기는 정책에서)
+    const codexModel = policy.codexModel; // codex 모델은 CLI 인자를 안 둔다 — --model은 claude 전용
     const mode: PassMode = parsePassMode(arg("pass")); // 잘못된 값이면 throw — 아무 pass도 돌지 않는다
     // 예산 인자는 값 검증까지 여기서 끝난다 — 잘못된 값이면 throw(조용히 0건으로 끝나지 않는다).
     const { paperLimit, enrichLimit, verifyLimit, paperId, enrichZeroReason, verifyZeroReason } =
@@ -176,7 +275,7 @@ async function main() {
       .where(eq(jobRuns.job, "notes"))
       .orderBy(desc(jobRuns.startedAt))
       .limit(1);
-    if (!force && isNoteRunLocked(last ?? null, new Date(), noteRunStaleMsFor({ paperLimit, enrichLimit, verifyLimit }))) {
+    if (!force && isNoteRunLocked(last ?? null, new Date(), noteRunStaleMsFor({ paperLimit, enrichLimit, verifyLimit }, { fallback }))) {
       log(`이미 실행 중(미완 실행 감지) — 중단(--force로 우회 가능)`);
       process.exit(0);
     }
@@ -217,10 +316,13 @@ async function main() {
     await recordRun(db, "notes", async () => {
       // V 큐 대상 수는 여기 안 싣는다 — 선별이 runVerify 실행 시점(아래)이라 이 줄에 적으면 A→B가
       // 갓 적립한 카드만큼 어긋날 수 있다. runVerify의 "V 큐 선별" 로그가 그 시점 수를 말한다.
+      // 회차 첫 줄은 "누가 이 회차를 돌리나" — 폴백이 켜졌는지까지 한눈에(좌초 창이 ×2가 된 이유이기도).
+      log(`공급자 ${provider}${fallback ? `(폴백 ${otherProvider(provider)})` : ""}`
+        + ` · ${providerLabel(provider, { model, codexModel })} · effort ${effort ?? CLI_DEFAULT}`);
       log(`대상 논문 ${jobs.length}편·개념 ${dTargets.length}종 (pass ${mode} — A 큐 ${aTargets.length}편·`
         + `B 큐 ${bTargets.length}편·D 큐 ${dTargets.length}종, 논문 예산 ${paperLimit}·개념 예산 ${enrichLimit}`
         + `·검증 예산 ${verifyLimit}${model ? `, model ${model}` : ""}${effort ? `, effort ${effort}` : ""})`);
-      const opts: RunOpts = { model, effort };
+      const opts: RunOpts = { provider, fallback, model, codexModel, effort };
       // doneA/doneB를 나눠 센다 — 합계만 남기면 "B 백로그가 줄고 있나"를 이력으로 못 답한다.
       let doneA = 0, doneB = 0, failed = 0, deposited = 0, autoApplied = 0, skippedRejected = 0, skippedUnknown = 0;
       for (const { t, passes } of jobs) {
@@ -259,12 +361,12 @@ async function main() {
       // 선별·auto 버킷 선처리·순차 처리·실패 격리(종 단위 + 선별 실패 — **runVerify는 던지지 않는
       // 계약**이라, V의 일시 DB 오류가 recordRun의 catch로 흘러 이미 끝난 A·B 집계를 {error}로
       // 지우는 일이 없다)는 전부 runVerify(src/verify/run-verify.ts)에 산다(run-pass-d 동형 — 러너는
-      // claudeP를 닫아 넘길 뿐이고, allowedTools(WebSearch)는 검증기 선언이 callLlm 둘째 인자로
+      // callProvider를 닫아 넘길 뿐이고, allowedTools(WebSearch)는 검증기 선언이 callLlm 둘째 인자로
       // 흐른다). httpCheck는 미주입 = 그쪽의 defaultHttpCheck 실전 조립.
       let vTally = emptyPassVTally(0);
       if (verifyLimit > 0) {
         vTally = await runVerify(db, verifyLimit, {
-          callLlm: (prompt, allowedTools) => claudeP(prompt, opts.model, opts.effort, allowedTools),
+          callLlm: (prompt, allowedTools) => callProvider(prompt, opts, allowedTools),
           log,
         });
         log(passVDoneLine(vTally));
@@ -282,7 +384,7 @@ async function main() {
         try {
           const r = await runPassD(db, target, {
             // allowedTools는 runPassD가 kind로 판단해 넘긴다(benchmark만 WebSearch) — 여기는 통과뿐.
-            callLlm: (prompt, allowedTools) => claudeP(prompt, opts.model, opts.effort, allowedTools),
+            callLlm: (prompt, allowedTools) => callProvider(prompt, opts, allowedTools),
             log,
           });
           tally = addPassDResult(tally, r); // 여섯 칸 누적·정합 검사가 여기 산다(run-pass-d.ts)
@@ -301,12 +403,17 @@ async function main() {
         targets: jobs.length, done: doneA + doneB, failed, pass: mode,
         targetsA: aTargets.length, targetsB: bTargets.length, doneA, doneB,
         deposited, autoApplied,
-        skippedRejected, skippedUnknown, model: model ?? CLI_DEFAULT, effort: effort ?? CLI_DEFAULT,
+        // model은 공급자 라벨이다 — 공급자가 둘인 뒤로 "sonnet"만으론 어느 CLI였는지 못 읽는다.
+        skippedRejected, skippedUnknown, model: providerLabel(provider, { model, codexModel }),
+        effort: effort ?? CLI_DEFAULT,
         // Pass D는 단위가 개념·분야라 targets/done(논문)에 합치지 않는다 — 합치면 이력에서
         // "회당 몇 편 돌았나"가 개념 수에 오염된다(비용도 다르다: 논문 2회 vs 개념 1회).
         ...tally,
         // V 큐도 같은 규율 — 단위가 "제안 slug 1종"이라 어느 칸에도 안 합친다(검증 라인 설계 §3).
         ...vTally,
+        // 공급자 호출 수·폴백 수(§6) — 단위가 "LLM 호출 1회"라 역시 안 합친다. 폴백이 0이 아닌
+        // 회차는 주 공급자 가용성을 의심하라는 신호다(로그 '폴백:' 줄에 사유가 함께 남는다).
+        ...llmCounters,
       } satisfies NoteRunSummary;
     });
   } finally {

@@ -128,6 +128,14 @@ describe("summarizeRun", () => {
       .toBe("Pass V 4 · 저자 프로필 2 · 저자 교정 1 · 저자 모호 1");
   });
 
+  // 공급자 이중화(§6) — "어느 공급자가 이 회차를 돌렸나·폴백이 몇 번 났나"를 이력이 스스로 말해야
+  // 한다(요약이 model 라벨만 들면 폴백이 난 회차와 안 난 회차가 구분되지 않는다). 0 칸은 안 싣는
+  // 규율은 위 칸들과 같다 — 단일 공급자로만 도는 보통 회차의 줄이 바뀌지 않는다.
+  it("공급자 이중화(§6): llmClaude·llmCodex·llmFallbacks가 요약에 뜬다(0은 생략)", () => {
+    expect(summarizeRun({ pass: "both", llmClaude: 3, llmCodex: 1, llmFallbacks: 1 })).toContain("claude 3·codex 1·폴백 1");
+    expect(summarizeRun({ pass: "both", llmClaude: 3, llmCodex: 0, llmFallbacks: 0 })).not.toContain("폴백");
+  });
+
   // ── S-Task C2 트립와이어: 주간 계열(비-notes) 잡 요약 키 ─────────────────────────
   // 생산자 satisfies(run-weekly weekly 행·weekly-steps rebuild/judge 조립·toSummary {value})와
   // 같은 계약의 소비면. 키 자체는 tsc(SummarizableKey=keyof·Partial 캐스트)가 잡지만, pick/push
