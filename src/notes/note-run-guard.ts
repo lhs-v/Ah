@@ -7,7 +7,7 @@
 // 호출부(scripts/note-run.ts)는 noteRunStaleMsFor(그 회차의 정책 예산)를 넘긴다. 기본값은 기존
 // 2h 그대로다(인자 미전달 시 동작 무손 — 기존 테스트가 그 계약을 지킨다).
 
-/** claude -p 호출 1회의 상한 — 러너 claudeP의 execFileSync timeout과 **같은 값이어야 한다**(그쪽이
+/** LLM 호출 1회의 상한 — 러너 callProvider(공급자 모듈 경유)의 execFileSync timeout과 **같은 값이어야 한다**(그쪽이
  *  이 상수를 import해 한 원천이다). 아래 산식의 "호출당 최악 소요"가 이 값에서 나온다. */
 export const CLAUDE_CALL_TIMEOUT_MS = 15 * 60_000;
 
@@ -30,7 +30,7 @@ export const NOTE_RUN_STALE_CAP_MS = 24 * 60 * 60 * 1000;
  * 각 timeout), [2h, 24h]로 클램프.
  * 괄호 안은 그 회차의 **최대 claude -p 호출 수**다 — 논문 1편 = A+B 2회, 개념·분야 1종 = 1회,
  * 검증 1종 = 1회(run-budget.ts가 예산을 셋으로 가르는 이유와 같은 산수). 호출당 최악 소요는
- * claudeP의 execFileSync timeout(15분)이 물리적 상한이라 그 상수를 그대로 쓴다 — 즉 이 창을
+ * callProvider(공급자 모듈 경유)의 execFileSync timeout(15분)이 물리적 상한이라 그 상수를 그대로 쓴다 — 즉 이 창을
  * 넘기고도 미완이면 그 실행은 정의상 좌초다(모든 호출이 timeout을 다 써도 끝났어야 할 시각).
  * 하한 2h: 작은 예산(--limit 1 = 30분)이 가드를 예민하게 만들지 않는다 — DB·선별 오버헤드는
  * 산식 밖이고, 기존 기본(2h)이 언제나 최소 여유다.

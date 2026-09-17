@@ -63,7 +63,7 @@
 ### K — 지식 파이프라인 (LLM이 서재를 읽고 쓰는 모든 경로 · 헤드리스)
 
 - **소유 코드**: src/notes(2,525)·src/verify(1,299→**2,274** — author/ 저자 검증기 7조각(select·prompt·parse·apply·local-evidence·identity-guards·factory)·http-check 추가)·src/classify 중 enrich 계열(enrich-targets·
-  enrich-excerpts·ingest/run-pass-d·section-write(절 인입 공용 — D·V 저자 공유) — ~1,200)·scripts/note-run | API: classify(승인 디스패치)·
+  enrich-excerpts·ingest/run-pass-d·section-write(절 인입 공용 — D·V 저자 공유) — ~1,200)·**notes/llm-provider.ts·notes/llm-fallback.ts**(LLM 공급자 이중화 — claude-args는 llm-provider가 import)·scripts/note-run | API: classify(승인 디스패치)·
   entity-sections(절 저장 — 사용자 편집 경로)·authors/[id]/{refresh,identity,identity-revert,reverify}(저자 갱신·정체성 — actor user 경로)
 - **소유 상태**: paper_notes·classify_inbox·entity_sections·entity_revisions·note_run_policy +
   엔티티 테이블 쓰기(승인 생성·V 검증 생성·D links·**V 저자 검증기의 authors 예외 쓰기** — §2 표)·author_identity_revisions
@@ -136,8 +136,8 @@ label-from-slug·src/events·src/llm(claude/Ollama 어댑터)·src/insights(venu
 | entity_sections/revisions | **K**(D·V)·사용자(절 편집 API) | E(로더 경유만)·O | 읽기 1경로 계약 · author kind는 V 저자 검증기가 쓴다(D 아님 — ENRICH_SCHEDULE on_demand) · passDVersion = 그 절을 만든 프롬프트 버전(PASS_D_VERSION 또는 AUTHOR_PROFILE_VERSION) |
 | 엔티티 5종(+authors 프로필 층)·paper_* 링크 | **C**(시드 · 서지 정체성 s2_author_id/slug 생성/aliases 축적(resolveAuthor) · 지표·s2_affiliations·s2_homepage·author_fetched_at·profile_snapshot 주간 수확)·**K**(승인·V·D links · **V 저자 검증기의 authors 예외 쓰기**: s2_author_id 재지정·s2_id_aliases·name 정규화·aliases·current_affiliation·links·identity_verdict/checked_at·verify_attempts·profile_refresh_requested_at 소비·profile_snapshot_at_refresh 복사 — 교정은 author_identity_revisions before/after 동반 필수 · 교정·되돌리기는 C 컬럼(지표·스냅샷·s2 프로필 층)을 **null로만** 만든다)·사용자(되돌리기·재검증·setS2·갱신 요청 API = K 경로 actor user) | E·M·O | 쓰기 3경로가 명시 예외 · s2_author_id는 C 정본이되 K 교정을 C(resolveAuthor)가 s2_id_aliases 조회로 존중한다 — C·K 두 도메인 계약(테스트 "교정은 재수확을 이긴다") |
 | author_identity_revisions | **K**(V apply)·사용자(revert/setS2 API) | E(페이지 이력 블록) | 행 단위 되돌리기 원장 |
-| note_run_policy | **O**(정책 API)·K(저자 갱신·재검증 API — runNowRequested true만, 명시 예외) | K(러너) | |
-| job_runs | **O**(recordRun) | O | 요약 키 satisfies |
+| note_run_policy | **O**(정책 API)·K(저자 갱신·재검증 API — runNowRequested true만, 명시 예외) | K(러너) | +provider·fallback·codexModel(0046 — LLM 공급자 이중화) |
+| job_runs | **O**(recordRun) | O | 요약 키 satisfies · 요약 키 +3(llmClaude·llmCodex·llmFallbacks)·model=공급자 라벨 |
 
 ### 세션 운영 규약
 
@@ -178,10 +178,10 @@ E 사이클이 확장 비용을 "grep 규율"에서 "tsc 강제"로 바꿨다. �
 - **화면**: 조인 전용(파생 사본 금지 — src/app DB 쓰기 0건 실측)·쓰기는 API 경유·API는 route 얇게+
   logic.ts 분리+tests/api(신규 필수·기존 인라인 6종은 손댈 때 전환).
 - **횡단 관례**: 주석=계약+트립와이어+무력화 실측 / 버전 상수 게이트 / 결정론 우선(LLM은 회색지대만) /
-  외부 API는 게이트+백오프/순수 매핑/API 함수 3층 동형 / 새 색·상수 발명 금지(SSOT 파생).
+  외부 API는 게이트+백오프/순수 매핑/API 함수 3층 동형 / 새 색·상수 발명 금지(SSOT 파생) / **LLM 호출은 공급자 모듈 경유** — claude 인자·프롬프트 바이트 불변 · codex는 allowedTools→`--search` 번역 · 폴백 사유는 가용성(throw·빈 응답)만, 파싱 실패 비대상 · win32 전용 탐색 · 러너 플래그 `--provider claude|codex`·`--no-fallback`(그 회차만 정책보다 우선).
 - **R-a 거대 클라 파일**(graph3-client 3,317·리더 묶음 3,340·inbox-client 789): 선제 분할하지 않는다 —
   손댈 때 모드/레이어 단위 분할+순수부 탈출(src/graph·src/viewer 관례).
-- **R-d 프로세스 경계**: 주간 러너는 dev 서버 정지 상태에서(S2 게이트가 프로세스 내 싱글턴).
+- **R-d 프로세스 경계**: 주간 러너는 dev 서버 정지 상태에서(S2 게이트가 프로세스 내 싱글턴). 노트 러너 동시 실행 가드(note-run-guard)의 좌초 창은 **fallback이면 호출당 ×2**(주·보조 각 timeout).
 
 ## 4. 설계 점검 — 위험 대장 (49건 실측 요약)
 
@@ -250,6 +250,14 @@ graph3-client 3,317 · 리더 클라 ~3,340(렌더 테스트 0) · inbox-client 
 절 definition 97/usage 110 · 원장 110행 · 1종 ≈ 85초 · 세션 한도로 죽은 회차의 환경 실패는 attempts 원복 후 재선정으로 자기 회복.
 판정 기록: 스펙 §15(14건)·플랜 §0 D1~D20·SDD 원장 Ruling. 이월: 되돌리기 스택 깊이 §5.3 문서화·evidence[] PII 게이트 밖·
 countAuthorVerifyTargets 상관 count 비용(R 대장)·decodeURIComponent [slug] 4곳 스윕·S2 429 백오프(선충전 110명 = 52분).
+
+### ~~P — LLM 공급자 이중화~~ **완료(2026-09-17 · llm-provider 병합)** — T1~T5
+커밋 6개(T1 정책·스키마 / T2 공급자 모듈 / T3 폴백 규칙 + 리뷰 라운드 1 / T4 러너 배선 + 리뷰 라운드 1):
+5362f28(T1) / d0c71a9(T2) / 8b9d145·2f4f4be(T3) / 17f4afc·ac7ae28(T4) + 이 커밋(마감 문서 — 각주·관례·배너).
+테스트 1886→**1911** · tsc 0 · 0046 적용(note_run_policy +provider·fallback·codexModel).
+사전 실측 2건(공급자 모듈 경유 — 러너 밖 직접 호출): codex exec **10.5s** · `--search` **14.5s** 정확.
+(T5 실측: 러너 경유 1종·폴백 — 코디네이터 기록)
+이월: stderr head/tail(현재 앞 300자만) · stdio pipe · timeout 문맥 · effort 공백 · win32 고아 timeout.
 
 ### G — 성장 관측 (카운터만 지금·전환은 임계 도달 시)
 G1 /status에 이력·인박스 행수 노출(임계 감시를 화면으로 — S에 편입 가능) · G2 payload paperId 승격은

@@ -22,8 +22,8 @@ export function buildClaudeArgs(
   if (effort) args.push("--effort", effort);
   // allowedTools(벤치마크 엔티티 Task 5 — Pass D benchmark 종의 WebSearch). 미지정·빈 배열이면 플래그
   // 자체를 안 붙인다 = 기존 호출(Pass A/B·개념·분야 D)과 **바이트 동일**(계약 테스트가 못박음).
-  // 쉼표 결합인 이유: 러너의 win32 경로가 shell 경유(execFileSync shell:true — note-run.ts claudeP)라
-  // 공백 포함 인자는 셸에서 쪼개진다. claude CLI는 쉼표 구분 목록을 받는다.
+  // 쉼표 결합인 이유: 러너의 win32 경로가 shell 경유(execFileSync shell:true — note-run.ts callProvider,
+  // 공급자 모듈 경유)라 공백 포함 인자는 셸에서 쪼개진다. claude CLI는 쉼표 구분 목록을 받는다.
   if (opts?.allowedTools != null && opts.allowedTools.length > 0)
     args.push("--allowedTools", opts.allowedTools.join(","));
   return args;

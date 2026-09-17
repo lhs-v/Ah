@@ -152,3 +152,25 @@ export function buildProviderCommand(
 
 패스별 공급자 선택 · 3번째 공급자 · codex MCP/도구 확장 · 비용 집계 · 프롬프트 문면 공급자 중립화(실측 후 판단) · 주간 러너
 (weekly)는 LLM 0이라 해당 없음.
+
+## §10 구현 반영 각주(2026-09-17)
+
+설계와 구현이 갈린 지점·설계에 없던 결과만 적는다(본문은 그대로 둔다 — 본문이 의도, 여기가 실제).
+
+1. **§4 `ProviderCommand` 최종 형태.** 설계의 스케치와 달리 출력 경로가 판별 유니온으로 갈렸다:
+   `{ file, args, prompt, output: { via: "stdout" } | { via: "stdout-or-file"; path }, label, env? }`.
+   `stdout-or-file`은 codex `-o <path>` 경로용이다 — stdout이 비면 그 파일을 읽고, 러너가 `finally`에서 지운다.
+   `ProviderOpts`에는 설계에 없던 `codexExecutable`(회차당 1회 탐색한 실행 파일 경로 주입 — 순수성 유지)과
+   `env`(CODEX_HOME 등 환경 읽기를 인자로 받는다)가 들어갔다.
+2. **§5 `runWithFallback` 반환.** `used`는 라벨 문자열이 아니라 **명령 객체 `C`** 다 — 러너는 `r.used === primary`
+   동일성으로 어느 공급자가 답했는지 판정한다(라벨 형식이 바뀌어도 카운터가 안 깨진다). 사람이 읽는 라벨은
+   `providerLabel(provider, opts)`이 따로 만든다.
+3. **§6 `paper_notes.model`.** 요약(`job_runs.summary.model`)뿐 아니라 **Pass A provenance인 `paper_notes.model`도**
+   공급자 라벨 형식(`claude:sonnet`·`codex:gpt-6-astra`)으로 기록한다 — 공급자가 둘인 뒤로는 모델명만으로는
+   "어느 CLI의 어느 모델이 이 노트를 썼나"가 안 나온다. **2026-09-17 이후 행만** 이 형식이다(이전 행은 모델명 단독).
+4. **기존 배포의 의미 변화.** codex가 설치된 머신에서는 claude가 실패(OAuth 만료·한도)하면 회차가 죽지 않고
+   **조용히 codex로 넘어간다**. 사람이 알 수 있는 신호는 로그 `폴백:` 줄과 요약 `폴백 n`뿐이다
+   (사용자 결정 §0: 비용은 무관 — 회차 생존이 우선).
+5. **win32 전용 탐색.** 설계에 없던 실행 파일 탐색이 붙었다 — `where`로 찾고(확장자 우선순위), 실패하면
+   `LOCALAPPDATA` 아래 glob, 그리고 `CODEX_HOME`은 백슬래시 경로로 다룬다. 회차당 1회만 돈다
+   (호출마다 `where`를 띄우면 회당 수십 프로세스 낭비).

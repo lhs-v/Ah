@@ -1,11 +1,11 @@
 /**
  * Pass D 한 종 — 상한 → 발췌 → 프롬프트 → LLM → 인입, 그리고 회차 합계.
  *
- * **왜 러너가 아니라 여기인가.** `scripts/note-run.ts`는 import하면 `main()`이 돌고 `claudeP`가
+ * **왜 러너가 아니라 여기인가.** `scripts/note-run.ts`는 import하면 `main()`이 돌고 `callProvider`(공급자 모듈 경유)가
  * `execFileSync` 직결이라 테스트가 못 부른다. 그런데 이 배선에는 Pass D에서 제일 미묘한 판단이
  * 산다 — **상한을 걸 때 기준선(`baselinePaperIds`)도 함께 잘라야 한다.** 계산을 순수 함수로 두는 것만
  * 으로는 부족하다: 계산해 놓고 원본 `target`을 그대로 넘겨도 계산 쪽 테스트는 전부 초록이다.
- * 그래서 LLM 호출만 주입받고(`callLlm`) 나머지 배선을 여기 둔다 — 러너에는 `claudeP`를 넘기는
+ * 그래서 LLM 호출만 주입받고(`callLlm`) 나머지 배선을 여기 둔다 — 러너에는 `callProvider`(공급자 모듈 경유)를 넘기는
  * 한 줄과 로그만 남는다(claude-args.ts·note-run-guard.ts·run-budget.ts와 같은 관례).
  *
  * ## 상한 — 자를 때 기준선도 함께 자른다
@@ -123,8 +123,8 @@ export function passDStartLine(
  * PASS_D_ALLOWED_TOOLS — E-Task 1에서 삼항을 테이블로. 정책의 근거도 그쪽 항목 주석에).
  *
  * 이 함수가 남아 있는 이유: 러너의 callLlm 람다는 scripts/라 테스트가 못 닿는다 — "어느 종에 어떤
- * 도구"라는 **판단**은 테스트가 닿는 이 층의 이름 있는 자리로 두고, 람다에는 값을 그대로 claudeP로
- * 넘기는 통과만 남긴다(claude-args.ts·note-run-guard.ts와 같은 관례).
+ * 도구"라는 **판단**은 테스트가 닿는 이 층의 이름 있는 자리로 두고, 람다에는 값을 그대로 callProvider(공급자
+ * 모듈 경유)로 넘기는 통과만 남긴다(claude-args.ts·note-run-guard.ts와 같은 관례).
  */
 export function passDAllowedTools(kind: EntityKind): readonly string[] | undefined {
   return PASS_D_ALLOWED_TOOLS[kind];
@@ -133,7 +133,7 @@ export function passDAllowedTools(kind: EntityKind): readonly string[] | undefin
 export type PassDDeps = {
   /** `claude -p` 호출. 러너가 모델·effort를 이미 닫아 넘긴다(여기는 프롬프트만 안다).
    *  `allowedTools`(Task 5)는 runPassD가 `passDAllowedTools`로 판단해 넘긴다 — undefined면 도구 플래그
-   *  없음(기존 호출과 동일). 러너 람다는 이 값을 claudeP 넷째 인자로 통과시키기만 한다. */
+   *  없음(기존 호출과 동일). 러너 람다는 이 값을 callProvider(공급자 모듈 경유) 셋째 인자로 통과시키기만 한다. */
   callLlm: (prompt: string, allowedTools?: readonly string[]) => string;
   /** 진행 로그. LLM 호출 **전에** 찍는다 — 회차가 길어 어느 종에서 멈췄는지 보여야 한다. */
   log?: (msg: string) => void;

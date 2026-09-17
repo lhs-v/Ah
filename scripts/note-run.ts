@@ -93,6 +93,12 @@ const arg = (name: string) => readFlag(process.argv, name);
  *  같은 단일 실행이라 모듈 상태로 둔다(회차 하나 = 프로세스 하나). 요약에 `...llmCounters`로 실린다. */
 const llmCounters = { llmClaude: 0, llmCodex: 0, llmFallbacks: 0 };
 
+/** 보조 공급자 조립 불가 경고를 회차당 1회로 줄이는 빗장. 사유는 회차 내내 같다(CLI 미설치 등
+ *  환경 사실이라 호출마다 변하지 않는데, 폴백 기본값이 켜짐이라 **모든** LLM 호출이 같은 줄을
+ *  찍어 로그가 그 한 줄로 덮인다 — 정작 읽어야 할 Pass 진행·실패 사유가 묻힌다). 동작은 그대로
+ *  (주 공급자만으로 진행) — 줄어드는 것은 로그뿐이다. 카운터와 같은 이유로 모듈 상태다. */
+let secondaryBuildWarned = false;
+
 /** codex 실행 파일은 회차당 한 번만 찾는다(호출마다 `where`를 띄우면 회당 수십 회 프로세스 낭비).
  *  탐색 규칙(PATH → Codex 데스크톱 번들 최신)은 llm-provider.ts에 있고 여기는 OS 접근만 주입한다. */
 const codexExecutable = resolveCodexExecutable({
@@ -184,8 +190,14 @@ function callProvider(prompt: string, opts: RunOpts, allowedTools?: readonly str
   let secondary: ProviderCommand | null = null;
   if (opts.fallback) {
     // 보조 조립 실패(예: codex CLI 미설치)는 이 회차를 죽일 사유가 아니다 — 주 공급자만으로 간다.
+    // 경고는 회차당 1회만(secondaryBuildWarned) — 원인이 환경 사실이라 호출마다 같은 줄이 반복된다.
     try { secondary = mk(otherProvider(opts.provider)); }
-    catch (e) { log(`폴백 공급자 조립 불가(${otherProvider(opts.provider)}): ${formatRunError(e)} — 주 공급자만`); }
+    catch (e) {
+      if (!secondaryBuildWarned) {
+        secondaryBuildWarned = true;
+        log(`폴백 공급자 조립 불가(${otherProvider(opts.provider)}): ${formatRunError(e)} — 주 공급자만(이 회차 1회만 알림)`);
+      }
+    }
   }
   // 폴백 로그에 "주가 **왜** 죽었나"를 싣기 위한 포착. runWithFallback은 주 예외를 둘 다 실패할 때만
   // 던지므로(폴백 성공 경로에선 삼킨다 — §5), 사유는 여기서 지나가며 적는다. 판정은 그대로 규칙 쪽에

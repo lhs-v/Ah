@@ -1,6 +1,6 @@
 /**
  * POST /api/authors/[id]/refresh 본체(저자 스펙 §7 — F-2 플래그 관례): 버튼은 **플래그 + runNowRequested**
- * 다. 웹은 claude -p·S2·HTTP 실측을 하지 않는다(§7 — claudeP 동기·note-run 동시 실행 가드·s2Gate
+ * 다. 웹은 LLM·S2·HTTP 실측을 하지 않는다(§7 — 러너 callProvider(공급자 모듈 경유) 동기·note-run 동시 실행 가드·s2Gate
  * 싱글턴) — 실제 갱신은 다음 러너 틱의 저자 검증기 refresh 버킷(select 버킷 1)이 한다.
  *
  * 검증 순서: uuid(400) → 존재(404) → identity_checked_at NOT NULL(409 "최초 검증 대기" — refresh 가드

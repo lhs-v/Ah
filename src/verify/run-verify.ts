@@ -3,12 +3,12 @@
  * (VERIFIER_FACTORIES)을 순서대로: 선별 → auto 버킷 즉시 처리 → verify 순차(프롬프트 → LLM → 파서 →
  * 인입), 그리고 회차 합계. run-pass-d.ts 동형의 판단 배치다:
  *
- * **왜 러너(scripts/note-run.ts)가 아니라 여기인가.** 러너는 import하면 main()이 돌고 claudeP가
+ * **왜 러너(scripts/note-run.ts)가 아니라 여기인가.** 러너는 import하면 main()이 돌고 callProvider(공급자 모듈 경유)가
  * execFileSync 직결이라 테스트가 못 부른다. 그런데 V 큐에서 제일 미묘한 판단들이 전부 이 배선에
  * 산다 — auto 버킷을 LLM 없이 먼저 비우는 순서, **한 회차 안의 순차 처리**(생성 직후 다음 프롬프트
  * 어휘에 반영 — 스펙 §4: 같은 회차의 wmt-14-en-de·wmt-2014-en-de가 병렬이면 파편 2행, 순차면
  * 1생성+1접힘), 파싱 실패의 빈손 착지(카드 pending 유지), 종 단위 실패 격리. 그래서 LLM 호출만
- * 주입받고(callLlm) 루프 전체를 여기 둔다 — 러너에는 claudeP를 닫아 넘기는 한 줄과 로그만 남는다.
+ * 주입받고(callLlm) 루프 전체를 여기 둔다 — 러너에는 callProvider(공급자 모듈 경유)를 닫아 넘기는 한 줄과 로그만 남는다.
  *
  * **순차가 계약이다.** 검증기 buildPrompt는 어휘를 **호출 직전에** 재독하므로(benchmark/prompt.ts
  * 헤더), 앞 대상의 apply가 커밋된 뒤 다음 buildPrompt를 부르는 이 루프의 순서 자체가 "생성 즉시
