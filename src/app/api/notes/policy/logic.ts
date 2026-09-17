@@ -2,6 +2,7 @@
  * F-2 Task 3 — /api/notes/policy 검증 로직(테스트 가능 분리, queue-state logic 동형).
  *   route.ts는 얇은 HTTP 어댑터만 — 검증은 여기 순수 함수.
  */
+import { CODEX_MODELS, LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
 import type { PolicyPatch } from "@/notes/policy-store";
 
 export type ValidatePolicyPatchResult = { ok: true; patch: PolicyPatch } | { ok: false; error: string };
@@ -11,7 +12,7 @@ export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 
 /**
  * POST 바디 검증. 구독 폭주 차단(limitPerRun 1~50 · enrichLimitPerRun 0~50 · verifyLimitPerRun 0~50)·시간 값 정합(0~23)·
- * 모델/effort 화이트리스트·runNowRequested는 true로만 세울 수 있게 한다(false로 내리는 건 러너의
+ * 모델/effort/공급자/codex 모델 화이트리스트·runNowRequested는 true로만 세울 수 있게 한다(false로 내리는 건 러너의
  * 1회성 소비 몫 — §Plan Task2).
  */
 export function validatePolicyPatch(body: unknown): ValidatePolicyPatchResult {
@@ -83,6 +84,26 @@ export function validatePolicyPatch(body: unknown): ValidatePolicyPatchResult {
       return { ok: false, error: `effort는 null|${EFFORT_LEVELS.join("|")}만 허용됩니다` };
     }
     patch.effort = e;
+  }
+
+  // ── LLM 공급자 이중화(설계 §3) — 어휘는 스키마가 단일 원천이라 여기서 다시 적지 않는다. ──
+  if ("provider" in b) {
+    const p = b.provider;
+    if (typeof p !== "string" || !(LLM_PROVIDERS as readonly string[]).includes(p)) {
+      return { ok: false, error: `provider는 ${LLM_PROVIDERS.join("|")}만 허용됩니다` };
+    }
+    patch.provider = p as LlmProvider;
+  }
+  if ("fallback" in b) {
+    if (typeof b.fallback !== "boolean") return { ok: false, error: "fallback은 boolean이어야 합니다" };
+    patch.fallback = b.fallback;
+  }
+  if ("codexModel" in b) {
+    const m = b.codexModel;
+    if (m !== null && (typeof m !== "string" || !(CODEX_MODELS as readonly string[]).includes(m))) {
+      return { ok: false, error: `codexModel은 null|${CODEX_MODELS.join("|")}만 허용됩니다` };
+    }
+    patch.codexModel = m;
   }
 
   if ("runNowRequested" in b) {

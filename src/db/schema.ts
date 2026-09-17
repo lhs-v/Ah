@@ -718,6 +718,14 @@ export const attentionCross = pgTable("attention_cross", {
   unique("attention_cross_logical_key").on(t.paperId, t.highlightId, t.source, t.refId),
 ]);
 
+/** LLM 공급자 어휘(2026-09-17 이중화 설계 §3) — 값·타입 한 줄. 러너 명령 조립(notes/llm-provider.ts)·정책 API·화면이 이 원천을 쓴다. */
+export const LLM_PROVIDERS = ["claude", "codex"] as const;
+export type LlmProvider = (typeof LLM_PROVIDERS)[number];
+/** codex 모델 화이트리스트(설계 §3) — 기본은 최상위 gpt-6-astra(사용자 결정: Opus 5급, 비용 무관). */
+export const CODEX_MODELS = ["gpt-6-astra", "gpt-5.6-sol", "gpt-5.5"] as const;
+export type CodexModel = (typeof CODEX_MODELS)[number];
+export const CODEX_DEFAULT_MODEL: CodexModel = "gpt-6-astra";
+
 // ── F-2 노트 러너 정책 — OS 스케줄은 고정 틱, "무엇을 할지"는 이 한 행이 정한다(웹에서 편집) ──
 // 단일 행: id는 항상 'default'(싱글턴 — upsert로만 갱신).
 export const noteRunPolicy = pgTable("note_run_policy", {
@@ -739,6 +747,12 @@ export const noteRunPolicy = pgTable("note_run_policy", {
   windowEndHour: integer("window_end_hour").notNull().default(8),     // 로컬 시(제외). start>end면 자정 넘김
   model: text("model"), // null = claude CLI 기본(Opus). 한도 압박 시 'sonnet'
   effort: text("effort"), // null = claude CLI 기본. 'low'|'medium'|'high'|'xhigh'|'max' (claude -p --effort)
+  // ── LLM 공급자 이중화(설계 §3) ──
+  // provider: 주 공급자. fallback: 주 호출이 죽으면(throw·빈 응답) 보조로 1회. codexModel: null = CODEX_DEFAULT_MODEL.
+  // model은 claude 전용(null = CLI 기본 Opus), effort는 두 공급자 공용(claude --effort ↔ codex model_reasoning_effort).
+  provider: text("provider", { enum: LLM_PROVIDERS }).notNull().default("claude"),
+  fallback: boolean("fallback").notNull().default(true),
+  codexModel: text("codex_model"),
   runNowRequested: boolean("run_now_requested").notNull().default(false), // 웹 "지금 실행" — 창 무시 1회
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });

@@ -1,0 +1,28 @@
+/**
+ * /status 정책 폼의 공급자·codex 모델 select 옵션이 스키마 어휘와 갈라지지 않는지 잡는다
+ * (LLM 공급자 이중화 설계 §3).
+ *
+ * 왜 테스트가 필요한가. note-policy.tsx는 클라이언트 컴포넌트라 `@/db/schema`의 **값**을 import
+ * 하면 drizzle이 브라우저 번들에 실린다(policy-client.ts 주석과 같은 관례). 그래서 옵션 목록은
+ * 화면에 손으로 적을 수밖에 없고, 그 순간 어휘가 두 군데로 갈라진다 — 스키마에 모델을 하나 더해도
+ * 화면 select에는 안 나타나고 tsc는 아무 말도 하지 않는다. 그 이중화를 여기서 집합 비교로 묶는다
+ * (테스트는 node 환경이라 값 import가 자유롭다).
+ */
+import { describe, it, expect } from "vitest";
+import { CODEX_MODELS, LLM_PROVIDERS } from "@/db/schema";
+import { CODEX_MODEL_OPTIONS, PROVIDER_OPTIONS } from "@/app/status/note-policy";
+
+describe("note-policy 화면 옵션 ↔ 스키마 어휘", () => {
+  it("PROVIDER_OPTIONS의 value 집합은 LLM_PROVIDERS와 같다", () => {
+    expect(PROVIDER_OPTIONS.map((o) => o.value)).toEqual([...LLM_PROVIDERS]);
+  });
+
+  it("CODEX_MODEL_OPTIONS의 비어있지 않은 value 집합은 CODEX_MODELS와 같다", () => {
+    expect(CODEX_MODEL_OPTIONS.map((o) => o.value).filter(Boolean)).toEqual([...CODEX_MODELS]);
+  });
+
+  it('codex 모델 select의 첫 항목은 ""(= null → CLI 기본) 하나뿐이다', () => {
+    expect(CODEX_MODEL_OPTIONS[0].value).toBe("");
+    expect(CODEX_MODEL_OPTIONS.filter((o) => o.value === "")).toHaveLength(1);
+  });
+});

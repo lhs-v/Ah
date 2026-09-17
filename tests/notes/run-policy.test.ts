@@ -66,6 +66,9 @@ describe("run-policy/DEFAULT_POLICY", () => {
       windowEndHour: 8,
       model: null,
       effort: null,
+      provider: "claude",
+      fallback: true,
+      codexModel: null,
       runNowRequested: false,
     });
   });
@@ -88,6 +91,9 @@ describe("run-policy/policySavePayload", () => {
       windowEndHour: 8,
       model: "sonnet",
       effort: "high",
+      provider: "claude",
+      fallback: true,
+      codexModel: null,
     });
   });
 

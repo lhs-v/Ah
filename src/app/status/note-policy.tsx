@@ -18,6 +18,25 @@ const MODEL_OPTIONS: { value: string; label: string }[] = [
   { value: "opus", label: "Opus" },
 ];
 
+/**
+ * LLM 공급자 이중화(설계 §3)의 화면 어휘. 여기는 클라이언트 컴포넌트라 `@/db/schema`의 **값**을
+ * import하면 drizzle이 브라우저 번들에 실린다(policy-client.ts와 같은 관례) — 그래서 옵션을 손으로
+ * 적고, 스키마 어휘(LLM_PROVIDERS·CODEX_MODELS)와 갈라지지 않는 것은
+ * tests/home/note-policy-options.test.ts가 집합 비교로 지킨다. 옵션을 고치면 그 테스트가 먼저 빨개진다.
+ */
+export const PROVIDER_OPTIONS: { value: string; label: string }[] = [
+  { value: "claude", label: "claude (claude -p)" },
+  { value: "codex", label: "codex (codex exec)" },
+];
+
+// ""(=null)이면 codex CLI에 모델을 넘기지 않고 기본(gpt-6-astra)을 쓴다.
+export const CODEX_MODEL_OPTIONS: { value: string; label: string }[] = [
+  { value: "", label: "기본(gpt-6-astra)" },
+  { value: "gpt-6-astra", label: "gpt-6-astra" },
+  { value: "gpt-5.6-sol", label: "gpt-5.6-sol" },
+  { value: "gpt-5.5", label: "gpt-5.5" },
+];
+
 // claude -p --effort <level>. ""(=null)이면 플래그를 넘기지 않아 CLI 기본이 그대로 쓰인다.
 const EFFORT_OPTIONS: { value: string; label: string }[] = [
   { value: "", label: "기본(CLI)" },
@@ -113,6 +132,8 @@ export default function NotePolicy() {
         {policy.enrichLimitPerRun > 0 ? ` · 개념 ${policy.enrichLimitPerRun}종` : " · 개념 보강 꺼짐"}
         {policy.verifyLimitPerRun > 0 ? ` · 검증 ${policy.verifyLimitPerRun}종` : " · 검증 꺼짐"}
         {" · "}{policy.windowStartHour}~{policy.windowEndHour}시
+        {` · 공급자 ${policy.provider}${policy.fallback ? `(폴백 ${policy.provider === "claude" ? "codex" : "claude"})` : ""}`}
+        {policy.provider === "codex" ? ` · ${policy.codexModel ?? "gpt-6-astra"}` : ""}
         {policy.model ? ` · ${policy.model}` : " · 기본(Opus)"}
         {policy.effort ? ` · effort ${policy.effort}` : " · effort 기본(CLI)"}
       </div>
@@ -190,6 +211,39 @@ export default function NotePolicy() {
           </select>
         </label>
 
+        {/* 공급자·폴백·codex 모델(설계 §3). model/effort와 자리를 나란히 두는 이유는 셋 다 "어떤
+            LLM으로 도느냐"라서다 — model은 claude 전용, codex 모델은 codex 전용, effort는 공용. */}
+        <label style={labelStyle}>
+          공급자
+          <select
+            value={policy.provider}
+            onChange={(e) => setPolicy({ ...policy, provider: e.target.value as Policy["provider"] })}
+            style={inputStyle}
+          >
+            {PROVIDER_OPTIONS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+          </select>
+        </label>
+
+        <label style={{ ...labelStyle, flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <input
+            type="checkbox"
+            checked={policy.fallback}
+            onChange={(e) => setPolicy({ ...policy, fallback: e.target.checked })}
+          />
+          폴백
+        </label>
+
+        <label style={labelStyle}>
+          codex 모델
+          <select
+            value={policy.codexModel ?? ""}
+            onChange={(e) => setPolicy({ ...policy, codexModel: e.target.value === "" ? null : e.target.value })}
+            style={inputStyle}
+          >
+            {CODEX_MODEL_OPTIONS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+          </select>
+        </label>
+
         <label style={labelStyle}>
           모델
           <select
@@ -234,6 +288,8 @@ export default function NotePolicy() {
         "지금 실행"은 즉시 실행이 아니라 다음 스케줄 틱(최대 60분 후)에서 시간 창을 무시하고 1회 실행하라는 요청입니다.
         회당 편수는 논문(노트 생성 → 분류 제안), 회당 개념 수는 개념·분야 페이지 보강, 회당 검증(V)은 신규 벤치마크 제안·저자 프로필
         자동 검증입니다 — 비용이 달라 숫자가 따로입니다(논문 1편 = LLM 2회, 개념·검증 1종 = 1회). 0이면 그 큐를 아예 돌리지 않습니다.
+        공급자는 러너가 부를 CLI입니다(claude -p / codex exec). 폴백을 켜면 주 공급자 호출이 실패할 때 나머지 하나로 1회만 재시도합니다.
+        "모델"은 claude 전용, "codex 모델"은 codex 전용이고 effort는 둘 다에 적용됩니다.
       </p>
 
       {msg && <div style={{ marginTop: 8, fontSize: 12, color: "var(--muted)" }}>{msg}</div>}

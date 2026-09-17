@@ -119,4 +119,22 @@ describe("validatePolicyPatch", () => {
     expect(validatePolicyPatch(null).ok).toBe(false);
     expect(validatePolicyPatch("x").ok).toBe(false);
   });
+
+  it("provider는 claude|codex만 — 밖이면 400 사유", () => {
+    expect(validatePolicyPatch({ provider: "codex" })).toEqual({ ok: true, patch: { provider: "codex" } });
+    expect(validatePolicyPatch({ provider: "gpt" }).ok).toBe(false);
+  });
+  it("fallback은 boolean만", () => {
+    expect(validatePolicyPatch({ fallback: false })).toEqual({ ok: true, patch: { fallback: false } });
+    expect(validatePolicyPatch({ fallback: "no" }).ok).toBe(false);
+  });
+  it("codexModel은 null|CODEX_MODELS — 밖이면 400 사유", () => {
+    expect(validatePolicyPatch({ codexModel: null })).toEqual({ ok: true, patch: { codexModel: null } });
+    expect(validatePolicyPatch({ codexModel: "gpt-5.5" })).toEqual({ ok: true, patch: { codexModel: "gpt-5.5" } });
+    expect(validatePolicyPatch({ codexModel: "gpt-4o" }).ok).toBe(false);
+  });
+  it("세 필드를 안 보내면 patch에 키가 생기지 않는다(부분 갱신)", () => {
+    const r = validatePolicyPatch({ enabled: true });
+    expect(r.ok && !("provider" in r.patch) && !("fallback" in r.patch) && !("codexModel" in r.patch)).toBe(true);
+  });
 });

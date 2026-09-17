@@ -3,6 +3,8 @@
  * "깨어나서 뭘 하나"(이 정책)를 분리하는 핵심(§Plan Why). 러너(scripts/note-run.ts)가
  * DB에서 정책 1행을 읽어 이 함수에 넘기고 그 판정만 따른다.
  */
+import type { LlmProvider } from "@/db/schema";
+
 export type NoteRunPolicy = {
   enabled: boolean;
   limitPerRun: number; // 회당 논문 수(Pass A→B)
@@ -21,6 +23,14 @@ export type NoteRunPolicy = {
   windowEndHour: number; // 로컬 시(제외). start>end면 자정 넘김. start==end면 24시간.
   model: string | null;
   effort: string | null; // claude -p --effort. null = CLI 기본(전달 안 함)
+  /**
+   * LLM 공급자 이중화(설계 §3). provider = 주 공급자(claude -p | codex exec),
+   * fallback = 주 호출이 죽으면 보조 공급자로 1회 재시도,
+   * codexModel = codex 전용 모델(null이면 CODEX_DEFAULT_MODEL). model은 claude 전용이라 서로 안 겹친다.
+   */
+  provider: LlmProvider;
+  fallback: boolean;
+  codexModel: string | null;
   runNowRequested: boolean;
 };
 
@@ -41,6 +51,11 @@ export const DEFAULT_POLICY: NoteRunPolicy = {
   windowEndHour: 8,
   model: null,
   effort: null,
+  // 기본은 도입 전 동작 그대로 — claude -p가 주 공급자다(설계 §3). fallback은 켜 둔다:
+  // 주 CLI가 죽었을 때(OAuth 만료·크래시) 배치가 통째로 비는 것이 이중화의 동기였다.
+  provider: "claude",
+  fallback: true,
+  codexModel: null, // null = CODEX_DEFAULT_MODEL
   runNowRequested: false,
 };
 
@@ -62,6 +77,9 @@ export function policySavePayload(p: NoteRunPolicy): Omit<NoteRunPolicy, "runNow
     windowEndHour: p.windowEndHour,
     model: p.model,
     effort: p.effort,
+    provider: p.provider,
+    fallback: p.fallback,
+    codexModel: p.codexModel,
   };
 }
 
