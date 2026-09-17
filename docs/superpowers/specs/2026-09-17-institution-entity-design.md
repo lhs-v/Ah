@@ -1,0 +1,186 @@
+# 기관 엔티티 사이클 설계 — 5번째 kind 'institution' · 셋째 검증기 · 정규화 원장 · 궤적·이동 페이지
+
+작성 2026-09-17 · 전제: 저자 사이클(2026-09-06 스펙, master 7503086) · LLM 공급자 이중화(2026-09-17 스펙, master bdd7aee).
+이 문서는 brainstorming 산출물이다 — 플랜(writing-plans)이 이 문서의 절 번호를 인용한다.
+
+## §0 사용자 결정(확정 — 스펙의 전제)
+
+| # | 결정 | 뜻 |
+|---|---|---|
+| D1 | 페이지 목적 **셋 다** | 연구 방향 궤적(연도×영역) · 기관 프로필(LLM 절 + 갱신 이력) · 저자↔기관 이동 네트워크 |
+| D2 | 정규화 = **규칙 + LLM 승격, 되돌리기 가능** | 결정론 규칙이 먼저 접고, 남은 미지 표기만 LLM에 묻되 원장에 남겨 사용자가 되돌린다 |
+| D3 | 기관 단위 = **기관 + 선택적 상위(모기업) 2단** | 정본은 연구 조직(Google DeepMind, FAIR). parent_id로 모기업 선택적. 합병은 흡수(merged_into)로 표시 — 이동으로 세지 않는다 |
+| D4 | 이동 네트워크 위치 = **기관 페이지 안 유입·유출 목록 + /institutions 목록의 소형 그래프** | /graph의 노드·간선 계약은 이번 사이클 무접촉 |
+| D5 | 접근 **A** — 다섯째 kind + 셋째 검증기(저자 사이클 동형) | 플랜은 결정론(테이블·규칙·궤적·이동·그래프)을 앞에, LLM(승격·프로필)을 뒤에 둔다 |
+| D6 | 저자 사이클에서 이어받은 규칙 | LLM 프로필 갱신은 버튼만(주기 없음) · 덮어쓰기 대신 이력 "무엇이 달라졌나" · 자동 판정은 되돌릴 수 있다 |
+
+## §1 접근 비교와 채택 근거
+
+A(엔티티 kind + 검증기) / B(2단 사이클 — 결정론 먼저, LLM 다음) / C(파생 뷰만 — 테이블 없음). C는 D2(되돌리기)·D1(프로필)과 어긋나 기각. B는 절반 크기지만 미지 표기가 수동 편집으로만 접힌다. A 채택 — 단, 태스크 순서를 B처럼 잡아 각 태스크가 홀로 쓸 수 있게 한다(§11).
+
+## §2 실측(2026-09-17, 읽기 전용 — Docker 실DB)
+
+| 층 | 채움 | 성격 |
+|---|---|---|
+| ① authors.current_affiliation | 93 / 4,050명 | LLM 자유 문장(프로필 확인 저자만). 괄호 속 직위·기간이 섞인 값 존재 |
+| ② authors.s2_affiliations | 7명 | S2가 거의 안 준다 — 씨앗으로 세지 않는다(읽기만) |
+| ③ paper_authors.affiliation | 188 / 5,096행 · 154명 · 66 / 103편 | S2 `authors.affiliations[0]`(semantic-scholar.ts:66) — 첫 항목만. 표기 변형 다수 |
+| ④ papers.org | 75 / 103편 | CWC 논문 단위 기관 — **모기업 수준**(Google·Meta·OpenAI…). papers.organizations는 전부 비어 있음 |
+
+세 층(①③④) 합집합 = 89 / 103편. 연도×영역 재료(primary task → task_area_map → my_areas)는 83 / 103편. 표기 변형 실례: Google / Google Research / Google Brain / DeepMind / Google DeepMind · Meta / Meta AI / Facebook AI Research · Allen Institute for AI / Allen Institute for Artificial Intelligence / AI2.
+
+기존 규칙: `normalizeOrg`(src/graph/map-stats.ts:14) — 부분 문자열 포함 사슬(deepmind→google 순)로 **모기업 평탄화**. 소비처는 query2.ts extractOrgs 한 곳(:299-316). 이 사이클의 별칭 원장이 정본이 되면 이 함수는 원장 조회로 흡수된다(§7 — 별칭 규칙 두 벌 금지).
+
+## §3 저장 — 커널 접촉은 이 절이 전부(마이그레이션 `drizzle/0047_institution_entity.sql`)
+
+### 3.1 `institutions` — 정본 기관 한 행
+- `id uuid pk` · `slug text unique not null`(kebab(name)·충돌 -N — 생성 후 불변) · `name text not null`(정본 표기).
+- `parent_id uuid null → institutions.id`(D3 상위) · `merged_into_id uuid null → institutions.id`(흡수처). 둘 다 자기 참조 — drizzle `AnyPgColumn` 반환 주석 관례(author_identity_revisions.reverted_by_id 동형). **깊이 ≤ 2, 순환 금지**는 apply·API 가드가 강제한다(DB 제약 아님).
+- `links jsonb null`(`InstitutionLink[] = {kind: "homepage"|"research"|"github", url, reason}` — `INSTITUTION_LINK_KINDS` 상수, AUTHOR_LINK_KINDS 동형 · null = 미탐색 · `[]` 저장 금지).
+- 프로필 마커 한 벌(저자 §3.1 동형): `profile_checked_at`(최초 수렴 마커) · `verify_attempts int not null default 0` · `profile_refresh_requested_at` · `profile_snapshot jsonb`(`InstitutionProfileSnapshot`) · `profile_snapshot_at_refresh jsonb`.
+- `created_at`. 인덱스: `(profile_checked_at, profile_refresh_requested_at)`(select 버킷 술어).
+- `InstitutionProfileSnapshot = { takenAt, paperCount, authorCount, byYearArea: Record<year, Record<areaSlug|"misc", n>>, topAuthors: {slug,name,papers}[≤10], latestYear }` — **결정론 지표**(§7 재구축 함수가 계산). "마지막 갱신 이후 달라진 것"은 `diffInstitutionSnapshots(atRefresh, now)`(편수·저자 수·신규 논문·새 연도 칸).
+
+### 3.2 `institution_aliases` — 원문 표기 → 기관(규칙·LLM·사용자 결정의 단일 원장)
+- `raw text pk`(전처리 **전** 원문을 trim만 — 원천 문자열과 정확히 조인되어야 재구축이 결정론) · `institution_id uuid null → institutions.id`(null = 아직 못 접음 또는 "기관 아님") · `source text enum ['pending','rule','llm','manual'] not null` · `verify_attempts int not null default 0`(승격 재시도 상한 — pending에만 의미) · `decided_at timestamp null` · `layer text enum ['author_affiliation','paper_org','current_affiliation'] not null`(처음 발견된 층 — 표시용).
+- 의미: `pending`(규칙이 못 접음 → 검증기 버킷 ①) · `rule`(씨앗표 일치) · `llm`(승격 판정 — institution_id null이면 "기관이 아님" 판정: Independent·개인 등) · `manual`(사용자 재지정 — 규칙 재적용·LLM이 덮지 않는다).
+- 행은 지우지 않는다. 재지정은 UPDATE + 원장 행(3.3).
+
+### 3.3 `institution_alias_revisions` — 되돌리기 원장(author_identity_revisions 동형)
+- `id` · `raw text → institution_aliases.raw (cascade)` · `action enum ['promote','reassign','revert','skip']` · `before_id uuid null` · `after_id uuid null` · `reason text` · `evidence jsonb`(LLM 근거·묶음 id) · `actor enum ['rule','llm','user']` · `reverted_by_id → self` · `created_at`. 인덱스 `(raw, created_at)`.
+- 되돌리기는 **최신 행만**(저자 identity-revert 규칙): before_id를 aliases에 복원(source=manual, actor user) + revert 행 + 원 행 reverted_by_id.
+
+### 3.4 `paper_institutions` — 다섯째 kind의 `paper_X` 링크 테이블(**파생**)
+- `(paper_id, institution_id) pk` · `via enum ['author_affiliation','paper_org']` · `author_count int not null default 0`(그 논문에서 이 기관 소속 저자 수 — via paper_org면 0).
+- 원천은 §7 `rebuildPaperInstitutions(db)` 하나. 별칭이 바뀌는 모든 경로(규칙 적용·승격 apply·재지정·되돌리기·ingest 재수확 뒤)가 같은 트랜잭션에서 통째로 다시 만든다. **증분 갱신 없음**. 흡수된 기관(merged_into)은 링크에 남지 않고 흡수처로 접힌다.
+- quotes 컬럼 없음(paper_authors 동형 — 발췌 폴백 경로는 도달하지 않는다: on_demand).
+
+### 3.5 커널 enum·상수
+- `entity_sections.entity_kind`·`entity_revisions.entity_kind` enum에 `'institution'`(체크리스트 enum 2곳 · `_entityKindEnumSync` 트립와이어가 한쪽 누락을 잡는다).
+- `INSTITUTION_ENTITY_MIN_PAPERS = 3`(프로필 최초 편입 문턱 — AUTHOR_ENTITY_MIN_PAPERS 동형, select가 매번 센다) · `INSTITUTION_LINK_KINDS` · `INSTITUTION_PROMOTE_BATCH = 20`(승격 묶음 상한) · `INSTITUTION_MAX_DEPTH = 2`.
+- 마이그레이션은 DDL만. 씨앗표 적용·재구축은 §11 운영(코디네이터)에서 CLI로.
+
+### 3.6 무변(의식적)
+authors·paper_authors·papers 컬럼 무변(씨앗 층은 읽기만). ingest(steps.ts:146·harvest.ts:70)의 affiliation 쓰기 경로 무변 — 단 재수확 뒤 재구축 훅 1줄(§7).
+
+## §4 정규화 — 순수 모듈 `src/institutions/normalize.ts`(네트워크·DB 0)
+
+- `preprocessAffiliation(raw): string` — trim · 연속 공백 접기 · **괄호 속 내용 제거**(`(공동창업자·CEO, 2026-08~)`류 — 괄호가 이름의 일부인 경우는 씨앗표에 원문 그대로 실어 예외 처리) · 법인 접미 제거(`, Inc.`·`Inc`·`Ltd`·`LLC`·`Corporation`) · 소문자 · 구두점 통일(`&`→`and`). 결과는 **비교 키**일 뿐 저장하지 않는다.
+- `SEED_ALIASES: readonly { key: string; slug: string }[]`와 `SEED_INSTITUTIONS: readonly { slug; name; parent?: slug; mergedInto?: slug }[]` — 손수 씨앗(약 40 표기·약 25 기관). 실측 표기(§2)를 전부 덮는다. 무결성은 테스트가 핀: slug 유일 · parent·mergedInto가 목록 안에 존재 · 순환 없음 · 깊이 ≤ 2 · key는 preprocess의 고정점(`preprocess(key) === key`).
+- `matchSeed(key): slug | null` — **정확 일치 또는 단어 경계 토큰 일치**(`key`의 토큰 집합이 씨앗 key 토큰 집합을 정확히 포함하고 길이 차 ≤ 1 토큰 — "google deepmind london" → google-deepmind · "meta" 단독 → meta · "metabolic institute" → null). 부분 문자열 포함 규칙은 쓰지 않는다(normalizeOrg의 "meta" 함정).
+- `classifyRaw(raw): {kind: "rule", slug} | {kind: "pending"}` — 위 둘의 합성. 순수·결정론 — 같은 입력 같은 출력.
+- 규칙 적용 함수 `applySeedAliases(db)`(K, DB 있음): 세 층의 distinct raw를 모아 aliases에 **없는 raw만** INSERT(rule 또는 pending), 기존 행은 건드리지 않는다(manual·llm 존중). 씨앗 기관은 slug 기준 upsert(name·parent·merged만 — 프로필 마커 무접촉). 끝에 재구축.
+
+## §5 검증기 `institution` — V 라인 셋째 검증기(`src/verify/institution/{select,prompt,parse,apply,factory}.ts`)
+
+### 5.1 조립
+`VERIFIER_FACTORIES` +1(목록 순서: benchmark → author → institution — 예산 우선순위도 그 순서). `allowedTools: ["WebSearch"]`(프로필·승격 둘 다 — 승격은 기관 실재·상위 관계 확인용). `name: "institution"`. 훅 `targetNote`·`noteAttempt` 구현.
+
+### 5.2 select(db, limit) — 순수 읽기·결정론, 버킷 셋을 이어 붙인다(limit은 verify만)
+1. **승격** — `aliases.source='pending' ∧ verify_attempts<3`를 raw asc로 모아 **20건씩 묶음**(`InstitutionTarget = {mode:"promote", batchId, raws[]}`). 묶음 1 = 호출 1 = 예산 1. 묶음 안 raw는 결정론(정렬 뒤 20개씩).
+2. **프로필 갱신** — `profile_checked_at not null ∧ profile_refresh_requested_at not null ∧ verify_attempts<3 ∧ merged_into_id is null`, requested asc → `{mode:"refresh", institutionId, slug}`.
+3. **프로필 최초** — `서재 편수(paper_institutions) ≥ 3 ∧ profile_checked_at is null ∧ verify_attempts<3 ∧ merged_into_id is null`, 편수 desc → slug asc → `{mode:"initial"}`.
+autoApprove·autoReject는 항상 `[]`(저자 동형). 같은 기관이 2·3에 동시 만족하면 앞 버킷만(id dedup).
+
+### 5.3 buildPrompt — 호출 직전 재독·네트워크 0
+- promote: 묶음의 raw 목록(각각 처음 발견된 층·등장 편수) + **기존 기관 목록 전체**(slug·name·parent — 현재 ≤ 50, 상한 200 뒤 잘라 "…외 N" 표기) + 규칙: "각 raw에 대해 existing(slug) / new(name, parent slug|null, merged_into slug|null) / skip(기관이 아님) 중 하나. 정본 이름은 기관의 공식 영문 표기. 웹 검색은 실재·상위 관계 확인에만." JSON 스키마 명시.
+- initial/refresh: 저자 프로필 프롬프트 골격(prompts.ts의 PASS_D_SECTION_LABELS.institution 표 참조) + 로컬 증거 표(서재 편수·연도×영역 궤적·상위 저자·유입/유출 요약·현재 절·"마지막 갱신 이후 달라진 것" diff) + 출력 `{sections:{definition, usage}, changes[], links[]}`. definition 라벨 "어떤 곳인가"(설립·소속 조직·연구 분야·대표 그룹 — 공개 정보), usage "서재에서의 궤적".
+
+### 5.4 parse(raw) — 던지지 않는 빈손
+promote: `decisions[]` 각 항목 `{raw, action, slug?, name?, parent?, mergedInto?, reason}` — raw가 묶음에 없는 항목은 버리고(로그), action 어휘 밖이면 그 항목만 버린다. 묶음 전체가 비면 null(→ unparsed, 묶음의 raw 각각 attempts+1). profile: 저자 파서 재사용(parseLinks 일반화된 것 — kind 어휘만 INSTITUTION_LINK_KINDS).
+
+### 5.5 apply(db, target, verdict) — 한 트랜잭션, 첫 문장은 가드 UPDATE
+- promote: 가드 `UPDATE institution_aliases SET source='llm', decided_at=now() WHERE raw IN (...) AND source='pending'` — 0행이면 failed 착지(사람이 먼저 손댐, noteAttempt 안 부름). 항목별: existing → institution_id=slug의 id · new → institutions INSERT(slug 충돌 -N, parent·merged는 **기존 slug만** 허용 — 미지 slug면 null로 강등하고 reason에 기록, 깊이·순환 위반이면 null 강등) · skip → institution_id null. 항목마다 revisions 행(action promote|skip, actor llm, evidence=LLM reason). 끝에 `rebuildPaperInstitutions`. outcome `promoted`(신규 어휘 → 요약 키 `vPromoted`, 단위 = 묶음 1) · resultLogParts `기존 n·신규 n·기관 아님 n`.
+- initial/refresh: 저자 apply 동형 — 가드(initial: `profile_checked_at is null` / refresh: `profile_refresh_requested_at is not null`) → `applySectionProposals`(section-write.ts 재사용, kind institution) → links는 httpCheck 생존분만(0건이면 null 유지) → 마커 갱신(checked_at·requested null·snapshot_at_refresh ← snapshot·attempts 0) → outcome `profiled`(vProfiled 공용 — 로그 ref `institution/<slug>`가 kind를 말한다).
+- 어휘 확장: `VerifyOutcomeKind` +`promoted` → run-verify OUTCOME_KEY·passVTargetLine·job-runs(+`vPromoted`)·passVDoneLine 칸·tests satisfies 핀 — 저자 §4.6과 같은 6자리.
+
+### 5.6 수렴·재시도
+pending은 승격 뒤 source가 바뀌어 버킷에서 빠진다. 프로필은 checked_at·requested_at 두 마커. `verify_attempts<3`이 세 버킷 공통(aliases·institutions 각자 카운터) · 버튼(갱신·승격 재시도)이 0으로 리셋. noteAttempt: promote는 묶음 raw 전부 +1, profile은 기관 행 +1.
+
+## §6 되돌리기·사용자 API(`src/app/api/institutions/…` — route 얇게 + logic.ts 순수 검증 + tests/api)
+
+| API | 동작 |
+|---|---|
+| `POST/DELETE [id]/refresh` | requested_at=now()/null · attempts 0 · 흡수된 기관이면 409 |
+| `PATCH aliases/[raw]` body `{institutionId | newInstitution:{name,parentSlug?}}` | source=manual · revisions(reassign, actor user, before/after) · 새 기관이면 INSERT(깊이·순환 가드) · 재구축 — 한 트랜잭션 |
+| `POST aliases/[raw]/revert` | 최신 revisions 행만 · before_id 복원(source=manual) · revert 행 · 재구축 |
+| `POST aliases/repromote` body `{raws[]}` | source='pending'·attempts 0 (llm skip 판정을 다시 묻기 · 3회 실패 재시도) |
+
+raw는 URL 경로에 안전하지 않은 문자를 담을 수 있다 — 경로 파라미터는 `encodeURIComponent(raw)`, 서버는 decode 뒤 정확 일치 조회. 웹 서버는 LLM·S2·HTTP를 직접 부르지 않는다(저자 §7 관례).
+
+## §7 파생 재구축·이동·궤적 — 결정론(`src/institutions/{rebuild,movement,trajectory}.ts`)
+
+- `rebuildPaperInstitutions(db)`: aliases(institution_id not null) 맵을 만들고 → paper_authors.affiliation 행마다 raw→기관(흡수처로 접음)→`(paper, inst)` author_count 누적(via author_affiliation) → papers.org는 그 논문에 author_affiliation 링크가 **하나도 없을 때만** via paper_org로 보탠다(모기업 수준 값이 세밀한 값을 덮지 않게) → DELETE 전량 + INSERT. 결정론(같은 입력 같은 출력 — 테스트 핀). 호출처: applySeedAliases·승격 apply·재지정·되돌리기·주간 재수확 스텝 끝(harvest 뒤 1줄 — C→K 호출은 weekly-steps에서 순서로만).
+- `institutionMovements(db): Move[]` — 저자별 `(year, inst)` 열: paper_authors.affiliation(논문 연도) + 꼬리로 authors.current_affiliation(year null = "현재"), 둘 다 aliases로 접고 흡수처 해소. 연도 asc(동년은 논문 title asc) 정렬 뒤 **인접 서로 다른 기관 쌍**이 이동 1건 `{authorSlug, name, from, to, year|null, source: "paper"|"current"}`. parent 접기 토글은 소비처가 `collapseToParent(move)`로 매핑(같은 상위면 이동 아님 → 제거).
+- `institutionTrajectory(db, institutionId): {year, area|"misc", count}[]` — paper_institutions × paper_tasks(is_primary) × task_area_map × my_areas. 영역 없는 편은 "misc". 흡수된 기관은 흡수처에 합산.
+- `normalizeOrg` 흡수: map-stats.ts의 함수를 지우고 query2 extractOrgs가 `aliasLookup(rawList)`(aliases → 상위 있으면 상위 name, 없으면 자기 name, 미접힘은 raw trim)을 쓴다. 그래프 표시는 지금처럼 모기업 이름 — 별칭 규칙 한 벌.
+
+## §8 화면(E)
+
+- `/institutions` — 카드 목록(정본 이름·상위·서재 편수·저자 수·최근 연도, 편수 desc, 흡수 기관 제외) + 상단 **이동 소형 그래프**(`src/app/institutions/movement-graph.tsx` — 정적 SVG, 노드 ≤ 50, 반경 = 편수, 간선 두께 = 이동 저자 수, 방향 화살, title 툴팁에 저자 이름, "상위로 접기" 토글 = 클라이언트 상태). 레이아웃은 d3-force 한 번 돌린 결과를 서버에서 계산(force-config 재사용) — /graph 계약 무접촉.
+- `/institutions/[slug]` — 헤더(이름·상위 링크·흡수 안내 → 흡수처로 이동 링크·links 카드: EntityLinkCards 재사용) · 프로필 절 2(entity-sections-view, SECTION_LABEL_BY_KIND.institution) · 갱신 버튼(AuthorRefreshButton 일반화 → EntityRefreshButton, 상태기 동일) · 이력 "무엇이 달라졌나"(저자 컴포넌트 재사용 — diff 형상만 기관용) · **궤적 막대**(연도 × 영역, my_areas hue, misc 회색) · 연도별 서재 논문 목록(저자 순번·1저자) · 서재 저자 표(편수순 · 현재 소속이 다르면 "→ 현재 X") · **유입·유출 표**(저자·연도·이전/다음 기관·원천 배지 paper/current) · **별칭 표**(raw·layer·source·decided_at·재지정 select(기존 기관 + "새 기관…")·되돌리기 버튼(최신 행만)·pending 배지 "자동 처리 대기 / 3회 실패 → 재시도").
+- 기존 페이지 연결: 저자 페이지 소속 문자열 → 접힌 경우 기관 링크(author-library-timeline·header). terms.ts `institutions: {en:"Institutions", ko:"기관"}`. ENTITY_PAGE_HREF.institution = `/institutions/${slug}`.
+- **무접촉(이월)**: 논문 페이지 소속 칩·팔레트 검색 — 다른 세션의 미커밋 파일(src/app/papers/[id]/page.tsx·src/app/api/palette/route.ts). 허브 레인 없음(체크리스트 "레인이 아닌 kind는 허브 항목 면제").
+
+## §9 Pass D 제외·체크리스트 자리(ARCHITECTURE §2 E1·E3 적용)
+
+| 자리 | 처리 |
+|---|---|
+| schema enum 2곳 + 0047 | §3 |
+| ENTITY_KIND_TABLES | `entity: {institutions,id,slug,name}` · `link: {paperInstitutions, paperId, entityId: institutionId, quotes: null}` · `cwcDescription: null` · `aliases: null`(별칭은 원장 테이블 — 컬럼 아님) |
+| ENTITY_NOT_FOUND | "해당 기관이 없습니다" |
+| PASS_D_ALLOWED_TOOLS | undefined(on_demand — 도구는 검증기 팩토리가 답한다) |
+| ENRICH_SCHEDULE | `on_demand`(PeriodicKind가 D 경로에서 institution을 빼낸다) |
+| ENTITY_PAGE_HREF · ENTITY_MARKDOWN | `/institutions/[slug]` · 기본 마크다운 |
+| PASS_D_NOUN · PASS_D_SECTION_LABELS | "기관" · `{definition:"어떤 곳인가", usage:"서재에서의 궤적"}`(INSTITUTION_SECTION_LABEL 한 원천 — SECTION_LABEL_BY_KIND도 같은 상수) |
+| SECTION_LABEL_BY_KIND | 위 상수 |
+| paper_X 링크 테이블 실물 | paper_institutions(§3.4) |
+| 페이지 라우트 2 | /institutions · /institutions/[slug] |
+| terms.ts | `institutions` 추가 |
+| 시드 경로 | CWC 시드 없음 — `scripts/institutions-seed.ts`(applySeedAliases + 재구축, 코디네이터 실행) |
+| 허브 | 면제 |
+| 검증기 팩토리 1줄 | VERIFIER_FACTORIES +1 |
+| outcome 어휘 | +`promoted` → 6자리 |
+| 새 노트 채널 | 해당 없음 |
+
+## §10 테스트 전략
+
+- 순수(§4): preprocess 표(괄호·접미·공백) · matchSeed 양성/음성(metabolic·"google" 단독·"deepmind london") · 씨앗 무결성 4항 · classifyRaw 결정론.
+- 재구축(§7, PGlite): 두 번 돌려 동일 · 재지정 뒤 반영 · paper_org 보조 규칙(author_affiliation 있으면 안 보탬) · 흡수처 접힘.
+- 이동·궤적: 연도 정렬·동년 title · current 꼬리 · 같은 상위 접기 제거 · misc 칸.
+- 검증기 계약: select 3버킷 술어·묶음 20·dedup · parse 빈손·항목 폐기 · apply 가드 0행 failed · new 기관 slug 충돌 · 미지 parent 강등 · 순환 거부 · 재구축 호출 · noteAttempt 두 경로 · profile 마커 전이.
+- API: 화이트리스트·가드·revert 최신 행만·raw 인코딩 왕복.
+- 통합 검문 4항: tsc 9자리(컴파일 실험 — institution 항목 하나 지워 빨강 확인) · 인덱싱 10자리 자동 소멸 · passVDoneLine 칸 · job-runs tally 전개(`vPromoted`).
+- 실기(코디네이터): §11 운영.
+
+## §11 태스크 순서·운영
+
+| T | 도메인 | 내용 |
+|---|---|---|
+| T1 | 커널·K | schema(테이블 4·enum 2곳·상수) + 0047 + entity-kind-tables·entity-kind-ui·prompts·entity-labels 9자리 + terms — tsc·전량 스위트·컴파일 실험 |
+| T2 | K 순수 | normalize.ts(전처리·씨앗·matchSeed·classifyRaw) + 씨앗 무결성 테스트 |
+| T3 | K | rebuild·movement·trajectory + applySeedAliases + 시드 CLI + normalizeOrg 흡수(query2) + 재수확 뒤 훅 |
+| T4 | K | V 계약(outcome +promoted 6자리·요약 키) + 검증기 5조각 + 팩토리 등록 + parseLinks kind 일반화 |
+| T5 | K API | refresh·aliases PATCH·revert·repromote(logic+route+tests) |
+| T6 | E | /institutions(목록+소형 그래프)·/institutions/[slug](절·궤적·논문·저자·유입유출·별칭 표)·EntityRefreshButton 일반화·저자 페이지 링크 |
+| T7 | O·docs | /status 카드("기관 승격 대기 n·프로필 대기 n") · ARCHITECTURE §1/§2/§5 개정 · 운영 실행 |
+
+운영(코디네이터·Docker): 브랜치 `institution-entity` · 러너 비활성 → 0047 → 시드 CLI(씨앗 적용·재구축) → pending 수·기관 수 실측 → 승격 회차 수동 분할(`--pass v --verify-limit N --provider …`, 묶음 20) → 별칭 표에서 훑어보기(되돌리기 실기 1건) → 프로필 최초 회차(편수 ≥ 3 기관 10~15곳 예상) → 배너 수치 → ff 병합. 서브에이전트 제약은 저자·codex 사이클과 동일(실DB·LLM 실행·마이그레이션 적용·dev 서버 금지).
+
+## §12 위험
+
+| 위험 | 완화 |
+|---|---|
+| LLM이 표기를 엉뚱한 기관에 접음 | 원장 행·별칭 표 되돌리기·manual 우선·승격 결과를 사용자가 훑는 운영 단계 |
+| 규칙 오접(부분 문자열) | 정확·토큰 일치만 + 음성 테스트 |
+| 재구축이 사용자 결정을 덮음 | 재구축은 aliases를 **읽기만** — 결정은 aliases에만 산다 |
+| parent/merged 순환·깊이 폭주 | apply·API 가드(강등·거부) + 씨앗 무결성 테스트 |
+| 재수확이 raw를 바꿔 링크가 사라짐 | 새 raw는 pending으로 들어와 다음 승격 회차가 잡는다 · 재수확 뒤 재구축 훅 |
+| 러너 apply vs 사용자 API 경쟁 | 가드 UPDATE 선행(0행 → failed, attempts 안 셈) |
+| pending 폭주로 예산 점유 | 묶음 20 = 호출 1 · attempts<3 · 벤치마크·저자 뒤 순서(예산은 앞이 남긴 만큼) |
+| Pass D 자동 편입 | ENRICH_SCHEDULE on_demand + PeriodicKind(tsc) |
+| 다른 세션 작업 트리 변경 | 무접촉 파일 목록·경로 지정 add |
+
+## §13 범위 밖·이월
+
+논문 페이지 소속 칩·팔레트 검색(타 세션 파일 해제 뒤) · /graph 기관 모드(노드·간선 type 확장) · ingest가 S2 affiliations 첫 항목만 쓰는 것(전체 목록) · papers.organizations 빈 열 · 기관 병합(두 정본을 하나로 — merged_into 수동 설정 UI) · 저자 행 병합·분할(저자 §14 이월 유지) · 국가·기관 종류(company/university) 컬럼(YAGNI).
