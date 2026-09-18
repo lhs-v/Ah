@@ -135,26 +135,33 @@ export const SEED_ALIASES: readonly { key: string; slug: string }[] = [
 ];
 
 const SEED_BY_KEY: ReadonlyMap<string, string> = new Map(SEED_ALIASES.map((a) => [a.key, a.slug]));
+// 씨앗 키의 중복 토큰은 한 번으로 접는다(현 52표기엔 중복 키가 없어 길이 무변 — 입력 쪽과 같은 셈법을 쓴다).
 const SEED_TOKEN_SETS: readonly { tokens: readonly string[]; slug: string }[] = SEED_ALIASES.map((a) => ({
   tokens: [...new Set(a.key.split(" "))],
   slug: a.slug,
 }));
 
 /**
- * 정확 일치 또는 단어 경계 **토큰 집합** 일치(§4):
- *   key의 토큰 집합이 씨앗 키의 토큰 집합을 전부 포함하고, 토큰 수 차 ≤ 1.
- * 여러 씨앗이 걸리면 **토큰 수가 많은 쪽**이 이긴다("google deepmind" > "google"·"deepmind" —
- * normalizeOrg가 검사 순서로 풀던 것을 여기서는 구체성으로 푼다). 최다 동점이 서로 다른 기관이면
- * **접지 않는다**(null → pending): 규칙이 둘 중 하나를 임의로 고르면 조용한 오접이 된다(§12).
+ * 규칙은 씨앗 키의 토큰 수에 따라 두 갈래다(§4 — T2 리뷰 라운드 1 판정):
+ * **1토큰 씨앗**(google·meta·cohere·mistral·moonshot·berkeley…)은 **정확 일치만** —
+ * "Meta Analysis"·"Cohere Health"·"Berkeley Lab"·"Mistral Energy"는 다른 기관인 경우가 실재하므로 pending이 맞다.
+ * **2토큰 이상 씨앗**은 토큰 집합 포함 ∧ 토큰 수 차 ≤ 1("google deepmind london" → google-deepmind).
+ *
+ * 여러 씨앗이 걸리면 **토큰 수가 많은 쪽**이 이긴다(normalizeOrg가 검사 순서로 풀던 것을 구체성으로 푼다).
+ * 최다 동점이 서로 다른 기관이면 **접지 않는다**(null → pending): 규칙이 둘 중 하나를 임의로 고르면
+ * 조용한 오접이 된다(§12).
  */
 export function matchSeed(key: string): string | null {
   const exact = SEED_BY_KEY.get(key);
   if (exact) return exact;
+  // 입력 토큰도 Set으로 접는다 — 중복 토큰("meta meta ai")은 한 번으로 세어진다(테스트가 핀).
   const tokens = new Set(key.split(" ").filter((t) => t.length > 0));
   if (tokens.size === 0) return null;
   let bestLen = 0;
   const best = new Set<string>();
   for (const seed of SEED_TOKEN_SETS) {
+    // 1토큰 씨앗은 위 SEED_BY_KEY 정확 일치에서 이미 갈렸다 — 꼬리 한 토큰을 흡수시키지 않는다.
+    if (seed.tokens.length < 2) continue;
     if (seed.tokens.length < bestLen) continue;
     if (tokens.size < seed.tokens.length || tokens.size - seed.tokens.length > 1) continue;
     if (!seed.tokens.every((t) => tokens.has(t))) continue;

@@ -97,15 +97,21 @@ describe("matchSeed — §2 실측 표기 40개", () => {
 // 토큰 일치 규칙 — 양성/음성(부분 문자열 금지)
 // ---------------------------------------------------------------------------
 describe("matchSeed — 토큰 차 ≤ 1 양성", () => {
-  it("긴 표기의 꼬리 한 토큰은 흡수한다", () => {
+  it("긴 표기의 꼬리 한 토큰은 흡수한다 — 2토큰 이상 씨앗에 한해", () => {
     expect(matchSeed(preprocessAffiliation("Google DeepMind London"))).toBe("google-deepmind");
-    expect(matchSeed(preprocessAffiliation("DeepMind London"))).toBe("google-deepmind");
     expect(matchSeed(preprocessAffiliation("Meta AI Research"))).toBe("meta-ai");
-    expect(matchSeed(preprocessAffiliation("Facebook AI"))).toBe("meta");
-    expect(matchSeed(preprocessAffiliation("MIT CSAIL"))).toBe("mit");
     expect(matchSeed(preprocessAffiliation("Microsoft Research Asia"))).toBe("microsoft-research");
     expect(matchSeed(preprocessAffiliation("Tsinghua University, Beijing"))).toBe("tsinghua-university");
     expect(matchSeed(preprocessAffiliation("Alibaba Group Holding"))).toBe("alibaba");
+  });
+  // T2 리뷰 라운드 1: 1토큰 씨앗 + 꼬리 한 토큰은 이제 접지 않는다(아래 "1토큰 씨앗" 표가 핀).
+  it("1토큰 씨앗의 꼬리 흡수는 철회됐다 — DeepMind London·Facebook AI·MIT CSAIL은 pending", () => {
+    expect(matchSeed(preprocessAffiliation("DeepMind London"))).toBeNull();
+    expect(matchSeed(preprocessAffiliation("Facebook AI"))).toBeNull();
+    expect(matchSeed(preprocessAffiliation("MIT CSAIL"))).toBeNull();
+  });
+  it("입력의 중복 토큰은 한 번으로 센다(Set) — \"Meta Meta AI\"는 토큰 2", () => {
+    expect(matchSeed("meta meta ai")).toBe("meta-ai");
   });
   it("토큰이 더 많은 씨앗이 이긴다 — 순서 의존(deepmind→google) 없이", () => {
     expect(matchSeed("google deepmind")).toBe("google-deepmind"); // "google"(1)·"deepmind"(1)이 아니라 (2)
@@ -130,6 +136,28 @@ describe("matchSeed — 음성(부분 문자열 함정)", () => {
   it("동점(같은 토큰 수, 다른 기관)은 null — 규칙이 임의로 고르지 않는다", () => {
     // "microsoft ai"(2)와 "microsoft research"(2)가 동시에 걸린다 → 승격 버킷으로
     expect(matchSeed(preprocessAffiliation("Microsoft AI Research"))).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 1토큰 씨앗은 정확 일치만(§4 — T2 리뷰 라운드 1). 꼬리 한 토큰 흡수는 **2토큰 이상 씨앗**에만 허용한다:
+// "Meta Analysis"·"Cohere Health"·"Berkeley Lab"·"Mistral Energy"는 다른 기관인 경우가 실재하므로
+// 조용히 접는 대신 pending으로 흘려 승격 회차(T4)가 판정하게 둔다(D7).
+// ---------------------------------------------------------------------------
+describe("matchSeed — 씨앗 키 토큰 수에 따른 두 갈래", () => {
+  it.each<[string, string | null]>([
+    // 1토큰 씨앗 + 꼬리 → 접지 않는다
+    ["Meta Analysis", null],
+    ["Cohere Health", null],
+    ["Berkeley Lab", null],
+    ["Mistral Energy", null],
+    ["Moonshot Labs", null],
+    ["Google Health", null],
+    // 2토큰 이상 씨앗 + 꼬리 → 그대로 접힌다
+    ["Google DeepMind London", "google-deepmind"],
+    ["Microsoft Research Cambridge", "microsoft-research"],
+  ])("%s → %s", (raw, slug) => {
+    expect(matchSeed(preprocessAffiliation(raw))).toBe(slug);
   });
 });
 
@@ -184,7 +212,8 @@ describe("씨앗 무결성", () => {
     for (const s of SEED_INSTITUTIONS) {
       let depth = 1;
       let cur = s;
-      while (cur.parent) { depth += 1; cur = bySlug.get(cur.parent)!; }
+      // 상한 가드: parent에 순환이 생기면 무한 루프 대신 이 루프가 끝나고 아래 단언이 빨강이 된다.
+      while (cur.parent && depth <= SEED_INSTITUTIONS.length) { depth += 1; cur = bySlug.get(cur.parent)!; }
       expect(depth).toBeLessThanOrEqual(INSTITUTION_MAX_DEPTH);
     }
   });
@@ -226,21 +255,23 @@ describe("normalizeOrg 사슬 커버리지", () => {
     ["Google Brain", "google-brain"],       // 구: Google (모기업 평탄화 → 이제 parent google로 접힌다)
     ["google deepmind", "google-deepmind"], // 구: DeepMind (검사 순서 의존)
     ["Meta AI Research", "meta-ai"],
-    ["Facebook AI", "meta"],
     ["Microsoft Research", "microsoft-research"],
     ["OpenAI", "openai"],
     ["Anthropic PBC", "anthropic"],
     ["Stanford University", "stanford-university"],
     ["UC Berkeley", "uc-berkeley"],
     ["Berkeley AI Research", "uc-berkeley"],
-    ["MIT CSAIL", "mit"],
     ["Carnegie Mellon University", "carnegie-mellon-university"],
     ["Tsinghua University", "tsinghua-university"],
   ])("%s → %s", (raw, slug) => expect(classifyRaw(raw)).toEqual({ kind: "rule", slug }));
 
-  it("구 사슬이 접던 2가지는 의식적으로 pending(조용한 오접 대신 승격 버킷)", () => {
+  it("구 사슬이 접던 4가지는 의식적으로 pending(조용한 오접 대신 승격 버킷)", () => {
     // 구: "CMU Language Technologies"→CMU(부분 문자열), "Committees"→무변
     expect(classifyRaw("CMU Language Technologies")).toEqual({ kind: "pending" });
     expect(classifyRaw("Committees")).toEqual({ kind: "pending" });
+    // T2 리뷰 라운드 1: 1토큰 씨앗("facebook"·"mit")의 꼬리 흡수를 철회했다 — 구 사슬은 접었지만
+    // "Facebook AI"·"MIT CSAIL"류의 꼬리 한 토큰은 다른 기관일 수 있어 승격 회차가 판정한다(D7).
+    expect(classifyRaw("Facebook AI")).toEqual({ kind: "pending" });
+    expect(classifyRaw("MIT CSAIL")).toEqual({ kind: "pending" });
   });
 });
