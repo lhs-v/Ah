@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { INSTITUTION_MAX_DEPTH } from "@/db/schema";
 import {
   preprocessAffiliation, matchSeed, classifyRaw, SEED_INSTITUTIONS, SEED_ALIASES,
+  type SeedInstitution,
 } from "@/institutions/normalize";
 
 // ---------------------------------------------------------------------------
@@ -129,5 +130,72 @@ describe("matchSeed — 음성(부분 문자열 함정)", () => {
   it("동점(같은 토큰 수, 다른 기관)은 null — 규칙이 임의로 고르지 않는다", () => {
     // "microsoft ai"(2)와 "microsoft research"(2)가 동시에 걸린다 → 승격 버킷으로
     expect(matchSeed(preprocessAffiliation("Microsoft AI Research"))).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 씨앗 무결성(§4) — slug 유일 · parent/mergedInto 존재 · 순환 없음 · 깊이 ≤ 2 · key 고정점
+// ---------------------------------------------------------------------------
+describe("씨앗 무결성", () => {
+  const bySlug = new Map(SEED_INSTITUTIONS.map((s) => [s.slug, s]));
+
+  it("① slug 유일 · 별칭 key 유일 · 별칭이 가리키는 slug는 전부 존재", () => {
+    expect(bySlug.size).toBe(SEED_INSTITUTIONS.length);
+    const keys = SEED_ALIASES.map((a) => a.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const a of SEED_ALIASES) expect(bySlug.has(a.slug)).toBe(true);
+    // 모든 기관은 적어도 한 표기로 도달 가능해야 한다(죽은 씨앗 금지)
+    const reached = new Set(SEED_ALIASES.map((a) => a.slug));
+    expect([...bySlug.keys()].filter((s) => !reached.has(s))).toEqual([]);
+  });
+
+  it("② parent·mergedInto는 목록 안에 있고, 둘을 동시에 갖지 않는다", () => {
+    for (const s of SEED_INSTITUTIONS) {
+      if (s.parent) expect(bySlug.has(s.parent)).toBe(true);
+      if (s.mergedInto) expect(bySlug.has(s.mergedInto)).toBe(true);
+      expect(s.parent != null && s.mergedInto != null).toBe(false);
+      // 흡수처·상위가 그 자신은 흡수된 기관이면 안 된다(사슬 금지 — T3 loadAliasMap이 1단만 푼다)
+      if (s.mergedInto) expect(bySlug.get(s.mergedInto)!.mergedInto).toBeUndefined();
+      if (s.parent) expect(bySlug.get(s.parent)!.mergedInto).toBeUndefined();
+    }
+  });
+
+  it("③ 순환 없음 — parent·mergedInto 각각", () => {
+    const walk = (start: SeedInstitution, next: (s: SeedInstitution) => string | undefined) => {
+      const seen = new Set<string>([start.slug]);
+      let cur: SeedInstitution | undefined = start;
+      while (cur) {
+        const n = next(cur);
+        if (!n) return seen.size;
+        expect(seen.has(n)).toBe(false); // 순환
+        seen.add(n);
+        cur = bySlug.get(n);
+      }
+      return seen.size;
+    };
+    for (const s of SEED_INSTITUTIONS) {
+      walk(s, (x) => x.parent);
+      walk(s, (x) => x.mergedInto);
+    }
+  });
+
+  it("④ 깊이 ≤ INSTITUTION_MAX_DEPTH(2) — 조부모 금지", () => {
+    expect(INSTITUTION_MAX_DEPTH).toBe(2);
+    for (const s of SEED_INSTITUTIONS) {
+      let depth = 1;
+      let cur = s;
+      while (cur.parent) { depth += 1; cur = bySlug.get(cur.parent)!; }
+      expect(depth).toBeLessThanOrEqual(INSTITUTION_MAX_DEPTH);
+    }
+  });
+
+  it("⑤ key는 preprocessAffiliation의 고정점", () => {
+    for (const a of SEED_ALIASES) expect(preprocessAffiliation(a.key)).toBe(a.key);
+  });
+
+  it("⑥ 정본 name도 자기 slug로 되돌아온다(왕복)", () => {
+    for (const s of SEED_INSTITUTIONS) {
+      expect(matchSeed(preprocessAffiliation(s.name))).toBe(s.slug);
+    }
   });
 });
