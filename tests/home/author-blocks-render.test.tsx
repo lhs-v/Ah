@@ -92,7 +92,8 @@ describe("AuthorHeader — ①", () => {
     expect(html).toContain("확인됨");
     expect(html).toContain("LLM: SSI");
     expect(html).toContain("S2: OpenAI");
-    expect(html).toContain("논문: Google Brain");
+    expect(html).toContain('href="/institutions/google-deepmind"'); // 접힌 소속만 링크
+    expect(html).toContain(">Google Brain</a>");
     expect(html).toContain(`href="/library?q=${encodeURIComponent("Ilya Sutskever")}"`);
     expect(html).not.toContain("재수확 대기");
   });

@@ -3,9 +3,11 @@
 // 기관 사이클 씨앗: 다음 사이클이 이 3층을 기관 엔티티로 승격한다, 결정 1)·서재 검색 링크(구 W1-A5 탈출).
 // 순수 렌더 — 페이지가 detail·latestReason을 읽어 내려준다.
 
+import { Fragment } from "react";
 import Link from "next/link";
 import type { AuthorDetail } from "@/classify/lens-queries";
 import { fmtAbs } from "@/app/format-time";
+import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { AUTO_FAILED_BADGE, identityBadge, s2AuthorUrl } from "@/app/authors/author-labels";
 
 export function AuthorHeader(props: { detail: AuthorDetail; latestReason: string | null }) {
@@ -14,6 +16,16 @@ export function AuthorHeader(props: { detail: AuthorDetail; latestReason: string
   // 교정·되돌리기는 C 컬럼(지표·스냅샷)을 null로만 만든다(스펙 §5.1) — 그 뒤 주간 수확 전까지 "재수확 대기".
   const awaitingHarvest = d.authorFetchedAt == null && (d.identityVerdict === "corrected" || d.identityVerdict === "reverted");
   const autoFailed = d.verifyAttempts >= 3 && d.profileRefreshRequestedAt == null;
+  // 기관 사이클 §8: 소속 문자열이 **표기 원장으로 접힌 경우에만** 기관 페이지로 건다(이름 추측 금지).
+  // 세 층의 라벨(LLM/S2/논문)은 그대로다 — 출처를 합치지 않는 것이 이 줄의 계약이다(머리주석).
+  const instLink = (raw: string) => {
+    const inst = d.affiliationInstitutions[raw.trim()];
+    return inst ? (
+      <Link href={ENTITY_PAGE_HREF.institution(inst.slug)} style={{ color: "var(--link)", textDecoration: "none" }}>{raw}</Link>
+    ) : (
+      <>{raw}</>
+    );
+  };
   return (
     <div>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
@@ -45,9 +57,18 @@ export function AuthorHeader(props: { detail: AuthorDetail; latestReason: string
       {(d.currentAffiliation || d.s2Affiliations.length > 0 || d.latestPaperAffiliation) && (
         <div style={{ ...muted, marginTop: 4, display: "flex", gap: 12, flexWrap: "wrap" }}>
           <span>소속</span>
-          {d.currentAffiliation && <span>LLM: {d.currentAffiliation}</span>}
-          {d.s2Affiliations.length > 0 && <span>S2: {d.s2Affiliations.join(" · ")}</span>}
-          {d.latestPaperAffiliation && <span>논문: {d.latestPaperAffiliation}</span>}
+          {d.currentAffiliation && <span>LLM: {instLink(d.currentAffiliation)}</span>}
+          {d.s2Affiliations.length > 0 && (
+            <span>
+              S2:{" "}
+              {/* Fragment로 감싼다(span 아님) — 접히지 않은 소속은 **평문 그대로** 나와야 한다:
+                  기존 회귀 핀 tests/home/author-blocks-render.test.tsx의 "S2: OpenAI"가 그 계약이다. */}
+              {d.s2Affiliations.map((s, i) => (
+                <Fragment key={`${s}:${i}`}>{i > 0 ? " · " : null}{instLink(s)}</Fragment>
+              ))}
+            </span>
+          )}
+          {d.latestPaperAffiliation && <span>논문: {instLink(d.latestPaperAffiliation)}</span>}
         </div>
       )}
     </div>
