@@ -20,6 +20,7 @@ export const TERM = {
   benchmarks: { en: "Benchmarks", ko: "벤치마크" },
   venues: { en: "Venues", ko: "출처" },
   authors: { en: "Authors", ko: "저자" },
+  institutions: { en: "Institutions", ko: "기관" }, // 기관 사이클 §8 — /institutions h1·백링크(nav-back). 삽입 T1·커밋 코디네이터.
   inbox: { en: "Inbox", ko: "분류 인박스" },
   status: { en: "Status", ko: "운영 상태" },
   gaps: { en: "Citation Gaps", ko: "인용 빈틈" },
