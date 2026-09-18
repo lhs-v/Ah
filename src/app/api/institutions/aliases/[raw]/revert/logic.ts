@@ -1,0 +1,72 @@
+/**
+ * POST /api/institutions/aliases/[raw]/revert 본체(기관 스펙 §6 표 3행 · §3.3 "되돌리기는 최신 행만").
+ * 저자 identity-revert/logic.ts 동형이되 **인자가 raw 하나**다: 대상을 사용자가 지목하지 않고 서버가
+ * 최신 행을 고르므로, 저자 쪽의 스택 규율 409(NEWER_ROW_FIRST)가 구조적으로 불필요하다
+ * (화면도 최신 1행에만 버튼을 단다 — §8 별칭 표).
+ *
+ * 대상 = 같은 raw의 원장 **created_at desc 1행**(D16). id는 `defaultRandom()` uuid라 삽입 순서를 담지
+ * 않으므로 동률 가르기(`desc(id)`)를 쓰지 않는다 — 한 트랜잭션이 이 raw의 원장 행을 둘 만들지 않으니
+ * (재지정 1행·revert 1행) 같은 시각의 두 행이 애초에 생기지 않는다.
+ *
+ * 그 1행을 놓고 셋으로 갈린다(D8 — T6 `canRevert = latest != null ∧ revertedById == null ∧ action !== "revert"`와
+ * 같은 술어를 서버가 강제한다):
+ *   · action='revert'  → 409. 되돌리기의 되돌리기는 "무르기"가 아니라 새 지정이다 — 재지정 API가 그 길이고,
+ *     자동 판정으로 되돌리고 싶으면 repromote다. (저자 REVERTIBLE_ACTIONS가 'revert'를 뺀 것과 같은 판단이되,
+ *     저자는 그 행을 **건너뛰고** 아래 행을 집는 반면 여기선 **막는다** — 별칭의 스택을 한 겹 넘게 되감으면
+ *     화면의 "최신 1행" 표시와 서버 상태가 어긋난다.)
+ *   · reverted_by_id 있음 → 404. 경쟁 창·찢어진 원장(시계 역전·수동 SQL) 방어.
+ *   · promote·reassign·skip → 되돌린다. **actor는 가르지 않는다**: rule·llm·user 어느 결정이든 사람이 무를 수
+ *     있어야 별칭 표가 탈출구 노릇을 한다(저자 쪽이 actor='llm'만 허용한 건 authors 정체성 튜플엔 "다시 지정"이라는
+ *     더 나은 탈출구가 있어서다).
+ *
+ * 복원 = before_id 하나(+ source='manual' §3.3 명문). before_id가 null이면 "아직 못 접음"으로 되돌아가는데,
+ * source는 manual이라 승격 버킷(source='pending')에 **다시 들어가지 않는다** — 자동 재판정을 원하면
+ * repromote(§6 표 4행)가 그 길이다. 이 쌍이 "무르기"와 "다시 묻기"를 가른다.
+ * 끝에 rebuildPaperInstitutions(파생의 원천 한 곳 — §3.4).
+ */
+import { desc, eq } from "drizzle-orm";
+import { institutionAliases, institutionAliasRevisions } from "@/db/schema";
+import type { Db } from "@/db/client";
+import { rebuildPaperInstitutions } from "@/institutions/rebuild";
+import { loadAlias, ALIAS_NOT_FOUND } from "../../../institution-api";
+
+export type RevertAliasResult =
+  | { ok: true; raw: string; revisionId: string; restoredId: string | null; links: number }
+  | { ok: false; status: 400 | 404 | 409; error: string };
+
+export const NO_REVERTIBLE_ROW = "되돌릴 수 있는 원장 행이 없습니다(아직 되돌리지 않은 promote/reassign/skip 행만)";
+export const REVERT_OF_REVERT_ERROR = "되돌리기 행은 다시 되돌릴 수 없습니다 — 새로 재지정하세요";
+
+export async function revertAlias(db: Db, raw: unknown): Promise<RevertAliasResult> {
+  if (typeof raw !== "string" || raw.trim() === "") {
+    return { ok: false, status: 400, error: "raw는 비어 있지 않은 문자열이어야 합니다" };
+  }
+  return db.transaction(async (tx): Promise<RevertAliasResult> => {
+    const alias = await loadAlias(tx, raw);
+    if (alias == null) return { ok: false, status: 404, error: ALIAS_NOT_FOUND };
+
+    const [latest] = await tx.select().from(institutionAliasRevisions)
+      .where(eq(institutionAliasRevisions.raw, raw))
+      .orderBy(desc(institutionAliasRevisions.createdAt))
+      .limit(1);
+    if (!latest) return { ok: false, status: 404, error: NO_REVERTIBLE_ROW };
+    if (latest.action === "revert") return { ok: false, status: 409, error: REVERT_OF_REVERT_ERROR };
+    if (latest.revertedById != null) return { ok: false, status: 404, error: NO_REVERTIBLE_ROW };
+
+    const restoredId = latest.beforeId;
+    await tx.update(institutionAliases)
+      .set({ institutionId: restoredId, source: "manual", decidedAt: new Date(), verifyAttempts: 0 })
+      .where(eq(institutionAliases.raw, raw));
+
+    const [revertRow] = await tx.insert(institutionAliasRevisions).values({
+      raw, action: "revert", beforeId: alias.institutionId, afterId: restoredId,
+      reason: `사용자 되돌리기 #${latest.id}`, evidence: null, actor: "user",
+    }).returning({ id: institutionAliasRevisions.id });
+    await tx.update(institutionAliasRevisions)
+      .set({ revertedById: revertRow.id })
+      .where(eq(institutionAliasRevisions.id, latest.id));
+
+    const { links } = await rebuildPaperInstitutions(tx);
+    return { ok: true, raw, revisionId: revertRow.id, restoredId, links };
+  });
+}

@@ -1,0 +1,148 @@
+/**
+ * POST /api/institutions/aliases/[raw]/revert — 별칭 되돌리기(기관 스펙 §6 표 3행 · §3.3).
+ * 저자 identity-revert 동형이되 **인자가 raw 하나**다: 대상은 언제나 "그 raw의 최신 원장 행"이라
+ * 스택 규율 위반(409 NEWER_ROW_FIRST) 자체가 생기지 않는다.
+ * 대상 판정(D16 — **created_at desc 1행**, id 동률 가르기 없음: id는 random uuid라 삽입 순서를 담지 않는다.
+ * 한 트랜잭션이 원장 행을 둘 만들지 않으므로 같은 raw의 동시각 두 행은 생기지 않는다):
+ *   최신 행 없음            → 404 NO_REVERTIBLE_ROW
+ *   최신 행 action='revert' → **409 REVERT_OF_REVERT_ERROR**(D8 — 되돌리기의 되돌리기 금지.
+ *                             T6 canRevert(`action !== "revert"`)와 같은 술어다: 화면과 API가 같은 말을 한다)
+ *   최신 행 reverted_by_id 있음 → 404 NO_REVERTIBLE_ROW(경쟁 창·찢어진 원장 방어)
+ *   그 밖(promote·reassign·skip) → 되돌린다.
+ * actor는 **가르지 않는다**(D8 — rule·llm·user 전부).
+ * 복원: before_id → aliases.institution_id · source='manual'(§3.3 명문) + revert 행(actor user) +
+ * 원 행 reverted_by_id + 재구축.
+ */
+import { describe, it, expect } from "vitest";
+import { eq } from "drizzle-orm";
+import { createTestDb, type TestDb } from "../helpers/db";
+import { authors, institutionAliases, institutionAliasRevisions, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
+import { revertAlias, NO_REVERTIBLE_ROW, REVERT_OF_REVERT_ERROR } from "@/app/api/institutions/aliases/[raw]/revert/logic";
+import { ALIAS_NOT_FOUND } from "@/app/api/institutions/institution-api";
+
+const RAW = "Google DeepMind, London";
+const at = (day: number) => new Date(`2026-09-${String(day).padStart(2, "0")}T00:00:00Z`);
+
+async function seedInst(db: TestDb, slug: string) {
+  const [i] = await db.insert(institutions).values({ slug, name: slug }).returning();
+  return i;
+}
+async function seedAlias(db: TestDb, institutionId: string | null, source: "pending" | "rule" | "llm" | "manual") {
+  await db.insert(institutionAliases).values({ raw: RAW, institutionId, source, layer: "author_affiliation" });
+}
+async function rev(db: TestDb, v: { action: "promote" | "reassign" | "skip" | "revert"; beforeId: string | null; afterId: string | null; actor?: "rule" | "llm" | "user"; at: Date }) {
+  const [r] = await db.insert(institutionAliasRevisions).values({
+    raw: RAW, action: v.action, beforeId: v.beforeId, afterId: v.afterId,
+    actor: v.actor ?? "llm", reason: "사유", evidence: null, createdAt: v.at,
+  }).returning();
+  return r;
+}
+/** RAW를 소속으로 쓰는 논문 1편 — 재구축 결과를 보려면 원천 행이 필요하다. */
+async function seedPaper(db: TestDb) {
+  const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+  const [a] = await db.insert(authors).values({ name: "A", slug: "a" }).returning();
+  await db.insert(paperAuthors).values({ paperId: p.id, authorId: a.id, position: 0, affiliation: RAW });
+  return p;
+}
+const aliasRow = async (db: TestDb) => (await db.select().from(institutionAliases).where(eq(institutionAliases.raw, RAW)))[0];
+const revRow = async (db: TestDb, id: string) => (await db.select().from(institutionAliasRevisions).where(eq(institutionAliasRevisions.id, id)))[0];
+
+describe("revertAlias — 검증(무쓰기)", () => {
+  it("raw 빈 문자열 400 · 없는 별칭 404 · 원장 행이 하나도 없으면 404", async () => {
+    const db = await createTestDb();
+    expect((await revertAlias(db, "")).ok).toBe(false);
+    expect(await revertAlias(db, RAW)).toEqual({ ok: false, status: 404, error: ALIAS_NOT_FOUND });
+    const i = await seedInst(db, "meta");
+    await seedAlias(db, i.id, "llm");
+    expect(await revertAlias(db, RAW)).toEqual({ ok: false, status: 404, error: NO_REVERTIBLE_ROW });
+    expect((await aliasRow(db)).source).toBe("llm");
+  });
+
+  it("최신 행이 revert면 409 — 되돌리기의 되돌리기 금지(D8 · T6 canRevert와 같은 술어)", async () => {
+    const db = await createTestDb();
+    const i = await seedInst(db, "meta");
+    await seedAlias(db, i.id, "manual");
+    const done = await rev(db, { action: "promote", beforeId: null, afterId: i.id, at: at(1) });
+    const back = await rev(db, { action: "revert", beforeId: i.id, afterId: null, actor: "user", at: at(2) });
+    await db.update(institutionAliasRevisions).set({ revertedById: back.id }).where(eq(institutionAliasRevisions.id, done.id));
+
+    expect(await revertAlias(db, RAW)).toEqual({ ok: false, status: 409, error: REVERT_OF_REVERT_ERROR });
+    expect((await aliasRow(db)).institutionId).toBe(i.id);          // 무쓰기
+    expect((await db.select().from(institutionAliasRevisions)).length).toBe(2);
+  });
+
+  it("최신 행이 이미 되돌려진 상태(찢어진 원장 — 시계 역전·수동 SQL)면 404", async () => {
+    const db = await createTestDb();
+    const i = await seedInst(db, "meta");
+    await seedAlias(db, i.id, "manual");
+    const back = await rev(db, { action: "revert", beforeId: null, afterId: null, actor: "user", at: at(1) });
+    const latest = await rev(db, { action: "reassign", beforeId: null, afterId: i.id, actor: "user", at: at(2) });
+    await db.update(institutionAliasRevisions).set({ revertedById: back.id }).where(eq(institutionAliasRevisions.id, latest.id));
+
+    expect(await revertAlias(db, RAW)).toEqual({ ok: false, status: 404, error: NO_REVERTIBLE_ROW });
+  });
+});
+
+describe("revertAlias — 복원", () => {
+  it("최신 행의 before_id 복원 · source=manual · revert 행 · 원 행 reverted_by_id · 재구축", async () => {
+    const db = await createTestDb();
+    const meta = await seedInst(db, "meta");
+    const dm = await seedInst(db, "google-deepmind");
+    await seedAlias(db, dm.id, "manual");
+    const p = await seedPaper(db);
+    const older = await rev(db, { action: "promote", beforeId: null, afterId: meta.id, at: at(1) });
+    const latest = await rev(db, { action: "reassign", beforeId: meta.id, afterId: dm.id, actor: "user", at: at(2) });
+
+    const r = await revertAlias(db, RAW);
+    expect(r).toMatchObject({ ok: true, raw: RAW, restoredId: meta.id, links: 1 });
+
+    const alias = await aliasRow(db);
+    expect(alias.institutionId).toBe(meta.id);
+    expect(alias.source).toBe("manual");
+    expect(alias.decidedAt).toBeInstanceOf(Date);
+
+    expect((await revRow(db, latest.id)).revertedById).toBe((r as { revisionId: string }).revisionId);
+    expect((await revRow(db, older.id)).revertedById).toBeNull(); // 아래 행은 그대로 — 한 겹만 벗긴다
+    const back = await revRow(db, (r as { revisionId: string }).revisionId);
+    expect(back).toMatchObject({ action: "revert", actor: "user", beforeId: dm.id, afterId: meta.id, reason: `사용자 되돌리기 #${latest.id}` });
+
+    const links = await db.select().from(paperInstitutions).where(eq(paperInstitutions.paperId, p.id));
+    expect(links).toEqual([{ paperId: p.id, institutionId: meta.id, via: "author_affiliation", authorCount: 1 }]);
+  });
+
+  it("바로 다시 부르면 409 — 한 겹만 벗겨진다(다시 손대려면 재지정·repromote가 길이다, D8)", async () => {
+    const db = await createTestDb();
+    const meta = await seedInst(db, "meta");
+    const dm = await seedInst(db, "google-deepmind");
+    await seedAlias(db, dm.id, "manual");
+    await rev(db, { action: "promote", beforeId: null, afterId: meta.id, at: at(1) });
+    await rev(db, { action: "reassign", beforeId: meta.id, afterId: dm.id, actor: "user", at: at(2) });
+
+    expect((await revertAlias(db, RAW) as { restoredId: string | null }).restoredId).toBe(meta.id);
+    expect(await revertAlias(db, RAW)).toEqual({ ok: false, status: 409, error: REVERT_OF_REVERT_ERROR });
+  });
+
+  it("승격 되돌리기는 before_id null(=미접힘)을 복원하고 링크가 사라진다 · source는 manual로 남는다(§3.3)", async () => {
+    const db = await createTestDb();
+    const meta = await seedInst(db, "meta");
+    await seedAlias(db, meta.id, "llm");
+    const p = await seedPaper(db);
+    await rev(db, { action: "promote", beforeId: null, afterId: meta.id, at: at(1) });
+
+    const r = await revertAlias(db, RAW);
+    expect(r).toMatchObject({ ok: true, restoredId: null, links: 0 });
+    const alias = await aliasRow(db);
+    expect(alias.institutionId).toBeNull();
+    expect(alias.source).toBe("manual"); // 다시 자동 판정을 받으려면 repromote가 필요하다(§6 표 4행)
+    expect(await db.select().from(paperInstitutions).where(eq(paperInstitutions.paperId, p.id))).toEqual([]);
+  });
+
+  it("actor는 가르지 않는다 — rule 판정 행도 사람이 무를 수 있다(D8)", async () => {
+    const db = await createTestDb();
+    const meta = await seedInst(db, "meta");
+    await seedAlias(db, meta.id, "rule");
+    await rev(db, { action: "promote", beforeId: null, afterId: meta.id, actor: "rule", at: at(1) });
+    expect((await revertAlias(db, RAW)).ok).toBe(true);
+    expect((await aliasRow(db)).institutionId).toBeNull();
+  });
+});
