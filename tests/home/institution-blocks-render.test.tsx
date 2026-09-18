@@ -1,0 +1,183 @@
+/**
+ * 기관 페이지 블록 정적 렌더(기관 스펙 §8) — page.tsx는 async 서버 컴포넌트라 정적 렌더가 안 되고,
+ * 블록을 컴포넌트로 분리한 경계가 곧 테스트 경계다(저자 §9와 같은 판단).
+ * import 순서 = 구현 순서(Step 14~19). 모듈이 하나씩 생길 때마다 RED 메시지가 다음 모듈로 옮겨간다.
+ */
+import { describe, it, expect } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import type { ReactElement } from "react";
+import { InstitutionHeader } from "@/app/institutions/institution-header";
+import { InstitutionProfileSection } from "@/app/institutions/institution-profile-section";
+import { InstitutionPapers, InstitutionAuthors, InstitutionMoves } from "@/app/institutions/institution-tables";
+import { TrajectoryBars } from "@/app/institutions/trajectory-bars";
+import { MovementGraph } from "@/app/institutions/movement-graph";
+import { AliasTable } from "@/app/institutions/alias-table";
+import { buildMovementGraph, layoutMovementGraph } from "@/app/institutions/movement-layout";
+import { withFrom } from "@/app/nav-back";
+import type { InstitutionDetail } from "@/classify/lens-queries";
+
+const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
+const render = (el: ReactElement) => renderToStaticMarkup(<AppRouterContext.Provider value={routerStub}>{el}</AppRouterContext.Provider>);
+
+const at = new Date("2026-09-10T03:00:00Z");
+const INST_ID = "00000000-0000-4000-8000-0000000000d1";
+const P17 = "00000000-0000-4000-8000-000000000010";
+const P23 = "00000000-0000-4000-8000-000000000011";
+const backPath = "/institutions/google-deepmind";
+
+// ── 픽스처 = institutionDetail 반환 형상 그대로(자리표시자 금지 — 단언이 임의 결과에 기대면 RED가 성립하지 않는다).
+const detail: InstitutionDetail = {
+  institutionId: INST_ID, slug: "google-deepmind", name: "Google DeepMind",
+  parent: { slug: "google", name: "Google" },
+  mergedInto: null,
+  links: null,
+  profileCheckedAt: at,
+  verifyAttempts: 0,
+  profileRefreshRequestedAt: null,
+  profileSnapshot: null,
+  profileSnapshotAtRefresh: null,
+  description: { text: null, source: null },
+  sections: {},
+  paperCount: 3, authorCount: 2, latestYear: "2023",
+  libraryPapers: [
+    {
+      id: P17, title: "Attention Is All You Need", year: "2017", via: "author_affiliation",
+      authors: [{ slug: "alice-a", name: "Alice A", position: 0, isFirst: true }], authorCount: 3,
+    },
+    { id: P23, title: "Gemini", year: "2023", via: "paper_org", authors: [], authorCount: 2 },
+  ],
+  authorRows: [
+    {
+      authorId: "00000000-0000-4000-8000-00000000000a", slug: "alice-a", name: "Alice A", papers: 2,
+      currentAffiliation: "Meta AI", currentInstitutionSlug: "meta", currentDiffers: true,
+    },
+    {
+      authorId: "00000000-0000-4000-8000-00000000000b", slug: "bob-b", name: "Bob B", papers: 1,
+      currentAffiliation: null, currentInstitutionSlug: null, currentDiffers: false,
+    },
+  ],
+  movesIn: [],
+  movesOut: [{ authorSlug: "alice-a", authorName: "Alice A", otherSlug: "meta", otherName: "Meta", year: "2023", source: "paper" }],
+  trajectory: [{ year: "2017", area: "llm", count: 2 }, { year: "2021", area: "misc", count: 1 }],
+  areaMeta: { llm: { name: "LLM", hue: "#7aa2f7", position: 1 } },
+  aliases: [
+    {
+      raw: "Google Brain", source: "rule", layer: "author_affiliation", decidedAt: at, verifyAttempts: 0,
+      attemptsExhausted: false, latestRevision: null, canRevert: false,
+    },
+    {
+      raw: "DeepMind", source: "pending", layer: "paper_org", decidedAt: null, verifyAttempts: 3,
+      attemptsExhausted: true,
+      latestRevision: { id: "00000000-0000-4000-8000-0000000000r1", action: "reassign", actor: "user", reason: "재지정", createdAt: at, revertedById: null },
+      canRevert: true,
+    },
+  ],
+  runnerActiveSinceRequest: false,
+};
+
+describe("InstitutionHeader — ①", () => {
+  it("이름·상위 링크·지표 3 · links 카드", () => {
+    const html = render(<InstitutionHeader detail={{ ...detail, links: [{ kind: "homepage", url: "https://deepmind.google", reason: "공식" }] }} />);
+    expect(html).toContain("Google DeepMind");
+    expect(html).toContain('href="/institutions/google"'); // 상위로
+    expect(html).toContain("서재 3편");
+    expect(html).toContain("저자 2명");
+    expect(html).toContain("최근 2023");
+    expect(html).toContain("홈페이지 ↗");
+    expect(html).not.toContain("프로필 없음");
+  });
+  it("흡수된 기관은 흡수처 안내(갱신 버튼은 페이지가 상태기로 닫는다) · 프로필 미작성 마커", () => {
+    const merged = render(<InstitutionHeader detail={{ ...detail, mergedInto: { slug: "google", name: "Google" } }} />);
+    expect(merged).toContain("Google에 흡수됨");
+    expect(render(<InstitutionHeader detail={{ ...detail, profileCheckedAt: null }} />)).toContain("프로필 없음");
+  });
+});
+
+describe("InstitutionProfileSection — ②", () => {
+  it("definition 있으면 마크다운 + 출처 배지", () => {
+    const html = render(<InstitutionProfileSection detail={{ ...detail, description: { text: "Google의 **연구 조직**.", source: "curated" } }} />);
+    expect(html).toContain("<strong>연구 조직</strong>");
+    expect(html).toContain("정리됨");
+  });
+  it("없으면 상태별 문구 — 흡수됨 / 최초 대기 / 그 외", () => {
+    expect(render(<InstitutionProfileSection detail={{ ...detail, mergedInto: { slug: "google", name: "Google" } }} />)).toContain("흡수된 기관 — 프로필은 흡수처에");
+    expect(render(<InstitutionProfileSection detail={{ ...detail, profileCheckedAt: null }} />)).toContain("서재 3편 이상");
+    expect(render(<InstitutionProfileSection detail={detail} />)).toContain("아직 프로필이 없습니다.");
+  });
+});
+
+describe("InstitutionPapers / InstitutionAuthors / InstitutionMoves — ⑥⑦⑧", () => {
+  it("논문은 연도·제목 링크·이 기관 저자 칩·순번 라벨·paper_org 꼬리표", () => {
+    const html = render(<InstitutionPapers papers={detail.libraryPapers} backPath={backPath} />);
+    expect(html).toContain("2017");
+    expect(html).toContain(`href="${withFrom(`/papers/${P17}`, backPath)}"`);
+    expect(html).toContain(`href="${withFrom("/authors/alice-a", backPath)}"`);
+    expect(html).toContain("1저자");
+    expect(html).toContain("논문 단위 기관"); // via paper_org
+    expect(render(<InstitutionPapers papers={[]} backPath={backPath} />)).toContain("아직 이 기관의 서재 논문이 없습니다");
+  });
+  it("저자 표는 편수와 '→ 현재'(다를 때만·접혔으면 기관 링크)", () => {
+    const html = render(<InstitutionAuthors rows={detail.authorRows} backPath={backPath} />);
+    expect(html).toContain("Alice A");
+    expect(html).toContain("Bob B");
+    expect((html.match(/→ 현재/g) ?? []).length).toBe(1); // currentDiffers 행만
+    expect(html).toContain("Meta AI");
+    expect(html).toContain('href="/institutions/meta"'); // 접힌 현재 소속 → 기관 페이지
+  });
+  it("유입·유출 표는 저자·연도·상대 기관·원천 배지, 0건이면 문구", () => {
+    const html = render(<InstitutionMoves movesIn={detail.movesIn} movesOut={detail.movesOut} backPath={backPath} />);
+    expect(html).toContain("유입 없음");
+    expect(html).toContain("Alice A");
+    expect(html).toContain("Meta");
+    expect(html).toContain("2023");
+    expect(html).toContain("논문"); // source "paper" 배지
+  });
+});
+
+describe("TrajectoryBars — ⑤", () => {
+  it("연도 오름 · 영역 hue · misc는 회색 · 0건이면 블록 생략", () => {
+    const html = render(<TrajectoryBars trajectory={detail.trajectory} areaMeta={detail.areaMeta} />);
+    expect(html.indexOf("2017")).toBeLessThan(html.indexOf("2021"));
+    expect(html).toContain("#7aa2f7");
+    expect(html).toContain("var(--muted)"); // misc·미매핑
+    expect(render(<TrajectoryBars trajectory={[]} areaMeta={{}} />)).toBe("");
+  });
+});
+
+describe("MovementGraph — ③", () => {
+  it("노드 원·반경·방향 화살 marker·title 툴팁 저자 이름 · 토글 버튼", () => {
+    const nodes = [
+      { id: "d", slug: "google-deepmind", name: "Google DeepMind", papers: 4, parentId: "g" },
+      { id: "m", slug: "meta", name: "Meta", papers: 2, parentId: null },
+    ];
+    const raw = layoutMovementGraph(buildMovementGraph(nodes, [{ fromId: "d", toId: "m", authorName: "Alice A" }]));
+    const html = render(<MovementGraph raw={raw} collapsed={raw} />);
+    expect(html).toContain("<svg");
+    expect(html).toContain("marker-end");
+    expect(html).toContain("<title>Alice A</title>");
+    expect(html).toContain("상위로 접기");
+    expect(html).toContain('href="/institutions/meta"');
+  });
+  it("노드 0개면 블록째 생략", () => {
+    const empty = layoutMovementGraph({ nodes: [], edges: [] });
+    expect(render(<MovementGraph raw={empty} collapsed={empty} />)).toBe("");
+  });
+});
+
+describe("AliasTable — ⑨", () => {
+  it("raw·층·출처·시각 · 재지정 select(기존 + 새 기관…) · 되돌리기는 canRevert일 때만 · pending 배지", () => {
+    const html = render(<AliasTable rows={detail.aliases} institutions={[{ institutionId: "g", name: "Google" }]} />);
+    expect(html).toContain("Google Brain");
+    expect(html).toContain("논문 소속"); // layer 라벨
+    expect(html).toContain("규칙"); // source 라벨
+    expect(html).toContain("새 기관…");
+    expect(html).toContain("3회 실패 — 재시도");
+    expect((html.match(/되돌리기/g) ?? []).length).toBe(1); // canRevert 행만
+  });
+  it("0행이면 표 없이 안내 한 줄", () => {
+    const html = render(<AliasTable rows={[]} institutions={[]} />);
+    expect(html).toContain("이 기관으로 접힌 표기가 없습니다");
+    expect(html).not.toContain("<table");
+  });
+});
