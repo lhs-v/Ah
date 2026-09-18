@@ -1,0 +1,171 @@
+/**
+ * PATCH /api/institutions/aliases/[raw] — 별칭 재지정(기관 스펙 §6 표 2행). body 두 형태:
+ * { institutionId } | { newInstitution: { name, parentSlug? } }. 한 트랜잭션에서
+ * aliases UPDATE(source=manual·decided_at=now·attempts 0) + revisions(reassign·actor user·before/after)
+ * + (새 기관이면) institutions INSERT(pickInstitutionSlug 충돌 -N · resolveHierarchy 깊이 가드)
+ * + rebuildPaperInstitutions.
+ * manual은 규칙 재적용·LLM이 덮지 않는다(§3.2) — 그래서 이 API의 산출물은 source 하나로 보호된다.
+ */
+import { describe, it, expect } from "vitest";
+import { eq } from "drizzle-orm";
+import { createTestDb, type TestDb } from "../helpers/db";
+import { authors, institutionAliases, institutionAliasRevisions, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
+import { reassignAlias, DEPTH_EXCEEDED_ERROR, MERGED_PARENT_ERROR, MERGED_TARGET_ERROR } from "@/app/api/institutions/aliases/[raw]/logic";
+import { ALIAS_NOT_FOUND, aliasRawParam } from "@/app/api/institutions/institution-api";
+
+const NIL = "00000000-0000-0000-0000-000000000000";
+const RAW = "Google DeepMind, London";
+
+async function seedInst(db: TestDb, v: { slug: string; name?: string; parentId?: string | null; mergedIntoId?: string | null }) {
+  const [i] = await db.insert(institutions).values({
+    slug: v.slug, name: v.name ?? v.slug, parentId: v.parentId ?? null, mergedIntoId: v.mergedIntoId ?? null,
+  }).returning();
+  return i;
+}
+async function seedAlias(db: TestDb, raw: string, institutionId: string | null, source: "pending" | "rule" | "llm" | "manual" = "llm") {
+  const [a] = await db.insert(institutionAliases).values({ raw, institutionId, source, layer: "author_affiliation" }).returning();
+  return a;
+}
+/** raw를 소속으로 쓰는 논문 1편 — 재구축이 실제로 링크를 만드는지 보려면 원천 행이 있어야 한다. */
+async function seedPaperWith(db: TestDb, affiliation: string) {
+  const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+  const [a] = await db.insert(authors).values({ name: "A", slug: "a" }).returning();
+  await db.insert(paperAuthors).values({ paperId: p.id, authorId: a.id, position: 0, affiliation });
+  return p;
+}
+const aliasRow = async (db: TestDb, raw: string) => (await db.select().from(institutionAliases).where(eq(institutionAliases.raw, raw)))[0];
+const revRows = async (db: TestDb, raw: string) => db.select().from(institutionAliasRevisions).where(eq(institutionAliasRevisions.raw, raw));
+
+describe("reassignAlias — 입력 검증(무쓰기)", () => {
+  it("raw가 빈 문자열이면 400 · body가 두 형태 밖이면 400", async () => {
+    const db = await createTestDb();
+    expect((await reassignAlias(db, "", { institutionId: NIL })).ok).toBe(false);
+    expect(await reassignAlias(db, RAW, {})).toEqual({
+      ok: false, status: 400,
+      error: "body는 { institutionId } 또는 { newInstitution: { name, parentSlug? } } 하나여야 합니다",
+    });
+    // 둘 다 실으면 400 — 화이트리스트는 "정확히 하나"다
+    expect((await reassignAlias(db, RAW, { institutionId: NIL, newInstitution: { name: "X" } })).ok).toBe(false);
+    expect((await reassignAlias(db, RAW, { institutionId: "not-uuid" })).ok).toBe(false);
+    expect((await reassignAlias(db, RAW, { newInstitution: { name: "   " } })).ok).toBe(false);
+  });
+
+  it("없는 별칭은 404 · 없는 기관은 404 — 별칭을 먼저 본다", async () => {
+    const db = await createTestDb();
+    const i = await seedInst(db, { slug: "meta" });
+    expect(await reassignAlias(db, RAW, { institutionId: i.id })).toEqual({ ok: false, status: 404, error: ALIAS_NOT_FOUND });
+    await seedAlias(db, RAW, null, "pending");
+    expect(await reassignAlias(db, RAW, { institutionId: NIL })).toEqual({ ok: false, status: 404, error: "해당 기관이 없습니다" });
+  });
+
+  it("흡수된 기관으로는 재지정 불가 409(D8) — 재구축이 흡수처로 접어버려 별칭만 죽은 행을 가리킨다", async () => {
+    const db = await createTestDb();
+    const alive = await seedInst(db, { slug: "alphabet" });
+    const dead = await seedInst(db, { slug: "dm-old", mergedIntoId: alive.id });
+    await seedAlias(db, RAW, null, "pending");
+    expect(await reassignAlias(db, RAW, { institutionId: dead.id })).toEqual({ ok: false, status: 409, error: MERGED_TARGET_ERROR });
+    expect((await aliasRow(db, RAW)).source).toBe("pending"); // 무쓰기
+    expect(await revRows(db, RAW)).toEqual([]);
+  });
+});
+
+describe("reassignAlias — 기존 기관으로", () => {
+  it("source=manual·decided_at·attempts 0 · revisions(reassign·user·before/after) · 재구축까지 한 트랜잭션", async () => {
+    const db = await createTestDb();
+    const wrong = await seedInst(db, { slug: "meta", name: "Meta" });
+    const right = await seedInst(db, { slug: "google-deepmind", name: "Google DeepMind" });
+    await db.insert(institutionAliases).values({ raw: RAW, institutionId: wrong.id, source: "llm", layer: "author_affiliation", verifyAttempts: 2 });
+    const paper = await seedPaperWith(db, RAW);
+
+    const r = await reassignAlias(db, RAW, { institutionId: right.id });
+    expect(r.ok).toBe(true);
+    expect(r).toMatchObject({ raw: RAW, institutionId: right.id, slug: "google-deepmind", links: 1 });
+
+    const alias = await aliasRow(db, RAW);
+    expect(alias.institutionId).toBe(right.id);
+    expect(alias.source).toBe("manual");
+    expect(alias.verifyAttempts).toBe(0);
+    expect(alias.decidedAt).toBeInstanceOf(Date);
+
+    const [rev] = await revRows(db, RAW);
+    expect(rev).toMatchObject({ action: "reassign", actor: "user", beforeId: wrong.id, afterId: right.id });
+
+    const links = await db.select().from(paperInstitutions).where(eq(paperInstitutions.paperId, paper.id));
+    expect(links).toEqual([{ paperId: paper.id, institutionId: right.id, via: "author_affiliation", authorCount: 1 }]);
+  });
+
+  it("같은 기관으로 다시 지정해도 통과 — llm 판정을 manual로 고정하는 정당한 행위(before==after 원장 행)", async () => {
+    const db = await createTestDb();
+    const i = await seedInst(db, { slug: "meta" });
+    await seedAlias(db, RAW, i.id, "llm");
+    expect((await reassignAlias(db, RAW, { institutionId: i.id })).ok).toBe(true);
+    expect((await aliasRow(db, RAW)).source).toBe("manual");
+    const [rev] = await revRows(db, RAW);
+    expect([rev.beforeId, rev.afterId]).toEqual([i.id, i.id]);
+  });
+});
+
+describe("reassignAlias — 새 기관 생성", () => {
+  it("slug는 pickInstitutionSlug(name, taken)·충돌이면 -2 · parentSlug 연결 · 링크 재구축", async () => {
+    const db = await createTestDb();
+    await seedInst(db, { slug: "meta", name: "Meta" });        // slug 선점
+    const parent = await seedInst(db, { slug: "alphabet", name: "Alphabet" });
+    await seedAlias(db, RAW, null, "pending");
+    await seedPaperWith(db, RAW);
+
+    const r = await reassignAlias(db, RAW, { newInstitution: { name: "Meta", parentSlug: "alphabet" } });
+    expect(r).toMatchObject({ ok: true, slug: "meta-2", links: 1 });
+    const [created] = await db.select().from(institutions).where(eq(institutions.slug, "meta-2"));
+    expect(created).toMatchObject({ name: "Meta", parentId: parent.id, profileCheckedAt: null, verifyAttempts: 0 });
+    const [rev] = await revRows(db, RAW);
+    expect(rev).toMatchObject({ action: "reassign", actor: "user", beforeId: null, afterId: created.id });
+  });
+
+  it("parentSlug가 없으면 404 · 상위의 상위가 있으면 409 깊이 초과(INSTITUTION_MAX_DEPTH=2) — 둘 다 무쓰기", async () => {
+    const db = await createTestDb();
+    const root = await seedInst(db, { slug: "alphabet" });
+    const mid = await seedInst(db, { slug: "google", parentId: root.id });
+    await seedAlias(db, RAW, null, "pending");
+
+    expect(await reassignAlias(db, RAW, { newInstitution: { name: "X", parentSlug: "nope" } }))
+      .toEqual({ ok: false, status: 404, error: "상위 기관 slug를 찾을 수 없습니다: nope" });
+    // resolveHierarchy(nodes, null, { parentId: google, … }) → chainDepth(google)=2, +1 > 2 → demoted 1건 → 409(D2·D12)
+    expect(await reassignAlias(db, RAW, { newInstitution: { name: "X", parentSlug: "google" } }))
+      .toEqual({ ok: false, status: 409, error: DEPTH_EXCEEDED_ERROR });
+    expect(await db.select().from(institutions).where(eq(institutions.slug, "x"))).toEqual([]);
+    expect(await revRows(db, RAW)).toEqual([]);
+    expect(mid.parentId).toBe(root.id);
+  });
+
+  it("상위로 흡수된 기관을 고르면 409 — resolveHierarchy가 못 막는 자리(T4 리뷰 이월)를 API가 닫는다 · 무쓰기", async () => {
+    const db = await createTestDb();
+    const alive = await seedInst(db, { slug: "alphabet" });
+    await seedInst(db, { slug: "dm-old", mergedIntoId: alive.id });
+    await seedAlias(db, RAW, null, "pending");
+
+    expect(await reassignAlias(db, RAW, { newInstitution: { name: "X", parentSlug: "dm-old" } }))
+      .toEqual({ ok: false, status: 409, error: MERGED_PARENT_ERROR });
+    expect(await db.select().from(institutions).where(eq(institutions.slug, "x"))).toEqual([]);
+    expect(await revRows(db, RAW)).toEqual([]);
+  });
+
+  it("parentSlug 생략·null이면 최상위로 만든다", async () => {
+    const db = await createTestDb();
+    await seedAlias(db, RAW, null, "pending");
+    const r = await reassignAlias(db, RAW, { newInstitution: { name: "Fresh Lab" } });
+    expect(r).toMatchObject({ ok: true, slug: "fresh-lab" });
+    const [created] = await db.select().from(institutions).where(eq(institutions.slug, "fresh-lab"));
+    expect(created.parentId).toBeNull();
+  });
+});
+
+describe("aliasRawParam — 경로 왕복(스펙 §6 마지막 문단 · D9)", () => {
+  it("인코드는 한 겹 · 디코드 한 번이면 원문(서버는 재디코드하지 않는다)", () => {
+    for (const raw of ["Google DeepMind, London", "MIT / CSAIL", "50% Institute", "A&B 연구소", "École Normale", "x#y?z"]) {
+      expect(decodeURIComponent(aliasRawParam(raw))).toBe(raw);
+      expect(aliasRawParam(raw)).not.toContain(" ");
+    }
+    // 두 번 디코드는 던진다 — 서버가 decodeURIComponent를 한 번 더 걸면 안 되는 이유의 핀
+    expect(() => decodeURIComponent(decodeURIComponent(aliasRawParam("50% Institute")))).toThrow();
+  });
+});
