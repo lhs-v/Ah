@@ -27,7 +27,7 @@ export const NAV_TABS: NavTab[] = [
   { term: "library", href: "/library", activePrefixes: ["/library"] },
   { term: "graph", href: "/graph", activePrefixes: ["/graph"] },
   // Explore 정면 목적지 = /tasks(Fields가 기본 탭 — LensTabs가 4렌즈 전환 담당).
-  { term: "explore", href: "/tasks", activePrefixes: ["/tasks", "/concepts", "/venues", "/authors"] },
+  { term: "explore", href: "/tasks", activePrefixes: ["/tasks", "/concepts", "/venues", "/authors", "/institutions"] },
   { term: "inbox", href: "/inbox", activePrefixes: ["/inbox"] },
 ];
 

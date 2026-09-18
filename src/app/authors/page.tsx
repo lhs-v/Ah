@@ -78,6 +78,8 @@ export default async function AuthorsPage(props: { searchParams: Promise<{ from?
       <h1 style={{ marginBottom: 4, marginTop: 0 }}>{tFull("authors")}</h1>
       <p style={{ fontSize: 13, marginTop: 0, color: "var(--muted)" }}>
         코퍼스 내 논문 수 기준 상위 10 저자 · 동률은 총 인용 수 우선
+        {" · "}
+        <Link href={withFrom("/institutions", "/authors")} style={{ color: "var(--link)" }}>기관 보기</Link>
       </p>
 
       <section style={{ marginBottom: "2rem" }}>
