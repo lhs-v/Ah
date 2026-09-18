@@ -162,3 +162,14 @@ describe("institutionDetail — 상세 9블록 재료", () => {
     expect((await institutionDetail(db, "google-deepmind"))!.runnerActiveSinceRequest).toBe(true);
   });
 });
+
+describe("authorDetail.affiliationInstitutions — 소속 raw → 기관(기관 스펙 §8)", () => {
+  it("접힌 raw만 · 흡수처 해소 · 기관 아님 판정은 링크 없음", async () => {
+    const db = await createTestDb();
+    await seedInstitutions(db);
+    const a = (await authorDetail(db, "alice-a"))!;
+    expect(a.affiliationInstitutions["Google Brain"]).toEqual({ slug: "google-deepmind", name: "Google DeepMind" });
+    expect(a.affiliationInstitutions["Meta AI"]).toEqual({ slug: "meta", name: "Meta" });
+    expect(a.affiliationInstitutions["Independent Researcher"]).toBeUndefined();
+  });
+});

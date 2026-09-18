@@ -660,6 +660,8 @@ export type AuthorDetail = {
   overlap: { k: number; n: number; undecidable: boolean } | null; // computeOverlap — 스냅샷 없으면 null
   identityRevisions: AuthorIdentityRevisionRow[]; // 원장 최신순
   runnerActiveSinceRequest: boolean; // 상태기 running 재료(author-refresh-state.ts 도크)
+  /** 소속 raw(aliasKey) → 기관 — **접힌 것만**(기관 스펙 §8). 헤더·타임라인이 이 표로만 링크한다. */
+  affiliationInstitutions: Record<string, { slug: string; name: string }>;
 };
 
 /**
@@ -753,6 +755,26 @@ export async function authorDetail(db: Db, slug: string): Promise<AuthorDetail |
     .where(eq(authorIdentityRevisions.authorId, a.id))
     .orderBy(desc(authorIdentityRevisions.createdAt), desc(authorIdentityRevisions.id));
 
+  // 기관 사이클 §8: 소속 문자열 → 기관 링크. **접힌 raw만**(표기 원장이 정본 — 화면이 이름으로 추측하지 않는다).
+  // loadAliasMap이 흡수처까지 해소하므로 흡수된 기관을 가리키는 raw는 흡수처 페이지로 간다.
+  // 키는 aliasKey(D22) — 화면도 같은 키로 조회한다(raw.trim()을 화면에서 다시 적으면 규칙이 두 벌).
+  const aliasMap = await loadAliasMap(db);
+  const rawList = [a.currentAffiliation, latestPaperAffiliation, ...a.s2Affiliations, ...libRows.map((r) => r.affiliation)]
+    .filter((x): x is string => x != null)
+    .map((x) => aliasKey(x));
+  const instIds = [...new Set(rawList.map((r) => aliasMap.get(r)).filter((x): x is string => x != null))];
+  const instRows = instIds.length === 0 ? [] : await db
+    .select({ id: institutions.id, slug: institutions.slug, name: institutions.name })
+    .from(institutions)
+    .where(inArray(institutions.id, instIds));
+  const instById = new Map(instRows.map((r) => [r.id, { slug: r.slug, name: r.name }]));
+  const affiliationInstitutions: Record<string, { slug: string; name: string }> = {};
+  for (const raw of rawList) {
+    const id = aliasMap.get(raw);
+    const meta = id != null ? instById.get(id) : undefined;
+    if (meta) affiliationInstitutions[raw] = meta;
+  }
+
   // 상태기 running(§7): 요청 뒤에 뜬 미완 notes 러너. 요청 전에 뜬 러너는 다른 회차(consumeRunNow가 가드보다
   // 앞이라 그 회차는 플래그를 못 본다 — 스펙 §7 지연 창)라 running으로 세지 않는다.
   let runnerActiveSinceRequest = false;
@@ -781,6 +803,7 @@ export async function authorDetail(db: Db, slug: string): Promise<AuthorDetail |
     description: descriptionFromSections({ description: null }, sections),
     sections,
     libraryPapers, outside, overlap, identityRevisions, runnerActiveSinceRequest,
+    affiliationInstitutions,
   };
 }
 

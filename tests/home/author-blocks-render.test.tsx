@@ -75,6 +75,7 @@ const detail: AuthorDetail = {
   overlap: { k: 1, n: 2, undecidable: false },
   identityRevisions: [],
   runnerActiveSinceRequest: false,
+  affiliationInstitutions: { "Google Brain": { slug: "google-deepmind", name: "Google DeepMind" } },
 };
 const backPath = "/authors/ilya-sutskever";
 
