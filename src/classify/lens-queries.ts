@@ -9,7 +9,7 @@
  * 정렬은 전부 결정론(nulls 명시). 색은 내 Area(myAreas.hue) — 새 색 발명 금지.
  */
 
-import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
   papers,
   paperTasks,
@@ -28,10 +28,17 @@ import {
   authorIdentityRevisions,
   entityRevisions,
   jobRuns,
+  institutions,
+  institutionAliases,
+  institutionAliasRevisions,
+  paperInstitutions,
   AUTHOR_ENTITY_MIN_PAPERS,
+  INSTITUTION_VERIFY_MAX_ATTEMPTS,
   type AuthorLink,
   type AuthorProfileSnapshot,
   type AuthorPaperSnap,
+  type InstitutionLink,
+  type InstitutionProfileSnapshot,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
 import {
@@ -39,6 +46,9 @@ import {
 } from "@/classify/entity-description";
 import { computeOverlap } from "@/verify/author/local-evidence";
 import { MISC_AREA } from "@/classify/my-areas";
+import { aliasKey, loadAliasMap } from "@/institutions/rebuild";
+import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
+import { institutionTrajectory } from "@/institutions/trajectory";
 
 // S-Task C2: 미매핑 폴백 색은 my-areas.ts MISC_AREA(팔레트 소유자)에서 파생 — 리터럴 사본 제거.
 const MISC_HUE = MISC_AREA.hue;
@@ -772,4 +782,89 @@ export async function authorDetail(db: Db, slug: string): Promise<AuthorDetail |
     sections,
     libraryPapers, outside, overlap, identityRevisions, runnerActiveSinceRequest,
   };
+}
+
+// ── 기관 렌즈(/institutions) — 기관 스펙 §8 ────────────────────────────────
+// 저자 블록과 같은 계약: 목록은 카드 재료, 상세는 9블록 재료를 **한 함수에서** 모아 페이지가 조립만 하게 한다.
+// "저자 수"의 정의를 여기 한 번 못박는다: paper_authors.affiliation이 이 기관으로 접힌 distinct 저자
+// (loadAliasMap이 흡수처까지 해소한다 — T3). authors.current_affiliation 층은 "지금 어디"라 편수와 축이 달라
+// 합치지 않는다 — 상세 저자 표가 "→ 현재 X"로 따로 말하는 것이 그 층의 자리다.
+// 원장 키는 T3 aliasKey 한 벌(D22) — 여기서 raw.trim()을 다시 적으면 키 규칙이 두 벌이 된다.
+
+export type InstitutionListItem = {
+  institutionId: string;
+  slug: string;
+  name: string;
+  parentId: string | null; // collapseToParent(T3)의 parentOf 맵 재료 — 소형 그래프 "상위로 접기"
+  parentSlug: string | null;
+  parentName: string | null;
+  paperCount: number; // paper_institutions 링크 수
+  authorCount: number;
+  latestYear: string | null;
+  profileCheckedAt: Date | null;
+  refreshRequestedAt: Date | null;
+  verifyAttempts: number;
+};
+
+/** 흡수되지 않은 기관 전량, 편수 내림 → 이름 오름(결정론). 편수 0 기관도 준다 — 씨앗만 선 기관이
+ *  목록에서 사라지면 승격 회차 뒤 "왜 안 보이나"를 화면이 답할 수 없다(페이지가 0편 묶음을 접어 둔다). */
+export async function institutionList(db: Db): Promise<InstitutionListItem[]> {
+  const rows = await db.select().from(institutions);
+  const byId = new Map(rows.map((r) => [r.id, r]));
+
+  const linkRows = await db
+    .select({ institutionId: paperInstitutions.institutionId, publicationDate: papers.publicationDate })
+    .from(paperInstitutions)
+    .innerJoin(papers, eq(papers.id, paperInstitutions.paperId));
+  const paperAgg = new Map<string, { n: number; latest: string | null }>();
+  for (const l of linkRows) {
+    const cur = paperAgg.get(l.institutionId) ?? { n: 0, latest: null };
+    cur.n += 1;
+    const y = l.publicationDate?.slice(0, 4) ?? null;
+    if (y != null && (cur.latest == null || y > cur.latest)) cur.latest = y;
+    paperAgg.set(l.institutionId, cur);
+  }
+
+  // 저자 수 — 별칭 원장으로 접은 뒤 distinct(TS 집계, N+1 금지). affiliation 전량은 5천 행 규모(실측 §2)라 안전.
+  const aliasMap = await loadAliasMap(db);
+  const affRows = await db
+    .select({ authorId: paperAuthors.authorId, affiliation: paperAuthors.affiliation })
+    .from(paperAuthors)
+    .where(isNotNull(paperAuthors.affiliation));
+  const authorAgg = new Map<string, Set<string>>();
+  for (const r of affRows) {
+    const id = aliasMap.get(aliasKey(r.affiliation ?? ""));
+    if (id == null) continue;
+    const set = authorAgg.get(id) ?? new Set<string>();
+    set.add(r.authorId);
+    authorAgg.set(id, set);
+  }
+
+  return rows
+    .filter((r) => r.mergedIntoId == null)
+    .map((r) => {
+      const parent = r.parentId != null ? byId.get(r.parentId) ?? null : null;
+      const agg = paperAgg.get(r.id);
+      return {
+        institutionId: r.id, slug: r.slug, name: r.name,
+        parentId: r.parentId, parentSlug: parent?.slug ?? null, parentName: parent?.name ?? null,
+        paperCount: agg?.n ?? 0, authorCount: authorAgg.get(r.id)?.size ?? 0, latestYear: agg?.latest ?? null,
+        profileCheckedAt: r.profileCheckedAt, refreshRequestedAt: r.profileRefreshRequestedAt,
+        verifyAttempts: r.verifyAttempts,
+      };
+    })
+    .sort((a, b) => b.paperCount - a.paperCount || a.name.localeCompare(b.name));
+}
+
+/** 승격 회차 진행 한 줄(스펙 §11 운영 — "pending 수 실측"을 화면이 답한다). 상한은 schema 상수(D21). */
+export async function institutionAliasSummary(db: Db): Promise<{ pending: number; failed: number; notInstitution: number }> {
+  const rows = await db
+    .select({ source: institutionAliases.source, institutionId: institutionAliases.institutionId, verifyAttempts: institutionAliases.verifyAttempts })
+    .from(institutionAliases);
+  let pending = 0, failed = 0, notInstitution = 0;
+  for (const r of rows) {
+    if (r.source === "pending") { if (r.verifyAttempts >= INSTITUTION_VERIFY_MAX_ATTEMPTS) failed += 1; else pending += 1; }
+    else if (r.source === "llm" && r.institutionId == null) notInstitution += 1;
+  }
+  return { pending, failed, notInstitution };
 }
