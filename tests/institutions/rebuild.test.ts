@@ -1,0 +1,124 @@
+// tests/institutions/rebuild.test.ts
+import { describe, it, expect } from "vitest";
+import { eq } from "drizzle-orm";
+import { createTestDb } from "../helpers/db";
+import { institutionAliases, paperInstitutions } from "@/db/schema";
+import {
+  aliasDisplayName, loadAliasMap, loadInstitutionsById, rebuildPaperInstitutions, resolveMerged,
+} from "@/institutions/rebuild";
+import { linkAuthor, seedAlias, seedAuthorRow, seedInstitution, seedPaper } from "./fixture";
+
+const rows = async (db: Awaited<ReturnType<typeof createTestDb>>) =>
+  (await db.select().from(paperInstitutions))
+    .map((r) => ({ paperId: r.paperId, institutionId: r.institutionId, via: r.via, authorCount: r.authorCount }))
+    .sort((a, b) => (a.paperId + a.institutionId).localeCompare(b.paperId + b.institutionId));
+
+describe("rebuildPaperInstitutions — 파생 링크 전량 재생성(§3.4·§7)", () => {
+  it("author_affiliation: 같은 논문·같은 기관 저자 수를 author_count로 누적 · 두 번 돌려도 동일(결정론)", async () => {
+    const db = await createTestDb();
+    const g = await seedInstitution(db, "google");
+    await seedAlias(db, "Google", g);
+    await seedAlias(db, "Google Research", g);
+    const p = await seedPaper(db, { title: "P1", date: "2023-01-01" });
+    const a1 = await seedAuthorRow(db, "a1");
+    const a2 = await seedAuthorRow(db, "a2");
+    const a3 = await seedAuthorRow(db, "a3");
+    await linkAuthor(db, p, a1, 0, "Google");
+    await linkAuthor(db, p, a2, 1, " Google Research ");   // trim만으로 원장 raw와 조인된다
+    await linkAuthor(db, p, a3, 2, "Nowhere Inst");        // 원장에 없음 → 링크 없음
+    const r1 = await rebuildPaperInstitutions(db);
+    const first = await rows(db);
+    const r2 = await rebuildPaperInstitutions(db);
+    expect(r1).toEqual({ links: 1 });
+    expect(r2).toEqual(r1);
+    expect(first).toEqual([{ paperId: p, institutionId: g, via: "author_affiliation", authorCount: 2 }]);
+    expect(await rows(db)).toEqual(first);
+  });
+
+  it("DELETE 전량 + INSERT — 원천에서 사라진 링크(고아 행)는 남지 않는다", async () => {
+    const db = await createTestDb();
+    const g = await seedInstitution(db, "google");
+    const p = await seedPaper(db, { title: "P", date: "2023-01-01" });
+    await db.insert(paperInstitutions).values({ paperId: p, institutionId: g, via: "paper_org", authorCount: 0 }); // 원천 없는 잔재
+    await rebuildPaperInstitutions(db);
+    expect(await rows(db)).toEqual([]);
+  });
+
+  it("재지정 뒤 반영 — aliases.institution_id를 바꾸고 재구축하면 링크가 옮겨간다(재구축은 aliases를 읽기만)", async () => {
+    const db = await createTestDb();
+    const g = await seedInstitution(db, "google");
+    const m = await seedInstitution(db, "meta");
+    await seedAlias(db, "FAIR", g); // 오접
+    const p = await seedPaper(db, { title: "P", date: "2023-01-01" });
+    const a = await seedAuthorRow(db, "a");
+    await linkAuthor(db, p, a, 0, "FAIR");
+    await rebuildPaperInstitutions(db);
+    expect((await rows(db))[0].institutionId).toBe(g);
+    await db.update(institutionAliases).set({ institutionId: m, source: "manual" }).where(eq(institutionAliases.raw, "FAIR"));
+    await rebuildPaperInstitutions(db);
+    expect(await rows(db)).toEqual([{ paperId: p, institutionId: m, via: "author_affiliation", authorCount: 1 }]);
+  });
+
+  it("paper_org 보조 규칙 — 그 논문에 author_affiliation 링크가 하나도 없을 때만 papers.org를 보탠다(author_count 0)", async () => {
+    const db = await createTestDb();
+    const g = await seedInstitution(db, "google");
+    const dm = await seedInstitution(db, "google-deepmind", { parentId: g });
+    await seedAlias(db, "Google", g, { layer: "paper_org" });
+    await seedAlias(db, "Google DeepMind", dm);
+    // 세밀한 값이 있는 논문: org=Google은 무시된다(모기업 수준이 세밀한 값을 덮지 않게)
+    const p1 = await seedPaper(db, { title: "P1", date: "2023-01-01", org: "Google" });
+    const a = await seedAuthorRow(db, "a");
+    await linkAuthor(db, p1, a, 0, "Google DeepMind");
+    // 저자 소속이 하나도 안 접힌 논문: org로 보탠다
+    const p2 = await seedPaper(db, { title: "P2", date: "2023-01-01", org: "Google" });
+    await linkAuthor(db, p2, a, 0, "Unknown Lab");
+    // org도 미접힘 → 링크 없음
+    await seedPaper(db, { title: "P3", date: "2023-01-01", org: "Nowhere" });
+    await rebuildPaperInstitutions(db);
+    expect(await rows(db)).toEqual([
+      { paperId: p1, institutionId: dm, via: "author_affiliation", authorCount: 1 },
+      { paperId: p2, institutionId: g, via: "paper_org", authorCount: 0 },
+    ].sort((x, y) => (x.paperId + x.institutionId).localeCompare(y.paperId + y.institutionId)));
+  });
+
+  it("흡수처 접힘 — merged_into 기관은 링크에 남지 않고 흡수처로 합산된다(사슬도 끝까지)", async () => {
+    const db = await createTestDb();
+    const meta = await seedInstitution(db, "meta");
+    const fair = await seedInstitution(db, "fair", { mergedIntoId: meta });
+    const old = await seedInstitution(db, "facebook-ai", { mergedIntoId: fair }); // old → fair → meta
+    await seedAlias(db, "FAIR", fair);
+    await seedAlias(db, "Facebook AI", old);
+    await seedAlias(db, "Meta AI", meta);
+    const p = await seedPaper(db, { title: "P", date: "2023-01-01" });
+    const a1 = await seedAuthorRow(db, "a1"); const a2 = await seedAuthorRow(db, "a2"); const a3 = await seedAuthorRow(db, "a3");
+    await linkAuthor(db, p, a1, 0, "FAIR");
+    await linkAuthor(db, p, a2, 1, "Facebook AI");
+    await linkAuthor(db, p, a3, 2, "Meta AI");
+    await rebuildPaperInstitutions(db);
+    expect(await rows(db)).toEqual([{ paperId: p, institutionId: meta, via: "author_affiliation", authorCount: 3 }]);
+    const map = await loadAliasMap(db);
+    expect([map.get("FAIR"), map.get("Facebook AI"), map.get("Meta AI")]).toEqual([meta, meta, meta]);
+  });
+
+  it("resolveMerged — 순환은 자기 자신에서 멈춘다(가드는 apply·API가 강제 — 여기선 무한 루프만 방어)", () => {
+    const m = new Map<string, string | null>([["a", "b"], ["b", "a"]]);
+    expect(resolveMerged("a", m)).toBe("b");
+    expect(resolveMerged("c", m)).toBe("c");
+  });
+
+  it("aliasDisplayName — 상위 있으면 상위 name · 없으면 자기 name · 미접힘·institution_id null은 raw trim", async () => {
+    const db = await createTestDb();
+    const g = await seedInstitution(db, "google", { name: "Google" });
+    const dm = await seedInstitution(db, "google-deepmind", { name: "Google DeepMind", parentId: g });
+    const ai2 = await seedInstitution(db, "ai2", { name: "Allen Institute for AI" });
+    await seedAlias(db, "DeepMind", dm);
+    await seedAlias(db, "AI2", ai2);
+    await seedAlias(db, "Independent", null, { source: "llm" }); // 기관 아님 판정
+    const insts = await loadInstitutionsById(db);
+    const map = await loadAliasMap(db, insts);
+    expect(aliasDisplayName(map, insts, "DeepMind")).toBe("Google");
+    expect(aliasDisplayName(map, insts, " AI2 ")).toBe("Allen Institute for AI");
+    expect(aliasDisplayName(map, insts, "Independent")).toBe("Independent");
+    expect(aliasDisplayName(map, insts, "  Oxford University  ")).toBe("Oxford University");
+  });
+});

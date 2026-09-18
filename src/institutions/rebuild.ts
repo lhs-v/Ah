@@ -1,0 +1,111 @@
+/**
+ * 기관 파생 재구축(기관 스펙 §3.4·§7) — paper_institutions의 **유일한 원천**. 별칭이 바뀌는 모든 경로
+ * (applySeedAliases·승격 apply·재지정·되돌리기·주간 재수확 뒤)가 같은 트랜잭션에서 통째로 다시 만든다.
+ * 증분 갱신 없음. 결정론(같은 aliases·paper_authors·papers.org → 같은 행 집합·같은 INSERT 순서).
+ * 재구축은 aliases를 **읽기만** 한다 — 사용자·LLM 결정은 aliases에만 산다(§12 위험 3).
+ *
+ * 키 규칙: institution_aliases.raw는 전처리 **전** 원문을 trim만 한 값(§3.2) — 원천 문자열과의 조인도
+ * aliasKey(= trim) 하나로만 한다. 여기서 preprocess를 쓰면 pk와 조인 키가 갈라져 재구축이 비결정론이 된다.
+ * 흡수(merged_into)는 사슬 끝까지 따라가 흡수처로 접는다(§3.1 D3 — 합병은 이동으로 세지 않는다).
+ */
+import { isNotNull } from "drizzle-orm";
+import { institutionAliases, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
+import type { Db } from "@/db/client";
+
+export type InstitutionRow = Pick<typeof institutions.$inferSelect, "id" | "slug" | "name" | "parentId" | "mergedIntoId">;
+
+/** 원천 문자열 → 원장 pk. trim 외 아무것도 하지 않는다(위 헤더). 빈 문자열은 호출자가 거른다. */
+export const aliasKey = (raw: string): string => raw.trim();
+
+/** merged_into 사슬의 끝. 순환·미지 id는 그 자리에서 멈춘다(깊이·순환 가드는 apply·API 몫 — 여기선 무한 루프 방어만). */
+export function resolveMerged(id: string, mergedInto: Map<string, string | null>): string {
+  let cur = id;
+  const seen = new Set<string>([id]);
+  for (;;) {
+    const next = mergedInto.get(cur);
+    if (next == null || seen.has(next)) return cur;
+    seen.add(next);
+    cur = next;
+  }
+}
+
+export async function loadInstitutionsById(db: Db): Promise<Map<string, InstitutionRow>> {
+  const rows = await db
+    .select({ id: institutions.id, slug: institutions.slug, name: institutions.name, parentId: institutions.parentId, mergedIntoId: institutions.mergedIntoId })
+    .from(institutions);
+  return new Map(rows.map((r) => [r.id, r] as const));
+}
+
+/** raw → 최종 institutionId(흡수처 해소). institution_id null 행("기관 아님"·pending)은 맵에 없다. */
+export async function loadAliasMap(db: Db, institutionsById?: Map<string, InstitutionRow>): Promise<Map<string, string>> {
+  const insts = institutionsById ?? (await loadInstitutionsById(db));
+  const mergedInto = new Map([...insts.values()].map((i) => [i.id, i.mergedIntoId] as const));
+  const rows = await db
+    .select({ raw: institutionAliases.raw, institutionId: institutionAliases.institutionId })
+    .from(institutionAliases)
+    .where(isNotNull(institutionAliases.institutionId));
+  const map = new Map<string, string>();
+  for (const r of rows) map.set(r.raw, resolveMerged(r.institutionId!, mergedInto));
+  return map;
+}
+
+type LinkRow = typeof paperInstitutions.$inferInsert;
+const cmpStr = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * DELETE 전량 + INSERT. 호출자가 트랜잭션 안에서 부르면(승격 apply·재지정·되돌리기) drizzle이 savepoint로
+ * 중첩하고, 밖에서 부르면 여기서 한 트랜잭션을 연다 — 어느 쪽이든 링크가 비어 보이는 순간은 없다.
+ */
+export async function rebuildPaperInstitutions(db: Db): Promise<{ links: number }> {
+  const aliasMap = await loadAliasMap(db);
+  const paRows = await db
+    .select({ paperId: paperAuthors.paperId, affiliation: paperAuthors.affiliation })
+    .from(paperAuthors)
+    .where(isNotNull(paperAuthors.affiliation));
+  const orgRows = await db
+    .select({ id: papers.id, org: papers.org })
+    .from(papers)
+    .where(isNotNull(papers.org));
+
+  // ① paper_authors.affiliation → (paper, inst) author_count 누적(via author_affiliation)
+  const byPaper = new Map<string, Map<string, number>>();
+  for (const r of paRows) {
+    const instId = aliasMap.get(aliasKey(r.affiliation!));
+    if (!instId) continue;
+    let m = byPaper.get(r.paperId);
+    if (!m) { m = new Map(); byPaper.set(r.paperId, m); }
+    m.set(instId, (m.get(instId) ?? 0) + 1);
+  }
+  const rows: LinkRow[] = [];
+  for (const [paperId, m] of byPaper) {
+    for (const [institutionId, authorCount] of m) rows.push({ paperId, institutionId, via: "author_affiliation", authorCount });
+  }
+  // ② papers.org는 그 논문에 author_affiliation 링크가 **하나도 없을 때만**(모기업 수준 값이 세밀한 값을 덮지 않게)
+  for (const p of orgRows) {
+    if (byPaper.has(p.id)) continue;
+    const instId = aliasMap.get(aliasKey(p.org!));
+    if (!instId) continue;
+    rows.push({ paperId: p.id, institutionId: instId, via: "paper_org", authorCount: 0 });
+  }
+  // ③ INSERT 순서 고정(결정론 핀 — Map 순회 순서는 원천 행 순서에 묶여 있어 정렬로 끊는다)
+  rows.sort((a, b) => cmpStr(a.paperId, b.paperId) || cmpStr(a.institutionId, b.institutionId));
+
+  await db.transaction(async (tx) => {
+    await tx.delete(paperInstitutions);
+    if (rows.length) await tx.insert(paperInstitutions).values(rows);
+  });
+  return { links: rows.length };
+}
+
+/**
+ * 표시 이름 — /graph extractOrgs(query2.ts)가 구 normalizeOrg 대신 소비(§7 "별칭 규칙 한 벌"). 상위(모기업)가 있으면
+ * 상위 name(그래프 표시는 지금처럼 모기업 수준), 없으면 자기 name, 원장에 없거나 "기관 아님"이면 raw trim.
+ */
+export function aliasDisplayName(aliasMap: Map<string, string>, institutionsById: Map<string, InstitutionRow>, raw: string): string {
+  const key = aliasKey(raw);
+  const id = aliasMap.get(key);
+  const inst = id ? institutionsById.get(id) : undefined;
+  if (!inst) return key;
+  const parent = inst.parentId ? institutionsById.get(inst.parentId) : undefined;
+  return parent?.name ?? inst.name;
+}
