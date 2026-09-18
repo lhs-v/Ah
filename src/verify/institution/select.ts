@@ -1,0 +1,76 @@
+/**
+ * 기관 검증기 — 선별(기관 스펙 §5.2). `Verifier.select` 구현체 — **순수 읽기·결정론**(저자 select.ts 동형).
+ * auto 2버킷은 항상 [](기관엔 어휘 일치·거절 명부가 없다). verify 버킷은 셋을 이어 붙인다(limit은 verify만):
+ *   1. 승격 — aliases.source='pending' ∧ verify_attempts<3을 raw **코드유닛 asc**로 정렬해 INSTITUTION_PROMOTE_BATCH(20)씩 묶음.
+ *      묶음 1 = 호출 1 = 예산 1. batchId는 묶음 내용의 sha1 앞 8자(같은 묶음이면 회차가 달라도 같은 id — 원장 evidence·로그 ref 대조).
+ *      정렬을 SQL이 아니라 JS에서 하는 이유: raw는 임의 문자열(공백·대소문자·비라틴)이라 DB collation과 코드유닛이 갈릴 수 있다 — 결정론이 우선.
+ *   2. 갱신 — checked ∧ requested ∧ merged null ∧ attempts<3, requested asc → slug asc → refresh
+ *   3. 최초 — 서재 편수(paper_institutions) ≥ INSTITUTION_ENTITY_MIN_PAPERS ∧ checked null ∧ merged null ∧ attempts<3, 편수 desc → slug asc → initial
+ * 3편 도달 자동 편입 = 매 select의 카운트(별도 플래그 없음). 같은 기관이 2·3에 동시 만족하면 앞 버킷만(id dedup — 마커상 동시 만족은
+ * 불가하지만 방어). `verify_attempts < INSTITUTION_VERIFY_MAX_ATTEMPTS`가 세 버킷 공통(aliases·institutions 각자 카운터 — §5.6) —
+ * 상수는 schema.ts 한 원천(D21: T6 별칭 표 배지 "자동 처리 3회 실패"·institutionAliasSummary가 같은 값을 import. 여기 재선언 금지).
+ */
+import { createHash } from "node:crypto";
+import { and, asc, desc, eq, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { INSTITUTION_ENTITY_MIN_PAPERS, INSTITUTION_PROMOTE_BATCH, INSTITUTION_VERIFY_MAX_ATTEMPTS, institutionAliases, institutions, paperInstitutions } from "@/db/schema";
+import type { Db } from "@/db/client";
+import type { VerifierSelection } from "@/verify/verifier";
+
+export type InstitutionTarget =
+  | { mode: "promote"; batchId: string; raws: string[] }
+  | { mode: "initial" | "refresh"; institutionId: string; slug: string; libraryPaperCount: number };
+export type PromoteTarget = Extract<InstitutionTarget, { mode: "promote" }>;
+export type ProfileTarget = Extract<InstitutionTarget, { mode: "initial" | "refresh" }>;
+
+const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+export function promoteBatchId(raws: readonly string[]): string {
+  return `promote-${createHash("sha1").update(raws.join("\n")).digest("hex").slice(0, 8)}`;
+}
+
+/** 서재 편수 — 상관 서브쿼리(paper_institutions 카운트). 최초 버킷 술어·정렬·반환 셋 다 이 식. */
+const libraryCount = sql<number>`(select count(*) from ${paperInstitutions} where ${paperInstitutions.institutionId} = ${institutions.id})`;
+
+export async function selectInstitutionTargets(db: Db, limit: number): Promise<VerifierSelection<InstitutionTarget>> {
+  // ① 승격 묶음
+  const pending = await db.select({ raw: institutionAliases.raw }).from(institutionAliases)
+    .where(and(eq(institutionAliases.source, "pending"), lt(institutionAliases.verifyAttempts, INSTITUTION_VERIFY_MAX_ATTEMPTS)));
+  const raws = pending.map((r) => r.raw).sort(byCodeUnit);
+  const batches: InstitutionTarget[] = [];
+  for (let i = 0; i < raws.length; i += INSTITUTION_PROMOTE_BATCH) {
+    const chunk = raws.slice(i, i + INSTITUTION_PROMOTE_BATCH);
+    batches.push({ mode: "promote", batchId: promoteBatchId(chunk), raws: chunk });
+  }
+
+  // ②③ 프로필
+  const cols = { id: institutions.id, slug: institutions.slug, libraryPaperCount: sql<number>`(${libraryCount})::int` };
+  const attemptsOk = lt(institutions.verifyAttempts, INSTITUTION_VERIFY_MAX_ATTEMPTS);
+  const notMerged = isNull(institutions.mergedIntoId);
+  const refreshRows = await db.select(cols).from(institutions)
+    .where(and(isNotNull(institutions.profileCheckedAt), isNotNull(institutions.profileRefreshRequestedAt), notMerged, attemptsOk))
+    .orderBy(asc(institutions.profileRefreshRequestedAt), asc(institutions.slug));
+  const initialRows = await db.select(cols).from(institutions)
+    .where(and(sql`${libraryCount} >= ${INSTITUTION_ENTITY_MIN_PAPERS}`, isNull(institutions.profileCheckedAt), notMerged, attemptsOk))
+    .orderBy(desc(libraryCount), asc(institutions.slug));
+
+  const seen = new Set<string>();
+  const profiles: InstitutionTarget[] = [];
+  for (const [rows, mode] of [[refreshRows, "refresh"], [initialRows, "initial"]] as const) {
+    for (const r of rows) {
+      if (seen.has(r.id)) continue;
+      seen.add(r.id);
+      profiles.push({ mode, institutionId: r.id, slug: r.slug, libraryPaperCount: Number(r.libraryPaperCount) });
+    }
+  }
+  return { autoApprove: [], autoReject: [], verify: [...batches, ...profiles].slice(0, Math.max(0, limit)) };
+}
+
+/** /status "기관 승격 대기 n · 프로필 대기 n" 카드 재료(T7 소비) — promote는 **표기 수**(사람이 훑을 양 — 묶음 수 아님), profile은 기관 수.
+ *  D4: 남은 호출 수는 T7 카드 hint가 `Math.ceil(promote / INSTITUTION_PROMOTE_BATCH)`로 말한다 — 여기서 묶음 수를 따로 내지 않는다. */
+export async function countInstitutionVerifyTargets(db: Db): Promise<{ promote: number; profile: number }> {
+  const { verify } = await selectInstitutionTargets(db, Number.MAX_SAFE_INTEGER);
+  let promote = 0;
+  let profile = 0;
+  for (const x of verify) { if (x.mode === "promote") promote += x.raws.length; else profile++; }
+  return { promote, profile };
+}
