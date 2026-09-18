@@ -7,27 +7,7 @@ import type { Db } from "@/db/client";
 // G-1: 미분류 폴백은 query2(지도 노드)와 같은 상수를 먹는다 — 규칙이 두 곳에서 갈라지지 않게.
 import { MISC_AREA } from "@/classify/my-areas";
 
-// ---------------------------------------------------------------------------
-// normalizeOrg — 소속 기관 별칭 정규화 (폴백 체인에서 호출)
-// 검사 순서가 중요: deepmind를 google보다 먼저 검사해야 오분류 방지.
-// ---------------------------------------------------------------------------
-export function normalizeOrg(raw: string): string {
-  const s = raw.toLowerCase();
-  // deepmind는 google 포함 문자열보다 먼저
-  if (s.includes("deepmind")) return "DeepMind";
-  if (s.includes("google")) return "Google";
-  if (s.includes("meta") || s.includes("facebook")) return "Meta";
-  if (s.includes("microsoft")) return "Microsoft";
-  if (s.includes("openai")) return "OpenAI";
-  if (s.includes("anthropic")) return "Anthropic";
-  if (s.includes("stanford")) return "Stanford";
-  if (s.includes("uc berkeley") || s.includes("berkeley")) return "UC Berkeley";
-  // MIT: 단어 경계 — "mit" 토큰이 독립 단어로 존재해야 함
-  if (/\bmit\b/i.test(raw)) return "MIT";
-  if (s.includes("carnegie") || s.includes("cmu")) return "CMU";
-  if (s.includes("tsinghua")) return "Tsinghua";
-  return raw.trim();
-}
+// (구 normalizeOrg 별칭 사슬은 기관 사이클 §7에서 institution_aliases 원장으로 흡수 — institutions/rebuild.ts aliasDisplayName.)
 
 // ---------------------------------------------------------------------------
 // 통계 타입

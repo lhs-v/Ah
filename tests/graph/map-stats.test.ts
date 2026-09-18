@@ -2,42 +2,8 @@ import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { papers, citations, paperReception, paperReferences, paperTasks, tasks, areas, myAreas, taskAreaMap } from "@/db/schema";
-import { computeMapStats, normalizeOrg } from "@/graph/map-stats";
+import { computeMapStats } from "@/graph/map-stats";
 import { seedMyAreas } from "@/classify/my-areas";
-
-// ---------------------------------------------------------------------------
-// normalizeOrg 순수 함수 단위 테스트
-// ---------------------------------------------------------------------------
-describe("normalizeOrg — 별칭 정규화", () => {
-  it("google → Google", () => expect(normalizeOrg("Google Brain")).toBe("Google"));
-  it("deepmind이 Google보다 먼저 매핑 — Google로 오분류되지 않음", () => {
-    expect(normalizeOrg("DeepMind")).toBe("DeepMind");
-    expect(normalizeOrg("google deepmind")).toBe("DeepMind"); // 두 키워드 공존시 deepmind 우선
-  });
-  it("meta|facebook → Meta", () => {
-    expect(normalizeOrg("Meta AI Research")).toBe("Meta");
-    expect(normalizeOrg("Facebook AI")).toBe("Meta");
-  });
-  it("microsoft → Microsoft", () => expect(normalizeOrg("Microsoft Research")).toBe("Microsoft"));
-  it("openai → OpenAI", () => expect(normalizeOrg("OpenAI")).toBe("OpenAI"));
-  it("anthropic → Anthropic", () => expect(normalizeOrg("Anthropic PBC")).toBe("Anthropic"));
-  it("stanford → Stanford", () => expect(normalizeOrg("Stanford University")).toBe("Stanford"));
-  it("berkeley|uc berkeley → UC Berkeley", () => {
-    expect(normalizeOrg("UC Berkeley")).toBe("UC Berkeley");
-    expect(normalizeOrg("Berkeley AI Research")).toBe("UC Berkeley");
-  });
-  it("mit (단어 경계) → MIT", () => {
-    expect(normalizeOrg("MIT CSAIL")).toBe("MIT");
-    // 'mit'을 포함하는 다른 단어는 매핑 안 함
-    expect(normalizeOrg("Committees")).toBe("Committees");
-  });
-  it("carnegie|cmu → CMU", () => {
-    expect(normalizeOrg("Carnegie Mellon University")).toBe("CMU");
-    expect(normalizeOrg("CMU Language Technologies")).toBe("CMU");
-  });
-  it("tsinghua → Tsinghua", () => expect(normalizeOrg("Tsinghua University")).toBe("Tsinghua"));
-  it("미매칭 → 원문 trim", () => expect(normalizeOrg("  Oxford University  ")).toBe("Oxford University"));
-});
 
 // ---------------------------------------------------------------------------
 // computeMapStats DB 통합 테스트
