@@ -1,0 +1,194 @@
+// 기관 검증기 인입(기관 스펙 §5.5·§5.6) — 한 트랜잭션·첫 문장 가드 UPDATE·existing/new/skip·강등·원장 행·재구축·프로필 마커 전이.
+import { describe, it, expect, beforeEach } from "vitest";
+import { asc, eq } from "drizzle-orm";
+import { createTestDb, type TestDb } from "../helpers/db";
+import { entityRevisions, entitySections, institutionAliasRevisions, institutionAliases, institutions, paperInstitutions } from "@/db/schema";
+import { selectInstitutionTargets, type PromoteTarget, type ProfileTarget } from "@/verify/institution/select";
+import type { InstitutionDecision, InstitutionVerdict } from "@/verify/institution/parse";
+import { applyInstitutionVerdict, noteInstitutionAttempt } from "@/verify/institution/apply";
+import { INSTITUTION_PROFILE_VERSION } from "@/verify/institution/prompt";
+import { seedAffiliatedPaper, seedLibraryInstitution, seedPendingRaw } from "./institution-fixture";
+
+let db: TestDb;
+beforeEach(async () => { db = await createTestDb(); });
+const t = (iso: string) => new Date(iso);
+const httpOk = async () => true;
+async function promoteTarget(): Promise<PromoteTarget> {
+  const f = (await selectInstitutionTargets(db, 50)).verify.find((x): x is PromoteTarget => x.mode === "promote");
+  if (!f) throw new Error("승격 묶음 없음");
+  return f;
+}
+async function profileTarget(slug: string): Promise<ProfileTarget> {
+  const f = (await selectInstitutionTargets(db, 50)).verify.find((x): x is ProfileTarget => x.mode !== "promote" && x.slug === slug);
+  if (!f) throw new Error(`선별에 대상 없음: ${slug}`);
+  return f;
+}
+const dec = (raw: string, action: InstitutionDecision["action"], over: Partial<InstitutionDecision> = {}): InstitutionDecision =>
+  ({ raw, action, slug: null, name: null, parent: null, mergedInto: null, reason: `r:${raw}`, ...over });
+const promote = (decisions: InstitutionDecision[], dropped = 0): InstitutionVerdict => ({ mode: "promote", decisions, dropped });
+const profile = (mode: "initial" | "refresh", over: Partial<Extract<InstitutionVerdict, { mode: "initial" | "refresh" }>> = {}): InstitutionVerdict => ({
+  mode, sections: { definition: { text: "어떤 곳 본문", reason: "첫 프로필" }, usage: { text: "궤적 본문", reason: "첫 궤적" } },
+  links: [{ kind: "homepage", url: "https://alive.org", reason: "공식" }, { kind: "github", url: "https://dead.org", reason: "죽음" }], changes: [], ...over,
+});
+const alias = async (raw: string) => (await db.select().from(institutionAliases).where(eq(institutionAliases.raw, raw)))[0];
+const inst = async (slug: string) => (await db.select().from(institutions).where(eq(institutions.slug, slug)))[0];
+const ledger = async (raw: string) => db.select().from(institutionAliasRevisions).where(eq(institutionAliasRevisions.raw, raw)).orderBy(asc(institutionAliasRevisions.createdAt));
+const links = async () => db.select().from(paperInstitutions);
+
+describe("promote — 가드·판정별 인입·재구축(§5.5)", () => {
+  it("🔴 가드 0행: 선별 뒤 사람이 전부 재지정(manual)하면 failed · institutions·원장·링크 무쓰기", async () => {
+    await seedPendingRaw(db, "Google Brain");
+    const target = await promoteTarget();
+    await db.update(institutionAliases).set({ source: "manual" }).where(eq(institutionAliases.raw, "Google Brain"));
+    const r = await applyInstitutionVerdict(db, target, promote([dec("Google Brain", "new", { name: "Google Brain" })]), { httpCheck: httpOk });
+    expect(r.outcome).toBe("failed"); expect(r.failReason).toContain("사람 우선"); expect(r.cards).toBe(0);
+    expect(await db.select().from(institutions)).toEqual([]);
+    expect(await ledger("Google Brain")).toEqual([]);
+  });
+  it("existing/new/skip: alias 전이(llm·decided_at·institution_id) · new INSTERT(parent 기존 slug) · 원장 행(promote|skip, actor llm, evidence.batchId) · 재구축 반영 · outcome promoted·집계", async () => {
+    const g = await seedLibraryInstitution(db, "google", { name: "Google", papers: 0 });
+    await seedPendingRaw(db, "Google Brain"); await seedPendingRaw(db, "DeepMind Ltd", { layer: "paper_org" }); await seedPendingRaw(db, "Independent Researcher");
+    const { paperId } = await seedAffiliatedPaper(db, "p1", "Google Brain");
+    const target = await promoteTarget();
+    const r = await applyInstitutionVerdict(db, target, promote([
+      dec("Google Brain", "existing", { slug: "google" }),
+      dec("DeepMind Ltd", "new", { name: "Google DeepMind", parent: "google" }),
+      dec("Independent Researcher", "skip"),
+    ]), { httpCheck: httpOk });
+    expect(r).toMatchObject({ outcome: "promoted", slug: target.batchId, cards: 3, mode: "promote", existing: 1, created: 1, skipped: 1, demoted: 0, requeued: 0, omitted: 0 });
+    const gb = await alias("Google Brain");
+    expect(gb.source).toBe("llm"); expect(gb.institutionId).toBe(g.id); expect(gb.decidedAt).not.toBeNull();
+    const dm = await inst("google-deepmind");
+    expect(dm.name).toBe("Google DeepMind"); expect(dm.parentId).toBe(g.id); expect(dm.mergedIntoId).toBeNull(); expect(dm.profileCheckedAt).toBeNull();
+    expect((await alias("DeepMind Ltd")).institutionId).toBe(dm.id);
+    const ir = await alias("Independent Researcher");
+    expect(ir.source).toBe("llm"); expect(ir.institutionId).toBeNull();
+    const L = await ledger("Google Brain");
+    expect(L).toHaveLength(1);
+    expect(L[0]).toMatchObject({ action: "promote", beforeId: null, afterId: g.id, actor: "llm", reason: "r:Google Brain" });
+    expect((L[0].evidence as { batchId: string }).batchId).toBe(target.batchId);
+    expect((await ledger("Independent Researcher"))[0]).toMatchObject({ action: "skip", afterId: null, actor: "llm" });
+    expect(await links()).toEqual([expect.objectContaining({ paperId, institutionId: g.id, via: "author_affiliation", authorCount: 1 })]); // rebuildPaperInstitutions 호출됨
+    expect((await selectInstitutionTargets(db, 50)).verify.filter((x) => x.mode === "promote")).toEqual([]); // 수렴 — pending이 빠졌다
+  });
+  it("new: slug 충돌 -N · 같은 묶음 안 같은 이름 둘째는 첫 행 재사용(existing으로 셈)", async () => {
+    await seedLibraryInstitution(db, "meta-ai", { name: "Meta AI (old)", papers: 0 });
+    await seedPendingRaw(db, "Meta AI Research"); await seedPendingRaw(db, "FAIR");
+    const r = await applyInstitutionVerdict(db, await promoteTarget(), promote([dec("FAIR", "new", { name: "Meta AI" }), dec("Meta AI Research", "new", { name: "Meta AI" })]), { httpCheck: httpOk });
+    expect(r).toMatchObject({ outcome: "promoted", created: 1, existing: 1 });
+    const created = await inst("meta-ai-2");
+    expect(created.name).toBe("Meta AI");
+    expect((await alias("FAIR")).institutionId).toBe(created.id); expect((await alias("Meta AI Research")).institutionId).toBe(created.id);
+    expect((await ledger("Meta AI Research"))[0].reason).toContain("같은 묶음의 신규 기관 재사용");
+  });
+  it("🔴 강등: 미지 parent·미지 mergedInto → null + reason 기록 · 상위가 2단(깊이 초과)·흡수된 흡수처(체인) → null · demoted 집계", async () => {
+    const g = await seedLibraryInstitution(db, "google", { name: "Google", papers: 0 });
+    const dm = await seedLibraryInstitution(db, "deepmind", { name: "Google DeepMind", papers: 0, over: { parentId: g.id } });
+    await seedLibraryInstitution(db, "brain", { name: "Google Brain", papers: 0, over: { mergedIntoId: dm.id } });
+    await seedPendingRaw(db, "A"); await seedPendingRaw(db, "B"); await seedPendingRaw(db, "C");
+    const r = await applyInstitutionVerdict(db, await promoteTarget(), promote([
+      dec("A", "new", { name: "Alpha Lab", parent: "nope", mergedInto: "nada" }),
+      dec("B", "new", { name: "Beta Lab", parent: "deepmind" }),
+      dec("C", "new", { name: "Gamma Lab", mergedInto: "brain" }),
+    ]), { httpCheck: httpOk });
+    expect(r).toMatchObject({ outcome: "promoted", created: 3, demoted: 3 });
+    expect(await inst("alpha-lab")).toMatchObject({ parentId: null, mergedIntoId: null });
+    expect(await inst("beta-lab")).toMatchObject({ parentId: null });
+    expect(await inst("gamma-lab")).toMatchObject({ mergedIntoId: null });
+    expect((await ledger("A"))[0].reason).toContain("parent 미지 slug 강등: nope");
+    expect((await ledger("A"))[0].reason).toContain("mergedInto 미지 slug 강등: nada");
+    expect((await ledger("B"))[0].reason).toContain("parent 깊이 초과");
+    expect((await ledger("C"))[0].reason).toContain("mergedInto 체인");
+  });
+  it("existing인데 미지 slug → 그 raw만 pending 복귀 + attempts+1 + decided_at null + 원장 행 없음(requeued) · 나머지는 정상", async () => {
+    await seedLibraryInstitution(db, "google", { name: "Google", papers: 0 });
+    await seedPendingRaw(db, "X"); await seedPendingRaw(db, "Y");
+    const r = await applyInstitutionVerdict(db, await promoteTarget(), promote([dec("X", "existing", { slug: "ghost" }), dec("Y", "existing", { slug: "google" })]), { httpCheck: httpOk });
+    expect(r).toMatchObject({ outcome: "promoted", existing: 1, requeued: 1, cards: 1 });
+    const x = await alias("X");
+    expect(x.source).toBe("pending"); expect(x.verifyAttempts).toBe(1); expect(x.decidedAt).toBeNull(); expect(x.institutionId).toBeNull();
+    expect(await ledger("X")).toEqual([]);
+    expect((await alias("Y")).source).toBe("llm");
+  });
+  it("판정 누락 raw(LLM이 빠뜨림)는 pending 유지 + attempts+1(omitted) · 부분 가드: 사람이 먼저 손댄 raw는 판정을 무시", async () => {
+    await seedLibraryInstitution(db, "google", { name: "Google", papers: 0 });
+    await seedPendingRaw(db, "kept"); await seedPendingRaw(db, "omitted"); await seedPendingRaw(db, "raced");
+    const target = await promoteTarget();
+    await db.update(institutionAliases).set({ source: "manual" }).where(eq(institutionAliases.raw, "raced"));
+    const r = await applyInstitutionVerdict(db, target, promote([dec("kept", "existing", { slug: "google" }), dec("raced", "skip")]), { httpCheck: httpOk });
+    expect(r).toMatchObject({ outcome: "promoted", existing: 1, skipped: 0, omitted: 1, cards: 1 });
+    const o = await alias("omitted");
+    expect(o.source).toBe("pending"); expect(o.verifyAttempts).toBe(1);
+    expect((await alias("raced")).source).toBe("manual"); expect(await ledger("raced")).toEqual([]);
+  });
+  it("noteInstitutionAttempt: promote는 묶음 raw 전부 +1 · profile은 기관 행 +1(§5.6)", async () => {
+    await seedPendingRaw(db, "A"); await seedPendingRaw(db, "B");
+    const i = await seedLibraryInstitution(db, "google", { papers: 3 });
+    await noteInstitutionAttempt(db, await promoteTarget());
+    expect((await alias("A")).verifyAttempts).toBe(1); expect((await alias("B")).verifyAttempts).toBe(1);
+    expect((await inst("google")).verifyAttempts).toBe(0);
+    await noteInstitutionAttempt(db, await profileTarget("google"));
+    expect((await inst("google")).verifyAttempts).toBe(1);
+    void i;
+  });
+  it("mode 불일치(promote 대상에 profile 판정)는 failed 무쓰기", async () => {
+    await seedPendingRaw(db, "A");
+    const r = await applyInstitutionVerdict(db, await promoteTarget(), profile("initial"), { httpCheck: httpOk });
+    expect(r.outcome).toBe("failed"); expect((await alias("A")).source).toBe("pending");
+  });
+});
+
+describe("initial/refresh — 프로필 마커 전이·절·links(§5.5 저자 apply 동형)", () => {
+  it("initial: 가드가 checked_at·attempts 0·snapshot 2열을 세우고 · 절 2 create(version ip1·reviewedPaperIds=서재) · links는 httpCheck 생존분만 · outcome profiled", async () => {
+    const i = await seedLibraryInstitution(db, "google", { papers: 3 });
+    const target = await profileTarget("google");
+    const measured: string[] = [];
+    const r = await applyInstitutionVerdict(db, target, profile("initial"), { httpCheck: async (u) => (measured.push(u), u === "https://alive.org") });
+    expect(r).toMatchObject({ outcome: "profiled", slug: "google", cards: 3, mode: "initial", links: 1, droppedLinks: 1, skippedLocked: 0, changes: 0 });
+    expect(measured).toEqual(["https://alive.org", "https://dead.org"]);
+    const x = await inst("google");
+    expect(x.profileCheckedAt).not.toBeNull(); expect(x.verifyAttempts).toBe(0);
+    expect(x.profileSnapshot).toMatchObject({ paperCount: 3 }); expect(x.profileSnapshotAtRefresh).toEqual(x.profileSnapshot);
+    expect(x.links).toEqual([{ kind: "homepage", url: "https://alive.org", reason: "공식" }]);
+    const secs = await db.select().from(entitySections).where(eq(entitySections.entityId, i.id));
+    expect(secs.map((s) => [s.sectionKey, s.text, s.passDVersion]).sort()).toEqual([["definition", "어떤 곳 본문", INSTITUTION_PROFILE_VERSION], ["usage", "궤적 본문", INSTITUTION_PROFILE_VERSION]]);
+    const revs = await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, i.id)).orderBy(asc(entityRevisions.sectionKey));
+    expect(revs.map((v) => v.action)).toEqual(["create", "create"]);
+    expect(revs[0].reviewedPaperIds).toEqual(i.paperIds); expect(revs[0].sourcePaperId).toBeNull();
+    expect((await selectInstitutionTargets(db, 50)).verify).toEqual([]); // 수렴
+  });
+  it("🔴 initial 가드 0행: 선별 뒤 checked_at이 먼저 서거나 흡수되면 failed · 절·links 무쓰기 · 실측은 그 전에 끝난다", async () => {
+    const g = await seedLibraryInstitution(db, "google", { papers: 0 });
+    const i = await seedLibraryInstitution(db, "brain", { papers: 3 });
+    const target = await profileTarget("brain");
+    await db.update(institutions).set({ mergedIntoId: g.id }).where(eq(institutions.id, i.id)); // 사용자 흡수 설정과 경쟁
+    const measured: string[] = [];
+    const r = await applyInstitutionVerdict(db, target, profile("initial"), { httpCheck: async (u) => (measured.push(u), true) });
+    expect(r.outcome).toBe("failed"); expect(r.failReason).toContain("사람 우선");
+    expect(measured).toHaveLength(2);
+    expect((await inst("brain")).profileCheckedAt).toBeNull(); expect((await inst("brain")).links).toBeNull();
+    expect(await db.select().from(entitySections).where(eq(entitySections.entityId, i.id))).toEqual([]);
+  });
+  it("refresh: requested null·snapshot_at_refresh ← 현재 스냅샷·attempts 0 · 절 reason에 diff+changes 접두 · links 교체 · 생존 0건이면 기존 links 유지", async () => {
+    const i = await seedLibraryInstitution(db, "meta", { papers: 3, over: { profileCheckedAt: t("2026-09-01T00:00:00Z"), profileRefreshRequestedAt: t("2026-09-05T00:00:00Z"), verifyAttempts: 2, links: [{ kind: "homepage", url: "https://old.org", reason: "옛" }] } });
+    const target = await profileTarget("meta");
+    const r = await applyInstitutionVerdict(db, target, profile("refresh", { sections: { definition: { text: "새 소개", reason: "r" }, usage: "no_change" }, changes: ["연구소 개편"], links: [{ kind: "research", url: "https://dead.org", reason: "죽음" }] }), { httpCheck: async () => false });
+    expect(r).toMatchObject({ outcome: "profiled", mode: "refresh", links: 0, droppedLinks: 1, changes: 1 });
+    const x = await inst("meta");
+    expect(x.profileRefreshRequestedAt).toBeNull(); expect(x.verifyAttempts).toBe(0);
+    expect(x.profileSnapshotAtRefresh).toMatchObject({ paperCount: 3 });
+    expect(x.links).toEqual([{ kind: "homepage", url: "https://old.org", reason: "옛" }]); // [] 저장 금지 — 기존값 유지
+    const revs = await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, i.id)).orderBy(asc(entityRevisions.sectionKey));
+    expect(revs.map((v) => v.action)).toEqual(["create", "no_change"]);
+    expect(revs[0].reason).toContain("연구소 개편 · r");
+  });
+  it("refresh 가드 0행: requested null(사용자 요청 취소)이면 failed 무쓰기", async () => {
+    const i = await seedLibraryInstitution(db, "meta", { papers: 3, over: { profileCheckedAt: t("2026-09-01T00:00:00Z"), profileRefreshRequestedAt: t("2026-09-05T00:00:00Z") } });
+    const target = await profileTarget("meta");
+    await db.update(institutions).set({ profileRefreshRequestedAt: null }).where(eq(institutions.id, i.id));
+    const r = await applyInstitutionVerdict(db, target, profile("refresh", { sections: { definition: { text: "새", reason: "r" }, usage: "no_change" } }), { httpCheck: httpOk });
+    expect(r.outcome).toBe("failed");
+    expect(await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, i.id))).toEqual([]);
+    expect((await inst("meta")).profileSnapshotAtRefresh).toBeNull();
+  });
+});

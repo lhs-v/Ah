@@ -1,0 +1,187 @@
+/**
+ * 기관 검증기 — 인입 apply(기관 스펙 §5.5·§5.6). 모든 쓰기를 **한 트랜잭션**, 첫 문장은 **전이 가드 UPDATE**(benchmark/apply.ts:69-82
+ * "전이 먼저·사람 우선" · 저자 apply.ts:122-136 계승): 0행이면 아무것도 쓰지 않고 failed 착지(noteAttempt 안 부름 — 사람이 이긴 것은 실패가 아니다).
+ *
+ * promote: 가드 `UPDATE institution_aliases SET source='llm', decided_at=now() WHERE raw IN (판정 있는 raw) AND source='pending'` —
+ *   재지정(manual)·되돌리기·repromote API와 러너가 어느 순서로 겹쳐도 뒤 쓰기가 실패한다. 판정이 **없는** raw(LLM이 빠뜨림)는 가드에 안 싣고
+ *   pending 유지 + attempts+1(omitted — 무한 재질문은 attempts 상한이 끊는다). 항목별: existing → 기존 slug의 id(미지 slug면 그 raw만
+ *   pending 복귀 + attempts+1 — "기관 아님"이 아니라 "다시 묻는다": requeued) · new → institutions INSERT(slug는 pickInstitutionSlug —
+ *   충돌 -N · 같은 묶음 안 같은 이름은 첫 행 재사용 · parent·mergedInto는 **기존 slug만**, 미지 slug는 여기서 null(unknown), 깊이·순환·체인
+ *   위반은 resolveHierarchy(src/institutions/hierarchy-guards — T5 API와 한 벌, D2)가 null 강등 → 사유 문구는 demotionLabel 한 벌로
+ *   원장 reason에 잇는다) · skip → institution_id null. 항목마다 원장 행(action promote|skip · actor llm · evidence
+ *   {batchId, decision, demoted}). 끝에 rebuildPaperInstitutions(tx)(파생 전량 재구축 — §3.4). outcome `promoted`(단위 = 묶음 1).
+ * initial/refresh: 저자 apply 동형 — 트랜잭션 앞에 결정론 스냅샷(computeInstitutionSnapshot)·links HTTP 실측·서재 논문 id → 가드
+ *   (initial: `profile_checked_at is null` / refresh: `profile_refresh_requested_at is not null` — 둘 다 `merged_into_id is null`)가
+ *   마커와 snapshot·snapshot_at_refresh(← 지금 스냅샷)·attempts 0을 한 문장으로 세운다 → applySectionProposals(kind institution,
+ *   refresh는 reason에 diff+changes 접두) → links는 생존분만(0건이면 기존값 유지 — [] 저장 금지) → outcome `profiled`(vProfiled 공용).
+ *   **profile_snapshot·profile_snapshot_at_refresh의 유일한 생산자는 이 가드 UPDATE다(D13 — T3 재구축은 스냅샷을 쓰지 않는다). 둘 다
+ *   apply 시점의 감사값이다 — "마지막 갱신 이후 달라진 것"은 화면(T6 page)·프롬프트(buildProfilePrompt) 모두 computeInstitutionSnapshot을
+ *   라이브로 불러 snapshot_at_refresh와 diff한다(D19). 저장값끼리 비교하면 영구 공백.**
+ */
+import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { institutionAliasRevisions, institutionAliases, institutions, paperInstitutions, type InstitutionLink } from "@/db/schema";
+import type { Db } from "@/db/client";
+import { applySectionProposals, type SectionProposals } from "@/classify/section-write";
+import { demotionLabel, resolveHierarchy, type HierarchyNode } from "@/institutions/hierarchy-guards";
+import { rebuildPaperInstitutions } from "@/institutions/rebuild";
+import { institutionSlugBase, pickInstitutionSlug } from "@/institutions/slug";
+import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
+import type { VerifyOutcome } from "@/verify/verifier";
+import type { InstitutionVerdict, ProfileVerdict, PromoteVerdict } from "./parse";
+import { INSTITUTION_PROFILE_VERSION } from "./prompt";
+import type { InstitutionTarget, ProfileTarget, PromoteTarget } from "./select";
+
+export type InstitutionApplyDeps = {
+  /** URL 생사 실측 — 던지지 않는 계약(VerifierDeps.httpCheck). */
+  httpCheck: (url: string) => Promise<boolean>;
+};
+
+export type InstitutionApplyResult = VerifyOutcome & {
+  mode: InstitutionVerdict["mode"];
+  /** promote 집계 — resultLogParts `기존 n·신규 n·기관 아님 n`(+강등·재질문·누락·폐기는 >0일 때만). */
+  existing: number; created: number; skipped: number; demoted: number; requeued: number; omitted: number; dropped: number;
+  /** profile 집계(저자 동형). */
+  links: number; droppedLinks: number; skippedLocked: number; changes: number;
+};
+
+const ZERO = { existing: 0, created: 0, skipped: 0, demoted: 0, requeued: 0, omitted: 0, dropped: 0, links: 0, droppedLinks: 0, skippedLocked: 0, changes: 0 };
+const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+export async function noteInstitutionAttempt(db: Db, target: InstitutionTarget): Promise<void> {
+  // 롤백된 트랜잭션 밖 단일 문장(§5.6) — promote는 묶음 raw 전부, profile은 기관 행. 세 버킷 술어 < 3이 기아를 끝낸다.
+  if (target.mode === "promote") {
+    await db.update(institutionAliases).set({ verifyAttempts: sql`${institutionAliases.verifyAttempts} + 1` }).where(inArray(institutionAliases.raw, target.raws));
+  } else {
+    await db.update(institutions).set({ verifyAttempts: sql`${institutions.verifyAttempts} + 1` }).where(eq(institutions.id, target.institutionId));
+  }
+}
+
+/** 저장 전 HTTP 실측 — 실패 항목만 버린다(저자 apply.ts measureLinks 동형·순서 보존). */
+async function measureLinks(links: readonly InstitutionLink[], httpCheck: InstitutionApplyDeps["httpCheck"]): Promise<{ alive: InstitutionLink[]; dropped: number }> {
+  const alive: InstitutionLink[] = [];
+  let dropped = 0;
+  for (const l of links) (await httpCheck(l.url)) ? alive.push(l) : dropped++;
+  return { alive, dropped };
+}
+
+export async function applyInstitutionVerdict(db: Db, target: InstitutionTarget, verdict: InstitutionVerdict, deps: InstitutionApplyDeps): Promise<InstitutionApplyResult> {
+  if (target.mode === "promote") {
+    if (verdict.mode !== "promote") return { ...ZERO, outcome: "failed", slug: target.batchId, cards: 0, mode: verdict.mode, failReason: "판정 mode 불일치(promote 대상에 profile 판정)" };
+    return applyPromote(db, target, verdict);
+  }
+  if (verdict.mode === "promote") return { ...ZERO, outcome: "failed", slug: target.slug, cards: 0, mode: "promote", failReason: "판정 mode 불일치(profile 대상에 promote 판정)" };
+  return applyProfile(db, target, verdict, deps);
+}
+
+async function applyPromote(db: Db, target: PromoteTarget, verdict: PromoteVerdict): Promise<InstitutionApplyResult> {
+  const base = { ...ZERO, slug: target.batchId, mode: "promote" as const, dropped: verdict.dropped };
+  const byRaw = new Map(verdict.decisions.map((d) => [d.raw, d]));
+  const decided = target.raws.filter((r) => byRaw.has(r)); // 묶음 순서(raw asc) 유지 — 처리 순서·slug 배정이 결정론
+  const omitted = target.raws.filter((r) => !byRaw.has(r));
+
+  return db.transaction(async (tx): Promise<InstitutionApplyResult> => {
+    // ── 첫 문장: 전이 가드 UPDATE(사람 우선) — 판정 있는 raw·pending만.
+    const guarded = decided.length === 0 ? [] : await tx.update(institutionAliases)
+      .set({ source: "llm", decidedAt: new Date() })
+      .where(and(inArray(institutionAliases.raw, decided), eq(institutionAliases.source, "pending")))
+      .returning({ raw: institutionAliases.raw, beforeId: institutionAliases.institutionId });
+    if (guarded.length === 0) return { ...base, outcome: "failed", cards: 0, failReason: "사람 우선(재지정·되돌리기와 경쟁) — 전이 가드 0행" };
+    if (omitted.length > 0) {
+      await tx.update(institutionAliases).set({ verifyAttempts: sql`${institutionAliases.verifyAttempts} + 1` })
+        .where(and(inArray(institutionAliases.raw, omitted), eq(institutionAliases.source, "pending")));
+    }
+
+    // 기존 기관 한 번 읽기 — slug→id·계층 노드·점유 slug. 같은 묶음 안 신규 행은 여기에 이어 붙인다(뒤 항목이 앞 신규를 parent로 못 쓰는 것은
+    // 의도: 프롬프트가 "기존 slug만"이라 했고, 새 slug는 LLM이 모른다).
+    const rows = await tx.select({ id: institutions.id, slug: institutions.slug, parentId: institutions.parentId, mergedIntoId: institutions.mergedIntoId }).from(institutions);
+    const nodes = new Map<string, HierarchyNode>(rows.map((r) => [r.id, { parentId: r.parentId, mergedIntoId: r.mergedIntoId }]));
+    const idBySlug = new Map(rows.map((r) => [r.slug, r.id]));
+    const taken = new Set(rows.map((r) => r.slug));
+    const createdByBase = new Map<string, string>();
+    const beforeOf = new Map(guarded.map((g) => [g.raw, g.beforeId]));
+
+    let existing = 0, created = 0, skipped = 0, demoted = 0, requeued = 0;
+    for (const raw of decided) {
+      if (!beforeOf.has(raw)) continue; // 가드에서 빠진 raw(사람이 먼저) — 판정 무시
+      const d = byRaw.get(raw)!;
+      const notes: string[] = [];
+      let afterId: string | null = null;
+      let action: "promote" | "skip" = "promote";
+
+      if (d.action === "existing") {
+        const id = idBySlug.get(d.slug!);
+        if (id == null) {
+          // 미지 slug — "기관 아님"이라 단정할 근거가 없다: pending 복귀 + attempts+1(다음 묶음이 다시 묻는다). 원장 행 없음.
+          await tx.update(institutionAliases).set({ source: "pending", decidedAt: null, verifyAttempts: sql`${institutionAliases.verifyAttempts} + 1` }).where(eq(institutionAliases.raw, raw));
+          requeued++;
+          continue;
+        }
+        afterId = id; existing++;
+      } else if (d.action === "new") {
+        const baseSlug = institutionSlugBase(d.name!);
+        const reuse = createdByBase.get(baseSlug);
+        if (reuse != null) {
+          afterId = reuse; existing++; notes.push("같은 묶음의 신규 기관 재사용");
+        } else {
+          // slug → id 해소. 미지 slug는 가드에 닿기 전에 null(unknown — LLM이 목록 밖 slug를 지어낸 것) · 문구는 demotionLabel 한 벌.
+          const names = { parentId: d.parent, mergedIntoId: d.mergedInto };
+          if (d.parent != null && !idBySlug.has(d.parent)) notes.push(demotionLabel({ field: "parent", reason: "unknown" }, names));
+          if (d.mergedInto != null && !idBySlug.has(d.mergedInto)) notes.push(demotionLabel({ field: "mergedInto", reason: "unknown" }, names));
+          const h = resolveHierarchy(nodes, null, {
+            parentId: d.parent != null ? idBySlug.get(d.parent) ?? null : null,
+            mergedIntoId: d.mergedInto != null ? idBySlug.get(d.mergedInto) ?? null : null,
+          });
+          notes.push(...h.demoted.map((x) => demotionLabel(x, names))); // depth·cycle — 가드가 id로 판정, 문구는 LLM이 준 slug로
+          const slug = pickInstitutionSlug(d.name!, taken);
+          const [ins] = await tx.insert(institutions).values({ slug, name: d.name!, parentId: h.parentId, mergedIntoId: h.mergedIntoId }).returning({ id: institutions.id });
+          taken.add(slug); idBySlug.set(slug, ins.id); nodes.set(ins.id, { parentId: h.parentId, mergedIntoId: h.mergedIntoId }); createdByBase.set(baseSlug, ins.id);
+          afterId = ins.id; created++;
+          if (notes.length > 0) demoted++;
+        }
+      } else {
+        action = "skip"; skipped++;
+      }
+      await tx.update(institutionAliases).set({ institutionId: afterId }).where(eq(institutionAliases.raw, raw));
+      await tx.insert(institutionAliasRevisions).values({
+        raw, action, beforeId: beforeOf.get(raw) ?? null, afterId, actor: "llm",
+        reason: [d.reason, ...notes].join(" · "),
+        evidence: { batchId: target.batchId, decision: d, demoted: notes },
+      });
+    }
+    await rebuildPaperInstitutions(tx); // 파생 전량 재구축(§3.4 — 별칭이 바뀌는 모든 경로가 같은 트랜잭션에서)
+    return { ...base, outcome: "promoted", cards: existing + created + skipped, existing, created, skipped, demoted, requeued, omitted: omitted.length };
+  });
+}
+
+async function applyProfile(db: Db, target: ProfileTarget, verdict: ProfileVerdict, deps: InstitutionApplyDeps): Promise<InstitutionApplyResult> {
+  const base = { ...ZERO, slug: target.slug, mode: verdict.mode };
+  const failed = (failReason: string): InstitutionApplyResult => ({ ...base, outcome: "failed", cards: 0, failReason });
+
+  // ── 트랜잭션 앞: 읽기(가드 앞 상태 — diff 기준)·결정론 스냅샷·네트워크(실측).
+  const [pre] = await db.select().from(institutions).where(eq(institutions.id, target.institutionId)).limit(1);
+  if (!pre) return failed("기관 행 없음");
+  const snap = await computeInstitutionSnapshot(db, pre.id);
+  const diffPrefix = verdict.mode === "refresh" ? formatInstitutionDiff(diffInstitutionSnapshots(pre.profileSnapshotAtRefresh, snap)) : "";
+  let alive: InstitutionLink[] = [];
+  let dropped = 0;
+  if (verdict.links != null && verdict.links.length > 0) ({ alive, dropped } = await measureLinks(verdict.links, deps.httpCheck));
+  const paperIds = (await db.select({ id: paperInstitutions.paperId }).from(paperInstitutions).where(eq(paperInstitutions.institutionId, pre.id))).map((r) => r.id).sort(byCodeUnit);
+
+  return db.transaction(async (tx): Promise<InstitutionApplyResult> => {
+    // ── 첫 문장: 전이 가드 UPDATE — 마커·attempts·스냅샷 2열을 한 문장으로.
+    const guarded = verdict.mode === "initial"
+      ? await tx.update(institutions).set({ profileCheckedAt: new Date(), verifyAttempts: 0, profileSnapshot: snap, profileSnapshotAtRefresh: snap })
+          .where(and(eq(institutions.id, pre.id), isNull(institutions.profileCheckedAt), isNull(institutions.mergedIntoId))).returning({ id: institutions.id })
+      : await tx.update(institutions).set({ profileRefreshRequestedAt: null, verifyAttempts: 0, profileSnapshot: snap, profileSnapshotAtRefresh: snap })
+          .where(and(eq(institutions.id, pre.id), isNotNull(institutions.profileCheckedAt), isNotNull(institutions.profileRefreshRequestedAt), isNull(institutions.mergedIntoId))).returning({ id: institutions.id });
+    if (guarded.length === 0) return failed("사람 우선(요청 취소·흡수 설정과 경쟁) — 전이 가드 0행");
+
+    const prefix = [diffPrefix, ...verdict.changes].filter((s) => s !== "").join(" · ");
+    const proposals = prefix === "" ? verdict.sections : Object.fromEntries(Object.entries(verdict.sections).map(([k, p]) =>
+      [k, p != null && p !== "no_change" ? { ...p, reason: `${prefix} · ${p.reason}` } : p])) as SectionProposals;
+    const tally = await applySectionProposals(tx, { kind: "institution", id: pre.id }, proposals,
+      { reviewedPaperIds: paperIds, version: INSTITUTION_PROFILE_VERSION, sourcePaperId: null });
+    if (alive.length > 0) await tx.update(institutions).set({ links: alive }).where(eq(institutions.id, pre.id)); // 생존 0건이면 기존값 유지([] 저장 금지)
+    return { ...base, outcome: "profiled", cards: target.libraryPaperCount, links: alive.length, droppedLinks: dropped, skippedLocked: tally.skippedLocked, changes: verdict.changes.length };
+  });
+}
