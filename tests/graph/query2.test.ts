@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, edges, paperReception, citations, paperRepos, tasks, paperTasks, myAreas, taskAreaMap, authors, paperAuthors } from "@/db/schema";
+import { papers, edges, paperReception, citations, paperRepos, tasks, paperTasks, myAreas, taskAreaMap, authors, paperAuthors, institutions, institutionAliases } from "@/db/schema";
 import { loadGraph2 } from "@/graph/query2";
 import { seedMyAreas } from "@/classify/my-areas";
 
@@ -49,6 +49,21 @@ describe("loadGraph2", () => {
     const g = await loadGraph2(db);
     const n = g.nodes.find((x) => x.id === p.id)!;
     expect(n.myAreaSlug).toBe("misc");
+  });
+
+  it("orgs는 별칭 원장으로 접는다 — 상위 있으면 상위 name · 없으면 자기 name · 미접힘은 raw trim(기관 스펙 §7 normalizeOrg 흡수)", async () => {
+    const db = await createTestDb();
+    const [g] = await db.insert(institutions).values({ slug: "google", name: "Google" }).returning({ id: institutions.id });
+    const [dm] = await db.insert(institutions).values({ slug: "google-deepmind", name: "Google DeepMind", parentId: g.id }).returning({ id: institutions.id });
+    await db.insert(institutionAliases).values({ raw: "DeepMind", institutionId: dm.id, source: "manual", layer: "paper_org", decidedAt: new Date() });
+    const [p1] = await db.insert(papers).values({ title: "P1", org: "DeepMind" }).returning({ id: papers.id });
+    const [p2] = await db.insert(papers).values({ title: "P2", org: "  Oxford University  " }).returning({ id: papers.id });
+    const [p3] = await db.insert(papers).values({ title: "P3", org: null }).returning({ id: papers.id });
+    const g2 = await loadGraph2(db);
+    const orgsOf = (id: string) => g2.nodes.find((n) => n.id === id)!.orgs;
+    expect(orgsOf(p1.id)).toEqual(["Google"]);           // 구 normalizeOrg("DeepMind")="DeepMind"였다 — 이제 상위(모기업) name
+    expect(orgsOf(p2.id)).toEqual(["Oxford University"]);
+    expect(orgsOf(p3.id)).toEqual([]);
   });
 
   // (구 "3편+가 링크한 개념만 노드로 승격" 케이스는 08-04 제거 — 승격 원천 wiki_pages·wiki_links가

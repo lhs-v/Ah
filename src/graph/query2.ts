@@ -2,7 +2,8 @@ import { sql, eq, asc, inArray } from "drizzle-orm";
 import { papers, edges, paperReception, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods, myAreas, taskAreaMap, repoStats, venues, authors, paperAuthors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { nodeAlias } from "./node-alias";
-import { normalizeOrg } from "./map-stats";
+// 기관 스펙 §7: 소속 표기 정규화는 별칭 원장(institution_aliases) 한 벌 — 구 normalizeOrg(부분 문자열 사슬)는 흡수·삭제.
+import { aliasDisplayName, loadAliasMap, loadInstitutionsById } from "@/institutions/rebuild";
 // E-3 §1.10: lane 철거 — 노드의 상위 그룹·색은 내 Area(myAreas)가 든다. 태스크 없음/미매핑=misc.
 //   MISC_AREA는 my-areas.ts(팔레트 소유자)의 단일 원천 — map-stats 도넛도 같은 상수를 먹는다(G-1).
 import { MISC_AREA } from "@/classify/my-areas";
@@ -174,6 +175,9 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       .innerJoin(authors, eq(paperAuthors.authorId, authors.id))
       .orderBy(asc(paperAuthors.paperId), asc(paperAuthors.position)),
   ]);
+  // 기관 별칭 원장(§7 normalizeOrg 흡수) — orgs 표시는 지금처럼 모기업 이름(상위 있으면 상위 name).
+  const institutionsById = await loadInstitutionsById(db);
+  const aliasMap = await loadAliasMap(db, institutionsById);
   // 측정값 존재 = 0이어도 유효(조용한 레포가 CWC 낡은 양수로 혜성 유지되는 것 방지). 음수는 0으로 클램프.
   const ghVelocityByKey = new Map(
     repoStatRows.filter((r) => r.starsPerHour != null).map((r) => [r.repoKey, Math.max(0, r.starsPerHour!)] as const),
@@ -294,9 +298,11 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
   }
 
   // orgs 폴백 체인 헬퍼
-  // ① papers.organizations가 비지 않으면 이름 필드 추출
-  // ② 비면 paperAuthors.affiliation 사용 (이번에는 로드 미포함 — affiliations는 Task 9에서 actor 모드용)
-  //    현재 단계에서는 org(기존 단일 필드)를 normalizeOrg로 정규화해 반환
+  // ① papers.organizations가 비지 않으면 이름 필드 추출(실측 2026-09-17: 전부 비어 있음 — 방어 유지)
+  // ② 비면 papers.org(CWC 논문 단위 — 모기업 수준)
+  //    표기 정규화는 기관 별칭 원장 한 벌(aliasDisplayName — 기관 스펙 §7): 접힌 표기는 상위(모기업) name,
+  //    원장에 없으면 raw trim. 구 normalizeOrg(부분 문자열 사슬 — "meta" 함정)는 삭제됐다.
+  const display = (raw: string) => aliasDisplayName(aliasMap, institutionsById, raw);
   function extractOrgs(p: { organizations: unknown; org: string | null }): string[] {
     const orgsRaw = p.organizations;
     if (Array.isArray(orgsRaw) && orgsRaw.length > 0) {
@@ -305,15 +311,14 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         .map((item: unknown) => {
           if (item && typeof item === "object") {
             const o = item as Record<string, unknown>;
-            const raw = (o.name ?? o.title ?? String(item)) as string;
-            return normalizeOrg(raw);
+            return display((o.name ?? o.title ?? String(item)) as string);
           }
-          return normalizeOrg(String(item));
+          return display(String(item));
         })
         .filter((s) => s.length > 0);
     }
     // ② 폴백: 기존 org 필드
-    if (p.org) return [normalizeOrg(p.org)];
+    if (p.org) return [display(p.org)].filter((s) => s.length > 0);
     return [];
   }
 
