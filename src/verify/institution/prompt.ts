@@ -1,0 +1,192 @@
+/**
+ * 기관 검증 프롬프트(기관 스펙 §5.3) — **호출 직전 재독·네트워크 0**(verifier.ts buildPrompt 계약). 저자 prompt.ts 골격 동형.
+ * promote: 묶음 raw 목록(처음 발견된 층·등장 편수·저자 수) + 기존 기관 목록 전체(slug·name·상위·흡수 — INSTITUTION_LIST_CAP 뒤 "…외 N")
+ *   + 규칙(existing/new/skip·공식 영문 표기·웹 검색은 실재·상위 관계 확인에만) + JSON 스키마.
+ * initial/refresh: 로컬 증거 표 — institutions 행(상위·별칭·links) · 결정론 스냅샷(computeInstitutionSnapshot — 편수·저자 수·상위 저자) ·
+ *   연도×영역 궤적(institutionTrajectory) · 유입/유출 요약(institutionMovements) · 연도별 서재 논문 · 현재 절 2종(잠긴 절은 맥락만·출력
+ *   제외 — prompts.ts 잠금 문법) · refresh면 formatInstitutionDiff 문단 + 최신 llm 행 대비 서재 신규 논문.
+ * 절 질문 표는 PASS_D_SECTION_LABELS.institution(= INSTITUTION_SECTION_LABEL — 단일 원천). 출력 스키마는 mode별(initial엔 changes 없음).
+ */
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { INSTITUTION_LINK_KINDS, SECTION_KEYS, authors, entityRevisions, institutionAliases, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
+import type { Db } from "@/db/client";
+import { loadEntitySections } from "@/classify/entity-description";
+import { PASS_D_SECTION_LABELS } from "@/notes/prompts";
+import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
+import { institutionTrajectory } from "@/institutions/trajectory";
+import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
+import type { InstitutionTarget, ProfileTarget, PromoteTarget } from "./select";
+
+/** 기관 프로필 프롬프트 버전 — entity_revisions.passDVersion에 실린다(저자 AUTHOR_PROFILE_VERSION 'ap1' 동형). */
+export const INSTITUTION_PROFILE_VERSION = "ip1";
+/** 기존 기관 목록 상한(§5.3 — 현재 ≤ 50, 넘으면 "…외 N"). */
+export const INSTITUTION_LIST_CAP = 200;
+const MAX_MOVE_ROWS = 5;
+
+const LINK_KIND_LABEL: Record<(typeof INSTITUTION_LINK_KINDS)[number], string> = {
+  homepage: "공식 홈페이지", research: "연구 조직·연구 소개 페이지", github: "GitHub 조직",
+};
+const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+function yearOf(d: string | null): string { const m = d?.match(/^(\d{4})/); return m ? m[1] : "연도 미상"; }
+
+/** raw별 등장 편수(paper_authors.affiliation·papers.org — btrim 정확 일치)·저자 수(authors.current_affiliation). 원장 raw는 trim만 한
+ *  원문(§3.2)이라 btrim 조인이 결정론이다. **한계(D22 기록)**: 원장 키 규칙은 T3 `aliasKey`(JS `trim` — 유니코드 공백 포함)인데 SQL
+ *  `btrim`은 **ASCII 공백만** 깎는다 — NBSP 등 유니코드 공백이 든 원문은 여기서 0으로 집계된다. 프롬프트 표시용 수치라 허용(판정·원장에
+ *  쓰이지 않는다). 정확 일치가 필요해지면 JS에서 `aliasKey`로 접은 뒤 inArray로 바꾼다. */
+export async function rawOccurrences(db: Db, raws: readonly string[]): Promise<Map<string, { papers: number; authors: number }>> {
+  const out = new Map(raws.map((r) => [r, { papers: 0, authors: 0 }]));
+  if (raws.length === 0) return out;
+  const list = [...raws];
+  const pa = await db.select({ raw: sql<string>`btrim(${paperAuthors.affiliation})`, n: sql<number>`count(distinct ${paperAuthors.paperId})::int` })
+    .from(paperAuthors).where(inArray(sql`btrim(${paperAuthors.affiliation})`, list)).groupBy(sql`btrim(${paperAuthors.affiliation})`);
+  const po = await db.select({ raw: sql<string>`btrim(${papers.org})`, n: sql<number>`count(*)::int` })
+    .from(papers).where(inArray(sql`btrim(${papers.org})`, list)).groupBy(sql`btrim(${papers.org})`);
+  const au = await db.select({ raw: sql<string>`btrim(${authors.currentAffiliation})`, n: sql<number>`count(*)::int` })
+    .from(authors).where(inArray(sql`btrim(${authors.currentAffiliation})`, list)).groupBy(sql`btrim(${authors.currentAffiliation})`);
+  for (const r of pa) out.get(r.raw)!.papers += Number(r.n);
+  for (const r of po) out.get(r.raw)!.papers += Number(r.n);
+  for (const r of au) out.get(r.raw)!.authors += Number(r.n);
+  return out;
+}
+
+async function buildPromotePrompt(db: Db, target: PromoteTarget): Promise<string> {
+  const rows = await db.select({ raw: institutionAliases.raw, layer: institutionAliases.layer }).from(institutionAliases).where(inArray(institutionAliases.raw, target.raws));
+  const layerOf = new Map(rows.map((r) => [r.raw, r.layer]));
+  const occ = await rawOccurrences(db, target.raws);
+  const rawBlock = target.raws.map((raw, i) => {
+    const o = occ.get(raw) ?? { papers: 0, authors: 0 };
+    return `[${i + 1}] "${raw}" · 층 ${layerOf.get(raw) ?? "?"} · 논문 ${o.papers}편 · 저자 ${o.authors}명`;
+  }).join("\n");
+
+  const inst = await db.select({ id: institutions.id, slug: institutions.slug, name: institutions.name, parentId: institutions.parentId, mergedIntoId: institutions.mergedIntoId })
+    .from(institutions).orderBy(asc(institutions.slug));
+  const slugOf = new Map(inst.map((r) => [r.id, r.slug]));
+  const listed = inst.slice(0, INSTITUTION_LIST_CAP);
+  const instBlock = (listed.length === 0 ? "(아직 없음)" : listed.map((r) =>
+    `- ${r.slug} — ${r.name}${r.parentId ? ` (상위 ${slugOf.get(r.parentId)})` : ""}${r.mergedIntoId ? ` (흡수됨 → ${slugOf.get(r.mergedIntoId)})` : ""}`).join("\n"))
+    + (inst.length > INSTITUTION_LIST_CAP ? `\n…외 ${inst.length - INSTITUTION_LIST_CAP}` : "");
+
+  const schema = `{"decisions": [{"raw": "위 목록의 표기를 따옴표 안 그대로", "action": "existing|new|skip", "slug": "existing일 때 기존 slug", "name": "new일 때 기관의 공식 영문 표기", "parent": "new일 때 상위 조직의 기존 slug 또는 null", "mergedInto": "new일 때 흡수처(합병·개명)의 기존 slug 또는 null", "reason": "판정 근거 한 문장"}]}`;
+  return [
+    "너는 개인 논문 서재의 기관 페이지를 관리한다. 아래 소속 표기 각각이 어느 기관인지 판정하라. 웹 검색(WebSearch)은 기관의 실재·상위 관계 확인에만 써라. JSON으로만 출력(설명·서문 금지).",
+    [
+      "## 규율",
+      "- 각 raw에 대해 existing(slug) / new(name, parent, mergedInto) / skip(기관이 아님) 중 **하나**. 묶음의 raw 전부에 대해 판정하라(빠진 raw는 재시도 횟수가 오른다).",
+      "- raw는 목록의 표기를 따옴표 안 그대로 복사하라 — 다른 표기는 버려진다.",
+      "- existing: 기존 기관 목록의 slug만. 목록에 없는 slug를 적으면 그 표기는 다음 회차에 다시 묻는다.",
+      "- new: 정본 이름은 기관의 **공식 영문 표기**(Google DeepMind·Meta AI·Allen Institute for AI). 정본 단위는 연구 조직이고, 상위(parent)는 모기업·모대학 수준의 **기존 slug**만(없으면 null — 미지 slug는 null로 강등된다). 합병·개명으로 다른 기관에 흡수된 조직은 mergedInto에 흡수처 slug(없으면 null).",
+      "- skip: 기관이 아닌 표기(Independent Researcher·개인·불명)에만.",
+      "- reason은 한국어 한 문장(출처 유형을 괄호로 — 홈페이지/위키/서재 논문). 근거 없는 판정은 쓰지 마라.",
+    ].join("\n"),
+    `출력 형식(JSON): ${schema}`,
+    `# 표기 ${target.raws.length}건(묶음 ${target.batchId})\n${rawBlock}`,
+    `# 기존 기관 ${inst.length}곳(slug — 정본 이름)\n${instBlock}`,
+    "이제 위 출력 형식의 JSON만 출력하라.",
+  ].join("\n\n");
+}
+
+async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string> {
+  const [row] = await db.select().from(institutions).where(eq(institutions.id, target.institutionId)).limit(1);
+  if (!row) throw new Error(`기관 없음: ${target.slug}`); // 선별~호출 창의 삭제 — 러너 종 단위 try가 failedV로 착지
+  const parent = row.parentId ? (await db.select({ name: institutions.name, slug: institutions.slug }).from(institutions).where(eq(institutions.id, row.parentId)))[0] ?? null : null;
+  const aliases = await db.select({ raw: institutionAliases.raw }).from(institutionAliases).where(eq(institutionAliases.institutionId, row.id)).orderBy(asc(institutionAliases.raw));
+
+  // ① 헤더 블록.
+  const headBlock = [
+    `- 정본 이름: ${row.name} (slug: ${row.slug})`,
+    `- 상위: ${parent ? `${parent.name} (${parent.slug})` : "(없음)"}`,
+    `- 서재 표기(별칭 원장): ${aliases.length > 0 ? aliases.map((a) => a.raw).join(", ") : "(없음)"}`,
+    `- 저장된 links: ${row.links && row.links.length > 0 ? row.links.map((l) => `${l.kind} ${l.url}`).join(", ") : "(없음)"}`,
+  ].join("\n");
+
+  // ② 결정론 스냅샷·궤적·서재 논문(T3).
+  const snap = await computeInstitutionSnapshot(db, row.id);
+  const traj = await institutionTrajectory(db, row.id);
+  const byYear = new Map<string, { area: string; count: number }[]>();
+  for (const c of traj) byYear.set(c.year, [...(byYear.get(c.year) ?? []), { area: c.area, count: c.count }]);
+  const trajBlock = byYear.size === 0 ? "(없음)" : [...byYear.entries()].sort(([a], [b]) => byCodeUnit(a, b))
+    .map(([year, cells]) => `- ${year}: ${cells.sort((x, y) => y.count - x.count || byCodeUnit(x.area, y.area)).map((c) => `${c.area} ${c.count}`).join(" · ")}`).join("\n");
+  const topBlock = snap.topAuthors.length === 0 ? "(없음)" : snap.topAuthors.map((a) => `- ${a.name} (${a.papers}편)`).join("\n");
+  const lib = await db.select({ id: papers.id, title: papers.title, date: papers.publicationDate, venue: papers.venue, via: paperInstitutions.via, authorCount: paperInstitutions.authorCount })
+    .from(paperInstitutions).innerJoin(papers, eq(papers.id, paperInstitutions.paperId))
+    .where(eq(paperInstitutions.institutionId, row.id))
+    .orderBy(sql`${papers.publicationDate} asc nulls last`, asc(papers.title));
+  const libBlock = lib.length === 0 ? "(없음)" : lib.map((p, i) =>
+    `[${i + 1}] ${p.title?.trim() || "(제목 없음)"} (${yearOf(p.date)}${p.venue ? ` · ${p.venue}` : ""}) · ${p.via === "paper_org" ? "논문 기관 표기" : `소속 저자 ${p.authorCount}명`}`).join("\n");
+
+  // ③ 유입·유출 요약(T3 institutionMovements — 전체 이동에서 이 기관 것만).
+  const moves = await institutionMovements(db);
+  const inbound = moves.filter((m) => m.toId === row.id);
+  const outbound = moves.filter((m) => m.fromId === row.id);
+  const otherIds = [...new Set([...inbound.map((m) => m.fromId), ...outbound.map((m) => m.toId)])];
+  const names = new Map((otherIds.length === 0 ? [] : await db.select({ id: institutions.id, name: institutions.name }).from(institutions).where(inArray(institutions.id, otherIds))).map((r) => [r.id, r.name]));
+  const summarize = (list: InstitutionMove[], key: "fromId" | "toId"): string => {
+    const by = new Map<string, string[]>();
+    for (const m of list) by.set(m[key], [...(by.get(m[key]) ?? []), m.authorName]);
+    return by.size === 0 ? "(없음)" : [...by.entries()].sort((a, b) => b[1].length - a[1].length || byCodeUnit(a[0], b[0])).slice(0, MAX_MOVE_ROWS)
+      .map(([id, who]) => `- ${names.get(id) ?? id}: ${who.length}명(${[...new Set(who)].slice(0, 3).join(", ")})`).join("\n");
+  };
+
+  // ④ 현재 절 2종 — prompts.ts 잠금 문법(저자 prompt.ts:89-100 동형).
+  const sections = (await loadEntitySections(db, "institution", [row.id])).get(row.id) ?? {};
+  const label = PASS_D_SECTION_LABELS.institution;
+  const openKeys = SECTION_KEYS.filter((k) => sections[k]?.lockedAt == null);
+  const lockedKeys = SECTION_KEYS.filter((k) => sections[k]?.lockedAt != null);
+  const sectionBlock = SECTION_KEYS.map((key) => {
+    const cur = sections[key];
+    const head = `## ${key} — ${label[key]}`;
+    if (cur?.lockedAt != null) return `${head} [잠김]\n(사용자가 직접 쓴 절이다. 맥락으로만 읽고 **출력에 포함하지 마라** — 이 절은 고칠 수 없다.)\n${cur.text}`;
+    if (cur == null || cur.text.trim() === "") return `${head}\n(아직 없음 — 이번에 새로 만들 수 있는 자리다. 재료가 없으면 만들지 않아도 된다.)`;
+    return `${head} (작성일 ${cur.updatedAt.toISOString().slice(0, 10)})\n${cur.text}`;
+  }).join("\n\n");
+
+  // ⑤ refresh 재료 — 결정론 diff + 최신 llm 행 대비 서재 신규 논문.
+  let refreshBlock = "";
+  if (target.mode === "refresh") {
+    const d = diffInstitutionSnapshots(row.profileSnapshotAtRefresh, snap);
+    const diffLine = formatInstitutionDiff(d) || "지표 변화 없음";
+    const [last] = await db.select({ reviewed: entityRevisions.reviewedPaperIds }).from(entityRevisions)
+      .where(and(eq(entityRevisions.entityKind, "institution"), eq(entityRevisions.entityId, row.id), eq(entityRevisions.actor, "llm")))
+      .orderBy(desc(entityRevisions.createdAt)).limit(1);
+    const seen = new Set(last?.reviewed ?? []);
+    const newLib = lib.filter((p) => !seen.has(p.id)).map((p) => p.title?.trim() || "(제목 없음)");
+    refreshBlock = ["## 마지막 프로필 갱신 이후 달라진 것(결정론)", diffLine,
+      newLib.length > 0 ? `서재 신규 논문: ${newLib.join(" · ")}` : "서재 신규 논문: (없음)"].join("\n");
+  }
+
+  const kindVocab = INSTITUTION_LINK_KINDS.join("|");
+  const sectionSchema = openKeys.map((k) => `"${k}": {"text": string, "reason": string} | "no_change"`).join(", ");
+  const linkSchema = `"links": [{"kind": "${kindVocab}", "url": "https://…", "reason": "이 기관과 어떻게 대응하는가"}]`;
+  const schema = target.mode === "initial"
+    ? `{"sections": {${sectionSchema}}, ${linkSchema}}`
+    : `{"sections": {${sectionSchema}}, "changes": [string], ${linkSchema}}`;
+
+  return [
+    `너는 개인 논문 서재의 기관 페이지를 관리한다. 아래 기관의 ${target.mode === "initial" ? "첫 프로필·링크를 작성" : "프로필을 갱신"}하라. 웹 검색(WebSearch)을 쓸 수 있다. JSON으로만 출력(설명·서문 금지).`,
+    [
+      "## 규율",
+      "- definition은 **공개 정보 범위**(설립·상위 조직·연구 분야·대표 그룹·공개 프로젝트)만. 개인의 연락처·사생활은 쓰지 마라.",
+      "- usage는 아래 로컬 증거(서재 논문·궤적·저자·이동)만으로 쓴다 — 서재 밖 사실을 섞지 마라.",
+      "- 문장마다 출처 유형을 괄호로 표기하라(홈페이지/위키/서재 논문). 근거 없는 서술은 쓰지 마라.",
+      `- links 규율: kind는 ${INSTITUTION_LINK_KINDS.map((k) => `${k}(${LINK_KIND_LABEL[k]})`).join("·")} 중에서만. 실제로 확인한 URL만 담고 기억·관례로 URL을 만들지 마라(추측 URL 금지). 각 항목의 reason 필수 — reason 없는 항목은 버려진다.`,
+      "- 한국어 문장으로 쓰되 영어 고유명사(기관·논문 제목·인명)는 보존하라.",
+      ...(target.mode === "refresh" ? ["- changes에는 마지막 갱신 이후 달라진 사실을 한국어 한 줄씩 담아라(없으면 빈 배열). 절은 바꿀 것이 있는 절만 새 본문을 쓰고 나머지는 \"no_change\"다."] : []),
+      ...(lockedKeys.length > 0 ? [`- 잠긴 절(${lockedKeys.join(", ")})은 출력에 넣지 마라 — 넣어도 버려진다.`] : []),
+    ].join("\n"),
+    `출력 형식(JSON): ${schema}`,
+    `# 기관: ${row.name} (slug: ${row.slug}) — 서재 ${snap.paperCount}편 · 저자 ${snap.authorCount}명 · 최근 연도 ${snap.latestYear ?? "미상"}`,
+    `## institutions 행(로컬)\n${headBlock}`,
+    `## 서재 논문 ${lib.length}편(로컬 — 결정론)\n${libBlock}`,
+    `## 연도×영역 궤적\n${trajBlock}`,
+    `## 상위 저자\n${topBlock}`,
+    `## 유입(다른 기관 → 이 기관)\n${summarize(inbound, "fromId")}`,
+    `## 유출(이 기관 → 다른 기관)\n${summarize(outbound, "toId")}`,
+    `# 현재 절\n${sectionBlock}`,
+    ...(refreshBlock ? [refreshBlock] : []),
+    "이제 위 출력 형식의 JSON만 출력하라.",
+  ].join("\n\n");
+}
+
+export async function buildInstitutionPrompt(db: Db, target: InstitutionTarget): Promise<string> {
+  return target.mode === "promote" ? buildPromotePrompt(db, target) : buildProfilePrompt(db, target);
+}
