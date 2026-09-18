@@ -7,6 +7,8 @@
  * manual은 규칙 재적용·LLM이 덮지 않는다(§3.2) — 그래서 이 API의 산출물은 source 하나로 보호된다.
  */
 import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { authors, institutionAliases, institutionAliasRevisions, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
@@ -159,13 +161,38 @@ describe("reassignAlias — 새 기관 생성", () => {
   });
 });
 
-describe("aliasRawParam — 경로 왕복(스펙 §6 마지막 문단 · D9)", () => {
-  it("인코드는 한 겹 · 디코드 한 번이면 원문(서버는 재디코드하지 않는다)", () => {
-    for (const raw of ["Google DeepMind, London", "MIT / CSAIL", "50% Institute", "A&B 연구소", "École Normale", "x#y?z"]) {
-      expect(decodeURIComponent(aliasRawParam(raw))).toBe(raw);
-      expect(aliasRawParam(raw)).not.toContain(" ");
+/**
+ * 경로 왕복(스펙 §6 마지막 문단 · D9) — **트립와이어**.
+ *
+ * D9의 위험은 route가 `decodeURIComponent(raw)`를 한 겹 더 거는 것이다: Next App Router가 동적 세그먼트를
+ * 이미 한 번 디코드해 주므로, 두 번째 디코드는 `%`가 든 raw("50% Institute" → 인코드 "50%25 Institute" →
+ * Next 디코드 "50% Institute")에서 URIError를 던져 500이 된다. `decodeURIComponent(encodeURIComponent(x)) === x`
+ * 항등 단언은 표준 라이브러리를 재확인할 뿐 route 코드를 건드리지 않아 그 위험을 하나도 막지 못한다(리뷰 라운드 1).
+ * 그래서 route 소스를 읽어 **코드 줄에 그 호출이 없음**을 직접 못 박는다 — 주석은 걷어낸다(세 route의 도크가
+ * 바로 이 함수 이름을 D9 근거로 인용하기 때문이다).
+ */
+describe("별칭 route — raw 재디코드 부재(D9)", () => {
+  const ROUTES = [
+    "src/app/api/institutions/aliases/[raw]/route.ts",
+    "src/app/api/institutions/aliases/[raw]/revert/route.ts",
+    "src/app/api/institutions/aliases/repromote/route.ts",
+  ];
+  /** 블록 주석 → 줄 주석 순으로 걷어낸 소스(문자열 리터럴 속 `//`는 이 세 파일에 없다). */
+  const codeOf = (file: string) =>
+    fs.readFileSync(path.join(process.cwd(), file), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .split("\n").map((l) => l.replace(/\/\/.*$/, "")).join("\n");
+
+  it("세 route 어디에도 decodeURIComponent 호출이 없다 — 디코드는 프레임워크가 한 번만 한다", () => {
+    for (const file of ROUTES) {
+      expect(codeOf(file), file).not.toContain("decodeURIComponent(");
     }
-    // 두 번 디코드는 던진다 — 서버가 decodeURIComponent를 한 번 더 걸면 안 되는 이유의 핀
+  });
+
+  it("aliasRawParam은 %·/·공백을 인코드한다 — 세그먼트 안전(인코드 한 겹)", () => {
+    expect(aliasRawParam("MIT / CSAIL, 50%")).toBe("MIT%20%2F%20CSAIL%2C%2050%25");
+    expect(aliasRawParam("Google DeepMind, London")).toBe("Google%20DeepMind%2C%20London");
+    // 두 번 디코드는 던진다 — route가 한 겹 더 걸면 왜 500인지의 핀(위 트립와이어가 막는 그것)
     expect(() => decodeURIComponent(decodeURIComponent(aliasRawParam("50% Institute")))).toThrow();
   });
 });
