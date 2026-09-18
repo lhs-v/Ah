@@ -1,0 +1,106 @@
+/**
+ * POST/DELETE /api/institutions/[id]/refresh — 기관 프로필 갱신 요청(기관 스펙 §6 표 1행).
+ * 저자 refresh(tests/api/author-refresh.test.ts) 동형: 버튼 = 플래그(profile_refresh_requested_at) +
+ * runNowRequested true + attempts 0. 409 둘: 흡수된 기관(merged_into_id not null — select 버킷 2·3이
+ * 아예 제외한다) · 최초 프로필 대기(profile_checked_at null — refresh 가드 UPDATE 술어가
+ * `profile_refresh_requested_at is not null`이라 세워 봐야 initial 버킷이 먼저 집는다).
+ * 순서는 **흡수 먼저**(D8) — 흡수된 기관은 profile_checked_at을 세울 길 자체가 없어 "최초 대기"가 오도한다.
+ */
+import { describe, it, expect } from "vitest";
+import { eq } from "drizzle-orm";
+import { createTestDb, type TestDb } from "../helpers/db";
+import { institutions, noteRunPolicy } from "@/db/schema";
+import { updatePolicy } from "@/notes/policy-store";
+import { requestInstitutionRefresh, cancelInstitutionRefresh } from "@/app/api/institutions/[id]/refresh/logic";
+import { MERGED_BLOCKED_ERROR, PROFILE_PENDING_ERROR, VERIFY_BUDGET_ZERO_WARNING } from "@/app/api/institutions/institution-api";
+
+const NIL = "00000000-0000-0000-0000-000000000000";
+const at = (day: number) => new Date(`2026-09-${String(day).padStart(2, "0")}T00:00:00Z`);
+
+async function seedInst(db: TestDb, v: { slug?: string; checked?: Date | null; attempts?: number; mergedIntoId?: string | null } = {}) {
+  const [i] = await db.insert(institutions).values({
+    slug: v.slug ?? "google-deepmind", name: "Google DeepMind",
+    profileCheckedAt: v.checked === undefined ? at(1) : v.checked,
+    verifyAttempts: v.attempts ?? 0, mergedIntoId: v.mergedIntoId ?? null,
+  }).returning();
+  return i;
+}
+const instRow = async (db: TestDb, id: string) => (await db.select().from(institutions).where(eq(institutions.id, id)))[0];
+const policyRow = async (db: TestDb) => (await db.select().from(noteRunPolicy).where(eq(noteRunPolicy.id, "default")))[0];
+
+describe("requestInstitutionRefresh — 버튼 = 플래그 + runNowRequested", () => {
+  it("uuid 형식이 아니면 400 — DB에 묻기 전에 끊는다", async () => {
+    const db = await createTestDb();
+    expect(await requestInstitutionRefresh(db, "abc")).toEqual({ ok: false, status: 400, error: "id는 uuid 형식이어야 합니다" });
+  });
+
+  it("없는 기관은 404 — ENTITY_NOT_FOUND.institution", async () => {
+    const db = await createTestDb();
+    expect(await requestInstitutionRefresh(db, NIL)).toEqual({ ok: false, status: 404, error: "해당 기관이 없습니다" });
+  });
+
+  it("흡수된 기관은 409 — profile_checked_at이 서 있어도 닫힌다(무쓰기·정책 무접촉)", async () => {
+    const db = await createTestDb();
+    const parent = await seedInst(db, { slug: "alphabet" });
+    const merged = await seedInst(db, { slug: "deepmind-old", mergedIntoId: parent.id });
+    expect(await requestInstitutionRefresh(db, merged.id)).toEqual({ ok: false, status: 409, error: MERGED_BLOCKED_ERROR });
+    expect((await instRow(db, merged.id)).profileRefreshRequestedAt).toBeNull();
+    expect(await policyRow(db)).toBeUndefined(); // updatePolicy는 행을 만든다 — 안 불렸다는 증거
+  });
+
+  it("흡수 ∧ 최초 대기가 겹치면 '흡수' 문구가 이긴다 — 순서 핀(D8)", async () => {
+    const db = await createTestDb();
+    const parent = await seedInst(db, { slug: "alphabet" });
+    const merged = await seedInst(db, { slug: "dm-old", checked: null, mergedIntoId: parent.id });
+    expect((await requestInstitutionRefresh(db, merged.id) as { error: string }).error).toBe(MERGED_BLOCKED_ERROR);
+  });
+
+  it("profile_checked_at이 null이면 409 '최초 프로필 대기' — 플래그·정책 모두 무쓰기", async () => {
+    const db = await createTestDb();
+    const i = await seedInst(db, { checked: null });
+    expect(await requestInstitutionRefresh(db, i.id)).toEqual({ ok: false, status: 409, error: PROFILE_PENDING_ERROR });
+    expect((await instRow(db, i.id)).profileRefreshRequestedAt).toBeNull();
+    expect(await policyRow(db)).toBeUndefined();
+  });
+
+  it("정상: requested_at 세팅·verify_attempts 0 리셋·runNowRequested true·예산 0이면 warning", async () => {
+    const db = await createTestDb();
+    const i = await seedInst(db, { attempts: 3 }); // 3회 실패 뒤 버튼 = 리셋(§5.6)
+    expect(await requestInstitutionRefresh(db, i.id)).toEqual({ ok: true, policyVerifyLimit: 0, warning: VERIFY_BUDGET_ZERO_WARNING });
+    const row = await instRow(db, i.id);
+    expect(row.profileRefreshRequestedAt).toBeInstanceOf(Date);
+    expect(row.verifyAttempts).toBe(0);
+    expect(row.profileCheckedAt).toEqual(at(1)); // 마커 유지 — 갱신은 최초 버킷과 무관
+    expect((await policyRow(db)).runNowRequested).toBe(true);
+  });
+
+  it("예산 ≥ 1이면 warning 키 자체가 없다 · 두 번 눌러도 멱등", async () => {
+    const db = await createTestDb();
+    await updatePolicy(db, { verifyLimitPerRun: 5 });
+    const i = await seedInst(db);
+    const r = await requestInstitutionRefresh(db, i.id);
+    expect(r).toEqual({ ok: true, policyVerifyLimit: 5 });
+    expect("warning" in r).toBe(false);
+    expect((await requestInstitutionRefresh(db, i.id)).ok).toBe(true);
+  });
+});
+
+describe("cancelInstitutionRefresh — 상태기 requested의 '요청 취소'", () => {
+  it("requested_at만 null로 · runNowRequested는 안 건드린다(false는 러너 몫)", async () => {
+    const db = await createTestDb();
+    const i = await seedInst(db);
+    await requestInstitutionRefresh(db, i.id);
+    expect(await cancelInstitutionRefresh(db, i.id)).toEqual({ ok: true });
+    expect((await instRow(db, i.id)).profileRefreshRequestedAt).toBeNull();
+    expect((await policyRow(db)).runNowRequested).toBe(true);
+  });
+
+  it("uuid 아님 400 · 없는 기관 404 · 흡수 기관도 취소는 열려 있다(플래그 내리기는 해롭지 않다)", async () => {
+    const db = await createTestDb();
+    expect((await cancelInstitutionRefresh(db, "x")).ok).toBe(false);
+    expect(await cancelInstitutionRefresh(db, NIL)).toEqual({ ok: false, status: 404, error: "해당 기관이 없습니다" });
+    const p = await seedInst(db, { slug: "alphabet" });
+    const m = await seedInst(db, { slug: "dm-old", mergedIntoId: p.id });
+    expect(await cancelInstitutionRefresh(db, m.id)).toEqual({ ok: true });
+  });
+});
