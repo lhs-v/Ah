@@ -48,9 +48,13 @@ const ZERO = { existing: 0, created: 0, skipped: 0, demoted: 0, requeued: 0, omi
 const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 export async function noteInstitutionAttempt(db: Db, target: InstitutionTarget): Promise<void> {
-  // 롤백된 트랜잭션 밖 단일 문장(§5.6) — promote는 묶음 raw 전부, profile은 기관 행. 세 버킷 술어 < 3이 기아를 끝낸다.
+  // 롤백된 트랜잭션 밖 단일 문장(§5.6) — promote는 묶음 raw 중 **아직 pending인 행만**(§3.2 "attempts는 pending에만 의미" —
+  // 호출 창에서 사람이 manual로 재지정했거나 다른 회차가 이미 결정한 행은 세지 않는다: 되돌리기로 pending에 복귀했을 때
+  // 부풀린 값이 T6 "3회 실패" 배지를 오표시하지 않게. applyPromote의 omitted UPDATE와 같은 필터), profile은 기관 행.
+  // 세 버킷 술어 < 3이 기아를 끝낸다.
   if (target.mode === "promote") {
-    await db.update(institutionAliases).set({ verifyAttempts: sql`${institutionAliases.verifyAttempts} + 1` }).where(inArray(institutionAliases.raw, target.raws));
+    await db.update(institutionAliases).set({ verifyAttempts: sql`${institutionAliases.verifyAttempts} + 1` })
+      .where(and(inArray(institutionAliases.raw, target.raws), eq(institutionAliases.source, "pending")));
   } else {
     await db.update(institutions).set({ verifyAttempts: sql`${institutions.verifyAttempts} + 1` }).where(eq(institutions.id, target.institutionId));
   }

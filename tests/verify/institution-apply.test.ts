@@ -131,6 +131,14 @@ describe("promote — 가드·판정별 인입·재구축(§5.5)", () => {
     expect((await inst("google")).verifyAttempts).toBe(1);
     void i;
   });
+  it("noteInstitutionAttempt(promote): 호출 창에서 사람이 manual로 재지정한 raw는 세지 않는다 — pending 행만 +1(§3.2 attempts는 pending에만 의미)", async () => {
+    await seedPendingRaw(db, "A"); await seedPendingRaw(db, "B");
+    const target = await promoteTarget();
+    await db.update(institutionAliases).set({ source: "manual", decidedAt: new Date() }).where(eq(institutionAliases.raw, "B")); // 선별 뒤 사람이 먼저
+    await noteInstitutionAttempt(db, target);
+    expect((await alias("A")).verifyAttempts).toBe(1);
+    expect((await alias("B")).verifyAttempts).toBe(0); expect((await alias("B")).source).toBe("manual");
+  });
   it("mode 불일치(promote 대상에 profile 판정)는 failed 무쓰기", async () => {
     await seedPendingRaw(db, "A");
     const r = await applyInstitutionVerdict(db, await promoteTarget(), profile("initial"), { httpCheck: httpOk });
