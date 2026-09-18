@@ -199,3 +199,48 @@ describe("씨앗 무결성", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// classifyRaw — 전처리+matchSeed 합성. 순수·결정론(§4)
+// ---------------------------------------------------------------------------
+describe("classifyRaw", () => {
+  it("씨앗에 걸리면 rule, 아니면 pending", () => {
+    expect(classifyRaw("Google DeepMind (London)")).toEqual({ kind: "rule", slug: "google-deepmind" });
+    expect(classifyRaw("  Anthropic PBC ")).toEqual({ kind: "rule", slug: "anthropic" });
+    expect(classifyRaw("Metabolic Institute")).toEqual({ kind: "pending" });
+    expect(classifyRaw("")).toEqual({ kind: "pending" });
+  });
+  it("같은 입력 같은 출력 — 100회 반복 동일(결정론)", () => {
+    const raw = "Facebook AI Research, Menlo Park";
+    const first = classifyRaw(raw);
+    for (let i = 0; i < 100; i += 1) expect(classifyRaw(raw)).toEqual(first);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 선례 대조 — normalizeOrg(src/graph/map-stats.ts:14-30)가 접던 것을 토큰 일치로 덮는다.
+// 그 사슬은 T3에서 원장 조회로 흡수된다(§7) — 여기서는 "덜 접지 않는다"만 확인한다.
+// ---------------------------------------------------------------------------
+describe("normalizeOrg 사슬 커버리지", () => {
+  it.each([
+    ["Google Brain", "google-brain"],       // 구: Google (모기업 평탄화 → 이제 parent google로 접힌다)
+    ["google deepmind", "google-deepmind"], // 구: DeepMind (검사 순서 의존)
+    ["Meta AI Research", "meta-ai"],
+    ["Facebook AI", "meta"],
+    ["Microsoft Research", "microsoft-research"],
+    ["OpenAI", "openai"],
+    ["Anthropic PBC", "anthropic"],
+    ["Stanford University", "stanford-university"],
+    ["UC Berkeley", "uc-berkeley"],
+    ["Berkeley AI Research", "uc-berkeley"],
+    ["MIT CSAIL", "mit"],
+    ["Carnegie Mellon University", "carnegie-mellon-university"],
+    ["Tsinghua University", "tsinghua-university"],
+  ])("%s → %s", (raw, slug) => expect(classifyRaw(raw)).toEqual({ kind: "rule", slug }));
+
+  it("구 사슬이 접던 2가지는 의식적으로 pending(조용한 오접 대신 승격 버킷)", () => {
+    // 구: "CMU Language Technologies"→CMU(부분 문자열), "Committees"→무변
+    expect(classifyRaw("CMU Language Technologies")).toEqual({ kind: "pending" });
+    expect(classifyRaw("Committees")).toEqual({ kind: "pending" });
+  });
+});

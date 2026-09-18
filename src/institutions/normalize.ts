@@ -163,3 +163,9 @@ export function matchSeed(key: string): string | null {
   }
   return best.size === 1 ? [...best][0] : null;
 }
+
+/** 원문 표기 한 줄을 씨앗 규칙으로 가른다 — T3 applySeedAliases가 이 결과로 source rule/pending을 넣는다. */
+export function classifyRaw(raw: string): { kind: "rule"; slug: string } | { kind: "pending" } {
+  const slug = matchSeed(preprocessAffiliation(raw));
+  return slug === null ? { kind: "pending" } : { kind: "rule", slug };
+}
