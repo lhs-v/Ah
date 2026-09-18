@@ -27,6 +27,7 @@ import type { Db } from "@/db/client";
 // 순환 없음: benchmark/factory는 이 파일에서 **타입만** 가져간다(import type — 런타임에 지워진다).
 import { createBenchmarkVerifier } from "@/verify/benchmark/factory";
 import { createAuthorVerifier } from "@/verify/author/factory";
+import { createInstitutionVerifier } from "@/verify/institution/factory";
 
 /**
  * 선별의 3버킷(스펙 §4). 각 버킷 안 순서는 결정론(select 계약). autoApprove·autoReject도 T를 그대로
@@ -141,9 +142,10 @@ export type VerifierFactory = (deps: VerifierDeps) => Verifier<unknown, unknown>
  * 검증기의 계약 적합을 tsc로 잡는 핀이다(위 메서드 이변성 주석의 그 대입). 러너(runVerify·
  * countVerifyTargets)가 이 목록을 순서대로 돈다 — **목록 순서가 곧 예산 우선순위**다(스펙 §4⑧:
  * verifyLimit 단일 수를 목록 순서대로 소진 — 뒤 검증기는 앞이 남긴 예산만 받는다).
- * 저자 검증기(2026-09)가 둘째로 꽂혔다 — 기관 검증기도 같은 한 줄(스펙 §2 확장성).
+ * 저자 검증기(2026-09)가 둘째로 꽂혔다 — 기관 검증기(2026-09 T4)가 셋째로 꽂혔다 — 같은 한 줄(스펙 §2 확장성 실증 2회).
  */
 export const VERIFIER_FACTORIES: readonly VerifierFactory[] = [
   createBenchmarkVerifier,
   createAuthorVerifier, // 저자 사이클 T5 — 벤치마크 뒤(목록 순서 = 예산 우선, 스펙 §4.1)
+  createInstitutionVerifier, // 기관 사이클 T4 — 저자 뒤(기관 스펙 §5.1: benchmark → author → institution)
 ];
