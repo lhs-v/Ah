@@ -126,6 +126,9 @@ describe("summarizeRun", () => {
     // pick 3줄 중 하나를 지우면 이 단언만 빨강(tsc는 pick 부재를 못 잡는다 — S-Task C2 실측과 같은 킬 스위치).
     expect(summarizeRun({ pass: "v", targetsV: 4, doneV: 4, vProfiled: 2, vCorrected: 1, vAmbiguous: 1 }))
       .toBe("Pass V 4 · 저자 프로필 2 · 저자 교정 1 · 저자 모호 1");
+    // 기관 검증기 칸(기관 스펙 §5.5): 라벨은 "기관 승격" — judge 잡의 `promoted`("승격")와 키·라벨이 갈린다(pick("promoted") 무변).
+    expect(summarizeRun({ pass: "v", targetsV: 2, doneV: 2, vPromoted: 2 })).toBe("Pass V 2 · 기관 승격 2");
+    expect(summarizeRun({ promoted: 1 })).toBe("승격 1");
   });
 
   // 공급자 이중화(§6) — "어느 공급자가 이 회차를 돌렸나·폴백이 몇 번 났나"를 이력이 스스로 말해야

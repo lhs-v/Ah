@@ -50,11 +50,14 @@ export type VerifierSelection<T> = {
  * 저자 검증기(저자 스펙 §4.6 — E3 이월 "요약 키 공용 합산" 해소): profiled→vProfiled(confirmed 최초·
  * refresh 완료) · corrected→vCorrected(id 재지정·프로필 보류) · ambiguous→vAmbiguous. failedV·vUnparsed는
  * 공용 유지(단위 "대상 1종 = 호출 1회" 동일 — 로그 ref `author/<slug>`가 kind를 말한다).
+ * 기관 검증기(기관 스펙 §5.5): promoted→vPromoted(승격 묶음 단위 — 묶음 20 = 호출 1) · 프로필은 profiled→vProfiled
+ * 공용(로그 ref institution/<slug>가 kind를 말한다).
  * 어휘 확장의 tsc 자리: run-verify.ts OUTCOME_KEY(satisfies)·passVTargetLine 라벨 Record.
  */
 export type VerifyOutcomeKind =
   | "created" | "folded" | "originPaper" | "rejected" | "autoApproved" | "autoRejected" | "failed"
-  | "profiled" | "corrected" | "ambiguous";
+  | "profiled" | "corrected" | "ambiguous"
+  | "promoted"; // 기관(기관 스펙 §5.5) — 승격 묶음 1 = 호출 1 = 착지 1 → vPromoted. 프로필은 profiled(vProfiled 공용 — ref `institution/<slug>`)
 
 /**
  * apply 계열(인입·auto 인입)의 공통 반환 — 러너 집계·로그의 재료(스펙 §4②). 검증기별 확장 정보

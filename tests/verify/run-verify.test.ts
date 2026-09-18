@@ -132,6 +132,7 @@ describe("runVerify — 큐 배선(순서·순차·격리)", () => {
       vCreated: 1, vFolded: 1, vOriginPaper: 0, vRejected: 0,
       vAutoApproved: 1, vListRejected: 1, vUnparsed: 0,
       vProfiled: 0, vCorrected: 0, vAmbiguous: 0, // 저자 검증기 칸(저자 스펙 §4.6) — 벤치마크 회차는 0
+      vPromoted: 0, // 기관 검증기 칸(기관 스펙 §5.5) — 벤치마크 회차는 0
     });
   });
 
@@ -237,12 +238,12 @@ describe("runVerify — 큐 배선(순서·순차·격리)", () => {
 });
 
 describe("요약 키 계약(NoteRunSummary — 의식적 확장)", () => {
-  it("요약 키: targetsV·doneV·failedV·vCreated·vFolded·vOriginPaper·vRejected·vAutoApproved·vListRejected·vUnparsed + 저자 3칸(vProfiled·vCorrected·vAmbiguous) — satisfies 계약 갱신", () => {
+  it("요약 키: targetsV·doneV·failedV·vCreated·vFolded·vOriginPaper·vRejected·vAutoApproved·vListRejected·vUnparsed + 저자 3칸(vProfiled·vCorrected·vAmbiguous) + 기관 1칸(vPromoted) — satisfies 계약 갱신", () => {
     const tally = emptyPassVTally(3);
     expect(Object.keys(tally).sort()).toEqual([
       "doneV", "failedV", "targetsV",
       "vAmbiguous", "vAutoApproved", "vCorrected", "vCreated", "vFolded", "vListRejected",
-      "vOriginPaper", "vProfiled", "vRejected", "vUnparsed",
+      "vOriginPaper", "vProfiled", "vPromoted", "vRejected", "vUnparsed",
     ]);
     // 컴파일 타임 핀 — 러너(note-run.ts)의 `...vTally` 전개와 같은 형태. 키가 한쪽에서 바뀌면 tsc가
     // 여기서 터진다(satisfies — outcome→키 매핑의 원천은 verifier.ts VerifyOutcomeKind 도크(E-Task 3 승격)).
@@ -268,6 +269,7 @@ describe("passVDoneLine·passVTargetLine — 로그 진실성", () => {
       vCreated: 2, vFolded: 1, vOriginPaper: 1, vRejected: 1,
       vAutoApproved: 1, vListRejected: 1, vUnparsed: 1,
       vProfiled: 0, vCorrected: 0, vAmbiguous: 0,
+      vPromoted: 0,
     };
     expect(passVDoneLine(t9)).toBe("검증 9종: 생성 2·접힘 1·원논문 1·거절 1·어휘 1·명부 1·실패 1·파싱실패 1");
     // 파싱 실패 0이면 그 칸이 없다 — 플랜 V-Task 5 문구 그대로 일곱 칸(스펙 §3의 여섯 칸에
@@ -280,6 +282,11 @@ describe("passVDoneLine·passVTargetLine — 로그 진실성", () => {
       .toBe("검증 9종: 생성 2·접힘 1·원논문 1·거절 1·어휘 1·명부 1·실패 1·파싱실패 1·프로필 3·교정 1·모호 2");
     expect(passVDoneLine({ ...t9, vUnparsed: 0, vCorrected: 1 }))
       .toBe("검증 9종: 생성 2·접힘 1·원논문 1·거절 1·어휘 1·명부 1·실패 1·교정 1");
+    // 기관 1칸(기관 스펙 §5.5) — 같은 관례(>0일 때만). 순서: 파싱실패 → 프로필 → 교정 → 모호 → 승격.
+    expect(passVDoneLine({ ...t9, vUnparsed: 0, vPromoted: 2 }))
+      .toBe("검증 9종: 생성 2·접힘 1·원논문 1·거절 1·어휘 1·명부 1·실패 1·승격 2");
+    expect(passVDoneLine({ ...t9, vProfiled: 1, vPromoted: 2 }))
+      .toBe("검증 9종: 생성 2·접힘 1·원논문 1·거절 1·어휘 1·명부 1·실패 1·파싱실패 1·프로필 1·승격 2");
   });
 
   it("passVTargetLine — 저자 outcome 3종 라벨(프로필·교정·모호): 러너 소유 라벨 맵(tsc 자리)의 문구 핀", () => {
@@ -290,6 +297,11 @@ describe("passVDoneLine·passVTargetLine — 로그 진실성", () => {
     expect(line("profiled")).toBe("완료(Pass V) author/ilya-sutskever → 프로필(ilya-sutskever) — 카드 8장·initial");
     expect(line("corrected")).toBe("완료(Pass V) author/ilya-sutskever → 교정(ilya-sutskever) — 카드 8장·initial");
     expect(line("ambiguous")).toBe("완료(Pass V) author/ilya-sutskever → 모호(ilya-sutskever) — 카드 8장·initial");
+  });
+
+  it("passVTargetLine — 기관 outcome promoted 라벨 '승격'(단위 = 묶음 1 · slug 자리는 batchId)", () => {
+    expect(passVTargetLine("institution/promote-abcd1234", { outcome: "promoted", slug: "promote-abcd1234", cards: 20 }, ["기존 3", "신규 2", "기관 아님 1"]))
+      .toBe("완료(Pass V) institution/promote-abcd1234 → 승격(promote-abcd1234) — 카드 20장·기존 3·신규 2·기관 아님 1");
   });
 
   it("passVTargetLine — hfId 충돌은 'hfId 충돌로 포기'로 말한다(스펙 §9 grep 재료·passDDoneLine 동형)", () => {

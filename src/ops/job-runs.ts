@@ -72,6 +72,8 @@ export type NoteRunSummary = {
   vAutoApproved: number; vListRejected: number; vUnparsed: number;
   /** 저자 검증기 칸(저자 스펙 §4.6 — "요약 키 공용 합산" 이월 해소). failedV·vUnparsed는 공용. */
   vProfiled: number; vCorrected: number; vAmbiguous: number;
+  /** 기관 검증기 칸(기관 스펙 §5.5) — 승격 묶음 단위. 프로필은 vProfiled 공용. */
+  vPromoted: number;
   /** LLM 공급자별 호출 수·폴백 횟수(이중화 설계 §6) — 단위가 "LLM 호출 1회"라 논문·개념·검증
    *  어느 칸에도 안 합친다. llmClaude+llmCodex = 그 회차의 총 호출 수이고, llmFallbacks는 **그 합계의
    *  부분집합**이다 — 주 공급자가 죽어 보조가 답한 횟수(그 호출도 보조 쪽 칸에 이미 세어져 있다).
@@ -167,6 +169,7 @@ export function summarizeRun(summary: Record<string, unknown>): string {
   pick("vProfiled", "저자 프로필");
   pick("vCorrected", "저자 교정");
   pick("vAmbiguous", "저자 모호");
+  pick("vPromoted", "기관 승격"); // 기관 검증기(기관 스펙 §5.5) — judge의 pick("promoted","승격")(:147)과 키·라벨 분리
   pick("doneD", "Pass D");
   pick("failed", "실패"); // 논문(A·B) 실패. 지금은 notes 잡만 이 키를 남긴다.
   pick("failedV", "Pass V 실패");
