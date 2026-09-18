@@ -35,3 +35,131 @@ export function preprocessAffiliation(raw: string): string {
   while (tokens.length > 1 && LEGAL_SUFFIX_TOKENS.has(tokens[tokens.length - 1])) tokens.pop();
   return tokens.join(" ");
 }
+
+// ---------------------------------------------------------------------------
+// 씨앗표 — 손수(§4). 2단 구조만 싣는다(깊이 ≤ 2 = INSTITUTION_MAX_DEPTH).
+//   parent: 표시·집계를 상위로 접는 자리(기존 그래프가 보이던 "모기업 이름"을 T3 aliasDisplayName이 여기서 얻는다).
+//   mergedInto: 흡수(폐지·개명) — Google Brain은 2023년 DeepMind와 합쳐 Google DeepMind가 됐다.
+// 여기 없는 표기는 pending으로 흘러 승격 회차(T4)가 판정한다 — 씨앗표를 넓히려 부분 문자열로 타협하지 않는다.
+// ---------------------------------------------------------------------------
+export type SeedInstitution = { slug: string; name: string; parent?: string; mergedInto?: string };
+
+export const SEED_INSTITUTIONS: readonly SeedInstitution[] = [
+  { slug: "google", name: "Google" },
+  { slug: "google-research", name: "Google Research", parent: "google" },
+  { slug: "google-deepmind", name: "Google DeepMind", parent: "google" },
+  { slug: "google-brain", name: "Google Brain", mergedInto: "google-deepmind" },
+  { slug: "meta", name: "Meta" },
+  { slug: "meta-ai", name: "Meta AI (FAIR)", parent: "meta" },
+  { slug: "meta-superintelligence-labs", name: "Meta Superintelligence Labs", parent: "meta" },
+  { slug: "microsoft", name: "Microsoft" },
+  { slug: "microsoft-research", name: "Microsoft Research", parent: "microsoft" },
+  { slug: "microsoft-ai", name: "Microsoft AI", parent: "microsoft" },
+  { slug: "openai", name: "OpenAI" },
+  { slug: "anthropic", name: "Anthropic" },
+  { slug: "ai2", name: "Ai2" },
+  { slug: "mistral-ai", name: "Mistral AI" },
+  { slug: "inflection-ai", name: "Inflection AI" },
+  { slug: "nvidia", name: "NVIDIA" },
+  { slug: "alibaba", name: "Alibaba" },
+  { slug: "moonshot-ai", name: "Moonshot AI" },
+  { slug: "deepseek", name: "DeepSeek" },
+  { slug: "hugging-face", name: "Hugging Face" },
+  { slug: "cohere", name: "Cohere" },
+  { slug: "ideogram", name: "Ideogram" },
+  { slug: "reflection-ai", name: "Reflection AI" },
+  { slug: "stanford-university", name: "Stanford University" },
+  { slug: "university-of-washington", name: "University of Washington" },
+  { slug: "tsinghua-university", name: "Tsinghua University" },
+  { slug: "university-of-toronto", name: "University of Toronto" },
+  { slug: "harvard-university", name: "Harvard University" },
+  { slug: "uc-berkeley", name: "UC Berkeley" },
+  { slug: "mit", name: "MIT" },
+  { slug: "carnegie-mellon-university", name: "Carnegie Mellon University" },
+];
+
+/** 표기 → slug. key는 preprocessAffiliation의 **고정점**이어야 한다(테스트가 핀). */
+export const SEED_ALIASES: readonly { key: string; slug: string }[] = [
+  { key: "google", slug: "google" },
+  { key: "google research", slug: "google-research" },
+  { key: "google deepmind", slug: "google-deepmind" },
+  { key: "deepmind", slug: "google-deepmind" },
+  { key: "google brain", slug: "google-brain" },
+  { key: "meta", slug: "meta" },
+  { key: "facebook", slug: "meta" },
+  { key: "meta ai", slug: "meta-ai" },
+  { key: "facebook ai research", slug: "meta-ai" },
+  { key: "meta superintelligence labs", slug: "meta-superintelligence-labs" },
+  { key: "microsoft", slug: "microsoft" },
+  { key: "microsoft research", slug: "microsoft-research" },
+  { key: "microsoft ai", slug: "microsoft-ai" },
+  { key: "openai", slug: "openai" },
+  { key: "open ai", slug: "openai" },
+  { key: "anthropic", slug: "anthropic" },
+  { key: "ai2", slug: "ai2" },
+  { key: "allen institute for ai", slug: "ai2" },
+  { key: "allen institute for artificial intelligence", slug: "ai2" },
+  { key: "mistral ai", slug: "mistral-ai" },
+  { key: "mistral", slug: "mistral-ai" },
+  { key: "inflection ai", slug: "inflection-ai" },
+  { key: "nvidia", slug: "nvidia" },
+  { key: "alibaba", slug: "alibaba" },
+  { key: "alibaba group", slug: "alibaba" },
+  { key: "moonshot ai", slug: "moonshot-ai" },
+  { key: "moonshot", slug: "moonshot-ai" },
+  { key: "deepseek", slug: "deepseek" },
+  { key: "deepseek ai", slug: "deepseek" },
+  { key: "hugging face", slug: "hugging-face" },
+  { key: "huggingface", slug: "hugging-face" },
+  { key: "cohere", slug: "cohere" },
+  { key: "ideogram", slug: "ideogram" },
+  { key: "ideogram ai", slug: "ideogram" },
+  { key: "reflection ai", slug: "reflection-ai" },
+  { key: "stanford university", slug: "stanford-university" },
+  { key: "stanford", slug: "stanford-university" },
+  { key: "university of washington", slug: "university-of-washington" },
+  { key: "tsinghua university", slug: "tsinghua-university" },
+  { key: "tsinghua", slug: "tsinghua-university" },
+  { key: "university of toronto", slug: "university-of-toronto" },
+  { key: "harvard university", slug: "harvard-university" },
+  { key: "harvard", slug: "harvard-university" },
+  { key: "uc berkeley", slug: "uc-berkeley" },
+  { key: "berkeley", slug: "uc-berkeley" },
+  { key: "berkeley ai research", slug: "uc-berkeley" },
+  { key: "university of california berkeley", slug: "uc-berkeley" },
+  { key: "mit", slug: "mit" },
+  { key: "massachusetts institute of technology", slug: "mit" },
+  { key: "carnegie mellon university", slug: "carnegie-mellon-university" },
+  { key: "carnegie mellon", slug: "carnegie-mellon-university" },
+  { key: "cmu", slug: "carnegie-mellon-university" },
+];
+
+const SEED_BY_KEY: ReadonlyMap<string, string> = new Map(SEED_ALIASES.map((a) => [a.key, a.slug]));
+const SEED_TOKEN_SETS: readonly { tokens: readonly string[]; slug: string }[] = SEED_ALIASES.map((a) => ({
+  tokens: [...new Set(a.key.split(" "))],
+  slug: a.slug,
+}));
+
+/**
+ * 정확 일치 또는 단어 경계 **토큰 집합** 일치(§4):
+ *   key의 토큰 집합이 씨앗 키의 토큰 집합을 전부 포함하고, 토큰 수 차 ≤ 1.
+ * 여러 씨앗이 걸리면 **토큰 수가 많은 쪽**이 이긴다("google deepmind" > "google"·"deepmind" —
+ * normalizeOrg가 검사 순서로 풀던 것을 여기서는 구체성으로 푼다). 최다 동점이 서로 다른 기관이면
+ * **접지 않는다**(null → pending): 규칙이 둘 중 하나를 임의로 고르면 조용한 오접이 된다(§12).
+ */
+export function matchSeed(key: string): string | null {
+  const exact = SEED_BY_KEY.get(key);
+  if (exact) return exact;
+  const tokens = new Set(key.split(" ").filter((t) => t.length > 0));
+  if (tokens.size === 0) return null;
+  let bestLen = 0;
+  const best = new Set<string>();
+  for (const seed of SEED_TOKEN_SETS) {
+    if (seed.tokens.length < bestLen) continue;
+    if (tokens.size < seed.tokens.length || tokens.size - seed.tokens.length > 1) continue;
+    if (!seed.tokens.every((t) => tokens.has(t))) continue;
+    if (seed.tokens.length > bestLen) { bestLen = seed.tokens.length; best.clear(); }
+    best.add(seed.slug);
+  }
+  return best.size === 1 ? [...best][0] : null;
+}
