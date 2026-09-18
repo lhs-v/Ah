@@ -124,16 +124,17 @@ describe("AuthorProfileSection — ③", () => {
 
 describe("AuthorLibraryTimeline — ⑥", () => {
   it("연도·제목(withFrom 허브 링크)·순번 라벨·소속·공저자 칩(/authors/<slug>?from=)", () => {
-    const html = render(<AuthorLibraryTimeline papers={detail.libraryPapers} backPath={backPath} />);
+    const html = render(<AuthorLibraryTimeline papers={detail.libraryPapers} backPath={backPath} affiliationInstitutions={detail.affiliationInstitutions} />);
     expect(html).toContain(`href="/papers/00000000-0000-4000-8000-000000000010?from=${encodeURIComponent(backPath)}"`);
     expect(html).toContain("말미"); // position 2 of 3
     expect(html).toContain("1저자"); // Solo
     expect(html).toContain("Google Brain");
+    expect(html).toContain('href="/institutions/google-deepmind"'); // 논문별 소속도 접혔으면 기관 링크
     expect(html).toContain(`href="/authors/carol-co?from=${encodeURIComponent(backPath)}"`);
     expect(html).toContain("Carol Co");
   });
   it("0편이면 안내 한 줄", () => {
-    expect(render(<AuthorLibraryTimeline papers={[]} backPath={backPath} />)).toContain("아직 서재에 이 저자의 논문이 없습니다");
+    expect(render(<AuthorLibraryTimeline papers={[]} backPath={backPath} affiliationInstitutions={{}} />)).toContain("아직 서재에 이 저자의 논문이 없습니다");
   });
 });
 

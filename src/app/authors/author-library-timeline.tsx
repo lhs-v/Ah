@@ -2,13 +2,18 @@
 // paper_authors.affiliation(기관 씨앗 3층)·서재 공저자 칩(→ /authors/[slug], withFrom backPath).
 
 import Link from "next/link";
-import type { AuthorLibraryPaperRow } from "@/classify/lens-queries";
+import type { AuthorDetail, AuthorLibraryPaperRow } from "@/classify/lens-queries";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { withFrom } from "@/app/nav-back";
 import { authorPositionLabel } from "@/app/authors/author-labels";
 
-export function AuthorLibraryTimeline(props: { papers: AuthorLibraryPaperRow[]; backPath: string }) {
-  const { papers, backPath } = props;
+export function AuthorLibraryTimeline(props: {
+  papers: AuthorLibraryPaperRow[];
+  backPath: string;
+  /** 기관 사이클 §8 — 접힌 소속만 기관 링크. 페이지가 detail에서 그대로 내려준다(헤더와 같은 표). */
+  affiliationInstitutions: AuthorDetail["affiliationInstitutions"];
+}) {
+  const { papers, backPath, affiliationInstitutions } = props;
   return (
     <section style={{ marginTop: 20 }}>
       <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>서재 논문 궤적</h2>
@@ -22,7 +27,17 @@ export function AuthorLibraryTimeline(props: { papers: AuthorLibraryPaperRow[]; 
               {p.title ?? "(제목 인식 중)"}
             </Link>
             <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }}>{authorPositionLabel(p.position, p.authorCount)}</span>
-            {p.affiliation && <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }}>{p.affiliation}</span>}
+            {p.affiliation && (
+              <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }}>
+                {affiliationInstitutions[p.affiliation.trim()] ? (
+                  <Link href={ENTITY_PAGE_HREF.institution(affiliationInstitutions[p.affiliation.trim()].slug)} style={{ color: "var(--link)", textDecoration: "none" }}>
+                    {p.affiliation}
+                  </Link>
+                ) : (
+                  p.affiliation
+                )}
+              </span>
+            )}
             {p.coauthors.length > 0 && (
               <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap", flex: "0 0 auto" }}>
                 {p.coauthors.map((c) => (

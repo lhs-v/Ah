@@ -92,7 +92,7 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
       </section>
 
       {/* ⑥ 서재 논문 궤적 */}
-      <AuthorLibraryTimeline papers={detail.libraryPapers} backPath={backPath} />
+      <AuthorLibraryTimeline papers={detail.libraryPapers} backPath={backPath} affiliationInstitutions={detail.affiliationInstitutions} />
 
       {/* ⑦ 서재 밖 논문 표 2개 */}
       <AuthorOutsideTables outside={detail.outside} snapshot={detail.profileSnapshot} backPath={backPath} />
