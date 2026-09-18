@@ -12,6 +12,7 @@
  */
 import type { Db } from "@/db/client";
 import { harvestBatch, harvestAuthorProfiles, type HarvestDeps, type AuthorHarvestDeps } from "@/ingest/harvest";
+import { applySeedAliases } from "@/institutions/seed";
 import { s2ById, s2References, s2CitationContexts, s2AuthorDetails, s2AuthorPapers } from "@/ingest/semantic-scholar";
 import {
   harvestCwcBatch, seedCwcBenchmarks, syncCwcTaxonomy, seedCwcMethods, logCwcDescriptionChanges,
@@ -79,7 +80,15 @@ export function buildWeeklySteps(db: Db): WeeklySteps {
     },
     github: () => harvestGithubStats(db, githubHarvestDeps, githubBatchLimit()),
     conferences: () => harvestConferences(db, confHarvestDeps),
-    s2: () => harvestBatch(db, s2HarvestDeps(1100), 10),
+    s2: async () => {
+      const report = await harvestBatch(db, s2HarvestDeps(1100), 10);
+      // 기관 별칭 인입 + paper_institutions 재구축(기관 스펙 §3.6·§7·§12): 재수확이 paper_authors.affiliation을
+      // 다시 쓰므로 새 raw를 pending으로 들이고(다음 승격 회차가 잡는다) 파생 링크를 통째로 다시 만든다.
+      // C(harvest)가 K를 부르지 않는다 — O가 여기서 순서로 잇는다(cwc 스텝의 seedCwcBenchmarks와 같은 자리).
+      // 리포트 형상은 무변(weekly-handler.ts:56 result.s2·job-runs summary가 그대로 읽는다).
+      await applySeedAliases(db);
+      return report;
+    },
     authors: () => harvestAuthorProfiles(db, authorHarvestDeps, 1100),
     // 07-18 단일 원천화: 엣지 재파생 폐지 — 지도는 citations를 직접 읽는다.
     // satisfies(S-Task C2): rebuild·judge 반환이 곧 job_runs.summary(recordRun 경유)라

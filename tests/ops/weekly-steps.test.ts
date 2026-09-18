@@ -4,7 +4,7 @@ import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { recordedWeeklySteps, buildWeeklySteps } from "@/ops/weekly-steps";
 import type { WeeklySteps } from "@/ops/weekly-handler";
-import { jobRuns, papers, benchmarks, paperBenchmarks } from "@/db/schema";
+import { jobRuns, papers, benchmarks, paperBenchmarks, institutions, institutionAliases, paperInstitutions } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
 // 각 스텝이 자기 이름을 반환하는 목 — 기록된 job과 summary가 일치해야 오배선이 아니다.
@@ -33,6 +33,22 @@ describe("buildWeeklySteps.cwc — 벤치마크 시드 합류 (§4-1)", () => {
     expect(report.benchmarkSeed).toEqual({ benchmarks: 1, links: 1 });
     expect(await db.select().from(benchmarks)).toHaveLength(1);
     expect(await db.select().from(paperBenchmarks)).toHaveLength(1);
+  });
+});
+
+describe("buildWeeklySteps.s2 — 재수확 뒤 기관 별칭 인입·링크 재구축(기관 스펙 §3.6·§7·§12)", () => {
+  it("s2 스텝이 수확 뒤 applySeedAliases를 돌려 새 raw는 pending으로 들어오고 paper_institutions가 다시 만들어진다 — 리포트 형상은 무변", async () => {
+    const db = await createTestDb();
+    // s2Id 없는 논문 — harvestBatch 대상 선정(isNotNull s2Id)에서 제외돼 외부 콜 0. 재구축 입력만 남는다.
+    const [acme] = await db.insert(institutions).values({ slug: "acme", name: "Acme" }).returning({ id: institutions.id });
+    await db.insert(institutionAliases).values({ raw: "Acme", institutionId: acme.id, source: "manual", layer: "paper_org", decidedAt: new Date() });
+    await db.insert(papers).values({ title: "P1", org: "Acme" });
+    await db.insert(papers).values({ title: "P2", org: "Zzz Qqq Nowhere Institute" });
+    const report = await buildWeeklySteps(db).s2();
+    expect(report).toEqual({ done: 0, skipped: 0, failed: [], remaining: 0 });
+    expect(await db.select().from(paperInstitutions)).toHaveLength(1);
+    const [pending] = await db.select().from(institutionAliases).where(eq(institutionAliases.raw, "Zzz Qqq Nowhere Institute"));
+    expect([pending.source, pending.layer, pending.institutionId]).toEqual(["pending", "paper_org", null]);
   });
 });
 
