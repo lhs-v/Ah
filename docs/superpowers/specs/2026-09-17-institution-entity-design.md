@@ -67,7 +67,7 @@ authors·paper_authors·papers 컬럼 무변(씨앗 층은 읽기만). ingest(st
 
 - `preprocessAffiliation(raw): string` — trim · 연속 공백 접기 · **괄호 속 내용 제거**(`(공동창업자·CEO, 2026-08~)`류 — 괄호가 이름의 일부인 경우는 씨앗표에 원문 그대로 실어 예외 처리) · 법인 접미 제거(`, Inc.`·`Inc`·`Ltd`·`LLC`·`Corporation`) · 소문자 · 구두점 통일(`&`→`and`). 결과는 **비교 키**일 뿐 저장하지 않는다.
 - `SEED_ALIASES: readonly { key: string; slug: string }[]`와 `SEED_INSTITUTIONS: readonly { slug; name; parent?: slug; mergedInto?: slug }[]` — 손수 씨앗(약 40 표기·약 25 기관). 실측 표기(§2)를 전부 덮는다. 무결성은 테스트가 핀: slug 유일 · parent·mergedInto가 목록 안에 존재 · 순환 없음 · 깊이 ≤ 2 · key는 preprocess의 고정점(`preprocess(key) === key`).
-- `matchSeed(key): slug | null` — **정확 일치 또는 단어 경계 토큰 일치**(`key`의 토큰 집합이 씨앗 key 토큰 집합을 정확히 포함하고 길이 차 ≤ 1 토큰 — "google deepmind london" → google-deepmind · "meta" 단독 → meta · "metabolic institute" → null). 부분 문자열 포함 규칙은 쓰지 않는다(normalizeOrg의 "meta" 함정).
+- `matchSeed(key): slug | null` — **정확 일치 또는 단어 경계 토큰 일치**. 토큰 일치는 씨앗 key가 **2토큰 이상**일 때만: `key`의 토큰 집합이 씨앗 key 토큰 집합을 정확히 포함하고 길이 차 ≤ 1 토큰("google deepmind london" → google-deepmind). 씨앗 key가 **1토큰**(google·meta·cohere…)이면 정확 일치만("meta" 단독 → meta · "meta analysis"·"cohere health"·"berkeley lab" → null → pending; T2 리뷰 판정 — 1토큰 브랜드명 + 꼬리 1토큰은 다른 기관인 경우가 실재). 동점(최다 토큰 후보가 서로 다른 기관) → null. "metabolic institute" → null. 부분 문자열 포함 규칙은 쓰지 않는다(normalizeOrg의 "meta" 함정).
 - `classifyRaw(raw): {kind: "rule", slug} | {kind: "pending"}` — 위 둘의 합성. 순수·결정론 — 같은 입력 같은 출력.
 - 규칙 적용 함수 `applySeedAliases(db)`(K, DB 있음): 세 층의 distinct raw를 모아 aliases에 **없는 raw만** INSERT(rule 또는 pending), 기존 행은 건드리지 않는다(manual·llm 존중). 씨앗 기관은 slug 기준 upsert(name·parent·merged만 — 프로필 마커 무접촉). 끝에 재구축.
 
