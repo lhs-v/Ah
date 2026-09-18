@@ -77,3 +77,88 @@ describe("institutionAliasSummary — 승격 회차 진행 표시(스펙 §11 �
     expect(await institutionAliasSummary(db)).toEqual({ pending: 1, failed: 1, notInstitution: 1 });
   });
 });
+
+describe("institutionDetail — 상세 9블록 재료", () => {
+  it("없는 slug는 null", async () => {
+    const db = await createTestDb();
+    expect(await institutionDetail(db, "nope")).toBeNull();
+  });
+
+  it("헤더·논문·저자 표·별칭 표·마커", async () => {
+    const db = await createTestDb();
+    const s = await seedInstitutions(db);
+    // entity_sections의 provenance 컬럼은 actor다(schema.ts:811 — 'llm' | 'user'). D21.
+    await db.insert(entitySections).values({ entityKind: "institution", entityId: s.gdm.id, sectionKey: "definition", text: "Google의 연구 조직.", actor: "llm" });
+    const d = (await institutionDetail(db, "google-deepmind"))!;
+    expect(d.name).toBe("Google DeepMind");
+    expect(d.parent).toEqual({ slug: "google", name: "Google" });
+    expect(d.mergedInto).toBeNull();
+    expect(d.paperCount).toBe(3);
+    expect(d.authorCount).toBe(2);
+    expect(d.description.text).toBe("Google의 연구 조직.");
+    // ⑥ 연도 오름 nulls last → 제목 오름 · 이 기관 소속 저자만 순번과 함께
+    expect(d.libraryPapers.map((p) => p.year)).toEqual(["2017", "2021", "2023"]);
+    expect(d.libraryPapers[0].authors).toEqual([{ slug: "alice-a", name: "Alice A", position: 0, isFirst: true }]);
+    // ⑦ 저자 표 — 편수 내림 → 이름 오름 · 현재 소속이 다르면 표시
+    expect(d.authorRows.map((a) => [a.slug, a.papers])).toEqual([["alice-a", 2], ["bob-b", 1]]);
+    expect(d.authorRows[0].currentAffiliation).toBe("Meta AI");
+    expect(d.authorRows[0].currentInstitutionSlug).toBe("meta");
+    expect(d.authorRows[0].currentDiffers).toBe(true);
+    expect(d.authorRows[1].currentDiffers).toBe(false); // current_affiliation null이면 "다름"이 아니다
+    // ⑨ 별칭 표 — 이 기관으로 접힌 raw만, raw 오름
+    expect(d.aliases.map((a) => a.raw)).toEqual(["DeepMind", "Google Brain", "Google DeepMind"]);
+    expect(d.aliases[2].verifyAttempts).toBe(3);
+    expect(d.aliases[0].latestRevision).toBeNull();
+    expect(d.aliases[0].canRevert).toBe(false);
+  });
+
+  it("흡수된 기관은 흡수처를 가리킨다(페이지가 이동 안내를 세운다)", async () => {
+    const db = await createTestDb();
+    await seedInstitutions(db);
+    const d = (await institutionDetail(db, "old-ai"))!;
+    expect(d.mergedInto).toEqual({ slug: "google", name: "Google" });
+  });
+
+  it("별칭 원장 최신 행이 있으면 되돌리기 가능 · revert 행 뒤에는 불가", async () => {
+    const db = await createTestDb();
+    const s = await seedInstitutions(db);
+    // D16: 최신 행 판정은 created_at desc 한 열쇠(id는 random uuid — 2차 열쇠가 못 된다). 시각을 갈라 둔다.
+    await db.insert(institutionAliasRevisions).values([
+      { raw: "DeepMind", action: "promote", beforeId: null, afterId: s.gdm.id, reason: "규칙", actor: "rule", createdAt: new Date("2026-09-16T00:00:00Z") },
+      { raw: "DeepMind", action: "reassign", beforeId: s.google.id, afterId: s.gdm.id, reason: "사용자 재지정", actor: "user", createdAt: new Date("2026-09-17T00:00:00Z") },
+      { raw: "Google Brain", action: "revert", beforeId: s.gdm.id, afterId: s.gdm.id, reason: "되돌림", actor: "user", createdAt: new Date("2026-09-17T00:00:00Z") },
+    ]);
+    const d = (await institutionDetail(db, "google-deepmind"))!;
+    const dm = d.aliases.find((a) => a.raw === "DeepMind")!;
+    expect(dm.latestRevision?.action).toBe("reassign");
+    expect(dm.canRevert).toBe(true);
+    // D8: revert의 revert 금지 — API 409와 **같은 술어**(action !== "revert")를 화면이 먼저 닫는다.
+    expect(d.aliases.find((a) => a.raw === "Google Brain")!.canRevert).toBe(false);
+  });
+
+  it("유입·유출과 궤적 — T3 결정론 함수를 이 기관으로 거른다", async () => {
+    const db = await createTestDb();
+    const s = await seedInstitutions(db);
+    // alice: 2017 gdm → 2023(pm, Meta AI) meta → 현재 Meta AI(꼬리) · 유출 1건
+    const [area] = await db.insert(myAreas).values({ slug: "llm", name: "LLM", hue: "#7aa2f7", position: 1 }).returning();
+    const [task] = await db.insert(tasks).values({ name: "language-modeling", slug: "language-modeling" }).returning();
+    await db.insert(taskAreaMap).values({ taskId: task.id, myAreaId: area.id, source: "manual" });
+    await db.insert(paperTasks).values({ paperId: s.p17.id, taskId: task.id, isPrimary: true });
+    const d = (await institutionDetail(db, "google-deepmind"))!;
+    expect(d.movesOut.map((m) => [m.authorSlug, m.otherSlug])).toEqual([["alice-a", "meta"]]);
+    expect(d.movesIn).toEqual([]);
+    expect(d.trajectory).toContainEqual({ year: "2017", area: "llm", count: 1 });
+    expect(d.trajectory.some((t) => t.area === "misc")).toBe(true); // 2021·2023은 영역 없음
+    expect(d.areaMeta.llm).toEqual({ name: "LLM", hue: "#7aa2f7", position: 1 });
+  });
+
+  it("runnerActiveSinceRequest — 요청 뒤 뜬 미완 notes 러너만 센다(저자 §7과 같은 창)", async () => {
+    const db = await createTestDb();
+    const s = await seedInstitutions(db);
+    await db.update(institutions).set({ profileRefreshRequestedAt: new Date("2026-09-17T01:00:00Z") }).where(eq(institutions.id, s.gdm.id));
+    await db.insert(jobRuns).values({ job: "notes", startedAt: new Date("2026-09-17T00:00:00Z") }); // 요청 전 기동 — 다른 회차
+    expect((await institutionDetail(db, "google-deepmind"))!.runnerActiveSinceRequest).toBe(false);
+    await db.insert(jobRuns).values({ job: "notes", startedAt: new Date("2026-09-17T02:00:00Z") });
+    expect((await institutionDetail(db, "google-deepmind"))!.runnerActiveSinceRequest).toBe(true);
+  });
+});

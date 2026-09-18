@@ -868,3 +868,178 @@ export async function institutionAliasSummary(db: Db): Promise<{ pending: number
   }
   return { pending, failed, notInstitution };
 }
+
+export type InstitutionPaperRow = {
+  id: string;
+  title: string | null;
+  year: string | null;
+  via: (typeof paperInstitutions.$inferSelect)["via"];
+  /** 이 논문에서 **이 기관 소속**인 서재 저자(position 오름) — 순번 라벨은 화면이 authorPositionLabel로. */
+  authors: { slug: string; name: string; position: number; isFirst: boolean }[];
+  authorCount: number; // 그 논문의 저자 총수(순번 라벨 분모)
+};
+
+export type InstitutionAuthorRow = {
+  authorId: string; slug: string; name: string;
+  papers: number; // 이 기관 소속으로 쓴 서재 편수
+  currentAffiliation: string | null;
+  currentInstitutionSlug: string | null; // 접혔으면 링크 대상
+  currentDiffers: boolean; // "→ 현재 X" 표시 여부(현재 소속이 있고 이 기관이 아닐 때만)
+};
+
+export type InstitutionMoveRow = {
+  authorSlug: string; authorName: string;
+  otherSlug: string | null; otherName: string; // 유입이면 이전 기관, 유출이면 다음 기관
+  year: string | null; source: InstitutionMove["source"];
+};
+
+export type InstitutionAliasRow = {
+  raw: string;
+  source: (typeof institutionAliases.$inferSelect)["source"];
+  layer: (typeof institutionAliases.$inferSelect)["layer"];
+  decidedAt: Date | null;
+  verifyAttempts: number;
+  /** 자동 처리 상한 소진(D21 INSTITUTION_VERIFY_MAX_ATTEMPTS) — 배지 판정을 **서버가** 한다.
+   *  라벨 모듈은 클라 번들이라 schema 값을 import하지 않는다(entity-kind-ui.ts 머리주석 규율). */
+  attemptsExhausted: boolean;
+  latestRevision: { id: string; action: string; actor: string; reason: string | null; createdAt: Date; revertedById: string | null } | null;
+  canRevert: boolean;
+};
+
+export type InstitutionDetail = {
+  institutionId: string; slug: string; name: string;
+  parent: { slug: string; name: string } | null;
+  mergedInto: { slug: string; name: string } | null;
+  links: InstitutionLink[] | null;
+  profileCheckedAt: Date | null;
+  verifyAttempts: number;
+  profileRefreshRequestedAt: Date | null;
+  profileSnapshot: InstitutionProfileSnapshot | null;
+  profileSnapshotAtRefresh: InstitutionProfileSnapshot | null; // D19 diff의 base(저장값끼리 비교는 금지 — page가 라이브와 뺀다)
+  description: ResolvedDescription;
+  sections: EntitySectionEntry; // 페이지가 loadEntityHistory에 그대로 넘긴다(이중 로드 회피 — 저자 동형)
+  paperCount: number; authorCount: number; latestYear: string | null;
+  libraryPapers: InstitutionPaperRow[];
+  authorRows: InstitutionAuthorRow[];
+  movesIn: InstitutionMoveRow[]; movesOut: InstitutionMoveRow[];
+  trajectory: { year: string; area: string; count: number }[];
+  areaMeta: Record<string, { name: string; hue: string; position: number }>;
+  aliases: InstitutionAliasRow[];
+  runnerActiveSinceRequest: boolean;
+};
+
+/** 기관 상세: slug 미존재 시 null(page가 notFound). 흡수된 기관도 페이지가 있어야 "흡수처로" 안내가 설 자리가
+ *  있다(저자가 ambiguous에도 페이지를 주는 것과 같은 판단 — authorDetail 도크). */
+export async function institutionDetail(db: Db, slug: string): Promise<InstitutionDetail | null> {
+  const [inst] = await db.select().from(institutions).where(eq(institutions.slug, slug));
+  if (!inst) return null;
+  const all = await db.select({ id: institutions.id, slug: institutions.slug, name: institutions.name }).from(institutions);
+  const metaById = new Map(all.map((r) => [r.id, r]));
+  const metaOf = (id: string | null) => (id == null ? null : metaById.get(id) ?? null);
+
+  // ⑥ 서재 논문 — 연도 오름 nulls last → 제목 오름(conceptDetail.usage·authorDetail과 같은 정렬).
+  const linkRows = await db
+    .select({ paperId: paperInstitutions.paperId, via: paperInstitutions.via, title: papers.title, publicationDate: papers.publicationDate })
+    .from(paperInstitutions)
+    .innerJoin(papers, eq(papers.id, paperInstitutions.paperId))
+    .where(eq(paperInstitutions.institutionId, inst.id))
+    .orderBy(sql`${papers.publicationDate} ASC NULLS LAST`, asc(papers.title));
+  const paperIds = linkRows.map((r) => r.paperId);
+
+  const paRows = paperIds.length === 0 ? [] : await db
+    .select({
+      paperId: paperAuthors.paperId, authorId: authors.id, slug: authors.slug, name: authors.name,
+      position: paperAuthors.position, affiliation: paperAuthors.affiliation, currentAffiliation: authors.currentAffiliation,
+    })
+    .from(paperAuthors)
+    .innerJoin(authors, eq(authors.id, paperAuthors.authorId))
+    .where(inArray(paperAuthors.paperId, paperIds))
+    .orderBy(asc(paperAuthors.position));
+
+  const aliasMap = await loadAliasMap(db);
+  const foldsHere = (raw: string | null) => raw != null && aliasMap.get(aliasKey(raw)) === inst.id;
+  const mineByPaper = new Map<string, InstitutionPaperRow["authors"]>();
+  const totalByPaper = new Map<string, number>();
+  const authorAgg = new Map<string, InstitutionAuthorRow>();
+  for (const r of paRows) {
+    totalByPaper.set(r.paperId, (totalByPaper.get(r.paperId) ?? 0) + 1);
+    if (!foldsHere(r.affiliation)) continue;
+    const list = mineByPaper.get(r.paperId) ?? [];
+    list.push({ slug: r.slug, name: r.name, position: r.position, isFirst: r.position === 0 });
+    mineByPaper.set(r.paperId, list);
+    const curId = r.currentAffiliation != null ? aliasMap.get(aliasKey(r.currentAffiliation)) ?? null : null;
+    const prev = authorAgg.get(r.authorId);
+    if (prev) prev.papers += 1;
+    else authorAgg.set(r.authorId, {
+      authorId: r.authorId, slug: r.slug, name: r.name, papers: 1,
+      currentAffiliation: r.currentAffiliation,
+      currentInstitutionSlug: curId != null ? metaOf(curId)?.slug ?? null : null,
+      currentDiffers: r.currentAffiliation != null && curId !== inst.id,
+    });
+  }
+  const libraryPapers: InstitutionPaperRow[] = linkRows.map((r) => ({
+    id: r.paperId, title: r.title, year: r.publicationDate?.slice(0, 4) ?? null, via: r.via,
+    authors: mineByPaper.get(r.paperId) ?? [], authorCount: totalByPaper.get(r.paperId) ?? 0,
+  }));
+  const authorRows = [...authorAgg.values()].sort((a, b) => b.papers - a.papers || a.name.localeCompare(b.name));
+
+  // ⑧ 유입·유출 — T3 결정론 함수를 이 기관으로 거른다(그래프 계약과 같은 원천 하나).
+  const moves = await institutionMovements(db);
+  const toRow = (m: InstitutionMove, otherId: string | null): InstitutionMoveRow => ({
+    authorSlug: m.authorSlug, authorName: m.authorName,
+    otherSlug: metaOf(otherId)?.slug ?? null, otherName: metaOf(otherId)?.name ?? "(미상)",
+    year: m.year, source: m.source,
+  });
+  const movesIn = moves.filter((m) => m.toId === inst.id).map((m) => toRow(m, m.fromId));
+  const movesOut = moves.filter((m) => m.fromId === inst.id).map((m) => toRow(m, m.toId));
+
+  // ⑤ 궤적 + 색 — 영역 hue는 my_areas가 소유(새 색 발명 금지 — lens-queries 머리 주석).
+  const trajectory = await institutionTrajectory(db, inst.id);
+  const areaRows = await db.select().from(myAreas);
+  const areaMeta: InstitutionDetail["areaMeta"] = {};
+  for (const a of areaRows) areaMeta[a.slug] = { name: a.name, hue: a.hue, position: a.position };
+
+  // ⑨ 별칭 표 — 이 기관으로 접힌 raw(raw 오름) + 각 raw의 최신 원장 행(D16: created_at desc 한 열쇠).
+  const aliasRows = await db.select().from(institutionAliases).where(eq(institutionAliases.institutionId, inst.id)).orderBy(asc(institutionAliases.raw));
+  const revRows = aliasRows.length === 0 ? [] : await db
+    .select().from(institutionAliasRevisions)
+    .where(inArray(institutionAliasRevisions.raw, aliasRows.map((a) => a.raw)))
+    .orderBy(desc(institutionAliasRevisions.createdAt));
+  const latestByRaw = new Map<string, (typeof revRows)[number]>();
+  for (const r of revRows) if (!latestByRaw.has(r.raw)) latestByRaw.set(r.raw, r);
+  const aliases: InstitutionAliasRow[] = aliasRows.map((a) => {
+    const latest = latestByRaw.get(a.raw) ?? null;
+    return {
+      raw: a.raw, source: a.source, layer: a.layer, decidedAt: a.decidedAt, verifyAttempts: a.verifyAttempts,
+      attemptsExhausted: a.verifyAttempts >= INSTITUTION_VERIFY_MAX_ATTEMPTS,
+      latestRevision: latest && { id: latest.id, action: latest.action, actor: latest.actor, reason: latest.reason, createdAt: latest.createdAt, revertedById: latest.revertedById },
+      // 되돌리기는 **최신 행 하나**만(§3.3) — 이미 되돌린 행과 revert 행 자신은 제외(D8: API 409와 같은 술어).
+      canRevert: latest != null && latest.revertedById == null && latest.action !== "revert",
+    };
+  });
+
+  // 상태기 running — 저자 §7과 같은 창(요청 전에 뜬 러너는 다른 회차라 세지 않는다).
+  let runnerActiveSinceRequest = false;
+  if (inst.profileRefreshRequestedAt != null) {
+    const running = await db.select({ id: jobRuns.id }).from(jobRuns)
+      .where(and(eq(jobRuns.job, "notes"), isNull(jobRuns.finishedAt), gt(jobRuns.startedAt, inst.profileRefreshRequestedAt)))
+      .limit(1);
+    runnerActiveSinceRequest = running.length > 0;
+  }
+
+  const sections = (await loadEntitySections(db, "institution", [inst.id])).get(inst.id) ?? {};
+  const parentMeta = metaOf(inst.parentId);
+  const mergedMeta = metaOf(inst.mergedIntoId);
+  return {
+    institutionId: inst.id, slug: inst.slug, name: inst.name,
+    parent: parentMeta && { slug: parentMeta.slug, name: parentMeta.name },
+    mergedInto: mergedMeta && { slug: mergedMeta.slug, name: mergedMeta.name },
+    links: inst.links, profileCheckedAt: inst.profileCheckedAt, verifyAttempts: inst.verifyAttempts,
+    profileRefreshRequestedAt: inst.profileRefreshRequestedAt,
+    profileSnapshot: inst.profileSnapshot, profileSnapshotAtRefresh: inst.profileSnapshotAtRefresh,
+    description: descriptionFromSections({ description: null }, sections), sections,
+    paperCount: linkRows.length, authorCount: authorRows.length,
+    latestYear: libraryPapers.reduce<string | null>((m, p) => (p.year != null && (m == null || p.year > m) ? p.year : m), null),
+    libraryPapers, authorRows, movesIn, movesOut, trajectory, areaMeta, aliases, runnerActiveSinceRequest,
+  };
+}
