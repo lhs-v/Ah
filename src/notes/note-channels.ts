@@ -110,6 +110,12 @@ export type NoteChannel<K extends NoteChannelKey = NoteChannelKey> = {
   /** 승인 링크 — task는 source "manual"·isPrimary 계산·재승인 시 source 승격(G provenance·§6b primary
    *  보존), concept·benchmark는 source "note"·기존 행 source 불변(quotes만 coalesce). */
   insertApprovedLink: (db: Db, link: NoteLinkValues) => Promise<void>;
+  /** 자동 링크 해제(§4.D "자동 연결됨" 절의 [해제]) — **source='note_auto' 행만** 지운다. 사람 승인
+   *  (manual·note)·재수확(cwc) 링크는 해제 대상이 아니다: 카드가 보여 준 것이 자동 링크뿐이므로
+   *  그 밖의 행을 지우면 사람이 안 본 것을 지우는 셈이다. 반환 true = 실제로 지운 행이 있었다
+   *  (false는 오류가 아니라 "이미 없다" — 두 번 눌러도 안전하다). 삭제 행 수 판정에 rowCount 대신
+   *  returning을 쓰는 이유: 드라이버(postgres.js·PGlite)마다 rowCount 표면이 달라 returning이 정직하다. */
+  unlinkAuto: (db: Db, ref: { paperId: string; entityId: string }) => Promise<boolean>;
 };
 
 const taskChannel = {
@@ -151,6 +157,12 @@ const taskChannel = {
         target: [paperTasks.paperId, paperTasks.taskId],
         set: { source: "manual", quotes: sql`coalesce(${paperTasks.quotes}, excluded.quotes)` },
       });
+  },
+  unlinkAuto: async (db, { paperId, entityId }) => {
+    const deleted = await db.delete(paperTasks)
+      .where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.taskId, entityId), eq(paperTasks.source, "note_auto")))
+      .returning({ paperId: paperTasks.paperId });
+    return deleted.length > 0;
   },
 } satisfies NoteChannel<"task">;
 
@@ -196,6 +208,12 @@ const conceptChannel = {
         set: { quotes: sql`coalesce(${paperMethods.quotes}, excluded.quotes)` },
       });
   },
+  unlinkAuto: async (db, { paperId, entityId }) => {
+    const deleted = await db.delete(paperMethods)
+      .where(and(eq(paperMethods.paperId, paperId), eq(paperMethods.methodId, entityId), eq(paperMethods.source, "note_auto")))
+      .returning({ paperId: paperMethods.paperId });
+    return deleted.length > 0;
+  },
 } satisfies NoteChannel<"concept">;
 
 const benchmarkChannel = {
@@ -238,6 +256,12 @@ const benchmarkChannel = {
         target: [paperBenchmarks.paperId, paperBenchmarks.benchmarkId],
         set: { quotes: sql`coalesce(${paperBenchmarks.quotes}, excluded.quotes)` },
       });
+  },
+  unlinkAuto: async (db, { paperId, entityId }) => {
+    const deleted = await db.delete(paperBenchmarks)
+      .where(and(eq(paperBenchmarks.paperId, paperId), eq(paperBenchmarks.benchmarkId, entityId), eq(paperBenchmarks.source, "note_auto")))
+      .returning({ paperId: paperBenchmarks.paperId });
+    return deleted.length > 0;
   },
 } satisfies NoteChannel<"benchmark">;
 
