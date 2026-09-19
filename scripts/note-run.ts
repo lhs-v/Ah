@@ -80,6 +80,8 @@ import {
   NOTE_RUNNER_FAIL_COOLDOWN_MS, NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
+// 세션 tz 고정(I-2) — 이 프로세스가 쓰는 시각이 웹 풀과 같은 뜻이어야 한다(pg-options.ts 도크).
+import { PG_CONNECTION } from "@/db/pg-options";
 import { buildPaperContext } from "@/papers/context";
 import { buildFactPackage, buildSystemPackage } from "@/notes/context-package";
 import { buildNotePrompt, buildSuggestPrompt, buildSectionsDigest } from "@/notes/prompts";
@@ -561,12 +563,12 @@ async function pump(db: Db): Promise<void> {
 }
 
 async function runDaemon(url: string): Promise<void> {
-  const workSql = postgres(url, { max: 2, idle_timeout: 10 });
+  const workSql = postgres(url, { max: 2, idle_timeout: 10, connection: PG_CONNECTION });
   const db = drizzle(workSql, { schema }) as unknown as Db;
   // 잠금·LISTEN 전용 연결 — Drizzle 풀과 **별개**다. advisory lock은 세션에 붙으므로 풀이 돌려쓰는
   // 커넥션에 걸면 그 커넥션이 반환·재사용되는 순간 조용히 풀린다. reserve()로 한 커넥션을 프로세스
   // 수명 내내 쥔다(postgres.js의 listen은 그와 별개로 자기 연결을 쓴다 — 끊기면 자동 재-LISTEN).
-  const ctl = postgres(url, { max: 1, connection: { application_name: "ah-note-runner" } });
+  const ctl = postgres(url, { max: 1, connection: { ...PG_CONNECTION, application_name: "ah-note-runner" } });
   let lock: Awaited<ReturnType<typeof ctl.reserve>> | null = null;
   let listener: { unlisten: () => Promise<void> } | null = null;
   let poll: SafetyPoll | null = null;
@@ -667,9 +669,9 @@ async function runDaemon(url: string): Promise<void> {
  *  한도 처리(T8)는 종전 그대로다. `process.exit(0)`이 아니라 `return`인 것이 유일한 형태 변화다:
  *  이 함수는 finally에서 잠금을 풀고 연결을 닫으므로 중간 exit는 그 정리를 건너뛴다. */
 async function runOnce(url: string): Promise<void> {
-  const workSql = postgres(url, { max: 2, idle_timeout: 10 });
+  const workSql = postgres(url, { max: 2, idle_timeout: 10, connection: PG_CONNECTION });
   const db = drizzle(workSql, { schema }) as unknown as Db;
-  const ctl = postgres(url, { max: 1, connection: { application_name: "ah-note-run-once" } });
+  const ctl = postgres(url, { max: 1, connection: { ...PG_CONNECTION, application_name: "ah-note-run-once" } });
   let lock: Awaited<ReturnType<typeof ctl.reserve>> | null = null;
   try {
     lock = await ctl.reserve();

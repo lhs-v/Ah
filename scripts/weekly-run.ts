@@ -15,6 +15,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { execFileSync } from "node:child_process";
 import * as schema from "@/db/schema";
 import type { Db } from "@/db/client";
+import { PG_CONNECTION } from "@/db/pg-options"; // 세션 tz 고정(I-2) — pg-options.ts 도크
 import { runWeekly } from "@/ops/run-weekly";
 import { lastOkOf } from "@/ops/job-runs";
 import { runnerShouldSkip } from "@/ops/schedule";
@@ -61,7 +62,7 @@ async function main() {
     log("DATABASE_URL 미설정 — --env-file=.env.local 로 실행하세요");
     process.exit(1);
   }
-  const sql = postgres(url, { max: 4, idle_timeout: 10 });
+  const sql = postgres(url, { max: 4, idle_timeout: 10, connection: PG_CONNECTION });
   const db = drizzle(sql, { schema }) as unknown as Db;
 
   try {
