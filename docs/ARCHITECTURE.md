@@ -293,7 +293,7 @@ T5 실측(러너 경유, 저자 refresh 1종씩): `--provider codex` **13.5s**(J
 기존 11·신규 44·기관 아님 0 · 되돌리기 실기 1건(재지정→되돌리기→revert의 revert 409·`%` raw 404) · 프로필 대상 14곳 → 절 작성 14곳(파싱실패 1 → 재선정 1회로 수렴) ·
 1묶음 ≈ 38~62초 · 1프로필 ≈ 45~80초(claude, WebSearch). 이월: 스펙 §13 + 리뷰 잔여 5건 — rebuild 읽기가 tx 밖(호출자 tx 전제) ·
 movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관일 때 apply 가드 없음(API는 409로 막는다) ·
-/institutions "미귀속 표기" 절 페이지네이션 없음 · aliasRawParam 생산 소비자 0.
+/institutions "미귀속 표기" 절 페이지네이션 없음 · aliasRawParam 생산 소비자 0. **잔무 3건 반영(09-19)**: 재지정·되돌리기 별칭 조회 FOR UPDATE(러너 가드와 직렬화) · 승격 existing이 흡수 기관이면 흡수처 해소(`흡수 해소 n`) · 목록·이동 배치 정렬 코드유닛. 잔여 이월: 승격 `new`가 mergedInto를 단 신규 기관을 INSERT하면 별칭·원장이 그 흡수된 행을 가리킴(existing과 같은 처리 필요) · 기관 드롭다운(institution-labels)은 사람 목록이라 localeCompare 유지.
 
 ### G — 성장 관측 (카운터만 지금·전환은 임계 도달 시)
 G1 /status에 이력·인박스 행수 노출(임계 감시를 화면으로 — S에 편입 가능) · G2 payload paperId 승격은
