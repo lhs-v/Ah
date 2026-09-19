@@ -172,7 +172,9 @@ function toProposal(v: unknown): NoteProposal | null {
 /** 새 엔티티(isNew:true) 제안을 **출력 순서대로** SUGGEST_NEW_CAP개까지만 남기고, 버린 수를 함께 준다.
  *  isNew:false는 세지도 자르지도 않는다 — 그쪽은 발명이 아니라 기존 어휘 자동 링크 경로이고(§5f #1),
  *  상한의 목적은 한 논문이 개념·벤치마크 목록을 부풀리는 것을 막는 것이다(스펙 §5). 순서를 보존하는 것이
- *  계약의 절반이다: LLM은 중요한 것부터 쓰므로 앞에서 남기는 것이 "가장 중요한 3개"에 가장 가깝다. */
+ *  계약의 절반이다: LLM은 중요한 것부터 쓰므로 앞에서 남기는 것이 "가장 중요한 3개"에 가장 가깝다.
+ *  ⚠ 상한은 **dedup 강등 전 파서 층**이다 — LLM이 기존 어휘를 isNew:true로 잘못 낸 false-new가 칸을
+ *  먹으면 뒤의 진짜 새 제안이 잘려, 실효 상한이 3보다 낮아진다(사이클 2에서 층 재검토 — T6). */
 function capNewProposals(proposals: NoteProposal[]): { kept: NoteProposal[]; dropped: number } {
   const kept: NoteProposal[] = [];
   let newKept = 0;

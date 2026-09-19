@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, paperNotes, methods, paperMethods } from "@/db/schema";
+import { papers, paperNotes, methods, paperMethods, ingestJobs } from "@/db/schema";
 import { selectNoteTargets, selectSuggestTargets, selectTargetsForMode, countBacklog } from "@/notes/select-targets";
 import { sourceHashOf } from "@/notes/ingest-note";
 import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION } from "@/notes/prompts";
@@ -61,6 +62,31 @@ describe("selectNoteTargets", () => {
   it("mapStatus shelved 논문만 제외한다", async () => {
     await mkPaper(db, "shelved", { mapStatus: "shelved" });
     expect(await selectNoteTargets(db, 10)).toEqual([]);
+  });
+
+  /**
+   * 최종 리뷰 I-1 — `status='ready'`는 metadata 스텝 직후에 붙는데 references·graph는 그 뒤에도
+   * pending으로 남는다. 그 창에서 노트를 만들면 FactPackage의 인용 이웃이 **빈 채로 굳는다**
+   * (노트는 sourceHash·promptVersion이 같으면 재생성되지 않는다 — D9·§7.8).
+   * failed는 제외 조건에 넣지 않는다: 비필수 스텝이 영구 실패한 논문이 노트를 영영 못 받는다.
+   * 선별과 백로그 판정이 **같은 답**을 내야 한다(어긋나면 데몬이 30초마다 헛걸음한다).
+   */
+  it("pending 잡이 남은 ready 논문은 대상·백로그 아님, 잡이 done/failed뿐이면 대상", async () => {
+    const [busy] = await mkPaper(db, "busy");
+    await db.insert(ingestJobs).values({ paperId: busy.id, step: "references", status: "pending" });
+    expect(await selectNoteTargets(db, 10)).toEqual([]);
+    expect(await countBacklog(db)).toBe(0);
+
+    // running도 같다("아직 돌고 있는 일")
+    await db.update(ingestJobs).set({ status: "running" }).where(eq(ingestJobs.paperId, busy.id));
+    expect(await selectNoteTargets(db, 10)).toEqual([]);
+    expect(await countBacklog(db)).toBe(0);
+
+    // done/failed만 남으면 기다릴 것이 없다 — failed가 논문을 굶기지 않는다
+    await db.update(ingestJobs).set({ status: "failed" }).where(eq(ingestJobs.paperId, busy.id));
+    await db.insert(ingestJobs).values({ paperId: busy.id, step: "graph", status: "done" });
+    expect((await selectNoteTargets(db, 10)).map((o) => o.id)).toEqual([busy.id]);
+    expect(await countBacklog(db)).toBe(1);
   });
 
   it("suggest 대상도 같은 조건을 쓴다(후보 질의 공유)", async () => {

@@ -74,11 +74,10 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { eq } from "drizzle-orm";
 import * as schema from "@/db/schema";
 import {
-  papers, NOTE_RUNNER_LOCK_KEY, NOTE_RUNNER_CHANNEL, NOTE_RUNNER_SAFETY_POLL_MS,
-  NOTE_RUNNER_FAIL_COOLDOWN_MS,
+  NOTE_RUNNER_LOCK_KEY, NOTE_RUNNER_CHANNEL, NOTE_RUNNER_SAFETY_POLL_MS,
+  NOTE_RUNNER_FAIL_COOLDOWN_MS, NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { buildPaperContext } from "@/papers/context";
@@ -98,7 +97,7 @@ import { resolveRunBudget, readFlag } from "@/notes/run-budget";
 import { parseNoteOutput } from "@/notes/types";
 import {
   formatRunError, recordRun, abortUnfinishedRuns, BlockedSignal,
-  type NoteRunSummary, type BlockedRunSummary,
+  type NoteRunSummary,
 } from "@/ops/job-runs";
 import { notifyNoteRunner } from "@/notes/notify";
 import { runDaemonStartup } from "@/notes/daemon-startup";
@@ -107,9 +106,13 @@ import {
   type LoopSignal, type SafetyPoll,
 } from "@/notes/note-runner-loop";
 import { createFailureCooldown } from "@/notes/failure-cooldown";
+import {
+  drainNotesRound, blockOnLimit, emptyDrainTally,
+  type DrainJob, type DrainPaper, type DrainRoundTally,
+} from "@/notes/drain-notes";
 import { runOptsFromPolicy, type RunOpts } from "@/notes/run-opts";
 import { inPolicyWindow, shouldRunNow } from "@/notes/run-policy";
-import { loadOrInitPolicy, consumeRunNow, pausePolicy } from "@/notes/policy-store";
+import { loadOrInitPolicy, consumeRunNow } from "@/notes/policy-store";
 import { asLimitError, limitFromExecError, readProviderOutput, LimitError } from "@/notes/llm-limit";
 import { CLI_DEFAULT } from "@/notes/claude-args";
 import {
@@ -287,7 +290,8 @@ function callProvider(prompt: string, opts: RunOpts, allowedTools?: readonly str
   return r.text;
 }
 
-type PaperRow = { id: string; title: string | null; pages: string[] | null; fullText: string | null };
+// 논문 한 편의 최소 형상은 drain-notes.ts가 소유한다(그 루프의 계약이라 그쪽에 산다).
+type PaperRow = DrainPaper;
 // RunOpts는 @/notes/run-opts로 옮겼다(T9 §7.7) — 데몬이 정책 → 스냅샷 변환을 논문마다 하는데,
 // 그 변환을 테스트가 볼 수 있어야 해서 타입과 함께 순수 모듈로 내려갔다.
 
@@ -328,33 +332,16 @@ async function runSuggest(db: Db, p: PaperRow, input: SuggestInput, opts: RunOpt
 // callProvider가 execFileSync 직결이라 테스트가 그 배선을 못 본다(그 모듈 헤더에 논증). 러너의 몫은
 // 공급자·모델·effort를 닫아 `callLlm` 한 줄로 넘기는 것뿐이다.
 
-/**
- * 한도를 만났다 — 정책을 일시정지하고 그 회차를 **blocked로, 집계를 실어** 닫는다(§8.3).
- *
- * 왜 `LimitError`를 그대로 올리지 않는가: recordRun은 맨 LimitError도 blocked로 닫지만 요약이
- * `{error}`가 되어 /status가 "오류: …"로 그린다(summarizeRun). 같은 blocked인데 화면에서 고장처럼
- * 읽히고, 무엇보다 **막히기 전까지 몇 편을 끝냈는지**가 이력에서 사라진다. 그래서 --once가 쓰던
- * T8의 계약(BlockedSignal에 그 시점 집계를 실어 던진다)을 데몬의 두 drain도 그대로 쓴다.
- * 로그·사유 문자열은 T8이 세운 것 그대로다 — 경로가 둘이라고 사람이 읽는 말이 갈리면 안 된다.
- */
-async function blockOnLimit(db: Db, limit: LimitError, tally: NoteRunSummary): Promise<BlockedSignal> {
-  const reason = `limit:${limit.provider}`;
-  await pausePolicy(db, reason, limit.resetAt);
-  log(`한도 감지 — 정책 일시정지(${reason}`
-    + `${limit.resetAt ? ` · 재설정 예정 ${limit.resetAt.toISOString()}` : " · 재설정 미상"})`
-    + ` · 남은 대상 중단 · /status [재개]로 이어간다`);
-  return new BlockedSignal(
-    {
-      ...tally, blockedReason: reason, resetAt: limit.resetAt?.toISOString() ?? null,
-    } satisfies NoteRunSummary & BlockedRunSummary,
-    `한도로 일시정지 — ${reason}`,
-  );
-}
+// 한도 처리(정책 일시정지 + 집계를 실은 BlockedSignal)는 drain-notes.ts가 소유한다 — 세 입구
+// (데몬 drainNotes·데몬 drainBatch·--once)가 같은 계약을 쓰기 때문이다. 여기서는 log만 닫아 넘긴다.
+const blockLimit = (db: Db, limit: LimitError, tally: NoteRunSummary) => blockOnLimit(db, limit, tally, log);
 
 // ── 데몬 상태(프로세스 한 벌) ────────────────────────────────────────────────
-/** 한 번에 훑는 논문 상한. 백로그가 아무리 커도 50편에서 끊고 다시 판정한다 — 그래야 그 사이 온
- *  일시정지·종료 요청·run_now가 50편 뒤에야 보이는 일이 없다(스펙 §7.5 "백로그 전량, 단 50편씩"). */
-const DRAIN_PAPER_CAP = 50;
+/** 라운드 캡의 기본값 — 정책 limitPerRun이 0/비정상일 때만 쓰는 폴백(스키마 기본값과 같은 10).
+ *  캡 자체는 **정책 limitPerRun**이다(최종 리뷰 I-3): 사람이 /status에서 정한 숫자가 데몬에서만
+ *  무시되면 화면이 거짓말한다. 처리량은 이 캡이 줄이지 않는다 — pump 루프가 라운드 사이에 다시
+ *  판정하고, 백로그가 남으면 30초 안전망이 곧바로 다음 라운드를 연다(§7.5). */
+const DRAIN_DEFAULT_CAP = 10;
 /** 배치(enrich·verify) 점검 주기 — 종전 OS 60분 틱을 프로세스 안으로 옮긴 값. */
 const BATCH_TICK_MS = 60 * 60_000;
 
@@ -381,15 +368,17 @@ function resetLlmCounters() {
  *  루프를 영원히 돌린다(리뷰 R1 ①). */
 async function drainNotes(db: Db): Promise<number> {
   // 대상 선별은 기존 규칙 그대로 재사용한다(pinned 우선·겹침 제외·노트 큐가 먼저 예산을 쓴다).
-  // 예산만 정책값이 아니라 캡이다 — 데몬의 예산은 "백로그 전량"이고 limitPerRun은 --once의 것이다.
-  const { aTargets: allA, bTargets: allB } = await selectTargetsForMode(db, "all", DRAIN_PAPER_CAP, 0);
+  // 라운드 캡 = **정책 limitPerRun**(I-3) — 라운드마다 다시 읽는다(사람이 방금 내린 숫자가 즉시 든다).
+  const roundPolicy = await loadOrInitPolicy(db);
+  const cap = roundPolicy.limitPerRun > 0 ? roundPolicy.limitPerRun : DRAIN_DEFAULT_CAP;
+  const { aTargets: allA, bTargets: allB } = await selectTargetsForMode(db, "all", cap, 0);
   // 방금 실패한 논문은 잠시 건너뛴다 — 실패해도 노트가 없어 선별에는 계속 뜬다(억제가 유일한 간격).
   const now = new Date();
   const live = (t: NoteTarget) => !failCooldown.shouldSkip(t.id, now);
   const aTargets = allA.filter(live);
   const bTargets = allB.filter(live);
   const suppressed = (allA.length - aTargets.length) + (allB.length - bTargets.length);
-  const jobs = [
+  const jobs: DrainJob[] = [
     ...aTargets.map((t) => ({ t, stages: "note_suggest" as const })),
     ...bTargets.map((t) => ({ t, stages: "suggest" as const })),
   ];
@@ -398,58 +387,48 @@ async function drainNotes(db: Db): Promise<number> {
     // 나고, 정작 읽어야 할 진행·실패 줄이 그 한 문장으로 덮인다(폴백 경고를 회차 1회로 줄인 것과 같은 규율).
     if (suppressed > 0 && Date.now() - suppressNoticeAt >= NOTE_RUNNER_FAIL_COOLDOWN_MS) {
       suppressNoticeAt = Date.now();
-      log(`대상 ${suppressed}편이 최근 실패로 억제 중 — ${NOTE_RUNNER_FAIL_COOLDOWN_MS / 60_000}분 뒤 재시도`
-        + `(/status [지금 실행]을 누르면 즉시)`);
+      log(`대상 ${suppressed}편이 최근 실패로 억제 중 — 실패가 반복될수록 간격이 2배씩 늘어난다`
+        + `(${NOTE_RUNNER_FAIL_COOLDOWN_MS / 60_000}분부터·상한 ${NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS / 3_600_000}시간`
+        + ` · /status [지금 실행]을 누르면 즉시)`);
     }
     return 0;
   }
   resetLlmCounters();
   const summary = await recordRun(db, "notes", async () => {
     log(`즉시 처리 — 대상 ${jobs.length}편(note ${aTargets.length}·suggest ${bTargets.length}, 시간 창 무시)`);
-    let doneA = 0, doneB = 0, failed = 0, deposited = 0, autoApplied = 0, skippedRejected = 0, skippedUnknown = 0;
-    // §7.7 설정 스냅샷: 논문 하나를 시작할 때 읽어 note·suggest 두 호출에 같은 값을 쓴다.
-    let opts: RunOpts = runOptsFromPolicy(await loadOrInitPolicy(db));
+    // §7.7 설정 스냅샷은 논문마다 읽는다 — 요약의 model/effort 칸에도 **마지막으로 쓴 값**이
+    // 실려야 해서 라운드가 진행하는 동안 이 변수가 따라간다(초깃값은 라운드 캡을 읽은 그 정책).
+    let opts: RunOpts = runOptsFromPolicy(roundPolicy);
     // 함수인 이유는 --once의 summary()와 같다 — blocked 종결도 **그 시점까지의** 집계를 실어야 한다.
-    const summary = (): NoteRunSummary => ({
-      targets: jobs.length, done: doneA + doneB, failed, pass: "note→suggest",
-      targetsA: aTargets.length, targetsB: bTargets.length, doneA, doneB,
-      deposited, autoApplied, skippedRejected, skippedUnknown,
+    const summary = (r: DrainRoundTally): NoteRunSummary => ({
+      targets: jobs.length, done: r.doneA + r.doneB, failed: r.failed, pass: "note→suggest",
+      targetsA: aTargets.length, targetsB: bTargets.length, doneA: r.doneA, doneB: r.doneB,
+      deposited: r.deposited, autoApplied: r.autoApplied,
+      skippedRejected: r.skippedRejected, skippedUnknown: r.skippedUnknown,
       model: providerLabel(opts.provider, opts), effort: opts.effort ?? CLI_DEFAULT,
       // 이 회차는 배치 큐를 돌지 않는다 — 0으로 채워 요약 계약(satisfies)을 지킨다.
       ...emptyEnrichTally(0), ...emptyPassVTally(0), ...llmCounters,
     });
-    for (const { t, stages } of jobs) {
-      if (stopping) { log("종료 요청 — 남은 대상은 다음 기동이 잇는다(대기는 DB 상태에서 계산된다)"); break; }
-      opts = runOptsFromPolicy(await loadOrInitPolicy(db));
-      try {
-        const [p] = await db.select().from(papers).where(eq(papers.id, t.id));
-        if (!p?.fullText) { log(`skip ${t.id} — fullText 없음`); continue; }
-        const input = stages === "suggest" ? await loadSuggestInput(db, p.id) : await runNote(db, p, opts);
-        if (!input) { log(`skip ${t.id} — 노트 없음(정리 노트를 먼저 돌려야 한다)`); continue; }
-        const r = await runSuggest(db, p, input, opts);
-        deposited += r.deposited; autoApplied += r.autoApplied;
-        skippedUnknown += r.skippedUnknown; skippedRejected += r.skippedRejected;
-        if (stages === "suggest") doneB++; else doneA++;
-        // 완료 줄의 꼬리 세 개는 T6이 세운 형태 그대로다 — 조건부라 평소엔 안 보이고, 보이면
-        // "LLM이 무엇을 흘렸나"(미존재 slug)·"무엇을 이미 거절했나"·"상한에 몇 개가 걸렸나"를 말한다.
-        log(`완료 ${p.title} — 적립 ${r.deposited}건·자동연결 ${r.autoApplied}건`
-          + `${r.skippedUnknown > 0 ? `·미존재 slug 드롭 ${r.skippedUnknown}건` : ""}`
-          + `${r.skippedRejected > 0 ? `·거절/pending 스킵 ${r.skippedRejected}건` : ""}`
-          + `${r.droppedOverCap > 0 ? `·상한 초과 드롭 ${r.droppedOverCap}건` : ""}`);
-      } catch (e) {
-        // 한도는 논문 단위 격리 대상이 **아니다**(§8.3) — 다음 논문도 같은 벽을 맞는다. 정책을
-        // 일시정지하고 이 회차를 **집계를 실은 채** blocked로 닫는다(blockOnLimit — {error} 금지).
-        const limit = asLimitError(e);
-        if (limit) throw await blockOnLimit(db, limit, summary());
-        failed++;
-        // 억제 등록은 한도가 **아닌** 실패에만 — 한도는 논문 탓이 아니라 공급자의 벽이고, 그건
-        // 정책 일시정지가 받는다(억제까지 걸면 재개 후 그 논문만 1시간 더 굶는다).
-        failCooldown.add(t.id, new Date());
-        log(`실패 ${t.id}: ${formatRunError(e)}`
-          + ` · ${NOTE_RUNNER_FAIL_COOLDOWN_MS / 60_000}분간 이 논문은 건너뛴다`);
-      }
-    }
-    return summary();
+    // 루프 본체는 drain-notes.ts가 소유한다(I-6) — `--once`와 **같은 함수**다.
+    return summary(await drainNotesRound(db, jobs, {
+      runNote: (p, o) => runNote(db, p, o),
+      runSuggest: (p, input, o) => runSuggest(db, p, input, o),
+      loadSuggestInput: (paperId) => loadSuggestInput(db, paperId),
+      // 논문마다 정책을 다시 읽어 스냅샷을 잡고, 그 사이 꺼졌거나 일시정지됐으면 라운드를 끊는다(I-5).
+      readPolicy: async () => {
+        const p = await loadOrInitPolicy(db);
+        opts = runOptsFromPolicy(p);
+        return {
+          opts,
+          stop: !p.enabled ? "정책 비활성" : p.pausedReason ? `정책 일시정지(${p.pausedReason})` : null,
+        };
+      },
+      cooldown: failCooldown,
+      log,
+      now: () => new Date(),
+      shouldStop: () => stopping,
+      summary,
+    }));
   });
   // 진척 = 끝낸 편수. 실패를 세면 "실패 1편 → 다시 판정 → 같은 1편 → 실패"가 무한 즉시 재시도가 된다.
   return summary.done;
@@ -500,7 +479,7 @@ async function drainBatch(db: Db): Promise<void> {
         log(enrichDoneLine(target, r));
       } catch (e) {
         const limit = asLimitError(e); // 개념 단위 격리 대상이 아니다(위와 같은 논거)
-        if (limit) throw await blockOnLimit(db, limit, summary());
+        if (limit) throw await blockLimit(db, limit, summary());
         tally = addEnrichFailure(tally);
         log(`실패 ${target.kind}/${target.slug}: ${formatRunError(e)}`);
       }
@@ -758,7 +737,7 @@ async function runOnce(url: string): Promise<void> {
 
     // 큐마다 도는 stage가 다르다: A 큐는 mode note면 note만·그 외 note→suggest, B 큐는 언제나 suggest만.
     const noteStages = mode === "note" ? ("note" as const) : ("note_suggest" as const);
-    const jobs: { t: NoteTarget; stages: "note" | "note_suggest" | "suggest" }[] = [
+    const jobs: DrainJob[] = [
       ...aTargets.map((t) => ({ t, stages: noteStages })),
       ...bTargets.map((t) => ({ t, stages: "suggest" as const })),
     ];
@@ -792,17 +771,19 @@ async function runOnce(url: string): Promise<void> {
           + `·검증 예산 ${verifyLimit}${model ? `, model ${model}` : ""}${effort ? `, effort ${effort}` : ""})`);
         const opts: RunOpts = { provider, fallback, model, codexModel, effort };
         // doneA/doneB를 나눠 센다 — 합계만 남기면 "B 백로그가 줄고 있나"를 이력으로 못 답한다.
-        let doneA = 0, doneB = 0, failed = 0, deposited = 0, autoApplied = 0, skippedRejected = 0, skippedUnknown = 0;
+        // 논문 루프 몫은 drainNotesRound가 채워 돌려준다(I-6 — 데몬과 **같은 함수**).
+        let paperTally: DrainRoundTally = emptyDrainTally();
         let vTally = emptyPassVTally(0);
         let tally = emptyEnrichTally(dTargets.length);
         // `satisfies`가 이 객체와 /status의 summarizeRun을 잇는다 — 키를 하나 바꾸거나 빠뜨리면
         // 여기서 tsc가 터진다(전에는 이름을 바꿔도 전 스위트가 초록이었다).
-        const summary = (): NoteRunSummary => ({
-          targets: jobs.length, done: doneA + doneB, failed, pass: mode,
-          targetsA: aTargets.length, targetsB: bTargets.length, doneA, doneB,
-          deposited, autoApplied,
+        const summary = (t: DrainRoundTally = paperTally): NoteRunSummary => ({
+          targets: jobs.length, done: t.doneA + t.doneB, failed: t.failed, pass: mode,
+          targetsA: aTargets.length, targetsB: bTargets.length, doneA: t.doneA, doneB: t.doneB,
+          deposited: t.deposited, autoApplied: t.autoApplied,
           // model은 공급자 라벨이다 — 공급자가 둘인 뒤로 "sonnet"만으론 어느 CLI였는지 못 읽는다.
-          skippedRejected, skippedUnknown, model: providerLabel(provider, { model, codexModel }),
+          skippedRejected: t.skippedRejected, skippedUnknown: t.skippedUnknown,
+          model: providerLabel(provider, { model, codexModel }),
           effort: effort ?? CLI_DEFAULT,
           // enrich는 단위가 개념·분야라 targets/done(논문)에 합치지 않는다 — 합치면 이력에서
           // "회당 몇 편 돌았나"가 개념 수에 오염된다(비용도 다르다: 논문 2회 vs 개념 1회).
@@ -818,37 +799,20 @@ async function runOnce(url: string): Promise<void> {
          *  채워진다(도입 전 실제 동작 — 08-06 자정 회차 실패 18건). 반환값을 호출부가 throw한다.
          *  T9에서 본체가 blockOnLimit(파일 위)으로 올라갔다 — 데몬의 두 drain이 같은 계약을 쓰기
          *  때문이다. 여기 남은 것은 "이 회차의 집계"를 닫아 넘기는 한 줄뿐이다. */
-        const blockOn = (limit: LimitError): Promise<BlockedSignal> => blockOnLimit(db, limit, summary());
-        for (const { t, stages } of jobs) {
-          try {
-            const [p] = await db.select().from(papers).where(eq(papers.id, t.id));
-            if (!p?.fullText) { log(`skip ${t.id} — fullText 없음`); continue; }
-            if (stages === "note") { // note만 — 노트만 갱신하고 분류 제안은 다음 `--stage suggest`에 맡긴다
-              await runNote(db, p, opts);
-              doneA++;
-              log(`완료(정리 노트만) ${p.title}`);
-              continue;
-            }
-            // suggest는 저장된 노트에서 B 입력을 복원(note 미호출·구독 소모 절반), note_suggest는 note를 돌려 그 산출을 그대로 쓴다.
-            const input = stages === "suggest" ? await loadSuggestInput(db, p.id) : await runNote(db, p, opts);
-            if (!input) { log(`skip ${t.id} — 노트 없음(정리 노트를 먼저 돌려야 한다)`); continue; }
-            const passB = await runSuggest(db, p, input, opts);
-            deposited += passB.deposited;
-            autoApplied += passB.autoApplied;
-            skippedUnknown += passB.skippedUnknown;
-            skippedRejected += passB.skippedRejected;
-            if (stages === "suggest") doneB++; else doneA++;
-            log(`완료 ${p.title} — 적립 ${passB.deposited}건·자동연결 ${passB.autoApplied}건`
-              + `${passB.skippedUnknown > 0 ? `·미존재 slug 드롭 ${passB.skippedUnknown}건` : ""}`
-              + `${passB.skippedRejected > 0 ? `·거절/pending 스킵 ${passB.skippedRejected}건` : ""}`
-              + `${passB.droppedOverCap > 0 ? `·상한 초과 드롭 ${passB.droppedOverCap}건` : ""}`);
-          } catch (e) {
-            const limit = asLimitError(e);
-            if (limit) throw await blockOn(limit); // blocked ≠ failed — 이 회차를 여기서 끝낸다
-            failed++;
-            log(`실패 ${t.id}: ${formatRunError(e)}`); // 논문 단위 격리 — 다음으로
-          }
-        }
+        const blockOn = (limit: LimitError): Promise<BlockedSignal> => blockLimit(db, limit, summary());
+        // 논문 루프(스테이지 배분·한도·실패 격리)는 데몬과 **같은 함수**다(I-6). `--once`만의 차이는
+        // 셋: 정책을 다시 읽지 않고(CLI 인자가 섞인 고정 스냅샷이다), 게이트가 없고(shouldRunNow가
+        // 이미 봤다 — run_now는 enabled=false도 이긴다), 억제는 프로세스와 함께 사라진다.
+        paperTally = await drainNotesRound(db, jobs, {
+          runNote: (p, o) => runNote(db, p, o),
+          runSuggest: (p, input, o) => runSuggest(db, p, input, o),
+          loadSuggestInput: (paperId) => loadSuggestInput(db, paperId),
+          readPolicy: async () => ({ opts, stop: null }),
+          cooldown: createFailureCooldown(NOTE_RUNNER_FAIL_COOLDOWN_MS),
+          log,
+          now: () => new Date(),
+          summary,
+        });
         // V 큐 — 신규 벤치마크 제안 자동 검증(검증 라인 설계 §3). 큐 순서는 A→B → **V** → D:
         // A→B **뒤**라 이 회차 B가 갓 적립한 신규 제안 카드까지 그 자리에서 선별되고(선별은 runVerify
         // 안·실행 시점), D **앞**이지만 dTargets 스냅샷은 위(6)에서 이미 잡혔으므로 **V가 만든

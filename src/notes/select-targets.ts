@@ -13,7 +13,7 @@
 // 러너가 부르는 진입점은 이 파일의 selectTargetsForMode 하나이고, 그 함수가 두 예산을 각각 들고
 // 양쪽 게이트를 부른다(러너에 큐 분기를 흩뿌리지 않는다).
 import { and, count, desc, eq, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
-import { papers, paperNotes } from "@/db/schema";
+import { papers, paperNotes, ingestJobs } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
 import { sourceHashOf } from "./ingest-note";
@@ -21,6 +21,25 @@ import type { StageMode } from "./stage-mode";
 import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION } from "./prompts";
 
 export type NoteTarget = { id: string; title: string };
+
+/**
+ * **파이프라인이 아직 이 논문을 만지고 있으면 노트를 시작하지 않는다**(최종 리뷰 I-1 · D9·§7.8).
+ *
+ * 왜: `status='ready'`는 metadata 스텝 직후에 붙는데, references·graph 스텝은 그 뒤에도 pending으로
+ * 남아 있다. 그 창에서 노트를 만들면 FactPackage의 **인용 이웃이 빈 채로 굳는다** — 노트는 sourceHash·
+ * promptVersion이 같은 한 재생성되지 않으므로 그 빈손이 영구가 된다(09-20 실측: 즉시 처리가 metadata
+ * 직후에 떠서 태스크 0·후보만 있는 classify 카드와 같은 창).
+ *
+ * `failed`는 **제외 조건에 넣지 않는다**: 비필수 스텝(reception 등)이 영구 실패한 논문이 노트를
+ * 영원히 못 받는 굶주림이 생긴다. 기다리는 것은 "아직 돌 예정인 일"(pending·running)뿐이다.
+ *
+ * ⚠ candidates()와 countBacklog()가 **같은 이 상수를 쓴다** — 술어가 갈리면 데몬이 "할 일이 있다"고
+ * 보고도 선별이 0편을 돌려주는 헛걸음이 30초마다 돈다(countBacklog 도크의 동일성 규율과 같은 줄).
+ */
+const noPendingIngestJob = sql`not exists (
+  select 1 from ${ingestJobs} j
+  where j.paper_id = ${papers.id} and j.status in ('pending','running')
+)`;
 
 type CandidateRow = {
   id: string; title: string | null; fullText: string | null; queueState: string | null;
@@ -41,7 +60,10 @@ async function candidates(db: Db): Promise<CandidateRow[]> {
     // 분류 확인이 입장을 겸하므로(§4.C) 그 조건을 두면 사람이 카드를 누를 때까지 즉시 처리(D9)가
     // 영영 안 일어난다 — 빼는 것은 사람이 명시로 내린 `shelved`뿐이다. map_status는 not null이라
     // `ne`가 행을 흘리지 않는다(nullable이면 null이 조용히 빠졌을 자리).
-    .where(and(eq(papers.status, "ready"), ne(papers.mapStatus, "shelved"), isNotNull(papers.fullText)))
+    .where(and(
+      eq(papers.status, "ready"), ne(papers.mapStatus, "shelved"), isNotNull(papers.fullText),
+      noPendingIngestJob,
+    ))
     .orderBy(desc(papers.createdAt));
 }
 
@@ -92,6 +114,7 @@ export async function countBacklog(db: Db, excludeIds: readonly string[] = []): 
         eq(papers.status, "ready"),
         ne(papers.mapStatus, "shelved"),
         isNotNull(papers.fullText),
+        noPendingIngestJob, // candidates()와 한 상수(I-1)
         // 호출부가 "지금 손대지 않을 논문"을 빼는 창(러너의 실패 억제 — failure-cooldown.ts).
         // 억제 중인 논문이 여기 계속 잡히면 데몬은 "할 일이 있다"고 보고 30초마다 비싼 선별을
         // 되살린다(LLM은 억제가 막지만 full_text 전량 스캔은 그대로다). 빈 배열이면 조건 없음.

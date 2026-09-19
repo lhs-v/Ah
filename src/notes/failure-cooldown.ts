@@ -11,47 +11,77 @@
  *
  * 한도(LimitError)는 여기 오지 않는다 — 그건 논문의 문제가 아니라 공급자의 벽이라 정책 일시정지가
  * 받는다(§8.3). 여기 들어오는 것은 그 밖의 실패(파싱·DB·CLI 고장)뿐이다.
+ *
+ * **지수 백오프**(최종 리뷰 I-4): 평탄한 60분이면 결정적으로 고장난 논문 1편이 하루 24번 같은 실패를
+ * 반복한다(구독을 태우고 이력을 실패로 채운다). 그래서 대기는 `base * 2^(n-1)`로 늘고 상한은
+ * NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS(24시간)다 — 일시 장애는 종전과 같은 리듬(첫 실패 = base)으로
+ * 곧 재시도되고, 영구 고장만 점점 조용해진다. 횟수는 clear()(run_now·resume)로만 0이 된다:
+ * 억제가 만료돼 다시 시도했다가 또 실패하면 **그다음 대기가 두 배**여야 백오프가 의미를 갖는다.
  */
+import { NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS } from "@/db/schema";
+
 export type FailureCooldown = {
-  /** 이 논문이 방금 실패했다. 같은 id를 다시 넣으면 그 시각부터 새로 센다. */
+  /** 이 논문이 방금 실패했다. 같은 id를 다시 넣으면 **횟수가 1 오르고** 그 시각부터 새로 센다. */
   add(id: string, now: Date): void;
   /** 아직 억제 중인가(경계는 열려 있다 — 정확히 주기가 지나면 다시 시도한다). */
   shouldSkip(id: string, now: Date): boolean;
   /** 아직 억제 중인 id 전부(만료된 것은 빠진다) — 백로그 판정에서 `not in`으로 빼기 위한 창.
    *  이게 없으면 억제 중인 논문이 백로그 수에 계속 잡혀 데몬이 30초마다 비싼 선별을 되살린다. */
   activeIds(now: Date): string[];
-  /** 전부 비운다(run_now·resume). */
+  /** 전부 비운다(run_now·resume) — **실패 횟수도 0으로**(사람이 "지금 다시"라고 했다). */
   clear(): void;
   /** 기억 중인 논문 수 — 테스트·로그용(며칠 사는 프로세스에서 Map이 자라지 않는지 본다). */
   size(): number;
 };
 
-export function createFailureCooldown(cooldownMs: number): FailureCooldown {
-  const failedAt = new Map<string, number>();
-  const expired = (at: number, now: Date) => now.getTime() - at >= cooldownMs;
+/** n번째 실패(1부터) 뒤의 대기. `base * 2^(n-1)`, 상한 maxMs. 상한에 닿은 뒤로는 계속 상한이다.
+ *  지수는 2^30에서 잘라 Infinity·정밀도 손실을 막는다(1시간 기준 2^30시간이면 이미 상한의 수백만 배). */
+export function failureWaitMs(attempt: number, baseMs: number, maxMs: number): number {
+  const steps = Math.min(Math.max(attempt, 1) - 1, 30);
+  return Math.min(baseMs * 2 ** steps, maxMs);
+}
+
+export function createFailureCooldown(
+  cooldownMs: number,
+  maxMs: number = NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS,
+): FailureCooldown {
+  /** id → { at: 마지막 실패 시각, n: 누적 실패 횟수 }. */
+  const failed = new Map<string, { at: number; n: number }>();
+  const waitOf = (n: number) => failureWaitMs(n, cooldownMs, maxMs);
+  /** 지금 건너뛸 대상인가 — 대기가 아직 안 끝났나(경계는 열려 있다). */
+  const waiting = (e: { at: number; n: number }, now: Date) => now.getTime() - e.at < waitOf(e.n);
+  /**
+   * 기억을 놓을 때 — 마지막 실패로부터 **상한(maxMs)이 지났을 때**다. 대기 만료(waiting=false)로
+   * 지우면 안 된다: 억제가 풀려 다시 시도했다가 또 실패했을 때 횟수가 0에서 다시 시작해
+   * 백오프가 영원히 1단계에 묶인다(그게 고치려던 고장이다). 상한까지 조용했던 논문은 하루 넘게
+   * 손대지 않은 것이니 새 논문처럼 대해도 된다 — 이 규칙이 Map의 상한도 함께 준다.
+   */
+  const stale = (e: { at: number; n: number }, now: Date) => now.getTime() - e.at >= maxMs;
   return {
     add(id, now) {
-      // 새 기록이 들어오는 김에 만료된 것을 치운다 — 별도 청소 타이머를 두지 않기 위한 관례
+      // 새 기록이 들어오는 김에 오래된 것을 치운다 — 별도 청소 타이머를 두지 않기 위한 관례
       // (데몬은 며칠을 사는데 실패 id가 쌓이기만 하면 그 자체가 새는 곳이 된다).
-      for (const [key, at] of failedAt) if (expired(at, now)) failedAt.delete(key);
-      failedAt.set(id, now.getTime());
+      for (const [key, e] of failed) if (key !== id && stale(e, now)) failed.delete(key);
+      const prev = failed.get(id);
+      // 상한까지 조용했던 기록은 잇지 않는다(위 stale 논증 — 자기 자신도 같은 규칙).
+      const n = prev && !stale(prev, now) ? prev.n + 1 : 1;
+      failed.set(id, { at: now.getTime(), n });
     },
     shouldSkip(id, now) {
-      const at = failedAt.get(id);
-      if (at == null) return false;
-      if (expired(at, now)) { failedAt.delete(id); return false; }
-      return true;
+      const e = failed.get(id);
+      if (e == null) return false;
+      if (stale(e, now)) { failed.delete(id); return false; }
+      return waiting(e, now);
     },
     activeIds(now) {
       const live: string[] = [];
-      // 조회하는 김에 만료분을 치운다(add와 같은 관례 — 청소 타이머를 따로 두지 않는다).
-      for (const [key, at] of failedAt) {
-        if (expired(at, now)) failedAt.delete(key);
-        else live.push(key);
+      for (const [key, e] of failed) {
+        if (stale(e, now)) failed.delete(key);
+        else if (waiting(e, now)) live.push(key);
       }
       return live;
     },
-    clear() { failedAt.clear(); },
-    size() { return failedAt.size; },
+    clear() { failed.clear(); },
+    size() { return failed.size; },
   };
 }

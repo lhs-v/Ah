@@ -920,6 +920,11 @@ export const NOTE_RUNNER_SAFETY_POLL_MS = 30_000;
  *  1편이 백오프 없는 연속 LLM 호출을 만든다(종전엔 OS 60분 틱이 그 간격을 대신 줬다 — 같은 리듬을
  *  프로세스 안으로 옮긴 값이다). run_now·resume은 "사람이 지금 다시 해 보라 했다"라 억제를 비운다. */
 export const NOTE_RUNNER_FAIL_COOLDOWN_MS = 60 * 60_000;
+/** 그 억제의 **상한**. 억제는 실패 횟수에 따라 2배씩 늘어난다(base·2·4·… — failure-cooldown.ts):
+ *  평탄한 60분이면 결정적으로 고장난 논문 1편이 하루 24번 LLM을 부르고, 그 24번이 전부 같은 실패다.
+ *  상한을 24시간에 두는 이유는 "하루 한 번은 다시 해 본다"가 사람의 기대치이기 때문이다(그 사이
+ *  환경이 고쳐졌을 수 있다). /status [지금 실행]·[재개]는 횟수까지 0으로 되돌린다. */
+export const NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS = 24 * 60 * 60_000;
 
 // ── F-2 노트 러너 정책 — OS 스케줄은 고정 틱, "무엇을 할지"는 이 한 행이 정한다(웹에서 편집) ──
 // 단일 행: id는 항상 'default'(싱글턴 — upsert로만 갱신).
