@@ -3,7 +3,7 @@
 // /inbox = 여정 큐(스펙 §6.1) — "아직 안 끝난 논문 목록" + 한 편 모드.
 // 처리하면 행이 다음 단계로 바뀌거나 사라진다: 클라 낙관 제거 + router.refresh()(서버 재조회)로
 // 두 벌을 맞춘다. 카드 데이터는 서버가 **한 편분만** 실어 준다(journey-view.ts 도크).
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-back";
@@ -52,23 +52,25 @@ export default function JourneyQueueClient({
     // replace: 처리한 편은 뒤로가기 이력에 남기지 않는다(돌아가도 이미 끝난 카드다).
     router.replace(nextId ? `/inbox?paper=${encodeURIComponent(nextId)}` : "/inbox");
   }, [queue.items, router]);
-  const go = (delta: number) => {
+  const go = useCallback((delta: number) => {
     if (focusIndex < 0) return;
     const next = queue.items[focusIndex + delta];
     if (next) router.push(`/inbox?paper=${encodeURIComponent(next.paperId)}`);
-  };
+  }, [focusIndex, queue.items, router]);
   // Enter = 지금 보고 있는 카드의 기본 버튼(§6.1). 기본 행동은 단계마다 다르므로(재해소·맞음·확인·
   // 정리 완료) 화면이 그것을 흉내 내지 않는다 — 카드가 자기 첫 버튼에 붙여 준 ref를 눌러 준다.
   // 버튼이 없는 카드(본문 없는 복구 카드)에서는 ref가 비어 있어 Enter가 아무 일도 하지 않는다.
   const primaryActionRef = useRef<HTMLButtonElement | null>(null);
-  useJourneyKeys({
-    onNext: () => view.mode === "focus" && go(1),
-    onPrev: () => view.mode === "focus" && go(-1),
-    onConfirm: () => {
-      if (view.mode === "focus") primaryActionRef.current?.click();
-    },
-    onExit: () => view.mode === "focus" && router.push("/inbox"),
-  });
+  // 핸들러 객체를 useMemo로 고정한다(M-7). useJourneyKeys의 effect 의존성이 이 객체라, 매 렌더
+  // 새 리터럴을 주면 keydown 리스너가 렌더마다 떼였다 붙는다 — 타이핑 중(“왜 보는가” 한 줄 등)
+  // 상태 갱신이 잦은 화면이라 그 비용이 그대로 드러나고, 떼고 붙는 사이에 눌린 키가 샐 수 있다.
+  const keyHandlers = useMemo(() => ({
+    onNext: () => { if (view.mode === "focus") go(1); },
+    onPrev: () => { if (view.mode === "focus") go(-1); },
+    onConfirm: () => { if (view.mode === "focus") primaryActionRef.current?.click(); },
+    onExit: () => { if (view.mode === "focus") router.push("/inbox"); },
+  }), [view.mode, go, router]);
+  useJourneyKeys(keyHandlers);
 
   const ackNotice = async (paperId: string, eventId: string) => {
     await fetch(`/api/papers/${paperId}/events/ack`, {

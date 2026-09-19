@@ -114,21 +114,29 @@ export default function SuggestCard({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  // try/finally인 이유(M-6): fetch가 **던지면**(네트워크 끊김·서버 재시작) busy가 true로 굳어
+  // 카드가 영구히 비활성이 된다 — 사람은 새로고침 말고는 손잡이가 없다. 성공 경로에서 busy를
+  // 내리는 것도 무해하다(onDone이 카드를 걷어 간다).
   const submit = async () => {
     setBusy(true);
     setErr(null);
-    const res = await fetch("/api/classify/batch", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(buildSuggestionBatchBody(data, state)),
-    });
-    if (!res.ok) {
-      const d = (await res.json().catch(() => null)) as { error?: string } | null;
-      setErr(d?.error ?? "처리 실패");
+    try {
+      const res = await fetch("/api/classify/batch", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(buildSuggestionBatchBody(data, state)),
+      });
+      if (!res.ok) {
+        const d = (await res.json().catch(() => null)) as { error?: string } | null;
+        setErr(d?.error ?? "처리 실패");
+        return;
+      }
+      onDone?.(data.paper.id);
+    } catch {
+      setErr("보내지 못했습니다 — 연결을 확인하고 다시 눌러 주세요");
+    } finally {
       setBusy(false);
-      return;
     }
-    onDone?.(data.paper.id);
   };
 
   return (

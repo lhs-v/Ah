@@ -866,7 +866,8 @@ export const paperNotes = pgTable("paper_notes", {
   // 노트 옆에 두는 것이 맞다(별도 테이블은 과함). nullable인 이유는 두 가지 상태를 같은 칸으로 표현하기 때문:
   //   null = 아직 B가 처리 안 함(신규 노트) 또는 Pass A 재실행으로 무효화됨(ingestNote가 null로 리셋 —
   //   노트가 바뀌면 그 노트에 대한 B 결과도 낡은 것이다). → B 대상 판정은 `suggestVersion !== SUGGEST_PROMPT_VERSION` 하나로 끝난다.
-  //   (0048에서 물리 컬럼만 suggest_version으로 rename했다 — TS 심볼 suggestVersion은 T7까지 유지.)
+  //   (0048에서 물리 컬럼을 pass_b_version → suggest_version으로 rename했고, TS 심볼도 T7에서 함께
+  //    suggestVersion으로 옮겼다 — 이름은 이제 양쪽이 같다.)
   suggestVersion: text("suggest_version"),
   sourceHash: text("source_hash").notNull(), // fullText sha256 — 원문 변경 무효화
   createdAt: timestamp("created_at").notNull().defaultNow(),

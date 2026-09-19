@@ -45,13 +45,23 @@ export function getJourneyStage(i: JourneyStageInput): JourneyStage {
  * 표시 전용 보조 상태(§3.1 말미) — "사람 할 일은 끝났는데 아직 노트가 없다". 큐 아래 회색 절
  * "노트 대기"에만 뜨고 **남은 N에는 안 센다**(사람이 손댈 것이 없는 대기라서).
  * suggestVersion은 paper_notes.suggest_version 값이고 currentSuggestVersion은 현행 프롬프트 버전이다.
+ *
+ * ⚠ **러너의 대상 술어와 같아야 한다**(최종 리뷰 M-1 · select-targets.ts candidates()):
+ * `status='ready' ∧ full_text 있음 ∧ map_status ≠ 'shelved'`. getJourneyStage가 done을 주는 것만으론
+ * 부족하다 — 아직 수집 중(processing)인 논문은 3번 규칙(ready)을 못 지나 4번·5번으로 흘러 done이
+ * 되기 때문이다. 09-20 실측: 그래서 처리 중 97편이 "노트 대기" 절에 통째로 나열됐다. 사람에게
+ * "노트를 기다리는 중"이라고 말하려면 러너가 실제로 집을 논문이어야 한다.
  */
 export function isAwaitingNotes(i: {
   stage: JourneyStage;
+  status: JourneyStageInput["status"];
+  hasFullText: boolean;
+  mapStatus: string;
   hasNote: boolean;
   suggestVersion: string | null;
   currentSuggestVersion: string;
 }): boolean {
   if (i.stage !== "done") return false;
+  if (i.status !== "ready" || !i.hasFullText || i.mapStatus === "shelved") return false;
   return !i.hasNote || i.suggestVersion !== i.currentSuggestVersion;
 }

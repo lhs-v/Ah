@@ -245,6 +245,19 @@ describe("applySuggestionBatch — 거절·해제", () => {
     expect((row.payload as { rejectReason?: string }).rejectReason).toBe("논문 고유 이름");
   });
 
+  /** M-3 — uuid가 아닌 id가 그대로 where절로 내려가면 Postgres가 던져 **500**이 된다. 이 파일의
+   *  다른 실패는 전부 400/404/409로 말하는데 그 한 갈래만 고장으로 보고되면 사람이 못 읽는다. */
+  it("uuid가 아닌 id는 400 — 승인·거절·해제 세 갈래 모두(500이 아니다)", async () => {
+    const p = await seedPaper();
+    const body = { paperId: p.id, approve: [], reject: [], unlink: [], withSiblings: false };
+    const approve = await applySuggestionBatch(db, { ...body, approve: [{ id: "not-a-uuid" }] });
+    expect(approve).toEqual({ ok: false, status: 400, error: "인박스 id는 uuid 형식이어야 합니다" });
+    const reject = await applySuggestionBatch(db, { ...body, reject: [{ id: "42" }] });
+    expect(reject).toEqual({ ok: false, status: 400, error: "인박스 id는 uuid 형식이어야 합니다" });
+    const unlink = await applySuggestionBatch(db, { ...body, unlink: [{ kind: "concept", entityId: "nope" }] });
+    expect(unlink).toEqual({ ok: false, status: 400, error: "entityId는 uuid 형식이어야 합니다" });
+  });
+
   it("이미 처리된 행 거절 → 409(전체 롤백)", async () => {
     const p = await seedPaper();
     const card = await seedCard(chOf("concept"), p.id, "alpha", true);

@@ -20,6 +20,10 @@ import { and, eq, sql } from "drizzle-orm";
 import { classifyInbox, paperTasks, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { approveUnclassifiedPaper } from "@/classify/my-areas";
+// uuid 관문은 저자 모듈의 것을 그대로 쓴다(events/ack과 같은 관례) — 형식이 아닌 문자열이 그대로
+// 쿼리로 내려가면 Postgres가 `invalid input syntax for type uuid`로 던져 **500**이 된다(M-3).
+// 사용자의 잘못을 서버 고장으로 보고하는 셈이고, /status 이력에도 오류로 남는다.
+import { isUuid } from "@/app/api/authors/[id]/author-identity";
 
 export type TriageBody = { primaryTaskId?: string; candidateTaskId?: string; whyNote?: string; skip?: boolean };
 export type TriageResult = { ok: true } | { ok: false; status: 400 | 404 | 409; error: string };
@@ -34,6 +38,19 @@ class TriageAbort extends Error {
 }
 
 export async function triagePaper(db: Db, paperId: string, body: TriageBody): Promise<TriageResult> {
+  // 형식 관문은 트랜잭션 **밖**이다 — 열 이유가 없는 요청으로 커넥션을 잡지 않는다.
+  if (body.primaryTaskId !== undefined && !isUuid(body.primaryTaskId)) {
+    return { ok: false, status: 400, error: "primaryTaskId는 uuid 형식이어야 합니다" };
+  }
+  if (body.candidateTaskId !== undefined && !isUuid(body.candidateTaskId)) {
+    return { ok: false, status: 400, error: "candidateTaskId는 uuid 형식이어야 합니다" };
+  }
+  // 건너뛰기도 아니고 고를 것도 안 보낸 요청은 **아무 일도 하지 않으면서 확인만 찍는다**(M-4).
+  // 조용히 통과시키면 "분류했다"는 확인 시각만 남고 태스크는 안 붙은 논문이 생긴다 — 그 논문은
+  // 카드가 다시 뜨지 않아(멱등 가드 409) 사람이 고칠 손잡이를 잃는다.
+  if (body.skip !== true && !body.primaryTaskId && !body.candidateTaskId) {
+    return { ok: false, status: 400, error: "태스크를 고르거나 건너뛰기를 선택해야 합니다" };
+  }
   try {
     return await db.transaction(async (tx): Promise<TriageResult> => {
       // (a)·(b) — 확인 시각은 멱등 가드다(같은 카드를 두 번 제출해도 두 번 처리되지 않는다).

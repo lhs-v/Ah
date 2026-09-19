@@ -59,7 +59,8 @@ describe("loadJourneyQueue — 노트 대기(표시 전용 보조 상태)", () =
     const db = await createTestDb();
     const mk = async (title: string) =>
       (await db.insert(papers).values({
-        title, status: "ready", pdfPath: `/${title}.pdf`, metaSource: "arxiv_id", triageConfirmedAt: T("2026-09-01T00:00:00Z"),
+        title, status: "ready", pdfPath: `/${title}.pdf`, metaSource: "arxiv_id", fullText: "본문",
+        triageConfirmedAt: T("2026-09-01T00:00:00Z"),
       }).returning())[0];
     const noNote = await mk("no-note");
     const stale = await mk("stale");
@@ -81,6 +82,28 @@ describe("loadJourneyQueue — 노트 대기(표시 전용 보조 상태)", () =
     const q = await loadJourneyQueue(db);
     expect(q.items.map((i) => i.paperId)).toEqual([p.id]);
     expect(q.awaitingNotes).toEqual([]);
+  });
+
+  /**
+   * 최종 리뷰 M-1 — 수집 중(processing) 논문은 분류 규칙(status='ready')을 못 지나 done으로 흘러
+   * "노트 대기"에 통째로 실렸다(09-20 실측 97편). 러너가 집지 못하는 논문을 "기다리는 중"이라고
+   * 말하면 안 된다 — 술어를 select-targets의 candidates()와 맞춘다.
+   */
+  it("처리 중(processing)·본문 없음 논문은 노트 대기가 아니다(러너 대상 술어와 동일)", async () => {
+    const db = await createTestDb();
+    const common = {
+      pdfPath: "/a.pdf", metaSource: "arxiv_id" as const, triageConfirmedAt: T("2026-09-01T00:00:00Z"),
+    };
+    await db.insert(papers).values({ title: "processing", status: "processing", fullText: "본문", ...common });
+    await db.insert(papers).values({ title: "no-text", status: "ready", ...common });
+    await db.insert(papers).values({ title: "shelved", status: "ready", fullText: "본문", mapStatus: "shelved", ...common });
+    const [live] = await db.insert(papers).values({
+      title: "ready", status: "ready", fullText: "본문", ...common,
+    }).returning();
+
+    const q = await loadJourneyQueue(db);
+    expect(q.items).toEqual([]);            // 넷 다 단계는 done이라 큐에는 안 선다
+    expect(q.awaitingNotes.map((a) => a.paperId)).toEqual([live.id]);
   });
 });
 

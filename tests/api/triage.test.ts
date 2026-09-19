@@ -51,6 +51,28 @@ describe("triagePaper — 가드", () => {
     if (!r.ok) expect(r.status).toBe(409);
     expect((await paperRow(p.id)).whyNote).toBe("첫 확인");   // 409는 덮어쓰지 않는다
   });
+
+  /** M-3 — uuid가 아닌 id를 그대로 where절에 내리면 Postgres가 던져 **500**이 된다(사용자 잘못을
+   *  서버 고장으로 보고하는 셈). events/ack과 같은 isUuid 관문으로 400을 말한다. */
+  it("uuid가 아닌 태스크 id → 400(500이 아니다)", async () => {
+    const p = await seedPaper();
+    expect(await triagePaper(db, p.id, { primaryTaskId: "not-a-uuid" }))
+      .toEqual({ ok: false, status: 400, error: "primaryTaskId는 uuid 형식이어야 합니다" });
+    expect(await triagePaper(db, p.id, { candidateTaskId: "42" }))
+      .toEqual({ ok: false, status: 400, error: "candidateTaskId는 uuid 형식이어야 합니다" });
+    expect((await paperRow(p.id)).triageConfirmedAt).toBe(null); // 확인도 찍히지 않는다
+  });
+
+  /** M-4 — 건너뛰기도 아니고 고를 것도 안 보낸 요청은 아무 일도 안 하면서 확인 시각만 찍었다.
+   *  그 논문은 카드가 다시 뜨지 않아(멱등 409) 사람이 고칠 손잡이를 잃는다. */
+  it("skip도 아니고 태스크도 없으면 400(빈 확인이 논문을 잠그지 않는다)", async () => {
+    const p = await seedPaper();
+    const r = await triagePaper(db, p.id, { whyNote: "그냥 궁금해서" });
+    expect(r).toEqual({ ok: false, status: 400, error: "태스크를 고르거나 건너뛰기를 선택해야 합니다" });
+    expect((await paperRow(p.id)).triageConfirmedAt).toBe(null);
+    // skip:true는 그대로 통과한다(확인을 겸한 입장 — §3.3)
+    expect(await triagePaper(db, p.id, { skip: true })).toEqual({ ok: true });
+  });
 });
 
 describe("triagePaper — primary 경로", () => {

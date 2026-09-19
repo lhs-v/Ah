@@ -21,7 +21,9 @@ export const TERM = {
   venues: { en: "Venues", ko: "출처" },
   authors: { en: "Authors", ko: "저자" },
   institutions: { en: "Institutions", ko: "기관" }, // 기관 사이클 §8 — /institutions h1·백링크(nav-back). 삽입 T1·커밋 코디네이터.
-  inbox: { en: "Inbox", ko: "분류 인박스" },
+  // 인박스 여정(2026-09-19) 뒤로 /inbox는 분류만 담지 않는다 — 복구·도착 확인·분류·정리가 한 줄로
+  // 선다. "분류 인박스"는 그 이전의 이름이라 화면이 실제와 어긋났다(최종 리뷰 M-2).
+  inbox: { en: "Inbox", ko: "인박스" },
   status: { en: "Status", ko: "운영 상태" },
   gaps: { en: "Citation Gaps", ko: "인용 빈틈" },
   citationReview: { en: "Citation Review", ko: "인용 확인" },

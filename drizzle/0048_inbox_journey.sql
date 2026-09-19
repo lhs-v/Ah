@@ -7,4 +7,5 @@ ALTER TABLE "papers" ADD COLUMN "meta_source" text;--> statement-breakpoint
 ALTER TABLE "papers" ADD COLUMN "meta_confirmed_at" timestamp;--> statement-breakpoint
 ALTER TABLE "papers" ADD COLUMN "triage_confirmed_at" timestamp;--> statement-breakpoint
 ALTER TABLE "papers" ADD COLUMN "why_note" text;--> statement-breakpoint
-ALTER TABLE "paper_notes" RENAME COLUMN "pass_b_version" TO "suggest_version";
+ALTER TABLE "paper_notes" RENAME COLUMN "pass_b_version" TO "suggest_version";--> statement-breakpoint
+UPDATE "job_runs" SET "status"='failed' WHERE "ok"=false AND "finished_at" IS NOT NULL;

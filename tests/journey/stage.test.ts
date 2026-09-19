@@ -79,7 +79,11 @@ describe("JOURNEY_ACTIVE_STAGES", () => {
 });
 
 describe("isAwaitingNotes — 표시 전용 보조 상태(§3.1 말미)", () => {
-  const done = { stage: "done" as const, currentSuggestVersion: "h1-6" };
+  // 러너가 실제로 집을 수 있는 논문의 기본형(ready·본문 있음·지도에서 뺀 것 아님 — M-1).
+  const done = {
+    stage: "done" as const, currentSuggestVersion: "h1-6",
+    status: "ready" as const, hasFullText: true, mapStatus: "active",
+  };
 
   it("done ∧ (노트 없음 ∨ suggest 버전이 낡음)일 때만 참", () => {
     expect(isAwaitingNotes({ ...done, hasNote: false, suggestVersion: null })).toBe(true);
@@ -90,8 +94,22 @@ describe("isAwaitingNotes — 표시 전용 보조 상태(§3.1 말미)", () => 
 
   it("아직 큐에 선 논문은 '노트 대기'가 아니다(남은 N에 이미 세어진다)", () => {
     for (const stage of JOURNEY_ACTIVE_STAGES) {
-      expect(isAwaitingNotes({ stage, hasNote: false, suggestVersion: null, currentSuggestVersion: "h1-6" })).toBe(false);
+      expect(isAwaitingNotes({ ...done, stage, hasNote: false, suggestVersion: null })).toBe(false);
     }
+  });
+
+  /**
+   * 최종 리뷰 M-1 — getJourneyStage의 3번 규칙(분류)은 `status='ready'`를 요구하므로, 아직 수집 중인
+   * 논문은 그 규칙을 못 지나 4번·5번으로 흘러 **done**이 된다. 09-20 실측: 그래서 처리 중 97편이
+   * "노트 대기" 절에 통째로 나열됐다. 술어를 러너(select-targets)와 맞춰 닫는다.
+   */
+  it("러너가 집지 못할 논문은 '노트 대기'가 아니다(processing·본문 없음·shelved)", () => {
+    const base = { ...done, hasNote: false, suggestVersion: null };
+    expect(isAwaitingNotes({ ...base, status: "processing" })).toBe(false);
+    expect(isAwaitingNotes({ ...base, status: "needs_review" })).toBe(false);
+    expect(isAwaitingNotes({ ...base, hasFullText: false })).toBe(false);
+    expect(isAwaitingNotes({ ...base, mapStatus: "shelved" })).toBe(false);
+    expect(isAwaitingNotes(base)).toBe(true); // 대조군
   });
 });
 

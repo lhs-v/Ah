@@ -35,21 +35,28 @@ export default function ClassifyCard({
     return hit?.id ?? data.candidate?.taskId ?? null;
   };
 
+  // try/finally인 이유(M-6): fetch가 던지면(네트워크 끊김·서버 재시작) busy가 true로 굳어 카드가
+  // 영구히 비활성이 된다 — 사람은 새로고침 말고는 손잡이가 없다.
   const send = async (body: Record<string, unknown>) => {
     setBusy(true);
     setErr(null);
-    const res = await fetch(`/api/papers/${p.id}/triage`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) {
-      const d = (await res.json().catch(() => null)) as { error?: string } | null;
-      setErr(d?.error ?? "확인 실패");
+    try {
+      const res = await fetch(`/api/papers/${p.id}/triage`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const d = (await res.json().catch(() => null)) as { error?: string } | null;
+        setErr(d?.error ?? "확인 실패");
+        return;
+      }
+      onDone?.(p.id);
+    } catch {
+      setErr("보내지 못했습니다 — 연결을 확인하고 다시 눌러 주세요");
+    } finally {
       setBusy(false);
-      return;
     }
-    onDone?.(p.id);
   };
 
   const confirm = () => {

@@ -22,6 +22,11 @@ import { ENTITY_KIND_TABLES } from "@/classify/entity-kind-tables";
 // slug 형식 관문은 단건 승인과 한 벌을 쓴다(정규식 재선언 금지 — src→@/app import 선례:
 // src/insights/paper-next-action.ts의 @/app/nav-back).
 import { parseApproveOverride } from "@/app/api/classify/parse-approve-override";
+// uuid 관문도 같은 관례로 재수출 없이 그대로 쓴다(events/ack·triage와 한 벌) — 형식이 아닌 id가
+// 쿼리로 내려가면 Postgres가 `invalid input syntax for type uuid`로 던져 **500**이 된다(M-3).
+// 카드가 보내는 값이라 평소엔 안 나지만, 500은 트랜잭션 전체를 고장으로 보고해 사람이 무엇을
+// 잘못했는지 못 읽는다(이 파일의 다른 실패는 전부 400/404/409로 말한다).
+import { isUuid } from "@/app/api/authors/[id]/author-identity";
 import { approveNoteLink, rejectSuggestion } from "./approve-suggestion";
 import { NOTE_CHANNELS, noteChannelOfInboxKind, type NoteChannel, type NoteChannelKey } from "./note-channels";
 
@@ -58,6 +63,9 @@ async function loadOwnedProposal(
   paperId: string,
   inboxId: string,
 ): Promise<{ ch: NoteChannel; payload: { paperId?: string; slug?: string } }> {
+  // 형식 관문이 먼저다 — uuid가 아닌 id는 아래 where절에서 Postgres가 던져 500이 된다(M-3).
+  // 승인·거절 두 갈래가 이 함수를 지나므로 관문도 여기 한 자리면 충분하다.
+  if (!isUuid(inboxId)) throw new BatchAbort({ ok: false, status: 400, error: "인박스 id는 uuid 형식이어야 합니다" });
   const [row] = await tx.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
   if (!row) throw new BatchAbort({ ok: false, status: 404, error: "인박스 행 없음" });
   const ch = noteChannelOfInboxKind(row.kind);
@@ -133,6 +141,10 @@ export async function applySuggestionBatch(db: Db, body: SuggestionBatchBody): P
 
       // ── 해제 ────────────────────────────────────────────────────────────────
       for (const item of body.unlink) {
+        // 승인·거절과 같은 관문(M-3) — entityId는 엔티티 테이블의 uuid 기본키로 그대로 내려간다.
+        if (!isUuid(item.entityId)) {
+          throw new BatchAbort({ ok: false, status: 400, error: "entityId는 uuid 형식이어야 합니다" });
+        }
         const ch = channelOfKey(item.kind);
         const t = ENTITY_KIND_TABLES[ch.entityKind];
         // 가드 행의 slug는 엔티티에서 읽는다(화면이 보낸 이름을 믿지 않는다 — 가드가 slug로 대조한다).
