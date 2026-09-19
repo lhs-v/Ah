@@ -62,7 +62,7 @@
 
 ### K — 지식 파이프라인 (LLM이 서재를 읽고 쓰는 모든 경로 · 헤드리스)
 
-- **소유 코드**: src/notes(2,525→**2,906** — llm-provider·llm-fallback 추가)·src/verify(1,299→**2,274** — author/ 저자 검증기 7조각(select·prompt·parse·apply·local-evidence·identity-guards·factory)·http-check 추가 · institution/ 기관 검증기 5조각(select·prompt·parse·apply·factory) — 2,941)·**src/institutions**(678 — normalize 순수 씨앗·rebuild·movement·trajectory·snapshot: 파생 전량 재구축의 단일 원천)·src/classify 중 enrich 계열(enrich-targets·
+- **소유 코드**: src/notes(2,525→**2,906** — llm-provider·llm-fallback 추가)·src/verify(1,299→2,274→**2,941** — author/ 저자 검증기 7조각(select·prompt·parse·apply·local-evidence·identity-guards·factory)·http-check · institution/ 기관 검증기 5조각(select·prompt·parse·apply·factory) 추가)·**src/institutions**(678 — normalize 순수 씨앗·seed 씨앗 적용·rebuild·movement·trajectory·snapshot·slug·hierarchy-guards(깊이·순환 가드 — apply·API 공용): 파생 전량 재구축·별칭 키·slug·계층 가드의 단일 원천)·src/classify 중 enrich 계열(enrich-targets·
   enrich-excerpts·ingest/run-pass-d·section-write(절 인입 공용 — D·V 저자 공유) — ~1,200)·**notes/llm-provider.ts·notes/llm-fallback.ts**(LLM 공급자 이중화 — claude-args는 llm-provider가 import)·scripts/note-run | API: classify(승인 디스패치)·
   entity-sections(절 저장 — 사용자 편집 경로)·authors/[id]/{refresh,identity,identity-revert,reverify}(저자 갱신·정체성 — actor user 경로)·institutions/[id]/refresh·institutions/aliases/{[raw],[raw]/revert,repromote}(기관 갱신·별칭 재지정·되돌리기·재승격 — actor user 경로 · raw는 encodeURIComponent 왕복) | CLI: scripts/institutions-seed(씨앗 적용+재구축 — LLM 0)
 - **소유 상태**: paper_notes·classify_inbox·entity_sections·entity_revisions·note_run_policy +
@@ -79,7 +79,7 @@
 ### E — 엔티티·렌즈 (개념·태스크·벤치마크·저자·기관이 페이지로 서는 곳)
 
 - **소유 코드**: src/classify 중 lens-queries(532)·entity-description·entity-history·section-edit |
-  화면: app/tasks·concepts·benchmarks·authors(목록+[slug]·AuthorLinkCards)·institutions(목록+[slug]·movement-graph 정적 SVG·trajectory-bars·alias-table)·inbox(1,016)·entity-sections-view 묶음(470)·entity-link-cards(EntityLinkCards — 벤치마크 카드는 래퍼)·**EntityRefreshButton/entity-refresh-state**(저자 전용이던 것을 kind 매개변수화 — 저자 페이지 동작 바이트 동일)·lens-markdown
+  화면: app/tasks·concepts·benchmarks·authors(목록+[slug]·AuthorLinkCards)·institutions(목록+[slug]·movement-graph 정적 SVG·trajectory-bars·alias-table)·inbox(1,016)·entity-sections-view 묶음(470)·entity-link-cards(EntityLinkCards — 벤치마크·저자 카드는 래퍼)·**EntityRefreshButton/entity-refresh-state/entity-refresh-client**(저자 전용이던 것을 kind 매개변수화 — AuthorRefreshButton·author-client는 래퍼로 존속, 저자 페이지 동작 바이트 동일)·lens-markdown
 - **소유 상태**: areas·tasks·methods·benchmarks·paper_* 링크·my_areas·task_area_map — 단 **쓰기는
   3경로가 전부 타 도메인**(C 시드·K 승인/절·사용자 편집 API) → E는 "상태의 주인이되 읽기 전용 화면".
 - **수출 경계**: lens-queries(M·O가 일부 소비)·엔티티 어휘(slug·aliases — K dedup이 소비)
@@ -137,7 +137,7 @@ label-from-slug·src/events·src/llm(claude/Ollama 어댑터)·src/insights(venu
 | 엔티티 6종(+authors 프로필 층 · institutions 전체)·paper_* 링크 | **C**(시드 · 서지 정체성 s2_author_id/slug 생성/aliases 축적(resolveAuthor) · 지표·s2_affiliations·s2_homepage·author_fetched_at·profile_snapshot 주간 수확)·**K**(승인·V·D links · **V 저자 검증기의 authors 예외 쓰기**: s2_author_id 재지정·s2_id_aliases·name 정규화·aliases·current_affiliation·links·identity_verdict/checked_at·verify_attempts·profile_refresh_requested_at 소비·profile_snapshot_at_refresh 복사 — 교정은 author_identity_revisions before/after 동반 필수 · 교정·되돌리기는 C 컬럼(지표·스냅샷·s2 프로필 층)을 **null로만** 만든다)·사용자(되돌리기·재검증·setS2·갱신 요청 API = K 경로 actor user) | E·M·O | 쓰기 3경로가 명시 예외 · s2_author_id는 C 정본이되 K 교정을 C(resolveAuthor)가 s2_id_aliases 조회로 존중한다 — C·K 두 도메인 계약(테스트 "교정은 재수확을 이긴다") |
 | author_identity_revisions | **K**(V apply)·사용자(revert/setS2 API) | E(페이지 이력 블록) | 행 단위 되돌리기 원장 |
 | institutions·paper_institutions | **K**(V 기관 검증기 승격·프로필 apply · 별칭 API · 시드 CLI)·사용자(재지정·되돌리기·갱신 요청 API = K 경로 actor user) | E(목록·상세·궤적·이동)·M(query2 표시 이름) | **C 시드 경로 없음**(씨앗 3층은 C 컬럼 읽기만 — authors.current_affiliation·paper_authors.affiliation·papers.org 무변) · paper_institutions는 **파생 전용**: 증분 갱신 금지, 별칭이 바뀌는 모든 경로가 같은 트랜잭션에서 rebuildPaperInstitutions로 통째 재생성 · 깊이 ≤ 2·순환 금지는 DB 제약이 아니라 apply·API 가드 |
-| institution_aliases / institution_alias_revisions | **K**(규칙 INSERT·V 승격 apply)·사용자(재지정·되돌리기·재승격 API) | E(별칭 표)·K(재구축) | 표기→기관 결정의 **단일 원장**(재구축은 읽기만 — 사용자 결정을 덮는 경로가 구조적으로 없다) · 행 삭제 금지(UPDATE + revisions 행) · 되돌리기는 최신 행만(author_identity_revisions 규칙 동형) · source=manual은 규칙·LLM이 덮지 않는다 |
+| institution_aliases / institution_alias_revisions | **K**(규칙 INSERT·V 승격 apply)·사용자(재지정·되돌리기·재승격 API) | E(별칭 표)·K(재구축)·M(query2 aliasDisplayName — K 수출 loadAliasMap 경유) | 표기→기관 결정의 **단일 원장**(재구축은 읽기만 — 사용자 결정을 덮는 경로가 구조적으로 없다) · 행 삭제 금지(UPDATE + revisions 행) · 되돌리기는 최신 행만(author_identity_revisions 규칙 동형) · source=manual은 규칙·LLM이 덮지 않는다 |
 | note_run_policy | **O**(정책 API)·K(저자 갱신·재검증 API — runNowRequested true만, 명시 예외) | K(러너) | +provider·fallback·codexModel(0046 — LLM 공급자 이중화) |
 | job_runs | **O**(recordRun) | O | 요약 키 satisfies · 요약 키 +3(llmClaude·llmCodex·llmFallbacks)·model=공급자 라벨 |
 
@@ -283,15 +283,15 @@ countAuthorVerifyTargets 상관 count 비용(R 대장)·decodeURIComponent [slug
 T5 실측(러너 경유, 저자 refresh 1종씩): `--provider codex` **13.5s**(JSON 파싱·refresh 적용·요약 llmCodex 1·model codex:gpt-6-astra·%TEMP% 잔류 0) · 폴백(`CODEX_HOME=C:\nope`) codex 즉시 실패 → claude **71s** 응답(요약 llmClaude 1·llmFallbacks 1). 실측이 낳은 수정 2: codex exec가 stderr에 **프롬프트 전문**을 되뿌려(호출당 80줄+) stderr도 pipe · 사유는 stderr **뒤** 300자를 한 줄로(codex는 Error 줄 앞에 WARNING을 먼저 찍는다).
 이월: timeout 문맥 · effort 공백(정책 effort 비움 = codex 헤더 "reasoning effort: none") · win32 고아 timeout · Node DEP0190(shell:true + args 경고 1회/프로세스 — win32 셸 경유의 대가).
 
-### ~~I — 기관 엔티티 사이클~~ **완료(<YYYY-MM-DD> · institution-entity 병합)** — T1~T7 전부 이행
-커밋 <n>개(태스크 7 × 본체+리뷰 라운드 + 운영 T7): <해시 목록 — 태스크별>. 테스트 1911→**<N>** · tsc 0 ·
-0047 적용(기관 <기관수>곳 · 별칭 <별칭수>행 · paper_institutions <링크수>행) ·
+### ~~I — 기관 엔티티 사이클~~ **완료(2026-09-19 · institution-entity 병합)** — T1~T7 전부 이행
+커밋 53개(태스크 7 × 본체+리뷰 라운드 1회씩 + 코디네이터 4): T1 16b5341·b0d03ae / T2 27d15c6..dface4c / T3 6afb6dd..78ebeb8 / 한 줄 커밋 fe160f5 / T4 221cc2f..e78206b / T5 8a6303a..e3fd8ab / 스펙 정정 f22a775 / T6 45fa534..1a680c2 / T7 5fc6bac·142857b·fd757d8 / 최종 리뷰 수정 0f8de8d + 이 커밋(배너·T7 마이너 4). 테스트 1911→**2137** · tsc 0 ·
+0047 적용(기관 75곳 · 별칭 104행 · paper_institutions 163행 · 원장 57행) ·
 **5번째 kind 'institution'**(§2 체크리스트 둘째 적용 — 정의 9자리·인덱싱 10자리 재현, `aliases: null` 첫 사례) ·
 **셋째 검증기 institution**(팩토리 1줄 + mode 2(promote 묶음/profile) + outcome 어휘 +`promoted` 6자리 + 요약 키 +1 vPromoted) ·
 정규화 원장(institution_aliases — 규칙·LLM·사용자 결정 한 표, 되돌리기 최신 행만) · normalizeOrg 흡수(별칭 규칙 한 벌) ·
-/institutions 궤적·이동 페이지 · **초기 소진 실측**: 씨앗 적용 후 pending <p>표기 → 승격 회차 <r>회(묶음 <b>) →
-기존 <e>·신규 <nw>·기관 아님 <sk> · 되돌리기 실기 <rv>건 · 프로필 대상 <pf>곳 → 절 작성 <ok>곳(파싱실패 <uf>) ·
-1묶음 ≈ <s1>초 · 1프로필 ≈ <s2>초. 이월: 스펙 §13 + 리뷰 잔여 5건 — rebuild 읽기가 tx 밖(호출자 tx 전제) ·
+/institutions 궤적·이동 페이지 · **초기 소진 실측**: 씨앗 적용(31기관·rule 49) 후 pending 55표기 → 승격 회차 3회(묶음 20·20·15) →
+기존 11·신규 44·기관 아님 0 · 되돌리기 실기 1건(재지정→되돌리기→revert의 revert 409·`%` raw 404) · 프로필 대상 14곳 → 절 작성 14곳(파싱실패 1 → 재선정 1회로 수렴) ·
+1묶음 ≈ 38~62초 · 1프로필 ≈ 45~80초(claude, WebSearch). 이월: 스펙 §13 + 리뷰 잔여 5건 — rebuild 읽기가 tx 밖(호출자 tx 전제) ·
 movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관일 때 apply 가드 없음(API는 409로 막는다) ·
 /institutions "미귀속 표기" 절 페이지네이션 없음 · aliasRawParam 생산 소비자 0.
 
