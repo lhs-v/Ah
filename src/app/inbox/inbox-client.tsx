@@ -47,6 +47,26 @@ function SectionHeader({ title, count, hint }: { title: string; count: number; h
   );
 }
 
+function InboxGroupLabel({ children }: { children: string }) {
+  return (
+    <div
+      role="heading"
+      aria-level={2}
+      style={{
+        margin: "22px 0 6px",
+        paddingTop: 8,
+        borderTop: "1px solid var(--border)",
+        fontSize: 12,
+        fontWeight: 700,
+        letterSpacing: "0.02em",
+        color: "var(--muted)",
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 const btn = (variant: "approve" | "reject"): React.CSSProperties => ({
   fontSize: 12,
   padding: "6px 12px",
@@ -629,7 +649,7 @@ function StalledRowView({ paper, onDone }: { paper: StalledPaper; onDone: () => 
 }
 
 // ── 통합 클라이언트 ────────────────────────────────────────────────────────
-export default function InboxClient({ initial }: { initial: InboxPayload }) {
+export default function InboxClient({ initial, filteredPaperId }: { initial: InboxPayload; filteredPaperId?: string | null }) {
   // W2-1(?from= 규약): 발신처(홈·상태 등)로 1단계 복귀 — 무효/부재면 홈 폴백(기존 정적 백링크 유지).
   //   마운트 후 window 1회 시딩(graph3 ?h= 패턴) — useSearchParams의 Suspense 경계 요구 회피.
   const [back, setBack] = useState("/");
@@ -653,6 +673,17 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
     noteConceptLinks.length === 0 &&
     noteBenchmarkLinks.length === 0;
 
+  // P2 개인 루프: 그룹 라벨은 그룹당 1회만 뜬다 — 그래서 섹션을 그룹 순서대로 모아 둔다
+  //   (운영: 미매핑·진화 제안·재개 대기 / 개인: 미분류 논문·정리 노트 제안).
+  //   각 그룹 안의 상대 순서는 기존 그대로라 옮겨간 것은 그룹 경계뿐이다.
+  //   ?paper= 필터에선 운영 섹션이 전부 비므로 그 라벨도 뜨지 않는다(빈 제목 금지).
+  const opsAny = unmapped.length > 0 || evolution.length > 0 || stalled.length > 0;
+  const personalAny =
+    unclassified.length > 0 ||
+    noteTaskLinks.length > 0 ||
+    noteConceptLinks.length > 0 ||
+    noteBenchmarkLinks.length > 0;
+
   return (
     <main style={{ maxWidth: 820, margin: "0 auto", padding: "1rem" }}>
       {/* G-3 3라운드(사용자 "Inbox에 ← Home이 남아있네"): 전역 nav가 보이는 화면이라 규약 2를
@@ -665,7 +696,18 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
       {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
       <h1 style={{ marginTop: 0, marginBottom: 4 }}>{tFull("inbox")}</h1>
       <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
-        미매핑 태스크·미분류 논문·Area 진화 제안·재개 대기를 한곳에서 처리합니다. 처리한 항목은 즉시 사라집니다.
+        {filteredPaperId
+          ? "이 논문과 관련된 분류·정리 작업만 보여줍니다. 처리한 항목은 즉시 사라집니다."
+          : "미매핑 태스크·미분류 논문·Area 진화 제안·재개 대기를 한곳에서 처리합니다. 처리한 항목은 즉시 사라집니다."}
+        {/* 필터 해제 — ?from은 그대로 안고 간다(허브에서 왔으면 허브로 돌아갈 수 있게). */}
+        {filteredPaperId && (
+          <>
+            {" "}
+            <Link href={withFrom("/inbox", back)} style={{ color: "var(--link)" }}>
+              전체 인박스 보기 →
+            </Link>
+          </>
+        )}
       </p>
 
       {empty && (
@@ -674,6 +716,8 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
           처리할 항목이 없습니다 — 모두 처리했습니다. <OpsNextQueue currentHref="/inbox" />
         </p>
       )}
+
+      {opsAny && <InboxGroupLabel>운영·코퍼스 처리</InboxGroupLabel>}
 
       {unmapped.length > 0 && (
         <>
@@ -698,6 +742,42 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
         </>
       )}
 
+      {evolution.length > 0 && (
+        <>
+          <SectionHeader
+            title="진화 제안"
+            count={evolution.length}
+            hint="과밀 Area 분화·위축 Area 병합 제안입니다. 승인하면 즉시 지도에 반영됩니다."
+          />
+          {evolution.map((r) => (
+            <EvolutionRowView
+              key={r.id}
+              row={r}
+              onDone={() => setEvolution((xs) => xs.filter((x) => x.id !== r.id))}
+            />
+          ))}
+        </>
+      )}
+
+      {stalled.length > 0 && (
+        <>
+          <SectionHeader
+            title="재개 대기"
+            count={stalled.length}
+            hint="메타 해소에 실패했거나 본문이 없는 논문입니다. arXiv ID를 넣거나 PDF를 올려 재개하세요."
+          />
+          {stalled.map((p) => (
+            <StalledRowView
+              key={p.id}
+              paper={p}
+              onDone={() => setStalled((xs) => xs.filter((x) => x.id !== p.id))}
+            />
+          ))}
+        </>
+      )}
+
+      {personalAny && <InboxGroupLabel>개인 연구 작업</InboxGroupLabel>}
+
       {unclassified.length > 0 && (
         <>
           <SectionHeader
@@ -711,23 +791,6 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
               row={r}
               taskOptions={initial.taskOptions}
               onDone={() => setUnclassified((xs) => xs.filter((x) => x.id !== r.id))}
-            />
-          ))}
-        </>
-      )}
-
-      {evolution.length > 0 && (
-        <>
-          <SectionHeader
-            title="진화 제안"
-            count={evolution.length}
-            hint="과밀 Area 분화·위축 Area 병합 제안입니다. 승인하면 즉시 지도에 반영됩니다."
-          />
-          {evolution.map((r) => (
-            <EvolutionRowView
-              key={r.id}
-              row={r}
-              onDone={() => setEvolution((xs) => xs.filter((x) => x.id !== r.id))}
             />
           ))}
         </>
@@ -768,22 +831,6 @@ export default function InboxClient({ initial }: { initial: InboxPayload }) {
         </>
       )}
 
-      {stalled.length > 0 && (
-        <>
-          <SectionHeader
-            title="재개 대기"
-            count={stalled.length}
-            hint="메타 해소에 실패했거나 본문이 없는 논문입니다. arXiv ID를 넣거나 PDF를 올려 재개하세요."
-          />
-          {stalled.map((p) => (
-            <StalledRowView
-              key={p.id}
-              paper={p}
-              onDone={() => setStalled((xs) => xs.filter((x) => x.id !== p.id))}
-            />
-          ))}
-        </>
-      )}
     </main>
   );
 }
