@@ -6,7 +6,7 @@
  *    읽는다(§8 "주간 영속 기록은 §10 job_runs" 그대로 — job_runs가 이 값의 영속 저장소).
  */
 import { cache } from "react";
-import { and, count, desc, eq, isNull, notInArray, or } from "drizzle-orm";
+import { and, count, desc, eq, isNull, or } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { citations, classifyInbox, entityRevisions, papers, jobRuns, ingestJobs } from "@/db/schema";
 import { loadJourneyQueue } from "@/journey/queue";

@@ -9,7 +9,7 @@
  * 색 원칙: 새 색 발명 금지 — LANE_HUE 팔레트(6색)를 슬러그별 재매핑 + misc=회색.
  */
 
-import { eq, inArray, and, sql, notInArray, desc } from "drizzle-orm";
+import { eq, inArray, and, sql } from "drizzle-orm";
 import { myAreas, taskAreaMap, classifyInbox, tasks, paperTasks, papers, methods, paperMethods } from "@/db/schema";
 import type { TestDb } from "../../tests/helpers/db";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";

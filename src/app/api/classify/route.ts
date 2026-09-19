@@ -13,7 +13,7 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db/client";
-import { classifyInbox, taskAreaMap, myAreas } from "@/db/schema";
+import { classifyInbox, myAreas } from "@/db/schema";
 import { approveNoteLink, rejectSuggestion } from "@/notes/approve-suggestion";
 import { noteChannelOfInboxKind } from "@/notes/note-channels";
 import {
