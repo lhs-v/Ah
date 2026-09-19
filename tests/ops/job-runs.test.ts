@@ -27,6 +27,24 @@ describe("recordRun", () => {
     expect(String((row.summary as Record<string, unknown>).error)).toContain("rate limited");
   });
 
+  // §3.2·§8 — status는 ok boolean과 **동기**로만 움직인다. blocked(한도)·aborted(좌초 종결)는
+  // recordRun이 아니라 러너가 쓰는 값이라 여기서는 절대 나오지 않아야 한다.
+  it("성공 회차는 status 'ok'(ok=true와 동기)", async () => {
+    const db = await createTestDb();
+    await recordRun(db, "rebuild", async () => ({ auto: 1, pending: 0 }));
+    const [row] = await db.select().from(jobRuns).where(eq(jobRuns.job, "rebuild"));
+    expect(row.ok).toBe(true);
+    expect(row.status).toBe("ok");
+  });
+
+  it("던진 회차는 status 'failed'(ok=false와 동기 — blocked는 한도 경로 전용)", async () => {
+    const db = await createTestDb();
+    await expect(recordRun(db, "s2", async () => { throw new Error("boom"); })).rejects.toThrow("boom");
+    const [row] = await db.select().from(jobRuns).where(eq(jobRuns.job, "s2"));
+    expect(row.ok).toBe(false);
+    expect(row.status).toBe("failed");
+  });
+
   it("객체 아닌 반환(숫자 등)도 summary.value로 감싼다", async () => {
     const db = await createTestDb();
     await recordRun(db, "authors", async () => 5);

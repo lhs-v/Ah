@@ -20,21 +20,23 @@ function toSummary(value: unknown): Record<string, unknown> {
   return { value } satisfies ValueRunSummary;
 }
 
-/** 잡 실행을 감싸 이력을 남긴다 — fn의 반환을 그대로 통과시키므로 기존 호출부를 감싸기만 하면 된다. */
+/** 잡 실행을 감싸 이력을 남긴다 — fn의 반환을 그대로 통과시키므로 기존 호출부를 감싸기만 하면 된다.
+ *  status는 ok boolean과 **동기**다(ok→'ok', throw→'failed'). blocked(한도 일시정지)·aborted(기동 시
+ *  좌초 종결)는 여기가 아니라 러너가 직접 쓴다 — 여정 스펙 §8.3·§7.3. */
 export async function recordRun<T>(db: Db, job: JobName, fn: () => Promise<T>): Promise<T> {
   const [run] = await db.insert(jobRuns).values({ job }).returning({ id: jobRuns.id });
   try {
     const out = await fn();
     await db
       .update(jobRuns)
-      .set({ ok: true, finishedAt: new Date(), summary: toSummary(out) })
+      .set({ ok: true, status: "ok", finishedAt: new Date(), summary: toSummary(out) })
       .where(eq(jobRuns.id, run.id));
     return out;
   } catch (e) {
     const message = String(e instanceof Error ? e.message : e).slice(0, 300);
     await db
       .update(jobRuns)
-      .set({ ok: false, finishedAt: new Date(), summary: { error: message } satisfies ErrorRunSummary })
+      .set({ ok: false, status: "failed", finishedAt: new Date(), summary: { error: message } satisfies ErrorRunSummary })
       .where(eq(jobRuns.id, run.id));
     throw e;
   }
