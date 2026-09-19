@@ -18,7 +18,6 @@ function taggedBase(): WeeklySteps {
     authors: tag("authors"),
     rebuild: tag("rebuild"),
     judge: tag("judge"),
-    evolution: tag("evolution"),
   };
 }
 
@@ -59,7 +58,8 @@ describe("recordedWeeklySteps 1:1 배선", () => {
     const names = Object.keys(steps) as (keyof WeeklySteps)[];
 
     for (const name of names) {
-      await steps[name]();
+      // evolution이 선택 필드가 되며 인덱싱 타입이 optional — names는 Object.keys 파생이라 전부 실재한다.
+      await steps[name]?.();
     }
 
     for (const name of names) {
@@ -69,5 +69,14 @@ describe("recordedWeeklySteps 1:1 배선", () => {
       // summary.from 이 job 이름과 같아야 함 — 다르면 base 함수가 엉뚱한 잡으로 배선된 것.
       expect((rows[0].summary as Record<string, unknown>).from, `${name} 배선 일치`).toBe(name);
     }
+  });
+});
+
+describe("buildWeeklySteps — 폐지된 스텝(인박스 여정 §6.1)", () => {
+  it("evolution 스텝이 목록에 없다(job_runs 명부·JOB_INTERVAL_DAYS의 evolution은 과거 행용으로 존치)", async () => {
+    const db = await createTestDb();
+    expect(Object.keys(buildWeeklySteps(db)).sort()).toEqual(
+      ["authors", "conferences", "cwc", "github", "judge", "rebuild", "s2"].sort(),
+    );
   });
 });

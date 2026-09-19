@@ -18,7 +18,6 @@ function okSteps(): WeeklySteps {
     authors: async () => 0,
     rebuild: async () => ({ auto: 0, pending: 0 }),
     judge: async () => ({ candidates: 0 }),
-    evolution: async () => {},
   };
 }
 
@@ -39,7 +38,8 @@ describe("runWeekly", () => {
     const [row] = await db.select().from(jobRuns).where(eq(jobRuns.job, "weekly"));
     expect(row.ok).toBe(true);
     expect(row.finishedAt).not.toBeNull();
-    expect((row.summary as Record<string, unknown>).steps).toBe(8);
+    // 7 = evolution 스텝 폐지 후의 스텝 수(인박스 여정 §6.1 — 구 8에서 하나 줄었다).
+    expect((row.summary as Record<string, unknown>).steps).toBe(7);
   });
 
   it("한 스텝이 던지면 weekly는 ok=false(부분 실패는 신선도에 안 잡힘)", async () => {

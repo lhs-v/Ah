@@ -12,8 +12,7 @@ import {
   satOrbit,
 } from "@/app/graph/satellite-encoding";
 import { COMET_RGB } from "@/app/graph/comet-color";
-import { MY_AREA_SEED } from "@/classify/my-areas";
-import { AREA_PALETTE } from "@/classify/evolution";
+import { AREA_PALETTE, MY_AREA_SEED } from "@/classify/my-areas";
 
 // 지도의 비-Area 채널(위성·혜성)이 Area 색 예산을 먹지 않는다는 계약(G-1). 실사고 3건:
 //   · satModel=#f2994a = HUE.generative 완전 동일, satDataset=#5ecb8a = HUE.vision 동일
@@ -27,7 +26,7 @@ const MIN_LUMINANCE_GAP = 0.18;
 
 /** Area hue의 두 원천을 모두 덮는다(중복 제거·출처 표기):
  *   · MY_AREA_SEED — 시드 8종의 hue.
- *   · AREA_PALETTE — 분화로 태어난 Area가 받는 슬롯(evolution.ts의 독립 선언).
+ *   · AREA_PALETTE — 레인 팔레트 6색(my-areas.ts 선언 — 구 evolution.ts에서 이관, 값 무변).
  *  현재 두 배열의 값은 겹치지만 선언이 독립이라, 한쪽만 순회하면 다른 쪽이 고명도 슬롯을 얻을 때
  *  테스트는 통과한 채 지도에서 충돌한다. */
 const AREA_HUES: { hue: string; src: string }[] = (() => {

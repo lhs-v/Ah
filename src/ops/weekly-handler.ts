@@ -30,7 +30,9 @@ export type WeeklySteps = {
   authors: () => Promise<unknown>;
   rebuild: () => Promise<unknown>;
   judge: () => Promise<unknown>;
-  evolution: () => Promise<unknown>;
+  /** 폐지(인박스 여정 §6.1) — 스텝 목록에서 빠졌다. job_runs 명부의 'evolution'과 과거 행은 존치하므로
+   *  타입은 선택 필드로 남겨 이력·재도입 경로를 막지 않는다. */
+  evolution?: () => Promise<unknown>;
 };
 
 export type WeeklyResult = {
@@ -57,7 +59,9 @@ export async function weeklyHandler(steps: WeeklySteps): Promise<WeeklyResult> {
     try { result.authors = { updated: await steps.authors() }; } catch (e) { result.authors = { error: String(e instanceof Error ? e.message : e).slice(0, 300) }; }
     try { result.rebuild = await steps.rebuild(); } catch (e) { result.rebuild = { error: String(e instanceof Error ? e.message : e).slice(0, 300) }; }
     try { result.judge = await steps.judge(); } catch (e) { result.judge = { error: String(e instanceof Error ? e.message : e).slice(0, 300) }; }
-    try { await steps.evolution(); result.evolution = { ok: true }; } catch (e) { result.evolution = { error: String(e instanceof Error ? e.message : e).slice(0, 300) }; }
+    if (steps.evolution) {
+      try { await steps.evolution(); result.evolution = { ok: true }; } catch (e) { result.evolution = { error: String(e instanceof Error ? e.message : e).slice(0, 300) }; }
+    }
 
     return { status: 200, body: { ok: true, ranAt: new Date().toISOString(), steps: result } };
   } finally {

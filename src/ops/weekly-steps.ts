@@ -25,7 +25,6 @@ import {
 } from "@/ingest/conferences";
 import { buildCitationsForCorpus } from "@/citations/build";
 import { judgeBatch } from "@/citations/llm-judge";
-import { evolutionProposals } from "@/classify/my-areas";
 import type { WeeklySteps } from "./weekly-handler";
 import { recordRun, type RebuildRunSummary, type JudgeRunSummary } from "./job-runs";
 
@@ -96,13 +95,12 @@ export function buildWeeklySteps(db: Db): WeeklySteps {
     // job-runs.ts의 shape와 tsc로 묶는다 — 생산 함수가 키를 바꾸면 여기가 터진다.
     rebuild: async () => (await buildCitationsForCorpus(db)) satisfies RebuildRunSummary,
     judge: async () => (await judgeBatch(db, 20)) satisfies JudgeRunSummary,
-    evolution: () => evolutionProposals(db),
   };
 }
 
 /**
  * 각 스텝을 recordRun으로 감싼 버전 — 개별 잡 이력(신선도 원천)을 남긴다.
- * authors/evolution은 weekly-handler.ts가 반환을 {updated}/{ok}로 감싸므로 그 전 단계(원 반환)를 기록한다.
+ * authors는 weekly-handler.ts가 반환을 {updated}로 감싸므로 그 전 단계(원 반환)를 기록한다.
  * recordRun이 예외를 재던지고 weekly-handler.ts의 try/catch가 그것을 잡아 result에 남긴다(부분 실패 유지).
  */
 export function recordedWeeklySteps(db: Db, base: WeeklySteps = buildWeeklySteps(db)): WeeklySteps {
@@ -114,6 +112,5 @@ export function recordedWeeklySteps(db: Db, base: WeeklySteps = buildWeeklySteps
     authors: () => recordRun(db, "authors", base.authors),
     rebuild: () => recordRun(db, "rebuild", base.rebuild),
     judge: () => recordRun(db, "judge", base.judge),
-    evolution: () => recordRun(db, "evolution", base.evolution),
   };
 }

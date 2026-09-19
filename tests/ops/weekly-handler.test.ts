@@ -21,7 +21,6 @@ function makeFastSteps() {
     authors: async () => 0,
     rebuild: async () => ({ auto: 0, pending: 0, skippedSameMonth: 0, s2Only: 0, removedStale: 0 }),
     judge: async () => ({ candidates: 0, judged: 0, applied: 0, promoted: 0, parseFailed: 0 }),
-    evolution: async () => {},
   };
 }
 
@@ -44,7 +43,6 @@ describe("I2 — weekly 동시성 in-flight 가드", () => {
       authors: async () => 0,
       rebuild: async () => ({ auto: 0, pending: 0, skippedSameMonth: 0, s2Only: 0, removedStale: 0 }),
       judge: async () => ({ candidates: 0, judged: 0, applied: 0, promoted: 0, parseFailed: 0 }),
-      evolution: async () => {},
     };
 
     const firstPromise = weeklyHandler(slowSteps);

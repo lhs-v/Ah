@@ -29,8 +29,15 @@ export async function POST(req: Request) {
     if (weeklyRunning.value) {
       return NextResponse.json({ ok: false, job, error: "주간 루틴 실행 중 — 잠시 후 다시" }, { status: 409 });
     }
+    // WeeklySteps.evolution이 선택 필드가 된 뒤로(인박스 여정 §6.1 폐지) 인덱싱 결과가 undefined일 수
+    // 있다 — stepNames는 Object.keys(steps) 파생이라 실제로는 항상 있지만, 없으면 말단 400과 같은 말을
+    // 한다(조용한 크래시 금지).
+    const step = steps[job as keyof WeeklySteps];
+    if (!step) {
+      return NextResponse.json({ error: `알 수 없는 job: ${job}`, allowed: ["weekly", ...stepNames] }, { status: 400 });
+    }
     try {
-      const out = await steps[job as keyof WeeklySteps]();
+      const out = await step();
       return NextResponse.json({ ok: true, job, result: out });
     } catch (e) {
       return NextResponse.json(

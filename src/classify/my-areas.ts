@@ -2,14 +2,15 @@
  * E-3 §1.10 — 내 Area 진화 레이어
  *
  * 시드 룰: 순수 함수 seedRuleArea (name+slug 소문자 매칭, 첫 매치 승).
- * DB 함수: seedMyAreas, mapAllTasks, paperMyArea, evolutionProposals, proposeTasksForUnclassified.
+ * DB 함수: seedMyAreas, paperMyArea, proposeForPaper, approveUnclassifiedPaper, reproposeAllPending.
+ * (mapAllTasks·evolutionProposals·proposeTasksForUnclassified는 인박스 여정 사이클 §6.1에서 폐지 —
+ *  생산·표시를 함께 끊었다. 표·소비자는 무접촉이고 논문 단건 proposeForPaper는 남는다.)
  *
  * 색 원칙: 새 색 발명 금지 — LANE_HUE 팔레트(6색)를 슬러그별 재매핑 + misc=회색.
  */
 
 import { eq, inArray, and, sql, notInArray, desc } from "drizzle-orm";
 import { myAreas, taskAreaMap, classifyInbox, tasks, paperTasks, papers, methods, paperMethods } from "@/db/schema";
-import { areaFromCwcArea } from "@/classify/area-bridge";
 import type { TestDb } from "../../tests/helpers/db";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type * as schema from "@/db/schema";
@@ -31,6 +32,20 @@ const HUE = {
   foundations: "#8a9bb5",   // Architecture 재사용
   misc:        "#6b7280",   // 기타(회색) — 새 색 발명 없음
 } as const;
+
+// LANE_HUE 팔레트(위 HUE와 동기화 — 새 색 발명 금지).
+// export 이유(G-1): "Area 색과 충돌 금지" 계약 테스트가 MY_AREA_SEED와 함께 이 배열도 순회해야 한다
+// (한쪽만 검사하면 다른 쪽이 고명도 슬롯을 얻을 때 구멍).
+// 분화 실행기는 폐지됐고 이 배열은 색 충돌 계약 테스트의 재료로 남는다(인박스 여정 §6.1 · D-T4-2 —
+// 구 거처 classify/evolution.ts가 사라지며 팔레트 소유자인 이 파일로 선언만 옮겼다. 값은 무변).
+export const AREA_PALETTE = [
+  "#6f9dff", // lm (G-2b: --link 충돌 해소 — 위 HUE와 동기화)
+  "#5ecb8a", // vision
+  "#f2994a", // generative
+  "#b07cff", // rl-agents
+  "#e07aa8", // multimodal·audio
+  "#8a9bb5", // foundations
+] as const;
 
 /**
  * 미분류 폴백 Area 단일 원천 (G-1).
@@ -94,101 +109,6 @@ export async function seedMyAreas(db: Db): Promise<void> {
 }
 
 /**
- * 전 태스크를 매핑한다. 우선순위(F-1 Task 2 — §5e "CWC=기본값 계층"과 정합):
- *  1. areaFromCwcArea(task.areaCwcId) — CWC 분류 사실. 있으면 source="cwc_area".
- *  2. 없으면(모호: General·Other·null) 기존 seedRuleArea(이름 regex) — 콜드스타트 폴백, source="seed".
- *  3. 그것도 misc면 taskAreaMap 대신 classifyInbox unmapped_task 행 (멱등: 동일 taskId 중복 금지).
- *
- * 가드레일: source가 manual·inbox인 기존 행은 절대 건드리지 않는다(사람 판단 보존).
- * source가 seed인 기존 행은 cwc_area 결정론이 있으면 승격한다(근거가 더 강하므로 —
- * myAreaId·source를 cwc_area 기준으로 갱신. Area가 이미 같아도 provenance는 정직하게 갱신).
- */
-export async function mapAllTasks(db: Db): Promise<void> {
-  const allTasks = await db.select().from(tasks);
-  const allAreas = await db.select().from(myAreas);
-  const areaBySlug = new Map<string, typeof myAreas.$inferSelect>(
-    allAreas.map((a: typeof myAreas.$inferSelect) => [a.slug, a] as const),
-  );
-
-  // 이미 인박스에 있는 unmapped_task taskId 집합 (중복 방지)
-  const existingInbox = await db
-    .select()
-    .from(classifyInbox)
-    .where(eq(classifyInbox.kind, "unmapped_task"));
-  const inboxedTaskIds = new Set(
-    existingInbox.map((r: typeof classifyInbox.$inferSelect) =>
-      (r.payload as { taskId: string }).taskId
-    )
-  );
-
-  // 이미 taskAreaMap에 있는 행(taskId→{myAreaId, source}) — 중복 방지 + 승격 판단용.
-  const existingMaps = await db.select().from(taskAreaMap);
-  const mapByTaskId = new Map<string, typeof taskAreaMap.$inferSelect>(
-    existingMaps.map((r: typeof taskAreaMap.$inferSelect) => [r.taskId, r] as const),
-  );
-
-  for (const task of allTasks) {
-    const existing = mapByTaskId.get(task.id);
-    const cwcSlug = areaFromCwcArea(task.areaCwcId);
-
-    // ── 1순위: CWC 분류 사실(결정론) ──
-    if (cwcSlug) {
-      const area = areaBySlug.get(cwcSlug);
-      if (area) {
-        if (!existing) {
-          await db.insert(taskAreaMap).values({ taskId: task.id, myAreaId: area.id, source: "cwc_area" });
-          mapByTaskId.set(task.id, { taskId: task.id, myAreaId: area.id, source: "cwc_area" });
-        } else if (existing.source === "seed") {
-          // 승격: seed(regex) → cwc_area(CWC 사실) — 근거가 더 강하다. manual·inbox는 손대지 않는다(가드레일).
-          await db
-            .update(taskAreaMap)
-            .set({ myAreaId: area.id, source: "cwc_area" })
-            .where(eq(taskAreaMap.taskId, task.id));
-          mapByTaskId.set(task.id, { ...existing, myAreaId: area.id, source: "cwc_area" });
-        }
-        // existing.source가 manual·inbox·이미 cwc_area면 불변(가드레일 ③).
-        continue;
-      }
-    }
-
-    // ── 이미 매핑된 행(어떤 source든)은 여기서 더 손대지 않는다 ──
-    if (existing) continue;
-
-    // ── 2순위 폴백: 이름 regex(콜드스타트) ──
-    const targetSlug = seedRuleArea(task.name ?? "", task.slug ?? "");
-
-    if (targetSlug === "misc") {
-      // misc: taskAreaMap 대신 인박스 (멱등)
-      if (!inboxedTaskIds.has(task.id)) {
-        await db.insert(classifyInbox).values({
-          kind: "unmapped_task",
-          payload: { taskId: task.id, taskName: task.name, taskSlug: task.slug },
-          status: "pending",
-        });
-        inboxedTaskIds.add(task.id);
-      }
-    } else {
-      const area = areaBySlug.get(targetSlug);
-      if (!area) continue;
-      await db.insert(taskAreaMap).values({ taskId: task.id, myAreaId: area.id, source: "seed" });
-      mapByTaskId.set(task.id, { taskId: task.id, myAreaId: area.id, source: "seed" });
-    }
-  }
-
-  // 정리: cwc_area 다리(또는 regex)로 방금(혹은 과거 실행에서 이미) 해소된 태스크가
-  // classifyInbox에 pending unmapped_task로 낡게 남아있으면 approved 처리한다 — taskAreaMap은
-  // 이미 있는데 인박스만 "미매핑"이라 우기는 불일치를 남기지 않는다(F-1 다리 메우기의 핵심 목적).
-  // 여전히 misc(어느 쪽도 해소 못함)인 태스크는 mapByTaskId에 없으므로 손대지 않는다.
-  for (const inboxRow of existingInbox) {
-    if (inboxRow.status !== "pending") continue;
-    const taskId = (inboxRow.payload as { taskId: string }).taskId;
-    if (mapByTaskId.has(taskId)) {
-      await db.update(classifyInbox).set({ status: "approved" }).where(eq(classifyInbox.id, inboxRow.id));
-    }
-  }
-}
-
-/**
  * 논문 → primary task → myArea 조회 유틸.
  * primary task가 없거나 taskAreaMap 없으면 null.
  */
@@ -218,123 +138,6 @@ export async function paperMyArea(
     .where(eq(myAreas.id, mapRows[0].myAreaId));
 
   return areaRows[0] ?? null;
-}
-
-/**
- * 진화 제안 생성 (LLM 없음 — 제안만, 이름은 시드명 그대로).
- *
- * 규칙:
- * 1. 과밀: Area가 서재의 35%+ AND 12편+ → split_proposal
- * 2. 미매핑 3+ 동일 선두 키워드 → (이번 구현에서는 unmapped_task 기반으로 탐지, 향후 확장)
- * 3. 2편 이하 Area → merge_proposal (인접 매핑 룰 순서상 이웃 제안)
- *
- * 멱등: 동일 areaSlug의 pending 제안 중복 생성 금지.
- */
-export async function evolutionProposals(db: Db): Promise<void> {
-  // 이미 pending인 제안 수집 (중복 방지)
-  const existingProposals = await db
-    .select()
-    .from(classifyInbox)
-    .where(
-      and(
-        eq(classifyInbox.status, "pending"),
-        // split_proposal 또는 merge_proposal
-        sql`${classifyInbox.kind} IN ('split_proposal', 'merge_proposal')`
-      )
-    );
-  const proposedKeys = new Set(
-    existingProposals.map(
-      (r: typeof classifyInbox.$inferSelect) =>
-        `${r.kind}:${(r.payload as { areaSlug: string }).areaSlug}`
-    )
-  );
-
-  // 모든 active area별 논문 수 집계 (paperTasks→tasks→taskAreaMap→myAreas)
-  // 각 area의 primary paper 수를 센다
-  const allAreas = await db.select().from(myAreas).where(eq(myAreas.status, "active"));
-
-  // 전체 서재 논문 수 (uploaded 포함)
-  const totalPapersResult = await db
-    .select({ count: sql<number>`count(*)` })
-    .from(paperTasks)
-    .where(eq(paperTasks.isPrimary, true));
-  const totalPapers = Number(totalPapersResult[0]?.count ?? 0);
-
-  // Area별 논문 수
-  const areaCounts: Map<string, { count: number; area: typeof myAreas.$inferSelect }> = new Map();
-  for (const area of allAreas) {
-    // taskAreaMap에서 이 area의 taskId들
-    const taskIds = await db
-      .select({ taskId: taskAreaMap.taskId })
-      .from(taskAreaMap)
-      .where(eq(taskAreaMap.myAreaId, area.id));
-
-    if (taskIds.length === 0) {
-      areaCounts.set(area.slug, { count: 0, area });
-      continue;
-    }
-
-    const ids = taskIds.map((t: { taskId: string }) => t.taskId);
-    const paperCount = await db
-      .select({ count: sql<number>`count(distinct ${paperTasks.paperId})` })
-      .from(paperTasks)
-      .where(and(inArray(paperTasks.taskId, ids), eq(paperTasks.isPrimary, true)));
-
-    areaCounts.set(area.slug, { count: Number(paperCount[0]?.count ?? 0), area });
-  }
-
-  // 규칙 1: 과밀 → split_proposal
-  if (totalPapers > 0) {
-    for (const [slug, { count, area }] of areaCounts) {
-      const pct = count / totalPapers;
-      if (pct >= 0.35 && count >= 12) {
-        const key = `split_proposal:${slug}`;
-        if (!proposedKeys.has(key)) {
-          await db.insert(classifyInbox).values({
-            kind: "split_proposal",
-            payload: {
-              areaSlug: slug,
-              areaId: area.id,
-              paperCount: count,
-              totalPapers,
-              pct: Math.round(pct * 1000) / 10,
-              reason: `${slug} area has ${count}/${totalPapers} papers (${Math.round(pct * 100)}% ≥ 35% AND ≥ 12)`,
-            },
-            status: "pending",
-          });
-          proposedKeys.add(key);
-        }
-      }
-    }
-  }
-
-  // 규칙 3: 2편 이하 → merge_proposal
-  // misc는 인박스 수집이므로 merge 제안 대상 제외
-  for (const [slug, { count, area }] of areaCounts) {
-    if (slug === "misc") continue;
-    if (count <= 2) {
-      const key = `merge_proposal:${slug}`;
-      if (!proposedKeys.has(key)) {
-        // 인접 이웃: MY_AREA_SEED 순서상 이전/다음 (misc 제외)
-        const seedOrder = MY_AREA_SEED.map((a) => a.slug).filter((s) => s !== "misc");
-        const idx = seedOrder.indexOf(slug as typeof seedOrder[number]);
-        const neighborSlug = idx > 0 ? seedOrder[idx - 1] : seedOrder[idx + 1] ?? null;
-
-        await db.insert(classifyInbox).values({
-          kind: "merge_proposal",
-          payload: {
-            areaSlug: slug,
-            areaId: area.id,
-            paperCount: count,
-            neighborSlug,
-            reason: `${slug} area has only ${count} papers (≤ 2), suggest merge with ${neighborSlug}`,
-          },
-          status: "pending",
-        });
-        proposedKeys.add(key);
-      }
-    }
-  }
 }
 
 /**
@@ -583,130 +386,6 @@ export async function proposeForPaper(db: Db, paperId: string): Promise<void> {
     },
     status: "pending",
   });
-}
-
-/**
- * paperTasks가 없는 논문(미분류)에 대해 unclassified_paper 인박스 제안.
- * 신호: fieldsOfStudy (paper) + methods.areaCwcId (paperMethods) → 상위 1 태스크 후보.
- * 멱등: 동일 paperId 중복 금지.
- */
-export async function proposeTasksForUnclassified(db: Db): Promise<void> {
-  // 이미 인박스에 있는 unclassified_paper paperId 집합
-  const existing = await db
-    .select()
-    .from(classifyInbox)
-    .where(eq(classifyInbox.kind, "unclassified_paper"));
-  const proposedPaperIds = new Set(
-    existing.map(
-      (r: typeof classifyInbox.$inferSelect) =>
-        (r.payload as { paperId: string }).paperId
-    )
-  );
-
-  // paperTasks에 등록된 paperId 집합
-  const classifiedRows = await db
-    .select({ paperId: paperTasks.paperId })
-    .from(paperTasks);
-  const classifiedPaperIds = new Set(classifiedRows.map((r: { paperId: string }) => r.paperId));
-
-  // 전체 논문 목록
-  const allPapers = await db.select().from(papers);
-
-  for (const paper of allPapers) {
-    // 이미 분류됐거나 인박스에 있으면 스킵
-    if (classifiedPaperIds.has(paper.id)) continue;
-    if (proposedPaperIds.has(paper.id)) continue;
-
-    // 신호: fieldsOfStudy에서 가장 유사한 task 후보 탐색
-    // paperMethods → methods.areaCwcId로 관련 task 후보 조회
-    let candidateTaskSlug: string | null = null;
-    let candidateTaskId: string | null = null;
-
-    // paperMethods를 통한 areaCwcId 신호
-    const methodRows = await db
-      .select({ methodId: paperMethods.methodId })
-      .from(paperMethods)
-      .where(eq(paperMethods.paperId, paper.id));
-
-    if (methodRows.length > 0) {
-      const methodIds = methodRows.map((r: { methodId: string }) => r.methodId);
-
-      // ── 1순위: 메서드 공유 논문 primary task 다수결 ──
-      const majority = await majorityTaskForMethods(db, methodIds);
-      if (majority) {
-        candidateTaskId = majority.taskId;
-        const taskRow = await db.select({ slug: tasks.slug }).from(tasks).where(eq(tasks.id, candidateTaskId));
-        candidateTaskSlug = taskRow[0]?.slug ?? null;
-      }
-
-      // ── 2순위 폴백: areaCwcId → 서재 논문 수 최다 태스크 ──
-      if (!candidateTaskId) {
-        const methodAreaRows = await db
-          .select({ areaCwcId: methods.areaCwcId })
-          .from(methods)
-          .where(inArray(methods.id, methodIds));
-
-        const areaCwcIds = methodAreaRows
-          .map((r: { areaCwcId: string | null }) => r.areaCwcId)
-          .filter(Boolean) as string[];
-
-        if (areaCwcIds.length > 0) {
-          const taskRows = await db
-            .select({ id: tasks.id, slug: tasks.slug })
-            .from(tasks)
-            .where(inArray(tasks.areaCwcId, areaCwcIds));
-
-          if (taskRows.length > 0) {
-            let bestCount = -1;
-            for (const t of taskRows as { id: string; slug: string }[]) {
-              const cntRows = await db
-                .select({ cnt: sql<number>`count(*)` })
-                .from(paperTasks)
-                .where(and(eq(paperTasks.taskId, t.id), eq(paperTasks.isPrimary, true)));
-              const cnt = Number(cntRows[0]?.cnt ?? 0);
-              if (cnt > bestCount) {
-                bestCount = cnt;
-                candidateTaskId = t.id;
-                candidateTaskSlug = t.slug;
-              }
-            }
-            if (!candidateTaskId && taskRows.length > 0) {
-              candidateTaskId = (taskRows[0] as { id: string }).id;
-              candidateTaskSlug = (taskRows[0] as { slug: string }).slug;
-            }
-          }
-        }
-      }
-    }
-
-    // fieldsOfStudy 신호 (fallback — seedRuleArea 활용, 서재 논문 수 최다 태스크)
-    if (!candidateTaskSlug && paper.fieldsOfStudy && (paper.fieldsOfStudy as string[]).length > 0) {
-      const fos = (paper.fieldsOfStudy as string[]).join(" ").toLowerCase();
-      const areaSlug = seedRuleArea(fos, "");
-      const areaRows = await db
-        .select()
-        .from(myAreas)
-        .where(eq(myAreas.slug, areaSlug));
-      if (areaRows.length > 0) {
-        const tid = await bestTaskForArea(db, areaRows[0].id);
-        if (tid) candidateTaskId = tid;
-      }
-    }
-
-    await db.insert(classifyInbox).values({
-      kind: "unclassified_paper",
-      payload: {
-        paperId: paper.id,
-        title: paper.title,
-        candidateTaskId,
-        candidateTaskSlug,
-        fieldsOfStudy: paper.fieldsOfStudy,
-        signal: methodRows.length > 0 ? "paper_methods" : "fields_of_study",
-      },
-      status: "pending",
-    });
-    proposedPaperIds.add(paper.id);
-  }
 }
 
 /**

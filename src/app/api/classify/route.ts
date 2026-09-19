@@ -1,11 +1,12 @@
 /**
  * POST /api/classify
- *   { seed: true }         → seedMyAreas + mapAllTasks + proposeTasksForUnclassified → 카운트 반환
- *   { approve: id }        → classifyInbox 행 approved 처리 (unmapped_task→taskAreaMap, unclassified_paper→paperTasks)
+ *   { seed: true }         → seedMyAreas만(구 mapAllTasks·proposeTasksForUnclassified·evolutionProposals
+ *                            호출은 인박스 여정 사이클에서 폐지 — 화면과 함께 생산도 끊는다)
+ *   { approve: id }        → classifyInbox 행 approved 처리 (unclassified_paper→paperTasks, note 링크 3종)
  *   { reject: id }         → classifyInbox 행 rejected 처리
  *
- * (구 GET은 S-Task C에서 제거 — 소비자 0 실측(인박스 화면은 SSR 로더 loadInboxData 사용,
- *  fetch는 전부 POST). pending 집계·NOTE_INBOX_KINDS 제외 규칙은 inbox-data.ts가 단일 원천.)
+ * (구 GET은 S-Task C에서 제거 — 소비자 0 실측(인박스 화면은 SSR 로더 사용, fetch는 전부 POST).
+ *  여정 큐의 잔량·단계 계산은 src/journey/queue.ts가 단일 원천이다.)
  *
  * 로직은 모두 my-areas.ts에 위임 — 이 라우트는 얇은 HTTP 어댑터만.
  */
@@ -17,13 +18,9 @@ import { approveNoteLink, rejectSuggestion } from "@/notes/approve-suggestion";
 import { noteChannelOfInboxKind } from "@/notes/note-channels";
 import {
   seedMyAreas,
-  mapAllTasks,
-  proposeTasksForUnclassified,
-  evolutionProposals,
   approveUnclassifiedPaper,
   reproposeAllPending,
 } from "@/classify/my-areas";
-import { executeSplit, executeMerge, computeSplitLine } from "@/classify/evolution";
 import { ollamaProvider, ollamaAvailable } from "@/llm/ollama";
 import { refineAreaName } from "./refine-name";
 import { parseApproveOverride } from "./parse-approve-override";
@@ -45,41 +42,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, updated: result.updated, sample: result.sample });
   }
 
-  // ── 시드 실행 ──────────────────────────────────────────────────────────
+  // ── 시드 실행(§6.1 폐지 후): 내 Area 8종 upsert만. 미매핑·미분류·분화/병합 적립은 없다 —
+  //    화면(구 ①③ 절)과 함께 생산도 끊었다. 내 Area 층 자체는 사이클 2(앵커 묶음)까지 동결.
   if (body?.seed === true) {
     await seedMyAreas(db);
-    await mapAllTasks(db);
-    await proposeTasksForUnclassified(db);
-    await evolutionProposals(db);
-
-    // 카운트 집계
-    const allInbox = await db.select().from(classifyInbox);
-    const taskAreaRows = await db.select().from(taskAreaMap);
     const areas = await db.select().from(myAreas);
-
-    const unmappedCount = allInbox.filter((r) => r.kind === "unmapped_task" && r.status === "pending").length;
-    const unclassifiedCount = allInbox.filter((r) => r.kind === "unclassified_paper" && r.status === "pending").length;
-    const splitCount = allInbox.filter((r) => r.kind === "split_proposal" && r.status === "pending").length;
-    const mergeCount = allInbox.filter((r) => r.kind === "merge_proposal" && r.status === "pending").length;
-
-    // Area별 매핑 태스크 수
-    const areaTaskCounts: Record<string, number> = {};
-    for (const area of areas) {
-      areaTaskCounts[area.slug] = taskAreaRows.filter((r) => r.myAreaId === area.id).length;
-    }
-
-    return NextResponse.json({
-      ok: true,
-      areas: areas.length,
-      mappedTasks: taskAreaRows.length,
-      inbox: {
-        unmapped: unmappedCount,
-        unclassified: unclassifiedCount,
-        splitProposals: splitCount,
-        mergeProposals: mergeCount,
-      },
-      areaTaskCounts,
-    });
+    return NextResponse.json({ ok: true, areas: areas.length });
   }
 
   // ── 승인 ───────────────────────────────────────────────────────────────
@@ -94,33 +62,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "이미 처리된 행" }, { status: 409 });
     }
 
-    // ── 분화 제안: 분화선 계산 후 executeSplit(TOP_CAP=6 강제·색 자리 없으면 정직 실패·재배치·approved는 executor가 처리) ──
-    if (row.kind === "split_proposal") {
-      const payload = row.payload as { areaId: string; splitTaskIds?: string[]; dominantName?: string };
-      // payload에 분화선이 없으면(제안 생성 시점엔 없음) 지금 결정론적으로 계산해 채운다.
-      if (!payload.splitTaskIds || payload.splitTaskIds.length === 0) {
-        const line = await computeSplitLine(db, payload.areaId);
-        if (!line) {
-          return NextResponse.json({ error: "분화할 태스크가 부족합니다" }, { status: 400 });
-        }
-        payload.splitTaskIds = line.splitTaskIds;
-        payload.dominantName = line.dominantName;
-        await db.update(classifyInbox).set({ payload }).where(eq(classifyInbox.id, id));
-      }
-      const res = await executeSplit(db, id);
-      if (!res.ok) {
-        return NextResponse.json({ error: res.error ?? "분화 실패" }, { status: 409 });
-      }
-      return NextResponse.json({ ok: true, approved: id, areaId: res.areaId });
-    }
-
-    // ── 병합 제안: executeMerge(재배치·merged·approved는 executor가 처리) ──
-    if (row.kind === "merge_proposal") {
-      const res = await executeMerge(db, id);
-      if (!res.ok) {
-        return NextResponse.json({ error: res.error ?? "병합 실패" }, { status: 409 });
-      }
-      return NextResponse.json({ ok: true, approved: id, areaId: res.areaId });
+    if (row.kind === "split_proposal" || row.kind === "merge_proposal" || row.kind === "unmapped_task") {
+      // 인박스 여정 사이클에서 폐지된 카드(§6.1). 구 행은 DB에 남아 있을 수 있으므로 조용히 approved로
+      // 삼키지 않고 거절한다 — 부작용 없는 승인이 "처리됐다"고 속이는 것이 이 코드베이스의 금지 패턴이다.
+      return NextResponse.json({ error: "폐지된 카드 종류입니다(인박스 여정 사이클)" }, { status: 400 });
     }
 
     // note 링크 채널 3종(구 kind 3분기 삼항 — E-Task 2에서 채널 기술자 조회로 수렴: 채널이 늘면
@@ -141,28 +86,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "area 제안은 개별 승인 대상이 아닙니다(§5e)" }, { status: 400 });
     }
 
-    if (row.kind === "unmapped_task") {
-      // payload: { taskId }. myAreaId는 승인 시점 요청 바디로 지정(UI 드롭다운) — payload 폴백도 허용.
-      // 실존하는 myAreas 행인지 검증하고, 없으면 400(존재하지 않는 Area로의 매핑 차단).
-      const payload = row.payload as { taskId: string; myAreaId?: string };
-      const myAreaId = (typeof body.myAreaId === "string" ? body.myAreaId : undefined) ?? payload.myAreaId;
-      if (myAreaId) {
-        const areaExists = await db
-          .select({ id: myAreas.id })
-          .from(myAreas)
-          .where(eq(myAreas.id, myAreaId));
-        if (areaExists.length === 0) {
-          return NextResponse.json({ error: "존재하지 않는 myAreaId" }, { status: 400 });
-        }
-        await db
-          .insert(taskAreaMap)
-          .values({ taskId: payload.taskId, myAreaId, source: "inbox" })
-          .onConflictDoUpdate({
-            target: taskAreaMap.taskId,
-            set: { myAreaId, source: "inbox" },
-          });
-      }
-    } else if (row.kind === "unclassified_paper") {
+    if (row.kind === "unclassified_paper") {
       // payload: { paperId, candidateTaskId }. 승인 시점 요청 바디 candidateTaskId 우선(datalist 선택).
       const payload = row.payload as { paperId: string; candidateTaskId?: string };
       const candidateTaskId =
@@ -175,7 +99,7 @@ export async function POST(req: Request) {
       }
       return NextResponse.json({ ok: true, approved: id });
     }
-    // (split_proposal·merge_proposal은 위에서 executor 호출 후 early return — 여기 도달 안 함)
+    // 말단 generic-approve — 위 분기에 안 걸린 kind(부작용 없는 상태 전이만 필요한 행)의 자리다.
     await db
       .update(classifyInbox)
       .set({ status: "approved" })
