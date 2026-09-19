@@ -25,6 +25,7 @@ export const TERM = {
   status: { en: "Status", ko: "운영 상태" },
   gaps: { en: "Citation Gaps", ko: "인용 빈틈" },
   citationReview: { en: "Citation Review", ko: "인용 확인" },
+  triage: { en: "Triage", ko: "정리" }, // 인박스 여정 §6.3 — 홈 '오늘의 관측' 왼쪽 정리 블록 라벨.
   readingQueue: { en: "Reading Queue", ko: "읽기 큐" },
   queueNew: { en: "New", ko: "새로 도착" },
   queuePinned: { en: "Pinned", ko: "주력" },

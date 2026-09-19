@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { todaySeed, hashSeed, loadHomeData } from "@/app/home/home-data";
 import { createTestDb } from "../helpers/db";
-import { classifyInbox, papers } from "@/db/schema";
+import { papers } from "@/db/schema";
 
 describe("todaySeed", () => {
   it("같은 날짜 Date는 같은 시드를 반환한다", () => {
@@ -43,19 +43,44 @@ describe("hashSeed", () => {
   });
 });
 
-describe("loadHomeData — 인박스 집계(nav 뱃지 SSOT 정합)", () => {
-  it("인박스 집계는 여정 큐와 같은 원천이다(논문 수 — 카드 수가 아니다)", async () => {
+describe("loadHomeData — 오늘의 관측 '정리' 재료(§6.3)", () => {
+  it("여정 큐와 첫 논문 카드를 싣는다(구 pendingEntry·인박스 집계는 없다)", async () => {
     const db = await createTestDb();
-    // 제안 카드 2장이 한 논문에서 나와도 1편이다 — 구 계산(카드 수)이면 2였다.
-    const [p] = await db.insert(papers).values({
-      title: "P", status: "ready", pdfPath: "/a.pdf", metaSource: "arxiv_id", triageConfirmedAt: new Date(),
-    }).returning();
-    await db.insert(classifyInbox).values([
-      { kind: "note_concept_link", payload: { paperId: p.id, slug: "attn" }, status: "pending" },
-      { kind: "note_task_link", payload: { paperId: p.id, slug: "lm" }, status: "pending" },
-      { kind: "note_area_suggest", payload: { paperId: p.id, slug: "lm" }, status: "pending" }, // 여정 밖(§5e)
-    ]);
+    // 복구 단계 1편(status needs_review → getJourneyStage 1순위) + 이미 끝난 1편.
+    const [broken] = await db
+      .insert(papers)
+      .values({ title: "Broken Paper", status: "needs_review" })
+      .returning();
+    await db.insert(papers).values({
+      title: "Done Paper",
+      status: "ready",
+      pdfPath: "/x.pdf",
+      triageConfirmedAt: new Date(),
+    });
+
     const data = await loadHomeData(db);
-    expect(data.inbox.remaining).toBe(1);
+
+    expect(data.journey.items.map((i) => i.paperId)).toEqual([broken.id]);
+    expect(data.journey.remaining).toBe(1);
+    expect(data.journeyFirstCard?.stage).toBe("repair");
+    expect(data.journeyFirstCard?.paper.id).toBe(broken.id);
+    // 대체된 필드는 페이로드에서 사라진다 — 남아 있으면 New 절이 되살아날 여지가 남는다(§6.3 D8).
+    expect("pendingEntry" in data).toBe(false);
+    expect("inbox" in data).toBe(false);
+  });
+
+  it("여정이 비면 첫 카드는 null(홈은 '정리할 것 없음')", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({
+      title: "Done Paper",
+      status: "ready",
+      pdfPath: "/x.pdf",
+      triageConfirmedAt: new Date(),
+    });
+
+    const data = await loadHomeData(db);
+    expect(data.journey.items).toEqual([]);
+    expect(data.journey.remaining).toBe(0);
+    expect(data.journeyFirstCard).toBeNull();
   });
 });

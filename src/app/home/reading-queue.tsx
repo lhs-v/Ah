@@ -1,8 +1,9 @@
 "use client";
 
-// 읽기 큐(G-2c §4 → G-3 G 장면형) — 홈 특징 키. "다음에 뭘 읽지?"를 리스트 하나로.
-//   3단: New(pending_entry — 구 도착 라운지 흡수, ArrivalRows 재사용) /
-//        Pinned(queueState='pinned') / Later(queueState='later').
+// 읽기 큐(G-2c §4 → G-3 G 장면형 → 인박스 여정 §6.3) — 홈 '읽기' 블록의 본체.
+//   2단: Pinned(queueState='pinned') / Later(queueState='later').
+//   New(pending_entry) 절은 폐지 — 도착은 여정 큐(정리 블록)가 통째로 가진다(D8). 구 ArrivalRows
+//   (지도 입장 체크리스트)도 함께 사라졌다: 지도 입장은 이제 분류 확인이 겸한다(§3.3).
 //   G-3 G(박스 폐지): 카드 껍데기(배경·테두리) 없이 타이포 위계만 — 섹션명 11px 대문자 muted,
 //   행 15px. 행 hover에만 옅은 배경(.rq-row) — 배경 별밭 위에 텍스트가 직접 놓인다.
 //   이어읽기(구 ContinueCard 흡수): reading-store(localStorage) 최근 1건을 큐 최상단 행으로 —
@@ -13,23 +14,19 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { latestReading, loadProgress } from "@/viewer/reading-store";
 import { withFrom } from "@/app/nav-back";
-import { t, tFull } from "@/app/terms";
+import { t } from "@/app/terms";
 import { PaperMetaLine } from "@/app/ui";
 import QueueStateButtons from "@/app/queue-state-buttons";
-import { ArrivalRows } from "./arrival-card";
-import type { PendingEntryItem } from "@/onboarding/readiness";
 import type { HomeQueueItem } from "./home-data";
 
 type Continue = { paperId: string; title: string; percent: number } | null;
 
 export default function ReadingQueue({
-  pendingEntry,
   pinned,
   later,
   titles,
   recentFallback,
 }: {
-  pendingEntry: PendingEntryItem[];
   pinned: HomeQueueItem[];
   later: HomeQueueItem[];
   titles: Record<string, string>;
@@ -54,7 +51,7 @@ export default function ReadingQueue({
     setPercentOf(map);
   }, [titles, pinned, later]);
 
-  const empty = pendingEntry.length === 0 && pinned.length === 0 && later.length === 0;
+  const empty = pinned.length === 0 && later.length === 0;
 
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -65,9 +62,6 @@ export default function ReadingQueue({
         <span style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: 0.8, color: "var(--muted)" }}>
           {t("readingQueue")}
         </span>
-        {pendingEntry.length > 0 && (
-          <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--accent-gold)" }}>{t("queueNew")} {pendingEntry.length}편</span>
-        )}
       </div>
 
       {/* 이어읽기(구 ContinueCard 흡수): 최근 읽던 1편 + 진행 바. mount 전엔 자리만(하이드레이션 안정). */}
@@ -84,20 +78,6 @@ export default function ReadingQueue({
           <div style={{ fontSize: 12, color: "var(--muted)" }}>{cont.percent}% · 이어읽기 →</div>
         </Link>
       )}
-
-      {/* 새로 도착: pending_entry 체크리스트 행(도착 라운지 흡수 — ArrivalRows 그대로).
-          G-3 3라운드(사용자가 도착 라운지의 존재를 확인 못 함): 0건이어도 단을 상시 렌더 —
-          섹션 라벨은 tFull("New(새로 도착)")로 정체를 밝히고, 빈 상태는 muted 한 줄. */}
-      <div>
-        <SectionLabel text={tFull("queueNew")} />
-        {pendingEntry.length > 0 ? (
-          <ArrivalRows items={pendingEntry} />
-        ) : (
-          <div style={{ fontSize: 12, color: "var(--muted)" }}>
-            새로 도착 없음 — 논문을 수집하면 여기 도착합니다
-          </div>
-        )}
-      </div>
 
       {/* Pinned(주력) / Later(나중에) — queueState 사람 판단 행. */}
       {pinned.length > 0 && (

@@ -1,9 +1,10 @@
 /**
- * 장면형 홈 데이터 로더(G-2c → G-3 G 슬림화 → 3라운드 큐 행 메타 강화) — 홈 서버 페이지(page.tsx) 단독 소비.
- *   읽기 큐(queue·pendingEntry) + 우측 블록 재료(회고 인용 1건·다음 읽기 후보) + 하단 신호(정리할 논문 수).
+ * 장면형 홈 데이터 로더(G-2c → G-3 G 슬림화 → 3라운드 큐 행 메타 강화 → 인박스 여정 §6.3) —
+ *   홈 서버 페이지(page.tsx) 단독 소비. 정리 블록 재료(여정 큐 + 첫 논문 카드) + 읽기 큐(queue) +
+ *   우측 블록 재료(회고 인용 1건·다음 읽기 후보).
+ *   (구 pendingEntry(도착 라운지)·inbox.classify 집계는 여정 큐가 흡수했다 — D8: New 절 폐지.
+ *    pendingEntryList 자체는 src/onboarding/readiness.ts에 남아 있다(이 로더가 부르지 않을 뿐).)
  *   이어읽기(localStorage 클라)·배경 별밭(/api/sky)은 별도 소스라 여기 없음.
- *   (구 AreaGrid·수집 후보 Top3·최근 추가·출처 이동 데이터는 G-3 홈 재구성으로 소비처가
- *    사라져 로더에서도 삭제 — 정면은 Explore·Status가 담당, 죽은 코드 금지.)
  */
 import { and, desc, eq, count, inArray } from "drizzle-orm";
 import type { Db } from "@/db/client";
@@ -11,8 +12,8 @@ import { papers, highlights, paperAuthors, authors, venues } from "@/db/schema";
 import { venueLabel } from "@/app/display-helpers";
 import { orderQueue, type QueueStateValue } from "@/insights/reading-queue";
 import { loadNextReadCandidates, type NextReadItem } from "@/insights/next-read";
-import { pendingEntryList, type PendingEntryItem } from "@/onboarding/readiness";
-import { loadJourneyQueue } from "@/journey/queue";
+import { loadJourneyQueue, type JourneyQueue } from "@/journey/queue";
+import { loadJourneyCardData, type JourneyCardData } from "@/journey/card-data";
 
 export type HomeHighlight = {
   highlightId: string;
@@ -36,14 +37,13 @@ export type HomeQueueItem = {
 };
 export type HomePayload = {
   highlights: HomeHighlight[];
-  // 하단 신호 줄 "정리할 논문 N편"(→ /inbox) — 여정에 남은 **논문 수**다(카드 수 아니다, §6.1).
-  // 인용 확인 등 총량은 nav 뱃지(W2-2)가 담당.
-  inbox: { remaining: number };
+  // 오늘의 관측 ①정리(§6.3): 여정 큐 전체(흡수 알림·남은 수 포함) + 첫 논문의 카드 데이터 1장.
+  //   구 pendingEntry(도착 라운지)·inbox.classify(하단 신호)를 함께 대체한다 — 도착도 분류도
+  //   "아직 안 끝난 논문"의 한 단계라 큐 하나로 말한다(D1·D8).
+  journey: JourneyQueue;
+  journeyFirstCard: JourneyCardData | null;
   // 다음 읽기(E-4 §5) 서버 후보 상위 5 — 클라(Next Read 블록)가 reading-store로 미착수 1편을 고른다.
   nextRead: NextReadItem[];
-  // 도착 라운지(F-1 §6.6): pending_entry 논문 전부 + 각 준비 체크리스트.
-  //   G-2c: 읽기 큐의 New 단이 이 데이터를 흡수. 3라운드: 0건이어도 단은 상시 렌더(빈 문구).
-  pendingEntry: PendingEntryItem[];
   // 읽기 큐(G-2c §4): 사람이 고른 Pinned·Later(papers.queueState) — orderQueue 결정적 정렬.
   queue: { pinned: HomeQueueItem[]; later: HomeQueueItem[] };
 };
@@ -167,21 +167,20 @@ export async function loadHomeData(db: Db): Promise<HomePayload> {
     }
   }
 
-  // 인박스 집계는 여정 큐와 **같은 원천**이다(§6.1) — 카드 수를 세면 nav 뱃지와 두 숫자가 갈라진다.
-  // (Home 3블록 자체의 재구성은 T5 — 여기는 원천 교체만.)
-  const journey = await loadJourneyQueue(db);
-
   // 다음 읽기 후보(무저장 — 요청 시 계산). 클라 필터로 일부가 빠지므로 5편 여유.
   const nextRead = await loadNextReadCandidates(db, 5);
 
-  // 도착 라운지(F-1 §6.6): pending_entry 논문 + readiness. 보통 0~소수(신규 수집분).
-  const pendingEntry = await pendingEntryList(db);
+  // 여정 큐(§6.1 로더 재사용 — 규칙 이중 기술 금지). 첫 논문만 카드 데이터를 마저 읽는다:
+  //   홈은 한 장만 펼치므로 N편 전부의 카드를 조립할 이유가 없다(나머지는 /inbox가 연다).
+  const journey = await loadJourneyQueue(db);
+  const firstPaperId = journey.items[0]?.paperId ?? null;
+  const journeyFirstCard = firstPaperId ? await loadJourneyCardData(db, firstPaperId) : null;
 
   return {
     highlights: revisit,
-    inbox: { remaining: journey.remaining },
     nextRead,
-    pendingEntry,
+    journey,
+    journeyFirstCard,
     queue,
   };
 }

@@ -11,10 +11,15 @@ import { skyLayout, type SkyRow } from "@/graph/sky";
 
 const GOLD = "#d4af37";
 const BG = "11,14,26"; // var(--bg) #0b0e1a — 캔버스 그라데이션은 CSS 변수를 못 읽어 rgb 직기입.
+// 별밭 높이(§6.3) — 구현이 쓰던 `inset: 0`이 곧 "뷰포트 전체 높이"였다. 그 암묵값을 상수로 끌어내
+//   compact가 그 **절반**임을 값으로 못박는다(0.5 곱 리터럴이 아니라 같은 표의 다른 칸).
+const FIELD_VH = 100;
+const COMPACT_FIELD_VH = 50;
 
-export default function SkyField() {
+export default function SkyField({ compact = false }: { compact?: boolean } = {}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [rows, setRows] = useState<SkyRow[] | null>(null);
+  const heightVh = compact ? COMPACT_FIELD_VH : FIELD_VH;
 
   useEffect(() => {
     let alive = true;
@@ -35,7 +40,7 @@ export default function SkyField() {
       const canvas = canvasRef.current;
       if (!canvas) return;
       const w = window.innerWidth;
-      const h = window.innerHeight;
+      const h = Math.round((window.innerHeight * heightVh) / 100);
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
@@ -78,13 +83,21 @@ export default function SkyField() {
     draw();
     window.addEventListener("resize", draw);
     return () => window.removeEventListener("resize", draw);
-  }, [rows]);
+  }, [rows, heightVh]);
 
   return (
     <canvas
       ref={canvasRef}
       aria-hidden
-      style={{ position: "fixed", inset: 0, zIndex: 0, pointerEvents: "none" }}
+      style={{
+        position: "fixed",
+        top: 0,
+        left: 0,
+        width: "100%",
+        height: `${heightVh}vh`,
+        zIndex: 0,
+        pointerEvents: "none",
+      }}
     />
   );
 }

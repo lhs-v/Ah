@@ -1,6 +1,6 @@
-// 장면형 홈(G-3 G, 박스 폐지) — 별밭 배경 질감 위에 세 층만:
-//   ① 상태 한 줄(무염색 muted 타이포) ② Reading Queue(타이포 위계 리스트 — 특징 키)
-//   ③ 관측 일지(Log — 다음 읽기·회고·소식·분류 제안, 없는 행 미렌더).
+// 장면형 홈(G-3 G, 박스 폐지 → 인박스 여정 §6.3 "오늘의 관측 3블록") — 별밭 배경(높이 절반) 위에:
+//   ① 상태 한 줄(무염색 muted 타이포) ② 왼쪽 정리(TriageBlock — 흡수 알림·여정 카드 1장·남은 N편)
+//   → 읽기(NextReadBlock 승격 + ReadingQueue) ③ 오른쪽 회수(RevisitQuote + /review).
 // 제거(규약 2 — 정면은 nav·Explore·Status): ⌘K 힌트 줄(nav·슬림바 버튼 대체)·오늘의 하늘
 // 위젯(배경 별밭으로 승격)·더보기 접이식(분야 그리드·출처 이동·수집 후보·최근·인박스 잔량 —
 // 소비처가 사라진 venue-shift 파이프는 삭제, next-read 등 재사용 모듈은 관측 일지가 소비).
@@ -15,6 +15,7 @@ import Link from "next/link";
 import { withFrom } from "@/app/nav-back";
 import ReadingQueue from "./home/reading-queue";
 import SkyField from "./home/sky-field";
+import TriageBlock from "./home/triage-block";
 import NextReadBlock from "./home/next-read-block";
 import RevisitQuote from "./home/revisit-quote";
 
@@ -48,7 +49,7 @@ export default async function Home() {
   return (
     <>
       {/* 배경 별밭 — fixed full-bleed·클릭 무효·정적. 위젯이 아니라 질감(오늘의 하늘 위젯 대체). */}
-      <SkyField />
+      <SkyField compact />
       <main
         style={{
           position: "relative",
@@ -68,18 +69,17 @@ export default async function Home() {
           {opsQueue > 0 ? ` · 대기열 ${opsQueue}` : ""}
         </p>
 
-        {/* ②+③ 본문 2단(G-3 3라운드 — 사용자 "일지가 와닿지 않음·공간 과다"): "관측 일지" 명칭 폐지.
-            좌(주, 3fr)=Reading Queue(특징 키) · 우(2fr)=Next Read 추천 블록+회고 인용 블록.
-            모바일 세로 스택(.home-cols 미디어쿼리 — globals.css). */}
+        {/* ②+③ 본문 2단(§6.3) — 왼쪽(주, 3fr) = 정리 → 읽기 · 오른쪽(2fr) = 회수.
+            정리가 맨 위인 이유: 홈에서 한 편이 실제로 **끝나는** 유일한 블록이라 먼저 눈에 들어와야
+            한다(D7). 읽기 블록은 NextReadBlock(추천 1편)이 첫 카드고 그 아래가 Pinned/Later 큐다 —
+            "다음에 뭘 읽지?"의 답이 목록보다 앞선다. 모바일 세로 스택(.home-cols — globals.css). */}
         <div className="home-cols">
-          <ReadingQueue
-            pendingEntry={home.pendingEntry}
-            pinned={home.queue.pinned}
-            later={home.queue.later}
-            titles={titleMap}
-            recentFallback={recentFallback}
-          />
-          <aside style={{ display: "flex", flexDirection: "column", gap: 28, minWidth: 0 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 28, minWidth: 0 }}>
+            <TriageBlock
+              notices={home.journey.absorbedNotices}
+              first={home.journeyFirstCard}
+              remaining={home.journey.remaining}
+            />
             <NextReadBlock
               candidates={home.nextRead.map((n) => ({
                 paperId: n.paperId,
@@ -88,24 +88,25 @@ export default async function Home() {
                 worldCitations: n.worldCitations,
               }))}
             />
+            <ReadingQueue
+              pinned={home.queue.pinned}
+              later={home.queue.later}
+              titles={titleMap}
+              recentFallback={recentFallback}
+            />
+          </div>
+          <aside style={{ display: "flex", flexDirection: "column", gap: 28, minWidth: 0 }}>
             <RevisitQuote revisit={home.highlights[0] ?? null} />
           </aside>
         </div>
 
-        {/* 하단 신호 한 줄 — 변화가 있을 때만(없으면 침묵). 정면 목록은 Status·Inbox(규약 2). */}
-        {(newsCount > 0 || home.inbox.remaining > 0) && (
+        {/* 하단 신호 한 줄 — 변화가 있을 때만(없으면 침묵). 구 "분류 제안 N건"은 정리 블록의
+            "남은 N편"이 대신한다(같은 큐를 두 번 세지 않는다 — §6.3). */}
+        {newsCount > 0 && (
           <p style={{ margin: 0, fontSize: 12, color: "var(--muted)" }}>
-            {newsCount > 0 && (
-              <Link href={withFrom("/status", "/")} style={{ color: "var(--muted)" }}>
-                최근 2주 변경 소식 {newsCount}건 →
-              </Link>
-            )}
-            {newsCount > 0 && home.inbox.remaining > 0 && " · "}
-            {home.inbox.remaining > 0 && (
-              <Link href={withFrom("/inbox", "/")} style={{ color: "var(--muted)" }}>
-                정리할 논문 {home.inbox.remaining}편 →
-              </Link>
-            )}
+            <Link href={withFrom("/status", "/")} style={{ color: "var(--muted)" }}>
+              최근 2주 변경 소식 {newsCount}건 →
+            </Link>
           </p>
         )}
       </main>
