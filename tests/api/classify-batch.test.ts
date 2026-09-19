@@ -257,6 +257,44 @@ describe("applySuggestionBatch — 거절·해제", () => {
     if (!res.ok) expect(res.status).toBe(409);
   });
 
+  it("타 논문의 pending 행을 거절에 섞으면 400 — 그 행은 pending 유지, 같은 본문의 승인도 롤백(리뷰 라운드 1)", async () => {
+    const mine = await seedPaper("mine");
+    const other = await seedPaper("other");
+    const concept = chOf("concept");
+    await FX.concept.seedEntity("alpha");
+    const mineApprove = await seedCard(concept, mine.id, "alpha", false);
+    const foreign = await seedCard(concept, other.id, "beta", true);   // other 소유 — mine의 요청에 섞인다
+
+    const res = await applySuggestionBatch(db, {
+      paperId: mine.id, approve: [{ id: mineApprove }], reject: [{ id: foreign }], unlink: [], withSiblings: false,
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.status).toBe(400);
+
+    const [foreignRow] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, foreign));
+    expect(foreignRow.status).toBe("pending");            // 거절되지 않았다 — 조용히 죽이지 않는다
+    const [mineRow] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, mineApprove));
+    expect(mineRow.status).toBe("pending");                // 앞선 승인도 롤백(한 트랜잭션)
+    expect(await FX.concept.links(mine.id)).toHaveLength(0);
+  });
+
+  it("채널 밖 kind(unclassified_paper) 행을 거절하면 400 — rejectSuggestion에 닿기 전에 막는다", async () => {
+    const p = await seedPaper();
+    const [card] = await db
+      .insert(classifyInbox)
+      .values({ kind: "unclassified_paper", status: "pending", payload: { paperId: p.id } })
+      .returning();
+
+    const res = await applySuggestionBatch(db, {
+      paperId: p.id, approve: [], reject: [{ id: card.id }], unlink: [], withSiblings: false,
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.status).toBe(400);
+
+    const [row] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, card.id));
+    expect(row.status).toBe("pending");
+  });
+
   it("해제는 note_auto 링크를 지우고 재상정 가드용 rejected 행을 남긴다", async () => {
     const p = await seedPaper();
     const id = await FX.concept.seedEntity("alpha");

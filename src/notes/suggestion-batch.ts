@@ -46,6 +46,28 @@ class BatchAbort extends Error {
 /** 채널 키 → 기술자. `!`가 안전한 이유는 note-channels.ts의 전수성 트립와이어(_noteChannelExhaustive)다. */
 const channelOfKey = (key: NoteChannelKey): NoteChannel => NOTE_CHANNELS.find((c) => c.key === key)!;
 
+/**
+ * 카드 로드 + 소속 검증(승인·거절 공통 — 리뷰 라운드 1). 행 없음 404 · 채널 kind가 아님(예:
+ * unclassified_paper 등 비링크 인박스) 400 · **다른 논문의 행** 400. §4.D "타 논문 행은 400"은
+ * batch 전체(승인·거절 둘 다)의 제약이다 — 거절만 이 검증을 건너뛰면 `{paperId: A, reject:[다른
+ * 논문 B의 pending 행]}`으로 B의 제안을 조용히 죽이고 그 rejected 행이 재상정 가드로 B의
+ * (kind,slug)를 영구 차단하는 경로가 열린다(rejectSuggestion은 존재·pending만 보고 소속을 안 본다).
+ */
+async function loadOwnedProposal(
+  tx: Db,
+  paperId: string,
+  inboxId: string,
+): Promise<{ ch: NoteChannel; payload: { paperId?: string; slug?: string } }> {
+  const [row] = await tx.select().from(classifyInbox).where(eq(classifyInbox.id, inboxId));
+  if (!row) throw new BatchAbort({ ok: false, status: 404, error: "인박스 행 없음" });
+  const ch = noteChannelOfInboxKind(row.kind);
+  if (!ch) throw new BatchAbort({ ok: false, status: 400, error: "제안 카드가 아닙니다" });
+  const payload = row.payload as { paperId?: string; slug?: string };
+  // 카드는 논문 하나 몫이다 — 다른 논문의 행이 섞이면 사람이 안 본 것을 승인/거절하게 된다.
+  if (payload?.paperId !== paperId) throw new BatchAbort({ ok: false, status: 400, error: "다른 논문의 제안" });
+  return { ch, payload };
+}
+
 export async function applySuggestionBatch(db: Db, body: SuggestionBatchBody): Promise<SuggestionBatchResult> {
   try {
     return await db.transaction(async (tx): Promise<SuggestionBatchResult> => {
@@ -60,13 +82,7 @@ export async function applySuggestionBatch(db: Db, body: SuggestionBatchBody): P
 
       // ── 승인 ────────────────────────────────────────────────────────────────
       for (const item of body.approve) {
-        const [row] = await tx.select().from(classifyInbox).where(eq(classifyInbox.id, item.id));
-        if (!row) throw new BatchAbort({ ok: false, status: 404, error: "인박스 행 없음" });
-        const ch = noteChannelOfInboxKind(row.kind);
-        if (!ch) throw new BatchAbort({ ok: false, status: 400, error: "제안 카드가 아닙니다" });
-        const payload = row.payload as { paperId?: string; slug?: string };
-        // 카드는 논문 하나 몫이다 — 다른 논문의 행이 섞이면 사람이 안 본 것을 승인하게 된다.
-        if (payload?.paperId !== body.paperId) throw new BatchAbort({ ok: false, status: 400, error: "다른 논문의 제안" });
+        const { ch, payload } = await loadOwnedProposal(tx, body.paperId, item.id);
 
         const parsed = parseApproveOverride({ slug: item.slug, name: item.name });
         if (!parsed.ok) throw new BatchAbort({ ok: false, status: 400, error: parsed.error });
@@ -107,6 +123,9 @@ export async function applySuggestionBatch(db: Db, body: SuggestionBatchBody): P
 
       // ── 거절 ────────────────────────────────────────────────────────────────
       for (const item of body.reject) {
+        // 승인과 같은 소속 가드(리뷰 라운드 1) — 다른 논문의 행·채널 밖 kind(unclassified_paper 등)는
+        // rejectSuggestion에 닿기 전에 400으로 막는다(그 함수는 존재·pending만 보고 소속을 안 본다).
+        await loadOwnedProposal(tx, body.paperId, item.id);
         const res = await rejectSuggestion(tx, item.id, item.reason);
         if (!res.ok) throw new BatchAbort({ ok: false, status: res.status === 404 ? 404 : 409, error: res.error });
         rejected++;
