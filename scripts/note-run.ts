@@ -1,6 +1,27 @@
 /**
- * H-1 노트 러너 — dev 서버 없이 tsx로 직접 실행. note→suggest를 논문당 연속 실행(§0), 그 뒤 V(검증)·D.
- * 실행: `npm run notes:run`(정책 기본값) · `npm run notes:run -- --limit 5` · `-- --paper <id>`
+ * H-1 노트 러너 — dev 서버 없이 tsx로 직접 실행. 2026-09-19부터 **상주 데몬**이다(인박스 여정 §7).
+ *
+ * 실행 모드 둘:
+ *   `npm run notes:run`            = 데몬(인자 없음). 살아 있으면서 논문이 준비되는 대로 즉시 처리한다.
+ *   `npm run notes:run -- --once`  = 1회 실행(디버깅·수동). `--limit/--paper/--stage/--provider/…`는
+ *                                    **--once에서만** 유효하다(데몬의 예산은 정책 한 행이 전부다).
+ *
+ * 데몬의 뼈대(스펙 §7.2~§7.6):
+ *   1. 잠금  `pg_try_advisory_lock(NOTE_RUNNER_LOCK_KEY)`를 **전용 연결**에서 쥔다. 세션에 붙는
+ *            잠금이라 프로세스가 죽으면 커널이 푼다 — 종전 가드의 좌초 창 산식이
+ *            추측하던 것을 DB가 사실로 안다. 실패하면 "데몬이 살아 있음"이므로 run_now를 보내고 끝난다
+ *            (수동 실행이 데몬을 깨우는 손잡이가 된다).
+ *   2. 복구  job_runs의 미완 행을 aborted로 종결(D11).
+ *   3. 정책  paused면 대기 상태로 진입(§8.3 — resume까지 새 논문을 시도하지 않는다).
+ *   4. 백로그 즉시 한 번 훑는다(창 무시).
+ *   5. 대기  `LISTEN note_runner`(paper_ready:<id>·run_now·resume) + 30초 안전망(NOTIFY 유실 대비)
+ *            + 1시간 틱(enrich·verify 배치 — 정책 창 안에서만).
+ *   처리 루프는 **직렬**이다: 진행 중에 온 신호는 플래그로 모였다가 끝난 뒤 한 번 더 판정된다
+ *   (판정 자체는 note-runner-loop.ts의 planNextWork — 순수·표 테스트).
+ *   SIGINT/SIGTERM은 진행 중 호출을 마치고 멈춘다(두 번째 신호는 즉시 종료).
+ *
+ * note→suggest를 논문당 연속 실행(§0), 그 뒤 V(검증)·D.
+ * 인자(--once 전용): `npm run notes:run -- --once --limit 5` · `-- --once --paper <id>`
  *   · `-- --model sonnet` · `-- --effort high` · `-- --stage note|suggest|enrich|verify|all` · `-- --enrich-limit 3`
  *   · `-- --verify-limit 3` · `-- --provider claude|codex` · `-- --no-fallback`
  *
@@ -39,11 +60,11 @@
  *   llm-provider.ts에 산다. 러너는 그 둘을 배선할 뿐이고 판단을 다시 적지 않는다(테스트가 못 본다).
  *   codex 모델은 정책 codexModel(null이면 CODEX_DEFAULT_MODEL) — --model은 claude 전용이라 안 겹친다.
  *
- * F-2: "언제 깨우나"(OS 고정 틱)와 "무엇을 할지"(정책 — DB note_run_policy 1행)를 분리.
- * 순서: 정책 로드(없으면 자동 초기화) → shouldRunNow 판정(false면 job_runs 기록 없이 조용히 종료)
- *   → runNowRequested 1회 소비 → limit/model/effort(정책 기본·CLI 인자 우선) → 동시 실행 가드
- *   (stale 창을 그 예산에서 산출 — 그래서 예산이 가드보다 먼저다, note-run-guard.ts)
- *   → 대상 0편이면 job_runs 기록 없이 종료 → recordRun으로 실행.
+ * F-2: "언제 깨우나"와 "무엇을 할지"(정책 — DB note_run_policy 1행)의 분리는 그대로다. 달라진 것은
+ * 앞쪽 주인뿐이다 — OS 고정 틱이 아니라 이 프로세스의 LISTEN·안전망·배치 틱이 깨운다(§7).
+ * `--once` 순서: 잠금 → 정책 로드(없으면 자동 초기화) → 일시정지 가드 → shouldRunNow 판정(false면
+ *   job_runs 기록 없이 조용히 종료) → runNowRequested 1회 소비 → limit/model/effort(정책 기본·CLI 인자
+ *   우선) → 대상 0편이면 job_runs 기록 없이 종료 → recordRun으로 실행.
  * --limit/--model/--effort CLI 인자는 정책보다 우선(수동 디버깅 존중). 스케줄 Argument에는 인자를 넣지
  * 않아야 정책(웹 제어)이 유효하다(register-task.ps1 §Task4).
  */
@@ -53,15 +74,18 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { desc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import * as schema from "@/db/schema";
-import { papers, jobRuns } from "@/db/schema";
+import {
+  papers, NOTE_RUNNER_LOCK_KEY, NOTE_RUNNER_CHANNEL, NOTE_RUNNER_SAFETY_POLL_MS,
+} from "@/db/schema";
 import type { Db } from "@/db/client";
 import { buildPaperContext } from "@/papers/context";
 import { buildFactPackage, buildSystemPackage } from "@/notes/context-package";
 import { buildNotePrompt, buildSuggestPrompt, buildSectionsDigest } from "@/notes/prompts";
 import { ingestNote, ingestSuggestions, type IngestSuggestionsResult } from "@/notes/ingest-note";
 import { selectTargetsForMode, type NoteTarget } from "@/notes/select-targets";
+import { selectEnrichTargets } from "@/classify/enrich-targets";
 import {
   runEnrich, emptyEnrichTally, addEnrichResult, addEnrichFailure, enrichDoneLine,
 } from "@/notes/run-enrich";
@@ -71,15 +95,24 @@ import { loadSuggestInput, type SuggestInput } from "@/notes/suggest-input";
 import { parseStageMode, type StageMode } from "@/notes/stage-mode";
 import { resolveRunBudget, readFlag } from "@/notes/run-budget";
 import { parseNoteOutput } from "@/notes/types";
-import { formatRunError, recordRun, BlockedSignal, type NoteRunSummary, type BlockedRunSummary } from "@/ops/job-runs";
-import { CLAUDE_CALL_TIMEOUT_MS, isNoteRunLocked, noteRunStaleMsFor } from "@/notes/note-run-guard";
-import { shouldRunNow } from "@/notes/run-policy";
+import {
+  formatRunError, recordRun, abortUnfinishedRuns, BlockedSignal,
+  type NoteRunSummary, type BlockedRunSummary,
+} from "@/ops/job-runs";
+import { notifyNoteRunner } from "@/notes/notify";
+import { runDaemonStartup } from "@/notes/daemon-startup";
+import {
+  planNextWork, mergeSignal, parseNotifyPayload, startSafetyPoll,
+  type LoopSignal, type SafetyPoll,
+} from "@/notes/note-runner-loop";
+import { runOptsFromPolicy, type RunOpts } from "@/notes/run-opts";
+import { inPolicyWindow, shouldRunNow } from "@/notes/run-policy";
 import { loadOrInitPolicy, consumeRunNow, pausePolicy } from "@/notes/policy-store";
 import { asLimitError, limitFromExecError, readProviderOutput, LimitError } from "@/notes/llm-limit";
 import { CLI_DEFAULT } from "@/notes/claude-args";
 import {
   buildProviderCommand, providerLabel, resolveCodexExecutable, readProviderFlags, otherProvider,
-  type ProviderCommand,
+  CLAUDE_CALL_TIMEOUT_MS, type ProviderCommand,
 } from "@/notes/llm-provider";
 import { runWithFallback } from "@/notes/llm-fallback";
 import type { LlmProvider } from "@/db/schema";
@@ -137,8 +170,8 @@ function execCommand(cmd: ProviderCommand): string {
   const isWin = process.platform === "win32";
   const run = (): string => execFileSync(isWin ? quoteForShell(cmd.file) : cmd.file,
     isWin ? cmd.args.map(quoteForShell) : cmd.args, {
-      // timeout은 note-run-guard의 상수와 한 원천 — 좌초 판정 창(noteRunStaleMsFor)이 "호출당 최악
-      // 소요 = 이 timeout"을 근거로 계산되므로, 여기만 바꾸면 가드가 조용히 거짓 산수를 하게 된다.
+      // timeout은 llm-provider의 상수 한 원천 — 데몬의 "진행 중 호출을 마치고 종료" 대기 상한이
+      // 이 값이다(§7.6). 여기만 바꾸면 종료 안내가 조용히 거짓말한다.
       input: cmd.prompt, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: CLAUDE_CALL_TIMEOUT_MS, shell: isWin,
       env: cmd.env ? { ...process.env, ...cmd.env } : process.env,
       // stderr도 pipe(T5 실측): codex exec는 진행 로그로 **프롬프트 전문**을 stderr에 되뿌린다(호출당 80줄+).
@@ -253,10 +286,8 @@ function callProvider(prompt: string, opts: RunOpts, allowedTools?: readonly str
 }
 
 type PaperRow = { id: string; title: string | null; pages: string[] | null; fullText: string | null };
-type RunOpts = {
-  provider: LlmProvider; fallback: boolean;
-  model: string | null; codexModel: string | null; effort: string | null;
-};
+// RunOpts는 @/notes/run-opts로 옮겼다(T9 §7.7) — 데몬이 정책 → 스냅샷 변환을 논문마다 하는데,
+// 그 변환을 테스트가 볼 수 있어야 해서 타입과 함께 순수 모듈로 내려갔다.
 
 /** 정리 노트 — 본문 전량 투입 → 노트 저장(비싼 쪽). 반환값이 곧 연결 제안 입력이라 `all`은 그대로 이어 쓴다.
  *  요약은 buildSectionsDigest로 만든다 — `--stage suggest`가 저장된 노트에서 복원할 때와 같은 함수(입력 동일 보장). */
@@ -295,18 +326,287 @@ async function runSuggest(db: Db, p: PaperRow, input: SuggestInput, opts: RunOpt
 // callProvider가 execFileSync 직결이라 테스트가 그 배선을 못 본다(그 모듈 헤더에 논증). 러너의 몫은
 // 공급자·모델·effort를 닫아 `callLlm` 한 줄로 넘기는 것뿐이다.
 
-async function main() {
-  const url = process.env.DATABASE_URL;
-  if (!url) throw new Error("DATABASE_URL 없음 — --env-file=.env.local 확인");
-  const sql = postgres(url, { max: 2, idle_timeout: 10 });
-  const db = drizzle(sql, { schema }) as unknown as Db;
+// ── 데몬 상태(프로세스 한 벌) ────────────────────────────────────────────────
+/** 한 번에 훑는 논문 상한. 백로그가 아무리 커도 50편에서 끊고 다시 판정한다 — 그래야 그 사이 온
+ *  일시정지·종료 요청·run_now가 50편 뒤에야 보이는 일이 없다(스펙 §7.5 "백로그 전량, 단 50편씩"). */
+const DRAIN_PAPER_CAP = 50;
+/** 배치(enrich·verify) 점검 주기 — 종전 OS 60분 틱을 프로세스 안으로 옮긴 값. */
+const BATCH_TICK_MS = 60 * 60_000;
+
+let signal: LoopSignal | null = null;   // 진행 중에 겹쳐 온 신호(등급이 센 쪽이 남는다)
+let running = false;                    // 직렬 보장
+let stopping = false;                   // SIGINT/SIGTERM
+let idleResolve: (() => void) | null = null;
+
+/** 회차 집계는 job_runs 한 행의 것이다 — 데몬은 프로세스가 오래 살아 모듈 카운터가 누적되므로
+ *  drain마다 0으로 되돌린다(안 그러면 두 번째 회차의 llmClaude가 첫 회차분을 껴안는다). */
+function resetLlmCounters() {
+  llmCounters.llmClaude = 0; llmCounters.llmCodex = 0; llmCounters.llmFallbacks = 0;
+}
+
+/** note→suggest 백로그를 훑는다(창 무시·논문당 순차·동시 1편). 반환 = 이번에 손댄 논문 수. */
+async function drainNotes(db: Db): Promise<number> {
+  // 대상 선별은 기존 규칙 그대로 재사용한다(pinned 우선·겹침 제외·노트 큐가 먼저 예산을 쓴다).
+  // 예산만 정책값이 아니라 캡이다 — 데몬의 예산은 "백로그 전량"이고 limitPerRun은 --once의 것이다.
+  const { aTargets, bTargets } = await selectTargetsForMode(db, "all", DRAIN_PAPER_CAP, 0);
+  const jobs = [
+    ...aTargets.map((t) => ({ t, stages: "note_suggest" as const })),
+    ...bTargets.map((t) => ({ t, stages: "suggest" as const })),
+  ];
+  if (jobs.length === 0) return 0;
+  resetLlmCounters();
+  const summary = await recordRun(db, "notes", async () => {
+    log(`즉시 처리 — 대상 ${jobs.length}편(note ${aTargets.length}·suggest ${bTargets.length}, 시간 창 무시)`);
+    let doneA = 0, doneB = 0, failed = 0, deposited = 0, autoApplied = 0, skippedRejected = 0, skippedUnknown = 0;
+    // §7.7 설정 스냅샷: 논문 하나를 시작할 때 읽어 note·suggest 두 호출에 같은 값을 쓴다.
+    let opts: RunOpts = runOptsFromPolicy(await loadOrInitPolicy(db));
+    for (const { t, stages } of jobs) {
+      if (stopping) { log("종료 요청 — 남은 대상은 다음 기동이 잇는다(대기는 DB 상태에서 계산된다)"); break; }
+      opts = runOptsFromPolicy(await loadOrInitPolicy(db));
+      try {
+        const [p] = await db.select().from(papers).where(eq(papers.id, t.id));
+        if (!p?.fullText) { log(`skip ${t.id} — fullText 없음`); continue; }
+        const input = stages === "suggest" ? await loadSuggestInput(db, p.id) : await runNote(db, p, opts);
+        if (!input) { log(`skip ${t.id} — 노트 없음(정리 노트를 먼저 돌려야 한다)`); continue; }
+        const r = await runSuggest(db, p, input, opts);
+        deposited += r.deposited; autoApplied += r.autoApplied;
+        skippedUnknown += r.skippedUnknown; skippedRejected += r.skippedRejected;
+        if (stages === "suggest") doneB++; else doneA++;
+        // 완료 줄의 꼬리 세 개는 T6이 세운 형태 그대로다 — 조건부라 평소엔 안 보이고, 보이면
+        // "LLM이 무엇을 흘렸나"(미존재 slug)·"무엇을 이미 거절했나"·"상한에 몇 개가 걸렸나"를 말한다.
+        log(`완료 ${p.title} — 적립 ${r.deposited}건·자동연결 ${r.autoApplied}건`
+          + `${r.skippedUnknown > 0 ? `·미존재 slug 드롭 ${r.skippedUnknown}건` : ""}`
+          + `${r.skippedRejected > 0 ? `·거절/pending 스킵 ${r.skippedRejected}건` : ""}`
+          + `${r.droppedOverCap > 0 ? `·상한 초과 드롭 ${r.droppedOverCap}건` : ""}`);
+      } catch (e) {
+        // 한도는 논문 단위 격리 대상이 **아니다**(§8.3) — 다음 논문도 같은 벽을 맞는다. 회차를 세워
+        // recordRun이 blocked로 닫게 하고, 일시정지는 호출부(pump)가 건다.
+        if (e instanceof LimitError) throw e;
+        failed++;
+        log(`실패 ${t.id}: ${formatRunError(e)}`);
+      }
+    }
+    return {
+      targets: jobs.length, done: doneA + doneB, failed, pass: "note→suggest",
+      targetsA: aTargets.length, targetsB: bTargets.length, doneA, doneB,
+      deposited, autoApplied, skippedRejected, skippedUnknown,
+      model: providerLabel(opts.provider, opts), effort: opts.effort ?? CLI_DEFAULT,
+      // 이 회차는 배치 큐를 돌지 않는다 — 0으로 채워 요약 계약(satisfies)을 지킨다.
+      ...emptyEnrichTally(0), ...emptyPassVTally(0), ...llmCounters,
+    } satisfies NoteRunSummary;
+  });
+  return summary.done + summary.failed;
+}
+
+/** enrich·verify 배치 한 판(정책 예산대로). 창 판정은 호출부가 이미 했다. */
+async function drainBatch(db: Db): Promise<void> {
+  const policy = await loadOrInitPolicy(db);
+  const opts = runOptsFromPolicy(policy);
+  const enrichLimit = policy.enrichLimitPerRun;
+  const verifyLimit = policy.verifyLimitPerRun;
+  const dTargets = enrichLimit > 0 ? await selectEnrichTargets(db, enrichLimit) : [];
+  const vCount = verifyLimit > 0 ? await countVerifyTargets(db, verifyLimit) : 0;
+  // 0건이면 이력을 남기지 않는다(기존 규율 — 백로그 소진 후 빈 이력 방지).
+  if (dTargets.length === 0 && vCount === 0) return;
+  resetLlmCounters();
+  await recordRun(db, "notes", async () => {
+    log(`배치 — 개념 ${dTargets.length}종·검증 ${vCount}종(예산 ${enrichLimit}·${verifyLimit})`);
+    let vTally = emptyPassVTally(0);
+    if (verifyLimit > 0) {
+      vTally = await runVerify(db, verifyLimit, {
+        callLlm: (prompt, allowedTools) => callProvider(prompt, opts, allowedTools),
+        log,
+      });
+      log(passVDoneLine(vTally));
+    }
+    let tally = emptyEnrichTally(dTargets.length);
+    for (const target of dTargets) {
+      if (stopping) { log("종료 요청 — 남은 개념은 다음 틱이 잇는다"); break; }
+      try {
+        const r = await runEnrich(db, target, {
+          callLlm: (prompt, allowedTools) => callProvider(prompt, opts, allowedTools),
+          log,
+        });
+        tally = addEnrichResult(tally, r);
+        log(enrichDoneLine(target, r));
+      } catch (e) {
+        if (e instanceof LimitError) throw e; // 개념 단위 격리 대상이 아니다(위와 같은 논거)
+        tally = addEnrichFailure(tally);
+        log(`실패 ${target.kind}/${target.slug}: ${formatRunError(e)}`);
+      }
+    }
+    if (tally.dSectionSumMismatch > 0) log(`⚠ 절 집계 불일치 ${tally.dSectionSumMismatch}종`);
+    return {
+      targets: 0, done: 0, failed: 0, pass: "enrich+verify",
+      targetsA: 0, targetsB: 0, doneA: 0, doneB: 0,
+      deposited: 0, autoApplied: 0, skippedRejected: 0, skippedUnknown: 0,
+      model: providerLabel(opts.provider, opts), effort: opts.effort ?? CLI_DEFAULT,
+      ...tally, ...vTally, ...llmCounters,
+    } satisfies NoteRunSummary;
+  });
+  // ⚠ 알려진 한계: runVerify는 "던지지 않는 계약"이라 검증기 안에서 난 LimitError는 여기까지
+  //   올라오지 못한다(그 회차는 vUnparsed/failedV로 남는다). 한도 감지가 걸리는 자리는 note·suggest·
+  //   enrich 세 곳이고, 그 셋 중 하나가 걸리면 일시정지가 서므로 실질 공백은 "verify만 도는 회차"뿐이다.
+}
+
+/**
+ * 처리 루프 — 직렬. 진행 중이면 신호만 쌓고 즉시 돌아가고(running), 끝난 뒤 스스로 한 번 더 판정한다.
+ * 판정 자체는 planNextWork(순수)이고 여기 있는 것은 그 입력을 DB에서 긁어오는 일뿐이다.
+ */
+async function pump(db: Db): Promise<void> {
+  if (running) return;
+  running = true;
   try {
-    const force = process.argv.includes("--force");
+    for (;;) {
+      if (stopping) break;
+      const taken = signal; signal = null;
+      const policy = await loadOrInitPolicy(db);
+      let cur = taken;
+      // 데몬 쪽 일시정지 가드(T8과 같은 규칙, 같은 컬럼) — `--once`는 1-b 블록이, 데몬은 이 값이
+      // planNextWork의 paused로 들어가 모든 신호를 이긴다(§8.3). 규칙을 두 벌로 적지 않기 위해
+      // 판정은 planNextWork에 두고 여기서는 읽기만 한다. shouldRunNow는 이 컬럼을 보지 않는다.
+      const paused = policy.pausedReason != null;
+      if (!paused && policy.runNowRequested) {
+        // 플래그와 NOTIFY는 같은 뜻이다(§7.8). 1회성이므로 실행 전에 먼저 내린다(실패해도 재소비 방지).
+        await consumeRunNow(db);
+        cur = mergeSignal(cur, "run_now");
+        log("runNowRequested 소비 — 창 무시 1회");
+      }
+      const { aTargets, bTargets } = await selectTargetsForMode(db, "all", DRAIN_PAPER_CAP, 0);
+      const action = planNextWork({
+        // enabled=false는 "지금은 일하지 마라"라 paused와 같은 자리에 넣는다. run_now만 그것을
+        // 넘는다 — shouldRunNow(--once)의 우선순위와 같은 규칙을 데몬에서도 지킨다.
+        paused: paused || (!policy.enabled && cur !== "run_now"),
+        backlog: aTargets.length + bTargets.length,
+        signal: cur,
+        inWindow: inPolicyWindow(policy, new Date()),
+      });
+      if (action.kind === "wait") break;
+      try {
+        if (action.kind === "drain_notes") {
+          if (await drainNotes(db) === 0) break; // 한 편도 못 손댔으면 같은 상태로 도는 것을 막는다
+        } else if (action.kind === "drain_batch") {
+          await drainBatch(db); break;
+        } else {
+          await drainNotes(db); await drainBatch(db); break;
+        }
+      } catch (e) {
+        if (!(e instanceof LimitError)) throw e;
+        // 회차는 recordRun이 이미 blocked로 닫았다. 여기서는 정책을 세우고 루프를 대기로 보낸다(§8.3).
+        await pausePolicy(db, `limit:${e.provider}`, e.resetAt);
+        log(`한도 감지(${e.provider}) — 정책 일시정지. /status [재개]까지 기다린다`
+          + `${e.resetAt ? ` · 재설정 예정 ${e.resetAt.toISOString()}` : " · 재설정 시각 미상"}`);
+        break;
+      }
+    }
+  } catch (e) {
+    // 루프를 죽이지 않는다 — 30초 안전망이 다음 판정을 다시 부른다(DB 일시 장애가 데몬을 끝내면
+    // 스케줄러 재시작에 기대게 되고, 그 사이 백로그가 쌓인다).
+    log(`루프 오류(대기로 복귀): ${formatRunError(e)}`);
+  } finally {
+    running = false;
+    if (stopping && idleResolve) { idleResolve(); idleResolve = null; }
+  }
+}
+
+async function runDaemon(url: string): Promise<void> {
+  const workSql = postgres(url, { max: 2, idle_timeout: 10 });
+  const db = drizzle(workSql, { schema }) as unknown as Db;
+  // 잠금·LISTEN 전용 연결 — Drizzle 풀과 **별개**다. advisory lock은 세션에 붙으므로 풀이 돌려쓰는
+  // 커넥션에 걸면 그 커넥션이 반환·재사용되는 순간 조용히 풀린다. reserve()로 한 커넥션을 프로세스
+  // 수명 내내 쥔다(postgres.js의 listen은 그와 별개로 자기 연결을 쓴다 — 끊기면 자동 재-LISTEN).
+  const ctl = postgres(url, { max: 1, connection: { application_name: "ah-note-runner" } });
+  let lock: Awaited<ReturnType<typeof ctl.reserve>> | null = null;
+  let listener: { unlisten: () => Promise<void> } | null = null;
+  let poll: SafetyPoll | null = null;
+  let tick: ReturnType<typeof setInterval> | null = null;
+  let stopRequests = 0;
+  const onStop = (name: string) => {
+    stopRequests++;
+    if (stopRequests >= 2) { log(`${name} 재수신 — 즉시 종료(진행 중 호출은 버린다)`); process.exit(130); }
+    stopping = true;
+    log(`${name} — 진행 중 호출을 마치고 종료한다(최대 ${CLAUDE_CALL_TIMEOUT_MS / 60_000}분. 다시 누르면 즉시)`);
+    if (!running && idleResolve) { idleResolve(); idleResolve = null; }
+  };
+  process.on("SIGINT", () => onStop("SIGINT"));
+  process.on("SIGTERM", () => onStop("SIGTERM"));
+
+  try {
+    lock = await ctl.reserve();
+    const held = lock;
+    const startup = await runDaemonStartup({
+      tryLock: async () => {
+        const [row] = await held<{ locked: boolean }[]>`select pg_try_advisory_lock(${NOTE_RUNNER_LOCK_KEY}) as locked`;
+        return row?.locked === true;
+      },
+      notifyRunNow: () => notifyNoteRunner(db, "run_now"),
+      abortUnfinishedRuns: () => abortUnfinishedRuns(db),
+      loadPaused: async () => (await loadOrInitPolicy(db)).pausedReason != null,
+      log,
+    });
+    if (!startup.ok) return; // 잠금 실패 — 신호는 보냈다. exit 0으로 조용히 끝난다.
+
+    log(`데몬 시작 — 잠금 ${NOTE_RUNNER_LOCK_KEY}·채널 ${NOTE_RUNNER_CHANNEL}`
+      + `·안전망 ${NOTE_RUNNER_SAFETY_POLL_MS}ms·배치 틱 ${BATCH_TICK_MS / 60_000}분`);
+    await pump(db); // 4. 백로그 훑기(paused면 planNextWork가 곧장 wait를 준다)
+
+    // 5. 깨우기. 백로그 훑는 동안 온 NOTIFY는 여기 도착 전이라 놓칠 수 있지만, 그것이 30초 안전망이
+    //    존재하는 이유다(유실 복구가 설계에 들어 있으므로 순서를 스펙 §7.3 그대로 둔다).
+    listener = await ctl.listen(NOTE_RUNNER_CHANNEL, (payload) => {
+      const s = parseNotifyPayload(payload);
+      if (!s) { log(`알 수 없는 신호 무시: ${payload}`); return; }
+      log(`신호 ${payload}`);
+      signal = mergeSignal(signal, s);
+      void pump(db);
+    });
+    // 안전망은 startSafetyPoll(가짜 타이머로 못박은 조각)에 맡긴다. 여기서 setInterval을 직접 부르면
+    // 주기 리터럴과 예외 삼킴이 테스트 밖으로 새어 나간다.
+    poll = startSafetyPoll(() => { void pump(db); }, NOTE_RUNNER_SAFETY_POLL_MS,
+      (e) => log(`안전망 폴링 오류(다음 주기에 다시 본다): ${formatRunError(e)}`));
+    tick = setInterval(() => { signal = mergeSignal(signal, "tick"); void pump(db); }, BATCH_TICK_MS);
+
+    await new Promise<void>((resolve) => {
+      if (stopping && !running) { resolve(); return; }
+      idleResolve = resolve;
+    });
+    log("종료");
+  } finally {
+    if (poll) poll.stop();
+    if (tick) clearInterval(tick);
+    if (listener) { try { await listener.unlisten(); } catch { /* 종료 경로 — 무시 */ } }
+    if (lock) {
+      // 연결을 닫기만 해도 커널이 풀지만, 명시 해제가 있으면 다음 기동이 곧바로 잠금을 잡는다.
+      try { await lock`select pg_advisory_unlock(${NOTE_RUNNER_LOCK_KEY})`; } catch { /* 무시 */ }
+      lock.release();
+    }
+    await ctl.end({ timeout: 5 });
+    await workSql.end({ timeout: 5 });
+  }
+}
+
+/** 기존 1회 경로(디버깅·수동). 달라진 것은 앞뒤의 잠금과 5번 가드 삭제뿐 — 판정·예산·큐 배분·
+ *  한도 처리(T8)는 종전 그대로다. `process.exit(0)`이 아니라 `return`인 것이 유일한 형태 변화다:
+ *  이 함수는 finally에서 잠금을 풀고 연결을 닫으므로 중간 exit는 그 정리를 건너뛴다. */
+async function runOnce(url: string): Promise<void> {
+  const workSql = postgres(url, { max: 2, idle_timeout: 10 });
+  const db = drizzle(workSql, { schema }) as unknown as Db;
+  const ctl = postgres(url, { max: 1, connection: { application_name: "ah-note-run-once" } });
+  let lock: Awaited<ReturnType<typeof ctl.reserve>> | null = null;
+  try {
+    lock = await ctl.reserve();
+    const [row] = await lock<{ locked: boolean }[]>`select pg_try_advisory_lock(${NOTE_RUNNER_LOCK_KEY}) as locked`;
+    if (row?.locked !== true) {
+      log("데몬이 살아 있음 — run_now 신호를 보내고 종료(수동 실행이 데몬을 깨우는 손잡이다)");
+      await notifyNoteRunner(db, "run_now");
+      return;
+    }
 
     // 1. 정책 로드(없으면 DEFAULT_POLICY로 upsert 후 사용 — 최초 실행 자동 초기화).
     const policy = await loadOrInitPolicy(db);
 
     // 1-b. 한도 일시정지 중이면 여기서 끝(§8.3) — job_runs도 남기지 않는다(빈 이력 방지).
+    //      **shouldRunNow는 pausedReason을 보지 않는다**(run-policy.ts) — 이 블록을 지우면 --once가
+    //      일시정지 중에도 돈다. 데몬 쪽 같은 규칙은 pump의 paused(planNextWork 입력)에 있다.
     //      runNowRequested도 **소비하지 않는다**: 재개가 먼저다(자동 재개 없음 — D10). 소비해 버리면
     //      사람이 [재개]를 누른 뒤 "지금 실행"을 다시 눌러야 한다. 요청은 그대로 살려 둔다.
     if (policy.pausedReason) {
@@ -318,10 +618,7 @@ async function main() {
 
     // 2. 판정 — false면 job_runs 기록 없이 조용히 종료(빈 이력 방지·구독 소모 0).
     const decision = shouldRunNow(policy, new Date());
-    if (!decision.run) {
-      log(`실행 안 함 — ${decision.reason ?? "미상"}`);
-      process.exit(0);
-    }
+    if (!decision.run) { log(`실행 안 함 — ${decision.reason ?? "미상"}`); return; }
 
     // 3. runNowRequested 1회 소비 — 실행 실패해도 재소비 방지(먼저 내려둔다).
     if (policy.runNowRequested) {
@@ -330,10 +627,9 @@ async function main() {
     }
 
     // 4. 예산·model·effort는 정책값이 기본, CLI 인자가 있으면 인자 우선(수동 디버깅 존중).
-    //    예산이 둘(논문·개념)이고 인자 해석 규칙이 mode에 따라 갈리므로 판단은 resolveRunBudget에.
-    //    가드(아래 5)보다 **먼저**인 이유(S-Task A3): 좌초 판정 창(staleMs)이 이 예산에서 나온다.
-    //    resolveRunBudget은 순수(argv+정책)라 순서 이동에 부작용이 없다 — 잘못된 플래그 값의 throw가
-    //    가드보다 먼저 터지게 되는 것뿐이고, 어차피 실행 없이 죽는 경로라 의미 차이가 없다.
+    //    예산이 셋(논문·개념·검증)이고 인자 해석 규칙이 mode에 따라 갈리므로 판단은 resolveRunBudget에.
+    //    (종전 5번 "동시 실행 가드"는 삭제됐다 — 잠금이 위에서 사실로 답한다. 그래서 "예산이 가드보다
+    //    먼저"라는 종전 순서 논거도 함께 사라졌고, 남은 것은 순수 인자 해석뿐이다.)
     const modelArg = arg("model");
     const model = modelArg ?? policy.model; // null이면 CLI 기본(Opus)
     const effortArg = arg("effort");
@@ -349,20 +645,7 @@ async function main() {
     const { paperLimit, enrichLimit, verifyLimit, paperId, enrichZeroReason, verifyZeroReason } =
       resolveRunBudget({ mode, argv: process.argv, policy });
 
-    // 5. 동시 실행 가드 — stale 창은 고정 2h가 아니라 이번 회차 예산에서 산출한다(고정 2h는 기본
-    //    limitPerRun 10 + V·D 큐의 정상 회차가 2h를 넘기는 순간 좌초로 오판해, 가드가 막으려던
-    //    병행 실행을 도리어 냈다). 직전(미완) 회차의 예산은 job_runs에 없어 이번 예산이 근사다 —
-    //    산식·하한 2h·상한 캡 24h의 논증은 noteRunStaleMsFor(note-run-guard.ts) 도크에 있다.
-    const [last] = await db
-      .select({ startedAt: jobRuns.startedAt, finishedAt: jobRuns.finishedAt })
-      .from(jobRuns)
-      .where(eq(jobRuns.job, "notes"))
-      .orderBy(desc(jobRuns.startedAt))
-      .limit(1);
-    if (!force && isNoteRunLocked(last ?? null, new Date(), noteRunStaleMsFor({ paperLimit, enrichLimit, verifyLimit }, { fallback }))) {
-      log(`이미 실행 중(미완 실행 감지) — 중단(--force로 우회 가능)`);
-      process.exit(0);
-    }
+    // 5. (삭제) 동시 실행 가드 — advisory lock이 위에서 이미 사실로 답했다.
 
     // 6. 대상 산정 — 0건이면 job_runs 기록 없이 종료(백로그 소진 후 빈 이력 방지).
     //    큐 배분·예산·겹침 제외는 selectTargetsForMode가 판단한다(여기선 --paper 지정만 우회).
@@ -393,7 +676,7 @@ async function main() {
           ? " · 검증(V) 예산이 0(끔) — /status 정책의 '회당 검증(V)'을 올리거나 --verify-limit으로 지정"
           : "");
       log(`대상 0건 — 종료(이력 기록 없음)${hint}`);
-      process.exit(0);
+      return;
     }
 
     // 7. 그 외는 기존대로 recordRun 래핑.
@@ -529,8 +812,20 @@ async function main() {
       throw e;
     }
   } finally {
-    await sql.end({ timeout: 5 });
+    if (lock) {
+      try { await lock`select pg_advisory_unlock(${NOTE_RUNNER_LOCK_KEY})`; } catch { /* 무시 */ }
+      lock.release();
+    }
+    await ctl.end({ timeout: 5 });
+    await workSql.end({ timeout: 5 });
   }
+}
+
+async function main() {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error("DATABASE_URL 없음 — --env-file=.env.local 확인");
+  if (process.argv.includes("--once")) await runOnce(url);
+  else await runDaemon(url);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

@@ -8,6 +8,11 @@ import { CODEX_DEFAULT_MODEL, LLM_PROVIDERS, type LlmProvider } from "@/db/schem
 import { buildClaudeArgs, CLI_DEFAULT } from "./claude-args";
 import { readFlag } from "./run-budget";
 
+/** LLM 호출 1회의 상한(15분) — 러너 callProvider의 execFileSync timeout. 종전엔 폐지된 러너 가드
+ *  모듈에 있었지만(좌초 창 산식의 재료였다) 그 가드가 advisory lock으로 대체되면서 남은 소비자는
+ *  명령 실행 하나뿐이라, 명령을 조립하는 이 모듈로 옮긴다. 데몬의 종료 대기 상한이기도 하다(§7.6). */
+export const CLAUDE_CALL_TIMEOUT_MS = 15 * 60_000;
+
 /** codex exec는 도구를 끄고 텍스트만 받게 한다 — 프롬프트 접두로 한 번 더 못박는다(도구 비활성 플래그의 뒷면). */
 export const CODEX_PROMPT_PREFIX =
   "텍스트로 바로 답하세요. 파일을 읽거나 명령을 실행하지 마세요(웹 검색은 허용될 때만).";

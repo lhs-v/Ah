@@ -1,7 +1,7 @@
 /**
  * T9 — 데몬 루프의 "다음에 무엇을 할까"(스펙 §7.4·§7.5·§8.3). 실제 LISTEN·타이머·DB는 여기 없다:
- * 상주 프로세스는 테스트가 들어갈 수 없는 자리라(그래서 종전 러너의 좌초 창 산식도 note-run-guard.ts로
- * 떼어 냈다) 판단만 순수 함수로 뽑아 표로 못박는다. 배선(잠금·LISTEN·타이머)은 코디네이터 실측.
+ * 상주 프로세스는 테스트가 들어갈 수 없는 자리라(claude-args.ts·run-budget.ts와 같은 관례) 판단만
+ * 순수 함수로 뽑아 표로 못박는다. 배선(잠금·LISTEN·타이머)은 코디네이터 실측.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NOTE_RUNNER_SAFETY_POLL_MS } from "@/db/schema";

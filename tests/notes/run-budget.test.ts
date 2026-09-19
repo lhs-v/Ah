@@ -1,7 +1,7 @@
 /**
  * enrich 러너 예산 해석(순수) — argv + 정책 → 두 예산. `scripts/note-run.ts`는 import하면 main()이
  * 도는 데다 claude -p가 execFileSync 직결이라 테스트가 못 부르므로, 판단도 **플래그 이름도** 여기 산다
- * (claude-args.ts·note-run-guard.ts·stage-mode.ts와 같은 관례).
+ * (claude-args.ts·note-runner-loop.ts·stage-mode.ts와 같은 관례).
  *
  * 이 파일이 지키는 계약 중 제일 중요한 것은 Task 9의 수용 명령이다:
  *   npm run notes:run -- --stage enrich --limit 1   → **개념 정확히 1종**

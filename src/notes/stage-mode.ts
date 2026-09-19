@@ -1,5 +1,5 @@
 // 노트 러너 실행 단계(`--stage note|suggest|enrich|verify|all`) — 순수 파서. 러너 본체는 import 시 main()이 돌아 테스트에서
-// 못 부르므로, 판단 조각만 여기로 뺀다(claude-args.ts·note-run-guard.ts와 같은 관례).
+// 못 부르므로, 판단 조각만 여기로 뺀다(claude-args.ts·note-runner-loop.ts와 같은 관례).
 //
 //   all(기본) = **네 큐 모두** — note 큐(논문당 note→suggest 연속)를 먼저 채우고 남은 논문 예산으로
 //                suggest 큐(suggest만), 그리고 **각자 별개 예산**으로 verify 큐(신규 벤치마크 제안 검증)·
