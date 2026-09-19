@@ -14,7 +14,7 @@ import { TrajectoryBars } from "@/app/institutions/trajectory-bars";
 import { MovementGraph } from "@/app/institutions/movement-graph";
 import { AliasTable } from "@/app/institutions/alias-table";
 import { buildMovementGraph, layoutMovementGraph } from "@/app/institutions/movement-layout";
-import { withFrom } from "@/app/nav-back";
+import { backTarget, withFrom } from "@/app/nav-back";
 import type { InstitutionDetail } from "@/classify/lens-queries";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
@@ -179,5 +179,48 @@ describe("AliasTable — ⑨", () => {
     const html = render(<AliasTable rows={[]} institutions={[]} />);
     expect(html).toContain("이 기관으로 접힌 표기가 없습니다");
     expect(html).not.toContain("<table");
+  });
+});
+
+// ── 미귀속 표기 절(/institutions 하단 — §8 보강). 페이지가 async 서버 컴포넌트라 절 자체는 렌더 테스트가
+//    못 잡고, 여기서 닫는 것은 **재사용 경계**다: 같은 AliasTable이 기관 문맥 없이도 세 버튼을 바르게 그리는가.
+describe("미귀속 표기 — AliasTable 재사용", () => {
+  const orphans: InstitutionDetail["aliases"] = [
+    {
+      raw: "Fresh Lab", source: "pending", layer: "author_affiliation", decidedAt: null, verifyAttempts: 0,
+      attemptsExhausted: false, latestRevision: null, canRevert: false,
+    },
+    {
+      raw: "Independent Researcher", source: "llm", layer: "author_affiliation", decidedAt: at, verifyAttempts: 0,
+      attemptsExhausted: false,
+      latestRevision: { id: "00000000-0000-4000-8000-0000000000r2", action: "skip", actor: "llm", reason: "기관 아님", createdAt: at, revertedById: null },
+      canRevert: true,
+    },
+  ];
+  it("pending은 재시도·배지, 원장 행 있는 skip은 되돌리기 — 재지정 select는 둘 다", () => {
+    const html = render(<AliasTable rows={orphans} institutions={[{ institutionId: "g", name: "Google" }]} />);
+    expect(html).toContain("Fresh Lab");
+    expect(html).toContain("Independent Researcher");
+    expect((html.match(/재시도/g) ?? []).length).toBe(1); // pending 행만
+    expect((html.match(/되돌리기/g) ?? []).length).toBe(1); // canRevert 행만
+    expect((html.match(/재지정…/g) ?? []).length).toBe(2); // 두 행 다 재지정 가능
+    expect(html).toContain("자동 처리 대기");
+  });
+  it("0행이면 표가 없다 — 페이지는 이 빈 문구 대신 **절째** 생략한다(문구가 기관 문맥의 말이라서)", () => {
+    const html = render(<AliasTable rows={[]} institutions={[]} />);
+    expect(html).not.toContain("<table");
+    expect(html).toContain("이 기관으로 접힌 표기가 없습니다");
+  });
+});
+
+// /institutions 백링크(리뷰 라운드 1 ②) — 페이지가 async라 직접 렌더는 못 하고, 그 페이지가 의지하는
+// 왕복(발신 /authors → withFrom → 수신 backTarget)을 여기서 못박는다. D12로 "/institutions"가 아직
+// 허용 목록에 없어도 **발신처가 /authors라서** 이 왕복은 지금도 산다.
+describe("/institutions 백링크 왕복", () => {
+  it("저자 페이지가 실어 보낸 ?from=/authors를 backTarget이 되돌려 준다", () => {
+    const href = withFrom("/institutions", "/authors");
+    expect(href).toBe(`/institutions?from=${encodeURIComponent("/authors")}`);
+    expect(backTarget("/authors", "/authors")).toBe("/authors");
+    expect(backTarget(undefined, "/authors")).toBe("/authors"); // ?from 부재면 폴백
   });
 });

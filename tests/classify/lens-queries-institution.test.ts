@@ -6,7 +6,7 @@
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { institutionList, institutionDetail, institutionAliasSummary, authorDetail } from "@/classify/lens-queries";
+import { institutionList, institutionDetail, institutionAliasSummary, orphanAliases, authorDetail } from "@/classify/lens-queries";
 import {
   papers, authors, paperAuthors, institutions, institutionAliases, institutionAliasRevisions,
   paperInstitutions, entitySections, jobRuns, myAreas, tasks, paperTasks, taskAreaMap,
@@ -171,5 +171,32 @@ describe("authorDetail.affiliationInstitutions — 소속 raw → 기관(기관 
     expect(a.affiliationInstitutions["Google Brain"]).toEqual({ slug: "google-deepmind", name: "Google DeepMind" });
     expect(a.affiliationInstitutions["Meta AI"]).toEqual({ slug: "meta", name: "Meta" });
     expect(a.affiliationInstitutions["Independent Researcher"]).toBeUndefined();
+  });
+});
+
+describe("orphanAliases — 미귀속 표기(institution_id IS NULL · §8 보강)", () => {
+  it("승격 대기·'기관 아님' 판정만 raw 오름으로, 귀속된 행은 빠진다", async () => {
+    const db = await createTestDb();
+    await seedInstitutions(db);
+    const rows = await orphanAliases(db);
+    // 시드의 미귀속 3행: Fresh Lab(pending) · Independent Researcher(llm 기관 아님) · Some Lab, Inc.(pending 3회 실패)
+    expect(rows.map((r) => r.raw)).toEqual(["Fresh Lab", "Independent Researcher", "Some Lab, Inc."]);
+    expect(rows.map((r) => r.source)).toEqual(["pending", "llm", "pending"]);
+    expect(rows.find((r) => r.raw === "Some Lab, Inc.")!.attemptsExhausted).toBe(true);
+    expect(rows.find((r) => r.raw === "Fresh Lab")!.attemptsExhausted).toBe(false);
+    expect(rows.map((r) => r.raw)).not.toContain("Google Brain"); // 귀속된 행은 기관별 표의 몫
+  });
+
+  it("원장 최신 행이 있으면 되돌리기 가능 — 기관별 표와 **같은 술어**", async () => {
+    const db = await createTestDb();
+    await seedInstitutions(db);
+    await db.insert(institutionAliasRevisions).values([
+      { raw: "Independent Researcher", action: "skip", beforeId: null, afterId: null, reason: "기관 아님", actor: "llm", createdAt: new Date("2026-09-17T00:00:00Z") },
+    ]);
+    const rows = await orphanAliases(db);
+    const skipped = rows.find((r) => r.raw === "Independent Researcher")!;
+    expect(skipped.latestRevision?.action).toBe("skip");
+    expect(skipped.canRevert).toBe(true);
+    expect(rows.find((r) => r.raw === "Fresh Lab")!.canRevert).toBe(false); // 원장 행 없음
   });
 });

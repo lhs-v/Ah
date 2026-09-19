@@ -8,6 +8,7 @@ import Link from "next/link";
 import type { AuthorDetail } from "@/classify/lens-queries";
 import { fmtAbs } from "@/app/format-time";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
+import { aliasKey } from "@/institutions/rebuild";
 import { AUTO_FAILED_BADGE, identityBadge, s2AuthorUrl } from "@/app/authors/author-labels";
 
 export function AuthorHeader(props: { detail: AuthorDetail; latestReason: string | null }) {
@@ -18,8 +19,9 @@ export function AuthorHeader(props: { detail: AuthorDetail; latestReason: string
   const autoFailed = d.verifyAttempts >= 3 && d.profileRefreshRequestedAt == null;
   // 기관 사이클 §8: 소속 문자열이 **표기 원장으로 접힌 경우에만** 기관 페이지로 건다(이름 추측 금지).
   // 세 층의 라벨(LLM/S2/논문)은 그대로다 — 출처를 합치지 않는 것이 이 줄의 계약이다(머리주석).
+  // 조회 키는 T3 aliasKey 한 벌(D22) — 쿼리가 그 키로 넣었으므로 화면이 trim을 다시 적으면 규칙이 두 벌이 된다.
   const instLink = (raw: string) => {
-    const inst = d.affiliationInstitutions[raw.trim()];
+    const inst = d.affiliationInstitutions[aliasKey(raw)];
     return inst ? (
       <Link href={ENTITY_PAGE_HREF.institution(inst.slug)} style={{ color: "var(--link)", textDecoration: "none" }}>{raw}</Link>
     ) : (

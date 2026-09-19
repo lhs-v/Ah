@@ -951,6 +951,43 @@ export type InstitutionDetail = {
   runnerActiveSinceRequest: boolean;
 };
 
+/** 별칭 행 + 최신 원장 행(D16: created_at desc 한 열쇠) → 화면 행. 기관별 표(institutionDetail)와 미귀속 표
+ *  (orphanAliases)가 **같은 한 벌**을 쓴다 — canRevert 술어(D8: API 409와 같은 술어)가 두 벌이 되면 화면 둘이
+ *  서로 다른 버튼을 그린다. 입력 정렬(raw 오름)은 호출자가 정해 그대로 보존한다. */
+async function decorateAliasRows(
+  db: Db,
+  aliasRows: (typeof institutionAliases.$inferSelect)[],
+): Promise<InstitutionAliasRow[]> {
+  const revRows = aliasRows.length === 0 ? [] : await db
+    .select().from(institutionAliasRevisions)
+    .where(inArray(institutionAliasRevisions.raw, aliasRows.map((a) => a.raw)))
+    .orderBy(desc(institutionAliasRevisions.createdAt));
+  const latestByRaw = new Map<string, (typeof revRows)[number]>();
+  for (const r of revRows) if (!latestByRaw.has(r.raw)) latestByRaw.set(r.raw, r);
+  return aliasRows.map((a) => {
+    const latest = latestByRaw.get(a.raw) ?? null;
+    return {
+      raw: a.raw, source: a.source, layer: a.layer, decidedAt: a.decidedAt, verifyAttempts: a.verifyAttempts,
+      attemptsExhausted: a.verifyAttempts >= INSTITUTION_VERIFY_MAX_ATTEMPTS,
+      latestRevision: latest && { id: latest.id, action: latest.action, actor: latest.actor, reason: latest.reason, createdAt: latest.createdAt, revertedById: latest.revertedById },
+      // 되돌리기는 **최신 행 하나**만(§3.3) — 이미 되돌린 행과 revert 행 자신은 제외(D8: API 409와 같은 술어).
+      canRevert: latest != null && latest.revertedById == null && latest.action !== "revert",
+    };
+  });
+}
+
+/** 미귀속 표기(institution_id IS NULL) 전량, raw 오름 — 승격 대기(source 'pending')와 "기관 아님" 판정(llm·manual)이
+ *  섞인다. 기관별 별칭 표는 기관 문맥이라 이 행들이 **갈 곳이 없다**(§11 운영 "별칭 표에서 훑어보기"를 화면이
+ *  닫으려면 /institutions 목록에 한 절이 필요하다 — 코디네이터 판정, 스펙 §8 보강). 재지정·재시도·되돌리기의
+ *  버튼 판정은 기관별 표와 **같은 함수**(decorateAliasRows)가 준다. */
+export async function orphanAliases(db: Db): Promise<InstitutionAliasRow[]> {
+  const rows = await db
+    .select().from(institutionAliases)
+    .where(isNull(institutionAliases.institutionId))
+    .orderBy(asc(institutionAliases.raw));
+  return decorateAliasRows(db, rows);
+}
+
 /** 기관 상세: slug 미존재 시 null(page가 notFound). 흡수된 기관도 페이지가 있어야 "흡수처로" 안내가 설 자리가
  *  있다(저자가 ambiguous에도 페이지를 주는 것과 같은 판단 — authorDetail 도크). */
 export async function institutionDetail(db: Db, slug: string): Promise<InstitutionDetail | null> {
@@ -1023,23 +1060,10 @@ export async function institutionDetail(db: Db, slug: string): Promise<Instituti
   for (const a of areaRows) areaMeta[a.slug] = { name: a.name, hue: a.hue, position: a.position };
 
   // ⑨ 별칭 표 — 이 기관으로 접힌 raw(raw 오름) + 각 raw의 최신 원장 행(D16: created_at desc 한 열쇠).
-  const aliasRows = await db.select().from(institutionAliases).where(eq(institutionAliases.institutionId, inst.id)).orderBy(asc(institutionAliases.raw));
-  const revRows = aliasRows.length === 0 ? [] : await db
-    .select().from(institutionAliasRevisions)
-    .where(inArray(institutionAliasRevisions.raw, aliasRows.map((a) => a.raw)))
-    .orderBy(desc(institutionAliasRevisions.createdAt));
-  const latestByRaw = new Map<string, (typeof revRows)[number]>();
-  for (const r of revRows) if (!latestByRaw.has(r.raw)) latestByRaw.set(r.raw, r);
-  const aliases: InstitutionAliasRow[] = aliasRows.map((a) => {
-    const latest = latestByRaw.get(a.raw) ?? null;
-    return {
-      raw: a.raw, source: a.source, layer: a.layer, decidedAt: a.decidedAt, verifyAttempts: a.verifyAttempts,
-      attemptsExhausted: a.verifyAttempts >= INSTITUTION_VERIFY_MAX_ATTEMPTS,
-      latestRevision: latest && { id: latest.id, action: latest.action, actor: latest.actor, reason: latest.reason, createdAt: latest.createdAt, revertedById: latest.revertedById },
-      // 되돌리기는 **최신 행 하나**만(§3.3) — 이미 되돌린 행과 revert 행 자신은 제외(D8: API 409와 같은 술어).
-      canRevert: latest != null && latest.revertedById == null && latest.action !== "revert",
-    };
-  });
+  const aliases = await decorateAliasRows(
+    db,
+    await db.select().from(institutionAliases).where(eq(institutionAliases.institutionId, inst.id)).orderBy(asc(institutionAliases.raw)),
+  );
 
   // 상태기 running — 저자 §7과 같은 창(요청 전에 뜬 러너는 다른 회차라 세지 않는다).
   let runnerActiveSinceRequest = false;

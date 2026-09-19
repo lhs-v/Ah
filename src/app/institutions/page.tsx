@@ -1,10 +1,13 @@
 import Link from "next/link";
 import { db } from "@/db/client";
-import { institutionAliasSummary, institutionList } from "@/classify/lens-queries";
+import { asc, isNull } from "drizzle-orm";
+import { institutions } from "@/db/schema";
+import { institutionAliasSummary, institutionList, orphanAliases } from "@/classify/lens-queries";
 import { collapseToParent, institutionMovements } from "@/institutions/movement";
 import { tFull } from "@/app/terms";
-import { withFrom } from "@/app/nav-back";
+import { backLabel, backTarget, withFrom } from "@/app/nav-back";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
+import { AliasTable } from "@/app/institutions/alias-table";
 import { MovementGraph } from "@/app/institutions/movement-graph";
 import { buildMovementGraph, collapseMovementNodes, layoutMovementGraph } from "@/app/institutions/movement-layout";
 
@@ -16,10 +19,14 @@ import { buildMovementGraph, collapseMovementNodes, layoutMovementGraph } from "
 // 간선 접기는 T3 collapseToParent(§7 소유)를 부른다 — 화면이 "같은 상위면 이동 아님" 규칙을 복제하지 않는다.
 export const dynamic = "force-dynamic";
 
-export default async function InstitutionsPage() {
+export default async function InstitutionsPage(props: { searchParams: Promise<{ from?: string }> }) {
+  // W2-1(?from= 규약): 발신처로 1단계 복귀 — /authors 설명문의 "기관 보기"가 실어 보낸다. 무효/부재면 그 폴백.
+  const { from } = await props.searchParams;
+  const back = backTarget(from, "/authors");
   const list = await institutionList(db);
   const moves = await institutionMovements(db);
   const aliasSummary = await institutionAliasSummary(db);
+  const orphans = await orphanAliases(db);
 
   const nodes = list.map((r) => ({ id: r.institutionId, slug: r.slug, name: r.name, papers: r.paperCount, parentId: r.parentId }));
   const parentOf = new Map(list.map((r) => [r.institutionId, r.parentId]));
@@ -49,8 +56,19 @@ export default async function InstitutionsPage() {
     </div>
   );
 
+  // 미귀속 표기의 재지정 대상 = 흡수되지 않은 기관 전량(상세 페이지와 같은 집합 — T5 PATCH 가드와 한 쌍).
+  // 미귀속 행이 없으면 절 자체를 그리지 않으므로 조회도 하지 않는다.
+  const institutionOptions = orphans.length === 0 ? [] : await db
+    .select({ institutionId: institutions.id, name: institutions.name })
+    .from(institutions)
+    .where(isNull(institutions.mergedIntoId))
+    .orderBy(asc(institutions.name));
+
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
+      <p style={{ fontSize: 13, marginTop: 0 }}>
+        <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
+      </p>
       <h1 style={{ marginBottom: 4, marginTop: 0 }}>{tFull("institutions")}</h1>
       <p style={{ ...muted, marginTop: 0 }}>
         서재 논문의 소속·기관 표기를 표기 원장으로 접어 세운 기관 {list.length}곳 · 편수 내림차순(흡수된 기관 제외)
@@ -79,6 +97,21 @@ export default async function InstitutionsPage() {
       <p style={{ ...muted, marginTop: 16 }}>
         표기: 자동 처리 대기 {aliasSummary.pending} · 3회 실패 {aliasSummary.failed} · 기관 아님 {aliasSummary.notInstitution}
       </p>
+
+      {/* 미귀속 표기(institution_id IS NULL) — 기관별 별칭 표는 기관 문맥이라 승격 대기·"기관 아님" 행이 갈 곳이
+          없다(§11 운영 "별칭 표에서 훑어보기"를 화면이 닫는 자리 — 코디네이터 판정, 스펙 §8 보강).
+          표 컴포넌트는 상세 ⑨와 **같은 AliasTable**이다: 행이 기관 문맥을 들고 있지 않아(InstitutionAliasRow에
+          institution_id가 없다) 그대로 재사용된다 — 재지정 select·되돌리기·재시도가 같은 술어로 선다.
+          0행이면 절째 생략 — 빈 틀은 정보가 없다(EntityLinkCards와 같은 판단). */}
+      {orphans.length > 0 && (
+        <section style={{ marginTop: 20 }}>
+          <h2 style={{ fontSize: 16, marginBottom: 4 }}>미귀속 표기 {orphans.length}건</h2>
+          <p style={{ ...muted, marginTop: 0 }}>
+            아직 기관으로 접히지 않은 표기(승격 대기)와 &ldquo;기관 아님&rdquo; 판정 — 재지정하거나 다음 승격 회차로 되돌릴 수 있습니다.
+          </p>
+          <AliasTable rows={orphans} institutions={institutionOptions} />
+        </section>
+      )}
     </main>
   );
 }

@@ -6,6 +6,7 @@ import type { AuthorDetail, AuthorLibraryPaperRow } from "@/classify/lens-querie
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { withFrom } from "@/app/nav-back";
 import { authorPositionLabel } from "@/app/authors/author-labels";
+import { aliasKey } from "@/institutions/rebuild";
 
 export function AuthorLibraryTimeline(props: {
   papers: AuthorLibraryPaperRow[];
@@ -27,10 +28,11 @@ export function AuthorLibraryTimeline(props: {
               {p.title ?? "(제목 인식 중)"}
             </Link>
             <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }}>{authorPositionLabel(p.position, p.authorCount)}</span>
+            {/* 조회 키는 T3 aliasKey 한 벌(D22) — 헤더와 같은 표·같은 키다. */}
             {p.affiliation && (
               <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }}>
-                {affiliationInstitutions[p.affiliation.trim()] ? (
-                  <Link href={ENTITY_PAGE_HREF.institution(affiliationInstitutions[p.affiliation.trim()].slug)} style={{ color: "var(--link)", textDecoration: "none" }}>
+                {affiliationInstitutions[aliasKey(p.affiliation)] ? (
+                  <Link href={ENTITY_PAGE_HREF.institution(affiliationInstitutions[aliasKey(p.affiliation)].slug)} style={{ color: "var(--link)", textDecoration: "none" }}>
                     {p.affiliation}
                   </Link>
                 ) : (
