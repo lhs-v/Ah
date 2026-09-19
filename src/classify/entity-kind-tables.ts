@@ -152,7 +152,7 @@ export const ENTITY_NOT_FOUND: Record<EntityKind, string> = {
  * links·hfId 수집이 그 프롬프트의 요구다(buildPassDPrompt 벤치마크 변형). 개념·분야는 undefined =
  * `--allowedTools` 플래그 자체가 안 붙는다(buildClaudeArgs 계약 — 기존 호출과 바이트 동일).
  * undefined도 **명시 항목**이다 — 새 kind가 오면 "도구를 줄 것인가"를 여기서 반드시 답하게 된다.
- * 소비 판단 함수는 run-pass-d.ts의 passDAllowedTools(테스트가 닿는 층 — 그쪽 도크가 배치 근거).
+ * 소비 판단 함수는 run-enrich.ts의 passDAllowedTools(테스트가 닿는 층 — 그쪽 도크가 배치 근거).
  */
 export const PASS_D_ALLOWED_TOOLS: Record<EntityKind, readonly string[] | undefined> = {
   method: undefined,

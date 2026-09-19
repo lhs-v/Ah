@@ -17,7 +17,7 @@ import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-target
 import {
   runPassD, passDStartLine, passDDoneLine, capEnrichTarget, ENRICH_MAX_PAPERS, passDAllowedTools,
   emptyPassDTally, addPassDResult, addPassDFailure,
-} from "@/notes/run-pass-d";
+} from "@/notes/run-enrich";
 
 /** 코드포인트 정렬 = 번호 순서(게이트가 그 순서로 실어 보낸다 — baselinePaperIds는 이력에 그대로 저장된다). */
 const pid = (n: number) => `${n.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`;
@@ -96,7 +96,7 @@ describe("capEnrichTarget", () => {
    * 이월을 **두 칸으로 가른** 이유. 상한에 걸린 논문의 운명이 두 갈래인데 한 숫자로 세면 로그가
    * 거짓말을 한다. 새 논문은 기준선에 안 들어가 다음 회차에 다시 오지만, **이미 검토된 논문은
    * 안 보여줘도 기준선에 남으므로 다시 오지 않는다**(게이트의 버전 조건이 논문별이 아니라
-   * 엔티티별이라 구조상 그렇다 — run-pass-d.ts 헤더).
+   * 엔티티별이라 구조상 그렇다 — run-enrich.ts 헤더).
    */
   it("버전 재검토(새 논문 0)에서 잘린 논문은 '다음 회차'가 없다 — 이월 두 칸이 갈린다", () => {
     const all = [1, 2, 3, 4, 5].map(pid);
@@ -311,7 +311,7 @@ describe("runPassD — 상한→발췌→프롬프트→인입 배선", () => {
 
 /**
  * 도구 의사 전달(벤치마크 엔티티 Task 5). 러너의 callLlm 람다는 테스트가 못 닿으므로(scripts/)
- * "어느 종에 어떤 도구를 허용하는가"의 판단은 여기 run-pass-d에 산다 — callLlm 주입을 목킹해
+ * "어느 종에 어떤 도구를 허용하는가"의 판단은 여기 run-enrich에 산다 — callLlm 주입을 목킹해
  * **두 번째 인자로 실제 무엇이 넘어갔는지**를 실측한다(claude-args의 조립 계약과 맞물리는 반쪽).
  */
 describe("runPassD — benchmark 종의 도구 의사(WebSearch)", () => {

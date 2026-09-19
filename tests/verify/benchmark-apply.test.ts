@@ -308,7 +308,7 @@ describe("applyBenchmarkVerdict — verdict 4갈래 인입", () => {
     expect(cards.every((c) => c.status === "approved")).toBe(true);
   });
 
-  it("🔴 hfId 선점 시 그 필드만 포기(ingest-pass-d 동형) — 나머지는 커밋", async () => {
+  it("🔴 hfId 선점 시 그 필드만 포기(ingest-enrich 동형) — 나머지는 커밋", async () => {
     const p1 = await seedPaper();
     await db.insert(benchmarks).values({ name: "Taken", slug: "taken", origin: "cwc", hfId: "org/taken" });
     const cardId = await seedCard("newcomer", { paperId: p1 });

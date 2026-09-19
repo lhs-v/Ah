@@ -362,7 +362,7 @@ async function loadLinkQuotes(
  */
 export async function collectEnrichExcerpts(
   db: Db,
-  // kind·id는 링크 quotes의 조회 좌표다(어느 링크 테이블의 어느 행인가). 호출자(run-pass-d.ts)의
+  // kind·id는 링크 quotes의 조회 좌표다(어느 링크 테이블의 어느 행인가). 호출자(run-enrich.ts)의
   // EnrichTarget이 이미 둘 다 들고 있어 구조적으로 그대로 맞는다.
   entity: { kind: EntityKind; id: string; name: string; slug: string; aliases: string[] },
   paperIds: string[],

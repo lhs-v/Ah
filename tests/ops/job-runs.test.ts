@@ -192,7 +192,7 @@ describe("summarizeRun", () => {
 
   it("절 집계 불일치는 이력에 뜬다 — 도달 불가여야 정상이지만 뜨면 반드시 보여야 한다", () => {
     // 이 칸을 요약에 넣은 이유가 "로그 한 줄로만 남으면 사라진다"였다. 집계 쪽은
-    // run-pass-d.test.ts가 잡지만 **띄우는 단계**가 빠지면 그 판단이 통째로 무효가 된다
+    // run-enrich.test.ts가 잡지만 **띄우는 단계**가 빠지면 그 판단이 통째로 무효가 된다
     // (pick 한 줄을 지워도 전 스위트가 초록이었다 — 품질 리뷰가 실측).
     expect(summarizeRun({ doneD: 3, dSectionSumMismatch: 1 })).toContain("절 집계 불일치 1");
   });

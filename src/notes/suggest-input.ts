@@ -5,7 +5,7 @@
 // 다시 넣는 비싼 Pass A를 재실행할 이유가 없다. 이 함수가 그 "B만 다시 돌리는" 경로의 입력단이다.
 //
 // 요약(sectionsDigest)은 buildSectionsDigest를 그대로 호출한다 — 러너가 Pass A 직후 만드는 것과
-// **같은 함수**여야 B 단독 실행이 연속 실행과 다른 입력을 만들지 않는다(tests/notes/pass-b-input.test.ts가
+// **같은 함수**여야 B 단독 실행이 연속 실행과 다른 입력을 만들지 않는다(tests/notes/suggest-input.test.ts가
 // 저장 왕복 후에도 동일함을 실측으로 못박는다).
 import { eq } from "drizzle-orm";
 import { paperNotes } from "@/db/schema";

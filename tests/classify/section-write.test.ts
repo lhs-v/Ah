@@ -2,7 +2,7 @@
  * TDD tests: classify/section-write.ts (저자 사이클 T4 — Pass D 절 루프의 공용 추출)
  *
  * 이 파일이 지키는 것은 **호출자가 달라도 절 규칙은 하나**라는 사실이다. 규칙 본체(create/update/no_change·
- * 본문 동일·단일 출구·원자성·수렴)는 첫 호출자의 테스트(tests/notes/ingest-pass-d.test.ts 33건 — 이 추출에서
+ * 본문 동일·단일 출구·원자성·수렴)는 첫 호출자의 테스트(tests/notes/ingest-enrich.test.ts 33건 — 이 추출에서
  * 바이트 불변)가 이미 전부 지키고 있으므로, 여기서는 둘째 호출자(저자 검증기 — 스펙 §4.5)의 kind로
  *   ① 함수가 호출자의 스냅샷이 아니라 **넘겨받은 tx로 절을 재독**해 잠금을 집행하는가(저장 경쟁 창 2건 복제 —
  *      스펙 §11 (10). 저자 검증기의 프롬프트는 회차 시작 시점의 절로 만들어지고, 그 뒤 창에서 사용자가 프로필 절을
@@ -28,7 +28,7 @@ const LOCKED_AT = new Date("2026-08-07T00:00:00Z");
  */
 const AUTHOR_OPTS = { reviewedPaperIds: [] as string[], version: "ap1", sourcePaperId: null };
 
-/** 기대 집계(ingest-pass-d.test.ts의 counts 헬퍼와 같은 이유 — 0인 칸을 일일이 적지 않되 검사는 전 칸). */
+/** 기대 집계(ingest-enrich.test.ts의 counts 헬퍼와 같은 이유 — 0인 칸을 일일이 적지 않되 검사는 전 칸). */
 function counts(over: Partial<SectionWriteTally>): SectionWriteTally {
   return { created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0, ...over };
 }
@@ -62,7 +62,7 @@ async function sectionOf(db: TestDb, entityId: string, key: SectionKey) {
   return row;
 }
 
-/** 이력 전량을 절 키 순으로(같은 tx라 createdAt이 같을 수 있다 — ingest-pass-d.test.ts revisionsOf 동형). */
+/** 이력 전량을 절 키 순으로(같은 tx라 createdAt이 같을 수 있다 — ingest-enrich.test.ts revisionsOf 동형). */
 async function revisionsOf(db: TestDb) {
   const rows = await db.select().from(entityRevisions);
   return rows.sort((a, b) => (a.sectionKey < b.sectionKey ? -1 : a.sectionKey > b.sectionKey ? 1 : 0));

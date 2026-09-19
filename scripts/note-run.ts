@@ -64,11 +64,11 @@ import { ingestPassA, ingestPassB, type IngestPassBResult } from "@/notes/ingest
 import { selectTargetsForMode, type NoteTarget } from "@/notes/select-targets";
 import {
   runPassD, emptyPassDTally, addPassDResult, addPassDFailure, passDDoneLine,
-} from "@/notes/run-pass-d";
+} from "@/notes/run-enrich";
 import { runVerify, countVerifyTargets, emptyPassVTally, passVDoneLine } from "@/verify/run-verify";
 import type { EnrichTarget } from "@/classify/enrich-targets";
-import { loadPassBInput, type PassBInput } from "@/notes/pass-b-input";
-import { parsePassMode, type PassMode } from "@/notes/pass-mode";
+import { loadPassBInput, type PassBInput } from "@/notes/suggest-input";
+import { parsePassMode, type PassMode } from "@/notes/stage-mode";
 import { resolveRunBudget, readFlag } from "@/notes/run-budget";
 import { parsePassAOutput } from "@/notes/types";
 import { formatRunError, recordRun, type NoteRunSummary } from "@/ops/job-runs";
@@ -182,8 +182,8 @@ function primaryFailureReason(e: unknown): string {
 }
 
 /** 모든 패스의 LLM 호출 — 정책 공급자 + 폴백(설계 §5). `callLlm(prompt, allowedTools): string` 계약은
- *  그대로라 검증기·run-pass-d·ingest 쪽은 이 교체를 모른다.
- *  allowedTools(Task 5): Pass D benchmark 종의 WebSearch — 값은 run-pass-d의 passDAllowedTools가
+ *  그대로라 검증기·run-enrich·ingest 쪽은 이 교체를 모른다.
+ *  allowedTools(Task 5): Pass D benchmark 종의 WebSearch — 값은 run-enrich의 passDAllowedTools가
  *  판단해 callLlm으로 넘어오고, 여기는 통과시킬 뿐이다(러너에 판단을 두면 테스트가 못 본다.
  *  공급자별 번역(codex `--search`)도 llm-provider.ts의 몫). */
 function callProvider(prompt: string, opts: RunOpts, allowedTools?: readonly string[]): string {
@@ -273,7 +273,7 @@ async function runPassB(db: Db, p: PaperRow, input: PassBInput, opts: RunOpts): 
   return ingestPassB(db, p.id, rawB); // 성공 시 passBVersion 기록도 여기서(ingest-note.ts)
 }
 
-// Pass D 한 종의 배선(상한 → 발췌 → 프롬프트 → 인입)은 `@/notes/run-pass-d`에 있다 — 여기 두면
+// Pass D 한 종의 배선(상한 → 발췌 → 프롬프트 → 인입)은 `@/notes/run-enrich`에 있다 — 여기 두면
 // callProvider가 execFileSync 직결이라 테스트가 그 배선을 못 본다(그 모듈 헤더에 논증). 러너의 몫은
 // 공급자·모델·effort를 닫아 `callLlm` 한 줄로 넘기는 것뿐이다.
 
@@ -417,7 +417,7 @@ async function main() {
       // V 앞으로 dTargets 선별을 옮기면 조용히 깨진다).
       // 선별·auto 버킷 선처리·순차 처리·실패 격리(종 단위 + 선별 실패 — **runVerify는 던지지 않는
       // 계약**이라, V의 일시 DB 오류가 recordRun의 catch로 흘러 이미 끝난 A·B 집계를 {error}로
-      // 지우는 일이 없다)는 전부 runVerify(src/verify/run-verify.ts)에 산다(run-pass-d 동형 — 러너는
+      // 지우는 일이 없다)는 전부 runVerify(src/verify/run-verify.ts)에 산다(run-enrich 동형 — 러너는
       // callProvider를 닫아 넘길 뿐이고, allowedTools(WebSearch)는 검증기 선언이 callLlm 둘째 인자로
       // 흐른다). httpCheck는 미주입 = 그쪽의 defaultHttpCheck 실전 조립.
       let vTally = emptyPassVTally(0);
@@ -433,7 +433,7 @@ async function main() {
       // 분류가 붙어야 보강할 개념이 정해진다 — 데이터 흐름과 같은 방향, 설계 §8).
       // 집계 6칸을 **합치지 않는 것**이 여기의 규율이다. 특히 unparsed(형식 고장 신호)와
       // identical(설계 §9 경보 — "매번 뭐라도 쓴다")은 뜻이 정반대라 한 숫자로 뭉개면 인입이
-      // 그 칸들을 가른 작업이 무효가 된다(ingest-pass-d.ts IngestPassDResult 도크).
+      // 그 칸들을 가른 작업이 무효가 된다(ingest-enrich.ts IngestPassDResult 도크).
       // 실패도 논문과 따로 센다 — 한 칸에 합치면 "Pass D가 통째로 죽고 있다"가 논문 실패에 묻힌다
       // (doneA/doneB를 나눈 것과 같은 판단: 단위가 다른 숫자는 이력에서도 갈라 놔야 읽힌다).
       let tally = emptyPassDTally(dTargets.length);
@@ -444,7 +444,7 @@ async function main() {
             callLlm: (prompt, allowedTools) => callProvider(prompt, opts, allowedTools),
             log,
           });
-          tally = addPassDResult(tally, r); // 여섯 칸 누적·정합 검사가 여기 산다(run-pass-d.ts)
+          tally = addPassDResult(tally, r); // 여섯 칸 누적·정합 검사가 여기 산다(run-enrich.ts)
           log(passDDoneLine(target, r));
         } catch (e) {
           tally = addPassDFailure(tally); // 개념 단위 격리 — 다음 개념으로

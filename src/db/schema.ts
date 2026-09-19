@@ -759,7 +759,7 @@ export const benchmarks = pgTable("benchmarks", {
   // null = Pass D가 아직 못 찾았거나 HF에 없는 벤치마크(둘을 가르지 않는다 — links가 null이면 미탐색).
   hfId: text("hf_id").unique(),
   // 원본 링크 카드(공식 페이지·HF·GitHub·원 논문). null = 아직 안 채워짐 — 미탐색이든 "탐색했는데
-  // 못 찾음"이든 null이다: 인입(ingest-pass-d.ts)이 빈 배열을 **저장하지 않는다**. []가 남으면 아래
+  // 못 찾음"이든 null이다: 인입(ingest-enrich.ts)이 빈 배열을 **저장하지 않는다**. []가 남으면 아래
   // "비어 있을 때만" 가드가 그 행을 영구히 채워진 것으로 보아 이후 탐색 성공이 못 들어온다(링크
   // quotes의 [] 금지와 같은 함정 — approve-suggestion.ts quotesOf). 인입은 **비어 있을 때만 채운다**
   // (사람 확인을 거친 값을 나중 LLM 출력이 덮는 경로를 안 만든다, §5 인입 규칙).

@@ -3,20 +3,20 @@
  * `entity_sections`에 쓰는 경로는 둘뿐이다: 이 파일(LLM — Pass D 인입·저자 검증기)과 section-edit.ts
  * (사용자 — 저장이 곧 잠금).
  *
- * 2026-09 저자 사이클(스펙 §4.5)에서 notes/ingest-pass-d.ts의 절 루프를 그대로 옮겼다(바이트 불변 —
- * tests/notes/ingest-pass-d.test.ts 전량이 증명). 추출한 이유: author kind는 Pass D 경로가 **없고**
+ * 2026-09 저자 사이클(스펙 §4.5)에서 notes/ingest-enrich.ts의 절 루프를 그대로 옮겼다(바이트 불변 —
+ * tests/notes/ingest-enrich.test.ts 전량이 증명). 추출한 이유: author kind는 Pass D 경로가 **없고**
  * (ENRICH_SCHEDULE on_demand — 스펙 §6) 절은 V 저자 검증기가 쓴다. 같은 절 규칙(잠금·create/update/
  * no_change·본문 동일·단일 출구)을 두 벌로 두면 한쪽만 고쳐지는 드리프트가 생기고, 그 규칙의 핵심이
  * 사용자 잠금 존중(결정 8)이라 드리프트는 곧 사용자 본문 파괴다.
  *
  * 호출자마다 다른 것은 **재료 셋(opts)**뿐이다 — 이 함수는 셋의 뜻을 모르고 그대로 싣는다:
  *   - reviewedPaperIds — 이력의 기준선. Pass D = target.baselinePaperIds(게이트 차집합의 피감수 —
- *     ingest-pass-d.ts 주석) · 저자 = libraryPaperIds(서재 논문 전량 — 갱신 후보 배너 "새 논문 N편"의 재료).
+ *     ingest-enrich.ts 주석) · 저자 = libraryPaperIds(서재 논문 전량 — 갱신 후보 배너 "새 논문 N편"의 재료).
  *   - version — 절·이력의 passDVersion("그 절을 만든 프롬프트 버전" — Pass D = PASS_D_VERSION · 저자 =
  *     AUTHOR_PROFILE_VERSION. schema.ts 컬럼 주석이 그렇게 넓혀져 있다).
  *   - sourcePaperId — 촉발 논문(Pass D = 새 논문이 정확히 한 편일 때 그 논문 · 저자 = null).
  *
- * 판정 규칙(호출자 불문 하나 — ingest-pass-d.ts 헤더의 단일 출구 원칙 그대로):
+ * 판정 규칙(호출자 불문 하나 — ingest-enrich.ts 헤더의 단일 출구 원칙 그대로):
  *   - 잠긴 절(`lockedAt ≠ null`)은 절도 이력도 건드리지 않는다 — 검토하지 않았으므로 no_change가 **아니다**
  *     (no_change는 "봤고 바꿀 게 없었다"). 전 절 잠김이면 아무것도 남기지 않는다 — 그 수렴은 호출자의
  *     몫이다(Pass D = 게이트의 allSectionsLocked 제외 · 저자 = apply 첫 문장 마커 UPDATE — 스펙 §4.7).
@@ -64,7 +64,7 @@ export type SectionProposals = Partial<Record<SectionKey, PassDSectionOutput>>;
  *
  * `skippedLocked`는 잠김이 아닌 나머지 다섯 칸과 달리 **이력조차 없다**. 여섯 칸의 합은 **넘겨진 키의
  * 개수**다 — 키 부재 절은 무접촉이라 어느 칸에도 안 센다(Partial 계약). ingestPassD는 언제나 두 키를
- * 넘기므로 그 경로에서는 합 = `SECTION_KEYS.length`이고, run-pass-d.ts `addPassDResult`의
+ * 넘기므로 그 경로에서는 합 = `SECTION_KEYS.length`이고, run-enrich.ts `addPassDResult`의
  * dSectionSumMismatch가 감시하는 정합도 그 경로의 것이다(저자 apply의 usage 전용 호출은 그 집계 밖).
  *
  * ⚠ **재시도할지 기준선을 전진시킬지는 여기서 정하지 않는다** — 호출자·러너의 몫이다. 이 함수는 어떤

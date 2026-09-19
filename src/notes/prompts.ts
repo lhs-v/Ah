@@ -335,7 +335,7 @@ const UNTITLED_PAPER = "(제목 없음)";
  * 잠금 안내가 두 절을 다 열거하므로, 결과는 "답할 것이 없다"로 정직하게 읽힌다.
  *
  * 벤치마크 변형(벤치마크 엔티티 Task 5): kind가 benchmark면 명사·절 질문이 바뀌고 links·hfId 수집
- * 지시(웹 검색 — 러너가 이 종에만 WebSearch를 허용한다, run-pass-d.ts `passDAllowedTools`)와 출력
+ * 지시(웹 검색 — 러너가 이 종에만 WebSearch를 허용한다, run-enrich.ts `passDAllowedTools`)와 출력
  * 스키마가 붙는다. 갈래는 전부 `isBenchmark` 뒤에 있어 **개념·분야 프롬프트는 바이트 불변**이다 —
  * 그래서 이 변형은 PASS_D_VERSION 상향 없이 들어간다(상수 주석의 근거).
  */

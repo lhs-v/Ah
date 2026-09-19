@@ -35,7 +35,7 @@ import { PASS_D_VERSION } from "./prompts";
 
 /**
  * 인입 결과 = 절 여섯 칸(`SectionWriteTally` — classify/section-write.ts. 여섯 칸의 뜻·"합치지 말 것"
- * 규율은 그 타입 도크) + benchmark 카드 결과. 교차 타입인 이유: 러너 집계(run-pass-d.ts `addPassDResult`)와
+ * 규율은 그 타입 도크) + benchmark 카드 결과. 교차 타입인 이유: 러너 집계(run-enrich.ts `addPassDResult`)와
  * job_runs.summary 키가 여섯 칸 이름에 묶여 있어, 절 쓰기가 공용 함수로 나가도 이 형상은 바이트 불변이어야
  * 한다 — 이름을 두 벌로 두면 한쪽만 바뀐다.
  */

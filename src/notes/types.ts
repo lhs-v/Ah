@@ -222,7 +222,7 @@ export type BenchmarkLinkKind = PassDBenchmarkLink["kind"];
  * `links`·`hfId`(벤치마크 엔티티 Task 5)는 **benchmark 출력 전용**이다 — 개념·분야 파싱에서는 항상
  * null(출력에 실려 와도 무시 — 프롬프트가 요구한 적 없는 창작이라 관용으로 버린다). benchmark에서
  * links의 null과 []는 다르다: null = 무응답·비배열(판정 없음), [] = 탐색했는데 못 찾음(판정 있음).
- * 다만 인입은 둘 다 저장하지 않으므로(ingest-pass-d.ts — []를 저장하면 "비어 있을 때만" 가드가 영구히
+ * 다만 인입은 둘 다 저장하지 않으므로(ingest-enrich.ts — []를 저장하면 "비어 있을 때만" 가드가 영구히
  * 닫힌다) 그 구분은 지금 집계·로그 재료일 뿐이다.
  */
 export type PassDOutput = Record<SectionKey, PassDSectionOutput> & {
@@ -279,7 +279,7 @@ function isHttpUrl(v: string): boolean {
  * `kinds` 밖 kind·http(s) 아닌 url도 버린다. 비배열·부재는 null(무응답) — 걸러서 남은 것이 없으면
  * [](탐색했는데 전부 무효/못 찾음)로, 두 갈래를 가른다(구분의 소비처는 PassDOutput 도크).
  * `kinds.includes`는 프로토타입 체인을 안 탄다("toString"은 kinds에 없으니 탈락 — 옛 Record 인덱스
- * 접근의 `=== true` 방어와 같은 결과, tests/notes/pass-d-parse.test.ts 프로토타입 키 단언이 핀).
+ * 접근의 `=== true` 방어와 같은 결과, tests/notes/enrich-parse.test.ts 프로토타입 키 단언이 핀).
  * 순수 함수·클라 번들 안전(헤더 규율 — 값 import 0). 저자 kinds는 서버 전용 파서가 schema 값으로 넘긴다.
  */
 export function parseLinks<K extends string>(
@@ -303,7 +303,7 @@ export function parseLinks<K extends string>(
 
 /**
  * 벤치마크 links 파서 — `parseLinks(v, 벤치마크 4종)`의 래퍼(저자 T3에서 일반화 — 바이트 동일 동작:
- * tests/notes/pass-d-parse.test.ts·tests/verify/benchmark-parse.test.ts 무변이 증명). export인 이유(검증 라인
+ * tests/notes/enrich-parse.test.ts·tests/verify/benchmark-parse.test.ts 무변이 증명). export인 이유(검증 라인
  * V-Task 2): 벤치마크 검증기의 verdict 파서(src/verify/benchmark/parse.ts)가 같은 links 규율로 읽는다.
  */
 export function parseBenchmarkLinks(v: unknown): PassDBenchmarkLink[] | null {

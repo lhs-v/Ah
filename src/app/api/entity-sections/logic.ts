@@ -16,7 +16,7 @@ export type SectionCommand =
 export type ValidateSectionPostResult = { ok: true; cmd: SectionCommand } | { ok: false; error: string };
 
 /**
- * 본문 길이 상한. 절 컬럼은 text라 DB 상한이 없고(ingest-pass-d.ts의 upsert values 주석 —
+ * 본문 길이 상한. 절 컬럼은 text라 DB 상한이 없고(ingest-enrich.ts의 upsert values 주석 —
  * LLM 쪽 제어는 프롬프트의 분량 지시뿐), 사용자 입력만 여기서 막는다 — 실수로 파일을 통째로
  * 붙여넣는 사고의 안전망이지 정밀한 편집 규칙이 아니다.
  */

@@ -50,7 +50,7 @@ import { PASS_D_ALLOWED_TOOLS } from "@/classify/entity-kind-tables";
 import { collectEnrichExcerpts } from "@/classify/enrich-excerpts";
 import { SECTION_KEYS } from "@/db/schema";
 import { buildPassDPrompt } from "./prompts";
-import { ingestPassD, type IngestPassDResult } from "./ingest-pass-d";
+import { ingestPassD, type IngestPassDResult } from "./ingest-enrich";
 
 /**
  * 한 회차에 한 엔티티가 보여줄 논문 수의 상한. 80편 ≈ 발췌 32K자 + 절·CWC·지시문 ≈ 35K자(≈9k 토큰).
@@ -221,7 +221,7 @@ export function passDDoneLine(target: { kind: string; slug: string }, r: IngestP
     + `·no_change ${r.noChange}·동일 ${r.identical}·파싱실패 ${r.unparsed}·잠김 ${r.skippedLocked}`;
   if (r.benchmark == null) return base;
   const hf = r.benchmark.hfIdConflict
-    ? "hfId 충돌로 포기" // 다른 벤치마크가 선점 — 인입은 살았고 이 필드만 비었다(ingest-pass-d.ts)
+    ? "hfId 충돌로 포기" // 다른 벤치마크가 선점 — 인입은 살았고 이 필드만 비었다(ingest-enrich.ts)
     : `hfId ${r.benchmark.hfIdFilled ? "채움" : "안 채움"}`;
   return `${base}·links ${r.benchmark.linksFilled ? "채움" : "안 채움"}·${hf}`;
 }

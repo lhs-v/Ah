@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parsePassMode, PASS_MODES } from "@/notes/pass-mode";
+import { parsePassMode, PASS_MODES } from "@/notes/stage-mode";
 
 describe("parsePassMode", () => {
   it("인자 없으면 both(기존 동작 — A→B 연속)", () => {

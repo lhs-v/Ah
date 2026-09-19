@@ -101,7 +101,7 @@ describe("saveUserSection — 저장이 곧 잠금", () => {
   it("저장과 이력은 한 트랜잭션 — 이력 insert가 깨지면 절도 남지 않는다", async () => {
     const db = await createTestDb();
     const m = await seedMethod(db, "atomic-edit");
-    // 실패 주입: user_edit 이력 insert만 깨뜨린다(ingest-pass-d.test.ts의 CHECK 제약 선례).
+    // 실패 주입: user_edit 이력 insert만 깨뜨린다(ingest-enrich.test.ts의 CHECK 제약 선례).
     // sql.raw인 이유도 같다 — DDL은 바인드 파라미터를 못 받는다.
     await db.execute(
       sql.raw(`alter table entity_revisions add constraint probe_break_user_edit check (action <> 'user_edit')`),

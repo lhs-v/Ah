@@ -235,7 +235,7 @@ export async function applyBenchmarkVerdict(
     //         수동 탈출구는 그대로). merged 위로 카드를 승인하면 dead pointer를 되살리는 것이다
     //         (approveNoteLink 벤치마크 채널의 "merged 위 안 덮음" 정신).
     // 사전 확인 없이 insert하면 unique 위반 → 전체 롤백 → **매 회차 재선정·재호출**의 예산 누수가
-    // 된다(이 사다리가 이 파일에 있는 이유). 확인-쓰기 경쟁 창은 단일 러너라 실질 0(ingest-pass-d
+    // 된다(이 사다리가 이 파일에 있는 이유). 확인-쓰기 경쟁 창은 단일 러너라 실질 0(ingest-enrich
     // hfId 사전 확인의 같은 논증).
     const taken = async (s: string) =>
       (await tx.select({ id: benchmarks.id }).from(benchmarks).where(eq(benchmarks.slug, s)).limit(1)).length > 0;
@@ -248,7 +248,7 @@ export async function applyBenchmarkVerdict(
     }
 
     // hfId unique 사전 확인(실측 생존값 대상) — 선점 시 **그 필드만** 포기하고 나머지는 커밋
-    // (ingest-pass-d 동형: 위반이 트랜잭션 전체를 되돌리면 매 회차 같은 충돌로 재시도하는 무한 루프).
+    // (ingest-enrich 동형: 위반이 트랜잭션 전체를 되돌리면 매 회차 같은 충돌로 재시도하는 무한 루프).
     let hfIdConflict = false;
     if (hfId != null) {
       const dupe = await tx.select({ id: benchmarks.id }).from(benchmarks).where(eq(benchmarks.hfId, hfId)).limit(1);

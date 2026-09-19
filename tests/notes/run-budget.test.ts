@@ -1,7 +1,7 @@
 /**
  * Pass D 러너 예산 해석(순수) — argv + 정책 → 두 예산. `scripts/note-run.ts`는 import하면 main()이
  * 도는 데다 claude -p가 execFileSync 직결이라 테스트가 못 부르므로, 판단도 **플래그 이름도** 여기 산다
- * (claude-args.ts·note-run-guard.ts·pass-mode.ts와 같은 관례).
+ * (claude-args.ts·note-run-guard.ts·stage-mode.ts와 같은 관례).
  *
  * 이 파일이 지키는 계약 중 제일 중요한 것은 Task 9의 수용 명령이다:
  *   npm run notes:run -- --pass d --limit 1   → **개념 정확히 1종**
@@ -9,7 +9,7 @@
 import { describe, it, expect } from "vitest";
 import { resolveRunBudget, readFlag } from "@/notes/run-budget";
 import { DEFAULT_POLICY } from "@/notes/run-policy";
-import type { PassMode } from "@/notes/pass-mode";
+import type { PassMode } from "@/notes/stage-mode";
 
 const policy = { ...DEFAULT_POLICY, limitPerRun: 10, enrichLimitPerRun: 4, verifyLimitPerRun: 2 };
 /** 실제 실행처럼 node·스크립트 경로를 앞에 둔다(플래그 위치에 기대지 않는다). */

@@ -180,7 +180,7 @@ type LinkedOfKind = { entities: LinkedEntity[]; noteCreatedAt: Map<string, Date>
  * 발췌 수집(`enrich-excerpts.ts`의 collectEnrichExcerpts)이 `paper_notes`를 innerJoin해 **노트 있는
  * 논문만** 보므로, 여기서 링크만 세면 게이트가 세는 논문과 LLM이 실제로 보는 논문이 갈린다.
  *
- * 그 차이는 조용하지 않다. 인입(`ingest-pass-d.ts`)이 이 `baselinePaperIds`를 그대로
+ * 그 차이는 조용하지 않다. 인입(`ingest-enrich.ts`)이 이 `baselinePaperIds`를 그대로
  * `reviewedPaperIds`(= 다음 회차의 기준선)로 적으므로, **LLM이 한 글자도 못 본 논문이 "검토됨"으로
  * 굳어 그 페이지에 영영 반영되지 않는다.** 실제 경로: 인입 체인의 `cwc` 스텝(`ingest/steps.ts` →
  * `harvest-cwc.ts`)이 Pass A보다 **먼저** 새 논문 전량에 링크를 달고, 그 회차 Pass A는
@@ -287,7 +287,7 @@ async function llmBaselines(db: Db, kind: EntityKind): Promise<Map<string, Basel
     .from(entityRevisions)
     .where(and(eq(entityRevisions.entityKind, kind), eq(entityRevisions.actor, "llm")))
     // desc = "마지막 검토"의 실체 — 계약: tests "기준선은 최신 LLM 검토다"(오염 치유·게이트 닫힘을
-    // 명시 시각으로 핀한다. run-pass-d의 수렴 테스트는 트랜잭션 시각 동률 탓에 이 정렬을 비결정적으로만 잡는다).
+    // 명시 시각으로 핀한다. run-enrich의 수렴 테스트는 트랜잭션 시각 동률 탓에 이 정렬을 비결정적으로만 잡는다).
     .orderBy(desc(entityRevisions.createdAt));
 
   const out = new Map<string, Baseline>();

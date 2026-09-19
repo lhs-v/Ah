@@ -1,5 +1,5 @@
 /**
- * TDD tests: notes/ingest-pass-d.ts (Pass D 인입)
+ * TDD tests: notes/ingest-enrich.ts (Pass D 인입)
  *
  * 이 파일이 지키는 것은 **단일 출구 원칙**이다: 어떤 경로로 끝나든(제안·no_change·파싱 실패·빈 응답)
  * `entity_revisions`에 그 회차의 `reviewedPaperIds`와 `passDVersion`이 남아야 한다. 남지 않으면
@@ -23,7 +23,7 @@ import { PASS_D_VERSION } from "@/notes/prompts";
 import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
 import { loadEntitySections, type EntityKind, type SectionKey } from "@/classify/entity-description";
 import type { PeriodicKind } from "@/classify/entity-kind-tables";
-import { ingestPassD, type IngestPassDResult } from "@/notes/ingest-pass-d";
+import { ingestPassD, type IngestPassDResult } from "@/notes/ingest-enrich";
 
 /**
  * 기대 집계. 0인 칸을 일일이 적지 않게 한다 — 칸이 늘 때(파싱 실패·본문 동일을 가르며 실제로 늘었다)

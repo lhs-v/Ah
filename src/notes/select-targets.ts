@@ -17,7 +17,7 @@ import { papers, paperNotes } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
 import { sourceHashOf } from "./ingest-note";
-import type { PassMode } from "./pass-mode";
+import type { PassMode } from "./stage-mode";
 import { PASS_A_VERSION, PASS_B_VERSION } from "./prompts";
 
 export type NoteTarget = { id: string; title: string };

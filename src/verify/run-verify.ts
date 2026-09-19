@@ -1,7 +1,7 @@
 /**
  * V 큐 배선(검증 라인 스펙 §3·§4 — V-Task 5 · E-Task 3에서 목록 루프로 일반화) — 검증기 목록
  * (VERIFIER_FACTORIES)을 순서대로: 선별 → auto 버킷 즉시 처리 → verify 순차(프롬프트 → LLM → 파서 →
- * 인입), 그리고 회차 합계. run-pass-d.ts 동형의 판단 배치다:
+ * 인입), 그리고 회차 합계. run-enrich.ts 동형의 판단 배치다:
  *
  * **왜 러너(scripts/note-run.ts)가 아니라 여기인가.** 러너는 import하면 main()이 돌고 callProvider(공급자 모듈 경유)가
  * execFileSync 직결이라 테스트가 못 부른다. 그런데 V 큐에서 제일 미묘한 판단들이 전부 이 배선에
@@ -33,7 +33,7 @@ import { s2AuthorDetails } from "@/ingest/semantic-scholar";
 import { formatRunError } from "@/ops/job-runs";
 
 export type RunVerifyDeps = {
-  /** `claude -p` 호출 — 러너가 model·effort를 닫아 넘긴다(run-pass-d PassDDeps.callLlm 동형).
+  /** `claude -p` 호출 — 러너가 model·effort를 닫아 넘긴다(run-enrich PassDDeps.callLlm 동형).
    *  둘째 인자는 검증기의 allowedTools 선언이 **그대로** 흐른다(V는 ["WebSearch"] — 람다는 통과뿐). */
   callLlm: (prompt: string, allowedTools?: readonly string[]) => string;
   /** 진행 로그. LLM 호출 **전에** 대상을 찍는다(D 동형 — 어느 종에서 멈췄는지 보여야 한다). */

@@ -322,7 +322,7 @@ describe("loadEntityHistory — history(접이식 이력)", () => {
   });
 
   // 인입은 엔티티 단위 한 트랜잭션에서 절마다 insert하고 defaultNow()는 **트랜잭션 시각**이라,
-  // 같은 회차의 definition·usage 행은 생산 DB에서도 createdAt이 정확히 같다(ingest-pass-d.ts:76).
+  // 같은 회차의 definition·usage 행은 생산 DB에서도 createdAt이 정확히 같다(ingest-enrich.ts:76).
   // job-runs의 동률(PGlite 밀리초 해상도발 테스트 결함)과 출처가 다르다 — 여기는 트랜잭션 의미론이라
   // 생산에서도 매 회차 밟는 경로고, 2차 키 없이는 순서가 미정의다. 시드 방향은 실측으로 골랐다:
   // 이 쿼리(limit 없는 정렬)에서 PGlite는 2행 동률을 **삽입 역순**으로 내므로, 인입과 같은

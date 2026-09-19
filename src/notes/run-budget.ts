@@ -18,7 +18,7 @@
  *   --verify-limit N 검증 예산(명시). `--pass v`에서 `--limit`과 함께 오면 이쪽이 이긴다.
  *   --paper <id>     논문 1편 지정. 개념·검증 예산은 0이다(논문 지정에 D·V 대상이 딸려 오면 안 된다).
  */
-import type { PassMode } from "./pass-mode";
+import type { PassMode } from "./stage-mode";
 
 /** argv에서 `--name <value>`를 읽는다(값이 없으면 null). 러너의 나머지 플래그도 이 규약을 쓴다. */
 export function readFlag(argv: readonly string[], name: string): string | null {

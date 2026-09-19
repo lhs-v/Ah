@@ -65,7 +65,7 @@ export async function saveUserSection(
       // 다시 쓴 절은 어떤 Pass D 버전의 산출도 아니다. set에서 빼면 기존 LLM 값("d-old" 등)이
       // 남아 그 의미가 거짓이 된다.
       passDVersion: null,
-      // defaultNow()는 insert 전용 — upsert에서 손으로 채워야 실제로 갱신된다(ingest-pass-d.ts:121과
+      // defaultNow()는 insert 전용 — upsert에서 손으로 채워야 실제로 갱신된다(ingest-enrich.ts:121과
       // 같은 함정. set: values로 재사용되어 update 경로에도 실린다).
       updatedAt: now,
     };

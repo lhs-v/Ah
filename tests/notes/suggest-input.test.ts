@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { papers } from "@/db/schema";
 import { ingestPassA } from "@/notes/ingest-note";
-import { loadPassBInput } from "@/notes/pass-b-input";
+import { loadPassBInput } from "@/notes/suggest-input";
 import { buildSectionsDigest } from "@/notes/prompts";
 import { parsePassAOutput } from "@/notes/types";
 

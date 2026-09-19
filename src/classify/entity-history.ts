@@ -111,7 +111,7 @@ export async function loadEntityHistory(
   const [rows, sectionEntry, links] = await Promise.all([
     // 2차 키 sectionKey가 필수다: 인입이 엔티티 단위 한 트랜잭션에서 절마다 insert하고
     // defaultNow()는 트랜잭션 시각이라, 같은 회차의 definition·usage 행은 **생산 DB에서도**
-    // createdAt이 정확히 같다(ingest-pass-d.ts:76). job-runs가 2차 키 없이 시드만 고친 것과 출처가
+    // createdAt이 정확히 같다(ingest-enrich.ts:76). job-runs가 2차 키 없이 시드만 고친 것과 출처가
     // 다르다 — 그쪽 동률은 PGlite 밀리초 해상도발 테스트 결함이고, 여기는 트랜잭션 의미론이라 매
     // 회차 생기는 사실이다. 엔티티 간 동률은 트랜잭션이 달라 사실상 없으니 sectionKey면 족하다.
     //

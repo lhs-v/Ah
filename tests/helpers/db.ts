@@ -25,12 +25,12 @@ export type TestDb = Awaited<ReturnType<typeof createTestDb>>;
  *
  * 여기 있는 이유: Pass D 게이트의 재료는 링크가 아니라 **링크 ∧ 노트**라
  * (`classify/enrich-targets.ts`의 `linkedEntities`), 개념·분야에 논문을 링크하는 시드는 노트도 함께
- * 심어야 그 논문이 게이트에 보인다. 그 요구가 네 파일(enrich-targets·ingest-pass-d·select-targets·
+ * 심어야 그 논문이 게이트에 보인다. 그 요구가 네 파일(enrich-targets·ingest-enrich·select-targets·
  * status-data)에 걸쳐 있어 각자 복제하는 대신 여기 한 벌을 둔다.
  *
  * ⚠ **발췌 본문이 의미를 갖는 테스트에는 쓰지 말 것.** 여기 sections는 비어 있어
  * `collectEnrichExcerpts`가 그 논문에서 뽑을 것이 없다(발췌 0건). 매칭·폴백을 검사하는 곳은
- * 각자 본문 있는 시드를 갖고 있다(tests/classify/enrich-excerpts.test.ts·tests/notes/run-pass-d.test.ts).
+ * 각자 본문 있는 시드를 갖고 있다(tests/classify/enrich-excerpts.test.ts·tests/notes/run-enrich.test.ts).
  */
 export async function seedMinimalNote(db: TestDb, paperId: string): Promise<void> {
   await db.insert(schema.paperNotes).values({
