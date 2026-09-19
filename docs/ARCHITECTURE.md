@@ -79,7 +79,7 @@
 ### E — 엔티티·렌즈 (개념·태스크·벤치마크·저자·기관이 페이지로 서는 곳)
 
 - **소유 코드**: src/classify 중 lens-queries(532)·entity-description·entity-history·section-edit |
-  화면: app/tasks·concepts·benchmarks·authors(목록+[slug]·AuthorLinkCards)·institutions(목록+[slug]·movement-graph 정적 SVG·trajectory-bars·alias-table)·inbox(1,016)·entity-sections-view 묶음(470)·entity-link-cards(EntityLinkCards — 벤치마크·저자 카드는 래퍼)·**EntityRefreshButton/entity-refresh-state/entity-refresh-client**(저자 전용이던 것을 kind 매개변수화 — AuthorRefreshButton·author-client는 래퍼로 존속, 저자 페이지 동작 바이트 동일)·lens-markdown
+  화면: app/tasks·concepts·benchmarks·authors(목록+[slug]·AuthorLinkCards)·institutions(목록+[slug]·movement-graph 정적 SVG·trajectory-bars·alias-table)·inbox(1,016)·review(목록 — 하이라이트·메모·AI 답변 회수 피드, R 상태 **읽기 전용** · nav 탭 없이 보조 진입 3곳, §5 P2)·entity-sections-view 묶음(470)·entity-link-cards(EntityLinkCards — 벤치마크·저자 카드는 래퍼)·**EntityRefreshButton/entity-refresh-state/entity-refresh-client**(저자 전용이던 것을 kind 매개변수화 — AuthorRefreshButton·author-client는 래퍼로 존속, 저자 페이지 동작 바이트 동일)·lens-markdown | 다음 행동 규칙 insights/paper-next-action(순수 — R 허브가 소비하고 `/inbox?paper=`·`/review?paper=`를 목적지로 부른다)
 - **소유 상태**: areas·tasks·methods·benchmarks·paper_* 링크·my_areas·task_area_map — 단 **쓰기는
   3경로가 전부 타 도메인**(C 시드·K 승인/절·사용자 편집 API) → E는 "상태의 주인이되 읽기 전용 화면".
 - **수출 경계**: lens-queries(M·O가 일부 소비)·엔티티 어휘(slug·aliases — K dedup이 소비)
@@ -294,6 +294,13 @@ T5 실측(러너 경유, 저자 refresh 1종씩): `--provider codex` **13.5s**(J
 1묶음 ≈ 38~62초 · 1프로필 ≈ 45~80초(claude, WebSearch). 이월: 스펙 §13 + 리뷰 잔여 5건 — rebuild 읽기가 tx 밖(호출자 tx 전제) ·
 movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관일 때 apply 가드 없음(API는 409로 막는다) ·
 /institutions "미귀속 표기" 절 페이지네이션 없음 · aliasRawParam 생산 소비자 0. **잔무 3건 반영(09-19)**: 재지정·되돌리기 별칭 조회 FOR UPDATE(러너 가드와 직렬화) · 승격 existing이 흡수 기관이면 흡수처 해소(`흡수 해소 n`) · 목록·이동 배치 정렬 코드유닛. 잔여 이월: 승격 `new`가 mergedInto를 단 신규 기관을 INSERT하면 별칭·원장이 그 흡수된 행을 가리킴(existing과 같은 처리 필요) · 기관 드롭다운(institution-labels)은 사람 목록이라 localeCompare 유지.
+
+### P2 — 개인 루프(2026-09-05 작업 · 2026-09-19 커밋)
+다른 세션이 09-05에 작업 트리에 남긴 미커밋 네 묶음을 감사·마무리해 커밋 5개로 정리(묶음 4 + 이 문서). 사이클이 아니라 **개인 연구 루프(읽기→하이라이트→분류→회수)의 배선 보강**이라 도메인 경계·소유권 변경은 없다.
+**A 기억 회수 `/review`** — src/review/review-feed(정렬 순수 함수)·review-data(loadReviewFeed)·app/review/page. 하이라이트·메모(highlights.comment)·AI 답변을 최신순 한 피드로 모으고 각 항목이 `/papers/{id}#hl-{id}`로 원문 복귀(?from에 `/review?paper=` 보존). **진입로 3곳뿐·nav 탭 없음**: 팔레트(api/palette)·홈 회수 인용(home/revisit-quote)·논문 다음 행동 — nav-tabs 규약 2(목적지당 nav 1곳)에 대한 **의식적 예외**로, /review는 정면 목적지가 아니라 다른 화면에서 파생되는 보조 회수로다. ⚠ 소유권 표의 "highlights·answers = R만 · 완전 봉인"을 R 밖에서 읽는 둘째 경로(첫째는 insights/cross-attention) — 읽기 전용·로더 1곳(loadReviewFeed)으로 묶어 두었다.
+**B 논문 다음 행동** — insights/paper-next-action(순수 규칙: 복구→분류→이어읽기→회수→탐색 5단 우선순위)·app/papers/[id]/paper-next-action(클라 — localStorage 진행률로 서버 초기값을 덮어씀)·reader-shell의 `?resume=1` 스크롤 복원(`#hl-` 딥링크가 있으면 그쪽이 우선). **"이어 읽기" 라벨은 이제 두 곳**(library-progress 홈 배너 · 다음 행동 버튼) — 문구를 바꾸면 둘 다 바꾼다.
+**C 인박스 논문 필터** — app/inbox/inbox-filter(`?paper=` 순수 필터)·page·inbox-client. 그룹 라벨(운영·코퍼스 처리 / 개인 연구 작업)이 섹션마다 반복되던 것을 섹션을 그룹 순서로 모아 **그룹당 1회**로 고쳤다(그룹 안 상대 순서는 불변 — 미매핑·진화 제안·재개 대기 / 미분류 논문·정리 노트 제안). 필터 상태엔 "전체 인박스 보기" 해제 링크(?from 보존)와 빈 그룹 라벨 생략.
+**D 그래프 모드 카피** — graph/mode-copy(GRAPH_MODE_COPY 단일 원천)·세그먼트 아래 모드 설명 1줄. 하단 힌트는 카드 호버 강조와 허브 열기를 **둘 다** 싣는다(교체가 아니라 병기 — 호버 강조 동작이 살아 있으므로). 테스트 2141→**2146**(신규 5 — review-data PGlite 2·inbox-client-render 3) · tsc 0 · 마이그레이션 0.
 
 ### G — 성장 관측 (카운터만 지금·전환은 임계 도달 시)
 G1 /status에 이력·인박스 행수 노출(임계 감시를 화면으로 — S에 편입 가능) · G2 payload paperId 승격은
