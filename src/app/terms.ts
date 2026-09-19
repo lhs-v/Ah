@@ -34,6 +34,7 @@ export const TERM = {
   venueConfirm: { en: "Venue Confirm", ko: "게재처 확정" },
   // G-3 3라운드: 홈 우측 추천 블록명(구 관측 일지 "다음 읽기" 행의 승격형).
   nextRead: { en: "Next Read", ko: "다음 읽기" },
+  review: { en: "Review", ko: "기억 회수" },
 } as const;
 
 export type TermKey = keyof typeof TERM;

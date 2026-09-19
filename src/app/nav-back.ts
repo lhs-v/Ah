@@ -20,6 +20,7 @@ const ALLOWED_PREFIXES = [
   "/benchmarks", // 벤치마크 플랜 Task 6 — 상세발 ?from이 여기 없으면 withFrom에서 조용히 탈락한다
   "/venues",
   "/inbox",
+  "/review",
   "/reconcile",
   "/gaps",
   "/authors",
@@ -65,6 +66,7 @@ export function backLabel(target: string): string {
     "/benchmarks": "benchmarks",
     "/venues": "venues",
     "/inbox": "inbox",
+    "/review": "review",
     "/reconcile": "citationReview",
     "/gaps": "gaps",
     "/authors": "authors",

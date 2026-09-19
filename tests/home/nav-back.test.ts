@@ -13,6 +13,7 @@ describe("isInternalFrom", () => {
     expect(isInternalFrom("/benchmarks/aime-2024")).toBe(true);
     expect(isInternalFrom("/")).toBe(true);
     expect(isInternalFrom("/graph?mode=venue&h=2019")).toBe(true);
+    expect(isInternalFrom("/review?paper=p1")).toBe(true);
   });
   it("외부 URL·스킴 상대·미지 경로를 거부한다(주입 방지)", () => {
     expect(isInternalFrom("https://evil.example")).toBe(false);
@@ -39,6 +40,9 @@ describe("withFrom", () => {
   it("해시(#hl-…)는 쿼리 뒤로 보존한다", () => {
     expect(withFrom("/papers/p1#hl-h1", "/")).toBe("/papers/p1?from=%2F#hl-h1");
   });
+  it("복습 화면을 원문에서 돌아올 컨텍스트로 보존한다", () => {
+    expect(withFrom("/papers/p1#hl-h1", "/review?paper=p1")).toBe("/papers/p1?from=%2Freview%3Fpaper%3Dp1#hl-h1");
+  });
   it("무효 current면 원본 href 그대로", () => {
     expect(withFrom("/papers/p1", "https://evil.example")).toBe("/papers/p1");
   });
@@ -64,6 +68,7 @@ describe("backLabel", () => {
     expect(backLabel("/papers/p1")).toBe("← Paper");
     expect(backLabel("/reconcile")).toBe("← Citation Review");
     expect(backLabel("/benchmarks/aime-2024")).toBe("← Benchmarks");
+    expect(backLabel("/review?paper=p1")).toBe("← Review");
   });
 });
 

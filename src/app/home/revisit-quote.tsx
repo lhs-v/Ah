@@ -31,6 +31,9 @@ export default function RevisitQuote({ revisit }: { revisit: RevisitItem | null 
           — {revisit.paperTitle} · p.{revisit.page} →
         </Link>
       </figcaption>
+      <Link href={withFrom("/review", "/")} style={{ color: "var(--link)", fontSize: 11, textDecoration: "none" }}>
+        기억 회수에서 더 보기 →
+      </Link>
     </figure>
   );
 }

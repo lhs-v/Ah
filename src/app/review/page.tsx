@@ -1,0 +1,85 @@
+import Link from "next/link";
+import { db } from "@/db/client";
+import { backLabel, backTarget, withFrom } from "@/app/nav-back";
+import { NAV_TAB_HREFS } from "@/app/nav-tabs";
+import { tFull } from "@/app/terms";
+import { loadReviewFeed } from "@/review/review-data";
+
+export const dynamic = "force-dynamic";
+
+const COLOR: Record<string, string> = {
+  yellow: "#ffe14d",
+  green: "#8ff08a",
+  pink: "#ff9ecf",
+  blue: "#8fc4ff",
+};
+
+function currentPath(paperId: string | null): string {
+  return paperId ? `/review?paper=${encodeURIComponent(paperId)}` : "/review";
+}
+
+export default async function ReviewPage(props: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
+  const searchParams = props.searchParams ? await props.searchParams : {};
+  const paperId = typeof searchParams.paper === "string" ? searchParams.paper : null;
+  const from = backTarget(searchParams.from, "/");
+  const items = await loadReviewFeed(db, { paperId, limit: 48 });
+  const selfPath = currentPath(paperId);
+
+  return (
+    <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
+      {!NAV_TAB_HREFS.includes(from) && (
+        <p style={{ marginTop: 0, fontSize: 13 }}>
+          <Link href={from} style={{ color: "var(--link)" }}>{backLabel(from)}</Link>
+        </p>
+      )}
+      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <div>
+          <h1 style={{ margin: 0 }}>{tFull("review")}</h1>
+          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--muted)" }}>
+            남겨둔 하이라이트와 메모를 다시 보고, 필요하면 원문으로 돌아갑니다.
+          </p>
+        </div>
+        {paperId && <Link href={withFrom("/review", selfPath)} style={{ color: "var(--link)", fontSize: 12 }}>전체 기억 보기 →</Link>}
+      </div>
+
+      {items.length === 0 ? (
+        <p style={{ marginTop: 28, color: "var(--muted)" }}>
+          아직 회수할 하이라이트가 없습니다. 원문에서 문장을 드래그해 하이라이트를 남겨 보세요.
+        </p>
+      ) : (
+        <ol style={{ listStyle: "none", margin: "24px 0 0", padding: 0, display: "flex", flexDirection: "column", gap: 12 }}>
+          {items.map((item) => (
+            <li key={item.id} style={{ borderLeft: `3px solid ${COLOR[item.color] ?? COLOR.yellow}`, background: "var(--surface)", borderRadius: 6, padding: "12px 14px" }}>
+              <blockquote style={{ margin: 0, fontSize: 15, lineHeight: 1.65, color: "var(--text)" }}>
+                “{item.selectedText}”
+              </blockquote>
+              <div style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", marginTop: 8, fontSize: 12 }}>
+                <Link href={withFrom(`/papers/${item.paperId}#hl-${item.id}`, selfPath)} style={{ color: "var(--link)", textDecoration: "none" }}>
+                  {item.paperTitle} · p.{item.page} · 본문에서 보기 →
+                </Link>
+                <span style={{ color: "var(--muted)" }}>{item.createdAt.toISOString().slice(0, 10)}</span>
+              </div>
+              {item.comment && (
+                <div style={{ marginTop: 10, padding: "8px 10px", borderRadius: 5, background: "rgba(0,0,0,.14)", color: "var(--text)", fontSize: 13, lineHeight: 1.55 }}>
+                  <span style={{ color: "var(--muted)", fontSize: 11, marginRight: 6 }}>내 메모</span>{item.comment}
+                </div>
+              )}
+              {item.answers.length > 0 && (
+                <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+                  {item.answers.map((answer) => (
+                    <div key={answer.id} style={{ padding: "8px 10px", borderRadius: 5, background: "rgba(93,192,168,.08)", fontSize: 13, lineHeight: 1.55 }}>
+                      <div style={{ color: "var(--muted)", fontSize: 11, marginBottom: 3 }}>
+                        {answer.question === "[해설]" ? "AI 해설" : "AI 질문"} · {answer.provider}/{answer.model}
+                      </div>
+                      <div style={{ whiteSpace: "pre-wrap" }}>{answer.answer}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </main>
+  );
+}

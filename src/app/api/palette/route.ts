@@ -174,6 +174,7 @@ export async function GET() {
     { label: t("inbox"), href: "/inbox", keywords: "inbox 인박스 분류 트리아지" },
     { label: t("venueConfirm"), href: "/venues/confirm", keywords: "venues confirm 게재처 확정 정본" },
     { label: t("status"), href: "/status", keywords: "status 상태 운영 상태 자동화 작업 신선도 스케줄 job 러너" },
+    { label: t("review"), href: "/review", keywords: "review 리뷰 기억 회수 하이라이트 메모 복습" },
   ];
   for (const pg of pages) {
     items.push({
