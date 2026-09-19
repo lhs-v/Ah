@@ -5,8 +5,8 @@
  */
 import { describe, it, expect } from "vitest";
 import {
-  entityRefreshState, AMBIGUOUS_BLOCKED_TEXT, MERGED_BLOCKED_TEXT, NO_PROFILE_PENDING_TEXT,
-  REFRESH_PENDING_HINT, type EntityRefreshInput,
+  entityRefreshState, AMBIGUOUS_BLOCKED_TEXT, INITIAL_PROFILE_FAILED_TEXT, MERGED_BLOCKED_TEXT,
+  NO_PROFILE_PENDING_TEXT, REFRESH_PENDING_HINT, type EntityRefreshInput,
 } from "@/app/entity-refresh-state";
 import { authorRefreshState } from "@/app/authors/author-refresh-state";
 
@@ -40,6 +40,15 @@ describe("entityRefreshState — kind 축", () => {
     expect(entityRefreshState({ ...base, profileRefreshRequestedAt: at, runnerActiveSinceRequest: true }, fmt).state).toBe("running");
     expect(entityRefreshState({ ...base, profileRefreshRequestedAt: at, policyVerifyLimit: 0 }, fmt).state === "requested").toBe(true);
     expect(entityRefreshState({ ...base, latestReview: { createdAt: at, action: "no_change", reason: "x" } }, fmt).state).toBe("done");
+  });
+  // 최초 프로필 3회 실패는 기다려도 안 풀린다(initial 버킷 술어가 attempts<3) — 상태기가 버튼을 연다.
+  it("institution: checked null ∧ attempts 소진은 '최초 검증 대기'보다 앞서 버튼을 연다", () => {
+    const stuck = entityRefreshState({ ...base, checkedAt: null, verifyAttempts: 3 }, fmt);
+    expect(stuck).toEqual({ state: "idle", text: INITIAL_PROFILE_FAILED_TEXT, canRequest: true });
+    expect(stuck.text).not.toBe(NO_PROFILE_PENDING_TEXT); // 안내문("기다리면 된다")이 겹치지 않는다
+    // 저자는 이 갈래가 없다 — 재검증이 탈출구라 최초 대기 그대로다(저자 테스트 무변의 근거).
+    expect(entityRefreshState({ ...base, kind: "author", checkedAt: null, verifyAttempts: 3 }, fmt))
+      .toEqual({ state: "idle", text: NO_PROFILE_PENDING_TEXT, canRequest: false });
   });
   it("최초 대기 안내문은 kind별로 다른 말을 한다(저자는 정체성, 기관은 프로필)", () => {
     expect(REFRESH_PENDING_HINT.author).toContain("정체성");

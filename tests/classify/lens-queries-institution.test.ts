@@ -185,6 +185,7 @@ describe("orphanAliases — 미귀속 표기(institution_id IS NULL · §8 보�
     expect(rows.find((r) => r.raw === "Some Lab, Inc.")!.attemptsExhausted).toBe(true);
     expect(rows.find((r) => r.raw === "Fresh Lab")!.attemptsExhausted).toBe(false);
     expect(rows.map((r) => r.raw)).not.toContain("Google Brain"); // 귀속된 행은 기관별 표의 몫
+    expect(rows.map((r) => r.institutionId)).toEqual([null, null, null]); // 재시도 버튼 술어의 재료(§8 — 미귀속 전량)
   });
 
   it("원장 최신 행이 있으면 되돌리기 가능 — 기관별 표와 **같은 술어**", async () => {

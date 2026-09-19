@@ -2,8 +2,10 @@
  * POST/DELETE /api/institutions/[id]/refresh — 기관 프로필 갱신 요청(기관 스펙 §6 표 1행).
  * 저자 refresh(tests/api/author-refresh.test.ts) 동형: 버튼 = 플래그(profile_refresh_requested_at) +
  * runNowRequested true + attempts 0. 409 둘: 흡수된 기관(merged_into_id not null — select 버킷 2·3이
- * 아예 제외한다) · 최초 프로필 대기(profile_checked_at null — refresh 가드 UPDATE 술어가
+ * 아예 제외한다) · 최초 프로필 대기(profile_checked_at null ∧ attempts 여유 — refresh 가드 UPDATE 술어가
  * `profile_refresh_requested_at is not null`이라 세워 봐야 initial 버킷이 먼저 집는다).
+ * 세 번째 갈래(checked null ∧ attempts 소진)는 409가 아니라 **리셋 탈출구**다 — attempts 0 + runNow만,
+ * 플래그는 세우지 않는다(initial 버킷이 재선정한다).
  * 순서는 **흡수 먼저**(D8) — 흡수된 기관은 profile_checked_at을 세울 길 자체가 없어 "최초 대기"가 오도한다.
  */
 import { describe, it, expect } from "vitest";
@@ -55,12 +57,26 @@ describe("requestInstitutionRefresh — 버튼 = 플래그 + runNowRequested", (
     expect((await requestInstitutionRefresh(db, merged.id) as { error: string }).error).toBe(MERGED_BLOCKED_ERROR);
   });
 
-  it("profile_checked_at이 null이면 409 '최초 프로필 대기' — 플래그·정책 모두 무쓰기", async () => {
+  it("profile_checked_at이 null이고 attempts가 남았으면 409 '최초 프로필 대기' — 플래그·정책 모두 무쓰기", async () => {
     const db = await createTestDb();
-    const i = await seedInst(db, { checked: null });
+    const i = await seedInst(db, { checked: null, attempts: 2 });
     expect(await requestInstitutionRefresh(db, i.id)).toEqual({ ok: false, status: 409, error: PROFILE_PENDING_ERROR });
     expect((await instRow(db, i.id)).profileRefreshRequestedAt).toBeNull();
+    expect((await instRow(db, i.id)).verifyAttempts).toBe(2); // 대기 중엔 카운터도 안 건드린다
     expect(await policyRow(db)).toBeUndefined();
+  });
+
+  // 최초 프로필이 상한까지 실패하면 initial 버킷 술어(attempts<3)가 영영 안 집는다 — 버튼이 유일한 탈출구다(§5.6).
+  it("checked null ∧ attempts 소진이면 409 대신 리셋 — attempts 0·runNow true·플래그는 세우지 않는다", async () => {
+    const db = await createTestDb();
+    const i = await seedInst(db, { checked: null, attempts: 3 });
+    expect(await requestInstitutionRefresh(db, i.id)).toEqual({ ok: true, policyVerifyLimit: 0, warning: VERIFY_BUDGET_ZERO_WARNING });
+    const row = await instRow(db, i.id);
+    expect(row.verifyAttempts).toBe(0);
+    expect(row.profileCheckedAt).toBeNull();
+    // 플래그를 세우면 refresh 버킷(checked NOT NULL)엔 안 잡히면서 화면만 "요청됨"이 된다 — 재선정은 initial의 몫.
+    expect(row.profileRefreshRequestedAt).toBeNull();
+    expect((await policyRow(db)).runNowRequested).toBe(true);
   });
 
   it("정상: requested_at 세팅·verify_attempts 0 리셋·runNowRequested true·예산 0이면 warning", async () => {

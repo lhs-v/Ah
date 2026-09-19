@@ -63,11 +63,11 @@ const detail: InstitutionDetail = {
   areaMeta: { llm: { name: "LLM", hue: "#7aa2f7", position: 1 } },
   aliases: [
     {
-      raw: "Google Brain", source: "rule", layer: "author_affiliation", decidedAt: at, verifyAttempts: 0,
+      raw: "Google Brain", institutionId: INST_ID, source: "rule", layer: "author_affiliation", decidedAt: at, verifyAttempts: 0,
       attemptsExhausted: false, latestRevision: null, canRevert: false,
     },
     {
-      raw: "DeepMind", source: "pending", layer: "paper_org", decidedAt: null, verifyAttempts: 3,
+      raw: "DeepMind", institutionId: INST_ID, source: "pending", layer: "paper_org", decidedAt: null, verifyAttempts: 3,
       attemptsExhausted: true,
       latestRevision: { id: "00000000-0000-4000-8000-0000000000r1", action: "reassign", actor: "user", reason: "재지정", createdAt: at, revertedById: null },
       canRevert: true,
@@ -173,6 +173,8 @@ describe("AliasTable — ⑨", () => {
     expect(html).toContain("규칙"); // source 라벨
     expect(html).toContain("새 기관…");
     expect(html).toContain("3회 실패 — 재시도");
+    // 귀속된 행(institutionId 있음)은 pending일 때만 재시도 — 여기선 DeepMind 배지 1 + 그 행 버튼 1뿐이다.
+    expect((html.match(/재시도/g) ?? []).length).toBe(2);
     expect((html.match(/되돌리기/g) ?? []).length).toBe(1); // canRevert 행만
   });
   it("0행이면 표 없이 안내 한 줄", () => {
@@ -187,21 +189,23 @@ describe("AliasTable — ⑨", () => {
 describe("미귀속 표기 — AliasTable 재사용", () => {
   const orphans: InstitutionDetail["aliases"] = [
     {
-      raw: "Fresh Lab", source: "pending", layer: "author_affiliation", decidedAt: null, verifyAttempts: 0,
+      raw: "Fresh Lab", institutionId: null, source: "pending", layer: "author_affiliation", decidedAt: null, verifyAttempts: 0,
       attemptsExhausted: false, latestRevision: null, canRevert: false,
     },
     {
-      raw: "Independent Researcher", source: "llm", layer: "author_affiliation", decidedAt: at, verifyAttempts: 0,
+      raw: "Independent Researcher", institutionId: null, source: "llm", layer: "author_affiliation", decidedAt: at, verifyAttempts: 0,
       attemptsExhausted: false,
       latestRevision: { id: "00000000-0000-4000-8000-0000000000r2", action: "skip", actor: "llm", reason: "기관 아님", createdAt: at, revertedById: null },
       canRevert: true,
     },
   ];
-  it("pending은 재시도·배지, 원장 행 있는 skip은 되돌리기 — 재지정 select는 둘 다", () => {
+  // 재시도 버튼은 pending뿐 아니라 **미귀속 전량**에 선다: "기관 아님"(llm·institution_id null) 판정도
+  // 다시 물을 진입점이 있어야 절 설명문("다음 승격 회차로 되돌릴 수 있습니다")이 사실이 된다.
+  it("미귀속 행은 둘 다 재시도, 원장 행 있는 skip은 되돌리기 — 재지정 select는 둘 다", () => {
     const html = render(<AliasTable rows={orphans} institutions={[{ institutionId: "g", name: "Google" }]} />);
     expect(html).toContain("Fresh Lab");
     expect(html).toContain("Independent Researcher");
-    expect((html.match(/재시도/g) ?? []).length).toBe(1); // pending 행만
+    expect((html.match(/재시도/g) ?? []).length).toBe(2); // pending + "기관 아님" 둘 다
     expect((html.match(/되돌리기/g) ?? []).length).toBe(1); // canRevert 행만
     expect((html.match(/재지정…/g) ?? []).length).toBe(2); // 두 행 다 재지정 가능
     expect(html).toContain("자동 처리 대기");

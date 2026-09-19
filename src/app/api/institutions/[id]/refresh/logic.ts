@@ -5,15 +5,23 @@
  *
  * 검증 순서: uuid(400) → 존재(404) → merged_into_id IS NULL(409 — 흡수된 기관은 §5.2 버킷 2·3 술어가
  * 아예 제외한다: 플래그를 세워도 영원히 안 집힌다. 탈출구는 흡수처 기관의 갱신 버튼이다) →
- * profile_checked_at NOT NULL(409 — 최초 프로필이 아직이면 initial 버킷의 몫이다).
+ * profile_checked_at NULL 갈래 둘.
  * **흡수를 먼저** 보는 이유(D8): 흡수된 기관은 checked_at을 세울 경로 자체가 없어 "최초 대기" 안내가
  * "기다리면 된다"는 거짓을 말한다.
+ *
+ * checked_at이 NULL일 때(최초 프로필 전):
+ *   - attempts < 상한 → 409(기다리면 initial 버킷이 집는다 — 버튼이 할 일이 없다)
+ *   - attempts ≥ 상한 → **리셋 탈출구**(§5.6): initial 버킷 술어가 `verify_attempts < 상한`이라 파싱 실패 3연속이면
+ *     SQL 없이는 영원히 안 집힌다(저자의 reverify·별칭의 repromote에 해당하는 경로가 기관 프로필엔 없었다).
+ *     verify_attempts = 0 + runNowRequested만 세운다 — `profile_refresh_requested_at`은 **세우지 않는다**:
+ *     checked_at이 NULL인 채 플래그만 서면 refresh 버킷(checked NOT NULL 술어)엔 안 잡히고 화면만 "요청됨"으로
+ *     거짓말한다. 재선정은 initial 버킷의 몫이다.
  *
  * 트랜잭션: profile_refresh_requested_at = now · verify_attempts = 0(3회 실패 뒤 버튼이 리셋 — §5.6) ·
  * updatePolicy({ runNowRequested: true })(정책 API "true로만" 규칙 — 저자 refresh와 같은 명시 예외).
  */
 import { eq } from "drizzle-orm";
-import { institutions } from "@/db/schema";
+import { INSTITUTION_VERIFY_MAX_ATTEMPTS, institutions } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
 import { updatePolicy } from "@/notes/policy-store";
@@ -28,7 +36,15 @@ export async function requestInstitutionRefresh(db: Db, institutionId: string): 
   const row = await loadInstitution(db, institutionId);
   if (row == null) return { ok: false, status: 404, error: ENTITY_NOT_FOUND.institution };
   if (row.mergedIntoId != null) return { ok: false, status: 409, error: MERGED_BLOCKED_ERROR };
-  if (row.profileCheckedAt == null) return { ok: false, status: 409, error: PROFILE_PENDING_ERROR };
+  if (row.profileCheckedAt == null) {
+    if (row.verifyAttempts < INSTITUTION_VERIFY_MAX_ATTEMPTS) return { ok: false, status: 409, error: PROFILE_PENDING_ERROR };
+    // 최초 프로필 소진 탈출구 — attempts만 0으로(플래그는 세우지 않는다: initial 버킷이 재선정한다).
+    const reset = await db.transaction(async (tx) => {
+      await tx.update(institutions).set({ verifyAttempts: 0 }).where(eq(institutions.id, institutionId));
+      return updatePolicy(tx, { runNowRequested: true });
+    });
+    return runNowResponse(reset);
+  }
 
   // 플래그와 runNow가 한 트랜잭션(저자 refresh:41 근거) — 둘 중 하나만 남으면 "죽어 보이는 버튼"이다.
   const policy = await db.transaction(async (tx) => {

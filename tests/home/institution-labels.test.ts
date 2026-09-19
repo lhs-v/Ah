@@ -6,7 +6,8 @@ import {
 import type { InstitutionAliasRow } from "@/classify/lens-queries";
 
 const row = (over: Partial<InstitutionAliasRow> = {}): InstitutionAliasRow => ({
-  raw: "Google Brain", source: "rule", layer: "author_affiliation", decidedAt: null, verifyAttempts: 0,
+  raw: "Google Brain", institutionId: "00000000-0000-4000-8000-0000000000d1", source: "rule",
+  layer: "author_affiliation", decidedAt: null, verifyAttempts: 0,
   attemptsExhausted: false, latestRevision: null, canRevert: false, ...over,
 });
 

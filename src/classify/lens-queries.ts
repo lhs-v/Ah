@@ -918,6 +918,9 @@ export type InstitutionMoveRow = {
 
 export type InstitutionAliasRow = {
   raw: string;
+  /** 귀속된 기관(없으면 null) — 화면이 "미귀속 행"을 알아본다: 재시도(repromote) 버튼이 pending뿐 아니라
+   *  "기관 아님"(llm·null)·되돌려 미귀속이 된(manual·null) 행에도 서야 다시 물을 진입점이 생긴다. */
+  institutionId: string | null;
   source: (typeof institutionAliases.$inferSelect)["source"];
   layer: (typeof institutionAliases.$inferSelect)["layer"];
   decidedAt: Date | null;
@@ -967,7 +970,7 @@ async function decorateAliasRows(
   return aliasRows.map((a) => {
     const latest = latestByRaw.get(a.raw) ?? null;
     return {
-      raw: a.raw, source: a.source, layer: a.layer, decidedAt: a.decidedAt, verifyAttempts: a.verifyAttempts,
+      raw: a.raw, institutionId: a.institutionId, source: a.source, layer: a.layer, decidedAt: a.decidedAt, verifyAttempts: a.verifyAttempts,
       attemptsExhausted: a.verifyAttempts >= INSTITUTION_VERIFY_MAX_ATTEMPTS,
       latestRevision: latest && { id: latest.id, action: latest.action, actor: latest.actor, reason: latest.reason, createdAt: latest.createdAt, revertedById: latest.revertedById },
       // 되돌리기는 **최신 행 하나**만(§3.3) — 이미 되돌린 행과 revert 행 자신은 제외(D8: API 409와 같은 술어).

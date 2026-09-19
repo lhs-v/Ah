@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { db } from "@/db/client";
 import { asc, isNull } from "drizzle-orm";
-import { institutions } from "@/db/schema";
+import { INSTITUTION_VERIFY_MAX_ATTEMPTS, institutions } from "@/db/schema";
 import { institutionAliasSummary, institutionList, orphanAliases } from "@/classify/lens-queries";
 import { collapseToParent, institutionMovements } from "@/institutions/movement";
 import { tFull } from "@/app/terms";
@@ -52,7 +52,8 @@ export default async function InstitutionsPage(props: { searchParams: Promise<{ 
       {/* 프로필 마커 — 승격·검증 회차의 진행이 목록에서 보인다(/authors ProfileAuthorTable과 같은 어휘). */}
       {r.profileCheckedAt == null && <span style={{ ...muted, fontSize: 11 }}>프로필 없음</span>}
       {r.refreshRequestedAt && <span style={{ fontSize: 11, color: "var(--accent-teal)" }}>● 갱신 요청됨</span>}
-      {r.verifyAttempts >= 3 && <span style={{ fontSize: 11, color: "var(--err)" }}>3회 실패</span>}
+      {/* 상한은 schema 한 원천(D21) — 서버 컴포넌트라 값 import이 허용된다(클라 번들인 institution-labels와 다름). */}
+      {r.verifyAttempts >= INSTITUTION_VERIFY_MAX_ATTEMPTS && <span style={{ fontSize: 11, color: "var(--err)" }}>3회 실패</span>}
     </div>
   );
 
@@ -100,8 +101,9 @@ export default async function InstitutionsPage(props: { searchParams: Promise<{ 
 
       {/* 미귀속 표기(institution_id IS NULL) — 기관별 별칭 표는 기관 문맥이라 승격 대기·"기관 아님" 행이 갈 곳이
           없다(§11 운영 "별칭 표에서 훑어보기"를 화면이 닫는 자리 — 코디네이터 판정, 스펙 §8 보강).
-          표 컴포넌트는 상세 ⑨와 **같은 AliasTable**이다: 행이 기관 문맥을 들고 있지 않아(InstitutionAliasRow에
-          institution_id가 없다) 그대로 재사용된다 — 재지정 select·되돌리기·재시도가 같은 술어로 선다.
+          표 컴포넌트는 상세 ⑨와 **같은 AliasTable**이다 — 재지정 select·되돌리기·재시도가 같은 술어로 선다.
+          행이 든 institutionId(null이면 미귀속)로 재시도 버튼이 갈린다: 이 절의 행은 전부 null이라 "기관 아님"·
+          되돌려 미귀속이 된 행에도 버튼이 서고, 상세 ⑨의 행은 전부 귀속이라 pending 조건만 남아 표시가 무변이다.
           0행이면 절째 생략 — 빈 틀은 정보가 없다(EntityLinkCards와 같은 판단). */}
       {orphans.length > 0 && (
         <section style={{ marginTop: 20 }}>

@@ -13,7 +13,10 @@ import { fmtAbs } from "@/app/format-time";
 //   재지정: 기존 기관 select 또는 "새 기관…"(이름 + 상위 slug) → PATCH. 서버가 원장 행·재구축까지 한 트랜잭션.
 //   되돌리기: 최신 원장 행 1개(canRevert — 되돌린 행·revert 행은 서버가 먼저 닫는다, D8)·window.confirm 1회
 //            (author-identity-controls.tsx:59 관례 — 원장 행이 남는 사용자 명시 행위).
-//   재시도: pending(특히 3회 소진) 행을 다음 승격 회차 큐로 되돌린다.
+//   재시도: pending(특히 3회 소진) 행 **또는 미귀속 행(institution_id IS NULL)**을 다음 승격 회차 큐로 되돌린다.
+//          미귀속에는 "기관 아님"(llm·null) 판정과 되돌려 미귀속이 된(manual·null) 행이 들어온다 — 이 둘은
+//          pending이 아니라서 조건이 source뿐이면 다시 물을 진입점이 아예 없었다(/institutions 미귀속 절의
+//          "다음 승격 회차로 되돌릴 수 있습니다"가 거짓이 된다).
 // 실패는 throw가 아니라 **행 옆 인라인 문구**(클라 래퍼 계약), 성공은 router.refresh()(section-editor 관례).
 
 const smallBtn: React.CSSProperties = {
@@ -94,7 +97,7 @@ function AliasRow(props: { row: InstitutionAliasRow; options: { value: string; l
           )}
           <button onClick={apply} disabled={busy || target === ""} style={smallBtn}>적용</button>
           {row.canRevert && <button onClick={revert} disabled={busy} style={smallBtn}>되돌리기</button>}
-          {row.source === "pending" && (
+          {(row.source === "pending" || row.institutionId == null) && (
             <button onClick={() => void run(() => repromoteAliases([row.raw]))} disabled={busy} style={smallBtn}>재시도</button>
           )}
           {error && <span style={{ fontSize: 12, color: "var(--err)" }}>{error}</span>}

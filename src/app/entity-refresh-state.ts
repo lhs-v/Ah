@@ -43,6 +43,11 @@ export const AMBIGUOUS_BLOCKED_TEXT = "정체성 미확정 — 갱신 불가(S2 
 export const MERGED_BLOCKED_TEXT = "흡수된 기관 — 갱신 불가(흡수처에서 갱신)";
 /** 최초 검증 전 idle 문구(두 kind 공용) — 버튼 안내문 노출이 이 문자열과 같은지로 갈린다. */
 export const NO_PROFILE_PENDING_TEXT = "아직 프로필 없음 · 최초 검증 대기";
+/** 기관 전용 — 최초 프로필이 상한까지 실패한 좌초 상태(§5.6 탈출구). "기다리면 된다"가 거짓이 되는 자리라
+ *  NO_PROFILE_PENDING_TEXT보다 **앞서** 판정하고 버튼을 연다(POST refresh가 attempts를 0으로 되돌려
+ *  initial 버킷이 다시 집게 한다 — API refresh/logic.ts의 checked null ∧ 소진 갈래와 한 쌍).
+ *  저자는 이 갈래가 없다: 정체성 재검증(reverify)이 이미 탈출구다. */
+export const INITIAL_PROFILE_FAILED_TEXT = "최초 프로필 3회 실패 — 다시 시도";
 /** 최초 대기 안내문 — 차단 문구와 **다른 말**이라 겹치면 안 된다(버튼이 하나만 고른다). */
 export const REFRESH_PENDING_HINT: Record<RefreshKind, string> = {
   author: "검증기가 정체성을 확인한 뒤 갱신할 수 있습니다",
@@ -65,6 +70,11 @@ export function entityRefreshState(i: EntityRefreshInput, fmt: (d: Date) => stri
     const r = i.latestReview;
     if (r.action === "no_change") return { state: "done", text: `변화 없음 · ${fmt(r.createdAt)}`, reason: null, canRequest: true };
     return { state: "done", text: `마지막 프로필 갱신 ${fmt(r.createdAt)}`, reason: r.reason, canRequest: true };
+  }
+  // 기관 좌초 탈출구(§5.6) — 최초 프로필 대기 문구보다 **앞**이다: 3회 실패면 기다려도 initial 버킷이
+  // 다시 집지 않는다(술어가 attempts<3). D27 예외로 여기 3은 리터럴(이 모듈은 클라 번들 — schema 값 import 금지).
+  if (i.kind === "institution" && i.checkedAt == null && i.verifyAttempts >= 3) {
+    return { state: "idle", text: INITIAL_PROFILE_FAILED_TEXT, canRequest: true };
   }
   if (i.checkedAt == null) return { state: "idle", text: NO_PROFILE_PENDING_TEXT, canRequest: false };
   return { state: "idle", text: "아직 프로필 없음", canRequest: true };
