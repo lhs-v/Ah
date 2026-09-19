@@ -7,7 +7,7 @@ import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { papers, ingestJobs } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { requeueNeedsReview } from "@/ingest/requeue-review";
+import { requeueMetadata, requeueNeedsReview } from "@/ingest/requeue-review";
 
 describe("requeueNeedsReview", () => {
   it("arxivId를 저장하고 metadata 잡을 새로 인큐(status processing 복원)", async () => {
@@ -81,5 +81,71 @@ describe("requeueNeedsReview", () => {
   it("존재하지 않는 paperId면 false", async () => {
     const db = await createTestDb();
     expect(await requeueNeedsReview(db, "00000000-0000-0000-0000-000000000000", "2401.0")).toBe(false);
+  });
+});
+
+describe("requeueMetadata — override 모드(§4.B [다른 논문])", () => {
+  it("ready 논문도 재큐잉한다 — arxivId 저장·status processing 복원·래치 설정", async () => {
+    const db = await createTestDb();
+    const [paper] = await db
+      .insert(papers)
+      .values({
+        status: "ready", pdfPath: "/x.pdf", title: "엉뚱한 논문",
+        arxivId: null, metaSource: "title_match", metaConfirmedAt: null,
+      })
+      .returning();
+    // ready 논문은 metadata 잡이 done으로 남아 있다(체인 완주).
+    await db.insert(ingestJobs).values({ paperId: paper.id, step: "metadata", status: "done" });
+
+    const ok = await requeueMetadata(db, paper.id, "2401.00001", { override: true });
+    expect(ok).toBe(true);
+
+    const [p] = await db.select().from(papers).where(eq(papers.id, paper.id));
+    expect(p.arxivId).toBe("2401.00001");
+    expect(p.status).toBe("processing");
+    expect(p.metaSource).toBe("manual");       // 래치 ①
+    expect(p.metaConfirmedAt).toBeNull();      // 래치 ②
+
+    const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.paperId, paper.id));
+    expect(jobs.filter((j) => j.step === "metadata" && j.status === "pending")).toHaveLength(1);
+  });
+
+  it("확인 끝난 논문을 override하면 확인 시각이 지워진다(다시 사람 손을 탄 메타)", async () => {
+    const db = await createTestDb();
+    const [paper] = await db
+      .insert(papers)
+      .values({ status: "ready", metaSource: "title_match", metaConfirmedAt: new Date() })
+      .returning();
+    await requeueMetadata(db, paper.id, "2401.00002", { override: true });
+    const [p] = await db.select().from(papers).where(eq(papers.id, paper.id));
+    expect(p.metaConfirmedAt).toBeNull();
+    expect(p.metaSource).toBe("manual");
+  });
+
+  it("override:false는 meta_source를 건드리지 않는다(needs_review 재개 경로 불변)", async () => {
+    const db = await createTestDb();
+    const [paper] = await db
+      .insert(papers)
+      .values({ status: "needs_review", metaSource: "title_match", metaConfirmedAt: null })
+      .returning();
+    await requeueMetadata(db, paper.id, "2401.00003", { override: false });
+    const [p] = await db.select().from(papers).where(eq(papers.id, paper.id));
+    expect(p.metaSource).toBe("title_match");
+  });
+
+  it("requeueNeedsReview는 override:false 래퍼다(같은 잡 처리)", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ status: "needs_review" }).returning();
+    expect(await requeueNeedsReview(db, paper.id, "2401.00004")).toBe(true);
+    const [p] = await db.select().from(papers).where(eq(papers.id, paper.id));
+    expect(p.metaSource).toBeNull();
+    expect(p.arxivId).toBe("2401.00004");
+  });
+
+  it("존재하지 않는 paperId면 false(override여도)", async () => {
+    const db = await createTestDb();
+    expect(
+      await requeueMetadata(db, "00000000-0000-0000-0000-000000000000", "2401.0", { override: true }),
+    ).toBe(false);
   });
 });
