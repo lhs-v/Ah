@@ -32,7 +32,7 @@ import AnnotationLayer, {
 } from "./annotation-layer";
 import CollapsibleViewer, { VIEWER_COLLAPSED_KEY } from "./collapsible-viewer";
 import ReaderRails from "./reader-rails";
-import { saveProgress } from "@/viewer/reading-store";
+import { loadProgress, saveProgress } from "@/viewer/reading-store";
 
 // PDF 다크 필터 산식(참조 comfort.js .theme-dark 캔버스 필터) — 흰 배경 반전 + 색상 회전으로
 // 원색을 복원. filter는 페이지 <canvas>에만 건다(오버레이 div엔 상속 안 됨).
@@ -107,6 +107,7 @@ export default function ReaderSplit({
   paperTitle: string | null;
   initialHighlights: HighlightRow[];
   initialAnswers: AnswerRow[];
+  resume?: boolean;
   // H-1d: 노트 앵커 PDF 오버레이 목록(page.tsx가 note.sections를 flattenNoteAnchors로 평탄화해 주입).
   //   노트 없으면 빈 배열 — 레이어는 아무것도 그리지 않는다.
   noteAnchors?: ReaderAnchor[];
@@ -253,6 +254,7 @@ export default function ReaderSplit({
           <ReaderShell
             {...shellProps}
             noteAnchors={noteAnchors ?? []}
+            resume={shellProps.resume ?? false}
             collapsed={collapsed}
             setCollapsed={setCollapsedPersist}
             onHighlightsChange={setLiveHighlights}
@@ -285,6 +287,7 @@ function ReaderShell({
   paperTitle,
   initialHighlights,
   initialAnswers,
+  resume,
   noteAnchors,
   collapsed,
   setCollapsed,
@@ -295,6 +298,7 @@ function ReaderShell({
   paperTitle: string | null;
   initialHighlights: HighlightRow[];
   initialAnswers: AnswerRow[];
+  resume: boolean;
   // H-1d: 노트 앵커 PDF 오버레이 목록.
   noteAnchors: ReaderAnchor[];
   // 접힘은 상위 ReaderSplit이 소유(분할 컬럼 폭을 함께 제어해야 하므로). 셸은 controlled 소비자.
@@ -477,6 +481,21 @@ function ReaderShell({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api]);
+
+  // P0 개인 연구 루프: "이어 읽기" 액션이 실제 저장 위치에서 재개되도록 한다.
+  // 하이라이트 딥링크가 있으면 더 구체적인 목적지(#hl-)가 우선한다.
+  useEffect(() => {
+    if (!api || !resume) return;
+    const hash = typeof window !== "undefined" ? window.location.hash : "";
+    if (hash.startsWith("#hl-")) return;
+    const progress = loadProgress(paperId);
+    if (!progress || progress.ratio <= 0) return;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        api.scrollToPage(progress.page, 0);
+      });
+    });
+  }, [api, paperId, resume]);
 
   // ── 단축키(J/K·←/→·T·F·D) ─────────────────────────────────────────────────
   // 안정 콜백 유지를 위해 최신 api·핸들러를 ref로 본다(리스너는 1회 등록). 입력/텍스트에어리어

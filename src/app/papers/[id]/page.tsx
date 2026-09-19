@@ -1,8 +1,8 @@
 import { notFound } from "next/navigation";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import Link from "next/link";
 import { db } from "@/db/client";
-import { papers, paperAuthors, authors, ingestJobs, venues, paperNotes } from "@/db/schema";
+import { papers, paperAuthors, authors, ingestJobs, venues, paperNotes, classifyInbox } from "@/db/schema";
 import { tKo } from "@/app/terms";
 import { venueLabel, parseLeaderboard } from "@/app/display-helpers";
 import VenueConnect from "./venue-connect";
@@ -35,12 +35,16 @@ import ReaderSplit, { ReaderBridgeProvider, HighlightJumpList } from "./reader-s
 import { AttachPdf } from "./attach-pdf";
 import type { HighlightRow, AnswerRow } from "./annotation-layer";
 import type { HighlightRects } from "@/viewer/annotations";
+import PaperNextAction from "./paper-next-action";
+import { getPaperNextAction, type PaperNextActionInput } from "@/insights/paper-next-action";
 
 // 하이라이트/코멘트가 실시간으로 변하므로 캐싱하지 않는다 (로드맵 설계 입력 #3의 의도적 결정)
 export const dynamic = "force-dynamic";
 
-export default async function PaperPage(props: { params: Promise<{ id: string }> }) {
+export default async function PaperPage(props: { params: Promise<{ id: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const { id } = await props.params;
+  const searchParams = props.searchParams ? await props.searchParams : {};
+  const resume = searchParams.resume === "1";
   const [paper] = await db.select().from(papers).where(eq(papers.id, id)).catch(() => []);
   if (!paper) notFound();
   const authorRows = await db
@@ -71,6 +75,17 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   // 제안 탭(A-1b) — 전역 /inbox와 동일 원천(classify_inbox pending note_task_link/note_concept_link/
   // note_benchmark_link — 벤치마크 편입은 플랜 Task 6 Step 1c).
   const suggestions = await loadPaperSuggestions(db, id).catch(() => ({ taskLinks: [], conceptLinks: [], benchmarkLinks: [] }));
+  const pendingClassification = await db
+    .select({ id: classifyInbox.id })
+    .from(classifyInbox)
+    .where(
+      and(
+        eq(classifyInbox.status, "pending"),
+        eq(classifyInbox.kind, "unclassified_paper"),
+        sql`(${classifyInbox.payload} ->> 'paperId') = ${id}`,
+      ),
+    )
+    .limit(1);
   // 정리 노트(H-1 §5) — 개요 탭 예약석 실현. 없으면 undefined(기존 개요는 그대로 유지).
   const [note] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, id));
   // 리드 요약(h1-4) 유무 — 있으면 S2 tldr 박스를 숨긴다(중복 제거, 사용자 07-24).
@@ -185,6 +200,18 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     paper.influentialCitationCount != null ||
     paper.referenceCount != null;
 
+  const nextActionBase: Omit<PaperNextActionInput, "readingProgress"> = {
+    paperId: id,
+    paperStatus: paper.status,
+    pdfPath: paper.pdfPath,
+    hasPendingClassification: pendingClassification.length > 0,
+    highlightCount: highlightItems.length,
+    hasNote: note != null,
+    pendingSuggestionCount: suggestions.taskLinks.length + suggestions.conceptLinks.length + suggestions.benchmarkLinks.length,
+    from: `/papers/${id}`,
+  };
+  const initialNextAction = getPaperNextAction({ ...nextActionBase, readingProgress: null });
+
   return (
     // 히어로 제거(사용자 피드백): 분할 워크스페이스가 페이지의 전부. 제목·저자·계량은 개요 탭 상단
     // 컴팩트 헤더로 이동했고, ← 서재·지도 점화는 ReaderSplit의 슬림 상단 바로 재배치됐다.
@@ -203,6 +230,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
           paperTitle={paper.title ?? null}
           initialHighlights={highlightItems}
           initialAnswers={answerItems}
+          resume={resume}
           // H-1d: 정리 노트 앵커를 PDF 원문에 상시 밑줄로 표시(섹션색). 노트 없으면 빈 배열.
           noteAnchors={note ? flattenNoteAnchors(note.sections as NoteSections) : []}
           tabs={
@@ -222,6 +250,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                 // 탭 바 위 고정 헤더(D-2r 후속: 개요 탭 안에서 승격 — 어느 탭에서도 문서 정체성이 보이게).
                 // 제목·저자·연도/venue/org·계량·태스크/개념 칩·CWC 썸네일·TLDR·재시도.
                 <div style={{ marginBottom: 16, paddingBottom: 16, borderBottom: "1px solid var(--border)" }}>
+                  <PaperNextAction base={nextActionBase} initialAction={initialNextAction} />
                   {/* 제목행 + 우측 CWC 썸네일(있으면). 썸네일은 로드 실패 시 스스로 숨는다. */}
                   <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
                     <div style={{ flex: 1, minWidth: 0 }}>
