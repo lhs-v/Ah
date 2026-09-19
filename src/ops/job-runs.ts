@@ -8,7 +8,7 @@
  * `LimitError`가 신호 없이 그대로 올라온 회차도 blocked다(집계가 없으니 요약은 `{error}`).
  * 즉 catch는 3갈래다: BlockedSignal → LimitError → 그 밖(failed). 앞 둘이 blocked.
  */
-import { desc, eq, and } from "drizzle-orm";
+import { desc, eq, and, isNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { jobRuns } from "@/db/schema";
 import { LimitError } from "@/notes/llm-limit";
@@ -42,8 +42,9 @@ function toSummary(value: unknown): Record<string, unknown> {
 }
 
 /** 잡 실행을 감싸 이력을 남긴다 — fn의 반환을 그대로 통과시키므로 기존 호출부를 감싸기만 하면 된다.
- *  status는 ok boolean과 **동기**다(ok→'ok', throw→'failed'). blocked(한도 일시정지)·aborted(기동 시
- *  좌초 종결)는 여기가 아니라 러너가 직접 쓴다 — 여정 스펙 §8.3·§7.3. */
+ *  status는 ok boolean과 대체로 **동기**다(ok→'ok', throw→'failed'). 예외 둘: 한도(§8.3)는 여기 catch가
+ *  'blocked'로 닫고(ok=false), 좌초 종결 'aborted'는 회차 밖이라 abortUnfinishedRuns(같은 파일 말미)가
+ *  기동 때 쓴다 — 여정 스펙 §8.3·§7.3. */
 export async function recordRun<T>(db: Db, job: JobName, fn: () => Promise<T>): Promise<T> {
   const [run] = await db.insert(jobRuns).values({ job }).returning({ id: jobRuns.id });
   try {
@@ -257,4 +258,27 @@ export async function lastOkOf(db: Db, job: JobName): Promise<Date | null> {
     .orderBy(desc(jobRuns.startedAt))
     .limit(1);
   return row?.startedAt ?? null;
+}
+
+/** 좌초 회차의 요약 — 사유를 문자열 하나로 못박는다(소비자가 문자열을 지어내지 않게). */
+export const ABORTED_RUN_SUMMARY = { reason: "runner restarted" } as const;
+
+/**
+ * 기동 복구(D11·스펙 §7.3) — finished_at null 행을 전부 `aborted`로 닫고 건수를 돌려준다.
+ *
+ * 상주 데몬은 강제 종료를 전제로 산다(스케줄러가 실패 시 1분 뒤 무제한 재시작): 프로세스가 죽으면
+ * 그 회차 행은 영영 미완으로 남아 이력·신선도에 구멍을 낸다. 잠금이 advisory lock으로 옮겨간 뒤로
+ * 이 행들은 더 이상 "동시 실행 판정"의 재료가 아니므로(연결이 끊기면 커널이 잠금을 푼다), 남은
+ * 용도는 정직한 이력뿐이다 — 그래서 추측(좌초 창 산식)이 아니라 사실(닫혔는가)로 닫는다.
+ *
+ * 잡 종류를 가리지 않는다(스펙 문언 그대로). 마침 돌고 있던 주간 러너의 행까지 닫히지만, 그쪽
+ * recordRun이 끝나며 **같은 id**를 ok/finishedAt/summary로 다시 UPDATE하므로 자기 치유된다.
+ */
+export async function abortUnfinishedRuns(db: Db): Promise<number> {
+  const rows = await db
+    .update(jobRuns)
+    .set({ status: "aborted", ok: false, finishedAt: new Date(), summary: { ...ABORTED_RUN_SUMMARY } })
+    .where(isNull(jobRuns.finishedAt))
+    .returning({ id: jobRuns.id });
+  return rows.length;
 }

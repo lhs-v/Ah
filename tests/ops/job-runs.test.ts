@@ -1,11 +1,12 @@
 /** §10 job_runs 기록 계층 — recordRun 래퍼·최근 이력·잡별 마지막 성공 로더. */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { recordRun, recentRuns, lastOkBySource, summarizeRun, formatRunError, BlockedSignal, type WeeklyRunSummary, type ValueRunSummary, type ErrorRunSummary, type BlockedRunSummary } from "@/ops/job-runs";
+import { recordRun, recentRuns, lastOkBySource, summarizeRun, formatRunError, BlockedSignal, abortUnfinishedRuns, ABORTED_RUN_SUMMARY, type WeeklyRunSummary, type ValueRunSummary, type ErrorRunSummary, type BlockedRunSummary } from "@/ops/job-runs";
 import type { BuildReport } from "@/citations/build";
 import type { JudgeBatchResult } from "@/citations/llm-judge";
+import { LimitError } from "@/notes/llm-limit";
 import { jobRuns } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 
 describe("recordRun", () => {
   it("성공 시 ok=true·finishedAt·summary(fn 반환)를 기록한다", async () => {
@@ -276,5 +277,68 @@ describe("formatRunError", () => {
   it("300자에서 자른다 — 로그 한 줄이 stderr 전문으로 밀리지 않게", () => {
     const e = Object.assign(new Error("x"), { stderr: "y".repeat(500) });
     expect(formatRunError(e)).toHaveLength(300);
+  });
+});
+
+// T9 — 기동 복구(D11·스펙 §7.3). 상주 데몬은 강제 종료를 전제로 산다(RestartCount 999): 살아 있던
+// 회차 행은 finished_at null로 남고, 다음 기동이 그것을 'aborted'로 정직하게 닫는다. 실패(failed)와
+// 갈라 두는 이유는 뜻이 다르기 때문이다 — 실패는 러너가 본 사실이고, aborted는 아무도 못 본 사실이다.
+describe("abortUnfinishedRuns — 좌초 회차 종결", () => {
+  it("finishedAt null 행을 aborted·ok=false·사유 요약으로 닫고 건수를 돌려준다", async () => {
+    const db = await createTestDb();
+    const [stale] = await db.insert(jobRuns).values({ job: "notes" }).returning();
+    const [done] = await db
+      .insert(jobRuns)
+      .values({ job: "notes", ok: true, finishedAt: new Date(), summary: { done: 3 } })
+      .returning();
+
+    expect(await abortUnfinishedRuns(db)).toBe(1);
+
+    const [a] = await db.select().from(jobRuns).where(eq(jobRuns.id, stale.id));
+    expect(a.status).toBe("aborted");
+    expect(a.ok).toBe(false);
+    expect(a.finishedAt).not.toBeNull();
+    expect(a.summary).toEqual(ABORTED_RUN_SUMMARY);
+    expect(ABORTED_RUN_SUMMARY).toEqual({ reason: "runner restarted" });
+
+    // 이미 닫힌 행은 건드리지 않는다 — 과거 이력을 기동이 덧칠하면 /status가 거짓말한다.
+    const [d] = await db.select().from(jobRuns).where(eq(jobRuns.id, done.id));
+    expect(d.ok).toBe(true);
+    expect(d.summary).toEqual({ done: 3 });
+  });
+
+  it("미완 행이 없으면 0(기동이 조용하다)", async () => {
+    const db = await createTestDb();
+    await db.insert(jobRuns).values({ job: "notes", ok: true, finishedAt: new Date() });
+    expect(await abortUnfinishedRuns(db)).toBe(0);
+  });
+
+  it("잡 종류를 가리지 않는다(weekly 미완 행도 닫는다)", async () => {
+    // 주간 러너가 마침 돌고 있었다면 그 행도 닫히지만, 그 프로세스의 recordRun이 끝나며 같은 id를
+    // ok/finishedAt/summary로 다시 UPDATE하므로 자기 치유된다(id 기준 갱신 — recordRun 참조).
+    const db = await createTestDb();
+    await db.insert(jobRuns).values({ job: "weekly" });
+    await db.insert(jobRuns).values({ job: "notes" });
+    expect(await abortUnfinishedRuns(db)).toBe(2);
+  });
+});
+
+// T8이 LimitError를 던져도 recordRun이 'failed'로 닫으면 blocked ≠ failed(D10)가 무너진다.
+// 이 describe는 T8 Step 14가 넣은 BlockedSignal describe와 **나란히 산다** — 최종 형태는 세 갈래이고
+// (BlockedSignal → 신호 summary 보존 / LimitError → {error} summary / 그 밖 → failed), 앞 둘은 모두
+// status='blocked'다. T8 것을 지우면 "막히기 전까지 몇 편 끝냈나"가 이력에서 사라진다.
+describe("recordRun — LimitError는 blocked로 닫는다", () => {
+  it("LimitError면 status=blocked·ok=false(그 밖의 예외는 failed)", async () => {
+    const db = await createTestDb();
+    await expect(
+      recordRun(db, "notes", async () => { throw new LimitError("claude", null, "usage limit reached"); }),
+    ).rejects.toBeInstanceOf(LimitError);
+    const [blocked] = await db.select().from(jobRuns);
+    expect(blocked.status).toBe("blocked");
+    expect(blocked.ok).toBe(false);
+
+    await expect(recordRun(db, "notes", async () => { throw new Error("boom"); })).rejects.toThrow("boom");
+    const rows = await db.select().from(jobRuns).orderBy(desc(jobRuns.startedAt));
+    expect(rows[0].status).toBe("failed");
   });
 });
