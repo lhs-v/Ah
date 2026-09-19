@@ -1,6 +1,6 @@
 // Pass A/B 프롬프트(H-1 §2·§4b) — 순수 문자열 조립. 스키마 문서(Karpathy ③)의 실현체가 이 주입이다(§5b).
 // 개정 시 해당 pass의 버전을 올려야 재생성 판정이 작동한다(§7 리스크 3).
-import { NOTE_SECTIONS, type NoteSection, type NoteSections, type NoteSignals } from "./types";
+import { NOTE_SECTIONS, SUGGEST_NEW_CAP, type NoteSection, type NoteSections, type NoteSignals } from "./types";
 import type { FactPackage, SystemPackage } from "./context-package";
 import { BENCHMARK_LINK_KINDS, SECTION_KEYS } from "@/db/schema";
 import type { EntityKind, EntitySectionEntry, SectionKey } from "@/classify/entity-description";
@@ -30,7 +30,14 @@ export const PASS_A_VERSION = "h1-4";
 // 출력에 benchmarkLinks(개념 채널과 완전 동형: 기존 어휘는 자동 링크, 발명은 note_benchmark_link 카드).
 // 상향으로 103편이 재큐잉되는 것은 의도다 — 재실행이 과거 노트의 벤치마크 언급(실측 62편)을 자동
 // 링크·카드로 회수하는 경로를 겸한다(자동 적용이 coalesce upsert라 기존 개념·태스크 링크는 안 덮는다).
-export const PASS_B_VERSION = "h1-6";
+// h1-7 (2026-09-19, 인박스 여정 §5): (1) 새 개념·새 벤치마크(isNew) 논문당 상한 SUGGEST_NEW_CAP —
+// 프롬프트가 요청하고 파서(parsePassBOutput)가 실제로 자른다(두 층 다 상수에서 숫자를 읽는다).
+// (2) "논문·모델·시스템의 고유 이름은 개념이 아니다" — Titans·DeepSeek-V3류가 개념 목록을 1편짜리
+// 고유명사로 채우던 것을 끊는다. (3) 구 area 제안 출력·내 Area 목록 주입 제거(내 Area 층 동결 —
+// 생산·주입만 끊고 표·표시는 무접촉). 상향으로 노트 있는 전편이 B 재실행 큐에 선다 — 그것이 목적이다
+// (구 프롬프트가 낸 과잉·논문명 개념을 새 규칙으로 다시 뽑는다). **PASS_D_VERSION은 동반 상향하지
+// 않는다**: 노트 본문은 안 바뀌고(A 미상향), D 상향은 개념·분야 전량 재큐잉이라 이득을 넘는다.
+export const PASS_B_VERSION = "h1-7";
 
 // Pass D(개념·분야 절 보강)는 논문이 아니라 **개념·분야**가 단위라 A/B와 값 계열을 공유하지 않는다 —
 // 그래서 "h1-4"가 아니라 자기 계열("d1-0")에서 출발한다. A/B가 논문 노트를 다시 만드는 것과 달리
@@ -80,6 +87,20 @@ const MD_STRUCTURE =
   "구성요소·비교·수치·ablation은 markdown 표(| 열 | 열 |)로, 나열은 불릿 목록으로, 수식은 $...$/$$...$$, 코드/의사코드는 ```로 감싼다. " +
   "단 모든 것을 표·목록으로 만들지 말고 이해를 돕는 곳에만 쓰며 맥락은 산문으로 설명한다. framework·flow·components 섹션은 특히 화살표 흐름과 표가 유용하다.";
 
+// ── Pass B 전용 규칙(h1-7 · 인박스 여정 §5) ──────────────────────────────────
+// 상한 숫자를 상수에서 주입하는 이유는 PASS_D_EXCERPT_RULE이 EXCERPT_CHARS를 주입하는 이유와 같다
+// (이 파일 :7 도크): 문자열에 3을 손으로 적으면 상수를 고치는 순간 프롬프트가 조용히 거짓말을 하고,
+// LLM은 4개를 내고 파서는 3개를 자르는데 아무도 그 어긋남을 못 본다.
+const SUGGEST_NEW_CAP_RULE =
+  `새 개념(isNew:true)과 새 벤치마크(isNew:true)는 **각각 논문당 최대 ${SUGGEST_NEW_CAP}개**다 — ` +
+  "그 이상 제안하면 뒤쪽이 버려진다. 가장 중요한 것부터 순서대로 써라. " +
+  "기존 slug 재사용(isNew:false)에는 상한이 없다 — 이미 있는 어휘로 접을 수 있으면 그쪽이 언제나 낫다.";
+// "개념이 아닌 것"을 예시로 못박는 문장. 실사고 계열: 한 논문이 자기 모델에 붙인 이름이 개념 엔티티가
+// 되면 그 개념은 영원히 논문 1편짜리이고, 개념 페이지·그래프가 고유명사로 부푼다.
+const CONCEPT_NOT_PROPER_NAME_RULE =
+  "논문·모델·시스템의 고유 이름(예: Titans, DeepSeek-V3)은 개념이 아니다 — " +
+  "개념은 여러 논문이 공유하는 방법·현상·관점이다. 이 논문이 자기 것에 붙인 이름은 conceptLinks로 제안하지 마라.";
+
 export function buildPassAPrompt(input: { title: string; context: string; fact: FactPackage }): string {
   const sectionList = NOTE_SECTIONS.map((s) => `- ${s.key}: ${s.label}`).join("\n");
   const neighbors =
@@ -127,7 +148,6 @@ export function buildPassBPrompt(input: {
   sectionsDigest: string;
   system: SystemPackage;
 }): string {
-  const areas = input.system.areas.map((a) => `- ${a.slug}: ${a.name}`).join("\n");
   const rejected =
     input.system.rejectedRecent.length > 0
       ? input.system.rejectedRecent.map((r) => `- ${r.kind}: ${r.slug}`).join("\n")
@@ -143,13 +163,14 @@ export function buildPassBPrompt(input: {
   return [
     `너는 논문 분류 보조자다. 아래 노트 요약을 근거로 분류·연결을 제안하라. JSON으로만 출력(설명 금지).`,
     `규칙: 확신 없으면 제안하지 마라(빈 값 허용). 모든 제안에 reason(한국어 한 줄)과 quotes(노트 anchors에서 재인용)를 달아라.`,
+    SUGGEST_NEW_CAP_RULE,
+    CONCEPT_NOT_PROPER_NAME_RULE,
     `기존에 거절된 제안(아래 목록)은 근거가 새로 생기지 않았다면 재상정하지 마라:\n${rejected}`,
     ...(linkedLine ? [linkedLine] : []),
-    `내 Area 전체 목록(이 중에서만 areaSuggest 선택):\n${areas}`,
     `Task slug 목록(이 중에서만 taskLinks 선택): ${input.system.taskSlugs.join(", ") || "(없음)"}`,
     `기존 개념 slug 목록(같은 개념이면 기존 slug 재사용, 정말 새로우면 isNew:true): ${input.system.conceptSlugs.join(", ") || "(없음)"}`,
     `기존 벤치마크 slug 목록(이 논문이 평가·실험에 실제로 쓴 벤치마크·데이터셋만 benchmarkLinks로 — 같은 벤치마크면 기존 slug 재사용, 정말 새로우면 isNew:true): ${benchmarkVocab}`,
-    `출력 형식: {"areaSuggest": {"slug","reason","quotes"}|null, "taskLinks": [{"slug","reason","quotes"}], "conceptLinks": [{"slug","reason","quotes","isNew"}], "benchmarkLinks": [{"slug","reason","quotes","isNew"}]}`,
+    `출력 형식: {"taskLinks": [{"slug","reason","quotes"}], "conceptLinks": [{"slug","reason","quotes","isNew"}], "benchmarkLinks": [{"slug","reason","quotes","isNew"}]}`,
     `# 논문: ${input.title}`,
     `# 노트 신호: ${JSON.stringify(input.signals)}`,
     `# 노트 요약:\n${input.sectionsDigest}`,

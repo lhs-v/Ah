@@ -1,12 +1,13 @@
 // 컨텍스트 패키지(H-1 §1) — 분리 기준 "사실은 A로, 체계는 B로"(§0 2패스).
 // FactPackage(Pass A): 서재 인용 이웃(결정론 사실 — citations 직읽기, §6b 방향: citing이 cites).
-// SystemPackage(Pass B): Area 전체 리스트·Task slug·개념 slug(현행 원천: methods — 아래 buildSystemPackage
+// SystemPackage(Pass B): Task slug·개념 slug(현행 원천: methods — 아래 buildSystemPackage
 //   주석 참조. 07-24까지 이 머리말이 "현행 원천: 동결 wikiPages concept"이라 적혀 있었는데, 그 원천이
 //   0행이라 dedup이 무력화돼 기존 개념을 '신규'로 오제안한 실사고가 났다. 코드는 07-24에 methods로
 //   고쳤지만 이 줄이 남아 옛 원천을 가리키고 있었다 — 08-04 정정)·거절 피드(§5d — 해당 논문 note_* rejected).
+// 내 Area 주입은 인박스 여정 T6(§5)에서 폐지 — 내 Area 표·행은 무접촉이고 끊은 것은 프롬프트 주입뿐이다(사이클 2 앵커 자리).
 // 전량 로드 금지 — 컬럼 투영·상한. 예산: 이웃 ≤12·거절 ≤10.
 import { and, desc, eq, inArray, or } from "drizzle-orm";
-import { papers, citations, myAreas, tasks, methods, benchmarks, classifyInbox } from "@/db/schema";
+import { papers, citations, tasks, methods, benchmarks, classifyInbox } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { NOTE_CHANNELS, NOTE_INBOX_KINDS, linkedEntitySlugs } from "./note-channels";
 
@@ -14,7 +15,6 @@ const NEIGHBOR_CAP = 12;
 
 export type FactPackage = { neighbors: Array<{ title: string; year: string | null; relation: "cites" | "cited_by" }> };
 export type SystemPackage = {
-  areas: Array<{ slug: string; name: string }>;
   taskSlugs: string[];
   conceptSlugs: string[];
   rejectedRecent: Array<{ kind: string; slug: string }>;
@@ -57,9 +57,7 @@ export async function buildSystemPackage(db: Db, paperId: string): Promise<Syste
   // linked 3종은 채널 순회(E-Task 2 — 구 동형 조인 3쌍의 공통 1벌·linkedEntitySlugs). 순서는
   // NOTE_CHANNELS 계약(task → concept → benchmark — note-channels.ts 머리주석)이라 아래 구조 분해가
   // 그 순서에 기댄다. SystemPackage 키 배선(linkedTaskSlugs류)은 프롬프트 계약이라 여전히 수동이다.
-  const [areaRows, taskRows, conceptRows, rejectedRows, benchmarkRows, [linkedTaskRows, linkedConceptRows, linkedBenchmarkRows]] = await Promise.all([
-    // active만 — merged Area가 Pass B 후보로 나가면 "병합돼 사라진 Area 제안"이 된다(Task 4 자가 리뷰 ①).
-    db.select({ slug: myAreas.slug, name: myAreas.name }).from(myAreas).where(eq(myAreas.status, "active")),
+  const [taskRows, conceptRows, rejectedRows, benchmarkRows, [linkedTaskRows, linkedConceptRows, linkedBenchmarkRows]] = await Promise.all([
     db.select({ slug: tasks.slug }).from(tasks),
     // 개념 목록 원천 = methods(실제 개념 엔티티·active) — 중복 개념 제안 방지 대조 목록(§1).
     // 07-24 수정: 구 원천은 동결·비어있는 wiki_pages(type concept)라 dedup이 무력화돼 기존 개념도
@@ -82,7 +80,6 @@ export async function buildSystemPackage(db: Db, paperId: string): Promise<Syste
     .slice(0, 10)
     .map((r) => ({ kind: r.kind, slug: ((r.payload as { slug?: string })?.slug ?? "") }));
   return {
-    areas: areaRows,
     taskSlugs: taskRows.map((t) => t.slug ?? "").filter(Boolean),
     conceptSlugs: conceptRows.map((c) => c.slug).filter(Boolean),
     rejectedRecent,

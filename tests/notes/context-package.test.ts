@@ -18,17 +18,18 @@ describe("context-package", () => {
     expect(pkgA.neighbors).toEqual([{ title: "B", year: "2022-05", relation: "cited_by" }]);
   });
 
-  it("buildSystemPackage: Area 전체·거절 피드(해당 논문 note_* rejected)를 담는다", async () => {
+  it("buildSystemPackage: 거절 피드(해당 논문 note_* rejected)를 담고, 내 Area 층은 더 이상 싣지 않는다(T6 §5)", async () => {
+    // my_areas 표·행은 무접촉이다(사이클 2 앵커 재도입 자리) — 끊는 것은 **프롬프트 주입**뿐이라
+    // 여기서 Area를 시드해도 패키지에 나오지 않는 것이 계약이다.
     await db.insert(myAreas).values({ slug: "lm", name: "NLP·LLM", hue: "#6f9dff" });
-    // merged Area는 Pass B 후보에서 제외 — 병합돼 사라진 Area 제안 차단(Task 4 자가 리뷰 ①)
-    await db.insert(myAreas).values({ slug: "old-nlp", name: "구 NLP", hue: "#aaaaaa", status: "merged" });
     const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
     await db.insert(classifyInbox).values({
       kind: "note_area_suggest", status: "rejected",
       payload: { paperId: p.id, slug: "vision", reason: "오판" },
     });
     const pkg = await buildSystemPackage(db, p.id);
-    expect(pkg.areas).toEqual([{ slug: "lm", name: "NLP·LLM" }]);
+    expect(pkg).not.toHaveProperty("areas");
+    // 거절 피드의 조회 집합(NOTE_INBOX_KINDS)에는 area kind가 **남는다** — note-channels.ts 도크의 존치 근거.
     expect(pkg.rejectedRecent).toEqual([{ kind: "note_area_suggest", slug: "vision" }]);
   });
 

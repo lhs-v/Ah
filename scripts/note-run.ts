@@ -253,7 +253,9 @@ async function runPassA(db: Db, p: PaperRow, opts: RunOpts): Promise<PassBInput>
     // 이 노트를 썼나"를 말해야 한다(모델명만 남기면 공급자가 둘인 뒤로는 같은 이름이 서로 다른 것을 뜻한다).
     model: providerLabel(opts.provider, opts),
     effort: opts.effort ?? CLI_DEFAULT, // model과 같은 센티널 — null(=--effort 미전달)도 "그때의 선택"으로 남긴다
-    contextSnapshot: { areaSlugs: system.areas.map((a) => a.slug), taskCount: system.taskSlugs.length, conceptCount: system.conceptSlugs.length },
+    // areaSlugs는 T6(§5)에서 빠졌다 — SystemPackage에 내 Area 층이 더는 없다. 과거 노트 행의
+    // context_snapshot에 남아 있는 areaSlugs 키는 그대로 둔다(jsonb·감사값 — 소급 수정 안 함).
+    contextSnapshot: { taskCount: system.taskSlugs.length, conceptCount: system.conceptSlugs.length },
   });
   const a = parsePassAOutput(rawA);
   return { signals: a.signals, sectionsDigest: buildSectionsDigest(a.sections) };
@@ -400,7 +402,8 @@ async function main() {
           if (passes === "b") doneB++; else doneA++;
           log(`완료 ${p.title} — 적립 ${passB.deposited}건·자동연결 ${passB.autoApplied}건`
             + `${passB.skippedUnknown > 0 ? `·미존재 slug 드롭 ${passB.skippedUnknown}건` : ""}`
-            + `${passB.skippedRejected > 0 ? `·거절/pending 스킵 ${passB.skippedRejected}건` : ""}`);
+            + `${passB.skippedRejected > 0 ? `·거절/pending 스킵 ${passB.skippedRejected}건` : ""}`
+            + `${passB.droppedOverCap > 0 ? `·상한 초과 드롭 ${passB.droppedOverCap}건` : ""}`);
         } catch (e) {
           failed++;
           log(`실패 ${t.id}: ${formatRunError(e)}`); // 논문 단위 격리 — 다음으로

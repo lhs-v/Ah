@@ -5,6 +5,7 @@ import {
   AUTHOR_SECTION_LABEL, INSTITUTION_SECTION_LABEL, PASS_D_NOUN, PASS_D_SECTION_LABELS,
 } from "@/notes/prompts";
 import type { NoteSections } from "@/notes/types";
+import { SUGGEST_NEW_CAP } from "@/notes/types";
 import type { EnrichTarget } from "@/classify/enrich-targets";
 import { EXCERPT_CHARS, type Excerpt } from "@/classify/enrich-excerpts";
 import { BENCHMARK_LINK_KINDS } from "@/db/schema";
@@ -26,11 +27,13 @@ describe("prompts", () => {
   //    발췌로 도장을 받아 개선이 페이지에 영영 안 닿는다(플랜 2026-08-08 Task 4·5).
   it("버전 트립와이어 — 상향은 이 테스트를 의식적으로 고치면서만(우발적 변경·되돌림·D 동반 상향 누락 방지)", () => {
     // A는 h1-4 유지(노트 재생성은 비싸다 — 전 노트가 이 값으로 기록됨).
-    // B는 h1-6(08-13 벤치마크 채널 — 어휘 주입 + benchmarkLinks 출력, 개념 채널과 완전 동형).
-    // 상향으로 103편이 재큐잉되는 것은 의도다 — 재실행이 과거 노트의 벤치마크 언급(실측 62편)을
-    // 자동 링크·카드로 회수하는 경로를 겸한다(coalesce upsert라 기존 링크·quotes는 안 덮는다).
+    // B는 h1-7(인박스 여정 §5 — 새 엔티티 상한 SUGGEST_NEW_CAP·"논문 고유 이름은 개념이 아니다" 규칙
+    // 추가 + areaSuggest 출력·내 Area 목록 주입 제거). 상향으로 노트 있는 전편이 B 재실행 큐에 선다 —
+    // 의도다: 구 프롬프트가 낸 과잉 개념·논문명 개념을 새 규칙으로 다시 뽑는 것이 이 변경의 목적이다.
+    // ⚠ A·D는 **동반 상향하지 않는다**: 노트 본문(A 산출)은 바뀌지 않고, D를 올리면 255+86종 전량이
+    // 재검토 큐로 돌아오는데(위 체크리스트 2) 링크 집합이 줄어드는 이 변경의 이득을 넘는 비용이다.
     expect(PASS_A_VERSION).toBe("h1-4");
-    expect(PASS_B_VERSION).toBe("h1-6");
+    expect(PASS_B_VERSION).toBe("h1-7");
     // D는 d1-1(08-11 발췌 품질 캠페인 2단 — 이후 벤치마크 변형은 바이트 불변이라 동결, prompts.ts).
     expect(PASS_D_VERSION).toBe("d1-1");
   });
@@ -57,23 +60,44 @@ describe("prompts", () => {
     expect(p).toContain("데이터셋");
     expect(p).toContain("지표");
   });
-  it("Pass B: 체계 목록·거절 피드·제안 JSON 형식이 들어간다", () => {
+  it("Pass B: 체계 목록·거절 피드·제안 JSON 형식이 들어간다(내 Area 목록·areaSuggest는 없다 — T6 §5)", () => {
     const p = buildPassBPrompt({
       title: "Scaling Laws",
       signals: { concepts: ["scaling law"], methods: [], problems: [] },
       sectionsDigest: "핵심 문제: 장문 일반화",
       system: {
-        areas: [{ slug: "lm", name: "NLP·LLM" }],
         taskSlugs: ["language-modelling"],
         conceptSlugs: ["attention"],
-        rejectedRecent: [{ kind: "note_area_suggest", slug: "vision" }],
+        rejectedRecent: [{ kind: "note_area_suggest", slug: "vision" }], // 과거 area 거절 행도 피드에 남는다(표·행 무접촉)
         linkedTaskSlugs: [],
         linkedConceptSlugs: [],
         benchmarks: [],
         linkedBenchmarkSlugs: [],
       },
     });
-    for (const s of ["lm", "language-modelling", "attention", "vision", "재상정하지", "areaSuggest"]) expect(p).toContain(s);
+    for (const s of ["language-modelling", "attention", "vision", "재상정하지"]) expect(p).toContain(s);
+    // area 층 주입 폐지 — 문구와 출력 채널 둘 다 사라져야 한다(둘 중 하나만 지우면 LLM이 나머지를 따른다).
+    expect(p).not.toContain("areaSuggest");
+    expect(p).not.toContain("내 Area 전체 목록");
+  });
+
+  // T6(§5) — 상한 숫자는 파서가 실제로 자르는 값에서 와야 한다. 문자열에 3을 손으로 적으면 상수를 고치는
+  // 순간 프롬프트가 조용히 거짓말을 한다(PASS_D_EXCERPT_RULE의 EXCERPT_CHARS 주입과 같은 규율).
+  it("Pass B(h1-7): 새 엔티티 상한과 '논문 고유 이름은 개념이 아니다' 규칙이 들어간다", () => {
+    const p = buildPassBPrompt({
+      title: "T",
+      signals: { concepts: [], methods: [], problems: [] },
+      sectionsDigest: "d",
+      system: {
+        taskSlugs: [], conceptSlugs: [], rejectedRecent: [],
+        linkedTaskSlugs: [], linkedConceptSlugs: [], benchmarks: [], linkedBenchmarkSlugs: [],
+      },
+    });
+    expect(p).toContain(`최대 ${SUGGEST_NEW_CAP}개`); // 숫자는 상수에서 주입된다
+    expect(p).toContain("Titans");
+    expect(p).toContain("DeepSeek-V3");
+    expect(p).toContain("여러 논문이 공유하는"); // 개념의 정의(방법·현상·관점)
+    expect(p).toContain("isNew"); // 상한이 걸리는 대상이 무엇인지 명시
   });
   it("Pass B(A-2·§1): 이미 연결된 task/concept 목록을 '재제안 금지' 문구로 주입한다", () => {
     const p = buildPassBPrompt({
@@ -81,7 +105,7 @@ describe("prompts", () => {
       signals: { concepts: [], methods: [], problems: [] },
       sectionsDigest: "d",
       system: {
-        areas: [], taskSlugs: ["t-new"], conceptSlugs: ["c-new"], rejectedRecent: [],
+        taskSlugs: ["t-new"], conceptSlugs: ["c-new"], rejectedRecent: [],
         linkedTaskSlugs: ["t-linked"], linkedConceptSlugs: ["c-linked"],
         benchmarks: [], linkedBenchmarkSlugs: ["b-linked"],
       },
@@ -101,7 +125,7 @@ describe("prompts", () => {
       signals: { concepts: [], methods: [], problems: [] },
       sectionsDigest: "d",
       system: {
-        areas: [], taskSlugs: [], conceptSlugs: [], rejectedRecent: [],
+        taskSlugs: [], conceptSlugs: [], rejectedRecent: [],
         linkedTaskSlugs: [], linkedConceptSlugs: [],
         benchmarks: [{ slug: "aime-2024", name: "AIME 2024" }],
         linkedBenchmarkSlugs: [],
