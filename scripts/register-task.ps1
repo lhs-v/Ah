@@ -80,7 +80,9 @@ if ($Job -eq "notes") {
   $Exec = $Npm
   $Argument = "run ops:weekly"
   $T1 = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 3am
-  $T2 = New-ScheduledTaskTrigger -AtLogOn
+  # -User 없는 -AtLogOn은 "모든 사용자 로그온" 트리거라 비관리자 등록이 Access is denied(0x80070005)로
+  # 죽는다(2026-09-19 실측). 본인 로그온으로 한정하면 Limited 권한으로 등록된다.
+  $T2 = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
   $Triggers = @($T1, $T2)
   $TriggerDesc = "일요일 03:00 + 로그온(놓친 일정 만회 활성)"
   $Description = "Ah 논문 서재 주간 수확·판정 러너(§10). 러너 신선도 가드로 중복 방지."
