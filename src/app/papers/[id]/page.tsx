@@ -206,7 +206,9 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     pdfPath: paper.pdfPath,
     hasPendingClassification: pendingClassification.length > 0,
     highlightCount: highlightItems.length,
-    hasNote: note != null,
+    // 노트 "행"이 아니라 **요약 절이 실재하는 노트**만 노트 단계로 보낸다(리뷰 라운드 2) —
+    // noteSummary는 위에서 note-view와 같은 getNoteSummary로 이미 판정해 둔 값이다.
+    hasNoteSummary: noteSummary != null,
     pendingSuggestionCount: suggestions.taskLinks.length + suggestions.conceptLinks.length + suggestions.benchmarkLinks.length,
     from: `/papers/${id}`,
   };

@@ -1,16 +1,23 @@
 import { withFrom } from "@/app/nav-back";
-import { SUMMARY_KEY, noteSectionElementId } from "@/notes/types";
+import { SUMMARY_KEY } from "@/notes/types";
 
 export type PaperNextActionKind = "repair" | "triage" | "continue" | "review" | "note" | "explore";
-
-/** 정리 노트 요약 절의 DOM id(note-view가 부여하는 단일 계약) — 개요 탭이 기본이라 해시만으로 닿는다. */
-const NOTE_SUMMARY_HASH = `#${noteSectionElementId(SUMMARY_KEY)}`;
 
 export type PaperNextAction = {
   kind: PaperNextActionKind;
   label: string;
   href: string;
   reason: string;
+  /**
+   * kind "note" 전용 — 개요 탭 정리 노트 절의 키(revealNoteSection 브리지 인자).
+   *
+   * **해시 링크로는 닿지 않는다**(리뷰 라운드 2): 다음 행동은 탭 바 위 헤더에 있어 모든 탭에서
+   * 보이는데 탭 패널은 `active === "overview"`일 때만 렌더된다. 개요 밖 탭에서 같은 라우트 +
+   * `#note-sec-…`를 누르면 리마운트도 없고 대상 요소도 DOM에 없어 **조용히 무동작**이다.
+   * 그래서 클라(paper-next-action.tsx)가 이 키로 revealNoteSection(탭 전환 + 요소 폴링 + 스크롤)을
+   * 부른다. href는 브리지가 없을 때의 폴백(논문 페이지 자신)으로만 남는다.
+   */
+  anchor?: string;
 };
 
 export type PaperNextActionInput = {
@@ -20,7 +27,9 @@ export type PaperNextActionInput = {
   hasPendingClassification: boolean;
   readingProgress: number | null;
   highlightCount: number;
-  hasNote: boolean;
+  /** 정리 노트의 **요약 절이 실재하는가**(getNoteSummary != null — note-view가 쓰는 같은 술어).
+   *  노트 행 유무가 아니다: 구 노트는 요약이 없어 화면에 도착지가 없다. */
+  hasNoteSummary: boolean;
   pendingSuggestionCount: number;
   from: string;
 };
@@ -84,11 +93,16 @@ export function getPaperNextAction(input: PaperNextActionInput): PaperNextAction
     };
   }
 
-  if (input.hasNote) {
+  // hasNoteSummary — "노트 행이 있다"가 아니라 **요약 절이 실재한다**(getNoteSummary != null).
+  // 구 노트는 summary=null이라 note-view가 그 블록을 통째로 빼므로, 행 유무로 판정하면
+  // 도착지 없는 단계로 보내게 된다(리뷰 라운드 2). 요약 없는 노트는 다음 우선순위로 흐른다.
+  if (input.hasNoteSummary) {
     return {
       kind: "note",
       label: "정리 노트 보기",
-      href: withFrom(`/papers/${input.paperId}${NOTE_SUMMARY_HASH}`, input.from),
+      // 브리지 부재 시 폴백 — 같은 논문 페이지(개요가 기본 탭이라 최소한 노트가 보이는 곳).
+      href: withFrom(`/papers/${input.paperId}`, input.from),
+      anchor: SUMMARY_KEY,
       reason: "아직 하이라이트는 없습니다 — 먼저 정리 노트로 이 논문의 뼈대를 봅니다.",
     };
   }
