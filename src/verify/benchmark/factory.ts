@@ -52,7 +52,7 @@ export function createBenchmarkVerifier(deps: BenchmarkApplyDeps): BenchmarkVeri
   let ctx: ParseBenchmarkVerdictCtx | null = null;
   return {
     name: "benchmark",
-    allowedTools: ["WebSearch"], // links·hfId의 웹 확인이 이 프롬프트의 요구(passDAllowedTools 관례)
+    allowedTools: ["WebSearch"], // links·hfId의 웹 확인이 이 프롬프트의 요구(enrichAllowedTools 관례)
     select: (db, limit) => selectBenchmarkTargets(db, limit),
     async buildPrompt(db, target) {
       const built = await buildBenchmarkVerifyPrompt(db, target);
@@ -70,7 +70,7 @@ export function createBenchmarkVerifier(deps: BenchmarkApplyDeps): BenchmarkVeri
     cardCount: (target) => target.cards.length,
     // 요약 키(PassVTally) 밖 관측의 훅(계약의 "로그 문자열 생성 훅") — droppedLinks·hfIdConflict는
     // 이 조각들이 운영자가 죽은 링크·hfId 선점을 보는 **유일한 창**이다("hfId 충돌로 포기"는 스펙 §9
-    // grep 재료 — passDDoneLine benchmark 갈래와 같은 로그 진실성 계약). 순서가 로그 바이트다.
+    // grep 재료 — enrichDoneLine benchmark 갈래와 같은 로그 진실성 계약). 순서가 로그 바이트다.
     resultLogParts(r) {
       const parts: string[] = [];
       if (r.links > 0) parts.push(`links ${r.links}`);

@@ -1,5 +1,5 @@
 /**
- * H-1 노트 러너 — dev 서버 없이 tsx로 직접 실행. Pass A→B를 논문당 연속 실행(§0), 그 뒤 V(검증)·D.
+ * H-1 노트 러너 — dev 서버 없이 tsx로 직접 실행. note→suggest를 논문당 연속 실행(§0), 그 뒤 V(검증)·D.
  * 실행: `npm run notes:run`(정책 기본값) · `npm run notes:run -- --limit 5` · `-- --paper <id>`
  *   · `-- --model sonnet` · `-- --effort high` · `-- --pass a|b|d|v|both` · `-- --enrich-limit 3`
  *   · `-- --verify-limit 3` · `-- --provider claude|codex` · `-- --no-fallback`
@@ -59,18 +59,18 @@ import { papers, jobRuns } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { buildPaperContext } from "@/papers/context";
 import { buildFactPackage, buildSystemPackage } from "@/notes/context-package";
-import { buildPassAPrompt, buildPassBPrompt, buildSectionsDigest } from "@/notes/prompts";
-import { ingestPassA, ingestPassB, type IngestPassBResult } from "@/notes/ingest-note";
+import { buildNotePrompt, buildSuggestPrompt, buildSectionsDigest } from "@/notes/prompts";
+import { ingestNote, ingestSuggestions, type IngestSuggestionsResult } from "@/notes/ingest-note";
 import { selectTargetsForMode, type NoteTarget } from "@/notes/select-targets";
 import {
-  runPassD, emptyPassDTally, addPassDResult, addPassDFailure, passDDoneLine,
+  runEnrich, emptyEnrichTally, addEnrichResult, addEnrichFailure, enrichDoneLine,
 } from "@/notes/run-enrich";
 import { runVerify, countVerifyTargets, emptyPassVTally, passVDoneLine } from "@/verify/run-verify";
 import type { EnrichTarget } from "@/classify/enrich-targets";
-import { loadPassBInput, type PassBInput } from "@/notes/suggest-input";
-import { parsePassMode, type PassMode } from "@/notes/stage-mode";
+import { loadSuggestInput, type SuggestInput } from "@/notes/suggest-input";
+import { parseStageMode, type StageMode } from "@/notes/stage-mode";
 import { resolveRunBudget, readFlag } from "@/notes/run-budget";
-import { parsePassAOutput } from "@/notes/types";
+import { parseNoteOutput } from "@/notes/types";
 import { formatRunError, recordRun, type NoteRunSummary } from "@/ops/job-runs";
 import { CLAUDE_CALL_TIMEOUT_MS, isNoteRunLocked, noteRunStaleMsFor } from "@/notes/note-run-guard";
 import { shouldRunNow } from "@/notes/run-policy";
@@ -183,7 +183,7 @@ function primaryFailureReason(e: unknown): string {
 
 /** 모든 패스의 LLM 호출 — 정책 공급자 + 폴백(설계 §5). `callLlm(prompt, allowedTools): string` 계약은
  *  그대로라 검증기·run-enrich·ingest 쪽은 이 교체를 모른다.
- *  allowedTools(Task 5): Pass D benchmark 종의 WebSearch — 값은 run-enrich의 passDAllowedTools가
+ *  allowedTools(Task 5): Pass D benchmark 종의 WebSearch — 값은 run-enrich의 enrichAllowedTools가
  *  판단해 callLlm으로 넘어오고, 여기는 통과시킬 뿐이다(러너에 판단을 두면 테스트가 못 본다.
  *  공급자별 번역(codex `--search`)도 llm-provider.ts의 몫). */
 function callProvider(prompt: string, opts: RunOpts, allowedTools?: readonly string[]): string {
@@ -242,13 +242,13 @@ type RunOpts = {
 
 /** Pass A — 본문 전량 투입 → 노트 저장(비싼 쪽). 반환값이 곧 Pass B 입력이라 `both`는 그대로 이어 쓴다.
  *  요약은 buildSectionsDigest로 만든다 — `--pass b`가 저장된 노트에서 복원할 때와 같은 함수(입력 동일 보장). */
-async function runPassA(db: Db, p: PaperRow, opts: RunOpts): Promise<PassBInput> {
+async function runNote(db: Db, p: PaperRow, opts: RunOpts): Promise<SuggestInput> {
   const fact = await buildFactPackage(db, p.id);
   const context = buildPaperContext({ pages: p.pages, fullText: p.fullText });
   log(`Pass A: ${p.title}`);
-  const rawA = callProvider(buildPassAPrompt({ title: p.title ?? "(무제)", context, fact }), opts);
+  const rawA = callProvider(buildNotePrompt({ title: p.title ?? "(무제)", context, fact }), opts);
   const system = await buildSystemPackage(db, p.id);
-  await ingestPassA(db, p.id, rawA, {
+  await ingestNote(db, p.id, rawA, {
     // 공급자 라벨("claude:sonnet"·"codex:gpt-6-astra") — 노트 provenance가 "어느 CLI의 어느 모델이
     // 이 노트를 썼나"를 말해야 한다(모델명만 남기면 공급자가 둘인 뒤로는 같은 이름이 서로 다른 것을 뜻한다).
     model: providerLabel(opts.provider, opts),
@@ -257,20 +257,20 @@ async function runPassA(db: Db, p: PaperRow, opts: RunOpts): Promise<PassBInput>
     // context_snapshot에 남아 있는 areaSlugs 키는 그대로 둔다(jsonb·감사값 — 소급 수정 안 함).
     contextSnapshot: { taskCount: system.taskSlugs.length, conceptCount: system.conceptSlugs.length },
   });
-  const a = parsePassAOutput(rawA);
+  const a = parseNoteOutput(rawA);
   return { signals: a.signals, sectionsDigest: buildSectionsDigest(a.sections) };
 }
 
 /** Pass B — 노트 요약+신호로 분류 제안(싼 쪽). 체계 목록은 여기서 다시 읽는다: `--pass b`엔 A가 없고,
  *  `both`에서도 A 직후와 값이 같다(A는 tasks/methods/inbox를 건드리지 않는다) — 쿼리 1회 비용으로 pass 독립. */
-async function runPassB(db: Db, p: PaperRow, input: PassBInput, opts: RunOpts): Promise<IngestPassBResult> {
+async function runSuggest(db: Db, p: PaperRow, input: SuggestInput, opts: RunOpts): Promise<IngestSuggestionsResult> {
   const system = await buildSystemPackage(db, p.id);
   log(`Pass B: ${p.title}`);
   const rawB = callProvider(
-    buildPassBPrompt({ title: p.title ?? "(무제)", signals: input.signals, sectionsDigest: input.sectionsDigest, system }),
+    buildSuggestPrompt({ title: p.title ?? "(무제)", signals: input.signals, sectionsDigest: input.sectionsDigest, system }),
     opts,
   );
-  return ingestPassB(db, p.id, rawB); // 성공 시 passBVersion 기록도 여기서(ingest-note.ts)
+  return ingestSuggestions(db, p.id, rawB); // 성공 시 suggestVersion 기록도 여기서(ingest-note.ts)
 }
 
 // Pass D 한 종의 배선(상한 → 발췌 → 프롬프트 → 인입)은 `@/notes/run-enrich`에 있다 — 여기 두면
@@ -316,7 +316,7 @@ async function main() {
     const provider = pf.provider ?? policy.provider;
     const fallback = pf.noFallback ? false : policy.fallback; // --no-fallback은 끄기만 한다(켜기는 정책에서)
     const codexModel = policy.codexModel; // codex 모델은 CLI 인자를 안 둔다 — --model은 claude 전용
-    const mode: PassMode = parsePassMode(arg("pass")); // 잘못된 값이면 throw — 아무 pass도 돌지 않는다
+    const mode: StageMode = parseStageMode(arg("pass")); // 잘못된 값이면 throw — 아무 pass도 돌지 않는다
     // 예산 인자는 값 검증까지 여기서 끝난다 — 잘못된 값이면 throw(조용히 0건으로 끝나지 않는다).
     const { paperLimit, enrichLimit, verifyLimit, paperId, enrichZeroReason, verifyZeroReason } =
       resolveRunBudget({ mode, argv: process.argv, policy });
@@ -386,15 +386,15 @@ async function main() {
           const [p] = await db.select().from(papers).where(eq(papers.id, t.id));
           if (!p?.fullText) { log(`skip ${t.id} — fullText 없음`); continue; }
           if (passes === "a") { // A만 — 노트만 갱신하고 분류 제안은 다음 `--pass b`에 맡긴다
-            await runPassA(db, p, opts);
+            await runNote(db, p, opts);
             doneA++;
             log(`완료(Pass A만) ${p.title}`);
             continue;
           }
           // b는 저장된 노트에서 B 입력을 복원(A 미호출·구독 소모 절반), ab는 A를 돌려 그 산출을 그대로 쓴다.
-          const input = passes === "b" ? await loadPassBInput(db, p.id) : await runPassA(db, p, opts);
+          const input = passes === "b" ? await loadSuggestInput(db, p.id) : await runNote(db, p, opts);
           if (!input) { log(`skip ${t.id} — 노트 없음(Pass A를 먼저 돌려야 한다)`); continue; }
-          const passB = await runPassB(db, p, input, opts);
+          const passB = await runSuggest(db, p, input, opts);
           deposited += passB.deposited;
           autoApplied += passB.autoApplied;
           skippedUnknown += passB.skippedUnknown;
@@ -433,21 +433,21 @@ async function main() {
       // 분류가 붙어야 보강할 개념이 정해진다 — 데이터 흐름과 같은 방향, 설계 §8).
       // 집계 6칸을 **합치지 않는 것**이 여기의 규율이다. 특히 unparsed(형식 고장 신호)와
       // identical(설계 §9 경보 — "매번 뭐라도 쓴다")은 뜻이 정반대라 한 숫자로 뭉개면 인입이
-      // 그 칸들을 가른 작업이 무효가 된다(ingest-enrich.ts IngestPassDResult 도크).
+      // 그 칸들을 가른 작업이 무효가 된다(ingest-enrich.ts IngestEnrichResult 도크).
       // 실패도 논문과 따로 센다 — 한 칸에 합치면 "Pass D가 통째로 죽고 있다"가 논문 실패에 묻힌다
       // (doneA/doneB를 나눈 것과 같은 판단: 단위가 다른 숫자는 이력에서도 갈라 놔야 읽힌다).
-      let tally = emptyPassDTally(dTargets.length);
+      let tally = emptyEnrichTally(dTargets.length);
       for (const target of dTargets) {
         try {
-          const r = await runPassD(db, target, {
-            // allowedTools는 runPassD가 kind로 판단해 넘긴다(benchmark만 WebSearch) — 여기는 통과뿐.
+          const r = await runEnrich(db, target, {
+            // allowedTools는 runEnrich가 kind로 판단해 넘긴다(benchmark만 WebSearch) — 여기는 통과뿐.
             callLlm: (prompt, allowedTools) => callProvider(prompt, opts, allowedTools),
             log,
           });
-          tally = addPassDResult(tally, r); // 여섯 칸 누적·정합 검사가 여기 산다(run-enrich.ts)
-          log(passDDoneLine(target, r));
+          tally = addEnrichResult(tally, r); // 여섯 칸 누적·정합 검사가 여기 산다(run-enrich.ts)
+          log(enrichDoneLine(target, r));
         } catch (e) {
-          tally = addPassDFailure(tally); // 개념 단위 격리 — 다음 개념으로
+          tally = addEnrichFailure(tally); // 개념 단위 격리 — 다음 개념으로
           log(`실패 ${target.kind}/${target.slug}: ${formatRunError(e)}`);
         }
       }

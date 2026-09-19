@@ -11,7 +11,7 @@ import { and, asc, count, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { papers, paperNotes, paperEvents, classifyInbox, JOURNEY_SUGGEST_KINDS } from "@/db/schema";
 import { getJourneyStage, isAwaitingNotes, type JourneyStage } from "@/journey/stage";
-import { PASS_B_VERSION } from "@/notes/prompts";
+import { SUGGEST_PROMPT_VERSION } from "@/notes/prompts";
 
 export type JourneyQueueItem = { paperId: string; title: string | null; stage: Exclude<JourneyStage, "done">; createdAt: Date };
 export type JourneyQueue = {
@@ -32,7 +32,7 @@ export async function loadJourneyQueue(db: Db): Promise<JourneyQueue> {
       id: papers.id, title: papers.title, status: papers.status, pdfPath: papers.pdfPath,
       metaSource: papers.metaSource, metaConfirmedAt: papers.metaConfirmedAt,
       triageConfirmedAt: papers.triageConfirmedAt, createdAt: papers.createdAt,
-      noteId: paperNotes.paperId, suggestVersion: paperNotes.passBVersion,
+      noteId: paperNotes.paperId, suggestVersion: paperNotes.suggestVersion,
     })
     .from(papers)
     .leftJoin(paperNotes, eq(paperNotes.paperId, papers.id));
@@ -59,7 +59,7 @@ export async function loadJourneyQueue(db: Db): Promise<JourneyQueue> {
       pendingSuggestionCount: pendingOf.get(r.id) ?? 0,
     });
     if (stage === "done") {
-      if (isAwaitingNotes({ stage, hasNote: r.noteId != null, suggestVersion: r.suggestVersion, currentSuggestVersion: PASS_B_VERSION })) {
+      if (isAwaitingNotes({ stage, hasNote: r.noteId != null, suggestVersion: r.suggestVersion, currentSuggestVersion: SUGGEST_PROMPT_VERSION })) {
         awaitingNotes.push({ paperId: r.id, title: r.title });
       }
       continue;

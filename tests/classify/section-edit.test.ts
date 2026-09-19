@@ -4,7 +4,7 @@
  * 이 계층이 지키는 계약은 셋이다:
  *   ① **저장이 곧 잠금이다**(§6): 절 upsert(actor 'user'·lockedAt now) + user_edit 이력 1행이
  *      한 트랜잭션이다 — 절만 남으면 페이지는 바뀌었는데 이력이 그 사실을 모르고, 이력만 남으면
- *      "내가 수정"이 거짓이 된다(ingestPassD의 원자성과 같은 논리, 방향만 반대).
+ *      "내가 수정"이 거짓이 된다(ingestEnrich의 원자성과 같은 논리, 방향만 반대).
  *   ② **passDVersion은 null로 덮는다**: 그 컬럼의 뜻은 "이 텍스트를 만든 버전"(schema.ts 주석)인데,
  *      사용자가 다시 쓴 텍스트는 어떤 Pass D 버전의 산출도 아니다. 기존 LLM 값이 남으면 거짓이 된다.
  *   ③ **user 이력 행은 없던 사실을 만들지 않는다**: passDVersion null·reviewedPaperIds [] —

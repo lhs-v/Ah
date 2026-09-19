@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
-  buildPassAPrompt, buildPassBPrompt, buildPassDPrompt, buildSectionsDigest,
-  PASS_A_VERSION, PASS_B_VERSION, PASS_D_VERSION,
-  AUTHOR_SECTION_LABEL, INSTITUTION_SECTION_LABEL, PASS_D_NOUN, PASS_D_SECTION_LABELS,
+  buildNotePrompt, buildSuggestPrompt, buildEnrichPrompt, buildSectionsDigest,
+  NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION, ENRICH_PROMPT_VERSION,
+  AUTHOR_SECTION_LABEL, INSTITUTION_SECTION_LABEL, ENRICH_NOUN, ENRICH_SECTION_LABELS,
 } from "@/notes/prompts";
 import type { NoteSections } from "@/notes/types";
 import { SUGGEST_NEW_CAP } from "@/notes/types";
@@ -14,14 +14,14 @@ describe("prompts", () => {
   // 세 버전을 **한 테스트**에서 핀한다(S-Task A2① — 위험 대장 ⚪ "A/B↔D 동반 상향이 주석
   // 서사뿐"의 트립와이어). 어느 상수를 올리든 이 테스트가 빨개져 아래 체크리스트를 강제로 읽게
   // 하는 구조다 — D 게이트는 노트 **내용**의 변화에 눈이 없어(기준선 = 논문 집합 + 자기 버전,
-  // prompts.ts PASS_D_VERSION 블록) 동반 상향을 어떤 코드도 대신 판단해 주지 않는다.
+  // prompts.ts ENRICH_PROMPT_VERSION 블록) 동반 상향을 어떤 코드도 대신 판단해 주지 않는다.
   //
   // ── 동반 상향 체크리스트(값을 고치기 전에 답하라) ─────────────────────────────
-  // 1. PASS_A_VERSION 또는 PASS_B_VERSION을 올리는가? → 그 결과 **노트가 전면 교체**되는가?
-  //    교체된 노트가 개념·분야·벤치마크 **페이지 절**에 닿아야 하는가? 그렇다면 PASS_D_VERSION도
+  // 1. NOTE_PROMPT_VERSION 또는 SUGGEST_PROMPT_VERSION을 올리는가? → 그 결과 **노트가 전면 교체**되는가?
+  //    교체된 노트가 개념·분야·벤치마크 **페이지 절**에 닿아야 하는가? 그렇다면 ENRICH_PROMPT_VERSION도
   //    함께 올린다 — 안 올리면 링크 집합이 그대로인 엔티티는 D 후보가 되지 않아, 절이 이미
   //    존재하지 않는 옛 노트의 문장을 계속 보여준다(실측: A 상향 → D 큐 0종·절 텍스트 그대로).
-  // 2. 동반 상향의 비용을 확인했는가? PASS_D_VERSION↑ = 새 논문이 없어도 개념·분야·벤치마크
+  // 2. 동반 상향의 비용을 확인했는가? ENRICH_PROMPT_VERSION↑ = 새 논문이 없어도 개념·분야·벤치마크
   //    **전량**(255+86+α종)이 재검토 큐로 돌아온다(prompts.ts "올릴 때 무슨 일이" 문단).
   // 3. 순서 가드: 소진 안 된 하위 큐가 있으면 먼저 비운다 — B 큐 소진 전 D를 올리면 D가 낡은
   //    발췌로 도장을 받아 개선이 페이지에 영영 안 닿는다(플랜 2026-08-08 Task 4·5).
@@ -32,13 +32,13 @@ describe("prompts", () => {
     // 의도다: 구 프롬프트가 낸 과잉 개념·논문명 개념을 새 규칙으로 다시 뽑는 것이 이 변경의 목적이다.
     // ⚠ A·D는 **동반 상향하지 않는다**: 노트 본문(A 산출)은 바뀌지 않고, D를 올리면 255+86종 전량이
     // 재검토 큐로 돌아오는데(위 체크리스트 2) 링크 집합이 줄어드는 이 변경의 이득을 넘는 비용이다.
-    expect(PASS_A_VERSION).toBe("h1-4");
-    expect(PASS_B_VERSION).toBe("h1-7");
+    expect(NOTE_PROMPT_VERSION).toBe("h1-4");
+    expect(SUGGEST_PROMPT_VERSION).toBe("h1-7");
     // D는 d1-1(08-11 발췌 품질 캠페인 2단 — 이후 벤치마크 변형은 바이트 불변이라 동결, prompts.ts).
-    expect(PASS_D_VERSION).toBe("d1-1");
+    expect(ENRICH_PROMPT_VERSION).toBe("d1-1");
   });
   it("Pass A: 용어 보존·JSON-only·섹션 키·원문·이웃이 프롬프트에 들어간다", () => {
-    const p = buildPassAPrompt({
+    const p = buildNotePrompt({
       title: "Scaling Laws",
       context: "본문본문",
       fact: { neighbors: [{ title: "GPT-3", year: "2020-05", relation: "cited_by" }] },
@@ -48,7 +48,7 @@ describe("prompts", () => {
     expect(p).toContain("본문에 없으면"); // 날조 금지 지시(§2)
   });
   it("Pass A(h1-4): 리드 요약·표 원본번호·화자 구분·데이터셋 정형화 지시가 들어간다", () => {
-    const p = buildPassAPrompt({ title: "T", context: "c", fact: { neighbors: [] } });
+    const p = buildNotePrompt({ title: "T", context: "c", fact: { neighbors: [] } });
     // A: summary 리드 요약 지시 + 출력 형식에 summary 필드
     expect(p).toContain("summary");
     expect(p).toContain("2~5줄");
@@ -61,7 +61,7 @@ describe("prompts", () => {
     expect(p).toContain("지표");
   });
   it("Pass B: 체계 목록·거절 피드·제안 JSON 형식이 들어간다(내 Area 목록·areaSuggest는 없다 — T6 §5)", () => {
-    const p = buildPassBPrompt({
+    const p = buildSuggestPrompt({
       title: "Scaling Laws",
       signals: { concepts: ["scaling law"], methods: [], problems: [] },
       sectionsDigest: "핵심 문제: 장문 일반화",
@@ -82,9 +82,9 @@ describe("prompts", () => {
   });
 
   // T6(§5) — 상한 숫자는 파서가 실제로 자르는 값에서 와야 한다. 문자열에 3을 손으로 적으면 상수를 고치는
-  // 순간 프롬프트가 조용히 거짓말을 한다(PASS_D_EXCERPT_RULE의 EXCERPT_CHARS 주입과 같은 규율).
+  // 순간 프롬프트가 조용히 거짓말을 한다(ENRICH_EXCERPT_RULE의 EXCERPT_CHARS 주입과 같은 규율).
   it("Pass B(h1-7): 새 엔티티 상한과 '논문 고유 이름은 개념이 아니다' 규칙이 들어간다", () => {
-    const p = buildPassBPrompt({
+    const p = buildSuggestPrompt({
       title: "T",
       signals: { concepts: [], methods: [], problems: [] },
       sectionsDigest: "d",
@@ -100,7 +100,7 @@ describe("prompts", () => {
     expect(p).toContain("isNew"); // 상한이 걸리는 대상이 무엇인지 명시
   });
   it("Pass B(A-2·§1): 이미 연결된 task/concept 목록을 '재제안 금지' 문구로 주입한다", () => {
-    const p = buildPassBPrompt({
+    const p = buildSuggestPrompt({
       title: "Scaling Laws",
       signals: { concepts: [], methods: [], problems: [] },
       sectionsDigest: "d",
@@ -120,7 +120,7 @@ describe("prompts", () => {
   // 자동 링크의 전제다: LLM이 기존 slug를 모르면 전부 isNew=true 발명으로 내고 자동 적용이 0이 된다
   // (07-24 wiki_pages 0행 실사고와 같은 무력화 경로 — 어휘가 비면 dedup·자동 링크가 조용히 죽는다).
   it("Pass B(h1-6): 벤치마크 어휘(slug·name)와 benchmarkLinks 출력 형식이 들어간다", () => {
-    const p = buildPassBPrompt({
+    const p = buildSuggestPrompt({
       title: "T",
       signals: { concepts: [], methods: [], problems: [] },
       sectionsDigest: "d",
@@ -163,9 +163,9 @@ describe("buildSectionsDigest", () => {
   });
 });
 
-// buildPassDPrompt — 개념·분야 절 보강(Pass D). 이 프롬프트 하나가 LLM에게 "절별로 바꿀 게 있나,
+// buildEnrichPrompt — 개념·분야 절 보강(Pass D). 이 프롬프트 하나가 LLM에게 "절별로 바꿀 게 있나,
 // 없으면 no_change"를 묻는다. 아래 계약들은 그 판단이 성립하기 위한 최소 조건이다.
-describe("buildPassDPrompt", () => {
+describe("buildEnrichPrompt", () => {
   // ⚠ 타입을 EnrichTarget으로 못박는다 — 게이트(selectEnrichTargets)의 산출을 러너가 **중간 변환 없이**
   // 그대로 넘길 수 있어야 한다는 계약이다. 필드가 하나라도 안 맞으면 여기서 tsc가 빨개진다.
   const target = (over: Partial<EnrichTarget> = {}): EnrichTarget => ({
@@ -195,7 +195,7 @@ describe("buildPassDPrompt", () => {
   const formatLine = (p: string) => p.split("\n").find((l) => l.startsWith("출력 형식(JSON):")) ?? "";
 
   it("잠긴 절은 맥락으로 주되 출력 대상에서 뺀다", () => {
-    const p = buildPassDPrompt({
+    const p = buildEnrichPrompt({
       target: target({ sections: { definition: row("내가 직접 쓴 정의", new Date("2026-08-01")) } }),
       excerpts: [sectionEx],
     });
@@ -206,14 +206,14 @@ describe("buildPassDPrompt", () => {
   });
 
   it("아직 없는 절은 '새로 만드는 자리'임이 드러난다", () => {
-    const p = buildPassDPrompt({ target: target(), excerpts: [] });
+    const p = buildEnrichPrompt({ target: target(), excerpts: [] });
     expect(p).toContain("(아직 없음");
     expect(formatLine(p)).toContain('"definition"');
     expect(formatLine(p)).toContain('"usage"');
   });
 
   it("발췌의 두 층을 다르게 소개한다 — 요약을 언급처럼 믿지 않게", () => {
-    const p = buildPassDPrompt({ target: target(), excerpts: [sectionEx, summaryEx] });
+    const p = buildEnrichPrompt({ target: target(), excerpts: [sectionEx, summaryEx] });
     expect(p).toContain("[1] 언급");
     expect(p).toContain("[2] 요약");
     expect(p).toContain("주요 구성요소"); // 노트 절 라벨(NOTE_SECTIONS)로 어느 대목인지 밝힌다
@@ -227,7 +227,7 @@ describe("buildPassDPrompt", () => {
   // 본문 언급으로 붙지 않으니 정상 경로다. 그걸 말해 주지 않으면 LLM은 건네받은 발췌를 전부 관련 있는
   // 것으로 읽고, usage 절이 "이 개념에 이런 논문들이 걸려 있다"는 무의미한 논문 나열이 된다(설계 §9 위험).
   it("이 항목과 이어지지 않는 요약 발췌는 빼라고 알려 준다", () => {
-    const p = buildPassDPrompt({ target: target(), excerpts: [summaryEx] });
+    const p = buildEnrichPrompt({ target: target(), excerpts: [summaryEx] });
     expect(p).toContain("이 항목을 전혀 다루지 않는");
     expect(p).toContain("근거로 쓰지 말고 빼라");
   });
@@ -236,25 +236,25 @@ describe("buildPassDPrompt", () => {
   // 통과하지만(둘이 같으므로) 그게 정확히 지켜야 할 상태다 — EXCERPT_CHARS를 500으로 바꿨는데
   // 프롬프트가 400이라고 말하고 있으면 빨개진다. 드리프트를 조용한 거짓말에서 빨간 테스트로 바꾼다.
   it("발췌 상한을 수집 쪽 상수에서 가져와 말한다(숫자를 복제하지 않는다)", () => {
-    const p = buildPassDPrompt({ target: target(), excerpts: [] });
+    const p = buildEnrichPrompt({ target: target(), excerpts: [] });
     expect(p).toContain(`발췌는 ${EXCERPT_CHARS}자에서 잘리고`);
   });
 
   it("본문 길이를 채우라고 압박하지 않는다", () => {
-    const p = buildPassDPrompt({ target: target(), excerpts: [] });
+    const p = buildEnrichPrompt({ target: target(), excerpts: [] });
     expect(p).toContain("길이를 채우려 하지 마라");
   });
 
   it("cwcDescription이 없어도 프롬프트가 깨지지 않는다", () => {
-    expect(buildPassDPrompt({ target: target(), excerpts: [] })).toContain("IO-aware exact attention");
-    const p = buildPassDPrompt({ target: target({ cwcDescription: null }), excerpts: [] });
+    expect(buildEnrichPrompt({ target: target(), excerpts: [] })).toContain("IO-aware exact attention");
+    const p = buildEnrichPrompt({ target: target({ cwcDescription: null }), excerpts: [] });
     expect(p).toContain("CWC");
     expect(p).not.toContain("undefined");
     expect(p).not.toContain("null");
   });
 
   it("no_change를 명시적으로 허용하고 억지 수정을 금지한다", () => {
-    const p = buildPassDPrompt({ target: target(), excerpts: [sectionEx] });
+    const p = buildEnrichPrompt({ target: target(), excerpts: [sectionEx] });
     // ⚠ 허가는 **두 벌**이라 둘 다 단언한다. 산문(아래 셋)만 잠그면 출력 스키마에서 `| "no_change"`를
     // 떼어내도 초록으로 남는다 — 이 산문 자체가 문자열 `"no_change"`를 담고 있어 전문 단언을
     // 만족시키기 때문이다(스펙 리뷰가 뮤테이션으로 실증). 그 상태의 프롬프트는 산문은 허용하고
@@ -266,7 +266,7 @@ describe("buildPassDPrompt", () => {
   });
 
   it("TERM_RULE을 그대로 재사용하고 날조 금지 취지를 싣는다", () => {
-    const p = buildPassDPrompt({ target: target(), excerpts: [] });
+    const p = buildEnrichPrompt({ target: target(), excerpts: [] });
     // TERM_RULE 원문 — 새로 쓰지 않고 Pass A/B와 같은 문장을 쓴다(용어 규칙이 갈리면 페이지 어투가 갈린다)
     expect(p).toContain("연구 용어(모델명·기법·지표");
     expect(p).toContain("설명 문장은 한국어로 쓴다");
@@ -274,14 +274,14 @@ describe("buildPassDPrompt", () => {
   });
 
   it("제목이 빈 논문은 (제목 없음)으로 세우되 발췌를 버리지 않는다", () => {
-    const p = buildPassDPrompt({ target: target(), excerpts: [{ ...summaryEx, paperTitle: "" }] });
+    const p = buildEnrichPrompt({ target: target(), excerpts: [{ ...summaryEx, paperTitle: "" }] });
     expect(p).toContain("(제목 없음)");
     expect(p).toContain("175B"); // 본문은 살아 있다
     expect(p).toContain("[1]"); // 번호가 항목을 구분한다(제목이 없어도 섞이지 않는다)
   });
 
   it("분야(task)면 '개념'이 아니라 '분야'로 말한다", () => {
-    const p = buildPassDPrompt({
+    const p = buildEnrichPrompt({
       target: target({ kind: "task", slug: "image-classification", name: "Image Classification" }),
       excerpts: [],
     });
@@ -297,20 +297,20 @@ describe("buildPassDPrompt", () => {
       target({ kind: "benchmark", slug: "humaneval", name: "HumanEval", cwcDescription: null, ...over });
 
     it("명사가 '벤치마크'다", () => {
-      const p = buildPassDPrompt({ target: bench(), excerpts: [] });
+      const p = buildEnrichPrompt({ target: bench(), excerpts: [] });
       expect(p).toContain("# 벤치마크: HumanEval");
       expect(p).not.toContain("# 분야:");
       expect(p).not.toContain("# 개념:");
     });
 
     it("절 질문이 측정(definition)·용도와 성적(usage)을 묻는다", () => {
-      const p = buildPassDPrompt({ target: bench(), excerpts: [] });
+      const p = buildEnrichPrompt({ target: bench(), excerpts: [] });
       expect(p).toContain("무엇을 어떻게 측정하는가");
       expect(p).toContain("어느 논문이 어떤 용도·성적으로");
     });
 
     it("웹 검색 links 지시 — SSOT kind 전부·reason 필수·추측 URL 금지·빈 배열 허용·hfId 예시", () => {
-      const p = buildPassDPrompt({ target: bench(), excerpts: [] });
+      const p = buildEnrichPrompt({ target: bench(), excerpts: [] });
       expect(p).toContain("WebSearch");
       // kind(라벨) 나열이 SSOT에서 파생됨 — schema에 kind가 늘면 여기서 빨개진다(어휘 두 벌 방지).
       for (const k of BENCHMARK_LINK_KINDS) expect(p).toContain(`${k}(`);
@@ -321,14 +321,14 @@ describe("buildPassDPrompt", () => {
     });
 
     it("출력 형식에 links·hfId 스키마가 실린다(kind 어휘도 SSOT에서)", () => {
-      const line = formatLine(buildPassDPrompt({ target: bench(), excerpts: [] }));
+      const line = formatLine(buildEnrichPrompt({ target: bench(), excerpts: [] }));
       expect(line).toContain('"links"');
       expect(line).toContain('"hfId"');
       for (const k of BENCHMARK_LINK_KINDS) expect(line).toContain(`"${k}"`);
     });
 
     it("벤치마크에는 CWC 원문 층이 없다고 정직하게 말한다(분야의 '설명이 없다' 문구를 빌리지 않는다)", () => {
-      const p = buildPassDPrompt({ target: bench(), excerpts: [] });
+      const p = buildEnrichPrompt({ target: bench(), excerpts: [] });
       expect(p).toContain("벤치마크에는 CWC 원문 층이 없다");
     });
 
@@ -342,10 +342,10 @@ describe("buildPassDPrompt", () => {
         target({ kind: "task", slug: "s", name: "S", cwcDescription: null }),
       ];
       for (const t of conceptish) {
-        const p = buildPassDPrompt({ target: t, excerpts: [] });
+        const p = buildEnrichPrompt({ target: t, excerpts: [] });
         // 긍정 단언 — 개념·분야의 절 질문 원문이 그대로 산다. 부정 단언만으로는 절 라벨이 벤치마크
         // 질문("무엇을 어떻게 측정하는가…")으로 통째로 바뀌는 뮤턴트를 못 잡는다 — 금지어 4종이 그
-        // 라벨 원문과 한 글자도 안 겹친다(리뷰 실측). PASS_D_VERSION d1-1 동결의 근거가 정확히 이
+        // 라벨 원문과 한 글자도 안 겹친다(리뷰 실측). ENRICH_PROMPT_VERSION d1-1 동결의 근거가 정확히 이
         // 바이트 불변이라, 이 두 줄이 버전 동결 계약의 테스트 반쪽이다.
         expect(p).toContain("무엇인가(화면에서 CWC 원문을 대체하는 자리)");
         expect(p).toContain("내 서재에서 어떻게 쓰이는가(CWC에 대응 원천이 없는 자리)");
@@ -358,28 +358,28 @@ describe("buildPassDPrompt", () => {
   });
 });
 
-// ── 저자 사이클 §6 — PASS_D_NOUN·PASS_D_SECTION_LABELS export 승격(V 저자 검증기 프롬프트가 같은 표를 쓴다)
-describe("PASS_D_SECTION_LABELS.author — 단일 원천·기존 3종 바이트 불변", () => {
+// ── 저자 사이클 §6 — ENRICH_NOUN·ENRICH_SECTION_LABELS export 승격(V 저자 검증기 프롬프트가 같은 표를 쓴다)
+describe("ENRICH_SECTION_LABELS.author — 단일 원천·기존 3종 바이트 불변", () => {
   it("author 표는 AUTHOR_SECTION_LABEL 그 객체이고, method·task는 여전히 한 벌·문구 그대로", () => {
-    expect(PASS_D_SECTION_LABELS.author).toBe(AUTHOR_SECTION_LABEL);
+    expect(ENRICH_SECTION_LABELS.author).toBe(AUTHOR_SECTION_LABEL);
     expect(AUTHOR_SECTION_LABEL.definition).toBe("누구인가(소속·직위·연구 분야·경력 — 공개 학술 프로필 범위, 사생활 배제)");
     expect(AUTHOR_SECTION_LABEL.usage).toBe("내 서재에서의 궤적(어느 논문에 어떤 위치로, 시기·주제 흐름)");
-    expect(PASS_D_SECTION_LABELS.method).toBe(PASS_D_SECTION_LABELS.task);
-    expect(PASS_D_SECTION_LABELS.method.definition).toBe("무엇인가(화면에서 CWC 원문을 대체하는 자리)");
-    expect(PASS_D_NOUN.author).toBe("저자");
-    expect(PASS_D_NOUN.method).toBe("개념");
+    expect(ENRICH_SECTION_LABELS.method).toBe(ENRICH_SECTION_LABELS.task);
+    expect(ENRICH_SECTION_LABELS.method.definition).toBe("무엇인가(화면에서 CWC 원문을 대체하는 자리)");
+    expect(ENRICH_NOUN.author).toBe("저자");
+    expect(ENRICH_NOUN.method).toBe("개념");
   });
 });
 
-// ── 기관 사이클 §9 — PASS_D_SECTION_LABELS.institution 단일 원천(V 기관 검증기 프롬프트가 같은 표를 쓴다 — T4).
+// ── 기관 사이클 §9 — ENRICH_SECTION_LABELS.institution 단일 원천(V 기관 검증기 프롬프트가 같은 표를 쓴다 — T4).
 // 화면용 짧은 형(SECTION_LABEL_BY_KIND.institution)은 층이 달라 별개 객체다 — 저자 AUTHOR_SECTION_LABEL 관례(D15).
-describe("PASS_D_SECTION_LABELS.institution — 단일 원천·기존 4종 무변", () => {
+describe("ENRICH_SECTION_LABELS.institution — 단일 원천·기존 4종 무변", () => {
   it("institution 표는 INSTITUTION_SECTION_LABEL 그 객체 · 명사 '기관' · author·method 칸은 그대로", () => {
-    expect(PASS_D_SECTION_LABELS.institution).toBe(INSTITUTION_SECTION_LABEL);
+    expect(ENRICH_SECTION_LABELS.institution).toBe(INSTITUTION_SECTION_LABEL);
     expect(INSTITUTION_SECTION_LABEL.definition).toBe("어떤 곳인가(설립·상위 조직·연구 분야·대표 그룹 — 공개 정보 범위)");
     expect(INSTITUTION_SECTION_LABEL.usage).toBe("내 서재에서의 궤적(어느 논문을 언제, 어느 영역으로)");
-    expect(PASS_D_NOUN.institution).toBe("기관");
-    expect(PASS_D_SECTION_LABELS.author).toBe(AUTHOR_SECTION_LABEL);
-    expect(PASS_D_SECTION_LABELS.method).toBe(PASS_D_SECTION_LABELS.task);
+    expect(ENRICH_NOUN.institution).toBe("기관");
+    expect(ENRICH_SECTION_LABELS.author).toBe(AUTHOR_SECTION_LABEL);
+    expect(ENRICH_SECTION_LABELS.method).toBe(ENRICH_SECTION_LABELS.task);
   });
 });

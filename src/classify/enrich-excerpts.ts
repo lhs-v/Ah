@@ -58,7 +58,7 @@ export type Excerpt =
  * ⚠ export인 이유: Pass D 프롬프트가 이 숫자를 **LLM에게 말해 준다**("발췌는 400자에서 잘리고 잘린
  * 자리에 …가 붙어 있다 — 잘린 문장 너머를 추측하지 마라"). 그 문장이 숫자를 따로 들고 있으면 여기를
  * 고치는 순간 프롬프트가 조용히 거짓말을 하고, 그걸 잡아 줄 장치가 없다. 그래서 프롬프트가 이 값을
- * 렌더한다(`notes/prompts.ts`의 `PASS_D_EXCERPT_RULE`). 이 상수는 이제 두 소비처를 갖는다.
+ * 렌더한다(`notes/prompts.ts`의 `ENRICH_EXCERPT_RULE`). 이 상수는 이제 두 소비처를 갖는다.
  */
 export const EXCERPT_CHARS = 400;
 
@@ -206,7 +206,7 @@ function isMatchableSection(sec: NoteSection | undefined): sec is NoteSection {
  * (experiments·comparison)은 표와 수치 사이에서 이름만 스치는 자리다. 앞에서부터 집으면 "왜 이 개념을
  * 쓰는가"가 담긴 문단이 먼저 잡힌다 — 개념 페이지를 쓰는 데 필요한 것이 정확히 그것이다.
  *
- * `status === "na"`는 건너뛴다. 명시적 na는 md가 있어도 "해당 없음" 서술이고(parsePassAOutput이 md를
+ * `status === "na"`는 건너뛴다. 명시적 na는 md가 있어도 "해당 없음" 서술이고(parseNoteOutput이 md를
  * 지우지 않고 status만 남긴다), 그걸 근거로 주면 LLM이 부재를 존재로 읽는다. 형제 `buildSectionsDigest`가
  * Pass B 입력에서 na를 빼는 것과 같은 판단이다.
  *

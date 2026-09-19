@@ -2,7 +2,7 @@
  * LLM 공급자 명령 조립(공급자 이중화 설계 §4) — DB·프로세스 접근 없는 순수 함수. 러너(scripts/note-run.ts)가
  * 이 조립을 받아 execFileSync 한다. claude 쪽은 buildClaudeArgs 그대로(바이트 동일 — 기존 claude-args 테스트가 핀),
  * codex 쪽은 실측한 플래그 순서(전역 플래그 → exec) 그대로다. allowedTools의 "WebSearch"는 공급자 중립 어휘로 두고
- * 여기서 codex `--search`로 번역한다(검증기·PASS_D_ALLOWED_TOOLS 무변).
+ * 여기서 codex `--search`로 번역한다(검증기·ENRICH_ALLOWED_TOOLS 무변).
  */
 import { CODEX_DEFAULT_MODEL, LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
 import { buildClaudeArgs, CLI_DEFAULT } from "./claude-args";

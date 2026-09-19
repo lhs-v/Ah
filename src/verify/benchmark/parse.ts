@@ -1,6 +1,6 @@
 /**
  * 벤치마크 검증 verdict 파서(검증 라인 스펙 §4 — V-Task 3). `Verifier.parse`의 구현체 재료 —
- * **던지지 않고 빈손(null) 착지**(parsePassDOutput 동형 규율). 형식 위반·근거 없는 판정은 버린다:
+ * **던지지 않고 빈손(null) 착지**(parseEnrichOutput 동형 규율). 형식 위반·근거 없는 판정은 버린다:
  * null이면 run-verify가 apply를 부르지 않고 카드는 pending 유지 → 다음 회차 재선정(수렴은 회차
  * 예산이 상한 — verifier.ts 계약).
  *
@@ -9,7 +9,7 @@
  * `parse(raw)`로 어댑트한다. **vocabSlugs는 반드시 프롬프트 빌더가 반환한 그 목록**이어야 프롬프트
  * 문자열과 화이트리스트가 같은 원천이 된다(플랜 V-Task 3 지침 — 두 벌이면 어휘 드리프트).
  */
-import { extractJson, parseBenchmarkLinks, type PassDBenchmarkLink } from "@/notes/types";
+import { extractJson, parseBenchmarkLinks, type EnrichBenchmarkLink } from "@/notes/types";
 
 /** verdict 어휘(스펙 §4 출력 스키마) — 프롬프트(출력 형식 문구)와 파서(런타임 검증)의 단일 원천. */
 export const BENCHMARK_VERDICTS = ["public", "origin_paper", "not_found"] as const;
@@ -28,7 +28,7 @@ export type BenchmarkVerdict = {
    *  수습 가능 — 스펙 §4 보수성)이지 재시도가 아니다. */
   foldInto: string | null;
   /** parseBenchmarkLinks 재사용(SSOT kind·http(s)만·reason 필수). null=무응답·[]=탐색했는데 못 찾음. */
-  links: PassDBenchmarkLink[] | null;
+  links: EnrichBenchmarkLink[] | null;
   hfId: string | null;
   reason: string;
 };

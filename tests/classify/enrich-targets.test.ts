@@ -4,7 +4,7 @@
  * 이 게이트가 Pass D 설계의 성패다. 너무 넓으면 softmax(47편)·dropout(43편) 같은 고빈도 개념이 매
  * 회차 후보로 올라와 구독을 태우고, 너무 좁으면 새 논문이 들어와도 페이지가 낡은 채 남는다.
  * 계약(schema.ts entityRevisions 헤더):
- *   후보 = (현재 링크 − 마지막 LLM 검토의 reviewedPaperIds ≠ ∅) 또는 (그 검토의 passDVersion !== PASS_D_VERSION)
+ *   후보 = (현재 링크 − 마지막 LLM 검토의 reviewedPaperIds ≠ ∅) 또는 (그 검토의 passDVersion !== ENRICH_PROMPT_VERSION)
  */
 import { describe, it, expect } from "vitest";
 import { createTestDb, seedMinimalNote as seedNote, type TestDb } from "../helpers/db";
@@ -12,7 +12,7 @@ import {
   papers, methods, tasks, benchmarks, paperMethods, paperTasks, paperBenchmarks,
   entitySections, entityRevisions, paperNotes, authors, paperAuthors,
 } from "@/db/schema";
-import { PASS_D_VERSION } from "@/notes/prompts";
+import { ENRICH_PROMPT_VERSION } from "@/notes/prompts";
 import {
   selectEnrichTargets, selectEnrichTargetsWithStats, rankEnrichTargets, type EnrichTarget,
 } from "@/classify/enrich-targets";
@@ -126,7 +126,7 @@ async function llmReview(
   await db.insert(entityRevisions).values({
     entityKind: kind, entityId, sectionKey: "definition",
     action: opts.action ?? "update", actor: "llm",
-    reviewedPaperIds, passDVersion: opts.version === undefined ? PASS_D_VERSION : opts.version,
+    reviewedPaperIds, passDVersion: opts.version === undefined ? ENRICH_PROMPT_VERSION : opts.version,
     ...(opts.at ? { createdAt: opts.at } : {}),
   });
 }
@@ -157,7 +157,7 @@ describe("selectEnrichTargets — 집합 조건", () => {
   it("링크 전량이 마지막 LLM 검토에 들어 있고 버전도 같으면 후보가 아니다(두 조건 모두 불만족)", async () => {
     const db = await createTestDb();
     const m = await seedMethod(db, "m-1", 2);
-    await llmReview(db, "method", m.id, m.paperIds, { version: PASS_D_VERSION });
+    await llmReview(db, "method", m.id, m.paperIds, { version: ENRICH_PROMPT_VERSION });
 
     expect(await selectEnrichTargets(db, 10)).toEqual([]);
   });
@@ -302,7 +302,7 @@ describe("baselinePaperIds의 순서와 그 전제(링크 PK) — 뒤 두 건은
 });
 
 describe("selectEnrichTargets — 버전 조건", () => {
-  it("링크는 그대로여도 PASS_D_VERSION이 오르면 후보다", async () => {
+  it("링크는 그대로여도 ENRICH_PROMPT_VERSION이 오르면 후보다", async () => {
     const db = await createTestDb();
     const m = await seedMethod(db, "m-1", 1);
     // 링크 전량을 이미 본 검토 — 다만 구버전이 본 것이다.
@@ -706,7 +706,7 @@ describe("rankEnrichTargets — 신선/재검토 두 큐를 번갈아 뽑는다"
 // 온다. 승인은 앞으로도 계속 일어나 빈 페이지가 계속 태어나므로 일회성 백필이 아니라 **상시 규칙**이다.
 //
 // "빈 페이지"의 판정은 hasContent(공백만 = 없음)로, 이 페이지를 실제로 그리는 두 곳과 같은 잣대다 —
-// 화면(entityDescription)과 프롬프트(buildPassDPrompt의 "(아직 없음)"/"(없음 — CWC에 설명이 없다)"
+// 화면(entityDescription)과 프롬프트(buildEnrichPrompt의 "(아직 없음)"/"(없음 — CWC에 설명이 없다)"
 // 분기). 아래 공백 경계 테스트들이 그 일치를 지킨다.
 describe("rankEnrichTargets — 빈 페이지 우선", () => {
   const sec = (text: string, locked = false): SectionRow => ({
@@ -806,7 +806,7 @@ describe("selectEnrichTargets — 빈 페이지 우선(DB 경로)", () => {
 // ── 기준선 오염 카운터(S-Task A2② · 위험 대장 ⚪ "기준선 오염 무신호 수용") ─────────────
 // linkedEntities 도크가 서술하는 경로: 링크가 노트보다 먼저 붙은 논문이 기준선(reviewedPaperIds)에
 // "검토됨"으로 굳으면, 나중에 노트가 생겨도 게이트의 차집합이 그 논문을 새 논문으로 보지 않아
-// 그 페이지에 영영 반영되지 않는다 — 탈출구는 PASS_D_VERSION 상향(전량 재검토)뿐인데 로그·카운터에
+// 그 페이지에 영영 반영되지 않는다 — 탈출구는 ENRICH_PROMPT_VERSION 상향(전량 재검토)뿐인데 로그·카운터에
 // 신호가 없었다. 판정: 기준선(마지막 LLM 검토) 안에 있는 논문인데 paper_notes.createdAt이 그 검토
 // 행의 createdAt보다 **늦은** 것 = 그 검토는 노트를 본 적이 없다(노트 재생성은 updatedAt만 갱신하고
 // createdAt은 불변이라 — ingest-note.ts upsert set에 createdAt 없음 — 재생성이 오탐을 내지 않는다).

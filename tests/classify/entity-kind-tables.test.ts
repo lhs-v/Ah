@@ -4,10 +4,10 @@
  */
 import { describe, it, expect } from "vitest";
 import {
-  ENTITY_KINDS, ENTITY_KIND_TABLES, ENTITY_NOT_FOUND, ENRICH_SCHEDULE, PASS_D_ALLOWED_TOOLS, isPeriodicKind,
+  ENTITY_KINDS, ENTITY_KIND_TABLES, ENTITY_NOT_FOUND, ENRICH_SCHEDULE, ENRICH_ALLOWED_TOOLS, isPeriodicKind,
 } from "@/classify/entity-kind-tables";
 import { authors, paperAuthors, institutions, paperInstitutions } from "@/db/schema";
-import { parsePassDOutput } from "@/notes/types";
+import { parseEnrichOutput } from "@/notes/types";
 
 describe("ENTITY_KIND_TABLES.author", () => {
   it("ENTITY_KINDS는 enum 선언 순이고 institution이 마지막이다(합류 순서 계약 — 저자 사이클 4 → 기관 5)", () => {
@@ -33,16 +33,16 @@ describe("ENTITY_KIND_TABLES.author", () => {
   });
 
   it("Pass D 도구 정책 undefined(도달 불가) · 부재 메시지", () => {
-    expect(PASS_D_ALLOWED_TOOLS.author).toBeUndefined();
+    expect(ENRICH_ALLOWED_TOOLS.author).toBeUndefined();
     expect(ENTITY_NOT_FOUND.author).toBe("해당 저자가 없습니다");
   });
 
-  it("parsePassDOutput(raw, 'author')는 links·hfId를 읽지 않는다 — D 경로 없음의 부정 단언(§6)", () => {
+  it("parseEnrichOutput(raw, 'author')는 links·hfId를 읽지 않는다 — D 경로 없음의 부정 단언(§6)", () => {
     const raw = JSON.stringify({
       definition: { text: "누구", reason: "근거" },
       links: [{ kind: "homepage", url: "https://example.org", reason: "r" }], hfId: "x/y",
     });
-    const out = parsePassDOutput(raw, "author");
+    const out = parseEnrichOutput(raw, "author");
     expect(out.links).toBeNull();
     expect(out.hfId).toBeNull();
     expect(out.definition).toEqual({ text: "누구", reason: "근거" });
@@ -71,16 +71,16 @@ describe("ENTITY_KIND_TABLES.institution", () => {
   });
 
   it("Pass D 도구 정책 undefined(도달 불가 — 도구는 검증기 팩토리가 답한다) · 부재 메시지", () => {
-    expect(PASS_D_ALLOWED_TOOLS.institution).toBeUndefined();
+    expect(ENRICH_ALLOWED_TOOLS.institution).toBeUndefined();
     expect(ENTITY_NOT_FOUND.institution).toBe("해당 기관이 없습니다");
   });
 
-  it("parsePassDOutput(raw, 'institution')는 links·hfId를 읽지 않는다 — D 경로 없음의 부정 단언(author 동형)", () => {
+  it("parseEnrichOutput(raw, 'institution')는 links·hfId를 읽지 않는다 — D 경로 없음의 부정 단언(author 동형)", () => {
     const raw = JSON.stringify({
       definition: { text: "어떤 곳", reason: "근거" },
       links: [{ kind: "homepage", url: "https://example.org", reason: "r" }], hfId: "x/y",
     });
-    const out = parsePassDOutput(raw, "institution");
+    const out = parseEnrichOutput(raw, "institution");
     expect(out.links).toBeNull();
     expect(out.hfId).toBeNull();
     expect(out.definition).toEqual({ text: "어떤 곳", reason: "근거" });

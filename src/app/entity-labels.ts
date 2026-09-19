@@ -11,7 +11,7 @@ import type { EntityKind, SectionKey } from "@/classify/entity-description";
 import type { HistoryRow } from "@/classify/entity-history";
 
 /** method·task·benchmark가 공유하는 절 화면 라벨 한 벌 — 2026-09 이전의 단일 SECTION_LABEL 값 그대로(이관,
- *  문구 불변). prompts.ts의 PASS_D_SECTION_LABEL(S)은 스스로 "화면 라벨이 아니라 프롬프트용 문구"라 밝힌
+ *  문구 불변). prompts.ts의 ENRICH_SECTION_LABEL(S)은 스스로 "화면 라벨이 아니라 프롬프트용 문구"라 밝힌
  *  질문 형태라 재사용하지 않는다 — 화면은 짧은 이름이 맞고, 그 단일 원천이 여기다. */
 const COMMON_SECTION_LABEL: Record<SectionKey, string> = { definition: "정의", usage: "내 서재에서" };
 

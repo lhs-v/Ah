@@ -10,7 +10,7 @@ import { loadJourneyQueue } from "@/journey/queue";
 import { papers, paperNotes, paperEvents, classifyInbox } from "@/db/schema";
 // 구 심볼을 그대로 쓴다(이름 정리는 T7 단독) — T7의 일괄 치환이 이 import와 아래 사용처를
 // SUGGEST_PROMPT_VERSION으로 바꾼다. 값(h1-6→h1-7 상향)은 상수를 참조하므로 이 테스트에 무해하다.
-import { PASS_B_VERSION } from "@/notes/prompts";
+import { SUGGEST_PROMPT_VERSION } from "@/notes/prompts";
 
 const T = (iso: string) => new Date(iso);
 
@@ -65,8 +65,8 @@ describe("loadJourneyQueue — 노트 대기(표시 전용 보조 상태)", () =
     const stale = await mk("stale");
     const fresh = await mk("fresh");
     const base = { sections: {}, signals: {}, contextSnapshot: {}, model: "m", promptVersion: "p" };
-    await db.insert(paperNotes).values({ paperId: stale.id, ...base, sourceHash: "h1", passBVersion: "ancient" });
-    await db.insert(paperNotes).values({ paperId: fresh.id, ...base, sourceHash: "h2", passBVersion: PASS_B_VERSION });
+    await db.insert(paperNotes).values({ paperId: stale.id, ...base, sourceHash: "h1", suggestVersion: "ancient" });
+    await db.insert(paperNotes).values({ paperId: fresh.id, ...base, sourceHash: "h2", suggestVersion: SUGGEST_PROMPT_VERSION });
 
     const q = await loadJourneyQueue(db);
     expect(q.items).toEqual([]);

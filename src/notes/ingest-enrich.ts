@@ -1,12 +1,12 @@
 /**
- * Pass D 인입 — LLM의 절 제안을 `entity_sections`에 쓰고 `entity_revisions`에 남긴다.
+ * 절 보강(enrich) 인입 — LLM의 절 제안을 `entity_sections`에 쓰고 `entity_revisions`에 남긴다.
  *
  * **이 파일의 규율은 단일 출구다.** 어떤 경로로 끝나든(제안 반영·no_change·파싱 실패·빈 응답) 그 절의
  * 이력 1행에 그 회차의 `reviewedPaperIds`와 `passDVersion`이 남아야 한다. 그 두 값이 게이트
  * (`classify/enrich-targets.ts`)의 **기준선**이고, 기준선이 갱신되지 않으면 그 개념은 다음 회차에 같은
  * 이유로 또 뽑힌다 — 같은 논문으로 매주 다시 묻는 무한 재검토가 되고, 그게 이 설계가 피하려던 바로 그것이다.
- * 그래서 여기엔 **조기 return이 없다**(형제 선례: `ingestPassB`가 정확히 같은 이유로 "제안 0건 조기 return"을
- * 없앴다 — 2ac637f). 파서가 던지지 않는 것도 같은 계약의 반대편이다(`types.ts`의 `parsePassDOutput` 도크).
+ * 그래서 여기엔 **조기 return이 없다**(형제 선례: `ingestSuggestions`가 정확히 같은 이유로 "제안 0건 조기 return"을
+ * 없앴다 — 2ac637f). 파서가 던지지 않는 것도 같은 계약의 반대편이다(`types.ts`의 `parseEnrichOutput` 도크).
  *
  * 예외는 **잠긴 절 하나뿐**이다. 잠긴 절은 절도 이력도 건드리지 않는다 — 검토하지 않았으므로 `no_change`가
  * 아니다(`no_change`는 "봤고 바꿀 게 없었다"는 뜻이라 의미가 다르고, 그 거짓 기록이 이력 화면에 남는다).
@@ -17,7 +17,7 @@
  *
  * 절 루프의 본체(재독·잠긴 절 스킵·4갈래 판정·upsert·이력)는 2026-09 저자 사이클에서
  * `classify/section-write.ts`의 `applySectionProposals`로 추출됐다(스펙 §4.5 — V 저자 검증기가 같은 함수를
- * 부른다). 이 파일에 남은 것은 Pass D의 재료 셋(기준선 baselinePaperIds·PASS_D_VERSION·촉발 논문)과
+ * 부른다). 이 파일에 남은 것은 Pass D의 재료 셋(기준선 baselinePaperIds·ENRICH_PROMPT_VERSION·촉발 논문)과
  * benchmark 카드다 — 위 두 문단의 규율(단일 출구·잠긴 절 예외)은 그 함수의 헤더에 같은 문장으로 산다.
  *
  * ⚠ benchmark의 links·hfId(Task 5)는 이 예외의 **바깥**이다 — 절이 아니라 benchmarks 행의 정체성
@@ -30,35 +30,35 @@ import { benchmarks } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { EnrichTarget } from "@/classify/enrich-targets";
 import { applySectionProposals, type SectionWriteTally } from "@/classify/section-write";
-import { parsePassDOutput } from "./types";
-import { PASS_D_VERSION } from "./prompts";
+import { parseEnrichOutput } from "./types";
+import { ENRICH_PROMPT_VERSION } from "./prompts";
 
 /**
  * 인입 결과 = 절 여섯 칸(`SectionWriteTally` — classify/section-write.ts. 여섯 칸의 뜻·"합치지 말 것"
- * 규율은 그 타입 도크) + benchmark 카드 결과. 교차 타입인 이유: 러너 집계(run-enrich.ts `addPassDResult`)와
+ * 규율은 그 타입 도크) + benchmark 카드 결과. 교차 타입인 이유: 러너 집계(run-enrich.ts `addEnrichResult`)와
  * job_runs.summary 키가 여섯 칸 이름에 묶여 있어, 절 쓰기가 공용 함수로 나가도 이 형상은 바이트 불변이어야
  * 한다 — 이름을 두 벌로 두면 한쪽만 바뀐다.
  */
-export type IngestPassDResult = SectionWriteTally & {
+export type IngestEnrichResult = SectionWriteTally & {
   /**
    * benchmark 전용 links·hfId 인입 결과(Task 5) — benchmark가 아니면 null. 절 여섯 칸(단위: 절)과
-   * 합산되지 않고 `PassDTally`에도 안 올라간다(job_runs.summary의 키 집합은 계약이라 가볍게 못 늘린다
-   * — NoteRunSummary satisfies) — 소비처는 러너 로그 한 줄(`passDDoneLine`)이다.
+   * 합산되지 않고 `EnrichTally`에도 안 올라간다(job_runs.summary의 키 집합은 계약이라 가볍게 못 늘린다
+   * — NoteRunSummary satisfies) — 소비처는 러너 로그 한 줄(`enrichDoneLine`)이다.
    * `hfIdConflict` = 다른 벤치마크가 이미 그 hfId를 갖고 있어 **그 필드만 포기**했다(아래 판정부의
    * 근거 주석). 참이면 hfIdFilled는 항상 false다.
    */
   benchmark: null | { linksFilled: boolean; hfIdFilled: boolean; hfIdConflict: boolean };
 };
 
-export async function ingestPassD(db: Db, target: EnrichTarget, raw: string): Promise<IngestPassDResult> {
-  const out = parsePassDOutput(raw, target.kind);
+export async function ingestEnrich(db: Db, target: EnrichTarget, raw: string): Promise<IngestEnrichResult> {
+  const out = parseEnrichOutput(raw, target.kind);
   /**
    * 이 변경을 촉발한 논문. 새 논문이 **정확히 한 편**일 때만 그 논문을 적고, 여럿이면 null이다 —
    * 여럿 중 하나를 고르면 화면의 인라인 출처가 실제로 없었던 인과("이 논문 때문에 바뀌었다")를 만든다.
    * 버전 조건으로만 뽑힌 재검토는 `newPaperIds`가 비어 있어 자연히 null이다(촉발한 논문이 없다).
    */
   const sourcePaperId = target.newPaperIds.length === 1 ? target.newPaperIds[0] : null;
-  const result: IngestPassDResult = {
+  const result: IngestEnrichResult = {
     created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null,
   };
 
@@ -80,12 +80,12 @@ export async function ingestPassD(db: Db, target: EnrichTarget, raw: string): Pr
     //   reviewedPaperIds = baselinePaperIds — newPaperIds가 아닌 것이 핵심이다. 차집합의 피감수라 이미 본
     //                      논문을 빼면 그 논문들이 영원히 "새 논문"으로 남는다. 상한 회차에는 게이트의 링크
     //                      전량이 아니라 capEnrichTarget이 줄인 값이다(CappedEnrichTarget 도크).
-    //   version          = PASS_D_VERSION(이 절을 만든 프롬프트 버전 — 게이트의 버전 조건이 이 값으로 수렴).
+    //   version          = ENRICH_PROMPT_VERSION(이 절을 만든 프롬프트 버전 — 게이트의 버전 조건이 이 값으로 수렴).
     //   sourcePaperId    = 위 규칙(정확히 한 편일 때만).
-    // 여섯 칸은 그대로 result에 싣는다 — IngestPassDResult = SectionWriteTally & {benchmark}라 키가 같다.
+    // 여섯 칸은 그대로 result에 싣는다 — IngestEnrichResult = SectionWriteTally & {benchmark}라 키가 같다.
     Object.assign(result, await applySectionProposals(tx, { kind: target.kind, id: target.id }, out, {
       reviewedPaperIds: target.baselinePaperIds,
-      version: PASS_D_VERSION,
+      version: ENRICH_PROMPT_VERSION,
       sourcePaperId,
     }));
 

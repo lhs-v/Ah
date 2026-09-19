@@ -58,7 +58,7 @@ describe("buildInstitutionPrompt — initial/refresh", () => {
     ]);
     const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "initial"));
     for (const s of ["Google DeepMind", "상위: Google", "DeepMind, Google DeepMind", "deepmind-p0", "NeurIPS", "## 연도×영역 궤적", "## 상위 저자", "## 유입", "## 유출", "[잠김]", "사용자가 쓴 소개", "잠긴 절(definition)은 출력에 넣지 마라", "옛 궤적"]) expect(p).toContain(s);
-    expect(p).toContain("어떤 곳인가"); // PASS_D_SECTION_LABELS.institution = INSTITUTION_SECTION_LABEL(T1) 단일 원천
+    expect(p).toContain("어떤 곳인가"); // ENRICH_SECTION_LABELS.institution = INSTITUTION_SECTION_LABEL(T1) 단일 원천
     expect(p).toContain('"usage": {"text": string, "reason": string} | "no_change"');
     expect(p).not.toContain('"definition": {"text"');
     expect(p).toContain('"kind": "homepage|research|github"');

@@ -18,7 +18,7 @@
  *   --verify-limit N 검증 예산(명시). `--pass v`에서 `--limit`과 함께 오면 이쪽이 이긴다.
  *   --paper <id>     논문 1편 지정. 개념·검증 예산은 0이다(논문 지정에 D·V 대상이 딸려 오면 안 된다).
  */
-import type { PassMode } from "./stage-mode";
+import type { StageMode } from "./stage-mode";
 
 /** argv에서 `--name <value>`를 읽는다(값이 없으면 null). 러너의 나머지 플래그도 이 규약을 쓴다. */
 export function readFlag(argv: readonly string[], name: string): string | null {
@@ -49,7 +49,7 @@ export type RunBudget = {
 };
 
 export type RunBudgetInput = {
-  mode: PassMode;
+  mode: StageMode;
   argv: readonly string[];
   policy: { limitPerRun: number; enrichLimitPerRun: number; verifyLimitPerRun: number };
 };
@@ -80,7 +80,7 @@ export function resolveRunBudget(input: RunBudgetInput): RunBudget {
   const verifyLimitArg = readFlag(argv, "verify-limit");
 
   // 논문 id는 D·V 대상이 될 수 없다(D의 단위는 개념·분야, V의 단위는 제안 slug다). 조용히 A→B로
-  // 흘리면 `--pass d`를 친 사용자가 예상하지 못한 구독을 쓴다 — parsePassMode의 throw와 같은 판단이다.
+  // 흘리면 `--pass d`를 친 사용자가 예상하지 못한 구독을 쓴다 — parseStageMode의 throw와 같은 판단이다.
   if (paperId != null && mode === "d") {
     throw new Error("--paper는 논문 지정이라 --pass d와 함께 쓸 수 없다(D의 단위는 개념·분야다)");
   }

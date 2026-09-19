@@ -1,16 +1,16 @@
 /**
- * 기관 verdict 파서(기관 스펙 §5.4) — **던지지 않고 빈손(null) 착지**(저자 parse.ts·parsePassDOutput 규율). mode(와 promote의
+ * 기관 verdict 파서(기관 스펙 §5.4) — **던지지 않고 빈손(null) 착지**(저자 parse.ts·parseEnrichOutput 규율). mode(와 promote의
  * 묶음 raw 목록)는 대상마다 다르므로 ctx로 받고 팩토리가 클로저로 닫는다.
  * promote: decisions[] 각 항목 `{raw, action, slug?, name?, parent?, mergedInto?, reason}` — raw가 묶음에 없는 항목·action 어휘 밖·
  * reason 없음·existing인데 slug 없음·new인데 name 없음·같은 raw 둘째 항목은 **그 항목만** 버린다(dropped로 세어 apply 결과 로그에
  * 실린다 — 파서는 로그 의존이 없다). 묶음 전체가 비면 null(→ 러너 unparsed · noteAttempt가 묶음 raw 각각 attempts+1).
- * profile: 저자 파서의 조각을 그대로 재사용한다 — extractJson·toPassDSection(절)·parseLinks(kind 어휘만 INSTITUTION_LINK_KINDS;
+ * profile: 저자 파서의 조각을 그대로 재사용한다 — extractJson·toEnrichSection(절)·parseLinks(kind 어휘만 INSTITUTION_LINK_KINDS;
  * notes/types.ts:248 — 저자 T3에서 이미 kind 매개변수화). PII 게이트는 **없다**: 저자 §4.4·§13의 게이트는 사람의 연락처를 막는
  * 장치이고 기관은 조직이다(대표 이메일·주소는 공개 정보) — 절 범위 문구(INSTITUTION_SECTION_LABEL "공개 정보 범위")가 프롬프트 쪽 반쪽.
  */
 import { INSTITUTION_LINK_KINDS, SECTION_KEYS, type InstitutionLink } from "@/db/schema";
 import type { SectionProposals } from "@/classify/section-write";
-import { extractJson, parseLinks, toPassDSection } from "@/notes/types";
+import { extractJson, parseLinks, toEnrichSection } from "@/notes/types";
 
 export const INSTITUTION_DECISION_ACTIONS = ["existing", "new", "skip"] as const;
 export type InstitutionDecisionAction = (typeof INSTITUTION_DECISION_ACTIONS)[number];
@@ -36,7 +36,7 @@ const strArr = (v: unknown): string[] =>
 function sectionsOf(v: unknown): SectionProposals {
   const src = (v != null && typeof v === "object" ? v : {}) as Record<string, unknown>;
   const out = {} as SectionProposals;
-  for (const key of SECTION_KEYS) out[key] = toPassDSection(src[key]);
+  for (const key of SECTION_KEYS) out[key] = toEnrichSection(src[key]);
   return out;
 }
 

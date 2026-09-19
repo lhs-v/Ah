@@ -2,13 +2,13 @@
  * 저자 검증 프롬프트(스펙 §4.3) — **호출 직전 재독·네트워크 0**(verifier.ts buildPrompt 계약). 재료는 로컬 우선:
  * 서재 논문 표 · authors 행 · 스냅샷 표 2 · 결정론 겹침(local-evidence) · 이상 신호 · 현재 절 2종(잠긴 절은
  * 맥락만·출력 제외 — prompts.ts 잠금 문법 재사용) · refresh면 diffAuthorSnapshots 문단 + 서재 신규 논문.
- * 절 질문 표는 PASS_D_SECTION_LABELS.author(단일 원천). 출력 스키마는 mode별(refresh에 identity 없음 — §4.3).
+ * 절 질문 표는 ENRICH_SECTION_LABELS.author(단일 원천). 출력 스키마는 mode별(refresh에 identity 없음 — §4.3).
  */
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { AUTHOR_LINK_KINDS, authors, entityRevisions, paperAuthors, papers, SECTION_KEYS, type AuthorPaperSnap } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
-import { PASS_D_SECTION_LABELS } from "@/notes/prompts";
+import { ENRICH_SECTION_LABELS } from "@/notes/prompts";
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
 import { computeOverlap } from "./local-evidence";
 import type { AuthorTarget } from "./select";
@@ -88,7 +88,7 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
 
   // ⑥ 현재 절 2종 — prompts.ts 잠금 문법 재사용(맥락만·출력 제외).
   const sections = (await loadEntitySections(db, "author", [target.authorId])).get(target.authorId) ?? {};
-  const label = PASS_D_SECTION_LABELS.author;
+  const label = ENRICH_SECTION_LABELS.author;
   const openKeys = SECTION_KEYS.filter((k) => sections[k]?.lockedAt == null);
   const lockedKeys = SECTION_KEYS.filter((k) => sections[k]?.lockedAt != null);
   const sectionBlock = SECTION_KEYS.map((key) => {

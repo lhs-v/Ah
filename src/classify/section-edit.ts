@@ -4,7 +4,7 @@
  * **저장이 곧 잠금이다.** 잠긴 절은 Pass D가 건드리지 않는다(게이트가 전 절 잠김을 후보에서 빼고,
  * 인입이 잠긴 절을 스킵 — 둘 다 이미 테스트로 고정).
  *
- * 절 upsert와 user_edit 이력은 **한 트랜잭션**이다(ingestPassD의 원자성과 같은 논리, 방향만 반대):
+ * 절 upsert와 user_edit 이력은 **한 트랜잭션**이다(ingestEnrich의 원자성과 같은 논리, 방향만 반대):
  * 절만 남으면 페이지는 "내가 수정"으로 바뀌었는데 이력에는 그 흔적이 없고, 이력만 남으면 이력이
  * 일어나지 않은 변경을 주장한다.
  *
@@ -48,7 +48,7 @@ export async function saveUserSection(
 
   await db.transaction(async (tx) => {
     // before용 현재 절 조회 — 트랜잭션 안에서 읽는 것이 곧 정합이고, 읽기는 로더 하나만 거친다
-    // (schema.ts entity_sections 헤더 "새 읽기 경로는 반드시 로더를 거칠 것" — ingestPassD의
+    // (schema.ts entity_sections 헤더 "새 읽기 경로는 반드시 로더를 거칠 것" — ingestEnrich의
     // 재독과 같은 관용구다).
     const cur = (await loadEntitySections(tx, kind, [id])).get(id)?.[key];
 

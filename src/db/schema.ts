@@ -692,7 +692,7 @@ export const paperTasks = pgTable("paper_tasks", {
   // note_auto = Pass B 기존 어휘 링크 자동 적용(§5f #1 — 사람 승인 아님·재수확 보존)
   source: text("source", { enum: ["cwc", "manual", "note_auto"] }).notNull().default("cwc"),
   // 이 링크의 근거 인용(Pass B가 노트에서 찍은 문장들). null = 저장 전 링크(cwc 전부·구 note_auto —
-  // 복구는 PASS_B_VERSION 재실행) — 발췌 수집(enrich-excerpts.ts)이 이걸 좌표로 쓰고 없으면 이름
+  // 복구는 SUGGEST_PROMPT_VERSION 재실행) — 발췌 수집(enrich-excerpts.ts)이 이걸 좌표로 쓰고 없으면 이름
   // 재매칭으로 폴백한다. []와 null을 가르지 않는다(둘 다 "쓸 인용 없음").
   quotes: jsonb("quotes").$type<string[]>(),
 }, (t) => [primaryKey({ columns: [t.paperId, t.taskId] })]);
@@ -724,7 +724,7 @@ export const paperMethods = pgTable("paper_methods", {
   // note_auto = Pass B 기존 어휘 링크 자동 적용(§5f #1 — 사람 승인 아님·재수확 보존)
   source: text("source", { enum: ["cwc", "mentions", "note", "note_auto"] }).notNull().default("cwc"),
   // 이 링크의 근거 인용(Pass B가 노트에서 찍은 문장들). null = 저장 전 링크(cwc 전부·구 note_auto —
-  // 복구는 PASS_B_VERSION 재실행) — 발췌 수집(enrich-excerpts.ts)이 이걸 좌표로 쓰고 없으면 이름
+  // 복구는 SUGGEST_PROMPT_VERSION 재실행) — 발췌 수집(enrich-excerpts.ts)이 이걸 좌표로 쓰고 없으면 이름
   // 재매칭으로 폴백한다. []와 null을 가르지 않는다(둘 다 "쓸 인용 없음").
   quotes: jsonb("quotes").$type<string[]>(),
 }, (t) => [primaryKey({ columns: [t.paperId, t.methodId] })]);
@@ -829,7 +829,7 @@ export const classifyInbox = pgTable("classify_inbox", {
   kind: text("kind", {
     enum: [
       "unmapped_task", "unclassified_paper", "split_proposal", "merge_proposal",
-      // H-1 Pass B(§0 판단 계층) — 적립만, 표시·승인 동작은 H-2. inbox-data가 아직 노출하지 않는다.
+      // H-1 연결 제안(§0 판단 계층) — 적립만, 표시·승인 동작은 H-2. 여정(journey) 계층이 그 표시를 맡는다.
       // note_benchmark_link는 벤치마크 엔티티 Task 4(h1-6) — text enum이라 값 추가에 DDL 불변.
       "note_area_suggest", "note_task_link", "note_concept_link", "note_benchmark_link",
     ],
@@ -864,10 +864,10 @@ export const paperNotes = pgTable("paper_notes", {
   // Pass B(분류 제안)를 어느 버전이 처리했는가. B는 paper_notes에 산출물을 쓰지 않지만(제안은 classify_inbox·
   // paper_tasks/paper_methods로 간다) **입력이 곧 이 노트**(signals + 섹션 요약)라, "이 노트를 어느 B가 처리했나"는
   // 노트 옆에 두는 것이 맞다(별도 테이블은 과함). nullable인 이유는 두 가지 상태를 같은 칸으로 표현하기 때문:
-  //   null = 아직 B가 처리 안 함(신규 노트) 또는 Pass A 재실행으로 무효화됨(ingestPassA가 null로 리셋 —
-  //   노트가 바뀌면 그 노트에 대한 B 결과도 낡은 것이다). → B 대상 판정은 `passBVersion !== PASS_B_VERSION` 하나로 끝난다.
-  //   (0048에서 물리 컬럼만 suggest_version으로 rename했다 — TS 심볼 passBVersion은 T7까지 유지.)
-  passBVersion: text("suggest_version"),
+  //   null = 아직 B가 처리 안 함(신규 노트) 또는 Pass A 재실행으로 무효화됨(ingestNote가 null로 리셋 —
+  //   노트가 바뀌면 그 노트에 대한 B 결과도 낡은 것이다). → B 대상 판정은 `suggestVersion !== SUGGEST_PROMPT_VERSION` 하나로 끝난다.
+  //   (0048에서 물리 컬럼만 suggest_version으로 rename했다 — TS 심볼 suggestVersion은 T7까지 유지.)
+  suggestVersion: text("suggest_version"),
   sourceHash: text("source_hash").notNull(), // fullText sha256 — 원문 변경 무효화
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(), // 재생성 추적(H-2 설계 노트) — Pass A upsert가 갱신
@@ -1023,7 +1023,7 @@ export const entitySections = pgTable(
     // **현재 텍스트를 생성한** Pass D 버전이지 "마지막으로 검토한" 버전이 아니다. no_change
     // 경로는 텍스트를 다시 쓰지 않으므로 이 값을 갱신하지 않는다("검토했다"는 사실은
     // entity_revisions에만 남는다, 아래 참고). null = 아직 Pass D가 이 절의 텍스트를 생성한 적
-    // 없음(actor='user'로만 존재해 온 절 등) — paperNotes.passBVersion과 같은 관례로, NULL의
+    // 없음(actor='user'로만 존재해 온 절 등) — paperNotes.suggestVersion과 같은 관례로, NULL의
     // 뜻과 판정식을 컬럼 옆에 적는다(schema.ts paper_notes 블록 참고, 08-05 리뷰 Important 2 ②).
     passDVersion: text("pass_d_version"),
     // defaultNow()는 insert 전용 — upsert(create/update 경로)에서 손으로 new Date()를 채워야
@@ -1037,9 +1037,9 @@ export const entitySections = pgTable(
 //
 // 게이트 규칙(구현은 Task 4의 몫 — 여기는 계약만 못박는다):
 //   후보 = (현재 링크 집합 − 마지막 LLM 검토의 reviewedPaperIds ≠ ∅)
-//          또는 (마지막 LLM 검토의 passDVersion !== PASS_D_VERSION)
-// 앞 조건만 있으면 새 논문이 안 붙는 한 프롬프트를 개선해 PASS_D_VERSION을 올려도 재검토가
-// 안 걸린다 — PASS_A_VERSION·PASS_B_VERSION은 올리면 재큐잉되는데 D만 안 되던 구멍이었다
+//          또는 (마지막 LLM 검토의 passDVersion !== ENRICH_PROMPT_VERSION)
+// 앞 조건만 있으면 새 논문이 안 붙는 한 프롬프트를 개선해 ENRICH_PROMPT_VERSION을 올려도 재검토가
+// 안 걸린다 — NOTE_PROMPT_VERSION·SUGGEST_PROMPT_VERSION은 올리면 재큐잉되는데 D만 안 되던 구멍이었다
 // (08-05 리뷰 Important 2, 이게 이 테이블에서 제일 중요한 계약이다).
 export const entityRevisions = pgTable(
   "entity_revisions",
@@ -1064,21 +1064,21 @@ export const entityRevisions = pgTable(
     // 인라인 출처가 이 논문으로 링크한다. no_change 행에도 같은 값이 실린다: 그 회차가 무엇을 보고
     // "바꿀 것 없음"으로 판단했는지도 진짜 정보라 버리지 않는다(화면이 출처로 뽑는 것은 **마지막 실제
     // 변경**뿐이므로 — 설계 §11 — no_change 행의 이 값이 "이 논문 때문에 갱신"으로 오독될 자리는 없다).
-    // 값 규칙은 인입에 있다(ingestPassD): 새 논문이 정확히 한 편일 때만 그 논문, 여럿이면 null —
+    // 값 규칙은 인입에 있다(ingestEnrich): 새 논문이 정확히 한 편일 때만 그 논문, 여럿이면 null —
     // 여럿 중 하나를 고르면 실제로 없었던 인과를 만든다.
     sourcePaperId: uuid("source_paper_id").references(() => papers.id, { onDelete: "set null" }),
     // 이 검토가 실제로 본 논문 집합. paper_methods에 시각 컬럼이 없어 게이트를 시각으로 계산할 수
     // 없으므로, 현재 링크 집합에서 이 집합을 빼서 "새로 붙은 논문"을 구한다(설계 §4).
     reviewedPaperIds: jsonb("reviewed_paper_ids").$type<string[]>().notNull().default([]),
     // 뜻을 넓힌다(저자 사이클 §3.3): "그 절을 만든 **프롬프트 버전**" — kind method/task/benchmark는 Pass D
-    // (PASS_D_VERSION), kind author는 V 저자 검증기(AUTHOR_PROFILE_VERSION 'ap1'), kind institution은 V 기관 검증기(T4). 컬럼 이름은 그대로 두고
+    // (ENRICH_PROMPT_VERSION), kind author는 V 저자 검증기(AUTHOR_PROFILE_VERSION 'ap1'), kind institution은 V 기관 검증기(T4). 컬럼 이름은 그대로 두고
     // (컬럼 개명은 DDL·이력 행 전부를 건드린다) 게이트가 kind별로 자기 버전과 비교한다. 아래 주석의 "Pass D"는 그 특수 사례다.
     // 이 검토(no_change 포함)를 만든 Pass D 버전. actor='llm' 행에는 애플리케이션이 항상 채운다 —
     // no_change까지 남기는 이유(위 헤더)와 같은 이유로, "이 버전이 이미 이 논문들을 보고 판단했다"를
     // 알아야 프롬프트 개선 시 재검토를 강제할 수 있다(위 게이트 규칙 둘째 항).
     // actor='user' 행은 **nullable로 두고 null**을 채운다(notNull이 아니다) — 사용자 편집은 Pass D
     // 프롬프트로 만든 게 아니라서, 빈 문자열이나 현재 버전을 채우면 실제로 없었던 사실을 있었던
-    // 것처럼 기록하게 된다(paperNotes.passBVersion과 같은 판단 — 모르거나 해당 없는 값은 만들어
+    // 것처럼 기록하게 된다(paperNotes.suggestVersion과 같은 판단 — 모르거나 해당 없는 값은 만들어
     // 채우지 않는다). 게이트 판정은 반드시 "마지막 **LLM** 검토"만 보므로(위 헤더), user 행의
     // null이 판정에 섞일 일도 없다(08-05 리뷰 Important 2 ①).
     passDVersion: text("pass_d_version"),

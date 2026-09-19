@@ -19,7 +19,7 @@ export type SystemPackage = {
   conceptSlugs: string[];
   rejectedRecent: Array<{ kind: string; slug: string }>;
   // A-2(§1) — 이 논문에 이미 연결된 task/concept. 프롬프트에 "재제안 금지"로 주입(2차 방어 —
-  // 1차는 ingestPassB의 결정론 드롭). 결정론 드롭이 최종 보루라 이건 LLM 안내용일 뿐이다.
+  // 1차는 ingestSuggestions의 결정론 드롭). 결정론 드롭이 최종 보루라 이건 LLM 안내용일 뿐이다.
   linkedTaskSlugs: string[];
   linkedConceptSlugs: string[];
   // 벤치마크 채널(벤치마크 엔티티 Task 4·h1-6): active 벤치마크 어휘. 개념(conceptSlugs)과 달리 name도

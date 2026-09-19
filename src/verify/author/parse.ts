@@ -1,5 +1,5 @@
 /**
- * 저자 verdict 파서(스펙 §4.4) — **던지지 않고 빈손(null) 착지**(benchmark/parse.ts·parsePassDOutput 규율).
+ * 저자 verdict 파서(스펙 §4.4) — **던지지 않고 빈손(null) 착지**(benchmark/parse.ts·parseEnrichOutput 규율).
  * 계약 시그니처 parse(raw)와의 차이: mode·현 S2 id는 대상마다 다르므로 ctx로 받고 팩토리가 클로저로 닫는다.
  * 빈손 조건: JSON 부재 · initial에서 identity.verdict 화이트리스트 밖 · reason 빈 문자열 · mismatch인데 후보 id가
  * 현 id(모순). 절은 없어도 성립(정체성만으로 인입 성립). refresh에는 identity 블록이 없다 — 실려 와도 읽지 않는다
@@ -16,7 +16,7 @@
  */
 import { AUTHOR_LINK_KINDS, SECTION_KEYS, type AuthorLink } from "@/db/schema";
 import type { SectionProposals } from "@/classify/section-write";
-import { extractJson, parseLinks, toPassDSection } from "@/notes/types";
+import { extractJson, parseLinks, toEnrichSection } from "@/notes/types";
 
 export const AUTHOR_IDENTITY_VERDICTS = ["confirmed", "mismatch", "ambiguous"] as const;
 export type AuthorIdentityVerdictKind = (typeof AUTHOR_IDENTITY_VERDICTS)[number];
@@ -69,7 +69,7 @@ function sectionsOf(v: unknown): AuthorSectionProposals {
   const src = (v != null && typeof v === "object" ? v : {}) as Record<string, unknown>;
   const out = {} as AuthorSectionProposals;
   for (const key of SECTION_KEYS) {
-    const p = toPassDSection(src[key]);
+    const p = toEnrichSection(src[key]);
     // PII 게이트 — 그 절만 null 착지(정체성·다른 절은 산다).
     out[key] = p != null && p !== "no_change" && containsPii(p.text) ? null : p;
   }

@@ -9,11 +9,11 @@
 import { describe, it, expect } from "vitest";
 import { resolveRunBudget, readFlag } from "@/notes/run-budget";
 import { DEFAULT_POLICY } from "@/notes/run-policy";
-import type { PassMode } from "@/notes/stage-mode";
+import type { StageMode } from "@/notes/stage-mode";
 
 const policy = { ...DEFAULT_POLICY, limitPerRun: 10, enrichLimitPerRun: 4, verifyLimitPerRun: 2 };
 /** 실제 실행처럼 node·스크립트 경로를 앞에 둔다(플래그 위치에 기대지 않는다). */
-const run = (mode: PassMode, ...flags: string[]) =>
+const run = (mode: StageMode, ...flags: string[]) =>
   resolveRunBudget({ mode, argv: ["node", "note-run.ts", ...flags], policy });
 
 describe("readFlag", () => {
@@ -76,7 +76,7 @@ describe("resolveRunBudget", () => {
   });
 
   // 논문 id는 D 대상이 될 수 없다(D의 단위는 개념·분야다). 조용히 A→B를 돌면 --pass d를 친
-  // 사용자가 예상 못 한 구독을 쓴다 — parsePassMode가 오타를 throw로 막는 것과 같은 이유.
+  // 사용자가 예상 못 한 구독을 쓴다 — parseStageMode가 오타를 throw로 막는 것과 같은 이유.
   it("--paper와 --pass d를 함께 주면 throw(조용히 다른 pass를 돌지 않는다)", () => {
     expect(() => run("d", "--paper", "some-id")).toThrow();
   });

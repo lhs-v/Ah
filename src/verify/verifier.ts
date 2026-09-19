@@ -9,8 +9,8 @@
  * | 조각 | 계약 |
  * |---|---|
  * | 선별 `select(db, limit)` | DB에서 검증 대상을 **결정론 순서**로 수집(벤치마크: 카드 최초 created_at asc → slug asc). LLM 없이 끝낼 수 있는 대상(어휘 일치·거절 명부 일치)은 autoApprove·autoReject 버킷으로 **분류만** 한다 — select는 **순수 읽기**다(스펙 §4의 "즉시 처리"의 *실행*은 소비자 run-verify가 apply 층으로 한다 — 선별을 다시 돌려도 DB가 안 변해야 테스트·재선정이 결정론이다). `limit`은 **verify 버킷만** 소비한다(LLM 예산이므로 — auto 버킷은 호출 0이라 무제한). |
- * | 프롬프트 `buildPrompt(db, target)` | 컨텍스트+질문+출력 스키마. 도구 필요 여부는 검증기가 `allowedTools`로 선언(벤치마크는 `["WebSearch"]` — passDAllowedTools 관례. `undefined`면 `--allowedTools` 플래그 자체가 안 붙는다). db를 받는 이유: 어휘·로컬 증거를 **호출 직전에** 읽어야 같은 회차의 앞선 생성이 뒤 프롬프트에 실린다(순차 처리 계약 — 스펙 §4). |
- * | 파서 `parse(raw)` | **던지지 않고 빈손(null) 착지**(parsePassDOutput 동형). 형식 위반·근거 없는 판정은 버린다 — null이면 apply를 부르지 않고 대상은 다음 회차에 재선정된다. |
+ * | 프롬프트 `buildPrompt(db, target)` | 컨텍스트+질문+출력 스키마. 도구 필요 여부는 검증기가 `allowedTools`로 선언(벤치마크는 `["WebSearch"]` — enrichAllowedTools 관례. `undefined`면 `--allowedTools` 플래그 자체가 안 붙는다). db를 받는 이유: 어휘·로컬 증거를 **호출 직전에** 읽어야 같은 회차의 앞선 생성이 뒤 프롬프트에 실린다(순차 처리 계약 — 스펙 §4). |
+ * | 파서 `parse(raw)` | **던지지 않고 빈손(null) 착지**(parseEnrichOutput 동형). 형식 위반·근거 없는 판정은 버린다 — null이면 apply를 부르지 않고 대상은 다음 회차에 재선정된다. |
  * | 인입 `apply(db, target, verdict)` | 판정의 적용(모든 쓰기)을 **한 트랜잭션**으로. 실패 시 전체 롤백 → 대상이 다음 회차에 재선정. 외부 의존(HTTP 실측 등)은 검증기 조립 시점에 닫는다(주입 — 계약 시그니처에 안 실린다). 반환은 공통 `VerifyOutcome`(러너 집계 재료). |
  * | auto 인입 `applyAutoApprove`/`applyAutoReject`(db, target) | 선별 auto 2버킷의 *실행*(호출 0) — E-Task 3에서 계약 승격(전에는 run-verify가 applyBenchmarkAuto*를 직수입). 인입과 같은 트랜잭션·반환 규율. |
  * | 로그 훅 `targetLabel`·`cardCount`·`resultLogParts` | 러너 로그의 검증기별 재료: 대상 식별자(로그 접두는 러너가 `name/label`로 조립 — kind 접두 규율의 단일 자리)·카드 수(진행 로그)·요약 키 밖 확장 관측(droppedLinks류 — 결과 로그 뒤에 이어 붙는 조각들). **훅은 던지지 않아야 한다** — 던지면 러너가 그 단위(대상)만 실패로 착지시킨다(격리 — 회차·다른 검증기는 산다). 조립(팩토리)도 같은 규율 — 던지면 그 검증기만 스킵된다. |
@@ -86,7 +86,7 @@ export type VerifyOutcome = {
 export type Verifier<T, V> = {
   /** 로그·요약의 접두(예: "benchmark") — 러너가 `name/targetLabel`로 대상 참조를 조립한다. */
   name: string;
-  /** `claude -p --allowedTools` 선언 — undefined면 플래그 없음(passDAllowedTools·buildClaudeArgs 계약). */
+  /** `claude -p --allowedTools` 선언 — undefined면 플래그 없음(enrichAllowedTools·buildClaudeArgs 계약). */
   allowedTools: readonly string[] | undefined;
   select(db: Db, limit: number): Promise<VerifierSelection<T>>;
   buildPrompt(db: Db, target: T): Promise<string>;

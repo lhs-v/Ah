@@ -25,7 +25,7 @@ describe("parseAuthorVerdict — initial", () => {
     const v = parseAuthorVerdict(JSON.stringify({ ...valid, identity: { ...valid.identity, verdict: "mismatch", s2AuthorId: "" } }), initCtx);
     expect(v?.mode === "initial" && v.identity).toEqual({ verdict: "mismatch", s2AuthorId: null, reason: valid.identity.reason, evidence: ["겹침 8/8"] });
   });
-  it("sections는 toPassDSection 재사용(없어도 됨) · links는 parseLinks(AUTHOR_LINK_KINDS) — kind 밖·reason 없음 탈락", () => {
+  it("sections는 toEnrichSection 재사용(없어도 됨) · links는 parseLinks(AUTHOR_LINK_KINDS) — kind 밖·reason 없음 탈락", () => {
     const v = parseAuthorVerdict(JSON.stringify({ ...valid, sections: undefined, links: [
       { kind: "hf", url: "https://x.org", reason: "kind 밖" },
       { kind: "github", url: "https://github.com/x" }, // reason 없음

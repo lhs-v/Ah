@@ -13,7 +13,7 @@ import { loadJourneyQueue } from "@/journey/queue";
 import { buildFreshnessCards, type FreshnessCard } from "./schedule";
 import { recentRuns, lastOkBySource, type JobRunRow, type RebuildRunSummary } from "./job-runs";
 import { citationGaps } from "@/citations/gaps";
-import { selectPassATargets, selectPassBTargets } from "@/notes/select-targets";
+import { selectNoteTargets, selectSuggestTargets } from "@/notes/select-targets";
 import { selectEnrichTargetsWithStats } from "@/classify/enrich-targets";
 import { countAuthorVerifyTargets } from "@/verify/author/select";
 import { countInstitutionVerifyTargets } from "@/verify/institution/select";
@@ -36,15 +36,15 @@ export type StatusQueue = {
   gaps: number; // Citation Gaps 수집 후보 수(G-3 F — gaps의 정면 거처=/status)
   // 노트 큐는 두 갈래다(합치지 않는다 — 소진 수단도 의미도 다르다). 이름을 A/B로 대칭시킨 이유:
   // 한쪽만 `notesPending`이면 나중에 어느 pass인지 헷갈려 다시 합쳐지는 압력이 생긴다.
-  notesPendingA: number; // H-5: 본문 → 노트 대기(selectPassATargets 재사용 — 새 술어 아님)
-  notesPendingB: number; // 노트 → 분류 제안 대기(selectPassBTargets 재사용 — 새 술어 아님)
+  notesPendingA: number; // H-5: 본문 → 노트 대기(selectNoteTargets 재사용 — 새 술어 아님)
+  notesPendingB: number; // 노트 → 분류 제안 대기(selectSuggestTargets 재사용 — 새 술어 아님)
   // 개념·분야 절 보강 대기(Pass D — selectEnrichTargets 재사용). 단위가 논문이 아니라 개념·분야다.
   // 정책의 enrichLimitPerRun이 0(기본=끔)이어도 이 숫자는 그대로 보여야 한다 — 백로그가 안 보이면
   // 사용자가 켤 판단의 근거를 못 얻는다. 두 값은 서로 다른 질문에 답한다("회당 몇 종" vs "몇 종 밀렸나").
   notesPendingD: number;
   // 기준선 오염(S-Task A2② — 링크 선행·노트 후행): 어떤 엔티티의 기준선(reviewedPaperIds)에
   // "검토됨"으로 굳었는데 노트 생성이 그 기준선 기록보다 늦은 논문 수. 0이 정상. 0이 아니면 그
-  // 노트들은 PASS_D_VERSION 상향(전량 재검토) 전까지 해당 페이지에 영영 반영되지 않는다 — 게이트·
+  // 노트들은 ENRICH_PROMPT_VERSION 상향(전량 재검토) 전까지 해당 페이지에 영영 반영되지 않는다 — 게이트·
   // 로그는 침묵하므로(enrich-targets.ts linkedEntities 도크) 이 지표가 유일한 신호다.
   baselinePolluted: number;
   // 저자 검증 대기(저자 사이클 §9 — V 큐 둘째 검증기 author의 백로그). 단위는 저자(사람)다 — 논문·
@@ -135,10 +135,10 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   // H-5: 노트 대기 — select*Targets(무저장 파생 큐)를 큰 limit으로 호출해 길이만 센다
   // (술어 중복 금지 — 큐 계산의 단일 원천은 select-targets.ts 두 함수).
   // A와 B를 한 숫자로 합치지 않는 이유: A는 본문 → 노트(비쌈, 본문 전량 재투입), B는 노트 → 분류 제안
-  // (쌈, 저장된 노트만 재투입)이라 소진 수단도 비용도 다르다. 특히 PASS_B_VERSION을 올리면 노트가 있는
+  // (쌈, 저장된 노트만 재투입)이라 소진 수단도 비용도 다르다. 특히 SUGGEST_PROMPT_VERSION을 올리면 노트가 있는
   // 논문 전량이 B 큐로 돌아오는데, B만 세지 않으면 그 백로그가 화면 밖에서 조용히 소진된다.
-  const notesPendingA = (await selectPassATargets(db, 9999)).length;
-  const notesPendingB = (await selectPassBTargets(db, 9999)).length;
+  const notesPendingA = (await selectNoteTargets(db, 9999)).length;
+  const notesPendingB = (await selectSuggestTargets(db, 9999)).length;
   // D도 같은 형태(게이트 재사용·큰 limit으로 길이만).
   //
   // ⚠ 비용에 대해 정확히: **limit을 키운 것 자체는 공짜다**(candidatesOfKind가 limit과 무관하게

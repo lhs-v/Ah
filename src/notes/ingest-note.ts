@@ -5,16 +5,16 @@ import { createHash } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { papers, paperNotes, classifyInbox } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { parsePassAOutput, parsePassBOutput, SUMMARY_KEY, type NoteProposal, type NoteSections } from "./types";
+import { parseNoteOutput, parseSuggestOutput, SUMMARY_KEY, type NoteProposal, type NoteSections } from "./types";
 import { verifyAnchors } from "./verify-anchors";
-import { PASS_A_VERSION, PASS_B_VERSION } from "./prompts";
+import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION } from "./prompts";
 import { NOTE_CHANNELS, NOTE_INBOX_KINDS, type NoteLinkInboxKind, linkTargetIdBySlug, linkedEntitySlugs } from "./note-channels";
 
 export function sourceHashOf(fullText: string | null): string {
   return createHash("sha256").update(fullText ?? "").digest("hex").slice(0, 32);
 }
 
-export async function ingestPassA(
+export async function ingestNote(
   db: Db,
   paperId: string,
   raw: string,
@@ -24,7 +24,7 @@ export async function ingestPassA(
 ): Promise<void> {
   const [paper] = await db.select({ pages: papers.pages, fullText: papers.fullText }).from(papers).where(eq(papers.id, paperId));
   if (!paper) throw new Error(`paper ${paperId} not found`);
-  const out = parsePassAOutput(raw);
+  const out = parseNoteOutput(raw);
   const sections = {} as NoteSections;
   for (const [key, s] of Object.entries(out.sections))
     (sections as Record<string, unknown>)[key] = { ...s, anchors: verifyAnchors(s.anchors, paper.pages as string[] | null, paper.fullText) };
@@ -41,10 +41,10 @@ export async function ingestPassA(
     contextSnapshot: meta.contextSnapshot,
     model: meta.model,
     effort: meta.effort,
-    promptVersion: PASS_A_VERSION,
+    promptVersion: NOTE_PROMPT_VERSION,
     // Pass A가 노트를 새로 쓰면 그 노트를 입력으로 삼았던 Pass B 결과는 낡는다 → null로 리셋해
     // 다음 틱에 B 대상으로 잡히게 한다(set: values로 재사용되므로 upsert 재생성 시에도 리셋된다).
-    passBVersion: null,
+    suggestVersion: null,
     sourceHash: sourceHashOf(paper.fullText),
     updatedAt: new Date(), // 재생성 추적(H-2) — set: values로 재사용되어 upsert 시에도 갱신
     // ⚠ createdAt은 **일부러 없다**(insert는 defaultNow, update는 무접촉 = 최초 생성 시각 불변).
@@ -56,7 +56,7 @@ export async function ingestPassA(
 }
 
 /** note_* 인박스 kind 어휘의 집은 E-Task 2부터 note-channels.ts다(채널 축 SSOT — 기술자와 한 몸).
- *  기존 소비처(corpus/backfill-link-quotes·delete-paper·inbox-data·context-package)의 import 경로를
+ *  기존 소비처(corpus/backfill-link-quotes·delete-paper·suggestion-batch·context-package)의 import 경로를
  *  깨지 않으려 여기서 재수출한다 — 값은 한 벌이다. */
 export { KIND_OF, NOTE_INBOX_KINDS } from "./note-channels";
 
@@ -68,17 +68,17 @@ export { KIND_OF, NOTE_INBOX_KINDS } from "./note-channels";
  *  pending으로 대기 중인 (paperId, kind, slug)는 자동 적용도 우회하면 안 된다(거절 기억 우회 차단).
  *  droppedOverCap=새 개념·새 벤치마크 상한(SUGGEST_NEW_CAP)에 걸려 파서가 버린 제안 수(인박스 여정 §5) —
  *  이 숫자는 **파서 층**의 것이라 dedup 강등·미존재 드롭과 섞이지 않는다(LLM 출력의 과잉만 센다). */
-export type IngestPassBResult = { deposited: number; autoApplied: number; skippedUnknown: number; skippedRejected: number; droppedOverCap: number };
+export type IngestSuggestionsResult = { deposited: number; autoApplied: number; skippedUnknown: number; skippedRejected: number; droppedOverCap: number };
 
 /** 인박스 적립 + 기존 어휘 자동 링크(§5f #1). 재상정 가드: (paperId, kind, slug) 기존 rejected/pending 존재 시
  *  스킵 — 이 가드는 인박스 적립뿐 아니라 자동 적용에도 동일하게 적용된다(거절을 자동 적용이 무시하면 안 됨).
  *
- *  성공 시 paper_notes.passBVersion을 현행 PASS_B_VERSION으로 찍는다(= 이 노트는 이 B 버전이 처리했다).
+ *  성공 시 paper_notes.suggestVersion을 현행 SUGGEST_PROMPT_VERSION으로 찍는다(= 이 노트는 이 B 버전이 처리했다).
  *  기록을 러너가 아니라 여기서 하는 이유: "B 출력이 인입됐다"와 "그 B 버전을 기록한다"는 같은 사건이라,
  *  둘을 떼면 호출부가 늘 때 조용히 어긋난다(기록 누락 = B 무한 재실행). throw로 빠지면 아무것도 안 찍히고
  *  다음 틱에 다시 대상이 되는 것이 옳은 동작이다. 노트 행이 없는 논문이면 UPDATE 0행 — 무해한 no-op. */
-export async function ingestPassB(db: Db, paperId: string, raw: string): Promise<IngestPassBResult> {
-  const out = parsePassBOutput(raw);
+export async function ingestSuggestions(db: Db, paperId: string, raw: string): Promise<IngestSuggestionsResult> {
+  const out = parseSuggestOutput(raw);
   // 재상정 가드(§5d) 대조 집합 — 자동 적용 루프보다 먼저 계산해야 한다. 거절/pending인 (kind,slug)는
   // 인박스 적립뿐 아니라 자동 적용도 건너뛴다(거절 기억 우회 차단·중복 방지). 전량 로드 후 JS 필터는
   // 기존 패턴 그대로다(성능 개선은 E-Task 2 범위 밖 — 순수 리팩터).
@@ -109,7 +109,7 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
     // 적용해, 강등된 slug가 이미 linked면 그것도 재제안하지 않는다.
     // ⚠ 여기서 목록을 미리 걸러내면 안 된다(링크 quotes Task 1): 이 필터의 목적은 **인박스 재적립 방지**지
     // 자동 적용 차단이 아니다. isNew=false 제안은 이미 링크된 slug라도 아래 upsert에 도달해야
-    // coalesce가 quotes 없는 구 링크를 채운다(PASS_B_VERSION 재실행 = 복구 경로). 판별은 루프 안에서.
+    // coalesce가 quotes 없는 구 링크를 채운다(SUGGEST_PROMPT_VERSION 재실행 = 복구 경로). 판별은 루프 안에서.
     const linked = new Set(await linkedEntitySlugs(db, ch, paperId));
     // 기존 어휘 링크 자동 적용(§5f #1) — isNew=false이고 실존하는 slug만. 발명(isNew=true)은 인박스 유지.
     // isPrimary는 절대 세우지 않는다(§5f #5 — primary가 Area 파생을 결정하므로 CWC·사람 소관).
@@ -118,7 +118,7 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
     const idBySlug = await linkTargetIdBySlug(db, ch);
     // 링크 quotes(Task 1): 자동 적용은 insert가 아니라 **coalesce upsert**다(insertAutoLink) — 신규면
     // quotes를 싣고, 기존 행이면 quotes가 null일 때만 채운다(있는 quotes는 안 덮음). 이 coalesce가
-    // 재실행 복구의 메커니즘: PASS_B_VERSION을 올려 재실행하면 quotes 없는 구 note_auto 링크가 채워진다.
+    // 재실행 복구의 메커니즘: SUGGEST_PROMPT_VERSION을 올려 재실행하면 quotes 없는 구 note_auto 링크가 채워진다.
     // 빈 quotes는 []가 아니라 null로 착지 — []를 저장하면 coalesce가 non-null로 보고 이후 재충전을 막는다.
     for (const p of proposals) {
       const alreadyLinked = linked.has(p.slug);
@@ -134,7 +134,7 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
     }
   }
   // 후보 0건 조기 반환은 두지 않는다 — 빈 배열 순회는 어차피 no-op이고, 출구가 하나여야
-  // 아래 passBVersion 기록이 "제안 0건" 경로에서 빠지지 않는다(0건도 B가 정상 처리한 것이다).
+  // 아래 suggestVersion 기록이 "제안 0건" 경로에서 빠지지 않는다(0건도 B가 정상 처리한 것이다).
   let n = 0;
   for (const c of candidates) {
     if (seen.has(`${c.kind}:${c.p.slug}`)) continue;
@@ -146,6 +146,6 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
     seen.add(`${c.kind}:${c.p.slug}`); // 같은 출력 안의 동일 (kind,slug) 반복도 차단 — LLM 출력 불신
     n++;
   }
-  await db.update(paperNotes).set({ passBVersion: PASS_B_VERSION }).where(eq(paperNotes.paperId, paperId));
+  await db.update(paperNotes).set({ suggestVersion: SUGGEST_PROMPT_VERSION }).where(eq(paperNotes.paperId, paperId));
   return { deposited: n, autoApplied, skippedUnknown, skippedRejected, droppedOverCap: out.droppedOverCap };
 }

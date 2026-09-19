@@ -2,7 +2,7 @@
  * Pass B 채널 디스크립터 — task·concept·benchmark 링크 채널의 단일 원천(E-Task 2 · 스펙 §3).
  *
  * 계약: **채널 +1 = 기술자 1개 + 그 채널의 계약 테스트.** 소비처 세 곳 — 인입 루프(ingest-note.ts
- * ingestPassB)·승인(approve-suggestion.ts approveNoteLink)·컨텍스트 linked 조회(context-package.ts) —
+ * ingestSuggestions)·승인(approve-suggestion.ts approveNoteLink)·컨텍스트 linked 조회(context-package.ts) —
  * 은 전부 NOTE_CHANNELS 순회/조회라, 기술자를 하나 더 놓으면 그 세 자리는 코드 무변으로 수용한다.
  * 전에는 채널 +1 = 동형 루프·함수 복붙 +150줄이었다(위험 대장 R6 — 벤치마크판 주석이 "완전 동형" 자인).
  * 전수성은 tsc가 강제한다: NOTE_INBOX_KINDS에 kind가 늘면 NoteChannelKey가 늘고, 아래
@@ -12,7 +12,7 @@
  *   - dedup 게이트: concept=resolveNewConcepts(prefix 접기 켬) · benchmark=resolveNewBenchmarks
  *     (prefix 접기 끔 — -hard/-verified는 별개 벤치마크) · **task=null(게이트 자체가 없다)**.
  *     ⚠ 스펙 §3 예시 문언은 "task/concept=resolveNewConcepts"라 적었지만 **실코드 실측은 task 무게이트**다
- *     (구 ingestPassB는 out.taskLinks를 그대로 썼고 구 approveNoteTaskLink에 dedup 재통과가 없었다).
+ *     (구 ingestSuggestions는 out.taskLinks를 그대로 썼고 구 approveNoteTaskLink에 dedup 재통과가 없었다).
  *     순수 리팩터 계약(동작 바이트 불변)이 우선이므로 게이트를 새로 켜지 않고 null로 정직하게 적는다.
  *   - 승인 신규 생성 정책: task=origin "approved"·status 없음 / concept·benchmark=origin "promoted"·
  *     status "active"(§5e 승격 어휘). cwcId 컬럼은 benchmarks에만 없다.
@@ -23,18 +23,18 @@
  *
  * 컴파일 실험 실측(E-Task 2 Step 4 — 임시 4번째 채널 "note_author_link" 스텁, E5 체크리스트 재료):
  * tsc가 강제한 자리 = 여기 트립와이어·BY_INBOX_KIND 2곳 + schema classify_inbox kind enum 소비 4곳
- * (ingest-note §5d inArray·적립 insert / context-package 거절 피드 / inbox-data nav 뱃지 /
+ * (ingest-note §5d inArray·적립 insert / context-package 거절 피드 / status-data nav 뱃지 /
  * corpus/delete-paper 청소). 스텁+schema enum만 넣으면 인입 루프·승인 골격·라우트 디스패치·linked
  * 순회는 **코드 무변으로 수용**. 수동 잔류(tsc 무신호 — 전수 목록이어야 E5가 정직하다):
  *   ① SystemPackage 키(context-package linkedTaskSlugs류)·프롬프트 어휘.
  *   ② EntityKind 축 — 스텁도 entityKind는 기존 3종을 빌려야 했다(새 엔티티 kind는 E-Task 1 축 확장 선행).
- *   ③ **화면 표시 배선** — app/inbox/inbox-data.ts의 kind별 필터→명명 필드 배선(notePending.filter
- *      (r.kind === "note_task_link")→noteTaskLinks류 + InboxPayload 키)과 src/journey/card-data.ts의
- *      kind별 묶음(groups) 배선. 비교식이 enum
+ *   ③ **화면 표시 배선** — src/journey/card-data.ts의
+ *      kind별 묶음(groups) 배선(구 app/inbox/inbox-data.ts의 kind별 필터→명명 필드 배선을 인박스 여정
+ *      사이클에서 흡수). 비교식이 enum
  *      **부분집합** 리터럴이라 kind가 늘어도 어떤 식도 빨개지지 않는다 — 채널 +1을 여기서 빠뜨리면
- *      카드는 적립되는데 /inbox·허브 탭 어디에도 안 뜨고, nav 뱃지(ops/status-data.ts
+ *      카드는 적립되는데 여정 큐·허브 탭 어디에도 안 뜨고, nav 뱃지(ops/status-data.ts
  *      loadOpsQueueCounts — note_area_suggest만 제외하는 notInArray)는 그 보이지 않는 카드를 세는
- *      왜곡(W2-2 금지 패턴)이 재현된다. 두 로더의 **로드 inArray는 NOTE_CHANNELS 파생으로 전환**해
+ *      왜곡(W2-2 금지 패턴)이 재현된다. 그 로더의 **로드 inArray는 NOTE_CHANNELS 파생으로 전환**해
  *      (리뷰 라운드 — 서버 로더라 값 import 무해) 로드까지는 자동 수용이나, 파생은 로드까지만이고
  *      표시 배선은 여전히 수동이다(그 자리 주석이 못박는다 — 화면 구조 재설계는 E 도메인 몫).
  *
@@ -52,14 +52,14 @@ import type { Db } from "@/db/client";
 import { ENTITY_KIND_TABLES } from "@/classify/entity-kind-tables";
 import type { EntityKind } from "@/classify/entity-description";
 import { resolveNewConcepts, resolveNewBenchmarks } from "./concept-dedup";
-import type { NoteProposal, PassBOutput } from "./types";
+import type { NoteProposal, SuggestOutput } from "./types";
 
-/** note_* 인박스 kind 4종 — 단일 원천(SSOT). 적립은 ingestPassB, 노출은 H-2a부터 갈린다:
+/** note_* 인박스 kind 4종 — 단일 원천(SSOT). 적립은 ingestSuggestions, 노출은 H-2a부터 갈린다:
  *  classify GET(4섹션)은 전량 제외 · status-data(nav 뱃지)는 note_area_suggest만 제외(link 3종은 포함)
- *  · inbox-data는 link 3종을 별도 쿼리로 노출(area_suggest는 §5e에 따라 제외).
+ *  · journey/card-data.ts는 link 3종을 묶음(groups)으로 노출(area_suggest는 §5e에 따라 제외).
  *  (E-Task 2에서 ingest-note.ts → 여기로 이사 — 채널 축의 집이 이 모듈이다. ingest-note가 재수출한다.)
  *
- *  ⚠ 인박스 여정 T6(§5)에서 `note_area_suggest`의 **생산이 끊겼다**(ingestPassB의 적립 경로 삭제·프롬프트
+ *  ⚠ 인박스 여정 T6(§5)에서 `note_area_suggest`의 **생산이 끊겼다**(ingestSuggestions의 적립 경로 삭제·프롬프트
  *  area 제안 출력 제거). 그런데 kind는 이 목록에 **남는다**: 이 배열의 남은 쓰임이 "논문 삭제 청소 집합"
  *  (corpus/delete-paper.ts)과 "거절 피드 조회 집합"(context-package.ts)이라, 여기서 빼면 삭제 논문의 area
  *  카드가 고아 행으로 남고 과거 거절 기억이 프롬프트 피드에서 사라진다. (구 /inbox의 표시 제외 집합
@@ -79,7 +79,7 @@ export type NoteLinkInboxKind = (typeof KIND_OF)[NoteChannelKey];
 
 export type NoteEntityRow = { id: string; slug: string; name: string };
 /** 링크 한 건의 채널 무관 재료 — quotes는 이미 정규화된 값([]→null: []를 저장하면 coalesce가
- *  non-null로 보고 이후 재충전을 막는다 — 정규화는 호출부(ingestPassB·quotesOf)의 몫). */
+ *  non-null로 보고 이후 재충전을 막는다 — 정규화는 호출부(ingestSuggestions·quotesOf)의 몫). */
 export type NoteLinkValues = { paperId: string; entityId: string; quotes: string[] | null };
 
 /**
@@ -96,7 +96,7 @@ export type NoteChannel<K extends NoteChannelKey = NoteChannelKey> = {
   /** 채널→EntityKind 매핑(별개 축 — 머리주석). 테이블·컬럼 좌표는 ENTITY_KIND_TABLES[entityKind]. */
   entityKind: EntityKind;
   /** Pass B 출력에서 이 채널의 제안 배열(payload 키 표면화 — taskLinks/conceptLinks/benchmarkLinks). */
-  proposalsOf: (out: PassBOutput) => NoteProposal[];
+  proposalsOf: (out: SuggestOutput) => NoteProposal[];
   /** 엔티티 활성 상태 컬럼. **null = 그 테이블엔 status 컬럼이 없다**(tasks — 전 행이 조회·링크 대상).
    *  non-null이면 조회·자동 링크·승인 실존 검증 전부 status='active'만 대상(merged = dead pointer). */
   statusCol: AnyPgColumn | null;

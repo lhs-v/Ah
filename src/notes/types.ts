@@ -14,7 +14,7 @@ import type { benchmarks } from "@/db/schema";
  *  schema에 두지 않는 이유는 위 헤더의 클라이언트 번들 규율이다: 이 파일은 "use client" 컴포넌트의
  *  import 그래프에 있어 `@/db/schema`를 **값으로** 끌어오면 drizzle이 브라우저 번들에 따라 들어간다
  *  (SectionKey가 SECTION_KEYS를 타입으로만 무는 것과 같은 규율). 이 숫자를 읽는 곳은 둘 — 상한을 실제로
- *  자르는 parsePassBOutput(이 파일)과 LLM에게 그 숫자를 말하는 프롬프트(prompts.ts가 "./types"에서 읽는다).
+ *  자르는 parseSuggestOutput(이 파일)과 LLM에게 그 숫자를 말하는 프롬프트(prompts.ts가 "./types"에서 읽는다).
  *  거울·typeof 핀은 두지 않는다: 값이 한 곳뿐이면 어긋날 자리도 없다. */
 export const SUGGEST_NEW_CAP = 3 as const;
 
@@ -74,13 +74,13 @@ export function noteSectionElementId(sectionKey: string): string {
   return `note-sec-${sectionKey}`;
 }
 
-export type PassAOutput = { summary: NoteSummary; sections: NoteSections; signals: NoteSignals };
+export type NoteOutput = { summary: NoteSummary; sections: NoteSections; signals: NoteSignals };
 export type NoteProposal = { slug: string; reason: string; quotes: string[]; isNew?: boolean };
 // benchmarkLinks(벤치마크 엔티티 Task 4·h1-6): conceptLinks와 완전 동형 채널 — 같은 NoteProposal·같은
 // toProposal 근거 판정(quotes 없어도 reason이면 생존). 구 출력(h1-5 이전)엔 키가 없어 []로 착지.
 // droppedOverCap(인박스 여정 §5·T6): 상한에 걸려 버린 isNew 제안 수(개념+벤치마크 합산). 구 area 제안
 // 필드는 h1-7에서 폐지됐다 — 구 출력의 그 키는 조용히 무시한다(파싱 실패로 만들면 구 노트 재파싱이 죽는다).
-export type PassBOutput = { taskLinks: NoteProposal[]; conceptLinks: NoteProposal[]; benchmarkLinks: NoteProposal[]; droppedOverCap: number };
+export type SuggestOutput = { taskLinks: NoteProposal[]; conceptLinks: NoteProposal[]; benchmarkLinks: NoteProposal[]; droppedOverCap: number };
 
 const EMPTY_SECTION: NoteSection = { md: "", anchors: [], status: "na" };
 
@@ -131,7 +131,7 @@ function parseAnchors(v: unknown): NoteAnchor[] {
     : [];
 }
 
-export function parsePassAOutput(raw: string): PassAOutput {
+export function parseNoteOutput(raw: string): NoteOutput {
   const j = extractJson(raw) as { summary?: unknown; sections?: Record<string, unknown>; signals?: Record<string, unknown> };
   if (typeof j !== "object" || j === null || typeof j.sections !== "object" || j.sections === null)
     throw new Error("Pass A 출력에 sections가 없다");
@@ -186,7 +186,7 @@ function capNewProposals(proposals: NoteProposal[]): { kept: NoteProposal[]; dro
   return { kept, dropped };
 }
 
-export function parsePassBOutput(raw: string): PassBOutput {
+export function parseSuggestOutput(raw: string): SuggestOutput {
   const j = extractJson(raw) as { taskLinks?: unknown; conceptLinks?: unknown; benchmarkLinks?: unknown };
   const arr = (v: unknown) => (Array.isArray(v) ? v.map(toProposal).filter((x): x is NoteProposal => x !== null) : []);
   // 상한은 **근거 판정(toProposal) 뒤**에 건다 — 근거 없어 버려질 제안이 상한 칸을 먹으면 멀쩡한 제안이
@@ -205,13 +205,13 @@ export function parsePassBOutput(raw: string): PassBOutput {
 // ── Pass D(개념·분야 절 보강) 출력 ────────────────────────────────────────────
 
 /** 절 하나를 이 본문으로 바꾸자는 제안. `reason`은 화면 이력에 그대로 실린다(한국어 한 줄). */
-export type PassDSectionProposal = { text: string; reason: string };
+export type EnrichSectionProposal = { text: string; reason: string };
 /** 절 하나에 대한 판정. `null` = **LLM이 그 절을 답하지 않았다**(무응답·형식 위반·근거 없음). */
-export type PassDSectionOutput = PassDSectionProposal | "no_change" | null;
+export type EnrichSectionOutput = EnrichSectionProposal | "no_change" | null;
 /** 벤치마크 원본 링크 한 장 — `benchmarks.links`(jsonb `$type`)의 원소에서 **파생**한다(리터럴 재선언
  *  금지 — 두 벌이 되면 한쪽만 고쳐지는 드리프트가 생긴다. 플랜 Self-Review "타입 일관성"). */
-export type PassDBenchmarkLink = NonNullable<typeof benchmarks.$inferSelect["links"]>[number];
-export type BenchmarkLinkKind = PassDBenchmarkLink["kind"];
+export type EnrichBenchmarkLink = NonNullable<typeof benchmarks.$inferSelect["links"]>[number];
+export type BenchmarkLinkKind = EnrichBenchmarkLink["kind"];
 
 /**
  * 절 어휘의 원천은 `db/schema.ts`의 `SECTION_KEYS`다. 여기서 **값이 아니라 타입만** 끌어오는 이유는
@@ -225,8 +225,8 @@ export type BenchmarkLinkKind = PassDBenchmarkLink["kind"];
  * 다만 인입은 둘 다 저장하지 않으므로(ingest-enrich.ts — []를 저장하면 "비어 있을 때만" 가드가 영구히
  * 닫힌다) 그 구분은 지금 집계·로그 재료일 뿐이다.
  */
-export type PassDOutput = Record<SectionKey, PassDSectionOutput> & {
-  links: PassDBenchmarkLink[] | null;
+export type EnrichOutput = Record<SectionKey, EnrichSectionOutput> & {
+  links: EnrichBenchmarkLink[] | null;
   hfId: string | null;
 };
 
@@ -240,7 +240,7 @@ export type PassDOutput = Record<SectionKey, PassDSectionOutput> & {
  *
  * export인 이유(저자 사이클 T5): 저자 검증기 파서(src/verify/author/parse.ts)가 같은 절 제안 규율로 읽는다.
  */
-export function toPassDSection(v: unknown): PassDSectionOutput {
+export function toEnrichSection(v: unknown): EnrichSectionOutput {
   if (v === "no_change") return "no_change";
   // `Array.isArray`는 **동치 가드**다(스펙 리뷰 확인) — 배열은 문자열 `text`/`reason` 속성을 가질 수
   // 없어 아래 검사에서 어차피 null이 된다. 그래도 남기는 이유는 의도 표기다: 절 제안은 객체 하나이지
@@ -255,7 +255,7 @@ export function toPassDSection(v: unknown): PassDSectionOutput {
 
 /** 링크 kind의 런타임 검증 집합. `readonly K[]`가 아니라 `Record<K, true>`인 이유: 배열 타입은 SSOT에
  *  kind가 늘어도 옛 4종 배열이 그대로 만족해 드리프트가 조용하다 — 전 키를 강제하는 형태만 tsc가 잡는다
- *  (위 PASS_D 절 어휘·prompts.ts의 라벨 맵과 같은 규율). schema의 BENCHMARK_LINK_KINDS를 **값**으로 못
+ *  (위 ENRICH 절 어휘·prompts.ts의 라벨 맵과 같은 규율). schema의 BENCHMARK_LINK_KINDS를 **값**으로 못
  *  가져오는 이유는 이 파일 헤더(클라이언트 번들)다 — 그래서 목록은 아래 Object.keys로 여기서 파생한다. */
 const BENCHMARK_LINK_KIND_SET: Record<BenchmarkLinkKind, true> = {
   official: true, hf: true, github: true, paper: true,
@@ -277,7 +277,7 @@ function isHttpUrl(v: string): boolean {
  * 규율을 쓴다 — src/verify/author/parse.ts, T5). 규율: **reason 없는 항목은 버린다**(근거 없는 링크 금지
  * — Pass B `toProposal`의 quotes 강제와 동형·schema.ts links 컬럼 주석의 "파서가 강제"가 이 자리다).
  * `kinds` 밖 kind·http(s) 아닌 url도 버린다. 비배열·부재는 null(무응답) — 걸러서 남은 것이 없으면
- * [](탐색했는데 전부 무효/못 찾음)로, 두 갈래를 가른다(구분의 소비처는 PassDOutput 도크).
+ * [](탐색했는데 전부 무효/못 찾음)로, 두 갈래를 가른다(구분의 소비처는 EnrichOutput 도크).
  * `kinds.includes`는 프로토타입 체인을 안 탄다("toString"은 kinds에 없으니 탈락 — 옛 Record 인덱스
  * 접근의 `=== true` 방어와 같은 결과, tests/notes/enrich-parse.test.ts 프로토타입 키 단언이 핀).
  * 순수 함수·클라 번들 안전(헤더 규율 — 값 import 0). 저자 kinds는 서버 전용 파서가 schema 값으로 넘긴다.
@@ -306,13 +306,13 @@ export function parseLinks<K extends string>(
  * tests/notes/enrich-parse.test.ts·tests/verify/benchmark-parse.test.ts 무변이 증명). export인 이유(검증 라인
  * V-Task 2): 벤치마크 검증기의 verdict 파서(src/verify/benchmark/parse.ts)가 같은 links 규율로 읽는다.
  */
-export function parseBenchmarkLinks(v: unknown): PassDBenchmarkLink[] | null {
+export function parseBenchmarkLinks(v: unknown): EnrichBenchmarkLink[] | null {
   return parseLinks(v, BENCHMARK_LINK_KINDS_RUNTIME);
 }
 
 /**
- * Pass D 출력 파서. **던지지 않는다** — Pass A/B(`parsePassAOutput`은 sections가 없으면 throw)와
- * 어긋나는 유일한 계약이고, 근거는 인입(`ingestPassD`)의 단일 출구 원칙이다.
+ * Pass D 출력 파서. **던지지 않는다** — Pass A/B(`parseNoteOutput`은 sections가 없으면 throw)와
+ * 어긋나는 유일한 계약이고, 근거는 인입(`ingestEnrich`)의 단일 출구 원칙이다.
  *
  * 그쪽은 어떤 경로로 끝나든 `entity_revisions`에 그 회차의 `reviewedPaperIds`를 남겨야 게이트가
  * 수렴한다. 여기서 던지면 러너가 인입을 건너뛰고 → 기준선이 갱신되지 않고 → 그 개념이 **매 회차**
@@ -326,10 +326,10 @@ export function parseBenchmarkLinks(v: unknown): PassDBenchmarkLink[] | null {
  *
  * ⚠ **잠긴 절을 여기서 거르지 않는다.** 파서는 대상(EnrichTarget)을 받지 않아 무엇이 잠겼는지 모르고,
  * 알더라도 여기서 버리면 "LLM이 잠긴 절에 값을 보냈다"는 사실이 인입에 도달하지 않는다.
- * **버리는 책임은 인입(ingestPassD)에 있다** — 그쪽이 `lockedAt`을 보고 절도 이력도 건드리지 않는다.
+ * **버리는 책임은 인입(ingestEnrich)에 있다** — 그쪽이 `lockedAt`을 보고 절도 이력도 건드리지 않는다.
  */
-export function parsePassDOutput(raw: string, kind: EntityKind): PassDOutput {
-  const empty: PassDOutput = { definition: null, usage: null, links: null, hfId: null };
+export function parseEnrichOutput(raw: string, kind: EntityKind): EnrichOutput {
+  const empty: EnrichOutput = { definition: null, usage: null, links: null, hfId: null };
   let j: { definition?: unknown; usage?: unknown; links?: unknown; hfId?: unknown };
   try {
     j = extractJson(raw) as typeof j;
@@ -339,8 +339,8 @@ export function parsePassDOutput(raw: string, kind: EntityKind): PassDOutput {
   if (typeof j !== "object" || j === null) return empty;
   // 알 수 없는 키는 읽지 않는 것으로 자연히 무시된다(키를 열거해 꺼내므로).
   return {
-    definition: toPassDSection(j.definition),
-    usage: toPassDSection(j.usage),
+    definition: toEnrichSection(j.definition),
+    usage: toEnrichSection(j.usage),
     links: kind === "benchmark" ? parseBenchmarkLinks(j.links) : null,
     hfId:
       kind === "benchmark" && typeof j.hfId === "string" && j.hfId.trim() !== "" ? j.hfId.trim() : null,

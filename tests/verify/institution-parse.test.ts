@@ -40,7 +40,7 @@ describe("parseInstitutionVerdict — promote", () => {
   });
 });
 
-describe("parseInstitutionVerdict — initial/refresh(저자 파서 조각 재사용: toPassDSection·parseLinks(INSTITUTION_LINK_KINDS))", () => {
+describe("parseInstitutionVerdict — initial/refresh(저자 파서 조각 재사용: toEnrichSection·parseLinks(INSTITUTION_LINK_KINDS))", () => {
   const valid = {
     sections: { definition: { text: "2010년 설립(출처: 홈페이지)", reason: "첫 프로필" }, usage: "no_change" },
     links: [

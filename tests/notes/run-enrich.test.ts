@@ -11,12 +11,12 @@ import {
   entityRevisions, entitySections, SECTION_KEYS,
 } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { PASS_A_VERSION, PASS_B_VERSION, PASS_D_VERSION } from "@/notes/prompts";
+import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION, ENRICH_PROMPT_VERSION } from "@/notes/prompts";
 import { sourceHashOf } from "@/notes/ingest-note";
 import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
 import {
-  runPassD, passDStartLine, passDDoneLine, capEnrichTarget, ENRICH_MAX_PAPERS, passDAllowedTools,
-  emptyPassDTally, addPassDResult, addPassDFailure,
+  runEnrich, enrichStartLine, enrichDoneLine, capEnrichTarget, ENRICH_MAX_PAPERS, enrichAllowedTools,
+  emptyEnrichTally, addEnrichResult, addEnrichFailure,
 } from "@/notes/run-enrich";
 
 /** 코드포인트 정렬 = 번호 순서(게이트가 그 순서로 실어 보낸다 — baselinePaperIds는 이력에 그대로 저장된다). */
@@ -36,7 +36,7 @@ async function seedConcept(db: TestDb, slug: string, paperCount: number) {
     await db.insert(papers).values({ id, title: titleOf(i), status: "ready", mapStatus: "active", fullText: "x" });
     await db.insert(paperNotes).values({
       paperId: id, signals: {}, contextSnapshot: {}, model: "m",
-      promptVersion: PASS_A_VERSION, passBVersion: PASS_B_VERSION, sourceHash: sourceHashOf("x"),
+      promptVersion: NOTE_PROMPT_VERSION, suggestVersion: SUGGEST_PROMPT_VERSION, sourceHash: sourceHashOf("x"),
       sections: { background: { md: `이 논문은 ${slug}를 배경으로 쓴다.`, anchors: [], status: "ok" } },
     });
     await db.insert(paperMethods).values({ paperId: id, methodId: m.id });
@@ -187,13 +187,13 @@ describe("capEnrichTarget", () => {
 });
 
 /** 아래는 실DB를 태우는 배선 테스트. */
-describe("runPassD — 상한→발췌→프롬프트→인입 배선", () => {
+describe("runEnrich — 상한→발췌→프롬프트→인입 배선", () => {
   it("상한에 안 걸리면 링크 전량이 프롬프트에 실리고 기준선도 전량이다(기존 계약)", async () => {
     const db = await createTestDb();
     const c = await seedConcept(db, "softmax", 3);
     const llm = recorder();
 
-    const r = await runPassD(db, await onlyTarget(db), { callLlm: llm.call, maxPapers: 10 });
+    const r = await runEnrich(db, await onlyTarget(db), { callLlm: llm.call, maxPapers: 10 });
 
     expect(llm.prompts).toHaveLength(1); // 개념 1종 = claude -p 1회
     for (const n of [1, 2, 3]) expect(llm.prompts[0]).toContain(titleOf(n));
@@ -209,7 +209,7 @@ describe("runPassD — 상한→발췌→프롬프트→인입 배선", () => {
     await seedConcept(db, "softmax", 5);
     const llm = recorder();
 
-    await runPassD(db, await onlyTarget(db), { callLlm: llm.call, maxPapers: 2 });
+    await runEnrich(db, await onlyTarget(db), { callLlm: llm.call, maxPapers: 2 });
 
     const prompt = llm.prompts[0];
     expect(prompt).toContain(titleOf(1));
@@ -223,14 +223,14 @@ describe("runPassD — 상한→발췌→프롬프트→인입 배선", () => {
     const db = await createTestDb();
     const c = await seedConcept(db, "softmax", 5);
 
-    await runPassD(db, await onlyTarget(db), { callLlm: recorder().call, maxPapers: 2 });
+    await runEnrich(db, await onlyTarget(db), { callLlm: recorder().call, maxPapers: 2 });
 
     const revs = await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, c.id));
     expect(revs).toHaveLength(SECTION_KEYS.length);
     for (const rev of revs) {
       expect(rev.reviewedPaperIds).toEqual([pid(1), pid(2)]); // 보여준 것만
       expect(rev.reviewedPaperIds).not.toContain(pid(3)); // 전량을 적으면 여기서 빨개진다
-      expect(rev.passDVersion).toBe(PASS_D_VERSION);
+      expect(rev.passDVersion).toBe(ENRICH_PROMPT_VERSION);
     }
   });
 
@@ -240,11 +240,11 @@ describe("runPassD — 상한→발췌→프롬프트→인입 배선", () => {
     // 지난 회차가 p1·p2를 봤다(구버전) → 이번 회차의 새 논문은 p3·p4·p5.
     await db.insert(entityRevisions).values({
       entityKind: "method", entityId: c.id, sectionKey: "definition",
-      action: "update", actor: "llm", reviewedPaperIds: [pid(1), pid(2)], passDVersion: PASS_D_VERSION,
+      action: "update", actor: "llm", reviewedPaperIds: [pid(1), pid(2)], passDVersion: ENRICH_PROMPT_VERSION,
     });
     const llm = recorder();
 
-    await runPassD(db, await onlyTarget(db), { callLlm: llm.call, maxPapers: 2 });
+    await runEnrich(db, await onlyTarget(db), { callLlm: llm.call, maxPapers: 2 });
 
     // 새 논문 우선 → p3·p4가 실린다. p1·p2는 이번에 안 보이지만 기준선에는 남는다.
     expect(llm.prompts[0]).toContain(titleOf(3));
@@ -264,7 +264,7 @@ describe("runPassD — 상한→발췌→프롬프트→인입 배선", () => {
     for (let round = 0; round < 5; round++) {
       const targets = await selectEnrichTargets(db, 10);
       if (targets.length === 0) break;
-      await runPassD(db, targets[0], { callLlm: llm.call, maxPapers: 2 });
+      await runEnrich(db, targets[0], { callLlm: llm.call, maxPapers: 2 });
     }
 
     expect(await selectEnrichTargets(db, 10)).toEqual([]); // 더는 후보가 아니다
@@ -277,7 +277,7 @@ describe("runPassD — 상한→발췌→프롬프트→인입 배선", () => {
     const db = await createTestDb();
     const c = await seedConcept(db, "softmax", 2);
 
-    const r = await runPassD(db, await onlyTarget(db), { callLlm: () => "JSON이 아님" });
+    const r = await runEnrich(db, await onlyTarget(db), { callLlm: () => "JSON이 아님" });
 
     expect(r.unparsed).toBe(SECTION_KEYS.length);
     const revs = await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, c.id));
@@ -301,7 +301,7 @@ describe("runPassD — 상한→발췌→프롬프트→인입 배선", () => {
 
     const llm = recorder();
     const targets = await selectEnrichTargets(db, 10);
-    for (const t of targets) await runPassD(db, t, { callLlm: llm.call });
+    for (const t of targets) await runEnrich(db, t, { callLlm: llm.call });
 
     expect(targets).toEqual([]);
     expect(llm.prompts).toEqual([]); // 한 번도 안 불렀다
@@ -314,7 +314,7 @@ describe("runPassD — 상한→발췌→프롬프트→인입 배선", () => {
  * "어느 종에 어떤 도구를 허용하는가"의 판단은 여기 run-enrich에 산다 — callLlm 주입을 목킹해
  * **두 번째 인자로 실제 무엇이 넘어갔는지**를 실측한다(claude-args의 조립 계약과 맞물리는 반쪽).
  */
-describe("runPassD — benchmark 종의 도구 의사(WebSearch)", () => {
+describe("runEnrich — benchmark 종의 도구 의사(WebSearch)", () => {
   /** 벤치마크 1종 + 논문 1편(노트에 벤치마크명이 나오는 절 — seedConcept와 동형). */
   async function seedBenchmark(db: TestDb, slug: string) {
     const [b] = await db.insert(benchmarks).values({ name: slug, slug, origin: "cwc" }).returning();
@@ -322,7 +322,7 @@ describe("runPassD — benchmark 종의 도구 의사(WebSearch)", () => {
     await db.insert(papers).values({ id, title: titleOf(1), status: "ready", mapStatus: "active", fullText: "x" });
     await db.insert(paperNotes).values({
       paperId: id, signals: {}, contextSnapshot: {}, model: "m",
-      promptVersion: PASS_A_VERSION, passBVersion: PASS_B_VERSION, sourceHash: sourceHashOf("x"),
+      promptVersion: NOTE_PROMPT_VERSION, suggestVersion: SUGGEST_PROMPT_VERSION, sourceHash: sourceHashOf("x"),
       sections: { experiments: { md: `${slug}에서 88.9를 기록했다.`, anchors: [], status: "ok" } },
     });
     await db.insert(paperBenchmarks).values({ paperId: id, benchmarkId: b.id, source: "cwc" });
@@ -344,10 +344,10 @@ describe("runPassD — benchmark 종의 도구 의사(WebSearch)", () => {
     };
   }
 
-  it("passDAllowedTools: benchmark만 WebSearch — 개념·분야는 undefined(플래그 미전달)", () => {
-    expect(passDAllowedTools("benchmark")).toEqual(["WebSearch"]);
-    expect(passDAllowedTools("method")).toBeUndefined();
-    expect(passDAllowedTools("task")).toBeUndefined();
+  it("enrichAllowedTools: benchmark만 WebSearch — 개념·분야는 undefined(플래그 미전달)", () => {
+    expect(enrichAllowedTools("benchmark")).toEqual(["WebSearch"]);
+    expect(enrichAllowedTools("method")).toBeUndefined();
+    expect(enrichAllowedTools("task")).toBeUndefined();
   });
 
   it("🔴 benchmark 종은 callLlm에 WebSearch를 넘기고, 응답의 links·hfId가 인입까지 흐른다", async () => {
@@ -355,7 +355,7 @@ describe("runPassD — benchmark 종의 도구 의사(WebSearch)", () => {
     const b = await seedBenchmark(db, "humaneval");
     const llm = toolRecorder(PROPOSE_BENCH);
 
-    await runPassD(db, await onlyTarget(db), { callLlm: llm.call });
+    await runEnrich(db, await onlyTarget(db), { callLlm: llm.call });
 
     expect(llm.calls).toHaveLength(1);
     expect(llm.calls[0].tools).toEqual(["WebSearch"]);
@@ -372,7 +372,7 @@ describe("runPassD — benchmark 종의 도구 의사(WebSearch)", () => {
     await seedConcept(db, "softmax", 1);
     const llm = toolRecorder(PROPOSE);
 
-    await runPassD(db, await onlyTarget(db), { callLlm: llm.call });
+    await runEnrich(db, await onlyTarget(db), { callLlm: llm.call });
 
     expect(llm.calls).toHaveLength(1);
     expect(llm.calls[0].tools).toBeUndefined();
@@ -383,32 +383,32 @@ describe("runPassD — benchmark 종의 도구 의사(WebSearch)", () => {
  * 로그 문구. 이월 논문의 운명이 두 갈래인데(새 논문은 다시 온다·이미 검토된 논문은 안 온다)
  * 한 문장으로 뭉개면 로그가 거짓을 말한다 — 운영자가 오지 않을 회차를 기다린다.
  */
-describe("passDStartLine", () => {
+describe("enrichStartLine", () => {
   const target = { kind: "method" as const, slug: "softmax" };
 
   it("상한에 안 걸리면 이월 문구가 없다", () => {
-    const line = passDStartLine(target, { shownPaperIds: [pid(1)], deferredNew: 0, deferredSeen: 0 }, 1);
+    const line = enrichStartLine(target, { shownPaperIds: [pid(1)], deferredNew: 0, deferredSeen: 0 }, 1);
     expect(line).toContain("논문 1편·발췌 1건");
     expect(line).not.toContain("다음 회차");
     expect(line).not.toContain("다시 검토");
   });
 
   it("새 논문이 잘리면 '다음 회차로'라고 말한다(사실이다 — 기준선에 안 들어간다)", () => {
-    const line = passDStartLine(target, { shownPaperIds: [pid(1)], deferredNew: 3, deferredSeen: 0 }, 1);
+    const line = enrichStartLine(target, { shownPaperIds: [pid(1)], deferredNew: 3, deferredSeen: 0 }, 1);
     expect(line).toContain("새 논문 3편은 다음 회차로");
     expect(line).not.toContain("다시 검토되지 않는다");
   });
 
   // 🔴 이 갈래가 이전 구현에서 "(상한으로 40편은 다음 회차로)"라고 거짓말하던 자리.
   it("버전 재검토에서 잘리면 '다음 회차'라고 말하지 않는다 — 그 회차가 없다", () => {
-    const line = passDStartLine(target, { shownPaperIds: [pid(1)], deferredNew: 0, deferredSeen: 40 }, 1);
+    const line = enrichStartLine(target, { shownPaperIds: [pid(1)], deferredNew: 0, deferredSeen: 40 }, 1);
     expect(line).not.toContain("다음 회차");
     expect(line).toContain("40편");
     expect(line).toContain("다시 검토되지 않는다");
   });
 
   it("두 갈래가 함께 있으면 둘 다 말한다", () => {
-    const line = passDStartLine(target, { shownPaperIds: [pid(1)], deferredNew: 2, deferredSeen: 5 }, 1);
+    const line = enrichStartLine(target, { shownPaperIds: [pid(1)], deferredNew: 2, deferredSeen: 5 }, 1);
     expect(line).toContain("새 논문 2편은 다음 회차로");
     expect(line).toContain("5편");
     expect(line).toContain("다시 검토되지 않는다");
@@ -416,21 +416,21 @@ describe("passDStartLine", () => {
 });
 
 /**
- * 완료 로그의 benchmark 갈래(Task 5). links·hfId 결과는 PassDTally(= job_runs.summary 계약)에 안
+ * 완료 로그의 benchmark 갈래(Task 5). links·hfId 결과는 EnrichTally(= job_runs.summary 계약)에 안
  * 올라가므로 이 한 줄이 운영자가 채움·충돌을 보는 **유일한 창**이다 — 문구가 거짓이 되면 볼 곳이
- * 없다(위 passDStartLine 블록과 같은 로그 진실성 계약).
+ * 없다(위 enrichStartLine 블록과 같은 로그 진실성 계약).
  */
-describe("passDDoneLine — benchmark 갈래", () => {
+describe("enrichDoneLine — benchmark 갈래", () => {
   const bench = { kind: "benchmark" as const, slug: "humaneval" };
   const sections = { created: 0, updated: 0, noChange: 2, unparsed: 0, identical: 0, skippedLocked: 0 };
 
   it("비benchmark(개념·분야)는 기존 문구 그대로 — links·hfId 문구가 없다", () => {
-    const line = passDDoneLine({ kind: "method", slug: "softmax" }, { ...sections, benchmark: null });
+    const line = enrichDoneLine({ kind: "method", slug: "softmax" }, { ...sections, benchmark: null });
     expect(line).toBe("완료(Pass D) method/softmax — 생성 0·갱신 0·no_change 2·동일 0·파싱실패 0·잠김 0");
   });
 
   it("채움 문구 — links·hfId가 채워졌으면 그렇게 말한다", () => {
-    const line = passDDoneLine(bench, {
+    const line = enrichDoneLine(bench, {
       ...sections, benchmark: { linksFilled: true, hfIdFilled: true, hfIdConflict: false },
     });
     expect(line).toContain("links 채움");
@@ -439,7 +439,7 @@ describe("passDDoneLine — benchmark 갈래", () => {
   });
 
   it("충돌 문구 — hfId 선점은 '채움/안 채움'이 아니라 포기라고 말한다", () => {
-    const line = passDDoneLine(bench, {
+    const line = enrichDoneLine(bench, {
       ...sections, benchmark: { linksFilled: true, hfIdFilled: false, hfIdConflict: true },
     });
     expect(line).toContain("links 채움");
@@ -454,13 +454,13 @@ describe("passDDoneLine — benchmark 갈래", () => {
  * 아무도 모르기 때문**이다(러너는 테스트가 못 닿는 파일이다). 이제 검사는 합계 함수 안에 있고,
  * 인입이 절을 흘린 결과를 손으로 만들어 먹이면 그 칸이 올라간다.
  */
-describe("PassDTally", () => {
+describe("EnrichTally", () => {
   const ok = { created: 1, updated: 0, noChange: 1, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null };
 
   it("여섯 칸을 각각 누적한다(합치지 않는다)", () => {
-    let t = emptyPassDTally(3);
-    t = addPassDResult(t, ok);
-    t = addPassDResult(t, { created: 0, updated: 1, noChange: 0, unparsed: 1, identical: 0, skippedLocked: 0, benchmark: null });
+    let t = emptyEnrichTally(3);
+    t = addEnrichResult(t, ok);
+    t = addEnrichResult(t, { created: 0, updated: 1, noChange: 0, unparsed: 1, identical: 0, skippedLocked: 0, benchmark: null });
     expect(t).toEqual({
       targetsD: 3, doneD: 2, failedD: 0,
       dCreated: 1, dUpdated: 1, dNoChange: 1, dUnparsed: 1, dIdentical: 0, dSkippedLocked: 0,
@@ -469,7 +469,7 @@ describe("PassDTally", () => {
   });
 
   it("실패는 doneD가 아니라 failedD로 간다(단위가 같아도 뜻이 다르다)", () => {
-    const t = addPassDFailure(addPassDResult(emptyPassDTally(2), ok));
+    const t = addEnrichFailure(addEnrichResult(emptyEnrichTally(2), ok));
     expect(t.doneD).toBe(1);
     expect(t.failedD).toBe(1);
   });
@@ -477,8 +477,8 @@ describe("PassDTally", () => {
   // 무료 정합 검사: 여섯 칸의 합은 언제나 절 개수다(잠긴 절도 skippedLocked로 센다).
   it("여섯 칸의 합이 절 개수와 다르면 불일치로 센다 — 인입이 절을 흘렸다는 신호", () => {
     const short = { created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null };
-    expect(addPassDResult(emptyPassDTally(1), short).dSectionSumMismatch).toBe(1);
-    expect(addPassDResult(emptyPassDTally(1), ok).dSectionSumMismatch).toBe(0);
+    expect(addEnrichResult(emptyEnrichTally(1), short).dSectionSumMismatch).toBe(1);
+    expect(addEnrichResult(emptyEnrichTally(1), ok).dSectionSumMismatch).toBe(0);
     expect(ok.created + ok.noChange).toBe(SECTION_KEYS.length); // 시드가 계약을 실제로 만족하는지
   });
 });

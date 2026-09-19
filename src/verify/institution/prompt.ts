@@ -5,13 +5,13 @@
  * initial/refresh: 로컬 증거 표 — institutions 행(상위·별칭·links) · 결정론 스냅샷(computeInstitutionSnapshot — 편수·저자 수·상위 저자) ·
  *   연도×영역 궤적(institutionTrajectory) · 유입/유출 요약(institutionMovements) · 연도별 서재 논문 · 현재 절 2종(잠긴 절은 맥락만·출력
  *   제외 — prompts.ts 잠금 문법) · refresh면 formatInstitutionDiff 문단 + 최신 llm 행 대비 서재 신규 논문.
- * 절 질문 표는 PASS_D_SECTION_LABELS.institution(= INSTITUTION_SECTION_LABEL — 단일 원천). 출력 스키마는 mode별(initial엔 changes 없음).
+ * 절 질문 표는 ENRICH_SECTION_LABELS.institution(= INSTITUTION_SECTION_LABEL — 단일 원천). 출력 스키마는 mode별(initial엔 changes 없음).
  */
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { INSTITUTION_LINK_KINDS, SECTION_KEYS, authors, entityRevisions, institutionAliases, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
-import { PASS_D_SECTION_LABELS } from "@/notes/prompts";
+import { ENRICH_SECTION_LABELS } from "@/notes/prompts";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
 import { institutionTrajectory } from "@/institutions/trajectory";
 import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
@@ -129,7 +129,7 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
 
   // ④ 현재 절 2종 — prompts.ts 잠금 문법(저자 prompt.ts:89-100 동형).
   const sections = (await loadEntitySections(db, "institution", [row.id])).get(row.id) ?? {};
-  const label = PASS_D_SECTION_LABELS.institution;
+  const label = ENRICH_SECTION_LABELS.institution;
   const openKeys = SECTION_KEYS.filter((k) => sections[k]?.lockedAt == null);
   const lockedKeys = SECTION_KEYS.filter((k) => sections[k]?.lockedAt != null);
   const sectionBlock = SECTION_KEYS.map((key) => {

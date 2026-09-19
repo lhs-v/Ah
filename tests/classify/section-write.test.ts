@@ -8,7 +8,7 @@
  *      스펙 §11 (10). 저자 검증기의 프롬프트는 회차 시작 시점의 절로 만들어지고, 그 뒤 창에서 사용자가 프로필 절을
  *      직접 써서 잠글 수 있다 — 결정 8 "잠긴 절은 버튼 갱신도 스킵"의 집행 지점이 바로 이 재독이다)
  *   ② 호출자가 넘긴 재료 셋(reviewedPaperIds·version·sourcePaperId)이 그대로 이력·절에 실리는가
- * 만 본다. 저자 kind인 이유: author는 Pass D 경로가 **없어**(ENRICH_SCHEDULE on_demand — 스펙 §6) ingestPassD를
+ * 만 본다. 저자 kind인 이유: author는 Pass D 경로가 **없어**(ENRICH_SCHEDULE on_demand — 스펙 §6) ingestEnrich를
  * 거치지 않고 절을 쓰는 첫 kind다 — 이 함수의 존재 이유 그 자체다.
  */
 import { describe, it, expect } from "vitest";

@@ -1,4 +1,4 @@
-// 벤치마크 검증 verdict 파서(검증 라인 스펙 §4 — V-Task 3) — parsePassDOutput 규율 그대로:
+// 벤치마크 검증 verdict 파서(검증 라인 스펙 §4 — V-Task 3) — parseEnrichOutput 규율 그대로:
 // **던지지 않고 빈손(null) 착지**. 형식 위반·근거 없는 판정은 버린다(다음 회차 재선정이 처방).
 // 순수 함수라 DB 불요. ctx의 vocabSlugs는 buildBenchmarkVerifyPrompt가 반환한 목록(같은 원천)이어야 한다.
 import { describe, it, expect } from "vitest";
@@ -86,7 +86,7 @@ describe("parseBenchmarkVerdict — 빈손 착지", () => {
     expect(parseBenchmarkVerdict(JSON.stringify({ ...valid, slug: undefined }), ctx)?.slug).toBe("wmt-2014-en-de");
   });
 
-  it("유효 출력 전체 판독 — 코드펜스 관용·name/aliases/hfId 정돈(parsePassDOutput 동형)", () => {
+  it("유효 출력 전체 판독 — 코드펜스 관용·name/aliases/hfId 정돈(parseEnrichOutput 동형)", () => {
     const fenced = "판정 결과다.\n```json\n" + JSON.stringify(valid) + "\n```";
     const out = parseBenchmarkVerdict(fenced, ctx);
     expect(out).toEqual({

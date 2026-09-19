@@ -17,7 +17,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { benchmarks, classifyInbox, paperBenchmarks, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { labelFromSlug } from "@/notes/label-from-slug";
-import type { PassDBenchmarkLink } from "@/notes/types";
+import type { EnrichBenchmarkLink } from "@/notes/types";
 import type { VerifyOutcome } from "@/verify/verifier";
 import type { BenchmarkVerdict } from "./parse";
 import type { BenchmarkCard, BenchmarkTarget } from "./select";
@@ -124,10 +124,10 @@ async function rejectCards(tx: Db, cards: BenchmarkCard[], reason: string): Prom
 /** 저장 전 HTTP 실측(스펙 §4) — 실패 **항목만** 버린다(전체 판정은 실측의 대상이 아니다). 순차인
  *  이유: 대상당 링크는 한 자릿수라 병렬의 이득이 없고, 순서 보존(파서 산출 순서 = 저장 순서)이 공짜다. */
 async function measureLinks(
-  links: readonly PassDBenchmarkLink[],
+  links: readonly EnrichBenchmarkLink[],
   httpCheck: BenchmarkApplyDeps["httpCheck"],
-): Promise<{ alive: PassDBenchmarkLink[]; dropped: number }> {
-  const alive: PassDBenchmarkLink[] = [];
+): Promise<{ alive: EnrichBenchmarkLink[]; dropped: number }> {
+  const alive: EnrichBenchmarkLink[] = [];
   let dropped = 0;
   for (const l of links) {
     if (await httpCheck(l.url)) alive.push(l);
@@ -178,7 +178,7 @@ export async function applyBenchmarkVerdict(
   }
 
   // ── 생성 갈래(public 신규·origin_paper) — 저장할 links를 트랜잭션 앞에서 확정한다(HTTP 실측 포함).
-  let links: PassDBenchmarkLink[] | null = null;
+  let links: EnrichBenchmarkLink[] | null = null;
   let droppedLinks = 0;
   if (verdict.verdict === "origin_paper") {
     // 결정론 paper 링크(스펙 §4): 출처 논문의 arXiv abs URL. "출처 논문"은 **최초 제안 카드의 논문**
@@ -193,7 +193,7 @@ export async function applyBenchmarkVerdict(
       // 결정론 링크는 실측 **면제** — DB 서지에서 조립한 자명한 로컬 사실이라(환각 URL 위험이 없다)
       // 실측이 주는 것이 없고, 일시 장애로 유일한 paper 링크를 잃는 위험만 있다. LLM links는 병합
       // 전에 결정론과 같은 URL을 먼저 접고(접힐 항목에 실 GET 낭비 금지) 남은 것만 실측한다.
-      const anchor: PassDBenchmarkLink = {
+      const anchor: EnrichBenchmarkLink = {
         kind: "paper",
         url: `https://arxiv.org/abs/${origin.arxivId}`,
         reason: "이 벤치마크를 도입한 원 논문",

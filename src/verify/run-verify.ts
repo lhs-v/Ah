@@ -33,7 +33,7 @@ import { s2AuthorDetails } from "@/ingest/semantic-scholar";
 import { formatRunError } from "@/ops/job-runs";
 
 export type RunVerifyDeps = {
-  /** `claude -p` 호출 — 러너가 model·effort를 닫아 넘긴다(run-enrich PassDDeps.callLlm 동형).
+  /** `claude -p` 호출 — 러너가 model·effort를 닫아 넘긴다(run-enrich EnrichDeps.callLlm 동형).
    *  둘째 인자는 검증기의 allowedTools 선언이 **그대로** 흐른다(V는 ["WebSearch"] — 람다는 통과뿐). */
   callLlm: (prompt: string, allowedTools?: readonly string[]) => string;
   /** 진행 로그. LLM 호출 **전에** 대상을 찍는다(D 동형 — 어느 종에서 멈췄는지 보여야 한다). */
@@ -111,7 +111,7 @@ export function addPassVResult(t: PassVTally, r: VerifyOutcome): PassVTally {
   return { ...t, doneV: t.doneV + 1, [key]: t[key] + 1 };
 }
 
-/** 한 종이 예외로 끝났다(종 단위 격리 — 다음 종으로. D의 addPassDFailure 동형). */
+/** 한 종이 예외로 끝났다(종 단위 격리 — 다음 종으로. D의 addEnrichFailure 동형). */
 export function addPassVFailure(t: PassVTally): PassVTally {
   return { ...t, failedV: t.failedV + 1 };
 }
@@ -145,7 +145,7 @@ export function passVDoneLine(t: PassVTally): string {
 export function passVTargetLine(ref: string, r: VerifyOutcome, extras: readonly string[]): string {
   // failed 착지(apply의 던지지 않는 실패)는 예외 경로(runVerify catch)와 **한 형식**이다(V-Task 5
   // 리뷰 minor 4 — D의 '실패 kind/slug' 관례): '완료(Pass V) … → 실패'는 접두가 착지 오독을
-  // 만든다(완료가 아니다 — 카드 pending 유지·다음 회차 재선정). passDDoneLine이 성공 전용인 것과
+  // 만든다(완료가 아니다 — 카드 pending 유지·다음 회차 재선정). enrichDoneLine이 성공 전용인 것과
   // 동형 판단이되, 형식 분기를 호출부에 두 번 적지 않으려고 여기서 가른다.
   if (r.outcome === "failed") return `실패 ${ref}: ${r.failReason ?? "사유 미상"}`;
   const label: Record<Exclude<VerifyOutcomeKind, "failed">, string> = {

@@ -12,7 +12,7 @@
  * 호출자마다 다른 것은 **재료 셋(opts)**뿐이다 — 이 함수는 셋의 뜻을 모르고 그대로 싣는다:
  *   - reviewedPaperIds — 이력의 기준선. Pass D = target.baselinePaperIds(게이트 차집합의 피감수 —
  *     ingest-enrich.ts 주석) · 저자 = libraryPaperIds(서재 논문 전량 — 갱신 후보 배너 "새 논문 N편"의 재료).
- *   - version — 절·이력의 passDVersion("그 절을 만든 프롬프트 버전" — Pass D = PASS_D_VERSION · 저자 =
+ *   - version — 절·이력의 passDVersion("그 절을 만든 프롬프트 버전" — Pass D = ENRICH_PROMPT_VERSION · 저자 =
  *     AUTHOR_PROFILE_VERSION. schema.ts 컬럼 주석이 그렇게 넓혀져 있다).
  *   - sourcePaperId — 촉발 논문(Pass D = 새 논문이 정확히 한 편일 때 그 논문 · 저자 = null).
  *
@@ -29,26 +29,26 @@
  *     못 보고 본문을 덮는다 — 절이 스냅샷에 없었다면 이력 before가 null이라 되돌릴 원본조차 없다.
  *     재독이 마지막 방어선이다(계약: tests/notes "저장 경쟁 창" 2건 + tests/classify/section-write 저자판 2건).
  *
- * ⚠ 트랜잭션을 **열지 않는다** — `tx`를 받는다. 원자성의 단위는 호출자의 것이다(ingestPassD = 절 전부 +
+ * ⚠ 트랜잭션을 **열지 않는다** — `tx`를 받는다. 원자성의 단위는 호출자의 것이다(ingestEnrich = 절 전부 +
  * 이력 + benchmark 카드 · 저자 apply = 전이 가드 + 정체성 + 절 + links가 한 tx — 스펙 §4.5). 여기서
  * 트랜잭션을 열면 중첩 세이브포인트가 되어 호출자의 나머지 쓰기와 절이 따로 되돌아갈 수 있다.
  * ⚠ 조기 return 없음 — 잠기지 않은 모든 절이 이력 1행을 남긴다(기준선 갱신 = 수렴). **넘겨진 키에 한해
- *   — 키 부재 절은 무접촉**(Partial 계약: 행도 이력도 없다 — 저자 ambiguous 갈래 §5.1). ingestPassD는
+ *   — 키 부재 절은 무접촉**(Partial 계약: 행도 이력도 없다 — 저자 ambiguous 갈래 §5.1). ingestEnrich는
  *   언제나 두 키를 넘기므로 그 경로에서는 "모든 절 = SECTION_KEYS 전부"가 그대로 성립한다.
  */
 import { entityRevisions, entitySections, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
-import type { PassDSectionOutput } from "@/notes/types";
+import type { EnrichSectionOutput } from "@/notes/types";
 import { loadEntitySections, type EntityKind, type SectionKey } from "./entity-description";
 
 /**
- * 절별 제안. 원소 어휘는 Pass D 파서의 것(notes/types.ts `toPassDSection` — 제안 {text, reason} ·
+ * 절별 제안. 원소 어휘는 Pass D 파서의 것(notes/types.ts `toEnrichSection` — 제안 {text, reason} ·
  * "no_change" · null = 판정 없음). 저자 검증기 파서(verify/author/parse.ts)도 같은 어휘로 돌려준다 —
- * `PassDOutput`은 이 타입에 links·hfId를 얹은 교차 타입이라 그대로 넘길 수 있다.
+ * `EnrichOutput`은 이 타입에 links·hfId를 얹은 교차 타입이라 그대로 넘길 수 있다.
  */
 // Partial인 이유(코디네이터 결정 — 저자 ambiguous 갈래 §5.1): 키가 **없는** 절은 아예 건드리지 않는다(행 없음·집계
-// 없음). null(판정 없음 → no_change 행)과 다르다. ingestPassD는 언제나 두 키를 다 넘기므로 바이트 불변.
-export type SectionProposals = Partial<Record<SectionKey, PassDSectionOutput>>;
+// 없음). null(판정 없음 → no_change 행)과 다르다. ingestEnrich는 언제나 두 키를 다 넘기므로 바이트 불변.
+export type SectionProposals = Partial<Record<SectionKey, EnrichSectionOutput>>;
 
 /**
  * 절 갈래별 집계. **전부 러너 로그용이고, 존재 이유는 하나다 — 조용히 사라지는 것을 없앤다.**
@@ -63,8 +63,8 @@ export type SectionProposals = Partial<Record<SectionKey, PassDSectionOutput>>;
  * 다시 쓴 것이라 "매번 뭐라도 쓴다"의 증거). 쓰기는 `no_change`로 착지한다(아래 판정부).
  *
  * `skippedLocked`는 잠김이 아닌 나머지 다섯 칸과 달리 **이력조차 없다**. 여섯 칸의 합은 **넘겨진 키의
- * 개수**다 — 키 부재 절은 무접촉이라 어느 칸에도 안 센다(Partial 계약). ingestPassD는 언제나 두 키를
- * 넘기므로 그 경로에서는 합 = `SECTION_KEYS.length`이고, run-enrich.ts `addPassDResult`의
+ * 개수**다 — 키 부재 절은 무접촉이라 어느 칸에도 안 센다(Partial 계약). ingestEnrich는 언제나 두 키를
+ * 넘기므로 그 경로에서는 합 = `SECTION_KEYS.length`이고, run-enrich.ts `addEnrichResult`의
  * dSectionSumMismatch가 감시하는 정합도 그 경로의 것이다(저자 apply의 usage 전용 호출은 그 집계 밖).
  *
  * ⚠ **재시도할지 기준선을 전진시킬지는 여기서 정하지 않는다** — 호출자·러너의 몫이다. 이 함수는 어떤

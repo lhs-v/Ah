@@ -6,7 +6,7 @@
  * 좁으면 새 논문이 들어와도 페이지가 낡은 채 남는다. 그래서 조건이 둘이고 **OR**다:
  *
  *   후보 = (현재 재료 − 마지막 LLM 검토의 reviewedPaperIds ≠ ∅)      ← 새 논문이 붙었다
- *          또는 (마지막 LLM 검토의 passDVersion !== PASS_D_VERSION)   ← 프롬프트가 바뀌었다
+ *          또는 (마지막 LLM 검토의 passDVersion !== ENRICH_PROMPT_VERSION)   ← 프롬프트가 바뀌었다
  *
  * 여기서 **재료 = 링크 ∧ 노트**다(링크만이 아니다). 발췌가 노트에서만 나오므로 노트 없는 논문을 세면
  * 게이트가 세는 논문과 LLM이 보는 논문이 갈리고, 그 차이가 기준선으로 굳는다 — 근거는 `linkedEntities` 도크.
@@ -17,7 +17,7 @@
  * 집합을 남기고 차집합을 낸다.
  *
  * 뒤 조건이 없으면 새 논문이 안 붙는 한 프롬프트를 고쳐도 재검토가 영원히 안 걸린다 —
- * PASS_A_VERSION·PASS_B_VERSION은 올리면 재큐잉되는데 D만 안 되던 구멍이었다.
+ * NOTE_PROMPT_VERSION·SUGGEST_PROMPT_VERSION은 올리면 재큐잉되는데 D만 안 되던 구멍이었다.
  *
  * 형제: 논문 노트 쪽 대상 선정은 `notes/select-targets.ts`다. **"limit은 그 회차에 손대는 총수"**라는
  * 예산 규칙을 두 파일이 각자 갖고 있으니(단위가 논문 vs 개념·분야라 합칠 수 없다) 한쪽을 바꿀 땐
@@ -26,7 +26,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import { entityRevisions, paperNotes, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { PASS_D_VERSION } from "@/notes/prompts";
+import { ENRICH_PROMPT_VERSION } from "@/notes/prompts";
 import {
   hasContent, loadEntitySections, type EntityKind, type EntitySectionEntry,
 } from "./entity-description";
@@ -36,7 +36,7 @@ import { ENTITY_KIND_TABLES } from "./entity-kind-tables";
 export type EnrichTarget = {
   /**
    * Pass D가 **주기 보강하는** kind만(PeriodicKind — entity-kind-tables.ts ENRICH_SCHEDULE 파생). EntityKind가
-   * 아닌 이유: author(on_demand)를 Pass D 경로(buildPassDPrompt·runPassD·ingestPassD·collectEnrichExcerpts)에
+   * 아닌 이유: author(on_demand)를 Pass D 경로(buildEnrichPrompt·runEnrich·ingestEnrich·collectEnrichExcerpts)에
    * 넘기는 코드가 **tsc에서** 빨개져야 한다(저자 사이클 §6 — 결정 5의 컴파일 강제판).
    */
   kind: PeriodicKind;
@@ -90,7 +90,7 @@ function byCodeUnit(a: string, b: string): number {
  * 빈 페이지 = 화면에 보여줄 것이 하나도 없다: 모든 절에 내용이 없고 CWC 원문(cwcDescription)도 없다.
  *
  * "내용 없음"의 잣대는 hasContent(공백만 = 없음) 하나다 — 이 페이지를 실제로 그리는 두 곳,
- * 화면(entityDescription)과 프롬프트(buildPassDPrompt의 "(아직 없음)"/"(없음 — CWC에 설명이 없다)"
+ * 화면(entityDescription)과 프롬프트(buildEnrichPrompt의 "(아직 없음)"/"(없음 — CWC에 설명이 없다)"
  * 분기)가 이미 그 잣대를 쓴다. 여기만 다른 판정을 쓰면 화면상 빈 페이지가 정렬에서는 뒤로 밀린다.
  *
  * 경계 판정:
@@ -133,7 +133,7 @@ function ordered(targets: EnrichTarget[]): EnrichTarget[] {
  *
  * 왜 단순 정렬이 아닌가(이 파일에서 제일 무거운 판단이다). 처음엔 "새 논문 수 내림차순" 한 줄이었다.
  * 그런데 버전 조건으로만 뽑힌 후보는 정의상 `newPaperIds.length === 0`이라 **항상 최하위**가 된다.
- * `PASS_D_VERSION`을 올리면 341종(개념 255 + 분야 86)이 큐에 서는데, 그 회차에 새 논문이 붙은
+ * `ENRICH_PROMPT_VERSION`을 올리면 341종(개념 255 + 분야 86)이 큐에 서는데, 그 회차에 새 논문이 붙은
  * 엔티티가 회차 예산만큼만 있어도 버전 백로그는 **그날 0종 진행**한다. 즉 게이트에 버전 조건을 넣은
  * 이유("프롬프트를 개선하면 재검토를 강제할 수 있어야 한다")를 정렬이 도로 무력화한다.
  *
@@ -185,7 +185,7 @@ type LinkedOfKind = { entities: LinkedEntity[]; noteCreatedAt: Map<string, Date>
  * 굳어 그 페이지에 영영 반영되지 않는다.** 실제 경로: 인입 체인의 `cwc` 스텝(`ingest/steps.ts` →
  * `harvest-cwc.ts`)이 Pass A보다 **먼저** 새 논문 전량에 링크를 달고, 그 회차 Pass A는
  * `limitPerRun`(기본 10)편만 노트를 만든다 → 나머지는 노트를 얻어도 이미 기준선 안이라 다시 후보가
- * 되지 않는다. 탈출구는 전량을 다시 도는 `PASS_D_VERSION` 상향뿐이다 — 이 상태의 실측 카운터가
+ * 되지 않는다. 탈출구는 전량을 다시 도는 `ENRICH_PROMPT_VERSION` 상향뿐이다 — 이 상태의 실측 카운터가
  * candidatesOfKind의 기준선 오염(polluted, S-Task A2②)이고 /status가 지표로 노출한다(전에는
  * 로그·카운터 어디에도 신호가 없었다).
  * (덤: 새 논문이 정확히 1편이면 그 이력 행의 `sourcePaperId`가 LLM이 못 본 논문을 가리켰다.)
@@ -323,7 +323,7 @@ async function candidatesOfKind(db: Db, kind: PeriodicKind): Promise<KindCandida
   // 기준선 오염(S-Task A2② — linkedEntities 도크의 "링크 선행·노트 후행" 경로의 유일한 신호):
   // 기준선(reviewedPaperIds) 안에 "검토됨"으로 굳어 있는데 노트 생성(paper_notes.createdAt)이 그
   // 기준선 기록(revision.createdAt)보다 **늦은** 논문 — 그 검토는 노트를 본 적이 없고, 차집합
-  // 게이트는 그 논문을 다시 잡지 않는다(탈출구는 PASS_D_VERSION 상향뿐). 판정 축이 createdAt인
+  // 게이트는 그 논문을 다시 잡지 않는다(탈출구는 ENRICH_PROMPT_VERSION 상향뿐). 판정 축이 createdAt인
   // 이유: 노트 재생성 upsert는 updatedAt만 갱신하고 createdAt은 불변이라(ingest-note.ts set에
   // createdAt 없음) 정상 재생성이 오탐을 내지 않는다. 게이트에서 걸러지는(후보가 아닌) 엔티티도
   // 오염은 품을 수 있으므로 continue **앞**에서 센다 — 계약: tests "게이트는 침묵하는 자리다".
@@ -343,7 +343,7 @@ async function candidatesOfKind(db: Db, kind: PeriodicKind): Promise<KindCandida
     const newPaperIds = e.paperIds.filter((p) => !seen.has(p));
     // 검토 이력이 없으면(첫 보강) 현행 버전이 이 엔티티를 본 적이 없다 — 버전 조건 쪽에서도 참이다.
     // (링크가 1편 이상이라 집합 조건으로도 걸리지만, 그 불변식에 기대지 않고 여기서 명시한다.)
-    const staleVersion = baseline === undefined || baseline.passDVersion !== PASS_D_VERSION;
+    const staleVersion = baseline === undefined || baseline.passDVersion !== ENRICH_PROMPT_VERSION;
     if (newPaperIds.length === 0 && !staleVersion) continue;
     gated.push({
       kind, id: e.id, slug: e.slug, name: e.name,
@@ -365,7 +365,7 @@ export type EnrichTargetStats = {
   targets: EnrichTarget[];
   /**
    * 기준선 오염 논문 수(위 candidatesOfKind 도크 — 세 kind 합산·논문 단위 중복 제거: 한 논문이 여러
-   * 엔티티의 기준선에 갇혀 있어도 1이다). 0이 정상이고, 0이 아니면 그 노트들은 PASS_D_VERSION을
+   * 엔티티의 기준선에 갇혀 있어도 1이다). 0이 정상이고, 0이 아니면 그 노트들은 ENRICH_PROMPT_VERSION을
    * 올리기 전까지 해당 페이지에 반영되지 않는다 — /status가 지표로 노출한다(status-data.ts).
    */
   baselinePolluted: number;

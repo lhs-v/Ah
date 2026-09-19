@@ -91,15 +91,15 @@ describe("여정 컬럼(0048)", () => {
     expect(aborted.status).toBe("aborted");
   });
 
-  it("paper_notes — 물리 컬럼은 suggest_version 하나뿐이고 TS 심볼은 passBVersion 그대로(T7까지 구 심볼)", async () => {
+  it("paper_notes — 물리 컬럼은 suggest_version 하나뿐이고 TS 심볼은 suggestVersion 그대로(T7까지 구 심볼)", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ title: "T" }).returning();
     await db.insert(paperNotes).values({
       paperId: p.id, sections: {}, signals: {}, contextSnapshot: {},
-      model: "m", promptVersion: "pv", sourceHash: "h", passBVersion: "h1-6",
+      model: "m", promptVersion: "pv", sourceHash: "h", suggestVersion: "h1-6",
     });
     const [note] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, p.id));
-    expect(note.passBVersion).toBe("h1-6");
+    expect(note.suggestVersion).toBe("h1-6");
     const cols = await db.execute<{ column_name: string }>(
       sql`select column_name from information_schema.columns where table_name = 'paper_notes'`,
     );

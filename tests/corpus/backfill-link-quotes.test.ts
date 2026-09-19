@@ -109,13 +109,13 @@ describe("backfillLinkQuotes (승인분 일회성 백필 — 잡 큐 밖·idempo
     const e3 = await methodLink(p.id, "e3"); // 전부 비문자열 카드
     await db.insert(classifyInbox).values([
       { kind: "note_concept_link", status: "approved", payload: { paperId: p.id, slug: "e1", reason: "r", quotes: [], isNew: false } },
-      // 백필은 파서(parsePassBOutput)를 거치지 않는 유일한 쓰기 경로 — 비문자열 방어가 여기 있어야 한다.
+      // 백필은 파서(parseSuggestOutput)를 거치지 않는 유일한 쓰기 경로 — 비문자열 방어가 여기 있어야 한다.
       { kind: "note_concept_link", status: "approved", payload: { paperId: p.id, slug: "e2", reason: "r", quotes: ["실제 인용", 42, null, { bad: true }], isNew: false } },
       { kind: "note_concept_link", status: "approved", payload: { paperId: p.id, slug: "e3", reason: "r", quotes: [123, false], isNew: false } },
     ]);
     const res = await backfillLinkQuotes(db);
     expect(res).toEqual({ filled: 1, skippedHasQuotes: 0, skippedEmpty: 2, noLink: 0 });
-    // []를 그대로 쓰면 coalesce가 non-null로 봐서 PASS_B_VERSION 재실행 복구가 영구히 막힌다 — null 유지가 계약.
+    // []를 그대로 쓰면 coalesce가 non-null로 봐서 SUGGEST_PROMPT_VERSION 재실행 복구가 영구히 막힌다 — null 유지가 계약.
     expect(await methodQuotes(p.id, e1.id)).toBeNull();
     expect(await methodQuotes(p.id, e2.id)).toEqual(["실제 인용"]);
     expect(await methodQuotes(p.id, e3.id)).toBeNull();

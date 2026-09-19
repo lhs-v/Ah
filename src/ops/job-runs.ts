@@ -60,7 +60,7 @@ export type NoteRunSummary = {
   targetsA: number; targetsB: number; doneA: number; doneB: number;
   /** Pass B 인입 결과 */
   deposited: number; autoApplied: number; skippedRejected: number; skippedUnknown: number;
-  /** 개념·분야 큐(D) — `PassDTally`를 그대로 펼친 것(notes/run-enrich.ts) */
+  /** 개념·분야 큐(D) — `EnrichTally`를 그대로 펼친 것(notes/run-enrich.ts) */
   targetsD: number; doneD: number; failedD: number;
   dCreated: number; dUpdated: number; dNoChange: number;
   dUnparsed: number; dIdentical: number; dSkippedLocked: number;

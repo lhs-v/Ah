@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { parsePassDOutput, parseLinks, parseBenchmarkLinks } from "@/notes/types";
+import { parseEnrichOutput, parseLinks, parseBenchmarkLinks } from "@/notes/types";
 
-// parsePassDOutput — Pass D 출력(절별 {text,reason} 또는 "no_change") 읽기.
+// parseEnrichOutput — Pass D 출력(절별 {text,reason} 또는 "no_change") 읽기.
 //
 // Pass A/B 파서와 **어긋나는 계약이 하나** 있다: 이쪽은 던지지 않는다. 근거는 인입(Task 7)의 단일 출구
 // 원칙이다 — 어떤 경로로 끝나든 entity_revisions에 그 회차의 reviewedPaperIds가 남아야 기준선이
@@ -11,41 +11,41 @@ import { parsePassDOutput, parseLinks, parseBenchmarkLinks } from "@/notes/types
 // 대상 kind를 알아야 한다 — 개념·분야 출력에 온 links는 프롬프트가 요구한 적 없는 창작이라 무시(관용).
 const EMPTY = { definition: null, usage: null, links: null, hfId: null };
 
-describe("parsePassDOutput", () => {
+describe("parseEnrichOutput", () => {
   it("no_change를 절별로 읽는다", () => {
-    const out = parsePassDOutput('{"definition":"no_change","usage":{"text":"쓰임","reason":"새 논문 2편"}}', "method");
+    const out = parseEnrichOutput('{"definition":"no_change","usage":{"text":"쓰임","reason":"새 논문 2편"}}', "method");
     expect(out.definition).toBe("no_change");
     expect(out.usage).toEqual({ text: "쓰임", reason: "새 논문 2편" });
   });
 
   it("빈 응답·알 수 없는 키·깨진 JSON은 예외 없이 null로 착지한다", () => {
-    expect(parsePassDOutput("{}", "method")).toEqual(EMPTY);
-    expect(parsePassDOutput('{"definiton":"no_change","note":"오타 키"}', "method")).toEqual(EMPTY);
-    expect(parsePassDOutput("", "method")).toEqual(EMPTY);
-    expect(parsePassDOutput("{ 이건 JSON이 아니다 ", "method")).toEqual(EMPTY);
-    expect(parsePassDOutput("no_change", "method")).toEqual(EMPTY); // JSON이 아예 아님
-    expect(parsePassDOutput('{"definition":["배열은 절 제안이 아니다"]}', "method")).toEqual(EMPTY);
+    expect(parseEnrichOutput("{}", "method")).toEqual(EMPTY);
+    expect(parseEnrichOutput('{"definiton":"no_change","note":"오타 키"}', "method")).toEqual(EMPTY);
+    expect(parseEnrichOutput("", "method")).toEqual(EMPTY);
+    expect(parseEnrichOutput("{ 이건 JSON이 아니다 ", "method")).toEqual(EMPTY);
+    expect(parseEnrichOutput("no_change", "method")).toEqual(EMPTY); // JSON이 아예 아님
+    expect(parseEnrichOutput('{"definition":["배열은 절 제안이 아니다"]}', "method")).toEqual(EMPTY);
   });
 
   it("본문이 비었거나 reason이 없는 제안은 버린다(근거 없는 변경 금지)", () => {
-    expect(parsePassDOutput('{"definition":{"text":"   ","reason":"이유"}}', "method").definition).toBeNull();
-    expect(parsePassDOutput('{"definition":{"text":"본문"}}', "method").definition).toBeNull();
-    expect(parsePassDOutput('{"usage":{"text":"본문","reason":"  "}}', "method").usage).toBeNull();
+    expect(parseEnrichOutput('{"definition":{"text":"   ","reason":"이유"}}', "method").definition).toBeNull();
+    expect(parseEnrichOutput('{"definition":{"text":"본문"}}', "method").definition).toBeNull();
+    expect(parseEnrichOutput('{"usage":{"text":"본문","reason":"  "}}', "method").usage).toBeNull();
   });
 
   it("잠긴 절에 값이 와도 파서는 통과시킨다(버리는 책임은 인입에 있다)", () => {
-    const out = parsePassDOutput('{"definition":{"text":"덮어쓰기 시도","reason":"근거"},"usage":"no_change"}', "method");
+    const out = parseEnrichOutput('{"definition":{"text":"덮어쓰기 시도","reason":"근거"},"usage":"no_change"}', "method");
     expect(out.definition).toEqual({ text: "덮어쓰기 시도", reason: "근거" });
     expect(out.usage).toBe("no_change");
   });
 
   it("코드펜스·전후 잡담을 관용한다(Pass A/B와 같은 추출 규칙)", () => {
     const raw = '알겠습니다:\n```json\n{"definition":"no_change","usage":"no_change"}\n```\n이상입니다.';
-    expect(parsePassDOutput(raw, "method")).toEqual({ ...EMPTY, definition: "no_change", usage: "no_change" });
+    expect(parseEnrichOutput(raw, "method")).toEqual({ ...EMPTY, definition: "no_change", usage: "no_change" });
   });
 
   it("text·reason의 앞뒤 공백은 다듬는다", () => {
-    expect(parsePassDOutput('{"usage":{"text":" 본문 ","reason":" 이유 "}}', "method").usage).toEqual({
+    expect(parseEnrichOutput('{"usage":{"text":" 본문 ","reason":" 이유 "}}', "method").usage).toEqual({
       text: "본문",
       reason: "이유",
     });
@@ -55,11 +55,11 @@ describe("parsePassDOutput", () => {
 // links·hfId(벤치마크 엔티티 Task 5) — benchmark 출력 전용. reason 없는 링크를 버리는 것은
 // Pass B의 quotes 근거 강제(toProposal)와 동형이고, kind는 schema의 BENCHMARK_LINK_KINDS(SSOT) 밖이면
 // 버린다. url은 http(s)만 — LLM이 상대경로·프로토콜 생략·비웹 스킴을 지어내는 것을 여기서 막는다.
-describe("parsePassDOutput — benchmark links·hfId", () => {
+describe("parseEnrichOutput — benchmark links·hfId", () => {
   const BASE = '"definition":"no_change","usage":"no_change"';
 
   it("kind가 benchmark면 links·hfId를 읽는다", () => {
-    const out = parsePassDOutput(
+    const out = parseEnrichOutput(
       `{${BASE},"links":[{"kind":"hf","url":"https://huggingface.co/datasets/openai/humaneval","reason":"HF 공식 dataset"}],"hfId":"openai/humaneval"}`,
       "benchmark",
     );
@@ -70,7 +70,7 @@ describe("parsePassDOutput — benchmark links·hfId", () => {
   });
 
   it("🔴 reason 없는 링크 항목은 버린다(근거 없는 링크 금지 — quotes 강제와 동형)", () => {
-    const out = parsePassDOutput(
+    const out = parseEnrichOutput(
       `{${BASE},"links":[` +
         '{"kind":"github","url":"https://github.com/openai/human-eval"},' +
         '{"kind":"official","url":"https://example.com","reason":"  "},' +
@@ -82,16 +82,16 @@ describe("parsePassDOutput — benchmark links·hfId", () => {
 
   it("url이 http(s)가 아니면 버린다(상대경로·프로토콜 생략·비웹 스킴 차단)", () => {
     const mk = (url: string) => `{${BASE},"links":[{"kind":"official","url":${JSON.stringify(url)},"reason":"r"}]}`;
-    expect(parsePassDOutput(mk("ftp://example.com"), "benchmark").links).toEqual([]);
-    expect(parsePassDOutput(mk("huggingface.co/datasets/x"), "benchmark").links).toEqual([]);
-    expect(parsePassDOutput(mk("javascript:alert(1)"), "benchmark").links).toEqual([]);
-    expect(parsePassDOutput(mk(" https://example.com/x "), "benchmark").links).toEqual([
+    expect(parseEnrichOutput(mk("ftp://example.com"), "benchmark").links).toEqual([]);
+    expect(parseEnrichOutput(mk("huggingface.co/datasets/x"), "benchmark").links).toEqual([]);
+    expect(parseEnrichOutput(mk("javascript:alert(1)"), "benchmark").links).toEqual([]);
+    expect(parseEnrichOutput(mk(" https://example.com/x "), "benchmark").links).toEqual([
       { kind: "official", url: "https://example.com/x", reason: "r" }, // 공백은 다듬는다
     ]);
   });
 
   it("kind가 SSOT(BENCHMARK_LINK_KINDS) 밖이면 버린다 — 프로토타입 키도 통과 못 한다", () => {
-    const out = parsePassDOutput(
+    const out = parseEnrichOutput(
       `{${BASE},"links":[` +
         '{"kind":"leaderboard","url":"https://example.com","reason":"r"},' +
         '{"kind":"toString","url":"https://example.com","reason":"r"}]}',
@@ -101,21 +101,21 @@ describe("parsePassDOutput — benchmark links·hfId", () => {
   });
 
   it("links 키가 없거나 배열이 아니면 null — []('탐색했는데 못 찾음')와 갈린다", () => {
-    expect(parsePassDOutput(`{${BASE}}`, "benchmark").links).toBeNull();
-    expect(parsePassDOutput(`{${BASE},"links":"none"}`, "benchmark").links).toBeNull();
-    expect(parsePassDOutput(`{${BASE},"links":[]}`, "benchmark").links).toEqual([]);
+    expect(parseEnrichOutput(`{${BASE}}`, "benchmark").links).toBeNull();
+    expect(parseEnrichOutput(`{${BASE},"links":"none"}`, "benchmark").links).toBeNull();
+    expect(parseEnrichOutput(`{${BASE},"links":[]}`, "benchmark").links).toEqual([]);
   });
 
   it("hfId는 공백을 다듬고, 빈 문자열·비문자열은 null", () => {
-    expect(parsePassDOutput(`{${BASE},"hfId":" openai/humaneval "}`, "benchmark").hfId).toBe("openai/humaneval");
-    expect(parsePassDOutput(`{${BASE},"hfId":"  "}`, "benchmark").hfId).toBeNull();
-    expect(parsePassDOutput(`{${BASE},"hfId":42}`, "benchmark").hfId).toBeNull();
+    expect(parseEnrichOutput(`{${BASE},"hfId":" openai/humaneval "}`, "benchmark").hfId).toBe("openai/humaneval");
+    expect(parseEnrichOutput(`{${BASE},"hfId":"  "}`, "benchmark").hfId).toBeNull();
+    expect(parseEnrichOutput(`{${BASE},"hfId":42}`, "benchmark").hfId).toBeNull();
   });
 
   it("개념·분야 출력에 온 links·hfId는 무시한다(관용 — 절 판독은 그대로 산다)", () => {
     const raw = `{${BASE},"links":[{"kind":"hf","url":"https://huggingface.co/x","reason":"r"}],"hfId":"x/y"}`;
     for (const kind of ["method", "task"] as const) {
-      const out = parsePassDOutput(raw, kind);
+      const out = parseEnrichOutput(raw, kind);
       expect(out.links).toBeNull();
       expect(out.hfId).toBeNull();
       expect(out.definition).toBe("no_change");

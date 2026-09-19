@@ -110,7 +110,7 @@ export default async function StatusPage() {
     // H-5에선 "CLI(claude -p)라 웹에서 실행 버튼을 못 붙인다"며 미채택했으나, F-2에서 플래그 방식
     // (웹은 DB runNowRequested만 세우고 CLI 러너가 읽어 판단·소비)으로 가능해졌다 — 아래 "노트 배치 정책" 블록.
     { label: "노트 생성 대기", n: queue.notesPendingA, href: null, hint: "본문 → 노트(Pass A). 아래 '노트 배치 정책'에서 편수·시간 창 조정 또는 '지금 실행'" },
-    // Pass B 큐를 A와 별도 카드로 세우는 이유: PASS_B_VERSION을 올리면 노트가 있는 논문 전량이 B 큐로
+    // Pass B 큐를 A와 별도 카드로 세우는 이유: SUGGEST_PROMPT_VERSION을 올리면 노트가 있는 논문 전량이 B 큐로
     // 돌아오는데, A만 세던 동안엔 그 백로그가 화면에 안 잡힌 채 소진됐다. 한 숫자로 합치면 "본문 → 노트"와
     // "노트 → 분류 제안"이 뭉개져 어느 쪽이 밀렸는지 못 읽는다(비용·소진 수단이 다르다).
     { label: "노트 분류 제안 대기", n: queue.notesPendingB, href: null, hint: "노트 → 분류 제안(Pass B) — 저장된 노트를 현행 Pass B가 아직 처리하지 않은 편수(프롬프트 개정 시 전량 재큐잉). 예약 실행과 '지금 실행'도 이 큐를 비운다: 회당 편수를 A가 먼저 쓰고 남은 만큼 B가 가져간다(A가 밀려 있으면 B는 그만큼 늦게 준다). B만 몰아서 비우려면 npm run notes:run -- --pass b" },
@@ -120,7 +120,7 @@ export default async function StatusPage() {
     { label: "개념 보강 대기", n: queue.notesPendingD, href: null, hint: "개념·분야 절 보강(Pass D) — 링크된 논문의 노트 발췌로 페이지 절을 다시 쓰는 대상 종수(새 논문이 붙었거나 프롬프트 버전이 낡은 것). 기본값은 꺼짐(0종)이니 켜려면 아래 '노트 배치 정책'에서 회당 개념 수를 올리세요. 1종만 시험해 보려면 npm run notes:run -- --pass d --limit 1" },
     // 기준선 오염(S-Task A2②) — 지표. 0이 정상이고 카드가 0을 보여주는 것 자체가 안심 신호다.
     // 게이트·로그가 침묵하는 상태의 유일한 화면 신호(status-data.ts StatusQueue.baselinePolluted 주석).
-    { label: "기준선 오염", n: queue.baselinePolluted, href: null, hint: "링크 선행·노트 후행 — 어떤 개념·분야·벤치마크의 기준선(검토된 논문 집합)에 '검토됨'으로 굳었는데 노트가 그 기록보다 늦게 생긴 논문 수. 0이 정상. 0이 아니면 그 노트들은 페이지에 반영되지 않은 채 갇힌 것 — 소진 수단은 PASS_D_VERSION 상향(전량 재검토)뿐" },
+    { label: "기준선 오염", n: queue.baselinePolluted, href: null, hint: "링크 선행·노트 후행 — 어떤 개념·분야·벤치마크의 기준선(검토된 논문 집합)에 '검토됨'으로 굳었는데 노트가 그 기록보다 늦게 생긴 논문 수. 0이 정상. 0이 아니면 그 노트들은 페이지에 반영되지 않은 채 갇힌 것 — 소진 수단은 ENRICH_PROMPT_VERSION 상향(전량 재검토)뿐" },
     // 저자 검증 대기(저자 사이클 §9) — V 큐 저자 검증기(VERIFIER_FACTORIES 둘째)의 select 3버킷 합.
     // K 수출 countAuthorVerifyTargets 소비(status-data.ts StatusQueue.authorVerifyPending 주석). 개념 보강
     // 카드와 같은 원칙: 정책 예산이 0이어도 백로그는 보인다. 벤치마크 뒤 순서라 예산이 작으면 굶으므로

@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { papers } from "@/db/schema";
-import { ingestPassA } from "@/notes/ingest-note";
-import { loadPassBInput } from "@/notes/suggest-input";
+import { ingestNote } from "@/notes/ingest-note";
+import { loadSuggestInput } from "@/notes/suggest-input";
 import { buildSectionsDigest } from "@/notes/prompts";
-import { parsePassAOutput } from "@/notes/types";
+import { parseNoteOutput } from "@/notes/types";
 
 let db: Awaited<ReturnType<typeof createTestDb>>;
 beforeEach(async () => { db = await createTestDb(); });
@@ -19,15 +19,15 @@ const RAW_A = JSON.stringify({
   signals: { concepts: ["scaling law"], methods: ["transformer"], problems: ["long context"] },
 });
 
-describe("loadPassBInput", () => {
+describe("loadSuggestInput", () => {
   // 🔴 이 테스트가 "--pass b가 저장된 노트에서 재구성한 입력 == 러너가 Pass A 직후 만드는 입력"을 못박는다.
   //    양쪽이 같은 buildSectionsDigest를 쓰되, 저장 왕복(jsonb)이 md/status를 건드리지 않음을 실제로 확인한다.
   it("저장된 노트에서 재구성한 digest·signals가 Pass A 직후 산출과 동일하다", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "we study scaling laws." }).returning();
-    await ingestPassA(db, p.id, RAW_A, { model: "opus", effort: "cli-default", contextSnapshot: {} });
+    await ingestNote(db, p.id, RAW_A, { model: "opus", effort: "cli-default", contextSnapshot: {} });
 
-    const fromRun = parsePassAOutput(RAW_A); // 러너가 `both` 모드에서 Pass B에 넘기는 것과 같은 경로
-    const loaded = await loadPassBInput(db, p.id);
+    const fromRun = parseNoteOutput(RAW_A); // 러너가 `both` 모드에서 Pass B에 넘기는 것과 같은 경로
+    const loaded = await loadSuggestInput(db, p.id);
 
     expect(loaded).not.toBeNull();
     expect(loaded!.sectionsDigest).toBe(buildSectionsDigest(fromRun.sections));
@@ -36,8 +36,8 @@ describe("loadPassBInput", () => {
 
   it("digest에 na 섹션은 없고 200자 컷이 적용된다(형식 회귀)", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "x" }).returning();
-    await ingestPassA(db, p.id, RAW_A, { model: "opus", effort: "cli-default", contextSnapshot: {} });
-    const loaded = await loadPassBInput(db, p.id);
+    await ingestNote(db, p.id, RAW_A, { model: "opus", effort: "cli-default", contextSnapshot: {} });
+    const loaded = await loadSuggestInput(db, p.id);
     expect(loaded!.sectionsDigest).toBe(
       `## 연구 배경·동기\n${"배경 본문 ".repeat(40).slice(0, 200)}\n## 핵심 문제\n핵심 문제 본문`,
     );
@@ -47,6 +47,6 @@ describe("loadPassBInput", () => {
 
   it("노트가 없으면 null(러너가 건너뛴다 — Pass A 없이 B만 돌릴 수는 없다)", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "x" }).returning();
-    expect(await loadPassBInput(db, p.id)).toBeNull();
+    expect(await loadSuggestInput(db, p.id)).toBeNull();
   });
 });

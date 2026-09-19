@@ -1,8 +1,8 @@
 /**
- * Pass D 한 종 — 상한 → 발췌 → 프롬프트 → LLM → 인입, 그리고 회차 합계.
+ * 절 보강(enrich) 한 종 — 상한 → 발췌 → 프롬프트 → LLM → 인입, 그리고 회차 합계.
  *
  * **왜 러너가 아니라 여기인가.** `scripts/note-run.ts`는 import하면 `main()`이 돌고 `callProvider`(공급자 모듈 경유)가
- * `execFileSync` 직결이라 테스트가 못 부른다. 그런데 이 배선에는 Pass D에서 제일 미묘한 판단이
+ * `execFileSync` 직결이라 테스트가 못 부른다. 그런데 이 배선에는 절 보강에서 제일 미묘한 판단이
  * 산다 — **상한을 걸 때 기준선(`baselinePaperIds`)도 함께 잘라야 한다.** 계산을 순수 함수로 두는 것만
  * 으로는 부족하다: 계산해 놓고 원본 `target`을 그대로 넘겨도 계산 쪽 테스트는 전부 초록이다.
  * 그래서 LLM 호출만 주입받고(`callLlm`) 나머지 배선을 여기 둔다 — 러너에는 `callProvider`(공급자 모듈 경유)를 넘기는
@@ -10,14 +10,14 @@
  *
  * ## 상한 — 자를 때 기준선도 함께 자른다
  *
- * 프롬프트 빌더(`buildPassDPrompt`)는 받은 것을 다 쓴다(그게 맞다). "이번 회차에 무엇을 보여줄지"는
+ * 프롬프트 빌더(`buildEnrichPrompt`)는 받은 것을 다 쓴다(그게 맞다). "이번 회차에 무엇을 보여줄지"는
  * 회차 정책이라 자를 곳은 호출자다(`collectEnrichExcerpts` 헤더가 같은 이유로 논문 집합 선택을
  * 호출자에게 남겼다). 실측(2026-08-05, 실DB): 후보 251종 중 최대 프롬프트 30584자
  * (`task/language-modeling` — 논문 58편). 그 크기가 문제가 아니라 **상한이 없는 것**이 문제다 —
  * 발췌는 논문 수에 선형이라 한 개념에 300편이 붙으면 15만 자가 된다. 기본 상한은 오늘의 최대보다
  * 커서 **오늘은 한 종도 자르지 않는다**(동작 변경 0, 순수한 꼬리 방어).
  *
- * `ingestPassD`는 `target.baselinePaperIds`를 그 회차의 **기준선**(`reviewedPaperIds`)으로 저장하고,
+ * `ingestEnrich`는 `target.baselinePaperIds`를 그 회차의 **기준선**(`reviewedPaperIds`)으로 저장하고,
  * 게이트(`enrich-targets.ts`)는 `현재 링크 − 기준선`을 새 논문으로 본다. 그래서 잘라 놓고 기준선에
  * 전량을 적으면 **LLM이 본 적 없는 논문이 "검토했다"로 남아 영영 다시 안 보인다.**
  *
@@ -34,7 +34,7 @@
  * ## 상한 × 엔티티 단위 버전 조건 — 잘린 논문의 운명이 두 갈래다
  *
  * 위 수렴 논증은 **새 논문**에 대한 것이다. 이미 검토된 논문이 상한에 밀리면 기준선에 그대로 남아
- * 다음 회차에도 "새 논문"이 아니고, 따라서 **다시 보이지 않는다.** 특히 `PASS_D_VERSION`을 올려
+ * 다음 회차에도 "새 논문"이 아니고, 따라서 **다시 보이지 않는다.** 특히 `ENRICH_PROMPT_VERSION`을 올려
  * 뽑힌 재검토(새 논문 0)에서는 기준선이 전량으로 굳어 그 엔티티가 게이트에서 빠지므로, 잘린 논문은
  * **새 프롬프트 버전으로는 영영 검토되지 않는다.**
  *
@@ -46,11 +46,11 @@
 import type { Db } from "@/db/client";
 import type { EnrichTarget } from "@/classify/enrich-targets";
 import type { EntityKind } from "@/classify/entity-description";
-import { PASS_D_ALLOWED_TOOLS } from "@/classify/entity-kind-tables";
+import { ENRICH_ALLOWED_TOOLS } from "@/classify/entity-kind-tables";
 import { collectEnrichExcerpts } from "@/classify/enrich-excerpts";
 import { SECTION_KEYS } from "@/db/schema";
-import { buildPassDPrompt } from "./prompts";
-import { ingestPassD, type IngestPassDResult } from "./ingest-enrich";
+import { buildEnrichPrompt } from "./prompts";
+import { ingestEnrich, type IngestEnrichResult } from "./ingest-enrich";
 
 /**
  * 한 회차에 한 엔티티가 보여줄 논문 수의 상한. 80편 ≈ 발췌 32K자 + 절·CWC·지시문 ≈ 35K자(≈9k 토큰).
@@ -106,7 +106,7 @@ export function capEnrichTarget(
 }
 
 /** 진행 로그 한 줄(순수). 이월 두 칸을 각각 다른 문장으로 말한다 — 근거는 헤더의 마지막 문단. */
-export function passDStartLine(
+export function enrichStartLine(
   target: { kind: string; slug: string },
   capped: Pick<CappedEnrichTarget, "shownPaperIds" | "deferredNew" | "deferredSeen">,
   excerptCount: number,
@@ -120,19 +120,19 @@ export function passDStartLine(
 
 /**
  * kind별 도구 정책 — 값(어느 종에 어떤 도구)은 kind 디스패치 테이블에 산다(entity-kind-tables.ts
- * PASS_D_ALLOWED_TOOLS — E-Task 1에서 삼항을 테이블로. 정책의 근거도 그쪽 항목 주석에).
+ * ENRICH_ALLOWED_TOOLS — E-Task 1에서 삼항을 테이블로. 정책의 근거도 그쪽 항목 주석에).
  *
  * 이 함수가 남아 있는 이유: 러너의 callLlm 람다는 scripts/라 테스트가 못 닿는다 — "어느 종에 어떤
  * 도구"라는 **판단**은 테스트가 닿는 이 층의 이름 있는 자리로 두고, 람다에는 값을 그대로 callProvider(공급자
  * 모듈 경유)로 넘기는 통과만 남긴다(claude-args.ts·note-run-guard.ts와 같은 관례).
  */
-export function passDAllowedTools(kind: EntityKind): readonly string[] | undefined {
-  return PASS_D_ALLOWED_TOOLS[kind];
+export function enrichAllowedTools(kind: EntityKind): readonly string[] | undefined {
+  return ENRICH_ALLOWED_TOOLS[kind];
 }
 
-export type PassDDeps = {
+export type EnrichDeps = {
   /** `claude -p` 호출. 러너가 모델·effort를 이미 닫아 넘긴다(여기는 프롬프트만 안다).
-   *  `allowedTools`(Task 5)는 runPassD가 `passDAllowedTools`로 판단해 넘긴다 — undefined면 도구 플래그
+   *  `allowedTools`(Task 5)는 runEnrich가 `enrichAllowedTools`로 판단해 넘긴다 — undefined면 도구 플래그
    *  없음(기존 호출과 동일). 러너 람다는 이 값을 callProvider(공급자 모듈 경유) 셋째 인자로 통과시키기만 한다. */
   callLlm: (prompt: string, allowedTools?: readonly string[]) => string;
   /** 진행 로그. LLM 호출 **전에** 찍는다 — 회차가 길어 어느 종에서 멈췄는지 보여야 한다. */
@@ -146,25 +146,25 @@ export type PassDDeps = {
  * 되돌리면 그 회차는 조용히 틀린다: 발췌·프롬프트는 안 보여주기로 한 논문을 싣고(상한이 무의미),
  * 인입은 기준선에 전량을 적어 LLM이 본 적 없는 논문을 "검토됨"으로 굳힌다.
  */
-export async function runPassD(db: Db, target: EnrichTarget, deps: PassDDeps): Promise<IngestPassDResult> {
+export async function runEnrich(db: Db, target: EnrichTarget, deps: EnrichDeps): Promise<IngestEnrichResult> {
   const capped = capEnrichTarget(target, deps.maxPapers ?? ENRICH_MAX_PAPERS);
   const excerpts = await collectEnrichExcerpts(db, capped.target, capped.shownPaperIds);
-  deps.log?.(passDStartLine(target, capped, excerpts.length));
+  deps.log?.(enrichStartLine(target, capped, excerpts.length));
   const raw = deps.callLlm(
-    buildPassDPrompt({ target: capped.target, excerpts }),
-    passDAllowedTools(capped.target.kind),
+    buildEnrichPrompt({ target: capped.target, excerpts }),
+    enrichAllowedTools(capped.target.kind),
   );
-  return ingestPassD(db, capped.target, raw);
+  return ingestEnrich(db, capped.target, raw);
 }
 
 /**
  * 회차 합계 — `job_runs.summary`에 그대로 실린다(키 이름이 계약이라 `NoteRunSummary`가 잡는다).
  *
- * `ingestPassD`의 여섯 칸을 **합치지 않는 것**이 여기의 규율이다. 특히 `dUnparsed`(형식 고장)와
+ * `ingestEnrich`의 여섯 칸을 **합치지 않는 것**이 여기의 규율이다. 특히 `dUnparsed`(형식 고장)와
  * `dIdentical`(설계 §9 경보 — "매번 뭐라도 쓴다")은 뜻이 정반대라 한 숫자로 뭉개면 전면 고장이
  * "거절 100%"라는 건강한 숫자로 읽힌다. 실패도 논문(`failed`)과 단위가 달라 따로 센다.
  */
-export type PassDTally = {
+export type EnrichTally = {
   targetsD: number;
   doneD: number;
   failedD: number;
@@ -181,7 +181,7 @@ export type PassDTally = {
   dSectionSumMismatch: number;
 };
 
-export function emptyPassDTally(targetsD: number): PassDTally {
+export function emptyEnrichTally(targetsD: number): EnrichTally {
   return {
     targetsD, doneD: 0, failedD: 0,
     dCreated: 0, dUpdated: 0, dNoChange: 0, dUnparsed: 0, dIdentical: 0, dSkippedLocked: 0,
@@ -193,7 +193,7 @@ export function emptyPassDTally(targetsD: number): PassDTally {
  * 한 종의 결과를 합계에 더한다. 정합 검사도 여기서 한다 — 개별 결과와 회차 총계를 **함께 보는
  * 유일한 자리**이고, 러너에 두면(테스트가 못 닿는 파일이다) 검사를 지워도 아무도 모른다.
  */
-export function addPassDResult(t: PassDTally, r: IngestPassDResult): PassDTally {
+export function addEnrichResult(t: EnrichTally, r: IngestEnrichResult): EnrichTally {
   const sum = r.created + r.updated + r.noChange + r.unparsed + r.identical + r.skippedLocked;
   return {
     ...t,
@@ -209,14 +209,14 @@ export function addPassDResult(t: PassDTally, r: IngestPassDResult): PassDTally 
 }
 
 /** 한 종이 예외로 끝났다(개념 단위 격리 — 다음 종으로). */
-export function addPassDFailure(t: PassDTally): PassDTally {
+export function addEnrichFailure(t: EnrichTally): EnrichTally {
   return { ...t, failedD: t.failedD + 1 };
 }
 
 /** 한 종의 결과 로그 — 여섯 칸을 그대로 노출한다(합치면 인입이 칸을 가른 일이 무효가 된다).
- *  benchmark면 links·hfId 결과도 잇는다 — 이 필드는 PassDTally(= job_runs.summary 계약)에 안 올라가므로
- *  (IngestPassDResult 도크) 이 한 줄이 운영자가 채움·충돌을 보는 유일한 창이다. */
-export function passDDoneLine(target: { kind: string; slug: string }, r: IngestPassDResult): string {
+ *  benchmark면 links·hfId 결과도 잇는다 — 이 필드는 EnrichTally(= job_runs.summary 계약)에 안 올라가므로
+ *  (IngestEnrichResult 도크) 이 한 줄이 운영자가 채움·충돌을 보는 유일한 창이다. */
+export function enrichDoneLine(target: { kind: string; slug: string }, r: IngestEnrichResult): string {
   const base = `완료(Pass D) ${target.kind}/${target.slug} — 생성 ${r.created}·갱신 ${r.updated}`
     + `·no_change ${r.noChange}·동일 ${r.identical}·파싱실패 ${r.unparsed}·잠김 ${r.skippedLocked}`;
   if (r.benchmark == null) return base;

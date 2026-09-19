@@ -4,7 +4,7 @@ import { NOTE_SECTIONS, SUGGEST_NEW_CAP, type NoteSection, type NoteSections, ty
 import type { FactPackage, SystemPackage } from "./context-package";
 import { BENCHMARK_LINK_KINDS, SECTION_KEYS } from "@/db/schema";
 import type { EntityKind, EntitySectionEntry, SectionKey } from "@/classify/entity-description";
-// EXCERPT_CHARS는 값으로 가져온다 — 아래 PASS_D_EXCERPT_RULE이 그 숫자를 LLM에게 말해 주기 때문에
+// EXCERPT_CHARS는 값으로 가져온다 — 아래 ENRICH_EXCERPT_RULE이 그 숫자를 LLM에게 말해 주기 때문에
 // 문자열로 복제하면 수집 쪽 상수를 고치는 순간 프롬프트가 조용히 거짓말을 한다(같은 사실을 두 곳이
 // 각자 선언하는 패턴). 순환은 없다: enrich-excerpts는 이 파일을 import하지 않는다.
 import { EXCERPT_CHARS, type Excerpt } from "@/classify/enrich-excerpts";
@@ -18,51 +18,51 @@ import { EXCERPT_CHARS, type Excerpt } from "@/classify/enrich-excerpts";
 //
 // 버전은 pass별로 분리한다(단일 PROMPT_VERSION 폐지). 이유: 두 pass는 비용이 다르다 —
 //   Pass A는 본문 전체를 투입하는 비싼 쪽이고, Pass B는 노트 요약만 먹는 싼 쪽이다. 공유 상수였을 때는
-//   B 프롬프트를 한 줄만 고쳐도 selectPassATargets가 전편을 A까지 재생성해, 검증 통과한 앵커까지 버렸다.
+//   B 프롬프트를 한 줄만 고쳐도 selectNoteTargets가 전편을 A까지 재생성해, 검증 통과한 앵커까지 버렸다.
 //   두 값이 같은 "h1-4"에서 출발하는 것은 기존 노트가 그 값으로 기록돼 있기 때문이다(분리 자체는 무손).
-// 올릴 때 무슨 일이 일어나는지: PASS_A_VERSION↑ → 노트 재생성(A+B 전부·비쌈) · PASS_B_VERSION↑ → 분류 제안만 재실행.
-export const PASS_A_VERSION = "h1-4";
+// 올릴 때 무슨 일이 일어나는지: NOTE_PROMPT_VERSION↑ → 노트 재생성(A+B 전부·비쌈) · SUGGEST_PROMPT_VERSION↑ → 분류 제안만 재실행.
+export const NOTE_PROMPT_VERSION = "h1-4";
 // h1-5 (2026-08-11): 프롬프트 변경 없음 — 링크 quotes 복구 캠페인. 자동 적용 upsert가 coalesce로
 // 빈 링크만 채우므로(ingest-note.ts), 재실행 103편이 note_auto 334링크의 버려졌던 근거 인용을
-// 되살린다. ⚠ PASS_D_VERSION은 이 큐가 소진된 **뒤에** 올린다 — 먼저 올리면 D가 낡은 발췌로
+// 되살린다. ⚠ ENRICH_PROMPT_VERSION은 이 큐가 소진된 **뒤에** 올린다 — 먼저 올리면 D가 낡은 발췌로
 // 도장을 받아 개선이 페이지에 영영 안 닿는다(플랜 2026-08-08 Task 4·5의 순서 가드).
 // h1-6 (2026-08-13): 벤치마크 채널(벤치마크 엔티티 Task 4) — SystemPackage의 벤치마크 어휘 주입 +
 // 출력에 benchmarkLinks(개념 채널과 완전 동형: 기존 어휘는 자동 링크, 발명은 note_benchmark_link 카드).
 // 상향으로 103편이 재큐잉되는 것은 의도다 — 재실행이 과거 노트의 벤치마크 언급(실측 62편)을 자동
 // 링크·카드로 회수하는 경로를 겸한다(자동 적용이 coalesce upsert라 기존 개념·태스크 링크는 안 덮는다).
 // h1-7 (2026-09-19, 인박스 여정 §5): (1) 새 개념·새 벤치마크(isNew) 논문당 상한 SUGGEST_NEW_CAP —
-// 프롬프트가 요청하고 파서(parsePassBOutput)가 실제로 자른다(두 층 다 상수에서 숫자를 읽는다).
+// 프롬프트가 요청하고 파서(parseSuggestOutput)가 실제로 자른다(두 층 다 상수에서 숫자를 읽는다).
 // (2) "논문·모델·시스템의 고유 이름은 개념이 아니다" — Titans·DeepSeek-V3류가 개념 목록을 1편짜리
 // 고유명사로 채우던 것을 끊는다. (3) 구 area 제안 출력·내 Area 목록 주입 제거(내 Area 층 동결 —
 // 생산·주입만 끊고 표·표시는 무접촉). 상향으로 노트 있는 전편이 B 재실행 큐에 선다 — 그것이 목적이다
-// (구 프롬프트가 낸 과잉·논문명 개념을 새 규칙으로 다시 뽑는다). **PASS_D_VERSION은 동반 상향하지
+// (구 프롬프트가 낸 과잉·논문명 개념을 새 규칙으로 다시 뽑는다). **ENRICH_PROMPT_VERSION은 동반 상향하지
 // 않는다**: 노트 본문은 안 바뀌고(A 미상향), D 상향은 개념·분야 전량 재큐잉이라 이득을 넘는다.
-export const PASS_B_VERSION = "h1-7";
+export const SUGGEST_PROMPT_VERSION = "h1-7";
 
 // Pass D(개념·분야 절 보강)는 논문이 아니라 **개념·분야**가 단위라 A/B와 값 계열을 공유하지 않는다 —
 // 그래서 "h1-4"가 아니라 자기 계열("d1-0")에서 출발한다. A/B가 논문 노트를 다시 만드는 것과 달리
 // D를 올리면 재검토되는 것은 절이고, 두 축은 서로를 무효화하지 않는다.
 //
 // ⚠ **그 분리의 대가 — 노트가 바뀌어도 D는 모른다.** D 게이트의 기준선은 "논문 집합 + 자기 버전"이라
-//   (enrich-targets.ts) 노트 **내용**의 변화에는 눈이 없다. PASS_A_VERSION이나 PASS_B_VERSION을 올려
+//   (enrich-targets.ts) 노트 **내용**의 변화에는 눈이 없다. NOTE_PROMPT_VERSION이나 SUGGEST_PROMPT_VERSION을 올려
 //   노트를 통째로 다시 만들어도 **링크 집합이 그대로면 그 개념은 D의 후보가 되지 않고**, 그 페이지의
 //   절은 이미 존재하지 않는 노트에서 뽑은 문장을 계속 보여준다(실측: 노트 본문 전면 교체 → A 큐 1편·
 //   D 큐 0종·절 텍스트 그대로). 로그·카운터에도 신호가 없다 — 게이트는 침묵한다.
 //   대처는 하나뿐이다: **A·B를 올려 노트를 다시 만들었고 그 결과가 개념·분야 페이지에 닿아야 한다면
-//   PASS_D_VERSION도 함께 올린다.** (동반 상향의 비용은 아래 "올릴 때 무슨 일이" 문단 그대로다.)
+//   ENRICH_PROMPT_VERSION도 함께 올린다.** (동반 상향의 비용은 아래 "올릴 때 무슨 일이" 문단 그대로다.)
 //   트립와이어(S-Task A2①): tests/notes/prompts.test.ts의 버전 핀 테스트가 세 상수를 **한 테스트**에서
 //   잠근다 — 어느 하나를 올려도 빨개져, 거기 적힌 동반 상향 체크리스트를 읽지 않고는 못 지나간다.
 //
-// 올릴 때 무슨 일이 일어나는지: PASS_D_VERSION↑ → **새 논문이 한 편도 안 붙었어도** 개념·분야 전량이
+// 올릴 때 무슨 일이 일어나는지: ENRICH_PROMPT_VERSION↑ → **새 논문이 한 편도 안 붙었어도** 개념·분야 전량이
 //   보강 후보로 돌아온다(selectEnrichTargets의 게이트 둘째 항 — schema.ts entityRevisions 헤더의 계약).
 //   즉 이 값을 올리는 것은 그 회차부터 255+86개가 큐에 서는 일이니, 프롬프트를 실제로 고쳤을 때만 올린다.
 // d1-1 (2026-08-11): 프롬프트 변경 없음 — 발췌 품질 캠페인의 2단. 링크 quotes(백필 283 + B 재실행
 // 신규 205)를 수집기가 좌표로 쓰게 된 뒤의 전량 재검토다(매칭률 50.7%→58.2% 상태에서 페이지에 반영).
-// B 큐 소진(0) 확인 후 올렸다 — 순서 가드(위 PASS_B_VERSION 주석·플랜 2026-08-08 Task 5).
+// B 큐 소진(0) 확인 후 올렸다 — 순서 가드(위 SUGGEST_PROMPT_VERSION 주석·플랜 2026-08-08 Task 5).
 // 벤치마크 변형(2026-08-14, 벤치마크 엔티티 Task 5)은 **상향 없음** — 개념·분야 프롬프트는 바이트
 // 불변이고(변형은 전부 kind==='benchmark' 분기 뒤에 있다), benchmark는 신설 kind라 이력이 0 =
 // 전량이 이미 "첫 보강" 후보다(버전을 올려 재큐잉시킬 과거 검토 자체가 없다).
-export const PASS_D_VERSION = "d1-1";
+export const ENRICH_PROMPT_VERSION = "d1-1";
 
 const TERM_RULE =
   "연구 용어(모델명·기법·지표 — 예: transformer, attention, ablation, BLEU)는 영어 원형을 보존하고 번역하지 마라. 설명 문장은 한국어로 쓴다.";
@@ -88,7 +88,7 @@ const MD_STRUCTURE =
   "단 모든 것을 표·목록으로 만들지 말고 이해를 돕는 곳에만 쓰며 맥락은 산문으로 설명한다. framework·flow·components 섹션은 특히 화살표 흐름과 표가 유용하다.";
 
 // ── Pass B 전용 규칙(h1-7 · 인박스 여정 §5) ──────────────────────────────────
-// 상한 숫자를 상수에서 주입하는 이유는 PASS_D_EXCERPT_RULE이 EXCERPT_CHARS를 주입하는 이유와 같다
+// 상한 숫자를 상수에서 주입하는 이유는 ENRICH_EXCERPT_RULE이 EXCERPT_CHARS를 주입하는 이유와 같다
 // (이 파일 :7 도크): 문자열에 3을 손으로 적으면 상수를 고치는 순간 프롬프트가 조용히 거짓말을 하고,
 // LLM은 4개를 내고 파서는 3개를 자르는데 아무도 그 어긋남을 못 본다.
 const SUGGEST_NEW_CAP_RULE =
@@ -101,7 +101,7 @@ const CONCEPT_NOT_PROPER_NAME_RULE =
   "논문·모델·시스템의 고유 이름(예: Titans, DeepSeek-V3)은 개념이 아니다 — " +
   "개념은 여러 논문이 공유하는 방법·현상·관점이다. 이 논문이 자기 것에 붙인 이름은 conceptLinks로 제안하지 마라.";
 
-export function buildPassAPrompt(input: { title: string; context: string; fact: FactPackage }): string {
+export function buildNotePrompt(input: { title: string; context: string; fact: FactPackage }): string {
   const sectionList = NOTE_SECTIONS.map((s) => `- ${s.key}: ${s.label}`).join("\n");
   const neighbors =
     input.fact.neighbors.length > 0
@@ -132,7 +132,7 @@ export function buildPassAPrompt(input: { title: string; context: string; fact: 
  *  규칙이 두 벌이면 B만 재실행할 때 A 때와 다른 입력이 들어가 제안이 미묘하게 달라진다. 그래서
  *  양쪽이 이 함수 하나를 호출한다(러너에 인라인돼 있던 로직을 그대로 들어낸 것 — 형식은 prompts.test.ts가 못박음).
  *
- *  섹션 키가 비어 있으면 건너뛴다: 정상 노트는 parsePassAOutput이 11키를 항상 채우므로 이 분기는
+ *  섹션 키가 비어 있으면 건너뛴다: 정상 노트는 parseNoteOutput이 11키를 항상 채우므로 이 분기는
  *  타지 않지만, 손상된 jsonb 행 하나가 러너 전체를 죽이지 않게 하는 방어다(출력은 동일). */
 export function buildSectionsDigest(sections: NoteSections): string {
   const bySection = sections as Partial<Record<string, NoteSection>>;
@@ -142,7 +142,7 @@ export function buildSectionsDigest(sections: NoteSections): string {
   }).join("\n");
 }
 
-export function buildPassBPrompt(input: {
+export function buildSuggestPrompt(input: {
   title: string;
   signals: NoteSignals;
   sectionsDigest: string;
@@ -152,7 +152,7 @@ export function buildPassBPrompt(input: {
     input.system.rejectedRecent.length > 0
       ? input.system.rejectedRecent.map((r) => `- ${r.kind}: ${r.slug}`).join("\n")
       : "(없음)";
-  // A-2(§1) 2차 방어(LLM 안내 — 1차는 ingestPassB의 결정론 드롭): 이 논문에 이미 붙은
+  // A-2(§1) 2차 방어(LLM 안내 — 1차는 ingestSuggestions의 결정론 드롭): 이 논문에 이미 붙은
   // task/concept/benchmark는 재제안하지 말라고 명시. 전부 없으면 줄 자체를 생략(빈 목록 노이즈 방지).
   const linked = [...input.system.linkedTaskSlugs, ...input.system.linkedConceptSlugs, ...input.system.linkedBenchmarkSlugs];
   const linkedLine =
@@ -188,7 +188,7 @@ export function buildPassBPrompt(input: {
 // 규칙 재사용: `TERM_RULE`은 **그대로** 쓴다(개념 페이지와 논문 노트의 어투·용어가 갈리면 안 된다).
 // `NO_FABRICATION`은 못 쓴다 — 그 문장은 `anchors`에 원문 인용을 담고 근거가 없으면 섹션 `status`를
 // `insufficient`/`na`로 표기하라고 지시하는데, Pass D 출력에는 그 두 필드가 아예 없다. 없는 필드를
-// 요구하는 지시를 섞으면 LLM이 출력 형식을 창작한다. 그래서 **취지만** `PASS_D_GROUNDING_RULE`로 옮겼다.
+// 요구하는 지시를 섞으면 LLM이 출력 형식을 창작한다. 그래서 **취지만** `ENRICH_GROUNDING_RULE`로 옮겼다.
 // 나머지(`SUMMARY_RULE`·`MD_STRUCTURE`·`TABLE_ANCHOR_RULE`·`DATASET_RULE`)는 전부 "논문 본문을 읽고
 // 11섹션 노트를 쓴다"는 Pass A의 과업에 묶인 문장이라 여기 올 자리가 없다.
 //
@@ -197,7 +197,7 @@ export function buildPassBPrompt(input: {
 // 규칙을 kind별 함수로 만들면 문구가 두 벌이 되고 한쪽만 고쳐지는 드리프트가 생긴다 — 받침이 고정된
 // 낱말 하나를 쓰면 상수 한 벌로 끝난다. 어느 항목인지는 바로 아래 `# 개념:`/`# 분야:` 헤더가 밝힌다.
 
-const PASS_D_NO_CHANGE_RULE =
+const ENRICH_NO_CHANGE_RULE =
   "절마다 **먼저 판단하라 — 바꿀 것이 있는가.** 없으면 그 절의 답을 \"no_change\"로 하라. 이것은 정상적이고 흔한 답이다. " +
   "발췌가 현재 본문에 이미 담긴 내용만 되풀이하거나 이 항목에 대해 새로 알려 주는 것이 없으면 no_change다. " +
   "표현을 다듬거나 문장을 매끄럽게 하려고 고쳐 쓰지 마라 — 내용이 실제로 늘거나 틀린 것이 바로잡힐 때만 새 본문을 써라. " +
@@ -206,7 +206,7 @@ const PASS_D_NO_CHANGE_RULE =
 // NO_FABRICATION의 취지(발췌에 없는 것을 지어내지 마라)를 Pass D의 재료 구성에 맞춰 옮긴 것.
 // "근거는 셋뿐"이라고 못박는 이유: 개념 이름만 보면 LLM은 일반 지식으로 그럴듯한 정의를 얼마든지
 // 쓸 수 있고, 그러면 이 페이지는 내 서재를 안 읽어도 나오는 백과사전 문장으로 채워진다.
-const PASS_D_GROUNDING_RULE =
+const ENRICH_GROUNDING_RULE =
   "근거는 셋뿐이다 — 아래 CWC 원문 · 발췌 · 현재 절 본문. 이 셋에 없는 사실을 지어내지 마라. " +
   "네가 이 항목에 대해 따로 아는 지식을 끌어와 채우지 마라: 이 페이지는 일반 백과사전이 아니라 **내 서재가 실제로 담고 있는 것**을 적는 자리다. " +
   "재료가 얇으면 얇은 대로 짧게 쓰고, 쓸 것이 없으면 no_change다. 확실하지 않은 것을 단정하지 마라.";
@@ -221,25 +221,25 @@ const PASS_D_GROUNDING_RULE =
 // 정상 경로다 — 그런데 그 사실을 말해 주지 않으면 LLM은 건네받은 발췌를 전부 관련 있는 것으로 읽고,
 // usage 절이 "이 개념에 이런 논문들이 걸려 있다"는 논문 나열이 된다(설계 §9가 예고한 위험 그대로).
 // 발췌를 **뺄 수 있다**고 알려 주는 것이 그 자리에서 no_change로 가는 유일한 길이다.
-const PASS_D_EXCERPT_RULE =
+const ENRICH_EXCERPT_RULE =
   "발췌는 두 층이고 무게가 다르다. `언급` 발췌는 그 논문 노트가 이 항목을 실제로 다룬 대목이라, 이 항목이 무엇인지에 대한 근거로 쓸 수 있다. " +
   "`요약` 발췌는 그 논문이 무엇인지에 대한 요약일 뿐 이 항목을 설명한 것이 아니다 — 요약 발췌만 보고 \"이 항목은 …이다\"를 쓰지 마라. " +
   "요약 발췌가 뒷받침하는 것은 \"이 항목이 어떤 논문들에서 쓰이는가\"까지다. " +
   "요약 발췌가 이 항목을 전혀 다루지 않는 경우도 흔하다(링크는 노트 본문의 언급이 아니라 다른 신호로 붙는다) — 그런 발췌는 근거로 쓰지 말고 빼라. 남는 재료가 없으면 no_change다. " +
   `발췌는 ${EXCERPT_CHARS}자에서 잘리고 잘린 자리에 …가 붙어 있다 — 잘린 문장 너머를 추측하지 마라.`;
 
-/** kind → 프롬프트 명사(화면 라벨이 아니라 **프롬프트용 문구** — PASS_D_SECTION_LABEL과 같은 층
+/** kind → 프롬프트 명사(화면 라벨이 아니라 **프롬프트용 문구** — ENRICH_SECTION_LABEL과 같은 층
  *  구분. 화면의 kind 명명은 terms.ts가 G-3 사용자 확정 단일 원천으로 소유한다 — 거기와 값이 같아
  *  보여도 공유하지 않는다). E-Task 1에서 삼항을 Record로 — kind가 늘면 여기가 tsc에서 빨개진다
  *  (문자열 바이트는 삼항 시절 그대로). */
-export const PASS_D_NOUN: Record<EntityKind, string> = {
+export const ENRICH_NOUN: Record<EntityKind, string> = {
   method: "개념", task: "분야", benchmark: "벤치마크",
   author: "저자", // 저자 사이클 §6 — Pass D는 author에 도달하지 않지만(ENRICH_SCHEDULE) Record 전수성이 답을 요구한다
   institution: "기관", // 기관 사이클 §9 — author와 같은 사정(Pass D 미도달·Record 전수성)
 };
 
 /** 절이 답해야 하는 질문. 화면 라벨이 아니라 **프롬프트용 문구**라 여기 산다(설계 §4 층 우선순위). */
-const PASS_D_SECTION_LABEL: Record<SectionKey, string> = {
+const ENRICH_SECTION_LABEL: Record<SectionKey, string> = {
   definition: "무엇인가(화면에서 CWC 원문을 대체하는 자리)",
   usage: "내 서재에서 어떻게 쓰이는가(CWC에 대응 원천이 없는 자리)",
 };
@@ -247,14 +247,14 @@ const PASS_D_SECTION_LABEL: Record<SectionKey, string> = {
 /** 벤치마크 변형(Task 5)의 절 질문. 개념·분야의 "무엇인가/어떻게 쓰이는가"를 그대로 쓰면 definition이
  *  백과사전식 소개가 되고 usage가 논문 나열이 된다 — 벤치마크 페이지에서 실제로 궁금한 것은 "무엇을
  *  재는가"와 "누가 어떤 성적을 냈는가"다. Record<SectionKey, ...>라 절이 늘면 여기도 tsc가 빨개진다. */
-const PASS_D_BENCHMARK_SECTION_LABEL: Record<SectionKey, string> = {
+const ENRICH_BENCHMARK_SECTION_LABEL: Record<SectionKey, string> = {
   definition: "무엇을 어떻게 측정하는가(대상 과업·지표·구성 — 화면의 설명 자리)",
   usage: "내 서재에서 어느 논문이 어떤 용도·성적으로 썼는가(CWC에 대응 원천이 없는 자리)",
 };
 
 /** 저자 변형(저자 사이클 §6)의 절 질문 — V 저자 검증기 프롬프트(verify/author/prompt.ts)가 쓴다. Pass D는
  *  author에 도달하지 않는다(ENRICH_SCHEDULE on_demand). export인 이유: 절 질문 표의 단일 원천은
- *  PASS_D_SECTION_LABELS이고, 저자 프롬프트가 같은 표를 참조해야 두 벌이 되지 않는다. definition의 범위
+ *  ENRICH_SECTION_LABELS이고, 저자 프롬프트가 같은 표를 참조해야 두 벌이 되지 않는다. definition의 범위
  *  문구(공개 학술 프로필·사생활 배제)가 PII 게이트(parse)의 프롬프트 쪽 반쪽이다. */
 export const AUTHOR_SECTION_LABEL: Record<SectionKey, string> = {
   definition: "누구인가(소속·직위·연구 분야·경력 — 공개 학술 프로필 범위, 사생활 배제)",
@@ -262,7 +262,7 @@ export const AUTHOR_SECTION_LABEL: Record<SectionKey, string> = {
 };
 
 /** 기관 변형(기관 사이클 §5.3·§9)의 절 질문 — V 기관 검증기 프로필 프롬프트(verify/institution/prompt.ts — T4)가 쓴다.
- *  export인 이유는 AUTHOR_SECTION_LABEL과 같다(단일 원천 PASS_D_SECTION_LABELS를 검증기 프롬프트가 참조). definition의
+ *  export인 이유는 AUTHOR_SECTION_LABEL과 같다(단일 원천 ENRICH_SECTION_LABELS를 검증기 프롬프트가 참조). definition의
  *  범위 문구("공개 정보 범위")가 승격·프로필 프롬프트의 규칙 반쪽이다. 화면 라벨은 entity-labels.ts SECTION_LABEL_BY_KIND
  *  .institution("어떤 곳인가"/"서재에서의 궤적")이 **별개 객체로** 따로 든다 — 프롬프트 문구와 화면 라벨은 층이 다르다
  *  (저자 AUTHOR_SECTION_LABEL 관례 — 이 파일 :235 도크 "화면 라벨이 아니라 프롬프트용 문구". 기관 사이클 결정 D15). */
@@ -275,10 +275,10 @@ export const INSTITUTION_SECTION_LABEL: Record<SectionKey, string> = {
  *  하는 것이 kind별 차이의 정직한 표면화다: 절 질문 문구는 "이 항목"으로 조사 중립이라(위 문단 도크)
  *  두 kind가 실제로 한 벌을 쓴다 — 여기서 갈리는 것은 벤치마크뿐이고, 새 kind는 어느 표를 쓸지(또는
  *  새 표를 만들지) 이 자리에서 반드시 답하게 된다. */
-export const PASS_D_SECTION_LABELS: Record<EntityKind, Record<SectionKey, string>> = {
-  method: PASS_D_SECTION_LABEL,
-  task: PASS_D_SECTION_LABEL,
-  benchmark: PASS_D_BENCHMARK_SECTION_LABEL,
+export const ENRICH_SECTION_LABELS: Record<EntityKind, Record<SectionKey, string>> = {
+  method: ENRICH_SECTION_LABEL,
+  task: ENRICH_SECTION_LABEL,
+  benchmark: ENRICH_BENCHMARK_SECTION_LABEL,
   author: AUTHOR_SECTION_LABEL,
   institution: INSTITUTION_SECTION_LABEL,
 };
@@ -293,8 +293,8 @@ const BENCHMARK_LINK_KIND_LABEL: Record<(typeof BENCHMARK_LINK_KINDS)[number], s
 // kind 분기 뒤에 있다). "추측 URL 금지"가 이 문단의 심장이다: LLM은 관례("github.com/<org>/<name>")로
 // 그럴듯한 URL을 얼마든지 만들 수 있고, 그 URL은 화면에서 클릭되는 순간까지 아무도 검증하지 않는다.
 // 못 찾으면 빈 배열이 정답이라고 명시하는 것은 no_change 허가와 같은 압력 빼기다. 마지막 문장은
-// 웹 검색이 절 본문의 근거로 새는 것을 막는다 — PASS_D_GROUNDING_RULE("근거는 셋뿐")과의 정합.
-const PASS_D_BENCHMARK_LINKS_RULE =
+// 웹 검색이 절 본문의 근거로 새는 것을 막는다 — ENRICH_GROUNDING_RULE("근거는 셋뿐")과의 정합.
+const ENRICH_BENCHMARK_LINKS_RULE =
   "이 벤치마크의 원본 링크를 웹 검색(WebSearch)으로 **실제로 확인해** links에 담아라 — kind는 " +
   `${BENCHMARK_LINK_KINDS.map((k) => `${k}(${BENCHMARK_LINK_KIND_LABEL[k]})`).join("·")} 중에서만 쓴다. ` +
   "확인한 URL만 담고 기억·관례로 URL을 만들지 마라(추측 URL 금지). 못 찾은 kind는 빼라 — 하나도 못 찾으면 links는 빈 배열이다. " +
@@ -324,7 +324,7 @@ const UNTITLED_PAPER = "(제목 없음)";
  * Pass D 프롬프트. 게이트(`selectEnrichTargets`)의 `EnrichTarget`과 발췌 수집(`collectEnrichExcerpts`)의
  * `Excerpt[]`를 **그대로** 받는다 — 러너가 중간 변환을 하지 않게 하는 것이 이 시그니처의 목적이다.
  * (`target`은 구조적 부분집합으로 받는다. 이 파일이 `enrich-targets`를 import하면 그쪽이 이미 여기서
- * `PASS_D_VERSION`을 가져가므로 import 순환이 된다 — 타입만 쓰더라도 방향을 만들지 않는 편이 낫다.)
+ * `ENRICH_PROMPT_VERSION`을 가져가므로 import 순환이 된다 — 타입만 쓰더라도 방향을 만들지 않는 편이 낫다.)
  *
  * 잠긴 절은 **맥락으로는 주되 출력 형식에서 뺀다.** 아예 안 보여주면 LLM이 나머지 절을 쓸 때 이미
  * 잠긴 절이 말한 것을 모르고 중복해 쓴다(두 절이 같은 말을 하는 페이지가 된다). 반대로 출력에 넣게
@@ -335,11 +335,11 @@ const UNTITLED_PAPER = "(제목 없음)";
  * 잠금 안내가 두 절을 다 열거하므로, 결과는 "답할 것이 없다"로 정직하게 읽힌다.
  *
  * 벤치마크 변형(벤치마크 엔티티 Task 5): kind가 benchmark면 명사·절 질문이 바뀌고 links·hfId 수집
- * 지시(웹 검색 — 러너가 이 종에만 WebSearch를 허용한다, run-enrich.ts `passDAllowedTools`)와 출력
+ * 지시(웹 검색 — 러너가 이 종에만 WebSearch를 허용한다, run-enrich.ts `enrichAllowedTools`)와 출력
  * 스키마가 붙는다. 갈래는 전부 `isBenchmark` 뒤에 있어 **개념·분야 프롬프트는 바이트 불변**이다 —
- * 그래서 이 변형은 PASS_D_VERSION 상향 없이 들어간다(상수 주석의 근거).
+ * 그래서 이 변형은 ENRICH_PROMPT_VERSION 상향 없이 들어간다(상수 주석의 근거).
  */
-export function buildPassDPrompt(input: {
+export function buildEnrichPrompt(input: {
   target: {
     kind: EntityKind;
     name: string;
@@ -351,8 +351,8 @@ export function buildPassDPrompt(input: {
   excerpts: readonly Excerpt[];
 }): string {
   const { target, excerpts } = input;
-  const noun = PASS_D_NOUN[target.kind];
-  const sectionLabel = PASS_D_SECTION_LABELS[target.kind];
+  const noun = ENRICH_NOUN[target.kind];
+  const sectionLabel = ENRICH_SECTION_LABELS[target.kind];
   // 벤치마크 변형의 갈래는 셋 전부 이 불리언 뒤에 있다(links 지시·출력 스키마·CWC 문구 — 절 질문은
   // E-Task 1에서 위 kind 테이블로) — 개념·분야 프롬프트가 바이트 불변이어야 한다는 계약의 형태다
   // (테스트: "바이트 불변의 부정 단언"). 벤치마크 **전용 재료**의 유무라 kind 테이블로 펴지 않는다:
@@ -414,10 +414,10 @@ export function buildPassDPrompt(input: {
   return [
     `너는 개인 논문 서재의 ${noun} 페이지를 관리한다. 아래 ${noun}의 절을 하나씩 검토하고, **바꿀 것이 있는 절만** 새 본문을 써라. JSON으로만 출력(설명·서문 금지).`,
     TERM_RULE,
-    PASS_D_NO_CHANGE_RULE,
-    PASS_D_GROUNDING_RULE,
-    PASS_D_EXCERPT_RULE,
-    ...(isBenchmark ? [PASS_D_BENCHMARK_LINKS_RULE] : []),
+    ENRICH_NO_CHANGE_RULE,
+    ENRICH_GROUNDING_RULE,
+    ENRICH_EXCERPT_RULE,
+    ...(isBenchmark ? [ENRICH_BENCHMARK_LINKS_RULE] : []),
     [
       `출력 형식(JSON): {${format}}`,
       // 길이 지침. 숫자를 주지 않는 이유는 그 숫자가 곧 채워야 할 분량으로 읽히기 때문이다 —

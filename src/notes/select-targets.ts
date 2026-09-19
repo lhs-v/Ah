@@ -3,7 +3,7 @@
 //
 // Pass A/B로 대상이 갈린다(비용이 다르기 때문 — prompts.ts의 버전 분리 주석 참조):
 //   A 대상 = 노트 없음 | sourceHash 불일치(원문 변경) | promptVersion 불일치  → 본문 전량 재투입(비쌈)
-//   B 대상 = 노트 있음 & passBVersion 불일치(null 포함)                      → 저장된 노트만 재투입(쌈)
+//   B 대상 = 노트 있음 & suggestVersion 불일치(null 포함)                      → 저장된 노트만 재투입(쌈)
 // 후보 질의·pinned 우선·limit은 두 경로가 공유한다(술어만 갈린다 — 정렬 규칙이 두 벌이 되면 드리프트).
 // 러너는 이 둘을 직접 부르지 않고 selectTargetsForMode(파일 끝)를 부른다 — 회차 예산과 겹침 제외가 거기 산다.
 //
@@ -17,14 +17,14 @@ import { papers, paperNotes } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
 import { sourceHashOf } from "./ingest-note";
-import type { PassMode } from "./stage-mode";
-import { PASS_A_VERSION, PASS_B_VERSION } from "./prompts";
+import type { StageMode } from "./stage-mode";
+import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION } from "./prompts";
 
 export type NoteTarget = { id: string; title: string };
 
 type CandidateRow = {
   id: string; title: string | null; fullText: string | null; queueState: string | null;
-  noteId: string | null; noteHash: string | null; notePv: string | null; passBVersion: string | null;
+  noteId: string | null; noteHash: string | null; notePv: string | null; suggestVersion: string | null;
 };
 
 /** 후보 질의 — 노트 대상이 될 수 있는 논문 전량(ready·active·본문 있음) + 노트 상태 좌조인. */
@@ -33,7 +33,7 @@ async function candidates(db: Db): Promise<CandidateRow[]> {
     .select({
       id: papers.id, title: papers.title, fullText: papers.fullText, queueState: papers.queueState,
       createdAt: papers.createdAt, noteId: paperNotes.paperId, noteHash: paperNotes.sourceHash,
-      notePv: paperNotes.promptVersion, passBVersion: paperNotes.passBVersion,
+      notePv: paperNotes.promptVersion, suggestVersion: paperNotes.suggestVersion,
     })
     .from(papers)
     .leftJoin(paperNotes, eq(paperNotes.paperId, papers.id))
@@ -50,19 +50,19 @@ function rank(rows: CandidateRow[], limit: number): NoteTarget[] {
 }
 
 /** Pass A(본문 → 노트) 대상. 기존 selectNoteTargets의 규칙 그대로 — 노트 없음·원문 변경·A 버전 불일치. */
-export async function selectPassATargets(db: Db, limit: number): Promise<NoteTarget[]> {
+export async function selectNoteTargets(db: Db, limit: number): Promise<NoteTarget[]> {
   const rows = await candidates(db);
   return rank(
-    rows.filter((r) => r.noteId == null || r.noteHash !== sourceHashOf(r.fullText) || r.notePv !== PASS_A_VERSION),
+    rows.filter((r) => r.noteId == null || r.noteHash !== sourceHashOf(r.fullText) || r.notePv !== NOTE_PROMPT_VERSION),
     limit,
   );
 }
 
 /** Pass B(노트 → 분류 제안) 대상. 노트가 있어야 하고(입력이 그 노트다), 그 노트를 현행 B가 아직 처리하지
- *  않았을 때만. passBVersion=null(신규 노트·A 재실행으로 무효화)도 `!==`로 자연히 잡힌다. */
-export async function selectPassBTargets(db: Db, limit: number): Promise<NoteTarget[]> {
+ *  않았을 때만. suggestVersion=null(신규 노트·A 재실행으로 무효화)도 `!==`로 자연히 잡힌다. */
+export async function selectSuggestTargets(db: Db, limit: number): Promise<NoteTarget[]> {
   const rows = await candidates(db);
-  return rank(rows.filter((r) => r.noteId != null && r.passBVersion !== PASS_B_VERSION), limit);
+  return rank(rows.filter((r) => r.noteId != null && r.suggestVersion !== SUGGEST_PROMPT_VERSION), limit);
 }
 
 /** 한 회차가 실제로 손댈 대상 — 러너의 세 루프(A 큐 = A→B, B 큐 = B만, D 큐 = 보강)에 그대로 먹인다. */
@@ -83,7 +83,7 @@ export type ModeTargets = { aTargets: NoteTarget[]; bTargets: NoteTarget[]; dTar
  * enrichLimit이 0이면 게이트를 **아예 부르지 않는다** — 0은 "후보가 없다"가 아니라 "이 회차엔 D를
  *   돌지 않는다"이고(정책 기본값이 0 = 끔), 그 판정을 한 줄로 보이게 두는 편이 낫다.
  *
- * 겹침: A·B 두 큐는 대체로 배타적이지만 PASS_A_VERSION과 PASS_B_VERSION이 동시에 오르면 같은 논문이
+ * 겹침: A·B 두 큐는 대체로 배타적이지만 NOTE_PROMPT_VERSION과 SUGGEST_PROMPT_VERSION이 동시에 오르면 같은 논문이
  *   양쪽에 뜬다. A 루프가 이미 그 논문의 A→B를 돌므로 B 큐에서는 뺀다(같은 회차 중복 실행 방지).
  *   D 큐는 단위가 달라 겹칠 수 없다(논문 vs 개념·분야).
  *
@@ -92,7 +92,7 @@ export type ModeTargets = { aTargets: NoteTarget[]; bTargets: NoteTarget[]; dTar
  *   항상 충분하고, `remaining`으로 길어오면 겹친 만큼 자리가 빈 채로 회차가 끝난다.
  */
 export async function selectTargetsForMode(
-  db: Db, mode: PassMode, limit: number, enrichLimit: number,
+  db: Db, mode: StageMode, limit: number, enrichLimit: number,
 ): Promise<ModeTargets> {
   // v = V 큐(신규 벤치마크 제안 검증) 전용 모드. 이 함수의 소관은 A·B·D 큐뿐이라 전부 빈손으로
   // 돌려준다 — mode v로 불려도 대상 0으로 무해해야 한다(예산이 mode v에서 paperLimit=enrichLimit=0
@@ -104,14 +104,14 @@ export async function selectTargetsForMode(
     ? []
     : await selectEnrichTargets(db, enrichLimit);
 
-  if (mode === "a") return { aTargets: await selectPassATargets(db, limit), bTargets: [], dTargets };
-  if (mode === "b") return { aTargets: [], bTargets: await selectPassBTargets(db, limit), dTargets };
+  if (mode === "a") return { aTargets: await selectNoteTargets(db, limit), bTargets: [], dTargets };
+  if (mode === "b") return { aTargets: [], bTargets: await selectSuggestTargets(db, limit), dTargets };
   if (mode === "d") return { aTargets: [], bTargets: [], dTargets };
 
-  const aTargets = await selectPassATargets(db, limit);
+  const aTargets = await selectNoteTargets(db, limit);
   const remaining = limit - aTargets.length;
   if (remaining <= 0) return { aTargets, bTargets: [], dTargets };
   const aIds = new Set(aTargets.map((t) => t.id));
-  const bTargets = (await selectPassBTargets(db, limit)).filter((t) => !aIds.has(t.id)).slice(0, remaining);
+  const bTargets = (await selectSuggestTargets(db, limit)).filter((t) => !aIds.has(t.id)).slice(0, remaining);
   return { aTargets, bTargets, dTargets };
 }

@@ -149,12 +149,12 @@ export const ENTITY_NOT_FOUND: Record<EntityKind, string> = {
 
 /**
  * kind별 Pass D 도구 정책(벤치마크 엔티티 Task 5) — benchmark 종만 WebSearch를 허용한다:
- * links·hfId 수집이 그 프롬프트의 요구다(buildPassDPrompt 벤치마크 변형). 개념·분야는 undefined =
+ * links·hfId 수집이 그 프롬프트의 요구다(buildEnrichPrompt 벤치마크 변형). 개념·분야는 undefined =
  * `--allowedTools` 플래그 자체가 안 붙는다(buildClaudeArgs 계약 — 기존 호출과 바이트 동일).
  * undefined도 **명시 항목**이다 — 새 kind가 오면 "도구를 줄 것인가"를 여기서 반드시 답하게 된다.
- * 소비 판단 함수는 run-enrich.ts의 passDAllowedTools(테스트가 닿는 층 — 그쪽 도크가 배치 근거).
+ * 소비 판단 함수는 run-enrich.ts의 enrichAllowedTools(테스트가 닿는 층 — 그쪽 도크가 배치 근거).
  */
-export const PASS_D_ALLOWED_TOOLS: Record<EntityKind, readonly string[] | undefined> = {
+export const ENRICH_ALLOWED_TOOLS: Record<EntityKind, readonly string[] | undefined> = {
   method: undefined,
   task: undefined,
   benchmark: ["WebSearch"],
@@ -171,9 +171,9 @@ export const PASS_D_ALLOWED_TOOLS: Record<EntityKind, readonly string[] | undefi
  * kind별 보강 스케줄(저자 사이클 §6). Pass D 게이트(enrich-targets.ts selectEnrichTargetsWithStats)가
  * `ENTITY_KINDS`를 전수 순회하므로, enum에 kind를 넣는 순간 그 kind는 **주간 Pass D에 자동 편입**된다.
  * 저자는 결정 5(LLM 프로필 갱신은 버튼만 · 주기 없음)라 그 기본 상태가 곧 위반이다 — 여기서 on_demand로
- * 답하고, `PeriodicKind`가 EnrichTarget.kind를 좁혀 author를 Pass D 경로(buildPassDPrompt·runPassD·
- * ingestPassD·collectEnrichExcerpts)에 넘기는 코드가 **tsc에서** 빨개진다. 새 kind는 여기서 스케줄을
- * 반드시 답한다(체크리스트 tsc 자리 — E 사이클 7 → 9). parsePassDOutput(raw, kind: EntityKind)만 넓게
+ * 답하고, `PeriodicKind`가 EnrichTarget.kind를 좁혀 author를 Pass D 경로(buildEnrichPrompt·runEnrich·
+ * ingestEnrich·collectEnrichExcerpts)에 넘기는 코드가 **tsc에서** 빨개진다. 새 kind는 여기서 스케줄을
+ * 반드시 답한다(체크리스트 tsc 자리 — E 사이클 7 → 9). parseEnrichOutput(raw, kind: EntityKind)만 넓게
  * 남는다(호출 경로 없음 — 부정 단언 테스트 "author는 links null").
  * 뮤턴트: 게이트의 `.filter(isPeriodicKind)`를 지우면 candidatesOfKind(kind: PeriodicKind)가 EntityKind를
  * 못 받아 빨강 + 런타임 계약 테스트(tests/classify/enrich-targets.test.ts "author kind는 Pass D 경로가 없다") 빨강.

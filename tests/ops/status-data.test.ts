@@ -10,7 +10,7 @@ import {
   type AuthorProfileSnapshot,
 } from "@/db/schema";
 import { sourceHashOf } from "@/notes/ingest-note";
-import { PASS_A_VERSION, PASS_B_VERSION, PASS_D_VERSION } from "@/notes/prompts";
+import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION, ENRICH_PROMPT_VERSION } from "@/notes/prompts";
 
 describe("isVenueCandidate (순수 술어)", () => {
   it("정본 연결된 논문은 후보 아님", () => {
@@ -121,7 +121,7 @@ describe("loadStatusData 대기열 카운트", () => {
     expect(data.queue.unrecognizedStyle).toBe(2);
   });
 
-  it("노트 생성 대기(selectPassATargets 재사용) — 노트 없는 편만 센다", async () => {
+  it("노트 생성 대기(selectNoteTargets 재사용) — 노트 없는 편만 센다", async () => {
     const db = await createTestDb();
     const E = "55555555-5555-5555-5555-555555555555";
     const F = "66666666-6666-6666-6666-666666666666";
@@ -131,17 +131,17 @@ describe("loadStatusData 대기열 카운트", () => {
     ]);
     await db.insert(paperNotes).values({
       paperId: E, sections: {}, signals: {}, contextSnapshot: {},
-      model: "m", promptVersion: PASS_A_VERSION, sourceHash: sourceHashOf("x"),
-      passBVersion: PASS_B_VERSION, // B도 처리 완료 — A 카운트가 B에 오염되지 않음을 같이 고정
+      model: "m", promptVersion: NOTE_PROMPT_VERSION, sourceHash: sourceHashOf("x"),
+      suggestVersion: SUGGEST_PROMPT_VERSION, // B도 처리 완료 — A 카운트가 B에 오염되지 않음을 같이 고정
     }); // sourceHash 일치 — 대상 아님
     const data = await loadStatusData(db);
     expect(data.queue.notesPendingA).toBe(1); // F만 대상
     expect(data.queue.notesPendingB).toBe(0); // 노트 있는 E는 현행 B가 처리함, F는 노트가 없어 B 대상 아님
   });
 
-  // PASS_B_VERSION을 올리면 노트 있는 논문 전량이 B 큐로 돌아온다. 그 백로그가 /status에 안 보이면
+  // SUGGEST_PROMPT_VERSION을 올리면 노트 있는 논문 전량이 B 큐로 돌아온다. 그 백로그가 /status에 안 보이면
   // 103편이 화면 밖에서 소진된다 — A 큐(본문→노트)와 B 큐(노트→분류 제안)는 성격이 달라 합치지 않는다.
-  it("노트 분류 제안 대기(selectPassBTargets 재사용) — 노트가 있고 현행 B가 아직 안 본 편만 센다", async () => {
+  it("노트 분류 제안 대기(selectSuggestTargets 재사용) — 노트가 있고 현행 B가 아직 안 본 편만 센다", async () => {
     const db = await createTestDb();
     const G = "77777777-7777-7777-7777-777777777777";
     const H = "88888888-8888-8888-8888-888888888888";
@@ -153,12 +153,12 @@ describe("loadStatusData 대기열 카운트", () => {
       { id: I, title: "B 구버전", status: "ready", mapStatus: "active", fullText: "i" },
       { id: J, title: "노트 없음", status: "ready", mapStatus: "active", fullText: "j" },
     ]);
-    const note = (id: string, text: string, passBVersion: string | null) => ({
+    const note = (id: string, text: string, suggestVersion: string | null) => ({
       paperId: id, sections: {}, signals: {}, contextSnapshot: {},
-      model: "m", promptVersion: PASS_A_VERSION, sourceHash: sourceHashOf(text), passBVersion,
+      model: "m", promptVersion: NOTE_PROMPT_VERSION, sourceHash: sourceHashOf(text), suggestVersion,
     });
     await db.insert(paperNotes).values([
-      note(G, "g", PASS_B_VERSION), // 현행 B가 처리함 — 대상 아님
+      note(G, "g", SUGGEST_PROMPT_VERSION), // 현행 B가 처리함 — 대상 아님
       note(H, "h", null),           // 신규 노트·A 재실행으로 리셋 — 대상
       note(I, "i", "pass-b-v0"),    // 구 B 버전 — 대상
     ]);
@@ -187,7 +187,7 @@ describe("loadStatusData 대기열 카운트", () => {
     // done은 현행 버전으로 그 논문을 이미 검토했다 — 후보가 아니다(게이트의 두 조건 모두 불만족).
     await db.insert(entityRevisions).values({
       entityKind: "method", entityId: done.id, sectionKey: "definition",
-      action: "update", actor: "llm", reviewedPaperIds: [P], passDVersion: PASS_D_VERSION,
+      action: "update", actor: "llm", reviewedPaperIds: [P], passDVersion: ENRICH_PROMPT_VERSION,
     });
 
     const data = await loadStatusData(db);
@@ -210,7 +210,7 @@ describe("loadStatusData 대기열 카운트", () => {
     // 검토(기준선)가 노트보다 먼저 — 그 검토는 노트를 본 적이 없다.
     await db.insert(entityRevisions).values({
       entityKind: "method", entityId: m.id, sectionKey: "definition", action: "update", actor: "llm",
-      reviewedPaperIds: [P], passDVersion: PASS_D_VERSION, createdAt: new Date("2026-08-10T00:00:00Z"),
+      reviewedPaperIds: [P], passDVersion: ENRICH_PROMPT_VERSION, createdAt: new Date("2026-08-10T00:00:00Z"),
     });
     await db.insert(paperNotes).values({
       paperId: P, sections: {}, signals: {}, contextSnapshot: {}, model: "m", promptVersion: "t",
@@ -319,8 +319,8 @@ describe("loadStatusData 대기열 카운트", () => {
     const db = await createTestDb();
     const [m] = await db.insert(methods).values({ name: "m1", slug: "m1" }).returning();
     await db.insert(entityRevisions).values([
-      { entityKind: "method", entityId: m.id, sectionKey: "definition", action: "create", actor: "llm", passDVersion: PASS_D_VERSION },
-      { entityKind: "method", entityId: m.id, sectionKey: "definition", action: "no_change", actor: "llm", passDVersion: PASS_D_VERSION },
+      { entityKind: "method", entityId: m.id, sectionKey: "definition", action: "create", actor: "llm", passDVersion: ENRICH_PROMPT_VERSION },
+      { entityKind: "method", entityId: m.id, sectionKey: "definition", action: "no_change", actor: "llm", passDVersion: ENRICH_PROMPT_VERSION },
       { entityKind: "method", entityId: m.id, sectionKey: "usage", action: "user_edit", actor: "user", passDVersion: null },
     ]);
     await db.insert(classifyInbox).values([

@@ -67,7 +67,7 @@ function byCodeUnit(a: string, b: string): number {
  * sourcePaperId → 제목. FK가 onDelete set null이라 id가 남아 있으면 논문도 있다 — 못 찾는 경우는
  * 정상 경로에 없고, 제목 컬럼이 nullable일 뿐이다. null 제목엔 자리 문구를 준다: 소비처 계약에서
  * `sourcePaperTitle: null`은 "촉발 논문이 없다"는 뜻이라, 제목 없는 논문까지 null로 내리면 두 사실이
- * 화면에서 구분되지 않는다(문구는 inbox-client 등 기존 화면과 같은 "(제목 없음)").
+ * 화면에서 구분되지 않는다(문구는 journey-queue-client 등 기존 화면과 같은 "(제목 없음)").
  */
 async function paperTitles(db: Db, ids: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();

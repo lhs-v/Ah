@@ -20,9 +20,9 @@ export type BackfillLinkQuotesResult = {
   noLink: number; // 링크 없음(수동 삭제·merged 개념 등)
 };
 
-/** payload quotes → 저장 값. 백필은 파서(parsePassBOutput)를 거치지 않는 유일한 쓰기 경로라
+/** payload quotes → 저장 값. 백필은 파서(parseSuggestOutput)를 거치지 않는 유일한 쓰기 경로라
  *  비문자열 원소를 여기서 직접 걸러야 한다. 걸러서 비면 null = **쓰지 않음** — []를 쓰면 coalesce가
- *  non-null로 보고 그 링크만 PASS_B_VERSION 재실행 복구가 영구히 막힌다(approve-suggestion.ts
+ *  non-null로 보고 그 링크만 SUGGEST_PROMPT_VERSION 재실행 복구가 영구히 막힌다(approve-suggestion.ts
  *  quotesOf와 같은 null 의미론: null=저장 전, []를 만들지 않는다). */
 function normalizeQuotes(quotes: unknown): string[] | null {
   if (!Array.isArray(quotes)) return null;

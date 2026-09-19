@@ -44,7 +44,7 @@ describe("buildAuthorPrompt", () => {
     expect(p).toContain("잠긴 절(definition)은 출력에 넣지 마라");
     expect(p).toContain('"usage": {"text": string, "reason": string} | "no_change"');
     expect(p).not.toContain('"definition": {"text"');
-    // 절 질문 표 = PASS_D_SECTION_LABELS.author 단일 원천.
+    // 절 질문 표 = ENRICH_SECTION_LABELS.author 단일 원천.
     expect(p).toContain("누구인가(소속·직위·연구 분야·경력");
     // 규율·스키마.
     for (const s of ["공개 학술 프로필 범위", "연락처·가족·건강·주소·나이·사생활", "추측 URL 금지", "출처 유형", "한국어", "영어 고유명사"]) expect(p).toContain(s);
