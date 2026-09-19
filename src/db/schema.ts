@@ -1,6 +1,12 @@
 import { sql } from "drizzle-orm";
 import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision, unique, index, type AnyPgColumn } from "drizzle-orm/pg-core";
 
+/** 메타데이터 해소 경로(인박스 여정 스펙 §3.2·§4.B) — metadata 스텝이 papers.meta_source에 기록한다.
+ *  arxiv_id = findArxivId 직접 경로(무음) · title_match = guessTitle 제목 검색 경로(도착 확인 카드 대상)
+ *  · manual = 사람이 준 arXiv ID 힌트 경로. null = 확인 불필요(구 데이터·중복 흡수). */
+export const META_SOURCES = ["arxiv_id", "title_match", "manual"] as const;
+export type MetaSource = (typeof META_SOURCES)[number];
+
 export const papers = pgTable("papers", {
   id: uuid("id").primaryKey().defaultRandom(),
   // kind = 출처만: uploaded(사용자 업로드) | external(자동 수집 — 코퍼스 시드, add 제안 승인분).
@@ -72,6 +78,17 @@ export const papers = pgTable("papers", {
   //   null=자동(큐 미지정) / pinned=주력(큐 상단 고정) / later=나중에(큐 하단 보관).
   //   "새로 도착" 단은 별도 상태가 아니라 mapStatus='pending_entry'(도착 라운지)를 큐가 흡수한 것.
   queueState: text("queue_state", { enum: ["later", "pinned"] }),
+  // ── 인박스 여정(2026-09-19 스펙 §3.2) — 새 표 없이 이 컬럼 4개가 단계를 만든다 ──────────
+  //   단계 규칙은 src/journey/stage.ts getJourneyStage 한 곳(여기 주석은 뜻만 적는다).
+  //   meta_source = 서지가 어느 경로로 붙었나. 'title_match'만 사람에게 묻는다(오매칭 위험 경로).
+  metaSource: text("meta_source", { enum: META_SOURCES }),
+  //   도착 확인 카드 [맞음]/[다른 논문] 처리 시각. null ∧ meta_source='title_match' = confirm_meta 단계.
+  metaConfirmedAt: timestamp("meta_confirmed_at"),
+  //   분류 카드 [확인]/[건너뛰기] 처리 시각. null ∧ status='ready' = classify 단계.
+  //   이 시각이 찍히는 트랜잭션이 map_status='active' 입장도 겸한다(§3.3 — T3 소유).
+  triageConfirmedAt: timestamp("triage_confirmed_at"),
+  //   분류 카드의 "왜 보는가" 한 줄(선택) — 사람 소유 텍스트. 300자 상한은 API 검증(T3)이고 DB 제약 아님.
+  whyNote: text("why_note"),
 });
 
 // 변경 소식(§9 소비자, 07-18) — 주간 수확이 조용히 덮어쓰던 변화의 사실 로그(재계산 불가한
@@ -81,10 +98,14 @@ export const paperEvents = pgTable("paper_events", {
   paperId: uuid("paper_id")
     .notNull()
     .references(() => papers.id, { onDelete: "cascade" }),
-  kind: text("kind", { enum: ["venue_change", "citation_surge", "rank_change"] }).notNull(),
+  // 'absorbed_duplicate'는 중복 흡수 알림(여정 §4/D3 — payload {uploadedAt, via}). text enum이라 DDL 없음.
+  kind: text("kind", { enum: ["venue_change", "citation_surge", "rank_change", "absorbed_duplicate"] }).notNull(),
   title: text("title").notNull(), // 홈 소식 한 줄 문구(완성문 — 화면은 그대로 표시)
   detail: jsonb("detail"), // {from,to,delta…} 원자료 — 문구 재구성 아님, 진단용
   createdAt: timestamp("created_at").notNull().defaultNow(),
+  // 홈 흡수 알림 [닫기] 시각(§6.3 — POST /api/papers/[id]/events/ack). null = 아직 안 닫음.
+  // venue_change류 소식은 이 칸을 쓰지 않는다(그쪽은 닫기 UI가 없다).
+  acknowledgedAt: timestamp("acknowledged_at"),
 });
 
 // venue 정본 테이블(§9) — 모든 채널(S2 publicationVenue·ai-conferences)이 여기로 수렴.
@@ -845,7 +866,8 @@ export const paperNotes = pgTable("paper_notes", {
   // 노트 옆에 두는 것이 맞다(별도 테이블은 과함). nullable인 이유는 두 가지 상태를 같은 칸으로 표현하기 때문:
   //   null = 아직 B가 처리 안 함(신규 노트) 또는 Pass A 재실행으로 무효화됨(ingestPassA가 null로 리셋 —
   //   노트가 바뀌면 그 노트에 대한 B 결과도 낡은 것이다). → B 대상 판정은 `passBVersion !== PASS_B_VERSION` 하나로 끝난다.
-  passBVersion: text("pass_b_version"),
+  //   (0048에서 물리 컬럼만 suggest_version으로 rename했다 — TS 심볼 passBVersion은 T7까지 유지.)
+  passBVersion: text("suggest_version"),
   sourceHash: text("source_hash").notNull(), // fullText sha256 — 원문 변경 무효화
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(), // 재생성 추적(H-2 설계 노트) — Pass A upsert가 갱신
@@ -881,6 +903,19 @@ export const CODEX_MODELS = ["gpt-6-astra", "gpt-5.6-sol", "gpt-5.5"] as const;
 export type CodexModel = (typeof CODEX_MODELS)[number];
 export const CODEX_DEFAULT_MODEL: CodexModel = "gpt-6-astra";
 
+/** suggest 단계가 세는 classify_inbox kind 3종(여정 §3.1 표 4행) — NOTE_CHANNELS의 inboxKind 셋과
+ *  같은 집합이되 `note_area_suggest`는 제외한다(area 채널은 사이클 2에서 표와 함께 정리 — §3.2).
+ *  schema가 note-channels.ts를 import할 수 없어(그쪽이 이 파일을 import한다 — 순환) 리터럴을 둔다.
+ *  어긋나면 suggest 단계가 한 채널을 통째로 못 세므로 tests/journey/stage.test.ts에 동기 트립와이어를 둔다. */
+export const JOURNEY_SUGGEST_KINDS = ["note_task_link", "note_concept_link", "note_benchmark_link"] as const;
+export type JourneySuggestKind = (typeof JOURNEY_SUGGEST_KINDS)[number];
+
+/** 노트 러너 데몬(§7) — pg_try_advisory_lock 키 · LISTEN/NOTIFY 채널 이름 · NOTIFY 유실 대비 안전망
+ *  폴링 주기. 러너(T9)·NOTIFY 발신(T8 정책 resume·ingest 큐)이 전부 이 세 값을 import한다. */
+export const NOTE_RUNNER_LOCK_KEY = 7101;
+export const NOTE_RUNNER_CHANNEL = "note_runner";
+export const NOTE_RUNNER_SAFETY_POLL_MS = 30_000;
+
 // ── F-2 노트 러너 정책 — OS 스케줄은 고정 틱, "무엇을 할지"는 이 한 행이 정한다(웹에서 편집) ──
 // 단일 행: id는 항상 'default'(싱글턴 — upsert로만 갱신).
 export const noteRunPolicy = pgTable("note_run_policy", {
@@ -910,12 +945,24 @@ export const noteRunPolicy = pgTable("note_run_policy", {
   codexModel: text("codex_model"),
   runNowRequested: boolean("run_now_requested").notNull().default(false), // 웹 "지금 실행" — 창 무시 1회
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  // ── 한도 일시정지(§8 · D10 — blocked ≠ failed) ──────────────────────────
+  // paused_reason "limit:<provider>". non-null이면 데몬은 다른 논문을 시도하지 않고 resume·run_now만
+  // 기다린다(paper_ready는 백로그에 남을 뿐). **자동 백오프·자동 재개 없음** — 재개는 /status 버튼.
+  pausedReason: text("paused_reason"),
+  pausedAt: timestamp("paused_at"),
+  // 공급자가 알려준 한도 재설정 시각. 추출 못 하면 null(지어내지 않는다 — §8.1). 화면 표시 전용.
+  resetAt: timestamp("reset_at"),
 });
 
 // ── §10 운영 자동화 — 잡 실행 이력 ────────────────────────────────────────────
 // 주간 러너·개별 스텝의 실행 사실 기록(§6.5 ④ 예외 아님 — 재계산 불가한 사실).
 // 상태 탭 신선도 판정(잡별 마지막 성공)과 이력 20의 단일 원천.
 // job = weekly(전체) | 개별 스텝(cwc·github·conferences·s2·authors·rebuild·judge·evolution).
+/** 잡 회차 종결 어휘(여정 §3.2·§8) — ok=무예외 완료 · failed=예외 · blocked=한도로 멈춤(실패 아님)
+ *  · aborted=데몬 기동 시 발견한 좌초 기록(finished_at null)의 종결. */
+export const JOB_RUN_STATUSES = ["ok", "failed", "blocked", "aborted"] as const;
+export type JobRunStatus = (typeof JOB_RUN_STATUSES)[number];
+
 export const jobRuns = pgTable("job_runs", {
   id: uuid("id").primaryKey().defaultRandom(),
   job: text("job", {
@@ -925,6 +972,11 @@ export const jobRuns = pgTable("job_runs", {
   finishedAt: timestamp("finished_at"), // 미완(진행 중·크래시)이면 null
   ok: boolean("ok").notNull().default(false), // 무예외 완료 = true. 신선도는 ok=true만 센다.
   summary: jsonb("summary").$type<Record<string, unknown>>().notNull().default({}), // 수확 카운트·에러 메시지
+  // 회차 종결 상태(§3.2·§8). 기존 `ok` boolean과 **동기**로 기록한다 — 생산 지점은 recordRun 한 곳
+  // (ok→'ok', throw→'failed')이고 blocked(한도 일시정지·T8)·aborted(기동 시 좌초 종결·T9)는 러너가 쓴다.
+  // 기본 'ok'인 이유는 과거 행 백필이다(신규 행은 recordRun이 종료 시 덮어쓴다 — 진행 중 행은
+  // status가 아니라 finished_at null로 식별한다). `ok`는 소비자가 다 옮길 때까지 유지(§13 이월).
+  status: text("status", { enum: JOB_RUN_STATUSES }).notNull().default("ok"),
 }, (t) => [
   // 신선도/이력 조회는 (job, startedAt desc) — 잡별 최근 성공을 빠르게.
   index("job_runs_job_started_idx").on(t.job, t.startedAt),
