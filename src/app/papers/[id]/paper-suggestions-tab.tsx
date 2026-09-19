@@ -5,8 +5,8 @@
 // 전역 /inbox와 **동일** NoteSuggestionCard·동일 /api/classify를 재사용해
 // 파편화 0(한 곳 승인이 양쪽에서 즉시 소멸). 데이터는 paper-suggestions-data.loadPaperSuggestions.
 import { useState } from "react";
-import { NoteSuggestionCard } from "@/app/inbox/inbox-client";
-import type { NoteSuggestionRow } from "@/app/inbox/inbox-data";
+import { NoteSuggestionCard } from "./note-suggestion-card";
+import type { NoteSuggestionRow } from "./paper-suggestions-data";
 
 function SectionHeader({ title, count }: { title: string; count: number }) {
   return (

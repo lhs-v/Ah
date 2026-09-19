@@ -7,8 +7,16 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { classifyInbox } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { NOTE_CHANNELS } from "@/notes/note-channels";
-import type { NoteSuggestionRow } from "@/app/inbox/inbox-data"; // 동일 타입 재사용(원천 일치)
 import { attachSimilarConcepts } from "@/notes/attach-similar-concepts"; // E-1: /inbox와 같은 공통 헬퍼(중복 구현 금지)
+
+// 구 app/inbox/inbox-data.ts에서 이관(그 파일은 여정 큐로 대체되며 삭제). 이 타입의 소비자는
+// 이제 허브 "제안" 탭 한 곳뿐이라 여기(생산자)가 선언을 갖는다.
+// (이 타입과 아래 로더는 T5가 탭 본문을 여정 suggest 카드로 대체하면서 함께 지운다 — D-T4-1.)
+export type NoteSuggestionRow = {
+  id: string; paperId: string; paperTitle: string | null;
+  slug: string; reason: string; quotes: string[]; isNew: boolean;
+  similar?: { slug: string; name: string }[]; // note_concept_link에만 채움
+};
 
 export type PaperSuggestions = {
   taskLinks: NoteSuggestionRow[];

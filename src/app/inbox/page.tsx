@@ -1,16 +1,24 @@
 import { db } from "@/db/client";
-import { loadInboxData } from "./inbox-data";
-import InboxClient from "./inbox-client";
-import { filterInboxPayloadForPaper } from "./inbox-filter";
+import { loadJourneyQueue } from "@/journey/queue";
+import { loadJourneyCardData } from "@/journey/card-data";
+import { resolveJourneyView, focusedPaperId } from "./journey-view";
+import JourneyQueueClient from "./journey-queue-client";
 
-// 통합 트리아지 /inbox (E-4 Task 1): 5섹션을 두 그룹으로 — 운영·코퍼스 처리(미매핑 태스크 ·
-// 진화 제안 · 재개 대기) 다음에 개인 연구 작업(미분류 논문 · 정리 노트 제안). 렌더 순서가 곧 이 순서다(P2).
-// SSR로 초기 상태 1방 로드 → 클라 컴포넌트가 optimistic 처리(승인·거부·재개는 기존 API).
+// /inbox = 여정 큐(스펙 §6.1) — "카드 종류별 목록"이 아니라 "아직 안 끝난 논문 목록"(D1).
+// 서버는 목록 1방 + **카드 1편분**만 읽는다(펼친 행 또는 한 편 모드의 그 논문 — journey-view.ts).
 export const dynamic = "force-dynamic";
 
-export default async function InboxPage(props: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
-  const initial = await loadInboxData(db);
+export default async function InboxPage(props: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const searchParams = props.searchParams ? await props.searchParams : {};
-  const paper = typeof searchParams.paper === "string" ? searchParams.paper : null;
-  return <InboxClient initial={filterInboxPayloadForPaper(initial, paper)} filteredPaperId={paper} />;
+  const one = (v: string | string[] | undefined) => (typeof v === "string" ? v : null);
+  const queue = await loadJourneyQueue(db);
+  const view = resolveJourneyView(
+    { paper: one(searchParams.paper), mode: one(searchParams.mode), expand: one(searchParams.expand) },
+    queue.items,
+  );
+  const targetId = focusedPaperId(view);
+  const card = targetId ? await loadJourneyCardData(db, targetId) : null;
+  return <JourneyQueueClient view={view} queue={queue} card={card} />;
 }

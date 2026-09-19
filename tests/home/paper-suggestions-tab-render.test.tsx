@@ -10,7 +10,7 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import PaperSuggestionsTab from "@/app/papers/[id]/paper-suggestions-tab";
-import type { NoteSuggestionRow } from "@/app/inbox/inbox-data";
+import type { NoteSuggestionRow } from "@/app/papers/[id]/paper-suggestions-data";
 
 const benchRow: NoteSuggestionRow = {
   id: "s-1", paperId: "p-1", paperTitle: null,
