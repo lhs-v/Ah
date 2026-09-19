@@ -20,6 +20,7 @@ import { nodeRadiusByCitations } from "@/graph/force-config";
 import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants"; // 클라 안전 상수(§9 — DB 계층 무의존)
 import { buildVenueCard } from "@/insights/venue-card";
 import { loadProgress } from "@/viewer/reading-store";
+import { GRAPH_MODE_COPY, type GraphMode } from "@/graph/mode-copy";
 import { authorLabel } from "@/graph/authors-format";
 import { LineageCard } from "./lineage-card";
 import { VenueDetailCard, VenueSimpleCard } from "./venue-card";
@@ -826,7 +827,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   // ── 모드 4종(§1.6 Task 9): 계보(기본)·군집·행위자·개념 ──
   //   비계보 모드는 사전 배치(actor/conceptLayout 순수 함수·cluster는 API)로 고정 좌표를 낸다.
   //   전환 시 800ms cubic-out lerp(modeTransitionRef)로 현 좌표→목표 좌표 보간, 진행 중 상호작용 잠금.
-  const [mode, setMode] = useState<"geneology" | "cluster" | "actor" | "concept" | "venue">("geneology");
+  const [mode, setMode] = useState<GraphMode>("geneology");
   const modeRef = useRef(mode); // 키 핸들러 등 이벤트 클로저에서 최신 모드 참조(스테일 방지)
   modeRef.current = mode;
 
@@ -1898,7 +1899,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       >
         {/* [1] 모드 세그먼트(§1.6 Task 9): 계보·군집·행위자·개념. 전환 시 800ms lerp·상호작용 잠금. */}
         <div style={{ display: "flex", gap: 4 }}>
-          {([["geneology", "계보"], ["cluster", "군집"], ["actor", "행위자"], ["concept", "개념"], ["venue", "출처"]] as const).map(([m, label]) => (
+          {(["geneology", "cluster", "actor", "concept", "venue"] as const).map((m) => (
             <button
               key={m}
               onClick={() => { if (m !== mode) { markPointer(); setMode(m); } }}
@@ -1909,9 +1910,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
                 color: mode === m ? "var(--accent-teal)" : btn.color,
               }}
             >
-              {label}
+              {GRAPH_MODE_COPY[m].label}
             </button>
           ))}
+        </div>
+        <div style={{ marginTop: 5, fontSize: 11, lineHeight: 1.35, color: "var(--muted)" }}>
+          {GRAPH_MODE_COPY[mode].description}
         </div>
 
         <div style={groupDivider} />
@@ -2099,7 +2103,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         <LegendPanel mode={mode} areas={legendAreas} venueFieldColor={venueFieldColor} />
         {/* 하단 힌트(§6): muted 9px 한 줄. 상호작용 관례 요약. (G 계보만·shift 비교·깊이는 폐지 — 07-16~17) */}
         <div style={{ marginTop: 6, fontSize: 11, color: "var(--muted)", lineHeight: 1.4 }}>
-          클릭 <span style={{ color: C.anc }}>점화</span> · 재클릭/배경/Esc 해제 · 카드 목록 호버 = 지도 강조
+          클릭 <span style={{ color: C.anc }}>점화</span> · 재클릭/배경/Esc 해제 · 카드 호버 = 지도 강조 · 허브 열기 = 읽기 화면
         </div>
       </div>
 

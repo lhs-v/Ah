@@ -1,0 +1,9 @@
+export type GraphMode = "geneology" | "cluster" | "actor" | "concept" | "venue";
+
+export const GRAPH_MODE_COPY: Record<GraphMode, { label: string; description: string }> = {
+  geneology: { label: "계보", description: "직접 인용 관계: 이 논문이 인용한 논문과 이 논문을 인용한 논문" },
+  cluster: { label: "군집", description: "유사도 기반 근접성: 직접 인용하지 않아도 주제가 가까운 논문" },
+  actor: { label: "행위자", description: "저자·기관을 중심으로 본 연구 연결" },
+  concept: { label: "개념", description: "공유하는 방법·개념을 중심으로 본 연구 연결" },
+  venue: { label: "출처", description: "학회·저널별 코퍼스 분포와 논문 흐름" },
+};
