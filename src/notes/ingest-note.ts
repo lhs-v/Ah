@@ -8,7 +8,7 @@ import type { Db } from "@/db/client";
 import { parsePassAOutput, parsePassBOutput, SUMMARY_KEY, type NoteProposal, type NoteSections } from "./types";
 import { verifyAnchors } from "./verify-anchors";
 import { PASS_A_VERSION, PASS_B_VERSION } from "./prompts";
-import { KIND_OF, NOTE_CHANNELS, NOTE_INBOX_KINDS, linkTargetIdBySlug, linkedEntitySlugs } from "./note-channels";
+import { NOTE_CHANNELS, NOTE_INBOX_KINDS, type NoteLinkInboxKind, linkTargetIdBySlug, linkedEntitySlugs } from "./note-channels";
 
 export function sourceHashOf(fullText: string | null): string {
   return createHash("sha256").update(fullText ?? "").digest("hex").slice(0, 32);
@@ -60,12 +60,15 @@ export async function ingestPassA(
  *  깨지 않으려 여기서 재수출한다 — 값은 한 벌이다. */
 export { KIND_OF, NOTE_INBOX_KINDS } from "./note-channels";
 
-/** Pass B 인입 결과. deposited=인박스 적립 건수(발명·area 제안). autoApplied=기존 어휘 즉시 링크 건수(§5f #1).
+/** Pass B 인입 결과. deposited=인박스 적립 건수(발명 제안 — T6에서 area 제안이 빠져 링크 3채널뿐이다).
+ *  autoApplied=기존 어휘 즉시 링크 건수(§5f #1).
  *  skippedUnknown=isNew=false인데 slug 미존재라 드롭된 건수(task+concept+benchmark 합산) — 승인해도 실패하는 무효
  *  제안이라 인박스에 넣지 않지만, 신호가 조용히 사라지지 않게 러너 로그로 가시화한다.
  *  skippedRejected=재상정 가드(§5d)에 걸려 자동 적용을 건너뛴 건수 — 사람이 거절했거나 이미 인박스에
- *  pending으로 대기 중인 (paperId, kind, slug)는 자동 적용도 우회하면 안 된다(거절 기억 우회 차단). */
-export type IngestPassBResult = { deposited: number; autoApplied: number; skippedUnknown: number; skippedRejected: number };
+ *  pending으로 대기 중인 (paperId, kind, slug)는 자동 적용도 우회하면 안 된다(거절 기억 우회 차단).
+ *  droppedOverCap=새 개념·새 벤치마크 상한(SUGGEST_NEW_CAP)에 걸려 파서가 버린 제안 수(인박스 여정 §5) —
+ *  이 숫자는 **파서 층**의 것이라 dedup 강등·미존재 드롭과 섞이지 않는다(LLM 출력의 과잉만 센다). */
+export type IngestPassBResult = { deposited: number; autoApplied: number; skippedUnknown: number; skippedRejected: number; droppedOverCap: number };
 
 /** 인박스 적립 + 기존 어휘 자동 링크(§5f #1). 재상정 가드: (paperId, kind, slug) 기존 rejected/pending 존재 시
  *  스킵 — 이 가드는 인박스 적립뿐 아니라 자동 적용에도 동일하게 적용된다(거절을 자동 적용이 무시하면 안 됨).
@@ -91,9 +94,11 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
   let autoApplied = 0;
   let skippedUnknown = 0;
   let skippedRejected = 0;
-  // 인박스 적립 후보 — area 제안이 맨 앞, 이어서 채널 순서(NOTE_CHANNELS — 구 3벌 루프의 배치 순서 그대로).
-  const candidates: Array<{ kind: (typeof NOTE_INBOX_KINDS)[number]; p: NoteProposal }> =
-    out.areaSuggest ? [{ kind: KIND_OF.area, p: out.areaSuggest }] : [];
+  // 인박스 적립 후보 — 채널 순서(NOTE_CHANNELS: task → concept → benchmark). T6(§5)에서 area 제안이
+  // 폐지돼 이 배열은 빈 값에서 출발한다(구 코드는 구 area 제안 필드를 맨 앞에 넣었다). 원소 타입을
+  // NoteLinkInboxKind로 좁힌 것이 그 폐지의 **타입 층 못** 이다 — note_area_suggest를 다시 밀어 넣는
+  // 코드는 tsc에서 빨개진다. kind enum·표·표시 경로는 무접촉(사이클 2에서 정리 — 스펙 §0·§13).
+  const candidates: Array<{ kind: NoteLinkInboxKind; p: NoteProposal }> = [];
   // 채널 루프(E-Task 2 — 구 task/concept/benchmark 동형 루프 3벌의 공통 1벌). 채널별 차이(dedup 게이트
   // 유무·규칙, active 필터 유무, 링크 insert의 컬럼)는 전부 기술자 필드다(note-channels.ts 머리주석).
   for (const ch of NOTE_CHANNELS) {
@@ -142,5 +147,5 @@ export async function ingestPassB(db: Db, paperId: string, raw: string): Promise
     n++;
   }
   await db.update(paperNotes).set({ passBVersion: PASS_B_VERSION }).where(eq(paperNotes.paperId, paperId));
-  return { deposited: n, autoApplied, skippedUnknown, skippedRejected };
+  return { deposited: n, autoApplied, skippedUnknown, skippedRejected, droppedOverCap: out.droppedOverCap };
 }

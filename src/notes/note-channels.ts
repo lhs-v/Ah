@@ -29,8 +29,8 @@
  *   ① SystemPackage 키(context-package linkedTaskSlugs류)·프롬프트 어휘.
  *   ② EntityKind 축 — 스텁도 entityKind는 기존 3종을 빌려야 했다(새 엔티티 kind는 E-Task 1 축 확장 선행).
  *   ③ **화면 표시 배선** — app/inbox/inbox-data.ts의 kind별 필터→명명 필드 배선(notePending.filter
- *      (r.kind === "note_task_link")→noteTaskLinks류 + InboxPayload 키)과 app/papers/[id]/
- *      paper-suggestions-data.ts의 동형 배선(taskLinks류 + PaperSuggestions 키). 비교식이 enum
+ *      (r.kind === "note_task_link")→noteTaskLinks류 + InboxPayload 키)과 src/journey/card-data.ts의
+ *      kind별 묶음(groups) 배선. 비교식이 enum
  *      **부분집합** 리터럴이라 kind가 늘어도 어떤 식도 빨개지지 않는다 — 채널 +1을 여기서 빠뜨리면
  *      카드는 적립되는데 /inbox·허브 탭 어디에도 안 뜨고, nav 뱃지(ops/status-data.ts
  *      loadOpsQueueCounts — note_area_suggest만 제외하는 notInArray)는 그 보이지 않는 카드를 세는
@@ -57,7 +57,14 @@ import type { NoteProposal, PassBOutput } from "./types";
 /** note_* 인박스 kind 4종 — 단일 원천(SSOT). 적립은 ingestPassB, 노출은 H-2a부터 갈린다:
  *  classify GET(4섹션)은 전량 제외 · status-data(nav 뱃지)는 note_area_suggest만 제외(link 3종은 포함)
  *  · inbox-data는 link 3종을 별도 쿼리로 노출(area_suggest는 §5e에 따라 제외).
- *  (E-Task 2에서 ingest-note.ts → 여기로 이사 — 채널 축의 집이 이 모듈이다. ingest-note가 재수출한다.) */
+ *  (E-Task 2에서 ingest-note.ts → 여기로 이사 — 채널 축의 집이 이 모듈이다. ingest-note가 재수출한다.)
+ *
+ *  ⚠ 인박스 여정 T6(§5)에서 `note_area_suggest`의 **생산이 끊겼다**(ingestPassB의 적립 경로 삭제·프롬프트
+ *  area 제안 출력 제거). 그런데 kind는 이 목록에 **남는다**: 이 배열의 남은 쓰임이 "논문 삭제 청소 집합"
+ *  (corpus/delete-paper.ts)과 "거절 피드 조회 집합"(context-package.ts)이라, 여기서 빼면 삭제 논문의 area
+ *  카드가 고아 행으로 남고 과거 거절 기억이 프롬프트 피드에서 사라진다. (구 /inbox의 표시 제외 집합
+ *  용도는 여정 큐 전환에서 그 화면과 함께 없어졌다.) 표·enum·표시 경로 정리는
+ *  사이클 2 몫이다(스펙 §0·§13 — "생산·표시만 끊고 표·소비자 무접촉"). */
 export const NOTE_INBOX_KINDS = ["note_area_suggest", "note_task_link", "note_concept_link", "note_benchmark_link"] as const;
 
 /** kind별 이름 접근자 — 값의 단일 원천은 NOTE_INBOX_KINDS. 승인분 백필(corpus/backfill-link-quotes.ts)이

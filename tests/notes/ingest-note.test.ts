@@ -69,11 +69,12 @@ describe("ingest-note", () => {
 
   it("ingestPassB: 제안을 인박스에 적립하고, rejected 동일 제안은 재상정 가드로 스킵", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    await db.insert(classifyInbox).values({ kind: "note_area_suggest", status: "rejected", payload: { paperId: p.id, slug: "vision" } });
+    // 구 버전은 이 자리를 note_area_suggest로 셨다 — area 제안은 T6에서 폐지됐으므로 링크 채널로 옮긴다
+    // (가드 자체는 채널 무관 로직이다: (paperId, kind, slug) 대조).
+    await db.insert(classifyInbox).values({ kind: "note_concept_link", status: "rejected", payload: { paperId: p.id, slug: "vision" } });
     const raw = JSON.stringify({
-      areaSuggest: { slug: "vision", reason: "재상정 시도", quotes: ["x"] }, // 거절된 것 — 스킵돼야
+      conceptLinks: [{ slug: "vision", reason: "재상정 시도", quotes: ["x"], isNew: true }], // 거절된 것 — 스킵돼야
       taskLinks: [{ slug: "language-modelling", reason: "LM task", quotes: ["language model"], isNew: true }],
-      conceptLinks: [],
     });
     const res = await ingestPassB(db, p.id, raw);
     expect(res.deposited).toBe(1); // taskLink 1건만 적립
@@ -102,11 +103,44 @@ describe("ingest-note", () => {
 
   it("ingestPassB: 같은 pending 제안이 이미 있으면 중복 적립하지 않는다", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    const raw = JSON.stringify({ areaSuggest: { slug: "lm", reason: "r", quotes: ["q"] }, taskLinks: [], conceptLinks: [] });
+    const raw = JSON.stringify({ taskLinks: [{ slug: "lm", reason: "r", quotes: ["q"], isNew: true }], conceptLinks: [] });
     await ingestPassB(db, p.id, raw);
     await ingestPassB(db, p.id, raw);
     const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
     expect(pend).toHaveLength(1);
+  });
+
+  // T6(§5) — area 제안 폐지. 생산만 끊는다: classify_inbox kind enum도, 표시·승인 경로도 손대지 않았으므로
+  // 과거에 적립된 note_area_suggest 행은 그대로 살아 있다. 여기서 검사하는 것은 "이제 더 안 만든다"뿐이다.
+  it("ingestPassB: 구 프롬프트 출력의 areaSuggest가 와도 area 카드를 적립하지 않는다", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const raw = JSON.stringify({
+      areaSuggest: { slug: "lm", reason: "구 출력", quotes: ["q"] },
+      taskLinks: [], conceptLinks: [], benchmarkLinks: [],
+    });
+    const res = await ingestPassB(db, p.id, raw);
+    expect(res.deposited).toBe(0);
+    const rows = await db.select().from(classifyInbox);
+    expect(rows).toHaveLength(0); // note_area_suggest 행이 아예 안 생긴다
+  });
+
+  it("ingestPassB: 상한 초과 드롭 수(droppedOverCap)를 결과로 전달한다", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const raw = JSON.stringify({
+      taskLinks: [],
+      conceptLinks: [
+        { slug: "new-c1", reason: "r", quotes: ["q"], isNew: true },
+        { slug: "new-c2", reason: "r", quotes: ["q"], isNew: true },
+        { slug: "new-c3", reason: "r", quotes: ["q"], isNew: true },
+        { slug: "new-c4", reason: "r", quotes: ["q"], isNew: true }, // 상한 초과 — 파서가 자른다
+      ],
+      benchmarkLinks: [],
+    });
+    const res = await ingestPassB(db, p.id, raw);
+    expect(res.droppedOverCap).toBe(1);
+    expect(res.deposited).toBe(3); // 상한 안쪽 3건만 인박스에 닿는다
+    const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
+    expect(pend.map((r) => (r.payload as { slug: string }).slug)).toEqual(["new-c1", "new-c2", "new-c3"]);
   });
 
   // 카운터는 채널 합산이다(IngestPassBResult 도크 — task+concept+benchmark) — 공통 루프가 채널을

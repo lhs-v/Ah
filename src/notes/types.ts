@@ -10,6 +10,14 @@ import type { EntityKind, SectionKey } from "@/classify/entity-description";
 // BENCHMARK_LINK_KIND_SET이 Record<K, true>로 다시 세운다(kind가 늘거나 줄면 tsc가 거기서 빨개진다).
 import type { benchmarks } from "@/db/schema";
 
+/** 새 엔티티(isNew) 제안의 논문당 채널별 상한(인박스 여정 §5) — **여기가 단일 원천**이다(R1).
+ *  schema에 두지 않는 이유는 위 헤더의 클라이언트 번들 규율이다: 이 파일은 "use client" 컴포넌트의
+ *  import 그래프에 있어 `@/db/schema`를 **값으로** 끌어오면 drizzle이 브라우저 번들에 따라 들어간다
+ *  (SectionKey가 SECTION_KEYS를 타입으로만 무는 것과 같은 규율). 이 숫자를 읽는 곳은 둘 — 상한을 실제로
+ *  자르는 parsePassBOutput(이 파일)과 LLM에게 그 숫자를 말하는 프롬프트(prompts.ts가 "./types"에서 읽는다).
+ *  거울·typeof 핀은 두지 않는다: 값이 한 곳뿐이면 어긋날 자리도 없다. */
+export const SUGGEST_NEW_CAP = 3 as const;
+
 // group(H-1e C+D): 11섹션을 4개 서사 단계로 묶는다(왜→무엇·어떻게→결과→평가). 순수 상수라 재생성 불요.
 //   note-view가 그룹 경계에 헤더를 넣고 목차를 그룹으로 접는다.
 export const NOTE_SECTIONS = [
@@ -70,7 +78,9 @@ export type PassAOutput = { summary: NoteSummary; sections: NoteSections; signal
 export type NoteProposal = { slug: string; reason: string; quotes: string[]; isNew?: boolean };
 // benchmarkLinks(벤치마크 엔티티 Task 4·h1-6): conceptLinks와 완전 동형 채널 — 같은 NoteProposal·같은
 // toProposal 근거 판정(quotes 없어도 reason이면 생존). 구 출력(h1-5 이전)엔 키가 없어 []로 착지.
-export type PassBOutput = { areaSuggest: NoteProposal | null; taskLinks: NoteProposal[]; conceptLinks: NoteProposal[]; benchmarkLinks: NoteProposal[] };
+// droppedOverCap(인박스 여정 §5·T6): 상한에 걸려 버린 isNew 제안 수(개념+벤치마크 합산). 구 area 제안
+// 필드는 h1-7에서 폐지됐다 — 구 출력의 그 키는 조용히 무시한다(파싱 실패로 만들면 구 노트 재파싱이 죽는다).
+export type PassBOutput = { taskLinks: NoteProposal[]; conceptLinks: NoteProposal[]; benchmarkLinks: NoteProposal[]; droppedOverCap: number };
 
 const EMPTY_SECTION: NoteSection = { md: "", anchors: [], status: "na" };
 
@@ -159,10 +169,37 @@ function toProposal(v: unknown): NoteProposal | null {
   return { slug: p.slug.trim(), reason, quotes, isNew: p.isNew === true };
 }
 
+/** 새 엔티티(isNew:true) 제안을 **출력 순서대로** SUGGEST_NEW_CAP개까지만 남기고, 버린 수를 함께 준다.
+ *  isNew:false는 세지도 자르지도 않는다 — 그쪽은 발명이 아니라 기존 어휘 자동 링크 경로이고(§5f #1),
+ *  상한의 목적은 한 논문이 개념·벤치마크 목록을 부풀리는 것을 막는 것이다(스펙 §5). 순서를 보존하는 것이
+ *  계약의 절반이다: LLM은 중요한 것부터 쓰므로 앞에서 남기는 것이 "가장 중요한 3개"에 가장 가깝다. */
+function capNewProposals(proposals: NoteProposal[]): { kept: NoteProposal[]; dropped: number } {
+  const kept: NoteProposal[] = [];
+  let newKept = 0;
+  let dropped = 0;
+  for (const p of proposals) {
+    if (p.isNew !== true) { kept.push(p); continue; }
+    if (newKept >= SUGGEST_NEW_CAP) { dropped++; continue; }
+    newKept++;
+    kept.push(p);
+  }
+  return { kept, dropped };
+}
+
 export function parsePassBOutput(raw: string): PassBOutput {
-  const j = extractJson(raw) as { areaSuggest?: unknown; taskLinks?: unknown; conceptLinks?: unknown; benchmarkLinks?: unknown };
+  const j = extractJson(raw) as { taskLinks?: unknown; conceptLinks?: unknown; benchmarkLinks?: unknown };
   const arr = (v: unknown) => (Array.isArray(v) ? v.map(toProposal).filter((x): x is NoteProposal => x !== null) : []);
-  return { areaSuggest: toProposal(j.areaSuggest), taskLinks: arr(j.taskLinks), conceptLinks: arr(j.conceptLinks), benchmarkLinks: arr(j.benchmarkLinks) };
+  // 상한은 **근거 판정(toProposal) 뒤**에 건다 — 근거 없어 버려질 제안이 상한 칸을 먹으면 멀쩡한 제안이
+  // 대신 잘린다. taskLinks엔 상한이 없다(스펙 §5는 개념·벤치마크만 든다 — 태스크는 CWC 분류축이라
+  // 어휘 발명 압력이 다르고, 신규 태스크는 인박스 승인에서 사람이 한 번 더 막는다).
+  const concepts = capNewProposals(arr(j.conceptLinks));
+  const benchmarksCapped = capNewProposals(arr(j.benchmarkLinks));
+  return {
+    taskLinks: arr(j.taskLinks),
+    conceptLinks: concepts.kept,
+    benchmarkLinks: benchmarksCapped.kept,
+    droppedOverCap: concepts.dropped + benchmarksCapped.dropped,
+  };
 }
 
 // ── Pass D(개념·분야 절 보강) 출력 ────────────────────────────────────────────

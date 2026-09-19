@@ -107,14 +107,14 @@ describe("notes/types", () => {
 
   it("parsePassBOutput: 제안 배열을 파싱하고 빈 근거는 걸러낸다", () => {
     const raw = JSON.stringify({
-      areaSuggest: { slug: "lm", reason: "LLM 사전학습", quotes: ["language model pretraining"] },
+      areaSuggest: { slug: "lm", reason: "LLM 사전학습", quotes: ["language model pretraining"] }, // 구 키 — 무시된다(T6·§5)
       taskLinks: [{ slug: "language-modelling", reason: "", quotes: [] }],
       conceptLinks: [{ slug: "scaling-law", isNew: false, reason: "핵심 주제", quotes: ["scaling laws"] }],
     });
     const out = parsePassBOutput(raw);
-    expect(out.areaSuggest?.slug).toBe("lm");
     expect(out.taskLinks).toHaveLength(0); // 근거 없는 제안은 버린다(블랙박스 금지)
     expect(out.conceptLinks[0].slug).toBe("scaling-law");
+    expect(out.droppedOverCap).toBe(0);
   });
 
   // 벤치마크 채널(벤치마크 엔티티 Task 4·h1-6) — conceptLinks와 완전 동형: 같은 toProposal 판정이라
