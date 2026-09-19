@@ -8,8 +8,8 @@
  */
 import { NextResponse } from "next/server";
 import { db } from "@/db/client";
-import { loadOrInitPolicy, updatePolicy, resumePolicy } from "@/notes/policy-store";
-import { validatePolicyPatch, isResumeRequest } from "./logic";
+import { loadOrInitPolicy, resumePolicy } from "@/notes/policy-store";
+import { validatePolicyPatch, isResumeRequest, applyPolicyPatch } from "./logic";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +24,7 @@ export async function POST(req: Request) {
   if (isResumeRequest(body)) return NextResponse.json(await resumePolicy(db));
   const result = validatePolicyPatch(body);
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
-  const policy = await updatePolicy(db, result.patch);
+  // 저장 + 러너 깨우기(§7.8 — runNowRequested면 NOTIFY run_now)는 logic.applyPolicyPatch 한 자리.
+  const policy = await applyPolicyPatch(db, result.patch);
   return NextResponse.json(policy);
 }

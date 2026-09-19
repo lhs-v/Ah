@@ -1,6 +1,7 @@
-import { eq, asc, and, lte } from "drizzle-orm";
+import { eq, asc, and, lte, inArray } from "drizzle-orm";
 import { ingestJobs, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { notifyNoteRunner } from "@/notes/notify";
 import { steps } from "./steps";
 
 // "wiki"는 S-Task B2(08-22)로 레지스트리에서 제거 — ingestJobs.step enum에는 남아 있어(과거 행
@@ -40,7 +41,13 @@ export async function resetStaleJobs(db: Db): Promise<void> {
   await db.update(ingestJobs).set({ status: "pending" }).where(eq(ingestJobs.status, "running"));
 }
 
-export async function runNextJob(db: Db, registry: StepRegistry = steps): Promise<boolean> {
+/**
+ * 큐 바깥으로 나가는 부수효과(지금은 러너 깨우기 하나)는 주입한다 — 실 NOTIFY는 테스트에서
+ * 수신자가 없어 관찰할 수 없고, 관찰하고 싶은 것은 "언제 부르는가"라는 조건이다.
+ */
+export type QueueDeps = { notify?: (db: Db, payload: string) => Promise<void> };
+
+export async function runNextJob(db: Db, registry: StepRegistry = steps, deps: QueueDeps = {}): Promise<boolean> {
   const [job] = await db
     .select()
     .from(ingestJobs)
@@ -73,6 +80,7 @@ export async function runNextJob(db: Db, registry: StepRegistry = steps): Promis
   try {
     await run(db, job.paperId);
     await db.update(ingestJobs).set({ status: "done" }).where(eq(ingestJobs.id, job.id));
+    await notifyPaperReady(db, job.paperId, deps.notify ?? notifyNoteRunner);
   } catch (e) {
     // 에러 메시지가 저장 불가 문자(NUL)나 거대한 실패 쿼리 파라미터(본문 전체)를 담을 수 있다 —
     // 기록 UPDATE 자체가 실패하면 잡이 running 좀비로 남으므로 정화·절단한다 (NUL PDF 실측 사고).
@@ -102,4 +110,28 @@ export async function runNextJob(db: Db, registry: StepRegistry = steps): Promis
     }
   }
   return true;
+}
+
+/**
+ * 파이프라인 완료 알림(T9 §7.8) — 이 논문에 pending·running 잡이 하나도 없을 때만 한 번.
+ * 스텝마다 보내면 논문 한 편이 여덟 번 깨우고(그때마다 선별 질의가 돈다), 아예 안 보내면 러너의
+ * 30초 안전망까지 기다린다. 웹 서버는 여기서도 LLM을 부르지 않는다 — NOTIFY 한 줄이 전부다.
+ *
+ * 실패는 삼킨다: 깨우기는 최선 노력이고 유실은 안전망이 덮는다. 여기서 던지면 **이미 done으로
+ * 닫은** 잡이 catch로 흘러 재시도·failed로 뒤집힌다(부수효과가 본 일을 무르는 최악의 모양).
+ */
+async function notifyPaperReady(
+  db: Db, paperId: string, notify: (db: Db, payload: string) => Promise<void>,
+): Promise<void> {
+  const rest = await db
+    .select({ id: ingestJobs.id })
+    .from(ingestJobs)
+    .where(and(eq(ingestJobs.paperId, paperId), inArray(ingestJobs.status, ["pending", "running"])))
+    .limit(1);
+  if (rest.length > 0) return;
+  try {
+    await notify(db, `paper_ready:${paperId}`);
+  } catch (e) {
+    console.error("[queue] paper_ready NOTIFY 실패(러너의 30초 안전망이 덮는다)", e);
+  }
 }

@@ -3,7 +3,9 @@
  *   route.ts는 얇은 HTTP 어댑터만 — 검증은 여기 순수 함수.
  */
 import { CODEX_MODELS, LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
-import type { PolicyPatch } from "@/notes/policy-store";
+import type { Db } from "@/db/client";
+import { updatePolicy, type PolicyPatch, type StoredPolicy } from "@/notes/policy-store";
+import { notifyNoteRunner } from "@/notes/notify";
 
 export type ValidatePolicyPatchResult = { ok: true; patch: PolicyPatch } | { ok: false; error: string };
 
@@ -132,4 +134,29 @@ export function validatePolicyPatch(body: unknown): ValidatePolicyPatchResult {
     return { ok: false, error: "갱신할 필드가 없습니다" };
   }
   return { ok: true, patch };
+}
+
+/**
+ * 검증 통과한 patch를 **적용**한다 — 저장 + 러너 깨우기(T9 §7.8).
+ *
+ * route.ts가 아니라 여기 있는 이유: "지금 실행이 무엇을 남기는가"는 데몬과의 계약이고, route는
+ * import만으로 Next 런타임을 끌고 오는 파일이라 테스트가 못 닿는다(검증을 이 파일로 뺀 것과 같은 이유).
+ * notify는 주입 가능 — 실 NOTIFY는 테스트에 수신자가 없다.
+ *
+ * 재개(§8.4)의 NOTIFY는 여기가 아니라 `resumePolicy`(policy-store) 안에 있다 — 3컬럼 내리기와
+ * 신호가 한 동작이라 갈라 두면 한쪽만 도는 경로가 생긴다. 즉 "정책 변경이 러너에 무엇을 보내는가"는
+ * 이 함수(run_now)와 resumePolicy(resume) 둘뿐이고, 둘 다 자기 동작과 같은 자리에 산다.
+ */
+export async function applyPolicyPatch(
+  db: Db,
+  patch: PolicyPatch,
+  deps: { notify?: (db: Db, payload: string) => Promise<void> } = {},
+): Promise<StoredPolicy> {
+  const saved = await updatePolicy(db, patch);
+  if (patch.runNowRequested === true) {
+    const notify = deps.notify ?? notifyNoteRunner;
+    // 실패를 삼키는 근거: 플래그는 이미 DB에 남았고 데몬은 30초 안전망에서 그것도 읽는다(§7.4).
+    try { await notify(db, "run_now"); } catch (e) { console.error("[policy] run_now NOTIFY 실패(플래그는 남는다)", e); }
+  }
+  return saved;
 }
