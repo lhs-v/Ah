@@ -65,6 +65,6 @@ describe("AuthorRefreshButton", () => {
     const locked = render(state, 1);
     expect(locked).toContain("잠긴 절 1개는 갱신되지 않습니다");
     expect(locked).toContain(">프로필 갱신 요청<");
-    expect(locked).toContain("npm run notes:run -- --pass v --verify-limit 1");
+    expect(locked).toContain("npm run notes:run -- --stage verify --verify-limit 1");
   });
 });

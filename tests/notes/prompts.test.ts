@@ -137,8 +137,8 @@ describe("prompts", () => {
   });
 });
 
-// buildSectionsDigest — Pass B 입력 요약(섹션별 첫 200자). 러너가 Pass A 직후 만들던 것을 순수 함수로
-// 뽑아, `--pass b`(저장된 노트로 B만 재실행)가 **같은 함수**를 쓰게 한다. 아래 테스트는 그 산출 형식을
+// buildSectionsDigest — 연결 제안 입력 요약(섹션별 첫 200자). 러너가 정리 노트 직후 만들던 것을 순수 함수로
+// 뽑아, `--stage suggest`(저장된 노트로 suggest만 재실행)가 **같은 함수**를 쓰게 한다. 아래 테스트는 그 산출 형식을
 // 문자열로 못박아, 분리 이전 러너 코드와 바이트 동일함을 회귀로 지킨다.
 describe("buildSectionsDigest", () => {
   const sec = (md: string, status: "ok" | "insufficient" | "na" = "ok") => ({ md, anchors: [], status });

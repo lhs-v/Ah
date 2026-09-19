@@ -58,7 +58,7 @@ export type NoteRunSummary = {
   /** 논문 큐(A·B) */
   targets: number; done: number; failed: number;
   targetsA: number; targetsB: number; doneA: number; doneB: number;
-  /** Pass B 인입 결과 */
+  /** 연결 제안 인입 결과 */
   deposited: number; autoApplied: number; skippedRejected: number; skippedUnknown: number;
   /** 개념·분야 큐(D) — `EnrichTally`를 그대로 펼친 것(notes/run-enrich.ts) */
   targetsD: number; doneD: number; failedD: number;
@@ -151,10 +151,10 @@ export function summarizeRun(summary: Record<string, unknown>): string {
   pick("promoted", "승격");
   pick("judged", "판정");
   pick("steps", "스텝");
-  // 노트 러너는 한 회차에 네 큐를 돈다(both) — 합계만 보이면 어느 큐가 밀렸는지 이력에서 못 읽는다.
-  // 나열은 큐 순서(A→B→V→D) 그대로.
-  pick("doneA", "Pass A");
-  pick("doneB", "Pass B");
+  // 노트 러너는 한 회차에 네 큐를 돈다(all) — 합계만 보이면 어느 큐가 밀렸는지 이력에서 못 읽는다.
+  // 나열은 큐 순서(note→suggest→verify→enrich) 그대로.
+  pick("doneA", "정리 노트");
+  pick("doneB", "연결 제안");
   // 공급자 이중화(§6) — "누가 이 회차를 돌렸나·폴백이 몇 번 났나". 세 값이 한 사실의 세 면이라
   // pick 세 줄로 흩지 않고 한 묶음("claude 3·codex 1·폴백 1")으로 붙인다. 0 칸을 빼는 규율은
   // 다른 칸과 같다 — 단일 공급자로만 도는 보통 회차는 "claude 12" 한 조각만 는다.
@@ -165,20 +165,20 @@ export function summarizeRun(summary: Record<string, unknown>): string {
     .filter(([k]) => typeof summary[k] === "number" && (summary[k] as number) > 0)
     .map(([k, label]) => `${label} ${summary[k] as number}`);
   if (llmParts.length > 0) parts.push(llmParts.join("·"));
-  pick("doneV", "Pass V"); // V 큐(신규 벤치마크 제안 검증) — 착지한 종수(검증 라인 V-Task 5)
+  pick("doneV", "검증"); // V 큐(신규 벤치마크 제안 검증) — 착지한 종수(검증 라인 V-Task 5)
   // 저자 검증기(저자 스펙 §4.6) — doneV에 합산되지만 판정 종류가 벤치마크와 달라 칸을 가른다(단위가
   // 다른 숫자는 갈라 둔다 규율). 벤치마크만 도는 회차는 전부 0이라 줄이 안 바뀐다(0 칸은 안 싣는다).
   pick("vProfiled", "저자 프로필");
   pick("vCorrected", "저자 교정");
   pick("vAmbiguous", "저자 모호");
   pick("vPromoted", "기관 승격"); // 기관 검증기(기관 스펙 §5.5) — judge의 pick("promoted","승격")(:147)과 키·라벨 분리
-  pick("doneD", "Pass D");
+  pick("doneD", "절 보강");
   pick("failed", "실패"); // 논문(A·B) 실패. 지금은 notes 잡만 이 키를 남긴다.
-  pick("failedV", "Pass V 실패");
+  pick("failedV", "검증 실패");
   // 파싱 실패는 실패(failedV)와 뜻이 다르지만(카드 pending 유지·재선정) 이력에는 떠야 한다 —
   // 전량 파싱 실패 회차가 '완료'로 남으면 재선정 루프(다음 회차 같은 대상 재호출)가 숨는다.
-  pick("vUnparsed", "Pass V 파싱실패");
-  pick("failedD", "Pass D 실패");
+  pick("vUnparsed", "검증 파싱실패");
+  pick("failedD", "절 보강 실패");
   pick("dSectionSumMismatch", "⚠ 절 집계 불일치"); // 도달 불가여야 정상 — 보이면 인입이 절을 흘린 것
   pick("value", "결과"); // authors 등 숫자 원반환은 recordRun이 {value:N}으로 감싼다.
   const unrecognized = (summary as Partial<RebuildRunSummary>).unrecognizedStyle;

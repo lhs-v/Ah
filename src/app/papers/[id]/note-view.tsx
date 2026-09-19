@@ -33,9 +33,9 @@ export default function NoteView({ title, sections, model, effort, createdAt }: 
         </p>
         <NoteCopyButton markdown={noteToMarkdown(title, sections)} />
       </div>
-      {/* method 칩(구 H-1e J) 07-24 제거: signals.methods는 미승인 Pass A 날것 신호라, 확정처럼 노출하면
+      {/* method 칩(구 H-1e J) 07-24 제거: signals.methods는 미승인 정리 노트 날것 신호라, 확정처럼 노출하면
           "판단 계층=제안→승인"(스펙 §0) 2단계 분류를 우회한다(사용자 지적). methods는 화면 칩이 아니라
-          Pass B 입력·향후 개념층으로만 흐른다. note.signals는 DB에 그대로 보존(표시만 내림). */}
+          연결 제안 입력·향후 개념층으로만 흐른다. note.signals는 DB에 그대로 보존(표시만 내림). */}
       {/* 리드 요약(h1-4 A): "이게 무슨 논문인가"를 최상단에. 좌측 금색 accent 바 + 약간 큰 글씨.
           앵커 칩(_summary 키 → 금색)으로 근거 원문 점프. 구 노트는 summary=null이라 이 블록이 통째로 빠진다. */}
       {summary && (

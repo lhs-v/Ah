@@ -20,7 +20,7 @@ const RAW_A = JSON.stringify({
 });
 
 describe("loadSuggestInput", () => {
-  // 🔴 이 테스트가 "--pass b가 저장된 노트에서 재구성한 입력 == 러너가 Pass A 직후 만드는 입력"을 못박는다.
+  // 🔴 이 테스트가 "--stage suggest가 저장된 노트에서 재구성한 입력 == 러너가 Pass A 직후 만드는 입력"을 못박는다.
   //    양쪽이 같은 buildSectionsDigest를 쓰되, 저장 왕복(jsonb)이 md/status를 건드리지 않음을 실제로 확인한다.
   it("저장된 노트에서 재구성한 digest·signals가 Pass A 직후 산출과 동일하다", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready", fullText: "we study scaling laws." }).returning();

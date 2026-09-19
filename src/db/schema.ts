@@ -922,15 +922,15 @@ export const noteRunPolicy = pgTable("note_run_policy", {
   id: text("id").primaryKey().default("default"),
   enabled: boolean("enabled").notNull().default(true),
   limitPerRun: integer("limit_per_run").notNull().default(10), // 회당 편수(구독 한도 1차 방어·§4b)
-  // 회당 개념·분야 수(Pass D). 논문 예산과 **별개 숫자**다 — 단위가 다르고(논문 vs 개념·분야)
+  // 회당 개념·분야 수(enrich). 논문 예산과 **별개 숫자**다 — 단위가 다르고(논문 vs 개념·분야)
   // 논문 1편은 claude -p 2회, 개념 1종은 1회라 한 숫자로 합치면 회당 호출 수 예측이 깨진다(설계 §8).
-  // 기본 **0 = 끔**: 이 컬럼이 생기는 순간 예약 러너(both)가 Pass D를 포함하게 되는데, 사람이 산출을
+  // 기본 **0 = 끔**: 이 컬럼이 생기는 순간 예약 러너(all)가 enrich를 포함하게 되는데, 사람이 산출을
   // 한 번도 보기 전에 배치가 먼저 도는 것을 막는다. /status에서 올려야 실제로 돈다.
   enrichLimitPerRun: integer("enrich_limit_per_run").notNull().default(0),
   // 회당 검증 수(V 큐 — 신규 벤치마크 제안 자동 검증, 검증 라인 설계 §3). **세 번째 별개 숫자**인
   // 이유도 같다 — 단위가 논문도 개념도 아닌 "제안 slug 1종"이고 1종 = claude -p 1회(WebSearch)라
   // 한 숫자로 합치면 회당 호출 수 예측이 깨진다.
-  // 기본 **0 = 끔**(enrich 동형): 이 컬럼이 생기는 순간 예약 러너(both)가 V 큐를 포함하게 되는데,
+  // 기본 **0 = 끔**(enrich 동형): 이 컬럼이 생기는 순간 예약 러너(all)가 V 큐를 포함하게 되는데,
   // 사람이 산출을 한 번도 검수하기 전에 배치가 먼저 도는 것을 막는다. /status에서 올려야 실제로 돈다.
   verifyLimitPerRun: integer("verify_limit_per_run").notNull().default(0),
   windowStartHour: integer("window_start_hour").notNull().default(0), // 로컬 시(포함)

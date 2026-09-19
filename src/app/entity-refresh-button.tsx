@@ -75,7 +75,7 @@ export function EntityRefreshButton(props: { kind: RefreshKind; entityId: string
         <span style={{ fontSize: 12, color: "var(--muted)" }}>잠긴 절 {lockedSectionCount}개는 갱신되지 않습니다(links·소속은 갱신)</span>
       )}
       <span style={{ fontSize: 11, color: "var(--muted)" }}>
-        {RUNNER_TIMING_NOTE}. 즉시 원하면 <code>npm run notes:run -- --pass v --verify-limit 1</code>
+        {RUNNER_TIMING_NOTE}. 즉시 원하면 <code>npm run notes:run -- --stage verify --verify-limit 1</code>
       </span>
       {msg && <span style={{ fontSize: 12, color: "var(--muted)" }}>{msg}</span>}
     </div>

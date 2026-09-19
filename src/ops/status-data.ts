@@ -38,7 +38,7 @@ export type StatusQueue = {
   // 한쪽만 `notesPending`이면 나중에 어느 pass인지 헷갈려 다시 합쳐지는 압력이 생긴다.
   notesPendingA: number; // H-5: 본문 → 노트 대기(selectNoteTargets 재사용 — 새 술어 아님)
   notesPendingB: number; // 노트 → 분류 제안 대기(selectSuggestTargets 재사용 — 새 술어 아님)
-  // 개념·분야 절 보강 대기(Pass D — selectEnrichTargets 재사용). 단위가 논문이 아니라 개념·분야다.
+  // 개념·분야 절 보강 대기(enrich — selectEnrichTargets 재사용). 단위가 논문이 아니라 개념·분야다.
   // 정책의 enrichLimitPerRun이 0(기본=끔)이어도 이 숫자는 그대로 보여야 한다 — 백로그가 안 보이면
   // 사용자가 켤 판단의 근거를 못 얻는다. 두 값은 서로 다른 질문에 답한다("회당 몇 종" vs "몇 종 밀렸나").
   notesPendingD: number;

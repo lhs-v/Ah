@@ -38,8 +38,8 @@ export const DEFAULT_POLICY: NoteRunPolicy = {
   enabled: true,
   limitPerRun: 10,
   /**
-   * Pass D 기본값이 **0(끔)**인 이유. 예약 러너와 /status "지금 실행"은 `--pass`를 넘기지 않아
-   * both이고, both는 이제 D를 포함한다. 스케줄 간격이 1시간이라 기본값이 5면 사람이 Pass D 산출을
+   * 절 보강 기본값이 **0(끔)**인 이유. 예약 러너와 /status "지금 실행"은 `--stage`를 넘기지 않아
+   * all이고, all은 이제 enrich를 포함한다. 스케줄 간격이 1시간이라 기본값이 5면 사람이 절 보강 산출을
    * **한 번도 보기 전에** 하루 120회 호출이 나간다. 사용자가 산출을 확인한 뒤 /status에서 올린다.
    * (그래서 API도 0을 **허용**한다 — 올린 뒤 다시 끌 수 없으면 그 판단이 일방통행이 된다.)
    */

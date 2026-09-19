@@ -267,7 +267,7 @@ describe("loadStatusData 대기열 카운트", () => {
 
     const data = await loadStatusData(db);
     expect(data.queue.authorVerifyPending).toBe(1); // ready만 — few(2편)·checked(마커 섰음) 제외
-    expect(data.queue.notesPendingD).toBe(0); // author kind는 Pass D 큐에 안 들어간다(ENRICH_SCHEDULE on_demand — §11 (1) 짝 단언)
+    expect(data.queue.notesPendingD).toBe(0); // author kind는 절 보강 큐에 안 들어간다(ENRICH_SCHEDULE on_demand — §11 (1) 짝 단언)
   });
 
   // 기관 사이클 §9 — V 큐 **셋째** 검증기(institution)의 백로그. 저자 카드와 달리 한 숫자로 저장하지
@@ -308,7 +308,7 @@ describe("loadStatusData 대기열 카운트", () => {
     const data = await loadStatusData(db);
     // 승격 2(attempts 3 제외·rule 제외 — **표기 수 단위**, D4) · 프로필 1(gdm만 — tiny는 2편·absorbed는 흡수)
     expect(data.queue.institutionVerifyPending).toEqual({ promote: 2, profile: 1 });
-    expect(data.queue.notesPendingD).toBe(0); // institution kind도 Pass D 큐 밖(ENRICH_SCHEDULE on_demand — §9 짝 단언)
+    expect(data.queue.notesPendingD).toBe(0); // institution kind도 절 보강 큐 밖(ENRICH_SCHEDULE on_demand — §9 짝 단언)
   });
 
   // S-Task A4(G1 편입) — ARCHITECTURE §4 🟡의 성장 축 두 개를 사람 기억에서 화면으로.

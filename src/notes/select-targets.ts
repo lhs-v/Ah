@@ -65,12 +65,12 @@ export async function selectSuggestTargets(db: Db, limit: number): Promise<NoteT
   return rank(rows.filter((r) => r.noteId != null && r.suggestVersion !== SUGGEST_PROMPT_VERSION), limit);
 }
 
-/** 한 회차가 실제로 손댈 대상 — 러너의 세 루프(A 큐 = A→B, B 큐 = B만, D 큐 = 보강)에 그대로 먹인다. */
+/** 한 회차가 실제로 손댈 대상 — 러너의 세 루프(A 큐 = note→suggest, B 큐 = suggest만, D 큐 = 보강)에 그대로 먹인다. */
 export type ModeTargets = { aTargets: NoteTarget[]; bTargets: NoteTarget[]; dTargets: EnrichTarget[] };
 
 /**
  * 실행 모드별 대상 선정 — 예산 규칙과 겹침 제외를 여기 한 곳에 모은다(러너에 분기를 흩뿌리지 않는다).
- *   a = A 큐만 · b = B 큐만 · d = D 큐만 · both(기본·예약 러너) = **세 큐 모두**, A→B→D 순서.
+ *   note = A 큐만 · suggest = B 큐만 · enrich = D 큐만 · all(기본·예약 러너) = **세 큐 모두**, note→suggest→enrich 순서.
  *
  * 논문 예산: limit은 "그 회차에 손대는 논문 총수"다. A를 먼저 채우고 **남은 만큼만** B를 가져온다
  *   (A가 limit을 다 쓰면 B는 0편). 큐마다 limit을 따로 적용하면 한 회차의 `claude -p` 호출 수가
@@ -94,19 +94,19 @@ export type ModeTargets = { aTargets: NoteTarget[]; bTargets: NoteTarget[]; dTar
 export async function selectTargetsForMode(
   db: Db, mode: StageMode, limit: number, enrichLimit: number,
 ): Promise<ModeTargets> {
-  // v = V 큐(신규 벤치마크 제안 검증) 전용 모드. 이 함수의 소관은 A·B·D 큐뿐이라 전부 빈손으로
-  // 돌려준다 — mode v로 불려도 대상 0으로 무해해야 한다(예산이 mode v에서 paperLimit=enrichLimit=0
+  // verify = V 큐(신규 벤치마크 제안 검증) 전용 모드. 이 함수의 소관은 A·B·D 큐뿐이라 전부 빈손으로
+  // 돌려준다 — mode verify로 불려도 대상 0으로 무해해야 한다(예산이 mode verify에서 paperLimit=enrichLimit=0
   // 이라 아래로 흘러도 결과는 같지만, 그 불변식을 run-budget에 기대지 않고 여기서 명시한다).
   // V 큐 선별·배선은 src/verify/run-verify.ts의 몫(검증 라인 플랜 V-Task 5가 채운다).
-  if (mode === "v") return { aTargets: [], bTargets: [], dTargets: [] };
+  if (mode === "verify") return { aTargets: [], bTargets: [], dTargets: [] };
 
-  const dTargets = mode === "a" || mode === "b" || enrichLimit <= 0
+  const dTargets = mode === "note" || mode === "suggest" || enrichLimit <= 0
     ? []
     : await selectEnrichTargets(db, enrichLimit);
 
-  if (mode === "a") return { aTargets: await selectNoteTargets(db, limit), bTargets: [], dTargets };
-  if (mode === "b") return { aTargets: [], bTargets: await selectSuggestTargets(db, limit), dTargets };
-  if (mode === "d") return { aTargets: [], bTargets: [], dTargets };
+  if (mode === "note") return { aTargets: await selectNoteTargets(db, limit), bTargets: [], dTargets };
+  if (mode === "suggest") return { aTargets: [], bTargets: await selectSuggestTargets(db, limit), dTargets };
+  if (mode === "enrich") return { aTargets: [], bTargets: [], dTargets };
 
   const aTargets = await selectNoteTargets(db, limit);
   const remaining = limit - aTargets.length;

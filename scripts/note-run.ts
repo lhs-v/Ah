@@ -1,33 +1,33 @@
 /**
  * H-1 노트 러너 — dev 서버 없이 tsx로 직접 실행. note→suggest를 논문당 연속 실행(§0), 그 뒤 V(검증)·D.
  * 실행: `npm run notes:run`(정책 기본값) · `npm run notes:run -- --limit 5` · `-- --paper <id>`
- *   · `-- --model sonnet` · `-- --effort high` · `-- --pass a|b|d|v|both` · `-- --enrich-limit 3`
+ *   · `-- --model sonnet` · `-- --effort high` · `-- --stage note|suggest|enrich|verify|all` · `-- --enrich-limit 3`
  *   · `-- --verify-limit 3` · `-- --provider claude|codex` · `-- --no-fallback`
  *
- * --pass(기본 both): pass마다 비용이 달라 따로 돌릴 수 있어야 한다.
- *   both = **네 큐 모두**(A 큐 = 논문당 A→B 연속, 남은 논문 예산으로 B 큐 = B만, 각자 별개 예산으로
- *          V 큐(신규 벤치마크 제안 검증)·D 큐). 순서는 A→B → V → D(검증 라인 설계 §3).
- *   a = A 큐만(논문당 A만) · b = B 큐만 — **Pass A를 부르지 않고** 저장된 노트(sections·signals)로 B만.
- *   d = D 큐만(개념·분야 절 보강 — 논문을 건드리지 않는다).
- *   v = V 큐만(신규 벤치마크 제안 자동 검증 — 논문을 건드리지 않는다. 검증 라인 설계 §3).
- *   b가 필요한 이유: Pass B 프롬프트를 고쳤을 때 본문 전량을 다시 넣는 비싼 A까지 재생성하면
- *   검증 통과한 앵커를 버리게 된다. B의 입력은 이미 DB에 있으므로 그 노트로 B만 다시 돌린다.
- *   both이 네 큐를 다 도는 이유: 예약 작업과 /status '지금 실행'은 --pass를 넘기지 않으므로(=both)
- *   both이 A 큐만 보면 B·V·D 백로그를 사람이 손으로 쳐야만 비울 수 있다(예약이 반쪽이 된다).
+ * --stage(기본 all): 단계마다 비용이 달라 따로 돌릴 수 있어야 한다.
+ *   all = **네 큐 모두**(A 큐 = 논문당 note→suggest 연속, 남은 논문 예산으로 B 큐 = suggest만, 각자 별개 예산으로
+ *          V 큐(신규 벤치마크 제안 검증)·D 큐). 순서는 note→suggest → verify → enrich(검증 라인 설계 §3).
+ *   note = A 큐만(논문당 note만) · suggest = B 큐만 — **정리 노트를 부르지 않고** 저장된 노트(sections·signals)로 suggest만.
+ *   enrich = D 큐만(개념·분야 절 보강 — 논문을 건드리지 않는다).
+ *   verify = V 큐만(신규 벤치마크 제안 자동 검증 — 논문을 건드리지 않는다. 검증 라인 설계 §3).
+ *   suggest가 필요한 이유: 연결 제안 프롬프트를 고쳤을 때 본문 전량을 다시 넣는 비싼 정리 노트까지 재생성하면
+ *   검증 통과한 앵커를 버리게 된다. suggest의 입력은 이미 DB에 있으므로 그 노트로 suggest만 다시 돌린다.
+ *   all이 네 큐를 다 도는 이유: 예약 작업과 /status '지금 실행'은 --stage를 넘기지 않으므로(=all)
+ *   all이 A 큐만 보면 B·V·D 백로그를 사람이 손으로 쳐야만 비울 수 있다(예약이 반쪽이 된다).
  *   대상 배분·회차 예산·겹침 제외는 selectTargetsForMode 한 곳에서 판단한다(select-targets.ts —
  *   단, V 큐 선별·배선은 runVerify(src/verify/run-verify.ts)의 몫이다).
  *
  * 예산이 **셋**이다(논문 1편 = claude -p 2회, 개념·분야 1종 = 1회, 검증 대상 1종 = 1회 — 한 숫자로
  * 합치면 회당 호출 수 예측이 깨진다. 설계 §8·검증 라인 설계 §3). 해석 규칙은 run-budget.ts의
  * resolveRunBudget 한 곳에 있다:
- *   --limit N        논문 예산. **`--pass d`에서는 개념 예산, `--pass v`에서는 검증 예산**이다(그
- *                    모드엔 논문 큐가 없다). 그래서 `npm run notes:run -- --pass v --limit 1`은
- *                    **검증 정확히 1종**을 돈다(`--pass d --limit 1`의 개념 1종과 같은 문법).
- *   --enrich-limit N 개념 예산(명시). `--pass d`에서 --limit과 함께 오면 이쪽이 이긴다.
- *   --verify-limit N 검증 예산(명시). `--pass v`에서 --limit과 함께 오면 이쪽이 이긴다.
- *   --paper <id>     논문 1편 지정 → 개념·검증 예산 0. `--pass d`·`--pass v`와 함께 쓰면 throw(단위가 다르다).
+ *   --limit N        논문 예산. **`--stage enrich`에서는 개념 예산, `--stage verify`에서는 검증 예산**이다(그
+ *                    모드엔 논문 큐가 없다). 그래서 `npm run notes:run -- --stage verify --limit 1`은
+ *                    **검증 정확히 1종**을 돈다(`--stage enrich --limit 1`의 개념 1종과 같은 문법).
+ *   --enrich-limit N 개념 예산(명시). `--stage enrich`에서 --limit과 함께 오면 이쪽이 이긴다.
+ *   --verify-limit N 검증 예산(명시). `--stage verify`에서 --limit과 함께 오면 이쪽이 이긴다.
+ *   --paper <id>     논문 1편 지정 → 개념·검증 예산 0. `--stage enrich`·`--stage verify`와 함께 쓰면 throw(단위가 다르다).
  * 정책의 enrichLimitPerRun·verifyLimitPerRun 기본값은 **0(끔)**이라, 인자 없이 도는 예약 러너는
- * Pass D·V 큐를 돌리지 않는다 — 사용자가 /status에서 올려야 켜진다(산출을 한 번도 보기 전에 배치가
+ * enrich·verify 큐를 돌리지 않는다 — 사용자가 /status에서 올려야 켜진다(산출을 한 번도 보기 전에 배치가
  * 먼저 달리지 않게).
  * 모델(§4b): 기본 = 정책 model(null이면 claude CLI 기본=Opus). 한도 압박 시 --model sonnet 폴백.
  * effort: 기본 = 정책 effort(null이면 --effort 미전달 = CLI 기본). low|medium|high|xhigh|max.
@@ -183,7 +183,7 @@ function primaryFailureReason(e: unknown): string {
 
 /** 모든 패스의 LLM 호출 — 정책 공급자 + 폴백(설계 §5). `callLlm(prompt, allowedTools): string` 계약은
  *  그대로라 검증기·run-enrich·ingest 쪽은 이 교체를 모른다.
- *  allowedTools(Task 5): Pass D benchmark 종의 WebSearch — 값은 run-enrich의 enrichAllowedTools가
+ *  allowedTools(Task 5): enrich benchmark 종의 WebSearch — 값은 run-enrich의 enrichAllowedTools가
  *  판단해 callLlm으로 넘어오고, 여기는 통과시킬 뿐이다(러너에 판단을 두면 테스트가 못 본다.
  *  공급자별 번역(codex `--search`)도 llm-provider.ts의 몫). */
 function callProvider(prompt: string, opts: RunOpts, allowedTools?: readonly string[]): string {
@@ -240,12 +240,12 @@ type RunOpts = {
   model: string | null; codexModel: string | null; effort: string | null;
 };
 
-/** Pass A — 본문 전량 투입 → 노트 저장(비싼 쪽). 반환값이 곧 Pass B 입력이라 `both`는 그대로 이어 쓴다.
- *  요약은 buildSectionsDigest로 만든다 — `--pass b`가 저장된 노트에서 복원할 때와 같은 함수(입력 동일 보장). */
+/** 정리 노트 — 본문 전량 투입 → 노트 저장(비싼 쪽). 반환값이 곧 연결 제안 입력이라 `all`은 그대로 이어 쓴다.
+ *  요약은 buildSectionsDigest로 만든다 — `--stage suggest`가 저장된 노트에서 복원할 때와 같은 함수(입력 동일 보장). */
 async function runNote(db: Db, p: PaperRow, opts: RunOpts): Promise<SuggestInput> {
   const fact = await buildFactPackage(db, p.id);
   const context = buildPaperContext({ pages: p.pages, fullText: p.fullText });
-  log(`Pass A: ${p.title}`);
+  log(`정리 노트: ${p.title}`);
   const rawA = callProvider(buildNotePrompt({ title: p.title ?? "(무제)", context, fact }), opts);
   const system = await buildSystemPackage(db, p.id);
   await ingestNote(db, p.id, rawA, {
@@ -261,11 +261,11 @@ async function runNote(db: Db, p: PaperRow, opts: RunOpts): Promise<SuggestInput
   return { signals: a.signals, sectionsDigest: buildSectionsDigest(a.sections) };
 }
 
-/** Pass B — 노트 요약+신호로 분류 제안(싼 쪽). 체계 목록은 여기서 다시 읽는다: `--pass b`엔 A가 없고,
- *  `both`에서도 A 직후와 값이 같다(A는 tasks/methods/inbox를 건드리지 않는다) — 쿼리 1회 비용으로 pass 독립. */
+/** 연결 제안 — 노트 요약+신호로 분류 제안(싼 쪽). 체계 목록은 여기서 다시 읽는다: `--stage suggest`엔 정리 노트가 없고,
+ *  `all`에서도 정리 노트 직후와 값이 같다(정리 노트는 tasks/methods/inbox를 건드리지 않는다) — 쿼리 1회 비용으로 단계 독립. */
 async function runSuggest(db: Db, p: PaperRow, input: SuggestInput, opts: RunOpts): Promise<IngestSuggestionsResult> {
   const system = await buildSystemPackage(db, p.id);
-  log(`Pass B: ${p.title}`);
+  log(`연결 제안: ${p.title}`);
   const rawB = callProvider(
     buildSuggestPrompt({ title: p.title ?? "(무제)", signals: input.signals, sectionsDigest: input.sectionsDigest, system }),
     opts,
@@ -273,7 +273,7 @@ async function runSuggest(db: Db, p: PaperRow, input: SuggestInput, opts: RunOpt
   return ingestSuggestions(db, p.id, rawB); // 성공 시 suggestVersion 기록도 여기서(ingest-note.ts)
 }
 
-// Pass D 한 종의 배선(상한 → 발췌 → 프롬프트 → 인입)은 `@/notes/run-enrich`에 있다 — 여기 두면
+// enrich(절 보강) 한 종의 배선(상한 → 발췌 → 프롬프트 → 인입)은 `@/notes/run-enrich`에 있다 — 여기 두면
 // callProvider가 execFileSync 직결이라 테스트가 그 배선을 못 본다(그 모듈 헤더에 논증). 러너의 몫은
 // 공급자·모델·effort를 닫아 `callLlm` 한 줄로 넘기는 것뿐이다.
 
@@ -316,7 +316,7 @@ async function main() {
     const provider = pf.provider ?? policy.provider;
     const fallback = pf.noFallback ? false : policy.fallback; // --no-fallback은 끄기만 한다(켜기는 정책에서)
     const codexModel = policy.codexModel; // codex 모델은 CLI 인자를 안 둔다 — --model은 claude 전용
-    const mode: StageMode = parseStageMode(arg("pass")); // 잘못된 값이면 throw — 아무 pass도 돌지 않는다
+    const mode: StageMode = parseStageMode(arg("stage")); // 잘못된 값이면 throw — 아무 stage도 돌지 않는다
     // 예산 인자는 값 검증까지 여기서 끝난다 — 잘못된 값이면 throw(조용히 0건으로 끝나지 않는다).
     const { paperLimit, enrichLimit, verifyLimit, paperId, enrichZeroReason, verifyZeroReason } =
       resolveRunBudget({ mode, argv: process.argv, policy });
@@ -338,18 +338,18 @@ async function main() {
 
     // 6. 대상 산정 — 0건이면 job_runs 기록 없이 종료(백로그 소진 후 빈 이력 방지).
     //    큐 배분·예산·겹침 제외는 selectTargetsForMode가 판단한다(여기선 --paper 지정만 우회).
-    //    --paper는 지정한 1편에 mode 그대로 적용: b면 B 큐 자리, 그 외는 A 큐 자리(both = A→B).
-    //    --paper는 논문 지정이라 **D 대상은 비어야 한다**(--pass d와 함께 오면 위에서 이미 throw).
+    //    --paper는 지정한 1편에 mode 그대로 적용: suggest면 B 큐 자리, 그 외는 A 큐 자리(all = A→B).
+    //    --paper는 논문 지정이라 **D 대상은 비어야 한다**(--stage enrich와 함께 오면 위에서 이미 throw).
     const forced: NoteTarget[] = paperId ? [{ id: paperId, title: "(지정)" }] : [];
     const { aTargets, bTargets, dTargets } = paperId
-      ? { aTargets: mode === "b" ? [] : forced, bTargets: mode === "b" ? forced : [], dTargets: [] as EnrichTarget[] }
+      ? { aTargets: mode === "suggest" ? [] : forced, bTargets: mode === "suggest" ? forced : [], dTargets: [] as EnrichTarget[] }
       : await selectTargetsForMode(db, mode, paperLimit, enrichLimit);
 
-    // 큐마다 도는 pass가 다르다: A 큐는 mode a면 A만·그 외 A→B, B 큐는 언제나 B만.
-    const aPasses = mode === "a" ? ("a" as const) : ("ab" as const);
-    const jobs: { t: NoteTarget; passes: "a" | "ab" | "b" }[] = [
-      ...aTargets.map((t) => ({ t, passes: aPasses })),
-      ...bTargets.map((t) => ({ t, passes: "b" as const })),
+    // 큐마다 도는 stage가 다르다: A 큐는 mode note면 note만·그 외 note→suggest, B 큐는 언제나 suggest만.
+    const noteStages = mode === "note" ? ("note" as const) : ("note_suggest" as const);
+    const jobs: { t: NoteTarget; stages: "note" | "note_suggest" | "suggest" }[] = [
+      ...aTargets.map((t) => ({ t, stages: noteStages })),
+      ...bTargets.map((t) => ({ t, stages: "suggest" as const })),
     ];
     // V 큐 대상 유무도 recordRun 판정에 든다("대상 0편이면 기록 없이 종료"). 수는 선별로 세되
     // (countVerifyTargets — 순수 읽기·결정론이라 본 실행의 재선별과 안 어긋난다), 실제 선별·처리는
@@ -375,31 +375,31 @@ async function main() {
       // 회차 첫 줄은 "누가 이 회차를 돌리나" — 폴백이 켜졌는지까지 한눈에(좌초 창이 ×2가 된 이유이기도).
       log(`공급자 ${provider}${fallback ? `(폴백 ${otherProvider(provider)})` : ""}`
         + ` · ${providerLabel(provider, { model, codexModel })} · effort ${effort ?? CLI_DEFAULT}`);
-      log(`대상 논문 ${jobs.length}편·개념 ${dTargets.length}종 (pass ${mode} — A 큐 ${aTargets.length}편·`
+      log(`대상 논문 ${jobs.length}편·개념 ${dTargets.length}종 (stage ${mode} — A 큐 ${aTargets.length}편·`
         + `B 큐 ${bTargets.length}편·D 큐 ${dTargets.length}종, 논문 예산 ${paperLimit}·개념 예산 ${enrichLimit}`
         + `·검증 예산 ${verifyLimit}${model ? `, model ${model}` : ""}${effort ? `, effort ${effort}` : ""})`);
       const opts: RunOpts = { provider, fallback, model, codexModel, effort };
       // doneA/doneB를 나눠 센다 — 합계만 남기면 "B 백로그가 줄고 있나"를 이력으로 못 답한다.
       let doneA = 0, doneB = 0, failed = 0, deposited = 0, autoApplied = 0, skippedRejected = 0, skippedUnknown = 0;
-      for (const { t, passes } of jobs) {
+      for (const { t, stages } of jobs) {
         try {
           const [p] = await db.select().from(papers).where(eq(papers.id, t.id));
           if (!p?.fullText) { log(`skip ${t.id} — fullText 없음`); continue; }
-          if (passes === "a") { // A만 — 노트만 갱신하고 분류 제안은 다음 `--pass b`에 맡긴다
+          if (stages === "note") { // note만 — 노트만 갱신하고 분류 제안은 다음 `--stage suggest`에 맡긴다
             await runNote(db, p, opts);
             doneA++;
-            log(`완료(Pass A만) ${p.title}`);
+            log(`완료(정리 노트만) ${p.title}`);
             continue;
           }
-          // b는 저장된 노트에서 B 입력을 복원(A 미호출·구독 소모 절반), ab는 A를 돌려 그 산출을 그대로 쓴다.
-          const input = passes === "b" ? await loadSuggestInput(db, p.id) : await runNote(db, p, opts);
-          if (!input) { log(`skip ${t.id} — 노트 없음(Pass A를 먼저 돌려야 한다)`); continue; }
+          // suggest는 저장된 노트에서 B 입력을 복원(note 미호출·구독 소모 절반), note_suggest는 note를 돌려 그 산출을 그대로 쓴다.
+          const input = stages === "suggest" ? await loadSuggestInput(db, p.id) : await runNote(db, p, opts);
+          if (!input) { log(`skip ${t.id} — 노트 없음(정리 노트를 먼저 돌려야 한다)`); continue; }
           const passB = await runSuggest(db, p, input, opts);
           deposited += passB.deposited;
           autoApplied += passB.autoApplied;
           skippedUnknown += passB.skippedUnknown;
           skippedRejected += passB.skippedRejected;
-          if (passes === "b") doneB++; else doneA++;
+          if (stages === "suggest") doneB++; else doneA++;
           log(`완료 ${p.title} — 적립 ${passB.deposited}건·자동연결 ${passB.autoApplied}건`
             + `${passB.skippedUnknown > 0 ? `·미존재 slug 드롭 ${passB.skippedUnknown}건` : ""}`
             + `${passB.skippedRejected > 0 ? `·거절/pending 스킵 ${passB.skippedRejected}건` : ""}`
@@ -429,12 +429,12 @@ async function main() {
         log(passVDoneLine(vTally));
       }
 
-      // Pass D — 개념·분야 단위라 논문 루프 뒤에 따로 돈다(A→B→V→D: 노트가 있어야 분류가 되고
+      // enrich(절 보강) — 개념·분야 단위라 논문 루프 뒤에 따로 돈다(note→suggest→verify→enrich: 노트가 있어야 분류가 되고
       // 분류가 붙어야 보강할 개념이 정해진다 — 데이터 흐름과 같은 방향, 설계 §8).
       // 집계 6칸을 **합치지 않는 것**이 여기의 규율이다. 특히 unparsed(형식 고장 신호)와
       // identical(설계 §9 경보 — "매번 뭐라도 쓴다")은 뜻이 정반대라 한 숫자로 뭉개면 인입이
       // 그 칸들을 가른 작업이 무효가 된다(ingest-enrich.ts IngestEnrichResult 도크).
-      // 실패도 논문과 따로 센다 — 한 칸에 합치면 "Pass D가 통째로 죽고 있다"가 논문 실패에 묻힌다
+      // 실패도 논문과 따로 센다 — 한 칸에 합치면 "enrich가 통째로 죽고 있다"가 논문 실패에 묻힌다
       // (doneA/doneB를 나눈 것과 같은 판단: 단위가 다른 숫자는 이력에서도 갈라 놔야 읽힌다).
       let tally = emptyEnrichTally(dTargets.length);
       for (const target of dTargets) {
@@ -463,7 +463,7 @@ async function main() {
         // model은 공급자 라벨이다 — 공급자가 둘인 뒤로 "sonnet"만으론 어느 CLI였는지 못 읽는다.
         skippedRejected, skippedUnknown, model: providerLabel(provider, { model, codexModel }),
         effort: effort ?? CLI_DEFAULT,
-        // Pass D는 단위가 개념·분야라 targets/done(논문)에 합치지 않는다 — 합치면 이력에서
+        // enrich는 단위가 개념·분야라 targets/done(논문)에 합치지 않는다 — 합치면 이력에서
         // "회당 몇 편 돌았나"가 개념 수에 오염된다(비용도 다르다: 논문 2회 vs 개념 1회).
         ...tally,
         // V 큐도 같은 규율 — 단위가 "제안 slug 1종"이라 어느 칸에도 안 합친다(검증 라인 설계 §3).

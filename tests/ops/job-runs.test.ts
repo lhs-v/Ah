@@ -103,49 +103,49 @@ describe("lastOkBySource", () => {
 /**
  * /status 이력 한 줄 요약. 화면(page.tsx)에 살던 순수 함수를 여기로 옮겼다 — 러너가 회차마다
  * 무엇을 남기는지가 계약인데, 화면 안에 있으면 아무도 못 잡는다(리뷰어가 이 함수를 손으로
- * 복사해 먹여 보고서야 Pass D가 통째로 안 보이는 것을 발견했다).
+ * 복사해 먹여 보고서야 절 보강이 통째로 안 보이는 것을 발견했다).
  *
  * 규율은 러너의 집계와 같다: **단위가 다른 숫자는 갈라 보인다.** doneA/doneB를 가른 이유가
  * "B 백로그가 줄고 있나"를 이력에서 읽기 위해서인데, D가 빠지면 개념 보강 회차 전체가
  * "완료" 한 단어로 남는다.
  */
 describe("summarizeRun", () => {
-  it("pass d 회차가 '완료' 한 단어로 뭉개지지 않는다(Pass D 진행이 이력에 남는다)", () => {
+  it("pass d 회차가 '완료' 한 단어로 뭉개지지 않는다(절 보강 진행이 이력에 남는다)", () => {
     const s = summarizeRun({ targets: 0, done: 0, failed: 0, pass: "d", targetsD: 3, doneD: 3, dCreated: 4 });
-    expect(s).toContain("Pass D 3");
+    expect(s).toContain("절 보강 3");
     expect(s).not.toBe("완료");
   });
 
-  it("both 회차는 세 pass를 나란히 보여준다(한 숫자로 합치지 않는다)", () => {
+  it("all 회차는 세 pass를 나란히 보여준다(한 숫자로 합치지 않는다)", () => {
     const s = summarizeRun({ doneA: 1, doneB: 1, doneD: 3 });
-    expect(s).toBe("Pass A 1 · Pass B 1 · Pass D 3");
+    expect(s).toBe("정리 노트 1 · 연결 제안 1 · 절 보강 3");
   });
 
   it("실패는 pass별로 보인다 — 실패만 있는 회차가 '완료'로 남지 않는다", () => {
-    // Pass D가 2종 연속 죽은 회차. 러너가 failedD를 따로 센 이유가 여기서 값을 한다.
+    // 절 보강이 2종 연속 죽은 회차. 러너가 failedD를 따로 센 이유가 여기서 값을 한다.
     const s = summarizeRun({ doneA: 1, doneB: 1, doneD: 0, failedD: 2 });
-    expect(s).toContain("Pass D 실패 2");
-    expect(s).toContain("Pass A 1");
+    expect(s).toContain("절 보강 실패 2");
+    expect(s).toContain("정리 노트 1");
     // 논문 실패도 같은 이유로 보인다(단위가 달라 한 칸에 합치지 않는다).
     expect(summarizeRun({ targets: 3, done: 0, failed: 3 })).toContain("실패 3");
   });
 
   // V 큐(검증 라인 V-Task 5) — 요약 키 확장은 의식적 계약 변경이라 이 트립와이어를 같은 커밋에서
   // 갱신한다(NoteRunSummary 도크). D와 같은 규율: 킬 스위치는 "뭉개지지 않는다"다.
-  it("pass v 회차가 '완료' 한 단어로 뭉개지지 않는다 — V 칸(Pass V·실패·파싱실패·저자 3칸)이 이력에 남는다", () => {
+  it("pass v 회차가 '완료' 한 단어로 뭉개지지 않는다 — V 칸(검증·실패·파싱실패·저자 3칸)이 이력에 남는다", () => {
     const s = summarizeRun({ pass: "v", targetsV: 5, doneV: 3, vCreated: 1, vFolded: 1, vAutoApproved: 1, failedV: 1 });
-    expect(s).toContain("Pass V 3");
-    expect(s).toContain("Pass V 실패 1");
+    expect(s).toContain("검증 3");
+    expect(s).toContain("검증 실패 1");
     expect(s).not.toBe("완료");
     // 전량 파싱 실패 회차 — doneV·failedV 다 0이라 이 칸이 없으면 '완료'로 남아 재선정 루프가 숨는다.
-    expect(summarizeRun({ pass: "v", targetsV: 2, vUnparsed: 2 })).toBe("Pass V 파싱실패 2");
+    expect(summarizeRun({ pass: "v", targetsV: 2, vUnparsed: 2 })).toBe("검증 파싱실패 2");
     // 저자 검증기 칸(저자 스펙 §4.6 — 요약 키 공용 합산 이월 해소): 셋은 doneV에 합산되지만 판정 종류가
     // 달라 따로 뜬다(단위가 다른 숫자는 갈라 둔다). 벤치마크만 도는 회차는 0이라 위 줄들이 안 바뀐다.
     // pick 3줄 중 하나를 지우면 이 단언만 빨강(tsc는 pick 부재를 못 잡는다 — S-Task C2 실측과 같은 킬 스위치).
     expect(summarizeRun({ pass: "v", targetsV: 4, doneV: 4, vProfiled: 2, vCorrected: 1, vAmbiguous: 1 }))
-      .toBe("Pass V 4 · 저자 프로필 2 · 저자 교정 1 · 저자 모호 1");
+      .toBe("검증 4 · 저자 프로필 2 · 저자 교정 1 · 저자 모호 1");
     // 기관 검증기 칸(기관 스펙 §5.5): 라벨은 "기관 승격" — judge 잡의 `promoted`("승격")와 키·라벨이 갈린다(pick("promoted") 무변).
-    expect(summarizeRun({ pass: "v", targetsV: 2, doneV: 2, vPromoted: 2 })).toBe("Pass V 2 · 기관 승격 2");
+    expect(summarizeRun({ pass: "v", targetsV: 2, doneV: 2, vPromoted: 2 })).toBe("검증 2 · 기관 승격 2");
     expect(summarizeRun({ promoted: 1 })).toBe("승격 1");
   });
 
@@ -198,7 +198,7 @@ describe("summarizeRun", () => {
   });
 
   it("0인 칸은 싣지 않는다(빈 숫자로 줄을 채우지 않는다)", () => {
-    expect(summarizeRun({ doneA: 2, doneB: 0, doneD: 0, failed: 0, failedD: 0 })).toBe("Pass A 2");
+    expect(summarizeRun({ doneA: 2, doneB: 0, doneD: 0, failed: 0, failedD: 0 })).toBe("정리 노트 2");
   });
 
   it("오류 요약은 그대로 앞세운다(기존 동작 — 생산자 recordRun catch의 ErrorRunSummary)", () => {

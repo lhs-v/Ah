@@ -1,4 +1,4 @@
-// /status 내부 피드 "페이지 갱신"(Pass D 프런트 Task 5 · 스펙 §7-6) — LLM(Pass D)·사용자가 우리 층
+// /status 내부 피드 "페이지 갱신"(Pass D 프런트 Task 5 · 스펙 §7-6) — LLM(절 보강)·사용자가 우리 층
 // (개념·분야·벤치마크 절)의 **본문을 실제로 바꾼** 기록. "변경 소식(Events)"과 별도 섹션인 이유: 그쪽은 외부가
 // 논문에 대해 알려온 것(피인용·게재 — paper_events)이고 여기는 내부 변경이라 축이 다르다(사용자 확정
 // §7-6 — 한 피드에 섞지 않는다). 잠금 해제는 여기 못 나온다 — 해제는 이력 무기록이 계약이다
@@ -58,7 +58,7 @@ export function EntityFeedSection(props: { rows: FeedRow[]; now: number }) {
     <section>
       <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>페이지 갱신</h2>
       <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 0, marginBottom: 8 }}>
-        개념·분야·벤치마크·저자·기관 페이지의 절 본문이 실제로 바뀐 기록 — LLM 보강(Pass D · 저자·기관 검증기)과 내 직접 수정.
+        개념·분야·벤치마크·저자·기관 페이지의 절 본문이 실제로 바뀐 기록 — LLM 보강(절 보강 · 저자·기관 검증기)과 내 직접 수정.
       </p>
       <div>{rows.map((r, i) => feedRow(r, i, now))}</div>
     </section>
