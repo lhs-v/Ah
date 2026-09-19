@@ -39,6 +39,13 @@ describe("PaperNextAction — CTA 요소", () => {
     expect(html).toContain("<button");
     expect(html).not.toContain("<a ");
     expect(html).not.toContain("note-sec-"); // 해시로 닿으려 하지 않는다
+    // 라운드 3: 버튼 리셋이 CTA 타이포를 먹지 않는다 — `font:inherit` 단축 속성은 뒤에 오면
+    // font-size·font-weight를 되돌려 노트 CTA만 작아진다. fontFamily로 좁히고 순서도 앞이어야 한다.
+    const style = /<button[^>]*style="([^"]*)"/.exec(html)?.[1] ?? "";
+    expect(style).toContain("font-size:12px");
+    expect(style).toContain("font-weight:700");
+    expect(style).not.toMatch(/font:[^;]*inherit/);
+    expect(style.indexOf("font-family:inherit")).toBeLessThan(style.indexOf("font-size:12px"));
   });
 
   it("링크로 닿는 단계는 그대로 <a>다", () => {

@@ -75,9 +75,11 @@ export default function PaperNextAction({ base, initialAction }: Props) {
         <div style={{ marginTop: 2, fontSize: 13, color: "var(--text)", lineHeight: 1.45 }}>{action.reason}</div>
       </div>
       {/* anchor가 붙은 단계(노트)는 **같은 라우트 안의 탭 전환**이라 링크로는 닿지 않는다 —
-          버튼으로 revealNoteSection 브리지를 부른다(리뷰 라운드 2). 그 외는 기존 링크 그대로. */}
+          버튼으로 revealNoteSection 브리지를 부른다(리뷰 라운드 2). 그 외는 기존 링크 그대로.
+          버튼 리셋은 fontFamily만 상속시킨다: `font: "inherit"` 단축 속성은 cta의 fontSize·fontWeight까지
+          되돌려 노트 CTA만 작고 보통 굵기로 떨어진다(리뷰 라운드 3). 순서도 cta 앞이어야 한다. */}
       {action.anchor ? (
-        <button type="button" onClick={revealNote} style={{ ...cta, border: "none", cursor: "pointer", font: "inherit", ...ctaSkin }}>
+        <button type="button" onClick={revealNote} style={{ fontFamily: "inherit", ...cta, border: "none", cursor: "pointer", ...ctaSkin }}>
           {action.label} →
         </button>
       ) : (
