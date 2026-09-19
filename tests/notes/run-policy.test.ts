@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { shouldRunNow, DEFAULT_POLICY, policySavePayload } from "@/notes/run-policy";
+import { shouldRunNow, inPolicyWindow, DEFAULT_POLICY, policySavePayload, type NoteRunPolicy } from "@/notes/run-policy";
 
 // F-2 §Task1 — 판단 순수 함수(DB 접근 없음). "언제 깨우나"(OS 틱)와 분리된 "무엇을 할지" 판정.
 describe("run-policy/shouldRunNow", () => {
@@ -104,5 +104,29 @@ describe("run-policy/policySavePayload", () => {
     expect(missing).toEqual([]);
     // runNowRequested는 "지금 실행" 버튼의 몫이라 저장 폼이 실으면 안 된다(false는 러너가 소비).
     expect("runNowRequested" in policySavePayload(DEFAULT_POLICY)).toBe(false);
+  });
+});
+
+// T9 — 데몬은 shouldRunNow 대신 "지금이 배치 창인가"만 따로 묻는다(note·suggest는 창을 안 본다).
+// 판정을 여기서 다시 적지 않고 같은 inWindow를 재사용하는 것이 요점이다(규칙 두 벌 금지).
+describe("inPolicyWindow — 배치(enrich·verify) 창 판정", () => {
+  const P = (start: number, end: number): NoteRunPolicy => ({ ...DEFAULT_POLICY, windowStartHour: start, windowEndHour: end });
+  const at = (hour: number) => new Date(2026, 8, 19, hour, 30, 0);
+
+  it("start 포함·end 제외", () => {
+    expect(inPolicyWindow(P(0, 8), at(0))).toBe(true);
+    expect(inPolicyWindow(P(0, 8), at(7))).toBe(true);
+    expect(inPolicyWindow(P(0, 8), at(8))).toBe(false);
+  });
+  it("자정 넘김(22~6)", () => {
+    expect(inPolicyWindow(P(22, 6), at(23))).toBe(true);
+    expect(inPolicyWindow(P(22, 6), at(5))).toBe(true);
+    expect(inPolicyWindow(P(22, 6), at(12))).toBe(false);
+  });
+  it("start==end는 24시간 창", () => {
+    expect(inPolicyWindow(P(3, 3), at(4))).toBe(true);
+  });
+  it("enabled·runNowRequested를 보지 않는다(창 판정만 — 그 둘은 호출부의 몫)", () => {
+    expect(inPolicyWindow({ ...P(0, 8), enabled: false, runNowRequested: true }, at(3))).toBe(true);
   });
 });

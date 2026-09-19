@@ -12,7 +12,7 @@
 // 한쪽을 바꿀 땐 다른 쪽도 같이 볼 것. 조용히 갈리면 회당 `claude -p` 호출 수 예측이 깨진다.
 // 러너가 부르는 진입점은 이 파일의 selectTargetsForMode 하나이고, 그 함수가 두 예산을 각각 들고
 // 양쪽 게이트를 부른다(러너에 큐 분기를 흩뿌리지 않는다).
-import { and, desc, eq, isNotNull } from "drizzle-orm";
+import { and, desc, eq, isNotNull, ne } from "drizzle-orm";
 import { papers, paperNotes } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
@@ -27,7 +27,7 @@ type CandidateRow = {
   noteId: string | null; noteHash: string | null; notePv: string | null; suggestVersion: string | null;
 };
 
-/** 후보 질의 — 노트 대상이 될 수 있는 논문 전량(ready·active·본문 있음) + 노트 상태 좌조인. */
+/** 후보 질의 — 노트 대상이 될 수 있는 논문 전량(ready·본문 있음·지도에서 뺀 것 아님) + 노트 상태 좌조인. */
 async function candidates(db: Db): Promise<CandidateRow[]> {
   return db
     .select({
@@ -37,7 +37,11 @@ async function candidates(db: Db): Promise<CandidateRow[]> {
     })
     .from(papers)
     .leftJoin(paperNotes, eq(paperNotes.paperId, papers.id))
-    .where(and(eq(papers.status, "ready"), eq(papers.mapStatus, "active"), isNotNull(papers.fullText)))
+    // 스펙 §3.3: 종전 `mapStatus='active'`는 "입장(분류 확인) 전엔 노트가 없다"를 뜻했다. 새 여정은
+    // 분류 확인이 입장을 겸하므로(§4.C) 그 조건을 두면 사람이 카드를 누를 때까지 즉시 처리(D9)가
+    // 영영 안 일어난다 — 빼는 것은 사람이 명시로 내린 `shelved`뿐이다. map_status는 not null이라
+    // `ne`가 행을 흘리지 않는다(nullable이면 null이 조용히 빠졌을 자리).
+    .where(and(eq(papers.status, "ready"), ne(papers.mapStatus, "shelved"), isNotNull(papers.fullText)))
     .orderBy(desc(papers.createdAt));
 }
 

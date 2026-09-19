@@ -49,6 +49,28 @@ describe("selectNoteTargets", () => {
     expect(await selectNoteTargets(db, 10)).toEqual([]);
     expect((await selectSuggestTargets(db, 10)).map((o) => o.id)).toEqual([p.id]); // B만 재큐잉
   });
+
+  // 스펙 §3.3 — 입장 대기(pending_entry)도 노트 대상이다. 종전 조건(mapStatus='active')은
+  // "분류 확인 전엔 노트가 안 만들어진다"를 뜻했는데(실측 §2), 새 여정은 분류 확인이 곧 입장이라
+  // 그 조건을 두면 사람이 카드를 누르기 전까진 즉시 처리(D9)가 영원히 안 일어난다. 빼는 것은 shelved만.
+  it("mapStatus pending_entry 논문도 대상이다(입장 대기 ≠ 제외 — D9 즉시 처리)", async () => {
+    const [p] = await mkPaper(db, "pending", { mapStatus: "pending_entry" });
+    expect((await selectNoteTargets(db, 10)).map((o) => o.id)).toEqual([p.id]);
+  });
+
+  it("mapStatus shelved 논문만 제외한다", async () => {
+    await mkPaper(db, "shelved", { mapStatus: "shelved" });
+    expect(await selectNoteTargets(db, 10)).toEqual([]);
+  });
+
+  it("suggest 대상도 같은 조건을 쓴다(후보 질의 공유)", async () => {
+    const [p] = await mkPaper(db, "pending", { mapStatus: "pending_entry" });
+    await insertNote(p.id, { suggestVersion: "h1-3" });
+    expect((await selectSuggestTargets(db, 10)).map((o) => o.id)).toEqual([p.id]);
+    const [s] = await mkPaper(db, "shelved", { mapStatus: "shelved" });
+    await insertNote(s.id, { suggestVersion: "h1-3" });
+    expect((await selectSuggestTargets(db, 10)).map((o) => o.id)).toEqual([p.id]); // shelved는 여전히 빠진다
+  });
 });
 
 describe("selectSuggestTargets", () => {
