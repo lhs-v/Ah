@@ -8,6 +8,11 @@
  */
 import { nodeRadius } from "@/graph/force-config";
 
+/** 동률 가르기 — UTF-16 코드유닛 비교(`localeCompare` 아님). src/institutions/*(movement·trajectory·rebuild)의
+ *  cmpStr과 같은 판단이다: 이 블록의 노드 순서·간선 순서가 곧 좌표라(고정 반복 배치), 로케일에 기대면
+ *  같은 입력이 다른 그림을 낸다 — 이 파일의 결정론 약속이 무너진다(T7 최종 리뷰 이월). */
+const cmpStr = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 export const MOVEMENT_MAX_NODES = 50;
 
 export type MovementNodeInput = { id: string; slug: string; name: string; papers: number; parentId: string | null };
@@ -29,7 +34,7 @@ export function collapseMovementNodes(nodes: readonly MovementNodeInput[]): Move
   }
   return [...sum.entries()]
     .map(([id, papers]) => ({ ...byId.get(id)!, papers }))
-    .sort((a, b) => b.papers - a.papers || a.name.localeCompare(b.name));
+    .sort((a, b) => b.papers - a.papers || cmpStr(a.name, b.name));
 }
 
 /** 노드 상한 적용 + 간선 집계(같은 (from,to)의 저자 이름을 모아 툴팁 재료로). 전부 결정론 정렬. */
@@ -39,7 +44,7 @@ export function buildMovementGraph(
   opts: { maxNodes?: number } = {},
 ): MovementGraph {
   const kept = [...nodes]
-    .sort((a, b) => b.papers - a.papers || a.name.localeCompare(b.name))
+    .sort((a, b) => b.papers - a.papers || cmpStr(a.name, b.name))
     .slice(0, opts.maxNodes ?? MOVEMENT_MAX_NODES);
   const ids = new Set(kept.map((n) => n.id));
   const agg = new Map<string, Set<string>>();
@@ -53,9 +58,9 @@ export function buildMovementGraph(
   const edges = [...agg.entries()]
     .map(([key, s]) => {
       const [from, to] = key.split(" ");
-      return { from, to, authors: [...s].sort((a, b) => a.localeCompare(b)) };
+      return { from, to, authors: [...s].sort(cmpStr) };
     })
-    .sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
+    .sort((a, b) => cmpStr(a.from, b.from) || cmpStr(a.to, b.to));
   return { nodes: kept, edges };
 }
 
