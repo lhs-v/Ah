@@ -1,85 +1,30 @@
 "use client";
 
-// 허브 "제안" 탭(A-1b) — 논문별 note_task_link·note_concept_link·note_benchmark_link를
-// TASK/CONCEPT/BENCHMARK 섹션으로 분리 표시(벤치마크 편입은 벤치마크 플랜 Task 6 Step 1c).
-// 전역 /inbox와 **동일** NoteSuggestionCard·동일 /api/classify를 재사용해
-// 파편화 0(한 곳 승인이 양쪽에서 즉시 소멸). 데이터는 paper-suggestions-data.loadPaperSuggestions.
-import { useState } from "react";
-import { NoteSuggestionCard } from "./note-suggestion-card";
-import type { NoteSuggestionRow } from "./paper-suggestions-data";
-
-function SectionHeader({ title, count }: { title: string; count: number }) {
-  return (
-    <h2 style={{ fontSize: 15, margin: "18px 0 8px", display: "flex", alignItems: "baseline", gap: 8 }}>
-      {title}
-      <span style={{ fontSize: 13, color: "var(--accent-gold)", fontWeight: 600 }}>{count}</span>
-    </h2>
-  );
-}
+// 허브 "제안" 탭(§6.2 · RULINGS R4) — 본문은 **여정 suggest 카드 한 장**이다.
+//   구 NoteSuggestionCard 3섹션(TASK/CONCEPT/BENCHMARK)과 논문 스코프 로더는 폐지했다:
+//   같은 classify_inbox pending을 두 벌의 화면 규칙으로 그리면 승인·거절·해제가 갈린다
+//   (여정 카드는 논문 단위 일괄 처리 API 한 곳을 쓰고, 유사 개념·형제 수도 거기서 온다).
+//   단계가 suggest가 아니면 정리할 것이 없다 — 탭 라벨의 수(page.tsx)도 같은 groups에서 나오므로
+//   "배지 N + 빈 탭"(구 탭이 JSX 가드로 막던 회귀)이 구조적으로 불가능하다.
+// onDone은 router.refresh() — 서버 컴포넌트를 다시 태워 다음 단계(보통 done → 빈 문구)로 넘긴다.
+//   낙관 제거를 여기 두지 않는 이유는 헤더 카드와 같다: 탭 라벨의 수가 같은 서버 조회에서 오므로
+//   본문만 앞질러 비우면 라벨과 어긋난다.
+import { useRouter } from "next/navigation";
+import JourneyCard from "@/app/journey/journey-card";
+import type { JourneyCardData } from "@/journey/card-data";
 
 export default function PaperSuggestionsTab({
-  taskLinks: initialTaskLinks,
-  conceptLinks: initialConceptLinks,
-  benchmarkLinks: initialBenchmarkLinks,
+  journeyCard,
+  from,
 }: {
-  taskLinks: NoteSuggestionRow[];
-  conceptLinks: NoteSuggestionRow[];
-  benchmarkLinks: NoteSuggestionRow[];
+  journeyCard: JourneyCardData | null;
+  from: string;
 }) {
-  const [taskLinks, setTaskLinks] = useState(initialTaskLinks);
-  const [conceptLinks, setConceptLinks] = useState(initialConceptLinks);
-  const [benchmarkLinks, setBenchmarkLinks] = useState(initialBenchmarkLinks);
-
-  if (taskLinks.length === 0 && conceptLinks.length === 0 && benchmarkLinks.length === 0) {
+  const router = useRouter();
+  if (journeyCard == null || journeyCard.stage !== "suggest") {
     return (
-      <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>
-        제안 없음 — npm run notes:run으로 생성(H-1).
-      </p>
+      <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>정리할 제안 없음</p>
     );
   }
-
-  return (
-    <div>
-      {taskLinks.length > 0 && (
-        <>
-          <SectionHeader title="TASK" count={taskLinks.length} />
-          {taskLinks.map((r) => (
-            <NoteSuggestionCard
-              key={r.id}
-              row={r}
-              kind="task"
-              onDone={() => setTaskLinks((xs) => xs.filter((x) => x.id !== r.id))}
-            />
-          ))}
-        </>
-      )}
-      {conceptLinks.length > 0 && (
-        <>
-          <SectionHeader title="CONCEPT" count={conceptLinks.length} />
-          {conceptLinks.map((r) => (
-            <NoteSuggestionCard
-              key={r.id}
-              row={r}
-              kind="concept"
-              onDone={() => setConceptLinks((xs) => xs.filter((x) => x.id !== r.id))}
-            />
-          ))}
-        </>
-      )}
-      {/* 벤치마크 섹션 — 개념 섹션 문법 그대로(카드·승인 API 공용, kind만 다름 — Task 6 Step 1c). */}
-      {benchmarkLinks.length > 0 && (
-        <>
-          <SectionHeader title="BENCHMARK" count={benchmarkLinks.length} />
-          {benchmarkLinks.map((r) => (
-            <NoteSuggestionCard
-              key={r.id}
-              row={r}
-              kind="benchmark"
-              onDone={() => setBenchmarkLinks((xs) => xs.filter((x) => x.id !== r.id))}
-            />
-          ))}
-        </>
-      )}
-    </div>
-  );
+  return <JourneyCard data={journeyCard} variant="inline" from={from} onDone={() => router.refresh()} />;
 }

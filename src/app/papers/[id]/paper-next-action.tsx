@@ -2,8 +2,11 @@
 
 import { useCallback, useContext, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { loadProgress } from "@/viewer/reading-store";
 import { getPaperNextAction, type PaperNextAction, type PaperNextActionInput } from "@/insights/paper-next-action";
+import JourneyCard from "@/app/journey/journey-card";
+import type { JourneyCardData } from "@/journey/card-data";
 import { ReaderBridgeContext } from "./reader-shell";
 
 type Props = {
@@ -89,4 +92,34 @@ export default function PaperNextAction({ base, initialAction }: Props) {
       )}
     </section>
   );
+}
+
+/**
+ * 논문 허브 헤더의 한 자리(§6.2) — **단계가 주인을 정한다**.
+ *   repair·confirm_meta·classify·suggest → 여정 카드 `variant="collapsed"`(제목 줄 + 펼치기).
+ *   done(또는 카드 데이터 없음) → 기존 "다음 행동" 배지.
+ * 판정이 page.tsx(서버 컴포넌트)에 있으면 렌더 테스트가 닿지 못해 여기로 내렸다 —
+ * 치환 규칙의 유일한 거처다(paper-next-action-render.test.tsx가 두 분기를 다 핀한다).
+ *
+ * 카드 데이터는 서버가 `loadJourneyCardData` **1방**으로 이미 읽어 넘긴다(클라 재조회 없음).
+ * onDone은 `router.refresh()` — 서버 컴포넌트를 다시 태워 카드가 다음 단계로 바뀌거나 배지로
+ * 돌아오게 한다(낙관 갱신을 이 자리에 두지 않는 이유: 헤더는 논문 페이지 전체 데이터의 요약이라
+ * 일부만 앞질러 바꾸면 아래 탭들과 어긋난다).
+ */
+export function PaperHeaderAction({
+  journeyCard,
+  base,
+  initialAction,
+  from,
+}: {
+  journeyCard: JourneyCardData | null;
+  base: Omit<PaperNextActionInput, "readingProgress">;
+  initialAction: PaperNextAction;
+  from: string;
+}) {
+  const router = useRouter();
+  if (journeyCard && journeyCard.stage !== "done") {
+    return <JourneyCard data={journeyCard} variant="collapsed" from={from} onDone={() => router.refresh()} />;
+  }
+  return <PaperNextAction base={base} initialAction={initialAction} />;
 }

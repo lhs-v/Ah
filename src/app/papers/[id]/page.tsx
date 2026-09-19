@@ -16,7 +16,6 @@ import { loadPaperHubData } from "./paper-hub-data";
 import { EntityLaneChips } from "./entity-lane-chips";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { withFrom } from "@/app/nav-back";
-import { loadPaperSuggestions } from "./paper-suggestions-data";
 import PaperSuggestionsTab from "./paper-suggestions-tab";
 import { ensureCrossFor, crossHitsByHighlight, type CrossHit } from "@/insights/cross-attention";
 import { loadCitedBy } from "@/citations/reception-view";
@@ -35,7 +34,8 @@ import ReaderSplit, { ReaderBridgeProvider, HighlightJumpList } from "./reader-s
 import { AttachPdf } from "./attach-pdf";
 import type { HighlightRow, AnswerRow } from "./annotation-layer";
 import type { HighlightRects } from "@/viewer/annotations";
-import PaperNextAction from "./paper-next-action";
+import { PaperHeaderAction } from "./paper-next-action";
+import { loadJourneyCardData } from "@/journey/card-data";
 import { getPaperNextAction, type PaperNextActionInput } from "@/insights/paper-next-action";
 
 // 하이라이트/코멘트가 실시간으로 변하므로 캐싱하지 않는다 (로드맵 설계 입력 #3의 의도적 결정)
@@ -72,9 +72,14 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   }));
   // 관계 탭(유래·파급 Top5+문맥·미니 계보) — Task 7.
   const relations = await loadRelations(db, id).catch(() => ({ origins: [], impacts: [] }));
-  // 제안 탭(A-1b) — 전역 /inbox와 동일 원천(classify_inbox pending note_task_link/note_concept_link/
-  // note_benchmark_link — 벤치마크 편입은 플랜 Task 6 Step 1c).
-  const suggestions = await loadPaperSuggestions(db, id).catch(() => ({ taskLinks: [], conceptLinks: [], benchmarkLinks: [] }));
+  // 여정 카드(§6.2) — 헤더 한 자리의 주인을 정하는 **1방** 조회. 실패는 조용히 null(배지로 폴백) —
+  // 헤더 한 줄 때문에 논문 페이지 전체가 무너지지 않게 한다(hub·relations와 같은 catch 관례).
+  const journeyCard = await loadJourneyCardData(db, id).catch(() => null);
+  // 탭 라벨의 제안 수 = suggest 단계 묶음의 합(§4.D). 단계가 suggest가 아니면 앞 단계가 이긴 것이라
+  // 0이 맞다(getJourneyStage의 순서 — repair → confirm_meta → classify → suggest). 탭 본문도 같은
+  // 카드를 보므로 라벨과 본문이 한 술어를 쓴다. 조회 실패(journeyCard === null)도 0 — 빈 탭과 짝이다.
+  const suggestionCount =
+    journeyCard?.stage === "suggest" ? journeyCard.groups.reduce((n, g) => n + g.items.length, 0) : 0;
   // 정리 노트(H-1 §5) — 개요 탭 예약석 실현. 없으면 undefined(기존 개요는 그대로 유지).
   const [note] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, id));
   // 리드 요약(h1-4) 유무 — 있으면 S2 tldr 박스를 숨긴다(중복 제거, 사용자 07-24).
@@ -201,7 +206,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     // 노트 "행"이 아니라 **요약 절이 실재하는 노트**만 노트 단계로 보낸다(리뷰 라운드 2) —
     // noteSummary는 위에서 note-view와 같은 getNoteSummary로 이미 판정해 둔 값이다.
     hasNoteSummary: noteSummary != null,
-    pendingSuggestionCount: suggestions.taskLinks.length + suggestions.conceptLinks.length + suggestions.benchmarkLinks.length,
+    pendingSuggestionCount: suggestionCount,
     from: `/papers/${id}`,
   };
   const initialNextAction = getPaperNextAction({ ...nextActionBase, readingProgress: null });
@@ -233,7 +238,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
               // 라벨 수치 = 문맥 "문장" 수(07-17 사용자 — 그룹 수 21은 46.5k 피인용과 혼동됐다. 묶음은 화면 구조가 전달).
               citedByCount={citedByGroups.reduce((s, g) => s + g.sentences.length, 0)}
               highlightCount={highlightItems.length}
-              suggestionCount={suggestions.taskLinks.length + suggestions.conceptLinks.length + suggestions.benchmarkLinks.length}
+              suggestionCount={suggestionCount}
               exportData={{
                 paperId: id,
                 paperTitle: paper.title ?? null,
@@ -244,7 +249,12 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                 // 탭 바 위 고정 헤더(D-2r 후속: 개요 탭 안에서 승격 — 어느 탭에서도 문서 정체성이 보이게).
                 // 제목·저자·연도/venue/org·계량·태스크/개념 칩·CWC 썸네일·TLDR·재시도.
                 <div style={{ marginBottom: 16, paddingBottom: 16, borderBottom: "1px solid var(--border)" }}>
-                  <PaperNextAction base={nextActionBase} initialAction={initialNextAction} />
+                  <PaperHeaderAction
+                    journeyCard={journeyCard}
+                    base={nextActionBase}
+                    initialAction={initialNextAction}
+                    from={`/papers/${id}`}
+                  />
                   {/* 제목행 + 우측 CWC 썸네일(있으면). 썸네일은 로드 실패 시 스스로 숨는다. */}
                   <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
                     <div style={{ flex: 1, minWidth: 0 }}>
@@ -429,13 +439,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                 // crossByHighlight: 주목 교차(세상의 인용 근접) — 행 배지+팝오버(E-4 §5).
                 <HighlightJumpList items={highlightItems} crossByHighlight={crossByHighlight} />
               }
-              suggestions={
-                <PaperSuggestionsTab
-                  taskLinks={suggestions.taskLinks}
-                  conceptLinks={suggestions.conceptLinks}
-                  benchmarkLinks={suggestions.benchmarkLinks}
-                />
-              }
+              suggestions={<PaperSuggestionsTab journeyCard={journeyCard} from={`/papers/${id}`} />}
             />
           }
         />
