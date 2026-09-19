@@ -11,3 +11,4 @@ next-env.d.ts
 
 # 예약작업 러너 로그(run-hidden.vbs가 창 없이 실행하므로 stdout이 여기로 간다)
 logs/
+docs/diagrams/*.visual-check.*

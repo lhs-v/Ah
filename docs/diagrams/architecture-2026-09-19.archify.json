@@ -1,0 +1,378 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Paper Observatory 구조 — 원천·저장·LLM·화면",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1380,
+      620
+    ],
+    "views": [
+      {
+        "id": "data-sources",
+        "label": "원천 → 저장",
+        "focus": [
+          "src_ext",
+          "ingest",
+          "db_papers",
+          "db_entities",
+          "scheduler"
+        ],
+        "note": "외부 학술 API가 수집·주간 수확을 거쳐 PostgreSQL 표로 전량 교체되는 결정론 경로."
+      },
+      {
+        "id": "llm-paths",
+        "label": "LLM 경로",
+        "focus": [
+          "runner",
+          "llm_cli",
+          "ollama",
+          "db_notes",
+          "db_entities"
+        ],
+        "note": "LLM 호출은 헤드리스 러너 한 자리와 로컬 Ollama 둘뿐 — 결과는 노트·절·판정·원장으로만 저장."
+      },
+      {
+        "id": "ops-delivery",
+        "label": "운영 · 배포",
+        "focus": [
+          "scheduler",
+          "tunnel",
+          "user",
+          "app"
+        ],
+        "note": "Windows 작업 스케줄러가 배치를 깨우고, Cloudflare 터널 + Access가 dev 서버를 공개한다."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "scheduler",
+      "type": "cloud",
+      "label": "Windows 작업 스케줄러",
+      "sublabel": "주간 일 03:00 · 노트 60분 틱",
+      "pos": [
+        400,
+        40
+      ],
+      "size": [
+        230,
+        72
+      ]
+    },
+    {
+      "id": "tunnel",
+      "type": "security",
+      "label": "Cloudflare 터널 + Access",
+      "sublabel": "ah.lhs-v.com → :3000",
+      "brand": "cloudflare",
+      "pos": [
+        760,
+        40
+      ],
+      "size": [
+        230,
+        72
+      ]
+    },
+    {
+      "id": "user",
+      "type": "external",
+      "label": "사용자 브라우저",
+      "sublabel": "Access 로그인",
+      "pos": [
+        1120,
+        40
+      ],
+      "size": [
+        230,
+        72
+      ]
+    },
+    {
+      "id": "src_ext",
+      "type": "external",
+      "label": "외부 학술 원천",
+      "sublabel": "arXiv · S2 · CWC · GitHub · HF",
+      "pos": [
+        40,
+        190
+      ],
+      "size": [
+        230,
+        72
+      ]
+    },
+    {
+      "id": "ingest",
+      "type": "backend",
+      "label": "C · 수집 파이프라인",
+      "sublabel": "논문별 스텝 + 주간 수확 8스텝",
+      "pos": [
+        400,
+        190
+      ],
+      "size": [
+        230,
+        72
+      ]
+    },
+    {
+      "id": "db_papers",
+      "type": "database",
+      "label": "papers 계열",
+      "sublabel": "서지 · 참고 · 인용 · 임베딩 · venue",
+      "brand": "postgresql",
+      "pos": [
+        760,
+        190
+      ],
+      "size": [
+        230,
+        72
+      ]
+    },
+    {
+      "id": "app",
+      "type": "frontend",
+      "label": "Next.js 16 앱 (R·E·M·O)",
+      "sublabel": "리더 · 렌즈/기관 · 그래프 · /status",
+      "pos": [
+        1120,
+        190
+      ],
+      "size": [
+        230,
+        72
+      ]
+    },
+    {
+      "id": "ollama",
+      "type": "external",
+      "label": "Ollama (로컬)",
+      "sublabel": "임베딩 · qwen 판정 · Q&A",
+      "pos": [
+        40,
+        330
+      ],
+      "size": [
+        230,
+        72
+      ]
+    },
+    {
+      "id": "db_entities",
+      "type": "database",
+      "label": "엔티티 5종 + 절",
+      "sublabel": "task·method·bench·author·institution",
+      "brand": "postgresql",
+      "pos": [
+        760,
+        330
+      ],
+      "size": [
+        230,
+        72
+      ]
+    },
+    {
+      "id": "llm_cli",
+      "type": "external",
+      "label": "Claude / Codex CLI",
+      "sublabel": "정책 선택 + 자동 폴백 · WebSearch",
+      "brand": "claude",
+      "pos": [
+        40,
+        470
+      ],
+      "size": [
+        230,
+        72
+      ]
+    },
+    {
+      "id": "runner",
+      "type": "backend",
+      "label": "K · 노트 러너 (헤드리스)",
+      "sublabel": "Pass A·B → D 절 → V 검증기 3",
+      "pos": [
+        400,
+        470
+      ],
+      "size": [
+        230,
+        72
+      ]
+    },
+    {
+      "id": "db_notes",
+      "type": "database",
+      "label": "노트 · 개인 · 운영",
+      "sublabel": "notes · highlights · inbox · policy",
+      "brand": "postgresql",
+      "pos": [
+        760,
+        470
+      ],
+      "size": [
+        230,
+        72
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "O · 운영 · 배포",
+      "wraps": [
+        "scheduler",
+        "tunnel",
+        "user"
+      ],
+      "pad": 22
+    },
+    {
+      "kind": "region",
+      "label": "저장 · PostgreSQL 17 (Windows 서비스)",
+      "wraps": [
+        "db_papers",
+        "db_entities",
+        "db_notes"
+      ],
+      "pad": 22
+    },
+    {
+      "kind": "region",
+      "label": "K · LLM 접점 (헤드리스만 — 웹 서버는 LLM을 부르지 않음)",
+      "wraps": [
+        "runner",
+        "llm_cli",
+        "ollama"
+      ],
+      "pad": 22
+    }
+  ],
+  "connections": [
+    {
+      "id": "user-tunnel",
+      "from": "user",
+      "to": "tunnel",
+      "label": "HTTPS",
+      "variant": "security"
+    },
+    {
+      "id": "tunnel-app",
+      "from": "tunnel",
+      "to": "app",
+      "label": "cloudflared",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelSegment": 1
+    },
+    {
+      "id": "sched-ingest",
+      "from": "scheduler",
+      "to": "ingest",
+      "label": "ops:weekly",
+      "labelDy": 40
+    },
+    {
+      "id": "src-ingest",
+      "from": "src_ext",
+      "to": "ingest",
+      "label": "수확 (백오프)",
+      "variant": "emphasis"
+    },
+    {
+      "id": "ingest-papers",
+      "from": "ingest",
+      "to": "db_papers",
+      "label": "전량 교체",
+      "variant": "emphasis"
+    },
+    {
+      "id": "ingest-entities",
+      "from": "ingest",
+      "to": "db_entities",
+      "label": "시드 · 기관 씨앗",
+      "variant": "dashed"
+    },
+    {
+      "id": "ollama-ingest",
+      "from": "ollama",
+      "to": "ingest",
+      "label": "임베딩",
+      "variant": "dashed"
+    },
+    {
+      "id": "runner-cli",
+      "from": "runner",
+      "to": "llm_cli",
+      "label": "프롬프트 → JSON",
+      "variant": "emphasis"
+    },
+    {
+      "id": "runner-notes",
+      "from": "runner",
+      "to": "db_notes",
+      "label": "노트 · 제안 · 이력",
+      "variant": "emphasis"
+    },
+    {
+      "id": "runner-entities",
+      "from": "runner",
+      "to": "db_entities",
+      "label": "절 · 판정 · 원장",
+      "variant": "emphasis",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "labelSegment": 1
+    },
+    {
+      "id": "app-papers",
+      "from": "app",
+      "to": "db_papers",
+      "label": "조인 조회"
+    },
+    {
+      "id": "app-entities",
+      "from": "app",
+      "to": "db_entities",
+      "label": "재지정 · 승인",
+      "fromSide": "bottom",
+      "toSide": "right",
+      "labelSegment": 1
+    },
+    {
+      "id": "app-notes",
+      "from": "app",
+      "to": "db_notes",
+      "label": "하이라이트 · 플래그",
+      "fromSide": "bottom",
+      "toSide": "right",
+      "labelSegment": 1
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "DB 표는 누가 쓰나",
+      "items": [
+        "papers 계열 ← C 수집만(멱등 전량 교체)",
+        "엔티티 5종 ← CWC 시드(C) + LLM 절·판정(K) + 사용자 승인·재지정(E)",
+        "노트·하이라이트 ← K 러너 · R 리더 · O 정책(/status)"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "LLM이 어디서 무엇을",
+      "items": [
+        "Pass A·B 노트·제안 / Pass D 절 보강 / V 검증기(벤치마크·저자·기관)",
+        "공급자 claude|codex + 폴백 · 판정·Q&A·임베딩은 Ollama",
+        "웹 서버·API는 LLM·S2·HTTP를 부르지 않음 — 플래그만, 러너가 처리"
+      ]
+    }
+  ]
+}
