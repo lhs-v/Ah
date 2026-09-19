@@ -326,6 +326,29 @@ async function runSuggest(db: Db, p: PaperRow, input: SuggestInput, opts: RunOpt
 // callProvider가 execFileSync 직결이라 테스트가 그 배선을 못 본다(그 모듈 헤더에 논증). 러너의 몫은
 // 공급자·모델·effort를 닫아 `callLlm` 한 줄로 넘기는 것뿐이다.
 
+/**
+ * 한도를 만났다 — 정책을 일시정지하고 그 회차를 **blocked로, 집계를 실어** 닫는다(§8.3).
+ *
+ * 왜 `LimitError`를 그대로 올리지 않는가: recordRun은 맨 LimitError도 blocked로 닫지만 요약이
+ * `{error}`가 되어 /status가 "오류: …"로 그린다(summarizeRun). 같은 blocked인데 화면에서 고장처럼
+ * 읽히고, 무엇보다 **막히기 전까지 몇 편을 끝냈는지**가 이력에서 사라진다. 그래서 --once가 쓰던
+ * T8의 계약(BlockedSignal에 그 시점 집계를 실어 던진다)을 데몬의 두 drain도 그대로 쓴다.
+ * 로그·사유 문자열은 T8이 세운 것 그대로다 — 경로가 둘이라고 사람이 읽는 말이 갈리면 안 된다.
+ */
+async function blockOnLimit(db: Db, limit: LimitError, tally: NoteRunSummary): Promise<BlockedSignal> {
+  const reason = `limit:${limit.provider}`;
+  await pausePolicy(db, reason, limit.resetAt);
+  log(`한도 감지 — 정책 일시정지(${reason}`
+    + `${limit.resetAt ? ` · 재설정 예정 ${limit.resetAt.toISOString()}` : " · 재설정 미상"})`
+    + ` · 남은 대상 중단 · /status [재개]로 이어간다`);
+  return new BlockedSignal(
+    {
+      ...tally, blockedReason: reason, resetAt: limit.resetAt?.toISOString() ?? null,
+    } satisfies NoteRunSummary & BlockedRunSummary,
+    `한도로 일시정지 — ${reason}`,
+  );
+}
+
 // ── 데몬 상태(프로세스 한 벌) ────────────────────────────────────────────────
 /** 한 번에 훑는 논문 상한. 백로그가 아무리 커도 50편에서 끊고 다시 판정한다 — 그래야 그 사이 온
  *  일시정지·종료 요청·run_now가 50편 뒤에야 보이는 일이 없다(스펙 §7.5 "백로그 전량, 단 50편씩"). */
@@ -360,6 +383,15 @@ async function drainNotes(db: Db): Promise<number> {
     let doneA = 0, doneB = 0, failed = 0, deposited = 0, autoApplied = 0, skippedRejected = 0, skippedUnknown = 0;
     // §7.7 설정 스냅샷: 논문 하나를 시작할 때 읽어 note·suggest 두 호출에 같은 값을 쓴다.
     let opts: RunOpts = runOptsFromPolicy(await loadOrInitPolicy(db));
+    // 함수인 이유는 --once의 summary()와 같다 — blocked 종결도 **그 시점까지의** 집계를 실어야 한다.
+    const summary = (): NoteRunSummary => ({
+      targets: jobs.length, done: doneA + doneB, failed, pass: "note→suggest",
+      targetsA: aTargets.length, targetsB: bTargets.length, doneA, doneB,
+      deposited, autoApplied, skippedRejected, skippedUnknown,
+      model: providerLabel(opts.provider, opts), effort: opts.effort ?? CLI_DEFAULT,
+      // 이 회차는 배치 큐를 돌지 않는다 — 0으로 채워 요약 계약(satisfies)을 지킨다.
+      ...emptyEnrichTally(0), ...emptyPassVTally(0), ...llmCounters,
+    });
     for (const { t, stages } of jobs) {
       if (stopping) { log("종료 요청 — 남은 대상은 다음 기동이 잇는다(대기는 DB 상태에서 계산된다)"); break; }
       opts = runOptsFromPolicy(await loadOrInitPolicy(db));
@@ -379,21 +411,15 @@ async function drainNotes(db: Db): Promise<number> {
           + `${r.skippedRejected > 0 ? `·거절/pending 스킵 ${r.skippedRejected}건` : ""}`
           + `${r.droppedOverCap > 0 ? `·상한 초과 드롭 ${r.droppedOverCap}건` : ""}`);
       } catch (e) {
-        // 한도는 논문 단위 격리 대상이 **아니다**(§8.3) — 다음 논문도 같은 벽을 맞는다. 회차를 세워
-        // recordRun이 blocked로 닫게 하고, 일시정지는 호출부(pump)가 건다.
-        if (e instanceof LimitError) throw e;
+        // 한도는 논문 단위 격리 대상이 **아니다**(§8.3) — 다음 논문도 같은 벽을 맞는다. 정책을
+        // 일시정지하고 이 회차를 **집계를 실은 채** blocked로 닫는다(blockOnLimit — {error} 금지).
+        const limit = asLimitError(e);
+        if (limit) throw await blockOnLimit(db, limit, summary());
         failed++;
         log(`실패 ${t.id}: ${formatRunError(e)}`);
       }
     }
-    return {
-      targets: jobs.length, done: doneA + doneB, failed, pass: "note→suggest",
-      targetsA: aTargets.length, targetsB: bTargets.length, doneA, doneB,
-      deposited, autoApplied, skippedRejected, skippedUnknown,
-      model: providerLabel(opts.provider, opts), effort: opts.effort ?? CLI_DEFAULT,
-      // 이 회차는 배치 큐를 돌지 않는다 — 0으로 채워 요약 계약(satisfies)을 지킨다.
-      ...emptyEnrichTally(0), ...emptyPassVTally(0), ...llmCounters,
-    } satisfies NoteRunSummary;
+    return summary();
   });
   return summary.done + summary.failed;
 }
@@ -411,7 +437,16 @@ async function drainBatch(db: Db): Promise<void> {
   resetLlmCounters();
   await recordRun(db, "notes", async () => {
     log(`배치 — 개념 ${dTargets.length}종·검증 ${vCount}종(예산 ${enrichLimit}·${verifyLimit})`);
+    // 두 집계는 루프보다 **앞**에 산다(T8 5a와 같은 논거) — blocked 회차도 같은 요약을 싣기 위해서다.
     let vTally = emptyPassVTally(0);
+    let tally = emptyEnrichTally(dTargets.length);
+    const summary = (): NoteRunSummary => ({
+      targets: 0, done: 0, failed: 0, pass: "enrich+verify",
+      targetsA: 0, targetsB: 0, doneA: 0, doneB: 0,
+      deposited: 0, autoApplied: 0, skippedRejected: 0, skippedUnknown: 0,
+      model: providerLabel(opts.provider, opts), effort: opts.effort ?? CLI_DEFAULT,
+      ...tally, ...vTally, ...llmCounters,
+    });
     if (verifyLimit > 0) {
       vTally = await runVerify(db, verifyLimit, {
         callLlm: (prompt, allowedTools) => callProvider(prompt, opts, allowedTools),
@@ -419,7 +454,6 @@ async function drainBatch(db: Db): Promise<void> {
       });
       log(passVDoneLine(vTally));
     }
-    let tally = emptyEnrichTally(dTargets.length);
     for (const target of dTargets) {
       if (stopping) { log("종료 요청 — 남은 개념은 다음 틱이 잇는다"); break; }
       try {
@@ -430,19 +464,14 @@ async function drainBatch(db: Db): Promise<void> {
         tally = addEnrichResult(tally, r);
         log(enrichDoneLine(target, r));
       } catch (e) {
-        if (e instanceof LimitError) throw e; // 개념 단위 격리 대상이 아니다(위와 같은 논거)
+        const limit = asLimitError(e); // 개념 단위 격리 대상이 아니다(위와 같은 논거)
+        if (limit) throw await blockOnLimit(db, limit, summary());
         tally = addEnrichFailure(tally);
         log(`실패 ${target.kind}/${target.slug}: ${formatRunError(e)}`);
       }
     }
     if (tally.dSectionSumMismatch > 0) log(`⚠ 절 집계 불일치 ${tally.dSectionSumMismatch}종`);
-    return {
-      targets: 0, done: 0, failed: 0, pass: "enrich+verify",
-      targetsA: 0, targetsB: 0, doneA: 0, doneB: 0,
-      deposited: 0, autoApplied: 0, skippedRejected: 0, skippedUnknown: 0,
-      model: providerLabel(opts.provider, opts), effort: opts.effort ?? CLI_DEFAULT,
-      ...tally, ...vTally, ...llmCounters,
-    } satisfies NoteRunSummary;
+    return summary();
   });
   // ⚠ 알려진 한계: runVerify는 "던지지 않는 계약"이라 검증기 안에서 난 LimitError는 여기까지
   //   올라오지 못한다(그 회차는 vUnparsed/failedV로 남는다). 한도 감지가 걸리는 자리는 note·suggest·
@@ -491,11 +520,10 @@ async function pump(db: Db): Promise<void> {
           await drainNotes(db); await drainBatch(db); break;
         }
       } catch (e) {
-        if (!(e instanceof LimitError)) throw e;
-        // 회차는 recordRun이 이미 blocked로 닫았다. 여기서는 정책을 세우고 루프를 대기로 보낸다(§8.3).
-        await pausePolicy(db, `limit:${e.provider}`, e.resetAt);
-        log(`한도 감지(${e.provider}) — 정책 일시정지. /status [재개]까지 기다린다`
-          + `${e.resetAt ? ` · 재설정 예정 ${e.resetAt.toISOString()}` : " · 재설정 시각 미상"}`);
+        if (!(e instanceof BlockedSignal)) throw e;
+        // 일시정지·이력 종결은 blockOnLimit과 recordRun이 이미 했다(집계를 실은 blocked 회차).
+        // 여기 남은 일은 루프를 대기로 보내는 것뿐이다 — 자동 재개 없음(D10), /status [재개]까지.
+        log(`${e.message} · /status [재개]까지 새 논문을 시도하지 않는다`);
         break;
       }
     }
@@ -715,20 +743,10 @@ async function runOnce(url: string): Promise<void> {
         });
         /** 한도를 만났다 — 정책을 일시정지하고 이 회차를 blocked로 닫는다(§8.3).
          *  **남은 대상은 시도하지 않는다**: 다음 것도 같은 한도에 걸리고, 그만큼 이력이 거짓 실패로
-         *  채워진다(도입 전 실제 동작 — 08-06 자정 회차 실패 18건). 반환값을 호출부가 throw한다. */
-        async function blockOn(limit: LimitError): Promise<BlockedSignal> {
-          const reason = `limit:${limit.provider}`;
-          await pausePolicy(db, reason, limit.resetAt);
-          log(`한도 감지 — 정책 일시정지(${reason}`
-            + `${limit.resetAt ? ` · 재설정 예정 ${limit.resetAt.toISOString()}` : " · 재설정 미상"})`
-            + ` · 남은 대상 중단 · /status [재개]로 이어간다`);
-          return new BlockedSignal(
-            {
-              ...summary(), blockedReason: reason, resetAt: limit.resetAt?.toISOString() ?? null,
-            } satisfies NoteRunSummary & BlockedRunSummary,
-            `한도로 일시정지 — ${reason}`,
-          );
-        }
+         *  채워진다(도입 전 실제 동작 — 08-06 자정 회차 실패 18건). 반환값을 호출부가 throw한다.
+         *  T9에서 본체가 blockOnLimit(파일 위)으로 올라갔다 — 데몬의 두 drain이 같은 계약을 쓰기
+         *  때문이다. 여기 남은 것은 "이 회차의 집계"를 닫아 넘기는 한 줄뿐이다. */
+        const blockOn = (limit: LimitError): Promise<BlockedSignal> => blockOnLimit(db, limit, summary());
         for (const { t, stages } of jobs) {
           try {
             const [p] = await db.select().from(papers).where(eq(papers.id, t.id));
