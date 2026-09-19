@@ -15,12 +15,26 @@ export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
  * 모델/effort/공급자/codex 모델 화이트리스트·runNowRequested는 true로만 세울 수 있게 한다(false로 내리는 건 러너의
  * 1회성 소비 몫 — §Plan Task2).
  */
+/**
+ * `{ resume: true }` **단독** 본문인가(§8.4). 단독을 요구하는 이유는 사고 방지다 — 저장 폼이
+ * 언젠가 resume을 함께 싣게 되면 값 편집이 일시정지를 조용히 풀어 버린다. 재개는 [재개] 한 길.
+ */
+export function isResumeRequest(body: unknown): body is { resume: true } {
+  return body != null && typeof body === "object" && !Array.isArray(body)
+    && Object.keys(body).length === 1
+    && (body as { resume?: unknown }).resume === true;
+}
+
 export function validatePolicyPatch(body: unknown): ValidatePolicyPatchResult {
   if (body == null || typeof body !== "object" || Array.isArray(body)) {
     return { ok: false, error: "잘못된 요청 본문" };
   }
   const b = body as Record<string, unknown>;
   const patch: PolicyPatch = {};
+
+  // resume은 부분 갱신 필드가 아니다(3컬럼을 내리고 NOTIFY까지 가는 별도 동작) — route가
+  // isResumeRequest로 먼저 가르고, 여기 오는 resume은 "섞여 들어온 것"이라 거절한다.
+  if ("resume" in b) return { ok: false, error: "resume은 { resume: true } 단독 본문으로만 보냅니다" };
 
   if ("enabled" in b) {
     if (typeof b.enabled !== "boolean") return { ok: false, error: "enabled는 boolean이어야 합니다" };

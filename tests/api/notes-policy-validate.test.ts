@@ -1,7 +1,7 @@
 // F-2 Task 3 — POST /api/notes/policy 바디 검증(순수 함수). limitPerRun 1~50(구독 폭주 차단)·
 // hour 0~23·model 화이트리스트(null|sonnet|opus)·runNowRequested는 true로만 세울 수 있다(false는 러너 몫).
 import { describe, it, expect } from "vitest";
-import { validatePolicyPatch } from "@/app/api/notes/policy/logic";
+import { validatePolicyPatch, isResumeRequest } from "@/app/api/notes/policy/logic";
 
 describe("validatePolicyPatch", () => {
   it("정상 부분 갱신을 그대로 통과시킨다", () => {
@@ -136,5 +136,35 @@ describe("validatePolicyPatch", () => {
   it("세 필드를 안 보내면 patch에 키가 생기지 않는다(부분 갱신)", () => {
     const r = validatePolicyPatch({ enabled: true });
     expect(r.ok && !("provider" in r.patch) && !("fallback" in r.patch) && !("codexModel" in r.patch)).toBe(true);
+  });
+});
+
+/**
+ * 재개(§8.4) — `{ resume: true }`는 **단독 본문**이다. 부분 갱신과 섞으면 저장 폼이 실수로
+ * resume을 실었을 때 값을 고치는 김에 일시정지가 풀린다(그 순간 한도 중에 러너가 다시 달린다).
+ * route는 이 술어로 먼저 가르고, validatePolicyPatch는 resume이 섞인 본문을 **거절**한다.
+ */
+describe("isResumeRequest", () => {
+  it("{ resume: true } 단독만 참", () => {
+    expect(isResumeRequest({ resume: true })).toBe(true);
+  });
+  it("다른 필드가 섞이면 거짓(재개는 한 동작이다)", () => {
+    expect(isResumeRequest({ resume: true, limitPerRun: 5 })).toBe(false);
+  });
+  it("resume이 true가 아니거나 없으면 거짓", () => {
+    expect(isResumeRequest({ resume: false })).toBe(false);
+    expect(isResumeRequest({ resume: 1 })).toBe(false);
+    expect(isResumeRequest({})).toBe(false);
+    expect(isResumeRequest(null)).toBe(false);
+    expect(isResumeRequest([{ resume: true }])).toBe(false);
+  });
+});
+
+describe("validatePolicyPatch — resume 혼입", () => {
+  it("resume이 섞인 본문은 400 — 정책 편집이 일시정지를 조용히 풀 수 없다", () => {
+    const r = validatePolicyPatch({ resume: true, limitPerRun: 5 });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain("resume");
+    expect(validatePolicyPatch({ resume: false }).ok).toBe(false);
   });
 });

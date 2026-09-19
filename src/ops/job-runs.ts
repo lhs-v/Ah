@@ -3,13 +3,34 @@
  *
  * recordRun: 잡을 감싸 startedAt→실행→ok/summary/finishedAt을 기록한다. 예외는 요약에 남기고
  * 재던진다(호출부의 부분 실패 문법 유지 — 던지되 사실은 관찰 가능). §6.5 ④ 예외 아님(사실 기록).
+ * blocked(§8.3): fn이 `BlockedSignal`을 던지면 그 회차는 `status='blocked'`(ok=false)로 닫고
+ * 신호가 실어 온 집계를 그대로 요약에 남긴다 — 예외는 그대로 재던져 호출부가 조용히 멈춘다.
+ * `LimitError`가 신호 없이 그대로 올라온 회차도 blocked다(집계가 없으니 요약은 `{error}`).
+ * 즉 catch는 3갈래다: BlockedSignal → LimitError → 그 밖(failed). 앞 둘이 blocked.
  */
 import { desc, eq, and } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { jobRuns } from "@/db/schema";
+import { LimitError } from "@/notes/llm-limit";
 import type { JobName } from "./schedule";
 
 export type JobRunRow = typeof jobRuns.$inferSelect;
+
+/**
+ * 한도 blocked 신호(§8.3) — `failed`와 **뜻이 다른 종결**이라 예외 종류로 가른다.
+ * 러너가 정책을 일시정지한 뒤 이걸 던지면 recordRun이 회차를 blocked로 닫고 **그대로 재던진다**
+ * (호출부가 종료 경로를 고른다 — 여기서 삼키면 러너가 남은 큐로 계속 가 버린다).
+ * summary를 신호가 들고 오는 이유는 `{error}` 덮어쓰기를 피하려는 것이다(그 전까지의 집계 보존).
+ */
+export class BlockedSignal extends Error {
+  constructor(readonly summary: Record<string, unknown>, message: string) {
+    super(message);
+    this.name = "BlockedSignal";
+  }
+}
+
+/** blocked 회차 summary의 추가 칸 — 생산자는 러너의 BlockedSignal 한 곳, 소비자는 summarizeRun. */
+export type BlockedRunSummary = { blockedReason: string; resetAt: string | null };
 
 /** fn 반환을 summary jsonb로 정규화 — 객체는 그대로, 비객체(숫자 등)는 {value}로 감싼다. */
 function toSummary(value: unknown): Record<string, unknown> {
@@ -33,10 +54,22 @@ export async function recordRun<T>(db: Db, job: JobName, fn: () => Promise<T>): 
       .where(eq(jobRuns.id, run.id));
     return out;
   } catch (e) {
+    // (T8) blocked 신호(§8.3) — 한도는 고장이 아니다. ok=false지만 {error}로 덮지 않고 신호가
+    // 들고 온 집계를 그대로 남긴다(막히기 전까지 몇 편 끝냈는지가 이력에서 사라지면 안 된다).
+    if (e instanceof BlockedSignal) {
+      await db
+        .update(jobRuns)
+        .set({ ok: false, status: "blocked", finishedAt: new Date(), summary: e.summary })
+        .where(eq(jobRuns.id, run.id));
+      throw e;
+    }
     const message = String(e instanceof Error ? e.message : e).slice(0, 300);
+    // (T9용 선제 배치) 데몬 루프는 BlockedSignal을 만들지 않고 LimitError를 그대로 올린다 —
+    // 그 회차도 blocked다(D10). 집계를 들고 오지 않으므로 summary는 {error} 그대로다.
+    const status = e instanceof LimitError ? ("blocked" as const) : ("failed" as const);
     await db
       .update(jobRuns)
-      .set({ ok: false, status: "failed", finishedAt: new Date(), summary: { error: message } satisfies ErrorRunSummary })
+      .set({ ok: false, status, finishedAt: new Date(), summary: { error: message } satisfies ErrorRunSummary })
       .where(eq(jobRuns.id, run.id));
     throw e;
   }
@@ -142,6 +175,13 @@ export function summarizeRun(summary: Record<string, unknown>): string {
   const err = (summary as Partial<ErrorRunSummary>).error;
   if (typeof err === "string") return `오류: ${err.slice(0, 80)}`;
   const parts: string[] = [];
+  // blocked 회차(§8.3)는 맨 앞에 선다 — 뒤에 묻히면 "실패 1" 옆에서 고장처럼 읽힌다.
+  // 비숫자 키라 pick(숫자 전용) 밖이고, error·unrecognizedStyle과 같은 Partial 캐스트 규율을 쓴다.
+  const blockedReason = (summary as Partial<BlockedRunSummary>).blockedReason;
+  if (typeof blockedReason === "string") {
+    const reset = (summary as Partial<BlockedRunSummary>).resetAt;
+    parts.push(`⏸ 한도 일시정지(${blockedReason}${typeof reset === "string" ? ` · 재설정 ${reset}` : ""})`);
+  }
   const pick = (key: SummarizableKey, label: string) => {
     const v = summary[key];
     if (typeof v === "number" && v > 0) parts.push(`${label} ${v}`);

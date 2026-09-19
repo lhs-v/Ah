@@ -10,7 +10,7 @@
  * 아래 테스트는 그 컴파일 계약의 **런타임 쪽**을 본다: 실제로 나가는 본문에 전 필드가 실리는가.
  */
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { savePolicy, requestRunNow } from "@/notes/policy-client";
+import { savePolicy, requestRunNow, resumeRun } from "@/notes/policy-client";
 import { DEFAULT_POLICY, policySavePayload } from "@/notes/run-policy";
 
 type Captured = { url: string; init: RequestInit };
@@ -64,5 +64,15 @@ describe("requestRunNow", () => {
     const calls = stubFetch();
     await requestRunNow();
     expect(body(calls[0])).toEqual({ runNowRequested: true });
+  });
+});
+
+describe("resumeRun", () => {
+  it("{ resume: true }만 보낸다 — 화면의 미저장 값을 함께 덮지 않는다(requestRunNow와 같은 규율)", async () => {
+    const calls = stubFetch();
+    await resumeRun();
+    expect(calls[0].url).toBe("/api/notes/policy");
+    expect(calls[0].init.method).toBe("POST");
+    expect(body(calls[0])).toEqual({ resume: true });
   });
 });

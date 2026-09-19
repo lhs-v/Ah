@@ -71,10 +71,11 @@ import { loadSuggestInput, type SuggestInput } from "@/notes/suggest-input";
 import { parseStageMode, type StageMode } from "@/notes/stage-mode";
 import { resolveRunBudget, readFlag } from "@/notes/run-budget";
 import { parseNoteOutput } from "@/notes/types";
-import { formatRunError, recordRun, type NoteRunSummary } from "@/ops/job-runs";
+import { formatRunError, recordRun, BlockedSignal, type NoteRunSummary, type BlockedRunSummary } from "@/ops/job-runs";
 import { CLAUDE_CALL_TIMEOUT_MS, isNoteRunLocked, noteRunStaleMsFor } from "@/notes/note-run-guard";
 import { shouldRunNow } from "@/notes/run-policy";
-import { loadOrInitPolicy, consumeRunNow } from "@/notes/policy-store";
+import { loadOrInitPolicy, consumeRunNow, pausePolicy } from "@/notes/policy-store";
+import { asLimitError, limitFromExecError, readProviderOutput, LimitError } from "@/notes/llm-limit";
 import { CLI_DEFAULT } from "@/notes/claude-args";
 import {
   buildProviderCommand, providerLabel, resolveCodexExecutable, readProviderFlags, otherProvider,
@@ -145,19 +146,29 @@ function execCommand(cmd: ProviderCommand): string {
       // primaryFailureReason의 사유는 그대로 살아 있다(claude -p는 성공 시 stderr가 비어 차이가 없다).
       stdio: ["pipe", "pipe", "pipe"],
     });
-  if (cmd.output.via === "stdout-or-file") {
-    const outPath = cmd.output.path;
-    // finally인 이유: codex가 던져도(timeout·비정상 종료) 임시 파일은 지운다 — 안 그러면 실패가
-    // 잦은 회차마다 %TEMP%에 ah-llm-*.md가 쌓인다. 삭제 실패는 회차를 죽일 일이 아니다.
-    try {
-      const out = run();
-      const fromFile = fs.existsSync(outPath) ? fs.readFileSync(outPath, "utf8") : "";
-      return out.trim() !== "" ? out : fromFile;
-    } finally {
-      try { fs.rmSync(outPath, { force: true }); } catch { /* 정리 실패는 삼킨다 */ }
+  // 한도 판정은 raw 텍스트가 나오는 **이 한 자리**에 건다(§8.1): 성공 경로는 봉투를 풀고(claude),
+  // 예외 경로는 stdout+stderr로 사유를 가른다. 판정 자체는 llm-limit(순수)에 있고 여기는 입구를
+  // 고르기만 한다 — 이 파일에 규칙을 적으면 테스트가 영원히 못 본다.
+  try {
+    if (cmd.output.via === "stdout-or-file") {
+      const outPath = cmd.output.path;
+      // finally인 이유: codex가 던져도(timeout·비정상 종료) 임시 파일은 지운다 — 안 그러면 실패가
+      // 잦은 회차마다 %TEMP%에 ah-llm-*.md가 쌓인다. 삭제 실패는 회차를 죽일 일이 아니다.
+      try {
+        const out = run();
+        const fromFile = fs.existsSync(outPath) ? fs.readFileSync(outPath, "utf8") : "";
+        return readProviderOutput(cmd.provider, out.trim() !== "" ? out : fromFile);
+      } finally {
+        try { fs.rmSync(outPath, { force: true }); } catch { /* 정리 실패는 삼킨다 */ }
+      }
     }
+    return readProviderOutput(cmd.provider, run());
+  } catch (e) {
+    if (e instanceof LimitError) throw e; // 성공 경로가 이미 판정한 것 — 두 번 판정하지 않는다
+    const limit = limitFromExecError(cmd.provider, e);
+    if (limit) throw limit;
+    throw e; // 한도가 아니면 원 예외 그대로(stack·stderr가 살아 있어야 진단이 된다)
   }
-  return run();
 }
 
 /** win32 셸 경유 전용 인용 — 공백이 든 토큰만 감싼다(이미 `"`로 시작하면 그대로 둔다).
@@ -217,7 +228,14 @@ function callProvider(prompt: string, opts: RunOpts, allowedTools?: readonly str
       if (cmd === primary && out.trim() === "") primaryFailure = "빈 응답";
       return out;
     } catch (e) {
-      if (cmd === primary) primaryFailure = primaryFailureReason(e);
+      if (cmd === primary) {
+        const limit = asLimitError(e);
+        // 사유 어휘에 "한도"를 더한다(기존은 "빈 응답" 또는 stderr 뒤 300자). 폴백이 난 이유가
+        // 한도인지 고장인지는 이력에서 가장 먼저 읽어야 할 한 글자다(§8.2).
+        primaryFailure = limit
+          ? `한도(${limit.provider}${limit.resetAt ? ` · 재설정 ${limit.resetAt.toISOString()}` : " · 재설정 미상"})`
+          : primaryFailureReason(e);
+      }
       throw e;
     }
   };
@@ -287,6 +305,16 @@ async function main() {
 
     // 1. 정책 로드(없으면 DEFAULT_POLICY로 upsert 후 사용 — 최초 실행 자동 초기화).
     const policy = await loadOrInitPolicy(db);
+
+    // 1-b. 한도 일시정지 중이면 여기서 끝(§8.3) — job_runs도 남기지 않는다(빈 이력 방지).
+    //      runNowRequested도 **소비하지 않는다**: 재개가 먼저다(자동 재개 없음 — D10). 소비해 버리면
+    //      사람이 [재개]를 누른 뒤 "지금 실행"을 다시 눌러야 한다. 요청은 그대로 살려 둔다.
+    if (policy.pausedReason) {
+      log(`일시정지 중(${policy.pausedReason}) — 실행 안 함`
+        + `${policy.resetAt ? ` · 재설정 예정 ${policy.resetAt.toISOString()}` : " · 재설정 미상"}`
+        + ` · /status 정책 카드의 [재개]를 눌러야 이어간다(고장이 아니다)`);
+      return;
+    }
 
     // 2. 판정 — false면 job_runs 기록 없이 조용히 종료(빈 이력 방지·구독 소모 0).
     const decision = shouldRunNow(policy, new Date());
@@ -369,110 +397,137 @@ async function main() {
     }
 
     // 7. 그 외는 기존대로 recordRun 래핑.
-    await recordRun(db, "notes", async () => {
-      // V 큐 대상 수는 여기 안 싣는다 — 선별이 runVerify 실행 시점(아래)이라 이 줄에 적으면 A→B가
-      // 갓 적립한 카드만큼 어긋날 수 있다. runVerify의 "V 큐 선별" 로그가 그 시점 수를 말한다.
-      // 회차 첫 줄은 "누가 이 회차를 돌리나" — 폴백이 켜졌는지까지 한눈에(좌초 창이 ×2가 된 이유이기도).
-      log(`공급자 ${provider}${fallback ? `(폴백 ${otherProvider(provider)})` : ""}`
-        + ` · ${providerLabel(provider, { model, codexModel })} · effort ${effort ?? CLI_DEFAULT}`);
-      log(`대상 논문 ${jobs.length}편·개념 ${dTargets.length}종 (stage ${mode} — A 큐 ${aTargets.length}편·`
-        + `B 큐 ${bTargets.length}편·D 큐 ${dTargets.length}종, 논문 예산 ${paperLimit}·개념 예산 ${enrichLimit}`
-        + `·검증 예산 ${verifyLimit}${model ? `, model ${model}` : ""}${effort ? `, effort ${effort}` : ""})`);
-      const opts: RunOpts = { provider, fallback, model, codexModel, effort };
-      // doneA/doneB를 나눠 센다 — 합계만 남기면 "B 백로그가 줄고 있나"를 이력으로 못 답한다.
-      let doneA = 0, doneB = 0, failed = 0, deposited = 0, autoApplied = 0, skippedRejected = 0, skippedUnknown = 0;
-      for (const { t, stages } of jobs) {
-        try {
-          const [p] = await db.select().from(papers).where(eq(papers.id, t.id));
-          if (!p?.fullText) { log(`skip ${t.id} — fullText 없음`); continue; }
-          if (stages === "note") { // note만 — 노트만 갱신하고 분류 제안은 다음 `--stage suggest`에 맡긴다
-            await runNote(db, p, opts);
-            doneA++;
-            log(`완료(정리 노트만) ${p.title}`);
-            continue;
-          }
-          // suggest는 저장된 노트에서 B 입력을 복원(note 미호출·구독 소모 절반), note_suggest는 note를 돌려 그 산출을 그대로 쓴다.
-          const input = stages === "suggest" ? await loadSuggestInput(db, p.id) : await runNote(db, p, opts);
-          if (!input) { log(`skip ${t.id} — 노트 없음(정리 노트를 먼저 돌려야 한다)`); continue; }
-          const passB = await runSuggest(db, p, input, opts);
-          deposited += passB.deposited;
-          autoApplied += passB.autoApplied;
-          skippedUnknown += passB.skippedUnknown;
-          skippedRejected += passB.skippedRejected;
-          if (stages === "suggest") doneB++; else doneA++;
-          log(`완료 ${p.title} — 적립 ${passB.deposited}건·자동연결 ${passB.autoApplied}건`
-            + `${passB.skippedUnknown > 0 ? `·미존재 slug 드롭 ${passB.skippedUnknown}건` : ""}`
-            + `${passB.skippedRejected > 0 ? `·거절/pending 스킵 ${passB.skippedRejected}건` : ""}`
-            + `${passB.droppedOverCap > 0 ? `·상한 초과 드롭 ${passB.droppedOverCap}건` : ""}`);
-        } catch (e) {
-          failed++;
-          log(`실패 ${t.id}: ${formatRunError(e)}`); // 논문 단위 격리 — 다음으로
-        }
-      }
-      // V 큐 — 신규 벤치마크 제안 자동 검증(검증 라인 설계 §3). 큐 순서는 A→B → **V** → D:
-      // A→B **뒤**라 이 회차 B가 갓 적립한 신규 제안 카드까지 그 자리에서 선별되고(선별은 runVerify
-      // 안·실행 시점), D **앞**이지만 dTargets 스냅샷은 위(6)에서 이미 잡혔으므로 **V가 만든
-      // 벤치마크는 이 회차 D 스냅샷 밖이다** — 다음 회차 게이트(enrich-targets)가 잡는다(같은 회차
-      // 재스냅샷 금지 — 검증 라인 설계 §3 수렴 계약. 이 순서를 D 뒤로 옮겨도 이 계약은 깨지지 않지만,
-      // V 앞으로 dTargets 선별을 옮기면 조용히 깨진다).
-      // 선별·auto 버킷 선처리·순차 처리·실패 격리(종 단위 + 선별 실패 — **runVerify는 던지지 않는
-      // 계약**이라, V의 일시 DB 오류가 recordRun의 catch로 흘러 이미 끝난 A·B 집계를 {error}로
-      // 지우는 일이 없다)는 전부 runVerify(src/verify/run-verify.ts)에 산다(run-enrich 동형 — 러너는
-      // callProvider를 닫아 넘길 뿐이고, allowedTools(WebSearch)는 검증기 선언이 callLlm 둘째 인자로
-      // 흐른다). httpCheck는 미주입 = 그쪽의 defaultHttpCheck 실전 조립.
-      let vTally = emptyPassVTally(0);
-      if (verifyLimit > 0) {
-        vTally = await runVerify(db, verifyLimit, {
-          callLlm: (prompt, allowedTools) => callProvider(prompt, opts, allowedTools),
-          log,
+    try {
+      await recordRun(db, "notes", async () => {
+        // V 큐 대상 수는 여기 안 싣는다 — 선별이 runVerify 실행 시점(아래)이라 이 줄에 적으면 A→B가
+        // 갓 적립한 카드만큼 어긋날 수 있다. runVerify의 "V 큐 선별" 로그가 그 시점 수를 말한다.
+        // 회차 첫 줄은 "누가 이 회차를 돌리나" — 폴백이 켜졌는지까지 한눈에(좌초 창이 ×2가 된 이유이기도).
+        log(`공급자 ${provider}${fallback ? `(폴백 ${otherProvider(provider)})` : ""}`
+          + ` · ${providerLabel(provider, { model, codexModel })} · effort ${effort ?? CLI_DEFAULT}`);
+        log(`대상 논문 ${jobs.length}편·개념 ${dTargets.length}종 (stage ${mode} — A 큐 ${aTargets.length}편·`
+          + `B 큐 ${bTargets.length}편·D 큐 ${dTargets.length}종, 논문 예산 ${paperLimit}·개념 예산 ${enrichLimit}`
+          + `·검증 예산 ${verifyLimit}${model ? `, model ${model}` : ""}${effort ? `, effort ${effort}` : ""})`);
+        const opts: RunOpts = { provider, fallback, model, codexModel, effort };
+        // doneA/doneB를 나눠 센다 — 합계만 남기면 "B 백로그가 줄고 있나"를 이력으로 못 답한다.
+        let doneA = 0, doneB = 0, failed = 0, deposited = 0, autoApplied = 0, skippedRejected = 0, skippedUnknown = 0;
+        let vTally = emptyPassVTally(0);
+        let tally = emptyEnrichTally(dTargets.length);
+        // `satisfies`가 이 객체와 /status의 summarizeRun을 잇는다 — 키를 하나 바꾸거나 빠뜨리면
+        // 여기서 tsc가 터진다(전에는 이름을 바꿔도 전 스위트가 초록이었다).
+        const summary = (): NoteRunSummary => ({
+          targets: jobs.length, done: doneA + doneB, failed, pass: mode,
+          targetsA: aTargets.length, targetsB: bTargets.length, doneA, doneB,
+          deposited, autoApplied,
+          // model은 공급자 라벨이다 — 공급자가 둘인 뒤로 "sonnet"만으론 어느 CLI였는지 못 읽는다.
+          skippedRejected, skippedUnknown, model: providerLabel(provider, { model, codexModel }),
+          effort: effort ?? CLI_DEFAULT,
+          // enrich는 단위가 개념·분야라 targets/done(논문)에 합치지 않는다 — 합치면 이력에서
+          // "회당 몇 편 돌았나"가 개념 수에 오염된다(비용도 다르다: 논문 2회 vs 개념 1회).
+          ...tally,
+          // V 큐도 같은 규율 — 단위가 "제안 slug 1종"이라 어느 칸에도 안 합친다(검증 라인 설계 §3).
+          ...vTally,
+          // 공급자 호출 수·폴백 수(§6) — 단위가 "LLM 호출 1회"라 역시 안 합친다. 폴백이 0이 아닌
+          // 회차는 주 공급자 가용성을 의심하라는 신호다(로그 '폴백:' 줄에 사유가 함께 남는다).
+          ...llmCounters,
         });
-        log(passVDoneLine(vTally));
-      }
-
-      // enrich(절 보강) — 개념·분야 단위라 논문 루프 뒤에 따로 돈다(note→suggest→verify→enrich: 노트가 있어야 분류가 되고
-      // 분류가 붙어야 보강할 개념이 정해진다 — 데이터 흐름과 같은 방향, 설계 §8).
-      // 집계 6칸을 **합치지 않는 것**이 여기의 규율이다. 특히 unparsed(형식 고장 신호)와
-      // identical(설계 §9 경보 — "매번 뭐라도 쓴다")은 뜻이 정반대라 한 숫자로 뭉개면 인입이
-      // 그 칸들을 가른 작업이 무효가 된다(ingest-enrich.ts IngestEnrichResult 도크).
-      // 실패도 논문과 따로 센다 — 한 칸에 합치면 "enrich가 통째로 죽고 있다"가 논문 실패에 묻힌다
-      // (doneA/doneB를 나눈 것과 같은 판단: 단위가 다른 숫자는 이력에서도 갈라 놔야 읽힌다).
-      let tally = emptyEnrichTally(dTargets.length);
-      for (const target of dTargets) {
-        try {
-          const r = await runEnrich(db, target, {
-            // allowedTools는 runEnrich가 kind로 판단해 넘긴다(benchmark만 WebSearch) — 여기는 통과뿐.
+        /** 한도를 만났다 — 정책을 일시정지하고 이 회차를 blocked로 닫는다(§8.3).
+         *  **남은 대상은 시도하지 않는다**: 다음 것도 같은 한도에 걸리고, 그만큼 이력이 거짓 실패로
+         *  채워진다(도입 전 실제 동작 — 08-06 자정 회차 실패 18건). 반환값을 호출부가 throw한다. */
+        async function blockOn(limit: LimitError): Promise<BlockedSignal> {
+          const reason = `limit:${limit.provider}`;
+          await pausePolicy(db, reason, limit.resetAt);
+          log(`한도 감지 — 정책 일시정지(${reason}`
+            + `${limit.resetAt ? ` · 재설정 예정 ${limit.resetAt.toISOString()}` : " · 재설정 미상"})`
+            + ` · 남은 대상 중단 · /status [재개]로 이어간다`);
+          return new BlockedSignal(
+            {
+              ...summary(), blockedReason: reason, resetAt: limit.resetAt?.toISOString() ?? null,
+            } satisfies NoteRunSummary & BlockedRunSummary,
+            `한도로 일시정지 — ${reason}`,
+          );
+        }
+        for (const { t, stages } of jobs) {
+          try {
+            const [p] = await db.select().from(papers).where(eq(papers.id, t.id));
+            if (!p?.fullText) { log(`skip ${t.id} — fullText 없음`); continue; }
+            if (stages === "note") { // note만 — 노트만 갱신하고 분류 제안은 다음 `--stage suggest`에 맡긴다
+              await runNote(db, p, opts);
+              doneA++;
+              log(`완료(정리 노트만) ${p.title}`);
+              continue;
+            }
+            // suggest는 저장된 노트에서 B 입력을 복원(note 미호출·구독 소모 절반), note_suggest는 note를 돌려 그 산출을 그대로 쓴다.
+            const input = stages === "suggest" ? await loadSuggestInput(db, p.id) : await runNote(db, p, opts);
+            if (!input) { log(`skip ${t.id} — 노트 없음(정리 노트를 먼저 돌려야 한다)`); continue; }
+            const passB = await runSuggest(db, p, input, opts);
+            deposited += passB.deposited;
+            autoApplied += passB.autoApplied;
+            skippedUnknown += passB.skippedUnknown;
+            skippedRejected += passB.skippedRejected;
+            if (stages === "suggest") doneB++; else doneA++;
+            log(`완료 ${p.title} — 적립 ${passB.deposited}건·자동연결 ${passB.autoApplied}건`
+              + `${passB.skippedUnknown > 0 ? `·미존재 slug 드롭 ${passB.skippedUnknown}건` : ""}`
+              + `${passB.skippedRejected > 0 ? `·거절/pending 스킵 ${passB.skippedRejected}건` : ""}`
+              + `${passB.droppedOverCap > 0 ? `·상한 초과 드롭 ${passB.droppedOverCap}건` : ""}`);
+          } catch (e) {
+            const limit = asLimitError(e);
+            if (limit) throw await blockOn(limit); // blocked ≠ failed — 이 회차를 여기서 끝낸다
+            failed++;
+            log(`실패 ${t.id}: ${formatRunError(e)}`); // 논문 단위 격리 — 다음으로
+          }
+        }
+        // V 큐 — 신규 벤치마크 제안 자동 검증(검증 라인 설계 §3). 큐 순서는 A→B → **V** → D:
+        // A→B **뒤**라 이 회차 B가 갓 적립한 신규 제안 카드까지 그 자리에서 선별되고(선별은 runVerify
+        // 안·실행 시점), D **앞**이지만 dTargets 스냅샷은 위(6)에서 이미 잡혔으므로 **V가 만든
+        // 벤치마크는 이 회차 D 스냅샷 밖이다** — 다음 회차 게이트(enrich-targets)가 잡는다(같은 회차
+        // 재스냅샷 금지 — 검증 라인 설계 §3 수렴 계약. 이 순서를 D 뒤로 옮겨도 이 계약은 깨지지 않지만,
+        // V 앞으로 dTargets 선별을 옮기면 조용히 깨진다).
+        // 선별·auto 버킷 선처리·순차 처리·실패 격리(종 단위 + 선별 실패 — **runVerify는 던지지 않는
+        // 계약**이라, V의 일시 DB 오류가 recordRun의 catch로 흘러 이미 끝난 A·B 집계를 {error}로
+        // 지우는 일이 없다)는 전부 runVerify(src/verify/run-verify.ts)에 산다(run-enrich 동형 — 러너는
+        // callProvider를 닫아 넘길 뿐이고, allowedTools(WebSearch)는 검증기 선언이 callLlm 둘째 인자로
+        // 흐른다). httpCheck는 미주입 = 그쪽의 defaultHttpCheck 실전 조립.
+        if (verifyLimit > 0) {
+          vTally = await runVerify(db, verifyLimit, {
             callLlm: (prompt, allowedTools) => callProvider(prompt, opts, allowedTools),
             log,
           });
-          tally = addEnrichResult(tally, r); // 여섯 칸 누적·정합 검사가 여기 산다(run-enrich.ts)
-          log(enrichDoneLine(target, r));
-        } catch (e) {
-          tally = addEnrichFailure(tally); // 개념 단위 격리 — 다음 개념으로
-          log(`실패 ${target.kind}/${target.slug}: ${formatRunError(e)}`);
+          log(passVDoneLine(vTally));
         }
-      }
-      if (tally.dSectionSumMismatch > 0)
-        log(`⚠ 절 집계 불일치 ${tally.dSectionSumMismatch}종 — 인입이 절을 흘렸다(요약에도 남는다)`);
 
-      // `satisfies`가 이 객체와 /status의 summarizeRun을 잇는다 — 키를 하나 바꾸거나 빠뜨리면
-      // 여기서 tsc가 터진다(전에는 이름을 바꿔도 전 스위트가 초록이었다).
-      return {
-        targets: jobs.length, done: doneA + doneB, failed, pass: mode,
-        targetsA: aTargets.length, targetsB: bTargets.length, doneA, doneB,
-        deposited, autoApplied,
-        // model은 공급자 라벨이다 — 공급자가 둘인 뒤로 "sonnet"만으론 어느 CLI였는지 못 읽는다.
-        skippedRejected, skippedUnknown, model: providerLabel(provider, { model, codexModel }),
-        effort: effort ?? CLI_DEFAULT,
-        // enrich는 단위가 개념·분야라 targets/done(논문)에 합치지 않는다 — 합치면 이력에서
-        // "회당 몇 편 돌았나"가 개념 수에 오염된다(비용도 다르다: 논문 2회 vs 개념 1회).
-        ...tally,
-        // V 큐도 같은 규율 — 단위가 "제안 slug 1종"이라 어느 칸에도 안 합친다(검증 라인 설계 §3).
-        ...vTally,
-        // 공급자 호출 수·폴백 수(§6) — 단위가 "LLM 호출 1회"라 역시 안 합친다. 폴백이 0이 아닌
-        // 회차는 주 공급자 가용성을 의심하라는 신호다(로그 '폴백:' 줄에 사유가 함께 남는다).
-        ...llmCounters,
-      } satisfies NoteRunSummary;
-    });
+        // enrich(절 보강) — 개념·분야 단위라 논문 루프 뒤에 따로 돈다(note→suggest→verify→enrich: 노트가 있어야 분류가 되고
+        // 분류가 붙어야 보강할 개념이 정해진다 — 데이터 흐름과 같은 방향, 설계 §8).
+        // 집계 6칸을 **합치지 않는 것**이 여기의 규율이다. 특히 unparsed(형식 고장 신호)와
+        // identical(설계 §9 경보 — "매번 뭐라도 쓴다")은 뜻이 정반대라 한 숫자로 뭉개면 인입이
+        // 그 칸들을 가른 작업이 무효가 된다(ingest-enrich.ts IngestEnrichResult 도크).
+        // 실패도 논문과 따로 센다 — 한 칸에 합치면 "enrich가 통째로 죽고 있다"가 논문 실패에 묻힌다
+        // (doneA/doneB를 나눈 것과 같은 판단: 단위가 다른 숫자는 이력에서도 갈라 놔야 읽힌다).
+        for (const target of dTargets) {
+          try {
+            const r = await runEnrich(db, target, {
+              // allowedTools는 runEnrich가 kind로 판단해 넘긴다(benchmark만 WebSearch) — 여기는 통과뿐.
+              callLlm: (prompt, allowedTools) => callProvider(prompt, opts, allowedTools),
+              log,
+            });
+            tally = addEnrichResult(tally, r); // 여섯 칸 누적·정합 검사가 여기 산다(run-enrich.ts)
+            log(enrichDoneLine(target, r));
+          } catch (e) {
+            const limit = asLimitError(e);
+            if (limit) throw await blockOn(limit); // blocked ≠ failed — 이 회차를 여기서 끝낸다
+            tally = addEnrichFailure(tally); // 개념 단위 격리 — 다음 개념으로
+            log(`실패 ${target.kind}/${target.slug}: ${formatRunError(e)}`);
+          }
+        }
+        if (tally.dSectionSumMismatch > 0)
+          log(`⚠ 절 집계 불일치 ${tally.dSectionSumMismatch}종 — 인입이 절을 흘렸다(요약에도 남는다)`);
+
+        return summary();
+      });
+    } catch (e) {
+      // 한도는 크래시가 아니다 — 회차는 이미 blocked로 닫혔고, 사람이 [재개]를 누를 때까지 조용히 끝낸다.
+      if (e instanceof BlockedSignal) { log(e.message); return; }
+      throw e;
+    }
   } finally {
     await sql.end({ timeout: 5 });
   }

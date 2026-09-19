@@ -33,3 +33,18 @@ export async function savePolicy(payload: PolicySavePayload): Promise<Response> 
 export async function requestRunNow(): Promise<Response> {
   return fetch(ENDPOINT, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ runNowRequested: true }) });
 }
+
+/**
+ * GET /api/notes/policy가 돌려주는 한도 3컬럼의 **JSON 형태** — Date가 아니라 ISO 문자열이다.
+ * 화면은 fetch 응답을 그대로 상태에 넣으므로 형을 정직하게 적어 둔다(Date로 적으면 `.getTime()`이
+ * 런타임에만 터진다). DB 형(PolicyPause)은 policy-store 쪽에 있다.
+ */
+export type PolicyPauseJson = { pausedReason: string | null; pausedAt: string | null; resetAt: string | null };
+
+/**
+ * 재개(§8.4). 이 한 필드만 보낸다 — 저장 본문과 섞으면 버튼이 화면의 미저장 값까지 함께 반영한다
+ * (requestRunNow와 같은 규율). 서버가 3컬럼을 내리고 러너에 NOTIFY까지 보낸다.
+ */
+export async function resumeRun(): Promise<Response> {
+  return fetch(ENDPOINT, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ resume: true }) });
+}

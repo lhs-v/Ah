@@ -1,7 +1,7 @@
 /** §10 job_runs 기록 계층 — recordRun 래퍼·최근 이력·잡별 마지막 성공 로더. */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { recordRun, recentRuns, lastOkBySource, summarizeRun, formatRunError, type WeeklyRunSummary, type ValueRunSummary, type ErrorRunSummary } from "@/ops/job-runs";
+import { recordRun, recentRuns, lastOkBySource, summarizeRun, formatRunError, BlockedSignal, type WeeklyRunSummary, type ValueRunSummary, type ErrorRunSummary, type BlockedRunSummary } from "@/ops/job-runs";
 import type { BuildReport } from "@/citations/build";
 import type { JudgeBatchResult } from "@/citations/llm-judge";
 import { jobRuns } from "@/db/schema";
@@ -50,6 +50,39 @@ describe("recordRun", () => {
     await recordRun(db, "authors", async () => 5);
     const [row] = await db.select().from(jobRuns).where(eq(jobRuns.job, "authors"));
     expect(row.summary).toMatchObject({ value: 5 });
+  });
+
+  /**
+   * blocked(§8.3) — **failed와 뜻이 다른 종결**이다. 한도는 고장이 아니라 "지금은 못 한다"이고,
+   * 사람이 [재개]를 누를 때까지 러너가 남은 대상을 시도하지 않는다는 뜻이다.
+   * 신호가 summary를 들고 오는 이유: 막히기 전까지의 집계를 `{error}` 한 줄로 덮으면 이력이
+   * "한도 전에 어디까지 갔나"를 못 말한다(그 회차 논문 3편이 통째로 안 보인다).
+   */
+  it("fn이 BlockedSignal을 던지면 status='blocked'·ok=false·신호의 summary로 닫고 재던진다", async () => {
+    const db = await createTestDb();
+    const signal = new BlockedSignal(
+      { doneA: 2, blockedReason: "limit:claude", resetAt: null }, "한도로 일시정지 — limit:claude",
+    );
+    await expect(recordRun(db, "notes", async () => { throw signal; })).rejects.toBe(signal);
+    const [row] = await db.select().from(jobRuns).where(eq(jobRuns.job, "notes"));
+    expect(row.status).toBe("blocked");
+    expect(row.ok).toBe(false); // 성공은 아니다 — 신선도(lastOkBySource)에 잡히면 안 된다
+    expect(row.finishedAt).not.toBeNull();
+    expect(row.summary).toEqual({ doneA: 2, blockedReason: "limit:claude", resetAt: null });
+  });
+
+  it("그 밖의 예외는 기존대로 status='failed' — blocked 갈래가 일반 실패를 삼키지 않는다", async () => {
+    const db = await createTestDb();
+    await expect(recordRun(db, "s2", async () => { throw new Error("boom"); })).rejects.toThrow("boom");
+    const [row] = await db.select().from(jobRuns).where(eq(jobRuns.job, "s2"));
+    expect(row.status).toBe("failed");
+  });
+
+  it("성공 회차는 status='ok'(T1 동기 — blocked 도입이 안 건드린다)", async () => {
+    const db = await createTestDb();
+    await recordRun(db, "notes", async () => ({ doneA: 1 }));
+    const [row] = await db.select().from(jobRuns).where(eq(jobRuns.job, "notes"));
+    expect(row.status).toBe("ok");
   });
 });
 
@@ -207,6 +240,21 @@ describe("summarizeRun", () => {
 
   it("아무 카운트도 없으면 '완료'(기존 동작)", () => {
     expect(summarizeRun({})).toBe("완료");
+  });
+
+  it("blocked 회차는 '한도 일시정지'가 맨 앞에 뜬다 — 실패 칸에 섞이면 사람이 고장으로 읽는다", () => {
+    expect(summarizeRun({ blockedReason: "limit:claude", resetAt: null } satisfies BlockedRunSummary))
+      .toBe("⏸ 한도 일시정지(limit:claude)");
+  });
+
+  it("재설정 예정을 알면 함께 싣는다(모르면 사유만 — 지어내지 않는다)", () => {
+    expect(summarizeRun({ blockedReason: "limit:codex", resetAt: "2026-09-20T03:00:00.000Z", doneA: 2 }))
+      .toContain("⏸ 한도 일시정지(limit:codex · 재설정 2026-09-20T03:00:00.000Z)");
+  });
+
+  it("막히기 전 집계도 같이 남는다 — 회차가 '한도' 한 단어로 뭉개지지 않는다", () => {
+    expect(summarizeRun({ blockedReason: "limit:claude", resetAt: null, doneA: 2, failed: 1 }))
+      .toContain("실패 1");
   });
 });
 

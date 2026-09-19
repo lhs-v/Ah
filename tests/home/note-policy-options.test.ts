@@ -10,7 +10,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { CODEX_MODELS, LLM_PROVIDERS } from "@/db/schema";
-import { CODEX_MODEL_OPTIONS, PROVIDER_OPTIONS } from "@/app/status/note-policy";
+import { CODEX_MODEL_OPTIONS, PROVIDER_OPTIONS, RUN_NOW_HINT } from "@/app/status/note-policy";
 
 describe("note-policy 화면 옵션 ↔ 스키마 어휘", () => {
   it("PROVIDER_OPTIONS의 value 집합은 LLM_PROVIDERS와 같다", () => {
@@ -24,5 +24,17 @@ describe("note-policy 화면 옵션 ↔ 스키마 어휘", () => {
   it('codex 모델 select의 첫 항목은 ""(= null → CLI 기본) 하나뿐이다', () => {
     expect(CODEX_MODEL_OPTIONS[0].value).toBe("");
     expect(CODEX_MODEL_OPTIONS.filter((o) => o.value === "")).toHaveLength(1);
+  });
+});
+
+/**
+ * "지금 실행" 문구(§7.10) — 러너가 상주 데몬이 되면서(T9) 실제로 즉시 실행된다. 문구는 여기서
+ * 먼저 고친다: 화면이 "최대 60분"이라고 말하는 동안 사람은 버튼을 누르고도 기다리지 않는다.
+ * 옵션 배열과 같은 이유로 여기 있다 — 화면 문자열은 tsc가 지키지 못한다.
+ */
+describe("note-policy 실행 문구", () => {
+  it("'즉시'라고 말하고 '60분'은 더 말하지 않는다", () => {
+    expect(RUN_NOW_HINT).toContain("즉시");
+    expect(RUN_NOW_HINT).not.toContain("60분");
   });
 });

@@ -4,11 +4,12 @@
  *
  * GET  → 현재 정책(없으면 DEFAULT_POLICY로 자동 초기화 후 반환)
  * POST → 부분 갱신. runNowRequested는 true로만 세울 수 있다(false는 러너의 1회성 소비 몫).
+ * POST { resume: true } → 한도 일시정지 해제(3컬럼 null + NOTIFY 'resume') — §8.4
  */
 import { NextResponse } from "next/server";
 import { db } from "@/db/client";
-import { loadOrInitPolicy, updatePolicy } from "@/notes/policy-store";
-import { validatePolicyPatch } from "./logic";
+import { loadOrInitPolicy, updatePolicy, resumePolicy } from "@/notes/policy-store";
+import { validatePolicyPatch, isResumeRequest } from "./logic";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +20,8 @@ export async function GET() {
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
+  // 재개(§8.4)는 부분 갱신과 다른 동작이다 — 3컬럼을 내리고 러너를 NOTIFY로 깨운다(LLM 호출 없음).
+  if (isResumeRequest(body)) return NextResponse.json(await resumePolicy(db));
   const result = validatePolicyPatch(body);
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
   const policy = await updatePolicy(db, result.patch);

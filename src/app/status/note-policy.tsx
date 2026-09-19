@@ -3,14 +3,67 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { policySavePayload, shouldRunNow, type NoteRunPolicy } from "@/notes/run-policy";
-import { requestRunNow, savePolicy } from "@/notes/policy-client";
+import { requestRunNow, resumeRun, savePolicy, type PolicyPauseJson } from "@/notes/policy-client";
 
-// F-2 §Task3 — "노트 배치 정책" 블록. 웹은 DB 한 행(note_run_policy)만 바꾸고, CLI 러너(60분 틱 —
-// register-task.ps1 -IntervalMinutes 기본값·실등록 실측, S-Task B4 리뷰에서 35분 표류 정정)가
-// 그것을 읽어 판단한다(OS 스케줄러는 손대지 않음 — §Plan Why). "지금 실행"은 즉시가 아니라 다음 틱에서
-// 창을 무시하고 실행하는 플래그일 뿐 — UI가 정직하게 그렇게 표기한다.
+// F-2 §Task3 — "노트 배치 정책" 블록. 웹은 DB 한 행(note_run_policy)만 바꾸고, CLI 러너가 그것을
+// 읽어 판단한다(OS 스케줄러는 손대지 않음 — §Plan Why). 2026-09-19(인박스 여정 §7·§8): 러너가 상주
+// 데몬이 되면서 "지금 실행"은 다음 틱이 아니라 **즉시**가 됐고(문구는 T8, 실제 즉시화는 T9), 한도는
+// 일반 실패와 갈라져 이 카드 맨 위의 일시정지 알림 + [재개]로 다뤄진다(blocked ≠ failed).
 
-type Policy = NoteRunPolicy & { updatedAt?: string };
+// 한도 3컬럼은 GET 응답에 늘 실리지만(서버 행 그대로) 옛 응답·초기화 직후를 견디도록 Partial이다.
+type Policy = NoteRunPolicy & Partial<PolicyPauseJson> & { updatedAt?: string };
+
+/** "지금 실행" 안내 한 원천(§7.10) — 버튼 title·안내문·누른 뒤 메시지가 같은 말을 해야 한다. */
+export const RUN_NOW_HINT = "시간 창을 무시하고 즉시 1회 실행합니다";
+
+/** ISO → "MM-DD HH:mm"(UTC 고정). 스탬프가 로캘·타임존을 타면 테스트가 못박을 수 없고, 사람이
+ *  보는 값도 기기마다 달라진다. 값이 없거나 깨졌으면 "미상" — 지어내지 않는다(D10). */
+export function pausedStamp(iso: string | null): string {
+  if (!iso) return "미상";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "미상" : d.toISOString().slice(5, 16).replace("T", " ");
+}
+
+/**
+ * 한도 일시정지 알림(§8.4) — 정책 카드 **맨 위**에 선다.
+ *
+ * 왜 상태 한 줄이 아니라 카드인가: "고장이 아니라 한도다"라는 사실과 "[재개] 한 번이면 이어진다"는
+ * 출구가 같은 자리에 있어야 사람이 러너 로그를 뒤지지 않는다(D10 — 자동 재개가 없는 대신 출구가
+ * 눈에 보여야 한다). props만 받는 이유는 테스트다(NotePolicy 본체는 useEffect fetch라 정적 렌더가
+ * "불러오는 중"에서 멈춘다 — tests/home/note-policy-paused-render.test.tsx).
+ */
+export function PausedNotice(props: {
+  pausedReason: string;
+  pausedAt: string | null;
+  resetAt: string | null;
+  busy: boolean;
+  onResume: () => void;
+}) {
+  return (
+    <div style={{
+      display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, marginBottom: 10,
+      padding: "0.5rem 0.7rem", borderRadius: 8,
+      border: "1px solid var(--accent-teal)", background: "var(--surface)",
+    }}>
+      <span style={{ fontSize: 13, color: "var(--text)" }}>
+        한도로 일시정지 — {props.pausedReason} · {pausedStamp(props.pausedAt)}
+        {" · "}재설정 예정 {pausedStamp(props.resetAt)} · 고장이 아닙니다
+      </span>
+      <button
+        onClick={props.onResume}
+        disabled={props.busy}
+        title="일시정지를 풀고 러너를 깨웁니다(백로그부터 이어갑니다)"
+        style={{
+          fontSize: 12, padding: "0.3rem 0.8rem", borderRadius: 6,
+          border: "1px solid var(--accent-teal)", background: "var(--surface)",
+          color: "var(--accent-teal)", cursor: props.busy ? "default" : "pointer", fontWeight: 600,
+        }}
+      >
+        재개
+      </button>
+    </div>
+  );
+}
 
 const MODEL_OPTIONS: { value: string; label: string }[] = [
   { value: "", label: "기본(Opus)" },
@@ -100,9 +153,35 @@ export default function NotePolicy() {
         setMsg(`요청 실패: ${data.error ?? res.status}`);
       } else {
         setPolicy(data);
-        setMsg("다음 틱(최대 60분)에서 창을 무시하고 실행합니다 — 지금 바로 실행되는 것은 아닙니다.");
+        setMsg(`${RUN_NOW_HINT} — 러너가 곧바로 받습니다.`);
       }
     } catch (e) {
+      setMsg(`오류: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function resume() {
+    if (!policy || saving) return;
+    setSaving(true);
+    setMsg(null);
+    const before = policy;
+    // 낙관 갱신 — 누른 즉시 카드가 사라진다(응답이 오면 서버 값으로 덮고, 실패하면 되돌린다).
+    setPolicy({ ...policy, pausedReason: null, pausedAt: null, resetAt: null });
+    try {
+      const res = await resumeRun();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPolicy(before);
+        setMsg(`재개 실패: ${data.error ?? res.status}`);
+      } else {
+        setPolicy(data);
+        setMsg("재개했습니다 — 러너가 백로그부터 이어갑니다.");
+        router.refresh();
+      }
+    } catch (e) {
+      setPolicy(before);
       setMsg(`오류: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setSaving(false);
@@ -127,6 +206,15 @@ export default function NotePolicy() {
 
   return (
     <div style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.7rem 0.8rem" }}>
+      {policy.pausedReason && (
+        <PausedNotice
+          pausedReason={policy.pausedReason}
+          pausedAt={policy.pausedAt ?? null}
+          resetAt={policy.resetAt ?? null}
+          busy={saving}
+          onResume={resume}
+        />
+      )}
       <div style={{ fontSize: 13, color: "var(--text)", marginBottom: 10 }}>
         {statusLine} · 회당 {policy.limitPerRun}편
         {policy.enrichLimitPerRun > 0 ? ` · 개념 ${policy.enrichLimitPerRun}종` : " · 개념 보강 꺼짐"}
@@ -277,7 +365,7 @@ export default function NotePolicy() {
         <button
           onClick={runNow}
           disabled={saving}
-          title="다음 틱(최대 60분)에서 창을 무시하고 실행합니다"
+          title={RUN_NOW_HINT}
           style={{ fontSize: 12, padding: "0.35rem 0.9rem", borderRadius: 6, border: "1px solid var(--accent-teal)", background: "var(--surface)", color: "var(--accent-teal)", cursor: saving ? "default" : "pointer", fontWeight: 600 }}
         >
           지금 실행
@@ -285,7 +373,7 @@ export default function NotePolicy() {
       </div>
 
       <p style={{ fontSize: 11, color: "var(--muted)", marginTop: 8, marginBottom: 0 }}>
-        "지금 실행"은 즉시 실행이 아니라 다음 스케줄 틱(최대 60분 후)에서 시간 창을 무시하고 1회 실행하라는 요청입니다.
+        "지금 실행"은 {RUN_NOW_HINT.replace(/합니다$/, "라는 요청입니다")} — 러너가 상주하며 곧바로 받습니다.
         회당 편수는 논문(노트 생성 → 분류 제안), 회당 개념 수는 개념·분야 페이지 보강, 회당 검증(V)은 신규 벤치마크 제안·저자 프로필·기관 승격/프로필
         자동 검증입니다 — 비용이 달라 숫자가 따로입니다(논문 1편 = LLM 2회, 개념·검증 1종 = 1회). 0이면 그 큐를 아예 돌리지 않습니다.
         공급자는 러너가 부를 CLI입니다(claude -p / codex exec). 폴백을 켜면 주 공급자 호출이 실패할 때 나머지 하나로 1회만 재시도합니다.
