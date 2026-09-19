@@ -5,7 +5,10 @@ const base: PaperNextActionInput = {
   paperId: "paper-1",
   paperStatus: "ready",
   pdfPath: "/papers/paper-1.pdf",
-  hasPendingClassification: false,
+  // 여정 단계 입력(스펙 §3.1) — 구 hasPendingClassification 폐지. 기본은 "도착·분류가 끝난 논문".
+  metaSource: "arxiv_id",
+  metaConfirmedAt: null,
+  triageConfirmedAt: new Date("2026-09-19T00:00:00Z"),
   readingProgress: null,
   highlightCount: 0,
   hasNoteSummary: false,
@@ -19,10 +22,29 @@ describe("getPaperNextAction", () => {
     expect(getPaperNextAction({ ...base, pdfPath: null }).kind).toBe("repair");
   });
 
+  // §4.B 도착 확인 — 제목 검색으로 붙은 서지는 사람이 한 번 봐야 한다. 목적지는 분류와 같은
+  // /inbox?paper=(여정 카드 한 편 모드)이고 kind도 "triage"를 공유한다(CTA는 링크 하나).
+  it("제목 검색 메타가 미확인이면 분류보다 먼저 서지 확인으로 보낸다", () => {
+    const action = getPaperNextAction({
+      ...base, metaSource: "title_match", metaConfirmedAt: null,
+      triageConfirmedAt: null, readingProgress: 0.4, highlightCount: 2,
+    });
+    expect(action.kind).toBe("triage");
+    expect(action.label).toBe("서지 확인");
+    expect(action.href).toContain("/inbox?paper=paper-1");
+  });
+
+  it("확인 시각이 찍힌 제목 검색 논문은 서지 확인 단계가 아니다", () => {
+    const action = getPaperNextAction({
+      ...base, metaSource: "title_match", metaConfirmedAt: new Date("2026-09-19T01:00:00Z"),
+    });
+    expect(action.kind).toBe("explore");
+  });
+
   it("prioritizes triage before reading progress or review work", () => {
     const action = getPaperNextAction({
       ...base,
-      hasPendingClassification: true,
+      triageConfirmedAt: null,
       readingProgress: 0.4,
       highlightCount: 2,
       hasNoteSummary: true,

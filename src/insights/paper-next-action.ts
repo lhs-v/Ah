@@ -1,5 +1,7 @@
 import { withFrom } from "@/app/nav-back";
 import { SUMMARY_KEY } from "@/notes/types";
+import { getJourneyStage } from "@/journey/stage";
+import type { MetaSource } from "@/db/schema";
 
 export type PaperNextActionKind = "repair" | "triage" | "continue" | "review" | "note" | "explore";
 
@@ -24,7 +26,12 @@ export type PaperNextActionInput = {
   paperId: string;
   paperStatus: "processing" | "needs_review" | "ready" | "failed";
   pdfPath: string | null;
-  hasPendingClassification: boolean;
+  /** 여정 단계 입력(스펙 §3.1) — 규칙은 getJourneyStage 한 곳에만 산다. 구 hasPendingClassification은
+   *  폐지했다: "미분류 인박스 행이 있나"는 분류 단계의 **증상**이었을 뿐이고, 정본은 triageConfirmedAt다
+   *  (행이 없는 0개 논문·건너뛰기 논문에서 둘이 갈렸다 — §4.C). */
+  metaSource: MetaSource | null;
+  metaConfirmedAt: Date | null;
+  triageConfirmedAt: Date | null;
   readingProgress: number | null;
   highlightCount: number;
   /** 정리 노트의 **요약 절이 실재하는가**(getNoteSummary != null — note-view가 쓰는 같은 술어).
@@ -42,8 +49,18 @@ export type PaperNextActionInput = {
  */
 export function getPaperNextAction(input: PaperNextActionInput): PaperNextAction {
   const paperHref = withFrom(`/papers/${input.paperId}`, input.from);
+  const inboxHref = withFrom(`/inbox?paper=${encodeURIComponent(input.paperId)}`, input.from);
+  // 여정 단계는 /inbox 큐·카드와 **같은 함수**에서 온다(규칙 이중 기술 금지 — 스펙 §3.1 말미).
+  const stage = getJourneyStage({
+    status: input.paperStatus,
+    pdfPath: input.pdfPath,
+    metaSource: input.metaSource,
+    metaConfirmedAt: input.metaConfirmedAt,
+    triageConfirmedAt: input.triageConfirmedAt,
+    pendingSuggestionCount: input.pendingSuggestionCount,
+  });
 
-  if (input.paperStatus === "failed" || input.paperStatus === "needs_review" || input.pdfPath == null) {
+  if (stage === "repair") {
     return {
       kind: "repair",
       label: "처리 확인",
@@ -52,11 +69,21 @@ export function getPaperNextAction(input: PaperNextActionInput): PaperNextAction
     };
   }
 
-  if (input.hasPendingClassification) {
+  // 도착 확인(§4.B) — 목적지·kind는 분류와 같다(/inbox?paper=의 여정 카드 한 편 모드가 둘을 다 연다).
+  if (stage === "confirm_meta") {
+    return {
+      kind: "triage",
+      label: "서지 확인",
+      href: inboxHref,
+      reason: "제목 검색으로 붙은 서지 정보라 맞는 논문인지 한 번 확인해야 합니다.",
+    };
+  }
+
+  if (stage === "classify") {
     return {
       kind: "triage",
       label: "분류하기",
-      href: withFrom(`/inbox?paper=${encodeURIComponent(input.paperId)}`, input.from),
+      href: inboxHref,
       reason: "이 논문을 내 연구 분야에 배치하면 이후 탐색과 그래프가 더 정확해집니다.",
     };
   }
@@ -83,12 +110,13 @@ export function getPaperNextAction(input: PaperNextActionInput): PaperNextAction
     };
   }
 
-  // 미처리 제안은 결정이 남은 일이라 읽을거리(노트)보다 앞에 둔다.
-  if (input.pendingSuggestionCount > 0) {
+  // 미처리 제안은 결정이 남은 일이라 읽을거리(노트)보다 앞에 둔다. 여기까지 왔다면 stage는
+  // suggest 아니면 done이다(repair·confirm_meta·classify는 위에서 이미 반환했다).
+  if (stage === "suggest") {
     return {
       kind: "triage",
       label: "제안 확인",
-      href: withFrom(`/inbox?paper=${encodeURIComponent(input.paperId)}`, input.from),
+      href: inboxHref,
       reason: `이 논문의 정리 노트에서 나온 연결 제안 ${input.pendingSuggestionCount}건이 결정을 기다립니다.`,
     };
   }

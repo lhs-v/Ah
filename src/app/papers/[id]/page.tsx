@@ -1,8 +1,8 @@
 import { notFound } from "next/navigation";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { db } from "@/db/client";
-import { papers, paperAuthors, authors, ingestJobs, venues, paperNotes, classifyInbox } from "@/db/schema";
+import { papers, paperAuthors, authors, ingestJobs, venues, paperNotes } from "@/db/schema";
 import { tKo } from "@/app/terms";
 import { venueLabel, parseLeaderboard } from "@/app/display-helpers";
 import VenueConnect from "./venue-connect";
@@ -75,17 +75,6 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   // 제안 탭(A-1b) — 전역 /inbox와 동일 원천(classify_inbox pending note_task_link/note_concept_link/
   // note_benchmark_link — 벤치마크 편입은 플랜 Task 6 Step 1c).
   const suggestions = await loadPaperSuggestions(db, id).catch(() => ({ taskLinks: [], conceptLinks: [], benchmarkLinks: [] }));
-  const pendingClassification = await db
-    .select({ id: classifyInbox.id })
-    .from(classifyInbox)
-    .where(
-      and(
-        eq(classifyInbox.status, "pending"),
-        eq(classifyInbox.kind, "unclassified_paper"),
-        sql`(${classifyInbox.payload} ->> 'paperId') = ${id}`,
-      ),
-    )
-    .limit(1);
   // 정리 노트(H-1 §5) — 개요 탭 예약석 실현. 없으면 undefined(기존 개요는 그대로 유지).
   const [note] = await db.select().from(paperNotes).where(eq(paperNotes.paperId, id));
   // 리드 요약(h1-4) 유무 — 있으면 S2 tldr 박스를 숨긴다(중복 제거, 사용자 07-24).
@@ -204,7 +193,10 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     paperId: id,
     paperStatus: paper.status,
     pdfPath: paper.pdfPath,
-    hasPendingClassification: pendingClassification.length > 0,
+    // 여정 단계 입력(스펙 §3.1) — 미분류 인박스 행 조회를 대체한다(정본은 triage_confirmed_at).
+    metaSource: paper.metaSource,
+    metaConfirmedAt: paper.metaConfirmedAt,
+    triageConfirmedAt: paper.triageConfirmedAt,
     highlightCount: highlightItems.length,
     // 노트 "행"이 아니라 **요약 절이 실재하는 노트**만 노트 단계로 보낸다(리뷰 라운드 2) —
     // noteSummary는 위에서 note-view와 같은 getNoteSummary로 이미 판정해 둔 값이다.
