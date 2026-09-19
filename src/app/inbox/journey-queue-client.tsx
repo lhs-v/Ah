@@ -15,7 +15,7 @@ import { useJourneyKeys } from "@/app/journey/journey-keys";
 import { STAGE_LABEL } from "@/app/journey/card-style";
 import type { JourneyQueue } from "@/journey/queue";
 import type { JourneyCardData } from "@/journey/card-data";
-import type { JourneyView } from "./journey-view";
+import { nextFocusAfterDone, reconcileDoneIds, type JourneyView } from "./journey-view";
 
 const day = (d: Date) => new Date(d).toISOString().slice(0, 10);
 
@@ -31,12 +31,27 @@ export default function JourneyQueueClient({
   // 낙관 제거 — 방금 처리한 논문은 서버 재조회 전에도 줄에서 빠진다.
   const [doneIds, setDoneIds] = useState<string[]>([]);
   const items = useMemo(() => queue.items.filter((i) => !doneIds.includes(i.paperId)), [queue.items, doneIds]);
+  const focusIndex = view.mode === "focus" ? view.index : -1;
+  // 한 편 모드에서 방금 끝낸 논문이 서 있던 자리 — 서버 재조회분이 도착하면 그 자리로 이어 간다.
+  const pendingFocusRef = useRef<number | null>(null);
   const onDone = (paperId: string) => {
     setDoneIds((xs) => (xs.includes(paperId) ? xs : [...xs, paperId]));
+    if (view.mode === "focus") pendingFocusRef.current = focusIndex;
     router.refresh();
   };
 
-  const focusIndex = view.mode === "focus" ? view.index : -1;
+  // 서버 재조회분(새 queue.items)이 도착한 순간에만 돈다 — router.refresh()는 클라 상태를 보존하므로
+  // 화해를 여기서 하지 않으면 ① 전진한 논문이 doneIds에 갇혀 목록에서 영구히 사라지고(뱃지와 갈린다)
+  // ② 한 편 모드가 논문을 끝낼 때마다 index -1로 끊긴다(연속 처리 불가). 둘 다 §6.1 위반.
+  useEffect(() => {
+    setDoneIds((xs) => (xs.length === 0 ? xs : reconcileDoneIds(xs, queue.items)));
+    const lastIndex = pendingFocusRef.current;
+    if (lastIndex === null) return;
+    pendingFocusRef.current = null;
+    const nextId = nextFocusAfterDone(queue.items, lastIndex);
+    // replace: 처리한 편은 뒤로가기 이력에 남기지 않는다(돌아가도 이미 끝난 카드다).
+    router.replace(nextId ? `/inbox?paper=${encodeURIComponent(nextId)}` : "/inbox");
+  }, [queue.items, router]);
   const go = (delta: number) => {
     if (focusIndex < 0) return;
     const next = queue.items[focusIndex + delta];

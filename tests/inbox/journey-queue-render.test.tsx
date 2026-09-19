@@ -102,3 +102,24 @@ describe("JourneyQueueClient — 빈 큐", () => {
     expect(html).not.toContain("차례로 처리");
   });
 });
+
+describe("JourneyQueueClient — 전진한 논문(리뷰 라운드 1)", () => {
+  it("단계만 바뀐 논문은 목록에 남아 **새 단계 배지**로 선다(감춰지지 않는다)", () => {
+    // 복구를 끝낸 p1이 confirm_meta로 전진한 뒤의 서버 재조회분. 화해(reconcileDoneIds)가 이 논문을
+    // doneIds에서 풀어 주므로 화면은 사라짐이 아니라 "메타 확인" 배지를 보여야 한다(§6.1 두 갈래).
+    const advanced: JourneyQueue = {
+      ...queue,
+      items: [{ paperId: "p1", title: "Repair Me", stage: "confirm_meta", createdAt: new Date("2026-09-01T00:00:00Z") }],
+      remaining: 1,
+    };
+    const html = renderToStaticMarkup(
+      <AppRouterContext.Provider value={routerStub}>
+        <JourneyQueueClient view={{ mode: "list", expandedPaperId: null }} queue={advanced} card={null} />
+      </AppRouterContext.Provider>,
+    );
+    expect(html).toContain("Repair Me");
+    expect(html).toContain("메타 확인");
+    expect(html).not.toContain("복구");
+    expect(html).toContain("남은 1편");
+  });
+});

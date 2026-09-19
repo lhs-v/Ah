@@ -99,17 +99,18 @@ function ItemRow({
 }
 
 export default function SuggestCard({
-  data, onDone, primaryActionRef,
+  data, onDone, primaryActionRef, initialAutoLinkedOpen = false,
 }: {
   data: SuggestData;
   onDone?: (paperId: string) => void;
   /** 한 편 모드 Enter가 누를 기본 버튼 — 여기서는 [정리 완료]다. */
   primaryActionRef?: RefObject<HTMLButtonElement | null>;
+  /** "자동 연결됨" 절의 초기 펼침 상태. 기본은 **접힘**(§4.D) — 펼친 렌더를 보는 테스트가 쓴다. */
+  initialAutoLinkedOpen?: boolean;
 }) {
   const [state, setState] = useState<SuggestCardState>(() => initialSuggestState(data));
-  // 기본 펼침: 자동 연결된 링크는 **묻지 않고 붙은 것**이고, 이 카드가 그것을 되돌릴 수 있는 유일한
-  // 자리다(§4.D 해제). 접힌 채로 두면 "정리 완료"를 누르는 사람이 무엇이 이미 붙었는지 모르고 누른다.
-  const [autoOpen, setAutoOpen] = useState(true);
+  // 기본 접힘(§4.D): 자동 연결됨은 요약 줄("자동 연결됨 N")로 존재만 알리고, 해제 손잡이는 펼쳐야 나온다.
+  const [autoOpen, setAutoOpen] = useState(initialAutoLinkedOpen);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 

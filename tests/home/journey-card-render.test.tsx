@@ -12,6 +12,7 @@ import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import JourneyCard from "@/app/journey/journey-card";
+import SuggestCard from "@/app/journey/suggest-card";
 import { buildSuggestionBatchBody, initialSuggestState, toggleItem, setOverrideSlug, setDisplayName, checkedCount } from "@/app/journey/suggest-body";
 import type { JourneyCardData } from "@/journey/card-data";
 
@@ -117,10 +118,26 @@ describe("JourneyCard — 단계 4종", () => {
     expect(html).toContain("test-time-training");             // 유사 칩
     expect(html).toContain("논문 고유 이름으로 보임");            // 경고
     expect(html).toContain("다른 논문 2편도 제안");
-    expect(html).toContain("자동 연결됨");
-    expect(html).toContain("해제");
+    // 자동 연결됨은 **기본 접힘**(§4.D) — 요약 줄로 존재만 알리고 해제 손잡이는 펼쳐야 나온다.
+    expect(html).toContain("자동 연결됨 1");
+    expect(html).not.toContain("해제");
     expect(html).toContain("정리 완료(체크 2)");
     expect(html).toContain("같은 제안을 낸 다른 논문도 함께");    // withSiblings 체크(기본 켬)
+  });
+});
+
+describe("SuggestCard — 자동 연결됨 절", () => {
+  const suggestData = suggest as Extract<JourneyCardData, { stage: "suggest" }>;
+
+  it("펼치면 각 항목의 [해제]가 나온다(묻지 않고 붙은 링크를 되돌리는 유일한 자리 — §4.D)", () => {
+    const html = renderToStaticMarkup(
+      <AppRouterContext.Provider value={routerStub}>
+        <SuggestCard data={suggestData} initialAutoLinkedOpen />
+      </AppRouterContext.Provider>,
+    );
+    expect(html).toContain("자동 연결됨 1");
+    expect(html).toContain("adam");
+    expect(html).toContain("해제");
   });
 });
 
