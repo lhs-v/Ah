@@ -13,7 +13,7 @@ import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { authors, institutionAliases, institutionAliasRevisions, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
 import { reassignAlias, DEPTH_EXCEEDED_ERROR, MERGED_PARENT_ERROR, MERGED_TARGET_ERROR } from "@/app/api/institutions/aliases/[raw]/logic";
-import { ALIAS_NOT_FOUND, aliasRawParam } from "@/app/api/institutions/institution-api";
+import { ALIAS_NOT_FOUND, aliasForUpdateQuery, aliasRawParam } from "@/app/api/institutions/institution-api";
 
 const NIL = "00000000-0000-0000-0000-000000000000";
 const RAW = "Google DeepMind, London";
@@ -194,5 +194,40 @@ describe("별칭 route — raw 재디코드 부재(D9)", () => {
     expect(aliasRawParam("Google DeepMind, London")).toBe("Google%20DeepMind%2C%20London");
     // 두 번 디코드는 던진다 — route가 한 겹 더 걸면 왜 500인지의 핀(위 트립와이어가 막는 그것)
     expect(() => decodeURIComponent(decodeURIComponent(aliasRawParam("50% Institute")))).toThrow();
+  });
+});
+
+/**
+ * 잠금 조회의 핀(T7 최종 리뷰 이월) — 재지정·되돌리기가 트랜잭션 안에서 읽는 별칭 행은 `FOR UPDATE`여야 한다.
+ * 잠금이 빠지면 러너 apply의 가드 UPDATE(source='pending' → 'llm')가 읽기와 우리 UPDATE 사이에 커밋되어
+ * 원장 before_id가 옛 값을 주장한다. 경쟁은 단위 테스트가 재현할 수 없으니(한 PGlite 커넥션) **나가는 SQL**을
+ * 못 박는다: 두 logic이 부르는 함수가 실제로 잠금 절을 싣는가.
+ */
+describe("별칭 잠금 조회 — FOR UPDATE(경쟁 창 차단)", () => {
+  it("aliasForUpdateQuery의 SQL에 for update가 실린다", async () => {
+    const db = await createTestDb();
+    const { sql, params } = aliasForUpdateQuery(db, RAW).toSQL();
+    expect(sql.toLowerCase()).toContain("for update");
+    expect(sql.toLowerCase()).toContain("institution_aliases");
+    expect(params).toContain(RAW);
+  });
+
+  it("PGlite에서 실제로 실행된다 — 잠금 절이 방언에서 거부되지 않는다", async () => {
+    const db = await createTestDb();
+    const i = await seedInst(db, { slug: "meta" });
+    await seedAlias(db, RAW, i.id);
+    const rows = await db.transaction(async (tx) => aliasForUpdateQuery(tx, RAW));
+    expect(rows.map((r) => r.institutionId)).toEqual([i.id]);
+  });
+
+  it("두 logic은 잠금 버전만 부른다 — 비잠금 loadAlias가 남아 있지 않다", () => {
+    for (const file of [
+      "src/app/api/institutions/aliases/[raw]/logic.ts",
+      "src/app/api/institutions/aliases/[raw]/revert/logic.ts",
+    ]) {
+      const code = fs.readFileSync(path.join(process.cwd(), file), "utf8");
+      expect(code, file).toContain("loadAliasForUpdate(tx, raw)");
+      expect(code, file).not.toMatch(/\bloadAlias\(/);
+    }
   });
 });

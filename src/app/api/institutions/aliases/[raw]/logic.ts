@@ -39,7 +39,7 @@ import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
 import { rebuildPaperInstitutions } from "@/institutions/rebuild";
 import { pickInstitutionSlug } from "@/institutions/slug";
 import { resolveHierarchy, type HierarchyNode } from "@/institutions/hierarchy-guards";
-import { isUuid, loadAlias, ALIAS_NOT_FOUND } from "../../institution-api";
+import { isUuid, loadAliasForUpdate, ALIAS_NOT_FOUND } from "../../institution-api";
 
 export type ReassignBody = { institutionId: string } | { newInstitution: { name: string; parentSlug?: string | null } };
 export type ReassignResult =
@@ -73,7 +73,7 @@ export async function reassignAlias(db: Db, raw: unknown, body: unknown): Promis
   if (parsed == null) return { ok: false, status: 400, error: BODY_SHAPE_ERROR };
 
   return db.transaction(async (tx): Promise<ReassignResult> => {
-    const alias = await loadAlias(tx, raw);
+    const alias = await loadAliasForUpdate(tx, raw); // FOR UPDATE — 러너 가드 UPDATE와의 경쟁 창을 닫는다(before_id 정합)
     if (alias == null) return { ok: false, status: 404, error: ALIAS_NOT_FOUND };
 
     // ① 기관 전량 1회 읽기 — 대상 조회·계층 노드·점유 slug를 한 스냅샷에서 뽑는다(T4 apply와 같은 조립).

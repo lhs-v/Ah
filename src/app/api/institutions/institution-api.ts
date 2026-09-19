@@ -38,8 +38,25 @@ export async function loadInstitution(db: Db, id: string): Promise<InstitutionRo
   return row ?? null;
 }
 
-export async function loadAlias(db: Db, raw: string): Promise<typeof institutionAliases.$inferSelect | null> {
-  const [row] = await db.select().from(institutionAliases).where(eq(institutionAliases.raw, raw)).limit(1);
+/**
+ * 별칭 1행 조회 **행 잠금**(`SELECT … FOR UPDATE`) — 재지정·되돌리기 logic이 트랜잭션 **안에서만** 부른다.
+ *
+ * 잠금이 왜 여기 붙는가(T7 최종 리뷰 이월): 두 logic은 이 조회의 `institution_id`를 원장 `before_id`로 쓴다.
+ * 그런데 러너 apply의 첫 문장은 같은 행을 갱신하는 가드 UPDATE(`… WHERE source='pending'` — T4 apply.ts:88)라,
+ * 잠금 없이 읽으면 읽기와 우리 UPDATE 사이에 그 커밋이 끼어들 수 있다(READ COMMITTED). 그러면 우리 UPDATE는
+ * 새 값 위에 덮이는데 원장만 **옛 before_id**를 주장한다 — 되돌리기가 없던 상태로 되감는 찢어진 이력.
+ * FOR UPDATE는 그 창을 닫는다: apply의 가드 UPDATE가 이 행을 만나면 우리 트랜잭션이 끝날 때까지 기다리고,
+ * 우리가 `source='manual'`로 커밋했으면 가드가 0행 → apply는 failed 착지("사람 우선"). 위 트립와이어의 강제 장치다.
+ *
+ * 잠금 조회는 트랜잭션 밖에서 의미가 없어(자동 커밋 문장은 즉시 잠금을 푼다) 비잠금 버전은 두지 않는다 —
+ * 이 모듈의 유일한 별칭 조회다.
+ */
+export function aliasForUpdateQuery(db: Db, raw: string) {
+  return db.select().from(institutionAliases).where(eq(institutionAliases.raw, raw)).limit(1).for("update");
+}
+
+export async function loadAliasForUpdate(db: Db, raw: string): Promise<typeof institutionAliases.$inferSelect | null> {
+  const [row] = await aliasForUpdateQuery(db, raw);
   return row ?? null;
 }
 

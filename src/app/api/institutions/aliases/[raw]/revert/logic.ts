@@ -28,7 +28,7 @@ import { desc, eq } from "drizzle-orm";
 import { institutionAliases, institutionAliasRevisions } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { rebuildPaperInstitutions } from "@/institutions/rebuild";
-import { loadAlias, ALIAS_NOT_FOUND } from "../../../institution-api";
+import { loadAliasForUpdate, ALIAS_NOT_FOUND } from "../../../institution-api";
 
 export type RevertAliasResult =
   | { ok: true; raw: string; revisionId: string; restoredId: string | null; links: number }
@@ -42,7 +42,7 @@ export async function revertAlias(db: Db, raw: unknown): Promise<RevertAliasResu
     return { ok: false, status: 400, error: "raw는 비어 있지 않은 문자열이어야 합니다" };
   }
   return db.transaction(async (tx): Promise<RevertAliasResult> => {
-    const alias = await loadAlias(tx, raw);
+    const alias = await loadAliasForUpdate(tx, raw); // FOR UPDATE — 러너 가드 UPDATE와의 경쟁 창을 닫는다(before_id 정합)
     if (alias == null) return { ok: false, status: 404, error: ALIAS_NOT_FOUND };
 
     const [latest] = await tx.select().from(institutionAliasRevisions)
