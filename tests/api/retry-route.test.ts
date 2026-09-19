@@ -70,3 +70,64 @@ describe("retryRouteLogic — status별 라우팅", () => {
     expect((result as { ok: false; status: number }).status).toBe(404);
   });
 });
+
+describe("retryRouteLogic — override(§4.B [다른 논문])", () => {
+  it("ready 논문 + override + arxivId → status 무관하게 override 재큐잉", async () => {
+    const db = await createTestDb();
+    const [paper] = await db
+      .insert(papers)
+      .values({ status: "ready", pdfPath: "/x.pdf", metaSource: "title_match", metaConfirmedAt: null })
+      .returning();
+    await db.insert(ingestJobs).values({ paperId: paper.id, step: "metadata", status: "done" });
+
+    const result = await retryRouteLogic(db, paper.id, "2401.00001", { override: true });
+
+    expect(result.ok).toBe(true);
+    const [p] = await db.select().from(papers).where(eq(papers.id, paper.id));
+    expect(p.arxivId).toBe("2401.00001");
+    expect(p.status).toBe("processing");
+    expect(p.metaSource).toBe("manual");
+    expect(p.metaConfirmedAt).toBeNull();
+    const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.paperId, paper.id));
+    expect(jobs.filter((j) => j.step === "metadata" && j.status === "pending")).toHaveLength(1);
+  });
+
+  it("needs_review 논문 + override + arxivId → 같은 override 경로(래치 설정)", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ status: "needs_review", pdfPath: "/x.pdf" }).returning();
+
+    const result = await retryRouteLogic(db, paper.id, "2401.00002", { override: true });
+
+    expect(result.ok).toBe(true);
+    const [p] = await db.select().from(papers).where(eq(papers.id, paper.id));
+    expect(p.metaSource).toBe("manual");
+  });
+
+  it("override인데 arxivId가 없으면 400(무엇으로 재해소할지 모른다)", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ status: "ready" }).returning();
+
+    const result = await retryRouteLogic(db, paper.id, undefined, { override: true });
+
+    expect(result.ok).toBe(false);
+    expect((result as { ok: false; status: number }).status).toBe(400);
+  });
+
+  it("override 없이 ready 논문이면 기존 경로 그대로(재큐잉 없음)", async () => {
+    const db = await createTestDb();
+    const [paper] = await db.insert(papers).values({ status: "ready" }).returning();
+
+    const result = await retryRouteLogic(db, paper.id, "2401.00003");
+
+    expect(result.ok).toBe(false); // 실패 잡 없음 → retryPaper 404
+    const jobs = await db.select().from(ingestJobs).where(eq(ingestJobs.paperId, paper.id));
+    expect(jobs).toHaveLength(0);
+  });
+
+  it("override + 없는 논문 → 404", async () => {
+    const db = await createTestDb();
+    const result = await retryRouteLogic(db, "00000000-0000-0000-0000-000000000000", "2401.0", { override: true });
+    expect(result.ok).toBe(false);
+    expect((result as { ok: false; status: number }).status).toBe(404);
+  });
+});
