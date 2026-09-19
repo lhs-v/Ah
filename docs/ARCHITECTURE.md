@@ -166,7 +166,7 @@ E 사이클이 확장 비용을 "grep 규율"에서 "tsc 강제"로 바꿨다. �
 
 | 자리 | 기관에서 실제로 한 일 |
 |---|---|
-| schema enum 2곳 + 마이그레이션 | `entity_sections.entity_kind`·`entity_revisions.entity_kind`에 `'institution'` · `drizzle/0047_institution_entity.sql`(테이블 4·인덱스 2·자기참조 FK 2 — 이름 63자 절단 NOTICE는 0045와 같은 무해) |
+| schema enum 2곳 + 마이그레이션 | `entity_sections.entity_kind`·`entity_revisions.entity_kind`에 `'institution'` · `drizzle/0047_institution_entity.sql`(테이블 4·인덱스 2·자기참조 FK 3(institutions 2 + revisions 1) — 이름 63자 절단 NOTICE는 0045와 같은 무해) |
 | ENTITY_KIND_TABLES | entity `institutions(id/slug/name)` · link `paper_institutions(paperId/institutionId)` · **quotes null**(paper_authors 동형 — 발췌 폴백 미도달) · **cwcDescription null** · **aliases null**(별칭은 컬럼이 아니라 원장 테이블 — 새 형태) |
 | ENTITY_NOT_FOUND | "해당 기관이 없습니다" |
 | PASS_D_ALLOWED_TOOLS | `undefined`(on_demand — 도구는 검증기 팩토리가 답한다: `["WebSearch"]`) |
