@@ -12,6 +12,10 @@ describe("llm-provider/buildProviderCommand — claude", () => {
     expect(c.args).toEqual(buildClaudeArgs("sonnet", "high", { allowedTools: ["WebSearch"] }));
     expect(c.file).toBe("claude.cmd"); expect(c.prompt).toBe("P"); expect(c.output).toEqual({ via: "stdout" });
     expect(c.label).toBe("claude:sonnet");
+    // provider 칸(§8.1) — 러너의 execCommand가 "이 응답을 어떻게 읽을지"(봉투 풀기 여부)를
+    // 라벨 문자열 파싱이 아니라 이 값으로 정한다(라벨 형식 변경에 안 깨진다).
+    expect(c.provider).toBe("claude");
+    expect(buildProviderCommand("codex", "P", base).provider).toBe("codex");
     expect(buildProviderCommand("claude", "P", { ...base, isWin: false }).file).toBe("claude");
     expect(buildProviderCommand("claude", "P", base).label).toBe(`claude:${CLI_DEFAULT}`);
   });

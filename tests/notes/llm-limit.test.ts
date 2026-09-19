@@ -16,6 +16,7 @@
 import { describe, it, expect } from "vitest";
 import {
   LimitError, LIMIT_KEYWORDS, classifyProviderFailure, extractResetEpoch, decideAfterFailure, asLimitError,
+  execErrorParts, limitFromExecError, readProviderOutput,
 } from "@/notes/llm-limit";
 
 const base: { stdout: string; stderr: string; exitCode: number | null } = { stdout: "", stderr: "", exitCode: 1 };
@@ -112,5 +113,86 @@ describe("llm-limit/LimitError · decideAfterFailure · asLimitError", () => {
     for (const e of [limit, new Error("boom"), "x", null, undefined]) {
       expect(decideAfterFailure(e)).toBe(asLimitError(e) ? "blocked" : "failed");
     }
+  });
+});
+
+/**
+ * 러너의 execCommand가 쓰는 두 입구(§8.1). 여기까지 순수로 내려와 있어야 러너(scripts/·테스트 없음)에
+ * 남는 것이 "어느 입구를 부르는가"뿐이 된다.
+ *   · 성공 경로 readProviderOutput — claude면 봉투를 풀고, 봉투가 에러라고 말할 때만 판정으로 간다.
+ *   · 예외 경로 limitFromExecError — 예외는 실패 확정이라 게이트 없이 바로 판정한다.
+ */
+describe("llm-limit/readProviderOutput", () => {
+  it("claude 성공 봉투는 result만 돌려준다 — 다음 파서는 봉투를 모른다", () => {
+    const raw = JSON.stringify({ is_error: false, result: "## 노트\n본문" });
+    expect(readProviderOutput("claude", raw)).toBe("## 노트\n본문");
+  });
+
+  it("🔴 성공 응답 본문에 'rate limit'이 있어도 한도가 아니다 — 게이트는 봉투의 is_error·상태값이다", () => {
+    const raw = JSON.stringify({ is_error: false, result: "이 논문은 rate limit 문제를 다룬다" });
+    expect(readProviderOutput("claude", raw)).toBe("이 논문은 rate limit 문제를 다룬다");
+  });
+
+  it("봉투가 한도면 LimitError(provider·resetAt 포함)", () => {
+    const raw = JSON.stringify({ is_error: true, api_error_status: 429, result: "usage limit reached|1788310000" });
+    try {
+      readProviderOutput("claude", raw);
+      expect.unreachable("LimitError가 나왔어야 한다");
+    } catch (e) {
+      expect(e).toBeInstanceOf(LimitError);
+      expect((e as LimitError).provider).toBe("claude");
+      expect((e as LimitError).resetAt).toEqual(new Date(1788310000 * 1000));
+    }
+  });
+
+  it("봉투가 한도가 아닌 오류면 일반 Error — 기존 failed 경로(§8.5)", () => {
+    const raw = JSON.stringify({ is_error: true, api_error_status: 500, result: "internal error" });
+    expect(() => readProviderOutput("claude", raw)).toThrow(new Error("internal error"));
+    expect(() => readProviderOutput("claude", raw)).not.toThrow(LimitError);
+  });
+
+  it("codex는 봉투가 없다 — stdout 그대로(성공 경로에서 내용을 해석하지 않는다)", () => {
+    expect(readProviderOutput("codex", '{"is_error":true,"result":"x"}'))
+      .toBe('{"is_error":true,"result":"x"}');
+    expect(readProviderOutput("codex", "usage limit")).toBe("usage limit"); // 성공은 성공이다
+  });
+});
+
+describe("llm-limit/execErrorParts · limitFromExecError", () => {
+  /** execFileSync 예외 흉내 — Node는 stdout·stderr·status를 오류 객체에 얹는다. */
+  const execError = (p: { stdout?: string; stderr?: string; status?: number }) =>
+    Object.assign(new Error("Command failed: claude.cmd -p"), p);
+
+  it("execErrorParts — stdout·stderr·status를 문자열·숫자로 뽑는다(없으면 빈 문자열·null)", () => {
+    expect(execErrorParts(execError({ stdout: "O", stderr: "E", status: 1 })))
+      .toEqual({ stdout: "O", stderr: "E", exitCode: 1 });
+    expect(execErrorParts(new Error("timeout"))).toEqual({ stdout: "", stderr: "", exitCode: null });
+    expect(execErrorParts(null)).toEqual({ stdout: "", stderr: "", exitCode: null });
+  });
+
+  it("claude 예외의 stdout에 봉투가 실려 오면 429를 읽는다", () => {
+    const e = execError({ stdout: JSON.stringify({ is_error: true, api_error_status: 429, result: "limit" }), status: 1 });
+    const limit = limitFromExecError("claude", e);
+    expect(limit).toBeInstanceOf(LimitError);
+    expect(limit?.provider).toBe("claude");
+    expect(limit?.resetAt).toBeNull();
+  });
+
+  it("codex 예외는 stderr 키워드로 잡는다 — 사유가 stderr로만 온다(러너 stderr pipe 실측)", () => {
+    const limit = limitFromExecError("codex", execError({ stderr: "WARNING …\nError: too many requests", status: 1 }));
+    expect(limit).toBeInstanceOf(LimitError);
+    expect(limit?.provider).toBe("codex");
+    expect(limit?.message).toContain("too many requests");
+  });
+
+  it("한도가 아니면 null — 호출자가 원 예외를 그대로 다시 던진다(사유를 갈아치우지 않는다)", () => {
+    expect(limitFromExecError("claude", execError({ stderr: "ENOENT", status: 1 }))).toBeNull();
+    expect(limitFromExecError("codex", new Error("timeout"))).toBeNull();
+  });
+
+  it("사유 문자열은 뒤 300자 — codex는 결정적 줄 앞에 배너를 먼저 찍는다(primaryFailureReason과 같은 규율)", () => {
+    const limit = limitFromExecError("codex", execError({ stderr: `${"배너 ".repeat(200)}Error: usage limit`, status: 1 }));
+    expect(limit?.message.length).toBeLessThanOrEqual(300);
+    expect(limit?.message).toContain("usage limit");
   });
 });

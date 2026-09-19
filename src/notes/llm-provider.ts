@@ -16,6 +16,9 @@ export type ProviderCommand = {
   file: string;
   args: string[];
   prompt: string;
+  /** 어느 공급자의 명령인가 — 러너가 응답을 **어떻게 읽을지**(claude 봉투 풀기) 정하는 값(§8.1).
+   *  label 문자열을 파싱해 알아내지 않는다(라벨 형식이 바뀌면 조용히 틀린다). */
+  provider: LlmProvider;
   /** 응답을 어디서 읽는가. codex는 stdout이 비면 `-o` 파일을 본다(실측 — 버전에 따라 한쪽만 찬다). */
   output: { via: "stdout" } | { via: "stdout-or-file"; path: string };
   label: string;
@@ -56,6 +59,7 @@ export function buildProviderCommand(
   const label = providerLabel(provider, o);
   if (provider === "claude") {
     return {
+      provider,
       file: o.isWin ? "claude.cmd" : "claude",
       args: buildClaudeArgs(o.model, o.effort, { allowedTools: o.allowedTools }),
       prompt,
@@ -84,6 +88,7 @@ export function buildProviderCommand(
   const homeBase = o.env.USERPROFILE ?? o.env.HOME;
   const home = o.env.CODEX_HOME ?? (homeBase ? `${homeBase}\\.codex` : undefined);
   return {
+    provider,
     file: o.codexExecutable,
     args,
     prompt: `${CODEX_PROMPT_PREFIX}\n\n${prompt}`,

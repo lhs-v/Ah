@@ -17,7 +17,11 @@ export function buildClaudeArgs(
   effort: string | null,
   opts?: { allowedTools?: readonly string[] },
 ): string[] {
-  const args = ["-p"];
+  // `--output-format json`은 **조건부가 아니다**(§8.1): 붙였다 뗐다 하면 어떤 회차는 봉투가 오고
+  // 어떤 회차는 안 와서 파서가 두 형식을 영원히 견뎌야 한다. 봉투를 늘 받고 unwrapClaudeJson이
+  // 한 겹 벗긴다 — 그 대가로 `is_error`·`api_error_status`를 읽을 수 있고, 한도(429)가 "Command
+  // failed: claude.cmd -p" 한 줄로 뭉개지지 않는다(08-06 실패 18건이 정확히 그 상태였다).
+  const args = ["-p", "--output-format", "json"];
   if (model) args.push("--model", model);
   if (effort) args.push("--effort", effort);
   // allowedTools(벤치마크 엔티티 Task 5 — Pass D benchmark 종의 WebSearch). 미지정·빈 배열이면 플래그
@@ -27,4 +31,35 @@ export function buildClaudeArgs(
   if (opts?.allowedTools != null && opts.allowedTools.length > 0)
     args.push("--allowedTools", opts.allowedTools.join(","));
   return args;
+}
+
+/** claude 봉투 한 겹. `--output-format json`의 뒷면이라 조립 옆에 둔다(한쪽만 바꾸면 곧바로 어긋난다). */
+export type ClaudeEnvelope = { text: string; isError: boolean; apiErrorStatus: number | null };
+
+/**
+ * `claude -p --output-format json`의 응답에서 본문·오류 신호를 뽑는다.
+ *
+ * **파싱 실패는 오류가 아니다** — raw를 `text`로 그대로 돌려준다. 이 함수를 지나가는 텍스트에는
+ * 봉투 없는 것들이 섞여 있다(옵션을 모르는 CLI 버전·수동으로 만든 산출물·codex 응답이 같은
+ * 배선을 탈 때). 봉투로 착각해 본문을 지우면 멀쩡한 회차가 빈손이 된다.
+ * `api_error_status`를 숫자로 정규화하는 것도 같은 방어다(버전에 따라 문자열로 온다 —
+ * 사이드 프로젝트 judge.py도 `st == 429 or str(st) == "429"` 둘 다 본다).
+ */
+export function unwrapClaudeJson(stdout: string): ClaudeEnvelope {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return { text: stdout, isError: false, apiErrorStatus: null };
+  }
+  if (parsed == null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { text: stdout, isError: false, apiErrorStatus: null };
+  }
+  const o = parsed as { result?: unknown; is_error?: unknown; api_error_status?: unknown };
+  const status = Number(o.api_error_status);
+  return {
+    text: o.result == null ? "" : typeof o.result === "string" ? o.result : String(o.result),
+    isError: o.is_error === true,
+    apiErrorStatus: o.api_error_status != null && Number.isFinite(status) ? status : null,
+  };
 }

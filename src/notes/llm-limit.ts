@@ -14,6 +14,7 @@
  * 시각은 `usage limit reached|<epoch>` 꼴에서만. **보수적 판정**이 그쪽의 규율이고 여기도 같다.
  */
 import type { LlmProvider } from "@/db/schema";
+import { unwrapClaudeJson } from "./claude-args";
 
 /** 한도 사유로 읽을 본문 어휘(실측 표기 — claude·codex 양쪽). 소문자 비교라 표기 흔들림에 견딘다.
  *  "한도"는 한국어 CLI·프록시 응답 대비(사이드 프로젝트 _LIMIT_WORDS와 같은 이유). */
@@ -75,4 +76,53 @@ export function asLimitError(e: unknown): LimitError | null {
  */
 export function decideAfterFailure(e: unknown): "blocked" | "failed" {
   return asLimitError(e) ? "blocked" : "failed";
+}
+
+/**
+ * `execFileSync` 예외에서 판정 재료만 뽑는다 — Node는 stdout·stderr(Buffer 또는 string)·status를
+ * 오류 객체에 얹는다. timeout·ENOENT면 status가 없어 null이지만, **실패라는 사실은 이미 확정**이다
+ * (이 함수를 부르는 자리가 catch다). 그래서 exitCode null이 "성공"으로 읽히는 경로는 없다.
+ */
+export function execErrorParts(e: unknown): { stdout: string; stderr: string; exitCode: number | null } {
+  const o = (e ?? {}) as { stdout?: unknown; stderr?: unknown; status?: unknown };
+  const s = (v: unknown) => (v == null ? "" : String(v));
+  return { stdout: s(o.stdout), stderr: s(o.stderr), exitCode: typeof o.status === "number" ? o.status : null };
+}
+
+/**
+ * **성공 경로**의 입구(§8.1). 호출이 예외 없이 끝났을 때의 원시 stdout을 다음 파서용 텍스트로 바꾼다.
+ *
+ * claude: 봉투를 풀고, 봉투가 스스로 "오류"라고 말할 때만(`is_error` ∨ `api_error_status`) 사유를
+ * 가른다 — 이것이 §8.5를 지키는 게이트다. 봉투가 조용하면 본문을 **읽지 않고** 통과시킨다.
+ * codex: 봉투가 없으니 그대로 통과(codex의 실패는 종료 코드로 오고 그건 예외 경로다).
+ */
+export function readProviderOutput(provider: LlmProvider, stdout: string): string {
+  if (provider !== "claude") return stdout;
+  const env = unwrapClaudeJson(stdout);
+  if (!env.isError && env.apiErrorStatus == null) return env.text;
+  const message = (env.text || "claude 봉투가 is_error를 표시했다(본문 없음)").trim().slice(-300);
+  const verdict = classifyProviderFailure({
+    stdout: env.text, stderr: "", exitCode: null,
+    apiErrorStatus: env.apiErrorStatus, isError: env.isError,
+  });
+  if (verdict.kind === "limit") throw new LimitError("claude", verdict.resetAt, message);
+  throw new Error(message);
+}
+
+/**
+ * **예외 경로**의 입구(§8.1). 예외 = 실패 확정이라 게이트 없이 바로 사유를 가른다.
+ * claude면 stdout에 봉투가 실려 오는 일이 있어 먼저 풀어 `api_error_status`를 건진다.
+ * 한도가 아니면 null — 호출자가 **원 예외를 그대로** 다시 던진다(사유를 갈아치우면 stack이 사라진다).
+ * 메시지는 **뒤** 300자: codex는 결정적 `Error:` 줄 앞에 배너를 먼저 찍는다(primaryFailureReason 실측).
+ */
+export function limitFromExecError(provider: LlmProvider, e: unknown): LimitError | null {
+  const parts = execErrorParts(e);
+  const env = provider === "claude" ? unwrapClaudeJson(parts.stdout) : null;
+  const verdict = classifyProviderFailure({
+    stdout: parts.stdout, stderr: parts.stderr, exitCode: parts.exitCode,
+    apiErrorStatus: env?.apiErrorStatus ?? null, isError: env?.isError ?? false,
+  });
+  if (verdict.kind !== "limit") return null;
+  const raw = env?.text || parts.stderr || parts.stdout || (e instanceof Error ? e.message : String(e));
+  return new LimitError(provider, verdict.resetAt, raw.trim().slice(-300));
 }
