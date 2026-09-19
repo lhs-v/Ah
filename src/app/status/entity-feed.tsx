@@ -58,7 +58,7 @@ export function EntityFeedSection(props: { rows: FeedRow[]; now: number }) {
     <section>
       <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>페이지 갱신</h2>
       <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 0, marginBottom: 8 }}>
-        개념·분야·벤치마크·저자 페이지의 절 본문이 실제로 바뀐 기록 — LLM 보강(Pass D · 저자 검증기)과 내 직접 수정.
+        개념·분야·벤치마크·저자·기관 페이지의 절 본문이 실제로 바뀐 기록 — LLM 보강(Pass D · 저자·기관 검증기)과 내 직접 수정.
       </p>
       <div>{rows.map((r, i) => feedRow(r, i, now))}</div>
     </section>

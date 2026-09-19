@@ -13,6 +13,7 @@ import NotePolicy from "./note-policy";
 import { withFrom } from "@/app/nav-back";
 import { t, tFull } from "@/app/terms";
 import { fmtAbs, fmtWhen } from "@/app/format-time";
+import { INSTITUTION_ENTITY_MIN_PAPERS, INSTITUTION_PROMOTE_BATCH } from "@/db/schema";
 
 // §10 상태 탭 — 유지보수 가시성(주목적과 분리): 신선도 3색·잡 이력 20·대기열 잔량·수동 실행.
 // 글로벌 내비 제외(주목적 아님) — 홈 하단 링크 + ⌘K 등록으로 진입.
@@ -125,6 +126,16 @@ export default async function StatusPage() {
     // 카드와 같은 원칙: 정책 예산이 0이어도 백로그는 보인다. 벤치마크 뒤 순서라 예산이 작으면 굶으므로
     // 힌트가 초기 소진 CLI를 직접 알려준다(스펙 §12 — 30명×4회).
     { label: "저자 검증 대기", n: queue.authorVerifyPending, href: null, hint: "저자 프로필 검증(V 큐 author) — 서재 3편+ 저자의 정체성 검증·첫 프로필(최초) + 갱신 요청·교정 후속(갱신) 대상 수. 벤치마크 검증 뒤 순서라 회당 검증(V) 예산이 작으면 밀린다. 초기 소진: npm run notes:run -- --pass v --verify-limit N" },
+    // 기관 검증 대기(기관 사이클 §9) — V 큐 셋째 검증기 institution의 백로그. 카드 숫자는 두 갈래의
+    // **합**이다: 격자가 한 숫자만 크게 보여주므로 "0인가 아닌가"를 먼저 답하게 하고, 단위가 다른 두
+    // 수치(승격=**표기 수** — 묶음 수가 아니다, D4 / 프로필=**기관 수**)는 hint가 갈라서 말한다(합만
+    // 보면 남은 호출 수를 오독한다 — 승격 200표기는 호출 10회). 그래서 hint가 표기 수를
+    // ceil(promote / INSTITUTION_PROMOTE_BATCH)로 한 번 더 접어 **남은 호출 수**까지 적는다.
+    // href가 null인 이유: 승격 백로그를 비우는 수단이 화면이 아니라 러너 회차다(/institutions 별칭 표는
+    // **판정 뒤** 훑어보고 되돌리는 자리라 대기열 딥링크가 아니다).
+    // 벤치마크·저자 뒤 셋째 순서라 예산이 작으면 가장 먼저 굶으므로 hint가 초기 소진 CLI를 직접 알려준다.
+    { label: "기관 검증 대기", n: queue.institutionVerifyPending.promote + queue.institutionVerifyPending.profile, href: null,
+      hint: `기관 검증(V 큐 institution) — 승격 대기 ${queue.institutionVerifyPending.promote}표기(아직 어느 기관으로도 못 접은 원문 소속 표기 · ${INSTITUTION_PROMOTE_BATCH}건 묶음이 LLM 호출 1회 = 회차 예산 ${Math.ceil(queue.institutionVerifyPending.promote / INSTITUTION_PROMOTE_BATCH)}) · 프로필 대기 ${queue.institutionVerifyPending.profile}곳(서재 ${INSTITUTION_ENTITY_MIN_PAPERS}편+ 기관의 첫 프로필 + 갱신 요청 — 1곳이 호출 1회). 벤치마크·저자 뒤 순서라 회당 검증(V) 예산이 작으면 가장 먼저 밀린다. 초기 소진: npm run notes:run -- --pass v --verify-limit N` },
     // 성장 임계 카운터(S-Task A4 · ARCHITECTURE §4 🟡→G1) — 대기열이 아니라 성장 축(총 행수).
     // 임계 감시를 사람 기억에서 화면으로: 처방과 임계는 hint에(정본은 ARCHITECTURE 위험 대장).
     { label: "절 이력 총량", n: queue.revisionsTotal, href: null, hint: "entity_revisions 총 행수 — no_change까지 남겨 단조 증가(R17). 수천 행이면 /status·게이트의 전량 스캔을 DISTINCT ON+인덱스로 바꿀 임계(R12)" },

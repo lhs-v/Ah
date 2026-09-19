@@ -6,6 +6,7 @@ import { recordRun } from "@/ops/job-runs";
 import {
   papers, citations, classifyInbox, ingestJobs, paperReferences, paperNotes,
   methods, tasks, paperMethods, paperTasks, entityRevisions, authors, paperAuthors,
+  institutions, institutionAliases, paperInstitutions,
   type AuthorProfileSnapshot,
 } from "@/db/schema";
 import { sourceHashOf } from "@/notes/ingest-note";
@@ -257,6 +258,47 @@ describe("loadStatusData 대기열 카운트", () => {
     const data = await loadStatusData(db);
     expect(data.queue.authorVerifyPending).toBe(1); // ready만 — few(2편)·checked(마커 섰음) 제외
     expect(data.queue.notesPendingD).toBe(0); // author kind는 Pass D 큐에 안 들어간다(ENRICH_SCHEDULE on_demand — §11 (1) 짝 단언)
+  });
+
+  // 기관 사이클 §9 — V 큐 **셋째** 검증기(institution)의 백로그. 저자 카드와 달리 한 숫자로 저장하지
+  // 않는 이유: 두 버킷의 **단위가 다르다**(승격은 원문 표기 수 — INSTITUTION_PROMOTE_BATCH건 묶음이
+  // 호출 1회 / 프로필은 기관 수 — 1곳이 호출 1회). 합쳐 저장하면 "표기 200"이 "기관 200곳"으로 읽혀
+  // 남은 호출 수를 속인다. 계산은 K 수출 countInstitutionVerifyTargets 한 곳(select 3버킷의 순수 읽기
+  // 재사용 — 술어 중복 금지, notesPendingD·authorVerifyPending와 같은 관례).
+  it("기관 검증 대기(countInstitutionVerifyTargets 재사용) — 승격(pending 표기)·프로필(3편+ 미검증 기관)을 갈라 센다", async () => {
+    const db = await createTestDb();
+    const P1 = "aaaaaaa1-1111-1111-1111-111111111111";
+    const P2 = "aaaaaaa2-2222-2222-2222-222222222222";
+    const P3 = "aaaaaaa3-3333-3333-3333-333333333333";
+    await db.insert(papers).values([
+      { id: P1, title: "P1", status: "ready" },
+      { id: P2, title: "P2", status: "ready" },
+      { id: P3, title: "P3", status: "ready" },
+    ]);
+    const [gdm] = await db.insert(institutions).values({ name: "Google DeepMind", slug: "google-deepmind" }).returning();
+    const [tiny] = await db.insert(institutions).values({ name: "Tiny Lab", slug: "tiny-lab" }).returning(); // 2편 — 문턱 미달
+    const [absorbed] = await db.insert(institutions).values({ name: "DeepMind", slug: "deepmind", mergedIntoId: gdm.id }).returning(); // 흡수 — 3편이어도 대상 아님
+    await db.insert(paperInstitutions).values([
+      { paperId: P1, institutionId: gdm.id, via: "author_affiliation", authorCount: 2 },
+      { paperId: P2, institutionId: gdm.id, via: "author_affiliation", authorCount: 1 },
+      { paperId: P3, institutionId: gdm.id, via: "paper_org", authorCount: 0 },
+      { paperId: P1, institutionId: tiny.id, via: "author_affiliation", authorCount: 1 },
+      { paperId: P2, institutionId: tiny.id, via: "author_affiliation", authorCount: 1 },
+      { paperId: P1, institutionId: absorbed.id, via: "author_affiliation", authorCount: 1 },
+      { paperId: P2, institutionId: absorbed.id, via: "author_affiliation", authorCount: 1 },
+      { paperId: P3, institutionId: absorbed.id, via: "author_affiliation", authorCount: 1 },
+    ]);
+    await db.insert(institutionAliases).values([
+      { raw: "Google Brain", source: "pending", layer: "author_affiliation" },
+      { raw: "Meta AI Research", source: "pending", layer: "paper_org" },
+      { raw: "Institut Nowhere", source: "pending", layer: "current_affiliation", verifyAttempts: 3 }, // 3회 실패 — 버킷 밖
+      { raw: "Google DeepMind", source: "rule", institutionId: gdm.id, layer: "author_affiliation", decidedAt: new Date("2026-09-10T00:00:00Z") }, // 이미 접힘
+    ]);
+
+    const data = await loadStatusData(db);
+    // 승격 2(attempts 3 제외·rule 제외 — **표기 수 단위**, D4) · 프로필 1(gdm만 — tiny는 2편·absorbed는 흡수)
+    expect(data.queue.institutionVerifyPending).toEqual({ promote: 2, profile: 1 });
+    expect(data.queue.notesPendingD).toBe(0); // institution kind도 Pass D 큐 밖(ENRICH_SCHEDULE on_demand — §9 짝 단언)
   });
 
   // S-Task A4(G1 편입) — ARCHITECTURE §4 🟡의 성장 축 두 개를 사람 기억에서 화면으로.

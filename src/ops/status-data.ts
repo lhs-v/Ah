@@ -15,6 +15,7 @@ import { citationGaps } from "@/citations/gaps";
 import { selectPassATargets, selectPassBTargets } from "@/notes/select-targets";
 import { selectEnrichTargetsWithStats } from "@/classify/enrich-targets";
 import { countAuthorVerifyTargets } from "@/verify/author/select";
+import { countInstitutionVerifyTargets } from "@/verify/institution/select";
 
 /** venue 수동 확정 후보 여부(§9): 정본 미연결 + 원문 문자열이 유의미(arXiv/저장소류 아님). 순수. */
 export function isVenueCandidate(venueId: string | null, venue: string | null): boolean {
@@ -51,6 +52,14 @@ export type StatusQueue = {
   // 그대로 보인다(notesPendingD 관례). 이 검증기는 VERIFIER_FACTORIES에서 벤치마크 **뒤**라 회당
   // 예산이 벤치마크 선별에 다 먹히면 굶는다(E3 이월 기아) — 그 굶김을 사람이 보는 유일한 화면 자리.
   authorVerifyPending: number;
+  // 기관 검증 대기(기관 사이클 §9 — V 큐 셋째 검증기 institution의 백로그). **두 칸인 채로** 둔다:
+  // promote는 아직 어느 기관으로도 못 접은 **원문 표기 수**(INSTITUTION_PROMOTE_BATCH건 묶음 = LLM 호출
+  // 1회)이고 profile은 **기관 수**(1곳 = 호출 1회)라, 합쳐 저장하면 남은 호출 수를 속인다(승격 200표기는
+  // 호출 10회지 200회가 아니다). 화면이 합을 보여줄지 갈라 보여줄지는 화면 판단 — 로더는 원자료를 준다.
+  // 계산은 K 수출 countInstitutionVerifyTargets 한 곳(select 3버킷의 순수 읽기 재사용 — 술어 중복 금지).
+  // 이 검증기는 VERIFIER_FACTORIES에서 벤치마크·저자 **뒤**(셋째)라 회당 검증 예산이 앞 둘에 다 먹히면
+  // 가장 먼저 굶는다(스펙 §12 "pending 폭주로 예산 점유") — 그 굶김을 사람이 보는 유일한 화면 자리.
+  institutionVerifyPending: { promote: number; profile: number };
   // ── 성장 임계 카운터(S-Task A4 · ARCHITECTURE §4 🟡 → G1) — 대기열이 아니라 성장 축이라
   // 상태 불문 **총 행수**다. 임계 도달 시의 처방이 각 저장소 도크에 적혀 있고, 이 두 숫자가 그
   // "도달했는가"를 사람 기억 대신 화면이 답하게 한다.
@@ -153,6 +162,10 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   // 집계 1회라 D 스캔(위 도크)과 달리 payload를 끌어오지 않는다.
   const authorVerifyPending = await countAuthorVerifyTargets(db);
 
+  // 기관 검증 대기 — K의 select 순수 읽기(3버킷 술어 = 러너 선별과 같은 셈). aliases 집계 1회 +
+  // paper_institutions 상관 count 1회라 D 스캔(위 도크)과 달리 jsonb payload를 끌어오지 않는다.
+  const institutionVerifyPending = await countInstitutionVerifyTargets(db);
+
   // 성장 임계 카운터(A4) — count(*) 두 개라 가볍다(위 D 스캔과 달리 payload를 끌어오지 않는다).
   const [revTotal] = await db.select({ n: count() }).from(entityRevisions);
   const [inboxTotalRow] = await db.select({ n: count() }).from(classifyInbox);
@@ -220,6 +233,7 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
       notesPendingD,
       baselinePolluted: enrichStats.baselinePolluted,
       authorVerifyPending,
+      institutionVerifyPending,
       revisionsTotal: Number(revTotal?.n ?? 0),
       inboxTotal: Number(inboxTotalRow?.n ?? 0),
     },
