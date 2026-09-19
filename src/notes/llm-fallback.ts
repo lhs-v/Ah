@@ -6,11 +6,15 @@
 // 보조로 바꿔도 나아진다는 보장이 없고, 오히려 회당 호출 수만 두 배로 태운다.
 // 보조가 빈 문자열을 돌려주면 그대로 반환한다(fellBack true·text "" — 이후 파서의 빈손 착지 경로).
 
+import { LimitError } from "./llm-limit";
+
 /** 폴백 규칙(§5) — exec를 주입받는 순수 함수.
  *
  *  - 주 성공(비어 있지 않은 응답) → 보조는 부르지 않는다(`fellBack: false`).
  *  - 주 throw 또는 빈 응답 → 보조 **1회**만 시도(`fellBack: true`).
  *  - 둘 다 실패 → **주의 원 예외**를 던진다(보조 예외는 삼킨다 — 원인 진단은 주 공급자 쪽이다).
+ *  - 둘 다 실패인데 **보조가 한도**(LimitError)면 그것을 던진다 — 한도는 "주 공급자 진단"이 아니라
+ *    "지금은 아무도 못 답한다"는 사실이고, 러너가 그 사실을 blocked로 읽어야 한다(§8.2·§8.3).
  *  - `secondary == null`(폴백 off) → 주의 동작 그대로다: 예외는 그대로 전파, 빈 응답도 그대로 반환.
  */
 export function runWithFallback<C>(
@@ -30,7 +34,10 @@ export function runWithFallback<C>(
   }
   try {
     return { text: exec(secondary), fellBack: true, used: secondary };
-  } catch {
+  } catch (e) {
+    // 보조가 한도면 그 예외를 올린다(§8.2) — 주의 원 예외로 덮으면 러너가 한도를 못 보고
+    // 일반 실패로 회차를 이어가다 다음 대상에서 또 한도에 걸린다(도입 전 실제 동작).
+    if (e instanceof LimitError) throw e;
     throw primaryError;
   }
 }

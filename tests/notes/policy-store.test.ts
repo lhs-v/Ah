@@ -3,7 +3,8 @@ import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { noteRunPolicy } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { loadOrInitPolicy, consumeRunNow, updatePolicy } from "@/notes/policy-store";
+import { loadOrInitPolicy, consumeRunNow, updatePolicy, pausePolicy, resumePolicy } from "@/notes/policy-store";
+import { notifyNoteRunner } from "@/notes/notify";
 import { DEFAULT_POLICY } from "@/notes/run-policy";
 
 describe("policy-store", () => {
@@ -94,5 +95,73 @@ describe("policy-store", () => {
     const updated = await updatePolicy(db, { limitPerRun: 3 });
     expect(updated.limitPerRun).toBe(3);
     expect(updated.effort).toBe("max");
+  });
+});
+
+/**
+ * 한도 일시정지·재개(§8.3·§8.4) — 정책 3컬럼이 **저장 폼과 다른 길**로만 움직인다는 것이 계약이다.
+ * (`PolicyPatch`에 섞여 있으면 사람이 회당 편수를 고치는 김에 일시정지가 조용히 풀린다.)
+ *
+ * NOTIFY: `resumePolicy`는 3컬럼을 내린 뒤 러너를 깨운다. PGlite가 `pg_notify`를 그대로 지원하는
+ * 것을 실측했으므로(2026-09-19: `select pg_notify('note_runner','resume')` → 1행) **목 없이**
+ * 실제 경로를 탄다 — 듣는 쪽(LISTEN)은 T9 데몬이라 여기서는 "던지지 않는다"까지가 검사 범위다.
+ */
+describe("policy-store/pausePolicy · resumePolicy", () => {
+  it("pausePolicy — 사유·시각·재설정 예정을 세운다(다른 정책 값은 그대로)", async () => {
+    const db = await createTestDb();
+    await db.insert(noteRunPolicy).values({ limitPerRun: 7 });
+    const resetAt = new Date("2026-09-20T03:00:00Z");
+    const paused = await pausePolicy(db, "limit:claude", resetAt);
+    expect(paused.pausedReason).toBe("limit:claude");
+    expect(paused.pausedAt).toBeInstanceOf(Date);
+    expect(paused.resetAt).toEqual(resetAt);
+    expect(paused.limitPerRun).toBe(7); // 손대지 않은 값 보존
+  });
+
+  it("pausePolicy — resetAt은 모르면 null 그대로(지어내지 않는다 — D10)", async () => {
+    const db = await createTestDb();
+    const paused = await pausePolicy(db, "limit:codex", null);
+    expect(paused.resetAt).toBeNull();
+    expect(paused.pausedReason).toBe("limit:codex");
+  });
+
+  it("pausePolicy — 행이 아직 없어도 자동 생성 후 반영(러너 첫 회차가 한도일 수 있다)", async () => {
+    const db = await createTestDb();
+    const paused = await pausePolicy(db, "limit:claude", null);
+    expect(paused.pausedReason).toBe("limit:claude");
+    expect(paused.limitPerRun).toBe(DEFAULT_POLICY.limitPerRun);
+  });
+
+  it("resumePolicy — 3컬럼을 전부 null로 내리고 NOTIFY까지 간다(던지지 않는다)", async () => {
+    const db = await createTestDb();
+    await pausePolicy(db, "limit:claude", new Date("2026-09-20T03:00:00Z"));
+    const resumed = await resumePolicy(db);
+    expect(resumed.pausedReason).toBeNull();
+    expect(resumed.pausedAt).toBeNull();
+    expect(resumed.resetAt).toBeNull();
+    const [row] = await db.select().from(noteRunPolicy).where(eq(noteRunPolicy.id, "default"));
+    expect(row.pausedReason).toBeNull();
+  });
+
+  it("resumePolicy — 일시정지 중이 아니어도 안전(멱등 · 버튼 두 번 눌러도 같다)", async () => {
+    const db = await createTestDb();
+    const resumed = await resumePolicy(db);
+    expect(resumed.pausedReason).toBeNull();
+  });
+
+  it("updatePolicy는 일시정지 3컬럼을 건드리지 못한다 — 저장 폼이 한도를 지우면 안 된다(§8.4)", async () => {
+    const db = await createTestDb();
+    await pausePolicy(db, "limit:claude", null);
+    const updated = await updatePolicy(db, { limitPerRun: 20 });
+    expect(updated.limitPerRun).toBe(20);
+    expect(updated.pausedReason).toBe("limit:claude"); // 살아 있다
+  });
+});
+
+describe("notify/notifyNoteRunner", () => {
+  it("pg_notify로 채널·페이로드를 보낸다(PGlite에서도 그대로 — 목 없이 실 경로)", async () => {
+    const db = await createTestDb();
+    await expect(notifyNoteRunner(db, "resume")).resolves.toBeUndefined();
+    await expect(notifyNoteRunner(db, "paper_ready:00000000-0000-4000-8000-000000000001")).resolves.toBeUndefined();
   });
 });
