@@ -325,6 +325,15 @@ describe("countBacklog — 백로그 수(SQL 판정)", () => {
     expect(await countBacklog(db)).toBe(0);
   });
 
+  it("억제 중인 논문은 빼고 센다(리뷰 R2 — 실패 억제가 백로그 판정에 보여야 비싼 선별이 안 되살아난다)", async () => {
+    const [a] = await mkPaper(db, "A");
+    const [b] = await mkPaper(db, "B");
+    expect(await countBacklog(db)).toBe(2);
+    expect(await countBacklog(db, [a.id])).toBe(1);
+    expect(await countBacklog(db, [a.id, b.id])).toBe(0);
+    expect(await countBacklog(db, [])).toBe(2); // 빈 배열은 조건 없음(모두 센다)
+  });
+
   it("SQL 해시 = JS sourceHashOf(한글 포함 — utf8 인코딩이 어긋나면 전량이 영구 재생성 대상이 된다)", async () => {
     const text = "한글 본문 — mixed ascii 123";
     const [p] = await mkPaper(db, "P", { fullText: text });

@@ -43,6 +43,20 @@ export type RunVerifyDeps = {
   /** S2 저자 id 실재 확인 — 미지정이면 s2AuthorDetails(id) != null(verifier.ts VerifierDeps 도크 — 404만
    *  false, 그 밖의 S2 오류는 던져 종 단위 실패로). 테스트 스텁 자리(실 네트워크 0). */
   s2AuthorExists?: (id: string) => Promise<boolean>;
+  /**
+   * 종료 요청(T9 §7.6) — **종 사이마다** 묻고 true면 남은 종을 건너뛰고 지금까지 집계를 돌려준다.
+   * 상주 데몬이 SIGTERM을 받았을 때 "진행 중 호출을 마치고 종료한다(최대 15분)"를 지키기 위한 훅이다:
+   * 이게 없으면 예산 5짜리 검증 배치가 안내의 다섯 배를 끈다.
+   *
+   * 왜 "예산을 1씩 쪼개 여러 번 부르기"가 아닌가(리뷰 R2): 선별은 **순수 읽기**(created_at asc
+   * 결정론)라 쪼개 부르면 실패·파싱 실패한 top-1이 매 호출 다시 뽑힌다 — 벤치마크는 noteAttempt가
+   * 없어 카드가 pending 그대로이고(같은 대상을 예산만큼 태운다), 저자·기관은 attempts 상한 3이 한
+   * 배치 안에서 소진된다. "파싱 실패 → **다음 회차** 재선정"이 이 모듈의 계약이므로, 예산은 한 번에
+   * 주고 멈춤만 묻는다.
+   *
+   * 미지정이면 종전과 완전히 같다(`--once` 경로는 이 인자를 넘기지 않는다).
+   */
+  shouldStop?: () => boolean;
 };
 
 /** VerifierDeps.s2AuthorExists의 실전 기본값 — K→C 수입 1건(저자 스펙 §10 §1 경계). s2AuthorDetails는
@@ -114,19 +128,6 @@ export function addPassVResult(t: PassVTally, r: VerifyOutcome): PassVTally {
 /** 한 종이 예외로 끝났다(종 단위 격리 — 다음 종으로. D의 addEnrichFailure 동형). */
 export function addPassVFailure(t: PassVTally): PassVTally {
   return { ...t, failedV: t.failedV + 1 };
-}
-
-/**
- * 두 집계를 더한다(T9 리뷰 R1 ④). 데몬의 배치는 verify 예산을 **1종씩** 나눠 부르고(호출 사이마다
- * 종료 요청을 본다 — 15분짜리 검증이 여러 종 이어지면 SIGTERM이 안내한 상한을 못 지킨다) 그 조각들을
- * 이걸로 합쳐 회차 요약 한 벌을 만든다. `targetsV`도 더한다 — 그 회차가 몇 종을 봤는지가 로그의 첫
- * 숫자이고, 쪼개 불렀다는 사정은 이력에 나타날 이유가 없다.
- * 키 목록을 다시 적지 않는 이유는 칸이 계속 느는 표이기 때문이다(벤치마크 → 저자 → 기관 3회 증가).
- */
-export function mergePassVTally(a: PassVTally, b: PassVTally): PassVTally {
-  const out = { ...a };
-  for (const key of Object.keys(out) as (keyof PassVTally)[]) out[key] = a[key] + b[key];
-  return out;
 }
 
 /** 파싱 실패(파서 빈손) — 실패가 아니라 "판정 없음"이다: 카드 pending 유지·다음 회차 재선정. */
@@ -240,6 +241,9 @@ export async function runVerify(
 
   for (let i = 0; i < factories.length; i++) {
     const factory = factories[i];
+    // 종료 요청은 **선별보다 먼저** 본다 — 멈출 참인데 새 대상을 뽑으면 그 종은 이 회차 집계에만
+    // 실리고 처리되지 않는다(targetsV가 거짓말한다). 여기서 끊으면 아예 보지 않은 것이 된다.
+    if (deps.shouldStop?.()) { deps.log?.("종료 요청 — 남은 검증은 다음 회차가 잇는다"); break; }
     if (budget <= 0) {
       // 예산 소진 — 뒤 검증기는 auto 버킷까지 건너뛴다(헤더의 게이트 논리). 굶김을 로그가 말한다(저자 스펙
       // §4.8 — 목록 순서 기아의 관측 창; /status 대기 카드는 T8). 이름은 조립(팩토리 호출)로만 얻는다 —
@@ -302,7 +306,16 @@ export async function runVerify(
     }
 
     // 2. verify 버킷 — 순차(헤더의 계약). await가 대상 사이의 순서를 강제한다.
-    for (const target of sel.verify) {
+    let stopped = false;
+    for (let v = 0; v < sel.verify.length; v++) {
+      const target = sel.verify[v];
+      // 종 사이 종료 요청 — 진행 중인 한 종은 마치고, 남은 종은 손대지 않는다(카드 pending 유지 =
+      // 다음 회차 재선정. 이 회차의 targetsV는 선별 수 그대로라 "본 종 > 처리한 종"이 그 표시다).
+      if (deps.shouldStop?.()) {
+        deps.log?.(`종료 요청 — ${verifier.name} 남은 ${sel.verify.length - v}종은 다음 회차가 잇는다`);
+        stopped = true;
+        break;
+      }
       let ref = `${verifier.name}/?`; // 라벨 훅 실패 폴백 — 위 auto 루프와 동일 근거(리뷰 minor 2)
       try {
         ref = `${verifier.name}/${verifier.targetLabel(target)}`;
@@ -329,6 +342,8 @@ export async function runVerify(
       }
     }
 
+    // 종료 요청으로 끊었으면 뒤 검증기도 보지 않는다(같은 요청이 그쪽에도 유효하다).
+    if (stopped) break;
     // 예산 차감 — 선별 수 기준(파싱 실패·예외도 호출·시도는 나갔다). select가 budget으로 잘라 오므로
     // 음수가 되지 않는다.
     budget -= sel.verify.length;

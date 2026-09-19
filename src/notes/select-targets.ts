@@ -12,7 +12,7 @@
 // 한쪽을 바꿀 땐 다른 쪽도 같이 볼 것. 조용히 갈리면 회당 `claude -p` 호출 수 예측이 깨진다.
 // 러너가 부르는 진입점은 이 파일의 selectTargetsForMode 하나이고, 그 함수가 두 예산을 각각 들고
 // 양쪽 게이트를 부른다(러너에 큐 분기를 흩뿌리지 않는다).
-import { and, count, desc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { papers, paperNotes } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
@@ -82,7 +82,7 @@ export async function selectSuggestTargets(db: Db, limit: number): Promise<NoteT
  * `convert_to(…,'UTF8')` → `sha256` → `encode(…,'hex')` → `left(…,32)`여야 한다(어긋나면 전량이
  * 영구 재생성 대상이 된다). tests/notes/select-targets.test.ts의 한글 본문 핀이 그 동일성을 지킨다.
  */
-export async function countBacklog(db: Db): Promise<number> {
+export async function countBacklog(db: Db, excludeIds: readonly string[] = []): Promise<number> {
   const [row] = await db
     .select({ n: count() })
     .from(papers)
@@ -92,6 +92,10 @@ export async function countBacklog(db: Db): Promise<number> {
         eq(papers.status, "ready"),
         ne(papers.mapStatus, "shelved"),
         isNotNull(papers.fullText),
+        // 호출부가 "지금 손대지 않을 논문"을 빼는 창(러너의 실패 억제 — failure-cooldown.ts).
+        // 억제 중인 논문이 여기 계속 잡히면 데몬은 "할 일이 있다"고 보고 30초마다 비싼 선별을
+        // 되살린다(LLM은 억제가 막지만 full_text 전량 스캔은 그대로다). 빈 배열이면 조건 없음.
+        excludeIds.length > 0 ? notInArray(papers.id, [...excludeIds]) : undefined,
         or(
           // note 대상 세 갈래(selectNoteTargets와 같은 술어)
           isNull(paperNotes.paperId),

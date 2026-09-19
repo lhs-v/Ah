@@ -8,9 +8,7 @@ import { benchmarks, classifyInbox, papers } from "@/db/schema";
 import { selectBenchmarkTargets } from "@/verify/benchmark/select";
 import {
   runVerify, countVerifyTargets, emptyPassVTally, passVDoneLine, passVTargetLine,
-  addPassVResult, addPassVFailure, mergePassVTally,
 } from "@/verify/run-verify";
-import type { VerifyOutcome } from "@/verify/verifier";
 // E-Task 3 이사(기계적 경로 수정): 벤치마크 조립(createBenchmarkVerifier·defaultHttpCheck·타임아웃)은
 // run-verify에서 benchmark/factory.ts로, 죽은 VERIFIERS 목록은 팩토리 목록 VERIFIER_FACTORIES로.
 import { createBenchmarkVerifier, defaultHttpCheck, HTTP_CHECK_TIMEOUT_MS } from "@/verify/benchmark/factory";
@@ -372,36 +370,54 @@ describe("defaultHttpCheck — 던지지 않는 계약(실 네트워크 0 — gl
 });
 
 /**
- * T9 리뷰 R1 ④ — 데몬은 verify 예산을 **1종씩** 나눠 부른다(호출 사이마다 종료 요청을 본다). 그러면
- * 회차 요약에 실을 집계가 여러 조각으로 온다 — 러너에서 15칸을 손으로 더하면 칸 하나가 조용히 빠지므로
- * 합산도 이 층의 이름 있는 자리에 둔다(러너는 테스트가 못 닿는다).
+ * T9 리뷰 R2 — 종료 요청(SIGTERM)을 **종 사이마다** 본다. 라운드 1의 "예산 1씩 N번 호출"은 회귀였다:
+ * 선별이 순수 읽기(created_at asc 결정론)라 top-1이 실패하면 같은 대상을 N번 태우고(벤치마크는
+ * noteAttempt가 없어 카드가 pending 그대로다) 저자·기관은 attempts 상한 3이 한 배치에서 소진된다.
+ * 그래서 예산은 한 번에 주고, 멈춤만 훅으로 묻는다 — 재선정 계약("다음 회차")이 그대로 산다.
  */
-describe("mergePassVTally — 쪼개 부른 회차의 집계 합산", () => {
-  it("모든 칸을 더한다(targetsV 포함 — 회차가 몇 종을 봤는지가 로그 첫 숫자다)", () => {
-    const a = addPassVResult(emptyPassVTally(1), { outcome: "created", slug: "a", cards: 1 } satisfies VerifyOutcome);
-    const b = addPassVFailure(emptyPassVTally(1));
-    const m = mergePassVTally(a, b);
-    expect(m.targetsV).toBe(2);
-    expect(m.doneV).toBe(1);
-    expect(m.vCreated).toBe(1);
-    expect(m.failedV).toBe(1);
+describe("runVerify — shouldStop 훅(종 사이 종료 요청)", () => {
+  it("2종 처리 뒤 stop → 셋째는 호출도 선별도 태우지 않고 카드가 pending으로 남는다", async () => {
+    const p1 = await seedPaper();
+    const p2 = await seedPaper();
+    const p3 = await seedPaper();
+    await seedCard("bench-a", { paperId: p1, createdAt: t("2026-08-01T00:00:00Z") });
+    await seedCard("bench-b", { paperId: p2, createdAt: t("2026-08-02T00:00:00Z") });
+    const thirdCard = await seedCard("bench-c", { paperId: p3, createdAt: t("2026-08-03T00:00:00Z") });
+
+    const llm = llmMock((i) => publicJson({ slug: i === 0 ? "bench-a" : "bench-b" }));
+    const logs: string[] = [];
+    const tally = await runVerify(db, 3, {
+      callLlm: llm.call, httpCheck: httpOk, log: (m) => logs.push(m),
+      shouldStop: () => llm.calls.length >= 2, // 두 종을 마친 시점부터 "종료 요청"
+    });
+
+    expect(llm.calls).toHaveLength(2);           // 셋째는 LLM을 부르지 않았다
+    expect(tally.targetsV).toBe(3);              // 선별은 3종을 봤다(예산을 한 번에 줬으므로)
+    expect(tally.doneV).toBe(2);                 // 처리한 것은 2종
+    expect(tally.failedV + tally.vUnparsed).toBe(0);
+    // 셋째 카드는 손대지 않은 그대로 — 다음 회차가 같은 규칙으로 다시 집는다(재선정 계약).
+    const [card] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, thirdCard));
+    expect(card.status).toBe("pending");
+    expect(logs.some((l) => l.includes("종료 요청"))).toBe(true);
   });
 
-  it("빈 집계와 합치면 그대로다(항등원 — 대상 0인 마지막 호출이 앞 집계를 지우지 않는다)", () => {
-    const a = addPassVResult(emptyPassVTally(3), { outcome: "folded", slug: "x", cards: 1 } satisfies VerifyOutcome);
-    expect(mergePassVTally(a, emptyPassVTally(0))).toEqual(a);
+  it("훅이 처음부터 true면 아무것도 태우지 않는다(선별조차 하지 않는다)", async () => {
+    const p1 = await seedPaper();
+    await seedCard("bench-a", { paperId: p1 });
+    const llm = llmMock(() => publicJson({ slug: "bench-a" }));
+    const tally = await runVerify(db, 3, { callLlm: llm.call, httpCheck: httpOk, shouldStop: () => true });
+    expect(llm.calls).toHaveLength(0);
+    expect(tally).toEqual(emptyPassVTally(0));
   });
 
-  it("입력을 바꾸지 않는다(순수)", () => {
-    const a = emptyPassVTally(1);
-    const snapshot = JSON.stringify(a);
-    mergePassVTally(a, emptyPassVTally(2));
-    expect(JSON.stringify(a)).toBe(snapshot);
-  });
-
-  it("칸이 늘면 여기도 자동으로 따라온다(키 목록을 두 벌 적지 않는다)", () => {
-    const keys = Object.keys(emptyPassVTally(0));
-    const m = mergePassVTally(emptyPassVTally(1), emptyPassVTally(1));
-    expect(Object.keys(m)).toEqual(keys);
+  it("훅이 없으면 종전과 같다(기존 호출부 무변 — --once는 이 인자를 넘기지 않는다)", async () => {
+    const p1 = await seedPaper();
+    const p2 = await seedPaper();
+    await seedCard("bench-a", { paperId: p1, createdAt: t("2026-08-01T00:00:00Z") });
+    await seedCard("bench-b", { paperId: p2, createdAt: t("2026-08-02T00:00:00Z") });
+    const llm = llmMock((i) => publicJson({ slug: i === 0 ? "bench-a" : "bench-b" }));
+    const tally = await runVerify(db, 3, { callLlm: llm.call, httpCheck: httpOk });
+    expect(llm.calls).toHaveLength(2);
+    expect(tally.doneV).toBe(2);
   });
 });

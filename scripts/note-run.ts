@@ -90,9 +90,7 @@ import { selectEnrichTargets } from "@/classify/enrich-targets";
 import {
   runEnrich, emptyEnrichTally, addEnrichResult, addEnrichFailure, enrichDoneLine,
 } from "@/notes/run-enrich";
-import {
-  runVerify, countVerifyTargets, emptyPassVTally, mergePassVTally, passVDoneLine,
-} from "@/verify/run-verify";
+import { runVerify, countVerifyTargets, emptyPassVTally, passVDoneLine } from "@/verify/run-verify";
 import type { EnrichTarget } from "@/classify/enrich-targets";
 import { loadSuggestInput, type SuggestInput } from "@/notes/suggest-input";
 import { parseStageMode, type StageMode } from "@/notes/stage-mode";
@@ -480,20 +478,17 @@ async function drainBatch(db: Db): Promise<void> {
       model: providerLabel(opts.provider, opts), effort: opts.effort ?? CLI_DEFAULT,
       ...tally, ...vTally, ...llmCounters,
     });
-    // 검증은 **1종씩** 나눠 부른다(리뷰 R1 ④). runVerify는 예산을 다 쓸 때까지 돌아오지 않으므로
-    // 예산 5로 한 번에 부르면 SIGTERM이 안내한 상한(호출 1회 = 15분)을 다섯 배로 넘긴다. 쪼개면
-    // 호출 사이마다 종료 요청을 볼 수 있다(enrich 루프와 같은 형태). 집계는 mergePassVTally로 합친다.
-    // 대상이 떨어지면(targetsV=0) 그 자리에서 멈춘다 — 남은 예산만큼 빈 선별을 돌리지 않는다.
-    for (let i = 0; i < verifyLimit; i++) {
-      if (stopping) { log("종료 요청 — 남은 검증은 다음 틱이 잇는다"); break; }
-      const one = await runVerify(db, 1, {
+    // 예산은 **한 번에** 준다. 멈춤만 훅으로 넘겨 runVerify가 종 사이마다 확인한다(리뷰 R2) —
+    // 예산을 1씩 쪼개 여러 번 부르면 선별이 순수 읽기(결정론)라 실패한 top-1이 매 호출 다시 뽑혀
+    // "다음 회차 재선정" 계약이 한 배치 안에서 소진된다. 종료 대기 상한(§7.6)은 이 훅이 지킨다.
+    if (verifyLimit > 0) {
+      vTally = await runVerify(db, verifyLimit, {
         callLlm: (prompt, allowedTools) => callProvider(prompt, opts, allowedTools),
         log,
+        shouldStop: () => stopping,
       });
-      vTally = mergePassVTally(vTally, one);
-      if (one.targetsV === 0) break;
+      log(passVDoneLine(vTally));
     }
-    if (verifyLimit > 0) log(passVDoneLine(vTally));
     for (const target of dTargets) {
       if (stopping) { log("종료 요청 — 남은 개념은 다음 틱이 잇는다"); break; }
       try {
@@ -547,11 +542,13 @@ async function pump(db: Db): Promise<void> {
       if (cur === "run_now" || cur === "resume") { failCooldown.clear(); suppressNoticeAt = 0; }
       // 백로그는 **수만** 묻는다(리뷰 R1 ②) — selectTargetsForMode는 논문 전량의 full_text를 끌어와
       // 해시하므로 30초마다 부를 질의가 아니다. 비싼 선별은 실제로 훑을 때(drainNotes)만 돈다.
+      // 억제 중인 논문은 아예 빼고 센다(리뷰 R2) — 안 그러면 "백로그 있음 → drain → 전원 필터 →
+      // 0편"의 헛걸음이 30초마다 돌아 비싼 선별이 되살아난다.
       const action = planNextWork({
         // enabled=false는 "지금은 일하지 마라"라 paused와 같은 자리에 넣는다. run_now만 그것을
         // 넘는다 — shouldRunNow(--once)의 우선순위와 같은 규칙을 데몬에서도 지킨다.
         paused: paused || (!policy.enabled && cur !== "run_now"),
-        backlog: await countBacklog(db),
+        backlog: await countBacklog(db, failCooldown.activeIds(new Date())),
         signal: cur,
         inWindow: inPolicyWindow(policy, new Date()),
       });

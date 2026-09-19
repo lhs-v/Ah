@@ -17,6 +17,9 @@ export type FailureCooldown = {
   add(id: string, now: Date): void;
   /** 아직 억제 중인가(경계는 열려 있다 — 정확히 주기가 지나면 다시 시도한다). */
   shouldSkip(id: string, now: Date): boolean;
+  /** 아직 억제 중인 id 전부(만료된 것은 빠진다) — 백로그 판정에서 `not in`으로 빼기 위한 창.
+   *  이게 없으면 억제 중인 논문이 백로그 수에 계속 잡혀 데몬이 30초마다 비싼 선별을 되살린다. */
+  activeIds(now: Date): string[];
   /** 전부 비운다(run_now·resume). */
   clear(): void;
   /** 기억 중인 논문 수 — 테스트·로그용(며칠 사는 프로세스에서 Map이 자라지 않는지 본다). */
@@ -38,6 +41,15 @@ export function createFailureCooldown(cooldownMs: number): FailureCooldown {
       if (at == null) return false;
       if (expired(at, now)) { failedAt.delete(id); return false; }
       return true;
+    },
+    activeIds(now) {
+      const live: string[] = [];
+      // 조회하는 김에 만료분을 치운다(add와 같은 관례 — 청소 타이머를 따로 두지 않는다).
+      for (const [key, at] of failedAt) {
+        if (expired(at, now)) failedAt.delete(key);
+        else live.push(key);
+      }
+      return live;
     },
     clear() { failedAt.clear(); },
     size() { return failedAt.size; },

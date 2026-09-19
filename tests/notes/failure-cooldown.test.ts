@@ -61,3 +61,22 @@ describe("createFailureCooldown", () => {
     expect(c.shouldSkip("p2", at(HOUR))).toBe(true);
   });
 });
+
+/**
+ * T9 리뷰 R2 — 억제 목록을 백로그 판정(countBacklog)에 넘기기 위한 창. 이게 없으면 억제 중인
+ * 논문이 백로그 수에 계속 잡혀, 데몬이 30초마다 비싼 선별(full_text 전량)을 되살린다.
+ */
+describe("createFailureCooldown.activeIds", () => {
+  it("아직 억제 중인 id만 준다(만료된 것은 빠진다)", () => {
+    const c = createFailureCooldown(HOUR);
+    c.add("p1", at(0));
+    c.add("p2", at(HOUR / 2));
+    expect(c.activeIds(at(HOUR / 2)).sort()).toEqual(["p1", "p2"]);
+    expect(c.activeIds(at(HOUR))).toEqual(["p2"]); // p1은 경계에서 풀렸다
+    expect(c.activeIds(at(HOUR * 2))).toEqual([]);
+  });
+
+  it("비어 있으면 빈 배열(호출부는 그때 조건을 아예 걸지 않는다)", () => {
+    expect(createFailureCooldown(HOUR).activeIds(at(0))).toEqual([]);
+  });
+});
