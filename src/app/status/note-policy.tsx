@@ -14,15 +14,19 @@ import { requestRunNow, resumeRun, savePolicy, type PolicyPauseJson } from "@/no
 type Policy = NoteRunPolicy & Partial<PolicyPauseJson> & { updatedAt?: string };
 
 /** "지금 실행" 안내 한 원천(§7.10) — 버튼 title·안내문·누른 뒤 메시지가 같은 말을 해야 한다. */
-export const RUN_NOW_HINT = "시간 창을 무시하고 즉시 1회 실행합니다";
+export const RUN_NOW_HINT = "시간 창을 무시하고 즉시 1회 실행합니다(데몬이 떠 있으면 바로 시작)";
 
 /**
  * 말미 안내문의 "지금 실행"은 … 절 — `RUN_NOW_HINT`의 서술어만 관형형으로 바꾼 **파생 문자열**이다.
  * JSX 안에 `.replace(...)`를 적어 두면 어미를 한 글자 잘못 떼어도("…실행라는") 상수만 보는 핀은
  * 통과한다 — 실제로 한 번 그렇게 났다. 파생을 여기 순수 함수로 꺼내 테스트가 결과 문장을 본다.
+ *
+ * T9: 상수 끝에 괄호 보충("(데몬이 떠 있으면 바로 시작)")이 붙어 `/합니다$/`가 더는 안 맞는다 —
+ * 서술어 뒤에 괄호가 와도 잡도록 앞보기로 바꾼다. 안 고치면 치환이 조용히 통째로 빗나가
+ * "…실행합니다(…)라는 요청입니다"가 된다(상수만 보는 핀은 그래도 초록이다 — 아래 헬퍼 핀이 잡는다).
  */
 export function runNowHelpText(): string {
-  return RUN_NOW_HINT.replace(/합니다$/, "하라는 요청입니다");
+  return RUN_NOW_HINT.replace(/합니다(?=\(|$)/, "하라는 요청입니다");
 }
 
 /** ISO → "MM-DD HH:mm"(UTC 고정). 스탬프가 로캘·타임존을 타면 테스트가 못박을 수 없고, 사람이
@@ -204,7 +208,7 @@ export default function NotePolicy() {
   const statusLine = !policy.enabled
     ? "비활성"
     : decision.run
-      ? "활성 · 다음 틱에서 실행 예정"
+      ? "활성 · 즉시 처리 대기"
       : `활성 · 창 밖 대기(${decision.reason ?? ""})`;
 
   const inputStyle: React.CSSProperties = {
@@ -383,6 +387,7 @@ export default function NotePolicy() {
 
       <p style={{ fontSize: 11, color: "var(--muted)", marginTop: 8, marginBottom: 0 }}>
         "지금 실행"은 {runNowHelpText()} — 러너가 상주하며 곧바로 받습니다.
+        시간 창은 <strong>개념 보강·검증에만</strong> 적용됩니다: note·suggest는 논문이 준비되는 대로 즉시, enrich·verify만 이 창 안에서 돕니다.
         회당 편수는 논문(노트 생성 → 분류 제안), 회당 개념 수는 개념·분야 페이지 보강, 회당 검증(V)은 신규 벤치마크 제안·저자 프로필·기관 승격/프로필
         자동 검증입니다 — 비용이 달라 숫자가 따로입니다(논문 1편 = LLM 2회, 개념·검증 1종 = 1회). 0이면 그 큐를 아예 돌리지 않습니다.
         공급자는 러너가 부를 CLI입니다(claude -p / codex exec). 폴백을 켜면 주 공급자 호출이 실패할 때 나머지 하나로 1회만 재시도합니다.

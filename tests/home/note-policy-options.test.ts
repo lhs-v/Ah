@@ -45,4 +45,12 @@ describe("note-policy 실행 문구", () => {
     expect(runNowHelpText()).not.toContain("실행라는");
     expect(runNowHelpText()).toContain("즉시");
   });
+
+  // T9 — 상수 끝에 괄호 보충이 붙으면서 파생 정규식이 서술어를 문장 끝에서만 찾으면 안 되게 됐다.
+  // 안 맞으면 replace가 통째로 빗나가 "…실행합니다(…)"가 그대로 남는다(위 핀도 함께 빨개지지만,
+  // 이 핀은 **괄호가 살아남는가**까지 본다 — 어미만 고치고 보충을 잃는 수정을 막는다).
+  it("괄호 보충이 붙어도 서술어를 바꾸고 보충을 잃지 않는다(데몬 문구 — §7.10)", () => {
+    expect(runNowHelpText()).toBe("시간 창을 무시하고 즉시 1회 실행하라는 요청입니다(데몬이 떠 있으면 바로 시작)");
+    expect(RUN_NOW_HINT).toContain("데몬");
+  });
 });
