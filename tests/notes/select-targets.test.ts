@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { papers, paperNotes, methods, paperMethods } from "@/db/schema";
-import { selectNoteTargets, selectSuggestTargets, selectTargetsForMode } from "@/notes/select-targets";
+import { selectNoteTargets, selectSuggestTargets, selectTargetsForMode, countBacklog } from "@/notes/select-targets";
 import { sourceHashOf } from "@/notes/ingest-note";
 import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION } from "@/notes/prompts";
 
@@ -270,5 +270,67 @@ describe("selectTargetsForMode — D 큐(개념 예산은 논문 예산과 별�
     expect((await selectTargetsForMode(db, "enrich", 10, 0)).dTargets).toEqual([]);
     // 후보 자체는 존재한다 — 0이 "후보가 없다"가 아니라 "예산이 없다"임을 못박는다.
     expect((await selectTargetsForMode(db, "enrich", 10, 1)).dTargets).toHaveLength(1);
+  });
+});
+
+/**
+ * T9 리뷰 R1 ② — 데몬은 30초마다 "백로그가 있나"를 묻는다. 그 물음에 selectNoteTargets를 쓰면
+ * **전 논문의 full_text를 프로세스로 끌어와 sha256을 돌린다**(후보 질의가 본문을 select한다).
+ * 판정만 필요한 자리는 SQL이 세게 한다 — 그래서 이 함수는 결과가 아니라 **수**만 돌려준다.
+ * 아래 핀들은 "JS 선별과 같은 답을 주는가"를 두 경로로 대조한다.
+ */
+describe("countBacklog — 백로그 수(SQL 판정)", () => {
+  it("note 대상과 suggest 대상을 합쳐 센다(JS 선별의 합집합과 같다)", async () => {
+    const [fresh] = await mkPaper(db, "노트 없음");                  // note 대상
+    const [staleB] = await mkPaper(db, "suggest 낡음");
+    await insertNote(staleB.id, { suggestVersion: "h1-3" });         // suggest 대상
+    const [done] = await mkPaper(db, "최신");
+    await insertNote(done.id);                                       // 대상 아님
+    expect(done.id).toBeTruthy();
+
+    const a = await selectNoteTargets(db, 100);
+    const b = await selectSuggestTargets(db, 100);
+    expect(new Set([...a, ...b].map((t) => t.id))).toEqual(new Set([fresh.id, staleB.id]));
+    expect(await countBacklog(db)).toBe(2);
+  });
+
+  it("원문이 바뀌면(sourceHash 불일치) 센다 — SQL 해시와 JS 해시가 같은 값이어야 성립한다", async () => {
+    const [p] = await mkPaper(db, "P", { fullText: "새 본문" });
+    await insertNote(p.id, { sourceHash: sourceHashOf("옛 본문") });
+    expect(await countBacklog(db)).toBe(1);
+  });
+
+  it("promptVersion이 낡아도 센다", async () => {
+    const [p] = await mkPaper(db, "P");
+    await insertNote(p.id, { promptVersion: "h1-3" });
+    expect(await countBacklog(db)).toBe(1);
+  });
+
+  it("suggestVersion이 null이어도 센다(is distinct from — NULL이 조용히 빠지지 않는다)", async () => {
+    const [p] = await mkPaper(db, "P");
+    await insertNote(p.id, { suggestVersion: null });
+    expect(await countBacklog(db)).toBe(1);
+  });
+
+  it("제외 조건은 선별과 같다(shelved·본문 없음·ready 아님)", async () => {
+    await mkPaper(db, "shelved", { mapStatus: "shelved" });
+    await mkPaper(db, "본문 없음", { fullText: null });
+    await mkPaper(db, "미완", { status: "processing" });
+    expect(await countBacklog(db)).toBe(0);
+  });
+
+  it("전부 최신이면 0(데몬이 대기로 간다)", async () => {
+    const [p] = await mkPaper(db, "P");
+    await insertNote(p.id);
+    expect(await countBacklog(db)).toBe(0);
+  });
+
+  it("SQL 해시 = JS sourceHashOf(한글 포함 — utf8 인코딩이 어긋나면 전량이 영구 재생성 대상이 된다)", async () => {
+    const text = "한글 본문 — mixed ascii 123";
+    const [p] = await mkPaper(db, "P", { fullText: text });
+    await insertNote(p.id, { sourceHash: sourceHashOf(text) }); // JS가 만든 해시
+    // SQL이 같은 값을 만들지 않으면 이 논문이 영원히 note 대상으로 잡힌다(= 무한 재생성).
+    expect(await countBacklog(db)).toBe(0);
+    expect(await selectNoteTargets(db, 10)).toEqual([]);
   });
 });

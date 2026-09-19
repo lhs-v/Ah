@@ -116,6 +116,19 @@ export function addPassVFailure(t: PassVTally): PassVTally {
   return { ...t, failedV: t.failedV + 1 };
 }
 
+/**
+ * 두 집계를 더한다(T9 리뷰 R1 ④). 데몬의 배치는 verify 예산을 **1종씩** 나눠 부르고(호출 사이마다
+ * 종료 요청을 본다 — 15분짜리 검증이 여러 종 이어지면 SIGTERM이 안내한 상한을 못 지킨다) 그 조각들을
+ * 이걸로 합쳐 회차 요약 한 벌을 만든다. `targetsV`도 더한다 — 그 회차가 몇 종을 봤는지가 로그의 첫
+ * 숫자이고, 쪼개 불렀다는 사정은 이력에 나타날 이유가 없다.
+ * 키 목록을 다시 적지 않는 이유는 칸이 계속 느는 표이기 때문이다(벤치마크 → 저자 → 기관 3회 증가).
+ */
+export function mergePassVTally(a: PassVTally, b: PassVTally): PassVTally {
+  const out = { ...a };
+  for (const key of Object.keys(out) as (keyof PassVTally)[]) out[key] = a[key] + b[key];
+  return out;
+}
+
 /** 파싱 실패(파서 빈손) — 실패가 아니라 "판정 없음"이다: 카드 pending 유지·다음 회차 재선정. */
 export function addPassVUnparsed(t: PassVTally): PassVTally {
   return { ...t, vUnparsed: t.vUnparsed + 1 };

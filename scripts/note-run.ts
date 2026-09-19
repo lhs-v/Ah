@@ -78,18 +78,21 @@ import { eq } from "drizzle-orm";
 import * as schema from "@/db/schema";
 import {
   papers, NOTE_RUNNER_LOCK_KEY, NOTE_RUNNER_CHANNEL, NOTE_RUNNER_SAFETY_POLL_MS,
+  NOTE_RUNNER_FAIL_COOLDOWN_MS,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { buildPaperContext } from "@/papers/context";
 import { buildFactPackage, buildSystemPackage } from "@/notes/context-package";
 import { buildNotePrompt, buildSuggestPrompt, buildSectionsDigest } from "@/notes/prompts";
 import { ingestNote, ingestSuggestions, type IngestSuggestionsResult } from "@/notes/ingest-note";
-import { selectTargetsForMode, type NoteTarget } from "@/notes/select-targets";
+import { selectTargetsForMode, countBacklog, type NoteTarget } from "@/notes/select-targets";
 import { selectEnrichTargets } from "@/classify/enrich-targets";
 import {
   runEnrich, emptyEnrichTally, addEnrichResult, addEnrichFailure, enrichDoneLine,
 } from "@/notes/run-enrich";
-import { runVerify, countVerifyTargets, emptyPassVTally, passVDoneLine } from "@/verify/run-verify";
+import {
+  runVerify, countVerifyTargets, emptyPassVTally, mergePassVTally, passVDoneLine,
+} from "@/verify/run-verify";
 import type { EnrichTarget } from "@/classify/enrich-targets";
 import { loadSuggestInput, type SuggestInput } from "@/notes/suggest-input";
 import { parseStageMode, type StageMode } from "@/notes/stage-mode";
@@ -102,9 +105,10 @@ import {
 import { notifyNoteRunner } from "@/notes/notify";
 import { runDaemonStartup } from "@/notes/daemon-startup";
 import {
-  planNextWork, mergeSignal, parseNotifyPayload, startSafetyPoll,
+  planNextWork, mergeSignal, parseNotifyPayload, startSafetyPoll, lockHealth,
   type LoopSignal, type SafetyPoll,
 } from "@/notes/note-runner-loop";
+import { createFailureCooldown } from "@/notes/failure-cooldown";
 import { runOptsFromPolicy, type RunOpts } from "@/notes/run-opts";
 import { inPolicyWindow, shouldRunNow } from "@/notes/run-policy";
 import { loadOrInitPolicy, consumeRunNow, pausePolicy } from "@/notes/policy-store";
@@ -361,22 +365,46 @@ let running = false;                    // 직렬 보장
 let stopping = false;                   // SIGINT/SIGTERM
 let idleResolve: (() => void) | null = null;
 
+/** 실패한 논문의 억제 기억(리뷰 R1 ①). 실패해도 노트가 안 생겨 **다음 선별에 또 뽑히므로**, 이게
+ *  없으면 결정적으로 실패하는 1편이 30초 안전망마다 LLM을 다시 부른다(구독을 태운다). 규칙·만료는
+ *  순수 조각에 있고 여기는 프로세스 한 벌의 기억을 들고 있을 뿐이다. */
+const failCooldown = createFailureCooldown(NOTE_RUNNER_FAIL_COOLDOWN_MS);
+/** "억제 중" 안내를 마지막으로 찍은 시각(0 = 아직) — 로그 소음만 줄이는 값이라 판정에는 안 든다. */
+let suppressNoticeAt = 0;
+
 /** 회차 집계는 job_runs 한 행의 것이다 — 데몬은 프로세스가 오래 살아 모듈 카운터가 누적되므로
  *  drain마다 0으로 되돌린다(안 그러면 두 번째 회차의 llmClaude가 첫 회차분을 껴안는다). */
 function resetLlmCounters() {
   llmCounters.llmClaude = 0; llmCounters.llmCodex = 0; llmCounters.llmFallbacks = 0;
 }
 
-/** note→suggest 백로그를 훑는다(창 무시·논문당 순차·동시 1편). 반환 = 이번에 손댄 논문 수. */
+/** note→suggest 백로그를 훑는다(창 무시·논문당 순차·동시 1편). 반환 = **끝낸** 논문 수(진척).
+ *  실패는 진척이 아니다 — 호출부가 이 값으로 "계속 돌까"를 정하므로 failed를 더하면 실패 1편이
+ *  루프를 영원히 돌린다(리뷰 R1 ①). */
 async function drainNotes(db: Db): Promise<number> {
   // 대상 선별은 기존 규칙 그대로 재사용한다(pinned 우선·겹침 제외·노트 큐가 먼저 예산을 쓴다).
   // 예산만 정책값이 아니라 캡이다 — 데몬의 예산은 "백로그 전량"이고 limitPerRun은 --once의 것이다.
-  const { aTargets, bTargets } = await selectTargetsForMode(db, "all", DRAIN_PAPER_CAP, 0);
+  const { aTargets: allA, bTargets: allB } = await selectTargetsForMode(db, "all", DRAIN_PAPER_CAP, 0);
+  // 방금 실패한 논문은 잠시 건너뛴다 — 실패해도 노트가 없어 선별에는 계속 뜬다(억제가 유일한 간격).
+  const now = new Date();
+  const live = (t: NoteTarget) => !failCooldown.shouldSkip(t.id, now);
+  const aTargets = allA.filter(live);
+  const bTargets = allB.filter(live);
+  const suppressed = (allA.length - aTargets.length) + (allB.length - bTargets.length);
   const jobs = [
     ...aTargets.map((t) => ({ t, stages: "note_suggest" as const })),
     ...bTargets.map((t) => ({ t, stages: "suggest" as const })),
   ];
-  if (jobs.length === 0) return 0;
+  if (jobs.length === 0) {
+    // 억제 중에는 30초마다 여기로 오므로 안내를 주기당 1회로 줄인다 — 매 틱 찍으면 시간당 120줄이
+    // 나고, 정작 읽어야 할 진행·실패 줄이 그 한 문장으로 덮인다(폴백 경고를 회차 1회로 줄인 것과 같은 규율).
+    if (suppressed > 0 && Date.now() - suppressNoticeAt >= NOTE_RUNNER_FAIL_COOLDOWN_MS) {
+      suppressNoticeAt = Date.now();
+      log(`대상 ${suppressed}편이 최근 실패로 억제 중 — ${NOTE_RUNNER_FAIL_COOLDOWN_MS / 60_000}분 뒤 재시도`
+        + `(/status [지금 실행]을 누르면 즉시)`);
+    }
+    return 0;
+  }
   resetLlmCounters();
   const summary = await recordRun(db, "notes", async () => {
     log(`즉시 처리 — 대상 ${jobs.length}편(note ${aTargets.length}·suggest ${bTargets.length}, 시간 창 무시)`);
@@ -416,12 +444,17 @@ async function drainNotes(db: Db): Promise<number> {
         const limit = asLimitError(e);
         if (limit) throw await blockOnLimit(db, limit, summary());
         failed++;
-        log(`실패 ${t.id}: ${formatRunError(e)}`);
+        // 억제 등록은 한도가 **아닌** 실패에만 — 한도는 논문 탓이 아니라 공급자의 벽이고, 그건
+        // 정책 일시정지가 받는다(억제까지 걸면 재개 후 그 논문만 1시간 더 굶는다).
+        failCooldown.add(t.id, new Date());
+        log(`실패 ${t.id}: ${formatRunError(e)}`
+          + ` · ${NOTE_RUNNER_FAIL_COOLDOWN_MS / 60_000}분간 이 논문은 건너뛴다`);
       }
     }
     return summary();
   });
-  return summary.done + summary.failed;
+  // 진척 = 끝낸 편수. 실패를 세면 "실패 1편 → 다시 판정 → 같은 1편 → 실패"가 무한 즉시 재시도가 된다.
+  return summary.done;
 }
 
 /** enrich·verify 배치 한 판(정책 예산대로). 창 판정은 호출부가 이미 했다. */
@@ -447,13 +480,20 @@ async function drainBatch(db: Db): Promise<void> {
       model: providerLabel(opts.provider, opts), effort: opts.effort ?? CLI_DEFAULT,
       ...tally, ...vTally, ...llmCounters,
     });
-    if (verifyLimit > 0) {
-      vTally = await runVerify(db, verifyLimit, {
+    // 검증은 **1종씩** 나눠 부른다(리뷰 R1 ④). runVerify는 예산을 다 쓸 때까지 돌아오지 않으므로
+    // 예산 5로 한 번에 부르면 SIGTERM이 안내한 상한(호출 1회 = 15분)을 다섯 배로 넘긴다. 쪼개면
+    // 호출 사이마다 종료 요청을 볼 수 있다(enrich 루프와 같은 형태). 집계는 mergePassVTally로 합친다.
+    // 대상이 떨어지면(targetsV=0) 그 자리에서 멈춘다 — 남은 예산만큼 빈 선별을 돌리지 않는다.
+    for (let i = 0; i < verifyLimit; i++) {
+      if (stopping) { log("종료 요청 — 남은 검증은 다음 틱이 잇는다"); break; }
+      const one = await runVerify(db, 1, {
         callLlm: (prompt, allowedTools) => callProvider(prompt, opts, allowedTools),
         log,
       });
-      log(passVDoneLine(vTally));
+      vTally = mergePassVTally(vTally, one);
+      if (one.targetsV === 0) break;
     }
+    if (verifyLimit > 0) log(passVDoneLine(vTally));
     for (const target of dTargets) {
       if (stopping) { log("종료 요청 — 남은 개념은 다음 틱이 잇는다"); break; }
       try {
@@ -501,19 +541,26 @@ async function pump(db: Db): Promise<void> {
         cur = mergeSignal(cur, "run_now");
         log("runNowRequested 소비 — 창 무시 1회");
       }
-      const { aTargets, bTargets } = await selectTargetsForMode(db, "all", DRAIN_PAPER_CAP, 0);
+      // 사람이 누른 [지금 실행]·[재개]는 "지금 다시 해 보라"는 뜻이다 — 실패 억제를 비운다(리뷰 R1 ①).
+      // 자동 신호(paper_ready·tick)는 비우지 않는다: 그랬다간 새 논문 한 편이 올 때마다 억제가 풀려
+      // 실패하는 논문이 다시 매번 시도된다(억제가 있으나 마나가 된다).
+      if (cur === "run_now" || cur === "resume") { failCooldown.clear(); suppressNoticeAt = 0; }
+      // 백로그는 **수만** 묻는다(리뷰 R1 ②) — selectTargetsForMode는 논문 전량의 full_text를 끌어와
+      // 해시하므로 30초마다 부를 질의가 아니다. 비싼 선별은 실제로 훑을 때(drainNotes)만 돈다.
       const action = planNextWork({
         // enabled=false는 "지금은 일하지 마라"라 paused와 같은 자리에 넣는다. run_now만 그것을
         // 넘는다 — shouldRunNow(--once)의 우선순위와 같은 규칙을 데몬에서도 지킨다.
         paused: paused || (!policy.enabled && cur !== "run_now"),
-        backlog: aTargets.length + bTargets.length,
+        backlog: await countBacklog(db),
         signal: cur,
         inWindow: inPolicyWindow(policy, new Date()),
       });
       if (action.kind === "wait") break;
       try {
         if (action.kind === "drain_notes") {
-          if (await drainNotes(db) === 0) break; // 한 편도 못 손댔으면 같은 상태로 도는 것을 막는다
+          // 진척(끝낸 편수)이 0이면 멈춘다 — 실패·skip만 남은 상태에서 계속 돌면 같은 논문을
+          // 백오프 없이 다시 부른다(리뷰 R1 ①). 다음 기회는 30초 안전망이 준다.
+          if (await drainNotes(db) === 0) break;
         } else if (action.kind === "drain_batch") {
           await drainBatch(db); break;
         } else {
@@ -587,9 +634,37 @@ async function runDaemon(url: string): Promise<void> {
       signal = mergeSignal(signal, s);
       void pump(db);
     });
+    /**
+     * 안전망 틱 1회 — **잠금 점검 먼저, 그다음 판정**(리뷰 R1 ③).
+     * advisory lock은 세션에 붙으므로 이 커넥션이 조용히 끊겼다 다시 붙으면 잠금만 사라진다:
+     * 프로세스는 멀쩡한데 둘째 러너가 들어와 같은 논문을 동시에 돈다(이 태스크가 없애려던 고장).
+     * 상실이면 **이 프로세스가 물러난다** — 스케줄러가 1분 뒤 되살리고, 그때 잠금을 쥔 쪽이 하나로
+     * 남는다(먼저 죽는 쪽이 늘 안전한 쪽이다). 점검 자체가 실패하면(DB 일시 장애) 판단을 미룬다.
+     */
+    const safetyTick = async (): Promise<void> => {
+      try {
+        const [row] = await held<{ n: number }[]>`
+          select count(*)::int as n from pg_locks
+          where locktype = 'advisory' and objid = ${NOTE_RUNNER_LOCK_KEY} and pid = pg_backend_pid()`;
+        let reacquired = false;
+        if (Number(row?.n ?? 0) === 0) {
+          const [r] = await held<{ locked: boolean }[]>`select pg_try_advisory_lock(${NOTE_RUNNER_LOCK_KEY}) as locked`;
+          reacquired = r?.locked === true;
+        }
+        const health = lockHealth(Number(row?.n ?? 0), reacquired);
+        if (health === "lost") {
+          log("잠금 상실 — 다른 러너가 있음. 이 프로세스는 물러난다(스케줄러가 1분 뒤 재시작)");
+          process.exit(1);
+        }
+        if (health === "reacquired") log("잠금이 끊겼다 다시 잡혔다(연결 재수립) — 계속 진행");
+      } catch (e) {
+        log(`잠금 확인 실패(다음 주기에 다시 본다): ${formatRunError(e)}`);
+      }
+      await pump(db);
+    };
     // 안전망은 startSafetyPoll(가짜 타이머로 못박은 조각)에 맡긴다. 여기서 setInterval을 직접 부르면
     // 주기 리터럴과 예외 삼킴이 테스트 밖으로 새어 나간다.
-    poll = startSafetyPoll(() => { void pump(db); }, NOTE_RUNNER_SAFETY_POLL_MS,
+    poll = startSafetyPoll(() => { void safetyTick(); }, NOTE_RUNNER_SAFETY_POLL_MS,
       (e) => log(`안전망 폴링 오류(다음 주기에 다시 본다): ${formatRunError(e)}`));
     tick = setInterval(() => { signal = mergeSignal(signal, "tick"); void pump(db); }, BATCH_TICK_MS);
 

@@ -8,7 +8,9 @@ import { benchmarks, classifyInbox, papers } from "@/db/schema";
 import { selectBenchmarkTargets } from "@/verify/benchmark/select";
 import {
   runVerify, countVerifyTargets, emptyPassVTally, passVDoneLine, passVTargetLine,
+  addPassVResult, addPassVFailure, mergePassVTally,
 } from "@/verify/run-verify";
+import type { VerifyOutcome } from "@/verify/verifier";
 // E-Task 3 이사(기계적 경로 수정): 벤치마크 조립(createBenchmarkVerifier·defaultHttpCheck·타임아웃)은
 // run-verify에서 benchmark/factory.ts로, 죽은 VERIFIERS 목록은 팩토리 목록 VERIFIER_FACTORIES로.
 import { createBenchmarkVerifier, defaultHttpCheck, HTTP_CHECK_TIMEOUT_MS } from "@/verify/benchmark/factory";
@@ -366,5 +368,40 @@ describe("defaultHttpCheck — 던지지 않는 계약(실 네트워크 0 — gl
     expect(captured?.redirect).toBe("follow");
     expect(captured?.signal).toBeInstanceOf(AbortSignal);
     expect(HTTP_CHECK_TIMEOUT_MS).toBe(8_000);
+  });
+});
+
+/**
+ * T9 리뷰 R1 ④ — 데몬은 verify 예산을 **1종씩** 나눠 부른다(호출 사이마다 종료 요청을 본다). 그러면
+ * 회차 요약에 실을 집계가 여러 조각으로 온다 — 러너에서 15칸을 손으로 더하면 칸 하나가 조용히 빠지므로
+ * 합산도 이 층의 이름 있는 자리에 둔다(러너는 테스트가 못 닿는다).
+ */
+describe("mergePassVTally — 쪼개 부른 회차의 집계 합산", () => {
+  it("모든 칸을 더한다(targetsV 포함 — 회차가 몇 종을 봤는지가 로그 첫 숫자다)", () => {
+    const a = addPassVResult(emptyPassVTally(1), { outcome: "created", slug: "a", cards: 1 } satisfies VerifyOutcome);
+    const b = addPassVFailure(emptyPassVTally(1));
+    const m = mergePassVTally(a, b);
+    expect(m.targetsV).toBe(2);
+    expect(m.doneV).toBe(1);
+    expect(m.vCreated).toBe(1);
+    expect(m.failedV).toBe(1);
+  });
+
+  it("빈 집계와 합치면 그대로다(항등원 — 대상 0인 마지막 호출이 앞 집계를 지우지 않는다)", () => {
+    const a = addPassVResult(emptyPassVTally(3), { outcome: "folded", slug: "x", cards: 1 } satisfies VerifyOutcome);
+    expect(mergePassVTally(a, emptyPassVTally(0))).toEqual(a);
+  });
+
+  it("입력을 바꾸지 않는다(순수)", () => {
+    const a = emptyPassVTally(1);
+    const snapshot = JSON.stringify(a);
+    mergePassVTally(a, emptyPassVTally(2));
+    expect(JSON.stringify(a)).toBe(snapshot);
+  });
+
+  it("칸이 늘면 여기도 자동으로 따라온다(키 목록을 두 벌 적지 않는다)", () => {
+    const keys = Object.keys(emptyPassVTally(0));
+    const m = mergePassVTally(emptyPassVTally(1), emptyPassVTally(1));
+    expect(Object.keys(m)).toEqual(keys);
   });
 });

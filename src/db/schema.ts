@@ -915,6 +915,11 @@ export type JourneySuggestKind = (typeof JOURNEY_SUGGEST_KINDS)[number];
 export const NOTE_RUNNER_LOCK_KEY = 7101;
 export const NOTE_RUNNER_CHANNEL = "note_runner";
 export const NOTE_RUNNER_SAFETY_POLL_MS = 30_000;
+/** 논문 하나가 실패한 뒤 그 논문을 다시 시도하기까지의 억제 시간(프로세스 내 기억 — DB 컬럼 아님).
+ *  실패한 논문은 노트가 안 생겨 **다음 선별에도 또 뽑히므로**, 억제가 없으면 결정적으로 실패하는
+ *  1편이 백오프 없는 연속 LLM 호출을 만든다(종전엔 OS 60분 틱이 그 간격을 대신 줬다 — 같은 리듬을
+ *  프로세스 안으로 옮긴 값이다). run_now·resume은 "사람이 지금 다시 해 보라 했다"라 억제를 비운다. */
+export const NOTE_RUNNER_FAIL_COOLDOWN_MS = 60 * 60_000;
 
 // ── F-2 노트 러너 정책 — OS 스케줄은 고정 틱, "무엇을 할지"는 이 한 행이 정한다(웹에서 편집) ──
 // 단일 행: id는 항상 'default'(싱글턴 — upsert로만 갱신).

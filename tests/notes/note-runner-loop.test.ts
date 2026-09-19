@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NOTE_RUNNER_SAFETY_POLL_MS } from "@/db/schema";
 import {
-  planNextWork, mergeSignal, parseNotifyPayload, startSafetyPoll,
+  planNextWork, mergeSignal, parseNotifyPayload, startSafetyPoll, lockHealth,
   type LoopState, type LoopAction, type LoopSignal,
 } from "@/notes/note-runner-loop";
 
@@ -128,5 +128,24 @@ describe("startSafetyPoll — NOTIFY 유실을 덮는 30초 그물", () => {
     expect(fn).toHaveBeenCalledTimes(3);
     expect(errors).toHaveLength(3);
     poll.stop();
+  });
+});
+
+/**
+ * T9 리뷰 R1 ③ — advisory lock은 **세션**에 붙는다: 잠금 커넥션이 조용히 끊겼다 다시 붙으면
+ * 프로세스는 살아 있는데 잠금만 사라진다(그때 둘째 러너가 들어와 같은 논문을 동시에 돈다).
+ * 안전망 틱마다 "내 백엔드가 그 잠금을 아직 쥐고 있나"를 묻고, 그 답 → 행동의 판정만 여기서 못박는다.
+ */
+describe("lockHealth — 잠금이 아직 내 것인가(§7.2)", () => {
+  it("행이 있으면 그대로 쥐고 있다", () => {
+    expect(lockHealth(1, false)).toBe("held");
+    // 재획득 시도조차 하지 않았어야 정상이지만, 값이 와도 행 유무가 이긴다(사실이 먼저다).
+    expect(lockHealth(1, true)).toBe("held");
+  });
+  it("행이 없는데 다시 잡혔으면 재획득(연결이 끊겼다 붙은 것 — 계속 진행)", () => {
+    expect(lockHealth(0, true)).toBe("reacquired");
+  });
+  it("행이 없고 다시 못 잡으면 상실 — 다른 러너가 그 잠금을 쥐었다는 뜻이다", () => {
+    expect(lockHealth(0, false)).toBe("lost");
   });
 });

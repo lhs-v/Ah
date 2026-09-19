@@ -12,7 +12,7 @@
 // 한쪽을 바꿀 땐 다른 쪽도 같이 볼 것. 조용히 갈리면 회당 `claude -p` 호출 수 예측이 깨진다.
 // 러너가 부르는 진입점은 이 파일의 selectTargetsForMode 하나이고, 그 함수가 두 예산을 각각 들고
 // 양쪽 게이트를 부른다(러너에 큐 분기를 흩뿌리지 않는다).
-import { and, desc, eq, isNotNull, ne } from "drizzle-orm";
+import { and, count, desc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { papers, paperNotes } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
@@ -67,6 +67,43 @@ export async function selectNoteTargets(db: Db, limit: number): Promise<NoteTarg
 export async function selectSuggestTargets(db: Db, limit: number): Promise<NoteTarget[]> {
   const rows = await candidates(db);
   return rank(rows.filter((r) => r.noteId != null && r.suggestVersion !== SUGGEST_PROMPT_VERSION), limit);
+}
+
+/**
+ * 백로그 **수만** 세는 판정(T9 리뷰 R1 ② · 데몬 §7.4). 위 두 선별과 답은 같지만 경로가 다르다:
+ * 여기서는 본문을 프로세스로 가져오지 않고 **SQL이 해시까지 계산한다**.
+ *
+ * 왜 따로 두는가: 데몬은 30초마다 "지금 할 일이 있나"만 묻는데, 그 물음에 `candidates()`를 쓰면
+ * 논문 전량의 `full_text`를 네트워크로 끌어와 sha256을 돌린다(수백 편 × 수십 KB × 하루 2,880번).
+ * 실제로 **할 일이 있을 때만** 비싼 선별(`selectTargetsForMode`)을 부르는 것이 이 함수의 존재 이유다.
+ *
+ * ⚠ 술어는 위 두 함수와 **한 글자도 어긋나면 안 된다**(어긋나면 데몬이 영원히 돌거나 영원히 잔다).
+ * 특히 해시: `sourceHashOf`는 utf8 문자열의 sha256 hex를 **32자로 자른다** — SQL도 같은 순서로
+ * `convert_to(…,'UTF8')` → `sha256` → `encode(…,'hex')` → `left(…,32)`여야 한다(어긋나면 전량이
+ * 영구 재생성 대상이 된다). tests/notes/select-targets.test.ts의 한글 본문 핀이 그 동일성을 지킨다.
+ */
+export async function countBacklog(db: Db): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(papers)
+    .leftJoin(paperNotes, eq(paperNotes.paperId, papers.id))
+    .where(
+      and(
+        eq(papers.status, "ready"),
+        ne(papers.mapStatus, "shelved"),
+        isNotNull(papers.fullText),
+        or(
+          // note 대상 세 갈래(selectNoteTargets와 같은 술어)
+          isNull(paperNotes.paperId),
+          ne(paperNotes.promptVersion, NOTE_PROMPT_VERSION),
+          sql`${paperNotes.sourceHash} <> left(encode(sha256(convert_to(${papers.fullText}, 'UTF8')), 'hex'), 32)`,
+          // suggest 대상(selectSuggestTargets) — suggest_version은 nullable이라 `is distinct from`이다.
+          // `<>`로 적으면 NULL이 조용히 빠져 신규 노트가 백로그에서 사라진다(가장 흔한 대상이다).
+          sql`${paperNotes.suggestVersion} is distinct from ${SUGGEST_PROMPT_VERSION}`,
+        ),
+      ),
+    );
+  return Number(row?.n ?? 0);
 }
 
 /** 한 회차가 실제로 손댈 대상 — 러너의 세 루프(A 큐 = note→suggest, B 큐 = suggest만, D 큐 = 보강)에 그대로 먹인다. */

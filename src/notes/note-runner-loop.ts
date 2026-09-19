@@ -72,6 +72,22 @@ export type SafetyPoll = { stop: () => void };
  *      백로그만 쌓이는, 로그에도 안 남는 고장이 된다(LISTEN은 이미 끊겼을 수 있다).
  * 시작 직후에는 부르지 않는다 — 기동 직후 백로그 훑기는 호출부가 이미 한 번 했다(§7.3).
  */
+/** 잠금 상태 — `held`(그대로 쥐고 있다) · `reacquired`(끊겼다 다시 잡았다) · `lost`(남이 쥐었다). */
+export type LockHealth = "held" | "reacquired" | "lost";
+
+/**
+ * advisory lock이 아직 내 세션의 것인가(T9 리뷰 R1 ③). 잠금은 **세션**에 붙으므로 잠금 커넥션이
+ * 조용히 끊겼다 다시 붙으면 프로세스는 살아 있는데 잠금만 사라진다 — 그 창에 둘째 러너가 들어오면
+ * 같은 논문을 동시에 돌고, 그건 이 태스크가 없애려던 바로 그 고장이다.
+ *
+ * 입력은 "내 백엔드가 그 잠금 행을 몇 개 쥐고 있나"(pg_locks 조회 결과)와 "0이었을 때 다시 잡아
+ * 봤더니 잡혔나"뿐이다. 행이 있으면 재획득 값은 보지 않는다 — 사실이 시도보다 먼저다.
+ */
+export function lockHealth(count: number, reacquired: boolean): LockHealth {
+  if (count > 0) return "held";
+  return reacquired ? "reacquired" : "lost";
+}
+
 export function startSafetyPoll(fn: () => void, ms: number, onError?: (e: unknown) => void): SafetyPoll {
   const id = setInterval(() => {
     try { fn(); } catch (e) { onError?.(e); }
