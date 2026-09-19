@@ -2101,9 +2101,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         )}
         {/* 범례(G-2b, V-7): 접이식·기본 접힘 — 모드별 무의미 항목 숨김. */}
         <LegendPanel mode={mode} areas={legendAreas} venueFieldColor={venueFieldColor} />
-        {/* 하단 힌트(§6): muted 9px 한 줄. 상호작용 관례 요약. (G 계보만·shift 비교·깊이는 폐지 — 07-16~17) */}
+        {/* 하단 힌트(§6): muted 11px, 패널 240px에서 **2줄 이내**. 상호작용 관례 요약 — 항목이 늘면
+            문구를 줄여 2줄을 지킨다(리뷰 라운드 1: 풀어 쓴 4항목이 3줄로 접혔다).
+            (G 계보만·shift 비교·깊이는 폐지 — 07-16~17) */}
         <div style={{ marginTop: 6, fontSize: 11, color: "var(--muted)", lineHeight: 1.4 }}>
-          클릭 <span style={{ color: C.anc }}>점화</span> · 재클릭/배경/Esc 해제 · 카드 호버 = 지도 강조 · 허브 열기 = 읽기 화면
+          <span style={{ color: C.anc }}>점화</span> 클릭 · Esc/배경 해제 · 카드 호버=강조 · 허브=읽기
         </div>
       </div>
 

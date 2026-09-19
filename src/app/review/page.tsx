@@ -39,7 +39,9 @@ export default async function ReviewPage(props: { searchParams?: Promise<Record<
             남겨둔 하이라이트와 메모를 다시 보고, 필요하면 원문으로 돌아갑니다.
           </p>
         </div>
-        {paperId && <Link href={withFrom("/review", selfPath)} style={{ color: "var(--link)", fontSize: 12 }}>전체 기억 보기 →</Link>}
+        {/* 필터 해제 — ?from은 **원 발신처**를 그대로 물려준다(/inbox 해제 링크와 같은 규약).
+            selfPath를 넘기면 해제 후 복귀가 자기 자신으로 접혀 발신처를 잃는다. */}
+        {paperId && <Link href={withFrom("/review", from)} style={{ color: "var(--link)", fontSize: 12 }}>전체 기억 보기 →</Link>}
       </div>
 
       {items.length === 0 ? (

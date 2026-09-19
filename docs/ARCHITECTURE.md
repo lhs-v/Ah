@@ -130,7 +130,7 @@ label-from-slug·src/events·src/llm(claude/Ollama 어댑터)·src/insights(venu
 | 상태 | 쓰기 | 읽기 | 비고 |
 |---|---|---|---|
 | papers·서지·인용·venue·잡 계열 | **C** | 전 도메인 | applyVenue 단일 관문·source 격리 |
-| highlights·answers | **R** | R만 | 완전 봉인 |
+| highlights·answers | **R** | R · O(insights/cross-attention) · E(app/review — loadReviewFeed 1경로) | **쓰기만 R 봉인** · 읽기 3경로 계약(새 읽기 경로는 여기 등재가 곧 승인 — 로더 1개씩) |
 | paper_notes | **K**(Pass A) | R(앵커·노트 뷰)·E·O | 앵커 형식이 R과의 계약 |
 | classify_inbox | **K**(적립·전이)·사용자(API) | E(인박스 화면)·O(잔량) | kind 어휘 8종 |
 | entity_sections/revisions | **K**(D·V)·사용자(절 편집 API) | E(로더 경유만)·O | 읽기 1경로 계약 · author kind는 V 저자 검증기가 쓴다(D 아님 — ENRICH_SCHEDULE on_demand) · passDVersion = 그 절을 만든 프롬프트 버전(PASS_D_VERSION 또는 AUTHOR_PROFILE_VERSION) |
@@ -297,10 +297,10 @@ movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관
 
 ### P2 — 개인 루프(2026-09-05 작업 · 2026-09-19 커밋)
 다른 세션이 09-05에 작업 트리에 남긴 미커밋 네 묶음을 감사·마무리해 커밋 5개로 정리(묶음 4 + 이 문서). 사이클이 아니라 **개인 연구 루프(읽기→하이라이트→분류→회수)의 배선 보강**이라 도메인 경계·소유권 변경은 없다.
-**A 기억 회수 `/review`** — src/review/review-feed(정렬 순수 함수)·review-data(loadReviewFeed)·app/review/page. 하이라이트·메모(highlights.comment)·AI 답변을 최신순 한 피드로 모으고 각 항목이 `/papers/{id}#hl-{id}`로 원문 복귀(?from에 `/review?paper=` 보존). **진입로 3곳뿐·nav 탭 없음**: 팔레트(api/palette)·홈 회수 인용(home/revisit-quote)·논문 다음 행동 — nav-tabs 규약 2(목적지당 nav 1곳)에 대한 **의식적 예외**로, /review는 정면 목적지가 아니라 다른 화면에서 파생되는 보조 회수로다. ⚠ 소유권 표의 "highlights·answers = R만 · 완전 봉인"을 R 밖에서 읽는 둘째 경로(첫째는 insights/cross-attention) — 읽기 전용·로더 1곳(loadReviewFeed)으로 묶어 두었다.
-**B 논문 다음 행동** — insights/paper-next-action(순수 규칙: 복구→분류→이어읽기→회수→탐색 5단 우선순위)·app/papers/[id]/paper-next-action(클라 — localStorage 진행률로 서버 초기값을 덮어씀)·reader-shell의 `?resume=1` 스크롤 복원(`#hl-` 딥링크가 있으면 그쪽이 우선). **"이어 읽기" 라벨은 이제 두 곳**(library-progress 홈 배너 · 다음 행동 버튼) — 문구를 바꾸면 둘 다 바꾼다.
+**A 기억 회수 `/review`** — src/review/review-feed(정렬 순수 함수)·review-data(loadReviewFeed)·app/review/page. 하이라이트·메모(highlights.comment)·AI 답변을 최신순 한 피드로 모으고 각 항목이 `/papers/{id}#hl-{id}`로 원문 복귀(?from에 `/review?paper=` 보존). **진입로 3곳뿐·nav 탭 없음**: 팔레트(api/palette)·홈 회수 인용(home/revisit-quote)·논문 다음 행동 — nav-tabs 규약 2(목적지당 nav 1곳)에 대한 **의식적 예외**로, /review는 정면 목적지가 아니라 다른 화면에서 파생되는 보조 회수로다. highlights·answers를 R 밖에서 읽는 둘째 경로(첫째는 insights/cross-attention)라 **소유권 표에 등재됨** — 쓰기만 R 봉인이고 읽기는 3경로 계약, /review 몫은 로더 1곳(loadReviewFeed)뿐이다.
+**B 논문 다음 행동** — insights/paper-next-action(순수 규칙: 복구→분류→이어읽기→회수→탐색 5단 우선순위 · 회수 단계 안에서만 신호별로 목적지가 갈린다 — 하이라이트 `/review?paper=` → 미처리 제안 `/inbox?paper=` → 노트 개요 탭 `#note-sec-_summary`, 리뷰 라운드 1)·app/papers/[id]/paper-next-action(클라 — localStorage 진행률로 서버 초기값을 덮어씀)·reader-shell의 `?resume=1` 스크롤 복원(`#hl-` 딥링크가 있으면 그쪽이 우선). **"이어 읽기" 라벨은 이제 두 곳**(library-progress 홈 배너 · 다음 행동 버튼) — 문구를 바꾸면 둘 다 바꾼다.
 **C 인박스 논문 필터** — app/inbox/inbox-filter(`?paper=` 순수 필터)·page·inbox-client. 그룹 라벨(운영·코퍼스 처리 / 개인 연구 작업)이 섹션마다 반복되던 것을 섹션을 그룹 순서로 모아 **그룹당 1회**로 고쳤다(그룹 안 상대 순서는 불변 — 미매핑·진화 제안·재개 대기 / 미분류 논문·정리 노트 제안). 필터 상태엔 "전체 인박스 보기" 해제 링크(?from 보존)와 빈 그룹 라벨 생략.
-**D 그래프 모드 카피** — graph/mode-copy(GRAPH_MODE_COPY 단일 원천)·세그먼트 아래 모드 설명 1줄. 하단 힌트는 카드 호버 강조와 허브 열기를 **둘 다** 싣는다(교체가 아니라 병기 — 호버 강조 동작이 살아 있으므로). 테스트 2141→**2146**(신규 5 — review-data PGlite 2·inbox-client-render 3) · tsc 0 · 마이그레이션 0.
+**D 그래프 모드 카피** — graph/mode-copy(GRAPH_MODE_COPY 단일 원천)·세그먼트 아래 모드 설명문(패널 240px에서 2~3줄로 접힌다 — "1줄"이 아니다). 하단 힌트는 카드 호버 강조와 허브 열기를 **둘 다** 싣되 2줄 이내로 축약한다(`점화 클릭 · Esc/배경 해제 · 카드 호버=강조 · 허브=읽기`)(교체가 아니라 병기 — 호버 강조 동작이 살아 있으므로). 테스트 2141→**2146**(신규 5 — review-data PGlite 2·inbox-client-render 3) · tsc 0 · 마이그레이션 0.
 
 ### G — 성장 관측 (카운터만 지금·전환은 임계 도달 시)
 G1 /status에 이력·인박스 행수 노출(임계 감시를 화면으로 — S에 편입 가능) · G2 payload paperId 승격은

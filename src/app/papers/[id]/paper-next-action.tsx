@@ -15,6 +15,7 @@ const ACCENT: Record<PaperNextAction["kind"], string> = {
   triage: "var(--accent-gold)",
   continue: "var(--accent-teal)",
   review: "var(--accent-gold)",
+  note: "var(--accent-teal)",
   explore: "var(--link)",
 };
 

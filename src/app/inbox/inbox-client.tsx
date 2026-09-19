@@ -676,7 +676,9 @@ export default function InboxClient({ initial, filteredPaperId }: { initial: Inb
   // P2 개인 루프: 그룹 라벨은 그룹당 1회만 뜬다 — 그래서 섹션을 그룹 순서대로 모아 둔다
   //   (운영: 미매핑·진화 제안·재개 대기 / 개인: 미분류 논문·정리 노트 제안).
   //   각 그룹 안의 상대 순서는 기존 그대로라 옮겨간 것은 그룹 경계뿐이다.
-  //   ?paper= 필터에선 운영 섹션이 전부 비므로 그 라벨도 뜨지 않는다(빈 제목 금지).
+  //   ?paper= 필터에선 미매핑·진화 제안이 비지만 **재개 대기는 논문 단위라 살아남는다**
+  //   (filterInboxPayloadForPaper가 stalled를 id === paperId로 남긴다) — 그래서 운영 라벨은
+  //   "그 논문이 재개 대기일 때만" 뜬다. 그룹이 통째로 비면 라벨도 생략(빈 제목 금지).
   const opsAny = unmapped.length > 0 || evolution.length > 0 || stalled.length > 0;
   const personalAny =
     unclassified.length > 0 ||

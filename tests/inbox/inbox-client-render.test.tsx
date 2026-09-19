@@ -72,7 +72,8 @@ describe("InboxClient — 그룹 라벨·필터 해제", () => {
   });
 
   it("필터로 통째로 빈 그룹은 라벨도 생략한다", () => {
-    // p2는 재개 대기가 없어 운영 3섹션이 전부 빈다 — 라벨만 남는 빈 제목 금지.
+    // 필터가 운영 섹션을 **전부** 비우는 것은 아니다 — 재개 대기는 논문 단위라 살아남는다.
+    // p2는 그 재개 대기가 없는 논문이라 운영 3섹션이 모두 비고, 그때만 라벨이 사라진다.
     const html = render(filterInboxPayloadForPaper(payload, "p2"), "p2");
     expect(html).not.toContain("운영·코퍼스 처리");
     expect(countOf(html, "개인 연구 작업")).toBe(1);

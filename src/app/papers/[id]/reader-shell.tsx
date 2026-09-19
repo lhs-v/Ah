@@ -484,18 +484,21 @@ function ReaderShell({
 
   // P0 개인 연구 루프: "이어 읽기" 액션이 실제 저장 위치에서 재개되도록 한다.
   // 하이라이트 딥링크가 있으면 더 구체적인 목적지(#hl-)가 우선한다.
+  // 위 #hl- 효과와 같은 계약: **접힌 뷰어를 먼저 펼친다** — 접어 둔 사용자에게 스크롤만 하면
+  // 무동작으로 보인다(리뷰 라운드 1, I-1). setCollapsed는 useCallback 안정 참조라 deps에 둔다.
   useEffect(() => {
     if (!api || !resume) return;
     const hash = typeof window !== "undefined" ? window.location.hash : "";
     if (hash.startsWith("#hl-")) return;
     const progress = loadProgress(paperId);
     if (!progress || progress.ratio <= 0) return;
+    setCollapsed(false);
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         api.scrollToPage(progress.page, 0);
       });
     });
-  }, [api, paperId, resume]);
+  }, [api, paperId, resume, setCollapsed]);
 
   // ── 단축키(J/K·←/→·T·F·D) ─────────────────────────────────────────────────
   // 안정 콜백 유지를 위해 최신 api·핸들러를 ref로 본다(리스너는 1회 등록). 입력/텍스트에어리어
