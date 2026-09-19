@@ -5,7 +5,9 @@
  * promote: 가드 `UPDATE institution_aliases SET source='llm', decided_at=now() WHERE raw IN (판정 있는 raw) AND source='pending'` —
  *   재지정(manual)·되돌리기·repromote API와 러너가 어느 순서로 겹쳐도 뒤 쓰기가 실패한다. 판정이 **없는** raw(LLM이 빠뜨림)는 가드에 안 싣고
  *   pending 유지 + attempts+1(omitted — 무한 재질문은 attempts 상한이 끊는다). 항목별: existing → 기존 slug의 id(미지 slug면 그 raw만
- *   pending 복귀 + attempts+1 — "기관 아님"이 아니라 "다시 묻는다": requeued) · new → institutions INSERT(slug는 pickInstitutionSlug —
+ *   pending 복귀 + attempts+1 — "기관 아님"이 아니라 "다시 묻는다": requeued. 그 id가 이미 흡수된 기관이면 resolveMerged로 **흡수처 끝**까지
+ *   접어 그 id를 쓴다: mergedResolved — 사용자 API PATCH의 409 MERGED_TARGET_ERROR와 같은 판단을 러너는 거부 대신 해소로 낸다) ·
+ *   new → institutions INSERT(slug는 pickInstitutionSlug —
  *   충돌 -N · 같은 묶음 안 같은 이름은 첫 행 재사용 · parent·mergedInto는 **기존 slug만**, 미지 slug는 여기서 null(unknown), 깊이·순환·체인
  *   위반은 resolveHierarchy(src/institutions/hierarchy-guards — T5 API와 한 벌, D2)가 null 강등 → 사유 문구는 demotionLabel 한 벌로
  *   원장 reason에 잇는다) · skip → institution_id null. 항목마다 원장 행(action promote|skip · actor llm · evidence
@@ -23,7 +25,7 @@ import { institutionAliasRevisions, institutionAliases, institutions, paperInsti
 import type { Db } from "@/db/client";
 import { applySectionProposals, type SectionProposals } from "@/classify/section-write";
 import { demotionLabel, resolveHierarchy, type HierarchyNode } from "@/institutions/hierarchy-guards";
-import { rebuildPaperInstitutions } from "@/institutions/rebuild";
+import { rebuildPaperInstitutions, resolveMerged } from "@/institutions/rebuild";
 import { institutionSlugBase, pickInstitutionSlug } from "@/institutions/slug";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
 import type { VerifyOutcome } from "@/verify/verifier";
@@ -38,13 +40,13 @@ export type InstitutionApplyDeps = {
 
 export type InstitutionApplyResult = VerifyOutcome & {
   mode: InstitutionVerdict["mode"];
-  /** promote 집계 — resultLogParts `기존 n·신규 n·기관 아님 n`(+강등·재질문·누락·폐기는 >0일 때만). */
-  existing: number; created: number; skipped: number; demoted: number; requeued: number; omitted: number; dropped: number;
+  /** promote 집계 — resultLogParts `기존 n·신규 n·기관 아님 n`(+강등·재질문·누락·폐기·흡수 해소는 >0일 때만). */
+  existing: number; created: number; skipped: number; demoted: number; requeued: number; omitted: number; dropped: number; mergedResolved: number;
   /** profile 집계(저자 동형). */
   links: number; droppedLinks: number; skippedLocked: number; changes: number;
 };
 
-const ZERO = { existing: 0, created: 0, skipped: 0, demoted: 0, requeued: 0, omitted: 0, dropped: 0, links: 0, droppedLinks: 0, skippedLocked: 0, changes: 0 };
+const ZERO = { existing: 0, created: 0, skipped: 0, demoted: 0, requeued: 0, omitted: 0, dropped: 0, mergedResolved: 0, links: 0, droppedLinks: 0, skippedLocked: 0, changes: 0 };
 const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 export async function noteInstitutionAttempt(db: Db, target: InstitutionTarget): Promise<void> {
@@ -101,10 +103,13 @@ async function applyPromote(db: Db, target: PromoteTarget, verdict: PromoteVerdi
     const nodes = new Map<string, HierarchyNode>(rows.map((r) => [r.id, { parentId: r.parentId, mergedIntoId: r.mergedIntoId }]));
     const idBySlug = new Map(rows.map((r) => [r.slug, r.id]));
     const taken = new Set(rows.map((r) => r.slug));
+    // 흡수 해소 재료(T7 최종 리뷰 이월) — resolveMerged의 계약대로 id → merged_into_id 한 겹 맵. 신규 INSERT도 여기 잇는다.
+    const mergedInto = new Map<string, string | null>(rows.map((r) => [r.id, r.mergedIntoId]));
+    const slugById = new Map(rows.map((r) => [r.id, r.slug]));
     const createdByBase = new Map<string, string>();
     const beforeOf = new Map(guarded.map((g) => [g.raw, g.beforeId]));
 
-    let existing = 0, created = 0, skipped = 0, demoted = 0, requeued = 0;
+    let existing = 0, created = 0, skipped = 0, demoted = 0, requeued = 0, mergedResolved = 0;
     for (const raw of decided) {
       if (!beforeOf.has(raw)) continue; // 가드에서 빠진 raw(사람이 먼저) — 판정 무시
       const d = byRaw.get(raw)!;
@@ -120,7 +125,16 @@ async function applyPromote(db: Db, target: PromoteTarget, verdict: PromoteVerdi
           requeued++;
           continue;
         }
-        afterId = id; existing++;
+        // 흡수 해소(T7 최종 리뷰 이월) — LLM이 고른 기존 기관이 이미 다른 기관에 흡수됐으면 **흡수처 끝**으로 접는다.
+        // 접지 않으면 aliases·원장이 죽은 행을 가리킨다: 재구축(loadAliasMap)은 어차피 resolveMerged로 접으므로
+        // paper_institutions는 멀쩡한데 별칭 표·원장만 흡수된 기관을 주장하는 어긋남이 남고, 같은 경우를 사용자 API
+        // PATCH는 409 MERGED_TARGET_ERROR로 막고 있어 두 경로가 비대칭이 된다. 사유는 원장 reason에 한 줄로 남긴다.
+        const resolved = resolveMerged(id, mergedInto);
+        if (resolved !== id) {
+          notes.push(`${d.slug}는 ${slugById.get(resolved) ?? resolved}에 흡수 — 흡수처로 해소`);
+          mergedResolved++;
+        }
+        afterId = resolved; existing++;
       } else if (d.action === "new") {
         const baseSlug = institutionSlugBase(d.name!);
         const reuse = createdByBase.get(baseSlug);
@@ -139,6 +153,7 @@ async function applyPromote(db: Db, target: PromoteTarget, verdict: PromoteVerdi
           const slug = pickInstitutionSlug(d.name!, taken);
           const [ins] = await tx.insert(institutions).values({ slug, name: d.name!, parentId: h.parentId, mergedIntoId: h.mergedIntoId }).returning({ id: institutions.id });
           taken.add(slug); idBySlug.set(slug, ins.id); nodes.set(ins.id, { parentId: h.parentId, mergedIntoId: h.mergedIntoId }); createdByBase.set(baseSlug, ins.id);
+          mergedInto.set(ins.id, h.mergedIntoId); slugById.set(ins.id, slug); // 뒤 항목의 existing 판정이 이 행을 골라도 해소된다
           afterId = ins.id; created++;
           if (notes.length > 0) demoted++;
         }
@@ -153,7 +168,7 @@ async function applyPromote(db: Db, target: PromoteTarget, verdict: PromoteVerdi
       });
     }
     await rebuildPaperInstitutions(tx); // 파생 전량 재구축(§3.4 — 별칭이 바뀌는 모든 경로가 같은 트랜잭션에서)
-    return { ...base, outcome: "promoted", cards: existing + created + skipped, existing, created, skipped, demoted, requeued, omitted: omitted.length };
+    return { ...base, outcome: "promoted", cards: existing + created + skipped, existing, created, skipped, demoted, requeued, mergedResolved, omitted: omitted.length };
   });
 }
 

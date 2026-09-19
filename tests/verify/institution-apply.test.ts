@@ -110,6 +110,23 @@ describe("promote — 가드·판정별 인입·재구축(§5.5)", () => {
     expect(await ledger("X")).toEqual([]);
     expect((await alias("Y")).source).toBe("llm");
   });
+  it("existing이 흡수된 기관을 가리키면 흡수처로 해소(mergedResolved) — aliases·원장 after_id가 흡수처 · reason에 사유 한 줄", async () => {
+    const b = await seedLibraryInstitution(db, "new-lab", { name: "New Lab", papers: 0 });
+    const a = await seedLibraryInstitution(db, "old-lab", { name: "Old Lab", papers: 0, over: { mergedIntoId: b.id } });
+    await seedPendingRaw(db, "Old Lab, Seoul");
+    await seedAffiliatedPaper(db, "p1", "Old Lab, Seoul");
+    const r = await applyInstitutionVerdict(db, await promoteTarget(), promote([dec("Old Lab, Seoul", "existing", { slug: "old-lab" })]), { httpCheck: httpOk });
+    expect(r).toMatchObject({ outcome: "promoted", existing: 1, mergedResolved: 1, requeued: 0 });
+    // 별칭·원장 둘 다 죽은 행(a)이 아니라 흡수처(b)를 가리킨다 — 재구축의 접기와 한 방향.
+    expect((await alias("Old Lab, Seoul")).institutionId).toBe(b.id);
+    const L = await ledger("Old Lab, Seoul");
+    expect(L).toHaveLength(1);
+    expect(L[0]).toMatchObject({ action: "promote", afterId: b.id, actor: "llm" });
+    expect(L[0].reason).toContain("old-lab는 new-lab에 흡수 — 흡수처로 해소");
+    expect((L[0].evidence as { demoted: string[] }).demoted).toHaveLength(1);
+    expect((await links()).map((l) => l.institutionId)).toEqual([b.id]);
+    expect(a.id).not.toBe(b.id);
+  });
   it("판정 누락 raw(LLM이 빠뜨림)는 pending 유지 + attempts+1(omitted) · 부분 가드: 사람이 먼저 손댄 raw는 판정을 무시", async () => {
     await seedLibraryInstitution(db, "google", { name: "Google", papers: 0 });
     await seedPendingRaw(db, "kept"); await seedPendingRaw(db, "omitted"); await seedPendingRaw(db, "raced");
