@@ -20,13 +20,20 @@ export default function TriageBlock({
   remaining,
 }: {
   notices: AbsorbedNotice[];
-  /** 여정 큐 첫 논문의 카드 데이터. null ⟺ remaining 0(loadJourneyQueue.items가 비었다). */
+  /** 여정 큐 첫 논문의 카드 데이터. **null이 "큐가 비었다"는 뜻은 아니다**(리뷰 라운드 1) —
+   *  loadJourneyCardData는 items[0]이 있어도 null을 돌려줄 수 있다(그 사이 논문이 지워졌거나
+   *  단계가 done으로 넘어간 경우). "비었다"의 술어는 remaining 하나뿐이다. */
   first: JourneyCardData | null;
   /** 여정 큐 논문 수(= nav 뱃지의 inbox 칸과 같은 수) — 화면에 선 1편을 포함한 총수다. */
   remaining: number;
 }) {
   const router = useRouter();
-  const rest = Math.max(0, remaining - 1); // 화면에 선 첫 편을 뺀 나머지
+  // 링크에 적는 편수: 카드가 섰으면 그 1편을 뺀 나머지("남은 N편"), 카드가 없으면 총수 그대로
+  //   ("정리할 N편"). 술어를 remaining으로 통일했으므로 카드 유무가 문구만 가르고 링크 자체는 남는다.
+  const rest = Math.max(0, remaining - 1);
+  const linkLabel = first
+    ? rest > 0 ? `남은 ${rest}편 → 차례로 처리` : "차례로 처리 →"
+    : `정리할 ${remaining}편 → 차례로 처리`;
 
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
@@ -36,15 +43,21 @@ export default function TriageBlock({
 
       <AbsorbedNotices notices={notices} />
 
-      {first ? (
+      {remaining === 0 ? (
+        <div style={{ fontSize: 13, color: "var(--muted)" }}>정리할 것 없음</div>
+      ) : (
         <>
-          <JourneyCard data={first} variant="inline" from="/" onDone={() => router.refresh()} />
+          {/* key = 논문 id: 한 편을 끝내고 router.refresh()가 **같은 자리에 다른 논문**을 실어 오면
+              React는 기본적으로 인스턴스를 재사용해 앞 논문의 내부 state(펼침·교정 입력·busy)가
+              뒤 논문에 얹힌다. key가 바뀌면 카드가 통째로 새로 마운트된다.
+              정적 렌더로는 못 잡는 회귀라(state가 없다) 이 주석이 그 자리의 핀이다. */}
+          {first && (
+            <JourneyCard key={first.paper.id} data={first} variant="inline" from="/" onDone={() => router.refresh()} />
+          )}
           <Link href={withFrom("/inbox?mode=focus", "/")} style={{ fontSize: 12, color: "var(--link)" }}>
-            {rest > 0 ? `남은 ${rest}편 → 차례로 처리` : "차례로 처리 →"}
+            {linkLabel}
           </Link>
         </>
-      ) : (
-        <div style={{ fontSize: 13, color: "var(--muted)" }}>정리할 것 없음</div>
       )}
     </section>
   );

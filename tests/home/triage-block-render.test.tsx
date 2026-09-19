@@ -60,6 +60,17 @@ describe("TriageBlock — 정리 블록(§6.3)", () => {
     expect(html).not.toMatch(/남은 \d+편/);
   });
 
+  it("카드 조회가 비어도 남은 편이 있으면 /inbox 진입점은 남는다(리뷰 라운드 1)", () => {
+    // first == null은 "큐가 비었다"가 아니다: loadJourneyCardData가 null을 돌려줄 수 있고(그 사이
+    // 논문이 지워졌거나 단계가 done으로 넘어간 경우), 그때 빈 문구만 뜨면 홈에서 /inbox로 가는 길이
+    // 통째로 사라진다(하단 신호 줄의 인박스 링크는 §6.3이 지웠다). 빈 문구의 술어는 remaining 0뿐이다.
+    const html = render({ notices: [], first: null, remaining: 2 });
+    expect(html).not.toContain("정리할 것 없음");
+    expect(html).toContain("정리할 2편"); // 화면에 선 카드가 없으므로 총수 그대로
+    expect(html).toContain("차례로 처리");
+    expect(html).toContain("/inbox?mode=focus");
+  });
+
   it("0편이면 '정리할 것 없음' 한 줄 — 카드도 링크도 없다", () => {
     const html = render({ notices: [], first: null, remaining: 0 });
     expect(html).toContain("정리할 것 없음");
