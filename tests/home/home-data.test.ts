@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { todaySeed, hashSeed, loadHomeData } from "@/app/home/home-data";
 import { createTestDb } from "../helpers/db";
-import { classifyInbox } from "@/db/schema";
+import { classifyInbox, papers } from "@/db/schema";
 
 describe("todaySeed", () => {
   it("같은 날짜 Date는 같은 시드를 반환한다", () => {
@@ -43,17 +43,19 @@ describe("hashSeed", () => {
   });
 });
 
-describe("loadHomeData — 분류 제안 카운트(하드닝 H — nav 뱃지 SSOT 정합)", () => {
-  it("note_task_link·note_concept_link는 포함, note_area_suggest만 제외(processed 행도 제외)", async () => {
+describe("loadHomeData — 인박스 집계(nav 뱃지 SSOT 정합)", () => {
+  it("인박스 집계는 여정 큐와 같은 원천이다(논문 수 — 카드 수가 아니다)", async () => {
     const db = await createTestDb();
+    // 제안 카드 2장이 한 논문에서 나와도 1편이다 — 구 계산(카드 수)이면 2였다.
+    const [p] = await db.insert(papers).values({
+      title: "P", status: "ready", pdfPath: "/a.pdf", metaSource: "arxiv_id", triageConfirmedAt: new Date(),
+    }).returning();
     await db.insert(classifyInbox).values([
-      { kind: "unmapped_task", payload: { taskId: "t1" }, status: "pending" }, // 포함
-      { kind: "note_task_link", payload: { paperId: "p1", slug: "lm" }, status: "pending" }, // 포함(H-2a)
-      { kind: "note_concept_link", payload: { paperId: "p1", slug: "attn" }, status: "pending" }, // 포함(H-2a)
-      { kind: "note_area_suggest", payload: { paperId: "p1", slug: "lm" }, status: "pending" }, // 제외(§5e)
-      { kind: "unmapped_task", payload: { taskId: "t2" }, status: "approved" }, // 제외(처리됨)
+      { kind: "note_concept_link", payload: { paperId: p.id, slug: "attn" }, status: "pending" },
+      { kind: "note_task_link", payload: { paperId: p.id, slug: "lm" }, status: "pending" },
+      { kind: "note_area_suggest", payload: { paperId: p.id, slug: "lm" }, status: "pending" }, // 여정 밖(§5e)
     ]);
     const data = await loadHomeData(db);
-    expect(data.inbox.classify).toBe(3);
+    expect(data.inbox.remaining).toBe(1);
   });
 });

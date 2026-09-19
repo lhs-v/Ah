@@ -58,10 +58,11 @@ export default function Nav({ inboxCount = 0 }: { inboxCount?: number }) {
           >
             {t(l.term)}
             {showBadge && (
-              // W2-2: 수치 = 트리아지 3덱 합산(인용 확인+분류 인박스+출처 확정) — 총량을 속이지 않는다.
+              // W2-2: 수치 = 사람 몫 2덱 합산(인용 확인 + 인박스 여정) — 총량을 속이지 않는다.
+              // 게재처 확정(venue)은 단위가 달라 합산에서 빠졌다(§6.1) — /status 카드만.
               //   목적지는 인박스 유지(클릭 후 남은 덱은 빈 상태의 "다음 대기열 →" 순환이 잇는다).
               <span
-                title="인용 확인 + 분류 인박스 + 출처 확정 대기 합계"
+                title="인용 확인 + 인박스 여정 대기 합계"
                 aria-label={`운영 대기 총 ${inboxCount}건`}
                 style={{
                   fontSize: 11,

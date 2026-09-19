@@ -100,7 +100,7 @@ export default async function StatusPage() {
   const queueItems: { label: string; n: number; href: string | null; hint?: string }[] = [
     // W2-1(?from=): 덱으로 들어가면 백링크가 상태로 복귀하도록 from 부착.
     { label: "인용 확인", n: queue.citations, href: withFrom("/reconcile", "/status") },
-    { label: "분류 인박스", n: queue.classify, href: withFrom("/inbox", "/status") },
+    { label: "인박스 여정", n: queue.classify, href: withFrom("/inbox", "/status"), hint: "도착 → 메타 확인 → 분류 → 정리가 아직 안 끝난 논문 수(카드 수가 아니다)" },
     { label: "LLM 판정 대기", n: queue.needsLlm, href: null, hint: "아래 '수동 실행 → LLM 판정'으로 소진" },
     { label: "형식 미인식", n: queue.unrecognizedStyle, href: null, hint: "본문에서 인용 형식을 못 읽은 논문 수(멘션 감지기 사각지대)" },
     { label: "출처 확정", n: queue.venueCandidates, href: withFrom("/venues/confirm", "/status"), hint: "게재처 문자열은 있으나 정본 미연결 — 카드로 하나씩 확정(제안 원클릭·지도 즉시 반영)" },

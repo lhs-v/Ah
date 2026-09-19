@@ -1,17 +1,18 @@
 /**
  * 장면형 홈 데이터 로더(G-2c → G-3 G 슬림화 → 3라운드 큐 행 메타 강화) — 홈 서버 페이지(page.tsx) 단독 소비.
- *   읽기 큐(queue·pendingEntry) + 우측 블록 재료(회고 인용 1건·다음 읽기 후보) + 하단 신호(분류 제안 수).
+ *   읽기 큐(queue·pendingEntry) + 우측 블록 재료(회고 인용 1건·다음 읽기 후보) + 하단 신호(정리할 논문 수).
  *   이어읽기(localStorage 클라)·배경 별밭(/api/sky)은 별도 소스라 여기 없음.
  *   (구 AreaGrid·수집 후보 Top3·최근 추가·출처 이동 데이터는 G-3 홈 재구성으로 소비처가
  *    사라져 로더에서도 삭제 — 정면은 Explore·Status가 담당, 죽은 코드 금지.)
  */
-import { and, desc, eq, count, inArray, notInArray } from "drizzle-orm";
+import { and, desc, eq, count, inArray } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { papers, highlights, classifyInbox, paperAuthors, authors, venues } from "@/db/schema";
+import { papers, highlights, paperAuthors, authors, venues } from "@/db/schema";
 import { venueLabel } from "@/app/display-helpers";
 import { orderQueue, type QueueStateValue } from "@/insights/reading-queue";
 import { loadNextReadCandidates, type NextReadItem } from "@/insights/next-read";
 import { pendingEntryList, type PendingEntryItem } from "@/onboarding/readiness";
+import { loadJourneyQueue } from "@/journey/queue";
 
 export type HomeHighlight = {
   highlightId: string;
@@ -35,8 +36,9 @@ export type HomeQueueItem = {
 };
 export type HomePayload = {
   highlights: HomeHighlight[];
-  // 하단 신호 줄 "분류 제안 N건"(→ /inbox). 인용 확인 등 총량은 nav 뱃지(W2-2)가 담당.
-  inbox: { classify: number };
+  // 하단 신호 줄 "정리할 논문 N편"(→ /inbox) — 여정에 남은 **논문 수**다(카드 수 아니다, §6.1).
+  // 인용 확인 등 총량은 nav 뱃지(W2-2)가 담당.
+  inbox: { remaining: number };
   // 다음 읽기(E-4 §5) 서버 후보 상위 5 — 클라(Next Read 블록)가 reading-store로 미착수 1편을 고른다.
   nextRead: NextReadItem[];
   // 도착 라운지(F-1 §6.6): pending_entry 논문 전부 + 각 준비 체크리스트.
@@ -165,13 +167,9 @@ export async function loadHomeData(db: Db): Promise<HomePayload> {
     }
   }
 
-  // 하드닝 H: note_task_link·note_concept_link는 /inbox에서 승인·거절 가능(H-2a) — nav 뱃지
-  // (ops/status-data.loadOpsQueueCounts) SSOT와 동일 정책으로 셈. note_area_suggest만 §5e에
-  // 따라 개별 승인 대상이 아니라 제외(가시화 안 되는 것을 세면 총량을 속인다 — W2-2).
-  const classifyPending = await db
-    .select({ n: count() })
-    .from(classifyInbox)
-    .where(and(eq(classifyInbox.status, "pending"), notInArray(classifyInbox.kind, ["note_area_suggest"])));
+  // 인박스 집계는 여정 큐와 **같은 원천**이다(§6.1) — 카드 수를 세면 nav 뱃지와 두 숫자가 갈라진다.
+  // (Home 3블록 자체의 재구성은 T5 — 여기는 원천 교체만.)
+  const journey = await loadJourneyQueue(db);
 
   // 다음 읽기 후보(무저장 — 요청 시 계산). 클라 필터로 일부가 빠지므로 5편 여유.
   const nextRead = await loadNextReadCandidates(db, 5);
@@ -181,7 +179,7 @@ export async function loadHomeData(db: Db): Promise<HomePayload> {
 
   return {
     highlights: revisit,
-    inbox: { classify: Number(classifyPending[0]?.n ?? 0) },
+    inbox: { remaining: journey.remaining },
     nextRead,
     pendingEntry,
     queue,

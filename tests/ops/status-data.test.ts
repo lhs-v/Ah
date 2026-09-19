@@ -1,7 +1,7 @@
 /** §10 상태 탭 데이터 — venue 후보 순수 술어 + 대기열 카운트 통합(신선도·이력 포함). */
 import { describe, it, expect } from "vitest";
 import { createTestDb, seedMinimalNote } from "../helpers/db";
-import { isVenueCandidate, loadStatusData } from "@/ops/status-data";
+import { isVenueCandidate, loadStatusData, loadOpsQueueCounts, opsBadgeTotal } from "@/ops/status-data";
 import { recordRun } from "@/ops/job-runs";
 import {
   papers, citations, classifyInbox, ingestJobs, paperReferences, paperNotes,
@@ -37,7 +37,7 @@ const C = "33333333-3333-3333-3333-333333333333";
 const D = "44444444-4444-4444-4444-444444444444";
 
 describe("loadStatusData 대기열 카운트", () => {
-  it("citations pending·classify pending·needsLlm·venue 후보를 각각 센다", async () => {
+  it("citations pending·여정에 남은 논문 수·needsLlm·venue 후보를 각각 센다", async () => {
     const db = await createTestDb();
     await db.insert(papers).values([
       { id: A, title: "정본 연결됨", status: "ready" }, // venue 없음 → 후보 아님
@@ -57,22 +57,32 @@ describe("loadStatusData 대기열 카운트", () => {
 
     const data = await loadStatusData(db);
     expect(data.queue.citations).toBe(1);
-    expect(data.queue.classify).toBe(1);
+    // 여정에 남은 논문 수(§6.1 — 카드 수가 아니다): A~D 넷 다 pdf가 없어 repair 단계에 선다.
+    expect(data.queue.classify).toBe(4);
     expect(data.queue.needsLlm).toBe(1); // llmJudged=true 하나 제외
     expect(data.queue.venueCandidates).toBe(1); // B만
     expect(data.queue.unrecognizedStyle).toBe(0); // rebuild 이력 없음
   });
 
-  it("classify pending은 note_task_link·note_concept_link도 포함하고 note_area_suggest만 제외한다(H-2a — 실행 가능해진 제안은 뱃지에 셈)", async () => {
+  // (구 "classify pending은 note_*도 포함…" it은 삭제 — 카드 수 계산 자체가 폐지됐다. 뱃지의 단위가
+  //  카드에서 논문으로 바뀌어(§6.1) 아래 두 it이 그 자리를 대신한다.)
+  it("대기열은 인용 확인·**여정에 남은 논문 수**·venue 후보를 각각 센다(카드 수가 아니다)", async () => {
     const db = await createTestDb();
+    // 제안 카드 3장이 같은 논문에서 나와도 여정은 1편이다 — 구 계산(카드 수)이면 3이었다.
+    const [p] = await db.insert(papers).values({
+      title: "P", status: "ready", pdfPath: "/a.pdf", metaSource: "arxiv_id", triageConfirmedAt: new Date(),
+    }).returning();
     await db.insert(classifyInbox).values([
-      { kind: "unmapped_task", payload: {}, status: "pending" },
-      { kind: "note_task_link", payload: { paperId: A, slug: "x", isNew: false }, status: "pending" },
-      { kind: "note_concept_link", payload: { paperId: A, slug: "y", isNew: false }, status: "pending" },
-      { kind: "note_area_suggest", payload: { paperId: A, slug: "z" }, status: "pending" }, // §5e — 개별 승인 대상 아님, 뱃지 제외
+      { kind: "note_concept_link", status: "pending", payload: { paperId: p.id, slug: "a", isNew: true } },
+      { kind: "note_concept_link", status: "pending", payload: { paperId: p.id, slug: "b", isNew: true } },
+      { kind: "note_task_link", status: "pending", payload: { paperId: p.id, slug: "c", isNew: false } },
     ]);
-    const data = await loadStatusData(db);
-    expect(data.queue.classify).toBe(3); // unmapped_task + note_task_link + note_concept_link
+    const counts = await loadOpsQueueCounts(db);
+    expect(counts.inbox).toBe(1);
+  });
+
+  it("nav 뱃지 합산에서 venue 후보는 빠진다(§6.1 — 게재처 확정은 /status 카드만)", () => {
+    expect(opsBadgeTotal({ citations: 2, inbox: 3, venue: 7 })).toBe(5);
   });
 
   it("Citation Gaps 수집 후보(코퍼스 밖 참고문헌·문헌 단위)를 함께 센다 (G-3 F)", async () => {
@@ -322,7 +332,8 @@ describe("loadStatusData 대기열 카운트", () => {
     const data = await loadStatusData(db);
     expect(data.queue.revisionsTotal).toBe(3);
     expect(data.queue.inboxTotal).toBe(3);
-    expect(data.queue.classify).toBe(1); // 기존 대기열 숫자는 그대로 — 두 질문이 갈라져 있음을 못박는다
+    // 대기열 숫자는 **논문 수**라 논문 0편인 여기선 0이다 — 행 3개(성장 축)와 갈라져 있음을 못박는다.
+    expect(data.queue.classify).toBe(0);
   });
 
   it("신선도 카드 4개(s2·cwc·github·conferences) + 이력을 함께 반환", async () => {

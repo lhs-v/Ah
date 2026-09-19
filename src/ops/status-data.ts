@@ -1,7 +1,7 @@
 /**
  * §10 상태 탭 데이터 — 신선도 카드·이력·대기열 잔량의 단일 로더.
  *
- * 대기열(③): 인용 확인·분류 인박스·needsLlm·형식 미인식·venue 수동 확정 후보. 각 화면 딥링크.
+ * 대기열(③): 인용 확인·인박스 여정·needsLlm·형식 미인식·venue 수동 확정 후보. 각 화면 딥링크.
  *  - unrecognizedStyle은 rebuild 결과라 매 렌더 재계산이 부담 → 가장 최근 rebuild job_run.summary에서
  *    읽는다(§8 "주간 영속 기록은 §10 job_runs" 그대로 — job_runs가 이 값의 영속 저장소).
  */
@@ -9,6 +9,7 @@ import { cache } from "react";
 import { and, count, desc, eq, isNull, notInArray, or } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { citations, classifyInbox, entityRevisions, papers, jobRuns, ingestJobs } from "@/db/schema";
+import { loadJourneyQueue } from "@/journey/queue";
 import { buildFreshnessCards, type FreshnessCard } from "./schedule";
 import { recentRuns, lastOkBySource, type JobRunRow, type RebuildRunSummary } from "./job-runs";
 import { citationGaps } from "@/citations/gaps";
@@ -28,7 +29,7 @@ export function isVenueCandidate(venueId: string | null, venue: string | null): 
 
 export type StatusQueue = {
   citations: number; // 인용 확인 pending
-  classify: number; // 분류 인박스 pending
+  classify: number; // 여정에 남은 논문 수(카드 수 아님 — §6.1)
   needsLlm: number; // signals.needsLlm && !llmJudged
   unrecognizedStyle: number; // 최근 rebuild가 보고한 형식 미인식 논문 수
   venueCandidates: number; // 정본 미연결 + 유의미 venue 문자열
@@ -78,38 +79,37 @@ export type FailedPaper = {
 };
 
 // ── 운영 대기열 카운트(W2-2, C2) — nav 뱃지와 /status가 공유하는 단일 계산(SSOT) ──────────
-// 뱃지 합산 대상 = 사람 몫 트리아지 3덱(인용 확인·분류 인박스·출처 확정). needsLlm(수동 실행으로 소진)·
-// unrecognizedStyle(지표)은 화면 행동이 없어 뱃지 총량에서 제외 — /status 대기열 표에는 그대로 남는다.
+// 뱃지 합산 대상 = 사람 몫 2덱(인용 확인 · 인박스 여정). venue 후보는 **별도 키**다(§6.1) —
+// 게재처 확정은 카드가 하나씩 뜨는 /status 덱이고 여정과 단위가 달라(논문 vs 게재처 문자열) 합치면
+// "지금 몇 편 남았나"를 속인다. 인박스 수는 카드 수가 아니라 **여정에 남은 논문 수**다(loadJourneyQueue).
+// needsLlm(수동 실행으로 소진)·unrecognizedStyle(지표)은 화면 행동이 없어 뱃지 총량에서 제외 —
+// /status 대기열 표에는 그대로 남는다.
 export type OpsQueueCounts = {
   citations: number; // 인용 확인 pending → /reconcile
-  classify: number; // 분류 인박스 pending → /inbox
-  venueCandidates: number; // 정본 미연결 후보 → /venues/confirm
+  inbox: number;     // 여정에 남은 논문 수 → /inbox
+  venue: number;     // 정본 미연결 후보 → /venues/confirm (뱃지 합산 제외)
 };
 
-/** 트리아지 3덱 잔량 — layout(nav 뱃지)·status·덱 순환 링크가 재사용(계산 이중화 금지). */
+/** 덱 잔량 — layout(nav 뱃지)·status·덱 순환 링크가 재사용(계산 이중화 금지). */
 // 감사 G-3: layout(nav 뱃지)과 홈 page(상태 한 줄)가 요청당 각 1회씩 총 2회 실행하던 것을
 // React cache()로 요청 단위 dedupe — 계산 SSOT(함수 공유)에 실행 dedupe까지.
 export const loadOpsQueueCounts = cache(async function loadOpsQueueCounts(db: Db): Promise<OpsQueueCounts> {
   const [citPending] = await db.select({ n: count() }).from(citations).where(eq(citations.status, "pending"));
-  // H-2a: note_task_link·note_concept_link는 /inbox에서 승인·거절 가능해졌으니 뱃지에 셈.
-  // note_area_suggest만 §5e에 따라 개별 승인 대상이 아니라 제외(가시화 안 되는 것을 세면 총량을 속인다 — W2-2).
-  const [clsPending] = await db
-    .select({ n: count() })
-    .from(classifyInbox)
-    .where(and(eq(classifyInbox.status, "pending"), notInArray(classifyInbox.kind, ["note_area_suggest"])));
+  // 인박스 수의 원천은 여정 큐 한 곳이다(§6.1) — 카드 수를 따로 세면 /inbox 목록이 말하는 "남은 N편"과
+  // nav 뱃지가 갈라진다(제안 3장이 한 논문에서 나오면 3 vs 1).
+  const journey = await loadJourneyQueue(db);
   // venue 후보: venueId null 행만 읽어 원문 문자열로 판정(isVenueCandidate 순수 술어 — §9와 동일).
   const venueRows = await db.select({ venue: papers.venue }).from(papers).where(isNull(papers.venueId));
-  const venueCandidates = venueRows.filter((r) => isVenueCandidate(null, r.venue)).length;
   return {
     citations: Number(citPending?.n ?? 0),
-    classify: Number(clsPending?.n ?? 0),
-    venueCandidates,
+    inbox: journey.remaining,
+    venue: venueRows.filter((r) => isVenueCandidate(null, r.venue)).length,
   };
 });
 
-/** nav 뱃지 총량 — 3덱 합산(순수). */
+/** nav 뱃지 총량 — 2덱 합산(venue 제외, 순수). */
 export function opsBadgeTotal(c: OpsQueueCounts): number {
-  return c.citations + c.classify + c.venueCandidates;
+  return c.citations + c.inbox;
 }
 
 export type StatusData = {
@@ -124,7 +124,7 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   const freshness = buildFreshnessCards(lastOk, now);
   const runs = await recentRuns(db, 20);
 
-  // 트리아지 3덱 잔량은 nav 뱃지와 같은 계산을 재사용(W2-2 SSOT — 이중화 금지).
+  // 덱 잔량은 nav 뱃지와 같은 계산을 재사용(W2-2 SSOT — 이중화 금지).
   const deck = await loadOpsQueueCounts(db);
 
   // Citation Gaps 수집 후보 수(G-3 F): citationGaps는 paper_references 전량 로드 집계라
@@ -223,10 +223,10 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
     runs,
     queue: {
       citations: deck.citations,
-      classify: deck.classify,
+      classify: deck.inbox,
       needsLlm,
       unrecognizedStyle,
-      venueCandidates: deck.venueCandidates,
+      venueCandidates: deck.venue,
       gaps: gapsCount,
       notesPendingA,
       notesPendingB,

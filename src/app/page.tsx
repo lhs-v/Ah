@@ -93,17 +93,17 @@ export default async function Home() {
         </div>
 
         {/* 하단 신호 한 줄 — 변화가 있을 때만(없으면 침묵). 정면 목록은 Status·Inbox(규약 2). */}
-        {(newsCount > 0 || home.inbox.classify > 0) && (
+        {(newsCount > 0 || home.inbox.remaining > 0) && (
           <p style={{ margin: 0, fontSize: 12, color: "var(--muted)" }}>
             {newsCount > 0 && (
               <Link href={withFrom("/status", "/")} style={{ color: "var(--muted)" }}>
                 최근 2주 변경 소식 {newsCount}건 →
               </Link>
             )}
-            {newsCount > 0 && home.inbox.classify > 0 && " · "}
-            {home.inbox.classify > 0 && (
+            {newsCount > 0 && home.inbox.remaining > 0 && " · "}
+            {home.inbox.remaining > 0 && (
               <Link href={withFrom("/inbox", "/")} style={{ color: "var(--muted)" }}>
-                분류 제안 {home.inbox.classify}건 →
+                정리할 논문 {home.inbox.remaining}편 →
               </Link>
             )}
           </p>
