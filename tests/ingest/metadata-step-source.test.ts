@@ -166,6 +166,32 @@ describe("metadata 스텝 — override 래치(결정 A)", () => {
     expect(calls[0].override).toBeFalsy();
   });
 
+  it("override 재큐잉 뒤 힌트가 실패하면 needs_review — 래치와 사용자 arxivId를 보존한다" +
+    "(리뷰 라운드 1: 방금 거부당한 title_match 오매칭을 되돌리지 않는다)", async () => {
+    const db = await createTestDb();
+    const [p] = await db
+      .insert(papers)
+      .values({
+        firstPage: "Wrong Paper", pdfPath: "/x.pdf", status: "processing",
+        arxivId: "2401.00001", metaSource: "manual", metaConfirmedAt: null,
+      })
+      .returning();
+    // resolveMetadataWithSource의 새 규칙(리뷰 라운드 1): override 힌트가 실패하면 그 자리에서 null —
+    // 평상 순서(본문 ID·제목 매칭)로 내려가지 않는다. 여기서는 그 결과만 심어 스텝 쪽 계약을 검사한다.
+    const steps = stepsWith(async (_fp, hint, opts) => {
+      expect(hint).toBe("2401.00001");
+      expect(opts?.override).toBe(true);
+      return null;
+    });
+    await steps.metadata(db, p.id);
+
+    const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(after.status).toBe("needs_review");
+    expect(after.metaSource).toBe("manual");    // 래치 ① 보존 — 다음 재시도도 힌트 우선
+    expect(after.metaConfirmedAt).toBeNull();    // 래치 ② 보존
+    expect(after.arxivId).toBe("2401.00001");     // 사용자 입력 보존(사라지지 않는다)
+  });
+
   it("override 재해소가 paper_notes를 지우지 않는다(§4.B — sourceHash 동일이면 유지)", async () => {
     const db = await createTestDb();
     const [p] = await db

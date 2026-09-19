@@ -74,14 +74,16 @@ describe("resolveMetadataWithSource — override(§4.B [다른 논문])", () => 
     expect(byId).toHaveBeenCalledWith("1706.03762");
   });
 
-  it("override 힌트가 실패하면 평상 순서로 내려가되 힌트를 두 번 부르지 않는다", async () => {
+  it("override 힌트가 실패하면 즉시 null이다 — 평상 순서로 내려가 방금 거부당한 오매칭을 다시 붙이지 않는다(리뷰 라운드 1)", async () => {
     const byId = vi.fn(async (id: string) => (id === "1706.03762" ? META : null));
     const byTitle = vi.fn(async () => null);
     const r = await resolveMetadataWithSource(
       "Title\narXiv:1706.03762", { byId, byTitle }, "9999.99999", { override: true },
     );
-    expect(r).toEqual({ meta: META, source: "arxiv_id" });
-    expect(byId.mock.calls.filter((c) => c[0] === "9999.99999")).toHaveLength(1);
+    expect(r).toBeNull();
+    expect(byId).toHaveBeenCalledTimes(1);
+    expect(byId).toHaveBeenCalledWith("9999.99999");
+    expect(byTitle).not.toHaveBeenCalled();
   });
 
   it("override 없이는 힌트가 마지막(기존 계약 불변)", async () => {
