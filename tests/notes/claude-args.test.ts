@@ -93,4 +93,23 @@ describe("unwrapClaudeJson", () => {
     expect(unwrapClaudeJson("[1,2]")).toEqual({ text: "[1,2]", isError: false, apiErrorStatus: null });
     expect(unwrapClaudeJson('"그냥 문자열"')).toEqual({ text: '"그냥 문자열"', isError: false, apiErrorStatus: null });
   });
+
+  /**
+   * 🔴 **봉투 판정은 객체라는 사실만으로 서면 안 된다**(리뷰 실측). 이 리포의 LLM 응답은 **전부
+   * JSON 객체**다(노트·연결 제안·절 보강·검증 — parseNoteOutput 계열이 그 객체를 읽는다). 봉투 키가
+   * 하나도 없는 객체를 봉투로 보면 `result`가 없어 text가 ""가 되고, 멀쩡한 노트 한 편이 빈손으로
+   * 지워진 채 "빈 응답" 폴백까지 낭비된다(옵션이 안 먹는 CLI 버전·수동 산출물·codex 응답 경로).
+   * 그래서 판정은 `result`·`is_error`·`api_error_status` 중 **하나라도 있을 때만** 봉투다.
+   */
+  it("🔴 봉투 키가 없는 JSON 객체는 원문 그대로 — 노트 JSON이 빈 문자열로 지워지면 안 된다", () => {
+    const raw = '{"summary":"한 줄 요약","sections":[]}';
+    expect(unwrapClaudeJson(raw)).toEqual({ text: raw, isError: false, apiErrorStatus: null });
+  });
+
+  it("봉투 키가 하나라도 있으면 봉투로 읽는다(is_error만 온 회차·result만 온 회차)", () => {
+    expect(unwrapClaudeJson(JSON.stringify({ result: "본문" })))
+      .toEqual({ text: "본문", isError: false, apiErrorStatus: null });
+    expect(unwrapClaudeJson(JSON.stringify({ is_error: true })))
+      .toEqual({ text: "", isError: true, apiErrorStatus: null });
+  });
 });

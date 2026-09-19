@@ -42,6 +42,11 @@ export type ClaudeEnvelope = { text: string; isError: boolean; apiErrorStatus: n
  * **파싱 실패는 오류가 아니다** — raw를 `text`로 그대로 돌려준다. 이 함수를 지나가는 텍스트에는
  * 봉투 없는 것들이 섞여 있다(옵션을 모르는 CLI 버전·수동으로 만든 산출물·codex 응답이 같은
  * 배선을 탈 때). 봉투로 착각해 본문을 지우면 멀쩡한 회차가 빈손이 된다.
+ *
+ * ⚠ 그래서 **"JSON 객체다"만으로는 봉투가 아니다**. 이 리포의 LLM 응답은 전부 JSON 객체라
+ * (노트·연결 제안·절 보강·검증) 객체를 곧 봉투로 보면 `result`가 없어 text가 ""가 되고, 멀쩡한
+ * 노트 한 편이 빈손으로 지워진 채 "빈 응답" 폴백까지 낭비된다. 봉투 키(`result`·`is_error`·
+ * `api_error_status`) 중 **하나라도 있을 때만** 봉투로 읽는다.
  * `api_error_status`를 숫자로 정규화하는 것도 같은 방어다(버전에 따라 문자열로 온다 —
  * 사이드 프로젝트 judge.py도 `st == 429 or str(st) == "429"` 둘 다 본다).
  */
@@ -56,6 +61,8 @@ export function unwrapClaudeJson(stdout: string): ClaudeEnvelope {
     return { text: stdout, isError: false, apiErrorStatus: null };
   }
   const o = parsed as { result?: unknown; is_error?: unknown; api_error_status?: unknown };
+  const isEnvelope = "result" in o || "is_error" in o || "api_error_status" in o;
+  if (!isEnvelope) return { text: stdout, isError: false, apiErrorStatus: null };
   const status = Number(o.api_error_status);
   return {
     text: o.result == null ? "" : typeof o.result === "string" ? o.result : String(o.result),

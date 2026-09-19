@@ -16,6 +16,15 @@ type Policy = NoteRunPolicy & Partial<PolicyPauseJson> & { updatedAt?: string };
 /** "지금 실행" 안내 한 원천(§7.10) — 버튼 title·안내문·누른 뒤 메시지가 같은 말을 해야 한다. */
 export const RUN_NOW_HINT = "시간 창을 무시하고 즉시 1회 실행합니다";
 
+/**
+ * 말미 안내문의 "지금 실행"은 … 절 — `RUN_NOW_HINT`의 서술어만 관형형으로 바꾼 **파생 문자열**이다.
+ * JSX 안에 `.replace(...)`를 적어 두면 어미를 한 글자 잘못 떼어도("…실행라는") 상수만 보는 핀은
+ * 통과한다 — 실제로 한 번 그렇게 났다. 파생을 여기 순수 함수로 꺼내 테스트가 결과 문장을 본다.
+ */
+export function runNowHelpText(): string {
+  return RUN_NOW_HINT.replace(/합니다$/, "하라는 요청입니다");
+}
+
 /** ISO → "MM-DD HH:mm"(UTC 고정). 스탬프가 로캘·타임존을 타면 테스트가 못박을 수 없고, 사람이
  *  보는 값도 기기마다 달라진다. 값이 없거나 깨졌으면 "미상" — 지어내지 않는다(D10). */
 export function pausedStamp(iso: string | null): string {
@@ -373,7 +382,7 @@ export default function NotePolicy() {
       </div>
 
       <p style={{ fontSize: 11, color: "var(--muted)", marginTop: 8, marginBottom: 0 }}>
-        "지금 실행"은 {RUN_NOW_HINT.replace(/합니다$/, "라는 요청입니다")} — 러너가 상주하며 곧바로 받습니다.
+        "지금 실행"은 {runNowHelpText()} — 러너가 상주하며 곧바로 받습니다.
         회당 편수는 논문(노트 생성 → 분류 제안), 회당 개념 수는 개념·분야 페이지 보강, 회당 검증(V)은 신규 벤치마크 제안·저자 프로필·기관 승격/프로필
         자동 검증입니다 — 비용이 달라 숫자가 따로입니다(논문 1편 = LLM 2회, 개념·검증 1종 = 1회). 0이면 그 큐를 아예 돌리지 않습니다.
         공급자는 러너가 부를 CLI입니다(claude -p / codex exec). 폴백을 켜면 주 공급자 호출이 실패할 때 나머지 하나로 1회만 재시도합니다.

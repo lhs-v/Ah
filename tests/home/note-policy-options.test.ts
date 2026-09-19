@@ -10,7 +10,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { CODEX_MODELS, LLM_PROVIDERS } from "@/db/schema";
-import { CODEX_MODEL_OPTIONS, PROVIDER_OPTIONS, RUN_NOW_HINT } from "@/app/status/note-policy";
+import { CODEX_MODEL_OPTIONS, PROVIDER_OPTIONS, RUN_NOW_HINT, runNowHelpText } from "@/app/status/note-policy";
 
 describe("note-policy 화면 옵션 ↔ 스키마 어휘", () => {
   it("PROVIDER_OPTIONS의 value 집합은 LLM_PROVIDERS와 같다", () => {
@@ -36,5 +36,13 @@ describe("note-policy 실행 문구", () => {
   it("'즉시'라고 말하고 '60분'은 더 말하지 않는다", () => {
     expect(RUN_NOW_HINT).toContain("즉시");
     expect(RUN_NOW_HINT).not.toContain("60분");
+  });
+
+  // 안내문에 실리는 것은 상수가 아니라 **파생 문자열**이다 — 상수만 보는 위 핀은 어미를 한 글자
+  // 잘못 떼어도("…즉시 1회 실행라는 요청입니다") 통과한다(리뷰 실측). 결과 문장을 직접 본다.
+  it("안내문 파생은 어미를 관형형으로 바꾼다 — 'ㅎ'를 삼키지 않는다", () => {
+    expect(runNowHelpText()).toContain("실행하라는 요청입니다");
+    expect(runNowHelpText()).not.toContain("실행라는");
+    expect(runNowHelpText()).toContain("즉시");
   });
 });
