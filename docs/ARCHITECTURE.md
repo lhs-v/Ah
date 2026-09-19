@@ -16,7 +16,7 @@
           C 코퍼스      R 리더        K 지식 파이프라인   E 엔티티·렌즈    M 지도       O 운영
           (논문 실물)   (논문 안 경험)  (LLM 패스·검증)    (개념·페이지)    (관계 시각화)  (제어·관측)
 화면      library·gaps  papers/[id]   (없음 — 헤드리스)  tasks·concepts  graph·sky    status
-          reconcile·venues 리더·하이라이트                benchmarks·authors·inbox
+          reconcile·venues 리더·하이라이트                benchmarks·authors·institutions·inbox
 로더/경계  venueLabel†   (자체 소비)    loadEntitySections lens-queries   query2·      status-data
           buildPaperContext             승인 API          entity-history  singularity   job_runs
 파이프라인 ingest 9스텝  highlights    Pass A·B·V·D      (쓰기 없음 —    (쓰기 없음 —  러너 2종
@@ -62,30 +62,30 @@
 
 ### K — 지식 파이프라인 (LLM이 서재를 읽고 쓰는 모든 경로 · 헤드리스)
 
-- **소유 코드**: src/notes(2,525→**2,906** — llm-provider·llm-fallback 추가)·src/verify(1,299→**2,274** — author/ 저자 검증기 7조각(select·prompt·parse·apply·local-evidence·identity-guards·factory)·http-check 추가)·src/classify 중 enrich 계열(enrich-targets·
+- **소유 코드**: src/notes(2,525→**2,906** — llm-provider·llm-fallback 추가)·src/verify(1,299→**2,274** — author/ 저자 검증기 7조각(select·prompt·parse·apply·local-evidence·identity-guards·factory)·http-check 추가 · institution/ 기관 검증기 5조각(select·prompt·parse·apply·factory) — 2,941)·**src/institutions**(678 — normalize 순수 씨앗·rebuild·movement·trajectory·snapshot: 파생 전량 재구축의 단일 원천)·src/classify 중 enrich 계열(enrich-targets·
   enrich-excerpts·ingest/run-pass-d·section-write(절 인입 공용 — D·V 저자 공유) — ~1,200)·**notes/llm-provider.ts·notes/llm-fallback.ts**(LLM 공급자 이중화 — claude-args는 llm-provider가 import)·scripts/note-run | API: classify(승인 디스패치)·
-  entity-sections(절 저장 — 사용자 편집 경로)·authors/[id]/{refresh,identity,identity-revert,reverify}(저자 갱신·정체성 — actor user 경로)
+  entity-sections(절 저장 — 사용자 편집 경로)·authors/[id]/{refresh,identity,identity-revert,reverify}(저자 갱신·정체성 — actor user 경로)·institutions/[id]/refresh·institutions/aliases/{[raw],[raw]/revert,repromote}(기관 갱신·별칭 재지정·되돌리기·재승격 — actor user 경로 · raw는 encodeURIComponent 왕복) | CLI: scripts/institutions-seed(씨앗 적용+재구축 — LLM 0)
 - **소유 상태**: paper_notes·classify_inbox·entity_sections·entity_revisions·note_run_policy +
-  엔티티 테이블 쓰기(승인 생성·V 검증 생성·D links·**V 저자 검증기의 authors 예외 쓰기** — §2 표)·author_identity_revisions
+  엔티티 테이블 쓰기(승인 생성·V 검증 생성·D links·**V 저자 검증기의 authors 예외 쓰기** — §2 표)·author_identity_revisions·**institutions·institution_aliases·institution_alias_revisions·paper_institutions**(기관 4종은 C 시드가 없는 **K 단독 소유** — 씨앗은 C 컬럼을 읽기만 하고 정본 행은 K가 만든다)
 - **수출 경계**: loadEntitySections(절 읽기 유일 관문)·entity-history 로더·버전 상수(PASS_*_VERSION)·
   paper_notes 앵커 형식(R이 소비)·classify_inbox kind 어휘(E 인박스 화면이 소비)·Verifier<T,V> 계약
   (E3에서 멤버 확장: auto 인입 2·로그 훅 3·VerifyOutcome — 검문 ② 통보분)·NOTE_CHANNELS(E 로더가
-  로드 kind 파생)·entity-kind-tables(K·E 공용 디스패치 — 사실상 커널급, EntityKind 축의 서버 정본)·AUTHOR_LINK_KINDS·ENRICH_SCHEDULE/PeriodicKind(Pass D 주기 정책 — tsc 강제)·countAuthorVerifyTargets(O status-data 소비)·latestLlmReview(E 페이지 상태기)·computeOverlap(E lens-queries authorDetail 소비 — 화면 k/N과 검증기 evidence 단일 원천)·s2IdTakenByOther(identity-guards 단일 거처 — API author-identity가 재수출)·Verifier 옵셔널 훅 2(noteAttempt·targetNote)·VerifierDeps.s2AuthorExists
-- **수입**: papers·fullText(C 읽기)·buildPaperContext(C)·paper_references(V 로컬 증거)·authors 결정론 층(profile_snapshot·s2_affiliations — C 수확물 읽기)·s2AuthorDetails(C — 러너 기본값)
+  로드 kind 파생)·entity-kind-tables(K·E 공용 디스패치 — 사실상 커널급, EntityKind 축의 서버 정본)·AUTHOR_LINK_KINDS·ENRICH_SCHEDULE/PeriodicKind(Pass D 주기 정책 — tsc 강제)·countAuthorVerifyTargets(O status-data 소비)·latestLlmReview(E 페이지 상태기)·computeOverlap(E lens-queries authorDetail 소비 — 화면 k/N과 검증기 evidence 단일 원천)·s2IdTakenByOther(identity-guards 단일 거처 — API author-identity가 재수출)·Verifier 옵셔널 훅 2(noteAttempt·targetNote)·VerifierDeps.s2AuthorExists·INSTITUTION_LINK_KINDS·countInstitutionVerifyTargets(O status-data 소비)·rebuildPaperInstitutions(C 주간 재수확 스텝 끝이 호출 — 파생 재구축 단일 원천)·aliasDisplayName/loadAliasMap(**M query2 extractOrgs가 normalizeOrg 대신 소비** — 별칭 규칙 한 벌)·institutionMovements/collapseToParent/institutionTrajectory(E 기관 페이지 소비)
+- **수입**: papers·fullText(C 읽기)·buildPaperContext(C)·paper_references(V 로컬 증거)·authors 결정론 층(profile_snapshot·s2_affiliations — C 수확물 읽기)·s2AuthorDetails(C — 러너 기본값)·**기관 씨앗 3층 읽기 전용**(authors.current_affiliation·paper_authors.affiliation·papers.org — C 컬럼 무변, 쓰기 0: 기관 사이클은 이 세 열을 단 한 줄도 고치지 않는다)
 - **세션 독립성**: **높음**(화면 없음 — 이번 V 사이클이 실증). 계약 밀도가 가장 높은 도메인: 수렴
   (기준선·카드 전이·fetchedAt류)·근거 필수·결정론 검증·버전 게이트.
-- **주의**: kind 확장(저자·기관)은 K 단독이 아니라 **K+E 공동 사이클**(아래) — 저자 사이클(2026-09)이 첫 실적: K+E 공동 + C 위탁 태스크 1 + O 접촉 2.
+- **주의**: kind 확장(저자·기관)은 K 단독이 아니라 **K+E 공동 사이클**(아래) — 저자 사이클(2026-09)이 첫 실적: K+E 공동 + C 위탁 태스크 1 + O 접촉 2. 기관 사이클(2026-09)이 둘째 실적이자 **C 위탁 0**의 첫 사례: 씨앗을 C가 이미 수확해 둔 컬럼에서 읽기만 해 K가 홀로 닫았다(대신 M 접촉 1 — normalizeOrg 흡수).
 
-### E — 엔티티·렌즈 (개념·태스크·벤치마크·저자(·기관 예정)가 페이지로 서는 곳)
+### E — 엔티티·렌즈 (개념·태스크·벤치마크·저자·기관이 페이지로 서는 곳)
 
 - **소유 코드**: src/classify 중 lens-queries(532)·entity-description·entity-history·section-edit |
-  화면: app/tasks·concepts·benchmarks·authors(목록+[slug]·AuthorLinkCards·AuthorRefreshButton)·inbox(1,016)·entity-sections-view 묶음(470)·entity-link-cards(EntityLinkCards — 벤치마크 카드는 래퍼)·lens-markdown
+  화면: app/tasks·concepts·benchmarks·authors(목록+[slug]·AuthorLinkCards)·institutions(목록+[slug]·movement-graph 정적 SVG·trajectory-bars·alias-table)·inbox(1,016)·entity-sections-view 묶음(470)·entity-link-cards(EntityLinkCards — 벤치마크 카드는 래퍼)·**EntityRefreshButton/entity-refresh-state**(저자 전용이던 것을 kind 매개변수화 — 저자 페이지 동작 바이트 동일)·lens-markdown
 - **소유 상태**: areas·tasks·methods·benchmarks·paper_* 링크·my_areas·task_area_map — 단 **쓰기는
   3경로가 전부 타 도메인**(C 시드·K 승인/절·사용자 편집 API) → E는 "상태의 주인이되 읽기 전용 화면".
 - **수출 경계**: lens-queries(M·O가 일부 소비)·엔티티 어휘(slug·aliases — K dedup이 소비)
 - **수입**: loadEntitySections·entity-history(K 경계)·terms·nav-back(커널)
 - **세션 독립성**: **중간** — 화면만 다듬는 사이클은 독립(B-Task 6 실증). **kind 확장 사이클은 K와
-  공동**(지난 두 사이클 실증: 스키마→패스→페이지가 한 흐름 — 저자 사이클(2026-09)에서 §2 체크리스트 첫 적용으로 재실증).
+  공동**(지난 두 사이클 실증: 스키마→패스→페이지가 한 흐름 — 저자 사이클(2026-09)에서 §2 체크리스트 첫 적용, 기관 사이클(2026-09)에서 둘째 적용으로 재실증. 기관에서 얻은 추가 관례: 두 번째 kind가 같은 버튼을 필요로 하면 그때 일반화한다(EntityRefreshButton — 선제 일반화가 아니라 둘째 소비자 발생이 조건, defaultHttpCheck 승격과 같은 규칙)).
 - **주의**: kind 삼항 사슬 ~10곳(위험 R5)이 이 도메인과 K에 걸쳐 있음 — 디스패치 전환(제안 E1)이
   이 경계를 tsc 강제로 바꿈.
 
@@ -107,7 +107,7 @@
 - **소유 상태**: job_runs·note_run_policy(K와 공유 — 쓰기는 O의 정책 API·소비는 K 러너 · **명시 예외**: K의 저자 갱신·재검증 API가 runNowRequested를 true로만 세운다 — 정책 API "true로만" 규칙 동일. 요청 취소(DELETE)는 갱신 플래그만 내리고 runNowRequested는 건드리지 않는다)
 - **수출 경계**: recordRun·요약 계약(K·C 생산자가 satisfies — **소비면 문법 2종**: 숫자 키는
   SummarizableKey(keyof)·비숫자 키는 `Partial<형상>` 캐스트, 새 키는 이 둘 중 하나에 얹을 것)·
-  status-data 로더. K 경계 소비: selectEnrichTargetsWithStats(기준선 오염·D 대기 동시 산출)·countAuthorVerifyTargets("저자 검증 대기" 카드 — 저자 사이클 O 접촉).
+  status-data 로더. K 경계 소비: selectEnrichTargetsWithStats(기준선 오염·D 대기 동시 산출)·countAuthorVerifyTargets("저자 검증 대기" 카드 — 저자 사이클 O 접촉)·countInstitutionVerifyTargets("기관 검증 대기" 카드 — 기관 사이클 O 접촉. 반환은 `{promote, profile}` 두 칸: 단위가 표기와 기관으로 달라 로더가 합치지 않고 화면이 합을 보이며 hint가 가른다).
   **스텝 은퇴 절차**: 레지스트리·CHAIN_NEXT 삭제 + RETIRED_STEPS 등재 + enum 존치(과거 원장 행 보호).
 - **수입**: 전 도메인의 잔량 로더(관측이 본업 — 유일하게 전 도메인을 읽는 것이 정당한 도메인).
 - **세션 독립성**: **중간** — 관측 대상이 늘 때마다 같이 자람. 단 계약(요약 키 satisfies)이 통합을 지킴.
@@ -134,15 +134,17 @@ label-from-slug·src/events·src/llm(claude/Ollama 어댑터)·src/insights(venu
 | paper_notes | **K**(Pass A) | R(앵커·노트 뷰)·E·O | 앵커 형식이 R과의 계약 |
 | classify_inbox | **K**(적립·전이)·사용자(API) | E(인박스 화면)·O(잔량) | kind 어휘 8종 |
 | entity_sections/revisions | **K**(D·V)·사용자(절 편집 API) | E(로더 경유만)·O | 읽기 1경로 계약 · author kind는 V 저자 검증기가 쓴다(D 아님 — ENRICH_SCHEDULE on_demand) · passDVersion = 그 절을 만든 프롬프트 버전(PASS_D_VERSION 또는 AUTHOR_PROFILE_VERSION) |
-| 엔티티 5종(+authors 프로필 층)·paper_* 링크 | **C**(시드 · 서지 정체성 s2_author_id/slug 생성/aliases 축적(resolveAuthor) · 지표·s2_affiliations·s2_homepage·author_fetched_at·profile_snapshot 주간 수확)·**K**(승인·V·D links · **V 저자 검증기의 authors 예외 쓰기**: s2_author_id 재지정·s2_id_aliases·name 정규화·aliases·current_affiliation·links·identity_verdict/checked_at·verify_attempts·profile_refresh_requested_at 소비·profile_snapshot_at_refresh 복사 — 교정은 author_identity_revisions before/after 동반 필수 · 교정·되돌리기는 C 컬럼(지표·스냅샷·s2 프로필 층)을 **null로만** 만든다)·사용자(되돌리기·재검증·setS2·갱신 요청 API = K 경로 actor user) | E·M·O | 쓰기 3경로가 명시 예외 · s2_author_id는 C 정본이되 K 교정을 C(resolveAuthor)가 s2_id_aliases 조회로 존중한다 — C·K 두 도메인 계약(테스트 "교정은 재수확을 이긴다") |
+| 엔티티 6종(+authors 프로필 층 · institutions 전체)·paper_* 링크 | **C**(시드 · 서지 정체성 s2_author_id/slug 생성/aliases 축적(resolveAuthor) · 지표·s2_affiliations·s2_homepage·author_fetched_at·profile_snapshot 주간 수확)·**K**(승인·V·D links · **V 저자 검증기의 authors 예외 쓰기**: s2_author_id 재지정·s2_id_aliases·name 정규화·aliases·current_affiliation·links·identity_verdict/checked_at·verify_attempts·profile_refresh_requested_at 소비·profile_snapshot_at_refresh 복사 — 교정은 author_identity_revisions before/after 동반 필수 · 교정·되돌리기는 C 컬럼(지표·스냅샷·s2 프로필 층)을 **null로만** 만든다)·사용자(되돌리기·재검증·setS2·갱신 요청 API = K 경로 actor user) | E·M·O | 쓰기 3경로가 명시 예외 · s2_author_id는 C 정본이되 K 교정을 C(resolveAuthor)가 s2_id_aliases 조회로 존중한다 — C·K 두 도메인 계약(테스트 "교정은 재수확을 이긴다") |
 | author_identity_revisions | **K**(V apply)·사용자(revert/setS2 API) | E(페이지 이력 블록) | 행 단위 되돌리기 원장 |
+| institutions·paper_institutions | **K**(V 기관 검증기 승격·프로필 apply · 별칭 API · 시드 CLI)·사용자(재지정·되돌리기·갱신 요청 API = K 경로 actor user) | E(목록·상세·궤적·이동)·M(query2 표시 이름) | **C 시드 경로 없음**(씨앗 3층은 C 컬럼 읽기만 — authors.current_affiliation·paper_authors.affiliation·papers.org 무변) · paper_institutions는 **파생 전용**: 증분 갱신 금지, 별칭이 바뀌는 모든 경로가 같은 트랜잭션에서 rebuildPaperInstitutions로 통째 재생성 · 깊이 ≤ 2·순환 금지는 DB 제약이 아니라 apply·API 가드 |
+| institution_aliases / institution_alias_revisions | **K**(규칙 INSERT·V 승격 apply)·사용자(재지정·되돌리기·재승격 API) | E(별칭 표)·K(재구축) | 표기→기관 결정의 **단일 원장**(재구축은 읽기만 — 사용자 결정을 덮는 경로가 구조적으로 없다) · 행 삭제 금지(UPDATE + revisions 행) · 되돌리기는 최신 행만(author_identity_revisions 규칙 동형) · source=manual은 규칙·LLM이 덮지 않는다 |
 | note_run_policy | **O**(정책 API)·K(저자 갱신·재검증 API — runNowRequested true만, 명시 예외) | K(러너) | +provider·fallback·codexModel(0046 — LLM 공급자 이중화) |
 | job_runs | **O**(recordRun) | O | 요약 키 satisfies · 요약 키 +3(llmClaude·llmCodex·llmFallbacks)·model=공급자 라벨 |
 
 ### 세션 운영 규약
 
 1. **한 세션 = 한 도메인.** 브리프에 그 도메인의 §1 절(소유·경계·금기)을 싣는다. 예외 두 가지만 공동
-   사이클: **kind 확장 = K+E**, **새 원천 추가 = C 단독이되 엔티티 시드가 생기면 소유권 표 갱신**. 실측(저자 사이클 2026-09): 저자 사이클 = K+E 공동(체크리스트 첫 적용) + C 위탁 태스크 1(스냅샷 수확·resolveAuthor 별칭 조회) + O 접촉 2(status-data 카드·note_run_policy 예외). 통합 검문 ③에서 K→authors 쓰기는 표의 명시 예외로 통과.
+   사이클: **kind 확장 = K+E**, **새 원천 추가 = C 단독이되 엔티티 시드가 생기면 소유권 표 갱신**. 실측(저자 사이클 2026-09): 저자 사이클 = K+E 공동(체크리스트 첫 적용) + C 위탁 태스크 1(스냅샷 수확·resolveAuthor 별칭 조회) + O 접촉 2(status-data 카드·note_run_policy 예외). 통합 검문 ③에서 K→authors 쓰기는 표의 명시 예외로 통과. 실측(기관 사이클 2026-09): K+E 공동 + **C 위탁 0**(씨앗은 기존 C 컬럼 읽기만) + O 접촉 1(status-data 카드) + **M 접촉 1**(map-stats normalizeOrg 삭제 → query2가 K의 별칭 원장을 읽는다) — "규칙 두 벌 금지"가 도메인 경계를 넘는 첫 사례이며, M은 읽기 전용 도메인이라 K 수출 경계 함수를 수입하는 형태로만 닿는다.
 2. **다른 도메인 파일을 열게 되면** 그 파일이 상대 도메인의 수출 경계인지 §1에서 확인 — 아니면 그
    수정은 상대 도메인 몫(계약 위반 신호이므로 코디네이터에 보고).
 3. **사이클 종료 = 통합 검문 4항**: ① 커널 diff 유무(있으면 전량 스위트 필수 — 어차피 관례) ② 수출
@@ -151,22 +153,44 @@ label-from-slug·src/events·src/llm(claude/Ollama 어댑터)·src/insights(venu
 4. **물리 이동 최소주의**: 디렉터리 대개편은 하지 않는다(이 문서의 소유권 선언이 경계다). 이동은 경계
    위반 파일만 점진(venueLabel류 표시 헬퍼·verify의 벤치마크 형상·insights의 커널 상수).
 
-### 확장 체크리스트 — 새 kind·채널·검증기·레인 (E 사이클 컴파일 실험 실측 2026-08-23 · 저자 사이클 첫 적용 실측 2026-09)
+### 확장 체크리스트 — 새 kind·채널·검증기·레인 (E 사이클 컴파일 실험 실측 2026-08-23 · 저자 사이클 첫 적용 2026-09 · 기관 사이클 **둘째 적용 실측** 2026-09)
 
 E 사이클이 확장 비용을 "grep 규율"에서 "tsc 강제"로 바꿨다. 아래 이분 목록이 실측 원본이다 —
 **tsc가 잡는 자리는 컴파일러를 따라가면 되고, 수동 자리만 사람이 기억하면 된다.**
 
-**새 엔티티 kind(기관 예정 — E1, 커밋 33bf46e·519738f · 저자 적용 2026-09)**
-- tsc 강제(schema enum에 kind 추가 시 빨강): 정의 **9자리** — `entity-kind-tables.ts`의 ENTITY_KIND_TABLES(테이블·컬럼 좌표 — link.quotes는 `AnyPgColumn | null`: 링크 테이블에 quotes가 없는 kind(paper_authors)를 null로 표면화)·ENTITY_NOT_FOUND·PASS_D_ALLOWED_TOOLS·**ENRICH_SCHEDULE**(Pass D 주기 정책 — on_demand kind는 PeriodicKind 좁힘으로 주간 D에서 tsc 배제, 저자 사이클 신설) / `entity-kind-ui.ts`의 ENTITY_PAGE_HREF·ENTITY_MARKDOWN / `prompts.ts`의 PASS_D_NOUN·PASS_D_SECTION_LABELS / `entity-labels.ts`의 **SECTION_LABEL_BY_KIND**(절 제목 — 저자 사이클에서 수동 자리였던 것을 tsc 자리로 전환). 인덱싱 소비처는 저자 실측 **10자리**(TS7053 — enrich-excerpts 1·enrich-targets 2·entity-description 1·entity-history 2·section-edit 1·note-channels 3)이며 테이블을 채우면 자동 소멸. 두 enum(entity_sections/revisions) 동기는 별도 트립와이어.
-- 수동: schema enum 2곳+마이그레이션 · paper_X 링크 테이블 실물 · 페이지 라우트 2(목록·상세) · terms.ts 라벨(G-3 사용자 확정) · 벤치마크류 전용 프롬프트 게이트(isBenchmark·parsePassDOutput) · 시드 경로 · 허브(paper-hub-data 쿼리+필드+레인 호출+**래퍼 조건 수동 열거 page.tsx:239** — 빠뜨리면 그 레인만 있는 논문에서 블록 전체 무성 생략) · **레인이 아닌 kind는 허브 항목 면제**(저자 실측: position 순서가 의미인 서지 축은 헤더 저자 줄 링크만 — paper-hub-data·EntityLaneChips·래퍼 조건 무변) · Pass D 밖 kind(on_demand)는 프롬프트 게이트·시드 경로 대신 **검증기 select가 편입 조건**(저자: paper_authors ≥ AUTHOR_ENTITY_MIN_PAPERS — 별도 플래그 없음) · terms.ts 라벨은 기존 항목이 있으면 추가 0(저자 실측).
+**새 엔티티 kind(E1, 커밋 33bf46e·519738f · 저자 적용 2026-09 · **기관 적용(둘째 실측) 2026-09** — 목록은 이제 예측이 아니라 두 번 통과한 실측이다)**
+- tsc 강제(schema enum에 kind 추가 시 빨강): 정의 **9자리** — `entity-kind-tables.ts`의 ENTITY_KIND_TABLES(테이블·컬럼 좌표 — link.quotes는 `AnyPgColumn | null`: 링크 테이블에 quotes가 없는 kind(paper_authors)를 null로 표면화)·ENTITY_NOT_FOUND·PASS_D_ALLOWED_TOOLS·**ENRICH_SCHEDULE**(Pass D 주기 정책 — on_demand kind는 PeriodicKind 좁힘으로 주간 D에서 tsc 배제, 저자 사이클 신설) / `entity-kind-ui.ts`의 ENTITY_PAGE_HREF·ENTITY_MARKDOWN / `prompts.ts`의 PASS_D_NOUN·PASS_D_SECTION_LABELS / `entity-labels.ts`의 **SECTION_LABEL_BY_KIND**(절 제목 — 저자 사이클에서 수동 자리였던 것을 tsc 자리로 전환). 인덱싱 소비처는 저자 실측 **10자리**(TS7053 — enrich-excerpts 1·enrich-targets 2·entity-description 1·entity-history 2·section-edit 1·note-channels 3)이며 테이블을 채우면 자동 소멸. 두 enum(entity_sections/revisions) 동기는 별도 트립와이어. **기관 재실측(2026-09)**: 정의 9자리·인덱싱 10자리 **그대로 재현** — 컴파일 실험 (a) `entity_kind` enum에 `'institution'`만 넣으면 정의 **9자리**가 빨강 + 부수 1줄(`entity-kind-ui.ts` TS7006 — 9자리를 채우면 같이 사라진다), 10자리는 표를 다 채우자 전량 자동 소멸. 트립와이어 재실험 (c): `_entityKindEnumSync`를 지우면 빨강 **9건 = 트립와이어 1 + drizzle insert/where 오버로드 부수 TS2769 8**(다음 사이클이 "1건"으로 읽지 않도록 적는다 — 트립와이어가 없으면 enum 불일치가 무관해 보이는 오버로드 오류 8개로 흩어진다는 것이 그 자리의 존재 이유다). 표에서 처음 나온 형태 둘: `link.quotes: null`에 이어 **`aliases: null`**(별칭이 컬럼이 아니라 **원장 테이블**인 kind — dedup 경로가 컬럼 aliases를 전제하지 않는다는 것이 여기서 처음 증명됐다)·`cwcDescription: null`.
+- 수동: schema enum 2곳+마이그레이션 · paper_X 링크 테이블 실물 · 페이지 라우트 2(목록·상세) · terms.ts 라벨(G-3 사용자 확정) · 벤치마크류 전용 프롬프트 게이트(isBenchmark·parsePassDOutput) · 시드 경로 · 허브(paper-hub-data 쿼리+필드+레인 호출+**래퍼 조건 수동 열거 page.tsx:239** — 빠뜨리면 그 레인만 있는 논문에서 블록 전체 무성 생략) · **레인이 아닌 kind는 허브 항목 면제**(저자 실측: position 순서가 의미인 서지 축은 헤더 저자 줄 링크만 — paper-hub-data·EntityLaneChips·래퍼 조건 무변) · Pass D 밖 kind(on_demand)는 프롬프트 게이트·시드 경로 대신 **검증기 select가 편입 조건**(저자: paper_authors ≥ AUTHOR_ENTITY_MIN_PAPERS · 기관: paper_institutions ≥ INSTITUTION_ENTITY_MIN_PAPERS — 별도 플래그 없음) · terms.ts 라벨은 기존 항목이 있으면 추가 0(저자 실측)이되 **없으면 1줄 추가**(기관 실측: `institutions: {en:"Institutions", ko:"기관"}`).
+
+**기관 적용 실측표(2026-09 · 5번째 kind `institution`)** — 체크리스트 자리별로 실제 무엇을 했는가(다음 kind의 브리프 재료):
+
+| 자리 | 기관에서 실제로 한 일 |
+|---|---|
+| schema enum 2곳 + 마이그레이션 | `entity_sections.entity_kind`·`entity_revisions.entity_kind`에 `'institution'` · `drizzle/0047_institution_entity.sql`(테이블 4·인덱스 2·자기참조 FK 2 — 이름 63자 절단 NOTICE는 0045와 같은 무해) |
+| ENTITY_KIND_TABLES | entity `institutions(id/slug/name)` · link `paper_institutions(paperId/institutionId)` · **quotes null**(paper_authors 동형 — 발췌 폴백 미도달) · **cwcDescription null** · **aliases null**(별칭은 컬럼이 아니라 원장 테이블 — 새 형태) |
+| ENTITY_NOT_FOUND | "해당 기관이 없습니다" |
+| PASS_D_ALLOWED_TOOLS | `undefined`(on_demand — 도구는 검증기 팩토리가 답한다: `["WebSearch"]`) |
+| ENRICH_SCHEDULE | `on_demand` — PeriodicKind 좁힘이 주간 D 경로에서 institution을 tsc로 배제(저자에서 신설한 자리의 둘째 사용) |
+| ENTITY_PAGE_HREF · ENTITY_MARKDOWN | `/institutions/${slug}` · ConceptMarkdown(기본) |
+| PASS_D_NOUN · PASS_D_SECTION_LABELS · SECTION_LABEL_BY_KIND | "기관" · 절 라벨은 **두 층**(프롬프트 `INSTITUTION_SECTION_LABEL`(prompts.ts — 긴 형, PASS_D_SECTION_LABELS.institution) / 화면 `SECTION_LABEL_BY_KIND.institution`(entity-labels.ts — 짧은 형: 어떤 곳인가 / 서재에서의 궤적)) — 저자 `AUTHOR_SECTION_LABEL` 관례 그대로다. 같은 층 안에서 두 벌을 만들지 않는 것이 규율이지, 프롬프트와 화면이 한 상수를 공유하라는 뜻이 아니다 |
+| paper_X 링크 테이블 실물 | `paper_institutions`(via·author_count) — **파생 전용**(증분 금지·전량 재구축) |
+| 페이지 라우트 2 | `/institutions`(목록+이동 소형 그래프) · `/institutions/[slug]`(절·궤적·논문·저자·유입유출·별칭 표) |
+| terms.ts | `institutions` **신규 1줄**(저자와 달리 기존 항목 없음 — 작업 트리 타 세션 파일이라 코디네이터가 커밋) |
+| 시드 경로 | CWC 시드 없음 — `scripts/institutions-seed.ts`(씨앗표 적용 + 재구축, LLM 0, 코디네이터 실행) |
+| 허브 | **면제**(레인이 아닌 kind — 저자에서 세운 규칙의 둘째 적용. 논문 페이지 소속 칩은 타 세션 파일이라 §13 이월) |
+| 검증기 팩토리 | `VERIFIER_FACTORIES` +1(셋째 — benchmark → author → institution이 곧 예산 우선순위) |
+| outcome 어휘 | +`promoted` → **6자리**(OUTCOME_KEY·라벨 Record·job-runs 키·summarizeRun pick·passVDoneLine 칸·트립와이어 테스트) |
+| 새 노트 채널 | 해당 없음 |
+| O 접촉 | /status "기관 검증 대기" 카드 1장(`{promote, profile}` 두 칸 — 표기 수/기관 수) |
+| M 접촉 | `normalizeOrg` 삭제 → query2 extractOrgs가 별칭 원장을 읽는다(**규칙 한 벌** — 도메인 경계를 넘는 첫 SSOT 흡수) |
 
 **새 노트 채널(E2, 커밋 c2357e9·c131cad)** — 채널 +1 = `note-channels.ts` 기술자 1개 + 계약 테스트.
 - tsc 강제: NOTE_CHANNELS 전수성·BY_INBOX_KIND satisfies·classify_inbox enum 소비 4곳(spread). NoteChannel<K>가 key↔inboxKind 짝 강제.
 - 수동: SystemPackage 키·프롬프트 어휘 · **화면 표시 배선**(inbox-data·paper-suggestions-data의 kind별 필터→명명 필드 — 로드는 NOTE_CHANNELS 파생이지만 표시 배선은 수동. 놓치면 "적립되나 화면 0곳·뱃지만 세는" W2-2 데드엔드) · 엔티티 kind 축 선행.
 
-**새 검증기(기관 예정 — E3, 커밋 d383328·cfd0ef6 · 저자 검증기 등록 2026-09)** — **팩토리 1줄 등록이 전부**(러너·집계·로그·count 자동 수용 — 빈 스텁 실측 → 저자 검증기가 실증). 수렴 마커는 카드 status 전이 **또는 엔티티 행 마커**(authors.identity_checked_at·profile_refresh_requested_at — apply 첫 문장 가드 UPDATE) + 재시도 상한(verify_attempts < 3, noteAttempt 훅).
-- tsc 강제: Verifier 계약 멤버(TS2741)·outcome 어휘(VerifyOutcomeKind TS2322)·어휘 확장 시 정확히 2자리(OUTCOME_KEY satisfies·라벨 Record) + 요약 키를 분리하면 job-runs NoteRunSummary·summarizeRun pick·트립와이어 테스트(저자: +3키 vProfiled·vCorrected·vAmbiguous). **tsc가 못 잡는 자리 2곳**(테스트가 유일한 핀 — T3 실측): passVDoneLine 칸 잇기(타입상 필수 칸이 없다)·job-runs `...vTally` 전개(초과 속성 검사 미적용). 옵셔널 훅 2(`noteAttempt`·`targetNote`)는 미구현 = 무동작(벤치마크 바이트 불변).
-- 수동(저자 사이클에서 이월 4건 해소): 요약 키는 검증기별 분리(failedV·vUnparsed는 공용 유지 — 로그 ref `author/<slug>`가 kind를 말한다) · 예산 목록 순서 기아는 단일 노브 유지 + 러너 로그 2줄("예산 소진 — … 건너뜀"·선별 줄 name) + /status "저자 검증 대기" 카드 + 초기 소진 CLI(`--verify-limit N`) · defaultHttpCheck는 `src/verify/http-check.ts`로 승격(둘째 소비자 발생 = 조건 충족) · local-evidence spellings 관례는 저자 미사용(저자 로컬 증거 = `verify/author/local-evidence.ts` overlap k/N — V 스펙 §4 "재사용 가능 유일 조각" 예측은 빗나감, 정직 기록).
+**새 검증기(E3, 커밋 d383328·cfd0ef6 · 저자 검증기 등록 2026-09 · **기관 검증기 등록(셋째) 2026-09**)** — **팩토리 1줄 등록이 전부**(러너·집계·로그·count 자동 수용 — 빈 스텁 실측 → 저자·기관 검증기가 실증). 수렴 마커는 카드 status 전이 **또는 엔티티 행 마커**(authors.identity_checked_at·profile_refresh_requested_at · institutions.profile_checked_at·profile_refresh_requested_at — apply 첫 문장 가드 UPDATE) **또는 원장 행 상태 전이**(institution_aliases.source `pending`→`llm` — 기관 승격에서 처음 나온 셋째 형태: 대상이 엔티티가 아니라 **표기 묶음**이다) + 재시도 상한(verify_attempts < 3, noteAttempt 훅 — 묶음이면 raw 전부 +1).
+- tsc 강제: Verifier 계약 멤버(TS2741)·outcome 어휘(VerifyOutcomeKind TS2322)·어휘 확장 시 정확히 2자리(OUTCOME_KEY satisfies·라벨 Record) + 요약 키를 분리하면 job-runs NoteRunSummary·summarizeRun pick·트립와이어 테스트(저자: +3키 vProfiled·vCorrected·vAmbiguous · 기관: +1키 vPromoted — **기관 프로필은 저자와 같은 vProfiled를 공유**한다: 로그 ref `institution/<slug>`가 kind를 말하므로 칸을 또 나누지 않는다. 승격만 단위가 달라(묶음 1 = 표기 N) 분리). **tsc가 못 잡는 자리 2곳**(테스트가 유일한 핀 — T3 실측): passVDoneLine 칸 잇기(타입상 필수 칸이 없다)·job-runs `...vTally` 전개(초과 속성 검사 미적용). 옵셔널 훅 2(`noteAttempt`·`targetNote`)는 미구현 = 무동작(벤치마크 바이트 불변).
+- 수동(저자 사이클에서 이월 4건 해소): 요약 키는 검증기별 분리(failedV·vUnparsed는 공용 유지 — 로그 ref `author/<slug>`가 kind를 말한다) · 예산 목록 순서 기아는 단일 노브 유지 + 러너 로그 2줄("예산 소진 — … 건너뜀"·선별 줄 name) + /status "저자 검증 대기" 카드 + 초기 소진 CLI(`--verify-limit N`) · defaultHttpCheck는 `src/verify/http-check.ts`로 승격(둘째 소비자 발생 = 조건 충족) · local-evidence spellings 관례는 저자 미사용(저자 로컬 증거 = `verify/author/local-evidence.ts` overlap k/N — V 스펙 §4 "재사용 가능 유일 조각" 예측은 빗나감, 정직 기록). **기관 추가 실측(2026-09)**: 예산 기아가 3순위에서 현실이 됐다 — 대응은 여전히 단일 노브 + /status 카드 + 초기 소진 CLI(구조 변경 없음) · 로컬 증거는 **또 재사용되지 않았다**(기관 증거 = 편수·연도×영역 궤적·상위 저자·유입유출 — 세 검증기 모두 자기 증거 모듈을 가진다: "검증기의 로컬 증거는 공용화 대상이 아니다"가 이제 3회 실측이다) · 한 검증기가 **두 mode**(promote 묶음 / initial·refresh 기관)를 갖는 첫 사례이며, select가 버킷을 이어 붙이고 target 유니온이 mode를 나르는 형태로 Verifier 계약 변경 **0**.
 
 **새 허브 레인(E4, 커밋 d539ed8)** — props 한 벌(라벨=terms.ts tKo·href=ENTITY_PAGE_HREF·비대칭은 title/dot/variant 필드). 수동: 위 허브 항목과 동일(래퍼 조건·데이터 쿼리).
 
@@ -178,7 +202,7 @@ E 사이클이 확장 비용을 "grep 규율"에서 "tsc 강제"로 바꿨다. �
 - **화면**: 조인 전용(파생 사본 금지 — src/app DB 쓰기 0건 실측)·쓰기는 API 경유·API는 route 얇게+
   logic.ts 분리+tests/api(신규 필수·기존 인라인 6종은 손댈 때 전환).
 - **횡단 관례**: 주석=계약+트립와이어+무력화 실측 / 버전 상수 게이트 / 결정론 우선(LLM은 회색지대만) /
-  외부 API는 게이트+백오프/순수 매핑/API 함수 3층 동형 / 새 색·상수 발명 금지(SSOT 파생) / **LLM 호출은 공급자 모듈 경유** — claude 인자·프롬프트 바이트 불변 · codex는 allowedTools→`--search` 번역 · 폴백 사유는 가용성(throw·빈 응답)만, 파싱 실패 비대상 · 실행 파일 탐색(PATH `where` → win32는 Codex 데스크톱 번들 glob) · 러너 플래그 `--provider claude|codex`·`--no-fallback`(그 회차만 정책보다 우선).
+  외부 API는 게이트+백오프/순수 매핑/API 함수 3층 동형 / 새 색·상수 발명 금지(SSOT 파생) / **LLM 호출은 공급자 모듈 경유** — claude 인자·프롬프트 바이트 불변 · codex는 allowedTools→`--search` 번역 · 폴백 사유는 가용성(throw·빈 응답)만, 파싱 실패 비대상 · 실행 파일 탐색(PATH `where` → win32는 Codex 데스크톱 번들 glob) · 러너 플래그 `--provider claude|codex`·`--no-fallback`(그 회차만 정책보다 우선) / **별칭 규칙은 한 벌만**(기관 사이클 — 표기→정본 매핑의 단일 원천은 `institution_aliases` 원장이다: 규칙·LLM·사용자 결정이 같은 표에 행으로 산다. 코드에 박힌 둘째 벌은 금지 — `map-stats.ts normalizeOrg`(부분 문자열 포함 사슬)를 **삭제**하고 M의 query2 extractOrgs가 원장 조회(`aliasDisplayName`)를 쓰도록 흡수했다. 새 규칙이 필요하면 씨앗표(`SEED_ALIASES`, 순수·테스트 핀)에 넣지 함수를 또 만들지 않는다).
 - **R-a 거대 클라 파일**(graph3-client 3,317·리더 묶음 3,340·inbox-client 789): 선제 분할하지 않는다 —
   손댈 때 모드/레이어 단위 분할+순수부 탈출(src/graph·src/viewer 관례).
 - **R-d 프로세스 경계**: 주간 러너는 dev 서버 정지 상태에서(S2 게이트가 프로세스 내 싱글턴). 노트 러너 동시 실행 가드(note-run-guard)의 좌초 창은 **fallback이면 호출당 ×2**(주·보조 각 timeout).
@@ -259,9 +283,21 @@ countAuthorVerifyTargets 상관 count 비용(R 대장)·decodeURIComponent [slug
 T5 실측(러너 경유, 저자 refresh 1종씩): `--provider codex` **13.5s**(JSON 파싱·refresh 적용·요약 llmCodex 1·model codex:gpt-6-astra·%TEMP% 잔류 0) · 폴백(`CODEX_HOME=C:\nope`) codex 즉시 실패 → claude **71s** 응답(요약 llmClaude 1·llmFallbacks 1). 실측이 낳은 수정 2: codex exec가 stderr에 **프롬프트 전문**을 되뿌려(호출당 80줄+) stderr도 pipe · 사유는 stderr **뒤** 300자를 한 줄로(codex는 Error 줄 앞에 WARNING을 먼저 찍는다).
 이월: timeout 문맥 · effort 공백(정책 effort 비움 = codex 헤더 "reasoning effort: none") · win32 고아 timeout · Node DEP0190(shell:true + args 경고 1회/프로세스 — win32 셸 경유의 대가).
 
+### ~~I — 기관 엔티티 사이클~~ **완료(<YYYY-MM-DD> · institution-entity 병합)** — T1~T7 전부 이행
+커밋 <n>개(태스크 7 × 본체+리뷰 라운드 + 운영 T7): <해시 목록 — 태스크별>. 테스트 1911→**<N>** · tsc 0 ·
+0047 적용(기관 <기관수>곳 · 별칭 <별칭수>행 · paper_institutions <링크수>행) ·
+**5번째 kind 'institution'**(§2 체크리스트 둘째 적용 — 정의 9자리·인덱싱 10자리 재현, `aliases: null` 첫 사례) ·
+**셋째 검증기 institution**(팩토리 1줄 + mode 2(promote 묶음/profile) + outcome 어휘 +`promoted` 6자리 + 요약 키 +1 vPromoted) ·
+정규화 원장(institution_aliases — 규칙·LLM·사용자 결정 한 표, 되돌리기 최신 행만) · normalizeOrg 흡수(별칭 규칙 한 벌) ·
+/institutions 궤적·이동 페이지 · **초기 소진 실측**: 씨앗 적용 후 pending <p>표기 → 승격 회차 <r>회(묶음 <b>) →
+기존 <e>·신규 <nw>·기관 아님 <sk> · 되돌리기 실기 <rv>건 · 프로필 대상 <pf>곳 → 절 작성 <ok>곳(파싱실패 <uf>) ·
+1묶음 ≈ <s1>초 · 1프로필 ≈ <s2>초. 이월: 스펙 §13 + 리뷰 잔여 5건 — rebuild 읽기가 tx 밖(호출자 tx 전제) ·
+movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관일 때 apply 가드 없음(API는 409로 막는다) ·
+/institutions "미귀속 표기" 절 페이지네이션 없음 · aliasRawParam 생산 소비자 0.
+
 ### G — 성장 관측 (카운터만 지금·전환은 임계 도달 시)
 G1 /status에 이력·인박스 행수 노출(임계 감시를 화면으로 — S에 편입 가능) · G2 payload paperId 승격은
 스캔 비용 가시화 시 · G3 테스트 마이그레이션 스쿼시는 90본 도달 시 결정
 
-**추천 순서**: S(수리+경계 위반) → E(확장 준비) → 저자(**완료 2026-09** — 기관 씨앗 3층 확보: authors.current_affiliation 'llm' / s2_affiliations / paper_authors.affiliation) → 기관(K+E 공동 사이클
+**추천 순서**: S(수리+경계 위반) → E(확장 준비) → 저자(**완료 2026-09** — 기관 씨앗 3층 확보: authors.current_affiliation 'llm' / s2_affiliations / paper_authors.affiliation) → 기관(**완료 2026-09** — K+E 공동 사이클
 규약 둘째 적용 — 저자 사이클의 체크리스트 실측을 브리프 재료로) → Pass C. 이후 모든 사이클은 §2 세션 운영 규약을 따른다.
