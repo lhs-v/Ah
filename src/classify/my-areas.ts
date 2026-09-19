@@ -278,9 +278,10 @@ async function bestTaskForArea(db: Db, myAreaId: string): Promise<string | null>
 }
 
 /**
- * 단건 논문에 대해 unclassified_paper 인박스 제안 (업로드 파이프라인 cwc 스텝용).
- * proposeTasksForUnclassified의 단건 스코프 버전 — 전체 스캔 없이 해당 논문만 처리.
- * 멱등: 동일 paperId가 이미 인박스에 있으면 no-op.
+ * 단건 논문에 대해 unclassified_paper 인박스 제안 (업로드 파이프라인 cwc 스텝 · 여정 분류 카드).
+ * 전체 스캔 없이 해당 논문만 처리한다(구 코퍼스 일괄판 proposeTasksForUnclassified는 §6.1에서 폐지 —
+ * 남은 것은 이 단건판뿐이다).
+ * 멱등: 동일 paperId가 이미 인박스에 있으면 no-op(status 무관 — 거절해 둔 후보를 되살리지 않는다).
  *
  * Fix 4: 1순위 = 메서드 공유 논문 primary task 다수결 → 2순위 = areaCwcId → 3순위 = fieldsOfStudy.
  */
