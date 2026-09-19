@@ -4,12 +4,12 @@ import { eq, and, ne, or } from "drizzle-orm";
 import { papers, paperAuthors, ingestJobs, paperReception, paperReferences, paperTasks } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { extractPdfText, stripNul } from "./extract";
-import { resolveMetadata } from "./resolve";
+import { resolveMetadataWithSource, type ResolvedMeta } from "./resolve";
 import { s2CitationContexts, s2References, type ReceptionItem, type ReferenceItem } from "./semantic-scholar";
 import type { PaperMeta } from "./semantic-scholar";
 import { parseBibliography } from "@/citations/parse-references";
 import { resolveAuthor } from "./authors";
-import { mergePaperPair } from "@/corpus/dedupe";
+import { mergePaperPair, recordAbsorbedDuplicate } from "@/corpus/dedupe";
 import { embed as embedText } from "@/embeddings/model";
 import { upsertEmbedding } from "@/embeddings/store";
 import { rebuildEdgesForPaper } from "@/graph/edges";
@@ -23,7 +23,13 @@ import { proposeForPaper } from "@/classify/my-areas";
 
 type StepDeps = {
   extractPdf: typeof extractPdfText;
-  resolve: (firstPage: string, arxivHint?: string | null) => Promise<PaperMeta | null>;
+  /** 인박스 여정 §4.B — 메타와 함께 **경로**(arxiv_id|title_match|manual)를 돌려준다.
+   *  opts.override는 "[다른 논문]" 재해소(사람이 준 arXiv ID 우선). */
+  resolve: (
+    firstPage: string,
+    arxivHint?: string | null,
+    opts?: { override?: boolean },
+  ) => Promise<ResolvedMeta | null>;
   citations: (s2Id: string, limit: number) => Promise<ReceptionItem[]>;
   references: (s2Id: string) => Promise<ReferenceItem[]>;
   embed: (text: string) => Promise<number[]>;
@@ -40,8 +46,9 @@ const RECEPTION_LIMIT = 30; // S2 무료 레이트리밋과 프롬프트 크기�
 export function makeSteps(
   deps: StepDeps = {
     extractPdf: extractPdfText,
-    // arxivHint를 3번째 인자 위치로 넘기려면 래핑(resolveMetadata의 2번째는 deps).
-    resolve: (firstPage: string, arxivHint?: string | null) => resolveMetadata(firstPage, undefined, arxivHint),
+    // arxivHint·opts를 3·4번째 인자 위치로 넘기려면 래핑(resolveMetadataWithSource의 2번째는 deps).
+    resolve: (firstPage: string, arxivHint?: string | null, opts?: { override?: boolean }) =>
+      resolveMetadataWithSource(firstPage, undefined, arxivHint, opts),
     citations: s2CitationContexts,
     references: s2References,
     embed: embedText,
@@ -97,12 +104,22 @@ export function makeSteps(
     async metadata(db: Db, paperId: string) {
       const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
       if (!paper) throw new Error(`paper ${paperId} not found`);
+      // override 래치(여정 §4.B): requeueMetadata(override:true)가 meta_source='manual' ∧
+      // meta_confirmed_at=null로 세워 둔 요청이다. ingest_jobs에 payload 칸이 없고 새 컬럼도 금지라
+      // 이미 있는 두 칸으로 전달한다 — 정상 여정에서 'manual'은 언제나 확인 완료와 함께 오므로
+      // ('manual' 성공 시 아래에서 둘을 같이 쓴다) "manual ∧ 미확인"은 빈 조합 = 충돌 없는 1회용 래치다.
+      const override = paper.metaSource === "manual" && paper.metaConfirmedAt === null;
       // arxivId 힌트: needs_review 재개 시 사용자가 수동 지정한 arxivId(본문 추출 실패 폴백).
-      const meta = await deps.resolve(paper.firstPage ?? "", paper.arxivId);
-      if (!meta) {
+      const resolved = await deps.resolve(
+        paper.firstPage ?? "",
+        paper.arxivId,
+        override ? { override: true } : undefined,
+      );
+      if (!resolved) {
         await db.update(papers).set({ status: "needs_review" }).where(eq(papers.id, paperId));
         return;
       }
+      const { meta, source } = resolved;
       // 중복 승격 병합 (§2.6): arxivId ∨ s2Id 일치 — 비-arXiv 논문(S2만 아는 경우) 방어 추가.
       // 새 행(지금 처리 중)을 기존 행으로 흡수하고 파이프라인을 여기서 끝낸다.
       // (기존 행은 이미 완주한 논문 — 후속 스텝 불필요.
@@ -112,6 +129,11 @@ export function makeSteps(
         : and(ne(papers.id, paperId), eq(papers.s2Id, meta.s2Id));
       const [dup] = await db.select({ id: papers.id }).from(papers).where(dupWhere);
       if (dup) {
+        // 흡수는 무음이 아니다(§0 D3 — 알림 한 줄). 반드시 병합 **전**: 뒤에 부르면 패자가 이미 없다.
+        await recordAbsorbedDuplicate(db, dup.id, {
+          uploadedAt: paper.createdAt,
+          via: meta.arxivId ? "arxiv_id" : "s2_id",
+        });
         await mergePaperPair(db, dup.id, paperId);
         return;
       }
@@ -134,6 +156,11 @@ export function makeSteps(
           tldr: meta.tldr,
           doi: meta.doi,
           openAccessPdfUrl: meta.openAccessPdfUrl,
+          // 여정 §3.2 — 어느 경로로 붙었나. T4 도착 확인 카드는 'title_match'일 때만 사람에게 묻는다.
+          metaSource: source,
+          // 사람이 지정한 메타(override 재해소)는 확인 절차가 이미 끝난 것이다(§4.B) — 카드를 다시
+          // 띄우지 않고, 동시에 override 래치를 소진시킨다.
+          ...(source === "manual" ? { metaConfirmedAt: new Date() } : {}),
           s2FetchedAt: new Date(),
         })
         .where(eq(papers.id, paperId));

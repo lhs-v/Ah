@@ -32,7 +32,9 @@ const META_WITH_METRICS: PaperMeta = {
 function stepsResolving(meta: PaperMeta | null) {
   return makeSteps({
     extractPdf: vi.fn(), citations: vi.fn(), embed: vi.fn(), fetchPdf: vi.fn(), fetchPdfUrl: vi.fn(), references: vi.fn(),
-    resolve: vi.fn(async () => meta),
+    // 여정 T2: deps.resolve는 { meta, source }를 돌려준다(경로 기록). 이 파일의 관심사는 병합·계량이라
+    // source는 고정값으로 둔다 — 경로별 기록 핀은 tests/ingest/metadata-step-source.test.ts.
+    resolve: vi.fn(async () => (meta ? { meta, source: "arxiv_id" as const } : null)),
     storageDir: os.tmpdir(),
   });
 }

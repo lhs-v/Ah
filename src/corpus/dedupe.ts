@@ -1,5 +1,5 @@
 import { eq, and, isNotNull, inArray, or } from "drizzle-orm";
-import { papers, highlights, wikiPages, wikiLinks, activityLog, edges } from "@/db/schema";
+import { papers, highlights, wikiPages, wikiLinks, activityLog, edges, paperEvents } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { rebuildEdgesForPaper } from "@/graph/edges";
 
@@ -94,4 +94,37 @@ export async function dedupeByArxivId(db: Db): Promise<number> {
   }
   if (merged > 0) console.log(`[dedupe] 중복 논문 ${merged}건 병합`);
   return merged;
+}
+
+/**
+ * 중복 흡수 알림(인박스 여정 §3.2·§6.3) — 새로 올라온 논문이 이미 있는 논문으로 **조용히** 접힐 때
+ * 살아남은 쪽에 한 줄을 남긴다. 사용자는 "올렸는데 아무 일도 안 일어났다"를 겪지 않고, Home "정리"
+ * 블록이 acknowledged_at null인 행만 보여 준다([닫기] = POST /api/papers/[id]/events/ack).
+ *
+ * 반드시 mergePaperPair **직전에** 부른다: 병합 뒤에는 패자 행이 사라져 uploadedAt을 읽을 수 없다.
+ * 방출 실패가 병합을 막으면 안 되므로 절대 throw하지 않는다(emitPaperEvent 관례 —
+ * src/events/paper-events.ts:25-36. 무음도 금지 — 한 줄은 남긴다).
+ * detail의 uploadedAt은 **ISO 문자열**이다(jsonb에 Date 원형은 없다 — 읽는 쪽이 new Date로 되살린다).
+ */
+export async function recordAbsorbedDuplicate(
+  db: Db,
+  survivorId: string,
+  info: { uploadedAt: Date; via: "arxiv_id" | "s2_id" },
+): Promise<void> {
+  try {
+    const [survivor] = await db
+      .select({ title: papers.title })
+      .from(papers)
+      .where(eq(papers.id, survivorId));
+    if (!survivor) return;
+    await db.insert(paperEvents).values({
+      paperId: survivorId,
+      kind: "absorbed_duplicate",
+      // paper_events.title은 not null이고 화면이 그대로 출력하는 완성문이다(schema.ts paperEvents 주석).
+      title: `이미 있는 논문이라 흡수했습니다 — ${survivor.title ?? "제목 미상"}`,
+      detail: { uploadedAt: info.uploadedAt.toISOString(), via: info.via },
+    });
+  } catch (e) {
+    console.warn(`[dedupe] 흡수 알림 방출 실패: ${String(e).slice(0, 120)}`);
+  }
 }
