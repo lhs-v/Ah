@@ -8,27 +8,20 @@ import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { loadJourneyQueue } from "@/journey/queue";
 import { papers, paperNotes, paperEvents, classifyInbox } from "@/db/schema";
-// 구 심볼을 그대로 쓴다(이름 정리는 T7 단독) — T7의 일괄 치환이 이 import와 아래 사용처를
-// SUGGEST_PROMPT_VERSION으로 바꾼다. 값(h1-6→h1-7 상향)은 상수를 참조하므로 이 테스트에 무해하다.
-import { SUGGEST_PROMPT_VERSION } from "@/notes/prompts";
 
 const T = (iso: string) => new Date(iso);
 
 describe("loadJourneyQueue — 정렬·남은 수", () => {
   it("단계 순 → 도착 순으로 줄을 세우고 done 논문은 빠진다", async () => {
     const db = await createTestDb();
-    const [sug] = await db.insert(papers).values({
-      title: "suggest", status: "ready", pdfPath: "/a.pdf", triageConfirmedAt: T("2026-09-01T00:00:00Z"),
+    // 연결 제안 pending이 남아 있어도 단계는 done이다(개념 층 K6 — 인박스 행은 계보 원장일 뿐).
+    const [ledger] = await db.insert(papers).values({
+      title: "ledger", status: "ready", pdfPath: "/a.pdf", metaSource: "arxiv_id",
       createdAt: T("2026-09-01T00:00:00Z"),
     }).returning();
     await db.insert(classifyInbox).values({
-      kind: "note_concept_link", status: "pending", payload: { paperId: sug.id, slug: "x", reason: "", quotes: [], isNew: true },
-    });
-    const [sug2] = await db.insert(papers).values({
-      title: "suggest-new", status: "ready", pdfPath: "/b.pdf", createdAt: T("2026-09-02T00:00:00Z"),
-    }).returning();
-    await db.insert(classifyInbox).values({
-      kind: "note_task_link", status: "pending", payload: { paperId: sug2.id, slug: "y", reason: "", quotes: [], isNew: true },
+      kind: "note_concept_link", status: "pending",
+      payload: { paperId: ledger.id, slug: "x", reason: "", quotes: [], isNew: true },
     });
     const [meta] = await db.insert(papers).values({
       title: "meta", status: "ready", pdfPath: "/d.pdf", metaSource: "title_match", createdAt: T("2026-09-04T00:00:00Z"),
@@ -38,41 +31,39 @@ describe("loadJourneyQueue — 정렬·남은 수", () => {
     }).returning();
     await db.insert(papers).values({
       title: "done", status: "ready", pdfPath: "/e.pdf", metaSource: "arxiv_id",
-      triageConfirmedAt: T("2026-09-01T00:00:00Z"), createdAt: T("2026-08-01T00:00:00Z"),
+      createdAt: T("2026-08-01T00:00:00Z"),
     });
 
     const q = await loadJourneyQueue(db);
     expect(q.items.map((i) => [i.paperId, i.stage])).toEqual([
       [rep.id, "repair"],
       [meta.id, "confirm_meta"],
-      [sug.id, "suggest"],
-      [sug2.id, "suggest"],
     ]);
-    expect(q.remaining).toBe(4);
+    expect(q.remaining).toBe(2);
     expect(q.items[0].title).toBe("repair");
   });
 });
 
 describe("loadJourneyQueue — 노트 대기(표시 전용 보조 상태)", () => {
-  it("done이면서 노트가 없거나 suggest 버전이 낡으면 awaitingNotes로만 보이고 남은 수에 안 센다", async () => {
+  it("done이면서 노트가 없을 때만 awaitingNotes다(남은 수에는 안 센다)", async () => {
     const db = await createTestDb();
     const mk = async (title: string) =>
       (await db.insert(papers).values({
         title, status: "ready", pdfPath: `/${title}.pdf`, metaSource: "arxiv_id", fullText: "본문",
-        triageConfirmedAt: T("2026-09-01T00:00:00Z"),
       }).returning())[0];
     const noNote = await mk("no-note");
     const stale = await mk("stale");
     const fresh = await mk("fresh");
     const base = { sections: {}, signals: {}, contextSnapshot: {}, model: "m", promptVersion: "p" };
     await db.insert(paperNotes).values({ paperId: stale.id, ...base, sourceHash: "h1", suggestVersion: "ancient" });
-    await db.insert(paperNotes).values({ paperId: fresh.id, ...base, sourceHash: "h2", suggestVersion: SUGGEST_PROMPT_VERSION });
+    await db.insert(paperNotes).values({ paperId: fresh.id, ...base, sourceHash: "h2", suggestVersion: "h1-6" });
 
     const q = await loadJourneyQueue(db);
     expect(q.items).toEqual([]);
     expect(q.remaining).toBe(0);
-    expect(q.awaitingNotes.map((a) => a.paperId).sort()).toEqual([noNote.id, stale.id].sort());
-    expect(q.awaitingNotes.some((a) => a.paperId === fresh.id)).toBe(false);
+    // 개념 층 K6: 재실행분(낡은 suggest 버전)은 **사람에게 카드로 오지 않는다** — 전부 자동 승인이다.
+    // 그래서 "노트 대기"는 노트가 아예 없는 논문만 말한다(stale은 기다릴 것이 없다).
+    expect(q.awaitingNotes.map((a) => a.paperId)).toEqual([noNote.id]);
   });
 
   it("아직 여정 중인 논문은 노트가 없어도 awaitingNotes가 아니다(단계 카드가 먼저다)", async () => {

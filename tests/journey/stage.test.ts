@@ -69,33 +69,23 @@ describe("JOURNEY_ACTIVE_STAGES", () => {
   });
 });
 
-describe("isAwaitingNotes — 표시 전용 보조 상태(§3.1 말미)", () => {
+describe("isAwaitingNotes — 표시 전용 보조 상태(여정 §3.1 말미)", () => {
   // 러너가 실제로 집을 수 있는 논문의 기본형(ready·본문 있음·지도에서 뺀 것 아님 — M-1).
-  const done = {
-    stage: "done" as const, currentSuggestVersion: "h1-6",
-    status: "ready" as const, hasFullText: true, mapStatus: "active",
-  };
+  const done = { stage: "done" as const, status: "ready" as const, hasFullText: true, mapStatus: "active" };
 
-  it("done ∧ (노트 없음 ∨ suggest 버전이 낡음)일 때만 참", () => {
-    expect(isAwaitingNotes({ ...done, hasNote: false, suggestVersion: null })).toBe(true);
-    expect(isAwaitingNotes({ ...done, hasNote: true, suggestVersion: null })).toBe(true);
-    expect(isAwaitingNotes({ ...done, hasNote: true, suggestVersion: "h1-5" })).toBe(true);
-    expect(isAwaitingNotes({ ...done, hasNote: true, suggestVersion: "h1-6" })).toBe(false);
+  it("done ∧ 노트 없음일 때만 참(프롬프트 버전은 더 이상 보지 않는다 — 개념 층 §5)", () => {
+    expect(isAwaitingNotes({ ...done, hasNote: false })).toBe(true);
+    expect(isAwaitingNotes({ ...done, hasNote: true })).toBe(false);
   });
 
   it("아직 큐에 선 논문은 '노트 대기'가 아니다(남은 N에 이미 세어진다)", () => {
     for (const stage of JOURNEY_ACTIVE_STAGES) {
-      expect(isAwaitingNotes({ ...done, stage, hasNote: false, suggestVersion: null })).toBe(false);
+      expect(isAwaitingNotes({ ...done, stage, hasNote: false })).toBe(false);
     }
   });
 
-  /**
-   * 최종 리뷰 M-1 — 아직 수집 중인 논문도 제안이 없으면 **done**이다(분류 단계 폐지 뒤로는 더
-   * 곧장이다). 09-20 실측: 그래서 처리 중 97편이 "노트 대기" 절에 통째로 나열됐다. 술어를
-   * 러너(select-targets)와 맞춰 닫는다.
-   */
   it("러너가 집지 못할 논문은 '노트 대기'가 아니다(processing·본문 없음·shelved)", () => {
-    const base = { ...done, hasNote: false, suggestVersion: null };
+    const base = { ...done, hasNote: false };
     expect(isAwaitingNotes({ ...base, status: "processing" })).toBe(false);
     expect(isAwaitingNotes({ ...base, status: "needs_review" })).toBe(false);
     expect(isAwaitingNotes({ ...base, hasFullText: false })).toBe(false);

@@ -1,17 +1,16 @@
 /**
  * 여정 큐 로더(스펙 §6.1) — "아직 안 끝난 논문 목록"의 단일 원천.
  *
- * 비용 설계: papers 투영 1방(+노트 left join) + pending 카드 수 group by 1방. 논문마다 카드를 읽지
+ * 비용 설계: papers 투영 1방(+노트 left join). 논문마다 카드를 읽지
  * 않는다(카드 데이터는 화면이 펼친 한 편만 loadJourneyCardData로 읽는다 — §6.1 D-T4-4).
  * 단계 규칙·노트 대기 술어는 여기 적지 않는다 — getJourneyStage·isAwaitingNotes(T1) 한 원천.
  *
  * 소비처: /inbox(목록) · nav 뱃지·/status(loadOpsQueueCounts) · Home 정리 블록(T5).
  */
-import { and, asc, count, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { papers, paperNotes, paperEvents, classifyInbox, JOURNEY_SUGGEST_KINDS } from "@/db/schema";
+import { papers, paperNotes, paperEvents } from "@/db/schema";
 import { getJourneyStage, isAwaitingNotes, type JourneyStage } from "@/journey/stage";
-import { SUGGEST_PROMPT_VERSION } from "@/notes/prompts";
 
 export type JourneyQueueItem = { paperId: string; title: string | null; stage: Exclude<JourneyStage, "done">; createdAt: Date };
 export type JourneyQueue = {
@@ -21,10 +20,8 @@ export type JourneyQueue = {
   remaining: number;
 };
 
-/** 목록 정렬의 첫 키 — 단계 순서는 스펙 §3.1 고정 순서다(화면이 임의로 바꾸지 않는다). */
-const STAGE_RANK: Record<Exclude<JourneyStage, "done">, number> = {
-  repair: 0, confirm_meta: 1, suggest: 2,
-};
+/** 목록 정렬의 첫 키 — 단계 순서는 여정 §3.1 고정 순서다(화면이 임의로 바꾸지 않는다). */
+const STAGE_RANK: Record<Exclude<JourneyStage, "done">, number> = { repair: 0, confirm_meta: 1 };
 
 export async function loadJourneyQueue(db: Db): Promise<JourneyQueue> {
   const rows = await db
@@ -36,20 +33,10 @@ export async function loadJourneyQueue(db: Db): Promise<JourneyQueue> {
       // full_text는 **유무만** 가져온다(M-1) — 본문 전량을 목록 쿼리로 끌어오면 /inbox 한 번이
       // 수백 편 × 수십 KB다(select-targets의 countBacklog가 해시를 SQL에서 계산하는 것과 같은 규율).
       hasFullText: sql<boolean>`${papers.fullText} is not null`,
-      noteId: paperNotes.paperId, suggestVersion: paperNotes.suggestVersion,
+      noteId: paperNotes.paperId,
     })
     .from(papers)
     .leftJoin(paperNotes, eq(paperNotes.paperId, papers.id));
-
-  // 논문별 pending 제안 수 — payload->>'paperId' group by 1방(R13 jsonb 스캔의 그 경로. 승격이
-  // 필요해지면 schema 도크의 G2 처방(paperId 컬럼 승격)이 그대로 이 쿼리를 대체한다).
-  const paperIdExpr = sql<string>`${classifyInbox.payload}->>'paperId'`;
-  const counts = await db
-    .select({ paperId: paperIdExpr, n: count() })
-    .from(classifyInbox)
-    .where(and(eq(classifyInbox.status, "pending"), inArray(classifyInbox.kind, [...JOURNEY_SUGGEST_KINDS])))
-    .groupBy(paperIdExpr);
-  const pendingOf = new Map(counts.map((r) => [r.paperId, Number(r.n)] as const));
 
   const items: JourneyQueueItem[] = [];
   const awaitingNotes: Array<{ paperId: string; title: string | null }> = [];
@@ -59,12 +46,11 @@ export async function loadJourneyQueue(db: Db): Promise<JourneyQueue> {
       pdfPath: r.pdfPath,
       metaSource: r.metaSource,
       metaConfirmedAt: r.metaConfirmedAt,
-      pendingSuggestionCount: pendingOf.get(r.id) ?? 0,
     });
     if (stage === "done") {
       if (isAwaitingNotes({
         stage, status: r.status, hasFullText: r.hasFullText === true, mapStatus: r.mapStatus,
-        hasNote: r.noteId != null, suggestVersion: r.suggestVersion, currentSuggestVersion: SUGGEST_PROMPT_VERSION,
+        hasNote: r.noteId != null,
       })) {
         awaitingNotes.push({ paperId: r.id, title: r.title });
       }

@@ -45,15 +45,17 @@ export function getJourneyStage(i: JourneyStageInput): JourneyStage {
 }
 
 /**
- * 표시 전용 보조 상태(§3.1 말미) — "사람 할 일은 끝났는데 아직 노트가 없다". 큐 아래 회색 절
+ * 표시 전용 보조 상태(여정 §3.1 말미) — "사람 할 일은 끝났는데 아직 노트가 없다". 큐 아래 회색 절
  * "노트 대기"에만 뜨고 **남은 N에는 안 센다**(사람이 손댈 것이 없는 대기라서).
- * suggestVersion은 paper_notes.suggest_version 값이고 currentSuggestVersion은 현행 프롬프트 버전이다.
  *
- * ⚠ **러너의 대상 술어와 같아야 한다**(최종 리뷰 M-1 · select-targets.ts candidates()):
+ * ⚠ **러너의 대상 술어와 같아야 한다**(select-targets.ts candidates()):
  * `status='ready' ∧ full_text 있음 ∧ map_status ≠ 'shelved'`. getJourneyStage가 done을 주는 것만으론
- * 부족하다 — 아직 수집 중(processing)인 논문은 3번 규칙(ready)을 못 지나 4번·5번으로 흘러 done이
- * 되기 때문이다. 09-20 실측: 그래서 처리 중 97편이 "노트 대기" 절에 통째로 나열됐다. 사람에게
- * "노트를 기다리는 중"이라고 말하려면 러너가 실제로 집을 논문이어야 한다.
+ * 부족하다 — 아직 수집 중(processing)인 논문도 done으로 흐르기 때문이다. 09-20 실측: 그래서
+ * 처리 중 97편이 "노트 대기" 절에 통째로 나열됐다.
+ *
+ * 2026-09-20 개념 층 §5 — 판정 재료에서 **suggest 프롬프트 버전이 빠졌다**. 버전이 낡아 재실행되는
+ * 논문은 예전엔 "제안 카드가 곧 온다"는 뜻이라 대기였지만, 이제 그 결과는 전부 자동 승인이라
+ * 사람이 기다릴 것이 없다. 남은 뜻은 하나 — **노트 자체가 아직 없다**.
  */
 export function isAwaitingNotes(i: {
   stage: JourneyStage;
@@ -61,10 +63,8 @@ export function isAwaitingNotes(i: {
   hasFullText: boolean;
   mapStatus: string;
   hasNote: boolean;
-  suggestVersion: string | null;
-  currentSuggestVersion: string;
 }): boolean {
   if (i.stage !== "done") return false;
   if (i.status !== "ready" || !i.hasFullText || i.mapStatus === "shelved") return false;
-  return !i.hasNote || i.suggestVersion !== i.currentSuggestVersion;
+  return !i.hasNote;
 }
