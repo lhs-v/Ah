@@ -376,7 +376,6 @@ export async function conceptList(db: Db): Promise<ConceptListItem[]> {
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
-/** source는 [자동 링크 빼기]의 술어다 — note_auto 행만 개념 페이지에서 뺄 수 있다(§5 여정 이관). */
 /**
  * related 절의 slug 링크를 **렌더 시점에** 풀기 위한 어휘집(코디네이터 판정 (a)) — 활성 개념 slug 전량.
  * conceptList와 모집단이 다른 것이 의도다: 저쪽은 "목록에 세울 개념"(링크 1편 이상)이고 여기는
@@ -388,7 +387,13 @@ export async function activeConceptSlugs(db: Db): Promise<Set<string>> {
   return new Set(rows.map((r) => r.slug));
 }
 
-export type ConceptUsageRow = { id: string; title: string | null; year: string | null; source: string };
+/** source는 [자동 링크 빼기]의 술어다 — note_auto 행만 개념 페이지에서 뺄 수 있다(§5 여정 이관).
+ *  컬럼 enum을 그대로 좁혀 둔다: string이면 화면의 `source === "note_auto"` 오타가 컴파일을 통과해
+ *  버튼이 조용히 사라진다(paper_methods.source에 값이 늘면 여기가 tsc에서 갈라진다). */
+export type ConceptUsageRow = {
+  id: string; title: string | null; year: string | null;
+  source: (typeof paperMethods.$inferSelect)["source"];
+};
 
 export type ConceptDetail = {
   methodId: string;

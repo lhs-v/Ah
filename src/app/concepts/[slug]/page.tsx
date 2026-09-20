@@ -27,7 +27,9 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
     redirect(`/concepts/${detail.mergedIntoSlug}`);
   }
 
-  // 절 스냅샷은 렌더용으로 한 번만 읽어 이력 로더에 넘긴다(이중 로드 제거 — loadEntityHistory 계약).
+  // 절 스냅샷은 렌더용으로 한 번만 읽어 이력 로더에 넘긴다(이중 로드 제거 — loadEntityHistory 시그니처
+  // 계약. lens-queries 내부의 1회는 그 함수의 동결 제약으로 잔존한다 — 그래서 이 페이지가 줄인 것은
+  // "두 번을 한 번으로"가 아니라 **세 번째 로드**다).
   const sections = (await loadEntitySections(db, "method", [detail.methodId])).get(detail.methodId) ?? {};
   const view = await loadEntityHistory(db, "method", detail.methodId, sections);
   // 타임라인에도 그 스냅샷 기반 이력을 그대로 넘긴다(D-T9-1) — 네 로드는 서로 독립이라 병렬.

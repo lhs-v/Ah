@@ -49,7 +49,7 @@ describe("ConceptHeader — ① 이름·별칭·계보 한 줄·배지", () => {
   });
 
   it("2편 이상이면 배지가 없다(파생 규칙 — §2.3)", () => {
-    const two = { ...detail, usage: [...detail.usage, { id: "x", title: "BERT", year: "2018", source: "cwc" }] };
+    const two = { ...detail, usage: [...detail.usage, { id: "x", title: "BERT", year: "2018", source: "cwc" as const }] };
     expect(render(<ConceptHeader detail={two} lineage={lineage} />)).not.toContain("이 논문에서만");
   });
 });
@@ -82,7 +82,7 @@ describe("ConceptUsageTimeline — ④ 사용 타임라인 + [자동 링크 빼�
   });
 
   it("cwc·manual·note 링크에는 버튼이 없다(사람 승인·재수확 링크는 대상 아님)", () => {
-    const html = render(<ConceptUsageTimeline detail={{ ...detail, usage: [{ ...detail.usage[0], source: "cwc" }] }} />);
+    const html = render(<ConceptUsageTimeline detail={{ ...detail, usage: [{ ...detail.usage[0], source: "cwc" as const }] }} />);
     expect(html).not.toContain("자동 링크 빼기");
   });
 });
@@ -125,7 +125,15 @@ describe("ConceptWiki — 블록 순서(§4 ①~⑥)", () => {
         detail={detail}
         lineage={lineage}
         sections={{ definition: { text: "정의 본문", actor: "llm", lockedAt: null, updatedAt: at } }}
-        view={{ provenance: {}, updateCandidates: {}, history: [] }}
+        view={{
+          provenance: {}, updateCandidates: {},
+          // 절 이력이 **있어도** 접이식이 서지 않아야 한다(ConceptWiki가 hideHistory를 넘긴다) — ⑥
+          // 변경 이력이 같은 사건을 이미 싣기 때문이다. 빈 이력으로 두면 이 핀이 공짜로 통과한다.
+          history: [{
+            sectionKey: "definition" as const, action: "create" as const, actor: "llm" as const,
+            before: null, after: "정의 본문", reason: null, sourcePaperTitle: null, createdAt: at,
+          }],
+        }}
         cwcDescription={null}
         related={[{ id: "1", slug: "self-attention", name: "Self Attention", sim: 0.9 }]}
         timeline={[{ at, kind: "curate", label: "개명됨: A → B", actor: "llm", reason: null, revisionId: "r1", revertable: true }]}
@@ -137,6 +145,7 @@ describe("ConceptWiki — 블록 순서(§4 ①~⑥)", () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     // 구 "도입 논문" 블록은 계보에 흡수돼 제목이 사라진다(§4 마지막 줄).
     expect(html).not.toContain(">도입 논문<");
+    expect(html).not.toContain("수정 이력"); // 절 이력 접이식은 ⑥이 대신한다(hideHistory)
   });
 
   it("related 절 본문의 slug는 **서재에 있는 것만** 링크가 된다(판정 (a) — 렌더 시점 해석)", () => {

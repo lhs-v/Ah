@@ -74,6 +74,24 @@ describe("loadConceptTimeline — 절 이력 + 원장 병합", () => {
     expect(rows.some((r) => r.label.includes("변화 없음"))).toBe(false);
   });
 
+  it("시각이 같으면 원장이 절보다 먼저다(동률 규칙 — 사건이 절 갱신을 촉발하는 방향)", async () => {
+    const db = await createTestDb();
+    const s = await seed(db);
+    const SAME = T("2026-09-02T00:00:00Z");
+    await db.insert(entityRevisions).values({
+      entityKind: "method", entityId: s.attn.id, sectionKey: "definition", action: "update",
+      actor: "llm", after: "고친 정의", createdAt: SAME,
+    });
+    await db.insert(methodRevisions).values({
+      methodId: s.attn.id, action: "rename", status: "applied", actor: "llm",
+      before: { name: "Attn", aliases: [] }, after: { name: "Attention", aliases: [] },
+      createdAt: SAME,
+    });
+
+    const rows = await loadConceptTimeline(db, s.attn.id);
+    expect(rows.map((r) => r.kind)).toEqual(["curate", "section"]);
+  });
+
   it("흡수된 개념의 병합 행이 흡수한 쪽 타임라인에 실리고 라벨이 'A → B'다", async () => {
     const db = await createTestDb();
     const s = await seed(db);

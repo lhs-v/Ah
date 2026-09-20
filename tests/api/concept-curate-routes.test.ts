@@ -78,6 +78,27 @@ describe("POST /api/concepts/[id]/revert", () => {
     expect((await db.select().from(methods).where(eq(methods.id, from.id)))[0].status).toBe("active");
     expect((await db.select().from(paperMethods).where(eq(paperMethods.methodId, from.id)))).toHaveLength(1);
   });
+
+  it("after.to가 없는 옛 형상 행도 to 페이지 id로 200 — 가드가 본체와 같은 mergedIntoId 폴백을 쓴다", async () => {
+    const db = await dbPromise;
+    const [p] = await db.insert(papers).values({ title: "P3", status: "ready" }).returning();
+    const [to] = await db.insert(methods).values({ slug: "to-3", name: "To3", aliases: ["from-3"] }).returning();
+    const [from] = await db.insert(methods).values({
+      slug: "from-3", name: "From3", status: "merged", mergedIntoId: to.id,
+    }).returning();
+    await db.insert(paperMethods).values({ paperId: p.id, methodId: to.id, source: "note", quotes: null });
+    const [rev] = await db.insert(methodRevisions).values({
+      methodId: from.id, action: "merge", status: "applied", actor: "llm",
+      before: { fromName: "From3", fromSlug: "from-3" },
+      after: {}, // to·toName 누락 — 옛 행·손수 심은 행의 정상 형상(T9 타임라인도 같은 사정을 폴백으로 푼다)
+      evidence: { paperIds: [p.id], sectionKeys: [], aliasesAdded: ["from-3"] },
+    }).returning();
+
+    // 본체는 살아 있는 포인터(methods.merged_into_id)로 이 행을 되돌릴 수 있다 — 가드가 after.to 하나만
+    // 보면 그 200을 400으로 막는다(누를 수 있는 버튼이 안 눌린다).
+    expect((await revertPOST(post(revertUrl, { revisionId: rev.id }), revertCtx(to.id))).status).toBe(200);
+    expect((await db.select().from(methods).where(eq(methods.id, from.id)))[0].status).toBe("active");
+  });
 });
 
 describe("POST /api/concepts/proposals/[revisionId]", () => {

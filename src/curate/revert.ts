@@ -51,18 +51,27 @@ const afterTo = (after: unknown): string | null => {
  * 그것을 흡수한 `to`(`after.to`). 병합 뒤 from 페이지는 리다이렉트로 사라지므로 화면의 [되돌리기]는 언제나
  * **보고 있는 개념**(= to) id로 부른다 — methodId 하나만 비교하면 병합 되돌리기가 **항상 400**이다.
  * 그래서 행 전체를 읽어 둘을 함께 돌려준다. 없는 행·uuid 형식 밖은 null(라우트는 그 경우 본체에 맡겨 404를 낸다).
+ * `to`를 푸는 사다리는 본체와 같다: `after.to` → 없으면 from 행의 `merged_into_id`(옛 행·손수 심은 행).
  */
 export type RevisionOwner = { methodId: string; to: string | null };
 
 export async function loadRevisionOwner(db: Db, revisionId: unknown): Promise<RevisionOwner | null> {
   if (!isUuid(revisionId)) return null;
   const [row] = await db
-    .select({ methodId: methodRevisions.methodId, after: methodRevisions.after })
+    // from 행의 `merged_into_id`를 함께 읽는다 — **본체와 같은 폴백**(수정 라운드 1 M): `after.toName`처럼
+    // `after.to`도 옛 행·손수 심은 행에는 없을 수 있고(T9 타임라인이 같은 사정을 폴백 사다리로 푼다),
+    // 그때 guard가 `after.to` 하나만 보면 to 페이지의 [되돌리기]가 400으로 막힌다 — 정작 본체
+    // (revertMethodRevision)는 살아 있는 포인터로 같은 행을 **200으로 되돌릴 수 있는데도**. 가드가 본체보다
+    // 좁으면 누를 수 있는 버튼이 안 눌린다.
+    .select({
+      methodId: methodRevisions.methodId, after: methodRevisions.after, mergedIntoId: methods.mergedIntoId,
+    })
     .from(methodRevisions)
+    .leftJoin(methods, eq(methods.id, methodRevisions.methodId))
     .where(eq(methodRevisions.id, revisionId))
     .limit(1);
   if (!row) return null;
-  return { methodId: row.methodId, to: afterTo(row.after) };
+  return { methodId: row.methodId, to: afterTo(row.after) ?? row.mergedIntoId };
 }
 
 export async function revertMethodRevision(db: Db, revisionId: string): Promise<RevertMethodResult> {

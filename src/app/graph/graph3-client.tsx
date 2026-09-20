@@ -2364,7 +2364,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
               const t = conceptPos.get(`method:${hub.slug}`);
               if (!t) continue;
               // 1편 개념(§2.3 "이 논문에서만")은 흐리게 — 카탈로그에 갓 들어온 파편이 굵은 허브와
-              // 같은 무게로 보이면 지도가 거짓말을 한다. 술어는 페이지 배지와 같은 링크 편수다.
+              // 같은 무게로 보이면 지도가 거짓말을 한다. 술어는 **보이는 논문 기준** 편수다(§6.6 ① —
+              // 도크 대기 논문은 안 센다): 페이지 배지의 링크 편수와 값이 갈릴 수 있고, 지도는 자기가
+              // 그리는 것만 세는 쪽이 정직하다.
               const solo = hub.paperCount === 1;
               ctx.globalAlpha = solo ? 0.35 : 0.85;
               ctx.fillStyle = "rgba(200,210,235,1)";
