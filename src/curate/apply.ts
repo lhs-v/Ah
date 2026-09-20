@@ -277,6 +277,9 @@ export async function applyCurateDecision(db: Db, d: CurateDecision): Promise<Cu
     if (duplicate(s.id)) continue;
     const m = await load(s.id);
     if (!m) { report.skipped.push({ id: s.id, why: "missing" }); continue; }
+    // split·discard는 구별자가 없어 개념 단위로 억제된다 — 사람이 한 장을 [무시]하면 그 개념의 분리·폐기
+    // 제안은 (내용이 달라도) 다시 나오지 않는다. merge·rename(after.to/after.name)보다 넓은 것은 의도다:
+    // 두 동작은 사람이 손실을 감수하고 결정하는 자리라 같은 질문을 되풀이하지 않는다(최종 물결 재리뷰 #3).
     if (await alreadyProposed(s.id, "split", () => true)) {
       report.skipped.push({ id: s.id, why: "already_proposed" });
       continue;

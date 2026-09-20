@@ -228,7 +228,8 @@ const conceptChannel = {
   insertEntity: async (db, { slug, name }) => {
     // 신규 개념 = promoted method(§5e — mentions 승격과 동형). 페이지는 조립식 뷰(H-3)라 엔티티+링크만.
     const inserted = await db.insert(methods)
-      .values({ cwcId: null, name, slug, origin: "promoted", status: "active" })
+      // created_by는 "사람이 만들었다"의 단일 표지(userTouched ⓪·0049 백필과 같은 불변식 — origin만으로는 cwc_pair·userTouched 어느 게이트에도 안 걸린다).
+      .values({ cwcId: null, name, slug, origin: "promoted", status: "active", createdBy: "user" })
       .onConflictDoNothing()
       .returning({ id: methods.id, slug: methods.slug, name: methods.name });
     return inserted[0];

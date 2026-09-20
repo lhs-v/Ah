@@ -414,6 +414,16 @@ describe("benchmark 채널 차이 계약", () => {
     expect(await db.select().from(paperBenchmarks).where(eq(paperBenchmarks.benchmarkId, base.id))).toHaveLength(0);
   });
 
+  it("사람이 승격한 개념은 created_by='user'다 — userTouched ⓪·0049 백필과 같은 불변식(최종 물결 재리뷰 #1)", async () => {
+    const p = await seedPaper(db);
+    const inboxId = await seedCard(db, chOf("concept"), p.id, "brand-new-idea", true);
+    const res = await approveNoteLink(db, chOf("concept"), inboxId);
+    expect(res.ok).toBe(true);
+    const [created] = await db.select().from(methods).where(eq(methods.slug, "brand-new-idea"));
+    expect(created.origin).toBe("promoted");
+    expect(created.createdBy).toBe("user");
+  });
+
   it("merged 벤치마크 slug(isNew=false)는 승인 실패(dead pointer 방지 — statusCol 가드, 개념 동형)", async () => {
     const p = await seedPaper(db);
     await db.insert(benchmarks).values({ name: "dead", slug: "dead-bench", origin: "promoted", status: "merged" });

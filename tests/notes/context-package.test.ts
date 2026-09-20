@@ -55,6 +55,16 @@ describe("context-package", () => {
     expect(pkg.rejectedRecent).toEqual([{ kind: "note_concept_link", slug: "my-rejected-concept" }]);
   });
 
+  it("buildSystemPackage: slug_taken 거절은 거절 피드에 싣지 않는다 — 죽은 점유자 때문에 못 쓴 이름이지 나쁜 제안이 아니다", async () => {
+    const [mine] = await db.insert(papers).values({ title: "Mine", status: "ready" }).returning();
+    await db.insert(classifyInbox).values([
+      { kind: "note_concept_link", status: "rejected", payload: { paperId: mine.id, slug: "taken-name", rejectReason: "slug_taken" } },
+      { kind: "note_concept_link", status: "rejected", payload: { paperId: mine.id, slug: "a-paper-name", rejectReason: "paper_name" } },
+    ]);
+    const pkg = await buildSystemPackage(db, mine.id);
+    expect(pkg.rejectedRecent).toEqual([{ kind: "note_concept_link", slug: "a-paper-name" }]);
+  });
+
   it("buildSystemPackage: conceptSlugs는 실제 개념 엔티티(methods active)에서 온다 — 동결 wiki_pages 아님", async () => {
     // 실사고(07-24): dedup 원천이 동결·비어있는 wiki_pages(type concept)라 기존 개념도 '신규'로 오제안.
     // 실제 개념 = methods 테이블. active만 담고 pending은 제외(활성 어휘만 대조 대상).

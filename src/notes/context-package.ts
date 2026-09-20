@@ -75,6 +75,9 @@ export async function buildSystemPackage(db: Db, paperId: string): Promise<Syste
         eq(classifyInbox.status, "rejected"),
         inArray(classifyInbox.kind, [...NOTE_INBOX_KINDS]),
         sql`${classifyInbox.payload}->>'paperId' = ${paperId}`,
+        // slug_taken 거절은 "죽은 점유자 때문에 못 쓴 이름"이지 나쁜 제안이 아니다 — 모델에게 거절로
+        // 학습시키지 않고, 10칸도 paper_name 거절과 나눠 쓰지 않는다(최종 물결 재리뷰 #4).
+        sql`coalesce(${classifyInbox.payload}->>'rejectReason', '') <> 'slug_taken'`,
       ))
       .orderBy(desc(classifyInbox.createdAt))
       .limit(50),
