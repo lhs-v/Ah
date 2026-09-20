@@ -12,7 +12,7 @@ import { desc, eq, and, isNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { jobRuns } from "@/db/schema";
 import { LimitError } from "@/notes/llm-limit";
-import type { JobName } from "./schedule";
+import type { JobName, RunFailure } from "./schedule";
 import type { CurateRunSummary } from "@/curate/run";
 
 export type JobRunRow = typeof jobRuns.$inferSelect;
@@ -266,15 +266,60 @@ export async function lastOkBySource(db: Db): Promise<Partial<Record<JobName, Da
   return map;
 }
 
-/** 특정 잡의 마지막 성공 시각(없으면 null) — 러너 신선도 가드용. */
-export async function lastOkOf(db: Db, job: JobName): Promise<Date | null> {
+/**
+ * 특정 잡의 마지막 **성공** 회차 한 행(없으면 null) — job_runs_job_started_idx를 타는 1행 조회.
+ *
+ * 시각만 필요한 곳(lastOkOf)과 요약까지 필요한 곳(/status 큐레이션 카드)이 갈리는데 질의를 두 벌
+ * 적으면 "마지막 성공"의 뜻(ok=true만 · startedAt 기준)이 한쪽에서만 바뀌는 날이 온다. 질의는
+ * 여기 한 벌이고 아래 lastOkOf는 그 결과에서 칸 하나를 꺼낼 뿐이다.
+ */
+export async function lastOkRunOf(db: Db, job: JobName): Promise<JobRunRow | null> {
   const [row] = await db
-    .select({ startedAt: jobRuns.startedAt })
+    .select()
     .from(jobRuns)
     .where(and(eq(jobRuns.job, job), eq(jobRuns.ok, true)))
     .orderBy(desc(jobRuns.startedAt))
     .limit(1);
-  return row?.startedAt ?? null;
+  return row ?? null;
+}
+
+/** 특정 잡의 마지막 성공 시각(없으면 null) — 러너 신선도 가드용. */
+export async function lastOkOf(db: Db, job: JobName): Promise<Date | null> {
+  return (await lastOkRunOf(db, job))?.startedAt ?? null;
+}
+
+/**
+ * 마지막 성공 이후의 연속 실패(순수) — 입력은 **startedAt 내림차순** 회차 목록이다.
+ *
+ * 세는 규칙 둘:
+ *   - blocked는 세지 않고 **연속도 끊지 않는다**. 한도는 그 잡의 고장이 아니라 공급자의 벽이고
+ *     (§8.3) 이미 정책 일시정지가 받고 있다 — 논문 실패 억제가 LimitError를 안 받는 것과 같은 규율.
+ *   - aborted는 **센다**. 좌초는 그 회차가 못 끝났다는 사실이고, 기동마다 같은 회차를 다시 여는
+ *     증폭(잠금 상실 → 재시작 반복)을 막는 자리가 정확히 여기다.
+ */
+export function failureStreakOf(
+  rows: readonly Pick<JobRunRow, "startedAt" | "ok" | "status">[],
+): RunFailure | null {
+  let n = 0;
+  let at: Date | null = null;
+  for (const r of rows) {
+    if (r.ok) break;                      // 성공을 만나면 그 앞은 이미 갚은 빚이다
+    if (r.status === "blocked") continue; // 한도는 실패가 아니다(위 도크)
+    if (at == null) at = r.startedAt;     // 가장 최근 실패의 시각
+    n += 1;
+  }
+  return at == null ? null : { at, n };
+}
+
+/** 위 판정의 입력을 읽어 온다 — 최근 limit 회차만 본다(대기에 24h 상한이 있어 n이 더 커져도 답이 같다). */
+export async function runFailureStreak(db: Db, job: JobName, limit: number = 20): Promise<RunFailure | null> {
+  const rows = await db
+    .select({ startedAt: jobRuns.startedAt, ok: jobRuns.ok, status: jobRuns.status })
+    .from(jobRuns)
+    .where(eq(jobRuns.job, job))
+    .orderBy(desc(jobRuns.startedAt))
+    .limit(limit);
+  return failureStreakOf(rows);
 }
 
 /** 좌초 회차의 요약 — 사유를 문자열 하나로 못박는다(소비자가 문자열을 지어내지 않게). */

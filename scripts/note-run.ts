@@ -98,7 +98,7 @@ import { parseStageMode, type StageMode } from "@/notes/stage-mode";
 import { resolveRunBudget, readFlag } from "@/notes/run-budget";
 import { parseNoteOutput } from "@/notes/types";
 import {
-  formatRunError, recordRun, abortUnfinishedRuns, BlockedSignal, lastOkOf,
+  formatRunError, recordRun, abortUnfinishedRuns, BlockedSignal, lastOkOf, runFailureStreak,
   type NoteRunSummary,
 } from "@/ops/job-runs";
 import { embed } from "@/embeddings/model";
@@ -540,6 +540,16 @@ async function drainCurate(db: Db): Promise<void> {
 }
 
 /**
+ * 큐레이션 주기 판정의 입력 둘을 긁어온다(R5 · 수정 라운드 1 M1) — 판정 자체는 curateDue(순수)다.
+ * 마지막 **성공**은 주기를, 그 뒤의 **연속 실패**는 백오프를 정한다(결정적으로 실패하는 회차가
+ * 배치 틱마다 LLM 호출 1회를 태우지 않게). 둘 다 인덱스 조회이고 배치 틱에서만 불린다.
+ */
+async function curateDueNow(db: Db): Promise<boolean> {
+  const [lastOk, lastFail] = await Promise.all([lastOkOf(db, "curate"), runFailureStreak(db, "curate")]);
+  return curateDue(lastOk, lastFail, Date.now());
+}
+
+/**
  * 처리 루프 — 직렬. 진행 중이면 신호만 쌓고 즉시 돌아가고(running), 끝난 뒤 스스로 한 번 더 판정한다.
  * 판정 자체는 planNextWork(순수)이고 여기 있는 것은 그 입력을 DB에서 긁어오는 일뿐이다.
  */
@@ -556,6 +566,7 @@ async function pump(db: Db): Promise<void> {
       // planNextWork의 paused로 들어가 모든 신호를 이긴다(§8.3). 규칙을 두 벌로 적지 않기 위해
       // 판정은 planNextWork에 두고 여기서는 읽기만 한다. shouldRunNow는 이 컬럼을 보지 않는다.
       const paused = policy.pausedReason != null;
+      const inWindow = inPolicyWindow(policy, new Date());
       if (!paused && policy.runNowRequested) {
         // 플래그와 NOTIFY는 같은 뜻이다(§7.8). 1회성이므로 실행 전에 먼저 내린다(실패해도 재소비 방지).
         await consumeRunNow(db);
@@ -576,11 +587,12 @@ async function pump(db: Db): Promise<void> {
         paused: paused || (!policy.enabled && cur !== "run_now"),
         backlog: await countBacklog(db, failCooldown.activeIds(new Date())),
         signal: cur,
-        inWindow: inPolicyWindow(policy, new Date()),
+        inWindow,
         // 큐레이션 주기는 job_runs에서 직접 읽는다(R5) — 판정은 curateDue(순수)가 하고 여기는
-        // 그 입력을 긁어올 뿐이다. 1행 인덱스 조회(job_runs_job_started_idx)라 countBacklog 옆에
-        // 두어도 30초 틱의 비용이 되지 않는다.
-        curateDue: curateDue(await lastOkOf(db, "curate"), Date.now()),
+        // 그 입력을 긁어올 뿐이다. **배치 틱일 때만** 읽는다: planNextWork가 이 칸을 보는 조합이
+        // tick ∧ 창 하나뿐인데(버튼 신호는 주기를 안 본다) 30초 안전망이 부르는 평범한 pump마다
+        // job_runs를 두 번 더 읽을 이유가 없다.
+        curateDue: cur === "tick" && inWindow ? await curateDueNow(db) : false,
       });
       if (action.kind === "wait") break;
       try {

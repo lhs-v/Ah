@@ -5,6 +5,9 @@
  * "요일이 지나서 켠" 경우도 신선도가 실행 여부를 결정한다(고정 시각은 규칙일 뿐).
  */
 
+import { NOTE_RUNNER_FAIL_COOLDOWN_MS, NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS } from "@/db/schema";
+import { failureWaitMs } from "@/notes/failure-cooldown";
+
 /** 잡별 최소 간격(일) — §10 사용자 확정: conferences 14, 나머지 7. */
 export const JOB_INTERVAL_DAYS = {
   weekly: 7,
@@ -21,6 +24,10 @@ export const JOB_INTERVAL_DAYS = {
 } as const;
 
 export type JobName = keyof typeof JOB_INTERVAL_DAYS;
+
+/** 마지막 성공 이후의 **연속 실패**(job_runs에서 읽어 온 사실) — at은 가장 최근 실패의 startedAt,
+ *  n은 그 성공 이후 쌓인 실패 수. 계산은 job-runs.ts의 failureStreakOf 한 곳이고 판정은 여기다. */
+export type RunFailure = { at: Date; n: number };
 
 /** 러너 자체의 신선도 가드(일) — 마지막 weekly 성공이 이 안이면 중복 실행 skip. */
 export const RUNNER_GUARD_DAYS = 6;
@@ -104,7 +111,26 @@ export function runnerShouldSkip(lastWeeklyOk: Date | null, now: number): boolea
  * 경계(정확히 간격일)를 도래로 치는 것은 freshnessOf(`days <= intervalDays` = fresh)와 반대인데,
  * 의도한 것이다 — 저쪽은 "아직 신선한가"(관대하게)이고 이쪽은 "이제 돌릴까"(제때)다.
  */
-export function curateDue(lastOk: Date | null, now: number): boolean {
-  if (lastOk == null) return true;
-  return now - lastOk.getTime() >= JOB_INTERVAL_DAYS.curate * DAY;
+export function curateDue(lastOk: Date | null, lastFail: RunFailure | null, now: number): boolean {
+  // 1) 주기 — 마지막 **성공**이 간격 안이면 아직이다(경계 포함은 위 도크의 이유).
+  if (lastOk != null && now - lastOk.getTime() < JOB_INTERVAL_DAYS.curate * DAY) return false;
+  // 2) 실패 백오프(수정 라운드 1 M1) — 주기는 됐는데 마지막 시도가 실패였다면 그 실패로부터
+  //    1h × 2^(n-1)(상한 24h) 동안은 다시 열지 않는다. 대기 계산은 논문 실패 억제와 **같은 함수**를
+  //    쓴다(failureWaitMs) — 백오프 규칙이 두 벌이면 한쪽만 고쳐지는 날이 온다.
+  //
+  //    왜 필요한가: 주기가 한 번 도래하고 나면 ok 행이 생길 때까지 이 판정이 계속 참이라,
+  //    결정적으로 실패하는 회차(파싱 고장·DB 오류)가 **배치 틱마다** LLM 호출 1회를 태운다.
+  //    runCurate의 since는 ok만 보는 규율 그대로다 — 실패가 창을 닫으면 그 회차가 못 본 개념이
+  //    영영 후보에서 빠진다. 여기서 늦추는 것은 **여는 시점**뿐이고 무엇을 보느냐는 안 건드린다.
+  //
+  //    **잠금 상실·재기동 증폭도 이 규칙이 덮는다**: 데몬이 큐레이션 도중 죽으면 그 행은 다음 기동의
+  //    abortUnfinishedRuns가 aborted(ok=false)로 닫으므로 실패 한 번으로 세어진다 — 재시작이
+  //    반복돼도 대기가 배로 늘어 기동마다 같은 회차를 다시 열지 않는다. 메모리에 사는
+  //    failure-cooldown과 달리 이 기억은 job_runs에 있어 **프로세스가 바뀌어도 남는다**(그게 여기서
+  //    DB가 읽어 준 사실을 받는 이유다).
+  if (lastFail != null) {
+    const wait = failureWaitMs(lastFail.n, NOTE_RUNNER_FAIL_COOLDOWN_MS, NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS);
+    if (now - lastFail.at.getTime() < wait) return false;
+  }
+  return true;
 }

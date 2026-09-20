@@ -11,7 +11,7 @@ import type { Db } from "@/db/client";
 import { citations, classifyInbox, entityRevisions, papers, jobRuns, ingestJobs } from "@/db/schema";
 import { loadJourneyQueue } from "@/journey/queue";
 import { buildFreshnessCards, type FreshnessCard } from "./schedule";
-import { recentRuns, lastOkBySource, type JobRunRow, type RebuildRunSummary } from "./job-runs";
+import { recentRuns, lastOkBySource, lastOkRunOf, type JobRunRow, type RebuildRunSummary } from "./job-runs";
 import { citationGaps } from "@/citations/gaps";
 import { selectNoteTargets, selectSuggestTargets } from "@/notes/select-targets";
 import { selectEnrichTargetsWithStats } from "@/classify/enrich-targets";
@@ -228,13 +228,7 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   // 큐레이터 제안 — 목록 계산은 K 수출 listProposals 한 곳(술어 중복 금지). proposed 상태만
   // 돌려주므로 화면은 거르지 않는다. 행 수가 수천이 될 축이 아니다(사람이 비우는 덱).
   const proposals = await listProposals(db);
-  // 마지막 성공 큐레이션 — unrecognizedStyle(최근 rebuild)과 같은 패턴의 1행 조회(job_runs_job_started_idx).
-  const [lastCurateRow] = await db
-    .select()
-    .from(jobRuns)
-    .where(and(eq(jobRuns.job, "curate"), eq(jobRuns.ok, true)))
-    .orderBy(desc(jobRuns.startedAt))
-    .limit(1);
+  // 마지막 성공 큐레이션 — "마지막 성공"의 뜻은 job-runs의 lastOkRunOf 한 벌이다(질의 중복 금지).
 
   return {
     freshness,
@@ -257,6 +251,6 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
     },
     failedPapers,
     proposals,
-    lastCurate: lastCurateRow ?? null,
+    lastCurate: await lastOkRunOf(db, "curate"),
   };
 }

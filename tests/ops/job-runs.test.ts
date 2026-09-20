@@ -1,13 +1,68 @@
 /** §10 job_runs 기록 계층 — recordRun 래퍼·최근 이력·잡별 마지막 성공 로더. */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { recordRun, recentRuns, lastOkBySource, summarizeRun, formatRunError, BlockedSignal, abortUnfinishedRuns, ABORTED_RUN_SUMMARY, type WeeklyRunSummary, type ValueRunSummary, type ErrorRunSummary, type BlockedRunSummary } from "@/ops/job-runs";
+import { recordRun, recentRuns, lastOkBySource, lastOkRunOf, failureStreakOf, runFailureStreak, summarizeRun, formatRunError, BlockedSignal, abortUnfinishedRuns, ABORTED_RUN_SUMMARY, type WeeklyRunSummary, type ValueRunSummary, type ErrorRunSummary, type BlockedRunSummary } from "@/ops/job-runs";
 import type { BuildReport } from "@/citations/build";
 import type { JudgeBatchResult } from "@/citations/llm-judge";
 import type { CurateRunSummary } from "@/curate/run";
 import { LimitError } from "@/notes/llm-limit";
 import { jobRuns } from "@/db/schema";
 import { desc, eq } from "drizzle-orm";
+
+/**
+ * 마지막 성공 이후의 연속 실패(수정 라운드 1 M1) — curateDue의 백오프 입력. 순수라 표로 못박는다.
+ * 입력은 startedAt 내림차순(runFailureStreak의 쿼리가 그렇게 준다).
+ */
+describe("failureStreakOf", () => {
+  const at = (h: number) => new Date(`2026-09-20T${String(h).padStart(2, "0")}:00:00Z`);
+  const run = (h: number, status: "ok" | "failed" | "blocked" | "aborted") =>
+    ({ startedAt: at(h), ok: status === "ok", status });
+
+  it("이력이 없거나 최신이 성공이면 빚이 없다(null)", () => {
+    expect(failureStreakOf([])).toBeNull();
+    expect(failureStreakOf([run(9, "ok"), run(8, "failed"), run(7, "failed")])).toBeNull();
+  });
+  it("성공 이전까지만 센다 — at은 **가장 최근** 실패의 시각", () => {
+    expect(failureStreakOf([run(9, "failed"), run(8, "failed"), run(7, "ok"), run(6, "failed")]))
+      .toEqual({ at: at(9), n: 2 });
+  });
+  it("blocked(한도)는 세지 않고 연속도 끊지 않는다 — 공급자의 벽은 이 잡의 고장이 아니다(§8.3)", () => {
+    expect(failureStreakOf([run(9, "blocked"), run(8, "failed")])).toEqual({ at: at(8), n: 1 });
+    expect(failureStreakOf([run(9, "blocked")])).toBeNull();
+  });
+  it("aborted는 센다 — 잠금 상실·재기동 증폭을 막는 자리가 여기다(기동마다 같은 회차를 다시 열지 않게)", () => {
+    expect(failureStreakOf([run(9, "aborted"), run(8, "aborted"), run(7, "ok")]))
+      .toEqual({ at: at(9), n: 2 });
+  });
+});
+
+describe("lastOkRunOf · runFailureStreak — 위 두 판정의 입력을 읽어 오는 질의", () => {
+  const t = (day: number) => new Date(`2026-09-${String(day).padStart(2, "0")}T00:00:00Z`);
+
+  it("lastOkRunOf는 마지막 성공 **행 전체**를 준다(요약 포함) — 실패 회차는 '마지막'이 아니다", async () => {
+    const db = await createTestDb();
+    await db.insert(jobRuns).values([
+      { job: "curate", ok: true, status: "ok" as const, startedAt: t(10), finishedAt: t(10), summary: { candidates: 2, called: true } },
+      { job: "curate", ok: false, status: "failed" as const, startedAt: t(12), finishedAt: t(12), summary: { error: "x" } },
+    ]);
+    const row = await lastOkRunOf(db, "curate");
+    expect(row?.startedAt).toEqual(t(10));
+    expect(row?.summary).toMatchObject({ candidates: 2 });
+    expect(await lastOkRunOf(db, "notes")).toBeNull(); // 그 잡의 이력이 없으면 null
+  });
+
+  it("runFailureStreak는 최신순으로 읽어 성공 이후의 실패만 센다(다른 잡은 안 본다)", async () => {
+    const db = await createTestDb();
+    await db.insert(jobRuns).values([
+      { job: "curate", ok: true, status: "ok" as const, startedAt: t(10), finishedAt: t(10) },
+      { job: "curate", ok: false, status: "failed" as const, startedAt: t(12), finishedAt: t(12) },
+      { job: "curate", ok: false, status: "blocked" as const, startedAt: t(13), finishedAt: t(13) }, // 한도는 안 센다
+      { job: "curate", ok: false, status: "aborted" as const, startedAt: t(14), finishedAt: t(14) },
+      { job: "notes", ok: false, status: "failed" as const, startedAt: t(15), finishedAt: t(15) },   // 다른 잡
+    ]);
+    expect(await runFailureStreak(db, "curate")).toEqual({ at: t(14), n: 2 });
+  });
+});
 
 describe("recordRun", () => {
   it("성공 시 ok=true·finishedAt·summary(fn 반환)를 기록한다", async () => {
