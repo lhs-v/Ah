@@ -6,7 +6,7 @@
 //   고쳤지만 이 줄이 남아 옛 원천을 가리키고 있었다 — 08-04 정정)·거절 피드(§5d — 해당 논문 note_* rejected).
 // 내 Area 주입은 인박스 여정 T6(§5)에서 폐지 — 내 Area 표·행은 무접촉이고 끊은 것은 프롬프트 주입뿐이다(사이클 2 앵커 자리).
 // 전량 로드 금지 — 컬럼 투영·상한. 예산: 이웃 ≤12·거절 ≤10.
-import { and, desc, eq, inArray, or } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { papers, citations, tasks, methods, benchmarks, classifyInbox } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { NOTE_CHANNELS, NOTE_INBOX_KINDS, linkedEntitySlugs } from "./note-channels";
@@ -67,7 +67,15 @@ export async function buildSystemPackage(db: Db, paperId: string): Promise<Syste
     db
       .select({ kind: classifyInbox.kind, payload: classifyInbox.payload })
       .from(classifyInbox)
-      .where(and(eq(classifyInbox.status, "rejected"), inArray(classifyInbox.kind, [...NOTE_INBOX_KINDS])))
+      // 논문 필터를 **limit 앞**(SQL)에 건다. 구 코드는 전 논문의 rejected 50행을 뜬 뒤 JS로 걸러
+      // 이 논문 몫을 골랐는데, 개념 층 §2.1의 자동 거절(논문 이름 갈래)이 논문마다 rejected 행을
+      // 꾸준히 쌓는 순간 그 50칸이 남의 논문 거절로 가득 차 **이 논문의 거절 기억이 프롬프트에서
+      // 통째로 사라진다**(§5d 2차 방어 무력화 — 같은 제안이 회차마다 재상정된다).
+      .where(and(
+        eq(classifyInbox.status, "rejected"),
+        inArray(classifyInbox.kind, [...NOTE_INBOX_KINDS]),
+        sql`${classifyInbox.payload}->>'paperId' = ${paperId}`,
+      ))
       .orderBy(desc(classifyInbox.createdAt))
       .limit(50),
     // 벤치마크 어휘(h1-6) — active만(merged는 죽은 slug: conceptSlugs의 pending 제외와 같은 원칙).

@@ -33,6 +33,28 @@ describe("context-package", () => {
     expect(pkg.rejectedRecent).toEqual([{ kind: "note_area_suggest", slug: "vision" }]);
   });
 
+  // 수정 라운드 1 (m3) — 논문 필터가 limit **앞**(SQL)에 있어야 한다. 구 코드는 전 논문 rejected
+  // 50행을 뜬 뒤 JS로 걸렀는데, 개념 층 §2.1의 자동 거절(논문 이름 갈래)이 논문마다 rejected 행을
+  // 쌓는 순간 그 창이 남의 논문 거절로 가득 차 이 논문의 거절 기억이 프롬프트에서 사라진다
+  // (§5d 2차 방어 무력화 — 같은 제안이 회차마다 재상정된다).
+  it("buildSystemPackage: 타 논문 거절이 창(50)을 넘겨도 이 논문의 거절 기억은 남는다", async () => {
+    const [mine] = await db.insert(papers).values({ title: "Mine", status: "ready" }).returning();
+    const [other] = await db.insert(papers).values({ title: "Other", status: "ready" }).returning();
+    // 이 논문의 거절이 **먼저**(가장 오래된 행) — 최신순 50칸이라면 밀려나는 자리다.
+    await db.insert(classifyInbox).values({
+      kind: "note_concept_link", status: "rejected",
+      payload: { paperId: mine.id, slug: "my-rejected-concept", rejectReason: "paper_name" },
+    });
+    await db.insert(classifyInbox).values(
+      Array.from({ length: 60 }, (_, i) => ({
+        kind: "note_concept_link" as const, status: "rejected" as const,
+        payload: { paperId: other.id, slug: `other-${i}`, rejectReason: "paper_name" },
+      })),
+    );
+    const pkg = await buildSystemPackage(db, mine.id);
+    expect(pkg.rejectedRecent).toEqual([{ kind: "note_concept_link", slug: "my-rejected-concept" }]);
+  });
+
   it("buildSystemPackage: conceptSlugs는 실제 개념 엔티티(methods active)에서 온다 — 동결 wiki_pages 아님", async () => {
     // 실사고(07-24): dedup 원천이 동결·비어있는 wiki_pages(type concept)라 기존 개념도 '신규'로 오제안.
     // 실제 개념 = methods 테이블. active만 담고 pending은 제외(활성 어휘만 대조 대상).

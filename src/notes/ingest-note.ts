@@ -152,7 +152,10 @@ export async function ingestSuggestions(db: Db, paperId: string, raw: string): P
         // 한 논문이 스스로 파편 2행을 만드는 일이 없다(§2.1 fold 대상은 "지금의 카탈로그"다).
         if (outcome.kind === "created") vocab.push({ slug: p.slug, name: labelFromSlug(p.slug), aliases: [] });
         seen.add(`${ch.inboxKind}:${p.slug}`); // 같은 출력 안의 중복 재처리 차단(적립 루프와 같은 규칙)
-        ledger++;
+        // **원장 행을 실제로 쓴 갈래만** 센다 — deposited의 뜻이 "이 논문이 인박스에 남긴 흔적 수"라
+        // (위 도크) R14 멱등 재현(folded ledgered=false: 기존 원장의 결과를 되읽기만 했다)을 세면
+        // SUGGEST_PROMPT_VERSION 재실행마다 쓰지도 않은 행이 카운터에서 늘어난다.
+        if (outcome.kind !== "folded" || outcome.ledgered) ledger++;
         continue;
       }
       if (seen.has(`${ch.inboxKind}:${p.slug}`)) { skippedRejected++; continue; } // 거절/pending 제안은 자동 적용 안 함(§5d) — 링크가 이미 있어도 보수적으로 손대지 않는다

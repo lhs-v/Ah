@@ -47,7 +47,7 @@ describe("auto-approve", () => {
       paperId: p.id, paperTitle: "P", slug: "retrieval-augmented-generation-rag",
       reason: "같은 것의 표기 변형", quotes: ["RAG"], existing,
     });
-    expect(out).toEqual({ kind: "folded", methodId: m.id, score: 0.75 }); // {r,a,g,rag} ∩ {r,a,g} = 3/4
+    expect(out).toEqual({ kind: "folded", methodId: m.id, score: 0.75, ledgered: true }); // {r,a,g,rag} ∩ {r,a,g} = 3/4
     expect(await db.select().from(methods)).toHaveLength(1); // 파편이 생기지 않는다
     const [link] = await db.select().from(paperMethods);
     expect(link.methodId).toBe(m.id);
@@ -72,7 +72,7 @@ describe("auto-approve", () => {
     const out = await autoApproveConcept(db, {
       paperId: p.id, paperTitle: "P", slug: "mixture-of-experts-routing", reason: "r", quotes: ["q"], existing,
     });
-    expect(out).toEqual({ kind: "folded", methodId: m.id, score: AUTO_FOLD_MIN_SCORE });
+    expect(out).toEqual({ kind: "folded", methodId: m.id, score: AUTO_FOLD_MIN_SCORE, ledgered: true });
   });
 
   it("② 문턱 미만은 접지 않고 새 개념을 만든다(일반어 한 토큰 공유는 접기 근거가 못 된다)", async () => {
@@ -123,12 +123,12 @@ describe("auto-approve", () => {
     };
     // 1회차 — 평범한 fold(맨 위 첫 ② 테스트와 동형 입력).
     const first = await autoApproveConcept(db, input);
-    expect(first).toEqual({ kind: "folded", methodId: m.id, score: 0.75 });
+    expect(first).toEqual({ kind: "folded", methodId: m.id, score: 0.75, ledgered: true }); // 원장 1행을 썼다
     expect(await db.select().from(classifyInbox)).toHaveLength(1);
     // 2회차 — 같은 논문·같은 제안 slug·같은 existing 스냅숏으로 재호출(재상정 시뮬레이션). 결과는
     // 재현되어야 하되 원장 행도 링크도 더 늘면 안 된다.
     const second = await autoApproveConcept(db, input);
-    expect(second).toEqual({ kind: "folded", methodId: m.id, score: 0.75 });
+    expect(second).toEqual({ kind: "folded", methodId: m.id, score: 0.75, ledgered: false }); // 되읽기 — 쓴 행이 없다
     expect(await db.select().from(classifyInbox)).toHaveLength(1); // 원장 행이 늘지 않는다
     const links = await db.select().from(paperMethods).where(eq(paperMethods.paperId, p.id));
     expect(links).toHaveLength(1); // 링크도 중복되지 않는다

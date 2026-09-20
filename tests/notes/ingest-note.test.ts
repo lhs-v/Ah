@@ -581,6 +581,24 @@ describe("ingestSuggestions 새 개념 자동 승인(개념 층 §2.1)", () => {
     expect(await db.select().from(classifyInbox)).toHaveLength(1); // 원장은 그 거절 행 하나뿐
   });
 
+  // 수정 라운드 1 (m1) — deposited는 "이 논문이 인박스에 남긴 흔적 수"다(IngestSuggestionsResult 도크).
+  // R14 멱등 재현은 기존 원장의 결과를 되읽을 뿐 행을 안 쓰므로 그 회차의 deposited에 들어가면 안 된다.
+  it("재실행된 fold는 원장 행을 안 쓰므로 deposited에도 안 센다(R14 — folded.ledgered)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    // dedup 게이트(prefix 접기)가 먼저 잡지 않는 쌍이어야 fold 갈래에 닿는다 — RAG류 접미 변형은
+    // 게이트가 isNew=false로 강등해 자동 링크로 끝난다(3단 방어의 층위).
+    await db.insert(methods)
+      .values({ cwcId: "m1", name: "Sparse Mixture of Experts", slug: "sparse-mixture-of-experts" });
+    const raw = conceptRaw([
+      { slug: "mixture-of-experts-routing", reason: "표기 변형", quotes: ["MoE routing"], isNew: true },
+    ]);
+    expect((await ingestSuggestions(db, p.id, raw)).deposited).toBe(1); // 1회차 — 원장 1행
+    // 2회차(SUGGEST_PROMPT_VERSION 재실행 시뮬레이션): fold 대상 링크는 **접힌 대상 slug**로 가 있어
+    // linked 대조에 안 걸리고 재상정 가드도 approved 원장은 안 본다 — 자동 승인까지 다시 내려온다.
+    expect((await ingestSuggestions(db, p.id, raw)).deposited).toBe(0);
+    expect(await db.select().from(classifyInbox)).toHaveLength(1); // 원장 행도 그대로 1
+  });
+
   it("같은 배치의 뒤 제안은 방금 만든 개념으로 접힌다(어휘 즉시 편입)", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
     const res = await ingestSuggestions(db, p.id, conceptRaw([

@@ -52,7 +52,22 @@ import type { Db } from "@/db/client";
 import { ENTITY_KIND_TABLES } from "@/classify/entity-kind-tables";
 import type { EntityKind } from "@/classify/entity-description";
 import { resolveNewConcepts, resolveNewBenchmarks } from "./concept-dedup";
+import type { ExistingConcept } from "./similar-concepts";
 import type { NoteProposal, SuggestOutput } from "./types";
+
+/** 활성 개념 어휘(active methods, slug 순) — **한 벌**이다. 인입 dedup 게이트(conceptChannel.dedup)와
+ *  자동 fold 대조(auto-approve.ts)가 같은 함수를 부른다: 두 층이 다른 어휘를 보면 "dedup이 놓친 것을
+ *  fold가 잡는다"는 3단 방어의 층위가 흐려지고, 필터 하나가 어긋나도 아무 테스트가 안 빨개진다.
+ *  집이 이 모듈인 이유는 순환 import다 — auto-approve.ts가 이 파일을 import하므로 반대는 못 둔다
+ *  (auto-approve는 이 심벌을 재수출해 소비처의 입구를 하나로 유지한다). */
+export async function loadActiveConcepts(db: Db): Promise<ExistingConcept[]> {
+  const rows = await db
+    .select({ slug: methods.slug, name: methods.name, aliases: methods.aliases })
+    .from(methods)
+    .where(eq(methods.status, "active"))
+    .orderBy(methods.slug);
+  return rows.map((m) => ({ slug: m.slug, name: m.name, aliases: m.aliases ?? [] }));
+}
 
 /** note_* 인박스 kind 4종 — 단일 원천(SSOT). 적립은 ingestSuggestions, 노출은 H-2a부터 갈린다:
  *  classify GET(4섹션)은 전량 제외 · status-data(nav 뱃지)는 note_area_suggest만 제외(link 3종은 포함)
@@ -206,11 +221,7 @@ const conceptChannel = {
   statusCol: methods.status,
   // 개념 dedup 게이트(§5f): 신규 제안을 기존 methods(active)와 보수적 대조해 false-new를 기존 링크로
   // 강등. prefix 접기 켬(개념 접미는 대개 표기 변형 — chain-of-thought-cot류. 근거는 concept-dedup.ts).
-  dedup: async (db, proposals) => {
-    const vocab = await db.select({ slug: methods.slug, name: methods.name, aliases: methods.aliases })
-      .from(methods).where(eq(methods.status, "active")).orderBy(methods.slug);
-    return resolveNewConcepts(proposals, vocab.map((m) => ({ slug: m.slug, name: m.name, aliases: m.aliases ?? [] })));
-  },
+  dedup: async (db, proposals) => resolveNewConcepts(proposals, await loadActiveConcepts(db)),
   autoApproveNew: true, // 개념 층 §2.1 — 이 채널만 3갈래 자동 승인
   notFoundError: "개념 없음(isNew 아님)",
   createFailedError: "개념 생성 실패",
