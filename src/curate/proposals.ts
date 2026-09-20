@@ -1,0 +1,221 @@
+/**
+ * 큐레이터 제안의 목록·적용·무시(개념 층 스펙 §3.2·§5 표 2행 · 코디네이터 판정 R1).
+ *
+ * 제안은 두 갈래로 들어온다: ① 손실이 커서 애초에 자동으로 하지 않는 **split·discard**(K3) ② 안전장치
+ * (사용자 흔적·cwc 쌍 — §3.2)가 **강등한 merge·rename**. 목록은 둘을 가르지 않고 `status='proposed'` 전부를
+ * 싣는다. 적용도 가르지 않는다 — **가드를 다시 걸지 않는다**: 안전장치가 물은 것은 "자동으로 해도 되나"였고,
+ * /status 카드에서 사람이 [적용]을 누른 것이 그 질문의 답이다.
+ *
+ * 목록의 `guard`(R15)는 T5가 강등 행 `evidence.guard`에 적은 값("user_touched"|"cwc_pair")이다 — /status 카드가
+ * "왜 자동이 아니었나"를 그 값으로 말한다. 어휘 밖·형상 어긋남은 null(엉뚱한 문구를 쓰지 않는다).
+ *
+ * 적용의 쓰기:
+ *   · merge → `mergeMethod(db, methodId, after.to)`(기존 프리미티브 그대로). **호출 전에** evidence를 만든다 —
+ *     계산 자체는 T5가 export한 `collectMergeEvidence`(`./apply`)를 부른다(**R11: 계산은 한 벌, 사본 금지** —
+ *     자동 적용과 사람 적용이 서로 다른 경계를 쓰면 되돌리기가 조용히 갈린다). 결과를 applied 행의
+ *     `evidence`(paperIds·sectionKeys·aliasesAdded)에 적어야 되돌리기(src/curate/revert.ts)가 그대로 열린다.
+ *     호출 뒤에는 from이 비어 무엇이 옮겨졌는지 알 수 없다. 그 함수는 null을 내지 않으므로 **to 부재·이미 병합된
+ *     to 판정은 이쪽**이 먼저 한다(409).
+ *   · rename → after.name·after.aliases를 개념에 적용.
+ *   · split → after.into 각각을 **새 개념**으로(origin 'auto' · created_by 'user' — 사람이 누른 결과다 ·
+ *     created_reason에 원장 id). paper_methods는 **update 이동**이라 source·quotes가 따라온다. 원 개념은
+ *     링크가 0이면 status 'discarded'(카탈로그에서 내린다 — merged가 아니다: 흡수처가 없다).
+ *   · discard → 링크 전량 삭제 + status 'discarded'.
+ *   · 넷 다 원장 행을 `status='applied' · actor='user'`로 굳히고 `before`를 **적용 시점의 실제 값**으로
+ *     덮어쓴다(제안 적립 시점의 before는 그 사이 사람이 고쳤으면 거짓이다 — 되돌리기가 그 거짓을 복원하면 안 된다).
+ *     actor가 user가 되는 것은 부작용이 아니라 계약이다 — 안전장치 `userTouched`(§3.2)가 이 행을 사람 흔적으로
+ *     읽어야 다음 회차 큐레이터가 이 개념을 자동 대상에서 뺀다.
+ * 새 개념 slug는 **지역 함수**다 — 이 리포의 slugify는 모듈마다 자기 규칙의 지역 함수고(harvest-cwc.ts:124 도크,
+ * wiki/slug.ts 머리주석이 재사용을 금한다), 충돌 사다리(base → base-2 → base-3)는 institutions/slug.ts 동형이다.
+ */
+import { and, desc, eq } from "drizzle-orm";
+import { methodRevisions, methods, paperMethods } from "@/db/schema";
+import type { Db } from "@/db/client";
+import { isUuid } from "@/app/api/authors/[id]/author-identity";
+import { mergeMethod } from "@/notes/merge-method";
+import { collectMergeEvidence } from "./apply"; // R11 — merge evidence 계산은 T5 소유, 여기선 부르기만 한다
+
+export type ProposalAction = "merge" | "rename" | "split" | "discard";
+/** 왜 자동이 아니었나(R15) — T5가 강등 행 evidence.guard에 적는다. split·discard는 애초에 자동이 아니라 null. */
+export type ProposalGuard = "user_touched" | "cwc_pair";
+
+export type ProposalRow = {
+  revisionId: string; methodId: string; methodName: string;
+  action: ProposalAction; reason: string | null; after: unknown;
+  guard: ProposalGuard | null; createdAt: Date;
+};
+export type ProposalResult = { ok: true } | { ok: false; error: string; status: 404 | 409 };
+
+export const PROPOSAL_NOT_FOUND = "해당 제안이 없습니다";
+export const NOT_PROPOSED_ERROR = "제안 상태인 행만 적용·무시할 수 있습니다";
+export const UNSUPPORTED_PROPOSAL_ERROR = "되돌리기 행은 적용 대상이 아닙니다";
+export const MERGE_TARGET_INVALID = "병합 대상이 없거나 병합할 수 없는 개념입니다";
+export const RENAME_NAME_MISSING = "적용할 이름이 없는 제안입니다";
+export const EMPTY_SPLIT_ERROR = "분리 내용이 비어 있어 적용할 수 없습니다";
+
+/** 강등 사유(R15) — evidence.guard가 어휘 안일 때만 싣는다. 배열·문자열·없는 키는 전부 null(카드가 엉뚱한 문구를 쓰지 않게). */
+const PROPOSAL_GUARDS: readonly ProposalGuard[] = ["user_touched", "cwc_pair"];
+function readGuard(evidence: unknown): ProposalGuard | null {
+  if (evidence == null || typeof evidence !== "object" || Array.isArray(evidence)) return null;
+  const g = (evidence as { guard?: unknown }).guard;
+  return PROPOSAL_GUARDS.includes(g as ProposalGuard) ? (g as ProposalGuard) : null;
+}
+
+export async function listProposals(db: Db): Promise<ProposalRow[]> {
+  const rows = await db
+    .select({
+      revisionId: methodRevisions.id, methodId: methodRevisions.methodId, methodName: methods.name,
+      action: methodRevisions.action, reason: methodRevisions.reason,
+      after: methodRevisions.after, evidence: methodRevisions.evidence, createdAt: methodRevisions.createdAt,
+    })
+    .from(methodRevisions)
+    .innerJoin(methods, eq(methods.id, methodRevisions.methodId))
+    .where(eq(methodRevisions.status, "proposed"))
+    .orderBy(desc(methodRevisions.createdAt));
+  // 'revert'는 proposed로 적립되지 않는다(되돌리기는 즉시 applied) — 어휘를 좁히는 캐스트 한 줄로 끝낸다.
+  // evidence는 ProposalRow에 그대로 싣지 않는다: 화면이 쓰는 것은 guard 한 칸이고, 나머지(paperIds…)는 카드의 몫이 아니다.
+  return rows.map(({ evidence, ...r }) => ({
+    ...r, action: r.action as ProposalAction, guard: readGuard(evidence),
+  }));
+}
+
+/** 제안 행 하나를 잠그고 상태를 확인한다 — 적용·무시가 같은 술어를 쓴다(화면과 서버가 같은 말을 한다). */
+async function loadProposal(tx: Db, revisionId: string) {
+  const [row] = await tx.select().from(methodRevisions).where(eq(methodRevisions.id, revisionId)).limit(1);
+  return row ?? null;
+}
+
+/** 개념 slug 규칙 — 지역 함수(머리주석). 규칙은 harvest-cwc.ts benchmarkSlug 동형(소문자·비영숫자→대시·양끝 정리). */
+function methodSlugBase(name: string): string {
+  const base = name.normalize("NFC").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return base === "" ? "concept" : base;
+}
+
+/** 충돌 사다리 base → base-2 → base-3 …(institutions/slug.ts pickInstitutionSlug 동형 — 점유 집합은 호출자가 넘긴다). */
+function pickMethodSlug(name: string, taken: ReadonlySet<string>): string {
+  const base = methodSlugBase(name);
+  if (!taken.has(base)) return base;
+  for (let n = 2; ; n++) {
+    const s = `${base}-${n}`;
+    if (!taken.has(s)) return s;
+  }
+}
+
+/** split 제안의 after(T5 소유 형상) — 이름이 빈 조각·paperIds 아닌 값은 버린다. */
+function parseSplitInto(after: unknown): { name: string; paperIds: string[] }[] {
+  const into = (after as { into?: unknown } | null)?.into;
+  if (!Array.isArray(into)) return [];
+  const out: { name: string; paperIds: string[] }[] = [];
+  for (const raw of into) {
+    const part = raw as { name?: unknown; paperIds?: unknown };
+    if (typeof part?.name !== "string" || part.name.trim() === "") continue;
+    const paperIds = Array.isArray(part.paperIds) ? part.paperIds.filter((x): x is string => typeof x === "string") : [];
+    out.push({ name: part.name.trim(), paperIds });
+  }
+  return out;
+}
+
+export async function applyProposal(db: Db, revisionId: string): Promise<ProposalResult> {
+  if (!isUuid(revisionId)) return { ok: false, status: 404, error: PROPOSAL_NOT_FOUND };
+  return db.transaction(async (tx): Promise<ProposalResult> => {
+    const row = await loadProposal(tx, revisionId);
+    if (!row) return { ok: false, status: 404, error: PROPOSAL_NOT_FOUND };
+    if (row.status !== "proposed") return { ok: false, status: 409, error: NOT_PROPOSED_ERROR };
+    // 안전장치(§3.2)를 **다시 걸지 않는다**(R1) — 그 질문의 답이 사람의 [적용] 클릭이다. 'revert'만 대상 밖.
+    if (row.action === "revert") return { ok: false, status: 409, error: UNSUPPORTED_PROPOSAL_ERROR };
+
+    const [target] = await tx.select().from(methods).where(eq(methods.id, row.methodId)).limit(1);
+    if (!target) return { ok: false, status: 404, error: PROPOSAL_NOT_FOUND }; // cascade라 정상 경로엔 없다
+
+    if (row.action === "merge") {
+      const to = (row.after as { to?: unknown } | null)?.to;
+      if (typeof to !== "string" || to === row.methodId) {
+        return { ok: false, status: 409, error: MERGE_TARGET_INVALID };
+      }
+      // collectMergeEvidence(T5)는 null을 내지 않는다 — 대상이 쓸 수 있는 개념인지는 여기서 먼저 가른다(D-T6-10).
+      const [toRow] = await tx.select().from(methods).where(eq(methods.id, to)).limit(1);
+      if (!toRow || toRow.status === "merged") return { ok: false, status: 409, error: MERGE_TARGET_INVALID };
+      // **호출 전에** — 뒤에는 from이 비어 무엇이 옮겨졌는지 알 수 없다. 계산은 T5의 한 벌을 그대로 쓴다(R11).
+      const evidence = await collectMergeEvidence(tx, row.methodId, to);
+      // 트랜잭션 안에서 부르면 savepoint다(기관 rebuild 선례) — mergeMethod는 자기 transaction을 연다.
+      const merged = await mergeMethod(tx, row.methodId, to);
+      if (!merged.ok) return { ok: false, status: 409, error: MERGE_TARGET_INVALID };
+      // R8 형상 + D-T6-9(값은 적용 시점의 실제 값). after의 toName도 여기서 굳힌다 — 제안 행의 toName은
+      // 적립 시점의 이름이라 그 사이 개명됐으면 거짓이고, T9 라벨이 그것을 읽는다.
+      await tx.update(methodRevisions)
+        .set({
+          status: "applied", actor: "user",
+          before: { fromName: target.name, fromSlug: target.slug, toName: toRow.name },
+          after: { to, toName: toRow.name },
+          evidence,
+        })
+        .where(eq(methodRevisions.id, row.id));
+      return { ok: true };
+    }
+
+    // merge 밖 세 갈래의 before — rename은 R8 형상 {name, aliases}, split·discard는 R8이 정한 형상이 없어
+    // {name, aliases, status}를 남긴다(되돌리기 대상이 아니라 읽는 곳도 없다). 값은 전부 **적용 시점**의 것이다.
+    const before = row.action === "rename"
+      ? { name: target.name, aliases: target.aliases ?? [] }
+      : { name: target.name, aliases: target.aliases ?? [], status: target.status };
+
+    if (row.action === "rename") {
+      const after = (row.after ?? {}) as { name?: unknown; aliases?: unknown };
+      if (typeof after.name !== "string" || after.name.trim() === "") {
+        return { ok: false, status: 409, error: RENAME_NAME_MISSING };
+      }
+      const aliases = Array.isArray(after.aliases) ? after.aliases.filter((a): a is string => typeof a === "string") : [];
+      await tx.update(methods).set({ name: after.name.trim(), aliases }).where(eq(methods.id, row.methodId));
+    } else if (row.action === "split") {
+      const into = parseSplitInto(row.after);
+      if (into.length === 0) return { ok: false, status: 409, error: EMPTY_SPLIT_ERROR };
+
+      // slug 점유는 트랜잭션 시작 시점의 전량 + 이번에 만든 것(사다리가 자기들끼리도 충돌하지 않게).
+      const taken = new Set((await tx.select({ slug: methods.slug }).from(methods)).map((m) => m.slug));
+      for (const part of into) {
+        const slug = pickMethodSlug(part.name, taken);
+        taken.add(slug);
+        const [created] = await tx.insert(methods).values({
+          name: part.name, slug, origin: "auto", status: "active", aliases: [],
+          createdBy: "user", createdReason: `분리 제안 적용 #${row.id}`,
+          // firstPaperId는 null — paperIds의 순서는 LLM이 준 순서라 "처음 나온 논문"이 아니다(없던 인과 금지).
+        }).returning({ id: methods.id });
+        if (!created) return { ok: false, status: 409, error: EMPTY_SPLIT_ERROR };
+
+        for (const paperId of part.paperIds) {
+          // update 이동 — source·quotes가 따라온다. 원 개념에 그 링크가 없으면 0행(건너뜀).
+          await tx.update(paperMethods).set({ methodId: created.id }).where(and(
+            eq(paperMethods.paperId, paperId), eq(paperMethods.methodId, row.methodId),
+          ));
+        }
+      }
+      const left = await tx.select({ paperId: paperMethods.paperId }).from(paperMethods)
+        .where(eq(paperMethods.methodId, row.methodId));
+      if (left.length === 0) {
+        // 흡수처가 없으니 merged가 아니라 discarded다(§3.2 — 카탈로그에서 내린다).
+        await tx.update(methods).set({ status: "discarded" }).where(eq(methods.id, row.methodId));
+      }
+    } else {
+      await tx.delete(paperMethods).where(eq(paperMethods.methodId, row.methodId));
+      await tx.update(methods).set({ status: "discarded" }).where(eq(methods.id, row.methodId));
+    }
+
+    // actor='user'는 계약이다 — userTouched(§3.2)가 이 행을 사람 흔적으로 읽는다(머리주석).
+    await tx.update(methodRevisions)
+      .set({ status: "applied", actor: "user", before })
+      .where(eq(methodRevisions.id, row.id));
+    return { ok: true };
+  });
+}
+
+export async function dismissProposal(db: Db, revisionId: string): Promise<ProposalResult> {
+  if (!isUuid(revisionId)) return { ok: false, status: 404, error: PROPOSAL_NOT_FOUND };
+  return db.transaction(async (tx): Promise<ProposalResult> => {
+    const row = await loadProposal(tx, revisionId);
+    if (!row) return { ok: false, status: 404, error: PROPOSAL_NOT_FOUND };
+    if (row.status !== "proposed") return { ok: false, status: 409, error: NOT_PROPOSED_ERROR };
+    // action을 가리지 않는다 — 강등된 merge·rename 제안도 치울 수 있어야 /status가 비워진다(머리주석).
+    await tx.update(methodRevisions).set({ status: "dismissed" }).where(eq(methodRevisions.id, row.id));
+    return { ok: true };
+  });
+}
