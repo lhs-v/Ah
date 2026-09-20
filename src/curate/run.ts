@@ -18,7 +18,7 @@ import { embedModelName } from "@/embeddings/model";
 import { refreshMethodEmbedding } from "./embed";
 import { collectCandidates, pairVerdictKey, type CurateCandidates } from "./candidates";
 import { buildCuratePrompt } from "./prompt";
-import { parseCurateOutput } from "./parse";
+import { parseCurateOutput, type CurateParse } from "./parse";
 import { applyCurateDecision } from "./apply";
 
 /** 그대로 job_runs.summary가 된다(호출부 recordRun) — 소비자는 /status 이력의 summarizeRun. */
@@ -26,10 +26,19 @@ export type CurateRunSummary = {
   /** 이 회차가 LLM에 보낸 후보 수(세 묶음 합계 — 쌍은 1건이 1). 0이면 called=false. */
   candidates: number;
   called: boolean;
-  /** 실제로 나간 LLM 호출 수 = **비어 있지 않은 묶음 수**(0~3). `called`는 이 값이 0보다 큰가이다.
+  /** 실제로 나간 LLM 호출 수 = **비어 있지 않은 묶음 수**(0~3).
    *  둘을 함께 싣는 이유: 후보 수만으로는 "한 묶음이 30을 채웠나, 세 묶음이 10씩 나눠 가졌나"를
-   *  이력에서 못 읽는데, 그 차이가 곧 다음 주에 무엇이 굶는가다. */
+   *  이력에서 못 읽는데, 그 차이가 곧 다음 주에 무엇이 굶는가다.
+   *
+   *  ⚠ `called === (calls > 0)`은 **이 함수의 요약 경로에서만** 참인 불변식이다. 한도로 막힌 회차는
+   *  러너(scripts/note-run.ts drainCurate)가 `{called: true, calls: 0}`을 직접 쌓는다 — 부르다 막힌
+   *  것이지 안 부른 게 아니고(그 구분이 `called`의 존재 이유다), 몇 번째 묶음에서 벽을 만났는지는
+   *  예외에 실려 오지 않아 0으로 닫는다(`candidates: 0`과 같은 규율). */
   calls: number;
+  /** 출력을 **못 읽은** 묶음 수(파서 `unreadable`). 그 묶음은 노출 도장도 "다르다" 기억도 남기지
+   *  않으므로 다음 회차가 같은 후보를 그대로 다시 본다 — 이 값이 계속 0이 아니면 공급자·프롬프트
+   *  쪽을 의심하라는 신호다(빈 답과는 다른 사실이다 — parse.ts 머리주석). */
+  unreadable: number;
   merged: number;
   renamed: number;
   proposed: number;
@@ -103,7 +112,9 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
   const n = candidates.fresh.length + candidates.single.length + candidates.pairs.length;
 
   // ③ 후보 0이면 호출하지 않는다(§3.1 — 시계가 아니라 일감이 호출 수를 정한다).
-  if (n === 0) return { candidates: 0, called: false, calls: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0 };
+  if (n === 0) {
+    return { candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0 };
+  }
 
   // ④ 묶음마다 프롬프트 1장·호출 1회. 순서는 pairs → fresh → single(머리주석) — 쌍이 가장 수확이
   //    크고, 앞 호출이 병합한 개념이 뒤 호출 카드에 남아 있어도 적용 층이 거절한다(merge는 mergeMethod,
@@ -114,22 +125,28 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
     { fresh: [], single: candidates.single, pairs: [] },
   ].filter((b) => b.fresh.length + b.single.length + b.pairs.length > 0);
 
-  const total = { calls: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0 };
+  const total = { calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0 };
   for (const bucket of buckets) {
     // 판정 → 파싱(미지 id·자기 병합·순환 드롭) → 적용(merge·rename 자동, split·discard는 제안).
     // 문지기 집합은 **그 호출의 묶음**만 안다 — 다른 묶음의 id를 이 호출이 건드리면 그것은 환각이다.
     const raw = await deps.callLlm(buildCuratePrompt(bucket));
-    const decision = parseCurateOutput(raw, knownIdsOf(bucket), knownPaperIdsOf(bucket));
+    const parsed = parseCurateOutput(raw, knownIdsOf(bucket), knownPaperIdsOf(bucket));
     total.calls++;
+
+    // 못 읽은 출력은 **묻지 못한 묶음**이다(수정 라운드 1 C) — 도장도 기억도 남기지 않고 넘어간다.
+    // 빈 답과 갈라야 하는 이유: 도장을 찍으면 그 개념들이 다음 회차 fresh 앞줄에서 사라지고, 쌍이면
+    // "다르다"가 박제돼 이름·정의가 바뀔 때까지 영영 안 돌아온다. 둘 다 LLM이 아무 말도 못 한
+    // 회차의 결론으로 삼기엔 너무 무겁다. 적용도 건너뛴다(결정이 비어 있어 어차피 무동작이다).
+    if (parsed.unreadable) { total.unreadable++; continue; }
 
     // 카드에 선 개념은 **호출이 성공한 순간** 노출로 친다(적용 결과와 무관하다 — 카드에 실렸다는
     // 사실 자체가 fresh·single의 좌표다). 적용이 터져도 이 도장은 남아야 같은 개념이 다음 회차의
     // 앞줄을 다시 차지하지 않는다.
     await markCurated(db, Array.from(knownIdsOf(bucket)));
-    // 쌍 묶음이면 "다르다"를 기억한다 — 이 호출의 결정에서 merge에 안 걸린 쌍이 대상이다(0050).
-    if (bucket.pairs.length > 0) await rememberDistinctPairs(db, bucket.pairs, decision);
+    // 쌍 묶음이면 "다르다"를 기억한다 — 이 호출에서 병합 얘기가 **한 번도 안 나온** 쌍이 대상이다(0050).
+    if (bucket.pairs.length > 0) await rememberDistinctPairs(db, bucket.pairs, parsed);
 
-    const report = await applyCurateDecision(db, decision);
+    const report = await applyCurateDecision(db, parsed.decision);
     total.merged += report.merged;
     total.renamed += report.renamed;
     total.proposed += report.proposed;
@@ -148,10 +165,15 @@ async function markCurated(db: Db, ids: string[]): Promise<void> {
 }
 
 /**
- * 쌍 호출의 결정에서 **merge에 안 걸린** 쌍을 distinct로 적는다(0050).
+ * 쌍 호출에서 **병합 얘기가 한 번도 안 나온** 쌍을 distinct로 적는다(0050).
  *
- * 방향은 무관하다 — LLM이 a→b로 냈든 b→a로 냈든 "그 둘은 같은 것"이라는 답이므로 기억할 "다르다"가
- * 아니다. 판정 기준을 **적용 리포트가 아니라 결정**으로 삼는 이유: 안전장치로 제안에 그친 병합도
+ * 억제 집합은 `decision.merge` ∪ `droppedMergePairs`다(수정 라운드 1 M1). 파서가 버린 쌍까지 보는
+ * 이유: 순환(A→B ∧ B→A)은 LLM이 둘을 **같다고** 말한 것이고 방향만 애매했을 뿐인데, 살아남은
+ * 결정만 보면 "병합 제안 없음"으로 읽혀 그 쌍이 distinct로 박제된다(그리고 이름·정의가 바뀔
+ * 때까지 다시 안 올라온다 — 되돌릴 화면도 없다). 애매하면 기억하지 않는 쪽이 옳다.
+ *
+ * 방향은 무관하다 — a→b든 b→a든 "그 둘은 같은 것"이라는 답이다(정규화는 pairVerdictKey 한 벌).
+ * 판정 기준을 **적용 리포트가 아니라 결정**으로 삼는 이유도 같다: 안전장치로 제안에 그친 병합도
  * "다르다"는 아니다(사람이 누르면 합쳐진다). 그런 쌍은 already_proposed가 재상정을 억제한다.
  *
  * 해시는 **지금** method_embeddings에 있는 값이다(회차 ①이 이미 최신화했다). 벡터 행이 없는 개념은
@@ -160,9 +182,11 @@ async function markCurated(db: Db, ids: string[]): Promise<void> {
 async function rememberDistinctPairs(
   db: Db,
   pairs: CurateCandidates["pairs"],
-  decision: { merge: { from: string; to: string }[] },
+  parsed: Pick<CurateParse, "decision" | "droppedMergePairs">,
 ): Promise<void> {
-  const mergedPairs = new Set(decision.merge.map((m) => pairVerdictKey(m.from, m.to).join("|")));
+  const mergedPairs = new Set(
+    [...parsed.decision.merge, ...parsed.droppedMergePairs].map((m) => pairVerdictKey(m.from, m.to).join("|")),
+  );
   const ids = Array.from(new Set(pairs.flatMap((p) => [p.a.id, p.b.id])));
   const hashById = new Map((await db
     .select({ methodId: methodEmbeddings.methodId, textHash: methodEmbeddings.textHash })

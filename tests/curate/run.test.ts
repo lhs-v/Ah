@@ -10,7 +10,7 @@ import { createTestDb, type TestDb } from "../helpers/db";
 import { curatePairVerdicts, jobRuns, methods, methodEmbeddings } from "@/db/schema";
 import { collectCandidates, type CurateCandidates, type CandidateConcept } from "@/curate/candidates";
 import { buildCuratePrompt } from "@/curate/prompt";
-import { parseCurateOutput, type CurateDecision } from "@/curate/parse";
+import { parseCurateOutput, type CurateDecision, type CurateParse } from "@/curate/parse";
 import { applyCurateDecision } from "@/curate/apply";
 import { runCurate } from "@/curate/run";
 
@@ -29,6 +29,9 @@ vi.mock("@/curate/apply", async (orig) => ({
 
 const EMPTY: CurateCandidates = { fresh: [], single: [], pairs: [] };
 const NO_DECISION: CurateDecision = { merge: [], rename: [], split: [], discard: [] };
+/** 정상 빈 답(읽었고 할 일이 없다) — 못 읽은 출력(unreadable=true)과 하류 행동이 다르다. */
+const READ_EMPTY: CurateParse = { decision: NO_DECISION, unreadable: false, droppedMergePairs: [] };
+const UNREADABLE: CurateParse = { decision: NO_DECISION, unreadable: true, droppedMergePairs: [] };
 const concept = (id: string, slug: string, papers: { id: string; title: string | null }[] = []): CandidateConcept =>
   ({ id, slug, name: slug, origin: "auto", paperCount: 1, definition: null, papers });
 const mid = (n: number) => `${n.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`;
@@ -44,7 +47,7 @@ beforeEach(() => {
   // `mock.calls[0]`·toHaveBeenCalledOnce가 앞 it의 호출을 같이 센다. 회차 단위로 비우고 시작한다.
   vi.clearAllMocks();
   vi.mocked(collectCandidates).mockResolvedValue(EMPTY);
-  vi.mocked(parseCurateOutput).mockReturnValue(NO_DECISION);
+  vi.mocked(parseCurateOutput).mockReturnValue(READ_EMPTY);
   vi.mocked(applyCurateDecision).mockResolvedValue({ merged: 0, renamed: 0, proposed: 0, skipped: [] });
 });
 
@@ -53,7 +56,7 @@ describe("runCurate — 후보 0이면 호출하지 않는다(§3.1 일감이 �
     const db = await createTestDb();
     const d = deps();
     expect(await runCurate(db, d)).toEqual({
-      candidates: 0, called: false, calls: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0,
+      candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0,
     });
     expect(d.callLlm).not.toHaveBeenCalled();
   });
@@ -131,7 +134,7 @@ describe("runCurate — 묶음마다 호출 1회(pairs → fresh → single)", (
       .mockResolvedValueOnce({ merged: 0, renamed: 2, proposed: 1, skipped: [] })
       .mockResolvedValueOnce({ merged: 0, renamed: 0, proposed: 3, skipped: [{ id: mid(2), why: "not_active" }] });
     expect(await runCurate(db, deps())).toEqual({
-      candidates: 3, called: true, calls: 3, merged: 1, renamed: 2, proposed: 4, skipped: 2,
+      candidates: 3, called: true, calls: 3, unreadable: 0, merged: 1, renamed: 2, proposed: 4, skipped: 2,
     });
   });
 
@@ -179,6 +182,76 @@ describe("runCurate — 카드에 실린 개념은 curated_at을 받는다", () 
  * "다르다" 기억(0050) — 쌍 호출의 결정에서 merge(어느 방향이든)에 안 걸린 쌍은 distinct로 남는다.
  * 이게 없으면 그 쌍이 매주 같은 유사도로 되돌아와 묶음 상한을 먹는다(09-20 실측: 쌍 4건 전부).
  */
+/**
+ * 수정 라운드 1 C — 못 읽은 출력은 **묻지 못한 묶음**이다. 도장을 찍으면 그 개념들이 다음 회차
+ * fresh 앞줄에서 사라지고, 쌍이면 "다르다"가 박제돼 이름·정의가 바뀔 때까지 영영 안 돌아온다.
+ */
+describe("runCurate — 못 읽은 출력은 도장도 기억도 남기지 않는다", () => {
+  const pairOnly: CurateCandidates = {
+    ...EMPTY,
+    pairs: [{ a: concept(mid(1), "a-one"), b: concept(mid(2), "b-two"), sim: 0.95 }],
+  };
+  async function seedTwo(db: TestDb) {
+    await db.insert(methods).values([
+      { id: mid(1), name: "A", slug: "a-one" }, { id: mid(2), name: "B", slug: "b-two" },
+    ]);
+  }
+
+  it("깨진 출력: verdict 0행 · curated_at null · 적용도 안 부른다 · 요약 unreadable 1", async () => {
+    const db = await createTestDb();
+    await seedTwo(db);
+    vi.mocked(collectCandidates).mockResolvedValue(pairOnly);
+    vi.mocked(parseCurateOutput).mockReturnValue(UNREADABLE);
+
+    const summary = await runCurate(db, deps("모르겠다"));
+
+    expect(summary).toMatchObject({ called: true, calls: 1, unreadable: 1 });
+    expect(await db.select().from(curatePairVerdicts)).toEqual([]);
+    const rows = await db.select({ curatedAt: methods.curatedAt }).from(methods);
+    expect(rows.map((r) => r.curatedAt)).toEqual([null, null]);
+    expect(applyCurateDecision).not.toHaveBeenCalled();
+  });
+
+  it("정상 빈 답({}): 같은 무동작이지만 기억과 도장은 남는다 — 두 사실을 가르는 자리다", async () => {
+    const db = await createTestDb();
+    await seedTwo(db);
+    vi.mocked(collectCandidates).mockResolvedValue(pairOnly);
+    // 목 기본값(READ_EMPTY)이 곧 "읽었고 할 일이 없다"이다.
+
+    const summary = await runCurate(db, deps("{}"));
+
+    expect(summary).toMatchObject({ called: true, calls: 1, unreadable: 0 });
+    expect((await db.select().from(curatePairVerdicts)).map((r) => [r.aId, r.bId])).toEqual([[mid(1), mid(2)]]);
+    const rows = await db.select({ curatedAt: methods.curatedAt }).from(methods);
+    expect(rows.every((r) => r.curatedAt instanceof Date)).toBe(true);
+    expect(applyCurateDecision).toHaveBeenCalledOnce();
+  });
+
+  it("둘째 묶음이 터져도 첫째 묶음의 도장은 남는다 — 회차가 통째로 되감기지 않는다", async () => {
+    const db = await createTestDb();
+    await db.insert(methods).values([
+      { id: mid(1), name: "A", slug: "a-one" }, { id: mid(2), name: "B", slug: "b-two" },
+      { id: mid(3), name: "F", slug: "fresh-one" },
+    ]);
+    vi.mocked(collectCandidates).mockResolvedValue({ ...pairOnly, fresh: [concept(mid(3), "fresh-one")] });
+    const d = {
+      embed: vi.fn(async (_t: string) => [1, 0, 0]),
+      // 쌍 호출은 답하고, fresh 호출에서 공급자가 죽는다(한도·네트워크).
+      callLlm: vi.fn(async (_prompt: string): Promise<string> => { throw new Error("공급자 죽음"); }),
+    };
+    d.callLlm.mockImplementationOnce(async () => "{}");
+
+    await expect(runCurate(db, d)).rejects.toThrow("공급자 죽음");
+
+    const at = new Map((await db.select({ id: methods.id, curatedAt: methods.curatedAt }).from(methods))
+      .map((r) => [r.id, r.curatedAt]));
+    expect(at.get(mid(1))).toBeInstanceOf(Date); // 쌍 묶음은 끝났다
+    expect(at.get(mid(2))).toBeInstanceOf(Date);
+    expect(at.get(mid(3))).toBeNull();           // fresh 묶음은 물어보지도 못했다
+    expect(await db.select().from(curatePairVerdicts)).toHaveLength(1);
+  });
+});
+
 describe("runCurate — 쌍 호출 뒤 다르다를 기억한다", () => {
   const pairFixture: CurateCandidates = {
     ...EMPTY,
@@ -200,7 +273,8 @@ describe("runCurate — 쌍 호출 뒤 다르다를 기억한다", () => {
     vi.mocked(collectCandidates).mockResolvedValue(pairFixture);
     // 첫 쌍은 b → a 방향으로 병합됐다(카드 표기 순서의 반대) — 그래도 "걸린 쌍"이다.
     vi.mocked(parseCurateOutput).mockReturnValue({
-      merge: [{ from: mid(2), to: mid(1), reason: "같은 것의 약어" }], rename: [], split: [], discard: [],
+      decision: { merge: [{ from: mid(2), to: mid(1), reason: "같은 것의 약어" }], rename: [], split: [], discard: [] },
+      unreadable: false, droppedMergePairs: [],
     });
 
     await runCurate(db, deps());
@@ -226,6 +300,26 @@ describe("runCurate — 쌍 호출 뒤 다르다를 기억한다", () => {
     expect(rows).toHaveLength(2); // 두 쌍 모두 distinct — 중복 행이 아니라 갱신이다
     const updated = rows.find((r) => r.aId === mid(3))!;
     expect(updated.textHashA).not.toBe("옛-해시");
+  });
+
+  /**
+   * 수정 라운드 1 M1 — 순환(A→B ∧ B→A)은 파서가 **둘 다** 버리므로 decision.merge가 비지만, LLM은
+   * 그 둘을 같다고 말한 것이다. droppedMergePairs를 안 보면 그 쌍이 distinct로 박제된다.
+   */
+  it("파서가 버린 merge 쌍(순환 등)도 '다르다'가 아니다 — 기억하지 않는다", async () => {
+    const db = await createTestDb();
+    await seedPairs(db);
+    vi.mocked(collectCandidates).mockResolvedValue(pairFixture);
+    vi.mocked(parseCurateOutput).mockReturnValue({
+      decision: NO_DECISION, // 순환이라 살아남은 결정이 없다
+      unreadable: false,
+      droppedMergePairs: [{ from: mid(1), to: mid(2) }, { from: mid(2), to: mid(1) }],
+    });
+
+    await runCurate(db, deps());
+
+    // 둘째 쌍(mid3·mid4)만 남는다 — 첫째 쌍은 "애매했을 뿐 같다고 말한" 쌍이라 다음 회차에 다시 묻는다.
+    expect((await db.select().from(curatePairVerdicts)).map((r) => [r.aId, r.bId])).toEqual([[mid(3), mid(4)]]);
   });
 
   it("쌍 묶음이 비어 있으면 아무것도 기억하지 않는다(fresh·single 호출은 쌍을 모른다)", async () => {

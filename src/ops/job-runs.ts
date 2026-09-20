@@ -204,6 +204,9 @@ export function summarizeRun(summary: Record<string, unknown>): string {
     // 라벨이 "보류"였던 것이 최종 리뷰 m6에서 갈렸다: 안전장치에 걸린 강등분은 바로 위 `제안`이 이미
     // 세고, 이 칸이 세는 것은 **이번 회차가 손대지 않은** 항목(회차 중복·개념 부재·mergeMethod 거절)이다.
     if ((curate.skipped ?? 0) > 0) parts.push(`건너뜀 ${curate.skipped}`); // 중복·부재·실패
+    // 출력을 못 읽은 묶음(수정 라운드 1 C) — 그 묶음은 노출 도장도 "다르다" 기억도 안 남기므로
+    // 다음 회차가 같은 후보를 그대로 다시 본다. 0이 아닌 회차가 이어지면 공급자·프롬프트를 의심하라.
+    if ((curate.unreadable ?? 0) > 0) parts.push(`출력 못 읽음 ${curate.unreadable}`);
   }
   const pick = (key: SummarizableKey, label: string) => {
     const v = summary[key];

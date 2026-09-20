@@ -290,13 +290,16 @@ describe("summarizeRun", () => {
   // 큐레이션 회차(개념 층 §3.1) — 생산자는 데몬 drainCurate의 runCurate 반환(CurateRunSummary).
   // 키 확장은 의식적 계약 변경이라 이 트립와이어를 같은 커밋에서 세운다(V 큐와 같은 규율).
   it("curate 회차는 후보·병합·개명·제안·건너뜀이 남는다(CurateRunSummary)", () => {
-    expect(summarizeRun({ candidates: 7, called: true, calls: 3, merged: 2, renamed: 1, proposed: 1, skipped: 3 } satisfies CurateRunSummary))
+    expect(summarizeRun({ candidates: 7, called: true, calls: 3, unreadable: 0, merged: 2, renamed: 1, proposed: 1, skipped: 3 } satisfies CurateRunSummary))
       .toBe("큐레이션 후보 7 · 호출 3 · 병합 2 · 개명 1 · 제안 1 · 건너뜀 3");
+    // 못 읽은 묶음은 별도 칸이다 — "부르고 빈손"과 "불렀는데 답을 못 읽음"은 다른 사실이다.
+    expect(summarizeRun({ candidates: 7, called: true, calls: 3, unreadable: 1, merged: 0, renamed: 0, proposed: 0, skipped: 0 } satisfies CurateRunSummary))
+      .toBe("큐레이션 후보 7 · 호출 3 · 출력 못 읽음 1");
     // 0050 이전 행에는 calls 키가 없다 — 옛 이력 줄이 한 글자도 바뀌면 안 된다(summary는 DB jsonb다).
     expect(summarizeRun({ candidates: 7, called: true, merged: 2, renamed: 1, proposed: 1, skipped: 3 }))
       .toBe("큐레이션 후보 7 · 병합 2 · 개명 1 · 제안 1 · 건너뜀 3");
     // 후보가 없어 호출조차 안 한 회차도 '완료'로 뭉개지지 않는다 — 안 부른 것과 부르고 빈손인 것은 다르다.
-    expect(summarizeRun({ candidates: 0, called: false, calls: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0 } satisfies CurateRunSummary))
+    expect(summarizeRun({ candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0 } satisfies CurateRunSummary))
       .toBe("큐레이션 후보 0 · 호출 없음");
   });
 

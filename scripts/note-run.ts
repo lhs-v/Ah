@@ -533,7 +533,7 @@ async function drainCurate(db: Db): Promise<void> {
       // 공급자 칸은 blocked 회차에도 싣는다(노트·배치와 같은 규율) — 막히기 전에 어느 공급자를
       // 몇 번 불렀는지가 빠지면 "한도가 왜 지금 났나"를 이력만 보고는 못 읽는다.
       // calls도 0으로 닫는다 — 몇 번째 묶음에서 벽을 만났는지는 예외에 실려 오지 않는다(candidates와 같은 규율).
-      const tally: CurateRunSummary = { candidates: 0, called: true, calls: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0 };
+      const tally: CurateRunSummary = { candidates: 0, called: true, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0 };
       if (limit) throw await blockLimit(db, limit, { ...tally, ...llmCounters });
       throw e;
     }

@@ -22,6 +22,19 @@
 //     줄면 그 split 전체가 사라진다(코디네이터 R3의 "into가 전부 비면 드롭"의 일반형).
 // 폐기된 항목은 **자리를 먹지 않는다** — 근거 없어 버려질 항목이 상한 칸을 먹으면 멀쩡한 항목이 대신
 // 잘린다는 notes/types.ts capNewProposals의 판단과 같다.
+//
+// ── 반환이 결정 하나가 아닌 이유(수정 라운드 1) ──
+// 구 계약은 "못 읽은 출력도 빈 결정"이었다. 하류가 둘 다 아무것도 안 하니 같다고 본 것인데, 묶음별
+// 호출이 들어오면서 **같지 않게** 됐다: 회차는 못 읽은 묶음에도 `curated_at` 도장을 찍고(그 개념들이
+// 다음 회차 앞줄에서 사라진다) 쌍 묶음이면 "다르다"까지 기억한다(그 쌍이 영영 안 돌아온다). 둘 다
+// LLM이 아무 답도 못 준 회차의 결론으로 삼기엔 너무 무겁다. 그래서 `unreadable`을 따로 낸다 —
+// 판정은 여기서 하고, 무엇을 건너뛸지는 호출자(T7 runCurate)가 정한다.
+//
+// `droppedMergePairs`는 **부산물**이다(수정 라운드 1 M1). "다르다" 기억이 `decision.merge`만 보면,
+// 순환(A→B ∧ B→A)처럼 파서가 **둘 다 버린** 쌍이 "병합 제안이 없었다"로 읽혀 distinct로 박제된다 —
+// LLM은 그 둘을 같다고 말했는데 그 답이 애매했을 뿐이다. 그래서 파서가 본 merge 쌍 중 살아남지
+// 못한 것을 함께 내보내고, 호출자가 그 쌍들도 기억에서 뺀다. 자기 병합·미지 id 항목도 그대로
+// 실리지만 후보 쌍과 절대 같아지지 않아(쌍의 두 id는 서로 다르고 둘 다 후보다) 무해하다.
 import { extractJson } from "@/notes/types";
 
 export type CurateDecision = {
@@ -31,27 +44,43 @@ export type CurateDecision = {
   discard: { id: string; reason: string }[];
 };
 
+/**
+ * 파서의 반환 — 결정 + 회차가 알아야 할 두 사실(위 머리주석).
+ * `unreadable`은 "JSON을 못 뽑았거나 최상위가 객체가 아니다"이지 "배열이 다 비었다"가 아니다:
+ * `{}`나 네 배열이 전부 빈 출력은 **정상 답**(CURATE_EMPTY_RULE이 그러라고 시킨 답)이고 unreadable=false다.
+ */
+export type CurateParse = {
+  decision: CurateDecision;
+  unreadable: boolean;
+  /** 파서가 본 merge 쌍 중 `decision.merge`에 **못 들어간** 것(순환·자기·미지 id·회차 중복·근거 없음). */
+  droppedMergePairs: { from: string; to: string }[];
+};
+
 const empty = (): CurateDecision => ({ merge: [], rename: [], split: [], discard: [] });
+/** 못 읽은 출력 — 결정은 비었지만 "할 일 없음"이 아니다(호출자가 도장·기억을 건너뛴다). */
+const unreadable = (): CurateParse => ({ decision: empty(), unreadable: true, droppedMergePairs: [] });
 
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const strArr = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim()) : [];
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
-export function parseCurateOutput(raw: string, knownIds: Set<string>, knownPaperIds: Set<string>): CurateDecision {
+export function parseCurateOutput(raw: string, knownIds: Set<string>, knownPaperIds: Set<string>): CurateParse {
   let j: { merge?: unknown; rename?: unknown; split?: unknown; discard?: unknown };
   try {
     j = extractJson(raw) as typeof j;
   } catch {
-    return empty(); // 진짜 깨진 출력 — 이번 회차는 할 일이 없다(러너가 후보 수로 이상을 본다)
+    return unreadable(); // 진짜 깨진 출력 — 이 묶음은 **묻지 못한 것**이다(빈 답이 아니다)
   }
-  if (j == null || typeof j !== "object" || Array.isArray(j)) return empty();
+  if (j == null || typeof j !== "object" || Array.isArray(j)) return unreadable();
 
-  // 1) 항목별 검증(merge)
+  // 1) 항목별 검증(merge). 검증 전의 쌍도 함께 적어 둔다 — 버려진 쌍은 "다르다"가 아니다(M1).
+  const seenPairs: { from: string; to: string }[] = [];
   const merges: CurateDecision["merge"] = [];
   for (const it of arr(j.merge)) {
     const o = it as { from?: unknown; to?: unknown; reason?: unknown } | null;
     const from = str(o?.from), to = str(o?.to), reason = str(o?.reason);
+    if (from !== "" && to !== "") seenPairs.push({ from, to });
     if (!knownIds.has(from) || !knownIds.has(to) || from === to || reason === "") continue;
     merges.push({ from, to, reason });
   }
@@ -101,5 +130,16 @@ export function parseCurateOutput(raw: string, knownIds: Set<string>, knownPaper
     if (take(id)) d.discard.push({ id, reason });
   }
 
-  return d;
+  // 살아남지 못한 merge 쌍 — 같은 쌍이 여러 번 나왔어도 한 번만 싣는다(소비자는 집합으로 쓴다).
+  const kept = new Set(d.merge.map((m) => `${m.from}>${m.to}`));
+  const droppedMergePairs: CurateParse["droppedMergePairs"] = [];
+  const seenKeys = new Set<string>();
+  for (const p of seenPairs) {
+    const key = `${p.from}>${p.to}`;
+    if (kept.has(key) || seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    droppedMergePairs.push(p);
+  }
+
+  return { decision: d, unreadable: false, droppedMergePairs };
 }

@@ -2,9 +2,11 @@
  * 큐레이터 파서(개념 층 스펙 §3.2) — **던지지 않는 빈손**(verify/institution parse 관례).
  * 이 파서가 카탈로그를 바꾸는 동작의 유일한 문지기라, 드롭 규칙을 한 표에 핀한다.
  *
- * 빈손이 null이 아니라 빈 결정인 이유: 반환형이 CurateDecision(비-nullable)이고, 호출부(T7 runCurate)가
- * 바라는 것은 "이번 회차에 적용할 동작 목록"이다 — 못 읽은 출력과 할 일 없는 출력은 하류에서 같은
- * 행동(아무것도 안 함)으로 수렴한다. 구분이 필요한 것은 집계뿐이고 그건 러너가 후보 수로 센다.
+ * 빈손이 null이 아니라 빈 결정인 이유: 호출부(T7 runCurate)가 바라는 것은 "이번 회차에 적용할 동작
+ * 목록"이고, 없으면 빈 목록이 그 답이다. 다만 **못 읽은 출력과 할 일 없는 출력은 하류가 다르게
+ * 행동한다**(수정 라운드 1 C): 묶음별 호출이 되면서 회차가 못 읽은 묶음에도 curated_at 도장을 찍고
+ * 쌍이면 "다르다"까지 기억했는데, 둘 다 아무 답도 못 받은 회차의 결론으로 삼기엔 너무 무겁다.
+ * 그래서 반환은 `{ decision, unreadable, droppedMergePairs }`이고, 이 파일은 그 세 칸을 다 핀한다.
  */
 import { describe, it, expect } from "vitest";
 import { parseCurateOutput, type CurateDecision } from "@/curate/parse";
@@ -20,7 +22,10 @@ const P1 = "aaaa1111-1111-1111-1111-111111111111";
 const P2 = "aaaa2222-2222-2222-2222-222222222222";
 const knownPapers = new Set([P1, P2]);
 const EMPTY: CurateDecision = { merge: [], rename: [], split: [], discard: [] };
-const parse = (raw: string) => parseCurateOutput(raw, known, knownPapers);
+/** 결정만 보는 단축 — 드롭 규칙 표는 이 축으로 읽는다. */
+const parse = (raw: string) => parseCurateOutput(raw, known, knownPapers).decision;
+/** 세 칸 전부 — unreadable·droppedMergePairs를 보는 자리. */
+const parseFull = (raw: string) => parseCurateOutput(raw, known, knownPapers);
 
 describe("parseCurateOutput", () => {
   it("정상 4동작 — 코드펜스·앞뒤 잡담을 벗기고 읽는다(extractJson 재사용)", () => {
@@ -102,6 +107,48 @@ describe("parseCurateOutput", () => {
     expect(parse("[1, 2]")).toEqual(EMPTY);
     expect(parse(JSON.stringify({ merge: "없음", rename: null }))).toEqual(EMPTY);
     expect(parse("")).toEqual(EMPTY);
+  });
+
+  /**
+   * 수정 라운드 1 C — **못 읽음과 빈 답은 다른 사실이다.** 하류(T7)가 못 읽은 묶음에는 노출 도장도
+   * "다르다" 기억도 남기지 않으므로, 이 판정이 틀리면 개념이 조용히 굶거나 쌍이 영영 박제된다.
+   */
+  it("unreadable: JSON을 못 뽑았거나 최상위가 객체가 아닐 때만 — 빈 배열은 **정상 답**이다", () => {
+    for (const raw of ["모르겠다", "", "[1, 2]", "```json\n[]\n```"]) {
+      expect(parseFull(raw).unreadable, raw).toBe(true);
+    }
+    // 규칙이 "빈 배열이 정상 답"(CURATE_EMPTY_RULE)이라 이쪽은 성공한 호출이다.
+    for (const raw of ["{}", JSON.stringify(EMPTY), JSON.stringify({ merge: "없음", rename: null })]) {
+      expect(parseFull(raw).unreadable, raw).toBe(false);
+    }
+  });
+
+  /**
+   * 수정 라운드 1 M1 — 파서가 **버린** merge 쌍도 "다르다"가 아니다. 순환(A→B ∧ B→A)은 LLM이 둘을
+   * 같다고 말한 것이고 다만 방향이 애매했을 뿐인데, `decision.merge`만 보면 "병합 제안 없음"으로
+   * 읽혀 그 쌍이 distinct로 박제된다(그리고 이름·정의가 바뀔 때까지 다시 안 올라온다).
+   */
+  it("droppedMergePairs: 순환·미지 id·근거 없음·회차 중복으로 버린 쌍을 부산물로 낸다(중복은 한 번)", () => {
+    const d = parseFull(JSON.stringify({
+      merge: [
+        { from: A, to: B, reason: "r1" }, { from: B, to: A, reason: "r2" }, // 순환 — 둘 다 버려진다
+        { from: A, to: B, reason: "r1 다시" },                              // 같은 쌍 반복
+        { from: C, to: UNKNOWN, reason: "미지 to" },
+        { from: C, to: D, reason: "" },                                     // 근거 없음
+      ],
+    }));
+    expect(d.decision.merge).toEqual([]);
+    expect(d.droppedMergePairs).toEqual([
+      { from: A, to: B }, { from: B, to: A }, { from: C, to: UNKNOWN }, { from: C, to: D },
+    ]);
+  });
+
+  it("살아남은 merge 쌍은 droppedMergePairs에 없다 — 두 칸은 겹치지 않는다", () => {
+    const d = parseFull(JSON.stringify({
+      merge: [{ from: A, to: B, reason: "유효" }, { from: A, to: C, reason: "회차 중복이라 버려진다" }],
+    }));
+    expect(d.decision.merge).toEqual([{ from: A, to: B, reason: "유효" }]);
+    expect(d.droppedMergePairs).toEqual([{ from: A, to: C }]);
   });
 
   it("aliases·paperIds·이름은 문자열만 남기고 trim — 비문자열·빈 문자열·이름 없는 조각은 조용히 걸러진다", () => {
