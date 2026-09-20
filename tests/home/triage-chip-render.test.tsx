@@ -62,13 +62,36 @@ describe("TriageChip — 렌더 3분기", () => {
     expect(html).toContain("/inbox?mode=focus");
   });
 
-  it("4편 이상이면 카드 없이 칩 한 줄 — 클릭 영역 32px", () => {
+  it("4편 이상이면 기본은 카드 없이 칩 한 줄 — 클릭 영역 32px, 펼치기 토글 + 차례로 처리 링크", () => {
     const html = render({ notices: [], first: firstCard, remaining: 7 });
-    expect(html).not.toContain("Attention Is All You Need"); // 카드를 펴지 않는다
+    expect(html).not.toContain("Attention Is All You Need"); // 접힌 기본값: 카드를 펴지 않는다
     expect(html).toContain("정리 대기 7편");
+    expect(html).toContain("여기서 처리");           // 칩 = 토글 버튼
+    expect(html).toContain('aria-expanded="false"');
     expect(html).toContain("차례로 처리");
     expect(html).toContain("/inbox?mode=focus");
     expect(html).toContain(`min-height:${CHIP_MIN_H}px`);
+  });
+
+  it("칩을 펼치면 그 자리에 첫 논문 카드 1장이 선다(사용자 결정 09-20 '1번' — 나가지 않고 한 편씩)", () => {
+    const html = renderToStaticMarkup(
+      <AppRouterContext.Provider value={routerStub}>
+        <TriageChip notices={[]} first={firstCard} remaining={7} initialOpen />
+      </AppRouterContext.Provider>,
+    );
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain("접기");
+    expect(html).toContain("Attention Is All You Need"); // 카드 머리의 논문 제목
+    expect(html).toContain("차례로 처리");               // 링크는 펼친 뒤에도 남는다
+  });
+
+  it("펼쳤는데 카드가 없으면(로더 null) 인박스 링크 한 줄로 대신한다", () => {
+    const html = renderToStaticMarkup(
+      <AppRouterContext.Provider value={routerStub}>
+        <TriageChip notices={[]} first={null} remaining={7} initialOpen />
+      </AppRouterContext.Provider>,
+    );
+    expect(html).toContain("인박스에서 보기");
   });
 
   it("칩 분기에서도 흡수 알림은 칩 위에 선다", () => {
