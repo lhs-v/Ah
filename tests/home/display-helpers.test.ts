@@ -4,7 +4,8 @@
  * venueLabel은 이동 전 무테스트였다 — 이동을 계기로 계약(정본 우선·연도 조건부·폴백)을 핀.
  */
 import { describe, it, expect } from "vitest";
-import { venueLabel, parseLeaderboard } from "@/app/display-helpers";
+import { venueLabel, parseLeaderboard, metaSourceBadge } from "@/app/display-helpers";
+import { META_SOURCES } from "@/db/schema";
 
 describe("venueLabel — 표시 라벨(§9)", () => {
   it("정본 우선: 약칭 + 연도(있을 때만) + note", () => {
@@ -16,6 +17,31 @@ describe("venueLabel — 표시 라벨(§9)", () => {
   it("정본 없으면 원문 venue 문자열 폴백, 그것도 없으면 null", () => {
     expect(venueLabel({ fallbackVenue: "Journal of Foo" })).toBe("Journal of Foo");
     expect(venueLabel({})).toBeNull();
+  });
+});
+
+/**
+ * 메타 폴백 사슬(2026-09-20)의 **유일한 표시 규칙** — 논문 페이지 헤더와 서재 행이 같은 말을 쓴다.
+ * 사람에게 버튼을 주지 않기로 한 대신(확인 카드 없음), 어디서 온 서지인지는 배지로 밝힌다.
+ */
+describe("metaSourceBadge — S2 밖 경로만 배지", () => {
+  it("arxiv_api = arXiv 서지(S2 미색인)", () => {
+    expect(metaSourceBadge("arxiv_api")).toEqual({ label: "arXiv 서지(S2 미색인)", tone: "muted" });
+  });
+
+  it("pdf_only = 서지 미확인(S2·arXiv 없음) — 눈에 띄는 톤", () => {
+    expect(metaSourceBadge("pdf_only")).toEqual({ label: "서지 미확인(S2·arXiv 없음)", tone: "gold" });
+  });
+
+  it("S2 경로 3종과 null은 배지 없음(평시 화면에 군더더기를 늘리지 않는다)", () => {
+    expect(metaSourceBadge("arxiv_id")).toBeNull();
+    expect(metaSourceBadge("title_match")).toBeNull();
+    expect(metaSourceBadge("manual")).toBeNull();
+    expect(metaSourceBadge(null)).toBeNull();
+  });
+
+  it("META_SOURCES 전량을 받아도 터지지 않는다(값이 늘면 여기서 문구를 정한다)", () => {
+    for (const s of META_SOURCES) expect(() => metaSourceBadge(s)).not.toThrow();
   });
 });
 

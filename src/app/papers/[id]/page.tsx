@@ -4,7 +4,7 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { papers, paperAuthors, authors, ingestJobs, venues, paperNotes } from "@/db/schema";
 import { tKo } from "@/app/terms";
-import { venueLabel, parseLeaderboard } from "@/app/display-helpers";
+import { venueLabel, parseLeaderboard, metaSourceBadge } from "@/app/display-helpers";
 import VenueConnect from "./venue-connect";
 import { listHighlights, listAnswersByPaper, type HighlightColor } from "@/highlights/service";
 import { paperReferencesView } from "@/citations/references-view";
@@ -139,6 +139,20 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   if (year) metaTail.push(<span key="year">{year}</span>);
   if (venueNode) metaTail.push(<span key="venue">{venueNode}</span>);
   if (org) metaTail.push(<span key="org">{org}</span>);
+  // 서지 출처 배지(2026-09-20 폴백 사슬) — S2 밖 경로(arxiv_api·pdf_only)일 때만. 버튼이 아니라
+  // 설명이다: 계량·venue가 비어 있는 이유(arXiv 서지)이거나 제목이 추정값이라는 경고(pdf_only).
+  const metaBadge = metaSourceBadge(paper.metaSource);
+  if (metaBadge) {
+    metaTail.push(
+      <span
+        key="meta-source"
+        title="서지가 어느 경로로 붙었는지(papers.meta_source — 들어온 경로의 기록이라 바뀌지 않는다)"
+        style={{ color: metaBadge.tone === "gold" ? "var(--accent-gold)" : "var(--muted)" }}
+      >
+        {metaBadge.label}
+      </span>,
+    );
+  }
   const metaSuffix = metaTail.length > 0 ? (
     <>{metaTail.map((n, i) => <span key={i}>{i > 0 || first ? " · " : ""}{n}</span>)}</>
   ) : null;

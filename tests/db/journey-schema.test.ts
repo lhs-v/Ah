@@ -18,7 +18,9 @@ import {
 
 describe("여정 상수 어휘(0048)", () => {
   it("계약 표 그대로(값·순서)", () => {
-    expect([...META_SOURCES]).toEqual(["arxiv_id", "title_match", "manual"]);
+    // 0048 계약 3종 + 폴백 사슬 2종(2026-09-20 — 텍스트 enum이라 DDL 없음, 0048 이후 마이그레이션도
+    // 없다). 순서는 "S2 경로 3 → S2 밖 폴백 2" — 뒤에 덧붙이기만 한다(기존 행의 뜻이 안 흔들린다).
+    expect([...META_SOURCES]).toEqual(["arxiv_id", "title_match", "manual", "arxiv_api", "pdf_only"]);
     expect([...JOB_RUN_STATUSES]).toEqual(["ok", "failed", "blocked", "aborted"]);
     expect([...JOURNEY_SUGGEST_KINDS]).toEqual(["note_task_link", "note_concept_link", "note_benchmark_link"]);
     // SUGGEST_NEW_CAP은 schema가 아니라 src/notes/types.ts 소유다(R1) — 그 핀은 T6.

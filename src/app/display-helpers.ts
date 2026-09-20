@@ -27,6 +27,25 @@ export function venueLabel(v: {
   return v.fallbackVenue ?? null;
 }
 
+/**
+ * 메타 해소 경로 배지(2026-09-20 폴백 사슬) — S2 **밖** 경로로 붙은 서지만 한 줄로 밝힌다.
+ *
+ * 사용자 결정: S2가 모르는 논문도 사람 개입 없이 ready로 들어온다(확인 카드·버튼 없음). 대신
+ * "이 서지가 어디서 왔나"를 화면이 조용히 말한다 — arxiv_api는 계량·venue가 없는 이유의 설명이고,
+ * pdf_only는 제목조차 첫 페이지 추정이라는 경고다. S2 경로 3종(arxiv_id·title_match·manual)과
+ * null은 평시라 배지가 없다(군더더기를 늘리지 않는다).
+ *
+ * 문구·톤의 단일 원천: 논문 페이지 헤더(app/papers/[id]/page.tsx)와 서재 행(app/library/page.tsx)이
+ * 둘 다 이 함수를 부른다. tone은 journey/card-style chip()의 어휘와 같다(muted=정보·gold=주의).
+ */
+export function metaSourceBadge(
+  metaSource: string | null,
+): { label: string; tone: "muted" | "gold" } | null {
+  if (metaSource === "arxiv_api") return { label: "arXiv 서지(S2 미색인)", tone: "muted" };
+  if (metaSource === "pdf_only") return { label: "서지 미확인(S2·arXiv 없음)", tone: "gold" };
+  return null;
+}
+
 // (cwc.ts num과 동형의 사소한 강제 변환 — 표시 파싱 전용 로컬.)
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 

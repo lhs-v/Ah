@@ -14,7 +14,7 @@ import {
   paperArtifacts,
   venues,
 } from "@/db/schema";
-import { venueLabel } from "../display-helpers";
+import { venueLabel, metaSourceBadge } from "../display-helpers";
 import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants";
 import { MISC_AREA } from "@/classify/my-areas";
 import UploadForm from "../upload-form";
@@ -210,6 +210,9 @@ export default async function LibraryPage({
         const stars = officialStarOf.get(p.id) ?? 0;
         const nModels = modelCountOf.get(p.id) ?? 0;
         const isComet = p.trendingScore != null && p.trendingScore > 0;
+        // 서지 출처 배지(2026-09-20 폴백 사슬) — S2 밖 경로(arxiv_api·pdf_only)만. 문구는
+        // 논문 페이지 헤더와 같은 원천(display-helpers metaSourceBadge).
+        const metaBadge = metaSourceBadge(p.metaSource);
         return (
           <Link key={p.id} href={withFrom(`/papers/${p.id}`, selfPath)} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
             <article
@@ -260,7 +263,19 @@ export default async function LibraryPage({
                     org={org}
                   />
                 </span>
-                {/* 마이크로 뱃지(11px muted) — 공식 저장소 ★·모델 수·혜성 */}
+                {/* 마이크로 뱃지(11px muted) — 서지 출처·공식 저장소 ★·모델 수·혜성 */}
+                {metaBadge && (
+                  <span
+                    style={{
+                      fontSize: 11,
+                      color: metaBadge.tone === "gold" ? "var(--accent-gold)" : "var(--muted)",
+                      flex: "0 0 auto",
+                    }}
+                    title="서지가 어느 경로로 붙었는지(papers.meta_source)"
+                  >
+                    {metaBadge.label}
+                  </span>
+                )}
                 {stars > 0 && (
                   <span style={{ fontSize: 11, color: "var(--muted)", flex: "0 0 auto" }} title="공식 저장소 스타">
                     ★{stars.toLocaleString()}
