@@ -5,8 +5,9 @@
 import { describe, it, expect } from "vitest";
 import {
   ENTITY_KINDS, ENTITY_KIND_TABLES, ENTITY_NOT_FOUND, ENRICH_SCHEDULE, ENRICH_ALLOWED_TOOLS, isPeriodicKind,
+  ENRICH_SECTION_KEYS, PROFILE_SECTION_KEYS, PROMPT_SECTION_KEYS,
 } from "@/classify/entity-kind-tables";
-import { authors, paperAuthors, institutions, paperInstitutions } from "@/db/schema";
+import { authors, paperAuthors, institutions, paperInstitutions, SECTION_KEYS } from "@/db/schema";
 import { parseEnrichOutput } from "@/notes/types";
 
 describe("ENTITY_KIND_TABLES.author", () => {
@@ -84,5 +85,31 @@ describe("ENTITY_KIND_TABLES.institution", () => {
     expect(out.links).toBeNull();
     expect(out.hfId).toBeNull();
     expect(out.definition).toEqual({ text: "어떤 곳", reason: "근거" });
+  });
+});
+
+/**
+ * 절 어휘(SECTION_KEYS)와 **묻는 절**(PROMPT_SECTION_KEYS)의 분리(개념 층 §4). 저자·기관 페이지는
+ * 절이 4개가 되어도 프롬프트가 2절만 요구한다 — 분리가 없으면 SECTION_KEYS를 늘리는 순간 저자·기관
+ * 검증기가 묻지도 않은 절을 매 회차 no_change로 적립한다(이력 오염 + 집계 붕괴).
+ */
+describe("PROMPT_SECTION_KEYS", () => {
+  it("전 kind가 SECTION_KEYS의 부분집합이고 비어 있지 않다", () => {
+    for (const k of ENTITY_KINDS) {
+      expect(PROMPT_SECTION_KEYS[k].length).toBeGreaterThan(0);
+      for (const key of PROMPT_SECTION_KEYS[k]) expect(SECTION_KEYS as readonly string[]).toContain(key);
+    }
+  });
+
+  it("저자·기관은 영구 2절(definition·usage) — 절 어휘가 늘어도 따라가지 않는다", () => {
+    expect([...PROFILE_SECTION_KEYS]).toEqual(["definition", "usage"]);
+    expect(PROMPT_SECTION_KEYS.author).toBe(PROFILE_SECTION_KEYS);
+    expect(PROMPT_SECTION_KEYS.institution).toBe(PROFILE_SECTION_KEYS);
+  });
+
+  it("절 보강 세 kind는 한 벌을 공유한다(T8이 이 배열 하나를 SECTION_KEYS로 넓힌다 — R12)", () => {
+    expect(PROMPT_SECTION_KEYS.method).toBe(ENRICH_SECTION_KEYS);
+    expect(PROMPT_SECTION_KEYS.task).toBe(ENRICH_SECTION_KEYS);
+    expect(PROMPT_SECTION_KEYS.benchmark).toBe(ENRICH_SECTION_KEYS);
   });
 });

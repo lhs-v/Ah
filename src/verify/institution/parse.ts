@@ -8,7 +8,8 @@
  * notes/types.ts:248 — 저자 T3에서 이미 kind 매개변수화). PII 게이트는 **없다**: 저자 §4.4·§13의 게이트는 사람의 연락처를 막는
  * 장치이고 기관은 조직이다(대표 이메일·주소는 공개 정보) — 절 범위 문구(INSTITUTION_SECTION_LABEL "공개 정보 범위")가 프롬프트 쪽 반쪽.
  */
-import { INSTITUTION_LINK_KINDS, SECTION_KEYS, type InstitutionLink } from "@/db/schema";
+import { INSTITUTION_LINK_KINDS, type InstitutionLink } from "@/db/schema";
+import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { SectionProposals } from "@/classify/section-write";
 import { extractJson, parseLinks, toEnrichSection } from "@/notes/types";
 
@@ -36,7 +37,7 @@ const strArr = (v: unknown): string[] =>
 function sectionsOf(v: unknown): SectionProposals {
   const src = (v != null && typeof v === "object" ? v : {}) as Record<string, unknown>;
   const out = {} as SectionProposals;
-  for (const key of SECTION_KEYS) out[key] = toEnrichSection(src[key]);
+  for (const key of PROMPT_SECTION_KEYS.institution) out[key] = toEnrichSection(src[key]);
   return out;
 }
 

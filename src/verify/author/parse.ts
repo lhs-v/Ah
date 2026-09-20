@@ -14,7 +14,8 @@
  * evidence[]는 게이트 밖이다 — 겹침 근거(논문 제목·k/N)라 사람 연락처가 들어올 자리가 아니고, 화면에
  * 직접 뜨지 않고 원장 evidence JSON에만 남는다.
  */
-import { AUTHOR_LINK_KINDS, SECTION_KEYS, type AuthorLink } from "@/db/schema";
+import { AUTHOR_LINK_KINDS, type AuthorLink } from "@/db/schema";
+import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { SectionProposals } from "@/classify/section-write";
 import { extractJson, parseLinks, toEnrichSection } from "@/notes/types";
 
@@ -68,7 +69,7 @@ const strArr = (v: unknown): string[] =>
 function sectionsOf(v: unknown): AuthorSectionProposals {
   const src = (v != null && typeof v === "object" ? v : {}) as Record<string, unknown>;
   const out = {} as AuthorSectionProposals;
-  for (const key of SECTION_KEYS) {
+  for (const key of PROMPT_SECTION_KEYS.author) {
     const p = toEnrichSection(src[key]);
     // PII 게이트 — 그 절만 null 착지(정체성·다른 절은 산다).
     out[key] = p != null && p !== "no_change" && containsPii(p.text) ? null : p;

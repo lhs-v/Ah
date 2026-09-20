@@ -46,9 +46,8 @@
 import type { Db } from "@/db/client";
 import type { EnrichTarget } from "@/classify/enrich-targets";
 import type { EntityKind } from "@/classify/entity-description";
-import { ENRICH_ALLOWED_TOOLS } from "@/classify/entity-kind-tables";
+import { ENRICH_ALLOWED_TOOLS, ENRICH_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import { collectEnrichExcerpts } from "@/classify/enrich-excerpts";
-import { SECTION_KEYS } from "@/db/schema";
 import { buildEnrichPrompt } from "./prompts";
 import { ingestEnrich, type IngestEnrichResult } from "./ingest-enrich";
 
@@ -204,7 +203,8 @@ export function addEnrichResult(t: EnrichTally, r: IngestEnrichResult): EnrichTa
     dUnparsed: t.dUnparsed + r.unparsed,
     dIdentical: t.dIdentical + r.identical,
     dSkippedLocked: t.dSkippedLocked + r.skippedLocked,
-    dSectionSumMismatch: t.dSectionSumMismatch + (sum === SECTION_KEYS.length ? 0 : 1),
+    // 여섯 칸의 합 = **넘긴 절의 개수**(절 보강은 ENRICH_SECTION_KEYS 전량을 넘긴다 — ingest-enrich.ts).
+    dSectionSumMismatch: t.dSectionSumMismatch + (sum === ENRICH_SECTION_KEYS.length ? 0 : 1),
   };
 }
 

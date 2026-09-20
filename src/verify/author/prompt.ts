@@ -5,7 +5,8 @@
  * 절 질문 표는 ENRICH_SECTION_LABELS.author(단일 원천). 출력 스키마는 mode별(refresh에 identity 없음 — §4.3).
  */
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
-import { AUTHOR_LINK_KINDS, authors, entityRevisions, paperAuthors, papers, SECTION_KEYS, type AuthorPaperSnap } from "@/db/schema";
+import { AUTHOR_LINK_KINDS, authors, entityRevisions, paperAuthors, papers, type AuthorPaperSnap } from "@/db/schema";
+import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
 import { ENRICH_SECTION_LABELS } from "@/notes/prompts";
@@ -89,9 +90,11 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
   // ⑥ 현재 절 2종 — prompts.ts 잠금 문법 재사용(맥락만·출력 제외).
   const sections = (await loadEntitySections(db, "author", [target.authorId])).get(target.authorId) ?? {};
   const label = ENRICH_SECTION_LABELS.author;
-  const openKeys = SECTION_KEYS.filter((k) => sections[k]?.lockedAt == null);
-  const lockedKeys = SECTION_KEYS.filter((k) => sections[k]?.lockedAt != null);
-  const sectionBlock = SECTION_KEYS.map((key) => {
+  // 저자 프로필은 **영구 2절**이다(개념 층 §4) — 절 어휘가 4개가 되어도 여기는 안 넓어진다.
+  const askKeys = PROMPT_SECTION_KEYS.author;
+  const openKeys = askKeys.filter((k) => sections[k]?.lockedAt == null);
+  const lockedKeys = askKeys.filter((k) => sections[k]?.lockedAt != null);
+  const sectionBlock = askKeys.map((key) => {
     const cur = sections[key];
     const head = `## ${key} — ${label[key]}`;
     if (cur?.lockedAt != null) return `${head} [잠김]\n(사용자가 직접 쓴 절이다. 맥락으로만 읽고 **출력에 포함하지 마라** — 이 절은 고칠 수 없다.)\n${cur.text}`;

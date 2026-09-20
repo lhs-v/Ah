@@ -2,7 +2,8 @@
 // 개정 시 해당 pass의 버전을 올려야 재생성 판정이 작동한다(§7 리스크 3).
 import { NOTE_SECTIONS, SUGGEST_NEW_CAP, type NoteSection, type NoteSections, type NoteSignals } from "./types";
 import type { FactPackage, SystemPackage } from "./context-package";
-import { BENCHMARK_LINK_KINDS, SECTION_KEYS } from "@/db/schema";
+import { BENCHMARK_LINK_KINDS } from "@/db/schema";
+import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { EntityKind, EntitySectionEntry, SectionKey } from "@/classify/entity-description";
 // EXCERPT_CHARS는 값으로 가져온다 — 아래 ENRICH_EXCERPT_RULE이 그 숫자를 LLM에게 말해 주기 때문에
 // 문자열로 복제하면 수집 쪽 상수를 고치는 순간 프롬프트가 조용히 거짓말을 한다(같은 사실을 두 곳이
@@ -362,10 +363,12 @@ export function buildEnrichPrompt(input: {
 
   // 잠금 판정은 `lockedAt` 하나다(entity_sections 컬럼 주석 — `actor='user'`가 아니다). 절이 아예
   // 없으면 잠기지 않은 것이고, 빈 절도 쓸 자리다.
-  const openKeys = SECTION_KEYS.filter((k) => target.sections[k]?.lockedAt == null);
-  const lockedKeys = SECTION_KEYS.filter((k) => target.sections[k]?.lockedAt != null);
+  // 묻는 절은 kind별이다(PROMPT_SECTION_KEYS — 절 어휘 전량인 SECTION_KEYS와 갈라진 이유는 그 표의 도크).
+  const askKeys = PROMPT_SECTION_KEYS[target.kind];
+  const openKeys = askKeys.filter((k) => target.sections[k]?.lockedAt == null);
+  const lockedKeys = askKeys.filter((k) => target.sections[k]?.lockedAt != null);
 
-  const sectionBlock = SECTION_KEYS.map((key) => {
+  const sectionBlock = askKeys.map((key) => {
     const cur = target.sections[key];
     const head = `## ${key} — ${sectionLabel[key]}`;
     if (cur?.lockedAt != null)

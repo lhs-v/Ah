@@ -29,7 +29,8 @@ import { and, eq, isNull, ne } from "drizzle-orm";
 import { benchmarks } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { EnrichTarget } from "@/classify/enrich-targets";
-import { applySectionProposals, type SectionWriteTally } from "@/classify/section-write";
+import { applySectionProposals, type SectionProposals, type SectionWriteTally } from "@/classify/section-write";
+import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import { parseEnrichOutput } from "./types";
 import { ENRICH_PROMPT_VERSION } from "./prompts";
 
@@ -83,7 +84,14 @@ export async function ingestEnrich(db: Db, target: EnrichTarget, raw: string): P
     //   version          = ENRICH_PROMPT_VERSION(이 절을 만든 프롬프트 버전 — 게이트의 버전 조건이 이 값으로 수렴).
     //   sourcePaperId    = 위 규칙(정확히 한 편일 때만).
     // 여섯 칸은 그대로 result에 싣는다 — IngestEnrichResult = SectionWriteTally & {benchmark}라 키가 같다.
-    Object.assign(result, await applySectionProposals(tx, { kind: target.kind, id: target.id }, out, {
+    // 파서는 절 어휘 전량을 읽지만(types.ts는 클라 번들 규율로 kind 표를 못 든다), 인입이 넘기는 것은
+    // **그 kind에게 실제로 물어본 절**뿐이다. SectionProposals가 Partial인 것이 이 자리를 위해 있다 —
+    // 키가 없는 절은 행도 이력도 남기지 않는다(section-write.ts의 Partial 계약). 묻지 않은 절을 넘기면
+    // 매 회차 no_change 이력이 쌓이고 여섯 칸의 합이 깨진다.
+    const proposals: SectionProposals = Object.fromEntries(
+      PROMPT_SECTION_KEYS[target.kind].map((k) => [k, out[k]]),
+    );
+    Object.assign(result, await applySectionProposals(tx, { kind: target.kind, id: target.id }, proposals, {
       reviewedPaperIds: target.baselinePaperIds,
       version: ENRICH_PROMPT_VERSION,
       sourcePaperId,

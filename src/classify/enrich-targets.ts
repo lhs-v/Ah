@@ -25,6 +25,7 @@
  */
 import { and, desc, eq } from "drizzle-orm";
 import { entityRevisions, paperNotes, SECTION_KEYS } from "@/db/schema";
+import { ENRICH_SECTION_KEYS } from "./entity-kind-tables";
 import type { Db } from "@/db/client";
 import { ENRICH_PROMPT_VERSION } from "@/notes/prompts";
 import {
@@ -307,7 +308,10 @@ async function llmBaselines(db: Db, kind: EntityKind): Promise<Map<string, Basel
  */
 function allSectionsLocked(entry: EntitySectionEntry | undefined): boolean {
   if (entry === undefined) return false;
-  return SECTION_KEYS.every((key) => entry[key]?.lockedAt != null);
+  // 판정 대상은 "절 보강이 쓸 수 있는 절"이다 — 어휘 전량(SECTION_KEYS)으로 재면 묻지도 않는 절이
+  // 영원히 안 잠겨 **전 절 잠김이 성립하지 않고**, 그 엔티티는 매 회차 후보로 돌아와 아무것도 못 쓰고
+  // 기준선도 못 남기는 무한 재선정이 된다(이 함수가 막으려던 바로 그것이다).
+  return ENRICH_SECTION_KEYS.every((key) => entry[key]?.lockedAt != null);
 }
 
 type GatedEntity = Omit<EnrichTarget, "sections">;

@@ -19,7 +19,7 @@ import {
   authors, benchmarks, entityRevisions, entitySections, institutions, methods, paperAuthors, paperBenchmarks,
   paperInstitutions, paperMethods, paperTasks, tasks,
 } from "@/db/schema";
-import type { EntityKind } from "./entity-description";
+import type { EntityKind, SectionKey } from "./entity-description";
 
 /**
  * EntityKind 전수 배열 — schema enum(값)에서 파생한다(SECTION_KEYS 관례: 값·타입·DDL이 한 원천).
@@ -194,3 +194,34 @@ export type PeriodicKind = {
 export function isPeriodicKind(k: EntityKind): k is PeriodicKind {
   return ENRICH_SCHEDULE[k] === "periodic";
 }
+
+/**
+ * kind별 **묻는 절**. `SECTION_KEYS`(절 어휘 전량 — schema.ts)와 갈라진 이유는 하나다: 개념 페이지가
+ * 4절 위키가 되어도(개념 층 §4) 저자·기관 프롬프트는 2절만 요구한다. 그 차이를 표로 세우지 않으면
+ * 어휘를 늘리는 순간 **모든** 프롬프트·게이트가 따라 넓어진다 — 저자 검증기가 묻지도 않은 history·
+ * related를 매 회차 no_change로 적립하고(이력 오염), applySectionProposals의 여섯 칸 합이 깨진다.
+ *
+ * 소비처(전부 "묻는 절"의 뜻이다): buildEnrichPrompt(notes/prompts.ts) · ingestEnrich의 제안 부분집합 ·
+ * allSectionsLocked(enrich-targets.ts) · addEnrichResult(run-enrich.ts) · V 저자·기관 프롬프트·파서 4곳.
+ * **소비처가 아닌 곳**: /api/entity-sections 화이트리스트(사용자는 4절 전부 편집할 수 있다) ·
+ * isEmptyPage(보여줄 절이 하나라도 있는가 — 어휘 전량이 맞는 질문).
+ *
+ * 이름이 단계 접두(구 "Pass D" 계열)를 쓰지 않는 이유는 규율이다: tests/notes/stage-names.test.ts의
+ * 트립와이어가 그 접두로 시작하는 대문자 상수를 src·scripts·tests 전역에서 0건으로 못박는다(인박스
+ * 여정 사이클의 개명 결과). 이 주석도 그래서 금지어를 그대로 적지 않는다 — 스캔이 주석까지 훑는다.
+ */
+/** 절 보강(개념·분야·벤치마크)이 묻는 절. ⚠ **T8에서 `SECTION_KEYS`로 바꾸는 자리가 여기 한 줄이다** —
+ *  프롬프트 문구·ENRICH_PROMPT_VERSION 상향과 한 커밋으로 움직여야 한다(먼저 넓히면 T8이 쓰지 않은
+ *  문구로 절 2개를 요구하게 된다). */
+export const ENRICH_SECTION_KEYS: readonly SectionKey[] = ["definition", "usage"];
+/** V 검증기(저자·기관) 프로필이 묻는 절 — **영구 2절**(개념 층 §4: "그 kind의 프롬프트는 2절만 요구").
+ *  절 어휘가 늘어도 여기는 따라가지 않는다. 빈 절은 렌더되지 않으므로 페이지도 2절 그대로다. */
+export const PROFILE_SECTION_KEYS: readonly SectionKey[] = ["definition", "usage"];
+
+export const PROMPT_SECTION_KEYS = {
+  method: ENRICH_SECTION_KEYS,
+  task: ENRICH_SECTION_KEYS,
+  benchmark: ENRICH_SECTION_KEYS,
+  author: PROFILE_SECTION_KEYS,
+  institution: PROFILE_SECTION_KEYS,
+} as const satisfies Record<EntityKind, readonly SectionKey[]>;

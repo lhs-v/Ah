@@ -8,7 +8,8 @@
  * 절 질문 표는 ENRICH_SECTION_LABELS.institution(= INSTITUTION_SECTION_LABEL — 단일 원천). 출력 스키마는 mode별(initial엔 changes 없음).
  */
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
-import { INSTITUTION_LINK_KINDS, SECTION_KEYS, authors, entityRevisions, institutionAliases, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
+import { INSTITUTION_LINK_KINDS, authors, entityRevisions, institutionAliases, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
+import { PROMPT_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import type { Db } from "@/db/client";
 import { loadEntitySections } from "@/classify/entity-description";
 import { ENRICH_SECTION_LABELS } from "@/notes/prompts";
@@ -130,9 +131,11 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
   // ④ 현재 절 2종 — prompts.ts 잠금 문법(저자 prompt.ts:89-100 동형).
   const sections = (await loadEntitySections(db, "institution", [row.id])).get(row.id) ?? {};
   const label = ENRICH_SECTION_LABELS.institution;
-  const openKeys = SECTION_KEYS.filter((k) => sections[k]?.lockedAt == null);
-  const lockedKeys = SECTION_KEYS.filter((k) => sections[k]?.lockedAt != null);
-  const sectionBlock = SECTION_KEYS.map((key) => {
+  // 기관 프로필도 **영구 2절**이다(개념 층 §4 — 저자 prompt.ts 동형).
+  const askKeys = PROMPT_SECTION_KEYS.institution;
+  const openKeys = askKeys.filter((k) => sections[k]?.lockedAt == null);
+  const lockedKeys = askKeys.filter((k) => sections[k]?.lockedAt != null);
+  const sectionBlock = askKeys.map((key) => {
     const cur = sections[key];
     const head = `## ${key} — ${label[key]}`;
     if (cur?.lockedAt != null) return `${head} [잠김]\n(사용자가 직접 쓴 절이다. 맥락으로만 읽고 **출력에 포함하지 마라** — 이 절은 고칠 수 없다.)\n${cur.text}`;
