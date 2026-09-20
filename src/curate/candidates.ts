@@ -4,7 +4,7 @@
 //   (b) single = 논문 1편에만 붙은 개념 — 파편·오타·너무 좁은 개념의 온상
 //   (c) pairs  = 임베딩이 가까운 쌍 — 규칙 dedup(이름 토큰)이 못 잡는 "다른 이름 같은 개념"
 // 후보 0이면 호출도 0이다(§3.1 마지막 줄) — 그 판정은 호출자(T7 runCurate)가 이 결과의 합으로 한다.
-import { desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { methodEmbeddings, methods, paperMethods, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { descriptionFromSections, loadEntitySections } from "@/classify/entity-description";
@@ -43,6 +43,11 @@ export type CurateCandidates = {
  * 활성 개념에서 세 갈래 후보를 뽑아 상한 `CURATE_BATCH_MAX`까지 채운다.
  *
  * `since` = 지난 성공 큐레이션 시각(`job_runs`의 마지막 curate ok).
+ * `model` = **지금 쓰는 임베딩 모델 이름**. 이 값과 다른 모델로 만들어진 `method_embeddings` 행은
+ * 쌍 비교에서 뺀다(schema.ts `methodEmbeddings.model` 주석의 "이 값이 다르면 이웃 쌍에서 뺀다").
+ * 모델이 다르면 벡터가 다른 좌표계에 있어 코사인 0.86이 같은 뜻을 갖지 않는다 — 섞으면 문턱이
+ * 조용히 무의미해진다. 이름의 원천(환경변수)은 호출자(T7 runCurate)가 읽고 `refreshMethodEmbedding`과
+ * 여기에 **같은 값**을 넘긴다 — 이 모듈도 `process.env`를 읽지 않는다.
  *
  * ⚠ `since === null`(첫 큐레이션)이면 **fresh는 빈 배열**이다(코디네이터 판정 R4). 기존 147개념의
  * `created_at`은 백필 근거가 없어 0049 적용 시각을 통째로 받으므로, "전부 fresh"로 읽으면 첫 회차가
@@ -54,7 +59,7 @@ export type CurateCandidates = {
  * 회차당 기대 수확이 가장 크다. fresh·single은 이번에 잘려도 다음 회차에 같은 조건으로 다시 뽑힌다
  * (fresh는 since가 실패 회차에는 전진하지 않고, single은 링크가 늘기 전까지 계속 single이다).
  */
-export async function collectCandidates(db: Db, since: Date | null): Promise<CurateCandidates> {
+export async function collectCandidates(db: Db, since: Date | null, model: string): Promise<CurateCandidates> {
   const rows = await db
     .select({
       id: methods.id,
@@ -122,25 +127,34 @@ export async function collectCandidates(db: Db, since: Date | null): Promise<Cur
 
   // 쌍은 활성 개념의 임베딩 전수 비교(브루트포스 JS). 개념 수가 수백이라 O(n²)로 충분하다
   // (topKSimilar의 같은 판단 — pgvector를 들이지 않는 이유도 같다: PGlite 테스트 호환).
-  const vecRows = (
-    await db
-      .select({ methodId: methodEmbeddings.methodId, vector: methodEmbeddings.vector })
-      .from(methodEmbeddings)
-      .where(inArray(methodEmbeddings.methodId, rows.map((r) => r.id)))
-  ).filter((v) => byId.has(v.methodId)); // 활성 개념만 — merged·discarded의 잔존 벡터를 배제
+  const vecRows = await db
+    .select({ methodId: methodEmbeddings.methodId, vector: methodEmbeddings.vector })
+    .from(methodEmbeddings)
+    .where(
+      and(
+        // 활성 개념만 — merged·discarded의 잔존 벡터를 배제(rows가 이미 status='active'다).
+        inArray(methodEmbeddings.methodId, rows.map((r) => r.id)),
+        // 다른 모델의 벡터는 좌표계가 달라 비교 자체가 성립하지 않는다(위 도크의 model 절).
+        eq(methodEmbeddings.model, model),
+      ),
+    );
 
   const pairs: CurateCandidates["pairs"] = [];
   for (let i = 0; i < vecRows.length; i++) {
     for (let j = i + 1; j < vecRows.length; j++) {
       const sim = cosine(vecRows[i].vector, vecRows[j].vector);
-      if (sim < CURATE_PAIR_MIN_SIM) continue; // 경계(0.86)는 포함
-      // 무방향 쌍의 방향을 **slug**로 고정한다(edges의 orderedPair와 같은 관례, 키만 다르다) —
-      // 화면·프롬프트·원장에서 같은 쌍이 두 표기로 갈라지지 않게. id가 아니라 slug인 이유:
-      // `methods.id`는 defaultRandom()이라 id로 정렬하면 같은 데이터에서도 회차마다 방향이 뒤집혀
-      // 프롬프트·기대값이 재현되지 않는다. slug는 notNull·unique라 id와 똑같이 전순서를 준다.
+      // `!(sim >= T)`이지 `sim < T`가 아니다 — 길이가 다른 벡터(모델 교체 잔재)나 손상된 jsonb는
+      // cosine에서 NaN을 낼 수 있는데, NaN은 `<` 비교가 **거짓**이라 `sim < T`로 쓰면 문턱을 통과해
+      // 버린다. 부정형은 NaN을 확실히 떨어뜨린다. 경계(0.86)는 포함이다.
+      if (!(sim >= CURATE_PAIR_MIN_SIM)) continue;
+      // 무방향 쌍의 방향을 **slug**로 고정한다(edges의 orderedPair와 같은 관례, 비교도 같은 `<`,
+      // 키만 다르다) — 화면·프롬프트·원장에서 같은 쌍이 두 표기로 갈라지지 않게. id가 아니라
+      // slug인 이유: `methods.id`는 defaultRandom()이라 id로 정렬하면 같은 데이터에서도 회차마다
+      // 방향이 뒤집혀 프롬프트·기대값이 재현되지 않는다. slug는 notNull·unique라 id와 똑같이
+      // 전순서를 주면서 난수가 아니다.
       const ci = byId.get(vecRows[i].methodId)!;
       const cj = byId.get(vecRows[j].methodId)!;
-      const [a, b] = ci.slug.localeCompare(cj.slug) <= 0 ? [ci, cj] : [cj, ci];
+      const [a, b] = ci.slug < cj.slug ? [ci, cj] : [cj, ci];
       pairs.push({ a, b, sim });
     }
   }

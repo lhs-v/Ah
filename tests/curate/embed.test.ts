@@ -35,11 +35,13 @@ describe("cosine", () => {
 describe("refreshMethodEmbedding", () => {
   // 결정적 목 — 텍스트 길이로 벡터를 만든다(같은 텍스트 → 같은 벡터). 실 Ollama는 러너만 부른다.
   const makeEmbed = () => vi.fn(async (t: string) => [t.length, 1, 0]);
+  // 모델 이름은 주입이다 — embed.ts는 process.env를 읽지 않는다(그 판단은 호출자 T7의 몫).
+  const MODEL = "mxbai-embed-large";
 
   it("개념이 없으면 missing — embed를 부르지 않는다", async () => {
     const db = await createTestDb();
     const embed = makeEmbed();
-    expect(await refreshMethodEmbedding(db, "00000000-0000-0000-0000-000000000000", { embed })).toBe("missing");
+    expect(await refreshMethodEmbedding(db, "00000000-0000-0000-0000-000000000000", { embed, model: MODEL })).toBe("missing");
     expect(embed).not.toHaveBeenCalled();
   });
 
@@ -52,7 +54,7 @@ describe("refreshMethodEmbedding", () => {
     });
     const embed = makeEmbed();
 
-    expect(await refreshMethodEmbedding(db, m.id, { embed })).toBe("updated");
+    expect(await refreshMethodEmbedding(db, m.id, { embed, model: MODEL })).toBe("updated");
 
     const expectedText = embeddingTextFor({ name: "MLA", description: "CWC 한 줄", definition: "KV 캐시를 잠재 벡터로 압축한다." });
     expect(embed).toHaveBeenCalledWith(expectedText); // 정의 절이 CWC description을 이긴다
@@ -67,8 +69,8 @@ describe("refreshMethodEmbedding", () => {
     const db = await createTestDb();
     const [m] = await db.insert(methods).values({ name: "MLA", slug: "mla", description: "CWC 한 줄" }).returning();
     const embed = makeEmbed();
-    expect(await refreshMethodEmbedding(db, m.id, { embed })).toBe("updated");
-    expect(await refreshMethodEmbedding(db, m.id, { embed })).toBe("unchanged");
+    expect(await refreshMethodEmbedding(db, m.id, { embed, model: MODEL })).toBe("updated");
+    expect(await refreshMethodEmbedding(db, m.id, { embed, model: MODEL })).toBe("unchanged");
     expect(embed).toHaveBeenCalledTimes(1);
   });
 
@@ -76,21 +78,40 @@ describe("refreshMethodEmbedding", () => {
     const db = await createTestDb();
     const [m] = await db.insert(methods).values({ name: "MLA", slug: "mla", description: null }).returning();
     const embed = makeEmbed();
-    expect(await refreshMethodEmbedding(db, m.id, { embed })).toBe("updated");
+    expect(await refreshMethodEmbedding(db, m.id, { embed, model: MODEL })).toBe("updated");
     const [before] = await db.select().from(methodEmbeddings).where(eq(methodEmbeddings.methodId, m.id));
 
     await db.insert(entitySections).values({
       entityKind: "method", entityId: m.id, sectionKey: "definition",
       text: "나중에 붙은 정의 절.", actor: "llm",
     });
-    expect(await refreshMethodEmbedding(db, m.id, { embed })).toBe("updated");
+    expect(await refreshMethodEmbedding(db, m.id, { embed, model: MODEL })).toBe("updated");
 
     const [after] = await db.select().from(methodEmbeddings).where(eq(methodEmbeddings.methodId, m.id));
     expect(after.textHash).not.toBe(before.textHash);
     expect(after.vector).not.toEqual(before.vector);
+    // updatedAt이 **전진**해야 한다 — defaultNow()는 insert 전용이라 upsert의 update 쪽을 손으로
+    // 채우지 않으면 벡터만 바뀌고 시각은 첫 삽입에 얼어붙는다(이 리포의 알려진 함정).
+    expect(after.updatedAt.getTime()).toBeGreaterThan(before.updatedAt.getTime());
     expect(embed).toHaveBeenCalledTimes(2);
     // 행은 하나만 남는다(upsert — method_id가 pk)
     expect(await db.select().from(methodEmbeddings).where(eq(methodEmbeddings.methodId, m.id))).toHaveLength(1);
+  });
+
+  it("모델이 바뀌면 해시가 같아도 updated — 다른 모델의 벡터는 비교할 수 없다", async () => {
+    const db = await createTestDb();
+    const [m] = await db.insert(methods).values({ name: "MLA", slug: "mla", description: null }).returning();
+    const embed = makeEmbed();
+    expect(await refreshMethodEmbedding(db, m.id, { embed, model: MODEL })).toBe("updated");
+    // 텍스트는 그대로다 — 해시만 봤다면 unchanged로 영원히 옛 모델의 벡터가 남는다.
+    expect(await refreshMethodEmbedding(db, m.id, { embed, model: "other-embed" })).toBe("updated");
+    expect(embed).toHaveBeenCalledTimes(2);
+
+    const [row] = await db.select().from(methodEmbeddings).where(eq(methodEmbeddings.methodId, m.id));
+    expect(row.model).toBe("other-embed");
+    // 같은 모델로 다시 부르면 그때는 건너뛴다(게이트가 모델 **와** 해시 둘 다를 본다)
+    expect(await refreshMethodEmbedding(db, m.id, { embed, model: "other-embed" })).toBe("unchanged");
+    expect(embed).toHaveBeenCalledTimes(2);
   });
 
   it("다른 kind의 definition 절은 섞이지 않는다(entity_sections는 다형·FK 없음)", async () => {
@@ -100,7 +121,7 @@ describe("refreshMethodEmbedding", () => {
       entityKind: "task", entityId: m.id, sectionKey: "definition", text: "분야 쪽 정의", actor: "llm",
     });
     const embed = makeEmbed();
-    expect(await refreshMethodEmbedding(db, m.id, { embed })).toBe("updated");
+    expect(await refreshMethodEmbedding(db, m.id, { embed, model: MODEL })).toBe("updated");
     expect(embed).toHaveBeenCalledWith("MLA");
     expect(
       await db.select().from(entitySections).where(and(eq(entitySections.entityKind, "task"), eq(entitySections.entityId, m.id))),

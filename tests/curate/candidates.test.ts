@@ -26,6 +26,8 @@ async function seedConcept(
   return m.id;
 }
 
+/** 지금 쓰는 임베딩 모델 이름 — collectCandidates의 3번째 인자이자 seedVec가 심는 값. */
+const MODEL = "test-embed";
 const OLD = new Date("2026-09-01T00:00:00Z");
 const SINCE = new Date("2026-09-10T00:00:00Z");
 const NEW = new Date("2026-09-15T00:00:00Z");
@@ -36,7 +38,7 @@ describe("collectCandidates — fresh·single", () => {
     await seedConcept(db, { slug: "old-one", createdAt: OLD, links: 2 });
     await seedConcept(db, { slug: "new-one", createdAt: NEW, links: 1 });
 
-    const c = await collectCandidates(db, null);
+    const c = await collectCandidates(db, null, MODEL);
     expect(c.fresh).toEqual([]);
     // 첫 회차에도 single·pairs는 그대로 돈다(정리할 거리는 이 둘이 낸다).
     expect(c.single.map((x) => x.slug)).toEqual(["new-one"]);
@@ -48,7 +50,7 @@ describe("collectCandidates — fresh·single", () => {
     await seedConcept(db, { slug: "on-since", createdAt: SINCE, links: 2 });
     await seedConcept(db, { slug: "new-one", createdAt: NEW, links: 2 });
 
-    const c = await collectCandidates(db, SINCE);
+    const c = await collectCandidates(db, SINCE, MODEL);
     expect(c.fresh.map((x) => x.slug)).toEqual(["new-one"]);
   });
 
@@ -59,7 +61,7 @@ describe("collectCandidates — fresh·single", () => {
     await seedConcept(db, { slug: "a-one", createdAt: OLD, links: 1 });
     await seedConcept(db, { slug: "two", createdAt: OLD, links: 2 });
 
-    const c = await collectCandidates(db, SINCE);
+    const c = await collectCandidates(db, SINCE, MODEL);
     expect(c.single.map((x) => x.slug)).toEqual(["a-one", "b-one"]);
     expect(c.fresh).toHaveLength(0);
   });
@@ -69,7 +71,7 @@ describe("collectCandidates — fresh·single", () => {
     await seedConcept(db, { slug: "brand-new", createdAt: NEW, links: 1 });
     await seedConcept(db, { slug: "old-single", createdAt: OLD, links: 1 });
 
-    const c = await collectCandidates(db, SINCE);
+    const c = await collectCandidates(db, SINCE, MODEL);
     expect(c.fresh.map((x) => x.slug)).toEqual(["brand-new"]);
     expect(c.single.map((x) => x.slug)).toEqual(["old-single"]);
   });
@@ -86,7 +88,7 @@ describe("collectCandidates — fresh·single", () => {
       await db.insert(paperMethods).values({ paperId: p.id, methodId: id, source: "note" });
     }
 
-    const c = await collectCandidates(db, SINCE);
+    const c = await collectCandidates(db, SINCE, MODEL);
     const card = c.fresh.find((x) => x.slug === "big")!;
     expect(card.paperCount).toBe(12); // 상한 이전의 전체 링크 수
     expect(card.papers).toHaveLength(CURATE_PAPERS_PER_CANDIDATE);
@@ -103,7 +105,7 @@ describe("collectCandidates — fresh·single", () => {
     await seedConcept(db, { slug: "cwc-only", createdAt: NEW, links: 1, description: "CWC 한 줄" });
     await seedConcept(db, { slug: "empty", createdAt: NEW, links: 0 });
 
-    const c = await collectCandidates(db, SINCE);
+    const c = await collectCandidates(db, SINCE, MODEL);
     const byslug = new Map(c.fresh.map((x) => [x.slug, x]));
     expect(byslug.get("with-section")).toMatchObject({ paperCount: 3, origin: "promoted", definition: "우리 층 정의" });
     expect(byslug.get("cwc-only")).toMatchObject({ paperCount: 1, definition: "CWC 한 줄" });
@@ -118,7 +120,7 @@ describe("collectCandidates — fresh·single", () => {
     await seedConcept(db, { slug: "gone-discarded", createdAt: NEW, links: 1, status: "discarded" });
     await seedConcept(db, { slug: "alive", createdAt: NEW, links: 1 });
 
-    const c = await collectCandidates(db, SINCE);
+    const c = await collectCandidates(db, SINCE, MODEL);
     expect(c.fresh.map((x) => x.slug)).toEqual(["alive"]);
     expect(c.single).toHaveLength(0);
     expect(c.pairs).toHaveLength(0);
@@ -140,7 +142,7 @@ describe("collectCandidates — 임베딩 이웃 쌍", () => {
 
   async function seedVec(db: TestDb, slug: string, vector: number[], opts: { links?: number; createdAt?: Date; status?: "active" | "merged" | "discarded" } = {}) {
     const id = await seedConcept(db, { slug, createdAt: opts.createdAt ?? OLD, links: opts.links ?? 2, status: opts.status });
-    await db.insert(methodEmbeddings).values({ methodId: id, model: "test-embed", vector, textHash: `h-${slug}`, updatedAt: OLD });
+    await db.insert(methodEmbeddings).values({ methodId: id, model: MODEL, vector, textHash: `h-${slug}`, updatedAt: OLD });
     return id;
   }
 
@@ -151,7 +153,7 @@ describe("collectCandidates — 임베딩 이웃 쌍", () => {
     await seedVec(db, "w", W);
     await seedVec(db, "q", Q);
 
-    const c = await collectCandidates(db, SINCE);
+    const c = await collectCandidates(db, SINCE, MODEL);
     expect(c.pairs.map((p) => [p.a.slug, p.b.slug])).toEqual([
       ["w", "x"], // 0.99995
       ["w", "y"], // 0.86506
@@ -166,7 +168,7 @@ describe("collectCandidates — 임베딩 이웃 쌍", () => {
     await seedVec(db, "x", X);
     await seedVec(db, "y", Y);
 
-    const c = await collectCandidates(db, SINCE);
+    const c = await collectCandidates(db, SINCE, MODEL);
     expect(c.pairs).toHaveLength(1);
     expect(c.pairs[0].a.slug < c.pairs[0].b.slug || c.pairs[0].a.id < c.pairs[0].b.id).toBe(true);
   });
@@ -177,8 +179,21 @@ describe("collectCandidates — 임베딩 이웃 쌍", () => {
     await seedVec(db, "dead", X, { status: "merged" });
     await seedVec(db, "dropped", X, { status: "discarded" });
 
-    const c = await collectCandidates(db, SINCE);
+    const c = await collectCandidates(db, SINCE, MODEL);
     expect(c.pairs).toHaveLength(0);
+  });
+
+  it("다른 모델로 만든 벡터는 쌍에서 빠진다 — 좌표계가 달라 0.86이 같은 뜻이 아니다", async () => {
+    const db = await createTestDb();
+    await seedVec(db, "x", X);
+    await seedVec(db, "same-model", X);
+    // 벡터는 x와 완전히 같지만(sim 1) 모델 이름이 다르다 — 쌍에 끼면 안 된다.
+    const stale = await seedConcept(db, { slug: "old-model", createdAt: OLD, links: 2 });
+    await db.insert(methodEmbeddings).values({ methodId: stale, model: "legacy-embed", vector: X, textHash: "h-stale", updatedAt: OLD });
+
+    const c = await collectCandidates(db, SINCE, MODEL);
+    expect(c.pairs.map((p) => [p.a.slug, p.b.slug])).toEqual([["same-model", "x"]]);
+    expect(c.pairs.flatMap((p) => [p.a.slug, p.b.slug])).not.toContain("old-model");
   });
 
   it("임베딩이 없는 개념은 쌍 후보가 아니다(fresh·single에는 여전히 뜬다)", async () => {
@@ -186,7 +201,7 @@ describe("collectCandidates — 임베딩 이웃 쌍", () => {
     await seedVec(db, "x", X);
     await seedConcept(db, { slug: "no-vec", createdAt: NEW, links: 1 });
 
-    const c = await collectCandidates(db, SINCE);
+    const c = await collectCandidates(db, SINCE, MODEL);
     expect(c.pairs).toHaveLength(0);
     expect(c.fresh.map((f) => f.slug)).toEqual(["no-vec"]);
   });
@@ -198,10 +213,10 @@ describe("collectCandidates — 합산 상한", () => {
     // 같은 벡터 9개 → C(9,2)=36쌍이 전부 sim 1
     for (let i = 1; i <= 9; i++) {
       const id = await seedConcept(db, { slug: `dup-${i}`, createdAt: NEW, links: 1 });
-      await db.insert(methodEmbeddings).values({ methodId: id, model: "test-embed", vector: [1, 0, 0], textHash: `h-${i}`, updatedAt: OLD });
+      await db.insert(methodEmbeddings).values({ methodId: id, model: MODEL, vector: [1, 0, 0], textHash: `h-${i}`, updatedAt: OLD });
     }
 
-    const c = await collectCandidates(db, SINCE);
+    const c = await collectCandidates(db, SINCE, MODEL);
     expect(c.pairs).toHaveLength(CURATE_BATCH_MAX);
     expect(c.fresh).toHaveLength(0);
     expect(c.single).toHaveLength(0);
@@ -212,14 +227,14 @@ describe("collectCandidates — 합산 상한", () => {
     // 쌍 1개(둘 다 링크 2편·옛날 생성이라 fresh·single 아님)
     for (const slug of ["pair-a", "pair-b"]) {
       const id = await seedConcept(db, { slug, createdAt: OLD, links: 2 });
-      await db.insert(methodEmbeddings).values({ methodId: id, model: "test-embed", vector: [1, 0, 0], textHash: `h-${slug}`, updatedAt: OLD });
+      await db.insert(methodEmbeddings).values({ methodId: id, model: MODEL, vector: [1, 0, 0], textHash: `h-${slug}`, updatedAt: OLD });
     }
     // fresh 20개(링크 0편 — single 아님)
     for (let i = 1; i <= 20; i++) await seedConcept(db, { slug: `fresh-${String(i).padStart(2, "0")}`, createdAt: NEW, links: 0 });
     // single 15개(옛날 생성·링크 1편)
     for (let i = 1; i <= 15; i++) await seedConcept(db, { slug: `single-${String(i).padStart(2, "0")}`, createdAt: OLD, links: 1 });
 
-    const c = await collectCandidates(db, SINCE);
+    const c = await collectCandidates(db, SINCE, MODEL);
     expect(c.pairs).toHaveLength(1);
     expect(c.fresh).toHaveLength(20);
     expect(c.single).toHaveLength(CURATE_BATCH_MAX - 1 - 20); // 9
@@ -232,6 +247,6 @@ describe("collectCandidates — 합산 상한", () => {
 
   it("개념이 없으면 세 목록 모두 빈 배열(호출자가 호출 0으로 판단할 재료)", async () => {
     const db = await createTestDb();
-    expect(await collectCandidates(db, null)).toEqual({ fresh: [], single: [], pairs: [] });
+    expect(await collectCandidates(db, null, MODEL)).toEqual({ fresh: [], single: [], pairs: [] });
   });
 });

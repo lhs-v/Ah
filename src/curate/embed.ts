@@ -53,7 +53,7 @@ function textHashOf(text: string): string {
 export async function refreshMethodEmbedding(
   db: Db,
   methodId: string,
-  deps: { embed: (t: string) => Promise<number[]> },
+  deps: { embed: (t: string) => Promise<number[]>; model: string },
 ): Promise<"updated" | "unchanged" | "missing"> {
   const [m] = await db.select().from(methods).where(eq(methods.id, methodId));
   if (!m) return "missing";
@@ -68,12 +68,17 @@ export async function refreshMethodEmbedding(
   const text = embeddingTextFor({ name: m.name, description: m.description, definition });
   const textHash = textHashOf(text);
 
+  const model = deps.model;
   const [existing] = await db.select().from(methodEmbeddings).where(eq(methodEmbeddings.methodId, methodId));
-  if (existing?.textHash === textHash) return "unchanged";
+  // 해시 **와** 모델이 둘 다 같아야 건너뛴다. 해시만 보면 모델을 갈아 끼운 회차에 옛 벡터가
+  // 새 모델 이름 없이 그대로 남고(텍스트는 안 바뀌었으니 영원히 unchanged), 쌍 비교가 서로 다른
+  // 모델의 좌표계를 섞는다 — 0.86 문턱이 뜻을 잃는 지점이다(schema.ts methodEmbeddings.model 주석).
+  if (existing?.textHash === textHash && existing.model === model) return "unchanged";
 
   const vector = await deps.embed(text);
-  // 모델 이름의 원천은 embed 구현과 같은 환경변수다(ingest/steps.ts:238과 같은 식).
-  const model = process.env.OLLAMA_EMBED_MODEL ?? "mxbai-embed-large";
+  // 빈 벡터는 저장하지 않는다 — cosine이 영벡터에 0을 돌려주므로 조용히 "아무와도 안 닮은 개념"이
+  // 되어 후보에서 사라진다(model.ts embed의 같은 가드가 여기까지 닿지 않는다: 목 주입 경로가 있다).
+  if (vector.length === 0) throw new Error(`빈 임베딩 응답(method ${methodId})`);
   // ⚠ defaultNow()는 insert 전용 — upsert의 update 쪽은 손으로 채워야 실제로 갱신된다
   // (이 리포의 알려진 함정: schema.ts entity_sections updatedAt 주석).
   const updatedAt = new Date();
