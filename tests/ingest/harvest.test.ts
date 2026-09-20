@@ -4,7 +4,10 @@ import { createTestDb } from "../helpers/db";
 import {
   papers, authors, paperAuthors, paperReferences, paperReception,
 } from "@/db/schema";
-import { harvestPaper, harvestBatch, harvestAuthorProfiles, type HarvestDeps, type AuthorHarvestDeps } from "@/ingest/harvest";
+import {
+  harvestPaper, harvestBatch, harvestAuthorProfiles, fillS2ForFallbackPapers,
+  type HarvestDeps, type AuthorHarvestDeps,
+} from "@/ingest/harvest";
 import type {
   PaperMeta, ReferenceItem, ReceptionItem, AuthorDetails,
 } from "@/ingest/semantic-scholar";
@@ -342,5 +345,71 @@ describe("harvestAuthorProfiles — Top ∪ 서재 3편+ · 2호출/저자 · �
     const deps = authorDeps({ details: vi.fn(async () => null) });
     expect(await harvestAuthorProfiles(db, deps, 0)).toBe(0);
     expect(vi.mocked(deps.papers)).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * 폴백 논문의 S2 채움(2026-09-20 메타 폴백 사슬) — arxiv_api·pdf_only로 들어온 논문은 s2Id가 null이라
+ * harvestBatch 대상 선정(isNotNull s2Id)에 영영 안 잡힌다. 주간 s2 스텝 **앞**에서 arXiv ID로 S2를
+ * 한 번 두드려, S2가 나중에 색인하면 계량·venue가 저절로 따라 들어오게 한다.
+ */
+describe("fillS2ForFallbackPapers — s2Id null ∧ arxivId 있음 논문에 S2 1회 시도", () => {
+  it("성공하면 S2 필드를 채우고 meta_source는 그대로 둔다(경로 기록은 역사)", async () => {
+    const db = await createTestDb();
+    const [fallback] = await db
+      .insert(papers)
+      .values({ title: "Gemini(arXiv 서지)", arxivId: "2312.11805", metaSource: "arxiv_api", venue: null })
+      .returning();
+    // 대상 아님 ① s2Id 보유(평상 재수확 몫) ② arxivId 없음(두드릴 식별자가 없다)
+    await db.insert(papers).values({ title: "이미 S2", s2Id: "s2-have", arxivId: "1706.03762" });
+    await db.insert(papers).values({ title: "식별자 없음", metaSource: "pdf_only" });
+
+    const byArxivId = vi.fn(async (id: string) => ({ ...META, s2Id: "s2-gemini", arxivId: id }));
+    const filled = await fillS2ForFallbackPapers(db, { byArxivId, paceMs: 0 }, 10);
+
+    expect(filled).toBe(1);
+    expect(byArxivId).toHaveBeenCalledTimes(1);
+    expect(byArxivId).toHaveBeenCalledWith("2312.11805");
+
+    const [after] = await db.select().from(papers).where(eq(papers.id, fallback.id));
+    expect(after.s2Id).toBe("s2-gemini");
+    expect(after.citationCount).toBe(120000);
+    expect(after.influentialCitationCount).toBe(9000);
+    expect(after.referenceCount).toBe(40);
+    expect(after.fieldsOfStudy).toEqual(["Computer Science"]);
+    expect(after.tldr).toBe("트랜스포머 한줄");
+    expect(after.doi).toBe("10.1/x");
+    expect(after.openAccessPdfUrl).toBe("https://x/pdf");
+    expect(after.venue).toBe("NeurIPS");
+    expect(after.s2FetchedAt).not.toBeNull();
+    expect(after.metaSource).toBe("arxiv_api"); // 어느 경로로 들어왔나는 지우지 않는다
+    expect(after.title).toBe("Gemini(arXiv 서지)"); // 제목·초록은 덮어쓰지 않는다(arXiv 정본 유지)
+  });
+
+  it("S2가 여전히 모르면(null·예외) 아무것도 쓰지 않고 다음 논문으로 — 다음 주간이 다시 집는다", async () => {
+    const db = await createTestDb();
+    const [miss] = await db.insert(papers).values({ title: "미색인", arxivId: "2312.11805" }).returning();
+    const [boom] = await db.insert(papers).values({ title: "터짐", arxivId: "2401.00001" }).returning();
+
+    const byArxivId = vi.fn(async (id: string) => {
+      if (id === "2401.00001") throw new Error("S2 500");
+      return null;
+    });
+    expect(await fillS2ForFallbackPapers(db, { byArxivId, paceMs: 0 }, 10)).toBe(0);
+
+    for (const id of [miss.id, boom.id]) {
+      const [row] = await db.select().from(papers).where(eq(papers.id, id));
+      expect(row.s2Id).toBeNull();
+      expect(row.s2FetchedAt).toBeNull(); // 대상 자격 유지
+    }
+  });
+
+  it("limit을 넘지 않는다(주간 예산)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ title: "A", arxivId: "2301.00001" });
+    await db.insert(papers).values({ title: "B", arxivId: "2301.00002" });
+    const byArxivId = vi.fn(async () => null);
+    await fillS2ForFallbackPapers(db, { byArxivId, paceMs: 0 }, 1);
+    expect(byArxivId).toHaveBeenCalledTimes(1);
   });
 });

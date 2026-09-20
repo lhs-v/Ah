@@ -39,6 +39,19 @@ describe("getJourneyStage — 순서 고정(repair → confirm_meta → classify
     expect(getJourneyStage({ ...base, metaSource: null })).toBe("done");
   });
 
+  // 폴백 사슬(2026-09-20 사용자 결정): S2 밖 경로로 붙은 논문도 **사람에게 묻지 않는다** —
+  // 화면은 배지 하나(display-helpers metaSourceBadge)로 출처를 밝힐 뿐 확인 카드를 세우지 않는다.
+  // 여기서 confirm_meta가 나오면 "자동으로 서재에 들어온다"는 결정이 깨진 것이다.
+  it("arxiv_api는 카드 없음 — arXiv 서지로 붙어도 도착 확인을 묻지 않는다", () => {
+    expect(getJourneyStage({ ...base, metaSource: "arxiv_api" })).toBe("done");
+    expect(getJourneyStage({ ...base, metaSource: "arxiv_api", triageConfirmedAt: null })).toBe("classify");
+  });
+
+  it("pdf_only도 카드 없음 — 서지 미확인이어도 복구 카드·확인 카드 대상이 아니다", () => {
+    expect(getJourneyStage({ ...base, metaSource: "pdf_only" })).toBe("done");
+    expect(getJourneyStage({ ...base, metaSource: "pdf_only", triageConfirmedAt: null })).toBe("classify");
+  });
+
   it("확인 시각이 찍히면 confirm_meta에서 빠진다", () => {
     expect(getJourneyStage({
       ...base, metaSource: "title_match", metaConfirmedAt: new Date("2026-09-19T01:00:00Z"),

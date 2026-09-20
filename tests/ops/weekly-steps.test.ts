@@ -36,7 +36,7 @@ describe("buildWeeklySteps.cwc — 벤치마크 시드 합류 (§4-1)", () => {
 });
 
 describe("buildWeeklySteps.s2 — 재수확 뒤 기관 별칭 인입·링크 재구축(기관 스펙 §3.6·§7·§12)", () => {
-  it("s2 스텝이 수확 뒤 applySeedAliases를 돌려 새 raw는 pending으로 들어오고 paper_institutions가 다시 만들어진다 — 리포트 형상은 무변", async () => {
+  it("s2 스텝이 수확 뒤 applySeedAliases를 돌려 새 raw는 pending으로 들어오고 paper_institutions가 다시 만들어진다 — 리포트는 s2Filled만 추가", async () => {
     const db = await createTestDb();
     // s2Id 없는 논문 — harvestBatch 대상 선정(isNotNull s2Id)에서 제외돼 외부 콜 0. 재구축 입력만 남는다.
     const [acme] = await db.insert(institutions).values({ slug: "acme", name: "Acme" }).returning({ id: institutions.id });
@@ -44,7 +44,9 @@ describe("buildWeeklySteps.s2 — 재수확 뒤 기관 별칭 인입·링크 재
     await db.insert(papers).values({ title: "P1", org: "Acme" });
     await db.insert(papers).values({ title: "P2", org: "Zzz Qqq Nowhere Institute" });
     const report = await buildWeeklySteps(db).s2();
-    expect(report).toEqual({ done: 0, skipped: 0, failed: [], remaining: 0 });
+    // s2Filled = 폴백 논문(s2Id null ∧ arxivId 있음) S2 채움 건수(2026-09-20 메타 폴백 사슬).
+    // 여기 두 논문은 arxivId가 없어 대상 0 — 외부 콜도 0이다.
+    expect(report).toEqual({ done: 0, skipped: 0, failed: [], remaining: 0, s2Filled: 0 });
     expect(await db.select().from(paperInstitutions)).toHaveLength(1);
     const [pending] = await db.select().from(institutionAliases).where(eq(institutionAliases.raw, "Zzz Qqq Nowhere Institute"));
     expect([pending.source, pending.layer, pending.institutionId]).toEqual(["pending", "paper_org", null]);

@@ -47,10 +47,73 @@ describe("resolveMetadataWithSource — 경로 4가지", () => {
     expect(r).toEqual({ meta: META, source: "manual" });
   });
 
-  it("셋 다 실패하면 null(needs_review 대상)", async () => {
+  it("사슬이 전부 실패해도 첫 페이지 텍스트가 없을 때만 null(needs_review 대상)", async () => {
     const byId = vi.fn(async () => null);
     const byTitle = vi.fn(async () => null);
-    expect(await resolveMetadataWithSource("gibberish", { byId, byTitle })).toBeNull();
+    const arxiv = vi.fn(async () => null);
+    expect(await resolveMetadataWithSource("", { byId, byTitle, arxiv })).toBeNull();
+    expect(await resolveMetadataWithSource("   \n \n", { byId, byTitle, arxiv })).toBeNull();
+    expect(arxiv).not.toHaveBeenCalled(); // 후보 ID 자체가 없다
+  });
+});
+
+/**
+ * 폴백 사슬(2026-09-20 사용자 결정) — S2가 모르는 논문도 **자동으로** 서재에 들어온다.
+ * S2(1단) → arXiv Atom API(2단) → PDF 제목 추정(3단). 사람이 누르는 "메타 없이 계속" 버튼은 없고,
+ * needs_review는 "PDF 텍스트조차 없음"으로 좁아진다.
+ */
+describe("resolveMetadataWithSource — 폴백 사슬 2·3단", () => {
+  const ARXIV_META: PaperMeta = {
+    ...META, s2Id: null, title: "Gemini: A Family of Highly Capable Multimodal Models",
+    arxivId: "2312.11805", venue: null, fieldsOfStudy: ["cs.CL"],
+  };
+
+  it("S2 3경로가 전부 비면 본문 arXiv ID로 arXiv API를 두드린다(source 'arxiv_api')", async () => {
+    const byId = vi.fn(async () => null);
+    const byTitle = vi.fn(async () => null);
+    const arxiv = vi.fn(async () => ARXIV_META);
+    const r = await resolveMetadataWithSource(
+      "Gemini: A Family of Highly Capable Multimodal Models\narXiv:2312.11805", { byId, byTitle, arxiv },
+    );
+    expect(r).toEqual({ meta: ARXIV_META, source: "arxiv_api" });
+    // S2를 먼저 다 써 본 뒤에만 내려간다 — 계량·venue를 주는 쪽이 여전히 1순위다.
+    expect(byId).toHaveBeenCalledWith("2312.11805");
+    expect(byTitle).toHaveBeenCalledWith("Gemini: A Family of Highly Capable Multimodal Models");
+    expect(arxiv).toHaveBeenCalledWith("2312.11805");
+  });
+
+  it("본문 ID가 없으면 힌트를 arXiv API 후보로 쓴다", async () => {
+    const byId = vi.fn(async () => null);
+    const byTitle = vi.fn(async () => null);
+    const arxiv = vi.fn(async () => ARXIV_META);
+    const r = await resolveMetadataWithSource("제목만 있는 첫 페이지", { byId, byTitle, arxiv }, "2312.11805");
+    expect(r?.source).toBe("arxiv_api");
+    expect(arxiv).toHaveBeenCalledWith("2312.11805");
+  });
+
+  it("arXiv API도 실패하면 PDF 추정 제목으로 붙인다(source 'pdf_only' · 본문 ID 보존)", async () => {
+    const byId = vi.fn(async () => null);
+    const byTitle = vi.fn(async () => null);
+    const arxiv = vi.fn(async () => null);
+    const r = await resolveMetadataWithSource(
+      "Some Unknown Technical Report\narXiv:2312.11805", { byId, byTitle, arxiv },
+    );
+    expect(r?.source).toBe("pdf_only");
+    expect(r?.meta.title).toBe("Some Unknown Technical Report");
+    expect(r?.meta.s2Id).toBeNull();
+    expect(r?.meta.arxivId).toBe("2312.11805"); // fetch_pdf·주간 S2 채움이 쓸 유일한 식별자
+    expect(r?.meta.authors).toEqual([]);
+    expect(r?.meta.fieldsOfStudy).toEqual([]);
+  });
+
+  it("후보 ID가 아예 없으면 arXiv API를 부르지 않고 바로 pdf_only(arxivId null)", async () => {
+    const byId = vi.fn(async () => null);
+    const byTitle = vi.fn(async () => null);
+    const arxiv = vi.fn(async () => null);
+    const r = await resolveMetadataWithSource("A Report Without Any Identifier", { byId, byTitle, arxiv });
+    expect(r?.source).toBe("pdf_only");
+    expect(r?.meta.arxivId).toBeNull();
+    expect(arxiv).not.toHaveBeenCalled();
   });
 });
 
@@ -74,15 +137,32 @@ describe("resolveMetadataWithSource — override(§4.B [다른 논문])", () => 
     expect(byId).toHaveBeenCalledWith("1706.03762");
   });
 
-  it("override 힌트가 실패하면 즉시 null이다 — 평상 순서로 내려가 방금 거부당한 오매칭을 다시 붙이지 않는다(리뷰 라운드 1)", async () => {
+  it("override 힌트가 S2에서 실패하면 **그 힌트로** arXiv API를 시도한다(source 'arxiv_api')", async () => {
     const byId = vi.fn(async (id: string) => (id === "1706.03762" ? META : null));
     const byTitle = vi.fn(async () => null);
+    const arxiv = vi.fn(async (id: string) => ({ ...META, s2Id: null, arxivId: id }));
     const r = await resolveMetadataWithSource(
-      "Title\narXiv:1706.03762", { byId, byTitle }, "9999.99999", { override: true },
+      "Title\narXiv:1706.03762", { byId, byTitle, arxiv }, "2312.11805", { override: true },
     );
-    expect(r).toBeNull();
+    expect(r?.source).toBe("arxiv_api");
+    expect(r?.meta.arxivId).toBe("2312.11805");
+    // 평상 순서로 내려가지 않는다(리뷰 라운드 1) — 사람이 방금 거부한 본문 ID·제목 매칭은 건너뛴다.
     expect(byId).toHaveBeenCalledTimes(1);
-    expect(byId).toHaveBeenCalledWith("9999.99999");
+    expect(byId).toHaveBeenCalledWith("2312.11805");
+    expect(byTitle).not.toHaveBeenCalled();
+    expect(arxiv).toHaveBeenCalledTimes(1);
+    expect(arxiv).toHaveBeenCalledWith("2312.11805");
+  });
+
+  it("override 힌트가 arXiv에서도 실패하면 pdf_only로 붙이되 **사용자 ID를 보존**한다", async () => {
+    const byId = vi.fn(async () => null);
+    const byTitle = vi.fn(async () => null);
+    const arxiv = vi.fn(async () => null);
+    const r = await resolveMetadataWithSource(
+      "Wrong Paper Title\narXiv:1706.03762", { byId, byTitle, arxiv }, "9999.99999", { override: true },
+    );
+    expect(r?.source).toBe("pdf_only");
+    expect(r?.meta.arxivId).toBe("9999.99999"); // 본문 ID가 아니라 사람이 준 ID
     expect(byTitle).not.toHaveBeenCalled();
   });
 

@@ -77,6 +77,94 @@ describe("metadata 스텝 — meta_source 3경로 기록(§4.B)", () => {
   });
 });
 
+/** 사슬 2·3단이 만든 메타 — S2 칸이 전부 null이다(arxiv-api.ts toArxivMeta·resolve.ts pdf_only). */
+const META_ARXIV: PaperMeta = {
+  s2Id: null, title: "Gemini: A Family of Highly Capable Multimodal Models", abstract: "보고서 초록",
+  venue: null, publicationDate: "2023-12-19", arxivId: "2312.11805",
+  authors: [
+    { name: "Gemini Team", affiliation: null, authorId: null },
+    { name: "Rohan Anil", affiliation: null, authorId: null },
+  ],
+  citationCount: null, influentialCitationCount: null, referenceCount: null,
+  fieldsOfStudy: ["cs.CL"], tldr: null, doi: "10.48550/arXiv.2312.11805",
+  openAccessPdfUrl: "https://arxiv.org/pdf/2312.11805", publicationVenue: null,
+};
+
+describe("metadata 스텝 — S2 없는 메타(arxiv_api·pdf_only) 저장", () => {
+  it("arxiv_api: s2Id·s2FetchedAt는 null로 남고 나머지는 저장, 저자 2명이 링크되고 status ready", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ firstPage: "x", pdfPath: "/x.pdf" }).returning();
+
+    await resolving(META_ARXIV, "arxiv_api").metadata(db, p.id);
+
+    const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(after.status).toBe("ready");
+    expect(after.metaSource).toBe("arxiv_api");
+    expect(after.metaConfirmedAt).toBeNull(); // 배지만 — 사람에게 묻지 않는다
+    expect(after.s2Id).toBeNull();
+    // 주간 재수확(harvestBatch)은 s2Id 있는 논문만 집는다 — 여기서 s2FetchedAt을 찍으면
+    // fillS2ForFallbackPapers가 나중에 S2를 채웠는지 아닌지를 구분할 근거가 사라진다.
+    expect(after.s2FetchedAt).toBeNull();
+    expect(after.title).toBe("Gemini: A Family of Highly Capable Multimodal Models");
+    expect(after.arxivId).toBe("2312.11805");
+    expect(after.fieldsOfStudy).toEqual(["cs.CL"]);
+    expect(after.doi).toBe("10.48550/arXiv.2312.11805");
+    expect(after.citationCount).toBeNull();
+
+    const links = await db.select().from(paperAuthors).where(eq(paperAuthors.paperId, p.id));
+    expect(links).toHaveLength(2);
+  });
+
+  it("pdf_only: 제목만 있는 메타도 ready로 들어온다(arxivId·저자 없음 — 중복 검사 자체를 생략)", async () => {
+    const db = await createTestDb();
+    // 같은 처지(S2·arXiv 둘 다 없음)의 기존 논문 — 식별자가 없으니 서로 중복이 아니다.
+    await db.insert(papers).values({ title: "다른 미확인 논문", status: "ready" });
+    const [p] = await db.insert(papers).values({ firstPage: "제목 추정본", pdfPath: "/x.pdf" }).returning();
+
+    const pdfOnly: PaperMeta = {
+      ...META_ARXIV, title: "제목 추정본", abstract: null, arxivId: null, publicationDate: null,
+      fieldsOfStudy: [], doi: null, openAccessPdfUrl: null, authors: [],
+    };
+    await resolving(pdfOnly, "pdf_only").metadata(db, p.id);
+
+    const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(after.status).toBe("ready");
+    expect(after.metaSource).toBe("pdf_only");
+    expect(after.title).toBe("제목 추정본");
+    expect(after.s2Id).toBeNull();
+    expect(after.s2FetchedAt).toBeNull();
+    expect(await db.select().from(papers)).toHaveLength(2); // 흡수 없음
+    expect(await db.select().from(paperAuthors).where(eq(paperAuthors.paperId, p.id))).toHaveLength(0);
+  });
+
+  it("s2Id가 둘 다 null이어도 arxivId가 다르면 흡수하지 않는다(NULL=NULL 오매칭 방지)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ title: "다른 폴백 논문", arxivId: "1111.11111", status: "ready" });
+    const [p] = await db.insert(papers).values({ firstPage: "x", pdfPath: "/x.pdf" }).returning();
+
+    await resolving(META_ARXIV, "arxiv_api").metadata(db, p.id);
+
+    expect(await db.select().from(papers)).toHaveLength(2);
+    expect(await db.select().from(paperEvents)).toHaveLength(0);
+  });
+
+  it("s2Id가 null이어도 arxivId가 같으면 흡수한다(via 'arxiv_id')", async () => {
+    const db = await createTestDb();
+    const [existing] = await db
+      .insert(papers)
+      .values({ title: "Gemini(코퍼스)", arxivId: "2312.11805", status: "ready" })
+      .returning();
+    const [uploaded] = await db.insert(papers).values({ firstPage: "x" }).returning();
+
+    await resolving(META_ARXIV, "arxiv_api").metadata(db, uploaded.id);
+
+    expect(await db.select().from(papers).where(eq(papers.id, uploaded.id))).toHaveLength(0);
+    const [ev] = await db.select().from(paperEvents);
+    expect(ev.paperId).toBe(existing.id);
+    expect((ev.detail as { via: string }).via).toBe("arxiv_id");
+  });
+});
+
 describe("metadata 스텝 — 중복 흡수 알림(§3.2 absorbed_duplicate)", () => {
   it("arxivId 일치로 흡수하면 승자에 알림 한 줄(via 'arxiv_id'·패자 도착 시각·미확인)", async () => {
     const db = await createTestDb();

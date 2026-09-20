@@ -39,10 +39,13 @@ describe("resolveMetadata", () => {
     expect(meta).toEqual(META);
   });
 
-  it("둘 다 실패하면 null (needs_review 대상)", async () => {
+  // 폴백 사슬(2026-09-20) 이후: 제목을 추정할 수 있으면 pdf_only로 붙으므로, null은 첫 페이지
+  // 텍스트 자체가 없을 때만이다(needs_review = "읽을 것이 없음"). 사슬 전체는 resolve-source.test.ts.
+  it("첫 페이지 텍스트가 없으면 null (needs_review 대상)", async () => {
     const byId = vi.fn(async () => null);
     const byTitle = vi.fn(async () => null);
-    expect(await resolveMetadata("gibberish", { byId, byTitle })).toBeNull();
+    const arxiv = vi.fn(async () => null);
+    expect(await resolveMetadata("", { byId, byTitle, arxiv })).toBeNull();
   });
 
   it("본문·제목 실패 후 arxivHint로 폴백한다(E-4 재개)", async () => {

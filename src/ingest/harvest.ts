@@ -154,6 +154,62 @@ export async function harvestAuthorProfiles(db: Db, deps: AuthorHarvestDeps, pac
   return updated;
 }
 
+/** 폴백 논문 S2 채움의 deps — S2 호출 1종(arXiv ID 조회)뿐이라 HarvestDeps와 따로 둔다.
+ *  조립은 weekly-steps.ts s2FillDeps 한 곳(진입점에서 다시 조립하지 말 것 — S-Task B1 규율). */
+export type S2FillDeps = {
+  byArxivId: (arxivId: string) => Promise<PaperMeta | null>; // /paper/arXiv:{id}?fields=FIELDS
+  paceMs: number; // 1100 운영 / 0 테스트 (s2Gate 전역 1rps는 자동 상속)
+};
+
+/**
+ * **폴백 논문(s2Id null ∧ arxivId 있음)에 S2를 1회 시도**한다 — 메타 폴백 사슬(2026-09-20)의 뒤처리.
+ *
+ * arxiv_api·pdf_only로 들어온 논문은 s2Id가 없어 harvestBatch 대상 선정(isNotNull s2Id)에 영영
+ * 안 잡힌다 — S2가 나중에 그 논문을 색인해도 계량·venue·tldr이 영원히 빈 채로 남는다는 뜻이다.
+ * 주간 s2 스텝 **앞**에서 arXiv ID로 한 번 두드려, 성공하면 metadata 스텝과 같은 S2 칸만 채운다.
+ *
+ * 덮어쓰지 **않는** 것: title·abstract·authors(arXiv 정본이 이미 정확하다·저자 재구축은 이어지는
+ * harvestBatch 차례가 한다)와 meta_source(어느 경로로 들어왔나는 지우지 않는 역사다 — 배지도 그대로).
+ * 실패(null·예외)는 개별 무시 — s2Id가 null로 남아 다음 주간이 다시 집는다.
+ */
+export async function fillS2ForFallbackPapers(db: Db, deps: S2FillDeps, limit: number): Promise<number> {
+  const targets = await db
+    .select({ id: papers.id, arxivId: papers.arxivId, venue: papers.venue })
+    .from(papers)
+    .where(and(isNull(papers.s2Id), isNotNull(papers.arxivId)))
+    .orderBy(papers.createdAt)
+    .limit(limit);
+  let filled = 0;
+  for (const t of targets) {
+    if (!t.arxivId) continue; // where가 걸러 평시 0(회귀 대비 이중 방어)
+    try {
+      const meta = await deps.byArxivId(t.arxivId);
+      if (meta?.s2Id) {
+        await db
+          .update(papers)
+          .set({
+            s2Id: meta.s2Id,
+            citationCount: meta.citationCount,
+            influentialCitationCount: meta.influentialCitationCount,
+            referenceCount: meta.referenceCount,
+            fieldsOfStudy: meta.fieldsOfStudy,
+            tldr: meta.tldr,
+            doi: meta.doi,
+            openAccessPdfUrl: meta.openAccessPdfUrl,
+            venue: meta.venue ?? t.venue,
+            s2FetchedAt: new Date(),
+          })
+          .where(eq(papers.id, t.id));
+        filled++;
+      }
+    } catch {
+      // 개별 실패 무시 — 다음 논문으로(다음 주간이 다시 집는다)
+    }
+    if (deps.paceMs) await new Promise((r) => setTimeout(r, deps.paceMs));
+  }
+  return filled;
+}
+
 /** s2FetchedAt 오래된(null 우선) 순 limit개 — 커서 없이 재호출만으로 전량 순회(§2.5).
  * S-Task B3(위험 R4): 대상 선정·remaining 양쪽에 s2Id IS NOT NULL을 대칭으로 건다 —
  * harvestPaper가 s2Id를 요구하므로("no s2Id" throw) 식별자 없는 논문은 애초에 대상이 아닌데,

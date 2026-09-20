@@ -11,9 +11,12 @@
  * cwc 스텝(steps.ts) deps는 makeSteps 주입 체계가 별도 관할이라 여기 통합 대상이 아니다.
  */
 import type { Db } from "@/db/client";
-import { harvestBatch, harvestAuthorProfiles, type HarvestDeps, type AuthorHarvestDeps } from "@/ingest/harvest";
+import {
+  harvestBatch, harvestAuthorProfiles, fillS2ForFallbackPapers,
+  type HarvestDeps, type AuthorHarvestDeps, type S2FillDeps,
+} from "@/ingest/harvest";
 import { applySeedAliases } from "@/institutions/seed";
-import { s2ById, s2References, s2CitationContexts, s2AuthorDetails, s2AuthorPapers } from "@/ingest/semantic-scholar";
+import { s2ById, s2ByArxivId, s2References, s2CitationContexts, s2AuthorDetails, s2AuthorPapers } from "@/ingest/semantic-scholar";
 import {
   harvestCwcBatch, seedCwcBenchmarks, syncCwcTaxonomy, seedCwcMethods, logCwcDescriptionChanges,
   type CwcHarvestDeps,
@@ -35,6 +38,10 @@ import { recordRun, type RebuildRunSummary, type JudgeRunSummary } from "./job-r
 /** S2 수확 3연쇄 fetch 조립. paceMs는 운영 노브라 진입점이 정한다(주간 1100 고정 · 수동 body.paceMs). */
 export function s2HarvestDeps(paceMs: number): HarvestDeps {
   return { paper: s2ById, references: s2References, reception: s2CitationContexts, paceMs };
+}
+/** 폴백 논문(메타 사슬 2·3단으로 들어온 s2Id null 논문) S2 채움 조립 — S2 호출 1종. */
+export function s2FillDeps(paceMs: number): S2FillDeps {
+  return { byArxivId: s2ByArxivId, paceMs };
 }
 /** 저자 프로필 수확 2연쇄(details·papers) 조립 — harvestAuthorProfiles의 deps 인자. K 러너의
  * s2AuthorExists 기본값도 s2AuthorDetails를 수입한다(저자 스펙 §10 경계 — C 수출 1건). */
@@ -80,13 +87,18 @@ export function buildWeeklySteps(db: Db): WeeklySteps {
     github: () => harvestGithubStats(db, githubHarvestDeps, githubBatchLimit()),
     conferences: () => harvestConferences(db, confHarvestDeps),
     s2: async () => {
+      // 폴백 논문(arxiv_api·pdf_only — s2Id null ∧ arxivId 있음)을 먼저 한 번 두드린다: 성공하면
+      // s2Id가 생겨 **바로 아래 harvestBatch**의 대상(s2FetchedAt nulls first 뒤)으로 합류한다.
+      // 이 한 줄이 없으면 S2가 나중에 색인해도 폴백 논문의 계량·venue는 영원히 빈다(2026-09-20).
+      const s2Filled = await fillS2ForFallbackPapers(db, s2FillDeps(1100), 10);
       const report = await harvestBatch(db, s2HarvestDeps(1100), 10);
       // 기관 별칭 인입 + paper_institutions 재구축(기관 스펙 §3.6·§7·§12): 재수확이 paper_authors.affiliation을
       // 다시 쓰므로 새 raw를 pending으로 들이고(다음 승격 회차가 잡는다) 파생 링크를 통째로 다시 만든다.
       // C(harvest)가 K를 부르지 않는다 — O가 여기서 순서로 잇는다(cwc 스텝의 seedCwcBenchmarks와 같은 자리).
-      // 리포트 형상은 무변(weekly-handler.ts:56 result.s2·job-runs summary가 그대로 읽는다).
       await applySeedAliases(db);
-      return report;
+      // 리포트 형상은 s2Filled 한 칸만 추가(weekly-handler.ts:56 result.s2는 그대로 싣고,
+      // job-runs summarizeRun은 s2 계열에서 아무 숫자 키도 읽지 않아 표시도 무변).
+      return { ...report, s2Filled };
     },
     authors: () => harvestAuthorProfiles(db, authorHarvestDeps, 1100),
     // 07-18 단일 원천화: 엣지 재파생 폐지 — 지도는 citations를 직접 읽는다.
