@@ -382,7 +382,7 @@ const UNTITLED_PAPER = "(제목 없음)";
  *
  * 전 절이 잠긴 엔티티는 게이트가 후보에서 제외하므로(enrich-targets.ts `allSectionsLocked`) 요청할
  * 절이 0개인 프롬프트는 정상 경로에서 나오지 않는다. 그래도 그 입력이 오면 출력 형식이 `{}`가 되고
- * 잠금 안내가 두 절을 다 열거하므로, 결과는 "답할 것이 없다"로 정직하게 읽힌다.
+ * 잠금 안내가 요청한 절 전량을 열거하므로, 결과는 "답할 것이 없다"로 정직하게 읽힌다.
  *
  * 벤치마크 변형(벤치마크 엔티티 Task 5): kind가 benchmark면 명사·절 질문이 바뀌고 links·hfId 수집
  * 지시(웹 검색 — 러너가 이 종에만 WebSearch를 허용한다, run-enrich.ts `enrichAllowedTools`)와 출력
