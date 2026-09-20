@@ -25,14 +25,14 @@
  */
 import { and, desc, eq } from "drizzle-orm";
 import { entityRevisions, paperNotes, SECTION_KEYS } from "@/db/schema";
-import { ENRICH_SECTION_KEYS } from "./entity-kind-tables";
 import type { Db } from "@/db/client";
 import { ENRICH_PROMPT_VERSION } from "@/notes/prompts";
 import {
   hasContent, loadEntitySections, type EntityKind, type EntitySectionEntry,
 } from "./entity-description";
-import { ENTITY_KINDS, isPeriodicKind, type PeriodicKind } from "./entity-kind-tables";
-import { ENTITY_KIND_TABLES } from "./entity-kind-tables";
+import {
+  ENRICH_SECTION_KEYS, ENTITY_KINDS, ENTITY_KIND_TABLES, isPeriodicKind, type PeriodicKind,
+} from "./entity-kind-tables";
 
 export type EnrichTarget = {
   /**

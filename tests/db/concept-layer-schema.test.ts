@@ -199,6 +199,9 @@ describe("0049 백필", () => {
       { kind: "note_concept_link", status: "approved", payload: { slug: "ghost" } },           // paperId 없음
       { kind: "note_concept_link", status: "approved", payload: { paperId: gone.id } },        // slug 없음
       { kind: "note_concept_link", status: "approved", payload: { paperId: gone.id, slug: "ghost" } },
+      // approvedAs가 객체가 아니면(문자열·null) 교정 slug 추출이 **던지지 않고** null로 착지해야 한다 —
+      // 던지면 마이그레이션 전체가 멈춘다. COALESCE가 payload.slug로 떨어진다.
+      { kind: "note_concept_link", status: "approved", payload: { paperId: gone.id, slug: "ghost", approvedAs: "문자열" } },
     ]);
     await db.delete(papers).where(eq(papers.id, gone.id)); // 삭제된 논문을 가리키는 행
 
@@ -207,5 +210,51 @@ describe("0049 백필", () => {
     const rows = await db.select().from(methods).orderBy(methods.slug);
     expect(rows.every((r) => r.firstPaperId === null)).toBe(true);
     expect(rows.map((r) => r.createdBy)).toEqual(["ghost", "no-row"].map((s) => (s === "ghost" ? "user" : "cwc")));
+  });
+
+  /**
+   * 교정 승인(E-1) — 사람이 카드의 slug를 고쳐 승인하면 실제로 만들어진 개념은 `payload.approvedAs.slug`
+   * 쪽이고 `payload.slug`는 LLM이 처음 낸(버려진) 제안이다. 선례가 같은 우선순위를 쓴다:
+   * src/corpus/backfill-link-quotes.ts:52 `payload.approvedAs?.slug ?? payload.slug`.
+   * 이 우선순위가 없으면 교정된 카드가 **엉뚱한 개념**에 계보를 건다 — 그게 이 테스트의 부정 단언이다.
+   */
+  it("slug는 approvedAs를 먼저 본다 — 교정 승인은 교정된 개념에만 계보를 건다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "교정 승인된 카드의 논문" }).returning();
+    await db.insert(methods).values([
+      { name: "Wrong", slug: "wrong-slug", origin: "promoted" },      // LLM이 처음 낸 제안 — 계보가 가면 안 된다
+      { name: "Corrected", slug: "corrected", origin: "promoted" },   // 사람이 고른 진짜 개념
+    ]);
+    await db.insert(classifyInbox).values({
+      kind: "note_concept_link", status: "approved",
+      payload: { paperId: p.id, slug: "wrong-slug", approvedAs: { slug: "corrected" }, reason: "r", quotes: [] },
+    });
+
+    await runBackfill(db);
+
+    const rows = await db.select().from(methods).orderBy(methods.slug);
+    expect(rows.map((r) => [r.slug, r.firstPaperId])).toEqual([
+      ["corrected", p.id], ["wrong-slug", null],
+    ]);
+  });
+
+  /**
+   * CWC 시드 개념은 인박스가 만든 것이 아니다 — 같은 slug의 승인 카드가 있어도 그것은 **링크**의 근거지
+   * 생성의 근거가 아니므로 계보는 null이 사실이다(지어내지 않는다). 그래서 백필 ②는 origin='cwc'를 뺀다.
+   */
+  it("CWC 시드(origin='cwc')는 승인 카드가 있어도 계보가 비어 있다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "시드 개념을 언급한 논문" }).returning();
+    const [seed] = await db.insert(methods).values({ name: "Attention", slug: "attention", origin: "cwc" }).returning();
+    await db.insert(classifyInbox).values({
+      kind: "note_concept_link", status: "approved",
+      payload: { paperId: p.id, slug: "attention", reason: "r", quotes: [], isNew: false },
+    });
+
+    await runBackfill(db);
+
+    const [after] = await db.select().from(methods).where(eq(methods.id, seed.id));
+    expect(after.firstPaperId).toBeNull();
+    expect(after.createdBy).toBe("cwc");
   });
 });
