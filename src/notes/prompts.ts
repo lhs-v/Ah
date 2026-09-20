@@ -242,7 +242,11 @@ export const ENRICH_NOUN: Record<EntityKind, string> = {
 /** 절이 답해야 하는 질문. 화면 라벨이 아니라 **프롬프트용 문구**라 여기 산다(설계 §4 층 우선순위). */
 const ENRICH_SECTION_LABEL: Record<SectionKey, string> = {
   definition: "무엇인가(화면에서 CWC 원문을 대체하는 자리)",
+  // history·related는 T8이 프롬프트에 **실제로 싣는다**(지금은 ENRICH_SECTION_KEYS가 2절이라 미사용 —
+  // Record 전수성이 요구하는 답이고, 문구는 개념 층 §4의 절 규율 그대로다).
+  history: "처음 논문에서 최근까지 어떻게 바뀌어 왔는가(서재 밖 맥락을 써도 되지만 출처를 문장에 표기한다)",
   usage: "내 서재에서 어떻게 쓰이는가(CWC에 대응 원천이 없는 자리)",
+  related: "가까운 개념과 무엇이 다른가(서재에 있는 개념의 slug만 링크한다)",
 };
 
 /** 벤치마크 변형(Task 5)의 절 질문. 개념·분야의 "무엇인가/어떻게 쓰이는가"를 그대로 쓰면 definition이
@@ -250,7 +254,9 @@ const ENRICH_SECTION_LABEL: Record<SectionKey, string> = {
  *  재는가"와 "누가 어떤 성적을 냈는가"다. Record<SectionKey, ...>라 절이 늘면 여기도 tsc가 빨개진다. */
 const ENRICH_BENCHMARK_SECTION_LABEL: Record<SectionKey, string> = {
   definition: "무엇을 어떻게 측정하는가(대상 과업·지표·구성 — 화면의 설명 자리)",
+  history: "언제 어떻게 만들어졌고 어떤 판본·변형이 있는가(서재 밖 맥락을 써도 되지만 출처를 문장에 표기한다)",
   usage: "내 서재에서 어느 논문이 어떤 용도·성적으로 썼는가(CWC에 대응 원천이 없는 자리)",
+  related: "가까운 벤치마크와 무엇이 다른가(서재에 있는 벤치마크·개념의 slug만 링크한다)",
 };
 
 /** 저자 변형(저자 사이클 §6)의 절 질문 — V 저자 검증기 프롬프트(verify/author/prompt.ts)가 쓴다. Pass D는
@@ -259,7 +265,11 @@ const ENRICH_BENCHMARK_SECTION_LABEL: Record<SectionKey, string> = {
  *  문구(공개 학술 프로필·사생활 배제)가 PII 게이트(parse)의 프롬프트 쪽 반쪽이다. */
 export const AUTHOR_SECTION_LABEL: Record<SectionKey, string> = {
   definition: "누구인가(소속·직위·연구 분야·경력 — 공개 학술 프로필 범위, 사생활 배제)",
+  // 저자 프롬프트는 이 두 키를 **묻지 않는다**(PROMPT_SECTION_KEYS.author = 2절). Record 전수성이
+  // 요구하는 답이라 범위 문구(공개 학술 프로필)만 같은 규율로 적어 둔다.
+  history: "연구 이력이 어떻게 바뀌어 왔는가(소속·주제의 이동 — 공개 학술 프로필 범위)",
   usage: "내 서재에서의 궤적(어느 논문에 어떤 위치로, 시기·주제 흐름)",
+  related: "가까운 연구자·그룹(공개 학술 프로필 범위)",
 };
 
 /** 기관 변형(기관 사이클 §5.3·§9)의 절 질문 — V 기관 검증기 프로필 프롬프트(verify/institution/prompt.ts — T4)가 쓴다.
@@ -269,7 +279,10 @@ export const AUTHOR_SECTION_LABEL: Record<SectionKey, string> = {
  *  (저자 AUTHOR_SECTION_LABEL 관례 — 이 파일 :235 도크 "화면 라벨이 아니라 프롬프트용 문구". 기관 사이클 결정 D15). */
 export const INSTITUTION_SECTION_LABEL: Record<SectionKey, string> = {
   definition: "어떤 곳인가(설립·상위 조직·연구 분야·대표 그룹 — 공개 정보 범위)",
+  // 저자와 같은 사정 — 기관 프롬프트도 이 두 키를 묻지 않는다(PROMPT_SECTION_KEYS.institution = 2절).
+  history: "언제 세워졌고 조직·연구 방향이 어떻게 바뀌었는가(공개 정보 범위)",
   usage: "내 서재에서의 궤적(어느 논문을 언제, 어느 영역으로)",
+  related: "가까운 기관·상위 조직과의 관계(공개 정보 범위)",
 };
 
 /** kind → 절 질문 표(E-Task 1 — isBenchmark 이분 선택을 Record로). method·task가 **같은 표를 공유**

@@ -14,7 +14,7 @@ import { eq, sql } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import {
   papers, methods, methodEmbeddings, methodRevisions, jobRuns, classifyInbox,
-  METHOD_REVISION_ACTIONS, METHOD_REVISION_STATUSES,
+  METHOD_REVISION_ACTIONS, METHOD_REVISION_STATUSES, SECTION_KEYS,
 } from "@/db/schema";
 
 describe("개념 층 어휘(0049)", () => {
@@ -28,6 +28,10 @@ describe("개념 층 어휘(0049)", () => {
     expect([...methods.origin.enumValues]).toEqual(["cwc", "promoted", "auto"]);
     expect([...methods.status.enumValues]).toEqual(["active", "pending", "merged", "discarded"]);
     expect(jobRuns.job.enumValues).toContain("curate");
+  });
+
+  it("SECTION_KEYS 4개 — 순서가 곧 개념 페이지의 절 순서다(정의 → 역사 → 쓰임 → 관련)", () => {
+    expect([...SECTION_KEYS]).toEqual(["definition", "history", "usage", "related"]);
   });
 });
 

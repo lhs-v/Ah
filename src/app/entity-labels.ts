@@ -10,10 +10,13 @@
 import type { EntityKind, SectionKey } from "@/classify/entity-description";
 import type { HistoryRow } from "@/classify/entity-history";
 
-/** method·task·benchmark가 공유하는 절 화면 라벨 한 벌 — 2026-09 이전의 단일 SECTION_LABEL 값 그대로(이관,
- *  문구 불변). prompts.ts의 ENRICH_SECTION_LABEL(S)은 스스로 "화면 라벨이 아니라 프롬프트용 문구"라 밝힌
- *  질문 형태라 재사용하지 않는다 — 화면은 짧은 이름이 맞고, 그 단일 원천이 여기다. */
-const COMMON_SECTION_LABEL: Record<SectionKey, string> = { definition: "정의", usage: "내 서재에서" };
+/** method·task·benchmark가 공유하는 절 화면 라벨 한 벌 — 개념 페이지 4절 위키(개념 층 §4)의 짧은 이름.
+ *  2026-09-20에 definition "정의"→"정의·핵심 아이디어" · usage "내 서재에서"→"서재에서의 쓰임"으로
+ *  바뀌고 history·related가 붙었다(절이 넷이 되면 "정의"만으로는 history와 구분이 안 선다).
+ *  prompts.ts의 ENRICH_SECTION_LABEL(S)은 "화면 라벨이 아니라 프롬프트용 문구"라 재사용하지 않는다. */
+const COMMON_SECTION_LABEL: Record<SectionKey, string> = {
+  definition: "정의·핵심 아이디어", history: "역사와 변형", usage: "서재에서의 쓰임", related: "관련 개념과 차이",
+};
 
 /** kind → 절 화면 라벨(저자 사이클 §9 ④). 저자 페이지의 두 절은 "정의/내 서재에서"가 아니라 "누구인가/
  *  서재에서의 궤적"이라 라벨이 kind로 갈린다. Record<EntityKind>라 새 kind가 오면 여기가 tsc에서 빨개진다
@@ -23,11 +26,14 @@ export const SECTION_LABEL_BY_KIND: Record<EntityKind, Record<SectionKey, string
   method: COMMON_SECTION_LABEL,
   task: COMMON_SECTION_LABEL,
   benchmark: COMMON_SECTION_LABEL,
-  author: { definition: "누구인가", usage: "서재에서의 궤적" },
+  // author·institution의 history·related는 **라벨만 둔다**(Record 전수성이 답을 요구한다). 그 kind의
+  // 프롬프트는 2절만 요구하므로(PROMPT_SECTION_KEYS) 절이 비고, 빈 절은 렌더되지 않는다 — 사용자가
+  // ✎로 직접 쓰면 그때 이 라벨이 화면에 선다.
+  author: { definition: "누구인가", history: "이력의 변화", usage: "서재에서의 궤적", related: "가까운 연구자·그룹" },
   // 기관(기관 사이클 §9) — 화면용 짧은 형. 프롬프트용 긴 형은 prompts.ts INSTITUTION_SECTION_LABEL이 따로 든다
   // (층 분리 = 저자 AUTHOR_SECTION_LABEL 관례, prompts.ts:235 도크 · 결정 D15). usage 문구는 저자와 글자가 같지만
   // 객체는 별개다 — 저자 문구를 바꿔도 기관이 따라가지 않게(Step 17 ③의 not.toBe가 그걸 핀한다).
-  institution: { definition: "어떤 곳인가", usage: "서재에서의 궤적" },
+  institution: { definition: "어떤 곳인가", history: "연혁", usage: "서재에서의 궤적", related: "가까운 기관" },
 };
 
 /** action → 화면 라벨. HistoryRow.action이 no_change 빠진 정밀 유니언이라 Record가 전수성을 강제한다 —

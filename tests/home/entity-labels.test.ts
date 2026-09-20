@@ -1,6 +1,6 @@
 /**
  * SECTION_LABEL_BY_KIND(저자 사이클 §9 ④) — 절 화면 라벨이 kind별 표가 됐다. 기존 3종은 한 벌을 공유하고
- * 문구는 이관 전 SECTION_LABEL 그대로("정의"/"내 서재에서"), author만 갈린다. Record<EntityKind>라 새 kind가
+ * 문구는 개념 페이지 4절 위키(개념 층 §4)의 짧은 이름이며, author·institution만 갈린다. Record<EntityKind>라 새 kind가
  * 오면 정의 지점이 tsc에서 깨진다(체크리스트 tsc 9자리 중 하나) — 여기는 그 값의 런타임 짝이다.
  */
 import { describe, it, expect } from "vitest";
@@ -9,19 +9,25 @@ import { ENTITY_KINDS } from "@/classify/entity-kind-tables";
 import { SECTION_KEYS } from "@/db/schema";
 
 describe("SECTION_LABEL_BY_KIND", () => {
-  it("기존 3종은 한 벌을 공유하고 문구가 이관 전 그대로다('정의'/'내 서재에서')", () => {
+  it("기존 3종은 한 벌을 공유한다 — 개념 페이지 4절의 화면 라벨(개념 층 §4)", () => {
     for (const k of ["method", "task", "benchmark"] as const) {
-      expect(SECTION_LABEL_BY_KIND[k]).toEqual({ definition: "정의", usage: "내 서재에서" });
+      expect(SECTION_LABEL_BY_KIND[k]).toEqual({
+        definition: "정의·핵심 아이디어", history: "역사와 변형", usage: "서재에서의 쓰임", related: "관련 개념과 차이",
+      });
     }
     expect(SECTION_LABEL_BY_KIND.method).toBe(SECTION_LABEL_BY_KIND.benchmark); // 같은 객체 — 두 벌이 아니다
   });
 
-  it("author만 갈린다 — '누구인가' / '서재에서의 궤적'", () => {
-    expect(SECTION_LABEL_BY_KIND.author).toEqual({ definition: "누구인가", usage: "서재에서의 궤적" });
+  it("author만 갈린다 — '누구인가' / '서재에서의 궤적'(history·related는 프롬프트가 묻지 않아 빈 절로 남는다)", () => {
+    expect(SECTION_LABEL_BY_KIND.author).toEqual({
+      definition: "누구인가", history: "이력의 변화", usage: "서재에서의 궤적", related: "가까운 연구자·그룹",
+    });
   });
 
   it("institution도 갈린다 — '어떤 곳인가' / '서재에서의 궤적'(화면용 짧은 형. 프롬프트용 긴 형과 별개 객체 — D15)", () => {
-    expect(SECTION_LABEL_BY_KIND.institution).toEqual({ definition: "어떤 곳인가", usage: "서재에서의 궤적" });
+    expect(SECTION_LABEL_BY_KIND.institution).toEqual({
+      definition: "어떤 곳인가", history: "연혁", usage: "서재에서의 궤적", related: "가까운 기관",
+    });
     expect(SECTION_LABEL_BY_KIND.institution).not.toBe(SECTION_LABEL_BY_KIND.author);
   });
 

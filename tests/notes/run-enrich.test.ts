@@ -8,9 +8,10 @@ import { describe, it, expect } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
 import {
   papers, paperNotes, methods, paperMethods, benchmarks, paperBenchmarks,
-  entityRevisions, entitySections, SECTION_KEYS,
+  entityRevisions, entitySections,
 } from "@/db/schema";
 import { eq } from "drizzle-orm";
+import { ENRICH_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION, ENRICH_PROMPT_VERSION } from "@/notes/prompts";
 import { sourceHashOf } from "@/notes/ingest-note";
 import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
@@ -198,9 +199,9 @@ describe("runEnrich — 상한→발췌→프롬프트→인입 배선", () => {
     expect(llm.prompts).toHaveLength(1); // 개념 1종 = claude -p 1회
     for (const n of [1, 2, 3]) expect(llm.prompts[0]).toContain(titleOf(n));
     const revs = await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, c.id));
-    expect(revs).toHaveLength(SECTION_KEYS.length);
+    expect(revs).toHaveLength(ENRICH_SECTION_KEYS.length);
     for (const rev of revs) expect(rev.reviewedPaperIds).toEqual(c.paperIds);
-    expect(r.created).toBe(SECTION_KEYS.length);
+    expect(r.created).toBe(ENRICH_SECTION_KEYS.length);
   });
 
   // 🔴 리뷰어의 무력화(상한을 계산만 하고 안 씀)가 반드시 걸려야 하는 자리.
@@ -226,7 +227,7 @@ describe("runEnrich — 상한→발췌→프롬프트→인입 배선", () => {
     await runEnrich(db, await onlyTarget(db), { callLlm: recorder().call, maxPapers: 2 });
 
     const revs = await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, c.id));
-    expect(revs).toHaveLength(SECTION_KEYS.length);
+    expect(revs).toHaveLength(ENRICH_SECTION_KEYS.length);
     for (const rev of revs) {
       expect(rev.reviewedPaperIds).toEqual([pid(1), pid(2)]); // 보여준 것만
       expect(rev.reviewedPaperIds).not.toContain(pid(3)); // 전량을 적으면 여기서 빨개진다
@@ -279,9 +280,9 @@ describe("runEnrich — 상한→발췌→프롬프트→인입 배선", () => {
 
     const r = await runEnrich(db, await onlyTarget(db), { callLlm: () => "JSON이 아님" });
 
-    expect(r.unparsed).toBe(SECTION_KEYS.length);
+    expect(r.unparsed).toBe(ENRICH_SECTION_KEYS.length);
     const revs = await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, c.id));
-    expect(revs).toHaveLength(SECTION_KEYS.length);
+    expect(revs).toHaveLength(ENRICH_SECTION_KEYS.length);
     expect(await selectEnrichTargets(db, 10)).toEqual([]); // 기준선이 전진해 다음 회차에 안 뽑힌다
     expect(await db.select().from(entitySections)).toEqual([]); // 절은 안 건드린다
   });
@@ -479,6 +480,6 @@ describe("EnrichTally", () => {
     const short = { created: 0, updated: 0, noChange: 0, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null };
     expect(addEnrichResult(emptyEnrichTally(1), short).dSectionSumMismatch).toBe(1);
     expect(addEnrichResult(emptyEnrichTally(1), ok).dSectionSumMismatch).toBe(0);
-    expect(ok.created + ok.noChange).toBe(SECTION_KEYS.length); // 시드가 계약을 실제로 만족하는지
+    expect(ok.created + ok.noChange).toBe(ENRICH_SECTION_KEYS.length); // 시드가 계약을 실제로 만족하는지
   });
 });

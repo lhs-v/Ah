@@ -17,8 +17,9 @@ import { and, eq, sql } from "drizzle-orm";
 import { createTestDb, seedMinimalNote, type TestDb } from "../helpers/db";
 import {
   papers, methods, tasks, benchmarks, paperMethods, paperTasks, paperBenchmarks,
-  entitySections, entityRevisions, SECTION_KEYS,
+  entitySections, entityRevisions,
 } from "@/db/schema";
+import { ENRICH_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import { ENRICH_PROMPT_VERSION } from "@/notes/prompts";
 import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
 import { loadEntitySections, type EntityKind, type SectionKey } from "@/classify/entity-description";
@@ -225,19 +226,20 @@ describe("ingestEnrich — 절 쓰기와 이력", () => {
  *   절 단위          → 절 1 · 이력 1   (첫 절만 커밋 = "검토 완료"인데 나머지는 영영 미검토)
  *   트랜잭션 없음     → 절 2 · 이력 1   (본문은 둘 다 바뀌었는데 이력은 하나뿐)
  *
- * ⚠ 그래서 주입 지점을 `"usage"`로 **적지 않고** SECTION_KEYS의 마지막 원소로 **유도한다**. 하드코딩하면
- * 이 테스트의 판별력이 SECTION_KEYS의 순서에 조용히 묶인다 — 순서를 뒤집으면(그 배열은 절 어휘의 단일
- * 원천이라 절이 늘거나 재배열될 수 있다) 주입이 첫 절로 옮겨가 입도를 못 가르고, 그 뒤에 트랜잭션을 절
- * 단위로 좁혀도 아무도 못 잡는다(리뷰어가 두 무력화를 겹쳐 실측한 구멍이다). 유도하면 주입 지점이 함께
- * 움직여 테스트가 계속 유효하다.
+ * ⚠ 그래서 주입 지점을 `"usage"`로 **적지 않고** ENRICH_SECTION_KEYS(= 인입이 실제로 넘기는 절)의
+ * 마지막 원소로 **유도한다**. 하드코딩하면 이 테스트의 판별력이 그 배열의 순서에 조용히 묶인다 —
+ * 순서를 뒤집으면 주입이 첫 절로 옮겨가 입도를 못 가르고, 그 뒤에 트랜잭션을 절 단위로 좁혀도 아무도
+ * 못 잡는다(리뷰어가 두 무력화를 겹쳐 실측한 구멍이다). 어휘 전량(SECTION_KEYS)으로 유도하지 않는
+ * 이유는 더 단순하다 — 그 마지막 원소(related)는 인입이 넘기지 않는 절이라, 주입이 아무 절에도 안
+ * 걸려 테스트가 조용히 무력해진다. 유도하면 주입 지점이 함께 움직여 테스트가 계속 유효하다.
  */
-const FAIL_KEY = SECTION_KEYS[SECTION_KEYS.length - 1];
+const FAIL_KEY = ENRICH_SECTION_KEYS[ENRICH_SECTION_KEYS.length - 1];
 
 describe("ingestEnrich — 원자성(엔티티 단위)", () => {
   it("이력 기록이 깨지면 그 회차의 절 쓰기도 함께 되돌아간다", async () => {
     // 유도가 성립하는 전제: 절이 2개 이상이어야 "마지막 절 ≠ 첫 절"이라 입도가 갈린다. 절이 하나로
     // 줄면 이 테스트는 원자성만 잡고 입도는 못 잡으므로, 조용히 약해지지 않게 여기서 먼저 깨진다.
-    expect(SECTION_KEYS.length).toBeGreaterThanOrEqual(2);
+    expect(ENRICH_SECTION_KEYS.length).toBeGreaterThanOrEqual(2);
 
     const db = await createTestDb();
     await seedMethod(db, "atomic", 1);
@@ -245,13 +247,13 @@ describe("ingestEnrich — 원자성(엔티티 단위)", () => {
     // 실패 주입: 마지막 절의 이력 insert만 깨뜨린다(FK·NOT NULL 위반과 달리 **절을 고르는** 조건이라
     // "마지막 절에서만 터진다"를 정확히 만들 수 있다). 절 쓰기는 모든 절에서 정상 동작한다.
     // sql.raw인 이유: DDL은 바인드 파라미터를 못 받는다(`$1`을 쓰면 08P01로 파싱 단계에서 거절된다).
-    // 보간값은 SECTION_KEYS의 원소라 리터럴 유니온이고 외부 입력이 아니다.
+    // 보간값은 ENRICH_SECTION_KEYS의 원소라 리터럴 유니온이고 외부 입력이 아니다.
     await db.execute(
       sql.raw(`alter table entity_revisions add constraint probe_break_last check (section_key <> '${FAIL_KEY}')`),
     );
     // 출력도 어휘에서 만든다 — 절이 늘거나 이름이 바뀌어도 모든 절이 실제로 쓰기를 시도하게 유지한다.
     const raw = JSON.stringify(
-      Object.fromEntries(SECTION_KEYS.map((k) => [k, { text: `${k} 본문`, reason: "r" }])),
+      Object.fromEntries(ENRICH_SECTION_KEYS.map((k) => [k, { text: `${k} 본문`, reason: "r" }])),
     );
 
     await expect(ingestEnrich(db, target, raw)).rejects.toThrow();
@@ -718,7 +720,7 @@ describe("ingestEnrich — benchmark links·hfId", () => {
       sql.raw(`alter table entity_revisions add constraint probe_break_last check (section_key <> '${FAIL_KEY}')`),
     );
     const raw = JSON.stringify({
-      ...Object.fromEntries(SECTION_KEYS.map((k) => [k, { text: `${k} 본문`, reason: "r" }])),
+      ...Object.fromEntries(ENRICH_SECTION_KEYS.map((k) => [k, { text: `${k} 본문`, reason: "r" }])),
       links: [HF_LINK], hfId: "openai/humaneval",
     });
 

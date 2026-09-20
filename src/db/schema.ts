@@ -1101,7 +1101,10 @@ export const jobRuns = pgTable("job_runs", {
 // 생기면서 값이 필요해졌고, 값과 타입이 갈라지지 않으려면 원천이 하나여야 한다. 여기 두는 이유는
 // import 방향이다: entity-description은 이 파일을 이미 import하지만 반대는 순환이 된다.
 // 절을 늘리면 이 배열만 고친다(단, 절 추가는 마이그레이션이 아니라 text-enum이라 DDL 변경은 없다).
-export const SECTION_KEYS = ["definition", "usage"] as const;
+// **순서가 곧 개념 페이지의 절 순서다**(개념 층 §4 — 정의 → 역사 → 쓰임 → 관련). 어휘가 4개라고
+// 모든 kind가 4절을 답하는 것은 아니다 — "그 kind에게 실제로 묻는 절"은 classify/entity-kind-tables.ts의
+// PROMPT_SECTION_KEYS가 답한다(저자·기관은 영구 2절).
+export const SECTION_KEYS = ["definition", "history", "usage", "related"] as const;
 
 export const entitySections = pgTable(
   "entity_sections",

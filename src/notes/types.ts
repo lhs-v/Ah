@@ -331,8 +331,8 @@ export function parseBenchmarkLinks(v: unknown): EnrichBenchmarkLink[] | null {
  * **버리는 책임은 인입(ingestEnrich)에 있다** — 그쪽이 `lockedAt`을 보고 절도 이력도 건드리지 않는다.
  */
 export function parseEnrichOutput(raw: string, kind: EntityKind): EnrichOutput {
-  const empty: EnrichOutput = { definition: null, usage: null, links: null, hfId: null };
-  let j: { definition?: unknown; usage?: unknown; links?: unknown; hfId?: unknown };
+  const empty: EnrichOutput = { definition: null, history: null, usage: null, related: null, links: null, hfId: null };
+  let j: { definition?: unknown; history?: unknown; usage?: unknown; related?: unknown; links?: unknown; hfId?: unknown };
   try {
     j = extractJson(raw) as typeof j;
   } catch {
@@ -342,7 +342,12 @@ export function parseEnrichOutput(raw: string, kind: EntityKind): EnrichOutput {
   // 알 수 없는 키는 읽지 않는 것으로 자연히 무시된다(키를 열거해 꺼내므로).
   return {
     definition: toEnrichSection(j.definition),
+    // history·related는 프롬프트가 아직 묻지 않는다(ENRICH_SECTION_KEYS — T8에서 넓어진다). 미리 읽어
+    // 두는 것이 맞는 이유: 파서가 관용적이면(요구 안 한 키는 무시, 요구한 키는 읽는다) T8은 키 표만
+    // 넓히면 되고, 인입이 넘기는 절은 어차피 PROMPT_SECTION_KEYS로 잘린다(ingest-enrich.ts).
+    history: toEnrichSection(j.history),
     usage: toEnrichSection(j.usage),
+    related: toEnrichSection(j.related),
     links: kind === "benchmark" ? parseBenchmarkLinks(j.links) : null,
     hfId:
       kind === "benchmark" && typeof j.hfId === "string" && j.hfId.trim() !== "" ? j.hfId.trim() : null,

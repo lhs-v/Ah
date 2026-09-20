@@ -9,7 +9,7 @@ import { parseEnrichOutput, parseLinks, parseBenchmarkLinks } from "@/notes/type
 //
 // kind 파라미터(벤치마크 엔티티 Task 5): links·hfId는 **benchmark 출력에만** 있는 필드라 파서가
 // 대상 kind를 알아야 한다 — 개념·분야 출력에 온 links는 프롬프트가 요구한 적 없는 창작이라 무시(관용).
-const EMPTY = { definition: null, usage: null, links: null, hfId: null };
+const EMPTY = { definition: null, history: null, usage: null, related: null, links: null, hfId: null };
 
 describe("parseEnrichOutput", () => {
   it("no_change를 절별로 읽는다", () => {
