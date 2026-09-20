@@ -65,7 +65,10 @@ export const SUGGEST_PROMPT_VERSION = "h1-7";
 // 전량이 이미 "첫 보강" 후보다(버전을 올려 재큐잉시킬 과거 검토 자체가 없다).
 export const ENRICH_PROMPT_VERSION = "d1-1";
 
-const TERM_RULE =
+// export인 이유(개념 층 T5): 큐레이터 프롬프트(src/curate/prompt.ts)가 **같은 문장**을 써야 한다 —
+// 용어 규칙을 복제하면 개념 페이지·논문 노트와 큐레이터의 어투가 조용히 갈린다(extractJson·
+// AUTHOR_SECTION_LABEL의 export 이유와 같은 판단). 값은 한 바이트도 바뀌지 않는다.
+export const TERM_RULE =
   "연구 용어(모델명·기법·지표 — 예: transformer, attention, ablation, BLEU)는 영어 원형을 보존하고 번역하지 마라. 설명 문장은 한국어로 쓴다.";
 // h1-4 G(화자 구분): NO_FABRICATION 강화 — 저자 주장·수치는 반드시 앵커로 뒷받침, 정리자 해석은 명시 마커.
 const NO_FABRICATION =
