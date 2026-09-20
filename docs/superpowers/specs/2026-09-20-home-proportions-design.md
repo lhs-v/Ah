@@ -1,0 +1,91 @@
+# Home 비율 설계 — 관측 배너(자리) · 업로드 독 · 읽기 히어로 · 정리 칩
+
+작성 2026-09-20 · 전제: 인박스 여정 사이클(master ee71d3d, Home 3블록 §6.3) · 메타 폴백 사슬(ac499ec). 사용자 결정: "단순 배치가 아니라 **비율**을 근거 있게" · "배너는 무엇을 보여줄지 뒤에 정하니 **자리만** 적절히" · "홈에서 논문을 쉽게 업로드".
+
+## §0 결정
+
+| # | 결정 | 뜻 |
+|---|---|---|
+| H1 | 정리(여정)는 메인이 아니다 | 우하단 **칩**(N편 → 차례로 처리). N ≤ 3일 때만 카드 1장 펼침 |
+| H2 | 관측 배너는 **자리 예약** | 입력 계약 `{big, lines, grid}`만 고정. 초기 값은 현행 수치로 채움. 지배 지표 선정·피드 순위·관련도 가중은 이월 |
+| H3 | 업로드 독은 홈 우상단 | PDF 드롭/클릭 + arXiv ID·URL 한 입력. 결과는 독 안에서 상태로 |
+| H4 | 비율은 황금비·모듈러 스케일·Fitts·Hick·F/Z 패턴 근거로 고정 | §2 표가 정본. 값은 CSS 변수 한 벌 |
+| H5 | 별지도는 배경 띠로 후퇴 | 높이 1/3(compact → `band`) |
+
+## §1 참고 원칙과 출처(적용 방식)
+
+- **RealtimeEventWorld 채널 대시보드 배너**(`youtube_watch/static/app.js` `paintStats`·`gridHTML`): 타일 넷이 같은 크기라 무엇이 중요한지 말하지 않았다 → **지배 숫자 하나를 크게, 나머지는 문장, 아래 활동 격자(한 양만 싣는다)**. 그대로 계승.
+- **황금비(1:1.618 ≈ 62:38)**: 2단 열 폭. 인쇄·웹 레이아웃의 주/부 분할 관례(Bringhurst, *Elements of Typographic Style*).
+- **모듈러 스케일 1.333(완전 4도)**: 본문 13 → 17 → 23 → 31 → 41. 지배 숫자 41px ≈ 본문의 3.2배 — "하나만 크다"가 성립하는 최소 배수(2.5× 이상)를 넘기되 5×를 넘지 않게(Tim Brown, *More Meaningful Typography*).
+- **F/Z 시선 패턴(Nielsen Norman Group 시선 추적)**: 첫 고정점 좌상단 = 배너(정체성·상태), Z의 우상단 = 업로드(두 번째 고정점, 행동), 좌중단 = 읽기 히어로(주 행동), 우하단 = 정리 칩(마지막 고정점 — 계열 위치 효과로 "끝에 본 것"이 기억됨 = 잡무 상기).
+- **Fogg B=MAP**: 홈의 유일한 큰 버튼은 "읽기"(동기 높음). 업로드는 두 번째(능력 높음 — 드롭 한 번). 정리는 프롬프트만(칩).
+- **Hick의 법칙·Miller 7±2**: 첫 화면 행동 3개(읽기·업로드·정리), 피드 카드 ≤ 5, 배너 문장 ≤ 3줄.
+- **Fitts의 법칙**: 드롭존 최소 높이 120px·너비 열 전폭, 주 버튼 높이 ≥ 40px, 칩은 작아도 되나 클릭 영역 ≥ 32px.
+- **게슈탈트 근접성(1:3:4 간격 체계)**: 요소 안 8px : 블록 사이 24px : 열 사이 32px. 같은 블록 안은 가깝고, 블록 사이는 3배, 열은 4배.
+- **진행 공개·스크롤 단서**: 첫 화면(1440×900 기준 본문 ~780px)에 피드 첫 카드의 **절반**이 걸치게 배치해 아래가 있음을 암시(scroll cue). 칩은 첫 화면 안.
+- **8pt 그리드**: 모든 치수는 8의 배수(4 허용).
+
+## §2 비율 표(정본 — `src/app/home/home-scale.ts` 상수 + `globals.css` 변수)
+
+| 항목 | 값 | 근거 |
+|---|---|---|
+| 본문 최대 폭 | 1120px | 8pt, 현행 1100 근사 |
+| 열 폭(≥ 960px) | `minmax(0, 1.618fr) minmax(300px, 1fr)` | 황금비 |
+| 열 간격 / 블록 간격 / 요소 간격 | 32 / 24 / 8 px | 1:3:4 |
+| 별지도 띠 높이 | 33vh(`band`) | H5 — 배경으로 후퇴, 첫 고정점은 배너 |
+| 배너 높이(내용) | 지배 숫자 41px(1.333⁴×13) · 문장 13px ≤ 3줄 · 격자 26주×7 셀 10px + 간격 2px = 82px | 모듈러 스케일·격자 원칙 |
+| 읽기 히어로 | 제목 17px(1.333×13) 2줄 클램프 · 한 줄 근거 13px · 버튼 40px 높이 | 주 행동 = 큰 버튼 하나 |
+| 피드 카드 | 최대 5장, 각 제목 13px 굵게 + 한 줄 13px + 배지 11px, 카드 높이 ≈ 72px | Hick·Miller |
+| 업로드 독 | 높이 최소 120px, 열 전폭, 입력 40px | Fitts |
+| 정리 칩 | 높이 32px, N ≤ 3이면 카드 1장 | H1 |
+| 첫 화면 예산(900px 뷰포트) | 띠 297 + 상태줄 24 + 배너 ~180 + 히어로 ~150 + 피드 첫 카드 반(36) ≈ 690 + 여백 | 스크롤 단서 |
+| 모바일(< 960px) 순서 | 업로드 → 읽기 → 배너 → 피드 → 회수 → 정리 | 모바일은 행동 우선(F 패턴 붕괴, 단일 열은 위가 전부) |
+
+## §3 화면 구성
+
+```
+[별지도 띠 33vh]
+논문 N편 · 이번 주 +M · 대기열 K                              (상태줄, 현행)
+┌ 좌(1.618fr) ───────────────────────┐ ┌ 우(1fr) ─────────────────┐
+│ 관측 배너: 41px 지배 숫자             │ │ 업로드 독(≥120px)          │
+│   문장 ≤3줄 · 26주 활동 격자          │ │  PDF 드롭/클릭 · arXiv ID/URL │
+│ 읽기 히어로(이어 읽기/다음 읽기)       │ │  상태: 도착→처리 중→큐 링크  │
+│   Pinned/Later 한 줄                  │ │ 회수 인용(현행)             │
+│ 오늘의 관측 피드 ≤5 (첫 카드 반 노출) │ │ 정리 칩(우하단)             │
+└──────────────────────────────────────┘ └───────────────────────────┘
+```
+
+### 3.1 관측 배너 `ObservationBanner`(`src/app/home/observation-banner.tsx`, 서버 컴포넌트, 순수 props)
+- props `{ big: { value: number; unit: string; label: string }; lines: string[]; grid: { cells: Array<{ day: string; n: number; done?: boolean }>; weeks: number } }`.
+- 초기 값(`src/app/home/banner-data.ts` `loadBannerData(db)`): big = 이번 주(7일) 생성된 정리 노트 수(`paper_notes.created_at`), 단위 "편", 라벨 "이번 주 정리 노트". lines = [`논문 N편 · 이번 주 +M`, `변경 소식 K건(최근 2주)`, `정리 대기 J편`]. grid = 최근 26주(182일) 일별 도착 편수(`papers.created_at`), `done` = 그날 도착분 중 노트 있는 편이 1 이상. 26주 × 7 격자(`gridHTML` 원칙: 명도 5단계 = 편수 0~4+, 노트 여부는 점).
+- 배너는 **한 양만** 싣는다(격자 = 도착 편수). 지표 교체는 `loadBannerData`만 바꾸면 되도록 컴포넌트는 값 의미를 모른다.
+
+### 3.2 업로드 독 `UploadDock`(`src/app/home/upload-dock.tsx`, 클라이언트)
+- 드롭존(dragover 강조) + 파일 선택 + 텍스트 입력 하나("arXiv ID 또는 링크" — `2312.11805`, `arxiv.org/abs/2312.11805v2`, `arxiv.org/pdf/…` 전부 허용, 버전 접미 제거).
+- PDF → 기존 `POST /api/papers`(multipart). arXiv → 신설 `POST /api/papers/arxiv { arxivId }` → `createExternalPaper(db, { arxivId })`(`src/corpus/seed.ts`의 external 행 + `fetch_pdf` 잡 삽입 로직을 함수로 추출해 시드와 공유) → `{ id, absorbed?: true }`. 이미 같은 arxivId가 있으면 새 행 없이 `{ id: 기존, existing: true }`(흡수 아님 — 생성 자체를 안 함).
+- 독 안 상태 4단: 대기 → 올리는 중 → "도착: <제목 또는 ID> — 처리 중(여정 큐에 뜨면 여기서 알림)" → 링크(`/inbox?paper=<id>`). 처리 중 표시는 3초마다 `GET /api/papers/<id>/status`(신설, `{ status, title, stage }` — `getJourneyStage` 재사용)로 갱신, ready 또는 큐 진입 시 링크로 바뀜(폴링은 60초 상한 뒤 "인박스에서 확인" 링크로 대체).
+- 오류는 독 안 한 줄(형식 오류·409·네트워크).
+
+### 3.3 읽기 히어로 · 피드 · 칩
+- 히어로: 현행 `NextReadBlock`을 히어로 크기로(제목 17px, 버튼 40px "읽기 →"). 그 아래 Pinned/Later 한 줄(`ReadingQueue` 유지).
+- 피드 `TodayFeed`(`src/app/home/today-feed.tsx`): 최근 14일 `RecentEvent`(변경 소식)와 최근 7일 새 정리 노트(제목 + 요약 첫 문장 `getNoteSummary`)를 **시간순**으로 섞어 최대 5장. 순위·감쇠·비율은 이월(스펙 §5). 카드 = 종류 배지 11px · 제목 13px 굵게 · 한 줄 13px · 링크.
+- 정리 칩 `TriageChip`(`src/app/home/triage-chip.tsx`): `remaining === 0` → 침묵(렌더 안 함) · `1~3` → 현행 `TriageBlock`(카드 1장) · `≥ 4` → 칩 "정리 대기 N편 → 차례로 처리"(`/inbox?mode=focus`). 흡수 알림은 칩/블록 위에 그대로.
+- 하단 "최근 2주 변경 소식 N건" 줄은 피드가 대신하므로 폐지. 상태줄은 유지.
+
+### 3.4 CSS
+- `globals.css`: `.home-cols`를 `minmax(0, 1.618fr) minmax(300px, 1fr)`·gap 32로, 블록 gap 24, `.home-scale` 변수(`--home-fs-0: 13px; --home-fs-1: 17px; --home-fs-2: 23px; --home-fs-3: 31px; --home-fs-4: 41px; --home-gap-1: 8px; --home-gap-2: 24px; --home-gap-3: 32px`). `SkyField` `band` prop(33vh).
+- 모바일 순서는 CSS `order`가 아니라 마크업 순서 두 벌 금지 — 단일 열에서는 grid `order`로 §2 순서(업로드 1, 읽기 2, 배너 3, 피드 4, 회수 5, 칩 6).
+
+## §4 API
+| 경로 | 본문 | 응답 |
+|---|---|---|
+| POST /api/papers/arxiv | `{ arxivId }`(정규화 후 `\d{4}\.\d{4,5}`만) | 201 `{ id }` / 200 `{ id, existing: true }` / 400 |
+| GET /api/papers/[id]/status | — | `{ status, title, stage }` / 404 |
+
+## §5 이월
+지배 지표 선정(배너) · 피드 순위(종류 가중 × 지수 감쇠(소식 3일·노트 7일·배치 1일) × 관련도(하이라이트·내 축)) · 피드 비율(읽을거리 2 : 변화 2 : 발견 1 상한, 같은 논문 1장) · 업로드 독의 URL 일반화(DOI·출판사 PDF) · 별지도 완전 제거 여부.
+
+## §6 테스트
+- 순수: `home-scale.ts` 값 핀(황금비·1.333 스케일·1:3:4) · arXiv ID 정규화 표(`parseArxivInput`) · 칩/블록 분기(`triageMode(remaining)`) · 격자 셀 계산(`buildArrivalGrid(days, now)`) · 피드 병합 시간순·상한 5.
+- PGlite: `loadBannerData`(노트 주간 수·격자) · `createExternalPaper` 멱등(existing) · status API(stage 반영).
+- 렌더(renderToStaticMarkup): 배너(지배 숫자 41px 스타일·문장 ≤3·격자 182셀) · 업로드 독 초기 마크업 · 칩 3분기 · 페이지 2단 마크업 순서.
