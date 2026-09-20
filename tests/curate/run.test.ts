@@ -125,3 +125,43 @@ describe("runCurate — 판정 1회 → 파싱 → 적용 → 요약", () => {
     expect(summary).toEqual({ candidates: 3, called: true, merged: 0, renamed: 0, proposed: 0, skipped: 0 });
   });
 });
+
+describe("runCurate ① — 활성 개념 임베딩 전수 최신화(§3.1 이웃 쌍의 재료)", () => {
+  async function seed(db: TestDb) {
+    await db.insert(methods).values([
+      { id: mid(1), name: "KV Cache", slug: "kv-cache" },                       // status 기본 active
+      { id: mid(2), name: "RoPE", slug: "rope" },
+      { id: mid(3), name: "옛 이름", slug: "old-moe", status: "merged" as const }, // 흡수된 개념
+    ]);
+  }
+
+  it("active만 임베딩한다 — merged 개념은 부르지 않는다", async () => {
+    const db = await createTestDb();
+    await seed(db);
+    const d = deps();
+    await runCurate(db, d);
+    expect(d.embed).toHaveBeenCalledTimes(2);
+    expect(await db.select().from(methodEmbeddings)).toHaveLength(2);
+  });
+
+  it("두 번째 회차는 다시 부르지 않는다 — 해시가 같으면 unchanged(비용은 바뀐 것만)", async () => {
+    const db = await createTestDb();
+    await seed(db);
+    await runCurate(db, deps());
+    const d2 = deps();
+    await runCurate(db, d2);
+    expect(d2.embed).not.toHaveBeenCalled();
+  });
+
+  // 코디네이터 판정 — 임베딩을 **쓴** 모델 이름과 후보 선별이 **읽는** 모델 이름은 같은 회차 값
+  // 하나여야 한다. 갈리면 저장은 되는데 쌍 후보가 조용히 0이 된다(collectCandidates가 그 모델
+  // 행만 골라 읽는다). 저장된 행의 model과 collectCandidates 3번째 인자를 맞대어 못박는다.
+  it("임베딩에 쓴 모델과 collectCandidates에 넘긴 모델이 같다(어긋나면 쌍 후보 0)", async () => {
+    const db = await createTestDb();
+    await seed(db);
+    await runCurate(db, deps());
+    const rows = await db.select().from(methodEmbeddings);
+    const passed = vi.mocked(collectCandidates).mock.calls[0][2];
+    expect(rows.map((r) => r.model)).toEqual([passed, passed]);
+  });
+});

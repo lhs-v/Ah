@@ -6,8 +6,11 @@
  * run-verify와 같은 자리다. LLM과 임베딩은 **주입**받는다: 이 파일은 CLI도 Ollama도 모른다
  * (실 호출은 러너만이라는 규율 — 웹·주간 러너가 이 함수를 부르게 되는 일이 없게 하는 방벽이기도 하다).
  */
+import { eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
+import { methods } from "@/db/schema";
 import { lastOkOf } from "@/ops/job-runs";
+import { refreshMethodEmbedding } from "./embed";
 import { collectCandidates, type CurateCandidates } from "./candidates";
 import { buildCuratePrompt } from "./prompt";
 import { parseCurateOutput } from "./parse";
@@ -59,6 +62,20 @@ function knownPaperIdsOf(c: CurateCandidates): Set<string> {
 export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSummary> {
   // 이 회차가 쓰는 임베딩 모델 — 회차 시작에서 **한 번** 읽어 아래 두 소비자에게 같은 값을 넘긴다.
   const model = embedModel();
+
+  // ① 임베딩 최신화 — 이웃 쌍 후보(§3.1 c)의 재료다. 전수를 훑되 실제 호출은 "없거나 해시가 다른"
+  //    것만 나간다(판정은 refreshMethodEmbedding 안에 있다 — 여기서 해시를 다시 비교하면 규칙이
+  //    두 벌이 된다). 순차인 이유: 뒤의 호출 1회와 달리 이쪽은 로컬 Ollama라 동시성을 올리면
+  //    그 프로세스가 회차 내내 점유된다(러너는 같은 모델로 논문 임베딩도 돌린다).
+  //
+  //    왜 개념 생성·절 갱신 시점 훅이 아니라 여기 전수 스캔인가(스펙 §3.1과의 의도적 차이, R13
+  //    확정): 훅을 여러 웹 경로(인입·절 저장)에 박으면 그 경로들이 Ollama를 직접 불러야 하는데,
+  //    실 호출은 러너만이라는 규율(파일 머리 도크)이 깨진다. 대신 훑는 비용은 "전수 select 1회
+  //    + 활성 개념 수(현재 147+)번의 해시 비교"뿐이다 — 해시가 같으면 embed는 안 나가므로, 회차마다
+  //    실제 Ollama 호출은 그 주기 동안 이름·설명·정의가 **바뀐** 개념 수로 수렴한다(7일 주기라
+  //    한 틱의 변경분은 전체의 일부다).
+  const actives = await db.select({ id: methods.id }).from(methods).where(eq(methods.status, "active"));
+  for (const m of actives) await refreshMethodEmbedding(db, m.id, { embed: deps.embed, model });
 
   // ② 지난 회차 이후 — job_runs의 마지막 **ok** curate 시각. 실패 회차가 창을 닫으면 그 회차가
   //    못 본 개념이 영영 후보에서 빠진다(lastOkOf가 ok=true만 보는 이유와 같은 규율).
