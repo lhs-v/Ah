@@ -170,15 +170,76 @@ describe("auto-approve", () => {
     expect(link.quotes).toBeNull();
   });
 
-  it("slug를 비active 행이 점유하면 생성도 fold도 못 한다 — pending 원장으로 사람에게 넘긴다", async () => {
+  // 최종 리뷰 M3 — 구 설계는 비active 점유를 **전부** pending 원장 한 행으로 넘겼는데, 개념 채널은
+  // 이미 사람 대기열을 떠나(§2.1) 그 카드를 받을 화면이 없다: 아무도 안 보는 행이 남고 재상정
+  // 가드가 다음 회차를 막아 그 논문의 그 개념은 영영 링크 없이 끝났다. 이제 점유자의 상태로 갈린다.
+  it("slug를 merged 개념이 점유하면 merged_into_id를 따라 살아 있는 흡수처로 fold한다", async () => {
     const p = await seedPaper("P");
-    await db.insert(methods).values({ name: "Dead", slug: "ghost-concept", origin: "promoted", status: "merged" });
+    const [heir] = await db.insert(methods)
+      .values({ cwcId: "m1", name: "Mixture of Experts", slug: "mixture-of-experts" }).returning();
+    await db.insert(methods).values({
+      name: "Dead", slug: "ghost-concept", origin: "promoted", status: "merged", mergedIntoId: heir.id,
+    });
+
     const out = await autoApproveConcept(db, {
       paperId: p.id, paperTitle: "P", slug: "ghost-concept", reason: "r", quotes: ["q"], existing: [],
     });
-    expect(out).toEqual({ kind: "skipped", why: "slug_taken" });
+    // 점수는 1 — 제안 slug와 점유 개념의 slug가 글자 그대로 같다(SLUG_TAKEN_FOLD_SCORE).
+    expect(out).toEqual({ kind: "folded", methodId: heir.id, score: 1, ledgered: true });
+    const [link] = await db.select().from(paperMethods);
+    expect(link.methodId).toBe(heir.id);
+    expect(link.source).toBe("note_auto");
+    expect(link.quotes).toEqual(["q"]);
     const [row] = await db.select().from(classifyInbox);
-    expect(row.status).toBe("pending"); // 죽은 포인터를 자동으로 되살리지 않는다 — 다음 회차는 재상정 가드가 막는다
+    expect(row.status).toBe("approved");
+    expect(row.payload).toMatchObject({
+      slug: "ghost-concept", // 원 제안 slug는 보존된다(계보)
+      foldedInto: { slug: "mixture-of-experts", name: "Mixture of Experts", score: 1 },
+      approvedAs: { slug: "mixture-of-experts", name: "Mixture of Experts" },
+    });
+    expect(await db.select().from(methods)).toHaveLength(2); // 파편이 생기지 않는다
+  });
+
+  it("병합의 병합(A→B→C)도 사슬 끝의 활성 개념까지 따라간다", async () => {
+    const p = await seedPaper("P");
+    const [c] = await db.insert(methods).values({ cwcId: "m1", name: "C", slug: "c" }).returning();
+    const [b] = await db.insert(methods)
+      .values({ name: "B", slug: "b", origin: "auto", status: "merged", mergedIntoId: c.id }).returning();
+    await db.insert(methods)
+      .values({ name: "A", slug: "a", origin: "auto", status: "merged", mergedIntoId: b.id });
+
+    const out = await autoApproveConcept(db, {
+      paperId: p.id, paperTitle: "P", slug: "a", reason: "r", quotes: ["q"], existing: [],
+    });
+    expect(out).toEqual({ kind: "folded", methodId: c.id, score: 1, ledgered: true });
+  });
+
+  it("slug를 discarded 개념이 점유하면 링크 없이 rejected 원장(rejectReason slug_taken)", async () => {
+    const p = await seedPaper("P");
+    await db.insert(methods).values({ name: "Gone", slug: "gone-concept", origin: "auto", status: "discarded" });
+    const out = await autoApproveConcept(db, {
+      paperId: p.id, paperTitle: "P", slug: "gone-concept", reason: "r", quotes: ["q"], existing: [],
+    });
+    expect(out).toEqual({ kind: "rejected_slug_taken" });
+    const [row] = await db.select().from(classifyInbox);
+    // 사람이 카탈로그에서 내린 이름이다 — 되살리지 않고, 이 행이 다음 회차 재상정 가드의 기억이 된다.
+    expect(row.status).toBe("rejected");
+    expect(row.payload).toMatchObject({ paperId: p.id, slug: "gone-concept", rejectReason: "slug_taken" });
+    expect(await db.select().from(paperMethods)).toHaveLength(0);
+    expect((await db.select().from(methods)).every((m) => m.status === "discarded")).toBe(true); // 폐기 번복 없음
+  });
+
+  it("merged 점유인데 흡수처가 그 사이 폐기됐으면 되살릴 곳이 없다 — rejected", async () => {
+    const p = await seedPaper("P");
+    const [dead] = await db.insert(methods)
+      .values({ name: "DeadHeir", slug: "dead-heir", origin: "auto", status: "discarded" }).returning();
+    await db.insert(methods).values({
+      name: "Ghost", slug: "ghost-concept", origin: "promoted", status: "merged", mergedIntoId: dead.id,
+    });
+    const out = await autoApproveConcept(db, {
+      paperId: p.id, paperTitle: "P", slug: "ghost-concept", reason: "r", quotes: ["q"], existing: [],
+    });
+    expect(out).toEqual({ kind: "rejected_slug_taken" });
     expect(await db.select().from(paperMethods)).toHaveLength(0);
   });
 

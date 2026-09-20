@@ -599,6 +599,26 @@ describe("ingestSuggestions 새 개념 자동 승인(개념 층 §2.1)", () => {
     expect(await db.select().from(classifyInbox)).toHaveLength(1); // 원장 행도 그대로 1
   });
 
+  // 최종 리뷰 M3 — 되살릴 수 없는 slug 점유(discarded)는 pending이 아니라 **rejected** 원장으로
+  // 적립한다. 그 차이가 여기서 보인다: 재인입이 재상정 가드(seen)에 걸려 같은 제안을 다시 태우지
+  // 않고, 그러면서 "기다리는 사람"을 가장하는 카드도 남기지 않는다.
+  it("discarded가 점유한 slug는 rejected 원장 1행 — 재인입은 재상정 가드가 막는다", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    await db.insert(methods).values({ name: "Gone", slug: "gone-concept", origin: "auto", status: "discarded" });
+    const raw = conceptRaw([{ slug: "gone-concept", reason: "새 개념", quotes: ["q"], isNew: true }]);
+
+    const first = await ingestSuggestions(db, p.id, raw);
+    expect(first.deposited).toBe(1); // 거절 원장 1행(흔적은 남는다)
+    expect(await db.select().from(paperMethods)).toHaveLength(0);
+    const [row] = await db.select().from(classifyInbox);
+    expect(row.status).toBe("rejected");
+
+    const second = await ingestSuggestions(db, p.id, raw);
+    expect(second.deposited).toBe(0);
+    expect(second.skippedRejected).toBe(1); // seen(rejected 기억)이 자동 승인 앞에서 막는다
+    expect(await db.select().from(classifyInbox)).toHaveLength(1);
+  });
+
   it("같은 배치의 뒤 제안은 방금 만든 개념으로 접힌다(어휘 즉시 편입)", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
     const res = await ingestSuggestions(db, p.id, conceptRaw([

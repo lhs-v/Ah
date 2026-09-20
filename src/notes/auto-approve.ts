@@ -30,17 +30,34 @@ export { loadActiveConcepts } from "./note-channels";
  *  안 접는다. 오접기의 비용은 큐레이터의 되돌리기 한 번이고, 안 접기의 비용은 파편 한 행이다. */
 export const AUTO_FOLD_MIN_SCORE = 0.6;
 
-/** 3갈래의 결과 + slug 점유 코너. skipped는 스켈레톤 계약에 없던 4번째 변종이다: slug를 비active
- *  (merged·pending) 개념이 점유하면 생성도 fold도 못 하는데, 죽은 포인터를 자동으로 되살리는 것보다
- *  원장 행을 pending으로 남겨 사람에게 넘기는 쪽이 덜 틀리다. */
+/** slug 점유 fold의 점수(최종 리뷰 M3) — 제안 slug와 점유 개념의 slug가 **글자 그대로 같으므로**
+ *  Jaccard는 1이다. 규칙 fold(②)와 같은 payload 형상(foldedInto.score)을 쓰되 채점 함수를 거치지
+ *  않는 자리라, 그 1을 여기 상수로 세워 "왜 1인가"를 원장 독자가 읽을 수 있게 한다. */
+const SLUG_TAKEN_FOLD_SCORE = 1;
+
+/** merged 포인터를 따라갈 상한 — 병합의 병합(A→B→C)은 정상이지만 순환·긴 사슬은 데이터 사고다.
+ *  history.ts의 흡수 체인 상한과 같은 수를 쓴다(같은 자료, 같은 규율). */
+const MERGE_CHAIN_MAX = 10;
+
+/** 3갈래의 결과 + slug 점유 코너(최종 리뷰 M3로 재설계).
+ *  구 설계는 비active 점유를 **전부** pending 원장 한 행으로 넘겼다. 그런데 그 pending 카드를
+ *  받을 화면이 없다(개념 채널은 인박스 여정에서 사람 대기열을 떠났다 — §2.1) — 아무도 안 보는
+ *  대기 행 하나가 남고, 다음 회차는 재상정 가드가 막아 그 논문의 그 개념은 영영 링크 없이 끝났다.
+ *  이제 점유자의 상태로 갈린다:
+ *   · merged — `merged_into_id`가 **살아 있는 흡수처**를 가리킨다. 그 slug로 온 제안은 결국 그
+ *     개념 이야기이므로 그쪽으로 fold한다(죽은 포인터를 되살리는 것이 아니라 포인터를 따라간다).
+ *   · 그 밖(discarded·그 사이 사라진 흡수처 등) — 사람이 카탈로그에서 내린 이름이다. rejected 원장
+ *     한 행으로 적립하고 링크는 만들지 않는다. 그 행이 곧 재상정 가드의 기억이라 다음 회차가
+ *     같은 제안을 다시 태우지 않는다(pending과 달리 "기다리는 사람"을 가장하지 않는다). */
 export type AutoApproveOutcome =
   | { kind: "rejected_paper_name" }
+  /** slug를 되살릴 수 없는 비active 개념이 점유 — rejected 원장 1행(rejectReason "slug_taken"). */
+  | { kind: "rejected_slug_taken" }
   /** ledgered=false는 **R14 멱등 재현**이다: 이미 있는 approved 원장의 결과를 되읽었을 뿐 새 원장 행도
    *  새 링크도 쓰지 않았다. 호출부(ingestSuggestions)가 deposited("이 논문이 인박스에 남긴 흔적 수")를
    *  세는 근거라, 이 불리언이 없으면 재실행마다 쓰지도 않은 행이 카운터에서 늘어난다. */
   | { kind: "folded"; methodId: string; score: number; ledgered: boolean }
-  | { kind: "created"; methodId: string }
-  | { kind: "skipped"; why: "slug_taken" };
+  | { kind: "created"; methodId: string };
 
 export type AutoApproveInput = {
   paperId: string;
@@ -57,6 +74,36 @@ export type AutoApproveInput = {
 // 이 모듈이 note-channels를 import하므로 반대 방향 import는 두지 않는다(순환) — 인입 루프의
 // 분기는 기술자의 **불리언 필드**(autoApproveNew)가 맡는다.
 const conceptChannel = NOTE_CHANNEL_BY_INBOX_KIND[KIND_OF.concept];
+
+/**
+ * slug를 점유한 개념이 merged일 때 그 `merged_into_id` 사슬 끝의 **활성** 개념(M3).
+ * 사슬을 한 번만 따라가지 않는 이유는 병합의 병합(A→B, 뒤에 B→C)이 정상 경로이기 때문이다 —
+ * 그때 A를 가리키는 옛 slug는 C의 이야기다. 상한(MERGE_CHAIN_MAX)과 방문 집합으로 사고 데이터
+ * (순환·무한 사슬)에서도 끝난다. active가 아닌 곳(discarded·사라진 행)에서 끊기면 **null**:
+ * 되살릴 대상이 없다는 뜻이고, 호출부는 그때 거절 원장을 적립한다.
+ */
+async function resolveMergeHeir(
+  db: Db, slug: string,
+): Promise<{ id: string; slug: string; name: string } | null> {
+  const [occupant] = await db
+    .select({ id: methods.id, status: methods.status, mergedIntoId: methods.mergedIntoId })
+    .from(methods).where(eq(methods.slug, slug)).limit(1);
+  if (!occupant || occupant.status !== "merged") return null; // active는 호출부가 이미 잡았다 · discarded는 되살리지 않는다
+  const seen = new Set<string>([occupant.id]);
+  let nextId = occupant.mergedIntoId;
+  for (let hop = 0; nextId != null && hop < MERGE_CHAIN_MAX; hop++) {
+    if (seen.has(nextId)) return null; // 순환 — 데이터 사고다(자동으로 고르지 않는다)
+    seen.add(nextId);
+    const [row] = await db
+      .select({ id: methods.id, slug: methods.slug, name: methods.name, status: methods.status, mergedIntoId: methods.mergedIntoId })
+      .from(methods).where(eq(methods.id, nextId)).limit(1);
+    if (!row) return null;
+    if (row.status === "active") return { id: row.id, slug: row.slug, name: row.name };
+    if (row.status !== "merged") return null; // discarded로 끝나는 사슬 — 흡수처가 카탈로그에서 내렸다
+    nextId = row.mergedIntoId;
+  }
+  return null;
+}
 
 /**
  * isNew 개념 제안 1건을 3갈래로 착지시킨다(원장 행 삽입·링크·개념 생성 포함).
@@ -146,11 +193,27 @@ export async function autoApproveConcept(db: Db, input: AutoApproveInput): Promi
     // 충돌 재조회(멱등) — 같은 논문이 두 러너에서 겹쳐 인입되는 레이스면 active 행이 잡힌다.
     const entity = created ?? (await findLinkableEntity(tx, conceptChannel, slug));
     if (!entity) {
-      // slug를 비active 행(merged·pending)이 점유 — 자동으로 되살리면 dead pointer를 부활시키는
-      // 셈이라 원장만 pending으로 남기고 사람에게 넘긴다(다음 회차는 재상정 가드가 막는다).
-      // 쓰기가 이 한 줄뿐이라 같은 트랜잭션 안이어도 반쪽이 없다(롤백하지 않는다 — 이 행이 결과다).
-      await tx.insert(classifyInbox).values({ kind: KIND_OF.concept, status: "pending", payload: base });
-      return { kind: "skipped", why: "slug_taken" } satisfies AutoApproveOutcome;
+      // slug를 비active 행이 점유(M3 — AutoApproveOutcome 도크의 두 갈래).
+      const heir = await resolveMergeHeir(tx, slug);
+      if (!heir) {
+        // 되살릴 수 없는 점유(discarded·흡수처가 죽은 merged) — 링크 없이 거절 원장만. 이 행이
+        // 다음 회차 재상정 가드의 기억이다(쓰기가 이 한 줄뿐이라 반쪽이 없다).
+        await tx.insert(classifyInbox).values({
+          kind: KIND_OF.concept, status: "rejected", payload: { ...base, rejectReason: "slug_taken" },
+        });
+        return { kind: "rejected_slug_taken" } satisfies AutoApproveOutcome;
+      }
+      // merged 점유 — 포인터가 가리키는 살아 있는 개념으로 fold(②와 같은 원장 형상·같은 링크 기술자).
+      await conceptChannel.insertAutoLink(tx, { paperId, entityId: heir.id, quotes: linkQuotes });
+      await tx.insert(classifyInbox).values({
+        kind: KIND_OF.concept, status: "approved",
+        payload: {
+          ...base,
+          foldedInto: { slug: heir.slug, name: heir.name, score: SLUG_TAKEN_FOLD_SCORE },
+          approvedAs: { slug: heir.slug, name: heir.name },
+        },
+      });
+      return { kind: "folded", methodId: heir.id, score: SLUG_TAKEN_FOLD_SCORE, ledgered: true } satisfies AutoApproveOutcome;
     }
     await conceptChannel.insertAutoLink(tx, { paperId, entityId: entity.id, quotes: linkQuotes });
     await tx.insert(classifyInbox).values({
