@@ -16,7 +16,9 @@
  *     `evidence`(paperIds·sectionKeys·aliasesAdded)에 적어야 되돌리기(src/curate/revert.ts)가 그대로 열린다.
  *     호출 뒤에는 from이 비어 무엇이 옮겨졌는지 알 수 없다. 그 함수는 null을 내지 않으므로 **to 부재·이미 병합된
  *     to 판정은 이쪽**이 먼저 한다(409).
- *   · rename → after.name·after.aliases를 개념에 적용.
+ *   · rename → after.name을 적용하고 별칭은 **T5의 `renameAliases` 한 벌**로 계산한다(m2 — 현재 aliases ∪
+ *     현재 이름 ∪ after.aliases − 새 이름). after.aliases를 그대로 박으면 적립 뒤 사람이 붙인 별칭과 옛 이름이
+ *     사라진다(자동 경로는 처음부터 이 규칙이었다 — 두 경로가 같은 개명에서 다른 결과를 내면 안 된다).
  *   · split → after.into 각각을 **새 개념**으로(origin 'auto' · created_by 'user' — 사람이 누른 결과다 ·
  *     created_reason에 원장 id). paper_methods는 **update 이동**이라 source·quotes가 따라온다. 원 개념은
  *     링크가 0이면 status 'discarded'(카탈로그에서 내린다 — merged가 아니다: 흡수처가 없다).
@@ -33,7 +35,7 @@ import { methodRevisions, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { isUuid } from "@/app/api/authors/[id]/author-identity";
 import { mergeMethod } from "@/notes/merge-method";
-import { collectMergeEvidence } from "./apply"; // R11 — merge evidence 계산은 T5 소유, 여기선 부르기만 한다
+import { collectMergeEvidence, renameAliases } from "./apply"; // R11·m2 — merge evidence·개명 별칭 계산은 T5 소유, 여기선 부르기만 한다
 
 export type ProposalAction = "merge" | "rename" | "split" | "discard";
 /** 왜 자동이 아니었나(R15) — T5가 강등 행 evidence.guard에 적는다. split·discard는 애초에 자동이 아니라 null. */
@@ -205,8 +207,13 @@ export async function applyProposal(db: Db, revisionId: string): Promise<Proposa
       if (typeof after.name !== "string" || after.name.trim() === "") {
         return { ok: false, status: 409, error: RENAME_NAME_MISSING };
       }
-      const aliases = Array.isArray(after.aliases) ? after.aliases.filter((a): a is string => typeof a === "string") : [];
-      await tx.update(methods).set({ name: after.name.trim(), aliases }).where(eq(methods.id, row.methodId));
+      const proposed = Array.isArray(after.aliases) ? after.aliases.filter((a): a is string => typeof a === "string") : [];
+      // 별칭 계산은 자동 경로와 **같은 한 벌**이다(m2 — T5의 renameAliases). 구 코드는 after.aliases를
+      // 그대로 박아, 적립 뒤 사람이 붙인 별칭과 **옛 이름**이 통째로 사라졌다(딥링크가 죽고 다음 회차가
+      // 같은 개명을 다시 제안한다). 값은 `before`와 같은 **적용 시점**의 실물에서 읽는다.
+      const name = after.name.trim();
+      const aliases = renameAliases(target, { name, aliases: proposed });
+      await tx.update(methods).set({ name, aliases }).where(eq(methods.id, row.methodId));
     } else if (row.action === "split") {
       const into = parseSplitInto(row.after);
       if (into.length === 0) return { ok: false, status: 409, error: EMPTY_SPLIT_ERROR };

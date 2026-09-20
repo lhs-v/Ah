@@ -121,6 +121,24 @@ export async function collectMergeEvidence(db: Db, fromId: string, toId: string)
   return { paperIds, sectionKeys, aliasesAdded };
 }
 
+/**
+ * 개명 뒤의 aliases — **계산은 한 벌**이다(최종 리뷰 m2 · collectMergeEvidence와 같은 규율).
+ * 자동 경로(아래 rename 갈래)와 제안 적용 경로(T6 `applyProposal`)가 이 함수를 함께 쓴다: 구 코드의
+ * 제안 경로는 `after.aliases`를 **그대로** 개념에 박아, 그 사이 사람이 붙인 별칭과 **옛 이름**이 통째로
+ * 사라졌다(옛 이름이 별칭에 남아야 딥링크가 살고 다음 회차가 같은 개명을 다시 제안하지 않는다).
+ *
+ * 규칙: `current.aliases ∪ {current.name} ∪ next.aliases − {next.name}`(빈 문자열 제거·중복 제거,
+ * 순서는 첫 등장 순). 자기 자신의 별칭은 만들지 않는다 — LLM이 새 이름을 aliases에 되풀이해도 그렇다.
+ */
+export function renameAliases(
+  current: { name: string; aliases: string[] | null },
+  next: { name: string; aliases: string[] },
+): string[] {
+  return Array.from(new Set(
+    [...(current.aliases ?? []), current.name, ...next.aliases].filter((a) => a !== "" && a !== next.name),
+  ));
+}
+
 export async function applyCurateDecision(db: Db, d: CurateDecision): Promise<CurateApplyReport> {
   const report: CurateApplyReport = { merged: 0, renamed: 0, proposed: 0, skipped: [] };
   const acted = new Set<string>();
@@ -217,11 +235,9 @@ export async function applyCurateDecision(db: Db, d: CurateDecision): Promise<Cu
     if (m.name === r.name) { report.skipped.push({ id: r.id, why: "rename_noop" }); continue; }
 
     const oldAliases = m.aliases ?? [];
-    // 옛 이름을 별칭으로 보존(딥링크·재제안 차단 — mergeMethod의 alias 흡수와 같은 목적). LLM이 새
-    // 이름을 aliases에 되풀이해도 자기 자신의 별칭은 만들지 않는다.
-    const nextAliases = Array.from(new Set(
-      [...oldAliases, m.name, ...r.aliases].filter((a) => a !== "" && a !== r.name),
-    ));
+    // 옛 이름을 별칭으로 보존(딥링크·재제안 차단 — mergeMethod의 alias 흡수와 같은 목적). 계산은
+    // `renameAliases` 한 벌이다(m2) — T6의 제안 적용도 같은 함수를 부른다.
+    const nextAliases = renameAliases(m, { name: r.name, aliases: r.aliases });
 
     if (await userTouched(db, r.id)) {
       if (await alreadyProposed(r.id, "rename", (a) => a.name === r.name)) {

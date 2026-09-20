@@ -312,13 +312,36 @@ describe("applyProposal — 강등된 merge·rename 제안(R1: 사람이 누르�
     }).returning();
 
     expect(await applyProposal(db, rev.id)).toEqual({ ok: true });
-    expect(await methodRow(db, m.id)).toMatchObject({ name: "Mixture-of-Experts (MoE)", aliases: ["MoE", "moe"] });
+    // 별칭은 자동 경로와 같은 계산(m2 — renameAliases): 현재 aliases ∪ 현재 이름 ∪ after.aliases − 새 이름.
+    expect(await methodRow(db, m.id)).toMatchObject({ name: "Mixture-of-Experts (MoE)", aliases: ["moe", "MoE"] });
     const [applied] = await db.select().from(methodRevisions).where(eq(methodRevisions.id, rev.id));
     expect(applied).toMatchObject({ status: "applied", actor: "user" });
     expect(applied.before).toEqual({ name: "MoE", aliases: ["moe"] }); // R8 형상(applied rename) · 적용 시점의 값
 
     expect(await revertMethodRevision(db, rev.id)).toEqual({ ok: true });
     expect(await methodRow(db, m.id)).toMatchObject({ name: "MoE", aliases: ["moe"] });
+  });
+
+  // 최종 리뷰 m2 — 구 코드는 after.aliases를 **그대로** 박았다. 제안은 적립 시점의 사진이라, 그 사이
+  // 사람이 붙인 별칭과 **옛 이름**이 적용 한 번에 통째로 사라진다(딥링크가 죽고 다음 회차 큐레이터가
+  // 같은 개명을 다시 제안한다). 자동 경로(T5)는 처음부터 합집합 규칙이었고, 두 경로가 같은 개명에서
+  // 다른 결과를 내면 안 된다 — 계산을 한 벌로 공유하는 것이 그 계약이다.
+  it("rename 적용의 별칭은 합집합 — 적립 뒤 사람이 붙인 별칭과 옛 이름이 살아남는다", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db, "moe", "MoE");
+    const [rev] = await db.insert(methodRevisions).values({
+      methodId: m.id, action: "rename", status: "proposed", actor: "llm",
+      after: { name: "Mixture-of-Experts", aliases: ["Mixture-of-Experts"] }, // 자기 자신은 별칭이 아니다
+      reason: "표기 정규화", createdAt: at(10),
+    }).returning();
+    // 적립 뒤 사람이 손수 붙인 별칭.
+    await db.update(methods).set({ aliases: ["사람이 붙인 별칭"] }).where(eq(methods.id, m.id));
+
+    expect(await applyProposal(db, rev.id)).toEqual({ ok: true });
+    expect(await methodRow(db, m.id)).toMatchObject({
+      name: "Mixture-of-Experts",
+      aliases: ["사람이 붙인 별칭", "MoE"], // 사람 별칭 + 옛 이름 · 새 이름 자신은 빠진다
+    });
   });
 
   it("after.to가 없거나·자기 자신·실재하지 않거나·이미 병합된 개념이면 409 · rename에 이름이 없으면 409 — 무쓰기", async () => {
