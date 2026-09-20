@@ -4,7 +4,7 @@
  * venueLabel은 이동 전 무테스트였다 — 이동을 계기로 계약(정본 우선·연도 조건부·폴백)을 핀.
  */
 import { describe, it, expect } from "vitest";
-import { venueLabel, parseLeaderboard, metaSourceBadge } from "@/app/display-helpers";
+import { venueLabel, parseLeaderboard, metaSourceBadge, primarySourceBadge } from "@/app/display-helpers";
 import { META_SOURCES } from "@/db/schema";
 
 describe("venueLabel — 표시 라벨(§9)", () => {
@@ -42,6 +42,27 @@ describe("metaSourceBadge — S2 밖 경로만 배지", () => {
 
   it("META_SOURCES 전량을 받아도 터지지 않는다(값이 늘면 여기서 문구를 정한다)", () => {
     for (const s of META_SOURCES) expect(() => metaSourceBadge(s)).not.toThrow();
+  });
+});
+
+/**
+ * 주 태스크 근거 배지(2026-09-20 자동 분류) — metaSourceBadge와 같은 규율: 설명이 필요한 경로만
+ * 말하고 평시(사람이 직접 고른 배치)는 침묵한다.
+ */
+describe("primarySourceBadge", () => {
+  it("노트 근거 둘은 같은 말을 쓴다(자동 적용·승인 링크 모두 근거는 노트다)", () => {
+    expect(primarySourceBadge("note_auto")).toEqual({ label: "자동 · 노트 근거" });
+    expect(primarySourceBadge("note")).toEqual({ label: "자동 · 노트 근거" });
+  });
+
+  it("cwc는 수확 출처를 그대로 말한다", () => {
+    expect(primarySourceBadge("cwc")).toEqual({ label: "CWC" });
+  });
+
+  it("manual·미지 값·null은 배지 없음(사람이 고른 배치는 설명이 필요 없다)", () => {
+    expect(primarySourceBadge("manual")).toBeNull();
+    expect(primarySourceBadge("mentions")).toBeNull();
+    expect(primarySourceBadge(null)).toBeNull();
   });
 });
 

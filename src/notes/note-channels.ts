@@ -151,6 +151,20 @@ const taskChannel = {
         target: [paperTasks.paperId, paperTasks.taskId],
         set: { quotes: sql`coalesce(${paperTasks.quotes}, excluded.quotes)` }, // quotes만 — source·isPrimary 불변
       });
+    // 자동 주 태스크(2026-09-20 사용자 결정) — **primary가 하나도 없을 때만** 방금 붙인 행을 올린다.
+    // 구 §5f #5("primary는 CWC·사람 소관")의 후속: CWC가 아무 태스크도 못 붙인 논문은 그 규칙 아래
+    // 영영 primary가 없어 지도 Area가 비었고, 그 빈자리를 사람에게 묻는 것이 구 분류 카드였다.
+    // 카드를 없앤 대신 "CWC → (노트 뒤) 연결 제안의 첫 태스크"가 자동으로 그 자리를 맡는다.
+    // 읽고-판단-쓰기가 아니라 **한 UPDATE의 NOT EXISTS**인 이유: 그 사이에 사람이 고른 primary를
+    // 덮을 창을 두지 않기 위해서다(채널 루프가 같은 논문의 링크를 잇따라 넣는 자리이기도 하다 —
+    // 두 번째 제안은 이미 primary가 있으므로 저절로 올라가지 않는다 = "첫 태스크").
+    await db.update(paperTasks)
+      .set({ isPrimary: true })
+      .where(and(
+        eq(paperTasks.paperId, paperId),
+        eq(paperTasks.taskId, entityId),
+        sql`not exists (select 1 from ${paperTasks} pt where pt.paper_id = ${paperId} and pt.is_primary)`,
+      ));
   },
   insertApprovedLink: async (db, { paperId, entityId, quotes }) => {
     const existingPrimary = await db.select().from(paperTasks)

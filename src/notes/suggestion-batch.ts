@@ -52,8 +52,8 @@ class BatchAbort extends Error {
 const channelOfKey = (key: NoteChannelKey): NoteChannel => NOTE_CHANNELS.find((c) => c.key === key)!;
 
 /**
- * 카드 로드 + 소속 검증(승인·거절 공통 — 리뷰 라운드 1). 행 없음 404 · 채널 kind가 아님(예:
- * unclassified_paper 등 비링크 인박스) 400 · **다른 논문의 행** 400. §4.D "타 논문 행은 400"은
+ * 카드 로드 + 소속 검증(승인·거절 공통 — 리뷰 라운드 1). 행 없음 404 · 채널 kind가 아님(비링크
+ * 인박스·폐지된 구 카드) 400 · **다른 논문의 행** 400. §4.D "타 논문 행은 400"은
  * batch 전체(승인·거절 둘 다)의 제약이다 — 거절만 이 검증을 건너뛰면 `{paperId: A, reject:[다른
  * 논문 B의 pending 행]}`으로 B의 제안을 조용히 죽이고 그 rejected 행이 재상정 가드로 B의
  * (kind,slug)를 영구 차단하는 경로가 열린다(rejectSuggestion은 존재·pending만 보고 소속을 안 본다).
@@ -131,7 +131,7 @@ export async function applySuggestionBatch(db: Db, body: SuggestionBatchBody): P
 
       // ── 거절 ────────────────────────────────────────────────────────────────
       for (const item of body.reject) {
-        // 승인과 같은 소속 가드(리뷰 라운드 1) — 다른 논문의 행·채널 밖 kind(unclassified_paper 등)는
+        // 승인과 같은 소속 가드(리뷰 라운드 1) — 다른 논문의 행·채널 밖 kind(폐지된 구 카드 등)는
         // rejectSuggestion에 닿기 전에 400으로 막는다(그 함수는 존재·pending만 보고 소속을 안 본다).
         await loadOwnedProposal(tx, body.paperId, item.id);
         const res = await rejectSuggestion(tx, item.id, item.reason);

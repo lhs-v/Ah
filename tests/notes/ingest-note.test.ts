@@ -5,7 +5,7 @@
  * 구현이 채널 기술자 순회(note-channels.ts) 1벌로 접혔으므로 테스트도 같은 구조로 갱신한다:
  *   ① 공통 채널 루프 계약 — describe.each로 3채널 전부에 같은 단언(자동 링크·재실행 coalesce·
  *      §5d 가드·미존재 드롭·적립 보호)을 태운다. 채널별 시드 차이는 픽스처 필드로 표면화.
- *   ② 채널별 차이 계약 — 기술자 필드가 갈리는 지점만(task: isPrimary 불변·dedup 무게이트 /
+ *   ② 채널별 차이 계약 — 기술자 필드가 갈리는 지점만(task: 자동 primary·dedup 무게이트 /
  *      concept: prefix 접기 강등 배선 / benchmark: alias 강등·prefix 접기 없음·merged 드롭).
  *   ③ 채널 무관 계약(area 재상정 가드·배치 내 중복·suggestVersion·카운터 합산)은 개별 유지.
  *
@@ -21,7 +21,7 @@
  *   - "이미 연결된 task/concept은 재제안하지 않고 신규만 적립"·"isNew=true라도 이미 연결된 slug는
  *     적립 안 함"과 벤치마크판 → ①-적립 보호 ×3채널(dedup 어휘 밖 시드 이유는 픽스처 주석) +
  *     ③-혼합 카운터(교차 채널 합산이 남긴 몫).
- *   - task "primary 없는 논문에도 isPrimary=false"·겸용 테스트의 isPrimary 단언 → ②-task isPrimary.
+ *   - task isPrimary 계약 → ②-task(선행 primary 불변 · primary 0이면 첫 자동 링크가 주 태스크).
  *   - quotes 빈 제안 → null(task·method 겸용) → 정규화는 공통 루프 1벌 소속이라 ③에 task 대표 1건 존치.
  */
 import { describe, it, expect, beforeEach } from "vitest";
@@ -396,8 +396,13 @@ describe.each(INGEST_FIXTURES)("ingestSuggestions 공통 채널 루프 — $key"
 // ── 채널별 차이 계약 — 기술자 필드가 갈리는 지점만(스펙 §3 "차이는 기술자 필드로 표면화"의 테스트판) ──
 
 describe("ingestSuggestions 채널 차이 계약", () => {
-  it("task: 자동 링크는 isPrimary=false — 선행 primary 유무 불문(Area 파생 불간섭·§5f #5)", async () => {
-    // 논문 1 — 선행 primary 보유: 기존 primary 불변·새 링크 false.
+  /**
+   * 2026-09-20 사용자 결정 — 주 태스크 자동 결정. 구 §5f #5("자동 적용은 primary를 절대 세우지
+   * 않는다")를 **primary가 0일 때만** 푼다: CWC가 아무 태스크도 못 붙인 논문은 그 규칙 아래 영영
+   * primary가 없어 지도 Area가 비었고, 그 빈자리를 사람에게 묻던 것이 폐지된 분류 카드다.
+   * 선행 primary가 있으면 여전히 불변이다(사람·CWC가 정한 배치를 노트가 흔들지 않는다).
+   */
+  it("task: 선행 primary가 있으면 자동 링크는 isPrimary=false로 남는다(기존 배치 불간섭)", async () => {
     const [p1] = await db.insert(papers).values({ title: "P1", status: "ready" }).returning();
     const [t] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
     const [prim] = await db.insert(tasks).values({ cwcId: "c0", name: "Prim", slug: "prim" }).returning();
@@ -407,11 +412,32 @@ describe("ingestSuggestions 채널 차이 계약", () => {
     const [l1] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p1.id), eq(paperTasks.taskId, t.id)));
     expect(l1.source).toBe("note_auto");
     expect(l1.isPrimary).toBe(false);
-    // 논문 2 — primary 없음: 그래도 false(자동 적용은 primary를 절대 세우지 않는다).
-    const [p2] = await db.insert(papers).values({ title: "P2", status: "ready" }).returning();
-    await ingestSuggestions(db, p2.id, raw);
-    const [l2] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p2.id), eq(paperTasks.taskId, t.id)));
-    expect(l2.isPrimary).toBe(false);
+    const [keep] = await db.select().from(paperTasks).where(and(eq(paperTasks.paperId, p1.id), eq(paperTasks.taskId, prim.id)));
+    expect(keep.isPrimary).toBe(true);
+  });
+
+  it("task: primary가 하나도 없으면 **첫** 자동 링크가 주 태스크가 된다(자동 결정)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const [first] = await db.insert(tasks).values({ cwcId: "c1", name: "Retrieval", slug: "retrieval" }).returning();
+    const [second] = await db.insert(tasks).values({ cwcId: "c2", name: "Summarization", slug: "summarization" }).returning();
+    const raw = JSON.stringify({
+      areaSuggest: null,
+      taskLinks: [
+        { slug: "retrieval", reason: "r", quotes: ["q"], isNew: false },
+        { slug: "summarization", reason: "r", quotes: ["q"], isNew: false },
+      ],
+      conceptLinks: [],
+    });
+    await ingestSuggestions(db, p.id, raw);
+    const links = await db.select().from(paperTasks).where(eq(paperTasks.paperId, p.id));
+    expect(links).toHaveLength(2);
+    // 첫 태스크 하나만 primary — 둘째는 이미 primary가 있으므로 올라가지 않는다.
+    expect(links.filter((l) => l.isPrimary).map((l) => l.taskId)).toEqual([first.id]);
+    expect(links.find((l) => l.taskId === second.id)?.isPrimary).toBe(false);
+    // 재실행해도 배치가 흔들리지 않는다(NOT EXISTS 가드 = 멱등).
+    await ingestSuggestions(db, p.id, raw);
+    const again = await db.select().from(paperTasks).where(eq(paperTasks.paperId, p.id));
+    expect(again.filter((l) => l.isPrimary).map((l) => l.taskId)).toEqual([first.id]);
   });
 
   // E-Task 2 신규 핀: task 채널엔 dedup 게이트가 없다(기술자 dedup: null — 스펙 §3 문언과 달리 실코드

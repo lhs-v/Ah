@@ -46,6 +46,23 @@ export function metaSourceBadge(
   return null;
 }
 
+/**
+ * 주 태스크 근거 배지(2026-09-20 자동 분류) — "이 배치를 누가 정했나"를 칩 옆 한 마디로 밝힌다.
+ *
+ * 사용자 결정: 주 태스크는 사람에게 묻지 않고 자동으로 정한다(CWC 첫 태스크 → 노트 연결 제안의
+ * 첫 태스크). 묻지 않는 대신 **근거를 감추지 않는다** — 자동으로 정해진 배치라는 사실이 보여야
+ * 사람이 그 자리에서 바꿀지 말지 판단한다(바꾸기·빼기는 primary-task-control).
+ *
+ * manual이 null인 이유: 사람이 직접 고른 배치는 설명이 필요 없다(metaSourceBadge가 S2 경로 3종에
+ * 배지를 안 다는 것과 같은 규율 — 평시에 군더더기를 늘리지 않는다). note_auto와 note는 둘 다
+ * "노트가 근거"라 같은 말을 쓴다(전자는 자동 적용, 후자는 그 제안을 사람이 승인한 링크).
+ */
+export function primarySourceBadge(source: string | null): { label: string } | null {
+  if (source === "cwc") return { label: "CWC" };
+  if (source === "note_auto" || source === "note") return { label: "자동 · 노트 근거" };
+  return null;
+}
+
 // (cwc.ts num과 동형의 사소한 강제 변환 — 표시 파싱 전용 로컬.)
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 

@@ -19,7 +19,6 @@ import { harvestCwcPaper } from "./harvest-cwc";
 import { cwcPaperByArxiv, cwcEvalsByPaper, cwcLeaderboardCount } from "./cwc";
 import { resolveVenueForPaper, hfFilterArxiv } from "./conferences";
 import { applyS2Venue } from "./venues";
-import { proposeForPaper } from "@/classify/my-areas";
 
 type StepDeps = {
   extractPdf: typeof extractPdfText;
@@ -265,14 +264,9 @@ export function makeSteps(
         ...(deps.cwcPaper ? {} : { evalsByPaper: cwcEvalsByPaper, leaderboardCount: cwcLeaderboardCount }),
       }, paperId);
 
-      // 태스크가 0이면 미분류 인박스 제안 (멱등 — 중복 방지 내장)
-      const taskRows = await db
-        .select({ taskId: paperTasks.taskId })
-        .from(paperTasks)
-        .where(eq(paperTasks.paperId, paperId));
-      if (taskRows.length === 0) {
-        await proposeForPaper(db, paperId);
-      }
+      // (구 "태스크 0이면 미분류 인박스 제안"은 2026-09-20 결정으로 폐지 — 주 태스크는 수확이
+      //  붙인 첫 태스크, 없으면 노트 연결 제안의 첫 태스크가 자동으로 맡는다. 추정 후보를 인박스에
+      //  쌓아 사람에게 묻지 않는다.)
       // §9 venue 단건 조인 — 별도 스텝 대신 외부수확 스텝 말단에 동승(체인 변경 최소화).
       // conference_syncs가 비면 즉시 no-op(테스트 무영향), 실패는 무해 — 주간 conferences가 안전망.
       try {

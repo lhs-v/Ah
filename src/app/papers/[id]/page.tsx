@@ -4,7 +4,7 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { papers, paperAuthors, authors, ingestJobs, venues, paperNotes } from "@/db/schema";
 import { tKo } from "@/app/terms";
-import { venueLabel, parseLeaderboard, metaSourceBadge } from "@/app/display-helpers";
+import { venueLabel, parseLeaderboard, metaSourceBadge, primarySourceBadge } from "@/app/display-helpers";
 import VenueConnect from "./venue-connect";
 import { listHighlights, listAnswersByPaper, type HighlightColor } from "@/highlights/service";
 import { paperReferencesView } from "@/citations/references-view";
@@ -334,12 +334,16 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                           // title도 교차분야 분기 전용 — 개념·벤치마크와 달리 "· 분야" 접미가 없다(비대칭).
                           const crossDomain = !!(hub.paperArea && t.areaSlug && t.areaSlug !== hub.paperArea.slug);
                           const unmapped = !t.areaSlug;
+                          // 주 태스크 근거 배지(§3) — primary 칩에만. 자동으로 정해진 배치라는 사실을
+                          // 감추지 않는다(바꾸기·빼기는 바로 아래 PrimaryTaskControl).
+                          const badge = t.isPrimary ? primarySourceBadge(t.source)?.label : undefined;
                           return {
                             key: t.taskId,
                             slug: t.slug,
                             name: t.name,
                             title: unmapped ? "분야 미매핑" : crossDomain ? `${t.name} · ${t.areaName} 분야(교차)` : t.name,
                             dot: crossDomain ? t.hue : undefined,
+                            badge,
                           };
                         })}
                       />

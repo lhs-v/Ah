@@ -27,7 +27,7 @@ export type PaperNextActionInput = {
   paperStatus: "processing" | "needs_review" | "ready" | "failed";
   pdfPath: string | null;
   /** 여정 단계 입력(스펙 §3.1) — 규칙은 getJourneyStage 한 곳에만 산다. 분류 단계가 폐지되며
-   *  triageConfirmedAt 입력도 함께 사라졌다(2026-09-20 — 주 태스크 자동 결정). */
+   *  그 확인 시각 입력도 함께 사라졌다(2026-09-20 — 주 태스크 자동 결정). */
   metaSource: MetaSource | null;
   metaConfirmedAt: Date | null;
   readingProgress: number | null;

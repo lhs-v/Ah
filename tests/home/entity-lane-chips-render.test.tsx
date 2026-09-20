@@ -111,6 +111,23 @@ describe("EntityLaneChips", () => {
     expect(without).not.toContain("width:7px");
   });
 
+  it("근거 배지는 badge 필드로만 — 없는 항목엔 배지가 없다(주 태스크 칩 전용 신호)", () => {
+    const withBadge = render({
+      label: "분야",
+      href: ENTITY_PAGE_HREF.task,
+      variant: "solid",
+      items: [{ key: "t1", slug: "speech", name: "Speech", title: "Speech", badge: "자동 · 노트 근거" }],
+    });
+    expect(withBadge).toContain("자동 · 노트 근거");
+    const without = render({
+      label: "분야",
+      href: ENTITY_PAGE_HREF.task,
+      variant: "solid",
+      items: [{ key: "t2", slug: "speech", name: "Speech", title: "Speech" }],
+    });
+    expect(without).not.toContain("근거");
+  });
+
   it("빈 레인은 블록 자체가 없다 — 라벨조차 렌더되지 않는다", () => {
     expect(render({ label: "개념", href: ENTITY_PAGE_HREF.method, variant: "dashed", items: [] })).toBe("");
   });

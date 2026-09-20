@@ -11,6 +11,8 @@
  *   - title: 항목 필드 — task는 교차분야 분기 전용이고 "· 분야" 접미가 없으며, 개념·벤치마크는
  *     "· 개념"/"· 벤치마크" 접미를 단다. 조립은 호출부의 몫, 컴포넌트는 그대로 단다.
  *   - dot: 교차분야 색점 hue(task 전용 신호 — defect ⓑ 해소의 "평소 무점, 다를 때만 예외").
+ *   - badge: 꼬리 배지 문구(주 태스크 근거 — display-helpers primarySourceBadge). 컴포넌트는 문구를
+ *     만들지도 지우지도 않고 넘어온 항목에만 단다(dot과 같은 "항목 필드로만 선다" 규율).
  * 스타일 객체는 page.tsx 3벌에서 바이트 이동(시각 산출 불변) — 렌더 계약은
  * tests/home/entity-lane-chips-render.test.tsx.
  */
@@ -23,6 +25,8 @@ export type LaneChipItem = {
   name: string; // 칩 본문
   title: string; // 툴팁·aria-label — 호출부가 조립(위 비대칭 참조)
   dot?: string; // 앞머리 색점 hue — 넘긴 항목에만 색점이 선다(task 교차분야 전용)
+  /** 꼬리 배지 한 마디 — 넘긴 항목에만 선다(주 태스크 근거: primarySourceBadge. 문구는 호출부 소유). */
+  badge?: string;
 };
 
 // 칩 pill 2문법 — page.tsx에서 바이트 이동. solid(태스크: 실선·surface·text, 색점 자리를 위한
@@ -74,6 +78,9 @@ export function EntityLaneChips(props: {
               <span aria-hidden style={{ width: 7, height: 7, borderRadius: 999, background: item.dot, flex: "0 0 auto" }} />
             )}
             {item.name}
+            {item.badge && (
+              <span style={{ fontSize: 10, color: "var(--muted)", flex: "0 0 auto" }}>{item.badge}</span>
+            )}
           </Link>
         ))}
       </div>

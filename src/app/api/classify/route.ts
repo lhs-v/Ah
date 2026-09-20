@@ -2,7 +2,7 @@
  * POST /api/classify
  *   { seed: true }         → seedMyAreas만(구 mapAllTasks·proposeTasksForUnclassified·evolutionProposals
  *                            호출은 인박스 여정 사이클에서 폐지 — 화면과 함께 생산도 끊는다)
- *   { approve: id }        → classifyInbox 행 approved 처리 (unclassified_paper→paperTasks, note 링크 3종)
+ *   { approve: id }        → classifyInbox 행 approved 처리 (note 링크 채널 3종)
  *   { reject: id }         → classifyInbox 행 rejected 처리
  *
  * (구 GET은 S-Task C에서 제거 — 소비자 0 실측(인박스 화면은 SSR 로더 사용, fetch는 전부 POST).
@@ -16,11 +16,7 @@ import { db } from "@/db/client";
 import { classifyInbox, myAreas } from "@/db/schema";
 import { approveNoteLink, rejectSuggestion } from "@/notes/approve-suggestion";
 import { noteChannelOfInboxKind } from "@/notes/note-channels";
-import {
-  seedMyAreas,
-  approveUnclassifiedPaper,
-  reproposeAllPending,
-} from "@/classify/my-areas";
+import { seedMyAreas } from "@/classify/my-areas";
 import { ollamaProvider, ollamaAvailable } from "@/llm/ollama";
 import { refineAreaName } from "./refine-name";
 import { parseApproveOverride } from "./parse-approve-override";
@@ -34,12 +30,6 @@ export async function POST(req: Request) {
     const provider = (await ollamaAvailable()) ? ollamaProvider() : null;
     const result = await refineAreaName(db, areaId, provider);
     return NextResponse.json(result.body, { status: result.status });
-  }
-
-  // ── pending unclassified 후보 재계산 (새 다수결 로직) ─────────────────────
-  if (body?.reproposeAll === true) {
-    const result = await reproposeAllPending(db);
-    return NextResponse.json({ ok: true, updated: result.updated, sample: result.sample });
   }
 
   // ── 시드 실행(§6.1 폐지 후): 내 Area 8종 upsert만. 미매핑·미분류·분화/병합 적립은 없다 —
@@ -62,16 +52,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "이미 처리된 행" }, { status: 409 });
     }
 
-    if (row.kind === "split_proposal" || row.kind === "merge_proposal" || row.kind === "unmapped_task") {
-      // 인박스 여정 사이클에서 폐지된 카드(§6.1). 구 행은 DB에 남아 있을 수 있으므로 조용히 approved로
-      // 삼키지 않고 거절한다 — 부작용 없는 승인이 "처리됐다"고 속이는 것이 이 코드베이스의 금지 패턴이다.
-      return NextResponse.json({ error: "폐지된 카드 종류입니다(인박스 여정 사이클)" }, { status: 400 });
-    }
-
     // note 링크 채널 3종(구 kind 3분기 삼항 — E-Task 2에서 채널 기술자 조회로 수렴: 채널이 늘면
     // NOTE_CHANNEL_BY_INBOX_KIND satisfies가 기술자를 강제하고 이 분기는 자동 수용된다).
-    // ⚠ 트립와이어: tests/api/classify-route-dispatch.test.ts — 이 분기가 빠지면 카드가 말단
-    // generic-approve로 떨어져 부작용 없이 조용히 approved가 된다(그 테스트의 존재 이유).
+    // ⚠ 트립와이어: tests/api/classify-route-dispatch.test.ts — 이 분기가 빠지면 카드가 아래
+    // 말단으로 떨어져 부작용 없이 거절된다(그 테스트의 존재 이유).
     const noteChannel = noteChannelOfInboxKind(row.kind);
     if (noteChannel) {
       // E-1: 승인 시점 slug·표시명 교정(§9) — body.slug/name 없으면 override undefined(기존 동작 보존).
@@ -86,26 +70,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "area 제안은 개별 승인 대상이 아닙니다(§5e)" }, { status: 400 });
     }
 
-    if (row.kind === "unclassified_paper") {
-      // payload: { paperId, candidateTaskId }. 승인 시점 요청 바디 candidateTaskId 우선(datalist 선택).
-      const payload = row.payload as { paperId: string; candidateTaskId?: string };
-      const candidateTaskId =
-        (typeof body.candidateTaskId === "string" ? body.candidateTaskId : undefined) ?? payload.candidateTaskId ?? null;
-
-      // Fix 1: candidateTaskId 실존 검증 포함 — 없으면 400 {error:"태스크 없음"}
-      const approveResult = await approveUnclassifiedPaper(db, id, candidateTaskId);
-      if (!approveResult.ok) {
-        return NextResponse.json({ error: approveResult.error }, { status: 400 });
-      }
-      return NextResponse.json({ ok: true, approved: id });
-    }
-    // 말단 generic-approve — 위 분기에 안 걸린 kind(부작용 없는 상태 전이만 필요한 행)의 자리다.
-    await db
-      .update(classifyInbox)
-      .set({ status: "approved" })
-      .where(eq(classifyInbox.id, id));
-
-    return NextResponse.json({ ok: true, approved: id });
+    // 말단 — 여기 오는 kind는 전부 **폐지된 카드**다(구 미매핑 태스크·미분류 논문·분화/병합 제안.
+    // 생산은 끊겼지만 구 행은 DB에 남아 있을 수 있다). 구 generic-approve처럼 조용히 approved로
+    // 삼키지 않고 거절한다 — 부작용 없는 승인이 "처리됐다"고 속이는 것이 이 코드베이스의 금지
+    // 패턴이다(그 자리가 note_benchmark_link 누락을 감춘 전례가 있다 — 위 트립와이어).
+    return NextResponse.json({ error: "폐지된 카드 종류입니다" }, { status: 400 });
   }
 
   // ── 거부 ───────────────────────────────────────────────────────────────

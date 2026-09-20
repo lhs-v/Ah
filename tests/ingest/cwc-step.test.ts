@@ -141,7 +141,11 @@ describe("cwc 스텝 핸들러", () => {
     expect(jobs).toHaveLength(0);
   });
 
-  it("CWC에 없는 논문(404=null) → cwcFetchedAt 기록, 태스크 0 → 인박스 행 생성", async () => {
+  /**
+   * 2026-09-20 결정 — 태스크가 0이어도 **후보를 인박스에 쌓지 않는다**(구 proposeForPaper 폐지).
+   * 주 태스크는 수확이 붙인 첫 태스크, 없으면 노트 연결 제안의 첫 태스크가 자동으로 맡는다.
+   */
+  it("CWC에 없는 논문(404=null) → cwcFetchedAt만 기록하고 인박스 행은 만들지 않는다", async () => {
     const db = await createTestDb();
     const [p] = await db
       .insert(papers)
@@ -158,14 +162,7 @@ describe("cwc 스텝 핸들러", () => {
     const [got] = await db.select().from(papers).where(eq(papers.id, p.id));
     expect(got.cwcFetchedAt).toBeInstanceOf(Date);
 
-    // paperTasks가 0이므로 인박스에 unclassified_paper 행 생성
-    const inbox = await db
-      .select()
-      .from(classifyInbox)
-      .where(eq(classifyInbox.kind, "unclassified_paper"));
-    expect(inbox).toHaveLength(1);
-    const payload = inbox[0].payload as { paperId: string };
-    expect(payload.paperId).toBe(p.id);
+    expect(await db.select().from(classifyInbox)).toHaveLength(0);
   });
 
   it("CWC 태스크가 배정된 논문 → 인박스 행 미생성", async () => {
@@ -189,14 +186,10 @@ describe("cwc 스텝 핸들러", () => {
     expect(ptRows.length).toBeGreaterThan(0);
 
     // 인박스 미생성
-    const inbox = await db
-      .select()
-      .from(classifyInbox)
-      .where(eq(classifyInbox.kind, "unclassified_paper"));
-    expect(inbox).toHaveLength(0);
+    expect(await db.select().from(classifyInbox)).toHaveLength(0);
   });
 
-  it("인박스 제안 멱등 — 동일 논문 cwc 재실행 시 중복 행 없음", async () => {
+  it("수확 재실행도 인박스를 만들지 않는다(멱등 — 만들 것 자체가 없다)", async () => {
     const db = await createTestDb();
     const [p] = await db
       .insert(papers)
@@ -209,10 +202,6 @@ describe("cwc 스텝 핸들러", () => {
     await steps.cwc(db, p.id);
     await steps.cwc(db, p.id);
 
-    const inbox = await db
-      .select()
-      .from(classifyInbox)
-      .where(eq(classifyInbox.kind, "unclassified_paper"));
-    expect(inbox).toHaveLength(1);
+    expect(await db.select().from(classifyInbox)).toHaveLength(0);
   });
 });

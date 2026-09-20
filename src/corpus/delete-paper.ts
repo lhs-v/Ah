@@ -54,8 +54,10 @@ export async function deletePaper(db: Db, id: string): Promise<DeleteResult> {
 
     // ③ activity_log(set null 고아 방지) ④ classify_inbox(jsonb payload.paperId)
     await tx.delete(activityLog).where(eq(activityLog.paperId, id));
-    // H-1 최종 리뷰 Issue 2: note_* 3종도 payload.paperId 참조(jsonb·FK 없음) — 누락 시 유령 제안 잔존("파편 0" 계약).
-    await tx.delete(classifyInbox).where(and(inArray(classifyInbox.kind, ["unclassified_paper", ...NOTE_INBOX_KINDS]), sql`${classifyInbox.payload}->>'paperId' = ${id}`));
+    // H-1 최종 리뷰 Issue 2: 인박스 행은 payload.paperId 참조(jsonb·FK 없음) — 누락 시 유령 제안
+    // 잔존("파편 0" 계약). kind 목록으로 좁히지 않는다: 폐지된 구 카드(미분류 논문 등)의 잔존 행도
+    // 이 논문 몫이면 같이 지워야 고아가 안 남고, payload.paperId를 쓰는 kind는 전부 논문 종속이다.
+    await tx.delete(classifyInbox).where(sql`${classifyInbox.payload}->>'paperId' = ${id}`);
 
     // papers 삭제 → cascade 17종 자동 정리.
     await tx.delete(papers).where(eq(papers.id, id));
