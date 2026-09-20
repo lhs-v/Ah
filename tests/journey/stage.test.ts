@@ -8,27 +8,23 @@ import { getJourneyStage, isAwaitingNotes, JOURNEY_ACTIVE_STAGES, type JourneySt
 import { JOURNEY_SUGGEST_KINDS } from "@/db/schema";
 import { NOTE_CHANNELS } from "@/notes/note-channels";
 
-/** 기본은 "도착이 끝나고 남은 제안도 없는 논문" = done. 각 it이 한 칸씩만 흔든다. */
+/** 기본은 "도착이 끝난 논문" = done. 각 it이 한 칸씩만 흔든다. */
 const base: JourneyStageInput = {
   status: "ready",
   pdfPath: "/papers/p.pdf",
   metaSource: "arxiv_id",
   metaConfirmedAt: null,
-  pendingSuggestionCount: 0,
 };
 
-describe("getJourneyStage — 순서 고정(repair → confirm_meta → suggest → done)", () => {
+describe("getJourneyStage — 순서 고정(repair → confirm_meta → done)", () => {
   it("status failed·needs_review 또는 pdf 없음이면 repair", () => {
     expect(getJourneyStage({ ...base, status: "failed" })).toBe("repair");
     expect(getJourneyStage({ ...base, status: "needs_review" })).toBe("repair");
     expect(getJourneyStage({ ...base, pdfPath: null })).toBe("repair");
   });
 
-  it("repair는 나머지 둘을 전부 이긴다", () => {
-    expect(getJourneyStage({
-      ...base, status: "needs_review", metaSource: "title_match",
-      pendingSuggestionCount: 5,
-    })).toBe("repair");
+  it("repair는 메타 확인을 이긴다", () => {
+    expect(getJourneyStage({ ...base, status: "needs_review", metaSource: "title_match" })).toBe("repair");
   });
 
   it("제목 검색 경로만 confirm_meta — arxiv_id·manual·null은 무음", () => {
@@ -55,37 +51,21 @@ describe("getJourneyStage — 순서 고정(repair → confirm_meta → suggest 
     })).toBe("done");
   });
 
-  it("confirm_meta는 suggest를 이긴다", () => {
-    expect(getJourneyStage({
-      ...base, metaSource: "title_match", pendingSuggestionCount: 3,
-    })).toBe("confirm_meta");
-  });
-
   /**
-   * 2026-09-20 사용자 결정 — 주 태스크는 사람에게 묻지 않는다(CWC·노트 근거로 자동 결정). 그래서
-   * "ready인데 아직 분류 안 한 논문"이라는 단계가 없다: 제안이 없으면 곧장 done이고 파이프라인
-   * 말단이 지도 입장(map_status='active')까지 자동으로 한다(§2).
+   * 2026-09-20 사용자 결정 둘이 여기서 만난다 — 주 태스크는 사람에게 묻지 않고(분류 단계 폐지),
+   * 새 개념은 인입에서 전부 자동 승인된다(개념 층 §0 K6 — 정리 단계 폐지). 그래서 "ready인데
+   * 아직 사람이 손댈 것이 있는 논문"이라는 단계가 **둘 다 없다**: 도착만 확인되면 곧장 done이고,
+   * 연결 제안은 카드를 세우지 않고 인박스 행(계보 원장)으로만 남는다.
    */
-  it("ready ∧ 제안 0이면 곧장 done — 분류 단계는 없다", () => {
+  it("ready면 곧장 done — 분류·정리 단계는 없다", () => {
     expect(getJourneyStage(base)).toBe("done");
     expect(getJourneyStage({ ...base, status: "processing" })).toBe("done");
-  });
-
-  it("미처리 제안이 남으면 suggest, 0이면 done", () => {
-    expect(getJourneyStage({ ...base, pendingSuggestionCount: 1 })).toBe("suggest");
-    expect(getJourneyStage(base)).toBe("done");
-  });
-
-  it("수집 중 논문도 제안이 남아 있으면 suggest다(단계 표에 status 조건이 없는 행)", () => {
-    expect(getJourneyStage({
-      ...base, status: "processing", pendingSuggestionCount: 1,
-    })).toBe("suggest");
   });
 });
 
 describe("JOURNEY_ACTIVE_STAGES", () => {
-  it("done만 빠진 3단계·순서 고정(큐 정렬·뱃지 집계가 이 순서를 쓴다 — §6.1)", () => {
-    expect([...JOURNEY_ACTIVE_STAGES]).toEqual(["repair", "confirm_meta", "suggest"]);
+  it("done만 빠진 2단계·순서 고정(큐 정렬·뱃지 집계가 이 순서를 쓴다 — 여정 §6.1)", () => {
+    expect([...JOURNEY_ACTIVE_STAGES]).toEqual(["repair", "confirm_meta"]);
   });
 });
 
