@@ -1,0 +1,131 @@
+import { describe, it, expect } from "vitest";
+import { createTestDb, type TestDb } from "../helpers/db";
+import { entitySections, methodEmbeddings, methods, paperMethods, papers } from "@/db/schema";
+import { CURATE_BATCH_MAX, CURATE_PAIR_MIN_SIM, CURATE_PAPERS_PER_CANDIDATE, collectCandidates } from "@/curate/candidates";
+
+/** 개념 한 개 + 링크 n편. 링크 수가 후보 분류(single)와 paperCount의 유일한 재료다. */
+async function seedConcept(
+  db: TestDb,
+  opts: { slug: string; name?: string; createdAt?: Date; links?: number; status?: "active" | "merged" | "discarded"; origin?: "cwc" | "promoted" | "auto"; description?: string | null },
+): Promise<string> {
+  const [m] = await db
+    .insert(methods)
+    .values({
+      name: opts.name ?? opts.slug,
+      slug: opts.slug,
+      description: opts.description ?? null,
+      origin: opts.origin ?? "cwc",
+      status: opts.status ?? "active",
+      ...(opts.createdAt ? { createdAt: opts.createdAt } : {}),
+    })
+    .returning();
+  for (let i = 0; i < (opts.links ?? 0); i++) {
+    const [p] = await db.insert(papers).values({ title: `${opts.slug}-p${i}`, status: "ready" }).returning();
+    await db.insert(paperMethods).values({ paperId: p.id, methodId: m.id, source: "note" });
+  }
+  return m.id;
+}
+
+const OLD = new Date("2026-09-01T00:00:00Z");
+const SINCE = new Date("2026-09-10T00:00:00Z");
+const NEW = new Date("2026-09-15T00:00:00Z");
+
+describe("collectCandidates — fresh·single", () => {
+  it("since=null(첫 큐레이션)이면 fresh는 비어 있다 — created_at이 0049 적용 시각이라 '새로움'이 아니다(R4)", async () => {
+    const db = await createTestDb();
+    await seedConcept(db, { slug: "old-one", createdAt: OLD, links: 2 });
+    await seedConcept(db, { slug: "new-one", createdAt: NEW, links: 1 });
+
+    const c = await collectCandidates(db, null);
+    expect(c.fresh).toEqual([]);
+    // 첫 회차에도 single·pairs는 그대로 돈다(정리할 거리는 이 둘이 낸다).
+    expect(c.single.map((x) => x.slug)).toEqual(["new-one"]);
+  });
+
+  it("since 이후 생성분만 fresh — since와 같은 시각은 제외(엄격 초과)", async () => {
+    const db = await createTestDb();
+    await seedConcept(db, { slug: "old-one", createdAt: OLD, links: 2 });
+    await seedConcept(db, { slug: "on-since", createdAt: SINCE, links: 2 });
+    await seedConcept(db, { slug: "new-one", createdAt: NEW, links: 2 });
+
+    const c = await collectCandidates(db, SINCE);
+    expect(c.fresh.map((x) => x.slug)).toEqual(["new-one"]);
+  });
+
+  it("single = 링크 정확히 1편 — 0편·2편은 아니다(slug 오름차순)", async () => {
+    const db = await createTestDb();
+    await seedConcept(db, { slug: "zero", createdAt: OLD, links: 0 });
+    await seedConcept(db, { slug: "b-one", createdAt: OLD, links: 1 });
+    await seedConcept(db, { slug: "a-one", createdAt: OLD, links: 1 });
+    await seedConcept(db, { slug: "two", createdAt: OLD, links: 2 });
+
+    const c = await collectCandidates(db, SINCE);
+    expect(c.single.map((x) => x.slug)).toEqual(["a-one", "b-one"]);
+    expect(c.fresh).toHaveLength(0);
+  });
+
+  it("fresh에 이미 든 개념은 single에 다시 싣지 않는다(상한 두 칸·프롬프트 중복 방지)", async () => {
+    const db = await createTestDb();
+    await seedConcept(db, { slug: "brand-new", createdAt: NEW, links: 1 });
+    await seedConcept(db, { slug: "old-single", createdAt: OLD, links: 1 });
+
+    const c = await collectCandidates(db, SINCE);
+    expect(c.fresh.map((x) => x.slug)).toEqual(["brand-new"]);
+    expect(c.single.map((x) => x.slug)).toEqual(["old-single"]);
+  });
+
+  it("카드에는 근거 논문이 최신순 ≤10편 실리고 paperCount는 자르기 전 전체 수다", async () => {
+    const db = await createTestDb();
+    const id = await seedConcept(db, { slug: "big", createdAt: NEW, links: 0 });
+    // 논문 12편 — createdAt을 1일씩 벌려 최신순을 결정적으로 만든다(paper_methods에는 시각이 없다).
+    for (let i = 1; i <= 12; i++) {
+      const [p] = await db
+        .insert(papers)
+        .values({ title: `p${String(i).padStart(2, "0")}`, status: "ready", createdAt: new Date(`2026-09-${String(i).padStart(2, "0")}T00:00:00Z`) })
+        .returning();
+      await db.insert(paperMethods).values({ paperId: p.id, methodId: id, source: "note" });
+    }
+
+    const c = await collectCandidates(db, SINCE);
+    const card = c.fresh.find((x) => x.slug === "big")!;
+    expect(card.paperCount).toBe(12); // 상한 이전의 전체 링크 수
+    expect(card.papers).toHaveLength(CURATE_PAPERS_PER_CANDIDATE);
+    expect(card.papers.map((p) => p.title)).toEqual(["p12", "p11", "p10", "p09", "p08", "p07", "p06", "p05", "p04", "p03"]);
+    expect(card.papers[0].id).toEqual(expect.any(String)); // split 제안의 paperIds 근거(T5)
+  });
+
+  it("카드에는 paperCount·origin·정의 절(없으면 CWC description)이 실린다", async () => {
+    const db = await createTestDb();
+    const withSection = await seedConcept(db, { slug: "with-section", createdAt: NEW, links: 3, origin: "promoted", description: "CWC 한 줄" });
+    await db.insert(entitySections).values({
+      entityKind: "method", entityId: withSection, sectionKey: "definition", text: "우리 층 정의", actor: "llm",
+    });
+    await seedConcept(db, { slug: "cwc-only", createdAt: NEW, links: 1, description: "CWC 한 줄" });
+    await seedConcept(db, { slug: "empty", createdAt: NEW, links: 0 });
+
+    const c = await collectCandidates(db, SINCE);
+    const byslug = new Map(c.fresh.map((x) => [x.slug, x]));
+    expect(byslug.get("with-section")).toMatchObject({ paperCount: 3, origin: "promoted", definition: "우리 층 정의" });
+    expect(byslug.get("cwc-only")).toMatchObject({ paperCount: 1, definition: "CWC 한 줄" });
+    expect(byslug.get("empty")).toMatchObject({ paperCount: 0, definition: null, papers: [] });
+    // 같은 시각에 심은 논문들이라 순서는 못박지 않고 집합만 본다(위 테스트가 최신순을 맡는다).
+    expect(byslug.get("with-section")!.papers.map((p) => p.title).sort()).toEqual(["with-section-p0", "with-section-p1", "with-section-p2"]);
+  });
+
+  it("merged·discarded 개념은 어느 목록에도 없다", async () => {
+    const db = await createTestDb();
+    await seedConcept(db, { slug: "gone-merged", createdAt: NEW, links: 1, status: "merged" });
+    await seedConcept(db, { slug: "gone-discarded", createdAt: NEW, links: 1, status: "discarded" });
+    await seedConcept(db, { slug: "alive", createdAt: NEW, links: 1 });
+
+    const c = await collectCandidates(db, SINCE);
+    expect(c.fresh.map((x) => x.slug)).toEqual(["alive"]);
+    expect(c.single).toHaveLength(0);
+    expect(c.pairs).toHaveLength(0);
+  });
+
+  it("상수는 스펙 §3.1의 정본 값", () => {
+    expect(CURATE_PAIR_MIN_SIM).toBe(0.86);
+    expect(CURATE_BATCH_MAX).toBe(30);
+  });
+});
