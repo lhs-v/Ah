@@ -725,8 +725,14 @@ export const methods = pgTable("methods", {
   sourcePaperArxivId: text("source_paper_arxiv_id"),
   codeSnippetUrl: text("code_snippet_url"),
   imageUrl: text("image_url"),
-  origin: text("origin", { enum: ["cwc", "promoted"] }).notNull().default("cwc"),
-  status: text("status", { enum: ["active", "pending", "merged"] }).notNull().default("active"),
+  // origin = 이 **어휘**가 어디서 왔는가: cwc 시드 / promoted(mentions 승격, E-3) / auto(노트 연결
+  // 제안 자동 승인 — 개념 층 §2.1 3갈래의 셋째). 아래 created_by(누가 만들었는가)와 축이 다르다 —
+  // origin은 카탈로그 층의 출처고 created_by는 계보의 주체다(promoted는 origin=promoted ∧ created_by=user).
+  origin: text("origin", { enum: ["cwc", "promoted", "auto"] }).notNull().default("cwc"),
+  // discarded = 큐레이터 폐기 제안을 사람이 적용한 상태(개념 층 §3.2). merged와 **다른 값**인 이유:
+  // merged는 "다른 개념으로 합쳐졌다"라 merged_into_id로 리다이렉트가 서지만, discarded는 갈 곳이
+  // 없다(잘못 만들어진 개념). 두 값을 합치면 리다이렉트 대상 없는 merged 행이 생겨 페이지가 깨진다.
+  status: text("status", { enum: ["active", "pending", "merged", "discarded"] }).notNull().default("active"),
   // 표기 변형·병합된 개념 slug 흡수(mergeMethod가 채움). authors.aliases 패턴 동형.
   aliases: jsonb("aliases").$type<string[]>().notNull().default([]),
 });
@@ -741,6 +747,16 @@ export const paperMethods = pgTable("paper_methods", {
   // 재매칭으로 폴백한다. []와 null을 가르지 않는다(둘 다 "쓸 인용 없음").
   quotes: jsonb("quotes").$type<string[]>(),
 }, (t) => [primaryKey({ columns: [t.paperId, t.methodId] })]);
+
+// ── 개념 층 원장(2026-09-20 설계 §3.3) — 큐레이터의 병합·개명·분리·폐기·되돌리기 한 줄기 ──
+/** 원장 동작 어휘. revert가 값 자리에 **처음부터** 있는 것은 entity_revisions.action의 선례와 같은
+ *  판단이다(되돌리기를 나중에 넣을 때 "무엇으로 구분해 남길지"를 다시 설계하지 않는다). */
+export const METHOD_REVISION_ACTIONS = ["merge", "rename", "split", "discard", "revert"] as const;
+export type MethodRevisionAction = (typeof METHOD_REVISION_ACTIONS)[number];
+/** 원장 상태. applied=자동 적용됨(되돌리기 가능) · proposed=제안(분리·폐기, 또는 안전장치로 강등된
+ *  병합·개명) · dismissed=사람이 무시 · reverted=되돌려짐(reverted_by가 그 revert 행을 가리킨다). */
+export const METHOD_REVISION_STATUSES = ["applied", "proposed", "dismissed", "reverted"] as const;
+export type MethodRevisionStatus = (typeof METHOD_REVISION_STATUSES)[number];
 
 // ── 벤치마크·데이터셋 — 개념(methods)·분야(tasks)와 나란한 세 번째 엔티티(2026-08-12 설계 §3) ──
 // 별도 kind로 세우는 이유: 개념 카탈로그에 벤치마크를 넣으면 카탈로그 오염 문제 자체가 사라지지
@@ -992,7 +1008,9 @@ export type JobRunStatus = (typeof JOB_RUN_STATUSES)[number];
 export const jobRuns = pgTable("job_runs", {
   id: uuid("id").primaryKey().defaultRandom(),
   job: text("job", {
-    enum: ["weekly", "cwc", "github", "conferences", "s2", "authors", "rebuild", "judge", "evolution", "notes"],
+    // curate = 개념 큐레이터 회차(개념 층 §3.1 — 주간 스텝 · 데몬 drain_curate 공용. 신선도 간격은
+    // schema가 아니라 src/ops/schedule.ts JOB_INTERVAL_DAYS가 답한다 — T7에서 추가).
+    enum: ["weekly", "cwc", "github", "conferences", "s2", "authors", "rebuild", "judge", "evolution", "notes", "curate"],
   }).notNull(),
   startedAt: timestamp("started_at").notNull().defaultNow(),
   finishedAt: timestamp("finished_at"), // 미완(진행 중·크래시)이면 null
