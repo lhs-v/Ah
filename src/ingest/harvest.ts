@@ -166,25 +166,45 @@ export type S2FillDeps = {
  *
  * arxiv_api·pdf_only로 들어온 논문은 s2Id가 없어 harvestBatch 대상 선정(isNotNull s2Id)에 영영
  * 안 잡힌다 — S2가 나중에 그 논문을 색인해도 계량·venue·tldr이 영원히 빈 채로 남는다는 뜻이다.
- * 주간 s2 스텝 **앞**에서 arXiv ID로 한 번 두드려, 성공하면 metadata 스텝과 같은 S2 칸만 채운다.
+ * 주간 s2 스텝 **앞**에서 arXiv ID로 한 번 두드린다.
  *
- * 덮어쓰지 **않는** 것: title·abstract·authors(arXiv 정본이 이미 정확하다·저자 재구축은 이어지는
- * harvestBatch 차례가 한다)와 meta_source(어느 경로로 들어왔나는 지우지 않는 역사다 — 배지도 그대로).
- * 실패(null·예외)는 개별 무시 — s2Id가 null로 남아 다음 주간이 다시 집는다.
+ * **회전**(리뷰 라운드 1 Important): 폴백 논문에게 `s2_fetched_at`은 "마지막 S2 **시도** 시각"이다
+ * (수확 완료 시각이 아니다 — 애초에 s2Id가 없어 harvestBatch 대상이 아니었다). 성공·실패 모두 찍고
+ * `s2FetchedAt asc nulls first`로 뽑는다. 종전 createdAt 순서는 S2가 영영 모르는 오래된 10편이 매주
+ * 예산을 통째로 먹고 11편째는 영원히 시도되지 않는 굶김이었다.
+ *
+ * **성공 시 경로 정정**: S2를 **arXiv ID로** 얻었으므로 그것이 곧 `arxiv_id` 경로다 — meta_source를
+ * 'arxiv_id'로 갱신해 배지를 걷는다(도착 확인 카드는 title_match만이라 카드는 안 뜬다).
+ *  · 원래 pdf_only였다면 제목·초록·출판일·저자까지 S2 값으로 **덮는다** — 첫 페이지 추정 제목이
+ *    S2 정본이 온 뒤에도 영구 잔류하던 자리(리뷰 라운드 1 Important). 저자는 metadata 스텝과 같은
+ *    경로(resolveAuthor + paper_authors 전량 교체).
+ *  · 원래 arxiv_api였다면 제목·초록·저자는 **무접촉**(arXiv 정본이 이미 정확하다).
  */
 export async function fillS2ForFallbackPapers(db: Db, deps: S2FillDeps, limit: number): Promise<number> {
   const targets = await db
-    .select({ id: papers.id, arxivId: papers.arxivId, venue: papers.venue })
+    .select({
+      id: papers.id, arxivId: papers.arxivId, venue: papers.venue,
+      metaSource: papers.metaSource, publicationDate: papers.publicationDate,
+    })
     .from(papers)
     .where(and(isNull(papers.s2Id), isNotNull(papers.arxivId)))
-    .orderBy(papers.createdAt)
+    .orderBy(dsql`${papers.s2FetchedAt} asc nulls first`)
     .limit(limit);
   let filled = 0;
   for (const t of targets) {
     if (!t.arxivId) continue; // where가 걸러 평시 0(회귀 대비 이중 방어)
+    // 시도 시각은 성공·실패(미색인·예외) 공통 — 실패한 논문이 회전 뒤로 가야 다음 논문이 예산을 받는다.
+    const attemptedAt = new Date();
+    let meta: PaperMeta | null = null;
     try {
-      const meta = await deps.byArxivId(t.arxivId);
+      meta = await deps.byArxivId(t.arxivId);
+    } catch {
+      meta = null; // 개별 실패 무시(미색인과 같은 취급 — 시도했다는 사실만 남긴다)
+    }
+    try {
       if (meta?.s2Id) {
+        // pdf_only = 첫 페이지 추정 제목뿐인 논문 — S2 정본이 왔으니 서지 본체도 갈아끼운다.
+        const wasPdfOnly = t.metaSource === "pdf_only";
         await db
           .update(papers)
           .set({
@@ -197,13 +217,36 @@ export async function fillS2ForFallbackPapers(db: Db, deps: S2FillDeps, limit: n
             doi: meta.doi,
             openAccessPdfUrl: meta.openAccessPdfUrl,
             venue: meta.venue ?? t.venue,
-            s2FetchedAt: new Date(),
+            // 경로 정정 — arXiv ID로 S2를 얻었으니 arxiv_id 경로다(배지 소멸·카드 없음).
+            metaSource: "arxiv_id",
+            ...(wasPdfOnly
+              ? {
+                  title: meta.title,
+                  abstract: meta.abstract,
+                  publicationDate: meta.publicationDate ?? t.publicationDate ?? arxivMonthDate(t.arxivId),
+                }
+              : {}),
+            s2FetchedAt: attemptedAt,
           })
           .where(eq(papers.id, t.id));
+        if (wasPdfOnly) {
+          // 저자 전량 교체(metadata 스텝 규약과 동일) — pdf_only는 저자가 0명이었다.
+          const ids: string[] = [];
+          for (const a of meta.authors) ids.push(await resolveAuthor(db, { name: a.name, authorId: a.authorId }));
+          await db.delete(paperAuthors).where(eq(paperAuthors.paperId, t.id));
+          for (const [i, a] of meta.authors.entries()) {
+            await db
+              .insert(paperAuthors)
+              .values({ paperId: t.id, authorId: ids[i], position: i, affiliation: a.affiliation })
+              .onConflictDoNothing();
+          }
+        }
         filled++;
+      } else {
+        await db.update(papers).set({ s2FetchedAt: attemptedAt }).where(eq(papers.id, t.id));
       }
     } catch {
-      // 개별 실패 무시 — 다음 논문으로(다음 주간이 다시 집는다)
+      // 쓰기 실패도 개별 무시 — 다음 논문으로(다음 주간이 다시 집는다)
     }
     if (deps.paceMs) await new Promise((r) => setTimeout(r, deps.paceMs));
   }

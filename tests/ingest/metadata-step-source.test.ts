@@ -264,8 +264,10 @@ describe("metadata 스텝 — override 래치(결정 A)", () => {
         arxivId: "2401.00001", metaSource: "manual", metaConfirmedAt: null,
       })
       .returning();
-    // resolveMetadataWithSource의 새 규칙(리뷰 라운드 1): override 힌트가 실패하면 그 자리에서 null —
-    // 평상 순서(본문 ID·제목 매칭)로 내려가지 않는다. 여기서는 그 결과만 심어 스텝 쪽 계약을 검사한다.
+    // 현행 사슬(2026-09-20): override 힌트가 S2에서 실패하면 **그 힌트로** arXiv API를 시도하고,
+    // 그것도 실패하면 pdf_only로 착지한다(아래 다음 it이 그 경로). 여기는 첫 페이지 제목조차 못
+    // 추정해 사슬 전체가 null인 경우 — 평상 순서(본문 ID·제목 매칭)로 내려가지 않는 규율은 그대로다.
+    // 해소기 내부는 resolve-source.test.ts가 보고, 여기서는 그 결과만 심어 스텝 쪽 계약을 검사한다.
     const steps = stepsWith(async (_fp, hint, opts) => {
       expect(hint).toBe("2401.00001");
       expect(opts?.override).toBe(true);
@@ -278,6 +280,41 @@ describe("metadata 스텝 — override 래치(결정 A)", () => {
     expect(after.metaSource).toBe("manual");    // 래치 ① 보존 — 다음 재시도도 힌트 우선
     expect(after.metaConfirmedAt).toBeNull();    // 래치 ② 보존
     expect(after.arxivId).toBe("2401.00001");     // 사용자 입력 보존(사라지지 않는다)
+  });
+
+  it("override 힌트가 S2·arXiv 모두 실패해 pdf_only로 착지하면 ready·배지 — 래치는 소진되고 사용자 ID는 남는다", async () => {
+    // §4.B의 의미 변화(2026-09-20): "[다른 논문]" 정정이 실패해도 더는 needs_review로 되돌아가지
+    // 않는다 — 사슬 3단이 제목만이라도 붙여 ready로 보낸다. 사람이 다시 눌러야 할 버튼은 없고,
+    // 화면은 "서지 미확인" 배지로만 말한다. metaConfirmedAt은 pdf_only라 null(manual일 때만 찍는다).
+    const db = await createTestDb();
+    const [p] = await db
+      .insert(papers)
+      .values({
+        firstPage: "Some Unknown Report", pdfPath: "/x.pdf", status: "processing",
+        arxivId: "9999.99999", metaSource: "manual", metaConfirmedAt: null,
+      })
+      .returning();
+
+    const steps = stepsWith(async (_fp, hint, opts) => {
+      expect(hint).toBe("9999.99999");
+      expect(opts?.override).toBe(true);
+      // 해소기가 override 힌트를 보존한 채 3단으로 착지한 결과(resolve-source.test.ts가 그 산출을 핀).
+      return {
+        meta: { ...META_ARXIV, title: "Some Unknown Report", abstract: null, publicationDate: null,
+          arxivId: "9999.99999", fieldsOfStudy: [], doi: null, openAccessPdfUrl: null, authors: [] },
+        source: "pdf_only",
+      };
+    });
+    await steps.metadata(db, p.id);
+
+    const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(after.status).toBe("ready");          // 더는 needs_review가 아니다
+    expect(after.metaSource).toBe("pdf_only");   // 래치 소진(manual ∧ 미확인 조합이 깨진다)
+    expect(after.metaConfirmedAt).toBeNull();
+    expect(after.arxivId).toBe("9999.99999");    // 사용자 입력 보존
+    expect(after.title).toBe("Some Unknown Report");
+    expect(after.s2Id).toBeNull();
+    expect(after.s2FetchedAt).toBeNull();
   });
 
   it("override 재해소가 paper_notes를 지우지 않는다(§4.B — sourceHash 동일이면 유지)", async () => {

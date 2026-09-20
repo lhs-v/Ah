@@ -6,7 +6,8 @@ import type { MetaSource } from "@/db/schema";
 type Deps = {
   byId: (arxivId: string) => Promise<PaperMeta | null>;
   byTitle: (title: string) => Promise<PaperMeta | null>;
-  /** 사슬 2단(arXiv Atom API). 미주입이면 실물 arxivById — 테스트는 반드시 목을 넘긴다. */
+  /** 사슬 2단(arXiv Atom API). 실물은 defaultDeps가 들고 있다 — **미주입이면 2단을 건너뛴다**
+   *  (목을 빠뜨린 테스트가 실 네트워크로 새지 않게. 프로덕션 호출부는 전부 defaultDeps 경유). */
   arxiv?: (arxivId: string) => Promise<PaperMeta | null>;
 };
 
@@ -90,8 +91,10 @@ export async function resolveMetadataWithSource(
   }
 
   // ── 2단 arXiv Atom API(S2 미색인 논문 — 계량·venue 없이 서지만) ───────────────
-  if (candidateId) {
-    const meta = await (deps.arxiv ?? arxivById)(candidateId);
+  // deps.arxiv가 없으면 2단을 건너뛴다(인라인 폴백 금지 — 실물은 defaultDeps가 이미 들고 있고,
+  // `?? arxivById`는 목을 빠뜨린 테스트를 실 네트워크·3초 정체로 끌고 가는 유일한 통로였다).
+  if (candidateId && deps.arxiv) {
+    const meta = await deps.arxiv(candidateId);
     if (meta) return { meta, source: "arxiv_api" };
   }
 

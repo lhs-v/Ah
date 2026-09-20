@@ -354,11 +354,14 @@ describe("harvestAuthorProfiles — Top ∪ 서재 3편+ · 2호출/저자 · �
  * 한 번 두드려, S2가 나중에 색인하면 계량·venue가 저절로 따라 들어오게 한다.
  */
 describe("fillS2ForFallbackPapers — s2Id null ∧ arxivId 있음 논문에 S2 1회 시도", () => {
-  it("성공하면 S2 필드를 채우고 meta_source는 그대로 둔다(경로 기록은 역사)", async () => {
+  it("arxiv_api 논문: S2 칸을 채우고 meta_source를 'arxiv_id'로 정정하되 제목·초록은 arXiv 정본 유지", async () => {
     const db = await createTestDb();
     const [fallback] = await db
       .insert(papers)
-      .values({ title: "Gemini(arXiv 서지)", arxivId: "2312.11805", metaSource: "arxiv_api", venue: null })
+      .values({
+        title: "Gemini(arXiv 서지)", abstract: "arXiv 초록", arxivId: "2312.11805",
+        metaSource: "arxiv_api", venue: null,
+      })
       .returning();
     // 대상 아님 ① s2Id 보유(평상 재수확 몫) ② arxivId 없음(두드릴 식별자가 없다)
     await db.insert(papers).values({ title: "이미 S2", s2Id: "s2-have", arxivId: "1706.03762" });
@@ -382,11 +385,36 @@ describe("fillS2ForFallbackPapers — s2Id null ∧ arxivId 있음 논문에 S2 
     expect(after.openAccessPdfUrl).toBe("https://x/pdf");
     expect(after.venue).toBe("NeurIPS");
     expect(after.s2FetchedAt).not.toBeNull();
-    expect(after.metaSource).toBe("arxiv_api"); // 어느 경로로 들어왔나는 지우지 않는다
-    expect(after.title).toBe("Gemini(arXiv 서지)"); // 제목·초록은 덮어쓰지 않는다(arXiv 정본 유지)
+    // arXiv ID로 S2를 얻었으니 그것이 곧 arxiv_id 경로다 — 배지가 걷힌다.
+    expect(after.metaSource).toBe("arxiv_id");
+    expect(after.title).toBe("Gemini(arXiv 서지)"); // arXiv 정본 무접촉
+    expect(after.abstract).toBe("arXiv 초록");
+    expect(await db.select().from(paperAuthors).where(eq(paperAuthors.paperId, fallback.id))).toHaveLength(0);
   });
 
-  it("S2가 여전히 모르면(null·예외) 아무것도 쓰지 않고 다음 논문으로 — 다음 주간이 다시 집는다", async () => {
+  it("pdf_only 논문: 추정 제목·빈 초록·저자 0을 S2 값으로 갈아끼운다(추정 제목 영구 잔류 방지)", async () => {
+    const db = await createTestDb();
+    const [guessed] = await db
+      .insert(papers)
+      .values({ title: "1 Introduction", arxivId: "1706.03762", metaSource: "pdf_only" })
+      .returning();
+
+    const byArxivId = vi.fn(async (id: string) => ({ ...META, s2Id: "s2-attn", arxivId: id }));
+    expect(await fillS2ForFallbackPapers(db, { byArxivId, paceMs: 0 }, 10)).toBe(1);
+
+    const [after] = await db.select().from(papers).where(eq(papers.id, guessed.id));
+    expect(after.title).toBe("Attention Is All You Need"); // 추정 제목이 S2 정본으로 교체
+    expect(after.abstract).toBe("요약본");
+    expect(after.publicationDate).toBe("2017-06-12");
+    expect(after.metaSource).toBe("arxiv_id"); // 배지 소멸
+    const links = await db
+      .select({ authorId: paperAuthors.authorId })
+      .from(paperAuthors)
+      .where(eq(paperAuthors.paperId, guessed.id));
+    expect(links).toHaveLength(2); // metadata 스텝과 같은 resolveAuthor 경로로 전량 삽입
+  });
+
+  it("S2가 여전히 모르면(null·예외) 서지는 그대로 두되 **시도 시각**은 찍는다 — 다음 회전에서 뒤로 간다", async () => {
     const db = await createTestDb();
     const [miss] = await db.insert(papers).values({ title: "미색인", arxivId: "2312.11805" }).returning();
     const [boom] = await db.insert(papers).values({ title: "터짐", arxivId: "2401.00001" }).returning();
@@ -399,9 +427,27 @@ describe("fillS2ForFallbackPapers — s2Id null ∧ arxivId 있음 논문에 S2 
 
     for (const id of [miss.id, boom.id]) {
       const [row] = await db.select().from(papers).where(eq(papers.id, id));
-      expect(row.s2Id).toBeNull();
-      expect(row.s2FetchedAt).toBeNull(); // 대상 자격 유지
+      expect(row.s2Id).toBeNull();            // 서지는 무접촉 — 대상 자격(s2_id IS NULL) 유지
+      expect(row.metaSource).toBeNull();      // 경로 정정도 성공했을 때만
+      expect(row.s2FetchedAt).not.toBeNull(); // 폴백 논문에서 이 칸 = 마지막 S2 **시도** 시각
     }
+  });
+
+  it("회전: 미시도(null) 논문이 먼저 — 지난 회차에 실패한 논문은 뒤로 간다(굶김 방지)", async () => {
+    const db = await createTestDb();
+    // 오래전에 만들어졌지만 지난주 이미 시도해 실패한 논문 — createdAt 순서였다면 매주 예산을 먹는다.
+    await db.insert(papers).values({
+      title: "매주 실패하던 논문", arxivId: "2001.00001", metaSource: "pdf_only",
+      s2FetchedAt: new Date("2026-09-13T00:00:00Z"),
+    });
+    // 아직 한 번도 시도 안 한 논문(s2FetchedAt null — nulls first).
+    await db.insert(papers).values({ title: "아직 미시도", arxivId: "2312.11805", metaSource: "arxiv_api" });
+
+    const byArxivId = vi.fn(async () => null);
+    await fillS2ForFallbackPapers(db, { byArxivId, paceMs: 0 }, 1); // 예산 1편
+
+    expect(byArxivId).toHaveBeenCalledWith("2312.11805");
+    expect(byArxivId).toHaveBeenCalledTimes(1);
   });
 
   it("limit을 넘지 않는다(주간 예산)", async () => {
