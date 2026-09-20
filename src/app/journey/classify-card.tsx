@@ -5,8 +5,6 @@
 // 그 트랜잭션이 mapStatus를 active로 바꾼다(= 지도 입장, §3.3).
 import { useState } from "react";
 import type { RefObject } from "react";
-import Link from "next/link";
-import { withFrom } from "@/app/nav-back";
 import { btn, errLine, inputStyle } from "./card-style";
 import type { JourneyCardData } from "@/journey/card-data";
 
@@ -141,9 +139,8 @@ export default function ClassifyCard({
         <button onClick={() => send({ skip: true })} disabled={busy} style={btn("reject")}>
           건너뛰기
         </button>
-        <Link href={withFrom(`/graph?focus=${encodeURIComponent(p.id)}`, from)} style={{ fontSize: 11, color: "var(--link)" }}>
-          그래프에서 보기 →
-        </Link>
+        {/* "그래프에서 보기"는 두지 않는다 — 확인 전 논문은 지도 입장 전(map_status pending_entry)이라
+            그래프에 없다. 확인·건너뛰기가 입장을 겸하고, 이후 경로는 논문 페이지 헤더가 맡는다(사용자 지적 09-20). */}
       </div>
       {err && <div style={errLine}>{err}</div>}
     </div>
