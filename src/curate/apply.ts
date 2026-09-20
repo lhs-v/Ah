@@ -59,8 +59,13 @@
 // `after.mergedIntoId`는 쓰지 않는다(R8 금지 키 — T9 라벨은 `after.toName`을 읽는다). `fromSlug`는
 // 되돌리기가 사라진 페이지를 되살릴 좌표라 이름과 함께 남긴다.
 //
-// skipped.why 어휘 5개: "round_duplicate" · "missing" · "rename_noop" · "already_proposed" ·
-// `merge_failed:<error>`.
+// **적용 시점 active 가드**(묶음 분리 사이클): rename·split·discard는 대상이 지금 active일 때만
+// 손댄다(`not_active`). 회차가 묶음마다 호출 하나로 갈리면서 생긴 자리다 — 앞 호출(쌍)이 병합해 죽인
+// 개념이 뒤 호출의 카드에 그대로 남아 있을 수 있고, 그 카드로 온 결정은 이미 없는 개념에 대한 것이다.
+// merge는 `mergeMethod`가 이미 from·to의 상태를 보고 거절하므로(merge_failed) 여기서 다시 보지 않는다.
+//
+// skipped.why 어휘 6개: "round_duplicate" · "missing" · "not_active" · "rename_noop" ·
+// "already_proposed" · `merge_failed:<error>`.
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { entitySections, methodRevisions, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
@@ -238,6 +243,8 @@ export async function applyCurateDecision(db: Db, d: CurateDecision): Promise<Cu
     if (duplicate(r.id)) continue;
     const m = await load(r.id);
     if (!m) { report.skipped.push({ id: r.id, why: "missing" }); continue; }
+    // 죽은 개념의 개명은 아무 데도 보이지 않는다(merged는 리다이렉트·discarded는 404) — 머리주석의 가드.
+    if (m.status !== "active") { report.skipped.push({ id: r.id, why: "not_active" }); continue; }
     if (m.name === r.name) { report.skipped.push({ id: r.id, why: "rename_noop" }); continue; }
 
     const oldAliases = m.aliases ?? [];
@@ -277,6 +284,7 @@ export async function applyCurateDecision(db: Db, d: CurateDecision): Promise<Cu
     if (duplicate(s.id)) continue;
     const m = await load(s.id);
     if (!m) { report.skipped.push({ id: s.id, why: "missing" }); continue; }
+    if (m.status !== "active") { report.skipped.push({ id: s.id, why: "not_active" }); continue; }
     // split·discard는 구별자가 없어 개념 단위로 억제된다 — 사람이 한 장을 [무시]하면 그 개념의 분리·폐기
     // 제안은 (내용이 달라도) 다시 나오지 않는다. merge·rename(after.to/after.name)보다 넓은 것은 의도다:
     // 두 동작은 사람이 손실을 감수하고 결정하는 자리라 같은 질문을 되풀이하지 않는다(최종 물결 재리뷰 #3).
@@ -295,6 +303,8 @@ export async function applyCurateDecision(db: Db, d: CurateDecision): Promise<Cu
     if (duplicate(x.id)) continue;
     const m = await load(x.id);
     if (!m) { report.skipped.push({ id: x.id, why: "missing" }); continue; }
+    // 이미 merged·discarded인 개념을 또 폐기 제안해도 사람이 누를 것이 없다(T6 applyProposal이 거절한다).
+    if (m.status !== "active") { report.skipped.push({ id: x.id, why: "not_active" }); continue; }
     if (await alreadyProposed(x.id, "discard", () => true)) {
       report.skipped.push({ id: x.id, why: "already_proposed" });
       continue;

@@ -198,6 +198,48 @@ describe("applyCurateDecision — rename·split·discard", () => {
   });
 });
 
+/**
+ * 적용 시점 active 가드(코디네이터 추가 — 묶음 분리 사이클). 회차가 호출 **여러 번**으로 갈리면서
+ * 생긴 자리다: 앞 호출(쌍)이 병합해 죽인 개념이 뒤 호출(fresh·single)의 카드에 남아 있을 수 있고,
+ * 그 카드로 온 rename·split·discard는 **이미 없는 개념**에 대한 결정이다. merge는 `mergeMethod`가
+ * 이미 거절하지만(`merge_failed:…`) 나머지 셋에는 문지기가 없어 죽은 개념을 개명하고 원장에
+ * applied 행을 남겼다 — 개념 페이지는 그 개명을 영영 보여 주지 않는다(merged는 리다이렉트다).
+ */
+describe("applyCurateDecision — 적용 시점 active 가드(not_active)", () => {
+  it("merged·discarded 개념의 rename·split·discard는 skipped:not_active — 원장 행도 남지 않는다", async () => {
+    const db = await createTestDb();
+    const [merged] = await db.insert(methods).values({ name: "Merged", slug: "merged-one", origin: "auto", status: "merged" }).returning();
+    const [dropped] = await db.insert(methods).values({ name: "Dropped", slug: "dropped-one", origin: "auto", status: "discarded" }).returning();
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    await db.insert(paperMethods).values({ paperId: p.id, methodId: dropped.id, source: "note" });
+
+    const report = await applyCurateDecision(db, decision({
+      rename: [{ id: merged.id, name: "새 이름", aliases: [], reason: "표기 정규화" }],
+      split: [{ id: dropped.id, into: [{ name: "가", paperIds: [p.id] }, { name: "나", paperIds: [] }], reason: "두 가지" }],
+      discard: [{ id: merged.id, reason: "개념이 아니다" }],
+    }));
+
+    // discard의 merged는 rename이 이미 집은 id라 round_duplicate가 먼저 걸린다(첫 동작만 — §3.2).
+    expect(report.merged + report.renamed + report.proposed).toBe(0);
+    expect(report.skipped).toEqual([
+      { id: merged.id, why: "not_active" },
+      { id: dropped.id, why: "not_active" },
+      { id: merged.id, why: "round_duplicate" },
+    ]);
+    expect(await db.select().from(methodRevisions)).toEqual([]);
+    // 죽은 개념의 이름은 그대로다 — 되돌리기가 복원할 좌표(원장 before)가 이 값이다.
+    expect((await db.select().from(methods).where(eq(methods.id, merged.id)))[0].name).toBe("Merged");
+  });
+
+  it("pending 개념도 자동 경로 밖이다 — active만 통과한다", async () => {
+    const db = await createTestDb();
+    const [m] = await db.insert(methods).values({ name: "Pending", slug: "pending-one", origin: "auto", status: "pending" }).returning();
+    const report = await applyCurateDecision(db, decision({ discard: [{ id: m.id, reason: "개념이 아니다" }] }));
+    expect(report.skipped).toEqual([{ id: m.id, why: "not_active" }]);
+    expect(await db.select().from(methodRevisions)).toEqual([]);
+  });
+});
+
 describe("applyCurateDecision — 안전장치 4(스펙 §3.2 K5)", () => {
   it("① 사용자가 잠근 절이 있는 from의 merge는 제안 — 병합은 일어나지 않는다", async () => {
     const db = await createTestDb();
