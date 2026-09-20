@@ -16,6 +16,7 @@ export const JOB_INTERVAL_DAYS = {
   rebuild: 7,
   judge: 7,
   evolution: 7,
+  curate: 7, // 개념 큐레이션(개념 층 §3.1) — 데몬이 배치 틱에서 스스로 잰다(주간 스텝 없음 · R5). 신선도 카드 밖.
   notes: 1, // H-5 노트 러너 — 야간 매일 배치(신선도 카드엔 미노출, FRESHNESS_SOURCES 밖).
 } as const;
 
@@ -91,4 +92,19 @@ export function buildFreshnessCards(
 export function runnerShouldSkip(lastWeeklyOk: Date | null, now: number): boolean {
   if (lastWeeklyOk == null) return false;
   return (now - lastWeeklyOk.getTime()) / DAY < RUNNER_GUARD_DAYS;
+}
+
+/**
+ * 개념 큐레이션 주기가 됐나(개념 층 §3.1 · R5) — 데몬의 배치 틱이 이 답을 planNextWork에 싣는다.
+ *
+ * 주간 러너가 아니라 데몬이 주기를 재는 이유: NOTIFY만 보내는 주간 스텝은 데몬이 꺼져 있던 주에
+ * 통째로 유실되고(신호엔 run_now 같은 플래그가 없다), 그렇다고 주간 쪽에서 job_runs 'curate' ok 행을
+ * 남기면 **일하기도 전에** runCurate의 since가 앞당겨져 그 사이 생긴 개념이 영영 후보에서 빠진다.
+ * 그래서 'curate' 행의 주인은 실제로 돈 데몬 하나이고, 주기는 그 행에서 직접 읽는다.
+ * 경계(정확히 간격일)를 도래로 치는 것은 freshnessOf(`days <= intervalDays` = fresh)와 반대인데,
+ * 의도한 것이다 — 저쪽은 "아직 신선한가"(관대하게)이고 이쪽은 "이제 돌릴까"(제때)다.
+ */
+export function curateDue(lastOk: Date | null, now: number): boolean {
+  if (lastOk == null) return true;
+  return now - lastOk.getTime() >= JOB_INTERVAL_DAYS.curate * DAY;
 }

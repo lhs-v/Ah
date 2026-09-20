@@ -6,6 +6,7 @@ import {
   freshnessOf,
   buildFreshnessCards,
   runnerShouldSkip,
+  curateDue,
   type FreshnessSource,
 } from "@/ops/schedule";
 
@@ -19,6 +20,7 @@ describe("JOB_INTERVAL_DAYS", () => {
     expect(JOB_INTERVAL_DAYS.cwc).toBe(7);
     expect(JOB_INTERVAL_DAYS.s2).toBe(7);
     expect(JOB_INTERVAL_DAYS.github).toBe(7);
+    expect(JOB_INTERVAL_DAYS.curate).toBe(7); // 개념 큐레이션(개념 층 §3.1) — 데몬이 이 간격으로 스스로 연다
   });
 });
 
@@ -74,6 +76,20 @@ describe("buildFreshnessCards", () => {
     expect(cwc.daysAgo).toBeNull();
     expect(cwc.status).toBe("stale");
     expect(cwc.dueInDays).toBeNull();
+  });
+});
+
+describe("curateDue — 데몬이 스스로 재는 큐레이션 주기(개념 층 §3.1 · R5)", () => {
+  it("한 번도 안 돌았으면 도래(첫 회차는 기동 직후 배치 틱이 연다)", () => {
+    expect(curateDue(null, NOW)).toBe(true);
+  });
+  it("간격(7일) 안이면 아직 — 배치 틱은 enrich·verify가 가져간다", () => {
+    expect(curateDue(ago(1), NOW)).toBe(false);
+    expect(curateDue(ago(6.9), NOW)).toBe(false);
+  });
+  it("간격이 지나면 도래 — 경계(정확히 7일)도 포함한다", () => {
+    expect(curateDue(ago(7), NOW)).toBe(true);
+    expect(curateDue(ago(30), NOW)).toBe(true);
   });
 });
 
