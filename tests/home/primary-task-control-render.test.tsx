@@ -6,7 +6,7 @@
  * 여기서 잡는 계약 셋:
  *   ① 드롭다운에 **이 논문의 링크 전부**가 서고 현재 primary가 선택돼 있다(바꾸기의 재료).
  *   ② [빼기]는 **자동 링크(source='note_auto')에만** 붙는다 — 수확·승인 링크에 붙이면 사람이
- *      안 본 것을 지우는 손잡이가 된다(/api/classify/batch unlinkAuto의 대상과 같은 집합).
+ *      안 본 것을 지우는 손잡이가 된다(POST /api/tasks/[id]/unlink unlinkAuto의 대상과 같은 집합).
  *   ③ 링크가 0이면 블록 자체가 없다(고를 것이 없는 자리에 빈 드롭다운을 세우지 않는다).
  */
 import { describe, it, expect } from "vitest";

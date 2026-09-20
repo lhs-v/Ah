@@ -59,7 +59,7 @@ export async function ingestNote(
 }
 
 /** note_* 인박스 kind 어휘의 집은 E-Task 2부터 note-channels.ts다(채널 축 SSOT — 기술자와 한 몸).
- *  기존 소비처(corpus/backfill-link-quotes·delete-paper·suggestion-batch·context-package)의 import 경로를
+ *  기존 소비처(corpus/backfill-link-quotes·delete-paper·unlink-auto-link·context-package)의 import 경로를
  *  깨지 않으려 여기서 재수출한다 — 값은 한 벌이다. */
 export { KIND_OF, NOTE_INBOX_KINDS } from "./note-channels";
 

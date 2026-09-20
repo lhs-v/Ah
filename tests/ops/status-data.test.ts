@@ -69,8 +69,10 @@ describe("loadStatusData 대기열 카운트", () => {
   it("대기열은 인용 확인·**여정에 남은 논문 수**·venue 후보를 각각 센다(카드 수가 아니다)", async () => {
     const db = await createTestDb();
     // 제안 카드 3장이 같은 논문에서 나와도 여정은 1편이다 — 구 계산(카드 수)이면 3이었다.
+    // 개념 층 K6로 제안 카드는 단계를 만들지 않으므로(계보 원장일 뿐) 그 논문을 큐에 세우는 것은
+    // 도착 확인(title_match·미확인)이다 — 카드 3장은 여전히 뱃지를 부풀리지 못한다.
     const [p] = await db.insert(papers).values({
-      title: "P", status: "ready", pdfPath: "/a.pdf", metaSource: "arxiv_id", triageConfirmedAt: new Date(),
+      title: "P", status: "ready", pdfPath: "/a.pdf", metaSource: "title_match", triageConfirmedAt: new Date(),
     }).returning();
     await db.insert(classifyInbox).values([
       { kind: "note_concept_link", status: "pending", payload: { paperId: p.id, slug: "a", isNew: true } },

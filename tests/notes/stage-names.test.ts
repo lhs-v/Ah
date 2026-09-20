@@ -9,6 +9,8 @@
  *   · ModeTargets의 필드명 aTargets·bTargets·dTargets — 위 jsonb 키와 짝이다.
  *   · docs/ARCHITECTURE.md 본문의 "Pass X" 표기 — §5 배너의 구/신 대응표가 독해를 잇는다(T10 소유).
  *   · src/classify·src/verify의 서술형 주석 "Pass A/B/D" — 사용자 노출이 아니다(공백이 있어 안 잡힌다).
+ *   · 2026-09-20 개념 층 K6로 폐지된 정리 단계 파일들 — 이름 정리가 아니라 **삭제** 계약이라
+ *     아래 `gone` 목록에만 싣는다(FORBIDDEN 정규식은 건드리지 않는다).
  * 자기 파일은 제외한다(여기엔 금지어가 본문으로 들어 있다).
  */
 import { describe, it, expect } from "vitest";
@@ -60,6 +62,11 @@ describe("단계 이름 정리 트립와이어", () => {
       "tests/notes/ingest-pass-d.test.ts", "tests/notes/run-pass-d.test.ts",
       "tests/notes/pass-b-input.test.ts", "tests/notes/pass-mode.test.ts",
       "tests/notes/pass-d-parse.test.ts", "tests/notes/pass-b-parse.test.ts",
+      // 개념 층 K6 — 정리(suggest) 단계 폐지(2026-09-20). 카드·본문 조립·묶음 API·탭이 한꺼번에 나갔다.
+      "src/app/journey/suggest-card.tsx", "src/app/journey/suggest-body.ts",
+      "src/app/api/classify/batch/route.ts", "src/app/papers/[id]/paper-suggestions-tab.tsx",
+      "src/notes/suggestion-batch.ts", "src/notes/attach-similar-concepts.ts",
+      "tests/api/classify-batch.test.ts", "tests/home/paper-suggestions-tab-render.test.tsx",
     ];
     expect(gone.filter((f) => fs.existsSync(path.join(process.cwd(), f)))).toEqual([]);
   });
