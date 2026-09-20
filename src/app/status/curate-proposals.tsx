@@ -16,18 +16,23 @@ import type { ProposalRow } from "@/curate/proposals";
  * "완료"가 아니라 "요청했습니다"다. 실행 중 표시 + 완료 시 router.refresh()는 run-controls.tsx 관례.
  */
 
-const ACTION_LABEL: Record<ProposalRow["action"], string> = {
+const ACTION_LABEL: Record<ProposalCard["action"], string> = {
   merge: "병합", rename: "개명", split: "분리", discard: "폐기",
 };
 
 /** guard(R15) — 강등 사유의 사람이 읽는 말. split·discard 행은 guard가 null이라 이 맵을 안 거친다. */
-const GUARD_LABEL: Record<NonNullable<ProposalRow["guard"]>, string> = {
+const GUARD_LABEL: Record<NonNullable<ProposalCard["guard"]>, string> = {
   user_touched: "사용자가 손댄 개념이라 제안으로",
   cwc_pair: "CWC 개념끼리라 제안으로",
 };
 
+/** 이 카드가 실제로 쓰는 칸만(서버 → 클라 경계). `after`(jsonb 전문)·`methodId`·`createdAt`은
+ *  화면이 안 쓰는데 넘기면 그대로 HTML에 직렬화돼 나간다 — 분리 제안의 `after`는 개념 여러 벌의
+ *  본문이 될 수 있다. 좁히는 자리는 page.tsx(서버)이고 여기는 그 모양을 계약으로 적는다. */
+export type ProposalCard = Pick<ProposalRow, "revisionId" | "methodName" | "action" | "reason" | "guard">;
+
 export function CurateProposals(props: {
-  proposals: ProposalRow[];
+  proposals: ProposalCard[];
   /** 마지막 성공 회차 — 서버에서 미리 포맷해 내린다(요약 문법은 job-runs.summarizeRun 한 원천). */
   lastRun: { when: string; summary: string } | null;
 }) {
@@ -75,11 +80,14 @@ export function CurateProposals(props: {
     setMsg("러너에 요청 중…");
     try {
       const res = await fetch("/api/notes/curate-now", { method: "POST" });
+      // 실패면 본문의 error를 그대로 보여 준다 — 라우트가 NOTIFY 실패를 500 + {error}로 드러내는데
+      // (route.ts 도크) 화면이 상태 코드만 쓰면 "왜 못 보냈나"가 바로 그 자리에서 사라진다.
+      const data = await res.json().catch(() => ({}));
       // 202 = 받았다(끝났다가 아니다). 러너가 꺼져 있으면 이 신호는 사라진다 — 플래그가 없다
       // (notify.ts notifyCurate 도크). 대신 러너는 7일 주기를 스스로 재므로 문구가 그 사실을 말한다.
       setMsg(res.status === 202
         ? "러너에 큐레이션을 요청했습니다 — 끝나면 이 목록이 채워집니다(러너가 꺼져 있으면 다음 주기에 스스로 돕니다)."
-        : `요청 실패: ${res.status}`);
+        : `요청 실패: ${String(data.error ?? res.status).slice(0, 120)}`);
       router.refresh();
     } catch (e) {
       setMsg(`오류: ${e instanceof Error ? e.message : String(e)}`);

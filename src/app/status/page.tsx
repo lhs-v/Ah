@@ -192,7 +192,11 @@ export default async function StatusPage() {
           <span style={{ color: proposals.length > 0 ? "var(--accent-gold)" : "var(--ok)" }}>{proposals.length}</span>
         </h2>
         <CurateProposals
-          proposals={proposals}
+          // 화면이 쓰는 칸만 내린다(ProposalCard) — after jsonb 전문까지 넘기면 RSC 페이로드에
+          // 개념 본문이 통째로 실린다. 적용·무시는 revisionId 하나로 T6 API가 다시 읽는다.
+          proposals={proposals.map((p) => ({
+            revisionId: p.revisionId, methodName: p.methodName, action: p.action, reason: p.reason, guard: p.guard,
+          }))}
           lastRun={lastCurate == null ? null : {
             when: fmtAbs(lastCurate.startedAt),
             // 요약 문법은 job-runs 한 원천 — 클라로 내리는 것은 **결과 문자열**뿐이다(이력 행과 같은 말).

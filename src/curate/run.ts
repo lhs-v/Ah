@@ -10,6 +10,7 @@ import { eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { methods } from "@/db/schema";
 import { lastOkOf } from "@/ops/job-runs";
+import { embedModelName } from "@/embeddings/model";
 import { refreshMethodEmbedding } from "./embed";
 import { collectCandidates, type CurateCandidates } from "./candidates";
 import { buildCuratePrompt } from "./prompt";
@@ -33,6 +34,10 @@ export type CurateDeps = {
   embed: (t: string) => Promise<number[]>;
   /** 정책 공급자 1회 호출(claude -p | codex). 러너가 모델·effort·폴백을 이미 닫아 넘긴다. */
   callLlm: (prompt: string) => Promise<string>;
+  /** 종료 요청 훅(러너가 `() => stopping`을 넘긴다) — 아래 ① 전수 스윕이 종료 대기 상한(§7.6)을
+   *  먹지 않게 한다. 활성 개념이 수백이고 바뀐 것이 많은 회차면 이 루프만으로 수 분이 걸린다.
+   *  멈춰도 회차는 그대로 이어 간다(후보 0이면 곧 끝난다) — 다음 회차가 남은 개념을 잇는다. */
+  shouldStop?: () => boolean;
 };
 
 /** 후보 묶음 전체의 id 집합 — 파서가 미지 id를 드롭하는 기준(§3.2). */
@@ -61,7 +66,7 @@ function knownPaperIdsOf(c: CurateCandidates): Set<string> {
 
 export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSummary> {
   // 이 회차가 쓰는 임베딩 모델 — 회차 시작에서 **한 번** 읽어 아래 두 소비자에게 같은 값을 넘긴다.
-  const model = embedModel();
+  const model = embedModelName();
 
   // ① 임베딩 최신화 — 이웃 쌍 후보(§3.1 c)의 재료다. 전수를 훑되 실제 호출은 "없거나 해시가 다른"
   //    것만 나간다(판정은 refreshMethodEmbedding 안에 있다 — 여기서 해시를 다시 비교하면 규칙이
@@ -75,7 +80,10 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
   //    실제 Ollama 호출은 그 주기 동안 이름·설명·정의가 **바뀐** 개념 수로 수렴한다(7일 주기라
   //    한 틱의 변경분은 전체의 일부다).
   const actives = await db.select({ id: methods.id }).from(methods).where(eq(methods.status, "active"));
-  for (const m of actives) await refreshMethodEmbedding(db, m.id, { embed: deps.embed, model });
+  for (const m of actives) {
+    if (deps.shouldStop?.()) break; // 종료 요청 — 남은 개념은 다음 회차가 잇는다(drainBatch의 enrich 루프와 같은 규율)
+    await refreshMethodEmbedding(db, m.id, { embed: deps.embed, model });
+  }
 
   // ② 지난 회차 이후 — job_runs의 마지막 **ok** curate 시각. 실패 회차가 창을 닫으면 그 회차가
   //    못 본 개념이 영영 후보에서 빠진다(lastOkOf가 ok=true만 보는 이유와 같은 규율).
@@ -101,15 +109,3 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
   };
 }
 
-/**
- * 임베딩 모델 이름 — 호출부(runCurate)가 회차 시작에서 한 번 읽어 두 소비자에게 같은 값을 넘긴다(①·③).
- *
- * 둘이 갈리면 쌍 후보가 조용히 0이 된다: refreshMethodEmbedding은 "해시 **와** 모델이 둘 다 같아야"
- * 건너뛰므로 A 모델로 벡터를 쓰고, collectCandidates는 B 모델 행만 골라 읽어 아무것도 못 찾는다.
- * 리터럴을 @/embeddings/model에서 수입하지 않고 여기 적는 것은 그 모듈이 상수를 export하지 않기
- * 때문이고(ingest/steps.ts도 같은 자리에서 같은 리터럴을 쓴다), 이 파일이 Ollama 호출 함수를
- * import하면 "실 embed 호출은 러너만"이라는 방벽이 무너진다(파일 머리 도크).
- */
-function embedModel(): string {
-  return process.env.OLLAMA_EMBED_MODEL ?? "mxbai-embed-large";
-}

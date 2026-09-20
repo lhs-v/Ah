@@ -10,7 +10,7 @@ import type { PaperMeta } from "./semantic-scholar";
 import { parseBibliography } from "@/citations/parse-references";
 import { resolveAuthor } from "./authors";
 import { mergePaperPair, recordAbsorbedDuplicate } from "@/corpus/dedupe";
-import { embed as embedText } from "@/embeddings/model";
+import { embed as embedText, embedModelName } from "@/embeddings/model";
 import { upsertEmbedding } from "@/embeddings/store";
 import { rebuildEdgesForPaper } from "@/graph/edges";
 import { arxivMonthDate } from "./arxiv-date";
@@ -235,7 +235,7 @@ export function makeSteps(
       const source = (paper.abstract?.trim() || paper.fullText?.trim() || "").slice(0, 8_000);
       if (source) {
         const vec = await deps.embed(source);
-        await upsertEmbedding(db, paperId, process.env.OLLAMA_EMBED_MODEL ?? "mxbai-embed-large", vec);
+        await upsertEmbedding(db, paperId, embedModelName(), vec);
       }
       // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 reception 잡 중복 생성 방지
       await db.insert(ingestJobs).values({ paperId, step: "reception" });

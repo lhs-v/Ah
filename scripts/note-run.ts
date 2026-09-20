@@ -102,7 +102,7 @@ import {
   type NoteRunSummary,
 } from "@/ops/job-runs";
 import { embed } from "@/embeddings/model";
-import { runCurate } from "@/curate/run";
+import { runCurate, type CurateRunSummary } from "@/curate/run";
 import { notifyNoteRunner } from "@/notes/notify";
 import { runDaemonStartup } from "@/notes/daemon-startup";
 import {
@@ -517,6 +517,8 @@ async function drainCurate(db: Db): Promise<void> {
         // 노트 러너와 **같은** 정책 공급자·폴백을 탄다(§3.2) — 큐레이터만 다른 모델을 쓰면
         // /status에서 고른 공급자가 조용히 갈린다. 동기 callProvider를 계약(Promise)에 맞춰 감싼다.
         callLlm: async (prompt) => callProvider(prompt, opts),
+        // 종료 대기 상한(§7.6) — 전수 임베딩 스윕이 SIGTERM을 수 분 붙잡지 않게 한다(배치의 enrich 루프와 같은 훅).
+        shouldStop: () => stopping,
       });
       log(summary.called
         ? `큐레이션 완료 — 후보 ${summary.candidates}·병합 ${summary.merged}·개명 ${summary.renamed}`
@@ -528,8 +530,10 @@ async function drainCurate(db: Db): Promise<void> {
       // 한도는 큐레이션 탓이 아니다 — 같은 벽이라 다음 큐도 못 넘는다(§8.3). 후보 수는 예외에
       // 실려 오지 않으므로 0으로 닫는다(called는 true — 부르다 막힌 것이지 안 부른 게 아니다).
       const limit = asLimitError(e);
-      if (limit) throw await blockLimit(db, limit,
-        { candidates: 0, called: true, merged: 0, renamed: 0, proposed: 0, skipped: 0 });
+      // 공급자 칸은 blocked 회차에도 싣는다(노트·배치와 같은 규율) — 막히기 전에 어느 공급자를
+      // 몇 번 불렀는지가 빠지면 "한도가 왜 지금 났나"를 이력만 보고는 못 읽는다.
+      const tally: CurateRunSummary = { candidates: 0, called: true, merged: 0, renamed: 0, proposed: 0, skipped: 0 };
+      if (limit) throw await blockLimit(db, limit, { ...tally, ...llmCounters });
       throw e;
     }
   });

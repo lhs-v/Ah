@@ -165,3 +165,18 @@ describe("runCurate ① — 활성 개념 임베딩 전수 최신화(§3.1 이�
     expect(rows.map((r) => r.model)).toEqual([passed, passed]);
   });
 });
+
+describe("runCurate ① — 종료 요청은 스윕을 멈춘다(§7.6 종료 대기 상한)", () => {
+  it("shouldStop이 참이 된 뒤로는 더 부르지 않는다 — 남은 개념은 다음 회차가 잇는다", async () => {
+    const db = await createTestDb();
+    await db.insert(methods).values([
+      { id: mid(1), name: "KV Cache", slug: "kv-cache" },
+      { id: mid(2), name: "RoPE", slug: "rope" },
+      { id: mid(3), name: "MoE", slug: "moe" },
+    ]);
+    let seen = 0;
+    const d = { ...deps(), shouldStop: () => seen++ > 0 }; // 첫 개념만 통과시키고 그다음부터 멈춘다
+    await runCurate(db, d);
+    expect(d.embed).toHaveBeenCalledTimes(1);
+  });
+});

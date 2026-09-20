@@ -10,12 +10,12 @@
  *                  `resume`을 보내므로 여기엔 paused=false로 들어온다(그래서 resume 예외 분기가 없다).
  *   2. run_now   — /status [지금 실행]. 창 무시 + 배치 1회 = 종전 runNowRequested의 뜻 그대로라
  *                  drain_notes가 아니라 drain_all이다(사람이 누른 한 번에 큐가 다 돌아야 한다).
- *   3. paper_ready·resume·백로그 — note→suggest는 **시간 창을 보지 않는다**(D9 즉시 처리).
- *                  백로그>0이 신호 없이도 여기 오는 것이 30초 안전망의 본체다(NOTIFY 유실 복구).
  *   2b. curate   — /status [지금 큐레이션]. 호출 1회짜리 별도 큐라 노트 백로그보다 먼저 간다(사람이
  *                  누른 한 번이 30초 뒤로 밀리면 버튼이 먹통으로 읽힌다). paused는 못 넘는다 —
  *                  한도는 "지금은 아무도 못 답한다"이고 큐레이션도 LLM 호출을 쓴다(§8.3).
  *                  run_now보다 아래인 이유: run_now는 큐 전체(drain_all)라 더 넓은 요청이다.
+ *   3. paper_ready·resume·백로그 — note→suggest는 **시간 창을 보지 않는다**(D9 즉시 처리).
+ *                  백로그>0이 신호 없이도 여기 오는 것이 30초 안전망의 본체다(NOTIFY 유실 복구).
  *   4. tick ∧ 창  — enrich·verify는 예산 배치라 정책 창 안에서만(§7.5). 그 틱에 **큐레이션 주기**가
  *                  도래했으면(curateDue) 그 틱은 큐레이션이 가져가고 배치는 다음 틱이 잇는다(R5).
  *                  주기를 데몬이 직접 재는 이유: 주간 러너가 NOTIFY만 보내면 데몬이 꺼져 있던 주의
