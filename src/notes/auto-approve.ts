@@ -14,7 +14,7 @@
 // 남아 **계보 원장**이 된다 — 개념 페이지의 "계보" 블록(T9 loadConceptLineage)이 이 행의 최초
 // approved 1건에서 근거 인용을 읽고, 재상정 가드(§5d)가 rejected 행을 거절 기억으로 읽는다.
 import { and, asc, eq, sql } from "drizzle-orm";
-import { classifyInbox, methods } from "@/db/schema";
+import { classifyInbox, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { looksLikePaperName } from "@/journey/paper-name";
 import { labelFromSlug } from "./label-from-slug";
@@ -146,16 +146,31 @@ export async function autoApproveConcept(db: Db, input: AutoApproveInput): Promi
     .orderBy(asc(classifyInbox.createdAt))
     .limit(1);
   const priorFold = (priorApproved?.payload as { foldedInto?: { slug: string; name: string; score: number } } | undefined)?.foldedInto;
+  // ② 이하의 fold 대조 어휘 — 기본은 호출부가 실은 스냅숏이고, 아래에서 "사람이 뺀 개념"만 덜어낸다.
+  let vocab = input.existing;
   if (priorFold) {
     const target = await findLinkableEntity(db, conceptChannel, priorFold.slug);
-    if (target) return { kind: "folded", methodId: target.id, score: priorFold.score, ledgered: false };
+    // 재현 전에 **그 링크가 지금도 있는지** 본다(최종 리뷰 m1): 개념 페이지의 [자동 링크 빼기](§5)로
+    // 사람이 (이 논문, 접힌 개념) 행을 지웠는데도 원장만 보고 재현하면 "folded"를 돌려주며 사람이 방금
+    // 끊은 연결이 아직 있다고 말하게 된다(호출부는 그 말을 믿고 아무것도 더 하지 않아, 그 논문의 이
+    // 제안은 재실행마다 조용히 사라진다). 링크가 없으면 재현하지 않고 **그 개념을 fold 후보에서 빼고**
+    // ②·③로 내려간다 — 같은 개념으로 다시 접으면 사람이 뺀 링크를 그대로 되살리는 셈이기 때문이다.
+    if (target) {
+      const [alive] = await db
+        .select({ paperId: paperMethods.paperId })
+        .from(paperMethods)
+        .where(and(eq(paperMethods.paperId, paperId), eq(paperMethods.methodId, target.id)))
+        .limit(1);
+      if (alive) return { kind: "folded", methodId: target.id, score: priorFold.score, ledgered: false };
+      vocab = vocab.filter((c) => c.slug !== target.slug);
+    }
     // 대상이 그 사이 사라졌으면(merged 등) 원장을 재현할 수 없다 — 아래 최신 판정으로 흘려보낸다.
   }
 
   // ② 규칙 fold — dedup 게이트(토큰집합 동일·prefix·alias)가 보수적이라 일부러 놓친 표기 변형을
   //    여기서 한 번 더 접는다. 구조는 E-1의 "사람에게 후보 제시"와 같은 채점(similar-concepts)이고,
   //    달라진 것은 **사람 대신 문턱이 판단한다**는 점뿐이다(K2 — 오접기는 큐레이터가 되돌린다).
-  const top = topSimilarConcept(slug, input.existing);
+  const top = topSimilarConcept(slug, vocab);
   if (top && top.score >= AUTO_FOLD_MIN_SCORE) {
     // existing은 스냅숏이라 그 사이 병합·폐기됐을 수 있다 — active 재확인은 승인 경로와 같은 가드.
     const target = await findLinkableEntity(db, conceptChannel, top.slug);

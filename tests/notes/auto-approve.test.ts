@@ -6,7 +6,7 @@
  * 인입 루프와의 배선(재상정 가드·같은 배치 어휘 편입)은 tests/notes/ingest-note.test.ts가 맡는다.
  */
 import { describe, it, expect, beforeEach } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { papers, methods, paperMethods, classifyInbox } from "@/db/schema";
 import { AUTO_FOLD_MIN_SCORE, autoApproveConcept, loadActiveConcepts } from "@/notes/auto-approve";
@@ -132,6 +132,34 @@ describe("auto-approve", () => {
     expect(await db.select().from(classifyInbox)).toHaveLength(1); // 원장 행이 늘지 않는다
     const links = await db.select().from(paperMethods).where(eq(paperMethods.paperId, p.id));
     expect(links).toHaveLength(1); // 링크도 중복되지 않는다
+  });
+
+  // 최종 리뷰 m1 — R14 재현은 원장만 보고 "folded"를 돌려줬다. 그 사이 사람이 개념 페이지에서
+  // [자동 링크 빼기](§5)로 그 링크를 뺐으면 재현은 "아직 접혀 있다"는 거짓을 말하고(호출부는 그 말을
+  // 믿고 아무것도 더 하지 않는다), 그 논문의 이 제안은 재실행마다 조용히 사라진다. 링크가 없으면
+  // 재현을 포기하되 **그 개념으로 다시 접지도 않는다**(사람이 뺀 링크를 되살리는 셈이므로).
+  it("R14 재현은 그 링크가 살아 있을 때만 — 사람이 뺐으면 그 개념을 빼고 새로 판정한다", async () => {
+    const p = await seedPaper("P");
+    const [m] = await db.insert(methods)
+      .values({ cwcId: "m1", name: "Retrieval Augmented Generation", slug: "retrieval-augmented-generation" })
+      .returning();
+    const existing = await loadActiveConcepts(db);
+    const input = {
+      paperId: p.id, paperTitle: "P", slug: "retrieval-augmented-generation-rag",
+      reason: "같은 것의 표기 변형", quotes: ["RAG"], existing,
+    };
+    expect(await autoApproveConcept(db, input)).toEqual({ kind: "folded", methodId: m.id, score: 0.75, ledgered: true });
+    // 사람이 개념 페이지에서 자동 링크를 뺐다.
+    await db.delete(paperMethods).where(and(eq(paperMethods.paperId, p.id), eq(paperMethods.methodId, m.id)));
+
+    const again = await autoApproveConcept(db, input);
+    expect(again.kind).toBe("created"); // 접지 않고 원 제안 slug로 새로 만든다(③)
+    expect((await db.select().from(methods)).map((x) => x.slug).sort())
+      .toEqual(["retrieval-augmented-generation", "retrieval-augmented-generation-rag"]);
+    // 사람이 뺀 링크는 되살아나지 않았다 — 새 개념 쪽으로만 붙는다.
+    const links = await db.select().from(paperMethods).where(eq(paperMethods.paperId, p.id));
+    expect(links).toHaveLength(1);
+    expect(links[0].methodId).not.toBe(m.id);
   });
 
   it("③ 그 밖의 새 개념은 origin auto로 생성하고 note_auto 링크 + approved 원장", async () => {
