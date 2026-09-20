@@ -13,7 +13,7 @@ import { describe, it, expect } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import {
-  papers, methods, methodEmbeddings, methodRevisions, jobRuns, classifyInbox,
+  papers, methods, methodEmbeddings, methodRevisions, curatePairVerdicts, jobRuns, classifyInbox,
   METHOD_REVISION_ACTIONS, METHOD_REVISION_STATUSES, SECTION_KEYS,
 } from "@/db/schema";
 
@@ -256,5 +256,48 @@ describe("0049 백필", () => {
     const [after] = await db.select().from(methods).where(eq(methods.id, seed.id));
     expect(after.firstPaperId).toBeNull();
     expect(after.createdBy).toBe("cwc");
+  });
+});
+
+/**
+ * 0050(큐레이터 묶음 분리) — 쌍 "다르다" 기억(`curate_pair_verdicts`)과 카드 노출 기록
+ * (`methods.curated_at`). 둘 다 **굶김 방지**의 재료다: 판정이 남지 않으면 같은 쌍이 매주
+ * 상한을 먹고(그 뒤의 새 개념·단일이 영영 못 들어온다), 노출 기록이 없으면 "이번 주에 카드에
+ * 못 실린 새 개념"이 다음 주엔 fresh가 아니게 되어 조용히 사라진다.
+ */
+describe("큐레이터 묶음 분리(0050)", () => {
+  it("methods.curated_at은 기본 null — '아직 한 번도 카드에 안 실렸다'가 fresh의 정의다", async () => {
+    const db = await createTestDb();
+    const [m] = await db.insert(methods).values({ name: "LoRA", slug: "lora" }).returning();
+    expect(m.curatedAt).toBeNull();
+    const when = new Date("2026-09-21T00:00:00Z");
+    await db.update(methods).set({ curatedAt: when }).where(eq(methods.id, m.id));
+    const [after] = await db.select().from(methods).where(eq(methods.id, m.id));
+    expect(after.curatedAt).toEqual(when);
+  });
+
+  it("쌍 판정은 (a_id,b_id) 한 행 — 같은 쌍을 두 번 쌓지 않는다(pk)", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(methods).values({ name: "A", slug: "a" }).returning();
+    const [b] = await db.insert(methods).values({ name: "B", slug: "b" }).returning();
+    const [lo, hi] = a.id < b.id ? [a.id, b.id] : [b.id, a.id];
+    const [row] = await db.insert(curatePairVerdicts).values({
+      aId: lo, bId: hi, textHashA: "ha", textHashB: "hb", verdict: "distinct",
+    }).returning();
+    expect(row.verdict).toBe("distinct");
+    expect(row.createdAt).toBeInstanceOf(Date);
+    await expect(
+      db.insert(curatePairVerdicts).values({ aId: lo, bId: hi, textHashA: "ha2", textHashB: "hb2", verdict: "distinct" }),
+    ).rejects.toThrow();
+  });
+
+  it("개념이 사라지면 그 쌍 판정도 사라진다(cascade) — 죽은 개념의 '다르다'가 남아 있을 이유가 없다", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(methods).values({ name: "A", slug: "a" }).returning();
+    const [b] = await db.insert(methods).values({ name: "B", slug: "b" }).returning();
+    const [lo, hi] = a.id < b.id ? [a.id, b.id] : [b.id, a.id];
+    await db.insert(curatePairVerdicts).values({ aId: lo, bId: hi, textHashA: "ha", textHashB: "hb", verdict: "distinct" });
+    await db.delete(methods).where(eq(methods.id, a.id));
+    expect(await db.select().from(curatePairVerdicts)).toEqual([]);
   });
 });

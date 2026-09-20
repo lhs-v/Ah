@@ -753,6 +753,14 @@ export const methods = pgTable("methods", {
   // 병합의 도착지(mergeMethod가 채운다 — T2). status='merged' 행의 페이지는 이 slug로 redirect하고
   // (현행은 notFound), 되돌리기(§3.3)가 이 포인터를 지운다. 개념은 지워지지 않으므로 set null.
   mergedIntoId: uuid("merged_into_id").references((): AnyPgColumn => methods.id, { onDelete: "set null" }),
+  // 이 개념이 **마지막으로 큐레이터 카드에 실린** 시각(0050). null = 한 번도 안 실렸다.
+  // 후보 묶음 정의가 여기 걸려 있다(candidates.ts): fresh = `curated_at is null`(생성 시각이 아니라
+  // **노출 여부**가 새로움의 기준이다 — 구 정의는 "지난 ok 회차 이후 생성"이라, 그 주에 상한 30에
+  // 밀려 카드에 못 실린 새 개념이 다음 주에는 fresh가 아니게 되어 큐레이션에서 영영 사라졌다),
+  // single = `curated_at is not null` ∧ 링크 1편을 `curated_at` 오름차순(가장 오래 안 보인 것부터).
+  // 갱신은 **호출 성공 뒤**에만 한다(runCurate) — 부르지도 못한 회차가 노출을 기록하면 같은 굶김이
+  // 다른 이름으로 돌아온다.
+  curatedAt: timestamp("curated_at"),
 });
 
 export const paperMethods = pgTable("paper_methods", {
@@ -819,6 +827,30 @@ export const methodRevisions = pgTable("method_revisions", {
   // /status 제안 카드(status='proposed' 전량 · 최신순) — listProposals(T6)의 유일한 조회.
   index("method_revisions_status_created_idx").on(t.status, t.createdAt),
 ]);
+
+// 쌍 판정 기억(0050) — "이 둘은 다른 개념이다"를 원장에 남긴다. 없으면 이웃 쌍은 **매주 재상정**된다:
+// 병합이 아니라는 답은 method_revisions에 아무 행도 남기지 않으므로(원장은 변경만 적는다) 다음 회차의
+// collectCandidates가 같은 쌍을 같은 유사도로 다시 뽑고, 쌍이 묶음 상한을 채우면 새 개념·단일이
+// 영영 못 들어온다(09-20 첫 회차 실측: 이웃 쌍 4건이 넷 다 "다른 개념"으로 판정됐고 흔적이 남지 않았다).
+//
+// 해시 두 개를 함께 두는 것이 이 표의 핵심이다: 판정은 **그때 그 두 텍스트**에 대한 것이지 두 id에
+// 대한 영구 선고가 아니다. 개념의 이름·정의가 바뀌면(= method_embeddings.text_hash가 바뀌면) 판정의
+// 근거가 사라지므로 그 쌍은 다시 후보가 된다 — text_hash를 재임베딩 게이트로 쓰는 것과 같은 좌표다.
+//
+// verdict는 지금 "distinct" 하나뿐이다. 값 하나짜리 어휘를 두는 이유는 병합을 여기 적지 않기
+// 때문이다 — 병합은 method_revisions가 되돌릴 수 있는 형태로 이미 적고, 합쳐진 개념은 status로
+// 후보에서 빠진다. 이 표가 답하는 질문은 "아무 일도 일어나지 않은 쌍을 다시 물을 것인가" 하나다.
+export const curatePairVerdicts = pgTable("curate_pair_verdicts", {
+  // 방향 정규화는 **id 문자열 순서**다(a_id < b_id). 후보 쪽 표기 순서(slug)와 일부러 다르다:
+  // slug는 개명으로 바뀌고 그러면 같은 쌍이 두 행으로 갈린다. id는 불변이라 pk의 좌표로 옳다.
+  aId: uuid("a_id").notNull().references((): AnyPgColumn => methods.id, { onDelete: "cascade" }),
+  bId: uuid("b_id").notNull().references((): AnyPgColumn => methods.id, { onDelete: "cascade" }),
+  // 판정 시점의 method_embeddings.text_hash(각각 a_id·b_id의 것). 둘 다 그대로여야 판정이 유효하다.
+  textHashA: text("text_hash_a").notNull(),
+  textHashB: text("text_hash_b").notNull(),
+  verdict: text("verdict", { enum: ["distinct"] }).notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.aId, t.bId] })]);
 
 // ── 벤치마크·데이터셋 — 개념(methods)·분야(tasks)와 나란한 세 번째 엔티티(2026-08-12 설계 §3) ──
 // 별도 kind로 세우는 이유: 개념 카탈로그에 벤치마크를 넣으면 카탈로그 오염 문제 자체가 사라지지
