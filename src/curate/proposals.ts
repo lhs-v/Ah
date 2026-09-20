@@ -28,7 +28,7 @@
  * 새 개념 slug는 **지역 함수**다 — 이 리포의 slugify는 모듈마다 자기 규칙의 지역 함수고(harvest-cwc.ts:124 도크,
  * wiki/slug.ts 머리주석이 재사용을 금한다), 충돌 사다리(base → base-2 → base-3)는 institutions/slug.ts 동형이다.
  */
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { methodRevisions, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { isUuid } from "@/app/api/authors/[id]/author-identity";
@@ -61,6 +61,18 @@ function readGuard(evidence: unknown): ProposalGuard | null {
   return PROPOSAL_GUARDS.includes(g as ProposalGuard) ? (g as ProposalGuard) : null;
 }
 
+/** 원장 merge 행의 `after.to`(R8 정본 키) — 없거나 문자열이 아니면 null. `after.mergedIntoId`는 금지 키라 보지 않는다. */
+const readAfterTo = (after: unknown): string | null => {
+  const to = (after as { to?: unknown } | null)?.to;
+  return typeof to === "string" && to !== "" ? to : null;
+};
+
+/**
+ * /status 제안 카드의 유일한 조회. **묵은 제안은 싣지 않는다**: 대상 개념이 그 사이 병합·폐기됐거나
+ * (merge 제안이면) 흡수처 개념이 병합·폐기됐으면 [적용]은 어차피 409로 떨어지고 [무시]밖에 할 수 없다 —
+ * 누를 수 없는 카드를 세우면 사람이 매 회차 같은 쓰레기를 치워야 한다. 큐레이터가 다음 회차에 최신 판단으로
+ * 다시 낸다(T5 `already_proposed`는 status='proposed' 행만 보므로 이 여과가 재적립을 막지도 않는다).
+ */
 export async function listProposals(db: Db): Promise<ProposalRow[]> {
   const rows = await db
     .select({
@@ -70,18 +82,42 @@ export async function listProposals(db: Db): Promise<ProposalRow[]> {
     })
     .from(methodRevisions)
     .innerJoin(methods, eq(methods.id, methodRevisions.methodId))
-    .where(eq(methodRevisions.status, "proposed"))
+    .where(and(eq(methodRevisions.status, "proposed"), eq(methods.status, "active")))
     .orderBy(desc(methodRevisions.createdAt));
+
+  // merge 제안의 흡수처(after.to)도 살아 있어야 한다. jsonb를 SQL에서 `::uuid`로 캐스팅해 조인하지 않는
+  // 이유는 원장 독해 규율이다(R8 — T6은 jsonb를 방어적으로 읽는다): 옛 초안이 남긴 uuid 아닌 `to` 한 개가
+  // 질의 전체를 터뜨려 /status가 통째로 죽는다. 두 번째 조회 한 번으로 상태를 받아 JS에서 거른다.
+  const toIds = Array.from(new Set(
+    rows.filter((r) => r.action === "merge")
+      .map((r) => readAfterTo(r.after))
+      .filter((v): v is string => v != null && isUuid(v)),
+  ));
+  const aliveTo = new Set(
+    toIds.length === 0 ? [] : (await db.select({ id: methods.id }).from(methods)
+      .where(and(inArray(methods.id, toIds), eq(methods.status, "active")))).map((m) => m.id),
+  );
+  const targetAlive = (r: (typeof rows)[number]): boolean => {
+    if (r.action !== "merge") return true;
+    const to = readAfterTo(r.after);
+    return to != null && aliveTo.has(to);
+  };
+
   // 'revert'는 proposed로 적립되지 않는다(되돌리기는 즉시 applied) — 어휘를 좁히는 캐스트 한 줄로 끝낸다.
   // evidence는 ProposalRow에 그대로 싣지 않는다: 화면이 쓰는 것은 guard 한 칸이고, 나머지(paperIds…)는 카드의 몫이 아니다.
-  return rows.map(({ evidence, ...r }) => ({
+  return rows.filter(targetAlive).map(({ evidence, ...r }) => ({
     ...r, action: r.action as ProposalAction, guard: readGuard(evidence),
   }));
 }
 
-/** 제안 행 하나를 잠그고 상태를 확인한다 — 적용·무시가 같은 술어를 쓴다(화면과 서버가 같은 말을 한다). */
+/**
+ * 제안 행 하나를 잠그고 상태를 확인한다 — 적용·무시가 같은 술어를 쓴다(화면과 서버가 같은 말을 한다).
+ * `for("update")`가 술어의 절반이다: 카드의 [적용]을 두 번 누르면 두 트랜잭션이 같은 행을 읽는데, 잠그지
+ * 않으면 둘 다 'proposed'를 보고 둘 다 적용한다(분리는 자식 개념이 두 벌 생기고 병합은 두 번째가 mergeMethod의
+ * "from 이미 병합됨"으로 떨어진다). 잠그면 둘째는 첫째의 커밋을 기다렸다가 'applied'를 읽고 409로 착지한다.
+ */
 async function loadProposal(tx: Db, revisionId: string) {
-  const [row] = await tx.select().from(methodRevisions).where(eq(methodRevisions.id, revisionId)).limit(1);
+  const [row] = await tx.select().from(methodRevisions).where(eq(methodRevisions.id, revisionId)).limit(1).for("update");
   return row ?? null;
 }
 
@@ -128,8 +164,8 @@ export async function applyProposal(db: Db, revisionId: string): Promise<Proposa
     if (!target) return { ok: false, status: 404, error: PROPOSAL_NOT_FOUND }; // cascade라 정상 경로엔 없다
 
     if (row.action === "merge") {
-      const to = (row.after as { to?: unknown } | null)?.to;
-      if (typeof to !== "string" || to === row.methodId) {
+      const to = readAfterTo(row.after);
+      if (to == null || to === row.methodId) {
         return { ok: false, status: 409, error: MERGE_TARGET_INVALID };
       }
       // collectMergeEvidence(T5)는 null을 내지 않는다 — 대상이 쓸 수 있는 개념인지는 여기서 먼저 가른다(D-T6-10).
@@ -180,7 +216,10 @@ export async function applyProposal(db: Db, revisionId: string): Promise<Proposa
           createdBy: "user", createdReason: `분리 제안 적용 #${row.id}`,
           // firstPaperId는 null — paperIds의 순서는 LLM이 준 순서라 "처음 나온 논문"이 아니다(없던 인과 금지).
         }).returning({ id: methods.id });
-        if (!created) return { ok: false, status: 409, error: EMPTY_SPLIT_ERROR };
+        // 도달 불가 — insert…returning이 0행을 낼 수 없다. `ok:false`로 돌아가면 호출자는 409를 받는데
+        // 트랜잭션은 커밋돼 앞 조각의 자식 개념·링크 이동이 남는다("거절했다고 말하면서 반쯤 쪼갠" 상태).
+        // throw만이 그 쓰기를 물린다.
+        if (!created) throw new Error("분리 자식 개념 insert가 0행을 돌려줬다");
 
         for (const paperId of part.paperIds) {
           // update 이동 — source·quotes가 따라온다. 원 개념에 그 링크가 없으면 0행(건너뜀).

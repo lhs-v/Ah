@@ -69,7 +69,9 @@ export async function revertMethodRevision(db: Db, revisionId: string): Promise<
   if (!isUuid(revisionId)) return { ok: false, status: 404, error: REVISION_NOT_FOUND };
 
   return db.transaction(async (tx): Promise<RevertMethodResult> => {
-    const [row] = await tx.select().from(methodRevisions).where(eq(methodRevisions.id, revisionId)).limit(1);
+    // `for("update")` — 같은 행에 대한 두 번째 요청(버튼 더블클릭)은 첫 트랜잭션이 끝날 때까지 기다렸다가
+    // 갱신된 status('reverted')를 읽고 409로 떨어진다. 잠그지 않으면 둘 다 'applied'를 보고 둘 다 되감는다.
+    const [row] = await tx.select().from(methodRevisions).where(eq(methodRevisions.id, revisionId)).limit(1).for("update");
     if (!row) return { ok: false, status: 404, error: REVISION_NOT_FOUND };
     if (row.action === "revert") return { ok: false, status: 409, error: REVERT_OF_REVERT_ERROR };
     if (row.status !== "applied") return { ok: false, status: 409, error: NOT_APPLIED_ERROR };
@@ -97,7 +99,13 @@ export async function revertMethodRevision(db: Db, revisionId: string): Promise<
       const toId = from?.mergedIntoId ?? afterTo(row.after);
       if (!from || toId == null) return { ok: false, status: 409, error: RESTORE_MISSING };
       const [to] = await tx.select().from(methods).where(eq(methods.id, toId)).limit(1);
-      if (!to) return { ok: false, status: 409, error: RESTORE_MISSING };
+      // **연쇄 병합·폐기 뒤의 빈 부활 방지**(코디네이터 M): to가 그 사이 다시 다른 개념으로 병합됐거나
+      // 폐기됐으면 evidence가 가리키는 링크·절·별칭은 이미 to에 없다 — 되감아도 아무것도 돌아오지 않고
+      // 원장만 reverted로 갈린다(A→B 적립 후 B→C 병합 → A 되돌리기). 스택 규율은 `methodId` 그룹 안만
+      // 보므로 B의 최신 행이 A의 원장을 막지 못한다 — 그 구멍을 여기서 닫는다. 먼저 B→C를 되돌려야 한다.
+      if (!to || to.status === "merged" || to.status === "discarded") {
+        return { ok: false, status: 409, error: RESTORE_MISSING };
+      }
 
       const ev = (row.evidence ?? {}) as MergeEvidence;
 
@@ -165,7 +173,9 @@ export async function revertMethodRevision(db: Db, revisionId: string): Promise<
       before: row.after, after: row.before, reason: `사용자 되돌리기 #${row.id}`,
       evidence: row.evidence, // revertedBy는 넘기지 않는다 → null
     }).returning({ id: methodRevisions.id });
-    if (!revertRow) return { ok: false, status: 409, error: RESTORE_MISSING };
+    // 도달 불가 — 여기까지 왔으면 위의 복원 쓰기가 이미 일어났다. `ok:false`로 돌아가면 호출자는 409를 받는데
+    // 트랜잭션은 커밋돼 "거절했다고 말하면서 반쯤 되돌린" 상태가 남는다. throw만이 그 쓰기를 물린다.
+    if (!revertRow) throw new Error("revert 원장 행 적립이 0행을 돌려줬다");
     await tx.update(methodRevisions)
       .set({ status: "reverted", revertedBy: revertRow.id })
       .where(eq(methodRevisions.id, row.id));

@@ -175,7 +175,7 @@ describe("revertMethodRevision — rename 왕복", () => {
   });
 });
 
-describe("revertMethodRevision — 거절 4종(무쓰기)", () => {
+describe("revertMethodRevision — 거절 5종(무쓰기)", () => {
   it("없는 행·uuid 형식 밖은 404", async () => {
     const db = await createTestDb();
     expect(await revertMethodRevision(db, "00000000-0000-0000-0000-000000000000"))
@@ -211,6 +211,25 @@ describe("revertMethodRevision — 거절 4종(무쓰기)", () => {
     expect((await methodRow(db, from.id)).status).toBe("merged"); // 무쓰기
     expect(await linksOf(db, to.id)).toHaveLength(2);
     expect(await db.select().from(methodRevisions)).toHaveLength(2); // revert 행이 생기지 않았다
+  });
+
+  it("연쇄 병합 — to가 다시 다른 개념으로 병합됐으면 409(빈 부활 방지) · 폐기된 to도 409 — 무쓰기", async () => {
+    const db = await createTestDb();
+    const { from, to, p1, p2, rev } = await seedMergedPair(db);
+    // A→B는 적립됐고, 그 뒤 사람이 B를 C로 다시 병합했다. B의 최신 행은 methodId=B라 A의 스택 검사에 걸리지 않는다 —
+    // 그대로 되감으면 evidence가 가리키는 링크·절·별칭이 이미 C로 가 있어 A는 **빈 껍데기로 부활**한다.
+    const [c] = await db.insert(methods).values({ slug: "c", name: "C" }).returning();
+    await db.update(methods).set({ status: "merged", mergedIntoId: c.id }).where(eq(methods.id, to.id));
+
+    expect(await revertMethodRevision(db, rev.id)).toEqual({ ok: false, status: 409, error: RESTORE_MISSING });
+    expect((await methodRow(db, from.id)).status).toBe("merged"); // 무쓰기
+    expect((await linksOf(db, to.id)).map((l) => l.paperId).sort()).toEqual([p1.id, p2.id].sort());
+    expect(await db.select().from(methodRevisions)).toHaveLength(1); // revert 행이 생기지 않았다
+
+    // 폐기된 to도 같다 — 되돌려 받을 곳이 카탈로그에서 내려갔다.
+    await db.update(methods).set({ status: "discarded", mergedIntoId: null }).where(eq(methods.id, to.id));
+    expect(await revertMethodRevision(db, rev.id)).toEqual({ ok: false, status: 409, error: RESTORE_MISSING });
+    expect((await methodRow(db, from.id)).status).toBe("merged");
   });
 
   it("split·discard applied 행은 409 — 되돌리기는 병합·개명만(스펙 §3.3)", async () => {

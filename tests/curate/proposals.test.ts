@@ -71,9 +71,10 @@ describe("listProposals", () => {
   it("evidence.guard가 어휘 밖이거나 evidence가 배열·문자열이면 guard는 null(카드가 엉뚱한 문구를 쓰지 않는다)", async () => {
     const db = await createTestDb();
     const a = await seedMethod(db, "attention", "Attention");
+    const b = await seedMethod(db, "rope", "RoPE"); // merge 제안의 흡수처 — 살아 있어야 카드에 선다
     await db.insert(methodRevisions).values([
       { methodId: a.id, action: "merge", status: "proposed", actor: "llm",
-        after: {}, evidence: { guard: "cwc_pair" }, reason: "CWC 쌍 — 강등", createdAt: at(12) },
+        after: { to: b.id }, evidence: { guard: "cwc_pair" }, reason: "CWC 쌍 — 강등", createdAt: at(12) },
       { methodId: a.id, action: "rename", status: "proposed", actor: "llm",
         after: { name: "N", aliases: [] }, evidence: { guard: "무언가" }, reason: "r", createdAt: at(11) },
       { methodId: a.id, action: "rename", status: "proposed", actor: "llm",
@@ -81,6 +82,41 @@ describe("listProposals", () => {
     ]);
 
     expect((await listProposals(db)).map((r) => r.guard)).toEqual(["cwc_pair", null, null]);
+  });
+});
+
+describe("listProposals — 묵은 제안은 싣지 않는다", () => {
+  it("대상 개념이 merged·discarded면 빠진다 · merge 제안은 흡수처(after.to)가 죽어도·없어도 빠진다", async () => {
+    const db = await createTestDb();
+    const live = await seedMethod(db, "live", "Live");
+    const dead = await seedMethod(db, "dead", "Dead");
+    const gone = await seedMethod(db, "gone", "Gone");
+    const deadTo = await seedMethod(db, "dead-to", "DeadTo");
+    await db.update(methods).set({ status: "merged", mergedIntoId: live.id }).where(eq(methods.id, dead.id));
+    await db.update(methods).set({ status: "discarded" }).where(eq(methods.id, gone.id));
+    await db.update(methods).set({ status: "discarded" }).where(eq(methods.id, deadTo.id));
+
+    const [alive] = await db.insert(methodRevisions).values({
+      methodId: live.id, action: "split", status: "proposed", actor: "llm",
+      after: { into: [{ name: "X", paperIds: [] }] }, reason: "살아 있는 카드", createdAt: at(14),
+    }).returning();
+    await db.insert(methodRevisions).values([
+      // 대상 개념이 이미 병합·폐기된 제안 — [적용]을 눌러도 할 일이 없다.
+      { methodId: dead.id, action: "split", status: "proposed", actor: "llm", reason: "대상이 merged", createdAt: at(13) },
+      { methodId: gone.id, action: "discard", status: "proposed", actor: "llm", reason: "대상이 discarded", createdAt: at(12) },
+      // merge 제안인데 흡수처가 폐기됐다·실재하지 않는다·키가 아예 없다 — 적용은 409 MERGE_TARGET_INVALID다.
+      { methodId: live.id, action: "merge", status: "proposed", actor: "llm",
+        after: { to: deadTo.id, toName: "DeadTo" }, reason: "흡수처 discarded", createdAt: at(11) },
+      { methodId: live.id, action: "merge", status: "proposed", actor: "llm",
+        after: { to: "00000000-0000-0000-0000-000000000000" }, reason: "흡수처 없음", createdAt: at(10) },
+      { methodId: live.id, action: "merge", status: "proposed", actor: "llm",
+        after: {}, reason: "to 키 없음", createdAt: at(9) },
+      // uuid가 아닌 to 한 개가 섞여도 질의가 터지지 않는다(jsonb 방어적 독해 — SQL 캐스팅을 쓰지 않는 이유).
+      { methodId: live.id, action: "merge", status: "proposed", actor: "llm",
+        after: { to: "예전 초안이 남긴 이름" }, reason: "to가 uuid가 아니다", createdAt: at(8) },
+    ]);
+
+    expect((await listProposals(db)).map((r) => r.revisionId)).toEqual([alive.id]);
   });
 });
 

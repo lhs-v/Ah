@@ -801,7 +801,7 @@ export const methodRevisions = pgTable("method_revisions", {
   // llm=큐레이터 · user=사람(제안 적용·되돌리기). 안전장치(§3.2 userTouched)가 이 값을 읽는다 —
   // 사람이 만진 개념은 자동 적용 대상에서 제안으로 강등된다.
   actor: text("actor", { enum: ["llm", "user"] }).notNull(),
-  // 동작 전/후 스냅숏(형상은 동작마다 다르다 — merge는 {status,aliases}·rename은 {name,aliases}).
+  // 동작 전/후 스냅숏(형상은 동작마다 다르다 — R8 정본: merge는 before {fromName,fromSlug,toName}·after {to,toName}, rename은 {name,aliases}).
   // 타입을 좁히지 않는 것이 의도다: 다섯 동작의 합집합을 타입으로 세우면 소비처가 전부 분기해야 하고,
   // 실제 독자(T6 되돌리기·T9 타임라인)는 자기 action에서만 읽는다.
   before: jsonb("before"),
