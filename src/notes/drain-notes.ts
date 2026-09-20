@@ -30,6 +30,7 @@ import type { RunOpts } from "@/notes/run-opts";
 import type { SuggestInput } from "@/notes/suggest-input";
 import type { IngestSuggestionsResult } from "@/notes/ingest-note";
 import type { NoteTarget } from "@/notes/select-targets";
+import type { CurateRunSummary } from "@/curate/run";
 
 /** 루프가 논문 한 편에 대해 아는 것 — 러너가 papers 행에서 좁혀 준다. */
 export type DrainPaper = { id: string; title: string | null; pages: string[] | null; fullText: string | null };
@@ -80,21 +81,24 @@ export type DrainDeps = {
  * `{error}`가 되어 /status가 "오류: …"로 그린다(summarizeRun). 같은 blocked인데 화면에서 고장처럼
  * 읽히고, 무엇보다 **막히기 전까지 몇 편을 끝냈는지**가 이력에서 사라진다.
  *
- * 세 입구(데몬 drainNotes·데몬 drainBatch·--once)가 전부 이 한 함수를 부른다 — 경로가 셋이라고
+ * 네 입구(데몬 drainNotes·drainBatch·drainCurate·--once)가 전부 이 한 함수를 부른다 — 경로가 넷이라고
  * 사람이 읽는 말이 갈리면 안 된다.
  */
+/** blocked 회차가 싣는 집계 — 한도를 만난 큐가 **그때까지 쌓은 숫자들**이다. 큐마다 shape가 다르고
+ *  (논문·배치 = NoteRunSummary · 큐레이션 = CurateRunSummary) 어느 쪽이든 job_runs.summary jsonb에
+ *  그대로 실린다. 합치지 않는 이유는 요약 도크(job-runs.ts)와 같다 — 단위가 다른 숫자는 갈라 둔다. */
+export type BlockableTally = NoteRunSummary | CurateRunSummary;
+
 export async function blockOnLimit(
-  db: Db, limit: LimitError, tally: NoteRunSummary, log: (msg: string) => void,
+  db: Db, limit: LimitError, tally: BlockableTally, log: (msg: string) => void,
 ): Promise<BlockedSignal> {
   const reason = `limit:${limit.provider}`;
   await pausePolicy(db, reason, limit.resetAt);
   log(`한도 감지 — 정책 일시정지(${reason}`
     + `${limit.resetAt ? ` · 재설정 예정 ${limit.resetAt.toISOString()}` : " · 재설정 미상"})`
     + ` · 남은 대상 중단 · /status [재개]로 이어간다`);
-  return new BlockedSignal(
-    { ...tally, blockedReason: reason, resetAt: limit.resetAt?.toISOString() ?? null } satisfies NoteRunSummary & BlockedRunSummary,
-    `한도로 일시정지 — ${reason}`,
-  );
+  const blocked: BlockedRunSummary = { blockedReason: reason, resetAt: limit.resetAt?.toISOString() ?? null };
+  return new BlockedSignal({ ...tally, ...blocked }, `한도로 일시정지 — ${reason}`);
 }
 
 /**
