@@ -1,0 +1,134 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import type { ProposalRow } from "@/curate/proposals";
+
+/**
+ * /status "큐레이터 제안" 덱(개념 층 §3.2·§5) — 병합·개명은 보통 **자동**이라 여기 안 뜬다(원장으로
+ * 되돌릴 수 있다). 분리·폐기는 손실이 커서 항상 사람이 누른다(K3). 다만 병합·개명도 안전장치
+ * (`userTouched`·CWC끼리)에 걸리면 자동 적용 대신 여기로 **강등**된다(R1) — 그 행은 `guard`가
+ * 채워져 있고, 카드는 "왜 자동이 아니었나"를 그 값으로 말한다(R15 — evidence.guard가 사람이
+ * 읽는 자리까지 닿는 마지막 구간). 행의 [적용]/[무시]는 T6 API 한 곳
+ * (POST /api/concepts/proposals/[revisionId])으로 가고, 이 파일은 표시·버튼만 안다.
+ *
+ * [지금 큐레이션]은 러너에게 신호 한 줄을 보낼 뿐이다(웹은 LLM을 안 부른다 — §7.8). 그래서 문구가
+ * "완료"가 아니라 "요청했습니다"다. 실행 중 표시 + 완료 시 router.refresh()는 run-controls.tsx 관례.
+ */
+
+const ACTION_LABEL: Record<ProposalRow["action"], string> = {
+  merge: "병합", rename: "개명", split: "분리", discard: "폐기",
+};
+
+/** guard(R15) — 강등 사유의 사람이 읽는 말. split·discard 행은 guard가 null이라 이 맵을 안 거친다. */
+const GUARD_LABEL: Record<NonNullable<ProposalRow["guard"]>, string> = {
+  user_touched: "사용자가 손댄 개념이라 제안으로",
+  cwc_pair: "CWC 개념끼리라 제안으로",
+};
+
+export function CurateProposals(props: {
+  proposals: ProposalRow[];
+  /** 마지막 성공 회차 — 서버에서 미리 포맷해 내린다(요약 문법은 job-runs.summarizeRun 한 원천). */
+  lastRun: { when: string; summary: string } | null;
+}) {
+  const { proposals, lastRun } = props;
+  const router = useRouter();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const btn = (active: boolean): React.CSSProperties => ({
+    fontSize: 12,
+    padding: "0.3rem 0.7rem",
+    borderRadius: 6,
+    border: "1px solid var(--border)",
+    background: active ? "#1e2a52" : "var(--surface)",
+    color: active ? "var(--accent-teal)" : "var(--text)",
+    cursor: busy ? "default" : "pointer",
+    opacity: busy && !active ? 0.5 : 1,
+  });
+
+  async function decide(revisionId: string, verb: "apply" | "dismiss") {
+    if (busy) return;
+    setBusy(revisionId);
+    setMsg(verb === "apply" ? "적용 중…" : "무시 중…");
+    try {
+      const res = await fetch(`/api/concepts/proposals/${revisionId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(verb === "apply" ? { apply: true } : { dismiss: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setMsg(res.ok
+        ? verb === "apply" ? "적용했습니다." : "무시했습니다."
+        : `실패: ${String(data.error ?? res.status).slice(0, 120)}`);
+      router.refresh();
+    } catch (e) {
+      setMsg(`오류: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function curateNow() {
+    if (busy) return;
+    setBusy("curate-now");
+    setMsg("러너에 요청 중…");
+    try {
+      const res = await fetch("/api/notes/curate-now", { method: "POST" });
+      // 202 = 받았다(끝났다가 아니다). 러너가 꺼져 있으면 이 신호는 사라진다 — 플래그가 없다
+      // (notify.ts notifyCurate 도크). 대신 러너는 7일 주기를 스스로 재므로 문구가 그 사실을 말한다.
+      setMsg(res.status === 202
+        ? "러너에 큐레이션을 요청했습니다 — 끝나면 이 목록이 채워집니다(러너가 꺼져 있으면 다음 주기에 스스로 돕니다)."
+        : `요청 실패: ${res.status}`);
+      router.refresh();
+    } catch (e) {
+      setMsg(`오류: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <button onClick={curateNow} disabled={busy != null} style={{ ...btn(busy === "curate-now"), fontWeight: 600 }}>
+          지금 큐레이션
+        </button>
+        {lastRun && (
+          <span style={{ fontSize: 11, color: "var(--muted)" }}>
+            마지막 {lastRun.when} · {lastRun.summary}
+          </span>
+        )}
+      </div>
+      {proposals.length === 0 ? (
+        <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>
+          제안 없음 — 병합·개명은 사람 손을 안 거치고 자동으로 적용됩니다(개념 페이지 &quot;변경 이력&quot;에서 되돌리기).
+        </p>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {proposals.map((p) => (
+            <div key={p.revisionId} style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.6rem 0.8rem", display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
+              <span style={{ flex: "0 0 auto", fontSize: 13, color: "var(--text)" }}>{p.methodName}</span>
+              <span style={{ flex: "0 0 auto", fontSize: 12, color: "var(--accent-gold)" }}>{ACTION_LABEL[p.action]}</span>
+              <span style={{ flex: "1 1 auto", minWidth: 0, fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={p.reason ?? ""}>
+                {p.reason ?? ""}
+              </span>
+              {p.guard && (
+                // R15 — 병합·개명이 자동을 못 탄 이유(evidence.guard)를 말로. split·discard는 guard가
+                // null이라 이 자리가 안 뜬다(애초에 자동 후보가 아니었으니 "왜 강등됐나"를 말할 게 없다).
+                <span style={{ flex: "0 0 auto", fontSize: 11, color: "var(--muted)", fontStyle: "italic" }}>
+                  {GUARD_LABEL[p.guard]}
+                </span>
+              )}
+              <span style={{ flex: "0 0 auto", display: "flex", gap: 6 }}>
+                <button onClick={() => decide(p.revisionId, "apply")} disabled={busy != null} style={btn(busy === p.revisionId)}>적용</button>
+                <button onClick={() => decide(p.revisionId, "dismiss")} disabled={busy != null} style={btn(false)}>무시</button>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {msg && <div style={{ fontSize: 12, color: busy ? "var(--accent-gold)" : "var(--muted)" }}>{msg}</div>}
+    </div>
+  );
+}

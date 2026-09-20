@@ -1,0 +1,70 @@
+/**
+ * /status "큐레이터 제안" 덱(개념 층 §3.2·§5) 정적 렌더 — useRouter를 쓰므로 AppRouterContext
+ * 스텁(author-refresh-button-render와 같은 기법). fetch는 안 불린다(렌더만).
+ *   ① 행마다 개념·동작·이유 ② [적용]·[무시] 두 버튼 ③ 0건이어도 버튼 블록은 남는다
+ *   ④ [지금 큐레이션] 문구는 "요청"이지 "완료"가 아니다(웹은 LLM을 안 부른다 — §7.8).
+ *   ⑤ guard(R15) — 강등된 merge·rename 제안은 "왜 자동이 아니었나"를 말로 적는다: user_touched →
+ *      "사용자가 손댄 개념이라 제안으로" / cwc_pair → "CWC 개념끼리라 제안으로". split·discard는
+ *      애초에 자동 후보가 아니라 guard가 없다(null) — 문구를 안 붙인다.
+ */
+import { describe, it, expect } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { CurateProposals } from "@/app/status/curate-proposals";
+import type { ProposalRow } from "@/curate/proposals";
+
+const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
+const row = (
+  n: number, action: ProposalRow["action"], name: string, reason: string,
+  guard: ProposalRow["guard"] = null,
+): ProposalRow => ({
+  revisionId: `${n.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`,
+  methodId: `${n.toString(16).padStart(8, "0")}-0000-4000-8000-000000000001`,
+  methodName: name, action, reason, after: {}, guard, createdAt: new Date("2026-09-20T00:00:00Z"),
+});
+const render = (proposals: ProposalRow[], lastRun: { when: string; summary: string } | null = null) =>
+  renderToStaticMarkup(
+    <AppRouterContext.Provider value={routerStub}>
+      <CurateProposals proposals={proposals} lastRun={lastRun} />
+    </AppRouterContext.Provider>,
+  );
+
+describe("CurateProposals", () => {
+  it("행마다 개념·동작·이유와 [적용]·[무시]", () => {
+    const html = render([row(1, "split", "Attention", "두 뜻이 섞였다"), row(2, "discard", "Foo Bar", "논문 0편")]);
+    expect(html).toContain("Attention");
+    expect(html).toContain("분리");
+    expect(html).toContain("두 뜻이 섞였다");
+    expect(html).toContain("Foo Bar");
+    expect(html).toContain("폐기");
+    expect(html.match(/>적용</g) ?? []).toHaveLength(2);
+    expect(html.match(/>무시</g) ?? []).toHaveLength(2);
+  });
+
+  it("0건이면 '제안 없음'을 명시한다 — '기능 없음'과 구분(처리 실패 블록 관례)", () => {
+    const html = render([]);
+    expect(html).toContain("제안 없음");
+    expect(html).not.toContain(">적용<");
+  });
+
+  it("[지금 큐레이션]은 항상 있고, 마지막 회차 요약이 있으면 함께 보인다", () => {
+    const html = render([], { when: "2026-09-19 09:00", summary: "큐레이션 후보 3 · 병합 1" });
+    expect(html).toContain("지금 큐레이션");
+    expect(html).toContain("2026-09-19 09:00");
+    expect(html).toContain("큐레이션 후보 3 · 병합 1");
+  });
+
+  it("guard가 있으면 강등 사유를 말로 적는다(R15) — 강등된 merge·rename만 guard를 갖는다", () => {
+    const html = render([
+      row(1, "merge", "KV Cache", "이웃 쌍 sim 0.91", "user_touched"),
+      row(2, "rename", "MoE", "별칭 정리", "cwc_pair"),
+    ]);
+    expect(html).toContain("사용자가 손댄 개념이라 제안으로");
+    expect(html).toContain("CWC 개념끼리라 제안으로");
+  });
+
+  it("guard가 없으면(split·discard) 강등 문구를 안 붙인다", () => {
+    const html = render([row(3, "split", "Attention", "두 뜻이 섞였다")]);
+    expect(html).not.toContain("제안으로");
+  });
+});
