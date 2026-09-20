@@ -7,11 +7,13 @@
  * 확인). T4 후보 선별의 (a)갈래("지난 큐레이션 이후 생긴 개념")가 이 컬럼 하나에 걸려 있어, 이 컬럼이
  * 빠지면 큐레이터는 영영 새 개념을 못 본다.
  */
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it, expect } from "vitest";
-import { eq } from "drizzle-orm";
-import { createTestDb } from "../helpers/db";
+import { eq, sql } from "drizzle-orm";
+import { createTestDb, type TestDb } from "../helpers/db";
 import {
-  papers, methods, methodEmbeddings, methodRevisions, jobRuns,
+  papers, methods, methodEmbeddings, methodRevisions, jobRuns, classifyInbox,
   METHOD_REVISION_ACTIONS, METHOD_REVISION_STATUSES,
 } from "@/db/schema";
 
@@ -126,5 +128,80 @@ describe("method_embeddings·method_revisions(0049)", () => {
     const db = await createTestDb();
     const [run] = await db.insert(jobRuns).values({ job: "curate", ok: true, summary: { merged: 2 } }).returning();
     expect(run.job).toBe("curate");
+  });
+});
+
+/**
+ * 백필은 **마이그레이션 안에서만** 도는 문장이라 createTestDb(빈 DB) 경로에서는 아무 일도 하지 않는다.
+ * 그래서 시드를 심은 뒤 그 문장들만 다시 돌려 계약을 확인한다 — 문장을 테스트에 **복사하지 않고**
+ * 파일에서 마커로 뽑는 것이 핵심이다(복사하면 SQL을 고쳐도 테스트는 옛 문장을 계속 통과시킨다).
+ */
+const BACKFILL_MARK = "backfill(0049)";
+
+async function runBackfill(db: TestDb): Promise<void> {
+  const file = fs.readFileSync(path.join(process.cwd(), "drizzle", "0049_concept_layer.sql"), "utf8");
+  const stmts = file.split("--> statement-breakpoint").filter((s) => s.includes(BACKFILL_MARK));
+  expect(stmts).toHaveLength(2); // 마커가 사라지거나 문장이 늘면 여기서 먼저 깨진다
+  for (const s of stmts) await db.execute(sql.raw(s));
+}
+
+describe("0049 백필", () => {
+  it("promoted 개념은 created_by='user' — cwc 시드는 그대로", async () => {
+    const db = await createTestDb();
+    await db.insert(methods).values([
+      { name: "Mention Promoted", slug: "mention-promoted", origin: "promoted" },
+      { name: "CWC Seed", slug: "cwc-seed", origin: "cwc" },
+    ]);
+    await runBackfill(db);
+    const rows = await db.select().from(methods).orderBy(methods.slug);
+    expect(rows.map((r) => [r.slug, r.createdBy])).toEqual([
+      ["cwc-seed", "cwc"], ["mention-promoted", "user"],
+    ]);
+  });
+
+  it("first_paper_id = 그 slug의 인박스 approved 행 중 **최초**(created_at) paperId", async () => {
+    const db = await createTestDb();
+    const [first] = await db.insert(papers).values({ title: "먼저 나온 논문" }).returning();
+    const [later] = await db.insert(papers).values({ title: "나중 논문" }).returning();
+    const [other] = await db.insert(papers).values({ title: "거절된 제안의 논문" }).returning();
+    const [m] = await db.insert(methods).values({ name: "RAG", slug: "rag", origin: "promoted" }).returning();
+    // 삽입 순서를 일부러 뒤집는다 — 판정 축이 created_at임을 못박는다(행 순서가 아니다).
+    await db.insert(classifyInbox).values([
+      { kind: "note_concept_link", status: "approved", createdAt: new Date("2026-03-01T00:00:00Z"),
+        payload: { paperId: later.id, slug: "rag", reason: "r2", quotes: [], isNew: true } },
+      { kind: "note_concept_link", status: "approved", createdAt: new Date("2026-02-01T00:00:00Z"),
+        payload: { paperId: first.id, slug: "rag", reason: "r1", quotes: ["근거"], isNew: true } },
+      // rejected는 계보가 아니다(승인되지 않은 제안은 그 개념을 만들지 않았다).
+      { kind: "note_concept_link", status: "rejected", createdAt: new Date("2026-01-01T00:00:00Z"),
+        payload: { paperId: other.id, slug: "rag", reason: "r0", quotes: [], isNew: true } },
+      // 다른 채널은 개념 계보가 아니다.
+      { kind: "note_task_link", status: "approved", createdAt: new Date("2026-01-02T00:00:00Z"),
+        payload: { paperId: other.id, slug: "rag", reason: "r0", quotes: [], isNew: true } },
+    ]);
+
+    await runBackfill(db);
+
+    const [after] = await db.select().from(methods).where(eq(methods.id, m.id));
+    expect(after.firstPaperId).toBe(first.id);
+  });
+
+  it("payload가 쓰레기거나 논문이 사라진 행은 건너뛴다(마이그레이션이 던지면 실DB 적용이 멈춘다)", async () => {
+    const db = await createTestDb();
+    const [gone] = await db.insert(papers).values({ title: "지워질 논문" }).returning();
+    await db.insert(methods).values({ name: "Ghost", slug: "ghost", origin: "promoted" });
+    await db.insert(methods).values({ name: "NoRow", slug: "no-row", origin: "cwc" });
+    await db.insert(classifyInbox).values([
+      { kind: "note_concept_link", status: "approved", payload: { paperId: "논문이-아님", slug: "ghost" } },
+      { kind: "note_concept_link", status: "approved", payload: { slug: "ghost" } },           // paperId 없음
+      { kind: "note_concept_link", status: "approved", payload: { paperId: gone.id } },        // slug 없음
+      { kind: "note_concept_link", status: "approved", payload: { paperId: gone.id, slug: "ghost" } },
+    ]);
+    await db.delete(papers).where(eq(papers.id, gone.id)); // 삭제된 논문을 가리키는 행
+
+    await expect(runBackfill(db)).resolves.toBeUndefined();
+
+    const rows = await db.select().from(methods).orderBy(methods.slug);
+    expect(rows.every((r) => r.firstPaperId === null)).toBe(true);
+    expect(rows.map((r) => r.createdBy)).toEqual(["ghost", "no-row"].map((s) => (s === "ghost" ? "user" : "cwc")));
   });
 });
