@@ -27,6 +27,9 @@ export type TimelineRow = {
   revertable: boolean;
 };
 
+/** 흡수 체인(merged_into_id)을 거슬러 오를 깊이 상한 — auto-approve.ts의 같은 상한과 한 짝(m4). */
+const ABSORBED_DEPTH_MAX = 10;
+
 /** 원장 action → 짧은 명사(제안·무시 라벨의 본체). action 값이 늘면 여기가 tsc에서 깨진다. */
 const CURATE_ACTION_NOUN: Record<(typeof methodRevisions.$inferSelect)["action"], string> = {
   merge: "병합", rename: "개명", split: "분리", discard: "폐기", revert: "되돌림",
@@ -84,9 +87,25 @@ export async function loadConceptTimeline(
   db: Db, methodId: string, view?: EntityHistoryView,
 ): Promise<TimelineRow[]> {
   // 이 개념으로 접힌 개념들(병합 from) — 원장 조회 대상 확장분. 머리주석의 좌표 규칙.
-  const absorbed = await db.select({ id: methods.id })
-    .from(methods).where(eq(methods.mergedIntoId, methodId));
-  const ledgerIds = [methodId, ...absorbed.map((a) => a.id)];
+  // **한 겹이 아니라 체인**이다(최종 리뷰 m4): A→B 뒤에 B→C면 A의 merged_into_id는 여전히 B를
+  // 가리키고 B만 C를 가리킨다. 한 겹만 보면 A의 병합 행은 B의 페이지(리다이렉트로 사라진)에만 있고
+  // C의 타임라인에서는 사라져, "이 개념에 무슨 일이 있었나"가 어느 화면에도 없게 된다.
+  // 상한·방문 집합은 사고 데이터(순환·긴 사슬)에서도 끝나게 하는 안전장치다 — 자료가 그렇게 깊으면
+  // 화면보다 데이터를 고칠 일이다.
+  const ledgerIds = [methodId];
+  const seenIds = new Set<string>([methodId]);
+  let frontier = [methodId];
+  for (let depth = 0; depth < ABSORBED_DEPTH_MAX && frontier.length > 0; depth++) {
+    const rows = await db.select({ id: methods.id })
+      .from(methods).where(inArray(methods.mergedIntoId, frontier));
+    frontier = [];
+    for (const r of rows) {
+      if (seenIds.has(r.id)) continue; // 순환 방어(자기 자신을 가리키는 포인터 등)
+      seenIds.add(r.id);
+      ledgerIds.push(r.id);
+      frontier.push(r.id);
+    }
+  }
 
   const [revisions, historyView] = await Promise.all([
     db.select().from(methodRevisions)

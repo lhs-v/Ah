@@ -115,6 +115,41 @@ describe("loadConceptTimeline — 절 이력 + 원장 병합", () => {
     expect((await loadConceptTimeline(db, s.self.id))[0].label).toBe("병합됨: Self Attention → Attention");
   });
 
+  // 최종 리뷰 m4 — 흡수 수집이 한 겹(merged_into_id = 이 개념)이면 A→B 뒤의 B→C에서 A의 병합 행이
+  // 어느 화면에도 안 남는다: A의 포인터는 여전히 B를 가리키는데 B의 페이지는 C로 리다이렉트된다.
+  it("병합의 병합(A→B→C)에서 C의 타임라인이 A의 병합 행까지 싣는다", async () => {
+    const db = await createTestDb();
+    const s = await seed(db);
+    const [mid] = await db.insert(methods)
+      .values({ name: "Scaled Dot Product", slug: "scaled-dot-product", origin: "auto", createdBy: "auto" })
+      .returning();
+    // A(self) → B(mid) → C(attn)
+    await db.update(methods).set({ status: "merged", mergedIntoId: mid.id }).where(eq(methods.id, s.self.id));
+    await db.update(methods).set({ status: "merged", mergedIntoId: s.attn.id }).where(eq(methods.id, mid.id));
+    await db.insert(methodRevisions).values([
+      {
+        methodId: s.self.id, action: "merge", status: "applied", actor: "llm",
+        before: { fromName: "Self Attention", fromSlug: "self-attention", toName: "Scaled Dot Product" },
+        after: { to: mid.id, toName: "Scaled Dot Product" }, reason: "1차 병합",
+        createdAt: T("2026-09-05T00:00:00Z"),
+      },
+      {
+        methodId: mid.id, action: "merge", status: "applied", actor: "llm",
+        before: { fromName: "Scaled Dot Product", fromSlug: "scaled-dot-product", toName: "Attention" },
+        after: { to: s.attn.id, toName: "Attention" }, reason: "2차 병합",
+        createdAt: T("2026-09-06T00:00:00Z"),
+      },
+    ]);
+
+    const rows = await loadConceptTimeline(db, s.attn.id);
+    expect(rows.map((r) => r.label)).toEqual([
+      "병합됨: Scaled Dot Product → Attention",
+      "병합됨: Self Attention → Scaled Dot Product", // 한 겹만 보던 구 코드에서는 이 줄이 없었다
+    ]);
+    // 되돌리기 버튼은 여전히 method_id 그룹별 최신 applied 하나씩(R16) — 체인이 길어져도 규칙은 그대로다.
+    expect(rows.every((r) => r.revertable)).toBe(true);
+  });
+
   it("after.toName이 없으면 after.to로 methods를 조회해 대상 이름을 푼다(D-T9-5 ②)", async () => {
     const db = await createTestDb();
     const s = await seed(db);
