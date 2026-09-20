@@ -997,13 +997,6 @@ export const CODEX_MODELS = ["gpt-6-astra", "gpt-5.6-sol", "gpt-5.5"] as const;
 export type CodexModel = (typeof CODEX_MODELS)[number];
 export const CODEX_DEFAULT_MODEL: CodexModel = "gpt-6-astra";
 
-/** suggest 단계가 세는 classify_inbox kind 3종(여정 §3.1 표 4행) — NOTE_CHANNELS의 inboxKind 셋과
- *  같은 집합이되 `note_area_suggest`는 제외한다(area 채널은 사이클 2에서 표와 함께 정리 — §3.2).
- *  schema가 note-channels.ts를 import할 수 없어(그쪽이 이 파일을 import한다 — 순환) 리터럴을 둔다.
- *  어긋나면 suggest 단계가 한 채널을 통째로 못 세므로 tests/journey/stage.test.ts에 동기 트립와이어를 둔다. */
-export const JOURNEY_SUGGEST_KINDS = ["note_task_link", "note_concept_link", "note_benchmark_link"] as const;
-export type JourneySuggestKind = (typeof JOURNEY_SUGGEST_KINDS)[number];
-
 /** 노트 러너 데몬(§7) — pg_try_advisory_lock 키 · LISTEN/NOTIFY 채널 이름 · NOTIFY 유실 대비 안전망
  *  폴링 주기. 러너(T9)·NOTIFY 발신(T8 정책 resume·ingest 큐)이 전부 이 세 값을 import한다. */
 export const NOTE_RUNNER_LOCK_KEY = 7101;

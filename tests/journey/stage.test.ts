@@ -5,8 +5,6 @@
  */
 import { describe, it, expect } from "vitest";
 import { getJourneyStage, isAwaitingNotes, JOURNEY_ACTIVE_STAGES, type JourneyStageInput } from "@/journey/stage";
-import { JOURNEY_SUGGEST_KINDS } from "@/db/schema";
-import { NOTE_CHANNELS } from "@/notes/note-channels";
 
 /** 기본은 "도착이 끝난 논문" = done. 각 it이 한 칸씩만 흔든다. */
 const base: JourneyStageInput = {
@@ -91,13 +89,5 @@ describe("isAwaitingNotes — 표시 전용 보조 상태(여정 §3.1 말미)",
     expect(isAwaitingNotes({ ...base, hasFullText: false })).toBe(false);
     expect(isAwaitingNotes({ ...base, mapStatus: "shelved" })).toBe(false);
     expect(isAwaitingNotes(base)).toBe(true); // 대조군
-  });
-});
-
-describe("JOURNEY_SUGGEST_KINDS 동기 트립와이어", () => {
-  // schema는 note-channels.ts를 import할 수 없다(순환) — 리터럴이 채널 기술자와 어긋나면 suggest
-  // 단계가 한 채널의 카드를 통째로 못 센다. 값 import가 무해한 테스트에서 둘을 맞댄다.
-  it("NOTE_CHANNELS의 inboxKind 셋과 같다(note_area_suggest 제외)", () => {
-    expect([...JOURNEY_SUGGEST_KINDS].sort()).toEqual(NOTE_CHANNELS.map((ch) => ch.inboxKind).sort());
   });
 });

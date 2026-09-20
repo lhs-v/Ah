@@ -8,11 +8,12 @@
  * ALTER … RENAME COLUMN이어야 하고, 그 증거는 "새 이름만 있고 옛 이름은 없다"다.
  */
 import { describe, it, expect } from "vitest";
+import * as schema from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import {
   papers, paperEvents, paperNotes, noteRunPolicy, jobRuns,
-  META_SOURCES, JOB_RUN_STATUSES, JOURNEY_SUGGEST_KINDS,
+  META_SOURCES, JOB_RUN_STATUSES,
   NOTE_RUNNER_LOCK_KEY, NOTE_RUNNER_CHANNEL, NOTE_RUNNER_SAFETY_POLL_MS,
 } from "@/db/schema";
 
@@ -22,7 +23,9 @@ describe("여정 상수 어휘(0048)", () => {
     // 없다). 순서는 "S2 경로 3 → S2 밖 폴백 2" — 뒤에 덧붙이기만 한다(기존 행의 뜻이 안 흔들린다).
     expect([...META_SOURCES]).toEqual(["arxiv_id", "title_match", "manual", "arxiv_api", "pdf_only"]);
     expect([...JOB_RUN_STATUSES]).toEqual(["ok", "failed", "blocked", "aborted"]);
-    expect([...JOURNEY_SUGGEST_KINDS]).toEqual(["note_task_link", "note_concept_link", "note_benchmark_link"]);
+    // 개념 층 K6 — 정리 단계가 폐지되며 그 단계 전용 상수도 사라졌다(소비처 0 실측).
+    // 링크 채널 kind의 정본은 notes/note-channels.ts의 NOTE_INBOX_KINDS다.
+    expect("JOURNEY_SUGGEST_KINDS" in schema).toBe(false);
     // SUGGEST_NEW_CAP은 schema가 아니라 src/notes/types.ts 소유다(R1) — 그 핀은 T6.
     expect(NOTE_RUNNER_LOCK_KEY).toBe(7101);
     expect(NOTE_RUNNER_CHANNEL).toBe("note_runner");
