@@ -1,18 +1,30 @@
-// 큐레이션 후보 선별 — LLM 앞의 **규칙 층**(스펙 §3.1). 개념 147개를 통째로 프롬프트에 넣지 않고
-// "정리할 이유가 있는" 것만 골라 회차당 호출을 1회로 묶는다. 세 갈래:
-//   (a) fresh  = 지난 회차(since) 이후 생긴 개념 — 자동 승인이 만든 것들이라 제일 거칠다
-//   (b) single = 논문 1편에만 붙은 개념 — 파편·오타·너무 좁은 개념의 온상
+// 큐레이션 후보 선별 — LLM 앞의 **규칙 층**(스펙 §3.1). 개념 367개를 통째로 프롬프트에 넣지 않고
+// "정리할 이유가 있는" 것만 골라 세 묶음으로 낸다:
+//   (a) fresh  = 아직 **한 번도 카드에 안 실린** 개념(`curated_at is null`) — 자동 승인이 만든 것들이라 제일 거칠다
+//   (b) single = 논문 1편에만 붙은 개념 중 이미 실린 적 있는 것 — 파편·오타·너무 좁은 개념의 온상
 //   (c) pairs  = 임베딩이 가까운 쌍 — 규칙 dedup(이름 토큰)이 못 잡는 "다른 이름 같은 개념"
 // 후보 0이면 호출도 0이다(§3.1 마지막 줄) — 그 판정은 호출자(T7 runCurate)가 이 결과의 합으로 한다.
+//
+// ── 굶김 방지(2026-09-21 사용자 결정) — 이 모듈이 두 번 고쳐진 이유 ──
+// 첫 회차 실측(09-20)이 두 굶김을 한꺼번에 드러냈다. ① 상한 30이 **합산**이라 쌍 4 + 단일 26으로
+// 꽉 찼고, 그 쌍 넷은 "다른 개념"으로 판정돼 원장에 아무것도 남지 않아 **매주 같은 자리를 다시
+// 먹는다**(쌍이 30을 넘기는 날 새 개념·단일은 영영 못 들어온다). ② fresh가 "지난 ok 회차 이후
+// 생성"이라, 그 주에 상한에 밀려 카드에 못 실린 새 개념은 다음 주엔 fresh가 아니게 되어 큐레이션에서
+// **사라진다**. 그래서 둘 다 좌표를 바꿨다:
+//   · 상한은 **묶음당** 30(`CURATE_BATCH_MAX`, 이름 유지·뜻 변경) — 호출도 묶음마다 하나씩 나간다(≤3).
+//   · fresh의 기준은 생성 시각이 아니라 **노출 여부**(`methods.curated_at`) — 실릴 때까지 줄에 남는다.
+//   · single의 정렬은 **가장 오래 안 보인 것부터**(`curated_at asc`) — 회차마다 같은 앞줄(slug 오름차순)을
+//     다시 보여 주던 구 정렬이 뒤쪽 개념을 영영 굶겼다.
+//   · 쌍은 `curate_pair_verdicts`의 distinct 기억을 **두 해시가 그대로일 때만** 믿고 제외한다(0050).
 import { and, desc, eq, inArray } from "drizzle-orm";
-import { methodEmbeddings, methods, paperMethods, papers } from "@/db/schema";
+import { curatePairVerdicts, methodEmbeddings, methods, paperMethods, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { descriptionFromSections, loadEntitySections } from "@/classify/entity-description";
 import { cosine } from "./embed";
 
 /** 쌍 후보의 코사인 문턱(스펙 §3.1). 이 값 **이상**이면 후보다(경계 포함). */
 export const CURATE_PAIR_MIN_SIM = 0.86;
-/** 한 회차 프롬프트에 싣는 후보(개념 + 쌍) 합산 상한(스펙 §3.1). */
+/** **묶음 하나**가 프롬프트에 싣는 후보 상한(구 합산 상한 — 위 머리주석의 굶김 ①). */
 export const CURATE_BATCH_MAX = 30;
 /**
  * 후보 카드 하나에 싣는 근거 논문 수 상한(코디네이터 판정 R3).
@@ -40,26 +52,33 @@ export type CurateCandidates = {
 };
 
 /**
- * 활성 개념에서 세 갈래 후보를 뽑아 상한 `CURATE_BATCH_MAX`까지 채운다.
+ * 쌍 판정 원장의 키 방향 — **id 문자열 순서**다(a_id < b_id). 후보 표기 순서(slug)와 일부러 다르고,
+ * 그 이유는 schema.ts `curatePairVerdicts` 도크에 있다(slug는 개명으로 바뀐다). 읽는 쪽(여기)과
+ * 쓰는 쪽(T7 runCurate)이 같은 함수를 쓴다 — 방향이 갈리면 기억한 쌍을 못 찾아 제외가 조용히 죽는다.
+ */
+export function pairVerdictKey(idA: string, idB: string): [string, string] {
+  return idA < idB ? [idA, idB] : [idB, idA];
+}
+
+/**
+ * 활성 개념에서 세 갈래 후보를 뽑아 **묶음마다** `CURATE_BATCH_MAX`까지 채운다.
  *
- * `since` = 지난 성공 큐레이션 시각(`job_runs`의 마지막 curate ok).
  * `model` = **지금 쓰는 임베딩 모델 이름**. 이 값과 다른 모델로 만들어진 `method_embeddings` 행은
  * 쌍 비교에서 뺀다(schema.ts `methodEmbeddings.model` 주석의 "이 값이 다르면 이웃 쌍에서 뺀다").
  * 모델이 다르면 벡터가 다른 좌표계에 있어 코사인 0.86이 같은 뜻을 갖지 않는다 — 섞으면 문턱이
  * 조용히 무의미해진다. 이름의 원천(환경변수)은 호출자(T7 runCurate)가 읽고 `refreshMethodEmbedding`과
  * 여기에 **같은 값**을 넘긴다 — 이 모듈도 `process.env`를 읽지 않는다.
  *
- * ⚠ `since === null`(첫 큐레이션)이면 **fresh는 빈 배열**이다(코디네이터 판정 R4). 기존 147개념의
- * `created_at`은 백필 근거가 없어 0049 적용 시각을 통째로 받으므로, "전부 fresh"로 읽으면 첫 회차가
- * 이주 시각이라는 사실만으로 카탈로그 전체를 새 개념으로 신고하게 된다(상한 30을 의미 없는 후보로
- * 채우고, 정작 수확이 되는 쌍·단일을 밀어낸다). 첫 회차는 single·pairs만으로 돈다 — fresh는
- * **이 배포 이후 실제로 생긴** 개념부터 의미를 갖는다.
+ * 구 시그니처의 `since`(지난 ok 회차)는 **없앴다**: fresh가 노출 여부로 바뀌면서 job_runs를 읽을
+ * 이유가 사라졌다(`lastOkOf`는 이제 주기 판정 curateDue 쪽에서만 쓰인다). 인자로 남겨 두면 "이 값이
+ * 후보를 바꾼다"는 거짓 신호가 된다.
  *
- * 상한을 **쌍부터** 채우는 이유: 병합은 자동 적용이 허용된(되돌릴 수 있는) 유일한 큰 수확이라
- * 회차당 기대 수확이 가장 크다. fresh·single은 이번에 잘려도 다음 회차에 같은 조건으로 다시 뽑힌다
- * (fresh는 since가 실패 회차에는 전진하지 않고, single은 링크가 늘기 전까지 계속 single이다).
+ * 회차 내 배제(코디네이터 추가): 호출은 pairs → fresh → single 순서라 **쌍 카드에 선 개념은 뒤 묶음에
+ * 싣지 않는다.** 같은 회차의 두 호출이 같은 개념을 두고 엇갈린 결정을 내면(앞이 병합해 죽인 것을
+ * 뒤가 개명하려 드는 식) 뒤 결정은 어차피 버려지는데, 그 자리는 다른 후보가 썼어야 할 자리다.
+ * fresh·single 사이에는 이 배제가 필요 없다 — `curated_at`의 null 여부로 두 묶음이 배타적이다.
  */
-export async function collectCandidates(db: Db, since: Date | null, model: string): Promise<CurateCandidates> {
+export async function collectCandidates(db: Db, model: string): Promise<CurateCandidates> {
   const rows = await db
     .select({
       id: methods.id,
@@ -68,6 +87,7 @@ export async function collectCandidates(db: Db, since: Date | null, model: strin
       origin: methods.origin,
       description: methods.description,
       createdAt: methods.createdAt,
+      curatedAt: methods.curatedAt,
     })
     .from(methods)
     .where(eq(methods.status, "active"));
@@ -107,28 +127,11 @@ export async function collectCandidates(db: Db, since: Date | null, model: strin
     });
   }
 
-  // 첫 회차(since=null)는 fresh를 아예 내지 않는다 — 위 도크의 R4. "전부"가 아니라 "없음"인 쪽이
-  // 옳은 이유: 이 갈래가 답하려는 질문은 "지난 회차 이후 **생긴** 것"인데 첫 회차에는 그 답이 없다.
-  const fresh: CandidateConcept[] =
-    since === null
-      ? [] // 위 타입 주석이 없으면 빈 배열이 never[]로 추론돼 아래 map·slice가 유니온에서 막힌다
-      : rows
-          .filter((r) => r.createdAt > since)
-          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || a.slug.localeCompare(b.slug))
-          .map((r) => byId.get(r.id)!);
-
-  // fresh에 이미 든 개념은 single에서 뺀다 — 새 개념은 거의 항상 링크가 1편이라 빼지 않으면
-  // single이 fresh의 사본이 되고 상한 30을 두 번 먹는다.
-  const freshIds = new Set(fresh.map((c) => c.id));
-  const single = rows
-    .filter((r) => !freshIds.has(r.id) && (countByMethod.get(r.id) ?? 0) === 1)
-    .map((r) => byId.get(r.id)!)
-    .sort((a, b) => a.slug.localeCompare(b.slug));
-
-  // 쌍은 활성 개념의 임베딩 전수 비교(브루트포스 JS). 개념 수가 수백이라 O(n²)로 충분하다
+  // ── (c) 쌍 — 먼저 만든다. 호출 순서가 pairs 먼저라 회차 내 배제의 기준이 여기서 나온다. ──
+  // 활성 개념의 임베딩 전수 비교(브루트포스 JS). 개념 수가 수백이라 O(n²)로 충분하다
   // (topKSimilar의 같은 판단 — pgvector를 들이지 않는 이유도 같다: PGlite 테스트 호환).
   const vecRows = await db
-    .select({ methodId: methodEmbeddings.methodId, vector: methodEmbeddings.vector })
+    .select({ methodId: methodEmbeddings.methodId, vector: methodEmbeddings.vector, textHash: methodEmbeddings.textHash })
     .from(methodEmbeddings)
     .where(
       and(
@@ -138,6 +141,18 @@ export async function collectCandidates(db: Db, since: Date | null, model: strin
         eq(methodEmbeddings.model, model),
       ),
     );
+  const hashById = new Map(vecRows.map((v) => [v.methodId, v.textHash]));
+
+  // "다르다" 기억(0050) — 두 해시가 **둘 다** 판정 시점과 같은 쌍만 제외한다. 하나라도 바뀌었으면
+  // 판정의 근거였던 텍스트가 아니므로 다시 묻는다(text_hash를 재임베딩 게이트로 쓰는 것과 같은 좌표).
+  const verdicts = await db
+    .select({ aId: curatePairVerdicts.aId, bId: curatePairVerdicts.bId, hashA: curatePairVerdicts.textHashA, hashB: curatePairVerdicts.textHashB })
+    .from(curatePairVerdicts)
+    .where(eq(curatePairVerdicts.verdict, "distinct"));
+  const settled = new Set<string>();
+  for (const v of verdicts) {
+    if (hashById.get(v.aId) === v.hashA && hashById.get(v.bId) === v.hashB) settled.add(`${v.aId}|${v.bId}`);
+  }
 
   const pairs: CurateCandidates["pairs"] = [];
   for (let i = 0; i < vecRows.length; i++) {
@@ -147,11 +162,12 @@ export async function collectCandidates(db: Db, since: Date | null, model: strin
       // cosine에서 NaN을 낼 수 있는데, NaN은 `<` 비교가 **거짓**이라 `sim < T`로 쓰면 문턱을 통과해
       // 버린다. 부정형은 NaN을 확실히 떨어뜨린다. 경계(0.86)는 포함이다.
       if (!(sim >= CURATE_PAIR_MIN_SIM)) continue;
-      // 무방향 쌍의 방향을 **slug**로 고정한다(edges의 orderedPair와 같은 관례, 비교도 같은 `<`,
-      // 키만 다르다) — 화면·프롬프트·원장에서 같은 쌍이 두 표기로 갈라지지 않게. id가 아니라
-      // slug인 이유: `methods.id`는 defaultRandom()이라 id로 정렬하면 같은 데이터에서도 회차마다
-      // 방향이 뒤집혀 프롬프트·기대값이 재현되지 않는다. slug는 notNull·unique라 id와 똑같이
-      // 전순서를 주면서 난수가 아니다.
+      const [lo, hi] = pairVerdictKey(vecRows[i].methodId, vecRows[j].methodId);
+      if (settled.has(`${lo}|${hi}`)) continue; // 지난 회차가 "다른 개념"이라고 답했고 텍스트도 그대로다
+      // 무방향 쌍의 **표기** 방향은 slug로 고정한다(edges의 orderedPair와 같은 관례, 비교도 같은 `<`,
+      // 키만 다르다) — 화면·프롬프트에서 같은 쌍이 두 표기로 갈라지지 않게. id가 아니라 slug인 이유:
+      // `methods.id`는 defaultRandom()이라 id로 정렬하면 같은 데이터에서도 회차마다 방향이 뒤집혀
+      // 프롬프트·기대값이 재현되지 않는다. (원장 pk의 방향은 이와 별개로 id다 — pairVerdictKey 도크.)
       const ci = byId.get(vecRows[i].methodId)!;
       const cj = byId.get(vecRows[j].methodId)!;
       const [a, b] = ci.slug < cj.slug ? [ci, cj] : [cj, ci];
@@ -162,14 +178,26 @@ export async function collectCandidates(db: Db, since: Date | null, model: strin
   pairs.sort(
     (p, q) => q.sim - p.sim || p.a.slug.localeCompare(q.a.slug) || p.b.slug.localeCompare(q.b.slug),
   );
+  const cappedPairs = pairs.slice(0, CURATE_BATCH_MAX);
 
-  // 상한은 쌍 → fresh → single 순으로 먹는다(위 도크의 이유).
-  let budget = CURATE_BATCH_MAX;
-  const cappedPairs = pairs.slice(0, budget);
-  budget -= cappedPairs.length;
-  const cappedFresh = fresh.slice(0, budget);
-  budget -= cappedFresh.length;
-  const cappedSingle = single.slice(0, budget);
+  // 회차 내 배제의 기준 — **잘린 뒤의** 쌍만 센다(카드에 실제로 서는 것이 배제의 근거다).
+  const shown = new Set<string>();
+  for (const p of cappedPairs) { shown.add(p.a.id); shown.add(p.b.id); }
 
-  return { fresh: cappedFresh, single: cappedSingle, pairs: cappedPairs };
+  // ── (a) fresh — 한 번도 안 실린 개념, **오래된 것부터**. 밀린 개념이 다음 회차에 앞줄에 선다. ──
+  const fresh = rows
+    .filter((r) => r.curatedAt === null && !shown.has(r.id))
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.slug.localeCompare(b.slug))
+    .map((r) => byId.get(r.id)!)
+    .slice(0, CURATE_BATCH_MAX);
+
+  // ── (b) single — 링크 1편 ∧ 이미 실린 적 있음, **가장 오래 안 보인 것부터**. ──
+  // `curated_at is not null`이 구 코드의 "fresh에 든 것은 빼기"를 대신한다(두 묶음이 배타적이다).
+  const single = rows
+    .filter((r) => r.curatedAt !== null && !shown.has(r.id) && (countByMethod.get(r.id) ?? 0) === 1)
+    .sort((a, b) => a.curatedAt!.getTime() - b.curatedAt!.getTime() || a.slug.localeCompare(b.slug))
+    .map((r) => byId.get(r.id)!)
+    .slice(0, CURATE_BATCH_MAX);
+
+  return { fresh, single, pairs: cappedPairs };
 }

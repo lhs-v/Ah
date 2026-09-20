@@ -9,7 +9,6 @@
 import { eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { methods } from "@/db/schema";
-import { lastOkOf } from "@/ops/job-runs";
 import { embedModelName } from "@/embeddings/model";
 import { refreshMethodEmbedding } from "./embed";
 import { collectCandidates, type CurateCandidates } from "./candidates";
@@ -87,12 +86,11 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
     await refreshMethodEmbedding(db, m.id, { embed: deps.embed, model });
   }
 
-  // ② 지난 회차 이후 — job_runs의 마지막 **ok** curate 시각. 실패 회차가 창을 닫으면 그 회차가
-  //    못 본 개념이 영영 후보에서 빠진다(lastOkOf가 ok=true만 보는 이유와 같은 규율).
-  const since = await lastOkOf(db, "curate");
-
-  // ③ 규칙 후보(LLM 전). 상한(CURATE_BATCH_MAX)은 collectCandidates가 이미 적용해 돌려준다.
-  const candidates = await collectCandidates(db, since, model);
+  // ② 규칙 후보(LLM 전). 묶음별 상한(CURATE_BATCH_MAX)은 collectCandidates가 이미 적용해 돌려준다.
+  //    구 ②단계였던 `lastOkOf(db, "curate")` 조회는 **없앴다** — fresh가 "지난 ok 회차 이후 생성"에서
+  //    "한 번도 카드에 안 실림"(methods.curated_at)으로 바뀌면서 후보가 job_runs를 읽지 않는다.
+  //    `lastOkOf`는 이제 주기 판정(curateDue) 쪽에서만 쓰인다.
+  const candidates = await collectCandidates(db, model);
   const n = candidates.fresh.length + candidates.single.length + candidates.pairs.length;
 
   // ④ 후보 0이면 호출하지 않는다(§3.1 — 시계가 아니라 일감이 호출 수를 정한다).

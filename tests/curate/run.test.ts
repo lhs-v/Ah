@@ -3,8 +3,7 @@
  *
  * 후보 선별(T4)·파싱·적용(T5)의 **의미**는 각자의 테스트가 지킨다. 여기서 그것까지 실경로로
  * 태우면 이 파일이 T4·T5의 둘째 스펙이 되어 한쪽이 바뀔 때마다 무관한 빨강이 난다. 그래서 세
- * 모듈만 목으로 바꾸고, 이 태스크가 실제로 소유하는 두 가지 — job_runs에서 읽는 `since`와
- * 임베딩 전수 갱신 — 는 PGlite 실경로로 둔다.
+ * 모듈만 목으로 바꾸고, 이 태스크가 실제로 소유하는 것 — 임베딩 전수 갱신 — 은 PGlite 실경로로 둔다.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
@@ -60,22 +59,14 @@ describe("runCurate — 후보 0이면 호출하지 않는다(§3.1 일감이 �
   });
 });
 
-describe("runCurate — since는 job_runs의 마지막 ok curate", () => {
-  it("이력이 없으면 null(첫 회차 = 전량)", async () => {
+describe("runCurate — 후보 선별은 job_runs를 읽지 않는다(since 폐지)", () => {
+  it("collectCandidates 인자는 (db, model) 둘뿐 — ok 회차 이력이 있어도 넘기지 않는다", async () => {
     const db = await createTestDb();
+    // 구 코드였다면 이 행의 startedAt이 3번째 인자로 갔다. fresh의 기준이 노출 여부(curated_at)로
+    // 바뀌면서 이 조회 자체가 사라졌다 — 남겨 두면 "이 값이 후보를 바꾼다"는 거짓 신호가 된다.
+    await db.insert(jobRuns).values({ job: "curate", ok: true, startedAt: at(10), finishedAt: at(10) });
     await runCurate(db, deps());
-    expect(vi.mocked(collectCandidates).mock.calls[0][1]).toBeNull();
-  });
-
-  it("실패 회차·다른 잡은 세지 않는다 — ok인 curate 행의 startedAt만", async () => {
-    const db = await createTestDb();
-    await db.insert(jobRuns).values([
-      { job: "curate", ok: true, startedAt: at(10), finishedAt: at(10) },
-      { job: "curate", ok: false, startedAt: at(12), finishedAt: at(12) }, // 실패 회차는 창을 안 닫는다
-      { job: "notes", ok: true, startedAt: at(14), finishedAt: at(14) },   // 다른 잡
-    ]);
-    await runCurate(db, deps());
-    expect(vi.mocked(collectCandidates).mock.calls[0][1]).toEqual(at(10));
+    expect(vi.mocked(collectCandidates).mock.calls[0]).toHaveLength(2);
   });
 });
 
@@ -155,13 +146,13 @@ describe("runCurate ① — 활성 개념 임베딩 전수 최신화(§3.1 이�
 
   // 코디네이터 판정 — 임베딩을 **쓴** 모델 이름과 후보 선별이 **읽는** 모델 이름은 같은 회차 값
   // 하나여야 한다. 갈리면 저장은 되는데 쌍 후보가 조용히 0이 된다(collectCandidates가 그 모델
-  // 행만 골라 읽는다). 저장된 행의 model과 collectCandidates 3번째 인자를 맞대어 못박는다.
+  // 행만 골라 읽는다). 저장된 행의 model과 collectCandidates 2번째 인자를 맞대어 못박는다.
   it("임베딩에 쓴 모델과 collectCandidates에 넘긴 모델이 같다(어긋나면 쌍 후보 0)", async () => {
     const db = await createTestDb();
     await seed(db);
     await runCurate(db, deps());
     const rows = await db.select().from(methodEmbeddings);
-    const passed = vi.mocked(collectCandidates).mock.calls[0][2];
+    const passed = vi.mocked(collectCandidates).mock.calls[0][1];
     expect(rows.map((r) => r.model)).toEqual([passed, passed]);
   });
 });
