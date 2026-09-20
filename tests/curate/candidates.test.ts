@@ -129,3 +129,65 @@ describe("collectCandidates — fresh·single", () => {
     expect(CURATE_BATCH_MAX).toBe(30);
   });
 });
+
+describe("collectCandidates — 임베딩 이웃 쌍", () => {
+  // 문턱을 fp 오차 없이 밟는 벡터: cosine([1,0,0], [T, sqrt(1-T²), 0]) === T 가 IEEE754에서 정확히 성립한다
+  // (node 실측). 나머지 값은 X 기준 0.8557(문턱 아래)·0.99995(맨 위)로 여유를 둔다.
+  const X = [1, 0, 0];
+  const Y = [CURATE_PAIR_MIN_SIM, Math.sqrt(1 - CURATE_PAIR_MIN_SIM ** 2), 0]; // X와 정확히 0.86
+  const W = [1, 0.01, 0]; // X와 0.99995 · Y와 0.86506
+  const Q = [43, 0, 26]; // X와 0.85573 · Y와 0.73593 · W와 0.85569 — 전부 문턱 아래
+
+  async function seedVec(db: TestDb, slug: string, vector: number[], opts: { links?: number; createdAt?: Date; status?: "active" | "merged" | "discarded" } = {}) {
+    const id = await seedConcept(db, { slug, createdAt: opts.createdAt ?? OLD, links: opts.links ?? 2, status: opts.status });
+    await db.insert(methodEmbeddings).values({ methodId: id, model: "test-embed", vector, textHash: `h-${slug}`, updatedAt: OLD });
+    return id;
+  }
+
+  it("문턱 0.86은 경계 포함 — 아래는 빠지고, 쌍은 유사도 내림차순", async () => {
+    const db = await createTestDb();
+    await seedVec(db, "x", X);
+    await seedVec(db, "y", Y);
+    await seedVec(db, "w", W);
+    await seedVec(db, "q", Q);
+
+    const c = await collectCandidates(db, SINCE);
+    expect(c.pairs.map((p) => [p.a.slug, p.b.slug])).toEqual([
+      ["w", "x"], // 0.99995
+      ["w", "y"], // 0.86506
+      ["x", "y"], // 0.86 — 경계 포함
+    ]);
+    expect(c.pairs[2].sim).toBe(CURATE_PAIR_MIN_SIM);
+    expect(c.pairs.flatMap((p) => [p.a.slug, p.b.slug])).not.toContain("q");
+  });
+
+  it("쌍은 무방향 — (a,b)와 (b,a)를 두 번 싣지 않는다", async () => {
+    const db = await createTestDb();
+    await seedVec(db, "x", X);
+    await seedVec(db, "y", Y);
+
+    const c = await collectCandidates(db, SINCE);
+    expect(c.pairs).toHaveLength(1);
+    expect(c.pairs[0].a.slug < c.pairs[0].b.slug || c.pairs[0].a.id < c.pairs[0].b.id).toBe(true);
+  });
+
+  it("merged·discarded 개념의 임베딩 행은 쌍에 끼지 않는다", async () => {
+    const db = await createTestDb();
+    await seedVec(db, "x", X);
+    await seedVec(db, "dead", X, { status: "merged" });
+    await seedVec(db, "dropped", X, { status: "discarded" });
+
+    const c = await collectCandidates(db, SINCE);
+    expect(c.pairs).toHaveLength(0);
+  });
+
+  it("임베딩이 없는 개념은 쌍 후보가 아니다(fresh·single에는 여전히 뜬다)", async () => {
+    const db = await createTestDb();
+    await seedVec(db, "x", X);
+    await seedConcept(db, { slug: "no-vec", createdAt: NEW, links: 1 });
+
+    const c = await collectCandidates(db, SINCE);
+    expect(c.pairs).toHaveLength(0);
+    expect(c.fresh.map((f) => f.slug)).toEqual(["no-vec"]);
+  });
+});

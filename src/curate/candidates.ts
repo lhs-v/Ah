@@ -4,10 +4,11 @@
 //   (b) single = 논문 1편에만 붙은 개념 — 파편·오타·너무 좁은 개념의 온상
 //   (c) pairs  = 임베딩이 가까운 쌍 — 규칙 dedup(이름 토큰)이 못 잡는 "다른 이름 같은 개념"
 // 후보 0이면 호출도 0이다(§3.1 마지막 줄) — 그 판정은 호출자(T7 runCurate)가 이 결과의 합으로 한다.
-import { desc, eq } from "drizzle-orm";
-import { methods, paperMethods, papers } from "@/db/schema";
+import { desc, eq, inArray } from "drizzle-orm";
+import { methodEmbeddings, methods, paperMethods, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { descriptionFromSections, loadEntitySections } from "@/classify/entity-description";
+import { cosine } from "./embed";
 
 /** 쌍 후보의 코사인 문턱(스펙 §3.1). 이 값 **이상**이면 후보다(경계 포함). */
 export const CURATE_PAIR_MIN_SIM = 0.86;
@@ -119,7 +120,34 @@ export async function collectCandidates(db: Db, since: Date | null): Promise<Cur
     .map((r) => byId.get(r.id)!)
     .sort((a, b) => a.slug.localeCompare(b.slug));
 
+  // 쌍은 활성 개념의 임베딩 전수 비교(브루트포스 JS). 개념 수가 수백이라 O(n²)로 충분하다
+  // (topKSimilar의 같은 판단 — pgvector를 들이지 않는 이유도 같다: PGlite 테스트 호환).
+  const vecRows = (
+    await db
+      .select({ methodId: methodEmbeddings.methodId, vector: methodEmbeddings.vector })
+      .from(methodEmbeddings)
+      .where(inArray(methodEmbeddings.methodId, rows.map((r) => r.id)))
+  ).filter((v) => byId.has(v.methodId)); // 활성 개념만 — merged·discarded의 잔존 벡터를 배제
+
   const pairs: CurateCandidates["pairs"] = [];
+  for (let i = 0; i < vecRows.length; i++) {
+    for (let j = i + 1; j < vecRows.length; j++) {
+      const sim = cosine(vecRows[i].vector, vecRows[j].vector);
+      if (sim < CURATE_PAIR_MIN_SIM) continue; // 경계(0.86)는 포함
+      // 무방향 쌍의 방향을 **slug**로 고정한다(edges의 orderedPair와 같은 관례, 키만 다르다) —
+      // 화면·프롬프트·원장에서 같은 쌍이 두 표기로 갈라지지 않게. id가 아니라 slug인 이유:
+      // `methods.id`는 defaultRandom()이라 id로 정렬하면 같은 데이터에서도 회차마다 방향이 뒤집혀
+      // 프롬프트·기대값이 재현되지 않는다. slug는 notNull·unique라 id와 똑같이 전순서를 준다.
+      const ci = byId.get(vecRows[i].methodId)!;
+      const cj = byId.get(vecRows[j].methodId)!;
+      const [a, b] = ci.slug.localeCompare(cj.slug) <= 0 ? [ci, cj] : [cj, ci];
+      pairs.push({ a, b, sim });
+    }
+  }
+  // 유사도 내림차순(상한을 먹는 순서 = 수확 기대값 순서). 동점은 slug로 갈라 결과를 결정적으로 만든다.
+  pairs.sort(
+    (p, q) => q.sim - p.sim || p.a.slug.localeCompare(q.a.slug) || p.b.slug.localeCompare(q.b.slug),
+  );
 
   // 상한은 쌍 → fresh → single 순으로 먹는다(위 도크의 이유).
   let budget = CURATE_BATCH_MAX;
