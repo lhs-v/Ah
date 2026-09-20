@@ -29,10 +29,12 @@
 // "이번에 to였던 것이 다시 from이 되는 것"뿐이다.
 //
 // 같은 제안을 **쌓지 않는다**: proposed 행을 넣기 전에 같은 (methodId, action, merge면 after.to ·
-// rename이면 after.name)의 `status='proposed'` 행이 이미 있으면 `already_proposed`로 건너뛴다.
-// 큐레이터는 주간으로 계속 도는데 강등 조건(사람 손길·cwc 쌍)은 사람이 치우기 전까지 바뀌지 않아,
-// 이것이 없으면 /status 제안 카드가 회차마다 같은 내용으로 한 장씩 늘어난다(T6 listProposals가 읽는
-// 것이 바로 그 행들이다).
+// rename이면 after.name)의 `status IN ('proposed','dismissed')` 행이 이미 있으면 `already_proposed`로
+// 건너뛴다. 큐레이터는 주간으로 계속 도는데 강등 조건(사람 손길·cwc 쌍)은 사람이 치우기 전까지 바뀌지
+// 않아, 이것이 없으면 /status 제안 카드가 회차마다 같은 내용으로 한 장씩 늘어난다(T6 listProposals가
+// 읽는 것이 바로 그 행들이다). **dismissed까지 보는 것이 최종 리뷰 m3**다: [무시]는 "이 제안은 하지
+// 마라"는 사람의 답인데 proposed만 보면 다음 회차가 같은 제안을 그대로 다시 내, 사람이 치워도 치워도
+// 돌아온다(무시는 영구 억제 — 마음이 바뀌면 사람이 직접 병합·개명한다).
 //
 // 회차 규칙: 같은 개념 id가 두 동작에 걸리면 **첫 동작만**(스펙 §3.2). 파서도 같은 규칙을 걸지만
 // 여기서 다시 거는 이유는, 이 함수가 파서를 거치지 않은 결정(테스트·T6 재적용 경로)도 받기 때문이다.
@@ -59,7 +61,7 @@
 //
 // skipped.why 어휘 5개: "round_duplicate" · "missing" · "rename_noop" · "already_proposed" ·
 // `merge_failed:<error>`.
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { entitySections, methodRevisions, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { mergeMethod } from "@/notes/merge-method";
@@ -157,7 +159,7 @@ export async function applyCurateDecision(db: Db, d: CurateDecision): Promise<Cu
    * 동일성의 키는 (methodId, action) + `same`이 보는 after의 한 조각이다 — merge는 `after.to`,
    * rename은 `after.name`. split·discard는 구별자가 없다: 같은 개념에 대기 중인 같은 action 제안이
    * 하나라도 있으면 새로 쌓지 않는다(한 개념의 분해·폐기 제안이 여러 장 떠 있어 봐야 사람이 고를 수
-   * 있는 것은 어차피 하나고, 사람이 치우면 다음 회차가 최신 판단으로 다시 낸다).
+   * 있는 것은 어차피 하나다). 대조 상태는 `proposed`(대기)와 `dismissed`(사람이 무시함) 둘이다 — m3.
    */
   const alreadyProposed = async (
     methodId: string,
@@ -168,7 +170,11 @@ export async function applyCurateDecision(db: Db, d: CurateDecision): Promise<Cu
       .where(and(
         eq(methodRevisions.methodId, methodId),
         eq(methodRevisions.action, action),
-        eq(methodRevisions.status, "proposed"),
+        // 대기 중인 제안(proposed)뿐 아니라 **사람이 무시한 제안(dismissed)도** 억제한다(최종 리뷰 m3).
+        // [무시]는 "이 제안은 하지 마라"는 답인데, 구 코드는 proposed만 봐서 다음 회차가 같은 제안을
+        // 그대로 다시 냈다 — 강등 조건(사람 손길·cwc 쌍)은 사람이 치우기 전까지 안 바뀌므로 카드가
+        // 치워도 치워도 돌아온다. 무시는 영구 억제고, 마음이 바뀌면 사람이 직접 병합·개명하면 된다.
+        inArray(methodRevisions.status, ["proposed", "dismissed"]),
       ));
     return rows.some((r) => same((r.after ?? {}) as Record<string, unknown>));
   };

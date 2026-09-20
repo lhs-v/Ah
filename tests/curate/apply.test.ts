@@ -298,4 +298,27 @@ describe("applyCurateDecision — 안전장치 4(스펙 §3.2 K5)", () => {
     expect(r3.proposed).toBe(1);
     expect(await db.select().from(methodRevisions)).toHaveLength(2);
   });
+
+  // 최종 리뷰 m3 — [무시]는 "이 제안은 하지 마라"는 사람의 답이다. proposed만 대조하던 구 코드는
+  // 다음 회차에 같은 제안을 그대로 다시 냈고(강등 조건은 사람이 치우기 전까지 안 바뀐다), 그래서
+  // 카드가 치워도 치워도 돌아왔다.
+  it("무시한 제안은 영구 억제 — dismissed 행도 already_proposed로 막는다", async () => {
+    const db = await createTestDb();
+    const [from] = await db.insert(methods).values({ name: "F", slug: "f", origin: "auto" }).returning();
+    const [to] = await db.insert(methods).values({ name: "T", slug: "t", origin: "auto" }).returning();
+    await db.insert(entitySections).values({
+      entityKind: "method", entityId: from.id, sectionKey: "definition",
+      text: "내가 쓴 정의", actor: "user", lockedAt: new Date("2026-09-01T00:00:00Z"),
+    });
+    const same = decision({ merge: [{ from: from.id, to: to.id, reason: "합치자" }] });
+
+    expect((await applyCurateDecision(db, same)).proposed).toBe(1);
+    const [row] = await db.select().from(methodRevisions);
+    await db.update(methodRevisions).set({ status: "dismissed" }).where(eq(methodRevisions.id, row.id)); // 사람이 [무시]
+
+    expect(await applyCurateDecision(db, same)).toEqual({
+      merged: 0, renamed: 0, proposed: 0, skipped: [{ id: from.id, why: "already_proposed" }],
+    });
+    expect(await db.select().from(methodRevisions)).toHaveLength(1); // 무시한 카드가 되살아나지 않는다
+  });
 });

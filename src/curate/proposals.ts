@@ -73,7 +73,8 @@ const readAfterTo = (after: unknown): string | null => {
  * /status 제안 카드의 유일한 조회. **묵은 제안은 싣지 않는다**: 대상 개념이 그 사이 병합·폐기됐거나
  * (merge 제안이면) 흡수처 개념이 병합·폐기됐으면 [적용]은 어차피 409로 떨어지고 [무시]밖에 할 수 없다 —
  * 누를 수 없는 카드를 세우면 사람이 매 회차 같은 쓰레기를 치워야 한다. 큐레이터가 다음 회차에 최신 판단으로
- * 다시 낸다(T5 `already_proposed`는 status='proposed' 행만 보므로 이 여과가 재적립을 막지도 않는다).
+ * 다시 낸다(T5 `already_proposed`가 보는 것은 `proposed`·`dismissed` 행이라, 화면에서 걸러진 묵은 카드도
+ * 행 자체는 남아 재적립을 막는다 — 여과는 **표시** 층의 판단이다).
  */
 export async function listProposals(db: Db): Promise<ProposalRow[]> {
   const rows = await db
