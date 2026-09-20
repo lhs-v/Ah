@@ -17,7 +17,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { createTestDb, seedMinimalNote, type TestDb } from "../helpers/db";
 import {
   papers, methods, tasks, benchmarks, paperMethods, paperTasks, paperBenchmarks,
-  entitySections, entityRevisions,
+  entitySections, entityRevisions, SECTION_KEYS,
 } from "@/db/schema";
 import { ENRICH_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import { ENRICH_PROMPT_VERSION } from "@/notes/prompts";
@@ -123,10 +123,13 @@ async function handMadeTarget(
   };
 }
 
-/** 이력 전량을 절 키 순으로. 두 절의 이력이 같은 트랜잭션에서 나와 createdAt이 같을 수 있어 키로 정렬한다. */
+/** 이력 전량을 **절 어휘 순서**(SECTION_KEYS = 화면 순서)로. 두 절의 이력이 같은 트랜잭션에서 나와
+ *  createdAt이 같을 수 있어 손으로 정렬한다. 문자열 오름차순이 아닌 이유: 절이 넷이 되면 사전순이
+ *  어휘 순서와 갈려(definition·history·related·usage) 기대 배열이 화면 순서를 말하지 못한다. */
 async function revisionsOf(db: TestDb) {
   const rows = await db.select().from(entityRevisions);
-  return rows.sort((a, b) => (a.sectionKey < b.sectionKey ? -1 : a.sectionKey > b.sectionKey ? 1 : 0));
+  const at = (k: string) => (SECTION_KEYS as readonly string[]).indexOf(k);
+  return rows.sort((a, b) => at(a.sectionKey) - at(b.sectionKey));
 }
 
 async function sectionOf(db: TestDb, kind: EntityKind, entityId: string, key: SectionKey) {
@@ -141,7 +144,19 @@ async function sectionOf(db: TestDb, kind: EntityKind, entityId: string, key: Se
   return row;
 }
 
-const BOTH_NO_CHANGE = '{"definition":"no_change","usage":"no_change"}';
+/**
+ * 이 파일의 시드는 definition·usage 두 절만 말한다 — 계약의 대상이 그 둘이기 때문이다(create/update/
+ * no_change/동일/잠김의 갈래). 절이 넷으로 늘어난 뒤(개념 층 T8)에도 그 계약을 그대로 읽으려면 나머지
+ * 절을 **no_change로 채워** 집계에서 갈라 놓아야 한다: 안 채우면 그 절들이 unparsed로 올라가 "형식
+ * 고장" 칸이 정상 회차에서도 켜진다(그 칸의 존재 이유가 사라진다 — run-enrich.ts EnrichTally 도크).
+ * 패딩 어휘는 **인입이 실제로 넘기는 절**(ENRICH_SECTION_KEYS)이다 — 어휘 전량으로 채우면 묻지도
+ * 않은 절을 LLM이 답한 셈이 되어 시드가 계약을 넘어선다.
+ */
+const rawD = (o: Record<string, unknown>) =>
+  JSON.stringify({ ...Object.fromEntries(ENRICH_SECTION_KEYS.map((k) => [k, "no_change"])), ...o });
+const ALL_NO_CHANGE = rawD({});
+/** rawD가 덤으로 채운 절 수 = 기대 집계의 no_change 바닥(definition·usage 둘을 뺀 나머지). */
+const PAD = ENRICH_SECTION_KEYS.length - 2;
 
 describe("ingestEnrich — 절 쓰기와 이력", () => {
   it("새 절을 만들고 create 이력을 남긴다", async () => {
@@ -151,10 +166,10 @@ describe("ingestEnrich — 절 쓰기와 이력", () => {
 
     const r = await ingestEnrich(
       db, target,
-      '{"definition":{"text":"IO를 줄이는 attention 구현","reason":"첫 보강"},"usage":"no_change"}',
+      rawD({ definition: { text: "IO를 줄이는 attention 구현", reason: "첫 보강" }, usage: "no_change" }),
     );
 
-    expect(r).toEqual(counts({ created: 1, noChange: 1 }));
+    expect(r).toEqual(counts({ created: 1, noChange: 1 + PAD }));
     const sec = await sectionOf(db, "method", m.id, "definition");
     expect(sec.text).toBe("IO를 줄이는 attention 구현");
     expect(sec.actor).toBe("llm");
@@ -178,10 +193,10 @@ describe("ingestEnrich — 절 쓰기와 이력", () => {
 
     const r = await ingestEnrich(
       db, target,
-      '{"definition":{"text":"새 정의","reason":"새 논문 1편 반영"},"usage":"no_change"}',
+      rawD({ definition: { text: "새 정의", reason: "새 논문 1편 반영" }, usage: "no_change" }),
     );
 
-    expect(r).toEqual(counts({ updated: 1, noChange: 1 }));
+    expect(r).toEqual(counts({ updated: 1, noChange: 1 + PAD }));
     const sec = await sectionOf(db, "method", m.id, "definition");
     expect(sec.text).toBe("새 정의");
     // defaultNow()는 insert 전용이라 upsert에서 손으로 넣지 않으면 옛 값이 그대로 남는다.
@@ -202,7 +217,7 @@ describe("ingestEnrich — 절 쓰기와 이력", () => {
     const t = await seedTask(db, "language-modeling", 1);
     const target = await targetOf(db, "language-modeling");
 
-    const r = await ingestEnrich(db, target, '{"definition":{"text":"분야 정의","reason":"첫 보강"},"usage":"no_change"}');
+    const r = await ingestEnrich(db, target, rawD({ definition: { text: "분야 정의", reason: "첫 보강" }, usage: "no_change" }));
 
     expect(r.created).toBe(1);
     const sec = await sectionOf(db, "task", t.id, "definition");
@@ -210,7 +225,7 @@ describe("ingestEnrich — 절 쓰기와 이력", () => {
     // ⚠ 행 수를 먼저 못박는다 — 이것이 없으면 이력 0행에서 아래 every()가 공허하게 참이 되어,
     // 이력 기록을 통째로 없애도 이 테스트만 초록으로 남는다(리뷰어가 실제로 그 구멍을 실측했다).
     const revs = await revisionsOf(db);
-    expect(revs).toHaveLength(2);
+    expect(revs).toHaveLength(ENRICH_SECTION_KEYS.length);
     expect(revs.every((x) => x.entityKind === "task")).toBe(true);
   });
 });
@@ -272,12 +287,12 @@ describe("ingestEnrich — no_change와 수렴", () => {
     await seedSection(db, "method", m.id, "definition", { text: "옛 정의" });
     const target = await targetOf(db, "dropout");
 
-    const r = await ingestEnrich(db, target, BOTH_NO_CHANGE);
+    const r = await ingestEnrich(db, target, ALL_NO_CHANGE);
 
-    expect(r).toEqual(counts({ noChange: 2 }));
+    expect(r).toEqual(counts({ noChange: ENRICH_SECTION_KEYS.length }));
     const revs = await revisionsOf(db);
-    expect(revs.map((x) => x.sectionKey)).toEqual(["definition", "usage"]);
-    expect(revs.map((x) => x.action)).toEqual(["no_change", "no_change"]);
+    expect(revs.map((x) => x.sectionKey)).toEqual([...ENRICH_SECTION_KEYS]);
+    expect(revs.map((x) => x.action)).toEqual(ENRICH_SECTION_KEYS.map(() => "no_change"));
     for (const rev of revs) {
       expect(rev.reviewedPaperIds).toEqual(target.baselinePaperIds);
       expect(rev.reviewedPaperIds).toEqual(m.paperIds);
@@ -293,7 +308,7 @@ describe("ingestEnrich — no_change와 수렴", () => {
     await seedMethod(db, "layer-normalization", 2);
     const target = await targetOf(db, "layer-normalization");
 
-    await ingestEnrich(db, target, BOTH_NO_CHANGE);
+    await ingestEnrich(db, target, ALL_NO_CHANGE);
 
     // 게이트를 실제로 다시 부른다 — 인입이 남긴 것이 기준선으로 먹히는지가 이 설계의 성패다.
     expect(await selectEnrichTargets(db, 10)).toEqual([]);
@@ -318,8 +333,8 @@ describe("ingestEnrich — no_change와 수렴", () => {
 
     const r = await ingestEnrich(db, target, raw);
 
-    expect(r).toEqual(counts({ unparsed: 2 }));
-    expect((await revisionsOf(db)).map((x) => x.action)).toEqual(["no_change", "no_change"]);
+    expect(r).toEqual(counts({ unparsed: ENRICH_SECTION_KEYS.length }));
+    expect((await revisionsOf(db)).map((x) => x.action)).toEqual(ENRICH_SECTION_KEYS.map(() => "no_change"));
     expect(await selectEnrichTargets(db, 10)).toEqual([]);
   });
 
@@ -327,11 +342,11 @@ describe("ingestEnrich — no_change와 수렴", () => {
     const db = await createTestDb();
     await seedMethod(db, "silu", 1);
     // 한 절은 LLM이 판단해 거절했고, 다른 절은 판정 자체가 없다(형식 위반).
-    const r = await ingestEnrich(db, await targetOf(db, "silu"), '{"definition":"no_change","usage":{"text":"이유 없음"}}');
+    const r = await ingestEnrich(db, await targetOf(db, "silu"), rawD({ definition: "no_change", usage: { text: "이유 없음" } }));
 
-    expect(r).toEqual(counts({ noChange: 1, unparsed: 1 }));
+    expect(r).toEqual(counts({ noChange: 1 + PAD, unparsed: 1 }));
     // 쓰기는 둘이 같다 — 갈리는 곳은 집계뿐이고, 그래서 기준선은 어느 쪽이든 전진한다.
-    expect((await revisionsOf(db)).map((x) => x.action)).toEqual(["no_change", "no_change"]);
+    expect((await revisionsOf(db)).map((x) => x.action)).toEqual(ENRICH_SECTION_KEYS.map(() => "no_change"));
     expect(await selectEnrichTargets(db, 10)).toEqual([]);
   });
 
@@ -342,11 +357,11 @@ describe("ingestEnrich — no_change와 수렴", () => {
 
     const r = await ingestEnrich(
       db, await targetOf(db, "relu"),
-      '{"definition":{"text":"똑같은 본문","reason":"바꿨다고 주장"},"usage":"no_change"}',
+      rawD({ definition: { text: "똑같은 본문", reason: "바꿨다고 주장" }, usage: "no_change" }),
     );
 
     // 거절(noChange)과도 갈라 센다 — LLM은 거절한 게 아니라 같은 것을 다시 썼다(§9 "매번 뭐라도 쓴다"의 증거).
-    expect(r).toEqual(counts({ noChange: 1, identical: 1 }));
+    expect(r).toEqual(counts({ noChange: 1 + PAD, identical: 1 }));
     const [defRev] = await revisionsOf(db);
     // before === after인 행이 남으면 화면이 "마지막 실제 변경"으로 그걸 뽑아(설계 §6·§11) 아무것도 안 바뀐
     // 회차를 "이 논문 때문에 갱신"으로 주장한다.
@@ -361,7 +376,7 @@ describe("ingestEnrich — no_change와 수렴", () => {
   it("보강한 뒤 새 논문이 붙으면 다시 후보다(수렴이 영구 침묵이 아니다)", async () => {
     const db = await createTestDb();
     const m = await seedMethod(db, "adam", 1);
-    await ingestEnrich(db, await targetOf(db, "adam"), BOTH_NO_CHANGE);
+    await ingestEnrich(db, await targetOf(db, "adam"), ALL_NO_CHANGE);
     expect(await selectEnrichTargets(db, 10)).toEqual([]);
 
     const [p] = await db.insert(papers).values({ title: "새 논문" }).returning();
@@ -383,12 +398,12 @@ describe("ingestEnrich — passDVersion 기록", () => {
 
     await ingestEnrich(
       db, target,
-      '{"definition":{"text":"정의","reason":"첫 보강"},"usage":{"text":"새 쓰임","reason":"갱신"}}',
+      rawD({ definition: { text: "정의", reason: "첫 보강" }, usage: { text: "새 쓰임", reason: "갱신" } }),
     );
 
     expect((await sectionOf(db, "method", m.id, "definition")).passDVersion).toBe(ENRICH_PROMPT_VERSION);
     expect((await sectionOf(db, "method", m.id, "usage")).passDVersion).toBe(ENRICH_PROMPT_VERSION);
-    expect((await revisionsOf(db)).map((x) => x.passDVersion)).toEqual([ENRICH_PROMPT_VERSION, ENRICH_PROMPT_VERSION]);
+    expect((await revisionsOf(db)).map((x) => x.passDVersion)).toEqual(ENRICH_SECTION_KEYS.map(() => ENRICH_PROMPT_VERSION));
   });
 
   it("no_change는 절의 passDVersion을 갱신하지 않는다 — 검토 사실은 이력에만 남는다", async () => {
@@ -397,7 +412,7 @@ describe("ingestEnrich — passDVersion 기록", () => {
     await seedSection(db, "method", m.id, "definition", { text: "옛 정의", version: "d0-old" });
     const target = await targetOf(db, "swiglu");
 
-    await ingestEnrich(db, target, BOTH_NO_CHANGE);
+    await ingestEnrich(db, target, ALL_NO_CHANGE);
 
     // 절의 passDVersion은 "이 텍스트를 만든 버전"이지 "마지막으로 검토한 버전"이 아니다(schema.ts 컬럼 주석).
     const sec = await sectionOf(db, "method", m.id, "definition");
@@ -421,12 +436,12 @@ describe("ingestEnrich — sourcePaperId", () => {
     const target = await targetOf(db, "rope");
     expect(target.newPaperIds).toEqual([m.paperIds[1]]);
 
-    await ingestEnrich(db, target, '{"definition":{"text":"정의","reason":"새 논문 1편"},"usage":"no_change"}');
+    await ingestEnrich(db, target, rawD({ definition: { text: "정의", reason: "새 논문 1편" }, usage: "no_change" }));
 
     // 이번 회차가 남긴 행만 본다(위 시드 이력은 논문 1편만 봤다).
     const revs = (await revisionsOf(db)).filter((x) => x.reviewedPaperIds.length === 2);
-    expect(revs.map((x) => x.sectionKey)).toEqual(["definition", "usage"]);
-    expect(revs.map((x) => x.sourcePaperId)).toEqual([m.paperIds[1], m.paperIds[1]]);
+    expect(revs.map((x) => x.sectionKey)).toEqual([...ENRICH_SECTION_KEYS]);
+    expect(revs.map((x) => x.sourcePaperId)).toEqual(ENRICH_SECTION_KEYS.map(() => m.paperIds[1]));
   });
 
   it("새 논문이 여럿이면 출처는 null이다(한 편 탓으로 돌리지 않는다)", async () => {
@@ -435,11 +450,11 @@ describe("ingestEnrich — sourcePaperId", () => {
     const target = await targetOf(db, "moe");
     expect(target.newPaperIds).toHaveLength(3);
 
-    await ingestEnrich(db, target, '{"definition":{"text":"정의","reason":"새 논문 3편"},"usage":"no_change"}');
+    await ingestEnrich(db, target, rawD({ definition: { text: "정의", reason: "새 논문 3편" }, usage: "no_change" }));
 
     const revs = await revisionsOf(db);
-    expect(revs.map((x) => x.sectionKey)).toEqual(["definition", "usage"]);
-    expect(revs.map((x) => x.sourcePaperId)).toEqual([null, null]);
+    expect(revs.map((x) => x.sectionKey)).toEqual([...ENRICH_SECTION_KEYS]);
+    expect(revs.map((x) => x.sourcePaperId)).toEqual(ENRICH_SECTION_KEYS.map(() => null));
   });
 });
 
@@ -466,17 +481,17 @@ describe("ingestEnrich — 저장 경쟁 창(게이트 스냅샷 이후의 잠�
 
     const r = await ingestEnrich(
       db, target,
-      '{"definition":{"text":"낡은 스냅샷으로 덮어쓰기","reason":"경쟁"},"usage":"no_change"}',
+      rawD({ definition: { text: "낡은 스냅샷으로 덮어쓰기", reason: "경쟁" }, usage: "no_change" }),
     );
 
     // 스냅샷 판정이면 created 1이 되고 사용자 본문이 사라진다(before null — 복구 원본도 없다).
-    expect(r).toEqual(counts({ noChange: 1, skippedLocked: 1 }));
+    expect(r).toEqual(counts({ noChange: ENRICH_SECTION_KEYS.length - 1, skippedLocked: 1 }));
     const sec = await sectionOf(db, "method", m.id, "definition");
     expect(sec.text).toBe("창에서 쓴 내 정의");
     expect(sec.actor).toBe("user");
     expect(sec.lockedAt).not.toBeNull();
     // 잠긴 절은 검토하지 않았으므로 그 절의 이력도 없다(usage의 no_change 1행만).
-    expect((await revisionsOf(db)).map((x) => x.sectionKey)).toEqual(["usage"]);
+    expect((await revisionsOf(db)).map((x) => x.sectionKey)).toEqual(ENRICH_SECTION_KEYS.filter((k) => k !== "definition"));
   });
 
   it("스냅샷에 있던 절이 창에서 잠겨도 같다 — 갱신 갈래도 재독 값으로 판정한다", async () => {
@@ -498,12 +513,12 @@ describe("ingestEnrich — 저장 경쟁 창(게이트 스냅샷 이후의 잠�
 
     const r = await ingestEnrich(
       db, target,
-      '{"definition":{"text":"덮어쓰기 시도","reason":"경쟁"},"usage":"no_change"}',
+      rawD({ definition: { text: "덮어쓰기 시도", reason: "경쟁" }, usage: "no_change" }),
     );
 
-    expect(r).toEqual(counts({ noChange: 1, skippedLocked: 1 }));
+    expect(r).toEqual(counts({ noChange: ENRICH_SECTION_KEYS.length - 1, skippedLocked: 1 }));
     expect((await sectionOf(db, "method", m.id, "definition")).text).toBe("창에서 고친 내 정의");
-    expect((await revisionsOf(db)).map((x) => x.sectionKey)).toEqual(["usage"]);
+    expect((await revisionsOf(db)).map((x) => x.sectionKey)).toEqual(ENRICH_SECTION_KEYS.filter((k) => k !== "definition"));
   });
 });
 
@@ -516,10 +531,10 @@ describe("ingestEnrich — 잠긴 절", () => {
 
     const r = await ingestEnrich(
       db, target,
-      '{"definition":{"text":"덮어쓰기","reason":"LLM이 잠금을 모른다"},"usage":"no_change"}',
+      rawD({ definition: { text: "덮어쓰기", reason: "LLM이 잠금을 모른다" }, usage: "no_change" }),
     );
 
-    expect(r).toEqual(counts({ noChange: 1, skippedLocked: 1 }));
+    expect(r).toEqual(counts({ noChange: ENRICH_SECTION_KEYS.length - 1, skippedLocked: 1 }));
     const sec = await sectionOf(db, "method", m.id, "definition");
     expect(sec.text).toBe("내가 쓴 정의");
     expect(sec.actor).toBe("user");
@@ -527,7 +542,7 @@ describe("ingestEnrich — 잠긴 절", () => {
     expect(sec.updatedAt.getTime()).toBe(OLD_AT.getTime());
     // 검토하지 않았으므로 no_change가 아니다 — 이력 자체가 없다("봤고 바꿀 게 없었다"와 뜻이 다르다).
     const revs = await revisionsOf(db);
-    expect(revs.map((x) => x.sectionKey)).toEqual(["usage"]);
+    expect(revs.map((x) => x.sectionKey)).toEqual(ENRICH_SECTION_KEYS.filter((k) => k !== "definition"));
   });
 
   it("잠긴 절이 하나여도 남은 절의 이력이 기준선을 갱신한다(수렴)", async () => {
@@ -535,27 +550,27 @@ describe("ingestEnrich — 잠긴 절", () => {
     const m = await seedMethod(db, "gqa", 1);
     await seedSection(db, "method", m.id, "definition", { text: "내가 쓴 정의", locked: true, actor: "user" });
 
-    await ingestEnrich(db, await targetOf(db, "gqa"), BOTH_NO_CHANGE);
+    await ingestEnrich(db, await targetOf(db, "gqa"), ALL_NO_CHANGE);
 
     expect(await selectEnrichTargets(db, 10)).toEqual([]);
   });
 
-  it("두 절이 다 잠기면 인입은 아무것도 남기지 않는다 — 그 수렴은 게이트가 책임진다", async () => {
+  it("전 절이 잠기면 인입은 아무것도 남기지 않는다 — 그 수렴은 게이트가 책임진다", async () => {
     const db = await createTestDb();
     const m = await seedMethod(db, "sdpa", 1);
-    await seedSection(db, "method", m.id, "definition", { text: "내 정의", locked: true, actor: "user" });
-    await seedSection(db, "method", m.id, "usage", { text: "내 쓰임", locked: true, actor: "user" });
+    for (const k of ENRICH_SECTION_KEYS)
+      await seedSection(db, "method", m.id, k, { text: `내 ${k}`, locked: true, actor: "user" });
 
     // ① 게이트가 애초에 이 엔티티를 후보로 내지 않는다(전 절 잠김 제외 — enrich-targets.ts).
     expect(await selectEnrichTargets(db, 10)).toEqual([]);
 
     // ② 그래서 인입은 불릴 일이 없지만, 불려도 절·이력을 건드리지 않는다. 이력이 없으니 기준선도
     //    갱신되지 않는데, 그것이 무한 재선정이 되지 않는 이유가 바로 ①이다(둘이 맞물려야 수렴한다).
-    const r = await ingestEnrich(db, await handMadeTarget(db, "method", m), BOTH_NO_CHANGE);
+    const r = await ingestEnrich(db, await handMadeTarget(db, "method", m), ALL_NO_CHANGE);
 
-    expect(r).toEqual(counts({ skippedLocked: 2 }));
+    expect(r).toEqual(counts({ skippedLocked: ENRICH_SECTION_KEYS.length }));
     expect(await revisionsOf(db)).toEqual([]);
-    expect((await sectionOf(db, "method", m.id, "definition")).text).toBe("내 정의");
+    expect((await sectionOf(db, "method", m.id, "definition")).text).toBe("내 definition");
     expect(await selectEnrichTargets(db, 10)).toEqual([]);
   });
 });
@@ -573,9 +588,7 @@ describe("ingestEnrich — benchmark links·hfId", () => {
   const HF_LINK = {
     kind: "hf" as const, url: "https://huggingface.co/datasets/openai/humaneval", reason: "HF 공식 dataset",
   };
-  const LINKS_RAW = JSON.stringify({
-    definition: "no_change", usage: "no_change", links: [HF_LINK], hfId: "openai/humaneval",
-  });
+  const LINKS_RAW = rawD({ links: [HF_LINK], hfId: "openai/humaneval" });
 
   async function benchRow(db: TestDb, id: string) {
     const [row] = await db.select().from(benchmarks).where(eq(benchmarks.id, id));
@@ -587,7 +600,7 @@ describe("ingestEnrich — benchmark links·hfId", () => {
     const b = await seedBenchmark(db, "humaneval", 1);
     const r = await ingestEnrich(db, await targetOf(db, "humaneval"), LINKS_RAW);
 
-    expect(r).toEqual(counts({ noChange: 2, benchmark: { linksFilled: true, hfIdFilled: true, hfIdConflict: false } }));
+    expect(r).toEqual(counts({ noChange: ENRICH_SECTION_KEYS.length, benchmark: { linksFilled: true, hfIdFilled: true, hfIdConflict: false } }));
     const row = await benchRow(db, b.id);
     expect(row.links).toEqual([HF_LINK]);
     expect(row.hfId).toBe("openai/humaneval");
@@ -612,7 +625,7 @@ describe("ingestEnrich — benchmark links·hfId", () => {
     const b = await seedBenchmark(db, "humaneval", 1);
     const target = await targetOf(db, "humaneval");
 
-    const empty = JSON.stringify({ definition: "no_change", usage: "no_change", links: [], hfId: null });
+    const empty = rawD({ links: [], hfId: null });
     const r1 = await ingestEnrich(db, target, empty);
     expect(r1.benchmark).toEqual({ linksFilled: false, hfIdFilled: false, hfIdConflict: false });
     expect((await benchRow(db, b.id)).links).toBeNull(); // []가 저장되면 아래 두 번째 인입이 막힌다
@@ -631,11 +644,11 @@ describe("ingestEnrich — benchmark links·hfId", () => {
 
     const r = await ingestEnrich(db, await targetOf(db, "humaneval"), LINKS_RAW);
 
-    expect(r).toEqual(counts({ noChange: 2, benchmark: { linksFilled: true, hfIdFilled: false, hfIdConflict: true } }));
+    expect(r).toEqual(counts({ noChange: ENRICH_SECTION_KEYS.length, benchmark: { linksFilled: true, hfIdFilled: false, hfIdConflict: true } }));
     const row = await benchRow(db, b.id);
     expect(row.hfId).toBeNull(); // 포기 — 죽으면 매 회차 같은 충돌로 재시도된다
     expect(row.links).toEqual([HF_LINK]); // 나머지 필드는 산다
-    expect((await revisionsOf(db)).map((x) => x.action)).toEqual(["no_change", "no_change"]); // 기준선도 산다
+    expect((await revisionsOf(db)).map((x) => x.action)).toEqual(ENRICH_SECTION_KEYS.map(() => "no_change")); // 기준선도 산다
     expect(await selectEnrichTargets(db, 10)).toEqual([]);
   });
 
@@ -657,7 +670,7 @@ describe("ingestEnrich — benchmark links·hfId", () => {
     const db = await createTestDb();
     const b = await seedBenchmark(db, "humaneval", 1);
     const gh = { kind: "github" as const, url: "https://github.com/openai/human-eval", reason: "저장소 확인" };
-    const raw = JSON.stringify({ definition: "no_change", usage: "no_change", links: [gh], hfId: null });
+    const raw = rawD({ links: [gh], hfId: null });
 
     const r = await ingestEnrich(db, await targetOf(db, "humaneval"), raw);
 
@@ -670,7 +683,7 @@ describe("ingestEnrich — benchmark links·hfId", () => {
   it("hfId만 와도(links 무응답) 저장된다 — 두 필드는 상호 독립", async () => {
     const db = await createTestDb();
     const b = await seedBenchmark(db, "humaneval", 1);
-    const raw = JSON.stringify({ definition: "no_change", usage: "no_change", hfId: "openai/humaneval" });
+    const raw = rawD({ hfId: "openai/humaneval" });
 
     const r = await ingestEnrich(db, await targetOf(db, "humaneval"), raw);
 
@@ -701,11 +714,11 @@ describe("ingestEnrich — benchmark links·hfId", () => {
 
     const r = await ingestEnrich(db, await targetOf(db, "humaneval"), "{ 이건 JSON이 아니다 ");
 
-    expect(r).toEqual(counts({ unparsed: 2, benchmark: { linksFilled: false, hfIdFilled: false, hfIdConflict: false } }));
+    expect(r).toEqual(counts({ unparsed: ENRICH_SECTION_KEYS.length, benchmark: { linksFilled: false, hfIdFilled: false, hfIdConflict: false } }));
     const row = await benchRow(db, b.id);
     expect(row.links).toBeNull();
     expect(row.hfId).toBeNull();
-    expect((await revisionsOf(db)).map((x) => x.action)).toEqual(["no_change", "no_change"]);
+    expect((await revisionsOf(db)).map((x) => x.action)).toEqual(ENRICH_SECTION_KEYS.map(() => "no_change"));
     expect(await selectEnrichTargets(db, 10)).toEqual([]);
   });
 

@@ -16,7 +16,7 @@ import { ENRICH_PROMPT_VERSION } from "@/notes/prompts";
 import {
   selectEnrichTargets, selectEnrichTargetsWithStats, rankEnrichTargets, type EnrichTarget,
 } from "@/classify/enrich-targets";
-import type { PeriodicKind } from "@/classify/entity-kind-tables";
+import { ENRICH_SECTION_KEYS, type PeriodicKind } from "@/classify/entity-kind-tables";
 import type { EntityKind, SectionKey, SectionRow } from "@/classify/entity-description";
 
 /**
@@ -356,8 +356,7 @@ describe("selectEnrichTargets — 전 절 잠금 제외", () => {
   it("두 절이 모두 잠긴 개념은 후보가 아니다(무한 재선정 방지)", async () => {
     const db = await createTestDb();
     const m = await seedMethod(db, "m-1", 1); // 이력 없음 = 새 논문 있음
-    await seedSection(db, "method", m.id, "definition", true);
-    await seedSection(db, "method", m.id, "usage", true);
+    for (const k of ENRICH_SECTION_KEYS) await seedSection(db, "method", m.id, k, true);
 
     // 손댈 절이 없어 이력을 안 남기고 → 기준선이 안 갱신되고 → 매 회차 다시 뽑힌다.
     expect(await selectEnrichTargets(db, 10)).toEqual([]);
@@ -499,8 +498,7 @@ describe("selectEnrichTargets — benchmark(세 번째 갈래)", () => {
     const [t] = await selectEnrichTargets(db, 10);
     expect(t.aliases).toEqual(["aime24"]); // 발췌(Task 5)의 바늘 — 분야와 달리 컬럼이 실재한다
 
-    await seedSection(db, "benchmark", b.id, "definition", true);
-    await seedSection(db, "benchmark", b.id, "usage", true);
+    for (const k of ENRICH_SECTION_KEYS) await seedSection(db, "benchmark", b.id, k, true);
     expect(await selectEnrichTargets(db, 10)).toEqual([]);
   });
 });

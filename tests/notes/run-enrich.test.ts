@@ -46,11 +46,10 @@ async function seedConcept(db: TestDb, slug: string, paperCount: number) {
   return { id: m.id, slug, paperIds };
 }
 
-/** 두 절 다 새 본문을 제안하는 정상 응답. */
-const PROPOSE = JSON.stringify({
-  definition: { text: "정의 본문", reason: "새 논문 반영" },
-  usage: { text: "쓰임 본문", reason: "새 논문 반영" },
-});
+/** 요청된 절 전부에 새 본문을 제안하는 정상 응답(절 수는 ENRICH_SECTION_KEYS가 정한다). */
+const PROPOSE = JSON.stringify(
+  Object.fromEntries(ENRICH_SECTION_KEYS.map((k) => [k, { text: `${k} 본문`, reason: "새 논문 반영" }])),
+);
 
 /** callLlm 스텁 — 받은 프롬프트를 기록해 "무엇이 실렸나"를 밖에서 본다. */
 function recorder(reply: string = PROPOSE) {
@@ -331,7 +330,7 @@ describe("runEnrich — benchmark 종의 도구 의사(WebSearch)", () => {
   }
 
   const PROPOSE_BENCH = JSON.stringify({
-    definition: "no_change", usage: "no_change",
+    ...Object.fromEntries(ENRICH_SECTION_KEYS.map((k) => [k, "no_change"])),
     links: [{ kind: "hf", url: "https://huggingface.co/datasets/openai/humaneval", reason: "HF 공식 dataset" }],
     hfId: "openai/humaneval",
   });
@@ -456,15 +455,23 @@ describe("enrichDoneLine — benchmark 갈래", () => {
  * 인입이 절을 흘린 결과를 손으로 만들어 먹이면 그 칸이 올라간다.
  */
 describe("EnrichTally", () => {
-  const ok = { created: 1, updated: 0, noChange: 1, unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null };
+  const ok = {
+    created: 1, updated: 0, noChange: ENRICH_SECTION_KEYS.length - 1,
+    unparsed: 0, identical: 0, skippedLocked: 0, benchmark: null,
+  };
 
   it("여섯 칸을 각각 누적한다(합치지 않는다)", () => {
     let t = emptyEnrichTally(3);
     t = addEnrichResult(t, ok);
-    t = addEnrichResult(t, { created: 0, updated: 1, noChange: 0, unparsed: 1, identical: 0, skippedLocked: 0, benchmark: null });
+    t = addEnrichResult(t, {
+      created: 0, updated: 1, noChange: 0, unparsed: ENRICH_SECTION_KEYS.length - 1,
+      identical: 0, skippedLocked: 0, benchmark: null,
+    });
     expect(t).toEqual({
       targetsD: 3, doneD: 2, failedD: 0,
-      dCreated: 1, dUpdated: 1, dNoChange: 1, dUnparsed: 1, dIdentical: 0, dSkippedLocked: 0,
+      dCreated: 1, dUpdated: 1,
+      dNoChange: ENRICH_SECTION_KEYS.length - 1, dUnparsed: ENRICH_SECTION_KEYS.length - 1,
+      dIdentical: 0, dSkippedLocked: 0,
       dSectionSumMismatch: 0,
     });
   });
