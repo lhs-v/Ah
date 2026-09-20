@@ -41,10 +41,15 @@ describe("buildCuratePrompt", () => {
     for (const s of [ID_A, ID_B, ID_C, "slug: mla", "slug: titans", "출처 cwc", "출처 auto", "논문 7편", "논문 1편", "다중 잠재 어텐션"])
       expect(p).toContain(s);
     expect(p).toContain("유사도 0.912"); // 소수 3자리 — 문턱(0.86) 근처의 미세 차이가 화면·로그에서 뭉개지지 않게
-    // 묶음 머리글이 서로를 구분한다(LLM이 "새로 생긴 것"과 "1편짜리"를 같은 목록으로 읽지 않게).
-    expect(p).toContain("새로 생긴 개념");
+    // 묶음 머리글이 서로를 구분한다(LLM이 두 목록을 한 덩어리로 읽지 않게).
+    // fresh 제목은 **노출 여부**를 말한다 — "새로 생긴"이면 LLM이 나이를 근거로 읽는데, 여기 서는
+    // 개념 중 상당수는 오래전에 생겼지만 상한에 밀려 한 번도 카드에 못 올라온 것들이다(0050).
+    expect(p).toContain("아직 큐레이션 카드에 오른 적 없는 개념 1종(오래된 것부터)");
+    expect(p).not.toContain("새로 생긴 개념");
     expect(p).toContain("논문 1편에만");
     expect(p).toContain("비슷한 이름 쌍");
+    // 쌍 줄이 가리키는 곳은 **바로 아래 카드**뿐이다 — 묶음별 호출이라 한 프롬프트에 앞 묶음이 없다.
+    expect(p).toContain("각 줄의 두 id는 바로 아래 카드를 가리킨다");
   });
 
   it("R3: 후보마다 링크 논문 id·제목이 나열된다 — split의 paperIds가 고를 어휘다", () => {
