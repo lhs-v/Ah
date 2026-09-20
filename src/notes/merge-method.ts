@@ -23,7 +23,7 @@
 // (인과 날조) 대안보다 이 그림자를 수용하는 쪽이 덜 틀리다 — 병합은 드문 사람 행위고 다음 실제
 // 변경 회차가 그림자를 자연 청산한다. entity-history.ts 해당 계산부에 상호 참조를 남겼다.
 // Area executeMerge(taskAreaMap 재지정) 동형. 트리거(Pass C 제안/수동)는 별도 — 여긴 원자 기계만.
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { entityRevisions, entitySections, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
 
@@ -31,19 +31,27 @@ type MergeResult = { ok: true } | { ok: false; error: string };
 
 export async function mergeMethod(db: Db, fromId: string, toId: string): Promise<MergeResult> {
   if (fromId === toId) return { ok: false, error: "from==to" };
-  const [from] = await db.select().from(methods).where(eq(methods.id, fromId));
-  const [to] = await db.select().from(methods).where(eq(methods.id, toId));
-  if (!from || !to) return { ok: false, error: "개념 없음" };
-  // 양쪽 다 **active일 때만** 병합한다(최종 리뷰 M1) — 구 가드는 merged만 막아 `discarded` 개념이
-  // 병합의 from·to로 통과했다: 폐기된 개념을 to로 삼으면 링크·절이 카탈로그에서 내린 페이지로
-  // 빨려 들어가 화면 어디에도 안 남고(discarded는 목록·페이지 밖), from이 discarded면 이미 사람이
-  // 내린 개념을 되살려 merged로 바꿔 `mergedIntoId` 리다이렉트를 세운다(폐기 결정의 조용한 번복).
-  // 문구에 status를 실어 apply.ts의 `merge_failed:<error>`가 어느 상태에서 막혔는지 말하게 한다.
-  if (from.status !== "active") return { ok: false, error: `from이 active가 아님(status=${from.status})` };
-  if (to.status !== "active") return { ok: false, error: `to가 active가 아님(status=${to.status})` };
+  // 크래시 반쪽 방지 — 쓰기 전부를 원자적으로(유령 활성 개념 창 제거). **가드도 이 안에 있다**
+  // (최종 리뷰 M8): 구 코드는 트랜잭션 **밖**에서 상태를 읽어, 그 사이 다른 요청이 같은 개념을
+  // 병합·폐기하면 이미 죽은 개념을 from·to로 삼아 쓰기가 그대로 나갔다(카드 더블클릭·데몬과 웹의
+  // 동시 진입). `for update`로 두 행을 잠그고 상태를 다시 보면 둘째 요청은 첫째의 커밋을 기다렸다가
+  // 갱신된 status를 읽고 거절된다. 두 id를 **한 문장에서 id 순으로** 잠그는 것은 교착 방지다 —
+  // A→B와 B→A가 동시에 들어와도 잠금 순서가 같다(각각 따로 select하면 서로의 행을 기다린다).
+  return await db.transaction(async (tx): Promise<MergeResult> => {
+    const locked = await tx.select().from(methods)
+      .where(inArray(methods.id, [fromId, toId])).orderBy(asc(methods.id)).for("update");
+    const from = locked.find((m) => m.id === fromId);
+    const to = locked.find((m) => m.id === toId);
+    if (!from || !to) return { ok: false, error: "개념 없음" };
+    // 양쪽 다 **active일 때만** 병합한다(최종 리뷰 M1) — 구 가드는 merged만 막아 `discarded` 개념이
+    // 병합의 from·to로 통과했다: 폐기된 개념을 to로 삼으면 링크·절이 카탈로그에서 내린 페이지로
+    // 빨려 들어가 화면 어디에도 안 남고(discarded는 목록·페이지 밖), from이 discarded면 이미 사람이
+    // 내린 개념을 되살려 merged로 바꿔 `mergedIntoId` 리다이렉트를 세운다(폐기 결정의 조용한 번복).
+    // 문구에 status를 실어 apply.ts의 `merge_failed:<error>`가 어느 상태에서 막혔는지 말하게 한다.
+    // (여기서 돌아가도 쓴 것이 없어 커밋할 것도 없다 — 거절은 무쓰기다.)
+    if (from.status !== "active") return { ok: false, error: `from이 active가 아님(status=${from.status})` };
+    if (to.status !== "active") return { ok: false, error: `to가 active가 아님(status=${to.status})` };
 
-  // 크래시 반쪽 방지 — 쓰기 전부를 원자적으로(유령 활성 개념 창 제거). 가드 select는 트랜잭션 밖(위)에서 이미 완료.
-  await db.transaction(async (tx) => {
     // paper_methods 재지정: from을 가리키는 링크를 to로. to에 이미 있으면 onConflictDoNothing 후 from행 삭제.
     const fromLinks = await tx.select().from(paperMethods).where(eq(paperMethods.methodId, fromId));
     for (const l of fromLinks) {
@@ -94,6 +102,6 @@ export async function mergeMethod(db: Db, fromId: string, toId: string): Promise
     // mergedIntoId는 status=merged와 **한 쌍**이다(개념 층 §2.2): 병합된 페이지의 redirect 목적지이자
     // 되돌리기(T6)의 좌표. 같은 UPDATE에 두어 "merged인데 목적지가 없는" 반쪽 상태를 만들지 않는다.
     await tx.update(methods).set({ status: "merged", mergedIntoId: toId }).where(eq(methods.id, fromId));
+    return { ok: true };
   });
-  return { ok: true };
 }
