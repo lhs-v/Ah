@@ -11,7 +11,6 @@ const base: PaperNextActionInput = {
   readingProgress: null,
   highlightCount: 0,
   hasNoteSummary: false,
-  pendingSuggestionCount: 0,
   from: "/library",
 };
 
@@ -66,13 +65,6 @@ describe("getPaperNextAction", () => {
     expect(action.href).toContain("/review?paper=paper-1");
   });
 
-  it("하이라이트 없이 미처리 제안만 있으면 /inbox로 보낸다", () => {
-    const action = getPaperNextAction({ ...base, pendingSuggestionCount: 2 });
-    expect(action.kind).toBe("triage");
-    expect(action.href).toContain("/inbox?paper=paper-1");
-    expect(action.reason).toContain("2건");
-  });
-
   // 리뷰 라운드 2: 노트 단계의 도착은 **해시가 아니라 anchor + revealNoteSection 브리지**다.
   // 다음 행동은 탭 바 위 헤더(모든 탭 공통)에 있고 노트 절은 개요 탭 패널 안에만 렌더되므로,
   // 같은 라우트 + `#note-sec-…` 링크는 개요 밖 탭에서 조용히 무동작이 된다.
@@ -87,21 +79,16 @@ describe("getPaperNextAction", () => {
 
   it("요약 없는 노트는 note 단계로 가지 않는다(도착지 없는 단계 금지)", () => {
     // 구 노트: 행은 있으나 getNoteSummary가 null이라 note-view가 요약 블록을 통째로 뺀다.
-    // page.tsx가 그 술어로 hasNoteSummary를 내리므로 여기선 false — 다음 우선순위로 흘러야 한다.
     expect(getPaperNextAction({ ...base, hasNoteSummary: false }).kind).toBe("explore");
-    // 제안이 함께 있으면 노트가 아니라 제안 단계로 흐른다(빈 화면 대신 할 일이 있는 화면).
-    expect(getPaperNextAction({ ...base, hasNoteSummary: false, pendingSuggestionCount: 1 }).kind).toBe("triage");
   });
 
   it("다른 단계에는 anchor가 붙지 않는다(링크로 닿는 목적지)", () => {
     expect(getPaperNextAction({ ...base, highlightCount: 1 }).anchor).toBeUndefined();
-    expect(getPaperNextAction({ ...base, pendingSuggestionCount: 1 }).anchor).toBeUndefined();
     expect(getPaperNextAction(base).anchor).toBeUndefined();
   });
 
-  it("셋이 겹치면 하이라이트 → 제안 → 노트 순으로 이긴다", () => {
-    expect(getPaperNextAction({ ...base, highlightCount: 1, pendingSuggestionCount: 1, hasNoteSummary: true }).kind).toBe("review");
-    expect(getPaperNextAction({ ...base, pendingSuggestionCount: 1, hasNoteSummary: true }).kind).toBe("triage");
+  it("하이라이트가 노트를 이긴다(둘 다 있을 때 목적지는 /review)", () => {
+    expect(getPaperNextAction({ ...base, highlightCount: 1, hasNoteSummary: true }).kind).toBe("review");
   });
 
   it("falls back to exploration for a ready, untouched paper", () => {

@@ -7,8 +7,8 @@
  * 그래서 anchor가 붙은 단계만 <button>(revealNoteSection 브리지 호출)으로 서야 한다.
  * 순수 규칙(paper-next-action.test.ts)만 핀되면 이 분기가 링크로 되돌아가도 전량 초록이다.
  *
- * 인박스 여정 §6.2 추가: 헤더 자리는 **단계에 따라 통째로 갈린다** — repair·confirm_meta·classify·
- * suggest면 접힌 여정 카드, done이면 기존 배지. 판정이 page.tsx(서버, 렌더 불가)에 있으면 이 회귀를
+ * 인박스 여정 §6.2 추가: 헤더 자리는 **단계에 따라 통째로 갈린다** — repair·confirm_meta면
+ * 접힌 여정 카드, done이면 기존 배지. 판정이 page.tsx(서버, 렌더 불가)에 있으면 이 회귀를
  * 테스트로 잡을 수 없어 `PaperHeaderAction` 한 곳으로 내렸다 — 여기가 그 분기의 유일한 핀이다.
  *
  * ⚠ onClick이 브리지를 부르는지는 여기서 못 잡는다 — renderToStaticMarkup은 이벤트를 붙이지도
@@ -35,7 +35,6 @@ const base: Omit<PaperNextActionInput, "readingProgress"> = {
   metaConfirmedAt: null,
   highlightCount: 0,
   hasNoteSummary: false,
-  pendingSuggestionCount: 0,
   from: "/library",
 };
 

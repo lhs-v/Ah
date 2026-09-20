@@ -26,8 +26,8 @@ export type PaperNextActionInput = {
   paperId: string;
   paperStatus: "processing" | "needs_review" | "ready" | "failed";
   pdfPath: string | null;
-  /** 여정 단계 입력(스펙 §3.1) — 규칙은 getJourneyStage 한 곳에만 산다. 분류 단계가 폐지되며
-   *  그 확인 시각 입력도 함께 사라졌다(2026-09-20 — 주 태스크 자동 결정). */
+  /** 여정 단계 입력(여정 §3.1) — 규칙은 getJourneyStage 한 곳에만 산다. 분류 단계(2026-09-20)와
+   *  정리 단계(개념 층 K6)가 차례로 폐지되며 그 입력들도 함께 사라졌다. */
   metaSource: MetaSource | null;
   metaConfirmedAt: Date | null;
   readingProgress: number | null;
@@ -35,14 +35,13 @@ export type PaperNextActionInput = {
   /** 정리 노트의 **요약 절이 실재하는가**(getNoteSummary != null — note-view가 쓰는 같은 술어).
    *  노트 행 유무가 아니다: 구 노트는 요약이 없어 화면에 도착지가 없다. */
   hasNoteSummary: boolean;
-  pendingSuggestionCount: number;
   from: string;
 };
 
 /**
  * 개인 연구 루프에서 한 논문을 열었을 때의 다음 행동을 결정한다.
  * 우선순위는 복구 → 도착 확인 → 이어 읽기 → 기억 회수 → 탐색으로 고정하고,
- * 기억 회수 단계 안에서만 신호별로 목적지가 갈린다(하이라이트 → 제안 → 노트, 리뷰 라운드 1 I-2).
+ * 기억 회수 단계 안에서만 신호별로 목적지가 갈린다(하이라이트 → 노트, 리뷰 라운드 1 I-2).
  * 이 함수는 DB/localStorage를 읽지 않고, 서버와 클라이언트 모두에서 같은 규칙을 쓴다.
  */
 export function getPaperNextAction(input: PaperNextActionInput): PaperNextAction {
@@ -54,7 +53,6 @@ export function getPaperNextAction(input: PaperNextActionInput): PaperNextAction
     pdfPath: input.pdfPath,
     metaSource: input.metaSource,
     metaConfirmedAt: input.metaConfirmedAt,
-    pendingSuggestionCount: input.pendingSuggestionCount,
   });
 
   if (stage === "repair") {
@@ -85,27 +83,16 @@ export function getPaperNextAction(input: PaperNextActionInput): PaperNextAction
     };
   }
 
-  // 회수 단계는 목적지가 셋으로 갈린다(리뷰 라운드 1, I-2). /review?paper=는 **하이라이트만**
+  // 회수 단계는 목적지가 둘로 갈린다(리뷰 라운드 1, I-2). /review?paper=는 **하이라이트만**
   // 보여주므로 하이라이트 없이 이 화면으로 보내면 빈 피드가 뜬다 — 신호마다 실제로 그것이 있는
-  // 화면으로 보낸다: 하이라이트→/review · 미처리 제안→/inbox(여정 카드 한 편 모드) ·
-  // 노트→개요 탭의 정리 노트 절(개요가 기본 탭이라 해시만으로 닿는다).
+  // 화면으로 보낸다: 하이라이트→/review · 노트→개요 탭의 정리 노트 절(개요가 기본 탭이라
+  // 해시만으로 닿는다).
   if (input.highlightCount > 0) {
     return {
       kind: "review",
       label: "정리·재검토",
       href: withFrom(`/review?paper=${encodeURIComponent(input.paperId)}`, input.from),
       reason: "이 논문에서 남긴 하이라이트와 메모를 다시 확인합니다.",
-    };
-  }
-
-  // 미처리 제안은 결정이 남은 일이라 읽을거리(노트)보다 앞에 둔다. 여기까지 왔다면 stage는
-  // suggest 아니면 done이다(repair·confirm_meta는 위에서 이미 반환했다).
-  if (stage === "suggest") {
-    return {
-      kind: "triage",
-      label: "제안 확인",
-      href: inboxHref,
-      reason: `이 논문의 정리 노트에서 나온 연결 제안 ${input.pendingSuggestionCount}건이 결정을 기다립니다.`,
     };
   }
 
