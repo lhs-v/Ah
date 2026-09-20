@@ -188,9 +188,11 @@ export type ConceptLineageInfo = {
  * `methods.first_paper_id`만 있다. 최초 1건을 고르는 키는 (created_at, id) 오름차순이다.
  *
  * payload의 형상은 인입이 정한 3채널 공통형 `{paperId, slug, reason, quotes, isNew}`
- * (note-channels.ts NoteChannel.inboxKind 도크 · ingest-note.ts:144)이라 slug 일치로 찾는다.
- * 규칙 fold로 접힌 제안은 payload.slug가 **접힌 쪽** 이름이라 여기 걸리지 않는다 — 의도다
- * (그 개념의 계보가 아니라 남의 제안이 접혀 온 것).
+ * (note-channels.ts NoteChannel.inboxKind 도크 · ingest-note.ts:144)이라 slug 일치로 찾되, 대조 키는
+ * `coalesce(approvedAs.slug, slug)`다(m5) — 사람이 slug를 고쳐 승인한 행(approvedAs)은 payload.slug가
+ * 옛 제안 이름이라 원 slug만 보면 그 개념의 계보가 통째로 사라진다.
+ * 규칙 fold로 접힌 제안(`foldedInto` 있음)은 **제외**한다 — 그 행의 approvedAs는 접힌 대상을 가리키지만
+ * 남의 제안이 이리로 접혀 온 기록이지 이 개념의 탄생 근거가 아니다.
  *
  * ⚠ 인박스 행은 **지금도 그 링크가 살아 있을 때만** 계보가 된다(코디네이터 판정 (b)): [자동 링크
  * 빼기](§5)가 그 논문의 paper_methods 행을 지웠는데도 "처음 나온 논문 + 그때의 인용"을 그대로
@@ -209,7 +211,14 @@ export async function loadConceptLineage(db: Db, methodId: string): Promise<Conc
     .where(and(
       eq(classifyInbox.kind, "note_concept_link"),
       eq(classifyInbox.status, "approved"),
-      sql`${classifyInbox.payload}->>'slug' = ${m.slug}`,
+      // 대조 키는 **착지한 개념의 slug**다(최종 리뷰 m5): 승인 경로는 사람이 slug를 고쳐 승인할 수
+      // 있고(approve-suggestion.ts `approvedAs`), 그때 payload.slug는 LLM이 낸 옛 제안 slug로 남는다 —
+      // 원 slug만 대조하던 구 코드에서는 그 개념의 계보(논문·근거 인용)가 통째로 안 보였다.
+      sql`coalesce(${classifyInbox.payload}->'approvedAs'->>'slug', ${classifyInbox.payload}->>'slug') = ${m.slug}`,
+      // 단 **fold 행은 뺀다**: 접힌 제안의 approvedAs는 접힌 대상(이 개념)을 가리키지만 그 행은 남의
+      // 제안이 이리로 접혀 온 기록이지 이 개념의 탄생 근거가 아니다(coalesce가 없던 때는 payload.slug가
+      // 원 제안 slug라 저절로 빠졌다 — 이제는 명시해야 한다).
+      sql`${classifyInbox.payload}->'foldedInto' is null`,
     ))
     .orderBy(asc(classifyInbox.createdAt), asc(classifyInbox.id))
     .limit(1);

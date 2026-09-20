@@ -308,6 +308,35 @@ describe("loadConceptLineage — 인박스 원장 최초 1건 + methods 컬럼(�
     expect(lineage.createdAt.toISOString()).toBe("2026-09-10T00:00:00.000Z");
   });
 
+  // 최종 리뷰 m5 — 승인 경로는 사람이 slug를 고쳐 승인할 수 있고(approvedAs), 그때 payload.slug는
+  // LLM이 낸 옛 제안 이름으로 남는다. 원 slug만 대조하던 구 코드에서는 그 개념의 계보(논문·근거
+  // 인용)가 통째로 안 보였다. 반대로 fold 행의 approvedAs는 접힌 대상을 가리키지만 그것은 남의
+  // 제안이 접혀 온 기록이라 계보가 아니다 — 그래서 명시적으로 뺀다.
+  it("approvedAs로 교정 승인된 행도 계보로 읽고, fold 행은 계보가 아니다", async () => {
+    const db = await createTestDb();
+    const s = await seed(db);
+    const [other] = await db.insert(papers).values({ title: "Fold Source" }).returning();
+    await db.insert(paperMethods).values([
+      { paperId: s.paper.id, methodId: s.attn.id, source: "note" },
+      { paperId: other.id, methodId: s.attn.id, source: "note_auto" },
+    ]);
+    await db.insert(classifyInbox).values([
+      // 남의 제안이 이 개념으로 접힌 행 — 더 이르지만 계보가 아니다.
+      { kind: "note_concept_link", status: "approved", createdAt: T("2026-09-01T00:00:00Z"),
+        payload: { paperId: other.id, slug: "attn-variant", quotes: ["남의 인용"],
+          foldedInto: { slug: "attention", name: "Attention", score: 0.8 },
+          approvedAs: { slug: "attention", name: "Attention" } } },
+      // 사람이 slug를 고쳐 승인한 행 — payload.slug는 옛 제안 이름이다.
+      { kind: "note_concept_link", status: "approved", createdAt: T("2026-09-02T00:00:00Z"),
+        payload: { paperId: s.paper.id, slug: "attn", reason: "승인하며 교정", quotes: ["교정 승인 인용"],
+          approvedAs: { slug: "attention", name: "Attention" } } },
+    ]);
+
+    const lineage = await loadConceptLineage(db, s.attn.id);
+    expect(lineage.firstPaper).toEqual({ id: s.paper.id, title: "Transformer" });
+    expect(lineage.quotes).toEqual(["교정 승인 인용"]);
+  });
+
   it("인박스 행이 없으면 methods.firstPaperId만(인용 없음) — CWC 시드 개념의 정상 상태", async () => {
     const db = await createTestDb();
     const s = await seed(db);
