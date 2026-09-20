@@ -22,7 +22,6 @@ const TABLE: Row[] = [
   ["processing", "repair", "processing", "막 올라와 PDF도 없는 상태 — 기다린다"],
   ["processing", "done", "processing", "★ 회귀 자리: done은 '수집 끝'이 아니라 '사람 할 일 없음'이다"],
   ["ready", "confirm_meta", "queued", "도착 확인 카드가 큐에 섰다"],
-  ["ready", "suggest", "queued", "연결 제안이 큐에 섰다"],
   ["ready", "done", "ready", "사람 할 일 없이 끝남 — 논문 페이지로"],
   ["failed", "repair", "queued", "실패도 큐다(복구 카드가 기다린다)"],
   ["needs_review", "repair", "queued", "검토 대기도 큐다"],
