@@ -19,7 +19,7 @@ const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward(
 const queue: JourneyQueue = {
   items: [
     { paperId: "p1", title: "Repair Me", stage: "repair", createdAt: new Date("2026-09-01T00:00:00Z") },
-    { paperId: "p2", title: "Suggest Me", stage: "suggest", createdAt: new Date("2026-09-02T00:00:00Z") },
+    { paperId: "p2", title: "Confirm Me", stage: "confirm_meta", createdAt: new Date("2026-09-02T00:00:00Z") },
   ],
   awaitingNotes: [{ paperId: "p9", title: "Waiting Note" }],
   absorbedNotices: [{ eventId: "e1", paperId: "p8", title: "Survivor", uploadedAt: new Date("2026-09-18T00:00:00Z") }],
@@ -42,9 +42,9 @@ describe("JourneyQueueClient — 목록", () => {
 
   it("행마다 제목·단계 배지·도착일이 있고 펼침 행에만 카드가 선다", () => {
     expect(html).toContain("Repair Me");
-    expect(html).toContain("Suggest Me");
+    expect(html).toContain("Confirm Me");
     expect(html).toContain("복구");
-    expect(html).toContain("정리");
+    expect(html).toContain("메타 확인");
     expect(html).toContain("2026-09-01");
     expect(html).toContain("arXiv ID");                          // 펼쳐진 p1의 복구 카드
     expect(html).toContain("/inbox?expand=p2");                  // 다른 행은 펼치기 링크만
@@ -59,6 +59,7 @@ describe("JourneyQueueClient — 목록", () => {
   it("노트 대기는 별도 회색 절이고 남은 수와 섞이지 않는다", () => {
     expect(html).toContain("노트 대기");
     expect(html).toContain("Waiting Note");
+    expect(html).toContain("정리 노트가 나오면 개념·벤치마크 연결이 자동으로 붙습니다");
     expect(html.indexOf("남은 2편")).toBeLessThan(html.indexOf("노트 대기"));
   });
 

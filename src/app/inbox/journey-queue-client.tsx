@@ -57,8 +57,8 @@ export default function JourneyQueueClient({
     const next = queue.items[focusIndex + delta];
     if (next) router.push(`/inbox?paper=${encodeURIComponent(next.paperId)}`);
   }, [focusIndex, queue.items, router]);
-  // Enter = 지금 보고 있는 카드의 기본 버튼(§6.1). 기본 행동은 단계마다 다르므로(재해소·맞음·확인·
-  // 정리 완료) 화면이 그것을 흉내 내지 않는다 — 카드가 자기 첫 버튼에 붙여 준 ref를 눌러 준다.
+  // Enter = 지금 보고 있는 카드의 기본 버튼(§6.1). 기본 행동은 단계마다 다르므로(재해소·맞음·확인)
+  // 화면이 그것을 흉내 내지 않는다 — 카드가 자기 첫 버튼에 붙여 준 ref를 눌러 준다.
   // 버튼이 없는 카드(본문 없는 복구 카드)에서는 ref가 비어 있어 Enter가 아무 일도 하지 않는다.
   const primaryActionRef = useRef<HTMLButtonElement | null>(null);
   // 핸들러 객체를 useMemo로 고정한다(M-7). useJourneyKeys의 effect 의존성이 이 객체라, 매 렌더
@@ -157,7 +157,7 @@ export default function JourneyQueueClient({
           {queue.awaitingNotes.length > 0 && (
             <div style={{ marginTop: 18, paddingTop: 8, borderTop: "1px solid var(--border)", color: "var(--muted)" }}>
               <div style={{ fontSize: 12, fontWeight: 700 }}>노트 대기 {queue.awaitingNotes.length}</div>
-              <p style={{ fontSize: 11, margin: "2px 0 0" }}>정리 노트가 나오면 제안 카드가 여기로 옵니다(남은 수에는 세지 않습니다).</p>
+              <p style={{ fontSize: 11, margin: "2px 0 0" }}>정리 노트가 나오면 개념·벤치마크 연결이 자동으로 붙습니다(남은 수에는 세지 않습니다).</p>
               <ul style={{ fontSize: 12, margin: "4px 0 0", paddingLeft: 16 }}>
                 {queue.awaitingNotes.map((a) => (
                   <li key={a.paperId}>{a.title ?? "(제목 없음)"}</li>
