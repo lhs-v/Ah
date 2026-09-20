@@ -9,6 +9,7 @@ import { SUGGEST_NEW_CAP } from "@/notes/types";
 import type { EnrichTarget } from "@/classify/enrich-targets";
 import { EXCERPT_CHARS, type Excerpt } from "@/classify/enrich-excerpts";
 import { BENCHMARK_LINK_KINDS } from "@/db/schema";
+import { ENRICH_SECTION_KEYS } from "@/classify/entity-kind-tables";
 
 describe("prompts", () => {
   // 세 버전을 **한 테스트**에서 핀한다(S-Task A2① — 위험 대장 ⚪ "A/B↔D 동반 상향이 주석
@@ -34,8 +35,11 @@ describe("prompts", () => {
     // 재검토 큐로 돌아오는데(위 체크리스트 2) 링크 집합이 줄어드는 이 변경의 이득을 넘는 비용이다.
     expect(NOTE_PROMPT_VERSION).toBe("h1-4");
     expect(SUGGEST_PROMPT_VERSION).toBe("h1-7");
-    // D는 d1-1(08-11 발췌 품질 캠페인 2단 — 이후 벤치마크 변형은 바이트 불변이라 동결, prompts.ts).
-    expect(ENRICH_PROMPT_VERSION).toBe("d1-1");
+    // D는 d2-0(개념 층 사이클 T8 — 절 2개→4개. 절 질문·출력 스키마가 바뀌었으므로 개념·분야
+    // 프롬프트의 바이트 불변이 여기서 끝난다). 상향으로 개념 255 + 분야 86 + 벤치마크 전량이
+    // 재검토 큐에 선다 — **그것이 목적이다**: 새 논문이 붙지 않은 개념도 history·related 두 절을
+    // 받아야 페이지가 위키가 된다. A·B는 동반 상향하지 않는다(노트 본문·분류 제안은 무변).
+    expect(ENRICH_PROMPT_VERSION).toBe("d2-0");
   });
   it("Pass A: 용어 보존·JSON-only·섹션 키·원문·이웃이 프롬프트에 들어간다", () => {
     const p = buildNotePrompt({
@@ -208,8 +212,7 @@ describe("buildEnrichPrompt", () => {
   it("아직 없는 절은 '새로 만드는 자리'임이 드러난다", () => {
     const p = buildEnrichPrompt({ target: target(), excerpts: [] });
     expect(p).toContain("(아직 없음");
-    expect(formatLine(p)).toContain('"definition"');
-    expect(formatLine(p)).toContain('"usage"');
+    for (const k of ENRICH_SECTION_KEYS) expect(formatLine(p)).toContain(`"${k}"`);
   });
 
   it("발췌의 두 층을 다르게 소개한다 — 요약을 언급처럼 믿지 않게", () => {
@@ -289,6 +292,31 @@ describe("buildEnrichPrompt", () => {
     expect(p).not.toContain("# 개념:");
   });
 
+  // ── 절 4개(개념 층 사이클 T8 · 스펙 §4) ──────────────────────────────────────
+  // definition·usage 두 절이던 페이지를 위키로 넓힌다. 묻는 절의 원천은 이 파일이 아니라 kind 표다
+  // (classify/entity-kind-tables.ts ENRICH_SECTION_KEYS → PROMPT_SECTION_KEYS[kind]) — 그래서 아래
+  // 단언도 표를 돈다. 새 두 절의 **규칙**(history의 근거 예외·related의 slug 폐쇄)은 다음 커밋이다.
+  describe("절 4개", () => {
+    it("네 절을 다 보여주고 다 묻는다(잠기지 않은 한)", () => {
+      const p = buildEnrichPrompt({ target: target(), excerpts: [] });
+      for (const k of ENRICH_SECTION_KEYS) {
+        expect(p).toContain(`## ${k} — ${ENRICH_SECTION_LABELS.method[k]}`);
+        expect(formatLine(p)).toContain(`"${k}": {"text": string, "reason": string} | "no_change"`);
+      }
+    });
+
+    it("🔴 잠긴 절만 출력에서 빠진다 — 넷 중 하나를 잠가도 나머지 셋은 그대로 묻는다", () => {
+      const p = buildEnrichPrompt({
+        target: target({ sections: { history: row("내가 쓴 역사", new Date("2026-08-01")) } }),
+        excerpts: [],
+      });
+      expect(formatLine(p)).not.toContain('"history"');
+      for (const k of ENRICH_SECTION_KEYS.filter((x) => x !== "history"))
+        expect(formatLine(p)).toContain(`"${k}"`);
+      expect(p).toContain("내가 쓴 역사"); // 맥락으로는 준다
+    });
+  });
+
   // 벤치마크 변형(벤치마크 엔티티 Task 5). kind가 benchmark면 명사·절 질문이 바뀌고 links·hfId 수집
   // 지시(웹 검색)가 붙는다. 개념·분야 프롬프트는 **바이트 불변**이어야 한다 — 위 기존 단언 전부가 그
   // 절반이고, 마지막 부정 단언이 나머지 절반이다(벤치마크 재료가 그쪽 프롬프트로 새면 빨개진다).
@@ -344,11 +372,11 @@ describe("buildEnrichPrompt", () => {
       for (const t of conceptish) {
         const p = buildEnrichPrompt({ target: t, excerpts: [] });
         // 긍정 단언 — 개념·분야의 절 질문 원문이 그대로 산다. 부정 단언만으로는 절 라벨이 벤치마크
-        // 질문("무엇을 어떻게 측정하는가…")으로 통째로 바뀌는 뮤턴트를 못 잡는다 — 금지어 4종이 그
-        // 라벨 원문과 한 글자도 안 겹친다(리뷰 실측). ENRICH_PROMPT_VERSION d1-1 동결의 근거가 정확히 이
-        // 바이트 불변이라, 이 두 줄이 버전 동결 계약의 테스트 반쪽이다.
-        expect(p).toContain("무엇인가(화면에서 CWC 원문을 대체하는 자리)");
-        expect(p).toContain("내 서재에서 어떻게 쓰이는가(CWC에 대응 원천이 없는 자리)");
+        // 질문으로 통째로 바뀌는 뮤턴트를 못 잡는다(금지어 4종이 그 라벨 원문과 한 글자도 안 겹친다).
+        // 절이 넷이 된 뒤(T8)로는 라벨 표에서 파생한다 — 문구의 단일 원천은 ENRICH_SECTION_LABELS이고
+        // 여기서 리터럴을 다시 적으면 어휘가 두 벌이 된다. 동결되는 것은 이제 "프롬프트 바이트"가 아니라
+        // **벤치마크 재료의 미유입**이다(d2-0은 절 확장으로 올렸다 — 위 버전 핀 주석).
+        for (const k of ENRICH_SECTION_KEYS) expect(p).toContain(ENRICH_SECTION_LABELS.method[k]);
         expect(p).not.toContain("links");
         expect(p).not.toContain("WebSearch");
         expect(p).not.toContain("hfId");

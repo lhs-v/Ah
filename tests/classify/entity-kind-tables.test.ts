@@ -112,4 +112,18 @@ describe("PROMPT_SECTION_KEYS", () => {
     expect(PROMPT_SECTION_KEYS.task).toBe(ENRICH_SECTION_KEYS);
     expect(PROMPT_SECTION_KEYS.benchmark).toBe(ENRICH_SECTION_KEYS);
   });
+
+  // ── 개념 층 T8 · 스펙 §4 ────────────────────────────────────────────────────
+  it("절 보강 세 kind는 이제 절 어휘 전량을 묻는다 — 4절 위키(정의·역사·쓰임·관련)", () => {
+    expect([...ENRICH_SECTION_KEYS]).toEqual([...SECTION_KEYS]);
+    expect([...ENRICH_SECTION_KEYS]).toEqual(["definition", "history", "usage", "related"]);
+  });
+
+  it("🔴 저자·기관은 그 확장을 따라가지 않는다 — 두 배열이 서로 다른 객체다", () => {
+    expect([...PROFILE_SECTION_KEYS]).toEqual(["definition", "usage"]);
+    expect(PROMPT_SECTION_KEYS.author).not.toBe(ENRICH_SECTION_KEYS);
+    expect(PROMPT_SECTION_KEYS.institution).not.toBe(ENRICH_SECTION_KEYS);
+    // 같은 배열을 두 자리에서 재사용하는 "단순화"가 들어오면 여기서 빨개진다 — 그 변경은 저자·기관
+    // 프롬프트에 역사·관련을 묻게 만들고, 그 절들은 매 회차 no_change 이력으로만 쌓인다.
+  });
 });

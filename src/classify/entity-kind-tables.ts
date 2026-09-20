@@ -17,7 +17,7 @@
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import {
   authors, benchmarks, entityRevisions, entitySections, institutions, methods, paperAuthors, paperBenchmarks,
-  paperInstitutions, paperMethods, paperTasks, tasks,
+  paperInstitutions, paperMethods, paperTasks, SECTION_KEYS, tasks,
 } from "@/db/schema";
 import type { EntityKind, SectionKey } from "./entity-description";
 
@@ -210,10 +210,23 @@ export function isPeriodicKind(k: EntityKind): k is PeriodicKind {
  * 트립와이어가 그 접두로 시작하는 대문자 상수를 src·scripts·tests 전역에서 0건으로 못박는다(인박스
  * 여정 사이클의 개명 결과). 이 주석도 그래서 금지어를 그대로 적지 않는다 — 스캔이 주석까지 훑는다.
  */
-/** 절 보강(개념·분야·벤치마크)이 묻는 절. ⚠ **T8에서 `SECTION_KEYS`로 바꾸는 자리가 여기 한 줄이다** —
- *  프롬프트 문구·ENRICH_PROMPT_VERSION 상향과 한 커밋으로 움직여야 한다(먼저 넓히면 T8이 쓰지 않은
- *  문구로 절 2개를 요구하게 된다). */
-export const ENRICH_SECTION_KEYS: readonly SectionKey[] = ["definition", "usage"];
+/**
+ * 절 보강(개념·분야·벤치마크)이 묻는 절 — **절 어휘 전량**(개념 층 사이클 T8 · 스펙 §4).
+ *
+ * 2026-09-20까지는 definition·usage 둘이었다. 개념 페이지를 4절 위키(정의·역사·쓰임·관련)로 만드는
+ * 것이 이 사이클의 목적이고, 그 확장이 **이 한 줄**이다 — 프롬프트(buildEnrichPrompt의 askKeys)·
+ * 인입(ingestEnrich의 SectionProposals 슬라이스)·잠금(allSectionsLocked)·합 검사(addEnrichResult)가
+ * 전부 이 배열 하나를 보므로, 네 곳이 같은 회차에 같은 절 집합을 쓴다는 것이 표의 존재 이유다.
+ * (갈리면 조용하다: 프롬프트는 4절을 묻는데 인입이 2절만 저장하면 나머지 둘은 매 회차 버려지고,
+ *  반대면 묻지도 않은 절에 no_change 이력이 쌓여 unparsed 집계가 거짓으로 오른다.)
+ *
+ * `SECTION_KEYS`를 그대로 가리키는 것이 계약이다 — 앞으로 절 어휘가 늘면 절 보강은 **자동으로**
+ * 그 절을 묻는다. 그래도 "몇 절을 묻는가"의 질문이 사라지지는 않는다: 새 kind는 아래
+ * PROMPT_SECTION_KEYS에서 이 배열과 PROFILE_SECTION_KEYS 중 하나를 반드시 고르고, 저자·기관은
+ * 영구 2절이라 확장을 따라가지 않는다(tests/classify/entity-kind-tables.test.ts가 두 배열이 서로 다른
+ * 객체임을 핀으로 박는다). 새 절이 늘 때 저자·기관에도 물을 것인지는 그때 PROFILE_SECTION_KEYS에서 답한다.
+ */
+export const ENRICH_SECTION_KEYS: readonly SectionKey[] = SECTION_KEYS;
 /** V 검증기(저자·기관) 프로필이 묻는 절 — **영구 2절**(개념 층 §4: "그 kind의 프롬프트는 2절만 요구").
  *  절 어휘가 늘어도 여기는 따라가지 않는다. 빈 절은 렌더되지 않으므로 페이지도 2절 그대로다. */
 export const PROFILE_SECTION_KEYS: readonly SectionKey[] = ["definition", "usage"];
