@@ -33,6 +33,10 @@ class PrimaryTaskAbort extends Error {
 
 export async function setPrimaryTask(db: Db, paperId: string, body: PrimaryTaskBody): Promise<PrimaryTaskResult> {
   // 형식 관문은 트랜잭션 **밖**이다 — 열 이유가 없는 요청으로 커넥션을 잡지 않는다.
+  // paperId부터 본다: uuid가 아닌 경로 조각이 그대로 where절에 내려가면 Postgres가 던져 **500**이
+  // 된다(M-3). 이 경로의 응답 표에 400 URL은 없고 "그런 논문 없음"과 결말이 같으므로 404다
+  // (status 라우트의 같은 판단).
+  if (!isUuid(paperId)) return { ok: false, status: 404, error: "논문 없음" };
   if (typeof body.taskId !== "string" || body.taskId === "") {
     return { ok: false, status: 400, error: "taskId가 필요합니다" };
   }

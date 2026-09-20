@@ -39,3 +39,25 @@ export const POLL_MAX_TICKS = POLL_CAP_MS / POLL_MS;
 export function shouldKeepPolling(startedAt: number, now: number, ticks: number): boolean {
   return now - startedAt < POLL_CAP_MS && ticks < POLL_MAX_TICKS;
 }
+
+/** 한 틱에 동시에 물어보는 최대 항목 수(브리프 §5) — 묶음 10편을 3초마다 10방으로 묻지 않는다. */
+export const POLL_MAX_CONCURRENT = 3;
+
+/**
+ * 묶음 폴링의 회전 선택(리뷰 1 #3) — cursor에서 시작해 **최대 size개**를 고리처럼 집는다.
+ *
+ * 왜 회전인가: 앞에서 size개만 잘라 쓰면(`slice(0, 3)`) 4번째부터는 앞 셋이 끝날 때까지 한 번도
+ * 못 묻고, 그 사이 60초 상한이 지나 **한 번도 조회되지 않은 채 "아직 수집 중"으로 물러난다**.
+ * 커서를 size만큼 밀며 돌면 항목 수 N, 한 틱 size일 때 ⌈N/size⌉ 틱 안에 전부 한 번씩 묻는다.
+ *
+ * 같은 항목을 한 틱에 두 번 집지 않는다(N < size면 N개만 — 고리를 한 바퀴 넘게 돌지 않는다).
+ */
+export function rotateBatch<T>(ids: readonly T[], cursor: number, size: number): T[] {
+  if (ids.length === 0 || size <= 0) return [];
+  const take = Math.min(size, ids.length);
+  // 음수·초과 커서도 고리 안으로 접는다(항목이 줄어든 다음 틱의 커서가 그렇다).
+  const start = ((cursor % ids.length) + ids.length) % ids.length;
+  const out: T[] = [];
+  for (let i = 0; i < take; i++) out.push(ids[(start + i) % ids.length]);
+  return out;
+}

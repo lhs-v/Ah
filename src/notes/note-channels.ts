@@ -111,8 +111,10 @@ export type NoteChannel<K extends NoteChannelKey = NoteChannelKey> = {
    *  + returning 관례(동시 승인 레이스는 호출부가 findLinkableEntity 재조회로 수습 — 멱등). */
   insertEntity: (db: Db, values: { slug: string; name: string }) => Promise<NoteEntityRow | undefined>;
   /** 자동 적용 링크(§5f #1) — source "note_auto"·coalesce upsert(quotes만 — 기존 행 불변). task만
-   *  isPrimary: false 명시(§5f #5 — primary는 CWC·사람 소관). `excluded`는 drizzle에 헬퍼가 없어 sql
-   *  템플릿 원문(Postgres ON CONFLICT의 새 행 별칭)이고, 컬럼명 "quotes"는 스키마 jsonb("quotes")와 같은 원천. */
+   *  isPrimary를 다룬다: 새 행은 false로 넣되 **그 논문에 primary가 하나도 없으면** 그 행을 주 태스크로
+   *  올린다(2026-09-20 자동 분류 — 구 §5f #5 "primary는 CWC·사람 소관"을 primary 0일 때만 푼다).
+   *  `excluded`는 drizzle에 헬퍼가 없어 sql 템플릿 원문(Postgres ON CONFLICT의 새 행 별칭)이고,
+   *  컬럼명 "quotes"는 스키마 jsonb("quotes")와 같은 원천. */
   insertAutoLink: (db: Db, link: NoteLinkValues) => Promise<void>;
   /** 승인 링크 — task는 source "manual"·isPrimary 계산·재승인 시 source 승격(G provenance·§6b primary
    *  보존), concept·benchmark는 source "note"·기존 행 source 불변(quotes만 coalesce). */

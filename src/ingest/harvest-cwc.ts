@@ -252,11 +252,22 @@ export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: str
   await db.transaction(async (tx) => {
     // cwc 행만 교체 — 수동 승인 행(source='manual')은 보존한다.
     await tx.delete(paperTasks).where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.source, "cwc")));
-    // 기존 수동 primary가 있으면 CWC 첫 태스크에 isPrimary를 부여하지 않는다(primary 유일성).
-    const manualPrimary = await tx.select({ taskId: paperTasks.taskId })
+    // primary 원천 우선순위(2026-09-20 자동 분류 리뷰 1): **manual > cwc > note_auto**.
+    // 사람이 고른 배치(manual)는 재수확이 건드리지 않고, 노트가 자동으로 세운 배치(note_auto)는
+    // CWC 수확이 이긴다 — 수확은 그 논문의 정본 태스크 목록을 들고 오기 때문이다.
+    // ⚠ 남은 primary 행을 **먼저 내려야** 한다: 아래 insert는 onConflictDoNothing이라 기존 note_auto
+    // 행의 isPrimary를 바꾸지 못하고, 그대로 두면 CWC 0번과 함께 primary가 두 행이 된다(Area 파생이
+    // 어느 쪽을 읽을지 비결정). 위에서 source='cwc' 행은 이미 지웠으므로 여기 걸리는 것은
+    // manual 아니면 note_auto다.
+    const [existingPrimary] = await tx.select({ taskId: paperTasks.taskId, source: paperTasks.source })
       .from(paperTasks)
-      .where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.source, "manual"), eq(paperTasks.isPrimary, true)));
-    const hasManualPrimary = manualPrimary.length > 0;
+      .where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.isPrimary, true)));
+    const hasManualPrimary = existingPrimary?.source === "manual";
+    if (existingPrimary && !hasManualPrimary && taskIds.length > 0) {
+      await tx.update(paperTasks)
+        .set({ isPrimary: false })
+        .where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.taskId, existingPrimary.taskId)));
+    }
     for (const [i, tid] of taskIds.entries()) {
       await tx.insert(paperTasks).values({
         paperId, taskId: tid, isPrimary: i === 0 && !hasManualPrimary, source: "cwc",

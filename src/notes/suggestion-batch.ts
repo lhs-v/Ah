@@ -16,19 +16,20 @@
  * 방금 해제한 링크를 자동으로 되살린다.
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { classifyInbox } from "@/db/schema";
+import { classifyInbox, paperTasks } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { ENTITY_KIND_TABLES } from "@/classify/entity-kind-tables";
 // slug 형식 관문은 단건 승인과 한 벌을 쓴다(정규식 재선언 금지 — src→@/app import 선례:
 // src/insights/paper-next-action.ts의 @/app/nav-back).
 import { parseApproveOverride } from "@/app/api/classify/parse-approve-override";
-// uuid 관문도 같은 관례로 재수출 없이 그대로 쓴다(events/ack·triage와 한 벌) — 형식이 아닌 id가
+// uuid 관문도 같은 관례로 재수출 없이 그대로 쓴다(events/ack·primary-task와 한 벌) — 형식이 아닌 id가
 // 쿼리로 내려가면 Postgres가 `invalid input syntax for type uuid`로 던져 **500**이 된다(M-3).
 // 카드가 보내는 값이라 평소엔 안 나지만, 500은 트랜잭션 전체를 고장으로 보고해 사람이 무엇을
 // 잘못했는지 못 읽는다(이 파일의 다른 실패는 전부 400/404/409로 말한다).
 import { isUuid } from "@/app/api/authors/[id]/author-identity";
 import { approveNoteLink, rejectSuggestion } from "./approve-suggestion";
 import { NOTE_CHANNELS, noteChannelOfInboxKind, type NoteChannel, type NoteChannelKey } from "./note-channels";
+import { pickSuccessorPrimary } from "./primary-successor";
 
 /** unlink의 kind는 채널 키("task"|"concept"|"benchmark") — 인박스 kind가 아니라 채널 축이다(계약 표 그대로). */
 export type SuggestionBatchBody = {
@@ -176,6 +177,25 @@ export async function applySuggestionBatch(db: Db, body: SuggestionBatchBody): P
             status: "rejected",
             payload: { paperId: body.paperId, slug: entity.slug, reason: "unlinked", quotes: [], isNew: false },
           });
+        }
+      }
+
+      // 주 태스크 승계(리뷰 1 #2) — 자동 primary를 [빼기]로 되돌리면 primary가 0행이 될 수 있고,
+      // 그 논문은 지도 Area를 잃는다. 같은 트랜잭션 안에서 남은 링크 하나가 자리를 잇는다.
+      // task 해제가 있었을 때만 묻는다(개념·벤치마크 해제는 primary와 무관하다).
+      if (body.unlink.some((u) => u.kind === "task")) {
+        const rows = await tx
+          .select({ taskId: paperTasks.taskId, source: paperTasks.source, isPrimary: paperTasks.isPrimary })
+          .from(paperTasks)
+          .where(eq(paperTasks.paperId, body.paperId));
+        if (rows.length > 0 && !rows.some((r) => r.isPrimary)) {
+          const next = pickSuccessorPrimary(rows);
+          if (next) {
+            await tx
+              .update(paperTasks)
+              .set({ isPrimary: true })
+              .where(and(eq(paperTasks.paperId, body.paperId), eq(paperTasks.taskId, next.taskId)));
+          }
         }
       }
 

@@ -1,14 +1,16 @@
 /**
  * POST /api/classify
  *   { seed: true }         → seedMyAreas만(구 mapAllTasks·proposeTasksForUnclassified·evolutionProposals
- *                            호출은 인박스 여정 사이클에서 폐지 — 화면과 함께 생산도 끊는다)
- *   { approve: id }        → classifyInbox 행 approved 처리 (note 링크 채널 3종)
+ *                            호출은 인박스 여정 사이클에서, 미분류 후보 추정은 2026-09-20 자동 분류
+ *                            결정으로 폐지 — 화면과 함께 생산도 끊는다)
+ *   { approve: id }        → classifyInbox 행 approved 처리 (**note 링크 채널 3종만** — 그 밖의 kind는
+ *                            전부 폐지 카드라 400이다)
  *   { reject: id }         → classifyInbox 행 rejected 처리
  *
  * (구 GET은 S-Task C에서 제거 — 소비자 0 실측(인박스 화면은 SSR 로더 사용, fetch는 전부 POST).
  *  여정 큐의 잔량·단계 계산은 src/journey/queue.ts가 단일 원천이다.)
  *
- * 로직은 모두 my-areas.ts에 위임 — 이 라우트는 얇은 HTTP 어댑터만.
+ * 로직은 전부 위임한다(my-areas의 시드 · notes의 승인·거절) — 이 라우트는 얇은 HTTP 어댑터만.
  */
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";

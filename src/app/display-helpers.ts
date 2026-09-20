@@ -54,12 +54,15 @@ export function metaSourceBadge(
  * 사람이 그 자리에서 바꿀지 말지 판단한다(바꾸기·빼기는 primary-task-control).
  *
  * manual이 null인 이유: 사람이 직접 고른 배치는 설명이 필요 없다(metaSourceBadge가 S2 경로 3종에
- * 배지를 안 다는 것과 같은 규율 — 평시에 군더더기를 늘리지 않는다). note_auto와 note는 둘 다
- * "노트가 근거"라 같은 말을 쓴다(전자는 자동 적용, 후자는 그 제안을 사람이 승인한 링크).
+ * 배지를 안 다는 것과 같은 규율 — 평시에 군더더기를 늘리지 않는다).
+ *
+ * 받는 어휘는 **paper_tasks.source 3종**(cwc·manual·note_auto)이다 — 개념·벤치마크 링크의 "note"는
+ * 이 배지의 소비처(태스크 칩)에 오지 않으므로 가지를 두지 않는다(리뷰 1 #9: 못 닿는 분기는
+ * "언젠가 쓸지도"가 아니라 거짓 계약이다). 어휘가 늘면 그때 문구를 정한다.
  */
 export function primarySourceBadge(source: string | null): { label: string } | null {
   if (source === "cwc") return { label: "CWC" };
-  if (source === "note_auto" || source === "note") return { label: "자동 · 노트 근거" };
+  if (source === "note_auto") return { label: "자동 · 노트 근거" };
   return null;
 }
 

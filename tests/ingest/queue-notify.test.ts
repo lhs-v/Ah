@@ -114,6 +114,36 @@ describe("runNextJob — 자동 입장(map_status)", () => {
     expect(await mapStatusOf(db, p.id)).toBe("active");
   });
 
+  /**
+   * 리뷰 1 #6 — 말단 스텝(graph·cwc)이 3회 실패하면 남는 잡이 없어 성공 경로의 자동 입장이 영영
+   * 안 돈다. 사람에게 물을 카드도 없으므로 여기서 닫되, **읽을 수 있는 논문(ready)만** 들인다.
+   */
+  it("말단 잡이 영구 실패해도 ready 논문은 입장시킨다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ status: "ready", mapStatus: "pending_entry" }).returning();
+    await db.insert(ingestJobs).values({ paperId: p.id, step: "graph", attempts: 2 });
+    const r = registry();
+    r.graph = vi.fn(async () => { throw new Error("boom"); });
+
+    await runNextJob(db, r, { notify: async () => {} });
+    const [job] = await db.select().from(ingestJobs).where(eq(ingestJobs.paperId, p.id));
+    expect(job.status).toBe("failed");
+    expect(await mapStatusOf(db, p.id)).toBe("active");
+  });
+
+  it("failed 논문은 들이지 않는다(열 것이 없는 점을 지도에 세우지 않는다)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ status: "processing", mapStatus: "pending_entry" }).returning();
+    await db.insert(ingestJobs).values({ paperId: p.id, step: "extract", attempts: 2 });
+    const r = registry();
+    r.extract = vi.fn(async () => { throw new Error("boom"); });
+
+    await runNextJob(db, r, { notify: async () => {} });
+    const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(after.status).toBe("failed");         // critical 스텝이라 논문도 failed
+    expect(after.mapStatus).toBe("pending_entry");
+  });
+
   it("shelved 논문은 그대로다(사람이 내린 결정을 파이프라인이 뒤집지 않는다)", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ mapStatus: "shelved" }).returning();

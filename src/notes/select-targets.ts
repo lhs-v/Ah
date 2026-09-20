@@ -56,9 +56,10 @@ async function candidates(db: Db): Promise<CandidateRow[]> {
     })
     .from(papers)
     .leftJoin(paperNotes, eq(paperNotes.paperId, papers.id))
-    // 스펙 §3.3: 종전 `mapStatus='active'`는 "입장(분류 확인) 전엔 노트가 없다"를 뜻했다. 새 여정은
-    // 분류 확인이 입장을 겸하므로(§4.C) 그 조건을 두면 사람이 카드를 누를 때까지 즉시 처리(D9)가
-    // 영영 안 일어난다 — 빼는 것은 사람이 명시로 내린 `shelved`뿐이다. map_status는 not null이라
+    // 스펙 §3.3: 종전 `mapStatus='active'`는 "입장(분류 확인) 전엔 노트가 없다"를 뜻했다. 분류
+    // 확인 자체가 폐지되고(2026-09-20) 입장은 파이프라인 말단이 자동으로 하므로, 그 조건을 두면
+    // 수집이 끝나기 전 논문이 통째로 빠진다 — 빼는 것은 사람이 명시로 내린 `shelved`뿐이다.
+    // map_status는 not null이라
     // `ne`가 행을 흘리지 않는다(nullable이면 null이 조용히 빠졌을 자리).
     .where(and(
       eq(papers.status, "ready"), ne(papers.mapStatus, "shelved"), isNotNull(papers.fullText),

@@ -13,7 +13,8 @@
  * trim) 화면이 자기 계산을 따로 하지 않는다 — 둘이 갈리면 사람은 자기가 적은 것과 다른 줄을 본다.
  */
 import { useState } from "react";
-import { WHY_NOTE_MAX } from "@/corpus/why-note";
+// 순수 규칙만 가져온다(클라 번들 규율) — corpus/why-note.ts는 drizzle 실물을 든다.
+import { WHY_NOTE_MAX } from "@/corpus/why-note-rules";
 
 export default function WhyNoteEdit({ paperId, initial }: { paperId: string; initial: string | null }) {
   const [value, setValue] = useState<string | null>(initial);

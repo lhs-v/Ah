@@ -28,9 +28,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { withFrom } from "@/app/nav-back";
 import { parseArxivList } from "@/ingest/arxiv-input";
-import { WHY_NOTE_MAX } from "@/corpus/why-note";
+// 순수 규칙만 가져온다(클라 번들 규율) — corpus/why-note.ts는 drizzle 실물을 든다.
+import { WHY_NOTE_MAX } from "@/corpus/why-note-rules";
 import { BUTTON_H, BUTTON_PAD_X, DROPZONE_MIN_H, GAP, FS, RADIUS } from "./home-scale";
-import { dockPhaseFor, shouldKeepPolling, POLL_MS, type DockStatusInput } from "./upload-dock-phase";
+import {
+  dockPhaseFor, shouldKeepPolling, rotateBatch, POLL_MS, POLL_MAX_CONCURRENT, type DockStatusInput,
+} from "./upload-dock-phase";
 
 /** 한 항목의 표시 상태. id는 서버가 논문을 만든 뒤에만 있다(busy·error 단계엔 없다). */
 type ItemState =
@@ -41,9 +44,6 @@ type ItemState =
   | { t: "timeout" }
   | { t: "error"; message: string };
 type DockItem = { key: string; label: string; id: string | null; title: string | null; state: ItemState };
-
-/** 동시 폴링 상한(브리프 §5) — 묶음 10편을 3초마다 10방으로 묻지 않는다. 나머지는 다음 틱에. */
-const POLL_MAX_CONCURRENT = 3;
 
 export default function UploadDock() {
   const router = useRouter();
@@ -56,7 +56,11 @@ export default function UploadDock() {
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   // 항목별 폴링 시계 — state로 두면 매 틱 effect가 재시작돼 상한이 영영 안 온다(C2).
+  // **첫 조회 때 연다**(리뷰 1 #3): 보낸 순간부터 재면 회전 대기 중인 꼬리 항목이 한 번도 못 묻고
+  // 60초 상한에 걸린다. 시계가 없는 id = "아직 한 번도 안 물었다" = 무조건 대상.
   const clocksRef = useRef(new Map<string, { startedAt: number; ticks: number }>());
+  // 회전 커서(리뷰 1 #3) — 매 틱 다음 POLL_MAX_CONCURRENT개를 집어 꼬리도 차례가 온다.
+  const cursorRef = useRef(0);
 
   const arxivIds = parseArxivList(text);
   const stagedCount = files.length + arxivIds.length;
@@ -106,18 +110,20 @@ export default function UploadDock() {
       const now = Date.now();
       const due: string[] = [];
       for (const id of trackingKey.split(",")) {
-        const clock = clocksRef.current.get(id) ?? { startedAt: now, ticks: 0 };
-        clocksRef.current.set(id, clock);
-        if (!shouldKeepPolling(clock.startedAt, now, clock.ticks)) {
+        const clock = clocksRef.current.get(id);
+        // 시계가 없으면 아직 한 번도 안 물은 항목 — 상한 판정 대상이 아니다(첫 조회가 곧 시작).
+        if (clock && !shouldKeepPolling(clock.startedAt, now, clock.ticks)) {
           setItems((prev) => prev.map((it) => (it.id === id ? { ...it, state: { t: "timeout" } } : it)));
           continue;
         }
         due.push(id);
       }
-      const batch = due.slice(0, POLL_MAX_CONCURRENT);
+      const batch = rotateBatch(due, cursorRef.current, POLL_MAX_CONCURRENT);
+      cursorRef.current += batch.length;
       for (const id of batch) {
-        const clock = clocksRef.current.get(id);
-        if (clock) clock.ticks += 1;
+        const clock = clocksRef.current.get(id) ?? { startedAt: now, ticks: 0 };
+        clock.ticks += 1;
+        clocksRef.current.set(id, clock);
       }
       await Promise.all(batch.map(ask));
     };
@@ -136,9 +142,8 @@ export default function UploadDock() {
     if (pdfs.length > 0) setFiles((prev) => [...prev, ...pdfs]);
   };
 
-  /** 항목 하나를 추적 시작 — 시계는 여기서 연다(effect 재시작과 무관하게 항목마다 한 번). */
+  /** 항목 하나를 추적 시작 — 시계는 **첫 조회 때** 열린다(회전 대기가 상한을 먹지 않게, 리뷰 1 #3). */
   const startTracking = (key: string, id: string, title: string | null) => {
-    clocksRef.current.set(id, { startedAt: Date.now(), ticks: 0 });
     patch(key, { id, title, state: { t: "tracking" } });
   };
 

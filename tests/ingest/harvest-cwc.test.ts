@@ -418,6 +418,38 @@ describe("harvestCwcPaper — primary 정합: CWC 0번 task가 기존 행이면 
     expect((pts[0] as any).source).toBe("note_auto"); // source는 보존(재수확 삭제 스코프가 cwc뿐이라 유지돼야)
   });
 
+  /**
+   * 리뷰 1 #1(Critical) — 원천 우선순위 **manual > cwc > note_auto**. 구 코드는 manual만 세어
+   * note_auto primary를 못 봤고, CWC 0번이 **다른** 태스크면 primary가 두 행(note_auto 옛 행 +
+   * CWC 0번)이 됐다. Area 파생(paper-hub-data·paperMyArea)은 primary 한 행을 전제로 읽으므로
+   * 어느 쪽이 읽힐지가 비결정이 된다.
+   */
+  it("note_auto primary는 CWC 첫 태스크에 자리를 내준다(primary 1행·옛 링크는 존치)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+
+    // 노트가 자동으로 세운 primary — CWC 목록에 **없는** 태스크다.
+    const [autoTask] = await db.insert(tasks).values({
+      cwcId: "auto-1", name: "Auto Primary", slug: "auto-primary",
+    }).returning();
+    await db.insert(paperTasks).values({
+      paperId: p.id, taskId: autoTask.id, isPrimary: true, source: "note_auto",
+    }).onConflictDoNothing();
+
+    // CWC는 [A(6), B(5)]를 준다 — A가 primary가 되어야 한다.
+    await harvestCwcPaper(db, { paper: async () => CWC_PAPER }, p.id);
+
+    const pts = await db.select().from(paperTasks).where(eq(paperTasks.paperId, p.id));
+    const primaryRows = pts.filter((x) => x.isPrimary);
+    expect(primaryRows).toHaveLength(1);
+    const [a] = await db.select().from(tasks).where(eq(tasks.cwcId, "6"));
+    expect(primaryRows[0].taskId).toBe(a.id);
+    // 옛 자동 링크는 지워지지 않는다(재수확 삭제 스코프는 source='cwc'뿐) — 자리만 내준다.
+    const autoRow = pts.find((x) => x.taskId === autoTask.id);
+    expect(autoRow?.isPrimary).toBe(false);
+    expect((autoRow as { source?: string } | undefined)?.source).toBe("note_auto");
+  });
+
   it("수동 primary가 이미 있으면 승격하지 않는다(hasManualPrimary 존중)", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();

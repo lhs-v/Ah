@@ -1,27 +1,19 @@
 /**
- * "왜 보는가" 한 줄의 단일 원천(브리프 §5) — 정규화 규칙 + 쓰기 두 갈래.
+ * "왜 보는가" 한 줄의 **서버 쓰기**(브리프 §5) — 두 갈래(덮어쓰기·빈 자리만 채우기).
  *
  * 이 텍스트는 **사람 소유**다(수집이 채우지 않는다). 구 분류 카드가 확인 시각과 함께 받던 값을
  * 카드 폐지 뒤 세 입구가 나눠 받는다: 업로드(POST /api/papers)·arXiv 추가(POST /api/papers/arxiv)·
- * 논문 페이지 헤더 편집(PATCH /api/papers/[id]/why). 규칙을 세 곳에 따로 적으면 같은 문장이
- * 입구마다 다르게 잘린다 — 그래서 정규화는 여기 한 벌이다.
+ * 논문 페이지 헤더 편집(PATCH /api/papers/[id]/why).
  *
- * 규칙: trim → 300자 절단 → 빈 문자열은 **null**(DB에 빈 문자열을 남기지 않는다: 화면이
- * "왜 보나요? +" 링크를 보일지 말지를 null 하나로 판단한다). 300은 rejectSuggestion 사유 상한과
- * 같은 값이고 DB 제약이 아니라 API 검증이다(schema.ts why_note 도크).
+ * 정규화 규칙(trim·300자·빈 문자열→null)은 여기 없다 — **클라도 쓰는 순수 조각**이라
+ * `./why-note-rules`에 산다(클라 번들 규율: "use client" 모듈이 drizzle 실물을 끌고 오지 않게).
+ * 여기서 재수출하므로 서버 쪽 호출부는 이 파일 하나만 import하면 된다.
  */
 import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 
-export const WHY_NOTE_MAX = 300;
-
-/** 임의 입력 → 저장형(문자열 또는 null). 문자열이 아닌 값(누락·숫자·null)은 전부 null이다. */
-export function normalizeWhyNote(raw: unknown): string | null {
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim().slice(0, WHY_NOTE_MAX);
-  return trimmed === "" ? null : trimmed;
-}
+export { WHY_NOTE_MAX, normalizeWhyNote } from "./why-note-rules";
 
 /** 그대로 덮어쓴다(생성 직후·헤더 편집). null이면 지운다. */
 export async function setWhyNote(db: Db, paperId: string, note: string | null): Promise<void> {

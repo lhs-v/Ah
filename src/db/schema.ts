@@ -697,7 +697,10 @@ export const tasks = pgTable("tasks", {
 export const paperTasks = pgTable("paper_tasks", {
   paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
   taskId: uuid("task_id").notNull().references(() => tasks.id, { onDelete: "cascade" }),
-  isPrimary: boolean("is_primary").notNull().default(false), // 지도 섹터 배치용 — CWC 응답 첫 태스크
+  // 지도 섹터 배치용 주 태스크. 자동 결정(2026-09-20): CWC 응답 첫 태스크, CWC가 아무것도 못 붙이면
+  // 노트 연결 제안의 첫 자동 링크(note-channels insertAutoLink). 사람이 바꾸는 자리는 논문 페이지
+  // (POST /api/papers/[id]/primary-task)뿐이고, 재수확 우선순위는 manual > cwc > note_auto다.
+  isPrimary: boolean("is_primary").notNull().default(false),
   // 출처 구분 — cwc=CWC 재수확 / manual=사용자 /api/classify 승인. 재수확은 cwc 행만 교체.
   // note_auto = Pass B 기존 어휘 링크 자동 적용(§5f #1 — 사람 승인 아님·재수확 보존)
   source: text("source", { enum: ["cwc", "manual", "note_auto"] }).notNull().default("cwc"),
@@ -833,7 +836,9 @@ export const taskAreaMap = pgTable("task_area_map", {
   source: text("source", { enum: ["seed", "manual", "inbox", "cwc_area"] }).notNull().default("seed"),
 });
 
-// 분류 인박스: 미매핑 태스크·미분류 논문·분화/병합 제안. 멱등 보장(payload 해시로 중복 차단).
+// 분류 인박스: 지금 살아 있는 것은 **노트 연결 제안 3종**(note_task/concept/benchmark_link)뿐이다.
+// 앞의 네 kind(unmapped_task·unclassified_paper·split/merge_proposal)와 note_area_suggest는 생산이
+// 끊긴 폐지 카드이고, 값은 과거 행 때문에 남는다(승인 요청은 /api/classify가 400으로 거절).
 export const classifyInbox = pgTable("classify_inbox", {
   id: uuid("id").primaryKey().defaultRandom(),
   kind: text("kind", {

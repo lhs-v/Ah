@@ -50,18 +50,18 @@ describe("metaSourceBadge — S2 밖 경로만 배지", () => {
  * 말하고 평시(사람이 직접 고른 배치)는 침묵한다.
  */
 describe("primarySourceBadge", () => {
-  it("노트 근거 둘은 같은 말을 쓴다(자동 적용·승인 링크 모두 근거는 노트다)", () => {
+  it("note_auto는 노트가 근거라고 말한다", () => {
     expect(primarySourceBadge("note_auto")).toEqual({ label: "자동 · 노트 근거" });
-    expect(primarySourceBadge("note")).toEqual({ label: "자동 · 노트 근거" });
   });
 
   it("cwc는 수확 출처를 그대로 말한다", () => {
     expect(primarySourceBadge("cwc")).toEqual({ label: "CWC" });
   });
 
-  it("manual·미지 값·null은 배지 없음(사람이 고른 배치는 설명이 필요 없다)", () => {
+  it("manual·어휘 밖 값·null은 배지 없음(사람이 고른 배치는 설명이 필요 없다)", () => {
     expect(primarySourceBadge("manual")).toBeNull();
-    expect(primarySourceBadge("mentions")).toBeNull();
+    // paper_tasks.source 어휘는 3종뿐 — "note"(개념·벤치마크 링크)는 태스크 칩에 오지 않는다.
+    expect(primarySourceBadge("note")).toBeNull();
     expect(primarySourceBadge(null)).toBeNull();
   });
 });

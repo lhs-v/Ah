@@ -107,6 +107,10 @@ export async function runNextJob(db: Db, registry: StepRegistry = steps, deps: Q
           if (!dup) await db.insert(ingestJobs).values({ paperId: job.paperId, step: next as typeof job.step });
         }
       }
+      // 실패로 끝나는 파이프라인도 **말단이면 입장시킨다**(리뷰 1 #6): 마지막 스텝(graph·cwc)이
+      // 3회 실패하면 남는 잡이 없어 성공 경로의 자동 입장(위)이 영영 안 돌고, ready인데 지도에
+      // 없는 논문이 조용히 생긴다. 사람에게 물을 카드도 이제 없으므로 여기서 닫는다.
+      if (await pipelineFinished(db, job.paperId)) await enterMap(db, job.paperId, { requireReady: true });
     } else {
       // 지수 백오프: 30s, 60s (S2 429 등 일시 장애가 같은 창에 몰리지 않도록)
       const runAfter = new Date(Date.now() + BACKOFF_BASE_MS * 2 ** (attempts - 1));
@@ -134,11 +138,14 @@ async function pipelineFinished(db: Db, paperId: string): Promise<boolean> {
  * 내린 결정이고 'active'는 이미 들어온 것이다 — 읽고 판단해서 쓰면 그 사이에 사람이 내린 결정을
  * 덮을 창이 생긴다. 한 UPDATE의 WHERE가 그 창을 닫는다.
  */
-async function enterMap(db: Db, paperId: string): Promise<void> {
-  await db
-    .update(papers)
-    .set({ mapStatus: "active" })
-    .where(and(eq(papers.id, paperId), eq(papers.mapStatus, "pending_entry")));
+async function enterMap(db: Db, paperId: string, opts: { requireReady?: boolean } = {}): Promise<void> {
+  const where = opts.requireReady
+    // 실패로 끝난 파이프라인(아래 catch)은 **읽을 수 있는 논문만** 들여보낸다: 본문도 서지도 못
+    // 만든 failed 논문을 지도에 세우면 사람이 열 것이 없는 점이 생긴다(성공 경로는 말단까지 온
+    // 시점에 이미 ready라 이 조건이 필요 없다 — 조건을 양쪽에 걸면 뜻이 흐려진다).
+    ? and(eq(papers.id, paperId), eq(papers.mapStatus, "pending_entry"), eq(papers.status, "ready"))
+    : and(eq(papers.id, paperId), eq(papers.mapStatus, "pending_entry"));
+  await db.update(papers).set({ mapStatus: "active" }).where(where);
 }
 
 /**
