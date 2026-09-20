@@ -28,7 +28,7 @@ import {
   benchmarks,
   paperBenchmarks,
 } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 // 공통 시드: myAreas + rl-agents 태스크 1개(논문 2편) + lm 태스크 1개(논문 1편).
 async function seedTree(db: TestDb) {
@@ -165,18 +165,28 @@ async function seedConcepts(db: TestDb) {
   return { attn, dropout, p1, p2, p3 };
 }
 
-describe("conceptList — 2편+ 메서드만, 편수 내림", () => {
-  it("2편+ 메서드는 포함, 1편 메서드는 제외", async () => {
+describe("conceptList — 링크 1편+ 활성 개념, 편수 내림", () => {
+  it("1편 개념도 포함한다(§2.3 '이 논문에서만' 필터·배지의 모집단)", async () => {
     const db = await createTestDb();
     await seedConcepts(db);
     const list = await conceptList(db);
     const slugs = list.map((c) => c.slug);
     expect(slugs).toContain("attention");
-    expect(slugs).not.toContain("dropout");
+    expect(slugs).toContain("dropout"); // 구 계약은 2편 미만 제외였다 — 자동 승인 뒤로는 1편이 정상 상태다
+    expect(list.find((c) => c.slug === "attention")!.count).toBe(2);
+    expect(list.find((c) => c.slug === "dropout")!.count).toBe(1);
+    expect(list[0].slug).toBe("attention"); // 편수 내림
     const attn = list.find((c) => c.slug === "attention")!;
-    expect(attn.count).toBe(2);
     expect(attn.introducedYear).toBe(2017);
     expect(attn.imageUrl).toBe("https://img/attn.png");
+  });
+
+  it("merged·discarded 개념은 링크가 남아 있어도 제외(dead pointer 차단)", async () => {
+    const db = await createTestDb();
+    const s = await seedConcepts(db);
+    await db.update(methods).set({ status: "merged" }).where(eq(methods.id, s.attn.id));
+    await db.update(methods).set({ status: "discarded" }).where(eq(methods.id, s.dropout.id));
+    expect(await conceptList(db)).toEqual([]);
   });
 });
 
@@ -204,6 +214,36 @@ describe("conceptDetail — 정의·도입 논문·사용 타임라인", () => {
     await db.update(papers).set({ arxivId: "1706.03762" }).where(eq(papers.id, s.p1.id));
     const d = await conceptDetail(db, "attention");
     expect(d!.sourcePaperId).toBe(s.p1.id);
+  });
+
+  it("별칭·status·링크 출처를 함께 내려준다(헤더 별칭·[자동 링크 빼기]의 재료)", async () => {
+    const db = await createTestDb();
+    const s = await seedConcepts(db);
+    await db.update(methods).set({ aliases: ["self-attention"] }).where(eq(methods.id, s.attn.id));
+    await db.update(paperMethods).set({ source: "note_auto" })
+      .where(and(eq(paperMethods.methodId, s.attn.id), eq(paperMethods.paperId, s.p2.id)));
+    const d = await conceptDetail(db, "attention");
+    expect(d!.aliases).toEqual(["self-attention"]);
+    expect(d!.status).toBe("active");
+    expect(d!.mergedIntoSlug).toBeNull();
+    expect(d!.usage.map((u) => u.source)).toEqual(["cwc", "note_auto"]); // 연도 오름 = p1, p2
+  });
+
+  it("merged 개념은 mergedIntoSlug로 흡수한 쪽 slug를 내려준다(페이지가 redirect한다)", async () => {
+    const db = await createTestDb();
+    const s = await seedConcepts(db);
+    await db.update(methods).set({ status: "merged", mergedIntoId: s.dropout.id })
+      .where(eq(methods.id, s.attn.id));
+    const d = await conceptDetail(db, "attention");
+    expect(d!.status).toBe("merged");
+    expect(d!.mergedIntoSlug).toBe("dropout");
+  });
+
+  it("merged인데 mergedIntoId가 비면 mergedIntoSlug는 null(페이지는 notFound)", async () => {
+    const db = await createTestDb();
+    const s = await seedConcepts(db);
+    await db.update(methods).set({ status: "merged" }).where(eq(methods.id, s.attn.id));
+    expect((await conceptDetail(db, "attention"))!.mergedIntoSlug).toBeNull();
   });
 });
 

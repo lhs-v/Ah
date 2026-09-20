@@ -342,7 +342,10 @@ export type ConceptListItem = {
 };
 
 /**
- * 자동 실체화 규칙: 내 서재에서 2편 이상 논문이 쓴 메서드만.
+ * 목록 규칙: 내 서재에서 **1편 이상** 논문이 쓴 활성 개념. 문턱이 2였던 것은 구 "자동 실체화"
+ * 규칙(E-3 §4)인데, 개념 자동 승인(2026-09-20 §2.1)이 들어오면서 1편 개념이 예외가 아니라 정상
+ * 상태가 됐다 — 그 개념들을 목록에서 감추면 "이 논문에서만" 필터·배지(§2.3)가 셀 것이 없다.
+ * merged·discarded는 제외한다(링크는 병합이 옮기지만, 경합·폐기 잔존 행이 목록에 서면 dead pointer다).
  * 편수 내림 → 이름 오름(결정론). 색·이미지는 methods 원본.
  */
 export async function conceptList(db: Db): Promise<ConceptListItem[]> {
@@ -357,8 +360,9 @@ export async function conceptList(db: Db): Promise<ConceptListItem[]> {
     })
     .from(methods)
     .innerJoin(paperMethods, eq(paperMethods.methodId, methods.id))
+    .where(eq(methods.status, "active"))
     .groupBy(methods.id, methods.slug, methods.name, methods.introducedYear, methods.imageUrl)
-    .having(sql`count(distinct ${paperMethods.paperId}) >= 2`);
+    .having(sql`count(distinct ${paperMethods.paperId}) >= 1`);
 
   return rows
     .map((r) => ({
@@ -372,7 +376,8 @@ export async function conceptList(db: Db): Promise<ConceptListItem[]> {
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
-export type ConceptUsageRow = { id: string; title: string | null; year: string | null };
+/** source는 [자동 링크 빼기]의 술어다 — note_auto 행만 개념 페이지에서 뺄 수 있다(§5 여정 이관). */
+export type ConceptUsageRow = { id: string; title: string | null; year: string | null; source: string };
 
 export type ConceptDetail = {
   methodId: string;
@@ -386,6 +391,10 @@ export type ConceptDetail = {
   sourcePaperArxivId: string | null;
   sourcePaperId: string | null; // 코퍼스 매칭 시 허브 링크용(밖이면 null → arXiv 링크+수집)
   usage: ConceptUsageRow[]; // 내 서재 사용 논문 타임라인(연도순)
+  aliases: string[];                 // 헤더 별칭 줄(병합이 흡수한 표기 포함)
+  status: (typeof methods.$inferSelect)["status"];
+  /** status='merged'일 때 흡수한 개념의 slug — 페이지가 여기로 redirect한다(§3.3). 못 풀면 null. */
+  mergedIntoSlug: string | null;
 };
 
 /**
@@ -409,7 +418,7 @@ export async function conceptDetail(db: Db, slug: string): Promise<ConceptDetail
 
   // 내 서재 사용 논문 타임라인(연도 오름 nulls last → 제목 오름).
   const usageRows = await db
-    .select({ id: papers.id, title: papers.title, publicationDate: papers.publicationDate })
+    .select({ id: papers.id, title: papers.title, publicationDate: papers.publicationDate, source: paperMethods.source })
     .from(paperMethods)
     .innerJoin(papers, eq(papers.id, paperMethods.paperId))
     .where(eq(paperMethods.methodId, method.id))
@@ -418,10 +427,19 @@ export async function conceptDetail(db: Db, slug: string): Promise<ConceptDetail
     id: p.id,
     title: p.title,
     year: p.publicationDate?.slice(0, 4) ?? null,
+    source: p.source,
   }));
 
   // 우리 층은 절 저장소에서 온다 — taskDetail과 같은 계약.
   const sections = await loadEntitySections(db, "method", [method.id]);
+
+  // 흡수 대상 slug — merged 행에서만 의미가 있어 그때만 한 번 더 읽는다(정상 경로엔 1행 추가 조회 없음).
+  let mergedIntoSlug: string | null = null;
+  if (method.status === "merged" && method.mergedIntoId != null) {
+    const [into] = await db.select({ slug: methods.slug }).from(methods)
+      .where(eq(methods.id, method.mergedIntoId)).limit(1);
+    mergedIntoSlug = into?.slug ?? null;
+  }
 
   return {
     methodId: method.id,
@@ -434,6 +452,9 @@ export async function conceptDetail(db: Db, slug: string): Promise<ConceptDetail
     sourcePaperArxivId: method.sourcePaperArxivId,
     sourcePaperId,
     usage,
+    aliases: method.aliases,
+    status: method.status,
+    mergedIntoSlug,
   };
 }
 
