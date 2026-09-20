@@ -1,26 +1,35 @@
 /**
- * 큐레이터 한 회차(개념 층 설계 §3.1·§3.2) — 임베딩 최신화 → 규칙 후보 → LLM 판정 1회 → 적용.
+ * 큐레이터 한 회차(개념 층 설계 §3.1·§3.2) — 임베딩 최신화 → 규칙 후보 → **묶음별** LLM 판정 → 적용.
+ *
+ * 호출이 회차당 1회에서 **묶음당 1회(≤3)**로 갈린 이유(2026-09-21 사용자 결정): 한 장으로 합치면
+ * 상한 30이 세 묶음의 경쟁이 되고, 09-20 첫 회차 실측처럼 쌍 4 + 단일 26이 자리를 다 먹으면 새 개념은
+ * 한 장도 못 들어간다. 묶음을 갈라야 각자의 30이 보장된다. 순서는 pairs → fresh → single이고,
+ * 앞 호출의 카드에 선 개념은 뒤 묶음에서 이미 빠져 있다(collectCandidates의 회차 내 배제).
  *
  * 왜 별도 모듈인가: 부르는 입구가 둘(데몬의 주기 틱 · 사람의 [지금 큐레이션])인데 데몬 파일
  * (scripts/note-run.ts)은 import하면 프로세스가 도는 파일이라 테스트가 못 닿는다 — run-enrich·
  * run-verify와 같은 자리다. LLM과 임베딩은 **주입**받는다: 이 파일은 CLI도 Ollama도 모른다
  * (실 호출은 러너만이라는 규율 — 웹·주간 러너가 이 함수를 부르게 되는 일이 없게 하는 방벽이기도 하다).
  */
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { methods } from "@/db/schema";
+import { curatePairVerdicts, methodEmbeddings, methods } from "@/db/schema";
 import { embedModelName } from "@/embeddings/model";
 import { refreshMethodEmbedding } from "./embed";
-import { collectCandidates, type CurateCandidates } from "./candidates";
+import { collectCandidates, pairVerdictKey, type CurateCandidates } from "./candidates";
 import { buildCuratePrompt } from "./prompt";
 import { parseCurateOutput } from "./parse";
 import { applyCurateDecision } from "./apply";
 
 /** 그대로 job_runs.summary가 된다(호출부 recordRun) — 소비자는 /status 이력의 summarizeRun. */
 export type CurateRunSummary = {
-  /** 이 회차가 LLM에 보낸 후보 수(개념 + 쌍). 0이면 called=false. */
+  /** 이 회차가 LLM에 보낸 후보 수(세 묶음 합계 — 쌍은 1건이 1). 0이면 called=false. */
   candidates: number;
   called: boolean;
+  /** 실제로 나간 LLM 호출 수 = **비어 있지 않은 묶음 수**(0~3). `called`는 이 값이 0보다 큰가이다.
+   *  둘을 함께 싣는 이유: 후보 수만으로는 "한 묶음이 30을 채웠나, 세 묶음이 10씩 나눠 가졌나"를
+   *  이력에서 못 읽는데, 그 차이가 곧 다음 주에 무엇이 굶는가다. */
+  calls: number;
   merged: number;
   renamed: number;
   proposed: number;
@@ -93,19 +102,89 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
   const candidates = await collectCandidates(db, model);
   const n = candidates.fresh.length + candidates.single.length + candidates.pairs.length;
 
-  // ④ 후보 0이면 호출하지 않는다(§3.1 — 시계가 아니라 일감이 호출 수를 정한다).
-  if (n === 0) return { candidates: 0, called: false, merged: 0, renamed: 0, proposed: 0, skipped: 0 };
+  // ③ 후보 0이면 호출하지 않는다(§3.1 — 시계가 아니라 일감이 호출 수를 정한다).
+  if (n === 0) return { candidates: 0, called: false, calls: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0 };
 
-  // ⑤ 판정 1회 → 파싱(미지 id·자기 병합·순환 드롭) → 적용(merge·rename 자동, split·discard는 제안).
-  const raw = await deps.callLlm(buildCuratePrompt(candidates));
-  const decision = parseCurateOutput(raw, knownIdsOf(candidates), knownPaperIdsOf(candidates));
-  const report = await applyCurateDecision(db, decision);
+  // ④ 묶음마다 프롬프트 1장·호출 1회. 순서는 pairs → fresh → single(머리주석) — 쌍이 가장 수확이
+  //    크고, 앞 호출이 병합한 개념이 뒤 호출 카드에 남아 있어도 적용 층이 거절한다(merge는 mergeMethod,
+  //    나머지는 not_active 가드). 빈 묶음은 아예 부르지 않는다.
+  const buckets: CurateCandidates[] = [
+    { fresh: [], single: [], pairs: candidates.pairs },
+    { fresh: candidates.fresh, single: [], pairs: [] },
+    { fresh: [], single: candidates.single, pairs: [] },
+  ].filter((b) => b.fresh.length + b.single.length + b.pairs.length > 0);
 
-  // ⑥ 요약. skipped는 **건수**만 — 사유 목록은 이력 jsonb에 담기엔 길고, 사람이 읽는 자리는 따로 있다.
-  return {
-    candidates: n, called: true,
-    merged: report.merged, renamed: report.renamed, proposed: report.proposed,
-    skipped: report.skipped.length,
-  };
+  const total = { calls: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0 };
+  for (const bucket of buckets) {
+    // 판정 → 파싱(미지 id·자기 병합·순환 드롭) → 적용(merge·rename 자동, split·discard는 제안).
+    // 문지기 집합은 **그 호출의 묶음**만 안다 — 다른 묶음의 id를 이 호출이 건드리면 그것은 환각이다.
+    const raw = await deps.callLlm(buildCuratePrompt(bucket));
+    const decision = parseCurateOutput(raw, knownIdsOf(bucket), knownPaperIdsOf(bucket));
+    total.calls++;
+
+    // 카드에 선 개념은 **호출이 성공한 순간** 노출로 친다(적용 결과와 무관하다 — 카드에 실렸다는
+    // 사실 자체가 fresh·single의 좌표다). 적용이 터져도 이 도장은 남아야 같은 개념이 다음 회차의
+    // 앞줄을 다시 차지하지 않는다.
+    await markCurated(db, Array.from(knownIdsOf(bucket)));
+    // 쌍 묶음이면 "다르다"를 기억한다 — 이 호출의 결정에서 merge에 안 걸린 쌍이 대상이다(0050).
+    if (bucket.pairs.length > 0) await rememberDistinctPairs(db, bucket.pairs, decision);
+
+    const report = await applyCurateDecision(db, decision);
+    total.merged += report.merged;
+    total.renamed += report.renamed;
+    total.proposed += report.proposed;
+    total.skipped += report.skipped.length;
+  }
+
+  // ⑤ 요약은 호출들의 합. skipped는 **건수**만 — 사유 목록은 이력 jsonb에 담기엔 길고, 사람이 읽는
+  //    자리는 따로 있다(/status 제안 카드).
+  return { candidates: n, called: total.calls > 0, ...total };
+}
+
+/** 카드에 실린 개념에 노출 도장을 찍는다(0050) — fresh·single 정의의 유일한 좌표다. */
+async function markCurated(db: Db, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await db.update(methods).set({ curatedAt: new Date() }).where(inArray(methods.id, ids));
+}
+
+/**
+ * 쌍 호출의 결정에서 **merge에 안 걸린** 쌍을 distinct로 적는다(0050).
+ *
+ * 방향은 무관하다 — LLM이 a→b로 냈든 b→a로 냈든 "그 둘은 같은 것"이라는 답이므로 기억할 "다르다"가
+ * 아니다. 판정 기준을 **적용 리포트가 아니라 결정**으로 삼는 이유: 안전장치로 제안에 그친 병합도
+ * "다르다"는 아니다(사람이 누르면 합쳐진다). 그런 쌍은 already_proposed가 재상정을 억제한다.
+ *
+ * 해시는 **지금** method_embeddings에 있는 값이다(회차 ①이 이미 최신화했다). 벡터 행이 없는 개념은
+ * 적지 않는다 — 비교할 해시가 없으면 다음 회차가 이 판정을 믿을 근거도 없다(둘 다 같아야 제외).
+ */
+async function rememberDistinctPairs(
+  db: Db,
+  pairs: CurateCandidates["pairs"],
+  decision: { merge: { from: string; to: string }[] },
+): Promise<void> {
+  const mergedPairs = new Set(decision.merge.map((m) => pairVerdictKey(m.from, m.to).join("|")));
+  const ids = Array.from(new Set(pairs.flatMap((p) => [p.a.id, p.b.id])));
+  const hashById = new Map((await db
+    .select({ methodId: methodEmbeddings.methodId, textHash: methodEmbeddings.textHash })
+    .from(methodEmbeddings)
+    .where(inArray(methodEmbeddings.methodId, ids))).map((v) => [v.methodId, v.textHash]));
+
+  const now = new Date();
+  for (const p of pairs) {
+    const [aId, bId] = pairVerdictKey(p.a.id, p.b.id);
+    if (mergedPairs.has(`${aId}|${bId}`)) continue;
+    const textHashA = hashById.get(aId);
+    const textHashB = hashById.get(bId);
+    if (textHashA === undefined || textHashB === undefined) continue;
+    await db
+      .insert(curatePairVerdicts)
+      .values({ aId, bId, textHashA, textHashB, verdict: "distinct", createdAt: now })
+      // 판정을 **덮어쓴다** — 행이 이미 있다는 것은 해시가 바뀌어 재상정됐다는 뜻이고(안 바뀌었으면
+      // 후보에 오르지도 않았다), 그러면 이번 답이 최신 텍스트에 대한 판정이다.
+      .onConflictDoUpdate({
+        target: [curatePairVerdicts.aId, curatePairVerdicts.bId],
+        set: { textHashA, textHashB, verdict: "distinct", createdAt: now },
+      });
+  }
 }
 

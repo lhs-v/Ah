@@ -195,6 +195,9 @@ export function summarizeRun(summary: Record<string, unknown>): string {
     // 후보 0이라 호출조차 안 한 회차와 부르고 빈손인 회차는 다르다 — 이력이 그 둘을 구분해야
     // "큐레이터가 일을 안 한다"는 의심에 답할 수 있다(§3.1 호출은 백로그가 있을 때만).
     if (!curate.called) parts.push("호출 없음");
+    // 묶음별 호출(0050) — 후보 수만으로는 "한 묶음이 30을 채웠나, 세 묶음이 나눠 가졌나"를 못 읽는데
+    // 그 차이가 곧 다음 주에 무엇이 굶는가다. 0050 이전 행에는 이 키가 없어 한 글자도 안 바뀐다.
+    else if (typeof curate.calls === "number") parts.push(`호출 ${curate.calls}`);
     if ((curate.merged ?? 0) > 0) parts.push(`병합 ${curate.merged}`);
     if ((curate.renamed ?? 0) > 0) parts.push(`개명 ${curate.renamed}`);
     if ((curate.proposed ?? 0) > 0) parts.push(`제안 ${curate.proposed}`);

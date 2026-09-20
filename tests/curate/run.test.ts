@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { jobRuns, methods, methodEmbeddings } from "@/db/schema";
+import { curatePairVerdicts, jobRuns, methods, methodEmbeddings } from "@/db/schema";
 import { collectCandidates, type CurateCandidates, type CandidateConcept } from "@/curate/candidates";
 import { buildCuratePrompt } from "@/curate/prompt";
 import { parseCurateOutput, type CurateDecision } from "@/curate/parse";
@@ -36,7 +36,7 @@ const at = (day: number) => new Date(`2026-09-${String(day).padStart(2, "0")}T00
 
 /** 기본 deps — 호출 여부 자체가 단언이라 둘 다 목으로 센다. */
 function deps(reply: string = "{}") {
-  return { embed: vi.fn(async () => [1, 0, 0]), callLlm: vi.fn(async () => reply) };
+  return { embed: vi.fn(async (_t: string) => [1, 0, 0]), callLlm: vi.fn(async (_prompt: string) => reply) };
 }
 
 beforeEach(() => {
@@ -53,7 +53,7 @@ describe("runCurate — 후보 0이면 호출하지 않는다(§3.1 일감이 �
     const db = await createTestDb();
     const d = deps();
     expect(await runCurate(db, d)).toEqual({
-      candidates: 0, called: false, merged: 0, renamed: 0, proposed: 0, skipped: 0,
+      candidates: 0, called: false, calls: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0,
     });
     expect(d.callLlm).not.toHaveBeenCalled();
   });
@@ -70,7 +70,12 @@ describe("runCurate — 후보 선별은 job_runs를 읽지 않는다(since 폐�
   });
 });
 
-describe("runCurate — 판정 1회 → 파싱 → 적용 → 요약", () => {
+/**
+ * 묶음별 호출(2026-09-21 사용자 결정) — 한 회차가 묶음마다 프롬프트 하나·호출 하나를 낸다(≤3).
+ * 왜 한 장으로 합치지 않는가: 합치면 상한 30이 세 묶음의 **경쟁**이 되고, 09-20 실측처럼 쌍·단일이
+ * 자리를 다 먹으면 새 개념은 한 장도 못 들어간다. 묶음을 갈라야 각자의 30이 보장된다.
+ */
+describe("runCurate — 묶음마다 호출 1회(pairs → fresh → single)", () => {
   const fixture: CurateCandidates = {
     fresh: [concept(mid(1), "kv-cache", [{ id: mid(0x11), title: "P11" }])],
     single: [concept(mid(2), "rope-scaling", [{ id: mid(0x12), title: "P12" }, { id: mid(0x13), title: "P13" }])],
@@ -81,39 +86,154 @@ describe("runCurate — 판정 1회 → 파싱 → 적용 → 요약", () => {
       sim: 0.91,
     }],
   };
+  /** 한 묶음만 채운 CurateCandidates — 나머지는 빈 배열(프롬프트가 이미 "(없음)"으로 세운다). */
+  const only = (k: "fresh" | "single" | "pairs"): CurateCandidates =>
+    ({ ...EMPTY, [k]: fixture[k] }) as CurateCandidates;
 
-  it("프롬프트는 buildCuratePrompt 그대로 1회 · 파서엔 후보 전량의 개념 id·논문 id 집합(R3)", async () => {
+  it("세 묶음이 다 있으면 세 번 — 순서는 pairs → fresh → single이고 각 프롬프트엔 그 묶음만 실린다", async () => {
     const db = await createTestDb();
     vi.mocked(collectCandidates).mockResolvedValue(fixture);
     const d = deps("RAW-OUTPUT");
-    await runCurate(db, d);
+    const summary = await runCurate(db, d);
+    expect(summary.calls).toBe(3);
+    expect(d.callLlm.mock.calls.map((call) => call[0])).toEqual([
+      buildCuratePrompt(only("pairs")),
+      buildCuratePrompt(only("fresh")),
+      buildCuratePrompt(only("single")),
+    ]);
+  });
+
+  it("파서 문지기는 **그 호출의 묶음**만 안다(R3) — 다른 묶음의 id는 이 호출에서 미지다", async () => {
+    const db = await createTestDb();
+    vi.mocked(collectCandidates).mockResolvedValue(fixture);
+    await runCurate(db, deps("RAW-OUTPUT"));
+    expect(vi.mocked(parseCurateOutput).mock.calls).toEqual([
+      ["RAW-OUTPUT", new Set([mid(3), mid(4)]), new Set([mid(0x14), mid(0x15)])],
+      ["RAW-OUTPUT", new Set([mid(1)]), new Set([mid(0x11)])],
+      ["RAW-OUTPUT", new Set([mid(2)]), new Set([mid(0x12), mid(0x13)])],
+    ]);
+  });
+
+  it("빈 묶음은 부르지 않는다 — 쌍만 있으면 호출 1회(§3.1 일감이 호출 수를 정한다)", async () => {
+    const db = await createTestDb();
+    vi.mocked(collectCandidates).mockResolvedValue({ ...EMPTY, pairs: fixture.pairs });
+    const d = deps();
+    const summary = await runCurate(db, d);
     expect(d.callLlm).toHaveBeenCalledOnce();
-    expect(d.callLlm).toHaveBeenCalledWith(buildCuratePrompt(fixture));
-    expect(parseCurateOutput).toHaveBeenCalledWith(
-      "RAW-OUTPUT",
-      new Set([mid(1), mid(2), mid(3), mid(4)]),
-      new Set([mid(0x11), mid(0x12), mid(0x13), mid(0x14), mid(0x15)]),
-    );
+    expect(summary).toMatchObject({ candidates: 1, called: true, calls: 1 });
   });
 
-  it("요약은 후보 수(개념+쌍)와 적용 리포트를 그대로 싣는다 — skipped는 건수", async () => {
+  it("요약은 호출들의 **합**이다 — candidates는 세 묶음 합계(쌍은 1건 = 1)", async () => {
     const db = await createTestDb();
     vi.mocked(collectCandidates).mockResolvedValue(fixture);
-    vi.mocked(applyCurateDecision).mockResolvedValue({
-      merged: 1, renamed: 2, proposed: 1,
-      skipped: [{ id: mid(2), why: "user_touched" }, { id: mid(3), why: "cwc_pair" }],
-    });
+    vi.mocked(applyCurateDecision)
+      .mockResolvedValueOnce({ merged: 1, renamed: 0, proposed: 0, skipped: [{ id: mid(4), why: "round_duplicate" }] })
+      .mockResolvedValueOnce({ merged: 0, renamed: 2, proposed: 1, skipped: [] })
+      .mockResolvedValueOnce({ merged: 0, renamed: 0, proposed: 3, skipped: [{ id: mid(2), why: "not_active" }] });
     expect(await runCurate(db, deps())).toEqual({
-      candidates: 3, called: true, merged: 1, renamed: 2, proposed: 1, skipped: 2,
+      candidates: 3, called: true, calls: 3, merged: 1, renamed: 2, proposed: 4, skipped: 2,
     });
   });
 
-  it("파싱이 빈손이어도 적용은 부른다 — '아무 것도 안 했다'도 회차의 사실이다", async () => {
+  it("파싱이 빈손이어도 적용은 부른다 — 묶음마다 한 번씩(아무 것도 안 했다도 회차의 사실이다)", async () => {
     const db = await createTestDb();
     vi.mocked(collectCandidates).mockResolvedValue(fixture);
-    const summary = await runCurate(db, deps());
-    expect(applyCurateDecision).toHaveBeenCalledOnce();
-    expect(summary).toEqual({ candidates: 3, called: true, merged: 0, renamed: 0, proposed: 0, skipped: 0 });
+    await runCurate(db, deps());
+    expect(applyCurateDecision).toHaveBeenCalledTimes(3);
+  });
+});
+
+/**
+ * 카드 노출 기록(0050) — 카드에 실린 개념은 **세 묶음 전부** curated_at을 받는다. 이 도장이
+ * fresh(한 번도 안 실림)와 single 정렬(가장 오래 안 보인 것부터)의 유일한 좌표다.
+ */
+describe("runCurate — 카드에 실린 개념은 curated_at을 받는다", () => {
+  it("세 묶음 전부 도장을 받고, 카드에 없던 개념은 null 그대로다", async () => {
+    const db = await createTestDb();
+    await db.insert(methods).values([
+      { id: mid(1), name: "KV Cache", slug: "kv-cache" },
+      { id: mid(2), name: "RoPE", slug: "rope-scaling" },
+      { id: mid(3), name: "MoE", slug: "moe" },
+      { id: mid(4), name: "Mixture of Experts", slug: "mixture-of-experts" },
+      { id: mid(9), name: "안 실린 개념", slug: "not-shown" },
+    ]);
+    vi.mocked(collectCandidates).mockResolvedValue({
+      fresh: [concept(mid(1), "kv-cache")],
+      single: [concept(mid(2), "rope-scaling")],
+      pairs: [{ a: concept(mid(3), "moe"), b: concept(mid(4), "mixture-of-experts"), sim: 0.9 }],
+    });
+    const before = Date.now() - 1000;
+    await runCurate(db, deps());
+
+    const at = new Map((await db.select({ id: methods.id, curatedAt: methods.curatedAt }).from(methods))
+      .map((r) => [r.id, r.curatedAt]));
+    for (const id of [mid(1), mid(2), mid(3), mid(4)]) {
+      expect(at.get(id), id).toBeInstanceOf(Date);
+      expect(at.get(id)!.getTime()).toBeGreaterThanOrEqual(before);
+    }
+    expect(at.get(mid(9))).toBeNull();
+  });
+});
+
+/**
+ * "다르다" 기억(0050) — 쌍 호출의 결정에서 merge(어느 방향이든)에 안 걸린 쌍은 distinct로 남는다.
+ * 이게 없으면 그 쌍이 매주 같은 유사도로 되돌아와 묶음 상한을 먹는다(09-20 실측: 쌍 4건 전부).
+ */
+describe("runCurate — 쌍 호출 뒤 다르다를 기억한다", () => {
+  const pairFixture: CurateCandidates = {
+    ...EMPTY,
+    pairs: [
+      { a: concept(mid(1), "a-one"), b: concept(mid(2), "b-two"), sim: 0.95 },
+      { a: concept(mid(3), "c-three"), b: concept(mid(4), "d-four"), sim: 0.9 },
+    ],
+  };
+  async function seedPairs(db: TestDb) {
+    await db.insert(methods).values([
+      { id: mid(1), name: "A", slug: "a-one" }, { id: mid(2), name: "B", slug: "b-two" },
+      { id: mid(3), name: "C", slug: "c-three" }, { id: mid(4), name: "D", slug: "d-four" },
+    ]);
+  }
+
+  it("merge에 걸린 쌍은 남기지 않는다 — 방향은 무관하고, 해시는 그 시점 임베딩의 것이다", async () => {
+    const db = await createTestDb();
+    await seedPairs(db);
+    vi.mocked(collectCandidates).mockResolvedValue(pairFixture);
+    // 첫 쌍은 b → a 방향으로 병합됐다(카드 표기 순서의 반대) — 그래도 "걸린 쌍"이다.
+    vi.mocked(parseCurateOutput).mockReturnValue({
+      merge: [{ from: mid(2), to: mid(1), reason: "같은 것의 약어" }], rename: [], split: [], discard: [],
+    });
+
+    await runCurate(db, deps());
+
+    const rows = await db.select().from(curatePairVerdicts);
+    expect(rows.map((r) => [r.aId, r.bId, r.verdict])).toEqual([[mid(3), mid(4), "distinct"]]);
+    // 해시는 그 시점 method_embeddings의 것 — 하나라도 바뀌면 다음 회차가 그 쌍을 다시 묻는다.
+    const vecs = new Map((await db.select().from(methodEmbeddings)).map((v) => [v.methodId, v.textHash]));
+    expect([rows[0].textHashA, rows[0].textHashB]).toEqual([vecs.get(mid(3)), vecs.get(mid(4))]);
+  });
+
+  it("이미 있던 판정은 덮어쓴다(upsert) — 옛 해시가 지금 해시로 갱신된다", async () => {
+    const db = await createTestDb();
+    await seedPairs(db);
+    await db.insert(curatePairVerdicts).values({
+      aId: mid(3), bId: mid(4), textHashA: "옛-해시", textHashB: "옛-해시", verdict: "distinct",
+    });
+    vi.mocked(collectCandidates).mockResolvedValue(pairFixture);
+
+    await runCurate(db, deps());
+
+    const rows = await db.select().from(curatePairVerdicts);
+    expect(rows).toHaveLength(2); // 두 쌍 모두 distinct — 중복 행이 아니라 갱신이다
+    const updated = rows.find((r) => r.aId === mid(3))!;
+    expect(updated.textHashA).not.toBe("옛-해시");
+  });
+
+  it("쌍 묶음이 비어 있으면 아무것도 기억하지 않는다(fresh·single 호출은 쌍을 모른다)", async () => {
+    const db = await createTestDb();
+    await seedPairs(db);
+    vi.mocked(collectCandidates).mockResolvedValue({ ...EMPTY, fresh: [concept(mid(1), "a-one")] });
+    await runCurate(db, deps());
+    expect(await db.select().from(curatePairVerdicts)).toEqual([]);
   });
 });
 

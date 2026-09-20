@@ -521,7 +521,7 @@ async function drainCurate(db: Db): Promise<void> {
         shouldStop: () => stopping,
       });
       log(summary.called
-        ? `큐레이션 완료 — 후보 ${summary.candidates}·병합 ${summary.merged}·개명 ${summary.renamed}`
+        ? `큐레이션 완료 — 후보 ${summary.candidates}·호출 ${summary.calls}·병합 ${summary.merged}·개명 ${summary.renamed}`
           + `·제안 ${summary.proposed}·보류 ${summary.skipped}`
         : "큐레이션 — 후보 0건(호출 없음)");
       // 공급자 칸도 함께 싣는다(노트 회차와 같은 규율 — 어느 공급자가 이 회차를 돌렸나).
@@ -532,7 +532,8 @@ async function drainCurate(db: Db): Promise<void> {
       const limit = asLimitError(e);
       // 공급자 칸은 blocked 회차에도 싣는다(노트·배치와 같은 규율) — 막히기 전에 어느 공급자를
       // 몇 번 불렀는지가 빠지면 "한도가 왜 지금 났나"를 이력만 보고는 못 읽는다.
-      const tally: CurateRunSummary = { candidates: 0, called: true, merged: 0, renamed: 0, proposed: 0, skipped: 0 };
+      // calls도 0으로 닫는다 — 몇 번째 묶음에서 벽을 만났는지는 예외에 실려 오지 않는다(candidates와 같은 규율).
+      const tally: CurateRunSummary = { candidates: 0, called: true, calls: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0 };
       if (limit) throw await blockLimit(db, limit, { ...tally, ...llmCounters });
       throw e;
     }
