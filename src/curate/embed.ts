@@ -34,3 +34,52 @@ export function embeddingTextFor(m: { name: string; description: string | null; 
   const body = m.definition?.trim() || m.description?.trim() || "";
   return body ? `${m.name}\n\n${body}` : m.name;
 }
+
+/** 임베딩 입력 텍스트의 sha256(hex). 재임베딩 여부를 가르는 유일한 잣대. */
+function textHashOf(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+/**
+ * 개념 하나의 임베딩을 최신으로 만든다.
+ *
+ * - `missing` = 그 개념 행이 없다(병합·삭제 경합) — 호출자는 조용히 넘어간다.
+ * - `unchanged` = 입력 텍스트 해시가 같다 — **embed를 부르지 않는다**(전수 스캔을 싸게 만드는 지점).
+ * - `updated` = 임베딩해서 upsert했다.
+ *
+ * status는 보지 않는다 — 활성 개념만 훑는 것은 호출자(T7 runCurate)의 판단이고, 여기는
+ * "이 개념의 벡터를 맞춰라"는 원자 기계다(merge-method.ts가 트리거를 모르는 것과 같은 층 나눔).
+ */
+export async function refreshMethodEmbedding(
+  db: Db,
+  methodId: string,
+  deps: { embed: (t: string) => Promise<number[]> },
+): Promise<"updated" | "unchanged" | "missing"> {
+  const [m] = await db.select().from(methods).where(eq(methods.id, methodId));
+  if (!m) return "missing";
+
+  // entity_sections는 다형(kind 없는 select는 다른 kind와 섞일 위험)이라 직접 select하지 않고
+  // 단일 진입점 loadEntitySections를 거친다(entity-description.ts 헤더의 모듈 계약 · R17).
+  // 호출 1편이라 배열 인자(`[methodId]`)를 쓰는 비용은 없다 — candidates.ts collectCandidates가
+  // 여러 개념을 한 번에 로드하는 것과 같은 함수, 다른 크기의 입력일 뿐이다.
+  const sections = await loadEntitySections(db, "method", [methodId]);
+  const definition = sections.get(methodId)?.definition?.text ?? null;
+
+  const text = embeddingTextFor({ name: m.name, description: m.description, definition });
+  const textHash = textHashOf(text);
+
+  const [existing] = await db.select().from(methodEmbeddings).where(eq(methodEmbeddings.methodId, methodId));
+  if (existing?.textHash === textHash) return "unchanged";
+
+  const vector = await deps.embed(text);
+  // 모델 이름의 원천은 embed 구현과 같은 환경변수다(ingest/steps.ts:238과 같은 식).
+  const model = process.env.OLLAMA_EMBED_MODEL ?? "mxbai-embed-large";
+  // ⚠ defaultNow()는 insert 전용 — upsert의 update 쪽은 손으로 채워야 실제로 갱신된다
+  // (이 리포의 알려진 함정: schema.ts entity_sections updatedAt 주석).
+  const updatedAt = new Date();
+  await db
+    .insert(methodEmbeddings)
+    .values({ methodId, model, vector, textHash, updatedAt })
+    .onConflictDoUpdate({ target: methodEmbeddings.methodId, set: { model, vector, textHash, updatedAt } });
+  return "updated";
+}
