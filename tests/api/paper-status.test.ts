@@ -45,18 +45,17 @@ describe("loadPaperStatus", () => {
     expect(r.ok && r.value.stage).toBe("done");
   });
 
-  it("pending 제안이 있으면 suggest — classify_inbox 집계가 단계에 반영된다", async () => {
+  it("pending 제안이 남아도 done — 인박스 집계는 더 이상 단계를 바꾸지 않는다(개념 층 K6)", async () => {
     const db = await createTestDb();
     const [p] = await db
       .insert(papers)
       .values({ status: "ready", title: "T", pdfPath: "/tmp/a.pdf" })
       .returning();
     await db.insert(classifyInbox).values({ kind: "note_concept_link", payload: { paperId: p.id }, status: "pending" });
-    await db.insert(classifyInbox).values({ kind: "note_task_link", payload: { paperId: "other" }, status: "pending" });
 
     const r = await loadPaperStatus(db, p.id);
 
-    expect(r.ok && r.value.stage).toBe("suggest");
+    expect(r.ok && r.value.stage).toBe("done");
   });
 
   it("없는 논문·uuid 아닌 id → 404(DB에 묻기 전에 형식으로 끊는다)", async () => {
