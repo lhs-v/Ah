@@ -12,6 +12,7 @@ import { loadProgress } from "@/viewer/reading-store";
 import { withFrom } from "@/app/nav-back";
 import { t } from "@/app/terms";
 import { formatWorld } from "@/app/ui";
+import { BUTTON_H, FS, GAP } from "./home-scale";
 
 // 클라 안전 형태(서버 insights/next-read.ts NextReadItem의 부분집합 — DB 모듈 번들 격리, 기존 관례).
 export type NextReadLite = {
@@ -30,21 +31,38 @@ export default function NextReadBlock({ candidates }: { candidates: NextReadLite
   if (!next) return null; // mount 전(SSR 포함)·미착수 후보 없음 — 블록 자체 미렌더(빈 껍데기 금지)
 
   return (
-    <section style={{ borderLeft: "2px solid var(--link)", paddingLeft: 12, display: "flex", flexDirection: "column", gap: 4 }}>
+    <section style={{ borderLeft: "2px solid var(--link)", paddingLeft: 12, display: "flex", flexDirection: "column", gap: GAP.inner }}>
       <span style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: 0.8, color: "var(--muted)" }}>
         {t("nextRead")}
       </span>
+      {/* 히어로 제목(§2 표) — 17px 2줄 클램프. 세 줄짜리 제목이 히어로를 밀어내면 피드 첫 카드의
+          절반이 첫 화면에 걸치는 스크롤 단서가 깨진다(첫 화면 예산 ≈690px). */}
       <Link
         href={withFrom(`/papers/${next.paperId}`, "/")}
         title={next.title}
-        style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.4, color: "var(--text)", textDecoration: "none" }}
+        style={{
+          fontSize: FS[1], fontWeight: 600, lineHeight: 1.4, color: "var(--text)", textDecoration: "none",
+          display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden",
+        }}
       >
         {next.title}
       </Link>
       {/* 근거 한 줄(블랙박스 금지 — 구 NextReadCard 문구 유지) */}
-      <span style={{ fontSize: 11, color: "var(--muted)" }}>
-        서재 인용 {next.internalCitations} · 세계 {formatWorld(next.worldCitations)} — 아직 안 읽은 서재 중심 논문 →
+      <span style={{ fontSize: FS[0], color: "var(--muted)" }}>
+        서재 인용 {next.internalCitations} · 세계 {formatWorld(next.worldCitations)} — 아직 안 읽은 서재 중심 논문
       </span>
+      {/* 홈의 유일한 큰 버튼(Fogg B=MAP — 동기가 가장 높은 행동 하나에만 준다. 업로드 독은 두 번째,
+          정리 칩은 프롬프트만). 40px는 Fitts 하한이다(§2 표). */}
+      <Link
+        href={withFrom(`/papers/${next.paperId}`, "/")}
+        style={{
+          alignSelf: "flex-start", display: "inline-flex", alignItems: "center", height: BUTTON_H,
+          padding: "0 16px", borderRadius: 6, border: "1px solid var(--link)",
+          color: "var(--link)", fontSize: FS[0], textDecoration: "none",
+        }}
+      >
+        읽기 →
+      </Link>
     </section>
   );
 }

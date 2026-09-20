@@ -8,6 +8,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { skyLayout, type SkyRow } from "@/graph/sky";
+import { BAND_VH } from "./home-scale";
 
 const GOLD = "#d4af37";
 const BG = "11,14,26"; // var(--bg) #0b0e1a — 캔버스 그라데이션은 CSS 변수를 못 읽어 rgb 직기입.
@@ -16,10 +17,16 @@ const BG = "11,14,26"; // var(--bg) #0b0e1a — 캔버스 그라데이션은 CSS
 const FIELD_VH = 100;
 const COMPACT_FIELD_VH = 50;
 
-export default function SkyField({ compact = false }: { compact?: boolean } = {}) {
+/**
+ * band(Home 비율 설계 H5) — 별지도를 1/3 띠로 더 물러나게 한다. 홈의 첫 고정점은 관측 배너지
+ * 별밭이 아니고(F 패턴의 좌상단), 절반 높이의 질감은 배너·히어로와 대비를 다툰다.
+ * compact(50vh)를 지우지 않는 이유는 다른 화면이 그 높이를 쓸 수 있어서고, 둘이 같은 표의
+ * 다른 칸임은 home-scale의 BAND_VH가 말한다. 둘 다 주면 더 물러난 쪽(band)이 이긴다.
+ */
+export default function SkyField({ compact = false, band = false }: { compact?: boolean; band?: boolean } = {}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [rows, setRows] = useState<SkyRow[] | null>(null);
-  const heightVh = compact ? COMPACT_FIELD_VH : FIELD_VH;
+  const heightVh = band ? BAND_VH : compact ? COMPACT_FIELD_VH : FIELD_VH;
 
   useEffect(() => {
     let alive = true;

@@ -1,0 +1,44 @@
+/**
+ * 업로드 독(스펙 §3.2) — 초기 마크업만 정적 렌더로 핀한다. 드롭·폴링·상태 4단은 클라 state라
+ * 여기서 못 보고(그쪽 계약은 parseArxivInput·status API 테스트가 각자 가진다), 여기서 잡는 것은
+ * "홈에 들어온 사람이 처음 보는 표적"이다: Fitts대로 큰 드롭존 하나 + 40px 입력 하나.
+ */
+import { describe, it, expect } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import UploadDock from "@/app/home/upload-dock";
+import { DROPZONE_MIN_H, BUTTON_H } from "@/app/home/home-scale";
+
+const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
+const html = () =>
+  renderToStaticMarkup(
+    <AppRouterContext.Provider value={routerStub}>
+      <UploadDock />
+    </AppRouterContext.Provider>,
+  );
+
+describe("UploadDock — 초기 마크업", () => {
+  it("드롭존은 열 전폭·최소 120px(Fitts — 크고 가까운 표적)", () => {
+    expect(html()).toContain(`min-height:${DROPZONE_MIN_H}px`);
+  });
+
+  it("PDF는 파일 입력으로도 받는다(드롭을 못 하는 사람을 막지 않는다)", () => {
+    const h = html();
+    expect(h).toContain('type="file"');
+    expect(h).toContain('accept="application/pdf"');
+  });
+
+  it("arXiv 입력은 하나 — ID도 링크도 같은 칸(§3.2 '텍스트 입력 하나')", () => {
+    const h = html();
+    expect(h).toContain("arXiv ID 또는 링크");
+    expect(h.match(/<input(?![^>]*type="file")/g) ?? []).toHaveLength(1);
+    expect(h).toContain(`height:${BUTTON_H}px`);
+  });
+
+  it("상태 줄은 처음에 없다 — 아무 일도 없었으면 아무 말도 하지 않는다", () => {
+    const h = html();
+    expect(h).not.toContain("처리 중");
+    expect(h).not.toContain("올리는 중");
+    expect(h).not.toContain("도착:");
+  });
+});
