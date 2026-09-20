@@ -16,6 +16,13 @@ export const GOLDEN = 1.618;
 export const SCALE = 1.333;
 /** 본문 13px에서 SCALE배씩 올린 반올림 5단: 본문 → 제목 → · → · → 지배 숫자. */
 export const FS = [13, 17, 23, 31, 41] as const;
+/**
+ * 배지·섹션 라벨 한 칸(11px). **FS에 넣지 않는다**(리뷰 라운드 1 I4): FS는 13에서 1.333배씩 오르는
+ * 모듈러 스케일이고 11은 그 아래 칸이 아니다(13/1.333 ≈ 9.75). 대문자·자간 0.8의 라벨은 본문
+ * 흐름 밖에 있어 같은 스케일을 따를 이유도 없다 — 그래서 별도 상수로 두고 표에 그렇게 적는다.
+ * 본문 보조 문구는 12가 아니라 13(FS[0])으로 통일한다(표 밖 크기를 만들지 않는다).
+ */
+export const FS_BADGE = 11;
 /** 게슈탈트 근접성 1:3:4 — 요소 안 : 블록 사이 : 열 사이. */
 export const GAP = { inner: 8, block: 24, column: 32 } as const;
 
@@ -41,9 +48,15 @@ export const DROPZONE_MIN_H = 120;
 export const BUTTON_H = 40;
 /** Fitts — 칩은 작아도 되나 클릭 영역은 32px 아래로 내려가지 않는다. */
 export const CHIP_MIN_H = 32;
+/** 컨트롤(버튼·입력·드롭존) 모서리. 한 값만 쓴다 — 6과 8이 섞이면 같은 줄의 두 표적이 달라 보인다. */
+export const RADIUS = 6;
+/** 버튼·칩 좌우 여백. 높이(40)의 절반보다 넉넉해야 글자가 표적 가운데 선다. */
+export const BUTTON_PAD_X = 16;
 
 /** 활동 격자: 26주 × 7일 = 182셀. */
 export const GRID_WEEKS = 26;
 /** 격자 셀 한 변 / 셀 간격 — 7행이면 10*7 + 2*6 = 82px(배너 격자 높이). */
 export const GRID_CELL = 10;
 export const GRID_CELL_GAP = 2;
+/** 셀 모서리 — 10px 칸이 원이 되지 않을 만큼만. 컨트롤 RADIUS와 다른 값이라 따로 적는다. */
+export const GRID_CELL_RADIUS = 2;

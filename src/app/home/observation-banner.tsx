@@ -8,7 +8,7 @@
  * 이 컴포넌트는 값의 의미를 모른다 — big이 노트 수인지 인용 수인지 묻지 않는다. 그래서 지배 지표
  * 선정(§5 이월)이 끝났을 때 고칠 파일은 loadBannerData 하나다. 그것이 "자리만 적절히"의 구현이다.
  */
-import { FS, GAP, GRID_CELL, GRID_CELL_GAP, BANNER_MAX_LINES } from "./home-scale";
+import { FS, GAP, GRID_CELL, GRID_CELL_GAP, GRID_CELL_RADIUS, BANNER_MAX_LINES } from "./home-scale";
 import type { ArrivalGrid } from "./arrival-grid";
 
 export type ObservationBannerProps = {
@@ -63,7 +63,7 @@ export default function ObservationBanner({ big, lines, grid }: ObservationBanne
             style={{
               width: GRID_CELL,
               height: GRID_CELL,
-              borderRadius: 2,
+              borderRadius: GRID_CELL_RADIUS,
               background: `rgba(212,175,55,${alphaOf(c.n)})`,
               boxShadow: c.done ? "inset 0 0 0 1px var(--link)" : undefined,
             }}

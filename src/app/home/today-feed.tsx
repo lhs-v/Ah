@@ -15,7 +15,7 @@ import { papers, paperNotes } from "@/db/schema";
 import { loadRecentEvents, type PaperEventKind, type RecentEvent } from "@/events/paper-events";
 import { getNoteSummary, type NoteSections } from "@/notes/types";
 import { withFrom } from "@/app/nav-back";
-import { FS, GAP, FEED_MAX } from "./home-scale";
+import { FS, FS_BADGE, GAP, FEED_MAX } from "./home-scale";
 
 /** 최근 노트 한 건 — 로더가 만들고 mergeFeed가 읽는 중간 형태(DB 행 그대로가 아니다). */
 export type FeedNote = { paperId: string; paperTitle: string; createdAt: Date; summary: string | null };
@@ -123,8 +123,8 @@ export default function TodayFeed({ items }: { items: FeedItem[] }) {
     <section style={{ minWidth: 0 }}>
       <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: GAP.inner }}>
         {items.map((it) => (
-          <li key={it.key} style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-            <span style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: 0.8, color: "var(--muted)" }}>
+          <li key={it.key} style={{ display: "flex", flexDirection: "column", gap: GAP.inner / 2, minWidth: 0 }}>
+            <span style={{ fontSize: FS_BADGE, textTransform: "uppercase", letterSpacing: 0.8, color: "var(--muted)" }}>
               {it.badge}
             </span>
             <Link

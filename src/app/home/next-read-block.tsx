@@ -12,7 +12,7 @@ import { loadProgress } from "@/viewer/reading-store";
 import { withFrom } from "@/app/nav-back";
 import { t } from "@/app/terms";
 import { formatWorld } from "@/app/ui";
-import { BUTTON_H, FS, GAP } from "./home-scale";
+import { BUTTON_H, BUTTON_PAD_X, FS, FS_BADGE, GAP, RADIUS } from "./home-scale";
 
 // 클라 안전 형태(서버 insights/next-read.ts NextReadItem의 부분집합 — DB 모듈 번들 격리, 기존 관례).
 export type NextReadLite = {
@@ -32,7 +32,7 @@ export default function NextReadBlock({ candidates }: { candidates: NextReadLite
 
   return (
     <section style={{ borderLeft: "2px solid var(--link)", paddingLeft: 12, display: "flex", flexDirection: "column", gap: GAP.inner }}>
-      <span style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: 0.8, color: "var(--muted)" }}>
+      <span style={{ fontSize: FS_BADGE, textTransform: "uppercase", letterSpacing: 0.8, color: "var(--muted)" }}>
         {t("nextRead")}
       </span>
       {/* 히어로 제목(§2 표) — 17px 2줄 클램프. 세 줄짜리 제목이 히어로를 밀어내면 피드 첫 카드의
@@ -57,7 +57,7 @@ export default function NextReadBlock({ candidates }: { candidates: NextReadLite
         href={withFrom(`/papers/${next.paperId}`, "/")}
         style={{
           alignSelf: "flex-start", display: "inline-flex", alignItems: "center", height: BUTTON_H,
-          padding: "0 16px", borderRadius: 6, border: "1px solid var(--link)",
+          padding: `0 ${BUTTON_PAD_X}px`, borderRadius: RADIUS, border: "1px solid var(--link)",
           color: "var(--link)", fontSize: FS[0], textDecoration: "none",
         }}
       >

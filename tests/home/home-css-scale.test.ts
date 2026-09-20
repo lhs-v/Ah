@@ -1,0 +1,37 @@
+/**
+ * 비율 표가 **두 벌**이 되지 않게 하는 핀(리뷰 라운드 1 I3).
+ *
+ * 홈의 치수는 TS 상수(home-scale.ts)와 CSS 선언(globals.css) 두 곳에 산다 — 그리드 폭·분기점은
+ * CSS만 표현할 수 있고 컴포넌트 style은 TS에서 와야 하기 때문이다. 두 벌이 허용되는 대신 조건이
+ * 둘 붙는다: ① CSS에 적힌 숫자는 표의 값과 **글자 그대로** 같아야 하고, ② CSS 변수는 선언만 하고
+ * 안 쓰는 것이 없어야 한다(안 쓰는 변수는 "값이 여기 있다"고 거짓말하는 세 번째 벌이다).
+ */
+import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { GOLDEN, COL_MIN_W, TWO_COL_MIN_W, GAP } from "@/app/home/home-scale";
+
+const css = fs.readFileSync(path.join(process.cwd(), "src", "app", "globals.css"), "utf8");
+
+describe("globals.css ↔ home-scale 대조", () => {
+  it("2단 열 폭은 황금비와 우열 최소폭 그대로", () => {
+    expect(css).toContain(`minmax(0, ${GOLDEN}fr)`);
+    expect(css).toContain(`minmax(${COL_MIN_W}px, 1fr)`);
+  });
+
+  it("2단 분기점은 표의 값", () => {
+    expect(css).toContain(`min-width: ${TWO_COL_MIN_W}px`);
+  });
+
+  it("열·블록 간격 변수는 표의 값", () => {
+    expect(css).toContain(`--home-gap-2: ${GAP.block}px`);
+    expect(css).toContain(`--home-gap-3: ${GAP.column}px`);
+  });
+
+  it("선언만 하고 안 쓰는 --home-* 변수가 없다", () => {
+    const declared = [...css.matchAll(/(--home-[\w-]+)\s*:/g)].map((m) => m[1]);
+    const used = new Set([...css.matchAll(/var\((--home-[\w-]+)/g)].map((m) => m[1]));
+    expect(declared.length).toBeGreaterThan(0);
+    expect(declared.filter((v) => !used.has(v))).toEqual([]);
+  });
+});

@@ -18,7 +18,7 @@ import { tFull } from "@/app/terms";
 import type { JourneyCardData } from "@/journey/card-data";
 import AbsorbedNotices, { type AbsorbedNotice } from "./absorbed-notice";
 import TriageBlock from "./triage-block";
-import { CHIP_MIN_H, GAP, TRIAGE_INLINE_MAX } from "./home-scale";
+import { BUTTON_PAD_X, CHIP_MIN_H, FS, GAP, TRIAGE_INLINE_MAX } from "./home-scale";
 
 export type TriageMode = "silent" | "inline" | "chip";
 
@@ -57,9 +57,9 @@ export default function TriageChip({
       <Link
         href={withFrom("/inbox?mode=focus", "/")}
         style={{
-          display: "inline-flex", alignItems: "center", alignSelf: "flex-start", gap: 6,
-          minHeight: CHIP_MIN_H, padding: "0 12px", borderRadius: CHIP_MIN_H / 2,
-          border: "1px solid var(--border)", fontSize: 12, color: "var(--link)", textDecoration: "none",
+          display: "inline-flex", alignItems: "center", alignSelf: "flex-start", gap: GAP.inner / 2,
+          minHeight: CHIP_MIN_H, padding: `0 ${BUTTON_PAD_X}px`, borderRadius: CHIP_MIN_H / 2,
+          border: "1px solid var(--border)", fontSize: FS[0], color: "var(--link)", textDecoration: "none",
         }}
       >
         <span style={{ color: "var(--muted)" }}>{tFull("triage")}</span>
