@@ -151,3 +151,71 @@ export async function loadConceptTimeline(
     || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
   return rows;
 }
+
+export type ConceptLineageInfo = {
+  firstPaper: { id: string; title: string | null } | null;
+  /** 그 최초 인박스 행의 근거 인용 **전량**. 2개로 자르는 것은 화면의 몫(로더가 자르면 "인용이 2개뿐"이라고 거짓말한다). */
+  quotes: string[];
+  createdBy: string;
+  createdReason: string | null;
+  createdAt: Date;
+};
+
+/**
+ * 계보(§2.2): "이 개념이 처음 나온 논문 + 그때의 근거 인용 + 만든 주체·시각".
+ *
+ * 원천이 둘인 이유: 자동 승인 경로는 인박스 행을 **계보 원장으로 남기고**(§2.1 — status만 바뀌고
+ * reason·quotes·paperId가 보존된다) 그 행이 인용까지 든다. CWC 시드·백필분은 그 행이 없어
+ * `methods.first_paper_id`만 있다. 최초 1건을 고르는 키는 (created_at, id) 오름차순이다.
+ *
+ * payload의 형상은 인입이 정한 3채널 공통형 `{paperId, slug, reason, quotes, isNew}`
+ * (note-channels.ts NoteChannel.inboxKind 도크 · ingest-note.ts:144)이라 slug 일치로 찾는다.
+ * 규칙 fold로 접힌 제안은 payload.slug가 **접힌 쪽** 이름이라 여기 걸리지 않는다 — 의도다
+ * (그 개념의 계보가 아니라 남의 제안이 접혀 온 것).
+ *
+ * ⚠ 인박스 행은 **지금도 그 링크가 살아 있을 때만** 계보가 된다(코디네이터 판정 (b)): [자동 링크
+ * 빼기](§5)가 그 논문의 paper_methods 행을 지웠는데도 "처음 나온 논문 + 그때의 인용"을 그대로
+ * 세우면, 사람이 방금 "이 논문은 이 개념과 상관없다"고 말한 것을 화면이 계보로 우긴다. 링크가
+ * 없으면 인박스 행 자체를 버리고 `methods.first_paper_id` 컬럼만 쓴다(인용은 그 행에만 있으므로 빈다).
+ */
+export async function loadConceptLineage(db: Db, methodId: string): Promise<ConceptLineageInfo> {
+  const [m] = await db.select({
+    slug: methods.slug, createdBy: methods.createdBy, createdReason: methods.createdReason,
+    createdAt: methods.createdAt, firstPaperId: methods.firstPaperId,
+  }).from(methods).where(eq(methods.id, methodId));
+  if (!m) throw new Error(`loadConceptLineage: 개념 없음 ${methodId}`); // 호출부(페이지)는 상세 로드 뒤라 도달 불가
+
+  const [inboxRow] = await db.select({ payload: classifyInbox.payload })
+    .from(classifyInbox)
+    .where(and(
+      eq(classifyInbox.kind, "note_concept_link"),
+      eq(classifyInbox.status, "approved"),
+      sql`${classifyInbox.payload}->>'slug' = ${m.slug}`,
+    ))
+    .orderBy(asc(classifyInbox.createdAt), asc(classifyInbox.id))
+    .limit(1);
+
+  const payload = (inboxRow?.payload ?? null) as { paperId?: string; quotes?: unknown } | null;
+  // 인박스 행의 논문이 **지금도** 이 개념에 걸려 있나(판정 (b)). 아니면 그 행은 없는 셈으로 친다.
+  const inboxPaperId = typeof payload?.paperId === "string" ? payload.paperId : null;
+  const linkAlive = inboxPaperId == null ? false : (await db.select({ paperId: paperMethods.paperId })
+    .from(paperMethods)
+    .where(and(eq(paperMethods.methodId, methodId), eq(paperMethods.paperId, inboxPaperId)))
+    .limit(1)).length > 0;
+
+  const quotes = linkAlive && Array.isArray(payload?.quotes)
+    ? payload.quotes.filter((q): q is string => typeof q === "string")
+    : [];
+  const paperId = (linkAlive ? inboxPaperId : null) ?? m.firstPaperId ?? null;
+
+  let firstPaper: ConceptLineageInfo["firstPaper"] = null;
+  if (paperId != null) {
+    const [p] = await db.select({ id: papers.id, title: papers.title })
+      .from(papers).where(eq(papers.id, paperId));
+    firstPaper = p ?? null; // 링크가 끊긴 id(삭제 논문)는 "없음"으로 — 죽은 링크를 세우지 않는다
+  }
+  return {
+    firstPaper, quotes,
+    createdBy: m.createdBy, createdReason: m.createdReason, createdAt: m.createdAt,
+  };
+}

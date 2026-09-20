@@ -19,8 +19,8 @@
 import { describe, it, expect } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { loadConceptTimeline } from "@/curate/history";
-import { entityRevisions, methodRevisions, methods, papers } from "@/db/schema";
+import { loadConceptLineage, loadConceptTimeline } from "@/curate/history";
+import { classifyInbox, entityRevisions, methodRevisions, methods, paperMethods, papers } from "@/db/schema";
 import { SECTION_LABEL_BY_KIND } from "@/app/entity-labels";
 
 const T = (iso: string) => new Date(iso);
@@ -223,5 +223,70 @@ describe("loadConceptTimeline — revertable 규칙(§3.3 · R16 그룹 키)", (
     const rows = await loadConceptTimeline(db, s.attn.id);
     expect(rows.find((r) => r.revisionId === recent.id)!.revertable).toBe(true);
     expect(rows.find((r) => r.revisionId === earlier.id)!.revertable).toBe(false);
+  });
+});
+
+describe("loadConceptLineage — 인박스 원장 최초 1건 + methods 컬럼(§2.2)", () => {
+  it("승인된 note_concept_link 최초 행의 논문·인용을 쓴다(뒤 행·다른 slug·pending은 무시)", async () => {
+    const db = await createTestDb();
+    const s = await seed(db);
+    const [later] = await db.insert(papers).values({ title: "BERT" }).returning();
+    // 계보가 인박스 행을 쓰려면 그 논문의 링크가 **지금도** 살아 있어야 한다(코디네이터 판정 (b)).
+    await db.insert(paperMethods).values({ paperId: s.paper.id, methodId: s.attn.id, source: "note_auto" });
+    await db.update(methods)
+      .set({ createdBy: "auto", createdReason: "노트 제안", firstPaperId: s.paper.id, createdAt: T("2026-09-10T00:00:00Z") })
+      .where(eq(methods.id, s.attn.id));
+    await db.insert(classifyInbox).values([
+      { kind: "note_concept_link", status: "approved", createdAt: T("2026-09-10T00:00:00Z"),
+        payload: { paperId: s.paper.id, slug: "attention", reason: "핵심 기여", quotes: ["q1", "q2", "q3"], isNew: true } },
+      { kind: "note_concept_link", status: "approved", createdAt: T("2026-09-11T00:00:00Z"),
+        payload: { paperId: later.id, slug: "attention", reason: "재등장", quotes: ["q9"], isNew: false } },
+      { kind: "note_concept_link", status: "pending", createdAt: T("2026-09-09T00:00:00Z"),
+        payload: { paperId: later.id, slug: "attention", quotes: ["안 쓰임"] } },
+      { kind: "note_concept_link", status: "approved", createdAt: T("2026-09-08T00:00:00Z"),
+        payload: { paperId: later.id, slug: "self-attention", quotes: ["남의 개념"] } },
+    ]);
+
+    const lineage = await loadConceptLineage(db, s.attn.id);
+    expect(lineage.firstPaper).toEqual({ id: s.paper.id, title: "Transformer" });
+    expect(lineage.quotes).toEqual(["q1", "q2", "q3"]); // 2개로 자르는 것은 화면의 몫
+    expect(lineage.createdBy).toBe("auto");
+    expect(lineage.createdReason).toBe("노트 제안");
+    expect(lineage.createdAt.toISOString()).toBe("2026-09-10T00:00:00.000Z");
+  });
+
+  it("인박스 행이 없으면 methods.firstPaperId만(인용 없음) — CWC 시드 개념의 정상 상태", async () => {
+    const db = await createTestDb();
+    const s = await seed(db);
+    await db.update(methods).set({ firstPaperId: s.paper.id }).where(eq(methods.id, s.attn.id));
+    const lineage = await loadConceptLineage(db, s.attn.id);
+    expect(lineage.firstPaper).toEqual({ id: s.paper.id, title: "Transformer" });
+    expect(lineage.quotes).toEqual([]);
+    expect(lineage.createdBy).toBe("cwc");
+  });
+
+  it("firstPaperId도 인박스 행도 없으면 firstPaper는 null(계보 블록이 스스로 줄인다)", async () => {
+    const db = await createTestDb();
+    const s = await seed(db);
+    const lineage = await loadConceptLineage(db, s.attn.id);
+    expect(lineage.firstPaper).toBeNull();
+    expect(lineage.quotes).toEqual([]);
+  });
+
+  it("인박스 행의 논문이 [자동 링크 빼기]로 풀렸으면 그 행을 쓰지 않는다(거짓 계보 방지 — 판정 (b))", async () => {
+    const db = await createTestDb();
+    const s = await seed(db);
+    const [kept] = await db.insert(papers).values({ title: "BERT" }).returning();
+    // 인박스 행이 가리키는 논문(paper)의 링크는 없고, 다른 논문(kept)만 지금 걸려 있다.
+    await db.insert(paperMethods).values({ paperId: kept.id, methodId: s.attn.id, source: "cwc" });
+    await db.update(methods).set({ firstPaperId: kept.id }).where(eq(methods.id, s.attn.id));
+    await db.insert(classifyInbox).values({
+      kind: "note_concept_link", status: "approved", createdAt: T("2026-09-10T00:00:00Z"),
+      payload: { paperId: s.paper.id, slug: "attention", reason: "핵심 기여", quotes: ["끊긴 인용"] },
+    });
+
+    const lineage = await loadConceptLineage(db, s.attn.id);
+    expect(lineage.firstPaper).toEqual({ id: kept.id, title: "BERT" }); // firstPaperId 컬럼만
+    expect(lineage.quotes).toEqual([]); // 풀린 링크의 인용은 계보가 아니다
   });
 });
