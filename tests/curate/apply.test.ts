@@ -73,7 +73,7 @@ describe("applyCurateDecision — merge", () => {
     expect(report.merged).toBe(0);
     expect(report.skipped).toEqual([
       { id: missing, why: "missing" },
-      { id: alive.id, why: "merge_failed:to가 병합된 dead target" },
+      { id: alive.id, why: "merge_failed:to가 active가 아님(status=merged)" },
     ]);
     expect(await db.select().from(methodRevisions)).toHaveLength(0);
   });

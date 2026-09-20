@@ -114,7 +114,7 @@ export async function listProposals(db: Db): Promise<ProposalRow[]> {
  * 제안 행 하나를 잠그고 상태를 확인한다 — 적용·무시가 같은 술어를 쓴다(화면과 서버가 같은 말을 한다).
  * `for("update")`가 술어의 절반이다: 카드의 [적용]을 두 번 누르면 두 트랜잭션이 같은 행을 읽는데, 잠그지
  * 않으면 둘 다 'proposed'를 보고 둘 다 적용한다(분리는 자식 개념이 두 벌 생기고 병합은 두 번째가 mergeMethod의
- * "from 이미 병합됨"으로 떨어진다). 잠그면 둘째는 첫째의 커밋을 기다렸다가 'applied'를 읽고 409로 착지한다.
+ * "from이 active가 아님(status=merged)"으로 떨어진다). 잠그면 둘째는 첫째의 커밋을 기다렸다가 'applied'를 읽고 409로 착지한다.
  */
 async function loadProposal(tx: Db, revisionId: string) {
   const [row] = await tx.select().from(methodRevisions).where(eq(methodRevisions.id, revisionId)).limit(1).for("update");
@@ -169,8 +169,13 @@ export async function applyProposal(db: Db, revisionId: string): Promise<Proposa
         return { ok: false, status: 409, error: MERGE_TARGET_INVALID };
       }
       // collectMergeEvidence(T5)는 null을 내지 않는다 — 대상이 쓸 수 있는 개념인지는 여기서 먼저 가른다(D-T6-10).
+      // 양쪽 다 **active**여야 한다(최종 리뷰 M1 — mergeMethod의 같은 가드와 한 쌍): 구 코드는 to의
+      // `merged`만 봐서 `discarded` to로 병합이 통과했고, from(= 이 제안의 대상)이 그 사이 폐기·병합됐는지는
+      // 아예 안 봤다. mergeMethod가 뒤에서 어차피 막지만 여기서 먼저 가르는 이유는 어휘다 — 화면은
+      // 409 MERGE_TARGET_INVALID 한 문장을 읽는다(프리미티브의 내부 문구가 아니라).
+      if (target.status !== "active") return { ok: false, status: 409, error: MERGE_TARGET_INVALID };
       const [toRow] = await tx.select().from(methods).where(eq(methods.id, to)).limit(1);
-      if (!toRow || toRow.status === "merged") return { ok: false, status: 409, error: MERGE_TARGET_INVALID };
+      if (!toRow || toRow.status !== "active") return { ok: false, status: 409, error: MERGE_TARGET_INVALID };
       // **호출 전에** — 뒤에는 from이 비어 무엇이 옮겨졌는지 알 수 없다. 계산은 T5의 한 벌을 그대로 쓴다(R11).
       const evidence = await collectMergeEvidence(tx, row.methodId, to);
       // 트랜잭션 안에서 부르면 savepoint다(기관 rebuild 선례) — mergeMethod는 자기 transaction을 연다.

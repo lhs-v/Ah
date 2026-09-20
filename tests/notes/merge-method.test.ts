@@ -209,4 +209,23 @@ describe("merge-method", () => {
     expect((await mergeMethod(db, c.id, a.id)).ok).toBe(false); // from이 이미 merged
     expect((await mergeMethod(db, a.id, c.id)).ok).toBe(false); // to가 이미 merged(dead target)
   });
+
+  // 최종 리뷰 M1 — 가드가 merged만 보던 구멍. discarded는 사람이 "카탈로그에서 내린다"고 결정한
+  // 상태라, 그것을 to로 삼으면 링크·절이 화면 밖 페이지로 빨려 들어가고 from으로 삼으면 폐기가
+  // merged로 조용히 번복된다. 문구에 status를 싣는 것도 계약이다(apply.ts `merge_failed:<error>`가
+  // 그대로 회차 리포트에 실린다 — "왜 막혔나"가 merged인지 discarded인지 구분돼야 한다).
+  it("discarded 개념은 from으로도 to로도 병합 대상이 아니다 — 오류 문구에 status가 실린다", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(methods).values({ cwcId: "c1", name: "A", slug: "a" }).returning();
+    const [d] = await db.insert(methods).values({ name: "D", slug: "d", origin: "auto", status: "discarded" }).returning();
+
+    const asFrom = await mergeMethod(db, d.id, a.id);
+    expect(asFrom).toEqual({ ok: false, error: "from이 active가 아님(status=discarded)" });
+    const asTo = await mergeMethod(db, a.id, d.id);
+    expect(asTo).toEqual({ ok: false, error: "to가 active가 아님(status=discarded)" });
+    // 무쓰기 — 폐기된 개념의 status도 링크도 손대지 않았다.
+    const rows = await db.select().from(methods);
+    expect(rows.map((m) => m.status).sort()).toEqual(["active", "discarded"]);
+    expect(rows.every((m) => m.mergedIntoId === null)).toBe(true);
+  });
 });

@@ -90,7 +90,7 @@ export type MergeEvidence = { paperIds: string[]; sectionKeys: string[]; aliases
  *
  * 첫 인자는 `Db`지만 드리즐 **트랜잭션 핸들(`tx`)도 그대로 받는다**(`PgTransaction`이 `PgDatabase`의
  * 하위형 — `src/db/client.ts`). to가 없거나 이미 merged인지는 여기서 판정하지 않는다: 그 거절은
- * `mergeMethod`가 하고(`"to가 병합된 dead target"`), 이 함수는 호출부가 이미 존재를 확인한 두 id의
+ * `mergeMethod`가 하고(`"to가 active가 아님(status=…)"`), 이 함수는 호출부가 이미 존재를 확인한 두 id의
  * 차집합만 센다(행이 없으면 빈 증거 — 어차피 뒤이은 mergeMethod가 거절해 원장이 남지 않는다).
  */
 export async function collectMergeEvidence(db: Db, fromId: string, toId: string): Promise<MergeEvidence> {

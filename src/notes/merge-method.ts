@@ -34,8 +34,13 @@ export async function mergeMethod(db: Db, fromId: string, toId: string): Promise
   const [from] = await db.select().from(methods).where(eq(methods.id, fromId));
   const [to] = await db.select().from(methods).where(eq(methods.id, toId));
   if (!from || !to) return { ok: false, error: "개념 없음" };
-  if (from.status === "merged") return { ok: false, error: "from 이미 병합됨" };
-  if (to.status === "merged") return { ok: false, error: "to가 병합된 dead target" };
+  // 양쪽 다 **active일 때만** 병합한다(최종 리뷰 M1) — 구 가드는 merged만 막아 `discarded` 개념이
+  // 병합의 from·to로 통과했다: 폐기된 개념을 to로 삼으면 링크·절이 카탈로그에서 내린 페이지로
+  // 빨려 들어가 화면 어디에도 안 남고(discarded는 목록·페이지 밖), from이 discarded면 이미 사람이
+  // 내린 개념을 되살려 merged로 바꿔 `mergedIntoId` 리다이렉트를 세운다(폐기 결정의 조용한 번복).
+  // 문구에 status를 실어 apply.ts의 `merge_failed:<error>`가 어느 상태에서 막혔는지 말하게 한다.
+  if (from.status !== "active") return { ok: false, error: `from이 active가 아님(status=${from.status})` };
+  if (to.status !== "active") return { ok: false, error: `to가 active가 아님(status=${to.status})` };
 
   // 크래시 반쪽 방지 — 쓰기 전부를 원자적으로(유령 활성 개념 창 제거). 가드 select는 트랜잭션 밖(위)에서 이미 완료.
   await db.transaction(async (tx) => {

@@ -354,4 +354,34 @@ describe("applyProposal — 강등된 merge·rename 제안(R1: 사람이 누르�
     expect((await methodRow(db, m.id)).status).toBe("active");
     expect((await db.select().from(methodRevisions)).every((r) => r.status === "proposed")).toBe(true);
   });
+
+  // 최종 리뷰 M1 — 구 가드는 to의 `merged`만 봤고 대상(from)의 상태는 아예 안 봤다. 목록
+  // (listProposals)이 그 둘을 걸러 내지만 적용은 라우트에서 revisionId로 바로 불릴 수 있어(카드가
+  // 화면에 뜬 뒤 다른 탭에서 병합·폐기가 일어난 창) 여기서도 같은 판정을 해야 한다.
+  it("대상·흡수처가 active가 아니면 409 — discarded to도, 폐기된 대상도 막힌다(무쓰기)", async () => {
+    const db = await createTestDb();
+    const from = await seedMethod(db, "from", "From");
+    const goneFrom = await seedMethod(db, "gone-from", "GoneFrom");
+    const to = await seedMethod(db, "to", "To");
+    const goneTo = await seedMethod(db, "gone-to", "GoneTo");
+    await db.update(methods).set({ status: "discarded" }).where(eq(methods.id, goneFrom.id));
+    await db.update(methods).set({ status: "discarded" }).where(eq(methods.id, goneTo.id));
+
+    const [discardedTo] = await db.insert(methodRevisions).values({
+      methodId: from.id, action: "merge", status: "proposed", actor: "llm",
+      after: { to: goneTo.id, toName: "GoneTo" }, reason: "r", createdAt: at(10),
+    }).returning();
+    const [discardedFrom] = await db.insert(methodRevisions).values({
+      methodId: goneFrom.id, action: "merge", status: "proposed", actor: "llm",
+      after: { to: to.id, toName: "To" }, reason: "r", createdAt: at(11),
+    }).returning();
+
+    expect(await applyProposal(db, discardedTo.id)).toEqual({ ok: false, status: 409, error: MERGE_TARGET_INVALID });
+    expect(await applyProposal(db, discardedFrom.id)).toEqual({ ok: false, status: 409, error: MERGE_TARGET_INVALID });
+    // 폐기 결정이 병합으로 조용히 번복되지 않았다 — status도 원장도 그대로다.
+    expect((await methodRow(db, goneFrom.id)).status).toBe("discarded");
+    expect((await methodRow(db, goneFrom.id)).mergedIntoId).toBeNull();
+    expect((await methodRow(db, goneTo.id)).status).toBe("discarded");
+    expect((await db.select().from(methodRevisions)).every((r) => r.status === "proposed")).toBe(true);
+  });
 });
