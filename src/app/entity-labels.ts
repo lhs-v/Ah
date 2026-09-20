@@ -49,3 +49,12 @@ export const ACTION_LABEL: Record<HistoryRow["action"], string> = {
 export function actionLabel(action: string): string {
   return (ACTION_LABEL as Record<string, string>)[action] ?? action;
 }
+
+/** 개념을 만든 주체(§2.2) → 화면 문구. 값 어휘는 methods.created_by(cwc|auto|user). */
+export const CREATED_BY_LABEL: Record<"cwc" | "auto" | "user", string> = {
+  cwc: "CWC 시드", auto: "자동(LLM 연결 제안)", user: "사람",
+};
+/** 넓은 타입(string) 소비처용 — loadConceptLineage가 createdBy를 string으로 내린다(actionLabel 관례). */
+export function createdByLabel(v: string): string {
+  return (CREATED_BY_LABEL as Record<string, string>)[v] ?? v;
+}

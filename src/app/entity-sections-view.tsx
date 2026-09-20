@@ -9,7 +9,7 @@
 
 import Link from "next/link";
 import {
-  hasContent, type DescriptionSource, type EntityKind, type EntitySectionEntry,
+  hasContent, type DescriptionSource, type EntityKind, type EntitySectionEntry, type SectionKey,
 } from "@/classify/entity-description";
 // 절 키 **값** 배열 — 이 파일은 서버 컴포넌트(자식 SectionEditor만 클라)라 schema 값 import가 허용된다
 // (같은 파일이 이미 @/classify/entity-description의 값을 쓴다).
@@ -164,8 +164,12 @@ export function EntitySectionsView(props: {
   /** 개념 페이지(§4 ⑥)는 절 이력을 큐레이터 원장과 합친 "변경 이력" 블록이 대신 그린다 — 같은 화면에
    *  두 이력이 서면 같은 사건이 두 번 보인다. 다른 페이지는 이 접이식이 유일한 이력이라 기본은 렌더다. */
   hideHistory?: boolean;
+  /** 본문 **렌더 전용** 변환(개념 페이지 related 절의 slug 링크 해석 — 코디네이터 판정 (a)). 절 텍스트
+   *  자체는 손대지 않는다: 에디터(✎)·저장 API에는 언제나 원문이 가야 하고(변환 결과를 저장하면 링크가
+   *  본문으로 굳어 개념이 병합·폐기된 뒤 404가 박제된다), 화면만 볼 때마다 다시 푼다. 기본은 항등. */
+  renderText?: (key: SectionKey, text: string) => string;
 }) {
-  const { kind, id, slug, descriptionSource, cwcDescription, sections, view, hideHistory } = props;
+  const { kind, id, slug, descriptionSource, cwcDescription, sections, view, hideHistory, renderText } = props;
   const now = Date.now();
   // href·렌더러 선택은 kind 화면 테이블에서(entity-kind-ui.ts — E-Task 1: 삼항·이분이던 자리.
   // "분야만 TaskMarkdown"의 근거는 ENTITY_MARKDOWN 항목 주석에 이사).
@@ -205,7 +209,7 @@ export function EntitySectionsView(props: {
             <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>
               {SECTION_LABEL_BY_KIND[kind][key]}
             </h2>
-            <Markdown content={text} />
+            <Markdown content={renderText ? renderText(key, text) : text} />
             <div style={metaRowStyle}>
               {view.provenance[key] && (
                 <InlineSource p={view.provenance[key]!} backPath={backPath} locked={sections[key]?.lockedAt != null} />

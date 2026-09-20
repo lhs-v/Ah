@@ -1,143 +1,57 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { db } from "@/db/client";
-import { conceptDetail } from "@/classify/lens-queries";
-import { ConceptMarkdown } from "@/app/lens-markdown";
-import { CollectButton } from "@/app/collect-button";
-import { withFrom } from "@/app/nav-back";
-import { t } from "@/app/terms";
-import {
-  descriptionSourceLabel, loadCwcDescription, loadEntitySections,
-} from "@/classify/entity-description";
+import { activeConceptSlugs, conceptDetail } from "@/classify/lens-queries";
+import { loadCwcDescription, loadEntitySections } from "@/classify/entity-description";
 import { loadEntityHistory } from "@/classify/entity-history";
-import { EntitySectionsView } from "@/app/entity-sections-view";
+import { loadConceptLineage, loadConceptTimeline } from "@/curate/history";
+import { loadRelatedConcepts } from "@/curate/embed";
+import { ConceptWiki } from "@/app/concepts/concept-wiki";
+import { t } from "@/app/terms";
 
-// 개념 렌즈 상세 /concepts/[slug] (E-3 §4): 정의(마크다운·KaTeX) · 도입 논문(코퍼스 매칭 시 허브 링크,
-// 밖이면 arXiv 링크+수집 버튼) · 내 서재 사용 논문 타임라인(연도순) · 지도 개념 모드 링크(/graph?mode=concept).
+// 개념 상세 /concepts/[slug] = 위키(개념 층 §4). 이 파일은 **로드와 라우팅 판정만** 한다 —
+// 블록 순서·마크업은 ConceptWiki(동기 컴포넌트 = 테스트 경계)가 든다.
+//   status=merged → merged_into_id의 slug로 redirect(§3.3 — 구 notFound는 병합을 "삭제"처럼 보이게 했다)
+//   status=discarded → notFound(폐기는 되살릴 링크가 없다)
+// force-dynamic: 되돌리기·자동 링크 빼기가 router.refresh()로 이 페이지를 다시 읽는다.
 export const dynamic = "force-dynamic";
 
 export default async function ConceptDetailPage(props: { params: Promise<{ slug: string }> }) {
   const { slug } = await props.params;
   const detail = await conceptDetail(db, decodeURIComponent(slug));
   if (!detail) notFound();
+  if (detail.status === "discarded") notFound();
+  if (detail.status === "merged") {
+    // 흡수 대상을 못 풀면(원장 손상) 리다이렉트할 곳이 없다 — 죽은 개념을 그리느니 404가 정직하다.
+    if (detail.mergedIntoSlug == null) notFound();
+    redirect(`/concepts/${detail.mergedIntoSlug}`);
+  }
 
-  // 절 블록 재료 — 절 스냅샷은 렌더용으로 한 번만 읽어 이력 로더에 넘긴다(이력 로더와의 이중 로드
-  // 제거, loadEntityHistory 시그니처 계약 — lens-queries 내부 1회는 동결 제약으로 잔존). CWC 원문은
-  // curated가 가리고 있을 때만 재조회한다 — source가 'cwc'면 본문이 곧 CWC 원문이라 그대로 쓴다
-  // (편집 중 대조가 어느 페이지에서든 가능해야 함, 목업 ②).
-  const sectionEntry = (await loadEntitySections(db, "method", [detail.methodId])).get(detail.methodId) ?? {};
-  const [historyView, cwcDescription] = await Promise.all([
-    loadEntityHistory(db, "method", detail.methodId, sectionEntry),
+  // 절 스냅샷은 렌더용으로 한 번만 읽어 이력 로더에 넘긴다(이중 로드 제거 — loadEntityHistory 계약).
+  const sections = (await loadEntitySections(db, "method", [detail.methodId])).get(detail.methodId) ?? {};
+  const view = await loadEntityHistory(db, "method", detail.methodId, sections);
+  // 타임라인에도 그 스냅샷 기반 이력을 그대로 넘긴다(D-T9-1) — 네 로드는 서로 독립이라 병렬.
+  const [cwcDescription, lineage, timeline, related, knownSlugs] = await Promise.all([
     detail.description.source === "curated"
       ? loadCwcDescription(db, "method", detail.methodId)
       : detail.description.text,
+    loadConceptLineage(db, detail.methodId),
+    loadConceptTimeline(db, detail.methodId, view),
+    loadRelatedConcepts(db, detail.methodId),
+    // related 절의 slug 어휘집(판정 (a)) — 절 본문이 가리키는 개념이 **지금** 서재에 있는지는
+    // 볼 때마다 다시 묻는다(저장 본문에 링크를 굳히면 병합·폐기 뒤 404가 박제된다).
+    activeConceptSlugs(db),
   ]);
-
-  const linkStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none" };
-  const arxivUrl = detail.sourcePaperArxivId ? `https://arxiv.org/abs/${detail.sourcePaperArxivId}` : null;
-  const sourceLabel = descriptionSourceLabel(detail.description.source);
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
       <p style={{ fontSize: 13, marginTop: 0 }}>
-        {/* 감사 G-3: 백링크 라벨 하드코딩 잔존 2곳 중 하나 — terms 단일 원천으로(영어 Base 규약) */}
-        <Link href="/concepts" style={linkStyle}>← {t("concepts")}</Link>
+        <Link href="/concepts" style={{ color: "var(--link)", textDecoration: "none" }}>← {t("concepts")}</Link>
       </p>
-
-      {/* 제목 + 풀네임 + 도입연도 + 편수 */}
-      <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-        <h1 style={{ margin: 0, fontSize: 17 }}>{detail.name}</h1>
-        {detail.fullName && detail.fullName !== detail.name && (
-          <span style={{ fontSize: 13, color: "var(--muted)" }}>{detail.fullName}</span>
-        )}
-        {detail.introducedYear != null && (
-          <span style={{ fontSize: 13, color: "var(--muted)" }}>· {detail.introducedYear} 도입</span>
-        )}
-        <span style={{ fontSize: 13, color: "var(--muted)" }}>· {detail.usage.length}편 사용</span>
-      </div>
-
-      {/* 지도 개념 모드 링크 */}
-      <div style={{ marginTop: 10 }}>
-        <a
-          href={withFrom("/graph?mode=concept", `/concepts/${detail.slug}`)}
-          style={{
-            display: "inline-block",
-            fontSize: 13,
-            color: "var(--accent-teal)",
-            border: "1px solid #2a5a58",
-            borderRadius: 999,
-            padding: "4px 14px",
-            textDecoration: "none",
-          }}
-        >
-          지도에서 개념 모드 →
-        </a>
-      </div>
-
-      {/* 정의(마크다운 + KaTeX 수식) — 본문과 출처는 entityDescription 단일 원천에서만 온다 */}
-      {detail.description.text ? (
-        <div style={{ marginTop: 16, maxWidth: 760 }}>
-          {sourceLabel && (
-            <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>{sourceLabel}</div>
-          )}
-          <ConceptMarkdown content={detail.description.text} />
-        </div>
-      ) : (
-        <p style={{ fontSize: 14, color: "var(--muted)", marginTop: 16 }}>아직 정의가 없습니다.</p>
-      )}
-
-      {/* 절 블록(Pass D 프런트 Task 2·3) — 정의 인라인 출처·편집 ✎·"내 서재에서"·CWC 원문·이력 접이식 */}
-      <EntitySectionsView
-        kind="method"
-        id={detail.methodId}
-        slug={detail.slug}
-        descriptionSource={detail.description.source}
-        cwcDescription={cwcDescription}
-        sections={sectionEntry}
-        view={historyView}
+      <ConceptWiki
+        detail={detail} lineage={lineage} sections={sections} view={view}
+        cwcDescription={cwcDescription} related={related} timeline={timeline} knownSlugs={knownSlugs}
       />
-
-      {/* 도입 논문: 코퍼스 매칭 시 허브 링크, 밖이면 arXiv 외부 링크 + 수집 버튼 */}
-      {detail.sourcePaperArxivId && (
-        <section style={{ marginTop: 20 }}>
-          <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>도입 논문</h2>
-          {detail.sourcePaperId ? (
-            <Link href={withFrom(`/papers/${detail.sourcePaperId}`, `/concepts/${detail.slug}`)} style={{ ...linkStyle, fontSize: 13 }}>
-              서재에서 보기 → <span style={{ color: "var(--muted)" }}>(arXiv:{detail.sourcePaperArxivId})</span>
-            </Link>
-          ) : (
-            <div style={{ fontSize: 13, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              {arxivUrl && (
-                <a href={arxivUrl} target="_blank" rel="noopener noreferrer" style={linkStyle}>
-                  arXiv:{detail.sourcePaperArxivId} ↗
-                </a>
-              )}
-              <span style={{ color: "var(--muted)" }}>코퍼스 밖</span>
-              <CollectButton input={{ arxivId: detail.sourcePaperArxivId, title: detail.name }} />
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* 내 서재 사용 논문 타임라인(연도순) */}
-      <section style={{ marginTop: 20 }}>
-        <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>사용 타임라인</h2>
-        {detail.usage.length === 0 ? (
-          <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>아직 서재에 사용 논문이 없습니다.</p>
-        ) : (
-          detail.usage.map((u) => (
-            <Link key={u.id} href={withFrom(`/papers/${u.id}`, `/concepts/${detail.slug}`)} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
-              <div style={{ display: "flex", alignItems: "baseline", gap: 10, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
-                <span style={{ fontSize: 12, color: "var(--muted)", flex: "0 0 auto", width: 40 }}>{u.year ?? "—"}</span>
-                <span style={{ fontSize: 14, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", flex: 1, minWidth: 0 }}>
-                  {u.title ?? "(제목 인식 중)"}
-                </span>
-              </div>
-            </Link>
-          ))
-        )}
-      </section>
-
     </main>
   );
 }

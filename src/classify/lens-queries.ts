@@ -377,6 +377,17 @@ export async function conceptList(db: Db): Promise<ConceptListItem[]> {
 }
 
 /** source는 [자동 링크 빼기]의 술어다 — note_auto 행만 개념 페이지에서 뺄 수 있다(§5 여정 이관). */
+/**
+ * related 절의 slug 링크를 **렌더 시점에** 풀기 위한 어휘집(코디네이터 판정 (a)) — 활성 개념 slug 전량.
+ * conceptList와 모집단이 다른 것이 의도다: 저쪽은 "목록에 세울 개념"(링크 1편 이상)이고 여기는
+ * "링크를 걸어도 페이지가 열리는 개념"이라 링크 편수를 묻지 않는다. merged·discarded는 페이지가
+ * 리다이렉트·404라 빠진다.
+ */
+export async function activeConceptSlugs(db: Db): Promise<Set<string>> {
+  const rows = await db.select({ slug: methods.slug }).from(methods).where(eq(methods.status, "active"));
+  return new Set(rows.map((r) => r.slug));
+}
+
 export type ConceptUsageRow = { id: string; title: string | null; year: string | null; source: string };
 
 export type ConceptDetail = {
