@@ -57,7 +57,8 @@ export const linkBtn: CSSProperties = {
 
 export const errLine: CSSProperties = { fontSize: 11, color: "var(--err)", marginTop: 4 };
 
-/** 단계 배지 문구 — 목록 행·collapsed 카드가 같은 말을 쓴다(§3.1 단계 이름의 화면 어휘). */
+/** 단계 배지 문구 — 목록 행·collapsed 카드가 같은 말을 쓴다(여정 §3.1 단계 이름의 화면 어휘).
+ *  정리(suggest)는 개념 층 K6에서 단계째 폐지됐다 — 라벨도 함께 사라진다. */
 export const STAGE_LABEL = {
-  repair: "복구", confirm_meta: "메타 확인", suggest: "정리",
+  repair: "복구", confirm_meta: "메타 확인",
 } as const;

@@ -1,19 +1,15 @@
 /**
  * JourneyCard 정적 렌더(entity-feed-render.test.tsx 기법 — renderToStaticMarkup + AppRouterContext 스텁).
  * 잡는 계약:
- *   ① 단계 4종이 각자 카드를 그린다(라우팅 표가 죽으면 빈 카드가 조용히 뜬다)
+ *   ① 단계 2종이 각자 카드를 그린다(라우팅 표가 죽으면 빈 카드가 조용히 뜬다)
  *   ② variant 3종 — collapsed는 제목 줄 + 펼치기만, focus는 큰 카드, inline은 펼친 카드
- *   ③ 제안 카드의 표시 요소 전부(체크박스 기본 켬·표시명·이유·유사 칩·경고·형제 수·자동 연결됨·버튼 라벨)
- *   ④ [정리 완료]가 보내는 **본문**(순수 buildSuggestionBatchBody) — 체크 해제는 아무것도 안 보내고,
- *      유사 칩 override는 approve 항목의 slug로 간다(§4.D).
- * 상호작용(클릭) 자체는 node 환경이라 재현하지 않는다 — 그래서 본문 조립을 순수 함수로 갈라 둔다.
+ * 상호작용(클릭) 자체는 node 환경이라 재현하지 않는다.
  */
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import JourneyCard from "@/app/journey/journey-card";
-import SuggestCard from "@/app/journey/suggest-card";
-import { buildSuggestionBatchBody, initialSuggestState, toggleItem, setOverrideSlug, setDisplayName, checkedCount } from "@/app/journey/suggest-body";
+import { STAGE_LABEL } from "@/app/journey/card-style";
 import type { JourneyCardData } from "@/journey/card-data";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
@@ -40,31 +36,8 @@ const meta: JourneyCardData = {
     venue: "NeurIPS", arxivId: "1706.03762", s2Id: "s2-1", guessedTitle: "Attention Is All You Need",
   },
 };
-const suggest: JourneyCardData = {
-  stage: "suggest",
-  paper: { id: "p4", title: "Titans: Learning to Memorize" },
-  groups: [
-    {
-      kind: "note_concept_link",
-      items: [{
-        id: "s1", slug: "test-time-train", defaultName: "Test Time Train", reason: "본문 주장",
-        quotes: ["첫째 인용", "둘째 인용"], isNew: true,
-        similar: [{ slug: "test-time-training", name: "Test Time Training" }],
-        looksLikePaperName: false, siblingCount: 2,
-      }],
-    },
-    {
-      kind: "note_task_link",
-      items: [{
-        id: "s2", slug: "titans", defaultName: "Titans", reason: "논문 이름", quotes: [], isNew: true,
-        similar: [], looksLikePaperName: true, siblingCount: 0,
-      }],
-    },
-  ],
-  autoLinked: [{ kind: "concept", entityId: "m1", slug: "adam", name: "Adam" }],
-};
 
-describe("JourneyCard — 단계 4종", () => {
+describe("JourneyCard — 단계 2종", () => {
   it("repair: 본문이 있으면 재해소 손잡이(arXiv 입력)가 선다", () => {
     const html = render(repair, "inline");
     expect(html).toContain("Stalled Paper");
@@ -93,39 +66,6 @@ describe("JourneyCard — 단계 4종", () => {
 
   // (구 classify 카드 렌더 계약은 2026-09-20 결정으로 카드와 함께 폐지 — 주 태스크는 자동 결정이고
   //  바꾸기·빼기 손잡이는 논문 페이지 칩 옆이다.)
-
-  it("suggest: 표시 요소 전부(§4.D)", () => {
-    const html = render(suggest, "inline");
-    expect(html).toContain("test-time-train");
-    expect(html).toContain('value="Test Time Train"');       // 표시명 입력 기본값
-    expect(html).toContain("checked=\"\"");                   // 체크박스 기본 켬
-    expect(html).toContain("본문 주장");
-    expect(html).toContain("첫째 인용");
-    expect(html).not.toContain("둘째 인용");                   // 인용 1개, 펼쳐야 2개
-    expect(html).toContain("test-time-training");             // 유사 칩
-    expect(html).toContain("논문 고유 이름으로 보임");            // 경고
-    expect(html).toContain("다른 논문 2편도 제안");
-    // 자동 연결됨은 **기본 접힘**(§4.D) — 요약 줄로 존재만 알리고 해제 손잡이는 펼쳐야 나온다.
-    expect(html).toContain("자동 연결됨 1");
-    expect(html).not.toContain("해제");
-    expect(html).toContain("정리 완료(체크 2)");
-    expect(html).toContain("같은 제안을 낸 다른 논문도 함께");    // withSiblings 체크(기본 켬)
-  });
-});
-
-describe("SuggestCard — 자동 연결됨 절", () => {
-  const suggestData = suggest as Extract<JourneyCardData, { stage: "suggest" }>;
-
-  it("펼치면 각 항목의 [해제]가 나온다(묻지 않고 붙은 링크를 되돌리는 유일한 자리 — §4.D)", () => {
-    const html = renderToStaticMarkup(
-      <AppRouterContext.Provider value={routerStub}>
-        <SuggestCard data={suggestData} initialAutoLinkedOpen />
-      </AppRouterContext.Provider>,
-    );
-    expect(html).toContain("자동 연결됨 1");
-    expect(html).toContain("adam");
-    expect(html).toContain("해제");
-  });
 });
 
 describe("JourneyCard — variant 3종", () => {
@@ -148,42 +88,8 @@ describe("JourneyCard — variant 3종", () => {
   });
 });
 
-describe("buildSuggestionBatchBody — [정리 완료]가 보내는 본문", () => {
-  const state0 = initialSuggestState(suggest);
-
-  it("기본(전부 체크·override 없음): approve 2건, reject·unlink 0건, withSiblings 켬", () => {
-    expect(checkedCount(state0)).toBe(2);
-    expect(buildSuggestionBatchBody(suggest, state0)).toEqual({
-      paperId: "p4",
-      approve: [{ id: "s1" }, { id: "s2" }],
-      reject: [],
-      unlink: [],
-      withSiblings: true,
-    });
-  });
-
-  it("체크 해제한 항목은 본문에서 통째로 빠진다(pending 유지 — 거절 아님)", () => {
-    const body = buildSuggestionBatchBody(suggest, toggleItem(state0, "s2"));
-    expect(body.approve).toEqual([{ id: "s1" }]);
-    expect(body.reject).toEqual([]);
-  });
-
-  it("유사 칩 override와 표시명 수정은 approve 항목의 slug·name으로 간다(기본값과 같으면 안 보낸다)", () => {
-    const s1 = setOverrideSlug(state0, "s1", "test-time-training");
-    expect(buildSuggestionBatchBody(suggest, s1).approve[0]).toEqual({ id: "s1", slug: "test-time-training" });
-    const s2 = setDisplayName(s1, "s1", "테스트 타임 훈련");
-    expect(buildSuggestionBatchBody(suggest, s2).approve[0]).toEqual({
-      id: "s1", slug: "test-time-training", name: "테스트 타임 훈련",
-    });
-    // 기본값 그대로면 override 키를 싣지 않는다(구 카드의 "바이트 단위 동일" 관례 계승)
-    expect(buildSuggestionBatchBody(suggest, setDisplayName(state0, "s2", "Titans")).approve[1]).toEqual({ id: "s2" });
-  });
-
-  it("자동 연결 해제는 unlink로, 명시 거절은 reject로 간다(둘은 다른 손잡이다)", () => {
-    const s = { ...state0, unlink: ["m1"], rejected: { s2: "논문 이름" } };
-    const body = buildSuggestionBatchBody(suggest, s);
-    expect(body.unlink).toEqual([{ kind: "concept", entityId: "m1" }]);
-    expect(body.reject).toEqual([{ id: "s2", reason: "논문 이름" }]);
-    expect(body.approve).toEqual([{ id: "s1" }]); // 거절한 항목은 승인에서 빠진다
+describe("STAGE_LABEL — 단계 어휘 전수(개념 층 K6)", () => {
+  it("복구·메타 확인 둘뿐이다(정리 라벨은 카드와 함께 사라졌다)", () => {
+    expect(Object.entries(STAGE_LABEL)).toEqual([["repair", "복구"], ["confirm_meta", "메타 확인"]]);
   });
 });
