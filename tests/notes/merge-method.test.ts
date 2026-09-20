@@ -25,6 +25,12 @@ describe("merge-method", () => {
     // from은 merged
     const [fromAfter] = await db.select().from(methods).where(eq(methods.id, from.id));
     expect(fromAfter.status).toBe("merged");
+    // 개념 층 §2.2 — 병합된 from은 merged_into_id로 to를 가리킨다. 이 포인터가 없으면 병합된 개념의
+    // 페이지(status=merged)는 notFound로 끝나고(§3.3은 to의 slug로 redirect한다), 되돌리기(T6)가
+    // "어디로 합쳐졌는지"를 원장 evidence 말고는 알 길이 없다.
+    expect(fromAfter.mergedIntoId).toBe(to.id);
+    const [toAfter2] = await db.select().from(methods).where(eq(methods.id, to.id));
+    expect(toAfter2.mergedIntoId).toBeNull(); // 살아 있는 쪽은 비어 있다(리다이렉트 고리 방지)
   });
 
   it("이미 to에 링크가 있으면 중복 삽입 없이 재지정(onConflictDoNothing)", async () => {
@@ -36,6 +42,29 @@ describe("merge-method", () => {
     const res = await mergeMethod(db, from.id, to.id);
     expect(res.ok).toBe(true);
     expect(await db.select().from(paperMethods).where(eq(paperMethods.methodId, to.id))).toHaveLength(1);
+  });
+
+  // 코디네이터 판정 R2 — 링크 재지정이 {paperId, methodId, source}만 실어 **quotes를 흘렸다**.
+  // 병합이 링크의 근거 인용을 조용히 지우면 발췌 수집(classify/enrich-excerpts)이 그 좌표를 잃고
+  // 이름 재매칭 폴백으로 떨어진다 — 병합할수록 절 보강 품질이 나빠지는 활성 결함이다.
+  it("링크 재지정은 quotes를 보존한다 — to에 이미 있으면 to의 행이 이긴다(to 우선)", async () => {
+    const db = await createTestDb();
+    const [to] = await db.insert(methods).values({ cwcId: "c1", name: "A", slug: "a" }).returning();
+    const [from] = await db.insert(methods).values({ name: "A2", slug: "a2", origin: "promoted" }).returning();
+    const [p1] = await db.insert(papers).values({ title: "P1", status: "ready" }).returning();
+    const [p2] = await db.insert(papers).values({ title: "P2", status: "ready" }).returning();
+    await db.insert(paperMethods).values([
+      { paperId: p1.id, methodId: from.id, source: "note_auto", quotes: ["from 인용"] }, // to에 없는 논문 — 통째로 이관
+      { paperId: p2.id, methodId: to.id, source: "cwc", quotes: ["to 인용"] },
+      { paperId: p2.id, methodId: from.id, source: "note", quotes: ["버려지는 인용"] }, // 충돌 — 절 정책과 같은 "to 우선"
+    ]);
+    expect((await mergeMethod(db, from.id, to.id)).ok).toBe(true);
+    const rows = await db.select().from(paperMethods).where(eq(paperMethods.methodId, to.id));
+    const byPaper = new Map(rows.map((r) => [r.paperId, r]));
+    expect(rows).toHaveLength(2);
+    expect(byPaper.get(p1.id)!.quotes).toEqual(["from 인용"]); // 구 코드는 여기서 null이 됐다(인용 소실)
+    expect(byPaper.get(p1.id)!.source).toBe("note_auto"); // source도 from 행 그대로 이관된다
+    expect(byPaper.get(p2.id)!.quotes).toEqual(["to 인용"]);
   });
 
   it("from==to 또는 미존재는 error", async () => {

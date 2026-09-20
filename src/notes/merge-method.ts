@@ -42,7 +42,13 @@ export async function mergeMethod(db: Db, fromId: string, toId: string): Promise
     // paper_methods 재지정: from을 가리키는 링크를 to로. to에 이미 있으면 onConflictDoNothing 후 from행 삭제.
     const fromLinks = await tx.select().from(paperMethods).where(eq(paperMethods.methodId, fromId));
     for (const l of fromLinks) {
-      await tx.insert(paperMethods).values({ paperId: l.paperId, methodId: toId, source: l.source }).onConflictDoNothing();
+      // 열 전량 이관(코디네이터 판정 R2) — 구 코드는 source만 실어 quotes를 흘렸다. paper_methods의
+      // 컬럼은 (paper_id, method_id, source, quotes)뿐이라 from 행을 통째로 옮기면 된다: 컬럼이 늘면
+      // 여기도 늘려야 한다(계약: tests "링크 재지정은 quotes를 보존한다"). 충돌 시 to의 행을 그대로
+      // 두는 것은 절 이관의 "to 우선"과 같은 규칙이다(to의 링크는 to의 큐레이션이다).
+      await tx.insert(paperMethods)
+        .values({ paperId: l.paperId, methodId: toId, source: l.source, quotes: l.quotes })
+        .onConflictDoNothing();
     }
     await tx.delete(paperMethods).where(eq(paperMethods.methodId, fromId));
 
@@ -80,7 +86,9 @@ export async function mergeMethod(db: Db, fromId: string, toId: string): Promise
     // alias 흡수: from.slug·name·from.aliases를 to.aliases에 합집합(중복 제거).
     const merged = Array.from(new Set([...(to.aliases ?? []), from.slug, from.name, ...(from.aliases ?? [])].filter(Boolean)));
     await tx.update(methods).set({ aliases: merged }).where(eq(methods.id, toId));
-    await tx.update(methods).set({ status: "merged" }).where(eq(methods.id, fromId));
+    // mergedIntoId는 status=merged와 **한 쌍**이다(개념 층 §2.2): 병합된 페이지의 redirect 목적지이자
+    // 되돌리기(T6)의 좌표. 같은 UPDATE에 두어 "merged인데 목적지가 없는" 반쪽 상태를 만들지 않는다.
+    await tx.update(methods).set({ status: "merged", mergedIntoId: toId }).where(eq(methods.id, fromId));
   });
   return { ok: true };
 }
