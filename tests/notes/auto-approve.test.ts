@@ -37,6 +37,103 @@ describe("auto-approve", () => {
     });
   });
 
+  it("② Jaccard 1위가 문턱 이상이면 새 개념을 만들지 않고 기존 개념에 링크한다(payload.foldedInto)", async () => {
+    const p = await seedPaper("P");
+    const [m] = await db.insert(methods)
+      .values({ cwcId: "m1", name: "Retrieval Augmented Generation", slug: "retrieval-augmented-generation" })
+      .returning();
+    const existing = await loadActiveConcepts(db);
+    const out = await autoApproveConcept(db, {
+      paperId: p.id, paperTitle: "P", slug: "retrieval-augmented-generation-rag",
+      reason: "같은 것의 표기 변형", quotes: ["RAG"], existing,
+    });
+    expect(out).toEqual({ kind: "folded", methodId: m.id, score: 0.75 }); // {r,a,g,rag} ∩ {r,a,g} = 3/4
+    expect(await db.select().from(methods)).toHaveLength(1); // 파편이 생기지 않는다
+    const [link] = await db.select().from(paperMethods);
+    expect(link.methodId).toBe(m.id);
+    expect(link.source).toBe("note_auto");
+    expect(link.quotes).toEqual(["RAG"]);
+    const [row] = await db.select().from(classifyInbox);
+    expect(row.status).toBe("approved");
+    expect(row.payload).toMatchObject({
+      slug: "retrieval-augmented-generation-rag", // 원 제안 slug는 보존된다(계보)
+      foldedInto: { slug: "retrieval-augmented-generation", name: "Retrieval Augmented Generation", score: 0.75 },
+      approvedAs: { slug: "retrieval-augmented-generation", name: "Retrieval Augmented Generation" },
+    });
+  });
+
+  it("② 문턱은 이상(≥) — 정확히 0.6이면 접는다", async () => {
+    const p = await seedPaper("P");
+    const [m] = await db.insert(methods)
+      .values({ cwcId: "m1", name: "Sparse Mixture of Experts", slug: "sparse-mixture-of-experts" })
+      .returning();
+    const existing = await loadActiveConcepts(db);
+    // {mixture,of,experts,routing} ∩ {sparse,mixture,of,experts} = 3, 합집합 5 → 정확히 0.6
+    const out = await autoApproveConcept(db, {
+      paperId: p.id, paperTitle: "P", slug: "mixture-of-experts-routing", reason: "r", quotes: ["q"], existing,
+    });
+    expect(out).toEqual({ kind: "folded", methodId: m.id, score: AUTO_FOLD_MIN_SCORE });
+  });
+
+  it("② 문턱 미만은 접지 않고 새 개념을 만든다(일반어 한 토큰 공유는 접기 근거가 못 된다)", async () => {
+    const p = await seedPaper("P");
+    await db.insert(methods).values({ cwcId: "m1", name: "Contrastive Learning", slug: "contrastive-learning" });
+    const existing = await loadActiveConcepts(db);
+    // {curriculum,learning} ∩ {contrastive,learning} = 1/3 — 오접기는 카탈로그에 영구히 남는다.
+    const out = await autoApproveConcept(db, {
+      paperId: p.id, paperTitle: "P", slug: "curriculum-learning", reason: "r", quotes: ["q"], existing,
+    });
+    expect(out.kind).toBe("created");
+    expect((await db.select().from(methods)).map((m) => m.slug).sort())
+      .toEqual(["contrastive-learning", "curriculum-learning"]);
+  });
+
+  it("② fold 대상이 그 사이 active가 아니게 됐으면 접지 않고 ③ 생성으로 내려간다", async () => {
+    const p = await seedPaper("P");
+    // existing은 호출자가 넘긴 **스냅숏**이다 — 그 사이 병합됐으면 dead pointer라 fold 대상이 못 된다.
+    await db.insert(methods).values({
+      name: "Retrieval Augmented Generation", slug: "retrieval-augmented-generation",
+      origin: "promoted", status: "merged",
+    });
+    const stale = [{ slug: "retrieval-augmented-generation", name: "Retrieval Augmented Generation", aliases: [] as string[] }];
+    const out = await autoApproveConcept(db, {
+      paperId: p.id, paperTitle: "P", slug: "retrieval-augmented-generation-rag",
+      reason: "r", quotes: ["q"], existing: stale,
+    });
+    expect(out.kind).toBe("created");
+    const [row] = await db.select().from(classifyInbox);
+    expect(row.status).toBe("approved");
+    expect(row.payload).not.toHaveProperty("foldedInto");
+  });
+
+  // 코디네이터 판정 R14 — fold 멱등. 재상정 가드(seen, ingest-note.ts §5d)는 pending·rejected 원장만
+  // 보고, fold는 **접힌 대상의 slug**로 링크가 가 linkedEntitySlugs도 원 제안 slug를 못 잡는다(생성·
+  // 거절 갈래는 각각 링크 존재·rejected 기억이 재상정을 막는데 fold만 못 막는다). 그 결과
+  // SUGGEST_PROMPT_VERSION 재실행마다 같은 논문·같은 제안 slug가 다시 fold되어 원장 행이 무한히
+  // 쌓인다 — 이 테스트가 그 회귀를 막는다.
+  it("같은 논문·같은 slug 재실행 시 원장 행이 늘지 않는다(R14 — fold 멱등)", async () => {
+    const p = await seedPaper("P");
+    const [m] = await db.insert(methods)
+      .values({ cwcId: "m1", name: "Retrieval Augmented Generation", slug: "retrieval-augmented-generation" })
+      .returning();
+    const existing = await loadActiveConcepts(db);
+    const input = {
+      paperId: p.id, paperTitle: "P", slug: "retrieval-augmented-generation-rag",
+      reason: "같은 것의 표기 변형", quotes: ["RAG"], existing,
+    };
+    // 1회차 — 평범한 fold(맨 위 첫 ② 테스트와 동형 입력).
+    const first = await autoApproveConcept(db, input);
+    expect(first).toEqual({ kind: "folded", methodId: m.id, score: 0.75 });
+    expect(await db.select().from(classifyInbox)).toHaveLength(1);
+    // 2회차 — 같은 논문·같은 제안 slug·같은 existing 스냅숏으로 재호출(재상정 시뮬레이션). 결과는
+    // 재현되어야 하되 원장 행도 링크도 더 늘면 안 된다.
+    const second = await autoApproveConcept(db, input);
+    expect(second).toEqual({ kind: "folded", methodId: m.id, score: 0.75 });
+    expect(await db.select().from(classifyInbox)).toHaveLength(1); // 원장 행이 늘지 않는다
+    const links = await db.select().from(paperMethods).where(eq(paperMethods.paperId, p.id));
+    expect(links).toHaveLength(1); // 링크도 중복되지 않는다
+  });
+
   it("③ 그 밖의 새 개념은 origin auto로 생성하고 note_auto 링크 + approved 원장", async () => {
     const p = await seedPaper("A Study of Curriculum");
     const existing = [{ slug: "contrastive-learning", name: "Contrastive Learning", aliases: [] as string[] }];

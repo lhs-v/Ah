@@ -13,7 +13,7 @@
 // 인박스 행은 사라지지 않는다. status만 갈리고(rejected/approved/pending) reason·quotes·paperId가
 // 남아 **계보 원장**이 된다 — 개념 페이지의 "계보" 블록(T9 loadConceptLineage)이 이 행의 최초
 // approved 1건에서 근거 인용을 읽고, 재상정 가드(§5d)가 rejected 행을 거절 기억으로 읽는다.
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { classifyInbox, methods } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { looksLikePaperName } from "@/journey/paper-name";
@@ -84,7 +84,48 @@ export async function autoApproveConcept(db: Db, input: AutoApproveInput): Promi
     return { kind: "rejected_paper_name" };
   }
 
-  // ② (Step 4에서 끼운다 — 규칙 fold)
+  // 코디네이터 판정 R14 — fold 멱등. 재상정 가드(seen, ingest-note.ts)는 pending·rejected만 보고,
+  // fold는 **접힌 대상의 slug**로 링크가 가 linkedEntitySlugs도 원 제안 slug를 못 잡는다 — 생성·거절
+  // 갈래는 각각 링크·rejected 기억이 막는데 fold만 못 막아 SUGGEST_PROMPT_VERSION 재실행마다 같은
+  // fold 원장 행이 새로 쌓인다. 여기서 "이 논문 + 이 제안 slug"의 approved 원장(foldedInto 있는 것)을
+  // 먼저 찾아, 있으면 그 결과를 새 원장 행·새 링크 없이 재현한다.
+  const [priorApproved] = await db
+    .select({ payload: classifyInbox.payload })
+    .from(classifyInbox)
+    .where(and(
+      eq(classifyInbox.kind, KIND_OF.concept),
+      eq(classifyInbox.status, "approved"),
+      sql`${classifyInbox.payload}->>'paperId' = ${paperId}`,
+      sql`${classifyInbox.payload}->>'slug' = ${slug}`,
+    ));
+  const priorFold = (priorApproved?.payload as { foldedInto?: { slug: string; name: string; score: number } } | undefined)?.foldedInto;
+  if (priorFold) {
+    const target = await findLinkableEntity(db, conceptChannel, priorFold.slug);
+    if (target) return { kind: "folded", methodId: target.id, score: priorFold.score };
+    // 대상이 그 사이 사라졌으면(merged 등) 원장을 재현할 수 없다 — 아래 최신 판정으로 흘려보낸다.
+  }
+
+  // ② 규칙 fold — dedup 게이트(토큰집합 동일·prefix·alias)가 보수적이라 일부러 놓친 표기 변형을
+  //    여기서 한 번 더 접는다. 구조는 E-1의 "사람에게 후보 제시"와 같은 채점(similar-concepts)이고,
+  //    달라진 것은 **사람 대신 문턱이 판단한다**는 점뿐이다(K2 — 오접기는 큐레이터가 되돌린다).
+  const top = topSimilarConcept(slug, input.existing);
+  if (top && top.score >= AUTO_FOLD_MIN_SCORE) {
+    // existing은 스냅숏이라 그 사이 병합·폐기됐을 수 있다 — active 재확인은 승인 경로와 같은 가드.
+    const target = await findLinkableEntity(db, conceptChannel, top.slug);
+    if (target) {
+      await conceptChannel.insertAutoLink(db, { paperId, entityId: target.id, quotes: linkQuotes });
+      await db.insert(classifyInbox).values({
+        kind: KIND_OF.concept, status: "approved",
+        payload: {
+          ...base,
+          foldedInto: { slug: target.slug, name: target.name, score: top.score },
+          approvedAs: { slug: target.slug, name: target.name },
+        },
+      });
+      return { kind: "folded", methodId: target.id, score: top.score };
+    }
+    // 대상이 사라졌으면 fold를 포기하고 ③으로 내려간다(원 제안 slug로 새로 만든다).
+  }
 
   // ③ 생성 + 링크 + 승인 원장. insertEntity(기술자)를 안 쓰는 이유는 어휘다: 그쪽은 사람 승인의
   //    origin "promoted"라 계보 컬럼을 담지 못한다(머리주석).
