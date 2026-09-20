@@ -78,3 +78,50 @@ describe("runCurate — since는 job_runs의 마지막 ok curate", () => {
     expect(vi.mocked(collectCandidates).mock.calls[0][1]).toEqual(at(10));
   });
 });
+
+describe("runCurate — 판정 1회 → 파싱 → 적용 → 요약", () => {
+  const fixture: CurateCandidates = {
+    fresh: [concept(mid(1), "kv-cache", [{ id: mid(0x11), title: "P11" }])],
+    single: [concept(mid(2), "rope-scaling", [{ id: mid(0x12), title: "P12" }, { id: mid(0x13), title: "P13" }])],
+    pairs: [{
+      a: concept(mid(3), "moe", [{ id: mid(0x14), title: "P14" }]),
+      // mid(0x14)를 a·b가 같이 나열한다 — 두 후보가 같은 논문을 공유해도 knownPaperIds는 한 번만 센다(Set).
+      b: concept(mid(4), "mixture-of-experts", [{ id: mid(0x14), title: "P14" }, { id: mid(0x15), title: "P15" }]),
+      sim: 0.91,
+    }],
+  };
+
+  it("프롬프트는 buildCuratePrompt 그대로 1회 · 파서엔 후보 전량의 개념 id·논문 id 집합(R3)", async () => {
+    const db = await createTestDb();
+    vi.mocked(collectCandidates).mockResolvedValue(fixture);
+    const d = deps("RAW-OUTPUT");
+    await runCurate(db, d);
+    expect(d.callLlm).toHaveBeenCalledOnce();
+    expect(d.callLlm).toHaveBeenCalledWith(buildCuratePrompt(fixture));
+    expect(parseCurateOutput).toHaveBeenCalledWith(
+      "RAW-OUTPUT",
+      new Set([mid(1), mid(2), mid(3), mid(4)]),
+      new Set([mid(0x11), mid(0x12), mid(0x13), mid(0x14), mid(0x15)]),
+    );
+  });
+
+  it("요약은 후보 수(개념+쌍)와 적용 리포트를 그대로 싣는다 — skipped는 건수", async () => {
+    const db = await createTestDb();
+    vi.mocked(collectCandidates).mockResolvedValue(fixture);
+    vi.mocked(applyCurateDecision).mockResolvedValue({
+      merged: 1, renamed: 2, proposed: 1,
+      skipped: [{ id: mid(2), why: "user_touched" }, { id: mid(3), why: "cwc_pair" }],
+    });
+    expect(await runCurate(db, deps())).toEqual({
+      candidates: 3, called: true, merged: 1, renamed: 2, proposed: 1, skipped: 2,
+    });
+  });
+
+  it("파싱이 빈손이어도 적용은 부른다 — '아무 것도 안 했다'도 회차의 사실이다", async () => {
+    const db = await createTestDb();
+    vi.mocked(collectCandidates).mockResolvedValue(fixture);
+    const summary = await runCurate(db, deps());
+    expect(applyCurateDecision).toHaveBeenCalledOnce();
+    expect(summary).toEqual({ candidates: 3, called: true, merged: 0, renamed: 0, proposed: 0, skipped: 0 });
+  });
+});
