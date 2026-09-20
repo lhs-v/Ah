@@ -198,7 +198,9 @@ export function summarizeRun(summary: Record<string, unknown>): string {
     if ((curate.merged ?? 0) > 0) parts.push(`병합 ${curate.merged}`);
     if ((curate.renamed ?? 0) > 0) parts.push(`개명 ${curate.renamed}`);
     if ((curate.proposed ?? 0) > 0) parts.push(`제안 ${curate.proposed}`);
-    if ((curate.skipped ?? 0) > 0) parts.push(`보류 ${curate.skipped}`); // 안전장치에 걸려 제안으로 내린 건수
+    // 라벨이 "보류"였던 것이 최종 리뷰 m6에서 갈렸다: 안전장치에 걸린 강등분은 바로 위 `제안`이 이미
+    // 세고, 이 칸이 세는 것은 **이번 회차가 손대지 않은** 항목(회차 중복·개념 부재·mergeMethod 거절)이다.
+    if ((curate.skipped ?? 0) > 0) parts.push(`건너뜀 ${curate.skipped}`); // 중복·부재·실패
   }
   const pick = (key: SummarizableKey, label: string) => {
     const v = summary[key];

@@ -25,7 +25,9 @@ export type CurateRunSummary = {
   merged: number;
   renamed: number;
   proposed: number;
-  /** 안전장치에 걸려 자동 적용을 건너뛴 건수. 사유 목록은 싣지 않는다 — 사람이 읽는 자리는 /status 제안 카드다. */
+  /** 이번 회차가 **손대지 않은** 건수 — 중복(round_duplicate)·부재(missing)·실패(merge_failed…)다(m6).
+   *  안전장치에 걸린 강등분은 여기가 아니라 `proposed`가 센다(그쪽은 제안 행을 실제로 남긴다).
+   *  사유 목록은 싣지 않는다 — 사람이 읽는 자리는 /status 제안 카드이고, 이 칸은 회차 이력의 숫자다. */
   skipped: number;
 };
 
