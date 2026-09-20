@@ -500,17 +500,17 @@ async function drainBatch(db: Db): Promise<void> {
 /**
  * 큐레이션 한 회차(개념 층 §3.1) — 사람이 [지금 큐레이션]을 눌렀거나 배치 틱에서 주기가 도래했을 때.
  *
- * drainBatch와 다른 점 하나: **0건이어도 이력을 남긴다.** 이 행의 startedAt이 곧 다음 회차의
- * `since`(runCurate ②)이자 주기의 기준(curateDue)이라, 안 남기면 창이 영영 늘어나고 매 틱마다
- * 같은 후보를 다시 훑는다. 한도는 노트·배치와 **같은 경로**다(blockOnLimit → 정책 일시정지 →
- * blocked 회차 → pump가 대기).
+ * drainBatch와 다른 점 하나: **0건이어도 이력을 남긴다.** 이 행의 startedAt이 주기의 기준
+ * (curateDue)이라, 안 남기면 매 틱마다 같은 후보를 다시 훑는다(0050 이후 후보 묶음 자체는 이 행이
+ * 아니라 methods.curated_at이 정한다 — 이력은 **언제 또 돌릴까**만 답한다). 한도는 노트·배치와
+ * **같은 경로**다(blockOnLimit → 정책 일시정지 → blocked 회차 → pump가 대기).
  */
 async function drainCurate(db: Db): Promise<void> {
   const policy = await loadOrInitPolicy(db);
   const opts = runOptsFromPolicy(policy);
   resetLlmCounters();
   await recordRun(db, "curate", async () => {
-    log("큐레이션 — 후보 수집 → 판정 1회 → 적용");
+    log("큐레이션 — 후보 수집 → 묶음별 호출(≤3) → 적용");
     try {
       const summary = await runCurate(db, {
         embed,

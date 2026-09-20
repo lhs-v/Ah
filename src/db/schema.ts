@@ -736,11 +736,13 @@ export const methods = pgTable("methods", {
   // 표기 변형·병합된 개념 slug 흡수(mergeMethod가 채움). authors.aliases 패턴 동형.
   aliases: jsonb("aliases").$type<string[]>().notNull().default([]),
   // ── 계보(개념 층 §2.2) — "이 개념은 어디서 왔는가"를 개념 페이지가 한 줄로 답하기 위한 재료 ──
-  // created_at이 **여기서 처음 생긴다**(0012 CREATE TABLE에 없었다). 없어도 화면은 살았지만 큐레이터의
-  // 후보 (a)갈래가 "지난 큐레이션 이후 생긴 개념"이라(§3.1) 시각 없이는 그 갈래 자체가 성립하지 않는다.
-  // 기존 147행은 마이그레이션의 default now()로 **적용 시각**을 받는다 — 진짜 생성 시각이 아니다.
-  // 그래서 첫 큐레이션 회차는 fresh 갈래를 **아예 내지 않는다**(R4 — collectCandidates의 since가
-  // null이면 fresh = []). 첫 회차가 보는 것은 단일·이웃 쌍뿐이고, 이 컬럼은 둘째 회차부터 뜻을 갖는다.
+  // created_at이 **여기서 처음 생긴다**(0012 CREATE TABLE에 없었다). 기존 147행은 마이그레이션의
+  // default now()로 **적용 시각**을 받는다 — 진짜 생성 시각이 아니다.
+  // 0050에서 이 컬럼의 큐레이터 쪽 역할이 바뀌었다: fresh 갈래의 **기준**이 아니라 그 갈래 안의
+  // **정렬 축**이다(아래 curated_at 도크). 구 정의("지난 ok 회차 이후 생성")는 이 값이 이주 시각인
+  // 147행을 첫 회차에 통째로 새 개념으로 신고하는 문제가 있어 "첫 회차는 fresh 빈 배열"(R4)이라는
+  // 예외를 달고 있었는데, 기준이 노출 여부로 옮겨가면서 그 예외도 함께 사라졌다 — 이주 시각을 받은
+  // 행들은 그냥 "가장 오래된 것"이 되어 앞줄에 서고, 카드에 실리는 순간 줄에서 빠진다.
   createdAt: timestamp("created_at").notNull().defaultNow(),
   // 만든 **주체**. cwc=시드 · auto=노트 연결 제안 자동 승인(§2.1 3갈래) · user=사람(멘션 승격·수동).
   // origin(어휘 출처)과 축이 다르다 — 위 origin 컬럼 주석 참고.
@@ -849,6 +851,10 @@ export const curatePairVerdicts = pgTable("curate_pair_verdicts", {
   textHashA: text("text_hash_a").notNull(),
   textHashB: text("text_hash_b").notNull(),
   verdict: text("verdict", { enum: ["distinct"] }).notNull(),
+  // **마지막 판정 시각**이다(생성 시각이 아니다) — 해시가 바뀌어 재상정된 쌍이 다시 distinct로
+  // 판정되면 upsert가 이 값을 지금으로 민다(run.ts rememberDistinctPairs). 행이 하나뿐인 표라
+  // 이력이 아니라 "언제 마지막으로 이 답을 받았나"를 답하는 칸이다. defaultNow는 insert 전용 —
+  // upsert의 갱신 경로는 손으로 채운다(method_embeddings.updated_at과 같은 규율).
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (t) => [primaryKey({ columns: [t.aId, t.bId] })]);
 

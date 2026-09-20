@@ -106,8 +106,9 @@ export function runnerShouldSkip(lastWeeklyOk: Date | null, now: number): boolea
  *
  * 주간 러너가 아니라 데몬이 주기를 재는 이유: NOTIFY만 보내는 주간 스텝은 데몬이 꺼져 있던 주에
  * 통째로 유실되고(신호엔 run_now 같은 플래그가 없다), 그렇다고 주간 쪽에서 job_runs 'curate' ok 행을
- * 남기면 **일하기도 전에** runCurate의 since가 앞당겨져 그 사이 생긴 개념이 영영 후보에서 빠진다.
+ * 남기면 **일하기도 전에** 주기가 앞당겨져 그 주의 회차가 통째로 건너뛰어진다.
  * 그래서 'curate' 행의 주인은 실제로 돈 데몬 하나이고, 주기는 그 행에서 직접 읽는다.
+ * (0050 이후 이 행은 **주기만** 정한다 — 후보 묶음은 methods.curated_at을 보지 job_runs를 안 본다.)
  * 경계(정확히 간격일)를 도래로 치는 것은 freshnessOf(`days <= intervalDays` = fresh)와 반대인데,
  * 의도한 것이다 — 저쪽은 "아직 신선한가"(관대하게)이고 이쪽은 "이제 돌릴까"(제때)다.
  */
@@ -120,8 +121,8 @@ export function curateDue(lastOk: Date | null, lastFail: RunFailure | null, now:
   //
   //    왜 필요한가: 주기가 한 번 도래하고 나면 ok 행이 생길 때까지 이 판정이 계속 참이라,
   //    결정적으로 실패하는 회차(파싱 고장·DB 오류)가 **배치 틱마다** LLM 호출 1회를 태운다.
-  //    runCurate의 since는 ok만 보는 규율 그대로다 — 실패가 창을 닫으면 그 회차가 못 본 개념이
-  //    영영 후보에서 빠진다. 여기서 늦추는 것은 **여는 시점**뿐이고 무엇을 보느냐는 안 건드린다.
+  //    여기서 늦추는 것은 **여는 시점**뿐이고 무엇을 보느냐는 안 건드린다 — 후보 묶음은 회차 이력이
+  //    아니라 methods.curated_at이 정하므로(0050), 늦게 열린 회차도 못 본 개념을 그대로 다시 본다.
   //
   //    **잠금 상실·재기동 증폭도 이 규칙이 덮는다**: 데몬이 큐레이션 도중 죽으면 그 행은 다음 기동의
   //    abortUnfinishedRuns가 aborted(ok=false)로 닫으므로 실패 한 번으로 세어진다 — 재시작이
