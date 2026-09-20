@@ -93,18 +93,25 @@ describe("runNextJob — 자동 입장(map_status)", () => {
     return row.mapStatus;
   };
 
-  it("마지막 잡이 닫히면 pending_entry → active", async () => {
+  it("마지막 잡이 닫히면 pending_entry → active(ready만 — needs_review로 멈춘 논문은 세우지 않는다)", async () => {
     const db = await createTestDb();
-    const [p] = await db.insert(papers).values({ mapStatus: "pending_entry" }).returning();
+    const [p] = await db.insert(papers).values({ status: "ready", mapStatus: "pending_entry" }).returning();
     await db.insert(ingestJobs).values({ paperId: p.id, step: "graph" });
 
     await runNextJob(db, registry(), { notify: async () => {} });
     expect(await mapStatusOf(db, p.id)).toBe("active");
+
+    // metadata 해소 실패는 throw 없이 needs_review로 고치고 다음 잡을 인큐하지 않아 같은 "말단"에 닿는다 —
+    // 제목도 초록도 없는 점을 지도에 세우지 않는다(성공 경로도 requireReady).
+    const [q] = await db.insert(papers).values({ status: "needs_review", mapStatus: "pending_entry" }).returning();
+    await db.insert(ingestJobs).values({ paperId: q.id, step: "metadata" });
+    await runNextJob(db, registry(), { notify: async () => {} });
+    expect(await mapStatusOf(db, q.id)).toBe("pending_entry");
   });
 
   it("아직 남은 잡이 있으면 입장시키지 않는다(파이프라인 말단 한 번)", async () => {
     const db = await createTestDb();
-    const [p] = await db.insert(papers).values({ mapStatus: "pending_entry" }).returning();
+    const [p] = await db.insert(papers).values({ status: "ready", mapStatus: "pending_entry" }).returning();
     await db.insert(ingestJobs).values({ paperId: p.id, step: "embed" });
     await db.insert(ingestJobs).values({ paperId: p.id, step: "reception" });
 

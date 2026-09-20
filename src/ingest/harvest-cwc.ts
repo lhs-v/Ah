@@ -1,4 +1,4 @@
-import { eq, isNull, and, isNotNull, inArray, sql as dsql, count } from "drizzle-orm";
+import { eq, ne, isNull, and, isNotNull, inArray, sql as dsql, count } from "drizzle-orm";
 import {
   papers, areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts, activityLog,
   benchmarks, paperBenchmarks,
@@ -259,14 +259,15 @@ export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: str
     // 행의 isPrimary를 바꾸지 못하고, 그대로 두면 CWC 0번과 함께 primary가 두 행이 된다(Area 파생이
     // 어느 쪽을 읽을지 비결정). 위에서 source='cwc' 행은 이미 지웠으므로 여기 걸리는 것은
     // manual 아니면 note_auto다.
-    const [existingPrimary] = await tx.select({ taskId: paperTasks.taskId, source: paperTasks.source })
+    const primaryRows = await tx.select({ taskId: paperTasks.taskId, source: paperTasks.source })
       .from(paperTasks)
       .where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.isPrimary, true)));
-    const hasManualPrimary = existingPrimary?.source === "manual";
-    if (existingPrimary && !hasManualPrimary && taskIds.length > 0) {
+    const hasManualPrimary = primaryRows.some((r) => r.source === "manual");
+    // manual이 아닌 primary는 **전부** 내린다(일괄 UPDATE) — 과거 결함이 남긴 다중 primary도 여기서 수렴한다.
+    if (primaryRows.length > 0 && !hasManualPrimary && taskIds.length > 0) {
       await tx.update(paperTasks)
         .set({ isPrimary: false })
-        .where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.taskId, existingPrimary.taskId)));
+        .where(and(eq(paperTasks.paperId, paperId), eq(paperTasks.isPrimary, true), ne(paperTasks.source, "manual")));
     }
     for (const [i, tid] of taskIds.entries()) {
       await tx.insert(paperTasks).values({

@@ -82,7 +82,9 @@ export async function runNextJob(db: Db, registry: StepRegistry = steps, deps: Q
     await db.update(ingestJobs).set({ status: "done" }).where(eq(ingestJobs.id, job.id));
     // 파이프라인 말단 한 번 — 자동 입장(§2)과 러너 깨우기(§7.8)가 같은 조건을 쓰므로 한 번만 센다.
     if (await pipelineFinished(db, job.paperId)) {
-      await enterMap(db, job.paperId);
+      // 성공 경로도 ready만 입장 — metadata 스텝은 해소 실패 시 throw 없이 needs_review로 고치고
+      // 다음 잡을 인큐하지 않아 여기 "말단"에 닿는다. 제목도 초록도 없는 점을 지도에 세우지 않는다.
+      await enterMap(db, job.paperId, { requireReady: true });
       await notifyPaperReady(db, job.paperId, deps.notify ?? notifyNoteRunner);
     }
   } catch (e) {

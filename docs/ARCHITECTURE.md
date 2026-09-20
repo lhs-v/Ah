@@ -129,7 +129,7 @@ label-from-slug·src/events·src/llm(claude/Ollama 어댑터)·src/insights(venu
 
 | 상태 | 쓰기 | 읽기 | 비고 |
 |---|---|---|---|
-| papers·서지·인용·venue·잡 계열 | **C** | 전 도메인 | applyVenue 단일 관문·source 격리 · **명시 예외(2026-09-19 J)**: 여정 확인 컬럼 4(meta_source·meta_confirmed_at·triage_confirmed_at·why_note)는 사용자 확인 API(meta-confirm·triage·retry override)가 쓴다 — 수집 스텝이 쓰는 meta_source를 제외하면 전부 actor user 경로 |
+| papers·서지·인용·venue·잡 계열 | **C** | 전 도메인 | applyVenue 단일 관문·source 격리 · **명시 예외(2026-09-19 J)**: 여정 확인 컬럼(meta_source·meta_confirmed_at·why_note — triage_confirmed_at은 09-20 분류 단계 폐지로 미사용·역사)는 사용자 확인 API(meta-confirm·retry override·PATCH why·업로드 whyNote)가 쓴다 — 수집 스텝이 쓰는 meta_source를 제외하면 전부 actor user 경로 · map_status 자동 입장(pending_entry→active)은 수집 큐 말단(runNextJob, ready만) |
 | highlights·answers | **R** | R · O(insights/cross-attention) · E(app/review — loadReviewFeed 1경로) | **쓰기만 R 봉인** · 읽기 3경로 계약(새 읽기 경로는 여기 등재가 곧 승인 — 로더 1개씩) |
 | paper_notes | **K**(Pass A) | R(앵커·노트 뷰)·E·O | 앵커 형식이 R과의 계약 |
 | classify_inbox | **K**(적립·전이)·사용자(API) | E(인박스 화면)·O(잔량) | kind 어휘 8종 |
@@ -308,7 +308,7 @@ movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관
 
 ### ~~J — 인박스 여정 사이클~~ **완료(2026-09-19 · inbox-journey 병합)** — T1~T10 전부 이행
 커밋 46개(태스크 10 × 본체+리뷰 라운드 + 코디네이터 조치 포함 — 상세 목록은 `git log --oneline master..inbox-journey`): 플랜 커밋 50aee57 뒤 46커밋, 마지막 b037e62. 테스트 2153→**2433**(253 files) · tsc 0 · 0048 적용(실DB 전량 비운 뒤 첫 마이그레이션 — 백필 0, drizzle 기록 49) ·
-**여정 5단계 파생**(`src/journey/stage.ts` 순수 `getJourneyStage`: repair → confirm_meta → classify → suggest → done — **새 표 없이** papers 컬럼 4(meta_source·meta_confirmed_at·triage_confirmed_at·why_note) + classify_inbox pending 3 kind에서 계산 · `paper-next-action.ts`가 같은 함수를 호출해 규칙 이중 기술 0 · 표시 전용 보조 상태 `awaiting_notes`는 남은 수에 안 센다) ·
+**여정 파생**(`src/journey/stage.ts` 순수 `getJourneyStage`: repair → confirm_meta → suggest → done — 09-20 결정으로 **classify 단계 폐지**: 주 태스크는 CWC → (노트 뒤) LLM 연결 제안 첫 태스크로 자동(원천 우선순위 manual > cwc > note_auto, 배지 `primarySourceBadge`, 논문 페이지에서 바꾸기·빼기 `POST /api/papers/[id]/primary-task`), 입장은 수집 말단 자동, "왜 보는가"는 업로드 독·헤더 편집 — **새 표 없이** papers 컬럼(meta_source·meta_confirmed_at) + classify_inbox pending 3 kind에서 계산 · `paper-next-action.ts`가 같은 함수를 호출해 규칙 이중 기술 0 · 표시 전용 보조 상태 `awaiting_notes`는 남은 수에 안 센다) ·
 **카드 4종 = 한 컴포넌트**(`JourneyCard` variant inline/focus/collapsed + `loadJourneyCardData` 한 로더 — 복구·메타 확인·분류·정리 · 처리 API는 전부 논문 단위 한 트랜잭션, 이미 처리된 행은 409, 실패는 카드 안 오류 한 줄) ·
 **/inbox = 여정 큐**(단계 순 → 도착 순 목록 + `?mode=focus` 한 편 모드(j·k·Enter·Esc) + `?paper=` 계약 유지 · nav 뱃지는 카드 수가 아니라 **논문 수** · 폐지: 미매핑·분화·병합 절과 주간 `evolution` 스텝 — 내 Area 층은 **생산·표시만 끊고** 표·소비자 26파일 무접촉 동결(사이클 2 이월)) ·
 **Home 3블록**(정리 1장 + 읽기 + 회수 · New 절 폐지(여정 큐가 흡수) · 별지도 compact · 흡수 알림 `absorbed_duplicate` 한 줄 + [닫기] → acknowledged_at) ·
