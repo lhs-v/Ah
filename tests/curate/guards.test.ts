@@ -2,9 +2,9 @@
  * 큐레이터 안전장치(개념 층 스펙 §3.2 K5) — "사용자가 손댄 개념"의 판정 한 벌.
  * 참이면 merge from·rename·discard가 자동 적용 대신 제안으로 강등된다(판정의 소비는 apply.ts).
  *
- * 세 조건이 서로 다른 층에 흩어져 있는 이유: 절 편집·잠금은 entity_sections/entity_revisions(다형
- * 저장소)에, 개념 이름의 사람 손길은 method_revisions(개념 층 원장)에 남는다. 그 셋을 합치는 자리가
- * 여기 하나여야 "어디를 봐야 사람 흔적인가"가 두 벌이 되지 않는다.
+ * 네 조건이 서로 다른 층에 흩어져 있는 이유: 개념을 만든 주체는 methods.created_by에, 절 편집·잠금은
+ * entity_sections/entity_revisions(다형 저장소)에, 개념 이름의 사람 손길은 method_revisions(개념 층
+ * 원장)에 남는다. 그 넷을 합치는 자리가 여기 하나여야 "어디를 봐야 사람 흔적인가"가 두 벌이 되지 않는다.
  */
 import { describe, it, expect } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
@@ -19,6 +19,20 @@ describe("userTouched", () => {
     const db = await createTestDb();
     const m = await seedMethod(db, "a");
     expect(await userTouched(db, m.id)).toBe(false);
+  });
+
+  // 최종 리뷰 M2 — 분리 제안 적용이 낳은 자식 개념(proposals.ts: created_by 'user')과 사람이 승격한
+  // 개념은 갓 태어나 절도 원장 행도 없다. 세 조건만 보던 구 판정에서는 전부 거짓이라, 다음 회차
+  // 큐레이터가 사람이 방금 쪼갠 조각을 자동 병합의 from으로 집어 분리를 조용히 되돌릴 수 있었다.
+  it("⓪ 사람이 만든 개념(methods.created_by='user')은 흔적 없이도 자동 대상에서 빠진다", async () => {
+    const db = await createTestDb();
+    const [mine] = await db.insert(methods)
+      .values({ name: "Split Child", slug: "split-child", origin: "auto", createdBy: "user" }).returning();
+    expect(await userTouched(db, mine.id)).toBe(true);
+    // auto·cwc 생성분은 그대로 자동 경로다(created_by는 origin과 다른 축 — schema.ts methods 도크).
+    const [robot] = await db.insert(methods)
+      .values({ name: "Auto", slug: "auto-born", origin: "auto", createdBy: "auto" }).returning();
+    expect(await userTouched(db, robot.id)).toBe(false);
   });
 
   it("① 사용자가 잠근 절(entity_sections.lockedAt)", async () => {
