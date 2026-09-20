@@ -106,7 +106,41 @@ function isEmptyPage(t: Pick<EnrichTarget, "sections" | "cwcDescription">): bool
 }
 
 /**
- * 한 큐 안의 순서: 빈 페이지 먼저 → 새 논문 수 내림차순 → slug 오름차순 → kind 오름차순.
+ * `pending_first`의 문턱(스펙 §4 "링크가 3편에 도달하면 다음 배치 틱 대상 우선"). 3인 이유: 1~2편은
+ * 발췌가 한두 조각이라 LLM이 쓸 수 있는 말이 "이 논문에서 이렇게 쓰였다"까지이고, 3편부터 절이
+ * 개념을 설명하기 시작한다(실측: 논문 1편 개념 27종이 대부분 no_change로 끝난다).
+ */
+export const PENDING_LINK_THRESHOLD = 3;
+
+/**
+ * 큐 안의 첫 정렬 키 — 0(보강을 아직 한 번도 못 받은 페이지) · 1(쓸 말이 막 생긴 페이지) · 2(기존 주기).
+ *
+ * 자동 승인(스펙 §2)이 켜지면 절 0개 개념이 **상시로** 태어난다 — 사람의 인박스 승인을 안 거치므로
+ * 유입이 끊기지 않는다. 그런 페이지가 기존 첫 키(빈 페이지 우선)에 걸리는 것은 CWC 원문까지 없을
+ * 때뿐이고, CWC 원문이 있는 개념(cwc 144종)은 "절은 0개인데 빈 페이지는 아닌" 상태로 새 논문 수
+ * 내림차순 맨 뒤에 선다. 등급 0이 그 자리를 메운다(빈 페이지는 등급 0의 부분집합이라 빈 페이지 키가
+ * 둘째로 내려가도 기존 결정 2026-08-05은 그대로 산다).
+ *
+ * 등급 1의 판정은 **두 배열의 차**다: `baselinePaperIds`(현재 링크∧노트) − `newPaperIds`(아직 안 본 것)
+ * = 마지막 검토가 실제로 본 편수. 지금은 3편 이상인데 그때는 3편 미만이었다면 "3편에 도달한 뒤 아직
+ * 절을 갱신하지 않았다"가 참이다. 시각(timestamp) 없이 판정할 수 있는 것이 이 형태의 값어치다 —
+ * paper_methods에 시각 컬럼이 없다는 이 파일 머리주석의 제약과 같은 우회다.
+ *
+ * 잣대는 `hasContent`(공백뿐 = 없음) 하나로 화면·프롬프트·빈 페이지 판정과 맞춘다. 절 키는
+ * `SECTION_KEYS`(저장소에 실재할 수 있는 절 전량)다 — 오늘은 `ENRICH_SECTION_KEYS`와 같은 값이지만,
+ * 앞으로 둘이 갈려도 "저장소에 남아 있는 절이 하나라도 있으면 보여줄 것이 있는 페이지"라는 판정이
+ * 더 정직하다(묻지 않는 절의 본문도 화면에는 보인다 — 빈 페이지 판정의 잠긴 절 처리와 같은 이유).
+ */
+export function pendingFirstRank(
+  t: Pick<EnrichTarget, "sections" | "newPaperIds" | "baselinePaperIds">,
+): 0 | 1 | 2 {
+  if (!SECTION_KEYS.some((key) => hasContent(t.sections[key]?.text))) return 0;
+  const reviewed = t.baselinePaperIds.length - t.newPaperIds.length;
+  return t.baselinePaperIds.length >= PENDING_LINK_THRESHOLD && reviewed < PENDING_LINK_THRESHOLD ? 1 : 2;
+}
+
+/**
+ * 한 큐 안의 순서: pending_first 등급 → 빈 페이지 먼저 → 새 논문 수 내림차순 → slug → kind 오름차순.
  *
  * 빈 페이지가 첫 키인 이유(2026-08-05 사용자 결정): 인박스에서 새 개념 제안을 승인하면 CWC 원문도
  * 절도 없는 완전 빈 페이지가 태어나 곧장 후보가 되는데, 그런 신생 개념은 논문이 1~2편뿐이라 "새
@@ -116,11 +150,15 @@ function isEmptyPage(t: Pick<EnrichTarget, "sections" | "cwcDescription">): bool
  *
  * 이 키는 **큐 내부** 정렬에만 들어간다 — stale 큐의 빈 페이지가 fresh 큐를 앞지르면 아래
  * rankEnrichTargets의 교대 구조(버전 백로그 굶기지 않기)가 도로 무너진다.
+ *
+ * 주기 재보강(스펙 §4 "1주")은 여기가 아니라 러너 배치 틱(note-runner-loop.ts `drain_batch`)과
+ * 게이트의 버전 조건이 담당한다 — 이 등급은 **그 회차 안의 순서**만 바꾼다(대상 자격은 무변).
  */
 function ordered(targets: EnrichTarget[]): EnrichTarget[] {
   return [...targets] // sort는 제자리 변형이라 호출자의 배열을 건드리지 않게 복사한다.
     .sort(
       (a, b) =>
+        pendingFirstRank(a) - pendingFirstRank(b) ||
         Number(isEmptyPage(b)) - Number(isEmptyPage(a)) ||
         b.newPaperIds.length - a.newPaperIds.length ||
         byCodeUnit(a.slug, b.slug) ||

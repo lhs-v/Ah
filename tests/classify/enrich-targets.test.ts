@@ -14,7 +14,8 @@ import {
 } from "@/db/schema";
 import { ENRICH_PROMPT_VERSION } from "@/notes/prompts";
 import {
-  selectEnrichTargets, selectEnrichTargetsWithStats, rankEnrichTargets, type EnrichTarget,
+  selectEnrichTargets, selectEnrichTargetsWithStats, rankEnrichTargets, pendingFirstRank,
+  PENDING_LINK_THRESHOLD, type EnrichTarget,
 } from "@/classify/enrich-targets";
 import { ENRICH_SECTION_KEYS, type PeriodicKind } from "@/classify/entity-kind-tables";
 import type { EntityKind, SectionKey, SectionRow } from "@/classify/entity-description";
@@ -920,5 +921,60 @@ describe("selectEnrichTargets — 버전 백로그가 DB 경로에서도 자리�
     const out = await selectEnrichTargets(db, 2);
     expect(out.map((x) => x.slug)).toEqual(["m-fresh-a", "m-stale"]);
     expect(out[1].newPaperIds).toEqual([]); // 재검토 후보임을 확인
+  });
+});
+
+// ── pending_first(개념 층 사이클 T8 · 스펙 §4 "enrich 트리거 보강") ────────────────
+// 자동 승인(T2)이 켜지면 **절 0개 개념이 상시로 태어난다** — 인박스 승인이라는 사람 손을 거치지
+// 않으므로 유입이 예전 같지 않다. 그 페이지들은 논문 1~2편이라 "새 논문 수 내림차순"에서 늘 뒤에
+// 서고, 링크가 3편에 도달해 "이제 쓸 말이 생긴" 개념도 마찬가지다. 그래서 큐 **안의** 첫 키를
+// 셋으로 나눈다: 0) 절 본문이 하나도 없다 1) 링크 3편 이상인데 마지막 검토는 3편 미만이었다
+// 2) 나머지(기존 주기 — 새 논문·버전 조건이 데려온 후보).
+//
+// ⚠ 이 등급은 `ordered()` 안, 즉 **큐 내부**에만 들어간다. 세 등급을 큐 위에 얹으면 신선/재검토
+// 교대(버전 백로그 굶기지 않기)가 무너진다 — 빈 페이지 우선이 같은 이유로 큐 안에 사는 것과 같다.
+describe("rankEnrichTargets — pending_first", () => {
+  const sec = (text: string): SectionRow => ({
+    text, actor: "llm", lockedAt: null, updatedAt: new Date("2026-08-01T00:00:00Z"),
+  });
+  /** 절 본문이 있는 대상. linked = 현재 링크∧노트 편수, freshCount = 그중 마지막 검토 이후 붙은 편수. */
+  const t = (
+    slug: string, linked: number, freshCount: number,
+    sections: EnrichTarget["sections"] = { definition: sec("본문") },
+  ): EnrichTarget => ({
+    kind: "method", id: `id-${slug}`, slug, name: slug, cwcDescription: "CWC", aliases: [], sections,
+    newPaperIds: Array.from({ length: freshCount }, (_, i) => `n${i}`),
+    baselinePaperIds: Array.from({ length: linked }, (_, i) => `p${i}`),
+  });
+
+  it("등급 표 — 절 0개 0 · 링크 3편 도달 후 첫 검토 전 1 · 나머지 2", () => {
+    expect(pendingFirstRank(t("a", 5, 5, {}))).toBe(0); // 절이 아예 없다
+    expect(pendingFirstRank(t("b", 5, 5, { definition: sec("   ") }))).toBe(0); // 공백뿐 = 없는 것(hasContent)
+    expect(pendingFirstRank(t("c", PENDING_LINK_THRESHOLD, PENDING_LINK_THRESHOLD))).toBe(1); // 검토 0편 < 3
+    expect(pendingFirstRank(t("d", 4, 2))).toBe(1); // 검토 2편 < 3, 지금 4편
+    expect(pendingFirstRank(t("e", 2, 2))).toBe(2); // 아직 3편이 아니다
+    expect(pendingFirstRank(t("f", 10, 1))).toBe(2); // 이미 9편을 보고 쓴 절이다
+  });
+
+  it("🔴 절 0개가 새 논문 수로 지고 있어도 앞에 온다", () => {
+    const out = rankEnrichTargets([t("has-sections", 40, 40), t("no-sections", 1, 1, {})], 10);
+    expect(out.map((x) => x.slug)).toEqual(["no-sections", "has-sections"]);
+  });
+
+  it("🔴 3편에 막 도달한 개념이 새 논문 수로 지고 있어도 기존 주기보다 앞에 온다", () => {
+    const out = rankEnrichTargets([t("routine", 20, 9), t("just-hit-3", 3, 3)], 10);
+    expect(out.map((x) => x.slug)).toEqual(["just-hit-3", "routine"]);
+  });
+
+  it("등급이 같으면 기존 키가 그대로 정한다(빈 페이지 → 새 논문 수 → slug)", () => {
+    // 세 종 다 등급 1(링크 ≥3·검토 <3)이고 빈 페이지가 아니다 → 새 논문 수 동수(3) → slug 오름차순.
+    const out = rankEnrichTargets([t("zeta", 3, 3), t("alpha", 3, 3), t("more", 4, 3)], 10);
+    expect(out.map((x) => x.slug)).toEqual(["alpha", "more", "zeta"]);
+  });
+
+  it("등급은 큐 안에서만 갈린다 — 재검토 큐의 절 0개가 신선 큐를 앞지르지 않는다", () => {
+    const stale = { ...t("stale-empty", 5, 0, {}) };
+    const out = rankEnrichTargets([stale, t("fresh-routine", 20, 9)], 10);
+    expect(out.map((x) => x.slug)).toEqual(["fresh-routine", "stale-empty"]);
   });
 });
