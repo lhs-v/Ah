@@ -32,6 +32,8 @@ export type PaperTaskChip = {
   slug: string;
   name: string;
   isPrimary: boolean;
+  /** 링크 출처(cwc·note_auto·manual·note…) — 배지(primarySourceBadge)와 [빼기] 대상 판정의 재료. */
+  source: string;
   hue: string; // 매핑된 내 Area hue, 없으면 회색
   areaName: string | null; // 매핑된 내 Area 이름(교차분야 판별용) — 미매핑이면 null
   areaSlug: string | null;
@@ -80,6 +82,7 @@ export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHu
     .select({
       taskId: paperTasks.taskId,
       isPrimary: paperTasks.isPrimary,
+      source: paperTasks.source,
       slug: tasks.slug,
       name: tasks.name,
       hue: myAreas.hue,
@@ -97,6 +100,7 @@ export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHu
     slug: r.slug,
     name: r.name,
     isPrimary: r.isPrimary,
+    source: r.source,
     hue: r.hue ?? MISC_HUE,
     areaName: r.areaName ?? null,
     areaSlug: r.areaSlug ?? null,

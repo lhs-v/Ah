@@ -14,6 +14,7 @@ import { RelationsTab } from "./relations-tab";
 import { loadRelations } from "@/citations/relations-view";
 import { loadPaperHubData } from "./paper-hub-data";
 import { EntityLaneChips } from "./entity-lane-chips";
+import PrimaryTaskControl from "./primary-task-control";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { withFrom } from "@/app/nav-back";
 import PaperSuggestionsTab from "./paper-suggestions-tab";
@@ -341,6 +342,12 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                             dot: crossDomain ? t.hue : undefined,
                           };
                         })}
+                      />
+                      {/* 주 태스크 바꾸기·자동 링크 빼기(브리프 §4) — 자동 결정이 틀렸을 때의
+                          유일한 손잡이. 칩 바로 아래(틀린 것이 보이는 자리)에 둔다. */}
+                      <PrimaryTaskControl
+                        paperId={id}
+                        items={hub.taskChips.map((t) => ({ taskId: t.taskId, name: t.name, isPrimary: t.isPrimary, source: t.source }))}
                       />
                       <EntityLaneChips
                         label={tKo("concepts")}
