@@ -14,8 +14,8 @@
  *   2. 복구  job_runs의 미완 행을 aborted로 종결(D11).
  *   3. 정책  paused면 대기 상태로 진입(§8.3 — resume까지 새 논문을 시도하지 않는다).
  *   4. 백로그 즉시 한 번 훑는다(창 무시).
- *   5. 대기  `LISTEN note_runner`(paper_ready:<id>·run_now·resume) + 30초 안전망(NOTIFY 유실 대비)
- *            + 1시간 틱(enrich·verify 배치 — 정책 창 안에서만).
+ *   5. 대기  `LISTEN note_runner`(paper_ready:<id>·run_now·curate·resume) + 30초 안전망(NOTIFY 유실 대비)
+ *            + 1시간 틱(정책 창 안에서만 — 큐레이션 주기(7일)가 도래한 틱은 큐레이션이, 아니면 enrich·verify 배치가 가져간다).
  *   처리 루프는 **직렬**이다: 진행 중에 온 신호는 플래그로 모였다가 끝난 뒤 한 번 더 판정된다
  *   (판정 자체는 note-runner-loop.ts의 planNextWork — 순수·표 테스트).
  *   SIGINT/SIGTERM은 진행 중 호출을 마치고 멈춘다(두 번째 신호는 즉시 종료).
@@ -98,9 +98,11 @@ import { parseStageMode, type StageMode } from "@/notes/stage-mode";
 import { resolveRunBudget, readFlag } from "@/notes/run-budget";
 import { parseNoteOutput } from "@/notes/types";
 import {
-  formatRunError, recordRun, abortUnfinishedRuns, BlockedSignal,
+  formatRunError, recordRun, abortUnfinishedRuns, BlockedSignal, lastOkOf,
   type NoteRunSummary,
 } from "@/ops/job-runs";
+import { embed } from "@/embeddings/model";
+import { runCurate } from "@/curate/run";
 import { notifyNoteRunner } from "@/notes/notify";
 import { runDaemonStartup } from "@/notes/daemon-startup";
 import {
@@ -110,10 +112,11 @@ import {
 import { createFailureCooldown } from "@/notes/failure-cooldown";
 import {
   drainNotesRound, blockOnLimit, emptyDrainTally,
-  type DrainJob, type DrainPaper, type DrainRoundTally,
+  type DrainJob, type DrainPaper, type DrainRoundTally, type BlockableTally,
 } from "@/notes/drain-notes";
 import { runOptsFromPolicy, type RunOpts } from "@/notes/run-opts";
 import { inPolicyWindow, shouldRunNow } from "@/notes/run-policy";
+import { curateDue } from "@/ops/schedule";
 import { loadOrInitPolicy, consumeRunNow } from "@/notes/policy-store";
 import { asLimitError, limitFromExecError, readProviderOutput, LimitError } from "@/notes/llm-limit";
 import { CLI_DEFAULT } from "@/notes/claude-args";
@@ -336,7 +339,7 @@ async function runSuggest(db: Db, p: PaperRow, input: SuggestInput, opts: RunOpt
 
 // 한도 처리(정책 일시정지 + 집계를 실은 BlockedSignal)는 drain-notes.ts가 소유한다 — 세 입구
 // (데몬 drainNotes·데몬 drainBatch·--once)가 같은 계약을 쓰기 때문이다. 여기서는 log만 닫아 넘긴다.
-const blockLimit = (db: Db, limit: LimitError, tally: NoteRunSummary) => blockOnLimit(db, limit, tally, log);
+const blockLimit = (db: Db, limit: LimitError, tally: BlockableTally) => blockOnLimit(db, limit, tally, log);
 
 // ── 데몬 상태(프로세스 한 벌) ────────────────────────────────────────────────
 /** 라운드 캡의 기본값 — 정책 limitPerRun이 0/비정상일 때만 쓰는 폴백(스키마 기본값과 같은 10).
@@ -495,6 +498,44 @@ async function drainBatch(db: Db): Promise<void> {
 }
 
 /**
+ * 큐레이션 한 회차(개념 층 §3.1) — 사람이 [지금 큐레이션]을 눌렀거나 배치 틱에서 주기가 도래했을 때.
+ *
+ * drainBatch와 다른 점 하나: **0건이어도 이력을 남긴다.** 이 행의 startedAt이 곧 다음 회차의
+ * `since`(runCurate ②)이자 주기의 기준(curateDue)이라, 안 남기면 창이 영영 늘어나고 매 틱마다
+ * 같은 후보를 다시 훑는다. 한도는 노트·배치와 **같은 경로**다(blockOnLimit → 정책 일시정지 →
+ * blocked 회차 → pump가 대기).
+ */
+async function drainCurate(db: Db): Promise<void> {
+  const policy = await loadOrInitPolicy(db);
+  const opts = runOptsFromPolicy(policy);
+  resetLlmCounters();
+  await recordRun(db, "curate", async () => {
+    log("큐레이션 — 후보 수집 → 판정 1회 → 적용");
+    try {
+      const summary = await runCurate(db, {
+        embed,
+        // 노트 러너와 **같은** 정책 공급자·폴백을 탄다(§3.2) — 큐레이터만 다른 모델을 쓰면
+        // /status에서 고른 공급자가 조용히 갈린다. 동기 callProvider를 계약(Promise)에 맞춰 감싼다.
+        callLlm: async (prompt) => callProvider(prompt, opts),
+      });
+      log(summary.called
+        ? `큐레이션 완료 — 후보 ${summary.candidates}·병합 ${summary.merged}·개명 ${summary.renamed}`
+          + `·제안 ${summary.proposed}·보류 ${summary.skipped}`
+        : "큐레이션 — 후보 0건(호출 없음)");
+      // 공급자 칸도 함께 싣는다(노트 회차와 같은 규율 — 어느 공급자가 이 회차를 돌렸나).
+      return { ...summary, ...llmCounters };
+    } catch (e) {
+      // 한도는 큐레이션 탓이 아니다 — 같은 벽이라 다음 큐도 못 넘는다(§8.3). 후보 수는 예외에
+      // 실려 오지 않으므로 0으로 닫는다(called는 true — 부르다 막힌 것이지 안 부른 게 아니다).
+      const limit = asLimitError(e);
+      if (limit) throw await blockLimit(db, limit,
+        { candidates: 0, called: true, merged: 0, renamed: 0, proposed: 0, skipped: 0 });
+      throw e;
+    }
+  });
+}
+
+/**
  * 처리 루프 — 직렬. 진행 중이면 신호만 쌓고 즉시 돌아가고(running), 끝난 뒤 스스로 한 번 더 판정한다.
  * 판정 자체는 planNextWork(순수)이고 여기 있는 것은 그 입력을 DB에서 긁어오는 일뿐이다.
  */
@@ -532,6 +573,10 @@ async function pump(db: Db): Promise<void> {
         backlog: await countBacklog(db, failCooldown.activeIds(new Date())),
         signal: cur,
         inWindow: inPolicyWindow(policy, new Date()),
+        // 큐레이션 주기는 job_runs에서 직접 읽는다(R5) — 판정은 curateDue(순수)가 하고 여기는
+        // 그 입력을 긁어올 뿐이다. 1행 인덱스 조회(job_runs_job_started_idx)라 countBacklog 옆에
+        // 두어도 30초 틱의 비용이 되지 않는다.
+        curateDue: curateDue(await lastOkOf(db, "curate"), Date.now()),
       });
       if (action.kind === "wait") break;
       try {
@@ -539,6 +584,10 @@ async function pump(db: Db): Promise<void> {
           // 진척(끝낸 편수)이 0이면 멈춘다 — 실패·skip만 남은 상태에서 계속 돌면 같은 논문을
           // 백오프 없이 다시 부른다(리뷰 R1 ①). 다음 기회는 30초 안전망이 준다.
           if (await drainNotes(db) === 0) break;
+        } else if (action.kind === "drain_curate") {
+          // 배치와 같은 종결 규율: 한 판 돌고 루프를 닫는다. 남은 노트 백로그는 30초 안전망이 곧
+          // 다음 라운드를 열고, enrich·verify 배치는 다음 배치 틱이 잇는다.
+          await drainCurate(db); break;
         } else if (action.kind === "drain_batch") {
           await drainBatch(db); break;
         } else {
