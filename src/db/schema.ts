@@ -735,6 +735,24 @@ export const methods = pgTable("methods", {
   status: text("status", { enum: ["active", "pending", "merged", "discarded"] }).notNull().default("active"),
   // 표기 변형·병합된 개념 slug 흡수(mergeMethod가 채움). authors.aliases 패턴 동형.
   aliases: jsonb("aliases").$type<string[]>().notNull().default([]),
+  // ── 계보(개념 층 §2.2) — "이 개념은 어디서 왔는가"를 개념 페이지가 한 줄로 답하기 위한 재료 ──
+  // created_at이 **여기서 처음 생긴다**(0012 CREATE TABLE에 없었다). 없어도 화면은 살았지만 큐레이터의
+  // 후보 (a)갈래가 "지난 큐레이션 이후 생긴 개념"이라(§3.1) 시각 없이는 그 갈래 자체가 성립하지 않는다.
+  // 기존 147행은 마이그레이션의 default now()로 **적용 시각**을 받는다 — 진짜 생성 시각이 아니다.
+  // 그래서 첫 큐레이션 회차는 fresh 갈래를 **아예 내지 않는다**(R4 — collectCandidates의 since가
+  // null이면 fresh = []). 첫 회차가 보는 것은 단일·이웃 쌍뿐이고, 이 컬럼은 둘째 회차부터 뜻을 갖는다.
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  // 만든 **주체**. cwc=시드 · auto=노트 연결 제안 자동 승인(§2.1 3갈래) · user=사람(멘션 승격·수동).
+  // origin(어휘 출처)과 축이 다르다 — 위 origin 컬럼 주석 참고.
+  createdBy: text("created_by", { enum: ["cwc", "auto", "user"] }).notNull().default("cwc"),
+  // 이 개념이 **처음 나온 논문**. null = 모른다(CWC 시드·인박스 행이 없는 개념) — 지어내지 않는다.
+  // 논문이 지워져도 개념은 살아야 하므로 set null(cascade 아님).
+  firstPaperId: uuid("first_paper_id").references(() => papers.id, { onDelete: "set null" }),
+  // 만든 이유 한 줄(자동 승인 경로의 인박스 payload.reason 사본). 계보 블록이 그대로 보여 준다.
+  createdReason: text("created_reason"),
+  // 병합의 도착지(mergeMethod가 채운다 — T2). status='merged' 행의 페이지는 이 slug로 redirect하고
+  // (현행은 notFound), 되돌리기(§3.3)가 이 포인터를 지운다. 개념은 지워지지 않으므로 set null.
+  mergedIntoId: uuid("merged_into_id").references((): AnyPgColumn => methods.id, { onDelete: "set null" }),
 });
 
 export const paperMethods = pgTable("paper_methods", {
@@ -757,6 +775,50 @@ export type MethodRevisionAction = (typeof METHOD_REVISION_ACTIONS)[number];
  *  병합·개명) · dismissed=사람이 무시 · reverted=되돌려짐(reverted_by가 그 revert 행을 가리킨다). */
 export const METHOD_REVISION_STATUSES = ["applied", "proposed", "dismissed", "reverted"] as const;
 export type MethodRevisionStatus = (typeof METHOD_REVISION_STATUSES)[number];
+
+// 개념 임베딩(§3.1) — 큐레이터 후보 셋째 갈래(이웃 쌍)의 재료. 벡터를 jsonb로 두는 이유는 pgvector
+// 미도입이다: 실측 147종 규모에서 코사인은 JS로 전량 계산해도 싸고(O(n²)=약 1만 쌍), 확장자 설치가
+// 실DB 운영 조건을 바꾸지 않는다. text_hash는 **재임베딩 게이트**다 — 이름+정의 절이 안 바뀌었으면
+// Ollama를 부르지 않는다(embed 호출은 러너에서만 일어난다).
+export const methodEmbeddings = pgTable("method_embeddings", {
+  methodId: uuid("method_id").primaryKey().references(() => methods.id, { onDelete: "cascade" }),
+  model: text("model").notNull(), // 모델이 바뀌면 벡터는 비교 불가 — 이 값이 다르면 이웃 쌍에서 뺀다(T4)
+  vector: jsonb("vector").$type<number[]>().notNull(),
+  textHash: text("text_hash").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(), // defaultNow는 insert 전용 — upsert는 손으로 채운다
+});
+
+// 큐레이터 원장(§3.3) — 병합·개명이 **자동 적용**이라 되돌리기의 재료가 DB에 남아야 한다.
+// entity_revisions(절 이력)와 합치지 않은 이유: 저쪽은 section_key가 notNull인 **절 단위** 이력이고
+// 여기는 개념 단위 동작이다(표 통합은 스펙 §6 이월). 개념 페이지는 둘을 한 타임라인으로 **읽기에서만**
+// 합친다(T9 loadConceptTimeline).
+export const methodRevisions = pgTable("method_revisions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  // 동작의 **대상**. merge는 from(사라지는 쪽)을 적는다 — 되돌리기가 살려야 하는 행이 그쪽이다.
+  methodId: uuid("method_id").notNull().references(() => methods.id, { onDelete: "cascade" }),
+  action: text("action", { enum: METHOD_REVISION_ACTIONS }).notNull(),
+  status: text("status", { enum: METHOD_REVISION_STATUSES }).notNull(),
+  // llm=큐레이터 · user=사람(제안 적용·되돌리기). 안전장치(§3.2 userTouched)가 이 값을 읽는다 —
+  // 사람이 만진 개념은 자동 적용 대상에서 제안으로 강등된다.
+  actor: text("actor", { enum: ["llm", "user"] }).notNull(),
+  // 동작 전/후 스냅숏(형상은 동작마다 다르다 — merge는 {status,aliases}·rename은 {name,aliases}).
+  // 타입을 좁히지 않는 것이 의도다: 다섯 동작의 합집합을 타입으로 세우면 소비처가 전부 분기해야 하고,
+  // 실제 독자(T6 되돌리기·T9 타임라인)는 자기 action에서만 읽는다.
+  before: jsonb("before"),
+  after: jsonb("after"),
+  reason: text("reason"), // 화면 이력에 그대로 실린다(한국어 한 줄)
+  // 되돌리기의 재료(§3.3): merge면 이관한 paper_id 목록·옮긴 절 키·추가한 별칭, rename이면 옛 이름·별칭.
+  evidence: jsonb("evidence"),
+  // 이 행을 되돌린 revert 행. 기관 원장(institution_alias_revisions.reverted_by_id) 동형 —
+  // revert의 revert는 409라 사슬이 2단을 넘지 않는다.
+  revertedBy: uuid("reverted_by").references((): AnyPgColumn => methodRevisions.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [
+  // 개념 페이지 타임라인(개념 하나 · 시간 내림차순) — entity_revisions_entity_created_idx 동형.
+  index("method_revisions_method_created_idx").on(t.methodId, t.createdAt),
+  // /status 제안 카드(status='proposed' 전량 · 최신순) — listProposals(T6)의 유일한 조회.
+  index("method_revisions_status_created_idx").on(t.status, t.createdAt),
+]);
 
 // ── 벤치마크·데이터셋 — 개념(methods)·분야(tasks)와 나란한 세 번째 엔티티(2026-08-12 설계 §3) ──
 // 별도 kind로 세우는 이유: 개념 카탈로그에 벤치마크를 넣으면 카탈로그 오염 문제 자체가 사라지지
