@@ -1,0 +1,98 @@
+/**
+ * 큐레이터 한 회차(개념 층 설계 §3.1·§3.2) — 임베딩 최신화 → 규칙 후보 → LLM 판정 1회 → 적용.
+ *
+ * 왜 별도 모듈인가: 부르는 입구가 둘(데몬의 주기 틱 · 사람의 [지금 큐레이션])인데 데몬 파일
+ * (scripts/note-run.ts)은 import하면 프로세스가 도는 파일이라 테스트가 못 닿는다 — run-enrich·
+ * run-verify와 같은 자리다. LLM과 임베딩은 **주입**받는다: 이 파일은 CLI도 Ollama도 모른다
+ * (실 호출은 러너만이라는 규율 — 웹·주간 러너가 이 함수를 부르게 되는 일이 없게 하는 방벽이기도 하다).
+ */
+import type { Db } from "@/db/client";
+import { lastOkOf } from "@/ops/job-runs";
+import { collectCandidates, type CurateCandidates } from "./candidates";
+import { buildCuratePrompt } from "./prompt";
+import { parseCurateOutput } from "./parse";
+import { applyCurateDecision } from "./apply";
+
+/** 그대로 job_runs.summary가 된다(호출부 recordRun) — 소비자는 /status 이력의 summarizeRun. */
+export type CurateRunSummary = {
+  /** 이 회차가 LLM에 보낸 후보 수(개념 + 쌍). 0이면 called=false. */
+  candidates: number;
+  called: boolean;
+  merged: number;
+  renamed: number;
+  proposed: number;
+  /** 안전장치에 걸려 자동 적용을 건너뛴 건수. 사유 목록은 싣지 않는다 — 사람이 읽는 자리는 /status 제안 카드다. */
+  skipped: number;
+};
+
+export type CurateDeps = {
+  /** mxbai 임베딩(Ollama). 러너가 @/embeddings/model의 embed를 그대로 넘긴다. */
+  embed: (t: string) => Promise<number[]>;
+  /** 정책 공급자 1회 호출(claude -p | codex). 러너가 모델·effort·폴백을 이미 닫아 넘긴다. */
+  callLlm: (prompt: string) => Promise<string>;
+};
+
+/** 후보 묶음 전체의 id 집합 — 파서가 미지 id를 드롭하는 기준(§3.2). */
+function knownIdsOf(c: CurateCandidates): Set<string> {
+  const ids = new Set<string>();
+  for (const m of c.fresh) ids.add(m.id);
+  for (const m of c.single) ids.add(m.id);
+  for (const p of c.pairs) { ids.add(p.a.id); ids.add(p.b.id); }
+  return ids;
+}
+
+/** 후보 묶음 전체가 나열한 논문 id 집합(R3) — split 제안의 `paperIds`가 그 후보의 `papers`
+ *  목록(collectCandidates가 이미 ≤`CURATE_PAPERS_PER_CANDIDATE`로 자른 것) 밖으로 못 나가게
+ *  파서가 거르는 기준. knownIdsOf와 자리를 나누는 이유: 하나는 개념 id, 하나는 논문 id로
+ *  어휘가 달라 한 Set에 섞으면 파서가 무엇을 걸렀는지(개념인지 논문인지) 구분이 안 된다. */
+function knownPaperIdsOf(c: CurateCandidates): Set<string> {
+  const ids = new Set<string>();
+  for (const m of c.fresh) for (const p of m.papers) ids.add(p.id);
+  for (const m of c.single) for (const p of m.papers) ids.add(p.id);
+  for (const { a, b } of c.pairs) {
+    for (const p of a.papers) ids.add(p.id);
+    for (const p of b.papers) ids.add(p.id);
+  }
+  return ids;
+}
+
+export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSummary> {
+  // 이 회차가 쓰는 임베딩 모델 — 회차 시작에서 **한 번** 읽어 아래 두 소비자에게 같은 값을 넘긴다.
+  const model = embedModel();
+
+  // ② 지난 회차 이후 — job_runs의 마지막 **ok** curate 시각. 실패 회차가 창을 닫으면 그 회차가
+  //    못 본 개념이 영영 후보에서 빠진다(lastOkOf가 ok=true만 보는 이유와 같은 규율).
+  const since = await lastOkOf(db, "curate");
+
+  // ③ 규칙 후보(LLM 전). 상한(CURATE_BATCH_MAX)은 collectCandidates가 이미 적용해 돌려준다.
+  const candidates = await collectCandidates(db, since, model);
+  const n = candidates.fresh.length + candidates.single.length + candidates.pairs.length;
+
+  // ④ 후보 0이면 호출하지 않는다(§3.1 — 시계가 아니라 일감이 호출 수를 정한다).
+  if (n === 0) return { candidates: 0, called: false, merged: 0, renamed: 0, proposed: 0, skipped: 0 };
+
+  // ⑤ 판정 1회 → 파싱(미지 id·자기 병합·순환 드롭) → 적용(merge·rename 자동, split·discard는 제안).
+  const raw = await deps.callLlm(buildCuratePrompt(candidates));
+  const decision = parseCurateOutput(raw, knownIdsOf(candidates), knownPaperIdsOf(candidates));
+  const report = await applyCurateDecision(db, decision);
+
+  // ⑥ 요약. skipped는 **건수**만 — 사유 목록은 이력 jsonb에 담기엔 길고, 사람이 읽는 자리는 따로 있다.
+  return {
+    candidates: n, called: true,
+    merged: report.merged, renamed: report.renamed, proposed: report.proposed,
+    skipped: report.skipped.length,
+  };
+}
+
+/**
+ * 임베딩 모델 이름 — 호출부(runCurate)가 회차 시작에서 한 번 읽어 두 소비자에게 같은 값을 넘긴다(①·③).
+ *
+ * 둘이 갈리면 쌍 후보가 조용히 0이 된다: refreshMethodEmbedding은 "해시 **와** 모델이 둘 다 같아야"
+ * 건너뛰므로 A 모델로 벡터를 쓰고, collectCandidates는 B 모델 행만 골라 읽어 아무것도 못 찾는다.
+ * 리터럴을 @/embeddings/model에서 수입하지 않고 여기 적는 것은 그 모듈이 상수를 export하지 않기
+ * 때문이고(ingest/steps.ts도 같은 자리에서 같은 리터럴을 쓴다), 이 파일이 Ollama 호출 함수를
+ * import하면 "실 embed 호출은 러너만"이라는 방벽이 무너진다(파일 머리 도크).
+ */
+function embedModel(): string {
+  return process.env.OLLAMA_EMBED_MODEL ?? "mxbai-embed-large";
+}
