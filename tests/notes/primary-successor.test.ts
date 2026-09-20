@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { papers, tasks, paperTasks } from "@/db/schema";
 import { pickSuccessorPrimary } from "@/notes/primary-successor";
-import { applySuggestionBatch } from "@/notes/suggestion-batch";
+import { unlinkAutoLink } from "@/notes/unlink-auto-link";
 
 describe("pickSuccessorPrimary — 순수 규칙", () => {
   it("source 순위 cwc > manual > note_auto", () => {
@@ -39,10 +39,7 @@ describe("pickSuccessorPrimary — 순수 규칙", () => {
   });
 });
 
-describe("applySuggestionBatch — 자동 primary를 빼면 남은 링크가 잇는다", () => {
-  const body = (paperId: string, entityId: string) => ({
-    paperId, approve: [], reject: [], unlink: [{ kind: "task" as const, entityId }], withSiblings: false,
-  });
+describe("unlinkAutoLink — 자동 primary를 빼면 남은 링크가 잇는다", () => {
 
   it("primary였던 자동 링크를 빼면 남은 cwc 링크가 primary가 된다", async () => {
     const db = await createTestDb();
@@ -54,8 +51,8 @@ describe("applySuggestionBatch — 자동 primary를 빼면 남은 링크가 잇
       { paperId: p.id, taskId: kept.id, isPrimary: false, source: "cwc" },
     ]);
 
-    const res = await applySuggestionBatch(db, body(p.id, auto.id));
-    expect(res.ok && res.unlinked).toBe(1);
+    const res = await unlinkAutoLink(db, { paperId: p.id, kind: "task", entityId: auto.id });
+    expect(res.ok && res.unlinked).toBe(true);
     const rows = await db.select().from(paperTasks).where(eq(paperTasks.paperId, p.id));
     expect(rows).toHaveLength(1);
     expect(rows[0].taskId).toBe(kept.id);
@@ -72,7 +69,7 @@ describe("applySuggestionBatch — 자동 primary를 빼면 남은 링크가 잇
       { paperId: p.id, taskId: prim.id, isPrimary: true, source: "manual" },
     ]);
 
-    await applySuggestionBatch(db, body(p.id, auto.id));
+    await unlinkAutoLink(db, { paperId: p.id, kind: "task", entityId: auto.id });
     const rows = await db.select().from(paperTasks).where(eq(paperTasks.paperId, p.id));
     expect(rows.filter((r) => r.isPrimary).map((r) => r.taskId)).toEqual([prim.id]);
   });
@@ -83,7 +80,7 @@ describe("applySuggestionBatch — 자동 primary를 빼면 남은 링크가 잇
     const [only] = await db.insert(tasks).values({ name: "Only", slug: "only" }).returning();
     await db.insert(paperTasks).values({ paperId: p.id, taskId: only.id, isPrimary: true, source: "note_auto" });
 
-    await applySuggestionBatch(db, body(p.id, only.id));
+    await unlinkAutoLink(db, { paperId: p.id, kind: "task", entityId: only.id });
     expect(await db.select().from(paperTasks).where(eq(paperTasks.paperId, p.id))).toHaveLength(0);
   });
 });

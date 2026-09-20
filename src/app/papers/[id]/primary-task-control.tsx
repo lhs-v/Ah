@@ -9,9 +9,9 @@
  *
  * 두 손잡이의 주인이 다르다:
  *   · 바꾸기 → POST /api/papers/[id]/primary-task { taskId } (이미 붙은 링크들 사이의 배치)
- *   · 빼기   → POST /api/classify/batch { unlink:[{kind:"task", entityId}] } (**자동 링크만** —
- *     그 라우트의 unlinkAuto가 source='note_auto' 행만 지운다. 수확(cwc)·승인(manual) 링크는
- *     사람이 안 본 것을 지우는 셈이라 대상이 아니고, 그래서 [빼기]도 자동 링크 칩에만 붙인다.)
+ *   · 빼기   → POST /api/tasks/[id]/unlink { paperId } (**자동 링크만** — unlinkAutoLink가
+ *     source='note_auto' 행만 지운다. 수확(cwc)·승인(manual) 링크는 사람이 안 본 것을 지우는 셈이라
+ *     대상이 아니고, 그래서 [빼기]도 자동 링크 칩에만 붙는다.)
  *
  * 처리 뒤 router.refresh() — 칩 레인·Area는 서버에서 조립되므로 새로 읽어야 바뀐 배치가 보인다.
  */
@@ -89,8 +89,8 @@ export default function PrimaryTaskControl({
           aria-label={`${t.name} 빼기`}
           onClick={() =>
             void send(
-              "/api/classify/batch",
-              { paperId, approve: [], reject: [], unlink: [{ kind: "task", entityId: t.taskId }], withSiblings: false },
+              `/api/tasks/${t.taskId}/unlink`,
+              { paperId },
               "빼지 못했습니다",
             )
           }
