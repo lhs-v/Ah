@@ -307,6 +307,29 @@ describe("runEnrich — 상한→발췌→프롬프트→인입 배선", () => {
     expect(llm.prompts).toEqual([]); // 한 번도 안 불렀다
     expect(await db.select().from(entityRevisions)).toEqual([]); // 기준선도 안 굳었다
   });
+
+  // 🔴 계산만 하고 안 쓰는 무력화가 걸려야 하는 자리(상한 테스트와 같은 형태). 후보를 모아 놓고
+  // 프롬프트에 안 실으면 related 절은 slug를 지어낼 수밖에 없고, 그 실패는 화면에서만 보인다.
+  it("🔴 같은 논문에 걸린 다른 개념이 프롬프트의 후보 목록에 실린다 — 보여준 논문 집합에서만", async () => {
+    const db = await createTestDb();
+    const c = await seedConcept(db, "softmax", 3);
+    const [other] = await db.insert(methods).values({ name: "GELU", slug: "gelu" }).returning();
+    await db.insert(paperMethods).values({ paperId: c.paperIds[0], methodId: other.id });
+    const [hiddenOnly] = await db.insert(methods).values({ name: "HIDDEN", slug: "hidden-only" }).returning();
+    await db.insert(paperMethods).values({ paperId: c.paperIds[2], methodId: hiddenOnly.id });
+    const llm = recorder();
+
+    // 후보가 여럿이므로 slug로 집어 온다(onlyTarget은 랭킹 1위를 준다 — 여기선 의도를 명시한다).
+    const [target] = (await selectEnrichTargets(db, 10)).filter((t) => t.slug === "softmax");
+    expect(target).toBeDefined();
+
+    await runEnrich(db, target, { callLlm: llm.call, maxPapers: 2 }); // 논문 1·2만 보여준다
+
+    expect(llm.prompts[0]).toContain("# 관련 개념 후보");
+    expect(llm.prompts[0]).toContain("- gelu (GELU) — 논문 1편 공유");
+    expect(llm.prompts[0]).not.toContain("hidden-only"); // 안 보여준 논문의 개념은 후보가 아니다
+    expect(llm.prompts[0]).not.toContain("- softmax ("); // 자기 자신은 후보가 아니다
+  });
 });
 
 /**

@@ -48,6 +48,7 @@ import type { EnrichTarget } from "@/classify/enrich-targets";
 import type { EntityKind } from "@/classify/entity-description";
 import { ENRICH_ALLOWED_TOOLS, ENRICH_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import { collectEnrichExcerpts } from "@/classify/enrich-excerpts";
+import { collectRelatedConcepts } from "@/classify/enrich-neighbors";
 import { buildEnrichPrompt } from "./prompts";
 import { ingestEnrich, type IngestEnrichResult } from "./ingest-enrich";
 
@@ -141,16 +142,20 @@ export type EnrichDeps = {
 };
 
 /**
- * ⚠ `capEnrichTarget`이 돌려준 `target`을 **그대로** 셋 다에 넘겨야 한다. 하나라도 원본으로
- * 되돌리면 그 회차는 조용히 틀린다: 발췌·프롬프트는 안 보여주기로 한 논문을 싣고(상한이 무의미),
- * 인입은 기준선에 전량을 적어 LLM이 본 적 없는 논문을 "검토됨"으로 굳힌다.
+ * ⚠ `capEnrichTarget`이 돌려준 `target`·`shownPaperIds`를 **그대로** 넷 다에 넘겨야 한다(발췌·
+ * 후보(collectRelatedConcepts)·프롬프트·인입). 하나라도 원본으로 되돌리면 그 회차는 조용히 틀린다:
+ * 발췌·후보·프롬프트는 안 보여주기로 한 논문을 싣고(상한이 무의미), 인입은 기준선에 전량을 적어
+ * LLM이 본 적 없는 논문을 "검토됨"으로 굳힌다.
  */
 export async function runEnrich(db: Db, target: EnrichTarget, deps: EnrichDeps): Promise<IngestEnrichResult> {
   const capped = capEnrichTarget(target, deps.maxPapers ?? ENRICH_MAX_PAPERS);
   const excerpts = await collectEnrichExcerpts(db, capped.target, capped.shownPaperIds);
+  // related 후보도 **보여준 논문 집합**에서만 모은다(발췌와 같은 집합) — 상한에 걸려 LLM이 못 본
+  // 논문에서 길어 온 개념을 "같은 논문에 함께 나온다"고 말하면 프롬프트가 거짓말을 한다.
+  const related = await collectRelatedConcepts(db, capped.target, capped.shownPaperIds);
   deps.log?.(enrichStartLine(target, capped, excerpts.length));
   const raw = deps.callLlm(
-    buildEnrichPrompt({ target: capped.target, excerpts }),
+    buildEnrichPrompt({ target: capped.target, excerpts, related }),
     enrichAllowedTools(capped.target.kind),
   );
   return ingestEnrich(db, capped.target, raw);
