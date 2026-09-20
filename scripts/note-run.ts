@@ -669,11 +669,10 @@ async function runDaemon(url: string): Promise<void> {
     // 4. 백로그 훑기(paused면 planNextWork가 곧장 wait를 준다). 기동 직후 배치 틱도 한 번 넣는다 —
     //    서버가 꺼져 있던 동안 밀린 enrich·verify를 다음 정시(최대 60분 뒤)까지 기다리지 않게(사용자 09-20:
     //    "돌리는 시간으로 하면 서버가 꺼져 있을 때 밀린다"). 창 밖이면 planNextWork가 wait를 준다.
-    signal = mergeSignal(signal, "tick");
-    await pump(db);
-
-    // 5. 깨우기. 백로그 훑는 동안 온 NOTIFY는 여기 도착 전이라 놓칠 수 있지만, 그것이 30초 안전망이
-    //    존재하는 이유다(유실 복구가 설계에 들어 있으므로 순서를 스펙 §7.3 그대로 둔다).
+    // 5. 깨우기를 **백로그 훑기보다 먼저** 건다(09-20 실측 — 기동 직후 배치 틱이 8분을 도는 동안 온
+    //    `curate` 신호가 유실됐다). 30초 안전망은 paper_ready(백로그)·run_now(플래그)만 되살리고 curate에는
+    //    남는 표지가 없어 안전망이 못 덮는다. pump는 running 가드로 직렬이라 먼저 걸어도 신호는 병합만
+    //    되고 라운드가 끝난 뒤 스스로 한 번 더 판정한다(스펙 §7.3의 순서 예외 — 이유는 이 한 줄).
     listener = await ctl.listen(NOTE_RUNNER_CHANNEL, (payload) => {
       const s = parseNotifyPayload(payload);
       if (!s) { log(`알 수 없는 신호 무시: ${payload}`); return; }
@@ -681,6 +680,8 @@ async function runDaemon(url: string): Promise<void> {
       signal = mergeSignal(signal, s);
       void pump(db);
     });
+    signal = mergeSignal(signal, "tick");
+    await pump(db);
     /**
      * 안전망 틱 1회 — **잠금 점검 먼저, 그다음 판정**(리뷰 R1 ③).
      * advisory lock은 세션에 붙으므로 이 커넥션이 조용히 끊겼다 다시 붙으면 잠금만 사라진다:
