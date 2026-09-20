@@ -1,0 +1,153 @@
+/**
+ * 개념 페이지 "변경 이력"·"계보"의 읽기 계층(스펙 §2.2·§3.3).
+ *
+ * 왜 따로 있나: 절 이력은 다형 저장소(`entity_revisions` — `loadEntityHistory`)가, 큐레이터 원장은
+ * `method_revisions`가 든다. 두 표는 컬럼도 키도 다르지만 **사람에겐 한 줄기**여야 한다(K5) — 그
+ * 봉합을 화면(JSX)에서 하면 정렬·라벨 규칙이 테스트 밖으로 나가므로, 여기서 한 형태(TimelineRow)로
+ * 접어 내린다. 표 통합(entity_revisions ↔ method_revisions)은 이월(§6)이고, 그때 이 모듈만 바뀐다.
+ *
+ * 병합 행의 좌표 규칙: 원장의 `method_id`는 병합의 **from**이다. from의 페이지는 `merged_into_id`로
+ * 리다이렉트되므로(§3.3), to의 타임라인이 그 행을 싣지 않으면 "무슨 일이 있었나"가 어느 화면에도
+ * 없다. 그래서 조회 대상 = 이 개념 ∪ **이 개념으로 접힌 개념들**이다.
+ */
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { classifyInbox, entityRevisions, methodRevisions, methods, paperMethods, papers } from "@/db/schema";
+import type { Db } from "@/db/client";
+import { loadEntityHistory, type EntityHistoryView } from "@/classify/entity-history";
+import { ACTION_LABEL, SECTION_LABEL_BY_KIND } from "@/app/entity-labels";
+
+export type TimelineRow = {
+  at: Date;
+  kind: "section" | "curate";
+  label: string;
+  actor: "llm" | "user";
+  reason: string | null;
+  /** 원장 행일 때만 채운다 — [되돌리기]가 T6 API에 넘기는 값. */
+  revisionId: string | null;
+  revertable: boolean;
+};
+
+/** 원장 action → 짧은 명사(제안·무시 라벨의 본체). action 값이 늘면 여기가 tsc에서 깨진다. */
+const CURATE_ACTION_NOUN: Record<(typeof methodRevisions.$inferSelect)["action"], string> = {
+  merge: "병합", rename: "개명", split: "분리", discard: "폐기", revert: "되돌림",
+};
+
+/**
+ * 원장 before/after가 싣는 것 중 **라벨이 읽는 키만**(D-T9-5 · R8) — `name`(개명 양쪽)·`to`·`toName`
+ * (병합 대상). R8이 금지한 `mergedIntoId`는 여기 없고, 그래서 읽히지도 않는다. 나머지 키
+ * (`fromName`·`fromSlug`·`aliases`·`into`…)는 라벨이 쓰지 않으므로 타입에도 두지 않는다.
+ */
+type RevisionJson = { name?: unknown; to?: unknown; toName?: unknown } | null;
+
+/** jsonb에서 빈 문자열·비문자열을 걸러 "있는 이름"만 돌려준다(없으면 null → 폴백 사다리로). */
+function str(v: unknown): string | null {
+  return typeof v === "string" && v.length > 0 ? v : null;
+}
+
+function curateLabel(
+  r: typeof methodRevisions.$inferSelect,
+  nameOf: (id: string | null | undefined) => string | null,
+  mergedIntoOf: (id: string) => string | null,
+): string {
+  const noun = CURATE_ACTION_NOUN[r.action];
+  if (r.status === "proposed") return `제안: ${noun}`;
+  if (r.status === "dismissed") return `무시된 제안: ${noun}`;
+  // applied·reverted는 같은 문장을 쓰고 reverted에만 꼬리를 단다(같은 사건의 두 상태).
+  const tail = r.status === "reverted" ? " (되돌려짐)" : "";
+  const before = r.before as RevisionJson;
+  const after = r.after as RevisionJson;
+  if (r.action === "merge") {
+    // from 이름은 jsonb가 아니라 실물에서 읽는다 — 원장 행의 method_id가 곧 from이고, 흡수돼도
+    // 행은 status=merged로 남아 이름이 산다(D-T9-5 ①). to 이름은 after.toName → after.to 조회 →
+    // 흡수 체인 순으로 푼다(②).
+    const from = nameOf(r.methodId) ?? "(알 수 없음)";
+    const to = str(after?.toName)
+      ?? nameOf(str(after?.to))
+      ?? nameOf(mergedIntoOf(r.methodId))
+      ?? "(알 수 없음)";
+    return `병합됨: ${from} → ${to}${tail}`;
+  }
+  if (r.action === "rename") {
+    const from = str(before?.name) ?? "(알 수 없음)";
+    const to = str(after?.name) ?? nameOf(r.methodId) ?? "(알 수 없음)";
+    return `개명됨: ${from} → ${to}${tail}`;
+  }
+  if (r.action === "revert") return `되돌림${tail}`;
+  return `${noun}됨${tail}`; // split·discard의 적용분 — "분리됨"·"폐기됨"
+}
+
+/**
+ * @param view 페이지가 `EntitySectionsView`용으로 **이미 읽은** 절 이력(D-T9-1). 넘기면 내부 로드를
+ *   생략한다 — `loadEntityHistory(db, kind, id, sections?)`와 같은 판단(이중 로드 제거).
+ */
+export async function loadConceptTimeline(
+  db: Db, methodId: string, view?: EntityHistoryView,
+): Promise<TimelineRow[]> {
+  // 이 개념으로 접힌 개념들(병합 from) — 원장 조회 대상 확장분. 머리주석의 좌표 규칙.
+  const absorbed = await db.select({ id: methods.id })
+    .from(methods).where(eq(methods.mergedIntoId, methodId));
+  const ledgerIds = [methodId, ...absorbed.map((a) => a.id)];
+
+  const [revisions, historyView] = await Promise.all([
+    db.select().from(methodRevisions)
+      .where(inArray(methodRevisions.methodId, ledgerIds))
+      // 2차 키 id: 같은 회차의 두 동작이 트랜잭션 시각을 공유할 수 있다(entity-history.ts와 같은 이유).
+      .orderBy(desc(methodRevisions.createdAt), desc(methodRevisions.id)),
+    view ?? loadEntityHistory(db, "method", methodId),
+  ]);
+
+  // 라벨용 이름 사전 — 행 주체·병합 대상(after.to)·흡수 체인을 한 번에(N+1 금지).
+  const wanted = new Set<string>(ledgerIds);
+  for (const r of revisions) {
+    const to = (r.after as RevisionJson)?.to;
+    if (typeof to === "string") wanted.add(to);
+  }
+  const nameRows = await db.select({ id: methods.id, name: methods.name, mergedIntoId: methods.mergedIntoId })
+    .from(methods).where(inArray(methods.id, [...wanted]));
+  const byId = new Map(nameRows.map((r) => [r.id, r]));
+  const nameOf = (id: string | null | undefined) => (id == null ? null : byId.get(id)?.name ?? null);
+  const mergedIntoOf = (id: string) => byId.get(id)?.mergedIntoId ?? null;
+
+  // 되돌릴 수 있는 행: **method_id별** 최신 applied 한 행이 merge|rename일 때 그 행(D-T9-7 · R16).
+  // 그룹 키가 T6 `revertMethodRevision`의 `eq(methodRevisions.methodId, row.methodId)`와 같아야
+  // 버튼과 API 응답이 일치한다 — 타임라인 전체로 세면 흡수 개념이 둘일 때 한쪽이 가려진다.
+  // revisions는 이미 시간 내림차순이라 그룹별 **첫 applied**가 그 그룹의 최신이다. 그것이 revert면
+  // 그 그룹은 되돌릴 것이 없다(§3.3 — revert의 revert는 409).
+  const revertTargets = new Set<string>();
+  const seenApplied = new Set<string>();
+  for (const r of revisions) {
+    if (r.status !== "applied" || seenApplied.has(r.methodId)) continue;
+    seenApplied.add(r.methodId);
+    if (r.action === "merge" || r.action === "rename") revertTargets.add(r.id);
+  }
+
+  const rows: TimelineRow[] = [];
+  for (const r of revisions) {
+    rows.push({
+      at: r.createdAt,
+      kind: "curate",
+      label: curateLabel(r, nameOf, mergedIntoOf),
+      actor: r.actor,
+      reason: r.reason,
+      revisionId: r.id,
+      revertable: revertTargets.has(r.id),
+    });
+  }
+  for (const h of historyView.history) {
+    rows.push({
+      at: h.createdAt,
+      kind: "section",
+      label: `${SECTION_LABEL_BY_KIND.method[h.sectionKey]} ${ACTION_LABEL[h.action]}`,
+      actor: h.actor,
+      reason: h.reason,
+      revisionId: null,
+      revertable: false,
+    });
+  }
+  // 시간 내림차순. 동률은 원장 먼저(사건이 절 갱신을 촉발하는 방향) → 라벨 오름(결정론).
+  rows.sort((a, b) =>
+    b.at.getTime() - a.at.getTime()
+    || (a.kind === b.kind ? 0 : a.kind === "curate" ? -1 : 1)
+    || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+  return rows;
+}

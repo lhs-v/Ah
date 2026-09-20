@@ -1,0 +1,227 @@
+/**
+ * 개념 페이지 "변경 이력"의 단일 원천(스펙 §3.3 끝 — 절 이력과 큐레이터 원장을 한 타임라인으로).
+ *
+ * 여기서 못박는 세 가지: ① 두 원천이 **시간 내림차순 한 줄**로 섞인다 ② 원장 라벨이 status·action의
+ * 조합마다 다르다(applied 병합/개명 ↔ proposed ↔ dismissed ↔ reverted) ③ revertable은 **`method_id`별
+ * 최신 applied merge|rename 한 행뿐**이다(§3.3 + R16 — T6 `revertMethodRevision`이 "더 최신 applied"를
+ * `eq(methodRevisions.methodId, row.methodId)`로 재는 것과 **같은 그룹 키**). ③을 단언하지 않으면
+ * 화면이 옛 행에도 [되돌리기]를 달아 T6가 409로 거절하는 죽은 버튼이 되거나, 반대로 개념 둘을 흡수한
+ * 페이지에서 T6가 200을 줄 행에 버튼이 안 선다.
+ *
+ * 원장 jsonb 픽스처는 전부 R8 정본 형상이다(merge `before={fromName,fromSlug,toName}`·`after={to,toName}`,
+ * rename `before={name,aliases}`·`after={name,aliases}`) — 금지 키 `after.mergedIntoId`는 여기에도,
+ * 구현에도 없다(R19).
+ *
+ * 흡수된 개념(status=merged)의 행까지 읽는 이유: 병합 원장의 method_id는 **from**인데 from의 페이지는
+ * merged_into_id로 리다이렉트되므로(§3.3), 그 행을 to의 타임라인에 싣지 않으면 "무슨 일이 있었는지"를
+ * 아무 페이지에서도 볼 수 없다.
+ */
+import { describe, it, expect } from "vitest";
+import { eq, inArray } from "drizzle-orm";
+import { createTestDb, type TestDb } from "../helpers/db";
+import { loadConceptTimeline } from "@/curate/history";
+import { entityRevisions, methodRevisions, methods, papers } from "@/db/schema";
+import { SECTION_LABEL_BY_KIND } from "@/app/entity-labels";
+
+const T = (iso: string) => new Date(iso);
+
+/** 개념 2종(attention ← 흡수될 self-attention) + 논문 1편. 시각은 전부 명시(동률 규칙까지 핀). */
+async function seed(db: TestDb) {
+  const [paper] = await db.insert(papers).values({ title: "Transformer" }).returning();
+  const [attn] = await db.insert(methods).values({
+    cwcId: "m-attn", name: "Attention", slug: "attention", origin: "cwc", createdBy: "cwc",
+  }).returning();
+  const [self] = await db.insert(methods).values({
+    name: "Self Attention", slug: "self-attention", origin: "auto", createdBy: "auto",
+  }).returning();
+  return { paper, attn, self };
+}
+
+describe("loadConceptTimeline — 절 이력 + 원장 병합", () => {
+  it("두 원천이 시간 내림차순 한 줄로 섞이고, 절 행 라벨은 '<절 라벨> <action 라벨>'이다", async () => {
+    const db = await createTestDb();
+    const s = await seed(db);
+    await db.insert(entityRevisions).values([
+      {
+        entityKind: "method", entityId: s.attn.id, sectionKey: "definition", action: "create",
+        actor: "llm", after: "정의 본문", reason: null, sourcePaperId: s.paper.id,
+        createdAt: T("2026-09-01T00:00:00Z"),
+      },
+      {
+        entityKind: "method", entityId: s.attn.id, sectionKey: "usage", action: "user_edit",
+        actor: "user", after: "내가 쓴 쓰임", reason: null, createdAt: T("2026-09-03T00:00:00Z"),
+      },
+      // no_change는 읽기 계층(loadEntityHistory)이 이미 거른다 — 타임라인에도 오면 안 된다.
+      {
+        entityKind: "method", entityId: s.attn.id, sectionKey: "definition", action: "no_change",
+        actor: "llm", createdAt: T("2026-09-04T00:00:00Z"),
+      },
+    ]);
+    await db.insert(methodRevisions).values({
+      methodId: s.attn.id, action: "rename", status: "applied", actor: "llm",
+      before: { name: "Attn", aliases: [] }, after: { name: "Attention", aliases: [] }, reason: "표기 통일",
+      createdAt: T("2026-09-02T00:00:00Z"),
+    });
+
+    const rows = await loadConceptTimeline(db, s.attn.id);
+    expect(rows.map((r) => r.kind)).toEqual(["section", "curate", "section"]); // 09-03 → 09-02 → 09-01
+    expect(rows[0].label).toBe(`${SECTION_LABEL_BY_KIND.method.usage} 직접 수정`);
+    expect(rows[0].actor).toBe("user");
+    expect(rows[0].revisionId).toBeNull();
+    expect(rows[1].label).toBe("개명됨: Attn → Attention");
+    expect(rows[1].reason).toBe("표기 통일");
+    expect(rows[2].label).toBe(`${SECTION_LABEL_BY_KIND.method.definition} 생성`);
+    expect(rows.some((r) => r.label.includes("변화 없음"))).toBe(false);
+  });
+
+  it("흡수된 개념의 병합 행이 흡수한 쪽 타임라인에 실리고 라벨이 'A → B'다", async () => {
+    const db = await createTestDb();
+    const s = await seed(db);
+    await db.update(methods).set({ status: "merged", mergedIntoId: s.attn.id })
+      .where(eq(methods.id, s.self.id));
+    await db.insert(methodRevisions).values({
+      methodId: s.self.id, action: "merge", status: "applied", actor: "llm",
+      // R8 정본 형상 — from 이름은 before가 싣지만 라벨은 method_id 실물로 읽는다(D-T9-5 ①).
+      before: { fromName: "Self Attention", fromSlug: "self-attention", toName: "Attention" },
+      after: { to: s.attn.id, toName: "Attention" },
+      reason: "동의어",
+      evidence: { paperIds: [s.paper.id], sectionKeys: [], aliasesAdded: ["self-attention"] },
+      createdAt: T("2026-09-05T00:00:00Z"),
+    });
+
+    const rows = await loadConceptTimeline(db, s.attn.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].label).toBe("병합됨: Self Attention → Attention");
+    expect(rows[0].kind).toBe("curate");
+    // 흡수된 쪽 자신의 페이지는 리다이렉트되지만, 로더는 자기 행도 그대로 돌려준다(대칭).
+    expect((await loadConceptTimeline(db, s.self.id))[0].label).toBe("병합됨: Self Attention → Attention");
+  });
+
+  it("after.toName이 없으면 after.to로 methods를 조회해 대상 이름을 푼다(D-T9-5 ②)", async () => {
+    const db = await createTestDb();
+    const s = await seed(db);
+    await db.update(methods).set({ status: "merged", mergedIntoId: s.attn.id })
+      .where(eq(methods.id, s.self.id));
+    await db.insert(methodRevisions).values({
+      methodId: s.self.id, action: "merge", status: "applied", actor: "llm",
+      before: { fromName: "Self Attention", fromSlug: "self-attention" },
+      after: { to: s.attn.id }, // toName 누락 — 옛 행·손수 심은 행의 정상 형상
+      createdAt: T("2026-09-05T00:00:00Z"),
+    });
+    expect((await loadConceptTimeline(db, s.attn.id))[0].label).toBe("병합됨: Self Attention → Attention");
+  });
+
+  it("status별 라벨: proposed는 '제안', dismissed는 '무시된 제안', reverted는 '(되돌려짐)'", async () => {
+    const db = await createTestDb();
+    const s = await seed(db);
+    await db.insert(methodRevisions).values([
+      { methodId: s.attn.id, action: "split", status: "proposed", actor: "llm", reason: "두 뜻",
+        createdAt: T("2026-09-06T00:00:00Z") },
+      { methodId: s.attn.id, action: "discard", status: "dismissed", actor: "user", reason: "쓸모 있음",
+        createdAt: T("2026-09-05T00:00:00Z") },
+      { methodId: s.attn.id, action: "rename", status: "reverted", actor: "llm",
+        before: { name: "Attn", aliases: [] }, after: { name: "Attention", aliases: [] },
+        createdAt: T("2026-09-04T00:00:00Z") },
+      { methodId: s.attn.id, action: "revert", status: "applied", actor: "user", reason: "오개명",
+        createdAt: T("2026-09-07T00:00:00Z") },
+    ]);
+    const labels = (await loadConceptTimeline(db, s.attn.id)).map((r) => r.label);
+    expect(labels).toEqual([
+      "되돌림",
+      "제안: 분리",
+      "무시된 제안: 폐기",
+      "개명됨: Attn → Attention (되돌려짐)",
+    ]);
+  });
+});
+
+describe("loadConceptTimeline — revertable 규칙(§3.3 · R16 그룹 키)", () => {
+  it("최신 applied merge|rename 한 행만 true — 옛 행·proposed·revert·절 행은 false", async () => {
+    const db = await createTestDb();
+    const s = await seed(db);
+    const [older] = await db.insert(methodRevisions).values({
+      methodId: s.attn.id, action: "rename", status: "applied", actor: "llm",
+      before: { name: "A", aliases: [] }, after: { name: "B", aliases: [] },
+      createdAt: T("2026-09-01T00:00:00Z"),
+    }).returning();
+    const [newer] = await db.insert(methodRevisions).values({
+      methodId: s.attn.id, action: "rename", status: "applied", actor: "llm",
+      before: { name: "B", aliases: [] }, after: { name: "Attention", aliases: [] },
+      createdAt: T("2026-09-02T00:00:00Z"),
+    }).returning();
+    await db.insert(methodRevisions).values({
+      methodId: s.attn.id, action: "split", status: "proposed", actor: "llm",
+      createdAt: T("2026-09-03T00:00:00Z"),
+    });
+    await db.insert(entityRevisions).values({
+      entityKind: "method", entityId: s.attn.id, sectionKey: "definition", action: "create",
+      actor: "llm", after: "본문", createdAt: T("2026-09-04T00:00:00Z"),
+    });
+
+    const rows = await loadConceptTimeline(db, s.attn.id);
+    const revertable = rows.filter((r) => r.revertable);
+    expect(revertable).toHaveLength(1);
+    expect(revertable[0].revisionId).toBe(newer.id);
+    expect(rows.find((r) => r.revisionId === older.id)!.revertable).toBe(false);
+    expect(rows.every((r) => r.kind === "section" ? r.revertable === false : true)).toBe(true);
+  });
+
+  it("최신 applied가 revert면 그 개념 그룹엔 되돌릴 행이 없다(revert의 revert 금지 — §3.3 409의 화면 쪽 대칭)", async () => {
+    const db = await createTestDb();
+    const s = await seed(db);
+    await db.insert(methodRevisions).values([
+      { methodId: s.attn.id, action: "rename", status: "reverted", actor: "llm",
+        before: { name: "A", aliases: [] }, after: { name: "B", aliases: [] },
+        createdAt: T("2026-09-01T00:00:00Z") },
+      { methodId: s.attn.id, action: "revert", status: "applied", actor: "user",
+        createdAt: T("2026-09-02T00:00:00Z") },
+    ]);
+    expect((await loadConceptTimeline(db, s.attn.id)).some((r) => r.revertable)).toBe(false);
+  });
+
+  it("흡수된 개념 둘의 병합 행은 **각각** revertable이다(그룹 키가 method_id라서 — R16)", async () => {
+    const db = await createTestDb();
+    const s = await seed(db);
+    const [other] = await db.insert(methods).values({
+      name: "Scaled Attention", slug: "scaled-attention", origin: "auto", createdBy: "auto",
+    }).returning();
+    await db.update(methods).set({ status: "merged", mergedIntoId: s.attn.id })
+      .where(inArray(methods.id, [s.self.id, other.id]));
+    const [first] = await db.insert(methodRevisions).values({
+      methodId: s.self.id, action: "merge", status: "applied", actor: "llm",
+      before: { fromName: "Self Attention", fromSlug: "self-attention", toName: "Attention" },
+      after: { to: s.attn.id, toName: "Attention" }, createdAt: T("2026-09-01T00:00:00Z"),
+    }).returning();
+    const [second] = await db.insert(methodRevisions).values({
+      methodId: other.id, action: "merge", status: "applied", actor: "llm",
+      before: { fromName: "Scaled Attention", fromSlug: "scaled-attention", toName: "Attention" },
+      after: { to: s.attn.id, toName: "Attention" }, createdAt: T("2026-09-02T00:00:00Z"),
+    }).returning();
+
+    const rows = await loadConceptTimeline(db, s.attn.id);
+    const revertableIds = rows.filter((r) => r.revertable).map((r) => r.revisionId).sort();
+    // 타임라인 전체에서 "최신 한 행"을 고르면 first가 가려진다 — T6은 두 행 모두에 200을 준다.
+    expect(revertableIds).toEqual([first.id, second.id].sort());
+  });
+
+  it("한 그룹 안에서는 여전히 최신 1행뿐이다(같은 from의 옛 병합은 false)", async () => {
+    const db = await createTestDb();
+    const s = await seed(db);
+    await db.update(methods).set({ status: "merged", mergedIntoId: s.attn.id })
+      .where(eq(methods.id, s.self.id));
+    const [earlier] = await db.insert(methodRevisions).values({
+      methodId: s.self.id, action: "rename", status: "applied", actor: "llm",
+      before: { name: "SA", aliases: [] }, after: { name: "Self Attention", aliases: [] },
+      createdAt: T("2026-09-01T00:00:00Z"),
+    }).returning();
+    const [recent] = await db.insert(methodRevisions).values({
+      methodId: s.self.id, action: "merge", status: "applied", actor: "llm",
+      before: { fromName: "Self Attention", fromSlug: "self-attention", toName: "Attention" },
+      after: { to: s.attn.id, toName: "Attention" }, createdAt: T("2026-09-02T00:00:00Z"),
+    }).returning();
+
+    const rows = await loadConceptTimeline(db, s.attn.id);
+    expect(rows.find((r) => r.revisionId === recent.id)!.revertable).toBe(true);
+    expect(rows.find((r) => r.revisionId === earlier.id)!.revertable).toBe(false);
+  });
+});
