@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import type { Graph2, G2Node } from "@/graph/query2";
+import { conceptHubsFromNodes } from "@/graph/concept-hubs";
 import {
   convexHull,
   lineageChain, fireLinkKind, fireEdges,
@@ -928,12 +929,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     return actorLayout(papers.map((n) => ({ id: n.id, citationCount: n.citationCount })), orgOf, angles);
   }, [graph, layout]);
 
-  // concept 배치(§1.6): top12 메서드 허브 원+논문 위성 링. methodSlugs(query2 확장)에서 집계.
-  const conceptTop12 = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const n of graph.nodes) { if (n.kind !== "paper" || n.mapStatus !== "active") continue; for (const m of n.methodSlugs) counts.set(m, (counts.get(m) ?? 0) + 1); } // §6.6 ① — 허브 선정도 보이는 것 기준
-    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12).map(([slug]) => slug);
-  }, [graph]);
+  // concept 배치(§1.6): top12 메서드 허브 원+논문 위성 링. 집계 규칙은 concept-hubs.ts(순수·테스트됨).
+  const conceptHubs = useMemo(() => conceptHubsFromNodes(graph.nodes), [graph]);
+  const conceptTop12 = useMemo(() => conceptHubs.map((h) => h.slug), [conceptHubs]);
   const conceptPos = useMemo(() => {
     const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active"); // §6.6 ①
     const methodsOf = new Map<string, string[]>();
@@ -2362,14 +2360,17 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           if (mode === "concept" && modeTransitionRef.current == null) {
             ctx.textAlign = "center"; ctx.textBaseline = "middle";
             ctx.font = `${Math.max(11, 13 / globalScale)}px sans-serif`;
-            for (const slug of conceptTop12) {
-              const t = conceptPos.get(`method:${slug}`);
+            for (const hub of conceptHubs) {
+              const t = conceptPos.get(`method:${hub.slug}`);
               if (!t) continue;
-              ctx.globalAlpha = 0.85;
+              // 1편 개념(§2.3 "이 논문에서만")은 흐리게 — 카탈로그에 갓 들어온 파편이 굵은 허브와
+              // 같은 무게로 보이면 지도가 거짓말을 한다. 술어는 페이지 배지와 같은 링크 편수다.
+              const solo = hub.paperCount === 1;
+              ctx.globalAlpha = solo ? 0.35 : 0.85;
               ctx.fillStyle = "rgba(200,210,235,1)";
-              ctx.fillText(slug, t.x, t.y);
+              ctx.fillText(hub.slug, t.x, t.y);
               // 허브 마커: 작은 링
-              ctx.globalAlpha = 0.35;
+              ctx.globalAlpha = solo ? 0.15 : 0.35;
               ctx.strokeStyle = "rgba(150,162,200,1)";
               ctx.lineWidth = 1 / globalScale;
               ctx.beginPath();
