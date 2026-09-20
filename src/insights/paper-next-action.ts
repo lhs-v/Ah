@@ -26,12 +26,10 @@ export type PaperNextActionInput = {
   paperId: string;
   paperStatus: "processing" | "needs_review" | "ready" | "failed";
   pdfPath: string | null;
-  /** 여정 단계 입력(스펙 §3.1) — 규칙은 getJourneyStage 한 곳에만 산다. 구 hasPendingClassification은
-   *  폐지했다: "미분류 인박스 행이 있나"는 분류 단계의 **증상**이었을 뿐이고, 정본은 triageConfirmedAt다
-   *  (행이 없는 0개 논문·건너뛰기 논문에서 둘이 갈렸다 — §4.C). */
+  /** 여정 단계 입력(스펙 §3.1) — 규칙은 getJourneyStage 한 곳에만 산다. 분류 단계가 폐지되며
+   *  triageConfirmedAt 입력도 함께 사라졌다(2026-09-20 — 주 태스크 자동 결정). */
   metaSource: MetaSource | null;
   metaConfirmedAt: Date | null;
-  triageConfirmedAt: Date | null;
   readingProgress: number | null;
   highlightCount: number;
   /** 정리 노트의 **요약 절이 실재하는가**(getNoteSummary != null — note-view가 쓰는 같은 술어).
@@ -43,7 +41,7 @@ export type PaperNextActionInput = {
 
 /**
  * 개인 연구 루프에서 한 논문을 열었을 때의 다음 행동을 결정한다.
- * 우선순위는 복구 → 분류 → 이어 읽기 → 기억 회수 → 탐색으로 고정하고,
+ * 우선순위는 복구 → 도착 확인 → 이어 읽기 → 기억 회수 → 탐색으로 고정하고,
  * 기억 회수 단계 안에서만 신호별로 목적지가 갈린다(하이라이트 → 제안 → 노트, 리뷰 라운드 1 I-2).
  * 이 함수는 DB/localStorage를 읽지 않고, 서버와 클라이언트 모두에서 같은 규칙을 쓴다.
  */
@@ -56,7 +54,6 @@ export function getPaperNextAction(input: PaperNextActionInput): PaperNextAction
     pdfPath: input.pdfPath,
     metaSource: input.metaSource,
     metaConfirmedAt: input.metaConfirmedAt,
-    triageConfirmedAt: input.triageConfirmedAt,
     pendingSuggestionCount: input.pendingSuggestionCount,
   });
 
@@ -69,22 +66,13 @@ export function getPaperNextAction(input: PaperNextActionInput): PaperNextAction
     };
   }
 
-  // 도착 확인(§4.B) — 목적지·kind는 분류와 같다(/inbox?paper=의 여정 카드 한 편 모드가 둘을 다 연다).
+  // 도착 확인(§4.B) — /inbox?paper=의 여정 카드 한 편 모드가 이 카드를 연다.
   if (stage === "confirm_meta") {
     return {
       kind: "triage",
       label: "서지 확인",
       href: inboxHref,
       reason: "제목 검색으로 붙은 서지 정보라 맞는 논문인지 한 번 확인해야 합니다.",
-    };
-  }
-
-  if (stage === "classify") {
-    return {
-      kind: "triage",
-      label: "분류하기",
-      href: inboxHref,
-      reason: "이 논문을 내 연구 분야에 배치하면 이후 탐색과 그래프가 더 정확해집니다.",
     };
   }
 
@@ -99,7 +87,7 @@ export function getPaperNextAction(input: PaperNextActionInput): PaperNextAction
 
   // 회수 단계는 목적지가 셋으로 갈린다(리뷰 라운드 1, I-2). /review?paper=는 **하이라이트만**
   // 보여주므로 하이라이트 없이 이 화면으로 보내면 빈 피드가 뜬다 — 신호마다 실제로 그것이 있는
-  // 화면으로 보낸다: 하이라이트→/review · 미처리 제안→/inbox(위 분류 단계와 같은 목적지) ·
+  // 화면으로 보낸다: 하이라이트→/review · 미처리 제안→/inbox(여정 카드 한 편 모드) ·
   // 노트→개요 탭의 정리 노트 절(개요가 기본 탭이라 해시만으로 닿는다).
   if (input.highlightCount > 0) {
     return {
@@ -111,7 +99,7 @@ export function getPaperNextAction(input: PaperNextActionInput): PaperNextAction
   }
 
   // 미처리 제안은 결정이 남은 일이라 읽을거리(노트)보다 앞에 둔다. 여기까지 왔다면 stage는
-  // suggest 아니면 done이다(repair·confirm_meta·classify는 위에서 이미 반환했다).
+  // suggest 아니면 done이다(repair·confirm_meta는 위에서 이미 반환했다).
   if (stage === "suggest") {
     return {
       kind: "triage",

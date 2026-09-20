@@ -19,11 +19,11 @@ const routerStub = {
 } as never;
 
 const firstCard: JourneyCardData = {
-  stage: "classify",
-  paper: { id: "p1", title: "Attention Is All You Need" },
-  tasks: [],
-  candidate: null,
-  taskOptions: [],
+  stage: "confirm_meta",
+  paper: {
+    id: "p1", title: "Attention Is All You Need", authors: ["A"], year: "2017",
+    venue: "NeurIPS", arxivId: "1706.03762", s2Id: "s2-1", guessedTitle: null,
+  },
 };
 
 const notices: AbsorbedNotice[] = [

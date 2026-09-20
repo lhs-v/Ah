@@ -1,12 +1,12 @@
 /**
  * 여정 카드 데이터 로더(스펙 §4) — 단계를 먼저 계산하고 **그 단계가 쓰는 것만** 투영한다.
  *
- * 왜 단계별 분기인가: 카드 4종은 서로 다른 재료를 쓴다(복구=상태·arXiv / 메타=서지·본문 추정 제목 /
- * 분류=태스크 칩·후보·선택지 / 정리=제안 묶음·유사·형제·자동 링크). 한 덩어리로 전부 싣으면 논문
- * 페이지·Home·인박스가 매번 4배를 읽는다. 단계 규칙은 여기 적지 않는다 — getJourneyStage(T1) 한 원천.
+ * 왜 단계별 분기인가: 카드 3종은 서로 다른 재료를 쓴다(복구=상태·arXiv / 메타=서지·본문 추정 제목 /
+ * 정리=제안 묶음·유사·형제·자동 링크). 한 덩어리로 전부 싣으면 논문 페이지·Home·인박스가 매번
+ * 세 배를 읽는다. 단계 규칙은 여기 적지 않는다 — getJourneyStage(T1) 한 원천.
  *
- * 쓰기는 한 군데뿐이다: classify 단계에서 후보 행이 없을 때의 proposeForPaper(멱등 — §4.C). 로더가
- * 쓰는 것은 예외적이지만, 그 행이 없으면 카드가 아무 것도 확인할 수 없는 막다른 카드가 된다.
+ * 로더는 **아무것도 쓰지 않는다**: 구 classify 단계의 proposeForPaper(후보 행 생성)는 분류 카드와
+ * 함께 폐지됐다(2026-09-20 — 주 태스크 자동 결정).
  *
  * 서버 전용(drizzle 값 import). 클라 카드(app/journey/*)는 여기서 **타입만** 가져간다.
  */
@@ -18,7 +18,6 @@ import {
 } from "@/db/schema";
 import { getJourneyStage } from "@/journey/stage";
 import { looksLikePaperName } from "@/journey/paper-name";
-import { proposeForPaper } from "@/classify/my-areas";
 import { guessTitle } from "@/ingest/firstpage";
 import { attachSimilarConcepts } from "@/notes/attach-similar-concepts";
 import { labelFromSlug } from "@/notes/label-from-slug";
@@ -38,7 +37,6 @@ export type SuggestItem = {
 export type JourneyCardData =
   | { stage: "repair"; paper: { id: string; title: string | null; status: "needs_review" | "failed"; arxivId: string | null; hasPdf: boolean } }
   | { stage: "confirm_meta"; paper: { id: string; title: string | null; authors: string[]; year: string | null; venue: string | null; arxivId: string | null; s2Id: string | null; guessedTitle: string | null } }
-  | { stage: "classify"; paper: { id: string; title: string | null }; tasks: Array<{ id: string; name: string; slug: string; isPrimary: boolean }>; candidate: { inboxId: string; taskId: string | null; taskName: string | null; signal: string | null } | null; taskOptions: Array<{ id: string; name: string; slug: string }> }
   | { stage: "suggest"; paper: { id: string; title: string | null }; groups: Array<{ kind: "note_concept_link" | "note_benchmark_link" | "note_task_link"; items: SuggestItem[] }>; autoLinked: Array<{ kind: "task" | "concept" | "benchmark"; entityId: string; slug: string; name: string }> }
   | { stage: "done"; paper: { id: string; title: string | null } };
 
@@ -53,7 +51,7 @@ export async function loadJourneyCardData(db: Db, paperId: string): Promise<Jour
       id: papers.id, title: papers.title, status: papers.status, pdfPath: papers.pdfPath,
       arxivId: papers.arxivId, s2Id: papers.s2Id, venue: papers.venue, publicationDate: papers.publicationDate,
       firstPage: papers.firstPage,
-      metaSource: papers.metaSource, metaConfirmedAt: papers.metaConfirmedAt, triageConfirmedAt: papers.triageConfirmedAt,
+      metaSource: papers.metaSource, metaConfirmedAt: papers.metaConfirmedAt,
     })
     .from(papers)
     .where(eq(papers.id, paperId));
@@ -73,7 +71,6 @@ export async function loadJourneyCardData(db: Db, paperId: string): Promise<Jour
     pdfPath: paper.pdfPath,
     metaSource: paper.metaSource,
     metaConfirmedAt: paper.metaConfirmedAt,
-    triageConfirmedAt: paper.triageConfirmedAt,
     pendingSuggestionCount: mine.length,
   });
 
@@ -109,52 +106,6 @@ export async function loadJourneyCardData(db: Db, paperId: string): Promise<Jour
         arxivId: paper.arxivId, s2Id: paper.s2Id,
         guessedTitle: paper.firstPage ? guessTitle(paper.firstPage) : null,
       },
-    };
-  }
-
-  if (stage === "classify") {
-    const taskRows = await db
-      .select({ id: tasks.id, name: tasks.name, slug: tasks.slug, isPrimary: paperTasks.isPrimary })
-      .from(paperTasks)
-      .innerJoin(tasks, eq(tasks.id, paperTasks.taskId))
-      .where(eq(paperTasks.paperId, paperId));
-    // 후보 행(구 unclassified_paper 카드의 payload). 행이 **없으면 여기서 만든다**(§4.C 마지막 줄):
-    // 수집 중 예외로 steps.ts의 proposeForPaper가 건너뛰어진 논문은 후보도 태스크도 없어 카드가
-    // [확인] 400 → [건너뛰기]밖에 못 하는 막다른 카드가 된다. proposeForPaper는 같은 paperId의
-    // unclassified_paper 행이 있으면 no-op이라(status 무관) 카드를 열 때마다 불러도 중복이 생기지 않고,
-    // 사람이 거절해 둔 후보를 되살리지도 않는다.
-    const loadCandidateRow = async () => {
-      const rows = await db
-        .select({ id: classifyInbox.id, payload: classifyInbox.payload })
-        .from(classifyInbox)
-        .where(and(eq(classifyInbox.status, "pending"), eq(classifyInbox.kind, "unclassified_paper")))
-        .orderBy(asc(classifyInbox.createdAt));
-      return rows.filter((r) => (r.payload as { paperId?: string })?.paperId === paperId)[0] ?? null;
-    };
-    let candRow = await loadCandidateRow();
-    if (!candRow) {
-      await proposeForPaper(db, paperId);
-      candRow = await loadCandidateRow();
-    }
-    // 태스크 선택지 전체(datalist 검색) — 구 inbox-data.taskOptions 로직의 이전(이름 오름차순).
-    const allTasks = await db.select({ id: tasks.id, name: tasks.name, slug: tasks.slug }).from(tasks);
-    const taskOptions = [...allTasks].sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""));
-    const nameById = new Map(allTasks.map((t) => [t.id, t.name] as const));
-    const candPayload = candRow ? (candRow.payload as { candidateTaskId?: string | null; signal?: string | null }) : null;
-    const candidateTaskId = candPayload?.candidateTaskId ?? null;
-    return {
-      stage: "classify",
-      paper: { id: paper.id, title: paper.title },
-      tasks: taskRows.map((r) => ({ id: r.id, name: r.name, slug: r.slug, isPrimary: r.isPrimary })),
-      candidate: candRow
-        ? {
-            inboxId: candRow.id,
-            taskId: candidateTaskId,
-            taskName: candidateTaskId ? (nameById.get(candidateTaskId) ?? null) : null,
-            signal: candPayload?.signal ?? null,
-          }
-        : null,
-      taskOptions,
     };
   }
 

@@ -80,7 +80,11 @@ export async function runNextJob(db: Db, registry: StepRegistry = steps, deps: Q
   try {
     await run(db, job.paperId);
     await db.update(ingestJobs).set({ status: "done" }).where(eq(ingestJobs.id, job.id));
-    await notifyPaperReady(db, job.paperId, deps.notify ?? notifyNoteRunner);
+    // 파이프라인 말단 한 번 — 자동 입장(§2)과 러너 깨우기(§7.8)가 같은 조건을 쓰므로 한 번만 센다.
+    if (await pipelineFinished(db, job.paperId)) {
+      await enterMap(db, job.paperId);
+      await notifyPaperReady(db, job.paperId, deps.notify ?? notifyNoteRunner);
+    }
   } catch (e) {
     // 에러 메시지가 저장 불가 문자(NUL)나 거대한 실패 쿼리 파라미터(본문 전체)를 담을 수 있다 —
     // 기록 UPDATE 자체가 실패하면 잡이 running 좀비로 남으므로 정화·절단한다 (NUL PDF 실측 사고).
@@ -112,6 +116,31 @@ export async function runNextJob(db: Db, registry: StepRegistry = steps, deps: Q
   return true;
 }
 
+/** 이 논문에 pending·running 잡이 하나도 안 남았나 — 자동 입장·러너 깨우기의 공통 조건. */
+async function pipelineFinished(db: Db, paperId: string): Promise<boolean> {
+  const rest = await db
+    .select({ id: ingestJobs.id })
+    .from(ingestJobs)
+    .where(and(eq(ingestJobs.paperId, paperId), inArray(ingestJobs.status, ["pending", "running"])))
+    .limit(1);
+  return rest.length === 0;
+}
+
+/**
+ * 자동 입장(2026-09-20 사용자 결정 §2) — 구 분류 카드가 "확인/건너뛰기"로 겸하던 지도 입장의 자리다.
+ * 카드가 폐지된 뒤로 눌러 줄 사람이 없으므로 파이프라인이 끝나는 그 자리에서 대신 올린다.
+ *
+ * WHERE map_status='pending_entry'인 이유(순수 술어를 따로 두지 않는 이유): 'shelved'는 사람이
+ * 내린 결정이고 'active'는 이미 들어온 것이다 — 읽고 판단해서 쓰면 그 사이에 사람이 내린 결정을
+ * 덮을 창이 생긴다. 한 UPDATE의 WHERE가 그 창을 닫는다.
+ */
+async function enterMap(db: Db, paperId: string): Promise<void> {
+  await db
+    .update(papers)
+    .set({ mapStatus: "active" })
+    .where(and(eq(papers.id, paperId), eq(papers.mapStatus, "pending_entry")));
+}
+
 /**
  * 파이프라인 완료 알림(T9 §7.8) — 이 논문에 pending·running 잡이 하나도 없을 때만 한 번.
  * 스텝마다 보내면 논문 한 편이 여덟 번 깨우고(그때마다 선별 질의가 돈다), 아예 안 보내면 러너의
@@ -123,12 +152,6 @@ export async function runNextJob(db: Db, registry: StepRegistry = steps, deps: Q
 async function notifyPaperReady(
   db: Db, paperId: string, notify: (db: Db, payload: string) => Promise<void>,
 ): Promise<void> {
-  const rest = await db
-    .select({ id: ingestJobs.id })
-    .from(ingestJobs)
-    .where(and(eq(ingestJobs.paperId, paperId), inArray(ingestJobs.status, ["pending", "running"])))
-    .limit(1);
-  if (rest.length > 0) return;
   try {
     await notify(db, `paper_ready:${paperId}`);
   } catch (e) {

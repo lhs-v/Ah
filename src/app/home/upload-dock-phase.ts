@@ -9,7 +9,7 @@
  *
  * 그래서 세 값으로 가른다. 판정 재료는 status와 stage **둘 다**다(하나로는 못 가른다):
  *   processing  아직 기다릴 것이 있다(수집 중) — 독은 "처리 중" 한 줄을 유지한다
- *   queued      여정 큐에 섰다(확인·분류·제안) 또는 복구가 필요하다(실패·검토 대기) → /inbox?paper=
+ *   queued      여정 큐에 섰다(도착 확인·제안) 또는 복구가 필요하다(실패·검토 대기) → /inbox?paper=
  *   ready       사람 할 일 없이 끝났다 → /papers/<id>
  */
 import type { JourneyStage } from "@/journey/stage";
@@ -21,8 +21,8 @@ export type DockStatusInput = {
 };
 
 export function dockPhaseFor(s: DockStatusInput): DockPhase {
-  // 큐에 선 단계 셋 — repair는 아래에서 status로 한 번 더 가른다(수집 중인 논문도 repair이므로).
-  if (s.stage === "confirm_meta" || s.stage === "classify" || s.stage === "suggest") return "queued";
+  // 큐에 선 단계 둘 — repair는 아래에서 status로 한 번 더 가른다(수집 중인 논문도 repair이므로).
+  if (s.stage === "confirm_meta" || s.stage === "suggest") return "queued";
   if (s.status === "ready" && s.stage === "done") return "ready";
   // 실패·검토 대기는 "기다리면 되는 상태"가 아니다 — 복구 카드가 큐에서 사람을 기다린다.
   if (s.status === "failed" || s.status === "needs_review") return "queued";

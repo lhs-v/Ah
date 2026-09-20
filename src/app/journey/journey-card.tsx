@@ -1,6 +1,6 @@
 "use client";
 
-// 여정 카드 한 벌(스펙 §4 공통) — 단계별 알맹이는 4파일, 이 파일은 **단계 라우팅 + variant 껍데기**다.
+// 여정 카드 한 벌(스펙 §4 공통) — 단계별 알맹이는 3파일, 이 파일은 **단계 라우팅 + variant 껍데기**다.
 //   inline    = 목록·Home 안에서 펼친 카드
 //   focus     = 한 편 모드의 큰 카드
 //   collapsed = 논문 페이지 상단의 제목 줄 + 펼치기(누르면 그 논문의 한 편 모드로 간다)
@@ -16,7 +16,6 @@ import { withFrom } from "@/app/nav-back";
 import { Card, STAGE_LABEL } from "./card-style";
 import RepairCard from "./repair-card";
 import MetaCard from "./meta-card";
-import ClassifyCard from "./classify-card";
 import SuggestCard from "./suggest-card";
 import type { JourneyCardData } from "@/journey/card-data";
 
@@ -36,7 +35,6 @@ export default function JourneyCard({
   const body =
     data.stage === "repair" ? <RepairCard data={data} onDone={onDone} primaryActionRef={primaryActionRef} />
     : data.stage === "confirm_meta" ? <MetaCard data={data} onDone={onDone} primaryActionRef={primaryActionRef} />
-    : data.stage === "classify" ? <ClassifyCard data={data} from={from} onDone={onDone} primaryActionRef={primaryActionRef} />
     : <SuggestCard data={data} onDone={onDone} primaryActionRef={primaryActionRef} />;
 
   if (variant === "collapsed" && !open) {

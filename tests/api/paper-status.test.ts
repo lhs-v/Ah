@@ -21,7 +21,7 @@ describe("loadPaperStatus", () => {
     expect(r.ok && r.value).toEqual({ status: "processing", title: null, stage: "repair" });
   });
 
-  it("ready + 미분류 → classify(제목을 함께 준다 — 독이 '도착: 제목'을 쓴다)", async () => {
+  it("ready + 남은 카드 없음 → done(제목을 함께 준다 — 독이 '도착: 제목'을 쓴다)", async () => {
     const db = await createTestDb();
     const [p] = await db
       .insert(papers)
@@ -31,7 +31,7 @@ describe("loadPaperStatus", () => {
     const r = await loadPaperStatus(db, p.id);
 
     expect(r.ok && r.value).toEqual({
-      status: "ready", title: "Attention Is All You Need", stage: "classify",
+      status: "ready", title: "Attention Is All You Need", stage: "done",
     });
   });
 
@@ -39,7 +39,7 @@ describe("loadPaperStatus", () => {
     const db = await createTestDb();
     const [p] = await db
       .insert(papers)
-      .values({ status: "ready", title: "T", pdfPath: "/tmp/a.pdf", triageConfirmedAt: new Date() })
+      .values({ status: "ready", title: "T", pdfPath: "/tmp/a.pdf" })
       .returning();
     const r = await loadPaperStatus(db, p.id);
     expect(r.ok && r.value.stage).toBe("done");
@@ -49,7 +49,7 @@ describe("loadPaperStatus", () => {
     const db = await createTestDb();
     const [p] = await db
       .insert(papers)
-      .values({ status: "ready", title: "T", pdfPath: "/tmp/a.pdf", triageConfirmedAt: new Date() })
+      .values({ status: "ready", title: "T", pdfPath: "/tmp/a.pdf" })
       .returning();
     await db.insert(classifyInbox).values({ kind: "note_concept_link", payload: { paperId: p.id }, status: "pending" });
     await db.insert(classifyInbox).values({ kind: "note_task_link", payload: { paperId: "other" }, status: "pending" });

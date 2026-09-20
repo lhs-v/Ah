@@ -29,7 +29,6 @@ export async function loadPaperStatus(db: Db, paperId: string): Promise<PaperSta
     .select({
       status: papers.status, title: papers.title, pdfPath: papers.pdfPath,
       metaSource: papers.metaSource, metaConfirmedAt: papers.metaConfirmedAt,
-      triageConfirmedAt: papers.triageConfirmedAt,
     })
     .from(papers)
     .where(eq(papers.id, paperId));
@@ -52,7 +51,6 @@ export async function loadPaperStatus(db: Db, paperId: string): Promise<PaperSta
     pdfPath: paper.pdfPath,
     metaSource: paper.metaSource,
     metaConfirmedAt: paper.metaConfirmedAt,
-    triageConfirmedAt: paper.triageConfirmedAt,
     pendingSuggestionCount: Number(row?.n ?? 0),
   });
   return { ok: true, value: { status: paper.status, title: paper.title, stage } };

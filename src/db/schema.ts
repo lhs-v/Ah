@@ -90,10 +90,14 @@ export const papers = pgTable("papers", {
   metaSource: text("meta_source", { enum: META_SOURCES }),
   //   도착 확인 카드 [맞음]/[다른 논문] 처리 시각. null ∧ meta_source='title_match' = confirm_meta 단계.
   metaConfirmedAt: timestamp("meta_confirmed_at"),
-  //   분류 카드 [확인]/[건너뛰기] 처리 시각. null ∧ status='ready' = classify 단계.
-  //   이 시각이 찍히는 트랜잭션이 map_status='active' 입장도 겸한다(§3.3 — T3 소유).
+  //   **폐지·역사**(2026-09-20 사용자 결정): 구 분류 카드 [확인]/[건너뛰기] 처리 시각.
+  //   주 태스크가 자동 결정되며 그 카드와 단계가 함께 사라져 **읽는 코드가 없다**(getJourneyStage도
+  //   안 본다). 지도 입장은 파이프라인 말단이 자동으로 한다(ingest/queue.ts enterMap).
+  //   과거 행의 값은 역사라 컬럼은 존치한다(마이그레이션 없음).
   triageConfirmedAt: timestamp("triage_confirmed_at"),
-  //   분류 카드의 "왜 보는가" 한 줄(선택) — 사람 소유 텍스트. 300자 상한은 API 검증(T3)이고 DB 제약 아님.
+  //   "왜 보는가" 한 줄(선택) — 사람 소유 텍스트. 업로드 독(묶음 한 칸)·논문 페이지 헤더 편집이
+  //   쓴다(POST /api/papers·/api/papers/arxiv·PATCH /api/papers/[id]/why). 300자 상한은 API 검증이고
+  //   DB 제약이 아니다.
   whyNote: text("why_note"),
 });
 

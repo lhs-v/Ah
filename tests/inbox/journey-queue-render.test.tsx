@@ -19,7 +19,7 @@ const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward(
 const queue: JourneyQueue = {
   items: [
     { paperId: "p1", title: "Repair Me", stage: "repair", createdAt: new Date("2026-09-01T00:00:00Z") },
-    { paperId: "p2", title: "Classify Me", stage: "classify", createdAt: new Date("2026-09-02T00:00:00Z") },
+    { paperId: "p2", title: "Suggest Me", stage: "suggest", createdAt: new Date("2026-09-02T00:00:00Z") },
   ],
   awaitingNotes: [{ paperId: "p9", title: "Waiting Note" }],
   absorbedNotices: [{ eventId: "e1", paperId: "p8", title: "Survivor", uploadedAt: new Date("2026-09-18T00:00:00Z") }],
@@ -42,9 +42,9 @@ describe("JourneyQueueClient — 목록", () => {
 
   it("행마다 제목·단계 배지·도착일이 있고 펼침 행에만 카드가 선다", () => {
     expect(html).toContain("Repair Me");
-    expect(html).toContain("Classify Me");
+    expect(html).toContain("Suggest Me");
     expect(html).toContain("복구");
-    expect(html).toContain("분류");
+    expect(html).toContain("정리");
     expect(html).toContain("2026-09-01");
     expect(html).toContain("arXiv ID");                          // 펼쳐진 p1의 복구 카드
     expect(html).toContain("/inbox?expand=p2");                  // 다른 행은 펼치기 링크만

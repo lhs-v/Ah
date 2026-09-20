@@ -76,7 +76,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   // 헤더 한 줄 때문에 논문 페이지 전체가 무너지지 않게 한다(hub·relations와 같은 catch 관례).
   const journeyCard = await loadJourneyCardData(db, id).catch(() => null);
   // 탭 라벨의 제안 수 = suggest 단계 묶음의 합(§4.D). 단계가 suggest가 아니면 앞 단계가 이긴 것이라
-  // 0이 맞다(getJourneyStage의 순서 — repair → confirm_meta → classify → suggest). 탭 본문도 같은
+  // 0이 맞다(getJourneyStage의 순서 — repair → confirm_meta → suggest). 탭 본문도 같은
   // 카드를 보므로 라벨과 본문이 한 술어를 쓴다. 조회 실패(journeyCard === null)도 0 — 빈 탭과 짝이다.
   const suggestionCount =
     journeyCard?.stage === "suggest" ? journeyCard.groups.reduce((n, g) => n + g.items.length, 0) : 0;
@@ -212,10 +212,9 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     paperId: id,
     paperStatus: paper.status,
     pdfPath: paper.pdfPath,
-    // 여정 단계 입력(스펙 §3.1) — 미분류 인박스 행 조회를 대체한다(정본은 triage_confirmed_at).
+    // 여정 단계 입력(스펙 §3.1) — 분류 단계 폐지 뒤로 재료는 서지 경로·확인 시각·제안 수뿐이다.
     metaSource: paper.metaSource,
     metaConfirmedAt: paper.metaConfirmedAt,
-    triageConfirmedAt: paper.triageConfirmedAt,
     highlightCount: highlightItems.length,
     // 노트 "행"이 아니라 **요약 절이 실재하는 노트**만 노트 단계로 보낸다(리뷰 라운드 2) —
     // noteSummary는 위에서 note-view와 같은 getNoteSummary로 이미 판정해 둔 값이다.

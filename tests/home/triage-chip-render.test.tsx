@@ -16,9 +16,11 @@ import type { JourneyCardData } from "@/journey/card-data";
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 
 const firstCard: JourneyCardData = {
-  stage: "classify",
-  paper: { id: "p1", title: "Attention Is All You Need" },
-  tasks: [], candidate: null, taskOptions: [],
+  stage: "confirm_meta",
+  paper: {
+    id: "p1", title: "Attention Is All You Need", authors: ["A"], year: "2017",
+    venue: "NeurIPS", arxivId: "1706.03762", s2Id: "s2-1", guessedTitle: null,
+  },
 };
 const notices: AbsorbedNotice[] = [
   { eventId: "e1", paperId: "p9", title: "Deep Residual Learning", uploadedAt: new Date("2026-09-18T04:00:00Z") },

@@ -1,6 +1,6 @@
 /**
  * 여정 큐 로더(스펙 §6.1) — 목록 1방 + 단계 계산의 핀.
- *   ① 정렬은 단계 순(repair<confirm_meta<classify<suggest) → createdAt 오름차순
+ *   ① 정렬은 단계 순(repair<confirm_meta<suggest) → createdAt 오름차순
  *   ② done이면서 노트 없음/구버전은 **items가 아니라 awaitingNotes**(남은 수 N에 안 센다)
  *   ③ 흡수 알림은 미확인(acknowledged_at null)만 ④ remaining === items.length
  */
@@ -24,12 +24,12 @@ describe("loadJourneyQueue — 정렬·남은 수", () => {
     await db.insert(classifyInbox).values({
       kind: "note_concept_link", status: "pending", payload: { paperId: sug.id, slug: "x", reason: "", quotes: [], isNew: true },
     });
-    const [cls1] = await db.insert(papers).values({
-      title: "classify-old", status: "ready", pdfPath: "/b.pdf", createdAt: T("2026-09-02T00:00:00Z"),
+    const [sug2] = await db.insert(papers).values({
+      title: "suggest-new", status: "ready", pdfPath: "/b.pdf", createdAt: T("2026-09-02T00:00:00Z"),
     }).returning();
-    const [cls2] = await db.insert(papers).values({
-      title: "classify-new", status: "ready", pdfPath: "/c.pdf", createdAt: T("2026-09-03T00:00:00Z"),
-    }).returning();
+    await db.insert(classifyInbox).values({
+      kind: "note_task_link", status: "pending", payload: { paperId: sug2.id, slug: "y", reason: "", quotes: [], isNew: true },
+    });
     const [meta] = await db.insert(papers).values({
       title: "meta", status: "ready", pdfPath: "/d.pdf", metaSource: "title_match", createdAt: T("2026-09-04T00:00:00Z"),
     }).returning();
@@ -45,11 +45,10 @@ describe("loadJourneyQueue — 정렬·남은 수", () => {
     expect(q.items.map((i) => [i.paperId, i.stage])).toEqual([
       [rep.id, "repair"],
       [meta.id, "confirm_meta"],
-      [cls1.id, "classify"],
-      [cls2.id, "classify"],
       [sug.id, "suggest"],
+      [sug2.id, "suggest"],
     ]);
-    expect(q.remaining).toBe(5);
+    expect(q.remaining).toBe(4);
     expect(q.items[0].title).toBe("repair");
   });
 });
@@ -78,21 +77,23 @@ describe("loadJourneyQueue — 노트 대기(표시 전용 보조 상태)", () =
 
   it("아직 여정 중인 논문은 노트가 없어도 awaitingNotes가 아니다(단계 카드가 먼저다)", async () => {
     const db = await createTestDb();
-    const [p] = await db.insert(papers).values({ title: "classify", status: "ready", pdfPath: "/a.pdf" }).returning();
+    const [p] = await db.insert(papers).values({
+      title: "meta", status: "ready", pdfPath: "/a.pdf", metaSource: "title_match", fullText: "본문",
+    }).returning();
     const q = await loadJourneyQueue(db);
     expect(q.items.map((i) => i.paperId)).toEqual([p.id]);
     expect(q.awaitingNotes).toEqual([]);
   });
 
   /**
-   * 최종 리뷰 M-1 — 수집 중(processing) 논문은 분류 규칙(status='ready')을 못 지나 done으로 흘러
-   * "노트 대기"에 통째로 실렸다(09-20 실측 97편). 러너가 집지 못하는 논문을 "기다리는 중"이라고
+   * 최종 리뷰 M-1 — 수집 중(processing) 논문도 제안이 없으면 done으로 흘러 "노트 대기"에 통째로
+   * 실렸다(09-20 실측 97편). 러너가 집지 못하는 논문을 "기다리는 중"이라고
    * 말하면 안 된다 — 술어를 select-targets의 candidates()와 맞춘다.
    */
   it("처리 중(processing)·본문 없음 논문은 노트 대기가 아니다(러너 대상 술어와 동일)", async () => {
     const db = await createTestDb();
     const common = {
-      pdfPath: "/a.pdf", metaSource: "arxiv_id" as const, triageConfirmedAt: T("2026-09-01T00:00:00Z"),
+      pdfPath: "/a.pdf", metaSource: "arxiv_id" as const,
     };
     await db.insert(papers).values({ title: "processing", status: "processing", fullText: "본문", ...common });
     await db.insert(papers).values({ title: "no-text", status: "ready", ...common });

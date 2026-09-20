@@ -59,5 +59,5 @@ export const errLine: CSSProperties = { fontSize: 11, color: "var(--err)", margi
 
 /** 단계 배지 문구 — 목록 행·collapsed 카드가 같은 말을 쓴다(§3.1 단계 이름의 화면 어휘). */
 export const STAGE_LABEL = {
-  repair: "복구", confirm_meta: "메타 확인", classify: "분류", suggest: "정리",
+  repair: "복구", confirm_meta: "메타 확인", suggest: "정리",
 } as const;

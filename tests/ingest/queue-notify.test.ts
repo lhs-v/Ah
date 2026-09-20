@@ -81,3 +81,45 @@ describe("runNextJob — paper_ready NOTIFY(§7.8)", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * 자동 입장(2026-09-20 사용자 결정 §2) — 분류 카드가 폐지되며 "지도 입장"을 눌러 줄 사람이 없다.
+ * 파이프라인이 그 논문의 마지막 잡을 닫는 그 자리에서 pending_entry(도착 라운지)만 active로 올린다.
+ * shelved는 사람이 내린 결정이라 건드리지 않는다.
+ */
+describe("runNextJob — 자동 입장(map_status)", () => {
+  const mapStatusOf = async (db: Awaited<ReturnType<typeof createTestDb>>, id: string) => {
+    const [row] = await db.select({ mapStatus: papers.mapStatus }).from(papers).where(eq(papers.id, id));
+    return row.mapStatus;
+  };
+
+  it("마지막 잡이 닫히면 pending_entry → active", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ mapStatus: "pending_entry" }).returning();
+    await db.insert(ingestJobs).values({ paperId: p.id, step: "graph" });
+
+    await runNextJob(db, registry(), { notify: async () => {} });
+    expect(await mapStatusOf(db, p.id)).toBe("active");
+  });
+
+  it("아직 남은 잡이 있으면 입장시키지 않는다(파이프라인 말단 한 번)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ mapStatus: "pending_entry" }).returning();
+    await db.insert(ingestJobs).values({ paperId: p.id, step: "embed" });
+    await db.insert(ingestJobs).values({ paperId: p.id, step: "reception" });
+
+    await runNextJob(db, registry(), { notify: async () => {} });
+    expect(await mapStatusOf(db, p.id)).toBe("pending_entry");
+    await runNextJob(db, registry(), { notify: async () => {} });
+    expect(await mapStatusOf(db, p.id)).toBe("active");
+  });
+
+  it("shelved 논문은 그대로다(사람이 내린 결정을 파이프라인이 뒤집지 않는다)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ mapStatus: "shelved" }).returning();
+    await db.insert(ingestJobs).values({ paperId: p.id, step: "graph" });
+
+    await runNextJob(db, registry(), { notify: async () => {} });
+    expect(await mapStatusOf(db, p.id)).toBe("shelved");
+  });
+});

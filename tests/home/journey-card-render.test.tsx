@@ -40,13 +40,6 @@ const meta: JourneyCardData = {
     venue: "NeurIPS", arxivId: "1706.03762", s2Id: "s2-1", guessedTitle: "Attention Is All You Need",
   },
 };
-const classify: JourneyCardData = {
-  stage: "classify",
-  paper: { id: "p3", title: "P3" },
-  tasks: [{ id: "t1", name: "Language Modelling", slug: "language-modelling", isPrimary: true }],
-  candidate: { inboxId: "i1", taskId: "t2", taskName: "Attention", signal: "paper_methods" },
-  taskOptions: [{ id: "t1", name: "Language Modelling", slug: "language-modelling" }, { id: "t2", name: "Attention", slug: "attention" }],
-};
 const suggest: JourneyCardData = {
   stage: "suggest",
   paper: { id: "p4", title: "Titans: Learning to Memorize" },
@@ -98,16 +91,8 @@ describe("JourneyCard — 단계 4종", () => {
     expect(html).toContain("다른 논문");
   });
 
-  it("classify: 현재 태스크 라디오·후보·왜 보는가 한 줄·[확인]·[건너뛰기]", () => {
-    const html = render(classify, "inline");
-    expect(html).toContain("P3");            // 펼친 카드도 머리에 논문 제목(논문 페이지 링크) — 카드 한 장만 서는 Home·한 편 모드용
-    expect(html).toContain("/papers/p3");
-    expect(html).toContain("Language Modelling");
-    expect(html).toContain("Attention");     // 후보 + datalist
-    expect(html).toContain("왜 보는가");
-    expect(html).toContain("확인");
-    expect(html).toContain("건너뛰기");
-  });
+  // (구 classify 카드 렌더 계약은 2026-09-20 결정으로 카드와 함께 폐지 — 주 태스크는 자동 결정이고
+  //  바꾸기·빼기 손잡이는 논문 페이지 칩 옆이다.)
 
   it("suggest: 표시 요소 전부(§4.D)", () => {
     const html = render(suggest, "inline");
@@ -145,16 +130,16 @@ describe("SuggestCard — 자동 연결됨 절", () => {
 
 describe("JourneyCard — variant 3종", () => {
   it("collapsed는 제목 줄과 펼치기만이다(본문 손잡이 없음)", () => {
-    const html = render(classify, "collapsed");
-    expect(html).toContain("P3");
+    const html = render(meta, "collapsed");
+    expect(html).toContain("Attention Is All You Need");
     expect(html).toContain("펼치기");
-    expect(html).not.toContain("왜 보는가");
+    expect(html).not.toContain("맞음");
   });
 
   it("focus는 큰 카드로 본문을 편다(collapsed와 다른 화면)", () => {
-    const html = render(classify, "focus");
-    expect(html).toContain("P3");            // focus도 제목 머리줄
-    expect(html).toContain("왜 보는가");
+    const html = render(meta, "focus");
+    expect(html).toContain("Attention Is All You Need"); // focus도 제목 머리줄
+    expect(html).toContain("맞음");
     expect(html).not.toContain("펼치기");
   });
 

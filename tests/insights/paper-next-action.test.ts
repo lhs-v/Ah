@@ -5,10 +5,9 @@ const base: PaperNextActionInput = {
   paperId: "paper-1",
   paperStatus: "ready",
   pdfPath: "/papers/paper-1.pdf",
-  // 여정 단계 입력(스펙 §3.1) — 구 hasPendingClassification 폐지. 기본은 "도착·분류가 끝난 논문".
+  // 여정 단계 입력(스펙 §3.1) — 분류 단계 폐지(2026-09-20). 기본은 "도착이 끝난 논문".
   metaSource: "arxiv_id",
   metaConfirmedAt: null,
-  triageConfirmedAt: new Date("2026-09-19T00:00:00Z"),
   readingProgress: null,
   highlightCount: 0,
   hasNoteSummary: false,
@@ -22,12 +21,12 @@ describe("getPaperNextAction", () => {
     expect(getPaperNextAction({ ...base, pdfPath: null }).kind).toBe("repair");
   });
 
-  // §4.B 도착 확인 — 제목 검색으로 붙은 서지는 사람이 한 번 봐야 한다. 목적지는 분류와 같은
-  // /inbox?paper=(여정 카드 한 편 모드)이고 kind도 "triage"를 공유한다(CTA는 링크 하나).
-  it("제목 검색 메타가 미확인이면 분류보다 먼저 서지 확인으로 보낸다", () => {
+  // §4.B 도착 확인 — 제목 검색으로 붙은 서지는 사람이 한 번 봐야 한다. 목적지는
+  // /inbox?paper=(여정 카드 한 편 모드)이고 kind는 "triage"다(CTA는 링크 하나).
+  it("제목 검색 메타가 미확인이면 읽기·회수보다 먼저 서지 확인으로 보낸다", () => {
     const action = getPaperNextAction({
       ...base, metaSource: "title_match", metaConfirmedAt: null,
-      triageConfirmedAt: null, readingProgress: 0.4, highlightCount: 2,
+      readingProgress: 0.4, highlightCount: 2,
     });
     expect(action.kind).toBe("triage");
     expect(action.label).toBe("서지 확인");
@@ -41,17 +40,16 @@ describe("getPaperNextAction", () => {
     expect(action.kind).toBe("explore");
   });
 
-  it("prioritizes triage before reading progress or review work", () => {
+  /** 2026-09-20 — 분류 단계가 폐지되며 "분류하기" 행동도 사라졌다. 태스크가 하나도 안 붙은
+   *  ready 논문도 읽기·회수로 흐른다(주 태스크는 자동 결정되고, 바꾸기는 논문 페이지 칩 옆이다). */
+  it("분류 단계는 없다 — 읽던 논문은 그대로 이어 읽기로 흐른다", () => {
     const action = getPaperNextAction({
       ...base,
-      triageConfirmedAt: null,
       readingProgress: 0.4,
       highlightCount: 2,
       hasNoteSummary: true,
     });
-    expect(action.kind).toBe("triage");
-    expect(action.href).toContain("/inbox?paper=paper-1");
-    expect(action.href).toContain("from=%2Flibrary");
+    expect(action.kind).toBe("continue");
   });
 
   it("resumes a partially read paper with the stored location", () => {
@@ -68,7 +66,7 @@ describe("getPaperNextAction", () => {
     expect(action.href).toContain("/review?paper=paper-1");
   });
 
-  it("하이라이트 없이 미처리 제안만 있으면 /inbox로 보낸다(분류 단계와 같은 목적지)", () => {
+  it("하이라이트 없이 미처리 제안만 있으면 /inbox로 보낸다", () => {
     const action = getPaperNextAction({ ...base, pendingSuggestionCount: 2 });
     expect(action.kind).toBe("triage");
     expect(action.href).toContain("/inbox?paper=paper-1");

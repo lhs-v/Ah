@@ -30,10 +30,9 @@ const base: Omit<PaperNextActionInput, "readingProgress"> = {
   paperId: "paper-1",
   paperStatus: "ready",
   pdfPath: "/papers/paper-1.pdf",
-  // 여정 단계 입력(스펙 §3.1) — 구 hasPendingClassification 폐지(T1). 기본은 "도착·분류가 끝난 논문".
+  // 여정 단계 입력(스펙 §3.1) — 분류 단계 폐지(2026-09-20). 기본은 "도착이 끝난 논문".
   metaSource: "arxiv_id",
   metaConfirmedAt: null,
-  triageConfirmedAt: new Date("2026-09-19T00:00:00Z"),
   highlightCount: 0,
   hasNoteSummary: false,
   pendingSuggestionCount: 0,
@@ -76,12 +75,12 @@ describe("PaperNextAction — CTA 요소", () => {
 // ── 인박스 여정 §6.2 — 헤더 자리 치환 ─────────────────────────────────
 const NEXT_ACTION_LABEL = "이 논문의 다음 행동"; // PaperNextAction <section aria-label>
 
-const classifyCard: JourneyCardData = {
-  stage: "classify",
-  paper: { id: "paper-1", title: "Attention Is All You Need" },
-  tasks: [],
-  candidate: null,
-  taskOptions: [],
+const metaCard: JourneyCardData = {
+  stage: "confirm_meta",
+  paper: {
+    id: "paper-1", title: "Attention Is All You Need", authors: ["A"], year: "2017",
+    venue: "NeurIPS", arxivId: "1706.03762", s2Id: "s2-1", guessedTitle: null,
+  },
 };
 const doneCard: JourneyCardData = {
   stage: "done",
@@ -103,8 +102,8 @@ const header = (journeyCard: JourneyCardData | null) => {
 };
 
 describe("PaperHeaderAction — 여정 단계에 따른 헤더 치환(§6.2)", () => {
-  it("여정 진행 중(classify)이면 배지 대신 접힌 여정 카드가 선다", () => {
-    const html = header(classifyCard);
+  it("여정 진행 중(confirm_meta)이면 배지 대신 접힌 여정 카드가 선다", () => {
+    const html = header(metaCard);
     expect(html).not.toContain(NEXT_ACTION_LABEL); // 배지는 자리를 내준다(둘이 겹치면 헤더가 두 번 말한다)
     expect(html).toContain("Attention Is All You Need"); // collapsed = 제목 줄 + 펼치기
   });

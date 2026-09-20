@@ -23,7 +23,7 @@ export type JourneyQueue = {
 
 /** 목록 정렬의 첫 키 — 단계 순서는 스펙 §3.1 고정 순서다(화면이 임의로 바꾸지 않는다). */
 const STAGE_RANK: Record<Exclude<JourneyStage, "done">, number> = {
-  repair: 0, confirm_meta: 1, classify: 2, suggest: 3,
+  repair: 0, confirm_meta: 1, suggest: 2,
 };
 
 export async function loadJourneyQueue(db: Db): Promise<JourneyQueue> {
@@ -31,7 +31,7 @@ export async function loadJourneyQueue(db: Db): Promise<JourneyQueue> {
     .select({
       id: papers.id, title: papers.title, status: papers.status, pdfPath: papers.pdfPath,
       metaSource: papers.metaSource, metaConfirmedAt: papers.metaConfirmedAt,
-      triageConfirmedAt: papers.triageConfirmedAt, createdAt: papers.createdAt,
+      createdAt: papers.createdAt,
       mapStatus: papers.mapStatus,
       // full_text는 **유무만** 가져온다(M-1) — 본문 전량을 목록 쿼리로 끌어오면 /inbox 한 번이
       // 수백 편 × 수십 KB다(select-targets의 countBacklog가 해시를 SQL에서 계산하는 것과 같은 규율).
@@ -59,7 +59,6 @@ export async function loadJourneyQueue(db: Db): Promise<JourneyQueue> {
       pdfPath: r.pdfPath,
       metaSource: r.metaSource,
       metaConfirmedAt: r.metaConfirmedAt,
-      triageConfirmedAt: r.triageConfirmedAt,
       pendingSuggestionCount: pendingOf.get(r.id) ?? 0,
     });
     if (stage === "done") {

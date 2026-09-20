@@ -2,8 +2,8 @@
  * 여정 카드 데이터 로더(스펙 §4) — 단계 계산 뒤 **그 단계 데이터만** 투영한다는 계약의 핀.
  * 단계 규칙 자체는 getJourneyStage(T1 tests/journey/stage.test.ts)가 지킨다 — 여기는 투영만 본다:
  *   ① 없는 논문 → null ② repair 4필드 ③ confirm_meta의 저자 앞 3명·guessedTitle(firstPage)
- *   ④ classify의 paper_tasks 칩·후보 행·taskOptions 전체 + **후보 행이 없으면 proposeForPaper(멱등)로 만든다**
- *   ⑤ suggest의 묶음 순서·similar(concept만)·siblingCount(타 논문)·looksLikePaperName·autoLinked 3표 ⑥ done.
+ *   ④ suggest의 묶음 순서·similar(concept만)·siblingCount(타 논문)·looksLikePaperName·autoLinked 3표 ⑤ done.
+ * (구 ④ classify 투영은 2026-09-20 결정으로 단계와 함께 폐지 — 로더는 더 이상 아무것도 쓰지 않는다.)
  */
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
@@ -73,69 +73,14 @@ describe("loadJourneyCardData — confirm_meta", () => {
   });
 });
 
-describe("loadJourneyCardData — classify", () => {
-  it("현재 태스크 칩·후보 행·태스크 선택지 전체를 싣는다", async () => {
-    const db = await createTestDb();
-    const [t1] = await db.insert(tasks).values({ cwcId: "c1", name: "Language Modelling", slug: "language-modelling", level: 0 }).returning();
-    const [t2] = await db.insert(tasks).values({ cwcId: "c2", name: "Attention", slug: "attention", level: 0 }).returning();
-    const [p] = await db.insert(papers).values({
-      title: "P", status: "ready", pdfPath: "/x.pdf", triageConfirmedAt: null,
-    }).returning();
-    await db.insert(paperTasks).values({ paperId: p.id, taskId: t1.id, isPrimary: true, source: "cwc" });
-    const [card] = await db.insert(classifyInbox).values({
-      kind: "unclassified_paper", status: "pending",
-      payload: { paperId: p.id, candidateTaskId: t2.id, signal: "paper_methods" },
-    }).returning();
-
-    const data = await loadJourneyCardData(db, p.id);
-    expect(data?.stage).toBe("classify");
-    if (data?.stage !== "classify") throw new Error("unreachable");
-    expect(data.tasks).toEqual([{ id: t1.id, name: "Language Modelling", slug: "language-modelling", isPrimary: true }]);
-    expect(data.candidate).toEqual({ inboxId: card.id, taskId: t2.id, taskName: "Attention", signal: "paper_methods" });
-    // taskOptions = 전체 태스크(datalist 검색용, 이름 오름차순 — 구 inbox-data 로직의 이전)
-    expect(data.taskOptions.map((t) => t.name)).toEqual(["Attention", "Language Modelling"]);
-  });
-
-  it("후보 행이 없으면 proposeForPaper로 만들어 싣는다(§4.C — 멱등이라 두 번 열어도 한 행)", async () => {
-    const db = await createTestDb();
-    const [p] = await db.insert(papers).values({ title: "P", status: "ready", pdfPath: "/x.pdf" }).returning();
-    const data = await loadJourneyCardData(db, p.id);
-    expect(data?.stage).toBe("classify");
-    if (data?.stage !== "classify") throw new Error("unreachable");
-    // 수집 중 예외로 unclassified_paper 행이 없던 논문도 카드가 후보를 갖는다 —
-    // 없으면 [확인]이 400을 받아 [건너뛰기]밖에 못 하는 막다른 카드가 된다.
-    expect(data.candidate).not.toBeNull();
-    expect(data.candidate?.signal).toBe("fields_of_study");   // paperMethods 0 → fieldsOfStudy 신호
-    expect(data.tasks).toEqual([]);
-    await loadJourneyCardData(db, p.id);
-    const rows = await db.select().from(classifyInbox).where(eq(classifyInbox.kind, "unclassified_paper"));
-    expect(rows.length).toBe(1);
-  });
-
-  it("이미 처리한(pending 아닌) 후보 행이 있으면 다시 만들지 않고 candidate는 null이다", async () => {
-    const db = await createTestDb();
-    const [p] = await db.insert(papers).values({ title: "P", status: "ready", pdfPath: "/x.pdf" }).returning();
-    await db.insert(classifyInbox).values({
-      kind: "unclassified_paper", status: "rejected",
-      payload: { paperId: p.id, candidateTaskId: null, signal: "fields_of_study" },
-    });
-    const data = await loadJourneyCardData(db, p.id);
-    expect(data?.stage).toBe("classify");
-    if (data?.stage !== "classify") throw new Error("unreachable");
-    expect(data.candidate).toBeNull();
-    // proposeForPaper의 중복 가드는 status를 보지 않는다 — 거절한 후보를 되살리지 않는다.
-    expect((await db.select().from(classifyInbox)).length).toBe(1);
-  });
-});
-
 describe("loadJourneyCardData — suggest", () => {
   it("묶음 셋(개념·벤치마크·태스크)·유사 후보·형제 수·논문명 경고·자동 연결됨을 싣는다", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({
-      title: "Titans: Learning to Memorize", status: "ready", pdfPath: "/x.pdf", triageConfirmedAt: new Date(),
+      title: "Titans: Learning to Memorize", status: "ready", pdfPath: "/x.pdf",
     }).returning();
     const [other] = await db.insert(papers).values({
-      title: "Other", status: "ready", pdfPath: "/y.pdf", triageConfirmedAt: new Date(),
+      title: "Other", status: "ready", pdfPath: "/y.pdf",
     }).returning();
     // 유사 후보의 재료(active 개념 어휘)
     await db.insert(methods).values({ name: "Test Time Training", slug: "test-time-training", status: "active", origin: "cwc" });
@@ -185,7 +130,7 @@ describe("loadJourneyCardData — done", () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({
       title: "Finished", status: "ready", pdfPath: "/x.pdf",
-      metaSource: "arxiv_id", triageConfirmedAt: new Date(),
+      metaSource: "arxiv_id",
     }).returning();
     expect(await loadJourneyCardData(db, p.id)).toEqual({ stage: "done", paper: { id: p.id, title: "Finished" } });
   });
