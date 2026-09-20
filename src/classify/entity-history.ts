@@ -11,13 +11,28 @@
  * 셋을 한 필터로 뭉치면 어느 한쪽이 반드시 틀리므로, 필터마다 테스트가 따로 못박혀 있다
  * (tests/classify/entity-history.test.ts).
  */
-import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { entityRevisions, paperNotes, papers, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
 import {
   loadEntitySections, type EntityKind, type EntitySectionEntry, type SectionKey,
 } from "./entity-description";
 import { ENTITY_KINDS, ENTITY_KIND_TABLES } from "./entity-kind-tables";
+
+/**
+ * 같은 회차(트랜잭션 시각 동률)의 **2차 정렬 키** — 절 어휘 순서(`SECTION_KEYS` = 화면 순서)다.
+ *
+ * 2026-09-20까지는 `asc(section_key)`(사전순)였다. 절이 definition·usage 둘일 때는 사전순이 어휘
+ * 순서와 우연히 같아 문제가 없었지만, 4절 위키(개념 층 T8)에서는 갈린다 —
+ * 사전순은 definition·history·related·usage, 어휘 순서는 definition·history·usage·related다.
+ * 그러면 한 회차의 이력 네 줄이 화면의 절 순서와 다른 차례로 쌓여, 접이식 이력을 위에서 아래로
+ * 읽는 사람이 페이지의 절 배치와 대조할 수 없다(피드에서는 limit 경계가 회차를 가르는 자리까지
+ * 어휘와 무관해진다). 인덱스를 CASE로 펴는 것은 이 컬럼이 text(enum 유니언)라 DB가 어휘 순서를
+ * 모르기 때문이고, 숫자는 우리 상수 배열에서 파생하므로 절이 늘면 이 식도 자동으로 따라온다.
+ */
+const SECTION_KEY_ORDER = sql`case ${entityRevisions.sectionKey} ${sql.raw(
+  SECTION_KEYS.map((k, i) => `when '${k}' then ${i}`).join(" "),
+)} else ${sql.raw(String(SECTION_KEYS.length))} end`;
 
 export type SectionProvenance = {
   action: "create" | "update" | "user_edit" | "revert";
@@ -110,7 +125,7 @@ export async function loadEntityHistory(
   // 세 읽기는 서로 독립이라 병렬. revisions는 (entityKind, entityId, createdAt) 인덱스가 받는 조회다.
   const [rows, sectionEntry, links] = await Promise.all([
     // 2차 키 sectionKey가 필수다: 인입이 엔티티 단위 한 트랜잭션에서 절마다 insert하고
-    // defaultNow()는 트랜잭션 시각이라, 같은 회차의 definition·usage 행은 **생산 DB에서도**
+    // defaultNow()는 트랜잭션 시각이라, 같은 회차의 절 행들(4절 위키에서는 넷)은 **생산 DB에서도**
     // createdAt이 정확히 같다(ingest-enrich.ts:76). job-runs가 2차 키 없이 시드만 고친 것과 출처가
     // 다르다 — 그쪽 동률은 PGlite 밀리초 해상도발 테스트 결함이고, 여기는 트랜잭션 의미론이라 매
     // 회차 생기는 사실이다. 엔티티 간 동률은 트랜잭션이 달라 사실상 없으니 sectionKey면 족하다.
@@ -123,7 +138,7 @@ export async function loadEntityHistory(
     // 슬림 쿼리로 분리하고, history는 페이지네이션으로 최근 N행만 끌어온다.
     db.select().from(entityRevisions)
       .where(and(eq(entityRevisions.entityKind, kind), eq(entityRevisions.entityId, id)))
-      .orderBy(desc(entityRevisions.createdAt), asc(entityRevisions.sectionKey)),
+      .orderBy(desc(entityRevisions.createdAt), SECTION_KEY_ORDER),
     sections ?? loadEntitySections(db, kind, [id]).then((m) => m.get(id)),
     linkedPapers(db, kind, id),
   ]);
@@ -173,11 +188,11 @@ export async function loadEntityHistory(
 /** `/status` 내부 피드 — kind 무관 최신 N건(no_change 제외), 엔티티 이름·slug·논문 제목 포함. */
 export async function recentEntityRevisions(db: Db, limit: number): Promise<FeedRow[]> {
   // no_change 제외는 limit **앞**(SQL)에서 — 뒤에서 거르면 no_change가 피드 자리를 먹어 N-1건이 된다.
-  // 2차 키는 loadEntityHistory와 같은 이유(같은 회차 두 절 행의 트랜잭션 동률) — 여기서는 limit
+  // 2차 키는 loadEntityHistory와 같은 이유(같은 회차 절 행들의 트랜잭션 동률) — 여기서는 limit
   // 경계가 같은 회차 쌍을 임의로 가르는 것까지 막는다(잘리면 definition이 남는다).
   const rows = await db.select().from(entityRevisions)
     .where(ne(entityRevisions.action, "no_change"))
-    .orderBy(desc(entityRevisions.createdAt), asc(entityRevisions.sectionKey))
+    .orderBy(desc(entityRevisions.createdAt), SECTION_KEY_ORDER)
     .limit(limit);
 
   const idsOf = (kind: EntityKind) =>
@@ -223,12 +238,12 @@ export type LatestLlmReview = { createdAt: Date; action: string; reason: string 
  * 엔티티 단위 최신 **actor='llm'** 행 1건 — no_change **포함**. 소비처는 저자 페이지 프로필 갱신 상태기의
  * done 단계(저자 스펙 §7 — "변화 없음 · <시각>" 또는 reason의 changes 강조; T7)다. 위 두 필터와 또 다른
  * **넷째 필터**라 이 파일에 산다(머리주석 — 이력·출처는 no_change 제외, 기준선은 절별 llm 최신, 이것은
- * 엔티티 단위 llm 최신). 절 구분이 없는 이유: 갱신 회차는 두 절을 한 트랜잭션에 쓰므로 "마지막 갱신"은
+ * 엔티티 단위 llm 최신). 절 구분이 없는 이유: 갱신 회차는 그 kind가 묻는 절 전량을 한 트랜잭션에 쓰므로 "마지막 갱신"은
  * 절이 아니라 회차의 속성이다.
  *
- * 동률 규칙: 같은 회차의 definition·usage 행은 createdAt이 트랜잭션 시각으로 **정확히 같다**
- * (loadEntityHistory 주석) — 그때 **실제 변경 행 우선**(no_change를 뒤로) → sectionKey asc. definition이
- * no_change고 usage가 update인 회차를 "변화 없음"으로 읽지 않기 위한 순서다(sectionKey asc만으로는
+ * 동률 규칙: 같은 회차의 절 행들은 createdAt이 트랜잭션 시각으로 **정확히 같다**
+ * (loadEntityHistory 주석) — 그때 **실제 변경 행 우선**(no_change를 뒤로) → 절 어휘 순서(SECTION_KEY_ORDER). definition이
+ * no_change고 usage가 update인 회차를 "변화 없음"으로 읽지 않기 위한 순서다(절 어휘 순서만으로는
  * definition의 no_change가 이긴다).
  */
 export async function latestLlmReview(db: Db, kind: EntityKind, id: string): Promise<LatestLlmReview | null> {
@@ -243,7 +258,7 @@ export async function latestLlmReview(db: Db, kind: EntityKind, id: string): Pro
     .orderBy(
       desc(entityRevisions.createdAt),
       sql`case when ${entityRevisions.action} = 'no_change' then 1 else 0 end`,
-      asc(entityRevisions.sectionKey),
+      SECTION_KEY_ORDER,
     )
     .limit(1);
   return row ?? null;

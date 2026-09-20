@@ -350,9 +350,9 @@ export function parseEnrichOutput(raw: string, kind: EntityKind): EnrichOutput {
   // 알 수 없는 키는 읽지 않는 것으로 자연히 무시된다(키를 열거해 꺼내므로).
   return {
     definition: toEnrichSection(j.definition),
-    // history·related는 프롬프트가 아직 묻지 않는다(ENRICH_SECTION_KEYS — T8에서 넓어진다). 미리 읽어
-    // 두는 것이 맞는 이유: 파서가 관용적이면(요구 안 한 키는 무시, 요구한 키는 읽는다) T8은 키 표만
-    // 넓히면 되고, 인입이 넘기는 절은 어차피 PROMPT_SECTION_KEYS로 잘린다(ingest-enrich.ts).
+    // 절 어휘 **전량**을 kind와 무관하게 읽는다 — 이 관용이 T8에서 키 표 한 줄(ENRICH_SECTION_KEYS =
+    // SECTION_KEYS)만으로 4절 보강을 가능하게 한 이유이고, 앞으로 절이 더 늘어도 같다. 좁히는 일은
+    // 인입의 몫이다: 넘기는 절은 PROMPT_SECTION_KEYS로 잘린다(ingest-enrich.ts — 저자·기관은 2절).
     history: toEnrichSection(j.history),
     usage: toEnrichSection(j.usage),
     related: toEnrichSection(j.related),

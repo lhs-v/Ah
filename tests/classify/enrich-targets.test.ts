@@ -354,7 +354,7 @@ describe("selectEnrichTargets — 기준선은 actor='llm'만", () => {
 });
 
 describe("selectEnrichTargets — 전 절 잠금 제외", () => {
-  it("두 절이 모두 잠긴 개념은 후보가 아니다(무한 재선정 방지)", async () => {
+  it("전 절이 잠긴 개념은 후보가 아니다(무한 재선정 방지)", async () => {
     const db = await createTestDb();
     const m = await seedMethod(db, "m-1", 1); // 이력 없음 = 새 논문 있음
     for (const k of ENRICH_SECTION_KEYS) await seedSection(db, "method", m.id, k, true);

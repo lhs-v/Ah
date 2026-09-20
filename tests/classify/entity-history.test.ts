@@ -12,7 +12,7 @@ import { describe, it, expect } from "vitest";
 import { createTestDb, seedMinimalNote as seedNote, type TestDb } from "../helpers/db";
 import {
   papers, methods, tasks, benchmarks, paperMethods, paperTasks, paperBenchmarks,
-  entitySections, entityRevisions,
+  entitySections, entityRevisions, SECTION_KEYS,
 } from "@/db/schema";
 import { loadEntityHistory, recentEntityRevisions, latestLlmReview } from "@/classify/entity-history";
 import type { EntityKind, SectionKey } from "@/classify/entity-description";
@@ -336,6 +336,22 @@ describe("loadEntityHistory — history(접이식 이력)", () => {
 
     const v = await loadEntityHistory(db, "method", m.id);
     expect(v.history.map((h) => h.sectionKey)).toEqual(["definition", "usage"]);
+  });
+
+  // 🔴 절이 넷이 된 뒤(개념 층 T8)의 같은 계약. 2차 키가 사전순(asc(section_key))이면 여기서
+  // definition·history·related·usage가 나와 **화면의 절 순서와 갈린다** — 접이식 이력을 위에서
+  // 아래로 읽는 사람이 페이지의 절 배치와 대조할 수 없다. 기대 배열을 리터럴이 아니라 SECTION_KEYS로
+  // 두는 이유는 같은 규율이다: 절 어휘가 또 늘면 이 기대도 저절로 따라온다.
+  it("🔴 한 회차의 4절 이력은 절 어휘 순서다(definition·history·usage·related — 사전순이 아니다)", async () => {
+    const db = await createTestDb();
+    const m = await seedMethod(db);
+    // 사전순과 어휘 순서가 **갈리는 방향**으로 심는다(related를 usage보다 먼저).
+    for (const k of ["related", "usage", "history", "definition"] as const)
+      await rev(db, "method", m.id, { key: k, action: "create", at: at(1) });
+
+    const v = await loadEntityHistory(db, "method", m.id);
+    expect(v.history.map((h) => h.sectionKey)).toEqual([...SECTION_KEYS]);
+    expect(v.history.map((h) => h.sectionKey)).toEqual(["definition", "history", "usage", "related"]);
   });
 });
 
