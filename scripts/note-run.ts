@@ -522,7 +522,7 @@ async function drainCurate(db: Db): Promise<void> {
       });
       log(summary.called
         ? `큐레이션 완료 — 후보 ${summary.candidates}·호출 ${summary.calls}·병합 ${summary.merged}·개명 ${summary.renamed}`
-          + `·제안 ${summary.proposed}·보류 ${summary.skipped}`
+          + `·제안 ${summary.proposed}·건너뜀 ${summary.skipped}`
         : "큐레이션 — 후보 0건(호출 없음)");
       // 공급자 칸도 함께 싣는다(노트 회차와 같은 규율 — 어느 공급자가 이 회차를 돌렸나).
       return { ...summary, ...llmCounters };
