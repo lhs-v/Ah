@@ -601,7 +601,11 @@ async function runDaemon(url: string): Promise<void> {
 
     log(`데몬 시작 — 잠금 ${NOTE_RUNNER_LOCK_KEY}·채널 ${NOTE_RUNNER_CHANNEL}`
       + `·안전망 ${NOTE_RUNNER_SAFETY_POLL_MS}ms·배치 틱 ${BATCH_TICK_MS / 60_000}분`);
-    await pump(db); // 4. 백로그 훑기(paused면 planNextWork가 곧장 wait를 준다)
+    // 4. 백로그 훑기(paused면 planNextWork가 곧장 wait를 준다). 기동 직후 배치 틱도 한 번 넣는다 —
+    //    서버가 꺼져 있던 동안 밀린 enrich·verify를 다음 정시(최대 60분 뒤)까지 기다리지 않게(사용자 09-20:
+    //    "돌리는 시간으로 하면 서버가 꺼져 있을 때 밀린다"). 창 밖이면 planNextWork가 wait를 준다.
+    signal = mergeSignal(signal, "tick");
+    await pump(db);
 
     // 5. 깨우기. 백로그 훑는 동안 온 NOTIFY는 여기 도착 전이라 놓칠 수 있지만, 그것이 30초 안전망이
     //    존재하는 이유다(유실 복구가 설계에 들어 있으므로 순서를 스펙 §7.3 그대로 둔다).
