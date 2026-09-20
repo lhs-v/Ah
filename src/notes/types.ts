@@ -226,8 +226,16 @@ export type BenchmarkLinkKind = EnrichBenchmarkLink["kind"];
  * links의 null과 []는 다르다: null = 무응답·비배열(판정 없음), [] = 탐색했는데 못 찾음(판정 있음).
  * 다만 인입은 둘 다 저장하지 않으므로(ingest-enrich.ts — []를 저장하면 "비어 있을 때만" 가드가 영구히
  * 닫힌다) 그 구분은 지금 집계·로그 재료일 뿐이다.
+ *
+ * 전수 Record가 아니라 **Partial**인 것이 절 4개(개념 층 T8)의 계약이다 — 이 파서는 절 어휘 전량을
+ * 관용적으로 읽지만, 그 키 집합이 "이 kind에게 실제로 물은 절"이라는 보장은 **아니다**. 묻는 절을
+ * 정하는 표는 서버 전용 모듈에 산다(classify/entity-kind-tables.ts `PROMPT_SECTION_KEYS`) — 이 파일은
+ * 클라 번들에 실려 그 표를 값으로 들 수 없으므로(위 문단), 좁히는 일은 인입이 한다
+ * (ingest-enrich.ts가 그 표로 슬라이스해 `SectionProposals`를 만든다 — 키 부재 = 무접촉).
+ * Partial은 그 사실의 타입 판이다: 새 소비처가 `out.related`를 곧바로 읽고 `null`(판정 없음)을
+ * 사실로 취급하는 대신 표를 거치게 만든다.
  */
-export type EnrichOutput = Record<SectionKey, EnrichSectionOutput> & {
+export type EnrichOutput = Partial<Record<SectionKey, EnrichSectionOutput>> & {
   links: EnrichBenchmarkLink[] | null;
   hfId: string | null;
 };

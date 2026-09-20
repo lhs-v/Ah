@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { parseEnrichOutput, parseLinks, parseBenchmarkLinks } from "@/notes/types";
+import { SECTION_KEYS } from "@/db/schema";
 
 // parseEnrichOutput — Pass D 출력(절별 {text,reason} 또는 "no_change") 읽기.
 //
@@ -49,6 +50,22 @@ describe("parseEnrichOutput", () => {
       text: "본문",
       reason: "이유",
     });
+  });
+
+  it("파서는 kind와 무관하게 절 어휘 전량을 읽는다 — 좁히는 일은 인입의 몫이다(키 집합의 '천장')", () => {
+    // 이 파일(notes/types.ts)은 클라 번들에 실려 kind 표(entity-kind-tables.ts — drizzle 테이블 실물을
+    // 든 서버 모듈)를 값으로 import할 수 없다. 그래서 관용 파서 + 인입의 부분집합 슬라이스라는 조합이
+    // 계약이고(T1), EnrichOutput의 Partial은 "물어본 절의 집합"을 **보장하지 않는다**는 표시다.
+    // 파서를 kind별로 좁히려는 변경은 여기서 멈춘다 — 좁히려면 이 파일이 서버 전용이 되어야 한다.
+    const raw = JSON.stringify({
+      definition: "no_change", history: { text: "2022년 제안", reason: "첫 보강" },
+      usage: "no_change", related: "no_change",
+    });
+    for (const kind of ["method", "author"] as const) {
+      const out = parseEnrichOutput(raw, kind);
+      expect(Object.keys(out).filter((k) => k !== "links" && k !== "hfId").sort()).toEqual([...SECTION_KEYS].sort());
+      expect(out.history).toEqual({ text: "2022년 제안", reason: "첫 보강" });
+    }
   });
 });
 
