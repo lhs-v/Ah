@@ -273,8 +273,9 @@ export const ENRICH_NOUN: Record<EntityKind, string> = {
 /** 절이 답해야 하는 질문. 화면 라벨이 아니라 **프롬프트용 문구**라 여기 산다(설계 §4 층 우선순위). */
 const ENRICH_SECTION_LABEL: Record<SectionKey, string> = {
   definition: "무엇인가(화면에서 CWC 원문을 대체하는 자리)",
-  // history·related는 T8이 프롬프트에 **실제로 싣는다**(지금은 ENRICH_SECTION_KEYS가 2절이라 미사용 —
-  // Record 전수성이 요구하는 답이고, 문구는 개념 층 §4의 절 규율 그대로다).
+  // history·related는 T8부터 프롬프트에 **실제로 실린다**(ENRICH_SECTION_KEYS = SECTION_KEYS). 두 절의
+  // 문구가 각각 규칙 문장과 짝이다 — history의 "출처를 문장에 표기한다"는 ENRICH_HISTORY_RULE,
+  // related의 "서재에 있는 개념의 slug만"은 ENRICH_RELATED_RULE + 관련 개념 후보 블록.
   history: "처음 논문에서 최근까지 어떻게 바뀌어 왔는가(서재 밖 맥락을 써도 되지만 출처를 문장에 표기한다)",
   usage: "내 서재에서 어떻게 쓰이는가(CWC에 대응 원천이 없는 자리)",
   related: "가까운 개념과 무엇이 다른가(서재에 있는 개념의 slug만 링크한다)",
@@ -287,7 +288,11 @@ const ENRICH_BENCHMARK_SECTION_LABEL: Record<SectionKey, string> = {
   definition: "무엇을 어떻게 측정하는가(대상 과업·지표·구성 — 화면의 설명 자리)",
   history: "언제 어떻게 만들어졌고 어떤 판본·변형이 있는가(서재 밖 맥락을 써도 되지만 출처를 문장에 표기한다)",
   usage: "내 서재에서 어느 논문이 어떤 용도·성적으로 썼는가(CWC에 대응 원천이 없는 자리)",
-  related: "가까운 벤치마크와 무엇이 다른가(서재에 있는 벤치마크·개념의 slug만 링크한다)",
+  // 절 4개(개념 층 T8 · 수정 라운드 1 M1): related의 어휘는 kind와 무관하게 **개념**이다 —
+  // 프롬프트가 싣는 후보 목록(collectRelatedConcepts)이 methods만 모으므로, 라벨이 "가까운 벤치마크"를
+  // 물으면 프롬프트가 자기 재료와 모순된다(LLM은 목록에 없는 벤치마크 slug를 지어낼 수밖에 없다).
+  // 스펙 §4의 related 계약("관련 개념과 차이 · 서재 개념 slug만")을 라벨이 그대로 말하게 좁혔다.
+  related: "가까운 개념과 무엇이 다른가(서재 개념 slug만 — 후보 목록 밖은 쓰지 않는다)",
 };
 
 /** 저자 변형(저자 사이클 §6)의 절 질문 — V 저자 검증기 프롬프트(verify/author/prompt.ts)가 쓴다. Pass D는
@@ -387,8 +392,9 @@ const UNTITLED_PAPER = "(제목 없음)";
  * 절 4개(개념 층 T8 · 스펙 §4): 묻는 절은 `PROMPT_SECTION_KEYS[kind]`가 정한다 — 절 보강 세 kind는
  * definition·history·usage·related 넷이고, history는 "근거는 셋뿐"의 **유일한 예외**(출처 표기 강제),
  * related는 후보 목록 밖 slug를 금지한다(목록은 호출자가 넘기는 `related` — classify/enrich-neighbors.ts).
- * 두 규칙과 후보 블록은 그 절을 **묻는 회차에만** 실린다(askKeys 파생) — 저자·기관 검증기는 이 함수를
- * 쓰지 않지만, 앞으로 2절만 묻는 주기 kind가 생겨도 규칙이 새지 않는다.
+ * 두 규칙과 후보 블록은 그 절을 **이번 회차에 실제로 묻는 경우에만** 실린다(`openKeys` 파생 — 묻지 않는
+ * kind에서도, 사용자가 그 절을 잠근 회차에서도 빠진다) — 저자·기관 검증기는 이 함수를 쓰지 않지만,
+ * 앞으로 2절만 묻는 주기 kind가 생겨도 규칙이 새지 않는다.
  */
 export function buildEnrichPrompt(input: {
   target: {
@@ -445,9 +451,11 @@ export function buildEnrichPrompt(input: {
           })
           .join("\n\n");
 
-  // 후보 블록은 related 절을 **묻는 kind에서만** 실린다 — 묻지 않는 절의 재료를 싣는 것은 토큰
-  // 낭비이자 "이것도 답하라"는 잘못된 신호다(잠긴 절을 출력 형식에서 빼는 것과 같은 규율).
-  const wantsRelated = askKeys.includes("related");
+  // 후보 블록은 related 절을 **이번 회차에 실제로 묻는 경우에만** 실린다 — 파생을 askKeys가 아니라
+  // `openKeys`로 두는 것이 그 뜻이다(수정 라운드 1 m). 묻지 않는 절의 재료를 싣는 것은 토큰 낭비이자
+  // "이것도 답하라"는 잘못된 신호이고, 잠긴 절에서는 더 나쁘다: 출력 형식에서 뺀 절의 규칙·후보
+  // 목록만 남아 "고쳐도 된다"는 신호를 되돌려 준다(잠긴 절을 출력에서 빼는 규율의 나머지 반쪽).
+  const wantsRelated = openKeys.includes("related");
   const relatedBlock =
     related.length === 0
       ? "(없음 — 같은 논문을 공유하는 개념이 없다. related 절은 no_change가 맞는 답이다.)"
@@ -481,7 +489,7 @@ export function buildEnrichPrompt(input: {
     ENRICH_NO_CHANGE_RULE,
     ENRICH_GROUNDING_RULE,
     ENRICH_EXCERPT_RULE,
-    ...(askKeys.includes("history") ? [ENRICH_HISTORY_RULE] : []),
+    ...(openKeys.includes("history") ? [ENRICH_HISTORY_RULE] : []),
     ...(wantsRelated ? [ENRICH_RELATED_RULE] : []),
     ...(isBenchmark ? [ENRICH_BENCHMARK_LINKS_RULE] : []),
     [

@@ -351,6 +351,28 @@ describe("buildEnrichPrompt", () => {
       expect(p).toContain("정상적이고 흔한 답이다");
       expect(p).toContain("길이를 채우려 하지 마라");
     });
+
+    // 🔴 수정 라운드 1 m — 규칙·후보 블록의 게이트는 askKeys가 아니라 **openKeys**다. 잠근 절의
+    // 규칙과 재료만 남으면, 출력 형식에서 뺀 절을 두고 "이것도 답하라"는 신호를 되돌려 준다
+    // (잠긴 절을 출력에서 빼는 규율의 나머지 반쪽).
+    it("🔴 잠긴 절의 규칙·후보 블록은 아예 빠진다 — 출력에서 뺀 절을 규칙으로 되부르지 않는다", () => {
+      const locked = {
+        history: row("내가 쓴 역사", new Date("2026-08-01")),
+        related: row("내가 쓴 관련 개념", new Date("2026-08-01")),
+      };
+      const p = buildEnrichPrompt({
+        target: target({ sections: locked }),
+        excerpts: [],
+        related: [{ slug: "paged-attention", name: "PagedAttention", sharedPapers: 3 }],
+      });
+      expect(p).not.toContain("history 절만은");
+      expect(p).not.toContain("# 관련 개념 후보");
+      expect(p).not.toContain("paged-attention");
+      // 열린 두 절의 규칙·문구는 그대로다.
+      expect(p).toContain("근거는 셋뿐이다");
+      expect(formatLine(p)).toContain('"definition"');
+      expect(formatLine(p)).toContain('"usage"');
+    });
   });
 
   // 벤치마크 변형(벤치마크 엔티티 Task 5). kind가 benchmark면 명사·절 질문이 바뀌고 links·hfId 수집
@@ -371,6 +393,19 @@ describe("buildEnrichPrompt", () => {
       const p = buildEnrichPrompt({ target: bench(), excerpts: [] });
       expect(p).toContain("무엇을 어떻게 측정하는가");
       expect(p).toContain("어느 논문이 어떤 용도·성적으로");
+    });
+
+    // 🔴 수정 라운드 1 M1 — related만은 kind 변형을 따라가지 않는다. 후보 목록(collectRelatedConcepts)이
+    // methods만 모으므로 라벨이 "가까운 벤치마크"를 물으면 프롬프트가 자기 재료와 모순되고, LLM은
+    // 목록에 없는 벤치마크 slug를 지어낼 수밖에 없다(스펙 §4 related = "관련 개념과 차이").
+    it("🔴 related 절만은 벤치마크에서도 **개념**을 묻는다 — 후보 목록과 어휘가 같아야 한다", () => {
+      const p = buildEnrichPrompt({ target: bench(), excerpts: [] });
+      expect(p).toContain(`## related — ${ENRICH_SECTION_LABELS.benchmark.related}`);
+      expect(ENRICH_SECTION_LABELS.benchmark.related).toContain("가까운 개념과 무엇이 다른가");
+      expect(ENRICH_SECTION_LABELS.benchmark.related).toContain("서재 개념 slug만");
+      expect(ENRICH_SECTION_LABELS.benchmark.related).not.toContain("가까운 벤치마크");
+      // 그래도 두 표는 별개 객체다 — 개념 쪽 문구를 고쳐도 벤치마크가 따라가지 않는다(층 분리).
+      expect(ENRICH_SECTION_LABELS.benchmark).not.toBe(ENRICH_SECTION_LABELS.method);
     });
 
     it("웹 검색 links 지시 — SSOT kind 전부·reason 필수·추측 URL 금지·빈 배열 허용·hfId 예시", () => {
