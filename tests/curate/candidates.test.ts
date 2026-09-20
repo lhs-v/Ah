@@ -191,3 +191,47 @@ describe("collectCandidates — 임베딩 이웃 쌍", () => {
     expect(c.fresh.map((f) => f.slug)).toEqual(["no-vec"]);
   });
 });
+
+describe("collectCandidates — 합산 상한", () => {
+  it("쌍이 상한을 넘으면 쌍만 30개(유사도 상위) — fresh·single은 0", async () => {
+    const db = await createTestDb();
+    // 같은 벡터 9개 → C(9,2)=36쌍이 전부 sim 1
+    for (let i = 1; i <= 9; i++) {
+      const id = await seedConcept(db, { slug: `dup-${i}`, createdAt: NEW, links: 1 });
+      await db.insert(methodEmbeddings).values({ methodId: id, model: "test-embed", vector: [1, 0, 0], textHash: `h-${i}`, updatedAt: OLD });
+    }
+
+    const c = await collectCandidates(db, SINCE);
+    expect(c.pairs).toHaveLength(CURATE_BATCH_MAX);
+    expect(c.fresh).toHaveLength(0);
+    expect(c.single).toHaveLength(0);
+  });
+
+  it("쌍 → fresh → single 순으로 30칸을 채운다", async () => {
+    const db = await createTestDb();
+    // 쌍 1개(둘 다 링크 2편·옛날 생성이라 fresh·single 아님)
+    for (const slug of ["pair-a", "pair-b"]) {
+      const id = await seedConcept(db, { slug, createdAt: OLD, links: 2 });
+      await db.insert(methodEmbeddings).values({ methodId: id, model: "test-embed", vector: [1, 0, 0], textHash: `h-${slug}`, updatedAt: OLD });
+    }
+    // fresh 20개(링크 0편 — single 아님)
+    for (let i = 1; i <= 20; i++) await seedConcept(db, { slug: `fresh-${String(i).padStart(2, "0")}`, createdAt: NEW, links: 0 });
+    // single 15개(옛날 생성·링크 1편)
+    for (let i = 1; i <= 15; i++) await seedConcept(db, { slug: `single-${String(i).padStart(2, "0")}`, createdAt: OLD, links: 1 });
+
+    const c = await collectCandidates(db, SINCE);
+    expect(c.pairs).toHaveLength(1);
+    expect(c.fresh).toHaveLength(20);
+    expect(c.single).toHaveLength(CURATE_BATCH_MAX - 1 - 20); // 9
+    expect(c.pairs.length + c.fresh.length + c.single.length).toBe(CURATE_BATCH_MAX);
+    // 잘린 single은 slug 오름차순 앞쪽부터 남는다(결정적)
+    expect(c.single.map((s) => s.slug)).toEqual(
+      ["01", "02", "03", "04", "05", "06", "07", "08", "09"].map((n) => `single-${n}`),
+    );
+  });
+
+  it("개념이 없으면 세 목록 모두 빈 배열(호출자가 호출 0으로 판단할 재료)", async () => {
+    const db = await createTestDb();
+    expect(await collectCandidates(db, null)).toEqual({ fresh: [], single: [], pairs: [] });
+  });
+});
