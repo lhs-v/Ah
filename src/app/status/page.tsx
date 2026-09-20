@@ -100,7 +100,7 @@ export default async function StatusPage() {
   const queueItems: { label: string; n: number; href: string | null; hint?: string }[] = [
     // W2-1(?from=): 덱으로 들어가면 백링크가 상태로 복귀하도록 from 부착.
     { label: "인용 확인", n: queue.citations, href: withFrom("/reconcile", "/status") },
-    { label: "인박스 여정", n: queue.classify, href: withFrom("/inbox", "/status"), hint: "도착 → 메타 확인 → 분류 → 정리가 아직 안 끝난 논문 수(카드 수가 아니다)" },
+    { label: "인박스 여정", n: queue.classify, href: withFrom("/inbox", "/status"), hint: "복구 → 메타 확인 → 정리가 아직 안 끝난 논문 수(카드 수가 아니다)" },
     { label: "LLM 판정 대기", n: queue.needsLlm, href: null, hint: "아래 '수동 실행 → LLM 판정'으로 소진" },
     { label: "형식 미인식", n: queue.unrecognizedStyle, href: null, hint: "본문에서 인용 형식을 못 읽은 논문 수(멘션 감지기 사각지대)" },
     { label: "출처 확정", n: queue.venueCandidates, href: withFrom("/venues/confirm", "/status"), hint: "게재처 문자열은 있으나 정본 미연결 — 카드로 하나씩 확정(제안 원클릭·지도 즉시 반영)" },
@@ -112,8 +112,8 @@ export default async function StatusPage() {
     { label: "노트 생성 대기", n: queue.notesPendingA, href: null, hint: "본문 → 노트(정리 노트). 아래 '노트 배치 정책'에서 편수·시간 창 조정 또는 '지금 실행'" },
     // 연결 제안 큐를 정리 노트와 별도 카드로 세우는 이유: SUGGEST_PROMPT_VERSION을 올리면 노트가 있는 논문 전량이 B 큐로
     // 돌아오는데, A만 세던 동안엔 그 백로그가 화면에 안 잡힌 채 소진됐다. 한 숫자로 합치면 "본문 → 노트"와
-    // "노트 → 분류 제안"이 뭉개져 어느 쪽이 밀렸는지 못 읽는다(비용·소진 수단이 다르다).
-    { label: "노트 분류 제안 대기", n: queue.notesPendingB, href: null, hint: "노트 → 분류 제안(연결 제안) — 저장된 노트를 현행 연결 제안 단계가 아직 처리하지 않은 편수(프롬프트 개정 시 전량 재큐잉). 예약 실행과 '지금 실행'도 이 큐를 비운다: 회당 편수를 정리 노트가 먼저 쓰고 남은 만큼 연결 제안이 가져간다(정리 노트가 밀려 있으면 연결 제안은 그만큼 늦게 준다). 연결 제안만 몰아서 비우려면 npm run notes:run -- --stage suggest" },
+    // "노트 → 연결 제안"이 뭉개져 어느 쪽이 밀렸는지 못 읽는다(비용·소진 수단이 다르다).
+    { label: "노트 연결 제안 대기", n: queue.notesPendingB, href: null, hint: "노트 → 연결 제안 — 저장된 노트를 현행 연결 제안 단계가 아직 처리하지 않은 편수(프롬프트 개정 시 전량 재큐잉). 예약 실행과 '지금 실행'도 이 큐를 비운다: 회당 편수를 정리 노트가 먼저 쓰고 남은 만큼 연결 제안이 가져간다(정리 노트가 밀려 있으면 연결 제안은 그만큼 늦게 준다). 연결 제안만 몰아서 비우려면 npm run notes:run -- --stage suggest" },
     // 절 보강 큐. 단위가 **논문이 아니라 개념·분야**라 정리 노트·연결 제안과 한 숫자로 합칠 수 없고, 예산도 별개다.
     // 이 숫자는 정책의 "회당 개념 수"가 0(기본=끔)이어도 그대로 보인다 — 백로그가 안 보이면 켤
     // 판단의 근거가 없다. 그래서 힌트가 켜는 방법을 직접 알려준다.
@@ -162,7 +162,7 @@ export default async function StatusPage() {
           {queueItems.map((q) => {
             const cardStyle: React.CSSProperties = { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.6rem 0.8rem", display: "block" };
             const num = <div style={{ fontSize: 22, fontWeight: 600, color: q.n > 0 ? "var(--text)" : "var(--muted)" }}>{q.n}</div>;
-            // 딥링크는 그 화면에서 처리 가능한 것만(인용 확인·분류) — 링크 색·화살표·커서로 구분.
+            // 딥링크는 그 화면에서 처리 가능한 것만(인용 확인·여정) — 링크 색·화살표·커서로 구분.
             if (q.href) {
               return (
                 <Link key={q.label} href={q.href} style={{ ...cardStyle, textDecoration: "none", cursor: "pointer" }}>

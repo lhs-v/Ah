@@ -15,6 +15,7 @@ import { loadRelations } from "@/citations/relations-view";
 import { loadPaperHubData } from "./paper-hub-data";
 import { EntityLaneChips } from "./entity-lane-chips";
 import PrimaryTaskControl from "./primary-task-control";
+import WhyNoteEdit from "./why-note-edit";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { withFrom } from "@/app/nav-back";
 import PaperSuggestionsTab from "./paper-suggestions-tab";
@@ -281,6 +282,9 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                         {/* §9 수동 확정 — 정본 없는 논문만 연결 액션 노출(user 소스) */}
                         {!paper.venueId && <VenueConnect paperId={id} options={venueOptions} />}
                       </div>
+                      {/* "왜 보는가" 한 줄(브리프 §5) — 업로드 독의 묶음 한 칸이 첫 입력이고
+                          여기서 고친다. 비어 있으면 링크형 한 줄만(평시 침묵). */}
+                      <WhyNoteEdit paperId={id} initial={paper.whyNote} />
                     </div>
                     {paper.thumbnailUrl && (
                       <HubThumbnail url={paper.thumbnailUrl} alt={paper.title ?? "썸네일"} />

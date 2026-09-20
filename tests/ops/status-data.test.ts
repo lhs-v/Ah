@@ -140,8 +140,8 @@ describe("loadStatusData 대기열 카운트", () => {
   });
 
   // SUGGEST_PROMPT_VERSION을 올리면 노트 있는 논문 전량이 B 큐로 돌아온다. 그 백로그가 /status에 안 보이면
-  // 103편이 화면 밖에서 소진된다 — A 큐(본문→노트)와 B 큐(노트→분류 제안)는 성격이 달라 합치지 않는다.
-  it("노트 분류 제안 대기(selectSuggestTargets 재사용) — 노트가 있고 현행 B가 아직 안 본 편만 센다", async () => {
+  // 103편이 화면 밖에서 소진된다 — A 큐(본문→노트)와 B 큐(노트→연결 제안)는 성격이 달라 합치지 않는다.
+  it("노트 연결 제안 대기(selectSuggestTargets 재사용) — 노트가 있고 현행 B가 아직 안 본 편만 센다", async () => {
     const db = await createTestDb();
     const G = "77777777-7777-7777-7777-777777777777";
     const H = "88888888-8888-8888-8888-888888888888";

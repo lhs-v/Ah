@@ -43,3 +43,26 @@ export function parseArxivInput(text: string): string | null {
   const fromPath = ID_RE.exec(last);
   return fromPath ? fromPath[1] : null;
 }
+
+/**
+ * 여러 개를 한 칸에(브리프 §5) — 줄바꿈·공백·쉼표로 끊고 **같은 규칙**(parseArxivInput)으로 접는다.
+ *
+ * 왜 같은 규칙인가: 한 개짜리 칸과 여러 개짜리 칸이 서로 다른 것을 받으면 사람은 어느 모양이
+ * 통하는지 매번 시험해야 한다. 여기는 끊기만 하고 판정은 한 벌에 맡긴다 — 못 읽는 조각은 조용히
+ * 버린다(칸 하나에 "2312.11805, 2401.00001"과 빈 줄이 섞이는 것이 정상 입력이다).
+ *
+ * 중복 제거: 같은 ID를 두 번 적어도 한 번만 보낸다(판본 접미가 달라도 parseArxivInput이 같은
+ * ID로 접으므로 `2312.11805`와 `2312.11805v2`는 한 편이다). **순서는 사람이 적은 순서**다.
+ */
+export function parseArxivList(text: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const piece of text.split(/[\s,]+/)) {
+    if (piece === "") continue;
+    const id = parseArxivInput(piece);
+    if (id === null || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}

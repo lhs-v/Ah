@@ -1,7 +1,8 @@
 /**
- * 업로드 독(스펙 §3.2) — 초기 마크업만 정적 렌더로 핀한다. 드롭·폴링·상태 4단은 클라 state라
- * 여기서 못 보고(그쪽 계약은 parseArxivInput·status API 테스트가 각자 가진다), 여기서 잡는 것은
- * "홈에 들어온 사람이 처음 보는 표적"이다: Fitts대로 큰 드롭존 하나 + 40px 입력 하나.
+ * 업로드 독(스펙 §3.2 · 브리프 §5) — 초기 마크업만 정적 렌더로 핀한다. 드롭·폴링·항목 상태는
+ * 클라 state라 여기서 못 보고(그쪽 계약은 parseArxivList·status API 테스트가 각자 가진다),
+ * 여기서 잡는 것은 "홈에 들어온 사람이 처음 보는 표적"이다: Fitts대로 큰 드롭존 하나 +
+ * 여러 개를 받는 칸들 + 묶음 전체에 붙는 "왜 보나요?" 한 칸.
  */
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -28,9 +29,24 @@ describe("UploadDock — 초기 마크업", () => {
     expect(h).toContain('accept="application/pdf"');
   });
 
-  it("arXiv 입력은 하나 — ID도 링크도 같은 칸(§3.2 '텍스트 입력 하나')", () => {
+  it("PDF는 여러 개를 한 번에 받는다(브리프 §5 — 드롭도 파일 선택도)", () => {
+    const h = html();
+    expect(h).toContain("multiple");
+    expect(h).toContain("여러 개 가능");
+  });
+
+  it("arXiv 칸은 하나 — ID도 링크도 같은 칸이고 줄바꿈·쉼표로 여러 개(§3.2 '텍스트 입력 하나')", () => {
     const h = html();
     expect(h).toContain("arXiv ID 또는 링크");
+    expect(h).toContain("<textarea");
+    expect(h).toContain("줄바꿈·쉼표로 여러 개");
+  });
+
+  it("'왜 보나요?' 한 칸이 묶음 전체에 붙는다(300자 상한은 입력 자체가 막는다)", () => {
+    const h = html();
+    expect(h).toContain("왜 보나요?(선택 · 300자)");
+    expect(h).toContain('maxLength="300"');
+    // 파일 입력 말고 눈에 보이는 입력은 "왜 보나요?" 한 칸뿐이다(arXiv는 textarea).
     expect(h.match(/<input(?![^>]*type="file")/g) ?? []).toHaveLength(1);
     expect(h).toContain(`height:${BUTTON_H}px`);
   });
@@ -40,5 +56,6 @@ describe("UploadDock — 초기 마크업", () => {
     expect(h).not.toContain("처리 중");
     expect(h).not.toContain("올리는 중");
     expect(h).not.toContain("도착:");
+    expect(h).not.toContain("편 대기");
   });
 });
