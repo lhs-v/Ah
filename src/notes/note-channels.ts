@@ -103,6 +103,13 @@ export type NoteChannel<K extends NoteChannelKey = NoteChannelKey> = {
   /** dedup 게이트(§5f #1·#3b) — 인입·승인 양쪽이 같은 게이트를 태운다. **null = 게이트가 없다**(task —
    *  머리주석의 실측 근거). 대조 어휘 로드까지 클로저가 품는다(인입·승인의 어휘 쿼리가 원래 동일했다). */
   dedup: ((db: Db, proposals: NoteProposal[]) => Promise<NoteProposal[]>) | null;
+  /** 새 제안(isNew=true)을 사람 대기 없이 자동 승인하는 채널인가(개념 층 §2.1 · K2). true면 인입
+   *  루프가 pending 카드 적립 대신 autoApproveConcept 3갈래(거절·fold·생성)를 태운다.
+   *  **개념만 true**다 — 태스크는 CWC 고정 어휘라 발명이 애초에 드물고(게이트조차 없다), 벤치마크는
+   *  검증기(verify)가 따로 판정하는 채널이다(스펙 §2.1 "벤치마크·태스크 채널은 무변").
+   *  함수가 아니라 불리언인 이유는 순환 import다: auto-approve.ts가 이 파일의 findLinkableEntity·
+   *  insertAutoLink를 빌려 쓰므로 반대 방향 import를 두면 고리가 생긴다. */
+  autoApproveNew: boolean;
   /** 승인 실존 검증 실패 메시지 — kind별 명사 명시 항목(ENTITY_NOT_FOUND와 같은 이유: 조사·표기가
    *  한 틀로 안 접힌다). */
   notFoundError: string;
@@ -136,6 +143,7 @@ const taskChannel = {
   statusCol: null,
   // 게이트 없음 — 머리주석의 실측 근거(순수 리팩터: 없던 게이트를 켜지 않는다).
   dedup: null,
+  autoApproveNew: false,
   notFoundError: "태스크 없음(isNew 아님)",
   createFailedError: "태스크 생성 실패",
   insertEntity: async (db, { slug, name }) => {
@@ -203,6 +211,7 @@ const conceptChannel = {
       .from(methods).where(eq(methods.status, "active")).orderBy(methods.slug);
     return resolveNewConcepts(proposals, vocab.map((m) => ({ slug: m.slug, name: m.name, aliases: m.aliases ?? [] })));
   },
+  autoApproveNew: true, // 개념 층 §2.1 — 이 채널만 3갈래 자동 승인
   notFoundError: "개념 없음(isNew 아님)",
   createFailedError: "개념 생성 실패",
   insertEntity: async (db, { slug, name }) => {
@@ -253,6 +262,7 @@ const benchmarkChannel = {
       .from(benchmarks).where(eq(benchmarks.status, "active")).orderBy(benchmarks.slug);
     return resolveNewBenchmarks(proposals, vocab);
   },
+  autoApproveNew: false,
   notFoundError: "벤치마크 없음(isNew 아님)",
   createFailedError: "벤치마크 생성 실패",
   insertEntity: async (db, { slug, name }) => {

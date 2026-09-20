@@ -138,9 +138,17 @@ describe("ingest-note", () => {
     });
     const res = await ingestSuggestions(db, p.id, raw);
     expect(res.droppedOverCap).toBe(1);
-    expect(res.deposited).toBe(3); // 상한 안쪽 3건만 인박스에 닿는다
-    const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
-    expect(pend.map((r) => (r.payload as { slug: string }).slug)).toEqual(["new-c1", "new-c2", "new-c3"]);
+    expect(res.deposited).toBe(3); // 상한 안쪽 3건만 인박스 원장에 닿는다(상한은 여전히 파서 층 SUGGEST_NEW_CAP)
+    // 개념 층 §2.1(K2) — 새 개념은 더 이상 pending으로 대기하지 않는다. 원장 행은 approved로 남고
+    // 개념은 즉시 생긴다(new-c1/new-c2/new-c3는 `new` 토큰 1개를 공유하지만 Jaccard 1/3 < 0.6이라
+    // 접히지 않는다 — fold 없이 전부 생성).
+    const rows = await db.select().from(classifyInbox);
+    expect(rows).toHaveLength(3);
+    expect(rows.every((r) => r.status === "approved")).toBe(true);
+    expect(rows.map((r) => (r.payload as { slug: string }).slug).sort()).toEqual(["new-c1", "new-c2", "new-c3"]);
+    const made = await db.select().from(methods).orderBy(methods.slug);
+    expect(made.map((m) => m.slug)).toEqual(["new-c1", "new-c2", "new-c3"]);
+    expect(made.every((m) => m.origin === "auto" && m.createdBy === "auto" && m.firstPaperId === p.id)).toBe(true);
   });
 
   // 카운터는 채널 합산이다(IngestSuggestionsResult 도크 — task+concept+benchmark) — 공통 루프가 채널을
@@ -160,11 +168,14 @@ describe("ingest-note", () => {
       benchmarkLinks: [{ slug: "aime-2024", reason: "r", quotes: ["q"], isNew: false }],
     });
     const res = await ingestSuggestions(db, paper.id, raw);
-    expect(res.autoApplied).toBe(3); // 세 채널 즉시 링크 합산
-    expect(res.deposited).toBe(1); // 발명만 인박스
-    const inbox = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
+    expect(res.autoApplied).toBe(3); // 세 채널 즉시 링크 합산(자동 승인 생성분은 이 카운터가 아니다)
+    expect(res.deposited).toBe(1); // 발명 1건 — 개념 층 §2.1 뒤로는 pending 카드가 아니라 자동 승인 원장 행
+    const inbox = await db.select().from(classifyInbox);
     expect(inbox).toHaveLength(1);
+    expect(inbox[0].status).toBe("approved");
     expect((inbox[0].payload as { slug: string }).slug).toBe("brand-new-concept");
+    const [made] = await db.select().from(methods).where(eq(methods.slug, "brand-new-concept"));
+    expect(made.origin).toBe("auto"); // 즉시 생성 — 사람 승인(promoted)이 아니다
   });
 
   // quotes 정규화([] → null)는 공통 루프 1벌 소속이라 대표 1채널(task)로 충분 — []를 저장하면
@@ -270,11 +281,16 @@ type IngestFx = {
   seedEntityOutsideDedupVocab: (db: TestDb, slug: string) => Promise<{ id: string }>;
   seedLink: (db: TestDb, paperId: string, entityId: string, quotes?: string[]) => Promise<void>;
   readLink: (db: TestDb, paperId: string, entityId: string) => Promise<{ source: string; quotes: string[] | null } | undefined>;
+  /** 발명(isNew=true) 제안의 착지 — 개념만 자동 승인(개념 층 §2.1·K2)이라 인박스 행이 pending 카드가
+   *  아니라 approved 원장으로 남고 개념이 즉시 생긴다. 나머지 두 채널은 여전히 사람 대기 카드다
+   *  (기술자 필드 autoApproveNew의 테스트판 — 값이 뒤집히면 여기가 빨개진다). */
+  newProposalLands: "pending_card" | "auto_approved";
 };
 
 const INGEST_FIXTURES: IngestFx[] = [
   {
     key: "task", kind: "note_task_link",
+    newProposalLands: "pending_card",
     raw: (proposals) => JSON.stringify({ areaSuggest: null, taskLinks: proposals, conceptLinks: [] }),
     seedEntity: async (db, slug, name) => (await db.insert(tasks).values({ name, slug }).returning())[0],
     seedEntityOutsideDedupVocab: async (db, slug) => (await db.insert(tasks).values({ name: slug, slug }).returning())[0],
@@ -286,6 +302,7 @@ const INGEST_FIXTURES: IngestFx[] = [
   },
   {
     key: "concept", kind: "note_concept_link",
+    newProposalLands: "auto_approved",
     raw: (proposals) => JSON.stringify({ areaSuggest: null, taskLinks: [], conceptLinks: proposals }),
     seedEntity: async (db, slug, name) => (await db.insert(methods).values({ name, slug }).returning())[0],
     seedEntityOutsideDedupVocab: async (db, slug) =>
@@ -298,6 +315,7 @@ const INGEST_FIXTURES: IngestFx[] = [
   },
   {
     key: "benchmark", kind: "note_benchmark_link",
+    newProposalLands: "pending_card",
     raw: (proposals) => JSON.stringify({ areaSuggest: null, taskLinks: [], conceptLinks: [], benchmarkLinks: proposals }),
     seedEntity: async (db, slug, name) => (await db.insert(benchmarks).values({ name, slug, origin: "cwc" }).returning())[0],
     seedEntityOutsideDedupVocab: async (db, slug) =>
@@ -311,7 +329,7 @@ const INGEST_FIXTURES: IngestFx[] = [
 ];
 
 describe.each(INGEST_FIXTURES)("ingestSuggestions 공통 채널 루프 — $key", (fx) => {
-  it("기존 어휘 언급(isNew=false)은 자동 링크(note_auto·quotes 동승), 발명(isNew=true)은 인박스 카드", async () => {
+  it("기존 어휘 언급(isNew=false)은 자동 링크(note_auto·quotes 동승), 발명(isNew=true)은 인박스 원장 1행", async () => {
     const [paper] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
     const e = await fx.seedEntity(db, "existing-entry", "Existing Entry");
     const res = await ingestSuggestions(db, paper.id, fx.raw([
@@ -323,11 +341,18 @@ describe.each(INGEST_FIXTURES)("ingestSuggestions 공통 채널 루프 — $key"
     const link = await fx.readLink(db, paper.id, e.id);
     expect(link!.source).toBe("note_auto");
     expect(link!.quotes).toEqual(["근거 인용"]);
-    const pend = await db.select().from(classifyInbox).where(eq(classifyInbox.status, "pending"));
-    expect(pend).toHaveLength(1);
-    expect(pend[0].kind).toBe(fx.kind);
-    expect((pend[0].payload as { slug: string; isNew: boolean }).slug).toBe("brand-new-entry");
-    expect((pend[0].payload as { slug: string; isNew: boolean }).isNew).toBe(true);
+    const rows = await db.select().from(classifyInbox);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].kind).toBe(fx.kind);
+    expect((rows[0].payload as { slug: string; isNew: boolean }).slug).toBe("brand-new-entry");
+    expect((rows[0].payload as { slug: string; isNew: boolean }).isNew).toBe(true);
+    // 채널 차이(개념 층 §2.1): 개념만 자동 승인 — 원장은 approved, 개념 행이 그 자리에서 생긴다.
+    // {brand,new,entry} ∩ {existing,entry} = 1/4 < 0.6이라 fold가 아니라 생성이다.
+    expect(rows[0].status).toBe(fx.newProposalLands === "auto_approved" ? "approved" : "pending");
+    if (fx.newProposalLands === "auto_approved") {
+      const [made] = await db.select().from(methods).where(eq(methods.slug, "brand-new-entry"));
+      expect(made.origin).toBe("auto");
+    }
   });
 
   it("재실행이 quotes 없는 기존 링크만 채우고(coalesce) 있으면 안 덮으며, 재제안·재카운트 없음", async () => {
@@ -507,5 +532,66 @@ describe("ingestSuggestions 채널 차이 계약", () => {
     expect(res.deposited).toBe(0);
     expect(await db.select().from(paperBenchmarks)).toHaveLength(0);
     expect(await db.select().from(classifyInbox)).toHaveLength(0);
+  });
+});
+
+// ── 새 개념 자동 승인(개념 층 §2.1 · K2) — 인입 배선 ────────────────────────────────────────
+// 갈래 자체의 계약은 tests/notes/auto-approve.test.ts가 고정한다. 여기서 고정하는 것은 **배선**이다:
+// 어느 채널이 이 경로를 타는가(개념만) · 재상정 가드가 자동 승인보다 앞서는가 · 같은 배치에서
+// 방금 만든 개념이 뒤 제안의 fold 대상이 되는가.
+describe("ingestSuggestions 새 개념 자동 승인(개념 층 §2.1)", () => {
+  const conceptRaw = (proposals: unknown[]) =>
+    JSON.stringify({ areaSuggest: null, taskLinks: [], conceptLinks: proposals, benchmarkLinks: [] });
+
+  it("3갈래: 논문 이름은 rejected·규칙 fold는 기존 개념 링크·나머지는 origin auto 생성", async () => {
+    const [p] = await db.insert(papers)
+      .values({ title: "Titans: Learning to Memorize at Test Time", status: "ready" }).returning();
+    const [moe] = await db.insert(methods)
+      .values({ cwcId: "m1", name: "Sparse Mixture of Experts", slug: "sparse-mixture-of-experts" }).returning();
+    const res = await ingestSuggestions(db, p.id, conceptRaw([
+      { slug: "titans", reason: "논문 이름", quotes: ["Titans"], isNew: true },
+      { slug: "mixture-of-experts-routing", reason: "표기 변형", quotes: ["MoE routing"], isNew: true },
+      { slug: "test-time-memorization", reason: "핵심 개념", quotes: ["memorize at test time"], isNew: true },
+    ]));
+    expect(res.deposited).toBe(3); // 세 갈래 모두 인박스 **원장** 행을 남긴다(계보 보존)
+    const rows = await db.select().from(classifyInbox);
+    const statusOf = (slug: string) => rows.find((r) => (r.payload as { slug: string }).slug === slug)!.status;
+    expect(statusOf("titans")).toBe("rejected");
+    expect(statusOf("mixture-of-experts-routing")).toBe("approved");
+    expect(statusOf("test-time-memorization")).toBe("approved");
+    // 논문 이름은 카탈로그에 안 들어가고, fold는 기존 개념에 붙고, 나머지만 새로 생긴다.
+    expect((await db.select().from(methods).orderBy(methods.slug)).map((m) => m.slug))
+      .toEqual(["sparse-mixture-of-experts", "test-time-memorization"]);
+    const links = await db.select().from(paperMethods).where(eq(paperMethods.paperId, p.id));
+    expect(links).toHaveLength(2);
+    expect(links.some((l) => l.methodId === moe.id)).toBe(true);
+    expect(links.every((l) => l.source === "note_auto")).toBe(true);
+  });
+
+  it("재상정 가드(§5d)가 자동 승인보다 앞선다 — 거절 기억이 있는 새 개념은 되살리지 않는다", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    await db.insert(classifyInbox)
+      .values({ kind: "note_concept_link", status: "rejected", payload: { paperId: p.id, slug: "titans" } });
+    const res = await ingestSuggestions(db, p.id, conceptRaw([
+      { slug: "titans", reason: "재상정 시도", quotes: ["x"], isNew: true },
+    ]));
+    expect(res.deposited).toBe(0);
+    expect(res.skippedRejected).toBe(1);
+    expect(await db.select().from(methods)).toHaveLength(0);
+    expect(await db.select().from(classifyInbox)).toHaveLength(1); // 원장은 그 거절 행 하나뿐
+  });
+
+  it("같은 배치의 뒤 제안은 방금 만든 개념으로 접힌다(어휘 즉시 편입)", async () => {
+    const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
+    const res = await ingestSuggestions(db, p.id, conceptRaw([
+      { slug: "sparse-mixture-of-experts", reason: "먼저 생긴다", quotes: ["q1"], isNew: true },
+      { slug: "mixture-of-experts-routing", reason: "뒤 제안", quotes: ["q2"], isNew: true },
+    ]));
+    expect(res.deposited).toBe(2);
+    // 뒤 제안이 새 개념이 되면 같은 배치가 파편 2행을 만든다 — 어휘 편입이 그걸 막는다.
+    expect((await db.select().from(methods)).map((m) => m.slug)).toEqual(["sparse-mixture-of-experts"]);
+    const links = await db.select().from(paperMethods).where(eq(paperMethods.paperId, p.id));
+    expect(links).toHaveLength(1); // 같은 개념에 두 번 — coalesce upsert라 행은 하나
+    expect(links[0].quotes).toEqual(["q1"]); // 먼저 실린 인용은 안 덮는다(coalesce)
   });
 });

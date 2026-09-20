@@ -9,6 +9,9 @@ import { parseNoteOutput, parseSuggestOutput, SUMMARY_KEY, type NoteProposal, ty
 import { verifyAnchors } from "./verify-anchors";
 import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION } from "./prompts";
 import { NOTE_CHANNELS, NOTE_INBOX_KINDS, type NoteLinkInboxKind, linkTargetIdBySlug, linkedEntitySlugs } from "./note-channels";
+import { autoApproveConcept, loadActiveConcepts } from "./auto-approve";
+import { labelFromSlug } from "./label-from-slug";
+import type { ExistingConcept } from "./similar-concepts";
 
 export function sourceHashOf(fullText: string | null): string {
   return createHash("sha256").update(fullText ?? "").digest("hex").slice(0, 32);
@@ -60,12 +63,17 @@ export async function ingestNote(
  *  깨지 않으려 여기서 재수출한다 — 값은 한 벌이다. */
 export { KIND_OF, NOTE_INBOX_KINDS } from "./note-channels";
 
-/** Pass B 인입 결과. deposited=인박스 적립 건수(발명 제안 — T6에서 area 제안이 빠져 링크 3채널뿐이다).
- *  autoApplied=기존 어휘 즉시 링크 건수(§5f #1).
+/** Pass B 인입 결과. deposited=인박스 **원장** 적립 건수 — 사람 대기 카드(task·benchmark의 발명 제안)와
+ *  개념 자동 승인 원장 행(개념 층 §2.1 — approved·rejected로 착지)의 합이다. 개념이 더는 pending으로
+ *  쌓이지 않는 뒤에도 한 칸에 두는 이유: 러너 로그·job_runs.summary(ops/job-runs.ts)가 이 형상을 계약으로
+ *  쓰고 있고, "이 논문이 인박스에 남긴 흔적 수"라는 뜻은 그대로이기 때문이다.
+ *  autoApplied=기존 어휘(isNew=false) 즉시 링크 건수(§5f #1) — 자동 승인의 fold·생성분은 **여기 안 센다**
+ *  (그쪽 결과는 원장 행 status로 읽는다).
  *  skippedUnknown=isNew=false인데 slug 미존재라 드롭된 건수(task+concept+benchmark 합산) — 승인해도 실패하는 무효
  *  제안이라 인박스에 넣지 않지만, 신호가 조용히 사라지지 않게 러너 로그로 가시화한다.
  *  skippedRejected=재상정 가드(§5d)에 걸려 자동 적용을 건너뛴 건수 — 사람이 거절했거나 이미 인박스에
  *  pending으로 대기 중인 (paperId, kind, slug)는 자동 적용도 우회하면 안 된다(거절 기억 우회 차단).
+ *  **개념 자동 승인도 이 가드를 먼저 태우고, 걸리면 여기서 센다**(자동 승인이야말로 가장 조용한 우회다).
  *  droppedOverCap=새 개념·새 벤치마크 상한(SUGGEST_NEW_CAP)에 걸려 파서가 버린 제안 수(인박스 여정 §5) —
  *  이 숫자는 **파서 층**의 것이라 dedup 강등·미존재 드롭과 섞이지 않는다(LLM 출력의 과잉만 센다). */
 export type IngestSuggestionsResult = { deposited: number; autoApplied: number; skippedUnknown: number; skippedRejected: number; droppedOverCap: number };
@@ -79,6 +87,9 @@ export type IngestSuggestionsResult = { deposited: number; autoApplied: number; 
  *  다음 틱에 다시 대상이 되는 것이 옳은 동작이다. 노트 행이 없는 논문이면 UPDATE 0행 — 무해한 no-op. */
 export async function ingestSuggestions(db: Db, paperId: string, raw: string): Promise<IngestSuggestionsResult> {
   const out = parseSuggestOutput(raw);
+  // 자동 승인 ①(논문 고유 이름 판정)의 재료 — 제목은 채널 루프 밖에서 1회만 읽는다. 없는 논문이면
+  // undefined가 와도 무해하다(술어가 title null에서 false를 낸다 — paper-name.ts 한계 주석).
+  const [paperRow] = await db.select({ title: papers.title }).from(papers).where(eq(papers.id, paperId));
   // 재상정 가드(§5d) 대조 집합 — 자동 적용 루프보다 먼저 계산해야 한다. 거절/pending인 (kind,slug)는
   // 인박스 적립뿐 아니라 자동 적용도 건너뛴다(거절 기억 우회 차단·중복 방지). 전량 로드 후 JS 필터는
   // 기존 패턴 그대로다(성능 개선은 E-Task 2 범위 밖 — 순수 리팩터).
@@ -94,6 +105,9 @@ export async function ingestSuggestions(db: Db, paperId: string, raw: string): P
   let autoApplied = 0;
   let skippedUnknown = 0;
   let skippedRejected = 0;
+  let ledger = 0; // 자동 승인이 남긴 원장 행 수(deposited에 합산 — 위 도크)
+  // fold 대조 어휘는 **필요할 때 1회만** 싣고 같은 배치에서 재사용한다(개념 isNew 제안이 없으면 쿼리 0회).
+  let conceptVocab: ExistingConcept[] | null = null;
   // 인박스 적립 후보 — 채널 순서(NOTE_CHANNELS: task → concept → benchmark). T6(§5)에서 area 제안이
   // 폐지돼 이 배열은 빈 값에서 출발한다(구 코드는 구 area 제안 필드를 맨 앞에 넣었다). 원소 타입을
   // NoteLinkInboxKind로 좁힌 것이 그 폐지의 **타입 층 못** 이다 — note_area_suggest를 다시 밀어 넣는
@@ -123,7 +137,22 @@ export async function ingestSuggestions(db: Db, paperId: string, raw: string): P
     for (const p of proposals) {
       const alreadyLinked = linked.has(p.slug);
       if (p.isNew === true) {
-        if (!alreadyLinked) candidates.push({ kind: ch.inboxKind, p }); // 이미 연결된 slug는 재제안하지 않는다(A-2·§1)
+        if (alreadyLinked) continue; // 이미 연결된 slug는 재제안하지 않는다(A-2·§1) — 자동 승인도 안 탄다
+        if (!ch.autoApproveNew) { candidates.push({ kind: ch.inboxKind, p }); continue; }
+        // 재상정 가드(§5d)를 **여기서** 먼저 태운다: 아래 적립 루프의 seen 검사는 pending 적립분만
+        // 지키므로, 자동 승인이 그 앞을 지나가면 사람이 거절한 개념을 자동으로 되살리게 된다.
+        if (seen.has(`${ch.inboxKind}:${p.slug}`)) { skippedRejected++; continue; }
+        conceptVocab = conceptVocab ?? (await loadActiveConcepts(db));
+        const vocab = conceptVocab;
+        const outcome = await autoApproveConcept(db, {
+          paperId, paperTitle: paperRow?.title ?? null,
+          slug: p.slug, reason: p.reason, quotes: p.quotes, existing: vocab,
+        });
+        // 방금 만든 개념을 어휘에 즉시 편입 — 같은 배치의 뒤 제안이 그 개념으로 접힐 수 있어야
+        // 한 논문이 스스로 파편 2행을 만드는 일이 없다(§2.1 fold 대상은 "지금의 카탈로그"다).
+        if (outcome.kind === "created") vocab.push({ slug: p.slug, name: labelFromSlug(p.slug), aliases: [] });
+        seen.add(`${ch.inboxKind}:${p.slug}`); // 같은 출력 안의 중복 재처리 차단(적립 루프와 같은 규칙)
+        ledger++;
         continue;
       }
       if (seen.has(`${ch.inboxKind}:${p.slug}`)) { skippedRejected++; continue; } // 거절/pending 제안은 자동 적용 안 함(§5d) — 링크가 이미 있어도 보수적으로 손대지 않는다
@@ -147,5 +176,5 @@ export async function ingestSuggestions(db: Db, paperId: string, raw: string): P
     n++;
   }
   await db.update(paperNotes).set({ suggestVersion: SUGGEST_PROMPT_VERSION }).where(eq(paperNotes.paperId, paperId));
-  return { deposited: n, autoApplied, skippedUnknown, skippedRejected, droppedOverCap: out.droppedOverCap };
+  return { deposited: n + ledger, autoApplied, skippedUnknown, skippedRejected, droppedOverCap: out.droppedOverCap };
 }
