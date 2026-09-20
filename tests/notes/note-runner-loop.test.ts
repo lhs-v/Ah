@@ -10,9 +10,9 @@ import {
   type LoopState, type LoopAction, type LoopSignal,
 } from "@/notes/note-runner-loop";
 
-/** 기본 상태 = 깨어 있고·백로그 없고·신호 없고·창 밖(= 아무것도 안 할 상태). */
+/** 기본 상태 = 깨어 있고·백로그 없고·신호 없고·창 밖·큐레이션 주기 전(= 아무것도 안 할 상태). */
 const S = (p: Partial<LoopState> = {}): LoopState =>
-  ({ paused: false, backlog: 0, signal: null, inWindow: false, ...p });
+  ({ paused: false, backlog: 0, signal: null, inWindow: false, curateDue: false, ...p });
 
 describe("planNextWork — 상태 표(스펙 §7.4·§7.5)", () => {
   const table: Array<[string, LoopState, LoopAction["kind"]]> = [
@@ -29,8 +29,19 @@ describe("planNextWork — 상태 표(스펙 §7.4·§7.5)", () => {
     ["resume: 백로그부터 이어간다(§8.4)", S({ signal: "resume" }), "drain_notes"],
     ["백로그>0: 신호가 없어도(30초 안전망) 노트 처리", S({ backlog: 1 }), "drain_notes"],
     ["백로그>0: 창 안 tick보다 노트가 먼저", S({ backlog: 1, signal: "tick", inWindow: true }), "drain_notes"],
-    // 4) 배치(enrich·verify)는 창 안 tick에서만.
-    ["tick ∧ 창 안: 배치", S({ signal: "tick", inWindow: true }), "drain_batch"],
+    // 3b) curate 신호 = 사람이 누른 [지금 큐레이션](개념 층 §3.1). 호출 1회짜리 별도 큐라 노트
+    //     백로그가 있어도 먼저 간다(버튼이 30초 뒤로 밀리면 먹통으로 읽힌다) — 단 paused는 못 넘는다.
+    ["curate 신호: 창 밖이어도 큐레이션", S({ signal: "curate" }), "drain_curate"],
+    ["curate 신호: 백로그가 있어도 큐레이션이 먼저", S({ signal: "curate", backlog: 4 }), "drain_curate"],
+    ["paused: curate 신호도 대기(한도 벽 앞에서는 버튼도 못 넘는다 — D10)", S({ paused: true, signal: "curate" }), "wait"],
+    // 4) 배치(enrich·verify)는 창 안 tick에서만. 큐레이션 주기가 됐으면 **그 틱은 큐레이션이 가져간다**
+    //    (R5 — 주간 스텝 대신 데몬이 스스로 주기를 잰다). 배치는 다음 틱에 돈다: 한 틱에 둘을 이어
+    //    돌리면 정책 예산(enrich·verify)과 큐레이션 호출이 한 회차에 겹쳐 job_runs 행이 두 개 열린다.
+    ["tick ∧ 창 안 ∧ 주기 도래: 배치보다 큐레이션이 먼저", S({ signal: "tick", inWindow: true, curateDue: true }), "drain_curate"],
+    ["tick ∧ 창 안 ∧ 주기 전: 배치", S({ signal: "tick", inWindow: true }), "drain_batch"],
+    ["tick ∧ 창 밖 ∧ 주기 도래: 대기(큐레이션도 LLM 호출이라 배치 창을 지킨다 — 버튼만 창을 무시한다)",
+      S({ signal: "tick", inWindow: false, curateDue: true }), "wait"],
+    ["백로그>0: 주기가 도래해도 노트가 먼저(즉시 처리 D9)", S({ backlog: 1, signal: "tick", inWindow: true, curateDue: true }), "drain_notes"],
     ["tick ∧ 창 밖: 대기", S({ signal: "tick", inWindow: false }), "wait"],
     // 5) 그 밖은 대기.
     ["신호 없음·백로그 0: 대기", S(), "wait"],
@@ -50,10 +61,16 @@ describe("planNextWork — 상태 표(스펙 §7.4·§7.5)", () => {
 
 describe("mergeSignal — 처리 중에 겹쳐 온 신호는 센 쪽이 남는다", () => {
   it("첫 신호는 그대로", () => { expect(mergeSignal(null, "tick")).toBe("tick"); });
-  it("run_now > resume > paper_ready > tick", () => {
+  it("run_now > curate > resume > paper_ready > tick", () => {
     expect(mergeSignal("tick", "paper_ready")).toBe("paper_ready");
     expect(mergeSignal("paper_ready", "resume")).toBe("resume");
-    expect(mergeSignal("resume", "run_now")).toBe("run_now");
+    expect(mergeSignal("resume", "curate")).toBe("curate");
+    expect(mergeSignal("curate", "run_now")).toBe("run_now");
+  });
+  it("겹쳐 온 tick·paper_ready가 curate를 덮지 않는다(버튼이 배치 한 판으로 줄어들지 않게)", () => {
+    expect(mergeSignal("curate", "tick")).toBe("curate");
+    expect(mergeSignal("curate", "paper_ready")).toBe("curate");
+    expect(mergeSignal("run_now", "curate")).toBe("run_now");
   });
   it("약한 신호는 센 신호를 밀어내지 못한다", () => {
     expect(mergeSignal("run_now", "tick")).toBe("run_now");
@@ -76,6 +93,11 @@ describe("parseNotifyPayload — 채널 note_runner 페이로드(§7.4)", () => 
   it("id 없는 paper_ready:는 모른다(오타를 신호로 삼지 않는다)", () => {
     expect(parseNotifyPayload("paper_ready:")).toBeNull();
     expect(parseNotifyPayload("paper_ready")).toBeNull();
+  });
+  it("curate는 그대로(채널 어휘 네 번째 — /status 버튼이 보내는 문자열)", () => {
+    expect(parseNotifyPayload("curate")).toBe("curate");
+    expect(parseNotifyPayload("CURATE")).toBeNull();
+    expect(parseNotifyPayload("curate:")).toBeNull();
   });
   it("모르는 페이로드는 null — 호출부가 로그만 남기고 무시한다", () => {
     expect(parseNotifyPayload("")).toBeNull();
