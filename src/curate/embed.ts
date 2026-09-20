@@ -12,7 +12,7 @@
 // 컴파일에서 막힌다. 갱신 훅도 인입(autoApproveConcept)·절 저장에 달지 않고 T7 runCurate 시작부의
 // "임베딩 없는·해시 다른 활성 개념 전수 갱신" 한 곳으로 모은다.
 import { createHash } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { methodEmbeddings, methods } from "@/db/schema";
 import type { Db } from "@/db/client";
 // entity_sections는 직접 select하지 않는다 — 단일 진입점 loadEntitySections를 거치는 것이
@@ -22,6 +22,7 @@ import { loadEntitySections } from "@/classify/entity-description";
 // 코사인은 논문 임베딩(cosineSimilarity)과 같은 계산이다 — 두 벌로 두면 문턱(0.86) 판정이
 // 저장소마다 갈라진다. 계산은 그대로 쓰고 이 층의 계약 이름만 붙인다.
 export { cosineSimilarity as cosine } from "@/embeddings/model";
+import { cosineSimilarity } from "@/embeddings/model";
 
 /**
  * 임베딩 입력 텍스트. 이름 + 정의 절(우리 층), 정의 절이 없으면 이름 + CWC description.
@@ -87,4 +88,45 @@ export async function refreshMethodEmbedding(
     .values({ methodId, model, vector, textHash, updatedAt })
     .onConflictDoUpdate({ target: methodEmbeddings.methodId, set: { model, vector, textHash, updatedAt } });
   return "updated";
+}
+
+/**
+ * 개념 페이지 ⑤ 관련 개념 한 줄 — 유사도는 화면에서 %로 표기한다.
+ *
+ * 이름이 `RelatedConcept`가 아닌 이유(R18): T8이 `@/classify/enrich-neighbors`에 **공유 논문** 기준
+ * 이웃 `NeighborConcept = { slug; name; sharedPapers }`를 둔다. 둘 다 화면에선 "관련 개념"이지만
+ * 술어가 달라(임베딩 코사인 ↔ 같은 논문에 함께 등장) 같은 이름을 쓰면 import 한 줄로 형상이 바뀐다.
+ */
+export type EmbeddingNeighbor = { id: string; slug: string; name: string; sim: number };
+
+/**
+ * 임베딩 이웃 상위 N(스펙 §4 ⑤). 문턱이 없는 것이 `collectCandidates`와의 차이다(저쪽은
+ * CURATE_PAIR_MIN_SIM 위 쌍만 — 판정에 올릴 후보라서). 여기는 "가장 가까운 다섯"을 그대로 보인다.
+ *
+ * 같은 `model` 행만 비교한다: 모델이 섞이면 차원 불일치로 코사인이 NaN이 되거나(길이 다름) 척도가
+ * 달라 순위가 거짓이 된다. 정렬은 유사도 내림 → slug 오름(동점 결정론 — 이 리포 관례).
+ * 전량 로드 후 메모리 정렬인 이유: 개념 147종 규모에서 pgvector 없이 SQL로 코사인을 돌릴 이유가
+ * 없다. 바꿔야 하는 조건은 개념이 수천 종에 닿을 때다(그때는 pgvector + ivfflat).
+ */
+export async function loadRelatedConcepts(db: Db, methodId: string, limit = 5): Promise<EmbeddingNeighbor[]> {
+  const [mine] = await db.select().from(methodEmbeddings).where(eq(methodEmbeddings.methodId, methodId));
+  if (!mine) return [];
+
+  const rows = await db.select({
+    id: methods.id, slug: methods.slug, name: methods.name, vector: methodEmbeddings.vector,
+  })
+    .from(methodEmbeddings)
+    .innerJoin(methods, eq(methods.id, methodEmbeddings.methodId))
+    .where(and(
+      eq(methodEmbeddings.model, mine.model),
+      eq(methods.status, "active"),
+      ne(methods.id, methodId),
+    ));
+
+  return rows
+    // 위에서 `cosine`이라는 계약 이름으로 재수출하는 바로 그 계산이다(재수출은 지역 바인딩을 만들지
+    // 않아 여기서는 원래 이름으로 부른다 — 두 벌이 아니라 한 벌의 두 이름).
+    .map((r) => ({ id: r.id, slug: r.slug, name: r.name, sim: cosineSimilarity(mine.vector, r.vector) }))
+    .sort((a, b) => b.sim - a.sim || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
+    .slice(0, limit);
 }
