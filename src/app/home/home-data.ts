@@ -14,6 +14,7 @@ import { orderQueue, type QueueStateValue } from "@/insights/reading-queue";
 import { loadNextReadCandidates, type NextReadItem } from "@/insights/next-read";
 import { loadJourneyQueue, type JourneyQueue } from "@/journey/queue";
 import { loadJourneyCardData, type JourneyCardData } from "@/journey/card-data";
+import { dayKey } from "./arrival-grid";
 
 export type HomeHighlight = {
   highlightId: string;
@@ -48,10 +49,10 @@ export type HomePayload = {
   queue: { pinned: HomeQueueItem[]; later: HomeQueueItem[] };
 };
 
-/** 오늘(로컬) 날짜 YYYY-MM-DD. 같은 날 = 같은 시드(회고 순환 결정성). */
+/** 오늘(로컬) 날짜 YYYY-MM-DD. 같은 날 = 같은 시드(회고 순환 결정성).
+ *  규칙 자체는 arrival-grid의 dayKey 한 벌이다(배너 격자가 같은 달력 날짜를 써야 하루씩 밀리지 않는다). */
 export function todaySeed(now: Date = new Date()): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+  return dayKey(now);
 }
 
 /** FNV-1a 32bit — jitterPhase와 동형(결정적 시드). */
