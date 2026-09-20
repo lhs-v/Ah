@@ -2,6 +2,12 @@
 // area_suggest는 §5e에 따라 개별 승인 대상 아님(제외). approveUnclassifiedPaper 패턴 동형
 // (실존 검증 → 삽입 → inbox approved).
 //
+// ⚠ 개념 층 §2.1(2026-09-20) 뒤로 **개념 채널의 isNew 카드는 더 이상 생산되지 않는다** — 인입이
+// 그 자리에서 자동 승인한다(src/notes/auto-approve.ts). 이 골격의 isNew 생성 갈래(origin
+// "promoted"·dedup 재통과)는 벤치마크 채널과 **과거에 적립된 개념 카드**를 위해 남는다. 자동
+// 생성분의 계보 컬럼(created_by·first_paper_id·created_reason)은 여기서 채우지 않는다: 이 경로는
+// "사람이 승인했다"는 사실을 적는 자리라 자동 생성의 출처를 적으면 두 사실이 한 행에서 섞인다.
+//
 // E-Task 2: 구 approveNoteTaskLink/ConceptLink/BenchmarkLink 3벌(벤치마크판 주석이 "완전 동형" 자인)을
 // 공통 골격 approveNoteLink 1벌 + 채널 기술자(note-channels.ts)로 통합. 골격은 실존 검증 → dedup
 // 재통과 → 신규 생성/기존 링크 → quotes coalesce → approvedAs 기록이고, 채널별 차이(활성 필터·dedup
