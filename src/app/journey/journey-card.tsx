@@ -60,7 +60,17 @@ export default function JourneyCard({
 
   return (
     <Card emphasis={variant === "focus"}>
-      <div style={{ fontSize: 12, color: "var(--accent-gold)", fontWeight: 600, marginBottom: 6 }}>{label}</div>
+      {/* 펼친 카드도 어느 논문인지 머리에 밝힌다 — Home 정리 블록·한 편 모드는 카드 한 장만 서므로
+          목록 행의 제목 줄이 없다(사용자 지적 09-20: "무슨 논문인지가 안 보인다"). 제목은 논문 페이지 링크. */}
+      <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+        <span style={{ fontSize: 12, color: "var(--accent-gold)", fontWeight: 600 }}>{label}</span>
+        <Link
+          href={withFrom(`/papers/${encodeURIComponent(data.paper.id)}`, from)}
+          style={{ fontSize: 13, color: "var(--text)", textDecoration: "none", flex: "1 1 160px", minWidth: 0 }}
+        >
+          {data.paper.title ?? "(제목 없음)"}
+        </Link>
+      </div>
       {body}
     </Card>
   );

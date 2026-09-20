@@ -100,6 +100,8 @@ describe("JourneyCard — 단계 4종", () => {
 
   it("classify: 현재 태스크 라디오·후보·왜 보는가 한 줄·[확인]·[건너뛰기]", () => {
     const html = render(classify, "inline");
+    expect(html).toContain("P3");            // 펼친 카드도 머리에 논문 제목(논문 페이지 링크) — 카드 한 장만 서는 Home·한 편 모드용
+    expect(html).toContain("/papers/p3");
     expect(html).toContain("Language Modelling");
     expect(html).toContain("Attention");     // 후보 + datalist
     expect(html).toContain("왜 보는가");
@@ -151,6 +153,7 @@ describe("JourneyCard — variant 3종", () => {
 
   it("focus는 큰 카드로 본문을 편다(collapsed와 다른 화면)", () => {
     const html = render(classify, "focus");
+    expect(html).toContain("P3");            // focus도 제목 머리줄
     expect(html).toContain("왜 보는가");
     expect(html).not.toContain("펼치기");
   });
