@@ -8,6 +8,7 @@
  */
 import { describe, it, expect, vi } from "vitest";
 import { parseNotifyPayload } from "@/notes/note-runner-loop";
+import type { Db } from "@/db/client";
 
 const { dbPromise } = vi.hoisted(() => ({
   dbPromise: import("../helpers/db").then(({ createTestDb }) => createTestDb()),
@@ -20,7 +21,9 @@ import { notifyCurate } from "@/notes/notify";
 describe("notifyCurate", () => {
   it("채널 페이로드는 'curate' — 데몬의 parseNotifyPayload가 읽는 그 문자열이다", async () => {
     const db = await dbPromise;
-    const notify = vi.fn(async () => {});
+    // 인자를 타입까지 적어 두는 이유: 빈 `vi.fn(async () => {})`은 0-인자로 추론돼 `mock.calls[0][1]`이
+    // tsc 빨강이 된다(호출은 되는데 기록을 읽을 수 없다). 아래 줄이 그 기록을 읽는 단언이다.
+    const notify = vi.fn(async (_db: Db, _payload: string) => {});
     expect(await notifyCurate(db, { notify })).toEqual({ notified: true });
     expect(notify).toHaveBeenCalledWith(db, "curate");
     expect(parseNotifyPayload(notify.mock.calls[0][1])).toBe("curate");

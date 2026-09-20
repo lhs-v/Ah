@@ -10,6 +10,7 @@ import RunControls from "./run-controls";
 import RetryButton from "../retry-button";
 import DbAdmin from "./db-admin";
 import NotePolicy from "./note-policy";
+import { CurateProposals } from "./curate-proposals";
 import { withFrom } from "@/app/nav-back";
 import { t, tFull } from "@/app/terms";
 import { fmtAbs, fmtWhen } from "@/app/format-time";
@@ -37,6 +38,7 @@ const JOB_LABEL: Record<string, string> = {
   judge: "LLM 판정",
   evolution: "진화 제안",
   notes: "노트 생성",
+  curate: "개념 큐레이션",
 };
 
 // 인제스트 스텝 한글 라벨 — 실패 논문 표시용.
@@ -86,7 +88,7 @@ function runRow(r: JobRunRow, now: number) {
 
 export default async function StatusPage() {
   const now = Date.now();
-  const { freshness, runs, queue, failedPapers } = await loadStatusData(db, now);
+  const { freshness, runs, queue, failedPapers, proposals, lastCurate } = await loadStatusData(db, now);
   // 변경 소식(G-3): NewsCard 폐지 후 paper_events 목록의 정면 거처 — 홈 "소식 N건 →"의 목적지.
   //   감사 G-3: 인라인 쿼리(기간 무제한)가 홈 카운트 창(14일)과 어긋나던 SSOT 결함 → loadRecentEvents로 통일.
   const events = await loadRecentEvents(db, 14, 15);
@@ -180,6 +182,23 @@ export default async function StatusPage() {
             );
           })}
         </div>
+      </section>
+
+      {/* 큐레이터 제안(개념 층 §3.2·§5) — 대기열 바로 아래에 둔다: 이것도 "사람이 비워야 하는 덱"이고,
+          병합·개명과 달리 여기 쌓인 것은 사람이 누르기 전까지 아무 일도 일어나지 않는다. */}
+      <section>
+        <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>
+          큐레이터 제안{" "}
+          <span style={{ color: proposals.length > 0 ? "var(--accent-gold)" : "var(--ok)" }}>{proposals.length}</span>
+        </h2>
+        <CurateProposals
+          proposals={proposals}
+          lastRun={lastCurate == null ? null : {
+            when: fmtAbs(lastCurate.startedAt),
+            // 요약 문법은 job-runs 한 원천 — 클라로 내리는 것은 **결과 문자열**뿐이다(이력 행과 같은 말).
+            summary: summarizeRun((lastCurate.summary ?? {}) as Record<string, unknown>),
+          }}
+        />
       </section>
 
       {/* ① 소스별 신선도 3색 */}
