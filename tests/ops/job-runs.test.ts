@@ -4,6 +4,7 @@ import { createTestDb } from "../helpers/db";
 import { recordRun, recentRuns, lastOkBySource, summarizeRun, formatRunError, BlockedSignal, abortUnfinishedRuns, ABORTED_RUN_SUMMARY, type WeeklyRunSummary, type ValueRunSummary, type ErrorRunSummary, type BlockedRunSummary } from "@/ops/job-runs";
 import type { BuildReport } from "@/citations/build";
 import type { JudgeBatchResult } from "@/citations/llm-judge";
+import type { CurateRunSummary } from "@/curate/run";
 import { LimitError } from "@/notes/llm-limit";
 import { jobRuns } from "@/db/schema";
 import { desc, eq } from "drizzle-orm";
@@ -229,6 +230,23 @@ describe("summarizeRun", () => {
     // run-enrich.test.ts가 잡지만 **띄우는 단계**가 빠지면 그 판단이 통째로 무효가 된다
     // (pick 한 줄을 지워도 전 스위트가 초록이었다 — 품질 리뷰가 실측).
     expect(summarizeRun({ doneD: 3, dSectionSumMismatch: 1 })).toContain("절 집계 불일치 1");
+  });
+
+  // 큐레이션 회차(개념 층 §3.1) — 생산자는 데몬 drainCurate의 runCurate 반환(CurateRunSummary).
+  // 키 확장은 의식적 계약 변경이라 이 트립와이어를 같은 커밋에서 세운다(V 큐와 같은 규율).
+  it("curate 회차는 후보·병합·개명·제안·보류가 남는다(CurateRunSummary)", () => {
+    expect(summarizeRun({ candidates: 7, called: true, merged: 2, renamed: 1, proposed: 1, skipped: 3 } satisfies CurateRunSummary))
+      .toBe("큐레이션 후보 7 · 병합 2 · 개명 1 · 제안 1 · 보류 3");
+    // 후보가 없어 호출조차 안 한 회차도 '완료'로 뭉개지지 않는다 — 안 부른 것과 부르고 빈손인 것은 다르다.
+    expect(summarizeRun({ candidates: 0, called: false, merged: 0, renamed: 0, proposed: 0, skipped: 0 } satisfies CurateRunSummary))
+      .toBe("큐레이션 후보 0 · 호출 없음");
+  });
+
+  it("curate 칸은 다른 잡의 같은 이름 키를 건드리지 않는다(candidates·skipped 충돌 회피)", () => {
+    // judge는 candidates를, s2 수확 리포트는 skipped를 이미 생산한다 — 그 두 잡의 요약 줄이
+    // 한 글자도 바뀌면 안 된다. 그래서 curate 칸의 입구는 curate 회차만 갖는 `called`(boolean)다.
+    expect(summarizeRun({ candidates: 9, judged: 5, applied: 4, promoted: 2, parseFailed: 0 })).toBe("승격 2 · 판정 5");
+    expect(summarizeRun({ done: 0, skipped: 3, remaining: 2 })).toBe("완료");
   });
 
   it("0인 칸은 싣지 않는다(빈 숫자로 줄을 채우지 않는다)", () => {

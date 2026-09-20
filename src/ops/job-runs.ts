@@ -13,6 +13,7 @@ import type { Db } from "@/db/client";
 import { jobRuns } from "@/db/schema";
 import { LimitError } from "@/notes/llm-limit";
 import type { JobName } from "./schedule";
+import type { CurateRunSummary } from "@/curate/run";
 
 export type JobRunRow = typeof jobRuns.$inferSelect;
 
@@ -182,6 +183,22 @@ export function summarizeRun(summary: Record<string, unknown>): string {
   if (typeof blockedReason === "string") {
     const reset = (summary as Partial<BlockedRunSummary>).resetAt;
     parts.push(`⏸ 한도 일시정지(${blockedReason}${typeof reset === "string" ? ` · 재설정 ${reset}` : ""})`);
+  }
+  // 큐레이션 회차(개념 층 §3.1). 칸이 전부 숫자인데도 pick 밖에 두는 이유는 **키 충돌**이다:
+  // `candidates`는 judge(JudgeBatchResult)가, `skipped`는 s2 수확 리포트가 이미 생산 중이라
+  // pick으로 올리면 그 두 잡의 요약 줄이 조용히 바뀐다. 대신 curate 회차만 갖는 `called`(boolean)를
+  // 입구로 삼아 이 묶음 안에서만 읽는다 — 다른 잡은 이 키가 없어 한 글자도 안 바뀐다.
+  // Partial 캐스트로 참조를 타입에 묶는 규율은 error·unrecognizedStyle과 같다(키가 개명되면 여기 tsc 빨강).
+  const curate = summary as Partial<CurateRunSummary>;
+  if (typeof curate.called === "boolean") {
+    parts.push(`큐레이션 후보 ${curate.candidates ?? 0}`);
+    // 후보 0이라 호출조차 안 한 회차와 부르고 빈손인 회차는 다르다 — 이력이 그 둘을 구분해야
+    // "큐레이터가 일을 안 한다"는 의심에 답할 수 있다(§3.1 호출은 백로그가 있을 때만).
+    if (!curate.called) parts.push("호출 없음");
+    if ((curate.merged ?? 0) > 0) parts.push(`병합 ${curate.merged}`);
+    if ((curate.renamed ?? 0) > 0) parts.push(`개명 ${curate.renamed}`);
+    if ((curate.proposed ?? 0) > 0) parts.push(`제안 ${curate.proposed}`);
+    if ((curate.skipped ?? 0) > 0) parts.push(`보류 ${curate.skipped}`); // 안전장치에 걸려 제안으로 내린 건수
   }
   const pick = (key: SummarizableKey, label: string) => {
     const v = summary[key];
