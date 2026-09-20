@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { embeddingTextFor } from "@/curate/embed";
+import { cosine, embeddingTextFor } from "@/curate/embed";
 
 describe("embeddingTextFor", () => {
   it("정의 절이 있으면 이름 + 정의 절", () => {
@@ -14,5 +14,17 @@ describe("embeddingTextFor", () => {
 
   it("본문이 공백뿐이면 없는 것으로 보고 이름만", () => {
     expect(embeddingTextFor({ name: "MLA", description: "   ", definition: "\n" })).toBe("MLA");
+  });
+});
+
+describe("cosine", () => {
+  it("논문 임베딩의 cosineSimilarity를 그대로 쓴다 — 같은 벡터 1·직교 0·반대 -1", () => {
+    expect(cosine([1, 2, 3], [1, 2, 3])).toBeCloseTo(1, 6);
+    expect(cosine([1, 0], [0, 1])).toBeCloseTo(0, 6);
+    expect(cosine([1, 0], [-1, 0])).toBeCloseTo(-1, 6);
+  });
+
+  it("영벡터는 0(0 나누기 없음)", () => {
+    expect(cosine([0, 0], [1, 1])).toBe(0);
   });
 });
