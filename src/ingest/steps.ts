@@ -124,10 +124,17 @@ export function makeSteps(
       // 새 행(지금 처리 중)을 기존 행으로 흡수하고 파이프라인을 여기서 끝낸다.
       // (기존 행은 이미 완주한 논문 — 후속 스텝 불필요.
       //  이 잡 행은 papers cascade로 함께 사라지고, runNextJob의 done 업데이트는 0행 no-op이라 무해.)
-      const dupWhere = meta.arxivId
-        ? and(ne(papers.id, paperId), or(eq(papers.arxivId, meta.arxivId), eq(papers.s2Id, meta.s2Id)))
-        : and(ne(papers.id, paperId), eq(papers.s2Id, meta.s2Id));
-      const [dup] = await db.select({ id: papers.id }).from(papers).where(dupWhere);
+      // 사슬 2·3단(arxiv_api·pdf_only)은 s2Id가 null이다 — 조건을 **조립**한다(or()에 undefined를
+      // 넣지 말 것). 식별자가 하나도 없으면(pdf_only ∧ arxivId 없음) 중복 검사 자체를 생략한다:
+      // "NULL = NULL"로 서로 무관한 미확인 논문들을 한 편으로 합치는 것이 최악의 결과다.
+      const idMatches = [
+        meta.arxivId ? eq(papers.arxivId, meta.arxivId) : null,
+        meta.s2Id ? eq(papers.s2Id, meta.s2Id) : null,
+      ].filter((c): c is NonNullable<typeof c> => c !== null);
+      const dupWhere = idMatches.length > 0 ? and(ne(papers.id, paperId), or(...idMatches)) : null;
+      const [dup] = dupWhere
+        ? await db.select({ id: papers.id }).from(papers).where(dupWhere)
+        : [];
       if (dup) {
         // 흡수는 무음이 아니다(§0 D3 — 알림 한 줄). 반드시 병합 **전**: 뒤에 부르면 패자가 이미 없다.
         await recordAbsorbedDuplicate(db, dup.id, {
@@ -161,7 +168,9 @@ export function makeSteps(
           // 사람이 지정한 메타(override 재해소)는 확인 절차가 이미 끝난 것이다(§4.B) — 카드를 다시
           // 띄우지 않고, 동시에 override 래치를 소진시킨다.
           ...(source === "manual" ? { metaConfirmedAt: new Date() } : {}),
-          s2FetchedAt: new Date(),
+          // S2를 실제로 읽은 경로에서만 찍는다 — 폴백(arxiv_api·pdf_only)은 null로 남겨 두어야
+          // 주간 fillS2ForFallbackPapers(harvest.ts)가 "아직 S2 없음"을 알아본다.
+          ...(meta.s2Id ? { s2FetchedAt: new Date() } : {}),
         })
         .where(eq(papers.id, paperId));
       // §9 venue 정본 — S2 publicationVenue를 단일 관문으로 적용(arXiv.org 가드 내장, source s2).

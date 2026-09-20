@@ -2,9 +2,15 @@ import { sql } from "drizzle-orm";
 import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision, unique, index, type AnyPgColumn } from "drizzle-orm/pg-core";
 
 /** 메타데이터 해소 경로(인박스 여정 스펙 §3.2·§4.B) — metadata 스텝이 papers.meta_source에 기록한다.
- *  arxiv_id = findArxivId 직접 경로(무음) · title_match = guessTitle 제목 검색 경로(도착 확인 카드 대상)
- *  · manual = 사람이 준 arXiv ID 힌트 경로. null = 확인 불필요(구 데이터·중복 흡수). */
-export const META_SOURCES = ["arxiv_id", "title_match", "manual"] as const;
+ *  S2 경로 3종: arxiv_id = findArxivId 직접 경로(무음) · title_match = guessTitle 제목 검색 경로
+ *  (도착 확인 카드 대상) · manual = 사람이 준 arXiv ID 힌트 경로.
+ *  S2 밖 폴백 2종(2026-09-20 — resolve.ts 사슬 2·3단, 사람에게 묻지 않고 **배지만** 단다):
+ *  arxiv_api = S2가 모르는 논문을 arXiv Atom API로 붙인 경로(계량·venue 없음 — 주간
+ *  fillS2ForFallbackPapers가 나중에 채운다) · pdf_only = 첫 페이지에서 제목만 추정한 경로(서지 미확인).
+ *  null = 확인 불필요(구 데이터·중복 흡수).
+ *  텍스트 enum이라 값 추가에 DDL(마이그레이션)이 없다 — 표시 문구는 app/display-helpers.ts
+ *  metaSourceBadge 한 곳뿐이고, 단계 판정(journey/stage.ts)은 title_match만 본다. */
+export const META_SOURCES = ["arxiv_id", "title_match", "manual", "arxiv_api", "pdf_only"] as const;
 export type MetaSource = (typeof META_SOURCES)[number];
 
 export const papers = pgTable("papers", {

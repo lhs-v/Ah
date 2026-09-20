@@ -16,7 +16,9 @@ export type S2PublicationVenue = {
 };
 
 export type PaperMeta = {
-  s2Id: string;
+  /** null = S2가 모르는 논문(메타 해소 사슬 2·3단 — arXiv API·PDF 추정이 만든 메타).
+   *  toPaperMeta(S2 응답)는 언제나 문자열이다. 소비처는 null을 견뎌야 한다(steps.ts metadata 중복 검사). */
+  s2Id: string | null;
   title: string;
   abstract: string | null;
   venue: string | null;
