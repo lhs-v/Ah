@@ -74,6 +74,10 @@ describe("buildCuratePrompt", () => {
     expect(p).toContain("살아남는 쪽");
     // split·discard가 제안일 뿐임을 LLM에게도 알린다(자동 적용으로 착각한 채 공격적으로 내지 않게).
     expect(p).toContain("제안");
+    // 09-20 첫 회차 실측: 옛 문장("모델·시스템의 고유 이름"은 개념이 아니다)이 Qwen3·Whisper·Gemini 등
+    // CWC 어휘 6종을 폐기 제안으로 올렸다(사용자: "개념으로 넣어도 나쁘지 않다"). 모델명은 개념이다.
+    expect(p).toContain("고유 이름(예: Transformer·Whisper·Gemini 1.5)은 이 서재에서 개념이다");
+    expect(p).not.toContain("논문·모델·시스템의 고유 이름");
   });
 
   it("정의는 CURATE_DEFINITION_CHARS 자에서 잘리고, 프롬프트가 그 숫자를 스스로 말한다", () => {
