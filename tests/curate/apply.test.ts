@@ -77,6 +77,57 @@ describe("applyCurateDecision — merge", () => {
     ]);
     expect(await db.select().from(methodRevisions)).toHaveLength(0);
   });
+
+  it("한 회차에 병합 체인은 서지 않는다 — A→B 뒤의 B→C는 round_duplicate(A→B·C→B는 무영향)", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(methods).values({ name: "A", slug: "a", origin: "auto" }).returning();
+    const [b] = await db.insert(methods).values({ name: "B", slug: "b", origin: "auto" }).returning();
+    const [cc] = await db.insert(methods).values({ name: "C", slug: "c", origin: "auto" }).returning();
+
+    // 체인: 방금 정본이 된 B를 같은 회차에 다시 죽이면, 앞 병합의 되돌리기가 전제한 "B는 살아 있다"가
+    // 깨진다(B를 되살려도 그 B는 이미 C로 옮겨간 뒤다).
+    const report = await applyCurateDecision(db, decision({ merge: [
+      { from: a.id, to: b.id, reason: "첫 병합" },
+      { from: b.id, to: cc.id, reason: "체인 — 다음 회차에 다시 묻는다" },
+    ] }));
+    expect(report).toEqual({ merged: 1, renamed: 0, proposed: 0, skipped: [{ id: b.id, why: "round_duplicate" }] });
+    const [aAfter] = await db.select().from(methods).where(eq(methods.id, a.id));
+    expect([aAfter.status, aAfter.mergedIntoId]).toEqual(["merged", b.id]);
+    expect((await db.select().from(methods).where(eq(methods.id, b.id)))[0].status).toBe("active");
+    expect(await db.select().from(methodRevisions)).toHaveLength(1);
+
+    // 막는 것은 "이번에 to였던 것이 다시 from이 되는 것"뿐 — 여러 파편을 한 정본으로 모으는
+    // A→Z·C→Z는 같은 회차에도 둘 다 선다(to는 세지 않는다).
+    const [x] = await db.insert(methods).values({ name: "X", slug: "x", origin: "auto" }).returning();
+    const [y] = await db.insert(methods).values({ name: "Y", slug: "y", origin: "auto" }).returning();
+    const [z] = await db.insert(methods).values({ name: "Z", slug: "z", origin: "auto" }).returning();
+    const r2 = await applyCurateDecision(db, decision({ merge: [
+      { from: x.id, to: z.id, reason: "파편 1" },
+      { from: y.id, to: z.id, reason: "파편 2" },
+    ] }));
+    expect(r2).toEqual({ merged: 2, renamed: 0, proposed: 0, skipped: [] });
+  });
+
+  it("to가 사람 손댄 개념이어도 merge는 자동이다 — 게이트는 사라지는 쪽(from)만 본다", async () => {
+    const db = await createTestDb();
+    const [from] = await db.insert(methods).values({ name: "F", slug: "f", origin: "auto" }).returning();
+    const [to] = await db.insert(methods).values({ name: "T", slug: "t", origin: "auto" }).returning();
+    // to는 사람이 정의를 쓰고 잠근 **잘 큐레이션된 정본**이다. 여기에 파편을 못 붙이면 수확이 막힌다 —
+    // to는 이 병합으로 아무것도 잃지 않는다(절은 to 우선 규칙으로 그대로 남는다).
+    await db.insert(entitySections).values({
+      entityKind: "method", entityId: to.id, sectionKey: "definition",
+      text: "내가 쓴 정의", actor: "user", lockedAt: new Date("2026-09-01T00:00:00Z"),
+    });
+
+    const report = await applyCurateDecision(db, decision({ merge: [{ from: from.id, to: to.id, reason: "파편" }] }));
+    expect(report).toEqual({ merged: 1, renamed: 0, proposed: 0, skipped: [] });
+    const [rev] = await db.select().from(methodRevisions);
+    expect([rev.action, rev.status]).toEqual(["merge", "applied"]);
+    // to의 잠긴 절은 그대로다(옮겨진 것이 없으니 evidence의 절 키도 비어 있다).
+    expect(rev.evidence).toEqual({ paperIds: [], sectionKeys: [], aliasesAdded: ["f", "F"] });
+    const [locked] = await db.select().from(entitySections).where(eq(entitySections.entityId, to.id));
+    expect([locked.text, locked.actor]).toEqual(["내가 쓴 정의", "user"]);
+  });
 });
 
 describe("applyCurateDecision — rename·split·discard", () => {
@@ -137,6 +188,10 @@ describe("applyCurateDecision — rename·split·discard", () => {
     // R8 — discard의 after는 빈 객체다(폐기라는 사실은 action, 근거는 reason. T6 applyProposal은
     // discard에서 after를 읽지 않는다).
     expect(rows[0].after).toEqual({});
+    // 이 두 갈래는 강등이 아니라 **처음부터** 제안이다 — evidence에 guard가 실리면 "사람 손길 때문에
+    // 제안이 됐다"는 거짓이 원장에 남는다(T7 제안 카드가 그 값으로 문구를 고른다).
+    expect(rows[0].evidence).toEqual({});
+    expect(rows[1].evidence).toEqual({});
     // 제안일 뿐 — 개념은 살아 있다.
     expect((await db.select().from(methods).where(eq(methods.id, b.id)))[0].status).toBe("active");
     expect((await db.select().from(methods).where(eq(methods.id, a.id)))[0].name).toBe("A");
@@ -217,5 +272,30 @@ describe("applyCurateDecision — 안전장치 4(스펙 §3.2 K5)", () => {
     }));
     expect(report).toEqual({ merged: 1, renamed: 0, proposed: 0, skipped: [{ id: from.id, why: "round_duplicate" }] });
     expect(await db.select().from(methodRevisions)).toHaveLength(1);
+  });
+
+  it("같은 강등을 두 회차에 걸쳐 내도 제안 행은 1 — 둘째는 already_proposed(카드가 쌓이지 않는다)", async () => {
+    const db = await createTestDb();
+    const [from] = await db.insert(methods).values({ name: "F", slug: "f", origin: "auto" }).returning();
+    const [to] = await db.insert(methods).values({ name: "T", slug: "t", origin: "auto" }).returning();
+    await db.insert(entitySections).values({
+      entityKind: "method", entityId: from.id, sectionKey: "definition",
+      text: "내가 쓴 정의", actor: "user", lockedAt: new Date("2026-09-01T00:00:00Z"),
+    });
+    const same = decision({ merge: [{ from: from.id, to: to.id, reason: "합치자" }] });
+
+    // 강등 조건(사람 손길)은 사람이 치우기 전까지 바뀌지 않으므로, 큐레이터는 회차마다 같은 판정을
+    // 낸다 — 그때마다 행을 쌓으면 /status 제안 카드가 같은 내용으로 한 장씩 늘어난다.
+    expect(await applyCurateDecision(db, same)).toEqual({ merged: 0, renamed: 0, proposed: 1, skipped: [] });
+    expect(await applyCurateDecision(db, same)).toEqual({
+      merged: 0, renamed: 0, proposed: 0, skipped: [{ id: from.id, why: "already_proposed" }],
+    });
+    expect(await db.select().from(methodRevisions)).toHaveLength(1);
+
+    // 대상이 다르면 같은 제안이 아니다 — 구별자는 (methodId, action, after.to)다.
+    const [other] = await db.insert(methods).values({ name: "U", slug: "u", origin: "auto" }).returning();
+    const r3 = await applyCurateDecision(db, decision({ merge: [{ from: from.id, to: other.id, reason: "이쪽으로" }] }));
+    expect(r3.proposed).toBe(1);
+    expect(await db.select().from(methodRevisions)).toHaveLength(2);
   });
 });

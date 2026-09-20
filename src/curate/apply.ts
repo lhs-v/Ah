@@ -15,6 +15,25 @@
 //     외부 카탈로그의 어휘라, LLM이 둘을 같다고 본다고 해서 한쪽을 지우면 재수확이 그것을 되살리고
 //     병합이 회차마다 되풀이된다(어휘의 주인이 우리가 아니다).
 //
+// ⚠ **강등 판정을 거치는 동작은 merge의 from과 rename뿐이다** — split·discard는 K3로 **언제나** 제안이라
+// 물어볼 것이 없고(자동 경로가 없는 동작에 게이트를 달면 "게이트가 참이면 달라지는 게 있다"는 거짓
+// 신호가 원장에 남는다), 그래서 그 두 갈래는 `userTouched`를 부르지도 않고 `evidence`에 `guard`를
+// 싣지도 않는다(`evidence: {}`). merge에서 보는 것도 **사라지는 쪽(from)뿐**이다: to는 이 병합으로
+// 아무것도 잃지 않고(링크·절·별칭을 받기만 한다) 사람이 쓴 절은 to 우선 규칙으로 그대로 남는다 —
+// to를 게이트에 넣으면 "잘 큐레이션된 정본에는 파편을 못 붙인다"가 되어 수확이 통째로 막힌다.
+//
+// 한 회차에 **병합 체인은 세우지 않는다**(A→B 뒤의 B→C). 체인의 뒤쪽은 방금 정본이 된 개념을 다시
+// 죽이는 것이라, 앞 병합의 되돌리기가 "B는 살아 있다"를 전제로 만들어 둔 증거와 어긋난다(B를 되살려도
+// 그 B는 이미 C로 옮겨간 뒤다). 직전 회차에 to였던 id가 뒤 항목의 from으로 나오면 `round_duplicate`로
+// 버리고 다음 회차에 다시 묻는다. A→B·C→B(여러 파편을 한 정본으로)는 **무영향**이다 — 막는 것은
+// "이번에 to였던 것이 다시 from이 되는 것"뿐이다.
+//
+// 같은 제안을 **쌓지 않는다**: proposed 행을 넣기 전에 같은 (methodId, action, merge면 after.to ·
+// rename이면 after.name)의 `status='proposed'` 행이 이미 있으면 `already_proposed`로 건너뛴다.
+// 큐레이터는 주간으로 계속 도는데 강등 조건(사람 손길·cwc 쌍)은 사람이 치우기 전까지 바뀌지 않아,
+// 이것이 없으면 /status 제안 카드가 회차마다 같은 내용으로 한 장씩 늘어난다(T6 listProposals가 읽는
+// 것이 바로 그 행들이다).
+//
 // 회차 규칙: 같은 개념 id가 두 동작에 걸리면 **첫 동작만**(스펙 §3.2). 파서도 같은 규칙을 걸지만
 // 여기서 다시 거는 이유는, 이 함수가 파서를 거치지 않은 결정(테스트·T6 재적용 경로)도 받기 때문이다.
 // 대상 id는 merge의 **from**이다(to는 세지 않는다 — A→B와 C→B처럼 여러 파편을 한 정본으로 모으는
@@ -38,7 +57,8 @@
 // `after.mergedIntoId`는 쓰지 않는다(R8 금지 키 — T9 라벨은 `after.toName`을 읽는다). `fromSlug`는
 // 되돌리기가 사라진 페이지를 되살릴 좌표라 이름과 함께 남긴다.
 //
-// skipped.why 어휘 4개: "round_duplicate" · "missing" · "rename_noop" · `merge_failed:<error>`.
+// skipped.why 어휘 5개: "round_duplicate" · "missing" · "rename_noop" · "already_proposed" ·
+// `merge_failed:<error>`.
 import { and, asc, eq } from "drizzle-orm";
 import { entitySections, methodRevisions, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
@@ -111,20 +131,52 @@ export async function applyCurateDecision(db: Db, d: CurateDecision): Promise<Cu
     return true;
   };
   const load = async (id: string) => (await db.select().from(methods).where(eq(methods.id, id)))[0] ?? null;
+  /** 이번 회차에 **병합 대상(to)이 된** 개념. 뒤 항목의 from이 여기 있으면 체인이라 버린다(머리주석). */
+  const mergedTargets = new Set<string>();
+
+  /**
+   * 같은 제안이 이미 /status에서 사람을 기다리고 있는가(머리주석 "같은 제안을 쌓지 않는다").
+   * 동일성의 키는 (methodId, action) + `same`이 보는 after의 한 조각이다 — merge는 `after.to`,
+   * rename은 `after.name`. split·discard는 구별자가 없다: 같은 개념에 대기 중인 같은 action 제안이
+   * 하나라도 있으면 새로 쌓지 않는다(한 개념의 분해·폐기 제안이 여러 장 떠 있어 봐야 사람이 고를 수
+   * 있는 것은 어차피 하나고, 사람이 치우면 다음 회차가 최신 판단으로 다시 낸다).
+   */
+  const alreadyProposed = async (
+    methodId: string,
+    action: "merge" | "rename" | "split" | "discard",
+    same: (after: Record<string, unknown>) => boolean,
+  ): Promise<boolean> => {
+    const rows = await db.select({ after: methodRevisions.after }).from(methodRevisions)
+      .where(and(
+        eq(methodRevisions.methodId, methodId),
+        eq(methodRevisions.action, action),
+        eq(methodRevisions.status, "proposed"),
+      ));
+    return rows.some((r) => same((r.after ?? {}) as Record<string, unknown>));
+  };
 
   // ── merge ────────────────────────────────────────────────────────────────
   for (const m of d.merge) {
     if (duplicate(m.from)) continue;
+    // 체인 차단 — 방금 정본이 된 개념(to)을 같은 회차에 다시 죽이지 않는다(머리주석).
+    if (mergedTargets.has(m.from)) { report.skipped.push({ id: m.from, why: "round_duplicate" }); continue; }
     const from = await load(m.from);
     const to = await load(m.to);
+    // skipped의 id는 **언제나 from**이다 — 없는 쪽이 to여도 그렇다. 이 회차가 손대려던 개념이 from이고,
+    // 원장·화면이 동작의 대상으로 세는 것도 from이다(methodRevisions.methodId와 같은 축).
     if (!from || !to) { report.skipped.push({ id: m.from, why: "missing" }); continue; }
 
+    // 게이트는 사라지는 쪽(from)만 본다 — to는 받기만 하므로 잃을 것이 없다(머리주석).
     const guard = (await userTouched(db, m.from))
       ? "user_touched"
       : from.origin === "cwc" && to.origin === "cwc"
         ? "cwc_pair"
         : null;
     if (guard) {
+      if (await alreadyProposed(m.from, "merge", (a) => a.to === to.id)) {
+        report.skipped.push({ id: m.from, why: "already_proposed" });
+        continue;
+      }
       await db.insert(methodRevisions).values({
         methodId: m.from, action: "merge", status: "proposed", actor: "llm",
         // R8 — 강등 행도 applied와 **같은 모양**이라 T6이 재계산 없이 그대로 적용한다.
@@ -153,6 +205,7 @@ export async function applyCurateDecision(db: Db, d: CurateDecision): Promise<Cu
       return { ok: true as const };
     });
     if (!outcome.ok) { report.skipped.push({ id: m.from, why: `merge_failed:${outcome.error}` }); continue; }
+    mergedTargets.add(m.to);
     report.merged++;
   }
 
@@ -171,6 +224,10 @@ export async function applyCurateDecision(db: Db, d: CurateDecision): Promise<Cu
     ));
 
     if (await userTouched(db, r.id)) {
+      if (await alreadyProposed(r.id, "rename", (a) => a.name === r.name)) {
+        report.skipped.push({ id: r.id, why: "already_proposed" });
+        continue;
+      }
       await db.insert(methodRevisions).values({
         methodId: r.id, action: "rename", status: "proposed", actor: "llm",
         before: { name: m.name, aliases: oldAliases }, after: { name: r.name, aliases: nextAliases },
@@ -192,13 +249,19 @@ export async function applyCurateDecision(db: Db, d: CurateDecision): Promise<Cu
   }
 
   // ── split·discard — 언제나 제안(K3). before는 현재 상태, after는 LLM 제안 그대로(T6가 읽는다). ──
+  // 이 두 갈래는 자동 경로가 없어 **강등 판정(userTouched)을 아예 거치지 않는다** — 그래서 evidence는
+  // 빈 객체다(강등이 아닌 제안에 `guard`를 실으면 "사람 손길 때문에 제안이 됐다"는 거짓이 남는다).
   for (const s of d.split) {
     if (duplicate(s.id)) continue;
     const m = await load(s.id);
     if (!m) { report.skipped.push({ id: s.id, why: "missing" }); continue; }
+    if (await alreadyProposed(s.id, "split", () => true)) {
+      report.skipped.push({ id: s.id, why: "already_proposed" });
+      continue;
+    }
     await db.insert(methodRevisions).values({
       methodId: s.id, action: "split", status: "proposed", actor: "llm",
-      before: { name: m.name }, after: { into: s.into }, reason: s.reason,
+      before: { name: m.name }, after: { into: s.into }, reason: s.reason, evidence: {},
     });
     report.proposed++;
   }
@@ -207,12 +270,16 @@ export async function applyCurateDecision(db: Db, d: CurateDecision): Promise<Cu
     if (duplicate(x.id)) continue;
     const m = await load(x.id);
     if (!m) { report.skipped.push({ id: x.id, why: "missing" }); continue; }
+    if (await alreadyProposed(x.id, "discard", () => true)) {
+      report.skipped.push({ id: x.id, why: "already_proposed" });
+      continue;
+    }
     await db.insert(methodRevisions).values({
       methodId: x.id, action: "discard", status: "proposed", actor: "llm",
       // R8: discard의 after는 **빈 객체**다 — 하려는 일은 action이(폐기), 왜는 reason이 든다.
       // `{ status: "discarded" }`를 적으면 같은 사실이 두 자리(action·after)에 적히고, T6이
       // after를 읽어야 하는지 아닌지가 갈린다(applyProposal discard는 after를 읽지 않는다).
-      before: { name: m.name, status: m.status }, after: {}, reason: x.reason,
+      before: { name: m.name, status: m.status }, after: {}, reason: x.reason, evidence: {},
     });
     report.proposed++;
   }
