@@ -11,6 +11,9 @@ import Link from "next/link";
 import {
   hasContent, type DescriptionSource, type EntityKind, type EntitySectionEntry,
 } from "@/classify/entity-description";
+// 절 키 **값** 배열 — 이 파일은 서버 컴포넌트(자식 SectionEditor만 클라)라 schema 값 import가 허용된다
+// (같은 파일이 이미 @/classify/entity-description의 값을 쓴다).
+import { SECTION_KEYS } from "@/db/schema";
 import type {
   EntityHistoryView, HistoryRow, SectionProvenance, UpdateCandidate,
 } from "@/classify/entity-history";
@@ -158,14 +161,16 @@ export function EntitySectionsView(props: {
   cwcDescription: string | null;
   sections: EntitySectionEntry;
   view: EntityHistoryView;
+  /** 개념 페이지(§4 ⑥)는 절 이력을 큐레이터 원장과 합친 "변경 이력" 블록이 대신 그린다 — 같은 화면에
+   *  두 이력이 서면 같은 사건이 두 번 보인다. 다른 페이지는 이 접이식이 유일한 이력이라 기본은 렌더다. */
+  hideHistory?: boolean;
 }) {
-  const { kind, id, slug, descriptionSource, cwcDescription, sections, view } = props;
+  const { kind, id, slug, descriptionSource, cwcDescription, sections, view, hideHistory } = props;
   const now = Date.now();
   // href·렌더러 선택은 kind 화면 테이블에서(entity-kind-ui.ts — E-Task 1: 삼항·이분이던 자리.
   // "분야만 TaskMarkdown"의 근거는 ENTITY_MARKDOWN 항목 주석에 이사).
   const backPath = ENTITY_PAGE_HREF[kind](slug);
   const Markdown = ENTITY_MARKDOWN[kind];
-  const usageText = sections.usage?.text;
 
   return (
     <>
@@ -187,30 +192,38 @@ export function EntitySectionsView(props: {
       </div>
       <UpdateBanner candidates={view.updateCandidates.definition} backPath={backPath} />
 
-      {/* ② "내 서재에서" — usage 절. CWC에 대응 원천이 없는 자리라 없으면 블록째 생략(§4 층 계약 —
-          절 없는 usage에 "추가" 진입점을 둘지는 스펙에 없어 이번 범위 밖). */}
-      {hasContent(usageText) && (
-        <section style={{ marginTop: 20, maxWidth: 760 }}>
-          <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>{SECTION_LABEL_BY_KIND[kind].usage}</h2>
-          <Markdown content={usageText} />
-          <div style={metaRowStyle}>
-            {view.provenance.usage && (
-              <InlineSource p={view.provenance.usage} backPath={backPath} locked={sections.usage?.lockedAt != null} />
-            )}
-            {/* cwcText가 null인 이유: usage는 CWC에 대응 원천이 없어(§4) 대조할 원문 자체가 없다. */}
-            <SectionEditor
-              kind={kind}
-              id={id}
-              sectionKey="usage"
-              currentText={sections.usage?.text ?? null}
-              locked={sections.usage?.lockedAt != null}
-              cwcText={null}
-            />
-          </div>
-          {/* definition과 독립 판정 — 사용자가 definition만 잠갔으면 usage엔 후보 키 자체가 없다. */}
-          <UpdateBanner candidates={view.updateCandidates.usage} backPath={backPath} />
-        </section>
-      )}
+      {/* ② definition 외 절들 — **SECTION_KEYS 순서**(= 화면 순서, 개념 층 §4 ②)로 돌고 빈 절은
+          블록째 생략한다. 하드코딩 usage 한 절이던 자리: 절이 4개로 늘면서(definition·history·
+          usage·related) 같은 JSX를 세 벌 복붙할 이유가 없어졌고, 절이 또 늘어도 여기는 무변이다.
+          author·institution은 그 kind 프롬프트가 2절만 만들어 출력이 그대로다(빈 절 스킵).
+          cwcText가 null인 이유: CWC 원천이 대응하는 절은 definition뿐이다(§4 층 계약). */}
+      {SECTION_KEYS.filter((key) => key !== "definition").map((key) => {
+        const text = sections[key]?.text;
+        if (!hasContent(text)) return null;
+        return (
+          <section key={key} style={{ marginTop: 20, maxWidth: 760 }}>
+            <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>
+              {SECTION_LABEL_BY_KIND[kind][key]}
+            </h2>
+            <Markdown content={text} />
+            <div style={metaRowStyle}>
+              {view.provenance[key] && (
+                <InlineSource p={view.provenance[key]!} backPath={backPath} locked={sections[key]?.lockedAt != null} />
+              )}
+              <SectionEditor
+                kind={kind}
+                id={id}
+                sectionKey={key}
+                currentText={sections[key]?.text ?? null}
+                locked={sections[key]?.lockedAt != null}
+                cwcText={null}
+              />
+            </div>
+            {/* 절마다 독립 판정 — definition만 잠갔으면 다른 절엔 후보 키 자체가 없다. */}
+            <UpdateBanner candidates={view.updateCandidates[key]} backPath={backPath} />
+          </section>
+        );
+      })}
 
       {/* ③ CWC 원문 접이식 — 우리 층은 원문을 지우는 게 아니라 가린다(§6). curated가 가리고 있을 때만
           (source가 'cwc'면 본문 자체가 CWC 원문이라 접이식은 중복이다). */}
@@ -222,7 +235,7 @@ export function EntitySectionsView(props: {
       )}
 
       {/* ④ 전체 이력 접이식 — 커밋 로그처럼 실제 변경만(no_change 제외는 읽기 계층의 계약). */}
-      {view.history.length > 0 && (
+      {!hideHistory && view.history.length > 0 && (
         <details style={{ marginTop: 16 }}>
           <summary style={{ fontSize: 12, color: "var(--muted)", cursor: "pointer" }}>수정 이력 {view.history.length}건</summary>
           {view.history.map((r, i) => historyRow(r, i, now, kind))}

@@ -12,6 +12,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { EntitySectionsView } from "@/app/entity-sections-view";
 import type { EntityHistoryView } from "@/classify/entity-history";
+import { SECTION_LABEL_BY_KIND } from "@/app/entity-labels";
 
 // useRouter()를 쓰는 클라 자식(SectionEditor)이 트리에 있어 컨텍스트만 스텁한다 — 메서드는 호출 안 됨.
 const routerStub = {
@@ -188,5 +189,50 @@ describe("EntitySectionsView kind=author", () => {
     expect(html).not.toContain(`from=${encodeURIComponent("/benchmarks/ilya-sutskever")}`);
     expect(html).toContain("서재에서의 궤적");
     expect(html).not.toContain("내 서재에서");
+  });
+});
+
+// ── 4절 루프(개념 층 §4 ②) — SECTION_KEYS 순서대로, 빈 절은 렌더 안 함 ──────────────
+describe("EntitySectionsView — SECTION_KEYS 4절", () => {
+  const emptyView = { provenance: {}, updateCandidates: {}, history: [] };
+  const sec = (text: string) => ({ text, actor: "llm" as const, lockedAt: null, updatedAt: at });
+
+  it("history·usage·related가 SECTION_KEYS 순서로 서고, 빈 절(related)은 서지 않는다", () => {
+    const html = renderToStaticMarkup(
+      <AppRouterContext.Provider value={routerStub}>
+        <EntitySectionsView
+          kind="method" id="00000000-0000-4000-8000-000000000004" slug="probe"
+          descriptionSource="curated" cwcDescription={null}
+          sections={{ definition: sec("정의 본문"), history: sec("역사 본문"), usage: sec("쓰임 본문") }}
+          view={emptyView}
+        />
+      </AppRouterContext.Provider>,
+    );
+    const iHistory = html.indexOf(SECTION_LABEL_BY_KIND.method.history);
+    const iUsage = html.indexOf(SECTION_LABEL_BY_KIND.method.usage);
+    expect(iHistory).toBeGreaterThan(-1);
+    expect(iUsage).toBeGreaterThan(iHistory); // SECTION_KEYS = definition·history·usage·related
+    expect(html).toContain("역사 본문");
+    expect(html).not.toContain(SECTION_LABEL_BY_KIND.method.related); // 빈 절은 h2도 없다
+  });
+
+  it("hideHistory면 수정 이력 접이식이 사라진다(개념 페이지는 병합 타임라인이 대신한다)", () => {
+    const view = {
+      ...emptyView,
+      history: [{
+        sectionKey: "definition" as const, action: "create" as const, actor: "llm" as const,
+        before: null, after: "본문", reason: null, sourcePaperTitle: null, createdAt: at,
+      }],
+    };
+    const base = { kind: "method" as const, id: "00000000-0000-4000-8000-000000000005", slug: "probe",
+      descriptionSource: "curated" as const, cwcDescription: null, sections: { definition: sec("정의") } };
+    const shown = renderToStaticMarkup(
+      <AppRouterContext.Provider value={routerStub}><EntitySectionsView {...base} view={view} /></AppRouterContext.Provider>,
+    );
+    const hidden = renderToStaticMarkup(
+      <AppRouterContext.Provider value={routerStub}><EntitySectionsView {...base} view={view} hideHistory /></AppRouterContext.Provider>,
+    );
+    expect(shown).toContain("수정 이력 1건");
+    expect(hidden).not.toContain("수정 이력");
   });
 });
