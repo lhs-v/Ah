@@ -8,6 +8,7 @@ import type { NoteSections } from "@/notes/types";
 import { SUGGEST_NEW_CAP } from "@/notes/types";
 import type { EnrichTarget } from "@/classify/enrich-targets";
 import { EXCERPT_CHARS, type Excerpt } from "@/classify/enrich-excerpts";
+import type { NeighborConcept } from "@/classify/enrich-neighbors";
 import { BENCHMARK_LINK_KINDS } from "@/db/schema";
 import { ENRICH_SECTION_KEYS } from "@/classify/entity-kind-tables";
 
@@ -314,6 +315,41 @@ describe("buildEnrichPrompt", () => {
       for (const k of ENRICH_SECTION_KEYS.filter((x) => x !== "history"))
         expect(formatLine(p)).toContain(`"${k}"`);
       expect(p).toContain("내가 쓴 역사"); // 맥락으로는 준다
+    });
+
+    it("🔴 history만 '근거는 셋뿐'의 예외이고, 예외에는 출처 표기가 붙는다", () => {
+      const p = buildEnrichPrompt({ target: target(), excerpts: [] });
+      expect(p).toContain("근거는 셋뿐이다"); // 기존 규칙은 그대로 산다
+      expect(p).toContain("history 절만은");
+      expect(p).toContain("출처를 못 적겠으면 그 문장은 쓰지 마라");
+      expect(p).toContain("나머지 절은 예외 없이 셋뿐이다");
+    });
+
+    it("related는 후보 목록의 slug만 쓰게 하고, 후보를 목록으로 싣는다", () => {
+      const related: NeighborConcept[] = [
+        { slug: "paged-attention", name: "PagedAttention", sharedPapers: 3 },
+        { slug: "rope", name: "RoPE", sharedPapers: 1 },
+      ];
+      const p = buildEnrichPrompt({ target: target(), excerpts: [], related });
+      expect(p).toContain("# 관련 개념 후보");
+      expect(p).toContain("- paged-attention (PagedAttention) — 논문 3편 공유");
+      expect(p).toContain("- rope (RoPE) — 논문 1편 공유");
+      expect(p).toContain("목록에 있는 slug만");
+      expect(p).toContain("새로 만들어 붙이지 마라");
+    });
+
+    it("후보가 없으면 그 사실을 말하고 no_change가 답이라고 알려 준다(빈손을 감추지 않는다)", () => {
+      const p = buildEnrichPrompt({ target: target(), excerpts: [] });
+      expect(p).toContain("(없음 — 같은 논문을 공유하는 개념이 없다");
+      expect(p).toContain("related 절은 no_change가 맞는 답이다");
+    });
+
+    it("후보 목록은 프롬프트 재료일 뿐 — 발췌 규칙·no_change 허가는 그대로다", () => {
+      const p = buildEnrichPrompt({
+        target: target(), excerpts: [], related: [{ slug: "x", name: "X", sharedPapers: 1 }],
+      });
+      expect(p).toContain("정상적이고 흔한 답이다");
+      expect(p).toContain("길이를 채우려 하지 마라");
     });
   });
 

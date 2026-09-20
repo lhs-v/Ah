@@ -9,6 +9,7 @@ import type { EntityKind, EntitySectionEntry, SectionKey } from "@/classify/enti
 // 문자열로 복제하면 수집 쪽 상수를 고치는 순간 프롬프트가 조용히 거짓말을 한다(같은 사실을 두 곳이
 // 각자 선언하는 패턴). 순환은 없다: enrich-excerpts는 이 파일을 import하지 않는다.
 import { EXCERPT_CHARS, type Excerpt } from "@/classify/enrich-excerpts";
+import type { NeighborConcept } from "@/classify/enrich-neighbors";
 
 // h1-3(사용자 검수): mermaid 제거 — 순수 markdown(표·화살표·목록)으로 흐름을 표현해 앱·Confluence
 //   어디서든 별도 렌더러 없이 읽히게(§2). mermaid는 렌더러 의존이라 붙여넣는 곳에서 코드로 보임.
@@ -241,6 +242,24 @@ const ENRICH_EXCERPT_RULE =
   "요약 발췌가 이 항목을 전혀 다루지 않는 경우도 흔하다(링크는 노트 본문의 언급이 아니라 다른 신호로 붙는다) — 그런 발췌는 근거로 쓰지 말고 빼라. 남는 재료가 없으면 no_change다. " +
   `발췌는 ${EXCERPT_CHARS}자에서 잘리고 잘린 자리에 …가 붙어 있다 — 잘린 문장 너머를 추측하지 마라.`;
 
+// history 절은 이 프롬프트에서 **유일하게** "근거는 셋뿐"을 깨는 자리다(스펙 §4 ②). 깨야 하는 이유:
+// 한 항목의 역사는 정의상 내 서재 밖에서 시작하고(처음 제안한 논문이 서재에 없는 것이 보통이다),
+// 서재 안 재료만으로 쓰면 "이 개념은 2024년에 이 논문에서 처음 봤다"는 서재 편향이 사실로 굳는다.
+// 대신 값을 치르게 한다 — **출처를 문장에 적지 못하면 쓰지 말 것**. 그 한 줄이 이 절과 백과사전
+// 날조를 가르는 유일한 장치다(벤치마크 links의 "확인한 URL만" 규율과 같은 형태).
+const ENRICH_HISTORY_RULE =
+  "history 절만은 위 \"근거는 셋뿐\" 규칙의 **예외**다 — 이 항목이 처음 나온 때부터 최근 변형까지의 흐름은 서재 밖 지식으로 써도 된다. " +
+  "대신 그 문장에는 어디서 온 말인지를(논문 제목·연도·만든 곳) 본문에 함께 적어라 — 출처를 못 적겠으면 그 문장은 쓰지 마라. " +
+  "확실하지 않은 연도·순서를 단정하지 말고, 쓸 것이 없으면 no_change다. 나머지 절은 예외 없이 셋뿐이다.";
+
+// related 절의 위험은 history와 정반대다 — 여기서 LLM이 지어내는 것은 사실이 아니라 **slug**다.
+// 그럴듯한 slug(`rotary-embedding`)는 화면에서 눌리는 순간까지 아무도 검증하지 않고, 누르면 없는
+// 페이지로 간다. 그래서 어휘를 프롬프트가 닫아 준다(아래 "관련 개념 후보" 블록이 그 목록이다).
+const ENRICH_RELATED_RULE =
+  "related 절에서 다른 개념을 가리킬 때는 아래 \"관련 개념 후보\" 목록에 있는 slug만 쓴다 — 목록에 없는 개념을 새로 만들어 붙이지 마라(내 서재에 없는 곳을 가리키는 링크가 된다). " +
+  "각 항목은 무엇이 비슷하고 무엇이 다른지를 한 줄로 밝혀라 — 이름만 늘어놓은 절은 쓸모가 없다. " +
+  "후보가 없거나 차이를 말할 근거가 없으면 no_change다.";
+
 /** kind → 프롬프트 명사(화면 라벨이 아니라 **프롬프트용 문구** — ENRICH_SECTION_LABEL과 같은 층
  *  구분. 화면의 kind 명명은 terms.ts가 G-3 사용자 확정 단일 원천으로 소유한다 — 거기와 값이 같아
  *  보여도 공유하지 않는다). E-Task 1에서 삼항을 Record로 — kind가 늘면 여기가 tsc에서 빨개진다
@@ -364,6 +383,12 @@ const UNTITLED_PAPER = "(제목 없음)";
  * 지시(웹 검색 — 러너가 이 종에만 WebSearch를 허용한다, run-enrich.ts `enrichAllowedTools`)와 출력
  * 스키마가 붙는다. 갈래는 전부 `isBenchmark` 뒤에 있어 **개념·분야 프롬프트는 바이트 불변**이다 —
  * 그래서 이 변형은 ENRICH_PROMPT_VERSION 상향 없이 들어간다(상수 주석의 근거).
+ *
+ * 절 4개(개념 층 T8 · 스펙 §4): 묻는 절은 `PROMPT_SECTION_KEYS[kind]`가 정한다 — 절 보강 세 kind는
+ * definition·history·usage·related 넷이고, history는 "근거는 셋뿐"의 **유일한 예외**(출처 표기 강제),
+ * related는 후보 목록 밖 slug를 금지한다(목록은 호출자가 넘기는 `related` — classify/enrich-neighbors.ts).
+ * 두 규칙과 후보 블록은 그 절을 **묻는 회차에만** 실린다(askKeys 파생) — 저자·기관 검증기는 이 함수를
+ * 쓰지 않지만, 앞으로 2절만 묻는 주기 kind가 생겨도 규칙이 새지 않는다.
  */
 export function buildEnrichPrompt(input: {
   target: {
@@ -375,8 +400,11 @@ export function buildEnrichPrompt(input: {
     sections: EntitySectionEntry;
   };
   excerpts: readonly Excerpt[];
+  /** related 절의 후보(classify/enrich-neighbors.ts). 기본값 []는 "후보를 못 모았다"가 아니라
+   *  "이 호출자는 그 재료를 안 준다"이고, 프롬프트는 두 경우를 같게 말한다(없으면 no_change). */
+  related?: readonly NeighborConcept[];
 }): string {
-  const { target, excerpts } = input;
+  const { target, excerpts, related = [] } = input;
   const noun = ENRICH_NOUN[target.kind];
   const sectionLabel = ENRICH_SECTION_LABELS[target.kind];
   // 벤치마크 변형의 갈래는 셋 전부 이 불리언 뒤에 있다(links 지시·출력 스키마·CWC 문구 — 절 질문은
@@ -417,6 +445,14 @@ export function buildEnrichPrompt(input: {
           })
           .join("\n\n");
 
+  // 후보 블록은 related 절을 **묻는 kind에서만** 실린다 — 묻지 않는 절의 재료를 싣는 것은 토큰
+  // 낭비이자 "이것도 답하라"는 잘못된 신호다(잠긴 절을 출력 형식에서 빼는 것과 같은 규율).
+  const wantsRelated = askKeys.includes("related");
+  const relatedBlock =
+    related.length === 0
+      ? "(없음 — 같은 논문을 공유하는 개념이 없다. related 절은 no_change가 맞는 답이다.)"
+      : related.map((r) => `- ${r.slug} (${r.name}) — 논문 ${r.sharedPapers}편 공유`).join("\n");
+
   // benchmark만 절 스키마 뒤에 links·hfId가 붙는다 — kind 어휘는 지시문의 라벨 나열과 같은
   // SSOT(BENCHMARK_LINK_KINDS)에서 파생돼 둘이 갈릴 수 없다. 배열로 모아 join하는 것은 전 절 잠김의
   // 퇴화 입력(정상 경로에 없음 — 함수 도크)에서 `{, "links"…}` 같은 깨진 스키마를 안 만들기 위함이다.
@@ -445,6 +481,8 @@ export function buildEnrichPrompt(input: {
     ENRICH_NO_CHANGE_RULE,
     ENRICH_GROUNDING_RULE,
     ENRICH_EXCERPT_RULE,
+    ...(askKeys.includes("history") ? [ENRICH_HISTORY_RULE] : []),
+    ...(wantsRelated ? [ENRICH_RELATED_RULE] : []),
     ...(isBenchmark ? [ENRICH_BENCHMARK_LINKS_RULE] : []),
     [
       `출력 형식(JSON): {${format}}`,
@@ -460,6 +498,11 @@ export function buildEnrichPrompt(input: {
     `# CWC 원문 설명(영어 원천 — 참고용):\n${cwc}`,
     `# 현재 절\n${sectionBlock}`,
     `# 발췌 ${excerpts.length}건 — 이 ${noun}에 링크된 논문의 노트에서\n${excerptBlock}`,
+    // 명사를 "이 항목"으로 두는 이유는 이 파일의 규칙 문장들과 같다 — `개념`·`분야`는 받침이 갈려
+    // 조사가 두 벌이 된다(`이 개념과`/`이 분야와`). 어느 항목인지는 위 `# 개념:` 헤더가 이미 밝힌다.
+    ...(wantsRelated
+      ? [`# 관련 개념 후보 — 내 서재에서 이 항목과 같은 논문에 함께 걸린 개념 ${related.length}개\n${relatedBlock}`]
+      : []),
     // 마지막 한 줄. 발췌가 최대 47편 × 400자라 위 지시가 멀어지는데, 여기서 압박이 아니라 **허가**를
     // 되풀이하는 것이 요점이다 — 프롬프트의 마지막 문장이 "써라"로 끝나면 no_change가 어려워진다.
     `이제 위 출력 형식의 JSON만 출력하라. 바꿀 것이 없는 절은 "no_change"다.`,
