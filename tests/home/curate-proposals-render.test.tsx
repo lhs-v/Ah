@@ -12,6 +12,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { CurateProposals } from "@/app/status/jobs/curate-proposals";
 import type { ProposalRow } from "@/curate/proposals";
+import type { JobRunStatus } from "@/jobs/ids";
+import { STATUS_VOCAB } from "@/jobs/status-vocab";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 const row = (
@@ -22,7 +24,7 @@ const row = (
   methodId: `${n.toString(16).padStart(8, "0")}-0000-4000-8000-000000000001`,
   methodName: name, action, reason, after: {}, guard, createdAt: new Date("2026-09-20T00:00:00Z"),
 });
-const render = (proposals: ProposalRow[], lastRun: { when: string; summary: string } | null = null) =>
+const render = (proposals: ProposalRow[], lastRun: { when: string; summary: string; status: JobRunStatus } | null = null) =>
   renderToStaticMarkup(
     <AppRouterContext.Provider value={routerStub}>
       <CurateProposals proposals={proposals} lastRun={lastRun} />
@@ -48,10 +50,17 @@ describe("CurateProposals", () => {
   });
 
   it("[지금 큐레이션]은 항상 있고, 마지막 회차 요약이 있으면 함께 보인다", () => {
-    const html = render([], { when: "2026-09-19 09:00", summary: "큐레이션 후보 3 · 병합 1" });
+    const html = render([], { when: "2026-09-19 09:00", summary: "큐레이션 후보 3 · 병합 1", status: "ok" });
     expect(html).toContain("지금 큐레이션");
     expect(html).toContain("2026-09-19 09:00");
     expect(html).toContain("큐레이션 후보 3 · 병합 1");
+    expect(html).toContain(`>${STATUS_VOCAB.ok.label}<`);
+  });
+
+  it("마지막 회차의 상태 라벨·색(수정 라운드 1) — 실패 회차가 요약만으로 성공처럼 읽히지 않는다", () => {
+    const html = render([], { when: "2026-09-19 09:00", summary: "오류", status: "failed" });
+    expect(html).toContain(`>${STATUS_VOCAB.failed.label}<`);
+    expect(html).toContain("var(--err)");
   });
 
   it("guard가 있으면 강등 사유를 말로 적는다(R15) — 강등된 merge·rename만 guard를 갖는다", () => {

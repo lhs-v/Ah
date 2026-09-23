@@ -10,10 +10,10 @@ import {
   JOBS_REFRESH_MS, HISTORY_LIMIT, RECENT_PER_JOB, ROW_STATUS_VIEW, GROUP_ORDER, GROUP_LABEL,
   describeLines, runStatusView, fmtRunDuration, providerModelText, groupRows, filterRuns,
   historyJobOptions, nextText, providerState, llmPatchOf, providerField, withProviderField, jobPolicyPatchOf,
-  otherOf, type LlmPolicyForm,
+  otherOf, type LlmPolicyForm, type JobPolicyDraft, type OverrideDraft,
 } from "@/app/status/jobs/labels";
 import { JOB_META, JOB_ORDER } from "@/jobs/registry-meta";
-import { STATUS_VOCAB, TONE_COLOR } from "@/jobs/status-vocab";
+import { IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR } from "@/jobs/status-vocab";
 import { JOB_STATUSES, type JobId, type LegacyJobName } from "@/jobs/ids";
 import type { RunView } from "@/jobs/view";
 
@@ -56,7 +56,8 @@ describe("describeLines(ⓘ 세 줄 — J6)", () => {
 });
 
 describe("runStatusView — 5어휘 + 진행 중", () => {
-  it("finishedAt이 없으면 '진행 중'(status 기본값 ok에 속지 않는다)", () => {
+  it("finishedAt이 없으면 '진행 중'(status 기본값 ok에 속지 않는다) — IN_PROGRESS_VOCAB·TONE_COLOR 한 벌", () => {
+    expect(runStatusView("ok", null)).toEqual({ label: IN_PROGRESS_VOCAB.label, color: TONE_COLOR[IN_PROGRESS_VOCAB.tone] });
     expect(runStatusView("ok", null).label).toBe("진행 중");
   });
   it("끝난 회차는 STATUS_VOCAB 라벨·톤 색 그대로", () => {
@@ -145,16 +146,29 @@ describe("정책 폼 패치", () => {
     expect(next.claudeModel).toBe("opus");
     expect(otherOf("claude")).toBe("codex");
   });
-  it("jobPolicyPatchOf — 주기 잡은 intervalDays, 나머지는 perHour", () => {
-    const off = { on: false, provider: "claude" as const, model: null, effort: null };
-    expect(jobPolicyPatchOf({ mode: "periodic", usesProvider: false }, 14, off)).toEqual({ intervalDays: 14 });
-    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: false }, 60, off)).toEqual({ perHour: 60 });
+  const off = { on: false, provider: "claude" as const, model: null, effort: null };
+  const start = (rate: number | null, override: OverrideDraft = off): JobPolicyDraft => ({ rate, override });
+  it("jobPolicyPatchOf — 바뀐 칸만(수정 라운드 1 M1): 주기 잡은 intervalDays, 나머지는 perHour · 안 바뀌면 빈 객체", () => {
+    expect(jobPolicyPatchOf({ mode: "periodic", usesProvider: false }, start(null), start(14))).toEqual({ intervalDays: 14 });
+    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: false }, start(30), start(60))).toEqual({ perHour: 60 });
+    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: false }, start(30), start(null))).toEqual({ perHour: null });
+    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, start(30), start(30))).toEqual({});
   });
-  it("jobPolicyPatchOf — '다르게' 끄면 덮어쓰기 셋을 null(전역 상속)로, 켜면 그 값으로", () => {
-    const off = { on: false, provider: "codex" as const, model: "gpt-5.5", effort: "low" };
-    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, 5, off))
-      .toEqual({ perHour: 5, provider: null, model: null, effort: null });
-    expect(jobPolicyPatchOf({ mode: "immediate", usesProvider: true }, null, { ...off, on: true }))
-      .toEqual({ perHour: null, provider: "codex", model: "gpt-5.5", effort: "low" });
+  it("jobPolicyPatchOf — 덮어쓰기는 묶음: 셋 중 하나만 바뀌어도 셋을 함께 · 끄면 셋 다 null(전역 상속) · 숫자 칸은 안 건드린다", () => {
+    const on = { on: true, provider: "codex" as const, model: "gpt-5.5", effort: "low" };
+    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, start(5, on), start(5, off)))
+      .toEqual({ provider: null, model: null, effort: null });
+    expect(jobPolicyPatchOf({ mode: "immediate", usesProvider: true }, start(null), start(null, on)))
+      .toEqual({ provider: "codex", model: "gpt-5.5", effort: "low" });
+    expect(jobPolicyPatchOf({ mode: "immediate", usesProvider: true }, start(null, on), start(null, { ...on, effort: null })))
+      .toEqual({ provider: "codex", model: "gpt-5.5", effort: null });
+  });
+  it("jobPolicyPatchOf — '다르게'가 꺼진 채 속 칸만 달라도(끈 상태의 잔값) 저장 칸은 같다 → 보내지 않는다", () => {
+    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, start(5), start(5, { ...off, provider: "codex", model: "gpt-5.5" })))
+      .toEqual({});
+  });
+  it("jobPolicyPatchOf — 공급자를 안 쓰는 잡은 덮어쓰기 칸을 보내지 않는다", () => {
+    const on = { on: true, provider: "codex" as const, model: null, effort: null };
+    expect(jobPolicyPatchOf({ mode: "periodic", usesProvider: false }, start(7), start(7, on))).toEqual({});
   });
 });

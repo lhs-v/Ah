@@ -59,7 +59,7 @@ export default function StatusStrip(props: {
       background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.55rem 0.8rem",
     }}>
       <span data-part="daemon" style={{ color: "var(--text)" }}>
-        <span style={{ color: daemon.alive ? "var(--ok)" : "var(--err)" }}>●</span>
+        <span aria-hidden="true" style={{ color: daemon.alive ? "var(--ok)" : "var(--err)" }}>●</span>
         {" "}데몬 {daemon.alive ? "가동" : "멈춤"}
         <span style={{ color: "var(--muted)" }}>
           {" · "}마지막 틱 {daemon.lastTickAt ? fmtWhen(new Date(daemon.lastTickAt), now) : "기록 없음"}
@@ -70,15 +70,17 @@ export default function StatusStrip(props: {
         const s = providerState(providers[p], now);
         return (
           <span key={p} data-provider={p} style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--text)" }}>
-            <span style={{ color: s.color }}>●</span>
+            <span aria-hidden="true" style={{ color: s.color }}>●</span>
             {p} {s.label}
             {s.paused && (
               <button
+                type="button"
                 onClick={() => resume(p)}
                 disabled={busy != null}
+                aria-label={`${p} 재개`}
                 title="정지를 풀고 데몬을 깨웁니다(재개 예정 시각을 기다리지 않음)"
                 style={{
-                  fontSize: 11, padding: "0.15rem 0.6rem", borderRadius: 6, fontWeight: 600,
+                  fontSize: 11, padding: "0.15rem 0.6rem", minHeight: 32, borderRadius: 6, fontWeight: 600,
                   border: "1px solid var(--accent-teal)", background: "var(--surface)", color: "var(--accent-teal)",
                   cursor: busy ? "default" : "pointer",
                 }}
@@ -92,7 +94,7 @@ export default function StatusStrip(props: {
       <span data-part="today" style={{ color: capHit ? "var(--accent-gold)" : "var(--muted)" }}>
         오늘 호출 {today.calls}{today.cap != null ? ` / 총량 ${today.cap}` : " · 일일 총량 없음"}
       </span>
-      {msg && <span style={{ flexBasis: "100%", color: "var(--muted)" }}>{msg}</span>}
+      {msg && <span role="status" style={{ flexBasis: "100%", color: "var(--muted)" }}>{msg}</span>}
     </div>
   );
 }

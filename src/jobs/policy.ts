@@ -22,6 +22,7 @@ import { jobPolicy, llmPolicy, LLM_PROVIDERS, type LlmProvider } from "@/db/sche
 import { otherProvider } from "@/notes/llm-provider";
 import { JOB_IDS, isJobId, type JobId } from "./ids";
 import { PROVIDER_VOCAB } from "./llm-vocab";
+import { POLICY_BOUNDS } from "./policy-bounds";
 import { JOB_META, type JobMeta } from "./registry-meta";
 
 export type LlmPolicy = typeof llmPolicy.$inferSelect;
@@ -61,13 +62,9 @@ export type JobPolicyPatch = Partial<Pick<JobPolicyRow,
  *  없다 — 1시간 뒤 판정이 탐침처럼 다시 시도하고, 또 막히면 다시 1시간(비용은 막힌 호출 1회). 0051 백필과 같은 값. */
 export const PROVIDER_PAUSE_UNKNOWN_RESET_MS = 60 * 60_000;
 
-/** 숫자 입력 경계. 0은 받지 않는다 — "끔"은 enabled 한 길이다(상한 0이 사실상 끔이 되면 화면이 두 스위치를 갖는다). */
-export const POLICY_BOUNDS = {
-  perHour: { min: 1, max: 120 },
-  intervalDays: { min: 1, max: 60 },
-  dailyCap: { min: 1, max: 1000 },
-  hour: { min: 0, max: 23 },
-} as const;
+/** 숫자 입력 경계. 0은 받지 않는다 — "끔"은 enabled 한 길이다(상한 0이 사실상 끔이 되면 화면이 두 스위치를 갖는다).
+ *  값은 순수 모듈 policy-bounds.ts 한 벌 — /status/jobs 입력칸 min·max도 같은 표를 읽는다(여기는 재수출). */
+export { POLICY_BOUNDS };
 
 function isProvider(v: unknown): v is LlmProvider {
   return typeof v === "string" && (LLM_PROVIDERS as readonly string[]).includes(v);

@@ -58,7 +58,7 @@ function runRow(r: RunView, now: number) {
         <span style={{ fontSize: 10, color: "var(--muted)", opacity: 0.75 }}>{fmtAbs(started)}</span>
       </span>
       <span style={{ flex: "0 0 80px", fontSize: 13, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{r.label}</span>
-      <span style={{ flex: "0 0 48px", fontSize: 12, color: st.color }}>{st.label}</span>
+      <span style={{ flex: "0 0 64px", fontSize: 12, color: st.color }}>{st.label}</span>
       <span style={{ flex: "0 0 60px", fontSize: 12, color: "var(--muted)" }}>{fmtRunDuration(r.durationMs, r.finishedAt)}</span>
       <span style={{ flex: "1 1 auto", minWidth: 0, fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={r.summary}>
         {r.summary}
@@ -271,7 +271,7 @@ export default async function StatusPage() {
             <div style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.3rem 0.4rem", borderBottom: "1px solid var(--border)", fontSize: 11, color: "var(--muted)" }}>
               <span style={{ flex: "0 0 84px" }}>언제</span>
               <span style={{ flex: "0 0 80px" }}>무엇</span>
-              <span style={{ flex: "0 0 48px" }}>결과</span>
+              <span style={{ flex: "0 0 64px" }}>결과</span>
               <span style={{ flex: "0 0 60px" }}>소요</span>
               <span style={{ flex: "1 1 auto", minWidth: 0 }}>요약</span>
             </div>

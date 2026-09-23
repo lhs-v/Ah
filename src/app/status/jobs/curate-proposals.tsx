@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { ProposalRow } from "@/curate/proposals";
+import type { JobRunStatus } from "@/jobs/ids";
+import { doneStatusView } from "./labels";
 
 /**
  * /status/jobs "큐레이터 제안" 덱(개념 층 §3.2·§5 · 실행 구조 리뉴얼 §6-4에서 /status로부터 이사) — 병합·개명은
@@ -36,9 +38,11 @@ export type ProposalCard = Pick<ProposalRow, "revisionId" | "methodName" | "acti
 export function CurateProposals(props: {
   proposals: ProposalCard[];
   /** 마지막 회차(잡 표 curate 행의 "마지막"과 같은 값) — 서버에서 미리 포맷해 내린다(요약 문법은 @/jobs/summary summarizeRun 한 원천). */
-  lastRun: { when: string; summary: string } | null;
+  lastRun: { when: string; summary: string; status: JobRunStatus } | null;
 }) {
   const { proposals, lastRun } = props;
+  // "마지막"은 종결 회차다(잡 표 curate 행과 같은 값) — 실패·막힘을 성공처럼 요약만 적지 않도록 상태 라벨·색을 붙인다.
+  const lastStatus = lastRun ? doneStatusView(lastRun.status) : null;
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -46,6 +50,7 @@ export function CurateProposals(props: {
   const btn = (active: boolean): React.CSSProperties => ({
     fontSize: 12,
     padding: "0.3rem 0.7rem",
+    minHeight: 32,
     borderRadius: 6,
     border: "1px solid var(--border)",
     background: active ? "#1e2a52" : "var(--surface)",
@@ -102,12 +107,12 @@ export function CurateProposals(props: {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <button onClick={curateNow} disabled={busy != null} style={{ ...btn(busy === "curate-now"), fontWeight: 600 }}>
+        <button type="button" onClick={curateNow} disabled={busy != null} style={{ ...btn(busy === "curate-now"), fontWeight: 600 }}>
           지금 큐레이션
         </button>
-        {lastRun && (
+        {lastRun && lastStatus && (
           <span style={{ fontSize: 11, color: "var(--muted)" }}>
-            마지막 {lastRun.when} · {lastRun.summary}
+            마지막 {lastRun.when} · <span style={{ color: lastStatus.color }}>{lastStatus.label}</span> · {lastRun.summary}
           </span>
         )}
       </div>
@@ -132,14 +137,14 @@ export function CurateProposals(props: {
                 </span>
               )}
               <span style={{ flex: "0 0 auto", display: "flex", gap: 6 }}>
-                <button onClick={() => decide(p.revisionId, "apply")} disabled={busy != null} style={btn(busy === p.revisionId)}>적용</button>
-                <button onClick={() => decide(p.revisionId, "dismiss")} disabled={busy != null} style={btn(false)}>무시</button>
+                <button type="button" onClick={() => decide(p.revisionId, "apply")} disabled={busy != null} style={btn(busy === p.revisionId)}>적용</button>
+                <button type="button" onClick={() => decide(p.revisionId, "dismiss")} disabled={busy != null} style={btn(false)}>무시</button>
               </span>
             </div>
           ))}
         </div>
       )}
-      {msg && <div style={{ fontSize: 12, color: busy ? "var(--accent-gold)" : "var(--muted)" }}>{msg}</div>}
+      {msg && <div role="status" style={{ fontSize: 12, color: busy ? "var(--accent-gold)" : "var(--muted)" }}>{msg}</div>}
     </div>
   );
 }

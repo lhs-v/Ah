@@ -6,12 +6,11 @@
 import type { JobId } from "@/jobs/ids";
 import type { JobRowView, RunView } from "@/jobs/view";
 import JobRow from "./job-row";
-import { JOB_GRID, JOB_HEADERS, groupRows, type LlmOptions } from "./labels";
+import { JOB_GRID, JOB_HEADERS, groupRows } from "./labels";
 
 export default function JobsTable(props: {
   jobs: readonly JobRowView[];
   recentByJob: Partial<Record<JobId, RunView[]>>;
-  options: LlmOptions;
   now: number;
 }) {
   const groups = groupRows(props.jobs);
@@ -32,7 +31,7 @@ export default function JobsTable(props: {
           <section key={g.group} data-group={g.group}>
             <h3 style={{ fontSize: 13, fontWeight: 600, margin: "0.8rem 0 0.2rem", color: "var(--text)" }}>{g.label}</h3>
             {g.rows.map((r) => (
-              <JobRow key={r.id} row={r} recent={props.recentByJob[r.id] ?? []} options={props.options} now={props.now} />
+              <JobRow key={r.id} row={r} recent={props.recentByJob[r.id] ?? []} now={props.now} />
             ))}
           </section>
         ))}

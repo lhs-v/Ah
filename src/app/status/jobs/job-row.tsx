@@ -14,16 +14,25 @@
  * 경고를 덧붙인다(R42 — 응답을 완전히 무시하지 않는다).
  * "다르게"(J3)는 공급자·모델·effort 세 칸을 한 묶음으로 켜고 끈다 — 끄면 셋 다 null(전역 상속)로 저장.
  * usesProvider가 아닌 잡(판정·수확)에는 칸이 없다(공급자 정책의 영향을 안 받는다 — 레지스트리).
+ *
+ * 수정 라운드 1:
+ *  - M1 편집 초안은 job_policy 행 그대로(row.raw)에서 출발하고, 저장은 바뀐 칸만 보낸다(labels.jobPolicyPatchOf).
+ *    초안은 PolicyEditor가 들고, 그 key가 row.raw.updatedAt이다 — 저장(이 화면이든 다른 탭이든)으로 행이 바뀌면
+ *    초안이 서버 값으로 다시 선다. 30초 새로고침은 updatedAt을 안 바꾸므로 편집 중인 값을 지우지 않는다.
+ *  - M2 상태 칸은 "진행 중"(row.status)을 로컬 켜짐 스위치보다 먼저 본다 — 꺼도 도는 중인 단위는 끝까지 돈다.
+ *  - 선택지는 @/jobs/llm-vocab PROVIDER_VOCAB, 숫자 칸 경계는 @/jobs/policy-bounds POLICY_BOUNDS(검증기와 한 벌).
  */
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { JOB_META } from "@/jobs/registry-meta";
+import { PROVIDER_VOCAB } from "@/jobs/llm-vocab";
+import { POLICY_BOUNDS } from "@/jobs/policy-bounds";
 import { fmtAbs, fmtWhen } from "@/app/format-time";
 import type { JobRowView, RunView } from "@/jobs/view";
 import {
-  JOB_GRID, PROVIDERS, RECENT_PER_JOB, ROW_STATUS_VIEW, describeLines, initialDraft, jobPolicyPatchOf,
-  nextText, providerModelText, rateOf, runStatusView,
-  type LlmOptions, type OverrideDraft, type Provider,
+  JOB_GRID, PROVIDERS, RECENT_PER_JOB, ROW_STATUS_VIEW, describeLines, doneStatusView, initialDraft,
+  jobPolicyPatchOf, nextText, providerModelText, rateOf, runStatusView,
+  type JobPolicyDraft, type OverrideDraft, type Provider,
 } from "./labels";
 
 const inputStyle: React.CSSProperties = {
@@ -32,15 +41,17 @@ const inputStyle: React.CSSProperties = {
 };
 const labelStyle: React.CSSProperties = { fontSize: 12, color: "var(--muted)", display: "flex", flexDirection: "column", gap: 3 };
 const ellipsis: React.CSSProperties = { minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
+/** 누르는 것(버튼·summary)의 최소 높이 — 표 행 안에서도 포인터·손가락 목표가 너무 작지 않게. */
+const HIT = 32;
 
-/** "다르게" 칸 — props만 받는다(상태는 JobRow가 든다). 켜져 있을 때만 세 칸이 DOM에 선다. */
+/** "다르게" 칸 — props만 받는다(상태는 PolicyEditor가 든다). 켜져 있을 때만 세 칸이 DOM에 선다. */
 export function OverrideFields(props: {
   draft: OverrideDraft;
-  options: LlmOptions;
   disabled: boolean;
   onChange: (d: OverrideDraft) => void;
 }) {
-  const { draft, options } = props;
+  const { draft } = props;
+  const vocab = PROVIDER_VOCAB[draft.provider];
   return (
     <div data-override={draft.on ? "on" : "off"} style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-end" }}>
       <label style={{ ...labelStyle, flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -76,7 +87,7 @@ export function OverrideFields(props: {
               style={inputStyle}
             >
               <option value="">전역 칸 따름</option>
-              {options[draft.provider].models.map((m) => <option key={m} value={m}>{m}</option>)}
+              {vocab.models.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
           </label>
           <label style={labelStyle}>
@@ -88,11 +99,59 @@ export function OverrideFields(props: {
               style={inputStyle}
             >
               <option value="">전역 칸 따름</option>
-              {options[draft.provider].efforts.map((x) => <option key={x} value={x}>{x}</option>)}
+              {vocab.efforts.map((x) => <option key={x} value={x}>{x}</option>)}
             </select>
           </label>
         </>
       )}
+    </div>
+  );
+}
+
+/** 펼침의 설정 칸(숫자 + "다르게") — 초안 상태의 주인. 부모가 key={row.raw.updatedAt}으로 다시 세운다(M1).
+ *  initial은 마운트 때 한 번 고정한다 — "바뀐 칸만 보낸다"의 비교 기준이 곧 이 행의 서버 값이다. */
+function PolicyEditor(props: {
+  row: JobRowView;
+  busy: boolean;
+  onSave: (patch: Record<string, unknown>) => void;
+}) {
+  const { row } = props;
+  const meta = JOB_META[row.id];
+  const [initial] = useState<JobPolicyDraft>(() => ({ rate: rateOf(row), override: initialDraft(row) }));
+  const [rate, setRate] = useState<number | null>(initial.rate);
+  const [draft, setDraft] = useState<OverrideDraft>(initial.override);
+  const periodic = row.mode === "periodic";
+  const bounds = periodic ? POLICY_BOUNDS.intervalDays : POLICY_BOUNDS.perHour;
+  const fallback = periodic ? meta.defaults.intervalDays : meta.defaults.perHour;
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end" }}>
+      <label style={labelStyle}>
+        {periodic ? "주기(일)" : "시간당 상한"}
+        <input
+          type="number"
+          name="rate"
+          min={bounds.min}
+          max={bounds.max}
+          step={1}
+          placeholder={fallback != null ? `기본 ${fallback}` : "기본값"}
+          value={rate ?? ""}
+          onChange={(e) => setRate(e.target.value === "" ? null : Number(e.target.value))}
+          style={{ ...inputStyle, width: 80 }}
+        />
+      </label>
+      {meta.usesProvider && <OverrideFields draft={draft} disabled={props.busy} onChange={setDraft} />}
+      <button
+        type="button"
+        onClick={() => props.onSave(jobPolicyPatchOf(meta, initial, { rate, override: draft }))}
+        disabled={props.busy}
+        style={{
+          fontSize: 12, padding: "0.25rem 0.6rem", minHeight: HIT, borderRadius: 6, background: "var(--surface)",
+          border: "1px solid var(--border)", color: "var(--text)",
+          cursor: props.busy ? "default" : "pointer", opacity: props.busy ? 0.6 : 1,
+        }}
+      >
+        저장
+      </button>
     </div>
   );
 }
@@ -116,16 +175,14 @@ function RecentRuns({ runs }: { runs: readonly RunView[] }) {
   );
 }
 
-export default function JobRow(props: { row: JobRowView; recent: readonly RunView[]; options: LlmOptions; now: number }) {
-  const { row, options, now } = props;
-  const meta = JOB_META[row.id];
+export default function JobRow(props: { row: JobRowView; recent: readonly RunView[]; now: number }) {
+  const { row, now } = props;
   const router = useRouter();
+  const descId = useId();
   const [busy, setBusy] = useState<null | "toggle" | "run" | "save">(null);
   const [msg, setMsg] = useState<string | null>(null);
   // 30초 router.refresh()는 클라 상태를 보존한다 — 이 화면이 enabled의 유일한 작성자라 로컬 값이 곧 서버 값이다.
   const [enabled, setEnabled] = useState(row.policy.enabled);
-  const [rate, setRate] = useState<number | null>(rateOf(row));
-  const [draft, setDraft] = useState<OverrideDraft>(initialDraft(row));
   const base = `/api/jobs/${encodeURIComponent(row.id)}`;
 
   // 구 note-policy.tsx 관례: 진행 중 비활성 · 실패는 본문 error를 그대로 · 성공은 router.refresh().
@@ -169,19 +226,26 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
     await send("run", `${base}/run`, {}, "요청했습니다 — 데몬이 곧 1회 실행합니다(창·주기·상한 무시).");
   }
 
-  async function save() {
+  async function save(patch: Record<string, unknown>) {
     if (busy) return;
-    await send("save", `${base}/policy`, jobPolicyPatchOf(meta, rate, draft), "저장했습니다.");
+    // 바뀐 칸이 없으면 보내지 않는다(검증기는 빈 패치를 거부한다 — 실패 문구 대신 사실을 말한다).
+    if (Object.keys(patch).length === 0) {
+      setMsg("바뀐 칸이 없습니다.");
+      return;
+    }
+    await send("save", `${base}/policy`, patch, "저장했습니다.");
   }
 
-  const st = enabled
-    ? ROW_STATUS_VIEW[row.status === "off" ? "idle" : row.status]
-    : ROW_STATUS_VIEW.off;
-  // "마지막"은 끝난 회차라 finishedAt 자리에 그 시각을 넘긴다(runStatusView는 null 여부만 본다).
-  const last = row.last ? runStatusView(row.last.status, row.last.at) : null;
+  // M2: 진행 중은 로컬 스위치보다 먼저 — 방금 껐어도 도는 중인 단위·회차는 끝까지 돈다(꺼짐은 "다음 판정부터").
+  const st = row.status === "running"
+    ? ROW_STATUS_VIEW.running
+    : !enabled
+      ? ROW_STATUS_VIEW.off
+      : ROW_STATUS_VIEW[row.status === "off" ? "idle" : row.status];
+  const last = row.last ? doneStatusView(row.last.status) : null;
   const lines = describeLines(row.describe);
   const btn = (accent: boolean): React.CSSProperties => ({
-    fontSize: 12, padding: "0.25rem 0.6rem", borderRadius: 6, background: "var(--surface)",
+    fontSize: 12, padding: "0.25rem 0.6rem", minHeight: HIT, borderRadius: 6, background: "var(--surface)",
     border: `1px solid ${accent ? "var(--accent-teal)" : "var(--border)"}`,
     color: accent ? "var(--accent-teal)" : "var(--text)", fontWeight: accent ? 600 : 400,
     cursor: busy ? "default" : "pointer", opacity: busy ? 0.6 : 1,
@@ -189,12 +253,24 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
 
   return (
     <div data-job={row.id} style={{ borderBottom: "1px solid var(--border)" }}>
-      <div style={{ display: "grid", gridTemplateColumns: JOB_GRID, gap: 8, alignItems: "baseline", padding: "0.45rem 0.4rem" }}>
-        <span style={{ ...ellipsis, fontSize: 13, color: "var(--text)" }}>
-          {row.label}{" "}
-          <span title={lines.join("\n")} aria-label={`${row.label} 설명`} style={{ cursor: "help", color: "var(--muted)", fontSize: 12 }}>
+      <div style={{ display: "grid", gridTemplateColumns: JOB_GRID, gap: 8, alignItems: "center", padding: "0.3rem 0.4rem" }}>
+        <span style={{ display: "flex", alignItems: "center", gap: 2, minWidth: 0 }}>
+          <span style={{ ...ellipsis, fontSize: 13, color: "var(--text)" }}>{row.label}</span>
+          {/* ⓘ는 말줄임 칸 밖의 버튼이다 — 이름이 잘려도 가려지지 않고 키보드로 닿는다. 세 줄은 호버에 title
+              툴팁으로, 스크린 리더에는 aria-describedby(숨긴 설명 요소)로 간다. */}
+          <button
+            type="button"
+            title={lines.join("\n")}
+            aria-label={`${row.label} 설명`}
+            aria-describedby={descId}
+            style={{
+              flex: "0 0 auto", minHeight: HIT, minWidth: 24, padding: "0 4px", border: "none", background: "transparent",
+              cursor: "help", color: "var(--muted)", fontSize: 12,
+            }}
+          >
             ⓘ
-          </span>
+          </button>
+          <span id={descId} hidden>{lines.join(" / ")}</span>
         </span>
         <span style={{ fontSize: 12, color: st.color }}>{st.label}</span>
         <span style={{ fontSize: 12, color: "var(--muted)" }}>{row.cadence}</span>
@@ -210,13 +286,15 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
         </span>
         <span style={{ fontSize: 12, color: "var(--muted)" }}>{nextText(row.next, now)}</span>
         <span style={{ display: "flex", gap: 6, justifyContent: "flex-end", alignItems: "center" }}>
-          <label style={{ fontSize: 12, color: "var(--muted)", display: "flex", alignItems: "center", gap: 4 }}>
+          <label style={{ fontSize: 12, color: "var(--muted)", display: "flex", alignItems: "center", gap: 4, minHeight: HIT }}>
             <input type="checkbox" name="enabled" checked={enabled} disabled={busy != null} onChange={toggle} />
             켜짐
           </label>
           <button
+            type="button"
             onClick={runNow}
             disabled={busy != null}
+            aria-label={`${row.label} 지금 실행`}
             title="창·주기·상한을 무시하고 1단위(주기 잡은 1회차)를 곧바로 실행합니다"
             style={btn(true)}
           >
@@ -226,7 +304,7 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
       </div>
 
       <details style={{ padding: "0 0.4rem 0.5rem" }}>
-        <summary style={{ fontSize: 11, color: "var(--muted)", cursor: "pointer" }}>
+        <summary style={{ fontSize: 11, color: "var(--muted)", cursor: "pointer", minHeight: HIT, display: "flex", alignItems: "center" }}>
           펼치기 — 설명 · 설정 · 최근 {RECENT_PER_JOB}회
         </summary>
         <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 8 }}>
@@ -238,28 +316,11 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
             <dt style={{ color: "var(--muted)" }}>왜</dt>
             <dd style={{ margin: 0 }}>{row.describe.why}</dd>
           </dl>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end" }}>
-            <label style={labelStyle}>
-              {row.mode === "periodic" ? "주기(일)" : "시간당 상한"}
-              <input
-                type="number"
-                name="rate"
-                min={row.mode === "periodic" ? 1 : 0}
-                placeholder="기본값"
-                value={rate ?? ""}
-                onChange={(e) => setRate(e.target.value === "" ? null : Number(e.target.value))}
-                style={{ ...inputStyle, width: 72 }}
-              />
-            </label>
-            {meta.usesProvider && (
-              <OverrideFields draft={draft} options={options} disabled={busy != null} onChange={setDraft} />
-            )}
-            <button onClick={save} disabled={busy != null} style={btn(false)}>저장</button>
-          </div>
+          <PolicyEditor key={row.raw.updatedAt ?? "no-row"} row={row} busy={busy != null} onSave={save} />
           <RecentRuns runs={props.recent.slice(0, RECENT_PER_JOB)} />
         </div>
       </details>
-      {msg && <div style={{ fontSize: 12, color: "var(--muted)", padding: "0 0.4rem 0.4rem" }}>{msg}</div>}
+      {msg && <div role="status" style={{ fontSize: 12, color: "var(--muted)", padding: "0 0.4rem 0.4rem" }}>{msg}</div>}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 /**
  * /status/jobs 전역 LLM 정책 카드(스펙 §4 llm_policy · §6-2 · J3) 정적 렌더.
  * 계약: ① 고른 공급자의 모델·effort 칸만 펼친다(다른 쪽은 DOM에 없다) ② 폴백을 켜면 보조 공급자 칸이
- * "폴백용"으로 따라 선다 ③ 선택지는 props(서버가 llm-provider 어휘에서 만든다)에서만 온다
+ * "폴백용"으로 따라 선다 ③ 선택지는 @/jobs/llm-vocab PROVIDER_VOCAB 한 벌(수정 라운드 1 — 검증기와 같은 표)
  * ④ 조용한 시간(창)·일일 총량·[저장]이 한 카드에 있다.
  * 폼 상태는 useState(initial)라 정적 렌더가 initial 그대로를 보여 준다(클릭 없이 분기를 본다).
  */
@@ -9,13 +9,11 @@ import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import LlmPolicyCard, { ProviderFields } from "@/app/status/jobs/llm-policy-card";
-import type { LlmOptions, LlmPolicyForm } from "@/app/status/jobs/labels";
+import type { LlmPolicyForm } from "@/app/status/jobs/labels";
+import { PROVIDER_VOCAB } from "@/jobs/llm-vocab";
+import { POLICY_BOUNDS } from "@/jobs/policy-bounds";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
-const OPTIONS: LlmOptions = {
-  claude: { models: ["sonnet", "opus"], efforts: ["low", "high", "max"] },
-  codex: { models: ["gpt-6-astra", "gpt-5.5"], efforts: ["low", "xhigh"] },
-};
 const FORM: LlmPolicyForm = {
   provider: "claude", fallback: false, claudeModel: "opus", claudeEffort: null, codexModel: null, codexEffort: null,
   windowStartHour: 1, windowEndHour: 7, dailyCap: null,
@@ -23,7 +21,7 @@ const FORM: LlmPolicyForm = {
 const render = (over: Partial<LlmPolicyForm> = {}) =>
   renderToStaticMarkup(
     <AppRouterContext.Provider value={routerStub}>
-      <LlmPolicyCard initial={{ ...FORM, ...over }} options={OPTIONS} />
+      <LlmPolicyCard initial={{ ...FORM, ...over }} />
     </AppRouterContext.Provider>,
   );
 
@@ -52,11 +50,22 @@ describe("LlmPolicyCard — 공급자별 칸 접힘", () => {
     expect(render({ provider: "codex" })).not.toContain('data-provider="claude"');
   });
 
-  it("저장된 값이 선택돼 있고, 선택지는 props 그대로 + '기본(CLI)'", () => {
+  it("저장된 값이 선택돼 있고, 선택지는 PROVIDER_VOCAB 그대로 + '기본(CLI)'", () => {
     const html = render();
     expect(html).toContain('<option value="opus" selected="">opus</option>');
-    expect(html).toContain('<option value="max">max</option>');
+    for (const e of PROVIDER_VOCAB.claude.efforts) expect(html).toContain(`<option value="${e}">${e}</option>`);
     expect(html).toContain('<option value="" selected="">기본(CLI)</option>'); // claudeEffort null
+    expect(html).not.toContain(`<option value="${PROVIDER_VOCAB.codex.models[0]}"`); // 고르지 않은 공급자 어휘는 없다
+  });
+
+  it("숫자 칸 경계는 POLICY_BOUNDS(검증기와 한 벌) — 일일 총량 min·max·step, 시각은 0~23", () => {
+    const html = render();
+    const cap = html.match(/<input[^>]*name="daily-cap"[^>]*>/)?.[0] ?? "";
+    expect(cap).toContain(`min="${POLICY_BOUNDS.dailyCap.min}"`);
+    expect(cap).toContain(`max="${POLICY_BOUNDS.dailyCap.max}"`);
+    expect(cap).toContain('step="1"');
+    const start = html.slice(html.indexOf('name="window-start"'), html.indexOf("</select>", html.indexOf('name="window-start"')));
+    expect(start.match(/<option /g) ?? []).toHaveLength(POLICY_BOUNDS.hour.max - POLICY_BOUNDS.hour.min + 1);
   });
 
   it("조용한 시간(창)·일일 총량(비면 '없음')·[저장]", () => {
@@ -73,7 +82,7 @@ describe("LlmPolicyCard — 공급자별 칸 접힘", () => {
 describe("ProviderFields", () => {
   it("폴백 역할이면 legend에 '폴백용'", () => {
     const html = renderToStaticMarkup(
-      <ProviderFields provider="codex" role="fallback" model="gpt-5.5" effort={null} options={OPTIONS} onChange={() => {}} />,
+      <ProviderFields provider="codex" role="fallback" model="gpt-5.5" effort={null} onChange={() => {}} />,
     );
     expect(html).toContain("codex — 폴백용");
     expect(html).toContain('<option value="gpt-5.5" selected="">gpt-5.5</option>');

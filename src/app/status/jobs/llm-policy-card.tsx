@@ -13,17 +13,23 @@
  * 제안)·판정·수확은 창과 무관하다(레지스트리 usesWindow).
  *
  * 폼·fetch·오류 표시는 구 note-policy.tsx 관례 그대로(저장 중 비활성 · "저장 실패: {error}" · 성공 시
- * router.refresh()). 선택지는 props로 받는다(labels.ts LlmOptions 도크 — 클라 번들에 drizzle을 싣지 않는다).
+ * router.refresh()). 선택지는 @/jobs/llm-vocab PROVIDER_VOCAB(검증기와 한 벌, import 0 순수 모듈 — 클라 번들에
+ * drizzle이 실리지 않는다), 시각·총량 칸 경계는 @/jobs/policy-bounds POLICY_BOUNDS(수정 라운드 1).
  * ProviderFields를 export하는 이유는 테스트다(PausedNotice와 같은 props-only 하위 컴포넌트 관례).
  */
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { PROVIDER_VOCAB } from "@/jobs/llm-vocab";
+import { POLICY_BOUNDS } from "@/jobs/policy-bounds";
 import {
   PROVIDERS, llmPatchOf, otherOf, providerField, withProviderField,
-  type LlmOptions, type LlmPolicyForm, type Provider,
+  type LlmPolicyForm, type Provider,
 } from "./labels";
 
-const HOURS = Array.from({ length: 24 }, (_, h) => h);
+const HOURS = Array.from(
+  { length: POLICY_BOUNDS.hour.max - POLICY_BOUNDS.hour.min + 1 },
+  (_, i) => POLICY_BOUNDS.hour.min + i,
+);
 const inputStyle: React.CSSProperties = {
   padding: "0.25rem 0.4rem", fontSize: 13, background: "var(--bg, #0d1220)",
   border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)",
@@ -35,10 +41,9 @@ export function ProviderFields(props: {
   role: "primary" | "fallback";
   model: string | null;
   effort: string | null;
-  options: LlmOptions;
   onChange: (field: "model" | "effort", value: string | null) => void;
 }) {
-  const o = props.options[props.provider];
+  const o = PROVIDER_VOCAB[props.provider];
   const pick = (field: "model" | "effort") => (e: React.ChangeEvent<HTMLSelectElement>) =>
     props.onChange(field, e.target.value === "" ? null : e.target.value);
   return (
@@ -71,7 +76,7 @@ export function ProviderFields(props: {
   );
 }
 
-export default function LlmPolicyCard(props: { initial: LlmPolicyForm; options: LlmOptions }) {
+export default function LlmPolicyCard(props: { initial: LlmPolicyForm }) {
   const router = useRouter();
   const [form, setForm] = useState<LlmPolicyForm>(props.initial);
   const [saving, setSaving] = useState(false);
@@ -108,7 +113,6 @@ export default function LlmPolicyCard(props: { initial: LlmPolicyForm; options: 
       role={role}
       model={providerField(form, p, "model")}
       effort={providerField(form, p, "effort")}
-      options={props.options}
       onChange={(field, v) => setForm((f) => withProviderField(f, p, field, v))}
     />
   );
@@ -175,7 +179,9 @@ export default function LlmPolicyCard(props: { initial: LlmPolicyForm; options: 
           <input
             type="number"
             name="daily-cap"
-            min={0}
+            min={POLICY_BOUNDS.dailyCap.min}
+            max={POLICY_BOUNDS.dailyCap.max}
+            step={1}
             placeholder="없음"
             value={form.dailyCap ?? ""}
             onChange={(e) => setForm({ ...form, dailyCap: e.target.value === "" ? null : Number(e.target.value) })}
@@ -183,10 +189,11 @@ export default function LlmPolicyCard(props: { initial: LlmPolicyForm; options: 
           />
         </label>
         <button
+          type="button"
           onClick={save}
           disabled={saving}
           style={{
-            fontSize: 12, padding: "0.35rem 0.9rem", borderRadius: 6, border: "1px solid var(--border)",
+            fontSize: 12, padding: "0.35rem 0.9rem", minHeight: 32, borderRadius: 6, border: "1px solid var(--border)",
             background: "var(--surface)", color: "var(--text)", cursor: saving ? "default" : "pointer", fontWeight: 600,
           }}
         >
@@ -199,7 +206,7 @@ export default function LlmPolicyCard(props: { initial: LlmPolicyForm; options: 
         인용 판정·수확은 계속 돕니다. 시작=종료면 하루 종일. 일일 총량은 claude·codex 호출 합(자정 리셋)이고 비우면
         상한이 없습니다. 잡마다 다른 공급자·모델을 쓰려면 아래 잡 표에서 행을 펼쳐 &quot;다르게&quot;를 켜세요.
       </p>
-      {msg && <div style={{ fontSize: 12, color: "var(--muted)" }}>{msg}</div>}
+      {msg && <div role="status" style={{ fontSize: 12, color: "var(--muted)" }}>{msg}</div>}
     </div>
   );
 }

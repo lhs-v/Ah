@@ -2,7 +2,8 @@
  * /status/jobs 구조 트립와이어(실행 구조 리뉴얼 §6 · T9).
  *
  * ① 클라 번들 규율(§6 끝): "use client" 파일과 그들이 import하는 labels.ts의 **값** import는 순수 모듈
- *    (registry-meta·status-vocab·ids·format-time)과 react·next 클라 API, 그리고 같은 규율 안의 형제 파일뿐이다.
+ *    (registry-meta·status-vocab·ids·llm-vocab·policy-bounds·format-time)과 react·next 클라 API, 그리고 같은 규율
+ *    안의 형제 파일뿐이다(수정 라운드 1 — 선택지 PROVIDER_VOCAB·경계 POLICY_BOUNDS를 클라가 직접 읽는다).
  *    `import type`/전부 `type` 지정인 import는 번들에서 지워지므로 통과. 위반하면 drizzle(@/db/*)이 브라우저
  *    번들에 실린다(구 note-policy.tsx가 옵션을 손으로 적어야 했던 이유). T2의 registry-meta·status-vocab도
  *    ids 밖 값 import가 없어야 이 규율이 끝까지 선다 — 그 둘도 같이 본다.
@@ -22,7 +23,8 @@ const read = (p: string) => fs.readFileSync(path.join(ROOT, p), "utf8");
 
 const ALLOWED = new Set([
   "react", "next/navigation", "next/link",
-  "@/jobs/registry-meta", "@/jobs/status-vocab", "@/jobs/ids", "@/app/format-time",
+  "@/jobs/registry-meta", "@/jobs/status-vocab", "@/jobs/ids", "@/jobs/llm-vocab", "@/jobs/policy-bounds",
+  "@/app/format-time",
 ]);
 
 /** 값 import 지정자 목록 — `import type …`과 `{ type A, type B }`(전부 type)는 제외. */
@@ -68,7 +70,10 @@ describe("클라 번들 규율", () => {
     expect(bad).toEqual([]);
   });
 
-  it("registry-meta·status-vocab(T2)은 ids 밖 값 import가 없다", () => {
+  it("registry-meta·status-vocab(T2)은 ids 밖 값 import가 없다 · llm-vocab·policy-bounds는 import 0", () => {
+    for (const p of ["src/jobs/llm-vocab.ts", "src/jobs/policy-bounds.ts"]) {
+      expect({ p, imports: /^import\s/m.test(read(p)) }).toEqual({ p, imports: false });
+    }
     for (const p of ["src/jobs/registry-meta.ts", "src/jobs/status-vocab.ts"]) {
       const specs = valueImports(read(p)).filter((s) => s !== "./ids" && s !== "@/jobs/ids");
       expect({ p, specs }).toEqual({ p, specs: [] });

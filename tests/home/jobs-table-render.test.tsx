@@ -11,7 +11,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import JobsTable from "@/app/status/jobs/jobs-table";
 import JobRow from "@/app/status/jobs/job-row";
-import { GROUP_ORDER, ROW_STATUS_VIEW, type LlmOptions } from "@/app/status/jobs/labels";
+import { GROUP_ORDER, ROW_STATUS_VIEW } from "@/app/status/jobs/labels";
+import { POLICY_BOUNDS } from "@/jobs/policy-bounds";
 import { JOB_META, JOB_ORDER } from "@/jobs/registry-meta";
 import { STATUS_VOCAB } from "@/jobs/status-vocab";
 import type { JobId, LegacyJobName } from "@/jobs/ids";
@@ -19,10 +20,6 @@ import type { JobRowView, RunView } from "@/jobs/view";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 const NOW = Date.parse("2026-09-23T12:00:00Z");
-const OPTIONS: LlmOptions = {
-  claude: { models: ["sonnet", "opus"], efforts: ["low", "high"] },
-  codex: { models: ["gpt-5.5"], efforts: ["medium"] },
-};
 
 function rowOf(id: JobId, over: Partial<JobRowView> = {}): JobRowView {
   const m = JOB_META[id];
@@ -39,6 +36,7 @@ function rowOf(id: JobId, over: Partial<JobRowView> = {}): JobRowView {
       fallbackProvider: "codex", fallbackModel: null, fallbackEffort: null,
     },
     overrides: false,
+    raw: { perHour: null, intervalDays: null, provider: null, model: null, effort: null, updatedAt: null },
     ...over,
   };
 }
@@ -50,9 +48,9 @@ const run = (n: number, job: JobId | LegacyJobName): RunView => ({
 const wrap = (el: React.ReactElement) =>
   renderToStaticMarkup(<AppRouterContext.Provider value={routerStub}>{el}</AppRouterContext.Provider>);
 const renderRow = (row: JobRowView, recent: RunView[] = []) =>
-  wrap(<JobRow row={row} recent={recent} options={OPTIONS} now={NOW} />);
+  wrap(<JobRow row={row} recent={recent} now={NOW} />);
 const renderTable = (rows: JobRowView[]) =>
-  wrap(<JobsTable jobs={rows} recentByJob={{}} options={OPTIONS} now={NOW} />);
+  wrap(<JobsTable jobs={rows} recentByJob={{}} now={NOW} />);
 
 describe("JobsTable", () => {
   it("열 머리 5 — 잡·상태·주기/상한·마지막·다음 순", () => {
@@ -125,11 +123,54 @@ describe("JobRow", () => {
     const on = renderRow(rowOf("note", {
       overrides: true,
       policy: { ...rowOf("note").policy, provider: "codex", model: "gpt-5.5", effort: "medium" },
+      raw: { ...rowOf("note").raw, provider: "codex", model: "gpt-5.5", effort: "medium", updatedAt: "2026-09-22T00:00:00.000Z" },
     }));
     expect(on).toContain('name="override-provider"');
     expect(on).toContain('<option value="codex" selected="">codex</option>');
     expect(on).toContain('<option value="gpt-5.5" selected="">gpt-5.5</option>');
     expect(on).not.toContain('<option value="opus"'); // codex를 골랐으니 claude 모델은 선택지에 없다
+  });
+
+  it("M1 회귀 — 덮어쓰기 켬 + 행의 model null이면 '전역 칸 따름'(value=\"\")이 선택된다(유효값 opus로 박지 않는다)", () => {
+    const html = renderRow(rowOf("note", {
+      overrides: true,
+      // 유효 정책은 전역 칸을 상속해 opus·high로 풀려 있지만, 행은 provider만 덮어썼다(model·effort null = 전역 따름).
+      policy: { ...rowOf("note").policy, provider: "claude", model: "opus", effort: "high" },
+      raw: { ...rowOf("note").raw, provider: "claude", model: null, effort: null, updatedAt: "2026-09-22T00:00:00.000Z" },
+    }));
+    const select = (name: string) => {
+      const i = html.indexOf(`name="${name}"`);
+      return html.slice(i, html.indexOf("</select>", i));
+    };
+    expect(select("override-model")).toContain('<option value="" selected="">전역 칸 따름</option>');
+    expect(select("override-model")).not.toContain('<option value="opus" selected=""');
+    expect(select("override-effort")).toContain('<option value="" selected="">전역 칸 따름</option>');
+  });
+
+  it("M1 — 숫자 칸은 행 값 그대로(null이면 비고 placeholder가 기본값) · 경계는 POLICY_BOUNDS", () => {
+    const rate = (html: string) => html.match(/<input[^>]*name="rate"[^>]*>/)?.[0] ?? "";
+    const blank = rate(renderRow(rowOf("note")));
+    expect(blank).toContain('value=""');
+    expect(blank).toContain(`placeholder="기본 ${JOB_META.note.defaults.perHour}"`);
+    expect(blank).toContain(`min="${POLICY_BOUNDS.perHour.min}"`);
+    expect(blank).toContain(`max="${POLICY_BOUNDS.perHour.max}"`);
+    expect(blank).toContain('step="1"');
+    expect(rate(renderRow(rowOf("note", { raw: { ...rowOf("note").raw, perHour: 9 } })))).toContain('value="9"');
+    const periodic = rate(renderRow(rowOf("cwc")));
+    expect(periodic).toContain(`min="${POLICY_BOUNDS.intervalDays.min}"`);
+    expect(periodic).toContain(`max="${POLICY_BOUNDS.intervalDays.max}"`);
+  });
+
+  it("M2 — 진행 중은 꺼짐보다 먼저: enabled=false라도 도는 중이면 '진행 중'", () => {
+    const html = renderRow(rowOf("enrich", { status: "running", policy: { ...rowOf("enrich").policy, enabled: false } }));
+    expect(html).toContain(`>${ROW_STATUS_VIEW.running.label}<`);
+    expect(html).not.toContain(`>${ROW_STATUS_VIEW.off.label}<`);
+  });
+
+  it("접근성 — ⓘ는 말줄임 칸 밖 버튼(aria-describedby) · [지금 실행]은 잡 이름을 단 aria-label", () => {
+    const html = renderRow(rowOf("note"));
+    expect(html).toMatch(/<button type="button"[^>]*aria-describedby="[^"]+"[^>]*>ⓘ<\/button>/);
+    expect(html).toContain(`aria-label="${JOB_META.note.label} 지금 실행"`);
   });
 
   it("공급자를 안 쓰는 잡(수확)에는 '다르게'가 없다", () => {

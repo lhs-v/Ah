@@ -15,7 +15,8 @@ import {
   HISTORY_LIMIT, filterRuns, fmtRunDuration, historyJobOptions, providerModelText, runStatusView,
 } from "./labels";
 
-const GRID = "96px 84px 60px 52px minmax(160px, 1fr) 128px";
+// 상태 열 64px — 5어휘 중 가장 긴 "막힘(한도)"이 잘리지 않는 폭(수정 라운드 1).
+const GRID = "96px 84px 60px 64px minmax(160px, 1fr) 128px";
 const ellipsis: React.CSSProperties = { minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
 
 export default function HistoryTable(props: { runs: readonly RunView[]; now: number }) {

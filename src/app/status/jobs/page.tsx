@@ -3,7 +3,6 @@ import { db } from "@/db/client";
 import { loadJobsState, loadRecentRunsByJob } from "@/jobs/view";
 import { loadLlmPolicy } from "@/jobs/policy";
 import { listProposals } from "@/curate/proposals";
-import { CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS } from "@/notes/llm-provider";
 import { fmtAbs } from "@/app/format-time";
 import { backLabel } from "@/app/nav-back";
 import { JOB_IDS, type JobId } from "@/jobs/ids";
@@ -14,7 +13,7 @@ import JobsTable from "./jobs-table";
 import HistoryTable from "./history-table";
 import AutoRefresh from "./auto-refresh";
 import { CurateProposals } from "./curate-proposals";
-import { RECENT_PER_JOB, llmPatchOf, type LlmOptions } from "./labels";
+import { RECENT_PER_JOB, llmPatchOf } from "./labels";
 
 // 잡 관리(실행 구조 리뉴얼 §6) — 데몬이 돌리는 잡 14개(LLM 8 + 수확 6)를 한 페이지에서 본다·켠다·당긴다.
 // 구 /status가 한 화면에 겹쳐 두던 정책 카드·수동 실행 버튼·큐레이터 제안이 여기로 모였다(/status는
@@ -22,26 +21,18 @@ import { RECENT_PER_JOB, llmPatchOf, type LlmOptions } from "./labels";
 // 타지 않는다). 30초마다 auto-refresh가 이 서버 컴포넌트를 다시 읽는다.
 export const dynamic = "force-dynamic";
 
-// 모델·effort 선택지 — 허용 어휘 표 한 벌(@/notes/llm-provider, T2가 신설·재수출 — 저장 검증
-// validateLlmPolicyPatch와 같은 표). 서버에서 읽어 props로 내린다(클라가 그 모듈을 import하면 drizzle이
-// 번들에 실린다 — labels.ts LlmOptions 도크).
-const LLM_OPTIONS: LlmOptions = {
-  claude: { models: CLAUDE_MODELS, efforts: CLAUDE_EFFORTS },
-  codex: { models: CODEX_MODELS, efforts: CODEX_EFFORTS },
-};
-
 export default async function JobsPage() {
   const nowDate = new Date();
   const now = nowDate.getTime();
+  // 순서대로 — loadJobsState가 llm_policy 행을 없으면 만든다(loadLlmPolicy와 동시에 돌면 pk가 부딪힌다), 그리고
+  // 30초마다 도는 화면이 웹 풀(max 8)을 한꺼번에 먹지 않게 한다(loadJobsState가 잡 행을 직렬로 읽는 것과 같은 판단).
+  const state = await loadJobsState(db, nowDate);
+  const llm = await loadLlmPolicy(db);
+  const proposals = await listProposals(db);
   // 잡별 최근 5는 T8 view.ts의 loadRecentRunsByJob(db, jobId, limit) 한 벌을 잡마다 불러 조립한다
-  // (R23 — 자체 변환·자체 맵 로더를 두지 않는다. run-lines.ts는 없다).
-  const [state, llm, proposals, recentLists] = await Promise.all([
-    loadJobsState(db, nowDate),
-    loadLlmPolicy(db),
-    listProposals(db),
-    Promise.all(JOB_IDS.map((id) => loadRecentRunsByJob(db, id, RECENT_PER_JOB))),
-  ]);
-  const recentByJob = Object.fromEntries(JOB_IDS.map((id, i) => [id, recentLists[i]])) as Record<JobId, RunView[]>;
+  // (R23 — 자체 변환·자체 맵 로더를 두지 않는다. run-lines.ts는 없다). 직렬 for…of(수정 라운드 1 — 위와 같은 풀 규율).
+  const recentByJob = {} as Record<JobId, RunView[]>;
+  for (const id of JOB_IDS) recentByJob[id] = await loadRecentRunsByJob(db, id, RECENT_PER_JOB);
   const curate = state.jobs.find((j) => j.id === "curate");
   const heading: React.CSSProperties = { fontSize: 15, fontWeight: 600, marginBottom: 8 };
 
@@ -66,12 +57,12 @@ export default async function JobsPage() {
 
       <section>
         <h2 style={heading}>LLM 정책(전역)</h2>
-        <LlmPolicyCard initial={llmPatchOf(llm)} options={LLM_OPTIONS} />
+        <LlmPolicyCard initial={llmPatchOf(llm)} />
       </section>
 
       <section>
         <h2 style={heading}>잡</h2>
-        <JobsTable jobs={state.jobs} recentByJob={recentByJob} options={LLM_OPTIONS} now={now} />
+        <JobsTable jobs={state.jobs} recentByJob={recentByJob} now={now} />
       </section>
 
       {/* 큐레이터 제안(개념 층 §3.2·§5) — 사람이 비워야 하는 덱이라 잡 표 바로 아래(curate 잡의 결과물). */}
@@ -85,7 +76,7 @@ export default async function JobsPage() {
           proposals={proposals.map((p) => ({
             revisionId: p.revisionId, methodName: p.methodName, action: p.action, reason: p.reason, guard: p.guard,
           }))}
-          lastRun={curate?.last ? { when: fmtAbs(new Date(curate.last.at)), summary: curate.last.summary } : null}
+          lastRun={curate?.last ? { when: fmtAbs(new Date(curate.last.at)), summary: curate.last.summary, status: curate.last.status } : null}
         />
       </section>
 

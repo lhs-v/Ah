@@ -11,14 +11,14 @@
  * TONE_COLOR 한 벌을 import만 한다(자체 표 폐기). 이력 행 타입은 T8 RunView 한 벌 — 여기도 사본을 두지 않는다.
  *
  * 클라 번들 규율(§6 끝): 클라 컴포넌트가 이 파일을 import하므로 **값 import는 순수 모듈**
- * (registry-meta·status-vocab·ids·format-time)뿐이다. 서버 모듈(@/jobs/view)은 `import type`만 —
+ * (registry-meta·status-vocab·ids·llm-vocab·policy-bounds·format-time)뿐이다. 서버 모듈(@/jobs/view)은 `import type`만 —
  * 번들에서 지워진다. tests/home/status-jobs-structure.test.ts가 이 규율을 지킨다.
  *
  * 서버 컴포넌트(jobs-table·/status page)도 여기서 값을 가져간다 — "use client" 파일의 비컴포넌트 export는
  * 서버에서 클라 참조로 바뀌어 값으로 못 쓰므로, 공용 상수(JOB_GRID 등)는 반드시 이 중립 모듈에 둔다.
  */
 import { JOB_META, JOB_ORDER, type JobGroup, type JobMode } from "@/jobs/registry-meta";
-import { STATUS_VOCAB, TONE_COLOR } from "@/jobs/status-vocab";
+import { IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR } from "@/jobs/status-vocab";
 import { isJobId, type JobId, type JobRunStatus } from "@/jobs/ids";
 import { fmtAbs } from "@/app/format-time";
 import type { JobRowView } from "@/jobs/view";
@@ -40,11 +40,6 @@ export function otherOf(p: Provider): Provider {
   return p === "claude" ? "codex" : "claude";
 }
 
-/** 모델·effort 선택지. 값은 서버(page.tsx)가 @/notes/llm-provider의 허용 어휘 한 벌에서 만들어 props로 내린다.
- *  클라가 그 모듈을 직접 import하면 drizzle(@/db/schema)이 번들에 실린다 — 구 note-policy.tsx가 옵션을
- *  손으로 적고 집합 비교 테스트로 묶어야 했던 이유다. props로 받으면 사본 자체가 없다. */
-export type LlmOptions = Record<Provider, { models: readonly string[]; efforts: readonly string[] }>;
-
 /** 잡 행의 현재 상태(스펙 §6-3 "대기·진행 중·막힘·꺼짐·백오프"). 회차 결과(STATUS_VOCAB)와 다른 축이다 —
  *  "지금 무엇을 하고 있나". 막힘은 한도(고장 아님)라 오류색을 쓰지 않는다(blocked ≠ failed). */
 export const ROW_STATUS_VIEW: Record<JobRowView["status"], { label: string; color: string }> = {
@@ -63,12 +58,17 @@ export function describeLines(d: { what: string; when: string; why: string }): [
   return [`무엇 — ${d.what}`, `언제 — ${d.when}`, `왜 — ${d.why}`];
 }
 
-/** 회차 상태 → 라벨·색. 진행 중 행은 status가 기본값(ok)이라 finishedAt null로 먼저 가른다.
- *  finishedAt은 RunView의 ISO 문자열 그대로(null 여부만 본다). */
-export function runStatusView(status: JobRunStatus, finishedAt: string | null): { label: string; color: string } {
-  if (finishedAt == null) return { label: "진행 중", color: "var(--accent-gold)" };
+/** 끝난 회차의 상태 → 라벨·색(STATUS_VOCAB·TONE_COLOR 한 벌). 잡 행 "마지막"·큐레이터 카드가 쓴다. */
+export function doneStatusView(status: JobRunStatus): { label: string; color: string } {
   const v = STATUS_VOCAB[status];
   return { label: v.label, color: TONE_COLOR[v.tone] };
+}
+
+/** 회차 상태 → 라벨·색. 진행 중 행은 status가 기본값(ok)이라 finishedAt null로 먼저 가른다(IN_PROGRESS_VOCAB).
+ *  finishedAt은 RunView의 ISO 문자열 그대로(null 여부만 본다). */
+export function runStatusView(status: JobRunStatus, finishedAt: string | null): { label: string; color: string } {
+  if (finishedAt == null) return { label: IN_PROGRESS_VOCAB.label, color: TONE_COLOR[IN_PROGRESS_VOCAB.tone] };
+  return doneStatusView(status);
 }
 
 /** 소요 — RunView.durationMs를 사람 말로(구 /status page.tsx fmtDuration의 표기를 이었다 — 두 화면이 한 벌).
@@ -190,29 +190,47 @@ export function withProviderField(
   return field === "model" ? { ...f, codexModel: v } : { ...f, codexEffort: v };
 }
 
-/** 잡별 "다르게"(J3 덮어쓰기) 초안 — 공급자·모델·effort 세 칸을 한 묶음으로 켜고 끈다. */
+/** 잡별 "다르게"(J3 덮어쓰기) 초안 — 공급자·모델·effort 세 칸을 한 묶음으로 켜고 끈다. 켜져 있으면 공급자는
+ *  구체 값이다(검증기: provider 없이 model·effort 불가). model·effort null = "그 공급자의 전역 칸 따름". */
 export type OverrideDraft = { on: boolean; provider: Provider; model: string | null; effort: string | null };
 
-/** 초안 시작값 = 유효 정책(덮어쓰기가 없으면 전역에서 상속된 값) — "다르게"를 켜는 순간 지금 값에서 출발한다. */
+/** 잡 행 펼침 편집 초안 — 숫자 칸(rate: 주기 잡은 intervalDays, 나머지는 perHour; null = 레지스트리 기본값) + "다르게". */
+export type JobPolicyDraft = { rate: number | null; override: OverrideDraft };
+
+/** 초안 시작값 = job_policy 행 **그대로**(JobRowView.raw — 수정 라운드 1 M1). 유효 정책(row.policy)으로 시작하면
+ *  "전역 따름"(null) 칸이 폼에 전역의 현재 값으로 서고, 저장 한 번에 그 값이 덮어쓰기로 박힌다(전역을 바꿔도 안
+ *  따라간다). 공급자 칸만은 "다르게"를 켜는 순간 고를 값이 있어야 하므로 행에 없으면 유효 공급자에서 출발한다. */
 export function initialDraft(row: JobRowView): OverrideDraft {
-  return { on: row.overrides, provider: row.policy.provider, model: row.policy.model, effort: row.policy.effort };
+  return { on: row.overrides, provider: row.raw.provider ?? row.policy.provider, model: row.raw.model, effort: row.raw.effort };
 }
 
-/** 주기 잡은 intervalDays, 나머지는 perHour — 잡 행 펼침의 숫자 칸 하나가 모드별로 뜻을 바꾼다. */
+/** 숫자 칸 시작값 = 행 그대로(null = 기본값 — 입력칸은 비고 placeholder가 기본값을 말한다). */
 export function rateOf(row: JobRowView): number | null {
-  return row.mode === "periodic" ? row.policy.intervalDays : row.policy.perHour;
+  return row.mode === "periodic" ? row.raw.intervalDays : row.raw.perHour;
 }
 
-/** POST /api/jobs/[id]/policy 본문. rate null = 레지스트리 기본값으로. usesProvider가 아닌 잡(판정·수확)은
- *  덮어쓰기 칸을 아예 보내지 않는다. "다르게"를 끄면 세 칸을 null(= 전역 상속)로 보낸다. */
+/** "다르게" 초안 → 저장 칸 셋. 끄면 셋 다 null(= 전역 상속). */
+function overrideCells(d: OverrideDraft): { provider: Provider | null; model: string | null; effort: string | null } {
+  return d.on ? { provider: d.provider, model: d.model, effort: d.effort } : { provider: null, model: null, effort: null };
+}
+
+/** POST /api/jobs/[id]/policy 본문 — **사용자가 바꾼 칸만** 보낸다(초기 vs 현재). 숫자 칸은 모드별 한 칸
+ *  (rate null = 레지스트리 기본값으로). 덮어쓰기는 규약대로 묶음이다: 셋 중 하나라도 바뀌면 provider·model·effort를
+ *  함께 보낸다(검증기 — model·effort는 provider와 함께). usesProvider가 아닌 잡(판정·수확)은 덮어쓰기 칸을 아예
+ *  보내지 않는다. 바뀐 것이 없으면 빈 객체(화면이 요청을 보내지 않는다 — 검증기는 빈 패치를 거부한다). */
 export function jobPolicyPatchOf(
   meta: { mode: JobMode; usesProvider: boolean },
-  rate: number | null,
-  draft: OverrideDraft,
+  initial: JobPolicyDraft,
+  current: JobPolicyDraft,
 ): Record<string, unknown> {
-  const base: Record<string, unknown> = meta.mode === "periodic" ? { intervalDays: rate } : { perHour: rate };
-  if (!meta.usesProvider) return base;
-  return draft.on
-    ? { ...base, provider: draft.provider, model: draft.model, effort: draft.effort }
-    : { ...base, provider: null, model: null, effort: null };
+  const out: Record<string, unknown> = {};
+  if (current.rate !== initial.rate) {
+    out[meta.mode === "periodic" ? "intervalDays" : "perHour"] = current.rate;
+  }
+  if (meta.usesProvider) {
+    const a = overrideCells(initial.override);
+    const b = overrideCells(current.override);
+    if (a.provider !== b.provider || a.model !== b.model || a.effort !== b.effort) Object.assign(out, b);
+  }
+  return out;
 }
