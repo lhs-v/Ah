@@ -1,0 +1,302 @@
+/**
+ * /status/jobs 표 데이터 한 벌(실행 구조 리뉴얼 스펙 §5·§6) — GET /api/jobs/state와 화면 첫 렌더(Task 9)가 같은
+ * 함수를 부른다(두 벌이면 30초 새로고침 뒤 표가 첫 렌더와 달라진다). 서버 모듈이다(JOB_REGISTRY import).
+ *
+ * 데몬의 판정 입력(state.ts buildSchedulerInput)과 따로 사는 이유: 그쪽은 **데몬 메모리**(시간당 링버퍼·일일
+ * 카운터·신호·단위 억제)를 먹는데 웹 서버에는 그 메모리가 없다. 여기서는 DB로 재구성 가능한 사실만 보이고,
+ * DB로 되는 판정은 **데몬과 같은 함수**를 부른다(두 벌이면 화면은 "백오프"인데 데몬은 도는 날이 온다):
+ *   · 막힘 = Task 3 routeProvider == null(R11 — 폴백이 받으면 막힘 아님)
+ *   · 백오프·마지막 성공 = Task 7 loadRunFacts(db, id, isRoundJob(def))(R39 — 회차 잡만 jobBackoffUntil)
+ *   · 오늘 호출 = Task 7 todayLlmCalls(R35 — 데몬 기동 시드와 같은 정의)
+ * 다음 "시각"은 주기 잡·백오프만, 즉시·배치 잡은 "백로그 N"이다(싼 잡만 — R40).
+ *
+ * Task 8 결정:
+ *  ① 데몬 가동 = advisory lock NOTE_RUNNER_LOCK_KEY를 **누가 쥐고 있나**(pg_locks granted). 잠금은 세션에 붙어
+ *     데몬 프로세스가 죽으면 커널이 푼다 — 가장 싼 "살아 있음"의 사실이다. alive와 lockHeld가 오늘 같은
+ *     사실인 것은 의도다(계약이 두 칸인 것은 하트비트가 생기면 갈라질 자리).
+ *  ② lastTickAt = job_runs 전 행 중 coalesce(finished_at, started_at)가 가장 늦은 값. 버킷 행은 시작 뒤 한
+ *     시간 동안 finished_at이 전진하므로 "최신 시작 행"이 아니라 최신 활동을 고른다. **별도 하트비트를 두지
+ *     않는다** — 스키마 칸(0051 밖)과 30초마다의 쓰기를 부르는데 살아 있음은 ①이 이미 답한다. 그래서 뜻은
+ *     "마지막 활동"이다(한가한 데몬은 가동 중이어도 오래된 값을 보인다 — 화면이 그렇게 부른다).
+ *  ③ 진행 중 = finished_at null(R38 — Task 7은 단위 시작 때 버킷 행을, 회차 시작 전에 회차 행을 연다).
+ *     데몬이 없으면 미완 행은 좌초일 뿐 "진행 중"이 아니다.
+ *  ④ 정지 시각의 출처(estimated — R2·R37)는 pauseEstimated 도크.
+ * 시각은 전부 ISO 문자열로 내린다 — JSON 응답과 서버 렌더가 같은 형상이어야 클라가 타입을 속이지 않는다(R17).
+ * 이름·형상은 skeleton R18 정본(Task 9가 그대로 import한다).
+ */
+import { desc, sql } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import { jobPolicy, jobRuns, LLM_PROVIDERS, NOTE_RUNNER_LOCK_KEY, type LlmProvider } from "@/db/schema";
+import { recentRuns, type BlockedRunSummary, type JobRunRow } from "@/ops/job-runs";
+import { isJobId, type JobId, type JobRunName, type JobRunStatus } from "./ids";
+import { JOB_META, JOB_ORDER, jobLabelOf, type JobGroup, type JobMeta, type JobMode } from "./registry-meta";
+import { loadJobPolicies, loadLlmPolicy, type EffectiveJobPolicy, type LlmPolicy } from "./policy";
+import { isPaused, routeProvider } from "./scheduler";
+import { JOB_REGISTRY } from "./registry";
+import type { JobCtx } from "./runners/types";
+import { isRoundJob, loadRunFacts } from "./state";
+import { todayLlmCalls, type BlockedReason } from "./run-record";
+import { summarizeRun } from "./summary";
+
+export type JobRowStatus = "idle" | "running" | "blocked" | "off" | "backoff";
+
+/** 이력 표 한 줄(§5 열 = 잡·시각·소요·상태·요약·공급자/모델 — R18 정본).
+ *  **진행 중 = finishedAt === null**이다(R38) — 미완 행의 status 컬럼은 기본값·직전 집계라 화면은 finishedAt을
+ *  먼저 본다(요약 문장은 "진행 중"). 단위 수는 요약 문장 머리("논문 3")에 이미 있어 칸을 따로 두지 않는다.
+ *  label = registry-meta jobLabelOf(R27 — 잡 라벨 함수 한 벌, 구 이름 포함). */
+export type RunView = {
+  id: string;
+  job: JobRunName;
+  label: string;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number | null;
+  status: JobRunStatus;
+  summary: string;
+  /** 실제 답한 공급자(claude·codex·judge의 ollama). 공급자를 안 쓰는 잡 행의 claude/codex는 null로 무시(providerOf). */
+  provider: string | null;
+  model: string | null;
+};
+
+/** 잡 표 한 행(§6-3 — 열: 잡(+ⓘ)·상태·주기/상한·마지막·다음). */
+export type JobRowView = {
+  id: JobId;
+  label: string;
+  group: JobGroup;
+  mode: JobMode;
+  describe: JobMeta["describe"];
+  status: JobRowStatus;
+  cadence: string;
+  last: { at: string; summary: string; status: JobRunStatus } | null;
+  /** at = 주기 잡의 다음 도래(또는 백오프 끝), backlog = 지금 처리 가능한 단위 수 — cheapBacklog 잡만(R40),
+   *  hasWork가 던지면 비움. backlog가 없으면 화면은 "—". */
+  next: { at?: string; backlog?: number };
+  policy: EffectiveJobPolicy;
+  /** job_policy 행에 공급자·모델·effort 덮어쓰기가 하나라도 있나("다르게" 표시). */
+  overrides: boolean;
+};
+
+export type JobsStateView = {
+  daemon: { alive: boolean; lastTickAt: string | null; lockHeld: boolean };
+  /** pausedUntil = 지금 유효한 정지 시각(지난 값·null은 null) · estimated = 그 시각이 +1h 추정인가(R2 "재개 예정(추정)"). */
+  providers: Record<LlmProvider, { pausedUntil: string | null; estimated: boolean }>;
+  today: { calls: number; cap: number | null };
+  jobs: JobRowView[];
+  recent: RunView[];
+};
+
+/** loadJobsState 셋째 인자(선택) — 계약 시그니처 (db, now)는 그대로 두고 테스트 주입·이력 필터만 여기로. */
+export type LoadJobsStateDeps = {
+  /** 잡별 지금 처리 가능한 단위 수 — 기본은 레지스트리 hasWork(웹 컨텍스트). cheapBacklog 잡에만 불린다. 테스트가 주입한다. */
+  hasWork?: (id: JobId, policy: EffectiveJobPolicy, llm: LlmPolicy) => Promise<number>;
+  /** 이력 표 필터(§5 잡 필터) — 구 값도 받는다(과거 행을 거르는 필터라서). */
+  job?: JobRunName;
+};
+
+/** 이력 표 길이(§5 "최근 50"). */
+export const RECENT_RUNS_LIMIT = 50;
+/** 잡 행이 읽는 최근 행 수 — 미완 행(도는 중인 단위·회차 — 잡마다 하나)과 마지막 종결 행만 보면 된다. */
+const ROW_RUNS = 5;
+const DAY = 86_400_000;
+
+/** postgres-js는 배열, PGlite 드라이버는 { rows }를 돌려준다 — db.execute 결과를 한 자리에서 편다. */
+function rowsOf<T>(res: unknown): T[] {
+  if (Array.isArray(res)) return res as T[];
+  return (res as { rows?: T[] } | null)?.rows ?? [];
+}
+
+/** 결정 ① — 키는 코드 상수라 raw로 박는다(oid 비교의 파라미터 타입 추론에 맡기지 않는다). 술어는 데몬의
+ *  잠금 건강 질의(Task 3 daemon-guards lockHealth)와 같고, pid를 거르지 않는 것만 다르다(웹은 잠금 주인이 아니다). */
+export async function daemonLockHeld(db: Db): Promise<boolean> {
+  const res = await db.execute(
+    sql`select count(*)::int as n from pg_locks where locktype = 'advisory' and objid = ${sql.raw(String(NOTE_RUNNER_LOCK_KEY))} and granted`,
+  );
+  return Number(rowsOf<{ n: number }>(res)[0]?.n ?? 0) > 0;
+}
+
+/** 공급자 정지 시각 — **지난 값은 정지가 아니다**(자동 재개: 판정이 스스로 통과하는 것과 같은 술어, R2 null = 정지 아님). */
+export function pausedUntilOf(llm: LlmPolicy, provider: LlmProvider, now: Date): Date | null {
+  const until = provider === "claude" ? llm.pausedClaudeUntil : llm.pausedCodexUntil;
+  return isPaused(until, now) ? until : null;
+}
+
+/**
+ * 결정 ④ — 정지 시각이 CLI가 알려 준 재설정 시각인가, 모르는 한도의 +1h 추정인가(R2 · 화면 "재개 예정(추정)").
+ * paused_<p>_until 칸에는 출처가 없다(0051 컬럼 밖 — pauseProvider(db, p, null)이 now+1h를 **값으로** 저장한다).
+ * Task 7은 blocked 기록에 고정 형상 { blockedReason: "limit:<p>", resetAt: ISO | null }을 싣는다(R37). 그래서 그
+ * 공급자의 **최신 활동** 한도 기록(버킷 행은 시작 뒤에도 finished_at이 전진하므로 coalesce(finished_at, started_at)
+ * 순)의 resetAt이 정지 시각과 **같은 순간**일 때만 확정(false)이다. resetAt null(= +1h 경로)·기록 없음(0051
+ * 백필분·폴백이 받아 blocked 행이 안 생긴 한도)·다른 시각은 추정(true) — 모르면 추정이라 말한다(반대로 틀리면
+ * 사람이 없는 재설정 시각을 믿는다).
+ */
+export async function pauseEstimated(db: Db, provider: LlmProvider, until: Date): Promise<boolean> {
+  const reason: BlockedReason = `limit:${provider}`;
+  const [row] = await db
+    .select({ summary: jobRuns.summary })
+    .from(jobRuns)
+    .where(sql`${jobRuns.summary}->>'blockedReason' = ${reason}`)
+    .orderBy(desc(sql`coalesce(${jobRuns.finishedAt}, ${jobRuns.startedAt})`))
+    .limit(1);
+  const reset = (row?.summary as Partial<BlockedRunSummary> | undefined)?.resetAt;
+  return !(typeof reset === "string" && new Date(reset).getTime() === until.getTime());
+}
+
+/** 주기/상한 칸 한 줄. 창은 usesWindow 잡만 지키고, start == end(하루 종일 — 0051 기본 0·0)면 적지 않는다. */
+export function cadenceOf(meta: JobMeta, policy: EffectiveJobPolicy, llm: LlmPolicy): string {
+  if (meta.mode === "periodic") return `${policy.intervalDays ?? meta.defaults.intervalDays ?? 7}일마다`;
+  const head = meta.mode === "immediate" ? "도착 즉시" : "배치";
+  const cap = policy.perHour == null ? "상한 없음" : `시간당 ≤${policy.perHour}`;
+  const win = meta.usesWindow && llm.windowStartHour !== llm.windowEndHour
+    ? ` · ${llm.windowStartHour}~${llm.windowEndHour}시`
+    : "";
+  return `${head} · ${cap}${win}`;
+}
+
+/**
+ * 이력 행의 공급자 칸(Task 8 코디네이터 판정 b) — 공급자를 안 쓰는 잡(usesProvider=false: judge·수확 6종) 행에
+ * 적힌 claude/codex는 **무시**한다. 그 값은 그 잡이 LLM 공급자에게 답을 받았다는 사실이 아니라 데몬의 "공급자 없는
+ * 잡의 blocked" 정규화(loop.ts normalizeNoProviderBlocked — 한도 사실만 버리고 provider 칸은 남긴다)의 찌꺼기라,
+ * 그대로 보이면 화면이 "수확 잡이 claude를 썼다"로 오독한다. judge의 "ollama"(schema 도크 — 의도된 기록)와 구 잡
+ * 행(메타 없음 — 구 notes 행은 실제 공급자)은 그대로 둔다.
+ */
+function providerOf(r: Pick<JobRunRow, "job" | "provider">): string | null {
+  const p = r.provider ?? null;
+  if (p == null || !isJobId(r.job) || JOB_META[r.job].usesProvider) return p;
+  return (LLM_PROVIDERS as readonly string[]).includes(p) ? null : p;
+}
+
+export function toRunView(r: JobRunRow): RunView {
+  const done = r.finishedAt != null;
+  return {
+    id: r.id,
+    job: r.job,
+    label: jobLabelOf(r.job),
+    startedAt: r.startedAt.toISOString(),
+    finishedAt: r.finishedAt?.toISOString() ?? null,
+    durationMs: r.finishedAt == null ? null : r.finishedAt.getTime() - r.startedAt.getTime(),
+    status: r.status,
+    summary: done ? summarizeRun(r.job, (r.summary ?? {}) as Record<string, unknown>, r.unitCount) : "진행 중",
+    provider: providerOf(r),
+    model: r.model ?? null,
+  };
+}
+
+/** 잡 한 개의 최근 회차(Task 9 잡 행 펼침 "최근 5" — R23). 질의는 recentRuns 한 벌(인덱스 (job, startedAt)). */
+export async function loadRecentRunsByJob(db: Db, jobId: JobRunName, limit: number = 5): Promise<RunView[]> {
+  return (await recentRuns(db, limit, jobId)).map(toRunView);
+}
+
+/** hasWork 전용 컨텍스트 — 웹 서버는 LLM·임베딩을 부르지 않는다(§7.8). 부르면 던지고, 그 행의 backlog만 빈다. */
+function webCtx(db: Db, policy: EffectiveJobPolicy, llm: LlmPolicy): JobCtx {
+  const refuse = async (): Promise<never> => {
+    throw new Error("웹 서버는 LLM·임베딩을 부르지 않는다(hasWork 전용 컨텍스트)");
+  };
+  return { db, policy, llm, callLlm: refuse, embed: refuse, log: () => {}, shouldStop: () => true, manual: false };
+}
+
+async function jobRow(
+  db: Db, id: JobId, now: Date, llm: LlmPolicy, policy: EffectiveJobPolicy,
+  lockHeld: boolean, overridden: ReadonlySet<string>,
+  hasWork: NonNullable<LoadJobsStateDeps["hasWork"]>,
+): Promise<JobRowView> {
+  const meta = JOB_META[id];
+  const runs = await recentRuns(db, ROW_RUNS, id);
+  // 미완 행은 "도는 중"이지 회차 결과가 아니다 — 마지막 회차는 종결 행만으로 고른다.
+  const lastRow = runs.find((r) => r.finishedAt != null) ?? null;
+  // 진행 중(결정 ③) — 미완 행이 있어도 데몬이 없으면 좌초일 뿐이다(다음 기동의 abortUnfinishedRuns가 닫는다).
+  const running = lockHeld && runs.some((r) => r.finishedAt == null);
+  // 백오프·마지막 성공은 데몬과 같은 함수·같은 범위(R39): 회차 잡만 jobBackoffUntil, 버킷 잡은 null
+  // (단위 억제는 데몬 메모리라 웹이 모른다 — 화면 "—"). failureStreakOf를 여기서 직접 부르지 않는다.
+  const facts = await loadRunFacts(db, id, isRoundJob(JOB_REGISTRY[id]));
+  // 도는 회차의 열린 행은 판정 입력에서 실패로 세어진다(좌초 대비 규율) — 도는 동안에는 백오프를 싣지 않는다.
+  const boMs = !running && facts.backoffUntil != null && facts.backoffUntil.getTime() > now.getTime()
+    ? facts.backoffUntil.getTime()
+    : null;
+  // 막힘 = 호출을 받을 공급자가 없다(R11) — 주 공급자가 정지여도 폴백 ∧ 반대편이 살아 있으면 잡은 돈다.
+  const blocked = meta.usesProvider
+    && routeProvider(policy, { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }, now) == null;
+  const status: JobRowStatus =
+    running ? "running" : !policy.enabled ? "off" : blocked ? "blocked" : boMs != null ? "backoff" : "idle";
+
+  // 백로그는 싼 잡만(R40) — 30초마다 비싼 전수 스캔을 돌리지 않는다. 나머지는 칸을 비운다(화면 "—").
+  let backlog: number | undefined;
+  if (meta.cheapBacklog) {
+    try {
+      backlog = await hasWork(id, policy, llm);
+    } catch (e) {
+      console.error(`[jobs] hasWork(${id}) 실패 — 이 행의 백로그만 비운다`, e);
+    }
+  }
+  const next: JobRowView["next"] = backlog === undefined ? {} : { backlog };
+  if (meta.mode === "periodic") {
+    const interval = policy.intervalDays ?? meta.defaults.intervalDays ?? 7;
+    const due = facts.lastOkAt == null ? now.getTime() : facts.lastOkAt.getTime() + interval * DAY;
+    next.at = new Date(Math.max(due, boMs ?? 0)).toISOString();
+  } else if (boMs != null) {
+    next.at = new Date(boMs).toISOString();
+  }
+
+  return {
+    id, label: meta.label, group: meta.group, mode: meta.mode, describe: meta.describe,
+    status,
+    cadence: cadenceOf(meta, policy, llm),
+    last: lastRow == null ? null : {
+      at: lastRow.startedAt.toISOString(),
+      summary: summarizeRun(lastRow.job, (lastRow.summary ?? {}) as Record<string, unknown>, lastRow.unitCount),
+      status: lastRow.status,
+    },
+    next,
+    policy,
+    overrides: overridden.has(id),
+  };
+}
+
+export async function loadJobsState(
+  db: Db, now: Date = new Date(), deps: LoadJobsStateDeps = {},
+): Promise<JobsStateView> {
+  // 순서대로 — loadLlmPolicy는 행이 없으면 만든다(동시에 두 번 만들면 pk가 부딪힌다).
+  const llm = await loadLlmPolicy(db);
+  const policies = await loadJobPolicies(db);
+  const lockHeld = await daemonLockHeld(db);
+  const overrideRows = await db
+    .select({ jobId: jobPolicy.jobId, provider: jobPolicy.provider, model: jobPolicy.model, effort: jobPolicy.effort })
+    .from(jobPolicy);
+  const overridden = new Set<string>(
+    overrideRows.filter((r) => r.provider != null || r.model != null || r.effort != null).map((r) => r.jobId),
+  );
+  const hasWork = deps.hasWork ?? ((id, policy, l) => JOB_REGISTRY[id].hasWork(webCtx(db, policy, l)));
+
+  // 잡 14개를 순서대로 — 행마다 인덱스 질의 2개(+ 싼 잡은 hasWork 1개). 병렬로 풀지 않는 것은 웹 풀(max 8)을
+  // 표 하나가 다 먹지 않게 하려는 것이다(30초 새로고침이라 지연보다 풀 점유가 비싸다).
+  const jobs: JobRowView[] = [];
+  for (const id of JOB_ORDER) {
+    jobs.push(await jobRow(db, id, now, llm, policies[id], lockHeld, overridden, hasWork));
+  }
+
+  // 결정 ② — 필터와 무관하게 전 잡의 최신 활동. job_runs는 하루 수백 행 규모라 coalesce 정렬의 전 표 훑기를 받는다.
+  const [latest] = await db
+    .select({ startedAt: jobRuns.startedAt, finishedAt: jobRuns.finishedAt })
+    .from(jobRuns)
+    .orderBy(desc(sql`coalesce(${jobRuns.finishedAt}, ${jobRuns.startedAt})`))
+    .limit(1);
+  const recent = (await recentRuns(db, RECENT_RUNS_LIMIT, deps.job)).map(toRunView);
+  const providerView = async (p: LlmProvider) => {
+    const until = pausedUntilOf(llm, p, now);
+    return until == null
+      ? { pausedUntil: null, estimated: false }
+      : { pausedUntil: until.toISOString(), estimated: await pauseEstimated(db, p, until) };
+  };
+
+  return {
+    daemon: {
+      alive: lockHeld,
+      lockHeld,
+      lastTickAt: latest == null ? null : (latest.finishedAt ?? latest.startedAt).toISOString(),
+    },
+    providers: { claude: await providerView("claude"), codex: await providerView("codex") },
+    // 오늘 호출 = 데몬 기동 시드와 같은 함수(R35) — unit_count 합이 아니라 LLM 호출 수다.
+    today: { calls: await todayLlmCalls(db, now), cap: llm.dailyCap ?? null },
+    jobs,
+    recent,
+  };
+}

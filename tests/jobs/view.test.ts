@@ -1,0 +1,323 @@
+/**
+ * /status/jobs 표 로더(실행 구조 리뉴얼 Task 8 · 스펙 §5·§6) — PGlite에 사실을 심고 JobRowView·RunView·상단 띠를 읽는다.
+ * hasWork는 주입한다: 레지스트리 hasWork의 술어는 Task 4·5 테스트 몫이고, 여기서는 "싼 잡만 묻나(R40)·숫자가
+ * 표에 실리나·던지면 그 행만 비나"를 본다(기본 경로 스모크는 tests/api/jobs-routes.test.ts의 GET이 탄다).
+ * 행 픽스처는 Task 7이 쓰는 모양 그대로다 — 버킷 행(summary에 units*·lastUnitId, 단위가 도는 동안 finished_at
+ * null — R38) · 회차 행(열린 채 시작) · blocked 고정 형상 { blockedReason: "limit:<p>", resetAt }(R37).
+ * 시계는 로컬 시각으로 고정한다 — "오늘 호출"의 자정이 로컬 기준(Task 7 todayLlmCalls)이라 같은 시계로 심어야 한다.
+ */
+import { describe, it, expect } from "vitest";
+import { sql } from "drizzle-orm";
+import { createTestDb, type TestDb } from "../helpers/db";
+import { jobPolicy, jobRuns, llmPolicy, NOTE_RUNNER_LOCK_KEY } from "@/db/schema";
+import {
+  loadJobsState, loadRecentRunsByJob, cadenceOf, toRunView, RECENT_RUNS_LIMIT,
+  type JobsStateView, type LoadJobsStateDeps,
+} from "@/jobs/view";
+import { summarizeRun } from "@/jobs/summary";
+import { JOB_META, JOB_ORDER, jobLabelOf } from "@/jobs/registry-meta";
+import type { JobId } from "@/jobs/ids";
+import { loadJobPolicies, loadLlmPolicy, pauseProvider } from "@/jobs/policy";
+import { jobBackoffUntil } from "@/jobs/backoff";
+import { todayLlmCalls } from "@/jobs/run-record";
+import { JOB_REGISTRY } from "@/jobs/registry";
+
+const NOW = new Date(2026, 8, 23, 15, 0, 0); // 로컬 2026-09-23 15:00
+const min = (n: number) => new Date(NOW.getTime() + n * 60_000);
+const DAY = 86_400_000;
+/** Task 7 버킷 행 summary 고정 칸(러너 counters와 합쳐 싣는다). */
+const bucket = (ok: number, failed = 0, blocked = 0) =>
+  ({ unitsOk: ok, unitsFailed: failed, unitsBlocked: blocked, lastUnitId: "p" });
+
+const load = (db: TestDb, deps: LoadJobsStateDeps = {}) =>
+  loadJobsState(db, NOW, { hasWork: async () => 0, ...deps });
+const job = (s: JobsStateView, id: JobId) => s.jobs.find((j) => j.id === id)!;
+const lock = (db: TestDb) => db.execute(sql`select pg_try_advisory_lock(${sql.raw(String(NOTE_RUNNER_LOCK_KEY))})`);
+const unlock = (db: TestDb) => db.execute(sql`select pg_advisory_unlock(${sql.raw(String(NOTE_RUNNER_LOCK_KEY))})`);
+
+describe("loadJobsState — 표 데이터", () => {
+  it("빈 DB: 14행이 JOB_ORDER 순서 · 전부 idle · 이력 없음 · 데몬 없음 · 주기 잡은 '지금 도래' · 백로그는 싼 잡만", async () => {
+    const db = await createTestDb();
+    const s = await load(db);
+    expect(s.jobs.map((j) => j.id)).toEqual([...JOB_ORDER]);
+    for (const j of s.jobs) {
+      expect(j.status).toBe("idle");
+      expect(j.last).toBeNull();
+      expect(j.overrides).toBe(false);
+      expect(j.label).toBe(JOB_META[j.id].label);
+      expect(j.describe).toEqual(JOB_META[j.id].describe);
+      const backlog = JOB_META[j.id].cheapBacklog ? { backlog: 0 } : {};
+      if (j.mode === "periodic") expect(j.next).toEqual({ ...backlog, at: NOW.toISOString() });
+      else expect(j.next).toEqual(backlog);
+    }
+    expect(s.daemon).toEqual({ alive: false, lockHeld: false, lastTickAt: null });
+    expect(s.today).toEqual({ calls: 0, cap: null });
+    expect(s.providers).toEqual({
+      claude: { pausedUntil: null, estimated: false }, codex: { pausedUntil: null, estimated: false },
+    });
+    expect(s.recent).toEqual([]);
+  });
+
+  it("데몬 가동 = advisory lock 7101을 누가 쥐고 있나(pg_locks) — 풀면 곧바로 꺼짐", async () => {
+    const db = await createTestDb();
+    await lock(db);
+    expect((await load(db)).daemon).toMatchObject({ alive: true, lockHeld: true });
+    await unlock(db);
+    expect((await load(db)).daemon).toMatchObject({ alive: false, lockHeld: false });
+  });
+
+  it("off · blocked · 덮어쓰기 — 정지는 그 잡의 **유효** 공급자만 막고, 공급자를 안 쓰는 잡은 안 막는다(폴백 끔)", async () => {
+    const db = await createTestDb();
+    await loadLlmPolicy(db);
+    await db.update(llmPolicy).set({ fallback: false }); // 폴백이 켜져 있으면 반대편이 받는다(다음 it)
+    await db.insert(jobPolicy).values([
+      { jobId: "curate", enabled: false },
+      { jobId: "enrich", provider: "codex" }, // "다르게" — 이 잡만 codex
+    ]);
+    await pauseProvider(db, "claude", min(60));
+    const s = await load(db);
+    expect(job(s, "curate").status).toBe("off");
+    expect(job(s, "note").status).toBe("blocked");  // 전역 claude
+    expect(job(s, "enrich").status).toBe("idle");   // 덮어쓴 codex는 정지 아님
+    expect(job(s, "enrich").overrides).toBe(true);
+    expect(job(s, "enrich").policy.provider).toBe("codex");
+    expect(job(s, "judge").status).toBe("idle");    // Ollama — usesProvider false
+    expect(job(s, "cwc").status).toBe("idle");      // 수확
+    expect(job(s, "note").overrides).toBe(false);
+    expect(s.providers.claude.pausedUntil).toBe(min(60).toISOString());
+  });
+
+  it("지난 정지 시각은 정지가 아니다 · 폴백이 켜져 있으면 주 공급자 정지에도 잡은 막히지 않는다(R11 routeProvider)", async () => {
+    const db = await createTestDb();
+    await pauseProvider(db, "codex", min(-1));
+    const s = await load(db);
+    expect(s.providers.codex).toEqual({ pausedUntil: null, estimated: false });
+    expect(job(s, "note").status).toBe("idle");
+    await pauseProvider(db, "claude", min(60)); // 기본 fallback=true · codex 살아 있음
+    const f = await load(db);
+    expect(job(f, "note").status).toBe("idle");
+    await pauseProvider(db, "codex", min(60)); // 둘 다 정지 → 막힘
+    expect(job(await load(db), "note").status).toBe("blocked");
+  });
+
+  it("estimated(R2·R37): 그 공급자의 **최신 활동** 한도 기록의 resetAt이 정지 시각과 같으면 확정 — resetAt null(+1h 경로)·기록 없음이면 추정", async () => {
+    const db = await createTestDb();
+    const reset = min(90);
+    await db.insert(jobRuns).values([
+      // 버킷 행 — 시작은 이르지만 마지막 활동(finished_at)이 가장 늦다: 이 행이 최신 한도 기록이다
+      { job: "note", startedAt: min(-50), finishedAt: min(-9), ok: false, status: "blocked", provider: "claude", unitCount: 3,
+        summary: { doneA: 2, ...bucket(2, 0, 1), blockedReason: "limit:claude", resetAt: reset.toISOString() } },
+      // 더 늦게 시작했지만 먼저 끝난 다른 잡의 한도 기록(resetAt 미상) — 시작 순으로 고르면 이것이 뽑혀 틀린다
+      { job: "enrich", startedAt: min(-20), finishedAt: min(-19), ok: false, status: "blocked", provider: "claude", unitCount: 1,
+        summary: { ...bucket(0, 0, 1), blockedReason: "limit:claude", resetAt: null } },
+      { job: "curate", startedAt: min(-5), finishedAt: min(-4), ok: false, status: "blocked", provider: "codex",
+        summary: { called: 1, calls: 0, candidates: 0, blockedReason: "limit:codex", resetAt: null } },
+    ]);
+    await pauseProvider(db, "claude", reset);
+    await pauseProvider(db, "codex", null, NOW); // R2: now + 1h
+    const s = await load(db);
+    expect(s.providers.claude).toEqual({ pausedUntil: reset.toISOString(), estimated: false });
+    expect(s.providers.codex).toEqual({ pausedUntil: min(60).toISOString(), estimated: true });
+    // 기록이 전혀 없는 정지(0051 백필분·폴백이 받아 blocked 행이 안 생긴 한도)도 추정 — 모르면 추정이라 말한다
+    const bare = await createTestDb();
+    await pauseProvider(bare, "claude", min(30));
+    expect((await load(bare)).providers.claude.estimated).toBe(true);
+  });
+
+  it("backoff(R39): 회차 잡만 데몬과 같은 판정(jobBackoffUntil — partial은 다음 틱 1단계) · 버킷 잡의 failed는 백오프가 아니다", async () => {
+    const db = await createTestDb();
+    await db.insert(jobRuns).values([
+      { job: "github", startedAt: min(-30), finishedAt: min(-29), ok: false, status: "failed", summary: { error: "boom" } },
+      { job: "cwc", startedAt: min(-20), finishedAt: min(-19), ok: false, status: "partial", summary: { done: 2, failed: 1, error: "일시 실패 1건" } },
+      // 한 시간 버킷이 전부 실패 — 단위 억제는 데몬 메모리 몫이라 표는 백오프를 모른다(데몬도 잡을 멈추지 않는다)
+      { job: "note", startedAt: min(-40), finishedAt: min(-10), ok: false, status: "failed", unitCount: 2,
+        summary: { failed: 2, ...bucket(0, 2), lastError: "parse" } },
+    ]);
+    const s = await load(db);
+    const gh = jobBackoffUntil([{ startedAt: min(-30), ok: false, status: "failed" }])!;
+    expect(gh.getTime()).toBeGreaterThan(NOW.getTime()); // 전제: 1단계 대기 안
+    expect(job(s, "github").status).toBe("backoff");
+    expect(job(s, "github").next.at).toBe(gh.toISOString());
+    expect(job(s, "github").last).toEqual({ at: min(-30).toISOString(), summary: "오류: boom", status: "failed" });
+    const cwc = jobBackoffUntil([{ startedAt: min(-20), ok: false, status: "partial" }])!;
+    expect(job(s, "cwc").status).toBe("backoff");
+    expect(job(s, "cwc").next.at).toBe(cwc.toISOString());
+    expect(JOB_REGISTRY.note.runRound).toBeUndefined(); // 전제: note는 단위(버킷) 잡
+    expect(job(s, "note").status).toBe("idle");
+    expect(job(s, "note").next.at).toBeUndefined();
+    expect(job(s, "note").last?.summary).toBe(`${JOB_META.note.unit} 2 · 실패 2 · 마지막 실패: parse`);
+  });
+
+  it("running(R38): 미완 행(열린 회차 · 단위가 도는 동안 다시 열린 버킷) ∧ 데몬 가동 — 데몬이 없으면 좌초일 뿐 '진행 중'이 아니다", async () => {
+    const db = await createTestDb();
+    await db.insert(jobRuns).values([
+      { job: "rebuild", startedAt: min(-5) }, // 열린 회차 행(finishedAt null)
+      { job: "note", startedAt: min(-40), unitCount: 2, summary: { doneA: 2, ...bucket(2) } }, // 다시 열린 버킷
+    ]);
+    const dead = await load(db);
+    expect(job(dead, "note").status).toBe("idle");
+    // 회차 잡의 좌초 행은 데몬 판정 그대로 실패로 센다(다음 기동의 abortUnfinishedRuns가 aborted로 닫는다 — 재기동 증폭 방지)
+    expect(job(dead, "rebuild").status).toBe("backoff");
+    await lock(db);
+    const live = await load(db);
+    expect(job(live, "rebuild").status).toBe("running");
+    expect(job(live, "rebuild").next.at).toBe(NOW.toISOString()); // 도는 회차에는 백오프 시각을 싣지 않는다(성공 이력 없음 → 지금 도래)
+    expect(job(live, "note").status).toBe("running");
+    await unlock(db);
+  });
+
+  it("last: 마지막 **종결** 행의 시각·요약(summarizeRun 한 벌)·상태 — 미완 행은 last가 아니다", async () => {
+    const db = await createTestDb();
+    const summary = { doneV: 2, vProfiled: 2, ...bucket(2) };
+    await db.insert(jobRuns).values([
+      { job: "verify.author", startedAt: min(-120), finishedAt: min(-119), ok: true, status: "ok", summary: { doneV: 1, ...bucket(1) }, unitCount: 1 },
+      { job: "verify.author", startedAt: min(-60), finishedAt: min(-10), ok: true, status: "ok", summary, unitCount: 2 },
+      { job: "verify.author", startedAt: min(-2), summary: bucket(0) }, // 이번 시간 버킷 — 첫 단위가 도는 중
+    ]);
+    const last = job(await load(db), "verify.author").last!;
+    expect(last.at).toBe(min(-60).toISOString());
+    expect(last.status).toBe("ok");
+    expect(last.summary).toBe(summarizeRun("verify.author", summary, 2));
+    expect(last.summary).toContain("저자 프로필 2");
+  });
+
+  it("주기 잡의 다음 = 마지막 성공 + intervalDays(정책 값)", async () => {
+    const db = await createTestDb();
+    const okAt = new Date(NOW.getTime() - 2 * DAY);
+    await db.insert(jobRuns).values({ job: "cwc", startedAt: okAt, finishedAt: okAt, ok: true, status: "ok" });
+    const days = (await loadJobPolicies(db)).cwc.intervalDays!;
+    expect(job(await load(db), "cwc").next.at).toBe(new Date(okAt.getTime() + days * DAY).toISOString());
+  });
+
+  it("hasWork는 싼 잡만 묻는다(R40 cheapBacklog) · 행마다 — 던진 잡은 backlog만 비고 표는 산다", async () => {
+    const db = await createTestDb();
+    const asked: JobId[] = [];
+    const s = await load(db, {
+      hasWork: async (id) => {
+        asked.push(id);
+        if (id === "judge") throw new Error("ollama down");
+        return id === "note" ? 3 : 0;
+      },
+    });
+    expect(new Set(asked)).toEqual(new Set(JOB_ORDER.filter((id) => JOB_META[id].cheapBacklog)));
+    expect(JOB_META.enrich.cheapBacklog).toBe(false); // 전제: 전수 스캔 잡
+    expect(job(s, "note").next.backlog).toBe(3);
+    expect(job(s, "judge").next.backlog).toBeUndefined(); // 던짐
+    expect(job(s, "verify.author").next.backlog).toBe(0);
+    expect(job(s, "enrich").next).not.toHaveProperty("backlog"); // 비싼 잡 — 화면 "—"
+    expect(job(s, "authors").next).not.toHaveProperty("backlog");
+  });
+
+  it("오늘 호출 = Task 7 todayLlmCalls 한 벌(llmClaude+llmCodex · 로컬 자정 이후 — R35) · 상한 = llm_policy.daily_cap", async () => {
+    const db = await createTestDb();
+    await loadLlmPolicy(db); // 기본 행
+    await db.update(llmPolicy).set({ dailyCap: 100 });
+    await db.insert(jobRuns).values([
+      { job: "note", startedAt: min(-60), finishedAt: min(-59), ok: true, unitCount: 1,
+        summary: { doneA: 1, llmClaude: 2, llmCodex: 0, llmFallbacks: 0, ...bucket(1) } }, // note 1단위 = 호출 2
+      { job: "curate", startedAt: min(-30), finishedAt: min(-29), ok: true, unitCount: 1,
+        summary: { called: 1, calls: 1, llmClaude: 0, llmCodex: 1, llmFallbacks: 1 } }, // 폴백은 답한 쪽 칸에 이미 있다
+      { job: "verify.author", startedAt: min(-20), finishedAt: min(-19), ok: true, unitCount: 3,
+        summary: { doneV: 3, ...bucket(3) } }, // auto 단위 — 호출 0
+      { job: "note", startedAt: new Date(2026, 8, 22, 23, 0), finishedAt: new Date(2026, 8, 22, 23, 30), ok: true, unitCount: 1,
+        summary: { doneA: 1, llmClaude: 7, ...bucket(1) } }, // 어제
+    ]);
+    const s = await load(db);
+    expect(s.today).toEqual({ calls: 3, cap: 100 }); // unit_count 합(5)이 아니다
+    expect(s.today.calls).toBe(await todayLlmCalls(db, NOW)); // 데몬 시드와 같은 함수
+  });
+
+  it("recent: RunView 형상 · 구 행 라벨(jobLabelOf) · 미완 행 = finishedAt null + '진행 중' · 잡 필터 · lastTickAt = 최신 활동", async () => {
+    const db = await createTestDb();
+    await db.insert(jobRuns).values([
+      { job: "notes", startedAt: min(-300), finishedAt: min(-290), ok: true, summary: { doneA: 1 } },
+      { job: "note", startedAt: min(-60), finishedAt: min(-58), ok: true, summary: { doneA: 2, ...bucket(2) }, unitCount: 2, provider: "codex", model: "gpt-6-astra" },
+      { job: "curate", startedAt: min(-3) },
+      // 가장 이르게 시작했지만 가장 늦게 활동한 버킷 행 — lastTickAt은 이 행의 finished_at이다
+      { job: "enrich", startedAt: min(-400), finishedAt: min(-1), ok: true, summary: { doneD: 1, ...bucket(1) }, unitCount: 1 },
+    ]);
+    const s = await load(db);
+    expect(s.recent.map((r) => r.job)).toEqual(["curate", "note", "notes", "enrich"]);
+    expect(s.recent[0]).toMatchObject({ summary: "진행 중", finishedAt: null, durationMs: null });
+    expect(s.recent[1]).toMatchObject({
+      status: "ok", provider: "codex", model: "gpt-6-astra",
+      durationMs: 2 * 60_000, summary: summarizeRun("note", { doneA: 2 }, 2),
+    });
+    expect(s.recent[1]).not.toHaveProperty("unitCount"); // R18 형상 — 단위 수는 요약 머리에
+    expect(s.recent[2]).toMatchObject({ label: jobLabelOf("notes"), summary: "정리 노트 1", provider: null });
+    expect(s.daemon.lastTickAt).toBe(min(-1).toISOString());
+    const only = await load(db, { job: "notes" });
+    expect(only.recent.map((r) => r.job)).toEqual(["notes"]);
+    expect(only.daemon.lastTickAt).toBe(min(-1).toISOString()); // 필터와 무관하게 전 잡 기준
+  });
+
+  it(`recent는 최근 ${RECENT_RUNS_LIMIT}행까지(§5)`, async () => {
+    const db = await createTestDb();
+    await db.insert(jobRuns).values(
+      Array.from({ length: RECENT_RUNS_LIMIT + 5 }, (_, i) => ({
+        job: "cwc" as const, startedAt: min(-1000 + i), finishedAt: min(-1000 + i), ok: true,
+      })),
+    );
+    const s = await load(db);
+    expect(s.recent.length).toBe(RECENT_RUNS_LIMIT);
+    expect(s.recent[0].startedAt).toBe(min(-1000 + RECENT_RUNS_LIMIT + 4).toISOString());
+  });
+});
+
+describe("loadRecentRunsByJob — 잡 행 펼침 '최근 5'(R23)", () => {
+  it("그 잡만 · 최신 먼저 · 기본 5행 · RunView 형상(toRunView 한 벌)", async () => {
+    const db = await createTestDb();
+    await db.insert(jobRuns).values([
+      ...Array.from({ length: 7 }, (_, i) => ({
+        job: "enrich" as const, startedAt: min(-100 + i), finishedAt: min(-100 + i), ok: true, summary: { doneD: 1 }, unitCount: 1,
+      })),
+      { job: "note" as const, startedAt: min(-1), finishedAt: min(-1), ok: true },
+    ]);
+    const rows = await loadRecentRunsByJob(db, "enrich");
+    expect(rows.length).toBe(5);
+    expect(rows.every((r) => r.job === "enrich")).toBe(true);
+    expect(rows[0].startedAt).toBe(min(-94).toISOString());
+    expect(rows[0].summary).toBe(summarizeRun("enrich", { doneD: 1 }, 1));
+    expect(await loadRecentRunsByJob(db, "enrich", 2)).toHaveLength(2);
+  });
+});
+
+describe("cadenceOf · toRunView", () => {
+  it("주기 = N일마다 · 즉시·배치 = 시간당 상한 · 창은 usesWindow 잡에만, 하루 종일(0·0)이면 안 적는다", async () => {
+    const db = await createTestDb();
+    const llm0 = await loadLlmPolicy(db);
+    const p = await loadJobPolicies(db);
+    expect(cadenceOf(JOB_META.cwc, p.cwc, llm0)).toBe(`${p.cwc.intervalDays}일마다`);
+    expect(cadenceOf(JOB_META.conferences, p.conferences, llm0)).toBe(`${p.conferences.intervalDays}일마다`);
+    expect(cadenceOf(JOB_META.note, p.note, llm0)).toBe(`도착 즉시 · 시간당 ≤${p.note.perHour}`);
+    expect(cadenceOf(JOB_META.enrich, p.enrich, llm0)).toBe(`배치 · 시간당 ≤${p.enrich.perHour}`);
+    await db.update(llmPolicy).set({ windowStartHour: 22, windowEndHour: 6 });
+    const llm = await loadLlmPolicy(db);
+    expect(cadenceOf(JOB_META.enrich, p.enrich, llm)).toBe(`배치 · 시간당 ≤${p.enrich.perHour} · 22~6시`);
+    expect(cadenceOf(JOB_META.note, p.note, llm)).toBe(`도착 즉시 · 시간당 ≤${p.note.perHour}`); // 즉시 잡은 창 밖
+  });
+
+  it("toRunView: 라벨 = jobLabelOf(R27) · 소요 = 종결 − 시작 · 요약 = summarizeRun(job, summary, unitCount)", async () => {
+    const db = await createTestDb();
+    const [r] = await db.insert(jobRuns).values({
+      job: "judge", startedAt: min(-10), finishedAt: min(-7), ok: true, status: "ok",
+      summary: { judged: 5, promoted: 1 }, unitCount: 5, provider: "ollama", model: "qwen3:14b",
+    }).returning();
+    expect(toRunView(r)).toEqual({
+      id: r.id, job: "judge", label: jobLabelOf("judge"),
+      startedAt: min(-10).toISOString(), finishedAt: min(-7).toISOString(), durationMs: 3 * 60_000,
+      status: "ok", summary: summarizeRun("judge", { judged: 5, promoted: 1 }, 5),
+      provider: "ollama", model: "qwen3:14b",
+    });
+  });
+
+  it("toRunView 공급자 칸(판정 b): 공급자를 안 쓰는 잡 행의 claude/codex는 무시 — 'blocked 정규화' 찌꺼기를 화면이 오독하지 않게", async () => {
+    const db = await createTestDb();
+    const rows = await db.insert(jobRuns).values([
+      { job: "cwc", startedAt: min(-10), finishedAt: min(-9), status: "failed", provider: "claude", summary: { error: "공급자 없는 잡의 blocked" } },
+      { job: "note", startedAt: min(-8), finishedAt: min(-7), ok: true, provider: "codex", model: "gpt-6-astra" },
+      { job: "notes", startedAt: min(-6), finishedAt: min(-5), ok: true, provider: "claude" }, // 구 잡 — 실제 공급자
+    ]).returning();
+    expect(rows.map((r) => toRunView(r).provider)).toEqual([null, "codex", "claude"]);
+  });
+});
