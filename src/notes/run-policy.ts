@@ -4,6 +4,7 @@
  * DB에서 정책 1행을 읽어 이 함수에 넘기고 그 판정만 따른다.
  */
 import type { LlmProvider } from "@/db/schema";
+import { inWindow } from "@/jobs/scheduler";
 
 export type NoteRunPolicy = {
   enabled: boolean;
@@ -89,14 +90,9 @@ export type RunDecision = {
   ignoreWindow: boolean; // runNowRequested로 창을 무시했는지(러너 로그·감사용)
 };
 
-/** 시간 창 안인지(로컬 시 기준, start 포함·end 제외). start==end면 24시간 창(항상 true).
- *  T9에서 export로 올렸다 — 데몬은 "실행할까"(shouldRunNow) 대신 "지금이 **배치** 창인가"만 묻는데
- *  (note·suggest는 창을 안 본다 — D9), 그 판정을 러너에 다시 적으면 규칙이 두 벌이 된다. */
-export function inWindow(startHour: number, endHour: number, hour: number): boolean {
-  if (startHour === endHour) return true; // 24시간
-  if (startHour < endHour) return hour >= startHour && hour < endHour;
-  return hour >= startHour || hour < endHour; // 자정 넘김(예: 22~6)
-}
+/** 시간 창 판정은 실행 구조 리뉴얼 T3에서 src/jobs/scheduler.ts로 이사했다(규칙 한 벌 — 이 파일은 T9가
+ *  지운다). 기존 소비자(inPolicyWindow·shouldRunNow·테스트)가 깨지지 않게 다시 내보낸다. */
+export { inWindow };
 
 /** 정책 한 행 + 시각 → 배치 창 안인가. enabled·runNowRequested는 보지 않는다(호출부 판단 — 데몬은
  *  planNextWork가, --once는 shouldRunNow가 그 둘을 본다). */
