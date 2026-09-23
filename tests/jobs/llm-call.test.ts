@@ -91,14 +91,23 @@ describe("llm-call/buildSlotCommand — 공급자 × 모델 × effort 인자", (
   ])("claude %j tools=%j", (slot, tools, args) => {
     expect(buildSlotCommand(slot, "P", tools, RUN).args).toEqual(args);
   });
-  it("codex: -m <모델> · effort 있을 때만 -c model_reasoning_effort=\"<e>\" · WebSearch → --search", () => {
-    const a = buildSlotCommand({ provider: "codex", model: "gpt-5.5", effort: "high" }, "P", undefined, RUN).args;
-    expect(a[a.indexOf("-m") + 1]).toBe("gpt-5.5");
-    expect(a[a.indexOf("-c") + 1]).toBe('model_reasoning_effort="high"');
-    const b = buildSlotCommand({ provider: "codex", model: "gpt-6-astra", effort: null }, "P", undefined, RUN).args;
-    expect(b[b.indexOf("-m") + 1]).toBe("gpt-6-astra");
-    expect(b).not.toContain("-c");
-    expect(buildSlotCommand({ provider: "codex", model: "gpt-6-astra", effort: null }, "P", ["WebSearch"], RUN).args).toContain("--search");
+  /** codex 인자 전체 — 전역 플래그(--search)는 exec 앞, -m <모델>, effort 있을 때만 -c model_reasoning_effort="<e>". */
+  const codexArgs = (model: string, effort: string | null, search: boolean): string[] => [
+    "--ask-for-approval", "never", ...(search ? ["--search"] : []), "exec", "-",
+    "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
+    "--sandbox", "read-only",
+    "--disable", "browser_use", "--disable", "apps", "--disable", "computer_use", "--disable", "image_generation",
+    "-C", RUN.cwd,
+    "-m", model,
+    ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []),
+    "-o", RUN.outputFile(),
+  ];
+  it.each<[ProviderSlot, string[] | undefined, string[]]>([
+    [{ provider: "codex", model: "gpt-5.5", effort: "high" }, undefined, codexArgs("gpt-5.5", "high", false)],
+    [{ provider: "codex", model: "gpt-6-astra", effort: null }, undefined, codexArgs("gpt-6-astra", null, false)],
+    [{ provider: "codex", model: "gpt-6-astra", effort: "minimal" }, ["WebSearch"], codexArgs("gpt-6-astra", "minimal", true)],
+  ])("codex %j tools=%j", (slot, tools, args) => {
+    expect(buildSlotCommand(slot, "P", tools, RUN).args).toEqual(args);
   });
   it("칸이 섞이지 않는다 — claude 칸은 -m이 없고, codex 칸은 --model이 없다", () => {
     expect(buildSlotCommand({ provider: "claude", model: "sonnet", effort: null }, "P", undefined, RUN).args).not.toContain("-m");
@@ -175,7 +184,41 @@ describe("llm-call/createLlmCaller.call — 답의 provider·model·effort는 �
   });
 });
 
+describe("llm-call/createLlmCaller — 관찰 통로의 고장은 호출 판정을 바꾸지 않는다", () => {
+  it("onLimit이 던져도 폴백은 진행되고 사유·고장은 로그에 남는다", () => {
+    const logs: string[] = [];
+    const caller = createLlmCaller({
+      exec: (cmd) => { if (cmd.provider === "claude") throw new LimitError("claude", null, "usage limit"); return "B"; },
+      run: RUN, log: (m) => logs.push(m), onLimit: () => { throw new Error("db down"); },
+    });
+    expect(caller.call(SPEC, "P")).toMatchObject({ text: "B", provider: "codex", fellBack: true });
+    expect(logs.some((l) => l.includes("onLimit 실패(claude): db down"))).toBe(true);
+    expect(logs.some((l) => l.includes("폴백: claude:sonnet 실패(한도(claude · 재설정 미상))"))).toBe(true);
+  });
+  it("onLimit이 던져도 폴백 끔이면 원래 LimitError가 올라온다(blocked 판정 유지)", () => {
+    const caller = createLlmCaller({
+      exec: () => { throw new LimitError("claude", null, "usage limit"); },
+      run: RUN, log: () => {}, onLimit: () => { throw new Error("db down"); },
+    });
+    expect(() => caller.call(llmCallSpec(pol({ fallback: false })), "P")).toThrow(LimitError);
+  });
+});
+
 describe("llm-call/forPolicy — 잡 정책을 닫은 CallLlm(Task 4 (T4a) runners/types 형상)", () => {
+  it("어휘 밖 값을 떨구면 (공급자·칸·값)마다 로그 1회 — 값이 조용히 사라지지 않는다", async () => {
+    const h = harness(() => "A");
+    const bad = pol({ provider: "codex", model: "sonnet", effort: "max", fallback: false });
+    await h.caller.forPolicy(bad)("P", {});
+    await h.caller.forPolicy(bad)("Q", {});
+    const drops = h.logs.filter((l) => l.startsWith("어휘 밖"));
+    expect(drops).toEqual([
+      '어휘 밖 model 떨굼(codex: "sonnet") — CLI 기본으로 호출(1회만 알림)',
+      '어휘 밖 effort 떨굼(codex: "max") — CLI 기본으로 호출(1회만 알림)',
+    ]);
+    // 정상 값(codex 모델 null → 기본 모델)은 떨굼이 아니다.
+    await h.caller.forPolicy(pol({ provider: "codex", model: null, effort: null, fallback: false }))("R", {});
+    expect(h.logs.filter((l) => l.startsWith("어휘 밖"))).toHaveLength(2);
+  });
   it("allowedTools(readonly)를 통과시키고 LlmReply를 돌려준다", async () => {
     const seen: string[][] = [];
     const h = harness((cmd) => { seen.push(cmd.args); return "C"; });

@@ -44,8 +44,16 @@ export type LlmCallPolicy = Pick<
   "provider" | "fallback" | "model" | "effort" | "fallbackProvider" | "fallbackModel" | "fallbackEffort"
 >;
 
-function inVocab(v: string | null, vocab: readonly string[]): string | null {
-  return v != null && vocab.includes(v) ? v : null;
+/** 어휘 밖 값을 떨굴 때 알림 받는 자리(선택) — 값이 조용히 사라지지 않게 호출기가 로그 1회를 남긴다. */
+export type SlotDropHandler = (provider: LlmProvider, field: "model" | "effort", value: string) => void;
+
+function inVocab(
+  v: string | null, vocab: readonly string[], onDrop: ((value: string) => void) | undefined,
+): string | null {
+  if (v == null) return null;
+  if (vocab.includes(v)) return v;
+  onDrop?.(v);
+  return null;
 }
 
 /** 공급자별 칸 조립. 어휘 밖 값은 **떨군다**(null = 플래그 미전달) — 정책 검증(Task 2 validate*)이 1차
@@ -53,21 +61,29 @@ function inVocab(v: string | null, vocab: readonly string[]): string | null {
  *  **모든** 호출을 CLI 인자 오류로 죽이는 것보다 CLI 기본으로 답하고 기록(reply.effort=null)이 그 사실을
  *  말하는 편이 낫다. codex 모델 null → CODEX_DEFAULT_MODEL: buildProviderCommand가 어차피 그 값을 -m으로
  *  넘긴다 — 기록도 "실제로 넘긴 값"이어야 한다. */
-export function slotFor(provider: LlmProvider, model: string | null, effort: string | null): ProviderSlot {
+export function slotFor(
+  provider: LlmProvider, model: string | null, effort: string | null, onDrop?: SlotDropHandler,
+): ProviderSlot {
+  const dropModel = onDrop && ((v: string) => onDrop(provider, "model", v));
+  const dropEffort = onDrop && ((v: string) => onDrop(provider, "effort", v));
   if (provider === "claude") {
-    return { provider, model: inVocab(model, CLAUDE_MODELS), effort: inVocab(effort, CLAUDE_EFFORTS) };
+    return { provider, model: inVocab(model, CLAUDE_MODELS, dropModel), effort: inVocab(effort, CLAUDE_EFFORTS, dropEffort) };
   }
-  return { provider, model: inVocab(model, CODEX_MODELS) ?? CODEX_DEFAULT_MODEL, effort: inVocab(effort, CODEX_EFFORTS) };
+  return {
+    provider,
+    model: inVocab(model, CODEX_MODELS, dropModel) ?? CODEX_DEFAULT_MODEL,
+    effort: inVocab(effort, CODEX_EFFORTS, dropEffort),
+  };
 }
 
 /** 잡의 유효 정책 → 주/폴백 칸. 잡 덮어쓰기(model·effort)는 주 칸에만 먹는다 — 덮어쓰기는 "이 잡의
  *  공급자"에 대한 선택이지 보조 공급자에 대한 선택이 아니다(§4 J3). 폴백 칸은 정책이 푼 보조 공급자의
  *  전역 칸이다. fallback이 꺼져 있으면 폴백 칸이 남아 있어도 보조 없음 — 라우팅된 정책(Task 7 routedPolicy)은
  *  폴백 칸을 그대로 펼친 채 fallback만 끈다. */
-export function llmCallSpec(p: LlmCallPolicy): LlmCallSpec {
-  const primary = slotFor(p.provider, p.model, p.effort);
+export function llmCallSpec(p: LlmCallPolicy, onDrop?: SlotDropHandler): LlmCallSpec {
+  const primary = slotFor(p.provider, p.model, p.effort, onDrop);
   if (!p.fallback || p.fallbackProvider == null) return { primary, secondary: null };
-  return { primary, secondary: slotFor(p.fallbackProvider, p.fallbackModel, p.fallbackEffort) };
+  return { primary, secondary: slotFor(p.fallbackProvider, p.fallbackModel, p.fallbackEffort, onDrop) };
 }
 
 /** 실행 환경(데몬이 채운다). outputFile은 명령마다 새 경로(codex -o 임시 파일). */
@@ -89,7 +105,22 @@ export function buildSlotCommand(
 }
 
 export type LlmCallDeps = {
-  /** 명령 1회 실행 — 텍스트 반환, 실패는 throw(한도면 LimitError, provider = cmd.provider). */
+  /**
+   * 명령 1회 실행 — **응답 본문 텍스트**를 돌려주고, 실패는 throw한다. 이 모듈은 조립·폴백·기록만 하고
+   * 아래 책임은 전부 exec 쪽이다(실전 = scripts/note-run.ts `execCommand` — 계약을 바꾸면 거기도 같이):
+   *  - **실행:** `execFileSync(cmd.file, cmd.args)`, stdin = `cmd.prompt`, env = `process.env` + `cmd.env`(codex CODEX_HOME),
+   *    timeout = `CLAUDE_CALL_TIMEOUT_MS`(데몬 종료 대기 상한과 한 원천), maxBuffer 32MB.
+   *  - **stdio는 전부 pipe:** codex exec는 프롬프트 전문을 stderr에 되뿌린다 — 상속하면 로그가 덮인다.
+   *    pipe여도 실패 예외의 `.stderr`는 채워진다(여기 폴백 로그의 사유 원천).
+   *  - **Windows 인용:** win32는 `shell: true`(claude.cmd)라 file·args를 공백으로 잇는다 — 공백 든 토큰
+   *    (codex 실행 파일 경로)을 `"…"`로 감싼다(quoteForShell).
+   *  - **응답 읽기:** `cmd.output.via === "stdout"`(claude)이면 stdout, `"stdout-or-file"`(codex)이면 stdout이
+   *    비었을 때 `cmd.output.path`(-o 파일)를 읽는다. 그 파일은 성공·실패 모두 **finally로 지운다**.
+   *  - **claude 봉투 언랩:** `--output-format json` 봉투를 풀어 본문만 돌려준다(`readProviderOutput`) —
+   *    봉투의 is_error·api_error_status도 여기서 본다.
+   *  - **한도 판정:** 성공 경로는 봉투에서, 예외 경로는 stdout+stderr에서(`limitFromExecError`) 가려
+   *    한도면 `LimitError(provider = cmd.provider, resetAt)`를 던진다. 그 밖은 **원 예외 그대로**(stderr 보존).
+   */
   exec: (cmd: ProviderCommand) => string;
   run: LlmRunEnv;
   log: (msg: string) => void;
@@ -113,9 +144,17 @@ export type LlmCaller = {
   forPolicy(p: LlmCallPolicy): CallLlm;
 };
 
-/** 프로세스당 1개. 상태는 "보조 조립 불가 경고 1회" 빗장뿐이다(원인이 환경 사실이라 호출마다 같은 줄). */
+/** 프로세스당 1개. 상태는 경고 빗장 둘뿐이다 — "보조 조립 불가 1회"(원인이 환경 사실이라 호출마다 같은 줄),
+ *  "어휘 밖 값 떨굼은 (공급자·칸·값)마다 1회"(정책이 바뀌기 전까지 단위마다 같은 줄). */
 export function createLlmCaller(deps: LlmCallDeps): LlmCaller {
   let secondaryBuildWarned = false;
+  const dropWarned = new Set<string>();
+  const onDrop: SlotDropHandler = (provider, field, value) => {
+    const key = `${provider}|${field}|${value}`;
+    if (dropWarned.has(key)) return;
+    dropWarned.add(key);
+    deps.log(`어휘 밖 ${field} 떨굼(${provider}: "${value}") — CLI 기본으로 호출(1회만 알림)`);
+  };
 
   function call(spec: LlmCallSpec, prompt: string, allowedTools?: readonly string[]): LlmReply {
     const primary = buildSlotCommand(spec.primary, prompt, allowedTools, deps.run);
@@ -139,8 +178,13 @@ export function createLlmCaller(deps: LlmCallDeps): LlmCaller {
         return out;
       } catch (e) {
         const limit = asLimitError(e);
-        if (limit) deps.onLimit(limit);
+        // 사유를 **먼저** 적는다 — 아래 onLimit이 무엇을 하든 폴백 로그의 사유는 남아야 한다.
         if (cmd === primary) primaryFailure = limit ? limitReason(limit) : primaryFailureReason(e);
+        if (limit) {
+          // 관찰 통로의 고장(정지 기록 실패 등)이 호출 판정을 바꾸면 안 된다 — 삼키고 로그만.
+          try { deps.onLimit(limit); }
+          catch (le) { deps.log(`onLimit 실패(${limit.provider}): ${formatRunError(le)} — 호출 판정은 그대로`); }
+        }
         throw e;
       }
     };
@@ -157,7 +201,7 @@ export function createLlmCaller(deps: LlmCallDeps): LlmCaller {
   return {
     call,
     forPolicy(p) {
-      const spec = llmCallSpec(p);
+      const spec = llmCallSpec(p, onDrop);
       return async (prompt, opts) => call(spec, prompt, opts.allowedTools);
     },
   };
