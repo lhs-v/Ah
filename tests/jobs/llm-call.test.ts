@@ -1,0 +1,194 @@
+/**
+ * 공급자 호출 한 벌(실행 구조 리뉴얼 §3·§4 · Task 5) — 조립·폴백·기록값을 exec 주입으로 핀한다.
+ * 실 CLI는 구독을 소모해 부를 수 없다: exec 목이 명령(label·args)을 받아 문자열을 돌려주거나 던진다.
+ * 핵심 계약 셋: ① 주 칸 = 유효 정책, 폴백 칸 = 보조 공급자의 전역 칸 ② 답의 provider·model·effort =
+ * **실제로 답한** 명령의 값(§1 provenance 결함) ③ 한도는 공급자를 실어 올라오고, 폴백이 답해도 관찰된다.
+ * 결과 형상(LlmReply·CallLlm)은 Task 4 (T4a) runners/types.ts 한 벌이다 — 여기서는 그 형상을 구현하는지만 본다.
+ *
+ * 폴백 칸의 원천은 유효 정책의 fallbackProvider·fallbackModel·fallbackEffort다(T2 수정 라운드 — resolveJobPolicy가
+ * "보조 공급자의 전역 칸"을 이미 풀어 싣는다). 그래서 pol()은 그 칸을 resolveJobPolicy 규칙대로 전역(LLM)에서 파생한다.
+ */
+import { describe, it, expect } from "vitest";
+import {
+  llmCallSpec, slotFor, buildSlotCommand, createLlmCaller,
+  type LlmCallSpec, type LlmRunEnv, type ProviderSlot,
+} from "@/jobs/llm-call";
+import type { CallLlm, LlmReply } from "@/jobs/runners/types";
+import { LimitError } from "@/notes/llm-limit";
+import type { ProviderCommand } from "@/notes/llm-provider";
+import type { EffectiveJobPolicy, LlmPolicy } from "@/jobs/policy";
+
+const RUN: LlmRunEnv = {
+  cwd: "C:\\Claude\\Ah", isWin: true, codexExecutable: "C:\\x\\codex.exe",
+  env: { USERPROFILE: "C:\\Users\\u" } as unknown as NodeJS.ProcessEnv, outputFile: () => "C:\\tmp\\out.md",
+};
+type GlobalSlots = Pick<LlmPolicy, "claudeModel" | "claudeEffort" | "codexModel" | "codexEffort">;
+const LLM: GlobalSlots = { claudeModel: "opus", claudeEffort: "max", codexModel: "gpt-5.5", codexEffort: "medium" };
+const NULL_LLM: GlobalSlots = { claudeModel: null, claudeEffort: null, codexModel: null, codexEffort: null };
+
+/** 유효 정책 — 폴백 칸은 resolveJobPolicy 규칙(폴백 켬이면 반대편 공급자의 전역 칸, 끔이면 셋 다 null)으로 파생.
+ *  over에 폴백 칸을 직접 주면 그 값이 이긴다(검증 우회·라우팅된 정책 재현용). */
+function pol(over: Partial<EffectiveJobPolicy> = {}, llm: GlobalSlots = LLM): EffectiveJobPolicy {
+  const base: Omit<EffectiveJobPolicy, "fallbackProvider" | "fallbackModel" | "fallbackEffort"> = {
+    jobId: "note", enabled: true, perHour: 20, intervalDays: null,
+    provider: "claude", fallback: true, model: "sonnet", effort: "high", manualRequestedAt: null, ...over,
+  };
+  const fb = base.fallback ? (base.provider === "claude" ? "codex" : "claude") : null;
+  return {
+    ...base,
+    fallbackProvider: fb,
+    fallbackModel: fb === "claude" ? llm.claudeModel : fb === "codex" ? llm.codexModel : null,
+    fallbackEffort: fb === "claude" ? llm.claudeEffort : fb === "codex" ? llm.codexEffort : null,
+    ...over,
+  };
+}
+
+describe("llm-call/llmCallSpec — 주 칸은 유효 정책, 폴백 칸은 보조 공급자의 전역 칸", () => {
+  const cases: [string, Partial<EffectiveJobPolicy>, LlmCallSpec][] = [
+    ["claude 주 + 폴백 codex(전역 codex 칸)", {},
+      { primary: { provider: "claude", model: "sonnet", effort: "high" }, secondary: { provider: "codex", model: "gpt-5.5", effort: "medium" } }],
+    ["codex 주 + 폴백 claude(전역 claude 칸 — 잡 덮어쓰기는 주 칸에만)", { provider: "codex", model: "gpt-5.6-sol", effort: "low" },
+      { primary: { provider: "codex", model: "gpt-5.6-sol", effort: "low" }, secondary: { provider: "claude", model: "opus", effort: "max" } }],
+    ["폴백 꺼짐 → 보조 없음", { fallback: false },
+      { primary: { provider: "claude", model: "sonnet", effort: "high" }, secondary: null }],
+    ["codex 모델 null → 실제로 넘기는 기본 모델", { provider: "codex", model: null, effort: null, fallback: false },
+      { primary: { provider: "codex", model: "gpt-6-astra", effort: null }, secondary: null }],
+    ["claude null·null → 플래그 미전달", { model: null, effort: null, fallback: false },
+      { primary: { provider: "claude", model: null, effort: null }, secondary: null }],
+    ["어휘 밖 값은 떨군다(claude 어휘가 codex로 새지 않는다)", { provider: "codex", model: "sonnet", effort: "max", fallback: false },
+      { primary: { provider: "codex", model: "gpt-6-astra", effort: null }, secondary: null }],
+  ];
+  it.each(cases)("%s", (_name, over, spec) => {
+    expect(llmCallSpec(pol(over))).toEqual(spec);
+  });
+  it("전역 칸이 비어 있으면 폴백 칸도 비어 있다(claude = CLI 기본, codex = 기본 모델)", () => {
+    expect(llmCallSpec(pol({ provider: "codex", model: null }, NULL_LLM)).secondary).toEqual({ provider: "claude", model: null, effort: null });
+    expect(llmCallSpec(pol({}, NULL_LLM)).secondary).toEqual({ provider: "codex", model: "gpt-6-astra", effort: null });
+  });
+  it("폴백 칸도 어휘 밖 값은 떨군다(2차 방어 — 검증 우회 전역 행)", () => {
+    expect(llmCallSpec(pol({ fallbackModel: "opus", fallbackEffort: "max" })).secondary)
+      .toEqual({ provider: "codex", model: "gpt-6-astra", effort: null });
+  });
+  it("fallback 끔이면 폴백 칸이 남아 있어도 보조 없음(라우팅된 정책은 폴백 칸을 그대로 펼친 채 fallback만 끈다)", () => {
+    expect(llmCallSpec(pol({ provider: "codex", fallback: false, fallbackProvider: "codex", fallbackModel: "gpt-5.5" })).secondary).toBeNull();
+  });
+  it("slotFor — claude 모델에 codex 이름이 오면 null", () => {
+    expect(slotFor("claude", "gpt-5.5", "xhigh")).toEqual({ provider: "claude", model: null, effort: "xhigh" });
+  });
+  it("slotFor — codex effort는 Task 2 표(R7): minimal은 통과, claude 전용 max는 떨군다", () => {
+    expect(slotFor("codex", "gpt-5.5", "minimal")).toEqual({ provider: "codex", model: "gpt-5.5", effort: "minimal" });
+    expect(slotFor("codex", "gpt-5.5", "max").effort).toBeNull();
+    // claude 쪽에 minimal은 없다 — 공급자별 표가 섞이지 않는다.
+    expect(slotFor("claude", "sonnet", "minimal").effort).toBeNull();
+  });
+});
+
+describe("llm-call/buildSlotCommand — 공급자 × 모델 × effort 인자", () => {
+  it.each<[ProviderSlot, string[] | undefined, string[]]>([
+    [{ provider: "claude", model: "sonnet", effort: "high" }, undefined, ["-p", "--output-format", "json", "--model", "sonnet", "--effort", "high"]],
+    [{ provider: "claude", model: null, effort: null }, undefined, ["-p", "--output-format", "json"]],
+    [{ provider: "claude", model: "opus", effort: null }, ["WebSearch"], ["-p", "--output-format", "json", "--model", "opus", "--allowedTools", "WebSearch"]],
+  ])("claude %j tools=%j", (slot, tools, args) => {
+    expect(buildSlotCommand(slot, "P", tools, RUN).args).toEqual(args);
+  });
+  it("codex: -m <모델> · effort 있을 때만 -c model_reasoning_effort=\"<e>\" · WebSearch → --search", () => {
+    const a = buildSlotCommand({ provider: "codex", model: "gpt-5.5", effort: "high" }, "P", undefined, RUN).args;
+    expect(a[a.indexOf("-m") + 1]).toBe("gpt-5.5");
+    expect(a[a.indexOf("-c") + 1]).toBe('model_reasoning_effort="high"');
+    const b = buildSlotCommand({ provider: "codex", model: "gpt-6-astra", effort: null }, "P", undefined, RUN).args;
+    expect(b[b.indexOf("-m") + 1]).toBe("gpt-6-astra");
+    expect(b).not.toContain("-c");
+    expect(buildSlotCommand({ provider: "codex", model: "gpt-6-astra", effort: null }, "P", ["WebSearch"], RUN).args).toContain("--search");
+  });
+  it("칸이 섞이지 않는다 — claude 칸은 -m이 없고, codex 칸은 --model이 없다", () => {
+    expect(buildSlotCommand({ provider: "claude", model: "sonnet", effort: null }, "P", undefined, RUN).args).not.toContain("-m");
+    expect(buildSlotCommand({ provider: "codex", model: "gpt-5.5", effort: null }, "P", undefined, RUN).args).not.toContain("--model");
+  });
+});
+
+function harness(execImpl: (cmd: ProviderCommand) => string, run: LlmRunEnv = RUN) {
+  const logs: string[] = [];
+  const limits: LimitError[] = [];
+  const calls: string[] = [];
+  const caller = createLlmCaller({
+    exec: (cmd) => { calls.push(cmd.label); return execImpl(cmd); },
+    run, log: (m) => logs.push(m), onLimit: (e) => limits.push(e),
+  });
+  return { caller, logs, limits, calls };
+}
+const SPEC = llmCallSpec(pol()); // claude:sonnet/high → 폴백 codex:gpt-5.5/medium
+
+describe("llm-call/createLlmCaller.call — 답의 provider·model·effort는 실제로 답한 명령의 값", () => {
+  it("주 성공 → 주 칸 그대로, 보조는 부르지 않는다", () => {
+    const h = harness(() => "A");
+    expect(h.caller.call(SPEC, "P")).toEqual({ text: "A", provider: "claude", model: "sonnet", effort: "high", fellBack: false });
+    expect(h.calls).toEqual(["claude:sonnet"]);
+    expect(h.logs).toEqual([]);
+  });
+  it("주 throw → 보조 응답 → 보조 칸으로 기록(§1 provenance 결함의 핀) + 폴백 로그에 stderr 사유", () => {
+    const h = harness((cmd) => {
+      if (cmd.provider === "claude") throw Object.assign(new Error("Command failed"), { stderr: "auth expired\nline2" });
+      return "B";
+    });
+    expect(h.caller.call(SPEC, "P")).toEqual({ text: "B", provider: "codex", model: "gpt-5.5", effort: "medium", fellBack: true });
+    expect(h.calls).toEqual(["claude:sonnet", "codex:gpt-5.5"]);
+    expect(h.logs[0]).toContain("폴백: claude:sonnet 실패(auth expired | line2) → codex:gpt-5.5 응답");
+  });
+  it("주 빈 응답도 폴백 사유 — 로그 사유는 '빈 응답'", () => {
+    const h = harness((cmd) => (cmd.provider === "claude" ? "  " : "B"));
+    expect(h.caller.call(SPEC, "P").provider).toBe("codex");
+    expect(h.logs[0]).toContain("실패(빈 응답)");
+  });
+  it("주 한도 → 보조 응답: 호출은 성공하지만 onLimit이 주 공급자 한도를 알린다(정지 기록용 — R25)", () => {
+    const h = harness((cmd) => {
+      if (cmd.provider === "claude") throw new LimitError("claude", null, "usage limit");
+      return "B";
+    });
+    const r = h.caller.call(SPEC, "P");
+    expect([r.provider, r.fellBack]).toEqual(["codex", true]);
+    expect(h.limits.map((e) => [e.provider, e.resetAt])).toEqual([["claude", null]]);
+    expect(h.logs[0]).toContain("한도(claude · 재설정 미상)");
+  });
+  it("둘 다 한도 → 보조의 LimitError(provider=codex)가 올라오고 onLimit은 두 공급자 모두", () => {
+    const h = harness((cmd) => { throw new LimitError(cmd.provider, null, "rate limit"); });
+    let thrown: unknown;
+    try { h.caller.call(SPEC, "P"); } catch (e) { thrown = e; }
+    expect(thrown).toBeInstanceOf(LimitError);
+    expect((thrown as LimitError).provider).toBe("codex");
+    expect(h.limits.map((e) => e.provider)).toEqual(["claude", "codex"]);
+  });
+  it("폴백 꺼짐 + 한도 → 주의 LimitError(provider=claude) 그대로, 호출 1회 · onLimit도 resetAt을 싣는다", () => {
+    const h = harness(() => { throw new LimitError("claude", new Date("2026-09-23T10:00:00Z"), "usage limit"); });
+    let thrown: unknown;
+    try { h.caller.call(llmCallSpec(pol({ fallback: false })), "P"); } catch (e) { thrown = e; }
+    expect((thrown as LimitError).provider).toBe("claude");
+    expect((thrown as LimitError).resetAt?.toISOString()).toBe("2026-09-23T10:00:00.000Z");
+    expect(h.limits.map((e) => e.resetAt?.toISOString())).toEqual(["2026-09-23T10:00:00.000Z"]);
+    expect(h.calls).toHaveLength(1);
+  });
+  it("보조 조립 불가(codex 미설치)는 주 공급자만으로 진행 — 경고는 caller당 1회", () => {
+    const h = harness(() => "A", { ...RUN, codexExecutable: null });
+    h.caller.call(SPEC, "P");
+    const r = h.caller.call(SPEC, "Q");
+    expect(r).toEqual({ text: "A", provider: "claude", model: "sonnet", effort: "high", fellBack: false });
+    expect(h.logs.filter((l) => l.includes("폴백 공급자 조립 불가(codex)"))).toHaveLength(1);
+  });
+});
+
+describe("llm-call/forPolicy — 잡 정책을 닫은 CallLlm(Task 4 (T4a) runners/types 형상)", () => {
+  it("allowedTools(readonly)를 통과시키고 LlmReply를 돌려준다", async () => {
+    const seen: string[][] = [];
+    const h = harness((cmd) => { seen.push(cmd.args); return "C"; });
+    // 타입 핀: forPolicy의 반환은 runners/types의 CallLlm 자리에 그대로 들어간다(readonly allowedTools).
+    const callLlm: CallLlm = h.caller.forPolicy(pol({ provider: "codex", model: null, effort: "low", fallback: false }));
+    const tools: readonly string[] = ["WebSearch"];
+    const r: LlmReply = await callLlm("P", { allowedTools: tools });
+    expect(r).toEqual({ text: "C", provider: "codex", model: "gpt-6-astra", effort: "low", fellBack: false });
+    expect(seen[0]).toContain("--search");
+  });
+  it("정책의 폴백 칸으로 보조를 조립한다 — 주 실패 시 답은 보조(전역 claude) 칸 값", async () => {
+    const h = harness((cmd) => { if (cmd.provider === "codex") throw new Error("boom"); return "D"; });
+    const r = await h.caller.forPolicy(pol({ provider: "codex", model: "gpt-5.5", effort: "low" }))("P", {});
+    expect(r).toEqual({ text: "D", provider: "claude", model: "opus", effort: "max", fellBack: true });
+  });
+});
