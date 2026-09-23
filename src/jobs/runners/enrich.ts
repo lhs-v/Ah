@@ -1,0 +1,67 @@
+/**
+ * enrich 잡 러너(실행 구조 리뉴얼) — 개념·분야·벤치마크 **1종**이 한 단위(호출 1회).
+ *
+ * 무엇을 옮겼나: 구 drainBatch의 enrich 루프 몸통(runEnrich → addEnrichResult → enrichDoneLine → 절 집계
+ * 불일치 경고 · 한도는 격리하지 않음)이다. 선별은 selectEnrichTargetsWithStats(순위 = 신선/버전 교대)
+ * 그대로이고, 회차 예산(enrichLimitPerRun)은 시간당 상한(스케줄러)으로 대체됐다.
+ *
+ * 억제 키가 `kind:id`인 이유: 선별 순위가 결정론이라 결정적으로 실패하는 1종이 매 판정 top-1로 다시
+ * 뽑힌다(cooldown.ts 헤더). 억제 중 k종을 빼도 대상을 찾으려면 top-(k+1)만 보면 충분하다 — 억제된 것은
+ * 최대 k개이므로 그 안에 적어도 1종은 살아 있다(전체가 k+1 이상이면).
+ */
+import { selectEnrichTargetsWithStats, type EnrichTarget } from "@/classify/enrich-targets";
+import {
+  runEnrich, emptyEnrichTally, addEnrichResult, addEnrichFailure, enrichDoneLine,
+} from "@/notes/run-enrich";
+import { asLimitError } from "@/notes/llm-limit";
+import { formatRunError } from "@/ops/job-runs";
+import { unitCooldown } from "./cooldown";
+import { trackLlm, blockedUnit, emptyUnit } from "./common";
+import type { JobRunners } from "./types";
+
+const JOB = "enrich" as const;
+
+/** hasWork가 셀 때 쓰는 "전부" — rankEnrichTargets는 두 큐가 빌 때 멈추므로 상한이 곧 전량이다. */
+const COUNT_ALL = Number.MAX_SAFE_INTEGER;
+
+const keyOf = (t: Pick<EnrichTarget, "kind" | "id">) => `${t.kind}:${t.id}`;
+
+export const enrichRunners: JobRunners = {
+  async hasWork(ctx) {
+    const skip = new Set(unitCooldown(JOB).activeIds(new Date()));
+    const { targets } = await selectEnrichTargetsWithStats(ctx.db, COUNT_ALL);
+    return targets.filter((t) => !skip.has(keyOf(t))).length;
+  },
+
+  async runOne(ctx) {
+    const cd = unitCooldown(JOB);
+    const skip = new Set(ctx.manual ? [] : cd.activeIds(new Date()));
+    const { targets } = await selectEnrichTargetsWithStats(ctx.db, skip.size + 1);
+    const target = targets.find((t) => !skip.has(keyOf(t)));
+    if (target === undefined) { ctx.log("enrich — 대상 없음"); return emptyUnit(); }
+
+    const unitId = `${target.kind}/${target.slug}`;
+    const llm = trackLlm(ctx);
+    try {
+      const r = await runEnrich(ctx.db, target, {
+        callLlm: (prompt, allowedTools) => llm.text(prompt, allowedTools),
+        log: ctx.log,
+      });
+      const tally = addEnrichResult(emptyEnrichTally(1), r);
+      ctx.log(enrichDoneLine(target, r));
+      if (tally.dSectionSumMismatch > 0) ctx.log(`⚠ 절 집계 불일치 ${unitId}`);
+      return { status: "ok", unitId, counters: { ...tally, ...llm.counters() }, ...llm.stamp() };
+    } catch (e) {
+      const limit = asLimitError(e); // 개념 단위 격리 대상이 아니다 — 다음 종도 같은 벽을 맞는다
+      if (limit) return blockedUnit(unitId, limit, { ...emptyEnrichTally(1), ...llm.counters() });
+      cd.add(keyOf(target), new Date());
+      const error = formatRunError(e);
+      ctx.log(`실패 ${unitId}: ${error} · 이 종은 잠시 건너뛴다`);
+      return {
+        status: "failed", unitId,
+        counters: { ...addEnrichFailure(emptyEnrichTally(1)), ...llm.counters() },
+        ...llm.stamp(), error,
+      };
+    }
+  },
+};

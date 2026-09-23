@@ -134,7 +134,8 @@ export type EnrichDeps = {
   /** `claude -p` 호출. 러너가 모델·effort를 이미 닫아 넘긴다(여기는 프롬프트만 안다).
    *  `allowedTools`(Task 5)는 runEnrich가 `enrichAllowedTools`로 판단해 넘긴다 — undefined면 도구 플래그
    *  없음(기존 호출과 동일). 러너 람다는 이 값을 callProvider(공급자 모듈 경유) 셋째 인자로 통과시키기만 한다. */
-  callLlm: (prompt: string, allowedTools?: readonly string[]) => string;
+  // 잡 러너(src/jobs/runners/enrich.ts)의 CallLlm은 비동기다(LlmReply) — 동기 stub(기존 테스트)도 await로 그대로 산다.
+  callLlm: (prompt: string, allowedTools?: readonly string[]) => string | Promise<string>;
   /** 진행 로그. LLM 호출 **전에** 찍는다 — 회차가 길어 어느 종에서 멈췄는지 보여야 한다. */
   log?: (msg: string) => void;
   /** 프롬프트 크기 상한(논문 수). 테스트가 작은 값으로 상한 경로를 태운다. */
@@ -154,7 +155,7 @@ export async function runEnrich(db: Db, target: EnrichTarget, deps: EnrichDeps):
   // 논문에서 길어 온 개념을 "같은 논문에 함께 나온다"고 말하면 프롬프트가 거짓말을 한다.
   const related = await collectRelatedConcepts(db, capped.target, capped.shownPaperIds);
   deps.log?.(enrichStartLine(target, capped, excerpts.length));
-  const raw = deps.callLlm(
+  const raw = await deps.callLlm(
     buildEnrichPrompt({ target: capped.target, excerpts, related }),
     enrichAllowedTools(capped.target.kind),
   );
