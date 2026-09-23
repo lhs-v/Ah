@@ -76,36 +76,6 @@ export function parseNotifyPayload(payload: string): LoopSignal | null {
   return null;
 }
 
-/** 안전망 폴링 손잡이 — 종료 경로에서 `stop()`을 부른다. */
-export type SafetyPoll = { stop: () => void };
-
-/**
- * NOTIFY 유실을 덮는 주기 깨우기(§7.4). `setInterval` 한 줄을 굳이 감싸는 이유는 둘이다.
- *   1. 주기가 상수 한 원천(NOTE_RUNNER_SAFETY_POLL_MS)에서만 오게 한다 — 러너에 리터럴을 적으면
- *      /status 문구·스케줄러 주석과 조용히 갈린다.
- *   2. 콜백이 던져도 타이머가 죽지 않게 한다. DB 일시 장애로 이 그물이 걷히면 데몬은 살아 있는데
- *      백로그만 쌓이는, 로그에도 안 남는 고장이 된다(LISTEN은 이미 끊겼을 수 있다).
- * 시작 직후에는 부르지 않는다 — 기동 직후 백로그 훑기는 호출부가 이미 한 번 했다(§7.3).
- */
-/** 잠금 상태 — `held`(그대로 쥐고 있다) · `reacquired`(끊겼다 다시 잡았다) · `lost`(남이 쥐었다). */
-export type LockHealth = "held" | "reacquired" | "lost";
-
-/**
- * advisory lock이 아직 내 세션의 것인가(T9 리뷰 R1 ③). 잠금은 **세션**에 붙으므로 잠금 커넥션이
- * 조용히 끊겼다 다시 붙으면 프로세스는 살아 있는데 잠금만 사라진다 — 그 창에 둘째 러너가 들어오면
- * 같은 논문을 동시에 돌고, 그건 이 태스크가 없애려던 바로 그 고장이다.
- *
- * 입력은 "내 백엔드가 그 잠금 행을 몇 개 쥐고 있나"(pg_locks 조회 결과)와 "0이었을 때 다시 잡아
- * 봤더니 잡혔나"뿐이다. 행이 있으면 재획득 값은 보지 않는다 — 사실이 시도보다 먼저다.
- */
-export function lockHealth(count: number, reacquired: boolean): LockHealth {
-  if (count > 0) return "held";
-  return reacquired ? "reacquired" : "lost";
-}
-
-export function startSafetyPoll(fn: () => void, ms: number, onError?: (e: unknown) => void): SafetyPoll {
-  const id = setInterval(() => {
-    try { fn(); } catch (e) { onError?.(e); }
-  }, ms);
-  return { stop: () => { clearInterval(id); } };
-}
+// 데몬 골격 조각 둘(lockHealth·startSafetyPoll)은 실행 구조 리뉴얼 T3에서 src/jobs/daemon-guards.ts로
+// 이사했다 — 이 파일은 T9가 통째로 지우므로, 그때까지 기존 import(scripts/note-run.ts·테스트)가 깨지지 않게 다시 내보내기만 한다.
+export { lockHealth, startSafetyPoll, type LockHealth, type SafetyPoll } from "@/jobs/daemon-guards";
