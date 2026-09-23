@@ -65,6 +65,10 @@ import { s2AuthorDetails, s2AuthorPapers } from "@/ingest/semantic-scholar";
 import { harvestCwcBatch } from "@/ingest/harvest-cwc";
 import { harvestGithubStats } from "@/ingest/github";
 import { harvestConferences, hfFilterArxiv } from "@/ingest/conferences";
+import { eq } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import { createTestDb } from "../helpers/db";
+import { papers, benchmarks, paperBenchmarks, institutions, institutionAliases, paperInstitutions } from "@/db/schema";
 
 const post = (body: Record<string, unknown>) =>
   POST(
@@ -77,8 +81,8 @@ const post = (body: Record<string, unknown>) =>
 
 /** 수확 잡 회차 1번 — 데몬이 부르는 것과 같은 진입점(runRound). 수확 잡은 usesProvider=false라 callLlm·policy를
  *  읽지 않으므로 ctx는 db·log·shouldStop·manual만 채운다(Task 5 harvest.ts). */
-async function jobRound(id: "cwc" | "github" | "conferences" | "s2" | "authors") {
-  const db = await dbPromise;
+async function jobRound(id: "cwc" | "github" | "conferences" | "s2" | "authors", own?: Db) {
+  const db = own ?? await dbPromise;
   const ctx = { db, log: () => {}, shouldStop: () => false, manual: true } as unknown as JobCtx;
   const def = JOB_REGISTRY[id];
   if (!def.runRound) throw new Error(`${id}는 주기 잡이라 runRound가 있어야 한다`);
@@ -148,6 +152,36 @@ describe("POST /api/harvest — 조립 단일 원천(수확 잡 회차와 deps �
     expect(jobDeps.paceMs).toBe(1100); // 잡 회차 고정
     expect(calls[0][2]).toBe(3);
     expect(calls[1][2]).toBe(10);
+  });
+
+  // 회차 본문 결과 핀(구 tests/ops/weekly-steps.test.ts가 지키던 것 — 수정 라운드 1 m1). 수확 함수는 목이라 외부 콜 0,
+  // 뒤따르는 로컬 DB 단계(벤치마크 시드·기관 별칭 인입)는 실물이 돈다. 공유 DB(dbPromise)를 쓰면 뒤의 cwcSync 응답
+  // (시드 0건)을 오염시키므로 각자 새 DB를 넘긴다.
+  it("cwc 회차: 수확 뒤 seedCwcBenchmarks가 돌아 벤치마크 1행·링크 1행 — 카운터에 실린다", async () => {
+    const db = await createTestDb();
+    // arxivId 없는 논문 — 수확 대상 밖이라 시드 입력(benchmark_dataset)만 남는다. 이 배선이 없으면 회차는
+    // 수확만 하고 승격을 영영 안 한다(cwcSync 라우트는 수동 전용).
+    await db.insert(papers).values({ title: "P", benchmarkDataset: "AIME 2024" });
+    const r = await jobRound("cwc", db as unknown as Db);
+    expect(r.status).toBe("ok");
+    expect(r.counters).toMatchObject({ benchmarks: 1, links: 1 });
+    expect(await db.select().from(benchmarks)).toHaveLength(1);
+    expect(await db.select().from(paperBenchmarks)).toHaveLength(1);
+  });
+
+  it("s2 회차: 재수확 뒤 applySeedAliases — 새 raw는 pending 별칭으로 들어오고 paper_institutions가 다시 만들어진다", async () => {
+    const db = await createTestDb();
+    // s2Id·arxivId 없는 논문 — 채움·재수확 대상 밖이라 외부 콜 0. 재구축 입력만 남는다.
+    const [acme] = await db.insert(institutions).values({ slug: "acme", name: "Acme" }).returning({ id: institutions.id });
+    await db.insert(institutionAliases).values({ raw: "Acme", institutionId: acme.id, source: "manual", layer: "paper_org", decidedAt: new Date() });
+    await db.insert(papers).values({ title: "P1", org: "Acme" });
+    await db.insert(papers).values({ title: "P2", org: "Zzz Qqq Nowhere Institute" });
+    const r = await jobRound("s2", db as unknown as Db);
+    expect(r.status).toBe("ok");
+    expect(r.counters).toMatchObject({ filled: 0, done: 0, failed: 0 });
+    expect(await db.select().from(paperInstitutions)).toHaveLength(1);
+    const [pending] = await db.select().from(institutionAliases).where(eq(institutionAliases.raw, "Zzz Qqq Nowhere Institute"));
+    expect([pending.source, pending.layer, pending.institutionId]).toEqual(["pending", "paper_org", null]);
   });
 
   it("cwcSync: 수동 전체 재시드 분기 — 응답 6키 형상 유지(수동 재시드 절차가 읽는 계약)", async () => {
