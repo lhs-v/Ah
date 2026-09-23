@@ -122,6 +122,35 @@ describe("loadJobsState — 표 데이터", () => {
     const bare = await createTestDb();
     await pauseProvider(bare, "claude", min(30));
     expect((await load(bare)).providers.claude.estimated).toBe(true);
+    // 기록의 resetAt이 정지 시각과 다른 순간이면 추정 — 정지가 다른 경로(+1h 탐침·수동 재정지)로 덮인 것이다(수정 라운드 1 m5)
+    const other = await createTestDb();
+    await other.insert(jobRuns).values({
+      job: "note", startedAt: min(-10), finishedAt: min(-9), ok: false, status: "blocked", provider: "claude", unitCount: 1,
+      summary: { ...bucket(0, 0, 1), blockedReason: "limit:claude", resetAt: min(90).toISOString() },
+    });
+    await pauseProvider(other, "claude", min(60));
+    expect((await load(other)).providers.claude).toEqual({ pausedUntil: min(60).toISOString(), estimated: true });
+  });
+
+  it("열린 행의 활동 = 지금(수정 라운드 1 m2) — 다시 연 버킷 행 때문에 lastTickAt이 과거로 튀지 않고, 그 행의 한도 기록이 최신이다 · 데몬이 없으면 열린 행은 좌초라 started_at", async () => {
+    const db = await createTestDb();
+    const reset = min(45);
+    await db.insert(jobRuns).values([
+      // 50분 전에 연 이번 시간 버킷 — 앞 단위가 막혔고(재설정 시각을 앎) 지금 다음 단위가 도는 중(finished_at null)
+      { job: "note", startedAt: min(-50), unitCount: 2,
+        summary: { doneA: 1, ...bucket(1, 0, 1), blockedReason: "limit:claude", resetAt: reset.toISOString() } },
+      // 5분 전에 닫힌 다른 잡의 한도 기록(재설정 미상) — coalesce(finished_at, started_at) 순이면 이것이 뽑혀 틀린다
+      { job: "enrich", startedAt: min(-6), finishedAt: min(-5), ok: false, status: "blocked", unitCount: 1,
+        summary: { ...bucket(0, 0, 1), blockedReason: "limit:claude", resetAt: null } },
+    ]);
+    await pauseProvider(db, "claude", reset);
+    const dead = await load(db);
+    expect(dead.daemon.lastTickAt).toBe(min(-5).toISOString());
+    expect(dead.providers.claude.estimated).toBe(false); // 열린 행이 최신 한도 기록
+    await lock(db);
+    const live = await load(db);
+    expect(live.daemon.lastTickAt).toBe(NOW.toISOString());
+    await unlock(db);
   });
 
   it("backoff(R39): 회차 잡만 데몬과 같은 판정(jobBackoffUntil — partial은 다음 틱 1단계) · 버킷 잡의 failed는 백오프가 아니다", async () => {

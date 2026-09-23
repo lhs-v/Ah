@@ -6,7 +6,8 @@
  * 카운터·신호·단위 억제)를 먹는데 웹 서버에는 그 메모리가 없다. 여기서는 DB로 재구성 가능한 사실만 보이고,
  * DB로 되는 판정은 **데몬과 같은 함수**를 부른다(두 벌이면 화면은 "백오프"인데 데몬은 도는 날이 온다):
  *   · 막힘 = Task 3 routeProvider == null(R11 — 폴백이 받으면 막힘 아님)
- *   · 백오프·마지막 성공 = Task 7 loadRunFacts(db, id, isRoundJob(def))(R39 — 회차 잡만 jobBackoffUntil)
+ *   · 백오프·마지막 성공 = Task 7 runFactsOf(최근 RUN_FACT_ROWS행, isRoundJob(def))(R39 — 회차 잡만 jobBackoffUntil;
+ *     loadRunFacts와 같은 순수 함수·같은 행 수 — 잡 행의 "최근 5"와 한 질의에서 파생, 수정 라운드 1 m1)
  *   · 오늘 호출 = Task 7 todayLlmCalls(R35 — 데몬 기동 시드와 같은 정의)
  * 다음 "시각"은 주기 잡·백오프만, 즉시·배치 잡은 "백로그 N"이다(싼 잡만 — R40).
  *
@@ -15,7 +16,10 @@
  *     데몬 프로세스가 죽으면 커널이 푼다 — 가장 싼 "살아 있음"의 사실이다. alive와 lockHeld가 오늘 같은
  *     사실인 것은 의도다(계약이 두 칸인 것은 하트비트가 생기면 갈라질 자리).
  *  ② lastTickAt = job_runs 전 행 중 coalesce(finished_at, started_at)가 가장 늦은 값. 버킷 행은 시작 뒤 한
- *     시간 동안 finished_at이 전진하므로 "최신 시작 행"이 아니라 최신 활동을 고른다. **별도 하트비트를 두지
+ *     시간 동안 finished_at이 전진하므로 "최신 시작 행"이 아니라 최신 활동을 고른다. 데몬이 가동 중이고 열린 행
+ *     (finished_at null — 지금 도는 단위·회차)이 있으면 그 행의 활동은 **지금**이다(수정 라운드 1 m2 — 다시 연
+ *     버킷 행의 started_at으로 떨어지면 "마지막 활동"이 최대 59분 과거로 튄다). 데몬이 없으면 열린 행은 좌초라
+ *     지금이 아니고 started_at으로 센다(③과 같은 규율). **별도 하트비트를 두지
  *     않는다** — 스키마 칸(0051 밖)과 30초마다의 쓰기를 부르는데 살아 있음은 ①이 이미 답한다. 그래서 뜻은
  *     "마지막 활동"이다(한가한 데몬은 가동 중이어도 오래된 값을 보인다 — 화면이 그렇게 부른다).
  *  ③ 진행 중 = finished_at null(R38 — Task 7은 단위 시작 때 버킷 행을, 회차 시작 전에 회차 행을 연다).
@@ -34,7 +38,7 @@ import { loadJobPolicies, loadLlmPolicy, type EffectiveJobPolicy, type LlmPolicy
 import { isPaused, routeProvider } from "./scheduler";
 import { JOB_REGISTRY } from "./registry";
 import type { JobCtx } from "./runners/types";
-import { isRoundJob, loadRunFacts } from "./state";
+import { isRoundJob, runFactsOf, RUN_FACT_ROWS } from "./state";
 import { todayLlmCalls, type BlockedReason } from "./run-record";
 import { summarizeRun } from "./summary";
 
@@ -124,8 +128,8 @@ export function pausedUntilOf(llm: LlmPolicy, provider: LlmProvider, now: Date):
  * 결정 ④ — 정지 시각이 CLI가 알려 준 재설정 시각인가, 모르는 한도의 +1h 추정인가(R2 · 화면 "재개 예정(추정)").
  * paused_<p>_until 칸에는 출처가 없다(0051 컬럼 밖 — pauseProvider(db, p, null)이 now+1h를 **값으로** 저장한다).
  * Task 7은 blocked 기록에 고정 형상 { blockedReason: "limit:<p>", resetAt: ISO | null }을 싣는다(R37). 그래서 그
- * 공급자의 **최신 활동** 한도 기록(버킷 행은 시작 뒤에도 finished_at이 전진하므로 coalesce(finished_at, started_at)
- * 순)의 resetAt이 정지 시각과 **같은 순간**일 때만 확정(false)이다. resetAt null(= +1h 경로)·기록 없음(0051
+ * 공급자의 **최신 활동** 한도 기록(버킷 행은 시작 뒤에도 finished_at이 전진하므로 coalesce(finished_at, 무한대)
+ * 순 — 열린 행은 지금 쓰이는 중이라 가장 최근이다, 수정 라운드 1 m2)의 resetAt이 정지 시각과 **같은 순간**일 때만 확정(false)이다. resetAt null(= +1h 경로)·기록 없음(0051
  * 백필분·폴백이 받아 blocked 행이 안 생긴 한도)·다른 시각은 추정(true) — 모르면 추정이라 말한다(반대로 틀리면
  * 사람이 없는 재설정 시각을 믿는다).
  */
@@ -135,7 +139,7 @@ export async function pauseEstimated(db: Db, provider: LlmProvider, until: Date)
     .select({ summary: jobRuns.summary })
     .from(jobRuns)
     .where(sql`${jobRuns.summary}->>'blockedReason' = ${reason}`)
-    .orderBy(desc(sql`coalesce(${jobRuns.finishedAt}, ${jobRuns.startedAt})`))
+    .orderBy(desc(sql`coalesce(${jobRuns.finishedAt}, 'infinity'::timestamp)`))
     .limit(1);
   const reset = (row?.summary as Partial<BlockedRunSummary> | undefined)?.resetAt;
   return !(typeof reset === "string" && new Date(reset).getTime() === until.getTime());
@@ -200,14 +204,16 @@ async function jobRow(
   hasWork: NonNullable<LoadJobsStateDeps["hasWork"]>,
 ): Promise<JobRowView> {
   const meta = JOB_META[id];
-  const runs = await recentRuns(db, ROW_RUNS, id);
+  // 한 질의(수정 라운드 1 m1): 판정 입력 RUN_FACT_ROWS행을 읽어 잡 행의 최근 ROW_RUNS행과 facts를 둘 다 파생한다.
+  const rows = await recentRuns(db, RUN_FACT_ROWS, id);
+  const runs = rows.slice(0, ROW_RUNS);
   // 미완 행은 "도는 중"이지 회차 결과가 아니다 — 마지막 회차는 종결 행만으로 고른다.
   const lastRow = runs.find((r) => r.finishedAt != null) ?? null;
   // 진행 중(결정 ③) — 미완 행이 있어도 데몬이 없으면 좌초일 뿐이다(다음 기동의 abortUnfinishedRuns가 닫는다).
   const running = lockHeld && runs.some((r) => r.finishedAt == null);
   // 백오프·마지막 성공은 데몬과 같은 함수·같은 범위(R39): 회차 잡만 jobBackoffUntil, 버킷 잡은 null
   // (단위 억제는 데몬 메모리라 웹이 모른다 — 화면 "—"). failureStreakOf를 여기서 직접 부르지 않는다.
-  const facts = await loadRunFacts(db, id, isRoundJob(JOB_REGISTRY[id]));
+  const facts = runFactsOf(rows, isRoundJob(JOB_REGISTRY[id]));
   // 도는 회차의 열린 행은 판정 입력에서 실패로 세어진다(좌초 대비 규율) — 도는 동안에는 백오프를 싣지 않는다.
   const boMs = !running && facts.backoffUntil != null && facts.backoffUntil.getTime() > now.getTime()
     ? facts.backoffUntil.getTime()
@@ -274,11 +280,14 @@ export async function loadJobsState(
   }
 
   // 결정 ② — 필터와 무관하게 전 잡의 최신 활동. job_runs는 하루 수백 행 규모라 coalesce 정렬의 전 표 훑기를 받는다.
+  // 열린 행의 활동 시각: 데몬 가동 중이면 지금(무한대로 맨 앞에 세우고 값은 now), 아니면 좌초라 started_at.
+  const openAt = lockHeld ? sql`'infinity'::timestamp` : sql`${jobRuns.startedAt}`;
   const [latest] = await db
     .select({ startedAt: jobRuns.startedAt, finishedAt: jobRuns.finishedAt })
     .from(jobRuns)
-    .orderBy(desc(sql`coalesce(${jobRuns.finishedAt}, ${jobRuns.startedAt})`))
+    .orderBy(desc(sql`coalesce(${jobRuns.finishedAt}, ${openAt})`))
     .limit(1);
+  const lastTick = latest == null ? null : (latest.finishedAt ?? (lockHeld ? now : latest.startedAt));
   const recent = (await recentRuns(db, RECENT_RUNS_LIMIT, deps.job)).map(toRunView);
   const providerView = async (p: LlmProvider) => {
     const until = pausedUntilOf(llm, p, now);
@@ -291,7 +300,7 @@ export async function loadJobsState(
     daemon: {
       alive: lockHeld,
       lockHeld,
-      lastTickAt: latest == null ? null : (latest.finishedAt ?? latest.startedAt).toISOString(),
+      lastTickAt: lastTick?.toISOString() ?? null,
     },
     providers: { claude: await providerView("claude"), codex: await providerView("codex") },
     // 오늘 호출 = 데몬 기동 시드와 같은 함수(R35) — unit_count 합이 아니라 LLM 호출 수다.

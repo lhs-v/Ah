@@ -132,6 +132,16 @@ describe("POST /api/jobs/resume — 공급자 수동 재개", () => {
     }
   });
 
+  it("400 — provider 밖의 키는 거부(정책 라우트와 같은 규약 — 수정 라운드 1 m4) · 정지 칸은 그대로", async () => {
+    const db = await dbPromise;
+    const until = new Date(Date.now() + 3_600_000);
+    await pauseProvider(db, "claude", until);
+    const res = await postResume(post("http://localhost/api/jobs/resume", { provider: "claude", pausedClaudeUntil: null }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "알 수 없는 필드: pausedClaudeUntil" });
+    expect((await loadLlmPolicy(db)).pausedClaudeUntil).toEqual(until);
+  });
+
   it("200 — 그 공급자의 정지 칸이 풀린 전역 정책을 돌려준다", async () => {
     const db = await dbPromise;
     await pauseProvider(db, "codex", new Date(Date.now() + 3_600_000));

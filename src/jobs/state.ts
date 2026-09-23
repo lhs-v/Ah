@@ -34,7 +34,7 @@ import { formatRunError } from "@/ops/job-runs";
  *  NOTE_RUNNER_FAIL_COOLDOWN_MS)와 값이 같다(별도 상수 — 한쪽을 바꾸면 다른 쪽은 따라오지 않는다). */
 export const JOB_TICK_MS = 60 * 60_000;
 /** 잡별로 읽는 최근 행 수 — 백오프 대기에 24h 상한이 있어 연속 실패가 더 길어도 답이 같다. */
-const RUN_FACT_ROWS = 20;
+export const RUN_FACT_ROWS = 20;
 
 export type DaemonMemory = {
   /** 잡별 시간당 링(perHour가 있는 잡만 — 주기 잡은 주기가 예산이다). */

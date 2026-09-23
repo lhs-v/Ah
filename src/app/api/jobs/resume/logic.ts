@@ -18,9 +18,12 @@ type NotifyDeps = Pick<RequestJobRunDeps, "notify">;
 export async function resumeProviderBody(
   db: Db, body: unknown, deps: NotifyDeps = {},
 ): Promise<{ ok: true; policy: LlmPolicy } | ApiFail> {
-  const p = body != null && typeof body === "object" && !Array.isArray(body)
-    ? (body as { provider?: unknown }).provider
-    : undefined;
+  const obj = body != null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+  // 모르는 키는 거부한다(정책 라우트 validate*PolicyPatch와 같은 규약 — 수정 라운드 1 m4): 조용히 버리면
+  // { provider, pausedClaudeUntil } 같은 본문이 "정지 시각도 바꿨다"로 오해된다.
+  const extra = obj == null ? [] : Object.keys(obj).filter((k) => k !== "provider");
+  if (extra.length > 0) return { ok: false, status: 400, error: `알 수 없는 필드: ${extra.join(", ")}` };
+  const p = obj?.provider;
   if (typeof p !== "string" || !(LLM_PROVIDERS as readonly string[]).includes(p)) {
     return { ok: false, status: 400, error: `provider는 ${LLM_PROVIDERS.join("|")}만 허용됩니다` };
   }
