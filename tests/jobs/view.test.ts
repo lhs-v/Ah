@@ -87,6 +87,27 @@ describe("loadJobsState — 표 데이터", () => {
     expect(s.providers.claude.pausedUntil).toBe(min(60).toISOString());
   });
 
+  it("raw = job_policy 행 그대로(Task 9 수정 라운드 1 M1) — policy는 전역·기본값을 푼 유효값, raw는 null을 null로 · 행이 없으면 전부 null", async () => {
+    const db = await createTestDb();
+    await loadLlmPolicy(db);
+    await db.update(llmPolicy).set({ claudeModel: "opus", claudeEffort: "high" });
+    const at = new Date("2026-09-22T01:02:03Z");
+    await db.insert(jobPolicy).values([
+      { jobId: "enrich", provider: "claude", model: null, effort: "low", perHour: 7, updatedAt: at },
+    ]);
+    const s = await load(db);
+    const enrich = job(s, "enrich");
+    expect(enrich.raw).toEqual({
+      perHour: 7, intervalDays: null, provider: "claude", model: null, effort: "low", updatedAt: at.toISOString(),
+    });
+    expect(enrich.policy.model).toBe("opus"); // 유효값은 전역 칸을 상속 — raw는 "전역 따름"(null) 그대로
+    expect(enrich.overrides).toBe(true);
+    expect(job(s, "note").raw).toEqual({
+      perHour: null, intervalDays: null, provider: null, model: null, effort: null, updatedAt: null,
+    });
+    expect(job(s, "note").policy.perHour).toBe(JOB_META.note.defaults.perHour ?? null); // 유효값은 메타 기본값
+  });
+
   it("지난 정지 시각은 정지가 아니다 · 폴백이 켜져 있으면 주 공급자 정지에도 잡은 막히지 않는다(R11 routeProvider)", async () => {
     const db = await createTestDb();
     await pauseProvider(db, "codex", min(-1));

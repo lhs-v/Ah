@@ -78,7 +78,22 @@ export type JobRowView = {
   policy: EffectiveJobPolicy;
   /** job_policy 행에 공급자·모델·effort 덮어쓰기가 하나라도 있나("다르게" 표시). */
   overrides: boolean;
+  /** job_policy 행 **그대로**(행이 없으면 전부 null) — 편집 폼의 출발값(Task 9 수정 라운드 1 M1). policy는 전역·기본값을
+   *  이미 풀어 넣은 유효값이라 폼이 그것으로 시작하면 저장 한 번에 "전역 따름"(null)이 그 순간의 전역 값으로 박힌다.
+   *  updatedAt은 사람이 저장할 때만 바뀐다 — 화면이 편집 초안을 서버 값으로 되돌리는 key로 쓴다. */
+  raw: JobPolicyRaw;
 };
+
+export type JobPolicyRaw = {
+  perHour: number | null;
+  intervalDays: number | null;
+  provider: LlmProvider | null;
+  model: string | null;
+  effort: string | null;
+  updatedAt: string | null;
+};
+
+const NO_ROW: JobPolicyRaw = { perHour: null, intervalDays: null, provider: null, model: null, effort: null, updatedAt: null };
 
 export type JobsStateView = {
   daemon: { alive: boolean; lastTickAt: string | null; lockHeld: boolean };
@@ -200,7 +215,7 @@ function webCtx(db: Db, policy: EffectiveJobPolicy, llm: LlmPolicy): JobCtx {
 
 async function jobRow(
   db: Db, id: JobId, now: Date, llm: LlmPolicy, policy: EffectiveJobPolicy,
-  lockHeld: boolean, overridden: ReadonlySet<string>,
+  lockHeld: boolean, raw: JobPolicyRaw,
   hasWork: NonNullable<LoadJobsStateDeps["hasWork"]>,
 ): Promise<JobRowView> {
   const meta = JOB_META[id];
@@ -253,7 +268,8 @@ async function jobRow(
     },
     next,
     policy,
-    overrides: overridden.has(id),
+    overrides: raw.provider != null || raw.model != null || raw.effort != null,
+    raw,
   };
 }
 
@@ -264,19 +280,23 @@ export async function loadJobsState(
   const llm = await loadLlmPolicy(db);
   const policies = await loadJobPolicies(db);
   const lockHeld = await daemonLockHeld(db);
-  const overrideRows = await db
-    .select({ jobId: jobPolicy.jobId, provider: jobPolicy.provider, model: jobPolicy.model, effort: jobPolicy.effort })
+  const policyRows = await db
+    .select({
+      jobId: jobPolicy.jobId, perHour: jobPolicy.perHour, intervalDays: jobPolicy.intervalDays,
+      provider: jobPolicy.provider, model: jobPolicy.model, effort: jobPolicy.effort, updatedAt: jobPolicy.updatedAt,
+    })
     .from(jobPolicy);
-  const overridden = new Set<string>(
-    overrideRows.filter((r) => r.provider != null || r.model != null || r.effort != null).map((r) => r.jobId),
-  );
+  const rawById = new Map<string, JobPolicyRaw>(policyRows.map((r) => [r.jobId, {
+    perHour: r.perHour, intervalDays: r.intervalDays, provider: r.provider ?? null, model: r.model, effort: r.effort,
+    updatedAt: r.updatedAt.toISOString(),
+  }]));
   const hasWork = deps.hasWork ?? ((id, policy, l) => JOB_REGISTRY[id].hasWork(webCtx(db, policy, l)));
 
   // 잡 14개를 순서대로 — 행마다 인덱스 질의 2개(+ 싼 잡은 hasWork 1개). 병렬로 풀지 않는 것은 웹 풀(max 8)을
   // 표 하나가 다 먹지 않게 하려는 것이다(30초 새로고침이라 지연보다 풀 점유가 비싸다).
   const jobs: JobRowView[] = [];
   for (const id of JOB_ORDER) {
-    jobs.push(await jobRow(db, id, now, llm, policies[id], lockHeld, overridden, hasWork));
+    jobs.push(await jobRow(db, id, now, llm, policies[id], lockHeld, rawById.get(id) ?? NO_ROW, hasWork));
   }
 
   // 결정 ② — 필터와 무관하게 전 잡의 최신 활동. job_runs는 하루 수백 행 규모라 coalesce 정렬의 전 표 훑기를 받는다.
