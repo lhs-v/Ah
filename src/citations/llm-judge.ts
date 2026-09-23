@@ -13,7 +13,7 @@
  * 가드레일: 파생 사본 없음 — citations 행을 제자리 갱신(signals 스냅숏만 확장).
  */
 
-import { and, eq, or, inArray } from "drizzle-orm";
+import { and, count, eq, or, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { citations, citationMentions, papers } from "@/db/schema";
 import { ollamaProvider, ollamaAvailable } from "@/llm/ollama";
@@ -129,6 +129,28 @@ export async function judgeCitation(
   return parseVerdict(res.text);
 }
 
+/**
+ * judge 대상 술어 — auto/pending(사용자 판정 존중) ∧ signals.needsLlm = JSON true ∧ signals.llmJudged ≠ JSON true.
+ * judgeBatch(판정)와 countJudgeCandidates(잡 러너의 hasWork)가 **이 상수 하나**를 쓴다: 술어가 갈리면 데몬이
+ * "할 일이 있다"고 보고도 배치가 0건을 집는 헛회차가 돈다.
+ * JS 필터(`sig.needsLlm === true && sig.llmJudged !== true`)와 같은 뜻의 SQL판이다: `-> 'k' = 'true'::jsonb`는
+ * JSON 불리언 true만 참(문자열 "true"·키 없음은 거짓), `is distinct from`은 키 없음(NULL)을 "판정 안 함"으로 본다.
+ * llmJudged=true 제외(07-18 운영 결함 수리): 승격 행은 needsLlm을 유지(사람 해소)하는데, 이를 재판정 후보에
+ * 계속 넣으면 매 배치가 같은 쌍을 반복 판정한다(실측: 회차 4+부터 동일 20쌍 무한 재판정). 판정은 1회,
+ * 해소는 사람 또는 재산정(G3)의 몫.
+ */
+const judgeCandidateWhere = and(
+  or(eq(citations.status, "auto"), eq(citations.status, "pending")),
+  sql`(${citations.signals} -> 'needsLlm') = 'true'::jsonb`,
+  sql`(${citations.signals} -> 'llmJudged') is distinct from 'true'::jsonb`,
+);
+
+/** judge 대기 수 — 잡 러너(src/jobs/runners/judge.ts)의 hasWork. count 1문장(웹 상태 표가 렌더마다 부른다). */
+export async function countJudgeCandidates(db: Db): Promise<number> {
+  const [row] = await db.select({ n: count() }).from(citations).where(judgeCandidateWhere);
+  return Number(row?.n ?? 0);
+}
+
 export type JudgeBatchResult = {
   skipped?: boolean;      // Ollama 미가동 → 전체 skip
   candidates: number;     // needsLlm=true 대상 수(상한 적용 전)
@@ -160,20 +182,12 @@ export async function judgeBatch(
     provider = ollamaProvider(JUDGE_MODEL);
   }
 
-  // needsLlm은 컬럼이 아니라 signals JSONB에 담긴다(citations.build 참조). auto/pending만 조회(사용자
-  // 판정 존중) 후 앱 레벨에서 signals.needsLlm=true 필터 — 코퍼스 규모(수백)라 전량 스캔이 저렴하다.
-  const rows = await db
+  // needsLlm은 컬럼이 아니라 signals JSONB에 담긴다(citations.build 참조). 대상 술어는 judgeCandidateWhere
+  // 한 벌(countJudgeCandidates와 공유 — 위 도크). 순서는 종전처럼 지정하지 않는다(판정 결과는 순서 무관).
+  const candidates = await db
     .select({ citingId: citations.citingId, citedId: citations.citedId, signals: citations.signals, status: citations.status })
     .from(citations)
-    .where(or(eq(citations.status, "auto"), eq(citations.status, "pending")));
-
-  const candidates = rows.filter((r: { signals: Record<string, unknown> | null }) => {
-    const sig = (r.signals ?? {}) as Record<string, unknown>;
-    // llmJudged=true 제외(07-18 운영 결함 수리): 승격 행은 needsLlm을 유지(사람 해소)하는데,
-    // 이를 재판정 후보에 계속 넣으면 매 배치가 같은 쌍을 반복 판정한다(실측: 회차 4+부터 동일
-    // 20쌍 무한 재판정 — weekly도 매주 같은 낭비). 판정은 1회, 해소는 사람 또는 재산정(G3)의 몫.
-    return sig.needsLlm === true && sig.llmJudged !== true;
-  });
+    .where(judgeCandidateWhere);
 
   const result: JudgeBatchResult = {
     candidates: candidates.length,
