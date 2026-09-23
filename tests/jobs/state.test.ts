@@ -29,7 +29,7 @@ function fakeRegistry(work: Partial<Record<JobId, number>> = {}, seen: JobId[] =
   return Object.fromEntries(JOB_IDS.map((id) => [id, {
     hasWork: async () => { seen.push(id); return work[id] ?? 0; },
     ...(ROUND(id) ? { runRound: async () => { throw new Error("입력 조립은 실행하지 않는다"); } } : {}),
-  }])) as InputRegistry;
+  }])) as unknown as InputRegistry;
 }
 const byId = <T extends { id: JobId }>(jobs: T[], id: JobId): T => jobs.find((j) => j.id === id)!;
 

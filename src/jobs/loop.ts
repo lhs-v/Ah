@@ -1,0 +1,258 @@
+/**
+ * 데몬 한 걸음(실행 구조 리뉴얼 §3 · Task 7) — 입력 조립 → pickNextJob → 행 열기 → 실행(runOne 1단위 |
+ * runRound 1회차) → 행 닫기 → 한도면 그 공급자 정지. 데몬(pump)과 `--once`가 같은 걸음을 반복한다(drainSteps).
+ *
+ * 왜 "한 번에 한 단위"인가: 종전 데몬은 신호를 꺼내며 비운 뒤 우선순위 사다리로 판정해, 노트 백로그가
+ * 있는 동안 틱을 노트가 가져가 배치·큐레이션이 그 시간 통째로 굶었다(§1 실측). 한 단위마다 다시 판정하면
+ * "가장 오래 기다린 잡"이 차례를 얻는다(라운드로빈 — 규칙은 Task 3 pickNextJob 한 벌).
+ *
+ * 왜 행을 실행 **전에** 여나(판정 R38): 회차는 좌초 추적(열린 채 죽으면 기동 복구가 aborted → 백오프 재료),
+ * 버킷은 "진행 중" 표시(`finished_at IS NULL ∧ job` — 화면·저자/기관 상세가 같은 술어를 쓴다). 그래서 실행
+ * 배선이 던져도 연 행은 failed로 닫는다 — 열린 채 두면 다음 기동까지 "진행 중"이 거짓으로 남는다.
+ *
+ * 호출 수(판정 R35): 러너 결과 counters의 llmClaude+llmCodex(run-record llmCallsOf)가 유일 원천이다. 여기서
+ * 호출기를 감싸 따로 세지 않는다 — 두 원천을 기록에 더하면 요약·일일 시드가 2배가 된다.
+ *
+ * 단위 partial(착지했지만 곁일 일부 실패 — verify의 auto 버킷)은 실패도 한도도 아니다: 링 1칸을 쓰고
+ * 정지를 걸지 않는다. 버킷 status 합류 규칙은 run-record bucketStatus 한 벌.
+ *
+ * 순수에 가깝게 둔 이유: 걸음의 **순서**(수동 소비는 행 열기 전, 행은 실행 전, 정지는 기록 뒤·다음 입력
+ * 전)는 틀리면 조용히 망가진다. DB·호출기·타이머는 전부 LoopDeps로 주입받아 목으로 순서를 못박는다
+ * (scripts/note-run.ts는 import하면 프로세스가 도는 파일이라 테스트가 못 닿는다).
+ */
+import { LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
+import { isJobId, JOB_IDS, type JobId, type JobRunStatus } from "@/jobs/ids";
+import { JOB_META } from "@/jobs/registry-meta";
+import { STATUS_VOCAB } from "@/jobs/status-vocab";
+import type { SchedulerInput } from "@/jobs/scheduler";
+import { PROVIDER_PAUSE_UNKNOWN_RESET_MS, type EffectiveJobPolicy, type LlmPolicy } from "@/jobs/policy";
+import type { JobCtx, JobDef, RoundResult, UnitResult } from "@/jobs/runners/types";
+import { llmCallsOf, type LimitHit, type OpenUnit, type RecordExtra } from "@/jobs/run-record";
+import { asLimitError } from "@/notes/llm-limit";
+import { formatRunError } from "@/ops/job-runs";
+
+/** 걸음 상한(안전판) — 판정이 옳으면 닿지 않는다. 진척 없이 ok만 내는 배선 고장이 뜨겁게 돌지 않게. */
+export const PUMP_STEP_CAP = 50;
+export const ONCE_STEP_CAP = 500;
+/** 러너가 예외로 끝나 단위 id를 모를 때의 자리표시("" = 빈손과 구별해야 기록에 남는다). */
+const UNKNOWN_UNIT = "-";
+
+/**
+ * 공급자 라우팅(판정 R11·R6) — Task 3 routeProvider가 반대편을 답하면(주 공급자 정지 ∧ 폴백 ∧ 반대편 생존)
+ * 주 칸을 그 공급자의 **전역** 칸(모델·effort)으로 바꾸고 폴백을 끈다. 잡 덮어쓰기는 원래 공급자에 대한
+ * 선택이고, 정지 중인 원래 공급자로 되폴백해 매 단위 한 번씩 두드릴 이유가 없다. 같거나 null이면 그대로.
+ * 폴백 칸(fallbackProvider·fallbackModel·fallbackEffort)은 펼친 그대로 두고 fallback만 끈다 — 호출 조립
+ * (llm-call llmCallSpec)은 fallback=false면 폴백 칸을 보지 않는다.
+ */
+export function routedPolicy(
+  policy: EffectiveJobPolicy,
+  llm: Pick<LlmPolicy, "claudeModel" | "claudeEffort" | "codexModel" | "codexEffort">,
+  routed: LlmProvider | null,
+): EffectiveJobPolicy {
+  if (routed == null || routed === policy.provider) return policy;
+  return {
+    ...policy, provider: routed, fallback: false,
+    model: routed === "claude" ? llm.claudeModel : llm.codexModel,
+    effort: routed === "claude" ? llm.claudeEffort : llm.codexEffort,
+  };
+}
+
+export type StepOutcome =
+  | { kind: "unit"; result: UnitResult; limit: LimitHit | null }
+  | { kind: "round"; result: RoundResult; limit: LimitHit | null };
+
+function asProvider(p: string | undefined, fallback: LlmProvider): LlmProvider {
+  return p != null && (LLM_PROVIDERS as readonly string[]).includes(p) ? (p as LlmProvider) : fallback;
+}
+
+/** 값을 못 돌려받은 실행의 결과 — 연 행의 모양(회차/단위)에 맞춰 failed로 닫을 수 있게 한다. */
+function failedOutcome(round: boolean, e: unknown): StepOutcome {
+  const error = formatRunError(e);
+  return round
+    ? { kind: "round", result: { status: "failed", unitCount: 0, counters: {}, error }, limit: null }
+    : { kind: "unit", result: { status: "failed", unitId: UNKNOWN_UNIT, counters: {}, error }, limit: null };
+}
+
+/**
+ * 레지스트리 한 번 호출 → 결과 정규화. 디스패치는 Task 4 규약: runRound가 있으면 회차(주기 잡 + judge), 없으면
+ * runOne. 러너는 한도·실패를 값으로 돌려주는 계약이지만 여기서 한 번 더 받는다 — 한 잡의 예외가
+ * 데몬 루프를 죽이면 30초 안전망에 기대게 되고 그 사이 모든 잡이 선다. LimitError는 blocked(실패 아님 — §3).
+ */
+export async function executeJob(def: Pick<JobDef, "runOne" | "runRound">, ctx: JobCtx): Promise<StepOutcome> {
+  const primary = ctx.policy.provider;
+  const limitOf = (r: { status: string; provider?: string; resetAt?: Date | null }): LimitHit | null =>
+    r.status === "blocked" ? { provider: asProvider(r.provider, primary), resetAt: r.resetAt ?? null } : null;
+  if (def.runRound) {
+    try {
+      const r = await def.runRound(ctx);
+      return { kind: "round", result: r, limit: limitOf(r) };
+    } catch (e) {
+      const lim = asLimitError(e);
+      if (lim) {
+        return {
+          kind: "round",
+          result: { status: "blocked", unitCount: 0, counters: {}, provider: lim.provider, error: lim.message, resetAt: lim.resetAt },
+          limit: { provider: lim.provider, resetAt: lim.resetAt },
+        };
+      }
+      return failedOutcome(true, e);
+    }
+  }
+  if (def.runOne) {
+    try {
+      const r = await def.runOne(ctx);
+      return { kind: "unit", result: r, limit: limitOf(r) };
+    } catch (e) {
+      const lim = asLimitError(e);
+      if (lim) {
+        return {
+          kind: "unit",
+          result: { status: "blocked", unitId: UNKNOWN_UNIT, counters: {}, provider: lim.provider, error: lim.message, resetAt: lim.resetAt },
+          limit: { provider: lim.provider, resetAt: lim.resetAt },
+        };
+      }
+      return failedOutcome(false, e);
+    }
+  }
+  return failedOutcome(false, new Error("레지스트리 배선 누락 — runOne·runRound 없음"));
+}
+
+/** 걸음 한 줄 로그 — `잡 <label> — <상태> · …`(Task 7 로그 문구 규칙). 상태 말은 화면과 같은 STATUS_VOCAB. */
+export function formatStepLine(jobId: JobId, o: StepOutcome, manual: boolean, pausedUntil: Date | null): string {
+  const meta = JOB_META[jobId];
+  const r = o.result;
+  const parts: string[] = [STATUS_VOCAB[r.status].label];
+  parts.push(o.kind === "unit" ? `${meta.unit} ${o.result.unitId}` : `처리 ${o.result.unitCount}`);
+  const counters = Object.entries(r.counters)
+    .filter(([, v]) => typeof v === "number" && v > 0)
+    .map(([k, v]) => `${k} ${v}`);
+  if (counters.length > 0) parts.push(counters.join("·"));
+  if (r.provider) parts.push(r.model ? `${r.provider}:${r.model}` : r.provider);
+  if (r.error && r.status !== "ok") parts.push(`사유 ${r.error.slice(0, 160)}`);
+  if (manual) parts.push("수동");
+  if (pausedUntil && o.limit) parts.push(`→ ${o.limit.provider} 정지 ~${pausedUntil.toISOString()}`);
+  return `잡 ${meta.label} — ${parts.join(" · ")}`;
+}
+
+export type LoopDeps = {
+  now: () => Date;
+  buildInput: () => Promise<SchedulerInput>;
+  pick: (s: SchedulerInput) => { jobId: JobId; manual: boolean } | null;
+  /** 회차 잡인가(state.ts isRoundJob — Task 4 디스패치 규약과 같은 답이어야 한다). */
+  roundJob: (jobId: JobId) => boolean;
+  consumeManual: (jobId: JobId) => Promise<void>;
+  /** 회차 행을 연다(좌초 추적) — 행 id. */
+  openRound: (jobId: JobId) => Promise<string>;
+  /** 버킷 행을 열거나 다시 연다(finished_at null — 진행 중, 판정 R38). */
+  recordUnitStart: (jobId: JobId) => Promise<OpenUnit>;
+  /** 1단위/1회차 실행. 호출기는 이 안에서 정책으로 닫는다 — 호출 수는 결과 counters가 싣는다(R35). */
+  run: (jobId: JobId, manual: boolean) => Promise<StepOutcome>;
+  /** 버킷 행에 누적하고 닫는다(빈손이면 되돌린다). */
+  recordUnitEnd: (open: OpenUnit, u: UnitResult, extra: RecordExtra) => Promise<void>;
+  closeRound: (runId: string, r: RoundResult, extra: RecordExtra) => Promise<void>;
+  /** 링·일일 카운터 집행(state.ts noteStep). */
+  afterStep: (jobId: JobId, step: { units: number; calls: number }, now: Date) => void;
+  pause: (provider: LlmProvider, until: Date) => Promise<void>;
+  log: (msg: string) => void;
+};
+
+export type StepResult =
+  | { kind: "idle" }
+  | { kind: "empty"; jobId: JobId }
+  | { kind: "ran"; jobId: JobId; manual: boolean; status: JobRunStatus };
+
+/** 한 걸음. exclude = 이 판에서 빈손을 낸 잡(drainSteps가 채운다) — 판정 전에 후보에서 뺀다. */
+export async function runLoopStep(d: LoopDeps, exclude: ReadonlySet<JobId> = new Set()): Promise<StepResult> {
+  const input = await d.buildInput();
+  const view = exclude.size === 0 ? input : { ...input, jobs: input.jobs.filter((j) => !exclude.has(j.id)) };
+  const choice = d.pick(view);
+  if (!choice) return { kind: "idle" };
+  const { jobId, manual } = choice;
+  const meta = JOB_META[jobId];
+  const round = d.roundJob(jobId);
+  if (manual) {
+    // 판정 R14 — 선택 즉시·실행 전에 내린다. pickNextJob의 수동은 조건(일감 0 포함)을 무시하므로
+    // 안 내리면 같은 잡이 영원히 최우선이다.
+    await d.consumeManual(jobId);
+    d.log(`수동 요청 소비 — ${meta.label}(창·주기·상한 무시 1${round ? "회차" : "단위"})`);
+  }
+  // 행은 실행 **전에** 연다(R38) — 회차 = 좌초 추적, 버킷 = "진행 중". 둘 다 finished_at null.
+  const runId = round ? await d.openRound(jobId) : null;
+  const open = round ? null : await d.recordUnitStart(jobId);
+  const close = async (o: StepOutcome): Promise<void> => {
+    const extra: RecordExtra = { limit: o.limit };
+    if (o.kind === "round" && runId != null) await d.closeRound(runId, o.result, extra);
+    else if (o.kind === "unit" && open != null) await d.recordUnitEnd(open, o.result, extra);
+  };
+  let outcome: StepOutcome;
+  try {
+    outcome = await d.run(jobId, manual);
+  } catch (e) {
+    // executeJob은 던지지 않지만 run 배선(정책 재독 등 DB)은 던질 수 있다 — 연 행을 failed로 닫는다.
+    outcome = failedOutcome(round, e);
+  }
+  if (round !== (outcome.kind === "round")) {
+    const msg = `잡 ${jobId}: 회차 잡=${round}인데 결과가 ${outcome.kind} — 레지스트리 배선 고장`;
+    await close(failedOutcome(round, new Error(msg))); // 연 행은 닫고 죽는다(거짓 "진행 중" 방지)
+    throw new Error(msg);
+  }
+  await close(outcome);
+  const now = d.now();
+  const calls = llmCallsOf(outcome.result.counters);
+  if (outcome.kind === "unit" && outcome.result.unitId === "") {
+    // 빈손(대상 없음 — 경합·억제, Task 4 규약 ②): 행은 recordUnitEnd가 되돌렸다. 링·로그 없음.
+    d.afterStep(jobId, { units: 0, calls }, now);
+    return { kind: "empty", jobId };
+  }
+  const status = outcome.result.status;
+  // 링 집행: 단위 = ok·partial·failed면 1(blocked는 호출이 안 끝났다), 회차 = 처리한 수(judge의 판정 수 — Task 4).
+  const units = outcome.kind === "unit" ? (status === "blocked" ? 0 : 1) : outcome.result.unitCount;
+  d.afterStep(jobId, { units, calls }, now);
+  let pausedUntil: Date | null = null;
+  if (outcome.limit && meta.usesProvider) {
+    // 기다려서 건다 — 다음 걸음의 입력(llm_policy)이 이 정지를 봐야 같은 벽을 다시 두드리지 않는다.
+    pausedUntil = outcome.limit.resetAt ?? new Date(now.getTime() + PROVIDER_PAUSE_UNKNOWN_RESET_MS);
+    await d.pause(outcome.limit.provider, pausedUntil);
+  }
+  d.log(formatStepLine(jobId, outcome, manual, pausedUntil));
+  return { kind: "ran", jobId, manual, status };
+}
+
+/** 걸음 반복 — idle(고를 잡 없음)·종료 요청·걸음 상한 중 먼저 오는 것에서 멈춘다. 빈손 잡은 이 판의
+ *  나머지에서 뺀다(기록이 없어 lastRunAt이 안 움직이면 라운드로빈이 같은 잡을 곧바로 또 고른다). */
+export async function drainSteps(
+  d: LoopDeps, o: { cap: number; shouldStop: () => boolean },
+): Promise<{ steps: number; reason: "idle" | "stop" | "cap" }> {
+  const exclude = new Set<JobId>();
+  let steps = 0;
+  for (;;) {
+    if (o.shouldStop()) return { steps, reason: "stop" };
+    if (steps >= o.cap) return { steps, reason: "cap" };
+    const r = await runLoopStep(d, exclude);
+    if (r.kind === "idle") return { steps, reason: "idle" };
+    if (r.kind === "empty") exclude.add(r.jobId);
+    steps += 1;
+  }
+}
+
+export type RunnerArgs = { once: boolean; job: JobId | null };
+
+/** 러너 인자 — `--once`·`--job <id>`(또는 `--job=<id>`)뿐. 그 밖은 거부한다: 예산·모델·공급자·창은 정책
+ *  두 표(/status/jobs)가 정하고, 모르는 인자를 조용히 무시하면 오타가 "정책대로 돌았다"로 둔갑한다. */
+export function parseRunnerArgs(argv: readonly string[]): RunnerArgs {
+  const args = argv.slice(2);
+  let once = false;
+  let job: JobId | null = null;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--once") { once = true; continue; }
+    if (a === "--job" || a.startsWith("--job=")) {
+      const v = a === "--job" ? args[++i] : a.slice("--job=".length);
+      if (!isJobId(v)) throw new Error(`--job 값이 잘못됐다: "${v ?? ""}" (${JOB_IDS.join("|")})`);
+      job = v;
+      continue;
+    }
+    throw new Error(`알 수 없는 인자 "${a}" — 러너는 --once·--job <id>만 받는다(예산·모델·공급자·창은 /status/jobs 정책이 정한다)`);
+  }
+  return { once, job };
+}

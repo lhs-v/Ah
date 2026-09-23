@@ -1,0 +1,308 @@
+/**
+ * 데몬 한 걸음(실행 구조 리뉴얼 Task 7) — 신호 → 입력 → 선택 → 행 열기 → 실행 → 닫기 → (한도면 정지)의
+ * **순서**를 목으로 못박는다. 판정(pickNextJob)·기록 SQL(run-record)·입력 조립(state)은 각자 테스트가 있고,
+ * 여기는 그 셋을 잇는 배선이 틀리지 않는지만 본다(러너 파일은 import하면 프로세스가 돌아 못 닿는다).
+ */
+import { describe, it, expect, vi } from "vitest";
+import type { LlmProvider } from "@/db/schema";
+import { JOB_IDS, type JobId } from "@/jobs/ids";
+import { JOB_META } from "@/jobs/registry-meta";
+import { STATUS_VOCAB } from "@/jobs/status-vocab";
+import type { SchedulerInput } from "@/jobs/scheduler";
+import { PROVIDER_PAUSE_UNKNOWN_RESET_MS, type EffectiveJobPolicy, type LlmPolicy } from "@/jobs/policy";
+import type { JobCtx, JobDef, RoundResult, UnitResult } from "@/jobs/runners/types";
+import type { OpenUnit } from "@/jobs/run-record";
+import { LimitError } from "@/notes/llm-limit";
+import {
+  runLoopStep, drainSteps, executeJob, formatStepLine, parseRunnerArgs, routedPolicy,
+  type LoopDeps, type StepOutcome,
+} from "@/jobs/loop";
+
+const NOW = new Date("2026-09-23T03:00:00Z");
+const INPUT = {
+  jobs: [], now: NOW, inWindow: true, paused: { claude: null, codex: null }, dailyRemaining: null, signals: [],
+} as SchedulerInput;
+const unit = (over: Partial<UnitResult> = {}): UnitResult => ({ status: "ok", unitId: "p1", counters: { deposited: 2 }, ...over });
+const round = (over: Partial<RoundResult> = {}): RoundResult => ({ status: "ok", unitCount: 3, counters: { merged: 1 }, ...over });
+/** 회차 잡 = runRound를 가진 잡(주기 잡 + judge — Task 4 디스패치 규약, 레지스트리 테스트가 전수 핀). */
+const ROUND = (id: JobId) => JOB_META[id].mode === "periodic" || id === "judge";
+/** usesProvider=false 비주기 잡(judge — Ollama). 이름을 박지 않고 메타에서 찾는다. */
+const OLLAMA_JOB = JOB_IDS.find((id) => !JOB_META[id].usesProvider && JOB_META[id].mode !== "periodic")!;
+const OPEN: OpenUnit = { runId: "u-1", created: true, prevFinishedAt: null };
+
+function mkDeps(o: { pick?: { jobId: JobId; manual: boolean } | null; run?: LoopDeps["run"] } = {}) {
+  const calls: string[] = [];
+  const logs: string[] = [];
+  const defaultRun: LoopDeps["run"] = async (id) => {
+    calls.push(`run:${id}`);
+    return ROUND(id) ? { kind: "round", result: round(), limit: null } : { kind: "unit", result: unit(), limit: null };
+  };
+  const d: LoopDeps = {
+    now: () => NOW,
+    buildInput: vi.fn(async () => { calls.push("build"); return INPUT; }),
+    pick: vi.fn(() => { calls.push("pick"); return o.pick ?? null; }),
+    roundJob: ROUND,
+    consumeManual: vi.fn(async (id: JobId) => { calls.push(`consume:${id}`); }),
+    openRound: vi.fn(async (id: JobId) => { calls.push(`open:${id}`); return "run-1"; }),
+    recordUnitStart: vi.fn(async (id: JobId) => { calls.push(`start:${id}`); return OPEN; }),
+    run: vi.fn(o.run ?? defaultRun),
+    recordUnitEnd: vi.fn(async (open: OpenUnit) => { calls.push(`end:${open.runId}`); }),
+    closeRound: vi.fn(async (runId: string) => { calls.push(`close:${runId}`); }),
+    afterStep: vi.fn((id: JobId) => { calls.push(`after:${id}`); }),
+    pause: vi.fn(async (p: LlmProvider) => { calls.push(`pause:${p}`); }),
+    log: (m: string) => { logs.push(m); },
+  };
+  return { d, calls, logs };
+}
+
+describe("runLoopStep — 한 걸음의 순서", () => {
+  it("고를 잡이 없으면 idle — 행·실행·기록·집행·로그 없음(대기로 간다)", async () => {
+    const { d, calls, logs } = mkDeps({ pick: null });
+    await expect(runLoopStep(d)).resolves.toEqual({ kind: "idle" });
+    expect(calls).toEqual(["build", "pick"]);
+    expect(logs).toEqual([]);
+  });
+
+  it("한 단위 잡: 입력 → 선택 → 버킷 행 열기(진행 중 — R38) → 실행 → 닫기 → 링·일일 집행 → 한 줄 로그", async () => {
+    const { d, calls, logs } = mkDeps({ pick: { jobId: "note", manual: false } });
+    await expect(runLoopStep(d)).resolves.toEqual({ kind: "ran", jobId: "note", manual: false, status: "ok" });
+    expect(calls).toEqual(["build", "pick", "start:note", "run:note", "end:u-1", "after:note"]);
+    expect(d.recordUnitEnd).toHaveBeenCalledWith(OPEN, unit(), { limit: null });
+    expect(d.afterStep).toHaveBeenCalledWith("note", { units: 1, calls: 0 }, NOW);
+    expect(logs).toHaveLength(1);
+    expect(logs[0].startsWith(`잡 ${JOB_META.note.label} — ${STATUS_VOCAB.ok.label}`)).toBe(true);
+  });
+
+  it("수동 요청은 선택 즉시·행을 열기 **전에** 소비한다(판정 R14 — 실패해도 같은 요청이 다시 최우선이 되지 않게)", async () => {
+    const { d, calls, logs } = mkDeps({ pick: { jobId: "note", manual: true } });
+    await expect(runLoopStep(d)).resolves.toMatchObject({ kind: "ran", manual: true });
+    expect(calls).toEqual(["build", "pick", "consume:note", "start:note", "run:note", "end:u-1", "after:note"]);
+    expect(logs[0]).toContain(`수동 요청 소비 — ${JOB_META.note.label}`);
+    expect(d.run).toHaveBeenCalledWith("note", true);
+  });
+
+  it("주기 잡은 회차 행을 **먼저** 열고(좌초 추적) 결과로 닫는다 — 버킷 기록은 안 탄다", async () => {
+    const { d, calls } = mkDeps({ pick: { jobId: "curate", manual: false } });
+    await runLoopStep(d);
+    expect(calls).toEqual(["build", "pick", "open:curate", "run:curate", "close:run-1", "after:curate"]);
+    expect(d.closeRound).toHaveBeenCalledWith("run-1", round(), { limit: null });
+    expect(d.recordUnitStart).not.toHaveBeenCalled();
+    expect(d.afterStep).toHaveBeenCalledWith("curate", { units: 3, calls: 0 }, NOW);
+  });
+
+  it("batch인데 회차인 잡(judge)은 회차 행으로 돌고, 회차가 처리한 수만큼 시간당 링을 쓴다", async () => {
+    const { d, calls } = mkDeps({ pick: { jobId: "judge", manual: false } });
+    await runLoopStep(d);
+    expect(calls).toEqual(["build", "pick", "open:judge", "run:judge", "close:run-1", "after:judge"]);
+    expect(d.afterStep).toHaveBeenCalledWith("judge", { units: 3, calls: 0 }, NOW);
+  });
+
+  it("호출 수는 러너 counters(llmClaude+llmCodex) 한 곳 — 기록엔 결과를 그대로 넘기고 일일 집행도 같은 수(판정 R35)", async () => {
+    const counters = { deposited: 1, llmClaude: 1, llmCodex: 1, llmFallbacks: 1 };
+    const { d } = mkDeps({
+      pick: { jobId: "note", manual: false },
+      run: async () => ({ kind: "unit", result: unit({ counters, provider: "codex", model: "gpt-6-astra" }), limit: null }),
+    });
+    await runLoopStep(d);
+    expect(d.recordUnitEnd).toHaveBeenCalledWith(OPEN, unit({ counters, provider: "codex", model: "gpt-6-astra" }), { limit: null });
+    expect(d.afterStep).toHaveBeenCalledWith("note", { units: 1, calls: 2 }, NOW);
+  });
+
+  it("단위 partial은 실패도 한도도 아니다 — 링 1칸 · 정지 없음 · 상태 라벨 partial", async () => {
+    const { d, logs } = mkDeps({
+      pick: { jobId: "verify.author", manual: false },
+      run: async () => ({ kind: "unit", result: unit({ status: "partial", unitId: "a/b", error: "auto 버킷 실패" }), limit: null }),
+    });
+    await expect(runLoopStep(d)).resolves.toMatchObject({ kind: "ran", status: "partial" });
+    expect(d.afterStep).toHaveBeenCalledWith("verify.author", { units: 1, calls: 0 }, NOW);
+    expect(d.pause).not.toHaveBeenCalled();
+    expect(logs.at(-1)).toContain(`${STATUS_VOCAB.partial.label} · ${JOB_META["verify.author"].unit} a/b`);
+  });
+
+  it("한도(재설정 시각 있음) → 닫은 뒤 그 시각까지 그 공급자 정지 · 한도 사실을 기록에 넘김 · 단위는 링을 쓰지 않는다 · 로그에 정지 시각", async () => {
+    const reset = new Date("2026-09-23T08:00:00Z");
+    const { d, calls, logs } = mkDeps({
+      pick: { jobId: "note", manual: false },
+      run: async () => ({ kind: "unit", result: unit({ status: "blocked", error: "usage limit", provider: "codex", resetAt: reset }),
+        limit: { provider: "codex", resetAt: reset } }),
+    });
+    await expect(runLoopStep(d)).resolves.toMatchObject({ status: "blocked" });
+    expect(d.pause).toHaveBeenCalledWith("codex", reset);
+    expect(calls.indexOf("pause:codex")).toBeGreaterThan(calls.indexOf("end:u-1"));
+    expect(d.recordUnitEnd).toHaveBeenCalledWith(OPEN, expect.anything(), { limit: { provider: "codex", resetAt: reset } });
+    expect(d.afterStep).toHaveBeenCalledWith("note", { units: 0, calls: 0 }, NOW);
+    expect(logs.at(-1)).toContain(`codex 정지 ~${reset.toISOString()}`);
+  });
+
+  it("한도(재설정 미상) → 지금+1h 탐침(판정 R2 — null은 '정지 아님'이라 쓰지 않는다)", async () => {
+    const { d } = mkDeps({
+      pick: { jobId: "note", manual: false },
+      run: async () => ({ kind: "unit", result: unit({ status: "blocked" }), limit: { provider: "claude", resetAt: null } }),
+    });
+    await runLoopStep(d);
+    expect(d.pause).toHaveBeenCalledWith("claude", new Date(NOW.getTime() + PROVIDER_PAUSE_UNKNOWN_RESET_MS));
+  });
+
+  it("공급자를 안 쓰는 잡(Ollama)은 한도 결과가 와도 공급자를 정지하지 않는다", async () => {
+    const { d } = mkDeps({
+      pick: { jobId: OLLAMA_JOB, manual: false },
+      run: async () => ({ kind: "round", result: round({ status: "blocked" }), limit: { provider: "claude", resetAt: null } }),
+    });
+    await runLoopStep(d);
+    expect(d.pause).not.toHaveBeenCalled();
+  });
+
+  it("빈손 단위(unitId \"\")는 로그·링 없이 empty — 연 행은 recordUnitEnd가 되돌린다(Task 4 규약)", async () => {
+    const { d, calls, logs } = mkDeps({
+      pick: { jobId: "note", manual: false },
+      run: async (id) => { calls.push(`run:${id}`); return { kind: "unit", result: unit({ unitId: "" }), limit: null }; },
+    });
+    await expect(runLoopStep(d)).resolves.toEqual({ kind: "empty", jobId: "note" });
+    expect(calls).toEqual(["build", "pick", "start:note", "run:note", "end:u-1", "after:note"]);
+    expect(d.recordUnitEnd).toHaveBeenCalledWith(OPEN, unit({ unitId: "" }), { limit: null });
+    expect(d.afterStep).toHaveBeenCalledWith("note", { units: 0, calls: 0 }, NOW);
+    expect(logs).toEqual([]);
+  });
+
+  it("실행 배선이 던지면(정책 재독 DB 오류 등) 연 행을 failed로 닫는다 — '진행 중'이 거짓으로 남지 않게(R38)", async () => {
+    const { d, calls } = mkDeps({
+      pick: { jobId: "note", manual: false },
+      run: async () => { throw new Error("db down"); },
+    });
+    await expect(runLoopStep(d)).resolves.toMatchObject({ kind: "ran", status: "failed" });
+    expect(calls).toEqual(["build", "pick", "start:note", "end:u-1", "after:note"]);
+    expect(d.recordUnitEnd).toHaveBeenCalledWith(OPEN, expect.objectContaining({ status: "failed", error: "db down" }), { limit: null });
+  });
+
+  it("회차 잡인데 단위 결과(또는 그 반대)는 배선 고장 — 연 행을 failed로 닫고 크게 죽는다", async () => {
+    const { d } = mkDeps({
+      pick: { jobId: "curate", manual: false },
+      run: async () => ({ kind: "unit", result: unit(), limit: null }),
+    });
+    await expect(runLoopStep(d)).rejects.toThrow(/배선/);
+    expect(d.closeRound).toHaveBeenCalledWith("run-1", expect.objectContaining({ status: "failed" }), { limit: null });
+  });
+});
+
+describe("drainSteps — 걸음 반복(데몬 pump·--once 공용)", () => {
+  const seqDeps = (n: number) => {
+    const { d } = mkDeps();
+    let left = n;
+    d.pick = () => (left-- > 0 ? { jobId: "note" as JobId, manual: false } : null);
+    return d;
+  };
+  it("idle까지 돈다", async () => {
+    await expect(drainSteps(seqDeps(2), { cap: 10, shouldStop: () => false })).resolves.toEqual({ steps: 2, reason: "idle" });
+  });
+  it("걸음 상한에서 멈춘다(한 판이 루프를 붙잡지 않게)", async () => {
+    await expect(drainSteps(seqDeps(99), { cap: 3, shouldStop: () => false })).resolves.toEqual({ steps: 3, reason: "cap" });
+  });
+  it("종료 요청이면 다음 걸음을 시작하지 않는다", async () => {
+    let stop = false;
+    const d = seqDeps(99);
+    const orig = d.afterStep;
+    d.afterStep = (id, step, now) => { orig(id, step, now); stop = true; };
+    await expect(drainSteps(d, { cap: 10, shouldStop: () => stop })).resolves.toEqual({ steps: 1, reason: "stop" });
+  });
+  it("빈손 잡은 그 판의 나머지에서 뺀다(셈과 선별이 어긋난 잡 하나가 한 판을 붙잡지 않게)", async () => {
+    const { d } = mkDeps({ run: async () => ({ kind: "unit", result: unit({ unitId: "" }), limit: null }) });
+    const jobs = [{ id: "note" }, { id: "enrich" }] as unknown as SchedulerInput["jobs"];
+    d.buildInput = async () => ({ ...INPUT, jobs });
+    const seen: JobId[][] = [];
+    d.pick = (s) => { seen.push(s.jobs.map((j) => j.id)); return s.jobs[0] ? { jobId: s.jobs[0].id, manual: false } : null; };
+    await expect(drainSteps(d, { cap: 10, shouldStop: () => false })).resolves.toEqual({ steps: 2, reason: "idle" });
+    expect(seen).toEqual([["note", "enrich"], ["enrich"], []]);
+  });
+});
+
+describe("executeJob — 레지스트리 호출과 한도·실패 정규화(디스패치 = runRound 유무)", () => {
+  const ctx = { policy: { provider: "claude" } } as unknown as JobCtx;
+  const def = (over: Partial<Pick<JobDef, "runOne" | "runRound">>) => over as Pick<JobDef, "runOne" | "runRound">;
+  const reset = new Date("2026-09-23T09:00:00Z");
+
+  it("runOne 결과는 그대로(한도 없음)", async () => {
+    await expect(executeJob(def({ runOne: async () => unit() }), ctx))
+      .resolves.toEqual({ kind: "unit", result: unit(), limit: null });
+  });
+  it("runOne이 LimitError를 던지면 blocked + 그 공급자·재설정 시각", async () => {
+    const o = await executeJob(def({ runOne: async () => { throw new LimitError("codex", reset, "usage limit reached"); } }), ctx);
+    expect(o).toEqual({
+      kind: "unit",
+      result: { status: "blocked", unitId: "-", counters: {}, provider: "codex", error: "usage limit reached", resetAt: reset },
+      limit: { provider: "codex", resetAt: reset },
+    });
+  });
+  it("그 밖의 예외는 failed(사유 보존) — 데몬을 죽이지 않는다", async () => {
+    const o = await executeJob(def({ runOne: async () => { throw new Error("db down"); } }), ctx);
+    expect(o).toMatchObject({ kind: "unit", result: { status: "failed", error: "db down" }, limit: null });
+  });
+  it("blocked를 돌려주면 공급자·재설정 시각은 결과의 것, 공급자가 없으면 잡의 유효 공급자", async () => {
+    const a = await executeJob(def({ runOne: async () => unit({ status: "blocked", provider: "codex", resetAt: reset }) }), ctx);
+    expect(a.limit).toEqual({ provider: "codex", resetAt: reset });
+    const b = await executeJob(def({ runOne: async () => unit({ status: "blocked" }) }), ctx);
+    expect(b.limit).toEqual({ provider: "claude", resetAt: null });
+  });
+  it("runRound가 있으면 회차 — 예외는 회차 failed, 한도는 회차 blocked", async () => {
+    const f = await executeJob(def({ runRound: async () => { throw new Error("boom"); } }), ctx);
+    expect(f).toMatchObject({ kind: "round", result: { status: "failed", unitCount: 0, error: "boom" }, limit: null });
+    const b = await executeJob(def({ runRound: async () => { throw new LimitError("claude", null, "limit"); } }), ctx);
+    expect(b).toMatchObject({ kind: "round", result: { status: "blocked", provider: "claude" }, limit: { provider: "claude", resetAt: null } });
+  });
+  it("배선 누락(둘 다 없음)은 failed로 남긴다", async () => {
+    await expect(executeJob(def({}), ctx)).resolves.toMatchObject({ kind: "unit", result: { status: "failed" }, limit: null });
+  });
+});
+
+describe("routedPolicy — 주 공급자 정지 시 반대편 전역 칸(판정 R11)", () => {
+  const policy = {
+    jobId: "note", enabled: true, perHour: 20, intervalDays: null, provider: "claude", fallback: true,
+    model: "opus", effort: "max", manualRequestedAt: null,
+  } as EffectiveJobPolicy;
+  const llm = { claudeModel: "sonnet", claudeEffort: "high", codexModel: "gpt-5.5", codexEffort: "low" } as LlmPolicy;
+
+  it("라우팅이 같은 공급자(또는 null)면 정책 그대로", () => {
+    expect(routedPolicy(policy, llm, "claude")).toBe(policy);
+    expect(routedPolicy(policy, llm, null)).toBe(policy);
+  });
+  it("반대편으로 바꿔 타면 그 공급자의 **전역** 칸 + 폴백 끔", () => {
+    expect(routedPolicy(policy, llm, "codex")).toEqual({ ...policy, provider: "codex", fallback: false, model: "gpt-5.5", effort: "low" });
+    const codexFirst = { ...policy, provider: "codex" } as EffectiveJobPolicy;
+    expect(routedPolicy(codexFirst, llm, "claude")).toMatchObject({ provider: "claude", fallback: false, model: "sonnet", effort: "high" });
+  });
+});
+
+describe("formatStepLine — 로그 한 줄 규칙", () => {
+  it("상태 라벨·단위·카운터·공급자", () => {
+    const o: StepOutcome = { kind: "unit", result: unit({ unitId: "p9", provider: "claude", model: "opus" }), limit: null };
+    expect(formatStepLine("note", o, false, null))
+      .toBe(`잡 ${JOB_META.note.label} — ${STATUS_VOCAB.ok.label} · ${JOB_META.note.unit} p9 · deposited 2 · claude:opus`);
+  });
+  it("회차는 처리 수 · 실패는 사유 · 수동 표시", () => {
+    const o: StepOutcome = { kind: "round", result: round({ status: "failed", unitCount: 0, counters: {}, error: "boom" }), limit: null };
+    expect(formatStepLine("cwc", o, true, null))
+      .toBe(`잡 ${JOB_META.cwc.label} — ${STATUS_VOCAB.failed.label} · 처리 0 · 사유 boom · 수동`);
+  });
+  it("한도는 정지 공급자·시각", () => {
+    const until = new Date("2026-09-23T04:00:00Z");
+    const o: StepOutcome = { kind: "unit", result: unit({ status: "blocked", counters: {} }), limit: { provider: "claude", resetAt: null } };
+    expect(formatStepLine("note", o, false, until)).toContain("→ claude 정지 ~2026-09-23T04:00:00.000Z");
+  });
+});
+
+describe("parseRunnerArgs — 러너 인자는 --once·--job 둘뿐", () => {
+  const argv = (...a: string[]) => ["node", "scripts/note-run.ts", ...a];
+  it("인자 없음 = 데몬", () => { expect(parseRunnerArgs(argv())).toEqual({ once: false, job: null }); });
+  it("--once · --job <id> · --job=<id>", () => {
+    expect(parseRunnerArgs(argv("--once"))).toEqual({ once: true, job: null });
+    expect(parseRunnerArgs(argv("--once", "--job", "verify.author"))).toEqual({ once: true, job: "verify.author" });
+    expect(parseRunnerArgs(argv("--job=curate"))).toEqual({ once: false, job: "curate" });
+  });
+  it("모르는 잡 id·값 누락은 거부", () => {
+    expect(() => parseRunnerArgs(argv("--job", "notes"))).toThrow(/--job 값/);
+    expect(() => parseRunnerArgs(argv("--job"))).toThrow(/--job 값/);
+  });
+  it("그 밖의 인자는 거부 — 예산·모델·공급자는 정책이 정한다(오타가 조용히 무시되지 않게)", () => {
+    expect(() => parseRunnerArgs(argv("--limit", "5"))).toThrow(/알 수 없는 인자/);
+    expect(() => parseRunnerArgs(argv("--provider", "codex"))).toThrow(/알 수 없는 인자/);
+  });
+});
