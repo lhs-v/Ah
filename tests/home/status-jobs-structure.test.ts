@@ -1,0 +1,111 @@
+/**
+ * /status/jobs 구조 트립와이어(실행 구조 리뉴얼 §6 · T9).
+ *
+ * ① 클라 번들 규율(§6 끝): "use client" 파일과 그들이 import하는 labels.ts의 **값** import는 순수 모듈
+ *    (registry-meta·status-vocab·ids·format-time)과 react·next 클라 API, 그리고 같은 규율 안의 형제 파일뿐이다.
+ *    `import type`/전부 `type` 지정인 import는 번들에서 지워지므로 통과. 위반하면 drizzle(@/db/*)이 브라우저
+ *    번들에 실린다(구 note-policy.tsx가 옵션을 손으로 적어야 했던 이유). T2의 registry-meta·status-vocab도
+ *    ids 밖 값 import가 없어야 이 규율이 끝까지 선다 — 그 둘도 같이 본다.
+ * ② /status 축소(§6 끝): 정책 카드·수동 실행·제안 카드가 빠지고 "잡 관리 →" 링크가 선다. 구 CLI `--stage`
+ *    안내도 없다(T10 트립와이어 선행).
+ * ③ 제안 카드 이사: 옛 경로 파일 없음 · 새 파일은 run:curate 라우트를 부르고 구 curate-now를 안 부른다.
+ * ④ 잡 관리 page.tsx는 서버 컴포넌트(로더 직접 호출)다.
+ * (한계: `import "x";` 부수효과 import는 보지 않는다 — 이 폴더에는 없다.)
+ */
+import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+
+const ROOT = process.cwd();
+const DIR = path.join(ROOT, "src", "app", "status", "jobs");
+const read = (p: string) => fs.readFileSync(path.join(ROOT, p), "utf8");
+
+const ALLOWED = new Set([
+  "react", "next/navigation", "next/link",
+  "@/jobs/registry-meta", "@/jobs/status-vocab", "@/jobs/ids", "@/app/format-time",
+]);
+
+/** 값 import 지정자 목록 — `import type …`과 `{ type A, type B }`(전부 type)는 제외. */
+function valueImports(src: string): string[] {
+  const out: string[] = [];
+  for (const m of src.matchAll(/^import\s+([\s\S]*?)\s+from\s+["']([^"']+)["'];?/gm)) {
+    const clause = m[1].trim();
+    if (clause.startsWith("type ")) continue;
+    const braces = clause.match(/^\{([\s\S]*)\}$/);
+    if (braces) {
+      const specs = braces[1].split(",").map((s) => s.trim()).filter(Boolean);
+      if (specs.every((s) => s.startsWith("type "))) continue;
+    }
+    out.push(m[2]);
+  }
+  return out;
+}
+
+const files = fs.readdirSync(DIR).filter((f) => /\.tsx?$/.test(f));
+const isClient = (f: string) => fs.readFileSync(path.join(DIR, f), "utf8").trimStart().startsWith('"use client"');
+const CHECKED = new Set([...files.filter(isClient), "labels.ts"]);
+
+describe("클라 번들 규율", () => {
+  it("검사 대상이 실제로 있다(클라 6 + labels)", () => {
+    for (const f of ["status-strip.tsx", "llm-policy-card.tsx", "job-row.tsx", "history-table.tsx", "auto-refresh.tsx", "curate-proposals.tsx", "labels.ts"]) {
+      expect(CHECKED.has(f)).toBe(true);
+    }
+    expect(CHECKED.has("page.tsx")).toBe(false);
+  });
+
+  it("클라 파일·labels.ts의 값 import는 허용 목록 + 같은 규율 안의 형제뿐", () => {
+    const bad: string[] = [];
+    for (const f of CHECKED) {
+      for (const spec of valueImports(fs.readFileSync(path.join(DIR, f), "utf8"))) {
+        if (ALLOWED.has(spec)) continue;
+        if (spec.startsWith("./")) {
+          const base = spec.slice(2);
+          if (CHECKED.has(`${base}.ts`) || CHECKED.has(`${base}.tsx`)) continue;
+        }
+        bad.push(`${f} → ${spec}`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("registry-meta·status-vocab(T2)은 ids 밖 값 import가 없다", () => {
+    for (const p of ["src/jobs/registry-meta.ts", "src/jobs/status-vocab.ts"]) {
+      const specs = valueImports(read(p)).filter((s) => s !== "./ids" && s !== "@/jobs/ids");
+      expect({ p, specs }).toEqual({ p, specs: [] });
+    }
+  });
+});
+
+describe("/status 축소", () => {
+  const src = read("src/app/status/page.tsx");
+  it("정책 카드·수동 실행·제안 카드가 없다", () => {
+    for (const gone of ["NotePolicy", "RunControls", "CurateProposals", "노트 배치 정책", "수동 실행", "RUNNER_GUARD_DAYS"]) {
+      expect({ gone, hit: src.includes(gone) }).toEqual({ gone, hit: false });
+    }
+  });
+  it("'잡 관리 →' 링크가 선다", () => {
+    expect(src).toContain('href="/status/jobs"');
+    expect(src).toContain("잡 관리 →");
+  });
+  it("구 CLI 안내(--stage)가 없다", () => {
+    expect(src).not.toContain("--stage");
+  });
+});
+
+describe("큐레이터 제안 카드 이사", () => {
+  it("옛 경로 파일이 없고, 새 파일은 run:curate 라우트를 부른다", () => {
+    expect(fs.existsSync(path.join(ROOT, "src/app/status/curate-proposals.tsx"))).toBe(false);
+    const src = read("src/app/status/jobs/curate-proposals.tsx");
+    expect(src).toContain("/api/jobs/curate/run");
+    expect(src).not.toContain("/api/notes/curate-now");
+  });
+});
+
+describe("잡 관리 page.tsx", () => {
+  it("서버 컴포넌트 — 로더를 직접 부른다", () => {
+    const src = read("src/app/status/jobs/page.tsx");
+    expect(src.trimStart().startsWith('"use client"')).toBe(false);
+    expect(src).toContain("loadJobsState(db");
+    expect(src).toContain("<AutoRefresh />");
+  });
+});

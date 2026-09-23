@@ -11,13 +11,12 @@ import type { Db } from "@/db/client";
 import { citations, classifyInbox, entityRevisions, papers, jobRuns, ingestJobs } from "@/db/schema";
 import { loadJourneyQueue } from "@/journey/queue";
 import { buildFreshnessCards, type FreshnessCard } from "./schedule";
-import { recentRuns, lastOkBySource, lastOkRunOf, type JobRunRow, type RebuildRunSummary } from "./job-runs";
+import { recentRuns, lastOkBySource, type JobRunRow, type RebuildRunSummary } from "./job-runs";
 import { citationGaps } from "@/citations/gaps";
 import { selectNoteTargets, selectSuggestTargets } from "@/notes/select-targets";
 import { selectEnrichTargetsWithStats } from "@/classify/enrich-targets";
 import { countAuthorVerifyTargets } from "@/verify/author/select";
 import { countInstitutionVerifyTargets } from "@/verify/institution/select";
-import { listProposals, type ProposalRow } from "@/curate/proposals";
 
 /** venue 수동 확정 후보 여부(§9): 정본 미연결 + 원문 문자열이 유의미(arXiv/저장소류 아님). 순수. */
 export function isVenueCandidate(venueId: string | null, venue: string | null): boolean {
@@ -118,12 +117,6 @@ export type StatusData = {
   runs: JobRunRow[];
   queue: StatusQueue;
   failedPapers: FailedPaper[];
-  /** 큐레이터 제안(개념 층 §3.2 — split·discard는 손실이 커서 자동 적용하지 않는다). 사람이
-   *  [적용]/[무시]를 누르는 유일한 자리라 /status가 이 목록의 정면 거처다. */
-  proposals: ProposalRow[];
-  /** 마지막 **성공** 큐레이션 회차(없으면 null). 카드가 "언제 · 무엇을 했나"를 말한다 — 큐레이션은
-   *  신선도 카드(FRESHNESS_SOURCES 넷) 밖이라, 사람이 주기를 확인하는 자리가 여기와 이력 표뿐이다. */
-  lastCurate: JobRunRow | null;
 };
 
 export async function loadStatusData(db: Db, now: number = Date.now()): Promise<StatusData> {
@@ -225,11 +218,6 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   }
   const failedPapers = [...failedByPaper.values()];
 
-  // 큐레이터 제안 — 목록 계산은 K 수출 listProposals 한 곳(술어 중복 금지). proposed 상태만
-  // 돌려주므로 화면은 거르지 않는다. 행 수가 수천이 될 축이 아니다(사람이 비우는 덱).
-  const proposals = await listProposals(db);
-  // 마지막 성공 큐레이션 — "마지막 성공"의 뜻은 job-runs의 lastOkRunOf 한 벌이다(질의 중복 금지).
-
   return {
     freshness,
     runs,
@@ -250,7 +238,5 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
       inboxTotal: Number(inboxTotalRow?.n ?? 0),
     },
     failedPapers,
-    proposals,
-    lastCurate: await lastOkRunOf(db, "curate"),
   };
 }

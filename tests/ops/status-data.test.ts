@@ -6,7 +6,7 @@ import { recordRun } from "@/ops/job-runs";
 import {
   papers, citations, classifyInbox, ingestJobs, paperReferences, paperNotes,
   methods, tasks, paperMethods, paperTasks, entityRevisions, authors, paperAuthors,
-  institutions, institutionAliases, paperInstitutions, methodRevisions, jobRuns,
+  institutions, institutionAliases, paperInstitutions,
   type AuthorProfileSnapshot,
 } from "@/db/schema";
 import { sourceHashOf } from "@/notes/ingest-note";
@@ -346,23 +346,6 @@ describe("loadStatusData 대기열 카운트", () => {
     expect(data.freshness.find((c) => c.source === "s2")!.status).toBe("fresh"); // 방금 성공
     expect(data.runs.length).toBe(1);
     expect(data.runs[0].job).toBe("s2");
-  });
-
-  it("큐레이터 제안(listProposals)과 마지막 성공 큐레이션 회차를 함께 싣는다", async () => {
-    const db = await createTestDb();
-    const [m] = await db.insert(methods).values({ name: "KV Cache", slug: "kv-cache" }).returning();
-    await db.insert(methodRevisions).values([
-      { methodId: m.id, action: "discard", status: "proposed", actor: "llm", reason: "논문 0편·근거 없음", after: {} },
-      { methodId: m.id, action: "rename", status: "applied", actor: "llm", reason: "자동 개명", after: {} }, // 제안 아님
-    ]);
-    await db.insert(jobRuns).values([
-      { job: "curate", ok: true, startedAt: new Date("2026-09-19T00:00:00Z"), finishedAt: new Date("2026-09-19T00:01:00Z"),
-        summary: { candidates: 3, called: true, merged: 1, renamed: 0, proposed: 1, skipped: 0 } },
-      { job: "curate", ok: false, startedAt: new Date("2026-09-20T00:00:00Z"), finishedAt: new Date("2026-09-20T00:01:00Z"), summary: { error: "x" } },
-    ]);
-    const data = await loadStatusData(db);
-    expect(data.proposals.map((p) => p.action)).toEqual(["discard"]); // applied는 카드에 안 뜬다
-    expect(data.lastCurate?.startedAt).toEqual(new Date("2026-09-19T00:00:00Z")); // 실패 회차는 "마지막"이 아니다
   });
 });
 
