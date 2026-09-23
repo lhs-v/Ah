@@ -1,0 +1,172 @@
+/**
+ * verify.<kind> 잡 러너(실행 구조 리뉴얼) — 검증기 **하나가 잡 하나**, 대상 1종이 한 단위(호출 1회).
+ *
+ * 왜 갈랐나(설계 §1·§2): 구 runVerify는 verify 예산 하나를 목록 순서(벤치마크 → 저자 → 기관)대로 소진해
+ * 뒤 검증기가 굶었다(저자 113명 검증 0/113). 잡을 나누면 각자 시간당 상한을 갖고 라운드로빈이 교대시킨다.
+ *
+ * 무엇을 옮겼나: runVerify의 검증기 1개 몸통 — auto 버킷 선처리(호출 0 · 예산 무소비) → verify 순차 1종
+ * (buildPrompt → callLlm → parse → apply) · 로그 어휘(passVTargetLine·"Pass V: ref — 카드 N장") ·
+ * noteAttempt 두 경로(unparsed·failed, 훅 예외는 삼킴) · 검증기 격리(조립·선별 실패는 이 잡만).
+ * 달라진 것 둘:
+ *   ① 한도: runVerify는 종 단위 try가 LimitError까지 삼켜 "verify만 도는 회차"가 한도를 못 봤다(구 drainBatch
+ *      말미의 알려진 한계). 여기서는 asLimitError → blocked다(noteAttempt·억제 없음 — 대상 탓이 아니다).
+ *   ② 억제: runVerify는 "파싱 실패 → **다음 회차** 재선정"을 예산 일괄 지급으로 지켰다(R2). 한 단위씩 도는
+ *      러너엔 회차가 없으니, 파싱 실패·예외·던지지 않는 failed 착지 모두 그 대상을 잠시 억제한다(키 `name/label`).
+ *      벤치마크는 noteAttempt가 없어 카드가 pending 그대로라, 억제가 없으면 같은 카드가 매 판정 top-1이다.
+ * runVerify 회차 루프 자체는 구 러너 경로가 남아 있는 동안 존치한다(은퇴는 데몬 교체·구 러너 은퇴 태스크 몫).
+ */
+import {
+  VERIFIER_FACTORIES,
+  type Verifier, type VerifierFactory, type VerifierSelection, type VerifyOutcome,
+} from "@/verify/verifier";
+import {
+  closeVerifierDeps, emptyPassVTally, addPassVResult, addPassVFailure, addPassVUnparsed, passVTargetLine,
+  type PassVTally, type RunVerifyDeps,
+} from "@/verify/run-verify";
+import type { JobId } from "@/jobs/ids";
+import { asLimitError } from "@/notes/llm-limit";
+import { formatRunError } from "@/ops/job-runs";
+import { unitCooldown } from "./cooldown";
+import { trackLlm, blockedUnit, emptyUnit } from "./common";
+import type { JobCtx, JobRunners, UnitResult } from "./types";
+
+export type VerifyKind = "benchmark" | "author" | "institution";
+
+/** hasWork가 보는 verify 버킷 상한 — 선별은 순수 읽기 SQL 3~4문장(네트워크 0)이라 크게 둔다(표시 "백로그 N"의 재료).
+ *  verify.*는 cheapBacklog 잡이다 — 웹 상태 표가 렌더마다 이 hasWork를 부르므로 select에 네트워크·LLM을 넣으면 안 된다. */
+export const VERIFY_COUNT_PEEK = 500;
+
+export type VerifyRunnerOpts = Pick<RunVerifyDeps, "httpCheck" | "s2AuthorExists"> & {
+  /** 테스트 전용 주입(스텁 팩토리) — 실전은 VERIFIER_FACTORIES. */
+  factories?: readonly VerifierFactory[];
+};
+
+type AnyVerifier = Verifier<unknown, unknown>;
+
+/** 대상 참조 `name/label` — 라벨 훅이 던지면 `name/?`(무던짐 계약 위반 검증기도 로그·억제 키는 남는다). */
+function refOf(v: AnyVerifier, target: unknown): string {
+  try { return `${v.name}/${v.targetLabel(target)}`; } catch { return `${v.name}/?`; }
+}
+
+/** 재시도 기록 훅 — 예외는 여기서 끝난다(훅이 단위를 죽이거나 실패를 두 번 세면 안 된다 · runVerify와 같은 규율). */
+async function noteAttemptSafe(
+  ctx: JobCtx, v: AnyVerifier, target: unknown, cause: "unparsed" | "failed", ref: string,
+): Promise<void> {
+  try {
+    await v.noteAttempt?.(ctx.db, target, cause);
+  } catch (e) {
+    ctx.log(`재시도 기록 실패 ${ref}: ${formatRunError(e)}`);
+  }
+}
+
+async function runVerifyUnit(
+  ctx: JobCtx, job: JobId, kind: VerifyKind, build: () => AnyVerifier,
+): Promise<UnitResult> {
+  const cd = unitCooldown(job);
+  const skip = new Set(ctx.manual ? [] : cd.activeIds(new Date()));
+
+  let v: AnyVerifier;
+  let sel: VerifierSelection<unknown>;
+  try {
+    v = build();
+    // 억제 중 k종을 빼도 1종을 찾으려면 verify 버킷 top-(k+1)이면 충분하다(auto 버킷은 limit 무관).
+    sel = await v.select(ctx.db, skip.size + 1);
+  } catch (e) {
+    const error = formatRunError(e);
+    ctx.log(`실패 V 큐 선별(${kind}): ${error} — 이 검증기만 건너뛴다`);
+    return { status: "failed", unitId: `${kind}/?`, counters: addPassVFailure(emptyPassVTally(0)), error };
+  }
+  const verifier = v;
+
+  // 1. auto 버킷 — 호출 0이라 이 단위에서 전부 비운다(select는 순수 읽기라 실행은 여기서).
+  let tally: PassVTally = emptyPassVTally(sel.autoApprove.length + sel.autoReject.length);
+  const autos: { target: unknown; run: () => Promise<VerifyOutcome> }[] = [
+    ...sel.autoApprove.map((target) => ({ target, run: () => verifier.applyAutoApprove(ctx.db, target) })),
+    ...sel.autoReject.map((target) => ({ target, run: () => verifier.applyAutoReject(ctx.db, target) })),
+  ];
+  for (const { target, run } of autos) {
+    const ref = refOf(verifier, target);
+    try {
+      const r = await run();
+      tally = addPassVResult(tally, r);
+      ctx.log(passVTargetLine(ref, r, verifier.resultLogParts(r)));
+    } catch (e) {
+      tally = addPassVFailure(tally);
+      ctx.log(`실패 ${ref}: ${formatRunError(e)}`);
+    }
+  }
+
+  // 2. verify 1종 — 억제 중이 아닌 첫 대상.
+  const target = sel.verify.find((t) => !skip.has(refOf(verifier, t)));
+  if (target === undefined) {
+    if (autos.length === 0) return emptyUnit();
+    return { status: tally.failedV > 0 ? "failed" : "ok", unitId: `${kind}/auto`, counters: tally };
+  }
+  tally = { ...tally, targetsV: tally.targetsV + 1 };
+  const ref = refOf(verifier, target);
+  const llm = trackLlm(ctx);
+  const finish = (status: UnitResult["status"], error?: string): UnitResult => ({
+    status, unitId: ref, counters: { ...tally, ...llm.counters() }, ...llm.stamp(),
+    ...(error === undefined ? {} : { error }),
+  });
+  try {
+    const note = verifier.targetNote ? verifier.targetNote(target) : `카드 ${verifier.cardCount(target)}장`;
+    ctx.log(`Pass V: ${ref} — ${note}`);
+    const prompt = await verifier.buildPrompt(ctx.db, target);
+    const reply = await llm.call(prompt, verifier.allowedTools);
+    const verdict = verifier.parse(reply.text);
+    if (verdict == null) {
+      tally = addPassVUnparsed(tally);
+      ctx.log(`파싱 실패 ${ref} — 대상 유지 · 잠시 건너뛴다`);
+      await noteAttemptSafe(ctx, verifier, target, "unparsed", ref);
+      cd.add(ref, new Date());
+      return finish("ok"); // 판정 없음 ≠ 실패(vUnparsed 칸이 말한다)
+    }
+    const r = await verifier.apply(ctx.db, target, verdict);
+    tally = addPassVResult(tally, r);
+    ctx.log(passVTargetLine(ref, r, verifier.resultLogParts(r)));
+    if (r.outcome === "failed") { // 던지지 않는 착지(전이 가드 0행 = 사람 우선) — noteAttempt는 부르지 않는다
+      cd.add(ref, new Date());
+      return finish("failed", r.failReason ?? "사유 미상");
+    }
+    return finish("ok");
+  } catch (e) {
+    const limit = asLimitError(e);
+    if (limit) return blockedUnit(ref, limit, { ...tally, ...llm.counters() });
+    tally = addPassVFailure(tally);
+    const error = formatRunError(e);
+    ctx.log(`실패 ${ref}: ${error}`);
+    await noteAttemptSafe(ctx, verifier, target, "failed", ref);
+    cd.add(ref, new Date());
+    return finish("failed", error);
+  }
+}
+
+export function createVerifyRunners(kind: VerifyKind, opts: VerifyRunnerOpts = {}): JobRunners {
+  const job: JobId = `verify.${kind}`;
+  const factories = opts.factories ?? VERIFIER_FACTORIES;
+  const build = (): AnyVerifier => {
+    const deps = closeVerifierDeps(opts);
+    for (const factory of factories) {
+      const v = factory(deps);
+      if (v.name === kind) return v;
+    }
+    throw new Error(`검증기 없음: ${kind}(VERIFIER_FACTORIES에 그 이름이 없다)`);
+  };
+  return {
+    async hasWork(ctx) {
+      try {
+        const v = build();
+        const skip = new Set(unitCooldown(job).activeIds(new Date()));
+        const sel = await v.select(ctx.db, VERIFY_COUNT_PEEK);
+        return sel.autoApprove.length + sel.autoReject.length
+          + sel.verify.filter((t) => !skip.has(refOf(v, t))).length;
+      } catch (e) {
+        // 검증기 격리 — 한 검증기의 조립·선별 고장이 스케줄러 판정 전체를 죽이지 않는다.
+        ctx.log(`검증(${kind}) 대기 집계 실패: ${formatRunError(e)} — 이 잡은 0으로 본다`);
+        return 0;
+      }
+    },
+    runOne: (ctx) => runVerifyUnit(ctx, job, kind, build),
+  };
+}

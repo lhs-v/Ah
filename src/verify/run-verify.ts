@@ -66,8 +66,9 @@ function defaultS2AuthorExists(id: string): Promise<boolean> {
 }
 
 /** 러너 의존 → 검증기 의존 닫기. runVerify·countVerifyTargets가 **같은 함수**로 닫는다 — 두 자리가 다른
- *  기본값을 닫으면 "대상 0건" 셈(note-run 게이트)과 본 실행의 조립이 어긋날 수 있다. */
-function closeVerifierDeps(deps: Pick<RunVerifyDeps, "httpCheck" | "s2AuthorExists">): VerifierDeps {
+ *  기본값을 닫으면 "대상 0건" 셈(note-run 게이트)과 본 실행의 조립이 어긋날 수 있다.
+ *  잡 러너(src/jobs/runners/verify.ts)도 이 함수로 닫는다(export 이유 — 실전 기본값의 자리는 여기 하나). */
+export function closeVerifierDeps(deps: Pick<RunVerifyDeps, "httpCheck" | "s2AuthorExists">): VerifierDeps {
   return {
     httpCheck: deps.httpCheck ?? defaultHttpCheck,
     s2AuthorExists: deps.s2AuthorExists ?? defaultS2AuthorExists,
