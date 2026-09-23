@@ -18,9 +18,10 @@ export function ConceptListBody(props: { rows: ConceptListItem[]; onlySingle: bo
     <>
       <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         내 서재 논문이 사용한 방법·개념입니다.
-        {/* 제안 배지 — 큐레이터가 사람 판단을 기다리는 수(§3.2 강등분 포함). 0이면 아예 안 선다. */}
+        {/* 제안 배지 — 큐레이터가 사람 판단을 기다리는 수(§3.2 강등분 포함). 0이면 아예 안 선다.
+            목적지는 잡 관리 — 제안 카드가 실행 구조 리뉴얼(§6-4)로 /status에서 /status/jobs로 이사했다. */}
         {proposalCount > 0 && (
-          <Link href="/status" style={{ ...pillStyle, color: "var(--accent-gold)" }}>
+          <Link href="/status/jobs" style={{ ...pillStyle, color: "var(--accent-gold)" }}>
             큐레이터 제안 {proposalCount}
           </Link>
         )}

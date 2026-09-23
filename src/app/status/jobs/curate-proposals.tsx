@@ -5,15 +5,17 @@ import { useRouter } from "next/navigation";
 import type { ProposalRow } from "@/curate/proposals";
 
 /**
- * /status "큐레이터 제안" 덱(개념 층 §3.2·§5) — 병합·개명은 보통 **자동**이라 여기 안 뜬다(원장으로
- * 되돌릴 수 있다). 분리·폐기는 손실이 커서 항상 사람이 누른다(K3). 다만 병합·개명도 안전장치
- * (`userTouched`·CWC끼리)에 걸리면 자동 적용 대신 여기로 **강등**된다(R1) — 그 행은 `guard`가
- * 채워져 있고, 카드는 "왜 자동이 아니었나"를 그 값으로 말한다(R15 — evidence.guard가 사람이
+ * /status/jobs "큐레이터 제안" 덱(개념 층 §3.2·§5 · 실행 구조 리뉴얼 §6-4에서 /status로부터 이사) — 병합·개명은
+ * 보통 **자동**이라 여기 안 뜬다(원장으로 되돌릴 수 있다). 분리·폐기는 손실이 커서 항상 사람이 누른다(K3).
+ * 다만 병합·개명도 안전장치(`userTouched`·CWC끼리)에 걸리면 자동 적용 대신 여기로 **강등**된다(R1) — 그 행은
+ * `guard`가 채워져 있고, 카드는 "왜 자동이 아니었나"를 그 값으로 말한다(R15 — evidence.guard가 사람이
  * 읽는 자리까지 닿는 마지막 구간). 행의 [적용]/[무시]는 T6 API 한 곳
  * (POST /api/concepts/proposals/[revisionId])으로 가고, 이 파일은 표시·버튼만 안다.
  *
- * [지금 큐레이션]은 러너에게 신호 한 줄을 보낼 뿐이다(웹은 LLM을 안 부른다 — §7.8). 그래서 문구가
- * "완료"가 아니라 "요청했습니다"다. 실행 중 표시 + 완료 시 router.refresh()는 run-controls.tsx 관례.
+ * [지금 큐레이션]은 잡 표의 curate 행 [지금 실행]과 같은 라우트(POST /api/jobs/curate/run — T8 requestJobRun
+ * 경유, 수동 실행의 유일한 입구 R20)를 부른다(웹은 LLM을 안 부른다 — §7.8). 그래서 문구가 "완료"가 아니라 "요청했습니다"다.
+ * 202 본문의 providerPaused가 있으면(그 공급자가 정지 상태) 안내에 경고를 덧붙인다(R42).
+ * 제안 목록 바로 옆에 두는 이유: 제안을 비운 사람이 "다시 돌려 보자"를 같은 자리에서 누른다.
  */
 
 const ACTION_LABEL: Record<ProposalCard["action"], string> = {
@@ -33,7 +35,7 @@ export type ProposalCard = Pick<ProposalRow, "revisionId" | "methodName" | "acti
 
 export function CurateProposals(props: {
   proposals: ProposalCard[];
-  /** 마지막 성공 회차 — 서버에서 미리 포맷해 내린다(요약 문법은 jobs/summary.summarizeRun 한 원천). */
+  /** 마지막 회차(잡 표 curate 행의 "마지막"과 같은 값) — 서버에서 미리 포맷해 내린다(요약 문법은 @/jobs/summary summarizeRun 한 원천). */
   lastRun: { when: string; summary: string } | null;
 }) {
   const { proposals, lastRun } = props;
@@ -77,16 +79,17 @@ export function CurateProposals(props: {
   async function curateNow() {
     if (busy) return;
     setBusy("curate-now");
-    setMsg("러너에 요청 중…");
+    setMsg("데몬에 요청 중…");
     try {
-      const res = await fetch("/api/notes/curate-now", { method: "POST" });
-      // 실패면 본문의 error를 그대로 보여 준다 — 라우트가 NOTIFY 실패를 500 + {error}로 드러내는데
-      // (route.ts 도크) 화면이 상태 코드만 쓰면 "왜 못 보냈나"가 바로 그 자리에서 사라진다.
+      const res = await fetch("/api/jobs/curate/run", { method: "POST" });
+      // 실패면 본문의 error를 그대로 보여 준다 — 상태 코드만 쓰면 "왜 못 보냈나"가 그 자리에서 사라진다.
       const data = await res.json().catch(() => ({}));
-      // 202 = 받았다(끝났다가 아니다). 러너가 꺼져 있으면 이 신호는 사라진다 — 플래그가 없다
-      // (notify.ts notifyCurate 도크). 대신 러너는 7일 주기를 스스로 재므로 문구가 그 사실을 말한다.
+      // 202 = 받았다(끝났다가 아니다). 요청은 job_policy.manual_requested_at에 남으므로 데몬이 꺼져 있어도
+      // 다음 기동 때 돈다(스펙 §4 — NOTIFY 유실 대비). 구 curate-now의 "플래그 없음" 단서는 더는 참이 아니다.
+      // providerPaused(R42)가 있으면 그 공급자가 정지 상태임을 안내에 덧붙인다.
+      const paused = (data as { providerPaused?: string }).providerPaused;
       setMsg(res.status === 202
-        ? "러너에 큐레이션을 요청했습니다 — 끝나면 이 목록이 채워집니다(러너가 꺼져 있으면 다음 주기에 스스로 돕니다)."
+        ? `데몬에 큐레이션을 요청했습니다 — 끝나면 이 목록이 채워집니다(데몬이 꺼져 있으면 다음 기동 때 돕니다).${paused ? ` ${paused} 공급자가 정지 상태라 재개 후에 처리됩니다.` : ""}`
         : `요청 실패: ${String(data.error ?? res.status).slice(0, 120)}`);
       router.refresh();
     } catch (e) {

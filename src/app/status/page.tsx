@@ -11,7 +11,7 @@ import RunControls from "./run-controls";
 import RetryButton from "../retry-button";
 import DbAdmin from "./db-admin";
 import NotePolicy from "./note-policy";
-import { CurateProposals } from "./curate-proposals";
+import { CurateProposals } from "./jobs/curate-proposals";
 import { withFrom } from "@/app/nav-back";
 import { t, tFull } from "@/app/terms";
 import { fmtAbs, fmtWhen } from "@/app/format-time";

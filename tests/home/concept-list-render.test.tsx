@@ -36,9 +36,9 @@ describe("ConceptListBody", () => {
     expect(html).toContain('href="/concepts"');
   });
 
-  it("제안 수가 0보다 크면 /status로 가는 배지가 선다(0이면 없다)", () => {
+  it("제안 수가 0보다 크면 잡 관리(/status/jobs — 제안 카드의 거처)로 가는 배지가 선다(0이면 없다)", () => {
     expect(render(false, 3)).toContain("큐레이터 제안 3");
-    expect(render(false, 3)).toContain('href="/status"');
+    expect(render(false, 3)).toContain('href="/status/jobs"');
     expect(render(false, 0)).not.toContain("큐레이터 제안");
   });
 });

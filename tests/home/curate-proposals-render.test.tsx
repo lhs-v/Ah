@@ -1,5 +1,5 @@
 /**
- * /status "큐레이터 제안" 덱(개념 층 §3.2·§5) 정적 렌더 — useRouter를 쓰므로 AppRouterContext
+ * /status/jobs "큐레이터 제안" 덱(개념 층 §3.2·§5 · 실행 구조 리뉴얼 §6-4에서 이사) 정적 렌더 — useRouter를 쓰므로 AppRouterContext
  * 스텁(author-refresh-button-render와 같은 기법). fetch는 안 불린다(렌더만).
  *   ① 행마다 개념·동작·이유 ② [적용]·[무시] 두 버튼 ③ 0건이어도 버튼 블록은 남는다
  *   ④ [지금 큐레이션] 문구는 "요청"이지 "완료"가 아니다(웹은 LLM을 안 부른다 — §7.8).
@@ -10,7 +10,7 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
-import { CurateProposals } from "@/app/status/curate-proposals";
+import { CurateProposals } from "@/app/status/jobs/curate-proposals";
 import type { ProposalRow } from "@/curate/proposals";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
