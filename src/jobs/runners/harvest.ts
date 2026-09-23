@@ -1,0 +1,233 @@
+/**
+ * 수확 잡 6종(cwc·github·conferences·s2·authors·rebuild)의 회차 러너(실행 구조 리뉴얼 §2 · Task 5).
+ *
+ * 왜 여기로 옮기나: 수확은 일요일 03:00 한 줄 배치(8스텝 순차·실패 스텝은 다음 주)였다. 잡 레지스트리로
+ * 들어오며 스텝마다 **독립 잡**(자기 주기·자기 백오프·자기 이력 행)이 된다 — 한 스텝의 실패가 뒤 스텝을
+ * 한 주 미루지 않는다. 순서 의존은 잡 안에 남긴다(cwc → 벤치마크 시드, s2 폴백 채움 → 재수확 → 기관 별칭).
+ * 본문(어떤 함수를 어떤 deps·회차 크기로)은 구 주간 스텝 조립(src/ops/weekly-steps.ts)을 **그대로 복사**했다.
+ * 원본은 Task 10이 지운다 — 그 사이 두 벌 공존은 계획된 중복이다(deps 상수도 복사본; /api/harvest는 Task 10이 이쪽으로).
+ *
+ * 판정(스펙 §3·§5): 대상 단위로 격리된 실패 중 **일시적인 것**(429·5xx·네트워크)이 있으면 partial —
+ * 스케줄러가 백오프 없이 다음 틱에 이어 간다. 결정적 실패(404·식별자 없음)는 counters.failed로만 남기고
+ * ok — 매 틱 같은 실패로 외부 API를 두드리지 않는다(다음 주기에 회전 순서대로 다시 집힌다).
+ * 스텝 전체가 던지면 failed(잡 백오프 1h×2ⁿ). runRound는 던지지 않는다 — 실패도 RoundResult로 말한다.
+ *
+ * 주입 경계(HarvestFns): 외부 API를 부르는 함수 묶음. 테스트는 목, 실전은 REAL_HARVEST_FNS.
+ *
+ * 형상: 러너 계약 타입(JobCtx·RoundResult·JobRunners·HarvestJobId)은 runners/types.ts 한 벌이다(판정 R28) —
+ * 이 파일은 레지스트리(src/jobs/registry.ts, Task 6)를 import하지 않는다. 레지스트리가 이쪽을 `...HARVEST_RUNNERS`로
+ * 펼칠 뿐이다(의존 방향 한 쪽 — 순환 없음).
+ * counters 키(판정 R36): 요약(Task 8)이 그대로 읽는 계약이다 — 이름을 바꾸면 이력 요약 문구가 비는 곳이 생긴다.
+ * 수확 잡은 LLM을 부르지 않는다 — llm* 키·provider·model·resetAt을 싣지 않는다.
+ */
+import { and, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import { papers } from "@/db/schema";
+import {
+  harvestBatch, harvestAuthorProfiles, fillS2ForFallbackPapers, authorProfileTargets,
+  type HarvestDeps, type HarvestReport, type AuthorHarvestDeps, type S2FillDeps,
+} from "@/ingest/harvest";
+import { applySeedAliases } from "@/institutions/seed";
+import { s2ById, s2ByArxivId, s2References, s2CitationContexts, s2AuthorDetails, s2AuthorPapers } from "@/ingest/semantic-scholar";
+import {
+  harvestCwcBatch, seedCwcBenchmarks, syncCwcTaxonomy, seedCwcMethods, logCwcDescriptionChanges,
+  type CwcHarvestDeps, type CwcHarvestReport,
+} from "@/ingest/harvest-cwc";
+import { cwcPaperByArxiv, cwcEvalsByPaper, cwcLeaderboardCount, cwcAreasWithTasks, cwcMethodsPage } from "@/ingest/cwc";
+import { harvestGithubStats, ghFetchRepo, githubBatchLimit, type GithubDeps, type GithubReport } from "@/ingest/github";
+import {
+  harvestConferences, cwcConferenceList, hfDatasetSha, hfRowsPage, hfFilterArxiv, type ConfDeps, type ConfReport,
+} from "@/ingest/conferences";
+import { buildCitationsForCorpus, type BuildReport } from "@/citations/build";
+import { formatRunError } from "@/ops/job-runs";
+import type { HarvestJobId, JobCtx, JobRunners, RoundResult } from "@/jobs/runners/types";
+
+// ─── 수확 deps 조립(구 주간 스텝 조립의 복사본 — 진입점에서 다시 조립하지 말 것, S-Task B1 규율) ───
+/** S2 호출 간격(ms) — s2Gate 1rps 위에 얹는 예의 간격(구 주간 값 그대로). */
+const S2_PACE_MS = 1100;
+/** S2 수확 3연쇄 fetch 조립. paceMs는 운영 노브라 진입점이 정한다(잡 1100 고정 · 수동 body.paceMs). */
+export function s2HarvestDeps(paceMs: number): HarvestDeps {
+  return { paper: s2ById, references: s2References, reception: s2CitationContexts, paceMs };
+}
+/** 폴백 논문(메타 사슬 2·3단으로 들어온 s2Id null 논문) S2 채움 조립 — S2 호출 1종. */
+export function s2FillDeps(paceMs: number): S2FillDeps {
+  return { byArxivId: s2ByArxivId, paceMs };
+}
+/** 저자 프로필 수확 2연쇄(details·papers) 조립 — harvestAuthorProfiles의 deps 인자. */
+export const authorHarvestDeps: AuthorHarvestDeps = { details: s2AuthorDetails, papers: s2AuthorPapers };
+export const cwcHarvestDeps: CwcHarvestDeps = { paper: cwcPaperByArxiv, evalsByPaper: cwcEvalsByPaper, leaderboardCount: cwcLeaderboardCount };
+export const confHarvestDeps: ConfDeps = { list: cwcConferenceList, sha: hfDatasetSha, rowsPage: hfRowsPage, filter: hfFilterArxiv };
+export const githubHarvestDeps: GithubDeps = { fetchRepo: ghFetchRepo };
+
+/** CWC 분류·메서드·벤치마크 수동 전체 재시드(/api/harvest cwcSync 분기 전용 — 잡 아님). 반환이 곧 응답 JSON. */
+export async function runCwcSync(db: Db) {
+  const taxonomy = await syncCwcTaxonomy(db, cwcAreasWithTasks);
+  const seed = await seedCwcMethods(db, cwcMethodsPage);
+  // 벤치마크 시드(§4-1) — 이전 주기 수확이 papers.benchmark_dataset에 실어온 문자열을 엔티티+링크로 승격(멱등).
+  const bench = await seedCwcBenchmarks(db);
+  // upstream이 무엇을 바꿨는지 남긴다 — 재수확이 조용히 덮어쓰던 것의 유일한 흔적.
+  await logCwcDescriptionChanges(db, { methods: seed.descriptionChanges, tasks: taxonomy.descriptionChanges });
+  return {
+    areas: taxonomy.areas,
+    tasks: taxonomy.tasks,
+    methodsSeeded: seed.methods,
+    benchmarksSeeded: bench.benchmarks,
+    benchmarkLinks: bench.links,
+    descriptionChanges: { methods: seed.descriptionChanges, tasks: taxonomy.descriptionChanges },
+  };
+}
+
+// ─── 주입 경계 ─────────────────────────────────────────────────────────────
+export type HarvestFns = {
+  cwcBatch: (db: Db) => Promise<CwcHarvestReport>;
+  seedBenchmarks: (db: Db) => Promise<{ benchmarks: number; links: number }>;
+  github: (db: Db) => Promise<GithubReport>;
+  conferences: (db: Db) => Promise<ConfReport>;
+  s2Fill: (db: Db) => Promise<number>;
+  s2Batch: (db: Db) => Promise<HarvestReport>;
+  seedAliases: (db: Db) => Promise<unknown>;
+  /** authors는 deps를 러너가 감싸 실패를 센다(harvestAuthorProfiles는 개별 실패를 삼키고 number만 돌려준다). */
+  authorDeps: AuthorHarvestDeps;
+  authors: (db: Db, deps: AuthorHarvestDeps) => Promise<number>;
+  rebuild: (db: Db) => Promise<BuildReport>;
+};
+
+/** 실전 조립 — 회차 크기는 구 주간 스텝 그대로(cwc 30 · s2 폴백 10 + 재수확 10 · github 토큰 유무별). */
+export const REAL_HARVEST_FNS: HarvestFns = {
+  cwcBatch: (db) => harvestCwcBatch(db, cwcHarvestDeps, 30),
+  seedBenchmarks: (db) => seedCwcBenchmarks(db),
+  github: (db) => harvestGithubStats(db, githubHarvestDeps, githubBatchLimit()),
+  conferences: (db) => harvestConferences(db, confHarvestDeps),
+  s2Fill: (db) => fillS2ForFallbackPapers(db, s2FillDeps(S2_PACE_MS), 10),
+  s2Batch: (db) => harvestBatch(db, s2HarvestDeps(S2_PACE_MS), 10),
+  seedAliases: (db) => applySeedAliases(db),
+  authorDeps: authorHarvestDeps,
+  authors: (db, deps) => harvestAuthorProfiles(db, deps, S2_PACE_MS),
+  rebuild: (db) => buildCitationsForCorpus(db),
+};
+
+// ─── 판정 ──────────────────────────────────────────────────────────────────
+/** 일시적 실패 어휘 — S2/CWC 클라이언트는 `<이름> <status>: <body>`로, fetch는 "fetch failed"로 던진다. */
+const TRANSIENT = /\b(?:429|50[0-4])\b|too many requests|rate limit|fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|timed? ?out/i;
+export function isTransientHarvestError(msg: string): boolean {
+  return TRANSIENT.test(msg);
+}
+/** 격리된 실패 목록 → partial 사유(일시적인 것이 없으면 null). */
+export function partialReason(errors: readonly string[]): string | null {
+  const t = errors.filter(isTransientHarvestError);
+  return t.length === 0 ? null : `일시 실패 ${t.length}건 — ${t[0]}`.slice(0, 300);
+}
+function settle(unitCount: number, counters: Record<string, number>, errors: readonly string[]): RoundResult {
+  const reason = partialReason(errors);
+  return reason ? { status: "partial", unitCount, counters, error: reason } : { status: "ok", unitCount, counters };
+}
+function guarded(fn: (ctx: JobCtx) => Promise<RoundResult>): (ctx: JobCtx) => Promise<RoundResult> {
+  return async (ctx) => {
+    try { return await fn(ctx); }
+    catch (e) { return { status: "failed", unitCount: 0, counters: {}, error: formatRunError(e) }; }
+  };
+}
+
+// ─── hasWork ───────────────────────────────────────────────────────────────
+/** s2 할 일 = 폴백 논문(s2Id null ∧ arxivId — fill이 회전하며 두드린다) + s2Id 있고 s2FetchedAt이
+ *  null이거나 intervalDays보다 낡은 논문. 0이면 주기가 와도 돌지 않는다(순서 의존 대체, §2). */
+export async function s2Backlog(db: Db, intervalDays: number, now: Date = new Date()): Promise<number> {
+  const cutoff = new Date(now.getTime() - intervalDays * 86_400_000);
+  const [{ n }] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(papers)
+    .where(or(
+      and(isNull(papers.s2Id), isNotNull(papers.arxivId)),
+      and(isNotNull(papers.s2Id), or(isNull(papers.s2FetchedAt), lt(papers.s2FetchedAt, cutoff))),
+    ));
+  return n;
+}
+/** 주기만 보는 잡 — 대상이 외부(CWC·GitHub·HF) 목록이거나 전량 재구축이라 로컬에서 셀 수 없다. */
+const always = async (): Promise<number> => 1;
+
+// ─── 러너 ──────────────────────────────────────────────────────────────────
+/** 수확 잡은 회차 잡이다 — hasWork + runRound만(runOne 없음). 형상은 runners/types.ts JobRunners에서 파생한다
+ *  (자체 형상을 두면 레지스트리가 펼칠 때 두 벌이 갈라진다 — 판정 R28). runRound를 필수로 좁힌 것은
+ *  테스트·호출부가 `!` 없이 부르게 하려는 것뿐이다. */
+type HarvestRunners = Record<HarvestJobId, Required<Pick<JobRunners, "hasWork" | "runRound">>>;
+
+export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): HarvestRunners {
+  return {
+    cwc: {
+      hasWork: always,
+      runRound: guarded(async ({ db }) => {
+        const r = await fns.cwcBatch(db);
+        // 방금 수확이 papers.benchmark_dataset에 실은 문자열을 엔티티+링크로 승격(멱등·로컬 DB만).
+        const seed = await fns.seedBenchmarks(db);
+        return settle(r.done, {
+          done: r.done, skipped: r.skipped, failed: r.failed.length, remaining: r.remaining,
+          benchmarks: seed.benchmarks, links: seed.links,
+        }, r.failed.map((f) => f.error));
+      }),
+    },
+    github: {
+      hasWork: always,
+      runRound: guarded(async ({ db }) => {
+        const r = await fns.github(db);
+        const counters = { targets: r.targets, done: r.done, skipped: r.skipped, rateStopped: r.rateStopped ? 1 : 0 };
+        // 한도 근접 중단 = "한도 전 중단"(§5 partial) — GitHub 창은 1시간이라 다음 틱이 나머지를 잇는다.
+        return r.rateStopped
+          ? { status: "partial", unitCount: r.done, counters, error: `GitHub 한도 근접(남은 ${r.rateRemaining ?? "?"}) — 나머지는 다음 틱` }
+          : { status: "ok", unitCount: r.done, counters };
+      }),
+    },
+    conferences: {
+      hasWork: always,
+      runRound: guarded(async ({ db }) => {
+        const r = await fns.conferences(db);
+        return settle(r.scanned.length + r.retried, {
+          conferences: r.conferences, scanned: r.scanned.length, deferred: r.deferred, matched: r.matched,
+          labeled: r.labeled, unlabeled: r.unlabeled, retried: r.retried, errors: r.errors.length,
+        }, r.errors);
+      }),
+    },
+    s2: {
+      hasWork: ({ db, policy }) => s2Backlog(db, policy.intervalDays ?? 7),
+      runRound: guarded(async ({ db }) => {
+        // 폴백 논문을 먼저 두드린다 — 성공하면 s2Id가 생겨 바로 아래 재수확 대상으로 합류한다.
+        const filled = await fns.s2Fill(db);
+        const r = await fns.s2Batch(db);
+        // 재수확이 paper_authors.affiliation을 다시 쓰므로 새 raw를 pending으로 들이고 링크를 재구축한다.
+        await fns.seedAliases(db);
+        return settle(filled + r.done, {
+          filled, done: r.done, skipped: r.skipped, failed: r.failed.length, remaining: r.remaining,
+        }, r.failed.map((f) => f.error));
+      }),
+    },
+    authors: {
+      hasWork: async ({ db }) => (await authorProfileTargets(db)).size,
+      runRound: guarded(async ({ db }) => {
+        const errors: string[] = [];
+        const watch = <A extends unknown[], R>(f: (...a: A) => Promise<R>) =>
+          async (...a: A): Promise<R> => {
+            try { return await f(...a); } catch (e) { errors.push(String(e).slice(0, 200)); throw e; }
+          };
+        const updated = await fns.authors(db, { details: watch(fns.authorDeps.details), papers: watch(fns.authorDeps.papers) });
+        return settle(updated, { updated, failed: errors.length }, errors);
+      }),
+    },
+    rebuild: {
+      hasWork: always,
+      runRound: guarded(async ({ db }) => {
+        const r = await fns.rebuild(db);
+        return {
+          status: "ok", unitCount: 1,
+          counters: {
+            auto: r.auto, pending: r.pending, skippedSameMonth: r.skippedSameMonth, s2Only: r.s2Only,
+            removedStale: r.removedStale, tierChanged: r.tierChanged, gradeChanged: r.gradeChanged,
+            zeroMentionPairs: r.zeroMentionPairs, unrecognizedStyle: r.unrecognizedStyle.length,
+          },
+        };
+      }),
+    },
+  };
+}
+
+/** 레지스트리(Task 6)가 `...HARVEST_RUNNERS`로 펼치는 실전 러너. satisfies — 계약 타입 한 벌을 만족하는지
+ *  컴파일러가 본다(키 누락·형상 어긋남은 여기서 빨개진다). */
+export const HARVEST_RUNNERS = createHarvestRunners() satisfies Record<HarvestJobId, JobRunners>;
