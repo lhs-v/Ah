@@ -192,7 +192,9 @@ function loopDeps(db: Db, caller: LlmCaller, only: JobId | null): LoopDeps {
     run: async (jobId, manual) => {
       // 정책은 실행 직전에 다시 읽는다 — 판정과 실행 사이에 사람이 공급자·모델을 바꿨으면 새 값으로 돈다
       // (1단위 = 1스냅샷: 한 논문의 note·suggest가 같은 칸으로 만들어진다 — 종전 §7.7 규율).
-      const [llm, policies] = await Promise.all([loadLlmPolicy(db), loadJobPolicies(db)]);
+      // 전역 행 1회 → 잡 정책 해석(최종 리뷰 m4 — 라우팅의 정지 칸과 유효 정책이 같은 스냅샷).
+      const llm = await loadLlmPolicy(db);
+      const policies = await loadJobPolicies(db, llm);
       const base = policies[jobId];
       // 주 공급자가 정지면 폴백 쪽 전역 칸으로 바꿔 탄다(판정 R11) — 정지 공급자를 매 단위 두드리지 않게.
       // 주가 살아 있어도 폴백 공급자가 정지면 폴백을 닫는다(최종 리뷰 M1 — 규칙은 routedPolicy 한 벌).

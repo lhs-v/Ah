@@ -281,7 +281,7 @@ export async function loadJobsState(
 ): Promise<JobsStateView> {
   // 순서대로 — loadLlmPolicy는 행이 없으면 만든다(동시에 두 번 만들면 pk가 부딪힌다).
   const llm = await loadLlmPolicy(db);
-  const policies = await loadJobPolicies(db);
+  const policies = await loadJobPolicies(db, llm); // 같은 전역 스냅샷으로 해석(최종 리뷰 m4)
   const lockHeld = await daemonLockHeld(db);
   const policyRows = await db
     .select({

@@ -36,7 +36,7 @@ export type RequestJobRunDeps = {
 export async function providerPausedFor(db: Db, jobId: JobId, now: Date = new Date()): Promise<LlmProvider | null> {
   if (!JOB_META[jobId].usesProvider) return null;
   const llm = await loadLlmPolicy(db);
-  const policy = (await loadJobPolicies(db))[jobId];
+  const policy = (await loadJobPolicies(db, llm))[jobId]; // 같은 전역 스냅샷으로 해석(최종 리뷰 m4)
   const route = routeProvider(policy, { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }, now);
   return route == null ? policy.provider : null;
 }

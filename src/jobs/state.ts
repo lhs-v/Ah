@@ -179,7 +179,10 @@ export async function buildSchedulerInput(
     // 사람이 [재개]를 눌렀다 = "지금 다시 해 보라" — 모든 잡의 단위 억제를 비운다(종전 resume 규율 · Task 4 규약).
     if (s.kind === "resume") clearUnitCooldowns();
   }
-  const [llm, policies] = await Promise.all([loadLlmPolicy(db), loadJobPolicies(db)]);
+  // 전역 행은 한 번만 읽어 잡 정책 해석에 넘긴다(최종 리뷰 m4) — 병렬 두 호출이면 loadJobPolicies가 같은 행을 또 읽고,
+  // 그 사이 저장이 끼면 판정의 llm과 잡 정책이 서로 다른 전역 스냅샷에서 풀린다.
+  const llm = await loadLlmPolicy(db);
+  const policies = await loadJobPolicies(db, llm);
   const inWin = inWindow(llm.windowStartHour, llm.windowEndHour, now.getHours());
   const ids: readonly JobId[] = opts.only ? [opts.only] : JOB_IDS;
   const jobs = await Promise.all(ids.map(async (id): Promise<JobState> => {
