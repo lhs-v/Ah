@@ -1,0 +1,42 @@
+/**
+ * /status/jobs 잡 표(스펙 §6-3) — 서버 컴포넌트(지시어 없음). 열 머리 5 + 그룹 2(LLM → 수확).
+ * 그룹·순서는 labels.groupRows 한 벌(입력 순서를 믿지 않는다). 행 조작은 JobRow(클라)가 든다.
+ * 좁은 화면에서는 표를 가로 스크롤로 감싼다(열 5 + 조작 칸을 접으면 "한 줄에 판단에 필요한 것"이 깨진다).
+ */
+import type { JobId } from "@/jobs/ids";
+import type { JobRowView, RunView } from "@/jobs/view";
+import JobRow from "./job-row";
+import { JOB_GRID, JOB_HEADERS, groupRows, type LlmOptions } from "./labels";
+
+export default function JobsTable(props: {
+  jobs: readonly JobRowView[];
+  recentByJob: Partial<Record<JobId, RunView[]>>;
+  options: LlmOptions;
+  now: number;
+}) {
+  const groups = groupRows(props.jobs);
+  return (
+    <div style={{ overflowX: "auto" }}>
+      <div style={{ minWidth: 780 }}>
+        <div
+          data-part="head"
+          style={{
+            display: "grid", gridTemplateColumns: JOB_GRID, gap: 8, padding: "0.3rem 0.4rem",
+            borderBottom: "1px solid var(--border)", fontSize: 11, color: "var(--muted)",
+          }}
+        >
+          {JOB_HEADERS.map((h) => <span key={h}>{h}</span>)}
+          <span />
+        </div>
+        {groups.map((g) => (
+          <section key={g.group} data-group={g.group}>
+            <h3 style={{ fontSize: 13, fontWeight: 600, margin: "0.8rem 0 0.2rem", color: "var(--text)" }}>{g.label}</h3>
+            {g.rows.map((r) => (
+              <JobRow key={r.id} row={r} recent={props.recentByJob[r.id] ?? []} options={props.options} now={props.now} />
+            ))}
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+}

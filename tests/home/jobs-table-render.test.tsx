@@ -1,0 +1,145 @@
+/**
+ * /status/jobs 잡 표(스펙 §6-3 · J6·J7) 정적 렌더.
+ * 계약: ① 열 머리 5(잡·상태·주기/상한·마지막·다음) ② 그룹 2(LLM → 수확), 그룹 안은 JOB_ORDER — 입력 순서와
+ * 무관 ③ ⓘ 호버 = title에 무엇·언제·왜 세 줄 ④ 상태 어휘 5종 ⑤ 행 끝 스위치·[지금 실행] ⑥ 펼침(<details>)
+ * 안에 설명 전문·주기/상한 칸·"다르게"(usesProvider 잡만)·최근 5 ⑦ "다르게" 토글 — 켜져 있을 때만
+ * 공급자·모델·effort 칸이 선다.
+ * <details>라 펼침 내용은 정적 렌더에 늘 실린다(열림은 브라우저 몫) — 클릭 없이 내용을 본다.
+ */
+import { describe, it, expect } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import JobsTable from "@/app/status/jobs/jobs-table";
+import JobRow from "@/app/status/jobs/job-row";
+import { GROUP_ORDER, ROW_STATUS_VIEW, type LlmOptions } from "@/app/status/jobs/labels";
+import { JOB_META, JOB_ORDER } from "@/jobs/registry-meta";
+import { STATUS_VOCAB } from "@/jobs/status-vocab";
+import type { JobId, LegacyJobName } from "@/jobs/ids";
+import type { JobRowView, RunView } from "@/jobs/view";
+
+const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
+const NOW = Date.parse("2026-09-23T12:00:00Z");
+const OPTIONS: LlmOptions = {
+  claude: { models: ["sonnet", "opus"], efforts: ["low", "high"] },
+  codex: { models: ["gpt-5.5"], efforts: ["medium"] },
+};
+
+function rowOf(id: JobId, over: Partial<JobRowView> = {}): JobRowView {
+  const m = JOB_META[id];
+  return {
+    id, label: m.label, group: m.group, mode: m.mode,
+    describe: { what: `무엇-${id}`, when: `언제-${id}`, why: `왜-${id}` },
+    status: "idle",
+    cadence: m.mode === "periodic" ? `${m.defaults.intervalDays}일마다` : `시간당 ${m.defaults.perHour}`,
+    last: null,
+    next: {},
+    policy: {
+      jobId: id, enabled: true, perHour: m.defaults.perHour ?? null, intervalDays: m.defaults.intervalDays ?? null,
+      provider: "claude", fallback: true, model: null, effort: null, manualRequestedAt: null,
+      fallbackProvider: "codex", fallbackModel: null, fallbackEffort: null,
+    },
+    overrides: false,
+    ...over,
+  };
+}
+const run = (n: number, job: JobId | LegacyJobName): RunView => ({
+  id: `r${n}`, job, label: JOB_META.note.label,
+  startedAt: new Date(NOW - n * 3_600_000).toISOString(), finishedAt: new Date(NOW - n * 3_600_000 + 60_000).toISOString(),
+  durationMs: 60_000, status: "ok", summary: `요약${n}`, provider: "claude", model: "opus",
+});
+const wrap = (el: React.ReactElement) =>
+  renderToStaticMarkup(<AppRouterContext.Provider value={routerStub}>{el}</AppRouterContext.Provider>);
+const renderRow = (row: JobRowView, recent: RunView[] = []) =>
+  wrap(<JobRow row={row} recent={recent} options={OPTIONS} now={NOW} />);
+const renderTable = (rows: JobRowView[]) =>
+  wrap(<JobsTable jobs={rows} recentByJob={{}} options={OPTIONS} now={NOW} />);
+
+describe("JobsTable", () => {
+  it("열 머리 5 — 잡·상태·주기/상한·마지막·다음 순", () => {
+    const html = renderTable([rowOf("note")]);
+    const head = html.slice(html.indexOf('data-part="head"'), html.indexOf("data-group="));
+    const pos = ["잡", "상태", "주기/상한", "마지막", "다음"].map((h) => head.indexOf(`>${h}<`));
+    expect(pos.every((p) => p >= 0)).toBe(true);
+    expect([...pos].sort((a, b) => a - b)).toEqual(pos);
+  });
+
+  it("그룹 2(LLM → 수확) · 그룹 안은 JOB_ORDER — 입력을 거꾸로 줘도", () => {
+    const html = renderTable([...JOB_ORDER].reverse().map((id) => rowOf(id)));
+    expect(html).toContain(">LLM 잡<");
+    expect(html).toContain(">수확 잡<");
+    expect(html.indexOf('data-group="llm"')).toBeLessThan(html.indexOf('data-group="harvest"'));
+    const expected = GROUP_ORDER.flatMap((g) => JOB_ORDER.filter((id) => JOB_META[id].group === g));
+    const pos = expected.map((id) => html.indexOf(`data-job="${id}"`));
+    expect(pos.every((p) => p >= 0)).toBe(true);
+    expect([...pos].sort((a, b) => a - b)).toEqual(pos);
+  });
+});
+
+describe("JobRow", () => {
+  it("ⓘ 호버 = 무엇·언제·왜 세 줄(title) · 펼침에 설명 전문", () => {
+    const html = renderRow(rowOf("note"));
+    expect(html).toContain("ⓘ");
+    expect(html).toContain('title="무엇 — 무엇-note\n언제 — 언제-note\n왜 — 왜-note"');
+    expect(html).toContain("<details");
+    expect(html).toContain(">무엇-note<");
+    expect(html).toContain(">왜-note<");
+  });
+
+  it("상태 어휘 5종이 그대로 선다(꺼짐은 enabled=false와 짝)", () => {
+    const statuses = ["idle", "running", "blocked", "off", "backoff"] as const;
+    for (const s of statuses) {
+      const row = rowOf("enrich", { status: s, policy: { ...rowOf("enrich").policy, enabled: s !== "off" } });
+      expect(renderRow(row)).toContain(`>${ROW_STATUS_VIEW[s].label}<`);
+    }
+  });
+
+  it("마지막 = 회차 상태 라벨(5어휘) + 요약 · 다음 = 백로그 N", () => {
+    const html = renderRow(rowOf("verify.author", {
+      last: { at: new Date(NOW - 10 * 60_000).toISOString(), summary: "저자 3 검증", status: "partial" },
+      next: { backlog: 12 },
+    }));
+    expect(html).toContain(STATUS_VOCAB.partial.label);
+    expect(html).toContain("저자 3 검증");
+    expect(html).toContain("10분 전");
+    expect(html).toContain("백로그 12");
+  });
+
+  it("행 끝 — 켜짐 스위치(checked) · [지금 실행]", () => {
+    const on = renderRow(rowOf("cwc"));
+    expect(on).toMatch(/name="enabled"[^>]*checked=""/);
+    expect(on).toContain(">지금 실행<");
+    const off = renderRow(rowOf("cwc", { status: "off", policy: { ...rowOf("cwc").policy, enabled: false } }));
+    expect(off).not.toMatch(/name="enabled"[^>]*checked=""/);
+  });
+
+  it("펼침의 숫자 칸 — 주기 잡은 '주기(일)', 나머지는 '시간당 상한'", () => {
+    expect(renderRow(rowOf("cwc"))).toContain("주기(일)");
+    expect(renderRow(rowOf("note"))).toContain("시간당 상한");
+  });
+
+  it("'다르게' 토글 — 꺼져 있으면 칸 없음, 켜져 있으면 공급자·모델·effort 칸", () => {
+    expect(JOB_META.note.usesProvider).toBe(true); // 전제(스펙 §2 표)
+    const off = renderRow(rowOf("note"));
+    expect(off).toContain("다르게");
+    expect(off).not.toContain('name="override-provider"');
+    const on = renderRow(rowOf("note", {
+      overrides: true,
+      policy: { ...rowOf("note").policy, provider: "codex", model: "gpt-5.5", effort: "medium" },
+    }));
+    expect(on).toContain('name="override-provider"');
+    expect(on).toContain('<option value="codex" selected="">codex</option>');
+    expect(on).toContain('<option value="gpt-5.5" selected="">gpt-5.5</option>');
+    expect(on).not.toContain('<option value="opus"'); // codex를 골랐으니 claude 모델은 선택지에 없다
+  });
+
+  it("공급자를 안 쓰는 잡(수확)에는 '다르게'가 없다", () => {
+    expect(JOB_META.cwc.usesProvider).toBe(false);
+    expect(renderRow(rowOf("cwc"))).not.toContain("다르게");
+  });
+
+  it("최근 회차는 5개까지", () => {
+    const html = renderRow(rowOf("note"), Array.from({ length: 7 }, (_, i) => run(i + 1, "note")));
+    expect(html.match(/data-run="/g) ?? []).toHaveLength(5);
+    expect(renderRow(rowOf("note"))).toContain("최근 회차 없음");
+  });
+});
