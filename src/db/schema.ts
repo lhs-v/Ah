@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision, unique, index, type AnyPgColumn } from "drizzle-orm/pg-core";
 // 잡 id·상태 어휘 정본(실행 구조 리뉴얼 §2·§5). 상대 경로인 이유: drizzle-kit이 이 파일을 번들할 때 `@/` 별칭을 풀지 못한다.
 import { JOB_IDS, JOB_RUN_NAMES, JOB_STATUSES } from "../jobs/ids";
-import { CODEX_MODELS } from "../jobs/llm-vocab";
+import { CODEX_MODELS, LLM_PROVIDERS } from "../jobs/llm-vocab";
 
 /** 메타데이터 해소 경로(인박스 여정 스펙 §3.2·§4.B) — metadata 스텝이 papers.meta_source에 기록한다.
  *  S2 경로 3종: arxiv_id = findArxivId 직접 경로(무음) · title_match = guessTitle 제목 검색 경로
@@ -1030,8 +1030,9 @@ export const attentionCross = pgTable("attention_cross", {
   unique("attention_cross_logical_key").on(t.paperId, t.highlightId, t.source, t.refId),
 ]);
 
-/** LLM 공급자 어휘(2026-09-17 이중화 설계 §3) — 값·타입 한 줄. 러너 명령 조립(notes/llm-provider.ts)·정책 API·화면이 이 원천을 쓴다. */
-export const LLM_PROVIDERS = ["claude", "codex"] as const;
+/** LLM 공급자 어휘(2026-09-17 이중화 설계 §3) — 리터럴 원천·가드(isLlmProvider)는 src/jobs/llm-vocab.ts(최종 리뷰 m7 —
+ *  클라·순수 모듈이 drizzle 없이 읽는다). 기존 소비자를 위해 같은 배열을 재수출한다(값 한 벌 — 참조 동일). */
+export { LLM_PROVIDERS };
 export type LlmProvider = (typeof LLM_PROVIDERS)[number];
 /** codex 모델 화이트리스트(설계 §3) — 리터럴 원천은 src/jobs/llm-vocab.ts(실행 구조 리뉴얼 T2 수정 1: 클라 컴포넌트가
  *  drizzle 없이 읽도록 순수 모듈로 이동). 기존 소비자를 위해 같은 배열을 재수출한다(값 한 벌 — 참조 동일). */

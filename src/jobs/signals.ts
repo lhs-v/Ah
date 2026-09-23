@@ -18,7 +18,7 @@
  * 받지 않는 이유도 같다: 송신자는 formatSignal 한 곳이라 다르게 생긴 문자열은 곧 고장 신호다.
  */
 import { isJobId, type JobId } from "@/jobs/ids";
-import { LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
+import { isLlmProvider, type LlmProvider } from "@/jobs/llm-vocab";
 
 export type Signal =
   | { kind: "paper_ready"; paperId: string }
@@ -28,8 +28,8 @@ export type Signal =
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// 잡 id 가드는 T1의 isJobId 한 벌(T7 [id] 라우트 검증과 같은 함수 — 두 벌 방지, 코디네이터 R4).
-const isProvider = (v: string): v is LlmProvider => (LLM_PROVIDERS as readonly string[]).includes(v);
+// 잡 id 가드는 T1의 isJobId 한 벌(T7 [id] 라우트 검증과 같은 함수 — 두 벌 방지, 코디네이터 R4). 공급자 가드도
+// llm-vocab isLlmProvider 한 벌(최종 리뷰 m7).
 
 /** 접두 뒤 나머지. 접두가 아니면 null(빈 문자열 ≠ null — "접두는 맞고 값이 비었다"를 가른다). */
 function after(payload: string, prefix: string): string | null {
@@ -43,7 +43,7 @@ export function parseSignal(payload: string): Signal | null {
   const jobId = after(payload, "run:");
   if (jobId != null) return isJobId(jobId) ? { kind: "run", jobId } : null;
   const provider = after(payload, "resume:");
-  if (provider != null) return isProvider(provider) ? { kind: "resume", provider } : null;
+  if (provider != null) return isLlmProvider(provider) ? { kind: "resume", provider } : null;
   return null;
 }
 

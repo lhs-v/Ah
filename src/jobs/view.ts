@@ -30,9 +30,10 @@
  */
 import { desc, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { jobPolicy, jobRuns, LLM_PROVIDERS, NOTE_RUNNER_LOCK_KEY, type LlmProvider } from "@/db/schema";
+import { jobPolicy, jobRuns, NOTE_RUNNER_LOCK_KEY, type LlmProvider } from "@/db/schema";
 import { recentRuns, type BlockedRunSummary, type JobRunRow } from "@/ops/job-runs";
 import { isJobId, type JobId, type JobRunName, type JobRunStatus } from "./ids";
+import { isLlmProvider } from "./llm-vocab";
 import { JOB_META, JOB_ORDER, jobLabelOf, type JobGroup, type JobMeta, type JobMode } from "./registry-meta";
 import { loadJobPolicies, loadLlmPolicy, type EffectiveJobPolicy, type LlmPolicy } from "./policy";
 import { isPaused, routeProvider } from "./scheduler";
@@ -181,7 +182,7 @@ export function cadenceOf(meta: JobMeta, policy: EffectiveJobPolicy, llm: LlmPol
 function providerOf(r: Pick<JobRunRow, "job" | "provider">): string | null {
   const p = r.provider ?? null;
   if (p == null || !isJobId(r.job) || JOB_META[r.job].usesProvider) return p;
-  return (LLM_PROVIDERS as readonly string[]).includes(p) ? null : p;
+  return isLlmProvider(p) ? null : p;
 }
 
 export function toRunView(r: JobRunRow): RunView {

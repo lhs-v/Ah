@@ -20,7 +20,7 @@
  * 전)는 틀리면 조용히 망가진다. DB·호출기·타이머는 전부 LoopDeps로 주입받아 목으로 순서를 못박는다
  * (scripts/note-run.ts는 import하면 프로세스가 도는 파일이라 테스트가 못 닿는다).
  */
-import { LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
+import { isLlmProvider, type LlmProvider } from "@/jobs/llm-vocab";
 import { isJobId, JOB_IDS, type JobId, type JobRunStatus } from "@/jobs/ids";
 import { JOB_META } from "@/jobs/registry-meta";
 import { STATUS_VOCAB } from "@/jobs/status-vocab";
@@ -106,7 +106,7 @@ function withObserved(o: StepOutcome, observed: readonly LimitHit[]): StepOutcom
 }
 
 function asProvider(p: string | undefined, fallback: LlmProvider): LlmProvider {
-  return p != null && (LLM_PROVIDERS as readonly string[]).includes(p) ? (p as LlmProvider) : fallback;
+  return isLlmProvider(p) ? p : fallback;
 }
 
 /** 값을 못 돌려받은 실행의 결과 — 연 행의 모양(회차/단위)에 맞춰 failed로 닫을 수 있게 한다. */

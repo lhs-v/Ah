@@ -21,7 +21,7 @@ import type { Db } from "@/db/client";
 import { jobPolicy, llmPolicy, LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
 import { otherProvider } from "@/notes/llm-provider";
 import { JOB_IDS, isJobId, type JobId } from "./ids";
-import { PROVIDER_VOCAB } from "./llm-vocab";
+import { PROVIDER_VOCAB, isLlmProvider } from "./llm-vocab";
 import { POLICY_BOUNDS } from "./policy-bounds";
 import { JOB_META, type JobMeta } from "./registry-meta";
 
@@ -66,10 +66,6 @@ export const PROVIDER_PAUSE_UNKNOWN_RESET_MS = 60 * 60_000;
  *  값은 순수 모듈 policy-bounds.ts 한 벌 — /status/jobs 입력칸 min·max도 같은 표를 읽는다(여기는 재수출). */
 export { POLICY_BOUNDS };
 
-function isProvider(v: unknown): v is LlmProvider {
-  return typeof v === "string" && (LLM_PROVIDERS as readonly string[]).includes(v);
-}
-
 // ─── 해석(순수) ──────────────────────────────────────────────────────────────
 
 /** 전역 행에서 그 공급자의 모델·effort 칸. */
@@ -90,7 +86,7 @@ function inVocabOr(v: string | null, vocab: readonly string[], fallbackValue: st
  */
 export function resolveJobPolicy(meta: JobMeta, row: JobPolicyRow | undefined, llm: LlmPolicy): EffectiveJobPolicy {
   const periodic = meta.mode === "periodic";
-  const override = meta.usesProvider && row != null && isProvider(row.provider) ? row : null;
+  const override = meta.usesProvider && row != null && isLlmProvider(row.provider) ? row : null;
   const provider: LlmProvider = override ? (override.provider as LlmProvider) : llm.provider;
   const global = globalSlots(llm, provider);
   const vocab = PROVIDER_VOCAB[provider];
@@ -245,7 +241,7 @@ export function validateLlmPolicyPatch(body: unknown): { ok: true; patch: LlmPol
   const patch: LlmPolicyPatch = {};
 
   if ("provider" in body) {
-    if (!isProvider(body.provider)) return reject(`provider는 ${LLM_PROVIDERS.join("|")}만 허용됩니다`);
+    if (!isLlmProvider(body.provider)) return reject(`provider는 ${LLM_PROVIDERS.join("|")}만 허용됩니다`);
     patch.provider = body.provider;
   }
   if ("fallback" in body) {
@@ -329,7 +325,7 @@ export function validateJobPolicyPatch(
       patch.model = null;
       patch.effort = null;
     } else {
-      if (!isProvider(p)) return reject(`provider는 null|${LLM_PROVIDERS.join("|")}만 허용됩니다`);
+      if (!isLlmProvider(p)) return reject(`provider는 null|${LLM_PROVIDERS.join("|")}만 허용됩니다`);
       const vocab = PROVIDER_VOCAB[p];
       if (m !== null && !inVocab(m, vocab.models)) return reject(`${p} model은 null|${vocab.models.join("|")}만 허용됩니다`);
       if (e !== null && !inVocab(e, vocab.efforts)) return reject(`${p} effort는 null|${vocab.efforts.join("|")}만 허용됩니다`);

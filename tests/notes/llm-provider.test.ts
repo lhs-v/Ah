@@ -5,6 +5,7 @@ import {
   CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS, PROVIDER_VOCAB,
 } from "@/notes/llm-provider";
 import { CODEX_MODELS as SCHEMA_CODEX_MODELS, LLM_PROVIDERS } from "@/db/schema";
+import { LLM_PROVIDERS as VOCAB_PROVIDERS, isLlmProvider } from "@/jobs/llm-vocab";
 
 const base = { model: null, codexModel: null, effort: null, cwd: "C:\\Claude\\Ah", outputFile: "C:\\tmp\\out.md", isWin: true, codexExecutable: "C:\\x\\codex.exe", env: { USERPROFILE: "C:\\Users\\u" } as unknown as NodeJS.ProcessEnv };
 
@@ -84,6 +85,12 @@ describe("llm-provider/허용 어휘 표", () => {
     expect([...CODEX_EFFORTS]).toEqual(["minimal", "low", "medium", "high", "xhigh"]);
     expect(CODEX_EFFORTS as readonly string[]).not.toContain("max");
     expect(CODEX_EFFORTS as readonly string[]).not.toContain("ultra");
+  });
+  it("공급자 어휘·가드 한 벌(최종 리뷰 m7) — schema LLM_PROVIDERS는 llm-vocab 재수출(참조 동일) · isLlmProvider", () => {
+    expect(LLM_PROVIDERS).toBe(VOCAB_PROVIDERS);
+    expect([...LLM_PROVIDERS]).toEqual(["claude", "codex"]);
+    for (const p of LLM_PROVIDERS) expect(isLlmProvider(p)).toBe(true);
+    for (const v of ["ollama", "Claude", "", " claude", null, undefined, 1, {}]) expect(isLlmProvider(v)).toBe(false);
   });
   it("PROVIDER_VOCAB는 공급자마다 위 상수를 가리킨다(키 = LLM_PROVIDERS)", () => {
     expect(Object.keys(PROVIDER_VOCAB).sort()).toEqual([...LLM_PROVIDERS].sort());

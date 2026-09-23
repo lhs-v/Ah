@@ -6,7 +6,7 @@
  * 칸이 이미 비었으므로 데몬의 다음 판정(늦어도 30초 안전망)이 스스로 통과시킨다. notify 주입은 테스트용.
  */
 import type { Db } from "@/db/client";
-import { LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
+import { LLM_PROVIDERS, isLlmProvider } from "@/jobs/llm-vocab";
 import { loadLlmPolicy, resumeProvider, type LlmPolicy } from "@/jobs/policy";
 import { formatSignal } from "@/jobs/signals";
 import { notifyNoteRunner } from "@/notes/notify";
@@ -24,10 +24,10 @@ export async function resumeProviderBody(
   const extra = obj == null ? [] : Object.keys(obj).filter((k) => k !== "provider");
   if (extra.length > 0) return { ok: false, status: 400, error: `알 수 없는 필드: ${extra.join(", ")}` };
   const p = obj?.provider;
-  if (typeof p !== "string" || !(LLM_PROVIDERS as readonly string[]).includes(p)) {
+  if (!isLlmProvider(p)) {
     return { ok: false, status: 400, error: `provider는 ${LLM_PROVIDERS.join("|")}만 허용됩니다` };
   }
-  const provider = p as LlmProvider;
+  const provider = p;
   await resumeProvider(db, provider);
   try {
     await (deps.notify ?? notifyNoteRunner)(db, formatSignal({ kind: "resume", provider }));

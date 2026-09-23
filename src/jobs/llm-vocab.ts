@@ -12,7 +12,19 @@
  *   - 클라 번들 트립와이어(registry-meta.test.ts) 허용 목록에 이 파일을 올린다 — 화면 컴포넌트가 직접 import 가능.
  * 종전엔 claude 모델이 정책 API에 인라인("sonnet"|"opus"), effort가 같은 파일 EFFORT_LEVELS, codex 모델이 스키마에
  * 흩어져 있었다.
+ *   - 공급자 어휘 자체(LLM_PROVIDERS·LlmProvider)와 그 가드(isLlmProvider)도 여기 한 벌이다(최종 리뷰 m7 — 종전 원천은
+ *     schema.ts, 가드는 정책·신호·재개 API·걸음·화면 조립에 includes 캐스트로 다섯 벌). schema.ts는 재수출한다.
  */
+
+/** LLM 공급자 어휘(2026-09-17 이중화 설계 §3) — 값·타입 한 줄. 러너 명령 조립·정책 API·신호·화면이 이 원천을 쓴다
+ *  (schema.ts가 재수출 — job_runs·llm_policy·job_policy의 provider enum). */
+export const LLM_PROVIDERS = ["claude", "codex"] as const;
+export type LlmProvider = (typeof LLM_PROVIDERS)[number];
+
+/** 공급자 가드 한 벌 — 문자열이 아니거나 어휘 밖이면 false(검증·신호 파싱·기록 정규화가 모두 이것을 부른다). */
+export function isLlmProvider(v: unknown): v is LlmProvider {
+  return typeof v === "string" && (LLM_PROVIDERS as readonly string[]).includes(v);
+}
 
 /** `claude -p --model <m>` 허용값. null(미전달) = CLI 기본(Opus). */
 export const CLAUDE_MODELS = ["sonnet", "opus"] as const;
@@ -31,10 +43,9 @@ export const CODEX_MODELS = ["gpt-6-astra", "gpt-5.6-sol", "gpt-5.5"] as const;
 export const CODEX_EFFORTS = ["minimal", "low", "medium", "high", "xhigh"] as const;
 /**
  * 공급자 → 허용 모델·effort. 정책 검증·유효 정책 해석(src/jobs/policy.ts)이 "그 공급자의 칸에 그 공급자의 값만"을
- * 이 표로 판정한다. 키는 schema.ts LLM_PROVIDERS와 같아야 한다 — import 0 규율 때문에 타입을 리터럴로 적고,
- * 키 일치는 tests/notes/llm-provider.test.ts가 핀한다(LlmProvider가 늘면 tsc가 PROVIDER_VOCAB[p] 인덱싱에서 잡는다).
+ * 이 표로 판정한다. 키는 같은 파일 LLM_PROVIDERS다(Record<LlmProvider> — 공급자가 늘면 tsc가 이 표에서 잡는다).
  */
-export const PROVIDER_VOCAB: Record<"claude" | "codex", { models: readonly string[]; efforts: readonly string[] }> = {
+export const PROVIDER_VOCAB: Record<LlmProvider, { models: readonly string[]; efforts: readonly string[] }> = {
   claude: { models: CLAUDE_MODELS, efforts: CLAUDE_EFFORTS },
   codex: { models: CODEX_MODELS, efforts: CODEX_EFFORTS },
 };
