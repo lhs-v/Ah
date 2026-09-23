@@ -165,8 +165,12 @@ export function createVerifyRunners(kind: VerifyKind, opts: VerifyRunnerOpts = {
         const v = build();
         const skip = new Set(unitCooldown(job).activeIds(new Date()));
         const sel = await v.select(ctx.db, VERIFY_COUNT_PEEK);
-        return sel.autoApprove.length + sel.autoReject.length
-          + sel.verify.filter((t) => !skip.has(refOf(v, t))).length;
+        // 단위 수로 센다(최종 리뷰 m9 — JobRunners.hasWork 계약 "지금 처리 가능한 단위 수"): auto 버킷은 대상이 몇이든
+        // runOne 한 번이 전부 비우므로 있으면 1, verify 버킷은 대상 1종 = 1단위. 대상 수로 세면 화면 "백로그 N"과 판정
+        // 입력이 실제로 돌 걸음 수보다 크게 읽힌다(auto 100건 = 걸음 1). auto 단위와 첫 verify 단위는 같은 runOne에
+        // 겹치기도 하지만(auto를 비운 뒤 verify 1종) 상한으로는 이 셈이 맞다 — 링 1칸도 그 한 단위다.
+        const autos = sel.autoApprove.length + sel.autoReject.length > 0 ? 1 : 0;
+        return autos + sel.verify.filter((t) => !skip.has(refOf(v, t))).length;
       } catch (e) {
         // 검증기 격리 — 한 검증기의 조립·선별 고장이 스케줄러 판정 전체를 죽이지 않는다.
         ctx.log(`검증(${kind}) 대기 집계 실패: ${formatRunError(e)} — 이 잡은 0으로 본다`);

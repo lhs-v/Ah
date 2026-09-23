@@ -70,9 +70,9 @@ function stub(spec: Stub): VerifierFactory {
 }
 
 describe("verify.<kind> — 선택·단위", () => {
-  it("kind별로 자기 검증기만 본다 — hasWork = auto + verify 대상 수 · 목록에 없는 kind는 0", async () => {
+  it("kind별로 자기 검증기만 본다 — hasWork = 단위 수(auto 버킷은 몇 건이든 1 + verify 대상 수) · 목록에 없는 kind는 0", async () => {
     const factories = [
-      stub({ name: "benchmark", sel: { autoApprove: ["b-auto"], autoReject: [], verify: ["b1", "b2"] } }),
+      stub({ name: "benchmark", sel: { autoApprove: ["b-auto", "b-auto2"], autoReject: ["b-list"], verify: ["b1", "b2"] } }),
       stub({ name: "author", sel: { autoApprove: [], autoReject: [], verify: ["a1"] } }),
     ];
     const ctx = mkCtx(dummyDb, "verify.benchmark");

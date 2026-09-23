@@ -84,7 +84,7 @@ describe("verify.benchmark 잡 러너 — 실 검증기 배선(순서·순차·�
     await seedCard("wmt-2014-en-de", { paperId: p4, createdAt: t("2026-08-04T00:00:00Z") });
 
     const r = runners();
-    expect(await r.hasWork(mkCtx(db, "verify.benchmark"))).toBe(4); // 어휘 1 + 명부 1 + 검증 2
+    expect(await r.hasWork(mkCtx(db, "verify.benchmark"))).toBe(3); // 단위 수: auto 버킷(어휘 1 + 명부 1) 1 + 검증 2
 
     const llm = scriptedLlm(
       reply(publicJson({ slug: "wmt-14-en-de", name: "WMT14 En-De", links: [{ kind: "official", url: "https://statmt.org/wmt14", reason: "웹 확인" }] })),
