@@ -42,6 +42,8 @@ ALTER TABLE "job_runs" ADD COLUMN "model" text;
 --       enabled만 예외(R3 — 검사관 A8/B9, 아래 둘째 INSERT): note_run_policy.enabled=false였으면 꺼 둔 러너가
 --       이 병합만으로 조용히 켜지지 않도록 JOB_IDS 14개 전부에 enabled=false 행을 심는다. enabled=true(또는
 --       구 행 없음)면 그 INSERT도 0행 — job_policy는 그대로 비어 있다(로더가 필요할 때 기본값을 읽는다).
+--       예산 0(= 구 표의 "끔")도 같은 이유로 옮긴다(수정 라운드 1 M, 맨 끝 두 문장): enrich_limit_per_run = 0 → enrich
+--       enabled=false, verify_limit_per_run = 0 → verify.benchmark·verify.author·verify.institution enabled=false.
 --   (5) 구 행이 없으면 아무것도 넣지 않는다(로더가 기본 행을 만든다). 이미 행이 있으면 건드리지 않는다(재실행 안전).
 --   note_run_policy DROP은 여기 없다 — 소비처가 걷히는 T10의 0052가 한다(파일 순서가 곧 "백필 → DROP" 순서).
 INSERT INTO "llm_policy" (
@@ -62,9 +64,27 @@ ON CONFLICT ("id") DO NOTHING;
 --   JOB_IDS(src/jobs/ids.ts) 계약 순서 그대로 나열 — 과거 이름(weekly·evolution·notes)은 job_policy가 받지
 --   않는다(정책은 현행 id만 가진다). 조건이 거짓이면(enabled=true 또는 구 행 없음) 0행 — job_policy는
 --   그대로 비어 있고, 그건 "메타 기본값을 쓴다"는 뜻이라 옮기지 않은 것과 같은 결과다.
+--   이 블록은 아래 두 문장(회차 예산 0 = 끔의 이관 — 수정 라운드 1 M)까지 포함한다. 마커는 블록 머리에만 둔다.
 INSERT INTO "job_policy" ("job_id", "enabled")
 SELECT unnest(ARRAY['note','suggest','enrich','verify.benchmark','verify.author','verify.institution',
                      'curate','judge','cwc','github','conferences','s2','authors','rebuild']), false
 FROM "note_run_policy" n
 WHERE n."id" = 'default' AND n."enabled" = false
+ON CONFLICT ("job_id") DO NOTHING;
+--> statement-breakpoint
+-- (위 R3 블록의 연장 ①) enrich_limit_per_run = 0은 구 표에서 "enrich 끔"이었다(기본값도 0 — 사람이 올려야 돌았다).
+--   예산 숫자 자체는 옮기지 않지만(규칙 (4)) "꺼져 있었다"는 사실은 옮긴다 — 안 그러면 한 번도 켠 적 없는 배치가
+--   이 병합만으로 메타 기본값(켜짐)으로 돌기 시작한다. enabled=false 갈래와 겹치면 DO NOTHING이 흡수한다.
+INSERT INTO "job_policy" ("job_id", "enabled")
+SELECT 'enrich', false
+FROM "note_run_policy" n
+WHERE n."id" = 'default' AND n."enrich_limit_per_run" = 0
+ON CONFLICT ("job_id") DO NOTHING;
+--> statement-breakpoint
+-- (위 R3 블록의 연장 ②) verify_limit_per_run = 0 = 구 V 큐 끔 → 검증 3종(verify.benchmark·verify.author·verify.institution)
+--   전부 enabled=false. 구 표는 세 검증이 예산 하나를 나눠 썼으므로 0이면 셋 다 꺼져 있었던 것이다.
+INSERT INTO "job_policy" ("job_id", "enabled")
+SELECT unnest(ARRAY['verify.benchmark','verify.author','verify.institution']), false
+FROM "note_run_policy" n
+WHERE n."id" = 'default' AND n."verify_limit_per_run" = 0
 ON CONFLICT ("job_id") DO NOTHING;

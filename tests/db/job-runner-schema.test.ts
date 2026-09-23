@@ -138,7 +138,37 @@ async function dbBefore0051() {
   return { pg, db: drizzle(pg, { schema }) };
 }
 
-describe("0051 백필 — note_run_policy 1행 → llm_policy 1행", () => {
+/** R3 백필 job_policy 14행의 고정 목록 — SQL 배열 리터럴과 같은 값을 JOB_IDS와 **독립으로** 적는다(한쪽만 바뀌면 여기서 깨진다). */
+const R3_ALL_14 = [
+  "note", "suggest", "enrich", "verify.benchmark", "verify.author", "verify.institution",
+  "curate", "judge", "cwc", "github", "conferences", "s2", "authors", "rebuild",
+];
+const VERIFY_3 = ["verify.author", "verify.benchmark", "verify.institution"];
+
+/** 구 표 1행을 심는다 — 예산 두 칸은 매번 명시한다(구 기본값이 0 = 끔이라 생략하면 예산 0 갈래가 발동한다). */
+async function seedOld(pg: PGlite, cols: Record<string, string | number | boolean | null>): Promise<void> {
+  const lit = (v: string | number | boolean | null) => (v === null ? "NULL" : typeof v === "string" ? `'${v}'` : String(v));
+  const keys = ["id", ...Object.keys(cols)];
+  const vals = ["'default'", ...Object.values(cols).map(lit)];
+  await pg.exec(`INSERT INTO "note_run_policy" (${keys.map((k) => `"${k}"`).join(", ")}) VALUES (${vals.join(", ")})`);
+}
+
+/** 정지 칸 두 개를 DB 안에서 잰다 — 적용 시각 기준 초(세션 시간대 무관, localtimestamp는 now()가 timestamp 칸에 들어갈 때와 같은 변환). */
+async function pausedSecs(pg: PGlite) {
+  const res = await pg.query<{ claude: number | null; codex: number | null }>(`
+    SELECT extract(epoch FROM ("paused_claude_until" - localtimestamp))::float8 AS claude,
+           extract(epoch FROM ("paused_codex_until" - localtimestamp))::float8 AS codex
+    FROM "llm_policy"`);
+  expect(res.rows).toHaveLength(1);
+  return res.rows[0];
+}
+const expectAboutOneHour = (secs: number | null) => {
+  expect(secs).not.toBeNull();
+  expect(secs!).toBeGreaterThan(3500);
+  expect(secs!).toBeLessThanOrEqual(3600);
+};
+
+describe("0051 백필 — note_run_policy 1행 → llm_policy 1행 + job_policy 끔 이관(enabled=false 14행 · 예산 0 → enrich / verify 3종)", () => {
   it("마커 문장은 정확히 2개(llm_policy → job_policy R3 순, 둘 다 INSERT … SELECT) — 사라지거나 늘면 여기서 먼저 깨진다", () => {
     const text = fs.readFileSync(path.join(MIGRATIONS_DIR, THIS_MIGRATION), "utf8");
     const marked = text.split("--> statement-breakpoint").filter((s) => s.includes(BACKFILL_MARK));
@@ -148,14 +178,14 @@ describe("0051 백필 — note_run_policy 1행 → llm_policy 1행", () => {
     expect(text).not.toMatch(/DROP TABLE/); // DROP은 T10의 0052(⚑ 결정)
   });
 
-  it("값 이관 — provider·fallback·model→claude_model·effort→claude_effort·codex_model·창 2칸, limit:claude → paused_claude_until = reset_at", async () => {
+  it("값 이관 — provider·fallback·model→claude_model·effort→claude_effort·codex_model·창 2칸, limit:claude → paused_claude_until = reset_at · enabled=false와 예산 0이 겹쳐도 14행", async () => {
     const { pg, db } = await dbBefore0051();
     await pg.exec(`
       INSERT INTO "note_run_policy"
         ("id", "enabled", "limit_per_run", "enrich_limit_per_run", "verify_limit_per_run",
          "window_start_hour", "window_end_hour", "model", "effort", "provider", "fallback", "codex_model",
          "paused_reason", "paused_at", "reset_at")
-      VALUES ('default', false, 7, 3, 2, 1, 7, 'sonnet', 'high', 'codex', false, 'gpt-5.5',
+      VALUES ('default', false, 7, 0, 0, 1, 7, 'sonnet', 'high', 'codex', false, 'gpt-5.5',
               'limit:claude', '2026-09-23 10:00:00', '2026-09-24 03:00:00')`);
     await applyFile(pg, THIS_MIGRATION);
     const rows = await db.select().from(llmPolicy);
@@ -168,12 +198,13 @@ describe("0051 백필 — note_run_policy 1행 → llm_policy 1행", () => {
       dailyCap: null, pausedCodexUntil: null,
     });
     expect(rows[0].pausedClaudeUntil?.toISOString()).toBe("2026-09-24T03:00:00.000Z");
-    // job_policy — 회차 예산 3종(7·3·2)은 단위가 달라 옮기지 않지만(메타 기본값), enabled=false는 예외다
-    // (R3 — ⚑ 결정 A8/B9): 꺼 둔 러너가 병합으로 조용히 켜지지 않도록 JOB_IDS 14개 전부에 enabled=false
-    // 행을 심는다. 나머지 칸(perHour·intervalDays·provider·model·effort·manualRequestedAt)은 null(= 전역 상속).
+    // job_policy — 회차 예산 숫자(7)는 단위가 달라 옮기지 않지만(메타 기본값), "꺼져 있었다"는 옮긴다:
+    // enabled=false(R3 — ⚑ 결정 A8/B9)면 14개 전부 enabled=false. 여기서는 예산 0 두 갈래(enrich·verify 3종)도
+    // 동시에 발동하는데, ON CONFLICT DO NOTHING이 흡수해 여전히 14행이다(중복·오류 없음).
+    // 나머지 칸(perHour·intervalDays·provider·model·effort·manualRequestedAt)은 null(= 전역 상속).
     const jobRows = await db.select().from(jobPolicy);
-    expect(jobRows).toHaveLength(JOB_IDS.length);
-    expect(jobRows.map((r) => r.jobId).sort()).toEqual([...JOB_IDS].sort());
+    expect(jobRows).toHaveLength(14);
+    expect(jobRows.map((r) => r.jobId).sort()).toEqual([...R3_ALL_14].sort());
     for (const r of jobRows) {
       expect(r).toMatchObject({
         enabled: false, perHour: null, intervalDays: null, provider: null, model: null, effort: null,
@@ -182,33 +213,54 @@ describe("0051 백필 — note_run_policy 1행 → llm_policy 1행", () => {
     }
   });
 
-  it("limit:codex에 reset_at 없음 → paused_codex_until = 적용 시각 + 1시간(수동 재개 칸이 없어 보수적 1시간) · enabled 미지정(기본 true)이면 job_policy는 비어 있다(R3 조건 미충족)", async () => {
-    const { pg, db } = await dbBefore0051();
-    await pg.exec(`
-      INSERT INTO "note_run_policy" ("id", "paused_reason", "paused_at", "reset_at")
-      VALUES ('default', 'limit:codex', '2026-09-23 10:00:00', NULL)`);
-    await applyFile(pg, THIS_MIGRATION);
-    // 세션 시간대와 무관하게 재기 위해 DB 안에서 localtimestamp와의 차를 잰다(now()가 timestamp 칸에 들어갈
-    // 때와 같은 변환 규칙 — tests/db/pg-options.test.ts의 시간대 경고 참조).
-    const res = await pg.query<{ secs: number; claude: string | null }>(`
-      SELECT extract(epoch FROM ("paused_codex_until" - localtimestamp))::float8 AS secs,
-             "paused_claude_until" AS claude
-      FROM "llm_policy"`);
-    expect(res.rows).toHaveLength(1);
-    expect(res.rows[0].secs).toBeGreaterThan(3500);
-    expect(res.rows[0].secs).toBeLessThanOrEqual(3600);
-    expect(res.rows[0].claude).toBeNull();
-    expect(await db.select().from(jobPolicy)).toEqual([]); // enabled 컬럼 미지정 → note_run_policy 기본 true → R3 불발동
+  it("정지 사유 → 공급자별 until(reset_at 없으면 적용 시각 + 1시간 · 모르는 공급자는 정지 아님) · 예산 0 → 그 잡만 끔(enrich 1행 / verify 3행 / 둘 다 >0이면 무행)", async () => {
+    // (a) limit:codex · reset 없음 · enrich 0 · verify 10 → codex +1h · enrich만 false 행.
+    const a = await dbBefore0051();
+    await seedOld(a.pg, { paused_reason: "limit:codex", paused_at: "2026-09-23 10:00:00", reset_at: null, enrich_limit_per_run: 0, verify_limit_per_run: 10 });
+    await applyFile(a.pg, THIS_MIGRATION);
+    const pa = await pausedSecs(a.pg);
+    expectAboutOneHour(pa.codex);
+    expect(pa.claude).toBeNull();
+    const aRows = await a.db.select().from(jobPolicy);
+    expect(aRows.map((r) => [r.jobId, r.enabled])).toEqual([["enrich", false]]);
+
+    // (b) limit:claude · reset 없음 · enrich 10 · verify 0 → claude +1h · 검증 3종만 false 행.
+    const b = await dbBefore0051();
+    await seedOld(b.pg, { paused_reason: "limit:claude", reset_at: null, enrich_limit_per_run: 10, verify_limit_per_run: 0 });
+    await applyFile(b.pg, THIS_MIGRATION);
+    const pb = await pausedSecs(b.pg);
+    expectAboutOneHour(pb.claude);
+    expect(pb.codex).toBeNull();
+    const bRows = await b.db.select().from(jobPolicy);
+    expect(bRows.map((r) => r.jobId).sort()).toEqual(VERIFY_3);
+    for (const r of bRows) expect(r.enabled).toBe(false);
+
+    // (c) limit:codex · reset 있음 · 둘 다 >0 → paused_codex_until = reset_at 그대로 · job_policy 무행(enabled 기본 true).
+    const c = await dbBefore0051();
+    await seedOld(c.pg, { paused_reason: "limit:codex", reset_at: "2026-09-24 03:00:00", enrich_limit_per_run: 10, verify_limit_per_run: 10 });
+    await applyFile(c.pg, THIS_MIGRATION);
+    const [cRow] = await c.db.select().from(llmPolicy);
+    expect(cRow.pausedCodexUntil?.toISOString()).toBe("2026-09-24T03:00:00.000Z");
+    expect(cRow.pausedClaudeUntil).toBeNull();
+    expect(await c.db.select().from(jobPolicy)).toEqual([]);
+
+    // (d) limit:ollama(형식은 맞지만 모르는 공급자) → 두 칸 다 null(정지로 읽지 않는다).
+    const d = await dbBefore0051();
+    await seedOld(d.pg, { paused_reason: "limit:ollama", reset_at: "2026-09-24 03:00:00", enrich_limit_per_run: 5, verify_limit_per_run: 5 });
+    await applyFile(d.pg, THIS_MIGRATION);
+    const [dRow] = await d.db.select().from(llmPolicy);
+    expect(dRow).toMatchObject({ pausedClaudeUntil: null, pausedCodexUntil: null });
+    expect(await d.db.select().from(jobPolicy)).toEqual([]);
   });
 
-  it("구 표에 행이 없으면 llm_policy도 비어 있다(로더가 기본 행을 만든다 — T2) · 정지 아님 행은 두 칸 다 null · 두 경우 다 job_policy도 비어 있다", async () => {
+  it("구 표에 행이 없으면 llm_policy·job_policy 둘 다 비어 있다(로더가 기본 행을 만든다 — T2) · 구 기본 행은 정지 아님 + 예산 0 기본값이라 enrich·verify 3종만 끔", async () => {
     const empty = await dbBefore0051();
     await applyFile(empty.pg, THIS_MIGRATION);
     expect(await empty.db.select().from(llmPolicy)).toEqual([]);
-    expect(await empty.db.select().from(jobPolicy)).toEqual([]); // 구 행 자체가 없다 — R3는 "옮길 값"이 있을 때만
+    expect(await empty.db.select().from(jobPolicy)).toEqual([]); // 구 행 자체가 없다 — 끔 이관은 "옮길 값"이 있을 때만
 
     const plain = await dbBefore0051();
-    // 구 기본 행(창 0·8) + 낡은 reset_at 잔재(사유는 null) — 사유가 없으면 정지로 읽지 않는다.
+    // 구 기본 행(창 0·8 · enrich/verify 예산 기본 0 = 끔) + 낡은 reset_at 잔재(사유는 null) — 사유가 없으면 정지로 읽지 않는다.
     await plain.pg.exec(`INSERT INTO "note_run_policy" ("id", "reset_at") VALUES ('default', '2026-09-01 00:00:00')`);
     await applyFile(plain.pg, THIS_MIGRATION);
     const [row] = await plain.db.select().from(llmPolicy);
@@ -216,6 +268,9 @@ describe("0051 백필 — note_run_policy 1행 → llm_policy 1행", () => {
       provider: "claude", fallback: true, claudeModel: null, claudeEffort: null, codexModel: null,
       windowStartHour: 0, windowEndHour: 8, pausedClaudeUntil: null, pausedCodexUntil: null,
     });
-    expect(await plain.db.select().from(jobPolicy)).toEqual([]); // enabled 미지정 → 기본 true → R3 불발동
+    // enabled 기본 true → R3 불발동. 예산 두 칸은 구 기본 0(= 한 번도 켠 적 없음) → 그 넷만 끔으로 이관.
+    const plainRows = await plain.db.select().from(jobPolicy);
+    expect(plainRows.map((r) => r.jobId).sort()).toEqual(["enrich", ...VERIFY_3]);
+    for (const r of plainRows) expect(r.enabled).toBe(false);
   });
 });
