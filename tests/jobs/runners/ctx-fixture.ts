@@ -56,6 +56,7 @@ export function mkCtx(db: unknown, jobId: JobId, over: Partial<JobCtx> = {}): Jo
     log: (m) => { logs.push(m); },
     shouldStop: () => false,
     manual: false,
+    rateRemaining: Number.POSITIVE_INFINITY,
     ...over,
     logs,
   };

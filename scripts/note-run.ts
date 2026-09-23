@@ -58,7 +58,7 @@ import { pickNextJob, routeProvider } from "@/jobs/scheduler";
 import { parseSignal, formatSignal } from "@/jobs/signals";
 import { lockHealth, startSafetyPoll, type SafetyPoll } from "@/jobs/daemon-guards";
 import {
-  createDaemonMemory, buildSchedulerInput, consumeManual, noteStep, seedDailyCounter, pausedProviders, isRoundJob,
+  createDaemonMemory, buildSchedulerInput, consumeManual, noteStep, seedDailyCounter, pausedProviders, isRoundJob, rateRemainingOf,
   JOB_TICK_MS,
 } from "@/jobs/state";
 import { openRound, closeRound, recordUnitStart, recordUnitEnd } from "@/jobs/run-record";
@@ -204,6 +204,7 @@ function loopDeps(db: Db, caller: LlmCaller, only: JobId | null): LoopDeps {
       // 폴백 칸은 유효 정책(fallbackProvider·fallbackModel·fallbackEffort)이 이미 싣고 있다 — forPolicy는 정책 하나만 받는다.
       const ctx: JobCtx = {
         db, policy, llm, embed, log, manual,
+        rateRemaining: rateRemainingOf(mem, jobId, policy.perHour, at), // judge 회차 크기(최종 리뷰 m2)
         callLlm: caller.forPolicy(policy),
         shouldStop: () => stopping,
       };

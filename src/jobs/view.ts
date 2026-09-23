@@ -210,7 +210,10 @@ function webCtx(db: Db, policy: EffectiveJobPolicy, llm: LlmPolicy): JobCtx {
   const refuse = async (): Promise<never> => {
     throw new Error("웹 서버는 LLM·임베딩을 부르지 않는다(hasWork 전용 컨텍스트)");
   };
-  return { db, policy, llm, callLlm: refuse, embed: refuse, log: () => {}, shouldStop: () => true, manual: false };
+  return {
+    db, policy, llm, callLlm: refuse, embed: refuse, log: () => {}, shouldStop: () => true, manual: false,
+    rateRemaining: Number.POSITIVE_INFINITY, // hasWork만 부른다 — 링은 데몬 메모리라 웹은 모른다
+  };
 }
 
 async function jobRow(

@@ -107,6 +107,16 @@ describe("judge 잡", () => {
     expect(await createJudgeRunners({ available: async () => true }).hasWork(ctx)).toBe(1);
   });
 
+  it("회차 크기 = min(perHour, 링 잔여) — 링을 넘겨 판정하지 않는다 · 수동은 상한을 무시(perHour 그대로)(최종 리뷰 m2)", async () => {
+    await seedGray(5);
+
+    const ctx = mkCtx(db, "judge", { policy: jobPolicy("judge", { perHour: 4 }), rateRemaining: 2 });
+    const r = await createJudgeRunners({ provider: scriptedProvider(LOAD) }).runRound!(ctx);
+    expect(r).toMatchObject({ status: "ok", unitCount: 2, counters: { judged: 2 } });
+    const manual = mkCtx(db, "judge", { policy: jobPolicy("judge", { perHour: 4 }), rateRemaining: 0, manual: true });
+    expect(await createJudgeRunners({ provider: scriptedProvider(LOAD) }).runRound!(manual)).toMatchObject({ unitCount: 3 }); // 남은 3건 < perHour 4
+  });
+
   it("파싱 실패가 섞이면 partial · 전부 파싱 실패면 failed", async () => {
     await seedGray(2);
     const ctx = mkCtx(db, "judge", { policy: jobPolicy("judge", { perHour: 2 }) });

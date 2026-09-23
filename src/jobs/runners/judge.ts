@@ -3,7 +3,9 @@
  *
  * 왜 runRound인가(mode는 batch): judgeBatch가 이미 "대상 조회 → 제목·초록 일괄 로드 → 순차 판정"을 한 덩어리로
  * 하고, 파싱 실패 인용은 needsLlm을 그대로 둬 다음 배치에 다시 뽑힌다 — 1건씩 쪼개면 그 1건이 매 판정 top-1이다.
- * 회차 크기 = 잡의 시간당 상한(perHour, 기본 60) — 주 1회 20건 배치를 매 틱 배치로 바꾼 것(설계 §2 표).
+ * 회차 크기 = min(잡의 시간당 상한 perHour(기본 60), 링 잔여 ctx.rateRemaining) — 주 1회 20건 배치를 매 틱 배치로 바꾼
+ * 것(설계 §2 표). 잔여로 자르는 이유(최종 리뷰 m2): 링은 회차의 판정 수(unitCount)만큼 채워지므로 perHour를 통째로
+ * 쓰면 한 시간에 두 회차가 돌 때 상한의 두 배까지 판정한다. 수동 회차는 상한을 무시하므로(판정 R14) perHour 그대로.
  *
  * hasWork가 Ollama 가동을 묻는 이유: 미가동이면 judgeBatch는 {skipped}로 즉시 돌아오는데, 대기가 남아 있으면
  * 스케줄러가 매 판정 이 잡을 다시 고른다(단위 0짜리 헛회차 루프). "지금 처리 가능한 단위 수"는 Ollama가 없으면
@@ -52,7 +54,8 @@ export function createJudgeRunners(deps: JudgeRunnerDeps = {}): JobRunners {
     },
 
     async runRound(ctx): Promise<RoundResult> {
-      const limit = ctx.policy.perHour ?? JOB_META.judge.defaults.perHour ?? JUDGE_BATCH_LIMIT;
+      const perHour = ctx.policy.perHour ?? JOB_META.judge.defaults.perHour ?? JUDGE_BATCH_LIMIT;
+      const limit = ctx.manual ? perHour : Math.max(0, Math.min(perHour, ctx.rateRemaining));
       try {
         const r = await judgeBatch(ctx.db, limit, deps.provider);
         if (r.skipped) {

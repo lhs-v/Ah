@@ -81,6 +81,12 @@ export function rateWindowOf(mem: DaemonMemory, jobId: JobId, perHour: number): 
   return next;
 }
 
+/** 그 잡의 시간당 링 잔여 — perHour 없는 잡(주기)은 Infinity. 판정 입력(buildSchedulerInput)과 실행 컨텍스트
+ *  (데몬 run 배선의 JobCtx.rateRemaining — judge 회차 크기)가 같은 값을 읽는 한 벌. */
+export function rateRemainingOf(mem: DaemonMemory, jobId: JobId, perHour: number | null, now: Date): number {
+  return perHour == null ? Number.POSITIVE_INFINITY : rateWindowOf(mem, jobId, perHour).remaining(now);
+}
+
 /** 지금 한도로 정지 중인 공급자(until이 미래). null = 정지 아님, 지난 until = 자동 재개(판정 R2). */
 export function pausedProviders(
   llm: Pick<LlmPolicy, "pausedClaudeUntil" | "pausedCodexUntil">, now: Date,
@@ -181,9 +187,7 @@ export async function buildSchedulerInput(
     const policy = policies[id];
     const manual = policy.manualRequestedAt != null || mem.manual.has(id);
     const facts = await loadRunFacts(db, id, isRoundJob(registry[id]));
-    const rateRemaining = policy.perHour == null
-      ? Number.POSITIVE_INFINITY
-      : rateWindowOf(mem, id, policy.perHour).remaining(now);
+    const rateRemaining = rateRemainingOf(mem, id, policy.perHour, now);
     const base = { id, policy, meta, manual, rateRemaining, ...facts };
     let hasWork = 0;
     if (worthCounting(base, inWin, now)) {
@@ -193,7 +197,7 @@ export async function buildSchedulerInput(
       } else {
         try {
           const n = await registry[id].hasWork({
-            db, policy, llm, callLlm: NO_LLM, embed: NO_EMBED, log, shouldStop: () => false, manual,
+            db, policy, llm, callLlm: NO_LLM, embed: NO_EMBED, log, shouldStop: () => false, manual, rateRemaining,
           });
           hasWork = Number.isFinite(n) && n > 0 ? n : 0;
           if (meta.mode !== "immediate") mem.work.set(id, { value: hasWork, at: now });

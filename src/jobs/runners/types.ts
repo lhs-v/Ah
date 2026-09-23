@@ -49,6 +49,10 @@ export type JobCtx = {
   shouldStop: () => boolean;
   /** 수동 `run:<jobId>` — 단위 억제를 무시하고 지금 다시 해 본다("지금 다시"는 사람의 명시다). */
   manual: boolean;
+  /** 이 잡의 시간당 링 잔여(데몬 메모리 — state.ts rateRemainingOf가 채운다. perHour 없는 잡은 Infinity).
+   *  읽는 러너는 judge뿐이다 — 회차 크기를 min(perHour, 잔여)로 잘라 한 회차가 링을 넘지 않게(최종 리뷰 m2).
+   *  즉시·배치 단위 잡은 한 걸음 = 1단위라 무시한다(판정이 잔여 0이면 고르지 않는다). 웹 hasWork 컨텍스트는 Infinity. */
+  rateRemaining: number;
 };
 
 export type UnitResult = {
