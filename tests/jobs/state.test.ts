@@ -212,6 +212,43 @@ describe("buildSchedulerInput", () => {
     expect(s.paused).toEqual({ claude: until, codex: null });
   });
 
+  it("hasWork 캐시(최종 리뷰 M2) — 신호 없는 두 번째 조립은 배치·주기 잡의 hasWork를 다시 부르지 않는다(즉시 잡은 상시)", async () => {
+    const db = await createTestDb();
+    const mem = createDaemonMemory();
+    const seen: JobId[] = [];
+    const reg = fakeRegistry({ note: 2, "verify.author": 4, github: 1 }, seen);
+    mem.signals.push({ kind: "tick" });
+    await buildSchedulerInput(db, mem, { now: NOW, registry: reg }); // 신호가 있는 첫 조립 — 전부 센다
+    expect(seen).toEqual(expect.arrayContaining(["note", "verify.author", "github"]));
+    seen.length = 0;
+    const s = await buildSchedulerInput(db, mem, { now: new Date(NOW.getTime() + 30_000), registry: reg }); // 안전망(신호 0)
+    expect(seen).toContain("note");               // 즉시 잡 — 싼 SQL count라 상시
+    expect(seen).not.toContain("verify.author");  // 배치 잡 — 캐시
+    expect(seen).not.toContain("github");         // 주기 잡 — 캐시
+    expect(byId(s.jobs, "verify.author").hasWork).toBe(4); // 캐시 값이 판정 입력에 실린다
+    expect(byId(s.jobs, "github").hasWork).toBe(1);
+  });
+
+  it("hasWork 캐시 — 단위 실행 뒤엔 그 잡만 다시 센다 · 신호가 오거나 JOB_TICK_MS가 지나면 전부 다시 센다", async () => {
+    const db = await createTestDb();
+    const mem = createDaemonMemory();
+    const seen: JobId[] = [];
+    const reg = fakeRegistry({ "verify.author": 4, "verify.benchmark": 2 }, seen);
+    await buildSchedulerInput(db, mem, { now: NOW, registry: reg });
+    noteStep(mem, "verify.author", { units: 1, calls: 1 }, NOW); // 한 단위가 돌았다
+    seen.length = 0;
+    await buildSchedulerInput(db, mem, { now: NOW, registry: reg });
+    expect(seen).toContain("verify.author");        // 돈 잡은 다시 센다
+    expect(seen).not.toContain("verify.benchmark"); // 안 돈 잡은 캐시
+    seen.length = 0;
+    mem.signals.push({ kind: "paper_ready", paperId: "00000000-0000-0000-0000-000000000001" });
+    await buildSchedulerInput(db, mem, { now: NOW, registry: reg });
+    expect(seen).toContain("verify.benchmark");     // 신호가 있으면 다시 센다
+    seen.length = 0;
+    await buildSchedulerInput(db, mem, { now: new Date(NOW.getTime() + JOB_TICK_MS), registry: reg });
+    expect(seen).toContain("verify.benchmark");     // 틱 경과 — 신호를 놓친 변화의 상한
+  });
+
   it("only(--job) — 그 잡 하나만 싣는다", async () => {
     const db = await createTestDb();
     const s = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, only: "verify.author", registry: fakeRegistry() });

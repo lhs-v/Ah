@@ -2,7 +2,7 @@
  * 스케줄러 입력 조립(실행 구조 리뉴얼 §3 · Task 7) — 판정(pickNextJob)은 순수라 DB·메모리를 모른다. 그 입력
  * SchedulerInput을 **한 자리에서** 긁어 오는 것이 이 모듈이다: 정책 두 표(llm_policy·job_policy) ·
  * job_runs 최근(마지막 실행·마지막 성공·백오프) · 잡별 hasWork · 메모리(시간당 링·일일 카운터·받은 신호·
- * 수동 요청).
+ * 수동 요청·배치/주기 잡의 hasWork 캐시 — workCacheFresh).
  *
  * 왜 러너 파일이 아니라 여기인가: scripts/note-run.ts는 import하면 프로세스가 도는 파일이라 테스트가
  * 못 닿는다. 입력 조립이 틀리면 판정이 맞아도 데몬은 틀린 잡을 고른다 — PGlite로 못박는 자리에 둔다.
@@ -45,10 +45,28 @@ export type DaemonMemory = {
   signals: Signal[];
   /** `run:<id>`로 받은 수동 요청 — DB 표지(manual_requested_at)와 합집합. 소비는 consumeManual. */
   manual: Set<JobId>;
+  /** 배치·주기 잡의 마지막 hasWork 셈(값·센 시각) — 다시 셀 때까지 판정 입력으로 재사용한다(workCacheFresh). */
+  work: Map<JobId, WorkCount>;
 };
 
+export type WorkCount = { value: number; at: Date };
+
 export function createDaemonMemory(): DaemonMemory {
-  return { rate: new Map(), daily: dailyCounter(), signals: [], manual: new Set() };
+  return { rate: new Map(), daily: dailyCounter(), signals: [], manual: new Set(), work: new Map() };
+}
+
+/**
+ * hasWork 캐시를 그대로 써도 되나(최종 리뷰 M2) — 데몬은 걸음마다(한 판 최대 PUMP_STEP_CAP·30초 안전망마다) 입력을
+ * 다시 조립하는데, 배치·주기 잡의 hasWork는 비싸다(검증기 선별 SQL 3~4문장 ×3·수확 잡 전수 로드 등). 그 수가 바뀌는
+ * 사건은 셋뿐이라 그때만 다시 센다:
+ *   (a) 그 잡의 단위·회차가 돌았다 — noteStep이 그 잡의 캐시를 지운다(빈손 걸음 포함: 셈이 틀렸다는 뜻이다).
+ *   (b) 이번 조립에 신호가 있다(tick·run:·paper_ready·resume — 바깥 세계가 바뀌었다는 알림. resume은 단위 억제를
+ *       비워 verify 셈이 바뀐다). 신호 0건 = 30초 안전망·한 판 안의 다음 걸음이라 캐시를 쓴다.
+ *   (c) 센 지 JOB_TICK_MS가 지났다 — 신호를 놓친 변화(다른 프로세스의 DB 쓰기)의 상한.
+ * 즉시 잡(note·suggest — 싼 SQL count이자 paper_ready의 수신자)은 캐시하지 않는다(호출부가 가른다).
+ */
+function workCacheFresh(c: WorkCount | undefined, hasSignals: boolean, now: Date): c is WorkCount {
+  return c != null && !hasSignals && now.getTime() - c.at.getTime() < JOB_TICK_MS;
 }
 
 /** 그 잡의 링 — 없으면 만들고, 정책 상한이 바뀌었으면 최근 기록을 보존해 늘이거나 줄인다(Task 3 resize). */
@@ -169,13 +187,20 @@ export async function buildSchedulerInput(
     const base = { id, policy, meta, manual, rateRemaining, ...facts };
     let hasWork = 0;
     if (worthCounting(base, inWin, now)) {
-      try {
-        const n = await registry[id].hasWork({
-          db, policy, llm, callLlm: NO_LLM, embed: NO_EMBED, log, shouldStop: () => false, manual,
-        });
-        hasWork = Number.isFinite(n) && n > 0 ? n : 0;
-      } catch (e) {
-        log(`잡 ${meta.label} — 할 일 세기 실패(이번 판정은 0으로 본다): ${formatRunError(e)}`);
+      const cached = meta.mode === "immediate" ? undefined : mem.work.get(id);
+      if (workCacheFresh(cached, signals.length > 0, now)) {
+        hasWork = cached.value;
+      } else {
+        try {
+          const n = await registry[id].hasWork({
+            db, policy, llm, callLlm: NO_LLM, embed: NO_EMBED, log, shouldStop: () => false, manual,
+          });
+          hasWork = Number.isFinite(n) && n > 0 ? n : 0;
+          if (meta.mode !== "immediate") mem.work.set(id, { value: hasWork, at: now });
+        } catch (e) {
+          mem.work.delete(id); // 실패한 셈은 기억하지 않는다 — 다음 조립이 다시 센다
+          log(`잡 ${meta.label} — 할 일 세기 실패(이번 판정은 0으로 본다): ${formatRunError(e)}`);
+        }
       }
     }
     return { ...base, hasWork };
@@ -197,10 +222,11 @@ export async function consumeManual(db: Db, mem: DaemonMemory, jobId: JobId): Pr
 }
 
 /** 걸음 하나의 집행 — 끝낸 단위 수만큼 그 잡의 링에(링이 없으면 무동작), 공급자 잡의 LLM 호출 수(결과 counters의
- *  llmCallsOf — loop.ts가 계산)는 일일 카운터에. */
+ *  llmCallsOf — loop.ts가 계산)는 일일 카운터에. 그 잡의 hasWork 캐시는 지운다(돈 뒤엔 다시 센다 — M2 (a)). */
 export function noteStep(
   mem: DaemonMemory, jobId: JobId, step: { units: number; calls: number }, now: Date,
 ): void {
+  mem.work.delete(jobId);
   const ring = mem.rate.get(jobId);
   if (ring) {
     const n = Math.min(Math.max(step.units, 0), ring.perHour); // 링 길이를 넘는 기록은 어차피 덮어쓴다
