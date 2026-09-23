@@ -107,7 +107,7 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
   // ② 규칙 후보(LLM 전). 묶음별 상한(CURATE_BATCH_MAX)은 collectCandidates가 이미 적용해 돌려준다.
   //    구 ②단계였던 `lastOkOf(db, "curate")` 조회는 **없앴다** — fresh가 "지난 ok 회차 이후 생성"에서
   //    "한 번도 카드에 안 실림"(methods.curated_at)으로 바뀌면서 후보가 job_runs를 읽지 않는다.
-  //    `lastOkOf`는 이제 주기 판정(curateDue) 쪽에서만 쓰인다.
+  //    주기 판정은 데몬 잡 상태(src/jobs/state.ts — periodic curate)가 한다.
   const candidates = await collectCandidates(db, model);
   const n = candidates.fresh.length + candidates.single.length + candidates.pairs.length;
 

@@ -32,7 +32,7 @@ export function SectionEditor(props: {
     setBusy(true);
     setError(null);
     // 직렬화는 클라 래퍼에 갇혀 있다(전 필드 필수 타입 — 손 나열 누락은 tsc가 거절).
-    // 여기서 fetch·JSON.stringify를 직접 쓰지 말 것(note-policy.tsx와 같은 계약).
+    // 여기서 fetch·JSON.stringify를 직접 쓰지 말 것(entity-sections-client.ts 머리주석의 계약).
     const r = await saveSection({ kind, id, sectionKey, text });
     setBusy(false);
     if (!r.ok) {

@@ -124,10 +124,10 @@ export type NoteRunSummary = {
 
 /**
  * 주간 계열 잡 요약 shape(S-Task C2) — NoteRunSummary에서 증명된 satisfies 계약을 비-notes
- * 잡으로 확장한 것. 생산자 실측(생산 경로는 recordRun 8스텝(weekly-steps)+weekly 행(run-weekly)뿐):
- *   · weekly  → run-weekly.ts가 직접 기록({ok, steps, ranAt})            — satisfies 그 자리
- *   · rebuild → buildCitationsForCorpus(BuildReport)                     — satisfies는 조립(weekly-steps)
- *   · judge   → judgeBatch(JudgeBatchResult)                             — satisfies는 조립(weekly-steps)
+ * 잡으로 확장한 것. 생산자 실측(은퇴 전 기준 — 수확 스텝·weekly 묶음 행. 지금 생산은 src/jobs/runners/*·run-record.ts):
+ *   · weekly  → 구 묶음 회차가 기록({ok, steps, ranAt}) — 과거 행 읽기용            — satisfies 그 자리
+ *   · rebuild → buildCitationsForCorpus(BuildReport)                     — satisfies는 수확 잡 러너(harvest.ts)
+ *   · judge   → judgeBatch(JudgeBatchResult)                             — satisfies는 수확 잡 러너(harvest.ts)
  *   · authors·evolution 등 비객체 반환 → toSummary가 {value}로 감싼다     — satisfies 그 자리
  *   · 실패 회차(전 잡 공통) → recordRun catch가 {error} 기록              — satisfies 그 자리
  * 키를 여기 선언하고 생산자가 satisfies, 소비자(src/jobs/summary.ts 잡별 라벨 표 `Vocab<shape>`)가

@@ -156,7 +156,7 @@ export function pendingFirstRank(
  * 이 키는 **큐 내부** 정렬에만 들어간다 — stale 큐의 빈 페이지가 fresh 큐를 앞지르면 아래
  * rankEnrichTargets의 교대 구조(버전 백로그 굶기지 않기)가 도로 무너진다.
  *
- * 주기 재보강(스펙 §4 "1주")은 여기가 아니라 러너 배치 틱(note-runner-loop.ts `drain_batch`)과
+ * 주기 재보강(스펙 §4 "1주")은 여기가 아니라 enrich 잡(배치 — 시간 창·시간당 상한, src/jobs/runners/enrich.ts)과
  * 게이트의 버전 조건이 담당한다 — 이 등급은 **그 회차 안의 순서**만 바꾼다(대상 자격은 무변).
  */
 function ordered(targets: EnrichTarget[]): EnrichTarget[] {

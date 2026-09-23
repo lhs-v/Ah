@@ -5,19 +5,15 @@
 //   A 대상 = 노트 없음 | sourceHash 불일치(원문 변경) | promptVersion 불일치  → 본문 전량 재투입(비쌈)
 //   B 대상 = 노트 있음 & suggestVersion 불일치(null 포함)                      → 저장된 노트만 재투입(쌈)
 // 후보 질의·pinned 우선·limit은 두 경로가 공유한다(술어만 갈린다 — 정렬 규칙이 두 벌이 되면 드리프트).
-// 러너는 이 둘을 직접 부르지 않고 selectTargetsForMode(파일 끝)를 부른다 — 회차 예산과 겹침 제외가 거기 산다.
+// 러너는 이 둘을 직접 부르지 않는다 — 잡 러너(note·suggest, src/jobs/runners/note.ts)는 파일 머리의 큐 단위 판(countPaperQueue·nextPaperTarget)을 쓴다. 회차 예산은 잡별 시간당 상한이 대신한다.
 //
 // 형제: 개념·분야 보강(Pass D) 쪽 대상 선정은 classify/enrich-targets.ts다. **"limit은 그 회차에
 // 손대는 총수"**라는 예산 규칙을 두 파일이 각자 갖고 있다(단위가 논문 vs 개념·분야라 합칠 수 없다) —
 // 한쪽을 바꿀 땐 다른 쪽도 같이 볼 것. 조용히 갈리면 회당 `claude -p` 호출 수 예측이 깨진다.
-// 러너가 부르는 진입점은 이 파일의 selectTargetsForMode 하나이고, 그 함수가 두 예산을 각각 들고
-// 양쪽 게이트를 부른다(러너에 큐 분기를 흩뿌리지 않는다).
 import { and, asc, count, desc, eq, isNotNull, isNull, ne, not, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { papers, paperNotes, ingestJobs } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
 import { sourceHashOf } from "./ingest-note";
-import type { StageMode } from "./stage-mode";
 import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION } from "./prompts";
 
 // ── 잡 레지스트리 큐 술어(T4a) ──────────────────────────────────────────────────────────────
@@ -206,55 +202,4 @@ export async function countBacklog(db: Db, excludeIds: readonly string[] = []): 
       ),
     );
   return Number(row?.n ?? 0);
-}
-
-/** 한 회차가 실제로 손댈 대상 — 러너의 세 루프(A 큐 = note→suggest, B 큐 = suggest만, D 큐 = 보강)에 그대로 먹인다. */
-export type ModeTargets = { aTargets: NoteTarget[]; bTargets: NoteTarget[]; dTargets: EnrichTarget[] };
-
-/**
- * 실행 모드별 대상 선정 — 예산 규칙과 겹침 제외를 여기 한 곳에 모은다(러너에 분기를 흩뿌리지 않는다).
- *   note = A 큐만 · suggest = B 큐만 · enrich = D 큐만 · all(기본·예약 러너) = **세 큐 모두**, note→suggest→enrich 순서.
- *
- * 논문 예산: limit은 "그 회차에 손대는 논문 총수"다. A를 먼저 채우고 **남은 만큼만** B를 가져온다
- *   (A가 limit을 다 쓰면 B는 0편). 큐마다 limit을 따로 적용하면 한 회차의 `claude -p` 호출 수가
- *   예고 없이 늘어 구독 예측이 깨진다 — A는 논문당 2회(A+B), B는 1회. 사용자의 심상은 "회당 N편".
- *
- * 개념 예산(enrichLimit)이 **논문 예산과 별개 숫자**인 이유는 정반대다: 단위가 논문이 아니라
- *   개념·분야이고 1종이 `claude -p` 1회라, 한 숫자에 섞으면 "회당 N편"의 뜻이 흐려지고 A가 밀릴수록
- *   D가 굶는다(설계 §8). 그래서 D는 `remaining`을 받지 않고 자기 숫자만 쓴다.
- *
- * enrichLimit이 0이면 게이트를 **아예 부르지 않는다** — 0은 "후보가 없다"가 아니라 "이 회차엔 D를
- *   돌지 않는다"이고(정책 기본값이 0 = 끔), 그 판정을 한 줄로 보이게 두는 편이 낫다.
- *
- * 겹침: A·B 두 큐는 대체로 배타적이지만 NOTE_PROMPT_VERSION과 SUGGEST_PROMPT_VERSION이 동시에 오르면 같은 논문이
- *   양쪽에 뜬다. A 루프가 이미 그 논문의 A→B를 돌므로 B 큐에서는 뺀다(같은 회차 중복 실행 방지).
- *   D 큐는 단위가 달라 겹칠 수 없다(논문 vs 개념·분야).
- *
- * B를 `remaining`이 아니라 `limit`으로 길어오는 이유: 제외 대상은 A 대상뿐이라 상위 `limit`에서
- *   최대 `aTargets.length`편만 빠진다 → 남는 편수 ≥ limit - aTargets.length = remaining. 즉 `limit`이면
- *   항상 충분하고, `remaining`으로 길어오면 겹친 만큼 자리가 빈 채로 회차가 끝난다.
- */
-export async function selectTargetsForMode(
-  db: Db, mode: StageMode, limit: number, enrichLimit: number,
-): Promise<ModeTargets> {
-  // verify = V 큐(신규 벤치마크 제안 검증) 전용 모드. 이 함수의 소관은 A·B·D 큐뿐이라 전부 빈손으로
-  // 돌려준다 — mode verify로 불려도 대상 0으로 무해해야 한다(예산이 mode verify에서 paperLimit=enrichLimit=0
-  // 이라 아래로 흘러도 결과는 같지만, 그 불변식을 run-budget에 기대지 않고 여기서 명시한다).
-  // V 큐 선별·배선은 src/verify/run-verify.ts의 몫(검증 라인 플랜 V-Task 5가 채운다).
-  if (mode === "verify") return { aTargets: [], bTargets: [], dTargets: [] };
-
-  const dTargets = mode === "note" || mode === "suggest" || enrichLimit <= 0
-    ? []
-    : await selectEnrichTargets(db, enrichLimit);
-
-  if (mode === "note") return { aTargets: await selectNoteTargets(db, limit), bTargets: [], dTargets };
-  if (mode === "suggest") return { aTargets: [], bTargets: await selectSuggestTargets(db, limit), dTargets };
-  if (mode === "enrich") return { aTargets: [], bTargets: [], dTargets };
-
-  const aTargets = await selectNoteTargets(db, limit);
-  const remaining = limit - aTargets.length;
-  if (remaining <= 0) return { aTargets, bTargets: [], dTargets };
-  const aIds = new Set(aTargets.map((t) => t.id));
-  const bTargets = (await selectSuggestTargets(db, limit)).filter((t) => !aIds.has(t.id)).slice(0, remaining);
-  return { aTargets, bTargets, dTargets };
 }

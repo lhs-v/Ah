@@ -120,7 +120,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
     },
     defaults: { enabled: true, perHour: 60 }, usesProvider: false, usesWindow: false, cheapBacklog: true,
   },
-  // 출처: src/ops/weekly-steps.ts cwc 스텝(harvestCwcBatch 30 + seedCwcBenchmarks) · src/ingest/harvest-cwc.ts(cwcFetchedAt 오래된 순·arXiv 보유만)
+  // 출처: 구 주간 cwc 스텝(harvestCwcBatch 30 + seedCwcBenchmarks — 실행 구조 리뉴얼 Task 10에서 은퇴) · src/ingest/harvest-cwc.ts(cwcFetchedAt 오래된 순·arXiv 보유만)
   cwc: {
     id: "cwc", group: "harvest", mode: "periodic", label: "CWC 리더보드", unit: "회차",
     describe: {
@@ -150,7 +150,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
     },
     defaults: { enabled: true, intervalDays: 14 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
   },
-  // 출처: src/ops/weekly-steps.ts s2 스텝(fillS2ForFallbackPapers 10 → harvestBatch 10 → applySeedAliases) · harvest.ts 머리주석 · 판정 R9(partial = 429·5xx·네트워크)
+  // 출처: 구 주간 s2 스텝(fillS2ForFallbackPapers 10 → harvestBatch 10 → applySeedAliases — Task 10에서 은퇴) · harvest.ts 머리주석 · 판정 R9(partial = 429·5xx·네트워크)
   s2: {
     id: "s2", group: "harvest", mode: "periodic", label: "S2 계량", unit: "회차",
     describe: {

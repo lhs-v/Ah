@@ -7,7 +7,7 @@
  *      기존 행(manual·llm·rule·pending)은 절대 건드리지 않는다 — 사용자·LLM 결정 존중(§3.2).
  *   ③ 끝에 rebuildPaperInstitutions(같은 트랜잭션).
  * 멱등: 두 번 돌리면 institutions 0·aliases 0·links 같음. 호출처: scripts/institutions-seed.ts(운영 §11) ·
- * 주간 s2 스텝 뒤(weekly-steps.ts — 재수확이 실어온 새 raw를 pending으로 들여 다음 승격 회차가 잡는다, §12).
+ * 수확 잡 s2 회차 뒤(src/jobs/runners/harvest.ts — 재수확이 실어온 새 raw를 pending으로 들여 다음 승격 회차가 잡는다, §12).
  * s2_affiliations(②층)는 씨앗으로 세지 않는다(§2 — 7명뿐, 읽기만).
  */
 import { eq, isNotNull } from "drizzle-orm";

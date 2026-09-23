@@ -101,7 +101,7 @@ export async function harvestGithubStats(db: Db, deps: GithubDeps, limit: number
   return report;
 }
 
-/** weekly·수동 배치용 회당 상한: 토큰 있으면 전량(대상 105 규모), 없으면 무인증 60/h 예산 안에서 50. */
+/** 수확 잡(github)·수동 배치용 회당 상한: 토큰 있으면 전량(대상 105 규모), 없으면 무인증 60/h 예산 안에서 50. */
 export function githubBatchLimit(): number {
   return process.env.GITHUB_TOKEN ? 500 : 50;
 }

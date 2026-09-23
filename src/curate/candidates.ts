@@ -70,7 +70,7 @@ export function pairVerdictKey(idA: string, idB: string): [string, string] {
  * 여기에 **같은 값**을 넘긴다 — 이 모듈도 `process.env`를 읽지 않는다.
  *
  * 구 시그니처의 `since`(지난 ok 회차)는 **없앴다**: fresh가 노출 여부로 바뀌면서 job_runs를 읽을
- * 이유가 사라졌다(`lastOkOf`는 이제 주기 판정 curateDue 쪽에서만 쓰인다). 인자로 남겨 두면 "이 값이
+ * 이유가 사라졌다(주기 판정은 데몬 잡 상태 — src/jobs/state.ts — 가 한다). 인자로 남겨 두면 "이 값이
  * 후보를 바꾼다"는 거짓 신호가 된다.
  *
  * 회차 내 배제(코디네이터 추가): 호출은 pairs → fresh → single 순서라 **쌍 카드에 선 개념은 뒤 묶음에

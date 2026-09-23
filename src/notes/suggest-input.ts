@@ -1,4 +1,4 @@
-// `--stage suggest`(정리 노트 없이 연결 제안만 재실행)의 입력 복원 — 저장된 노트에서 연결 제안 프롬프트 재료를 꺼낸다.
+// suggest 잡(정리 노트 없이 연결 제안만 재실행 — 노트 있음 ∧ suggestVersion 낡음)의 입력 복원 — 저장된 노트에서 연결 제안 프롬프트 재료를 꺼낸다.
 //
 // 왜 필요한가: Pass B는 paper_notes에 산출물을 쓰지 않는다(제안은 classify_inbox·paper_tasks/paper_methods).
 // 즉 B의 입력(신호 + 섹션 요약)은 이미 Pass A가 DB에 남겨둔 것이라, B 프롬프트를 고쳤을 때 본문 전량을

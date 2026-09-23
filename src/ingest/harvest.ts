@@ -94,8 +94,8 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   await db.update(papers).set({ s2FetchedAt: new Date() }).where(eq(papers.id, paperId));
 }
 
-/** 저자 프로필 수확 deps — 두 진입점(주간 authors 스텝·/api/harvest {authors:true})이 같은 조립
- * (weekly-steps.ts authorHarvestDeps)을 넘긴다(동일성 핀: tests/api/harvest-route.test.ts). */
+/** 저자 프로필 수확 deps — 두 진입점(수확 잡 authors·/api/harvest {authors:true})이 같은 조립
+ * (src/jobs/runners/harvest.ts authorHarvestDeps)을 넘긴다(동일성 핀: tests/api/harvest-route.test.ts). */
 export type AuthorHarvestDeps = {
   details: (authorId: string) => Promise<AuthorDetails | null>;          // /author/{id}?fields=…
   papers: (authorId: string) => Promise<{ items: AuthorPaperSnap[]; truncated: boolean }>; // /author/{id}/papers
@@ -128,7 +128,7 @@ export async function authorProfileTargets(db: Db): Promise<Map<string, string>>
  * 바꿀 뿐 편수는 불변 — 별도 술어 없이 자동 포함된다(테스트가 그 사실을 핀). 저자마다 details+papers
  * 2호출(s2Gate 1rps 자동 상속·개별 실패 무시·paceMs), 둘 다 성공해야 한 UPDATE로 지표 3·s2 소속·
  * 홈페이지·author_fetched_at·profile_snapshot을 쓴다(부분 기록 없음). 3편 도달 자동 편입 = 매 실행의
- * count 계산(플래그 없음). **반환은 number(갱신 저자 수)** — weekly-handler.ts:57 `{ updated }` 감싸기·
+ * count 계산(플래그 없음). **반환은 number(갱신 저자 수)** — 수확 잡 authors 회차(src/jobs/runners/harvest.ts)의 단위 수·
  * job-runs toSummary `{value}`·summarizeRun pick('value')가 이 형상에 묶여 있다. */
 export async function harvestAuthorProfiles(db: Db, deps: AuthorHarvestDeps, paceMs: number): Promise<number> {
   const targets = await authorProfileTargets(db);
@@ -163,7 +163,7 @@ export async function harvestAuthorProfiles(db: Db, deps: AuthorHarvestDeps, pac
 }
 
 /** 폴백 논문 S2 채움의 deps — S2 호출 1종(arXiv ID 조회)뿐이라 HarvestDeps와 따로 둔다.
- *  조립은 weekly-steps.ts s2FillDeps 한 곳(진입점에서 다시 조립하지 말 것 — S-Task B1 규율). */
+ *  조립은 src/jobs/runners/harvest.ts s2FillDeps 한 곳(진입점에서 다시 조립하지 말 것 — S-Task B1 규율). */
 export type S2FillDeps = {
   byArxivId: (arxivId: string) => Promise<PaperMeta | null>; // /paper/arXiv:{id}?fields=FIELDS
   paceMs: number; // 1100 운영 / 0 테스트 (s2Gate 전역 1rps는 자동 상속)

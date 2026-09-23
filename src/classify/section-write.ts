@@ -122,7 +122,7 @@ export async function applySectionProposals(
         actor: "llm" as const,
         passDVersion: opts.version,
         // defaultNow()는 insert 전용이라 upsert 경로에서 손으로 넣어야 실제로 갱신된다
-        // (ingest-note.ts:49·policy-store.ts와 같은 함정 — set: values로 재사용되어 update에도 실린다).
+        // (ingest-note.ts:49와 같은 함정 — set: values로 재사용되어 update에도 실린다).
         updatedAt: new Date(),
       };
       // `set`에 `lockedAt`이 없는 것이 의도다 — 잠금은 사용자의 것이라 LLM 경로가 만지지 않는다

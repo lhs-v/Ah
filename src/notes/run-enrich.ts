@@ -6,7 +6,7 @@
  * 산다 — **상한을 걸 때 기준선(`baselinePaperIds`)도 함께 잘라야 한다.** 계산을 순수 함수로 두는 것만
  * 으로는 부족하다: 계산해 놓고 원본 `target`을 그대로 넘겨도 계산 쪽 테스트는 전부 초록이다.
  * 그래서 LLM 호출만 주입받고(`callLlm`) 나머지 배선을 여기 둔다 — 러너에는 `callProvider`(공급자 모듈 경유)를 넘기는
- * 한 줄과 로그만 남는다(claude-args.ts·note-runner-loop.ts·run-budget.ts와 같은 관례).
+ * 한 줄과 로그만 남는다(claude-args.ts·src/jobs/scheduler.ts와 같은 관례).
  *
  * ## 상한 — 자를 때 기준선도 함께 자른다
  *
@@ -124,7 +124,7 @@ export function enrichStartLine(
  *
  * 이 함수가 남아 있는 이유: 러너의 callLlm 람다는 scripts/라 테스트가 못 닿는다 — "어느 종에 어떤
  * 도구"라는 **판단**은 테스트가 닿는 이 층의 이름 있는 자리로 두고, 람다에는 값을 그대로 callProvider(공급자
- * 모듈 경유)로 넘기는 통과만 남긴다(claude-args.ts·note-runner-loop.ts와 같은 관례).
+ * 모듈 경유)로 넘기는 통과만 남긴다(claude-args.ts·src/jobs/scheduler.ts와 같은 관례).
  */
 export function enrichAllowedTools(kind: EntityKind): readonly string[] | undefined {
   return ENRICH_ALLOWED_TOOLS[kind];

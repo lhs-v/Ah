@@ -1,7 +1,7 @@
 /**
  * T9 리뷰 R1 ① — 실패 논문 억제(프로세스 내 기억). 실패한 논문은 노트가 안 생겨 **다음 선별에도
  * 또 뽑힌다**: 억제가 없으면 결정적으로 실패하는 1편이 30초 안전망마다 LLM을 다시 부른다(종전엔
- * OS 60분 틱이 그 간격을 대신 줬다). 시각을 주입받는 순수 조각이라 진짜 1시간을 기다리지 않는다.
+ * 작업 스케줄러의 매시 재기동이 그 간격을 대신 줬다). 시각을 주입받는 순수 조각이라 진짜 1시간을 기다리지 않는다.
  */
 import { describe, it, expect } from "vitest";
 import { NOTE_RUNNER_FAIL_COOLDOWN_MS, NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS } from "@/db/schema";

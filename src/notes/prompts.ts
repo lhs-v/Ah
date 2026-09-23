@@ -142,7 +142,7 @@ export function buildNotePrompt(input: { title: string; context: string; fact: F
  *  na 섹션은 뺀다("해당 없음"을 분류 근거로 주면 노이즈).
  *
  *  이 함수의 존재 이유는 **경로 이중화 방지**다. 러너는 두 곳에서 이 요약을 만든다 —
- *  (1) `--stage all/note` 직후: 방금 파스한 정리 노트 출력에서, (2) `--stage suggest`: DB에 저장된 노트에서.
+ *  (1) note 잡(노트 직후 같은 논문의 suggest를 이어 붙인다): 방금 파스한 정리 노트 출력에서, (2) suggest 잡: DB에 저장된 노트에서.
  *  규칙이 두 벌이면 suggest만 재실행할 때 note 때와 다른 입력이 들어가 제안이 미묘하게 달라진다. 그래서
  *  양쪽이 이 함수 하나를 호출한다(러너에 인라인돼 있던 로직을 그대로 들어낸 것 — 형식은 prompts.test.ts가 못박음).
  *
