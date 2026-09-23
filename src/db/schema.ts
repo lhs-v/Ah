@@ -230,7 +230,7 @@ export const authors = pgTable("authors", {
   // 재시도 상한 카운터 — parse 실패·apply 예외마다 +1(Verifier.noteAttempt 훅), select 세 버킷 술어가 < 3.
   // 버튼(갱신·재검증)이 0으로 리셋한다. 예외도 세는 이유: 영구 실패 저자 1명이 매 틱 예산 1을 영원히 먹는 것을 막는다.
   verifyAttempts: integer("verify_attempts").notNull().default(0),
-  // 버튼 플래그(F-2 관례 — status/page.tsx runNowRequested와 같은 판단): refresh API가 now()로 세우고
+  // 버튼 플래그(F-2 관례 — 웹은 DB만 세운다 + 잡 수동 요청 verify.author): refresh API가 now()로 세우고
   // apply refresh 가드가 null로 내린다. 웹 서버는 claude -p·S2·HTTP를 직접 부르지 않는다(§7).
   profileRefreshRequestedAt: timestamp("profile_refresh_requested_at"),
   // 교정이 밀어낸 옛 S2 id — resolveAuthor의 byS2 조회가 `s2_author_id = X OR s2_id_aliases @> [X]`로
@@ -989,8 +989,8 @@ export const paperNotes = pgTable("paper_notes", {
   // 쓰지 않은 effort를 쓴 것처럼 속인다. NULL = 미기록, 그 외 = 그때 실제로 넘긴 값('cli-default' 포함).
   // 'cli-default' 센티널은 model과 같은 관례(claude-args.ts CLI_DEFAULT) — "정책이 null이라 CLI 기본을 썼다"는
   // 기록이지 "안 남겼다"가 아니다. 이 구분이 있어야 "effort를 올렸더니 노트가 나아졌나"를 노트 단위로 비교한다.
-  // 값 domain은 note_run_policy.effort와 같다(low|medium|high|xhigh|max) + 'cli-default'.
-  // ⚠ 아래 note_run_policy.effort와 이름은 같지만 **NULL의 뜻이 정반대다**: 저기서 NULL은 "플래그 미전달"이고,
+  // 값 domain은 llm_policy.claude_effort·job_policy.effort와 같다(low|medium|high|xhigh|max) + 'cli-default'.
+  // ⚠ 정책 쪽 effort(llm_policy.claude_effort·job_policy.effort)와 이름은 같지만 **NULL의 뜻이 정반대다**: 저기서 NULL은 "플래그 미전달"이고,
   //   그 NULL이 여기로 올 때는 'cli-default'로 착지한다. 여기 NULL은 오직 "이 컬럼 생기기 전 노트"다.
   //   두 컬럼을 같은 규약으로 묶거나 한쪽을 다른 쪽으로 정규화하면 provenance가 조용히 망가진다.
   effort: text("effort"),
@@ -1056,49 +1056,8 @@ export const NOTE_RUNNER_FAIL_COOLDOWN_MS = 60 * 60_000;
  *  환경이 고쳐졌을 수 있다). /status [지금 실행]·[재개]는 횟수까지 0으로 되돌린다. */
 export const NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS = 24 * 60 * 60_000;
 
-// ── F-2 노트 러너 정책 — OS 스케줄은 고정 틱, "무엇을 할지"는 이 한 행이 정한다(웹에서 편집) ──
-// 단일 행: id는 항상 'default'(싱글턴 — upsert로만 갱신).
-// @deprecated 실행 구조 리뉴얼(2026-09-23): llm_policy·job_policy(아래)가 대체한다. 0051이 이 행을 llm_policy로
-//   백필하고, T10이 소비처(src/notes/policy-store.ts 등)를 걷어낸 뒤 이 export를 지워 0052가 DROP한다.
-//   **새 코드는 이 표를 읽지도 쓰지도 않는다**(PGlite 테스트가 전 마이그레이션을 돌려 T10 전까지 표가 살아 있어야 한다).
-export const noteRunPolicy = pgTable("note_run_policy", {
-  id: text("id").primaryKey().default("default"),
-  enabled: boolean("enabled").notNull().default(true),
-  limitPerRun: integer("limit_per_run").notNull().default(10), // 회당 편수(구독 한도 1차 방어·§4b)
-  // 회당 개념·분야 수(enrich). 논문 예산과 **별개 숫자**다 — 단위가 다르고(논문 vs 개념·분야)
-  // 논문 1편은 claude -p 2회, 개념 1종은 1회라 한 숫자로 합치면 회당 호출 수 예측이 깨진다(설계 §8).
-  // 기본 **0 = 끔**: 이 컬럼이 생기는 순간 예약 러너(all)가 enrich를 포함하게 되는데, 사람이 산출을
-  // 한 번도 보기 전에 배치가 먼저 도는 것을 막는다. /status에서 올려야 실제로 돈다.
-  enrichLimitPerRun: integer("enrich_limit_per_run").notNull().default(0),
-  // 회당 검증 수(V 큐 — 신규 벤치마크 제안 자동 검증, 검증 라인 설계 §3). **세 번째 별개 숫자**인
-  // 이유도 같다 — 단위가 논문도 개념도 아닌 "제안 slug 1종"이고 1종 = claude -p 1회(WebSearch)라
-  // 한 숫자로 합치면 회당 호출 수 예측이 깨진다.
-  // 기본 **0 = 끔**(enrich 동형): 이 컬럼이 생기는 순간 예약 러너(all)가 V 큐를 포함하게 되는데,
-  // 사람이 산출을 한 번도 검수하기 전에 배치가 먼저 도는 것을 막는다. /status에서 올려야 실제로 돈다.
-  verifyLimitPerRun: integer("verify_limit_per_run").notNull().default(0),
-  windowStartHour: integer("window_start_hour").notNull().default(0), // 로컬 시(포함)
-  windowEndHour: integer("window_end_hour").notNull().default(8),     // 로컬 시(제외). start>end면 자정 넘김
-  model: text("model"), // null = claude CLI 기본(Opus). 한도 압박 시 'sonnet'
-  effort: text("effort"), // null = claude CLI 기본. 'low'|'medium'|'high'|'xhigh'|'max' (claude -p --effort)
-  // ── LLM 공급자 이중화(설계 §3) ──
-  // provider: 주 공급자. fallback: 주 호출이 죽으면(throw·빈 응답) 보조로 1회. codexModel: null = CODEX_DEFAULT_MODEL.
-  // model은 claude 전용(null = CLI 기본 Opus), effort는 두 공급자 공용(claude --effort ↔ codex model_reasoning_effort).
-  provider: text("provider", { enum: LLM_PROVIDERS }).notNull().default("claude"),
-  fallback: boolean("fallback").notNull().default(true),
-  codexModel: text("codex_model"),
-  runNowRequested: boolean("run_now_requested").notNull().default(false), // 웹 "지금 실행" — 창 무시 1회
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
-  // ── 한도 일시정지(§8 · D10 — blocked ≠ failed) ──────────────────────────
-  // paused_reason "limit:<provider>". non-null이면 데몬은 다른 논문을 시도하지 않고 resume·run_now만
-  // 기다린다(paper_ready는 백로그에 남을 뿐). **자동 백오프·자동 재개 없음** — 재개는 /status 버튼.
-  pausedReason: text("paused_reason"),
-  pausedAt: timestamp("paused_at"),
-  // 공급자가 알려준 한도 재설정 시각. 추출 못 하면 null(지어내지 않는다 — §8.1). 화면 표시 전용.
-  resetAt: timestamp("reset_at"),
-});
-
 // ── 실행 구조 리뉴얼(2026-09-23 · 스펙 §4) — 공급자 정책 1행 + 잡별 정책 ─────────────────
-// note_run_policy(위)를 대체한다. 두 표로 가르는 이유: "어느 공급자·모델로 부르나 · 언제 조용히 하나 ·
+// 구 노트 러너 정책 표(F-2 한 행 — 0052에서 DROP)를 대체한다. 두 표로 가르는 이유: "어느 공급자·모델로 부르나 · 언제 조용히 하나 ·
 // 하루 몇 번까지"는 LLM 잡 전부가 공유하는 한 벌이고(J3 전역), "켜짐 · 시간당 상한 · 주기 · 덮어쓰기"는
 // 잡마다 다르다. 구 표는 잡별 예산을 컬럼으로 늘어놓아(limit·enrich·verify) 잡이 늘 때마다 컬럼이 늘었고,
 // 검증 3종이 예산 하나를 앞에서부터 소진하는 기아를 만들었다(스펙 §1 — 저자 검증 0/113).
@@ -1231,7 +1190,7 @@ export const entitySections = pgTable(
     // 뜻과 판정식을 컬럼 옆에 적는다(schema.ts paper_notes 블록 참고, 08-05 리뷰 Important 2 ②).
     passDVersion: text("pass_d_version"),
     // defaultNow()는 insert 전용 — upsert(create/update 경로)에서 손으로 new Date()를 채워야
-    // 실제로 갱신된다. 이 리포의 알려진 함정(ingest-note.ts:49, policy-store.ts:26·37 동형).
+    // 실제로 갱신된다. 이 리포의 알려진 함정(ingest-note.ts:49 동형).
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.entityKind, t.entityId, t.sectionKey] })],

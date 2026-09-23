@@ -12,7 +12,7 @@ import * as schema from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import {
-  papers, paperEvents, paperNotes, noteRunPolicy, jobRuns,
+  papers, paperEvents, paperNotes, jobRuns,
   META_SOURCES, JOB_RUN_STATUSES,
   NOTE_RUNNER_LOCK_KEY, NOTE_RUNNER_CHANNEL, NOTE_RUNNER_SAFETY_POLL_MS,
 } from "@/db/schema";
@@ -68,22 +68,6 @@ describe("여정 컬럼(0048)", () => {
     await db.update(paperEvents).set({ acknowledgedAt: closed }).where(eq(paperEvents.id, ev.id));
     const [read] = await db.select().from(paperEvents).where(eq(paperEvents.id, ev.id));
     expect(read.acknowledgedAt?.toISOString()).toBe(closed.toISOString());
-  });
-
-  it("note_run_policy — paused_reason·paused_at·reset_at(기본 전부 null = 일시정지 아님)", async () => {
-    const db = await createTestDb();
-    const [row] = await db.insert(noteRunPolicy).values({ id: "default" }).returning();
-    expect(row.pausedReason).toBeNull();
-    expect(row.pausedAt).toBeNull();
-    expect(row.resetAt).toBeNull();
-    // reset_at은 **알 때만** 채운다(§8.1 — 지어내지 않는다): 사유만 있고 reset이 null인 조합이 정상.
-    await db.update(noteRunPolicy)
-      .set({ pausedReason: "limit:claude", pausedAt: new Date("2026-09-19T12:00:00Z"), resetAt: null })
-      .where(eq(noteRunPolicy.id, "default"));
-    const [paused] = await db.select().from(noteRunPolicy).where(eq(noteRunPolicy.id, "default"));
-    expect(paused.pausedReason).toBe("limit:claude");
-    expect(paused.pausedAt).not.toBeNull();
-    expect(paused.resetAt).toBeNull();
   });
 
   it("job_runs — status 기본 'ok' · blocked·aborted 수용(ok boolean은 그대로 존치)", async () => {
