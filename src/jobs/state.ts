@@ -2,7 +2,7 @@
  * 스케줄러 입력 조립(실행 구조 리뉴얼 §3 · Task 7) — 판정(pickNextJob)은 순수라 DB·메모리를 모른다. 그 입력
  * SchedulerInput을 **한 자리에서** 긁어 오는 것이 이 모듈이다: 정책 두 표(llm_policy·job_policy) ·
  * job_runs 최근(마지막 실행·마지막 성공·백오프) · 잡별 hasWork · 메모리(시간당 링·일일 카운터·받은 신호·
- * 수동 요청·배치/주기 잡의 hasWork 캐시 — workCacheFresh).
+ * 수동 요청·비싼 셈 잡의 hasWork 캐시 — workCacheFresh).
  *
  * 왜 러너 파일이 아니라 여기인가: scripts/note-run.ts는 import하면 프로세스가 도는 파일이라 테스트가
  * 못 닿는다. 입력 조립이 틀리면 판정이 맞아도 데몬은 틀린 잡을 고른다 — PGlite로 못박는 자리에 둔다.
@@ -45,7 +45,8 @@ export type DaemonMemory = {
   signals: Signal[];
   /** `run:<id>`로 받은 수동 요청 — DB 표지(manual_requested_at)와 합집합. 소비는 consumeManual. */
   manual: Set<JobId>;
-  /** 배치·주기 잡의 마지막 hasWork 셈(값·센 시각) — 다시 셀 때까지 판정 입력으로 재사용한다(workCacheFresh). */
+  /** 비싼 셈(cheapBacklog=false — enrich·curate·수확) 잡의 마지막 hasWork(값·센 시각) — 다시 셀 때까지 판정 입력으로
+   *  재사용한다(workCacheFresh). */
   work: Map<JobId, WorkCount>;
 };
 
@@ -63,7 +64,10 @@ export function createDaemonMemory(): DaemonMemory {
  *   (b) 이번 조립에 신호가 있다(tick·run:·paper_ready·resume — 바깥 세계가 바뀌었다는 알림. resume은 단위 억제를
  *       비워 verify 셈이 바뀐다). 신호 0건 = 30초 안전망·한 판 안의 다음 걸음이라 캐시를 쓴다.
  *   (c) 센 지 JOB_TICK_MS가 지났다 — 신호를 놓친 변화(다른 프로세스의 DB 쓰기)의 상한.
- * 즉시 잡(note·suggest — 싼 SQL count이자 paper_ready의 수신자)은 캐시하지 않는다(호출부가 가른다).
+ * 캐시 대상은 **비싼 셈만**(재리뷰 N1·N2① — meta.cheapBacklog === false: enrich·curate·수확 6). cheapBacklog 잡
+ * (note·suggest·judge·verify.* — 싼 SQL count, 웹 표가 렌더마다 부르는 것과 같은 셈)은 상시 다시 센다: 캐시로 아낄
+ * 비용이 없고, 틀린 셈(억제·재개로 바뀐 verify 대상)을 안고 갈 이유만 생긴다. judge의 Ollama 프로브는 러너 안에
+ * 60초 기억이 이미 있다(OLLAMA_PROBE_TTL_MS). 호출부가 가른다.
  */
 function workCacheFresh(c: WorkCount | undefined, hasSignals: boolean, now: Date): c is WorkCount {
   return c != null && !hasSignals && now.getTime() - c.at.getTime() < JOB_TICK_MS;
@@ -194,7 +198,8 @@ export async function buildSchedulerInput(
     const base = { id, policy, meta, manual, rateRemaining, ...facts };
     let hasWork = 0;
     if (worthCounting(base, inWin, now)) {
-      const cached = meta.mode === "immediate" ? undefined : mem.work.get(id);
+      const cacheable = !meta.cheapBacklog; // 비싼 셈만 캐시(N1) — 싼 SQL count 잡은 상시
+      const cached = cacheable ? mem.work.get(id) : undefined;
       if (workCacheFresh(cached, signals.length > 0, now)) {
         hasWork = cached.value;
       } else {
@@ -203,7 +208,7 @@ export async function buildSchedulerInput(
             db, policy, llm, callLlm: NO_LLM, embed: NO_EMBED, log, shouldStop: () => false, manual, rateRemaining,
           });
           hasWork = Number.isFinite(n) && n > 0 ? n : 0;
-          if (meta.mode !== "immediate") mem.work.set(id, { value: hasWork, at: now });
+          if (cacheable) mem.work.set(id, { value: hasWork, at: now });
         } catch (e) {
           mem.work.delete(id); // 실패한 셈은 기억하지 않는다 — 다음 조립이 다시 센다
           log(`잡 ${meta.label} — 할 일 세기 실패(이번 판정은 0으로 본다): ${formatRunError(e)}`);

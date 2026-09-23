@@ -25,6 +25,8 @@ import { POST as postJobPolicy } from "@/app/api/jobs/[id]/policy/route";
 import { POST as postRun } from "@/app/api/jobs/[id]/run/route";
 import { POST as postResume } from "@/app/api/jobs/resume/route";
 import { resumeProviderBody } from "@/app/api/jobs/resume/logic";
+import { applyLlmPolicyBody } from "@/app/api/jobs/policy/logic";
+import { applyJobPolicyBody } from "@/app/api/jobs/[id]/policy/logic";
 
 const post = (url: string, body: unknown) =>
   new Request(url, {
@@ -77,6 +79,22 @@ describe("GET·POST /api/jobs/policy — 전역 정책", () => {
     expect((await res.json()).fallback).toBe(false);
     expect((await loadLlmPolicy(await dbPromise)).fallback).toBe(false);
   });
+
+  it("저장 성공 뒤 NOTIFY 'tick'(재리뷰 N2② — 비싼 셈 캐시를 곧바로 다시 세게) · 400이면 안 보낸다 · 신호 실패는 삼킨다", async () => {
+    const db = await createTestDb();
+    const notify = notifySpy();
+    expect((await applyLlmPolicyBody(db, { provider: "gpt" }, { notify })).ok).toBe(false);
+    expect(notify).not.toHaveBeenCalled();
+    expect((await applyLlmPolicyBody(db, { dailyCap: 50 }, { notify })).ok).toBe(true);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(parseSignal(notify.mock.calls[0][1])).toEqual({ kind: "tick" });
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const boom = vi.fn(async (_db: Db, _p: string) => { throw new Error("NOTIFY 실패"); });
+    const r = await applyLlmPolicyBody(db, { dailyCap: 60 }, { notify: boom });
+    expect(r).toMatchObject({ ok: true, policy: { dailyCap: 60 } }); // 저장은 끝났다
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
+  });
 });
 
 describe("POST /api/jobs/[id]/policy — 잡별 정책", () => {
@@ -106,6 +124,23 @@ describe("POST /api/jobs/[id]/policy — 잡별 정책", () => {
     const p = await loadJobPolicies(await dbPromise);
     expect(p.github.enabled).toBe(false);
     expect(p.enrich.perHour).toBe(3);
+  });
+
+  it("저장 성공 뒤 NOTIFY 'tick'(재리뷰 N2②) · 404·400이면 안 보낸다 · 신호 실패는 삼킨다", async () => {
+    const db = await createTestDb();
+    const notify = notifySpy();
+    expect((await applyJobPolicyBody(db, "evolution", { enabled: false }, { notify })).ok).toBe(false);
+    expect((await applyJobPolicyBody(db, "cwc", { perHour: 5 }, { notify })).ok).toBe(false);
+    expect(notify).not.toHaveBeenCalled();
+    expect((await applyJobPolicyBody(db, "enrich", { enabled: false }, { notify })).ok).toBe(true);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(parseSignal(notify.mock.calls[0][1])).toEqual({ kind: "tick" });
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const boom = vi.fn(async (_db: Db, _p: string) => { throw new Error("NOTIFY 실패"); });
+    const r = await applyJobPolicyBody(db, "enrich", { perHour: 2 }, { notify: boom });
+    expect(r).toMatchObject({ ok: true, policy: { jobId: "enrich", perHour: 2 } });
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
   });
 });
 

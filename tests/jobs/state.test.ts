@@ -212,41 +212,88 @@ describe("buildSchedulerInput", () => {
     expect(s.paused).toEqual({ claude: until, codex: null });
   });
 
-  it("hasWork 캐시(최종 리뷰 M2) — 신호 없는 두 번째 조립은 배치·주기 잡의 hasWork를 다시 부르지 않는다(즉시 잡은 상시)", async () => {
+  it("hasWork 캐시(최종 리뷰 M2 · 재리뷰 N1) — 신호 없는 두 번째 조립은 비싼 셈 잡(cheapBacklog=false)의 hasWork를 다시 부르지 않는다 · 싼 셈 잡은 상시", async () => {
     const db = await createTestDb();
     const mem = createDaemonMemory();
     const seen: JobId[] = [];
-    const reg = fakeRegistry({ note: 2, "verify.author": 4, github: 1 }, seen);
+    const reg = fakeRegistry({ note: 2, enrich: 3, "verify.author": 4, judge: 5, github: 1 }, seen);
     mem.signals.push({ kind: "tick" });
     await buildSchedulerInput(db, mem, { now: NOW, registry: reg }); // 신호가 있는 첫 조립 — 전부 센다
-    expect(seen).toEqual(expect.arrayContaining(["note", "verify.author", "github"]));
+    expect(seen).toEqual(expect.arrayContaining(["note", "enrich", "verify.author", "judge", "github"]));
     seen.length = 0;
     const s = await buildSchedulerInput(db, mem, { now: new Date(NOW.getTime() + 30_000), registry: reg }); // 안전망(신호 0)
-    expect(seen).toContain("note");               // 즉시 잡 — 싼 SQL count라 상시
-    expect(seen).not.toContain("verify.author");  // 배치 잡 — 캐시
-    expect(seen).not.toContain("github");         // 주기 잡 — 캐시
-    expect(byId(s.jobs, "verify.author").hasWork).toBe(4); // 캐시 값이 판정 입력에 실린다
+    // 싼 셈(cheapBacklog) — 즉시·배치 불문 상시 재계산(judge의 Ollama 프로브 기억은 러너 안에 있다).
+    for (const id of ["note", "verify.author", "judge"] as const) {
+      expect(JOB_META[id].cheapBacklog, id).toBe(true);
+      expect(seen, id).toContain(id);
+    }
+    // 비싼 셈 — 배치(enrich)·주기(github) 모두 캐시.
+    for (const id of ["enrich", "github"] as const) {
+      expect(JOB_META[id].cheapBacklog, id).toBe(false);
+      expect(seen, id).not.toContain(id);
+    }
+    expect(byId(s.jobs, "enrich").hasWork).toBe(3); // 캐시 값이 판정 입력에 실린다
     expect(byId(s.jobs, "github").hasWork).toBe(1);
   });
 
-  it("hasWork 캐시 — 단위 실행 뒤엔 그 잡만 다시 센다 · 신호가 오거나 JOB_TICK_MS가 지나면 전부 다시 센다", async () => {
+  it("hasWork 캐시 — 단위 실행 뒤엔 그 잡만 다시 센다 · TTL 직전은 캐시, JOB_TICK_MS 경과면 다시 센다(재리뷰 N7)", async () => {
     const db = await createTestDb();
     const mem = createDaemonMemory();
     const seen: JobId[] = [];
-    const reg = fakeRegistry({ "verify.author": 4, "verify.benchmark": 2 }, seen);
+    const reg = fakeRegistry({ enrich: 3, curate: 1 }, seen);
     await buildSchedulerInput(db, mem, { now: NOW, registry: reg });
-    noteStep(mem, "verify.author", { units: 1, calls: 1 }, NOW); // 한 단위가 돌았다
+    noteStep(mem, "enrich", { units: 1, calls: 1 }, NOW); // 한 단위가 돌았다
     seen.length = 0;
     await buildSchedulerInput(db, mem, { now: NOW, registry: reg });
-    expect(seen).toContain("verify.author");        // 돈 잡은 다시 센다
-    expect(seen).not.toContain("verify.benchmark"); // 안 돈 잡은 캐시
+    expect(seen).toContain("enrich");      // 돈 잡은 다시 센다
+    expect(seen).not.toContain("curate");  // 안 돈 잡은 캐시
     seen.length = 0;
-    mem.signals.push({ kind: "paper_ready", paperId: "00000000-0000-0000-0000-000000000001" });
-    await buildSchedulerInput(db, mem, { now: NOW, registry: reg });
-    expect(seen).toContain("verify.benchmark");     // 신호가 있으면 다시 센다
+    await buildSchedulerInput(db, mem, { now: new Date(NOW.getTime() + JOB_TICK_MS - 1), registry: reg });
+    expect(seen).not.toContain("curate");  // TTL 직전(1ms 전) — 캐시
     seen.length = 0;
     await buildSchedulerInput(db, mem, { now: new Date(NOW.getTime() + JOB_TICK_MS), registry: reg });
-    expect(seen).toContain("verify.benchmark");     // 틱 경과 — 신호를 놓친 변화의 상한
+    expect(seen).toContain("curate");      // 틱 경과 — 신호를 놓친 변화의 상한
+  });
+
+  it("hasWork 캐시 — 신호는 종류마다(run:·resume·paper_ready) 비싼 셈을 다시 센다(재리뷰 N7)", async () => {
+    const db = await createTestDb();
+    const mem = createDaemonMemory();
+    const seen: JobId[] = [];
+    const reg = fakeRegistry({ enrich: 3, curate: 1 }, seen);
+    await buildSchedulerInput(db, mem, { now: NOW, registry: reg }); // 캐시 채움
+    const signals = [
+      { kind: "run", jobId: "curate" },
+      { kind: "resume", provider: "claude" },
+      { kind: "paper_ready", paperId: "00000000-0000-0000-0000-000000000001" },
+    ] as const;
+    for (const sig of signals) {
+      seen.length = 0;
+      mem.signals.push(sig);
+      await buildSchedulerInput(db, mem, { now: NOW, registry: reg });
+      expect(seen, sig.kind).toEqual(expect.arrayContaining(["enrich", "curate"]));
+      seen.length = 0;
+      await buildSchedulerInput(db, mem, { now: NOW, registry: reg }); // 신호가 비워진 다음 조립은 다시 캐시
+      expect(seen, `${sig.kind} 뒤`).not.toContain("enrich");
+    }
+  });
+
+  it("hasWork 캐시 — 셈이 던지면 캐시하지 않는다(다음 조립이 다시 센다 · 그 사이 이전 값도 쓰지 않는다)(재리뷰 N7)", async () => {
+    const db = await createTestDb();
+    const mem = createDaemonMemory();
+    let calls = 0;
+    let fail = false;
+    const reg = fakeRegistry({});
+    reg.enrich = { hasWork: async () => { calls++; if (fail) throw new Error("boom"); return 4; } };
+    await buildSchedulerInput(db, mem, { now: NOW, registry: reg }); // 4를 캐시
+    mem.signals.push({ kind: "tick" });
+    fail = true;
+    const s1 = await buildSchedulerInput(db, mem, { now: NOW, registry: reg, log: () => {} }); // 신호 → 다시 셈 → 던짐
+    expect(byId(s1.jobs, "enrich").hasWork).toBe(0);
+    expect(calls).toBe(2);
+    fail = false;
+    const s2 = await buildSchedulerInput(db, mem, { now: NOW, registry: reg }); // 신호 0이지만 캐시가 없다 → 다시 센다
+    expect(calls).toBe(3);
+    expect(byId(s2.jobs, "enrich").hasWork).toBe(4);
   });
 
   it("only(--job) — 그 잡 하나만 싣는다", async () => {
