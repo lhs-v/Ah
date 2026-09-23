@@ -3,13 +3,13 @@
  * useRouter를 쓰므로 AppRouterContext 스텁(entity-sections-view-render와 같은 기법). fetch는 호출되지 않는다
  * (렌더만 — 클릭 없음).
  *   ① 상태 문구가 그대로 선다(state.text) ② idle(canRequest)·done → "프로필 갱신 요청", failed → "다시 요청",
- *   requested → "요청 취소"만, running → 버튼 없음 ③ 예산 0 경고 ④ 잠긴 절 안내는 lockedSectionCount>0일 때만.
+ *   requested → "요청 취소"만, running → 버튼 없음 ③ 공급자 정지 경고 ④ 잠긴 절 안내는 lockedSectionCount>0일 때만.
  */
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { AuthorRefreshButton } from "@/app/authors/author-refresh-button";
-import { AMBIGUOUS_BLOCKED_TEXT, BUDGET_ZERO_WARNING, type AuthorRefreshState } from "@/app/authors/author-refresh-state";
+import { AMBIGUOUS_BLOCKED_TEXT, PROVIDER_PAUSED_WARNING, type AuthorRefreshState } from "@/app/authors/author-refresh-state";
 
 const routerStub = {
   push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {},
@@ -43,12 +43,12 @@ describe("AuthorRefreshButton", () => {
     expect(html).toContain(AMBIGUOUS_BLOCKED_TEXT);
     expect(html).not.toContain("검증기가 정체성을 확인한 뒤");
   });
-  it("requested — '요청 취소'만 + 예산 0 경고", () => {
-    const html = render({ state: "requested", text: "갱신 요청됨 09-10 12:00 · 대기", requestedAt: at, warning: BUDGET_ZERO_WARNING });
+  it("requested — '요청 취소'만 + 공급자 정지 경고", () => {
+    const html = render({ state: "requested", text: "갱신 요청됨 09-10 12:00 · 대기", requestedAt: at, warning: PROVIDER_PAUSED_WARNING });
     expect(html).toContain("갱신 요청됨 09-10 12:00 · 대기");
     expect(html).toContain(">요청 취소<");
     expect(html).not.toContain("프로필 갱신 요청");
-    expect(html).toContain(BUDGET_ZERO_WARNING);
+    expect(html).toContain(PROVIDER_PAUSED_WARNING);
   });
   it("running — 버튼 없음", () => {
     const html = render({ state: "running", text: "실행 중" });
@@ -65,6 +65,7 @@ describe("AuthorRefreshButton", () => {
     const locked = render(state, 1);
     expect(locked).toContain("잠긴 절 1개는 갱신되지 않습니다");
     expect(locked).toContain(">프로필 갱신 요청<");
-    expect(locked).toContain("npm run notes:run -- --stage verify --verify-limit 1");
+    expect(locked).toContain("npm run notes:run -- --once --job verify.author"); // 러너가 꺼져 있을 때의 손잡이(Task 7 CLI)
+    expect(locked).not.toContain("--stage");
   });
 });

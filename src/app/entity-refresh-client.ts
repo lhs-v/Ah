@@ -5,8 +5,8 @@
 import type { RefreshKind } from "@/app/entity-refresh-state";
 
 export type EntityApiResult<T> = { ok: true; data: T } | { ok: false; error: string };
-/** 저자·기관 refresh 응답의 ok 형상 — warning은 정책 verifyLimitPerRun 0일 때만 온다(키 자체가 없다). */
-export type RunNowOk = { ok: true; policyVerifyLimit: number; warning?: string };
+/** 저자·기관 refresh·reverify 응답의 ok 형상 — warning은 그 검증 잡을 받을 공급자가 없을 때만(한도 정지 — 폴백까지) 온다(키 자체가 없다). */
+export type RunNowOk = { ok: true; warning?: string };
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 

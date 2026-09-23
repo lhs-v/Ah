@@ -8,8 +8,8 @@ import {
   type EntityRefreshState, type RefreshKind,
 } from "@/app/entity-refresh-state";
 
-// 프로필 갱신 블록(저자 §7·§9 ⑤ · 기관 §8) — F-2 플래그 관례: 웹은 DB 플래그와 runNowRequested만 세우고
-// CLI 러너(60분 틱)가 읽어 처리한다. "즉시"는 없다 — 문구가 정직하게 말한다. 상태 판정은 서버(page → 순수
+// 프로필 갱신 블록(저자 §7·§9 ⑤ · 기관 §8) — F-2 플래그 관례: 웹은 DB 플래그와 잡 수동 요청(verify.<kind>)만 세우고
+// 상주 러너가 다음 단위로 처리한다(웹은 LLM을 안 부른다) — 문구가 그 시점을 정직하게 말한다. 상태 판정은 서버(page → 순수
 // 상태기)가 하고 이 컴포넌트는 표시·버튼만. 성공 시 router.refresh()(section-editor.tsx 관례).
 // kind 매개변수화(기관 T6): 저자 래퍼는 AuthorRefreshButton으로 남고 렌더 출력은 **바이트 동일**이다
 // (tests/home/author-refresh-button-render.test.tsx 무변이 그 증명 — EntityLinkCards 승격과 같은 조건).
@@ -75,7 +75,7 @@ export function EntityRefreshButton(props: { kind: RefreshKind; entityId: string
         <span style={{ fontSize: 12, color: "var(--muted)" }}>잠긴 절 {lockedSectionCount}개는 갱신되지 않습니다(links·소속은 갱신)</span>
       )}
       <span style={{ fontSize: 11, color: "var(--muted)" }}>
-        {RUNNER_TIMING_NOTE}. 즉시 원하면 <code>npm run notes:run -- --stage verify --verify-limit 1</code>
+        {RUNNER_TIMING_NOTE}. 러너가 꺼져 있으면 <code>{`npm run notes:run -- --once --job verify.${kind}`}</code>
       </span>
       {msg && <span style={{ fontSize: 12, color: "var(--muted)" }}>{msg}</span>}
     </div>

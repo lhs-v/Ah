@@ -9,7 +9,7 @@
  * 정렬은 전부 결정론(nulls 명시). 색은 내 Area(myAreas.hue) — 새 색 발명 금지.
  */
 
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
   papers,
   paperTasks,
@@ -812,14 +812,16 @@ export async function authorDetail(db: Db, slug: string): Promise<AuthorDetail |
     if (meta) affiliationInstitutions[raw] = meta;
   }
 
-  // 상태기 running(§7): 요청 뒤에 뜬 미완 notes 러너. 요청 전에 뜬 러너는 다른 회차(consumeRunNow가 가드보다
-  // 앞이라 그 회차는 플래그를 못 본다 — 스펙 §7 지연 창)라 running으로 세지 않는다.
+  // 상태기 running(§7): 이 kind 검증 잡의 단위가 지금 도는 중 = 열린 verify.author 행(finished_at null). 데몬은
+  // 단위를 시작할 때 그 시간 버킷 행을 열고 끝날 때 닫는다(Task 7 recordUnitStart/recordUnitEnd — 판정 R38).
+  // 버킷은 시간당 1행이라 startedAt이 요청보다 앞설 수 있어 요청 시각과 비교하지 않는다. 구 이름 "notes" 행은
+  // 은퇴 뒤 생기지 않는다(실행 구조 리뉴얼 Task 10). 필드 이름 runnerActiveSinceRequest는 그대로(소비처 6곳).
   let runnerActiveSinceRequest = false;
   if (a.profileRefreshRequestedAt != null) {
     const running = await db
       .select({ id: jobRuns.id })
       .from(jobRuns)
-      .where(and(eq(jobRuns.job, "notes"), isNull(jobRuns.finishedAt), gt(jobRuns.startedAt, a.profileRefreshRequestedAt)))
+      .where(and(eq(jobRuns.job, "verify.author"), isNull(jobRuns.finishedAt)))
       .limit(1);
     runnerActiveSinceRequest = running.length > 0;
   }
@@ -1114,11 +1116,11 @@ export async function institutionDetail(db: Db, slug: string): Promise<Instituti
     await db.select().from(institutionAliases).where(eq(institutionAliases.institutionId, inst.id)).orderBy(asc(institutionAliases.raw)),
   );
 
-  // 상태기 running — 저자 §7과 같은 창(요청 전에 뜬 러너는 다른 회차라 세지 않는다).
+  // 상태기 running — 저자와 같은 술어(열린 verify.institution 행 = 단위 진행 중 — 판정 R38).
   let runnerActiveSinceRequest = false;
   if (inst.profileRefreshRequestedAt != null) {
     const running = await db.select({ id: jobRuns.id }).from(jobRuns)
-      .where(and(eq(jobRuns.job, "notes"), isNull(jobRuns.finishedAt), gt(jobRuns.startedAt, inst.profileRefreshRequestedAt)))
+      .where(and(eq(jobRuns.job, "verify.institution"), isNull(jobRuns.finishedAt)))
       .limit(1);
     runnerActiveSinceRequest = running.length > 0;
   }

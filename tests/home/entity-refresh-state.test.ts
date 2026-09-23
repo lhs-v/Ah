@@ -14,7 +14,7 @@ const at = new Date("2026-09-10T03:00:00Z");
 const fmt = (d: Date) => `T${d.getTime()}`;
 const base: EntityRefreshInput = {
   kind: "institution", checkedAt: at, profileRefreshRequestedAt: null, verifyAttempts: 0,
-  runnerActiveSinceRequest: false, latestReview: null, policyVerifyLimit: 5,
+  runnerActiveSinceRequest: false, latestReview: null, providerPaused: false,
 };
 
 describe("entityRefreshState — kind 축", () => {
@@ -32,13 +32,13 @@ describe("entityRefreshState — kind 축", () => {
     expect(via).toEqual({ state: "idle", text: AMBIGUOUS_BLOCKED_TEXT, canRequest: false });
     expect(authorRefreshState({
       identityCheckedAt: at, identityVerdict: "ambiguous", profileRefreshRequestedAt: null, verifyAttempts: 0,
-      runnerActiveSinceRequest: false, latestReview: null, policyVerifyLimit: 5,
+      runnerActiveSinceRequest: false, latestReview: null, providerPaused: false,
     }, fmt)).toEqual(via);
   });
   it("공통 5상태(failed > running > requested > done > idle)는 kind와 무관", () => {
     expect(entityRefreshState({ ...base, profileRefreshRequestedAt: at, verifyAttempts: 3, runnerActiveSinceRequest: true }, fmt).state).toBe("failed");
     expect(entityRefreshState({ ...base, profileRefreshRequestedAt: at, runnerActiveSinceRequest: true }, fmt).state).toBe("running");
-    expect(entityRefreshState({ ...base, profileRefreshRequestedAt: at, policyVerifyLimit: 0 }, fmt).state === "requested").toBe(true);
+    expect(entityRefreshState({ ...base, profileRefreshRequestedAt: at, providerPaused: true }, fmt).state === "requested").toBe(true);
     expect(entityRefreshState({ ...base, latestReview: { createdAt: at, action: "no_change", reason: "x" } }, fmt).state).toBe("done");
   });
   // 최초 프로필 3회 실패는 기다려도 안 풀린다(initial 버킷 술어가 attempts<3) — 상태기가 버튼을 연다.

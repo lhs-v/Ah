@@ -4,7 +4,7 @@ import { db } from "@/db/client";
 import { SECTION_KEYS } from "@/db/schema";
 import { authorDetail } from "@/classify/lens-queries";
 import { loadEntityHistory, latestLlmReview } from "@/classify/entity-history";
-import { loadOrInitPolicy } from "@/notes/policy-store";
+import { providerPausedFor } from "@/jobs/manual-request";
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
 import { EntitySectionsView } from "@/app/entity-sections-view";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
@@ -37,7 +37,7 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
   const backPath = ENTITY_PAGE_HREF.author(detail.slug);
   const historyView = await loadEntityHistory(db, "author", detail.authorId, detail.sections);
   const latestReview = await latestLlmReview(db, "author", detail.authorId);
-  const policy = await loadOrInitPolicy(db);
+  const providerPaused = (await providerPausedFor(db, "verify.author")) != null; // 받을 공급자 없음 — 데몬과 같은 판정(R22·R33)
   const refresh = authorRefreshState({
     identityCheckedAt: detail.identityCheckedAt,
     identityVerdict: detail.identityVerdict,
@@ -45,7 +45,7 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
     verifyAttempts: detail.verifyAttempts,
     runnerActiveSinceRequest: detail.runnerActiveSinceRequest,
     latestReview,
-    policyVerifyLimit: policy.verifyLimitPerRun,
+    providerPaused,
   }, fmtAbs);
   // "마지막 프로필 갱신 이후" 한 줄 — refresh 프롬프트와 같은 base(profile_snapshot_at_refresh — §8.4 소비 2곳).
   const diffLine = detail.profileSnapshot ? formatSnapshotDiff(diffAuthorSnapshots(detail.profileSnapshotAtRefresh, detail.profileSnapshot)) : "";

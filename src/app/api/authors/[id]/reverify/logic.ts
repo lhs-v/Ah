@@ -7,31 +7,30 @@
  * 트랜잭션: identity_checked_at = null(최초 버킷 §4.2 ③ 재진입) · verify_attempts = 0(기아 해제) ·
  * profile_refresh_requested_at = null(재검증이 대기 중인 갱신 요청을 **대체**한다 — 정체성부터 다시 정하고,
  * 갱신이 필요한지는 최초 회차의 판정이 정한다. 안 내리면 ambiguous 판정 뒤에도 플래그가 살아남아 갱신
- * 버킷으로 새던 자리 — §5.1 usage 전용) +
- * updatePolicy({ runNowRequested: true })(refresh와 같은 예외 — true로만). profile_snapshot이 null이면
- * (correct 되돌리기 직후) 최초 버킷 술어가 스냅샷을 요구하므로 다음 주간 수확 뒤 선정된다 — 여기서
- * 검사하지 않는다(페이지 문구 "재수확 대기").
+ * 버킷으로 새던 자리 — §5.1 usage 전용) + requestJobRun(tx, "verify.author")(refresh와 같은 잡 수동 요청 —
+ * 실행 구조 리뉴얼 Task 10). profile_snapshot이 null이면(correct 되돌리기 직후) 최초 버킷 술어가 스냅샷을 요구하므로
+ * 다음 저자 수확 회차 뒤 선정된다 — 여기서 검사하지 않는다(페이지 문구 "재수확 대기").
  */
 import { eq } from "drizzle-orm";
 import { authors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
-import { updatePolicy } from "@/notes/policy-store";
+import { requestJobRun } from "@/jobs/manual-request";
 import { isUuid, runNowResponse, type RunNowResponse } from "../author-identity";
 
 export type ReverifyResult = RunNowResponse | { ok: false; status: 400 | 404; error: string };
 
 export async function requestReverify(db: Db, authorId: string): Promise<ReverifyResult> {
   if (!isUuid(authorId)) return { ok: false, status: 400, error: "id는 uuid 형식이어야 합니다" };
-  const policy = await db.transaction(async (tx) => {
+  const queued = await db.transaction(async (tx) => {
     const updated = await tx
       .update(authors)
       .set({ identityCheckedAt: null, verifyAttempts: 0, profileRefreshRequestedAt: null })
       .where(eq(authors.id, authorId))
       .returning({ id: authors.id });
     if (updated.length === 0) return null;
-    return updatePolicy(tx, { runNowRequested: true });
+    return requestJobRun(tx, "verify.author");
   });
-  if (policy == null) return { ok: false, status: 404, error: ENTITY_NOT_FOUND.author };
-  return runNowResponse(policy);
+  if (queued == null) return { ok: false, status: 404, error: ENTITY_NOT_FOUND.author };
+  return runNowResponse(queued);
 }

@@ -5,14 +5,14 @@
  */
 import { describe, it, expect } from "vitest";
 import {
-  AMBIGUOUS_BLOCKED_TEXT, authorRefreshState, BUDGET_ZERO_WARNING, type AuthorRefreshInput,
+  AMBIGUOUS_BLOCKED_TEXT, authorRefreshState, PROVIDER_PAUSED_WARNING, type AuthorRefreshInput,
 } from "@/app/authors/author-refresh-state";
 
 const at = new Date("2026-09-10T03:00:00Z");
 const fmt = (d: Date) => `T${d.getTime()}`;
 const base: AuthorRefreshInput = {
   identityCheckedAt: at, identityVerdict: "confirmed", profileRefreshRequestedAt: null, verifyAttempts: 0,
-  runnerActiveSinceRequest: false, latestReview: null, policyVerifyLimit: 5,
+  runnerActiveSinceRequest: false, latestReview: null, providerPaused: false,
 };
 
 describe("authorRefreshState", () => {
@@ -32,13 +32,13 @@ describe("authorRefreshState", () => {
     expect(withReview).toEqual({ state: "idle", text: AMBIGUOUS_BLOCKED_TEXT, canRequest: false });
   });
 
-  it("requested — '갱신 요청됨 <시각> · 대기' + 예산 0이면 경고", () => {
+  it("requested — '갱신 요청됨 <시각> · 대기' + 공급자 정지면 경고", () => {
     const s = authorRefreshState({ ...base, profileRefreshRequestedAt: at }, fmt);
     expect(s.state).toBe("requested");
     expect(s.text).toBe(`갱신 요청됨 ${fmt(at)} · 대기`);
     expect(s.state === "requested" && s.warning).toBeNull();
-    const zero = authorRefreshState({ ...base, profileRefreshRequestedAt: at, policyVerifyLimit: 0 }, fmt);
-    expect(zero.state === "requested" && zero.warning).toBe(BUDGET_ZERO_WARNING);
+    const zero = authorRefreshState({ ...base, profileRefreshRequestedAt: at, providerPaused: true }, fmt);
+    expect(zero.state === "requested" && zero.warning).toBe(PROVIDER_PAUSED_WARNING);
   });
 
   it("running — 요청 뒤 기동한 미완 notes 러너가 있으면 '실행 중'(requested보다 우선)", () => {

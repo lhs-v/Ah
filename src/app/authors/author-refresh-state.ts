@@ -4,7 +4,7 @@
 import type { IdentityVerdict } from "@/app/authors/author-labels";
 import { entityRefreshState, type EntityRefreshInput, type EntityRefreshState } from "@/app/entity-refresh-state";
 
-export { AMBIGUOUS_BLOCKED_TEXT, BUDGET_ZERO_WARNING, RUNNER_TIMING_NOTE } from "@/app/entity-refresh-state";
+export { AMBIGUOUS_BLOCKED_TEXT, PROVIDER_PAUSED_WARNING, RUNNER_TIMING_NOTE } from "@/app/entity-refresh-state";
 
 export type AuthorRefreshState = EntityRefreshState;
 export type AuthorRefreshInput =
@@ -16,6 +16,6 @@ export function authorRefreshState(i: AuthorRefreshInput, fmt: (d: Date) => stri
     kind: "author", checkedAt: i.identityCheckedAt, identityVerdict: i.identityVerdict,
     profileRefreshRequestedAt: i.profileRefreshRequestedAt, verifyAttempts: i.verifyAttempts,
     runnerActiveSinceRequest: i.runnerActiveSinceRequest, latestReview: i.latestReview,
-    policyVerifyLimit: i.policyVerifyLimit,
+    providerPaused: i.providerPaused,
   }, fmt);
 }

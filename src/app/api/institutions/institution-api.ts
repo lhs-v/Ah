@@ -17,7 +17,7 @@ import { institutionAliases, institutions } from "@/db/schema";
 import type { Db } from "@/db/client";
 
 export {
-  isUuid, runNowResponse, VERIFY_BUDGET_ZERO_WARNING, type RunNowResponse,
+  isUuid, runNowResponse, PROVIDER_PAUSED_WARNING, type RunNowResponse,
 } from "@/app/api/authors/[id]/author-identity";
 
 /** 네 API가 검증에 쓰는 컬럼만(K 소유 마커 층). 스냅샷·links(C·V 소유)는 읽지 않는다. */

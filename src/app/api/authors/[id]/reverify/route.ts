@@ -1,6 +1,6 @@
 /**
  * POST /api/authors/[id]/reverify — 정체성 재검증 요청(저자 스펙 §5.3). 얇은 어댑터 — ./logic.ts.
- * 본문 없음(멱등 — 두 번 눌러도 마커는 null·runNow는 true).
+ * 본문 없음(멱등 — 두 번 눌러도 마커는 null·수동 요청 표지는 선 채).
  */
 import { NextResponse } from "next/server";
 import { db } from "@/db/client";

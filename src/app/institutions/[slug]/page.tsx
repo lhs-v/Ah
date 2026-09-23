@@ -5,7 +5,7 @@ import { db } from "@/db/client";
 import { SECTION_KEYS, institutions } from "@/db/schema";
 import { institutionDetail } from "@/classify/lens-queries";
 import { latestLlmReview, loadEntityHistory } from "@/classify/entity-history";
-import { loadOrInitPolicy } from "@/notes/policy-store";
+import { providerPausedFor } from "@/jobs/manual-request";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
 import { EntitySectionsView } from "@/app/entity-sections-view";
 import { EntityRefreshButton } from "@/app/entity-refresh-button";
@@ -36,7 +36,7 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
   const backPath = ENTITY_PAGE_HREF.institution(detail.slug);
   const historyView = await loadEntityHistory(db, "institution", detail.institutionId, detail.sections);
   const latestReview = await latestLlmReview(db, "institution", detail.institutionId);
-  const policy = await loadOrInitPolicy(db);
+  const providerPaused = (await providerPausedFor(db, "verify.institution")) != null; // 받을 공급자 없음 — 데몬과 같은 판정(R22·R33)
   const refresh = entityRefreshState({
     kind: "institution",
     checkedAt: detail.profileCheckedAt,
@@ -45,7 +45,7 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
     verifyAttempts: detail.verifyAttempts,
     runnerActiveSinceRequest: detail.runnerActiveSinceRequest,
     latestReview,
-    policyVerifyLimit: policy.verifyLimitPerRun,
+    providerPaused,
   }, fmtAbs);
 
   // "마지막 갱신 이후 달라진 것"은 **라이브 계산**이다(D19): 저장된 profile_snapshot은 apply 시점의 감사값이라

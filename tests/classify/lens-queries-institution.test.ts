@@ -152,13 +152,19 @@ describe("institutionDetail — 상세 9블록 재료", () => {
     expect(d.areaMeta.llm).toEqual({ name: "LLM", hue: "#7aa2f7", position: 1 });
   });
 
-  it("runnerActiveSinceRequest — 요청 뒤 뜬 미완 notes 러너만 센다(저자 §7과 같은 창)", async () => {
+  it("runnerActiveSinceRequest — 열린 verify.institution 행만 센다(단위 진행 중 — 판정 R38)", async () => {
     const db = await createTestDb();
     const s = await seedInstitutions(db);
     await db.update(institutions).set({ profileRefreshRequestedAt: new Date("2026-09-17T01:00:00Z") }).where(eq(institutions.id, s.gdm.id));
-    await db.insert(jobRuns).values({ job: "notes", startedAt: new Date("2026-09-17T00:00:00Z") }); // 요청 전 기동 — 다른 회차
+    // 닫힌 행 · 구 이름 notes 미완 행 · 다른 kind(verify.author) 미완 행은 진행 중이 아니다
+    await db.insert(jobRuns).values([
+      { job: "verify.institution", startedAt: new Date("2026-09-17T00:00:00Z"), finishedAt: new Date("2026-09-17T00:02:00Z") },
+      { job: "notes", startedAt: new Date("2026-09-17T02:00:00Z") },
+      { job: "verify.author", startedAt: new Date("2026-09-17T02:00:00Z") },
+    ]);
     expect((await institutionDetail(db, "google-deepmind"))!.runnerActiveSinceRequest).toBe(false);
-    await db.insert(jobRuns).values({ job: "notes", startedAt: new Date("2026-09-17T02:00:00Z") });
+    // 열린 버킷 행 — 시작이 요청 전이어도(같은 시간 버킷의 앞선 단위) 지금 단위가 돌고 있다
+    await db.insert(jobRuns).values({ job: "verify.institution", startedAt: new Date("2026-09-17T00:30:00Z") });
     expect((await institutionDetail(db, "google-deepmind"))!.runnerActiveSinceRequest).toBe(true);
   });
 });

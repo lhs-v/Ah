@@ -1,8 +1,8 @@
 // 프로필 갱신 상태기(저자 스펙 §7 · 기관 스펙 §8) — DB·react 미의존 순수 판정, **kind 매개변수화**.
 // 우선순위: 차단(kind별) > failed > running > requested > done > idle. 재료는 각 kind의 detail 쿼리가 읽어 내려준다:
-//   running = job_runs "notes" finishedAt null ∧ startedAt > profile_refresh_requested_at
+//   running = job_runs "verify.<kind>" 열린 행(finishedAt null = 단위 진행 중 — 판정 R38; 버킷 행이라 요청 시각과 비교하지 않는다)
 //   done    = latestLlmReview(kind) — no_change 포함 최신 1행
-// "즉시 실행"은 없다 — 웹은 플래그만 세우고(F-2 관례) 다음 러너 회차가 처리한다(RUNNER_TIMING_NOTE).
+// 웹은 플래그 + 잡 수동 요청(verify.<kind>)만 세우고 상주 러너가 다음 단위로 처리한다(RUNNER_TIMING_NOTE — F-2 관례: 웹은 LLM을 안 부른다).
 // 차단은 **모든 상태보다 앞선다**: 저자는 정체성 ambiguous(의심스러운 정체성으로 definition·links를 쓰게 된다),
 // 기관은 흡수됨(merged_into — 갱신해야 할 정본은 흡수처다). 두 갈래 다 API 409와 한 쌍이고, 탈출구를 문구가 말한다.
 // kind가 늘면 Record<RefreshKind, …> 표가 tsc에서 깨진다(entity-kind-ui.ts 전수성 규율 동형).
@@ -23,7 +23,8 @@ export type EntityRefreshInput = {
   verifyAttempts: number;
   runnerActiveSinceRequest: boolean;
   latestReview: { createdAt: Date; action: string; reason: string | null } | null;
-  policyVerifyLimit: number;
+  /** 이 kind 검증 잡(verify.<kind>)을 받을 공급자가 없는가(한도 정지 — 폴백까지) — 수동 요청을 못 돌게 하는 유일한 사정. 페이지가 Task 8 providerPausedFor(db, "verify.<kind>") != null로 채운다(데몬과 같은 routeProvider — R22·R33). */
+  providerPaused: boolean;
 };
 
 export type EntityRefreshState =
@@ -33,10 +34,11 @@ export type EntityRefreshState =
   | { state: "failed"; text: string }
   | { state: "done"; text: string; reason: string | null; canRequest: true };
 
-/** API warning과 같은 문구(저자 requestProfileRefresh · 기관 T5 requestInstitutionRefresh — 두 곳이 같은 말을 한다). */
-export const BUDGET_ZERO_WARNING = "검증 예산 0 — /status에서 올려야 실행됩니다";
-/** 스펙 §7 지연·소실 창의 정직한 표기 — consumeRunNow가 가드보다 앞이라 실행 중 요청은 다음 창으로 밀린다. */
-export const RUNNER_TIMING_NOTE = "다음 러너 회차(최대 60분 · 러너 실행 중이면 다음 시간 창)에 처리됩니다";
+/** 요청은 섰지만 그 잡을 받을 공급자가 없다(주 공급자 한도 정지 — 폴백까지) — 재개 시각(자동)이나 [재개](수동) 뒤에
+ *  돈다. API warning의 정본(author-identity.ts가 재수출 — 버튼 옆 문구와 요청 직후 문구가 같은 말을 한다). */
+export const PROVIDER_PAUSED_WARNING = "LLM 공급자 한도로 정지 중 — 재개되면 실행됩니다(/status/jobs)";
+/** 수동 요청은 켜짐·창·시간당 상한을 무시하고 1단위로 돈다(pickNextJob) — 기다림은 진행 중인 1단위와 러너 부재뿐이다. */
+export const RUNNER_TIMING_NOTE = "러너가 지금 하던 1건을 마치는 대로 처리합니다(러너가 꺼져 있으면 다음 기동 때)";
 /** 저자 차단 문구 — API 409(refresh/logic.ts AMBIGUOUS_BLOCKED_ERROR)와 같은 탈출구를 가리킨다. */
 export const AMBIGUOUS_BLOCKED_TEXT = "정체성 미확정 — 갱신 불가(S2 id 지정 또는 재검증 먼저)";
 /** 기관 차단 문구 — 흡수된 기관의 정본은 흡수처다(기관 스펙 §6 409 MERGED_BLOCKED_ERROR와 한 쌍). */
@@ -63,7 +65,7 @@ export function entityRefreshState(i: EntityRefreshInput, fmt: (d: Date) => stri
   if (requested != null) {
     return {
       state: "requested", text: `갱신 요청됨 ${fmt(requested)} · 대기`, requestedAt: requested,
-      warning: i.policyVerifyLimit <= 0 ? BUDGET_ZERO_WARNING : null,
+      warning: i.providerPaused ? PROVIDER_PAUSED_WARNING : null,
     };
   }
   if (i.latestReview != null) {

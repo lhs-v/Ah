@@ -1,7 +1,7 @@
 /**
- * POST /api/authors/[id]/refresh 본체(저자 스펙 §7 — F-2 플래그 관례): 버튼은 **플래그 + runNowRequested**
- * 다. 웹은 LLM·S2·HTTP 실측을 하지 않는다(§7 — 러너 callProvider(공급자 모듈 경유) 동기·note-run 동시 실행 가드·s2Gate
- * 싱글턴) — 실제 갱신은 다음 러너 틱의 저자 검증기 refresh 버킷(select 버킷 1)이 한다.
+ * POST /api/authors/[id]/refresh 본체(저자 스펙 §7 — F-2 플래그 관례): 버튼은 **플래그 + 잡 수동 요청**이다.
+ * 웹은 LLM·S2·HTTP 실측을 하지 않는다(§7 — 러너의 공급자 호출(src/jobs/llm-call.ts createLlmCaller) 동기·데몬 advisory lock·s2Gate
+ * 싱글턴) — 실제 갱신은 상주 러너가 verify.author 잡 1단위로 저자 검증기 refresh 버킷(select 버킷 1)에서 한다.
  *
  * 검증 순서: uuid(400) → 존재(404) → identity_checked_at NOT NULL(409 "최초 검증 대기" — refresh 가드
  * UPDATE 술어가 `identity_checked_at IS NOT NULL`이라 세워 봐야 러너가 못 집는다) → identity_verdict ≠
@@ -9,13 +9,14 @@
  * 정체성으로 쓰면 안 된다. 탈출구는 갱신이 아니라 setS2·재검증이다. 화면 상태기도 같은 술어로 버튼을
  * 닫는다 — author-refresh-state.ts AMBIGUOUS_BLOCKED_TEXT). 트랜잭션:
  * profile_refresh_requested_at = now · verify_attempts = 0(3회 실패 뒤 버튼이 리셋 — §4.7) ·
- * updatePolicy({ runNowRequested: true })(정책 API "true로만" 규칙 그대로 — O 소유 표 명시 예외).
+ * requestJobRun(tx, "verify.author")(job_policy.manual_requested_at + NOTIFY `run:verify.author` — 실행 구조
+ * 리뉴얼 Task 10. 구 "지금 실행" 플래그는 러너 전체를 깨웠고 검증 예산 0이면 헛걸음이었다 — 이제는 이 잡 하나를 겨눈다).
  */
 import { eq } from "drizzle-orm";
 import { authors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
-import { updatePolicy } from "@/notes/policy-store";
+import { requestJobRun } from "@/jobs/manual-request";
 import { isUuid, loadAuthorIdentity, runNowResponse, type RunNowResponse } from "../author-identity";
 
 export type RefreshResult =
@@ -38,23 +39,23 @@ export async function requestProfileRefresh(db: Db, authorId: string): Promise<R
   if (row.identityVerdict === "ambiguous") {
     return { ok: false, status: 409, error: AMBIGUOUS_BLOCKED_ERROR };
   }
-  // 플래그와 runNow가 한 트랜잭션: 플래그만 남으면 다음 정규 창까지 기다리고, runNow만 남으면 러너가
+  // 플래그와 수동 요청이 한 트랜잭션: 플래그만 남으면 다음 정기 단위까지 기다리고, 요청만 남으면 검증기가
   // 깨어나도 대상 0건 게이트에 걸린다(§7 러너 문단) — 둘 다 "죽어 보이는 버튼"이다.
-  const policy = await db.transaction(async (tx) => {
+  const queued = await db.transaction(async (tx) => {
     await tx
       .update(authors)
       .set({ profileRefreshRequestedAt: new Date(), verifyAttempts: 0 })
       .where(eq(authors.id, authorId));
-    return updatePolicy(tx, { runNowRequested: true });
+    return requestJobRun(tx, "verify.author");
   });
-  return runNowResponse(policy);
+  return runNowResponse(queued);
 }
 
 export type CancelRefreshResult = { ok: true } | { ok: false; status: 400 | 404; error: string };
 
 /**
- * 페이지 상태기 requested 단계의 "요청 취소"(§7) — 플래그만 내린다. runNowRequested는 **건드리지
- * 않는다**(웹은 false를 못 세운다 — 정책 API 규칙; 러너가 깨어나 대상 0건이면 그냥 끝난다).
+ * 페이지 상태기 requested 단계의 "요청 취소"(§7) — 플래그만 내린다. 수동 요청 표지는 **건드리지
+ * 않는다**(지우는 것은 1단위를 돈 데몬의 몫 — 깨어나 대상 0건이면 그냥 끝난다).
  */
 export async function cancelProfileRefresh(db: Db, authorId: string): Promise<CancelRefreshResult> {
   if (!isUuid(authorId)) return { ok: false, status: 400, error: "id는 uuid 형식이어야 합니다" };
