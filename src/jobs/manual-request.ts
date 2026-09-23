@@ -8,6 +8,10 @@
  * 존중**한다(Task 3). 그래서 정지면 막지 않고 경고만 싣는다: 표지는 서 있고, 공급자가 풀리는 첫 판정에 돈다.
  * 신호 문자열은 Task 3 formatSignal 한 벌로 만든다(R42 — 데몬 parseSignal과 어긋나면 조용히 무시된다).
  * 트랜잭션 핸들(tx)을 넘겨도 된다 — NOTIFY는 커밋 때 나간다(Task 10 저자/기관 경로). 웹은 LLM을 부르지 않는다(§7.8).
+ * ⚠ 한계(tx로 부를 때): 아래 NOTIFY 실패 삼키기는 **tx 밖에서만** 표지를 지킨다. tx 안에서 pg_notify가 실패하면
+ * Postgres가 그 트랜잭션을 aborted로 만들어, 이어지는 providerPausedFor 질의가 던지고 커밋이 롤백된다 — 표지도
+ * 호출자의 플래그(저자 profile_refresh_requested_at 등)도 함께 사라지고 호출자는 500을 받는다. 반쯤 선 요청이
+ * 남지 않으니 정합은 깨지지 않지만 "신호가 실패해도 표지는 남는다"는 약속은 tx 경로에선 성립하지 않는다.
  */
 import type { Db } from "@/db/client";
 import type { LlmProvider } from "@/db/schema";
@@ -46,6 +50,7 @@ export async function requestJobRun(
     await (deps.notify ?? notifyNoteRunner)(db, formatSignal({ kind: "run", jobId }));
   } catch (e) {
     // 삼키는 근거: 표지는 이미 DB에 남았고 데몬은 30초 안전망에서 그것도 읽는다(구 run_now와 같은 규율).
+    // 단 tx로 불렸으면 여기서 삼켜도 그 tx는 이미 aborted다 — 머리 도크의 "한계" 참조.
     console.error(`[jobs] run:${jobId} NOTIFY 실패(표지는 남는다)`, e);
   }
   const paused = await providerPausedFor(db, jobId, now);

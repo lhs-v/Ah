@@ -75,7 +75,7 @@ export function EntityRefreshButton(props: { kind: RefreshKind; entityId: string
         <span style={{ fontSize: 12, color: "var(--muted)" }}>잠긴 절 {lockedSectionCount}개는 갱신되지 않습니다(links·소속은 갱신)</span>
       )}
       <span style={{ fontSize: 11, color: "var(--muted)" }}>
-        {RUNNER_TIMING_NOTE}. 러너가 꺼져 있으면 <code>{`npm run notes:run -- --once --job verify.${kind}`}</code>
+        {RUNNER_TIMING_NOTE}. 직접 돌리려면 <code>{`npm run notes:run -- --once --job verify.${kind}`}</code>
       </span>
       {msg && <span style={{ fontSize: 12, color: "var(--muted)" }}>{msg}</span>}
     </div>

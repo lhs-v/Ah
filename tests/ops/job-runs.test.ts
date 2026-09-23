@@ -8,7 +8,7 @@ import { jobRuns } from "@/db/schema";
 import { desc, eq } from "drizzle-orm";
 
 /**
- * 마지막 성공 이후의 연속 실패(수정 라운드 1 M1) — curateDue의 백오프 입력. 순수라 표로 못박는다.
+ * 마지막 성공 이후의 연속 실패(수정 라운드 1 M1) — 잡 백오프(src/jobs/backoff.ts)의 입력. 순수라 표로 못박는다.
  * 입력은 startedAt 내림차순(runFailureStreak의 쿼리가 그렇게 준다).
  */
 describe("failureStreakOf", () => {

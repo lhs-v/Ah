@@ -111,7 +111,7 @@ describe("createFailureCooldown", () => {
 });
 
 /**
- * T9 리뷰 R2 — 억제 목록을 백로그 판정(countBacklog)에 넘기기 위한 창. 이게 없으면 억제 중인
+ * T9 리뷰 R2 — 억제 목록을 백로그 판정(지금은 잡 hasWork의 countPaperQueue excludeIds)에 넘기기 위한 창. 이게 없으면 억제 중인
  * 논문이 백로그 수에 계속 잡혀, 데몬이 30초마다 비싼 선별(full_text 전량)을 되살린다.
  */
 describe("createFailureCooldown.activeIds", () => {

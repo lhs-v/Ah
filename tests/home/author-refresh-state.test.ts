@@ -41,7 +41,7 @@ describe("authorRefreshState", () => {
     expect(zero.state === "requested" && zero.warning).toBe(PROVIDER_PAUSED_WARNING);
   });
 
-  it("running — 요청 뒤 기동한 미완 notes 러너가 있으면 '실행 중'(requested보다 우선)", () => {
+  it("running — 열린 verify.author 행(단위 진행 중)이 있으면 '실행 중'(requested보다 우선)", () => {
     const s = authorRefreshState({ ...base, profileRefreshRequestedAt: at, runnerActiveSinceRequest: true }, fmt);
     expect(s).toEqual({ state: "running", text: "실행 중" });
   });

@@ -2,8 +2,7 @@
  * 논문 큐 SQL판(countPaperQueue·nextPaperTarget) — 잡 러너(runners/note.ts)의 hasWork·runOne 재료.
  * 계약은 셋이다: ① 선별(selectNoteTargets·selectSuggestTargets)과 **같은 답**(pinned 우선·최신순·한글 본문
  * 해시 동일성) ② suggest 큐는 note 대기 논문을 뺀다(note 잡이 이어 붙인다) ③ 큐 술어는 파일 머리 마커
- * 블록 안에 산다(옛 선별을 심볼 단위로 지울 때 새 러너 재료가 같이 잘려 나가지 않게). countBacklog 리팩터
- * (술어 상수 공유)의 동작 불변도 여기서 한 줄로 핀한다.
+ * 블록 안에 산다(옛 선별을 심볼 단위로 지울 때 새 러너 재료가 같이 잘려 나가지 않게).
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -11,7 +10,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { papers, paperNotes } from "@/db/schema";
 import {
-  selectNoteTargets, selectSuggestTargets, countBacklog, countPaperQueue, nextPaperTarget,
+  selectNoteTargets, selectSuggestTargets, countPaperQueue, nextPaperTarget,
 } from "@/notes/select-targets";
 import { sourceHashOf } from "@/notes/ingest-note";
 import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION } from "@/notes/prompts";
@@ -76,8 +75,6 @@ describe("suggest 큐", () => {
     expect(await countPaperQueue(db, "suggest")).toBe(1);
     expect(await nextPaperTarget(db, "suggest")).toEqual({ id: onlySuggest.id, title: "onlySuggest" });
     expect(await countPaperQueue(db, "note")).toBe(1); // both는 note 큐
-    // 구 합계 술어(countBacklog) 무변 — 두 상수를 공유하도록 리팩터했다(done은 어느 큐에도 없다)
-    expect(await countBacklog(db)).toBe(2);
     expect(done.id).toBeDefined();
   });
 });

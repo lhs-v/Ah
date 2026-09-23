@@ -36,8 +36,8 @@ export type NoteTarget = { id: string; title: string };
  * `failed`는 **제외 조건에 넣지 않는다**: 비필수 스텝(reception 등)이 영구 실패한 논문이 노트를
  * 영원히 못 받는 굶주림이 생긴다. 기다리는 것은 "아직 돌 예정인 일"(pending·running)뿐이다.
  *
- * ⚠ candidates()와 countBacklog()가 **같은 이 상수를 쓴다** — 술어가 갈리면 데몬이 "할 일이 있다"고
- * 보고도 선별이 0편을 돌려주는 헛걸음이 30초마다 돈다(countBacklog 도크의 동일성 규율과 같은 줄).
+ * ⚠ candidates()와 큐 단위 판(countPaperQueue·nextPaperTarget)이 **같은 이 상수를 쓴다** — 술어가 갈리면
+ * 잡이 "할 일이 있다"고 보고도 선별이 0편을 돌려주는 헛걸음이 판정마다 돈다.
  */
 const noPendingIngestJob = sql`not exists (
   select 1 from ${ingestJobs} j
@@ -46,8 +46,9 @@ const noPendingIngestJob = sql`not exists (
 
 /**
  * note 대상 술어의 SQL판 — selectNoteTargets의 JS 필터(노트 없음 ∨ A 버전 불일치 ∨ 원문 해시 불일치)와
- * **한 글자도 어긋나면 안 된다**(countBacklog 도크의 해시 순서 경고 그대로: convert_to → sha256 → hex → left 32).
- * countBacklog와 큐 단위 판(countPaperQueue·nextPaperTarget)이 이 상수 하나를 쓴다.
+ * **한 글자도 어긋나면 안 된다**. 특히 해시: `sourceHashOf`는 utf8 문자열의 sha256 hex를 **32자로 자른다** —
+ * SQL도 같은 순서(convert_to → sha256 → hex → left 32)여야 한다(어긋나면 전량이 영구 재생성 대상이 된다 —
+ * tests/notes/select-targets.test.ts의 한글 본문 핀). 큐 단위 판(countPaperQueue·nextPaperTarget)이 이 상수 하나를 쓴다.
  */
 const notePendingSql: SQL = or(
   isNull(paperNotes.paperId),
@@ -78,7 +79,7 @@ const QUEUE_SQL: Record<PaperQueue, SQL> = {
   suggest: and(isNotNull(paperNotes.paperId), suggestStaleSql, not(notePendingSql))!,
 };
 
-/** 두 큐 공통의 바깥 술어 — candidates()·countBacklog와 같은 조건(+ 호출부 억제 창). */
+/** 두 큐 공통의 바깥 술어 — candidates()와 같은 조건(+ 빈 본문 제외 · 호출부 억제 창). */
 function paperQueueWhere(queue: PaperQueue, excludeIds: readonly string[]): SQL {
   return and(
     eq(papers.status, "ready"),
@@ -167,39 +168,4 @@ export async function selectNoteTargets(db: Db, limit: number): Promise<NoteTarg
 export async function selectSuggestTargets(db: Db, limit: number): Promise<NoteTarget[]> {
   const rows = await candidates(db);
   return rank(rows.filter((r) => r.noteId != null && r.suggestVersion !== SUGGEST_PROMPT_VERSION), limit);
-}
-
-/**
- * 백로그 **수만** 세는 판정(T9 리뷰 R1 ② · 데몬 §7.4). 위 두 선별과 답은 같지만 경로가 다르다:
- * 여기서는 본문을 프로세스로 가져오지 않고 **SQL이 해시까지 계산한다**.
- *
- * 왜 따로 두는가: 데몬은 30초마다 "지금 할 일이 있나"만 묻는데, 그 물음에 `candidates()`를 쓰면
- * 논문 전량의 `full_text`를 네트워크로 끌어와 sha256을 돌린다(수백 편 × 수십 KB × 하루 2,880번).
- * 실제로 **할 일이 있을 때만** 비싼 선별(`selectTargetsForMode`)을 부르는 것이 이 함수의 존재 이유다.
- *
- * ⚠ 술어는 위 두 함수와 **한 글자도 어긋나면 안 된다**(어긋나면 데몬이 영원히 돌거나 영원히 잔다).
- * 특히 해시: `sourceHashOf`는 utf8 문자열의 sha256 hex를 **32자로 자른다** — SQL도 같은 순서로
- * `convert_to(…,'UTF8')` → `sha256` → `encode(…,'hex')` → `left(…,32)`여야 한다(어긋나면 전량이
- * 영구 재생성 대상이 된다). tests/notes/select-targets.test.ts의 한글 본문 핀이 그 동일성을 지킨다.
- */
-export async function countBacklog(db: Db, excludeIds: readonly string[] = []): Promise<number> {
-  const [row] = await db
-    .select({ n: count() })
-    .from(papers)
-    .leftJoin(paperNotes, eq(paperNotes.paperId, papers.id))
-    .where(
-      and(
-        eq(papers.status, "ready"),
-        ne(papers.mapStatus, "shelved"),
-        isNotNull(papers.fullText),
-        noPendingIngestJob, // candidates()와 한 상수(I-1)
-        // 호출부가 "지금 손대지 않을 논문"을 빼는 창(러너의 실패 억제 — failure-cooldown.ts).
-        // 억제 중인 논문이 여기 계속 잡히면 데몬은 "할 일이 있다"고 보고 30초마다 비싼 선별을
-        // 되살린다(LLM은 억제가 막지만 full_text 전량 스캔은 그대로다). 빈 배열이면 조건 없음.
-        excludeIds.length > 0 ? notInArray(papers.id, [...excludeIds]) : undefined,
-        // note 대상 세 갈래 ∨ suggest 대상 — 술어의 정본은 파일 머리 큐 술어 블록의 상수(큐 단위 판과 한 벌).
-        or(notePendingSql, suggestStaleSql),
-      ),
-    );
-  return Number(row?.n ?? 0);
 }

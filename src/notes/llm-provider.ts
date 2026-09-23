@@ -4,9 +4,8 @@
  * codex 쪽은 실측한 플래그 순서(전역 플래그 → exec) 그대로다. allowedTools의 "WebSearch"는 공급자 중립 어휘로 두고
  * 여기서 codex `--search`로 번역한다(검증기·ENRICH_ALLOWED_TOOLS 무변).
  */
-import { CODEX_DEFAULT_MODEL, LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
+import { CODEX_DEFAULT_MODEL, type LlmProvider } from "@/db/schema";
 import { buildClaudeArgs, CLI_DEFAULT } from "./claude-args";
-import { readFlag } from "./run-budget";
 
 /** LLM 호출 1회의 상한(15분) — 러너 callProvider의 execFileSync timeout. 종전엔 폐지된 러너 가드
  *  모듈에 있었지만(좌초 창 산식의 재료였다) 그 가드가 advisory lock으로 대체되면서 남은 소비자는
@@ -19,7 +18,7 @@ export const CODEX_PROMPT_PREFIX =
 
 // ── 허용 어휘 표(실행 구조 리뉴얼 §4) — 값의 원천은 src/jobs/llm-vocab.ts(순수 모듈, import 0) ────────────
 // 이 값들은 이 모듈이 조립하는 CLI 인자의 허용 범위다. 명령 조립과 허용 범위가 한 벌이라는 사실은 유지하되,
-// "use client" 화면이 이 모듈(claude-args·run-budget 동반) 없이 읽도록 값은 llm-vocab.ts에 두고 여기선 재수출만 한다
+// "use client" 화면이 이 모듈(claude-args 동반) 없이 읽도록 값은 llm-vocab.ts에 두고 여기선 재수출만 한다
 // (실행 구조 리뉴얼 T2 수정 1 — ids.ts 관례).
 export { CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS, PROVIDER_VOCAB } from "@/jobs/llm-vocab";
 
@@ -123,12 +122,3 @@ export function resolveCodexExecutable(d: {
   return found[0]?.path ?? null;
 }
 
-/** 러너 CLI: `--provider claude|codex`(미지정 = 정책값) · `--no-fallback`(그 회차만 폴백 끔). */
-export function readProviderFlags(
-  argv: readonly string[],
-): { provider: LlmProvider | null; noFallback: boolean } {
-  const raw = readFlag(argv, "provider");
-  if (raw != null && !(LLM_PROVIDERS as readonly string[]).includes(raw))
-    throw new Error(`--provider 값이 잘못됐다: "${raw}" (${LLM_PROVIDERS.join("|")})`);
-  return { provider: raw as LlmProvider | null, noFallback: argv.includes("--no-fallback") };
-}

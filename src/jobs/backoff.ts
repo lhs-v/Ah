@@ -1,6 +1,6 @@
 /**
  * 잡 백오프(실행 구조 리뉴얼 스펙 §3 "실패") — 주기 잡의 회차가 실패하면 그 잡을 1h×2ⁿ⁻¹(상한 24h) 동안
- * 열지 않는다. 현행 큐레이션 전용 규칙(schedule.ts curateDue의 2단)을 전 주기 잡으로 일반화한 것이다.
+ * 열지 않는다. 구 큐레이션 전용 규칙(schedule.ts curateDue의 2단 — Task 10에서 은퇴)을 전 주기 잡으로 일반화한 것이다.
  *
  * 규칙을 새로 적지 않는 이유: 대기 산식은 논문 실패 억제(failure-cooldown `failureWaitMs`)와, 연속 실패
  * 계산은 큐레이션 백오프(job-runs `failureStreakOf` — blocked는 세지도 끊지도 않고 aborted는 센다)와

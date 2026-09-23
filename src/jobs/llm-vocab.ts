@@ -3,7 +3,7 @@
  *
  * 왜 여기(src/jobs, import 0)인가 — src/jobs/ids.ts 관례와 같다:
  *   - 이 값들은 src/notes/llm-provider.ts가 조립하는 CLI 인자(`--model`·`--effort`·`-m`·`-c model_reasoning_effort=`)의
- *     허용 범위다. 그런데 llm-provider.ts는 claude-args·run-budget을 끌고 와 "use client" 화면이 옵션 목록 하나
+ *     허용 범위다. 그런데 llm-provider.ts는 claude-args를 끌고 와 "use client" 화면이 옵션 목록 하나
  *     얻으려고 import할 수 없다. 그래서 값은 여기 두고 llm-provider.ts는 재수출만 한다(명령 조립과 허용 범위가
  *     한 벌이라는 사실은 유지 — 값의 원천이 하나다).
  *   - codex 모델 화이트리스트의 리터럴도 여기로 옮겼다(종전 원천은 schema.ts). schema.ts는 이 파일에서 import해

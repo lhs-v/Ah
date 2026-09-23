@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { buildClaudeArgs, CLI_DEFAULT } from "@/notes/claude-args";
 import {
-  buildProviderCommand, providerLabel, resolveCodexExecutable, readProviderFlags, otherProvider, CODEX_PROMPT_PREFIX,
+  buildProviderCommand, providerLabel, resolveCodexExecutable, otherProvider, CODEX_PROMPT_PREFIX,
   CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS, PROVIDER_VOCAB,
 } from "@/notes/llm-provider";
 import { CODEX_MODELS as SCHEMA_CODEX_MODELS, LLM_PROVIDERS } from "@/db/schema";
@@ -64,12 +64,7 @@ describe("llm-provider/resolveCodexExecutable", () => {
     expect(resolveCodexExecutable({ which: () => null, localAppData: undefined, glob: () => [] })).toBeNull();
   });
 });
-describe("llm-provider/readProviderFlags·otherProvider·providerLabel", () => {
-  it("--provider codex·--no-fallback 파싱, 잘못된 값은 throw", () => {
-    expect(readProviderFlags(["--provider", "codex", "--no-fallback"])).toEqual({ provider: "codex", noFallback: true });
-    expect(readProviderFlags([])).toEqual({ provider: null, noFallback: false });
-    expect(() => readProviderFlags(["--provider", "gpt"])).toThrow();
-  });
+describe("llm-provider/otherProvider·providerLabel", () => {
   it("otherProvider·providerLabel", () => {
     expect(otherProvider("claude")).toBe("codex"); expect(otherProvider("codex")).toBe("claude");
     expect(providerLabel("codex", { model: null, codexModel: null })).toBe("codex:gpt-6-astra");

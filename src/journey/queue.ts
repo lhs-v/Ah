@@ -31,7 +31,7 @@ export async function loadJourneyQueue(db: Db): Promise<JourneyQueue> {
       createdAt: papers.createdAt,
       mapStatus: papers.mapStatus,
       // full_text는 **유무만** 가져온다(M-1) — 본문 전량을 목록 쿼리로 끌어오면 /inbox 한 번이
-      // 수백 편 × 수십 KB다(select-targets의 countBacklog가 해시를 SQL에서 계산하는 것과 같은 규율).
+      // 수백 편 × 수십 KB다(select-targets의 countPaperQueue가 해시를 SQL에서 계산하는 것과 같은 규율).
       hasFullText: sql<boolean>`${papers.fullText} is not null`,
       noteId: paperNotes.paperId,
     })
