@@ -21,7 +21,7 @@
           buildPaperContext             승인 API          entity-history  singularity   job_runs
 파이프라인 ingest 9스텝  highlights    Pass A·B·V·D      (쓰기 없음 —    (쓰기 없음 —  러너 2종
           주간 수확      service·qa    러너·승인·dedup     K가 씀)         읽기 전용)    정책·스케줄
-상태 소유  papers 계열   highlights·   paper_notes·inbox· (엔티티 테이블 — ―(무상태)    note_run_policy
+상태 소유  papers 계열   highlights·   paper_notes·inbox· (엔티티 테이블 — ―(무상태)    llm_policy·job_policy
           citations·venue answers      entity_sections    쓰기는 C시드·K)               job_runs
                  └──────────────┴─────────── 공유 커널: src/db(schema)·terms·nav-back·events ───────────┘
 ```
@@ -34,7 +34,7 @@
 
 - **소유 코드**: src/ingest(2,258)·citations(1,699)·corpus(1,418)·events·embeddings·papers·
   instrumentation.ts | 화면: app/library·gaps·reconcile·venues(+confirm) | API: papers(업로드·수집·
-  삭제·retry)·harvest·reconcile·citations·venues | scripts/weekly-run
+  삭제·retry)·harvest·reconcile·citations·venues
 - **소유 상태**: papers(+50컬럼 허브)·paper_authors/references/reception·citations·citation_mentions·
   authors·venues·conference_syncs·repo_stats·ingest_jobs·paper_events·embeddings·edges(그래프 재료)
 - **수출 경계**(다른 도메인이 소비하는 것): papers 계열 테이블(읽기), buildPaperContext(R·K의 프롬프트
@@ -45,7 +45,7 @@
 - **세션 독립성**: **높음** — E·K·M을 몰라도 작업 가능. 계약: 멱등 전량 교체·fetchedAt 완주 후·
   source/manual 불가침·applyVenue 단일 관문·스텝 말단 인큐.
 - **주의**: harvest-cwc가 엔티티 테이블(tasks·methods·benchmarks)에 **시드 쓰기**를 함 — E 상태에 대한
-  명시적 예외 경로(§2 소유권 표). entity_sections은 절대 불가침(계약 실재). authors는 C 정본이되 K 저자 검증기가 정체성·프로필 층을 쓴다(§2 표 명시 예외) — C의 resolveAuthor가 s2_id_aliases 조회로 K 교정을 존중한다(테스트 "교정은 재수확을 이긴다").
+  명시적 예외 경로(§2 소유권 표). entity_sections은 절대 불가침(계약 실재). authors는 C 정본이되 K 저자 검증기가 정체성·프로필 층을 쓴다(§2 표 명시 예외) — C의 resolveAuthor가 s2_id_aliases 조회로 K 교정을 존중한다(테스트 "교정은 재수확을 이긴다"). harvest 6종(cwc·github·conferences·s2·authors·rebuild)의 스텝 본문은 실행 구조 리뉴얼(L) 사이클에서 `src/jobs/runners/harvest.ts`로 물리 이사했다(§2 규약 4 "경계 위반 파일만 점진" 적용 사례 — 수동 수확 라우트 `api/harvest`도 deps를 이 러너에서 받는다) — 무엇을·어떻게 수확하는지는 여전히 C가 정본이고, O(잡 레지스트리)는 언제 돌릴지만 정한다.
 
 ### R — 리더 (한 논문 페이지 안에서 일어나는 모든 경험)
 
@@ -65,7 +65,7 @@
 - **소유 코드**: src/notes(2,525→**2,906** — llm-provider·llm-fallback 추가)·src/verify(1,299→2,274→**2,941** — author/ 저자 검증기 7조각(select·prompt·parse·apply·local-evidence·identity-guards·factory)·http-check · institution/ 기관 검증기 5조각(select·prompt·parse·apply·factory) 추가)·**src/institutions**(678 — normalize 순수 씨앗·seed 씨앗 적용·rebuild·movement·trajectory·snapshot·slug·hierarchy-guards(깊이·순환 가드 — apply·API 공용): 파생 전량 재구축·별칭 키·slug·계층 가드의 단일 원천)·src/classify 중 enrich 계열(enrich-targets·
   enrich-excerpts·ingest/run-pass-d·section-write(절 인입 공용 — D·V 저자 공유) — ~1,200)·**notes/llm-provider.ts·notes/llm-fallback.ts**(LLM 공급자 이중화 — claude-args는 llm-provider가 import)·scripts/note-run | API: classify(승인 디스패치)·
   entity-sections(절 저장 — 사용자 편집 경로)·authors/[id]/{refresh,identity,identity-revert,reverify}(저자 갱신·정체성 — actor user 경로)·institutions/[id]/refresh·institutions/aliases/{[raw],[raw]/revert,repromote}(기관 갱신·별칭 재지정·되돌리기·재승격 — actor user 경로 · raw는 encodeURIComponent 왕복) | CLI: scripts/institutions-seed(씨앗 적용+재구축 — LLM 0)
-- **소유 상태**: paper_notes·classify_inbox·entity_sections·entity_revisions·note_run_policy +
+- **소유 상태**: paper_notes·classify_inbox·entity_sections·entity_revisions +
   엔티티 테이블 쓰기(승인 생성·V 검증 생성·D links·**V 저자 검증기의 authors 예외 쓰기** — §2 표)·author_identity_revisions·**institutions·institution_aliases·institution_alias_revisions·paper_institutions**(기관 4종은 C 시드가 없는 **K 단독 소유** — 씨앗은 C 컬럼을 읽기만 하고 정본 행은 K가 만든다)
 - **수출 경계**: loadEntitySections(절 읽기 유일 관문)·entity-history 로더·버전 상수(PASS_*_VERSION)·
   paper_notes 앵커 형식(R이 소비)·classify_inbox kind 어휘(E 인박스 화면이 소비)·Verifier<T,V> 계약
@@ -99,12 +99,12 @@
   내부는 완전 자유.
 - **주의**: graph3-client 단일 3,317줄 — "손댈 때 모드 단위 분할" 원칙(§3 R-a).
 
-### O — 운영·제어 (러너 정책·이력·콘솔·스케줄)
+### O — 운영·제어 (잡 레지스트리·단일 실행기·정책·이력·콘솔)
 
-- **소유 코드**: src/ops(719 — weekly-handler 포함)·app/status(~800)·api/ops·api/notes/policy·
-  scripts/register-task·run-hidden | 정책 순수 모듈(run-policy·policy-store 등 — 물리적으론 src/notes에
-  있으나 소유는 O) *(api/cron은 S 사이클에서 소멸 — weekly 진입은 npm run ops:weekly와 /api/ops/run뿐)*
-- **소유 상태**: job_runs·note_run_policy(K와 공유 — 쓰기는 O의 정책 API·소비는 K 러너 · **명시 예외**: K의 저자 갱신·재검증 API가 runNowRequested를 true로만 세운다 — 정책 API "true로만" 규칙 동일. 요청 취소(DELETE)는 갱신 플래그만 내리고 runNowRequested는 건드리지 않는다)
+- **소유 코드**: src/jobs(ids·registry-meta·registry·scheduler·rate-window·backoff·signals·daemon-guards·policy·policy-bounds·llm-vocab·llm-call·state·run-record·loop·view·summary·manual-request·runners/*)·src/ops(job-runs·schedule·status-data·queue-cycle·venue-confirm)·app/status/jobs(상단 띠·전역 정책 카드·잡 표·이력 표)·api/jobs·api/ops/queue·
+  scripts/register-task(-Job notes만 남음)·run-hidden·scripts/note-run(잠금·LISTEN·틱 골격 유지, 루프 본체는 잡 레지스트리 배선) | app/status(축소 —
+  신선도·대기열·이력 요약 + "잡 관리 →" 링크) *(L 사이클 은퇴: `scripts/weekly-run.ts`·`src/ops/{weekly-steps,weekly-handler,run-weekly}`·`api/ops/run`·`api/notes/{policy,curate-now}`·`npm run ops:weekly`·정책 순수 모듈(run-policy·policy-store·policy-client·run-opts·stage-mode) — 잡 진입은 `/api/jobs/*`와 신호(`paper_ready:<id>`·`run:<jobId>`·`resume:<provider>`·`tick`)뿐)*
+- **소유 상태**: job_runs(JobId 어휘 + 과거 값·status +partial·unit_count·provider/model)·llm_policy(전역 1행)·job_policy(잡별 — 0051 신설, 구 note_run_policy는 백필 후 0052에서 DROP) | 쓰기는 O의 정책 API·소비는 단일 실행기 · **명시 예외**: K의 저자·기관 갱신/재검증 API가 `requestJobRun(tx, "verify.<kind>")`를 호출해 `job_policy.manual_requested_at`을 세우고 NOTIFY `run:<jobId>`를 보낸다(구 runNowRequested true-only 규칙과 동형). 요청 취소는 갱신 플래그만 내린다(동일).
 - **수출 경계**: recordRun·요약 계약(K·C 생산자가 satisfies — **소비면 문법 2종**: 숫자 키는
   SummarizableKey(keyof)·비숫자 키는 `Partial<형상>` 캐스트, 새 키는 이 둘 중 하나에 얹을 것)·
   status-data 로더. K 경계 소비: selectEnrichTargetsWithStats(기준선 오염·D 대기 동시 산출)·countAuthorVerifyTargets("저자 검증 대기" 카드 — 저자 사이클 O 접촉)·countInstitutionVerifyTargets("기관 검증 대기" 카드 — 기관 사이클 O 접촉. 반환은 `{promote, profile}` 두 칸: 단위가 표기와 기관으로 달라 로더가 합치지 않고 화면이 합을 보이며 hint가 가른다).
@@ -131,15 +131,16 @@ label-from-slug·src/events·src/llm(claude/Ollama 어댑터)·src/insights(venu
 |---|---|---|---|
 | papers·서지·인용·venue·잡 계열 | **C** | 전 도메인 | applyVenue 단일 관문·source 격리 · **명시 예외(2026-09-19 J)**: 여정 확인 컬럼(meta_source·meta_confirmed_at·why_note — triage_confirmed_at은 09-20 분류 단계 폐지로 미사용·역사)는 사용자 확인 API(meta-confirm·retry override·PATCH why·업로드 whyNote)가 쓴다 — 수집 스텝이 쓰는 meta_source를 제외하면 전부 actor user 경로 · map_status 자동 입장(pending_entry→active)은 수집 큐 말단(runNextJob, ready만) |
 | highlights·answers | **R** | R · O(insights/cross-attention) · E(app/review — loadReviewFeed 1경로) | **쓰기만 R 봉인** · 읽기 3경로 계약(새 읽기 경로는 여기 등재가 곧 승인 — 로더 1개씩) |
-| paper_notes | **K**(Pass A) | R(앵커·노트 뷰)·E·O | 앵커 형식이 R과의 계약 |
+| paper_notes | **K**(note 잡) | R(앵커·노트 뷰)·E·O | 앵커 형식이 R과의 계약 |
 | classify_inbox | **K**(적립·전이)·사용자(API) | E(인박스 화면)·O(잔량) | kind 어휘 8종 |
 | entity_sections/revisions | **K**(D·V)·사용자(절 편집 API) | E(로더 경유만)·O | 읽기 1경로 계약 · author kind는 V 저자 검증기가 쓴다(D 아님 — ENRICH_SCHEDULE on_demand) · passDVersion = 그 절을 만든 프롬프트 버전(PASS_D_VERSION 또는 AUTHOR_PROFILE_VERSION) |
 | 엔티티 6종(+authors 프로필 층 · institutions 전체)·paper_* 링크 | **C**(시드 · 서지 정체성 s2_author_id/slug 생성/aliases 축적(resolveAuthor) · 지표·s2_affiliations·s2_homepage·author_fetched_at·profile_snapshot 주간 수확)·**K**(승인·V·D links · **V 저자 검증기의 authors 예외 쓰기**: s2_author_id 재지정·s2_id_aliases·name 정규화·aliases·current_affiliation·links·identity_verdict/checked_at·verify_attempts·profile_refresh_requested_at 소비·profile_snapshot_at_refresh 복사 — 교정은 author_identity_revisions before/after 동반 필수 · 교정·되돌리기는 C 컬럼(지표·스냅샷·s2 프로필 층)을 **null로만** 만든다)·사용자(되돌리기·재검증·setS2·갱신 요청 API = K 경로 actor user) | E·M·O | 쓰기 3경로가 명시 예외 · s2_author_id는 C 정본이되 K 교정을 C(resolveAuthor)가 s2_id_aliases 조회로 존중한다 — C·K 두 도메인 계약(테스트 "교정은 재수확을 이긴다") |
 | author_identity_revisions | **K**(V apply)·사용자(revert/setS2 API) | E(페이지 이력 블록) | 행 단위 되돌리기 원장 |
 | institutions·paper_institutions | **K**(V 기관 검증기 승격·프로필 apply · 별칭 API · 시드 CLI)·사용자(재지정·되돌리기·갱신 요청 API = K 경로 actor user) | E(목록·상세·궤적·이동)·M(query2 표시 이름) | **C 시드 경로 없음**(씨앗 3층은 C 컬럼 읽기만 — authors.current_affiliation·paper_authors.affiliation·papers.org 무변) · paper_institutions는 **파생 전용**: 증분 갱신 금지, 별칭이 바뀌는 모든 경로가 같은 트랜잭션에서 rebuildPaperInstitutions로 통째 재생성 · 깊이 ≤ 2·순환 금지는 DB 제약이 아니라 apply·API 가드 |
 | institution_aliases / institution_alias_revisions | **K**(규칙 INSERT·V 승격 apply)·사용자(재지정·되돌리기·재승격 API) | E(별칭 표)·K(재구축)·M(query2 aliasDisplayName — K 수출 loadAliasMap 경유) | 표기→기관 결정의 **단일 원장**(재구축은 읽기만 — 사용자 결정을 덮는 경로가 구조적으로 없다) · 행 삭제 금지(UPDATE + revisions 행) · 되돌리기는 최신 행만(author_identity_revisions 규칙 동형) · source=manual은 규칙·LLM이 덮지 않는다 |
-| note_run_policy | **O**(정책 API)·K(저자 갱신·재검증 API — runNowRequested true만, 명시 예외)·K(러너의 한도 일시정지 — pausedReason/pausedAt/resetAt, 명시 예외) | K(러너) | +provider·fallback·codexModel(0046 — LLM 공급자 이중화) · +paused 3컬럼(0048 — 한도는 `blocked ≠ failed`, 재개는 사람만) |
-| job_runs | **O**(recordRun) | O | 요약 키 satisfies · 요약 키 +3(llmClaude·llmCodex·llmFallbacks)·model=공급자 라벨 · +status(0048 — ok/failed/blocked/aborted, 구 ok boolean과 동기 유지하며 소비자 이관 뒤 다음 사이클 삭제) |
+| llm_policy | **O**(정책 API `/api/jobs/policy`·재개 API `/api/jobs/resume`)·단일 실행기(한도 감지 시 `pausedClaudeUntil`/`pausedCodexUntil`, 명시 예외) | O(단일 실행기·`/status/jobs`)·K(저자·기관 페이지의 공급자 정지 안내 — `providerPausedFor`) | 전역 1행(0051 신설) — provider·fallback·공급자별 model/effort 4칸·조용한 시간(start==end = 하루 종일)·일일 총량·정지 2컬럼(null = 정지 아님, 시각이 지나면 판정이 스스로 통과). 구 `note_run_policy`를 대체(백필 → 0052에서 DROP) |
+| job_policy | **O**(정책 API `/api/jobs/[id]/policy`·수동 실행 `/api/jobs/[id]/run`)·K(저자·기관 갱신/재검증 API — `manualRequestedAt`만, 명시 예외) | O(단일 실행기) | 잡별 1행(0051 신설, pk = JobId) — enabled·perHour/intervalDays·provider/model/effort 덮어쓰기(null = 전역 상속)·수동 실행 표지(데몬이 소비하며 지운다 — NOTIFY 유실은 30초 안전망이 표지로 회수). 행 없으면 레지스트리 기본값 |
+| job_runs | **O**(recordRun) | O | 요약 키 satisfies · 요약 키 +3(llmClaude·llmCodex·llmFallbacks)·model=공급자 라벨 · +status(0048 — ok/failed/blocked/aborted, 구 ok boolean과 동기 유지하며 소비자 이관 뒤 다음 사이클 삭제) · +status partial(0051 — 일부 단위 실패·한도 전 중단, 백오프 없이 다음 틱)·unit_count·provider/model(잡이 실제로 응답받은 값 — judge는 ollama) · job 어휘 = JobId 14종 ∪ 과거 값(weekly·evolution·notes — 과거 행 보호, 신규 기록은 JobId만) · 즉시·배치 잡은 60분 버킷 1행에 누적(`run-record.ts` — 행 폭증 방지), 주기 잡은 회차 1행 · 요약 문장은 `src/jobs/summary.ts` 한 벌 |
 | `src/journey/*`(stage·card-data·queue) | **상태 없음** — 쓰기 0 | E(/inbox 큐·Home 정리 블록)·R(/papers/[id] 카드)·O(뱃지 loadOpsQueueCounts) | **파생 경계 모듈**(2026-09-19 J 사이클 신설): 여정 단계는 새 표가 아니라 **papers 컬럼 4**(status·pdf_path·meta_source·meta_confirmed_at)의 **투영**이다 — `classify_inbox` pending은 09-20 개념 층 K 사이클 이후 단계 재료가 아니다(자동 승인 뒤 사람이 기다리는 카드가 없어 입력에서 `pendingSuggestionCount`가 빠졌다 · 그 행들은 이제 **계보 원장**이다) · 단계 규칙 단일 원천(`getJourneyStage` — `paper-next-action.ts`가 호출해 repair/confirm_meta를 얻는다, 규칙 이중 기술 금지) · **도메인 R/E 경계**: 소유는 E(엔티티·렌즈 화면)이되 R(논문 페이지)이 같은 카드를 소비하므로 새 소비자는 로더 1개씩 여기 등재 |
 | `src/app/journey/*`(JourneyCard 4종·journey-keys) | **E**(화면) | E(/inbox)·R(/papers/[id] collapsed)·Home(inline) | 카드 컴포넌트 **한 벌**(variant inline/focus/collapsed로만 갈린다 — 화면별 사본 금지) · 쓰기는 전부 API 경유(§3 화면 규율) · 처리 API는 논문 단위 한 트랜잭션·재처리 409 |
 
@@ -155,7 +156,7 @@ label-from-slug·src/events·src/llm(claude/Ollama 어댑터)·src/insights(venu
 4. **물리 이동 최소주의**: 디렉터리 대개편은 하지 않는다(이 문서의 소유권 선언이 경계다). 이동은 경계
    위반 파일만 점진(venueLabel류 표시 헬퍼·verify의 벤치마크 형상·insights의 커널 상수).
 
-### 확장 체크리스트 — 새 kind·채널·검증기·레인 (E 사이클 컴파일 실험 실측 2026-08-23 · 저자 사이클 첫 적용 2026-09 · 기관 사이클 **둘째 적용 실측** 2026-09)
+### 확장 체크리스트 — 새 kind·채널·검증기·레인 (E 사이클 컴파일 실험 실측 2026-08-23 · 저자 사이클 첫 적용 2026-09 · 기관 사이클 **둘째 적용 실측** 2026-09 · 실행 구조 리뉴얼(L) 사이클 **여섯째 확장 유형**(잡) 2026-09)
 
 E 사이클이 확장 비용을 "grep 규율"에서 "tsc 강제"로 바꿨다. 아래 이분 목록이 실측 원본이다 —
 **tsc가 잡는 자리는 컴파일러를 따라가면 되고, 수동 자리만 사람이 기억하면 된다.**
@@ -192,11 +193,15 @@ E 사이클이 확장 비용을 "grep 규율"에서 "tsc 강제"로 바꿨다. �
 
 **새 검증기(E3, 커밋 d383328·cfd0ef6 · 저자 검증기 등록 2026-09 · **기관 검증기 등록(셋째) 2026-09**)** — **팩토리 1줄 등록이 전부**(러너·집계·로그·count 자동 수용 — 빈 스텁 실측 → 저자·기관 검증기가 실증). 수렴 마커는 카드 status 전이 **또는 엔티티 행 마커**(authors.identity_checked_at·profile_refresh_requested_at · institutions.profile_checked_at·profile_refresh_requested_at — apply 첫 문장 가드 UPDATE) **또는 원장 행 상태 전이**(institution_aliases.source `pending`→`llm` — 기관 승격에서 처음 나온 셋째 형태: 대상이 엔티티가 아니라 **표기 묶음**이다) + 재시도 상한(verify_attempts < 3, noteAttempt 훅 — 묶음이면 raw 전부 +1).
 - tsc 강제: Verifier 계약 멤버(TS2741)·outcome 어휘(VerifyOutcomeKind TS2322)·어휘 확장 시 정확히 2자리(OUTCOME_KEY satisfies·라벨 Record) + 요약 키를 분리하면 job-runs NoteRunSummary·summarizeRun pick·트립와이어 테스트(저자: +3키 vProfiled·vCorrected·vAmbiguous · 기관: +1키 vPromoted — **기관 프로필은 저자와 같은 vProfiled를 공유**한다: 로그 ref `institution/<slug>`가 kind를 말하므로 칸을 또 나누지 않는다. 승격만 단위가 달라(묶음 1 = 표기 N) 분리). **tsc가 못 잡는 자리 2곳**(테스트가 유일한 핀 — T3 실측): passVDoneLine 칸 잇기(타입상 필수 칸이 없다)·job-runs `...vTally` 전개(초과 속성 검사 미적용). 옵셔널 훅 2(`noteAttempt`·`targetNote`)는 미구현 = 무동작(벤치마크 바이트 불변).
-- 수동(저자 사이클에서 이월 4건 해소): 요약 키는 검증기별 분리(failedV·vUnparsed는 공용 유지 — 로그 ref `author/<slug>`가 kind를 말한다) · 예산 목록 순서 기아는 단일 노브 유지 + 러너 로그 2줄("예산 소진 — … 건너뜀"·선별 줄 name) + /status "저자 검증 대기" 카드 + 초기 소진 CLI(`--verify-limit N`) · defaultHttpCheck는 `src/verify/http-check.ts`로 승격(둘째 소비자 발생 = 조건 충족) · local-evidence spellings 관례는 저자 미사용(저자 로컬 증거 = `verify/author/local-evidence.ts` overlap k/N — V 스펙 §4 "재사용 가능 유일 조각" 예측은 빗나감, 정직 기록). **기관 추가 실측(2026-09)**: 예산 기아가 3순위에서 현실이 됐다 — 대응은 여전히 단일 노브 + /status 카드 + 초기 소진 CLI(구조 변경 없음) · 로컬 증거는 **또 재사용되지 않았다**(기관 증거 = 편수·연도×영역 궤적·상위 저자·유입유출 — 세 검증기 모두 자기 증거 모듈을 가진다: "검증기의 로컬 증거는 공용화 대상이 아니다"가 이제 3회 실측이다) · 한 검증기가 **두 mode**(promote 묶음 / initial·refresh 기관)를 갖는 첫 사례이며, select가 버킷을 이어 붙이고 target 유니온이 mode를 나르는 형태로 Verifier 계약 변경 **0**.
+- 수동(저자 사이클에서 이월 4건 해소): 요약 키는 검증기별 분리(failedV·vUnparsed는 공용 유지 — 로그 ref `author/<slug>`가 kind를 말한다) · 예산 목록 순서 기아는 단일 노브 유지 + 러너 로그 2줄("예산 소진 — … 건너뜀"·선별 줄 name) + /status "저자 검증 대기" 카드 + 초기 소진 CLI(`--verify-limit N`) · defaultHttpCheck는 `src/verify/http-check.ts`로 승격(둘째 소비자 발생 = 조건 충족) · local-evidence spellings 관례는 저자 미사용(저자 로컬 증거 = `verify/author/local-evidence.ts` overlap k/N — V 스펙 §4 "재사용 가능 유일 조각" 예측은 빗나감, 정직 기록). **기관 추가 실측(2026-09)**: 예산 기아가 3순위에서 현실이 됐다 — 대응은 여전히 단일 노브 + /status 카드 + 초기 소진 CLI(구조 변경 없음) · 로컬 증거는 **또 재사용되지 않았다**(기관 증거 = 편수·연도×영역 궤적·상위 저자·유입유출 — 세 검증기 모두 자기 증거 모듈을 가진다: "검증기의 로컬 증거는 공용화 대상이 아니다"가 이제 3회 실측이다) · 한 검증기가 **두 mode**(promote 묶음 / initial·refresh 기관)를 갖는 첫 사례이며, select가 버킷을 이어 붙이고 target 유니온이 mode를 나르는 형태로 Verifier 계약 변경 **0**. **L 사이클 후기(2026-09)**: 예산 기아는 구조로 해소됐다 — 검증기마다 잡 1개(`verify.benchmark`·`verify.author`·`verify.institution`, `VERIFIER_FACTORIES` 이름과 1:1)가 시간당 상한을 따로 갖고 라운드로빈으로 교대하므로 "단일 노브 + 초기 소진 CLI"(`--verify-limit`)는 은퇴했다. 새 검증기 = 팩토리 1줄 + 아래 "새 잡(L1)" 1건.
 
 **새 허브 레인(E4, 커밋 d539ed8)** — props 한 벌(라벨=terms.ts tKo·href=ENTITY_PAGE_HREF·비대칭은 title/dot/variant 필드). 수동: 위 허브 항목과 동일(래퍼 조건·데이터 쿼리).
 
 **절 키 확장(공용 SECTION_KEYS, 개념 층 K 사이클 — 커밋 c9443cb·ff467d7)** — E1~E4(kind·채널·검증기·레인)와 다른 **다섯째 확장 유형**: kind 축이 아니라 **다섯 kind가 공유하는 배열 자체**가 넓어진다(`schema.ts`의 `SECTION_KEYS`: definition·usage 2개 → definition·**history**·usage·**related** 4개). tsc 강제: 정의 **9자리** — 컴파일 실험(2026-09-20: `SECTION_KEYS`를 2개로 되돌리고 `npx tsc --noEmit` → 빨강 **25건 / 9파일**, 소스 12건·4파일 + 테스트 13건·5파일). 그 9자리는 `prompts.ts`의 `ENRICH_SECTION_LABEL`·`ENRICH_BENCHMARK_SECTION_LABEL`·`AUTHOR_SECTION_LABEL`·`INSTITUTION_SECTION_LABEL` **4**(각각 `Record<SectionKey, string>`. `ENRICH_SECTION_LABELS`(`Record<EntityKind, …>`)는 이 넷을 **가리키기만** 해 빨개지지 않는다 — 5 kind가 표 4벌을 공유하므로 "kind마다 한 자리"가 아니다) / `entity-labels.ts`의 `COMMON_SECTION_LABEL` + `SECTION_LABEL_BY_KIND`의 author·institution **인라인 리터럴 2** = **3**(method·task·benchmark는 COMMON 공유) / `notes/types.ts` `parseEnrichOutput`의 `EnrichOutput` 리터럴 **2**(`empty`·반환). 소비 자리 **3**(TS2345/TS2367 — `prompts.ts`의 `openKeys.includes("history")`·`("related")` 2 · `concept-wiki.tsx` `renderText`의 `key === "related"` 1)은 정의를 채우면 자동 소멸한다. 수동 **5**: ① `PROMPT_SECTION_KEYS`에서 kind마다 4절(`ENRICH_SECTION_KEYS`)/2절(`PROFILE_SECTION_KEYS`) 중 선택 — 위 E1의 10번째 tsc 자리와 같은 상수다 ② 절 파서의 관용(`EnrichOutput`을 `Partial`로 — 없는 키는 "보장이 아니라 천장", 커밋 4f4c198. 컴파일러가 못 잡는다) ③ 새 절의 프롬프트 규칙 문장(history=출처 표기 `ENRICH_HISTORY_RULE` · related=후보 목록 밖 slug 금지 `ENRICH_RELATED_RULE` + `enrich-neighbors.ts` 후보 블록 — 커밋 1cfc0d3) ④ 이력 2차 정렬을 사전순이 아니라 **절 어휘 순서**로(커밋 dbec1e6 — 2절일 땐 우연히 같았고 4절이면 갈린다) ⑤ enrich 대상 정렬 `pending_first`(절 0개·링크 3편 도달 개념 우선, 커밋 058f1b9). 이 다섯은 kind마다 반복하는 자리가 아니라 **한 번만** 손댄다는 점이 E1의 "kind마다 10자리"와 다르다. `ENRICH_PROMPT_VERSION`은 `d2-0`으로 올려 전량 재보강을 열었다(커밋 df33e91).
+
+**새 잡(L1, 커밋 <실행 구조 리뉴얼 사이클 — 코디네이터가 병합 뒤 채운다>)** — E1~E4(kind·채널·검증기·레인)·절 키 확장과 다른 **여섯째 확장 유형**: kind 축이 아니라 **실행 단위(잡 레지스트리)**가 늘어난다. 잡 1개 추가 = `src/jobs/ids.ts`의 `JOB_IDS` 1값 + `src/jobs/registry-meta.ts`의 `JOB_META` 1항 + `src/jobs/registry.ts`의 `RUNNERS` 1항 + `src/jobs/summary.ts`의 `SUMMARY_RULES` 1항(`JOB_REGISTRY`는 `JOB_META`·`RUNNERS`를 `Object.fromEntries`로 합친 캐스트라 스스로 빨개지지 않는다). `job_policy.job_id`·`job_runs.job` text enum·신호 파서 `run:<jobId>`·API `[id]` 가드(`isJobId`)는 `JOB_IDS` 파생이라 자리 0.
+- tsc 강제 — 컴파일 실험(L 사이클 2026-09-23 실측, 커밋 흔적 0): ① **추가**(`JOB_IDS`에 가짜 id 1개) → 빨강 **3건 / 3파일**, 전부 TS2741 — `registry-meta.ts` `JOB_META: Record<JobId, JobMeta>` · `registry.ts` `RUNNERS: Record<JobId, JobRunners>` · `summary.ts` `SUMMARY_RULES: Record<JobRunName, SummaryRule>`. 이 셋이 곧 정의 자리다(엔티티 kind enum 확장 시 자리가 빨개지는 것과 동형 메커니즘). ② **제거**(`judge` 1건 제외) → 빨강 **55건 / 17파일** — 소스 6건·5파일(정의 4: `JOB_META`·`RUNNERS`·`SUMMARY_RULES` 초과 속성 TS2353 + `JOB_ORDER` 원소 TS2322 / 소비 2: `status/page.tsx` `jobName("judge")` TS2345 · `runners/judge.ts` `JOB_META.judge` TS2339) + 테스트 49건·12파일(scheduler 14·judge 러너 7·summary 6·view 6·policy 4 등 — 리터럴 id를 쓰는 핀). 되돌리면 오류 0(추적 밖 `.next/types` 낡은 산출물 2줄 제외)으로 복귀 확인.
+- 수동(추가 때 tsc가 못 잡는 자리): 화면 순서 `JOB_ORDER`에 넣기(`readonly JobId[]`라 빠져도 조용하다 — `tests/jobs/registry-meta.test.ts`가 "JOB_IDS의 순열·LLM 그룹이 앞"으로 핀) · `describe`(what/when/why) 3줄(ⓘ 호버가 그대로 보여준다 — 빈 문자열 금지, when은 기본 주기·창·모드와 같은 말이어야 한다: 같은 테스트가 대조) · `group`/`mode`(immediate·batch·periodic)/`usesProvider`/`usesWindow`/`cheapBacklog`(웹 표가 렌더마다 hasWork를 불러도 싼가)/`unit` 판단 — 규칙 표가 `registry-meta.test.ts`·`registry.test.ts`에 핀돼 있어 함께 고친다 · 실행 입구: **runRound가 있으면 회차, 없으면 runOne**(judge는 batch지만 runRound) — 스케줄러가 아니라 사람이 고른다 · `hasWork`: harvest 중 cwc·github·conferences·rebuild와 curate는 주기만 본다(상수 1 — 대상이 외부 목록·전량 재구축·임베딩 동반이라 판정마다 셀 수 없다), s2·authors는 대상 수를 실제로 센다(`s2Backlog`·`authorProfileTargets`), 즉시·검증 잡은 큐를 센다(note·suggest `countPaperQueue` · verify.*는 검증기 select 재사용 · judge는 `needsLlm` 대기 ∧ Ollama 가동) — 의존은 선언하지 않고 hasWork의 데이터 조건으로 대체한다 · `job_policy` 행은 없어도 된다(레지스트리 기본값, 저장 시 upsert — 코드 자리 없음) · 새 verify.* 잡은 `VERIFIER_FACTORIES` 이름과 1:1(`registry.test.ts` ③).
 
 ## 3. 레이어 규율 (가로축 — 전 도메인 공통)
 
@@ -206,10 +211,10 @@ E 사이클이 확장 비용을 "grep 규율"에서 "tsc 강제"로 바꿨다. �
 - **화면**: 조인 전용(파생 사본 금지 — src/app DB 쓰기 0건 실측)·쓰기는 API 경유·API는 route 얇게+
   logic.ts 분리+tests/api(신규 필수·기존 인라인 6종은 손댈 때 전환).
 - **횡단 관례**: 주석=계약+트립와이어+무력화 실측 / 버전 상수 게이트 / 결정론 우선(LLM은 회색지대만) /
-  외부 API는 게이트+백오프/순수 매핑/API 함수 3층 동형 / 새 색·상수 발명 금지(SSOT 파생) / **LLM 호출은 공급자 모듈 경유** — claude 인자·프롬프트 바이트 불변 · codex는 allowedTools→`--search` 번역 · 폴백 사유는 가용성(throw·빈 응답)만, 파싱 실패 비대상 · 실행 파일 탐색(PATH `where` → win32는 Codex 데스크톱 번들 glob) · 러너 플래그 `--provider claude|codex`·`--no-fallback`(그 회차만 정책보다 우선) / **별칭 규칙은 한 벌만**(기관 사이클 — 표기→정본 매핑의 단일 원천은 `institution_aliases` 원장이다: 규칙·LLM·사용자 결정이 같은 표에 행으로 산다. 코드에 박힌 둘째 벌은 금지 — `map-stats.ts normalizeOrg`(부분 문자열 포함 사슬)를 **삭제**하고 M의 query2 extractOrgs가 원장 조회(`aliasDisplayName`)를 쓰도록 흡수했다. 새 규칙이 필요하면 씨앗표(`SEED_ALIASES`, 순수·테스트 핀)에 넣지 함수를 또 만들지 않는다).
+  외부 API는 게이트+백오프/순수 매핑/API 함수 3층 동형 / 새 색·상수 발명 금지(SSOT 파생) / **LLM 호출은 공급자 모듈 경유** — claude 인자·프롬프트 바이트 불변 · codex는 allowedTools→`--search` 번역 · 폴백 사유는 가용성(throw·빈 응답)만, 파싱 실패 비대상 · 실행 파일 탐색(PATH `where` → win32는 Codex 데스크톱 번들 glob) · 러너 인자는 `--once`·`--job <id>`뿐(구 `--provider`·`--no-fallback`·`--verify-limit` 등은 L 사이클에서 은퇴 — 모르는 인자는 거부, 공급자·폴백·예산은 정책 2표(`llm_policy`·`job_policy` 덮어쓰기)만 정한다) / **별칭 규칙은 한 벌만**(기관 사이클 — 표기→정본 매핑의 단일 원천은 `institution_aliases` 원장이다: 규칙·LLM·사용자 결정이 같은 표에 행으로 산다. 코드에 박힌 둘째 벌은 금지 — `map-stats.ts normalizeOrg`(부분 문자열 포함 사슬)를 **삭제**하고 M의 query2 extractOrgs가 원장 조회(`aliasDisplayName`)를 쓰도록 흡수했다. 새 규칙이 필요하면 씨앗표(`SEED_ALIASES`, 순수·테스트 핀)에 넣지 함수를 또 만들지 않는다).
 - **R-a 거대 클라 파일**(graph3-client 3,317·리더 묶음 3,340·inbox-client 789): 선제 분할하지 않는다 —
   손댈 때 모드/레이어 단위 분할+순수부 탈출(src/graph·src/viewer 관례).
-- **R-d 프로세스 경계**: 주간 러너는 dev 서버 정지 상태에서(S2 게이트가 프로세스 내 싱글턴). 노트 러너 동시 실행 가드(note-run-guard)의 좌초 창은 **fallback이면 호출당 ×2**(주·보조 각 timeout).
+- **R-d 프로세스 경계**: S2 게이트는 프로세스 내 싱글턴이다 — 실행 구조 리뉴얼(L) 사이클부터 harvest 잡(s2·authors 등)도 note·enrich·verify와 같은 단일 실행기 프로세스(`scripts/note-run.ts`) 안에서 돌아 "주간 러너"라는 별도 프로세스는 없다. 웹의 수동 수확(`api/harvest` — deps는 같은 `runners/harvest.ts`에서 받는다)은 dev 서버 프로세스라 데몬과 게이트를 공유하지 않는다(겹치면 S2 요율이 합산된다 — 구 "주간 러너는 dev 서버 정지 상태에서" 규칙의 후신). 동시 기동은 advisory lock 7101이 막는다(구 note-run-guard는 J 사이클에서 폐지). 공급자 호출의 좌초 창은 **fallback이면 호출당 ×2**(주·보조 각 timeout) 규칙 유지.
 
 ## 4. 설계 점검 — 위험 대장 (49건 실측 요약)
 
@@ -256,7 +261,7 @@ graph3-client 3,317 · 리더 클라 ~3,340(렌더 테스트 0) · inbox-client 
 
 ## 5. 실행 제안
 
-> **단계 이름 대응표**: 구 Pass A/B/D/V = `note`·`suggest`·`enrich`·`verify`(2026-09-19 이름 정리 — 본문의 옛 표기는 이 표로 읽는다). 코드 심볼·컬럼·CLI(`--stage note|suggest|enrich|verify|all`)·화면 문구는 신 이름만 쓰고, 아래 배너·§2 실측표의 옛 표기는 그 사이클의 역사 기록이라 존치한다. 구 Pass C는 구현된 적이 없고 사이클 2의 `cluster`로 흡수된다.
+> **단계 이름 대응표**: 구 Pass A/B/D/V = `note`·`suggest`·`enrich`·`verify`(2026-09-19 이름 정리 — 본문의 옛 표기는 이 표로 읽는다). 코드 심볼·컬럼·CLI(`--job <jobId>`·`--once` — 실행 구조 리뉴얼(L) 사이클에서 구 `--stage`를 대체, 값은 잡 id 14종)·화면 문구는 신 이름만 쓰고, 아래 배너·§2 실측표의 옛 표기는 그 사이클의 역사 기록이라 존치한다. 구 Pass C는 구현된 적이 없고 사이클 2의 `cluster`로 흡수된다.
 
 ### ~~S — 수리 사이클~~ **완료(2026-08-22 · repair-s 병합)** — S1~S9 전부 이행
 커밋 6개(태스크 3 × 본체+리뷰 라운드): 19cfedf·530819b(K·O) / f81da49·07cae91(C) / 40bebd8·25fc673
@@ -334,9 +339,22 @@ movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관
 이월(사이클 중 발견 전부): `skippedRejected` 이중 의미(거절 가드와 pending 스킵을 한 칸이 센다 — `drain-notes.ts`) · CJK slug 처리(`labelFromSlug`·규칙 fold의 토큰화가 공백 없는 표기에서 약하다) · 팔레트의 문턱 사본(`src/app/api/palette/route.ts`의 `CONCEPT_MIN_PAPERS = 2` — /concepts가 1편으로 내려온 뒤 남은 유일한 2편 문턱) · 체인 흡수 A→B→C의 되돌리기(지금은 409로 막는다) · `entity_revisions`와 `method_revisions` 표 통합 · related 절 slug의 **인입 시점** 검증(지금은 렌더 시점 폐쇄뿐) · 커밋 트레일러 일괄 교정 · 다음 사이클 = **앵커 묶음**(사이클 3 — 개념 임베딩 재사용) · 큐레이터의 태스크·벤치마크 확장 · 분리 제안의 자동화 · 개념 페이지의 "이 개념을 쓰는 저자·기관".
 **실측(09-20 22:30~23:35 KST): 0049 적용(백필 promoted 3→user) → 데몬 재시작에서 함정 — `schtasks /End`는 wscript만 끝내고 cmd→npm→tsx→node 트리가 고아로 잠금 7101을 쥔다(재시작은 트리 taskkill /T 뒤 /Run) · 옛 프로세스의 실패 4회가 백오프 8h로 잡혀 첫 회차는 `NOTIFY curate`로 수동 개시 · **기동 배치 틱(8분) 동안 LISTEN 미등록이라 첫 신호 유실** → LISTEN을 배치 틱 앞으로(86027ca) · 첫 회차 51초: 임베딩 147(mxbai) · 후보 30(이웃 쌍 4: Gemini 1.5↔2.5 0.908·Pre-training↔Fine-tuning 0.898·Faster R-CNN↔R-CNN 0.897·Mamba↔Mamba-3 0.868 + 단일 26) · codex 1회 · 병합 0·개명 0·제안 6(전부 discard — Qwen3·SAM·Stable Diffusion·Whisper·Gemini 1.5·2.5 "모델 고유 이름은 개념이 아니다") · /status 카드 6 · 이웃 쌍은 넷 다 "다른 개념"으로 옳게 유지. 관찰: CWC 어휘는 모델명을 method로 두므로 폐기 제안은 어휘 정책 문제(프롬프트에 "모델·시스템 이름도 이 서재의 개념" 규칙 후보)** — 커밋 수·테스트 수(착수→종료)·0049 적용 결과 · 자동 승인 3갈래 첫 회차 분포(거절·fold·생성·slug_taken) · 큐레이터 1회차(후보·병합·개명·제안·보류) · 절 4개 렌더 확인 · 잔무 건수.
 
+### ~~L — 실행 구조 사이클~~ **완료(<YYYY-MM-DD> · job-runner 병합)** — Task 1~Task 11 전부 이행
+커밋 <커밋수>개(태스크 11 × 본체+리뷰 라운드 + 코디네이터 운영 절차): <해시 목록 — `git log --oneline master..job-runner`로 채운다>. 테스트 <기준선>→**<N>** · tsc 0 ·
+0051 생성(신설 `llm_policy`·`job_policy` + `job_runs` 컬럼 3(unit_count·provider·model)·status `partial` + 백필 — 구 행이 꺼져 있었거나 예산 0이던 잡은 `enabled=false` 행으로 이관) → 0052 생성(`note_run_policy` DROP, Task 10) — 실DB 적용은 아래 실측 줄 ·
+**잡 레지스트리 14개**(LLM 8: note·suggest·enrich·verify.benchmark·verify.author·verify.institution·curate·judge / harvest 6: cwc·github·conferences·s2·authors·rebuild — 정본 `src/jobs/ids.ts` `JOB_IDS`)를 메타(`registry-meta.ts` `JOB_META` — 순수 상수, 클라 번들 가능: label·describe 3줄·mode·defaults·usesProvider·usesWindow·cheapBacklog·unit)와 러너(`registry.ts` `JOB_REGISTRY` = 메타 + `runners/{note,enrich,verify,curate,judge,harvest}.ts`의 hasWork·runOne|runRound, 단위 억제는 `runners/cooldown.ts`) 두 절반으로 선언 — 화면·데몬·이력·API가 전부 이 표를 읽는다(§2 체크리스트 여섯째 확장 유형 "새 잡(L1)") ·
+**단일 실행기**(`scripts/note-run.ts` — advisory lock 7101·`LISTEN note_runner`·30초 안전망·60분 틱 골격 유지, 루프 본체는 `src/jobs/{state,loop,run-record}.ts` 배선: 순수 `scheduler.ts` `pickNextJob` — 수동 `run:` 표지 최우선 → 켜짐 ∧ 백오프 밖(`backoff.ts` 1h×2ⁿ ≤24h, partial은 실패로 세지 않고 다음 틱) ∧ 공급자 미정지(`routeProvider`) ∧ 모드별 조건(immediate hasWork>0 / batch 창 안 ∧ 시간당 여유 / periodic `periodicDue`) ∧ 일일 총량 → **가장 오래 기다린 잡** 1단위/1회차 실행 → 재판정 · 신호 `signals.ts`(`paper_ready:<id>`·`run:<jobId>`·`resume:<provider>`·`tick`) · 잠금 건강 판정·30초 안전망 `daemon-guards.ts` · 즉시·배치 잡은 60분 버킷 행을 회차 시작 시 열어 누적) ·
+**예산 = 시간당 상한**(`rate-window.ts` 잡별 메모리 링버퍼) **+ 일일 총량**(usesProvider 잡 합, 선택) — 구 "회당 편수" 예산 3종과 검증기 셋의 예산 공유(저자 검증 기아)를 폐지 ·
+**정책 2표**(`llm_policy` 전역 1행 + `job_policy` 잡별 — 덮어쓰기는 null이면 전역 상속, 해석은 `policy.ts` 한 곳·어휘는 `llm-vocab.ts`·폼 경계는 `policy-bounds.ts`) · LLM 호출은 `llm-call.ts`(`forPolicy(policy)` 1인자 — 폴백 칸도 EffectiveJobPolicy 원천, 한도는 `onLimit` 훅) · 이력 요약 문장은 `summary.ts` 한 벌 ·
+**`/status/jobs`**(상단 띠 + 전역 정책 카드(공급자별 접힘) + 잡 표(그룹 2·ⓘ 호버 3줄·[지금 실행]·펼침 덮어쓰기·최근 5) + 큐레이터 제안 카드 + 이력 표 최근 50 — 데이터 `view.ts` `loadJobsState`, 행은 원래 값 `raw`로 초안 시작) · API `/api/jobs/{state,policy,resume,[id]/policy,[id]/run}` · `/status`는 신선도·대기열·이력 요약 + "잡 관리 →" 링크만 남기고 축소 · 저자·기관 [갱신]/[재검증]은 `manual-request.ts` `requestJobRun(tx, "verify.<kind>")` ·
+**은퇴**: `scripts/weekly-run.ts`·`src/ops/{weekly-steps,weekly-handler,run-weekly}`·`src/notes/{run-policy,policy-store,policy-client,run-opts,stage-mode,drain-notes,note-runner-loop,run-budget}`·`app/status/{note-policy,run-controls}`·`note_run_policy`(0052 DROP)·evolution 잡 전부·`--stage` CLI(→`--job`)·`api/ops/run`·`api/notes/{policy,curate-now}`·`npm run ops:weekly`·간격 표 `JOB_INTERVAL_DAYS`·주간 가드·주간 03:00 스케줄(`Ah-WeeklyRunner`, 코디네이터가 `schtasks /Delete`) — 되살아남은 트립와이어 `tests/jobs/retired-names.test.ts`(코드 토큰·gone 파일·package.json·0052 DROP)가 막는다 ·
+**한도 = `blocked ≠ failed`**(구조 불변, 저장 표만 이동: `llm_policy.paused_<provider>_until` — 공급자별이라 claude가 막혀도 codex 잡·Ollama(judge)·수확은 계속, 시각이 지나면 자동 재개·`resume:<provider>`로 수동 재개) ·
+실측(코디네이터 운영 절차 — 스펙 §7): 0051+0052 적용 → `Ah-WeeklyRunner` 해제 → 데몬 재시작(cmd 루트 taskkill /T /F → /Run, J 사이클 고아 프로세스 함정 재확인) → <기동 만회 실측> · <라운드로빈 끼어듦 실측> · <verify.author 진행 실측> · <judge 43건 소진 실측 — J5 재확인> · <한도 정지/재개 경로 실측 또는 단위 테스트 핀 대체>.
+이월: 스펙 §8 — Ollama/HTTP LLM 스택(`src/llm/*`) 통합 · `job_runs.ok` 삭제 · 큐레이터 distinct 기억 무효화 UI · 잡별 동시성(>1) · 수확 회차 크기 노브 화면 노출 / 리뷰 이월 — `job_policy` 2회 읽기(T8 m3) · `job_runs` 식 인덱스(T8 m6) · 데몬 heartbeat · codex effort 어휘 실측 · 전역 정책 카드 key 리셋 / 기타 — `.next/types` 낡은 빌드 산출물(지운 라우트 참조 2줄 — `next build` 또는 삭제로 해소) · `SESSION_HANDOFF.md`의 `ops:weekly`·weekly 크론 서술(정본 아님, 머리말대로 미갱신) · `docs/diagrams/architecture-2026-09-19.*`의 데몬 실측 재생성은 이번 사이클도 미착수(J 사이클 이월 그대로 연장).
+
 ### G — 성장 관측 (카운터만 지금·전환은 임계 도달 시)
 G1 /status에 이력·인박스 행수 노출(임계 감시를 화면으로 — S에 편입 가능) · G2 payload paperId 승격은
 스캔 비용 가시화 시 · G3 테스트 마이그레이션 스쿼시는 90본 도달 시 결정
 
 **추천 순서**: S(수리+경계 위반) → E(확장 준비) → 저자(**완료 2026-09** — 기관 씨앗 3층 확보: authors.current_affiliation 'llm' / s2_affiliations / paper_authors.affiliation) → 기관(**완료 2026-09** — K+E 공동 사이클
-규약 둘째 적용 — 저자 사이클의 체크리스트 실측을 브리프 재료로) → Pass C. 이후 모든 사이클은 §2 세션 운영 규약을 따른다.
+규약 둘째 적용 — 저자 사이클의 체크리스트 실측을 브리프 재료로) → **실행 구조 리뉴얼(완료 <YYYY-MM-DD> — L, 잡 레지스트리 14개·단일 실행기·정책 2표·`/status/jobs`)** → Pass C. 이후 모든 사이클은 §2 세션 운영 규약을 따른다.
