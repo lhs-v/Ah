@@ -182,7 +182,7 @@ E 사이클이 확장 비용을 "grep 규율"에서 "tsc 강제"로 바꿨다. �
 | 시드 경로 | CWC 시드 없음 — `scripts/institutions-seed.ts`(씨앗표 적용 + 재구축, LLM 0, 코디네이터 실행) |
 | 허브 | **면제**(레인이 아닌 kind — 저자에서 세운 규칙의 둘째 적용. 논문 페이지 소속 칩은 타 세션 파일이라 §13 이월) |
 | 검증기 팩토리 | `VERIFIER_FACTORIES` +1(셋째 — benchmark → author → institution이 곧 예산 우선순위) |
-| outcome 어휘 | +`promoted` → **6자리**(OUTCOME_KEY·라벨 Record·job-runs 키·summarizeRun pick·passVDoneLine 칸·트립와이어 테스트) |
+| outcome 어휘 | +`promoted` → **6자리**(OUTCOME_KEY·라벨 Record·job-runs 키·summarizeRun pick·passVDoneLine 칸(L 최종 리뷰 M3에서 은퇴 — 지금 확장은 5자리)·트립와이어 테스트) |
 | 새 노트 채널 | 해당 없음 |
 | O 접촉 | /status "기관 검증 대기" 카드 1장(`{promote, profile}` 두 칸 — 표기 수/기관 수) |
 | M 접촉 | `normalizeOrg` 삭제 → query2 extractOrgs가 별칭 원장을 읽는다(**규칙 한 벌** — 도메인 경계를 넘는 첫 SSOT 흡수) |

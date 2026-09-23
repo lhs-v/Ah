@@ -138,7 +138,7 @@ describe("summarizeRun — 잡별 라벨 표", () => {
 });
 
 describe("summarizeRun — 상태별 공통 규칙", () => {
-  it("failed: 오류만 있으면 '오류: …'(80자) — 생산자 recordRun catch의 ErrorRunSummary · 회차 행 error(Task 7 closeRound)", () => {
+  it("failed: 오류만 있으면 '오류: …'(80자) — ErrorRunSummary(과거 행: 은퇴한 구 잡 래퍼 · 현행: run-record 회차 행 error — Task 7 closeRound)", () => {
     expect(summarizeRun("note", { error: "boom" } satisfies ErrorRunSummary, 0)).toBe("오류: boom");
     expect(summarizeRun("s2", { error: "x".repeat(200) }, 0)).toBe(`오류: ${"x".repeat(80)}`);
   });

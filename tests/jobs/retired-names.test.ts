@@ -29,11 +29,12 @@ const EXTS = new Set([".ts", ".tsx", ".mts", ".mjs", ".ps1"]);
 // skeleton 금지어 + 이 태스크가 지운 상수 셋(JOB_INTERVAL_DAYS·RUNNER_GUARD_DAYS·runnerShouldSkip — 간격 표 두 벌과
 // 주간 가드가 되살아나는 경로) + 수정 라운드 1 m3에서 소비처 0으로 지운 둘(countBacklog — 잡 hasWork의
 // countPaperQueue가 대신 · readProviderFlags — 데몬 인자는 src/jobs/loop.ts parseRunnerArgs) + 최종 리뷰 M3에서 소비처 0으로 지운
-// 구 기록·검증 경로(recordRun·BlockedSignal — 쓰기는 src/jobs/run-record.ts 한 벌 · runVerify·countVerifyTargets·passVDoneLine —
-// 검증은 잡 러너 src/jobs/runners/verify.ts). `--stage\b`는 stage-names.test.ts의 옛 단계 인자 정규식과 같은 이유로 앞에 \b를
+// 구 기록·검증 경로(recordRun·BlockedSignal·runFailureStreak·lastOkRunOf·lastOkOf·JudgeRunSummary — 쓰기·백오프 입력은
+// src/jobs/run-record.ts·state.ts 한 벌 · decideAfterFailure — asLimitError 한 벌 · runVerify·countVerifyTargets·passVDoneLine·
+// RunVerifyDeps(→ VerifierDepsOverrides) — 검증은 잡 러너 src/jobs/runners/verify.ts. 재리뷰 N6이 뒤 여섯을 더했다). `--stage\b`는 stage-names.test.ts의 옛 단계 인자 정규식과 같은 이유로 앞에 \b를
 // 걸지 않는다(`-`는 단어 문자가 아니다). 그 옛 인자 이름은 여기 적지 않는다 — stage-names는 tests/까지 주석째 훑는다.
 const FORBIDDEN =
-  /\b(note_run_policy|noteRunPolicy|runNowRequested|runWeekly|drain_notes|drain_batch|drain_curate|STAGE_MODES|JOB_INTERVAL_DAYS|RUNNER_GUARD_DAYS|runnerShouldSkip|countBacklog|readProviderFlags|recordRun|BlockedSignal|runVerify|countVerifyTargets|passVDoneLine)\b|weekly-run|ops:weekly|--stage\b/g;
+  /\b(note_run_policy|noteRunPolicy|runNowRequested|runWeekly|drain_notes|drain_batch|drain_curate|STAGE_MODES|JOB_INTERVAL_DAYS|RUNNER_GUARD_DAYS|runnerShouldSkip|countBacklog|readProviderFlags|recordRun|BlockedSignal|runVerify|countVerifyTargets|passVDoneLine|runFailureStreak|lastOkRunOf|lastOkOf|JudgeRunSummary|decideAfterFailure|RunVerifyDeps)\b|weekly-run|ops:weekly|--stage\b/g;
 
 // 은퇴한 잡 이름의 **값** — 문자열 리터럴 · 객체 키 · `.evolution` 접근 · 화면 라벨.
 const LEGACY = /(["'])(evolution|weekly)\1|\b(evolution|weekly)\??\s*:|\.evolution\b|진화 제안/g;
