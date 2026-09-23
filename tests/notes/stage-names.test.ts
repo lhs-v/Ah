@@ -6,7 +6,6 @@
  *   · passDVersion / pass_d_version — 컬럼 rename이 없어 TS 심볼을 유지한다(대소문자 구분이라 안 잡힌다).
  *   · V(verify) 심볼 emptyPassVTally·passVDoneLine·countVerifyTargets·runVerify — 폴더가 이미 verify/다.
  *   · job_runs.summary의 jsonb 키 doneA·doneB·doneD·doneV·failedD — 과거 회차 요약이 그 키로 DB에 남아 있다.
- *   · ModeTargets의 필드명 aTargets·bTargets·dTargets — 위 jsonb 키와 짝이다.
  *   · docs/ARCHITECTURE.md 본문의 "Pass X" 표기 — §5 배너의 구/신 대응표가 독해를 잇는다(T10 소유).
  *   · src/classify·src/verify의 서술형 주석 "Pass A/B/D" — 사용자 노출이 아니다(공백이 있어 안 잡힌다).
  *   · 2026-09-20 개념 층 K6로 폐지된 정리 단계 파일들 — 이름 정리가 아니라 **삭제** 계약이라
@@ -22,11 +21,11 @@ const EXTS = new Set([".ts", ".tsx", ".mts", ".mjs"]);
 const SELF = path.join("tests", "notes", "stage-names.test.ts");
 
 // 최종 확정 개명 표의 **구 이름 열 전량**을 한 정규식에 담는다(T8·T9가 구 이름으로 되돌아가면 여기서 빨강).
-// `--stage`로 간 CLI 인자도 같은 줄에 — `--pass\b`는 단어 경계가 'pass' 끝에 걸린다(앞의 `-`에는
+// `--stage`로 갔던 CLI 인자도 같은 줄에(`--stage` 자신도 실행 구조 리뉴얼에서 `--job`으로 은퇴 — tests/jobs/retired-names.test.ts) — `--pass\b`는 단어 경계가 'pass' 끝에 걸린다(앞의 `-`에는
 // \b를 걸 수 없다: `-`는 단어 문자가 아니라 `\b--pass`가 아예 매칭되지 않는다).
 // 대소문자를 구분하므로 `passDVersion`(범위 밖 1)은 잡히지 않는다 — `passD…` 갈래를 StartLine/
 // AllowedTools/DoneLine 셋으로만 좁혀 둔 것도 같은 이유다. V 심볼(`emptyPassVTally`·`passVDoneLine`)과
-// jsonb 키(`doneA`·`doneB`·`doneD`)·`ModeTargets` 필드는 애초에 목록에 없다(유지 대상).
+// jsonb 키(`doneA`·`doneB`·`doneD`)는 애초에 목록에 없다(유지 대상).
 const FORBIDDEN =
   /\b(ingestPassA|ingestPassB|ingestPassD|parsePassAOutput|parsePassBOutput|parsePassDOutput|toPassDSection|buildPassAPrompt|buildPassBPrompt|buildPassDPrompt|selectPassATargets|selectPassBTargets|loadPassBInput|runPassA|runPassB|runPassD|emptyPassDTally|addPassDResult|addPassDFailure|passDStartLine|passDAllowedTools|passDDoneLine|PassAOutput|PassBOutput|PassBInput|PassDDeps|PassDTally|PassDOutput|PassDSectionProposal|PassDSectionOutput|PassDBenchmarkLink|IngestPassBResult|IngestPassDResult|PASS_A_VERSION|PASS_B_VERSION|PASS_D_[A-Z_]+|PASS_MODES|PassMode|parsePassMode|passBVersion)\b|--pass\b/g;
 

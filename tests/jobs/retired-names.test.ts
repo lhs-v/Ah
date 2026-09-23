@@ -1,0 +1,121 @@
+/**
+ * 은퇴 이름 트립와이어(실행 구조 리뉴얼 Task 10 · 스펙 §2 은퇴·§9) — 주간 배치(weekly-run·runWeekly)·note_run_policy·
+ * evolution 잡·`--stage` CLI·데몬 구 판정 어휘(drain_*)·STAGE_MODES가 src·scripts의 **코드**로 되돌아오지 않게 훑는다.
+ * 관례는 tests/notes/stage-names.test.ts다(정규식 한 줄이 계약). 다른 점 하나 — **주석 줄은 세지 않는다**(코디네이터
+ * 판정 R41): trim 뒤 `//`·`*`·`/*`로 시작하는 줄(.ps1은 `#`)은 건너뛴다. 역사 주석("구 노트 러너 정책 표를 대체한다")은
+ * 되살아남이 아니라 기록이고, 그것까지 막으면 고치는 사람이 뜻을 잃은 주석을 남기게 된다. 되살아남은 언제나 **코드
+ * 토큰**(문자열 리터럴·식별자·속성 접근·CLI 인자 문자열·JSX 텍스트)으로 온다.
+ *
+ * 범위 밖(의식적):
+ *   · tests/ — 과거 job_runs 행('weekly'·'evolution'·'notes')을 심는 테스트가 정당하게 구 값을 쓴다.
+ *   · drizzle/*.sql — 0051 백필이 note_run_policy를 읽고 0052가 DROP한다(마이그레이션은 역사다).
+ *   · docs/ — Task 11 소유(ARCHITECTURE §5 배너의 구/신 대응표).
+ *   · LEGACY_HOLDERS(src/jobs/ids.ts LEGACY_JOB_NAMES · src/jobs/registry-meta.ts LEGACY_JOB_LABELS) — 과거 행을 읽고 이력
+ *     화면에 이름을 붙이려면 값이 남아야 한다(판정 R5·R19). 두 파일에 허용하는 것은 LEGACY 정규식뿐이고 FORBIDDEN은
+ *     여기서도 0이다.
+ *   · 줄 끝 주석(`코드 // note_run_policy`)은 주석으로 치지 않는다 — 문자열 안의 `//`(URL)와 가를 수 없어서다.
+ *     그런 주석은 제 줄로 올린다.
+ */
+import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { sql } from "drizzle-orm";
+import { createTestDb } from "../helpers/db";
+
+const ROOTS = ["src", "scripts"];
+// .ps1 포함: 스케줄러 등록 스크립트(register-task.ps1)가 note_run_policy·주간 러너를 **코드**(인자·설명 문자열)로 말하던 자리다.
+const EXTS = new Set([".ts", ".tsx", ".mts", ".mjs", ".ps1"]);
+
+// skeleton 금지어 + 이 태스크가 지운 상수 셋(JOB_INTERVAL_DAYS·RUNNER_GUARD_DAYS·runnerShouldSkip — 간격 표 두 벌과
+// 주간 가드가 되살아나는 경로). `--stage\b`는 stage-names.test.ts의 옛 단계 인자 정규식과 같은 이유로 앞에 \b를
+// 걸지 않는다(`-`는 단어 문자가 아니다). 그 옛 인자 이름은 여기 적지 않는다 — stage-names는 tests/까지 주석째 훑는다.
+const FORBIDDEN =
+  /\b(note_run_policy|noteRunPolicy|runNowRequested|runWeekly|drain_notes|drain_batch|drain_curate|STAGE_MODES|JOB_INTERVAL_DAYS|RUNNER_GUARD_DAYS|runnerShouldSkip)\b|weekly-run|ops:weekly|--stage\b/g;
+
+// 은퇴한 잡 이름의 **값** — 문자열 리터럴 · 객체 키 · `.evolution` 접근 · 화면 라벨.
+const LEGACY = /(["'])(evolution|weekly)\1|\b(evolution|weekly)\??\s*:|\.evolution\b|진화 제안/g;
+const LEGACY_HOLDERS = new Set([path.join("src", "jobs", "ids.ts"), path.join("src", "jobs", "registry-meta.ts")]);
+
+// 주석 줄(판정 R41). `*`는 JSDoc 본문 줄. TS의 `#`는 private 필드라 .ps1에서만 주석으로 본다.
+const COMMENT_START = /^\s*(\/\/|\/\*|\*)/;
+const PS1_COMMENT_START = /^\s*#/;
+function isCommentLine(rel: string, line: string): boolean {
+  return COMMENT_START.test(line) || (rel.endsWith(".ps1") && PS1_COMMENT_START.test(line));
+}
+
+function walk(dir: string, out: string[] = []): string[] {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walk(p, out);
+    else if (EXTS.has(path.extname(e.name))) out.push(p);
+  }
+  return out;
+}
+
+function scan(re: RegExp, skip: (rel: string) => boolean): string[] {
+  const root = process.cwd();
+  const hits: string[] = [];
+  for (const rel of ROOTS.flatMap((r) => walk(path.join(root, r))).map((p) => path.relative(root, p))) {
+    if (skip(rel)) continue;
+    fs.readFileSync(path.join(root, rel), "utf8").split("\n").forEach((line, i) => {
+      if (isCommentLine(rel, line)) return;
+      for (const m of line.matchAll(re)) hits.push(`${rel}:${i + 1}: ${m[0]}`);
+    });
+  }
+  return hits;
+}
+
+describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
+  it("주석 줄 판정(R41) — 주석은 건너뛰고 코드 토큰은 센다", () => {
+    expect(isCommentLine("src/a.ts", "  // note_run_policy(위)를 대체한다")).toBe(true);
+    expect(isCommentLine("src/a.ts", " * 구 runNowRequested 플래그")).toBe(true);
+    expect(isCommentLine("src/a.ts", "/** JOB_INTERVAL_DAYS 파생 */")).toBe(true);
+    expect(isCommentLine("scripts/x.ps1", "# note_run_policy가 결정")).toBe(true);
+    expect(isCommentLine("src/a.ts", '  runNowRequested: boolean("run_now_requested"), // 웹 "지금 실행"')).toBe(false);
+    expect(isCommentLine("src/a.ts", '  hint: "npm run notes:run -- --stage suggest",')).toBe(false);
+    expect(isCommentLine("scripts/x.ps1", '  $Argument = "run ops:weekly"')).toBe(false);
+  });
+
+  it("src·scripts의 코드에 은퇴 이름이 0건", () => {
+    expect(scan(FORBIDDEN, () => false)).toEqual([]);
+  });
+
+  it("은퇴 잡 이름의 값(evolution·weekly)은 LEGACY_HOLDERS 밖 코드에서 0건", () => {
+    expect(scan(LEGACY, (rel) => LEGACY_HOLDERS.has(rel))).toEqual([]);
+  });
+
+  // 삭제 계약 — 이름 정리가 아니라 파일 자체가 사라졌다(stage-names.test.ts `gone`과 같은 관례).
+  // src/notes/daemon-startup.ts·그 테스트는 목록에 없다 — Task 7이 재작성해 존치한다(판정 R31).
+  it("구 파일이 되살아나지 않는다", () => {
+    const gone = [
+      "scripts/weekly-run.ts",
+      "src/ops/weekly-steps.ts", "src/ops/weekly-handler.ts", "src/ops/run-weekly.ts",
+      "src/app/status/note-policy.tsx", "src/app/status/run-controls.tsx",
+      "src/app/api/notes/policy/route.ts", "src/app/api/notes/policy/logic.ts",
+      "src/app/api/notes/curate-now/route.ts", "src/app/api/ops/run/route.ts",
+      "src/notes/run-policy.ts", "src/notes/policy-store.ts", "src/notes/policy-client.ts", "src/notes/run-opts.ts",
+      "src/notes/stage-mode.ts", "src/notes/drain-notes.ts", "src/notes/note-runner-loop.ts",
+      "tests/ops/weekly-steps.test.ts", "tests/ops/weekly-handler.test.ts", "tests/ops/run-weekly.test.ts",
+      "tests/notes/run-policy.test.ts", "tests/notes/policy-store.test.ts", "tests/notes/policy-client.test.ts",
+      "tests/notes/run-opts.test.ts", "tests/notes/stage-mode.test.ts", "tests/notes/drain-notes.test.ts",
+      "tests/notes/note-runner-loop.test.ts",
+      "tests/api/curate-now.test.ts", "tests/api/notes-policy-run-now.test.ts", "tests/api/notes-policy-validate.test.ts",
+      "tests/home/note-policy-options.test.ts", "tests/home/note-policy-paused-render.test.tsx",
+    ];
+    expect(gone.filter((f) => fs.existsSync(path.join(process.cwd(), f)))).toEqual([]);
+  });
+
+  it("package.json에 주간 러너 스크립트가 없다(ops:weekly 은퇴 — 수확은 데몬 잡)", () => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package.json"), "utf8")) as { scripts: Record<string, string> };
+    expect(Object.keys(pkg.scripts)).not.toContain("ops:weekly");
+    expect(Object.values(pkg.scripts).filter((v) => v.includes("weekly-run"))).toEqual([]);
+  });
+
+  it("전 마이그레이션 적용 뒤 note_run_policy 표가 없다(0052 DROP — 백필은 0051이 먼저 했다)", async () => {
+    const db = await createTestDb();
+    const r = await db.execute<{ table_name: string }>(
+      sql`select table_name from information_schema.tables where table_name = 'note_run_policy'`,
+    );
+    expect(r.rows).toEqual([]);
+  });
+});
