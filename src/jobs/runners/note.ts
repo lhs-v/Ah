@@ -1,0 +1,136 @@
+/**
+ * note·suggest 잡 러너(실행 구조 리뉴얼) — 논문 **한 편**이 한 단위다.
+ *
+ * 무엇을 옮겼나: 구 러너(scripts/note-run.ts)의 runNote·runSuggest 본문과 drain-notes.ts의 논문 1편 몸통
+ * (fullText 가드 → note → suggest 이어 붙임 → 완료 줄 → 실패 억제 · 한도는 격리하지 않음)이다.
+ * 무엇을 버렸나: 라운드 캡·논문마다 정책 재독·비활성/일시정지 중단 게이트(스케줄러가 단위마다 판정한다) ·
+ * 정책 일시정지·BlockedSignal·회차 요약 조립(데몬·이력 요약 몫) · 모듈 상태 호출 집계(단위 지역 trackLlm으로 —
+ * counters의 LLM 3키가 호출 수의 유일한 원천이다).
+ *
+ * note 잡이 suggest를 이어 붙이는 이유(설계 §2): note→suggest는 **유일한 진짜 의존**이다. 노트가 막 생긴
+ * 논문을 suggest 큐에 넘기면 라운드로빈이 그 사이에 다른 잡을 끼워 넣어 한 편의 여정이 쪼개진다. 그래서
+ * note 단위 = note+suggest(호출 2), suggest 단위 = 저장된 노트로 제안만(호출 1)이다.
+ *
+ * provenance: 노트의 model·effort는 **실제로 답한** 공급자의 값이다(replyLabel — 폴백이면 보조 쪽).
+ * 구 러너는 정책 공급자 라벨을 적어 폴백 노트가 거짓 출처를 달았다(설계 §1).
+ */
+import { eq } from "drizzle-orm";
+import { papers } from "@/db/schema";
+import type { Db } from "@/db/client";
+import { buildPaperContext } from "@/papers/context";
+import { buildFactPackage, buildSystemPackage } from "@/notes/context-package";
+import { buildNotePrompt, buildSuggestPrompt, buildSectionsDigest } from "@/notes/prompts";
+import { ingestNote, ingestSuggestions, type IngestSuggestionsResult } from "@/notes/ingest-note";
+import { parseNoteOutput } from "@/notes/types";
+import { loadSuggestInput, type SuggestInput } from "@/notes/suggest-input";
+import { countPaperQueue, nextPaperTarget, type PaperQueue } from "@/notes/select-targets";
+import { asLimitError } from "@/notes/llm-limit";
+import { formatRunError } from "@/ops/job-runs";
+import { unitCooldown } from "./cooldown";
+import {
+  trackLlm, replyLabel, replyEffort, blockedUnit, emptyUnit, type LlmTracker,
+} from "./common";
+import type { JobCtx, JobRunners, UnitResult } from "./types";
+
+/** 논문 한 편의 최소 형상(구 DrainPaper와 같은 칸). */
+type PaperRow = { id: string; title: string | null; pages: string[] | null; fullText: string | null };
+
+/** 정리 노트 — 본문 전량 투입 → 노트 저장. 반환값이 곧 제안 입력(suggest 단독 경로의 loadSuggestInput과 같은 digest 함수). */
+async function writeNote(db: Db, p: PaperRow, llm: LlmTracker, log: (m: string) => void): Promise<SuggestInput> {
+  const fact = await buildFactPackage(db, p.id);
+  const context = buildPaperContext({ pages: p.pages, fullText: p.fullText });
+  log(`정리 노트: ${p.title}`);
+  const r = await llm.call(buildNotePrompt({ title: p.title ?? "(무제)", context, fact }));
+  const system = await buildSystemPackage(db, p.id);
+  await ingestNote(db, p.id, r.text, {
+    model: replyLabel(r),
+    effort: replyEffort(r),
+    contextSnapshot: { taskCount: system.taskSlugs.length, conceptCount: system.conceptSlugs.length },
+  });
+  const a = parseNoteOutput(r.text);
+  return { signals: a.signals, sectionsDigest: buildSectionsDigest(a.sections) };
+}
+
+/** 연결 제안 — 체계 목록은 여기서 다시 읽는다(suggest 단독 경로엔 정리 노트 단계가 없다). */
+async function writeSuggest(
+  db: Db, p: PaperRow, input: SuggestInput, llm: LlmTracker, log: (m: string) => void,
+): Promise<IngestSuggestionsResult> {
+  const system = await buildSystemPackage(db, p.id);
+  log(`연결 제안: ${p.title}`);
+  const raw = await llm.text(buildSuggestPrompt({
+    title: p.title ?? "(무제)", signals: input.signals, sectionsDigest: input.sectionsDigest, system,
+  }));
+  return ingestSuggestions(db, p.id, raw); // 성공 시 suggestVersion 기록도 여기서(ingest-note.ts)
+}
+
+/** 완료 줄 — 꼬리 셋은 조건부(평소엔 안 보이고, 보이면 LLM이 흘린 slug·거절 스킵·상한 드롭을 말한다). */
+function suggestDoneLine(title: string | null, r: IngestSuggestionsResult): string {
+  return `완료 ${title} — 적립 ${r.deposited}건·자동연결 ${r.autoApplied}건`
+    + `${r.skippedUnknown > 0 ? `·미존재 slug 드롭 ${r.skippedUnknown}건` : ""}`
+    + `${r.skippedRejected > 0 ? `·거절/pending 스킵 ${r.skippedRejected}건` : ""}`
+    + `${r.droppedOverCap > 0 ? `·상한 초과 드롭 ${r.droppedOverCap}건` : ""}`;
+}
+
+async function runPaperUnit(ctx: JobCtx, queue: PaperQueue): Promise<UnitResult> {
+  const cd = unitCooldown(queue);
+  const t = await nextPaperTarget(ctx.db, queue, ctx.manual ? [] : cd.activeIds(new Date()));
+  if (t == null) { ctx.log(`${queue} — 대상 없음`); return emptyUnit(); }
+
+  const llm = trackLlm(ctx);
+  const counters: Record<string, number> = {};
+  const finish = (status: UnitResult["status"], error?: string): UnitResult => ({
+    status, unitId: t.id, counters: { ...counters, ...llm.counters() }, ...llm.stamp(),
+    ...(error === undefined ? {} : { error }),
+  });
+  try {
+    const [p] = await ctx.db
+      .select({ id: papers.id, title: papers.title, pages: papers.pages, fullText: papers.fullText })
+      .from(papers)
+      .where(eq(papers.id, t.id));
+    // 큐 술어가 fullText not null이라 여기 오는 것은 선별과 읽기 사이의 경합(삭제 등)뿐이다.
+    if (!p?.fullText) { ctx.log(`skip ${t.id} — fullText 없음`); return emptyUnit(); }
+
+    let input: SuggestInput;
+    if (queue === "note") {
+      input = await writeNote(ctx.db, p, llm, ctx.log);
+      counters.doneA = 1;
+      if (ctx.shouldStop()) {
+        ctx.log(`완료(정리 노트만) ${p.title} — 종료 요청, 연결 제안은 suggest 잡이 잇는다`);
+        return finish("ok");
+      }
+    } else {
+      const loaded = await loadSuggestInput(ctx.db, p.id);
+      // 큐 술어가 노트 있음을 요구하므로 여기도 경합뿐이다.
+      if (loaded == null) { ctx.log(`skip ${t.id} — 노트 없음`); return emptyUnit(); }
+      input = loaded;
+    }
+    const r = await writeSuggest(ctx.db, p, input, llm, ctx.log);
+    if (queue === "suggest") counters.doneB = 1;
+    counters.deposited = r.deposited;
+    counters.autoApplied = r.autoApplied;
+    counters.skippedRejected = r.skippedRejected;
+    counters.skippedUnknown = r.skippedUnknown;
+    ctx.log(suggestDoneLine(p.title, r));
+    return finish("ok");
+  } catch (e) {
+    // 한도는 논문 단위 격리 대상이 아니다 — 억제에 넣으면 재개 뒤 그 논문만 더 굶는다.
+    const limit = asLimitError(e);
+    if (limit) return blockedUnit(t.id, limit, { ...counters, ...llm.counters() });
+    counters.failed = 1;
+    cd.add(t.id, new Date());
+    const error = formatRunError(e);
+    ctx.log(`실패 ${t.id}: ${error} · 이 논문은 잠시 건너뛴다(실패가 반복될수록 간격이 2배씩 — [지금 실행]을 누르면 즉시)`);
+    return finish("failed", error);
+  }
+}
+
+// hasWork = countPaperQueue 1문장 — note·suggest는 cheapBacklog 잡(웹 상태 표가 렌더마다 부른다).
+export const noteRunners: JobRunners = {
+  hasWork: (ctx) => countPaperQueue(ctx.db, "note", unitCooldown("note").activeIds(new Date())),
+  runOne: (ctx) => runPaperUnit(ctx, "note"),
+};
+
+export const suggestRunners: JobRunners = {
+  hasWork: (ctx) => countPaperQueue(ctx.db, "suggest", unitCooldown("suggest").activeIds(new Date())),
+  runOne: (ctx) => runPaperUnit(ctx, "suggest"),
+};
