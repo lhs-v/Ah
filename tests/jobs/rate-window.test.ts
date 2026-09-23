@@ -116,6 +116,19 @@ describe("dailyCounter — 전역 일일 총량(로컬 자정 리셋)", () => {
     expect(c.count(day(24, 0))).toBe(1);
   });
 
+  it("자정은 데몬 프로세스의 로컬 시간대 기준이다 — Asia/Seoul이면 15:00Z에 리셋된다", () => {
+    const saved = process.env.TZ;
+    process.env.TZ = "Asia/Seoul"; // UTC+9, 서머타임 없음
+    try {
+      const c = dailyCounter();
+      c.add(new Date("2026-09-23T14:59:59.999Z"), 5); // 서울 23:59:59.999
+      expect(c.count(new Date("2026-09-23T14:59:59.999Z"))).toBe(5);
+      expect(c.count(new Date("2026-09-23T15:00:00.000Z"))).toBe(0); // 서울 24일 00:00
+    } finally {
+      if (saved === undefined) delete process.env.TZ; else process.env.TZ = saved;
+    }
+  });
+
   it("같은 날 안에서는 시각이 바뀌어도 누적된다", () => {
     const c = dailyCounter();
     c.add(day(23, 0, 0, 0, 1));

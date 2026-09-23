@@ -88,19 +88,18 @@ export function isPaused(until: Date | null, now: Date): boolean {
 }
 
 /**
- * 이 잡의 LLM 호출을 받을 공급자 — 주 공급자가 살아 있으면 주, 막혔으면 폴백일 때만 반대편, 둘 다
- * 막혔으면 null(= 정지). 반대편 계산은 llm-provider.ts otherProvider와 같은 뜻이다(그 모듈은 schema
- * 런타임을 끌어오므로 순수 판정 모듈에서는 한 줄로 적는다).
+ * 이 잡의 LLM 호출을 받을 공급자 — 주 공급자가 살아 있으면 주, 막혔으면 폴백 공급자(있을 때만), 둘 다
+ * 막혔으면 null(= 정지). 폴백 공급자는 정책 해석(policy.ts resolveJobPolicy)이 이미 푼 `fallbackProvider`
+ * 칸이 원천이다(non-null = 폴백 켬) — 반대편 계산을 여기서 다시 적지 않는다(규칙 한 벌).
  */
 export function routeProvider(
-  policy: Pick<EffectiveJobPolicy, "provider" | "fallback">,
+  policy: Pick<EffectiveJobPolicy, "provider" | "fallbackProvider">,
   paused: ProviderPause,
   now: Date,
 ): LlmProvider | null {
   if (!isPaused(paused[policy.provider], now)) return policy.provider;
-  if (!policy.fallback) return null;
-  const other: LlmProvider = policy.provider === "claude" ? "codex" : "claude";
-  return isPaused(paused[other], now) ? null : other;
+  const fb = policy.fallbackProvider;
+  return fb != null && !isPaused(paused[fb], now) ? fb : null;
 }
 
 /** 주기 도래 — 마지막 성공 + 간격 ≤ now(경계 포함: "이제 돌릴까"는 제때여야 한다). 간격은 잡별 덮어쓰기
@@ -118,7 +117,7 @@ export function jobVerdict(job: JobState, s: SchedulerInput): JobVerdict {
     if (routeProvider(job.policy, s.paused, s.now) == null) return "paused";
     if (s.dailyRemaining != null && s.dailyRemaining <= 0) return "daily_cap";
   }
-  if (job.backoffUntil != null && job.backoffUntil.getTime() > s.now.getTime()) return "backoff";
+  if (isPaused(job.backoffUntil, s.now)) return "backoff"; // 정지와 같은 경계 — 정확히 그 시각이면 풀린다
   if (job.meta.usesWindow && !s.inWindow) return "window";
   if (job.meta.mode === "periodic") {
     if (!periodicDue(job, s.now)) return "not_due";

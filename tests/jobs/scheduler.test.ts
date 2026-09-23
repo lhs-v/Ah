@@ -24,7 +24,7 @@ type JobPatch = Partial<Omit<JobState, "id" | "meta" | "policy">> & { policy?: P
 
 /** 기본 = 켜짐·claude·폴백 끔·일감 1·상한 여유 5·한 번도 안 돎·백오프 없음·수동 아님.
  *  폴백 칸(fallbackProvider·Model·Effort)은 T2 resolveJobPolicy의 규칙대로 provider·fallback에서 파생한다
- *  (fallback=false면 셋 다 null, 켜짐이면 반대편 공급자 — 판정은 provider·fallback만 읽는다). */
+ *  (fallback=false면 셋 다 null, 켜짐이면 반대편 공급자 — 판정은 provider·fallbackProvider를 읽는다). */
 function job(id: JobId, p: JobPatch = {}): JobState {
   const { policy, ...rest } = p;
   const d = JOB_META[id].defaults;
@@ -330,16 +330,16 @@ describe("isPaused · routeProvider — 정지와 폴백 경로", () => {
     expect(isPaused(ago(HOUR), NOW)).toBe(false);
   });
 
-  it("routeProvider: 주 공급자가 살아 있으면 주, 막히면 폴백일 때만 반대편, 둘 다 막히면 null", () => {
+  it("routeProvider: 주 공급자가 살아 있으면 주, 막히면 fallbackProvider(non-null일 때만), 둘 다 막히면 null", () => {
     const free = { claude: null, codex: null };
     const claudeOut = { claude: later(HOUR), codex: null };
     const codexOut = { claude: null, codex: later(HOUR) };
     const bothOut = { claude: later(HOUR), codex: later(HOUR) };
-    expect(routeProvider({ provider: "claude", fallback: false }, free, NOW)).toBe("claude");
-    expect(routeProvider({ provider: "claude", fallback: false }, claudeOut, NOW)).toBeNull();
-    expect(routeProvider({ provider: "claude", fallback: true }, claudeOut, NOW)).toBe("codex");
-    expect(routeProvider({ provider: "claude", fallback: true }, bothOut, NOW)).toBeNull();
-    expect(routeProvider({ provider: "codex", fallback: false }, claudeOut, NOW)).toBe("codex");
-    expect(routeProvider({ provider: "codex", fallback: true }, codexOut, NOW)).toBe("claude");
+    expect(routeProvider({ provider: "claude", fallbackProvider: null }, free, NOW)).toBe("claude");
+    expect(routeProvider({ provider: "claude", fallbackProvider: null }, claudeOut, NOW)).toBeNull();
+    expect(routeProvider({ provider: "claude", fallbackProvider: "codex" }, claudeOut, NOW)).toBe("codex");
+    expect(routeProvider({ provider: "claude", fallbackProvider: "codex" }, bothOut, NOW)).toBeNull();
+    expect(routeProvider({ provider: "codex", fallbackProvider: null }, claudeOut, NOW)).toBe("codex");
+    expect(routeProvider({ provider: "codex", fallbackProvider: "claude" }, codexOut, NOW)).toBe("claude");
   });
 });
