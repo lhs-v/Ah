@@ -1,0 +1,197 @@
+/**
+ * 잡 회차 요약 한 줄(실행 구조 리뉴얼 스펙 §5) — job_runs 행(job · summary jsonb · unit_count) → 사람이 읽는 문장.
+ *
+ * 왜 한 벌인가: 구 summarizeRun(src/ops/job-runs.ts)은 잡 id를 받지 않아 **키 모양으로 생산자를 추측**했다.
+ * 노트 러너 칸 · 주간 계열(weekly·rebuild·judge·{value}) 칸 · 큐레이션(`called` 입구) 칸의 세 갈래가 한
+ * 함수에 얽혀, 같은 이름 키(judge의 candidates · s2의 skipped vs curate)가 충돌하지 않게 입구 술어로 피해
+ * 다녔고, 기관 검증의 프로필이 "저자 프로필"로 찍혔고, 수확 4잡은 "완료" 한 단어였다. 행이 job을 들고 있으니
+ * 이제 **잡의 라벨 표를 고르고 그 표만 읽는다** — 충돌이 구조적으로 사라진다.
+ *
+ * 키 어휘 = 러너 실제 키(판정 R36): 새 행의 counters는 Task 4·Task 5 러너가 낸 숫자 칸 그대로다(Task 7
+ * addCounters가 비숫자를 버리므로 불리언·배열은 오지 않는다 — curate called 0/1 · judge skipped 1 · 수확
+ * failed·errors 수). 0051 이전 행은 같은 잡 이름에 옛 형상(불리언·배열·s2Filled·{value})을 남겼으므로 머리
+ * 함수는 둘 다 받고, countOf는 배열을 길이로 세며, 옛 키는 새 키와 같은 라벨로 한 줄씩 둔다.
+ * 표 키는 생산자 타입의 keyof에 묶는다(Vocab<T>) — 생산자가 키를 개명하면 여기서 tsc가 터진다(구
+ * SummarizableKey 규율의 계승). 생산자 타입이 없는 새 키(러너 counters는 Record<string, number>)는 아래
+ * 로컬 형상 타입에 적는다. 라벨 한 줄을 지우는 무력화는 tsc가 못 잡으므로 tests/jobs/summary.test.ts가 킬
+ * 스위치다. 러너가 새 키를 만들면 이 표에 한 줄을 얹는 것이 같은 커밋의 일이다.
+ *
+ * 버킷 행(Task 7 — 즉시·배치 잡의 60분 묶음)의 고정 칸(units*·lastUnitId)은 싣지 않는다(실패 수는 잡
+ * counters가 센다). 실패 사유 lastError는 끝에 "마지막 실패: …"로 — error("오류: …")는 행 전체 예외 전용이다.
+ *
+ * 구 잡 셋(ids.ts LEGACY_JOB_NAMES)은 과거 행 판독용 요약 표를 둔다(새 행은 안 생긴다). 은퇴 이름 중
+ * 트립와이어 금지어는 이 파일에 적지 않는다 — 구 표는 LEGACY_JOB_NAMES로 펼친다. 잡 **이름 라벨**은 여기 두지
+ * 않는다 — registry-meta.ts의 jobLabelOf 한 벌(R27)이다.
+ * 순수 모듈 — 값 import는 순수 상수 모듈 둘(ids·registry-meta)뿐이고 나머지는 타입이다(서버·화면 공용).
+ */
+import { isJobId, LEGACY_JOB_NAMES, type JobRunName, type LegacyJobName } from "./ids";
+import { JOB_META } from "./registry-meta";
+import type { BucketRunSummary } from "./run-record";
+import type {
+  ABORTED_RUN_SUMMARY, BlockedRunSummary, ErrorRunSummary, NoteRunSummary,
+  RebuildRunSummary, ValueRunSummary, WeeklyRunSummary,
+} from "@/ops/job-runs";
+import type { EnrichTally } from "@/notes/run-enrich";
+import type { PassVTally } from "@/verify/run-verify";
+import type { CurateRunSummary } from "@/curate/run";
+import type { JudgeBatchResult } from "@/citations/llm-judge";
+import type { HarvestReport } from "@/ingest/harvest";
+import type { CwcHarvestReport } from "@/ingest/harvest-cwc";
+import type { GithubReport } from "@/ingest/github";
+import type { ConfReport } from "@/ingest/conferences";
+
+/** 라벨 표 한 줄 = [생산자 키, 화면 라벨]. 키를 생산자 타입의 keyof로 묶는다(개명하면 여기가 tsc 빨강). */
+type Vocab<T> = readonly (readonly [key: keyof T & string, label: string])[];
+
+/** 한 칸을 런타임에 다시 확인하려고 읽을 때의 형상 — 키는 생산자 타입에 묶고 값은 모른다(DB jsonb). */
+type Loose<T> = { [K in keyof T]?: unknown };
+
+/** 좌초 종결 행의 요약 형상 — 생산자는 abortUnfinishedRuns 한 곳(타입만 빌린다: 이 모듈을 순수로 두려고). */
+type AbortedRunSummary = typeof ABORTED_RUN_SUMMARY;
+
+// ── 생산자 타입이 없는 새 counters 키(R36) — 이름은 Task 5 runners/harvest.ts의 counters 리터럴 그대로 ──
+/** s2 회차: 새 행 = { filled, done, skipped, failed, remaining } · 0051 이전 weekly-steps 행 = 리포트 + s2Filled. */
+type S2Counters = HarvestReport & { filled: number; s2Filled: number };
+/** authors 회차: 새 행 = { updated, failed } · 0051 이전 행 = 숫자 원반환 {value}(recordRun toSummary). */
+type AuthorsCounters = ValueRunSummary & { updated: number; failed: number };
+
+export type SummaryRule = {
+  /** 순서대로 `라벨 N` — 숫자는 그대로, 배열은 길이(과거 수확 리포트의 failed·errors 목록). 0·빈 값은 싣지 않는다. */
+  counters: Vocab<Record<string, unknown>>;
+  /** 표로 못 적는 칸(입구 여부 등) — counters 앞에 선다. */
+  head?: (s: Record<string, unknown>) => string[];
+};
+
+// note 단위는 doneA만, suggest 단위는 doneB만 싣는다(Task 4 — note→suggest를 이어 붙여도 제안 적립은 deposited 칸).
+const NOTE: Vocab<NoteRunSummary> = [["doneA", "정리 노트"], ["failed", "실패"]];
+const SUGGEST: Vocab<NoteRunSummary> = [["doneB", "연결 제안"], ["failed", "실패"]];
+const ENRICH: Vocab<EnrichTally> = [
+  ["doneD", "절 보강"], ["failedD", "절 보강 실패"],
+  ["dSectionSumMismatch", "⚠ 절 집계 불일치"], // 도달 불가여야 정상 — 보이면 인입이 절을 흘린 것
+];
+// 파싱 실패(vUnparsed)는 실패(failedV)와 뜻이 다르지만(카드 pending 유지·재선정) 이력에는 떠야 한다 —
+// 전량 파싱 실패 묶음이 '완료'로 남으면 재선정 루프가 숨는다.
+const VERIFY_FAIL: Vocab<PassVTally> = [["failedV", "검증 실패"], ["vUnparsed", "검증 파싱실패"]];
+const VERIFY_BENCHMARK: Vocab<PassVTally> = [["doneV", "검증"], ...VERIFY_FAIL];
+const VERIFY_AUTHOR: Vocab<PassVTally> = [
+  ["doneV", "검증"], ["vProfiled", "저자 프로필"], ["vCorrected", "저자 교정"], ["vAmbiguous", "저자 모호"], ...VERIFY_FAIL,
+];
+const VERIFY_INSTITUTION: Vocab<PassVTally> = [
+  ["doneV", "검증"], ["vPromoted", "기관 승격"], ["vProfiled", "기관 프로필"], ...VERIFY_FAIL,
+];
+// 라벨 "건너뜀"(최종 리뷰 m6): 안전장치 강등분은 `제안`이 세고, 이 칸은 회차가 손대지 않은 항목(중복·부재·실패)이다.
+// "출력 못 읽음"(수정 라운드 1 C): 그 묶음은 노출 도장도 "다르다" 기억도 안 남겨 다음 회차가 같은 후보를 다시 본다.
+const CURATE: Vocab<CurateRunSummary> = [
+  ["merged", "병합"], ["renamed", "개명"], ["proposed", "제안"], ["skipped", "건너뜀"], ["unreadable", "출력 못 읽음"],
+];
+const JUDGE: Vocab<JudgeBatchResult> = [["promoted", "승격"], ["judged", "판정"], ["parseFailed", "파싱 실패"]];
+const REBUILD: Vocab<RebuildRunSummary> = [["auto", "확정"], ["pending", "대기"], ["unrecognizedStyle", "형식 미인식"]];
+const CWC: Vocab<CwcHarvestReport> = [["done", "수확"], ["failed", "실패"], ["remaining", "남음"]];
+/** s2 회차 = 폴백 논문 S2 채움 → 재수확(Task 5 runners/harvest.ts). filled·s2Filled는 한 행에 같이 오지 않는다. */
+const S2: Vocab<S2Counters> = [
+  ["done", "수확"], ["filled", "폴백 채움"], ["s2Filled", "폴백 채움"], ["failed", "실패"], ["remaining", "남음"],
+];
+const GITHUB: Vocab<GithubReport> = [["done", "갱신"], ["skipped", "건너뜀"]];
+const CONFERENCES: Vocab<ConfReport> = [["labeled", "라벨"], ["matched", "매칭"], ["errors", "스캔 오류"]];
+/** updated(새 행)·value(과거 행)는 한 행에 같이 오지 않는다. */
+const AUTHORS: Vocab<AuthorsCounters> = [["updated", "프로필"], ["value", "프로필"], ["failed", "실패"]];
+// ── 구 잡(과거 행만) ──
+// 구 노트 러너는 한 회차에 네 큐를 돌았다 — 나열은 구 요약의 순서(note→suggest→공급자→verify→enrich→실패들) 그대로.
+const LEGACY_NOTES: Vocab<NoteRunSummary> = [
+  ["doneA", "정리 노트"], ["doneB", "연결 제안"],
+  ["llmClaude", "claude"], ["llmCodex", "codex"], ["llmFallbacks", "폴백"],
+  ["doneV", "검증"], ["vProfiled", "저자 프로필"], ["vCorrected", "저자 교정"], ["vAmbiguous", "저자 모호"], ["vPromoted", "기관 승격"],
+  ["doneD", "절 보강"],
+  ["failed", "실패"], ["failedV", "검증 실패"], ["vUnparsed", "검증 파싱실패"], ["failedD", "절 보강 실패"],
+  ["dSectionSumMismatch", "⚠ 절 집계 불일치"],
+];
+// 구 주간 묶음 행은 {steps}, 나머지 구 회차 행은 {value}만 남겼다 — 두 칸이 한 행에 같이 온 적이 없어 한 표로 읽는다.
+const LEGACY_BATCH: Vocab<WeeklyRunSummary & ValueRunSummary> = [["steps", "스텝"], ["value", "결과"]];
+
+/** 구 잡 셋의 요약 규칙 — 이름 리터럴 없이 LEGACY_JOB_NAMES로 펼친다(머리주석). */
+const LEGACY_RULES = Object.fromEntries(
+  LEGACY_JOB_NAMES.map((name) => [name, { counters: name === "notes" ? LEGACY_NOTES : LEGACY_BATCH }]),
+) as Record<LegacyJobName, SummaryRule>;
+
+/** 큐레이션 입구 — 후보 수와 호출 유무는 0이어도 싣는다(안 부른 회차와 부르고 빈손인 회차를 가르려고).
+ *  called: 새 행은 0/1(Task 4 curateCounters), 과거 행은 불리언 — 둘 다 아니면 입구 없음. */
+function curateHead(s: Record<string, unknown>): string[] {
+  const c = s as Loose<CurateRunSummary>;
+  const called = typeof c.called === "boolean" ? c.called : typeof c.called === "number" ? c.called > 0 : null;
+  if (called == null) return [];
+  const parts = [`큐레이션 후보 ${typeof c.candidates === "number" ? c.candidates : 0}`];
+  if (!called) parts.push("호출 없음");
+  // 묶음별 호출(0050) — 0050 이전 행에는 calls가 없어 줄이 한 글자도 안 바뀐다.
+  else if (typeof c.calls === "number") parts.push(`호출 ${c.calls}`);
+  return parts;
+}
+
+/** Ollama 미가동 회차 — 새 행은 counters { skipped: 1 }(Task 4 judge 러너), 과거 행은 judgeBatch의 { skipped: true }.
+ *  '완료'로 남으면 J5 실측이 헛돈다. */
+function judgeHead(s: Record<string, unknown>): string[] {
+  const k = (s as Loose<JudgeBatchResult>).skipped;
+  return k === true || (typeof k === "number" && k > 0) ? ["Ollama 미가동 — 건너뜀"] : [];
+}
+
+/** job_runs.job 어휘 전부의 요약 규칙(현행 14 + 구 3 — Record라 하나라도 빠지면 tsc 빨강). */
+export const SUMMARY_RULES: Record<JobRunName, SummaryRule> = {
+  note: { counters: NOTE },
+  suggest: { counters: SUGGEST },
+  enrich: { counters: ENRICH },
+  "verify.benchmark": { counters: VERIFY_BENCHMARK },
+  "verify.author": { counters: VERIFY_AUTHOR },
+  "verify.institution": { counters: VERIFY_INSTITUTION },
+  curate: { counters: CURATE, head: curateHead },
+  judge: { counters: JUDGE, head: judgeHead },
+  cwc: { counters: CWC },
+  github: { counters: GITHUB },
+  conferences: { counters: CONFERENCES },
+  s2: { counters: S2 },
+  authors: { counters: AUTHORS },
+  rebuild: { counters: REBUILD },
+  ...LEGACY_RULES,
+};
+
+function countOf(v: unknown): number {
+  if (typeof v === "number") return v;
+  if (Array.isArray(v)) return v.length;
+  return 0;
+}
+
+/**
+ * 한 행의 요약 한 줄. 조각 순서: 중단 → ⏸ 한도 → 단위 머리 → 잡 입구(head) → 라벨 표 → 마지막 실패 → 오류 사유.
+ * summary는 DB jsonb(과거 행 포함)라 모든 칸을 런타임에 다시 확인한다(typeof·isArray) — 타입 캐스트는
+ * 참조를 생산자 타입에 묶는 용도일 뿐이다.
+ */
+export function summarizeRun(job: JobRunName, summary: Record<string, unknown>, unitCount: number): string {
+  const parts: string[] = [];
+  // 좌초 종결(abortUnfinishedRuns)은 사유 칸을 기존 요약에 **병합**한다(Task 8 코디네이터 판정 a) — 버킷 행이면
+  // 그 시간 앞 단위들의 집계가 남아 있으므로 사유를 맨 앞에 세우고 집계를 그대로 잇는다(회차 행은 사유뿐).
+  if (typeof (summary as Loose<AbortedRunSummary>).reason === "string") parts.push("중단 — 러너 재시작");
+  // blocked는 앞 — 뒤에 묻히면 "실패 1" 옆에서 고장처럼 읽힌다. 사유는 고정 형상 "limit:<provider>"(R37),
+  // 재설정 시각은 알 때만(지어내지 않는다).
+  const blocked = summary as Loose<BlockedRunSummary>;
+  if (typeof blocked.blockedReason === "string") {
+    const reset = typeof blocked.resetAt === "string" ? ` · 재설정 ${blocked.resetAt}` : "";
+    parts.push(`⏸ 한도 일시정지(${blocked.blockedReason}${reset})`);
+  }
+  // 단위 머리 — 즉시·배치 잡은 60분 묶음 행에 단위를 누적하므로 "논문 3"이 그 행의 크기다(스펙 §5).
+  // 주기 잡은 단위가 "회차"라 머리가 뜻이 없고, 구 잡은 메타가 없다.
+  if (isJobId(job) && JOB_META[job].mode !== "periodic" && unitCount > 0) {
+    parts.push(`${JOB_META[job].unit} ${unitCount}`);
+  }
+  // job은 DB text라 표 밖 값이 올 수 있다(enum은 TS만 좁힌다) — 그때는 머리·사유만 남는다.
+  const rule: SummaryRule = SUMMARY_RULES[job] ?? { counters: [] };
+  if (rule.head) parts.push(...rule.head(summary));
+  for (const [key, label] of rule.counters) {
+    const n = countOf(summary[key]);
+    if (n > 0) parts.push(`${label} ${n}`);
+  }
+  // 버킷 행의 가장 최근 단위 실패 사유(Task 7) — 행 전체가 예외로 끝난 것이 아니라 "오류:"와 말을 가른다.
+  const lastError = (summary as Loose<BucketRunSummary>).lastError;
+  if (typeof lastError === "string") parts.push(`마지막 실패: ${lastError.slice(0, 80)}`);
+  // 오류는 끝에 — partial 회차(S2 429 등)는 해낸 일과 멈춘 사유가 한 줄에 같이 선다.
+  const err = (summary as Loose<ErrorRunSummary>).error;
+  if (typeof err === "string") parts.push(`오류: ${err.slice(0, 80)}`);
+  return parts.length > 0 ? parts.join(" · ") : "완료";
+}

@@ -1,10 +1,8 @@
 /** §10 job_runs 기록 계층 — recordRun 래퍼·최근 이력·잡별 마지막 성공 로더. */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { recordRun, recentRuns, lastOkBySource, lastOkRunOf, failureStreakOf, runFailureStreak, summarizeRun, formatRunError, BlockedSignal, abortUnfinishedRuns, ABORTED_RUN_SUMMARY, type WeeklyRunSummary, type ValueRunSummary, type ErrorRunSummary, type BlockedRunSummary } from "@/ops/job-runs";
-import type { BuildReport } from "@/citations/build";
-import type { JudgeBatchResult } from "@/citations/llm-judge";
-import type { CurateRunSummary } from "@/curate/run";
+// summarizeRun 트립와이어는 실행 구조 Task 8에서 tests/jobs/summary.test.ts로 옮겼다(잡별 표로 다시 씀).
+import { recordRun, recentRuns, lastOkBySource, lastOkRunOf, failureStreakOf, runFailureStreak, formatRunError, BlockedSignal, abortUnfinishedRuns, ABORTED_RUN_SUMMARY } from "@/ops/job-runs";
 import { LimitError } from "@/notes/llm-limit";
 import { jobRuns } from "@/db/schema";
 import { desc, eq } from "drizzle-orm";
@@ -166,6 +164,18 @@ describe("recentRuns", () => {
     expect(rows[0].job).toBe("rebuild"); // 마지막이 먼저
     expect(rows[1].job).toBe("s2");
   });
+
+  it("job을 주면 그 잡의 회차만(이력 표 잡 필터 · 표 로더의 잡별 최근 N — 실행 구조 Task 8)", async () => {
+    const db = await createTestDb();
+    await db.insert(jobRuns).values([
+      { job: "verify.author", startedAt: new Date("2026-09-23T00:00:00Z"), ok: true, unitCount: 2 },
+      { job: "cwc", startedAt: new Date("2026-09-23T01:00:00Z"), ok: true },
+      { job: "verify.author", startedAt: new Date("2026-09-23T02:00:00Z"), ok: false, status: "failed" },
+    ]);
+    const rows = await recentRuns(db, 10, "verify.author");
+    expect(rows.map((r) => r.startedAt.toISOString())).toEqual(["2026-09-23T02:00:00.000Z", "2026-09-23T00:00:00.000Z"]);
+    expect((await recentRuns(db, 10)).length).toBe(3); // 필터 없음 = 전 잡(기존 동작)
+  });
 });
 
 describe("lastOkBySource", () => {
@@ -187,154 +197,6 @@ describe("lastOkBySource", () => {
     const [rows] = await db.select().from(jobRuns).where(eq(jobRuns.job, "conferences"));
     expect(map.conferences).toBeInstanceOf(Date);
     expect(rows).toBeDefined();
-  });
-});
-
-/**
- * /status 이력 한 줄 요약. 화면(page.tsx)에 살던 순수 함수를 여기로 옮겼다 — 러너가 회차마다
- * 무엇을 남기는지가 계약인데, 화면 안에 있으면 아무도 못 잡는다(리뷰어가 이 함수를 손으로
- * 복사해 먹여 보고서야 절 보강이 통째로 안 보이는 것을 발견했다).
- *
- * 규율은 러너의 집계와 같다: **단위가 다른 숫자는 갈라 보인다.** doneA/doneB를 가른 이유가
- * "B 백로그가 줄고 있나"를 이력에서 읽기 위해서인데, D가 빠지면 개념 보강 회차 전체가
- * "완료" 한 단어로 남는다.
- */
-describe("summarizeRun", () => {
-  it("pass d 회차가 '완료' 한 단어로 뭉개지지 않는다(절 보강 진행이 이력에 남는다)", () => {
-    const s = summarizeRun({ targets: 0, done: 0, failed: 0, pass: "d", targetsD: 3, doneD: 3, dCreated: 4 });
-    expect(s).toContain("절 보강 3");
-    expect(s).not.toBe("완료");
-  });
-
-  it("all 회차는 세 pass를 나란히 보여준다(한 숫자로 합치지 않는다)", () => {
-    const s = summarizeRun({ doneA: 1, doneB: 1, doneD: 3 });
-    expect(s).toBe("정리 노트 1 · 연결 제안 1 · 절 보강 3");
-  });
-
-  it("실패는 pass별로 보인다 — 실패만 있는 회차가 '완료'로 남지 않는다", () => {
-    // 절 보강이 2종 연속 죽은 회차. 러너가 failedD를 따로 센 이유가 여기서 값을 한다.
-    const s = summarizeRun({ doneA: 1, doneB: 1, doneD: 0, failedD: 2 });
-    expect(s).toContain("절 보강 실패 2");
-    expect(s).toContain("정리 노트 1");
-    // 논문 실패도 같은 이유로 보인다(단위가 달라 한 칸에 합치지 않는다).
-    expect(summarizeRun({ targets: 3, done: 0, failed: 3 })).toContain("실패 3");
-  });
-
-  // V 큐(검증 라인 V-Task 5) — 요약 키 확장은 의식적 계약 변경이라 이 트립와이어를 같은 커밋에서
-  // 갱신한다(NoteRunSummary 도크). D와 같은 규율: 킬 스위치는 "뭉개지지 않는다"다.
-  it("pass v 회차가 '완료' 한 단어로 뭉개지지 않는다 — V 칸(검증·실패·파싱실패·저자 3칸)이 이력에 남는다", () => {
-    const s = summarizeRun({ pass: "v", targetsV: 5, doneV: 3, vCreated: 1, vFolded: 1, vAutoApproved: 1, failedV: 1 });
-    expect(s).toContain("검증 3");
-    expect(s).toContain("검증 실패 1");
-    expect(s).not.toBe("완료");
-    // 전량 파싱 실패 회차 — doneV·failedV 다 0이라 이 칸이 없으면 '완료'로 남아 재선정 루프가 숨는다.
-    expect(summarizeRun({ pass: "v", targetsV: 2, vUnparsed: 2 })).toBe("검증 파싱실패 2");
-    // 저자 검증기 칸(저자 스펙 §4.6 — 요약 키 공용 합산 이월 해소): 셋은 doneV에 합산되지만 판정 종류가
-    // 달라 따로 뜬다(단위가 다른 숫자는 갈라 둔다). 벤치마크만 도는 회차는 0이라 위 줄들이 안 바뀐다.
-    // pick 3줄 중 하나를 지우면 이 단언만 빨강(tsc는 pick 부재를 못 잡는다 — S-Task C2 실측과 같은 킬 스위치).
-    expect(summarizeRun({ pass: "v", targetsV: 4, doneV: 4, vProfiled: 2, vCorrected: 1, vAmbiguous: 1 }))
-      .toBe("검증 4 · 저자 프로필 2 · 저자 교정 1 · 저자 모호 1");
-    // 기관 검증기 칸(기관 스펙 §5.5): 라벨은 "기관 승격" — judge 잡의 `promoted`("승격")와 키·라벨이 갈린다(pick("promoted") 무변).
-    expect(summarizeRun({ pass: "v", targetsV: 2, doneV: 2, vPromoted: 2 })).toBe("검증 2 · 기관 승격 2");
-    expect(summarizeRun({ promoted: 1 })).toBe("승격 1");
-  });
-
-  // 공급자 이중화(§6) — "어느 공급자가 이 회차를 돌렸나·폴백이 몇 번 났나"를 이력이 스스로 말해야
-  // 한다(요약이 model 라벨만 들면 폴백이 난 회차와 안 난 회차가 구분되지 않는다). 0 칸은 안 싣는
-  // 규율은 위 칸들과 같다 — 단일 공급자로만 도는 보통 회차의 줄이 바뀌지 않는다.
-  it("공급자 이중화(§6): llmClaude·llmCodex·llmFallbacks가 요약에 뜬다(0은 생략)", () => {
-    expect(summarizeRun({ pass: "both", llmClaude: 3, llmCodex: 1, llmFallbacks: 1 })).toContain("claude 3·codex 1·폴백 1");
-    expect(summarizeRun({ pass: "both", llmClaude: 3, llmCodex: 0, llmFallbacks: 0 })).not.toContain("폴백");
-  });
-
-  // ── S-Task C2 트립와이어: 주간 계열(비-notes) 잡 요약 키 ─────────────────────────
-  // 생산자 satisfies(run-weekly weekly 행·weekly-steps rebuild/judge 조립·toSummary {value})와
-  // 같은 계약의 소비면. 키 자체는 tsc(SummarizableKey=keyof·Partial 캐스트)가 잡지만, pick/push
-  // 한 줄이 지워지는 무력화는 tsc가 못 잡는다(실측) — 그 킬 스위치가 이 블록이다.
-  // 픽스처는 **생산자 타입**으로 묶는다(S-Task C 리뷰): 무타입 리터럴이면 생산자·shape 동반 개명
-  // 때도 초록이라 트립와이어가 헛돈다. (여분 키 리터럴은 satisfies 초과속성 검사와 충돌하므로
-  // 전체 형상은 BuildReport류 생산자 타입 주석으로, 정확 형상은 satisfies로.)
-  it("weekly 회차는 스텝 수가 남는다(WeeklyRunSummary)", () => {
-    expect(summarizeRun({ ok: true, steps: 8, ranAt: "2026-08-22T00:00:00Z" } satisfies WeeklyRunSummary))
-      .toBe("스텝 8");
-  });
-
-  it("rebuild 회차는 확정·대기·형식 미인식이 남는다(생산자 BuildReport → RebuildRunSummary)", () => {
-    const rebuild: BuildReport = {
-      auto: 3, pending: 1, skippedSameMonth: 0, s2Only: 0, removedStale: 0,
-      tierChanged: 0, gradeChanged: 0, zeroMentionPairs: 0, unrecognizedStyle: ["superscript"],
-    };
-    expect(summarizeRun(rebuild)).toBe("확정 3 · 대기 1 · 형식 미인식 1");
-  });
-
-  it("judge 회차는 승격·판정이 남는다(생산자 JudgeBatchResult → JudgeRunSummary)", () => {
-    const judge: JudgeBatchResult = { candidates: 9, judged: 5, applied: 4, promoted: 2, parseFailed: 0, samples: [] };
-    expect(summarizeRun(judge)).toBe("승격 2 · 판정 5");
-  });
-
-  it("숫자 원반환 잡(authors류)은 결과 N — toSummary {value} 감싸기(ValueRunSummary)", () => {
-    expect(summarizeRun({ value: 12 } satisfies ValueRunSummary)).toBe("결과 12");
-  });
-
-  it("(구) updated 키는 생산자 0 실측(S-Task C2)으로 제거 — 갱신 칸은 더 뜨지 않는다", () => {
-    expect(summarizeRun({ updated: 4 })).toBe("완료");
-  });
-
-  it("절 집계 불일치는 이력에 뜬다 — 도달 불가여야 정상이지만 뜨면 반드시 보여야 한다", () => {
-    // 이 칸을 요약에 넣은 이유가 "로그 한 줄로만 남으면 사라진다"였다. 집계 쪽은
-    // run-enrich.test.ts가 잡지만 **띄우는 단계**가 빠지면 그 판단이 통째로 무효가 된다
-    // (pick 한 줄을 지워도 전 스위트가 초록이었다 — 품질 리뷰가 실측).
-    expect(summarizeRun({ doneD: 3, dSectionSumMismatch: 1 })).toContain("절 집계 불일치 1");
-  });
-
-  // 큐레이션 회차(개념 층 §3.1) — 생산자는 데몬 drainCurate의 runCurate 반환(CurateRunSummary).
-  // 키 확장은 의식적 계약 변경이라 이 트립와이어를 같은 커밋에서 세운다(V 큐와 같은 규율).
-  it("curate 회차는 후보·병합·개명·제안·건너뜀이 남는다(CurateRunSummary)", () => {
-    expect(summarizeRun({ candidates: 7, called: true, calls: 3, unreadable: 0, merged: 2, renamed: 1, proposed: 1, skipped: 3 } satisfies CurateRunSummary))
-      .toBe("큐레이션 후보 7 · 호출 3 · 병합 2 · 개명 1 · 제안 1 · 건너뜀 3");
-    // 못 읽은 묶음은 별도 칸이다 — "부르고 빈손"과 "불렀는데 답을 못 읽음"은 다른 사실이다.
-    expect(summarizeRun({ candidates: 7, called: true, calls: 3, unreadable: 1, merged: 0, renamed: 0, proposed: 0, skipped: 0 } satisfies CurateRunSummary))
-      .toBe("큐레이션 후보 7 · 호출 3 · 출력 못 읽음 1");
-    // 0050 이전 행에는 calls 키가 없다 — 옛 이력 줄이 한 글자도 바뀌면 안 된다(summary는 DB jsonb다).
-    expect(summarizeRun({ candidates: 7, called: true, merged: 2, renamed: 1, proposed: 1, skipped: 3 }))
-      .toBe("큐레이션 후보 7 · 병합 2 · 개명 1 · 제안 1 · 건너뜀 3");
-    // 후보가 없어 호출조차 안 한 회차도 '완료'로 뭉개지지 않는다 — 안 부른 것과 부르고 빈손인 것은 다르다.
-    expect(summarizeRun({ candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0 } satisfies CurateRunSummary))
-      .toBe("큐레이션 후보 0 · 호출 없음");
-  });
-
-  it("curate 칸은 다른 잡의 같은 이름 키를 건드리지 않는다(candidates·skipped 충돌 회피)", () => {
-    // judge는 candidates를, s2 수확 리포트는 skipped를 이미 생산한다 — 그 두 잡의 요약 줄이
-    // 한 글자도 바뀌면 안 된다. 그래서 curate 칸의 입구는 curate 회차만 갖는 `called`(boolean)다.
-    expect(summarizeRun({ candidates: 9, judged: 5, applied: 4, promoted: 2, parseFailed: 0 })).toBe("승격 2 · 판정 5");
-    expect(summarizeRun({ done: 0, skipped: 3, remaining: 2 })).toBe("완료");
-  });
-
-  it("0인 칸은 싣지 않는다(빈 숫자로 줄을 채우지 않는다)", () => {
-    expect(summarizeRun({ doneA: 2, doneB: 0, doneD: 0, failed: 0, failedD: 0 })).toBe("정리 노트 2");
-  });
-
-  it("오류 요약은 그대로 앞세운다(기존 동작 — 생산자 recordRun catch의 ErrorRunSummary)", () => {
-    expect(summarizeRun({ error: "boom" } satisfies ErrorRunSummary)).toBe("오류: boom");
-  });
-
-  it("아무 카운트도 없으면 '완료'(기존 동작)", () => {
-    expect(summarizeRun({})).toBe("완료");
-  });
-
-  it("blocked 회차는 '한도 일시정지'가 맨 앞에 뜬다 — 실패 칸에 섞이면 사람이 고장으로 읽는다", () => {
-    expect(summarizeRun({ blockedReason: "limit:claude", resetAt: null } satisfies BlockedRunSummary))
-      .toBe("⏸ 한도 일시정지(limit:claude)");
-  });
-
-  it("재설정 예정을 알면 함께 싣는다(모르면 사유만 — 지어내지 않는다)", () => {
-    expect(summarizeRun({ blockedReason: "limit:codex", resetAt: "2026-09-20T03:00:00.000Z", doneA: 2 }))
-      .toContain("⏸ 한도 일시정지(limit:codex · 재설정 2026-09-20T03:00:00.000Z)");
-  });
-
-  it("막히기 전 집계도 같이 남는다 — 회차가 '한도' 한 단어로 뭉개지지 않는다", () => {
-    expect(summarizeRun({ blockedReason: "limit:claude", resetAt: null, doneA: 2, failed: 1 }))
-      .toContain("실패 1");
   });
 });
 
@@ -384,6 +246,16 @@ describe("abortUnfinishedRuns — 좌초 회차 종결", () => {
     const [d] = await db.select().from(jobRuns).where(eq(jobRuns.id, done.id));
     expect(d.ok).toBe(true);
     expect(d.summary).toEqual({ done: 3 });
+  });
+
+  it("요약은 덮지 않고 병합한다 — 단위 도중 죽은 버킷 행의 앞 단위 집계·LLM 호출 수가 남는다(실행 구조 Task 8 판정 a)", async () => {
+    const db = await createTestDb();
+    const bucket = { doneA: 2, llmClaude: 4, llmCodex: 0, unitsOk: 2, unitsFailed: 0, unitsBlocked: 0, lastUnitId: "p2" };
+    const [open] = await db.insert(jobRuns).values({ job: "note", summary: bucket, unitCount: 2 }).returning();
+    expect(await abortUnfinishedRuns(db)).toBe(1);
+    const [a] = await db.select().from(jobRuns).where(eq(jobRuns.id, open.id));
+    expect(a.status).toBe("aborted");
+    expect(a.summary).toEqual({ ...bucket, ...ABORTED_RUN_SUMMARY });
   });
 
   it("미완 행이 없으면 0(기동이 조용하다)", async () => {

@@ -33,7 +33,7 @@ export type ProposalCard = Pick<ProposalRow, "revisionId" | "methodName" | "acti
 
 export function CurateProposals(props: {
   proposals: ProposalCard[];
-  /** 마지막 성공 회차 — 서버에서 미리 포맷해 내린다(요약 문법은 job-runs.summarizeRun 한 원천). */
+  /** 마지막 성공 회차 — 서버에서 미리 포맷해 내린다(요약 문법은 jobs/summary.summarizeRun 한 원천). */
   lastRun: { when: string; summary: string } | null;
 }) {
   const { proposals, lastRun } = props;

@@ -15,8 +15,8 @@
  * 다시 열고(finished_at null), recordUnitEnd가 집계를 더해 닫는다. 그래야 화면의 "진행 중"과 저자/기관 상세의
  * "러너 실행 중"이 회차·버킷을 가리지 않고 `finished_at IS NULL ∧ job = …` 한 술어로 선다(끝난 뒤에만 쓰면
  * 버킷 잡은 "진행 중"이 영영 안 뜬다). 대가: 단위 도중 프로세스가 죽으면 기동 복구가 그 시간의 버킷 행을
- * 통째로 aborted로 닫고 요약을 사유 한 칸으로 덮는다 — 그 시간 앞 단위들의 집계가 사라진다. 죽음은 드물고
- * 손실은 한 시간치라 받는다; 같은 시간의 다음 단위는 aborted를 건너뛰고 새 행을 연다.
+ * 통째로 aborted로 닫는다 — 요약은 사유 칸을 **병합**해 그 시간 앞 단위들의 집계·호출 수를 남긴다(실행 구조
+ * Task 8 판정 a · job-runs abortUnfinishedRuns). 같은 시간의 다음 단위는 aborted를 건너뛰고 새 행을 연다.
  *
  * LLM 호출 수(판정 R35): 원천은 **러너 counters 한 곳**(llmClaude·llmCodex·llmFallbacks — Task 4 trackLlm).
  * 여기는 counters를 합산할 뿐 따로 더하지 않는다(두 원천을 더하면 요약과 일일 시드가 2배가 된다). "오늘 호출"

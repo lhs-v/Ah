@@ -5,7 +5,8 @@ import { loadRecentEvents } from "@/events/paper-events";
 import { recentEntityRevisions } from "@/classify/entity-history";
 import { EntityFeedSection } from "./entity-feed";
 import { RUNNER_GUARD_DAYS, type Freshness } from "@/ops/schedule";
-import { summarizeRun, type JobRunRow } from "@/ops/job-runs";
+import type { JobRunRow } from "@/ops/job-runs";
+import { summarizeRun } from "@/jobs/summary";
 import RunControls from "./run-controls";
 import RetryButton from "../retry-button";
 import DbAdmin from "./db-admin";
@@ -67,7 +68,7 @@ function fmtDuration(startedAt: Date, finishedAt: Date | null): string {
 const VISIBLE_RUNS = 8;
 
 function runRow(r: JobRunRow, now: number) {
-  const summaryText = summarizeRun((r.summary ?? {}) as Record<string, unknown>);
+  const summaryText = summarizeRun(r.job, (r.summary ?? {}) as Record<string, unknown>, r.unitCount);
   return (
     <div key={r.id} style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0.45rem 0.4rem", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
       <span style={{ flex: "0 0 84px", display: "flex", flexDirection: "column", gap: 1 }}>
@@ -199,8 +200,8 @@ export default async function StatusPage() {
           }))}
           lastRun={lastCurate == null ? null : {
             when: fmtAbs(lastCurate.startedAt),
-            // 요약 문법은 job-runs 한 원천 — 클라로 내리는 것은 **결과 문자열**뿐이다(이력 행과 같은 말).
-            summary: summarizeRun((lastCurate.summary ?? {}) as Record<string, unknown>),
+            // 요약 문법은 jobs/summary 한 원천 — 클라로 내리는 것은 **결과 문자열**뿐이다(이력 행과 같은 말).
+            summary: summarizeRun("curate", (lastCurate.summary ?? {}) as Record<string, unknown>, lastCurate.unitCount),
           }}
         />
       </section>

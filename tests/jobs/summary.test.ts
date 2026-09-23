@@ -1,0 +1,203 @@
+/**
+ * 요약 한 벌(실행 구조 리뉴얼 §5 · Task 8) — summarizeRun(job, summary, unitCount)의 잡×상태 표.
+ *
+ * 구 summarizeRun(src/ops/job-runs.ts)의 트립와이어를 옮겨 온 자리다: 라벨 한 줄을 지우는 무력화는 tsc가
+ * 못 잡으므로(키 개명만 잡는다 — 표가 keyof로 묶여 있어서) 여기 단언이 킬 스위치다.
+ * 픽스처 두 갈래: **새 행**은 러너 Produces 모양 그대로(Task 4·5 counters — 전부 숫자, R36 · 버킷 행은 Task 7
+ * 고정 칸 동반), **과거 행**(0051 이전 recordRun)은 생산자 타입으로 묶는다(satisfies · 타입 주석 — 무타입
+ * 리터럴이면 생산자·표 동반 개명 때도 초록이라 헛돈다). 같은 잡 이름에 두 형상이 섞여 쌓이므로 둘 다 읽혀야 한다.
+ * 단위 머리("논문 3")의 단위 문자열은 메타(Task 2)가 정본이라 여기서 다시 적지 않는다(lead 헬퍼).
+ * 잡 이름 라벨은 여기서 보지 않는다 — Task 2 registry-meta의 jobLabelOf 한 벌(R27)이고 그 테스트는 Task 2 몫이다.
+ */
+import { describe, it, expect } from "vitest";
+import { summarizeRun, SUMMARY_RULES } from "@/jobs/summary";
+import { JOB_META } from "@/jobs/registry-meta";
+import { JOB_IDS, JOB_RUN_NAMES, LEGACY_JOB_NAMES, type JobId } from "@/jobs/ids";
+import {
+  ABORTED_RUN_SUMMARY,
+  type BlockedRunSummary, type ErrorRunSummary, type NoteRunSummary, type ValueRunSummary, type WeeklyRunSummary,
+} from "@/ops/job-runs";
+import type { BucketRunSummary } from "@/jobs/run-record";
+import type { EnrichTally } from "@/notes/run-enrich";
+import type { PassVTally } from "@/verify/run-verify";
+import type { CurateRunSummary } from "@/curate/run";
+import type { JudgeBatchResult } from "@/citations/llm-judge";
+import type { BuildReport } from "@/citations/build";
+import type { HarvestReport } from "@/ingest/harvest";
+import type { CwcHarvestReport } from "@/ingest/harvest-cwc";
+import type { ConfReport } from "@/ingest/conferences";
+
+const lead = (job: JobId, n: number) => `${JOB_META[job].unit} ${n}`;
+
+describe("summarizeRun — 잡별 라벨 표", () => {
+  it("note·suggest: 단위 머리 + 논문 큐 칸 — note 단위는 doneA, suggest 단위는 doneB(Task 4 러너 counters)", () => {
+    // 버킷 행 모양 그대로 — 인입 칸(deposited…)·호출 칸(llm*)·버킷 고정 칸(units*·lastUnitId)은 표 밖이라 안 보인다
+    const bucket = {
+      doneA: 2, deposited: 5, autoApplied: 1, skippedRejected: 0, skippedUnknown: 0,
+      llmClaude: 4, llmCodex: 0, llmFallbacks: 0, unitsOk: 2, unitsFailed: 0, unitsBlocked: 0, lastUnitId: "p2",
+    };
+    expect(summarizeRun("note", bucket, 2)).toBe(`${lead("note", 2)} · 정리 노트 2`);
+    // 부분 실패 묶음 — 실패가 머리 뒤에 따로 선다(합치지 않는다)
+    expect(summarizeRun("note", { doneA: 1, failed: 1 } satisfies Partial<NoteRunSummary>, 2))
+      .toBe(`${lead("note", 2)} · 정리 노트 1 · 실패 1`);
+    expect(summarizeRun("suggest", { doneB: 3, deposited: 7 } satisfies Partial<NoteRunSummary>, 3))
+      .toBe(`${lead("suggest", 3)} · 연결 제안 3`);
+  });
+
+  it("enrich: 절 보강·실패·절 집계 불일치(도달 불가여야 정상이지만 뜨면 반드시 보인다)", () => {
+    expect(summarizeRun("enrich", { doneD: 1, failedD: 1, dSectionSumMismatch: 1, dCreated: 4 } satisfies Partial<EnrichTally>, 2))
+      .toBe(`${lead("enrich", 2)} · 절 보강 1 · 절 보강 실패 1 · ⚠ 절 집계 불일치 1`);
+  });
+
+  it("verify 3종은 잡이 갈려 표도 갈린다 — 저자 칸·기관 칸이 서로의 줄에 안 섞인다", () => {
+    expect(summarizeRun("verify.benchmark", { doneV: 2, failedV: 1, vUnparsed: 1, vCreated: 1 } satisfies Partial<PassVTally>, 4))
+      .toBe(`${lead("verify.benchmark", 4)} · 검증 2 · 검증 실패 1 · 검증 파싱실패 1`);
+    expect(summarizeRun("verify.author", { doneV: 3, vProfiled: 2, vCorrected: 1, vAmbiguous: 0 } satisfies Partial<PassVTally>, 3))
+      .toBe(`${lead("verify.author", 3)} · 검증 3 · 저자 프로필 2 · 저자 교정 1`);
+    // 기관의 프로필은 구 요약에서 "저자 프로필"로 떴다(vProfiled 공용) — 잡별 표가 그 오표기를 닫는다
+    expect(summarizeRun("verify.institution", { doneV: 2, vPromoted: 1, vProfiled: 1 } satisfies Partial<PassVTally>, 2))
+      .toBe(`${lead("verify.institution", 2)} · 검증 2 · 기관 승격 1 · 기관 프로필 1`);
+    // 전량 파싱 실패 묶음이 '완료'로 남으면 재선정 루프가 숨는다
+    expect(summarizeRun("verify.benchmark", { vUnparsed: 2 } satisfies Partial<PassVTally>, 0)).toBe("검증 파싱실패 2");
+  });
+
+  it("curate: 후보·호출·병합·개명·제안·건너뜀·못 읽음 — 새 행 called는 0/1(Task 4 curateCounters), 과거 행은 불리언 · 주기 잡이라 단위 머리가 없다", () => {
+    const round = {
+      candidates: 7, called: 1, calls: 3, unreadable: 0, merged: 2, renamed: 1, proposed: 1, skipped: 3,
+      llmClaude: 3, llmCodex: 0, llmFallbacks: 0,
+    };
+    expect(summarizeRun("curate", round, 3)).toBe("큐레이션 후보 7 · 호출 3 · 병합 2 · 개명 1 · 제안 1 · 건너뜀 3");
+    expect(summarizeRun("curate", { ...round, merged: 0, renamed: 0, proposed: 0, skipped: 0, unreadable: 1 }, 3))
+      .toBe("큐레이션 후보 7 · 호출 3 · 출력 못 읽음 1");
+    // 안 부른 것과 부르고 빈손인 것은 다르다
+    expect(summarizeRun("curate", { candidates: 0, called: 0, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0 }, 0))
+      .toBe("큐레이션 후보 0 · 호출 없음");
+    // 과거 행(0051 이전 recordRun — called 불리언) · 0050 이전 행(calls 없음) — 옛 이력 줄이 한 글자도 안 바뀐다
+    expect(summarizeRun("curate", { candidates: 7, called: true, calls: 3, unreadable: 0, merged: 2, renamed: 1, proposed: 1, skipped: 3 } satisfies CurateRunSummary, 0))
+      .toBe("큐레이션 후보 7 · 호출 3 · 병합 2 · 개명 1 · 제안 1 · 건너뜀 3");
+    expect(summarizeRun("curate", { candidates: 7, called: true, merged: 2, renamed: 1, proposed: 1, skipped: 3 }, 0))
+      .toBe("큐레이션 후보 7 · 병합 2 · 개명 1 · 제안 1 · 건너뜀 3");
+    expect(summarizeRun("curate", { candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0 } satisfies CurateRunSummary, 0))
+      .toBe("큐레이션 후보 0 · 호출 없음");
+  });
+
+  it("judge: 승격·판정·파싱 실패 + Ollama 미가동 회차는 '건너뜀'(새 행 skipped: 1 · 과거 행 skipped: true — J5 실측의 재료)", () => {
+    expect(summarizeRun("judge", { candidates: 9, judged: 5, applied: 4, promoted: 2, parseFailed: 1 }, 5))
+      .toBe(`${lead("judge", 5)} · 승격 2 · 판정 5 · 파싱 실패 1`);
+    expect(summarizeRun("judge", { skipped: 1 }, 0)).toBe("Ollama 미가동 — 건너뜀");
+    const old: JudgeBatchResult = { skipped: true, candidates: 0, judged: 0, applied: 0, promoted: 0, parseFailed: 0, samples: [] };
+    expect(summarizeRun("judge", old, 0)).toBe("Ollama 미가동 — 건너뜀");
+    const oldOk: JudgeBatchResult = { candidates: 9, judged: 5, applied: 4, promoted: 2, parseFailed: 0, samples: [] };
+    expect(summarizeRun("judge", oldOk, 0)).toBe("승격 2 · 판정 5");
+  });
+
+  it("rebuild: 확정·대기·형식 미인식 — 새 행은 수(Task 5), 과거 행은 배열(길이)", () => {
+    expect(summarizeRun("rebuild", {
+      auto: 3, pending: 1, skippedSameMonth: 0, s2Only: 0, removedStale: 0,
+      tierChanged: 0, gradeChanged: 0, zeroMentionPairs: 0, unrecognizedStyle: 1,
+    }, 1)).toBe("확정 3 · 대기 1 · 형식 미인식 1");
+    const old: BuildReport = {
+      auto: 3, pending: 1, skippedSameMonth: 0, s2Only: 0, removedStale: 0,
+      tierChanged: 0, gradeChanged: 0, zeroMentionPairs: 0, unrecognizedStyle: ["superscript"],
+    };
+    expect(summarizeRun("rebuild", old, 0)).toBe("확정 3 · 대기 1 · 형식 미인식 1");
+  });
+
+  it("수확 4잡이 더는 '완료' 한 단어가 아니다 — 새 행(Task 5 harvest.ts counters)과 과거 행(리포트 원형·배열) 둘 다", () => {
+    // 새 행 — 전부 숫자
+    expect(summarizeRun("cwc", { done: 5, skipped: 0, failed: 1, remaining: 2, benchmarks: 1, links: 2 }, 5)).toBe("수확 5 · 실패 1 · 남음 2");
+    expect(summarizeRun("s2", { filled: 2, done: 3, skipped: 1, failed: 0, remaining: 0 }, 5)).toBe("수확 3 · 폴백 채움 2");
+    expect(summarizeRun("github", { targets: 4, done: 3, skipped: 1, rateStopped: 0 }, 3)).toBe("갱신 3 · 건너뜀 1");
+    expect(summarizeRun("conferences", { conferences: 2, scanned: 0, deferred: 0, matched: 5, labeled: 4, unlabeled: 1, retried: 0, errors: 1 }, 0))
+      .toBe("라벨 4 · 매칭 5 · 스캔 오류 1");
+    // 과거 행 — weekly-steps가 리포트를 그대로 남겼다(failed·errors는 배열, s2 채움은 s2Filled)
+    const cwc: CwcHarvestReport = { done: 5, skipped: 0, failed: [{ id: "p1", error: "x" }], remaining: 2 };
+    expect(summarizeRun("cwc", cwc, 0)).toBe("수확 5 · 실패 1 · 남음 2");
+    const s2: HarvestReport & { s2Filled: number } = { done: 3, skipped: 1, failed: [], remaining: 0, s2Filled: 2 };
+    expect(summarizeRun("s2", s2, 0)).toBe("수확 3 · 폴백 채움 2");
+    const conf: ConfReport = { conferences: 2, scanned: [], deferred: 0, matched: 5, labeled: 4, unlabeled: 1, retried: 0, errors: ["timeout"] };
+    expect(summarizeRun("conferences", conf, 0)).toBe("라벨 4 · 매칭 5 · 스캔 오류 1");
+  });
+
+  it("authors: 프로필 갱신 수 — 새 행 {updated, failed}(Task 5), 과거 행은 숫자 원반환 {value}", () => {
+    expect(summarizeRun("authors", { updated: 12, failed: 1 }, 12)).toBe("프로필 12 · 실패 1");
+    expect(summarizeRun("authors", { value: 12 } satisfies ValueRunSummary, 0)).toBe("프로필 12");
+  });
+
+  it("구 notes 행: 네 큐·공급자 칸을 구 순서 그대로 읽는다(과거 행 판독)", () => {
+    expect(summarizeRun("notes", { doneA: 1, doneB: 1, doneD: 3 } satisfies Partial<NoteRunSummary>, 0))
+      .toBe("정리 노트 1 · 연결 제안 1 · 절 보강 3");
+    expect(summarizeRun("notes", { llmClaude: 3, llmCodex: 1, llmFallbacks: 1, doneV: 4, vProfiled: 2, failedD: 2 } satisfies Partial<NoteRunSummary>, 0))
+      .toBe("claude 3 · codex 1 · 폴백 1 · 검증 4 · 저자 프로필 2 · 절 보강 실패 2");
+  });
+
+  it("구 weekly·제안 행", () => {
+    expect(summarizeRun("weekly", { ok: true, steps: 8, ranAt: "2026-08-22T00:00:00Z" } satisfies WeeklyRunSummary, 0)).toBe("스텝 8");
+    expect(summarizeRun("evolution", { value: 3 } satisfies ValueRunSummary, 0)).toBe("결과 3");
+  });
+});
+
+describe("summarizeRun — 상태별 공통 규칙", () => {
+  it("failed: 오류만 있으면 '오류: …'(80자) — 생산자 recordRun catch의 ErrorRunSummary · 회차 행 error(Task 7 closeRound)", () => {
+    expect(summarizeRun("note", { error: "boom" } satisfies ErrorRunSummary, 0)).toBe("오류: boom");
+    expect(summarizeRun("s2", { error: "x".repeat(200) }, 0)).toBe(`오류: ${"x".repeat(80)}`);
+  });
+
+  it("partial: 집계 뒤에 사유가 붙는다 — 오류 한 줄이 그 회차가 해낸 일을 덮지 않는다", () => {
+    expect(summarizeRun("s2", { filled: 0, done: 3, failed: 1, error: "일시 실패 1건 — S2 429" }, 3))
+      .toBe("수확 3 · 실패 1 · 오류: 일시 실패 1건 — S2 429");
+  });
+
+  it("버킷 행의 실패 사유 lastError는 끝에 '마지막 실패: …'(80자) — 행 전체 예외 error('오류:')와 말을 가른다(Task 7 · R36)", () => {
+    const bucket: Partial<BucketRunSummary> & Record<string, unknown> = {
+      doneA: 1, failed: 1, unitsOk: 1, unitsFailed: 1, unitsBlocked: 0, lastUnitId: "p9", lastError: "parse",
+    };
+    expect(summarizeRun("note", bucket, 2)).toBe(`${lead("note", 2)} · 정리 노트 1 · 실패 1 · 마지막 실패: parse`);
+    expect(summarizeRun("enrich", { failedD: 1, lastError: "y".repeat(200) }, 1))
+      .toBe(`${lead("enrich", 1)} · 절 보강 실패 1 · 마지막 실패: ${"y".repeat(80)}`);
+  });
+
+  it("blocked: '한도 일시정지'가 맨 앞 — 고정 형상 limit:<provider>(R37), 재설정을 알면 싣고 모르면 사유만, 막히기 전 집계도 남는다", () => {
+    expect(summarizeRun("note", { blockedReason: "limit:claude", resetAt: null } satisfies BlockedRunSummary, 0))
+      .toBe("⏸ 한도 일시정지(limit:claude)");
+    expect(summarizeRun("note", { blockedReason: "limit:codex", resetAt: "2026-09-20T03:00:00.000Z", doneA: 2, unitsOk: 2, unitsBlocked: 1 }, 3))
+      .toBe(`⏸ 한도 일시정지(limit:codex · 재설정 2026-09-20T03:00:00.000Z) · ${lead("note", 3)} · 정리 노트 2`);
+    expect(summarizeRun("notes", { blockedReason: "limit:claude", resetAt: null, doneA: 2, failed: 1 }, 0)).toContain("실패 1");
+  });
+
+  it("aborted: 좌초 종결 행은 '중단 — 러너 재시작'(구 요약은 '완료'로 그렸다)", () => {
+    expect(summarizeRun("curate", { ...ABORTED_RUN_SUMMARY }, 0)).toBe("중단 — 러너 재시작");
+    // 좌초 종결은 사유를 기존 요약에 병합한다(abortUnfinishedRuns — Task 8 판정 a): 버킷 행이면 그 시간 앞 단위의
+    // 집계가 남아 사유 뒤에 그대로 선다(요약이 사유 한 칸으로 덮이던 때는 앞 단위들이 이력에서 사라졌다).
+    expect(summarizeRun("note", {
+      doneA: 2, llmClaude: 4, unitsOk: 2, unitsFailed: 0, unitsBlocked: 0, lastUnitId: "p2", ...ABORTED_RUN_SUMMARY,
+    }, 2)).toBe(`중단 — 러너 재시작 · ${lead("note", 2)} · 정리 노트 2`);
+  });
+
+  it("ok인데 셀 것이 없으면 '완료' · 0 칸은 싣지 않는다 · 단위 0이면 머리도 없다", () => {
+    expect(summarizeRun("note", {}, 0)).toBe("완료");
+    expect(summarizeRun("note", { doneA: 0, failed: 0 }, 0)).toBe("완료");
+    expect(summarizeRun("enrich", { doneD: 2, failedD: 0 }, 0)).toBe("절 보강 2");
+  });
+
+  it("단위 머리는 즉시·배치 잡만 — 주기 잡(회차)과 구 잡(메타 없음)은 unitCount가 있어도 없다", () => {
+    expect(summarizeRun("cwc", { done: 1 }, 7)).toBe("수확 1");
+    expect(summarizeRun("notes", { doneA: 1 }, 7)).toBe("정리 노트 1");
+  });
+
+  it("키 격리 — 잡의 표만 읽으므로 같은 이름 키가 남의 줄에 새지 않는다(구 입구 술어의 존재 이유가 사라졌다)", () => {
+    expect(summarizeRun("verify.institution", { promoted: 1 }, 0)).toBe("완료");  // judge 키
+    expect(summarizeRun("judge", { vPromoted: 1 }, 0)).toBe("완료");              // 기관 키
+    expect(summarizeRun("s2", { candidates: 7, called: 1 }, 0)).toBe("완료");    // curate 입구
+    expect(summarizeRun("rebuild", { done: 3, remaining: 2 }, 0)).toBe("완료");  // 수확 키
+    expect(summarizeRun("note", { doneB: 2 }, 0)).toBe("완료");                   // suggest 키(note 단위는 doneB를 안 싣는다)
+  });
+});
+
+describe("표 전수", () => {
+  it("SUMMARY_RULES는 job_runs.job 어휘 전부(현행 14 + 구 3)를 정확히 덮는다 — 구 표는 LEGACY_JOB_NAMES로 펼쳤다", () => {
+    expect(Object.keys(SUMMARY_RULES).sort()).toEqual([...JOB_RUN_NAMES].sort());
+    for (const name of LEGACY_JOB_NAMES) expect(SUMMARY_RULES[name].counters.length).toBeGreaterThan(0);
+    expect(JOB_RUN_NAMES.length).toBe(JOB_IDS.length + LEGACY_JOB_NAMES.length);
+  });
+});
