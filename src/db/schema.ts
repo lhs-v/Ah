@@ -1124,10 +1124,10 @@ export const jobRuns = pgTable("job_runs", {
   finishedAt: timestamp("finished_at"), // 미완(진행 중·크래시)이면 null
   ok: boolean("ok").notNull().default(false), // 무예외 완료 = true. 신선도는 ok=true만 센다.
   summary: jsonb("summary").$type<Record<string, unknown>>().notNull().default({}), // 수확 카운트·에러 메시지
-  // 회차 종결 상태(§3.2·§8). 기존 `ok` boolean과 **동기**로 기록한다 — 생산 지점은 recordRun 한 곳
-  // (ok→'ok', throw→'failed')이고 blocked(한도 일시정지·T9)·aborted(기동 시 좌초 종결·T10)는 러너가 쓴다.
-  // 기본 'ok'인 이유는 과거 행 백필이다(신규 행은 recordRun이 종료 시 덮어쓴다 — 진행 중 행은
-  // status가 아니라 finished_at null로 식별한다). `ok`는 소비자가 다 옮길 때까지 유지(§13 이월).
+  // 회차 종결 상태(§3.2·§8). 기존 `ok` boolean과 **동기**로 기록한다 — 생산 지점은 src/jobs/run-record.ts
+  // 한 벌(closeRound·recordUnitEnd — 실행 구조 리뉴얼. 구 잡 래퍼는 은퇴)이고 aborted(기동 시 좌초 종결)는
+  // src/ops/job-runs.ts abortUnfinishedRuns가 쓴다. 기본 'ok'인 이유는 과거 행 백필이다(신규 행은 닫을 때
+  // 덮어쓴다 — 진행 중 행은 status가 아니라 finished_at null로 식별한다). `ok`는 소비자가 다 옮길 때까지 유지(§13 이월).
   // 0051: + partial(일부 단위 실패·한도 전 중단 — 백오프 없이 다음 틱. 생산자는 실행 구조 리뉴얼 T7).
   status: text("status", { enum: JOB_STATUSES }).notNull().default("ok"),
   // 이 행이 처리한 단위 수(논문·개념·제안·저자·기관·인용 — 잡 메타의 unit). 주기 잡은 회차가 센 수,

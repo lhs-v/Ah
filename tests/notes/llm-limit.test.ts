@@ -11,11 +11,11 @@
  *   ② api_error_status 429는 본문이 조용해도 한도. 429가 아닌 상태(401·500)는 한도가 아니다.
  *   ③ reset 시각은 `usage limit reached|<epoch>` 꼴에서만 나온다 — 못 읽으면 null(지어내지 않는다, D10).
  *   ④ 그 밖은 "other" = 기존 failed 경로 그대로(§8.5).
- *   ⑤ blocked/failed 갈림(decideAfterFailure)과 그 좁히기 형태(asLimitError)가 **같은 판정**이다.
+ *   ⑤ blocked/failed 갈림은 asLimitError 한 판정이다(LimitError만 한도).
  */
 import { describe, it, expect } from "vitest";
 import {
-  LimitError, LIMIT_KEYWORDS, classifyProviderFailure, extractResetEpoch, decideAfterFailure, asLimitError,
+  LimitError, LIMIT_KEYWORDS, classifyProviderFailure, extractResetEpoch, asLimitError,
   execErrorParts, limitFromExecError, readProviderOutput,
 } from "@/notes/llm-limit";
 
@@ -89,7 +89,7 @@ describe("llm-limit/extractResetEpoch", () => {
   });
 });
 
-describe("llm-limit/LimitError · decideAfterFailure · asLimitError", () => {
+describe("llm-limit/LimitError · asLimitError", () => {
   it("LimitError는 provider·resetAt을 들고 다닌다(일시정지 사유·재설정 표시의 원천)", () => {
     const e = new LimitError("codex", new Date("2026-09-20T00:00:00Z"), "too many requests");
     expect(e).toBeInstanceOf(Error);
@@ -99,20 +99,10 @@ describe("llm-limit/LimitError · decideAfterFailure · asLimitError", () => {
     expect(e.message).toBe("too many requests");
   });
 
-  it("decideAfterFailure — LimitError만 blocked, 그 밖은 전부 failed(§8.3·§8.5)", () => {
-    expect(decideAfterFailure(new LimitError("claude", null, "usage limit"))).toBe("blocked");
-    expect(decideAfterFailure(new Error("boom"))).toBe("failed");
-    expect(decideAfterFailure("문자열 throw")).toBe("failed");
-    expect(decideAfterFailure(null)).toBe("failed");
-  });
-
-  it("asLimitError는 같은 판정의 좁히기 형태 — 둘이 갈라지지 않는다(러너는 provider가 필요해 이쪽을 쓴다)", () => {
+  it("asLimitError — LimitError만 한도(그 자신을 돌려준다), 그 밖은 전부 null(§8.3·§8.5)", () => {
     const limit = new LimitError("claude", null, "usage limit");
     expect(asLimitError(limit)).toBe(limit);
-    expect(asLimitError(new Error("boom"))).toBeNull();
-    for (const e of [limit, new Error("boom"), "x", null, undefined]) {
-      expect(decideAfterFailure(e)).toBe(asLimitError(e) ? "blocked" : "failed");
-    }
+    for (const e of [new Error("boom"), "문자열 throw", null, undefined]) expect(asLimitError(e)).toBeNull();
   });
 });
 

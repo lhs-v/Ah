@@ -7,7 +7,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import type { Db } from "@/db/client";
 import { createTestDb } from "../../helpers/db";
-import type { Verifier, VerifierFactory, VerifierSelection } from "@/verify/verifier";
+import type { Verifier, VerifierDeps, VerifierFactory, VerifierSelection } from "@/verify/verifier";
 import { LimitError } from "@/notes/llm-limit";
 import { createVerifyRunners } from "@/jobs/runners/verify";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
@@ -25,11 +25,22 @@ type Stub = {
   /** auto 버킷 실행이 던진다(auto 일부 실패 → partial). */
   failAuto?: boolean;
   attempts?: string[];
+  /** apply의 던지지 않는 failed 착지(전이 가드 0행 = 사람 우선) — noteAttempt를 **안** 부르는 경로. */
+  applyFailed?: boolean;
+  /** noteAttempt 훅이 던진다 — 러너가 삼키고 로그만 남기는가. */
+  noteAttemptThrows?: boolean;
+  /** 옵셔널 진행 로그 훅(저자 스펙 §4.8) — 없으면 "카드 N장". */
+  targetNote?: (target: string) => string;
+  /** 팩토리가 받은 deps 기록 — 러너가 닫은 기본값(s2AuthorExists)의 관측 창. */
+  depsSeen?: VerifierDeps[];
 };
 
 /** 실물 select 계약 동형: verify 버킷만 limit으로 자른다(auto는 무제한). noteAttempt는 기록만. */
 function stub(spec: Stub): VerifierFactory {
-  return () => ({
+  const { targetNote } = spec;
+  return (deps) => {
+    spec.depsSeen?.push(deps);
+    return {
     name: spec.name,
     allowedTools: ["WebSearch"],
     async select(_db, limit) {
@@ -38,7 +49,9 @@ function stub(spec: Stub): VerifierFactory {
     },
     buildPrompt: async (_db, target) => `p-${String(target)}`,
     parse: (raw) => (spec.parseNull ? null : raw),
-    apply: async (_db, target) => ({ outcome: "created" as const, slug: String(target), cards: 1 }),
+    apply: async (_db, target) => (spec.applyFailed
+      ? { outcome: "failed" as const, slug: String(target), cards: 0, failReason: "사람 우선(되돌리기·재검증과 경쟁)" }
+      : { outcome: "created" as const, slug: String(target), cards: 1 }),
     applyAutoApprove: async (_db, target) => {
       if (spec.failAuto) throw new Error("auto 폭발");
       return { outcome: "autoApproved" as const, slug: String(target), cards: 1 };
@@ -48,9 +61,12 @@ function stub(spec: Stub): VerifierFactory {
     cardCount: () => 1,
     resultLogParts: () => [],
     noteAttempt: async (_db: Db, target: unknown, cause: "unparsed" | "failed") => {
+      if (spec.noteAttemptThrows) throw new Error("verify_attempts UPDATE 실패");
       spec.attempts?.push(`${String(target)}:${cause}`);
     },
-  } satisfies Verifier<unknown, unknown>);
+    ...(targetNote ? { targetNote: (target: unknown) => targetNote(String(target)) } : {}),
+    } satisfies Verifier<unknown, unknown>;
+  };
 }
 
 describe("verify.<kind> — 선택·단위", () => {
@@ -155,6 +171,24 @@ describe("verify.<kind> — 실패 갈래", () => {
     expect(again).toMatchObject({ status: "ok", unitId: "institution/i1", counters: { vCreated: 1 } });
   });
 
+  it("던지지 않는 failed 착지(사람 우선) → failed + 억제 · noteAttempt는 부르지 않는다(재시도가 아니다)", async () => {
+    const attempts: string[] = [];
+    const factories = [stub({ name: "benchmark", sel: { autoApprove: [], autoReject: [], verify: ["b1"] }, applyFailed: true, attempts })];
+    const runners = createVerifyRunners("benchmark", { factories });
+    const r = await runners.runOne!(mkCtx(dummyDb, "verify.benchmark", { callLlm: scriptedLlm(reply("ok")).fn }));
+    expect(r).toMatchObject({ status: "failed", unitId: "benchmark/b1", counters: { failedV: 1 }, error: "사람 우선(되돌리기·재검증과 경쟁)" });
+    expect(attempts).toEqual([]);
+    expect(await runners.hasWork(mkCtx(dummyDb, "verify.benchmark"))).toBe(0); // 억제 중
+  });
+
+  it("noteAttempt 훅이 던져도 단위는 산다 — 삼키고 '재시도 기록 실패 <ref>' 로그만(실패를 두 번 세지 않는다)", async () => {
+    const factories = [stub({ name: "author", sel: { autoApprove: [], autoReject: [], verify: ["a1"] }, parseNull: true, noteAttemptThrows: true })];
+    const ctx = mkCtx(dummyDb, "verify.author", { callLlm: scriptedLlm(reply("??")).fn });
+    const r = await createVerifyRunners("author", { factories }).runOne!(ctx);
+    expect(r).toMatchObject({ status: "ok", unitId: "author/a1", counters: { vUnparsed: 1, failedV: 0 } });
+    expect(ctx.logs.some((l) => l.startsWith("재시도 기록 실패 author/a1:"))).toBe(true);
+  });
+
   it("선별이 던지면 hasWork 0(검증기 격리) · runOne은 failed", async () => {
     const factories = [stub({ name: "benchmark", sel: { autoApprove: [], autoReject: [], verify: [] }, failSelect: true })];
     const runners = createVerifyRunners("benchmark", { factories });
@@ -162,5 +196,34 @@ describe("verify.<kind> — 실패 갈래", () => {
     expect(await runners.hasWork(ctx)).toBe(0);
     expect(await runners.runOne!(ctx)).toMatchObject({ status: "failed", unitId: "benchmark/?" });
     expect(ctx.logs.some((l) => l.includes("선별 폭발"))).toBe(true);
+  });
+});
+
+describe("verify.<kind> — 옵셔널 훅·의존 닫기(구 V 큐 루프 테스트에서 이사 — 최종 리뷰 M3)", () => {
+  it("진행 로그: targetNote 훅이 있으면 그 설명, 없으면 '카드 N장'(벤치마크 바이트 불변)", async () => {
+    const withNote = [stub({
+      name: "author", sel: { autoApprove: [], autoReject: [], verify: ["ilya"] },
+      targetNote: (t) => `initial · 서재 8편 · 겹침 8/8 (${t})`,
+    })];
+    const a = mkCtx(dummyDb, "verify.author", { callLlm: scriptedLlm(reply("ok")).fn });
+    await createVerifyRunners("author", { factories: withNote }).runOne!(a);
+    expect(a.logs).toContain("Pass V: author/ilya — initial · 서재 8편 · 겹침 8/8 (ilya)");
+    const plain = [stub({ name: "benchmark", sel: { autoApprove: [], autoReject: [], verify: ["b1"] } })];
+    const b = mkCtx(dummyDb, "verify.benchmark", { callLlm: scriptedLlm(reply("ok")).fn });
+    await createVerifyRunners("benchmark", { factories: plain }).runOne!(b);
+    expect(b.logs).toContain("Pass V: benchmark/b1 — 카드 1장");
+  });
+
+  it("VerifierDeps.s2AuthorExists: 주입값이 그대로 흐르고, 미주입이면 러너가 기본값(함수)을 닫는다 — hasWork·runOne이 같은 닫기", async () => {
+    const seen: VerifierDeps[] = [];
+    const factories = [stub({ name: "author", sel: { autoApprove: [], autoReject: [], verify: [] }, depsSeen: seen })];
+    const injected = async () => true;
+    await createVerifyRunners("author", { factories, s2AuthorExists: injected }).runOne!(mkCtx(dummyDb, "verify.author"));
+    expect(seen[0].s2AuthorExists).toBe(injected);
+    const runners = createVerifyRunners("author", { factories });
+    await runners.runOne!(mkCtx(dummyDb, "verify.author"));
+    expect(typeof seen[1].s2AuthorExists).toBe("function"); // 기본값(s2AuthorDetails 기반) — **호출하지 않는다**(실 네트워크 0)
+    await runners.hasWork(mkCtx(dummyDb, "verify.author"));
+    expect(typeof seen[2].s2AuthorExists).toBe("function"); // 대기 셈과 본 실행이 같은 deps를 닫는다
   });
 });

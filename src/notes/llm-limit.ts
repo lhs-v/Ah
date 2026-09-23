@@ -64,18 +64,10 @@ export function classifyProviderFailure(input: {
   return { kind: "limit", resetAt: extractResetEpoch(body) };
 }
 
-/** 던져진 값이 한도인가 — 맞으면 그 LimitError를 그대로 돌려준다(러너가 provider·resetAt을 쓴다). */
+/** 던져진 값이 한도인가 — 맞으면 그 LimitError를 그대로 돌려준다(러너가 provider·resetAt을 쓴다).
+ *  blocked/failed 갈림(§8.3·§8.5)의 유일한 판정이다: 한도면 blocked(공급자 정지 — 데몬 loop.ts), 그 밖은 failed. */
 export function asLimitError(e: unknown): LimitError | null {
   return e instanceof LimitError ? e : null;
-}
-
-/**
- * 실패 하나를 만난 러너가 회차를 어떻게 닫을지(§8.3·§8.5). 한도면 `blocked` — 정책을 일시정지하고
- * **남은 대상을 시도하지 않는다**. 그 밖은 지금처럼 `failed` — 대상 단위 격리, 다음으로 넘어간다.
- * `asLimitError`와 같은 판정의 두 표현이다(좁히기가 필요한 자리는 그쪽을 쓴다).
- */
-export function decideAfterFailure(e: unknown): "blocked" | "failed" {
-  return asLimitError(e) ? "blocked" : "failed";
 }
 
 /**

@@ -46,8 +46,8 @@ export type VerifierSelection<T> = {
  * 인입 outcome 어휘 — 러너가 요약 키(PassVTally)로 옮기는 이름의 공통 계약(E-Task 3에서 apply.ts
  * BenchmarkApplyOutcome 도크를 승격 — 스펙 §4①·②): created→vCreated · folded→vFolded ·
  * originPaper→vOriginPaper · rejected→vRejected · autoApproved→vAutoApproved · failed→failedV.
- * **예외 1곳: autoRejected→vListRejected** — 요약·로그 어휘는 "명부"(passVDoneLine의 "명부 f" —
- * 거절 명부 적중)이고, 내부 outcome은 선별 버킷 이름(autoReject)과 짝을 맞춘다.
+ * **예외 1곳: autoRejected→vListRejected** — 요약·로그 어휘는 "명부"(이력 요약 라벨·passVTargetLine의
+ * "명부 일치 거절" — 거절 명부 적중)이고, 내부 outcome은 선별 버킷 이름(autoReject)과 짝을 맞춘다.
  * 저자 검증기(저자 스펙 §4.6 — E3 이월 "요약 키 공용 합산" 해소): profiled→vProfiled(confirmed 최초·
  * refresh 완료) · corrected→vCorrected(id 재지정·프로필 보류) · ambiguous→vAmbiguous. failedV·vUnparsed는
  * 공용 유지(단위 "대상 1종 = 호출 1회" 동일 — 로그 ref `author/<slug>`가 kind를 말한다).
@@ -139,9 +139,9 @@ export type VerifierFactory = (deps: VerifierDeps) => Verifier<unknown, unknown>
 
 /**
  * 등록된 검증기 팩토리 목록 — "어떤 검증기가 존재하는가"의 단일 원천이고, 이 대입 자체가 구체
- * 검증기의 계약 적합을 tsc로 잡는 핀이다(위 메서드 이변성 주석의 그 대입). 러너(runVerify·
- * countVerifyTargets)가 이 목록을 순서대로 돈다 — **목록 순서가 곧 예산 우선순위**다(스펙 §4⑧:
- * verifyLimit 단일 수를 목록 순서대로 소진 — 뒤 검증기는 앞이 남긴 예산만 받는다).
+ * 검증기의 계약 적합을 tsc로 잡는 핀이다(위 메서드 이변성 주석의 그 대입). 잡 러너(src/jobs/runners/verify.ts
+ * createVerifyRunners)가 이 목록에서 **이름(kind)으로** 자기 검증기 하나를 고른다 — 검증기마다 잡 하나(verify.<kind>)라
+ * 목록 순서는 더 이상 예산 우선순위가 아니다(실행 구조 리뉴얼 — 각 잡이 자기 시간당 상한을 갖고 라운드로빈이 교대).
  * 저자 검증기(2026-09)가 둘째로 꽂혔다 — 기관 검증기(2026-09 T4)가 셋째로 꽂혔다 — 같은 한 줄(스펙 §2 확장성 실증 2회).
  */
 export const VERIFIER_FACTORIES: readonly VerifierFactory[] = [

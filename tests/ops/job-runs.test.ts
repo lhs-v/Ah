@@ -1,15 +1,14 @@
-/** §10 job_runs 기록 계층 — recordRun 래퍼·최근 이력·잡별 마지막 성공 로더. */
+/** §10 job_runs 읽기 계층 — 최근 이력·잡별 마지막 성공 로더·실패 연속 셈·기동 복구(쓰기는 src/jobs/run-record.ts). */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 // summarizeRun 트립와이어는 실행 구조 Task 8에서 tests/jobs/summary.test.ts로 옮겼다(잡별 표로 다시 씀).
-import { recordRun, recentRuns, lastOkBySource, lastOkRunOf, failureStreakOf, runFailureStreak, formatRunError, BlockedSignal, abortUnfinishedRuns, ABORTED_RUN_SUMMARY } from "@/ops/job-runs";
-import { LimitError } from "@/notes/llm-limit";
+import { recentRuns, lastOkBySource, failureStreakOf, formatRunError, abortUnfinishedRuns, ABORTED_RUN_SUMMARY } from "@/ops/job-runs";
 import { jobRuns } from "@/db/schema";
-import { desc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 
 /**
  * 마지막 성공 이후의 연속 실패(수정 라운드 1 M1) — 잡 백오프(src/jobs/backoff.ts)의 입력. 순수라 표로 못박는다.
- * 입력은 startedAt 내림차순(runFailureStreak의 쿼리가 그렇게 준다).
+ * 입력은 startedAt 내림차순(src/jobs/state.ts loadRunFacts의 쿼리가 그렇게 준다).
  */
 describe("failureStreakOf", () => {
   const at = (h: number) => new Date(`2026-09-20T${String(h).padStart(2, "0")}:00:00Z`);
@@ -34,116 +33,9 @@ describe("failureStreakOf", () => {
   });
 });
 
-describe("lastOkRunOf · runFailureStreak — 위 두 판정의 입력을 읽어 오는 질의", () => {
-  const t = (day: number) => new Date(`2026-09-${String(day).padStart(2, "0")}T00:00:00Z`);
-
-  it("lastOkRunOf는 마지막 성공 **행 전체**를 준다(요약 포함) — 실패 회차는 '마지막'이 아니다", async () => {
-    const db = await createTestDb();
-    await db.insert(jobRuns).values([
-      { job: "curate", ok: true, status: "ok" as const, startedAt: t(10), finishedAt: t(10), summary: { candidates: 2, called: true } },
-      { job: "curate", ok: false, status: "failed" as const, startedAt: t(12), finishedAt: t(12), summary: { error: "x" } },
-    ]);
-    const row = await lastOkRunOf(db, "curate");
-    expect(row?.startedAt).toEqual(t(10));
-    expect(row?.summary).toMatchObject({ candidates: 2 });
-    expect(await lastOkRunOf(db, "notes")).toBeNull(); // 그 잡의 이력이 없으면 null
-  });
-
-  it("runFailureStreak는 최신순으로 읽어 성공 이후의 실패만 센다(다른 잡은 안 본다)", async () => {
-    const db = await createTestDb();
-    await db.insert(jobRuns).values([
-      { job: "curate", ok: true, status: "ok" as const, startedAt: t(10), finishedAt: t(10) },
-      { job: "curate", ok: false, status: "failed" as const, startedAt: t(12), finishedAt: t(12) },
-      { job: "curate", ok: false, status: "blocked" as const, startedAt: t(13), finishedAt: t(13) }, // 한도는 안 센다
-      { job: "curate", ok: false, status: "aborted" as const, startedAt: t(14), finishedAt: t(14) },
-      { job: "notes", ok: false, status: "failed" as const, startedAt: t(15), finishedAt: t(15) },   // 다른 잡
-    ]);
-    expect(await runFailureStreak(db, "curate")).toEqual({ at: t(14), n: 2 });
-  });
-});
-
-describe("recordRun", () => {
-  it("성공 시 ok=true·finishedAt·summary(fn 반환)를 기록한다", async () => {
-    const db = await createTestDb();
-    const out = await recordRun(db, "rebuild", async () => ({ auto: 3, pending: 1 }));
-    expect(out).toEqual({ auto: 3, pending: 1 }); // 반환은 통과(호출부가 결과를 그대로 씀)
-    const [row] = await db.select().from(jobRuns).where(eq(jobRuns.job, "rebuild"));
-    expect(row.ok).toBe(true);
-    expect(row.finishedAt).not.toBeNull();
-    expect(row.summary).toMatchObject({ auto: 3, pending: 1 });
-  });
-
-  it("fn이 던지면 ok=false·error 요약을 남기고 재던진다(부분 실패 관찰 가능)", async () => {
-    const db = await createTestDb();
-    await expect(recordRun(db, "s2", async () => { throw new Error("rate limited"); })).rejects.toThrow("rate limited");
-    const [row] = await db.select().from(jobRuns).where(eq(jobRuns.job, "s2"));
-    expect(row.ok).toBe(false);
-    expect(row.finishedAt).not.toBeNull();
-    expect(String((row.summary as Record<string, unknown>).error)).toContain("rate limited");
-  });
-
-  // §3.2·§8 — status는 ok boolean과 **동기**로만 움직인다. blocked(한도)·aborted(좌초 종결)는
-  // recordRun이 아니라 러너가 쓰는 값이라 여기서는 절대 나오지 않아야 한다.
-  it("성공 회차는 status 'ok'(ok=true와 동기)", async () => {
-    const db = await createTestDb();
-    await recordRun(db, "rebuild", async () => ({ auto: 1, pending: 0 }));
-    const [row] = await db.select().from(jobRuns).where(eq(jobRuns.job, "rebuild"));
-    expect(row.ok).toBe(true);
-    expect(row.status).toBe("ok");
-  });
-
-  it("던진 회차는 status 'failed'(ok=false와 동기 — blocked는 한도 경로 전용)", async () => {
-    const db = await createTestDb();
-    await expect(recordRun(db, "s2", async () => { throw new Error("boom"); })).rejects.toThrow("boom");
-    const [row] = await db.select().from(jobRuns).where(eq(jobRuns.job, "s2"));
-    expect(row.ok).toBe(false);
-    expect(row.status).toBe("failed");
-  });
-
-  it("객체 아닌 반환(숫자 등)도 summary.value로 감싼다", async () => {
-    const db = await createTestDb();
-    await recordRun(db, "authors", async () => 5);
-    const [row] = await db.select().from(jobRuns).where(eq(jobRuns.job, "authors"));
-    expect(row.summary).toMatchObject({ value: 5 });
-  });
-
-  /**
-   * blocked(§8.3) — **failed와 뜻이 다른 종결**이다. 한도는 고장이 아니라 "지금은 못 한다"이고,
-   * 사람이 [재개]를 누를 때까지 러너가 남은 대상을 시도하지 않는다는 뜻이다.
-   * 신호가 summary를 들고 오는 이유: 막히기 전까지의 집계를 `{error}` 한 줄로 덮으면 이력이
-   * "한도 전에 어디까지 갔나"를 못 말한다(그 회차 논문 3편이 통째로 안 보인다).
-   */
-  it("fn이 BlockedSignal을 던지면 status='blocked'·ok=false·신호의 summary로 닫고 재던진다", async () => {
-    const db = await createTestDb();
-    const signal = new BlockedSignal(
-      { doneA: 2, blockedReason: "limit:claude", resetAt: null }, "한도로 일시정지 — limit:claude",
-    );
-    await expect(recordRun(db, "notes", async () => { throw signal; })).rejects.toBe(signal);
-    const [row] = await db.select().from(jobRuns).where(eq(jobRuns.job, "notes"));
-    expect(row.status).toBe("blocked");
-    expect(row.ok).toBe(false); // 성공은 아니다 — 신선도(lastOkBySource)에 잡히면 안 된다
-    expect(row.finishedAt).not.toBeNull();
-    expect(row.summary).toEqual({ doneA: 2, blockedReason: "limit:claude", resetAt: null });
-  });
-
-  it("그 밖의 예외는 기존대로 status='failed' — blocked 갈래가 일반 실패를 삼키지 않는다", async () => {
-    const db = await createTestDb();
-    await expect(recordRun(db, "s2", async () => { throw new Error("boom"); })).rejects.toThrow("boom");
-    const [row] = await db.select().from(jobRuns).where(eq(jobRuns.job, "s2"));
-    expect(row.status).toBe("failed");
-  });
-
-  it("성공 회차는 status='ok'(T1 동기 — blocked 도입이 안 건드린다)", async () => {
-    const db = await createTestDb();
-    await recordRun(db, "notes", async () => ({ doneA: 1 }));
-    const [row] = await db.select().from(jobRuns).where(eq(jobRuns.job, "notes"));
-    expect(row.status).toBe("ok");
-  });
-});
-
 describe("recentRuns", () => {
   /**
-   * ⚠ 시각을 손으로 못박는다 — `recordRun`의 `defaultNow()`에 맡기면 흔들린다.
+   * ⚠ 시각을 손으로 못박는다 — `startedAt`의 `defaultNow()`에 맡기면 흔들린다.
    * PGlite의 `now()`는 밀리초 해상도라 연달아 들어간 행이 같은 ms에 앉고(실측: 이 시드에서
    * 30회 중 11회 동률), 동률이면 `ORDER BY … DESC LIMIT n`의 top-N 정렬이 삽입 역순을 뒤집어
    * **동률 = 100% 실패**였다(30회 중 11회 실패, 시각 고정 후 0회).
@@ -181,9 +73,11 @@ describe("recentRuns", () => {
 describe("lastOkBySource", () => {
   it("소스별 마지막 ok=true의 startedAt만 — 실패는 신선도에 안 잡힌다", async () => {
     const db = await createTestDb();
-    await recordRun(db, "cwc", async () => ({ n: 1 }));
-    // s2는 실패 → 신선도에 반영 안 됨
-    await expect(recordRun(db, "s2", async () => { throw new Error("x"); })).rejects.toThrow();
+    await db.insert(jobRuns).values([
+      { job: "cwc", ok: true, status: "ok" as const, finishedAt: new Date() },
+      // s2는 실패 → 신선도에 반영 안 됨
+      { job: "s2", ok: false, status: "failed" as const, finishedAt: new Date(), summary: { error: "x" } },
+    ]);
     const map = await lastOkBySource(db);
     expect(map.cwc).toBeInstanceOf(Date);
     expect(map.s2).toBeUndefined();
@@ -191,12 +85,14 @@ describe("lastOkBySource", () => {
 
   it("같은 소스 여러 성공이면 가장 최근 것", async () => {
     const db = await createTestDb();
-    await recordRun(db, "conferences", async () => ({ round: 1 }));
-    await recordRun(db, "conferences", async () => ({ round: 2 }));
+    const t1 = new Date("2026-09-20T00:00:00Z");
+    const t2 = new Date("2026-09-21T00:00:00Z");
+    await db.insert(jobRuns).values([
+      { job: "conferences", ok: true, status: "ok" as const, startedAt: t1, finishedAt: t1 },
+      { job: "conferences", ok: true, status: "ok" as const, startedAt: t2, finishedAt: t2 },
+    ]);
     const map = await lastOkBySource(db);
-    const [rows] = await db.select().from(jobRuns).where(eq(jobRuns.job, "conferences"));
-    expect(map.conferences).toBeInstanceOf(Date);
-    expect(rows).toBeDefined();
+    expect(map.conferences).toEqual(t2);
   });
 });
 
@@ -265,31 +161,10 @@ describe("abortUnfinishedRuns — 좌초 회차 종결", () => {
   });
 
   it("잡 종류를 가리지 않는다(weekly 미완 행도 닫는다)", async () => {
-    // 주간 러너가 마침 돌고 있었다면 그 행도 닫히지만, 그 프로세스의 recordRun이 끝나며 같은 id를
-    // ok/finishedAt/summary로 다시 UPDATE하므로 자기 치유된다(id 기준 갱신 — recordRun 참조).
+    // 은퇴한 잡 이름의 과거 미완 행도 같은 규칙으로 닫는다(잠금이 데몬 한 프로세스를 보증 — 기동 시점의 미완 행은 전부 좌초).
     const db = await createTestDb();
     await db.insert(jobRuns).values({ job: "weekly" });
     await db.insert(jobRuns).values({ job: "notes" });
     expect(await abortUnfinishedRuns(db)).toBe(2);
-  });
-});
-
-// T8이 LimitError를 던져도 recordRun이 'failed'로 닫으면 blocked ≠ failed(D10)가 무너진다.
-// 이 describe는 T8 Step 14가 넣은 BlockedSignal describe와 **나란히 산다** — 최종 형태는 세 갈래이고
-// (BlockedSignal → 신호 summary 보존 / LimitError → {error} summary / 그 밖 → failed), 앞 둘은 모두
-// status='blocked'다. T8 것을 지우면 "막히기 전까지 몇 편 끝냈나"가 이력에서 사라진다.
-describe("recordRun — LimitError는 blocked로 닫는다", () => {
-  it("LimitError면 status=blocked·ok=false(그 밖의 예외는 failed)", async () => {
-    const db = await createTestDb();
-    await expect(
-      recordRun(db, "notes", async () => { throw new LimitError("claude", null, "usage limit reached"); }),
-    ).rejects.toBeInstanceOf(LimitError);
-    const [blocked] = await db.select().from(jobRuns);
-    expect(blocked.status).toBe("blocked");
-    expect(blocked.ok).toBe(false);
-
-    await expect(recordRun(db, "notes", async () => { throw new Error("boom"); })).rejects.toThrow("boom");
-    const rows = await db.select().from(jobRuns).orderBy(desc(jobRuns.startedAt));
-    expect(rows[0].status).toBe("failed");
   });
 });

@@ -1,19 +1,21 @@
 /**
  * verify.<kind> 잡 러너(실행 구조 리뉴얼) — 검증기 **하나가 잡 하나**, 대상 1종이 한 단위(호출 1회).
  *
- * 왜 갈랐나(설계 §1·§2): 구 runVerify는 verify 예산 하나를 목록 순서(벤치마크 → 저자 → 기관)대로 소진해
- * 뒤 검증기가 굶었다(저자 113명 검증 0/113). 잡을 나누면 각자 시간당 상한을 갖고 라운드로빈이 교대시킨다.
+ * 왜 갈랐나(설계 §1·§2): 구 V 큐 회차 루프(verify/run-verify.ts — 최종 리뷰 M3에서 은퇴)는 verify 예산 하나를
+ * 목록 순서(벤치마크 → 저자 → 기관)대로 소진해 뒤 검증기가 굶었다(저자 113명 검증 0/113). 잡을 나누면 각자
+ * 시간당 상한을 갖고 라운드로빈이 교대시킨다.
  *
- * 무엇을 옮겼나: runVerify의 검증기 1개 몸통 — auto 버킷 선처리(호출 0 · 예산 무소비) → verify 순차 1종
+ * 무엇을 옮겼나: 구 루프의 검증기 1개 몸통 — auto 버킷 선처리(호출 0 · 예산 무소비) → verify 순차 1종
  * (buildPrompt → callLlm → parse → apply) · 로그 어휘(passVTargetLine·"Pass V: ref — 카드 N장") ·
  * noteAttempt 두 경로(unparsed·failed, 훅 예외는 삼킴) · 검증기 격리(조립·선별 실패는 이 잡만).
  * 달라진 것 둘:
- *   ① 한도: runVerify는 종 단위 try가 LimitError까지 삼켜 "verify만 도는 회차"가 한도를 못 봤다(구 drainBatch
+ *   ① 한도: 구 루프는 종 단위 try가 LimitError까지 삼켜 "verify만 도는 회차"가 한도를 못 봤다(구 drainBatch
  *      말미의 알려진 한계). 여기서는 asLimitError → blocked다(noteAttempt·억제 없음 — 대상 탓이 아니다).
- *   ② 억제: runVerify는 "파싱 실패 → **다음 회차** 재선정"을 예산 일괄 지급으로 지켰다(R2). 한 단위씩 도는
+ *   ② 억제: 구 루프는 "파싱 실패 → **다음 회차** 재선정"을 예산 일괄 지급으로 지켰다(R2). 한 단위씩 도는
  *      러너엔 회차가 없으니, 파싱 실패·예외·던지지 않는 failed 착지 모두 그 대상을 잠시 억제한다(키 `name/label`).
  *      벤치마크는 noteAttempt가 없어 카드가 pending 그대로라, 억제가 없으면 같은 카드가 매 판정 top-1이다.
- * runVerify 회차 루프 자체는 구 러너 경로가 남아 있는 동안 존치한다(은퇴는 데몬 교체·구 러너 은퇴 태스크 몫).
+ * 구 루프와 그 대상 셈은 은퇴했다 — verify/run-verify.ts에는 이 러너와 요약 계약이 함께 무는 조각(집계·결과 로그·
+ * 의존 닫기)만 남았다.
  */
 import {
   VERIFIER_FACTORIES,
@@ -21,7 +23,7 @@ import {
 } from "@/verify/verifier";
 import {
   closeVerifierDeps, emptyPassVTally, addPassVResult, addPassVFailure, addPassVUnparsed, passVTargetLine,
-  type PassVTally, type RunVerifyDeps,
+  type PassVTally, type VerifierDepsOverrides,
 } from "@/verify/run-verify";
 import type { JobId } from "@/jobs/ids";
 import { asLimitError } from "@/notes/llm-limit";
@@ -36,7 +38,7 @@ export type VerifyKind = "benchmark" | "author" | "institution";
  *  verify.*는 cheapBacklog 잡이다 — 웹 상태 표가 렌더마다 이 hasWork를 부르므로 select에 네트워크·LLM을 넣으면 안 된다. */
 export const VERIFY_COUNT_PEEK = 500;
 
-export type VerifyRunnerOpts = Pick<RunVerifyDeps, "httpCheck" | "s2AuthorExists"> & {
+export type VerifyRunnerOpts = VerifierDepsOverrides & {
   /** 테스트 전용 주입(스텁 팩토리) — 실전은 VERIFIER_FACTORIES. */
   factories?: readonly VerifierFactory[];
 };
@@ -48,7 +50,7 @@ function refOf(v: AnyVerifier, target: unknown): string {
   try { return `${v.name}/${v.targetLabel(target)}`; } catch { return `${v.name}/?`; }
 }
 
-/** 재시도 기록 훅 — 예외는 여기서 끝난다(훅이 단위를 죽이거나 실패를 두 번 세면 안 된다 · runVerify와 같은 규율). */
+/** 재시도 기록 훅 — 예외는 여기서 끝난다(훅이 단위를 죽이거나 실패를 두 번 세면 안 된다 · 구 V 큐 루프와 같은 규율). */
 async function noteAttemptSafe(
   ctx: JobCtx, v: AnyVerifier, target: unknown, cause: "unparsed" | "failed", ref: string,
 ): Promise<void> {

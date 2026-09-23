@@ -21,7 +21,7 @@ import { buildCuratePrompt } from "./prompt";
 import { parseCurateOutput, type CurateParse } from "./parse";
 import { applyCurateDecision } from "./apply";
 
-/** 그대로 job_runs.summary가 된다(호출부 recordRun) — 소비자는 /status 이력의 summarizeRun. */
+/** 그대로 job_runs.summary가 된다(호출부 curate 잡 러너 → run-record closeRound) — 소비자는 /status 이력의 summarizeRun. */
 export type CurateRunSummary = {
   /** 이 회차가 LLM에 보낸 후보 수(세 묶음 합계 — 쌍은 1건이 1). 0이면 called=false. */
   candidates: number;
