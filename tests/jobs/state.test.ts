@@ -1,0 +1,264 @@
+/**
+ * 스케줄러 입력 조립(실행 구조 리뉴얼 Task 7) — 정책 두 표·job_runs·hasWork·메모리가 SchedulerInput으로
+ * 모이는 자리(PGlite). 판정(pickNextJob)은 Task 3 표 테스트가 본다 — 여기는 "판정이 보는 값이 사실인가".
+ * vitest env TZ=UTC라 로컬 시 = UTC 시다(창·자정 판정).
+ */
+import { beforeEach, describe, it, expect } from "vitest";
+import { createTestDb } from "../helpers/db";
+import { jobRuns } from "@/db/schema";
+import { JOB_IDS, type JobId, type JobRunStatus } from "@/jobs/ids";
+import { JOB_META } from "@/jobs/registry-meta";
+import { requestManual, saveJobPolicy, saveLlmPolicy, pauseProvider, loadJobPolicies } from "@/jobs/policy";
+import { jobBackoffUntil } from "@/jobs/backoff";
+import { unitCooldown, clearUnitCooldowns } from "@/jobs/runners/cooldown";
+import { todayLlmCalls } from "@/jobs/run-record";
+import {
+  buildSchedulerInput, createDaemonMemory, consumeManual, noteStep, seedDailyCounter, runFactsOf,
+  pausedProviders, JOB_TICK_MS, type RunFactRow, type InputRegistry,
+} from "@/jobs/state";
+
+const NOW = new Date("2026-09-23T03:00:00Z");
+const H = 3_600_000;
+const ago = (h: number) => new Date(NOW.getTime() - h * H);
+/** usesProvider=false 비주기 잡(judge — Ollama). 이름을 박지 않고 메타에서 찾는다. */
+const OLLAMA_JOB = JOB_IDS.find((id) => !JOB_META[id].usesProvider && JOB_META[id].mode !== "periodic")!;
+/** 회차 잡 = 레지스트리에서 runRound를 가진 잡(주기 잡 + judge — Task 4 디스패치 규약). */
+const ROUND = (id: JobId) => JOB_META[id].mode === "periodic" || id === "judge";
+
+function fakeRegistry(work: Partial<Record<JobId, number>> = {}, seen: JobId[] = []): InputRegistry {
+  return Object.fromEntries(JOB_IDS.map((id) => [id, {
+    hasWork: async () => { seen.push(id); return work[id] ?? 0; },
+    ...(ROUND(id) ? { runRound: async () => { throw new Error("입력 조립은 실행하지 않는다"); } } : {}),
+  }])) as InputRegistry;
+}
+const byId = <T extends { id: JobId }>(jobs: T[], id: JobId): T => jobs.find((j) => j.id === id)!;
+
+beforeEach(() => { clearUnitCooldowns(); });
+
+describe("buildSchedulerInput", () => {
+  it("빈 DB — 14잡 전부 · 메타 기본 정책 · 이력 없음 · 창 종일 · 정지 없음 · 총량 없음", async () => {
+    const db = await createTestDb();
+    const s = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: fakeRegistry() });
+    expect(s.jobs.map((j) => j.id)).toEqual([...JOB_IDS]);
+    const note = byId(s.jobs, "note");
+    expect(note).toMatchObject({ lastRunAt: null, lastOkAt: null, backoffUntil: null, manual: false, hasWork: 0 });
+    expect(note.rateRemaining).toBe(JOB_META.note.defaults.perHour);
+    expect(byId(s.jobs, "curate").rateRemaining).toBe(Number.POSITIVE_INFINITY);
+    expect(s).toMatchObject({ now: NOW, inWindow: true, paused: { claude: null, codex: null }, dailyRemaining: null, signals: [] });
+  });
+
+  it("hasWork — 셈이 그대로 실린다 · 꺼진 잡은 세지 않는다(수동 요청이면 센다)", async () => {
+    const db = await createTestDb();
+    await saveJobPolicy(db, "enrich", { enabled: false });
+    await saveJobPolicy(db, "suggest", { enabled: false });
+    await requestManual(db, "suggest");
+    const seen: JobId[] = [];
+    const s = await buildSchedulerInput(db, createDaemonMemory(),
+      { now: NOW, registry: fakeRegistry({ note: 7, enrich: 4, suggest: 2 }, seen) });
+    expect(byId(s.jobs, "note").hasWork).toBe(7);
+    expect(byId(s.jobs, "enrich").hasWork).toBe(0);
+    expect(seen).not.toContain("enrich");
+    expect(byId(s.jobs, "suggest")).toMatchObject({ hasWork: 2, manual: true });
+  });
+
+  it("판정 R8 — 주기 잡은 도래 전이면 세지 않는다(수동이면 센다) · 이력 없음 = 도래", async () => {
+    const db = await createTestDb();
+    await db.insert(jobRuns).values([
+      { job: "authors", startedAt: ago(24), finishedAt: ago(23), ok: true, status: "ok" as const },
+      { job: "cwc", startedAt: ago(24), finishedAt: ago(23), ok: true, status: "ok" as const },
+    ]);
+    await requestManual(db, "cwc");
+    const seen: JobId[] = [];
+    const s = await buildSchedulerInput(db, createDaemonMemory(),
+      { now: NOW, registry: fakeRegistry({ authors: 5, cwc: 1, github: 1 }, seen) });
+    expect(seen).not.toContain("authors"); // 어제 성공 — 7일 주기 미도래(authors hasWork는 표 6개 전량 로드)
+    expect(byId(s.jobs, "authors").hasWork).toBe(0);
+    expect(byId(s.jobs, "cwc").hasWork).toBe(1);    // 미도래지만 수동
+    expect(byId(s.jobs, "github").hasWork).toBe(1); // 이력 없음 = 도래
+  });
+
+  it("판정 R8 — 배치 잡은 창 밖이면 세지 않는다(창을 안 보는 잡은 센다)", async () => {
+    const db = await createTestDb();
+    await saveLlmPolicy(db, { windowStartHour: 1, windowEndHour: 5 });
+    const seen: JobId[] = [];
+    const s = await buildSchedulerInput(db, createDaemonMemory(),
+      { now: new Date("2026-09-23T06:00:00Z"), registry: fakeRegistry({ enrich: 3, [OLLAMA_JOB]: 2 }, seen) });
+    expect(s.inWindow).toBe(false);
+    expect(JOB_META.enrich.usesWindow).toBe(true);
+    expect(byId(s.jobs, "enrich").hasWork).toBe(0);
+    expect(seen).not.toContain("enrich");
+    expect(JOB_META[OLLAMA_JOB].usesWindow).toBe(false);
+    expect(byId(s.jobs, OLLAMA_JOB).hasWork).toBe(2);
+  });
+
+  it("판정 R8 — 배치 잡은 시간당 상한을 다 쓰면 세지 않는다", async () => {
+    const db = await createTestDb();
+    await saveJobPolicy(db, "enrich", { perHour: 1 });
+    const mem = createDaemonMemory();
+    const seen: JobId[] = [];
+    await buildSchedulerInput(db, mem, { now: NOW, registry: fakeRegistry({ enrich: 3 }) }); // 링 생성
+    noteStep(mem, "enrich", { units: 1, calls: 1 }, NOW);
+    const s = await buildSchedulerInput(db, mem, { now: NOW, registry: fakeRegistry({ enrich: 3 }, seen) });
+    expect(byId(s.jobs, "enrich")).toMatchObject({ rateRemaining: 0, hasWork: 0 });
+    expect(seen).not.toContain("enrich");
+  });
+
+  it("hasWork가 던지면 그 잡만 0 + 로그 — 한 잡의 질의 고장이 판정 전체를 멈추지 않는다", async () => {
+    const db = await createTestDb();
+    const reg = fakeRegistry({ note: 3 });
+    reg.suggest = { hasWork: async () => { throw new Error("boom"); } };
+    const logs: string[] = [];
+    const s = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: reg, log: (m) => { logs.push(m); } });
+    expect(byId(s.jobs, "suggest").hasWork).toBe(0);
+    expect(byId(s.jobs, "note").hasWork).toBe(3);
+    expect(logs.some((l) => l.includes(JOB_META.suggest.label) && l.includes("boom"))).toBe(true);
+  });
+
+  it("신호는 꺼내며 비우고, run:<id>는 소비될 때까지 수동 표지로 남긴다", async () => {
+    const db = await createTestDb();
+    const mem = createDaemonMemory();
+    mem.signals.push({ kind: "run", jobId: "curate" }, { kind: "tick" });
+    const s = await buildSchedulerInput(db, mem, { now: NOW, registry: fakeRegistry() });
+    expect(s.signals).toEqual([{ kind: "run", jobId: "curate" }, { kind: "tick" }]);
+    expect(mem.signals).toEqual([]);
+    expect(byId(s.jobs, "curate").manual).toBe(true);
+    const again = await buildSchedulerInput(db, mem, { now: NOW, registry: fakeRegistry() });
+    expect(again.signals).toEqual([]);
+    expect(byId(again.jobs, "curate").manual).toBe(true); // NOTIFY는 한 번뿐이어도 요청은 소비 전까지 산다
+  });
+
+  it("resume:<provider> 신호는 모든 잡의 단위 억제를 비운다(사람이 '지금 다시'라고 했다)", async () => {
+    const db = await createTestDb();
+    const mem = createDaemonMemory();
+    unitCooldown("note").add("p1", NOW);
+    unitCooldown("enrich").add("concept:x", NOW);
+    mem.signals.push({ kind: "resume", provider: "claude" });
+    await buildSchedulerInput(db, mem, { now: NOW, registry: fakeRegistry() });
+    expect(unitCooldown("note").shouldSkip("p1", NOW)).toBe(false);
+    expect(unitCooldown("enrich").shouldSkip("concept:x", NOW)).toBe(false);
+  });
+
+  it("수동 소비 — DB 표지·메모리 표지·그 잡의 단위 억제를 함께 내린다(판정 R14)", async () => {
+    const db = await createTestDb();
+    const mem = createDaemonMemory();
+    await requestManual(db, "note");
+    mem.manual.add("note");
+    unitCooldown("note").add("p1", NOW);
+    unitCooldown("enrich").add("concept:x", NOW);
+    const before = await buildSchedulerInput(db, mem, { now: NOW, registry: fakeRegistry() });
+    expect(byId(before.jobs, "note").manual).toBe(true);
+    await consumeManual(db, mem, "note");
+    expect(mem.manual.has("note")).toBe(false);
+    expect((await loadJobPolicies(db)).note.manualRequestedAt).toBeNull();
+    expect(unitCooldown("note").shouldSkip("p1", NOW)).toBe(false);
+    expect(unitCooldown("enrich").shouldSkip("concept:x", NOW)).toBe(true); // 다른 잡의 억제는 그대로
+    const after = await buildSchedulerInput(db, mem, { now: NOW, registry: fakeRegistry() });
+    expect(byId(after.jobs, "note").manual).toBe(false);
+  });
+
+  it("이력 사실 — 마지막 실행 = 최신 행의 종료 · 마지막 성공 = ok 행의 시작 · 백오프는 회차 잡만(주기 + judge)", async () => {
+    const db = await createTestDb();
+    await db.insert(jobRuns).values([
+      { job: "cwc", startedAt: ago(30), finishedAt: ago(29), ok: true, status: "ok" as const },
+      { job: "cwc", startedAt: ago(5), finishedAt: ago(5), ok: false, status: "failed" as const },
+      { job: "cwc", startedAt: ago(2), finishedAt: ago(1.5), ok: false, status: "failed" as const },
+      { job: "judge", startedAt: ago(1), finishedAt: ago(1), ok: false, status: "failed" as const },
+      { job: "enrich", startedAt: ago(3), finishedAt: ago(2.5), ok: false, status: "failed" as const, unitCount: 2 },
+    ]);
+    const s = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: fakeRegistry() });
+    const cwc = byId(s.jobs, "cwc");
+    expect(cwc).toMatchObject({ lastRunAt: ago(1.5), lastOkAt: ago(30) });
+    expect(cwc.backoffUntil).not.toBeNull();
+    expect(cwc.backoffUntil).toEqual(jobBackoffUntil([
+      { startedAt: ago(2), ok: false, status: "failed" }, { startedAt: ago(5), ok: false, status: "failed" },
+      { startedAt: ago(30), ok: true, status: "ok" },
+    ]));
+    expect(byId(s.jobs, "judge").backoffUntil).not.toBeNull(); // batch지만 회차 잡 — 회차 실패는 백오프
+    // 단위 실패는 러너의 단위 억제 몫이다(스펙 §3) — 버킷 행의 failed가 잡 전체를 멈추면 안 된다.
+    expect(byId(s.jobs, "enrich")).toMatchObject({ lastRunAt: ago(2.5), backoffUntil: null });
+  });
+
+  it("시간당 링 — 끝낸 단위만큼 줄고 · 상한을 바꾸면 최근 기록을 보존해 늘이거나 줄인다", async () => {
+    const db = await createTestDb();
+    const mem = createDaemonMemory();
+    const reg = fakeRegistry();
+    await buildSchedulerInput(db, mem, { now: NOW, registry: reg }); // 링 생성
+    for (let i = 0; i < 3; i++) noteStep(mem, "enrich", { units: 1, calls: 1 }, NOW);
+    noteStep(mem, "enrich", { units: 0, calls: 0 }, NOW); // blocked·빈손 단위는 링을 쓰지 않는다
+    const s = await buildSchedulerInput(db, mem, { now: NOW, registry: reg });
+    expect(byId(s.jobs, "enrich").rateRemaining).toBe(JOB_META.enrich.defaults.perHour! - 3);
+    await saveJobPolicy(db, "enrich", { perHour: 4 });
+    const s2 = await buildSchedulerInput(db, mem, { now: NOW, registry: reg });
+    expect(byId(s2.jobs, "enrich").rateRemaining).toBe(1); // [저장] 한 번으로 한 시간치 상한을 새로 얻지 않는다
+  });
+
+  it("일일 총량 — 공급자 잡의 호출 수만 센다(Ollama 잡 제외)", async () => {
+    const db = await createTestDb();
+    const mem = createDaemonMemory();
+    await saveLlmPolicy(db, { dailyCap: 5 });
+    noteStep(mem, "note", { units: 1, calls: 2 }, NOW);
+    noteStep(mem, OLLAMA_JOB, { units: 7, calls: 4 }, NOW);
+    const s = await buildSchedulerInput(db, mem, { now: NOW, registry: fakeRegistry() });
+    expect(s.dailyRemaining).toBe(3);
+  });
+
+  it("조용한 시간 창·공급자 정지는 llm_policy에서 읽는다", async () => {
+    const db = await createTestDb();
+    const until = new Date(NOW.getTime() + 2 * H);
+    await saveLlmPolicy(db, { windowStartHour: 1, windowEndHour: 5 });
+    await pauseProvider(db, "claude", until);
+    const s = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: fakeRegistry() });
+    expect(s.inWindow).toBe(true);
+    expect(s.paused).toEqual({ claude: until, codex: null });
+  });
+
+  it("only(--job) — 그 잡 하나만 싣는다", async () => {
+    const db = await createTestDb();
+    const s = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, only: "verify.author", registry: fakeRegistry() });
+    expect(s.jobs.map((j) => j.id)).toEqual(["verify.author"]);
+  });
+});
+
+describe("seedDailyCounter — 재시작이 일일 총량을 새로 채우지 않게", () => {
+  it("오늘(로컬 자정 이후) 행의 llmClaude+llmCodex를 되살린다 — 화면과 같은 todayLlmCalls 한 정의(판정 R35)", async () => {
+    const db = await createTestDb();
+    await saveLlmPolicy(db, { dailyCap: 10 });
+    await db.insert(jobRuns).values([
+      { job: "note", startedAt: ago(2), finishedAt: ago(2), ok: true, status: "ok" as const, unitCount: 2,
+        summary: { llmClaude: 2, llmCodex: 1, llmFallbacks: 1 } },
+      { job: "curate", startedAt: ago(1), finishedAt: ago(1), ok: true, status: "ok" as const, summary: { llmClaude: 1 } },
+      { job: "note", startedAt: ago(5), finishedAt: ago(5), ok: true, status: "ok" as const, unitCount: 1,
+        summary: { llmClaude: 9 } }, // 어제 22시
+    ]);
+    const mem = createDaemonMemory();
+    expect(await seedDailyCounter(db, mem, NOW)).toBe(4);
+    expect(await todayLlmCalls(db, NOW)).toBe(4); // 화면 "오늘 호출"과 같은 수
+    const s = await buildSchedulerInput(db, mem, { now: NOW, registry: fakeRegistry() });
+    expect(s.dailyRemaining).toBe(6);
+  });
+});
+
+describe("runFactsOf · pausedProviders (순수)", () => {
+  const row = (h: number, status: JobRunStatus, fin: number = h): RunFactRow =>
+    ({ startedAt: ago(h), finishedAt: ago(fin), ok: status === "ok", status });
+
+  it("이력이 없으면 전부 null", () => {
+    expect(runFactsOf([], true)).toEqual({ lastRunAt: null, lastOkAt: null, backoffUntil: null });
+  });
+  it("회차 잡의 백오프는 Task 3 jobBackoffUntil 한 벌(partial = 다음 틱 — 판정 R12)", () => {
+    const rows = [row(1, "partial", 0.5), row(30, "ok")];
+    const f = runFactsOf(rows, true);
+    expect(f.backoffUntil).toEqual(jobBackoffUntil(rows));
+    expect(f.backoffUntil!.getTime()).toBeLessThanOrEqual(ago(1).getTime() + JOB_TICK_MS);
+    expect(f.lastRunAt).toEqual(ago(0.5));
+    expect(f.lastOkAt).toEqual(ago(30));
+  });
+  it("한 단위 잡은 백오프가 없다", () => {
+    expect(runFactsOf([row(1, "failed"), row(2, "failed")], false).backoffUntil).toBeNull();
+  });
+  it("pausedProviders — until이 미래인 공급자만(지난 until = 자동 재개 · null = 정지 아님)", () => {
+    expect(pausedProviders({ pausedClaudeUntil: new Date(NOW.getTime() + H), pausedCodexUntil: null }, NOW)).toEqual(["claude"]);
+    expect(pausedProviders({ pausedClaudeUntil: ago(1), pausedCodexUntil: new Date(NOW.getTime() + H) }, NOW)).toEqual(["codex"]);
+    expect(pausedProviders({ pausedClaudeUntil: null, pausedCodexUntil: null }, NOW)).toEqual([]);
+  });
+});
