@@ -88,6 +88,8 @@ function paperQueueWhere(queue: PaperQueue, excludeIds: readonly string[]): SQL 
     eq(papers.status, "ready"),
     ne(papers.mapStatus, "shelved"),
     isNotNull(papers.fullText),
+    // 빈 본문('')은 러너의 fullText 가드가 빈손으로 돌려보낸다 — 큐에 남기면 hasWork가 영영 1로 붙든다.
+    sql`length(${papers.fullText}) > 0`,
     noPendingIngestJob,
     excludeIds.length > 0 ? notInArray(papers.id, [...excludeIds]) : undefined,
     QUEUE_SQL[queue],

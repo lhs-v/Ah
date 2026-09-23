@@ -52,7 +52,9 @@ export type JobCtx = {
 };
 
 export type UnitResult = {
-  status: "ok" | "failed" | "blocked";
+  /** partial = 단위 자체는 착지했지만 곁일 일부가 실패했다(verify의 auto 버킷 실패 — 백오프 없이 다음 틱).
+   *  데몬은 partial을 failed로 세지 않는다(JobRunStatus 어휘 그대로). */
+  status: "ok" | "partial" | "failed" | "blocked";
   /** 처리한 단위의 식별자(논문 id·`kind/slug`·`name/label`). **빈 문자열 = 빈손**(대상 없음) — 상한·이력에 세지 않는다. */
   unitId: string;
   /** 요약 재료 — **전부 숫자**, 키 어휘는 잡마다 현행 요약 칸 그대로(doneA·deposited·targetsD·vCreated…).

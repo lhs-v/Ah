@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, beforeEach } from "vitest";
 import type { Db } from "@/db/client";
+import { createTestDb } from "../../helpers/db";
 import type { Verifier, VerifierFactory, VerifierSelection } from "@/verify/verifier";
 import { LimitError } from "@/notes/llm-limit";
 import { createVerifyRunners } from "@/jobs/runners/verify";
@@ -21,6 +22,8 @@ type Stub = {
   sel: VerifierSelection<string>;
   parseNull?: boolean;
   failSelect?: boolean;
+  /** auto 버킷 실행이 던진다(auto 일부 실패 → partial). */
+  failAuto?: boolean;
   attempts?: string[];
 };
 
@@ -36,7 +39,10 @@ function stub(spec: Stub): VerifierFactory {
     buildPrompt: async (_db, target) => `p-${String(target)}`,
     parse: (raw) => (spec.parseNull ? null : raw),
     apply: async (_db, target) => ({ outcome: "created" as const, slug: String(target), cards: 1 }),
-    applyAutoApprove: async (_db, target) => ({ outcome: "autoApproved" as const, slug: String(target), cards: 1 }),
+    applyAutoApprove: async (_db, target) => {
+      if (spec.failAuto) throw new Error("auto 폭발");
+      return { outcome: "autoApproved" as const, slug: String(target), cards: 1 };
+    },
     applyAutoReject: async (_db, target) => ({ outcome: "autoRejected" as const, slug: String(target), cards: 1 }),
     targetLabel: (target) => String(target),
     cardCount: () => 1,
@@ -74,6 +80,36 @@ describe("verify.<kind> — 선택·단위", () => {
     const factories = [stub({ name: "benchmark", sel: { autoApprove: ["b-auto"], autoReject: [], verify: [] } })];
     const r = await createVerifyRunners("benchmark", { factories }).runOne!(mkCtx(dummyDb, "verify.benchmark"));
     expect(r).toMatchObject({ status: "ok", unitId: "benchmark/auto", counters: { vAutoApproved: 1, targetsV: 1 } });
+  });
+});
+
+describe("verify.<kind> — auto 버킷 일부 실패(수정 라운드 1 m3)", () => {
+  it("auto만 있고 일부 실패 → partial(단위 실패 아님)", async () => {
+    const factories = [stub({ name: "benchmark", sel: { autoApprove: ["b-auto"], autoReject: ["b-list"], verify: [] }, failAuto: true })];
+    const r = await createVerifyRunners("benchmark", { factories }).runOne!(mkCtx(dummyDb, "verify.benchmark"));
+    expect(r).toMatchObject({ status: "partial", unitId: "benchmark/auto", counters: { failedV: 1, vListRejected: 1 } });
+  });
+
+  it("auto 실패 + verify 1종 성공 → partial · verify 1종 실패면 failed 그대로", async () => {
+    const factories = [stub({ name: "benchmark", sel: { autoApprove: ["b-auto"], autoReject: [], verify: ["b1"] }, failAuto: true })];
+    const ok = await createVerifyRunners("benchmark", { factories })
+      .runOne!(mkCtx(dummyDb, "verify.benchmark", { callLlm: scriptedLlm(reply("ok")).fn }));
+    expect(ok).toMatchObject({ status: "partial", unitId: "benchmark/b1", counters: { failedV: 1, vCreated: 1, llmClaude: 1 } });
+    clearUnitCooldowns();
+    const bad = await createVerifyRunners("benchmark", { factories })
+      .runOne!(mkCtx(dummyDb, "verify.benchmark", { callLlm: scriptedLlm(() => { throw new Error("CLI 고장"); }).fn }));
+    expect(bad).toMatchObject({ status: "failed", unitId: "benchmark/b1", counters: { failedV: 2 } });
+  });
+});
+
+describe("verify.<kind> — 실 VERIFIER_FACTORIES(수정 라운드 1 m4)", () => {
+  it("빈 DB에서 세 kind 모두 hasWork 0 · 실패 로그 없음(조립·선별이 kind 이름과 맞물린다)", async () => {
+    const db = await createTestDb();
+    for (const kind of ["benchmark", "author", "institution"] as const) {
+      const ctx = mkCtx(db, `verify.${kind}`);
+      expect(await createVerifyRunners(kind).hasWork(ctx), kind).toBe(0);
+      expect(ctx.logs, kind).toEqual([]);
+    }
   });
 });
 

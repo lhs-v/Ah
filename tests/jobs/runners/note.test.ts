@@ -14,7 +14,7 @@ import { SUGGEST_PROMPT_VERSION } from "@/notes/prompts";
 import { ingestNote } from "@/notes/ingest-note";
 import { LimitError } from "@/notes/llm-limit";
 import { noteRunners, suggestRunners } from "@/jobs/runners/note";
-import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
+import { clearUnitCooldowns, unitCooldown } from "@/jobs/runners/cooldown";
 import { mkCtx, reply, scriptedLlm } from "./ctx-fixture";
 
 let db: TestDb;
@@ -92,6 +92,23 @@ describe("note 잡 — 일반 실패(④)", () => {
     const good = scriptedLlm(reply(RAW_NOTE), reply(RAW_SUGGEST));
     const r2 = await noteRunners.runOne!(mkCtx(db, "note", { callLlm: good.fn, manual: true }));
     expect(r2).toMatchObject({ status: "ok", unitId: p.id, counters: { doneA: 1 } });
+  });
+});
+
+describe("note 잡 — 이어 붙인 suggest 실패(수정 라운드 1 m1)", () => {
+  it("doneA:1 ∧ failed:1 · 억제는 suggest 책(note 책 아님) — suggest 잡이 같은 실패를 바로 되풀이하지 않는다", async () => {
+    const p = await mkPaper("P");
+    const llm = scriptedLlm(reply(RAW_NOTE), reply("JSON 아님"));
+    const r = await noteRunners.runOne!(mkCtx(db, "note", { callLlm: llm.fn }));
+    expect(r).toMatchObject({ status: "failed", unitId: p.id, counters: { doneA: 1, failed: 1, llmClaude: 2 } });
+    expect(await noteOf(p.id)).toBeDefined(); // 노트는 저장됐다
+    const now = new Date();
+    expect(unitCooldown("note").activeIds(now)).toEqual([]);
+    expect(unitCooldown("suggest").activeIds(now)).toEqual([p.id]);
+    expect(await noteRunners.hasWork(mkCtx(db, "note"))).toBe(0);
+    expect(await suggestRunners.hasWork(mkCtx(db, "suggest"))).toBe(0);
+    // 억제 중 suggest 잡은 빈손(callLlm 기본값은 던지는 목 — 호출 0)
+    expect((await suggestRunners.runOne!(mkCtx(db, "suggest"))).unitId).toBe("");
   });
 });
 

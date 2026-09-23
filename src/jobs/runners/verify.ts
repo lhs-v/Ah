@@ -96,11 +96,15 @@ async function runVerifyUnit(
     }
   }
 
+  // auto 버킷 일부 실패 — 단위(verify 1종)의 성패와 별개라 ok를 partial로만 낮춘다(failed·blocked는 그대로).
+  const autoFailed = tally.failedV > 0;
+  const okOrPartial = (): UnitResult["status"] => (autoFailed ? "partial" : "ok");
+
   // 2. verify 1종 — 억제 중이 아닌 첫 대상.
   const target = sel.verify.find((t) => !skip.has(refOf(verifier, t)));
   if (target === undefined) {
     if (autos.length === 0) return emptyUnit();
-    return { status: tally.failedV > 0 ? "failed" : "ok", unitId: `${kind}/auto`, counters: tally };
+    return { status: okOrPartial(), unitId: `${kind}/auto`, counters: tally };
   }
   tally = { ...tally, targetsV: tally.targetsV + 1 };
   const ref = refOf(verifier, target);
@@ -120,7 +124,7 @@ async function runVerifyUnit(
       ctx.log(`파싱 실패 ${ref} — 대상 유지 · 잠시 건너뛴다`);
       await noteAttemptSafe(ctx, verifier, target, "unparsed", ref);
       cd.add(ref, new Date());
-      return finish("ok"); // 판정 없음 ≠ 실패(vUnparsed 칸이 말한다)
+      return finish(okOrPartial()); // 판정 없음 ≠ 실패(vUnparsed 칸이 말한다)
     }
     const r = await verifier.apply(ctx.db, target, verdict);
     tally = addPassVResult(tally, r);
@@ -129,7 +133,7 @@ async function runVerifyUnit(
       cd.add(ref, new Date());
       return finish("failed", r.failReason ?? "사유 미상");
     }
-    return finish("ok");
+    return finish(okOrPartial());
   } catch (e) {
     const limit = asLimitError(e);
     if (limit) return blockedUnit(ref, limit, { ...tally, ...llm.counters() });

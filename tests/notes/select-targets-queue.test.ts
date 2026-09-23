@@ -51,6 +51,17 @@ describe("note 큐", () => {
   });
 });
 
+describe("빈 본문(수정 라운드 1 m2)", () => {
+  it("full_text = '' 는 어느 큐에도 없다 — 러너가 빈손으로 돌려보내는 논문이 hasWork를 붙들지 않게", async () => {
+    await mkPaper("empty", day(1), { fullText: "" });
+    expect(await countPaperQueue(db, "note")).toBe(0);
+    expect(await nextPaperTarget(db, "note")).toBeNull();
+    const withNote = await mkPaper("emptyWithNote", day(2), { fullText: "" });
+    await insertNote(withNote.id, { suggestVersion: null, sourceHash: sourceHashOf("") });
+    expect(await countPaperQueue(db, "suggest")).toBe(0);
+  });
+});
+
 describe("suggest 큐", () => {
   it("노트 있음 ∧ suggestVersion 낡음 — note 대기 논문은 빠진다(note 잡이 이어 붙인다)", async () => {
     const onlySuggest = await mkPaper("onlySuggest", day(1));

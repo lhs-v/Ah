@@ -11,6 +11,12 @@
  * 논문을 suggest 큐에 넘기면 라운드로빈이 그 사이에 다른 잡을 끼워 넣어 한 편의 여정이 쪼개진다. 그래서
  * note 단위 = note+suggest(호출 2), suggest 단위 = 저장된 노트로 제안만(호출 1)이다.
  *
+ * counters 키(단위당): note = doneA(1)·deposited·autoApplied·skippedRejected·skippedUnknown·failed(실패 시 1) + LLM 3키 ·
+ * suggest = doneB(1)·같은 넷·failed + LLM 3키. **note 단위는 doneA:1 ∧ failed:1이 함께 나올 수 있다** — 노트는
+ * 저장됐고 이어 붙인 suggest 단계가 실패한 경우다. 그 억제는 suggest 책(unitCooldown("suggest"))에 넣는다:
+ * 그 논문은 이미 note 큐를 떠나 suggest 큐에 있으므로 note 책에 넣으면 아무것도 막지 못하고 suggest 잡이
+ * 같은 실패를 바로 되풀이한다.
+ *
  * provenance: 노트의 model·effort는 **실제로 답한** 공급자의 값이다(replyLabel — 폴백이면 보조 쪽).
  * 구 러너는 정책 공급자 라벨을 적어 폴백 노트가 거짓 출처를 달았다(설계 §1).
  */
@@ -117,7 +123,9 @@ async function runPaperUnit(ctx: JobCtx, queue: PaperQueue): Promise<UnitResult>
     const limit = asLimitError(e);
     if (limit) return blockedUnit(t.id, limit, { ...counters, ...llm.counters() });
     counters.failed = 1;
-    cd.add(t.id, new Date());
+    // note 단계가 끝난 뒤(doneA=1) 이어 붙인 suggest에서 났으면 suggest 책 — 논문은 이미 suggest 큐에 있다(파일 머리).
+    const book = queue === "note" && counters.doneA === 1 ? unitCooldown("suggest") : cd;
+    book.add(t.id, new Date());
     const error = formatRunError(e);
     ctx.log(`실패 ${t.id}: ${error} · 이 논문은 잠시 건너뛴다(실패가 반복될수록 간격이 2배씩 — [지금 실행]을 누르면 즉시)`);
     return finish("failed", error);
