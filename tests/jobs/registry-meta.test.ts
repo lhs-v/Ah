@@ -147,11 +147,17 @@ describe("jobLabelOf — 이력 표 라벨(구 값 포함, 판정 R27 — 리포
 });
 
 describe("클라 번들 규율", () => {
-  it("registry-meta·status-vocab·ids는 drizzle·@/db를 값으로 import하지 않는다(\"use client\"가 이 파일들만 본다)", () => {
-    for (const rel of ["src/jobs/registry-meta.ts", "src/jobs/status-vocab.ts", "src/jobs/ids.ts"]) {
+  it("registry-meta·status-vocab·ids·llm-vocab은 drizzle·@/db를 값으로 import하지 않는다(\"use client\"가 이 파일들만 본다)", () => {
+    for (const rel of ["src/jobs/registry-meta.ts", "src/jobs/status-vocab.ts", "src/jobs/ids.ts", "src/jobs/llm-vocab.ts"]) {
       const src = fs.readFileSync(path.join(process.cwd(), rel), "utf8");
       const valueImports = [...src.matchAll(/^\s*import\s+(?!type\s)[^;]*?from\s+"([^"]+)"/gm)].map((m) => m[1]);
       expect(valueImports.filter((m) => m.includes("drizzle") || m.startsWith("@/db")), rel).toEqual([]);
     }
+  });
+
+  it("llm-vocab.ts는 import가 0개다(schema.ts가 import해 drizzle-kit이 함께 번들한다 — 경로 별칭을 못 푼다, ids.ts 관례)", () => {
+    const src = fs.readFileSync(path.join(process.cwd(), "src", "jobs", "llm-vocab.ts"), "utf8");
+    expect(src).not.toMatch(/^\s*import\s/m);
+    expect(src).not.toMatch(/\brequire\(/);
   });
 });

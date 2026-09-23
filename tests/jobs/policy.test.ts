@@ -62,6 +62,9 @@ describe("loadJobPolicies — 행 없음 → 메타 기본값", () => {
         fallback: m.usesProvider, // 공급자를 안 쓰는 잡은 폴백도 없다
         model: null,
         effort: null,
+        fallbackProvider: m.usesProvider ? "codex" : null, // 기본 전역 = claude + 폴백 켬
+        fallbackModel: null,
+        fallbackEffort: null,
         manualRequestedAt: null,
       });
     }
@@ -124,6 +127,30 @@ describe("loadJobPolicies — 덮어쓰기 상속", () => {
     expect(all.enrich).toMatchObject({ perHour: 10, intervalDays: null });
     expect(all.judge).toMatchObject({ provider: "claude", model: null });
     expect(all.suggest).toMatchObject({ provider: "claude" });
+  });
+
+  it("검증을 우회한 행의 model·effort가 그 provider 어휘 밖이면 버리고 그 공급자의 전역값을 쓴다(수정 1-2)", async () => {
+    const db = await freshDb();
+    await saveLlmPolicy(db, { claudeModel: "opus", claudeEffort: "max", codexModel: "gpt-5.5", codexEffort: "low" });
+    await db.insert(jobPolicy).values({ jobId: "note", provider: "codex", model: "sonnet", effort: "max" }); // "codex에 sonnet"
+    await db.insert(jobPolicy).values({ jobId: "enrich", provider: "claude", model: "opus", effort: "minimal" }); // 한 칸만 밖
+    const all = await loadJobPolicies(db);
+    expect(all.note).toMatchObject({ provider: "codex", model: "gpt-5.5", effort: "low" });
+    expect(all.enrich).toMatchObject({ provider: "claude", model: "opus", effort: "max" });
+  });
+
+  it("폴백 칸 — 보조 공급자 = 유효 provider의 상대, 모델·effort는 그 공급자의 전역 칸. 폴백 끔·공급자 안 쓰는 잡은 null(수정 1-3)", async () => {
+    const db = await freshDb();
+    await saveLlmPolicy(db, { provider: "claude", fallback: true, claudeModel: "sonnet", claudeEffort: "high", codexModel: "gpt-6-astra", codexEffort: "xhigh" });
+    await saveJobPolicy(db, "enrich", { provider: "codex", model: "gpt-5.5", effort: "minimal" });
+    let all = await loadJobPolicies(db);
+    expect(all.note).toMatchObject({ provider: "claude", fallbackProvider: "codex", fallbackModel: "gpt-6-astra", fallbackEffort: "xhigh" });
+    // 잡 덮어쓰기가 codex면 폴백은 claude의 **전역** 칸(덮어쓰기 값은 주 공급자에만)
+    expect(all.enrich).toMatchObject({ provider: "codex", model: "gpt-5.5", fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: "high" });
+    expect(all.judge).toMatchObject({ fallback: false, fallbackProvider: null, fallbackModel: null, fallbackEffort: null });
+    await saveLlmPolicy(db, { fallback: false });
+    all = await loadJobPolicies(db);
+    expect(all.note).toMatchObject({ fallback: false, fallbackProvider: null, fallbackModel: null, fallbackEffort: null });
   });
 
   it("resolveJobPolicy — 메타 기본 enabled=false면 행 없는 잡은 꺼진 채 읽힌다", async () => {

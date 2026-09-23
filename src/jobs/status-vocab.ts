@@ -7,7 +7,7 @@
  * 색은 기존 /status가 쓰던 CSS 변수 그대로다(--ok·--accent-gold·--err·--muted).
  * 판정 R27 — `TONE_COLOR`도 리포에 한 벌뿐이다(T8 `labels.ts`의 자체 톤 색 표는 폐기하고 이것을 import한다).
  */
-import type { JobRunStatus } from "@/db/schema";
+import type { JobRunStatus } from "./ids";
 
 export type StatusTone = "ok" | "warn" | "bad" | "muted";
 

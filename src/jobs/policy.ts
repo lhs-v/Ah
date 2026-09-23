@@ -19,8 +19,9 @@
 import { and, eq, lte } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { jobPolicy, llmPolicy, LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
-import { PROVIDER_VOCAB } from "@/notes/llm-provider";
-import { JOB_IDS, type JobId } from "./ids";
+import { otherProvider } from "@/notes/llm-provider";
+import { JOB_IDS, isJobId, type JobId } from "./ids";
+import { PROVIDER_VOCAB } from "./llm-vocab";
 import { JOB_META, type JobMeta } from "./registry-meta";
 
 export type LlmPolicy = typeof llmPolicy.$inferSelect;
@@ -41,6 +42,12 @@ export type EffectiveJobPolicy = {
   /** null = 그 공급자의 CLI 기본. usesProvider=false면 null. */
   model: string | null;
   effort: string | null;
+  /** 폴백 호출(주 호출이 죽거나 한도면 1회)의 공급자 = provider의 상대. fallback=false면 null(아래 두 칸도 null).
+   *  러너(T5)가 폴백 호출을 조립할 때 다시 전역을 읽지 않도록 여기서 함께 푼다. */
+  fallbackProvider: LlmProvider | null;
+  /** 보조 공급자의 **전역** 모델·effort 칸(llm_policy.<p>Model·<p>Effort) — 잡 덮어쓰기는 주 공급자에만 걸린다. */
+  fallbackModel: string | null;
+  fallbackEffort: string | null;
   manualRequestedAt: Date | null;
 };
 
@@ -68,25 +75,43 @@ function isProvider(v: unknown): v is LlmProvider {
 
 // ─── 해석(순수) ──────────────────────────────────────────────────────────────
 
+/** 전역 행에서 그 공급자의 모델·effort 칸. */
+function globalSlots(llm: LlmPolicy, p: LlmProvider): { model: string | null; effort: string | null } {
+  return p === "claude"
+    ? { model: llm.claudeModel, effort: llm.claudeEffort }
+    : { model: llm.codexModel, effort: llm.codexEffort };
+}
+
+/** 덮어쓰기 값이 그 공급자의 어휘 안이면 그 값, 밖(검증 우회 행 — "codex에 sonnet")이거나 null이면 전역값. */
+function inVocabOr(v: string | null, vocab: readonly string[], fallbackValue: string | null): string | null {
+  return v != null && vocab.includes(v) ? v : fallbackValue;
+}
+
 /**
  * 메타 + 잡 행(없으면 undefined) + 전역 → 유효 정책. 검증을 우회한 행(모드에 안 맞는 칸·어휘 밖 provider·
- * 공급자 안 쓰는 잡의 덮어쓰기)도 여기서 무시돼 판정이 엉뚱한 값을 보지 않는다.
+ * 그 provider 어휘 밖의 model/effort·공급자 안 쓰는 잡의 덮어쓰기)도 여기서 무시돼 판정이 엉뚱한 값을 보지 않는다.
  */
 export function resolveJobPolicy(meta: JobMeta, row: JobPolicyRow | undefined, llm: LlmPolicy): EffectiveJobPolicy {
   const periodic = meta.mode === "periodic";
   const override = meta.usesProvider && row != null && isProvider(row.provider) ? row : null;
   const provider: LlmProvider = override ? (override.provider as LlmProvider) : llm.provider;
-  const globalModel = provider === "claude" ? llm.claudeModel : llm.codexModel;
-  const globalEffort = provider === "claude" ? llm.claudeEffort : llm.codexEffort;
+  const global = globalSlots(llm, provider);
+  const vocab = PROVIDER_VOCAB[provider];
+  const fallback = meta.usesProvider ? llm.fallback : false;
+  const fallbackProvider = fallback ? otherProvider(provider) : null;
+  const fallbackSlots = fallbackProvider ? globalSlots(llm, fallbackProvider) : { model: null, effort: null };
   return {
     jobId: meta.id,
     enabled: row?.enabled ?? meta.defaults.enabled,
     perHour: periodic ? null : (row?.perHour ?? meta.defaults.perHour ?? null),
     intervalDays: periodic ? (row?.intervalDays ?? meta.defaults.intervalDays ?? null) : null,
     provider,
-    fallback: meta.usesProvider ? llm.fallback : false,
-    model: !meta.usesProvider ? null : (override?.model ?? globalModel),
-    effort: !meta.usesProvider ? null : (override?.effort ?? globalEffort),
+    fallback,
+    model: !meta.usesProvider ? null : inVocabOr(override?.model ?? null, vocab.models, global.model),
+    effort: !meta.usesProvider ? null : inVocabOr(override?.effort ?? null, vocab.efforts, global.effort),
+    fallbackProvider,
+    fallbackModel: fallbackSlots.model,
+    fallbackEffort: fallbackSlots.effort,
     manualRequestedAt: row?.manualRequestedAt ?? null,
   };
 }
@@ -107,7 +132,7 @@ export async function loadJobPolicyRows(db: Db): Promise<Partial<Record<JobId, J
   const rows = await db.select().from(jobPolicy);
   const out: Partial<Record<JobId, JobPolicyRow>> = {};
   for (const r of rows) {
-    if ((JOB_IDS as readonly string[]).includes(r.jobId)) out[r.jobId as JobId] = r;
+    if (isJobId(r.jobId)) out[r.jobId] = r;
   }
   return out;
 }
@@ -172,7 +197,9 @@ export async function resumeProvider(db: Db, provider: LlmProvider): Promise<Llm
   return row;
 }
 
-/** [지금 실행] 표지 — NOTIFY(`run:<jobId>`)가 유실돼도 30초 안전망이 이 칸으로 요청을 본다(스펙 §4). */
+/** [지금 실행] 표지 — NOTIFY(`run:<jobId>`)가 유실돼도 30초 안전망이 이 칸으로 요청을 본다(스펙 §4).
+ *  표지 시각은 JS Date로만 쓴다(ms 정밀도) — SQL now()(µs)로 쓰면 clearManual의 seenAt 비교(JS Date로 읽은 값)가
+ *  잘린 ms 때문에 "이하"를 놓쳐 표지가 영영 남는다. */
 export async function requestManual(db: Db, jobId: JobId, now: Date = new Date()): Promise<void> {
   await db
     .insert(jobPolicy)
@@ -183,6 +210,7 @@ export async function requestManual(db: Db, jobId: JobId, now: Date = new Date()
 /**
  * 수동 표지 소비. `seenAt`(데몬이 실행을 시작할 때 읽은 표지 값)을 주면 **그 시각 이하일 때만** 지운다 —
  * 실행 중에 사람이 [지금 실행]을 또 누르면 그 새 요청은 남아 다음 판정이 한 번 더 돈다. 행이 없으면 무동작.
+ * seenAt은 JS Date(ms 정밀도)로 읽은 표지 값이다 — 표지도 requestManual이 JS Date로만 쓰므로 비교가 정확히 맞는다.
  */
 export async function clearManual(db: Db, jobId: JobId, seenAt?: Date): Promise<void> {
   const where = seenAt
@@ -270,8 +298,8 @@ export function validateJobPolicyPatch(
   jobId: string,
   body: unknown,
 ): { ok: true; jobId: JobId; patch: JobPolicyPatch } | Rejected {
-  if (!Object.hasOwn(JOB_META, jobId)) return reject(`알 수 없는 잡: ${jobId}`);
-  const meta = JOB_META[jobId as JobId];
+  if (!isJobId(jobId)) return reject(`알 수 없는 잡: ${jobId}`);
+  const meta = JOB_META[jobId];
   if (!plainObject(body)) return reject("잘못된 요청 본문");
   const keyErr = unknownKeyError(body, JOB_PATCH_KEYS);
   if (keyErr) return reject(keyErr);
