@@ -6,7 +6,7 @@
  * counters 키는 판정 R36 표(Task 8 요약이 그대로 읽는다) — ok 케이스가 잡마다 키 전부를 toEqual로 핀한다.
  * 레지스트리(src/jobs/registry.ts)는 이 태스크 시점에 없다 — 배선 핀은 Task 6 registry.test ④ 몫(R29).
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { papers, authors, paperAuthors } from "@/db/schema";
 import type { Db } from "@/db/client";
@@ -16,6 +16,9 @@ import {
 } from "@/jobs/runners/harvest";
 import { authorProfileTargets, type AuthorHarvestDeps } from "@/ingest/harvest";
 import type { HarvestJobId, JobCtx, JobRunners } from "@/jobs/runners/types";
+import { s2ByArxivId } from "@/ingest/semantic-scholar";
+import { cwcPaperByArxiv } from "@/ingest/cwc";
+import { hfDatasetSha } from "@/ingest/conferences";
 import type { EffectiveJobPolicy } from "@/jobs/policy";
 
 const POLICY: EffectiveJobPolicy = {
@@ -35,6 +38,7 @@ function fns(over: Partial<HarvestFns> = {}): HarvestFns {
     seedBenchmarks: vi.fn(async () => ({ benchmarks: 1, links: 2 })),
     github: vi.fn(async () => ({ targets: 10, done: 10, skipped: 0, rateStopped: false, rateRemaining: 40 })),
     conferences: vi.fn(async () => ({ conferences: 4, scanned: ["iclr-2026"], deferred: 0, matched: 7, labeled: 5, unlabeled: 2, retried: 1, errors: [] })),
+    s2FillDeps: { byArxivId: vi.fn(async () => null), paceMs: 0 },
     s2Fill: vi.fn(async () => 2),
     s2Batch: vi.fn(async () => ({ done: 8, skipped: 0, failed: [], remaining: 0 })),
     seedAliases: vi.fn(async () => ({})),
@@ -95,12 +99,22 @@ describe("harvest runRound — 부분 실패는 partial(일시적인 것만)", (
     const out = await r.s2.runRound(ctxOf(NODB));
     expect([out.status, out.counters.failed, out.error]).toEqual(["ok", 1, undefined]);
   });
+  it("s2 fill 단계의 429도 가로채 partial·failed에 반영 — fill 함수가 개별 실패를 삼켜도", async () => {
+    const f = fns({
+      s2FillDeps: { byArxivId: vi.fn(async () => { throw new Error("Semantic Scholar 429: slow"); }), paceMs: 0 },
+      // 실물 fillS2ForFallbackPapers처럼 개별 실패를 미색인으로 삼키는 목.
+      s2Fill: vi.fn(async (_db: Db, deps) => { await deps.byArxivId("2401.00001").catch(() => null); return 0; }),
+    });
+    const out = await createHarvestRunners(f).s2.runRound(ctxOf(NODB));
+    expect([out.status, out.counters.failed, out.unitCount]).toEqual(["partial", 1, 8]);
+    expect(out.error).toContain("Semantic Scholar 429");
+  });
   it("cwc 네트워크(fetch failed) → partial", async () => {
     const r = createHarvestRunners(fns({ cwcBatch: vi.fn(async () => ({ done: 2, skipped: 0, failed: [{ id: "p", error: "TypeError: fetch failed" }], remaining: 1 })) }));
     expect((await r.cwc.runRound(ctxOf(NODB))).status).toBe("partial");
   });
   it("conferences 5xx → partial", async () => {
-    const r = createHarvestRunners(fns({ conferences: vi.fn(async () => ({ conferences: 4, scanned: [], deferred: 0, matched: 0, labeled: 0, unlabeled: 0, retried: 0, errors: ["iclr-2026 sha: Error: HF 503 unavailable"] })) }));
+    const r = createHarvestRunners(fns({ conferences: vi.fn(async () => ({ conferences: 4, scanned: [], deferred: 0, matched: 0, labeled: 0, unlabeled: 0, retried: 0, errors: ["iclr-2026 sha: Error: HTTP 503 https://huggingface.co/api/datasets/x"] })) }));
     const out = await r.conferences.runRound(ctxOf(NODB));
     expect([out.status, out.counters.errors]).toEqual(["partial", 1]);
   });
@@ -126,14 +140,48 @@ describe("harvest runRound — 부분 실패는 partial(일시적인 것만)", (
     await expect(r.cwc.runRound(ctxOf(NODB))).resolves.toEqual({ status: "failed", unitCount: 0, counters: {}, error: "CWC 403: UA" });
   });
   it.each([
-    ["Error: Semantic Scholar 429: x", true], ["TypeError: fetch failed", true], ["Error: HF 503", true],
+    ["Error: Semantic Scholar 429: x", true], ["TypeError: fetch failed", true],
+    ["Error: HTTP 503 https://huggingface.co/api/datasets/x", true], ["Error: CWC 520: cloudflare", true],
+    ["Error: Semantic Scholar 529: overloaded", true],
     ["ETIMEDOUT", true], ["The operation timed out", true], ["Error: no s2Id", false], ["CWC 404: gone", false],
+    // 상태 토큰이 있으면 그 상태만 본다 — 본문의 숫자·어휘로 흔들리지 않는다.
+    ["Error: Semantic Scholar 400: retry after 429 seconds, rate limit", false],
+    ["Error: CWC 403: upstream timed out 503", false],
+    // 상태 토큰 없는 맨 숫자는 일시 실패가 아니다(종전 단어 경계 429 정규식의 과탐).
+    ["Error: paper 4290 missing field 503x", false],
   ])("isTransientHarvestError(%s) = %s", (msg, want) => {
     expect(isTransientHarvestError(msg)).toBe(want);
   });
   it("partialReason — 일시적인 것이 없으면 null", () => {
     expect(partialReason(["Error: no s2Id"])).toBeNull();
     expect(partialReason(["Error: no s2Id", "TypeError: fetch failed"])).toBe("일시 실패 1건 — TypeError: fetch failed");
+  });
+});
+
+describe("isTransientHarvestError — 실 클라이언트가 실제로 던지는 문자열(재시도 소진 후)", () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+  /** 실 클라이언트를 부르고 재시도 백오프(setTimeout)를 가짜 시계로 소진시켜 최종 예외를 문자열로 받는다 —
+   *  수확 함수가 failed[].error·errors에 싣는 것과 같은 String(e) 형식. */
+  async function thrownBy(call: () => Promise<unknown>, res: () => Response | Promise<Response>): Promise<string> {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async () => res()));
+    let msg = "(던지지 않음)";
+    const p = call().catch((e: unknown) => { msg = String(e); });
+    await vi.runAllTimersAsync();
+    await p;
+    return msg;
+  }
+  it.each<[string, () => Promise<unknown>, () => Response | Promise<Response>, RegExp, boolean]>([
+    ["s2Get 429", () => s2ByArxivId("2401.00001"), () => new Response("slow down", { status: 429 }), /^Error: Semantic Scholar 429: slow down$/, true],
+    ["s2Get 400", () => s2ByArxivId("2401.00001"), () => new Response("bad fields; retry after 429", { status: 400 }), /^Error: Semantic Scholar 400: /, false],
+    ["s2Get 네트워크", () => s2ByArxivId("2401.00001"), () => Promise.reject(new TypeError("fetch failed")), /^TypeError: fetch failed$/, true],
+    ["cwcGet 503", () => cwcPaperByArxiv("2401.00001"), () => new Response("unavailable", { status: 503 }), /^Error: CWC 503: unavailable$/, true],
+    ["cwcGet 403", () => cwcPaperByArxiv("2401.00001"), () => new Response("forbidden", { status: 403 }), /^Error: CWC 403: forbidden$/, false],
+    ["conferences getJson 502", () => hfDatasetSha("org/ds"), () => new Response("", { status: 502 }), /^Error: HTTP 502 https:\/\/huggingface\.co\//, true],
+  ])("%s", async (_name, call, res, shape, want) => {
+    const msg = await thrownBy(call, res);
+    expect(msg).toMatch(shape);
+    expect(isTransientHarvestError(msg)).toBe(want);
   });
 });
 

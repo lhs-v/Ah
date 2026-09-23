@@ -83,7 +83,9 @@ export type HarvestFns = {
   seedBenchmarks: (db: Db) => Promise<{ benchmarks: number; links: number }>;
   github: (db: Db) => Promise<GithubReport>;
   conferences: (db: Db) => Promise<ConfReport>;
-  s2Fill: (db: Db) => Promise<number>;
+  /** s2 fill도 authors처럼 deps를 러너가 감싸 실패를 센다(fillS2ForFallbackPapers는 개별 실패를 미색인처럼 삼킨다). */
+  s2FillDeps: S2FillDeps;
+  s2Fill: (db: Db, deps: S2FillDeps) => Promise<number>;
   s2Batch: (db: Db) => Promise<HarvestReport>;
   seedAliases: (db: Db) => Promise<unknown>;
   /** authors는 deps를 러너가 감싸 실패를 센다(harvestAuthorProfiles는 개별 실패를 삼키고 number만 돌려준다). */
@@ -98,7 +100,8 @@ export const REAL_HARVEST_FNS: HarvestFns = {
   seedBenchmarks: (db) => seedCwcBenchmarks(db),
   github: (db) => harvestGithubStats(db, githubHarvestDeps, githubBatchLimit()),
   conferences: (db) => harvestConferences(db, confHarvestDeps),
-  s2Fill: (db) => fillS2ForFallbackPapers(db, s2FillDeps(S2_PACE_MS), 10),
+  s2FillDeps: s2FillDeps(S2_PACE_MS),
+  s2Fill: (db, deps) => fillS2ForFallbackPapers(db, deps, 10),
   s2Batch: (db) => harvestBatch(db, s2HarvestDeps(S2_PACE_MS), 10),
   seedAliases: (db) => applySeedAliases(db),
   authorDeps: authorHarvestDeps,
@@ -107,10 +110,19 @@ export const REAL_HARVEST_FNS: HarvestFns = {
 };
 
 // ─── 판정 ──────────────────────────────────────────────────────────────────
-/** 일시적 실패 어휘 — S2/CWC 클라이언트는 `<이름> <status>: <body>`로, fetch는 "fetch failed"로 던진다. */
-const TRANSIENT = /\b(?:429|50[0-4])\b|too many requests|rate limit|fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|timed? ?out/i;
+/** HTTP 상태 토큰 — 실 클라이언트가 던지는 형식에 고정한다: s2Get `Semantic Scholar <status>: <body>`,
+ *  cwcGet `CWC <status>: <body>`, conferences getJson `HTTP <status> <url>`. 응답 본문(body)에 섞인 숫자·
+ *  "rate limit" 같은 말로 판정이 흔들리지 않게, 상태 토큰이 있으면 **그 상태만** 본다(429·5xx — 520~529 포함). */
+const STATUS_TOKEN = /(?:Semantic Scholar|CWC|HTTP) (\d{3})\b/;
+/** 상태 토큰이 없는 실패(연결 자체가 안 됨)의 네트워크 어휘 — undici `fetch failed`·Node 소켓 오류 코드·타임아웃. */
+const NETWORK = /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|UND_ERR_[A-Z_]+|socket hang up|TimeoutError|timed out/;
 export function isTransientHarvestError(msg: string): boolean {
-  return TRANSIENT.test(msg);
+  const status = STATUS_TOKEN.exec(msg);
+  if (status) {
+    const code = Number(status[1]);
+    return code === 429 || (code >= 500 && code <= 599);
+  }
+  return NETWORK.test(msg);
 }
 /** 격리된 실패 목록 → partial 사유(일시적인 것이 없으면 null). */
 export function partialReason(errors: readonly string[]): string | null {
@@ -120,6 +132,16 @@ export function partialReason(errors: readonly string[]): string | null {
 function settle(unitCount: number, counters: Record<string, number>, errors: readonly string[]): RoundResult {
   const reason = partialReason(errors);
   return reason ? { status: "partial", unitCount, counters, error: reason } : { status: "ok", unitCount, counters };
+}
+/** deps 함수를 감싸 던져진 실패를 모은다 — 수확 함수가 개별 실패를 삼키는 자리(s2 fill·authors)에서
+ *  러너가 일시 실패를 볼 유일한 창이다. 예외는 그대로 다시 던진다(수확 함수의 격리 동작 무변). */
+function failureWatcher() {
+  const errors: string[] = [];
+  const watch = <A extends unknown[], R>(f: (...a: A) => Promise<R>) =>
+    async (...a: A): Promise<R> => {
+      try { return await f(...a); } catch (e) { errors.push(String(e).slice(0, 200)); throw e; }
+    };
+  return { errors, watch };
 }
 function guarded(fn: (ctx: JobCtx) => Promise<RoundResult>): (ctx: JobCtx) => Promise<RoundResult> {
   return async (ctx) => {
@@ -190,23 +212,22 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
       hasWork: ({ db, policy }) => s2Backlog(db, policy.intervalDays ?? 7),
       runRound: guarded(async ({ db }) => {
         // 폴백 논문을 먼저 두드린다 — 성공하면 s2Id가 생겨 바로 아래 재수확 대상으로 합류한다.
-        const filled = await fns.s2Fill(db);
+        const fill = failureWatcher();
+        const filled = await fns.s2Fill(db, { ...fns.s2FillDeps, byArxivId: fill.watch(fns.s2FillDeps.byArxivId) });
         const r = await fns.s2Batch(db);
         // 재수확이 paper_authors.affiliation을 다시 쓰므로 새 raw를 pending으로 들이고 링크를 재구축한다.
         await fns.seedAliases(db);
+        // failed = 채움 단계에서 가로챈 실패 + 재수확 실패(키 표 R36은 그대로 — 두 단계의 합).
+        const errors = [...fill.errors, ...r.failed.map((f) => f.error)];
         return settle(filled + r.done, {
-          filled, done: r.done, skipped: r.skipped, failed: r.failed.length, remaining: r.remaining,
-        }, r.failed.map((f) => f.error));
+          filled, done: r.done, skipped: r.skipped, failed: errors.length, remaining: r.remaining,
+        }, errors);
       }),
     },
     authors: {
       hasWork: async ({ db }) => (await authorProfileTargets(db)).size,
       runRound: guarded(async ({ db }) => {
-        const errors: string[] = [];
-        const watch = <A extends unknown[], R>(f: (...a: A) => Promise<R>) =>
-          async (...a: A): Promise<R> => {
-            try { return await f(...a); } catch (e) { errors.push(String(e).slice(0, 200)); throw e; }
-          };
+        const { errors, watch } = failureWatcher();
         const updated = await fns.authors(db, { details: watch(fns.authorDeps.details), papers: watch(fns.authorDeps.papers) });
         return settle(updated, { updated, failed: errors.length }, errors);
       }),
