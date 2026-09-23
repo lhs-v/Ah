@@ -6,7 +6,7 @@ import { harvestGithubStats, githubBatchLimit } from "@/ingest/github";
 import { harvestConferences } from "@/ingest/conferences";
 import {
   s2HarvestDeps, authorHarvestDeps, cwcHarvestDeps, confHarvestDeps, githubHarvestDeps, runCwcSync,
-} from "@/ops/weekly-steps";
+} from "@/jobs/runners/harvest";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
  * 3000~5000으로 늦춰 재시도한다. remaining 0까지 반복 호출하면 코퍼스 전량이 1회전한다.
  *
  * S-Task B1: 이 라우트는 분기·노브(limit/paceMs/maxScans)만 갖고, 수확 deps 조립은 전부
- * @/ops/weekly-steps의 단일 원천에 위임한다 — 여기서 deps를 다시 조립하면(과거 conferences
+ * @/jobs/runners/harvest(수확 잡 러너)의 단일 원천에 위임한다 — 여기서 deps를 다시 조립하면(과거 conferences
  * filter 누락 표류) tests/api/harvest-route.test.ts의 동일성 핀이 빨개진다. */
 export async function POST(req: NextRequest) {
   try {
@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ authorsUpdated }); // 구 topAuthorsUpdated — 소비처 0 실측, Top 한정이 아니게 돼 개명
     }
 
-    // 수동 전체 재시드(주간 스텝 아님) — 조립·응답 형상은 runCwcSync가 정본.
+    // 수동 전체 재시드(잡 회차 아님) — 조립·응답 형상은 runCwcSync가 정본.
     if (body?.cwcSync === true) {
       return NextResponse.json(await runCwcSync(db));
     }
