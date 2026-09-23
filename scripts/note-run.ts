@@ -63,7 +63,7 @@ import {
 } from "@/jobs/state";
 import { openRound, closeRound, recordUnitStart, recordUnitEnd } from "@/jobs/run-record";
 import {
-  drainSteps, executeJob, routedPolicy, parseRunnerArgs, PUMP_STEP_CAP, ONCE_STEP_CAP,
+  drainSteps, executeJob, routedPolicy, parseRunnerArgs, createLimitObserver, PUMP_STEP_CAP, ONCE_STEP_CAP,
   type LoopDeps,
 } from "@/jobs/loop";
 
@@ -154,15 +154,17 @@ let stopping = false;                   // SIGINT/SIGTERM
 let idleResolve: (() => void) | null = null;
 /** 판정 입력의 메모리 몫 — 시간당 링·일일 카운터·받은 신호·수동 요청(state.ts DaemonMemory). */
 const mem = createDaemonMemory();
+/** 호출기 onLimit 관찰 통(loop.ts LimitObserver — 최종 리뷰 m1). 걸음이 꺼내 StepOutcome.limit으로 승격한다. */
+const limitSeen = createLimitObserver();
 
 /**
  * 프로세스당 LLM 호출기 하나(Task 5 · 판정 R6). 명령 1회 실행은 위 execCommand(OS 결합)를 넘긴다.
  * onLimit: 폴백이 답해 호출이 **성공해도** 주 공급자의 한도는 여기로 온다 — 정지를 걸어 두지 않으면 다음
- * 단위가 막힌 주 공급자를 또 먼저 두드린다. 콜백이 동기라 저장은 흘려보내고 실패만 로그로 남긴다
- * (resetAt null = "지금+1h 탐침"은 pauseProvider가 해석 — 판정 R2). 호출이 **던진** 한도·blocked 결과는
- * 걸음이 기다려서 다시 건다(loop.ts) — 같은 칸 두 번은 무해하다.
+ * 단위가 막힌 주 공급자를 또 먼저 두드린다. 콜백은 동기라 여기서는 **적기만** 하고(limitSeen), 정지 저장은
+ * 걸음(loop.ts runLoopStep)이 행을 닫은 뒤 기다려서 건다 — 다음 걸음의 입력 조립 전에 DB에 있다(종전의 흘려보낸
+ * 저장은 그 순서를 보장하지 못했다). resetAt null = "지금+1h 탐침"(판정 R2).
  */
-function makeCaller(db: Db): LlmCaller {
+function makeCaller(): LlmCaller {
   return createLlmCaller({
     exec: execCommand,
     run: {
@@ -172,7 +174,7 @@ function makeCaller(db: Db): LlmCaller {
     log,
     onLimit: (e) => {
       log(`한도 관찰 — ${e.provider}${e.resetAt ? ` · 재설정 ${e.resetAt.toISOString()}` : " · 재설정 미상(1시간 뒤 탐침)"}`);
-      void pauseProvider(db, e.provider, e.resetAt).catch((err) => log(`공급자 정지 기록 실패: ${formatRunError(err)}`));
+      limitSeen.note({ provider: e.provider, resetAt: e.resetAt });
     },
   });
 }
@@ -205,7 +207,8 @@ function loopDeps(db: Db, caller: LlmCaller, only: JobId | null): LoopDeps {
         callLlm: caller.forPolicy(policy),
         shouldStop: () => stopping,
       };
-      return executeJob(JOB_REGISTRY[jobId], ctx);
+      limitSeen.take(); // 걸음 밖에서 쌓인 관찰은 이 걸음의 것이 아니다(호출은 걸음 안에서만 난다 — 방어)
+      return executeJob(JOB_REGISTRY[jobId], ctx, limitSeen.take);
     },
     recordUnitEnd: async (open, u, extra) => { await recordUnitEnd(db, open, u, extra); },
     closeRound: (runId, r, extra) => closeRound(db, runId, r, extra),
@@ -260,7 +263,7 @@ async function runDaemon(url: string, only: JobId | null): Promise<void> {
   // 커넥션에 걸면 그 커넥션이 반환·재사용되는 순간 조용히 풀린다. reserve()로 한 커넥션을 프로세스
   // 수명 내내 쥔다(postgres.js의 listen은 그와 별개로 자기 연결을 쓴다 — 끊기면 자동 재-LISTEN).
   const ctl = postgres(url, { max: 1, connection: { ...PG_CONNECTION, application_name: "ah-note-runner" } });
-  const caller = makeCaller(db);
+  const caller = makeCaller();
   let lock: Awaited<ReturnType<typeof ctl.reserve>> | null = null;
   let listener: { unlisten: () => Promise<void> } | null = null;
   let poll: SafetyPoll | null = null;
@@ -363,7 +366,7 @@ async function runOnce(url: string, job: JobId | null): Promise<void> {
   const workSql = postgres(url, { max: 2, idle_timeout: 10, connection: PG_CONNECTION });
   const db = drizzle(workSql, { schema }) as unknown as Db;
   const ctl = postgres(url, { max: 1, connection: { ...PG_CONNECTION, application_name: "ah-note-run-once" } });
-  const caller = makeCaller(db);
+  const caller = makeCaller();
   let lock: Awaited<ReturnType<typeof ctl.reserve>> | null = null;
   installStopHandlers();
   try {

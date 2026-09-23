@@ -68,9 +68,42 @@ export function routedPolicy(
   };
 }
 
+/**
+ * 걸음 결과. limit = 이 걸음이 본 한도(blocked 결과의 것, 없으면 호출기 onLimit으로 관찰한 것 — executeJob이 승격).
+ * alsoLimited = limit과 **다른 공급자**의 관찰 한도(주·폴백 둘 다 막혀 폴백 쪽이 던진 경우의 주 공급자 등) — 기록에는
+ * 안 싣고(blocked 형상은 한 공급자) 정지만 건다.
+ */
 export type StepOutcome =
-  | { kind: "unit"; result: UnitResult; limit: LimitHit | null }
-  | { kind: "round"; result: RoundResult; limit: LimitHit | null };
+  | { kind: "unit"; result: UnitResult; limit: LimitHit | null; alsoLimited?: readonly LimitHit[] }
+  | { kind: "round"; result: RoundResult; limit: LimitHit | null; alsoLimited?: readonly LimitHit[] };
+
+/**
+ * 호출기 onLimit 관찰 통(최종 리뷰 m1) — 폴백이 답해 호출이 **성공해도** 주 공급자의 한도는 createLlmCaller의 onLimit
+ * 으로만 온다(러너 결과는 ok라 limit이 없다). 종전 데몬은 그 콜백에서 정지를 기다리지 않고 흘려(void) 보내, 다음 걸음의
+ * 입력 조립이 정지 저장보다 먼저 llm_policy를 읽으면 막힌 주 공급자를 또 두드렸다. 이제 콜백은 여기 적기만 하고,
+ * executeJob이 걸음 끝에 꺼내 StepOutcome.limit으로 승격하면 runLoopStep이 행을 닫은 뒤 **기다려서** 정지를 건다.
+ * 프로세스당 하나(호출기와 수명이 같다). take()는 꺼내며 비운다.
+ */
+export type LimitObserver = { note(hit: LimitHit): void; take(): LimitHit[] };
+
+export function createLimitObserver(): LimitObserver {
+  let seen: LimitHit[] = [];
+  return {
+    note: (hit) => { seen.push(hit); },
+    take: () => { const out = seen; seen = []; return out; },
+  };
+}
+
+/** 관찰 한도를 결과에 합친다 — 결과가 이미 한도(blocked)면 그것이 기록의 limit이고, 아니면 가장 최근 관찰이 된다.
+ *  나머지 공급자(같은 공급자는 한 번 — 최근 것)는 alsoLimited로 정지만 건다. */
+function withObserved(o: StepOutcome, observed: readonly LimitHit[]): StepOutcome {
+  if (observed.length === 0) return o;
+  const latest = new Map<LlmProvider, LimitHit>();
+  for (const h of observed) latest.set(h.provider, h);
+  const limit = o.limit ?? observed[observed.length - 1];
+  const alsoLimited = [...latest.values()].filter((h) => h.provider !== limit.provider);
+  return { ...o, limit, ...(alsoLimited.length > 0 ? { alsoLimited } : {}) };
+}
 
 function asProvider(p: string | undefined, fallback: LlmProvider): LlmProvider {
   return p != null && (LLM_PROVIDERS as readonly string[]).includes(p) ? (p as LlmProvider) : fallback;
@@ -103,8 +136,15 @@ function normalizeNoProviderBlocked(o: StepOutcome): StepOutcome {
  * 레지스트리 한 번 호출 → 결과 정규화. 디스패치는 Task 4 규약: runRound가 있으면 회차(주기 잡 + judge), 없으면
  * runOne. 러너는 한도·실패를 값으로 돌려주는 계약이지만 여기서 한 번 더 받는다 — 한 잡의 예외가
  * 데몬 루프를 죽이면 30초 안전망에 기대게 되고 그 사이 모든 잡이 선다. LimitError는 blocked(실패 아님 — §3).
+ * observed = 이 걸음 동안 호출기 onLimit이 본 한도(LimitObserver.take) — 결과에 승격한다(withObserved · m1).
  */
-export async function executeJob(def: Pick<JobDef, "runOne" | "runRound">, ctx: JobCtx): Promise<StepOutcome> {
+export async function executeJob(
+  def: Pick<JobDef, "runOne" | "runRound">, ctx: JobCtx, observed: () => readonly LimitHit[] = () => [],
+): Promise<StepOutcome> {
+  return withObserved(await dispatchJob(def, ctx), observed());
+}
+
+async function dispatchJob(def: Pick<JobDef, "runOne" | "runRound">, ctx: JobCtx): Promise<StepOutcome> {
   const primary = ctx.policy.provider;
   const limitOf = (r: { status: string; provider?: string; resetAt?: Date | null }): LimitHit | null =>
     r.status === "blocked" ? { provider: asProvider(r.provider, primary), resetAt: r.resetAt ?? null } : null;
@@ -241,11 +281,19 @@ export async function runLoopStep(d: LoopDeps, exclude: ReadonlySet<JobId> = new
   d.afterStep(jobId, { units, calls }, now);
   let pausedUntil: Date | null = null;
   if (outcome.limit && meta.usesProvider) {
-    // 기다려서 건다 — 다음 걸음의 입력(llm_policy)이 이 정지를 봐야 같은 벽을 다시 두드리지 않는다.
+    // 기다려서 건다 — 다음 걸음의 입력(llm_policy)이 이 정지를 봐야 같은 벽을 다시 두드리지 않는다. 폴백이 답한
+    // 단위(결과 ok)의 주 공급자 한도도 executeJob이 limit으로 승격해 여기로 온다(m1 — 콜백 흘려보내기 폐지).
     pausedUntil = outcome.limit.resetAt ?? new Date(now.getTime() + PROVIDER_PAUSE_UNKNOWN_RESET_MS);
     await d.pause(outcome.limit.provider, pausedUntil);
   }
-  d.log(formatStepLine(jobId, outcome, manual, pausedUntil));
+  const extraPauses: string[] = [];
+  for (const hit of meta.usesProvider ? outcome.alsoLimited ?? [] : []) {
+    const until = hit.resetAt ?? new Date(now.getTime() + PROVIDER_PAUSE_UNKNOWN_RESET_MS);
+    await d.pause(hit.provider, until);
+    extraPauses.push(`${hit.provider} 정지 ~${until.toISOString()}`);
+  }
+  const line = formatStepLine(jobId, outcome, manual, pausedUntil);
+  d.log(extraPauses.length > 0 ? `${line} · → ${extraPauses.join(" · ")}` : line);
   return { kind: "ran", jobId, manual, status };
 }
 

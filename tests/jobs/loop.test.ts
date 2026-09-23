@@ -15,7 +15,7 @@ import type { OpenUnit } from "@/jobs/run-record";
 import { llmCallSpec } from "@/jobs/llm-call";
 import { LimitError } from "@/notes/llm-limit";
 import {
-  runLoopStep, drainSteps, executeJob, formatStepLine, parseRunnerArgs, routedPolicy, NO_PROVIDER_BLOCKED,
+  runLoopStep, drainSteps, executeJob, formatStepLine, parseRunnerArgs, routedPolicy, createLimitObserver, NO_PROVIDER_BLOCKED,
   type LoopDeps, type StepOutcome,
 } from "@/jobs/loop";
 
@@ -269,6 +269,50 @@ describe("executeJob — 레지스트리 호출과 한도·실패 정규화(디�
   });
   it("배선 누락(둘 다 없음)은 failed로 남긴다", async () => {
     await expect(executeJob(def({}), ctx)).resolves.toMatchObject({ kind: "unit", result: { status: "failed" }, limit: null });
+  });
+});
+
+describe("한도 관찰 승격(최종 리뷰 m1) — onLimit 관찰이 StepOutcome.limit이 되어 걸음 안에서 기다려 정지된다", () => {
+  const RESET = new Date(NOW.getTime() + 2 * 3_600_000);
+
+  it("폴백이 답한 단위(결과 ok)도 주 공급자 정지가 행을 닫은 뒤·걸음이 끝나기 전에 DB에 걸린다", async () => {
+    const seen = createLimitObserver();
+    // 호출기 흉내(llm-call): 주 claude가 한도 → onLimit 관찰 → 폴백 codex가 답한다(호출은 성공).
+    const callLlm: JobCtx["callLlm"] = async () => {
+      seen.note({ provider: "claude", resetAt: RESET });
+      return { text: "ok", provider: "codex", model: "gpt-5.5", effort: null, fellBack: true };
+    };
+    const ctx = { policy: { provider: "claude" }, callLlm } as unknown as JobCtx;
+    const def: Pick<JobDef, "runOne"> = {
+      runOne: async (c) => { await c.callLlm("p", {}); return unit({ provider: "codex", counters: { llmCodex: 1, llmFallbacks: 1 } }); },
+    };
+    const { d, calls } = mkDeps({ pick: { jobId: "note", manual: false }, run: () => executeJob(def, ctx, seen.take) });
+    d.pause = vi.fn(async (p: LlmProvider) => {
+      calls.push(`pause:${p}`);
+      await new Promise((r) => setTimeout(r, 5)); // 저장이 느려도 걸음은 끝을 기다린다(종전 void 흘려보내기의 반대)
+      calls.push("pause-saved");
+    });
+
+    await expect(runLoopStep(d)).resolves.toMatchObject({ kind: "ran", status: "ok" });
+    expect(calls.slice(-4)).toEqual(["end:u-1", "after:note", "pause:claude", "pause-saved"]);
+    expect(d.pause).toHaveBeenCalledWith("claude", RESET);
+    // 기록은 ok 그대로 — limit은 blocked 형상에만 쓰인다(run-record).
+    expect(d.recordUnitEnd).toHaveBeenCalledWith(OPEN, expect.objectContaining({ status: "ok" }), { limit: { provider: "claude", resetAt: RESET } });
+    expect(seen.take()).toEqual([]); // 꺼내며 비웠다 — 다음 걸음에 새지 않는다
+  });
+
+  it("주·폴백 둘 다 한도(폴백 쪽 blocked) — 기록의 limit은 결과의 것, 다른 공급자 관찰은 alsoLimited로 함께 정지", async () => {
+    const seen = createLimitObserver();
+    seen.note({ provider: "claude", resetAt: RESET });
+    seen.note({ provider: "codex", resetAt: null });
+    const ctx = { policy: { provider: "claude" } } as unknown as JobCtx;
+    const blocked = unit({ status: "blocked", provider: "codex", resetAt: null, counters: {} });
+    const o = await executeJob({ runOne: async () => blocked }, ctx, seen.take);
+    expect(o).toMatchObject({ limit: { provider: "codex", resetAt: null }, alsoLimited: [{ provider: "claude", resetAt: RESET }] });
+    const { d } = mkDeps({ pick: { jobId: "note", manual: false }, run: async () => o });
+    await runLoopStep(d);
+    expect(d.pause).toHaveBeenCalledWith("codex", new Date(NOW.getTime() + PROVIDER_PAUSE_UNKNOWN_RESET_MS));
+    expect(d.pause).toHaveBeenCalledWith("claude", RESET);
   });
 });
 
