@@ -16,7 +16,7 @@
  * 풀거나 실행을 걸면 안 된다(구 노트 정책 저장소의 PolicyPause와 같은 규율). 전용 함수로만 바뀐다. `updatedAt`은 사람의
  * 저장(save* 두 함수)만 갱신한다. NOTIFY는 여기서 보내지 않는다 — 이 모듈은 DB I/O만이고 깨우기는 API 라우트(T7) 몫이다.
  */
-import { and, eq, lte } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { jobPolicy, llmPolicy, LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
 import { otherProvider } from "@/notes/llm-provider";
@@ -194,9 +194,7 @@ export async function resumeProvider(db: Db, provider: LlmProvider): Promise<Llm
   return row;
 }
 
-/** [지금 실행] 표지 — NOTIFY(`run:<jobId>`)가 유실돼도 30초 안전망이 이 칸으로 요청을 본다(스펙 §4).
- *  표지 시각은 JS Date로만 쓴다(ms 정밀도) — SQL now()(µs)로 쓰면 clearManual의 seenAt 비교(JS Date로 읽은 값)가
- *  잘린 ms 때문에 "이하"를 놓쳐 표지가 영영 남는다. */
+/** [지금 실행] 표지 — NOTIFY(`run:<jobId>`)가 유실돼도 30초 안전망이 이 칸으로 요청을 본다(스펙 §4). */
 export async function requestManual(db: Db, jobId: JobId, now: Date = new Date()): Promise<void> {
   await db
     .insert(jobPolicy)
@@ -204,16 +202,10 @@ export async function requestManual(db: Db, jobId: JobId, now: Date = new Date()
     .onConflictDoUpdate({ target: jobPolicy.jobId, set: { manualRequestedAt: now } });
 }
 
-/**
- * 수동 표지 소비. `seenAt`(데몬이 실행을 시작할 때 읽은 표지 값)을 주면 **그 시각 이하일 때만** 지운다 —
- * 실행 중에 사람이 [지금 실행]을 또 누르면 그 새 요청은 남아 다음 판정이 한 번 더 돈다. 행이 없으면 무동작.
- * seenAt은 JS Date(ms 정밀도)로 읽은 표지 값이다 — 표지도 requestManual이 JS Date로만 쓰므로 비교가 정확히 맞는다.
- */
-export async function clearManual(db: Db, jobId: JobId, seenAt?: Date): Promise<void> {
-  const where = seenAt
-    ? and(eq(jobPolicy.jobId, jobId), lte(jobPolicy.manualRequestedAt, seenAt))
-    : eq(jobPolicy.jobId, jobId);
-  await db.update(jobPolicy).set({ manualRequestedAt: null }).where(where);
+/** 수동 표지 소비 — 그 잡의 표지를 내린다(행이 없으면 무동작). 데몬은 선택 즉시·**실행 전에** 부르므로(state.ts
+ *  consumeManual — 판정 R14) 실행 중에 사람이 [지금 실행]을 또 누르면 그 새 표지는 이 뒤에 서서 살아남는다. */
+export async function clearManual(db: Db, jobId: JobId): Promise<void> {
+  await db.update(jobPolicy).set({ manualRequestedAt: null }).where(eq(jobPolicy.jobId, jobId));
 }
 
 // ─── 입력 검증(순수 — API 라우트 T7이 부른다) ─────────────────────────────────

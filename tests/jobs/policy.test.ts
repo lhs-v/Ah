@@ -213,16 +213,17 @@ describe("requestManual / clearManual", () => {
     expect(p.enabled).toBe(JOB_META["verify.author"].defaults.enabled);
   });
 
-  it("seenAt 뒤에 온 새 요청은 지우지 않는다(실행 중에 다시 누른 [지금 실행] 보존)", async () => {
+  it("소비는 그 잡의 표지만 내린다(다른 잡 표지는 그대로) · 소비 뒤 새 요청은 다시 선다", async () => {
     const db = await freshDb();
     await requestManual(db, "curate", new Date("2026-09-23T09:00:00Z"));
-    const seen = (await loadJobPolicies(db)).curate.manualRequestedAt!;
-    const t2 = new Date("2026-09-23T09:05:00Z");
-    await requestManual(db, "curate", t2);
-    await clearManual(db, "curate", seen);
-    expect((await loadJobPolicies(db)).curate.manualRequestedAt?.toISOString()).toBe(t2.toISOString());
+    await requestManual(db, "s2", new Date("2026-09-23T09:01:00Z"));
     await clearManual(db, "curate");
-    expect((await loadJobPolicies(db)).curate.manualRequestedAt).toBeNull();
+    const p = await loadJobPolicies(db);
+    expect(p.curate.manualRequestedAt).toBeNull();
+    expect(p.s2.manualRequestedAt?.toISOString()).toBe("2026-09-23T09:01:00.000Z");
+    const t2 = new Date("2026-09-23T09:05:00Z"); // 실행 중에 다시 누른 [지금 실행] — 소비(실행 전) 뒤의 표지
+    await requestManual(db, "curate", t2);
+    expect((await loadJobPolicies(db)).curate.manualRequestedAt?.toISOString()).toBe(t2.toISOString());
   });
 
   it("행이 없는 잡의 clearManual은 아무것도 만들지 않는다", async () => {
