@@ -1,0 +1,160 @@
+/**
+ * /status/jobs 화면 어휘 한 벌(src/app/status/jobs/labels.ts) — 순수 헬퍼 전수.
+ *
+ * 왜 여기서 못박나: 잡 표·이력 표·상단 띠·/status 이력 요약이 이 파일 하나로 같은 말을 한다. 구 /status가
+ * blocked(한도)·aborted(좌초)를 "실패"로 적던 것(스펙 §1)은 라벨이 화면마다 따로 있던 결과였다 — 그
+ * 회귀를 여기서 막는다(partial·blocked·aborted의 라벨은 failed의 라벨과 달라야 한다).
+ */
+import { describe, it, expect } from "vitest";
+import {
+  JOBS_REFRESH_MS, HISTORY_LIMIT, RECENT_PER_JOB, ROW_STATUS_VIEW, GROUP_ORDER, GROUP_LABEL,
+  describeLines, runStatusView, fmtRunDuration, providerModelText, groupRows, filterRuns,
+  historyJobOptions, nextText, providerState, llmPatchOf, providerField, withProviderField, jobPolicyPatchOf,
+  otherOf, type LlmPolicyForm,
+} from "@/app/status/jobs/labels";
+import { JOB_META, JOB_ORDER } from "@/jobs/registry-meta";
+import { STATUS_VOCAB, TONE_COLOR } from "@/jobs/status-vocab";
+import { JOB_STATUSES, type JobId, type LegacyJobName } from "@/jobs/ids";
+import type { RunView } from "@/jobs/view";
+
+const NOW = Date.parse("2026-09-23T12:00:00Z");
+const line = (id: string, job: JobId | LegacyJobName, over: Partial<RunView> = {}): RunView => ({
+  id, job, label: `라벨-${job}`, startedAt: "2026-09-23T10:00:00.000Z", finishedAt: "2026-09-23T10:01:00.000Z",
+  durationMs: 60_000, status: "ok", summary: `요약-${id}`, provider: null, model: null, ...over,
+});
+
+describe("상수", () => {
+  it("새로고침 30초 · 이력 50 · 잡별 최근 5(스펙 §5·§6)", () => {
+    expect(JOBS_REFRESH_MS).toBe(30_000);
+    expect(HISTORY_LIMIT).toBe(50);
+    expect(RECENT_PER_JOB).toBe(5);
+  });
+  it("행 상태 어휘 5종 — 대기·진행 중·막힘·꺼짐·백오프(스펙 §6-3)", () => {
+    expect(Object.keys(ROW_STATUS_VIEW)).toEqual(["idle", "running", "blocked", "off", "backoff"]);
+    expect(Object.values(ROW_STATUS_VIEW).map((v) => v.label)).toEqual(["대기", "진행 중", "막힘", "꺼짐", "백오프"]);
+  });
+  it("막힘(한도)은 오류 색이 아니다 — blocked ≠ failed", () => {
+    expect(ROW_STATUS_VIEW.blocked.color).not.toBe("var(--err)");
+  });
+  it("그룹 2 — LLM → 수확 순", () => {
+    expect(GROUP_ORDER).toEqual(["llm", "harvest"]);
+    expect(GROUP_LABEL).toEqual({ llm: "LLM 잡", harvest: "수확 잡" });
+  });
+});
+
+describe("describeLines(ⓘ 세 줄 — J6)", () => {
+  it("무엇·언제·왜 순서의 세 줄", () => {
+    expect(describeLines({ what: "A", when: "B", why: "C" })).toEqual(["무엇 — A", "언제 — B", "왜 — C"]);
+  });
+  it("레지스트리 전 잡이 비지 않은 세 줄을 낸다", () => {
+    for (const id of JOB_ORDER) {
+      const lines = describeLines(JOB_META[id].describe);
+      expect(lines).toHaveLength(3);
+      for (const l of lines) expect(l.split(" — ")[1]?.trim().length ?? 0).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("runStatusView — 5어휘 + 진행 중", () => {
+  it("finishedAt이 없으면 '진행 중'(status 기본값 ok에 속지 않는다)", () => {
+    expect(runStatusView("ok", null).label).toBe("진행 중");
+  });
+  it("끝난 회차는 STATUS_VOCAB 라벨·톤 색 그대로", () => {
+    for (const s of JOB_STATUSES) {
+      const v = runStatusView(s, "2026-09-23T10:00:00.000Z");
+      expect(v.label).toBe(STATUS_VOCAB[s].label);
+      expect(v.color).toBe(TONE_COLOR[STATUS_VOCAB[s].tone]);
+    }
+  });
+  it("partial·blocked·aborted는 '실패'로 읽히지 않는다(§1 회귀)", () => {
+    const failed = STATUS_VOCAB.failed.label;
+    for (const s of ["partial", "blocked", "aborted"] as const) expect(STATUS_VOCAB[s].label).not.toBe(failed);
+  });
+});
+
+describe("시간·텍스트 헬퍼", () => {
+  it("fmtRunDuration(RunView.durationMs) — 진행 중 / 초 / 분 초", () => {
+    const done = "2026-09-23T10:02:05.000Z";
+    expect(fmtRunDuration(null, null)).toBe("진행 중");
+    expect(fmtRunDuration(45_000, done)).toBe("45초");
+    expect(fmtRunDuration(125_000, done)).toBe("2분 5초");
+    expect(fmtRunDuration(null, done)).toBe("—"); // 끝났는데 소요를 모르면 지어내지 않는다
+  });
+  it("providerModelText — 실제 답한 공급자·모델", () => {
+    expect(providerModelText({ provider: "codex", model: "gpt-5.5" })).toBe("codex · gpt-5.5");
+    expect(providerModelText({ provider: "ollama", model: null })).toBe("ollama");
+    expect(providerModelText({ provider: null, model: null })).toBe("—");
+  });
+  it("nextText — 백로그가 우선, 없으면 예정 시각, 둘 다 없으면 —(next.at은 ISO 문자열 — R32)", () => {
+    expect(nextText({ backlog: 12, at: "2026-09-24T00:00:00Z" }, NOW)).toBe("백로그 12");
+    expect(nextText({ at: "2026-09-23T15:30:00Z" }, NOW)).toBe("09-23 15:30 예정");
+    expect(nextText({ at: "2026-09-23T11:00:00Z" }, NOW)).toBe("지금 가능");
+    expect(nextText({ backlog: 0 }, NOW)).toBe("—");
+    expect(nextText({}, NOW)).toBe("—");
+  });
+  it("providerState — until이 미래면 막힘+재개 예정(estimated면 '(추정)'), 과거·null이면 정상(pausedUntil은 ISO 문자열 — R32)", () => {
+    const p = providerState({ pausedUntil: "2026-09-23T15:30:00Z", estimated: false }, NOW);
+    expect(p.paused).toBe(true);
+    expect(p.label).toBe("막힘 · 재개 예정 09-23 15:30");
+    expect(providerState({ pausedUntil: "2026-09-23T15:30:00Z", estimated: true }, NOW).label)
+      .toBe("막힘 · 재개 예정(추정) 09-23 15:30");
+    expect(providerState({ pausedUntil: "2026-09-23T11:00:00Z", estimated: false }, NOW).paused).toBe(false);
+    expect(providerState({ pausedUntil: null, estimated: false }, NOW)).toMatchObject({ paused: false, label: "정상" });
+  });
+});
+
+describe("groupRows · filterRuns · historyJobOptions", () => {
+  it("입력 순서와 무관하게 그룹(LLM → 수확) 안에서 JOB_ORDER 순", () => {
+    const rows = [...JOB_ORDER].reverse().map((id) => ({ id, group: JOB_META[id].group }));
+    const groups = groupRows(rows);
+    expect(groups.map((g) => g.group)).toEqual(["llm", "harvest"]);
+    const expected = GROUP_ORDER.flatMap((g) => JOB_ORDER.filter((id) => JOB_META[id].group === g));
+    expect(groups.flatMap((g) => g.rows.map((r) => r.id))).toEqual(expected);
+  });
+  it("빈 그룹은 내지 않는다", () => {
+    expect(groupRows([{ id: "note" as JobId, group: "llm" as const }]).map((g) => g.group)).toEqual(["llm"]);
+  });
+  it("filterRuns — ''는 전체, 아니면 그 잡만", () => {
+    const runs = [line("1", "note"), line("2", "cwc"), line("3", "note")];
+    expect(filterRuns(runs, "").map((r) => r.id)).toEqual(["1", "2", "3"]);
+    expect(filterRuns(runs, "note").map((r) => r.id)).toEqual(["1", "3"]);
+  });
+  it("historyJobOptions — 현행 잡 전부(JOB_ORDER) + 이력에 있는 구 이름만 뒤에(라벨은 RunView.label 그대로)", () => {
+    const opts = historyJobOptions([line("1", "weekly"), line("2", "note"), line("3", "weekly")]);
+    expect(opts.slice(0, JOB_ORDER.length).map((o) => o.value)).toEqual([...JOB_ORDER]);
+    expect(opts.slice(JOB_ORDER.length)).toEqual([{ value: "weekly", label: "라벨-weekly" }]);
+  });
+});
+
+describe("정책 폼 패치", () => {
+  const form: LlmPolicyForm = {
+    provider: "claude", fallback: true, claudeModel: "opus", claudeEffort: "high", codexModel: null, codexEffort: null,
+    windowStartHour: 1, windowEndHour: 7, dailyCap: null,
+  };
+  it("llmPatchOf — 9필드만(LlmPolicy 행의 id·paused·updatedAt을 흘리지 않는다)", () => {
+    const withExtra = { ...form, id: "default", pausedClaudeUntil: new Date(), updatedAt: new Date() };
+    expect(Object.keys(llmPatchOf(withExtra)).sort()).toEqual(
+      ["claudeEffort", "claudeModel", "codexEffort", "codexModel", "dailyCap", "fallback", "provider", "windowEndHour", "windowStartHour"],
+    );
+  });
+  it("providerField·withProviderField — 공급자별 칸을 가른다", () => {
+    expect(providerField(form, "claude", "model")).toBe("opus");
+    expect(providerField(form, "codex", "effort")).toBeNull();
+    const next = withProviderField(form, "codex", "model", "gpt-5.5");
+    expect(next.codexModel).toBe("gpt-5.5");
+    expect(next.claudeModel).toBe("opus");
+    expect(otherOf("claude")).toBe("codex");
+  });
+  it("jobPolicyPatchOf — 주기 잡은 intervalDays, 나머지는 perHour", () => {
+    const off = { on: false, provider: "claude" as const, model: null, effort: null };
+    expect(jobPolicyPatchOf({ mode: "periodic", usesProvider: false }, 14, off)).toEqual({ intervalDays: 14 });
+    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: false }, 60, off)).toEqual({ perHour: 60 });
+  });
+  it("jobPolicyPatchOf — '다르게' 끄면 덮어쓰기 셋을 null(전역 상속)로, 켜면 그 값으로", () => {
+    const off = { on: false, provider: "codex" as const, model: "gpt-5.5", effort: "low" };
+    expect(jobPolicyPatchOf({ mode: "batch", usesProvider: true }, 5, off))
+      .toEqual({ perHour: 5, provider: null, model: null, effort: null });
+    expect(jobPolicyPatchOf({ mode: "immediate", usesProvider: true }, null, { ...off, on: true }))
+      .toEqual({ perHour: null, provider: "codex", model: "gpt-5.5", effort: "low" });
+  });
+});

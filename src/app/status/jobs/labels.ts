@@ -1,0 +1,218 @@
+/**
+ * /status/jobs 화면 어휘·순수 헬퍼 한 벌(실행 구조 리뉴얼 §5·§6 · T9).
+ *
+ * 왜 한 파일인가: 잡 표·이력 표·상단 띠와 /status 이력 요약이 **같은 상태를 같은 말**로 불러야 한다
+ * (entity-labels.ts·format-time.ts와 같은 판단 — 라벨이 두 벌이면 같은 회차가 화면마다 다르게 읽힌다.
+ * 구 /status가 blocked·aborted를 "실패"로 적던 것(스펙 §1)이 바로 그 두 벌의 결과였다).
+ *
+ * 이 파일은 **조립만** 한다(R18·R19·R27): 잡 라벨 조회 함수·옛 잡 라벨 표는 두지 않는다 — 그 표
+ * (LEGACY_JOB_LABELS)와 조회 함수(jobLabelOf)는 @/jobs/registry-meta 한 벌이고, 화면은 T8 RunView.label
+ * (toRunView가 이미 채운 값)을 그대로 쓴다(옛 초안의 runJobLabel은 폐기). 톤 색도 @/jobs/status-vocab의
+ * TONE_COLOR 한 벌을 import만 한다(자체 표 폐기). 이력 행 타입은 T8 RunView 한 벌 — 여기도 사본을 두지 않는다.
+ *
+ * 클라 번들 규율(§6 끝): 클라 컴포넌트가 이 파일을 import하므로 **값 import는 순수 모듈**
+ * (registry-meta·status-vocab·ids·format-time)뿐이다. 서버 모듈(@/jobs/view)은 `import type`만 —
+ * 번들에서 지워진다. tests/home/status-jobs-structure.test.ts가 이 규율을 지킨다.
+ *
+ * 서버 컴포넌트(jobs-table·/status page)도 여기서 값을 가져간다 — "use client" 파일의 비컴포넌트 export는
+ * 서버에서 클라 참조로 바뀌어 값으로 못 쓰므로, 공용 상수(JOB_GRID 등)는 반드시 이 중립 모듈에 둔다.
+ */
+import { JOB_META, JOB_ORDER, type JobGroup, type JobMode } from "@/jobs/registry-meta";
+import { STATUS_VOCAB, TONE_COLOR } from "@/jobs/status-vocab";
+import { isJobId, type JobId, type JobRunStatus } from "@/jobs/ids";
+import { fmtAbs } from "@/app/format-time";
+import type { JobRowView } from "@/jobs/view";
+
+/** 화면 새로 고침 주기 — 현행 /status처럼 서버 컴포넌트를 router.refresh()로 다시 읽는다(auto-refresh.tsx). */
+export const JOBS_REFRESH_MS = 30_000;
+/** 이력 표 행 수(스펙 §5 "최근 50"). */
+export const HISTORY_LIMIT = 50;
+/** 잡 행 펼침의 최근 회차 수(스펙 §6-3 "최근 5회차"). */
+export const RECENT_PER_JOB = 5;
+
+/** 잡 표 격자 — 열 5(잡·상태·주기/상한·마지막·다음) + 행 끝 조작 칸. 머리와 행이 같은 값을 써야 칸이 맞는다. */
+export const JOB_GRID = "minmax(150px, 1.3fr) 64px 88px minmax(170px, 2fr) 104px 184px";
+export const JOB_HEADERS = ["잡", "상태", "주기/상한", "마지막", "다음"] as const;
+
+export type Provider = "claude" | "codex";
+export const PROVIDERS: readonly Provider[] = ["claude", "codex"];
+export function otherOf(p: Provider): Provider {
+  return p === "claude" ? "codex" : "claude";
+}
+
+/** 모델·effort 선택지. 값은 서버(page.tsx)가 @/notes/llm-provider의 허용 어휘 한 벌에서 만들어 props로 내린다.
+ *  클라가 그 모듈을 직접 import하면 drizzle(@/db/schema)이 번들에 실린다 — 구 note-policy.tsx가 옵션을
+ *  손으로 적고 집합 비교 테스트로 묶어야 했던 이유다. props로 받으면 사본 자체가 없다. */
+export type LlmOptions = Record<Provider, { models: readonly string[]; efforts: readonly string[] }>;
+
+/** 잡 행의 현재 상태(스펙 §6-3 "대기·진행 중·막힘·꺼짐·백오프"). 회차 결과(STATUS_VOCAB)와 다른 축이다 —
+ *  "지금 무엇을 하고 있나". 막힘은 한도(고장 아님)라 오류색을 쓰지 않는다(blocked ≠ failed). */
+export const ROW_STATUS_VIEW: Record<JobRowView["status"], { label: string; color: string }> = {
+  idle: { label: "대기", color: "var(--muted)" },
+  running: { label: "진행 중", color: "var(--accent-teal)" },
+  blocked: { label: "막힘", color: "var(--accent-gold)" },
+  off: { label: "꺼짐", color: "var(--muted)" },
+  backoff: { label: "백오프", color: "var(--warn-soft)" },
+};
+
+export const GROUP_ORDER: readonly JobGroup[] = ["llm", "harvest"];
+export const GROUP_LABEL: Record<JobGroup, string> = { llm: "LLM 잡", harvest: "수확 잡" };
+
+/** ⓘ 호버 세 줄(J6) — 무엇·언제·왜. title 속성에 "\n"으로 이어 붙이면 브라우저 툴팁이 세 줄로 선다. */
+export function describeLines(d: { what: string; when: string; why: string }): [string, string, string] {
+  return [`무엇 — ${d.what}`, `언제 — ${d.when}`, `왜 — ${d.why}`];
+}
+
+/** 회차 상태 → 라벨·색. 진행 중 행은 status가 기본값(ok)이라 finishedAt null로 먼저 가른다.
+ *  finishedAt은 RunView의 ISO 문자열 그대로(null 여부만 본다). */
+export function runStatusView(status: JobRunStatus, finishedAt: string | null): { label: string; color: string } {
+  if (finishedAt == null) return { label: "진행 중", color: "var(--accent-gold)" };
+  const v = STATUS_VOCAB[status];
+  return { label: v.label, color: TONE_COLOR[v.tone] };
+}
+
+/** 소요 — RunView.durationMs를 사람 말로(구 /status page.tsx fmtDuration의 표기를 이었다 — 두 화면이 한 벌).
+ *  미완(finishedAt null)은 "진행 중", 끝났는데 소요를 모르면 "—"(지어내지 않는다). */
+export function fmtRunDuration(durationMs: number | null, finishedAt: string | null): string {
+  if (finishedAt == null) return "진행 중";
+  if (durationMs == null) return "—";
+  const s = Math.round(durationMs / 1000);
+  if (s < 60) return `${s}초`;
+  return `${Math.floor(s / 60)}분 ${s % 60}초`;
+}
+
+export function providerModelText(r: { provider: string | null; model: string | null }): string {
+  if (!r.provider) return "—";
+  return r.model ? `${r.provider} · ${r.model}` : r.provider;
+}
+
+/** 잡 행을 그룹(LLM → 수확)으로 나누고 그룹 안은 JOB_ORDER 순. 입력 순서를 믿지 않는다(로더가 바뀌어도 화면 순서 고정). */
+export function groupRows<T extends { id: JobId; group: JobGroup }>(
+  rows: readonly T[],
+): { group: JobGroup; label: string; rows: T[] }[] {
+  const rank = (id: JobId) => {
+    const i = JOB_ORDER.indexOf(id);
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+  };
+  return GROUP_ORDER
+    .map((group) => ({
+      group,
+      label: GROUP_LABEL[group],
+      rows: rows.filter((r) => r.group === group).sort((a, b) => rank(a.id) - rank(b.id)),
+    }))
+    .filter((g) => g.rows.length > 0);
+}
+
+/** 이력 잡 필터 — ""는 전체. */
+export function filterRuns<T extends { job: string }>(runs: readonly T[], job: string): T[] {
+  return job === "" ? [...runs] : runs.filter((r) => r.job === job);
+}
+
+/** 이력 필터 선택지 — 현행 잡 전부(JOB_ORDER) + 이력에 실제로 있는 구 이름만(라벨은 RunView.label 그대로). */
+export function historyJobOptions(runs: readonly { job: string; label: string }[]): { value: string; label: string }[] {
+  const legacy = new Map<string, string>();
+  for (const r of runs) if (!isJobId(r.job) && !legacy.has(r.job)) legacy.set(r.job, r.label);
+  return [
+    ...JOB_ORDER.map((id) => ({ value: id as string, label: JOB_META[id].label })),
+    ...[...legacy].map(([value, label]) => ({ value, label })),
+  ];
+}
+
+/** "다음" 칸 — 백로그가 있으면 그 수(즉시·배치 잡), 없으면 예정 시각(주기 잡·백오프), 둘 다 없으면 —.
+ *  next.at은 R17·R32대로 ISO 문자열이다 — 여기서만 Date로 바꿔 비교·포맷한다. */
+export function nextText(next: JobRowView["next"], now: number): string {
+  if (next.backlog != null && next.backlog > 0) return `백로그 ${next.backlog}`;
+  if (next.at) {
+    const at = new Date(next.at);
+    return at.getTime() <= now ? "지금 가능" : `${fmtAbs(at)} 예정`;
+  }
+  return "—";
+}
+
+/** 공급자 배지(스펙 §6-1). until null = 정지 아님(R2). reset_at을 못 읽은 정지는 until = 지금+1h(추정) —
+ *  JobsStateView.providers.<p>.estimated(R18)가 참이면 "(추정)"을 붙인다. pausedUntil은 R17·R32대로 ISO
+ *  문자열이다 — 여기서만 Date로 바꿔 비교·포맷한다. */
+export function providerState(
+  p: { pausedUntil: string | null; estimated: boolean },
+  now: number,
+): { paused: boolean; label: string; color: string } {
+  if (p.pausedUntil) {
+    const until = new Date(p.pausedUntil);
+    if (until.getTime() > now) {
+      return {
+        paused: true,
+        label: `막힘 · 재개 예정${p.estimated ? "(추정)" : ""} ${fmtAbs(until)}`,
+        color: "var(--accent-gold)",
+      };
+    }
+  }
+  return { paused: false, label: "정상", color: "var(--ok)" };
+}
+
+/** 전역 정책 카드 폼 = llm_policy의 편집 가능한 9칸(스펙 §4). paused_*·updated_at은 폼이 아니다. */
+export type LlmPolicyForm = {
+  provider: Provider;
+  fallback: boolean;
+  claudeModel: string | null;
+  claudeEffort: string | null;
+  codexModel: string | null;
+  codexEffort: string | null;
+  windowStartHour: number;
+  windowEndHour: number;
+  dailyCap: number | null;
+};
+
+/** 저장 본문 — 9칸을 **이름으로 나열**한다. LlmPolicy 행 전체를 넘겨받아도 id·paused·updatedAt이 새지 않는다. */
+export function llmPatchOf(f: LlmPolicyForm): LlmPolicyForm {
+  return {
+    provider: f.provider,
+    fallback: f.fallback,
+    claudeModel: f.claudeModel,
+    claudeEffort: f.claudeEffort,
+    codexModel: f.codexModel,
+    codexEffort: f.codexEffort,
+    windowStartHour: f.windowStartHour,
+    windowEndHour: f.windowEndHour,
+    dailyCap: f.dailyCap,
+  };
+}
+
+/** 공급자별 칸 읽기 — claude_model/effort · codex_model/effort가 따로다(구 공용 effort 폐지 — §1). */
+export function providerField(f: LlmPolicyForm, p: Provider, field: "model" | "effort"): string | null {
+  if (p === "claude") return field === "model" ? f.claudeModel : f.claudeEffort;
+  return field === "model" ? f.codexModel : f.codexEffort;
+}
+
+export function withProviderField(
+  f: LlmPolicyForm, p: Provider, field: "model" | "effort", v: string | null,
+): LlmPolicyForm {
+  if (p === "claude") return field === "model" ? { ...f, claudeModel: v } : { ...f, claudeEffort: v };
+  return field === "model" ? { ...f, codexModel: v } : { ...f, codexEffort: v };
+}
+
+/** 잡별 "다르게"(J3 덮어쓰기) 초안 — 공급자·모델·effort 세 칸을 한 묶음으로 켜고 끈다. */
+export type OverrideDraft = { on: boolean; provider: Provider; model: string | null; effort: string | null };
+
+/** 초안 시작값 = 유효 정책(덮어쓰기가 없으면 전역에서 상속된 값) — "다르게"를 켜는 순간 지금 값에서 출발한다. */
+export function initialDraft(row: JobRowView): OverrideDraft {
+  return { on: row.overrides, provider: row.policy.provider, model: row.policy.model, effort: row.policy.effort };
+}
+
+/** 주기 잡은 intervalDays, 나머지는 perHour — 잡 행 펼침의 숫자 칸 하나가 모드별로 뜻을 바꾼다. */
+export function rateOf(row: JobRowView): number | null {
+  return row.mode === "periodic" ? row.policy.intervalDays : row.policy.perHour;
+}
+
+/** POST /api/jobs/[id]/policy 본문. rate null = 레지스트리 기본값으로. usesProvider가 아닌 잡(판정·수확)은
+ *  덮어쓰기 칸을 아예 보내지 않는다. "다르게"를 끄면 세 칸을 null(= 전역 상속)로 보낸다. */
+export function jobPolicyPatchOf(
+  meta: { mode: JobMode; usesProvider: boolean },
+  rate: number | null,
+  draft: OverrideDraft,
+): Record<string, unknown> {
+  const base: Record<string, unknown> = meta.mode === "periodic" ? { intervalDays: rate } : { perHour: rate };
+  if (!meta.usesProvider) return base;
+  return draft.on
+    ? { ...base, provider: draft.provider, model: draft.model, effort: draft.effort }
+    : { ...base, provider: null, model: null, effort: null };
+}
