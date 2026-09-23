@@ -12,13 +12,20 @@
 // 한쪽을 바꿀 땐 다른 쪽도 같이 볼 것. 조용히 갈리면 회당 `claude -p` 호출 수 예측이 깨진다.
 // 러너가 부르는 진입점은 이 파일의 selectTargetsForMode 하나이고, 그 함수가 두 예산을 각각 들고
 // 양쪽 게이트를 부른다(러너에 큐 분기를 흩뿌리지 않는다).
-import { and, count, desc, eq, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, isNotNull, isNull, ne, not, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { papers, paperNotes, ingestJobs } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
 import { sourceHashOf } from "./ingest-note";
 import type { StageMode } from "./stage-mode";
 import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION } from "./prompts";
+
+// ── 잡 레지스트리 큐 술어(T4a) ──────────────────────────────────────────────────────────────
+// 여기부터 "잡 레지스트리 큐 술어 끝" 마커까지는 잡 러너(src/jobs/runners/note.ts)의 hasWork·runOne 재료다.
+// 파일 **머리**에 두는 이유: 아래 옛 선별(candidates·selectNoteTargets·selectSuggestTargets·selectTargetsForMode)은
+// 구 러너 은퇴 때 심볼 단위로 지워진다 — 새 러너가 쓰는 것은 전부 이 블록 안에 있어야 그 삭제가 이 블록을 안 건드린다.
+// 이 블록이 쓰는 import: and·asc·count·desc·eq·isNotNull·isNull·ne·not·notInArray·or·sql·SQL(drizzle-orm) ·
+// papers·paperNotes·ingestJobs(@/db/schema) · Db · NOTE_PROMPT_VERSION·SUGGEST_PROMPT_VERSION.
 
 export type NoteTarget = { id: string; title: string };
 
@@ -40,6 +47,78 @@ const noPendingIngestJob = sql`not exists (
   select 1 from ${ingestJobs} j
   where j.paper_id = ${papers.id} and j.status in ('pending','running')
 )`;
+
+/**
+ * note 대상 술어의 SQL판 — selectNoteTargets의 JS 필터(노트 없음 ∨ A 버전 불일치 ∨ 원문 해시 불일치)와
+ * **한 글자도 어긋나면 안 된다**(countBacklog 도크의 해시 순서 경고 그대로: convert_to → sha256 → hex → left 32).
+ * countBacklog와 큐 단위 판(countPaperQueue·nextPaperTarget)이 이 상수 하나를 쓴다.
+ */
+const notePendingSql: SQL = or(
+  isNull(paperNotes.paperId),
+  ne(paperNotes.promptVersion, NOTE_PROMPT_VERSION),
+  sql`${paperNotes.sourceHash} <> left(encode(sha256(convert_to(${papers.fullText}, 'UTF8')), 'hex'), 32)`,
+)!;
+
+/** suggest 버전 낡음 — suggest_version은 nullable이라 `is distinct from`이다(`<>`면 NULL이 조용히 빠져
+ *  신규 노트가 큐에서 사라진다 — 가장 흔한 대상이다). */
+const suggestStaleSql: SQL = sql`${paperNotes.suggestVersion} is distinct from ${SUGGEST_PROMPT_VERSION}`;
+
+// 한 단위씩 도는 러너는 **단위마다** 다음 대상을 묻고, 스케줄러는 판정마다 hasWork(수)를 묻는다. 아래 옛
+// 선별(candidates → JS 해시)을 쓰면 그때마다 full_text 전량을 끌어온다 — 그래서 수·다음 1편을 SQL로 답한다.
+// 순위는 옛 rank()와 같다: pinned 먼저 → createdAt desc(동률은 id asc로 결정론).
+
+/** 논문 큐 둘 — 값이 잡 id(note·suggest)와 같다(러너가 억제 기억 키로 그대로 쓴다). */
+export type PaperQueue = "note" | "suggest";
+
+/**
+ * suggest 큐 = 노트 있음 ∧ suggest 낡음 ∧ **note 대기 아님**. 마지막 조건이 옛 selectTargetsForMode의
+ * A/B 겹침 제외의 SQL판이다 — 두 프롬프트 버전이 함께 오르면 같은 논문이 양쪽에 뜨는데, note 잡이
+ * note→suggest를 이어 붙이므로 suggest 잡이 먼저 집으면 낡은 노트로 제안을 한 번 더 태운다.
+ * `not(notePendingSql)`이 안전한 이유: 노트가 있는 행이면 세 갈래가 전부 확정값이다(prompt_version·
+ * source_hash는 not null, full_text는 바깥 술어가 not null로 거른다) — NULL이 not()을 삼킬 자리가 없다.
+ */
+const QUEUE_SQL: Record<PaperQueue, SQL> = {
+  note: notePendingSql,
+  suggest: and(isNotNull(paperNotes.paperId), suggestStaleSql, not(notePendingSql))!,
+};
+
+/** 두 큐 공통의 바깥 술어 — candidates()·countBacklog와 같은 조건(+ 호출부 억제 창). */
+function paperQueueWhere(queue: PaperQueue, excludeIds: readonly string[]): SQL {
+  return and(
+    eq(papers.status, "ready"),
+    ne(papers.mapStatus, "shelved"),
+    isNotNull(papers.fullText),
+    noPendingIngestJob,
+    excludeIds.length > 0 ? notInArray(papers.id, [...excludeIds]) : undefined,
+    QUEUE_SQL[queue],
+  )!;
+}
+
+/** 큐의 대기 논문 수 — 잡의 hasWork(웹 상태 표도 부르는 싼 count 1문장). excludeIds = 억제 중인 논문. */
+export async function countPaperQueue(db: Db, queue: PaperQueue, excludeIds: readonly string[] = []): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(papers)
+    .leftJoin(paperNotes, eq(paperNotes.paperId, papers.id))
+    .where(paperQueueWhere(queue, excludeIds));
+  return Number(row?.n ?? 0);
+}
+
+/** 큐의 다음 1편(pinned → 최신순) — 잡의 runOne이 처리할 단위. 없으면 null. */
+export async function nextPaperTarget(
+  db: Db, queue: PaperQueue, excludeIds: readonly string[] = [],
+): Promise<NoteTarget | null> {
+  const [row] = await db
+    .select({ id: papers.id, title: papers.title })
+    .from(papers)
+    .leftJoin(paperNotes, eq(paperNotes.paperId, papers.id))
+    .where(paperQueueWhere(queue, excludeIds))
+    .orderBy(sql`case when ${papers.queueState} = 'pinned' then 0 else 1 end`, desc(papers.createdAt), asc(papers.id))
+    .limit(1);
+  return row ? { id: row.id, title: row.title ?? "(무제)" } : null;
+}
+
+// ── 잡 레지스트리 큐 술어 끝 ────────────────────────────────────────────────────────────────
 
 type CandidateRow = {
   id: string; title: string | null; fullText: string | null; queueState: string | null;
@@ -120,15 +199,8 @@ export async function countBacklog(db: Db, excludeIds: readonly string[] = []): 
         // 억제 중인 논문이 여기 계속 잡히면 데몬은 "할 일이 있다"고 보고 30초마다 비싼 선별을
         // 되살린다(LLM은 억제가 막지만 full_text 전량 스캔은 그대로다). 빈 배열이면 조건 없음.
         excludeIds.length > 0 ? notInArray(papers.id, [...excludeIds]) : undefined,
-        or(
-          // note 대상 세 갈래(selectNoteTargets와 같은 술어)
-          isNull(paperNotes.paperId),
-          ne(paperNotes.promptVersion, NOTE_PROMPT_VERSION),
-          sql`${paperNotes.sourceHash} <> left(encode(sha256(convert_to(${papers.fullText}, 'UTF8')), 'hex'), 32)`,
-          // suggest 대상(selectSuggestTargets) — suggest_version은 nullable이라 `is distinct from`이다.
-          // `<>`로 적으면 NULL이 조용히 빠져 신규 노트가 백로그에서 사라진다(가장 흔한 대상이다).
-          sql`${paperNotes.suggestVersion} is distinct from ${SUGGEST_PROMPT_VERSION}`,
-        ),
+        // note 대상 세 갈래 ∨ suggest 대상 — 술어의 정본은 파일 머리 큐 술어 블록의 상수(큐 단위 판과 한 벌).
+        or(notePendingSql, suggestStaleSql),
       ),
     );
   return Number(row?.n ?? 0);
