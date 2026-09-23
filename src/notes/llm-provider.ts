@@ -4,7 +4,7 @@
  * codex 쪽은 실측한 플래그 순서(전역 플래그 → exec) 그대로다. allowedTools의 "WebSearch"는 공급자 중립 어휘로 두고
  * 여기서 codex `--search`로 번역한다(검증기·ENRICH_ALLOWED_TOOLS 무변).
  */
-import { CODEX_DEFAULT_MODEL, LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
+import { CODEX_DEFAULT_MODEL, CODEX_MODELS, LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
 import { buildClaudeArgs, CLI_DEFAULT } from "./claude-args";
 import { readFlag } from "./run-budget";
 
@@ -16,6 +16,32 @@ export const CLAUDE_CALL_TIMEOUT_MS = 15 * 60_000;
 /** codex exec는 도구를 끄고 텍스트만 받게 한다 — 프롬프트 접두로 한 번 더 못박는다(도구 비활성 플래그의 뒷면). */
 export const CODEX_PROMPT_PREFIX =
   "텍스트로 바로 답하세요. 파일을 읽거나 명령을 실행하지 마세요(웹 검색은 허용될 때만).";
+
+// ── 허용 어휘 표(실행 구조 리뉴얼 §4 — 정책 검증·화면이 읽는 한 벌) ─────────────────────────
+// 왜 여기인가: 이 값들은 곧 이 모듈이 조립하는 CLI 인자(`--model`·`--effort`·`-m`·`-c model_reasoning_effort=`)의
+// 허용 범위다 — 명령을 만드는 곳과 "무엇을 넣어도 되는가"가 갈라지면 한쪽만 고쳐져 CLI가 거부하는 값이 저장된다.
+// 종전엔 claude 모델이 정책 API에 인라인("sonnet"|"opus"), effort가 같은 파일 EFFORT_LEVELS, codex 모델이 스키마에
+// 흩어져 있었다. codex 모델은 스키마가 원천(구 화면 옵션 테스트가 그 값을 핀)이라 재수출만 한다.
+
+/** `claude -p --model <m>` 허용값. null(미전달) = CLI 기본(Opus). */
+export const CLAUDE_MODELS = ["sonnet", "opus"] as const;
+/** `claude -p --effort <e>` 허용값(claude --help 확인 — 구 정책 API EFFORT_LEVELS와 같은 값). null = 플래그 미전달. */
+export const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+/** codex `-m <model>` 허용값 — 스키마 화이트리스트 재수출(값 한 벌). null = CODEX_DEFAULT_MODEL. */
+export { CODEX_MODELS };
+/**
+ * codex `-c model_reasoning_effort="<e>"` 허용값 — 실행 구조 리뉴얼 코디네이터 판정 R7(codex CLI 문서 어휘,
+ * 실측 확정은 스펙 §7 운영 절차). ⚠ 공급자 이중화 설계(2026-09-17) §1·§3은 low|medium|high|xhigh|max(ultra 제외)를
+ * 적었다 — 두 근거가 갈리는 값은 `minimal`(여기만)·`max`(설계 문서만)다. 실측이 뒤집으면 이 한 줄과
+ * tests/notes/llm-provider.test.ts 한 줄만 고친다(검증·화면은 PROVIDER_VOCAB를 거쳐 따라온다).
+ * claude와 상수를 따로 두는 이유: 두 CLI의 어휘는 각자 바뀐다 — 공유하면 한쪽 값이 다른 CLI로 샌다.
+ */
+export const CODEX_EFFORTS = ["minimal", "low", "medium", "high", "xhigh"] as const;
+/** 공급자 → 허용 모델·effort. 정책 검증(src/jobs/policy.ts)이 "그 공급자의 칸에 그 공급자의 값만"을 이 표로 판정한다. */
+export const PROVIDER_VOCAB: Record<LlmProvider, { models: readonly string[]; efforts: readonly string[] }> = {
+  claude: { models: CLAUDE_MODELS, efforts: CLAUDE_EFFORTS },
+  codex: { models: CODEX_MODELS, efforts: CODEX_EFFORTS },
+};
 
 export type ProviderCommand = {
   file: string;

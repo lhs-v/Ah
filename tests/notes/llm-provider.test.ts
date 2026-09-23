@@ -2,7 +2,9 @@ import { describe, it, expect } from "vitest";
 import { buildClaudeArgs, CLI_DEFAULT } from "@/notes/claude-args";
 import {
   buildProviderCommand, providerLabel, resolveCodexExecutable, readProviderFlags, otherProvider, CODEX_PROMPT_PREFIX,
+  CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS, PROVIDER_VOCAB,
 } from "@/notes/llm-provider";
+import { CODEX_MODELS as SCHEMA_CODEX_MODELS, LLM_PROVIDERS } from "@/db/schema";
 
 const base = { model: null, codexModel: null, effort: null, cwd: "C:\\Claude\\Ah", outputFile: "C:\\tmp\\out.md", isWin: true, codexExecutable: "C:\\x\\codex.exe", env: { USERPROFILE: "C:\\Users\\u" } as unknown as NodeJS.ProcessEnv };
 
@@ -71,5 +73,28 @@ describe("llm-provider/readProviderFlags·otherProvider·providerLabel", () => {
   it("otherProvider·providerLabel", () => {
     expect(otherProvider("claude")).toBe("codex"); expect(otherProvider("codex")).toBe("claude");
     expect(providerLabel("codex", { model: null, codexModel: null })).toBe("codex:gpt-6-astra");
+  });
+});
+
+// 실행 구조 리뉴얼 T2 — 정책 검증(src/jobs/policy.ts)·화면이 읽는 허용 어휘 표 한 벌.
+describe("llm-provider/허용 어휘 표", () => {
+  it("claude 모델·effort(claude -p --model/--effort가 받는 값)", () => {
+    expect([...CLAUDE_MODELS]).toEqual(["sonnet", "opus"]);
+    expect([...CLAUDE_EFFORTS]).toEqual(["low", "medium", "high", "xhigh", "max"]);
+  });
+  it("codex 모델은 스키마 화이트리스트 그 자체(재선언 아님)", () => {
+    expect(CODEX_MODELS).toBe(SCHEMA_CODEX_MODELS);
+  });
+  it("codex effort는 코디네이터 판정 R7 어휘 — max·ultra는 codex 칸 밖", () => {
+    expect([...CODEX_EFFORTS]).toEqual(["minimal", "low", "medium", "high", "xhigh"]);
+    expect(CODEX_EFFORTS as readonly string[]).not.toContain("max");
+    expect(CODEX_EFFORTS as readonly string[]).not.toContain("ultra");
+  });
+  it("PROVIDER_VOCAB는 공급자마다 위 상수를 가리킨다(키 = LLM_PROVIDERS)", () => {
+    expect(Object.keys(PROVIDER_VOCAB).sort()).toEqual([...LLM_PROVIDERS].sort());
+    expect(PROVIDER_VOCAB.claude.models).toBe(CLAUDE_MODELS);
+    expect(PROVIDER_VOCAB.claude.efforts).toBe(CLAUDE_EFFORTS);
+    expect(PROVIDER_VOCAB.codex.models).toBe(CODEX_MODELS);
+    expect(PROVIDER_VOCAB.codex.efforts).toBe(CODEX_EFFORTS);
   });
 });

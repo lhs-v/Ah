@@ -1,0 +1,214 @@
+/**
+ * 잡 레지스트리의 **순수 상수 절반**(실행 구조 리뉴얼 설계 §2 · §6 "클라 번들 규율").
+ *
+ * 왜 둘로 쪼개나: /status/jobs 화면(클라 컴포넌트)이 잡 이름·ⓘ 세 줄·기본값을 그려야 하는데, 실행 절반
+ * (src/jobs/registry.ts — hasWork·runOne·runRound)은 drizzle·러너 모듈을 끌고 와 브라우저 번들에 실을 수 없다.
+ * 그래서 "무엇이 있고 어떻게 설명하나"는 여기, "어떻게 돌리나"는 registry.ts가 `JobDef = JobMeta & {…}`로
+ * 이 표를 덮는다. 잡 추가 = ids.ts 1값 + 여기 1행 + registry.ts 1행(kind 디스패치 관례).
+ *
+ * ⚠ 값 import 금지(drizzle·@/db) — tests/jobs/registry-meta.test.ts가 소스를 읽어 핀한다.
+ * describe 세 줄은 화면 ⓘ의 **전문**이다. 문장의 근거는 각 잡이 부르는 함수의 머리주석(행마다 출처 표기).
+ * 사람이 바꾸는 숫자(시간당 상한)는 문장에 적지 않고, 주기(N일)는 적되 defaults와 같아야 한다(테스트가 대조).
+ */
+import type { JobId, LegacyJobName } from "./ids";
+
+export type JobMode = "immediate" | "batch" | "periodic";
+export type JobGroup = "llm" | "harvest";
+export type JobMeta = {
+  id: JobId;
+  group: JobGroup;
+  mode: JobMode;
+  /** 표 이름(이력·신선도 카드와 같은 말). */
+  label: string;
+  /** ⓘ 세 줄(J6) — 무엇을 · 언제 · 왜. */
+  describe: { what: string; when: string; why: string };
+  /** 정책 행이 없을 때의 값. immediate·batch는 perHour만, periodic은 intervalDays만 갖는다. */
+  defaults: { enabled: boolean; perHour?: number; intervalDays?: number };
+  /** 공급자(claude/codex) 정책·한도 정지·일일 총량의 영향을 받는가(Ollama·수확은 false). */
+  usesProvider: boolean;
+  /** 조용한 시간 창을 지키는가(즉시 잡·judge·수확은 false). */
+  usesWindow: boolean;
+  /** 웹 표의 backlog 칸이 이 잡의 `hasWork(webCtx)`를 불러도 될 만큼 싼가(판정 R40). 즉시·검증 잡과
+   *  judge만 true — 나머지(enrich·curate·수확)는 전수 스캔·외부 호출이 껴 있어 화면 요청마다 돌리면 비싸다.
+   *  false인 잡은 T7이 backlog 칸을 "—"로 그린다. */
+  cheapBacklog: boolean;
+  /** 요약 문장의 단위(summarizeRun — T7). */
+  unit: string;
+};
+
+/** 수확 잡의 실패 재시도 문장 — 주기 잡 백오프(스펙 §3: 1h×2ⁿ ≤24h)를 여러 행이 같은 말로 적는다. */
+const HARVEST_RETRY = "실패하면 1시간부터 두 배씩(최대 24시간) 물러났다 다시 한다.";
+
+export const JOB_META: Record<JobId, JobMeta> = {
+  // 출처: scripts/note-run.ts 머리말(note→suggest 연속) · src/notes/select-targets.ts(A 대상·noPendingIngestJob) · prompts.ts 버전 주석
+  note: {
+    id: "note", group: "llm", mode: "immediate", label: "정리 노트", unit: "논문",
+    describe: {
+      what: "준비된 논문 한 편의 본문 전체를 LLM에 넣어 정리 노트(요약·절·근거 앵커·신호)를 만들고, 성공하면 같은 논문의 연결 제안을 곧바로 이어 붙인다.",
+      when: "논문이 준비되는 즉시(도착 신호)와 백로그가 남아 있는 동안, 조용한 시간과 무관하게 시간당 상한까지. 노트가 없거나 원문·노트 프롬프트 버전이 바뀐 논문이 대상이고, 인제스트 스텝이 아직 도는 논문은 기다린다.",
+      why: "정리 노트가 개념·벤치마크 연결과 절 보강의 재료다. 본문 전량을 넣는 가장 비싼 호출이라 시간당 상한으로 구독 한도를 지킨다.",
+    },
+    defaults: { enabled: true, perHour: 20 }, usesProvider: true, usesWindow: false, cheapBacklog: true,
+  },
+  // 출처: src/notes/select-targets.ts(B 대상 = 노트 있음 ∧ suggestVersion 불일치) · note-run.ts 머리말 "suggest가 필요한 이유"
+  suggest: {
+    id: "suggest", group: "llm", mode: "immediate", label: "연결 제안", unit: "논문",
+    describe: {
+      what: "이미 저장된 정리 노트(절·신호)만 LLM에 넣어 개념·태스크·벤치마크 연결 제안을 다시 뽑는다. 기존 어휘는 자동 연결, 새 이름은 인박스 카드가 된다.",
+      when: "노트는 있는데 연결 제안 프롬프트 버전이 현행과 다른 논문이 있으면 즉시, 조용한 시간과 무관하게 시간당 상한까지.",
+      why: "제안 프롬프트만 고쳤을 때 비싼 정리 노트까지 재생성하면 검증을 통과한 앵커를 버리게 된다. 저장된 노트로 싼 호출만 다시 한다.",
+    },
+    defaults: { enabled: true, perHour: 20 }, usesProvider: true, usesWindow: false, cheapBacklog: true,
+  },
+  // 출처: src/classify/enrich-targets.ts 머리주석(후보 = 새 논문 ∨ 프롬프트 버전) · src/notes/run-enrich.ts(한 종)
+  enrich: {
+    id: "enrich", group: "llm", mode: "batch", label: "절 보강", unit: "개념",
+    describe: {
+      what: "개념·분야·벤치마크 페이지의 절(정의·역사·쓰임·관련)을 연결 논문의 노트 발췌로 LLM이 보강한다. 한 번 호출에 한 종이다.",
+      when: "마지막 검토 뒤 새 논문이 붙었거나 보강 프롬프트 버전이 바뀐 대상이 있을 때, 조용한 시간 창 안에서 시간당 상한까지.",
+      why: "새 논문이 들어와도 페이지가 낡은 채 남지 않게 하되, 논문이 많은 개념이 매번 구독을 태우지 않도록 새 재료가 있을 때만 다시 묻는다.",
+    },
+    defaults: { enabled: true, perHour: 10 }, usesProvider: true, usesWindow: true, cheapBacklog: false,
+  },
+  // 출처: src/verify/benchmark/select.ts(카드 최초 created_at asc · auto 2버킷) · src/verify/verifier.ts(목록 순서 = 예산 우선) · 스펙 §1 굶김
+  "verify.benchmark": {
+    id: "verify.benchmark", group: "llm", mode: "batch", label: "벤치마크 검증", unit: "제안",
+    describe: {
+      what: "정리 노트가 제안한 새 벤치마크(인박스 카드)를 웹 검색으로 확인해 생성·기존 벤치마크로 접기·거절한다. 어휘 일치·거절 명부 일치는 LLM 없이 먼저 처리한다.",
+      when: "대기 중인 새 벤치마크 제안이 있을 때, 조용한 시간 창 안에서 시간당 상한까지. 카드가 먼저 온 순서로 처리한다.",
+      why: "사람 검수 없이 벤치마크 어휘를 넓히되 같은 벤치마크가 이름만 달리 여러 행으로 갈라지지 않게 한다. 검증기 셋이 예산 하나를 앞에서부터 나눠 쓰던 굶김을 끊으려 잡을 따로 둔다.",
+    },
+    defaults: { enabled: true, perHour: 5 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
+  },
+  // 출처: src/verify/author/select.ts(서재 ≥ AUTHOR_ENTITY_MIN_PAPERS(3) ∧ s2 ∧ snapshot · 갱신 요청 · attempts<3) · 스펙 §1(0/113)
+  "verify.author": {
+    id: "verify.author", group: "llm", mode: "batch", label: "저자 검증", unit: "저자",
+    describe: {
+      what: "서재 논문 3편 이상 저자의 신원을 S2와 웹 검색으로 확인해 프로필(누구인가)을 쓰고, 교정·모호 판정을 남긴다.",
+      when: "최초 검증 전이거나 [갱신]이 요청된 저자(자동 시도 3회 미만)가 있을 때, 조용한 시간 창 안에서 시간당 상한까지.",
+      why: "이름이 같은 다른 사람을 한 페이지에 섞지 않게 하는 확인이다. 벤치마크 검증이 예산을 먼저 먹어 저자 검증이 한 건도 돌지 못하던 굶김(113명 중 0)을 끊는다.",
+    },
+    defaults: { enabled: true, perHour: 5 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
+  },
+  // 출처: src/verify/institution/select.ts(승격 INSTITUTION_PROMOTE_BATCH(20)씩 · 서재 ≥ INSTITUTION_ENTITY_MIN_PAPERS(3) · attempts<3)
+  "verify.institution": {
+    id: "verify.institution", group: "llm", mode: "batch", label: "기관 검증", unit: "기관",
+    describe: {
+      what: "소속 표기 원문을 20개씩 묶어 기관으로 승격하고, 서재 논문 3편 이상 기관의 프로필(어떤 곳인가)을 웹 검색으로 쓴다.",
+      when: "승격 대기 소속 표기나 최초 검증 전·[갱신] 요청 기관(자동 시도 3회 미만)이 있을 때, 조용한 시간 창 안에서 시간당 상한까지.",
+      why: "흔들리는 소속 표기를 기관 하나로 모아 서재를 기관 축으로 읽게 한다. 저자·벤치마크 검증과 예산을 나눠 쓰지 않도록 잡을 따로 둔다.",
+    },
+    defaults: { enabled: true, perHour: 5 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
+  },
+  // 출처: src/curate/run.ts 머리주석(묶음당 호출 ≤3) · src/curate/candidates.ts(fresh·single·pairs) · schedule.ts 구 간격 표(curate 7일)
+  curate: {
+    id: "curate", group: "llm", mode: "periodic", label: "개념 큐레이션", unit: "회차",
+    describe: {
+      what: "개념 목록을 규칙으로 추린 세 묶음(아직 안 보인 개념·논문 1편짜리 개념·임베딩이 가까운 쌍)을 LLM에 보여 병합·개명·제안을 적용한다. 묶음마다 호출 1회(최대 3회)다.",
+      when: "마지막 성공에서 7일이 지났고 후보가 있을 때, 조용한 시간 창 안에서 한 회차. [지금 실행]은 주기를 무시한다.",
+      why: "자동 승인이 만든 거친 개념·파편·이름만 다른 같은 개념을 주기적으로 정리해 개념 층을 깨끗하게 유지한다.",
+    },
+    defaults: { enabled: true, intervalDays: 7 }, usesProvider: true, usesWindow: true, cheapBacklog: false,
+  },
+  // 출처: src/citations/llm-judge.ts 머리주석(needsLlm · JUDGE_MODEL qwen3:14b · JUDGE_APPLY_CONFIDENCE 0.7 · Ollama 미가동 skip) · 스펙 §1(지도 엣지 누락)
+  judge: {
+    id: "judge", group: "llm", mode: "batch", label: "인용 판정", unit: "인용",
+    describe: {
+      what: "규칙으로 판정하지 못한 회색지대 인용(needsLlm)을 로컬 Ollama(qwen3:14b)로 하중/명목 재판정한다. 확신 0.7 이상은 적용하고, 미만은 사람 검토로 올린다.",
+      when: "판정 대기 인용이 있으면 틱마다(조용한 시간과 무관) 시간당 상한까지. Ollama가 꺼져 있으면 건너뛴다.",
+      why: "판정 대기 인용은 지도 엣지에서 빠져 있다. 구독이 아니라 로컬 모델이라 공급자 한도·정지와 상관없이 돈다.",
+    },
+    defaults: { enabled: true, perHour: 60 }, usesProvider: false, usesWindow: false, cheapBacklog: true,
+  },
+  // 출처: src/ops/weekly-steps.ts cwc 스텝(harvestCwcBatch 30 + seedCwcBenchmarks) · src/ingest/harvest-cwc.ts(cwcFetchedAt 오래된 순·arXiv 보유만)
+  cwc: {
+    id: "cwc", group: "harvest", mode: "periodic", label: "CWC 리더보드", unit: "회차",
+    describe: {
+      what: "CWC에서 arXiv 논문 30편(가장 오래 안 본 순)의 태스크·메서드·평가·코드 저장소를 받아 오고, 실려 온 벤치마크 문자열을 엔티티·링크로 승격한다.",
+      when: `마지막 성공에서 7일마다 한 회차. ${HARVEST_RETRY}`,
+      why: "리더보드·평가·저장소가 벤치마크 어휘와 GitHub 수확의 재료다. 커서 없이 오래된 순 재호출만으로 서재 전체를 돈다.",
+    },
+    defaults: { enabled: true, intervalDays: 7 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
+  },
+  // 출처: src/ingest/github.ts githubTargets(공식 ∪ 논문별 최다 스타) · harvestGithubStats(stale-first·레이트 임계 조기 중단)
+  github: {
+    id: "github", group: "harvest", mode: "periodic", label: "GitHub 속도", unit: "회차",
+    describe: {
+      what: "공식 저장소와 논문별 최다 스타 저장소의 GitHub 지표를 측정이 가장 오래된 것부터 정해진 수만큼 갱신한다. 레이트 잔량이 임계 아래면 일찍 멈춘다.",
+      when: `마지막 성공에서 7일마다 한 회차. ${HARVEST_RETRY}`,
+      why: "논문 주변 코드가 얼마나 빨리 크는지(스타·활동)를 신선하게 유지한다.",
+    },
+    defaults: { enabled: true, intervalDays: 7 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
+  },
+  // 출처: src/ingest/conferences.ts harvestConferences 머리주석(sha 비교 · 성공 시에만 sha 기록) · schedule.ts(conferences 14)
+  conferences: {
+    id: "conferences", group: "harvest", mode: "periodic", label: "학회 라벨", unit: "회차",
+    describe: {
+      what: "학회 목록을 최신화하고 데이터셋 sha가 바뀐 학회만 전량 스캔해 서재 논문에 학회 라벨을 붙인다.",
+      when: `마지막 성공에서 14일마다 한 회차. ${HARVEST_RETRY}`,
+      why: "학회 발표 여부는 드물게 바뀐다. sha가 같으면 스캔을 건너뛰고, 스캔이 성공했을 때만 sha를 적어 중간 실패는 다음 회차가 다시 잡는다.",
+    },
+    defaults: { enabled: true, intervalDays: 14 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
+  },
+  // 출처: src/ops/weekly-steps.ts s2 스텝(fillS2ForFallbackPapers 10 → harvestBatch 10 → applySeedAliases) · harvest.ts 머리주석 · 판정 R9(partial = 429·5xx·네트워크)
+  s2: {
+    id: "s2", group: "harvest", mode: "periodic", label: "S2 계량", unit: "회차",
+    describe: {
+      what: "S2 id가 없는 폴백 논문 10편에 arXiv ID로 S2를 한 번씩 두드린 뒤, 가장 오래 안 본 10편의 계량·저자·참고문헌·인용 맥락을 갱신하고 새 소속 표기를 기관 승격 대기열에 들인다.",
+      when: "마지막 성공에서 7일마다 한 회차. S2가 일부를 거절하면(429·5xx·네트워크) 부분으로 남기고 다음 틱에 이어 간다.",
+      why: "인용 수·venue·참고문헌이 지도와 인용 재구축의 재료다. S2가 나중에 색인한 폴백 논문도 계량이 영영 비지 않게 한다.",
+    },
+    defaults: { enabled: true, intervalDays: 7 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
+  },
+  // 출처: src/ingest/harvest.ts harvestAuthorProfiles 머리주석(Top ∪ 서재 3편+ · 저자당 2호출 · 둘 다 성공해야 기록 · 전 저자 크롤 금지)
+  authors: {
+    id: "authors", group: "harvest", mode: "periodic", label: "저자 프로필", unit: "회차",
+    describe: {
+      what: "Top 저자와 서재 논문 3편 이상 저자(S2 id 보유)의 상세·논문 목록 스냅숏을 S2에서 받는다. 저자당 2호출이고 둘 다 성공해야 기록한다.",
+      when: `마지막 성공에서 7일마다 한 회차, 대상 저자가 없으면 돌지 않는다. ${HARVEST_RETRY}`,
+      why: "지표·소속·프로필 스냅숏이 저자 검증과 저자 페이지의 재료다. 전 저자 크롤은 금지라 대상을 좁혀 둔다.",
+    },
+    defaults: { enabled: true, intervalDays: 7 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
+  },
+  // 출처: src/citations/build.ts buildCitationsForCorpus 머리주석(LLM 0콜·S2 0콜 · approved/rejected 신원 불변) · llm-judge.ts(needsLlm은 build가 싣는다)
+  rebuild: {
+    id: "rebuild", group: "harvest", mode: "periodic", label: "인용 재구축", unit: "회차",
+    describe: {
+      what: "코퍼스 전 쌍의 인용을 저장된 본문·신호로 다시 파생한다(LLM·S2 호출 0). 사람이 승인·거절한 쌍은 건드리지 않는다.",
+      when: `마지막 성공에서 7일마다 한 회차. ${HARVEST_RETRY}`,
+      why: "규칙이 바뀌거나 새 논문이 들어와도 지도의 인용 엣지가 한 원천에서 일관되게 나오게 한다. 판정 대기(needsLlm) 인용도 여기서 생긴다.",
+    },
+    defaults: { enabled: true, intervalDays: 7 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
+  },
+};
+
+/** 화면 표 순서 — LLM 그룹(호출 흐름 순) → 수확 그룹(구 주간 스텝 순). 판정 동률 타이브레이크(T3)도 이 순서. */
+export const JOB_ORDER: readonly JobId[] = [
+  "note", "suggest", "enrich", "verify.benchmark", "verify.author", "verify.institution", "curate", "judge",
+  "cwc", "github", "conferences", "s2", "authors", "rebuild",
+];
+
+/**
+ * job_runs.job에 남아 있는 **은퇴한 값**의 라벨(스펙 §4 — 과거 행 존치, 화면 라벨 표에 "구" 항목).
+ * cwc·curate처럼 이름이 이어진 값은 JOB_META가 답한다. T9 트립와이어 허용 목록 대상(판정 R5).
+ *
+ * 판정 R19·R27 — 리포의 옛 잡 라벨 표는 이것 **한 벌**이다: T7 `summary.ts`·T8 `labels.ts`·T9 `/status`의
+ * 자체 표는 폐기하고 이것을 import한다(T9의 `job-label.ts` 신설도 취소). `jobLabelOf`도 마찬가지로 리포의
+ * 잡 라벨 조회 함수는 이것 하나다(T7 `jobLabel`·T8 `runJobLabel`·T9 `/status jobLabel`은 이것을 부른다).
+ */
+export const LEGACY_JOB_LABELS: Record<LegacyJobName, string> = {
+  weekly: "주간 전체(구)",
+  evolution: "진화 제안(구)",
+  notes: "노트 러너(구)",
+};
+
+/**
+ * 이력 행의 job 값(현행 JobId 또는 은퇴한 LegacyJobName) → 표 라벨. 타입 계약은 `JobId | LegacyJobName`(R27)
+ * 이지만, job_runs.job은 사람이 만든 텍스트 컬럼이라 실행 시 오염될 수 있다 — 계약 밖 값이 와도 조용히 지우지
+ * 않고 그 값을 그대로 돌려준다(`Object.hasOwn`이라 프로토타입 키도 새지 않는다).
+ */
+export function jobLabelOf(job: JobId | LegacyJobName): string {
+  if (Object.hasOwn(JOB_META, job)) return JOB_META[job as JobId].label;
+  if (Object.hasOwn(LEGACY_JOB_LABELS, job)) return LEGACY_JOB_LABELS[job as LegacyJobName];
+  return job;
+}

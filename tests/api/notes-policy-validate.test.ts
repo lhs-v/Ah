@@ -1,7 +1,8 @@
 // F-2 Task 3 — POST /api/notes/policy 바디 검증(순수 함수). limitPerRun 1~50(구독 폭주 차단)·
 // hour 0~23·model 화이트리스트(null|sonnet|opus)·runNowRequested는 true로만 세울 수 있다(false는 러너 몫).
 import { describe, it, expect } from "vitest";
-import { validatePolicyPatch, isResumeRequest } from "@/app/api/notes/policy/logic";
+import { validatePolicyPatch, isResumeRequest, EFFORT_LEVELS } from "@/app/api/notes/policy/logic";
+import { CLAUDE_EFFORTS } from "@/notes/llm-provider";
 
 describe("validatePolicyPatch", () => {
   it("정상 부분 갱신을 그대로 통과시킨다", () => {
@@ -166,5 +167,12 @@ describe("validatePolicyPatch — resume 혼입", () => {
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toContain("resume");
     expect(validatePolicyPatch({ resume: false }).ok).toBe(false);
+  });
+});
+
+// 실행 구조 리뉴얼 T2 — 이 파일이 T9에서 은퇴할 때까지 effort 어휘는 llm-provider.ts 한 벌이다.
+describe("EFFORT_LEVELS 원천", () => {
+  it("구 정책 API의 EFFORT_LEVELS는 CLAUDE_EFFORTS 그 자체다", () => {
+    expect(EFFORT_LEVELS).toBe(CLAUDE_EFFORTS);
   });
 });

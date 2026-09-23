@@ -6,11 +6,12 @@ import { CODEX_MODELS, LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { updatePolicy, type PolicyPatch, type StoredPolicy } from "@/notes/policy-store";
 import { notifyNoteRunner } from "@/notes/notify";
+import { CLAUDE_EFFORTS } from "@/notes/llm-provider";
 
 export type ValidatePolicyPatchResult = { ok: true; patch: PolicyPatch } | { ok: false; error: string };
 
-/** `claude -p --effort <level>`가 받는 값(claude --help 확인). null이면 플래그를 아예 넘기지 않는다. */
-export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+/** `claude -p --effort <level>`가 받는 값 — 원천은 llm-provider.ts CLAUDE_EFFORTS(실행 구조 리뉴얼 T2). null이면 플래그 미전달. */
+export const EFFORT_LEVELS = CLAUDE_EFFORTS;
 
 /**
  * POST 바디 검증. 구독 폭주 차단(limitPerRun 1~50 · enrichLimitPerRun 0~50 · verifyLimitPerRun 0~50)·시간 값 정합(0~23)·

@@ -1,0 +1,157 @@
+/**
+ * 잡 레지스트리 메타 전수 핀(실행 구조 리뉴얼 §2·§9 "레지스트리 전수 핀") + 클라 번들 트립와이어.
+ *
+ * 왜 표로 못박나: 이 표를 화면(ⓘ 세 줄·표 순서)·데몬(모드·창·공급자 판정)·이력(라벨)이 함께 읽는다.
+ * mode와 defaults 형상이 어긋나면(주기 잡에 perHour) 판정이 조용히 "할 일 없음"으로 떨어지고 tsc는 못 잡는다.
+ * describe 문장의 주기·창·즉시 여부가 메타 값과 갈라지는 것도 여기서 잡는다(화면이 거짓말을 하게 되는 경로).
+ */
+import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { JOB_IDS, LEGACY_JOB_NAMES } from "@/jobs/ids";
+import { JOB_META, JOB_ORDER, LEGACY_JOB_LABELS, jobLabelOf } from "@/jobs/registry-meta";
+import { FRESHNESS_SOURCES, SOURCE_LABEL } from "@/ops/schedule";
+
+describe("JOB_META 전수", () => {
+  it("키 = JOB_IDS, 각 행의 id = 키", () => {
+    expect(Object.keys(JOB_META).sort()).toEqual([...JOB_IDS].sort());
+    for (const id of JOB_IDS) expect(JOB_META[id].id).toBe(id);
+  });
+
+  it("라벨·단위·describe 세 줄이 비어 있지 않고 라벨은 겹치지 않는다", () => {
+    const labels = JOB_IDS.map((id) => JOB_META[id].label);
+    expect(new Set(labels).size).toBe(labels.length);
+    for (const id of JOB_IDS) {
+      const m = JOB_META[id];
+      expect(m.label.trim()).not.toBe("");
+      expect(m.unit.trim()).not.toBe("");
+      for (const k of ["what", "when", "why"] as const) {
+        expect(m.describe[k].trim().length, `${id}.${k}`).toBeGreaterThan(10);
+      }
+    }
+  });
+
+  it("그룹·모드 표(스펙 §2)", () => {
+    expect(Object.fromEntries(JOB_IDS.map((id) => [id, `${JOB_META[id].group}·${JOB_META[id].mode}`]))).toEqual({
+      note: "llm·immediate", suggest: "llm·immediate", enrich: "llm·batch",
+      "verify.benchmark": "llm·batch", "verify.author": "llm·batch", "verify.institution": "llm·batch",
+      curate: "llm·periodic", judge: "llm·batch",
+      cwc: "harvest·periodic", github: "harvest·periodic", conferences: "harvest·periodic",
+      s2: "harvest·periodic", authors: "harvest·periodic", rebuild: "harvest·periodic",
+    });
+  });
+
+  it("기본값 표(Global Constraints) — mode별 형상: periodic은 intervalDays만, 나머지는 perHour만", () => {
+    expect(Object.fromEntries(JOB_IDS.map((id) => [id, JOB_META[id].defaults]))).toEqual({
+      note: { enabled: true, perHour: 20 }, suggest: { enabled: true, perHour: 20 }, enrich: { enabled: true, perHour: 10 },
+      "verify.benchmark": { enabled: true, perHour: 5 }, "verify.author": { enabled: true, perHour: 5 },
+      "verify.institution": { enabled: true, perHour: 5 },
+      curate: { enabled: true, intervalDays: 7 }, judge: { enabled: true, perHour: 60 },
+      cwc: { enabled: true, intervalDays: 7 }, github: { enabled: true, intervalDays: 7 },
+      conferences: { enabled: true, intervalDays: 14 }, s2: { enabled: true, intervalDays: 7 },
+      authors: { enabled: true, intervalDays: 7 }, rebuild: { enabled: true, intervalDays: 7 },
+    });
+    for (const id of JOB_IDS) {
+      const { mode, defaults } = JOB_META[id];
+      if (mode === "periodic") {
+        expect(Number.isInteger(defaults.intervalDays) && defaults.intervalDays! > 0, id).toBe(true);
+        expect(defaults.perHour, id).toBeUndefined();
+      } else {
+        expect(Number.isInteger(defaults.perHour) && defaults.perHour! > 0, id).toBe(true);
+        expect(defaults.intervalDays, id).toBeUndefined();
+      }
+    }
+  });
+
+  it("usesProvider 규칙 — 수확·judge(Ollama)만 false", () => {
+    for (const id of JOB_IDS) {
+      const m = JOB_META[id];
+      expect(m.usesProvider, id).toBe(m.group === "llm" && id !== "judge");
+    }
+  });
+
+  it("usesWindow 규칙 — 즉시 잡·수확·judge는 창을 안 지킨다", () => {
+    for (const id of JOB_IDS) {
+      const m = JOB_META[id];
+      expect(m.usesWindow, id).toBe(m.group === "llm" && m.mode !== "immediate" && id !== "judge");
+    }
+  });
+
+  it("cheapBacklog(판정 R40) — 웹 표 backlog 계산 대상(즉시·검증 잡+judge)만 true, 나머지는 T7이 '—'로 그린다", () => {
+    expect(Object.fromEntries(JOB_IDS.map((id) => [id, JOB_META[id].cheapBacklog]))).toEqual({
+      note: true, suggest: true, enrich: false,
+      "verify.benchmark": true, "verify.author": true, "verify.institution": true,
+      curate: false, judge: true,
+      cwc: false, github: false, conferences: false, s2: false, authors: false, rebuild: false,
+    });
+  });
+
+  it("단위 표 — 주기 잡은 회차", () => {
+    expect(Object.fromEntries(JOB_IDS.map((id) => [id, JOB_META[id].unit]))).toEqual({
+      note: "논문", suggest: "논문", enrich: "개념",
+      "verify.benchmark": "제안", "verify.author": "저자", "verify.institution": "기관",
+      curate: "회차", judge: "인용",
+      cwc: "회차", github: "회차", conferences: "회차", s2: "회차", authors: "회차", rebuild: "회차",
+    });
+  });
+
+  it("describe.when이 기본 주기·창·모드와 같은 말을 한다", () => {
+    for (const id of JOB_IDS) {
+      const m = JOB_META[id];
+      if (m.mode === "periodic") expect(m.describe.when, id).toContain(`${m.defaults.intervalDays}일`);
+      else expect(m.describe.when, id).toContain("시간당 상한");
+      if (m.mode === "immediate") expect(m.describe.when, id).toContain("즉시");
+      if (m.usesWindow) expect(m.describe.when, id).toContain("조용한 시간 창 안에서");
+      else expect(m.describe.when, id).not.toContain("조용한 시간 창 안에서");
+    }
+  });
+});
+
+describe("JOB_ORDER", () => {
+  it("JOB_IDS의 순열이고 LLM 그룹이 수확 그룹보다 앞에 모여 있다", () => {
+    expect([...JOB_ORDER].sort()).toEqual([...JOB_IDS].sort());
+    expect(new Set(JOB_ORDER).size).toBe(JOB_ORDER.length);
+    const groups = JOB_ORDER.map((id) => JOB_META[id].group);
+    expect(groups.indexOf("harvest")).toBe(groups.lastIndexOf("llm") + 1);
+  });
+});
+
+describe("LEGACY_JOB_LABELS — 옛 잡 라벨 표 한 벌(판정 R19·R27)", () => {
+  it("LEGACY_JOB_NAMES 전부를 키로 가지고, 리포에 이 표가 유일하다(T7·T8·T9는 이것을 import만 한다)", () => {
+    expect(Object.keys(LEGACY_JOB_LABELS).sort()).toEqual([...LEGACY_JOB_NAMES].sort());
+    expect(LEGACY_JOB_LABELS).toEqual({
+      weekly: "주간 전체(구)", evolution: "진화 제안(구)", notes: "노트 러너(구)",
+    });
+  });
+});
+
+describe("jobLabelOf — 이력 표 라벨(구 값 포함, 판정 R27 — 리포의 잡 라벨 함수는 이것 하나)", () => {
+  it("현행 잡은 메타 라벨, 구 값은 LEGACY_JOB_LABELS", () => {
+    expect(jobLabelOf("note")).toBe(JOB_META.note.label);
+    expect(jobLabelOf("verify.author")).toBe(JOB_META["verify.author"].label);
+    expect(jobLabelOf("weekly")).toBe(LEGACY_JOB_LABELS.weekly);
+    expect(jobLabelOf("evolution")).toBe(LEGACY_JOB_LABELS.evolution);
+    expect(jobLabelOf("notes")).toBe(LEGACY_JOB_LABELS.notes);
+  });
+
+  it("계약 밖 값(부패 데이터·프로토타입 키)도 조용히 지우지 않고 그대로 돌려준다", () => {
+    // 타입은 JobId | LegacyJobName이지만, job_runs.job은 사람이 만든 텍스트 컬럼이라 실행 시 오염될 수 있다 —
+    // 아래 두 값은 계약 밖이라 as never로 강제해 그 방어를 확인한다(다른 초안의 "weekly" as never와 같은 관례).
+    expect(jobLabelOf("zzz" as never)).toBe("zzz");
+    expect(jobLabelOf("toString" as never)).toBe("toString"); // 프로토타입 키가 라벨로 새지 않는다
+  });
+
+  it("신선도 카드 라벨(SOURCE_LABEL)과 같은 이름을 쓴다", () => {
+    for (const s of FRESHNESS_SOURCES) expect(JOB_META[s].label).toBe(SOURCE_LABEL[s]);
+  });
+});
+
+describe("클라 번들 규율", () => {
+  it("registry-meta·status-vocab·ids는 drizzle·@/db를 값으로 import하지 않는다(\"use client\"가 이 파일들만 본다)", () => {
+    for (const rel of ["src/jobs/registry-meta.ts", "src/jobs/status-vocab.ts", "src/jobs/ids.ts"]) {
+      const src = fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+      const valueImports = [...src.matchAll(/^\s*import\s+(?!type\s)[^;]*?from\s+"([^"]+)"/gm)].map((m) => m[1]);
+      expect(valueImports.filter((m) => m.includes("drizzle") || m.startsWith("@/db")), rel).toEqual([]);
+    }
+  });
+});
