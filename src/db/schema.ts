@@ -1,5 +1,7 @@
 import { sql } from "drizzle-orm";
 import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision, unique, index, type AnyPgColumn } from "drizzle-orm/pg-core";
+// 잡 id·상태 어휘 정본(실행 구조 리뉴얼 §2·§5). 상대 경로인 이유: drizzle-kit이 이 파일을 번들할 때 `@/` 별칭을 풀지 못한다.
+import { JOB_IDS, JOB_RUN_NAMES, JOB_STATUSES } from "../jobs/ids";
 
 /** 메타데이터 해소 경로(인박스 여정 스펙 §3.2·§4.B) — metadata 스텝이 papers.meta_source에 기록한다.
  *  S2 경로 3종: arxiv_id = findArxivId 직접 경로(무음) · title_match = guessTitle 제목 검색 경로
@@ -1042,8 +1044,9 @@ export const NOTE_RUNNER_CHANNEL = "note_runner";
 export const NOTE_RUNNER_SAFETY_POLL_MS = 30_000;
 /** 논문 하나가 실패한 뒤 그 논문을 다시 시도하기까지의 억제 시간(프로세스 내 기억 — DB 컬럼 아님).
  *  실패한 논문은 노트가 안 생겨 **다음 선별에도 또 뽑히므로**, 억제가 없으면 결정적으로 실패하는
- *  1편이 백오프 없는 연속 LLM 호출을 만든다(종전엔 OS 60분 틱이 그 간격을 대신 줬다 — 같은 리듬을
- *  프로세스 안으로 옮긴 값이다). run_now·resume은 "사람이 지금 다시 해 보라 했다"라 억제를 비운다. */
+ *  1편이 백오프 없는 연속 LLM 호출을 만든다(종전엔 OS 스케줄러가 60분마다 새 프로세스를 띄워 그
+ *  간격을 대신 줬다 — 실행 구조 리뉴얼의 잡 러너 "틱"과는 다른, 이미 사라진 기동 방식이다).
+ *  run_now·resume은 "사람이 지금 다시 해 보라 했다"라 억제를 비운다. */
 export const NOTE_RUNNER_FAIL_COOLDOWN_MS = 60 * 60_000;
 /** 그 억제의 **상한**. 억제는 실패 횟수에 따라 2배씩 늘어난다(base·2·4·… — failure-cooldown.ts):
  *  평탄한 60분이면 결정적으로 고장난 논문 1편이 하루 24번 LLM을 부르고, 그 24번이 전부 같은 실패다.
@@ -1053,6 +1056,9 @@ export const NOTE_RUNNER_FAIL_COOLDOWN_MAX_MS = 24 * 60 * 60_000;
 
 // ── F-2 노트 러너 정책 — OS 스케줄은 고정 틱, "무엇을 할지"는 이 한 행이 정한다(웹에서 편집) ──
 // 단일 행: id는 항상 'default'(싱글턴 — upsert로만 갱신).
+// @deprecated 실행 구조 리뉴얼(2026-09-23): llm_policy·job_policy(아래)가 대체한다. 0051이 이 행을 llm_policy로
+//   백필하고, T10이 소비처(src/notes/policy-store.ts 등)를 걷어낸 뒤 이 export를 지워 0052가 DROP한다.
+//   **새 코드는 이 표를 읽지도 쓰지도 않는다**(PGlite 테스트가 전 마이그레이션을 돌려 T10 전까지 표가 살아 있어야 한다).
 export const noteRunPolicy = pgTable("note_run_policy", {
   id: text("id").primaryKey().default("default"),
   enabled: boolean("enabled").notNull().default(true),
@@ -1089,31 +1095,87 @@ export const noteRunPolicy = pgTable("note_run_policy", {
   resetAt: timestamp("reset_at"),
 });
 
+// ── 실행 구조 리뉴얼(2026-09-23 · 스펙 §4) — 공급자 정책 1행 + 잡별 정책 ─────────────────
+// note_run_policy(위)를 대체한다. 두 표로 가르는 이유: "어느 공급자·모델로 부르나 · 언제 조용히 하나 ·
+// 하루 몇 번까지"는 LLM 잡 전부가 공유하는 한 벌이고(J3 전역), "켜짐 · 시간당 상한 · 주기 · 덮어쓰기"는
+// 잡마다 다르다. 구 표는 잡별 예산을 컬럼으로 늘어놓아(limit·enrich·verify) 잡이 늘 때마다 컬럼이 늘었고,
+// 검증 3종이 예산 하나를 앞에서부터 소진하는 기아를 만들었다(스펙 §1 — 저자 검증 0/113).
+
+/** 공급자 정책(한 행 'default'). 읽기·쓰기·검증은 src/jobs/policy.ts(T2) 한 곳 — 행이 없으면 로더가 기본 행을 만든다. */
+export const llmPolicy = pgTable("llm_policy", {
+  id: text("id").primaryKey().default("default"),
+  provider: text("provider", { enum: LLM_PROVIDERS }).notNull().default("claude"), // 주 공급자
+  fallback: boolean("fallback").notNull().default(true), // 주 호출이 죽거나 한도면 보조 공급자로 1회
+  // 공급자별 모델·effort 칸을 **따로** 둔다 — 구 표는 effort 한 칸을 두 공급자가 공유해 claude 어휘가 codex
+  // 호출로 그대로 샜다(스펙 §1). null = 그 CLI 기본. 허용 어휘는 src/notes/llm-provider.ts 한 벌(T2 검증기)
+  // — DB는 text만 안다.
+  claudeModel: text("claude_model"),   // null | sonnet | opus
+  claudeEffort: text("claude_effort"), // null | low | medium | high | xhigh | max
+  codexModel: text("codex_model"),     // null = CODEX_DEFAULT_MODEL
+  codexEffort: text("codex_effort"),   // null | codex 허용 어휘(T2가 llm-provider.ts에 확정)
+  // 조용한 시간 창(로컬 시, start 포함·end 제외). **start == end = 하루 종일**(새 기본 0·0 — 구 표 기본
+  // 0·8은 "밤에만"이었다). start > end면 자정을 넘긴다. usesWindow 잡(배치·주기)만 지킨다.
+  windowStartHour: integer("window_start_hour").notNull().default(0),
+  windowEndHour: integer("window_end_hour").notNull().default(0),
+  dailyCap: integer("daily_cap"), // usesProvider 잡 호출 합의 일일 상한(자정 리셋). null = 상한 없음
+  // 공급자별 한도 정지(blocked ≠ failed). **null = 정지 아님**, 값 = 그 시각까지 정지 — 지나면 판정이 스스로
+  // 통과한다(자동 재개). 칸이 둘인 이유: claude가 막혀도 codex 잡·Ollama(judge)·수확은 계속 돈다(스펙 §3).
+  pausedClaudeUntil: timestamp("paused_claude_until"),
+  pausedCodexUntil: timestamp("paused_codex_until"),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+/** 잡별 정책(pk = 잡 id). 행이 없으면 레지스트리 기본값(src/jobs/registry-meta.ts)으로 읽고 저장 시 upsert한다
+ *  — 회차 예산 3종(구 표)은 "회당 편수"라 "시간당"으로 옮기면 뜻이 바뀌어 0051이 백필하지 않는다(스펙 §4).
+ *  유일한 예외는 enabled: 구 행이 꺼져 있었으면(enabled=false) 0051이 JOB_IDS 14개 전부에 enabled=false
+ *  행을 심는다(R3 — 검사관 A8/B9, 꺼 둔 러너가 이 병합으로 조용히 켜지지 않게). */
+export const jobPolicy = pgTable("job_policy", {
+  jobId: text("job_id", { enum: JOB_IDS }).primaryKey(),
+  enabled: boolean("enabled").notNull().default(true),
+  perHour: integer("per_hour"),           // 즉시·배치 잡의 시간당 상한. null = 메타 기본
+  intervalDays: integer("interval_days"), // 주기 잡 간격(일). null = 메타 기본
+  // 덮어쓰기(J3 "다르게"). null = 전역(llm_policy) 상속. model·effort는 **유효 provider(이 칸, 없으면 전역)**의
+  // 어휘로 읽는다 — 해석은 T2 loadJobPolicies 한 곳.
+  provider: text("provider", { enum: LLM_PROVIDERS }),
+  model: text("model"),
+  effort: text("effort"),
+  // 수동 실행 대기 표지 — [지금 실행]이 찍고 데몬이 소비하며 지운다. NOTIFY `run:<id>`가 유실돼도 30초
+  // 안전망이 이 칸을 보고 집어 간다(구 run_now_requested의 잡별 판).
+  manualRequestedAt: timestamp("manual_requested_at"),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
 // ── §10 운영 자동화 — 잡 실행 이력 ────────────────────────────────────────────
-// 주간 러너·개별 스텝의 실행 사실 기록(§6.5 ④ 예외 아님 — 재계산 불가한 사실).
-// 상태 탭 신선도 판정(잡별 마지막 성공)과 이력 20의 단일 원천.
-// job = weekly(전체) | 개별 스텝(cwc·github·conferences·s2·authors·rebuild·judge·evolution).
-/** 잡 회차 종결 어휘(여정 §3.2·§8) — ok=무예외 완료 · failed=예외 · blocked=한도로 멈춤(실패 아님)
- *  · aborted=데몬 기동 시 발견한 좌초 기록(finished_at null)의 종결. */
-export const JOB_RUN_STATUSES = ["ok", "failed", "blocked", "aborted"] as const;
-export type JobRunStatus = (typeof JOB_RUN_STATUSES)[number];
+// 잡 회차의 실행 사실 기록(§6.5 ④ 예외 아님 — 재계산 불가한 사실). 상태 탭 신선도 판정(잡별 마지막 성공)과
+// 이력 표의 단일 원천. 실행 구조 리뉴얼(0051)부터 즉시·배치 잡은 단위마다가 아니라 **60분 묶음 행** 하나에
+// 누적하고(unit_count), 주기 잡은 회차 1행이다(스펙 §5 — 행 폭증 방지).
+/** 잡 회차 종결 어휘 — 정본은 src/jobs/ids.ts `JOB_STATUSES`(ok·partial·failed·blocked·aborted). 이 이름은 기존
+ *  소비자를 위한 **같은 배열의 별칭**이다 — 값을 두 벌 두지 않는다(tests/db/job-runner-schema.test.ts가 참조 동일성 핀). */
+export const JOB_RUN_STATUSES = JOB_STATUSES;
+export type { JobRunStatus } from "../jobs/ids";
 
 export const jobRuns = pgTable("job_runs", {
   id: uuid("id").primaryKey().defaultRandom(),
-  job: text("job", {
-    // curate = 개념 큐레이터 회차(개념 층 §3.1 — 주간 스텝 · 데몬 drain_curate 공용. 신선도 간격은
-    // schema가 아니라 src/ops/schedule.ts JOB_INTERVAL_DAYS가 답한다 — T7에서 추가).
-    enum: ["weekly", "cwc", "github", "conferences", "s2", "authors", "rebuild", "judge", "evolution", "notes", "curate"],
-  }).notNull(),
+  // 잡 이름 = JOB_IDS ∪ LEGACY_JOB_NAMES(weekly·evolution·notes — 과거 행 존치, 새 행은 T7 이후 JOB_IDS만).
+  // text enum이라 DDL이 없다 — 값 집합은 TS 타입만 좁힌다. 신선도 간격은 schema가 아니라 잡 메타가 답한다.
+  job: text("job", { enum: JOB_RUN_NAMES }).notNull(),
   startedAt: timestamp("started_at").notNull().defaultNow(),
   finishedAt: timestamp("finished_at"), // 미완(진행 중·크래시)이면 null
   ok: boolean("ok").notNull().default(false), // 무예외 완료 = true. 신선도는 ok=true만 센다.
   summary: jsonb("summary").$type<Record<string, unknown>>().notNull().default({}), // 수확 카운트·에러 메시지
   // 회차 종결 상태(§3.2·§8). 기존 `ok` boolean과 **동기**로 기록한다 — 생산 지점은 recordRun 한 곳
-  // (ok→'ok', throw→'failed')이고 blocked(한도 일시정지·T8)·aborted(기동 시 좌초 종결·T9)는 러너가 쓴다.
+  // (ok→'ok', throw→'failed')이고 blocked(한도 일시정지·T9)·aborted(기동 시 좌초 종결·T10)는 러너가 쓴다.
   // 기본 'ok'인 이유는 과거 행 백필이다(신규 행은 recordRun이 종료 시 덮어쓴다 — 진행 중 행은
   // status가 아니라 finished_at null로 식별한다). `ok`는 소비자가 다 옮길 때까지 유지(§13 이월).
-  status: text("status", { enum: JOB_RUN_STATUSES }).notNull().default("ok"),
+  // 0051: + partial(일부 단위 실패·한도 전 중단 — 백오프 없이 다음 틱. 생산자는 실행 구조 리뉴얼 T7).
+  status: text("status", { enum: JOB_STATUSES }).notNull().default("ok"),
+  // 이 행이 처리한 단위 수(논문·개념·제안·저자·기관·인용 — 잡 메타의 unit). 주기 잡은 회차가 센 수,
+  // 즉시·배치 잡은 60분 묶음에 누적한 수. 과거 행은 0(세지 않았다 — 지어내지 않는다).
+  unitCount: integer("unit_count").notNull().default(0),
+  // **실제 답한** 공급자·모델(폴백이 답했으면 보조 쪽 — 스펙 §1 provenance 오류의 교정). enum을 걸지 않는
+  // 이유: judge(Ollama)도 같은 칸에 'ollama'를 적는다. 수확 잡·과거 행은 null.
+  provider: text("provider"),
+  model: text("model"),
 }, (t) => [
   // 신선도/이력 조회는 (job, startedAt desc) — 잡별 최근 성공을 빠르게.
   index("job_runs_job_started_idx").on(t.job, t.startedAt),

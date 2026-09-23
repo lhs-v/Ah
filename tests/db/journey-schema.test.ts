@@ -22,7 +22,8 @@ describe("여정 상수 어휘(0048)", () => {
     // 0048 계약 3종 + 폴백 사슬 2종(2026-09-20 — 텍스트 enum이라 DDL 없음, 0048 이후 마이그레이션도
     // 없다). 순서는 "S2 경로 3 → S2 밖 폴백 2" — 뒤에 덧붙이기만 한다(기존 행의 뜻이 안 흔들린다).
     expect([...META_SOURCES]).toEqual(["arxiv_id", "title_match", "manual", "arxiv_api", "pdf_only"]);
-    expect([...JOB_RUN_STATUSES]).toEqual(["ok", "failed", "blocked", "aborted"]);
+    // 실행 구조 리뉴얼 0051 — partial 신설(정본 src/jobs/ids.ts JOB_STATUSES; 이 이름은 같은 배열의 별칭).
+    expect([...JOB_RUN_STATUSES]).toEqual(["ok", "partial", "failed", "blocked", "aborted"]);
     // 개념 층 K6 — 정리 단계가 폐지되며 그 단계 전용 상수도 사라졌다(소비처 0 실측).
     // 링크 채널 kind의 정본은 notes/note-channels.ts의 NOTE_INBOX_KINDS다.
     expect("JOURNEY_SUGGEST_KINDS" in schema).toBe(false);
