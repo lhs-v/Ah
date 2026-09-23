@@ -1,0 +1,208 @@
+/**
+ * 잡 실행 기록(실행 구조 리뉴얼 §5 · Task 7) — job_runs에 "무엇을 어떻게" 남기나의 한 자리.
+ *
+ * 왜 두 갈래인가:
+ *   · 한 단위 잡(note·suggest·enrich·verify.*)은 라운드로빈으로 **1단위씩** 돈다. 단위마다 행을 만들면
+ *     노트 백로그 100편이 이력 100행이 되어 표가 그 한 잡으로 덮인다(§5 "행 폭증 방지"). 그래서 같은 잡의
+ *     같은 60분 버킷은 **한 행**에 누적한다 — unit_count +1, 카운터 합산, provider/model은 최신값(실제로
+ *     답한 값 — §3).
+ *   · 회차 잡(주기 잡 curate·수확 6종 + judge — 레지스트리에서 runRound를 가진 잡)은 1회차 = 1행이다. 회차는
+ *     수 분을 돌 수 있어 **시작 전에** 행을 연다(finished_at null). 그 사이 프로세스가 죽으면 다음 기동의
+ *     abortUnfinishedRuns가 aborted로 닫고, 그 aborted가 연속 실패로 세어져 백오프가 선다(재기동 증폭
+ *     방지 — 종전 큐레이션 백오프 규율 그대로).
+ *
+ * 버킷 행도 단위가 **도는 동안은 열려 있다**(판정 R38): recordUnitStart가 그 시간의 버킷 행을 새로 열거나
+ * 다시 열고(finished_at null), recordUnitEnd가 집계를 더해 닫는다. 그래야 화면의 "진행 중"과 저자/기관 상세의
+ * "러너 실행 중"이 회차·버킷을 가리지 않고 `finished_at IS NULL ∧ job = …` 한 술어로 선다(끝난 뒤에만 쓰면
+ * 버킷 잡은 "진행 중"이 영영 안 뜬다). 대가: 단위 도중 프로세스가 죽으면 기동 복구가 그 시간의 버킷 행을
+ * 통째로 aborted로 닫고 요약을 사유 한 칸으로 덮는다 — 그 시간 앞 단위들의 집계가 사라진다. 죽음은 드물고
+ * 손실은 한 시간치라 받는다; 같은 시간의 다음 단위는 aborted를 건너뛰고 새 행을 연다.
+ *
+ * LLM 호출 수(판정 R35): 원천은 **러너 counters 한 곳**(llmClaude·llmCodex·llmFallbacks — Task 4 trackLlm).
+ * 여기는 counters를 합산할 뿐 따로 더하지 않는다(두 원천을 더하면 요약과 일일 시드가 2배가 된다). "오늘 호출"
+ * = todayLlmCalls 한 정의 — 데몬 기동 시드(state.ts seedDailyCounter)와 화면(Task 8 view.ts)이 같이 쓴다.
+ *
+ * blocked 요약(판정 R37): `{ blockedReason: "limit:<provider>", resetAt: ISO | null }` 고정 형상. 화면의
+ * "재개 예정(추정)"은 resetAt null로 판정한다. 사람이 읽는 한도 문장(Task 4 limitReason)은 공급자·시각에서
+ * 다시 만들어지므로 싣지 않는다.
+ *
+ * 버킷 status(§5 어휘): 하나라도 blocked → blocked(그 시간의 가장 중요한 사실은 "공급자가 막혔다") ·
+ * ok 0 ∧ partial 0 ∧ 실패 → failed · 일부 실패 또는 partial 단위 → partial · 그 밖 ok. 단위 partial(착지했지만
+ * 곁일 일부 실패 — verify의 auto 버킷)은 실패로 세지 않고 unitsPartial 칸에 따로 센다. `ok` boolean은
+ * status==="ok"에서 파생해 동기 기록한다(§4 — 컬럼 삭제는 이월).
+ */
+import { and, desc, eq, gte, inArray, lt, ne, sql } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import { jobRuns, type LlmProvider } from "@/db/schema";
+import { JOB_IDS, type JobId, type JobRunStatus } from "@/jobs/ids";
+import { JOB_META } from "@/jobs/registry-meta";
+import type { RoundResult, UnitResult } from "@/jobs/runners/types";
+
+/** 묶음 버킷 = 시계 기준 60분(UTC epoch 정시 — KST는 정수 시간 차라 로컬 정시와도 맞는다). */
+export const BUCKET_MS = 60 * 60_000;
+
+export function bucketStart(now: Date): Date {
+  return new Date(Math.floor(now.getTime() / BUCKET_MS) * BUCKET_MS);
+}
+
+/** 버킷 행의 단위 집계 칸. unitsPartial은 partial 단위가 한 번이라도 있었던 행에만 생긴다(선택 칸). */
+export type UnitTally = { unitsOk: number; unitsFailed: number; unitsBlocked: number; unitsPartial?: number };
+
+/** blocked 사유 고정 어휘(판정 R37) — 화면이 이 값으로 공급자별 최신 정지 행을 찾는다. */
+export type BlockedReason = `limit:${LlmProvider}`;
+
+/** 버킷 행 summary의 고정 칸 — 여기에 잡마다 다른 러너 counters 합산 칸(llmClaude·llmCodex·llmFallbacks
+ *  포함)이 더해진다. 소비자는 Task 8 summarizeRun. */
+export type BucketRunSummary = UnitTally & {
+  lastUnitId: string;
+  /** 가장 최근에 실패(또는 partial)한 단위의 사유. `error`가 아닌 이유: `error`는 "행 전체가 예외로 끝났다"는 키다. */
+  lastError?: string;
+  /** blocked 단위가 있었으면 — 고정 형상(R37). */
+  blockedReason?: BlockedReason;
+  resetAt?: string | null;
+};
+
+/** 카운터 합산이 건드리지 않는 고정 칸 — 러너 카운터가 우연히 같은 이름을 내도 집계가 오염되지 않게. */
+const RESERVED = new Set<string>([
+  "unitsOk", "unitsFailed", "unitsBlocked", "unitsPartial", "lastUnitId", "lastError", "blockedReason", "resetAt", "error",
+]);
+
+export function bucketStatus(t: UnitTally): JobRunStatus {
+  const partial = t.unitsPartial ?? 0;
+  if (t.unitsBlocked > 0) return "blocked";
+  if (t.unitsFailed > 0 && t.unitsOk === 0 && partial === 0) return "failed";
+  if (t.unitsFailed > 0 || partial > 0) return "partial";
+  return "ok";
+}
+
+const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+
+/** 숫자 카운터 합산. prev는 DB jsonb(과거 행 포함)라 방어적으로 읽고, 고정 칸·비숫자는 더하지 않는다. */
+export function addCounters(
+  prev: Record<string, unknown>,
+  ...adds: Record<string, number>[]
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...prev };
+  for (const add of adds) {
+    for (const [k, v] of Object.entries(add)) {
+      if (RESERVED.has(k) || typeof v !== "number" || !Number.isFinite(v)) continue;
+      out[k] = num(out[k]) + v;
+    }
+  }
+  return out;
+}
+
+/** 한도 사실 — 어느 공급자가 언제 풀리나(resetAt null = 미상: 정지는 now+1h 탐침, 요약은 resetAt null). */
+export type LimitHit = { provider: LlmProvider; resetAt: Date | null };
+
+/** 기록 부가 정보 — 이 단위/회차가 한도로 막혔으면 그 사실(blocked면 필수). 호출 수 칸은 없다(R35). */
+export type RecordExtra = { limit: LimitHit | null };
+
+/** blocked 고정 형상(R37). 한도 사실 없이 blocked를 기록하려 하면 배선 고장 — 추정 표시 재료가 조용히 비지 않게 던진다. */
+function blockedFields(limit: LimitHit | null): { blockedReason: BlockedReason; resetAt: string | null } {
+  if (!limit) throw new Error("blocked 기록에는 limit(공급자·재설정 시각)이 필요하다 — 걸음 배선 고장");
+  return { blockedReason: `limit:${limit.provider}`, resetAt: limit.resetAt ? limit.resetAt.toISOString() : null };
+}
+
+/** LLM 호출 수 한 정의 — llmClaude+llmCodex(숫자 칸만). llmFallbacks는 더하지 않는다: 폴백 호출은 이미
+ *  답한 공급자 칸에 세어져 있다(부분집합). 러너 결과 counters와 job_runs summary 양쪽에 쓴다. */
+export function llmCallsOf(counters: Record<string, unknown>): number {
+  return num(counters.llmClaude) + num(counters.llmCodex);
+}
+
+/** 오늘(로컬 자정 이후 시작한 행) usesProvider 잡들의 LLM 호출 수 합 — 일일 총량의 "오늘 쓴 양"(R35).
+ *  열린 행(진행 중 회차)도 센다. 자정은 Task 3 dailyCounter와 같은 **프로세스 로컬 시계**다 — JS에서 로컬
+ *  자정을 계산해 인자로 넘긴다(SQL current_date는 DB 세션 시간대라 프로세스 자정과 어긋날 수 있다). */
+export async function todayLlmCalls(db: Db, now: Date = new Date()): Promise<number> {
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const providerJobs = JOB_IDS.filter((id) => JOB_META[id].usesProvider);
+  const rows = await db.select({ summary: jobRuns.summary }).from(jobRuns)
+    .where(and(gte(jobRuns.startedAt, midnight), inArray(jobRuns.job, providerJobs)));
+  return rows.reduce((n, r) => n + llmCallsOf(r.summary ?? {}), 0);
+}
+
+/** 버킷 행 표지 — summary에 unitsOk 칸이 있는 행만 버킷 행이다. 0051 이전 행·회차 행과 가른다(열린 새
+ *  버킷 행은 unit_count 0이라 unit_count로는 못 가른다). */
+const IS_BUCKET_ROW = sql`${jobRuns.summary} ->> 'unitsOk' is not null`;
+const EMPTY_BUCKET: BucketRunSummary = { unitsOk: 0, unitsFailed: 0, unitsBlocked: 0, lastUnitId: "" };
+
+/** 진행 중 단위의 손잡이 — recordUnitEnd가 받는다. created·prevFinishedAt은 빈손 단위의 되돌리기 재료. */
+export type OpenUnit = { runId: string; created: boolean; prevFinishedAt: Date | null };
+
+/** 단위 시작 — 그 잡의 현재 60분 버킷 행을 다시 열거나(finished_at null) 없으면 연다(R38). */
+export async function recordUnitStart(db: Db, jobId: JobId, now: Date = new Date()): Promise<OpenUnit> {
+  const from = bucketStart(now);
+  // aborted 제외: 좌초로 닫힌 행을 되살려 쓰면 "그 시간에 프로세스가 죽었다"는 사실이 지워진다.
+  const [row] = await db.select({ id: jobRuns.id, finishedAt: jobRuns.finishedAt }).from(jobRuns)
+    .where(and(
+      eq(jobRuns.job, jobId),
+      gte(jobRuns.startedAt, from),
+      lt(jobRuns.startedAt, new Date(from.getTime() + BUCKET_MS)),
+      IS_BUCKET_ROW,
+      ne(jobRuns.status, "aborted"),
+    ))
+    .orderBy(desc(jobRuns.startedAt))
+    .limit(1);
+  if (row) {
+    await db.update(jobRuns).set({ finishedAt: null }).where(eq(jobRuns.id, row.id));
+    return { runId: row.id, created: false, prevFinishedAt: row.finishedAt };
+  }
+  const [ins] = await db.insert(jobRuns).values({
+    job: jobId, startedAt: now, finishedAt: null, unitCount: 0, status: "ok", ok: false, summary: { ...EMPTY_BUCKET },
+  }).returning({ id: jobRuns.id });
+  return { runId: ins.id, created: true, prevFinishedAt: null };
+}
+
+/** 단위 끝 — 결과를 버킷 행에 누적하고 닫는다. 빈손(unitId "")이면 흔적을 되돌리고 null(Task 4 규약 ②). */
+export async function recordUnitEnd(
+  db: Db, open: OpenUnit, u: UnitResult, extra: RecordExtra, now: Date = new Date(),
+): Promise<{ runId: string; status: JobRunStatus; unitCount: number } | null> {
+  if (u.unitId === "") {
+    // 이 걸음이 만든 행이면 지우고, 다시 연 행이면 앞 종료 시각으로 되돌린다 — 빈손은 이력·"진행 중"에 남지 않는다.
+    if (open.created) await db.delete(jobRuns).where(eq(jobRuns.id, open.runId));
+    else await db.update(jobRuns).set({ finishedAt: open.prevFinishedAt }).where(eq(jobRuns.id, open.runId));
+    return null;
+  }
+  const [row] = await db.select().from(jobRuns).where(eq(jobRuns.id, open.runId)).limit(1);
+  if (!row) throw new Error(`버킷 행 ${open.runId}이 없다 — 단위 시작 기록이 사라졌다`);
+  const prev: Record<string, unknown> = row.summary ?? {};
+  const tally: UnitTally = {
+    unitsOk: num(prev.unitsOk) + (u.status === "ok" ? 1 : 0),
+    unitsFailed: num(prev.unitsFailed) + (u.status === "failed" ? 1 : 0),
+    unitsBlocked: num(prev.unitsBlocked) + (u.status === "blocked" ? 1 : 0),
+  };
+  const partial = num(prev.unitsPartial) + (u.status === "partial" ? 1 : 0);
+  if (partial > 0) tally.unitsPartial = partial;
+  const status = bucketStatus(tally);
+  const summary: Record<string, unknown> = { ...addCounters(prev, u.counters), ...tally, lastUnitId: u.unitId };
+  if (u.status === "failed") summary.lastError = (u.error ?? "사유 미상").slice(0, 300);
+  if (u.status === "partial" && u.error) summary.lastError = u.error.slice(0, 300);
+  if (u.status === "blocked") Object.assign(summary, blockedFields(extra.limit));
+  // 공급자 칸은 "마지막으로 답한 값" — 공급자를 싣지 않은 단위는 앞 값을 지우지 않는다.
+  const provider = u.provider ?? row.provider ?? null;
+  const model = u.provider != null ? (u.model ?? null) : (row.model ?? null);
+  const unitCount = row.unitCount + 1;
+  await db.update(jobRuns)
+    .set({ finishedAt: now, unitCount, status, ok: status === "ok", summary, provider, model })
+    .where(eq(jobRuns.id, row.id));
+  return { runId: row.id, status, unitCount };
+}
+
+/** 회차 행을 연다(finished_at null — 좌초 추적). status 기본 'ok'·ok false는 종전 recordRun과 같다. */
+export async function openRound(db: Db, jobId: JobId, now: Date = new Date()): Promise<string> {
+  const [ins] = await db.insert(jobRuns).values({ job: jobId, startedAt: now }).returning({ id: jobRuns.id });
+  return ins.id;
+}
+
+/** 회차 행을 결과로 닫는다. partial·failed 사유는 `error`(스펙 §2·Task 5), blocked는 고정 형상(R37)만. */
+export async function closeRound(
+  db: Db, runId: string, r: RoundResult, extra: RecordExtra, now: Date = new Date(),
+): Promise<void> {
+  const summary: Record<string, unknown> = addCounters({}, r.counters);
+  if (r.status === "blocked") Object.assign(summary, blockedFields(extra.limit));
+  else if (r.error) summary.error = r.error.slice(0, 300);
+  await db.update(jobRuns).set({
+    finishedAt: now, status: r.status, ok: r.status === "ok", unitCount: r.unitCount, summary,
+    provider: r.provider ?? null, model: r.model ?? null,
+  }).where(eq(jobRuns.id, runId));
+}
