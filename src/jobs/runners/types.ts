@@ -21,7 +21,8 @@ import type { JobMeta } from "@/jobs/registry-meta";
 import type { EffectiveJobPolicy, LlmPolicy } from "@/jobs/policy";
 
 /** LLM 호출 1회의 결과 — **실제로 답한** 공급자·모델·effort(폴백이면 보조 쪽 값).
- *  실전 생산자는 jobs/llm-call.ts의 `createLlmCaller(deps).forPolicy(policy, llm)`가 돌려주는 CallLlm이다.
+ *  실전 생산자는 jobs/llm-call.ts의 `createLlmCaller(deps).forPolicy(policy)`가 돌려주는 CallLlm이다(폴백 칸은
+ *  유효 정책이 이미 싣고 있어 인자는 정책 하나 — 데몬이 라우팅·폴백 닫기(loop.ts routedPolicy)까지 마친 것).
  *  model·effort null = 각 CLI 기본(플래그 미전달) — 라벨은 common.ts replyLabel이 센티널로 채운다. */
 export type LlmReply = {
   text: string;
@@ -38,7 +39,8 @@ export type CallLlm = (prompt: string, opts: { allowedTools?: readonly string[] 
 
 export type JobCtx = {
   db: Db;
-  /** 이 잡의 유효 정책(전역 상속 해석 뒤) — 러너가 읽는 칸은 judge의 perHour뿐이다. */
+  /** 이 잡의 유효 정책(전역 상속 해석 뒤) — 러너가 읽는 칸은 둘뿐이다: judge의 perHour(회차 크기)와 수확 s2의
+   *  intervalDays(hasWork의 낡음 기준 — s2Backlog). 공급자·모델·폴백은 callLlm이 이미 닫혀 있다. */
   policy: EffectiveJobPolicy;
   llm: LlmPolicy;
   callLlm: CallLlm;

@@ -3,7 +3,7 @@
  *
  * 왜 따로 두나: 러너 여섯 파일의 테스트가 전부 같은 ctx를 만든다. 각자 복제하면 T1·T2가 정책 행 형상을
  * 바꿀 때 여섯 곳이 따로 깨진다 — 여기 한 곳만 tsc가 잡으면 된다(정책 값 자체는 러너가 거의 안 읽는다:
- * 공급자·모델은 callLlm이 이미 닫혀 있다는 것이 계약이라, ctx.policy를 읽는 러너는 judge의 perHour뿐이다).
+ * 공급자·모델은 callLlm이 이미 닫혀 있다는 것이 계약이라, ctx.policy를 읽는 러너는 judge의 perHour·수확 s2의 intervalDays뿐이다).
  */
 import type { Db } from "@/db/client";
 import type { JobId } from "@/jobs/ids";
