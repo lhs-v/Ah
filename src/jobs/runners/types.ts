@@ -1,0 +1,93 @@
+/**
+ * 잡 러너 계약(실행 구조 리뉴얼 · 설계 §2·§3) — 레지스트리(registry.ts)·데몬(scripts/note-run.ts)·공급자 호출
+ * (jobs/llm-call.ts)·수확 러너(runners/harvest.ts)가 함께 무는 타입 **한 벌**. 같은 이름을 다른 파일에 다시
+ * 선언하지 않는다 — 두 벌이면 readonly 한 글자(allowedTools)만 갈려도 strictFunctionTypes가 대입을 막는다.
+ * 값이 없다(import type만) — 화면은 registry-meta.ts만 보고 이 파일은 서버(러너·데몬) 전용이다.
+ *
+ * 왜 단위(UnitResult)와 회차(RoundResult)를 가르나: 즉시·배치 잡은 스케줄러가 **한 단위마다** 재판정해야
+ * 라운드로빈이 성립한다(설계 §1 — 노트 백로그가 틱을 가져가 배치·큐레이션을 굶기던 자리). 주기 잡·큐레이션·
+ * judge는 회차 자체가 의미 단위라(묶음별 호출 ≤3 · Ollama 배치) 쪼개면 계약이 깨진다.
+ * 디스패치 규칙: **runRound가 있으면 회차, 없으면 runOne** — judge는 mode batch지만 runRound다.
+ *
+ * 러너는 예외로 말하지 않는다: 한도는 `status:"blocked"` 값(공급자·재설정 시각을 싣고), 그 밖의 실패는
+ * `status:"failed"` 값이다. 정지(pauseProvider)·이력(job_runs)은 데몬이 이 값을 보고 한다 — 러너가
+ * 정책 표를 직접 쓰면 "정지는 한 자리"라는 규율이 러너 수만큼 갈린다(구 blockOnLimit이 네 입구를 하나로
+ * 모았던 이유와 같다).
+ */
+import type { Db } from "@/db/client";
+import type { JobRunStatus, LlmProvider } from "@/db/schema";
+import type { JobId } from "@/jobs/ids";
+import type { JobMeta } from "@/jobs/registry-meta";
+import type { EffectiveJobPolicy, LlmPolicy } from "@/jobs/policy";
+
+/** LLM 호출 1회의 결과 — **실제로 답한** 공급자·모델·effort(폴백이면 보조 쪽 값).
+ *  실전 생산자는 jobs/llm-call.ts의 `createLlmCaller(deps).forPolicy(policy, llm)`가 돌려주는 CallLlm이다.
+ *  model·effort null = 각 CLI 기본(플래그 미전달) — 라벨은 common.ts replyLabel이 센티널로 채운다. */
+export type LlmReply = {
+  text: string;
+  provider: LlmProvider;
+  model: string | null;
+  effort: string | null;
+  fellBack: boolean;
+};
+
+/** 정책 공급자·모델·effort·폴백을 이미 닫은 호출. allowedTools는 검증기·enrich의 도구 선언이 그대로 흐른다
+ *  (undefined = 도구 플래그 없음). readonly인 이유: 선언처(Verifier.allowedTools·ENRICH_ALLOWED_TOOLS)가
+ *  readonly 배열이고, 공급자 조립(ProviderOpts.allowedTools)도 readonly를 받는다. */
+export type CallLlm = (prompt: string, opts: { allowedTools?: readonly string[] }) => Promise<LlmReply>;
+
+export type JobCtx = {
+  db: Db;
+  /** 이 잡의 유효 정책(전역 상속 해석 뒤) — 러너가 읽는 칸은 judge의 perHour뿐이다. */
+  policy: EffectiveJobPolicy;
+  llm: LlmPolicy;
+  callLlm: CallLlm;
+  /** mxbai 임베딩(Ollama) — 큐레이션 전용. */
+  embed: (text: string) => Promise<number[]>;
+  log: (msg: string) => void;
+  /** 종료 신호(SIGINT/SIGTERM) — 진행 중 호출은 마치고 남은 일은 다음 기동이 잇는다. */
+  shouldStop: () => boolean;
+  /** 수동 `run:<jobId>` — 단위 억제를 무시하고 지금 다시 해 본다("지금 다시"는 사람의 명시다). */
+  manual: boolean;
+};
+
+export type UnitResult = {
+  status: "ok" | "failed" | "blocked";
+  /** 처리한 단위의 식별자(논문 id·`kind/slug`·`name/label`). **빈 문자열 = 빈손**(대상 없음) — 상한·이력에 세지 않는다. */
+  unitId: string;
+  /** 요약 재료 — **전부 숫자**, 키 어휘는 잡마다 현행 요약 칸 그대로(doneA·deposited·targetsD·vCreated…).
+   *  LLM 호출 수(llmClaude·llmCodex·llmFallbacks)도 여기 한 곳에만 싣는다 — 데몬은 따로 세어 더하지 않는다
+   *  (두 원천이면 요약·일일 총량이 2배가 된다). */
+  counters: Record<string, number>;
+  /** 실제 답한 공급자(blocked면 한도 난 공급자 — 데몬이 `limit:<provider>`와 정지를 여기서 만든다). */
+  provider?: string;
+  model?: string;
+  error?: string;
+  /** blocked 전용 — LimitError.resetAt(못 읽었으면 null). 데몬 pauseProvider의 until 재료. */
+  resetAt?: Date | null;
+};
+
+export type RoundResult = {
+  status: JobRunStatus;
+  /** 그 회차의 단위 수(curate = calls · judge = judged) — 시간당 링·이력 재료. 일일 총량은 counters의 LLM 키다. */
+  unitCount: number;
+  counters: Record<string, number>;
+  provider?: string;
+  model?: string;
+  error?: string;
+  resetAt?: Date | null;
+};
+
+/** 러너 쪽 절반 — 레지스트리가 JobMeta와 합쳐 JobDef가 된다. 수확 러너(runners/harvest.ts)도
+ *  `satisfies Record<HarvestJobId, JobRunners>`로 이 형상을 만족시킨다. */
+export type JobRunners = {
+  /** 지금 처리 가능한 단위 수(0이면 판정에서 빠진다 — 순서 의존의 대체). 읽기 전용이어야 한다.
+   *  JobMeta.cheapBacklog=true인 잡은 싼 SQL count여야 한다 — 웹 상태 표가 렌더마다 부른다. */
+  hasWork(ctx: JobCtx): Promise<number>;
+  runOne?(ctx: JobCtx): Promise<UnitResult>;
+  runRound?(ctx: JobCtx): Promise<RoundResult>;
+};
+
+export type JobDef = JobMeta & JobRunners;
+
+export type HarvestJobId = Extract<JobId, "cwc" | "github" | "conferences" | "s2" | "authors" | "rebuild">;
