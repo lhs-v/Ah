@@ -14,7 +14,7 @@ import type { JobCtx, JobDef, RoundResult, UnitResult } from "@/jobs/runners/typ
 import type { OpenUnit } from "@/jobs/run-record";
 import { LimitError } from "@/notes/llm-limit";
 import {
-  runLoopStep, drainSteps, executeJob, formatStepLine, parseRunnerArgs, routedPolicy,
+  runLoopStep, drainSteps, executeJob, formatStepLine, parseRunnerArgs, routedPolicy, NO_PROVIDER_BLOCKED,
   type LoopDeps, type StepOutcome,
 } from "@/jobs/loop";
 
@@ -150,6 +150,24 @@ describe("runLoopStep — 한 걸음의 순서", () => {
     });
     await runLoopStep(d);
     expect(d.pause).not.toHaveBeenCalled();
+  });
+
+  it("공급자를 안 쓰는 잡의 blocked는 한도를 합성하지 않고 failed로 정규화한다(화면이 공급자 정지로 오독하지 않게)", async () => {
+    const { d, logs } = mkDeps({
+      pick: { jobId: OLLAMA_JOB, manual: false },
+      run: async () => ({
+        kind: "round", result: round({ status: "blocked", provider: "claude", error: "ollama busy", resetAt: NOW }),
+        limit: { provider: "claude", resetAt: NOW },
+      }),
+    });
+    await expect(runLoopStep(d)).resolves.toMatchObject({ kind: "ran", status: "failed" });
+    expect(d.closeRound).toHaveBeenCalledWith("run-1",
+      expect.objectContaining({ status: "failed", error: `${NO_PROVIDER_BLOCKED} — ollama busy` }), { limit: null });
+    const closed = vi.mocked(d.closeRound).mock.calls[0][1];
+    expect(closed).not.toHaveProperty("resetAt");
+    expect(d.pause).not.toHaveBeenCalled();
+    expect(logs.at(-1)).toContain(STATUS_VOCAB.failed.label);
+    expect(logs.at(-1)).not.toContain("정지 ~");
   });
 
   it("빈손 단위(unitId \"\")는 로그·링 없이 empty — 연 행은 recordUnitEnd가 되돌린다(Task 4 규약)", async () => {

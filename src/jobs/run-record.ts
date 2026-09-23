@@ -98,9 +98,12 @@ export type LimitHit = { provider: LlmProvider; resetAt: Date | null };
 /** 기록 부가 정보 — 이 단위/회차가 한도로 막혔으면 그 사실(blocked면 필수). 호출 수 칸은 없다(R35). */
 export type RecordExtra = { limit: LimitHit | null };
 
-/** blocked 고정 형상(R37). 한도 사실 없이 blocked를 기록하려 하면 배선 고장 — 추정 표시 재료가 조용히 비지 않게 던진다. */
-function blockedFields(limit: LimitHit | null): { blockedReason: BlockedReason; resetAt: string | null } {
-  if (!limit) throw new Error("blocked 기록에는 limit(공급자·재설정 시각)이 필요하다 — 걸음 배선 고장");
+/** 한도 사실 없는 blocked — 배선 고장 사유. 열린 행은 이 사유의 failed로 닫고 같은 말로 던진다. */
+const MISSING_LIMIT = "blocked 기록에는 limit(공급자·재설정 시각)이 필요하다 — 걸음 배선 고장";
+
+/** blocked 고정 형상(R37). 호출부가 limit 존재를 먼저 확인한다(없으면 행을 failed로 닫고 던진다 — 추정
+ *  표시 재료가 조용히 비지 않게, 그러나 "진행 중"이 거짓으로 남지도 않게). */
+function blockedFields(limit: LimitHit): { blockedReason: BlockedReason; resetAt: string | null } {
   return { blockedReason: `limit:${limit.provider}`, resetAt: limit.resetAt ? limit.resetAt.toISOString() : null };
 }
 
@@ -163,6 +166,11 @@ export async function recordUnitEnd(
     else await db.update(jobRuns).set({ finishedAt: open.prevFinishedAt }).where(eq(jobRuns.id, open.runId));
     return null;
   }
+  if (u.status === "blocked" && !extra.limit) {
+    // 배선 고장 — 열린 버킷 행을 failed 단위로 닫은 뒤 던진다(열린 채 두면 "진행 중"이 거짓으로 남는다).
+    await recordUnitEnd(db, open, { ...u, status: "failed", error: MISSING_LIMIT }, { limit: null }, now);
+    throw new Error(MISSING_LIMIT);
+  }
   const [row] = await db.select().from(jobRuns).where(eq(jobRuns.id, open.runId)).limit(1);
   if (!row) throw new Error(`버킷 행 ${open.runId}이 없다 — 단위 시작 기록이 사라졌다`);
   const prev: Record<string, unknown> = row.summary ?? {};
@@ -177,7 +185,7 @@ export async function recordUnitEnd(
   const summary: Record<string, unknown> = { ...addCounters(prev, u.counters), ...tally, lastUnitId: u.unitId };
   if (u.status === "failed") summary.lastError = (u.error ?? "사유 미상").slice(0, 300);
   if (u.status === "partial" && u.error) summary.lastError = u.error.slice(0, 300);
-  if (u.status === "blocked") Object.assign(summary, blockedFields(extra.limit));
+  if (u.status === "blocked" && extra.limit) Object.assign(summary, blockedFields(extra.limit));
   // 공급자 칸은 "마지막으로 답한 값" — 공급자를 싣지 않은 단위는 앞 값을 지우지 않는다.
   const provider = u.provider ?? row.provider ?? null;
   const model = u.provider != null ? (u.model ?? null) : (row.model ?? null);
@@ -198,8 +206,13 @@ export async function openRound(db: Db, jobId: JobId, now: Date = new Date()): P
 export async function closeRound(
   db: Db, runId: string, r: RoundResult, extra: RecordExtra, now: Date = new Date(),
 ): Promise<void> {
+  if (r.status === "blocked" && !extra.limit) {
+    // 버킷과 같은 규율 — 열린 회차 행을 failed로 닫은 뒤 던진다.
+    await closeRound(db, runId, { ...r, status: "failed", error: MISSING_LIMIT }, { limit: null }, now);
+    throw new Error(MISSING_LIMIT);
+  }
   const summary: Record<string, unknown> = addCounters({}, r.counters);
-  if (r.status === "blocked") Object.assign(summary, blockedFields(extra.limit));
+  if (r.status === "blocked" && extra.limit) Object.assign(summary, blockedFields(extra.limit));
   else if (r.error) summary.error = r.error.slice(0, 300);
   await db.update(jobRuns).set({
     finishedAt: now, status: r.status, ok: r.status === "ok", unitCount: r.unitCount, summary,

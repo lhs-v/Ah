@@ -149,6 +149,20 @@ describe("recordUnitStart · recordUnitEnd — 단위가 도는 동안 버킷 �
     expect(JSON.stringify(row.summary)).not.toContain("한도(");
     const open = await recordUnitStart(db, "enrich", T("03:05"));
     await expect(recordUnitEnd(db, open, unit({ status: "blocked" }), { limit: null }, T("03:05"))).rejects.toThrow(/limit/);
+    // 던지기 전에 열린 행을 failed 단위로 닫는다 — "진행 중"이 거짓으로 남지 않게
+    const [after] = await rowsOf(db, "enrich");
+    expect(after).toMatchObject({ finishedAt: T("03:05"), unitCount: 2 });
+    expect(after.summary).toMatchObject({ unitsFailed: 1, unitsBlocked: 1, lastError: expect.stringMatching(/limit/) });
+  });
+
+  it("회차도 같다 — 한도 사실 없는 blocked는 회차 행을 failed로 닫은 뒤 던진다", async () => {
+    const db = await createTestDb();
+    const id = await openRound(db, "curate", T("03:00"));
+    await expect(closeRound(db, id, { status: "blocked", unitCount: 0, counters: {} }, { limit: null }, T("03:01")))
+      .rejects.toThrow(/limit/);
+    const [row] = await rowsOf(db, "curate");
+    expect(row).toMatchObject({ finishedAt: T("03:01"), status: "failed", ok: false });
+    expect(row.summary).toMatchObject({ error: expect.stringMatching(/limit/) });
   });
 
   it("빈손 단위(unitId \"\")는 흔적을 남기지 않는다 — 새로 연 행은 지우고, 다시 연 행은 앞 종료 시각으로 되돌린다", async () => {

@@ -330,7 +330,7 @@ async function runDaemon(url: string, only: JobId | null): Promise<void> {
     poll = startSafetyPoll(() => { void safetyTick(); }, NOTE_RUNNER_SAFETY_POLL_MS,
       (e) => log(`안전망 폴링 오류(다음 주기에 다시 본다): ${formatRunError(e)}`));
     // 60분 틱 — 판정은 신호 종류를 가리지 않으므로 이 틱은 "로그에 남는 정시 깨우기"다(안전망이 같은
-    // 판정을 더 자주 부른다). partial 회차의 "다음 틱"도 같은 60분 단위다(JOB_TICK_MS 한 원천).
+    // 판정을 더 자주 부른다). partial 회차의 "다음 틱" 대기(backoff.ts 1단계)와 값이 같다(별도 상수).
     tick = setInterval(() => { mem.signals.push({ kind: "tick" }); void pump(db, caller, only); }, JOB_TICK_MS);
 
     await new Promise<void>((resolve) => {

@@ -73,6 +73,21 @@ function failedOutcome(round: boolean, e: unknown): StepOutcome {
     : { kind: "unit", result: { status: "failed", unitId: UNKNOWN_UNIT, counters: {}, error }, limit: null };
 }
 
+/** 공급자 없는 잡의 blocked 사유(정규화 표지 — 로그·이력 grep용). */
+export const NO_PROVIDER_BLOCKED = "공급자 없는 잡의 blocked";
+
+/** 공급자 없는 잡의 blocked → failed(한도 사실·재설정 시각은 버린다, 원 사유는 뒤에 붙인다). */
+function normalizeNoProviderBlocked(o: StepOutcome): StepOutcome {
+  const orig = o.result.error;
+  const error = orig ? `${NO_PROVIDER_BLOCKED} — ${orig}` : NO_PROVIDER_BLOCKED;
+  if (o.kind === "round") {
+    const { resetAt: _r, ...rest } = o.result;
+    return { kind: "round", result: { ...rest, status: "failed", error }, limit: null };
+  }
+  const { resetAt: _r, ...rest } = o.result;
+  return { kind: "unit", result: { ...rest, status: "failed", error }, limit: null };
+}
+
 /**
  * 레지스트리 한 번 호출 → 결과 정규화. 디스패치는 Task 4 규약: runRound가 있으면 회차(주기 잡 + judge), 없으면
  * runOne. 러너는 한도·실패를 값으로 돌려주는 계약이지만 여기서 한 번 더 받는다 — 한 잡의 예외가
@@ -195,6 +210,11 @@ export async function runLoopStep(d: LoopDeps, exclude: ReadonlySet<JobId> = new
     const msg = `잡 ${jobId}: 회차 잡=${round}인데 결과가 ${outcome.kind} — 레지스트리 배선 고장`;
     await close(failedOutcome(round, new Error(msg))); // 연 행은 닫고 죽는다(거짓 "진행 중" 방지)
     throw new Error(msg);
+  }
+  if (!meta.usesProvider && outcome.result.status === "blocked") {
+    // 공급자를 안 쓰는 잡(Ollama·수확)은 공급자 한도로 막힐 수 없다 — blocked는 러너의 계약 위반이다.
+    // limit을 합성하면 `limit:<전역 공급자>` 행이 생겨 화면이 공급자 정지 추정 재료로 오독한다 → failed로 정규화.
+    outcome = normalizeNoProviderBlocked(outcome);
   }
   await close(outcome);
   const now = d.now();

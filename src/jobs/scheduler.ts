@@ -103,8 +103,9 @@ export function routeProvider(
 }
 
 /** 주기 도래 — 마지막 성공 + 간격 ≤ now(경계 포함: "이제 돌릴까"는 제때여야 한다). 간격은 잡별 덮어쓰기
- *  → 메타 기본값 순. 둘 다 없으면(주기 잡 선언 누락) 돌리지 않는다 — 무한 반복보다 멈춤이 안전하다. */
-function periodicDue(job: JobState, now: Date): boolean {
+ *  → 메타 기본값 순. 둘 다 없으면(주기 잡 선언 누락) 돌리지 않는다 — 무한 반복보다 멈춤이 안전하다.
+ *  export 이유: 입력 조립(state.ts worthCounting)의 hasWork 문턱이 같은 규칙을 다시 적지 않게(한 벌). */
+export function periodicDue(job: Pick<JobState, "policy" | "meta" | "lastOkAt">, now: Date): boolean {
   const days = job.policy.intervalDays ?? job.meta.defaults.intervalDays ?? null;
   if (days == null) return false;
   if (job.lastOkAt == null) return true;

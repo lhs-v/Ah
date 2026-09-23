@@ -23,16 +23,16 @@ import { JOB_META } from "@/jobs/registry-meta";
 import { loadLlmPolicy, loadJobPolicies, clearManual, type LlmPolicy } from "@/jobs/policy";
 import { RateWindow, dailyCounter, type DailyCounter } from "@/jobs/rate-window";
 import { jobBackoffUntil, type RunRowLite } from "@/jobs/backoff";
-import { inWindow, isPaused, type JobState, type SchedulerInput } from "@/jobs/scheduler";
+import { inWindow, isPaused, periodicDue, type JobState, type SchedulerInput } from "@/jobs/scheduler";
 import type { Signal } from "@/jobs/signals";
 import type { CallLlm, JobCtx, JobDef } from "@/jobs/runners/types";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import { todayLlmCalls } from "@/jobs/run-record";
 import { formatRunError } from "@/ops/job-runs";
 
-/** 60분 틱 — 데몬의 정시 깨우기 주기(partial 회차의 "다음 틱"과 같은 단위 — 한 원천). */
+/** 60분 틱 — 데몬의 정시 깨우기 주기. partial 회차의 "다음 틱" 대기(backoff.ts — 실패 억제 1단계
+ *  NOTE_RUNNER_FAIL_COOLDOWN_MS)와 값이 같다(별도 상수 — 한쪽을 바꾸면 다른 쪽은 따라오지 않는다). */
 export const JOB_TICK_MS = 60 * 60_000;
-const DAY_MS = 86_400_000;
 /** 잡별로 읽는 최근 행 수 — 백오프 대기에 24h 상한이 있어 연속 실패가 더 길어도 답이 같다. */
 const RUN_FACT_ROWS = 20;
 
@@ -137,10 +137,7 @@ function worthCounting(
 ): boolean {
   if (j.manual) return true;
   if (!j.policy.enabled) return false;
-  if (j.meta.mode === "periodic") {
-    return j.lastOkAt == null || j.policy.intervalDays == null
-      || j.lastOkAt.getTime() + j.policy.intervalDays * DAY_MS <= now.getTime();
-  }
+  if (j.meta.mode === "periodic") return periodicDue(j, now); // 도래 규칙은 scheduler 한 벌
   if (j.meta.mode === "batch") return (!j.meta.usesWindow || inWin) && j.rateRemaining > 0;
   return true;
 }
