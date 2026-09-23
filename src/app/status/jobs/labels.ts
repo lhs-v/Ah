@@ -20,6 +20,7 @@
 import { JOB_META, JOB_ORDER, type JobGroup, type JobMode } from "@/jobs/registry-meta";
 import { IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR } from "@/jobs/status-vocab";
 import { isJobId, type JobId, type JobRunStatus } from "@/jobs/ids";
+import { LLM_PROVIDERS, type LlmProvider } from "@/jobs/llm-vocab";
 import { fmtAbs } from "@/app/format-time";
 import type { JobRowView } from "@/jobs/view";
 
@@ -34,11 +35,9 @@ export const RECENT_PER_JOB = 5;
 export const JOB_GRID = "minmax(150px, 1.3fr) 64px 88px minmax(170px, 2fr) 104px 184px";
 export const JOB_HEADERS = ["잡", "상태", "주기/상한", "마지막", "다음"] as const;
 
-export type Provider = "claude" | "codex";
-export const PROVIDERS: readonly Provider[] = ["claude", "codex"];
-export function otherOf(p: Provider): Provider {
-  return p === "claude" ? "codex" : "claude";
-}
+/** 화면의 공급자 어휘 — @/jobs/llm-vocab 한 벌의 별칭(사본 아님 — 최종 리뷰 m7·m8). 폴백 상대는 llm-vocab otherProvider. */
+export type Provider = LlmProvider;
+export const PROVIDERS: readonly Provider[] = LLM_PROVIDERS;
 
 /** 잡 행의 현재 상태(스펙 §6-3 "대기·진행 중·막힘·꺼짐·백오프"). 회차 결과(STATUS_VOCAB)와 다른 축이다 —
  *  "지금 무엇을 하고 있나". 막힘은 한도(고장 아님)라 오류색을 쓰지 않는다(blocked ≠ failed). */

@@ -26,6 +26,12 @@ export function isLlmProvider(v: unknown): v is LlmProvider {
   return typeof v === "string" && (LLM_PROVIDERS as readonly string[]).includes(v);
 }
 
+/** 폴백 상대. 공급자가 둘뿐이라는 사실을 한곳에만 둔다(최종 리뷰 m8 — 종전엔 notes/llm-provider.ts와 화면 labels.ts
+ *  otherOf 두 벌). 정책 해석(policy.ts resolveJobPolicy의 fallbackProvider)·화면(/status/jobs 폴백 칸)이 이것을 부른다. */
+export function otherProvider(p: LlmProvider): LlmProvider {
+  return p === "claude" ? "codex" : "claude";
+}
+
 /** `claude -p --model <m>` 허용값. null(미전달) = CLI 기본(Opus). */
 export const CLAUDE_MODELS = ["sonnet", "opus"] as const;
 /** `claude -p --effort <e>` 허용값(claude --help 확인 — 구 정책 API EFFORT_LEVELS와 같은 값). null = 플래그 미전달. */

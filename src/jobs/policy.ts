@@ -19,9 +19,8 @@
 import { eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { jobPolicy, llmPolicy, LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
-import { otherProvider } from "@/notes/llm-provider";
 import { JOB_IDS, isJobId, type JobId } from "./ids";
-import { PROVIDER_VOCAB, isLlmProvider } from "./llm-vocab";
+import { PROVIDER_VOCAB, isLlmProvider, otherProvider } from "./llm-vocab";
 import { POLICY_BOUNDS } from "./policy-bounds";
 import { JOB_META, type JobMeta } from "./registry-meta";
 

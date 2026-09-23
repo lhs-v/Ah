@@ -10,8 +10,9 @@ import {
   JOBS_REFRESH_MS, HISTORY_LIMIT, RECENT_PER_JOB, ROW_STATUS_VIEW, GROUP_ORDER, GROUP_LABEL,
   describeLines, runStatusView, fmtRunDuration, providerModelText, groupRows, filterRuns,
   historyJobOptions, nextText, providerState, llmPatchOf, providerField, withProviderField, jobPolicyPatchOf,
-  otherOf, type LlmPolicyForm, type JobPolicyDraft, type OverrideDraft,
+  PROVIDERS, type LlmPolicyForm, type JobPolicyDraft, type OverrideDraft,
 } from "@/app/status/jobs/labels";
+import { LLM_PROVIDERS } from "@/jobs/llm-vocab";
 import { JOB_META, JOB_ORDER } from "@/jobs/registry-meta";
 import { IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR } from "@/jobs/status-vocab";
 import { JOB_STATUSES, type JobId, type LegacyJobName } from "@/jobs/ids";
@@ -144,7 +145,7 @@ describe("정책 폼 패치", () => {
     const next = withProviderField(form, "codex", "model", "gpt-5.5");
     expect(next.codexModel).toBe("gpt-5.5");
     expect(next.claudeModel).toBe("opus");
-    expect(otherOf("claude")).toBe("codex");
+    expect(PROVIDERS).toBe(LLM_PROVIDERS); // 화면 어휘는 llm-vocab 한 벌의 별칭(폴백 상대 otherProvider는 tests/notes/llm-provider.test.ts)
   });
   const off = { on: false, provider: "claude" as const, model: null, effort: null };
   const start = (rate: number | null, override: OverrideDraft = off): JobPolicyDraft => ({ rate, override });

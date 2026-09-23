@@ -1,11 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { buildClaudeArgs, CLI_DEFAULT } from "@/notes/claude-args";
 import {
-  buildProviderCommand, providerLabel, resolveCodexExecutable, otherProvider, CODEX_PROMPT_PREFIX,
+  buildProviderCommand, providerLabel, resolveCodexExecutable, CODEX_PROMPT_PREFIX,
   CLAUDE_MODELS, CLAUDE_EFFORTS, CODEX_MODELS, CODEX_EFFORTS, PROVIDER_VOCAB,
 } from "@/notes/llm-provider";
 import { CODEX_MODELS as SCHEMA_CODEX_MODELS, LLM_PROVIDERS } from "@/db/schema";
-import { LLM_PROVIDERS as VOCAB_PROVIDERS, isLlmProvider } from "@/jobs/llm-vocab";
+import { LLM_PROVIDERS as VOCAB_PROVIDERS, isLlmProvider, otherProvider } from "@/jobs/llm-vocab";
 
 const base = { model: null, codexModel: null, effort: null, cwd: "C:\\Claude\\Ah", outputFile: "C:\\tmp\\out.md", isWin: true, codexExecutable: "C:\\x\\codex.exe", env: { USERPROFILE: "C:\\Users\\u" } as unknown as NodeJS.ProcessEnv };
 

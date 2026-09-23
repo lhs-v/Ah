@@ -19,10 +19,10 @@
  */
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { PROVIDER_VOCAB } from "@/jobs/llm-vocab";
+import { PROVIDER_VOCAB, otherProvider } from "@/jobs/llm-vocab";
 import { POLICY_BOUNDS } from "@/jobs/policy-bounds";
 import {
-  PROVIDERS, llmPatchOf, otherOf, providerField, withProviderField,
+  PROVIDERS, llmPatchOf, providerField, withProviderField,
   type LlmPolicyForm, type Provider,
 } from "./labels";
 
@@ -147,7 +147,7 @@ export default function LlmPolicyCard(props: { initial: LlmPolicyForm }) {
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
         {fields(form.provider, "primary")}
-        {form.fallback && fields(otherOf(form.provider), "fallback")}
+        {form.fallback && fields(otherProvider(form.provider), "fallback")}
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end" }}>

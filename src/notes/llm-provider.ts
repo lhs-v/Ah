@@ -46,11 +46,6 @@ export type ProviderOpts = {
   env: NodeJS.ProcessEnv;
 };
 
-/** 폴백 상대. 공급자가 둘뿐이라는 사실을 한곳에만 둔다(러너의 폴백 래퍼가 이걸 쓴다). */
-export function otherProvider(p: LlmProvider): LlmProvider {
-  return p === "claude" ? "codex" : "claude";
-}
-
 /** 이력 기록용 라벨 — "어느 공급자의 어느 모델이 이 응답을 만들었나". null 모델은 각 CLI의 기본 센티널. */
 export function providerLabel(
   provider: LlmProvider,
