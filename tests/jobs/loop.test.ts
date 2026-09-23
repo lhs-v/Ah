@@ -12,6 +12,7 @@ import type { SchedulerInput } from "@/jobs/scheduler";
 import { PROVIDER_PAUSE_UNKNOWN_RESET_MS, type EffectiveJobPolicy, type LlmPolicy } from "@/jobs/policy";
 import type { JobCtx, JobDef, RoundResult, UnitResult } from "@/jobs/runners/types";
 import type { OpenUnit } from "@/jobs/run-record";
+import { llmCallSpec } from "@/jobs/llm-call";
 import { LimitError } from "@/notes/llm-limit";
 import {
   runLoopStep, drainSteps, executeJob, formatStepLine, parseRunnerArgs, routedPolicy, NO_PROVIDER_BLOCKED,
@@ -274,18 +275,33 @@ describe("executeJob — 레지스트리 호출과 한도·실패 정규화(디�
 describe("routedPolicy — 주 공급자 정지 시 반대편 전역 칸(판정 R11)", () => {
   const policy = {
     jobId: "note", enabled: true, perHour: 20, intervalDays: null, provider: "claude", fallback: true,
-    model: "opus", effort: "max", manualRequestedAt: null,
+    model: "opus", effort: "max", fallbackProvider: "codex", fallbackModel: "gpt-5.5", fallbackEffort: "low",
+    manualRequestedAt: null,
   } as EffectiveJobPolicy;
-  const llm = { claudeModel: "sonnet", claudeEffort: "high", codexModel: "gpt-5.5", codexEffort: "low" } as LlmPolicy;
+  const llm = {
+    claudeModel: "sonnet", claudeEffort: "high", codexModel: "gpt-5.5", codexEffort: "low",
+    pausedClaudeUntil: null, pausedCodexUntil: null,
+  } as LlmPolicy;
+  const LATER = new Date(NOW.getTime() + 3_600_000);
 
   it("라우팅이 같은 공급자(또는 null)면 정책 그대로", () => {
-    expect(routedPolicy(policy, llm, "claude")).toBe(policy);
-    expect(routedPolicy(policy, llm, null)).toBe(policy);
+    expect(routedPolicy(policy, llm, "claude", NOW)).toBe(policy);
+    expect(routedPolicy(policy, llm, null, NOW)).toBe(policy);
   });
   it("반대편으로 바꿔 타면 그 공급자의 **전역** 칸 + 폴백 끔", () => {
-    expect(routedPolicy(policy, llm, "codex")).toEqual({ ...policy, provider: "codex", fallback: false, model: "gpt-5.5", effort: "low" });
+    expect(routedPolicy(policy, llm, "codex", NOW)).toEqual({ ...policy, provider: "codex", fallback: false, model: "gpt-5.5", effort: "low" });
     const codexFirst = { ...policy, provider: "codex" } as EffectiveJobPolicy;
-    expect(routedPolicy(codexFirst, llm, "claude")).toMatchObject({ provider: "claude", fallback: false, model: "sonnet", effort: "high" });
+    expect(routedPolicy(codexFirst, llm, "claude", NOW)).toMatchObject({ provider: "claude", fallback: false, model: "sonnet", effort: "high" });
+  });
+  it("주 생존·폴백 정지 → 폴백을 닫는다: fallback false·폴백 칸 null → 호출 조립의 secondary null(최종 리뷰 M1)", () => {
+    const codexPaused = { ...llm, pausedCodexUntil: LATER } as LlmPolicy;
+    const r = routedPolicy(policy, codexPaused, "claude", NOW);
+    expect(r).toEqual({ ...policy, fallback: false, fallbackProvider: null, fallbackModel: null, fallbackEffort: null });
+    expect(llmCallSpec(r).secondary).toBeNull();
+    // 대조: 폴백이 살아 있으면 secondary가 조립된다(닫힘은 정지 탓이지 라우팅 탓이 아니다).
+    expect(llmCallSpec(routedPolicy(policy, llm, "claude", NOW)).secondary).toMatchObject({ provider: "codex" });
+    // 정지 시각이 지났으면(자동 재개 — 경계 포함) 닫지 않는다.
+    expect(routedPolicy(policy, { ...llm, pausedCodexUntil: NOW } as LlmPolicy, "claude", NOW)).toBe(policy);
   });
 });
 

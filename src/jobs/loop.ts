@@ -24,7 +24,7 @@ import { LLM_PROVIDERS, type LlmProvider } from "@/db/schema";
 import { isJobId, JOB_IDS, type JobId, type JobRunStatus } from "@/jobs/ids";
 import { JOB_META } from "@/jobs/registry-meta";
 import { STATUS_VOCAB } from "@/jobs/status-vocab";
-import type { SchedulerInput } from "@/jobs/scheduler";
+import { isPaused, type SchedulerInput } from "@/jobs/scheduler";
 import { PROVIDER_PAUSE_UNKNOWN_RESET_MS, type EffectiveJobPolicy, type LlmPolicy } from "@/jobs/policy";
 import type { JobCtx, JobDef, RoundResult, UnitResult } from "@/jobs/runners/types";
 import { llmCallsOf, type LimitHit, type OpenUnit, type RecordExtra } from "@/jobs/run-record";
@@ -40,16 +40,27 @@ const UNKNOWN_UNIT = "-";
 /**
  * 공급자 라우팅(판정 R11·R6) — Task 3 routeProvider가 반대편을 답하면(주 공급자 정지 ∧ 폴백 ∧ 반대편 생존)
  * 주 칸을 그 공급자의 **전역** 칸(모델·effort)으로 바꾸고 폴백을 끈다. 잡 덮어쓰기는 원래 공급자에 대한
- * 선택이고, 정지 중인 원래 공급자로 되폴백해 매 단위 한 번씩 두드릴 이유가 없다. 같거나 null이면 그대로.
+ * 선택이고, 정지 중인 원래 공급자로 되폴백해 매 단위 한 번씩 두드릴 이유가 없다. null(둘 다 정지)이면 그대로.
  * 폴백 칸(fallbackProvider·fallbackModel·fallbackEffort)은 펼친 그대로 두고 fallback만 끈다 — 호출 조립
  * (llm-call llmCallSpec)은 fallback=false면 폴백 칸을 보지 않는다.
+ *
+ * 주 공급자가 살아 있어도 **폴백 공급자가 정지**면 폴백을 닫는다(fallback=false·폴백 칸 셋 null — 최종 리뷰 M1):
+ * 안 닫으면 주 호출이 한 번 죽을 때마다 llmCallSpec이 조립한 secondary가 정지 중인 공급자를 두드린다 — 정지는
+ * "그 공급자를 부르지 않는다"는 뜻이라 주 경로든 폴백 경로든 같아야 한다. 정지 판정은 scheduler isPaused 한 벌.
  */
 export function routedPolicy(
   policy: EffectiveJobPolicy,
-  llm: Pick<LlmPolicy, "claudeModel" | "claudeEffort" | "codexModel" | "codexEffort">,
+  llm: Pick<LlmPolicy, "claudeModel" | "claudeEffort" | "codexModel" | "codexEffort" | "pausedClaudeUntil" | "pausedCodexUntil">,
   routed: LlmProvider | null,
+  now: Date,
 ): EffectiveJobPolicy {
-  if (routed == null || routed === policy.provider) return policy;
+  if (routed == null) return policy;
+  if (routed === policy.provider) {
+    const fb = policy.fallbackProvider;
+    const fbUntil = fb === "claude" ? llm.pausedClaudeUntil : fb === "codex" ? llm.pausedCodexUntil : null;
+    if (!policy.fallback || fb == null || !isPaused(fbUntil, now)) return policy;
+    return { ...policy, fallback: false, fallbackProvider: null, fallbackModel: null, fallbackEffort: null };
+  }
   return {
     ...policy, provider: routed, fallback: false,
     model: routed === "claude" ? llm.claudeModel : llm.codexModel,

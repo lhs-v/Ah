@@ -193,8 +193,10 @@ function loopDeps(db: Db, caller: LlmCaller, only: JobId | null): LoopDeps {
       const [llm, policies] = await Promise.all([loadLlmPolicy(db), loadJobPolicies(db)]);
       const base = policies[jobId];
       // 주 공급자가 정지면 폴백 쪽 전역 칸으로 바꿔 탄다(판정 R11) — 정지 공급자를 매 단위 두드리지 않게.
+      // 주가 살아 있어도 폴백 공급자가 정지면 폴백을 닫는다(최종 리뷰 M1 — 규칙은 routedPolicy 한 벌).
+      const at = new Date();
       const policy = JOB_META[jobId].usesProvider
-        ? routedPolicy(base, llm, routeProvider(base, { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }, new Date()))
+        ? routedPolicy(base, llm, routeProvider(base, { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }, at), at)
         : base;
       // 호출 수는 러너가 결과 counters에 싣는다(Task 4 trackLlm — R35) — 여기서 호출기를 감싸 따로 세지 않는다.
       // 폴백 칸은 유효 정책(fallbackProvider·fallbackModel·fallbackEffort)이 이미 싣고 있다 — forPolicy는 정책 하나만 받는다.
