@@ -50,7 +50,7 @@ type Loose<T> = { [K in keyof T]?: unknown };
 type AbortedRunSummary = typeof ABORTED_RUN_SUMMARY;
 
 // ── 생산자 타입이 없는 새 counters 키(R36) — 이름은 Task 5 runners/harvest.ts의 counters 리터럴 그대로 ──
-/** s2 회차: 새 행 = { filled, done, skipped, failed, remaining } · 0051 이전 weekly-steps 행 = 리포트 + s2Filled. */
+/** s2 회차: 새 행 = { filled, done, skipped, failed, remaining } · 0051 이전 구 주간 s2 스텝 행 = 리포트 + s2Filled. */
 type S2Counters = HarvestReport & { filled: number; s2Filled: number };
 /** authors 회차: 새 행 = { updated, failed } · 0051 이전 행 = 숫자 원반환 {value}(recordRun toSummary). */
 type AuthorsCounters = ValueRunSummary & { updated: number; failed: number };

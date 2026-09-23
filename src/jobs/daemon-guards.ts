@@ -1,7 +1,7 @@
 /**
  * 데몬 골격 조각 둘 — 잠금 건강 판정(lockHealth)과 30초 안전망(startSafetyPoll).
  *
- * 실행 구조 리뉴얼 T3에서 src/notes/note-runner-loop.ts로부터 **이사**했다. 그 파일의 판정 본체(우선순위
+ * 실행 구조 리뉴얼 T3에서 구 데몬 루프 판정 모듈(src/notes — Task 10에서 삭제)로부터 **이사**했다. 그 파일의 판정 본체(우선순위
  * 사다리·신호 병합·페이로드 파서)는 잡 스케줄러(scheduler.ts·signals.ts)로 대체돼 T9가 파일째 지우지만,
  * 이 둘은 스펙 §3 "유지" 목록(잠금 건강 확인·30초 안전망)이라 새 데몬도 그대로 쓴다.
  * scheduler.ts와 따로 둔 이유: startSafetyPoll은 타이머를 쥐는 조각이라, "DB·타이머를 건드리지 않는다"는

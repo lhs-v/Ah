@@ -13,7 +13,7 @@
  * 그 조합을 거부하고(provider 동반 필수), provider가 오면 model·effort를 늘 함께 쓴다(null = 그 공급자의 전역값).
  *
  * 공급자 정지(paused_<p>_until)와 수동 표지(manual_requested_at)는 저장 폼 필드가 아니다 — 값 편집이 정지를 조용히
- * 풀거나 실행을 걸면 안 된다(구 policy-store PolicyPause와 같은 규율). 전용 함수로만 바뀐다. `updatedAt`은 사람의
+ * 풀거나 실행을 걸면 안 된다(구 노트 정책 저장소의 PolicyPause와 같은 규율). 전용 함수로만 바뀐다. `updatedAt`은 사람의
  * 저장(save* 두 함수)만 갱신한다. NOTIFY는 여기서 보내지 않는다 — 이 모듈은 DB I/O만이고 깨우기는 API 라우트(T7) 몫이다.
  */
 import { and, eq, lte } from "drizzle-orm";

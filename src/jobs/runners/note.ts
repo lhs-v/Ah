@@ -1,7 +1,7 @@
 /**
  * note·suggest 잡 러너(실행 구조 리뉴얼) — 논문 **한 편**이 한 단위다.
  *
- * 무엇을 옮겼나: 구 러너(scripts/note-run.ts)의 runNote·runSuggest 본문과 drain-notes.ts의 논문 1편 몸통
+ * 무엇을 옮겼나: 구 러너(scripts/note-run.ts)의 runNote·runSuggest 본문과 구 배치 소진(drainNotesRound — Task 10에서 삭제)의 논문 1편 몸통
  * (fullText 가드 → note → suggest 이어 붙임 → 완료 줄 → 실패 억제 · 한도는 격리하지 않음)이다.
  * 무엇을 버렸나: 라운드 캡·논문마다 정책 재독·비활성/일시정지 중단 게이트(스케줄러가 단위마다 판정한다) ·
  * 정책 일시정지·BlockedSignal·회차 요약 조립(데몬·이력 요약 몫) · 모듈 상태 호출 집계(단위 지역 trackLlm으로 —

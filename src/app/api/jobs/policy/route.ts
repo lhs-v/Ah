@@ -1,5 +1,5 @@
 /**
- * GET·POST /api/jobs/policy — 전역 LLM 정책(실행 구조 리뉴얼 §6 · 구 /api/notes/policy의 후계, 구 라우트 삭제는 Task 10).
+ * GET·POST /api/jobs/policy — 전역 LLM 정책(실행 구조 리뉴얼 §6 · 구 노트 정책 API의 후계 — 구 라우트는 Task 10에서 은퇴).
  * GET  → 현재 행(없으면 기본 행 생성 후) · POST → 부분 갱신(검증·저장은 ./logic.ts) → 저장된 행.
  */
 import { NextResponse } from "next/server";

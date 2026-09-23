@@ -90,7 +90,7 @@ export function CurateProposals(props: {
       // 실패면 본문의 error를 그대로 보여 준다 — 상태 코드만 쓰면 "왜 못 보냈나"가 그 자리에서 사라진다.
       const data = await res.json().catch(() => ({}));
       // 202 = 받았다(끝났다가 아니다). 요청은 job_policy.manual_requested_at에 남으므로 데몬이 꺼져 있어도
-      // 다음 기동 때 돈다(스펙 §4 — NOTIFY 유실 대비). 구 curate-now의 "플래그 없음" 단서는 더는 참이 아니다.
+      // 다음 기동 때 돈다(스펙 §4 — NOTIFY 유실 대비). 구 큐레이션 신호 라우트의 "플래그 없음" 단서는 더는 참이 아니다.
       // providerPaused(R42)가 있으면 그 공급자가 정지 상태임을 안내에 덧붙인다.
       const paused = (data as { providerPaused?: string }).providerPaused;
       setMsg(res.status === 202

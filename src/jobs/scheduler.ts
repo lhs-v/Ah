@@ -75,7 +75,7 @@ export type JobVerdict =
   | "ready" | "off" | "paused" | "daily_cap" | "backoff" | "window" | "rate" | "not_due" | "no_work";
 
 /** 시간 창 안인지(로컬 시, start 포함·end 제외). start==end면 하루 종일(스펙 §4 기본 0·0).
- *  run-policy.ts에서 이사했다(규칙 한 벌 — 그 파일은 재내보내기만 하다 T9에 지워진다). */
+ *  구 노트 정책 모듈에서 이사했다(규칙 한 벌 — 그 파일은 Task 10에서 지워졌다). */
 export function inWindow(startHour: number, endHour: number, hour: number): boolean {
   if (startHour === endHour) return true; // 하루 종일
   if (startHour < endHour) return hour >= startHour && hour < endHour;

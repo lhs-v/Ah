@@ -3,7 +3,7 @@
 /**
  * /status/jobs 전역 LLM 정책 카드(스펙 §4 llm_policy · §6-2 · J3 "전역 한 벌 + 잡별 덮어쓰기").
  *
- * 왜 이 모양인가: 구 note-policy.tsx는 claude 모델·codex 모델·공용 effort를 한 줄에 다 펼쳐, codex를
+ * 왜 이 모양인가: 구 노트 정책 카드는 claude 모델·codex 모델·공용 effort를 한 줄에 다 펼쳐, codex를
  * 골라도 claude 모델 칸이 남았고 claude 어휘의 effort가 codex에 그대로 갔다(§1 실측). 새 표는 공급자별
  * 칸이 따로라(claude_model/effort · codex_model/effort) **고른 공급자의 두 칸만** 펼친다. 폴백을 켜면
  * 보조 공급자 칸이 "폴백용"으로 따라 펼친다 — 폴백 호출이 쓸 값을 숨기지 않는다(실제 답한 공급자·모델은
@@ -12,7 +12,7 @@
  * 조용한 시간 = 창(window_start~end) 밖. 창은 usesWindow 잡(배치·주기 LLM)만 지킨다 — 즉시 잡(노트·연결
  * 제안)·판정·수확은 창과 무관하다(레지스트리 usesWindow).
  *
- * 폼·fetch·오류 표시는 구 note-policy.tsx 관례 그대로(저장 중 비활성 · "저장 실패: {error}" · 성공 시
+ * 폼·fetch·오류 표시는 구 노트 정책 카드 관례 그대로(저장 중 비활성 · "저장 실패: {error}" · 성공 시
  * router.refresh()). 선택지는 @/jobs/llm-vocab PROVIDER_VOCAB(검증기와 한 벌, import 0 순수 모듈 — 클라 번들에
  * drizzle이 실리지 않는다), 시각·총량 칸 경계는 @/jobs/policy-bounds POLICY_BOUNDS(수정 라운드 1).
  * ProviderFields를 export하는 이유는 테스트다(PausedNotice와 같은 props-only 하위 컴포넌트 관례).

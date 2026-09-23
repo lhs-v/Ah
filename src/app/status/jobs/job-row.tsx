@@ -185,7 +185,7 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
   const [enabled, setEnabled] = useState(row.policy.enabled);
   const base = `/api/jobs/${encodeURIComponent(row.id)}`;
 
-  // 구 note-policy.tsx 관례: 진행 중 비활성 · 실패는 본문 error를 그대로 · 성공은 router.refresh().
+  // 구 노트 정책 카드(Task 10에서 은퇴) 관례: 진행 중 비활성 · 실패는 본문 error를 그대로 · 성공은 router.refresh().
   async function send(kind: "toggle" | "run" | "save", url: string, body: unknown, done: string): Promise<boolean> {
     setBusy(kind);
     setMsg(null);
