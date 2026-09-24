@@ -372,6 +372,13 @@
       "when": 1790157129750,
       "tag": "0052_drop_note_run_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1790237136721,
+      "tag": "0053_anchor_bundle",
+      "breakpoints": true
     }
   ]
 }

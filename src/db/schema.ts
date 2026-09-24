@@ -1,8 +1,10 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision, unique, index, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision, unique, index, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 // 잡 id·상태 어휘 정본(실행 구조 리뉴얼 §2·§5). 상대 경로인 이유: drizzle-kit이 이 파일을 번들할 때 `@/` 별칭을 풀지 못한다.
 import { JOB_IDS, JOB_RUN_NAMES, JOB_STATUSES } from "../jobs/ids";
 import { CODEX_MODELS, LLM_PROVIDERS } from "../jobs/llm-vocab";
+// 앵커 종류 어휘 정본(앵커 묶음 §2). 상대 경로인 이유는 위 ../jobs/ids와 같다(drizzle-kit이 `@/`를 못 푼다).
+import { ANCHOR_KINDS } from "../anchors/vocab";
 
 /** 메타데이터 해소 경로(인박스 여정 스펙 §3.2·§4.B) — metadata 스텝이 papers.meta_source에 기록한다.
  *  S2 경로 3종: arxiv_id = findArxivId 직접 경로(무음) · title_match = guessTitle 제목 검색 경로
@@ -933,6 +935,25 @@ export const paperArtifacts = pgTable("paper_artifacts", {
   url: text("url"),
   raw: jsonb("raw"),
 });
+
+// ── 앵커 묶음(2026-09-24 스펙 §2) — 사용자가 고른 개념·태스크 ≤6(A1). 이 표가 **유일한 저장**이다 ──
+// 소속·색·유사도는 저장하지 않는다(A7 · 가드레일 ① 파생 사본 금지). src/anchors/load.ts가 읽을 때마다 계산한다.
+// entity_id에 FK를 걸지 않는 이유(R1·A10): 큐레이터 병합이 앵커 개념을 삼키면 anchors 행을 to로 옮겨야 한다.
+// 그 이전은 병합과 같은 트랜잭션에서 병합 직후에 돈다(T4). FK/cascade를 걸면 그 순서를 DB가 대신 정해 버린다.
+// 대상이 사라진 행은 로더가 noMaterial로 보이고, 범례가 [내리기]를 준다. 상한 6은 DB 제약이 아니라 API 검증이다(store.addAnchor).
+// def_vector = task 앵커의 이름+설명 임베딩이다. 큐레이션 회차 ①이 store.setTaskAnchorDef로 채우고, 웹은 Ollama를 부르지 않는다.
+// method 앵커는 null로 두고 method_embeddings를 읽는다(같은 사실 두 벌 금지). def_model이 논문 임베딩 모델과 다르면 로더가 무시한다.
+export const anchors = pgTable("anchors", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  kind: text("kind", { enum: ANCHOR_KINDS }).notNull(),
+  entityId: uuid("entity_id").notNull(),
+  // 0..5 연속(저장소가 삭제 시 당긴다). 색 = hueForPosition(position)이고, sims 열 순서도 이 값 오름차순이다(R2).
+  position: integer("position").notNull().default(0),
+  defVector: jsonb("def_vector").$type<number[]>(),
+  defModel: text("def_model"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("anchors_kind_entity_uq").on(t.kind, t.entityId)]);
+export type AnchorRow = typeof anchors.$inferSelect;
 
 // ── E-3 §1.10 — 내 Area 진화 레이어 ──────────────────────────────────────
 // 동시 활성 상한 TOP_CAP=6(misc 제외, slug unique) — 스펙 §5c "6+misc=7"과 정합(F-1, 구 8은 어긋나 있었다).

@@ -17,6 +17,12 @@ import {
   DEF_PRIOR_WEIGHT, CLUSTER_TAU, RESIDUAL_RADIUS, PROPOSAL_LIMIT,
 } from "@/anchors/vocab";
 import { ANCHOR_HUES, RESIDUAL_ANCHOR, RESIDUAL_HUE, anchorLabelOf, hueForPosition } from "@/anchors/palette";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { randomUUID } from "node:crypto";
+import * as schema from "@/db/schema";
+import { anchors } from "@/db/schema";
+import { createTestDb } from "../helpers/db";
 
 describe("앵커 어휘(src/anchors/vocab.ts)", () => {
   it("상수 한 벌 — 스펙 §2·§3 값 그대로", () => {
@@ -60,5 +66,68 @@ describe("앵커 팔레트(src/anchors/palette.ts)", () => {
     expect(anchorLabelOf({ anchorId: "a1", slug: "rl", name: "RL", hue: "#000000", residual: true })).toEqual(residual);
     // 이름이 비어 있으면(방어) 잔여로 접는다 — 이름 없는 버킷을 만들지 않는다.
     expect(anchorLabelOf({ anchorId: "a2", slug: "x", name: null, hue: "#000000", residual: false })).toEqual(residual);
+  });
+});
+
+describe("anchors 표(0053)", () => {
+  it("kind enum = ANCHOR_KINDS · 기본값(position 0·def null·created_at) · jsonb 벡터 왕복", async () => {
+    expect([...anchors.kind.enumValues]).toEqual([...ANCHOR_KINDS]);
+    const db = await createTestDb();
+    const [m] = await db.insert(anchors).values({ kind: "method", entityId: randomUUID() }).returning();
+    expect(m).toMatchObject({ kind: "method", position: 0, defVector: null, defModel: null });
+    expect(m.createdAt).toBeInstanceOf(Date);
+    const [t] = await db.insert(anchors).values({
+      kind: "task", entityId: randomUUID(), position: 1, defVector: [0.25, -0.5, 1], defModel: "mxbai-embed-large",
+    }).returning();
+    expect(t.defVector).toEqual([0.25, -0.5, 1]);
+  });
+
+  it("(kind, entity_id) 유니크 — 같은 쌍 거절, 같은 id라도 kind가 다르면 별개 · FK 없음(R1: 없는 엔티티 id도 들어간다)", async () => {
+    const db = await createTestDb();
+    const id = randomUUID(); // methods·tasks 어디에도 없는 id — FK가 있으면 여기서 깨진다
+    await db.insert(anchors).values({ kind: "method", entityId: id });
+    await expect(db.insert(anchors).values({ kind: "method", entityId: id })).rejects.toThrow();
+    await db.insert(anchors).values({ kind: "task", entityId: id });
+    expect(await db.select().from(anchors)).toHaveLength(2);
+  });
+});
+
+/**
+ * 정리 문장은 0053을 적용하는 순간 한 번 도는 DELETE다. createTestDb(빈 DB) 경로에서는 지울 행이 없다. 그래서
+ * 0052까지만 적용한 DB(= 0053 직전 실DB 모양)에 구 kind 행을 심고 0053 **파일을 통째로** 적용한다(job-runner-schema
+ * 관례). 문장을 복사해 쓰면 SQL을 고쳐도 테스트가 옛 문장으로 통과한다. 시드는 raw SQL이라 T9가 enum을 좁힌 뒤에도 돈다.
+ */
+const MIGRATIONS_DIR = path.join(process.cwd(), "drizzle");
+const THIS_MIGRATION = "0053_anchor_bundle.sql";
+const CLEANUP_MARK = "cleanup(0053)";
+const OLD_KINDS = ["unmapped_task", "unclassified_paper", "split_proposal", "merge_proposal", "note_area_suggest"];
+const LINK_KINDS = ["note_benchmark_link", "note_concept_link", "note_task_link"];
+
+async function applyFile(pg: PGlite, file: string): Promise<void> {
+  const text = fs.readFileSync(path.join(MIGRATIONS_DIR, file), "utf8");
+  for (const stmt of text.split("--> statement-breakpoint")) await pg.exec(stmt);
+}
+
+describe("0053 정리 — classify_inbox 구 kind 5값 행 삭제(스펙 §2 — 실측 unclassified_paper rejected 25행)", () => {
+  it("마커 문장은 정확히 1개(DELETE) · 0053에 DROP 없음(DROP은 T9의 0054 — R7)", () => {
+    const text = fs.readFileSync(path.join(MIGRATIONS_DIR, THIS_MIGRATION), "utf8");
+    const marked = text.split("--> statement-breakpoint").filter((s) => s.includes(CLEANUP_MARK));
+    expect(marked).toHaveLength(1);
+    expect(marked[0]).toMatch(/DELETE FROM "classify_inbox"/);
+    expect(text).not.toMatch(/DROP TABLE/);
+  });
+
+  it("구 5값 행은 사라지고 링크 3종 행은 상태와 무관하게 남는다", async () => {
+    const pg = new PGlite();
+    for (const f of fs.readdirSync(MIGRATIONS_DIR).filter((x) => x.endsWith(".sql")).sort()) {
+      if (f >= THIS_MIGRATION) break;
+      await applyFile(pg, f);
+    }
+    const values = [...OLD_KINDS, ...LINK_KINDS].map((k, i) => `('${k}', '{}', '${i % 2 ? "rejected" : "pending"}')`);
+    await pg.exec(`INSERT INTO "classify_inbox" ("kind", "payload", "status") VALUES ${values.join(", ")}`);
+    await applyFile(pg, THIS_MIGRATION);
+    const db = drizzle(pg, { schema });
+    const rows = await db.select({ kind: schema.classifyInbox.kind }).from(schema.classifyInbox);
+    expect(rows.map((r) => r.kind).sort()).toEqual(LINK_KINDS);
   });
 });
