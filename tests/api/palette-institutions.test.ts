@@ -1,6 +1,6 @@
 /**
- * ⌘K 팔레트 기관 항목(기관 후속 ②) — institutionPaletteItems(db). 흡수된 기관(merged_into)은 항목이 없다.
- * alias = 그 기관을 가리키는 별칭 원장 raw(pending 제외 — "기관 아님"은 institution_id null이라 조인에서 빠진다).
+ * ⌘K 팔레트 기관 항목(기관 후속 ②) — institutionPaletteItems(db). 흡수된 기관(merged_into)은 자기 항목이 없고
+ * 그 slug·name·별칭 raw가 흡수처 alias로 접힌다(사슬 끝까지 — 리뷰 m1). pending 제외 — "기관 아님"은 institution_id null이라 빠진다.
  * sub = "기관 · N편"(paper_institutions 편수). 정렬 편수 desc → name asc.
  */
 import { describe, it, expect } from "vitest";
@@ -10,13 +10,15 @@ import { institutionPaletteItems } from "@/app/api/palette/institutions";
 import { seedAlias, seedInstitution, seedPaper } from "../institutions/fixture";
 
 describe("institutionPaletteItems", () => {
-  it("흡수된 기관 제외 · 별칭 raw가 alias에 · sub 편수 · href /institutions/<slug>", async () => {
+  it("흡수된 기관은 항목 없음 · 그 slug·name·별칭은 흡수처 alias로(사슬 끝까지) · sub 편수 · href /institutions/<slug>", async () => {
     const db = await createTestDb();
     const meta = await seedInstitution(db, "meta", { name: "Meta" });
     const fair = await seedInstitution(db, "fair", { name: "FAIR", mergedIntoId: meta });
     await seedAlias(db, "Meta AI", meta, { source: "rule" });
     await seedAlias(db, "Facebook AI Research", meta, { source: "llm" });
-    await seedAlias(db, "FAIR Paris", fair, { source: "manual" }); // 흡수된 기관의 별칭 — 흡수된 항목은 없다
+    const old = await seedInstitution(db, "facebook-ai", { name: "Facebook AI", mergedIntoId: fair }); // old → fair → meta
+    await seedAlias(db, "FAIR Paris", fair, { source: "manual" }); // 흡수된 기관의 별칭 → 흡수처(meta)로 접힌다
+    await seedAlias(db, "FB AI", old, { source: "rule" });
     await seedAlias(db, "Unknown Lab", null, { source: "pending" });
     const p1 = await seedPaper(db, { title: "P1" });
     const p2 = await seedPaper(db, { title: "P2" });
@@ -31,8 +33,8 @@ describe("institutionPaletteItems", () => {
       id: "institution:meta", type: "institution", label: "Meta", title: "Meta",
       sub: "기관 · 2편", href: "/institutions/meta",
     });
-    // slug + 별칭 raw(asc) 공백 join — 벤치마크 항목의 [slug, ...aliases] 관례. 흡수된 기관·pending 별칭은 없다.
-    expect(it0.alias).toBe("meta Facebook AI Research Meta AI");
+    // slug + 흡수된 기관 slug·name(slug 오름) + 별칭 raw(코드유닛 오름) — pending 별칭은 없다.
+    expect(it0.alias).toBe("meta facebook-ai Facebook AI fair FAIR FAIR Paris FB AI Facebook AI Research Meta AI");
   });
 
   it("편수 desc → name asc · 링크 없는 기관은 0편 · pending 원장 행은 alias에 없다", async () => {

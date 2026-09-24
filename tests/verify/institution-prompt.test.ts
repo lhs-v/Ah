@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { authors, entityRevisions, entitySections, institutionAliases, institutions, papers } from "@/db/schema";
+import { authors, entityRevisions, entitySections, institutionAliases, institutions, paperAuthors, papers } from "@/db/schema";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
 import { buildInstitutionPrompt, INSTITUTION_LIST_CAP, INSTITUTION_PROFILE_VERSION, rawOccurrences } from "@/verify/institution/prompt";
 import { selectInstitutionTargets } from "@/verify/institution/select";
@@ -39,6 +39,17 @@ describe("buildInstitutionPrompt — promote", () => {
     for (const s of ["existing", "new", "skip", "공식 영문 표기", "실재·상위 관계 확인", '"decisions"', '"action": "existing|new|skip"', "기존 기관 3곳"]) expect(p).toContain(s);
     expect(p).not.toContain("…외");
   });
+  it("rawOccurrences — affiliations 배열 항목 전부(겸직 둘째 소속 raw도 편수에 든다 · 같은 논문은 1편 · btrim)", async () => {
+    const { paperId } = await seedAffiliatedPaper(db, "p1", "Google Brain");
+    const other = await db.insert(authors).values({ name: "Dual", slug: "dual" }).returning();
+    await db.insert(paperAuthors).values({ paperId, authorId: other[0].id, position: 1, affiliation: "MIT", affiliations: ["MIT", " Google Brain "] });
+    const occ = await rawOccurrences(db, ["Google Brain", "MIT"]);
+    expect(occ.get("Google Brain")).toEqual({ papers: 1, authors: 0 }); // 같은 논문 두 저자 → 1편
+    const dual = await seedAffiliatedPaper(db, "p2", "Stanford");
+    await db.update(paperAuthors).set({ affiliations: ["Stanford", "MIT"] }).where(eq(paperAuthors.paperId, dual.paperId));
+    expect((await rawOccurrences(db, ["MIT"])).get("MIT")).toEqual({ papers: 2, authors: 0 }); // 둘째 소속 raw
+  });
+
   it("기존 기관 목록은 INSTITUTION_LIST_CAP(200) 뒤 잘라 '…외 N'", async () => {
     await seedPendingRaw(db, "X");
     for (let i = 0; i < INSTITUTION_LIST_CAP + 5; i++) await db.insert(institutions).values({ slug: `i-${String(i).padStart(3, "0")}`, name: `I ${i}` });

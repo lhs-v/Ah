@@ -9,7 +9,7 @@
  * 정렬은 전부 결정론(nulls 명시). 색은 앵커 position 팔레트(src/anchors/palette.ts) — 새 색 발명 금지.
  */
 
-import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   papers,
   paperTasks,
@@ -839,7 +839,8 @@ export async function authorDetail(db: Db, slug: string): Promise<AuthorDetail |
 
 // ── 기관 렌즈(/institutions) — 기관 스펙 §8 ────────────────────────────────
 // 저자 블록과 같은 계약: 목록은 카드 재료, 상세는 9블록 재료를 **한 함수에서** 모아 페이지가 조립만 하게 한다.
-// "저자 수"의 정의를 여기 한 번 못박는다: paper_authors.affiliation이 이 기관으로 접힌 distinct 저자
+// "저자 수"의 정의를 여기 한 번 못박는다: paper_authors.affiliations(배열 항목 전부 — 기관 후속 ⑤, 재구축과 같은 규칙)가
+// 이 기관으로 접힌 distinct 저자
 // (loadAliasMap이 흡수처까지 해소한다 — T3). authors.current_affiliation 층은 "지금 어디"라 편수와 축이 달라
 // 합치지 않는다 — 상세 저자 표가 "→ 현재 X"로 따로 말하는 것이 그 층의 자리다.
 // 원장 키는 T3 aliasKey 한 벌(D22) — 여기서 raw.trim()을 다시 적으면 키 규칙이 두 벌이 된다.
@@ -887,19 +888,21 @@ export async function institutionList(db: Db): Promise<InstitutionListItem[]> {
     paperAgg.set(l.institutionId, cur);
   }
 
-  // 저자 수 — 별칭 원장으로 접은 뒤 distinct(TS 집계, N+1 금지). affiliation 전량은 5천 행 규모(실측 §2)라 안전.
+  // 저자 수 — 별칭 원장으로 접은 뒤 distinct(TS 집계, N+1 금지). paper_authors 전량은 5천 행 규모(실측 §2)라 안전.
+  // affiliations 배열 항목 전부를 접는다(겸직 저자는 두 기관 모두에 — 저자 Set이라 같은 기관 표기 둘도 1명).
   const aliasMap = await loadAliasMap(db);
   const affRows = await db
-    .select({ authorId: paperAuthors.authorId, affiliation: paperAuthors.affiliation })
-    .from(paperAuthors)
-    .where(isNotNull(paperAuthors.affiliation));
+    .select({ authorId: paperAuthors.authorId, affiliations: paperAuthors.affiliations })
+    .from(paperAuthors);
   const authorAgg = new Map<string, Set<string>>();
   for (const r of affRows) {
-    const id = aliasMap.get(aliasKey(r.affiliation ?? ""));
-    if (id == null) continue;
-    const set = authorAgg.get(id) ?? new Set<string>();
-    set.add(r.authorId);
-    authorAgg.set(id, set);
+    for (const raw of r.affiliations) {
+      const id = aliasMap.get(aliasKey(raw));
+      if (id == null) continue;
+      const set = authorAgg.get(id) ?? new Set<string>();
+      set.add(r.authorId);
+      authorAgg.set(id, set);
+    }
   }
 
   return rows
@@ -1051,7 +1054,7 @@ export async function institutionDetail(db: Db, slug: string, view?: AnchorsView
   const paRows = paperIds.length === 0 ? [] : await db
     .select({
       paperId: paperAuthors.paperId, authorId: authors.id, slug: authors.slug, name: authors.name,
-      position: paperAuthors.position, affiliation: paperAuthors.affiliation, currentAffiliation: authors.currentAffiliation,
+      position: paperAuthors.position, affiliations: paperAuthors.affiliations, currentAffiliation: authors.currentAffiliation,
     })
     .from(paperAuthors)
     .innerJoin(authors, eq(authors.id, paperAuthors.authorId))
@@ -1059,13 +1062,14 @@ export async function institutionDetail(db: Db, slug: string, view?: AnchorsView
     .orderBy(asc(paperAuthors.position));
 
   const aliasMap = await loadAliasMap(db);
-  const foldsHere = (raw: string | null) => raw != null && aliasMap.get(aliasKey(raw)) === inst.id;
+  // 한 행(논문·저자)의 affiliations 중 하나라도 이 기관으로 접히면 소속 저자(재구축 ①과 같은 규칙 — 행당 1회).
+  const foldsHere = (raws: string[]) => raws.some((raw) => aliasMap.get(aliasKey(raw)) === inst.id);
   const mineByPaper = new Map<string, InstitutionPaperRow["authors"]>();
   const totalByPaper = new Map<string, number>();
   const authorAgg = new Map<string, InstitutionAuthorRow>();
   for (const r of paRows) {
     totalByPaper.set(r.paperId, (totalByPaper.get(r.paperId) ?? 0) + 1);
-    if (!foldsHere(r.affiliation)) continue;
+    if (!foldsHere(r.affiliations)) continue;
     const list = mineByPaper.get(r.paperId) ?? [];
     list.push({ slug: r.slug, name: r.name, position: r.position, isFirst: r.position === 0 });
     mineByPaper.set(r.paperId, list);

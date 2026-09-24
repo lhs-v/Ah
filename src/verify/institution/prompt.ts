@@ -32,7 +32,7 @@ const LINK_KIND_LABEL: Record<(typeof INSTITUTION_LINK_KINDS)[number], string> =
 const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 function yearOf(d: string | null): string { const m = d?.match(/^(\d{4})/); return m ? m[1] : "연도 미상"; }
 
-/** raw별 등장 편수(paper_authors.affiliation·papers.org — btrim 정확 일치)·저자 수(authors.current_affiliation). 원장 raw는 trim만 한
+/** raw별 등장 편수(paper_authors.affiliations 배열 항목 전부 — 기관 후속 ⑤ · papers.org — btrim 정확 일치)·저자 수(authors.current_affiliation). 원장 raw는 trim만 한
  *  원문(§3.2)이라 btrim 조인이 결정론이다. **한계(D22 기록)**: 원장 키 규칙은 T3 `aliasKey`(JS `trim` — 유니코드 공백 포함)인데 SQL
  *  `btrim`은 **ASCII 공백만** 깎는다 — NBSP 등 유니코드 공백이 든 원문은 여기서 0으로 집계된다. 프롬프트 표시용 수치라 허용(판정·원장에
  *  쓰이지 않는다). 정확 일치가 필요해지면 JS에서 `aliasKey`로 접은 뒤 inArray로 바꾼다. */
@@ -40,8 +40,12 @@ export async function rawOccurrences(db: Db, raws: readonly string[]): Promise<M
   const out = new Map(raws.map((r) => [r, { papers: 0, authors: 0 }]));
   if (raws.length === 0) return out;
   const list = [...raws];
-  const pa = await db.select({ raw: sql<string>`btrim(${paperAuthors.affiliation})`, n: sql<number>`count(distinct ${paperAuthors.paperId})::int` })
-    .from(paperAuthors).where(inArray(sql`btrim(${paperAuthors.affiliation})`, list)).groupBy(sql`btrim(${paperAuthors.affiliation})`);
+  // 배열 항목을 펼쳐(FROM 절 함수 호출은 암묵 LATERAL) btrim 일치 — 같은 논문의 두 저자·같은 raw는 distinct paper_id로 1편.
+  const aff = sql`btrim(aff.value)`;
+  const pa = await db.select({ raw: sql<string>`${aff}`, n: sql<number>`count(distinct ${paperAuthors.paperId})::int` })
+    .from(paperAuthors)
+    .innerJoin(sql`jsonb_array_elements_text(${paperAuthors.affiliations}) as aff(value)`, sql`true`)
+    .where(inArray(aff, list)).groupBy(aff);
   const po = await db.select({ raw: sql<string>`btrim(${papers.org})`, n: sql<number>`count(*)::int` })
     .from(papers).where(inArray(sql`btrim(${papers.org})`, list)).groupBy(sql`btrim(${papers.org})`);
   const au = await db.select({ raw: sql<string>`btrim(${authors.currentAffiliation})`, n: sql<number>`count(*)::int` })

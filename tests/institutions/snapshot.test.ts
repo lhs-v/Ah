@@ -40,6 +40,22 @@ describe("computeInstitutionSnapshot — 결정론 지표(§3.1)", () => {
     expect(new Date(s.takenAt).toISOString()).toBe(s.takenAt);
   });
 
+  it("겸직 저자(affiliations 둘 — 기관 후속 ⑤)는 둘째 소속 기관의 저자 수·topAuthors에도 든다(같은 기관 표기 둘은 1편)", async () => {
+    const db = await createTestDb();
+    const g = await seedInstitution(db, "google");
+    const mit = await seedInstitution(db, "mit");
+    await seedAlias(db, "Google", g);
+    await seedAlias(db, "MIT", mit);
+    await seedAlias(db, "MIT CSAIL", mit);
+    const amy = await seedAuthorRow(db, "amy", { name: "Amy" });
+    const p = await seedPaper(db, { title: "P", date: "2024-01-01" });
+    await linkAuthor(db, p, amy, 0, "Google", ["Google", "MIT", "MIT CSAIL"]);
+    await rebuildPaperInstitutions(db);
+    const s = await computeInstitutionSnapshot(db, mit);
+    expect([s.paperCount, s.authorCount]).toEqual([1, 1]);
+    expect(s.topAuthors).toEqual([{ slug: "amy", name: "Amy", papers: 1 }]);
+  });
+
   it("paper_org 링크만 있는 기관 — 편수는 세고 저자는 0(§3.4 author_count 0과 같은 뜻) · 링크 없으면 전부 빈손", async () => {
     const db = await createTestDb();
     const g = await seedInstitution(db, "google");

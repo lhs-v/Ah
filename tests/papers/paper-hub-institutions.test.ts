@@ -1,7 +1,7 @@
 /**
  * 논문 허브 "기관" 레인(기관 후속 ①) — paper_institutions ⋈ institutions. 흡수된 기관은 재구축이 이미 흡수처로
  * 적으므로(rebuild.ts resolveMerged — 병합 경로인 승격 apply가 같은 트랜잭션에서 재구축) 허브는 링크를 그대로 읽는다.
- * 정렬 authorCount desc → name asc. via paper_org 링크도 포함(authorCount 0).
+ * 정렬 authorCount desc → name asc. via paper_org 링크도 포함(authorCount 0 · title "· 논문 소속(org)").
  */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
@@ -47,7 +47,7 @@ describe("loadPaperHubData — 기관 칩", () => {
     await rebuildPaperInstitutions(db);
     expect((await loadPaperHubData(db, p)).institutions.map((i) => i.name)).toEqual(["Aleph", "Beta"]);
     expect((await loadPaperHubData(db, q)).institutions).toEqual([
-      { key: b, slug: "b", name: "Beta", title: "Beta · 소속 저자 0명", authorCount: 0 },
+      { key: b, slug: "b", name: "Beta", title: "Beta · 논문 소속(org)", authorCount: 0 }, // via paper_org — 링크 근거를 말한다
     ]);
   });
 

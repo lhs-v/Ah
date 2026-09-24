@@ -1,6 +1,6 @@
 /**
  * 기관 렌즈 쿼리(lens-queries.ts 말미 — 기관 스펙 §8). institutionList = /institutions 카드 재료,
- * institutionDetail = 상세 9블록 재료. 저자 수는 **paper_authors.affiliation이 이 기관으로 접힌 distinct 저자**가
+ * institutionDetail = 상세 9블록 재료. 저자 수는 **paper_authors.affiliations(배열 항목 — 기관 후속 ⑤)가 이 기관으로 접힌 distinct 저자**가
  * 계약이다(현재 소속 층은 축이 달라 세지 않는다 — 저자 표가 "→ 현재 X"로 따로 말한다).
  */
 import { describe, it, expect } from "vitest";
@@ -12,6 +12,7 @@ import {
   paperInstitutions, entitySections, jobRuns,
 } from "@/db/schema";
 import { RESIDUAL_ANCHOR, hueForPosition } from "@/anchors/palette";
+import { rebuildPaperInstitutions } from "@/institutions/rebuild";
 import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 
 // 시드: google(상위) ← google-deepmind(자식·서재 3편) · meta(서재 1편) · old-ai(google에 흡수 — 목록 제외)
@@ -30,10 +31,10 @@ async function seedInstitutions(db: TestDb) {
   const [bob] = await db.insert(authors).values({ name: "Bob B", slug: "bob-b" }).returning();
 
   await db.insert(paperAuthors).values([
-    { paperId: p17.id, authorId: alice.id, position: 0, affiliation: "Google Brain" },
-    { paperId: p21.id, authorId: alice.id, position: 1, affiliation: "DeepMind" },
-    { paperId: p23.id, authorId: bob.id, position: 0, affiliation: "Google DeepMind" },
-    { paperId: pm.id, authorId: alice.id, position: 0, affiliation: "Meta AI" },
+    { paperId: p17.id, authorId: alice.id, position: 0, affiliation: "Google Brain", affiliations: ["Google Brain"] },
+    { paperId: p21.id, authorId: alice.id, position: 1, affiliation: "DeepMind", affiliations: ["DeepMind"] },
+    { paperId: p23.id, authorId: bob.id, position: 0, affiliation: "Google DeepMind", affiliations: ["Google DeepMind"] },
+    { paperId: pm.id, authorId: alice.id, position: 0, affiliation: "Meta AI", affiliations: ["Meta AI"] },
   ]);
   await db.insert(institutionAliases).values([
     { raw: "Google Brain", institutionId: gdm.id, source: "rule", layer: "author_affiliation", decidedAt: new Date("2026-09-17T00:00:00Z") },
@@ -69,6 +70,27 @@ describe("institutionList — 편수 내림 → 이름 오름, 흡수 기관 제
     expect(gdm.parentName).toBe("Google");
     expect(gdm.parentId).toBe(s.google.id);
     expect(gdm.profileCheckedAt).toBeNull();
+  });
+});
+
+describe("겸직 저자(affiliations 둘 — 기관 후속 ⑤) — 재구축과 같은 배열 규칙", () => {
+  it("둘째 소속 기관에서도 목록 저자 수·상세 논문별 소속 저자·저자 표에 든다(같은 기관 표기 둘은 1회)", async () => {
+    const db = await createTestDb();
+    await seedInstitutions(db);
+    const [pd] = await db.insert(papers).values({ title: "Dual", publicationDate: "2024-01-01" }).returning();
+    const [carol] = await db.insert(authors).values({ name: "Carol C", slug: "carol-c" }).returning();
+    // 첫 소속 Meta AI · 둘째 Google DeepMind(+ 같은 기관 표기 DeepMind — 한 번만 센다)
+    await db.insert(paperAuthors).values({
+      paperId: pd.id, authorId: carol.id, position: 0, affiliation: "Meta AI", affiliations: ["Meta AI", "Google DeepMind", "DeepMind"],
+    });
+    await rebuildPaperInstitutions(db);
+    const list = await institutionList(db);
+    const bySlug = new Map(list.map((r) => [r.slug, r]));
+    expect(bySlug.get("google-deepmind")!.authorCount).toBe(3); // alice·bob·carol
+    expect(bySlug.get("meta")!.authorCount).toBe(2);            // alice·carol
+    const d = (await institutionDetail(db, "google-deepmind"))!;
+    expect(d.libraryPapers.find((p) => p.id === pd.id)!.authors).toEqual([{ slug: "carol-c", name: "Carol C", position: 0, isFirst: true }]);
+    expect(d.authorRows.find((a) => a.slug === "carol-c")!.papers).toBe(1);
   });
 });
 

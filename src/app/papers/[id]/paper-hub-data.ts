@@ -143,9 +143,10 @@ export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHu
 
   // ── 기관 칩: paperInstitutions → institutions. 흡수된 기관은 재구축(rebuild.ts)이 이미 흡수처로 적는다 —
   //    병합을 만드는 유일한 경로(승격 apply)가 같은 트랜잭션에서 재구축하므로 여기선 그대로 읽는다.
-  //    via paper_org 링크도 포함(authorCount 0). 소속 저자 수 내림 → 이름 오름 결정론. ──
+  //    via paper_org 링크도 포함(authorCount 0 — title은 "소속 저자 0명" 대신 링크 근거 "논문 소속(org)", 코디네이터 판정).
+  //    소속 저자 수 내림 → 이름 오름 결정론. ──
   const piRows = await db
-    .select({ id: institutions.id, slug: institutions.slug, name: institutions.name, authorCount: paperInstitutions.authorCount })
+    .select({ id: institutions.id, slug: institutions.slug, name: institutions.name, via: paperInstitutions.via, authorCount: paperInstitutions.authorCount })
     .from(paperInstitutions)
     .innerJoin(institutions, eq(institutions.id, paperInstitutions.institutionId))
     .where(eq(paperInstitutions.paperId, paperId))
@@ -154,7 +155,7 @@ export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHu
     key: r.id,
     slug: r.slug,
     name: r.name,
-    title: `${r.name} · 소속 저자 ${r.authorCount}명`,
+    title: r.via === "paper_org" ? `${r.name} · 논문 소속(org)` : `${r.name} · 소속 저자 ${r.authorCount}명`,
     authorCount: r.authorCount,
   }));
 
