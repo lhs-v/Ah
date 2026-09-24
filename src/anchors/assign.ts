@@ -27,7 +27,8 @@ export type AnchorInput = { id: string; kind: AnchorKind; entityId: string; name
   linkedPaperIds: readonly string[]; defVector: number[] | null };
 /**
  * top·second는 1·2순위 **앵커 인덱스**다. 위치는 sims와 AssignOutput.anchors가 공유한다. 재료 있는 앵커가 없거나 2순위가 없으면 null이다.
- * margin은 sims[top] − sims[second]다. 2순위가 없으면 +Infinity, 재료 있는 앵커가 0이면 0이다.
+ * margin은 sims[top] − sims[second]다. 2순위가 없으면 sims[top](2순위를 0으로 본 값 — 유한이라 JSON에서 null이 되지 않는다, R29),
+ * 재료 있는 앵커가 0이면 0이다.
  * 잔여면 anchorId는 null이다. top은 그래도 가장 가까운 앵커를 가리킨다.
  */
 export type PaperAssignment = { anchorId: string | null; top: number | null; second: number | null; sims: number[]; margin: number; residual: boolean };
@@ -84,7 +85,7 @@ export function assignAnchors(input: { anchors: AnchorInput[]; paperVectors: Map
       if (topK < 0 || sims[k] > sims[topK]) { secondK = topK; topK = k; }
       else if (secondK < 0 || sims[k] > sims[secondK]) secondK = k;
     }
-    const margin = topK < 0 ? 0 : secondK < 0 ? Number.POSITIVE_INFINITY : sims[topK] - sims[secondK];
+    const margin = topK < 0 ? 0 : secondK < 0 ? sims[topK] : sims[topK] - sims[secondK];
     const residual = topK < 0 || sims[topK] < ANCHOR_THRESHOLD;
     if (residual) residualIds.push(paperId);
     else {

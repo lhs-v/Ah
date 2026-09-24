@@ -82,13 +82,16 @@ describe("assignAnchors", () => {
     expect(out.residualIds).toEqual(["p3"]); // 잔여 논문의 작은 margin(0.0074)은 애매로 세지 않는다
   });
 
-  it("앵커 0 — 전부 잔여·sims []·부산물 빈 배열 / 앵커 1 — 2순위 없으면 second null·margin +Infinity", () => {
+  it("앵커 0 — 전부 잔여·sims []·부산물 빈 배열 / 앵커 1 — 2순위 없으면 second null·margin = sims[top](유한 — JSON에서 null이 되지 않게, R29)", () => {
     const none = assignAnchors({ anchors: [], paperVectors: LIB });
     expect(none.anchors).toEqual([]);
     expect(none.residualIds).toEqual(["pA", "pB", "pC", "pD"]);
     expect(none.byPaper.get("pA")).toEqual({ anchorId: null, top: null, second: null, sims: [], margin: 0, residual: true });
     const one = assignAnchors({ anchors: [anchor("x", 0, ["pA"])], paperVectors: LIB });
-    expect(one.byPaper.get("pA")!).toMatchObject({ anchorId: "x", top: 0, second: null, margin: Number.POSITIVE_INFINITY });
+    const solo = one.byPaper.get("pA")!;
+    expect(solo).toMatchObject({ anchorId: "x", top: 0, second: null, margin: solo.sims[0] });
+    expect(Number.isFinite(solo.margin)).toBe(true);
+    expect(JSON.parse(JSON.stringify(solo)).margin).toBe(solo.margin); // +Infinity였다면 null로 직렬화된다
     expect(one.residualIds).toEqual(["pB", "pC", "pD"]); // pD 0.0667 < 0.2
   });
 
