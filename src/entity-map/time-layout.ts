@@ -49,8 +49,10 @@ export function timeLayout(nodes: TimeNode[], years: { min: number; max: number 
       for (let j = i + 1; j < placed.length; j++) {
         const a = placed[i], b = placed[j];
         const minD = a.r + b.r;
-        const dx = b.x - a.x; // x asc 정렬이라 dx ≥ 0 — minD 이상 벌어지면 뒤로는 볼 필요 없다
-        if (dx >= minD) break;
+        // x asc 정렬이라 dx ≥ 0이지만, minD는 쌍마다 반지름이 달라 뒤쪽 노드가 크면 커진다 — 이번 쌍이
+        // dx ≥ minD로 안 겹쳐도 그다음 쌍은 더 큰 minD로 여전히 겹칠 수 있어 조기 break를 걸 수 없다
+        // (n은 최대 ~135라 전 쌍 O(n²)×COLLIDE_ITER은 수 ms).
+        const dx = b.x - a.x;
         const dy = b.y - a.y;
         if (dx * dx + dy * dy >= minD * minD) continue;
         const need = Math.sqrt(minD * minD - dx * dx); // 세로만으로 떨어져야 하는 거리

@@ -75,6 +75,24 @@ describe("timeLayout — 겹침·결정론", () => {
     expect(timeLayout(crowd, YEARS, 2)).toEqual(first);
     expect(timeLayout([...crowd].reverse(), YEARS, 2)).toEqual(first); // 입력 순서와 무관(x asc → slug)
   });
+
+  it("반지름이 다른 쌍 — 조기 종료로 건너뛰지 않는다", () => {
+    // a·b는 편수 1(반지름 작음), c는 편수 60(반지름 큼). x 간격을 1px=1년으로 고정해 정확히 통제한다.
+    // a-b 간격(22.5)은 a·b의 minD(22)를 넘지만, a-c 간격(23)은 a·c의 minD(35.49···)에 못 미친다 —
+    // "dx가 한 쌍의 minD를 넘으면 이후 쌍은 안 본다"는 조기 종료가 있으면 a-c 쌍은 평가되지 않고,
+    // b-c만 밀려나도(같은 y 시작이라 초기 겹침은 dx뿐) a-c는 대각 밀림 폭이 모자라 겹친 채로 남는다.
+    const PXY = { min: 0, max: 1080 }; // MAP_W − 2·MAP_PAD = 1080 → 1년 = 1px
+    const trio = [node("a", 0, [1], 1), node("b", 22.5, [1], 1), node("c", 23, [1], 60)];
+    const pos = timeLayout(trio, PXY, 1);
+    for (const n of trio) expect(pos.get(n.id)!.x).toBeCloseTo(yearX(n.medianYear, PXY), 6); // x는 그대로
+    for (let i = 0; i < trio.length; i++) {
+      for (let j = i + 1; j < trio.length; j++) {
+        const a = pos.get(trio[i].id)!, b = pos.get(trio[j].id)!;
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        expect(d).toBeGreaterThanOrEqual(nodeRadius(trio[i].papers) + nodeRadius(trio[j].papers));
+      }
+    }
+  });
 });
 
 describe("activitySpanX", () => {
