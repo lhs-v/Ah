@@ -1,0 +1,806 @@
+"use client";
+
+// 엔티티 지도 canvas(엔티티 지도 T7 · 스펙 §4) — 기관|저자가 노드인 지도. 서버(GET /api/graph/entity)가 두 배치·엣지·
+// 껍질까지 조립해 보내고, 이 컴포넌트는 보간·그리기·상호작용만 한다. react-force-graph-2d는 쓰지 않는다 — 배치가 이미 있고
+// 가늘어지는 선·비율 링·둥근 껍질을 직접 그린다.
+//   · 그리기: 상태가 바뀌면 한 프레임, 전환(배치 이동·크로스페이드·호버 페이드·연도 흐림)이 도는 동안만 rAF를 잇는다.
+//     유휴 상태에서 60fps로 도는 루프는 두지 않는다(drawRef가 "아직 움직이는 중"을 돌려줄 때만 다음 프레임 예약).
+//   · 좌표계: 월드 = MAP_W×MAP_H 상자(서버 배치 그대로) → 화면 맞춤 배율 s0·가운데 정렬 → 사용자 줌·팬 {k, tx, ty}.
+//   · 순수 계산(라벨 격자·전환 시각·히트·사다리꼴·링·범위 재계산·이웃·URL)은 entity-map-ui.ts가 하고 테스트한다.
+//   · import는 순수 모듈·타입뿐(클라 번들 규율). graph3-client에서는 아무것도 가져오지 않는다(3천 줄 클라 파일).
+//   · 색: 앵커 hue(서버가 palette로 준 값)·RESIDUAL_HUE·EDGE_INK(계보 인용 선 잉크 사본)·기존 CSS 변수만. 새 색 없음.
+//     연도 범위가 전체가 아니면 채움·링·활동 막대 색을 범위 안 논문의 앵커 비율(rangeStats.shareByNode)로 다시 센다(E9).
+
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { EntityEdge, EntityMap, LayoutKind, Lens, XY } from "@/entity-map/types";
+import {
+  AUTHOR_MIN_PAPERS, DIM_NONNEIGHBOR, DIM_OUT_OF_RANGE, DRAG_PX, EDGE_ALPHA_BASE, EDGE_ALPHA_HI, EDGE_DASH, EDGE_INK,
+  EDGE_W_MIN, GRID_ALPHA, HULL_ALPHA, INST_MIN_PAPERS, LABEL_FONT_PX, LABEL_MAX_CHARS, LABEL_MIN_R, LABEL_PAD_PX,
+  MAP_H, MAP_PAD, MAP_W, RING_W, SPAN_BAR_ALPHA, T_CROSSFADE, T_HOVER, T_SLIDER_FADE, YEAR_LABEL_GAP_PX,
+  ZOOM_MAX, ZOOM_MIN, ZOOM_STEP,
+} from "@/entity-map/vocab";
+import { poleY, yearX } from "@/entity-map/time-layout";
+import { hullLabelAnchor } from "@/entity-map/hull";
+import { nodeRadius } from "@/graph/force-config";
+import { RESIDUAL_ANCHOR, RESIDUAL_HUE } from "@/anchors/palette";
+import {
+  dominantOf, edgeKey, edgeWidth, emptyState, entityUrl, hitTest, labelSet, neighborsOf, rangeStats, ringArcs, taperedQuad,
+  transitionAt, type ScreenNode,
+} from "./entity-map-ui";
+import { EntityMapLegend } from "./entity-map-legend";
+import { EntityMapCard, OthersCard } from "./entity-map-card";
+
+export type EntityMapClientProps = { initialLens: Lens; initialLayout: LayoutKind; modeSegment?: React.ReactNode };
+
+type View = { k: number; tx: number; ty: number };
+type LayoutAnim = { start: number; from: Map<string, XY> };      // 배치 토글 2단 전환(from = 시작 순간의 월드 좌표)
+type Cross = { prev: EntityMap; layout: LayoutKind; start: number }; // 렌즈·접기·문턱 크로스페이드(옛 지도를 1−p로)
+type Fade = { from: number; to: number; t0: number };
+type Ink = { text: string; teal: string; border: string };        // 캔버스용 CSS 변수 값(마운트 때 1회 읽기)
+
+type Scene = {
+  m: EntityMap;
+  layout: LayoutKind;
+  pos: Map<string, XY>;                   // 월드 좌표(전환 중이면 보간값)
+  chromeAlpha: number;                    // 엣지·격자·활동 막대 알파 — 배치 전환 2단 페이드(이동 중 0)
+  settled: boolean;                       // 배치 이동이 끝났나(껍질은 이동 뒤에만 — 스펙 §4)
+  toScreen: (p: XY) => XY;
+  scale: number;                          // 월드 → 화면 배율(s0·k) — 노드 반지름에 곱한다
+  papersOf: (id: string) => number;       // 범위 안 편수(전체 범위면 node.papers)
+  edgeCount: (e: EntityEdge) => number;   // 범위 안 근거 수(전체 범위면 e.count)
+  shareOf: (id: string) => number[];      // 범위 안 앵커 비율(전체 범위면 node.anchorShare) — 채움·링·활동 막대 색
+  rangeAlpha: (id: string) => number;     // 범위 흐림(1 ↔ DIM_OUT_OF_RANGE, T_SLIDER_FADE 보간)
+  layers: { cite: boolean; dotted: boolean };
+  hull: boolean;
+  focus: string | null;                   // 선택 ?? 호버(이웃 강조 기준)
+  focusAmt: number;                       // 0~1 — 호버 페이드 진행(선택이면 1)
+  neighbors: Set<string>;
+  selected: string | null;
+  hover: string | null;
+  ink: Ink;
+  alpha: number;                          // 장면 전체 알파(크로스페이드)
+};
+
+const defaultMin = (l: Lens) => (l === "institution" ? INST_MIN_PAPERS : AUTHOR_MIN_PAPERS);
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const lerp = (a: number, b: number, u: number) => a + (b - a) * u;
+
+/** 페이드 현재값. 끝나면 정확히 f.to를 돌려준다 — lerp(1, 0.15, 1)은 0.15000000000000002라서, 호출부의
+ *  `값 !== f.to` 판정이 영원히 참이 되어 rAF가 멈추지 않는다(유휴 루프 금지). */
+function fadeAt(f: Fade, now: number, dur: number, reduced: boolean): number {
+  if (reduced || dur <= 0) return f.to;
+  const u = (now - f.t0) / dur;
+  return u >= 1 ? f.to : lerp(f.from, f.to, clamp(u, 0, 1));
+}
+
+function ellipsize(s: string): string {
+  return s.length > LABEL_MAX_CHARS ? `${s.slice(0, LABEL_MAX_CHARS - 1)}…` : s;
+}
+
+/** 기존 CSS 변수 값(캔버스는 var()를 못 읽는다). 비면 엣지 잉크로 대신한다(새 색 없음). */
+function cssVar(name: string): string {
+  if (typeof document === "undefined") return EDGE_INK;
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || EDGE_INK;
+}
+
+/** 앵커 비율 → 주 앵커 hue(동률 앞 position · [] = 잔여). 범위 재계산 비율과 전체 기간 비율에 같은 규칙. */
+function nodeHue(m: EntityMap, share: number[]): string {
+  const d = dominantOf(share);
+  return d == null ? RESIDUAL_HUE : (m.anchors[d]?.hue ?? RESIDUAL_HUE);
+}
+
+/** 월드 좌표 — 배치 전환 중이면 노드별 지연(transitionAt, 정렬 순 T_STAGGER)으로 from → to 보간. */
+function worldPositions(
+  m: EntityMap, layout: LayoutKind, anim: LayoutAnim | null, now: number, reduced: boolean,
+): { pos: Map<string, XY>; edgeAlpha: number; done: boolean } {
+  const to = m.layouts[layout];
+  const pos = new Map<string, XY>();
+  if (!anim) {
+    for (const n of m.nodes) {
+      const p = to[n.id];
+      if (p) pos.set(n.id, p);
+    }
+    return { pos, edgeAlpha: 1, done: true };
+  }
+  const el = now - anim.start;
+  m.nodes.forEach((n, i) => {
+    const p = to[n.id];
+    if (!p) return;
+    const f = anim.from.get(n.id) ?? p;
+    const { move } = transitionAt(el, i, reduced);
+    pos.set(n.id, { x: lerp(f.x, p.x, move), y: lerp(f.y, p.y, move) });
+  });
+  // 엣지 페이드와 종료 판정은 마지막 노드(지연 최대) 기준 — 모든 노드가 도착한 뒤에 선이 다시 나타난다.
+  const last = transitionAt(el, Math.max(0, m.nodes.length - 1), reduced);
+  return { pos, edgeAlpha: last.edgeAlpha, done: last.done };
+}
+
+function fillQuad(ctx: CanvasRenderingContext2D, q: [XY, XY, XY, XY]): void {
+  ctx.beginPath();
+  ctx.moveTo(q[0].x, q[0].y);
+  for (let i = 1; i < 4; i++) ctx.lineTo(q[i].x, q[i].y);
+  ctx.closePath();
+  ctx.fill();
+}
+
+/** 엣지 한 줄(화면 좌표). cite = 사다리꼴(출발 굵고 도착 EDGE_W_MIN, E13) · move = 같은 사다리꼴을 dash 조각으로 잘라 채움
+ *  (setLineDash는 채움에 안 먹는다) · coauthor = 균일 점선. */
+function drawEdge(ctx: CanvasRenderingContext2D, kind: EntityEdge["kind"], a: XY, b: XY, w: number): void {
+  if (kind === "coauthor") {
+    ctx.lineWidth = w;
+    ctx.setLineDash([EDGE_DASH, EDGE_DASH]);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    return;
+  }
+  if (kind === "cite") {
+    fillQuad(ctx, taperedQuad(a, b, w, EDGE_W_MIN));
+    return;
+  }
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  for (let d = 0; d < len; d += 2 * EDGE_DASH) {
+    const u0 = d / len;
+    const u1 = Math.min(1, (d + EDGE_DASH) / len);
+    fillQuad(ctx, taperedQuad(
+      { x: lerp(a.x, b.x, u0), y: lerp(a.y, b.y, u0) },
+      { x: lerp(a.x, b.x, u1), y: lerp(a.y, b.y, u1) },
+      lerp(w, EDGE_W_MIN, u0),
+      lerp(w, EDGE_W_MIN, u1),
+    ));
+  }
+}
+
+/** 한 장면을 그리고, 히트 테스트용 화면 노드(그린 순서 = 큰 노드 먼저)를 돌려준다. 순서는 스펙 §4 그대로. */
+function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
+  const { m, pos, toScreen } = s;
+  const setA = (a: number) => { ctx.globalAlpha = clamp(s.alpha * a, 0, 1); };
+  const at = (id: string): XY | null => {
+    const p = pos.get(id);
+    return p ? toScreen(p) : null;
+  };
+  ctx.save();
+  ctx.font = `${LABEL_FONT_PX}px sans-serif`;
+
+  // ① 연도 격자·극점 라벨(시간축). 축은 서재 전체 연도로 고정(슬라이더 무관 — 스펙 §3).
+  if (s.layout === "time" && s.chromeAlpha > 0) {
+    const { min, max } = m.years;
+    const top = toScreen({ x: 0, y: MAP_PAD / 2 }).y;
+    const bottom = toScreen({ x: 0, y: MAP_H - MAP_PAD / 2 }).y;
+    const pxPerYear = max > min ? ((MAP_W - 2 * MAP_PAD) / (max - min)) * s.scale : Infinity;
+    const every = Number.isFinite(pxPerYear) ? Math.max(1, Math.ceil(YEAR_LABEL_GAP_PX / pxPerYear)) : 1;
+    ctx.lineWidth = EDGE_W_MIN;
+    ctx.strokeStyle = s.ink.border;
+    ctx.fillStyle = s.ink.text;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    for (let y = min; y <= max; y++) {
+      const x = toScreen({ x: yearX(y, m.years), y: 0 }).x;
+      setA(GRID_ALPHA * s.chromeAlpha);
+      ctx.beginPath();
+      ctx.moveTo(x, top);
+      ctx.lineTo(x, bottom);
+      ctx.stroke();
+      if ((y - min) % every === 0) ctx.fillText(String(y), x, top - LABEL_PAD_PX);
+    }
+    // 극점 라벨: 앵커 k개를 position 순으로 위→아래(앵커 0이면 없음 — 범례 안내가 대신)
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    const k = m.anchors.length;
+    m.anchors.forEach((a, i) => {
+      const p = toScreen({ x: 0, y: poleY(i, k) });
+      ctx.fillStyle = a.hue;
+      setA(s.chromeAlpha);
+      ctx.fillText(ellipsize(a.name), p.x + LABEL_PAD_PX, p.y);
+    });
+    if (k > 0) {
+      const p = toScreen({ x: 0, y: MAP_H - MAP_PAD / 2 });
+      ctx.fillStyle = RESIDUAL_HUE;
+      setA(s.chromeAlpha);
+      ctx.fillText(RESIDUAL_ANCHOR.name, p.x + LABEL_PAD_PX, p.y);
+    }
+  }
+
+  // ② 껍질 — 저자 렌즈·관계 배치·토글 켬·이동이 끝난 뒤. 윤곽선만(채움 없음, E8). 서버가 준 둥근 폴리라인을 그대로.
+  const hullDrawn = s.hull && s.layout === "force" && s.settled && m.hulls.length > 0;
+  if (hullDrawn) {
+    ctx.strokeStyle = EDGE_INK;
+    ctx.lineWidth = EDGE_W_MIN;
+    setA(HULL_ALPHA);
+    for (const h of m.hulls) {
+      if (h.path.length < 2) continue;
+      ctx.beginPath();
+      h.path.forEach((p, i) => {
+        const q = toScreen(p);
+        if (i === 0) ctx.moveTo(q.x, q.y);
+        else ctx.lineTo(q.x, q.y);
+      });
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+
+  // ③ 활동 막대(시간축) — 첫~마지막 연도, 한 해면 없음(E12). 노드 색·얇게.
+  if (s.layout === "time" && s.chromeAlpha > 0) {
+    ctx.lineWidth = RING_W;
+    ctx.lineCap = "round";
+    for (const n of m.nodes) {
+      if (!n.span || n.span[0] === n.span[1]) continue;
+      const c = at(n.id);
+      if (!c) continue;
+      const x0 = toScreen({ x: yearX(n.span[0], m.years), y: 0 }).x;
+      const x1 = toScreen({ x: yearX(n.span[1], m.years), y: 0 }).x;
+      ctx.strokeStyle = nodeHue(m, s.shareOf(n.id));
+      setA(SPAN_BAR_ALPHA * s.chromeAlpha * s.rangeAlpha(n.id));
+      ctx.beginPath();
+      ctx.moveTo(x0, c.y);
+      ctx.lineTo(x1, c.y);
+      ctx.stroke();
+    }
+    ctx.lineCap = "butt";
+  }
+
+  // ④⑤ 엣지 — 비강조(shown) 먼저, 강조(초점에 닿는 선 — 숨은 선 포함) 나중. 범위 안 근거 0이면 숨김(스펙 §4 슬라이더).
+  const layerOn = (e: EntityEdge) => (e.kind === "cite" ? s.layers.cite : s.layers.dotted);
+  const dimOthers = s.focus != null ? lerp(1, DIM_NONNEIGHBOR, s.focusAmt) : 1;
+  if (s.chromeAlpha > 0) {
+    const hi: EntityEdge[] = [];
+    ctx.fillStyle = EDGE_INK;
+    ctx.strokeStyle = EDGE_INK;
+    for (const e of m.edges) {
+      if (!layerOn(e)) continue;
+      const n = s.edgeCount(e);
+      if (n <= 0) continue;
+      if (s.focus != null && (e.source === s.focus || e.target === s.focus)) {
+        hi.push(e);
+        continue;
+      }
+      if (!e.shown) continue;
+      const a = at(e.source);
+      const b = at(e.target);
+      if (!a || !b) continue;
+      setA(EDGE_ALPHA_BASE * dimOthers * s.chromeAlpha);
+      drawEdge(ctx, e.kind, a, b, edgeWidth(n));
+    }
+    for (const e of hi) {
+      const a = at(e.source);
+      const b = at(e.target);
+      if (!a || !b) continue;
+      setA(lerp(e.shown ? EDGE_ALPHA_BASE : 0, EDGE_ALPHA_HI, s.focusAmt) * s.chromeAlpha);
+      drawEdge(ctx, e.kind, a, b, edgeWidth(s.edgeCount(e)));
+    }
+  }
+
+  // ⑥ 노드 — 주 앵커 채움 + 바깥 링(앵커 비율 분할, RGB 혼합 금지 E11). 화면 반지름 < LABEL_MIN_R이거나 범위 밖이면 링 생략.
+  //   비율은 s.shareOf — 연도 범위가 좁혀지면 범위 안 논문만으로 다시 센 값(E9), 범위 안 앵커 논문이 없으면 잔여색.
+  //   m.nodes 순서(편수 desc)대로 그린다 → 작은 노드가 위. 히트 테스트도 같은 배열(마지막 그린 것 우선).
+  const screen: ScreenNode[] = [];
+  const alphaOf = new Map<string, number>();
+  for (const n of m.nodes) {
+    const c = at(n.id);
+    if (!c) continue;
+    const inR = s.papersOf(n.id);
+    const r = nodeRadius(inR > 0 ? inR : n.papers) * s.scale;
+    const focusDim = s.focus != null && n.id !== s.focus && !s.neighbors.has(n.id) ? dimOthers : 1;
+    const a = s.rangeAlpha(n.id) * focusDim;
+    alphaOf.set(n.id, a);
+    setA(a);
+    const share = s.shareOf(n.id);
+    ctx.fillStyle = nodeHue(m, share);
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    if (r >= LABEL_MIN_R && inR > 0 && share.length > 0) {
+      ctx.lineWidth = RING_W;
+      for (const arc of ringArcs(share)) {
+        ctx.strokeStyle = m.anchors[arc.idx]?.hue ?? RESIDUAL_HUE;
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, r + RING_W, arc.start, arc.end);
+        ctx.stroke();
+      }
+    }
+    screen.push({ id: n.id, x: c.x, y: c.y, r: r + RING_W, papers: inR });
+  }
+
+  // ⑦ 선택 링(청록 — 컨트롤 창 선택 토큰) · 호버 링(글자색, 얇게)
+  const ringOf = (id: string | null, color: string, w: number) => {
+    if (!id) return;
+    const sn = screen.find((x) => x.id === id);
+    if (!sn) return;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = w;
+    setA(1);
+    ctx.beginPath();
+    ctx.arc(sn.x, sn.y, sn.r + RING_W, 0, Math.PI * 2);
+    ctx.stroke();
+  };
+  ringOf(s.selected, s.ink.teal, RING_W);
+  if (s.hover !== s.selected) ringOf(s.hover, s.ink.text, EDGE_W_MIN);
+
+  // ⑧ 껍질 라벨 — 최상단 점(동률 x 최소) 위에 "기관명 · N명"(E8 상단 고정 라벨)
+  if (hullDrawn) {
+    ctx.fillStyle = s.ink.text;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    setA(1);
+    for (const h of m.hulls) {
+      if (h.path.length === 0) continue;
+      const q = toScreen(hullLabelAnchor(h.path)); // Task 2 — 최상단(동률 x 최소)
+      ctx.fillText(`${ellipsize(h.name)} · ${h.members.length}명`, q.x, q.y - LABEL_PAD_PX);
+    }
+  }
+
+  // ⑨ 노드 라벨 — 100px 격자 칸당 편수 최대 1개·반지름 6px 미만 생략, 선택·호버·이웃은 예외(E14). 말줄임, 전체 이름은 카드.
+  const always = new Set<string>();
+  if (s.selected) always.add(s.selected);
+  if (s.hover) always.add(s.hover);
+  if (s.focus) for (const id of s.neighbors) always.add(id);
+  const shownLabels = labelSet(screen, always);
+  const nameOf = new Map(m.nodes.map((n) => [n.id, n.name] as const));
+  ctx.fillStyle = s.ink.text;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  for (const sn of screen) {
+    if (!shownLabels.has(sn.id)) continue;
+    setA(alphaOf.get(sn.id) ?? 1);
+    ctx.fillText(ellipsize(nameOf.get(sn.id) ?? sn.id), sn.x + sn.r + LABEL_PAD_PX, sn.y);
+  }
+
+  ctx.restore();
+  return screen;
+}
+
+export function EntityMapClient({ initialLens, initialLayout, modeSegment }: EntityMapClientProps): React.JSX.Element {
+  // ── 상태 — 기본값(스펙 §4): 기관 렌즈·시간축·이동/공저 점선 켬·껍질 끔·접기 켬·전체 연도 ──
+  const [lens, setLens] = useState<Lens>(initialLens);
+  const [layout, setLayout] = useState<LayoutKind>(initialLayout);
+  const [collapse, setCollapse] = useState(true);
+  const [minPapers, setMinPapers] = useState(() => defaultMin(initialLens));
+  const [map, setMap] = useState<EntityMap | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [range, setRange] = useState<[number, number] | null>(null); // null = 전체 연도 — 드래그 중 input마다 갱신(크기·색·선 즉시)
+  const [dimRange, setDimRange] = useState<[number, number] | null>(null); // 흐림 기준 범위 — 포인터 드래그 중엔 range를 바로 따르고, 버튼·키보드는 onRangeEnd에 확정
+  const [layers, setLayers] = useState({ cite: true, dotted: true });
+  const [hull, setHull] = useState(false);
+  const [hover, setHover] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [othersOpen, setOthersOpen] = useState(false);
+  const [reduced] = useState<boolean>(
+    () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
+  );
+
+  // ── 프레임 루프가 읽는 ref(매 프레임 setState 금지) ──
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sizeRef = useRef({ w: 0, h: 0, dpr: 1 });
+  const viewRef = useRef<View>({ k: 1, tx: 0, ty: 0 });
+  const animRef = useRef<LayoutAnim | null>(null);
+  const crossRef = useRef<Cross | null>(null);
+  const hoverFxRef = useRef<{ id: string | null; fade: Fade }>({ id: null, fade: { from: 0, to: 0, t0: 0 } });
+  const rangeFxRef = useRef<Map<string, Fade>>(new Map());
+  const rangeRef = useRef<[number, number] | null>(null); // 마지막 onRange 값 — onRangeEnd가 dimRange로 확정한다
+  const sliderDragRef = useRef(false);  // 범례의 range input을 포인터로 누르고 있는 동안 true(창 pointerup·cancel에 내린다)
+  const dimInstantRef = useRef(false);  // 다음 흐림 갱신을 페이드 없이 즉시(포인터 드래그 경로)
+  const screenRef = useRef<ScreenNode[]>([]);
+  const posRef = useRef<Map<string, XY>>(new Map()); // 마지막 프레임 월드 좌표 — 배치 토글 시 from 스냅샷
+  const inkRef = useRef<Ink>({ text: EDGE_INK, teal: EDGE_INK, border: EDGE_INK });
+  const mapRef = useRef<EntityMap | null>(null);
+  const layoutRef = useRef<LayoutKind>(initialLayout);
+  const rafRef = useRef<number | null>(null);
+  const drawRef = useRef<(now: number) => boolean>(() => false);
+  const dragRef = useRef<{ x: number; y: number; tx: number; ty: number; onNode: boolean; moved: boolean } | null>(null);
+
+  // rAF 한 번 예약 — drawRef가 true(아직 전환 중)를 돌려주는 동안만 이어진다.
+  const kick = useCallback(() => {
+    if (rafRef.current != null) return;
+    const step = (now: number) => {
+      rafRef.current = null;
+      if (drawRef.current(now)) rafRef.current = requestAnimationFrame(step);
+    };
+    rafRef.current = requestAnimationFrame(step);
+  }, []);
+
+  // ── 파생: 연도 범위(클램프)·범위 안 편수/근거 수·표시 노드 수. 전체 범위면 rangeStats를 부르지 않는다(연도 없는 논문 포함) ──
+  const derived = useMemo(() => {
+    if (!map) return null;
+    const { min, max } = map.years;
+    const lo = clamp(range?.[0] ?? min, min, max);
+    const hi = clamp(range?.[1] ?? max, lo, max);
+    const full = lo <= min && hi >= max;
+    const stats = full ? null : rangeStats(map, [lo, hi]);
+    const nodeById = new Map(map.nodes.map((n) => [n.id, n] as const));
+    const papersOf = (id: string): number =>
+      stats ? (stats.papersByNode.get(id) ?? 0) : (nodeById.get(id)?.papers ?? 0);
+    const edgeCount = (e: EntityEdge): number => (stats ? (stats.countByEdge.get(edgeKey(e)) ?? 0) : e.count);
+    const shareOf = (id: string): number[] =>
+      (stats ? stats.shareByNode.get(id) : undefined) ?? nodeById.get(id)?.anchorShare ?? [];
+    const inRangeNodes = map.nodes.filter((n) => papersOf(n.id) > 0).length;
+    return { range: [lo, hi] as [number, number], full, nodeById, papersOf, edgeCount, shareOf, inRangeNodes };
+  }, [map, range]);
+
+  // ── fetch — 렌즈·접기·문턱이 바뀔 때. 이전 요청은 AbortController로 취소. 새 지도는 옛 지도와 크로스페이드 ──
+  useEffect(() => {
+    const ac = new AbortController();
+    setLoading(true);
+    setError(null);
+    const q = new URLSearchParams({ lens, collapse: collapse ? "1" : "0", min: String(minPapers) });
+    fetch(`/api/graph/entity?${q.toString()}`, { signal: ac.signal })
+      .then((r) => (r.ok ? (r.json() as Promise<EntityMap>) : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((m) => {
+        const prev = mapRef.current;
+        crossRef.current = prev && !reduced ? { prev, layout: layoutRef.current, start: performance.now() } : null;
+        animRef.current = null; // 진행 중이던 배치 이동은 버린다(새 지도는 크로스페이드로 들어온다)
+        setMap(m);
+        setLoading(false);
+      })
+      .catch((e: unknown) => {
+        if (ac.signal.aborted) return;
+        setError(e instanceof Error ? e.message : String(e));
+        setLoading(false);
+      });
+    return () => ac.abort();
+  }, [lens, collapse, minPapers, reduced]);
+
+  useEffect(() => {
+    mapRef.current = map;
+    layoutRef.current = layout;
+  }, [map, layout]);
+
+  // ── URL: ?mode=entity&lens=&layout=(기본값 생략 — entityUrl). 다른 파라미터는 보존. 언마운트 때 lens·layout 제거 ──
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("lens");
+    url.searchParams.delete("layout");
+    entityUrl(lens, layout).forEach((v, k) => url.searchParams.set(k, v));
+    window.history.replaceState(null, "", url.toString());
+  }, [lens, layout]);
+  // 슬라이더 포인터 드래그 종료 — 창 수준에서 내린다(React 핸들러·input의 onPointerUp(onRangeEnd)보다 뒤에 돈다)
+  useEffect(() => {
+    const up = () => { sliderDragRef.current = false; };
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => {
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+  }, []);
+  useEffect(() => () => {
+    if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
+    // 다른 모드로 나가면 lens·layout을 지운다. mode 파라미터는 graph3-client의 동기화 effect가 이어서 고친다.
+    const url = new URL(window.location.href);
+    url.searchParams.delete("lens");
+    url.searchParams.delete("layout");
+    window.history.replaceState(null, "", url.toString());
+  }, []);
+
+  // ── 캔버스 크기(컨테이너 × devicePixelRatio) · CSS 변수 잉크 1회 읽기 ──
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    const cv = canvasRef.current;
+    if (!wrap || !cv) return;
+    inkRef.current = { text: cssVar("--text"), teal: cssVar("--accent-teal"), border: cssVar("--border") };
+    const fit = () => {
+      const w = wrap.clientWidth;
+      const h = wrap.clientHeight;
+      const dpr = window.devicePixelRatio || 1;
+      sizeRef.current = { w, h, dpr };
+      cv.width = Math.round(w * dpr);
+      cv.height = Math.round(h * dpr);
+      cv.style.width = `${w}px`;
+      cv.style.height = `${h}px`;
+      kick();
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, [kick]);
+
+  // ── 휠 줌(커서 중심). React onWheel은 passive라 preventDefault가 안 먹는다 → 직접 등록 ──
+  useEffect(() => {
+    const cv = canvasRef.current;
+    if (!cv) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = cv.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      const v = viewRef.current;
+      const k = clamp(v.k * (e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP), ZOOM_MIN, ZOOM_MAX);
+      if (k === v.k) return;
+      viewRef.current = { k, tx: px - (px - v.tx) * (k / v.k), ty: py - (py - v.ty) * (k / v.k) };
+      kick();
+    };
+    cv.addEventListener("wheel", onWheel, { passive: false });
+    return () => cv.removeEventListener("wheel", onWheel);
+  }, [kick]);
+
+  // ── Esc: 선택·그 외 카드 해제(입력칸 포커스 중이면 무시 — graph3-client 관례) ──
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      if (e.key === "Escape") {
+        setSelected(null);
+        setOthersOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // ── 호버 페이드(T_HOVER). 다른 노드로 바로 옮기면 흐림 정도를 이어받는다(깜빡임 방지) ──
+  useEffect(() => {
+    const fx = hoverFxRef.current;
+    const now = performance.now();
+    const cur = fadeAt(fx.fade, now, T_HOVER, reduced);
+    if (hover != null) {
+      fx.id = hover;
+      fx.fade = { from: cur, to: 1, t0: now };
+    } else {
+      fx.fade = { from: cur, to: 0, t0: now }; // id는 남겨 페이드아웃 동안 같은 이웃을 흐리게 유지
+    }
+  }, [hover, reduced]);
+
+  // ── 연도 범위 흐림(스펙 §4 · 3차 판정) — 크기·색·선은 range(input마다)로 derived가 즉시 다시 센다.
+  //    흐림 목표(범위 안 1 / 밖 DIM_OUT_OF_RANGE)는 dimRange 기준이다. 포인터 드래그 중에는 dimRange가 range를 바로 따르고
+  //    페이드 없이 즉시 바뀐다(dimInstantRef). 버튼·키보드 변경은 onRangeEnd에 확정되고 현재 값에서 T_SLIDER_FADE 동안 보간한다.
+  useEffect(() => {
+    if (!map) return;
+    const now = performance.now();
+    const rf = rangeFxRef.current;
+    const { min, max } = map.years;
+    const lo = clamp(dimRange?.[0] ?? min, min, max);
+    const hi = clamp(dimRange?.[1] ?? max, lo, max);
+    const stats = lo <= min && hi >= max ? null : rangeStats(map, [lo, hi]);
+    for (const n of map.nodes) {
+      const inR = stats ? (stats.papersByNode.get(n.id) ?? 0) : n.papers;
+      const target = inR > 0 ? 1 : DIM_OUT_OF_RANGE;
+      const f = rf.get(n.id);
+      if (!f || dimInstantRef.current) rf.set(n.id, { from: target, to: target, t0: now });
+      else if (f.to !== target) rf.set(n.id, { from: fadeAt(f, now, T_SLIDER_FADE, reduced), to: target, t0: now });
+    }
+    dimInstantRef.current = false;
+  }, [map, dimRange, reduced]);
+
+  // ── 한 프레임 그리기. true = 아직 전환 중(다음 프레임 필요) ──
+  const draw = (now: number): boolean => {
+    const cv = canvasRef.current;
+    const { w, h, dpr } = sizeRef.current;
+    if (!cv || w === 0 || h === 0) return false;
+    const ctx = cv.getContext("2d");
+    if (!ctx) return false;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (!map || !derived) return false;
+    let animating = false;
+    const v = viewRef.current;
+    const s0 = Math.min(w / MAP_W, h / MAP_H);
+    const ox = (w - MAP_W * s0) / 2;
+    const oy = (h - MAP_H * s0) / 2;
+    const toScreen = (p: XY): XY => ({ x: v.tx + (ox + p.x * s0) * v.k, y: v.ty + (oy + p.y * s0) * v.k });
+    const scale = s0 * v.k;
+    const ink = inkRef.current;
+
+    // 크로스페이드(렌즈·접기·문턱 — T_CROSSFADE): 옛 지도를 (1−p)로 먼저, 새 지도를 p로 위에.
+    let p = 1;
+    const cross = crossRef.current;
+    if (cross) {
+      p = reduced ? 1 : clamp((now - cross.start) / T_CROSSFADE, 0, 1);
+      if (p < 1) {
+        animating = true;
+        const prevPapers = new Map(cross.prev.nodes.map((n) => [n.id, n.papers] as const));
+        const prevShare = new Map(cross.prev.nodes.map((n) => [n.id, n.anchorShare] as const));
+        drawScene(ctx, {
+          m: cross.prev, layout: cross.layout, pos: worldPositions(cross.prev, cross.layout, null, now, reduced).pos,
+          chromeAlpha: 1, settled: true, toScreen, scale,
+          papersOf: (id) => prevPapers.get(id) ?? 0, edgeCount: (e) => e.count, shareOf: (id) => prevShare.get(id) ?? [],
+          rangeAlpha: () => 1,
+          layers, hull, focus: null, focusAmt: 0, neighbors: new Set<string>(), selected: null, hover: null, ink, alpha: 1 - p,
+        });
+      } else {
+        crossRef.current = null;
+      }
+    }
+
+    // 배치 전환(2단 — 엣지 페이드아웃 → 노드 이동(stagger) → 엣지 페이드인)
+    const wp = worldPositions(map, layout, animRef.current, now, reduced);
+    if (animRef.current) {
+      if (wp.done) animRef.current = null;
+      else animating = true;
+    }
+    posRef.current = wp.pos;
+
+    // 호버 페이드 · 초점(선택이 호버보다 우선 — 선택 중 호버는 링·라벨 보조 강조만)
+    const hf = hoverFxRef.current;
+    const hAmt = fadeAt(hf.fade, now, T_HOVER, reduced);
+    if (hAmt !== hf.fade.to) animating = true;
+    const hoverShown = hAmt > 0 ? hf.id : null;
+    const focus = selected ?? hoverShown;
+    const focusAmt = selected ? 1 : hAmt;
+    const neighbors = focus
+      ? neighborsOf(
+          map.edges.filter((e) => (e.kind === "cite" ? layers.cite : layers.dotted) && derived.edgeCount(e) > 0),
+          focus,
+        )
+      : new Set<string>();
+
+    // 연도 범위 흐림 보간
+    const rf = rangeFxRef.current;
+    const rangeAlpha = (id: string): number => {
+      const f = rf.get(id);
+      if (!f) return 1;
+      const val = fadeAt(f, now, T_SLIDER_FADE, reduced);
+      if (val !== f.to) animating = true;
+      return val;
+    };
+
+    screenRef.current = drawScene(ctx, {
+      m: map, layout, pos: wp.pos, chromeAlpha: wp.edgeAlpha, settled: animRef.current == null, toScreen, scale,
+      papersOf: derived.papersOf, edgeCount: derived.edgeCount, shareOf: derived.shareOf, rangeAlpha, layers, hull,
+      focus, focusAmt, neighbors, selected, hover, ink, alpha: p,
+    });
+    return animating;
+  };
+
+  // 렌더마다 최신 draw를 걸고 한 프레임 — 상태 변화 = 한 번 그리기(전환 중이면 draw가 스스로 이어 간다).
+  //   반드시 마지막 effect(위 ref 갱신 effect들이 먼저 돈다).
+  useEffect(() => {
+    drawRef.current = draw;
+    kick();
+  });
+
+  // ── 조작 ──
+  const clearFocus = () => {
+    setSelected(null);
+    setHover(null);
+    setOthersOpen(false);
+  };
+  const onLens = (l: Lens) => {
+    if (l === lens) return;
+    clearFocus();
+    setLens(l);
+    setMinPapers(defaultMin(l)); // 문턱은 렌즈 기본값으로(기관 2·저자 3) — 연도 범위·배치는 유지
+  };
+  const onLayout = (l: LayoutKind) => {
+    if (l === layout || animRef.current) return; // 전환 중 재토글 무시(기존 모드 전환 잠금 문법)
+    if (map && !reduced) animRef.current = { start: performance.now(), from: new Map(posRef.current) };
+    setLayout(l);
+  };
+  const onCollapse = (on: boolean) => {
+    clearFocus();
+    setCollapse(on);
+  };
+  const onMin = (n: number) => {
+    clearFocus();
+    setMinPapers(n);
+  };
+
+  const local = (e: React.PointerEvent<HTMLCanvasElement>): XY => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const p = local(e);
+    const v = viewRef.current;
+    dragRef.current = { x: p.x, y: p.y, tx: v.tx, ty: v.ty, onNode: hitTest(screenRef.current, p.x, p.y) != null, moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const p = local(e);
+    const d = dragRef.current;
+    if (d) {
+      if (!d.moved && Math.hypot(p.x - d.x, p.y - d.y) > DRAG_PX) d.moved = true;
+      if (d.moved && !d.onNode) {
+        viewRef.current = { ...viewRef.current, tx: d.tx + p.x - d.x, ty: d.ty + p.y - d.y }; // 빈 곳 드래그 = 팬
+        kick();
+      }
+      return;
+    }
+    if (animRef.current) return; // 전환 중 호버 잠금
+    const id = hitTest(screenRef.current, p.x, p.y);
+    e.currentTarget.style.cursor = id ? "pointer" : "grab";
+    if (id !== hover) setHover(id);
+  };
+  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    if (!d || d.moved) return;
+    if (animRef.current) return; // 전환 중 클릭 무시
+    const p = local(e);
+    const id = hitTest(screenRef.current, p.x, p.y);
+    setOthersOpen(false);
+    setSelected((cur) => (id == null || cur === id ? null : id)); // 빈 곳·재클릭 = 해제
+  };
+  const onPointerLeave = () => {
+    if (!dragRef.current) setHover(null);
+  };
+
+  const notice = error
+    ? `불러오기 실패 — ${error}`
+    : loading
+      ? "불러오는 중…"
+      : map && derived
+        ? emptyState(map, derived.inRangeNodes)
+        : null;
+  const selectedNode = selected && derived ? (derived.nodeById.get(selected) ?? null) : null;
+
+  return (
+    <div ref={wrapRef} style={{ position: "absolute", inset: 0, background: "var(--bg)", overflow: "hidden" }}>
+      <canvas
+        ref={canvasRef}
+        style={{ position: "absolute", left: 0, top: 0, touchAction: "none", cursor: "grab" }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerLeave={onPointerLeave}
+      />
+      {/* 컨트롤 창 — graph3-client 컨트롤 창과 같은 자리·다크 토큰(사본). 머리 = 모드 세그먼트(부모가 준 JSX). */}
+      <div
+        onPointerDownCapture={(e) => {
+          const t = e.target as HTMLInputElement;
+          if (t.tagName === "INPUT" && t.type === "range") sliderDragRef.current = true; // 연도·문턱 슬라이더 포인터 드래그 시작
+        }}
+        style={{
+          position: "absolute", zIndex: 2, top: 8, left: 8,
+          background: "rgba(12,16,32,0.92)", color: "#cbd2ea", padding: 10, borderRadius: 8,
+          fontSize: 13, lineHeight: 1.8, width: 260, maxWidth: "calc(100vw - 32px)", border: "1px solid #1e2540",
+          maxHeight: "calc(100% - 16px)", overflowY: "auto", boxSizing: "border-box",
+        }}
+      >
+        {modeSegment}
+        {modeSegment != null && <div style={{ borderTop: "1px solid var(--border)", margin: "8px 0" }} />}
+        {map && derived ? (
+          <EntityMapLegend
+            lens={lens} layout={layout} layers={layers} hull={hull} collapse={collapse} minPapers={minPapers}
+            range={derived.range} years={map.years} anchors={map.anchors} others={map.others}
+            shown={derived.inRangeNodes} total={map.nodes.length + map.others.count} notice={notice}
+            onLens={onLens}
+            onLayout={onLayout}
+            onLayer={(k, on) => setLayers((cur) => ({ ...cur, [k]: on }))}
+            onHull={setHull}
+            onCollapse={onCollapse}
+            onMin={onMin}
+            onRange={(r) => {
+              rangeRef.current = r;
+              setRange(r); // 즉시 — 크기·색·선
+              if (sliderDragRef.current) {
+                dimInstantRef.current = true; // 포인터 드래그 — 흐림도 페이드 없이 즉시
+                setDimRange(r);
+              }
+            }}
+            onRangeEnd={() => {
+              if (!sliderDragRef.current) setDimRange(rangeRef.current); // 버튼·키보드 — 흐림 T_SLIDER_FADE 페이드
+            }}
+            onOthers={() => {
+              setSelected(null);
+              setOthersOpen(true);
+            }}
+          />
+        ) : (
+          <div style={{ fontSize: 11, lineHeight: 1.4, color: error ? "var(--accent-gold)" : "var(--muted)" }}>{notice}</div>
+        )}
+      </div>
+      {selectedNode && map && derived && (
+        <EntityMapCard
+          node={selectedNode}
+          map={map}
+          range={derived.range}
+          share={derived.shareOf(selectedNode.id)}
+          onSelect={(id) => {
+            setOthersOpen(false);
+            setSelected(id);
+          }}
+          onClose={() => setSelected(null)}
+          onToggleCollapse={() => onCollapse(!collapse)}
+        />
+      )}
+      {othersOpen && map && <OthersCard others={map.others} lens={map.lens} onClose={() => setOthersOpen(false)} />}
+    </div>
+  );
+}
