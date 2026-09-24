@@ -1,0 +1,120 @@
+/**
+ * 엔티티 지도 로더(엔티티 지도 스펙 §5 · 골격 Task 5). DB 읽기만 하고 계산은 전부 build.ts가 한다.
+ * 요청당 1회 부르고 캐시하지 않는다. 앵커·별칭 교체가 즉시 반영돼야 한다(anchors/load.ts 관례).
+ *
+ * 읽는 것:
+ * - papers(status ready)
+ * - paper_institutions 또는 paper_authors
+ * - citations(tier load · status auto/approved)
+ * - institutions(흡수 제외)
+ * - authors(current_affiliation)
+ * - 별칭 원장(loadAliasMap)
+ * - institutionMovements · loadPaperAnchors
+ *
+ * 규칙:
+ * - 논문 연도는 publicationDate 앞 4자리 정수이고, 없거나 숫자가 아니면 null이다.
+ * - 논문 slug는 id다. papers에 slug 컬럼이 없고, 링크는 /papers/[id]다.
+ * - 흡수 기관(merged_into_id not null)은 엔티티가 아니다. parentId는 resolveMerged로 흡수처까지 따라간다.
+ * - 저자 렌즈 hullGroup은 current_affiliation을 별칭 원장으로 접은 기관 id다(loadAliasMap이 흡수처까지 해소한다). 없으면 null이다.
+ *   저자 엔티티는 ready 논문 멤버십이 있는 저자만이다(4천 명 전량을 build에 넘기지 않는다).
+ * - 이동 근거 papers는 그 저자의 도착 기관 ready 논문 전부다. source "current"(도착 = 현재 소속) 이동은 [null] 한 줄이다(3차 판정).
+ *   판정 기준은 paper_authors.affiliation이 별칭 원장으로 도착 기관에 접히는지다(institutionMovements와 같은 첫 소속 규칙).
+ *   current 꼬리 이동은 도착 논문이 대개 없어 []이다. 단순함을 위해 이동 연도로 거르지 않는다.
+ */
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { authors, citations, paperAuthors, paperInstitutions, papers } from "@/db/schema";
+import type { Db } from "@/db/client";
+import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
+import { institutionMovements } from "@/institutions/movement";
+import { aliasKey, loadAliasMap, loadInstitutionsById, resolveMerged, type InstitutionRow } from "@/institutions/rebuild";
+import { buildEntityMap, type BuildInput } from "./build";
+import { cmpStr } from "./edges";
+import type { EntityMap, Lens } from "./types";
+
+export function yearOf(publicationDate: string | null): number | null {
+  const head = publicationDate?.slice(0, 4);
+  if (!head || !/^\d{4}$/.test(head)) return null;
+  return Number.parseInt(head, 10);
+}
+
+type Material = Pick<BuildInput, "entities" | "memberships" | "moves" | "authorCountOf" | "hullNames">;
+
+async function institutionMaterial(db: Db, insts: Map<string, InstitutionRow>, ready: Set<string>): Promise<Material> {
+  const mergedInto = new Map([...insts.values()].map((i) => [i.id, i.mergedIntoId] as const));
+  const entities = [...insts.values()]
+    .filter((i) => i.mergedIntoId == null)
+    .map((i) => ({
+      id: i.id, slug: i.slug, name: i.name,
+      parentId: i.parentId == null ? null : resolveMerged(i.parentId, mergedInto),
+      hullGroup: null,
+    }))
+    .sort((a, b) => cmpStr(a.slug, b.slug));
+  const [links, rawMoves, aliasMap, affRows] = await Promise.all([
+    db.select({ paperId: paperInstitutions.paperId, entityId: paperInstitutions.institutionId }).from(paperInstitutions),
+    institutionMovements(db),
+    loadAliasMap(db, insts),
+    db.select({ authorId: paperAuthors.authorId, paperId: paperAuthors.paperId, affiliation: paperAuthors.affiliation })
+      .from(paperAuthors).where(isNotNull(paperAuthors.affiliation)),
+  ]);
+  const memberships = links.filter((l) => ready.has(l.paperId));
+  // (저자, 기관) → 그 기관 소속으로 쓴 ready 논문 — 이동 근거
+  const at = new Map<string, string[]>();
+  for (const r of affRows) {
+    if (!ready.has(r.paperId)) continue;
+    const inst = aliasMap.get(aliasKey(r.affiliation!));
+    if (!inst) continue;
+    const key = `${r.authorId}|${inst}`;
+    at.set(key, [...(at.get(key) ?? []), r.paperId]);
+  }
+  const moves = rawMoves.map((m) => ({
+    authorSlug: m.authorSlug, authorName: m.authorName, fromId: m.fromId, toId: m.toId, year: m.year,
+    // current 꼬리(도착 = 현재 소속)는 서재 논문이 없다 — 근거 한 줄 null(3차 판정). paper 도착은 그 기관 소속 논문들.
+    papers: m.source === "current" ? [null] : [...(at.get(`${m.authorId}|${m.toId}`) ?? [])].sort(cmpStr),
+  }));
+  return { entities, memberships, moves };
+}
+
+async function authorMaterial(db: Db, insts: Map<string, InstitutionRow>, ready: Set<string>): Promise<Material> {
+  const [links, authorRows, aliasMap] = await Promise.all([
+    db.select({ paperId: paperAuthors.paperId, entityId: paperAuthors.authorId }).from(paperAuthors),
+    db.select({ id: authors.id, slug: authors.slug, name: authors.name, currentAffiliation: authors.currentAffiliation }).from(authors),
+    loadAliasMap(db, insts),
+  ]);
+  const memberships = links.filter((l) => ready.has(l.paperId));
+  const authorCountOf = new Map<string, number>();
+  for (const m of memberships) authorCountOf.set(m.paperId, (authorCountOf.get(m.paperId) ?? 0) + 1);
+  const active = new Set(memberships.map((m) => m.entityId));
+  const entities = authorRows
+    .filter((a) => active.has(a.id))
+    .map((a) => ({
+      id: a.id, slug: a.slug, name: a.name, parentId: null,
+      hullGroup: a.currentAffiliation ? aliasMap.get(aliasKey(a.currentAffiliation)) ?? null : null,
+    }))
+    .sort((a, b) => cmpStr(a.slug, b.slug));
+  const hullNames = new Map([...insts.values()].map((i) => [i.id, i.name] as const));
+  return { entities, memberships, authorCountOf, hullNames };
+}
+
+export async function loadEntityMap(db: Db, lens: Lens, opts: { collapseParents: boolean; minPapers?: number }): Promise<EntityMap> {
+  const [paperRows, view, insts, citeRows] = await Promise.all([
+    db.select({ id: papers.id, title: papers.title, publicationDate: papers.publicationDate }).from(papers).where(eq(papers.status, "ready")),
+    loadPaperAnchors(db),
+    loadInstitutionsById(db),
+    db.select({ citing: citations.citingId, cited: citations.citedId }).from(citations)
+      .where(and(eq(citations.tier, "load"), inArray(citations.status, ["auto", "approved"]))),
+  ]);
+  const ready = new Set(paperRows.map((p) => p.id));
+  const paperList: BuildInput["papers"] = paperRows
+    .map((p) => ({ id: p.id, slug: p.id, title: p.title ?? "", year: yearOf(p.publicationDate), anchorId: paperAnchorOf(view, p.id).anchorId }))
+    .sort((a, b) => cmpStr(a.id, b.id));
+  const material = lens === "institution" ? await institutionMaterial(db, insts, ready) : await authorMaterial(db, insts, ready);
+  return buildEntityMap({
+    lens,
+    collapseParents: opts.collapseParents,
+    minPapers: opts.minPapers,
+    papers: paperList,
+    anchors: view.anchors.map((a) => ({ id: a.id, name: a.name, hue: a.hue })), // assignAnchors가 position 순으로 준다
+    cites: citeRows.filter((c) => ready.has(c.citing) && ready.has(c.cited)),
+    ...material,
+  });
+}
