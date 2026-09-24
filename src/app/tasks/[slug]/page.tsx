@@ -31,7 +31,9 @@ function starLabel(stars: number | null): string | null {
 
 export default async function TaskDetailPage(props: { params: Promise<{ slug: string }> }) {
   const { slug } = await props.params;
-  const detail = await taskDetail(db, decodeURIComponent(slug));
+  // 앵커 행은 한 번만 읽는다 — 제목 옆 앵커 표지(taskDetail.area)와 앵커 토글(앵커 묶음 §3)이 같은 행을 나눠 쓴다.
+  const anchorRows = await listAnchors(db);
+  const detail = await taskDetail(db, decodeURIComponent(slug), anchorRows);
   if (!detail) notFound();
 
   // 절 블록 재료 — 절 스냅샷은 렌더용으로 한 번만 읽어 이력 로더에 넘긴다(이력 로더와의 이중 로드
@@ -39,12 +41,11 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
   // curated가 가리고 있을 때만 재조회한다 — source가 'cwc'면 본문이 곧 CWC 원문이라 그대로 쓴다
   // (편집 중 대조가 어느 페이지에서든 가능해야 함, 목업 ②).
   const sectionEntry = (await loadEntitySections(db, "task", [detail.taskId])).get(detail.taskId) ?? {};
-  const [historyView, cwcDescription, anchorRows] = await Promise.all([
+  const [historyView, cwcDescription] = await Promise.all([
     loadEntityHistory(db, "task", detail.taskId, sectionEntry),
     detail.description.source === "curated"
       ? loadCwcDescription(db, "task", detail.taskId)
       : detail.description.text,
-    listAnchors(db), // 앵커 토글 상태(앵커 묶음 §3)
   ]);
 
   const linkStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none" };

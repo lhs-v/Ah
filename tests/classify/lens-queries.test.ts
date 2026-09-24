@@ -27,6 +27,7 @@ import {
 } from "@/db/schema";
 import { and, eq } from "drizzle-orm";
 import { RESIDUAL_ANCHOR, hueForPosition } from "@/anchors/palette";
+import { listAnchors } from "@/anchors/store";
 import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 
 // 공통 시드: rl 태스크(논문 2편) + lm 태스크(논문 1편) — 둘 다 앵커(rl position 0 · lm position 1). 벡터는 축 단위.
@@ -115,6 +116,14 @@ describe("taskDetail — 메타·논문·자원·후보", () => {
     expect(d!.area).toEqual({ anchorId: s.rlA.anchorId, name: "reinforcement learning", hue: hueForPosition(0) });
     // 연도 내림: RL Low(2023) 먼저, RL High(2022) 뒤
     expect(d!.papers.map((p) => p.title)).toEqual(["RL Low", "RL High"]);
+  });
+
+  it("앵커 행을 넘기면 그것을 쓴다(페이지가 listAnchors를 한 번 읽어 토글과 나눠 쓴다 — 이음 e) · 안 넘기면 스스로 읽는다", async () => {
+    const db = await createTestDb();
+    const s = await seedTree(db);
+    expect((await taskDetail(db, "reinforcement-learning", []))!.area).toBeNull(); // DB엔 앵커가 있어도 넘긴 행만 본다
+    const rows = await listAnchors(db);
+    expect((await taskDetail(db, "reinforcement-learning", rows))!.area).toEqual({ anchorId: s.rlA.anchorId, name: "reinforcement learning", hue: hueForPosition(0) });
   });
 
   it("앵커가 아닌 태스크는 area null — 소속은 논문 단위라 태스크엔 '대표 앵커'가 없다", async () => {

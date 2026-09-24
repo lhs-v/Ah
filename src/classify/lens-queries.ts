@@ -37,6 +37,7 @@ import {
   type AuthorPaperSnap,
   type InstitutionLink,
   type InstitutionProfileSnapshot,
+  type AnchorRow,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
 import {
@@ -174,13 +175,17 @@ export type TaskDetail = {
 /**
  * 태스크 상세: 메타·내 논문 목록(연도 내림·피인용 보조)·대표 자원·수집 후보.
  * slug 미존재 시 null(page가 notFound 처리).
+ * anchorRows(선택): 호출자가 이미 읽은 listAnchors 행 — 상세 페이지는 앵커 토글에도 같은 행을 쓰므로 한 번만 읽어
+ * 넘긴다(한 요청에 두 번 읽지 않게). 없으면 여기서 읽는다.
  */
-export async function taskDetail(db: Db, slug: string): Promise<TaskDetail | null> {
+export async function taskDetail(
+  db: Db, slug: string, anchorRows?: readonly Pick<AnchorRow, "id" | "kind" | "entityId" | "position">[],
+): Promise<TaskDetail | null> {
   const [task] = await db.select().from(tasks).where(eq(tasks.slug, slug));
   if (!task) return null;
 
   // 이 태스크가 앵커 자신인가(listAnchors ≤6행 — 소속 계산이 필요 없어 로더 대신). 색 = hueForPosition(position)(AnchorStat.hue와 같은 규칙).
-  const anchorRow = (await listAnchors(db)).find((a) => a.kind === "task" && a.entityId === task.id);
+  const anchorRow = (anchorRows ?? await listAnchors(db)).find((a) => a.kind === "task" && a.entityId === task.id);
   const area = anchorRow ? { anchorId: anchorRow.id, name: task.name, hue: hueForPosition(anchorRow.position) } : null;
 
   // 내 논문 목록(연도 내림 nulls last → 피인용 내림 nulls last → 제목 오름)
