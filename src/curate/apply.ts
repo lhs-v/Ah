@@ -53,6 +53,8 @@
 //
 // 원장 jsonb 형상은 **skeleton 판정 R8이 정본**이다(이 모듈은 그 형상을 쓰는 쪽이다):
 //   merge applied/proposed  before={fromName, fromSlug, toName} · after={to, toName}
+//     └ applied면 앵커 표지가 붙을 수 있다: anchor(from이 앵커였다) · anchorTo(to도 앵커라 from 행이 빠졌다).
+//       앵커가 아니었으면 키 자체가 없다(구 형상과 동일). 되돌리기(revert.ts ⑤)가 이 둘로 갈래를 고른다.
 //   rename applied/proposed before={name, aliases} · after={name, aliases} · evidence {} / {guard}
 //   split proposed          after={into:[{name, paperIds}]}
 //   discard proposed        after={}            ← 무엇을 하려는지는 action이, 왜는 reason이 든다
@@ -70,6 +72,7 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { entitySections, methodRevisions, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { mergeMethod } from "@/notes/merge-method";
+import { moveAnchorEntity } from "@/anchors/store";
 import { userTouched } from "./guards";
 import type { CurateDecision } from "./parse";
 
@@ -144,6 +147,17 @@ export function renameAliases(
   return Array.from(new Set(
     [...(current.aliases ?? []), current.name, ...next.aliases].filter((a) => a !== "" && a !== next.name),
   ));
+}
+
+/**
+ * 병합이 앵커에 한 일(`moveAnchorEntity` 결과) → 원장 before 표지(앵커 묶음 A10). **계산은 한 벌**이다 —
+ * 자동 경로(아래)와 사람 적용 경로(proposals.ts `applyProposal`)가 함께 쓴다(R11 규율: 사본이 갈리면 되돌리기가
+ * 병합 경로마다 달라진다). 앵커가 아니었으면 빈 객체라 before가 구 R8 형상 그대로다.
+ */
+export function anchorMark(move: "moved" | "dropped" | "none"): { anchor?: true; anchorTo?: true } {
+  if (move === "moved") return { anchor: true };
+  if (move === "dropped") return { anchor: true, anchorTo: true };
+  return {};
 }
 
 export async function applyCurateDecision(db: Db, d: CurateDecision): Promise<CurateApplyReport> {
@@ -225,9 +239,12 @@ export async function applyCurateDecision(db: Db, d: CurateDecision): Promise<Cu
       const evidence = await collectMergeEvidence(tx, m.from, m.to);
       const res = await mergeMethod(tx, m.from, m.to);
       if (!res.ok) return { ok: false as const, error: res.error };
+      // 앵커 이전(A10 · R20)은 병합 **성공 직후**다 — 위 실패 갈래는 throw가 아니라 return이라 트랜잭션이 커밋된다.
+      // 앞에 두면 merge_failed 회차에 병합 없이 앵커만 to로 옮겨진다.
+      const anchorMove = await moveAnchorEntity(tx, "method", m.from, m.to);
       await tx.insert(methodRevisions).values({
         methodId: m.from, action: "merge", status: "applied", actor: "llm",
-        before: { fromName: from.name, fromSlug: from.slug, toName: to.name },
+        before: { fromName: from.name, fromSlug: from.slug, toName: to.name, ...anchorMark(anchorMove) },
         after: { to: to.id, toName: to.name },
         reason: m.reason, evidence,
       });

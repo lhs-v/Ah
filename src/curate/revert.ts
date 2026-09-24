@@ -10,6 +10,8 @@
  *   · 절: evidence.sectionKeys 중 to에 아직 있는 키만 from으로. **from에 같은 키가 다시 생겼으면 건너뛴다** —
  *     PK가 (kind, entityId, sectionKey)라 그대로 update하면 PK 위반으로 트랜잭션 전체가 날아간다.
  *   · 이력(entity_revisions)은 **옮기지 않는다**(이관된 채 둔다) — 스펙 §3.3. 인과는 되쓰지 않는다.
+ *   · 앵커(앵커 묶음 A10): 원장 before의 표지대로 — anchor면 to로 갔던 앵커 행을 from으로 되돌리고(같은 행),
+ *     anchor+anchorTo면 to 행은 두고 from을 addAnchor로 다시 올린다(상한 6이 차 있으면 건너뛴다).
  *
  * 병합 대상 to는 **methods.merged_into_id**(from 행)에서 **먼저** 읽는다 — 살아 있는 포인터가 진실이고, jsonb는
  * 적힌 시점에 멈춰 있다(merged_into_id는 T2의 계약이다). 그것이 null일 때만 원장 `after.to`로 **폴백**한다:
@@ -24,6 +26,7 @@ import { and, desc, eq, gt } from "drizzle-orm";
 import { entitySections, methodRevisions, methods, paperMethods, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { isUuid } from "@/app/api/authors/[id]/author-identity";
+import { addAnchor, moveAnchorEntity } from "@/anchors/store";
 
 export type RevertMethodResult = { ok: true } | { ok: false; error: string; status: 404 | 409 };
 
@@ -161,6 +164,18 @@ export async function revertMethodRevision(db: Db, revisionId: string): Promise<
 
       // ④ from 되살리기
       await tx.update(methods).set({ status: "active", mergedIntoId: null }).where(eq(methods.id, fromId));
+
+      // ⑤ 앵커 되돌리기 — 원장 before 표지가 병합 때 일어난 일을 말한다(apply.ts anchorMark).
+      //   anchor만: from 앵커 행이 to로 옮겨졌다 → 그 행을 from으로. 사람이 그 사이 내렸으면 "none"(무동작 —
+      //     되돌리기가 사람의 내림을 되살리지 않는다, ① 링크 규율과 같다).
+      //   anchor+anchorTo: to가 원래 앵커라 from 행이 지워졌다 → to 행을 옮기면 병합 전부터 있던 to 앵커를
+      //     빼앗으므로 from만 새로 올린다. addAnchor가 상한·중복·active를 본다 — ④ 뒤에 두는 이유(from이 방금
+      //     active가 됐다). limit이면 조용히 건너뛴다: 상한은 API 규칙이고 되돌리기도 그 밖으로 나가지 않는다.
+      const mark = (row.before ?? {}) as { anchor?: unknown; anchorTo?: unknown };
+      if (mark.anchor === true) {
+        if (mark.anchorTo === true) await addAnchor(tx, "method", fromId);
+        else await moveAnchorEntity(tx, "method", toId, fromId);
+      }
     } else {
       // rename 되돌리기 — before의 name·aliases 둘만 되돌린다(slug는 병합 흡수의 열쇠라 개명이 안 건드린다).
       const before = (row.before ?? {}) as { name?: unknown; aliases?: unknown };

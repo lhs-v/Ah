@@ -23,6 +23,9 @@
  *     created_reason에 원장 id). paper_methods는 **update 이동**이라 source·quotes가 따라온다. 원 개념은
  *     링크가 0이면 status 'discarded'(카탈로그에서 내린다 — merged가 아니다: 흡수처가 없다).
  *   · discard → 링크 전량 삭제 + status 'discarded'.
+ *   · 앵커(앵커 묶음 A10): merge는 병합 성공 직후 `moveAnchorEntity`로 앵커 행을 to로 옮기고 before에 `anchorMark`
+ *     표지(apply.ts 한 벌) · discard와 링크 0이 된 split은 `dropAnchorEntity`로 행을 내리고 before에 `anchor: true`
+ *     (되돌리기 불가 — 기록만).
  *   · 넷 다 원장 행을 `status='applied' · actor='user'`로 굳히고 `before`를 **적용 시점의 실제 값**으로
  *     덮어쓴다(제안 적립 시점의 before는 그 사이 사람이 고쳤으면 거짓이다 — 되돌리기가 그 거짓을 복원하면 안 된다).
  *     actor가 user가 되는 것은 부작용이 아니라 계약이다 — 안전장치 `userTouched`(§3.2)가 이 행을 사람 흔적으로
@@ -35,7 +38,8 @@ import { methodRevisions, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { isUuid } from "@/app/api/authors/[id]/author-identity";
 import { mergeMethod } from "@/notes/merge-method";
-import { collectMergeEvidence, renameAliases } from "./apply"; // R11·m2 — merge evidence·개명 별칭 계산은 T5 소유, 여기선 부르기만 한다
+import { anchorMark, collectMergeEvidence, renameAliases } from "./apply"; // R11·m2·A10 — 계산은 apply.ts 한 벌, 여기선 부르기만 한다
+import { dropAnchorEntity, moveAnchorEntity } from "@/anchors/store";
 
 export type ProposalAction = "merge" | "rename" | "split" | "discard";
 /** 왜 자동이 아니었나(R15) — T5가 강등 행 evidence.guard에 적는다. split·discard는 애초에 자동이 아니라 null. */
@@ -184,12 +188,13 @@ export async function applyProposal(db: Db, revisionId: string): Promise<Proposa
       // 트랜잭션 안에서 부르면 savepoint다(기관 rebuild 선례) — mergeMethod는 자기 transaction을 연다.
       const merged = await mergeMethod(tx, row.methodId, to);
       if (!merged.ok) return { ok: false, status: 409, error: MERGE_TARGET_INVALID };
+      const anchorMove = await moveAnchorEntity(tx, "method", row.methodId, to); // 병합 성공 직후(apply.ts와 같은 순서 규칙 — R20)
       // R8 형상 + D-T6-9(값은 적용 시점의 실제 값). after의 toName도 여기서 굳힌다 — 제안 행의 toName은
       // 적립 시점의 이름이라 그 사이 개명됐으면 거짓이고, T9 라벨이 그것을 읽는다.
       await tx.update(methodRevisions)
         .set({
           status: "applied", actor: "user",
-          before: { fromName: target.name, fromSlug: target.slug, toName: toRow.name },
+          before: { fromName: target.name, fromSlug: target.slug, toName: toRow.name, ...anchorMark(anchorMove) },
           after: { to, toName: toRow.name },
           evidence,
         })
@@ -203,6 +208,7 @@ export async function applyProposal(db: Db, revisionId: string): Promise<Proposa
       ? { name: target.name, aliases: target.aliases ?? [] }
       : { name: target.name, aliases: target.aliases ?? [], status: target.status };
 
+    let droppedAnchor = false; // discard·링크 0 split이 앵커를 내렸는가 → before.anchor 표지
     if (row.action === "rename") {
       const after = (row.after ?? {}) as { name?: unknown; aliases?: unknown };
       if (typeof after.name !== "string" || after.name.trim() === "") {
@@ -246,15 +252,17 @@ export async function applyProposal(db: Db, revisionId: string): Promise<Proposa
       if (left.length === 0) {
         // 흡수처가 없으니 merged가 아니라 discarded다(§3.2 — 카탈로그에서 내린다).
         await tx.update(methods).set({ status: "discarded" }).where(eq(methods.id, row.methodId));
+        droppedAnchor = await dropAnchorEntity(tx, "method", row.methodId); // discarded 개념은 앵커일 수 없다
       }
     } else {
       await tx.delete(paperMethods).where(eq(paperMethods.methodId, row.methodId));
       await tx.update(methods).set({ status: "discarded" }).where(eq(methods.id, row.methodId));
+      droppedAnchor = await dropAnchorEntity(tx, "method", row.methodId);
     }
 
     // actor='user'는 계약이다 — userTouched(§3.2)가 이 행을 사람 흔적으로 읽는다(머리주석).
     await tx.update(methodRevisions)
-      .set({ status: "applied", actor: "user", before })
+      .set({ status: "applied", actor: "user", before: droppedAnchor ? { ...before, anchor: true } : before })
       .where(eq(methodRevisions.id, row.id));
     return { ok: true };
   });
