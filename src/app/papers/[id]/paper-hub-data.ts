@@ -2,8 +2,6 @@ import { asc, desc, eq, sql } from "drizzle-orm";
 import {
   paperTasks,
   tasks,
-  taskAreaMap,
-  myAreas,
   paperMethods,
   methods,
   paperRepos,
@@ -12,14 +10,13 @@ import {
   benchmarks,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { MISC_AREA } from "@/classify/my-areas";
+import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
+import { RESIDUAL_HUE } from "@/anchors/palette";
+import type { AnchorKind } from "@/anchors/vocab";
 
-// 허브 헤더·개요 자원 블록 데이터 (E-3 §3). 논문 1편 스코프라 단순 select — N+1 없이 편당 소수 쿼리.
-// 색은 내 Area(myAreas.hue) — 새 색 발명 금지. 미매핑 태스크는 회색 폴백(칩 목록엔 매핑된 것만 노출).
-
-// S-Task C2: MISC 폴백은 my-areas.ts MISC_AREA(팔레트 소유자)에서 파생 — 구 리터럴 사본
-// ("library MISC_AREA와 동일" 주석 동기화) 제거. 색점(MISC_HUE)도 같은 원천의 hue.
-const MISC_HUE = MISC_AREA.hue; // 미매핑 태스크 색점
+// 허브 헤더·개요 자원 블록 데이터 (E-3 §3). 논문 1편 스코프라 단순 select — N+1 없이 편당 소수 쿼리 + 앵커 로더 1회.
+// 색은 앵커 position 팔레트 — 새 색 발명 금지. 논문 칩 = 그 논문의 앵커(잔여면 칩 없음 — A3). 태스크 칩 색 = 그 태스크가
+// **앵커 자신**일 때만 앵커 색(교차 표지 재료), 아니면 잔여 회색(RESIDUAL_HUE).
 
 // C-1④: task/concept/benchmark 출처 정렬 — cwc(수확) 우선, note_auto(비승인 자동 링크) 후순위,
 // 그 사이(manual/mentions/note)는 동순위. 출처 뒤섞임으로 인한 비결정적 나열 방지.
@@ -34,12 +31,12 @@ export type PaperTaskChip = {
   isPrimary: boolean;
   /** 링크 출처(cwc·note_auto·manual·note…) — 배지(primarySourceBadge)와 [빼기] 대상 판정의 재료. */
   source: string;
-  hue: string; // 매핑된 내 Area hue, 없으면 회색
-  areaName: string | null; // 매핑된 내 Area 이름(교차분야 판별용) — 미매핑이면 null
-  areaSlug: string | null;
+  hue: string; // 이 태스크가 앵커 자신이면 그 앵커 색, 아니면 잔여 회색
+  anchorId: string | null; // 이 태스크가 앵커 자신일 때 그 앵커 id(교차 판별 — R17 키) — 아니면 null
+  anchorName: string | null;
 };
 
-export type PaperArea = { name: string; slug: string; hue: string };
+export type PaperArea = { anchorId: string; kind: AnchorKind; name: string; slug: string; hue: string };
 
 export type PaperConceptChip = { methodId: string; slug: string; name: string };
 
@@ -63,8 +60,7 @@ export type PaperArtifactRow = {
 
 export type PaperHubData = {
   taskChips: PaperTaskChip[];
-  // 논문 1편당 Area 1개(서재와 동일 원천 — primary task → taskAreaMap → myAreas). primary task
-  // 자체가 없으면 null(그 외엔 서재처럼 항상 MISC_AREA로 폴백해 "미분류"를 감추지 않는다).
+  // 논문 1편당 앵커 1개(서재·지도와 같은 로더 — 벡터 유사도 1순위). 잔여(문턱 미달·벡터 없음)면 null.
   paperArea: PaperArea | null;
   conceptChips: PaperConceptChip[];
   benchmarkChips: PaperBenchmarkChip[]; // 벤치마크 플랜 Task 6 — 개념 칩과 동형(레인만 추가)
@@ -75,9 +71,7 @@ export type PaperHubData = {
 
 /** 논문 1편의 허브 헤더·개요 자원 데이터 일괄 조회. */
 export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHubData> {
-  // ── 태스크 칩: paperTasks → tasks(이름·slug) + taskAreaMap → myAreas(색·이름). isPrimary 우선,
-  //    그다음 출처(cwc→…→note_auto), 그다음 이름 — 결정론. areaName/areaSlug는 논문 Area와
-  //    같은 조인 결과를 재사용해 파생(Step 아래 — 새 쿼리 추가 없음). ──
+  // ── 태스크 칩: paperTasks → tasks(이름·slug). isPrimary 우선, 그다음 출처(cwc→…→note_auto), 그다음 이름 — 결정론. ──
   const ptRows = await db
     .select({
       taskId: paperTasks.taskId,
@@ -85,35 +79,32 @@ export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHu
       source: paperTasks.source,
       slug: tasks.slug,
       name: tasks.name,
-      hue: myAreas.hue,
-      areaName: myAreas.name,
-      areaSlug: myAreas.slug,
     })
     .from(paperTasks)
     .innerJoin(tasks, eq(tasks.id, paperTasks.taskId))
-    .leftJoin(taskAreaMap, eq(taskAreaMap.taskId, paperTasks.taskId))
-    .leftJoin(myAreas, eq(myAreas.id, taskAreaMap.myAreaId))
     .where(eq(paperTasks.paperId, paperId))
     .orderBy(desc(paperTasks.isPrimary), SOURCE_RANK_SQL(paperTasks.source), asc(tasks.name));
-  const taskChips: PaperTaskChip[] = ptRows.map((r) => ({
-    taskId: r.taskId,
-    slug: r.slug,
-    name: r.name,
-    isPrimary: r.isPrimary,
-    source: r.source,
-    hue: r.hue ?? MISC_HUE,
-    areaName: r.areaName ?? null,
-    areaSlug: r.areaSlug ?? null,
-  }));
-  // 논문 Area = primary task 행의 Area(서재 areaOfPaper와 동일 원천). primary task 행이 아예
-  // 없으면 null(paperTasks 없는 논문) — 있는데 미매핑이면 서재와 동형으로 MISC_AREA 폴백.
-  const primaryRow = ptRows.find((r) => r.isPrimary);
-  const paperArea: PaperArea | null = primaryRow
-    ? {
-        name: primaryRow.areaName ?? MISC_AREA.name,
-        slug: primaryRow.areaSlug ?? MISC_AREA.slug,
-        hue: primaryRow.hue ?? MISC_AREA.hue,
-      }
+  // 앵커(로더 1회). 태스크 앵커는 tasks.slug가 유일하므로 kind='task' 안에서 slug로 짝짓는다(AnchorStat엔 entityId가 없다).
+  const view = await loadPaperAnchors(db);
+  const taskAnchorBySlug = new Map(view.anchors.filter((a) => a.kind === "task").map((a) => [a.slug, a] as const));
+  const taskChips: PaperTaskChip[] = ptRows.map((r) => {
+    const a = taskAnchorBySlug.get(r.slug);
+    return {
+      taskId: r.taskId,
+      slug: r.slug,
+      name: r.name,
+      isPrimary: r.isPrimary,
+      source: r.source,
+      hue: a?.hue ?? RESIDUAL_HUE,
+      anchorId: a?.id ?? null,
+      anchorName: a?.name ?? null,
+    };
+  });
+  // 논문 앵커(primary task와 무관 — 소속은 벡터 유사도). 잔여면 null(칩을 달지 않는다).
+  const pa = paperAnchorOf(view, paperId);
+  const stat = pa.anchorId ? view.anchors.find((a) => a.id === pa.anchorId) : undefined;
+  const paperArea: PaperArea | null = stat
+    ? { anchorId: stat.id, kind: stat.kind, name: stat.name, slug: stat.slug, hue: stat.hue }
     : null;
 
   // ── 개념 칩: paperMethods → methods. 출처(cwc→…→note_auto) → 이름 순 결정론. C-2: 전량 반환

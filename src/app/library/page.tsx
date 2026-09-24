@@ -7,29 +7,25 @@ import {
   authors,
   citations,
   highlights,
-  paperTasks,
-  taskAreaMap,
-  myAreas,
   paperRepos,
   paperArtifacts,
   venues,
 } from "@/db/schema";
 import { venueLabel, metaSourceBadge } from "../display-helpers";
 import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants";
-import { MISC_AREA } from "@/classify/my-areas";
+import { loadPaperAnchors } from "@/anchors/load";
+import { libraryAnchors } from "../library-anchors";
 import UploadForm from "../upload-form";
 import RetryButton from "../retry-button";
 import { PaperMetaLine } from "../ui";
-import LibraryFilters, { type SortKey, type AreaChip, type VenueOption } from "../library-filters";
+import LibraryFilters, { type SortKey, type VenueOption } from "../library-filters";
 import LibraryProgress, { ContinueReading } from "../library-progress";
 import LibraryMapStatus from "../library-map-status";
 import QueueStateButtons from "../queue-state-buttons";
 import { withFrom } from "../nav-back";
 import { tFull } from "../terms";
 
-// E-3 §1.10: lane 철거 — 서재 칩·행 색은 내 Area(myAreas). 태스크 없음/미매핑=misc(회색).
-// S-Task C2: 폴백 상수는 my-areas.ts MISC_AREA(팔레트 소유자)에서 파생 — 리터럴 사본 3곳
-// (여기·paper-hub-data·lens-queries)이 주석 상호 참조로만 동기화되던 표류를 SSOT import로 대체.
+// 앵커 묶음: 서재 칩·행 색은 앵커(요청당 로더 1회 — 소속은 저장하지 않고 읽기 시 계산). 어느 앵커에도 안 든 논문은 잔여(회색).
 
 export const dynamic = "force-dynamic";
 
@@ -61,7 +57,7 @@ export default async function LibraryPage({
   const VALID: SortKey[] = ["added", "citations", "year"];
   const sort: SortKey = VALID.includes(sortRaw as SortKey) ? (sortRaw as SortKey) : "added";
   const q = (qRaw ?? "").trim();
-  // lane URL 파라미터는 유지하되 값은 내 Area slug(칩 소스 교체 — T3에서 교체 완료).
+  // lane URL 파라미터는 유지하되 값은 앵커 키(anchorId | "residual" — library-anchors.ts).
   const area = (laneRaw ?? "").trim() || null;
 
   // W2-1(?from= 규약): 서재발 링크의 from = 현재 쿼리스트링 포함 — 복귀 시 필터·정렬이 그대로 보존된다.
@@ -115,21 +111,8 @@ export default async function LibraryPage({
   const modelCountOf = new Map(modelCountRows.map((r) => [r.paperId, Number(r.n)]));
   // (구 pendingReconcile 카운트 쿼리는 G-3에서 "인용 확인" 링크 제거와 함께 삭제 — nav 뱃지가 합산 전담.)
 
-  // E-3 §1.10: 논문 → 내 Area. primary task → taskAreaMap → myAreas. 미매핑·무태스크는 misc.
-  const areaRows = await db
-    .select({ paperId: paperTasks.paperId, slug: myAreas.slug, name: myAreas.name, hue: myAreas.hue })
-    .from(paperTasks)
-    .innerJoin(taskAreaMap, eq(taskAreaMap.taskId, paperTasks.taskId))
-    .innerJoin(myAreas, eq(myAreas.id, taskAreaMap.myAreaId))
-    .where(eq(paperTasks.isPrimary, true));
-  const areaOfPaper = new Map(areaRows.map((r) => [r.paperId, { slug: r.slug, name: r.name, hue: r.hue }]));
-  const myAreaOf = (id: string) => areaOfPaper.get(id) ?? MISC_AREA;
-  // 칩 목록: 실제로 서재에 논문이 있는 Area만(순서=myAreas.position). misc는 실제 미매핑 논문 있을 때만.
-  const activeAreaRows = await db.select().from(myAreas).orderBy(myAreas.position);
-  const presentSlugs = new Set(rows.map((p) => myAreaOf(p.id).slug));
-  const areaChips: AreaChip[] = activeAreaRows
-    .filter((a) => presentSlugs.has(a.slug))
-    .map((a) => ({ slug: a.slug, name: a.name, hue: a.hue }));
+  // 앵커 묶음: 논문 → 앵커(로더 1회). 칩·행 라벨·빈 상태는 한 벌(library-anchors — 칩과 행이 갈라지지 않게).
+  const anchorLib = libraryAnchors(await loadPaperAnchors(db), rows.map((p) => p.id));
 
   // 출처 셀렉트 옵션(07-18 사용자: 필터는 서재 안에서 직접) — 편수 있는 정본만 + 미게재.
   //   /venues와 같은 규칙(편수순·미게재는 나란한 옵션·키 "none").
@@ -149,7 +132,7 @@ export default async function LibraryPage({
   // 검색 q도 제목·1저자명 매칭을 firstOf 맵 재사용으로 TS에서 처리(별도 조인 불필요 — 스펙 §3.7).
   const needle = q.toLowerCase();
   const filtered = rows.filter((p) => {
-    if (area && myAreaOf(p.id).slug !== area) return false;
+    if (area && anchorLib.labelOf(p.id).key !== area) return false;
     // venue 필터: NONE_SLUG=미게재(venueId null), slug=해당 정본만. 미지 slug·미게재 0편은
     // 무필터(셀렉트도 "전체 출처" 표시 — 합치, 07-19 리뷰).
     if (venueParam === NONE_SLUG && noneSelectable && p.venueId != null) return false;
@@ -192,7 +175,13 @@ export default async function LibraryPage({
       <UploadForm />
       <ContinueReading titles={titleMap} />
       {/* 출처 상태 표시·해제는 필터 바의 출처 셀렉트가 전담(구 별도 칩 줄은 중복이라 제거, 07-18 사용자). */}
-      <LibraryFilters sort={sort} q={q} lane={area} areas={areaChips} venue={venueParam} venueOptions={venueOptions} />
+      <LibraryFilters sort={sort} q={q} lane={area} areas={anchorLib.chips} venue={venueParam} venueOptions={venueOptions} />
+      {anchorLib.emptyHint && (
+        <p style={{ fontSize: 12, color: "var(--muted)", margin: "6px 0 10px" }}>
+          {anchorLib.emptyHint}{" "}
+          <Link href={withFrom("/graph", selfPath)} style={{ color: "var(--link)" }}>지도 범례 →</Link>
+        </p>
+      )}
       {rows.length === 0 && <p style={{ color: "var(--muted)" }}>아직 논문이 없습니다. PDF를 업로드해 보세요.</p>}
       {rows.length > 0 && filtered.length === 0 && (
         <p style={{ color: "var(--muted)" }}>조건에 맞는 논문이 없습니다.</p>
@@ -201,7 +190,7 @@ export default async function LibraryPage({
         const fa = firstOf.get(p.id);
         const nAuthors = countOf.get(p.id) ?? 0;
         const nHighlights = highlightOf.get(p.id) ?? 0;
-        const rowArea = myAreaOf(p.id);
+        const rowArea = anchorLib.labelOf(p.id);
         const org = p.org ?? fa?.affiliation ?? null;
         const badge = STATUS_BADGE[p.status];
         const year = p.publicationDate?.slice(0, 7) ?? null;

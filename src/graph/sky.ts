@@ -9,7 +9,7 @@
 export type SkyRow = {
   id: string;
   t: number | null; // 발표 연+월 연속값(monthValue) — null=무날짜
-  hue: string; // 내 Area hue(미분류=회색)
+  hue: string; // 앵커 hue(잔여=회색)
   milestone: boolean; // 이정표 → 금 테두리
   createdAtMs: number; // 수집 시각 — 최근 2주 신규 글로우 판정
 };

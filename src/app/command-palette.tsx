@@ -83,7 +83,7 @@ export default function CommandPalette() {
       org: it.org,
       orgs: it.orgs,
       primaryTaskSlug: it.primaryTaskSlug,
-      anchorName: it.myAreaName, // 중간 상태(m28): MatchableNode 키만 앵커로. 값 칸 PaletteItem.myAreaName은 T8이 /api/palette와 함께 개명한다
+      anchorName: it.anchorName,
       methodSlugs: it.methodSlugs,
     }));
     const matched = matchNodes(matchable, query);

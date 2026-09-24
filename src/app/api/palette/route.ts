@@ -1,6 +1,6 @@
 /**
  * GET /api/palette — ⌘K 커맨드 팔레트 소스(1회 fetch 세션 캐시).
- *   논문(id·제목·저자·org·myArea)·태스크·개념(메서드 2편+)·정적 페이지.
+ *   논문(id·제목·저자·org·앵커)·태스크·개념(메서드 2편+)·정적 페이지.
  *   매칭은 클라가 matchNodes(singularity) 재사용 — 각 항목을 MatchableNode 필드로 평탄화해 전달.
  */
 import { NextResponse } from "next/server";
@@ -11,8 +11,6 @@ import {
   paperAuthors,
   authors,
   paperTasks,
-  taskAreaMap,
-  myAreas,
   tasks,
   methods,
   paperMethods,
@@ -21,6 +19,7 @@ import {
 } from "@/db/schema";
 import { nodeAlias } from "@/graph/node-alias";
 import { t } from "@/app/terms";
+import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
 
 // 팔레트 항목: 이동 대상(href)+표시(label/sub)+matchNodes용 매칭 필드(제목·별칭·org·태스크·Area·메서드).
 export type PaletteItem = {
@@ -35,7 +34,7 @@ export type PaletteItem = {
   org?: string | null;
   orgs?: string[];
   primaryTaskSlug?: string | null;
-  myAreaName?: string | null;
+  anchorName?: string | null; // 논문의 앵커 이름(잔여 null) — matchNodes의 anchorName 필드
   methodSlugs?: string[];
 };
 
@@ -45,7 +44,7 @@ const CONCEPT_MIN_PAPERS = 2;
 export async function GET() {
   const items: PaletteItem[] = [];
 
-  // ── 논문: 제목·1저자·org·myArea ──
+  // ── 논문: 제목·1저자·org·주 태스크·앵커 ──
   const paperRows = await db
     .select({ id: papers.id, title: papers.title, org: papers.org })
     .from(papers);
@@ -56,21 +55,20 @@ export async function GET() {
     .innerJoin(authors, eq(paperAuthors.authorId, authors.id))
     .where(eq(paperAuthors.position, 0));
   const firstOf = new Map(firstAuthorRows.map((a) => [a.paperId, a]));
-  // 논문 → 내 Area명(primary task→taskAreaMap→myAreas).
-  const areaRows = await db
-    .select({ paperId: paperTasks.paperId, name: myAreas.name, taskSlug: tasks.slug })
+  // 논문 → 주 태스크 slug(primaryTaskSlug 매칭 — 구 조인은 내 Area 매핑된 주 태스크만 실었다; 이제 주 태스크 전부).
+  const primaryRows = await db
+    .select({ paperId: paperTasks.paperId, taskSlug: tasks.slug })
     .from(paperTasks)
-    .innerJoin(taskAreaMap, eq(taskAreaMap.taskId, paperTasks.taskId))
-    .innerJoin(myAreas, eq(myAreas.id, taskAreaMap.myAreaId))
     .innerJoin(tasks, eq(tasks.id, paperTasks.taskId))
     .where(eq(paperTasks.isPrimary, true));
-  const areaOf = new Map(areaRows.map((r) => [r.paperId, { name: r.name, taskSlug: r.taskSlug }]));
+  const primaryOf = new Map(primaryRows.map((r) => [r.paperId, r.taskSlug]));
+  // 논문 → 앵커 이름(로더 1회 — 잔여는 null).
+  const anchorView = await loadPaperAnchors(db);
 
   for (const p of paperRows) {
     const title = p.title ?? "(제목 인식 중)";
     const fa = firstOf.get(p.id);
     const org = p.org ?? fa?.affiliation ?? null;
-    const area = areaOf.get(p.id);
     const subParts: string[] = [];
     if (fa?.name) subParts.push(fa.name);
     if (org) subParts.push(org);
@@ -83,8 +81,8 @@ export async function GET() {
       title,
       alias: nodeAlias(title),
       org,
-      primaryTaskSlug: area?.taskSlug ?? null,
-      myAreaName: area?.name ?? null,
+      primaryTaskSlug: primaryOf.get(p.id) ?? null,
+      anchorName: paperAnchorOf(anchorView, p.id).name,
     });
   }
 

@@ -284,7 +284,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                   </div>
 
                   {/* 칩 3레인(C-2① — C-1④ "한 줄+구분자+개념 4개+K" 안을 레인 구조로 교체, 잔재 0):
-                      Area 리드 칩(라벨 없음) → 분야 레인(라벨+칩, 실선) → 개념 레인(라벨+칩, 점선·전량).
+                      앵커 리드 칩(라벨 없음 — 앵커 엔티티 페이지로) → 분야 레인(라벨+칩, 실선) → 개념 레인(라벨+칩, 점선·전량).
                       사용자 피드백: 서로 다른 디자인으로 줄 바꿔 구분 + +K 숨김 폐지(전부 표시).
                       라벨은 terms.ts 단일 원천(tKo). provenance(cwc/note_auto)는 칩에 안 보임 —
                       title 툴팁 한 마디만(감사 표면 아님). */}
@@ -292,9 +292,9 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                     <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
                       {hub.paperArea && (
                         <Link
-                          href={`/tasks?area=${hub.paperArea.slug}`}
-                          title={`${hub.paperArea.name} 분야`}
-                          aria-label={`${hub.paperArea.name} 분야`}
+                          href={ENTITY_PAGE_HREF[hub.paperArea.kind](hub.paperArea.slug)}
+                          title={`${hub.paperArea.name} 앵커`}
+                          aria-label={`${hub.paperArea.name} 앵커`}
                           style={{
                             display: "inline-flex",
                             alignItems: "center",
@@ -325,11 +325,9 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                         href={ENTITY_PAGE_HREF.task}
                         variant="solid"
                         items={hub.taskChips.map((t) => {
-                          // 교차분야 신호: 이 task의 Area가 논문 Area와 다를 때만 색점 유지 — defect ⓑ
-                          // (task별 색점이 "논문 Area"로 오인됨) 해소의 핵심: 평소엔 무점, 다를 때만 예외.
-                          // title도 교차분야 분기 전용 — 개념·벤치마크와 달리 "· 분야" 접미가 없다(비대칭).
-                          const crossDomain = !!(hub.paperArea && t.areaSlug && t.areaSlug !== hub.paperArea.slug);
-                          const unmapped = !t.areaSlug;
+                          // 교차 신호: 이 task가 **다른** 앵커 자신일 때만 색점 — 평소엔 무점(defect ⓑ 해소 유지).
+                          // 비교 키는 anchorId(R17). title도 교차 분기 전용 — 개념·벤치마크와 달리 접미가 없다(비대칭).
+                          const crossDomain = !!(hub.paperArea && t.anchorId && t.anchorId !== hub.paperArea.anchorId);
                           // 주 태스크 근거 배지(§3) — primary 칩에만. 자동으로 정해진 배치라는 사실을
                           // 감추지 않는다(바꾸기·빼기는 바로 아래 PrimaryTaskControl).
                           const badge = t.isPrimary ? primarySourceBadge(t.source)?.label : undefined;
@@ -337,7 +335,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                             key: t.taskId,
                             slug: t.slug,
                             name: t.name,
-                            title: unmapped ? "분야 미매핑" : crossDomain ? `${t.name} · ${t.areaName} 분야(교차)` : t.name,
+                            title: crossDomain ? `${t.name} · ${t.anchorName} 앵커(교차)` : t.name,
                             dot: crossDomain ? t.hue : undefined,
                             badge,
                           };

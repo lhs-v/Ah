@@ -1,8 +1,8 @@
 "use client";
 
-// 서재 필터 바 — 검색(300ms 디바운스)·내 Area 칩·정렬. 모든 갱신은 기존 URL 파라미터를 보존한 채
+// 서재 필터 바 — 검색(300ms 디바운스)·앵커 칩·정렬. 모든 갱신은 기존 URL 파라미터를 보존한 채
 // 해당 키만 바꿔 router.replace(빈 값은 키 삭제). 정렬 셀렉트는 구 sort-select.tsx를 흡수했다.
-// E-3 §1.10: lane 칩 → 내 Area 칩(소스만 교체 — URL 파라미터는 lane 유지, 값이 Area slug).
+// 앵커 묶음: 칩 = 앵커(+잔여) — URL 파라미터 이름은 lane 유지, 값은 anchorId | "residual"(R17).
 // E-3 T4: 서재가 /library로 이동 — replace 경로를 usePathname으로 유도(홈 /와 미충돌).
 
 import { useEffect, useRef, useState } from "react";
@@ -16,8 +16,8 @@ const SORT_OPTIONS = [
 
 export type SortKey = (typeof SORT_OPTIONS)[number]["value"];
 
-// 내 Area 칩 데이터(서버에서 활성 Area만 전달) — slug=필터 값, name=라벨, hue=활성 색.
-export type AreaChip = { slug: string; name: string; hue: string };
+// 앵커 칩 데이터(서버 library-anchors.ts가 조립 — 서재에 소속 논문이 있는 앵커만 + 잔여) — key=필터 값, name=라벨, hue=활성 색.
+export type AreaChip = { key: string; name: string; hue: string };
 // 출처 옵션(§9, 07-18 사용자: 필터는 서재 안에서 직접) — 서버가 편수 있는 정본+미게재만 전달.
 //   slug "none"=미게재 — /venues·지도 ?venue=와 같은 예약 키.
 export type VenueOption = { slug: string; shortName: string; n: number };
@@ -148,11 +148,11 @@ export default function LibraryFilters({
           전체
         </button>
         {areas.map((a) => {
-          const active = lane === a.slug;
+          const active = lane === a.key;
           return (
             <button
-              key={a.slug}
-              onClick={() => apply({ lane: active ? "" : a.slug })}
+              key={a.key}
+              onClick={() => apply({ lane: active ? "" : a.key })}
               style={{
                 fontSize: 12,
                 padding: "3px 9px",
