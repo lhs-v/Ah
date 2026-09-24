@@ -3,7 +3,7 @@
 // 인용 확인(07-18 개편 — 구 "인용 대사/대조/재검토" 명칭 통일 + 사용자 "근거 알아보기 힘듦" 해소):
 //   pending은 성격이 다른 두 질문이라 섹션 분리 —
 //   A) 신원 확인(matchKey=fuzzy): 3층 퍼지 매칭 — "이 참고문헌 항목이 정말 그 논문인가?" 발췌 대조.
-//   B) 성격 판정(LLM 저확신 승격): 신호 0·빗변 아님·Ollama conf<0.7 — "하중인가 명목인가?"
+//   B) 성격 판정(LLM 저확신 승격): 신호 0·명목 증거 0·Ollama가 load라 했으나 conf<0.7(nominal 판정은 확신 무관 적용 — 2026-09-24) — "하중인가 명목인가?"
 //   근거 칩 — B(성격)는 카드 체크리스트와 동일 공식 용어(Highly Influential·Methods·Mentions)+빗변·LLM,
 //   A(신원)는 3층 매칭 근거(성·연도·제목 토큰 — detect FuzzyEvidence, 07-18 대조 UI).
 
@@ -62,7 +62,7 @@ function EvidenceChips({ s }: { s: Signals }) {
         chip(
           true,
           `LLM 기울기: ${s.llmTier === "load" ? "load(하중)" : "nominal(명목)"} (자기확신 ${(s.llmConfidence ?? 0).toFixed(2)})`,
-          "단일 판정 + 자기확신 — 확률이 아니며 load/nominal 비교 점수도 아님. 0.7 미만이라 사람 몫으로 승격됨",
+          "단일 판정 + 자기확신 — 확률이 아니며 load/nominal 비교 점수도 아님. load 판정인데 0.7 미만이라 사람 몫으로 승격됨",
         )}
     </span>
   );
@@ -152,7 +152,7 @@ function IdentityCard({ it, onDecide }: { it: Item; onDecide: (it: Item, approve
 
 /** 성격 판정 카드(B) — 질문이 "하중인가 명목인가"이므로 답 버튼도 그 둘(07-18 사용자 발각:
  * 구 승인/거절 재사용은 거절이 실존 간선을 파괴하는 함정이었다 — 신원은 certain이라 연결 부정 없음).
- * LLM 칩의 수치는 확률이 아니라 자기확신 — 0.7 미만이라 사람에게 넘어온 것. */
+ * LLM 칩의 수치는 확률이 아니라 자기확신 — load 판정이 0.7 미만이라 사람에게 넘어온 것(nominal 판정은 확신 무관 적용). */
 function NatureCard({ it, onTier }: { it: Item; onTier: (it: Item, tier: "load" | "nominal") => void }) {
   return (
     <article style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>

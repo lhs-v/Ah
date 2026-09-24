@@ -5,8 +5,8 @@
  * 확정 계약:
  *  - 입력: citing/cited 제목 + citation_mentions 문장(≤5) + intents.
  *  - 출력: strict JSON {"tier":"load"|"nominal","confidence":0~1}.
- *  - confidence ≥ 0.7이면 적용: tier 갱신·signals.llmJudged=true·needsLlm=false (status는 auto 유지).
- *    미만이면 status='pending' 승격(사람 몫).
+ *  - 적용(tier.ts verdictApplies — nominal 판정은 확신 무관, load는 confidence ≥ 0.7): tier 갱신·signals.llmJudged=true·
+ *    needsLlm=false (status는 auto 유지). 미적용(확신 낮은 load)이면 status='pending' 승격(사람 몫).
  *  - 배치 상한 회당 20건. Ollama 미가동이면 전체 skip(에러 아님).
  *
  * 프롬프트는 영어(qwen 판정 안정 — 태스크에 전문 명시). 한국어 금지.
@@ -24,8 +24,9 @@ import type { LlmProvider } from "@/llm/types";
  * conf≥0.7 적용 게이트 하에서 실질 오적용 위험 39%→5%. 속도 ~1.6s/건(주간 20건 ≈ 32초). */
 export const JUDGE_MODEL = "qwen3:14b";
 
-/** 판정 적용 임계 — confidence가 이 값 이상이면 자동 적용, 미만은 사람 검토(pending)로 승격. */
-export const JUDGE_APPLY_CONFIDENCE = 0.7;
+import { JUDGE_APPLY_CONFIDENCE, verdictApplies } from "./tier";
+/** 적용 임계의 정본은 tier.ts(rebuild 보존 분기와 한 벌) — 소비처 호환용 재수출. */
+export { JUDGE_APPLY_CONFIDENCE };
 /** 회당 판정 상한(확정 계약). */
 export const JUDGE_BATCH_LIMIT = 20;
 /** 프롬프트에 포함하는 멘션 문장 최대 수 — 07-18 §8 후속(입력 강화): 5→10.
@@ -163,8 +164,8 @@ export type JudgeBatchResult = {
 
 /**
  * judgeBatch — needsLlm=true(signals) 인용을 회당 limit건 판정.
- *  적용 분기: conf≥0.7 → tier 갱신·signals.llmJudged=true·needsLlm=false(status는 auto 유지),
- *            미만 → status='pending' 승격(needsLlm은 그대로 두어 재판정 대상에서 빠지지 않게 — 사람 검토 후 해소).
+ *  적용 분기: verdictApplies(nominal 무조건 · load는 conf≥0.7) → tier 갱신·signals.llmJudged=true·needsLlm=false(status는 auto 유지),
+ *            미적용 → status='pending' 승격(needsLlm은 그대로 두어 재판정 대상에서 빠지지 않게 — 사람 검토 후 해소).
  *  Ollama 미가동이면 즉시 {skipped:true} 반환(주간 루틴이 이를 정상 결과로 기록).
  *
  * provider 주입 가능(테스트 목). 미주입 시 ollamaProvider() + 가동 프로브.
@@ -230,7 +231,7 @@ export async function judgeBatch(
     }
     if (!verdict) { result.parseFailed++; continue; }
 
-    if (verdict.confidence >= JUDGE_APPLY_CONFIDENCE) {
+    if (verdictApplies(verdict)) {
       // 적용: tier 확정·llmJudged 기록·needsLlm 해제. status는 auto 유지(사용자 인박스에 밀지 않음).
       const newSignals = { ...sig, needsLlm: false, llmJudged: true, llmTier: verdict.tier, llmConfidence: verdict.confidence };
       await db

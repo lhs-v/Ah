@@ -6,7 +6,7 @@ import { locateReferences, buildSectionMap, normalizeFingerprint } from "./struc
 import { detectCitation, type CorpusPaperKey } from "./detect";
 import { collectMentions, entryExcerpt, type Mention } from "./markers";
 import { profileCiting, buildMarkersFor } from "./mention-strategy";
-import { decideTier, computeTriangleImplied } from "./tier";
+import { decideTier, computeTriangleImplied, verdictApplies } from "./tier";
 
 export type BuildReport = {
   auto: number;
@@ -254,14 +254,19 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
       }
 
       const prev = llmJudgedRows.get(pk);
-      if (prev && t.grade === 0) {
-        // §8 G3(보존 절반): 신호 진공이면 judge 판정 보존 — tier는 "적용된" 판정(needsLlm===false)의
+      if (prev && t.grade === 0 && t.needsLlm) {
+        // §8 G3(보존 절반): 신호 진공(규칙이 명목도 확정 못 함)이면 judge 판정 보존 — tier는 "적용된" 판정의
         // llmTier, 미적용(promoted)이면 기존 컬럼 값(07-18 리뷰: 신호 성립→진공 회귀 시 컬럼 동결 부정합 해소).
-        const applied = prev.signals.needsLlm === false;
+        // 규칙이 명목을 확정하면(t.needsLlm=false — 2026-09-24 background·intro/related 갈래) 아래 "신호 우선" 분기로 간다.
+        // 적용 여부는 저장된 needsLlm===false **또는 현행 적용 규칙**(verdictApplies): 규칙이 바뀌면 옛 promoted 행도
+        // 같은 규칙으로 되읽어 pending 승격을 거둔다(2026-09-24 nominal 판정 확신 무관 적용 — 인박스 46행 회수).
+        const wasApplied = prev.signals.needsLlm === false;
         const llmTier = prev.signals.llmTier === "load" || prev.signals.llmTier === "nominal" ? (prev.signals.llmTier as "load" | "nominal") : null;
+        const llmConf = typeof prev.signals.llmConfidence === "number" ? prev.signals.llmConfidence : NaN;
+        const applied = wasApplied || (llmTier != null && verdictApplies({ tier: llmTier, confidence: llmConf }));
         const tierOut = applied && llmTier ? llmTier : prev.columnTier;
-        // 신원이 probable로 약해졌으면 pending으로 — 신원 미확정이 auto로 남지 않게(07-18 리뷰).
-        const statusOut = f.certainty === "probable" ? "pending" : prev.status;
+        // 신원이 probable로 약해졌으면 pending으로 — 신원 미확정이 auto로 남지 않게(07-18 리뷰). 새로 적용되는 판정은 auto 복귀.
+        const statusOut = f.certainty === "probable" ? "pending" : applied && !wasApplied ? "auto" : prev.status;
         const mergedSignals: Record<string, unknown> = {
           ...prev.signals, // llmJudged·llmTier·llmConfidence·needsLlm 등 보존
           matchKey: f.matchKey,
@@ -271,6 +276,7 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
           intents: tierIn.intents,
           triangleImplied: tierIn.triangleImplied,
         };
+        if (applied) mergedSignals.needsLlm = false; // 현행 규칙으로 적용된 판정은 회색지대 해소
         // 대조 재료(excerpt·matchEvidence)는 인박스 노출 상태에 정합(07-18 리뷰):
         // pending이면 신선한 값으로 갱신, auto면 제거(낡은 근거 화석 방지).
         if (statusOut === "pending") {

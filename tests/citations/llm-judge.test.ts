@@ -95,10 +95,10 @@ describe("judgeBatch — 적용 분기·signals 기록·멱등", () => {
     expect(sig.llmConfidence).toBe(0.9);
   });
 
-  it("conf<0.7이면 status='pending' 승격(사람 몫), needsLlm 유지·판정 흔적 기록", async () => {
+  it("load conf<0.7이면 status='pending' 승격(사람 몫), needsLlm 유지·판정 흔적 기록", async () => {
     const db = await createTestDb();
     const { a, b } = await seedGrayCitation(db);
-    const prov = mockProvider({ tier: "nominal", confidence: 0.5 });
+    const prov = mockProvider({ tier: "load", confidence: 0.5 });
 
     const res = await judgeBatch(db, 20, prov);
     expect(res.applied).toBe(0);
@@ -106,11 +106,28 @@ describe("judgeBatch — 적용 분기·signals 기록·멱등", () => {
 
     const [row] = await db.select().from(citations).where(and(eq(citations.citingId, a.id), eq(citations.citedId, b.id)));
     expect(row.status).toBe("pending");
+    expect(row.tier).toBe("nominal"); // 미적용 — 컬럼 불변
     const sig = row.signals as Record<string, unknown>;
     expect(sig.llmJudged).toBe(true);
     expect(sig.llmConfidence).toBe(0.5);
     // 승격은 needsLlm을 지우지 않는다(사람 검토 전까지 해소 안 됨)
     expect(sig.needsLlm).toBe(true);
+  });
+
+  it("nominal 판정은 확신이 낮아도 적용(2026-09-24) — 기본값과 같아 사람에게 보낼 것이 없다", async () => {
+    const db = await createTestDb();
+    const { a, b } = await seedGrayCitation(db);
+    const prov = mockProvider({ tier: "nominal", confidence: 0.3 });
+
+    const res = await judgeBatch(db, 20, prov);
+    expect(res.applied).toBe(1);
+    expect(res.promoted).toBe(0);
+
+    const [row] = await db.select().from(citations).where(and(eq(citations.citingId, a.id), eq(citations.citedId, b.id)));
+    expect(row.status).toBe("auto");
+    expect(row.tier).toBe("nominal");
+    const sig = row.signals as Record<string, unknown>;
+    expect(sig).toMatchObject({ llmJudged: true, llmTier: "nominal", llmConfidence: 0.3, needsLlm: false });
   });
 
   it("파싱 실패(비 JSON)는 parseFailed로 세고 행을 건드리지 않는다", async () => {

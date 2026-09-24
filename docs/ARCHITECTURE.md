@@ -210,7 +210,7 @@ E 사이클이 확장 비용을 "grep 규율"에서 "tsc 강제"로 바꿨다. �
 - **로더(읽기)**: 다형·민감 상태는 단일 관문 로더만(loadEntitySections·status-data·lens-queries).
 - **화면**: 조인 전용(파생 사본 금지 — src/app DB 쓰기 0건 실측)·쓰기는 API 경유·API는 route 얇게+
   logic.ts 분리+tests/api(신규 필수·기존 인라인 6종은 손댈 때 전환).
-- **횡단 관례**: 주석=계약+트립와이어+무력화 실측 / 버전 상수 게이트 / 결정론 우선(LLM은 회색지대만) /
+- **횡단 관례**: 주석=계약+트립와이어+무력화 실측 / 버전 상수 게이트 / 결정론 우선(LLM은 회색지대만 — 회색지대 = 하중 신호 3종도, 명목 증거 3종(빗변·S2 `background`·intro/related 한정 언급 — 2026-09-24 후자 둘 추가, `tier.ts decideTier`)도 없는 진공. LLM 판정 적용은 `verdictApplies` 한 벌(nominal 무조건·load ≥0.7)을 judge와 rebuild 보존 분기가 같이 쓴다) /
   외부 API는 게이트+백오프/순수 매핑/API 함수 3층 동형 / 새 색·상수 발명 금지(SSOT 파생) / **LLM 호출은 공급자 모듈 경유** — claude 인자·프롬프트 바이트 불변 · codex는 allowedTools→`--search` 번역 · 폴백 사유는 가용성(throw·빈 응답)만, 파싱 실패 비대상 · 실행 파일 탐색(PATH `where` → win32는 Codex 데스크톱 번들 glob) · 러너 인자는 `--once`·`--job <id>`뿐(구 `--provider`·`--no-fallback`·`--verify-limit` 등은 L 사이클에서 은퇴 — 모르는 인자는 거부, 공급자·폴백·예산은 정책 2표(`llm_policy`·`job_policy` 덮어쓰기)만 정한다) / **별칭 규칙은 한 벌만**(기관 사이클 — 표기→정본 매핑의 단일 원천은 `institution_aliases` 원장이다: 규칙·LLM·사용자 결정이 같은 표에 행으로 산다. 코드에 박힌 둘째 벌은 금지 — `map-stats.ts normalizeOrg`(부분 문자열 포함 사슬)를 **삭제**하고 M의 query2 extractOrgs가 원장 조회(`aliasDisplayName`)를 쓰도록 흡수했다. 새 규칙이 필요하면 씨앗표(`SEED_ALIASES`, 순수·테스트 핀)에 넣지 함수를 또 만들지 않는다).
 - **R-a 거대 클라 파일**(graph3-client 3,317·리더 묶음 3,340·inbox-client 789): 선제 분할하지 않는다 —
   손댈 때 모드/레이어 단위 분할+순수부 탈출(src/graph·src/viewer 관례).

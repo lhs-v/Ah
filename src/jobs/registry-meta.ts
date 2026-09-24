@@ -110,11 +110,11 @@ export const JOB_META: Record<JobId, JobMeta> = {
     },
     defaults: { enabled: true, intervalDays: 7 }, usesProvider: true, usesWindow: true, cheapBacklog: false,
   },
-  // 출처: src/citations/llm-judge.ts 머리주석(needsLlm · JUDGE_MODEL qwen3:14b · JUDGE_APPLY_CONFIDENCE 0.7 · Ollama 미가동 skip) · 스펙 §1(지도 엣지 누락)
+  // 출처: src/citations/llm-judge.ts 머리주석(needsLlm · JUDGE_MODEL qwen3:14b · tier.ts verdictApplies — nominal 무조건·load ≥0.7 · Ollama 미가동 skip) · 스펙 §1(지도 엣지 누락)
   judge: {
     id: "judge", group: "llm", mode: "batch", label: "인용 판정", unit: "인용",
     describe: {
-      what: "규칙으로 판정하지 못한 회색지대 인용(needsLlm)을 로컬 Ollama(qwen3:14b)로 하중/명목 재판정한다. 확신 0.7 이상은 적용하고, 미만은 사람 검토로 올린다.",
+      what: "규칙으로 판정하지 못한 회색지대 인용(needsLlm)을 로컬 Ollama(qwen3:14b)로 하중/명목 재판정한다. 명목 판정은 그대로 적용하고, 하중 판정은 확신 0.7 이상만 적용하며 미만은 사람 검토로 올린다.",
       when: "판정 대기 인용이 있으면 틱마다(조용한 시간과 무관) 시간당 상한까지. Ollama가 꺼져 있으면 건너뛴다.",
       why: "판정 대기 인용은 지도 엣지에서 빠져 있다. 구독이 아니라 로컬 모델이라 공급자 한도·정지와 상관없이 돈다.",
     },
