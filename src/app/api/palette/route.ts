@@ -1,6 +1,6 @@
 /**
  * GET /api/palette — ⌘K 커맨드 팔레트 소스(1회 fetch 세션 캐시).
- *   논문(id·제목·저자·org·앵커)·태스크·개념(메서드 2편+)·정적 페이지.
+ *   논문(id·제목·저자·org·앵커)·태스크·개념(메서드 2편+)·벤치마크·기관(흡수 제외)·정적 페이지.
  *   매칭은 클라가 matchNodes(singularity) 재사용 — 각 항목을 MatchableNode 필드로 평탄화해 전달.
  */
 import { NextResponse } from "next/server";
@@ -20,11 +20,12 @@ import {
 import { nodeAlias } from "@/graph/node-alias";
 import { t } from "@/app/terms";
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
+import { institutionPaletteItems } from "./institutions";
 
 // 팔레트 항목: 이동 대상(href)+표시(label/sub)+matchNodes용 매칭 필드(제목·별칭·org·태스크·Area·메서드).
 export type PaletteItem = {
   id: string;
-  type: "paper" | "task" | "concept" | "benchmark" | "page";
+  type: "paper" | "task" | "concept" | "benchmark" | "institution" | "page";
   label: string; // 표시 제목
   sub: string | null; // 보조 라인(저자·편수·설명)
   href: string;
@@ -155,6 +156,9 @@ export async function GET() {
     });
   }
 
+  // ── 기관(기관 후속 ②): 이름·slug·별칭 원장 raw → /institutions/<slug>. 흡수된 기관 제외. ──
+  items.push(...(await institutionPaletteItems(db)));
+
   // ── 정적 페이지 — 라벨은 terms.ts(t) 소비(G-3 E), 한국어 명은 keywords로 옮겨 검색은 그대로 통한다. ──
   const pages: { label: string; href: string; keywords: string }[] = [
     { label: t("home"), href: "/", keywords: "home 홈 관제탑" },
@@ -167,6 +171,7 @@ export async function GET() {
     { label: t("venues"), href: "/venues", keywords: "venues venue 출처 학회 저널 렌즈" },
     { label: t("gaps"), href: "/gaps", keywords: "gaps 빈틈 인용 빈틈 수집 후보" },
     { label: t("authors"), href: "/authors", keywords: "authors 저자" },
+    { label: t("institutions"), href: "/institutions", keywords: "institutions 기관 organization 소속" },
     { label: t("citationReview"), href: "/reconcile", keywords: "reconcile 대사 대조 재검토 인용 확인" },
     // W1-A1: 운영 덱 2면(분류 인박스·게재처 확정)이 ⌘K에서 빠져 있던 것 보강.
     { label: t("inbox"), href: "/inbox", keywords: "inbox 인박스 분류 트리아지" },
