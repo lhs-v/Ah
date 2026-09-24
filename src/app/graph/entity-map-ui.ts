@@ -1,0 +1,197 @@
+/**
+ * 엔티티 지도 클라이언트의 순수층(엔티티 지도 스펙 §4 · 골격 Task 6). canvas 컴포넌트(entity-map-client.tsx)·범례·카드가
+ * 같은 규칙을 읽는 한 벌이다. DOM·canvas·fetch·시계가 없다(시간은 호출자가 elapsedMs로 넘긴다).
+ * 그래서 노드 환경 단위 테스트로 전부 검증한다(anchor-ui.ts 관례).
+ * "use client" 파일이 아니다. 클라 컴포넌트가 import하는 평범한 모듈이고, import는 vocab·types·edges.cmpStr뿐이다(셋 다 DB 0).
+ *
+ * - 라벨(E14): 화면 LABEL_GRID_PX 격자 칸당 편수 최대 1개를 붙인다. 화면 반지름이 LABEL_MIN_R 미만이면 생략한다.
+ *   always(선택·호버·이웃)는 격자와 무관하게 항상 붙고, 칸을 차지하지 않는다.
+ * - 전환(E15): 선 페이드아웃 T_EDGE_FADE → 노드 이동 T_MOVE → 선 페이드인 T_EDGE_FADE 순이다.
+ *   노드 이동은 ease-in-out이고 노드별 지연은 min(order·T_STAGGER, T_STAGGER_MAX)이다.
+ *   선 알파는 노드와 무관한 전역 값이다. 그래서 페이드인은 최대 지연 기준으로 모든 노드가 도착한 뒤 한 번에 시작한다.
+ *   reduced-motion이면 즉시 끝낸다.
+ * - 선(E13): 화살촉 대신 출발 굵고 도착 가는 사다리꼴이다. 굵기는 EDGE_W_MIN + √count를 [EDGE_W_MIN, EDGE_W_MAX]로 자른 값이다.
+ * - 링(E11): anchorShare를 12시에서 시계 방향으로 나눈다. 0 비율은 호를 만들지 않는다.
+ * - 연도 범위(E9): 범위 안 논문만으로 노드 편수·엣지 근거 수·앵커 비율(papers[id].anchorIdx)을 다시 센다. cite는 인용하는 논문 연도, coauthor·move는 그 논문 연도로 판단한다.
+ *   연도 없는 논문은 범위가 전체일 때만 센다(기본 전체 보기에서 숫자가 서버 값과 같게).
+ */
+import { EDGE_W_MAX, EDGE_W_MIN, LABEL_GRID_PX, LABEL_MIN_R, T_EDGE_FADE, T_MOVE, T_STAGGER, T_STAGGER_MAX } from "@/entity-map/vocab";
+import { cmpStr } from "@/entity-map/edges";
+import type { EntityEdge, EntityMap, LayoutKind, Lens, XY } from "@/entity-map/types";
+
+export type ScreenNode = { id: string; x: number; y: number; r: number; papers: number }; // 화면 좌표·화면 반지름
+
+/** 전환 전체 길이 — 페이드아웃 + 최대 지연 + 이동 + 페이드인(vocab 값에서 파생). */
+export const TRANSITION_TOTAL = T_EDGE_FADE + T_STAGGER_MAX + T_MOVE + T_EDGE_FADE;
+
+export function labelSet(nodes: ScreenNode[], always: Iterable<string>): Set<string> {
+  const keep = new Set(always);
+  const out = new Set<string>();
+  for (const n of nodes) if (keep.has(n.id)) out.add(n.id);
+  const taken = new Set<string>();
+  const order = [...nodes].sort((a, b) => b.papers - a.papers || b.r - a.r || cmpStr(a.id, b.id));
+  for (const n of order) {
+    if (out.has(n.id) || n.r < LABEL_MIN_R) continue;
+    const cell = `${Math.floor(n.x / LABEL_GRID_PX)}:${Math.floor(n.y / LABEL_GRID_PX)}`;
+    if (taken.has(cell)) continue;
+    taken.add(cell);
+    out.add(n.id);
+  }
+  return out;
+}
+
+/** 3차 ease-in-out. 입력은 [0, 1]로 자른다. */
+export function easeInOut(t: number): number {
+  const x = Math.min(1, Math.max(0, t));
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+}
+
+export function transitionAt(elapsedMs: number, order: number, reduced: boolean): { edgeAlpha: number; move: number; done: boolean } {
+  if (reduced) return { edgeAlpha: 1, move: 1, done: true };
+  const t = Math.max(0, elapsedMs);
+  const delay = Math.min(Math.max(0, order) * T_STAGGER, T_STAGGER_MAX);
+  const move = easeInOut((t - T_EDGE_FADE - delay) / T_MOVE);
+  const fadeInStart = T_EDGE_FADE + T_STAGGER_MAX + T_MOVE;
+  const edgeAlpha = t < T_EDGE_FADE
+    ? 1 - t / T_EDGE_FADE
+    : t < fadeInStart ? 0 : Math.min(1, (t - fadeInStart) / T_EDGE_FADE);
+  return { edgeAlpha, move, done: t >= TRANSITION_TOTAL };
+}
+
+/** 출발 s(폭 wStart) → 도착 t(폭 wEnd) 사다리꼴 [s+, t+, t−, s−]. 법선은 (−dy, dx)/len이고, 길이 0이면 법선 0(퇴화). */
+export function taperedQuad(s: XY, t: XY, wStart: number, wEnd: number): [XY, XY, XY, XY] {
+  const dx = t.x - s.x;
+  const dy = t.y - s.y;
+  const len = Math.hypot(dx, dy);
+  const nx = len === 0 ? 0 : -dy / len;
+  const ny = len === 0 ? 0 : dx / len;
+  const hs = wStart / 2;
+  const he = wEnd / 2;
+  return [
+    { x: s.x + nx * hs, y: s.y + ny * hs },
+    { x: t.x + nx * he, y: t.y + ny * he },
+    { x: t.x - nx * he, y: t.y - ny * he },
+    { x: s.x - nx * hs, y: s.y - ny * hs },
+  ];
+}
+
+export function edgeWidth(count: number): number {
+  return Math.min(EDGE_W_MAX, Math.max(EDGE_W_MIN, EDGE_W_MIN + Math.sqrt(Math.max(0, count))));
+}
+
+export function ringArcs(share: number[]): { idx: number; start: number; end: number }[] {
+  const total = share.reduce((s, v) => s + (v > 0 ? v : 0), 0);
+  if (total <= 0) return [];
+  const START = -Math.PI / 2;
+  const TAU = 2 * Math.PI;
+  const out: { idx: number; start: number; end: number }[] = [];
+  let acc = 0;
+  share.forEach((v, idx) => {
+    if (!(v > 0)) return;
+    const start = START + (acc / total) * TAU;
+    acc += v;
+    out.push({ idx, start, end: START + (acc / total) * TAU });
+  });
+  return out;
+}
+
+/** 그린 순서의 역순으로 찾는다(마지막에 그린 노드가 위에 있다). 경계(거리 = r)는 맞은 것으로 본다. */
+export function hitTest(nodes: ScreenNode[], px: number, py: number): string | null {
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const n = nodes[i];
+    const dx = px - n.x;
+    const dy = py - n.y;
+    if (dx * dx + dy * dy <= n.r * n.r) return n.id;
+  }
+  return null;
+}
+
+export function rangeStats(
+  map: EntityMap, range: [number, number],
+): { papersByNode: Map<string, number>; countByEdge: Map<string, number>; shareByNode: Map<string, number[]> } {
+  const [lo, hi] = range;
+  const full = lo <= map.years.min && hi >= map.years.max;
+  const inRange = (paperId: string): boolean => {
+    const y = map.papers[paperId]?.year ?? null;
+    return y == null ? full : y >= lo && y <= hi;
+  };
+  const K = map.anchors.length;
+  const papersByNode = new Map<string, number>();
+  const shareByNode = new Map<string, number[]>();
+  for (const n of map.nodes) {
+    let c = 0;
+    let anchored = 0;
+    const counts = new Array<number>(K).fill(0);
+    for (const p of n.paperIds) {
+      if (!inRange(p)) continue;
+      c++;
+      const k = map.papers[p]?.anchorIdx ?? null;
+      if (k != null && k >= 0 && k < K) {
+        counts[k]++;
+        anchored++;
+      }
+    }
+    papersByNode.set(n.id, c);
+    shareByNode.set(n.id, anchored === 0 ? [] : counts.map((x) => x / anchored)); // build의 anchorShare와 같은 규칙
+  }
+  const countByEdge = new Map<string, number>();
+  for (const e of map.edges) {
+    let c = 0;
+    for (const ev of e.evidence) {
+      const pid = "citing" in ev ? ev.citing : ev.paper;
+      if (pid == null ? full : inRange(pid)) c++; // 이동 근거 null(현재 소속)은 연도가 없다 — 전체 범위일 때만
+    }
+    countByEdge.set(edgeKey(e), c);
+  }
+  return { papersByNode, countByEdge, shareByNode };
+}
+
+/** 앵커 비율의 argmax(동률은 앞 index — build의 dominant와 같은 규칙). 빈 배열은 null(잔여). */
+export function dominantOf(share: number[]): number | null {
+  let best: number | null = null;
+  for (let i = 0; i < share.length; i++) if (best === null || share[i] > share[best]) best = i;
+  return best;
+}
+
+export function neighborsOf(edges: Pick<EntityEdge, "source" | "target">[], id: string): Set<string> {
+  const out = new Set<string>();
+  for (const e of edges) {
+    if (e.source === id && e.target !== id) out.add(e.target);
+    else if (e.target === id && e.source !== id) out.add(e.source);
+  }
+  return out;
+}
+
+export function edgeKey(e: Pick<EntityEdge, "source" | "target" | "kind">): string {
+  return `${e.kind}:${e.source}>${e.target}`;
+}
+
+/** /graph URL 조각. mode=entity는 항상 넣고, 기본값(institution·time)은 생략한다. */
+export function entityUrl(lens: Lens, layout: LayoutKind): URLSearchParams {
+  const q = new URLSearchParams({ mode: "entity" });
+  if (lens !== "institution") q.set("lens", lens);
+  if (layout !== "time") q.set("layout", layout);
+  return q;
+}
+
+/** location.search(선행 ? 허용)에서 렌즈·배치를 읽는다. 모르는 값이나 누락은 기본값이다. */
+export function parseEntityUrl(search: string): { lens: Lens; layout: LayoutKind } {
+  const q = new URLSearchParams(search);
+  return {
+    lens: q.get("lens") === "author" ? "author" : "institution",
+    layout: q.get("layout") === "force" ? "force" : "time",
+  };
+}
+
+const FEW: Record<Lens, (n: number) => string> = {
+  institution: (n) => `표시할 기관이 ${n}곳뿐입니다 — 문턱(최소 편수)을 낮춰 보세요`,
+  author: (n) => `표시할 저자가 ${n}명뿐입니다 — 문턱(최소 편수)을 낮춰 보세요`,
+};
+
+/** 빈 상태 문구(스펙 §4). 우선순위는 노드 < 3 → 범위 안 논문 0 → 앵커 0 순이다. 해당 없으면 null이다. inRange = 범위 안 편수가 1 이상인 노드 수(Task 7이 넘긴다 — 0이면 범위 안내). */
+export function emptyState(map: EntityMap, inRange: number): string | null {
+  if (map.nodes.length < 3) return FEW[map.lens](map.nodes.length);
+  if (inRange === 0) return "선택한 연도 범위에 논문이 없습니다 — 범위를 넓혀 보세요";
+  if (map.anchors.length === 0) return "앵커를 지정하면 세로축이 생깁니다";
+  return null;
+}
