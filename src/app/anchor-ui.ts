@@ -11,6 +11,8 @@
  */
 import { ANCHOR_MAX, type AnchorKind } from "@/anchors/vocab";
 import { apiCall, type EntityApiResult } from "@/app/entity-refresh-client";
+import type { AnchorStat, AssignOutput } from "@/anchors/assign";
+import type { Proposal } from "@/anchors/proposals";
 
 export type AnchorToggleProps = { kind: AnchorKind; entityId: string; anchorId: string | null; full: boolean };
 export type AnchorToggleView = { action: "add" | "remove"; label: string; disabled: boolean; hint: string | null };
@@ -50,4 +52,62 @@ export function anchorAdd(kind: AnchorKind, entityId: string): Promise<EntityApi
 /** DELETE /api/anchors/[id] — 204(빈 본문은 apiCall이 {}로 읽는다) · 404 {error:"not_found"}. */
 export function anchorRemove(id: string): Promise<EntityApiResult<Record<string, never>>> {
   return apiCall<Record<string, never>>(`/api/anchors/${id}`, "DELETE");
+}
+
+// ── /graph 범례(T7) 몫 ─────────────────────────────────────────────────────────
+
+/** GET /api/anchors 응답 = 로더 부산물 그대로(A7 — 클라는 계산하지 않는다). 경로는 이것 하나다(R10). */
+export type AnchorsState = {
+  anchors: AnchorStat[]; overlaps: AssignOutput["overlaps"]; proposals: Proposal[]; residualCount: number; paperCount: number;
+};
+
+/** GET /api/anchors — apiCall은 GET을 받지 않아(POST·DELETE·PATCH 전용) 같은 반환 형상으로 직접 부른다. */
+export async function anchorStateFetch(): Promise<EntityApiResult<AnchorsState>> {
+  try {
+    const res = await fetch("/api/anchors", { cache: "no-store" });
+    const data = (await res.json().catch(() => ({}))) as AnchorsState & { error?: string };
+    if (!res.ok) return { ok: false, error: data.error ?? `요청 실패 (HTTP ${res.status})` };
+    return { ok: true, data };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** PATCH /api/anchors/order — ids는 현재 집합과 정확히 같아야 한다(T3 400 mismatch). 순서 = 색(R2). */
+export function anchorReorder(ids: readonly string[]): Promise<EntityApiResult<{ ok: true }>> {
+  return apiCall<{ ok: true }>("/api/anchors/order", "PATCH", { ids: [...ids] });
+}
+
+/** 순서 한 칸 이동 — 끝 밖·모르는 id는 그대로(범례 버튼은 끝에서 비활성이라 도달하지 않는다). */
+export function moveInOrder(ids: readonly string[], id: string, dir: -1 | 1): string[] {
+  const out = [...ids];
+  const i = out.indexOf(id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= out.length) return out;
+  [out[i], out[j]] = [out[j], out[i]];
+  return out;
+}
+
+/** 겹침 경고 줄(A9 — 막지 않고 경고). 문턱(OVERLAP_WARN)은 로더가 이미 걸렀다. */
+export function overlapLines(state: Pick<AnchorsState, "anchors" | "overlaps">): string[] {
+  const name = new Map(state.anchors.map((a) => [a.id, a.name]));
+  return state.overlaps.map((o) => `${name.get(o.a) ?? "?"} ↔ ${name.get(o.b) ?? "?"} 거의 같은 축(${o.sim.toFixed(2)})`);
+}
+
+/** 엔티티 페이지 경로. slug가 빈 문자열(대상이 사라진 앵커 — 판정 R1·R12)이면 null: 빈 경로 링크를 만들지 않는다(M21). */
+export function anchorEntityHref(kind: AnchorKind, slug: string): string | null {
+  if (slug === "") return null;
+  return kind === "method" ? `/concepts/${slug}` : `/tasks/${slug}`;
+}
+
+/** 대상이 사라진 앵커 행의 표시(로더의 자리표시 이름 대신 — 범례가 [내리기]를 권한다). */
+export const ANCHOR_GONE_LABEL: Record<AnchorKind, string> = { method: "[삭제된 개념]", task: "[삭제된 태스크]" };
+
+/**
+ * 범례 행 상태 셋. gone = 대상 엔티티가 없거나 비활성(로더가 slug ""로 싣는다 — 링크·순서 없이 [내리기]만) ·
+ * empty = 엔티티는 살아 있으나 재료 0(링크 논문 0 ∧ 정의 임베딩 대기 — 다음 큐레이션 회차가 채울 수 있다) · live.
+ */
+export function legendRowState(a: Pick<AnchorStat, "slug" | "noMaterial">): "gone" | "empty" | "live" {
+  if (a.slug === "") return "gone";
+  return a.noMaterial ? "empty" : "live";
 }

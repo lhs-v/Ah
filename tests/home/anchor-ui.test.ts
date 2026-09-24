@@ -4,7 +4,11 @@
  */
 import { describe, it, expect } from "vitest";
 import { ANCHOR_MAX } from "@/anchors/vocab";
-import { ANCHOR_FULL_HINT, anchorErrorText, anchorToggleProps, anchorToggleView } from "@/app/anchor-ui";
+import {
+  ANCHOR_FULL_HINT, ANCHOR_GONE_LABEL, anchorEntityHref, anchorErrorText, anchorToggleProps, anchorToggleView,
+  legendRowState, moveInOrder, overlapLines,
+} from "@/app/anchor-ui";
+import type { AnchorStat } from "@/anchors/assign";
 
 const row = (i: number, kind: "method" | "task" = "task") =>
   ({ id: `a${i}`, kind, entityId: `e${i}` });
@@ -44,5 +48,32 @@ describe("anchorErrorText — API 코드 → 사람 말", () => {
     expect(anchorErrorText("duplicate")).toBe("이미 앵커입니다");
     expect(anchorErrorText("not_found")).toBe("대상을 찾지 못했습니다 — 병합·폐기됐거나 이미 내려졌을 수 있습니다");
     expect(anchorErrorText("요청 실패 (HTTP 500)")).toBe("요청 실패 (HTTP 500)");
+  });
+});
+
+describe("범례 순수층(T7)", () => {
+  const stat = (over: Partial<AnchorStat>): AnchorStat =>
+    ({ id: "a", name: "Reasoning", slug: "reasoning", kind: "task", position: 0, hue: "#6f9dff", count: 3, ambiguous: 0, noMaterial: false, ...over });
+
+  it("moveInOrder — 이웃과 자리 바꿈, 끝에서 밖으로·모르는 id는 그대로", () => {
+    expect(moveInOrder(["a", "b", "c"], "b", -1)).toEqual(["b", "a", "c"]);
+    expect(moveInOrder(["a", "b", "c"], "b", 1)).toEqual(["a", "c", "b"]);
+    expect(moveInOrder(["a", "b"], "a", -1)).toEqual(["a", "b"]);
+    expect(moveInOrder(["a", "b"], "zz", 1)).toEqual(["a", "b"]);
+  });
+
+  it("overlapLines — 앵커 이름 쌍 + 소수 2자리", () => {
+    const anchors = [stat({ id: "x", name: "Reasoning" }), stat({ id: "y", name: "LLM" })];
+    expect(overlapLines({ anchors, overlaps: [{ a: "x", b: "y", sim: 0.912 }] })).toEqual(["Reasoning ↔ LLM 거의 같은 축(0.91)"]);
+  });
+
+  it("anchorEntityHref·legendRowState — 삭제된 대상(slug '')은 링크 없음·gone, 재료 0은 empty(M21)", () => {
+    expect(anchorEntityHref("method", "cot")).toBe("/concepts/cot");
+    expect(anchorEntityHref("task", "reasoning")).toBe("/tasks/reasoning");
+    expect(anchorEntityHref("method", "")).toBeNull();
+    expect(legendRowState(stat({ slug: "", name: "(삭제된 개념)", kind: "method", noMaterial: true, count: 0 }))).toBe("gone");
+    expect(legendRowState(stat({ noMaterial: true, count: 0 }))).toBe("empty");
+    expect(legendRowState(stat({}))).toBe("live");
+    expect(ANCHOR_GONE_LABEL).toEqual({ method: "[삭제된 개념]", task: "[삭제된 태스크]" });
   });
 });

@@ -40,6 +40,7 @@ import { cometColor } from "./comet-color";
 import { topAreaLabels, showsAreaKey, areaCountsFromNodes, type AreaCount } from "@/graph/area-legend";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette"; // 순수 상수(클라 번들 안전 — 잔여 키·이름·색 한 벌)
 import type { ClusterPole } from "@/graph/anchor-cluster";
+import { AnchorLegend } from "./anchor-legend";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -890,14 +891,18 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   //   페이지 로드가 아니라 평범한 사용자 조작으로 도달 가능해진다.
   //   changeMapStatus가 이 토큰을 올려 재fetch를 강제한다. "마운트당 1회"로 되돌리지 말 것.
   const [statsVersion, setStatsVersion] = useState(0);
-  const statsFetchedRef = useRef(-1); // 마지막으로 가져온 statsVersion(-1=미fetch). 재열기는 재fetch 없음.
+  //   앵커 묶음 T7: 범례가 앵커를 바꾸면(올리기·내리기·순서) router.refresh로 새 graph만 오고 statsVersion은 그대로라
+  //   열린 도넛이 낡은 anchorId로 남아 실제 앵커를 회색 "잔여"로 그렸다. 그래서 fetch 기준은 (statsVersion, graph)
+  //   쌍이다 — 새 graph(= 서버 재로드)가 오면 도넛도 같은 서버 상태로 다시 읽는다. 재열기는 여전히 재fetch 없음.
+  const statsFetchedRef = useRef<{ version: number; graph: Graph2 } | null>(null); // 마지막 fetch 기준(null=미fetch)
   useEffect(() => {
-    if (!statsOpen || statsFetchedRef.current === statsVersion) return;
-    statsFetchedRef.current = statsVersion;
+    const last = statsFetchedRef.current;
+    if (!statsOpen || (last && last.version === statsVersion && last.graph === graph)) return;
+    statsFetchedRef.current = { version: statsVersion, graph };
     let cancelled = false;
     fetch("/api/graph/stats").then((r) => r.json()).then((d: MapStatsJson) => { if (!cancelled) setStats(d); }).catch(() => {});
     return () => { cancelled = true; };
-  }, [statsOpen, statsVersion]);
+  }, [statsOpen, statsVersion, graph]);
   // 미읽음 %(reading-store 클라 계산): 진행률>0 논문 / 전체 논문. traceOn과 독립(패널 열 때 1회 스캔).
   const [unreadPct, setUnreadPct] = useState<number | null>(null);
   useEffect(() => {
@@ -2122,6 +2127,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           <div style={{ marginTop: 6, color: "var(--text)", fontSize: 12 }}>지난 방문 이후 +논문 {growth.papers}</div>
         )}
         {/* 범례(G-2b, V-7): 접이식·기본 접힘 — 모드별 무의미 항목 숨김. */}
+        {/* 앵커 범례(앵커 묶음 A6) — 순서·내리기·경고·승격 제안. 모드 무관 상시, 기본 펼침. */}
+        <AnchorLegend />
         <LegendPanel mode={mode} areas={legendAreas} venueFieldColor={venueFieldColor} />
         {/* 하단 힌트(§6): muted 11px, 패널 240px에서 **2줄 이내**. 상호작용 관례 요약 — 항목이 늘면
             문구를 줄여 2줄을 지킨다(리뷰 라운드 1: 풀어 쓴 4항목이 3줄로 접혔다).
