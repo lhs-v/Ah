@@ -230,6 +230,25 @@ describe("loadJobsState — 표 데이터", () => {
     expect(last.summary).toContain("저자 프로필 2");
   });
 
+  it("시간당 상한 도달(웹 파생) — 최근 60분 안에 끝난 행의 unit_count 합 ≥ perHour면 next.rateResetAt = 창 안 가장 이른 finished_at + 60분 · 9면 없음 · 61분 전 행은 창 밖", async () => {
+    const world = async (lastUnits: number) => {
+      const db = await createTestDb();
+      await db.insert(jobPolicy).values({ jobId: "enrich", perHour: 10 });
+      await db.insert(jobRuns).values([
+        { job: "enrich", startedAt: min(-70), finishedAt: min(-61), ok: true, status: "ok", unitCount: 5 }, // 창 밖 — 세면 합이 넘친다
+        { job: "enrich", startedAt: min(-50), finishedAt: min(-45), ok: true, status: "ok", unitCount: 6 },
+        { job: "enrich", startedAt: min(-20), finishedAt: min(-15), ok: true, status: "ok", unitCount: lastUnits },
+        { job: "cwc", startedAt: min(-10), finishedAt: min(-5), ok: true, status: "ok", unitCount: 99 }, // 주기 잡 — 상한 없음
+      ]);
+      return load(db);
+    };
+    const full = await world(4);
+    expect(job(full, "enrich").next.rateResetAt).toBe(min(15).toISOString()); // min(-45) + 60분
+    expect(job(full, "enrich").status).toBe("idle"); // 상한은 상태가 아니라 "다음" 칸의 사실이다
+    expect(job(full, "cwc").next).not.toHaveProperty("rateResetAt");
+    expect(job(await world(3), "enrich").next).not.toHaveProperty("rateResetAt"); // 합 9 < 10
+  });
+
   it("주기 잡의 다음 = 마지막 성공 + intervalDays(정책 값)", async () => {
     const db = await createTestDb();
     const okAt = new Date(NOW.getTime() - 2 * DAY);

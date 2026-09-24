@@ -117,9 +117,14 @@ export function historyJobOptions(runs: readonly { job: string; label: string }[
   ];
 }
 
-/** "다음" 칸 — 백로그가 있으면 그 수(즉시·배치 잡), 없으면 예정 시각(주기 잡·백오프), 둘 다 없으면 —.
- *  next.at은 R17·R32대로 ISO 문자열이다 — 여기서만 Date로 바꿔 비교·포맷한다. */
+/** "다음" 칸 — 시간당 상한에 닿았으면 재개 시각(백로그가 있어도 지금은 안 뽑히므로 먼저), 백로그가 있으면 그 수(즉시·배치 잡),
+ *  없으면 예정 시각(주기 잡·백오프), 모두 없으면 —. 지난 rateResetAt(30초 새로고침 사이)은 무시한다.
+ *  next.at·rateResetAt은 R17·R32대로 ISO 문자열이다 — 여기서만 Date로 바꿔 비교·포맷한다. HH:MM은 fmtAbs의 시각 부분. */
 export function nextText(next: JobRowView["next"], now: number): string {
+  if (next.rateResetAt) {
+    const at = new Date(next.rateResetAt);
+    if (at.getTime() > now) return `상한 · ${fmtAbs(at).slice(6)} 재개`;
+  }
   if (next.backlog != null && next.backlog > 0) return `백로그 ${next.backlog}`;
   if (next.at) {
     const at = new Date(next.at);

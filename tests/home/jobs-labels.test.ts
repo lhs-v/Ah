@@ -94,6 +94,12 @@ describe("시간·텍스트 헬퍼", () => {
     expect(nextText({ backlog: 0 }, NOW)).toBe("—");
     expect(nextText({}, NOW)).toBe("—");
   });
+
+  it("nextText — 시간당 상한 도달(rateResetAt)이 백로그보다 먼저: '상한 · HH:MM 재개' · 지난 시각이면 무시", () => {
+    expect(nextText({ backlog: 12, rateResetAt: "2026-09-23T12:45:00Z" }, NOW)).toBe("상한 · 12:45 재개");
+    expect(nextText({ rateResetAt: "2026-09-23T13:05:00Z" }, NOW)).toBe("상한 · 13:05 재개");
+    expect(nextText({ backlog: 12, rateResetAt: "2026-09-23T11:59:00Z" }, NOW)).toBe("백로그 12");
+  });
   it("providerState — until이 미래면 막힘+재개 예정(estimated면 '(추정)'), 과거·null이면 정상(pausedUntil은 ISO 문자열 — R32)", () => {
     const p = providerState({ pausedUntil: "2026-09-23T15:30:00Z", estimated: false }, NOW);
     expect(p.paused).toBe(true);

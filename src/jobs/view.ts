@@ -10,6 +10,7 @@
  *     loadRunFacts와 같은 순수 함수·같은 행 수 — 잡 행의 "최근 5"와 한 질의에서 파생, 수정 라운드 1 m1)
  *   · 오늘 호출 = Task 7 todayLlmCalls(R35 — 데몬 기동 시드와 같은 정의)
  * 다음 "시각"은 주기 잡·백오프만, 즉시·배치 잡은 "백로그 N"이다(싼 잡만 — R40).
+ * 시간당 상한 도달(rateResetAt)은 데몬의 링(메모리)을 못 보므로 job_runs에서 **근사 파생**한다(rateResetAtOf).
  *
  * Task 8 결정:
  *  ① 데몬 가동 = advisory lock NOTE_RUNNER_LOCK_KEY를 **누가 쥐고 있나**(pg_locks granted). 잠금은 세션에 붙어
@@ -74,8 +75,9 @@ export type JobRowView = {
   cadence: string;
   last: { at: string; summary: string; status: JobRunStatus } | null;
   /** at = 주기 잡의 다음 도래(또는 백오프 끝), backlog = 지금 처리 가능한 단위 수 — cheapBacklog 잡만(R40),
-   *  hasWork가 던지면 비움. backlog가 없으면 화면은 "—". */
-  next: { at?: string; backlog?: number };
+   *  hasWork가 던지면 비움. backlog가 없으면 화면은 "—". rateResetAt = 시간당 상한에 닿은 즉시·배치 잡이 다시 뽑힐
+   *  근사 시각(ISO — rateResetAtOf, 있을 때만). */
+  next: { at?: string; backlog?: number; rateResetAt?: string };
   policy: EffectiveJobPolicy;
   /** job_policy 행에 공급자·모델·effort 덮어쓰기가 하나라도 있나("다르게" 표시). */
   overrides: boolean;
@@ -118,6 +120,33 @@ export const RECENT_RUNS_LIMIT = 50;
 /** 잡 행이 읽는 최근 행 수 — 미완 행(도는 중인 단위·회차 — 잡마다 하나)과 마지막 종결 행만 보면 된다. */
 const ROW_RUNS = 5;
 const DAY = 86_400_000;
+/** 시간당 상한의 창 — 데몬 RateWindow와 같은 (now-60분, now](정확히 60분 전은 이미 창 밖). */
+const HOUR = 60 * 60_000;
+
+/**
+ * 시간당 상한 재개 시각(웹 파생 — 데몬의 링은 메모리라 웹이 못 본다). 그 잡의 최근 행 중 **최근 60분 안에 끝난 행**의
+ * unit_count 합(회차 행은 그 회차의 단위 수, 버킷 행은 그 행에 누적된 단위 수)이 perHour 이상이면, 창 안 가장 이른
+ * finished_at + 60분에 창이 한 칸 빈다고 본다. 근사인 이유: 버킷 행은 여러 단위를 한 finished_at(마지막 단위)으로 접어
+ * 링의 단위별 시각을 잃고, 수동 실행이 상한을 넘기면 한 칸이 비어도 아직 상한일 수 있다 — 화면용 안내이지 판정이 아니다
+ * (판정은 데몬 링이 한다). 열린 행
+ * (finished_at null)은 아직 "끝낸" 단위가 아니라 세지 않는다. perHour null(주기 잡)·0 이하(끔)는 null.
+ * rows는 jobRow가 이미 읽은 최근 RUN_FACT_ROWS행이다(질의를 늘리지 않는다 — 한 시간에 그보다 많은 행이 끝나는 잡은 없다).
+ */
+export function rateResetAtOf(
+  rows: readonly Pick<JobRunRow, "finishedAt" | "unitCount">[], perHour: number | null, now: Date,
+): Date | null {
+  if (perHour == null || perHour <= 0) return null;
+  let used = 0;
+  let earliest: number | null = null;
+  for (const r of rows) {
+    if (r.finishedAt == null) continue;
+    const t = r.finishedAt.getTime();
+    if (now.getTime() - t >= HOUR || t > now.getTime()) continue;
+    used += r.unitCount ?? 0;
+    earliest = earliest == null ? t : Math.min(earliest, t);
+  }
+  return used >= perHour && earliest != null ? new Date(earliest + HOUR) : null;
+}
 
 /** postgres-js는 배열, PGlite 드라이버는 { rows }를 돌려준다 — db.execute 결과를 한 자리에서 편다. */
 function rowsOf<T>(res: unknown): T[] {
@@ -253,6 +282,8 @@ async function jobRow(
     }
   }
   const next: JobRowView["next"] = backlog === undefined ? {} : { backlog };
+  const rateReset = meta.mode === "periodic" ? null : rateResetAtOf(rows, policy.perHour, now);
+  if (rateReset != null) next.rateResetAt = rateReset.toISOString();
   if (meta.mode === "periodic") {
     const interval = policy.intervalDays ?? meta.defaults.intervalDays ?? 7;
     const due = facts.lastOkAt == null ? now.getTime() : facts.lastOkAt.getTime() + interval * DAY;
