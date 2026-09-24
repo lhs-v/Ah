@@ -1,0 +1,106 @@
+/**
+ * 엔티티 지도 어휘 정본(스펙 §2 vocab · E4·E5·E8·E14·E15 · §3 배치) — **순수 상수 모듈, import 0개**.
+ *
+ * 왜 여기 한 벌인가: 문턱(기관 2·저자 3)·선 선택(노드당 2 ∪ 전체 2N)은 §1 탐침으로 잰 값이고, 상자 크기·반복 횟수·
+ * 전환 타이밍은 서버 배치(time-layout·force-layout·hull)와 클라 그리기(entity-map-client·entity-map-ui)가 같은 숫자를
+ * 봐야 좌표와 애니메이션이 어긋나지 않는다. 다른 파일에 숫자를 다시 적지 않는다.
+ * 왜 import 0인가: "use client" 파일(entity-map-ui·legend·client)이 이 모듈을 읽는다 — 서버 모듈이 끌려오면 안 된다.
+ */
+
+// ── 노드 문턱(E4) — "그 외"는 상한 없는 전체 목록이라 상수가 없다 ──
+/** 기관 렌즈 노드 문턱(편수). 실측 ≥2편 22개. */
+export const INST_MIN_PAPERS = 2;
+/** 저자 렌즈 노드 문턱(편수). 실측 ≥3편 113명. */
+export const AUTHOR_MIN_PAPERS = 3;
+
+// ── 선 선택(E5) ──
+/** 노드마다 weight 상위 k(유출·유입 각각 — 무방향 공저는 맞닿은 선 전체에서 k). */
+export const EDGE_TOPK_PER_NODE = 2;
+/** 전체 상한 = 이 배수 × 노드 수(종류별). */
+export const EDGE_GLOBAL_FACTOR = 2;
+/** 엣지 굵기 상한·하한(px, 굵기 = 1 + √count). */
+export const EDGE_W_MAX = 8;
+export const EDGE_W_MIN = 1;
+
+// ── 껍질(E8) ──
+/** 껍질을 그리는(그리고 관계 배치에서 자석을 거는) 최소 멤버 수. */
+export const HULL_MIN_MEMBERS = 3;
+/** 멤버 원을 이만큼(px) 키운 뒤 볼록 껍질을 뜬다. */
+export const HULL_PAD = 18;
+/** 멤버 원 하나를 대신하는 방향 점 개수(8방향). */
+export const HULL_DIRS = 8;
+/** 껍질 꼭짓점을 둥글리는 호의 반지름(px) — 꼭짓점마다 HULL_ARC_POINTS개 점으로 근사. */
+export const HULL_ROUND = 6;
+export const HULL_ARC_POINTS = 4;
+/** 멤버가 원 하나뿐일 때 원을 근사하는 점 개수. */
+export const HULL_CIRCLE_POINTS = 16;
+
+// ── 라벨(E14) ──
+/** 화면 격자 칸 크기(px) — 칸당 편수 최대 노드 1개만 라벨. */
+export const LABEL_GRID_PX = 100;
+/** 화면 반지름이 이보다 작으면 라벨·비율 링 생략(px). */
+export const LABEL_MIN_R = 6;
+
+// ── 배치 상자·반복(§3) ──
+export const MAP_W = 1200;
+export const MAP_H = 720;
+export const MAP_PAD = 60;
+/** 관계 배치 반복 횟수(고정 — 결정론). */
+export const FORCE_ITER = 300;
+/** 시간축 배치 세로 밀어내기 반복 횟수. */
+export const COLLIDE_ITER = 50;
+/** 시간축 밀어내기에서 반지름에 더하는 틈(px, 스펙 §3 "반지름 + 2px"). */
+export const COLLIDE_GAP = 2;
+/** 관계 배치 스프링의 쉼 길이(px). */
+export const FORCE_L0 = 140;
+/** 척력 상수(힘 = FORCE_REPULSE / d²) · 한 쌍이 한 회차에 내는 힘 상한(px). */
+export const FORCE_REPULSE = 6000;
+export const FORCE_REPULSE_MAX = 40;
+/** 스프링 계수(힘 = FORCE_SPRING · norm · (d − L0)). */
+export const FORCE_SPRING = 0.08;
+/** 중심 중력 계수(약하게 — 발산 방지). */
+export const FORCE_GRAVITY = 0.005;
+/** 그룹 무게중심 자석 계수(저자 렌즈 hullGroup). */
+export const FORCE_MAGNET = 0.06;
+/** 한 회차 이동 폭 상한(px) — 회차마다 선형으로 0까지 식는다. */
+export const FORCE_STEP_MAX = 24;
+
+// ── 전환·인터랙션 타이밍(ms, E15) ──
+export const T_EDGE_FADE = 200;
+export const T_MOVE = 700;
+/** 노드당 이동 지연(정렬 순) · 지연 상한. */
+export const T_STAGGER = 5;
+export const T_STAGGER_MAX = 200;
+export const T_CROSSFADE = 300;
+export const T_SLIDER_FADE = 250;
+export const T_HOVER = 150;
+
+// ── 흐림(E9·호버) ──
+export const DIM_NONNEIGHBOR = 0.3;
+export const DIM_OUT_OF_RANGE = 0.15;
+
+// ── 카드 ──
+/** 카드의 인용·이동/공저 상위 목록 길이. */
+export const CARD_TOP = 5;
+
+// ── 클라 그리기·범례(Task 7·8 소비). 색은 EDGE_INK 하나뿐이고 새 색이 아니다. ──
+/** 엣지 잉크 — src/app/graph/graph3-client.tsx paintSpiralEdge의 상시 잉크(크림, 같은 파일 LEGEND.ambient)
+ *  "rgba(235,225,200,1)" 사본. 계보 인용 선과 같은 중립 톤이라 앵커 색 노드와 부딪히지 않는다(스펙 §4). */
+export const EDGE_INK = "rgba(235,225,200,1)";
+export const EDGE_ALPHA_BASE = 0.35;   // 비강조 엣지 알파
+export const EDGE_ALPHA_HI = 0.9;      // 강조(선택·호버 이웃) 엣지 알파
+export const EDGE_DASH = 4;            // 점선 dash = gap(px)
+export const RING_W = 2.5;             // 앵커 비율 링·선택 링·활동 막대 두께(px)
+export const SPAN_BAR_ALPHA = 0.35;    // 활동 막대 알파
+export const HULL_ALPHA = 0.45;        // 껍질 윤곽선 알파
+export const GRID_ALPHA = 0.6;         // 연도 격자선 알파(색은 --border)
+export const LABEL_FONT_PX = 11;       // 캔버스 라벨 글자 크기
+export const LABEL_MAX_CHARS = 18;     // 라벨 말줄임 길이(전체 이름은 카드)
+export const LABEL_PAD_PX = 4;         // 라벨·노드 간격
+export const YEAR_LABEL_GAP_PX = 40;   // 연도 라벨 최소 간격(좁으면 n년마다)
+export const ZOOM_MIN = 0.5;
+export const ZOOM_MAX = 8;
+export const ZOOM_STEP = 1.1;          // 휠 한 칸 배율
+export const DRAG_PX = 3;              // 클릭/드래그 구분 문턱(px)
+export const MIN_PAPERS_MAX = 10;      // 문턱 슬라이더 상한(편)
+export const HIST_H = 28;              // 연도 히스토그램 높이(px)

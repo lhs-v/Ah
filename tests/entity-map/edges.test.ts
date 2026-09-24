@@ -1,0 +1,170 @@
+/**
+ * 엔티티 지도 선 계산(스펙 §2 edges · E5·E6·E7 · §6)을 검사한다.
+ * - 인용 분수 계수: 분모는 문턱 무관 전체 엔티티 · 거대 저자 논문이 저절로 눌린다
+ * - 자기 인용은 선이 아니라 selfCites · inLoad/outLoad = 인용 선 count 합
+ * - 공저 1/(k−1) · 이동 묶음
+ * - normalize(관측÷기대, 최대 1) · selectShown(노드당 2 ∪ 전체 2N · 동률 규칙)
+ * - 결정론(같은 입력 두 번·입력 순서 뒤섞기)
+ */
+import { describe, it, expect } from "vitest";
+import {
+  citationEdges, coauthorEdges, moveEdges, normalize, selectShown, cmpStr, type PaperMembers,
+} from "@/entity-map/edges";
+import type { EntityEdge } from "@/entity-map/types";
+
+const mem = (entries: [string, PaperMembers][]) => new Map(entries);
+const find = (edges: EntityEdge[], s: string, t: string) => edges.find((e) => e.source === s && e.target === t);
+const cite = (source: string, target: string, weight: number, count = 1): EntityEdge =>
+  ({ source, target, kind: "cite", count, weight, norm: 0, shown: false, evidence: [] });
+
+describe("cmpStr", () => {
+  it("UTF-16 코드유닛 비교(대문자 < 소문자)", () => {
+    expect(cmpStr("B", "a")).toBe(-1);
+    expect(cmpStr("a", "a")).toBe(0);
+    expect(cmpStr("b", "a")).toBe(1);
+  });
+});
+
+describe("citationEdges — 분수 계수(E5·E7)", () => {
+  it("거대 저자 논문 두 편의 상호 인용 가중치 < 소형 논문 한 쌍", () => {
+    const memberOf = mem([
+      ["big1", { allCount: 500, nodes: ["a"] }],
+      ["big2", { allCount: 400, nodes: ["b"] }],
+      ["s1", { allCount: 2, nodes: ["c"] }],
+      ["s2", { allCount: 1, nodes: ["d"] }],
+    ]);
+    const { edges } = citationEdges(
+      [{ citing: "big1", cited: "big2" }, { citing: "big2", cited: "big1" }, { citing: "s1", cited: "s2" }],
+      memberOf,
+    );
+    const mutual = find(edges, "a", "b")!.weight + find(edges, "b", "a")!.weight;
+    expect(mutual).toBeCloseTo(2 / (500 * 400), 12);
+    expect(find(edges, "c", "d")!.weight).toBeCloseTo(1 / 2, 12);
+    expect(mutual).toBeLessThan(find(edges, "c", "d")!.weight);
+  });
+
+  it("분모는 노드가 아닌 엔티티도 센다", () => {
+    const memberOf = mem([
+      ["p1", { allCount: 3, nodes: ["a"] }], // a + 노드가 아닌 둘
+      ["p2", { allCount: 2, nodes: ["b"] }],
+    ]);
+    const { edges } = citationEdges([{ citing: "p1", cited: "p2" }], memberOf);
+    expect(edges).toHaveLength(1);
+    expect(edges[0]).toMatchObject({ source: "a", target: "b", kind: "cite", count: 1, shown: false });
+    expect(edges[0].weight).toBeCloseTo(1 / 6, 12);
+    expect(edges[0].evidence).toEqual([{ citing: "p1", cited: "p2" }]);
+  });
+
+  it("자기 인용은 엣지가 아니라 selfCites", () => {
+    const memberOf = mem([
+      ["p1", { allCount: 1, nodes: ["a"] }],
+      ["p2", { allCount: 2, nodes: ["a", "b"] }],
+    ]);
+    const { edges, selfCites } = citationEdges([{ citing: "p1", cited: "p2" }], memberOf);
+    expect(edges.map((e) => `${e.source}>${e.target}`)).toEqual(["a>b"]);
+    expect(find(edges, "a", "b")!.weight).toBeCloseTo(1 / 2, 12);
+    expect(selfCites.get("a")).toBe(1);
+    expect(find(edges, "a", "a")).toBeUndefined();
+  });
+
+  it("inLoad·outLoad 합", () => {
+    const memberOf = mem([
+      ["p1", { allCount: 1, nodes: ["a"] }],
+      ["p2", { allCount: 1, nodes: ["b"] }],
+      ["p3", { allCount: 2, nodes: ["b", "c"] }],
+      ["p4", { allCount: 1, nodes: [] }], // 노드 없는 논문 — 선도 load도 없다
+    ]);
+    const { edges, selfCites, inLoad, outLoad } = citationEdges(
+      [
+        { citing: "p1", cited: "p2" }, { citing: "p1", cited: "p3" }, { citing: "p2", cited: "p3" },
+        { citing: "p4", cited: "p1" }, { citing: "ghost", cited: "p1" },
+      ],
+      memberOf,
+    );
+    expect(edges.map((e) => [e.source, e.target, e.count])).toEqual([["a", "b", 2], ["a", "c", 1], ["b", "c", 1]]);
+    expect(selfCites.get("b")).toBe(1);
+    expect([outLoad.get("a"), outLoad.get("b"), outLoad.get("c") ?? 0]).toEqual([3, 1, 0]);
+    expect([inLoad.get("a") ?? 0, inLoad.get("b"), inLoad.get("c")]).toEqual([0, 2, 2]);
+    const total = edges.reduce((s, e) => s + e.count, 0);
+    expect([...outLoad.values()].reduce((s, v) => s + v, 0)).toBe(total);
+    expect([...inLoad.values()].reduce((s, v) => s + v, 0)).toBe(total);
+  });
+});
+
+describe("coauthorEdges · moveEdges", () => {
+  it("공저 1/(k−1)", () => {
+    const edges = coauthorEdges([
+      { paperId: "P2", allCount: 2, nodeAuthorIds: ["b", "a"] },
+      { paperId: "P1", allCount: 4, nodeAuthorIds: ["a", "b"] },
+      { paperId: "P3", allCount: 1, nodeAuthorIds: ["a"] }, // 단독 저자 — 선 없음
+    ]);
+    expect(edges).toHaveLength(1);
+    expect(edges[0]).toMatchObject({ source: "a", target: "b", kind: "coauthor", count: 2, shown: false });
+    expect(edges[0].weight).toBeCloseTo(1 / 3 + 1, 12);
+    expect(edges[0].evidence).toEqual([{ paper: "P1" }, { paper: "P2" }]);
+  });
+
+  it("이동은 (from,to)로 묶고 전부 shown·norm 1 · 같은 곳 이동은 버린다", () => {
+    const edges = moveEdges([
+      { fromId: "i2", toId: "i1", authorSlug: "kim", authorName: "Kim", papers: ["p9", "p1"] },
+      { fromId: "i2", toId: "i1", authorSlug: "lee", authorName: "Lee", papers: ["p1"] },
+      { fromId: "i2", toId: "i1", authorSlug: "choi", authorName: "Choi", papers: [null] }, // 현재 소속 도착 — 서재 논문 없음
+      { fromId: "i3", toId: "i3", authorSlug: "park", authorName: "Park", papers: ["p2"] },
+    ]);
+    expect(edges).toEqual([
+      { source: "i2", target: "i1", kind: "move", count: 3, weight: 3, norm: 1, shown: true,
+        evidence: [
+          { paper: "p1", authorSlug: "kim", authorName: "Kim" },
+          { paper: "p1", authorSlug: "lee", authorName: "Lee" },
+          { paper: "p9", authorSlug: "kim", authorName: "Kim" },
+          { paper: null, authorSlug: "choi", authorName: "Choi" }, // null 근거는 맨 뒤
+        ] },
+    ]);
+  });
+});
+
+describe("normalize · selectShown(E5)", () => {
+  it("normalize 관측÷기대·최대 1", () => {
+    // s_A = 3, s_B = 1, s_C = 1, s_D = 3, W = 4 → raw: AB 4/3 · CD 4/3 · AD 8/9 → ÷ 4/3
+    const out = normalize([cite("A", "B", 1), cite("C", "D", 1), cite("A", "D", 2)]);
+    expect(out.map((e) => e.norm)).toEqual([expect.closeTo(1, 12), expect.closeTo(1, 12), expect.closeTo(2 / 3, 12)]);
+    expect(Math.max(...out.map((e) => e.norm))).toBeCloseTo(1, 12);
+    expect(normalize([])).toEqual([]);
+    const mv = moveEdges([{ fromId: "i1", toId: "i2", authorSlug: "kim", authorName: "Kim", papers: [] }]);
+    expect(normalize([...mv, cite("A", "B", 1)]).map((e) => e.norm)).toEqual([1, 1]); // 종류별 · move는 그대로
+  });
+
+  it("selectShown 노드당 2 ∪ 전체 2N·동률 규칙", () => {
+    // x→y는 x의 유출 3위이자 y의 유입 3위 — 어느 노드의 상위 2에도 못 든다
+    const edges = [cite("x", "p", 5), cite("x", "q", 4), cite("x", "y", 1), cite("r", "y", 3), cite("s", "y", 2)];
+    const all = selectShown(edges, 6); // 상한 12 — 후보 4개 전부
+    expect(all.filter((e) => e.shown).map((e) => `${e.source}>${e.target}`)).toEqual(["x>p", "x>q", "r>y", "s>y"]);
+    const capped = selectShown(edges, 1); // 상한 2 — weight 상위 2
+    expect(capped.filter((e) => e.shown).map((e) => `${e.source}>${e.target}`)).toEqual(["x>p", "x>q"]);
+    // 동률: weight 같으면 count desc → source → target
+    const ties = selectShown([cite("b", "z", 1, 1), cite("a", "z", 1, 1), cite("c", "y", 1, 3)], 1);
+    expect(ties.map((e) => e.shown)).toEqual([false, true, true]);
+    // move는 상한과 무관하게 shown · 입력은 건드리지 않는다
+    const mv = moveEdges([{ fromId: "i1", toId: "i2", authorSlug: "kim", authorName: "Kim", papers: [] }]);
+    expect(selectShown([...mv, ...edges], 0).map((e) => e.shown)).toEqual([true, false, false, false, false, false]);
+    expect(edges.every((e) => e.shown === false)).toBe(true);
+  });
+});
+
+describe("결정론", () => {
+  it("결정론(두 번 같은 결과)", () => {
+    const memberOf = mem([
+      ["p1", { allCount: 3, nodes: ["a", "b"] }],
+      ["p2", { allCount: 1, nodes: ["c"] }],
+      ["p3", { allCount: 2, nodes: ["c", "b"] }],
+    ]);
+    const cites = [{ citing: "p1", cited: "p2" }, { citing: "p3", cited: "p1" }, { citing: "p2", cited: "p3" }, { citing: "p1", cited: "p3" }];
+    const run = (cs: typeof cites) => {
+      const r = citationEdges(cs, memberOf);
+      return { ...r, shown: selectShown(normalize(r.edges), 3) };
+    };
+    const first = run(cites);
+    expect(run(cites)).toEqual(first);
+    expect(run([...cites].reverse())).toEqual(first); // 입력 순서도 결과를 바꾸지 않는다
+  });
+});
