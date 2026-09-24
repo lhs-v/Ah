@@ -258,6 +258,10 @@ export const paperAuthors = pgTable(
     authorId: uuid("author_id").notNull().references(() => authors.id),
     position: integer("position").notNull(),
     affiliation: text("affiliation"),
+    // S2 authors[].affiliations 전체 목록(기관 후속 ⑤ · 0055) — 문자열·trim·빈 값 제외·중복 제거(첫 등장 순서).
+    // affiliation = 이 배열의 첫 항목(표시용 원문으로 유지). 기관 재구축 ①·씨앗 author_affiliation 층은 이 배열만 읽는다
+    // (0055 백필로 기존 행은 [affiliation]과 동치). 겸직 저자는 두 기관에 각각 센다.
+    affiliations: jsonb("affiliations").$type<string[]>().notNull().default([]),
   },
   (t) => [primaryKey({ columns: [t.paperId, t.authorId] })],
 );
@@ -302,7 +306,7 @@ export const authorIdentityRevisions = pgTable(
 // **소유 층**이 다르다(ARCHITECTURE §1 소유권 표 — T7이 등재): institutions·institution_aliases·
 // institution_alias_revisions = K(V 기관 검증기·사용자 API·시드 CLI가 쓴다) / paper_institutions = K의 **파생**
 // (rebuildPaperInstitutions 하나가 전량 교체 — §3.4·§7, 증분 갱신 없음). C는 씨앗 세 층(authors.current_affiliation·
-// paper_authors.affiliation·papers.org)을 **읽기만** 내주고 이 네 테이블에 쓰지 않는다(§3.6 — ingest 무변).
+// paper_authors.affiliations·papers.org)을 **읽기만** 내주고 이 네 테이블에 쓰지 않는다(§3.6 — ingest 무변).
 // 저자 블록(위)과 동형이되 정체성 층(S2 id)이 없다: 기관의 정체성은 slug·name 자체이고, 표기 변형은 컬럼(aliases)이
 // 아니라 **별칭 원장**(institution_aliases)이 흡수한다 — 그래서 ENTITY_KIND_TABLES.institution.aliases는 null이다.
 
@@ -390,7 +394,7 @@ export const institutions = pgTable("institutions", {
 /**
  * 별칭 원장(§3.2) — 원문 표기 → 기관. 규칙·LLM·사용자 결정의 **단일 원장**이고 재구축(§7)은 이 표를 **읽기만** 한다
  * (결정은 여기에만 산다 — §12 "재구축이 사용자 결정을 덮음" 완화). raw는 전처리 **전** 원문을 trim만 한 값 —
- * 원천 문자열(paper_authors.affiliation·papers.org·authors.current_affiliation)과 정확히 조인돼야 재구축이 결정론이다.
+ * 원천 문자열(paper_authors.affiliations 항목·papers.org·authors.current_affiliation)과 정확히 조인돼야 재구축이 결정론이다.
  * 행은 지우지 않는다. 재지정은 UPDATE + 원장 행(아래 institution_alias_revisions).
  */
 export const institutionAliases = pgTable("institution_aliases", {

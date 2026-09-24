@@ -182,7 +182,7 @@ export function makeSteps(
       for (const [i, a] of meta.authors.entries()) {
         await db
           .insert(paperAuthors)
-          .values({ paperId, authorId: authorIds[i], position: i, affiliation: a.affiliation })
+          .values({ paperId, authorId: authorIds[i], position: i, affiliation: a.affiliation, affiliations: a.affiliations })
           .onConflictDoNothing(); // 동일 저자 중복 표기 방어(같은 논문에 두 번)
       }
       // 반드시 이 스텝의 마지막 문장이어야 한다 — 재시도 시 embed·cwc 잡 중복 생성 방지.

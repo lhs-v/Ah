@@ -215,7 +215,7 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
         const fill = failureWatcher();
         const filled = await fns.s2Fill(db, { ...fns.s2FillDeps, byArxivId: fill.watch(fns.s2FillDeps.byArxivId) });
         const r = await fns.s2Batch(db);
-        // 재수확이 paper_authors.affiliation을 다시 쓰므로 새 raw를 pending으로 들이고 링크를 재구축한다.
+        // 재수확이 paper_authors.affiliation·affiliations를 다시 쓰므로 새 raw를 pending으로 들이고 링크를 재구축한다.
         await fns.seedAliases(db);
         // failed = 채움 단계에서 가로챈 실패 + 재수확 실패(키 표 R36은 그대로 — 두 단계의 합).
         const errors = [...fill.errors, ...r.failed.map((f) => f.error)];

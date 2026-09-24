@@ -33,8 +33,22 @@ export type PaperMeta = {
   doi: string | null;
   openAccessPdfUrl: string | null;
   publicationVenue: S2PublicationVenue | null;
-  authors: { name: string; affiliation: string | null; authorId: string | null }[];
+  /** affiliations = S2 소속 전체 목록(문자열·trim·빈 값 제외·중복 제거, 첫 등장 순서 — 기관 후속 ⑤).
+   *  affiliation = 그 첫 항목(없으면 null) — paper_authors 두 컬럼에 그대로 실린다. */
+  authors: { name: string; affiliation: string | null; affiliations: string[]; authorId: string | null }[];
 };
+
+/** S2 authors[].affiliations 정리 — 문자열만·trim·빈 값 제외·중복 제거(첫 등장 순서). */
+function cleanAffiliations(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const v of raw) {
+    if (typeof v !== "string") continue;
+    const s = v.trim();
+    if (s.length > 0 && !out.includes(s)) out.push(s);
+  }
+  return out;
+}
 
 export function toPaperMeta(raw: any): PaperMeta | null {
   if (!raw?.paperId || !raw?.title) return null;
@@ -63,11 +77,10 @@ export function toPaperMeta(raw: any): PaperMeta | null {
       : null,
     authors: (raw.authors ?? [])
       .filter((a: any) => a?.name)
-      .map((a: any) => ({
-        name: a.name,
-        affiliation: a.affiliations?.[0] ?? null,
-        authorId: a.authorId ?? null,
-      })),
+      .map((a: any) => {
+        const affiliations = cleanAffiliations(a.affiliations);
+        return { name: a.name, affiliation: affiliations[0] ?? null, affiliations, authorId: a.authorId ?? null };
+      }),
   };
 }
 

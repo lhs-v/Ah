@@ -32,7 +32,7 @@ async function seedAlias(db: TestDb, raw: string, institutionId: string | null, 
 async function seedPaperWith(db: TestDb, affiliation: string) {
   const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
   const [a] = await db.insert(authors).values({ name: "A", slug: "a" }).returning();
-  await db.insert(paperAuthors).values({ paperId: p.id, authorId: a.id, position: 0, affiliation });
+  await db.insert(paperAuthors).values({ paperId: p.id, authorId: a.id, position: 0, affiliation, affiliations: [affiliation] }); // 재구축은 배열을 읽는다(0055)
   return p;
 }
 const aliasRow = async (db: TestDb, raw: string) => (await db.select().from(institutionAliases).where(eq(institutionAliases.raw, raw)))[0];

@@ -1,14 +1,16 @@
 /**
  * 기관 파생 재구축(기관 스펙 §3.4·§7) — paper_institutions의 **유일한 원천**. 별칭이 바뀌는 모든 경로
  * (applySeedAliases·승격 apply·재지정·되돌리기·주간 재수확 뒤)가 같은 트랜잭션에서 통째로 다시 만든다.
- * 증분 갱신 없음. 결정론(같은 aliases·paper_authors·papers.org → 같은 행 집합·같은 INSERT 순서).
+ * 증분 갱신 없음. 결정론(같은 aliases·paper_authors.affiliations·papers.org → 같은 행 집합·같은 INSERT 순서).
+ * 저자 층은 paper_authors.affiliations **배열 전부**를 돈다(기관 후속 ⑤ — 겸직 저자는 두 기관에 각 +1, 같은 저자의
+ * 같은 기관은 표기가 여럿이어도 1회). affiliation 컬럼은 읽지 않는다(0055 백필로 [affiliation]과 동치).
  * 재구축은 aliases를 **읽기만** 한다 — 사용자·LLM 결정은 aliases에만 산다(§12 위험 3).
  *
  * 키 규칙: institution_aliases.raw는 전처리 **전** 원문을 trim만 한 값(§3.2) — 원천 문자열과의 조인도
  * aliasKey(= trim) 하나로만 한다. 여기서 preprocess를 쓰면 pk와 조인 키가 갈라져 재구축이 비결정론이 된다.
  * 흡수(merged_into)는 사슬 끝까지 따라가 흡수처로 접는다(§3.1 D3 — 합병은 이동으로 세지 않는다).
  */
-import { isNotNull } from "drizzle-orm";
+import { isNotNull, sql } from "drizzle-orm";
 import { institutionAliases, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 
@@ -59,22 +61,27 @@ const cmpStr = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 export async function rebuildPaperInstitutions(db: Db): Promise<{ links: number }> {
   const aliasMap = await loadAliasMap(db);
   const paRows = await db
-    .select({ paperId: paperAuthors.paperId, affiliation: paperAuthors.affiliation })
+    .select({ paperId: paperAuthors.paperId, affiliations: paperAuthors.affiliations })
     .from(paperAuthors)
-    .where(isNotNull(paperAuthors.affiliation));
+    .where(sql`jsonb_array_length(${paperAuthors.affiliations}) > 0`);
   const orgRows = await db
     .select({ id: papers.id, org: papers.org })
     .from(papers)
     .where(isNotNull(papers.org));
 
-  // ① paper_authors.affiliation → (paper, inst) author_count 누적(via author_affiliation)
+  // ① paper_authors.affiliations(배열 전부) → (paper, inst) author_count 누적(via author_affiliation).
+  //    행 = (논문, 저자)이므로 한 행 안에서 기관을 Set으로 모으면 "같은 저자의 같은 기관 1회"가 된다.
   const byPaper = new Map<string, Map<string, number>>();
   for (const r of paRows) {
-    const instId = aliasMap.get(aliasKey(r.affiliation!));
-    if (!instId) continue;
+    const instIds = new Set<string>();
+    for (const raw of r.affiliations) {
+      const instId = aliasMap.get(aliasKey(raw));
+      if (instId) instIds.add(instId);
+    }
+    if (instIds.size === 0) continue;
     let m = byPaper.get(r.paperId);
     if (!m) { m = new Map(); byPaper.set(r.paperId, m); }
-    m.set(instId, (m.get(instId) ?? 0) + 1);
+    for (const instId of instIds) m.set(instId, (m.get(instId) ?? 0) + 1);
   }
   const rows: LinkRow[] = [];
   for (const [paperId, m] of byPaper) {

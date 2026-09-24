@@ -55,7 +55,7 @@ describe("s2ByArxivId", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(S2_PAPER))));
     const meta = await s2ByArxivId("1706.03762");
     expect(meta?.title).toBe("Attention Is All You Need");
-    expect(meta?.authors[0]).toEqual({ name: "Ashish Vaswani", affiliation: "Google Brain", authorId: null });
+    expect(meta?.authors[0]).toEqual({ name: "Ashish Vaswani", affiliation: "Google Brain", affiliations: ["Google Brain"], authorId: null });
   });
 
   it("404면 null", async () => {
@@ -94,7 +94,21 @@ describe("toPaperMeta", () => {
 
   it("name 없는 저자는 걸러낸다", () => {
     const meta = toPaperMeta({ paperId: "x", title: "T", authors: [{ name: null }, { name: "Kim", affiliations: [] }] });
-    expect(meta?.authors).toEqual([{ name: "Kim", affiliation: null, authorId: null }]);
+    expect(meta?.authors).toEqual([{ name: "Kim", affiliation: null, affiliations: [], authorId: null }]);
+  });
+
+  it("affiliations 전체 목록(기관 후속 ⑤) — 문자열만·trim·빈 값 제외·중복 제거(첫 등장 순서) · affiliation = 첫 항목", () => {
+    const meta = toPaperMeta({
+      paperId: "x", title: "T",
+      authors: [
+        { name: "Kim", affiliations: ["  ", " MIT ", 7, null, "Google", "MIT"] },
+        { name: "Lee" }, // affiliations 부재
+      ],
+    });
+    expect(meta?.authors).toEqual([
+      { name: "Kim", affiliation: "MIT", affiliations: ["MIT", "Google"], authorId: null },
+      { name: "Lee", affiliation: null, affiliations: [], authorId: null },
+    ]);
   });
 });
 

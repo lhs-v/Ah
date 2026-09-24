@@ -17,7 +17,7 @@ const META: PaperMeta = {
   venue: "NeurIPS",
   publicationDate: "2017-06-12",
   arxivId: "1706.03762",
-  authors: [{ name: "Ashish Vaswani", affiliation: "Google Brain", authorId: null }],
+  authors: [{ name: "Ashish Vaswani", affiliation: "Google Brain", affiliations: ["Google Brain"], authorId: null }],
   citationCount: null, influentialCitationCount: null, referenceCount: null,
   fieldsOfStudy: [], tldr: null, doi: null, openAccessPdfUrl: null, publicationVenue: null,
 };

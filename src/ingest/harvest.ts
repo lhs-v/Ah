@@ -73,7 +73,7 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   for (const [i, a] of meta.authors.entries()) {
     await db
       .insert(paperAuthors)
-      .values({ paperId, authorId: ids[i], position: i, affiliation: a.affiliation })
+      .values({ paperId, authorId: ids[i], position: i, affiliation: a.affiliation, affiliations: a.affiliations })
       .onConflictDoNothing();
   }
   await pace();
@@ -245,7 +245,7 @@ export async function fillS2ForFallbackPapers(db: Db, deps: S2FillDeps, limit: n
           for (const [i, a] of meta.authors.entries()) {
             await db
               .insert(paperAuthors)
-              .values({ paperId: t.id, authorId: ids[i], position: i, affiliation: a.affiliation })
+              .values({ paperId: t.id, authorId: ids[i], position: i, affiliation: a.affiliation, affiliations: a.affiliations })
               .onConflictDoNothing();
           }
         }

@@ -2,7 +2,7 @@
  * 씨앗 적용(기관 스펙 §4 applySeedAliases) — DB 있는 K 함수. 순수 규칙(normalize.ts classifyRaw)을 원장에 옮긴다.
  *   ① 씨앗 기관 slug 기준 upsert — name·parent·merged **만**(프로필 마커·links 무접촉). parent·merged는 slug라
  *      2패스(전 slug INSERT 뒤 id로 풀어 UPDATE — 씨앗 무결성 테스트가 "목록 안 존재"를 핀하므로 미해소는 없다).
- *   ② 세 층(paper_authors.affiliation → papers.org → authors.current_affiliation 순 — layer는 처음 발견된 층)의
+ *   ② 세 층(paper_authors.affiliations 배열 전부 → papers.org → authors.current_affiliation 순 — layer는 처음 발견된 층)의
  *      distinct raw(trim·빈 값 제외)를 모아 원장에 **없는 raw만** INSERT: rule(씨앗 일치 → decided_at now) 또는 pending.
  *      기존 행(manual·llm·rule·pending)은 절대 건드리지 않는다 — 사용자·LLM 결정 존중(§3.2).
  *   ③ 끝에 rebuildPaperInstitutions(같은 트랜잭션).
@@ -54,7 +54,8 @@ export async function applySeedAliases(db: Db): Promise<SeedApplyResult> {
         raws.set(key, layer);
       }
     };
-    collect((await tx.select({ v: paperAuthors.affiliation }).from(paperAuthors).where(isNotNull(paperAuthors.affiliation))).map((r) => r.v), "author_affiliation");
+    // 저자 층은 affiliations 배열 전부(기관 후속 ⑤ — 겸직의 둘째 소속도 원장에 들어와야 재구축이 접는다).
+    collect((await tx.select({ v: paperAuthors.affiliations }).from(paperAuthors)).flatMap((r) => r.v), "author_affiliation");
     collect((await tx.select({ v: papers.org }).from(papers).where(isNotNull(papers.org))).map((r) => r.v), "paper_org");
     collect((await tx.select({ v: authors.currentAffiliation }).from(authors).where(isNotNull(authors.currentAffiliation))).map((r) => r.v), "current_affiliation");
 

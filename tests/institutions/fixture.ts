@@ -46,8 +46,10 @@ export async function seedAuthorRow(
   return a.id;
 }
 
+/** affiliations 생략 시 0055 백필과 같은 동치(affiliation 있으면 [affiliation], 없으면 []). 겸직은 배열로 넘긴다. */
 export async function linkAuthor(
   db: TestDb, paperId: string, authorId: string, position: number, affiliation: string | null,
+  affiliations: string[] = affiliation == null ? [] : [affiliation],
 ): Promise<void> {
-  await db.insert(paperAuthors).values({ paperId, authorId, position, affiliation });
+  await db.insert(paperAuthors).values({ paperId, authorId, position, affiliation, affiliations });
 }

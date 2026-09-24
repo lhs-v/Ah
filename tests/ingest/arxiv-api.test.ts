@@ -145,9 +145,9 @@ describe("toArxivMeta — PaperMeta 조립(S2 값은 전부 null)", () => {
       openAccessPdfUrl: "https://arxiv.org/pdf/2312.11805",
       publicationVenue: null,
       authors: [
-        { name: "Gemini Team", affiliation: null, authorId: null },
-        { name: "Rohan Anil", affiliation: null, authorId: null },
-        { name: "Sebastian Borgeaud", affiliation: null, authorId: null },
+        { name: "Gemini Team", affiliation: null, affiliations: [], authorId: null },
+        { name: "Rohan Anil", affiliation: null, affiliations: [], authorId: null },
+        { name: "Sebastian Borgeaud", affiliation: null, affiliations: [], authorId: null },
       ],
     });
   });

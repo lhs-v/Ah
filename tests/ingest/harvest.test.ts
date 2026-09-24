@@ -31,8 +31,8 @@ const META: PaperMeta = {
   openAccessPdfUrl: "https://x/pdf",
   publicationVenue: null,
   authors: [
-    { name: "Ashish Vaswani", affiliation: "Google", authorId: "1741101" },
-    { name: "Noam Shazeer", affiliation: "Google", authorId: "2827616" },
+    { name: "Ashish Vaswani", affiliation: "Google", affiliations: ["Google"], authorId: "1741101" },
+    { name: "Noam Shazeer", affiliation: "Google", affiliations: ["Google"], authorId: "2827616" },
   ],
 };
 
@@ -105,6 +105,8 @@ describe("harvestPaper — 씨앗 논문 전량 재수확 (§2.5)", () => {
     expect(allAuthors).toHaveLength(2);
     const links = await db.select().from(paperAuthors).where(eq(paperAuthors.paperId, p.id));
     expect(links).toHaveLength(2);
+    // 재수확도 소속 전체 목록을 함께 쓴다(기관 후속 ⑤)
+    expect(links.map((l) => l.affiliations)).toEqual([["Google"], ["Google"]]);
 
     // refs: 목으로 전량 교체
     const refs = await db.select().from(paperReferences).where(eq(paperReferences.paperId, p.id));

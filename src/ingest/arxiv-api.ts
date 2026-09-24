@@ -103,7 +103,7 @@ export function toArxivMeta(entry: ArxivEntry, arxivId: string): PaperMeta {
     doi: entry.doi,
     openAccessPdfUrl: `https://arxiv.org/pdf/${arxivId}`,
     publicationVenue: null,
-    authors: entry.authors.map((name) => ({ name, affiliation: null, authorId: null })),
+    authors: entry.authors.map((name) => ({ name, affiliation: null, affiliations: [], authorId: null })),
   };
 }
 

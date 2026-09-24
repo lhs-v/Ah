@@ -19,7 +19,7 @@ import type { MetaSource } from "@/db/schema";
 const META: PaperMeta = {
   s2Id: "s2-tr", title: "Attention Is All You Need", abstract: "a", venue: "NeurIPS",
   publicationDate: "2017-06-12", arxivId: "1706.03762",
-  authors: [{ name: "Ashish Vaswani", affiliation: "Google Brain", authorId: null }],
+  authors: [{ name: "Ashish Vaswani", affiliation: "Google Brain", affiliations: ["Google Brain"], authorId: null }],
   citationCount: null, influentialCitationCount: null, referenceCount: null,
   fieldsOfStudy: [], tldr: null, doi: null, openAccessPdfUrl: null, publicationVenue: null,
 };
@@ -47,6 +47,21 @@ describe("metadata 스텝 — meta_source 3경로 기록(§4.B)", () => {
     expect(after.status).toBe("ready");
     expect(after.metaSource).toBe("arxiv_id");
     expect(after.metaConfirmedAt).toBeNull();
+  });
+
+  it("paper_authors에 affiliation(첫 항목)과 affiliations(전체 목록)를 함께 쓴다(기관 후속 ⑤)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ firstPage: "x", pdfPath: "/x.pdf" }).returning();
+    const meta: PaperMeta = {
+      ...META,
+      authors: [{ name: "Ashish Vaswani", affiliation: "Google Brain", affiliations: ["Google Brain", "University of Toronto"], authorId: null }],
+    };
+    await resolving(meta, "arxiv_id").metadata(db, p.id);
+    const rows = await db
+      .select({ affiliation: paperAuthors.affiliation, affiliations: paperAuthors.affiliations })
+      .from(paperAuthors)
+      .where(eq(paperAuthors.paperId, p.id));
+    expect(rows).toEqual([{ affiliation: "Google Brain", affiliations: ["Google Brain", "University of Toronto"] }]);
   });
 
   it("title_match 경로: meta_source='title_match'·미확인(확인 카드 대상)", async () => {
@@ -82,8 +97,8 @@ const META_ARXIV: PaperMeta = {
   s2Id: null, title: "Gemini: A Family of Highly Capable Multimodal Models", abstract: "보고서 초록",
   venue: null, publicationDate: "2023-12-19", arxivId: "2312.11805",
   authors: [
-    { name: "Gemini Team", affiliation: null, authorId: null },
-    { name: "Rohan Anil", affiliation: null, authorId: null },
+    { name: "Gemini Team", affiliation: null, affiliations: [], authorId: null },
+    { name: "Rohan Anil", affiliation: null, affiliations: [], authorId: null },
   ],
   citationCount: null, influentialCitationCount: null, referenceCount: null,
   fieldsOfStudy: ["cs.CL"], tldr: null, doi: "10.48550/arXiv.2312.11805",
@@ -339,7 +354,7 @@ describe("metadata 스텝 — override 래치(결정 A)", () => {
 
     const other: PaperMeta = {
       ...META, s2Id: "s2-other", title: "정답 논문", arxivId: "2401.00001",
-      authors: [{ name: "Other Author", affiliation: null, authorId: null }],
+      authors: [{ name: "Other Author", affiliation: null, affiliations: [], authorId: null }],
     };
     await resolving(other, "manual").metadata(db, p.id);
 

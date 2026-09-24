@@ -35,6 +35,38 @@ describe("rebuildPaperInstitutions — 파생 링크 전량 재생성(§3.4·§7
     expect(await rows(db)).toEqual(first);
   });
 
+  it("affiliations 배열 전부(기관 후속 ⑤) — 겸직 저자는 두 기관에 각 +1 · 같은 저자의 같은 기관(표기 둘)은 1회", async () => {
+    const db = await createTestDb();
+    const mit = await seedInstitution(db, "mit");
+    const g = await seedInstitution(db, "google");
+    await seedAlias(db, "MIT", mit);
+    await seedAlias(db, "MIT CSAIL", mit);
+    await seedAlias(db, "Google", g);
+    const p = await seedPaper(db, { title: "P", date: "2023-01-01" });
+    const a1 = await seedAuthorRow(db, "a1");
+    const a2 = await seedAuthorRow(db, "a2");
+    await linkAuthor(db, p, a1, 0, "MIT", ["MIT", "Google"]);        // 겸직 → MIT +1 · Google +1
+    await linkAuthor(db, p, a2, 1, "MIT", ["MIT", "MIT CSAIL"]);     // 같은 기관 표기 둘 → MIT +1(1회)
+    await rebuildPaperInstitutions(db);
+    const first = await rows(db);
+    expect(first).toEqual([
+      { paperId: p, institutionId: mit, via: "author_affiliation", authorCount: 2 },
+      { paperId: p, institutionId: g, via: "author_affiliation", authorCount: 1 },
+    ].sort((x, y) => (x.paperId + x.institutionId).localeCompare(y.paperId + y.institutionId)));
+    await rebuildPaperInstitutions(db);
+    expect(await rows(db)).toEqual(first);
+  });
+
+  it("affiliation 컬럼은 더 읽지 않는다 — 배열이 비면(affiliation만 있어도) 링크 없음", async () => {
+    const db = await createTestDb();
+    const g = await seedInstitution(db, "google");
+    await seedAlias(db, "Google", g);
+    const p = await seedPaper(db, { title: "P", date: "2023-01-01" });
+    await linkAuthor(db, p, await seedAuthorRow(db, "a"), 0, "Google", []);
+    await rebuildPaperInstitutions(db);
+    expect(await rows(db)).toEqual([]);
+  });
+
   it("DELETE 전량 + INSERT — 원천에서 사라진 링크(고아 행)는 남지 않는다", async () => {
     const db = await createTestDb();
     const g = await seedInstitution(db, "google");

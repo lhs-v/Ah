@@ -28,6 +28,19 @@ describe("applySeedAliases — 세 층 distinct raw → 없는 raw만 rule|pendi
     expect(r.institutions).toBe(SEED_INSTITUTIONS.length);
   });
 
+  it("author_affiliation 층은 affiliations 배열 전부를 모은다(기관 후속 ⑤ — 겸직의 둘째 소속도 원장에 들어온다)", async () => {
+    const db = await createTestDb();
+    const p = await seedPaper(db, { title: "P", date: "2023-01-01" });
+    const a = await seedAuthorRow(db, "a");
+    await linkAuthor(db, p, a, 0, UNKNOWN, [UNKNOWN, " Zzz Second Lab "]);
+    await applySeedAliases(db);
+    const rows = await db.select().from(institutionAliases);
+    expect(rows.map((x) => [x.raw, x.source, x.layer]).sort()).toEqual([
+      ["Zzz Second Lab", "pending", "author_affiliation"],
+      [UNKNOWN, "pending", "author_affiliation"],
+    ].sort());
+  });
+
   it("씨앗 key와 일치하는 raw는 rule(decided_at 세움) + 그 slug 기관에 접히고, 링크가 재구축된다", async () => {
     const db = await createTestDb();
     const p = await seedPaper(db, { title: "P", date: "2023-01-01" });
