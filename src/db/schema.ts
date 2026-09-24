@@ -670,7 +670,7 @@ export const edges = pgTable(
 // (구 이정표 제안 시스템(milestone_proposals·evaluation_runs)은 07-18 완전 철거 —
 //  D-1 동결 이후 사용자 결정 "걷어내자". 데이터 백업 storage/backup-milestones-2026-07-18.sql,
 //  0025 drop. papers.isMilestone 수기 큐레이션 플래그와 지도 표시는 존치.
-//  추천 시스템은 별도 방향으로 재논의 — ROADMAP 결정 대기.)
+//  추천 시스템은 별도 방향으로 재논의 — 미결(구 ROADMAP.md는 2026-09-24 삭제, 후보 목록은 ARCHITECTURE §5).)
 
 // ── CWC 분류·자원 (E-1 §2). 계층은 cwcId 문자열로 연결(스냅샷 동기화 대상). ──
 export const areas = pgTable("areas", {

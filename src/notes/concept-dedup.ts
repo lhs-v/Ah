@@ -1,6 +1,7 @@
 // 개념 제안 dedup 게이트(H-3a·§5f #1·#3b) — Pass B가 isNew=true로 낸 신규 개념이 실은 기존 methods와
 // 같은 것이면 기존 링크(isNew=false·기존 slug)로 강등한다. **보수적 결정론 매칭만**: 토큰집합 동일 /
-// 한쪽 slug가 다른쪽 prefix / alias 히트. 의미 유사(synonym)는 오병합 위험이라 제외(Pass C·임베딩이 후처리).
+// 한쪽 slug가 다른쪽 prefix / alias 히트. 의미 유사(synonym)는 오병합 위험이라 제외 — 큐레이터(src/curate, 개념 층 사이클
+// 2026-09-20)가 임베딩 쌍 비교(코사인 ≥0.86)로 후처리한다(구 "Pass C"는 구현 없이 폐지).
 import type { NoteProposal } from "./types";
 
 type ExistingConcept = { slug: string; name: string; aliases: string[] };

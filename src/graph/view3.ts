@@ -5,7 +5,7 @@ import type { Lane } from "./lanes";
 //  singularity에서 import(2026-07-15·07-19 잔재 청소). view3의 R_MAX·hash01은 소비 0이라 제거.)
 
 // (구 cohortSet·COHORT_HALF_YEAR(동시대 ±2분기 집합)은 점화 동시대 면제 제거(사용자 07-15)로 소비 0 — 제거.
-//  코호트 개념은 ROADMAP 백로그의 "연도 링 펼치기 뷰"에서 재등장 예정.)
+//  코호트 개념은 "연도 링 펼치기 뷰"가 다시 논의되면 재등장할 수 있다(구 ROADMAP.md 백로그 — 2026-09-24 삭제, git 이력).)
 
 export type Pt = { x: number; y: number };
 

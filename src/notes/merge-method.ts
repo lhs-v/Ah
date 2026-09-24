@@ -22,7 +22,7 @@
 // from 기준선의 reviewedPaperIds가 후보를 가릴 수 있다. 이력을 버리거나(소실) 시각을 조작하는
 // (인과 날조) 대안보다 이 그림자를 수용하는 쪽이 덜 틀리다 — 병합은 드문 사람 행위고 다음 실제
 // 변경 회차가 그림자를 자연 청산한다. entity-history.ts 해당 계산부에 상호 참조를 남겼다.
-// Area executeMerge(taskAreaMap 재지정) 동형. 트리거(Pass C 제안/수동)는 별도 — 여긴 원자 기계만.
+// Area executeMerge(taskAreaMap 재지정) 동형. 트리거(큐레이터 merge 판정 src/curate/apply · 수동)는 별도 — 여긴 원자 기계만.
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { entityRevisions, entitySections, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
