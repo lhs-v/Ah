@@ -31,4 +31,31 @@ describe("promotionProposals", () => {
     expect(promotionProposals([], LINKS, [])).toEqual([]);
     expect(promotionProposals(["p1"], [], [])).toEqual([]);
   });
+
+  describe("focus 입력(전체 편수·엔티티별 총 링크) — 범용 제외 + 태스크 우선", () => {
+    const ALL = ["p1", "p2", "p3"];
+    // 전체 10편 중: Alpha 2 · Beta 2 · Gamma 1 · Delta 1 → 모두 30% 미만
+    const quiet = new Map([["method:m1", 2], ["task:t1", 2], ["method:m2", 1], ["task:t3", 1]]);
+
+    it("태스크가 먼저 → 잔여 편수 내림 → 이름 오름", () => {
+      expect(promotionProposals(ALL, LINKS, [], 4, { totalPapers: 10, linkedTotal: quiet }).map((p) => p.name))
+        .toEqual(["Beta", "Delta", "Alpha", "Gamma"]);
+    });
+
+    it("전체의 30% 이상에 링크된 엔티티는 뺀다(경계 포함) · 29%는 남는다", () => {
+      const generic = new Map([...quiet, ["method:m1", 3], ["task:t1", 29]]);
+      expect(promotionProposals(ALL, LINKS, [], 4, { totalPapers: 10, linkedTotal: generic }).map((p) => p.name))
+        .toEqual(["Delta", "Gamma"]); // Alpha 3/10 = 30% · Beta 29/10 → 둘 다 범용
+      const edge = new Map([...quiet, ["method:m1", 29]]);
+      expect(promotionProposals(ALL, LINKS, [], 4, { totalPapers: 100, linkedTotal: edge }).map((p) => p.name))
+        .toEqual(["Beta", "Delta", "Alpha", "Gamma"]); // 29/100 < 30%
+    });
+
+    it("총 링크를 모르는 엔티티는 잔여 편수로 센다 · 전체 0편이면 제외하지 않는다", () => {
+      expect(promotionProposals(ALL, LINKS, [], 4, { totalPapers: 5, linkedTotal: new Map() }).map((p) => p.name))
+        .toEqual(["Delta", "Gamma"]); // 잔여 편수로 셈: Beta·Alpha 2/5 = 40% 제외 · Delta·Gamma 1/5 = 20% 남음
+      expect(promotionProposals(ALL, LINKS, [], 4, { totalPapers: 0, linkedTotal: quiet }).map((p) => p.name))
+        .toEqual(["Beta", "Delta", "Alpha", "Gamma"]);
+    });
+  });
 });

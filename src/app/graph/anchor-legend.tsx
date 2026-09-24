@@ -69,7 +69,7 @@ export function AnchorLegendView(props: {
         {warnings.map((w) => (
           <div key={w} style={gold} title={`centered cosine ≥ ${OVERLAP_WARN}`}>⚠ {w}</div>
         ))}
-        {state.proposals.length > 0 && <div style={{ ...muted, marginTop: 3 }}>승격 제안(잔여에 많이 걸린 순)</div>}
+        {state.proposals.length > 0 && <div style={{ ...muted, marginTop: 3 }}>승격 제안(태스크 먼저 · 잔여에 많이 걸린 순 · 범용 제외)</div>}
         {state.proposals.map((p) => {
           const href = anchorEntityHref(p.kind, p.slug);
           return (

@@ -28,3 +28,8 @@ export const CLUSTER_TAU = 0.15;
 export const RESIDUAL_RADIUS = 1.15;
 /** 승격 제안 개수(A4 — 잔여 논문이 가장 많이 걸린 개념·태스크 상위 N). */
 export const PROPOSAL_LIMIT = 3;
+/**
+ * 승격 제안에서 뺄 "범용" 문턱(A4 보정) — 전체 논문(벡터 보유) 중 이 비율 이상에 링크된 엔티티는 축이 못 된다.
+ * 실측(09-24): 앵커 0일 때 제안이 Transformer 47·Softmax 44·Fine-tuning 43편 = 어디에나 붙는 개념이었다.
+ */
+export const GENERIC_SHARE = 0.3;

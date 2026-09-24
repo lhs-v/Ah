@@ -35,15 +35,25 @@ async function world() {
 }
 
 describe("loadPaperAnchors", () => {
-  it("앵커 0 — 벡터 있는 논문 전부 잔여(회색)·제안 = 링크 편수 → 이름 순 · 다른 모델·벡터 없는 논문은 byPaper 밖", async () => {
+  it("앵커 0 — 벡터 있는 논문 전부 잔여(회색)·제안 = 태스크 먼저 → 링크 편수 → 이름 순 · 다른 모델·벡터 없는 논문은 byPaper 밖", async () => {
     const { db, id } = await world();
     const v = await loadPaperAnchors(db);
     expect(v).toMatchObject({ anchors: [], overlaps: [], paperCount: 4, residualCount: 4 });
     expect(v.assign.byPaper.size).toBe(4);
     expect(v.byPaper.get(id.pA)).toEqual({ anchorId: null, name: null, slug: null, hue: RESIDUAL_HUE, sims: [], residual: true });
     expect(v.byPaper.has(id.noVec) || v.byPaper.has(id.otherModel)).toBe(false);
-    expect(v.proposals.map((p) => [p.name, p.residualCount])).toEqual([["Alpha", 1], ["Beta", 1], ["Gamma", 1]]);
+    expect(v.proposals.map((p) => [p.name, p.residualCount])).toEqual([["Beta", 1], ["Alpha", 1], ["Gamma", 1]]); // 태스크 먼저
     expect(paperAnchorOf(v, id.noVec)).toEqual({ anchorId: null, name: null, slug: null, hue: RESIDUAL_HUE, sims: [], residual: true });
+  });
+
+  it("제안 focus — 벡터 보유 논문의 30% 이상에 링크된 엔티티는 빠진다 · 총 링크는 벡터 보유 논문만 센다(분모와 같은 모집단)", async () => {
+    const { db, id, alpha, gamma } = await world();
+    await db.insert(paperMethods).values([
+      { paperId: id.pB, methodId: alpha.id }, // Alpha 2/4 = 50% → 범용
+      { paperId: id.noVec, methodId: gamma.id }, { paperId: id.otherModel, methodId: gamma.id }, // 벡터 밖 링크 — Gamma는 1/4로 남는다
+    ]);
+    const v = await loadPaperAnchors(db);
+    expect(v.proposals.map((p) => [p.name, p.residualCount])).toEqual([["Beta", 1], ["Gamma", 1]]);
   });
 
   it("개념·태스크 앵커 — 1순위 이름·slug·색(position) · 잔여 논문의 링크만 제안 · def null이면 링크 합 · view.assign은 assign 원본(R9)", async () => {

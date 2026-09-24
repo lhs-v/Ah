@@ -8,6 +8,8 @@
  * - 개념 앵커의 정의는 method_embeddings(같은 모델)에서 읽는다.
  * - 태스크 앵커의 정의는 anchors.def_vector다. def_model이 같을 때만 쓴다. 큐레이션 회차가 채우기 전이라 null이면 링크 합만 쓴다(스펙 §2).
  * - 링크는 활성 개념(paper_methods ⋈ methods active)과 태스크(paper_tasks)다. 이 집합이 곧 승격 제안의 모집단이다.
+ * - 승격 제안의 focus(범용 제외·태스크 우선)는 전체 편수 = paperCount(벡터 보유)와, 엔티티별 총 링크 편수를 받는다.
+ *   총 링크도 벡터 보유 논문만 센다. 분자와 분모가 같은 모집단이어야 비율(GENERIC_SHARE)이 뜻을 가진다.
  *
  * 대상 없는 앵커(R1 — FK 없음): 엔티티가 없거나 비활성(merged·discarded·pending) 개념인 행도 자리는 지킨다.
  * - 이름은 자리표시 "(삭제된 개념)"/"(삭제된 태스크)"다.
@@ -27,6 +29,7 @@ import { embedModelName } from "@/embeddings/model";
 import { assignAnchors, type AnchorInput, type AnchorStat, type AssignOutput } from "./assign";
 import { promotionProposals, type EntityLink, type Proposal } from "./proposals";
 import { RESIDUAL_HUE } from "./palette";
+import { PROPOSAL_LIMIT } from "./vocab";
 import { listAnchors } from "./store";
 
 export type PaperAnchor = { anchorId: string | null; name: string | null; slug: string | null; hue: string; sims: number[]; residual: boolean };
@@ -91,6 +94,9 @@ export async function loadPaperAnchors(db: Db): Promise<AnchorsView> {
   const paperVectors = new Map<string, number[]>();
   for (const r of embRows) if (Array.isArray(r.vector) && r.vector.length > 0) paperVectors.set(r.paperId, r.vector);
 
+  const linkedTotal = new Map<string, number>();
+  for (const [key, ids] of linked) linkedTotal.set(key, new Set(ids.filter((pid) => paperVectors.has(pid))).size);
+
   const out = assignAnchors({ anchors: inputs, paperVectors });
   const stat = new Map(out.anchors.map((a) => [a.id, a]));
   const byPaper = new Map<string, PaperAnchor>();
@@ -100,7 +106,7 @@ export async function loadPaperAnchors(db: Db): Promise<AnchorsView> {
   }
   return {
     anchors: out.anchors, byPaper, overlaps: out.overlaps,
-    proposals: promotionProposals(out.residualIds, links, inputs),
+    proposals: promotionProposals(out.residualIds, links, inputs, PROPOSAL_LIMIT, { totalPapers: paperVectors.size, linkedTotal }),
     residualCount: out.residualIds.length, paperCount: paperVectors.size,
     assign: out,
   };
