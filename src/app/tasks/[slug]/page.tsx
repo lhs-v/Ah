@@ -12,6 +12,9 @@ import {
 } from "@/classify/entity-description";
 import { loadEntityHistory } from "@/classify/entity-history";
 import { EntitySectionsView } from "@/app/entity-sections-view";
+import { listAnchors } from "@/anchors/store";
+import { AnchorToggle } from "@/app/anchor-toggle";
+import { anchorToggleProps } from "@/app/anchor-ui";
 
 // 분야 렌즈 상세 /tasks/[slug] (E-3 §4): 설명(마크다운·태스크 링크 재작성) · 내 논문 목록 ·
 // 대표 자원 · "지도에서 이 섹터"(/graph?task=) · 수집 후보(CollectButton 재사용).
@@ -36,11 +39,12 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
   // curated가 가리고 있을 때만 재조회한다 — source가 'cwc'면 본문이 곧 CWC 원문이라 그대로 쓴다
   // (편집 중 대조가 어느 페이지에서든 가능해야 함, 목업 ②).
   const sectionEntry = (await loadEntitySections(db, "task", [detail.taskId])).get(detail.taskId) ?? {};
-  const [historyView, cwcDescription] = await Promise.all([
+  const [historyView, cwcDescription, anchorRows] = await Promise.all([
     loadEntityHistory(db, "task", detail.taskId, sectionEntry),
     detail.description.source === "curated"
       ? loadCwcDescription(db, "task", detail.taskId)
       : detail.description.text,
+    listAnchors(db), // 앵커 토글 상태(앵커 묶음 §3)
   ]);
 
   const linkStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none" };
@@ -48,10 +52,11 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
-      <p style={{ fontSize: 13, marginTop: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", fontSize: 13, marginBottom: 12 }}>
         {/* 감사 G-3: 백링크 라벨 하드코딩 잔존 — terms 단일 원천으로(영어 Base 규약) */}
         <Link href="/tasks" style={linkStyle}>← {t("fields")}</Link>
-      </p>
+        <AnchorToggle {...anchorToggleProps(anchorRows, "task", detail.taskId)} />
+      </div>
 
       {/* 제목 + 내 Area 색점 + 편수 */}
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>

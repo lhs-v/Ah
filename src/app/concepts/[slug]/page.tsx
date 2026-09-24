@@ -8,6 +8,9 @@ import { loadConceptLineage, loadConceptTimeline } from "@/curate/history";
 import { loadRelatedConcepts } from "@/curate/embed";
 import { ConceptWiki } from "@/app/concepts/concept-wiki";
 import { t } from "@/app/terms";
+import { listAnchors } from "@/anchors/store";
+import { AnchorToggle } from "@/app/anchor-toggle";
+import { anchorToggleProps } from "@/app/anchor-ui";
 
 // 개념 상세 /concepts/[slug] = 위키(개념 층 §4). 이 파일은 **로드와 라우팅 판정만** 한다 —
 // 블록 순서·마크업은 ConceptWiki(동기 컴포넌트 = 테스트 경계)가 든다.
@@ -33,7 +36,7 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
   const sections = (await loadEntitySections(db, "method", [detail.methodId])).get(detail.methodId) ?? {};
   const view = await loadEntityHistory(db, "method", detail.methodId, sections);
   // 타임라인에도 그 스냅샷 기반 이력을 그대로 넘긴다(D-T9-1) — 네 로드는 서로 독립이라 병렬.
-  const [cwcDescription, lineage, timeline, related, knownSlugs] = await Promise.all([
+  const [cwcDescription, lineage, timeline, related, knownSlugs, anchorRows] = await Promise.all([
     detail.description.source === "curated"
       ? loadCwcDescription(db, "method", detail.methodId)
       : detail.description.text,
@@ -43,13 +46,16 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
     // related 절의 slug 어휘집(판정 (a)) — 절 본문이 가리키는 개념이 **지금** 서재에 있는지는
     // 볼 때마다 다시 묻는다(저장 본문에 링크를 굳히면 병합·폐기 뒤 404가 박제된다).
     activeConceptSlugs(db),
+    // 앵커 토글 상태(앵커 묶음 §3) — ≤6행이라 페이지마다 읽는다(캐시 없음 — 토글 뒤 router.refresh가 곧 재조회).
+    listAnchors(db),
   ]);
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
-      <p style={{ fontSize: 13, marginTop: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", fontSize: 13, marginBottom: 12 }}>
         <Link href="/concepts" style={{ color: "var(--link)", textDecoration: "none" }}>← {t("concepts")}</Link>
-      </p>
+        <AnchorToggle {...anchorToggleProps(anchorRows, "method", detail.methodId)} />
+      </div>
       <ConceptWiki
         detail={detail} lineage={lineage} sections={sections} view={view}
         cwcDescription={cwcDescription} related={related} timeline={timeline} knownSlugs={knownSlugs}
