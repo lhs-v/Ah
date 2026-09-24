@@ -81,15 +81,15 @@ export default async function StatusPage() {
   // LLM 큐 카드(판정·노트·연결 제안·보강·검증)의 해소 경로는 실행 구조 리뉴얼(§6)로 전부 **잡 관리**
   // (/status/jobs)에 모였다 — 구 노트 정책 카드·실행 버튼 8개가 거기서 잡별 스위치·상한·[지금 실행]이
   // 됐다. hint의 잡 이름은 JOB_META 라벨을 그대로 끌어 쓴다(두 화면이 같은 잡을 다른 이름으로 부르지 않게).
-  // needsLlm은 status=auto 회색지대라 /reconcile(pending만 표시)에 안 나타난다. 형식 미인식은 전용 목록 화면이
-  // 아직 없어 지표로 둔다(07-19 리뷰).
+  // needsLlm(규칙 미판정)은 status=auto라 뱃지 총량 밖이지만 /reconcile 인용 중요도 덱이 골라 보여준다(2026-09-24 judge 은퇴).
+  // 형식 미인식은 전용 목록 화면이 아직 없어 지표로 둔다(07-19 리뷰).
   // 출처 정본 후보: /venues/confirm 카드 덱으로 하나씩 확정(07-20 — 논문 상세 순회 대체, 인용 확인과 동형).
   const jobName = (id: keyof typeof JOB_META) => `잡 관리의 '${JOB_META[id].label}'`;
   const queueItems: { label: string; n: number; href: string | null; hint?: string }[] = [
     // W2-1(?from=): 덱으로 들어가면 백링크가 상태로 복귀하도록 from 부착.
     { label: "인용 확인", n: queue.citations, href: withFrom("/reconcile", "/status") },
     { label: "인박스 여정", n: queue.classify, href: withFrom("/inbox", "/status"), hint: "복구 → 메타 확인 → 정리가 아직 안 끝난 논문 수(카드 수가 아니다)" },
-    { label: "LLM 판정 대기", n: queue.needsLlm, href: null, hint: `${jobName("judge")} 잡이 대기분이 있으면 틱마다 소진합니다 — [지금 실행]으로 당길 수 있습니다` },
+    { label: "규칙 미판정 인용", n: queue.needsLlm, href: withFrom("/reconcile", "/status"), hint: "본문 언급·S2 신호가 없어 규칙이 성격을 못 정한 인용 — 명목(nominal)으로 둔 채 지도에 잉크 없음. 실제로 기대는 인용이면 인용 확인에서 load로 올린다(선택)" },
     { label: "형식 미인식", n: queue.unrecognizedStyle, href: null, hint: "본문에서 인용 형식을 못 읽은 논문 수(멘션 감지기 사각지대)" },
     { label: "출처 확정", n: queue.venueCandidates, href: withFrom("/venues/confirm", "/status"), hint: "게재처 문자열은 있으나 정본 미연결 — 카드로 하나씩 확정(제안 원클릭·지도 즉시 반영)" },
     // G-3 F: gaps의 정면 거처 = Status(규약 2 — 구 홈 더보기·서재 보조 링크 제거의 수렴점).

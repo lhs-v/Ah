@@ -206,7 +206,7 @@ function loopDeps(db: Db, caller: LlmCaller, only: JobId | null): LoopDeps {
       // 폴백 칸은 유효 정책(fallbackProvider·fallbackModel·fallbackEffort)이 이미 싣고 있다 — forPolicy는 정책 하나만 받는다.
       const ctx: JobCtx = {
         db, policy, llm, embed, log, manual,
-        rateRemaining: rateRemainingOf(mem, jobId, policy.perHour, at), // judge 회차 크기(최종 리뷰 m2)
+        rateRemaining: rateRemainingOf(mem, jobId, policy.perHour, at), // 배치 회차 크기 상한(최종 리뷰 m2)
         callLlm: caller.forPolicy(policy),
         shouldStop: () => stopping,
       };

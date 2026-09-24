@@ -9,7 +9,7 @@ export function ollamaBaseUrl(): string {
   return process.env.OLLAMA_URL ?? process.env.OLLAMA_BASE_URL ?? "http://localhost:11434";
 }
 
-/** Ollama 가동 여부 프로브 — /api/tags 200이면 true. 운영 루틴(needsLlm 판정·이름 다듬기)이
+/** Ollama 가동 여부 프로브 — /api/tags 200이면 true. 운영 루틴(Area 이름 다듬기 — 구 needsLlm 판정은 2026-09-24 은퇴)이
  *  미가동 시 에러 대신 조용히 skip하도록 선판정. 짧은 타임아웃(기본 2s)으로 블로킹 방지. */
 export async function ollamaAvailable(timeoutMs = 2000): Promise<boolean> {
   try {

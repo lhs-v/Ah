@@ -133,7 +133,7 @@ function normalizeNoProviderBlocked(o: StepOutcome): StepOutcome {
 }
 
 /**
- * 레지스트리 한 번 호출 → 결과 정규화. 디스패치는 Task 4 규약: runRound가 있으면 회차(주기 잡 + judge), 없으면
+ * 레지스트리 한 번 호출 → 결과 정규화. 디스패치는 Task 4 규약: runRound가 있으면 회차(주기 잡), 없으면
  * runOne. 러너는 한도·실패를 값으로 돌려주는 계약이지만 여기서 한 번 더 받는다 — 한 잡의 예외가
  * 데몬 루프를 죽이면 30초 안전망에 기대게 되고 그 사이 모든 잡이 선다. LimitError는 blocked(실패 아님 — §3).
  * observed = 이 걸음 동안 호출기 onLimit이 본 한도(LimitObserver.take) — 결과에 승격한다(withObserved · m1).

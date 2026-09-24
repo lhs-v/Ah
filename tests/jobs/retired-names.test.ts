@@ -34,7 +34,7 @@ const EXTS = new Set([".ts", ".tsx", ".mts", ".mjs", ".ps1"]);
 // RunVerifyDeps(→ VerifierDepsOverrides) — 검증은 잡 러너 src/jobs/runners/verify.ts. 재리뷰 N6이 뒤 여섯을 더했다). `--stage\b`는 stage-names.test.ts의 옛 단계 인자 정규식과 같은 이유로 앞에 \b를
 // 걸지 않는다(`-`는 단어 문자가 아니다). 그 옛 인자 이름은 여기 적지 않는다 — stage-names는 tests/까지 주석째 훑는다.
 const FORBIDDEN =
-  /\b(note_run_policy|noteRunPolicy|runNowRequested|runWeekly|drain_notes|drain_batch|drain_curate|STAGE_MODES|JOB_INTERVAL_DAYS|RUNNER_GUARD_DAYS|runnerShouldSkip|countBacklog|readProviderFlags|recordRun|BlockedSignal|runVerify|countVerifyTargets|passVDoneLine|runFailureStreak|lastOkRunOf|lastOkOf|JudgeRunSummary|decideAfterFailure|RunVerifyDeps)\b|weekly-run|ops:weekly|--stage\b/g;
+  /\b(note_run_policy|noteRunPolicy|runNowRequested|runWeekly|drain_notes|drain_batch|drain_curate|STAGE_MODES|JOB_INTERVAL_DAYS|RUNNER_GUARD_DAYS|runnerShouldSkip|countBacklog|readProviderFlags|recordRun|BlockedSignal|runVerify|countVerifyTargets|passVDoneLine|runFailureStreak|lastOkRunOf|lastOkOf|JudgeRunSummary|decideAfterFailure|RunVerifyDeps|createJudgeRunners|judgeBatch|countJudgeCandidates|JUDGE_MODEL|JUDGE_BATCH_LIMIT|JUDGE_APPLY_CONFIDENCE|verdictApplies|OLLAMA_PROBE_TTL_MS)\b|weekly-run|ops:weekly|--stage\b|llm-judge/g;
 
 // 은퇴한 잡 이름의 **값** — 문자열 리터럴 · 객체 키 · `.evolution` 접근 · 화면 라벨.
 const LEGACY = /(["'])(evolution|weekly)\1|\b(evolution|weekly)\??\s*:|\.evolution\b|진화 제안/g;
@@ -100,6 +100,8 @@ describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
       "src/notes/run-policy.ts", "src/notes/policy-store.ts", "src/notes/policy-client.ts", "src/notes/run-opts.ts",
       "src/notes/stage-mode.ts", "src/notes/drain-notes.ts", "src/notes/note-runner-loop.ts",
       "src/notes/run-budget.ts", "tests/notes/run-budget.test.ts", // 수정 라운드 1 m3 — readFlag의 유일한 소비처(readProviderFlags)가 죽어 파일째 은퇴
+      // 2026-09-24 judge 잡 은퇴 — Ollama 인용 판정(qwen3:14b) 러너·모듈·테스트. 회색지대는 nominal로 두고 /reconcile에서 사람이 올린다.
+      "src/jobs/runners/judge.ts", "src/citations/llm-judge.ts", "tests/jobs/runners/judge.test.ts", "tests/citations/llm-judge.test.ts",
       "tests/verify/run-verify-list.test.ts", // 최종 리뷰 M3 — 구 V 큐 목록 루프(runVerify) 전용 테스트. 남은 계약은 tests/jobs/runners/verify.test.ts로 이사
       "tests/ops/weekly-steps.test.ts", "tests/ops/weekly-handler.test.ts", "tests/ops/run-weekly.test.ts",
       "tests/notes/run-policy.test.ts", "tests/notes/policy-store.test.ts", "tests/notes/policy-client.test.ts",

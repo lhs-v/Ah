@@ -6,7 +6,7 @@ import { locateReferences, buildSectionMap, normalizeFingerprint } from "./struc
 import { detectCitation, type CorpusPaperKey } from "./detect";
 import { collectMentions, entryExcerpt, type Mention } from "./markers";
 import { profileCiting, buildMarkersFor } from "./mention-strategy";
-import { decideTier, computeTriangleImplied, verdictApplies } from "./tier";
+import { decideTier, computeTriangleImplied } from "./tier";
 
 export type BuildReport = {
   auto: number;
@@ -193,7 +193,7 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
   const tri = computeTriangleImplied(found.map((f) => [f.citing, f.cited] as [string, string]));
   const foundSet = new Set(found.map((f) => `${f.citing}|${f.cited}`));
   // 스테일 = 지난번 auto/pending인데 이번 found에 없는 쌍(§2.8 재구축 시멘틱). approved/rejected는 제외(사용자 판정 존중).
-  // llmJudged 행도 스테일에서 제외 — 재발견 안 돼도 judge 확정은 보존한다.
+  // llmJudged 행도 스테일에서 제외 — 재발견 안 돼도 구 judge 확정(2026-09-24 은퇴 전 이력)은 보존한다.
   const stale = existing.filter((e) => {
     if (e.status !== "auto" && e.status !== "pending") return false;
     if (foundSet.has(`${e.citingId}|${e.citedId}`)) return false;
@@ -255,18 +255,15 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
 
       const prev = llmJudgedRows.get(pk);
       if (prev && t.grade === 0 && t.needsLlm) {
-        // §8 G3(보존 절반): 신호 진공(규칙이 명목도 확정 못 함)이면 judge 판정 보존 — tier는 "적용된" 판정의
-        // llmTier, 미적용(promoted)이면 기존 컬럼 값(07-18 리뷰: 신호 성립→진공 회귀 시 컬럼 동결 부정합 해소).
-        // 규칙이 명목을 확정하면(t.needsLlm=false — 2026-09-24 background·intro/related 갈래) 아래 "신호 우선" 분기로 간다.
-        // 적용 여부는 저장된 needsLlm===false **또는 현행 적용 규칙**(verdictApplies): 규칙이 바뀌면 옛 promoted 행도
-        // 같은 규칙으로 되읽어 pending 승격을 거둔다(2026-09-24 nominal 판정 확신 무관 적용 — 인박스 46행 회수).
-        const wasApplied = prev.signals.needsLlm === false;
+        // §8 G3(보존 절반): 신호 진공(규칙이 명목도 확정 못 함)이면 구 judge 판정(2026-09-24 은퇴 — 이력 50행)을 보존 —
+        // tier는 "적용된" 판정(needsLlm===false)의 llmTier, 미적용(promoted)이면 기존 컬럼 값(07-18 리뷰: 신호 성립→진공
+        // 회귀 시 컬럼 동결 부정합 해소). 규칙이 명목을 확정하면(t.needsLlm=false — 2026-09-24 background·intro/related
+        // 갈래) 아래 "신호 우선" 분기로 간다. 새 판정 행은 더 생기지 않는다(회색지대는 nominal·auto — /reconcile에서 사람이 올린다).
+        const applied = prev.signals.needsLlm === false;
         const llmTier = prev.signals.llmTier === "load" || prev.signals.llmTier === "nominal" ? (prev.signals.llmTier as "load" | "nominal") : null;
-        const llmConf = typeof prev.signals.llmConfidence === "number" ? prev.signals.llmConfidence : NaN;
-        const applied = wasApplied || (llmTier != null && verdictApplies({ tier: llmTier, confidence: llmConf }));
         const tierOut = applied && llmTier ? llmTier : prev.columnTier;
-        // 신원이 probable로 약해졌으면 pending으로 — 신원 미확정이 auto로 남지 않게(07-18 리뷰). 새로 적용되는 판정은 auto 복귀.
-        const statusOut = f.certainty === "probable" ? "pending" : applied && !wasApplied ? "auto" : prev.status;
+        // 신원이 probable로 약해졌으면 pending으로 — 신원 미확정이 auto로 남지 않게(07-18 리뷰).
+        const statusOut = f.certainty === "probable" ? "pending" : prev.status;
         const mergedSignals: Record<string, unknown> = {
           ...prev.signals, // llmJudged·llmTier·llmConfidence·needsLlm 등 보존
           matchKey: f.matchKey,
@@ -276,7 +273,6 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
           intents: tierIn.intents,
           triangleImplied: tierIn.triangleImplied,
         };
-        if (applied) mergedSignals.needsLlm = false; // 현행 규칙으로 적용된 판정은 회색지대 해소
         // 대조 재료(excerpt·matchEvidence)는 인박스 노출 상태에 정합(07-18 리뷰):
         // pending이면 신선한 값으로 갱신, auto면 제거(낡은 근거 화석 방지).
         if (statusOut === "pending") {
@@ -303,7 +299,7 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
         continue;
       }
 
-      // §8 G3(우선 절반): 신호 성립(grade≥1)이면 llmJudged보다 신호 우선 —
+      // §8 G3(우선 절반): 신호 성립(grade≥1) 또는 규칙 명목 확정이면 구 llmJudged보다 신호 우선 —
       // llmJudged는 "신호 부재 시의 보조 판정"이라 전제가 사라지면 실효(판정은 이력 키로만 보존).
       // status는 certainty가 결정 — 신원 미확정(fuzzy pending)은 신호가 성립해도 pending 유지(신원≠성격).
       const status = f.certainty === "certain" ? "auto" : "pending";

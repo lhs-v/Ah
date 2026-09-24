@@ -24,12 +24,12 @@ export type JobMeta = {
   describe: { what: string; when: string; why: string };
   /** 정책 행이 없을 때의 값. immediate·batch는 perHour만, periodic은 intervalDays만 갖는다. */
   defaults: { enabled: boolean; perHour?: number; intervalDays?: number };
-  /** 공급자(claude/codex) 정책·한도 정지·일일 총량의 영향을 받는가(Ollama·수확은 false). */
+  /** 공급자(claude/codex) 정책·한도 정지·일일 총량의 영향을 받는가(수확은 false). */
   usesProvider: boolean;
-  /** 조용한 시간 창을 지키는가(즉시 잡·judge·수확은 false). */
+  /** 조용한 시간 창을 지키는가(즉시 잡·수확은 false). */
   usesWindow: boolean;
-  /** 웹 표의 backlog 칸이 이 잡의 `hasWork(webCtx)`를 불러도 될 만큼 싼가(판정 R40). 즉시·검증 잡과
-   *  judge만 true — 나머지(enrich·curate·수확)는 전수 스캔·외부 호출이 껴 있어 화면 요청마다 돌리면 비싸다.
+  /** 웹 표의 backlog 칸이 이 잡의 `hasWork(webCtx)`를 불러도 될 만큼 싼가(판정 R40). 즉시·검증 잡만
+   *  true — 나머지(enrich·curate·수확)는 전수 스캔·외부 호출이 껴 있어 화면 요청마다 돌리면 비싸다.
    *  false인 잡은 T7이 backlog 칸을 "—"로 그린다. */
   cheapBacklog: boolean;
   /** 요약 문장의 단위(summarizeRun — T7). */
@@ -110,16 +110,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
     },
     defaults: { enabled: true, intervalDays: 7 }, usesProvider: true, usesWindow: true, cheapBacklog: false,
   },
-  // 출처: src/citations/llm-judge.ts 머리주석(needsLlm · JUDGE_MODEL qwen3:14b · tier.ts verdictApplies — nominal 무조건·load ≥0.7 · Ollama 미가동 skip) · 스펙 §1(지도 엣지 누락)
-  judge: {
-    id: "judge", group: "llm", mode: "batch", label: "인용 판정", unit: "인용",
-    describe: {
-      what: "규칙으로 판정하지 못한 회색지대 인용(needsLlm)을 로컬 Ollama(qwen3:14b)로 하중/명목 재판정한다. 명목 판정은 그대로 적용하고, 하중 판정은 확신 0.7 이상만 적용하며 미만은 사람 검토로 올린다.",
-      when: "판정 대기 인용이 있으면 틱마다(조용한 시간과 무관) 시간당 상한까지. Ollama가 꺼져 있으면 건너뛴다.",
-      why: "판정 대기 인용은 지도 엣지에서 빠져 있다. 구독이 아니라 로컬 모델이라 공급자 한도·정지와 상관없이 돈다.",
-    },
-    defaults: { enabled: true, perHour: 60 }, usesProvider: false, usesWindow: false, cheapBacklog: true,
-  },
+  // (구 judge 잡 — Ollama qwen3:14b 인용 판정 — 은 2026-09-24 은퇴: LEGACY_JOB_LABELS·ids.ts LEGACY_JOB_NAMES 참조)
   // 출처: 구 주간 cwc 스텝(harvestCwcBatch 30 + seedCwcBenchmarks — 실행 구조 리뉴얼 Task 10에서 은퇴) · src/ingest/harvest-cwc.ts(cwcFetchedAt 오래된 순·arXiv 보유만)
   cwc: {
     id: "cwc", group: "harvest", mode: "periodic", label: "CWC 리더보드", unit: "회차",
@@ -176,7 +167,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
     describe: {
       what: "코퍼스 전 쌍의 인용을 저장된 본문·신호로 다시 파생한다(LLM·S2 호출 0). 사람이 승인·거절한 쌍은 건드리지 않는다.",
       when: `마지막 성공에서 7일마다 한 회차. ${HARVEST_RETRY}`,
-      why: "규칙이 바뀌거나 새 논문이 들어와도 지도의 인용 엣지가 한 원천에서 일관되게 나오게 한다. 판정 대기(needsLlm) 인용도 여기서 생긴다.",
+      why: "규칙이 바뀌거나 새 논문이 들어와도 지도의 인용 엣지가 한 원천에서 일관되게 나오게 한다. 규칙이 성격을 못 정한 인용(인용 확인의 중요도 덱)도 여기서 표시된다.",
     },
     defaults: { enabled: true, intervalDays: 7 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
   },
@@ -184,7 +175,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
 
 /** 화면 표 순서 — LLM 그룹(호출 흐름 순) → 수확 그룹(구 주간 스텝 순). 판정 동률 타이브레이크(T3)도 이 순서. */
 export const JOB_ORDER: readonly JobId[] = [
-  "note", "suggest", "enrich", "verify.benchmark", "verify.author", "verify.institution", "curate", "judge",
+  "note", "suggest", "enrich", "verify.benchmark", "verify.author", "verify.institution", "curate",
   "cwc", "github", "conferences", "s2", "authors", "rebuild",
 ];
 
@@ -200,6 +191,7 @@ export const LEGACY_JOB_LABELS: Record<LegacyJobName, string> = {
   weekly: "주간 전체(구)",
   evolution: "진화 제안(구)",
   notes: "노트 러너(구)",
+  judge: "인용 판정(구)",
 };
 
 /**

@@ -81,8 +81,7 @@ describe("loadJobsState — 표 데이터", () => {
     expect(job(s, "enrich").status).toBe("idle");   // 덮어쓴 codex는 정지 아님
     expect(job(s, "enrich").overrides).toBe(true);
     expect(job(s, "enrich").policy.provider).toBe("codex");
-    expect(job(s, "judge").status).toBe("idle");    // Ollama — usesProvider false
-    expect(job(s, "cwc").status).toBe("idle");      // 수확
+    expect(job(s, "cwc").status).toBe("idle");      // 수확 — usesProvider false
     expect(job(s, "note").overrides).toBe(false);
     expect(s.providers.claude.pausedUntil).toBe(min(60).toISOString());
   });
@@ -245,14 +244,14 @@ describe("loadJobsState — 표 데이터", () => {
     const s = await load(db, {
       hasWork: async (id) => {
         asked.push(id);
-        if (id === "judge") throw new Error("ollama down");
+        if (id === "verify.benchmark") throw new Error("selector down");
         return id === "note" ? 3 : 0;
       },
     });
     expect(new Set(asked)).toEqual(new Set(JOB_ORDER.filter((id) => JOB_META[id].cheapBacklog)));
     expect(JOB_META.enrich.cheapBacklog).toBe(false); // 전제: 전수 스캔 잡
     expect(job(s, "note").next.backlog).toBe(3);
-    expect(job(s, "judge").next.backlog).toBeUndefined(); // 던짐
+    expect(job(s, "verify.benchmark").next.backlog).toBeUndefined(); // 던짐
     expect(job(s, "verify.author").next.backlog).toBe(0);
     expect(job(s, "enrich").next).not.toHaveProperty("backlog"); // 비싼 잡 — 화면 "—"
     expect(job(s, "authors").next).not.toHaveProperty("backlog");
@@ -347,7 +346,7 @@ describe("cadenceOf · toRunView", () => {
     expect(cadenceOf(JOB_META.note, p.note, llm)).toBe(`도착 즉시 · 시간당 ≤${p.note.perHour}`); // 즉시 잡은 창 밖
   });
 
-  it("toRunView: 라벨 = jobLabelOf(R27) · 소요 = 종결 − 시작 · 요약 = summarizeRun(job, summary, unitCount)", async () => {
+  it("toRunView: 라벨 = jobLabelOf(R27) · 소요 = 종결 − 시작 · 요약 = summarizeRun(job, summary, unitCount) — 구 judge 행(은퇴 2026-09-24)도 이력으로 읽힌다", async () => {
     const db = await createTestDb();
     const [r] = await db.insert(jobRuns).values({
       job: "judge", startedAt: min(-10), finishedAt: min(-7), ok: true, status: "ok",

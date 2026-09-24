@@ -35,7 +35,7 @@ describe("JOB_META 전수", () => {
     expect(Object.fromEntries(JOB_IDS.map((id) => [id, `${JOB_META[id].group}·${JOB_META[id].mode}`]))).toEqual({
       note: "llm·immediate", suggest: "llm·immediate", enrich: "llm·batch",
       "verify.benchmark": "llm·batch", "verify.author": "llm·batch", "verify.institution": "llm·batch",
-      curate: "llm·periodic", judge: "llm·batch",
+      curate: "llm·periodic",
       cwc: "harvest·periodic", github: "harvest·periodic", conferences: "harvest·periodic",
       s2: "harvest·periodic", authors: "harvest·periodic", rebuild: "harvest·periodic",
     });
@@ -46,7 +46,7 @@ describe("JOB_META 전수", () => {
       note: { enabled: true, perHour: 20 }, suggest: { enabled: true, perHour: 20 }, enrich: { enabled: true, perHour: 10 },
       "verify.benchmark": { enabled: true, perHour: 5 }, "verify.author": { enabled: true, perHour: 5 },
       "verify.institution": { enabled: true, perHour: 5 },
-      curate: { enabled: true, intervalDays: 7 }, judge: { enabled: true, perHour: 60 },
+      curate: { enabled: true, intervalDays: 7 },
       cwc: { enabled: true, intervalDays: 7 }, github: { enabled: true, intervalDays: 7 },
       conferences: { enabled: true, intervalDays: 14 }, s2: { enabled: true, intervalDays: 7 },
       authors: { enabled: true, intervalDays: 7 }, rebuild: { enabled: true, intervalDays: 7 },
@@ -63,25 +63,25 @@ describe("JOB_META 전수", () => {
     }
   });
 
-  it("usesProvider 규칙 — 수확·judge(Ollama)만 false", () => {
+  it("usesProvider 규칙 — 수확만 false(LLM 그룹 = claude/codex 공급자 — 구 Ollama judge는 2026-09-24 은퇴)", () => {
     for (const id of JOB_IDS) {
       const m = JOB_META[id];
-      expect(m.usesProvider, id).toBe(m.group === "llm" && id !== "judge");
+      expect(m.usesProvider, id).toBe(m.group === "llm");
     }
   });
 
-  it("usesWindow 규칙 — 즉시 잡·수확·judge는 창을 안 지킨다", () => {
+  it("usesWindow 규칙 — 즉시 잡·수확은 창을 안 지킨다", () => {
     for (const id of JOB_IDS) {
       const m = JOB_META[id];
-      expect(m.usesWindow, id).toBe(m.group === "llm" && m.mode !== "immediate" && id !== "judge");
+      expect(m.usesWindow, id).toBe(m.group === "llm" && m.mode !== "immediate");
     }
   });
 
-  it("cheapBacklog(판정 R40) — 웹 표 backlog 계산 대상(즉시·검증 잡+judge)만 true, 나머지는 T7이 '—'로 그린다", () => {
+  it("cheapBacklog(판정 R40) — 웹 표 backlog 계산 대상(즉시·검증 잡)만 true, 나머지는 T7이 '—'로 그린다", () => {
     expect(Object.fromEntries(JOB_IDS.map((id) => [id, JOB_META[id].cheapBacklog]))).toEqual({
       note: true, suggest: true, enrich: false,
       "verify.benchmark": true, "verify.author": true, "verify.institution": true,
-      curate: false, judge: true,
+      curate: false,
       cwc: false, github: false, conferences: false, s2: false, authors: false, rebuild: false,
     });
   });
@@ -90,7 +90,7 @@ describe("JOB_META 전수", () => {
     expect(Object.fromEntries(JOB_IDS.map((id) => [id, JOB_META[id].unit]))).toEqual({
       note: "논문", suggest: "논문", enrich: "개념",
       "verify.benchmark": "제안", "verify.author": "저자", "verify.institution": "기관",
-      curate: "회차", judge: "인용",
+      curate: "회차",
       cwc: "회차", github: "회차", conferences: "회차", s2: "회차", authors: "회차", rebuild: "회차",
     });
   });
@@ -120,7 +120,7 @@ describe("LEGACY_JOB_LABELS — 옛 잡 라벨 표 한 벌(판정 R19·R27)", ()
   it("LEGACY_JOB_NAMES 전부를 키로 가지고, 리포에 이 표가 유일하다(T7·T8·T9는 이것을 import만 한다)", () => {
     expect(Object.keys(LEGACY_JOB_LABELS).sort()).toEqual([...LEGACY_JOB_NAMES].sort());
     expect(LEGACY_JOB_LABELS).toEqual({
-      weekly: "주간 전체(구)", evolution: "진화 제안(구)", notes: "노트 러너(구)",
+      weekly: "주간 전체(구)", evolution: "진화 제안(구)", notes: "노트 러너(구)", judge: "인용 판정(구)",
     });
   });
 });

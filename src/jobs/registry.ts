@@ -5,7 +5,7 @@
  * 짝·검증기 1:1·cheapBacklog 표를 잡는다).
  *
  * 서버 전용이다 — 러너가 DB·CLI 배선을 import하므로 "use client" 파일은 registry-meta.ts만 본다(클라 번들 규율).
- * 의존은 선언하지 않는다: hasWork가 데이터 조건으로 대체한다(judge는 needsLlm 0이면 0 · note→suggest는 note 단위 안).
+ * 의존은 선언하지 않는다: hasWork가 데이터 조건으로 대체한다(verify는 대상 0이면 0 · note→suggest는 note 단위 안).
  * 타입은 runners/types.ts 한 벌을 재수출만 한다 — 여기서 새로 선언하지 않는다.
  */
 import { JOB_IDS, type JobId } from "@/jobs/ids";
@@ -14,7 +14,6 @@ import { noteRunners, suggestRunners } from "./runners/note";
 import { enrichRunners } from "./runners/enrich";
 import { createVerifyRunners } from "./runners/verify";
 import { curateRunners } from "./runners/curate";
-import { createJudgeRunners } from "./runners/judge";
 import { HARVEST_RUNNERS } from "./runners/harvest";
 import type { JobDef, JobRunners } from "./runners/types";
 
@@ -30,7 +29,6 @@ const RUNNERS: Record<JobId, JobRunners> = {
   "verify.author": createVerifyRunners("author"),
   "verify.institution": createVerifyRunners("institution"),
   curate: curateRunners,
-  judge: createJudgeRunners(),
   ...HARVEST_RUNNERS,
 };
 

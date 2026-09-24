@@ -1081,7 +1081,7 @@ export const llmPolicy = pgTable("llm_policy", {
   windowEndHour: integer("window_end_hour").notNull().default(0),
   dailyCap: integer("daily_cap"), // usesProvider 잡 호출 합의 일일 상한(자정 리셋). null = 상한 없음
   // 공급자별 한도 정지(blocked ≠ failed). **null = 정지 아님**, 값 = 그 시각까지 정지 — 지나면 판정이 스스로
-  // 통과한다(자동 재개). 칸이 둘인 이유: claude가 막혀도 codex 잡·Ollama(judge)·수확은 계속 돈다(스펙 §3).
+  // 통과한다(자동 재개). 칸이 둘인 이유: claude가 막혀도 codex 잡·수확은 계속 돈다(스펙 §3).
   pausedClaudeUntil: timestamp("paused_claude_until"),
   pausedCodexUntil: timestamp("paused_codex_until"),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -1135,7 +1135,7 @@ export const jobRuns = pgTable("job_runs", {
   // 즉시·배치 잡은 60분 묶음에 누적한 수. 과거 행은 0(세지 않았다 — 지어내지 않는다).
   unitCount: integer("unit_count").notNull().default(0),
   // **실제 답한** 공급자·모델(폴백이 답했으면 보조 쪽 — 스펙 §1 provenance 오류의 교정). enum을 걸지 않는
-  // 이유: judge(Ollama)도 같은 칸에 'ollama'를 적는다. 수확 잡·과거 행은 null.
+  // 이유: 구 judge(Ollama, 2026-09-24 은퇴) 행이 같은 칸에 'ollama'를 적었다. 수확 잡·과거 행은 null.
   provider: text("provider"),
   model: text("model"),
 }, (t) => [

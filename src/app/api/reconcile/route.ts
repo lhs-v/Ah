@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { eq, inArray, and, count, asc } from "drizzle-orm";
+import { eq, inArray, and, or, sql, count, asc } from "drizzle-orm";
 import { db } from "@/db/client";
 import { citations, papers, paperAuthors, authors, citationMentions } from "@/db/schema";
 import { parseReconcileDecision } from "./validate";
@@ -7,10 +7,19 @@ import { decideCitation } from "./decide";
 
 export const dynamic = "force-dynamic";
 
-/** pending(3층 퍼지) 목록 — 인박스가 제목·근거·발췌를 보여준다 (§2.2·§8).
+/** 인용 확인 목록 — pending(3층 퍼지 신원) + 규칙 미판정(status auto ∧ signals.needsLlm ∧ 구 judge 판정 없음 —
+ * 2026-09-24 judge 은퇴 뒤 인용 중요도 덱의 공급원, 술어는 src/ops/status-data.ts needsLlm 셈과 한 벌).
  * 07-18 경로 A 대조 UI: 피인용 서지(1저자·저자 수·연도·arXiv)를 동봉 — 발췌와 나란히 대조. */
 export async function GET() {
-  const rows = await db.select().from(citations).where(eq(citations.status, "pending"));
+  const rows = await db
+    .select()
+    .from(citations)
+    .where(
+      or(
+        eq(citations.status, "pending"),
+        and(eq(citations.status, "auto"), sql`(${citations.signals} -> 'needsLlm') = 'true'::jsonb`, sql`(${citations.signals} -> 'llmJudged') is distinct from 'true'::jsonb`),
+      ),
+    );
   const ids = [...new Set(rows.flatMap((r) => [r.citingId, r.citedId]))];
   const metaRows = ids.length
     ? await db

@@ -25,10 +25,10 @@ const INPUT = {
 } as SchedulerInput;
 const unit = (over: Partial<UnitResult> = {}): UnitResult => ({ status: "ok", unitId: "p1", counters: { deposited: 2 }, ...over });
 const round = (over: Partial<RoundResult> = {}): RoundResult => ({ status: "ok", unitCount: 3, counters: { merged: 1 }, ...over });
-/** 회차 잡 = runRound를 가진 잡(주기 잡 + judge — Task 4 디스패치 규약, 레지스트리 테스트가 전수 핀). */
-const ROUND = (id: JobId) => JOB_META[id].mode === "periodic" || id === "judge";
-/** usesProvider=false 비주기 잡(judge — Ollama). 이름을 박지 않고 메타에서 찾는다. */
-const OLLAMA_JOB = JOB_IDS.find((id) => !JOB_META[id].usesProvider && JOB_META[id].mode !== "periodic")!;
+/** 회차 잡 = runRound를 가진 잡(주기 잡 — Task 4 디스패치 규약, 레지스트리 테스트가 전수 핀). */
+const ROUND = (id: JobId) => JOB_META[id].mode === "periodic";
+/** usesProvider=false 잡(수확 — 구 Ollama judge는 2026-09-24 은퇴). 이름을 박지 않고 메타에서 찾는다. */
+const NO_PROVIDER_JOB = JOB_IDS.find((id) => !JOB_META[id].usesProvider)!;
 const OPEN: OpenUnit = { runId: "u-1", created: true, prevFinishedAt: null };
 
 function mkDeps(o: { pick?: { jobId: JobId; manual: boolean } | null; run?: LoopDeps["run"] } = {}) {
@@ -91,11 +91,11 @@ describe("runLoopStep — 한 걸음의 순서", () => {
     expect(d.afterStep).toHaveBeenCalledWith("curate", { units: 3, calls: 0 }, NOW);
   });
 
-  it("batch인데 회차인 잡(judge)은 회차 행으로 돌고, 회차가 처리한 수만큼 시간당 링을 쓴다", async () => {
-    const { d, calls } = mkDeps({ pick: { jobId: "judge", manual: false } });
+  it("회차 잡(주기)은 회차 행으로 돌고, 회차가 처리한 수만큼 시간당 링을 쓴다", async () => {
+    const { d, calls } = mkDeps({ pick: { jobId: "cwc", manual: false } });
     await runLoopStep(d);
-    expect(calls).toEqual(["build", "pick", "open:judge", "run:judge", "close:run-1", "after:judge"]);
-    expect(d.afterStep).toHaveBeenCalledWith("judge", { units: 3, calls: 0 }, NOW);
+    expect(calls).toEqual(["build", "pick", "open:cwc", "run:cwc", "close:run-1", "after:cwc"]);
+    expect(d.afterStep).toHaveBeenCalledWith("cwc", { units: 3, calls: 0 }, NOW);
   });
 
   it("호출 수는 러너 counters(llmClaude+llmCodex) 한 곳 — 기록엔 결과를 그대로 넘기고 일일 집행도 같은 수(판정 R35)", async () => {
@@ -144,9 +144,9 @@ describe("runLoopStep — 한 걸음의 순서", () => {
     expect(d.pause).toHaveBeenCalledWith("claude", new Date(NOW.getTime() + PROVIDER_PAUSE_UNKNOWN_RESET_MS));
   });
 
-  it("공급자를 안 쓰는 잡(Ollama)은 한도 결과가 와도 공급자를 정지하지 않는다", async () => {
+  it("공급자를 안 쓰는 잡(수확)은 한도 결과가 와도 공급자를 정지하지 않는다", async () => {
     const { d } = mkDeps({
-      pick: { jobId: OLLAMA_JOB, manual: false },
+      pick: { jobId: NO_PROVIDER_JOB, manual: false },
       run: async () => ({ kind: "round", result: round({ status: "blocked" }), limit: { provider: "claude", resetAt: null } }),
     });
     await runLoopStep(d);
@@ -155,7 +155,7 @@ describe("runLoopStep — 한 걸음의 순서", () => {
 
   it("공급자를 안 쓰는 잡의 blocked는 한도를 합성하지 않고 failed로 정규화한다(화면이 공급자 정지로 오독하지 않게)", async () => {
     const { d, logs } = mkDeps({
-      pick: { jobId: OLLAMA_JOB, manual: false },
+      pick: { jobId: NO_PROVIDER_JOB, manual: false },
       run: async () => ({
         kind: "round", result: round({ status: "blocked", provider: "claude", error: "ollama busy", resetAt: NOW }),
         limit: { provider: "claude", resetAt: NOW },

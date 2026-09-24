@@ -5,9 +5,9 @@
  * 값이 없다(import type만) — 화면은 registry-meta.ts만 보고 이 파일은 서버(러너·데몬) 전용이다.
  *
  * 왜 단위(UnitResult)와 회차(RoundResult)를 가르나: 즉시·배치 잡은 스케줄러가 **한 단위마다** 재판정해야
- * 라운드로빈이 성립한다(설계 §1 — 노트 백로그가 틱을 가져가 배치·큐레이션을 굶기던 자리). 주기 잡·큐레이션·
- * judge는 회차 자체가 의미 단위라(묶음별 호출 ≤3 · Ollama 배치) 쪼개면 계약이 깨진다.
- * 디스패치 규칙: **runRound가 있으면 회차, 없으면 runOne** — judge는 mode batch지만 runRound다.
+ * 라운드로빈이 성립한다(설계 §1 — 노트 백로그가 틱을 가져가 배치·큐레이션을 굶기던 자리). 주기 잡·큐레이션은
+ * 회차 자체가 의미 단위라(묶음별 호출 ≤3 · 수확 배치) 쪼개면 계약이 깨진다.
+ * 디스패치 규칙: **runRound가 있으면 회차, 없으면 runOne** — mode가 아니라 러너 형상이 가른다(구 judge는 batch면서 runRound였다).
  *
  * 러너는 예외로 말하지 않는다: 한도는 `status:"blocked"` 값(공급자·재설정 시각을 싣고), 그 밖의 실패는
  * `status:"failed"` 값이다. 정지(pauseProvider)·이력(job_runs)은 데몬이 이 값을 보고 한다 — 러너가
@@ -39,8 +39,8 @@ export type CallLlm = (prompt: string, opts: { allowedTools?: readonly string[] 
 
 export type JobCtx = {
   db: Db;
-  /** 이 잡의 유효 정책(전역 상속 해석 뒤) — 러너가 읽는 칸은 둘뿐이다: judge의 perHour(회차 크기)와 수확 s2의
-   *  intervalDays(hasWork의 낡음 기준 — s2Backlog). 공급자·모델·폴백은 callLlm이 이미 닫혀 있다. */
+  /** 이 잡의 유효 정책(전역 상속 해석 뒤) — 러너가 읽는 칸은 하나뿐이다: 수확 s2의 intervalDays(hasWork의 낡음 기준 —
+   *  s2Backlog). 공급자·모델·폴백은 callLlm이 이미 닫혀 있다. */
   policy: EffectiveJobPolicy;
   llm: LlmPolicy;
   callLlm: CallLlm;
@@ -52,7 +52,7 @@ export type JobCtx = {
   /** 수동 `run:<jobId>` — 단위 억제를 무시하고 지금 다시 해 본다("지금 다시"는 사람의 명시다). */
   manual: boolean;
   /** 이 잡의 시간당 링 잔여(데몬 메모리 — state.ts rateRemainingOf가 채운다. perHour 없는 잡은 Infinity).
-   *  읽는 러너는 judge뿐이다 — 회차 크기를 min(perHour, 잔여)로 잘라 한 회차가 링을 넘지 않게(최종 리뷰 m2).
+   *  회차 크기를 min(perHour, 잔여)로 잘라야 하는 배치 회차 러너용(구 judge가 읽었다 — 2026-09-24 은퇴 뒤 소비 러너 0, 계약은 존치).
    *  즉시·배치 단위 잡은 한 걸음 = 1단위라 무시한다(판정이 잔여 0이면 고르지 않는다). 웹 hasWork 컨텍스트는 Infinity. */
   rateRemaining: number;
 };

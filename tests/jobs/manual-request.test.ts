@@ -36,9 +36,9 @@ describe("requestJobRun", () => {
     await db.update(llmPolicy).set({ fallback: false });
     expect(await providerPausedFor(db, "note", NOW)).toBe("claude");
     expect(await providerPausedFor(db, "enrich", NOW)).toBeNull();
-    expect(await providerPausedFor(db, "judge", NOW)).toBeNull(); // Ollama — usesProvider false
+    expect(await providerPausedFor(db, "cwc", NOW)).toBeNull(); // 수확 — usesProvider false
     expect(await requestJobRun(db, "note", { notify: failing, now: NOW })).toEqual({ queued: true, providerPaused: "claude" });
-    expect(await requestJobRun(db, "judge", { notify: failing, now: NOW })).toEqual({ queued: true });
+    expect(await requestJobRun(db, "cwc", { notify: failing, now: NOW })).toEqual({ queued: true });
     expect((await loadJobPolicies(db)).note.manualRequestedAt).toBeInstanceOf(Date); // 경고는 막지 않는다
     errSpy.mockRestore();
   });

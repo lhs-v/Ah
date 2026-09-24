@@ -18,8 +18,9 @@ export const NOMINAL_CONTEXT_SECTIONS: readonly Section[] = ["intro", "related"]
  * 삼각형은 단독 판정 금지(이중 조건): 빗변 && 신호 전무일 때만 명목 확정.
  * 명목 확정(needsLlm=false)의 긍정 증거 3갈래 — 하중 신호가 전무할 때만 본다:
  *  ① 빗변(구조 증거) ② S2 intent `background`(methodology→load의 대칭 갈래) ③ 언급이 intro·related 절에만 있음.
- *  2026-09-24 실측(회색지대 50쌍 → LLM 판정 49쌍 nominal): ②·③이 24쌍이라 규칙으로 흡수, 진공 25쌍만 LLM에 남긴다.
- * needsLlm: 하중 신호도 명목 증거도 없어 판단 근거가 진공인 회색지대만 true. */
+ *  2026-09-24 실측(회색지대 50쌍 → 구 Ollama 판정 49쌍 nominal): ②·③이 24쌍이라 규칙으로 흡수했다.
+ * needsLlm: 하중 신호도 명목 증거도 없어 판단 근거가 진공인 회색지대만 true. 이름은 역사(구 judge 잡의 후보 표지 — 2026-09-24
+ *  은퇴)이고 지금 뜻은 "규칙 미판정": 컬럼은 nominal(auto)로 두고 /reconcile 인용 중요도 덱이 이 표지를 골라 사람이 올린다. */
 export function decideTier(s: TierSignals): TierResult {
   const sigInfluential = s.influential;
   const sigMethod = s.intents.includes("methodology");
@@ -30,16 +31,6 @@ export function decideTier(s: TierSignals): TierResult {
   const bgIntent = s.intents.includes("background");
   const contextOnly = s.mentionCount > 0 && s.sections.length > 0 && s.sections.every((x) => NOMINAL_CONTEXT_SECTIONS.includes(x));
   return { tier: "nominal", grade: 0, needsLlm: !(s.triangleImplied || bgIntent || contextOnly) };
-}
-
-/** LLM 판정 적용 임계 — load 판정은 이 값 이상이어야 적용, 미만은 사람 검토(pending)로 승격. */
-export const JUDGE_APPLY_CONFIDENCE = 0.7;
-
-/** LLM 판정이 자동 적용되는가(judgeBatch와 rebuild 보존 분기가 **이 하나**를 쓴다 — 규칙이 바뀌면 옛 promoted 행도
- *  rebuild가 같은 규칙으로 되읽는다). nominal은 컬럼 기본값이라 확신과 무관하게 적용 — 낮은 확신의 nominal을
- *  사람에게 보내도 바뀌는 것이 없다(2026-09-24 실측: 판정 50건 중 46건이 0.3~0.6 nominal로 인박스행). load만 문턱. */
-export function verdictApplies(v: { tier: "load" | "nominal"; confidence: number }): boolean {
-  return v.tier === "nominal" || v.confidence >= JUDGE_APPLY_CONFIDENCE;
 }
 
 /** 방향쌍 목록에서 "A→C가 A→B→C 2홉으로도 도달되는" 빗변 집합("citing|cited" 키). */

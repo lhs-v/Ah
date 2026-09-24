@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { decideTier, computeTriangleImplied, verdictApplies, MENTION_STRONG_COUNT, JUDGE_APPLY_CONFIDENCE } from "@/citations/tier";
+import { decideTier, computeTriangleImplied, MENTION_STRONG_COUNT } from "@/citations/tier";
 import type { Section } from "@/citations/structure";
 
 const base = { influential: false, intents: [] as string[], mentionCount: 0, sections: [] as Section[], triangleImplied: false };
@@ -41,15 +41,6 @@ describe("decideTier — 하중/명목 판정식 (§2.4)", () => {
     expect(decideTier({ ...base, mentionCount: 1, sections: ["other"] })).toMatchObject({ tier: "nominal", needsLlm: true });
     expect(decideTier({ ...base, mentionCount: 1, sections: ["intro", "other"] }).needsLlm).toBe(true);
     expect(decideTier({ ...base, intents: ["background"], influential: true }).tier).toBe("load");
-  });
-});
-
-describe("verdictApplies — LLM 판정 적용 규칙(judgeBatch·rebuild 공용)", () => {
-  it("nominal은 확신 무관 적용, load는 문턱(0.7) 이상만", () => {
-    expect(verdictApplies({ tier: "nominal", confidence: 0.3 })).toBe(true);
-    expect(verdictApplies({ tier: "load", confidence: 0.69 })).toBe(false);
-    expect(verdictApplies({ tier: "load", confidence: JUDGE_APPLY_CONFIDENCE })).toBe(true);
-    expect(verdictApplies({ tier: "load", confidence: NaN })).toBe(false);
   });
 });
 

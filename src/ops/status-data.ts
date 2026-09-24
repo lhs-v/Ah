@@ -170,9 +170,9 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   const [revTotal] = await db.select({ n: count() }).from(entityRevisions);
   const [inboxTotalRow] = await db.select({ n: count() }).from(classifyInbox);
 
-  // needsLlm: llm-judge.ts와 술어 완전 일치 — status in (auto,pending) 사전 필터 + signals 검사.
-  // status 필터 없으면 rejected 회색지대 인용(거절해도 signals.needsLlm 잔존 — decide.ts)이 과다
-  // 계상되어, judge가 절대 손대지 않는 건까지 "판정 대기"로 부풀린다(07-19 리뷰).
+  // needsLlm(규칙 미판정): /reconcile GET의 인용 중요도 덱 술어와 완전 일치 — status in (auto,pending) 사전 필터 + signals 검사
+  // (llmJudged 행은 구 judge 잡(2026-09-24 은퇴)이 판정을 끝낸 이력이라 제외). status 필터 없으면 rejected 회색지대 인용
+  // (거절해도 signals.needsLlm 잔존 — decide.ts)이 과다 계상돼 "미판정"이 부풀려진다(07-19 리뷰).
   const sigRows = await db
     .select({ signals: citations.signals })
     .from(citations)

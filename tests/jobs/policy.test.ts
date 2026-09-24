@@ -101,8 +101,7 @@ describe("loadJobPolicies — 덮어쓰기 상속", () => {
     expect(all.enrich).toMatchObject({ provider: "codex", model: "gpt-5.6-sol", effort: "xhigh", perHour: 10 });
     expect(all["verify.author"]).toMatchObject({ enabled: false, perHour: 2, provider: "claude", model: "opus" });
     expect(all.curate).toMatchObject({ intervalDays: 14, perHour: null, provider: "claude", model: "opus" });
-    // 공급자를 쓰지 않는 잡(Ollama·수확)은 모델·effort·폴백을 싣지 않는다(호출하지 않는 값)
-    expect(all.judge).toMatchObject({ model: null, effort: null, fallback: false, perHour: 60 });
+    // 공급자를 쓰지 않는 잡(수확)은 모델·effort·폴백을 싣지 않는다(호출하지 않는 값)
     expect(all.cwc).toMatchObject({ model: null, effort: null, fallback: false, intervalDays: 7, perHour: null });
   });
 
@@ -120,12 +119,12 @@ describe("loadJobPolicies — 덮어쓰기 상속", () => {
     const db = await freshDb();
     await db.insert(jobPolicy).values({ jobId: "curate", perHour: 9 });
     await db.insert(jobPolicy).values({ jobId: "enrich", intervalDays: 3, perHour: null });
-    await db.insert(jobPolicy).values({ jobId: "judge", provider: "codex", model: "gpt-5.5" });
+    await db.insert(jobPolicy).values({ jobId: "cwc", provider: "codex", model: "gpt-5.5" });
     await db.insert(jobPolicy).values({ jobId: "suggest", provider: "gemini" as never });
     const all = await loadJobPolicies(db);
     expect(all.curate).toMatchObject({ perHour: null, intervalDays: 7 });
     expect(all.enrich).toMatchObject({ perHour: 10, intervalDays: null });
-    expect(all.judge).toMatchObject({ provider: "claude", model: null });
+    expect(all.cwc).toMatchObject({ provider: "claude", model: null });
     expect(all.suggest).toMatchObject({ provider: "claude" });
   });
 
@@ -147,7 +146,7 @@ describe("loadJobPolicies — 덮어쓰기 상속", () => {
     expect(all.note).toMatchObject({ provider: "claude", fallbackProvider: "codex", fallbackModel: "gpt-6-astra", fallbackEffort: "xhigh" });
     // 잡 덮어쓰기가 codex면 폴백은 claude의 **전역** 칸(덮어쓰기 값은 주 공급자에만)
     expect(all.enrich).toMatchObject({ provider: "codex", model: "gpt-5.5", fallbackProvider: "claude", fallbackModel: "sonnet", fallbackEffort: "high" });
-    expect(all.judge).toMatchObject({ fallback: false, fallbackProvider: null, fallbackModel: null, fallbackEffort: null });
+    expect(all.cwc).toMatchObject({ fallback: false, fallbackProvider: null, fallbackModel: null, fallbackEffort: null });
     await saveLlmPolicy(db, { fallback: false });
     all = await loadJobPolicies(db);
     expect(all.note).toMatchObject({ fallback: false, fallbackProvider: null, fallbackModel: null, fallbackEffort: null });
@@ -307,11 +306,11 @@ describe("validateJobPolicyPatch", () => {
     ["주기 잡에 perHour", "curate", { perHour: 5 }],
     ["즉시·배치 잡에 intervalDays", "enrich", { intervalDays: 7 }],
     ["perHour 0(끄려면 enabled)", "enrich", { perHour: 0 }],
-    ["perHour 상한 초과", "judge", { perHour: 121 }],
+    ["perHour 상한 초과", "enrich", { perHour: 121 }],
     ["perHour 소수", "note", { perHour: 2.5 }],
     ["intervalDays 0", "cwc", { intervalDays: 0 }],
     ["intervalDays 상한 초과", "cwc", { intervalDays: 61 }],
-    ["공급자 안 쓰는 잡(Ollama)에 provider", "judge", { provider: "claude" }],
+    ["공급자 안 쓰는 잡(수확)에 provider", "cwc", { provider: "claude" }],
     ["공급자 안 쓰는 잡(수확)에 model", "s2", { provider: "codex", model: "gpt-5.5" }],
     ["provider 없이 model", "note", { model: "sonnet" }],
     ["provider 없이 effort", "note", { effort: "high" }],

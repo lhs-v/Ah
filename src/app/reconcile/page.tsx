@@ -3,7 +3,8 @@
 // 인용 확인(07-18 개편 — 구 "인용 대사/대조/재검토" 명칭 통일 + 사용자 "근거 알아보기 힘듦" 해소):
 //   pending은 성격이 다른 두 질문이라 섹션 분리 —
 //   A) 신원 확인(matchKey=fuzzy): 3층 퍼지 매칭 — "이 참고문헌 항목이 정말 그 논문인가?" 발췌 대조.
-//   B) 성격 판정(LLM 저확신 승격): 신호 0·명목 증거 0·Ollama가 load라 했으나 conf<0.7(nominal 판정은 확신 무관 적용 — 2026-09-24) — "하중인가 명목인가?"
+//   B) 성격 판정(규칙 미판정 — status auto ∧ needsLlm): 하중 신호 0·명목 증거 0이라 규칙이 못 정한 쌍. 기본은 nominal(잉크 없음)이고
+//      사람이 원하면 load로 올린다(선택 — 뱃지 총량 밖). 구 Ollama judge의 저확신 승격 경로는 2026-09-24 은퇴. — "하중인가 명목인가?"
 //   근거 칩 — B(성격)는 카드 체크리스트와 동일 공식 용어(Highly Influential·Methods·Mentions)+빗변·LLM,
 //   A(신원)는 3층 매칭 근거(성·연도·제목 토큰 — detect FuzzyEvidence, 07-18 대조 UI).
 
@@ -62,7 +63,7 @@ function EvidenceChips({ s }: { s: Signals }) {
         chip(
           true,
           `LLM 기울기: ${s.llmTier === "load" ? "load(하중)" : "nominal(명목)"} (자기확신 ${(s.llmConfidence ?? 0).toFixed(2)})`,
-          "단일 판정 + 자기확신 — 확률이 아니며 load/nominal 비교 점수도 아님. load 판정인데 0.7 미만이라 사람 몫으로 승격됨",
+          "구 Ollama 판정 이력(2026-09-24 은퇴) — 단일 판정 + 자기확신. 확률이 아니며 load/nominal 비교 점수도 아님",
         )}
     </span>
   );
@@ -152,7 +153,7 @@ function IdentityCard({ it, onDecide }: { it: Item; onDecide: (it: Item, approve
 
 /** 성격 판정 카드(B) — 질문이 "하중인가 명목인가"이므로 답 버튼도 그 둘(07-18 사용자 발각:
  * 구 승인/거절 재사용은 거절이 실존 간선을 파괴하는 함정이었다 — 신원은 certain이라 연결 부정 없음).
- * LLM 칩의 수치는 확률이 아니라 자기확신 — load 판정이 0.7 미만이라 사람에게 넘어온 것(nominal 판정은 확신 무관 적용). */
+ * LLM 칩은 구 judge 잡(2026-09-24 은퇴)이 남긴 이력 행에만 뜬다 — 수치는 확률이 아니라 자기확신. */
 function NatureCard({ it, onTier }: { it: Item; onTier: (it: Item, tier: "load" | "nominal") => void }) {
   return (
     <article style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>
@@ -307,8 +308,8 @@ export default function ReconcilePage() {
             title={<>인용 중요도 <span style={{ fontWeight: 400, color: "var(--muted)" }}>Citation Importance</span></>}
             desc={
               <>
-                연결은 확실(arXiv/제목 확정)하되 신호가 진공이라 자동 판정 못 한 인용 —
-                {" "}<strong style={{ color: "var(--text)" }}>load(하중)인가 nominal(명목)인가?</strong>
+                연결은 확실(arXiv/제목 확정)하되 본문 언급·S2 신호가 없어 규칙이 성격을 못 정한 인용 —
+                {" "}<strong style={{ color: "var(--text)" }}>load(하중)인가 nominal(명목)인가?</strong> 두지 않으면 명목으로 남는다(선택 사항).
                 <br />
                 <span style={{ color: GOLD }}>load(하중)</span> = 실제로 이 인용에 기대는 것(방법 차용·베이스라인·의존) → 지도에 잉크 간선.
                 {" "}<span style={{ color: "var(--muted)" }}>nominal(명목)</span> = 지나가는 언급·배경 → 연결은 유지되나 잉크 없음.

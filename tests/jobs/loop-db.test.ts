@@ -34,7 +34,7 @@ describe("drainSteps × 실제 입력 조립·판정·기록(PGlite)", () => {
       ({ status: "ok", unitId: `${id}-${++n}`, counters: { llmClaude: 1 } });
     const defs = Object.fromEntries(JOB_IDS.map((id) => [id, {
       hasWork: async () => work[id] ?? 0,
-      ...(JOB_META[id].mode === "periodic" || id === "judge"
+      ...(JOB_META[id].mode === "periodic"
         ? { runRound: async () => { throw new Error("가짜 — 회차 잡은 뽑히면 안 된다"); } }
         : { runOne: fakeUnit(id) }),
     }])) as unknown as Record<JobId, Pick<JobDef, "hasWork" | "runOne" | "runRound">>;

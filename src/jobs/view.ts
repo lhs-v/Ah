@@ -58,7 +58,7 @@ export type RunView = {
   durationMs: number | null;
   status: JobRunStatus;
   summary: string;
-  /** 실제 답한 공급자(claude·codex·judge의 ollama). 공급자를 안 쓰는 잡 행의 claude/codex는 null로 무시(providerOf). */
+  /** 실제 답한 공급자(claude·codex·구 judge 행의 ollama). 공급자를 안 쓰는 잡 행의 claude/codex는 null로 무시(providerOf). */
   provider: string | null;
   model: string | null;
 };
@@ -173,10 +173,10 @@ export function cadenceOf(meta: JobMeta, policy: EffectiveJobPolicy, llm: LlmPol
 }
 
 /**
- * 이력 행의 공급자 칸(Task 8 코디네이터 판정 b) — 공급자를 안 쓰는 잡(usesProvider=false: judge·수확 6종) 행에
+ * 이력 행의 공급자 칸(Task 8 코디네이터 판정 b) — 공급자를 안 쓰는 잡(usesProvider=false: 수확 6종) 행에
  * 적힌 claude/codex는 **무시**한다. 그 값은 그 잡이 LLM 공급자에게 답을 받았다는 사실이 아니라 데몬의 "공급자 없는
  * 잡의 blocked" 정규화(loop.ts normalizeNoProviderBlocked — 한도 사실만 버리고 provider 칸은 남긴다)의 찌꺼기라,
- * 그대로 보이면 화면이 "수확 잡이 claude를 썼다"로 오독한다. judge의 "ollama"(schema 도크 — 의도된 기록)와 구 잡
+ * 그대로 보이면 화면이 "수확 잡이 claude를 썼다"로 오독한다. 구 judge의 "ollama"(schema 도크 — 의도된 기록)와 구 잡
  * 행(메타 없음 — 구 notes 행은 실제 공급자)은 그대로 둔다.
  */
 function providerOf(r: Pick<JobRunRow, "job" | "provider">): string | null {

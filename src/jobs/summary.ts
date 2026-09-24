@@ -34,7 +34,6 @@ import type {
 import type { EnrichTally } from "@/notes/run-enrich";
 import type { PassVTally } from "@/verify/run-verify";
 import type { CurateRunSummary } from "@/curate/run";
-import type { JudgeBatchResult } from "@/citations/llm-judge";
 import type { HarvestReport } from "@/ingest/harvest";
 import type { CwcHarvestReport } from "@/ingest/harvest-cwc";
 import type { GithubReport } from "@/ingest/github";
@@ -84,7 +83,9 @@ const VERIFY_INSTITUTION: Vocab<PassVTally> = [
 const CURATE: Vocab<CurateRunSummary> = [
   ["merged", "병합"], ["renamed", "개명"], ["proposed", "제안"], ["skipped", "건너뜀"], ["unreadable", "출력 못 읽음"],
 ];
-const JUDGE: Vocab<JudgeBatchResult> = [["promoted", "승격"], ["judged", "판정"], ["parseFailed", "파싱 실패"]];
+/** 구 judge 회차(2026-09-24 은퇴)의 요약 형상 — 과거 행 판독용. 새 행은 안 생긴다. */
+type LegacyJudgeSummary = { candidates: number; judged: number; applied: number; promoted: number; parseFailed: number; skipped?: boolean | number };
+const LEGACY_JUDGE: Vocab<LegacyJudgeSummary> = [["promoted", "승격"], ["judged", "판정"], ["parseFailed", "파싱 실패"]];
 const REBUILD: Vocab<RebuildRunSummary> = [["auto", "확정"], ["pending", "대기"], ["unrecognizedStyle", "형식 미인식"]];
 const CWC: Vocab<CwcHarvestReport> = [["done", "수확"], ["failed", "실패"], ["remaining", "남음"]];
 /** s2 회차 = 폴백 논문 S2 채움 → 재수확(Task 5 runners/harvest.ts). filled·s2Filled는 한 행에 같이 오지 않는다. */
@@ -108,9 +109,20 @@ const LEGACY_NOTES: Vocab<NoteRunSummary> = [
 // 구 주간 묶음 행은 {steps}, 나머지 구 회차 행은 {value}만 남겼다 — 두 칸이 한 행에 같이 온 적이 없어 한 표로 읽는다.
 const LEGACY_BATCH: Vocab<WeeklyRunSummary & ValueRunSummary> = [["steps", "스텝"], ["value", "결과"]];
 
-/** 구 잡 셋의 요약 규칙 — 이름 리터럴 없이 LEGACY_JOB_NAMES로 펼친다(머리주석). */
+/** Ollama 미가동 회차(구 judge) — 새 행은 counters { skipped: 1 }, 더 옛 행은 { skipped: true }. '완료'로 남으면 이력이 헛돈다. */
+function legacyJudgeHead(s: Record<string, unknown>): string[] {
+  const k = (s as Loose<LegacyJudgeSummary>).skipped;
+  return k === true || (typeof k === "number" && k > 0) ? ["Ollama 미가동 — 건너뜀"] : [];
+}
+
+/** 구 잡 셋의 요약 규칙 — 이름 리터럴 없이 LEGACY_JOB_NAMES로 펼친다(머리주석). notes·judge는 제 형상, 나머지는 {steps|value}. */
 const LEGACY_RULES = Object.fromEntries(
-  LEGACY_JOB_NAMES.map((name) => [name, { counters: name === "notes" ? LEGACY_NOTES : LEGACY_BATCH }]),
+  LEGACY_JOB_NAMES.map((name) => [
+    name,
+    name === "notes" ? { counters: LEGACY_NOTES }
+      : name === "judge" ? { counters: LEGACY_JUDGE, head: legacyJudgeHead }
+      : { counters: LEGACY_BATCH },
+  ]),
 ) as Record<LegacyJobName, SummaryRule>;
 
 /** 큐레이션 입구 — 후보 수와 호출 유무는 0이어도 싣는다(안 부른 회차와 부르고 빈손인 회차를 가르려고).
@@ -126,14 +138,7 @@ function curateHead(s: Record<string, unknown>): string[] {
   return parts;
 }
 
-/** Ollama 미가동 회차 — 새 행은 counters { skipped: 1 }(Task 4 judge 러너), 과거 행은 judgeBatch의 { skipped: true }.
- *  '완료'로 남으면 J5 실측이 헛돈다. */
-function judgeHead(s: Record<string, unknown>): string[] {
-  const k = (s as Loose<JudgeBatchResult>).skipped;
-  return k === true || (typeof k === "number" && k > 0) ? ["Ollama 미가동 — 건너뜀"] : [];
-}
-
-/** job_runs.job 어휘 전부의 요약 규칙(현행 14 + 구 3 — Record라 하나라도 빠지면 tsc 빨강). */
+/** job_runs.job 어휘 전부의 요약 규칙(현행 13 + 구 4 — Record라 하나라도 빠지면 tsc 빨강). */
 export const SUMMARY_RULES: Record<JobRunName, SummaryRule> = {
   note: { counters: NOTE },
   suggest: { counters: SUGGEST },
@@ -142,7 +147,6 @@ export const SUMMARY_RULES: Record<JobRunName, SummaryRule> = {
   "verify.author": { counters: VERIFY_AUTHOR },
   "verify.institution": { counters: VERIFY_INSTITUTION },
   curate: { counters: CURATE, head: curateHead },
-  judge: { counters: JUDGE, head: judgeHead },
   cwc: { counters: CWC },
   github: { counters: GITHUB },
   conferences: { counters: CONFERENCES },

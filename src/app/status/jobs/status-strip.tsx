@@ -6,7 +6,7 @@
  *
  * 공급자 배지가 [재개]를 같은 자리에 두는 이유는 구 노트 정책 카드의 정지 안내(PausedNotice)와 같다: "고장이 아니라
  * 한도다"와 "누르면 이어진다"가 한 자리에 있어야 사람이 러너 로그를 뒤지지 않는다. 달라진 점은 정지가
- * **공급자별**이라는 것(§3 — claude가 막혀도 codex·Ollama·수확 잡은 계속 돈다). until이 오면 데몬이 스스로
+ * **공급자별**이라는 것(§3 — claude가 막혀도 codex·수확 잡은 계속 돈다). until이 오면 데몬이 스스로
  * 재개하므로(R2) [재개]는 "기다리지 않고 지금"일 뿐이다.
  * lastTickAt·pausedUntil은 R17·R32대로 ISO 문자열 — fmtWhen·providerState 입구에서만 Date로 바꾼다.
  * 클라 컴포넌트 — 값 import는 labels·format-time(순수)뿐, 상태 형상은 @/jobs/view 타입만.

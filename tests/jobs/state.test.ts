@@ -20,10 +20,10 @@ import {
 const NOW = new Date("2026-09-23T03:00:00Z");
 const H = 3_600_000;
 const ago = (h: number) => new Date(NOW.getTime() - h * H);
-/** usesProvider=false 비주기 잡(judge — Ollama). 이름을 박지 않고 메타에서 찾는다. */
-const OLLAMA_JOB = JOB_IDS.find((id) => !JOB_META[id].usesProvider && JOB_META[id].mode !== "periodic")!;
-/** 회차 잡 = 레지스트리에서 runRound를 가진 잡(주기 잡 + judge — Task 4 디스패치 규약). */
-const ROUND = (id: JobId) => JOB_META[id].mode === "periodic" || id === "judge";
+/** usesProvider=false 잡(수확 — 구 Ollama judge는 2026-09-24 은퇴). 이름을 박지 않고 메타에서 찾는다. */
+const NO_PROVIDER_JOB = JOB_IDS.find((id) => !JOB_META[id].usesProvider)!;
+/** 회차 잡 = 레지스트리에서 runRound를 가진 잡(주기 잡 — Task 4 디스패치 규약). */
+const ROUND = (id: JobId) => JOB_META[id].mode === "periodic";
 
 function fakeRegistry(work: Partial<Record<JobId, number>> = {}, seen: JobId[] = []): InputRegistry {
   return Object.fromEntries(JOB_IDS.map((id) => [id, {
@@ -82,13 +82,13 @@ describe("buildSchedulerInput", () => {
     await saveLlmPolicy(db, { windowStartHour: 1, windowEndHour: 5 });
     const seen: JobId[] = [];
     const s = await buildSchedulerInput(db, createDaemonMemory(),
-      { now: new Date("2026-09-23T06:00:00Z"), registry: fakeRegistry({ enrich: 3, [OLLAMA_JOB]: 2 }, seen) });
+      { now: new Date("2026-09-23T06:00:00Z"), registry: fakeRegistry({ enrich: 3, [NO_PROVIDER_JOB]: 2 }, seen) });
     expect(s.inWindow).toBe(false);
     expect(JOB_META.enrich.usesWindow).toBe(true);
     expect(byId(s.jobs, "enrich").hasWork).toBe(0);
     expect(seen).not.toContain("enrich");
-    expect(JOB_META[OLLAMA_JOB].usesWindow).toBe(false);
-    expect(byId(s.jobs, OLLAMA_JOB).hasWork).toBe(2);
+    expect(JOB_META[NO_PROVIDER_JOB].usesWindow).toBe(false);
+    expect(byId(s.jobs, NO_PROVIDER_JOB).hasWork).toBe(2);
   });
 
   it("판정 R8 — 배치 잡은 시간당 상한을 다 쓰면 세지 않는다", async () => {
@@ -156,13 +156,13 @@ describe("buildSchedulerInput", () => {
     expect(byId(after.jobs, "note").manual).toBe(false);
   });
 
-  it("이력 사실 — 마지막 실행 = 최신 행의 종료 · 마지막 성공 = ok 행의 시작 · 백오프는 회차 잡만(주기 + judge)", async () => {
+  it("이력 사실 — 마지막 실행 = 최신 행의 종료 · 마지막 성공 = ok 행의 시작 · 백오프는 회차 잡만(주기)", async () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values([
       { job: "cwc", startedAt: ago(30), finishedAt: ago(29), ok: true, status: "ok" as const },
       { job: "cwc", startedAt: ago(5), finishedAt: ago(5), ok: false, status: "failed" as const },
       { job: "cwc", startedAt: ago(2), finishedAt: ago(1.5), ok: false, status: "failed" as const },
-      { job: "judge", startedAt: ago(1), finishedAt: ago(1), ok: false, status: "failed" as const },
+      { job: "curate", startedAt: ago(1), finishedAt: ago(1), ok: false, status: "failed" as const },
       { job: "enrich", startedAt: ago(3), finishedAt: ago(2.5), ok: false, status: "failed" as const, unitCount: 2 },
     ]);
     const s = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: fakeRegistry() });
@@ -173,7 +173,7 @@ describe("buildSchedulerInput", () => {
       { startedAt: ago(2), ok: false, status: "failed" }, { startedAt: ago(5), ok: false, status: "failed" },
       { startedAt: ago(30), ok: true, status: "ok" },
     ]));
-    expect(byId(s.jobs, "judge").backoffUntil).not.toBeNull(); // batch지만 회차 잡 — 회차 실패는 백오프
+    expect(byId(s.jobs, "curate").backoffUntil).not.toBeNull(); // 주기 회차 잡 — 회차 실패는 백오프
     // 단위 실패는 러너의 단위 억제 몫이다(스펙 §3) — 버킷 행의 failed가 잡 전체를 멈추면 안 된다.
     expect(byId(s.jobs, "enrich")).toMatchObject({ lastRunAt: ago(2.5), backoffUntil: null });
   });
@@ -197,7 +197,7 @@ describe("buildSchedulerInput", () => {
     const mem = createDaemonMemory();
     await saveLlmPolicy(db, { dailyCap: 5 });
     noteStep(mem, "note", { units: 1, calls: 2 }, NOW);
-    noteStep(mem, OLLAMA_JOB, { units: 7, calls: 4 }, NOW);
+    noteStep(mem, NO_PROVIDER_JOB, { units: 7, calls: 4 }, NOW);
     const s = await buildSchedulerInput(db, mem, { now: NOW, registry: fakeRegistry() });
     expect(s.dailyRemaining).toBe(3);
   });
@@ -216,14 +216,14 @@ describe("buildSchedulerInput", () => {
     const db = await createTestDb();
     const mem = createDaemonMemory();
     const seen: JobId[] = [];
-    const reg = fakeRegistry({ note: 2, enrich: 3, "verify.author": 4, judge: 5, github: 1 }, seen);
+    const reg = fakeRegistry({ note: 2, enrich: 3, "verify.author": 4, suggest: 5, github: 1 }, seen);
     mem.signals.push({ kind: "tick" });
     await buildSchedulerInput(db, mem, { now: NOW, registry: reg }); // 신호가 있는 첫 조립 — 전부 센다
-    expect(seen).toEqual(expect.arrayContaining(["note", "enrich", "verify.author", "judge", "github"]));
+    expect(seen).toEqual(expect.arrayContaining(["note", "enrich", "verify.author", "suggest", "github"]));
     seen.length = 0;
     const s = await buildSchedulerInput(db, mem, { now: new Date(NOW.getTime() + 30_000), registry: reg }); // 안전망(신호 0)
-    // 싼 셈(cheapBacklog) — 즉시·배치 불문 상시 재계산(judge의 Ollama 프로브 기억은 러너 안에 있다).
-    for (const id of ["note", "verify.author", "judge"] as const) {
+    // 싼 셈(cheapBacklog) — 즉시·배치 불문 상시 재계산.
+    for (const id of ["note", "verify.author", "suggest"] as const) {
       expect(JOB_META[id].cheapBacklog, id).toBe(true);
       expect(seen, id).toContain(id);
     }

@@ -62,11 +62,24 @@ describe("decideCitation 성격형(tier) — 연결 유지·티어만 확정(07-
     expect(sig.needsLlm).toBe(false);
     expect(sig.llmTier).toBe("nominal"); // 판정 이력 보존
   });
-  it("pending 아니면 not_pending", async () => {
+  it("이미 사용자 판정(approved)이면 not_pending", async () => {
     const db = await createTestDb();
     const { citing, cited } = await seedPendingCitation(db);
     await db.update(citations).set({ status: "approved" }).where(eq(citations.citingId, citing.id));
     expect(await decideCitation(db, citing.id, cited.id, "nominal")).toBe("not_pending");
+  });
+  it("auto 규칙 미판정 행(needsLlm=true)도 성격형 결정을 받는다 — 2026-09-24 judge 은퇴 뒤 인용 중요도 덱의 공급원", async () => {
+    const db = await createTestDb();
+    const { citing, cited } = await seedPendingCitation(db);
+    await db.update(citations).set({ status: "auto", tier: "nominal", signals: { needsLlm: true, mentionCount: 0 } })
+      .where(eq(citations.citingId, citing.id));
+    expect(await decideCitation(db, citing.id, cited.id, "load")).toBe("approved");
+    const [row] = await db.select().from(citations).where(eq(citations.citingId, citing.id));
+    expect(row).toMatchObject({ status: "approved", tier: "load" });
+    expect(row.signals).toMatchObject({ userTier: "load", needsLlm: false });
+    // 신원형(approve)은 여전히 pending만 — auto 행에 승인/거절은 뜻이 없다
+    await db.update(citations).set({ status: "auto" }).where(eq(citations.citingId, citing.id));
+    expect(await decideCitation(db, citing.id, cited.id, true)).toBe("not_pending");
   });
 });
 

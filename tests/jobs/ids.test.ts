@@ -17,10 +17,10 @@ import {
 } from "@/jobs/ids";
 
 describe("잡 id 정본", () => {
-  it("JOB_IDS 14개 — 계약 순서 그대로, 중복 없음", () => {
+  it("JOB_IDS 13개 — 계약 순서 그대로, 중복 없음(구 judge는 2026-09-24 은퇴 → LEGACY)", () => {
     expect([...JOB_IDS]).toEqual([
       "note", "suggest", "enrich", "verify.benchmark", "verify.author", "verify.institution",
-      "curate", "judge", "cwc", "github", "conferences", "s2", "authors", "rebuild",
+      "curate", "cwc", "github", "conferences", "s2", "authors", "rebuild",
     ]);
     expect(new Set(JOB_IDS).size).toBe(JOB_IDS.length);
   });
@@ -29,8 +29,8 @@ describe("잡 id 정본", () => {
     expect([...JOB_STATUSES]).toEqual(["ok", "partial", "failed", "blocked", "aborted"]);
   });
 
-  it("job_runs 이름 = JOB_IDS ∪ 과거 이름 3(weekly·evolution·notes) — 둘은 겹치지 않는다", () => {
-    expect([...LEGACY_JOB_NAMES]).toEqual(["weekly", "evolution", "notes"]);
+  it("job_runs 이름 = JOB_IDS ∪ 과거 이름 4(weekly·evolution·notes·judge) — 둘은 겹치지 않는다", () => {
+    expect([...LEGACY_JOB_NAMES]).toEqual(["weekly", "evolution", "notes", "judge"]);
     for (const legacy of LEGACY_JOB_NAMES) expect((JOB_IDS as readonly string[]).includes(legacy)).toBe(false);
     expect([...JOB_RUN_NAMES]).toEqual([...JOB_IDS, ...LEGACY_JOB_NAMES]);
     // 0051 이전 job_runs enum 11값이 전부 남아 있어야 과거 행이 타입 밖으로 떨어지지 않는다.

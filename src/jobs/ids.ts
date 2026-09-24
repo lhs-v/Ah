@@ -9,10 +9,10 @@
  * 파일은 아무것도 import하지 않는다(tests/jobs/ids.test.ts가 핀).
  */
 
-/** 현행 잡 14개(스펙 §2 표 순서 — LLM 8 → 수확 6). 화면 순서는 registry-meta의 JOB_ORDER가 따로 정한다. */
+/** 현행 잡 13개(스펙 §2 표 순서 — LLM 7 → 수확 6 · judge는 2026-09-24 은퇴). 화면 순서는 registry-meta의 JOB_ORDER가 따로 정한다. */
 export const JOB_IDS = [
   "note", "suggest", "enrich", "verify.benchmark", "verify.author", "verify.institution",
-  "curate", "judge", "cwc", "github", "conferences", "s2", "authors", "rebuild",
+  "curate", "cwc", "github", "conferences", "s2", "authors", "rebuild",
 ] as const;
 export type JobId = (typeof JOB_IDS)[number];
 
@@ -23,10 +23,12 @@ export function isJobId(x: unknown): x is JobId {
 
 /**
  * job_runs.job에만 남는 과거 이름 — 과거 행을 읽기 위해서만 존치한다(새 행은 T7 데몬 교체 이후 JOB_IDS만 쓴다).
- *   weekly = 은퇴한 주간 묶음 회차 · evolution = 은퇴한 진화 제안 잡 · notes = 구 노트 러너 회차(→ note).
- * 나머지 구 이름(cwc·github·conferences·s2·authors·rebuild·judge·curate)은 현행 id와 철자가 같아 JOB_IDS가 받는다.
+ *   weekly = 은퇴한 주간 묶음 회차 · evolution = 은퇴한 진화 제안 잡 · notes = 구 노트 러너 회차(→ note)
+ *   · judge = 은퇴한 Ollama 인용 판정 잡(2026-09-24 — 판정 50건 중 규칙 기본값(nominal)과 다른 결과 1건뿐. 회색지대는
+ *     nominal로 두고 /reconcile에서 사람이 올린다).
+ * 나머지 구 이름(cwc·github·conferences·s2·authors·rebuild·curate)은 현행 id와 철자가 같아 JOB_IDS가 받는다.
  */
-export const LEGACY_JOB_NAMES = ["weekly", "evolution", "notes"] as const;
+export const LEGACY_JOB_NAMES = ["weekly", "evolution", "notes", "judge"] as const;
 export type LegacyJobName = (typeof LEGACY_JOB_NAMES)[number];
 
 /** job_runs.job의 값 집합(text enum — DDL 없음, TS 타입만 좁힌다). */

@@ -5,8 +5,6 @@ import { rebuildEdgesForPaper } from "@/graph/edges";
 import { loadGraph2 } from "@/graph/query2";
 import { papers, citations, citationMentions, paperReferences, authors, paperAuthors, edges } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
-import type { LlmProvider } from "@/llm/types";
-import { judgeBatch } from "@/citations/llm-judge";
 import { arxivMonthDate } from "@/ingest/arxiv-date";
 
 const A = "11111111-1111-1111-1111-111111111111"; // 신논문 (인용자)
@@ -284,14 +282,10 @@ describe("buildCitationsForCorpus — 탐지→기록→마커→티어 (§2.1~2
   });
 });
 
-// ── C1 회귀: build가 judge 확정을 되돌리면 안 됨 ─────────────────────────────
-describe("C1 — build→judge→build 순서에서 llmJudged 확정 보호", () => {
-  /** 고정 판정 목 provider */
-  function mockProv(verdict: { tier: "load" | "nominal"; confidence: number }): LlmProvider {
-    return async () => ({ text: JSON.stringify(verdict), provider: "mock", model: "mock" });
-  }
-
-  it("judge가 llmJudged=true로 확정한 auto 행은 재구축 후에도 tier·signals.llm*·needsLlm 보존", async () => {
+// ── C1 회귀: build가 구 judge 확정(2026-09-24 은퇴 — 이력 50행)을 되돌리면 안 됨 ─────────────────
+// 구 judge 잡이 남긴 행 모양(llmJudged·llmTier·llmConfidence·needsLlm)을 직접 심어 재현한다(판정기는 사라졌다).
+describe("C1 — 구 judge 이력 행의 llmJudged 확정 보호(build 재구축)", () => {
+  it("판정이 적용된(llmJudged=true·needsLlm=false) auto 행은 재구축 후에도 tier·signals.llm*·needsLlm 보존", async () => {
     const db = await createTestDb();
     // 재현 시나리오: arXiv 1층 auto 쌍 — needsLlm=true(삼각형 없음, 신호 없음)가 될 수 있게 단순 2논문
     await db.insert(papers).values([
@@ -304,29 +298,18 @@ describe("C1 — build→judge→build 순서에서 llmJudged 확정 보호", ()
     const [before] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
     expect(before.status).toBe("auto");
 
-    // needsLlm=true로 강제 세팅(tier.ts 산출값과 무관하게 회색지대 재현)
+    // ② 구 judge가 conf≥0.7 load를 적용한 행 모양: tier='load', llmJudged=true, needsLlm=false
     await db.update(citations).set({
-      signals: { ...(before.signals as object), needsLlm: true },
+      tier: "load",
+      signals: { ...(before.signals as object), needsLlm: false, llmJudged: true, llmTier: "load", llmConfidence: 0.9 },
     }).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
-
-    // ② judge: conf≥0.7 → tier='load', llmJudged=true, needsLlm=false
-    const prov = mockProv({ tier: "load", confidence: 0.9 });
-    const judgeRes = await judgeBatch(db, 20, prov);
-    expect(judgeRes.applied).toBe(1);
-
-    const [afterJudge] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
-    const sigJ = afterJudge.signals as Record<string, unknown>;
-    expect(sigJ.llmJudged).toBe(true);
-    expect(sigJ.needsLlm).toBe(false);
-    expect(afterJudge.tier).toBe("load");
-    expect(afterJudge.status).toBe("auto");
 
     // ③ 2차 build — llmJudged auto 행을 덮어쓰면 안 됨
     await buildCitationsForCorpus(db);
     const [after2] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
     const sig2 = after2.signals as Record<string, unknown>;
 
-    // tier·status는 judge가 확정한 값 유지
+    // tier·status는 구 판정이 확정한 값 유지
     expect(after2.tier).toBe("load");
     expect(after2.status).toBe("auto");
     // llmJudged=true·needsLlm=false 유지(재구축이 지우면 안 됨)
@@ -345,20 +328,12 @@ describe("C1 — build→judge→build 순서에서 llmJudged 확정 보호", ()
     ]);
 
     await buildCitationsForCorpus(db);
-    // needsLlm=true 강제
+    // 구 judge가 load conf<0.7로 pending 승격한 행 모양: status pending · needsLlm true · llmJudged true(미적용)
     const [before] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
     await db.update(citations).set({
-      signals: { ...(before.signals as object), needsLlm: true },
+      status: "pending",
+      signals: { ...(before.signals as object), needsLlm: true, llmJudged: true, llmTier: "load", llmConfidence: 0.4 },
     }).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
-
-    // judge: load conf<0.7 → pending 승격(nominal은 2026-09-24부터 확신 무관 적용이라 load로 재현)
-    const prov = mockProv({ tier: "load", confidence: 0.4 });
-    const judgeRes = await judgeBatch(db, 20, prov);
-    expect(judgeRes.promoted).toBe(1);
-
-    const [afterJudge] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
-    expect(afterJudge.status).toBe("pending");
-    expect((afterJudge.signals as Record<string, unknown>).llmJudged).toBe(true);
 
     // 2차 build — 신호(멘션 method§) 성립 → 신호 우선: auto 복귀·신호 티어·판정은 이력 보존
     await buildCitationsForCorpus(db);
@@ -387,14 +362,13 @@ describe("C1 — build→judge→build 순서에서 llmJudged 확정 보호", ()
     expect(report1.zeroMentionPairs).toBe(1); // G2 추적 지표 배선 확인
 
     const [before] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    // 구 judge가 load conf<0.7로 pending 승격한 행 모양
     await db.update(citations).set({
-      signals: { ...(before.signals as object), needsLlm: true },
+      status: "pending",
+      signals: { ...(before.signals as object), needsLlm: true, llmJudged: true, llmTier: "load", llmConfidence: 0.4 },
     }).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
 
-    const judgeRes = await judgeBatch(db, 20, mockProv({ tier: "load", confidence: 0.4 }));
-    expect(judgeRes.promoted).toBe(1);
-
-    // 2차 build — 신호 여전히 진공(grade 0) → judge 승격 보존(강등 금지)
+    // 2차 build — 신호 여전히 진공(grade 0) → 구 승격 보존(강등 금지)
     await buildCitationsForCorpus(db);
     const [after2] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
     expect(after2.status).toBe("pending");
@@ -403,7 +377,7 @@ describe("C1 — build→judge→build 순서에서 llmJudged 확정 보호", ()
     expect((after2.signals as Record<string, unknown>).needsLlm).toBe(true);
   });
 
-  it("2026-09-24 소급 — 옛 규칙으로 pending 승격된 nominal 판정 행은 진공이어도 rebuild가 현행 규칙(verdictApplies)으로 auto 복귀", async () => {
+  it("2026-09-24 진공 쌍 — 하중 신호도 명목 증거도 없으면 needsLlm=true(규칙 미판정)로 nominal·auto에 둔다(구 judge 후보 표지 = /reconcile 중요도 덱 공급원)", async () => {
     const db = await createTestDb();
     const vacuumBody =
       "Intro text only, nothing cited inline here.\nReferences\n[1] Other work. 2015.\n[2] A. Vaswani et al. Attention is all you need. arXiv:1706.03762, 2017.";
@@ -412,23 +386,13 @@ describe("C1 — build→judge→build 순서에서 llmJudged 확정 보호", ()
       { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", arxivId: "1706.03762", status: "ready" },
     ]);
     await buildCitationsForCorpus(db);
-    // 옛 judge(conf<0.7이면 무조건 승격)가 남긴 행 모양을 그대로 재현: pending · llmTier nominal 0.5 · needsLlm true · excerpt 있음
-    const [before] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
-    await db.update(citations).set({
-      status: "pending",
-      signals: { ...(before.signals as object), needsLlm: true, llmJudged: true, llmTier: "nominal", llmConfidence: 0.5, excerpt: "old excerpt" },
-    }).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
-
-    await buildCitationsForCorpus(db);
-    const [after] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
-    const sig = after.signals as Record<string, unknown>;
-    expect(after.status).toBe("auto"); // 신원 certain + 현행 규칙으로 적용 → 인박스에서 회수
-    expect(after.tier).toBe("nominal");
-    expect(sig).toMatchObject({ llmJudged: true, llmTier: "nominal", llmConfidence: 0.5, needsLlm: false });
-    expect(sig.excerpt).toBeUndefined(); // auto는 대조 재료를 들고 있지 않는다
+    const [row] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    expect(row.status).toBe("auto");
+    expect(row.tier).toBe("nominal");
+    expect((row.signals as Record<string, unknown>).needsLlm).toBe(true);
   });
 
-  it("2026-09-24 규칙 갈래 — intro 절에만 언급된 쌍은 build가 명목 확정(needsLlm=false)하고 judge 후보에서 빠진다", async () => {
+  it("2026-09-24 규칙 갈래 — intro 절에만 언급된 쌍은 build가 명목 확정(needsLlm=false)한다", async () => {
     const db = await createTestDb();
     const introOnlyBody = [
       "1 Introduction",
@@ -451,8 +415,6 @@ describe("C1 — build→judge→build 순서에서 llmJudged 확정 보호", ()
     expect(sig.mentionCount).toBe(1);
     expect(sig.sections).toEqual(["intro"]);
     expect(sig.needsLlm).toBe(false);
-    const judgeRes = await judgeBatch(db, 20, mockProv({ tier: "load", confidence: 0.9 }));
-    expect(judgeRes.candidates).toBe(0);
   });
 });
 

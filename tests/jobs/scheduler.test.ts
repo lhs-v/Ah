@@ -62,14 +62,13 @@ describe("전제 — 표가 기대는 메타 사실(T2 registry-meta)", () => {
     expect(JOB_META.note).toMatchObject({ mode: "immediate", usesProvider: true, usesWindow: false });
     expect(JOB_META.enrich).toMatchObject({ mode: "batch", usesProvider: true, usesWindow: true });
     expect(JOB_META["verify.author"]).toMatchObject({ mode: "batch", usesProvider: true, usesWindow: true });
-    expect(JOB_META.judge).toMatchObject({ mode: "batch", usesProvider: false, usesWindow: false });
     expect(JOB_META.curate).toMatchObject({ mode: "periodic", usesProvider: true, usesWindow: true });
     expect(JOB_META.cwc).toMatchObject({ mode: "periodic", usesProvider: false, usesWindow: false });
     expect(JOB_META.conferences).toMatchObject({ mode: "periodic", usesProvider: false, usesWindow: false });
     expect(JOB_META.curate.defaults.intervalDays).toBe(7);
     expect(JOB_META.conferences.defaults.intervalDays).toBe(14);
   });
-  it("JOB_ORDER는 잡 14개 전부를 한 번씩 담는다(동률 판정이 빠지는 잡이 없게)", () => {
+  it("JOB_ORDER는 잡 13개 전부를 한 번씩 담는다(동률 판정이 빠지는 잡이 없게)", () => {
     expect([...JOB_ORDER].sort()).toEqual([...JOB_IDS].sort());
   });
 });
@@ -110,12 +109,11 @@ describe("jobVerdict — 판정 표(처음 걸린 사유가 답)", () => {
     // "일감 없음"으로 잘못 읽히지 않게 창·상한·주기 사유가 no_work보다 먼저 보여야 한다.
     ["R8: 창 밖 ∧ hasWork 자리표시 0 → window(no_work 아님)", job("enrich", { hasWork: 0 }), { inWindow: false }, "window"],
     ["R8: 상한 소진 ∧ hasWork 자리표시 0 → rate(no_work 아님)", job("enrich", { hasWork: 0, rateRemaining: 0 }), {}, "rate"],
-    // ── 배치 비공급자(judge — Ollama) — 창·정지·총량 무관, 상한은 지킨다
-    ["judge: 창 밖이어도 ready(usesWindow=false)", job("judge"), { inWindow: false }, "ready"],
-    ["judge: 두 공급자 다 정지여도 ready(Ollama는 한도 정지의 영향 밖)", job("judge"), P(later(HOUR), later(HOUR)), "ready"],
-    ["judge: 일일 총량 0이어도 ready(총량은 usesProvider 잡 합)", job("judge"), { dailyRemaining: 0 }, "ready"],
-    ["judge: 시간당 상한은 지킨다", job("judge", { rateRemaining: 0 }), {}, "rate"],
-    ["judge: 꺼짐", job("judge", { policy: { enabled: false } }), {}, "off"],
+    // ── 비공급자(수확 cwc — 구 Ollama judge는 2026-09-24 은퇴) — 창·정지·총량 무관
+    ["cwc: 창 밖이어도 ready(usesWindow=false)", job("cwc"), { inWindow: false }, "ready"],
+    ["cwc: 두 공급자 다 정지여도 ready(공급자 안 쓰는 잡은 한도 정지의 영향 밖)", job("cwc"), P(later(HOUR), later(HOUR)), "ready"],
+    ["cwc: 일일 총량 0이어도 ready(총량은 usesProvider 잡 합)", job("cwc"), { dailyRemaining: 0 }, "ready"],
+    ["cwc: 꺼짐", job("cwc", { policy: { enabled: false } }), {}, "off"],
     // ── 주기(curate) — 주기·창·일감, 상한 무관
     ["curate: 한 번도 성공 없음 → ready", job("curate"), {}, "ready"],
     ["curate: 마지막 성공 + 7일 = 지금 → ready(경계 포함 — '이제 돌릴까')", job("curate", { lastOkAt: ago(7 * DAY) }), {}, "ready"],
@@ -157,13 +155,13 @@ describe("pickNextJob — 후보 중 가장 오래 기다린 잡", () => {
   });
 
   it("한 번도 안 돈 잡(lastRunAt null)이 먼저", () => {
-    const jobs = [job("note", { lastRunAt: ago(DAY) }), job("judge", { lastRunAt: null })];
-    expect(pickNextJob(input(jobs))?.jobId).toBe("judge");
+    const jobs = [job("note", { lastRunAt: ago(DAY) }), job("cwc", { lastRunAt: null })];
+    expect(pickNextJob(input(jobs))?.jobId).toBe("cwc");
   });
 
   it("동률(둘 다 null·같은 시각)은 JOB_ORDER가 가른다 — 입력 배열 순서와 무관", () => {
     const pairs: Array<[JobId, JobId]> = [
-      ["note", "enrich"], ["enrich", "judge"], ["verify.benchmark", "verify.institution"], ["cwc", "rebuild"],
+      ["note", "enrich"], ["enrich", "curate"], ["verify.benchmark", "verify.institution"], ["cwc", "rebuild"],
     ];
     for (const [a, b] of pairs) {
       const first = JOB_ORDER.indexOf(a) < JOB_ORDER.indexOf(b) ? a : b;
@@ -197,12 +195,12 @@ describe("pickNextJob — 후보 중 가장 오래 기다린 잡", () => {
   });
 
   it("수동도 공급자 정지는 못 넘는다 — 그 요청은 남겨 두고 일반 후보로 내려간다", () => {
-    const jobs = [job("curate", { manual: true }), job("judge")];
-    expect(pickNextJob(input(jobs, P(later(HOUR))))).toEqual({ jobId: "judge", manual: false });
+    const jobs = [job("curate", { manual: true }), job("cwc")];
+    expect(pickNextJob(input(jobs, P(later(HOUR))))).toEqual({ jobId: "cwc", manual: false });
   });
 
   it("수동 + 주 공급자 정지여도 폴백 경로가 살아 있으면 간다", () => {
-    const jobs = [job("curate", { manual: true, policy: { fallback: true } }), job("judge")];
+    const jobs = [job("curate", { manual: true, policy: { fallback: true } }), job("cwc")];
     expect(pickNextJob(input(jobs, P(later(HOUR))))).toEqual({ jobId: "curate", manual: true });
   });
 
@@ -276,15 +274,14 @@ describe("라운드로빈 — 한 단위마다 재판정", () => {
     ]);
   });
 
-  it("즉시·배치·Ollama·주기 넷이 첫 네 번에 한 번씩 돌고, 주기 잡은 한 번 뒤 주기 전으로 빠진다", () => {
+  it("즉시·배치·주기 셋이 첫 세 번에 한 번씩 돌고, 주기 잡은 한 번 뒤 주기 전으로 빠진다", () => {
     const picks = simulate([
       job("note", { hasWork: 100, rateRemaining: 20 }),
       job("enrich", { hasWork: 5, rateRemaining: 10 }),
-      job("judge", { hasWork: 5, rateRemaining: 60 }),
       job("curate", { hasWork: 1 }),
     ], 13);
-    expect(new Set(picks.slice(0, 4))).toEqual(new Set<JobId>(["note", "enrich", "judge", "curate"]));
-    expect(new Set(picks.slice(4, 7))).toEqual(new Set<JobId>(["note", "enrich", "judge"]));
+    expect(new Set(picks.slice(0, 3))).toEqual(new Set<JobId>(["note", "enrich", "curate"]));
+    expect(new Set(picks.slice(3, 5))).toEqual(new Set<JobId>(["note", "enrich"]));
     expect(picks.filter((id) => id === "curate")).toHaveLength(1);
   });
 
@@ -293,13 +290,13 @@ describe("라운드로빈 — 한 단위마다 재판정", () => {
     expect(picks).toEqual(Array<JobId>(5).fill("note"));
   });
 
-  it("두 공급자가 다 정지여도 judge·수확은 교대로 돈다(LLM 잡만 선다)", () => {
+  it("두 공급자가 다 정지여도 수확은 교대로 돈다(LLM 잡만 선다)", () => {
     const picks = simulate(
-      [job("note", { hasWork: 5 }), job("judge", { hasWork: 2 }), job("cwc", { hasWork: 1 })],
+      [job("note", { hasWork: 5 }), job("github", { hasWork: 1 }), job("cwc", { hasWork: 1 })],
       20,
       P(later(DAY), later(DAY)),
     );
-    expect([...picks].sort()).toEqual(["cwc", "judge", "judge"]);
+    expect([...picks].sort()).toEqual(["cwc", "github"]);
     expect(picks).not.toContain("note");
   });
 });

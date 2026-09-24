@@ -21,7 +21,6 @@ import type { BucketRunSummary } from "@/jobs/run-record";
 import type { EnrichTally } from "@/notes/run-enrich";
 import type { PassVTally } from "@/verify/run-verify";
 import type { CurateRunSummary } from "@/curate/run";
-import type { JudgeBatchResult } from "@/citations/llm-judge";
 import type { BuildReport } from "@/citations/build";
 import type { HarvestReport } from "@/ingest/harvest";
 import type { CwcHarvestReport } from "@/ingest/harvest-cwc";
@@ -81,14 +80,14 @@ describe("summarizeRun — 잡별 라벨 표", () => {
       .toBe("큐레이션 후보 0 · 호출 없음");
   });
 
-  it("judge: 승격·판정·파싱 실패 + Ollama 미가동 회차는 '건너뜀'(새 행 skipped: 1 · 과거 행 skipped: true — J5 실측의 재료)", () => {
+  it("구 judge 행(2026-09-24 은퇴 — 이력 판독만): 승격·판정·파싱 실패 + Ollama 미가동 회차는 '건너뜀'(skipped: 1 · 더 옛 행 skipped: true)", () => {
+    // 구 잡은 메타가 없어 단위 머리가 없다 — 이력 표는 카운터 문장만 읽는다.
     expect(summarizeRun("judge", { candidates: 9, judged: 5, applied: 4, promoted: 2, parseFailed: 1 }, 5))
-      .toBe(`${lead("judge", 5)} · 승격 2 · 판정 5 · 파싱 실패 1`);
+      .toBe("승격 2 · 판정 5 · 파싱 실패 1");
     expect(summarizeRun("judge", { skipped: 1 }, 0)).toBe("Ollama 미가동 — 건너뜀");
-    const old: JudgeBatchResult = { skipped: true, candidates: 0, judged: 0, applied: 0, promoted: 0, parseFailed: 0, samples: [] };
-    expect(summarizeRun("judge", old, 0)).toBe("Ollama 미가동 — 건너뜀");
-    const oldOk: JudgeBatchResult = { candidates: 9, judged: 5, applied: 4, promoted: 2, parseFailed: 0, samples: [] };
-    expect(summarizeRun("judge", oldOk, 0)).toBe("승격 2 · 판정 5");
+    expect(summarizeRun("judge", { skipped: true, candidates: 0, judged: 0, applied: 0, promoted: 0, parseFailed: 0, samples: [] }, 0))
+      .toBe("Ollama 미가동 — 건너뜀");
+    expect(summarizeRun("judge", { candidates: 9, judged: 5, applied: 4, promoted: 2, parseFailed: 0, samples: [] }, 0)).toBe("승격 2 · 판정 5");
   });
 
   it("rebuild: 확정·대기·형식 미인식 — 새 행은 수(Task 5), 과거 행은 배열(길이)", () => {
@@ -186,8 +185,8 @@ describe("summarizeRun — 상태별 공통 규칙", () => {
   });
 
   it("키 격리 — 잡의 표만 읽으므로 같은 이름 키가 남의 줄에 새지 않는다(구 입구 술어의 존재 이유가 사라졌다)", () => {
-    expect(summarizeRun("verify.institution", { promoted: 1 }, 0)).toBe("완료");  // judge 키
-    expect(summarizeRun("judge", { vPromoted: 1 }, 0)).toBe("완료");              // 기관 키
+    expect(summarizeRun("verify.institution", { promoted: 1 }, 0)).toBe("완료");  // 구 judge 키
+    expect(summarizeRun("judge", { vPromoted: 1 }, 0)).toBe("완료");              // 기관 키(구 judge 표에 없다)
     expect(summarizeRun("s2", { candidates: 7, called: 1 }, 0)).toBe("완료");    // curate 입구
     expect(summarizeRun("rebuild", { done: 3, remaining: 2 }, 0)).toBe("완료");  // 수확 키
     expect(summarizeRun("note", { doneB: 2 }, 0)).toBe("완료");                   // suggest 키(note 단위는 doneB를 안 싣는다)
