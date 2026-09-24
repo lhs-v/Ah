@@ -8,6 +8,8 @@ import {
   paperArtifacts,
   paperBenchmarks,
   benchmarks,
+  paperInstitutions,
+  institutions,
 } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
@@ -42,6 +44,9 @@ export type PaperConceptChip = { methodId: string; slug: string; name: string };
 
 export type PaperBenchmarkChip = { benchmarkId: string; slug: string; name: string };
 
+/** 기관 칩(기관 후속 ①) — EntityLaneChips 항목 형상 그대로(key = institutionId). title은 여기서 조립한다. */
+export type PaperInstitutionChip = { key: string; slug: string; name: string; title: string; authorCount: number };
+
 export type PaperRepoRow = {
   id: string;
   owner: string | null;
@@ -64,6 +69,7 @@ export type PaperHubData = {
   paperArea: PaperArea | null;
   conceptChips: PaperConceptChip[];
   benchmarkChips: PaperBenchmarkChip[]; // 벤치마크 플랜 Task 6 — 개념 칩과 동형(레인만 추가)
+  institutions: PaperInstitutionChip[]; // 기관 후속 ① — 4번째 레인(props 한 벌)
   officialRepos: PaperRepoRow[];
   communityRepos: PaperRepoRow[];
   artifacts: PaperArtifactRow[];
@@ -135,6 +141,23 @@ export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHu
     name: r.name,
   }));
 
+  // ── 기관 칩: paperInstitutions → institutions. 흡수된 기관은 재구축(rebuild.ts)이 이미 흡수처로 적는다 —
+  //    병합을 만드는 유일한 경로(승격 apply)가 같은 트랜잭션에서 재구축하므로 여기선 그대로 읽는다.
+  //    via paper_org 링크도 포함(authorCount 0). 소속 저자 수 내림 → 이름 오름 결정론. ──
+  const piRows = await db
+    .select({ id: institutions.id, slug: institutions.slug, name: institutions.name, authorCount: paperInstitutions.authorCount })
+    .from(paperInstitutions)
+    .innerJoin(institutions, eq(institutions.id, paperInstitutions.institutionId))
+    .where(eq(paperInstitutions.paperId, paperId))
+    .orderBy(desc(paperInstitutions.authorCount), asc(institutions.name));
+  const institutionChips: PaperInstitutionChip[] = piRows.map((r) => ({
+    key: r.id,
+    slug: r.slug,
+    name: r.name,
+    title: `${r.name} · 소속 저자 ${r.authorCount}명`,
+    authorCount: r.authorCount,
+  }));
+
   // ── 저장소: 공식(스타 내림) + 커뮤니티(스타 내림). 개요에서 공식 1행 + 커뮤니티 상위 2 접이식. ──
   const repoRows = await db
     .select({
@@ -168,6 +191,7 @@ export async function loadPaperHubData(db: Db, paperId: string): Promise<PaperHu
     paperArea,
     conceptChips,
     benchmarkChips,
+    institutions: institutionChips,
     officialRepos,
     communityRepos,
     artifacts: artifactRows,

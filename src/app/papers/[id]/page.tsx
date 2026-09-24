@@ -67,6 +67,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     paperArea: null,
     conceptChips: [],
     benchmarkChips: [],
+    institutions: [],
     officialRepos: [],
     communityRepos: [],
     artifacts: [],
@@ -288,7 +289,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                       사용자 피드백: 서로 다른 디자인으로 줄 바꿔 구분 + +K 숨김 폐지(전부 표시).
                       라벨은 terms.ts 단일 원천(tKo). provenance(cwc/note_auto)는 칩에 안 보임 —
                       title 툴팁 한 마디만(감사 표면 아님). */}
-                  {(hub.paperArea || hub.taskChips.length > 0 || hub.conceptChips.length > 0 || hub.benchmarkChips.length > 0) && (
+                  {(hub.paperArea || hub.taskChips.length > 0 || hub.conceptChips.length > 0 || hub.benchmarkChips.length > 0 || hub.institutions.length > 0) && (
                     <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
                       {hub.paperArea && (
                         <Link
@@ -360,6 +361,15 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                         href={ENTITY_PAGE_HREF.benchmark}
                         variant="dashed"
                         items={hub.benchmarkChips.map((b) => ({ key: b.benchmarkId, slug: b.slug, name: b.name, title: `${b.name} · 벤치마크` }))}
+                      />
+                      {/* 기관 레인(기관 후속 ①) — 4번째 레인 = props 한 벌. 원천은 paper_institutions(재구축 파생 —
+                          흡수처로 접힌 뒤). 헤더 저자 줄의 소속 문자열은 원문 표기로 두고 정본 링크는 칩이 맡는다.
+                          링크 0인 논문은 빈 레인 생략(현재 소속으로 메우지 않는다 — 시간 불일치). */}
+                      <EntityLaneChips
+                        label={tKo("institutions")}
+                        href={ENTITY_PAGE_HREF.institution}
+                        variant="dashed"
+                        items={hub.institutions}
                       />
                     </div>
                   )}
