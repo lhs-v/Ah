@@ -165,7 +165,9 @@ export type TaskDetail = {
   // 설명 두 층의 결과(우리 층 우선·CWC 폴백) + 출처. 소비처는 저장소를 직접 읽지 않는다.
   description: ResolvedDescription;
   // 이 태스크가 **앵커 자신**이면 그 앵커(색점·/tasks?area= 필터 키) — 아니면 null. 소속은 논문 단위라 태스크엔 대표 앵커가 없다.
-  area: { anchorId: string; name: string; hue: string } | null;
+  // sectionCount = /tasks 트리에서 그 앵커 절의 편수(taskTree와 같은 셈 — 소속 논문 중 태스크 링크가 있는 것). 0이면 트리에
+  // 그 절이 없으므로 페이지는 "앵커 절 →" 링크를 걸지 않는다(빈 필터 화면으로 보내지 않게).
+  area: { anchorId: string; name: string; hue: string; sectionCount: number } | null;
   papers: TaskPaperRow[];
   topRepo: TaskResourceRepo | null; // 대표 저장소(내 논문들의 공식 저장소 최고 스타 1)
   artifactCount: number; // 내 논문들의 아티팩트 수 합
@@ -176,17 +178,24 @@ export type TaskDetail = {
  * 태스크 상세: 메타·내 논문 목록(연도 내림·피인용 보조)·대표 자원·수집 후보.
  * slug 미존재 시 null(page가 notFound 처리).
  * anchorRows(선택): 호출자가 이미 읽은 listAnchors 행 — 상세 페이지는 앵커 토글에도 같은 행을 쓰므로 한 번만 읽어
- * 넘긴다(한 요청에 두 번 읽지 않게). 없으면 여기서 읽는다.
+ * 넘긴다(한 요청에 두 번 읽지 않게 — 절 편수의 로더에도 같은 행을 넘긴다). 없으면 여기서 읽는다.
  */
-export async function taskDetail(
-  db: Db, slug: string, anchorRows?: readonly Pick<AnchorRow, "id" | "kind" | "entityId" | "position">[],
-): Promise<TaskDetail | null> {
+export async function taskDetail(db: Db, slug: string, anchorRows?: readonly AnchorRow[]): Promise<TaskDetail | null> {
   const [task] = await db.select().from(tasks).where(eq(tasks.slug, slug));
   if (!task) return null;
 
-  // 이 태스크가 앵커 자신인가(listAnchors ≤6행 — 소속 계산이 필요 없어 로더 대신). 색 = hueForPosition(position)(AnchorStat.hue와 같은 규칙).
-  const anchorRow = (anchorRows ?? await listAnchors(db)).find((a) => a.kind === "task" && a.entityId === task.id);
-  const area = anchorRow ? { anchorId: anchorRow.id, name: task.name, hue: hueForPosition(anchorRow.position) } : null;
+  // 이 태스크가 앵커 자신인가(listAnchors ≤6행). 색 = hueForPosition(position)(AnchorStat.hue와 같은 규칙).
+  const rows = anchorRows ?? await listAnchors(db);
+  const anchorRow = rows.find((a) => a.kind === "task" && a.entityId === task.id);
+  let area: TaskDetail["area"] = null;
+  if (anchorRow) {
+    // 절 편수는 소속 계산이 필요하다 — 로더는 이 태스크가 앵커일 때만(≤6 태스크) 부른다. 셈은 taskTree와 같다:
+    // 태스크 링크가 있는 논문 중 1순위 앵커가 이것인 논문(distinct).
+    const view = await loadPaperAnchors(db, rows);
+    const linked = await db.selectDistinct({ paperId: paperTasks.paperId }).from(paperTasks);
+    const sectionCount = linked.filter((r) => paperAnchorOf(view, r.paperId).anchorId === anchorRow.id).length;
+    area = { anchorId: anchorRow.id, name: task.name, hue: hueForPosition(anchorRow.position), sectionCount };
+  }
 
   // 내 논문 목록(연도 내림 nulls last → 피인용 내림 nulls last → 제목 오름)
   const paperRows = await db

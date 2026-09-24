@@ -77,6 +77,13 @@ describe("loadPaperAnchors", () => {
     expect(v.assign.byPaper.get(id.pD)!.sims).toBe(v.byPaper.get(id.pD)!.sims); // 같은 배열 — 사본을 만들지 않는다
   });
 
+  it("anchorRows를 넘기면 listAnchors를 다시 읽지 않고 그 행을 쓴다(태스크 상세가 한 요청에 한 번만 읽게)", async () => {
+    const { db, alpha } = await world();
+    await db.insert(anchors).values({ kind: "method", entityId: alpha.id, position: 0 });
+    expect((await loadPaperAnchors(db, [])).anchors).toEqual([]); // DB엔 앵커가 있어도 넘긴 행만 본다
+    expect((await loadPaperAnchors(db)).anchors.map((a) => a.name)).toEqual(["Alpha"]);
+  });
+
   it("태스크 정의 벡터 — 같은 모델이면 ×3 프라이어(pC → Beta, pD 잔여) · 모델이 다르면 무시", async () => {
     const { db, model, id, alpha, beta } = await world();
     await db.insert(anchors).values({ kind: "method", entityId: alpha.id, position: 0 });

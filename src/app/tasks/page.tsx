@@ -5,7 +5,8 @@ import { tFull } from "@/app/terms";
 import LensTabs from "@/app/lens-tabs";
 
 // 분야 렌즈 /tasks (E-3 §4 · 앵커 묶음): 앵커 절(색점·이름·편수) → Task 행(이름·편수·대표작) · 잔여 절 꼬리.
-// ?area=<anchorId | residual> 필터(논문 허브·태스크 상세 딥링크 — R17 키). 행 클릭 = /tasks/[slug].
+// ?area=<anchorId | residual> 필터(태스크 상세 "앵커 절 →" 딥링크 — 절이 비면 상세가 링크를 걸지 않는다 · R17 키).
+// 행 클릭 = /tasks/[slug].
 export const dynamic = "force-dynamic";
 
 export default async function TasksPage({

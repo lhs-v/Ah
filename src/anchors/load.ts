@@ -21,9 +21,10 @@
  * 벡터 없는 논문은 byPaper에 없다(R3). paperAnchorOf가 잔여 기본값을 준다. Ollama는 부르지 않는다(모델 이름만 읽는다).
  * view.assign(R9)은 assignAnchors 결과 원본이다. T6 배치는 anchorPoleLayout(view.assign, order)로 이것을 그대로 쓴다.
  * top/second가 앵커 인덱스라는 계약(R24)이 여기서 끊기지 않게, 소비처가 sims로 재조립하는 것을 금지한다.
+ * anchorRows(선택): 호출자가 같은 요청에서 이미 읽은 listAnchors 행 — 넘기면 다시 읽지 않는다(태스크 상세 — 이월 묶음 e·f).
  */
 import { and, eq, inArray } from "drizzle-orm";
-import { embeddings, methodEmbeddings, methods, paperMethods, paperTasks, tasks } from "@/db/schema";
+import { embeddings, methodEmbeddings, methods, paperMethods, paperTasks, tasks, type AnchorRow } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { embedModelName } from "@/embeddings/model";
 import { assignAnchors, type AnchorInput, type AnchorStat, type AssignOutput } from "./assign";
@@ -46,9 +47,9 @@ export type AnchorsView = {
 
 const MISSING_NAME = { method: "(삭제된 개념)", task: "(삭제된 태스크)" } as const;
 
-export async function loadPaperAnchors(db: Db): Promise<AnchorsView> {
+export async function loadPaperAnchors(db: Db, anchorRows?: readonly AnchorRow[]): Promise<AnchorsView> {
   const model = embedModelName();
-  const rows = await listAnchors(db);
+  const rows = anchorRows ?? await listAnchors(db);
   const methodIds = rows.filter((r) => r.kind === "method").map((r) => r.entityId);
   const taskIds = rows.filter((r) => r.kind === "task").map((r) => r.entityId);
 

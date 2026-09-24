@@ -65,10 +65,14 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
           <span aria-hidden style={{ width: 10, height: 10, borderRadius: 999, background: detail.area.hue, flex: "0 0 auto" }} />
         )}
         <h1 style={{ margin: 0, fontSize: 17 }}>{detail.name}</h1>
-        {detail.area && (
+        {/* 절이 비면(트리에 그 절이 없다) 링크 대신 문구만 — 빈 필터 화면으로 보내지 않는다. */}
+        {detail.area && detail.area.sectionCount > 0 && (
           <Link href={`/tasks?area=${detail.area.anchorId}`} style={{ fontSize: 12, color: "var(--muted)", textDecoration: "none" }}>
             앵커 절 →
           </Link>
+        )}
+        {detail.area && detail.area.sectionCount === 0 && (
+          <span style={{ fontSize: 12, color: "var(--muted)" }} title="이 앵커에 든 논문이 아직 없습니다">앵커 절 0편</span>
         )}
         <span style={{ fontSize: 13, color: "var(--muted)" }}>· {detail.papers.length}편</span>
       </div>

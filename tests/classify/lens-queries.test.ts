@@ -113,7 +113,7 @@ describe("taskDetail — 메타·논문·자원·후보", () => {
     const d = await taskDetail(db, "reinforcement-learning");
     expect(d).not.toBeNull();
     expect(d!.description.text).toContain("RL description");
-    expect(d!.area).toEqual({ anchorId: s.rlA.anchorId, name: "reinforcement learning", hue: hueForPosition(0) });
+    expect(d!.area).toEqual({ anchorId: s.rlA.anchorId, name: "reinforcement learning", hue: hueForPosition(0), sectionCount: 2 });
     // 연도 내림: RL Low(2023) 먼저, RL High(2022) 뒤
     expect(d!.papers.map((p) => p.title)).toEqual(["RL Low", "RL High"]);
   });
@@ -123,7 +123,18 @@ describe("taskDetail — 메타·논문·자원·후보", () => {
     const s = await seedTree(db);
     expect((await taskDetail(db, "reinforcement-learning", []))!.area).toBeNull(); // DB엔 앵커가 있어도 넘긴 행만 본다
     const rows = await listAnchors(db);
-    expect((await taskDetail(db, "reinforcement-learning", rows))!.area).toEqual({ anchorId: s.rlA.anchorId, name: "reinforcement learning", hue: hueForPosition(0) });
+    expect((await taskDetail(db, "reinforcement-learning", rows))!.area).toEqual({ anchorId: s.rlA.anchorId, name: "reinforcement learning", hue: hueForPosition(0), sectionCount: 2 });
+  });
+
+  it("area.sectionCount = /tasks 트리에서 그 앵커 절의 편수(taskTree와 같은 셈) — 0이면 페이지가 '앵커 절 →' 링크를 걸지 않는다(빈 절로 보내지 않게)", async () => {
+    const db = await createTestDb();
+    await seedTree(db);
+    const [px] = await db.insert(papers).values({ title: "Seg (벡터 없음)" }).returning();
+    const seg = await seedTaskAnchor(db, { slug: "image-segmentation", paperIds: [px.id] }); // 링크 논문에 벡터가 없다 → 절 0편
+    const d = await taskDetail(db, "image-segmentation");
+    expect(d!.area).toMatchObject({ anchorId: seg.anchorId, sectionCount: 0 });
+    expect((await taskTree(db)).some((a) => a.key === seg.anchorId)).toBe(false); // 트리에도 그 절이 없다
+    expect((await taskDetail(db, "language-modeling"))!.area!.sectionCount).toBe(1);
   });
 
   it("앵커가 아닌 태스크는 area null — 소속은 논문 단위라 태스크엔 '대표 앵커'가 없다", async () => {
