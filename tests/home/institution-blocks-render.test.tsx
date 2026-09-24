@@ -59,7 +59,7 @@ const detail: InstitutionDetail = {
   ],
   movesIn: [],
   movesOut: [{ authorSlug: "alice-a", authorName: "Alice A", otherSlug: "meta", otherName: "Meta", year: "2023", source: "paper" }],
-  trajectory: [{ year: "2017", area: "llm", count: 2 }, { year: "2021", area: "misc", count: 1 }],
+  trajectory: [{ year: "2017", area: "llm", count: 2 }, { year: "2021", area: "residual", count: 1 }],
   areaMeta: { llm: { name: "LLM", hue: "#7aa2f7", position: 1 } },
   aliases: [
     {
@@ -136,11 +136,12 @@ describe("InstitutionPapers / InstitutionAuthors / InstitutionMoves — ⑥⑦�
 });
 
 describe("TrajectoryBars — ⑤", () => {
-  it("연도 오름 · 영역 hue · misc는 회색 · 0건이면 블록 생략", () => {
+  it("연도 오름 · 영역 hue · 잔여는 회색·'잔여' 라벨 · 0건이면 블록 생략", () => {
     const html = render(<TrajectoryBars trajectory={detail.trajectory} areaMeta={detail.areaMeta} />);
     expect(html.indexOf("2017")).toBeLessThan(html.indexOf("2021"));
     expect(html).toContain("#7aa2f7");
-    expect(html).toContain("var(--muted)"); // misc·미매핑
+    expect(html).toContain("var(--muted)"); // 잔여(areaMeta 밖)
+    expect(html).toContain("잔여 1편"); // 조각 title = RESIDUAL_ANCHOR.name
     expect(render(<TrajectoryBars trajectory={[]} areaMeta={{}} />)).toBe("");
   });
 });

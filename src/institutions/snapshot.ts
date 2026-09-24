@@ -4,7 +4,7 @@
  * 필요할 때(프로필 apply의 마커 갱신 — snapshot_at_refresh ← 지금 계산) 계산한다.
  *   computeInstitutionSnapshot — paperCount(링크 수·연도 없는 편 포함) · authorCount(affiliation이 이 기관으로 접힌
  *                                distinct 저자 — via paper_org 링크는 저자를 세지 않는다, §3.4 author_count 0과 같은 뜻) ·
- *                                byYearArea(institutionTrajectory) · topAuthors(편수 desc → name 코드유닛 asc ≤ 10) ·
+ *                                byYearArea(institutionTrajectory — 안쪽 키 anchorId|"residual": 앵커를 바꾸면 바뀌지만 diff는 바깥 키(연도)만 본다) · topAuthors(편수 desc → name 코드유닛 asc ≤ 10) ·
  *                                latestYear(링크 논문 최댓값 연도).
  *   diffInstitutionSnapshots  — "마지막 LLM 갱신 이후"(base = profile_snapshot_at_refresh) 달라진 것.
  *   formatInstitutionDiff     — 러너가 refresh 절 제안 reason 앞에 접두하는 한 줄("편수 +3·저자 +2·…"). 변화 0이면 "".
@@ -14,11 +14,12 @@ import { authors, paperAuthors, paperInstitutions, papers, type InstitutionProfi
 import type { Db } from "@/db/client";
 import { aliasKey, loadAliasMap } from "./rebuild";
 import { institutionTrajectory, resolveInstitutionId } from "./trajectory";
+import type { AnchorsView } from "@/anchors/load";
 
 const TOP_AUTHORS = 10;
 const cmpStr = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-export async function computeInstitutionSnapshot(db: Db, institutionId: string): Promise<InstitutionProfileSnapshot> {
+export async function computeInstitutionSnapshot(db: Db, institutionId: string, view?: AnchorsView): Promise<InstitutionProfileSnapshot> {
   const target = await resolveInstitutionId(db, institutionId);
   const linked = await db
     .select({ paperId: paperInstitutions.paperId, publicationDate: papers.publicationDate })
@@ -48,7 +49,7 @@ export async function computeInstitutionSnapshot(db: Db, institutionId: string):
     .slice(0, TOP_AUTHORS);
 
   const byYearArea: Record<string, Record<string, number>> = {};
-  for (const c of await institutionTrajectory(db, target)) {
+  for (const c of await institutionTrajectory(db, target, view)) {
     (byYearArea[c.year] ??= {})[c.area] = c.count;
   }
   const years = linked.map((l) => l.publicationDate?.slice(0, 4)).filter((y): y is string => !!y);

@@ -7,6 +7,8 @@ import {
   computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff, type InstitutionSnapshotDiff,
 } from "@/institutions/snapshot";
 import { linkAuthor, seedAlias, seedAuthorRow, seedInstitution, seedPaper } from "./fixture";
+import { loadPaperAnchors } from "@/anchors/load";
+import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 
 const snap = (over: Partial<InstitutionProfileSnapshot> = {}): InstitutionProfileSnapshot => ({
   takenAt: "2026-09-01T00:00:00.000Z", paperCount: 0, authorCount: 0, byYearArea: {}, topAuthors: [], latestYear: null, ...over,
@@ -31,7 +33,7 @@ describe("computeInstitutionSnapshot — 결정론 지표(§3.1)", () => {
     const s = await computeInstitutionSnapshot(db, g);
     expect(s.paperCount).toBe(3);
     expect(s.authorCount).toBe(2);
-    expect(s.byYearArea).toEqual({ "2023": { misc: 1 }, "2024": { misc: 1 } });
+    expect(s.byYearArea).toEqual({ "2023": { residual: 1 }, "2024": { residual: 1 } }); // 앵커 0 → 전부 잔여(RESIDUAL_ANCHOR.key)
     expect(s.topAuthors).toEqual([{ slug: "amy", name: "Amy", papers: 2 }, { slug: "bob", name: "Bob", papers: 2 }]);
     expect(s.latestYear).toBe("2024");
     expect(typeof s.takenAt).toBe("string");
@@ -48,6 +50,22 @@ describe("computeInstitutionSnapshot — 결정론 지표(§3.1)", () => {
     expect([s.paperCount, s.authorCount, s.topAuthors, s.latestYear]).toEqual([1, 0, [], "2022"]);
     const e = await computeInstitutionSnapshot(db, await seedInstitution(db, "empty"));
     expect([e.paperCount, e.authorCount, e.byYearArea, e.topAuthors, e.latestYear]).toEqual([0, 0, {}, [], null]);
+  });
+
+  it("byYearArea 안쪽 키 = anchorId(앵커 묶음) · 넘긴 view와 스스로 부른 로더가 같은 결과", async () => {
+    const db = await createTestDb();
+    const g = await seedInstitution(db, "google");
+    await seedAlias(db, "Google", g);
+    const bob = await seedAuthorRow(db, "bob", { name: "Bob" });
+    const p1 = await seedPaper(db, { title: "P1", date: "2023-01-01" });
+    const p2 = await seedPaper(db, { title: "P2", date: "2023-02-01" });
+    await linkAuthor(db, p1, bob, 0, "Google"); await linkAuthor(db, p2, bob, 0, "Google");
+    await seedPaperVector(db, p1, axis(0, 2)); await seedPaperVector(db, p2, axis(1, 2));
+    const lm = await seedTaskAnchor(db, { slug: "language-modeling", paperIds: [p1] });
+    await rebuildPaperInstitutions(db);
+    const s = await computeInstitutionSnapshot(db, g);
+    expect(s.byYearArea).toEqual({ "2023": { [lm.anchorId]: 1, residual: 1 } });
+    expect((await computeInstitutionSnapshot(db, g, await loadPaperAnchors(db))).byYearArea).toEqual(s.byYearArea);
   });
 });
 

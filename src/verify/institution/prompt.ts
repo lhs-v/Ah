@@ -15,6 +15,8 @@ import { loadEntitySections } from "@/classify/entity-description";
 import { ENRICH_SECTION_LABELS } from "@/notes/prompts";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
 import { institutionTrajectory } from "@/institutions/trajectory";
+import { loadPaperAnchors } from "@/anchors/load";
+import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
 import type { InstitutionTarget, ProfileTarget, PromoteTarget } from "./select";
 
@@ -100,13 +102,17 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
     `- 저장된 links: ${row.links && row.links.length > 0 ? row.links.map((l) => `${l.kind} ${l.url}`).join(", ") : "(없음)"}`,
   ].join("\n");
 
-  // ② 결정론 스냅샷·궤적·서재 논문(T3).
-  const snap = await computeInstitutionSnapshot(db, row.id);
-  const traj = await institutionTrajectory(db, row.id);
-  const byYear = new Map<string, { area: string; count: number }[]>();
-  for (const c of traj) byYear.set(c.year, [...(byYear.get(c.year) ?? []), { area: c.area, count: c.count }]);
+  // ② 결정론 스냅샷·궤적·서재 논문(T3). 앵커 로더는 1회 — 스냅샷(byYearArea)과 궤적이 같은 view를 본다(앵커 묶음).
+  //    궤적 키는 anchorId(R17)라 프롬프트엔 **이름**으로 싣는다(uuid는 모델에게 뜻이 없다) — 잔여는 RESIDUAL_ANCHOR.name.
+  const anchorView = await loadPaperAnchors(db);
+  const snap = await computeInstitutionSnapshot(db, row.id, anchorView);
+  const traj = await institutionTrajectory(db, row.id, anchorView);
+  const anchorNameOf = new Map(anchorView.anchors.map((a) => [a.id, a.name] as const));
+  const areaLabel = (key: string) => anchorNameOf.get(key) ?? RESIDUAL_ANCHOR.name;
+  const byYear = new Map<string, { label: string; count: number }[]>();
+  for (const c of traj) byYear.set(c.year, [...(byYear.get(c.year) ?? []), { label: areaLabel(c.area), count: c.count }]);
   const trajBlock = byYear.size === 0 ? "(없음)" : [...byYear.entries()].sort(([a], [b]) => byCodeUnit(a, b))
-    .map(([year, cells]) => `- ${year}: ${cells.sort((x, y) => y.count - x.count || byCodeUnit(x.area, y.area)).map((c) => `${c.area} ${c.count}`).join(" · ")}`).join("\n");
+    .map(([year, cells]) => `- ${year}: ${cells.sort((x, y) => y.count - x.count || byCodeUnit(x.label, y.label)).map((c) => `${c.label} ${c.count}`).join(" · ")}`).join("\n");
   const topBlock = snap.topAuthors.length === 0 ? "(없음)" : snap.topAuthors.map((a) => `- ${a.name} (${a.papers}편)`).join("\n");
   const lib = await db.select({ id: papers.id, title: papers.title, date: papers.publicationDate, venue: papers.venue, via: paperInstitutions.via, authorCount: paperInstitutions.authorCount })
     .from(paperInstitutions).innerJoin(papers, eq(papers.id, paperInstitutions.paperId))

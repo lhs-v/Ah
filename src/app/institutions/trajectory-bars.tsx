@@ -1,9 +1,10 @@
-// 궤적 막대 ⑤(기관 스펙 §8) — 연도(오름) × 내 Area 조각. 폭은 편수 비례, 색은 **my_areas.hue**를 그대로 쓴다
-// (새 색 발명 금지 — lens-queries 머리주석). areaMeta에 없는 영역(misc·미매핑)은 테마 회색 var(--muted)로
-// 떨어뜨린다: 팔레트에 없는 색을 지어내지 않으면서 "분류 안 된 몫"이 눈에 띄지 않게.
+// 궤적 막대 ⑤(기관 스펙 §8) — 연도(오름) × 앵커 조각(키 anchorId). 폭은 편수 비례, 색은 **앵커 hue**(areaMeta — 앵커 position
+// 팔레트, 새 색 발명 금지). areaMeta에 없는 조각(잔여 "residual")은 테마 회색 var(--muted)·RESIDUAL_ANCHOR.name으로
+// 떨어뜨린다: 팔레트에 없는 색을 지어내지 않으면서 "어느 앵커에도 안 든 몫"이 눈에 띄지 않게.
 // 0건이면 null — 빈 틀은 정보가 없다(EntityLinkCards와 같은 판단).
 
 import type { InstitutionDetail } from "@/classify/lens-queries";
+import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 
 export function TrajectoryBars(props: { trajectory: InstitutionDetail["trajectory"]; areaMeta: InstitutionDetail["areaMeta"] }) {
   const { trajectory, areaMeta } = props;
@@ -19,13 +20,13 @@ export function TrajectoryBars(props: { trajectory: InstitutionDetail["trajector
   const totalOf = (y: string) => byYear.get(y)!.reduce((s, c) => s + c.count, 0);
   const max = Math.max(...years.map(totalOf));
   const hueOf = (area: string) => areaMeta[area]?.hue ?? "var(--muted)";
-  const nameOf = (area: string) => areaMeta[area]?.name ?? "기타";
+  const nameOf = (area: string) => areaMeta[area]?.name ?? RESIDUAL_ANCHOR.name;
 
   return (
     <section style={{ marginTop: 20 }}>
       <h2 style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 8px", letterSpacing: 0.3 }}>연도별 궤적</h2>
       {years.map((y) => {
-        // 조각 순서도 결정론: my Area position 오름 → slug 오름(미매핑은 뒤).
+        // 조각 순서도 결정론: 앵커 position 오름 → 키 오름(잔여는 뒤).
         const cells = [...byYear.get(y)!].sort(
           (a, b) => (areaMeta[a.area]?.position ?? 99) - (areaMeta[b.area]?.position ?? 99) || a.area.localeCompare(b.area),
         );

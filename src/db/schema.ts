@@ -339,7 +339,8 @@ export const PAPER_INSTITUTION_VIA = ["author_affiliation", "paper_org"] as cons
 export type PaperInstitutionVia = (typeof PAPER_INSTITUTION_VIA)[number];
 
 /** profile_snapshot의 형상(§3.1) — 저자와 달리 외부 수확물이 아니라 **결정론 지표**다(computeInstitutionSnapshot이
- *  paper_institutions·paper_authors·my_areas에서 계산 — T3). byYearArea의 안쪽 키는 areaSlug 또는 "misc".
+ *  paper_institutions·paper_authors·앵커 소속(loadPaperAnchors)에서 계산 — T3). byYearArea의 안쪽 키는 anchorId 또는 "residual"(앵커 묶음 —
+ *  앵커를 바꾸면 안쪽 키가 바뀐다. diffInstitutionSnapshots는 바깥 키(연도)만 비교하므로 잡음이 없고, 저장된 옛 행의 slug·"misc" 키도 같은 이유로 무해).
  *  topAuthors ≤ 10. takenAt은 ISO 문자열. "마지막 갱신 이후 달라진 것"은 diffInstitutionSnapshots(atRefresh, **now**)
  *  이고 now는 **그 자리에서 다시 계산한 라이브 값**이다(저장된 profile_snapshot이 아니다 — 결정 D19). */
 export type InstitutionProfileSnapshot = {

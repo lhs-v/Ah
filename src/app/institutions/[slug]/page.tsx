@@ -7,6 +7,7 @@ import { institutionDetail } from "@/classify/lens-queries";
 import { latestLlmReview, loadEntityHistory } from "@/classify/entity-history";
 import { providerPausedFor } from "@/jobs/manual-request";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
+import { loadPaperAnchors } from "@/anchors/load";
 import { EntitySectionsView } from "@/app/entity-sections-view";
 import { EntityRefreshButton } from "@/app/entity-refresh-button";
 import { entityRefreshState } from "@/app/entity-refresh-state";
@@ -29,7 +30,9 @@ export const dynamic = "force-dynamic";
 export default async function InstitutionDetailPage(props: { params: Promise<{ slug: string }>; searchParams: Promise<{ from?: string }> }) {
   const { slug } = await props.params;
   const { from } = await props.searchParams;
-  const detail = await institutionDetail(db, decodeURIComponent(slug));
+  // 앵커 로더는 요청당 1회(앵커 묶음) — 상세(궤적·areaMeta)와 라이브 스냅샷(byYearArea)이 같은 view를 본다.
+  const anchorView = await loadPaperAnchors(db);
+  const detail = await institutionDetail(db, decodeURIComponent(slug), anchorView);
   if (!detail) notFound();
 
   const back = backTarget(from, "/institutions");
@@ -50,7 +53,7 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
 
   // "마지막 갱신 이후 달라진 것"은 **라이브 계산**이다(D19): 저장된 profile_snapshot은 apply 시점의 감사값이라
   // 둘을 빼면 갱신 직후 영구히 0이 된다. 지금 서재를 세어(computeInstitutionSnapshot) 갱신 시점 base와 뺀다.
-  const liveSnapshot = await computeInstitutionSnapshot(db, detail.institutionId);
+  const liveSnapshot = await computeInstitutionSnapshot(db, detail.institutionId, anchorView);
   const diffLine = formatInstitutionDiff(diffInstitutionSnapshots(detail.profileSnapshotAtRefresh, liveSnapshot));
 
   const lockedSectionCount = SECTION_KEYS.filter((k) => detail.sections[k]?.lockedAt != null).length;

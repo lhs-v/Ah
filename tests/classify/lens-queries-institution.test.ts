@@ -9,8 +9,10 @@ import { createTestDb, type TestDb } from "../helpers/db";
 import { institutionList, institutionDetail, institutionAliasSummary, orphanAliases, authorDetail } from "@/classify/lens-queries";
 import {
   papers, authors, paperAuthors, institutions, institutionAliases, institutionAliasRevisions,
-  paperInstitutions, entitySections, jobRuns, myAreas, tasks, paperTasks, taskAreaMap,
+  paperInstitutions, entitySections, jobRuns,
 } from "@/db/schema";
+import { RESIDUAL_ANCHOR, hueForPosition } from "@/anchors/palette";
+import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 
 // 시드: google(상위) ← google-deepmind(자식·서재 3편) · meta(서재 1편) · old-ai(google에 흡수 — 목록 제외)
 async function seedInstitutions(db: TestDb) {
@@ -140,16 +142,15 @@ describe("institutionDetail — 상세 9블록 재료", () => {
     const db = await createTestDb();
     const s = await seedInstitutions(db);
     // alice: 2017 gdm → 2023(pm, Meta AI) meta → 현재 Meta AI(꼬리) · 유출 1건
-    const [area] = await db.insert(myAreas).values({ slug: "llm", name: "LLM", hue: "#7aa2f7", position: 1 }).returning();
-    const [task] = await db.insert(tasks).values({ name: "language-modeling", slug: "language-modeling" }).returning();
-    await db.insert(taskAreaMap).values({ taskId: task.id, myAreaId: area.id, source: "manual" });
-    await db.insert(paperTasks).values({ paperId: s.p17.id, taskId: task.id, isPrimary: true });
+    // 앵커 묶음: 소속은 벡터+링크에서 읽기 시 계산 — p17만 LLM 앵커 축, 나머지는 문턱 미달(잔여).
+    for (const [i, p] of [s.p17, s.p21, s.p23, s.pm].entries()) await seedPaperVector(db, p.id, axis(i, 4));
+    const llm = await seedTaskAnchor(db, { slug: "language-modeling", name: "LLM", paperIds: [s.p17.id] });
     const d = (await institutionDetail(db, "google-deepmind"))!;
     expect(d.movesOut.map((m) => [m.authorSlug, m.otherSlug])).toEqual([["alice-a", "meta"]]);
     expect(d.movesIn).toEqual([]);
-    expect(d.trajectory).toContainEqual({ year: "2017", area: "llm", count: 1 });
-    expect(d.trajectory.some((t) => t.area === "misc")).toBe(true); // 2021·2023은 영역 없음
-    expect(d.areaMeta.llm).toEqual({ name: "LLM", hue: "#7aa2f7", position: 1 });
+    expect(d.trajectory).toContainEqual({ year: "2017", area: llm.anchorId, count: 1 });
+    expect(d.trajectory.some((t) => t.area === RESIDUAL_ANCHOR.key)).toBe(true); // 2021·2023은 잔여
+    expect(d.areaMeta[llm.anchorId]).toEqual({ name: "LLM", hue: hueForPosition(0), position: 0 });
   });
 
   it("runnerActiveSinceRequest — 열린 verify.institution 행만 센다(단위 진행 중 — 판정 R38)", async () => {

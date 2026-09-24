@@ -7,6 +7,7 @@ import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitution
 import { buildInstitutionPrompt, INSTITUTION_LIST_CAP, INSTITUTION_PROFILE_VERSION, rawOccurrences } from "@/verify/institution/prompt";
 import { selectInstitutionTargets } from "@/verify/institution/select";
 import { seedAffiliatedPaper, seedLibraryInstitution, seedPendingRaw } from "./institution-fixture";
+import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 
 let db: TestDb;
 beforeEach(async () => { db = await createTestDb(); });
@@ -80,5 +81,17 @@ describe("buildInstitutionPrompt — initial/refresh", () => {
     expect(p).toContain("이전 소개 본문"); expect(p).toContain("2026-08-01");
     expect(p).toContain('"changes": [string]');
     expect(INSTITUTION_PROFILE_VERSION).toBe("ip1");
+  });
+  it("궤적 줄은 앵커 **이름**으로 싣는다 — anchorId(uuid)·'residual' 키는 프롬프트에 없다(앵커 묶음)", async () => {
+    const g = await seedLibraryInstitution(db, "google", { name: "Google", papers: 0 });
+    const a = await seedLibraryInstitution(db, "deepmind", { name: "Google DeepMind", papers: 3, over: { parentId: g.id } });
+    const [other] = await db.insert(papers).values({ title: "other" }).returning();  // 평균 제거가 퇴화하지 않게 다른 축 1편
+    for (const id of a.paperIds) await seedPaperVector(db, id, axis(0, 2));
+    await seedPaperVector(db, other.id, axis(1, 2));
+    const lm = await seedTaskAnchor(db, { slug: "language-modeling", name: "Language Modeling", paperIds: a.paperIds });
+    const p = await buildInstitutionPrompt(db, await targetOf((x) => x.mode === "initial"));
+    expect(p).toContain("- 2020: Language Modeling 1");
+    expect(p).not.toContain(lm.anchorId);
+    expect(p).not.toContain("residual");
   });
 });

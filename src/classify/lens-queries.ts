@@ -49,6 +49,7 @@ import { MISC_AREA } from "@/classify/my-areas";
 import { aliasKey, loadAliasMap } from "@/institutions/rebuild";
 import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
 import { institutionTrajectory } from "@/institutions/trajectory";
+import { loadPaperAnchors, type AnchorsView } from "@/anchors/load";
 
 // S-Task C2: 미매핑 폴백 색은 my-areas.ts MISC_AREA(팔레트 소유자)에서 파생 — 리터럴 사본 제거.
 const MISC_HUE = MISC_AREA.hue;
@@ -1041,7 +1042,7 @@ export async function orphanAliases(db: Db): Promise<InstitutionAliasRow[]> {
 
 /** 기관 상세: slug 미존재 시 null(page가 notFound). 흡수된 기관도 페이지가 있어야 "흡수처로" 안내가 설 자리가
  *  있다(저자가 ambiguous에도 페이지를 주는 것과 같은 판단 — authorDetail 도크). */
-export async function institutionDetail(db: Db, slug: string): Promise<InstitutionDetail | null> {
+export async function institutionDetail(db: Db, slug: string, view?: AnchorsView): Promise<InstitutionDetail | null> {
   const [inst] = await db.select().from(institutions).where(eq(institutions.slug, slug));
   if (!inst) return null;
   const all = await db.select({ id: institutions.id, slug: institutions.slug, name: institutions.name }).from(institutions);
@@ -1104,11 +1105,13 @@ export async function institutionDetail(db: Db, slug: string): Promise<Instituti
   const movesIn = moves.filter((m) => m.toId === inst.id).map((m) => toRow(m, m.fromId));
   const movesOut = moves.filter((m) => m.fromId === inst.id).map((m) => toRow(m, m.toId));
 
-  // ⑤ 궤적 + 색 — 영역 hue는 my_areas가 소유(새 색 발명 금지 — lens-queries 머리 주석).
-  const trajectory = await institutionTrajectory(db, inst.id);
-  const areaRows = await db.select().from(myAreas);
+  // ⑤ 궤적 + 색 — 앵커 로더 1회(호출자가 넘기면 재사용 — 기관 페이지가 라이브 스냅샷과 같은 view를 쓴다). 키 = anchorId(R17),
+  //   색 = 앵커 position 팔레트(AnchorStat.hue — 새 색 발명 금지). 잔여("residual")는 areaMeta에 싣지 않는다 — 막대가 muted 회색·
+  //   RESIDUAL_ANCHOR.name으로 떨군다(trajectory-bars).
+  const anchorView = view ?? (await loadPaperAnchors(db));
+  const trajectory = await institutionTrajectory(db, inst.id, anchorView);
   const areaMeta: InstitutionDetail["areaMeta"] = {};
-  for (const a of areaRows) areaMeta[a.slug] = { name: a.name, hue: a.hue, position: a.position };
+  for (const a of anchorView.anchors) areaMeta[a.id] = { name: a.name, hue: a.hue, position: a.position };
 
   // ⑨ 별칭 표 — 이 기관으로 접힌 raw(raw 오름) + 각 raw의 최신 원장 행(D16: created_at desc 한 열쇠).
   const aliases = await decorateAliasRows(
