@@ -12,7 +12,7 @@ import {
 } from "@/graph/view3";
 import {
   makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath, bundleGroups,
-  seriateAreas, buildSectors, assignAngles, actorLayout, conceptLayout, matchNodes, dockItems,
+  seriateAreas, buildSectors, assignAngles, conceptLayout, matchNodes, dockItems,
   venueLayout, VENUE_UNDATED_X, VENUE_UNDATED_BIN, sectorTaskKey, sectorTaskSlug,
   R_CORE, R_MAX, GAMMA, type Jitter, type SectorSpan,
 } from "@/graph/singularity";
@@ -41,6 +41,8 @@ import { topAreaLabels, showsAreaKey, areaCountsFromNodes, type AreaCount } from
 import { RESIDUAL_ANCHOR } from "@/anchors/palette"; // 순수 상수(클라 번들 안전 — 잔여 키·이름·색 한 벌)
 import type { ClusterPole } from "@/graph/anchor-cluster";
 import { AnchorLegend } from "./anchor-legend";
+import { EntityMapClient } from "./entity-map-client"; // 엔티티 지도(T9) — mode === "entity" 조기 반환에서만 렌더
+import { parseEntityUrl } from "./entity-map-ui";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -830,21 +832,22 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   useEffect(() => { cardHoverRef.current = null; }, [selected?.id]); // 선택 변경·해제 시 잔상 방지
   // (구 계보만 남기기(G)·비교 모드(shift+클릭)는 07-17d 사용자 결정으로 폐지 — 점화 여운 2등급이 계보 강조를 전담.)
 
-  // ── 모드 4종(§1.6 Task 9): 계보(기본)·군집·행위자·개념 ──
-  //   비계보 모드는 사전 배치(actor/conceptLayout 순수 함수·cluster는 API)로 고정 좌표를 낸다.
+  // ── 모드 5종(§1.6 Task 9 · 엔티티 지도 T9): 계보(기본)·군집·기관·저자(entity)·개념·출처 ──
+  //   비계보 논문 모드는 사전 배치(conceptLayout 순수 함수·cluster는 API)로 고정 좌표를 낸다.
+  //   entity는 논문 노드가 없는 별개 지도다 — 아래 return 직전 조기 반환이 EntityMapClient 하나만 그린다.
   //   전환 시 800ms cubic-out lerp(modeTransitionRef)로 현 좌표→목표 좌표 보간, 진행 중 상호작용 잠금.
   const [mode, setMode] = useState<GraphMode>("geneology");
   const modeRef = useRef(mode); // 키 핸들러 등 이벤트 클로저에서 최신 모드 참조(스테일 방지)
   modeRef.current = mode;
 
   // ?mode= 딥링크 시딩(E-3 §Task 10): 렌즈 왕복 진입 시 초기 모드 복원. 마운트 후 1회(?h= 패턴 대칭).
-  //   조합 순서 mode→task→focus 중 첫 단계 — task 격리는 geneology 전제라 concept/cluster/actor만 반영한다.
+  //   조합 순서 mode→task→focus 중 첫 단계 — task 격리는 geneology 전제라 concept/cluster/entity/venue만 반영한다.
   const modeSeededRef = useRef(false);
   useEffect(() => {
     if (modeSeededRef.current) return;
     modeSeededRef.current = true;
     const m = new URLSearchParams(window.location.search).get("mode");
-    if (m === "concept" || m === "cluster" || m === "actor" || m === "venue") setMode(m);
+    if (m === "concept" || m === "cluster" || m === "entity" || m === "venue") setMode(m);
   }, []);
   // ?mode= URL 동기화(W2-3 — ?venue=·?h= 문법과 동형): 모드 전환을 replaceState로 URL에 반영 —
   //   북마크·새로고침·from 복귀가 실제 모드를 복원(seed-only는 전환이 URL에 안 남아 리셋됐다).
@@ -926,17 +929,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   const prevModeRef = useRef(mode);
   const MODE_LERP_MS = 800;
   const interactionLockedRef = useRef(false); // 전이 중 클릭·드래그·호버 잠금(프레임 루프가 갱신)
-
-  // actor 배치(§1.6): 조직 각도=소속 계보 각도 평균, 반지름=피인용 밴드. angles=계보 각(layout에서).
-  //   geneology 각은 layout 계산 후라야 있으므로 layout·graph 의존. 사전 계산·고정.
-  const actorPos = useMemo(() => {
-    const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active"); // §6.6 ① — 비계보 배치도 보이는 것만
-    const orgOf = new Map<string, string>();
-    for (const n of papers) if (n.orgs.length > 0) orgOf.set(n.id, n.orgs[0]); // 대표 조직=첫 정규화 org
-    const angles = new Map<string, number>();
-    for (const n of papers) { const p = layout.pos.get(n.id); if (p) angles.set(n.id, p.baseAngle); }
-    return actorLayout(papers.map((n) => ({ id: n.id, citationCount: n.citationCount })), orgOf, angles);
-  }, [graph, layout]);
 
   // concept 배치(§1.6): top12 메서드 허브 원+논문 위성 링. 집계 규칙은 concept-hubs.ts(순수·테스트됨).
   const conceptHubs = useMemo(() => conceptHubsFromNodes(graph.nodes), [graph]);
@@ -1327,35 +1319,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     ctx.restore();
   };
 
-  // 조직 hull·조직 간 번들(actor 모드 전용, §1.6 Step 3). 조직→소속 논문 id.
-  const actorOrgGroups = useMemo(() => {
-    const byOrg = new Map<string, string[]>();
-    const orgOfNode = new Map<string, string>();
-    for (const n of graph.nodes) {
-      if (n.kind !== "paper") continue;
-      if (n.mapStatus !== "active") continue; // §6.6 ① — hull·번들도 보이는 것만
-      const org = n.orgs.length > 0 ? n.orgs[0] : "무소속";
-      orgOfNode.set(n.id, org);
-      const arr = byOrg.get(org) ?? [];
-      arr.push(n.id);
-      byOrg.set(org, arr);
-    }
-    // 조직 간 load 번들: 하중 인용 양끝의 조직 쌍 집계(bundleGroups 재사용).
-    const links: { sourceArea: string; targetArea: string }[] = [];
-    for (const l of graph.links) {
-      if (l.type !== "cites" || l.tier !== "load") continue;
-      const so = orgOfNode.get(l.source), to = orgOfNode.get(l.target);
-      if (!so || !to) continue;
-      links.push({ sourceArea: so, targetArea: to });
-    }
-    return { byOrg, bundles: bundleGroups(links) };
-  }, [graph]);
-
   // 현 모드의 목표 좌표(id→{x,y}). geneology는 null(프레임 루프가 baseAngle+회전+진동 전담).
   //   비계보 모드는 사전 배치 맵. 미배치 노드(스텁·개념 노드 등)는 폴백으로 geneology 좌표 사용.
   const modeTargets: Map<string, { x: number; y: number }> | null = useMemo(() => {
-    if (mode === "geneology") return null;
-    const src = mode === "cluster" ? clusterPos : mode === "actor" ? actorPos : mode === "venue" ? venuePos : conceptPos;
+    if (mode === "geneology" || mode === "entity") return null; // entity는 ForceGraph2D 자체가 없다(T9 조기 반환)
+    const src = mode === "cluster" ? clusterPos : mode === "venue" ? venuePos : conceptPos;
     // 폴백: 사전 배치에 없는 노드는 geneology 극좌표(회전 0 기준)로.
     const out = new Map(src);
     for (const n of graph.nodes) {
@@ -1364,13 +1332,22 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       if (p) out.set(n.id, { x: Math.cos(p.baseAngle) * p.baseRadius, y: Math.sin(p.baseAngle) * p.baseRadius });
     }
     return out;
-  }, [mode, clusterPos, actorPos, venuePos, conceptPos, graph, layout]);
+  }, [mode, clusterPos, venuePos, conceptPos, graph, layout]);
 
   // 모드 전환 감지 → 전이 시작(현 렌더 좌표를 from으로). reducedMotion이면 전이 없이 즉시 목표(틱 미가동 대비).
   useEffect(() => {
     if (prevModeRef.current === mode) return;
+    const prevMode = prevModeRef.current;
     prevModeRef.current = mode;
-    if (reducedMotion) { modeTransitionRef.current = null; return; }
+    // 엔티티 지도(T9)는 논문 노드가 없다 — 들고 날 때 lerp 없이 즉시, 전환 잠금도 풀어 둔다.
+    //   들어갈 때 fgReady를 내린다: ForceGraph2D가 언마운트되고, 돌아와 새 인스턴스가 마운트되면 ref 콜백이
+    //   다시 true로 올려 힘 해제 effect([graph, fgReady, layout])가 새 인스턴스에 다시 돈다(기본 d3 힘 잔존 방지).
+    if (mode === "entity") setFgReady(false);
+    if (reducedMotion || mode === "entity" || prevMode === "entity") {
+      modeTransitionRef.current = null;
+      interactionLockedRef.current = false;
+      return;
+    }
     const from = new Map<string, { x: number; y: number }>();
     for (const n of graph.nodes as (G2Node & { x?: number; y?: number })[]) {
       if (n.x != null && n.y != null) from.set(n.id, { x: n.x, y: n.y });
@@ -1874,6 +1851,44 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     markPointer();
   };
 
+  // 모드 세그먼트 + 설명(엔티티 지도 T9) — 논문 지도 컨트롤 창 [1]과 엔티티 지도 범례 창 머리가 같은 JSX를 쓴다.
+  //   값·스타일은 T9 전 [1] 블록 그대로(세 번째 버튼이 entity로 바뀐 것만 다르다).
+  const modeSegment = (
+    <>
+      <div style={{ display: "flex", gap: 4 }}>
+        {(["geneology", "cluster", "entity", "concept", "venue"] as const).map((m) => (
+          <button
+            key={m}
+            onClick={() => { if (m !== mode) { markPointer(); setMode(m); } }}
+            style={{
+              ...btn, flex: 1, padding: "6px 4px", fontSize: 11,
+              background: mode === m ? "#1e2a52" : btn.background,
+              border: `1px solid ${mode === m ? "var(--accent-teal)" : "var(--border)"}`,
+              color: mode === m ? "var(--accent-teal)" : btn.color,
+            }}
+          >
+            {GRAPH_MODE_COPY[m].label}
+          </button>
+        ))}
+      </div>
+      <div style={{ marginTop: 5, fontSize: 11, lineHeight: 1.35, color: "var(--muted)" }}>
+        {GRAPH_MODE_COPY[mode].description}
+      </div>
+    </>
+  );
+
+  // 엔티티 지도(스펙 §5): 기관|저자가 노드인 별개 지도 — ForceGraph2D·논문 컨트롤·카드·통계·도크 대신 EntityMapClient 하나.
+  //   훅은 전부 이 위에서 이미 불렸다(조기 반환은 이 자리여야 한다 — 훅 순서 불변, 이 아래 JSX에는 훅이 없다).
+  //   lens·layout 초기값은 URL(?lens=&layout=)에서. SSR 첫 렌더는 mode가 geneology라 이 분기에 오지 않는다.
+  if (mode === "entity") {
+    const init = parseEntityUrl(typeof window === "undefined" ? "" : window.location.search);
+    return (
+      <div style={{ flex: 1, position: "relative" }}>
+        <EntityMapClient initialLens={init.lens} initialLayout={init.layout} modeSegment={modeSegment} />
+      </div>
+    );
+  }
+
   return (
     <div
       style={{ flex: 1, position: "relative" }}
@@ -1924,26 +1939,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           fontSize: 13, lineHeight: 1.8, width: 260, maxWidth: "calc(100vw - 32px)", border: "1px solid #1e2540",
         }}
       >
-        {/* [1] 모드 세그먼트(§1.6 Task 9): 계보·군집·행위자·개념. 전환 시 800ms lerp·상호작용 잠금. */}
-        <div style={{ display: "flex", gap: 4 }}>
-          {(["geneology", "cluster", "actor", "concept", "venue"] as const).map((m) => (
-            <button
-              key={m}
-              onClick={() => { if (m !== mode) { markPointer(); setMode(m); } }}
-              style={{
-                ...btn, flex: 1, padding: "6px 4px", fontSize: 11,
-                background: mode === m ? "#1e2a52" : btn.background,
-                border: `1px solid ${mode === m ? "var(--accent-teal)" : "var(--border)"}`,
-                color: mode === m ? "var(--accent-teal)" : btn.color,
-              }}
-            >
-              {GRAPH_MODE_COPY[m].label}
-            </button>
-          ))}
-        </div>
-        <div style={{ marginTop: 5, fontSize: 11, lineHeight: 1.35, color: "var(--muted)" }}>
-          {GRAPH_MODE_COPY[mode].description}
-        </div>
+        {/* [1] 모드 세그먼트(§1.6 Task 9): 계보·군집·기관·저자·개념·출처. 전환 시 800ms lerp·상호작용 잠금. JSX는 modeSegment 상수. */}
+        {modeSegment}
 
         <div style={groupDivider} />
 
@@ -2330,62 +2327,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           }
           ctx.globalAlpha = 1;
           } // end geneology chrome
-
-          // ── 행위자 모드 크롬(§1.6 Step 3): 조직 hull(α0.05)+조직 라벨+조직 간 load 번들. 노드 뒤에 그린다. ──
-          if (mode === "actor" && modeTransitionRef.current == null) {
-            const posById = new Map<string, { x: number; y: number }>();
-            for (const nn of graph.nodes as (G2Node & { x?: number; y?: number })[]) if (nn.x != null && nn.y != null) posById.set(nn.id, { x: nn.x, y: nn.y });
-            const orgCentroid = new Map<string, { x: number; y: number }>();
-            // 조직 hull: 소속 논문 현 좌표 볼록 껍질(≥3점). 라벨=중심 근사.
-            for (const [org, ids] of actorOrgGroups.byOrg) {
-              const pts: { x: number; y: number }[] = [];
-              for (const id of ids) {
-                const nn = posById.get(id);
-                if (nn) pts.push({ x: nn.x, y: nn.y });
-              }
-              if (pts.length === 0) continue;
-              const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
-              const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
-              orgCentroid.set(org, { x: cx, y: cy });
-              if (pts.length >= 3) {
-                const hull = convexHull(pts);
-                ctx.beginPath();
-                hull.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-                ctx.closePath();
-                ctx.globalAlpha = 0.05;
-                ctx.fillStyle = "rgba(150,162,200,1)";
-                ctx.fill();
-                ctx.globalAlpha = 0.12;
-                ctx.strokeStyle = "rgba(150,162,200,1)";
-                ctx.lineWidth = 1 / globalScale;
-                ctx.stroke();
-              }
-            }
-            // 조직 간 load 번들: 두 조직 중심을 잇는 2차 베지어(원점 방향 제어점), 두께 log·알파 0.10.
-            ctx.globalAlpha = 0.1;
-            ctx.strokeStyle = "rgba(150,162,200,1)";
-            ctx.lineJoin = "round"; ctx.lineCap = "round";
-            for (const g of actorOrgGroups.bundles) {
-              const [a, b] = g.pair.split("|");
-              const pa = orgCentroid.get(a), pb = orgCentroid.get(b);
-              if (!pa || !pb) continue;
-              const cx = (pa.x + pb.x) / 2 * 0.6, cy = (pa.y + pb.y) / 2 * 0.6; // 원점 쪽으로 당긴 제어점
-              ctx.lineWidth = g.width / globalScale;
-              ctx.beginPath();
-              ctx.moveTo(pa.x, pa.y);
-              ctx.quadraticCurveTo(cx, cy, pb.x, pb.y);
-              ctx.stroke();
-            }
-            // 조직 라벨(중심 근사·수평): AREA 라벨과 동일 시각 관례.
-            ctx.textAlign = "center"; ctx.textBaseline = "middle";
-            ctx.font = `${Math.max(11, 14 / globalScale)}px sans-serif`;
-            for (const [org, c] of orgCentroid) {
-              ctx.globalAlpha = 0.75;
-              ctx.fillStyle = "rgba(200,210,235,1)";
-              ctx.fillText(org, c.x, c.y);
-            }
-            ctx.globalAlpha = 1;
-          }
 
           // ── 개념 모드 크롬(§1.6 Step 3): 메서드 허브 라벨(허브 좌표). 위성 링은 노드가 그린다. ──
           if (mode === "concept" && modeTransitionRef.current == null) {

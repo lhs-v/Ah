@@ -63,7 +63,7 @@ export function topAreaLabels(areas: AreaCount[], topN: number = TOP_AREA_N): Ar
  * 범례의 "분야색" 절을 보일지 — 노드가 실제로 Area 색으로 칠해질 때만 키를 보인다.
  *   · geneology: Area 칩 행(격리 토글 겸)이 이미 전체 키다 → 중복 표시 금지.
  *   · venue: 분야색 토글이 꺼지면 별이 중립 청백(graph3-client drawHue) → 키가 거짓이므로 숨긴다.
- *   · cluster·actor·concept: 채움이 항상 anchorHue → 항상 표시.
+ *   · cluster·concept: 채움이 항상 anchorHue → 항상 표시. (entity는 논문 범례를 그리지 않는다 — 자체 범례 entity-map-legend.)
  * (mode를 유니온으로 좁히지 않는다 — 모드 유니온의 원천은 graph3-client의 상태 선언 하나여야 한다.)
  */
 export const showsAreaKey = (mode: string, venueFieldColor: boolean): boolean =>

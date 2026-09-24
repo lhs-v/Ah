@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { makeRadialScale, coreRadius, jitterPhase, jitterAt, R_CORE, R_MAX } from "@/graph/singularity";
 import { seriateAreas, buildSectors, assignAngles } from "@/graph/singularity";
 import { edgeLod, spiralPath, bundleGroups } from "@/graph/singularity";
-import { clusterLayout, actorLayout, conceptLayout } from "@/graph/singularity";
+import { clusterLayout, conceptLayout } from "@/graph/singularity";
 import { matchNodes, dockItems, sectorTaskKey, sectorTaskSlug } from "@/graph/singularity";
 
 describe("makeRadialScale — 파워 압축·지평선 재정규화 (§1.1·1.7)", () => {
@@ -230,48 +230,6 @@ describe("clusterLayout — 임베딩 PCA 2성분+이웃 끌림 (§1.6)", () => 
     const dist = (m: Map<string, { x: number; y: number }>) =>
       Math.hypot(m.get("a")!.x - m.get("b")!.x, m.get("a")!.y - m.get("b")!.y);
     expect(dist(withNeigh)).toBeLessThan(dist(noNeigh) + 1e-9);
-  });
-});
-
-describe("actorLayout — 조직 각도 평균·피인용 밴드 (§1.6)", () => {
-  it("빈 입력이면 빈 맵", () => {
-    expect(actorLayout([], new Map(), new Map()).size).toBe(0);
-  });
-
-  it("조직 각도 = 소속 논문 계보 각도(원형) 평균, 같은 조직은 한 방위에 모인다", () => {
-    const nodes = [
-      { id: "p1", citationCount: 100 }, { id: "p2", citationCount: 50 },
-      { id: "p3", citationCount: 10 },
-    ];
-    const orgOf = new Map<string, string>([["p1", "Google"], ["p2", "Google"], ["p3", "Meta"]]);
-    const angles = new Map<string, number>([["p1", 0.1], ["p2", 0.2], ["p3", Math.PI]]);
-    const pos = actorLayout(nodes, orgOf, angles);
-    // Google 두 논문은 서로 가깝고(같은 조직 방위), Meta와는 반대편
-    const angOf = (id: string) => Math.atan2(pos.get(id)!.y, pos.get(id)!.x);
-    const dGoogle = Math.abs(angOf("p1") - angOf("p2"));
-    const dCross = Math.abs(angOf("p1") - angOf("p3"));
-    expect(dGoogle).toBeLessThan(dCross);
-  });
-
-  it("반지름 밴드: 피인용 높은 논문이 더 안쪽(600−180), 낮은 논문이 바깥(600+180)", () => {
-    const nodes = [
-      { id: "hi", citationCount: 1000 }, { id: "lo", citationCount: 1 },
-    ];
-    const orgOf = new Map<string, string>([["hi", "X"], ["lo", "X"]]);
-    const angles = new Map<string, number>([["hi", 0], ["lo", 0]]);
-    const pos = actorLayout(nodes, orgOf, angles);
-    const rHi = Math.hypot(pos.get("hi")!.x, pos.get("hi")!.y);
-    const rLo = Math.hypot(pos.get("lo")!.x, pos.get("lo")!.y);
-    expect(rHi).toBeLessThan(rLo); // 높은 피인용 = 안쪽(권위 중심)
-    expect(rHi).toBeGreaterThanOrEqual(600 - 180 - 1e-6);
-    expect(rLo).toBeLessThanOrEqual(600 + 180 + 1e-6);
-  });
-
-  it("무소속 논문도 배치된다(orgOf 없음 → '무소속' 그룹)", () => {
-    const nodes = [{ id: "x", citationCount: 5 }];
-    const pos = actorLayout(nodes, new Map(), new Map([["x", 0.5]]));
-    expect(pos.has("x")).toBe(true);
-    expect(Number.isFinite(pos.get("x")!.x)).toBe(true);
   });
 });
 

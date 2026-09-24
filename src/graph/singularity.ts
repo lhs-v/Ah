@@ -216,8 +216,9 @@ export function bundleGroups(links: { sourceArea: string; targetArea: string }[]
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 모드 배치 3종 (E-2 §1.6) — 전부 순수·결정적. geneology(기본)는 buildSectors/assignAngles가,
-// cluster·actor·concept는 아래 함수가 사전 계산해 Map<id,{x,y}>로 고정 좌표를 낸다. 전환은 클라가 lerp.
+// 모드 배치 2종 (E-2 §1.6) — 전부 순수·결정적. geneology(기본)는 buildSectors/assignAngles가,
+// cluster·concept는 아래 함수가 사전 계산해 Map<id,{x,y}>로 고정 좌표를 낸다. 전환은 클라가 lerp.
+// (행위자 배치 actorLayout은 엔티티 지도가 대체하며 은퇴 — src/entity-map/*, 2026-09-24.)
 // ═══════════════════════════════════════════════════════════════════════════
 export type XY = { x: number; y: number; r?: number }; // r: venue 전용 유효 반지름(별-면적 정합용, 렌더·히트 공유)
 export const CLUSTER_R_MAX = R_MAX * 0.85; // 군집 반지름 상한(프런티어 여백 — 라벨·hull 잘림 방지) · 앵커 극점 배치(anchor-cluster.ts)가 잔여 띠를 여기에 맞춘다
@@ -302,54 +303,6 @@ export function clusterLayout(embeddings: Map<string, number[]>, neighbors: Map<
       next.set(id, { x: cur.x + (mx - cur.x) * 0.15, y: cur.y + (my - cur.y) * 0.15 });
     }
     for (const id of ids) out.set(id, next.get(id)!);
-  }
-  return out;
-}
-
-const ACTOR_BAND_MID = 600, ACTOR_BAND_HALF = 180; // 피인용 순위 밴드 600±180(§1.6)
-
-/** 조직별 그룹 배치 — 조직 각도=소속 논문 계보 각도(원형) 평균, 반지름=피인용 내림 순위 밴드(600±180).
- * nodes: {id, citationCount}. orgOf: id→조직명(없으면 "무소속"). angles: id→계보 각도(geneology 모드 각). */
-export function actorLayout(
-  nodes: { id: string; citationCount: number | null }[],
-  orgOf: Map<string, string>,
-  angles: Map<string, number>,
-): Map<string, XY> {
-  const out = new Map<string, XY>();
-  if (nodes.length === 0) return out;
-  const UNAFFILIATED = "무소속";
-  // 조직 → 소속 논문
-  const byOrg = new Map<string, { id: string; citationCount: number | null }[]>();
-  for (const n of nodes) {
-    const org = orgOf.get(n.id) || UNAFFILIATED;
-    const arr = byOrg.get(org) ?? [];
-    arr.push(n);
-    byOrg.set(org, arr);
-  }
-  // 조직 각도 = 소속 논문 계보 각도 원형 평균(각 없으면 0). 조직 목록 정렬(결정적).
-  const orgAngle = new Map<string, number>();
-  for (const [org, members] of byOrg) {
-    let sx = 0, sy = 0, cnt = 0;
-    for (const m of members) { const a = angles.get(m.id); if (a != null) { sx += Math.cos(a); sy += Math.sin(a); cnt++; } }
-    orgAngle.set(org, cnt > 0 ? Math.atan2(sy, sx) : 0);
-  }
-  // 피인용 전역 순위(내림) — 밴드 반지름 매핑(1위=가장 안쪽 600−180, 꼴찌=600+180).
-  const ranked = [...nodes].sort((a, b) => (b.citationCount ?? -1) - (a.citationCount ?? -1));
-  const rankOf = new Map<string, number>();
-  ranked.forEach((n, i) => rankOf.set(n.id, i));
-  const n1 = Math.max(1, nodes.length - 1);
-  // 조직 내 각 분산(같은 조직 논문이 한 점에 겹치지 않게 소폭 부채꼴 — 결정적, 제목 대신 id 순).
-  for (const [org, members] of byOrg) {
-    const base = orgAngle.get(org)!;
-    const sorted = [...members].sort((a, b) => a.id.localeCompare(b.id));
-    const spread = Math.min(0.5, 0.08 * Math.max(0, sorted.length - 1)); // 최대 ±0.25rad
-    sorted.forEach((m, i) => {
-      const frac = sorted.length > 1 ? i / (sorted.length - 1) - 0.5 : 0;
-      const a = base + frac * spread;
-      const rank = rankOf.get(m.id) ?? 0;
-      const r = ACTOR_BAND_MID - ACTOR_BAND_HALF + (rank / n1) * (2 * ACTOR_BAND_HALF);
-      out.set(m.id, { x: Math.cos(a) * r, y: Math.sin(a) * r });
-    });
   }
   return out;
 }
