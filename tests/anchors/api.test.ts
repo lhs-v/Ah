@@ -17,15 +17,21 @@ const { dbPromise } = vi.hoisted(() => ({
 }));
 vi.mock("@/db/client", async () => ({ db: await dbPromise }));
 
-import { GET, POST } from "@/app/api/anchors/route";
-import { DELETE } from "@/app/api/anchors/[id]/route";
-import { PATCH } from "@/app/api/anchors/order/route";
+import { GET, POST, dynamic as rootDynamic } from "@/app/api/anchors/route";
+import { DELETE, dynamic as idDynamic } from "@/app/api/anchors/[id]/route";
+import { PATCH, dynamic as orderDynamic } from "@/app/api/anchors/order/route";
 
 const req = (method: string, body: unknown) =>
   new Request("http://localhost/api/anchors", { method, headers: { "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 
 beforeEach(async () => { await (await dbPromise).delete(anchors); });
+
+describe("라우트 세그먼트 설정", () => {
+  it("세 라우트 모두 force-dynamic(다른 API 라우트 관례 — 캐시된 앵커 상태를 내지 않게)", () => {
+    expect([rootDynamic, idDynamic, orderDynamic]).toEqual(["force-dynamic", "force-dynamic", "force-dynamic"]);
+  });
+});
 
 describe("validate(순수)", () => {
   it("POST 본문 — kind ∈ {method, task} ∧ entityId uuid · order — uuid 배열·중복 없음·최대 6", () => {

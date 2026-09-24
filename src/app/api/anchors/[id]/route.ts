@@ -4,6 +4,8 @@ import { db } from "@/db/client";
 import { removeAnchor } from "@/anchors/store";
 import { isUuid } from "../validate";
 
+export const dynamic = "force-dynamic";
+
 export async function DELETE(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
   if (!isUuid(id) || !(await removeAnchor(db, id))) return NextResponse.json({ error: "not_found" }, { status: 404 });

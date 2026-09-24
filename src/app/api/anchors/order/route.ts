@@ -4,6 +4,8 @@ import { db } from "@/db/client";
 import { reorderAnchors } from "@/anchors/store";
 import { parseAnchorOrder } from "../validate";
 
+export const dynamic = "force-dynamic";
+
 export async function PATCH(req: Request) {
   const ids = parseAnchorOrder(await req.json().catch(() => null));
   if (!ids) return NextResponse.json({ error: "ids는 uuid 배열(중복 없음·최대 6)이어야 합니다" }, { status: 400 });
