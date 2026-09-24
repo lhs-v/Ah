@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { createTestDb } from "../helpers/db";
 import { papers } from "@/db/schema";
 import { buildExplainPrompt, explainSelection } from "@/qa/explain-selection";
-import { getProvider } from "@/llm";
 
 // G-2d 기능 3 — 드래그→인라인 해설(SciSpace식): 질문 입력 없이 선택 스팬+주변 문맥만으로 즉시 해설.
 
@@ -49,13 +48,5 @@ describe("explainSelection", () => {
     await expect(
       explainSelection(db, { paperId: paper.id, selection: "s", context: "c", page: null }, provider),
     ).rejects.toThrow(/빈 응답/);
-  });
-});
-
-describe("getProvider(\"explain\")", () => {
-  it("기본은 ollama, env로 오버라이드 가능", () => {
-    vi.stubEnv("LLM_PROVIDER_EXPLAIN", "");
-    expect(() => getProvider("explain")).not.toThrow();
-    vi.unstubAllEnvs();
   });
 });

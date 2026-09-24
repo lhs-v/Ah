@@ -19,20 +19,12 @@ import { classifyInbox, myAreas } from "@/db/schema";
 import { approveNoteLink, rejectSuggestion } from "@/notes/approve-suggestion";
 import { noteChannelOfInboxKind } from "@/notes/note-channels";
 import { seedMyAreas } from "@/classify/my-areas";
-import { ollamaProvider, ollamaAvailable } from "@/llm/ollama";
-import { refineAreaName } from "./refine-name";
 import { parseApproveOverride } from "./parse-approve-override";
 
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
 
-  // ── Area 이름 다듬기 (E-4 §7): Ollama로 2~4자 한국어명 제안(적용은 사용자 — 인박스 아님, 즉시 제안만) ──
-  if (typeof body?.refineName === "string") {
-    const areaId = body.refineName;
-    const provider = (await ollamaAvailable()) ? ollamaProvider() : null;
-    const result = await refineAreaName(db, areaId, provider);
-    return NextResponse.json(result.body, { status: result.status });
-  }
+  // (구 refineName 갈래 — Ollama로 Area 이름 다듬기 — 는 2026-09-24 은퇴: 화면 호출처 0·내 Area 층 동결.)
 
   // ── 시드 실행(§6.1 폐지 후): 내 Area 8종 upsert만. 미매핑·미분류·분화/병합 적립은 없다 —
   //    화면(구 ①③ 절)과 함께 생산도 끊었다. 내 Area 층 자체는 사이클 2(앵커 묶음)까지 동결.

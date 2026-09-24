@@ -74,6 +74,21 @@ function globalSlots(llm: LlmPolicy, p: LlmProvider): { model: string | null; ef
     : { model: llm.codexModel, effort: llm.codexEffort };
 }
 
+/** 잡 밖의 호출(웹 논문 질문·구절 해설 — 2026-09-24 LLM 스택 통합)이 쓰는 호출 정책: 잡 덮어쓰기가 없으니 주 칸도 전역 칸이고,
+ *  폴백 칸은 resolveJobPolicy와 같은 규칙(반대편 공급자의 전역 칸). 정지·라우팅은 호출부(scheduler routeProvider·loop routedPolicy)가 건다. */
+export function globalCallPolicy(
+  llm: LlmPolicy,
+): Pick<EffectiveJobPolicy, "provider" | "fallback" | "model" | "effort" | "fallbackProvider" | "fallbackModel" | "fallbackEffort"> {
+  const provider = llm.provider;
+  const g = globalSlots(llm, provider);
+  const fallbackProvider = llm.fallback ? otherProvider(provider) : null;
+  const fb = fallbackProvider ? globalSlots(llm, fallbackProvider) : { model: null, effort: null };
+  return {
+    provider, fallback: llm.fallback, model: g.model, effort: g.effort,
+    fallbackProvider, fallbackModel: fb.model, fallbackEffort: fb.effort,
+  };
+}
+
 /** 덮어쓰기 값이 그 공급자의 어휘 안이면 그 값, 밖(검증 우회 행 — "codex에 sonnet")이거나 null이면 전역값. */
 function inVocabOr(v: string | null, vocab: readonly string[], fallbackValue: string | null): string | null {
   return v != null && vocab.includes(v) ? v : fallbackValue;

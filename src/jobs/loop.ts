@@ -48,12 +48,12 @@ const UNKNOWN_UNIT = "-";
  * 안 닫으면 주 호출이 한 번 죽을 때마다 llmCallSpec이 조립한 secondary가 정지 중인 공급자를 두드린다 — 정지는
  * "그 공급자를 부르지 않는다"는 뜻이라 주 경로든 폴백 경로든 같아야 한다. 정지 판정은 scheduler isPaused 한 벌.
  */
-export function routedPolicy(
-  policy: EffectiveJobPolicy,
+export function routedPolicy<P extends Pick<EffectiveJobPolicy, "provider" | "fallback" | "model" | "effort" | "fallbackProvider" | "fallbackModel" | "fallbackEffort">>(
+  policy: P,
   llm: Pick<LlmPolicy, "claudeModel" | "claudeEffort" | "codexModel" | "codexEffort" | "pausedClaudeUntil" | "pausedCodexUntil">,
   routed: LlmProvider | null,
   now: Date,
-): EffectiveJobPolicy {
+): P {
   if (routed == null) return policy;
   if (routed === policy.provider) {
     const fb = policy.fallbackProvider;

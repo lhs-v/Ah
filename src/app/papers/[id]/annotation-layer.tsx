@@ -200,7 +200,7 @@ type CardMode = "note" | "ask" | "explain" | null;
 type CardAnchor = { page: number; xRatio: number; yRatio: number; hRatio: number };
 type CardState = { id: string; anchor: CardAnchor; mode: CardMode; explainCtx?: string };
 
-// 해설 문맥: 선택 스팬 앞뒤 ±600자(같은 페이지 textmap flat) — 짧은 컨텍스트가 qwen에 최적.
+// 해설 문맥: 선택 스팬 앞뒤 ±600자(같은 페이지 textmap flat) — 구절 해설에 필요한 만큼만(호출은 전역 정책의 claude/codex).
 const EXPLAIN_CTX_CHARS = 600;
 export function explainContextOf(flat: string, start: number, end: number): string {
   return flat.slice(Math.max(0, start - EXPLAIN_CTX_CHARS), Math.min(flat.length, end + EXPLAIN_CTX_CHARS));
