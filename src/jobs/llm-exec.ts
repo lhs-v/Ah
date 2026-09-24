@@ -54,25 +54,38 @@ export function quoteForShell(token: string): string {
   return /\s/.test(token) && !token.startsWith('"') ? `"${token}"` : token;
 }
 
+/** win32 셸 경유 명령줄 한 문자열 — file·args를 quoteForShell로 감싸 공백으로 잇는다. Node의 `shell: true`가 file·args를
+ *  하던 이음(공백 join)과 같은 명령줄이라 cmd.exe가 받는 것은 전과 같다. 우리가 잇는 이유는 DEP0190: args를 넘긴 채
+ *  shell: true면 Node 24가 "인용 없이 이을 뿐"이라는 경고를 찍는다(실행마다 데몬 로그에). */
+export function buildShellCommandLine(file: string, args: readonly string[]): string {
+  return [file, ...args].map(quoteForShell).join(" ");
+}
+
+/** execFileSync에 넘길 (file, args, shell) — win32만 명령줄 한 문자열 + 빈 args + shell(DEP0190은 args가 있을 때만 난다),
+ *  그 밖은 file·args 그대로·셸 없음(인용하지 않는다 — execFile은 인자를 셸 없이 그대로 넘긴다). */
+export function execPlan(file: string, args: readonly string[], isWin: boolean): { file: string; args: string[]; shell: boolean } {
+  return isWin ? { file: buildShellCommandLine(file, args), args: [], shell: true } : { file, args: [...args], shell: false };
+}
+
 /** 조립된 명령 1회 실행 — stdin 프롬프트·텍스트 반환. 실패는 throw(호출부가 논문/개념 단위로 격리).
  *  Windows: claude는 npm 심(claude.cmd)이라 확장자 없는 execFile은 ENOENT, .cmd 직접 spawn은
  *  Node의 EINVAL 가드에 걸린다 — win32는 shell 경유. 셸 경유에서 Node는 file·args를 **인용 없이
- *  공백으로 잇는다**(quoteForShell 참조 — codex 실행 파일이 `C:\Program Files\…`면 그대로 깨진다).
+ *  공백으로 잇는다**(quoteForShell 참조 — codex 실행 파일이 `C:\Program Files\…`면 그대로 깨진다). 그 이음을 우리가
+ *  먼저 해 한 문자열로 넘긴다(execPlan — args를 넘기면 DEP0190 경고).
  *  env: 공급자 모듈이 CODEX_HOME만 돌려준다 — **머지**다(치환하면 PATH·인증 환경이 통째로 날아간다).
  *  codex는 버전에 따라 stdout이 비고 `-o` 파일만 차는 일이 있어 그때만 파일을 본다(조립이 via로 말해준다). */
 export function execCommand(cmd: ProviderCommand): string {
-  const isWin = process.platform === "win32";
-  const run = (): string => execFileSync(isWin ? quoteForShell(cmd.file) : cmd.file,
-    isWin ? cmd.args.map(quoteForShell) : cmd.args, {
-      // timeout은 llm-provider의 상수 한 원천 — 데몬의 "진행 중 호출을 마치고 종료" 대기 상한이
-      // 이 값이다(§7.6). 여기만 바꾸면 종료 안내가 조용히 거짓말한다.
-      input: cmd.prompt, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: CLAUDE_CALL_TIMEOUT_MS, shell: isWin,
-      env: cmd.env ? { ...process.env, ...cmd.env } : process.env,
-      // stderr도 pipe(T5 실측): codex exec는 진행 로그로 **프롬프트 전문**을 stderr에 되뿌린다(호출당 80줄+).
-      // 기본값(부모 stderr 상속)이면 회차 로그가 프롬프트로 덮인다. pipe여도 실패 예외의 .stderr는 채워지므로
-      // llm-call(Task 5) 폴백 로그의 사유(stderr 우선)는 그대로 살아 있다(claude -p는 성공 시 stderr가 비어 차이가 없다).
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+  const plan = execPlan(cmd.file, cmd.args, process.platform === "win32");
+  const run = (): string => execFileSync(plan.file, plan.args, {
+    // timeout은 llm-provider의 상수 한 원천 — 데몬의 "진행 중 호출을 마치고 종료" 대기 상한이
+    // 이 값이다(§7.6). 여기만 바꾸면 종료 안내가 조용히 거짓말한다.
+    input: cmd.prompt, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: CLAUDE_CALL_TIMEOUT_MS, shell: plan.shell,
+    env: cmd.env ? { ...process.env, ...cmd.env } : process.env,
+    // stderr도 pipe(T5 실측): codex exec는 진행 로그로 **프롬프트 전문**을 stderr에 되뿌린다(호출당 80줄+).
+    // 기본값(부모 stderr 상속)이면 회차 로그가 프롬프트로 덮인다. pipe여도 실패 예외의 .stderr는 채워지므로
+    // llm-call(Task 5) 폴백 로그의 사유(stderr 우선)는 그대로 살아 있다(claude -p는 성공 시 stderr가 비어 차이가 없다).
+    stdio: ["pipe", "pipe", "pipe"],
+  });
   // 한도 판정은 raw 텍스트가 나오는 **이 한 자리**에 건다(§8.1): 성공 경로는 봉투를 풀고(claude),
   // 예외 경로는 stdout+stderr로 사유를 가른다.
   try {
