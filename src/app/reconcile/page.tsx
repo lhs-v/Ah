@@ -28,6 +28,8 @@ type Item = {
   citedArxivId?: string | null; citedYear?: string | null;
   citedFirstAuthor?: string | null; citedAuthorCount?: number;
   mentions?: string[]; // 본문 멘션 문장(최대 3) — B 판단 재료(07-18)
+  /** pending = 신원 질문(A) · auto = 성격 질문(B, 규칙 미판정) — 2026-09-24 GET이 싣는다. */
+  status?: "pending" | "auto";
   signals: Signals;
 };
 
@@ -195,7 +197,8 @@ function NatureCard({ it, onTier }: { it: Item; onTier: (it: Item, tier: "load" 
 }
 
 const keyOf = (it: Item) => `${it.citingId}|${it.citedId}`;
-const isIdentity = (it: Item) => it.signals.matchKey === "fuzzy";
+// 신원 덱 = pending(3층 퍼지 + 2026-09-24 짧은 제목 probable). 구 판정(matchKey === "fuzzy")은 짧은 제목 행을 성격 덱으로 흘렸다.
+const isIdentity = (it: Item) => it.status === "pending" || (it.status == null && it.signals.matchKey === "fuzzy");
 
 const navBtn = (disabled: boolean): React.CSSProperties => ({
   fontSize: 13, padding: "0.25rem 0.7rem", borderRadius: 6,
@@ -300,7 +303,7 @@ export default function ReconcilePage() {
           <Deck
             // W1-B12: 한글 주·영문 부 — 페이지 h1("인용 확인 Citation Review")과 병기 순서 통일.
             title={<>참고문헌 매칭 <span style={{ fontWeight: 400, color: "var(--muted)" }}>Reference Matching</span></>}
-            desc={<>참고문헌 문자열을 서재의 논문에 퍼지(3층)로 매칭한 후보 — <strong style={{ color: "var(--text)" }}>이 인용이 정말 그 논문인가?</strong> 발췌를 대조해 승인(지도 간선 반영)·거절(영구 억제). 판단하면 다음 건으로.</>}
+            desc={<>참고문헌 문자열을 서재의 논문에 퍼지(3층)로 매칭했거나, 두 단어 이하 짧은 제목이 다른 항목 안에서 일치한 후보 — <strong style={{ color: "var(--text)" }}>이 인용이 정말 그 논문인가?</strong> 발췌를 대조해 승인(지도 간선 반영)·거절(영구 억제). 판단하면 다음 건으로.</>}
             items={identity}
             renderCard={(it) => <IdentityCard key={keyOf(it)} it={it} onDecide={decide} />}
           />

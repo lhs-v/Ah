@@ -3,8 +3,9 @@ import { papers, paperReferences, citations, citationMentions, paperAuthors, aut
 import type { Db } from "@/db/client";
 import { monthValue } from "@/graph/query2";
 import { locateReferences, buildSectionMap, normalizeFingerprint } from "./structure";
-import { detectCitation, type CorpusPaperKey } from "./detect";
+import { detectCitation, fingerprintIndexMap, type CorpusPaperKey } from "./detect";
 import { collectMentions, entryExcerpt, type Mention } from "./markers";
+import { surnameFromName, entryLeadSurname } from "./surname";
 import { profileCiting, buildMarkersFor } from "./mention-strategy";
 import { decideTier, computeTriangleImplied } from "./tier";
 
@@ -22,20 +23,8 @@ export type BuildReport = {
   unrecognizedStyle: string[];
 };
 
-// 소문자 입자(귀족·전치사 접두 성분): 이것들이 성 토큰 앞에 연속으로 붙으면 성의 일부다.
-const SURNAME_PARTICLES = new Set(["van", "von", "de", "der", "den", "del", "da", "di", "la", "le"]);
-
-/** 1저자 표시명에서 성을 도출한다(마커 매핑 리콜용, 인계 1). 순수·export.
- * 규칙: 마지막 토큰부터 역방향으로, 소문자 입자(van|von|de|…)가 연속으로 선행하면 그 입자들까지 포함해 공백 조인.
- * 예: "Laurens van der Maaten"→"van der Maaten", "Ilya Sutskever"→"Sutskever", "I. Sutskever"→"Sutskever".
- * (detect의 hasSurname은 normalizeFingerprint를 거치므로 "vandermaaten" ⊂ refsFp로 일관 동작.) */
-export function surnameFromName(name: string): string | null {
-  const toks = name.trim().split(/\s+/).filter(Boolean);
-  if (toks.length === 0) return null;
-  let i = toks.length - 1; // 성 본체(마지막 토큰)
-  while (i - 1 >= 0 && SURNAME_PARTICLES.has(toks[i - 1].toLowerCase())) i--; // 선행 입자들을 흡수
-  return toks.slice(i).join(" ");
-}
+// 성 도출은 surname.ts로 이사(2026-09-24 마커 후속 ①) — 소비처 호환 재수출.
+export { surnameFromName } from "./surname";
 
 /** 코퍼스 전 쌍 인용 재구축 (§2.8). LLM 0콜·S2 0콜(신호는 저장분 사용).
  * idempotent: approved/rejected는 신원 불변(사용자 판정 존중), auto/pending은 신호·티어 갱신. */
@@ -97,8 +86,10 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
     const bodyText = refStart != null ? t.slice(0, refStart) : t;
     const map = buildSectionMap(bodyText);
     const profile = profileCiting(bodyText, refsText); // 스타일 프로파일 — citing당 1회(§8 R5)
-    // refsFp 1회 선계산 주입 (인계 2 — detect가 3번째 인자 소비, 내심 반복 정규화 제거)
+    // refsFp 1회 선계산 주입 (인계 2 — detect가 3번째 인자 소비, 내심 반복 정규화 제거). 지문→raw 위치 표도 같이(2026-09-24 —
+    // 제목 매칭의 raw 위치가 항목 발췌·선두 저자 토큰의 앵커다. 쌍마다 만들면 서지 길이 × 쌍 수).
     const refsFp = refsText ? normalizeFingerprint(refsText) : "";
+    const refsMap = refsText ? fingerprintIndexMap(refsText) : [];
     const tC = tOf.get(citing.id);
     for (const key of keys) {
       // self-pair 불가 — key.id===citing.id 스킵 + 아래 시간 게이트가 차단, tier의 triangle이 이를 전제
@@ -106,10 +97,10 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
       const tD = tOf.get(key.id);
       // 방향 원칙: 인용자(신) > 피인용(구). 동월·무날짜는 제외 (§2.1)
       if (tC == null || tD == null || tC <= tD) {
-        if (tC != null && tD != null && tC === tD && refsText && detectCitation(key, refsText, refsFp).hit) report.skippedSameMonth++;
+        if (tC != null && tD != null && tC === tD && refsText && detectCitation(key, refsText, refsFp, refsMap).hit) report.skippedSameMonth++;
         continue;
       }
-      const local = refsText ? detectCitation(key, refsText, refsFp) : ({ hit: false } as const);
+      const local = refsText ? detectCitation(key, refsText, refsFp, refsMap) : ({ hit: false } as const);
       const s2 = s2Signal.has(`${citing.id}|${key.id}`);
       if (!local.hit && !s2) continue;
       // 멘션(§8 v2): v1의 배타 분기(번호 성공 시 저자-연도 도달 불가 — Cosmos 전멸) 폐지 —
@@ -118,9 +109,15 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
       // refs 분리 성공(refStart)일 때만: 미분리 본문은 서지 항목이 문장으로 새는 과탐 경로다.
       let mentions: Mention[] = [];
       if (bodyText && refStart != null && (local.hit || s2)) {
+        // 항목의 선두 저자 토큰(2026-09-24 마커 후속 ①) — 이 논문이 본문에서 부르는 이름. DB 1저자 성과 다를 때만 후보가 는다.
+        // **신원이 certain일 때만**: probable(퍼지·짧은 제목) 항목은 아직 그 논문이 아닐 수 있어, 거기서 뽑은 성("Yang (2024)")으로
+        // 언급을 세면 오매칭 쌍이 가짜 언급 10개를 얻는다(Cosmos→SAM 실측). 사람이 승인하면 다음 재구축이 certain으로 읽는다.
+        const entryAt = local.hit && local.certainty === "certain" ? local.at : undefined;
+        const altSurname = entryAt != null ? entryLeadSurname(entryExcerpt(refsText, entryAt)) : null;
         const markers = buildMarkersFor(profile, refsText, {
           titleFp: normalizeFingerprint(key.title),
           surname: key.firstAuthorSurname,
+          altSurname,
           year: key.year,
           blockPlusOne:
             key.firstAuthorSurname != null && key.year != null &&

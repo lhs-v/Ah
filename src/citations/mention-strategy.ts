@@ -38,6 +38,9 @@ export function profileCiting(bodyText: string, refsText: string): StyleProfile 
 export type CitedMarkerKey = {
   titleFp: string;
   surname: string | null;
+  /** 인용하는 논문의 참고문헌 **항목** 선두 저자 성(surname.ts entryLeadSurname — 2026-09-24 마커 후속 ①). DB 성(surname)과
+   *  다를 때 저자-연도 후보를 하나 더 만든다("OpenAI (2023)" — DB 1저자 "OpenAI Josh Achiam"→"Achiam"으로는 못 잡던 언급). */
+  altSurname?: string | null;
   year: number | null;
   /** 같은 성의 y+1 논문이 코퍼스에 실존 — +1 창 차단(GPT-1/GPT-2류 형제 오귀속 방지, 플랜 §설계 1). */
   blockPlusOne: boolean;
@@ -55,11 +58,14 @@ export function buildMarkersFor(profile: StyleProfile, refsText: string, key: Ci
     const label = findAlphaRefLabel(refsText, key.titleFp);
     if (label) out.push(alphaMarkerRegex(label));
   }
-  if (key.surname && key.year) {
+  if (key.year) {
     // 연도 창 [y, y+1]: 실측 불일치 3건(Rombach·Rafailov·Dosovitskiy) 전부 "본문 표기=게재연도=DB+1"
     // 방향 — y-1은 실증 없이 과탐만 늘려 배제(플랜 §설계 1).
     const years = key.blockPlusOne ? [key.year] : [key.year, key.year + 1];
-    out.push(...authorYearRegexes(key.surname, years));
+    if (key.surname) out.push(...authorYearRegexes(key.surname, years));
+    // 항목 선두 저자 성이 DB 성과 다르면(대소문자 무시) 후보 하나 더 — 같으면 정규식 중복만 늘어 건너뛴다.
+    const alt = key.altSurname?.trim();
+    if (alt && alt.toLowerCase() !== (key.surname ?? "").toLowerCase()) out.push(...authorYearRegexes(alt, years));
   }
   return out;
 }

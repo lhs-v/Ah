@@ -418,6 +418,88 @@ describe("C1 — 구 judge 이력 행의 llmJudged 확정 보호(build 재구축
   });
 });
 
+// ── 2026-09-24 마커 후속 ①② — 진공 25쌍의 실제 원인 둘(기관 저자 마커 누락 · 짧은 제목 오매칭) ─────────
+describe("마커 후속(2026-09-24)", () => {
+  it("① 기관 저자: DB 1저자 'OpenAI Josh Achiam'(성 Achiam)이어도 항목 선두 토큰 OpenAI로 '(OpenAI, 2023)' 언급을 잡는다 — Llama 2→GPT-4 실측", async () => {
+    const db = await createTestDb();
+    const body = [
+      "1 Introduction",
+      "Closed models such as GPT-4 (OpenAI, 2023) set the bar.",
+      "3 Method",
+      "We train on public data only.",
+      "References",
+      "Josh Achiam and Steven Adler. Some other paper. 2022.",
+      "OpenAI. GPT-4 technical report. CoRR, abs/2303.08774, 2023.",
+    ].join("\n");
+    await db.insert(papers).values([
+      { id: A, title: "Llama 2: Open Foundation Models", publicationDate: "2023-07", status: "ready", fullText: body },
+      { id: B, title: "GPT-4 Technical Report", publicationDate: "2023-03", arxivId: "2303.08774", status: "ready" },
+    ]);
+    const [au] = await db.insert(authors).values({ name: "OpenAI Josh Achiam", slug: "openai-josh-achiam" }).returning();
+    await db.insert(paperAuthors).values({ paperId: B, authorId: au.id, position: 0 });
+
+    await buildCitationsForCorpus(db);
+    const [row] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    const sig = row.signals as Record<string, unknown>;
+    expect(row.status).toBe("auto"); // arXiv 1층 certain
+    expect(sig.mentionCount).toBe(1);
+    expect(sig.sections).toEqual(["intro"]);
+    expect(sig.needsLlm).toBe(false); // intro 한정 언급 → 명목 확정(규칙 갈래 ③)
+    const ms = await db.select().from(citationMentions).where(and(eq(citationMentions.citingId, A), eq(citationMentions.citedId, B)));
+    expect(ms).toHaveLength(1);
+    expect(ms[0].sentence).toContain("(OpenAI, 2023)");
+    expect(ms[0].section).toBe("intro");
+  });
+
+  it("② 짧은 제목: 'Segment Anything'이 다른 항목 제목의 부분열로만 일치하면 pending(신원 확인) + 항목 발췌 — Cosmos→SAM 실측", async () => {
+    const db = await createTestDb();
+    const body = [
+      "1 Introduction",
+      "We adopt a tracker [7] for masks.",
+      "References",
+      "[6] Other. Something else entirely. 2021.",
+      "[7] X. Yang et al. Adapting segment anything model for zero-shot visual tracking with motion-aware memory. arXiv, 2024.",
+    ].join("\n");
+    await db.insert(papers).values([
+      { id: A, title: "Cosmos World Foundation Model Platform", publicationDate: "2025-01", status: "ready", fullText: body },
+      { id: B, title: "Segment Anything", publicationDate: "2023-04", status: "ready" },
+    ]);
+    const [au] = await db.insert(authors).values({ name: "A. Kirillov", slug: "a-kirillov" }).returning();
+    await db.insert(paperAuthors).values({ paperId: B, authorId: au.id, position: 0 });
+
+    await buildCitationsForCorpus(db);
+    const [row] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    const sig = row.signals as Record<string, unknown>;
+    expect(row.status).toBe("pending");
+    expect(sig.matchKey).toBe("title");
+    expect(typeof sig.excerpt).toBe("string");
+    expect(sig.excerpt as string).toContain("[7]");
+    expect(sig.excerpt as string).toContain("Adapting segment anything");
+    expect(sig.excerpt as string).not.toContain("[6] Other");
+  });
+
+  it("② 짧은 제목이라도 같은 항목에 성+연도가 있으면 그대로 auto", async () => {
+    const db = await createTestDb();
+    const body = [
+      "1 Introduction",
+      "We use SAM [3] masks.",
+      "References",
+      "[2] Other. Something else. 2020.",
+      "[3] A. Kirillov, E. Mintun, et al. Segment anything. ICCV, 2023.",
+    ].join("\n");
+    await db.insert(papers).values([
+      { id: A, title: "Some Paper", publicationDate: "2024-01", status: "ready", fullText: body },
+      { id: B, title: "Segment Anything", publicationDate: "2023-04", status: "ready" },
+    ]);
+    const [au] = await db.insert(authors).values({ name: "A. Kirillov", slug: "a-kirillov" }).returning();
+    await db.insert(paperAuthors).values({ paperId: B, authorId: au.id, position: 0 });
+    await buildCitationsForCorpus(db);
+    const [row] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    expect(row.status).toBe("auto");
+    expect((row.signals as Record<string, unknown>).mentionCount).toBe(1);
+  });
+});
+
 describe("라운드트립 — build→rebuildAllEdges→loadGraph2 관통 (인계·§2.7·§3.3)", () => {
   const C = "33333333-3333-3333-3333-333333333333"; // 인용자(최신)
   // 인용자 본문: A는 method 섹션에서 [2]로 언급(→load), B는 intro에서만 등장(→nominal).

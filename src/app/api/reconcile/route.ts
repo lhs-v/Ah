@@ -74,6 +74,8 @@ export async function GET() {
         citedYear: cited?.pub && /^\d{4}/.test(cited.pub) ? cited.pub.slice(0, 4) : null,
         citedFirstAuthor: firstOf.get(r.citedId) ?? null,
         citedAuthorCount: countOf.get(r.citedId) ?? 0,
+        // 덱 분기의 원천(2026-09-24): pending = 신원 질문(퍼지·짧은 제목 probable) · auto = 성격 질문(규칙 미판정)
+        status: r.status,
         signals: r.signals,
       };
     }),

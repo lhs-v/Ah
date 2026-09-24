@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { detectCitation, type CorpusPaperKey } from "@/citations/detect";
+import { detectCitation, fingerprintIndexMap, type CorpusPaperKey } from "@/citations/detect";
 import { normalizeFingerprint } from "@/citations/structure";
 
 const transformer: CorpusPaperKey = {
@@ -44,6 +44,47 @@ describe("detectCitation — 결정론 3층 키", () => {
   });
   it("짧은 제목 + 연도만(성 없음)이면 미탐 — SHORT_FP 가드는 성·연도 AND", () => {
     expect(detectCitation(nerf, "nerf rendering. 2020.").hit).toBe(false); // 성 Mildenhall 없음
+  });
+
+  // 2026-09-24 마커 후속 ② — 두 단어 이하 제목은 지문이 길어도 단독 certain이 못 된다.
+  const sam: CorpusPaperKey = { id: "S", title: "Segment Anything", arxivId: null, firstAuthorSurname: "Kirillov", year: 2023 };
+  it("짧은 제목이 다른 항목 제목의 부분열로 일치하면 probable + at(raw 위치) — Cosmos→SAM 오매칭 실측", () => {
+    const refs = "[7] X. Yang et al. Adapting segment anything model for zero-shot visual tracking with motion-aware memory. arXiv 2024.";
+    const r = detectCitation(sam, refs);
+    expect(r).toMatchObject({ hit: true, key: "title", certainty: "probable" });
+    expect(r.hit && r.at).toBe(refs.indexOf("segment anything"));
+  });
+  it("짧은 제목이라도 같은 항목 창에 성+연도가 있으면 certain", () => {
+    const refs = "[3] A. Kirillov, E. Mintun, et al. Segment anything. ICCV, 2023.";
+    expect(detectCitation(sam, refs)).toMatchObject({ hit: true, key: "title", certainty: "certain", at: refs.indexOf("Segment anything") });
+  });
+  it("짧은 지문이 여러 자리에 나오면 성+연도 동반 자리를 찾는다(첫 자리가 무관한 부분열이어도 certain)", () => {
+    // 첫 자리("Nerf guns")의 창(뒤 400자)이 성·연도에 못 닿게 사이를 벌린다 — 창 안이면 첫 자리로 certain이 되는 것도 옳다.
+    const refs = "[1] Nerf guns are fun toys. 1999. " + "filler ".repeat(80) + "[2] B. Mildenhall et al. NeRF: representing scenes. ECCV, 2020.";
+    const r = detectCitation(nerf, refs);
+    expect(r).toMatchObject({ hit: true, key: "title", certainty: "certain" });
+    expect(r.hit && r.at).toBe(refs.indexOf("NeRF:"));
+  });
+  it("성·연도가 **다른 항목**에만 있으면(창 밖) 짧은 제목은 여전히 probable — 국소성", () => {
+    const far = "A. Kirillov. Unrelated. 2023. " + "x".repeat(700) + " [9] Adapting segment anything model. 2024.";
+    expect(detectCitation(sam, far)).toMatchObject({ hit: true, certainty: "probable" });
+  });
+  it("긴 제목(3단어+)은 그대로 단독 certain · arXiv 1층도 at을 싣는다", () => {
+    const refs = "X. Attention is all you need. NeurIPS 2017.";
+    expect(detectCitation({ ...transformer, arxivId: null }, refs)).toMatchObject({ hit: true, certainty: "certain", at: refs.indexOf("Attention") });
+    const withId = "A. Vaswani. Attention. arXiv:1706.03762, 2017.";
+    expect(detectCitation(transformer, withId)).toMatchObject({ hit: true, key: "arxiv", at: withId.indexOf("1706.03762") });
+  });
+  it("fingerprintIndexMap — 지문 i번째 글자의 raw 위치(하이픈-줄바꿈·기호·합자)", () => {
+    const raw = "Trans- former: ﬁne Tuning!";
+    const map = fingerprintIndexMap(raw);
+    expect(map).toHaveLength(normalizeFingerprint(raw).length);
+    expect(normalizeFingerprint(raw)).toBe("transformerfinetuning");
+    expect(raw.slice(map[0], map[0] + 5)).toBe("Trans");
+    expect(raw[map[5]]).toBe("f"); // "former"의 f — 하이픈·공백은 표에 없다
+    expect(raw[map[11]]).toBe("ﬁ"); // 합자 한 글자가 지문 두 글자(f·i)를 낳는다
+    expect(raw[map[12]]).toBe("ﬁ");
+    expect(raw.slice(map[13], map[13] + 2)).toBe("ne");
   });
   it("refsFp 선계산 주입해도 결과 동일 (2층 재사용)", () => {
     const refs = "A. Vaswani et al. Attention is all\nyou need. In NeurIPS, 2017.";

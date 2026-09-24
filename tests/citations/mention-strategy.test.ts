@@ -51,6 +51,30 @@ describe("buildMarkersFor — 후보 집합(합집합) 선택", () => {
   it("+1 차단: 같은 성 y+1 논문이 코퍼스에 실존하면 years=[y] (형제 오귀속 방지)", () => {
     const p = { numericBodyCount: 0, alphaBib: false, maxRefNumber: null };
     const blocked = buildMarkersFor(p, "", { titleFp: "x", surname: "Radford", year: 2018, blockPlusOne: true });
+    void blocked;
+  });
+
+  // 2026-09-24 마커 후속 ① — 항목 선두 저자 성(altSurname)이 DB 성과 다르면 저자-연도 후보 하나 더.
+  it("altSurname: 기관 저자 'OpenAI (2023)'를 DB 성 Achiam으로는 못 잡지만 항목 선두 토큰으로 잡는다", () => {
+    const p = { numericBodyCount: 0, alphaBib: false, maxRefNumber: null };
+    const without = buildMarkersFor(p, "", { titleFp: "x", surname: "Achiam", year: 2023, blockPlusOne: false });
+    expect(without.some((m) => m.test("We compare with GPT-4 (OpenAI, 2023)."))).toBe(false);
+    const withAlt = buildMarkersFor(p, "", { titleFp: "x", surname: "Achiam", altSurname: "OpenAI", year: 2023, blockPlusOne: false });
+    expect(withAlt.some((m) => m.test("We compare with GPT-4 (OpenAI, 2023)."))).toBe(true);
+    expect(withAlt.some((m) => m.test("as OpenAI (2023) reported"))).toBe(true);
+    expect(withAlt.length).toBe(without.length + 2); // authorYearRegexes 한 쌍
+  });
+  it("altSurname이 DB 성과 같으면(대소문자 무시) 후보를 늘리지 않는다 · DB 성이 없어도 alt만으로 만든다", () => {
+    const p = { numericBodyCount: 0, alphaBib: false, maxRefNumber: null };
+    const base = buildMarkersFor(p, "", { titleFp: "x", surname: "Vaswani", year: 2017, blockPlusOne: false });
+    const same = buildMarkersFor(p, "", { titleFp: "x", surname: "Vaswani", altSurname: "vaswani", year: 2017, blockPlusOne: false });
+    expect(same.length).toBe(base.length);
+    const altOnly = buildMarkersFor(p, "", { titleFp: "x", surname: null, altSurname: "OpenAI", year: 2023, blockPlusOne: false });
+    expect(altOnly.some((m) => m.test("(OpenAI, 2023)"))).toBe(true);
+  });
+  it("(원래 자리) blockPlusOne — +1 창 차단", () => {
+    const p = { numericBodyCount: 0, alphaBib: false, maxRefNumber: null };
+    const blocked = buildMarkersFor(p, "", { titleFp: "x", surname: "Radford", year: 2018, blockPlusOne: true });
     expect(blocked.some((m) => m.test("(Radford et al., 2019)"))).toBe(false);
     expect(blocked.some((m) => m.test("(Radford et al., 2018)"))).toBe(true);
     const open = buildMarkersFor(p, "", { titleFp: "x", surname: "Rafailov", year: 2023, blockPlusOne: false });
