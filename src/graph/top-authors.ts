@@ -1,5 +1,8 @@
-import { papers, authors, paperAuthors, paperTasks, taskAreaMap, myAreas } from "@/db/schema";
+import { authors, paperAuthors } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
+import { RESIDUAL_ANCHOR } from "@/anchors/palette";
+import { ANCHOR_MAX } from "@/anchors/vocab";
 
 export type TopAuthorRow = {
   authorId: string;
@@ -14,40 +17,24 @@ export type TopAuthorRow = {
 
 export type TopAuthors = {
   global: TopAuthorRow[];
-  // E-3 §1.10: 구 byLane(fields 레인) → byMyArea(내 Area slug 키). 라벨은 myAreas.name으로 페이지가 해석.
-  byMyArea: Record<string, TopAuthorRow[]>;
-  // 내 Area slug → 표시명·색·순서(페이지 헤더 라벨·색점 소비). 활성 Area만.
-  areaMeta: Record<string, { name: string; hue: string; position: number }>;
+  // 앵커 묶음: 구 byMyArea(내 Area slug 키)를 대체. 키 = anchorId | RESIDUAL_ANCHOR.key — slug가 아닌 이유는
+  // 개념 앵커와 태스크 앵커가 같은 slug를 가질 수 있어서다(R17). 잔여는 앵커가 1개 이상일 때만 한 절로 싣는다
+  // (앵커 0이면 모든 논문이 잔여라 그 절이 전역과 같은 목록 — 싣지 않는다).
+  byAnchor: Record<string, TopAuthorRow[]>;
+  // 키 → 표시명·색·순서(페이지 헤더 라벨·색점). 잔여는 position = ANCHOR_MAX(앵커 뒤 꼬리).
+  anchorMeta: Record<string, { name: string; hue: string; position: number }>;
 };
 
-/** 저자 Top10(전역+내 Area별) — §2.2 소비.
- * paperAuthors·authors·papers·paperTasks·taskAreaMap·myAreas 전량 로드 후 TS 집계.
- * 논문의 내 Area = primary task → taskAreaMap → myArea. 미매핑·무태스크는 집계 제외(misc는 별도 축 없음).
+/** 저자 Top10(전역+앵커별) — §2.2 소비.
+ * paperAuthors·authors 전량 + 앵커 로더 1회(loadPaperAnchors — 소속은 저장하지 않고 읽기 시 계산) 뒤 TS 집계.
+ * 논문의 앵커 = paperAnchorOf(평균 제거 코사인 1순위, 문턱 미달·벡터 없음 = 잔여).
  * 정렬: 코퍼스 논문 수 내림차순 → 동률은 authors.citationCount(null=0) 내림차순 → 이름 오름차순(결정성). */
 export async function topAuthors(db: Db, limit = 10): Promise<TopAuthors> {
-  // 전량 로드
   const allPaperAuthors = await db.select().from(paperAuthors);
   const allAuthors = await db.select().from(authors);
-  const allPapers = await db.select().from(papers);
-  const allPaperTasks = await db.select().from(paperTasks);
-  const allTaskArea = await db.select().from(taskAreaMap);
-  const allMyAreas = await db.select().from(myAreas);
-
-  // 인덱스 구성
   const authorMap = new Map(allAuthors.map((a) => [a.id, a]));
-
-  // 내 Area 인덱스: taskId → myAreaId, myAreaId → myArea 행
-  const myAreaById = new Map(allMyAreas.map((a) => [a.id, a]));
-  const myAreaIdByTask = new Map(allTaskArea.map((t) => [t.taskId, t.myAreaId]));
-  // 논문 → 내 Area slug (primary task 기준). 미매핑·무태스크는 맵에 없음.
-  const areaSlugByPaper = new Map<string, string>();
-  for (const pt of allPaperTasks) {
-    if (!pt.isPrimary) continue;
-    const areaId = myAreaIdByTask.get(pt.taskId);
-    if (!areaId) continue;
-    const area = myAreaById.get(areaId);
-    if (area) areaSlugByPaper.set(pt.paperId, area.slug);
-  }
+  const view = await loadPaperAnchors(db);
+  const keyOf = (paperId: string) => paperAnchorOf(view, paperId).anchorId ?? RESIDUAL_ANCHOR.key;
 
   // 저자별 코퍼스 논문 수 집계 (전역)
   const globalCount = new Map<string, number>();
@@ -55,17 +42,15 @@ export async function topAuthors(db: Db, limit = 10): Promise<TopAuthors> {
     globalCount.set(pa.authorId, (globalCount.get(pa.authorId) ?? 0) + 1);
   }
 
-  // 내 Area별 저자 논문 수 집계: areaSlug → authorId → count
-  const areaCount = new Map<string, Map<string, number>>();
+  // 앵커별 저자 논문 수 집계: 앵커 키 → authorId → count (잔여도 한 키)
+  const anchorCount = new Map<string, Map<string, number>>();
   for (const pa of allPaperAuthors) {
-    const slug = areaSlugByPaper.get(pa.paperId);
-    if (!slug) continue; // 미매핑·무태스크 논문은 Area별 집계 제외
-    if (!areaCount.has(slug)) areaCount.set(slug, new Map());
-    const m = areaCount.get(slug)!;
+    const key = keyOf(pa.paperId);
+    if (!anchorCount.has(key)) anchorCount.set(key, new Map());
+    const m = anchorCount.get(key)!;
     m.set(pa.authorId, (m.get(pa.authorId) ?? 0) + 1);
   }
 
-  // 저자 ID → Row 변환
   function toRow(authorId: string, paperCount: number): TopAuthorRow {
     const a = authorMap.get(authorId);
     return {
@@ -91,26 +76,26 @@ export async function topAuthors(db: Db, limit = 10): Promise<TopAuthors> {
     });
   }
 
-  // 전역 Top
   const globalRows = sortRows(
     [...globalCount.entries()].map(([authorId, count]) => toRow(authorId, count))
   ).slice(0, limit);
 
-  // 내 Area별 Top — myAreas.position 순으로(결정적). 저자 있는 Area만.
-  const byMyArea: Record<string, TopAuthorRow[]> = {};
-  const areaMeta: Record<string, { name: string; hue: string; position: number }> = {};
-  const orderedAreas = [...allMyAreas].sort((a, b) => a.position - b.position);
-  for (const area of orderedAreas) {
-    const m = areaCount.get(area.slug);
+  // 앵커별 Top — 앵커 position 순(결정적) + 잔여 꼬리. 저자 있는 절만.
+  const byAnchor: Record<string, TopAuthorRow[]> = {};
+  const anchorMeta: TopAuthors["anchorMeta"] = {};
+  if (view.anchors.length === 0) return { global: globalRows, byAnchor, anchorMeta };
+  const ordered = [
+    ...view.anchors.map((a) => ({ key: a.id, name: a.name, hue: a.hue, position: a.position })),
+    { key: RESIDUAL_ANCHOR.key, name: RESIDUAL_ANCHOR.name, hue: RESIDUAL_ANCHOR.hue, position: ANCHOR_MAX },
+  ];
+  for (const g of ordered) {
+    const m = anchorCount.get(g.key);
     if (!m) continue;
-    const rows = sortRows(
-      [...m.entries()].map(([authorId, count]) => toRow(authorId, count))
-    ).slice(0, limit);
+    const rows = sortRows([...m.entries()].map(([authorId, count]) => toRow(authorId, count))).slice(0, limit);
     if (rows.length > 0) {
-      byMyArea[area.slug] = rows;
-      areaMeta[area.slug] = { name: area.name, hue: area.hue, position: area.position };
+      byAnchor[g.key] = rows;
+      anchorMeta[g.key] = { name: g.name, hue: g.hue, position: g.position };
     }
   }
-
-  return { global: globalRows, byMyArea, areaMeta };
+  return { global: globalRows, byAnchor, anchorMeta };
 }

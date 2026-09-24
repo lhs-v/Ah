@@ -101,13 +101,13 @@ export type AuthorHarvestDeps = {
   papers: (authorId: string) => Promise<{ items: AuthorPaperSnap[]; truncated: boolean }>; // /author/{id}/papers
 };
 
-/** 저자 프로필 수확 대상 — Top(전역+내 Area별) ∪ 서재 3편+(s2 보유), authors.id → s2AuthorId(삽입 순서 = Top 먼저).
+/** 저자 프로필 수확 대상 — Top(전역+앵커별) ∪ 서재 3편+(s2 보유), authors.id → s2AuthorId(삽입 순서 = Top 먼저).
  *  harvestAuthorProfiles와 수확 잡 hasWork(실행 구조 리뉴얼 Task 5)가 **같은 술어**를 쓰도록 분리했다 —
  *  두 벌이면 "할 일 0"인데 수확은 도는(또는 그 반대) 표류가 난다. */
 export async function authorProfileTargets(db: Db): Promise<Map<string, string>> {
   const targets = new Map<string, string>(); // authors.id → s2AuthorId (합집합·중복 제거)
   const top = await topAuthors(db);
-  for (const row of [top.global, ...Object.values(top.byMyArea)].flat()) {
+  for (const row of [top.global, ...Object.values(top.byAnchor)].flat()) {
     if (row.s2AuthorId) targets.set(row.authorId, row.s2AuthorId);
   }
   const shelf = await db
@@ -122,7 +122,7 @@ export async function authorProfileTargets(db: Db): Promise<Map<string, string>>
   return targets;
 }
 
-/** 저자 상세·프로필 스냅샷 수확(저자 스펙 §8.2) — 대상은 **Top(전역+내 Area별 합집합) ∪ 서재 3편+
+/** 저자 상세·프로필 스냅샷 수확(저자 스펙 §8.2) — 대상은 **Top(전역+앵커별 합집합) ∪ 서재 3편+
  * (s2 보유)** 한정(110×2 ≈ 4분/주; 전 저자 4,050 크롤은 여전히 금지). 스펙의 셋째 버킷
  * "author_fetched_at IS NULL ∧ s2 ∧ 3편+"(교정 직후 재수확)는 둘째의 부분집합이라 — 교정은 s2 id를
  * 바꿀 뿐 편수는 불변 — 별도 술어 없이 자동 포함된다(테스트가 그 사실을 핀). 저자마다 details+papers

@@ -1,25 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { topAuthors } from "@/graph/top-authors";
-import { papers, authors, paperAuthors, tasks, paperTasks, myAreas, taskAreaMap } from "@/db/schema";
-import { seedMyAreas } from "@/classify/my-areas";
-
-// 헬퍼: 논문을 특정 내 Area(slug)에 primary task로 매핑. (seedMyAreas 후 호출)
-async function mapPaperToArea(
-  db: Awaited<ReturnType<typeof createTestDb>>,
-  paperId: string,
-  areaSlug: string,
-  taskSlug: string,
-) {
-  const [area] = await db.select().from(myAreas).where(eq(myAreas.slug, areaSlug));
-  let [task] = await db.select().from(tasks).where(eq(tasks.slug, taskSlug));
-  if (!task) {
-    [task] = await db.insert(tasks).values({ cwcId: `cwc-${taskSlug}`, name: taskSlug, slug: taskSlug }).returning();
-    await db.insert(taskAreaMap).values({ taskId: task.id, myAreaId: area.id, source: "seed" });
-  }
-  await db.insert(paperTasks).values({ paperId, taskId: task.id, isPrimary: true });
-}
+import { papers, authors, paperAuthors } from "@/db/schema";
+import { RESIDUAL_ANCHOR, hueForPosition } from "@/anchors/palette";
+import { ANCHOR_MAX } from "@/anchors/vocab";
+import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 
 describe("topAuthors — 코퍼스 논문 수 내림차순(동률은 저자 citationCount), 분야별도 동일 규칙", () => {
   it("전역 목록: 논문 수 많은 저자 우선, 동률은 citationCount 큰 쪽", async () => {
@@ -47,6 +32,7 @@ describe("topAuthors — 코퍼스 논문 수 내림차순(동률은 저자 cita
     expect(result.global[0].papers).toBe(3);
     expect(result.global[1].authorId).toBe(aB.id);
     expect(result.global[1].papers).toBe(1);
+    expect(result.byAnchor).toEqual({}); // 앵커 0 → 잔여 절 = 전역과 같은 목록이라 싣지 않는다
   });
 
   it("동률 정렬: 논문 수 같으면 citationCount 큰 쪽, 그다음 이름 오름차순", async () => {
@@ -68,46 +54,31 @@ describe("topAuthors — 코퍼스 논문 수 내림차순(동률은 저자 cita
     expect(result.global[1].authorId).toBe(aB.id);
   });
 
-  it("byMyArea: 내 Area별 top 목록에 해당 Area 논문 저자만 포함 (E-3 §1.10)", async () => {
+  it("byAnchor: 앵커별 top은 그 앵커 소속 논문 저자만 · 키 = anchorId · 잔여는 'residual' 절(앵커 ≥1일 때) · anchorMeta는 앵커 순서", async () => {
     const db = await createTestDb();
-    await seedMyAreas(db);
-
-    const [pNlp1] = await db.insert(papers).values({ title: "NLP1", status: "ready" }).returning();
-    const [pNlp2] = await db.insert(papers).values({ title: "NLP2", status: "ready" }).returning();
-    const [pVis] = await db.insert(papers).values({ title: "Vis1", status: "ready" }).returning();
-    // lm Area×2편, vision Area×1편
-    await mapPaperToArea(db, pNlp1.id, "lm", "language-modeling");
-    await mapPaperToArea(db, pNlp2.id, "lm", "language-modeling");
-    await mapPaperToArea(db, pVis.id, "vision", "image-classification");
-
+    const mk = async (title: string) => (await db.insert(papers).values({ title, status: "ready" }).returning())[0];
+    const pNlp1 = await mk("NLP1"); const pNlp2 = await mk("NLP2"); const pVis = await mk("Vis1"); const pOther = await mk("Other");
+    // 축 단위 벡터 — 같은 축 = 그 앵커 1.0, 다른 축 = 음수(평균 제거 코사인). pOther는 어느 앵커와도 문턱 미달 → 잔여.
+    for (const p of [pNlp1, pNlp2]) await seedPaperVector(db, p.id, axis(0, 3));
+    await seedPaperVector(db, pVis.id, axis(1, 3));
+    await seedPaperVector(db, pOther.id, axis(2, 3));
+    const lm = await seedTaskAnchor(db, { slug: "language-modeling", name: "Language Modeling", paperIds: [pNlp1.id, pNlp2.id] });
+    const vis = await seedTaskAnchor(db, { slug: "image-classification", name: "Image Classification", paperIds: [pVis.id] });
     const [aA] = await db.insert(authors).values({ name: "Author A", slug: "author-a", s2AuthorId: "s2a", citationCount: 1000 }).returning();
     const [aB] = await db.insert(authors).values({ name: "Author B", slug: "author-b", s2AuthorId: "s2b", citationCount: 500 }).returning();
-
-    // A는 lm×2, B는 lm×1 + vision×1
-    await db.insert(paperAuthors).values({ paperId: pNlp1.id, authorId: aA.id, position: 0 });
-    await db.insert(paperAuthors).values({ paperId: pNlp2.id, authorId: aA.id, position: 0 });
-    await db.insert(paperAuthors).values({ paperId: pNlp1.id, authorId: aB.id, position: 1 });
-    await db.insert(paperAuthors).values({ paperId: pVis.id, authorId: aB.id, position: 0 });
-
-    const result = await topAuthors(db);
-
-    // lm Area: A(2편) > B(1편)
-    const lmList = result.byMyArea["lm"];
-    expect(lmList).toBeDefined();
-    expect(lmList[0].authorId).toBe(aA.id);
-    expect(lmList[0].papers).toBe(2);
-    expect(lmList[1].authorId).toBe(aB.id);
-    expect(lmList[1].papers).toBe(1);
-
-    // vision Area: B(1편)
-    const visList = result.byMyArea["vision"];
-    expect(visList).toBeDefined();
-    expect(visList[0].authorId).toBe(aB.id);
-    expect(visList[0].papers).toBe(1);
-
-    // areaMeta: 라벨·색·순서 노출
-    expect(result.areaMeta["lm"].name).toBe("언어모델");
-    expect(result.areaMeta["vision"].hue).toBe("#5ecb8a");
+    const [aC] = await db.insert(authors).values({ name: "Author C", slug: "author-c" }).returning();
+    await db.insert(paperAuthors).values([
+      { paperId: pNlp1.id, authorId: aA.id, position: 0 }, { paperId: pNlp2.id, authorId: aA.id, position: 0 },
+      { paperId: pNlp1.id, authorId: aB.id, position: 1 }, { paperId: pVis.id, authorId: aB.id, position: 0 },
+      { paperId: pOther.id, authorId: aC.id, position: 0 },
+    ]);
+    const r = await topAuthors(db);
+    expect(r.byAnchor[lm.anchorId].map((x) => [x.authorId, x.papers])).toEqual([[aA.id, 2], [aB.id, 1]]);
+    expect(r.byAnchor[vis.anchorId].map((x) => x.authorId)).toEqual([aB.id]);
+    expect(r.byAnchor[RESIDUAL_ANCHOR.key].map((x) => x.authorId)).toEqual([aC.id]);
+    expect(r.anchorMeta[lm.anchorId]).toEqual({ name: "Language Modeling", hue: hueForPosition(0), position: 0 });
+    expect(r.anchorMeta[vis.anchorId].hue).toBe(hueForPosition(1));
+    expect(r.anchorMeta[RESIDUAL_ANCHOR.key]).toEqual({ name: RESIDUAL_ANCHOR.name, hue: RESIDUAL_ANCHOR.hue, position: ANCHOR_MAX });
   });
 
   it("s2AuthorId 없는 저자는 '미정규화' 표기를 위해 s2AuthorId=null로 반환된다", async () => {

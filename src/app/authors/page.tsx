@@ -6,7 +6,7 @@ import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-ba
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import LensTabs from "@/app/lens-tabs";
-import { MISC_AREA } from "@/classify/my-areas";
+import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { authorList } from "@/classify/lens-queries";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { identityBadge } from "@/app/authors/author-labels";
@@ -95,28 +95,27 @@ export default async function AuthorsPage(props: { searchParams: Promise<{ from?
         <ProfileAuthorTable rows={profiles} />
       </section>
 
-      {/* E-3 §1.10: 레인별 → 내 Area별. 색·라벨·순서는 topAuthors.areaMeta(myAreas) 소스. */}
-      {Object.keys(result.byMyArea)
-        .sort((a, b) => (result.areaMeta[a]?.position ?? 99) - (result.areaMeta[b]?.position ?? 99))
-        .map((slug) => {
-          const meta = result.areaMeta[slug];
+      {/* 앵커 묶음: 내 Area별 → 앵커별(잔여 꼬리). 키 = anchorId | "residual", 색·라벨·순서는 topAuthors.anchorMeta. */}
+      {Object.keys(result.byAnchor)
+        .sort((a, b) => (result.anchorMeta[a]?.position ?? 99) - (result.anchorMeta[b]?.position ?? 99))
+        .map((key) => {
+          const meta = result.anchorMeta[key];
           return (
-            <section key={slug} style={{ marginBottom: "2rem" }}>
+            <section key={key} style={{ marginBottom: "2rem" }}>
               <h2 style={{ fontSize: 16, marginBottom: 8, display: "flex", alignItems: "center", gap: 8 }}>
                 <span
                   style={{
                     width: 10,
                     height: 10,
                     borderRadius: "50%",
-                    // S-Task C 리뷰: MISC 폴백 리터럴 4번째 사본 → my-areas MISC_AREA 파생(서버 컴포넌트라 제약 없음).
-                    background: meta?.hue ?? MISC_AREA.hue,
+                    background: meta?.hue ?? RESIDUAL_ANCHOR.hue,
                     display: "inline-block",
                     flexShrink: 0,
                   }}
                 />
-                {meta?.name ?? slug}
+                {meta?.name ?? RESIDUAL_ANCHOR.name}
               </h2>
-              <AuthorTable rows={result.byMyArea[slug]} />
+              <AuthorTable rows={result.byAnchor[key]} />
             </section>
           );
         })}
