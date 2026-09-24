@@ -4,8 +4,8 @@ import { taskTree } from "@/classify/lens-queries";
 import { tFull } from "@/app/terms";
 import LensTabs from "@/app/lens-tabs";
 
-// 분야 렌즈 /tasks (E-3 §4): 내 Area 섹션(색점·이름·편수) → Task 행(이름·편수·대표작).
-// ?area=<slug> 필터(홈 AreaGrid 딥링크). 행 클릭 = /tasks/[slug].
+// 분야 렌즈 /tasks (E-3 §4 · 앵커 묶음): 앵커 절(색점·이름·편수) → Task 행(이름·편수·대표작) · 잔여 절 꼬리.
+// ?area=<anchorId | residual> 필터(논문 허브·태스크 상세 딥링크 — R17 키). 행 클릭 = /tasks/[slug].
 export const dynamic = "force-dynamic";
 
 export default async function TasksPage({
@@ -17,7 +17,7 @@ export default async function TasksPage({
   const areaFilter = (areaRaw ?? "").trim() || null;
 
   const tree = await taskTree(db);
-  const shown = areaFilter ? tree.filter((a) => a.slug === areaFilter) : tree;
+  const shown = areaFilter ? tree.filter((a) => a.key === areaFilter) : tree;
   const totalTasks = tree.reduce((s, a) => s + a.tasks.length, 0);
 
   return (
@@ -27,7 +27,7 @@ export default async function TasksPage({
       {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
       <h1 style={{ marginBottom: 4 }}>{tFull("fields")}</h1>
       <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-        내 서재의 태스크를 내 분야별로 모았습니다.
+        내 서재의 태스크를 앵커별로 모았습니다(어느 앵커에도 안 든 논문은 잔여).
         {areaFilter && (
           <Link href="/tasks" style={{ color: "var(--link)" }}>전체 보기 →</Link>
         )}
@@ -35,15 +35,15 @@ export default async function TasksPage({
       </p>
 
       {tree.length === 0 && (
-        <p style={{ color: "var(--muted)" }}>아직 분류된 태스크가 없습니다.</p>
+        <p style={{ color: "var(--muted)" }}>아직 태스크에 걸린 논문이 없습니다.</p>
       )}
       {tree.length > 0 && shown.length === 0 && (
-        <p style={{ color: "var(--muted)" }}>해당 분야에 태스크가 없습니다.</p>
+        <p style={{ color: "var(--muted)" }}>해당 앵커에 태스크가 없습니다.</p>
       )}
 
       {shown.map((a) => (
-        <section key={a.slug} style={{ marginBottom: 22 }}>
-          {/* Area 헤더: 색점 + 이름 + 편수 */}
+        <section key={a.key} style={{ marginBottom: 22 }}>
+          {/* 앵커 절 헤더: 색점 + 이름 + 편수 */}
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, paddingBottom: 4, borderBottom: "1px solid var(--border)" }}>
             <span aria-hidden style={{ width: 9, height: 9, borderRadius: 999, background: a.hue, flex: "0 0 auto" }} />
             <span style={{ fontSize: 15, fontWeight: 600, color: "var(--text)" }}>{a.name}</span>

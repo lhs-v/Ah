@@ -58,15 +58,15 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
         <AnchorToggle {...anchorToggleProps(anchorRows, "task", detail.taskId)} />
       </div>
 
-      {/* 제목 + 내 Area 색점 + 편수 */}
+      {/* 제목 + 앵커 표지(이 태스크가 앵커 자신일 때만 — 소속은 논문 단위) + 편수 */}
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         {detail.area && (
           <span aria-hidden style={{ width: 10, height: 10, borderRadius: 999, background: detail.area.hue, flex: "0 0 auto" }} />
         )}
         <h1 style={{ margin: 0, fontSize: 17 }}>{detail.name}</h1>
         {detail.area && (
-          <Link href={`/tasks?area=${detail.area.slug}`} style={{ fontSize: 12, color: "var(--muted)", textDecoration: "none" }}>
-            {detail.area.name}
+          <Link href={`/tasks?area=${detail.area.anchorId}`} style={{ fontSize: 12, color: "var(--muted)", textDecoration: "none" }}>
+            앵커 절 →
           </Link>
         )}
         <span style={{ fontSize: 13, color: "var(--muted)" }}>· {detail.papers.length}편</span>

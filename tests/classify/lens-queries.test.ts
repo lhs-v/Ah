@@ -4,7 +4,6 @@
  */
 import { describe, it, expect } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { seedMyAreas } from "@/classify/my-areas";
 import {
   taskTree,
   taskDetail,
@@ -17,8 +16,6 @@ import {
   papers,
   tasks,
   paperTasks,
-  taskAreaMap,
-  myAreas,
   paperRepos,
   paperArtifacts,
   paperReferences,
@@ -29,24 +26,19 @@ import {
   paperBenchmarks,
 } from "@/db/schema";
 import { and, eq } from "drizzle-orm";
+import { RESIDUAL_ANCHOR, hueForPosition } from "@/anchors/palette";
+import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 
-// 공통 시드: myAreas + rl-agents 태스크 1개(논문 2편) + lm 태스크 1개(논문 1편).
+// 공통 시드: rl 태스크(논문 2편) + lm 태스크(논문 1편) — 둘 다 앵커(rl position 0 · lm position 1). 벡터는 축 단위.
 async function seedTree(db: TestDb) {
-  await seedMyAreas(db);
-  const [rlArea] = await db.select().from(myAreas).where(eq(myAreas.slug, "rl-agents"));
-  const [lmArea] = await db.select().from(myAreas).where(eq(myAreas.slug, "lm"));
-
   const [rlTask] = await db.insert(tasks).values({
     cwcId: "t-rl", name: "reinforcement learning", slug: "reinforcement-learning",
     level: 0, description: "RL description [related](/tasks/policy-gradient).",
   }).returning();
-  await db.insert(taskAreaMap).values({ taskId: rlTask.id, myAreaId: rlArea.id, source: "seed" });
-
   const [lmTask] = await db.insert(tasks).values({
     cwcId: "t-lm", name: "language modeling", slug: "language-modeling",
     level: 0, description: "LM description.",
   }).returning();
-  await db.insert(taskAreaMap).values({ taskId: lmTask.id, myAreaId: lmArea.id, source: "seed" });
 
   // rl 논문 2편(피인용 100·50) — 대표작=100편
   const [rlHi] = await db.insert(papers).values({ title: "RL High", citationCount: 100, publicationDate: "2022-05-01" }).returning();
@@ -58,57 +50,80 @@ async function seedTree(db: TestDb) {
   const [lm1] = await db.insert(papers).values({ title: "LM One", citationCount: 10, publicationDate: "2021-01-01" }).returning();
   await db.insert(paperTasks).values({ paperId: lm1.id, taskId: lmTask.id, isPrimary: true });
 
-  return { rlArea, lmArea, rlTask, lmTask, rlHi, rlLo, lm1 };
+  // 앵커 묶음: 소속은 벡터+링크에서 읽기 시 계산(링크는 위 paperTasks가 이미 있다 — 헬퍼엔 빈 paperIds).
+  for (const p of [rlHi, rlLo]) await seedPaperVector(db, p.id, axis(0, 2));
+  await seedPaperVector(db, lm1.id, axis(1, 2));
+  const rlA = await seedTaskAnchor(db, { slug: "reinforcement-learning", paperIds: [] });
+  const lmA = await seedTaskAnchor(db, { slug: "language-modeling", paperIds: [] });
+  return { rlTask, lmTask, rlHi, rlLo, lm1, rlA, lmA };
 }
 
-describe("taskTree — 내 Area(position順) → 내 논문 있는 태스크 가지만", () => {
-  it("Area는 position順, rl-agents(pos0)가 lm(pos5)보다 앞", async () => {
+describe("taskTree — 앵커(position順) 절 → 그 앵커 소속 논문의 태스크 · 잔여 절은 꼬리", () => {
+  it("절 순서 = 앵커 position · 절 키 = anchorId", async () => {
     const db = await createTestDb();
-    await seedTree(db);
-    const tree = await taskTree(db);
-    const slugs = tree.map((a) => a.slug);
-    expect(slugs.indexOf("rl-agents")).toBeLessThan(slugs.indexOf("lm"));
+    const s = await seedTree(db);
+    expect((await taskTree(db)).map((a) => a.key)).toEqual([s.rlA.anchorId, s.lmA.anchorId]);
   });
 
-  it("태스크 편수·대표작(피인용 최대)이 정확하다", async () => {
+  it("태스크 편수·대표작(피인용 최대)·절 편수(distinct)·절 색", async () => {
     const db = await createTestDb();
-    await seedTree(db);
-    const tree = await taskTree(db);
-    const rl = tree.find((a) => a.slug === "rl-agents")!;
+    const s = await seedTree(db);
+    const rl = (await taskTree(db)).find((a) => a.anchorId === s.rlA.anchorId)!;
+    expect([rl.name, rl.hue, rl.count]).toEqual(["reinforcement learning", hueForPosition(0), 2]);
     expect(rl.tasks).toHaveLength(1);
     expect(rl.tasks[0].count).toBe(2);
     expect(rl.tasks[0].topTitle).toBe("RL High"); // 피인용 100 > 50
   });
 
-  it("내 논문 없는 태스크는 트리에 없다", async () => {
+  it("앵커에 못 든 논문(벡터 없음)의 태스크는 잔여 절(맨 끝)", async () => {
     const db = await createTestDb();
-    await seedMyAreas(db);
-    const [visionArea] = await db.select().from(myAreas).where(eq(myAreas.slug, "vision"));
-    const [emptyTask] = await db.insert(tasks).values({
-      cwcId: "t-empty", name: "image segmentation", slug: "image-segmentation", level: 0,
-    }).returning();
-    await db.insert(taskAreaMap).values({ taskId: emptyTask.id, myAreaId: visionArea.id, source: "seed" });
+    await seedTree(db);
+    const [seg] = await db.insert(tasks).values({ cwcId: "t-seg", name: "image segmentation", slug: "image-segmentation" }).returning();
+    const [px] = await db.insert(papers).values({ title: "Seg" }).returning();
+    await db.insert(paperTasks).values({ paperId: px.id, taskId: seg.id, isPrimary: true });
     const tree = await taskTree(db);
-    expect(tree.find((a) => a.slug === "vision")).toBeUndefined();
+    const last = tree[tree.length - 1];
+    expect({ key: last.key, anchorId: last.anchorId, name: last.name, hue: last.hue })
+      .toEqual({ key: RESIDUAL_ANCHOR.key, anchorId: null, name: RESIDUAL_ANCHOR.name, hue: RESIDUAL_ANCHOR.hue });
+    expect(last.tasks.map((t) => t.slug)).toEqual(["image-segmentation"]);
+  });
+
+  it("논문 없는 태스크는 어느 절에도 없다 · 앵커 0이면 잔여 한 절", async () => {
+    const db = await createTestDb();
+    await db.insert(tasks).values({ cwcId: "t-empty", name: "empty", slug: "empty-task" });
+    const [t] = await db.insert(tasks).values({ cwcId: "t-x", name: "x", slug: "x-task" }).returning();
+    const [p] = await db.insert(papers).values({ title: "P" }).returning();
+    await db.insert(paperTasks).values({ paperId: p.id, taskId: t.id, isPrimary: true });
+    const tree = await taskTree(db);
+    expect(tree.map((a) => a.key)).toEqual([RESIDUAL_ANCHOR.key]);
+    expect(tree.flatMap((a) => a.tasks).map((x) => x.slug)).toEqual(["x-task"]);
   });
 });
 
 describe("taskDetail — 메타·논문·자원·후보", () => {
   it("존재하지 않는 slug는 null", async () => {
     const db = await createTestDb();
-    await seedMyAreas(db);
     expect(await taskDetail(db, "no-such-task")).toBeNull();
   });
 
-  it("설명·내 Area·논문 목록(연도 내림)을 반환한다", async () => {
+  it("설명·앵커 표지·논문 목록(연도 내림)을 반환한다", async () => {
     const db = await createTestDb();
-    await seedTree(db);
+    const s = await seedTree(db);
     const d = await taskDetail(db, "reinforcement-learning");
     expect(d).not.toBeNull();
     expect(d!.description.text).toContain("RL description");
-    expect(d!.area?.slug).toBe("rl-agents");
+    expect(d!.area).toEqual({ anchorId: s.rlA.anchorId, name: "reinforcement learning", hue: hueForPosition(0) });
     // 연도 내림: RL Low(2023) 먼저, RL High(2022) 뒤
     expect(d!.papers.map((p) => p.title)).toEqual(["RL Low", "RL High"]);
+  });
+
+  it("앵커가 아닌 태스크는 area null — 소속은 논문 단위라 태스크엔 '대표 앵커'가 없다", async () => {
+    const db = await createTestDb();
+    await seedTree(db);
+    const [seg] = await db.insert(tasks).values({ cwcId: "t-seg", name: "image segmentation", slug: "image-segmentation" }).returning();
+    const [px] = await db.insert(papers).values({ title: "Seg" }).returning();
+    await db.insert(paperTasks).values({ paperId: px.id, taskId: seg.id, isPrimary: true });
+    expect((await taskDetail(db, "image-segmentation"))!.area).toBeNull();
   });
 
   it("대표 저장소(공식 최고 스타)와 아티팩트 수를 집계한다", async () => {

@@ -2,11 +2,11 @@
  * E-3 §4 — 렌즈 쿼리(분야·개념). 서버 컴포넌트가 소비.
  *
  * 분야 렌즈(/tasks):
- *   - taskTree: 내 Area(position順) → 그 Area의 태스크(내 논문 1편+만) · 편수 · 대표작.
+ *   - taskTree: 앵커(position順) 절 → 그 앵커 소속 논문의 태스크(내 논문 1편+만) · 편수 · 대표작 · 잔여 절 꼬리.
  *   - taskDetail: 태스크 메타 · 내 논문 목록 · 대표 자원 · 수집 후보.
  * 개념 렌즈(/concepts): Task 9에서 추가(conceptList·conceptDetail).
  *
- * 정렬은 전부 결정론(nulls 명시). 색은 내 Area(myAreas.hue) — 새 색 발명 금지.
+ * 정렬은 전부 결정론(nulls 명시). 색은 앵커 position 팔레트(src/anchors/palette.ts) — 새 색 발명 금지.
  */
 
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
@@ -14,8 +14,6 @@ import {
   papers,
   paperTasks,
   tasks,
-  taskAreaMap,
-  myAreas,
   paperRepos,
   paperArtifacts,
   paperReferences,
@@ -45,14 +43,12 @@ import {
   descriptionFromSections, loadEntitySections, type EntitySectionEntry, type ResolvedDescription,
 } from "@/classify/entity-description";
 import { computeOverlap } from "@/verify/author/local-evidence";
-import { MISC_AREA } from "@/classify/my-areas";
 import { aliasKey, loadAliasMap } from "@/institutions/rebuild";
 import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
 import { institutionTrajectory } from "@/institutions/trajectory";
-import { loadPaperAnchors, type AnchorsView } from "@/anchors/load";
-
-// S-Task C2: 미매핑 폴백 색은 my-areas.ts MISC_AREA(팔레트 소유자)에서 파생 — 리터럴 사본 제거.
-const MISC_HUE = MISC_AREA.hue;
+import { loadPaperAnchors, paperAnchorOf, type AnchorsView } from "@/anchors/load";
+import { listAnchors } from "@/anchors/store";
+import { RESIDUAL_ANCHOR, hueForPosition } from "@/anchors/palette";
 
 // ── taskTree ─────────────────────────────────────────────────────────────
 
@@ -65,20 +61,21 @@ export type TaskTreeItem = {
 };
 
 export type TaskTreeArea = {
-  slug: string;
+  key: string;             // anchorId | RESIDUAL_ANCHOR.key — /tasks?area= 필터 값·React key(R17: slug가 아니다)
+  anchorId: string | null; // null = 잔여 절(어느 앵커에도 문턱 미달·벡터 없음 — A3: 군집·이름 없음, 라벨만 RESIDUAL_ANCHOR)
   name: string;
   hue: string;
-  count: number; // 이 Area의 내 논문 편수 합(태스크 편수 합 — 논문 중복 시 과대 가능하나 트리 표시용)
+  count: number; // 이 절 소속 내 논문 편수(distinct — 한 논문이 태스크 둘에 걸려도 1)
   tasks: TaskTreeItem[];
 };
 
 /**
- * 내 Area(position順) → 내 논문 있는 태스크 가지만.
- * - 태스크는 편수 내림 → 이름 오름(결정론).
- * - Area는 그 안에 태스크가 하나라도 있는 것만(빈 Area 생략).
- * - 대표작 = 그 태스크 내 논문 중 citationCount 최대 1편(동률은 제목 오름).
+ * 앵커(position順) 절 → 그 앵커 소속 **논문**의 태스크. 소속은 논문 단위라 한 태스크가 두 절에 나란히 설 수 있다(교차, A2).
+ * - 절은 소속 논문이 있는 것만(빈 앵커 생략) · 잔여 절은 꼬리.
+ * - 태스크는 편수 내림 → 이름 오름(결정론) · 대표작 = 그 절 안 그 태스크 논문 중 citationCount 최대(동률 제목 오름).
+ * view: 로더를 이미 부른 호출자가 넘긴다(요청당 1회).
  */
-export async function taskTree(db: Db): Promise<TaskTreeArea[]> {
+export async function taskTree(db: Db, view?: AnchorsView): Promise<TaskTreeArea[]> {
   // 1) 내 논문이 걸린 (taskId, paperId, citationCount, title) 전량 — primary 무관(태스크 소속 = paperTasks).
   const rows = await db
     .select({
@@ -93,21 +90,29 @@ export async function taskTree(db: Db): Promise<TaskTreeArea[]> {
     .innerJoin(tasks, eq(tasks.id, paperTasks.taskId))
     .innerJoin(papers, eq(papers.id, paperTasks.paperId));
 
-  // 2) taskId → myArea 매핑
-  const mapRows = await db
-    .select({ taskId: taskAreaMap.taskId, slug: myAreas.slug, name: myAreas.name, hue: myAreas.hue, position: myAreas.position })
-    .from(taskAreaMap)
-    .innerJoin(myAreas, eq(myAreas.id, taskAreaMap.myAreaId));
-  const areaOfTask = new Map(mapRows.map((r) => [r.taskId, r]));
+  // 2) 논문 → 앵커(로더 1회). 절 순서 = view.anchors 순서(position asc), 잔여는 그 뒤.
+  const v = view ?? (await loadPaperAnchors(db));
+  const statById = new Map(v.anchors.map((a, i) => [a.id, { a, order: i }] as const));
 
-  // 3) 태스크별 집계
+  // 3) 절 × 태스크 집계
   type Agg = { taskId: string; slug: string; name: string; papers: Set<string>; top: { cc: number; title: string | null } | null };
-  const taskAgg = new Map<string, Agg>();
+  type Sec = { key: string; anchorId: string | null; name: string; hue: string; order: number; papers: Set<string>; tasks: Map<string, Agg> };
+  const secs = new Map<string, Sec>();
   for (const r of rows) {
-    let a = taskAgg.get(r.taskId);
+    const hit = statById.get(paperAnchorOf(v, r.paperId).anchorId ?? "");
+    const key = hit ? hit.a.id : RESIDUAL_ANCHOR.key;
+    let s = secs.get(key);
+    if (!s) {
+      s = hit
+        ? { key, anchorId: hit.a.id, name: hit.a.name, hue: hit.a.hue, order: hit.order, papers: new Set(), tasks: new Map() }
+        : { key, anchorId: null, name: RESIDUAL_ANCHOR.name, hue: RESIDUAL_ANCHOR.hue, order: v.anchors.length, papers: new Set(), tasks: new Map() };
+      secs.set(key, s);
+    }
+    s.papers.add(r.paperId);
+    let a = s.tasks.get(r.taskId);
     if (!a) {
       a = { taskId: r.taskId, slug: r.slug, name: r.name, papers: new Set(), top: null };
-      taskAgg.set(r.taskId, a);
+      s.tasks.set(r.taskId, a);
     }
     a.papers.add(r.paperId);
     const cc = r.citationCount ?? -1;
@@ -117,31 +122,19 @@ export async function taskTree(db: Db): Promise<TaskTreeArea[]> {
     }
   }
 
-  // 4) Area로 그룹(내 논문 있는 태스크만 자연 포함 — taskAgg 자체가 내 논문 기준)
-  const areaMap = new Map<string, { slug: string; name: string; hue: string; position: number; tasks: TaskTreeItem[] }>();
-  for (const agg of taskAgg.values()) {
-    const area = areaOfTask.get(agg.taskId);
-    // 매핑 없는 태스크(인박스 대기 = misc)는 트리에서 생략 — /tasks는 매핑된 가지만.
-    if (!area) continue;
-    let g = areaMap.get(area.slug);
-    if (!g) {
-      g = { slug: area.slug, name: area.name, hue: area.hue ?? MISC_HUE, position: area.position, tasks: [] };
-      areaMap.set(area.slug, g);
-    }
-    g.tasks.push({ taskId: agg.taskId, slug: agg.slug, name: agg.name, count: agg.papers.size, topTitle: agg.top?.title ?? null });
-  }
-
-  // 5) 정렬: Area는 position順, 태스크는 편수 내림 → 이름 오름
-  const out: TaskTreeArea[] = [...areaMap.values()]
-    .sort((a, b) => a.position - b.position)
-    .map((g) => ({
-      slug: g.slug,
-      name: g.name,
-      hue: g.hue,
-      count: g.tasks.reduce((s, t) => s + t.count, 0),
-      tasks: g.tasks.sort((x, y) => y.count - x.count || x.name.localeCompare(y.name)),
+  // 4) 정렬: 절은 앵커 순서(잔여 꼬리), 태스크는 편수 내림 → 이름 오름
+  return [...secs.values()]
+    .sort((x, y) => x.order - y.order)
+    .map((s) => ({
+      key: s.key,
+      anchorId: s.anchorId,
+      name: s.name,
+      hue: s.hue,
+      count: s.papers.size,
+      tasks: [...s.tasks.values()]
+        .map((a) => ({ taskId: a.taskId, slug: a.slug, name: a.name, count: a.papers.size, topTitle: a.top?.title ?? null }))
+        .sort((x, y) => y.count - x.count || x.name.localeCompare(y.name)),
     }));
-  return out;
 }
 
 // ── taskDetail ───────────────────────────────────────────────────────────
@@ -170,7 +163,8 @@ export type TaskDetail = {
   name: string;
   // 설명 두 층의 결과(우리 층 우선·CWC 폴백) + 출처. 소비처는 저장소를 직접 읽지 않는다.
   description: ResolvedDescription;
-  area: { slug: string; name: string; hue: string } | null;
+  // 이 태스크가 **앵커 자신**이면 그 앵커(색점·/tasks?area= 필터 키) — 아니면 null. 소속은 논문 단위라 태스크엔 대표 앵커가 없다.
+  area: { anchorId: string; name: string; hue: string } | null;
   papers: TaskPaperRow[];
   topRepo: TaskResourceRepo | null; // 대표 저장소(내 논문들의 공식 저장소 최고 스타 1)
   artifactCount: number; // 내 논문들의 아티팩트 수 합
@@ -185,13 +179,9 @@ export async function taskDetail(db: Db, slug: string): Promise<TaskDetail | nul
   const [task] = await db.select().from(tasks).where(eq(tasks.slug, slug));
   if (!task) return null;
 
-  // 내 Area(있으면)
-  const areaRows = await db
-    .select({ slug: myAreas.slug, name: myAreas.name, hue: myAreas.hue })
-    .from(taskAreaMap)
-    .innerJoin(myAreas, eq(myAreas.id, taskAreaMap.myAreaId))
-    .where(eq(taskAreaMap.taskId, task.id));
-  const area = areaRows[0] ? { slug: areaRows[0].slug, name: areaRows[0].name, hue: areaRows[0].hue ?? MISC_HUE } : null;
+  // 이 태스크가 앵커 자신인가(listAnchors ≤6행 — 소속 계산이 필요 없어 로더 대신). 색 = hueForPosition(position)(AnchorStat.hue와 같은 규칙).
+  const anchorRow = (await listAnchors(db)).find((a) => a.kind === "task" && a.entityId === task.id);
+  const area = anchorRow ? { anchorId: anchorRow.id, name: task.name, hue: hueForPosition(anchorRow.position) } : null;
 
   // 내 논문 목록(연도 내림 nulls last → 피인용 내림 nulls last → 제목 오름)
   const paperRows = await db
