@@ -6,8 +6,10 @@
  * 모듈만 목으로 바꾸고, 이 태스크가 실제로 소유하는 것 — 임베딩 전수 갱신 — 은 PGlite 실경로로 둔다.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { asc } from "drizzle-orm";
+import { embedModelName } from "@/embeddings/model";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { curatePairVerdicts, jobRuns, methods, methodEmbeddings } from "@/db/schema";
+import { anchors, curatePairVerdicts, jobRuns, methods, methodEmbeddings, tasks } from "@/db/schema";
 import { collectCandidates, type CurateCandidates, type CandidateConcept } from "@/curate/candidates";
 import { buildCuratePrompt } from "@/curate/prompt";
 import { parseCurateOutput, type CurateDecision, type CurateParse } from "@/curate/parse";
@@ -383,5 +385,27 @@ describe("runCurate ① — 종료 요청은 스윕을 멈춘다(§7.6 종료 �
     const d = { ...deps(), shouldStop: () => seen++ > 0 }; // 첫 개념만 통과시키고 그다음부터 멈춘다
     await runCurate(db, d);
     expect(d.embed).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("runCurate ① — 태스크 앵커 정의 임베딩(앵커 묶음 §2)", () => {
+  it("개념 최신화 뒤 빈 def의 태스크 앵커를 채운다 — def_model은 회차 모델 · 다음 회차는 부르지 않는다", async () => {
+    const db = await createTestDb();
+    const [t] = await db.insert(tasks).values({ name: "Reasoning", slug: "reasoning", description: "다단계 추론" }).returning();
+    await db.insert(methods).values({ id: mid(9), name: "CoT", slug: "cot" });
+    await db.insert(anchors).values([
+      { kind: "task", entityId: t.id, position: 0 },
+      { kind: "method", entityId: mid(9), position: 1 },
+    ]);
+    const d = deps();
+    await runCurate(db, d);
+    expect(d.embed.mock.calls.map((c) => c[0])).toEqual(["CoT", "Reasoning\n\n다단계 추론"]); // 개념 먼저, 태스크 앵커 뒤
+    const rows = await db.select().from(anchors).orderBy(asc(anchors.position));
+    expect(rows[0]).toMatchObject({ defVector: [1, 0, 0], defModel: embedModelName() });
+    expect(rows[1].defVector).toBeNull();
+
+    const d2 = deps();
+    await runCurate(db, d2);
+    expect(d2.embed).not.toHaveBeenCalled();
   });
 });

@@ -12,8 +12,10 @@
 // 컴파일에서 막힌다. 갱신 훅도 인입(autoApproveConcept)·절 저장에 달지 않고 T7 runCurate 시작부의
 // "임베딩 없는·해시 다른 활성 개념 전수 갱신" 한 곳으로 모은다.
 import { createHash } from "node:crypto";
-import { and, eq, ne } from "drizzle-orm";
-import { methodEmbeddings, methods } from "@/db/schema";
+import { and, eq, inArray, ne } from "drizzle-orm";
+import { methodEmbeddings, methods, tasks } from "@/db/schema";
+// anchors 표는 저장소 한 입구로만 읽고 쓴다(앵커 묶음 — store.ts 머리 계약).
+import { listAnchors, setTaskAnchorDef } from "@/anchors/store";
 import type { Db } from "@/db/client";
 // entity_sections는 직접 select하지 않는다 — 단일 진입점 loadEntitySections를 거치는 것이
 // 그 모듈의 계약이다(entity-description.ts 헤더 · 코디네이터 판정 R17).
@@ -34,6 +36,48 @@ import { cosineSimilarity } from "@/embeddings/model";
 export function embeddingTextFor(m: { name: string; description: string | null; definition: string | null }): string {
   const body = m.definition?.trim() || m.description?.trim() || "";
   return body ? `${m.name}\n\n${body}` : m.name;
+}
+
+/**
+ * 태스크 앵커의 정의 임베딩 입력(앵커 묶음 §2) — 개념의 `embeddingTextFor`와 **같은 규칙**(이름 + 본문,
+ * 공백 본문은 없는 것으로)이고 정의 절 자리만 비운다: 스펙이 정한 재료가 이름 + CWC description이다.
+ * 한 벌을 그대로 부르는 이유는 두 임베딩이 같은 텍스트 문법이어야 개념 앵커·태스크 앵커의 중심이 같은
+ * 척도에서 비교되기 때문이다.
+ */
+export function taskEmbeddingText(t: { name: string; description: string | null }): string {
+  return embeddingTextFor({ name: t.name, description: t.description, definition: null });
+}
+
+/**
+ * 태스크 앵커의 `def_vector`를 채운다 — 대상은 kind='task' ∧ (def 없음 ∨ def_model이 회차 모델과 다름).
+ * 웹(앵커 지정 API)은 Ollama를 부르지 않으므로 지정 시점엔 null이고, 그 사이 로더의 중심은 링크 합뿐이다
+ * (스펙 §1 A'≈C). 모델 조건은 로더가 def_model = 현재 모델일 때만 def를 쓰기 때문이다(R12 — `refreshMethodEmbedding`의
+ * 해시∧모델 조건과 같은 이유). 태스크 행이 없는 앵커(FK 없음 — 판정 R1)는 건너뛴다(로더가 noMaterial로 그린다).
+ * 읽기는 listAnchors, 쓰기는 setTaskAnchorDef — anchors 표를 여기서 직접 만지지 않는다. 반환 = 갱신한 행 수.
+ * 개념 앵커는 대상이 아니다(method_embeddings — 위 ① 루프가 갱신한다).
+ */
+export async function refreshTaskAnchorDefs(
+  db: Db,
+  deps: { embed: (t: string) => Promise<number[]>; model: string; shouldStop?: () => boolean },
+): Promise<number> {
+  const rows = (await listAnchors(db)).filter((r) => r.kind === "task"); // position asc
+  if (rows.length === 0) return 0;
+  const taskRows = await db.select({ id: tasks.id, name: tasks.name, description: tasks.description })
+    .from(tasks).where(inArray(tasks.id, rows.map((r) => r.entityId)));
+  const taskById = new Map(taskRows.map((t) => [t.id, t]));
+  let updated = 0;
+  for (const r of rows) {
+    if (deps.shouldStop?.()) break; // 남은 행은 다음 회차가 잇는다(① 루프와 같은 규율)
+    const t = taskById.get(r.entityId);
+    if (!t) continue;
+    if (r.defVector != null && r.defModel === deps.model) continue;
+    const vector = await deps.embed(taskEmbeddingText(t));
+    // 빈 벡터는 저장하지 않는다 — refreshMethodEmbedding의 같은 가드(영벡터는 조용히 "재료 있음"이 된다).
+    if (vector.length === 0) throw new Error(`빈 임베딩 응답(task anchor ${r.id})`);
+    await setTaskAnchorDef(db, r.id, vector, deps.model);
+    updated++;
+  }
+  return updated;
 }
 
 /** 임베딩 입력 텍스트의 sha256(hex). 재임베딩 여부를 가르는 유일한 잣대. */

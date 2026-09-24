@@ -1,5 +1,6 @@
 /**
  * 큐레이터 한 회차(개념 층 설계 §3.1·§3.2) — 임베딩 최신화 → 규칙 후보 → **묶음별** LLM 판정 → 적용.
+ * ①에는 태스크 앵커의 정의 임베딩(앵커 묶음 §2)도 함께 든다 — 웹이 Ollama를 못 부르는 자리를 러너가 채운다.
  *
  * 호출이 회차당 1회에서 **묶음당 1회(≤3)**로 갈린 이유(2026-09-21 사용자 결정): 한 장으로 합치면
  * 상한 30이 세 묶음의 경쟁이 되고, 09-20 첫 회차 실측처럼 쌍 4 + 단일 26이 자리를 다 먹으면 새 개념은
@@ -15,7 +16,7 @@ import { eq, inArray } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { curatePairVerdicts, methodEmbeddings, methods } from "@/db/schema";
 import { embedModelName } from "@/embeddings/model";
-import { refreshMethodEmbedding } from "./embed";
+import { refreshMethodEmbedding, refreshTaskAnchorDefs } from "./embed";
 import { collectCandidates, pairVerdictKey, type CurateCandidates } from "./candidates";
 import { buildCuratePrompt } from "./prompt";
 import { parseCurateOutput, type CurateParse } from "./parse";
@@ -103,6 +104,10 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
     if (deps.shouldStop?.()) break; // 종료 요청 — 남은 개념은 다음 회차가 잇는다(drainBatch의 enrich 루프와 같은 규율)
     await refreshMethodEmbedding(db, m.id, { embed: deps.embed, model });
   }
+  // ①' 태스크 앵커의 정의 임베딩(앵커 묶음 §2) — 대상은 def 없음·모델 다름뿐이라 보통 0회 호출이다.
+  //    개념 앵커는 위 루프가 갱신한 method_embeddings를 로더가 그대로 읽으므로 여기 대상이 아니다.
+  //    종료 요청이 이미 왔으면 건너뛴다(① 루프가 멈춘 회차에 새 스윕을 시작하지 않는다).
+  if (!deps.shouldStop?.()) await refreshTaskAnchorDefs(db, { embed: deps.embed, model, shouldStop: deps.shouldStop });
 
   // ② 규칙 후보(LLM 전). 묶음별 상한(CURATE_BATCH_MAX)은 collectCandidates가 이미 적용해 돌려준다.
   //    구 ②단계였던 `lastOkOf(db, "curate")` 조회는 **없앴다** — fresh가 "지난 ok 회차 이후 생성"에서

@@ -22,7 +22,9 @@
 // from 기준선의 reviewedPaperIds가 후보를 가릴 수 있다. 이력을 버리거나(소실) 시각을 조작하는
 // (인과 날조) 대안보다 이 그림자를 수용하는 쪽이 덜 틀리다 — 병합은 드문 사람 행위고 다음 실제
 // 변경 회차가 그림자를 자연 청산한다. entity-history.ts 해당 계산부에 상호 참조를 남겼다.
-// Area executeMerge(taskAreaMap 재지정) 동형. 트리거(큐레이터 merge 판정 src/curate/apply · 수동)는 별도 — 여긴 원자 기계만.
+// 트리거(큐레이터 merge 판정 src/curate/apply · 사람 적용 src/curate/proposals)는 별도 — 여긴 원자 기계만.
+// 앵커 행 이전(anchors.entity_id — 앵커 묶음 A10)도 트리거 층이 병합 성공 직후 같은 트랜잭션에서 한다:
+// 원장 표지가 이전 결과를 알아야 하기 때문이다(apply.ts anchorMark). 이 파일은 앵커를 모른다.
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { entityRevisions, entitySections, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";

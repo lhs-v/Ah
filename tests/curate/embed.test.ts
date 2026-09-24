@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { entitySections, methodEmbeddings, methods } from "@/db/schema";
-import { cosine, embeddingTextFor, refreshMethodEmbedding } from "@/curate/embed";
+import { anchors, entitySections, methodEmbeddings, methods, tasks } from "@/db/schema";
+import { cosine, embeddingTextFor, refreshMethodEmbedding, refreshTaskAnchorDefs, taskEmbeddingText } from "@/curate/embed";
 
 describe("embeddingTextFor", () => {
   it("정의 절이 있으면 이름 + 정의 절", () => {
@@ -126,5 +126,47 @@ describe("refreshMethodEmbedding", () => {
     expect(
       await db.select().from(entitySections).where(and(eq(entitySections.entityKind, "task"), eq(entitySections.entityId, m.id))),
     ).toHaveLength(1); // 남의 절은 건드리지 않는다
+  });
+});
+
+describe("태스크 앵커 정의 임베딩(앵커 묶음 §2)", () => {
+  const MODEL = "mxbai-embed-large";
+
+  it("taskEmbeddingText = embeddingTextFor(정의 절 없이) — 이름 + CWC description, 공백 설명이면 이름만", () => {
+    expect(taskEmbeddingText({ name: "Reasoning", description: "다단계 추론" })).toBe("Reasoning\n\n다단계 추론");
+    expect(taskEmbeddingText({ name: "Agents", description: "  " })).toBe("Agents");
+  });
+
+  it("빈 def·다른 모델만 다시 임베딩 · 개념 앵커·사라진 태스크는 건너뛴다", async () => {
+    const db = await createTestDb();
+    const [t1] = await db.insert(tasks).values({ name: "Reasoning", slug: "reasoning", description: "다단계 추론" }).returning();
+    const [t2] = await db.insert(tasks).values({ name: "Agents", slug: "agents", description: null }).returning();
+    const [t3] = await db.insert(tasks).values({ name: "Image generation", slug: "image-generation", description: null }).returning();
+    await db.insert(anchors).values([
+      { kind: "task", entityId: t1.id, position: 0 },                                               // 빈 def
+      { kind: "task", entityId: t2.id, position: 1, defVector: [9, 9, 9], defModel: "old-model" },  // 모델 바뀜
+      { kind: "task", entityId: t3.id, position: 2, defVector: [7, 7, 7], defModel: MODEL },        // 최신
+      { kind: "task", entityId: "00000000-0000-4000-8000-00000000dead", position: 3 },              // 태스크 없음(FK 없음 — R1)
+      { kind: "method", entityId: "00000000-0000-4000-8000-00000000beef", position: 4 },            // 개념은 method_embeddings
+    ]);
+    const embed = vi.fn(async (_t: string) => [0, 1, 0]);
+    expect(await refreshTaskAnchorDefs(db, { embed, model: MODEL })).toBe(2);
+    expect(embed.mock.calls.map((c) => c[0])).toEqual(["Reasoning\n\n다단계 추론", "Agents"]);
+    const byEntity = new Map((await db.select().from(anchors)).map((r) => [r.entityId, r]));
+    expect(byEntity.get(t1.id)).toMatchObject({ defVector: [0, 1, 0], defModel: MODEL });
+    expect(byEntity.get(t2.id)).toMatchObject({ defVector: [0, 1, 0], defModel: MODEL });
+    expect(byEntity.get(t3.id)).toMatchObject({ defVector: [7, 7, 7], defModel: MODEL });
+    expect(byEntity.get("00000000-0000-4000-8000-00000000beef")).toMatchObject({ defVector: null, defModel: null });
+  });
+
+  it("빈 벡터는 저장하지 않고 던진다 · 종료 요청이면 멈춘다", async () => {
+    const db = await createTestDb();
+    const [t] = await db.insert(tasks).values({ name: "Agents", slug: "agents" }).returning();
+    await db.insert(anchors).values({ kind: "task", entityId: t.id, position: 0 });
+    await expect(refreshTaskAnchorDefs(db, { embed: async () => [], model: MODEL })).rejects.toThrow("빈 임베딩");
+    expect((await db.select().from(anchors))[0].defVector).toBeNull();
+    const embed = vi.fn(async (_t: string) => [1]);
+    expect(await refreshTaskAnchorDefs(db, { embed, model: MODEL, shouldStop: () => true })).toBe(0);
+    expect(embed).not.toHaveBeenCalled();
   });
 });
