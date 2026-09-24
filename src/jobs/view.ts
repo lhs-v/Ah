@@ -282,7 +282,10 @@ async function jobRow(
     }
   }
   const next: JobRowView["next"] = backlog === undefined ? {} : { backlog };
-  const rateReset = meta.mode === "periodic" ? null : rateResetAtOf(rows, policy.perHour, now);
+  // 열린 행이 있으면 싣지 않는다(리뷰 m1): 버킷을 잡은 데몬이 다시 도는 뒤에도 최근 60분 합만 보면 최대 한 시간
+  // "상한"으로 보인다 — 열려 있다는 사실이 상한이 아님을 말해 준다(좌초 행이면 데몬이 재기동돼 링도 비어 있다).
+  const hasOpen = runs.some((r) => r.finishedAt == null);
+  const rateReset = meta.mode === "periodic" || hasOpen ? null : rateResetAtOf(rows, policy.perHour, now);
   if (rateReset != null) next.rateResetAt = rateReset.toISOString();
   if (meta.mode === "periodic") {
     const interval = policy.intervalDays ?? meta.defaults.intervalDays ?? 7;

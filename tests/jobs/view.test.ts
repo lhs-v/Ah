@@ -249,6 +249,26 @@ describe("loadJobsState — 표 데이터", () => {
     expect(job(await world(3), "enrich").next).not.toHaveProperty("rateResetAt"); // 합 9 < 10
   });
 
+  it("시간당 상한 경계 — 정확히 60분 전에 끝난 행은 창 밖 · 열린 행(finished_at null)은 세지 않고 있으면 rateResetAt을 싣지 않는다", async () => {
+    const db = await createTestDb();
+    await db.insert(jobPolicy).values({ jobId: "enrich", perHour: 10 });
+    await db.insert(jobRuns).values([
+      { job: "enrich", startedAt: min(-70), finishedAt: min(-60), ok: true, status: "ok", unitCount: 5 }, // 정확히 60분 전 — 창 밖
+      { job: "enrich", startedAt: min(-50), finishedAt: min(-45), ok: true, status: "ok", unitCount: 6 },
+      { job: "enrich", startedAt: min(-20), finishedAt: min(-15), ok: true, status: "ok", unitCount: 3 },
+    ]);
+    expect(job(await load(db), "enrich").next).not.toHaveProperty("rateResetAt"); // 6 + 3 = 9 < 10
+    // 열린 행: unit_count가 커도 "끝낸" 단위가 아니고, 열려 있는 동안은 상한이 아니다(도는 중)
+    await db.insert(jobRuns).values({ job: "enrich", startedAt: min(-2), unitCount: 50 });
+    expect(job(await load(db), "enrich").next).not.toHaveProperty("rateResetAt");
+    // 그 행이 닫히면 합 59 ≥ 10 — 창 안 가장 이른 finished_at(min(-45)) + 60분
+    await db.update(jobRuns).set({ finishedAt: min(-1), ok: true, status: "ok" }).where(sql`finished_at is null`);
+    expect(job(await load(db), "enrich").next.rateResetAt).toBe(min(15).toISOString());
+    // 열린 행이 있으면 합이 이미 넘어도 싣지 않는다
+    await db.insert(jobRuns).values({ job: "enrich", startedAt: min(0), unitCount: 0 });
+    expect(job(await load(db), "enrich").next).not.toHaveProperty("rateResetAt");
+  });
+
   it("주기 잡의 다음 = 마지막 성공 + intervalDays(정책 값)", async () => {
     const db = await createTestDb();
     const okAt = new Date(NOW.getTime() - 2 * DAY);
