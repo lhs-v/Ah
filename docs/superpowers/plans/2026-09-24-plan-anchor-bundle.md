@@ -518,7 +518,7 @@ git commit -F .superpowers/sdd/2026-09-24-anchor-bundle/cm-T1-2.txt
 - 필드 뜻(R24):
   - `PaperAssignment.top`·`second`는 **앵커 인덱스**다. `sims` 배열의 위치이며, `AssignOutput.anchors`의 위치와 같다(둘 다 position 오름차순).
   - 유사도 값은 `sims[top]`·`sims[second]`로 읽는다.
-  - `margin`은 `sims[top] − sims[second]`다. 2순위가 없으면 `+Infinity`이고, 재료 있는 앵커가 0개면 0이다.
+  - `margin`은 `sims[top] − sims[second]`다. 2순위가 없으면 `sims[top]`(유한 — 판정 R29: +Infinity는 JSON에서 null이 된다)이고, 재료 있는 앵커가 0개면 0이다.
   - `anchorId`는 잔여면 null이다. 잔여여도 `top`은 가장 가까운 앵커 인덱스를 담는다(배치의 방향 재료).
 - 중심 공식(R8): `(Σ링크 + DEF_PRIOR_WEIGHT·def)/(n + DEF_PRIOR_WEIGHT·[def 있음]) − μ`. 가중 평균이며 normalize가 아니다. skeleton `anchorCentroid` 주석의 normalize 표기는 R8로 정정됐다.
 
@@ -613,7 +613,7 @@ describe("assignAnchors", () => {
     expect(out.residualIds).toEqual(["p3"]); // 잔여 논문의 작은 margin(0.0074)은 애매로 세지 않는다
   });
 
-  it("앵커 0 — 전부 잔여·sims []·부산물 빈 배열 / 앵커 1 — 2순위 없으면 second null·margin +Infinity", () => {
+  it("앵커 0 — 전부 잔여·sims []·부산물 빈 배열 / 앵커 1 — 2순위 없으면 second null·margin = sims[top](R29)", () => {
     const none = assignAnchors({ anchors: [], paperVectors: LIB });
     expect(none.anchors).toEqual([]);
     expect(none.residualIds).toEqual(["pA", "pB", "pC", "pD"]);
@@ -685,7 +685,7 @@ export type AnchorInput = { id: string; kind: AnchorKind; entityId: string; name
   linkedPaperIds: readonly string[]; defVector: number[] | null };
 /**
  * top·second는 1·2순위 **앵커 인덱스**다. 위치는 sims와 AssignOutput.anchors가 공유한다. 재료 있는 앵커가 없거나 2순위가 없으면 null이다.
- * margin은 sims[top] − sims[second]다. 2순위가 없으면 +Infinity, 재료 있는 앵커가 0이면 0이다.
+ * margin은 sims[top] − sims[second]다. 2순위가 없으면 sims[top](유한 — R29), 재료 있는 앵커가 0이면 0이다.
  * 잔여면 anchorId는 null이다. top은 그래도 가장 가까운 앵커를 가리킨다.
  */
 export type PaperAssignment = { anchorId: string | null; top: number | null; second: number | null; sims: number[]; margin: number; residual: boolean };

@@ -11,11 +11,11 @@
  * 남으면 계보 로더·거절 피드가 이중으로 센다). LLM 호출은 없다(전부 규칙).
  *
  * --dry-run(기본): 쓰기 0 — 갈래 분포만 센다(fold는 같은 함수의 문턱으로 흉내). --apply: 실제 처리.
- * --retire-unclassified: 생산자가 사라진 unclassified_paper pending을 rejected(retired_kind)로 닫는다.
+ * (구 --retire-unclassified 갈래는 앵커 묶음 0053이 구 kind 행을 지우고 0054가 enum을 좁혀 대상이 사라져 제거 — 2026-09-24.)
  */
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import * as schema from "@/db/schema";
 import { classifyInbox, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
@@ -30,7 +30,6 @@ async function main() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL 없음(.env.local)");
   const apply = process.argv.includes("--apply");
-  const retire = process.argv.includes("--retire-unclassified");
   const sqlc = postgres(url, { max: 1, idle_timeout: 10, connection: PG_CONNECTION });
   const db = drizzle(sqlc, { schema }) as unknown as Db;
 
@@ -73,14 +72,6 @@ async function main() {
     if (out.kind.startsWith("rejected")) sample(out.kind, `${p.slug} ← ${title}`);
     // 옛 pending 행은 새 원장 행이 대신한다 — 남겨 두면 같은 (paperId, slug)가 두 행.
     await db.delete(classifyInbox).where(eq(classifyInbox.id, r.id));
-  }
-
-  if (retire) {
-    const res = await db.execute(sql`
-      update classify_inbox
-         set status = 'rejected', payload = payload || '{"rejectReason":"retired_kind"}'::jsonb
-       where kind = 'unclassified_paper' and status = 'pending'`);
-    console.log(`unclassified_paper pending → rejected(retired_kind): ${(res as unknown as { count?: number }).count ?? "?"}행`);
   }
 
   console.log("분포:", JSON.stringify(tally));
