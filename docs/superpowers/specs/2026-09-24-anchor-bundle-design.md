@@ -36,13 +36,13 @@
 ## §2 데이터와 계산
 
 **표 `anchors`**(마이그레이션 0053, 6행 이하)
-- `id uuid pk` · `kind text enum('method','task')` · `entity_id uuid`(kind별 FK — method→methods(cascade는 걸지 않는다: 병합 시 A10 이전이 먼저) / task→tasks) · `position int`(0..5, 색 배정 순서) · `created_at` · `def_vector jsonb null`(태스크 앵커의 이름+설명 임베딩 — 개념은 method_embeddings를 읽으므로 null) · `def_model text null`.
+- `id uuid pk` · `kind text enum('method','task')` · `entity_id uuid`(FK 없음 — 플랜 판정 R1: 병합 시 A10 이전이 먼저 돌아야 해서 FK·cascade 둘 다 걸지 않는다. 없는 엔티티는 로더가 "재료 없음"으로 표시) · `position int`(0..5, 색 배정 순서) · `created_at` · `def_vector jsonb null`(태스크 앵커의 이름+설명 임베딩 — 개념은 method_embeddings를 읽으므로 null) · `def_model text null`.
 - 유니크 `(kind, entity_id)` · 상한 6은 **API 검증**(DB 제약 아님 — 화면이 두 스위치를 갖지 않게 정책 표 관례와 동형).
 - 색: `position` 순서로 기존 팔레트 6색(`LANE_HUE`/`HUE` — 새 색 발명 금지) 재매핑, 잔여 = 회색(`#6b7280`).
 
 **순수 함수 `assignAnchors(input)`** — `src/anchors/assign.ts`, DB·네트워크 0
 - 입력: 앵커 목록(순서·중심 재료) · 논문 벡터 Map · 링크(paper_methods·paper_tasks) · 개념 임베딩 Map.
-- 서재 평균 μ = 논문 벡터 평균. 앵커 중심 = normalize(Σ 링크 논문 벡터 + 3·정의 벡터) − μ (정의 벡터 없으면 링크 합만 — 링크도 0이면 그 앵커는 "재료 없음"으로 표시하고 소속 0).
+- 서재 평균 μ = 논문 벡터 평균. 앵커 중심 = (Σ 링크 논문 벡터 + 3·정의 벡터)/(n+3) − μ — **가중 평균**(정정: 플랜 판정 R8 — §1 탐침 C가 쓴 공식이 이것이고 문턱 0.2·여유 0.05가 이 공식으로 잰 값이다. normalize 표기는 오기) (정의 벡터 없으면 링크 평균만 — 링크도 0이면 그 앵커는 "재료 없음"으로 표시하고 소속 0).
 - 논문마다: `sims[]`(centered cosine, 앵커 순서) · `top`(argmax) · `second` · `margin` · `residual = sims[top] < ANCHOR_THRESHOLD(0.2)`.
 - 부산물: 앵커별 편수·애매 편수(margin < 0.05) · 앵커 쌍 유사도(≥0.8 경고) · 승격 제안(잔여 논문에 걸린 개념·태스크 상위 3, 이미 앵커인 것 제외).
 - 상수는 `src/anchors/vocab.ts` 한 벌: `ANCHOR_MAX 6` · `ANCHOR_THRESHOLD 0.2` · `AMBIGUOUS_MARGIN 0.05` · `OVERLAP_WARN 0.8` · `DEF_PRIOR_WEIGHT 3`.
@@ -58,7 +58,7 @@
 ## §3 화면·API
 
 - **엔티티 페이지 토글**(`/concepts/[slug]`·`/tasks/[slug]` 머리): [앵커로 올리기]/[앵커에서 내리기]. 6개 차 있으면 비활성 + "앵커 6개 — /graph 범례에서 하나 내리세요". `POST /api/anchors {kind, entityId}`(409 상한·409 중복·404 엔티티) · `DELETE /api/anchors/[id]`.
-- **/graph 범례**: 앵커 순서대로 색견본·이름·소속 편수·애매 편수 · 위/아래로 순서 변경(`PATCH /api/anchors/order {ids}` — 색이 따라 바뀜) · [내리기] · 겹침 경고 한 줄 · 승격 제안 3([올리기] = POST) · 앵커 0개면 "앵커를 정하세요 — 제안 3 또는 개념·태스크 페이지에서". `GET /api/anchors/state` = 로더 부산물 그대로.
+- **/graph 범례**: 앵커 순서대로 색견본·이름·소속 편수·애매 편수 · 위/아래로 순서 변경(`PATCH /api/anchors/order {ids}` — 색이 따라 바뀜) · [내리기] · 겹침 경고 한 줄 · 승격 제안 3([올리기] = POST) · 앵커 0개면 "앵커를 정하세요 — 제안 3 또는 개념·태스크 페이지에서". `GET /api/anchors` = 로더 부산물 그대로(정정: 플랜 판정 R10 — `/state` 접미 없이 POST와 같은 경로).
 - **그래프 cluster 모드**: 앵커 극점을 원주에 순서대로 놓고 논문 위치 = Σ softmax(sims/τ)·극점(τ 상수 vocab) + 잔여는 바깥 띠(반지름 1.15)·회색. 앵커 0개면 현행 PCA 배치. 색 = 1순위 hue.
 - **소비처 이전(22파일)**: taskAreaMap/myAreas 조인을 `loadPaperAnchors`로 — `graph/query2.ts`(노드 myArea* 칸 → anchor*)·`graph3-client.tsx`(집계·격리·범례)·`graph/area-legend.ts`·`graph/lanes.ts`·`graph/view3.ts`·`graph/singularity.ts`(검색 매치 myAreaName→anchorName)·`graph/map-stats.ts`·`graph/top-authors.ts`·`app/authors/page.tsx`·`app/library/page.tsx`·`app/papers/[id]/paper-hub-data.ts`·`app/api/sky`·`app/api/palette`·`app/command-palette.tsx`·`classify/lens-queries.ts`(/tasks 트리: Area→앵커, 앵커 없는 태스크는 "잔여" 절)·`insights/venue-card.ts`·`institutions/trajectory.ts`·`notes/merge-method.ts`(주석)·`notes/anchor-color.ts`(무관 — 노트 섹션색, 이름만 겹침·무접촉)·`app/api/classify/route.ts`. 화면 문구 "내 Area" → "앵커". 테스트 11파일 동반 이전.
 - **빈 상태**: 앵커 0 = 전부 회색(현행과 같음) + 서재·/graph 안내 한 줄.
@@ -69,10 +69,10 @@
 - API: 상한 6·중복·404·순서 PATCH·state 형상.
 - 큐레이터 연동: merge from=앵커 → to로 이전 · to도 앵커면 삭제 · revert 복원 · discard.
 - 소비처 회귀: 기존 11 테스트를 앵커 시드로 옮겨 통과(집계·색·격리) · 그래프 cluster 배치 순수(극점·softmax·잔여 띠).
-- 은퇴 트립와이어 + gone 파일 + 0053 뒤 표 없음.
+- 은퇴 트립와이어 + gone 파일 + 0054 뒤 표 없음(정정: 플랜 판정 R7 — DROP은 소비처 이전 뒤 0054).
 
 ## §5 운영
-- 0053 적용(실DB my_areas/task_area_map 0행 — 백필 없음) → dev 서버 재시작(새 라우트) → 데몬 재시작(큐레이션 ① 확장) → 사용자가 /graph 제안 3 또는 엔티티 페이지에서 앵커 지정 → 실측: 소속 분포·애매·겹침 경고·cluster 배치·서재 칩·저자/기관 집계.
+- 0053·0054 적용(db:migrate 1회 — 정정: 플랜 판정 R7의 2단계. 실DB my_areas/task_area_map 0행 — 백필 없음) → dev 서버 재시작(새 라우트) → 데몬 재시작(큐레이션 ① 확장) → 사용자가 /graph 제안 3 또는 엔티티 페이지에서 앵커 지정 → 실측: 소속 분포·애매·겹침 경고·cluster 배치·서재 칩·저자/기관 집계.
 
 ## §6 이월
 - suggest 컨텍스트 앵커 주입(A11) · 잔여 자동 군집·이름(서재가 수백 편이 되면 재평가) · 앵커 개념 개명 즉시 재임베딩(현재 ≤7일) · 다중 소속 표시(2순위는 파생값에 이미 있음) · 앵커 소속 캐시(만 단위 편수 때) · `areas`(CWC area) 표 정리 여부.

@@ -1160,7 +1160,7 @@ export const SECTION_KEYS = ["definition", "history", "usage", "related"] as con
 export const entitySections = pgTable(
   "entity_sections",
   {
-    // text enum이라 값 추가는 DDL 불변(taskAreaMap.source 관례) — 'benchmark'는 벤치마크 엔티티
+    // text enum이라 값 추가는 DDL 불변(institution_aliases.source 관례) — 'benchmark'는 벤치마크 엔티티
     // (2026-08-12 설계)의 세 번째 kind, 'author'는 저자 엔티티(2026-09-06 설계 §3.3)의 네 번째 kind
     // (절은 V 저자 검증기가 쓴다 — Pass D 아님: entity-kind-tables.ts ENRICH_SCHEDULE on_demand).
     // 'institution'은 기관 엔티티(2026-09-17 설계 §3.5)의 다섯째 kind — 절은 V 기관 검증기(on_demand 동형).
@@ -1211,7 +1211,7 @@ export const entityRevisions = pgTable(
     action: text("action", {
       // user_edit의 생산자는 classify/section-edit.ts(saveUserSection — 사용자 절 편집)다.
       // revert만 아직 생산자가 없다(설계 §7 "되돌리기 UI는 후속"). 이 리포의 기본값은
-      // 반대 방향(값은 필요해질 때 추가 — text-enum이라 마이그레이션 불필요, taskAreaMap 소스
+      // 반대 방향(값은 필요해질 때 추가 — text-enum이라 마이그레이션 불필요, institution_aliases.source
       // enum 참고)인데 여기서 값 자리를 미리 두는 건 예외다: revert를 나중에 넣을 때 "no_change와
       // 뭘로 구분해 남길지"를 다시 설계하지 않도록, 이력 액션의 전체 어휘를 처음부터 확정해 둔다
       // (08-05 리뷰 Minor 4).
