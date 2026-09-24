@@ -1,12 +1,13 @@
 import { sql, eq, asc, inArray } from "drizzle-orm";
-import { papers, edges, paperReception, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods, myAreas, taskAreaMap, repoStats, venues, authors, paperAuthors } from "@/db/schema";
+import { papers, edges, paperReception, citations, paperTasks, tasks, areas, paperRepos, paperArtifacts, highlights, paperReferences, paperMethods, methods, repoStats, venues, authors, paperAuthors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { nodeAlias } from "./node-alias";
 // 기관 스펙 §7: 소속 표기 정규화는 별칭 원장(institution_aliases) 한 벌 — 구 normalizeOrg(부분 문자열 사슬)는 흡수·삭제.
 import { aliasDisplayName, loadAliasMap, loadInstitutionsById } from "@/institutions/rebuild";
-// E-3 §1.10: lane 철거 — 노드의 상위 그룹·색은 내 Area(myAreas)가 든다. 태스크 없음/미매핑=misc.
-//   MISC_AREA는 my-areas.ts(팔레트 소유자)의 단일 원천 — map-stats 도넛도 같은 상수를 먹는다(G-1).
-import { MISC_AREA } from "@/classify/my-areas";
+// 앵커 묶음(스펙 §3): 노드의 색·상위 그룹은 앵커 소속이 든다 — loadPaperAnchors를 요청당 1회(A7 저장 없음).
+//   잔여(문턱 미달·임베딩 없음)·스텁 = id/slug/name null + RESIDUAL_ANCHOR.hue. 통계 도넛(map-stats)도 같은 로더를 읽는다(G-1).
+import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
+import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 
 // (구 CONCEPT_MIN_PAPERS(개념 승격 하한 3편)는 08-04 제거 — 승격 원천이던 wiki_links가 동결로 0행.)
 
@@ -19,11 +20,13 @@ export type G2Node = {
   kind: "paper" | "concept" | "stub";
   title: string;
   alias: string;
-  // E-3 §1.10: 내 Area(myAreas) — 노드가 색·상위 그룹을 들고 온다. 서버에서 primary task→taskAreaMap→myAreas 조인.
-  //   태스크 없음/미매핑/개념/스텁 = misc(회색) 기본.
-  myAreaSlug: string;   // 내 Area slug (예: lm·vision·misc)
-  myAreaName: string;   // 내 Area 표시명 (섹터 라벨·검색)
-  myAreaHue: string;    // 내 Area 색(#rrggbb) — 계보·비계보 공통 노드 채움색
+  // 앵커 소속(앵커 묶음 §3) — 서버가 loadPaperAnchors로 계산해 싣는다. 잔여·스텁 = id/slug/name null + 회색.
+  //   집계 키는 anchorId(판정 R17 — 같은 이름의 개념·태스크 앵커가 합쳐지지 않게), 화면 글자는 anchorName.
+  anchorId: string | null;    // 1순위 앵커 행 id · 잔여 null(집계는 RESIDUAL_ANCHOR.key로 읽는다)
+  anchorSlug: string | null;  // 1순위 앵커 엔티티 slug(개념·태스크) · 잔여 null
+  anchorName: string | null;  // 1순위 앵커 이름(섹터 라벨·검색) · 잔여 null(화면은 RESIDUAL_ANCHOR.name)
+  anchorHue: string;          // hueForPosition(position) · 잔여 RESIDUAL_ANCHOR.hue — 전 모드 노드 채움색
+  anchorSims: number[];       // 앵커 전체에 대한 centered cosine(anchors.position 순 — R2) · 앵커 0·임베딩 없음 = []
   t: number | null; // 연+월 연속 스케일 x값. 개념·무날짜는 null(자유 배치)
   isMilestone: boolean;
   degree: number;
@@ -91,8 +94,6 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     paperTaskRows,
     taskRows,
     areaRows,
-    myAreaRows,
-    taskAreaRows,
     repoRows,
     artifactRows,
     highlightRows,
@@ -134,8 +135,6 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
     db.select().from(paperTasks),
     db.select().from(tasks),
     db.select().from(areas),
-    db.select().from(myAreas),
-    db.select().from(taskAreaMap),
     db.select({
       paperId: paperRepos.paperId,
       owner: paperRepos.owner,
@@ -178,6 +177,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
   // 기관 별칭 원장(§7 normalizeOrg 흡수) — orgs 표시는 지금처럼 모기업 이름(상위 있으면 상위 name).
   const institutionsById = await loadInstitutionsById(db);
   const aliasMap = await loadAliasMap(db, institutionsById);
+  const anchorView = await loadPaperAnchors(db); // 앵커 소속 — 요청당 1회(Global Constraints — 파생 사본 금지)
   // 측정값 존재 = 0이어도 유효(조용한 레포가 CWC 낡은 양수로 혜성 유지되는 것 방지). 음수는 0으로 클램프.
   const ghVelocityByKey = new Map(
     repoStatRows.filter((r) => r.starsPerHour != null).map((r) => [r.repoKey, Math.max(0, r.starsPerHour!)] as const),
@@ -210,18 +210,9 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
   const areaNameByCwcId = new Map(areaRows.map((a) => [a.cwcId, a.name]));
   const taskById = new Map(taskRows.map((t) => [t.id, t]));
 
-  // E-3 §1.10: 내 Area 조인 맵 — taskId → myArea. (taskAreaMap → myAreas)
-  const myAreaById = new Map(myAreaRows.map((a) => [a.id, a]));
-  const myAreaByTaskId = new Map<string, typeof myAreas.$inferSelect>();
-  for (const tam of taskAreaRows) {
-    const area = myAreaById.get(tam.myAreaId);
-    if (area) myAreaByTaskId.set(tam.taskId, area);
-  }
-
-  // primaryTask 슬러그·CWC area맵(참조용) + 내 Area(색·상위 그룹). 태스크 없음/미매핑=misc.
+  // primaryTask 슬러그·CWC area맵(참조용).
   const primaryTaskSlugByPaper = new Map<string, string>();
   const primaryAreaNameByPaper = new Map<string, string>();
-  const myAreaByPaper = new Map<string, { slug: string; name: string; hue: string }>();
   for (const pt of paperTaskRows) {
     if (!pt.isPrimary) continue;
     const task = taskById.get(pt.taskId);
@@ -231,9 +222,6 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       const areaName = areaNameByCwcId.get(task.areaCwcId);
       if (areaName) primaryAreaNameByPaper.set(pt.paperId, areaName);
     }
-    // 내 Area: primary task가 taskAreaMap에 있으면 그 area, 없으면(미매핑) misc 폴백(노드 조립에서 처리).
-    const ma = myAreaByTaskId.get(pt.taskId);
-    if (ma) myAreaByPaper.set(pt.paperId, { slug: ma.slug, name: ma.name, hue: ma.hue });
   }
 
   // 레포 맵 (스타순 상위 3, owner/name)
@@ -284,7 +272,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
   //  현재 서버 산출은 없다(아래 타입 주석 참조). 회귀 방어는 tests/graph/wiki-freeze.test.ts.)
 
   // (E-3 §1.10: 구 lane 2패스 추정 — fields/semantic 이웃/개념 다수결 — 은 lane 철거로 제거.
-  //  노드 색·상위 그룹은 이제 myArea(primary task 조인)가 든다. 개념·스텁·미매핑은 misc 기본.)
+  //  노드 색·상위 그룹은 앵커 소속(loadPaperAnchors)이 든다. 스텁·잔여는 회색.)
 
   const tMap = new Map(paperRows.map((p) => [p.id, monthValue(p.publicationDate)] as const));
 
@@ -345,15 +333,17 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       const cwcTrending = (p.trendingScore != null && p.trendingScore > 0) ? p.trendingScore : repoMaxTrending;
       const trendingScore = ghVelocity ?? cwcTrending;
       const trendingSource: "gh" | "cwc" | null = ghVelocity != null ? "gh" : cwcTrending != null ? "cwc" : null;
-      const ma = myAreaByPaper.get(p.id) ?? MISC_AREA;
+      const an = paperAnchorOf(anchorView, p.id);
       return {
         id: p.id,
         kind: "paper" as const,
         title,
         alias: nodeAlias(title),
-        myAreaSlug: ma.slug,
-        myAreaName: ma.name,
-        myAreaHue: ma.hue,
+        anchorId: an.anchorId,
+        anchorSlug: an.slug,
+        anchorName: an.name,
+        anchorHue: an.hue,
+        anchorSims: an.sims,
         t: tMap.get(p.id) ?? null,
         isMilestone: p.isMilestone,
         degree: degreeMap.get(p.id) ?? 0,
@@ -456,9 +446,11 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       kind: "stub",
       title: gap.citedTitle ?? arxivId,
       alias: gap.citedTitle ? nodeAlias(gap.citedTitle) : arxivId,
-      myAreaSlug: MISC_AREA.slug,
-      myAreaName: MISC_AREA.name,
-      myAreaHue: MISC_AREA.hue,
+      anchorId: null,
+      anchorSlug: null,
+      anchorName: null,
+      anchorHue: RESIDUAL_ANCHOR.hue,
+      anchorSims: [],
       t: null,
       isMilestone: false,
       degree: gap.pids.size,
@@ -508,9 +500,11 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       kind: "stub",
       title: arxivId,
       alias: arxivId,
-      myAreaSlug: MISC_AREA.slug,
-      myAreaName: MISC_AREA.name,
-      myAreaHue: MISC_AREA.hue,
+      anchorId: null,
+      anchorSlug: null,
+      anchorName: null,
+      anchorHue: RESIDUAL_ANCHOR.hue,
+      anchorSims: [],
       t: null,
       isMilestone: false,
       degree: referencingPapers.size,

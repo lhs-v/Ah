@@ -1,54 +1,47 @@
 import { describe, it, expect } from "vitest";
-import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, edges, paperReception, citations, paperRepos, tasks, paperTasks, myAreas, taskAreaMap, authors, paperAuthors, institutions, institutionAliases } from "@/db/schema";
+import { papers, edges, paperReception, citations, paperRepos, tasks, paperTasks, authors, paperAuthors, institutions, institutionAliases } from "@/db/schema";
 import { loadGraph2 } from "@/graph/query2";
-import { seedMyAreas } from "@/classify/my-areas";
+import { RESIDUAL_ANCHOR } from "@/anchors/palette";
+import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 
 describe("loadGraph2", () => {
-  it("논문 노드에 내 Area·시간값·이정표·org가 실린다 (E-3 §1.10 lane 철거)", async () => {
+  it("논문 노드에 앵커 칸·시간값·이정표·org가 실린다 — 앵커 0이면 잔여(id·slug·이름 null · 회색 · sims [])", async () => {
     const db = await createTestDb();
     await db.insert(papers).values({
       title: "GPT-3", publicationDate: "2020-05", fields: ["LLM"], org: "OpenAI", isMilestone: true,
     });
-    const g = await loadGraph2(db);
-    const n = g.nodes[0];
+    const n = (await loadGraph2(db)).nodes[0];
     expect(n.kind).toBe("paper");
-    // 태스크 매핑 없으면 misc(회색) 기본 — lane 필드는 제거됨
-    expect(n.myAreaSlug).toBe("misc");
-    expect(n.myAreaName).toBe("기타");
-    expect(n.myAreaHue).toBe("#6b7280");
+    expect([n.anchorId, n.anchorSlug, n.anchorName, n.anchorHue, n.anchorSims]).toEqual([null, null, null, RESIDUAL_ANCHOR.hue, []]);
+    expect((n as Record<string, unknown>).myAreaName).toBeUndefined(); // 은퇴 칸
     expect((n as Record<string, unknown>).lane).toBeUndefined();
     expect(n.t).toBeCloseTo(2020 + 4.5 / 12, 3); // 5월 → 연+월 스케일
     expect(n.isMilestone).toBe(true);
     expect(n.org).toBe("OpenAI");
   });
 
-  it("primary task가 taskAreaMap에 매핑되면 그 내 Area(slug·name·hue)가 실린다", async () => {
+  it("앵커가 있으면 1순위 앵커의 id·slug·name·hue·sims(position 순) · 문턱 미달·임베딩 없음은 잔여", async () => {
     const db = await createTestDb();
-    await seedMyAreas(db);
-    const [area] = await db.select().from(myAreas).where(eq(myAreas.slug, "lm"));
-    const [task] = await db.insert(tasks).values({ cwcId: "t-lm", name: "Language Modeling", slug: "language-modeling" }).returning();
-    await db.insert(taskAreaMap).values({ taskId: task.id, myAreaId: area.id, source: "seed" });
-    const [p] = await db.insert(papers).values({ title: "P", publicationDate: "2021-01", fields: ["LLM"] }).returning();
-    await db.insert(paperTasks).values({ paperId: p.id, taskId: task.id, isPrimary: true });
+    const mk = async (title: string) => (await db.insert(papers).values({ title, publicationDate: "2021-01" }).returning())[0];
+    const p1 = await mk("P1"), p2 = await mk("P2"), p3 = await mk("P3"), p4 = await mk("P4 무임베딩");
+    // μ = (1/3,1/3,1/3). lm 중심 = p1 − μ(p4는 벡터 없어 빠짐) · vis 중심 = p2 − μ · p3는 두 중심과 −0.5 → 잔여.
+    await seedPaperVector(db, p1.id, axis(0, 3));
+    await seedPaperVector(db, p2.id, axis(1, 3));
+    await seedPaperVector(db, p3.id, axis(2, 3));
+    const lm = await seedTaskAnchor(db, { slug: "language-modeling", name: "Language Modeling", paperIds: [p1.id, p4.id] });
+    const vis = await seedTaskAnchor(db, { slug: "object-detection", name: "Object Detection", paperIds: [p2.id] });
     const g = await loadGraph2(db);
-    const n = g.nodes.find((x) => x.id === p.id)!;
-    expect(n.myAreaSlug).toBe("lm");
-    expect(n.myAreaName).toBe("언어모델");
-    expect(n.myAreaHue).toBe("#6f9dff");
-  });
-
-  it("primary task가 미매핑이면 misc 폴백 (인박스 수집 태스크)", async () => {
-    const db = await createTestDb();
-    await seedMyAreas(db);
-    // taskAreaMap에 넣지 않은 태스크 — 미매핑
-    const [task] = await db.insert(tasks).values({ cwcId: "t-x", name: "Weird Task", slug: "weird-task" }).returning();
-    const [p] = await db.insert(papers).values({ title: "P", publicationDate: "2021-01" }).returning();
-    await db.insert(paperTasks).values({ paperId: p.id, taskId: task.id, isPrimary: true });
-    const g = await loadGraph2(db);
-    const n = g.nodes.find((x) => x.id === p.id)!;
-    expect(n.myAreaSlug).toBe("misc");
+    const node = (id: string) => g.nodes.find((x) => x.id === id)!;
+    expect([node(p1.id).anchorId, node(p1.id).anchorSlug, node(p1.id).anchorName])
+      .toEqual([lm.anchorId, "language-modeling", "Language Modeling"]);
+    expect([node(p2.id).anchorId, node(p2.id).anchorName]).toEqual([vis.anchorId, "Object Detection"]);
+    expect(node(p1.id).anchorHue).not.toBe(node(p2.id).anchorHue); // position 0·1 → 팔레트 두 색
+    expect(node(p1.id).anchorSims).toHaveLength(2);
+    expect(node(p1.id).anchorSims[0]).toBeCloseTo(1, 6);
+    expect(node(p1.id).anchorSims[1]).toBeCloseTo(-0.5, 6);
+    expect([node(p3.id).anchorId, node(p3.id).anchorName, node(p3.id).anchorHue]).toEqual([null, null, RESIDUAL_ANCHOR.hue]);
+    expect([node(p4.id).anchorId, node(p4.id).anchorSims]).toEqual([null, []]); // R3 — 벡터 없으면 byPaper 밖
   });
 
   it("orgs는 별칭 원장으로 접는다 — 상위 있으면 상위 name · 없으면 자기 name · 미접힘은 raw trim(기관 스펙 §7 normalizeOrg 흡수)", async () => {

@@ -13,7 +13,7 @@ import {
 import {
   makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath, bundleGroups,
   seriateAreas, buildSectors, assignAngles, actorLayout, conceptLayout, matchNodes, dockItems,
-  venueLayout, VENUE_UNDATED_X, VENUE_UNDATED_BIN,
+  venueLayout, VENUE_UNDATED_X, VENUE_UNDATED_BIN, sectorTaskKey, sectorTaskSlug,
   R_CORE, R_MAX, GAMMA, type Jitter, type SectorSpan,
 } from "@/graph/singularity";
 import { buildVenueLanes } from "@/graph/venue-lanes";
@@ -38,6 +38,8 @@ import {
 } from "./satellite-encoding";
 import { cometColor } from "./comet-color";
 import { topAreaLabels, showsAreaKey, areaCountsFromNodes, type AreaCount } from "@/graph/area-legend";
+import { RESIDUAL_ANCHOR } from "@/anchors/palette"; // 순수 상수(클라 번들 안전 — 잔여 키·이름·색 한 벌)
+import type { ClusterPole } from "@/graph/anchor-cluster";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -96,7 +98,7 @@ function LegendRow(props: LegendRowProps) {
 
 /** 범례 패널(V-7) — 기본 접힘(<details> — secondary-row 접이식 문법 재사용). 모드별로 무의미한 항목 숨김:
  *  venue=레인·별·분야색만 + 점화색 / 그 외 모드=점화·엣지·노드·위성·스텁, 혜성·시대 서사는 계보 전용.
- *  G-1: 마지막 절 = 분야색 키. 노드 채움이 myAreaHue인데(전 모드) Area 키는 계보 전용 칩 행뿐이라
+ *  G-1: 마지막 절 = 분야색 키. 노드 채움이 anchorHue인데(전 모드) Area 키는 계보 전용 칩 행뿐이라
  *  비계보 4모드에선 색이 무엇을 뜻하는지 알 방법이 없었다 — 노출 조건은 showsAreaKey가 판정한다. */
 function LegendPanel({ mode, areas, venueFieldColor }: { mode: string; areas: AreaCount[]; venueFieldColor: boolean }) {
   const venue = mode === "venue";
@@ -112,13 +114,13 @@ function LegendPanel({ mode, areas, venueFieldColor }: { mode: string; areas: Ar
         {venue ? (
           <>
             <LegendRow kind="line" color={LEGEND.lane} label="레인 = 출처(면적=편수)" />
-            <LegendRow color={LEGEND.sibling} label="별 = 논문(분야색 토글=내 Area색)" />
+            <LegendRow color={LEGEND.sibling} label="별 = 논문(분야색 토글=앵커색)" />
           </>
         ) : (
           <>
             <LegendRow kind="line" color={LEGEND.ambient} label="크림 선 = 상시 인용" />
             <LegendRow kind="line" color={LEGEND.sibling} label="백색 선 = 형제(점화 중 계보 내부 결속)" />
-            {/* 노드 채움색은 Area hue(drawHue = n.myAreaHue)라 단일 견본이 존재할 수 없다 — 이 줄은
+            {/* 노드 채움색은 Area hue(drawHue = n.anchorHue)라 단일 견본이 존재할 수 없다 — 이 줄은
                 색이 아니라 크기·밝기 축을 가르치므로 견본을 비운다(구 구현은 형제선 백색을 차용해
                 바로 아래 위성 disc 견본과 붙어 판독이 어려웠다). */}
             <LegendRow kind="none" label="노드 크기 = 피인용 · 밝기 = 영향력 인용" />
@@ -138,9 +140,9 @@ function LegendPanel({ mode, areas, venueFieldColor }: { mode: string; areas: Ar
             범례가 무한히 자란다. 나머지는 "그 외 N편"으로 접어 생략을 숨기지 않는다. */}
         {areaKey && areaKey.rows.length > 0 && (
           <>
-            <div style={{ marginTop: 3, opacity: 0.75 }}>분야색 = 내 Area(편수 상위)</div>
+            <div style={{ marginTop: 3, opacity: 0.75 }}>분야색 = 앵커(편수 상위)</div>
             {areaKey.rows.map((a) => (
-              <LegendRow key={a.name} color={a.hue} label={a.name} />
+              <LegendRow key={a.key ?? a.name} color={a.hue} label={a.name} />
             ))}
             {areaKey.restCount > 0 && <LegendRow kind="none" label={`그 외 ${areaKey.restCount}편`} />}
           </>
@@ -162,14 +164,7 @@ const VENUE_W = 1600, VENUE_H = 1000;      // 배치 폭·높이(원점 중심 �
 // E-2 §1.2: force 상시 시뮬레이션 폐지 — 위치=정보 고정. 배치는 useMemo 1회 계산·fx/fy 고정.
 // 좌표 캐시(g3:coords)도 폐지 — 결정적 배치라 재방문 안정성이 캐시 없이 보장된다.
 const MISC_TASK = "_misc";        // primaryTaskSlug 없는 논문의 가상 태스크
-// E-3 §1.10: 상위 그룹 = 내 Area(myAreaName). misc("기타")는 항상 최후미 — seriate에서 제외 후 부착.
-//   misc myArea의 표시명이 "기타"라 구 OTHER_AREA 가상 처리 로직이 그대로 흡수한다(가상 Area 생성 없음).
-//   ⚠ 리터럴 사본(의도) — 원천은 my-areas.ts MISC_AREA. 이 파일은 클라 컴포넌트라 DB 계층
-//   (my-areas→drizzle·schema)을 import하지 않는 규율(위 NONE_SLUG "클라 안전 상수" 주석과 동일)을
-//   지키느라 값만 복제한다. 원천이 바뀌면 여기도(+view3.ts LANE_HUE["기타"] — 같은 클라 계열 사본).
-//   서버 쪽 사본(library·paper-hub-data·lens-queries·api/sky·authors)은 S-Task C에서 전부 import 파생으로 전환됨.
-const MISC_AREA_NAME = "기타";
-const MISC_AREA_HUE = "#6b7280";
+// 앵커 묶음 §3: 상위 그룹 = 1순위 앵커(키 anchorId · 잔여 RESIDUAL_ANCHOR.key, 항상 최후미) — 키·이름·색은 palette 한 벌(순수 import, 사본 없음).
 // 렌더 가시 노드 술어(F-1 §6.6 ①): 지도에 실제 보이는 것 = active 실물 논문 + 스텁.
 //   renderData·검색(matchNodes 대상)·비계보 사전 배치가 공유 — "보이는 것들의 관계 공간" 단일 문법.
 //   (shelved·pending_entry가 검색에 잡히면 보이지 않는 노드를 선택·점화하는 유령 상태가 생긴다 — 07-16 검토.)
@@ -408,45 +403,53 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     //   관계" 공간. 내린(shelved)·미입장(pending_entry) 논문은 공간에서 빠져 자리를 재배분한다.
     //   mapStatus 변경으로 이 useMemo가 재계산되면 프레임 루프가 남은 노드를 400ms lerp로 새 배치에 이앙.
     const papers = graph.nodes.filter((n) => n.kind === "paper" && n.mapStatus === "active");
-    // E-3 §1.10: 상위 그룹 = 내 Area(myAreaName). 소섹터 = CWC Task(primaryTaskSlug). 색은 노드가 든다(myAreaHue).
-    // 1) task 집계: primaryTaskSlug→{areaName=myAreaName,count}. slug 없으면 가상 태스크 _misc(내 Area는 노드의 myAreaName).
+    // 앵커 묶음 §3: 상위 그룹 = 1순위 앵커. 그룹 **키**는 anchorId(잔여 = RESIDUAL_ANCHOR.key — 판정 R17: 이름이 같은
+    //   개념·태스크 앵커가 한 섹터로 합쳐지지 않게), 화면 글자는 areaNameOf(키)·색은 areaHueOf(키)로 읽는다.
+    //   소섹터 = (그룹 키, CWC Task) 쌍(sectorTaskKey) — 소속이 논문별 임베딩 계산이라 한 태스크의 논문이 여러 앵커에
+    //   흩어질 수 있고, 태스크 단독 키면 "첫 노드의 앵커"가 태스크 전체를 가져가 섹터 = 앵커가 깨진다.
+    // 1) task 집계: 소섹터 키 → {areaName = 그룹 키, count}. slug 없으면 가상 태스크 _misc.
     const taskMap = new Map<string, { areaName: string; count: number }>();
-    const taskOfNode = new Map<string, string>(); // nodeId → taskSlug(가상 포함)
-    const areaByNode = new Map<string, string>();  // nodeId → 내 Area명(myAreaName)
-    const areaHueByName = new Map<string, string>(); // 내 Area명 → hue(노드가 들고 온 myAreaHue)
+    const taskOfNode = new Map<string, string>(); // nodeId → 소섹터 키(가상 포함)
+    const areaByNode = new Map<string, string>();  // nodeId → 그룹 키
+    // 그룹 키 → 이름·색(노드가 든 anchorName·anchorHue). 잔여는 처음부터 palette 한 벌로 채운다.
+    const areaMeta = new Map<string, { name: string; hue: string }>([
+      [RESIDUAL_ANCHOR.key, { name: RESIDUAL_ANCHOR.name, hue: RESIDUAL_ANCHOR.hue }],
+    ]);
     // 범례 Top-N 입력(G-1). 위 루프에 끼워 넣지 않고 area-legend의 공유 규칙에 맡긴다 — 통계 도넛
     //   (map-stats.areaCounts)과 같은 규칙임을 계약 테스트가 사본이 아닌 실물로 검증할 수 있게.
     //   노드 ~100개에 대한 2회차 O(n) 순회 비용으로 "두 범례가 다른 말을 하지 않게"를 산다.
     const areaCounts = areaCountsFromNodes(graph.nodes);
     for (const n of papers) {
-      const slug = n.primaryTaskSlug ?? MISC_TASK;
-      const area = n.myAreaName;
-      taskOfNode.set(n.id, slug);
+      const area = n.anchorId ?? RESIDUAL_ANCHOR.key;
+      const key = sectorTaskKey(area, n.primaryTaskSlug ?? MISC_TASK);
+      taskOfNode.set(n.id, key);
       areaByNode.set(n.id, area);
-      if (!areaHueByName.has(area)) areaHueByName.set(area, n.myAreaHue);
-      const t = taskMap.get(slug);
-      // 한 태스크의 상위 Area는 노드의 myArea로 확정(taskAreaMap 1:1). 첫 노드 기준(동일 태스크=동일 area).
+      if (!areaMeta.has(area)) areaMeta.set(area, { name: n.anchorName ?? RESIDUAL_ANCHOR.name, hue: n.anchorHue });
+      const t = taskMap.get(key);
       if (t) t.count += 1;
-      else taskMap.set(slug, { areaName: area, count: 1 });
+      else taskMap.set(key, { areaName: area, count: 1 });
     }
-    if (!areaHueByName.has(MISC_AREA_NAME)) areaHueByName.set(MISC_AREA_NAME, MISC_AREA_HUE);
-    // 2) 내 Area 목록 — "기타"(misc)는 항상 최후미. seriate는 "기타" 제외 후 부착.
+    // 2) 앵커 그룹 목록 — 잔여는 항상 최후미. seriate는 잔여 제외 후 부착. 입력은 이름순(키는 uuid라 뜻 없는 순서 —
+    //    같은 데이터가 같은 섹터 순서를 내게), 이름이 같으면 키순.
     const areaSet = new Set<string>();
     for (const t of taskMap.values()) areaSet.add(t.areaName);
-    const realAreas = [...areaSet].filter((a) => a !== MISC_AREA_NAME).sort();
-    // 3) 내 Area 간 load flow 집계(seriate 입력) — 두 끝점의 myArea 쌍(무방향).
-    const areaOf = (id: string): string => areaByNode.get(id) ?? MISC_AREA_NAME;
+    const nameOfKey = (k: string): string => areaMeta.get(k)?.name ?? RESIDUAL_ANCHOR.name;
+    const realAreas = [...areaSet]
+      .filter((a) => a !== RESIDUAL_ANCHOR.key)
+      .sort((a, b) => nameOfKey(a).localeCompare(nameOfKey(b), "ko") || (a < b ? -1 : a > b ? 1 : 0));
+    // 3) 앵커 그룹 간 load flow 집계(seriate 입력) — 두 끝점의 그룹 키 쌍(무방향).
+    const areaOf = (id: string): string => areaByNode.get(id) ?? RESIDUAL_ANCHOR.key;
     const flows = new Map<string, number>();
     for (const l of graph.links) {
       if (l.type !== "cites" || l.tier !== "load") continue;
       const sa = areaOf(l.source), ta = areaOf(l.target);
-      if (!sa || !ta || sa === ta || sa === MISC_AREA_NAME || ta === MISC_AREA_NAME) continue;
+      if (!sa || !ta || sa === ta || sa === RESIDUAL_ANCHOR.key || ta === RESIDUAL_ANCHOR.key) continue;
       const k = sa < ta ? `${sa}|${ta}` : `${ta}|${sa}`;
       flows.set(k, (flows.get(k) ?? 0) + 1);
     }
     const seriated = seriateAreas(realAreas, flows);
-    const hasMisc = [...taskMap.values()].some((t) => t.areaName === MISC_AREA_NAME);
-    const areaOrder = hasMisc ? [...seriated, MISC_AREA_NAME] : seriated;
+    const hasMisc = [...taskMap.values()].some((t) => t.areaName === RESIDUAL_ANCHOR.key);
+    const areaOrder = hasMisc ? [...seriated, RESIDUAL_ANCHOR.key] : seriated;
     // 4) 섹터 배치
     const { areas, tasks } = buildSectors(areaOrder, taskMap);
     // 5) 부모 맵(바리센트릭): load 인용의 조상(target 방향) — grade 가중. cites는 source=신→target=구.
@@ -481,7 +484,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       arr.push(l.source);
       linkTargets.set(l.target, arr);
     }
-    const miscSector = areas.get(MISC_AREA_NAME);
+    const miscSector = areas.get(RESIDUAL_ANCHOR.key);
     stubs.forEach((n, i) => {
       const conn = (linkTargets.get(n.id) ?? []).map((pid) => pos.get(pid)?.baseAngle).filter((a): a is number => a != null);
       let a: number;
@@ -496,17 +499,18 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         a = -Math.PI / 2 + (i / Math.max(1, stubs.length)) * Math.PI * 2;
       }
       const r = n.t != null ? radial.radius(n.t) : R_MAX;
-      pos.set(n.id, { baseAngle: a, baseRadius: r, area: MISC_AREA_NAME, absorbed: false });
+      pos.set(n.id, { baseAngle: a, baseRadius: r, area: RESIDUAL_ANCHOR.key, absorbed: false });
     });
 
-    return { pos, areas, tasks, areaOrder, areaHueByName, areaCounts };
+    return { pos, areas, tasks, areaOrder, areaMeta, areaCounts };
   }, [graph, radial, maxYear]);
-  // 내 Area명 → hue 조회(노드가 들고 온 myAreaHue). 섹터·칩·라벨이 areaHue(name) 대신 소비.
-  const areaHueOf = (name: string): string => layout.areaHueByName.get(name) ?? MISC_AREA_HUE;
+  // 그룹 키(anchorId | 잔여) → 색·이름 조회(노드가 들고 온 anchorHue·anchorName). 섹터·칩·라벨·도넛이 소비.
+  const areaHueOf = (key: string): string => layout.areaMeta.get(key)?.hue ?? RESIDUAL_ANCHOR.hue;
+  const areaNameOf = (key: string): string => layout.areaMeta.get(key)?.name ?? RESIDUAL_ANCHOR.name;
   // 범례 분야색 절 입력(G-1) — 칩 행과 같은 원천(areaOrder·areaHueOf)에 활성 편수만 얹는다.
   //   Top-N 선별·0편 제외는 topAreaLabels가 한다(여기서 걸러 두 규칙이 갈라지지 않게).
-  const legendAreas: AreaCount[] = layout.areaOrder.map((name) => ({
-    name, hue: areaHueOf(name), count: layout.areaCounts.get(name) ?? 0,
+  const legendAreas: AreaCount[] = layout.areaOrder.map((key) => ({
+    key, name: areaNameOf(key), hue: areaHueOf(key), count: layout.areaCounts.get(key) ?? 0,
   }));
 
   // 결정적 진동 파라미터 캐시(§1): 노드별 위상·주기. graph 불변이면 고정.
@@ -704,7 +708,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     dockGeomRef.current = { region: { x, y, w, h }, dots };
   };
 
-  // 노드 호버 티커(§3.5 개정 07-16): 호버 선(구 L1 승격 직선) 대신 정보를 준다 — 제목·연도·내 Area·인용.
+  // 노드 호버 티커(§3.5 개정 07-16): 호버 선(구 L1 승격 직선) 대신 정보를 준다 — 제목·연도·앵커·인용.
   //   노드 좌표에 앵커(커서 추적 아님 — 리페인트 시점과 무관하게 안정, 라벨이 안 보이는 저·중 줌에서 특히 유효).
   //   도크 티커와 동시 표시 방지. 개념 노드는 버블이라 제외.
   const drawHoverTicker = (ctx: CanvasRenderingContext2D) => {
@@ -719,10 +723,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const title = n.title.length > 48 ? `${n.title.slice(0, 47)}…` : n.title;
     const year = n.t != null ? Math.floor(n.t) : null;
-    // 메타 줄: 실물=연도·내 Area·인용수 / 스텁=코퍼스 밖(+연도)·수집 힌트. 없는 값은 조용히 생략.
+    // 메타 줄: 실물=연도·앵커·인용수 / 스텁=코퍼스 밖(+연도)·수집 힌트. 없는 값은 조용히 생략.
     const meta = n.kind === "stub"
       ? `코퍼스 밖${year != null ? ` · ${year}` : ""} — 클릭해 수집`
-      : [year != null ? String(year) : null, n.myAreaName, n.citationCount != null ? `인용 ${n.citationCount.toLocaleString()}` : null]
+      : [year != null ? String(year) : null, n.anchorName ?? RESIDUAL_ANCHOR.name, n.citationCount != null ? `인용 ${n.citationCount.toLocaleString()}` : null]
           .filter(Boolean).join(" · ");
     ctx.font = "11px sans-serif";
     const tw = Math.max(ctx.measureText(title).width, meta ? ctx.measureText(meta).width : 0);
@@ -1049,7 +1053,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   // (구 venueFlows: 출처 간 지식 흐름을 레인 쌍으로 방향 집계 — 리본 렌더 전용이었다. v5에서 리본 제거,
   //  v6에서 useMemo 자체 삭제. 클릭 카드의 오가는 출처(inflow/outflow)는 buildVenueCard가 graph.links에서
   //  독립 재집계하므로 이 집계는 소비처 0의 유령이었다.)
-  // B — 분야색 토글(기본 ON): venue 모드 별을 myAreaHue로 칠한다. 토글 OFF 시만 중립 청백 안정 축.
+  // B — 분야색 토글(기본 ON): venue 모드 별을 anchorHue로 칠한다. 토글 OFF 시만 중립 청백 안정 축.
   //   (구 기본 OFF는 Area 진화 미성숙 대응이었으나, 사용자 요청으로 기본 ON — 07-20.)
   const [venueFieldColor, setVenueFieldColor] = useState(true);
   // venue 모드 동적 효과 토글(§venue-fx, v5 07-20): drift·pulse 2종(입자는 리본과 함께 제거). reducedMotion이면 스킵.
@@ -1067,7 +1071,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     // D — mapStatus 필터: venueLanes·venuePos와 동일 기준(active만). 셸브 논문이 카드에 섞이는 문제 방지.
     const nodes = graph.nodes
       .filter((n) => n.kind === "paper" && n.mapStatus === "active")
-      .map((n) => ({ id: n.id, title: n.title ?? "(제목 없음)", venueSlug: n.venueSlug, venueShort: n.venueShort, t: n.t, citationCount: n.citationCount, myAreaSlug: n.myAreaSlug, myAreaName: n.myAreaName, myAreaHue: n.myAreaHue }));
+      .map((n) => ({ id: n.id, title: n.title ?? "(제목 없음)", venueSlug: n.venueSlug, venueShort: n.venueShort, t: n.t, citationCount: n.citationCount, anchorId: n.anchorId, anchorName: n.anchorName, anchorHue: n.anchorHue }));
     const links = graph.links.map((l) => ({
       source: typeof l.source === "string" ? l.source : (l.source as any).id,
       target: typeof l.target === "string" ? l.target : (l.target as any).id,
@@ -1280,25 +1284,43 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
   //    흐름은 클릭 카드(buildVenueCard)의 inflow/outflow에서만 노출 — 카드가 graph.links에서 독립 재집계한다.
   //    (구 drawVenueRibbons: 무게중심 아크 리본 + 방향 그라데이션 + 해류 입자. v6에서 venueFlows까지 삭제.)
 
-  // cluster 배치(§1.6): 임베딩 PCA — 서버 API(/api/graph/cluster)에서 1회 fetch(임베딩 원본 미전송).
-  //   군집 모드 첫 진입 시 로드. 실패·미로드면 빈 맵 → 프레임 루프가 geneology 좌표 폴백.
+  // cluster 배치(§1.6 · 앵커 묶음 §3): 서버(/api/graph/cluster)가 재료 있는 앵커 ≥1이면 극점 배치 + 극점, 아니면 PCA를 준다.
+  //   실패·미로드면 빈 맵 → 프레임 루프가 geneology 좌표 폴백. 가드는 "이 graph에 대해 한 번" — 범례(T7)가 앵커를
+  //   바꾸면 router.refresh로 새 graph가 오고 좌표·극점도 다시 받는다.
   const [clusterPos, setClusterPos] = useState<Map<string, { x: number; y: number }>>(new Map());
+  const [clusterPoles, setClusterPoles] = useState<ClusterPole[]>([]);
   const [clusterFailed, setClusterFailed] = useState(false); // 실패 시 좌상단 배지 표시(M-4)
-  const clusterFetchedRef = useRef(false);
+  const clusterFetchedForRef = useRef<Graph2 | null>(null);
   useEffect(() => {
-    if (mode !== "cluster" || clusterFetchedRef.current) return;
-    clusterFetchedRef.current = true;
+    if (mode !== "cluster" || clusterFetchedForRef.current === graph) return;
+    clusterFetchedForRef.current = graph;
     let cancelled = false;
     fetch("/api/graph/cluster")
       .then((r) => r.json())
-      .then((d: { pos?: Record<string, { x: number; y: number }> }) => {
+      .then((d: { pos?: Record<string, { x: number; y: number }>; poles?: ClusterPole[] }) => {
         if (cancelled) return;
         if (!d.pos) { setClusterFailed(true); return; }
+        setClusterFailed(false);
         setClusterPos(new Map(Object.entries(d.pos)));
+        setClusterPoles(d.poles ?? []);
       })
       .catch(() => { if (!cancelled) setClusterFailed(true); });
     return () => { cancelled = true; };
-  }, [mode]);
+  }, [mode, graph]);
+  // 앵커 극점 라벨 — post 초입(월드 변환 층)에서 극점 바깥 8%에 앵커 색으로. 글자 문법은 계보 섹터 라벨(⑤)과 같다.
+  const drawClusterPoles = (ctx: CanvasRenderingContext2D, globalScale: number) => {
+    if (clusterPoles.length === 0) return;
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `${Math.max(11, 15 / globalScale)}px sans-serif`;
+    ctx.globalAlpha = 0.8;
+    for (const p of clusterPoles) {
+      ctx.fillStyle = p.hue;
+      ctx.fillText(p.name, p.x * 1.08, p.y * 1.08);
+    }
+    ctx.restore();
+  };
 
   // 조직 hull·조직 간 번들(actor 모드 전용, §1.6 Step 3). 조직→소속 논문 id.
   const actorOrgGroups = useMemo(() => {
@@ -1570,14 +1592,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     return centerOnNode(node); // 좌표 대기 후 centerAt+zoom(단일 출처) — 정리 함수 그대로 반환
   }, [fgReady, initialFocusId, graph, centerOnNode, mode, arrive, reducedMotion]);
 
-  // §Task 10 ?task= 딥링크: /graph?task=<slug>로 진입 시 해당 Task 소섹터로 centerAt + 그 태스크의 내 Area 격리 on.
+  // §Task 10 ?task= 딥링크: /graph?task=<slug>로 진입 시 해당 Task 소섹터로 centerAt + 그 태스크의 앵커 그룹 격리 on.
   //   조합 순서 mode→task→focus: task 격리는 geneology 전제(§1.5)라, task 진입은 geneology로 되돌린다(mode 시딩 위에 얹음).
   //   센터링 = 그 태스크 소속 노드들의 실좌표 중심(회전·전이 반영). focus 폴링과 동형(좌표 대기).
   useEffect(() => {
     if (!fgReady || taskFiredRef.current) return;
     const taskSlug = new URLSearchParams(window.location.search).get("task");
     if (!taskSlug) return;
-    const sector = layout.tasks.get(taskSlug);
+    // 소섹터가 (앵커 그룹, 태스크) 쌍이라 한 태스크가 여러 소섹터일 수 있다 — 가장 넓은(= 편수 많은) 소섹터의 그룹을 격리한다.
+    const sector = [...layout.tasks].filter(([k]) => sectorTaskSlug(k) === taskSlug).map(([, s]) => s)
+      .sort((a, b) => b.span - a.span)[0];
     if (!sector) { taskFiredRef.current = true; return; } // 소섹터 없음(내 논문 0) — 조용히 소진
     taskFiredRef.current = true;
     // geneology + 해당 Area 격리(섹터·격리는 계보 모드 전용).
@@ -1616,7 +1640,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       : isVisibleNode(n);
 
   // 검색 매치(§4 고도화): matchNodes 순수 함수로 직접 매치 집합(k-홉 없음). 매치 노드만 선명·나머지 dimSet 문법 감쇠.
-  //   매치 대상 = 제목·별칭·org(들)·primaryTaskSlug·CWC areaName·내 Area(myAreaName)·methodSlugs(matchNodes가 단일 지점). 빈 질의는 null(디밍 미적용).
+  //   매치 대상 = 제목·별칭·org(들)·primaryTaskSlug·CWC areaName·앵커(anchorName)·methodSlugs(matchNodes가 단일 지점). 빈 질의는 null(디밍 미적용).
   const searchMatch = useMemo(() => {
     // 보이는 노드만(nodeVisible 래퍼) — shelved·pending이 잡히면 Enter가 보이지 않는 노드를 선택·점화한다(07-16 검토).
     //   venue 모드에서는 스텁·개념도 제외(A).  내린 논문은 도크·서재가 검색 아닌 복원 경로.
@@ -1982,7 +2006,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
                   }}
                 >
                   <span style={{ width: 8, height: 8, borderRadius: "50%", background: areaHueOf(area) }} />
-                  {area}
+                  {areaNameOf(area)}
                 </button>
               );
             })}
@@ -2274,7 +2298,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             ctx.globalAlpha = 1;
           }
           // ⑤ Area 라벨(§1.5 줌 LOD): zoom<0.5 → Area명만(호 바깥), ≥0.5 → Task명 추가(소섹터 중앙·수평).
-          //   라벨은 항상 수평(회전 무관). 라벨색=내 Area hue(노드 소유). Area 격리 시 선택 밖은 흐리게.
+          //   라벨은 항상 수평(회전 무관). 라벨색=앵커 hue(노드 소유) · 글자=areaNameOf(키). Area 격리 시 선택 밖은 흐리게.
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           for (const [name, sec] of layout.areas) {
@@ -2285,15 +2309,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             ctx.globalAlpha = dim ? 0.25 : 0.7;
             ctx.fillStyle = areaHueOf(name);
             ctx.font = `${Math.max(11, 15 / globalScale)}px sans-serif`;
-            ctx.fillText(name, Math.cos(mid) * rLabel, Math.sin(mid) * rLabel);
+            ctx.fillText(areaNameOf(name), Math.cos(mid) * rLabel, Math.sin(mid) * rLabel);
             if (globalScale >= 0.5) {
               ctx.font = `${Math.max(9, 11 / globalScale)}px sans-serif`;
               ctx.globalAlpha = dim ? 0.18 : 0.42;
-              for (const [slug, tsec] of layout.tasks) {
+              for (const [key, tsec] of layout.tasks) {
                 if (tsec.areaName !== name || tsec.span < 1e-3) continue;
                 const tmid = tsec.start + tsec.span / 2 + sceneRot; // C-1: 위치만 회전
                 const tr = R_MAX * 0.5;
-                ctx.fillText(slug, Math.cos(tmid) * tr, Math.sin(tmid) * tr);
+                ctx.fillText(sectorTaskSlug(key), Math.cos(tmid) * tr, Math.sin(tmid) * tr);
               }
             }
           }
@@ -2504,6 +2528,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         onRenderFramePost={(ctx: CanvasRenderingContext2D, globalScale: number) => {
           // G-3: 출처 라벨은 노드 위 층(post 초입 — 월드 변환 유지 상태)에서 그린다. 도크·티커는 그 뒤(스크린 고정층).
           if (mode === "venue") drawVenueLabels(ctx, globalScale, venueLabelFadeRef.current);
+          if (mode === "cluster" && modeTransitionRef.current == null) drawClusterPoles(ctx, globalScale); // 앵커 극점 라벨(월드 좌표 — 전이 중엔 숨김)
           drawDock(ctx); drawHoverTicker(ctx);
         }}
         // 상시화(§3.1): renderData가 하중 cites뿐이라 링크를 무조건 커스텀 렌더(상시 잉크 = tier==="load").
@@ -2675,9 +2700,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           // 표본 30 상한 가짜 스케일 → 실제 영향력 인용 log(§2.1). influential 미수확(null)은 발광 0.
           const glow = Math.min(1, Math.log10(1 + (n.influentialCitationCount ?? 0)) / 4);
           const bright = Math.round(glow * 5) / 5;
-          // 채움은 항상 내 Area색(노드가 든 myAreaHue) — 점화 역할은 링이 말한다(채움 덮기 폐지: 점화 중에도 Area·수용 밝기 식별 유지)
+          // 채움은 항상 앵커색(노드가 든 anchorHue) — 점화 역할은 링이 말한다(채움 덮기 폐지: 점화 중에도 Area·수용 밝기 식별 유지)
           // B — venue 모드는 분야색 토글 OFF 시 안정 중립색(청백 #8aa0c8). Area 진화 미성숙 대응(스펙 §97~104).
-          const drawHue = (mode === "venue" && !venueFieldColor) ? "#8aa0c8" : n.myAreaHue;
+          const drawHue = (mode === "venue" && !venueFieldColor) ? "#8aa0c8" : n.anchorHue;
           const natural = 0.55 + bright * 0.45; // 밝기 = reception (이중 인코딩, 스펙 §3)
           let alpha = natural;
           let ringColor: string | null = null; // 역할 링: 선택 흰·조상 금·후손 청록
@@ -3041,6 +3066,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           stats={stats}
           unreadPct={unreadPct}
           areaHueOf={areaHueOf}
+          areaNameOf={areaNameOf}
           onClose={() => setStatsOpen(false)}
           onStubClick={(arxivId) => {
             // 스텁 Top5 클릭 → 해당 스텁 노드로 centerAt(있으면). 스텁 id = "stub:{arxivId}".
@@ -3091,7 +3117,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
       ))}
       {/* 계보 카드(미니 허브): 확장 데이터는 cardExtra prop 주입(카드 fetch 금지). 행동 줄 = 허브·수집·내리기. */}
       <LineageCard
-        node={!selected ? null : { id: selected.id, title: selected.title, hue: selected.myAreaHue, isStub: selected.kind === "stub" }}
+        node={!selected ? null : { id: selected.id, title: selected.title, hue: selected.anchorHue, isStub: selected.kind === "stub" }}
         extra={cardExtra}
         onClose={() => setSelected(null)}
         // 카드 호버 스포트라이트(07-17, 07-20 전 모드 개방): 행 호버 → 지도 그 노드 강조(확대+흰 링).
@@ -3107,7 +3133,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           ? () => {
               const sn = selected as G2Node & { x?: number; y?: number };
               const sc = sn.x != null && sn.y != null ? fgRef.current?.graph2ScreenCoords?.(sn.x, sn.y) : null;
-              if (sc && !reducedMotion) setEjects((es) => [...es, { key: ejectKeyRef.current++, pid: selected.id, x: sc.x, y: sc.y, hue: selected.myAreaHue }]);
+              if (sc && !reducedMotion) setEjects((es) => [...es, { key: ejectKeyRef.current++, pid: selected.id, x: sc.x, y: sc.y, hue: selected.anchorHue }]);
               changeMapStatus(selected.id, "shelved");
               setSelected(null);
             }
@@ -3148,7 +3174,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
 
 // ── 통계 패널 컴포넌트(§1.9 Task 10 Step 3): 미니 캔버스 히스토그램·도넛을 자체 ref로 그린다. ──
 function StatsPanel({
-  stats, unreadPct, areaHueOf, onClose, onStubClick,
+  stats, unreadPct, areaHueOf, areaNameOf, onClose, onStubClick,
 }: {
   stats: {
     yearHistogram: Record<string, number>;
@@ -3158,7 +3184,8 @@ function StatsPanel({
     pendingCitations: number;
   } | null;
   unreadPct: number | null;
-  areaHueOf: (name: string) => string;
+  areaHueOf: (key: string) => string;
+  areaNameOf: (key: string) => string;
   onClose: () => void;
   onStubClick: (arxivId: string) => void;
 }) {
@@ -3168,8 +3195,8 @@ function StatsPanel({
   //   얹지 않고 아래 DOM 줄로 내려 적는다 — 아크는 stats 변경 시 useEffect 1회만 그리므로 텍스트가
   //   프레임 루프에 얹히지 않는다(범례 절과 동일 함수 = 도넛과 범례가 같은 순서·같은 접기 규칙).
   const areaTop = useMemo(
-    () => (stats ? topAreaLabels(Object.entries(stats.areaCounts).map(([name, count]) => ({ name, hue: areaHueOf(name), count }))) : null),
-    [stats, areaHueOf],
+    () => (stats ? topAreaLabels(Object.entries(stats.areaCounts).map(([key, count]) => ({ key, name: areaNameOf(key), hue: areaHueOf(key), count }))) : null),
+    [stats, areaHueOf, areaNameOf],
   );
   useEffect(() => {
     if (!stats) return;
@@ -3202,7 +3229,7 @@ function StatsPanel({
         ctx.clearRect(0, 0, W, H);
         const entries = Object.entries(stats.areaCounts);
         const total = entries.reduce((s, [, n]) => s + n, 0) || 1;
-        // 도넛 색은 항목의 내 Area hue(areaHueOf) — 섹터·칩과 동일 색 원천(위치 팔레트 폐기).
+        // 도넛 색은 항목(앵커 키)의 hue(areaHueOf) — 섹터·칩과 동일 색 원천(위치 팔레트 폐기).
         let a0 = -Math.PI / 2;
         entries.forEach(([name, n]) => {
           const a1 = a0 + (n / total) * Math.PI * 2;
@@ -3265,12 +3292,12 @@ function StatsPanel({
             </div>
           </div>
           {/* 도넛 Top3 텍스트(G-1 — 색 단독 채널 해소): [색점][분야명][편수]. 나머지는 "그 외 N"으로 접는다
-              ("기타"는 실제 Area명(MISC_AREA_NAME)이라 접기 라벨로 쓰면 같은 줄 문법이 두 뜻을 갖는다).
+              ("잔여"는 실제 그룹명(RESIDUAL_ANCHOR.name)이라 접기 라벨로 쓰면 같은 줄 문법이 두 뜻을 갖는다).
               도넛 아래 전폭 배치 — 72px 열 안에 넣으면 한글 분야명이 대부분 말줄임된다. */}
           {areaTop && areaTop.rows.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 2, marginTop: 6 }}>
               {areaTop.rows.map((a) => (
-                <div key={a.name} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11 }}>
+                <div key={a.key ?? a.name} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11 }}>
                   <span style={{ flex: "0 0 8px", width: 8, height: 8, borderRadius: "50%", background: a.hue }} />
                   <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={a.name}>{a.name}</span>
                   <span style={{ color: "var(--muted)", flexShrink: 0 }}>{a.count}</span>

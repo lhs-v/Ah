@@ -1,7 +1,8 @@
 /** 출처 클릭 카드 집계(스펙 §출처 클릭, 07-19) — 순수·매 렌더/클릭 재집계, 캐시 0.
  * 편수·연도범위·최초/최신·대표작(피인용 top)·오가는 출처(load 간선 유입/유출). */
+import { RESIDUAL_ANCHOR } from "@/anchors/palette"; // 순수 상수 — graph3-client 번들 안전
 
-export type VenueCardNode = { id: string; title: string; venueSlug: string | null; venueShort: string | null; t: number | null; citationCount: number | null; myAreaSlug: string; myAreaName: string; myAreaHue: string };
+export type VenueCardNode = { id: string; title: string; venueSlug: string | null; venueShort: string | null; t: number | null; citationCount: number | null; anchorId: string | null; anchorName: string | null; anchorHue: string };
 export type VenueCardLink = { source: string; target: string; type: string; tier?: string };
 export type VenueFlow = { slug: string | null; short: string | null; n: number };
 export type VenueCard = {
@@ -18,9 +19,10 @@ export type VenueCard = {
   /** 이 출처 논문이 받는 load 피인용 수 / 전체 load 간선 수 × 100, 소수 1자리.
    *  "편수와 다른 신호": 논문이 적어도 피인용이 집중되면 높게 나온다(C). */
   loadShare: number;
-  /** 이 출처 논문들의 내 Area 구성(편수 내림차순) — 출처 카드 상단 분야 막대.
-   *  비율은 소비처에서 count/전체(card.count)로 계산(반올림 합 100 보정은 렌더에서). */
-  areaBreakdown: { slug: string; name: string; hue: string; count: number }[];
+  /** 이 출처 논문들의 앵커 구성(편수 내림차순, 잔여 포함) — 출처 카드 상단 분야 막대. key = anchorId | RESIDUAL_ANCHOR.key
+   *  (판정 R17 — 이름이 같은 두 앵커가 한 조각으로 합쳐지지 않게). 비율은 소비처에서 count/전체(card.count)로 계산
+   *  (반올림 합 100 보정은 렌더에서). */
+  areaBreakdown: { key: string; name: string; hue: string; count: number }[];
 };
 
 export function buildVenueCard(slug: string, nodes: VenueCardNode[], links: VenueCardLink[]): VenueCard | null {
@@ -50,10 +52,11 @@ export function buildVenueCard(slug: string, nodes: VenueCardNode[], links: Venu
   // C — 하중 공급 비율: 이 출처 피인용 / 전체 load 간선 * 100, 소수 1자리.
   const loadShare = loadTotal > 0 ? Math.round((loadIncoming / loadTotal) * 1000) / 10 : 0;
 
-  const areaCounts = new Map<string, { slug: string; name: string; hue: string; count: number }>();
+  const areaCounts = new Map<string, { key: string; name: string; hue: string; count: number }>();
   for (const n of mine) {
-    let e = areaCounts.get(n.myAreaSlug);
-    if (!e) { e = { slug: n.myAreaSlug, name: n.myAreaName, hue: n.myAreaHue, count: 0 }; areaCounts.set(n.myAreaSlug, e); }
+    const key = n.anchorId ?? RESIDUAL_ANCHOR.key;
+    let e = areaCounts.get(key);
+    if (!e) { e = { key, name: n.anchorName ?? RESIDUAL_ANCHOR.name, hue: n.anchorHue, count: 0 }; areaCounts.set(key, e); }
     e.count += 1;
   }
   const areaBreakdown = [...areaCounts.values()].sort((a, b) => b.count - a.count);

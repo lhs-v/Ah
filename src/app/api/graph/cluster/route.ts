@@ -3,14 +3,19 @@ import { db } from "@/db/client";
 import { embeddings, paperRepos, paperMethods, methods } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { clusterLayout } from "@/graph/singularity";
+import { loadPaperAnchors } from "@/anchors/load";
+import { anchorClusterPayload } from "@/graph/anchor-cluster";
 
 export const dynamic = "force-dynamic";
 
 /** 군집 모드 사전 배치(E-2 §1.6 Task 9) — 임베딩(1.18MB, 서버 상주)으로 PCA 2성분을 계산해
  * 좌표 Map만 반환(≈96 엔트리, 경량). 임베딩 원본을 클라에 싣지 않는 최소 API.
  * 이웃 끌림 신호: repoKeys 교집합 + 공유 메서드(개념) — 코사인 상위는 PCA 축이 이미 반영.
- * 클라는 군집 모드 진입 시 1회 fetch해 lerp 목표 좌표로 사용. */
+ * 클라는 군집 모드 진입 시(graph마다) 1회 fetch해 lerp 목표 좌표로 사용.
+ * 앵커 묶음(§3): 재료 있는 앵커가 ≥1이면 극점 배치(anchorClusterPayload)와 극점 라벨(poles)을, 아니면 현행 PCA와 poles []. */
 export async function GET() {
+  const anchored = anchorClusterPayload(await loadPaperAnchors(db));
+  if (anchored) return NextResponse.json({ pos: Object.fromEntries(anchored.pos), poles: anchored.poles });
   const [embRows, repoRows, methodRows] = await Promise.all([
     db.select({ paperId: embeddings.paperId, vector: embeddings.vector }).from(embeddings),
     db.select({ paperId: paperRepos.paperId, owner: paperRepos.owner, name: paperRepos.name }).from(paperRepos),
@@ -58,5 +63,5 @@ export async function GET() {
   for (const [id, set] of neighbors) neighborList.set(id, [...set]);
 
   const pos = clusterLayout(embMap, neighborList);
-  return NextResponse.json({ pos: Object.fromEntries(pos) });
+  return NextResponse.json({ pos: Object.fromEntries(pos), poles: [] });
 }

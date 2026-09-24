@@ -2,7 +2,7 @@
 
 // 출처 카드(07-20 재작성 — CardShell 조립):
 //   상세(VenueDetailCard) = named 레인 클릭. ① 정체(왼쪽 금 스트립 · 출처명 · 편수·연도).
-//     ② 분야 구성 막대(내 Area 색·비율 — areaBreakdown은 count만, 비율은 count/total 렌더 계산).
+//     ② 분야 구성 막대(앵커 색·비율 — areaBreakdown은 count만, 비율은 count/total 렌더 계산).
 //     ③ 대표작(피인용 top) — 행 클릭=지도 점화(onSelectPaper)·호버=스포트라이트(onHoverPaper).
 //     ④ 시간 경계(최초/최신 — 중립색 1줄, 클릭=점화). ⑤ 오가는 출처(← Cited by 청록 / → Cites 금).
 //   간이(VenueSimpleCard) = minor·unpublished 레인 클릭 — 같은 셸. minor는 개별 출처 목록,
@@ -47,12 +47,12 @@ export function VenueDetailCard({ card, onClose, onSelectPaper, onHoverPaper }: 
         <CardSection label="분야 구성">
           <div style={{ display: "flex", height: 8, borderRadius: 4, overflow: "hidden", margin: "0 0 6px" }}>
             {card.areaBreakdown.map((a) => (
-              <span key={a.slug} style={{ width: `${(a.count / total) * 100}%`, background: a.hue }} title={`${a.name} ${a.count}편`} />
+              <span key={a.key} style={{ width: `${(a.count / total) * 100}%`, background: a.hue }} title={`${a.name} ${a.count}편`} />
             ))}
           </div>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: 10, color: "#aeb6d6" }}>
             {card.areaBreakdown.map((a) => (
-              <span key={a.slug}>
+              <span key={a.key}>
                 <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 2, background: a.hue, marginRight: 4 }} />
                 {a.name} {Math.round((a.count / total) * 100)}%
               </span>

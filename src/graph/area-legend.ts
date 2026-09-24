@@ -5,30 +5,35 @@
  * 캔버스·JSX는 테스트할 수 없으니 "무엇을 몇 줄 쓸지" 결정만 여기로 분리한다 — 두 소비처의 단일 원천.
  * 소비처: graph3-client.tsx의 StatsPanel(도넛 아래 라벨) · LegendPanel(분야색 절).
  */
+import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 
-/** 범례 한 줄의 재료 — 이름·색점·편수. 호출자는 areaCounts(name→n)와 areaHueOf(name)로 만든다. */
-export type AreaCount = { name: string; hue: string; count: number };
+/** 범례 한 줄의 재료 — 이름·색점·편수. key = 집계 키(anchorId | RESIDUAL_ANCHOR.key — 판정 R17): 이름이 같은 개념·태스크
+ *  앵커가 한 줄로 합쳐지지 않게 React key·조회는 key로, 화면 글자는 name으로 한다. 키가 따로 없는 입력(순수 픽스처)은 생략. */
+export type AreaCount = { key?: string; name: string; hue: string; count: number };
 
 /**
- * 내 Area명 → 활성 논문 수. 범례("분야색" 절)의 입력이자, 통계 도넛(map-stats.areaCounts)이
- * 반드시 일치해야 하는 상대편이다.
+ * 앵커 집계 키(anchorId, 잔여 = RESIDUAL_ANCHOR.key) → 활성 논문 수. 범례("분야색" 절)의 입력이자, 통계 도넛
+ * (map-stats.areaCounts)이 반드시 일치해야 하는 상대편이다.
  *
  * 왜 여기 있나: 이 집계가 graph3-client의 layout useMemo 안에만 있었을 때, 계약 테스트는 그 루프를
  * 손으로 베껴 map-stats와 비교할 수밖에 없었다 — 즉 클라 규칙의 *사본*에 대고 검증하는 것이라
  * 진짜 루프를 고치면 테스트는 초록인 채 화면만 갈라진다. topAreaLabels를 이 모듈로 뽑은 이유와 같다.
  *
+ * 키가 이름이 아니라 anchorId인 이유(앵커 묶음 R17): 개념 앵커와 태스크 앵커는 이름이 같을 수 있다.
+ * 이름은 소비처가 노드의 anchorName으로 붙인다(graph3-client areaNameOf).
  * 세는 대상 = 지도에 실제로 떠 있는 논문(kind='paper' ∧ mapStatus='active').
  * 필터를 호출자에게 맡기지 않고 여기서 드는 이유: map-stats가 고정하는 계약이 바로 이 모집단이라,
  * 모집단 판정이 규칙 밖에 있으면 공유되는 것이 절반뿐이다.
  * (노드 타입을 G2Node로 좁히지 않는다 — showsAreaKey가 mode를 유니온으로 좁히지 않는 것과 같은 이유.)
  */
 export function areaCountsFromNodes(
-  nodes: readonly { kind: string; mapStatus: string; myAreaName: string }[],
+  nodes: readonly { kind: string; mapStatus: string; anchorId: string | null }[],
 ): Map<string, number> {
   const counts = new Map<string, number>();
   for (const n of nodes) {
     if (n.kind !== "paper" || n.mapStatus !== "active") continue;
-    counts.set(n.myAreaName, (counts.get(n.myAreaName) ?? 0) + 1);
+    const key = n.anchorId ?? RESIDUAL_ANCHOR.key;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   return counts;
 }
@@ -58,7 +63,7 @@ export function topAreaLabels(areas: AreaCount[], topN: number = TOP_AREA_N): Ar
  * 범례의 "분야색" 절을 보일지 — 노드가 실제로 Area 색으로 칠해질 때만 키를 보인다.
  *   · geneology: Area 칩 행(격리 토글 겸)이 이미 전체 키다 → 중복 표시 금지.
  *   · venue: 분야색 토글이 꺼지면 별이 중립 청백(graph3-client drawHue) → 키가 거짓이므로 숨긴다.
- *   · cluster·actor·concept: 채움이 항상 myAreaHue → 항상 표시.
+ *   · cluster·actor·concept: 채움이 항상 anchorHue → 항상 표시.
  * (mode를 유니온으로 좁히지 않는다 — 모드 유니온의 원천은 graph3-client의 상태 선언 하나여야 한다.)
  */
 export const showsAreaKey = (mode: string, venueFieldColor: boolean): boolean =>

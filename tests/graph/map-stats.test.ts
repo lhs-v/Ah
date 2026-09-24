@@ -1,9 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, citations, paperReception, paperReferences, paperTasks, tasks, areas, myAreas, taskAreaMap } from "@/db/schema";
+import { papers, citations, paperReception, paperReferences, paperTasks, tasks, areas } from "@/db/schema";
 import { computeMapStats } from "@/graph/map-stats";
-import { seedMyAreas } from "@/classify/my-areas";
+import { RESIDUAL_ANCHOR } from "@/anchors/palette";
+import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 
 // ---------------------------------------------------------------------------
 // computeMapStats DB 통합 테스트
@@ -21,15 +21,6 @@ describe("computeMapStats — 6키 통계 집계 (PGlite)", () => {
     const [taskT2] = await db.insert(tasks).values({
       cwcId: "task-t2", name: "Detection", slug: "detection", areaCwcId: "area-b",
     }).returning();
-
-    // E-3 §1.10: 내 Area 시드 + 태스크→Area 매핑(taskT1→lm, taskT2→vision). areaCounts는 이제 내 Area 기준.
-    await seedMyAreas(db);
-    const [maLm] = await db.select().from(myAreas).where(eq(myAreas.slug, "lm"));
-    const [maVision] = await db.select().from(myAreas).where(eq(myAreas.slug, "vision"));
-    await db.insert(taskAreaMap).values([
-      { taskId: taskT1.id, myAreaId: maLm.id, source: "seed" },
-      { taskId: taskT2.id, myAreaId: maVision.id, source: "seed" },
-    ]);
 
     // 논문 4편 심기 (연도: 2020, 2021, 2022, 2023)
     // divergence 동률 제거: world rank와 internal rank가 교차해 p2 괴리가 유일하게 1위
@@ -58,6 +49,12 @@ describe("computeMapStats — 6키 통계 집계 (PGlite)", () => {
       { paperId: p3.id, taskId: taskT2.id, isPrimary: true },
       { paperId: p4.id, taskId: taskT2.id, isPrimary: true },
     ]);
+
+    // 앵커 묶음: 소속은 링크 + 벡터에서 읽을 때 계산 — Translation 축(p1·p2) · Detection 축(p3·p4). μ = (0.5, 0.5).
+    for (const p of [p1, p2]) await seedPaperVector(db, p.id, axis(0, 2));
+    for (const p of [p3, p4]) await seedPaperVector(db, p.id, axis(1, 2));
+    const { anchorId: anchorT1 } = await seedTaskAnchor(db, { slug: "translation", paperIds: [] }); // 링크는 위 paperTasks
+    const { anchorId: anchorT2 } = await seedTaskAnchor(db, { slug: "detection", paperIds: [] });
 
     // 서재 내 citations: p1=2회·p3=1회 피인용, p2·p4=0회
     // internalRanks: p1(2)→1, p3(1)→2, p2(0)→3.5(동), p4(0)→3.5(동)
@@ -91,7 +88,7 @@ describe("computeMapStats — 6키 통계 집계 (PGlite)", () => {
       { paperId: p3.id, citedArxivId: "1706.03762", citedTitle: "Attention Is All You Need", citedYear: 2017 },
     ]);
 
-    return { db, p1, p2, p3, p4, areaA, areaB, taskT1, taskT2 };
+    return { db, p1, p2, p3, p4, areaA, areaB, taskT1, taskT2, anchorT1, anchorT2 };
   }
 
   it("yearHistogram — 연도별 카운트", async () => {
@@ -102,13 +99,14 @@ describe("computeMapStats — 6키 통계 집계 (PGlite)", () => {
     expect(stats.yearHistogram.get(2022)).toBe(1);
   });
 
-  it("areaCounts — primary task의 내 Area별 카운트 (E-3 §1.10)", async () => {
-    const { db } = await seedDb();
+  it("areaCounts — 1순위 앵커(anchorId)별 활성 논문 수(앵커 묶음 §3 · R17)", async () => {
+    const { db, anchorT1, anchorT2 } = await seedDb();
     const stats = await computeMapStats(db);
-    // taskT1→lm(언어모델): p1·p2 = 2편, taskT2→vision(비전): p3·p4 = 2편
-    expect(stats.areaCounts.get("언어모델")).toBe(2);
-    expect(stats.areaCounts.get("비전")).toBe(2);
-    // 구 CWC area명("NLP"·"Vision")으로는 더 이상 집계되지 않는다
+    // Translation 앵커: p1·p2 = 2편, Detection 앵커: p3·p4 = 2편 — 잔여 0
+    expect(stats.areaCounts.get(anchorT1)).toBe(2);
+    expect(stats.areaCounts.get(anchorT2)).toBe(2);
+    expect(stats.areaCounts.get(RESIDUAL_ANCHOR.key)).toBeUndefined();
+    // 구 CWC area명("NLP")으로는 집계되지 않는다
     expect(stats.areaCounts.get("NLP")).toBeUndefined();
   });
 

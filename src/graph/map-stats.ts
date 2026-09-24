@@ -2,10 +2,11 @@
  * 특이점 지도 통계 집계 (E-2 §1.9)
  * 전량 메모리 로드 후 TS 순수 함수로 집계 — 96편 규모에서 DB 쿼리 최적화 불필요.
  */
-import { papers, citations, paperReception, paperReferences, paperTasks, myAreas, taskAreaMap } from "@/db/schema";
+import { papers, citations, paperReception, paperReferences } from "@/db/schema";
 import type { Db } from "@/db/client";
-// G-1: 미분류 폴백은 query2(지도 노드)와 같은 상수를 먹는다 — 규칙이 두 곳에서 갈라지지 않게.
-import { MISC_AREA } from "@/classify/my-areas";
+// G-1·앵커 묶음: 논문 → 앵커 소속은 query2(지도 노드)와 같은 로더 한 벌 — 규칙이 두 곳에서 갈라지지 않게.
+import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
+import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 
 // (구 normalizeOrg 별칭 사슬은 기관 사이클 §7에서 institution_aliases 원장으로 흡수 — institutions/rebuild.ts aliasDisplayName.)
 
@@ -30,8 +31,8 @@ export type StubEntry = {
 
 export type MapStats = {
   yearHistogram: Map<number, number>;
-  // E-3 §1.10 / G-1: 내 Area(myAreaName)별 **활성(active) 논문 수** — 지도 통계 도넛 소스.
-  //   지도가 실제로 칠하는 것과 같은 모집단·같은 폴백(미매핑·무태스크=기타). 아래 집계 블록 주석 참조.
+  // G-1·앵커 묶음 §3: 앵커 집계 키(anchorId, 잔여 = RESIDUAL_ANCHOR.key)별 **활성(active) 논문 수** — 지도 통계 도넛 소스.
+  //   지도가 실제로 칠하는 것과 같은 모집단·같은 폴백(문턱 미달·벡터 없음 = 잔여). 이름은 클라가 노드의 anchorName으로 붙인다.
   areaCounts: Map<string, number>;
 
   divergenceTop: DivergenceEntry[];
@@ -78,9 +79,6 @@ export async function computeMapStats(db: Db): Promise<MapStats> {
     citationRows,
     receptionRows,
     referenceRows,
-    paperTaskRows,
-    myAreaRows,
-    taskAreaRows,
   ] = await Promise.all([
     db.select({
       id: papers.id,
@@ -103,28 +101,15 @@ export async function computeMapStats(db: Db): Promise<MapStats> {
       citedArxivId: paperReferences.citedArxivId,
       citedTitle: paperReferences.citedTitle,
     }).from(paperReferences),
-    db.select().from(paperTasks),
-    db.select().from(myAreas),
-    db.select().from(taskAreaMap),
   ]);
 
   // ── 코퍼스 ID 세트 ──
   const corpusS2 = new Set(paperRows.map((p) => p.s2Id).filter((x): x is string => x != null));
   const corpusArxiv = new Set(paperRows.map((p) => p.arxivId).filter((x): x is string => x != null));
 
-  // ── E-3 §1.10: primaryTask → 내 Area(myAreaName) 맵. (taskAreaMap → myAreas) ──
-  //   구 CWC areaName 집계를 대체 — 통계 도넛도 내 Area 기준.
-  //   여기 없는 논문(무태스크·미매핑)은 아래 areaCounts에서 기타로 폴백한다(버리지 않는다 — G-1).
-  const myAreaById = new Map(myAreaRows.map((a) => [a.id, a]));
-  const myAreaIdByTask = new Map(taskAreaRows.map((t) => [t.taskId, t.myAreaId]));
-  const primaryAreaByPaper = new Map<string, string>();
-  for (const pt of paperTaskRows) {
-    if (!pt.isPrimary) continue;
-    const areaId = myAreaIdByTask.get(pt.taskId);
-    if (!areaId) continue;
-    const area = myAreaById.get(areaId);
-    if (area) primaryAreaByPaper.set(pt.paperId, area.name);
-  }
+  // ── 앵커 소속(앵커 묶음 §3) — query2와 **같은 로더 한 벌**(요청당 1회). 잔여(문턱 미달·벡터 없음)는
+  //    아래 areaCounts에서 RESIDUAL_ANCHOR.key로 센다(버리지 않는다 — G-1). ──
+  const anchorView = await loadPaperAnchors(db);
 
   // ── yearHistogram ──
   const yearHistogram = new Map<number, number>();
@@ -136,8 +121,8 @@ export async function computeMapStats(db: Db): Promise<MapStats> {
   }
 
   // ── areaCounts (G-1: 지도가 실제로 칠하는 것 = 도넛이 말하는 것 = 범례가 말하는 것) ──
-  //   ① 기타 폴백: primary task가 없거나 taskAreaMap에 미매핑인 논문도 센다. 규칙은 query2의
-  //      `myAreaByPaper.get(p.id) ?? MISC_AREA`와 **같은 상수·같은 뜻** — 지도는 이들을 회색 기타로
+  //   ① 잔여 폴백: 어느 앵커에도 문턱 미달이거나 벡터가 없는 논문도 센다. 규칙은 query2의
+  //      `paperAnchorOf(...)`(잔여 → anchorId null)와 **같은 로더·같은 뜻** — 지도는 이들을 회색 잔여로
   //      칠하고 있으므로, 도넛만 이들을 버리면 같은 화면의 범례와 다른 Top3·다른 "그 외 N"을 말한다
   //      (실측 103편 중 20편이 사라져 있었다).
   //   ② mapStatus='active' 필터: areaCounts 외 이 파일의 모든 키는 서재 전량(내린·미입장 포함)을
@@ -147,8 +132,8 @@ export async function computeMapStats(db: Db): Promise<MapStats> {
   const areaCounts = new Map<string, number>();
   for (const p of paperRows) {
     if (p.mapStatus !== "active") continue;
-    const areaName = primaryAreaByPaper.get(p.id) ?? MISC_AREA.name;
-    areaCounts.set(areaName, (areaCounts.get(areaName) ?? 0) + 1);
+    const key = paperAnchorOf(anchorView, p.id).anchorId ?? RESIDUAL_ANCHOR.key;
+    areaCounts.set(key, (areaCounts.get(key) ?? 0) + 1);
   }
 
   // ── divergenceTop ──

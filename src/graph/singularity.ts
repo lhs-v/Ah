@@ -94,6 +94,12 @@ export function seriateAreas(areaNames: string[], flows: Map<string, number>): s
   return best;
 }
 
+/** 계보 소섹터 키(앵커 묶음 §3) — 상위 그룹이 논문별 앵커가 되면서 한 태스크의 논문이 여러 앵커에 흩어진다(구 태스크→Area
+ *  1:1 표는 은퇴). 소섹터를 (그룹 키, 태스크 slug) 쌍으로 세워 "섹터 = 앵커"를 지킨다. 구분자는 id·slug에 나오지 않는 제어
+ *  문자, 라벨은 sectorTaskSlug로 태스크 slug만 되읽는다. (SectorSpan.areaName 칸에는 그룹 키가 든다 — 이름은 호출자가 붙인다.) */
+const SECTOR_SEP = "\u0001";
+export const sectorTaskKey = (group: string, taskSlug: string): string => `${group}${SECTOR_SEP}${taskSlug}`;
+export const sectorTaskSlug = (key: string): string => key.slice(key.indexOf(SECTOR_SEP) + 1);
 export type SectorSpan = { start: number; span: number; areaName: string };
 const GAP = (2 * Math.PI) / 180;
 const MIN_SPAN = (4 * Math.PI) / 180;
@@ -214,7 +220,7 @@ export function bundleGroups(links: { sourceArea: string; targetArea: string }[]
 // cluster·actor·concept는 아래 함수가 사전 계산해 Map<id,{x,y}>로 고정 좌표를 낸다. 전환은 클라가 lerp.
 // ═══════════════════════════════════════════════════════════════════════════
 export type XY = { x: number; y: number; r?: number }; // r: venue 전용 유효 반지름(별-면적 정합용, 렌더·히트 공유)
-const CLUSTER_R_MAX = R_MAX * 0.85; // 군집 반지름 상한(프런티어 여백 — 라벨·hull 잘림 방지)
+export const CLUSTER_R_MAX = R_MAX * 0.85; // 군집 반지름 상한(프런티어 여백 — 라벨·hull 잘림 방지) · 앵커 극점 배치(anchor-cluster.ts)가 잔여 띠를 여기에 맞춘다
 
 /** 결정적 안정화 — 벡터를 첫 비영 성분 부호로 정렬(파워 이터레이션 부호 모호성 제거). */
 function signStabilize(v: number[]): number[] {
@@ -643,20 +649,20 @@ export function venueLayout(
  */
 export type DockItem = { id: string; title: string; year: number | null; hue: string };
 export function dockItems(
-  nodes: { id: string; kind: "paper" | "concept" | "stub"; title: string; t: number | null; mapStatus: "active" | "shelved" | "pending_entry"; myAreaHue: string }[],
+  nodes: { id: string; kind: "paper" | "concept" | "stub"; title: string; t: number | null; mapStatus: "active" | "shelved" | "pending_entry"; anchorHue: string }[],
 ): DockItem[] {
   const out: DockItem[] = [];
   for (const n of nodes) {
     if (n.kind !== "paper" || n.mapStatus !== "shelved") continue;
-    out.push({ id: n.id, title: n.title, year: n.t != null ? Math.floor(n.t) : null, hue: n.myAreaHue });
+    out.push({ id: n.id, title: n.title, year: n.t != null ? Math.floor(n.t) : null, hue: n.anchorHue });
   }
   out.sort((a, b) => (b.year ?? -Infinity) - (a.year ?? -Infinity) || a.title.localeCompare(b.title));
   return out;
 }
 
 // 검색 매칭 필드(E-2 §4·E-3 렌즈 재사용): 노드의 어느 텍스트 필드를 질의에 태울지 단일 지점.
-//   제목·별칭·조직(orgs·단일 org)·CWC 태스크·CWC Area·내 Area(myAreaName)·메서드 slug. 소문자 부분 문자열 매치.
-//   E-3 §1.10: lane 철거로 노드 상위 그룹이 내 Area가 됨 → myAreaName 매치 추가(구 areaName은 CWC 참조로 유지).
+//   제목·별칭·조직(orgs·단일 org)·CWC 태스크·CWC Area·앵커 이름(anchorName)·메서드 slug. 소문자 부분 문자열 매치.
+//   앵커 묶음: 노드 상위 그룹 = 1순위 앵커 → anchorName 매치(구 areaName은 CWC 참조로 유지).
 export type MatchableNode = {
   id: string;
   title: string;
@@ -665,12 +671,12 @@ export type MatchableNode = {
   orgs?: string[];
   primaryTaskSlug?: string | null;
   areaName?: string | null;
-  myAreaName?: string | null;
+  anchorName?: string | null;
   methodSlugs?: string[];
 };
 
 /** 질의 q에 매치되는 노드 id 집합(직접 매치만 — k-홉 없음). 빈/공백 질의는 공집합.
- *  매치 대상: 제목·별칭·org(들)·primaryTaskSlug·areaName·myAreaName·methodSlugs. 전부 소문자 contains.
+ *  매치 대상: 제목·별칭·org(들)·primaryTaskSlug·areaName·anchorName·methodSlugs. 전부 소문자 contains.
  *  순수 함수 — graph3-client의 검색 선명 집합과 E-3 렌즈 검색이 공유(미래 비충돌 의무). */
 export function matchNodes(nodes: MatchableNode[], q: string): Set<string> {
   const needle = q.trim().toLowerCase();
@@ -684,7 +690,7 @@ export function matchNodes(nodes: MatchableNode[], q: string): Set<string> {
       has(n.org) ||
       has(n.primaryTaskSlug) ||
       has(n.areaName) ||
-      has(n.myAreaName) ||
+      has(n.anchorName) ||
       (n.orgs?.some((o) => has(o)) ?? false) ||
       (n.methodSlugs?.some((m) => has(m)) ?? false)
     ) {

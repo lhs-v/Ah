@@ -3,7 +3,7 @@ import { makeRadialScale, coreRadius, jitterPhase, jitterAt, R_CORE, R_MAX } fro
 import { seriateAreas, buildSectors, assignAngles } from "@/graph/singularity";
 import { edgeLod, spiralPath, bundleGroups } from "@/graph/singularity";
 import { clusterLayout, actorLayout, conceptLayout } from "@/graph/singularity";
-import { matchNodes, dockItems } from "@/graph/singularity";
+import { matchNodes, dockItems, sectorTaskKey, sectorTaskSlug } from "@/graph/singularity";
 
 describe("makeRadialScale — 파워 압축·지평선 재정규화 (§1.1·1.7)", () => {
   it("t0'=최소연도면 최소→R_CORE, maxYear+1→R_MAX", () => {
@@ -356,7 +356,7 @@ describe("matchNodes — 검색 매칭 필드 (§4, E-3 재사용)", () => {
 describe("dockItems — 방출 도크 목록 (F-1 §6.6 ③)", () => {
   const N = (over: Partial<Parameters<typeof dockItems>[0][number]>) => ({
     id: "x", kind: "paper" as const, title: "T", t: 2020.5, mapStatus: "shelved" as const,
-    myAreaHue: "#8b6be0", ...over,
+    anchorHue: "#8b6be0", ...over,
   });
 
   it("shelved 실물 논문만 선별 — active·pending_entry·스텁·개념 제외", () => {
@@ -380,10 +380,19 @@ describe("dockItems — 방출 도크 목록 (F-1 §6.6 ③)", () => {
     expect(items.map((i) => i.id)).toEqual(["newA", "newB", "old", "nodate"]);
   });
 
-  it("year는 t의 내림(연도 링과 동일 문법)·hue는 내 Area 색 전달, 무날짜는 null", () => {
-    const items = dockItems([N({ id: "a", t: 2019.75 }), N({ id: "b", title: "Z", t: null, myAreaHue: "#4ececb" })]);
+  it("year는 t의 내림(연도 링과 동일 문법)·hue는 앵커 색 전달, 무날짜는 null", () => {
+    const items = dockItems([N({ id: "a", t: 2019.75 }), N({ id: "b", title: "Z", t: null, anchorHue: "#4ececb" })]);
     expect(items[0]).toEqual({ id: "a", title: "T", year: 2019, hue: "#8b6be0" });
     expect(items[1].year).toBeNull();
     expect(items[1].hue).toBe("#4ececb"); // 점 무리가 꺼진 별 색으로 소비(§6.6 ③ 재설계 07-16)
+  });
+});
+
+describe("sectorTaskKey — 계보 소섹터 = (앵커 그룹 키, 태스크) 쌍", () => {
+  it("같은 태스크도 그룹이 다르면 다른 키 · slug는 되읽힌다", () => {
+    const a = sectorTaskKey("00000000-0000-4000-8000-00000000000a", "math-word-problems");
+    const b = sectorTaskKey("residual", "math-word-problems");
+    expect(a).not.toBe(b);
+    expect([sectorTaskSlug(a), sectorTaskSlug(b)]).toEqual(["math-word-problems", "math-word-problems"]);
   });
 });
