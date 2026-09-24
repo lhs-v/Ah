@@ -12,7 +12,7 @@ import {
   satOrbit,
 } from "@/app/graph/satellite-encoding";
 import { COMET_RGB } from "@/app/graph/comet-color";
-import { AREA_PALETTE, MY_AREA_SEED } from "@/classify/my-areas";
+import { ANCHOR_HUES, RESIDUAL_HUE } from "@/anchors/palette";
 
 // 지도의 비-Area 채널(위성·혜성)이 Area 색 예산을 먹지 않는다는 계약(G-1). 실사고 3건:
 //   · satModel=#f2994a = HUE.generative 완전 동일, satDataset=#5ecb8a = HUE.vision 동일
@@ -24,17 +24,12 @@ import { AREA_PALETTE, MY_AREA_SEED } from "@/classify/my-areas";
  *  회청 근접 재발 방지: satRepo=#cbd2ea가 HUE.foundations=#8a9bb5와 같은 회청 대역이었다. */
 const MIN_LUMINANCE_GAP = 0.18;
 
-/** Area hue의 두 원천을 모두 덮는다(중복 제거·출처 표기):
- *   · MY_AREA_SEED — 시드 8종의 hue.
- *   · AREA_PALETTE — 레인 팔레트 6색(my-areas.ts 선언 — 구 evolution.ts에서 이관, 값 무변).
- *  현재 두 배열의 값은 겹치지만 선언이 독립이라, 한쪽만 순회하면 다른 쪽이 고명도 슬롯을 얻을 때
- *  테스트는 통과한 채 지도에서 충돌한다. */
-const AREA_HUES: { hue: string; src: string }[] = (() => {
-  const seen = new Map<string, string>();
-  for (const a of MY_AREA_SEED) seen.set(a.hue.toLowerCase(), `MY_AREA_SEED:${a.slug}`);
-  for (const h of AREA_PALETTE) if (!seen.has(h.toLowerCase())) seen.set(h.toLowerCase(), "AREA_PALETTE");
-  return [...seen].map(([hue, src]) => ({ hue, src }));
-})();
+/** Area(앵커) hue 원천 = 앵커 팔레트 6색 + 잔여 회색 — src/anchors/palette.ts 한 벌(앵커 묶음이 구 MY_AREA_SEED·AREA_PALETTE
+ *  두 선언을 흡수했다. view3 LANE_HUE는 이제 그 파생이라 따로 순회할 원천이 아니다). */
+const AREA_HUES: { hue: string; src: string }[] = [
+  ...ANCHOR_HUES.map((h, i) => ({ hue: h.toLowerCase(), src: `ANCHOR_HUES[${i}]` })),
+  { hue: RESIDUAL_HUE.toLowerCase(), src: "RESIDUAL_HUE" },
+];
 
 /** hex(#rrggbb) → WCAG 상대휘도(0~1). 표준식을 테스트 내부에 순수 구현(구현 코드와 독립적으로 검증).
  *  L = 0.2126R + 0.7152G + 0.0722B, 각 채널은 sRGB 역감마 적용. */
@@ -65,10 +60,10 @@ const hexOfTriple = (t: string): string =>
   "#" + t.split(",").map((c) => Number(c).toString(16).padStart(2, "0")).join("");
 
 describe("graph/satellite-encoding — 위성을 색 채널에서 퇴출(G-1)", () => {
-  it("두 hue 원천(시드·분화 팔레트)을 모두 순회한다", () => {
-    // 계약의 커버리지 자체를 못박는다 — 원천이 늘거나 순회가 빠지면 여기서 먼저 깨진다.
-    expect(AREA_HUES.length).toBeGreaterThanOrEqual(new Set(MY_AREA_SEED.map((a) => a.hue.toLowerCase())).size);
-    for (const h of AREA_PALETTE) expect(AREA_HUES.map((a) => a.hue)).toContain(h.toLowerCase());
+  it("앵커 팔레트 6색 + 잔여 회색을 모두 순회한다", () => {
+    // 계약의 커버리지 자체를 못박는다 — 팔레트가 늘거나 순회가 빠지면 여기서 먼저 깨진다.
+    expect(AREA_HUES).toHaveLength(ANCHOR_HUES.length + 1);
+    expect(new Set(AREA_HUES.map((a) => a.hue)).size).toBe(ANCHOR_HUES.length + 1);
   });
 
   it("위성 색은 어떤 Area hue와도 동일하지 않다(색 예산 반납)", () => {

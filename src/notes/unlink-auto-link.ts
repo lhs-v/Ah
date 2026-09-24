@@ -87,7 +87,7 @@ export async function unlinkAutoLink(db: Db, input: UnlinkAutoLinkInput): Promis
       }
 
       // 주 태스크 승계 — 자동 primary를 [빼기]로 되돌리면 primary가 0행이 될 수 있고, 그 논문은
-      // 지도 Area를 잃는다(paperMyArea·paper-hub-data가 primary 행에서 Area를 판다). 같은 트랜잭션
+      // 지도 섹터를 잃는다(query2 primaryTaskSlug가 primary 행을 읽는다 — 앵커 소속은 벡터라 무관). 같은 트랜잭션
       // 안에서 남은 링크 하나가 자리를 잇는다. 개념·벤치마크 해제는 primary와 무관하다.
       if (input.kind === "task") {
         const rows = await tx

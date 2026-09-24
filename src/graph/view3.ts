@@ -1,5 +1,6 @@
 /** 그래프 3.0 순수 뷰 로직 — 나이테 배치. 캔버스 클라이언트는 결과를 그리기만 한다. */
 import type { Lane } from "./lanes";
+import { ANCHOR_HUES, RESIDUAL_HUE } from "@/anchors/palette";
 
 // (구 R_MAX·makeTimeToRadius·R_MIN은 singularity.makeRadialScale로 대체되어 폐지 — 소비처 전량
 //  singularity에서 import(2026-07-15·07-19 잔재 청소). view3의 R_MAX·hash01은 소비 0이라 제거.)
@@ -35,26 +36,24 @@ type Link3 = { source: string; target: string; type: string; directed?: boolean;
 
 // 분야 hue (다크 캔버스 전제, 색각 친화 명도 차). 각 레인에 고정 — 좌표 안정성처럼 색 안정성.
 // 키는 lanes.ts의 LANES와 정확히 일치해야 한다(테스트가 LANES 순회 — 누락 시 즉시 실패).
-// ── E-3 §1.10 lane 철거 이후: LANE_HUE·laneHue·AREA_HUE·areaHue는 지도 소비 0(노드가 myAreaHue를 든다).
-//    팔레트 **소유자는 my-areas.ts**(HUE·MISC_AREA — 역사적으로 이 표에서 색을 가져갔지만 이제
-//    저쪽이 정본): 여기는 클라 번들 계열(graph3-client가 import)이라 DB 계층(my-areas)을 물지 않는
-//    규율상 값 사본으로 남는다 — "기타" #6b7280 포함, 값 변경 시 my-areas와 동기(의도 사본). ──
+// ── 앵커 묶음 이후: 팔레트 소유자는 src/anchors/palette.ts(import 0개 순수 상수 — 클라 번들 안전)다. LANE_HUE는 그
+//    **파생**이라 구 my-areas.ts ↔ 여기 의도 사본의 동기 의무가 사라졌다(값은 순서째 같다 — 팔레트가 이 표에서 왔다).
+//    지도 소비 0(노드가 anchorHue를 든다) — view3.test의 laneHue 핀만 남는다. ──
 export const LANE_HUE: Record<string, string> = {
-  "NLP·LLM": "#6f9dff", // G-2b: 구 #5b8cff가 --link와 동일했던 충돌 해소(C5) — 한 단계 밝은 블루로 이동
-  "Vision": "#5ecb8a",
-  "Generative": "#f2994a",
-  "RL·Agent": "#b07cff",
-  "Multimodal·Audio": "#e07aa8", // 로즈 재배정(2026-07-13) — 구 청록 #4ececb가 후손 점화색과 동일했던 충돌 해소
-  "Architecture": "#8a9bb5",
-  "기타": "#6b7280",
+  "NLP·LLM": ANCHOR_HUES[0],
+  "Vision": ANCHOR_HUES[1],
+  "Generative": ANCHOR_HUES[2],
+  "RL·Agent": ANCHOR_HUES[3],
+  "Multimodal·Audio": ANCHOR_HUES[4],
+  "Architecture": ANCHOR_HUES[5],
+  "기타": RESIDUAL_HUE,
 };
 export function laneHue(lane: Lane | string): string {
   return LANE_HUE[lane] ?? LANE_HUE["기타"];
 }
 
 // (구 AREA_HUE·AREA_PALETTE·areaHue·OTHER_AREA(E-2 §1.5 위치 팔레트)는 07-19 잔재 청소로 제거 —
-//  노드가 myAreaHue를 직접 들고 오고 graph3-client는 areaHueByName으로 조회한다. 지도 소비 0.
-//  §1.10 lane 철거 후 위치 기반 색은 my-areas 시드 색(LANE_HUE)으로 완전 대체됨.)
+//  노드가 anchorHue를 직접 들고 온다(앵커 묶음 — 로더가 position 팔레트로 칠한다). 지도 소비 0.)
 // (구 pathPointAt(호길이 비례 보간)은 D-1 인용 경로 draw-on 스윕 폐지와 함께 소비 0 — 제거(2026-07-15 잔재 청소).)
 
 /** 눈금 3층 (§5): 5년 상시 · 연 zoom≥0.7 · 분기 zoom≥2.5 */

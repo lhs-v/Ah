@@ -3,7 +3,7 @@
  *
  * 왜 필요한가: 주 태스크는 자동으로 정해지므로(CWC 첫 태스크 → 노트 연결 제안의 첫 태스크) 그
  * 자동 링크를 사람이 [빼기]로 되돌리면 **primary가 한 행도 없는 논문**이 생긴다. 그 논문은 지도
- * Area를 잃고(paperMyArea·paper-hub-data가 primary 행에서 Area를 판다) 화면 어디에도 "왜 빈칸인가"가
+ * 섹터를 잃고(query2 primaryTaskSlug·⌘K 주 태스크 매칭이 primary 행을 읽는다 — 앵커 소속은 벡터라 무관) 화면 어디에도 "왜 빈칸인가"가
  * 안 나온다. 그래서 빼는 그 트랜잭션 안에서 남은 링크 중 하나가 자리를 잇는다.
  *
  * 순위는 harvest-cwc의 primary 우선순위와 같은 어휘다: **cwc > manual > note_auto**. 수확이 들고 온

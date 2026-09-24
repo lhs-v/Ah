@@ -16,4 +16,4 @@ export const LANES = [
 export type Lane = (typeof LANES)[number];
 
 // (구 TOPIC_TO_LANE·laneOfFields(fields→레인 정규화)는 07-19 제거 — 이정표 시스템 철거로 소비 0.
-//  LANES·Lane·OTHER_LANE은 view3 LANE_HUE 키·my-areas 시드 원천으로 존속.)
+//  LANES·Lane·OTHER_LANE은 view3 LANE_HUE 키로만 존속 — 색 원천은 src/anchors/palette.ts.)
