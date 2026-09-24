@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AMBIGUOUS_MARGIN, ANCHOR_MAX, OVERLAP_WARN, type AnchorKind } from "@/anchors/vocab";
 import {
-  ANCHOR_GONE_LABEL, anchorAdd, anchorEntityHref, anchorErrorText, anchorRemove, anchorReorder, anchorStateFetch,
+  ANCHOR_GONE_LABEL, anchorAdd, anchorEntityHref, anchorErrorText, anchorMutate, anchorRemove, anchorReorder, anchorStateFetch,
   legendRowState, moveInOrder, overlapLines, type AnchorsState,
 } from "@/app/anchor-ui";
 import type { EntityApiResult } from "@/app/entity-refresh-client";
@@ -12,6 +12,8 @@ import type { EntityApiResult } from "@/app/entity-refresh-client";
 // /graph 앵커 범례(앵커 묶음 A6 · 스펙 §3) — 순서·색은 결과가 보이는 그래프에서 고른다. 앵커 순서대로 색견본·이름·편수·애매,
 // ▲▼ 순서(PATCH — 색이 따라 바뀐다) · [내리기] · 겹침 경고 · 승격 제안 [올리기] · 앵커 0 안내. 데이터는 GET /api/anchors
 // (로더 부산물 그대로 — 클라 계산 없음 A7). 갱신 뒤 router.refresh(): 노드 색·섹터·군집 좌표는 서버가 다시 계산한다.
+// 변경이 실패해도(mismatch 등 — 다른 탭이 먼저 바꿈) 문구를 보인 뒤 목록을 다시 읽는다(anchorMutate). 서버 상태가 달라졌을 수
+// 있으니 router.refresh()도 성공·실패 모두 부른다 — 범례와 그래프 색이 갈라지지 않게.
 // 대상이 사라진 앵커(slug "" — 판정 R1·R12)는 링크 없이 [삭제된 개념]과 [내리기]만(M21 — 빈 경로 링크 금지).
 // 표시(AnchorLegendView)와 상태(AnchorLegend)를 나눈 것은 정적 렌더 테스트 경계다. import는 순수 모듈뿐(클라 번들 규율).
 
@@ -102,10 +104,8 @@ export function AnchorLegend() {
     if (busy) return;
     setBusy(true);
     setMsg(null);
-    const r = await op();
+    await anchorMutate(op, { reload, onError: setMsg });
     setBusy(false);
-    if (!r.ok) { setMsg(anchorErrorText(r.error)); return; }
-    await reload();
     // 서버가 loadGraph2(→ loadPaperAnchors)를 다시 불러 노드 색·섹터·군집 좌표가 새로 온다. 새 graph가 오면
     // graph3-client의 통계(도넛) fetch도 graph 의존으로 다시 돈다 — 낡은 앵커 id가 회색 "잔여"로 남지 않게.
     router.refresh();

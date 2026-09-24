@@ -2,7 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AnchorLegendView } from "@/app/graph/anchor-legend";
-import type { AnchorsState } from "@/app/anchor-ui";
+import { anchorErrorText, type AnchorsState } from "@/app/anchor-ui";
 
 const noop = () => {};
 const render = (state: AnchorsState) => renderToStaticMarkup(
@@ -48,5 +48,15 @@ describe("AnchorLegendView", () => {
     expect(html).not.toContain("href=");
     expect(html).not.toContain('aria-label="위로"');
     expect(html).not.toContain("0편");
+  });
+
+  it("변경 실패 경로 — 오류 문구(mismatch 한글)와 재조회된 목록이 함께 보인다", () => {
+    const state: AnchorsState = { anchors: [stat("a", "Reasoning", 0)], overlaps: [], proposals: [], residualCount: 6, paperCount: 96 };
+    const html = renderToStaticMarkup(
+      <AnchorLegendView state={state} busy={false} msg={anchorErrorText("mismatch")} onMove={noop} onRemove={noop} onPromote={noop} />,
+    );
+    expect(html).toContain("앵커 목록이 다른 곳에서 바뀌었습니다 — 새로 읽어 다시 시도하세요");
+    expect(html).toContain('href="/tasks/reasoning"');
+    expect(html).not.toContain(">mismatch<");
   });
 });

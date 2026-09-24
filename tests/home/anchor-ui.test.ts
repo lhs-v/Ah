@@ -5,7 +5,7 @@
 import { describe, it, expect } from "vitest";
 import { ANCHOR_MAX } from "@/anchors/vocab";
 import {
-  ANCHOR_FULL_HINT, ANCHOR_GONE_LABEL, anchorEntityHref, anchorErrorText, anchorToggleProps, anchorToggleView,
+  ANCHOR_FULL_HINT, ANCHOR_GONE_LABEL, anchorEntityHref, anchorErrorText, anchorMutate, anchorToggleProps, anchorToggleView,
   legendRowState, moveInOrder, overlapLines,
 } from "@/app/anchor-ui";
 import type { AnchorStat } from "@/anchors/assign";
@@ -47,7 +47,30 @@ describe("anchorErrorText — API 코드 → 사람 말", () => {
     expect(anchorErrorText("limit")).toBe(ANCHOR_FULL_HINT);
     expect(anchorErrorText("duplicate")).toBe("이미 앵커입니다");
     expect(anchorErrorText("not_found")).toBe("대상을 찾지 못했습니다 — 병합·폐기됐거나 이미 내려졌을 수 있습니다");
+    expect(anchorErrorText("mismatch")).toBe("앵커 목록이 다른 곳에서 바뀌었습니다 — 새로 읽어 다시 시도하세요");
     expect(anchorErrorText("요청 실패 (HTTP 500)")).toBe("요청 실패 (HTTP 500)");
+  });
+});
+
+describe("anchorMutate — 범례 변경 한 번의 순서(오류 문구 → 재조회)", () => {
+  it("실패 — 사람 말 문구를 먼저 알리고, 그다음 목록을 다시 읽는다(낡은 목록이 실패 원인일 수 있다) · false", async () => {
+    const log: string[] = [];
+    const ok = await anchorMutate(async () => ({ ok: false, error: "mismatch" }), {
+      onError: (m) => { log.push(`error:${m}`); },
+      reload: async () => { log.push("reload"); },
+    });
+    expect(ok).toBe(false);
+    expect(log).toEqual(["error:앵커 목록이 다른 곳에서 바뀌었습니다 — 새로 읽어 다시 시도하세요", "reload"]);
+  });
+
+  it("성공 — 문구 없이 재조회 한 번 · true", async () => {
+    const log: string[] = [];
+    const ok = await anchorMutate(async () => ({ ok: true, data: {} }), {
+      onError: (m) => { log.push(`error:${m}`); },
+      reload: async () => { log.push("reload"); },
+    });
+    expect(ok).toBe(true);
+    expect(log).toEqual(["reload"]);
   });
 });
 

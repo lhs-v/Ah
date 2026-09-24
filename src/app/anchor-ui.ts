@@ -41,6 +41,7 @@ export function anchorErrorText(code: string): string {
   if (code === "limit") return ANCHOR_FULL_HINT;
   if (code === "duplicate") return "이미 앵커입니다";
   if (code === "not_found") return "대상을 찾지 못했습니다 — 병합·폐기됐거나 이미 내려졌을 수 있습니다";
+  if (code === "mismatch") return "앵커 목록이 다른 곳에서 바뀌었습니다 — 새로 읽어 다시 시도하세요";
   return code;
 }
 
@@ -76,6 +77,21 @@ export async function anchorStateFetch(): Promise<EntityApiResult<AnchorsState>>
 /** PATCH /api/anchors/order — ids는 현재 집합과 정확히 같아야 한다(T3 400 mismatch). 순서 = 색(R2). */
 export function anchorReorder(ids: readonly string[]): Promise<EntityApiResult<{ ok: true }>> {
   return apiCall<{ ok: true }>("/api/anchors/order", "PATCH", { ids: [...ids] });
+}
+
+/**
+ * 범례 변경(POST·DELETE·PATCH) 한 번의 순서. 실패해도 목록을 다시 읽는다 — 실패의 흔한 원인(mismatch·limit·not_found)이
+ * "다른 탭이 먼저 바꿈"이라, 낡은 목록을 그대로 두면 다음 시도도 같은 이유로 실패한다. 문구를 먼저 알리고 재조회한다.
+ * 재조회 함수는 성공 경로와 같은 것(범례의 reload)을 받는다. 반환 = 변경 성공 여부.
+ */
+export async function anchorMutate(
+  op: () => Promise<EntityApiResult<unknown>>,
+  deps: { reload: () => Promise<void>; onError: (msg: string) => void },
+): Promise<boolean> {
+  const r = await op();
+  if (!r.ok) deps.onError(anchorErrorText(r.error));
+  await deps.reload();
+  return r.ok;
 }
 
 /** 순서 한 칸 이동 — 끝 밖·모르는 id는 그대로(범례 버튼은 끝에서 비활성이라 도달하지 않는다). */
