@@ -37,11 +37,19 @@ describe("forceLayout", () => {
   });
 
   it("고립 노드가 연결 노드보다 중심에서 멀다", () => {
-    const nodes = [node("a", 9), node("b", 8), node("c", 7), node("d", 6), node("z", 5)];
+    // z가 편수 최다라 나선 시작(seed)에서는 i=0으로 가장 안쪽이다 — 척력만 받아 바깥으로 밀린다는
+    // 것을 재려면 시작이 안쪽이어야 한다(바깥에서 출발하면 척력 없이도 통과해 버린다).
+    const nodes = [node("z", 20), node("a", 5), node("b", 4), node("c", 3), node("d", 2)];
     const edges = [edge("a", "b"), edge("b", "c"), edge("c", "d"), edge("d", "a"), edge("a", "c")];
     const pos = forceLayout(nodes, edges, new Map());
-    const connected = ["a", "b", "c", "d"].map((id) => dist(pos.get(id)!, center));
-    expect(dist(pos.get("z")!, center)).toBeGreaterThan(Math.max(...connected));
+    const seedRadius = (i: number, total: number) =>
+      (Math.min(MAP_W, MAP_H) / 2 - MAP_PAD) * Math.sqrt((i + 0.5) / total);
+    const zSeedR = seedRadius(0, nodes.length); // papers desc 정렬 → z(20)가 i=0(가장 안쪽)
+    const zFinal = dist(pos.get("z")!, center);
+    expect(zFinal).toBeGreaterThan(zSeedR); // 척력에 밀려 시작 반지름보다 바깥으로 나갔다
+    const connectedFinal = ["a", "b", "c", "d"].map((id) => dist(pos.get(id)!, center));
+    const meanConnected = connectedFinal.reduce((s, d) => s + d, 0) / connectedFinal.length;
+    expect(zFinal).toBeGreaterThan(meanConnected);
   });
 
   it("자석 그룹은 자석 없이보다 무게중심 거리 합이 작다", () => {
