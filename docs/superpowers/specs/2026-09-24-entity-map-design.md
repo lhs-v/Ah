@@ -52,12 +52,12 @@ type EntityNode = { id: string; kind: Lens; slug: string; name: string;
   selfCites: number; inLoad: number; outLoad: number };
 type EntityEdge = { source: string; target: string; kind: "cite" | "move" | "coauthor";
   count: number; weight: number; norm: number; shown: boolean;
-  evidence: { citing: string; cited: string }[] | { paper: string }[] };  // cite: 논문 쌍 · coauthor: 논문 · move: 근거 논문 쌍
+  evidence: { citing: string; cited: string }[] | { paper: string }[] | { paper: string; authorSlug: string; authorName: string }[] };  // cite: 논문 쌍 · coauthor: 논문 · move: 누가·근거 논문
 type EntityMap = { lens: Lens; collapsed: boolean; nodes: EntityNode[]; edges: EntityEdge[];
-  others: { count: number; sample: { name: string; papers: number }[] };
+  others: { count: number; list: { name: string; slug: string; papers: number }[] }; // 편수 desc → 이름
   years: { min: number; max: number; histogram: Record<number, number> };
   anchors: { id: string; name: string; hue: string }[];
-  papers: Record<string, { title: string; year: number | null; slug: string }>;
+  papers: Record<string, { title: string; year: number | null; slug: string; anchorIdx: number | null }>; // slug = id(papers 표에 slug 없음) · anchorIdx = anchors 위치, 잔여 null(슬라이더 색 재계산 재료)
   layouts: { time: Record<string, XY>; force: Record<string, XY> };
   hulls: { group: string; name: string; members: string[]; path: XY[] }[] };
 ```
@@ -70,7 +70,7 @@ type EntityMap = { lens: Lens; collapsed: boolean; nodes: EntityNode[]; edges: E
 - 정규화 `norm = weight·W / (s_i·s_j)`(W = 전체 weight 합, s = 노드의 weight 합), 최대값으로 0~1.
 - 선택 `shown`: 노드마다 weight 상위 `EDGE_TOPK_PER_NODE`(유출·유입 각각) 후보 합집합 → 전체 weight 상위 `EDGE_GLOBAL_FACTOR × N`. 동률은 count desc → source slug → target slug.
 
-**`build.ts`** `buildEntityMap(input, { lens, collapseParents })`: 문턱 → "그 외"(count·편수 상위 5 예시) → 접기(자식 편수·논문·앵커를 상위로 합산, 상위가 목록에 없으면 자기 자신) → 노드 통계(median·span·anchorShare·dominant·hullGroup) → `edges` → 두 배치 → 껍질. 결정론: 노드 순서 = 편수 desc → slug asc.
+**`build.ts`** `buildEntityMap(input, { lens, collapseParents })`: **접기 → 문턱**(상위 기관의 합산 편수로 문턱을 잰다 — E4 "기본 접힘"이 뜻을 가지려면 이 순서다; 접기 = 자식 편수·논문·앵커를 상위로 합산, 상위가 목록에 없으면 자기 자신) → "그 외"(count·이름 목록 전부) → 노드 통계(median·span·anchorShare·dominant·hullGroup) → `edges` → 두 배치 → 껍질. 결정론: 노드 순서 = 편수 desc → slug asc.
 
 ## §3 배치
 
@@ -103,15 +103,15 @@ type EntityMap = { lens: Lens; collapsed: boolean; nodes: EntityNode[]; edges: E
 - `GET /api/graph/entity?lens=institution|author&collapse=0|1` (`export const dynamic = "force-dynamic"`, `/api/graph/cluster` 관례) → `EntityMap` JSON. lens 오류 400.
 - `src/entity-map/load.ts` `loadEntityMap(db, lens, { collapseParents })`: papers(ready·연도) · paper_institutions · paper_authors(+논문별 전체 저자 수) · citations(load, auto/approved) · institutions(parentId·mergedIntoId — 흡수 기관 제외) · authors(current_affiliation → `loadAliasMap`으로 기관 id) · `institutionMovements` · `loadPaperAnchors` → `buildEntityMap`.
 - /graph 통합: `GraphMode` `actor` → `entity`, `GRAPH_MODE_COPY.entity = { label: "기관·저자", description: "기관과 저자를 노드로 본 인용 흐름·이동·공저 지도" }`. `graph3-client.tsx`는 `mode === "entity"`일 때 ForceGraph2D·논문 컨트롤 대신 `<EntityMapClient>` 렌더(분기 하나). URL `?mode=entity&lens=&layout=`. `loadGraph2`·`/graph/page.tsx` 무접촉.
-- 삭제: `singularity.ts` `actorLayout`·`bundleGroups`(다른 소비처 없음 확인), graph3-client의 `actorPos`·`actorOrgGroups`·조직 hull/번들 그리기 블록·`"actor"` 분기, 관련 테스트 케이스. `convexHull`(view3)은 개념 모드가 쓰므로 유지.
-- 새 파일: `src/entity-map/{vocab,types,edges,build,time-layout,force-layout,hull,load}.ts` · `src/app/api/graph/entity/route.ts` · `src/app/graph/{entity-map-client.tsx,entity-map-ui.ts,entity-map-legend.tsx,entity-map-card.tsx}` · 테스트 `tests/entity-map/*.test.ts` · `tests/home/entity-map-{card,legend}-render.test.tsx` · `tests/api/entity-map.test.ts`.
+- 삭제: `singularity.ts` `actorLayout`, graph3-client의 `actorPos`·`actorOrgGroups`·조직 hull/번들 그리기 블록·`"actor"` 분기, 관련 테스트 케이스. `bundleGroups`는 계보 모드 area 번들이 쓰므로 **유지**(플랜 검사 정정), `convexHull`(view3)은 개념 모드가 쓰므로 유지.
+- 새 파일: `src/entity-map/{vocab,types,edges,build,time-layout,force-layout,hull,load}.ts` · `src/app/api/graph/entity/route.ts` · `src/app/graph/{entity-map-client.tsx,entity-map-ui.ts,entity-map-legend.tsx,entity-map-card.tsx}` · 테스트 `tests/entity-map/*.test.ts` · `tests/home/entity-map-{card,legend}-render.test.tsx` · `tests/api/entity-map-route.test.ts`.
 
 ## §6 테스트
 
 - 순수: `edges`(거대 저자 논문 두 편 상호 인용의 가중치가 소형 논문 한 쌍보다 작다 · 분모는 전체 인원 · 상위 2∪2N · 자기 인용 제외 · 공저 1/(k−1) · 동률 규칙) · `build`(문턱·그 외·접기 합산과 같은 상위끼리 엣지 소멸·hullGroup·median·span·anchorShare) · `time-layout`(축 고정·반반이면 극점 중간·잔여 띠·겹침 없음·결정론) · `force-layout`(결정론·상자 안·고립 노드가 더 바깥·자석이 그룹을 좁힌다) · `hull`(볼록·멤버 포함·라벨 최상단) · `entity-map-ui`(격자·6px·예외·타이밍·reduced-motion·히트·사다리꼴·링 각도 합 2π·슬라이더 재계산).
 - PGlite: `load`(픽스처 기관 3·저자 5·load 인용·이동 1·앵커 2 → 두 렌즈 형상·두 배치·논문 사전·근거) · API 라우트(400·collapse·force-dynamic).
 - 렌더: 카드(숫자·막대·이동 근거·그 외 목록) · 범례(토글 상태·빈 상태 3종).
-- 회귀: `loadGraph2` 무접촉 → `mode-regression`·`query2` 그대로 · `mode-copy` 갱신 · `retired-names`에 `actorLayout`·`actorOrgGroups`·`bundleGroups` 토큰 추가. 전량 `npx vitest run --maxWorkers=4` + `npx tsc --noEmit`(`.next/types` 2줄 무시), 기준선 3363/326에서 증가만.
+- 회귀: `loadGraph2` 무접촉 → `mode-regression`·`query2` 그대로 · `mode-copy` 갱신 · `retired-names`에 `actorLayout`·`actorOrgGroups`·`actorPos` 토큰 추가. 전량 `npx vitest run --maxWorkers=4` + `npx tsc --noEmit`(`.next/types` 2줄 무시), 기준선 3363/326에서 증가만.
 
 ## §7 운영
 
