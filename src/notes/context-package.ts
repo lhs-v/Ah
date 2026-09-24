@@ -4,7 +4,7 @@
 //   주석 참조. 07-24까지 이 머리말이 "현행 원천: 동결 wikiPages concept"이라 적혀 있었는데, 그 원천이
 //   0행이라 dedup이 무력화돼 기존 개념을 '신규'로 오제안한 실사고가 났다. 코드는 07-24에 methods로
 //   고쳤지만 이 줄이 남아 옛 원천을 가리키고 있었다 — 08-04 정정)·거절 피드(§5d — 해당 논문 note_* rejected).
-// 내 Area 주입은 인박스 여정 T6(§5)에서 폐지 — 내 Area 표·행은 무접촉이고 끊은 것은 프롬프트 주입뿐이다(사이클 2 앵커 자리).
+// 분야 층(구 내 Area) 주입은 인박스 여정 T6(§5)에서 폐지됐고 그 표는 앵커 묶음 0054로 사라졌다 — 앵커 주입은 앵커 묶음 스펙 A11 이월(프롬프트 버전 게이트 판단 별도).
 // 전량 로드 금지 — 컬럼 투영·상한. 예산: 이웃 ≤12·거절 ≤10.
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { papers, citations, tasks, methods, benchmarks, classifyInbox } from "@/db/schema";

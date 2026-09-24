@@ -379,6 +379,13 @@
       "when": 1790237136721,
       "tag": "0053_anchor_bundle",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1790245382172,
+      "tag": "0054_drop_my_areas",
+      "breakpoints": true
     }
   ]
 }

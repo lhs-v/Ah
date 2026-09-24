@@ -110,8 +110,8 @@ export async function ingestSuggestions(db: Db, paperId: string, raw: string): P
   let conceptVocab: ExistingConcept[] | null = null;
   // 인박스 적립 후보 — 채널 순서(NOTE_CHANNELS: task → concept → benchmark). T6(§5)에서 area 제안이
   // 폐지돼 이 배열은 빈 값에서 출발한다(구 코드는 구 area 제안 필드를 맨 앞에 넣었다). 원소 타입을
-  // NoteLinkInboxKind로 좁힌 것이 그 폐지의 **타입 층 못** 이다 — note_area_suggest를 다시 밀어 넣는
-  // 코드는 tsc에서 빨개진다. kind enum·표·표시 경로는 무접촉(사이클 2에서 정리 — 스펙 §0·§13).
+  // NoteLinkInboxKind로 좁힌 것이 그 폐지의 **타입 층 못** 이었고, 앵커 묶음이 kind enum 자체를 3종으로 좁혀
+  // (0053 행 삭제 · T9 enum) 구 area kind 값은 이제 어디에도 쓸 수 없다.
   const candidates: Array<{ kind: NoteLinkInboxKind; p: NoteProposal }> = [];
   // 채널 루프(E-Task 2 — 구 task/concept/benchmark 동형 루프 3벌의 공통 1벌). 채널별 차이(dedup 게이트
   // 유무·규칙, active 필터 유무, 링크 insert의 컬럼)는 전부 기술자 필드다(note-channels.ts 머리주석).

@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, citations, myAreas, methods, classifyInbox, tasks, paperTasks, paperMethods, benchmarks, paperBenchmarks } from "@/db/schema";
+import { papers, citations, methods, classifyInbox, tasks, paperTasks, paperMethods, benchmarks, paperBenchmarks } from "@/db/schema";
 import { buildFactPackage, buildSystemPackage } from "@/notes/context-package";
+import { NOTE_INBOX_KINDS } from "@/notes/note-channels";
 
 let db: Awaited<ReturnType<typeof createTestDb>>;
 beforeEach(async () => { db = await createTestDb(); });
@@ -18,19 +19,20 @@ describe("context-package", () => {
     expect(pkgA.neighbors).toEqual([{ title: "B", year: "2022-05", relation: "cited_by" }]);
   });
 
-  it("buildSystemPackage: 거절 피드(해당 논문 note_* rejected)를 담고, 내 Area 층은 더 이상 싣지 않는다(T6 §5)", async () => {
-    // my_areas 표·행은 무접촉이다(사이클 2 앵커 재도입 자리) — 끊는 것은 **프롬프트 주입**뿐이라
-    // 여기서 Area를 시드해도 패키지에 나오지 않는 것이 계약이다.
-    await db.insert(myAreas).values({ slug: "lm", name: "NLP·LLM", hue: "#6f9dff" });
+  it("buildSystemPackage: 거절 피드(해당 논문 note_* rejected)를 담고, 분야 층은 싣지 않는다(T6 §5 — 앵커 주입은 앵커 묶음 A11 이월)", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
     await db.insert(classifyInbox).values({
-      kind: "note_area_suggest", status: "rejected",
+      kind: "note_task_link", status: "rejected",
       payload: { paperId: p.id, slug: "vision", reason: "오판" },
     });
     const pkg = await buildSystemPackage(db, p.id);
     expect(pkg).not.toHaveProperty("areas");
-    // 거절 피드의 조회 집합(NOTE_INBOX_KINDS)에는 area kind가 **남는다** — note-channels.ts 도크의 존치 근거.
-    expect(pkg.rejectedRecent).toEqual([{ kind: "note_area_suggest", slug: "vision" }]);
+    expect(pkg).not.toHaveProperty("anchors");
+    expect(pkg.rejectedRecent).toEqual([{ kind: "note_task_link", slug: "vision" }]);
+  });
+
+  it("NOTE_INBOX_KINDS는 classify_inbox.kind enum과 정확히 같다(앵커 묶음 — 0053이 구 5종 행을 지우고 T9가 enum을 좁혔다)", () => {
+    expect([...NOTE_INBOX_KINDS]).toEqual([...classifyInbox.kind.enumValues]);
   });
 
   // 수정 라운드 1 (m3) — 논문 필터가 limit **앞**(SQL)에 있어야 한다. 구 코드는 전 논문 rejected

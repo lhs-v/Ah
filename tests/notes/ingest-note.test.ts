@@ -69,7 +69,7 @@ describe("ingest-note", () => {
 
   it("ingestSuggestions: 제안을 인박스에 적립하고, rejected 동일 제안은 재상정 가드로 스킵", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
-    // 구 버전은 이 자리를 note_area_suggest로 셨다 — area 제안은 T6에서 폐지됐으므로 링크 채널로 옮긴다
+    // 구 버전은 이 자리를 note_area_suggest로 셨다 — area kind는 앵커 묶음에서 은퇴했으므로 링크 채널로 옮긴다
     // (가드 자체는 채널 무관 로직이다: (paperId, kind, slug) 대조).
     await db.insert(classifyInbox).values({ kind: "note_concept_link", status: "rejected", payload: { paperId: p.id, slug: "vision" } });
     const raw = JSON.stringify({
@@ -110,8 +110,8 @@ describe("ingest-note", () => {
     expect(pend).toHaveLength(1);
   });
 
-  // T6(§5) — area 제안 폐지. 생산만 끊는다: classify_inbox kind enum도, 표시·승인 경로도 손대지 않았으므로
-  // 과거에 적립된 note_area_suggest 행은 그대로 살아 있다. 여기서 검사하는 것은 "이제 더 안 만든다"뿐이다.
+  // T6(§5) — area 제안 폐지. 앵커 묶음이 그 kind 값을 enum에서 지웠다(0053 행 삭제 · T9 enum) — 이 it은 구 프롬프트 출력
+  // 필드(areaSuggest)가 와도 카드가 0임을 핀한다.
   it("ingestSuggestions: 구 프롬프트 출력의 areaSuggest가 와도 area 카드를 적립하지 않는다", async () => {
     const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
     const raw = JSON.stringify({
@@ -121,7 +121,7 @@ describe("ingest-note", () => {
     const res = await ingestSuggestions(db, p.id, raw);
     expect(res.deposited).toBe(0);
     const rows = await db.select().from(classifyInbox);
-    expect(rows).toHaveLength(0); // note_area_suggest 행이 아예 안 생긴다
+    expect(rows).toHaveLength(0); // 구 area 카드가 아예 안 생긴다
   });
 
   it("ingestSuggestions: 상한 초과 드롭 수(droppedOverCap)를 결과로 전달한다", async () => {

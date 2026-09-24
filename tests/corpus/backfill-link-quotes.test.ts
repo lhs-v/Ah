@@ -76,8 +76,8 @@ describe("backfillLinkQuotes (승인분 일회성 백필 — 잡 큐 밖·idempo
     await db.insert(classifyInbox).values([
       { kind: "note_concept_link", status: "rejected", payload: { paperId: p.id, slug: "c", reason: "r", quotes: ["거절된 근거"], isNew: false } },
       { kind: "note_concept_link", status: "pending", payload: { paperId: p.id, slug: "c", reason: "r", quotes: ["대기 근거"], isNew: false } },
-      // area 제안은 링크 백필 대상 kind가 아니다 — approved라도 무시.
-      { kind: "note_area_suggest", status: "approved", payload: { paperId: p.id, slug: "vision", reason: "r", quotes: ["area 근거"] } },
+      // 벤치마크 채널은 링크 인용 백필 대상 kind가 아니다(task·concept만) — approved라도 무시.
+      { kind: "note_benchmark_link", status: "approved", payload: { paperId: p.id, slug: "vision", reason: "r", quotes: ["bench 근거"], isNew: false } },
     ]);
     const res = await backfillLinkQuotes(db);
     expect(res).toEqual({ filled: 0, skippedHasQuotes: 0, skippedEmpty: 0, noLink: 0 });

@@ -50,8 +50,8 @@ describe("loadStatusData 대기열 카운트", () => {
       { citingId: D, citedId: A, status: "auto", origin: "local", signals: { needsLlm: true, llmJudged: true } }, // 판정됨 → 제외
     ]);
     await db.insert(classifyInbox).values([
-      { kind: "unmapped_task", payload: {}, status: "pending" },
-      { kind: "unmapped_task", payload: {}, status: "approved" }, // 제외
+      { kind: "note_task_link", payload: {}, status: "pending" },
+      { kind: "note_task_link", payload: {}, status: "approved" }, // 제외
     ]);
 
     const data = await loadStatusData(db);
@@ -327,9 +327,9 @@ describe("loadStatusData 대기열 카운트", () => {
       { entityKind: "method", entityId: m.id, sectionKey: "usage", action: "user_edit", actor: "user", passDVersion: null },
     ]);
     await db.insert(classifyInbox).values([
-      { kind: "unmapped_task", payload: {}, status: "pending" },
-      { kind: "unmapped_task", payload: {}, status: "approved" }, // 대기열에선 빠지지만 성장 축에선 센다
-      { kind: "note_area_suggest", payload: {}, status: "rejected" }, // 뱃지 제외 kind도 행은 행이다
+      { kind: "note_task_link", payload: {}, status: "pending" },
+      { kind: "note_task_link", payload: {}, status: "approved" }, // 대기열에선 빠지지만 성장 축에선 센다
+      { kind: "note_concept_link", payload: {}, status: "rejected" }, // 상태 불문 — 행은 행이다
     ]);
 
     const data = await loadStatusData(db);

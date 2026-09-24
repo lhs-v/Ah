@@ -1,38 +1,27 @@
 /**
  * POST /api/classify
- *   { seed: true }         → seedMyAreas만(구 mapAllTasks·proposeTasksForUnclassified·evolutionProposals
- *                            호출은 인박스 여정 사이클에서, 미분류 후보 추정은 2026-09-20 자동 분류
- *                            결정으로 폐지 — 화면과 함께 생산도 끊는다)
- *   { approve: id }        → classifyInbox 행 approved 처리 (**note 링크 채널 3종만** — 그 밖의 kind는
- *                            전부 폐지 카드라 400이다)
+ *   { approve: id }        → classifyInbox 행 approved 처리 (**note 링크 채널 3종** — kind enum이 곧 그 3종이다.
+ *                            enum 밖 잔존 행(0053 전 DB 가정)은 400)
  *   { reject: id }         → classifyInbox 행 rejected 처리
  *
- * (구 GET은 S-Task C에서 제거 — 소비자 0 실측(인박스 화면은 SSR 로더 사용, fetch는 전부 POST).
- *  여정 큐의 잔량·단계 계산은 src/journey/queue.ts가 단일 원천이다.)
+ * (구 { seed: true } 갈래 — 내 Area 8종 upsert — 는 앵커 묶음에서 은퇴: my_areas·task_area_map이 0054로 사라졌고 앵커는
+ *  사용자가 /api/anchors로 고른다. {seed}는 이제 말단 400 — tests/api/classify-route-dispatch.test.ts. 구 GET은 S-Task C에서
+ *  제거 — 여정 큐의 잔량·단계 계산은 src/journey/queue.ts가 단일 원천이다.)
  *
- * 로직은 전부 위임한다(my-areas의 시드 · notes의 승인·거절) — 이 라우트는 얇은 HTTP 어댑터만.
+ * 로직은 전부 위임한다(notes의 승인·거절) — 이 라우트는 얇은 HTTP 어댑터만.
  */
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db/client";
-import { classifyInbox, myAreas } from "@/db/schema";
+import { classifyInbox } from "@/db/schema";
 import { approveNoteLink, rejectSuggestion } from "@/notes/approve-suggestion";
 import { noteChannelOfInboxKind } from "@/notes/note-channels";
-import { seedMyAreas } from "@/classify/my-areas";
 import { parseApproveOverride } from "./parse-approve-override";
 
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
 
   // (구 refineName 갈래 — Ollama로 Area 이름 다듬기 — 는 2026-09-24 은퇴: 화면 호출처 0·내 Area 층 동결.)
-
-  // ── 시드 실행(§6.1 폐지 후): 내 Area 8종 upsert만. 미매핑·미분류·분화/병합 적립은 없다 —
-  //    화면(구 ①③ 절)과 함께 생산도 끊었다. 내 Area 층 자체는 사이클 2(앵커 묶음)까지 동결.
-  if (body?.seed === true) {
-    await seedMyAreas(db);
-    const areas = await db.select().from(myAreas);
-    return NextResponse.json({ ok: true, areas: areas.length });
-  }
 
   // ── 승인 ───────────────────────────────────────────────────────────────
   if (typeof body?.approve === "string") {
@@ -60,14 +49,10 @@ export async function POST(req: Request) {
       if (!res.ok) return NextResponse.json({ error: res.error }, { status: 400 });
       return NextResponse.json({ ok: true, approved: id });
     }
-    if (row.kind === "note_area_suggest") {
-      return NextResponse.json({ error: "area 제안은 개별 승인 대상이 아닙니다(§5e)" }, { status: 400 });
-    }
 
-    // 말단 — 여기 오는 kind는 전부 **폐지된 카드**다(구 미매핑 태스크·미분류 논문·분화/병합 제안.
-    // 생산은 끊겼지만 구 행은 DB에 남아 있을 수 있다). 구 generic-approve처럼 조용히 approved로
-    // 삼키지 않고 거절한다 — 부작용 없는 승인이 "처리됐다"고 속이는 것이 이 코드베이스의 금지
-    // 패턴이다(그 자리가 note_benchmark_link 누락을 감춘 전례가 있다 — 위 트립와이어).
+    // 말단 — 여기 오는 kind는 enum 밖 **잔존 행**뿐이다(0053이 구 5종 행을 지웠으므로 정상 경로에선 0 — 0053 전 행이 남은
+    // DB의 방어). 구 generic-approve처럼 조용히 approved로 삼키지 않고 거절한다 — 부작용 없는 승인이 "처리됐다"고 속이는
+    // 것이 이 코드베이스의 금지 패턴이다(그 자리가 note_benchmark_link 누락을 감춘 전례가 있다 — 위 트립와이어).
     return NextResponse.json({ error: "폐지된 카드 종류입니다" }, { status: 400 });
   }
 
@@ -78,5 +63,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, rejected: body.reject });
   }
 
-  return NextResponse.json({ error: "seed, approve, reject 중 하나를 지정하세요" }, { status: 400 });
+  return NextResponse.json({ error: "approve, reject 중 하나를 지정하세요" }, { status: 400 });
 }

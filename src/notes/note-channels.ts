@@ -33,7 +33,7 @@
  *      사이클에서 흡수). 비교식이 enum
  *      **부분집합** 리터럴이라 kind가 늘어도 어떤 식도 빨개지지 않는다 — 채널 +1을 여기서 빠뜨리면
  *      카드는 적립되는데 여정 큐·허브 탭 어디에도 안 뜨고, nav 뱃지(ops/status-data.ts
- *      loadOpsQueueCounts — note_area_suggest만 제외하는 notInArray)는 그 보이지 않는 카드를 세는
+ *      loadOpsQueueCounts)는 그 보이지 않는 카드를 세는
  *      왜곡(W2-2 금지 패턴)이 재현된다. 그 로더의 **로드 inArray는 NOTE_CHANNELS 파생으로 전환**해
  *      (리뷰 라운드 — 서버 로더라 값 import 무해) 로드까지는 자동 수용이나, 파생은 로드까지만이고
  *      표시 배선은 여전히 수동이다(그 자리 주석이 못박는다 — 화면 구조 재설계는 E 도메인 몫).
@@ -69,27 +69,20 @@ export async function loadActiveConcepts(db: Db): Promise<ExistingConcept[]> {
   return rows.map((m) => ({ slug: m.slug, name: m.name, aliases: m.aliases ?? [] }));
 }
 
-/** note_* 인박스 kind 4종 — 단일 원천(SSOT). 적립은 ingestSuggestions, 노출은 H-2a부터 갈린다:
- *  classify GET(4섹션)은 전량 제외 · status-data(nav 뱃지)는 note_area_suggest만 제외(link 3종은 포함)
- *  · journey/card-data.ts는 link 3종을 묶음(groups)으로 노출(area_suggest는 §5e에 따라 제외).
+/** note_* 인박스 kind 3종 — 단일 원천(SSOT) = classify_inbox.kind enum **전부**(앵커 묶음: 0053이 구 5종 행을 지우고 T9가 enum을
+ *  이 3종으로 좁혔다 — tests/notes/context-package.test.ts가 두 배열의 동일성을 핀). 쓰임: 적립(ingestSuggestions) · 거절 피드
+ *  조회 집합(context-package) · 논문 삭제 청소 집합(corpus/delete-paper) · 여정 카드 묶음(journey/card-data).
  *  (E-Task 2에서 ingest-note.ts → 여기로 이사 — 채널 축의 집이 이 모듈이다. ingest-note가 재수출한다.)
- *
- *  ⚠ 인박스 여정 T6(§5)에서 `note_area_suggest`의 **생산이 끊겼다**(ingestSuggestions의 적립 경로 삭제·프롬프트
- *  area 제안 출력 제거). 그런데 kind는 이 목록에 **남는다**: 이 배열의 남은 쓰임이 "논문 삭제 청소 집합"
- *  (corpus/delete-paper.ts)과 "거절 피드 조회 집합"(context-package.ts)이라, 여기서 빼면 삭제 논문의 area
- *  카드가 고아 행으로 남고 과거 거절 기억이 프롬프트 피드에서 사라진다. (구 /inbox의 표시 제외 집합
- *  용도는 여정 큐 전환에서 그 화면과 함께 없어졌다.) 표·enum·표시 경로 정리는
- *  사이클 2 몫이다(스펙 §0·§13 — "생산·표시만 끊고 표·소비자 무접촉"). */
-export const NOTE_INBOX_KINDS = ["note_area_suggest", "note_task_link", "note_concept_link", "note_benchmark_link"] as const;
+ *  구 note_area_suggest는 인박스 여정 T6(§5)에서 생산이 끊겼고 앵커 묶음에서 값째 은퇴했다 — 되살리는 코드는 enum이 tsc로 막는다. */
+export const NOTE_INBOX_KINDS = ["note_task_link", "note_concept_link", "note_benchmark_link"] as const;
 
 /** kind별 이름 접근자 — 값의 단일 원천은 NOTE_INBOX_KINDS. 승인분 백필(corpus/backfill-link-quotes.ts)이
  *  같은 문자열을 재타이핑하지 않도록 여기서 export한다(어긋나면 백필이 조용히 0건이 된다). */
-export const KIND_OF = { area: NOTE_INBOX_KINDS[0], task: NOTE_INBOX_KINDS[1], concept: NOTE_INBOX_KINDS[2], benchmark: NOTE_INBOX_KINDS[3] } as const;
+export const KIND_OF = { task: NOTE_INBOX_KINDS[0], concept: NOTE_INBOX_KINDS[1], benchmark: NOTE_INBOX_KINDS[2] } as const;
 
-/** 채널 축 키 — KIND_OF에서 파생하되 area는 제외한다(area_suggest는 링크 채널이 아니다: 카드 적립만
- *  있고 엔티티·링크 테이블·개별 승인이 없다 — §5e). KIND_OF에 키가 늘면 여기가 늘고, 아래
- *  전수성 트립와이어가 새 기술자를 강제한다. */
-export type NoteChannelKey = Exclude<keyof typeof KIND_OF, "area">;
+/** 채널 축 키 — KIND_OF에서 파생(구 area 키 제외 규칙은 area kind 은퇴로 사라졌다). KIND_OF에 키가 늘면 여기가 늘고,
+ *  아래 전수성 트립와이어가 새 기술자를 강제한다. */
+export type NoteChannelKey = keyof typeof KIND_OF;
 export type NoteLinkInboxKind = (typeof KIND_OF)[NoteChannelKey];
 
 export type NoteEntityRow = { id: string; slug: string; name: string };
@@ -330,7 +323,7 @@ export const NOTE_CHANNEL_BY_INBOX_KIND = {
   [KIND_OF.benchmark]: benchmarkChannel,
 } as const satisfies Record<NoteLinkInboxKind, NoteChannel>;
 
-/** 임의 인박스 kind 문자열 → 채널(비채널 kind는 null) — 라우트가 8종 kind를 들고 오는 자리용. */
+/** 임의 인박스 kind 문자열 → 채널(비채널 kind는 null) — 라우트가 DB 행 kind(enum 3종 + 0053 전 잔존 값 가정)를 들고 오는 자리용. */
 export function noteChannelOfInboxKind(kind: string): NoteChannel | null {
   return (NOTE_CHANNEL_BY_INBOX_KIND as Record<string, NoteChannel | undefined>)[kind] ?? null;
 }

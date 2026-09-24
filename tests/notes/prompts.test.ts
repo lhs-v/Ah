@@ -73,7 +73,7 @@ describe("prompts", () => {
       system: {
         taskSlugs: ["language-modelling"],
         conceptSlugs: ["attention"],
-        rejectedRecent: [{ kind: "note_area_suggest", slug: "vision" }], // 과거 area 거절 행도 피드에 남는다(표·행 무접촉)
+        rejectedRecent: [{ kind: "note_concept_link", slug: "vision" }], // 거절 피드
         linkedTaskSlugs: [],
         linkedConceptSlugs: [],
         benchmarks: [],

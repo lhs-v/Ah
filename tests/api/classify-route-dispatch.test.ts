@@ -13,7 +13,7 @@
  * 것이 실DB 무접촉의 보장이기도 하다.
  */
 import { describe, it, expect, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { papers, benchmarks, paperBenchmarks, classifyInbox } from "@/db/schema";
 
 // vi.mock은 파일 최상단으로 호이스트된다 — 팩토리가 참조할 값은 vi.hoisted로 함께 끌어올린다.
@@ -53,5 +53,26 @@ describe("POST /api/classify — note_benchmark_link 디스패치", () => {
 
     const [row] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, card.id));
     expect(row.status).toBe("approved");
+  });
+});
+
+// 앵커 묶음 T9 — tests/api/classify-seed-route.test.ts(삭제)의 계약 둘을 이어받는다.
+describe("POST /api/classify — 은퇴 갈래", () => {
+  const post = (body: unknown) => POST(new Request("http://localhost/api/classify", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  }));
+
+  it("{seed:true}는 더 이상 갈래가 아니다 — 400(내 Area 층 은퇴, 앵커는 /api/anchors)", async () => {
+    expect((await post({ seed: true })).status).toBe(400);
+  });
+
+  it("enum 밖 잔존 kind 행(0053 전 DB 가정)의 승인은 400 · 행은 pending 그대로(조용한 approved 금지)", async () => {
+    const db = await dbPromise;
+    // TS enum은 3종이라 drizzle insert로는 못 심는다 — 컬럼은 text라 raw SQL로 과거 행을 흉내 낸다.
+    const r = await db.execute<{ id: string }>(sql`insert into classify_inbox (kind, payload, status) values ('unmapped_task', '{}'::jsonb, 'pending') returning id`);
+    const id = r.rows[0].id;
+    expect((await post({ approve: id })).status).toBe(400);
+    const [after] = await db.select().from(classifyInbox).where(eq(classifyInbox.id, id));
+    expect(after.status).toBe("pending");
   });
 });

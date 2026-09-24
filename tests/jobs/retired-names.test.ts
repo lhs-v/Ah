@@ -33,8 +33,9 @@ const EXTS = new Set([".ts", ".tsx", ".mts", ".mjs", ".ps1"]);
 // src/jobs/run-record.ts·state.ts 한 벌 · decideAfterFailure — asLimitError 한 벌 · runVerify·countVerifyTargets·passVDoneLine·
 // RunVerifyDeps(→ VerifierDepsOverrides) — 검증은 잡 러너 src/jobs/runners/verify.ts. 재리뷰 N6이 뒤 여섯을 더했다). `--stage\b`는 stage-names.test.ts의 옛 단계 인자 정규식과 같은 이유로 앞에 \b를
 // 걸지 않는다(`-`는 단어 문자가 아니다). 그 옛 인자 이름은 여기 적지 않는다 — stage-names는 tests/까지 주석째 훑는다.
+// 앵커 묶음 T9가 더한 9개 — 내 Area 층(my_areas·task_area_map 표 · 시드 · 노드 칸 이름). 소속은 anchors + 읽기 시 계산(src/anchors/load.ts)이다.
 const FORBIDDEN =
-  /\b(note_run_policy|noteRunPolicy|runNowRequested|runWeekly|drain_notes|drain_batch|drain_curate|STAGE_MODES|JOB_INTERVAL_DAYS|RUNNER_GUARD_DAYS|runnerShouldSkip|countBacklog|readProviderFlags|recordRun|BlockedSignal|runVerify|countVerifyTargets|passVDoneLine|runFailureStreak|lastOkRunOf|lastOkOf|JudgeRunSummary|decideAfterFailure|RunVerifyDeps|createJudgeRunners|judgeBatch|countJudgeCandidates|JUDGE_MODEL|JUDGE_BATCH_LIMIT|JUDGE_APPLY_CONFIDENCE|verdictApplies|OLLAMA_PROBE_TTL_MS|getProvider|ollamaProvider|ollamaAvailable|claudeProvider|refineAreaName|generateInsight|LLM_PROVIDER_QA|LLM_PROVIDER_EXPLAIN|ANTHROPIC_API_KEY)\b|weekly-run|ops:weekly|--stage\b|llm-judge|@\/llm\//g;
+  /\b(note_run_policy|noteRunPolicy|runNowRequested|runWeekly|drain_notes|drain_batch|drain_curate|STAGE_MODES|JOB_INTERVAL_DAYS|RUNNER_GUARD_DAYS|runnerShouldSkip|countBacklog|readProviderFlags|recordRun|BlockedSignal|runVerify|countVerifyTargets|passVDoneLine|runFailureStreak|lastOkRunOf|lastOkOf|JudgeRunSummary|decideAfterFailure|RunVerifyDeps|createJudgeRunners|judgeBatch|countJudgeCandidates|JUDGE_MODEL|JUDGE_BATCH_LIMIT|JUDGE_APPLY_CONFIDENCE|verdictApplies|OLLAMA_PROBE_TTL_MS|getProvider|ollamaProvider|ollamaAvailable|claudeProvider|refineAreaName|generateInsight|LLM_PROVIDER_QA|LLM_PROVIDER_EXPLAIN|ANTHROPIC_API_KEY|myAreas|taskAreaMap|seedMyAreas|paperMyArea|MY_AREA_SEED|seedRuleArea|myAreaName|myAreaHue|myAreaSlug)\b|weekly-run|ops:weekly|--stage\b|llm-judge|@\/llm\//g;
 
 // 은퇴한 잡 이름의 **값** — 문자열 리터럴 · 객체 키 · `.evolution` 접근 · 화면 라벨.
 const LEGACY = /(["'])(evolution|weekly)\1|\b(evolution|weekly)\??\s*:|\.evolution\b|진화 제안/g;
@@ -113,6 +114,8 @@ describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
       "tests/notes/note-runner-loop.test.ts",
       "tests/api/curate-now.test.ts", "tests/api/notes-policy-run-now.test.ts", "tests/api/notes-policy-validate.test.ts",
       "tests/home/note-policy-options.test.ts", "tests/home/note-policy-paused-render.test.tsx",
+      // 2026-09-24 앵커 묶음 — 내 Area 층(시드 8종·팔레트 사본·seedRuleArea·paperMyArea)과 /api/classify {seed} 갈래. 팔레트는 src/anchors/palette.ts.
+      "src/classify/my-areas.ts", "tests/classify/my-areas.test.ts", "tests/api/classify-seed-route.test.ts",
     ];
     expect(gone.filter((f) => fs.existsSync(path.join(process.cwd(), f)))).toEqual([]);
   });
@@ -127,6 +130,14 @@ describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
     const db = await createTestDb();
     const r = await db.execute<{ table_name: string }>(
       sql`select table_name from information_schema.tables where table_name = 'note_run_policy'`,
+    );
+    expect(r.rows).toEqual([]);
+  });
+
+  it("전 마이그레이션 적용 뒤 my_areas·task_area_map 표가 없다(0054 DROP — 앵커 묶음: 소속은 anchors + 읽기 시 계산)", async () => {
+    const db = await createTestDb();
+    const r = await db.execute<{ table_name: string }>(
+      sql`select table_name from information_schema.tables where table_name in ('my_areas', 'task_area_map')`,
     );
     expect(r.rows).toEqual([]);
   });

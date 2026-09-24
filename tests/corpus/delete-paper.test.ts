@@ -67,8 +67,8 @@ async function seedFullPaper(db: Awaited<ReturnType<typeof createTestDb>>) {
   ]);
   // activity_log(P) + classify_inbox(jsonb payload.paperId=P)
   await db.insert(activityLog).values({ action: "graph_update", detail: "P 관련", paperId: P });
-  // 폐지된 구 카드(미분류 논문)의 잔존 행도 이 논문 몫이면 같이 지워야 고아가 안 남는다.
-  await db.insert(classifyInbox).values({ kind: "unclassified_paper", payload: { paperId: P }, status: "pending" });
+  // 논문 몫 인박스 행(jsonb payload.paperId — FK 아님)도 이 논문 몫이면 같이 지워야 고아가 안 남는다.
+  await db.insert(classifyInbox).values({ kind: "note_task_link", payload: { paperId: P }, status: "pending" });
   return { hlId: hl.id, authorId: au.id, taskId: tk.id };
 }
 

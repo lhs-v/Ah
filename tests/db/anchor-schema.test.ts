@@ -131,3 +131,36 @@ describe("0053 정리 — classify_inbox 구 kind 5값 행 삭제(스펙 §2 —
     expect(rows.map((r) => r.kind).sort()).toEqual(LINK_KINDS);
   });
 });
+
+/**
+ * 0054 — 내 Area 층 은퇴(앵커 묶음 R7). 0053이 anchors를 더하고 구 kind 행을 지운 뒤, 소비처가 전부 앵커 로더로 옮겨진 다음에야
+ * 표를 지운다(job-runner 0051/0052 전례). 파일은 생성 뒤 손질한다: 자식(task_area_map → my_areas FK) 먼저, CASCADE 없이 —
+ * 예상 밖 의존(뷰·다른 FK)이 생겼으면 조용히 끌려 지워지지 말고 적용이 실패해야 한다.
+ */
+const DROP_MIGRATION = "0054_drop_my_areas.sql";
+
+describe("0054 — my_areas·task_area_map DROP", () => {
+  it("파일은 DROP 두 문장뿐 — 자식 먼저, CASCADE 없음", () => {
+    const text = fs.readFileSync(path.join(MIGRATIONS_DIR, DROP_MIGRATION), "utf8");
+    const stmts = text.split("--> statement-breakpoint")
+      .map((s) => s.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n").trim())
+      .filter(Boolean);
+    expect(stmts).toEqual(['DROP TABLE "task_area_map";', 'DROP TABLE "my_areas";']);
+  });
+
+  it("0053 뒤 모양(행 있음)에 0054를 적용하면 두 표만 사라지고 anchors·classify_inbox·tasks는 남는다", async () => {
+    const pg = new PGlite();
+    for (const f of fs.readdirSync(MIGRATIONS_DIR).filter((x) => x.endsWith(".sql")).sort()) {
+      if (f >= DROP_MIGRATION) break;
+      await applyFile(pg, f);
+    }
+    await pg.exec(`INSERT INTO "my_areas" ("slug", "name", "hue") VALUES ('lm', '언어모델', '#6f9dff')`);
+    await pg.exec(`INSERT INTO "tasks" ("name", "slug") VALUES ('lm task', 'lm-task')`);
+    await pg.exec(`INSERT INTO "task_area_map" ("task_id", "my_area_id") SELECT t.id, a.id FROM "tasks" t, "my_areas" a`);
+    await applyFile(pg, DROP_MIGRATION);
+    const r = await pg.query<{ table_name: string }>(
+      `select table_name from information_schema.tables where table_name in ('my_areas', 'task_area_map', 'anchors', 'classify_inbox', 'tasks') order by 1`,
+    );
+    expect(r.rows.map((x) => x.table_name)).toEqual(["anchors", "classify_inbox", "tasks"]);
+  });
+});

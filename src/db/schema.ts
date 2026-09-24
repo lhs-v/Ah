@@ -956,39 +956,13 @@ export const anchors = pgTable("anchors", {
 }, (t) => [uniqueIndex("anchors_kind_entity_uq").on(t.kind, t.entityId)]);
 export type AnchorRow = typeof anchors.$inferSelect;
 
-// ── E-3 §1.10 — 내 Area 진화 레이어 ──────────────────────────────────────
-// 동시 활성 상한 TOP_CAP=6(misc 제외, slug unique) — 스펙 §5c "6+misc=7"과 정합(F-1, 구 8은 어긋나 있었다).
-// 색은 LANE_HUE 팔레트 재사용(새 색 발명 금지) — 팔레트 소진 시 회색 폴백 없이 정직 실패(evolution.ts executeSplit).
-export const myAreas = pgTable("my_areas", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  slug: text("slug").notNull().unique(),
-  name: text("name").notNull(),
-  hue: text("hue").notNull(),
-  position: integer("position").notNull().default(0),
-  status: text("status", { enum: ["active", "merged"] }).notNull().default("active"),
-});
-
-// taskId pk(cascade) — 태스크당 내 Area 1개만.
-// source: cwc_area=CWC 분류 사실(area-bridge.ts, F-1) / seed=이름 regex 폴백(콜드스타트) /
-//         manual=사용자 / inbox=인박스 승인(사람). text-enum이라 값 추가에 마이그레이션 불필요.
-export const taskAreaMap = pgTable("task_area_map", {
-  taskId: uuid("task_id").primaryKey().references(() => tasks.id, { onDelete: "cascade" }),
-  myAreaId: uuid("my_area_id").notNull().references(() => myAreas.id),
-  source: text("source", { enum: ["seed", "manual", "inbox", "cwc_area"] }).notNull().default("seed"),
-});
-
-// 분류 인박스: 지금 살아 있는 것은 **노트 연결 제안 3종**(note_task/concept/benchmark_link)뿐이다.
-// 앞의 네 kind(unmapped_task·unclassified_paper·split/merge_proposal)와 note_area_suggest는 생산이
-// 끊긴 폐지 카드이고, 값은 과거 행 때문에 남는다(승인 요청은 /api/classify가 400으로 거절).
+// 분류 인박스: kind는 **노트 연결 제안 3종**(note_task/concept/benchmark_link)뿐이다 — 정본 목록은 src/notes/note-channels.ts
+// NOTE_INBOX_KINDS(context-package.test가 이 enum과의 동일성을 핀). 구 5종(unmapped_task·unclassified_paper·split/merge_proposal·
+// note_area_suggest)은 앵커 묶음에서 은퇴: 0053이 행을 지우고 T9가 enum을 좁혔다(text enum이라 DDL 없음 — 0054는 표 DROP만).
 export const classifyInbox = pgTable("classify_inbox", {
   id: uuid("id").primaryKey().defaultRandom(),
   kind: text("kind", {
-    enum: [
-      "unmapped_task", "unclassified_paper", "split_proposal", "merge_proposal",
-      // H-1 연결 제안(§0 판단 계층) — 적립만, 표시·승인 동작은 H-2. 여정(journey) 계층이 그 표시를 맡는다.
-      // note_benchmark_link는 벤치마크 엔티티 Task 4(h1-6) — text enum이라 값 추가에 DDL 불변.
-      "note_area_suggest", "note_task_link", "note_concept_link", "note_benchmark_link",
-    ],
+    enum: ["note_task_link", "note_concept_link", "note_benchmark_link"],
   }).notNull(),
   payload: jsonb("payload").notNull(),
   status: text("status", { enum: ["pending", "approved", "rejected"] }).notNull().default("pending"),
