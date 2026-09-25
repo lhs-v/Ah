@@ -126,6 +126,7 @@ export const ZOOM_STEP = 1.1;          // 휠 한 칸 배율
 export const DRAG_PX = 3;              // 클릭/드래그 구분 문턱(px)
 export const MIN_PAPERS_MAX = 10;      // 문턱 슬라이더 상한(편)
 export const HIST_H = 28;              // 연도 히스토그램 높이(px)
+export const FIT_INSET_LEFT = 8;       // 맞춤 상자 왼쪽 틈(px) — 컨트롤 창 오른쪽 끝(폭은 DOM에서 잰다)부터 이만큼 띄워 지도를 맞춘다
 
 // ── 기준 뷰포트(CSS px, 사용자 결정 2026-09-25) — 모든 px 상수는 이 기준. 캔버스 ≈ 창 − 컨트롤 창 260px ──
 export const REF_VIEWPORT = { w: 1440, h: 900 };  // 데스크톱 기준(지도 단위 1 ≈ 화면 1px)

@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
-  EDGE_ALPHA_BASE, EDGE_W_MAX, EDGE_W_MAX_DIM, EDGE_W_MIN, EGO_MIN_GAP, EGO_RINGS, EGO_RING_STEP, HULL_LABEL_HALO_W,
+  EDGE_ALPHA_BASE, EDGE_W_MAX, EDGE_W_MAX_DIM, EDGE_W_MIN, FIT_INSET_LEFT, EGO_MIN_GAP, EGO_RINGS, EGO_RING_STEP, HULL_LABEL_HALO_W,
   LABEL_BOX_PAD, LABEL_DIM_INK, LABEL_FONT_PX, LABEL_HALO_ALPHA, LABEL_HALO_W, LABEL_MAX_PX, LABEL_MIN_R, LABEL_NODE_PAD,
   LABEL_PAD_PX, LABEL_TOP_SHARE,
   MIN_VIEWPORT, REF_VIEWPORT, T_EDGE_FADE, T_MOVE, T_STAGGER, T_STAGGER_MAX,
@@ -150,6 +150,7 @@ describe("시인성 — 후광·px 말줄임·위계 2단·엣지 잉크(2026-09
     expect([LABEL_TOP_SHARE, LABEL_DIM_INK]).toEqual([0.1, 0.7]);
     expect(REF_VIEWPORT).toEqual({ w: 1440, h: 900 });
     expect(MIN_VIEWPORT).toEqual({ w: 1024, h: 700 });
+    expect(FIT_INSET_LEFT).toBe(8); // 맞춤 상자 = 캔버스 − (컨트롤 창 실측 폭 + 이 틈)
   });
 
   // 글자당 폭을 고정한 가짜 measure — 라틴 6px, 한글 12px(한글이 약 2배라 글자 수 기준이 불공평한 이유), "…" 6px

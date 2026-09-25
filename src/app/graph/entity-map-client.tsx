@@ -6,6 +6,7 @@
 //   · 그리기: 상태가 바뀌면 한 프레임, 전환(배치 이동·크로스페이드·호버 페이드·연도 흐림)이 도는 동안만 rAF를 잇는다.
 //     유휴 상태에서 60fps로 도는 루프는 두지 않는다(drawRef가 "아직 움직이는 중"을 돌려줄 때만 다음 프레임 예약).
 //   · 좌표계: 월드 = MAP_W×MAP_H 상자(서버 배치 그대로) → 화면 맞춤 배율 s0·가운데 정렬 → 사용자 줌·팬 {k, tx, ty}.
+//     맞춤 상자는 캔버스에서 왼쪽 컨트롤 창(실제 offsetWidth) + FIT_INSET_LEFT를 뺀 보이는 영역이다(fitBox — 그리기·포커스 중심 공통).
 //   · 순수 계산(라벨 배치·전환 시각·히트·사다리꼴·링·범위 재계산·이웃·URL)은 entity-map-ui.ts가 하고 테스트한다.
 //   · import는 순수 모듈·타입뿐(클라 번들 규율). graph3-client에서는 아무것도 가져오지 않는다(3천 줄 클라 파일).
 //   · 색: 앵커 hue(서버가 palette로 준 값)·RESIDUAL_HUE·EDGE_INK(계보 인용 선 잉크 사본)·기존 CSS 변수만. 새 색 없음.
@@ -18,7 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EntityEdge, EntityMap, LayoutKind, Lens, XY } from "@/entity-map/types";
 import {
   AUTHOR_MIN_PAPERS, DIM_NONNEIGHBOR, DIM_OUT_OF_RANGE, DRAG_PX, EDGE_ALPHA_BASE, EDGE_ALPHA_HI, EDGE_DASH, EDGE_INK,
-  EDGE_W_MAX_DIM, EDGE_W_MIN, GRID_ALPHA, HULL_ALPHA, HULL_LABEL_HALO_W, HULL_LINE_W, INST_MIN_PAPERS, LABEL_DIM_INK,
+  EDGE_W_MAX_DIM, EDGE_W_MIN, FIT_INSET_LEFT, GRID_ALPHA, HULL_ALPHA, HULL_LABEL_HALO_W, HULL_LINE_W, INST_MIN_PAPERS, LABEL_DIM_INK,
   LABEL_FONT_PX, LABEL_HALO_ALPHA, LABEL_HALO_W, LABEL_MAX_PX, LABEL_MIN_R, LABEL_PAD_PX, LABEL_TOP_SHARE,
   MAP_H, MAP_PAD, MAP_W, RING_W, SPAN_BAR_ALPHA, T_CROSSFADE, T_HOVER, T_SLIDER_FADE, YEAR_LABEL_GAP_PX,
   ZOOM_MAX, ZOOM_MIN, ZOOM_STEP,
@@ -103,6 +104,16 @@ function fitLabel(ctx: CanvasRenderingContext2D, text: string): { text: string; 
   const v = { text: out, w: measure(out) };
   fitCache.set(key, v);
   return v;
+}
+
+type Size = { w: number; h: number; dpr: number; left: number }; // 캔버스 CSS px · left = 컨트롤 창이 가리는 왼쪽 폭(+ 틈)
+
+/** 맞춤 상자 — 캔버스의 [left, w]×[0, h](컨트롤 창 오른쪽의 보이는 영역)에 MAP_W×MAP_H를 맞추고 가운데 정렬.
+ *  toScreen·포커스 중심(screenCenterWorld)이 같은 식을 본다. 히트 테스트는 그린 화면 좌표를 쓰므로 자동으로 같다. */
+function fitBox(z: Size): { s0: number; ox: number; oy: number; cx: number } {
+  const fw = Math.max(1, z.w - z.left);
+  const s0 = Math.min(fw / MAP_W, z.h / MAP_H);
+  return { s0, ox: z.left + (fw - MAP_W * s0) / 2, oy: (z.h - MAP_H * s0) / 2, cx: z.left + fw / 2 };
 }
 
 /** 기존 CSS 변수 값(캔버스는 var()를 못 읽는다). 비면 엣지 잉크로 대신한다(새 색 없음). */
@@ -486,7 +497,8 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
   // ── 프레임 루프가 읽는 ref(매 프레임 setState 금지) ──
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const sizeRef = useRef({ w: 0, h: 0, dpr: 1 });
+  const sizeRef = useRef<Size>({ w: 0, h: 0, dpr: 1, left: 0 });
+  const panelRef = useRef<HTMLDivElement | null>(null); // 컨트롤 창 — 폭을 재서 맞춤 상자에서 뺀다
   const viewRef = useRef<View>({ k: 1, tx: 0, ty: 0 });
   const animRef = useRef<LayoutAnim | null>(null);
   const crossRef = useRef<Cross | null>(null);
@@ -626,7 +638,9 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
       const w = wrap.clientWidth;
       const h = wrap.clientHeight;
       const dpr = window.devicePixelRatio || 1;
-      sizeRef.current = { w, h, dpr };
+      const panel = panelRef.current;
+      const inset = panel ? panel.offsetLeft + panel.offsetWidth + FIT_INSET_LEFT : 0;
+      sizeRef.current = { w, h, dpr, left: inset < w ? inset : 0 }; // 창이 캔버스를 다 덮는 좁은 화면이면 전체 폭
       cv.width = Math.round(w * dpr);
       cv.height = Math.round(h * dpr);
       cv.style.width = `${w}px`;
@@ -636,6 +650,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(wrap);
+    if (panelRef.current) ro.observe(panelRef.current); // 창 폭이 바뀌면(maxWidth 등) 맞춤 상자도
     return () => ro.disconnect();
   }, [kick]);
 
@@ -719,9 +734,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
     if (!map || !derived) return false;
     let animating = false;
     const v = viewRef.current;
-    const s0 = Math.min(w / MAP_W, h / MAP_H);
-    const ox = (w - MAP_W * s0) / 2;
-    const oy = (h - MAP_H * s0) / 2;
+    const { s0, ox, oy } = fitBox(sizeRef.current);
     const toScreen = (p: XY): XY => ({ x: v.tx + (ox + p.x * s0) * v.k, y: v.ty + (oy + p.y * s0) * v.k });
     const scale = s0 * v.k;
     const ink = inkRef.current;
@@ -788,7 +801,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
         ? null
         : {
             cache: labelCacheRef.current,
-            key: `${v.k}|${w}x${h}|${layout}|${egoView ? ego : ""}|${derived.range.join("-")}`,
+            key: `${v.k}|${w}x${h}+${sizeRef.current.left}|${layout}|${egoView ? ego : ""}|${derived.range.join("-")}`,
             tx: v.tx,
             ty: v.ty,
           },
@@ -806,15 +819,13 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
   });
 
   // ── 조작 ──
-  /** 화면 가운데의 월드 좌표(toScreen의 역) — 줌·팬 중에도 포커스 중심이 화면 가운데에 오게. */
+  /** 보이는 영역 가운데의 월드 좌표(toScreen의 역) — 줌·팬 중에도 포커스 중심이 화면 가운데에 오게. */
   const screenCenterWorld = (): XY => {
     const { w, h } = sizeRef.current;
     if (w === 0 || h === 0) return { x: MAP_W / 2, y: MAP_H / 2 };
     const v = viewRef.current;
-    const s0 = Math.min(w / MAP_W, h / MAP_H);
-    const ox = (w - MAP_W * s0) / 2;
-    const oy = (h - MAP_H * s0) / 2;
-    return { x: ((w / 2 - v.tx) / v.k - ox) / s0, y: ((h / 2 - v.ty) / v.k - oy) / s0 };
+    const { s0, ox, oy, cx } = fitBox(sizeRef.current); // 가운데 = 보이는 영역(컨트롤 창 오른쪽)의 가운데
+    return { x: ((cx - v.tx) / v.k - ox) / s0, y: ((h / 2 - v.ty) / v.k - oy) / s0 };
   };
   /** 포커스 뷰 진입·이동 — id가 새 중심이자 선택(카드도 그 노드). from = 지금 화면 좌표. */
   const enterEgo = (id: string) => {
@@ -929,6 +940,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
       />
       {/* 컨트롤 창 — graph3-client 컨트롤 창과 같은 자리·다크 토큰(사본). 머리 = 모드 세그먼트(부모가 준 JSX). */}
       <div
+        ref={panelRef}
         onPointerDownCapture={(e) => {
           const t = e.target as HTMLInputElement;
           if (t.tagName === "INPUT" && t.type === "range") sliderDragRef.current = true; // 연도·문턱 슬라이더 포인터 드래그 시작
