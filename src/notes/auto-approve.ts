@@ -113,7 +113,7 @@ async function resolveMergeHeir(
 export async function autoApproveConcept(db: Db, input: AutoApproveInput): Promise<AutoApproveOutcome> {
   const { paperId, paperTitle, slug, reason, quotes } = input;
   // 원장 payload의 뼈대는 구 pending 카드와 **같은 형상**이다(ingest-note.ts 적립부) — 소비처
-  // (backfill-link-quotes·거절 피드·계보 로더)가 status와 무관하게 같은 키를 읽는다.
+  // (거절 피드·계보 로더)가 status와 무관하게 같은 키를 읽는다.
   const base = { paperId, slug, reason, quotes, isNew: true };
   // []가 아니라 null로 착지 — []를 저장하면 coalesce(기존, 새 값)가 non-null로 보고 이후 재충전을 막는다.
   const linkQuotes = quotes.length > 0 ? quotes : null;

@@ -184,7 +184,7 @@ describe("auto-approve", () => {
     expect(link.quotes).toEqual(["curriculum learning"]);
     const [row] = await db.select().from(classifyInbox);
     expect(row.status).toBe("approved");
-    // approvedAs는 감사 기록이자 백필 좌표다(corpus/backfill-link-quotes.ts는 approvedAs.slug ?? slug로 링크를 찾는다).
+    // approvedAs는 감사 기록이자 계보 좌표다(소비처는 approvedAs.slug ?? slug로 링크를 찾는다).
     expect(row.payload).toMatchObject({ approvedAs: { slug: "curriculum-learning", name: "Curriculum Learning" } });
   });
 

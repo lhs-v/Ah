@@ -76,8 +76,9 @@ export async function loadActiveConcepts(db: Db): Promise<ExistingConcept[]> {
  *  구 note_area_suggest는 인박스 여정 T6(§5)에서 생산이 끊겼고 앵커 묶음에서 값째 은퇴했다 — 되살리는 코드는 enum이 tsc로 막는다. */
 export const NOTE_INBOX_KINDS = ["note_task_link", "note_concept_link", "note_benchmark_link"] as const;
 
-/** kind별 이름 접근자 — 값의 단일 원천은 NOTE_INBOX_KINDS. 승인분 백필(corpus/backfill-link-quotes.ts)이
- *  같은 문자열을 재타이핑하지 않도록 여기서 export한다(어긋나면 백필이 조용히 0건이 된다). */
+/** kind별 이름 접근자 — 값의 단일 원천은 NOTE_INBOX_KINDS. 소비처가
+ *  같은 문자열을 재타이핑하지 않도록 여기서 export한다(어긋나면 kind 필터가 조용히 0건이 된다).
+ *  (구 승인분 백필 corpus/backfill-link-quotes는 09-25 운영 적용 확인 뒤 은퇴.) */
 export const KIND_OF = { task: NOTE_INBOX_KINDS[0], concept: NOTE_INBOX_KINDS[1], benchmark: NOTE_INBOX_KINDS[2] } as const;
 
 /** 채널 축 키 — KIND_OF에서 파생(구 area 키 제외 규칙은 area kind 은퇴로 사라졌다). KIND_OF에 키가 늘면 여기가 늘고,

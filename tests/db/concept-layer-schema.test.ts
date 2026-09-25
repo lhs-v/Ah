@@ -214,8 +214,8 @@ describe("0049 백필", () => {
 
   /**
    * 교정 승인(E-1) — 사람이 카드의 slug를 고쳐 승인하면 실제로 만들어진 개념은 `payload.approvedAs.slug`
-   * 쪽이고 `payload.slug`는 LLM이 처음 낸(버려진) 제안이다. 선례가 같은 우선순위를 쓴다:
-   * src/corpus/backfill-link-quotes.ts:52 `payload.approvedAs?.slug ?? payload.slug`.
+   * 쪽이고 `payload.slug`는 LLM이 처음 낸(버려진) 제안이다. 선례(09-25 은퇴한 승인분 백필
+   * corpus/backfill-link-quotes)가 같은 우선순위를 썼다: `payload.approvedAs?.slug ?? payload.slug`.
    * 이 우선순위가 없으면 교정된 카드가 **엉뚱한 개념**에 계보를 건다 — 그게 이 테스트의 부정 단언이다.
    */
   it("slug는 approvedAs를 먼저 본다 — 교정 승인은 교정된 개념에만 계보를 건다", async () => {
