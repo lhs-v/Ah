@@ -3,7 +3,6 @@
  * - x는 서재 전체 연도 범위로 고정(노드들의 범위가 아니다) · 한 해 범위·연도 없음은 가운데
  * - y = Σ share·극점 · 잔여는 바닥 띠 · 앵커 1개면 가운데
  * - 세로 밀어내기 뒤 원이 겹치지 않고 x는 그대로 · 원 사이 여백 ≥ NODE_MARGIN(관계 배치와 같은 최소 거리) · 결정론
- * - 활동 막대 구간(한 해면 null)
  */
 import { describe, it, expect } from "vitest";
 import { timeLayout, yearX, poleY } from "@/entity-map/time-layout";

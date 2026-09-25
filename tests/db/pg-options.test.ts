@@ -44,7 +44,8 @@ describe("postgres() 호출부 전수성(트립와이어)", () => {
   const files = sourcesWithPostgresCall();
 
   it("호출부가 실제로 있다(정규식이 조용히 0건이 되면 이 트립와이어가 무의미해진다)", () => {
-    // 09-25 감사 B1이 일회성 백필 스크립트 둘(backfill-link-quotes·backfill-pending-concepts)을 지워 5 → 4.
+    // 09-25 감사 B1이 일회성 백필 스크립트 둘(backfill-link-quotes·backfill-pending-concepts)을 지워 호출 파일 6 → 4,
+    // 하한도 5 → 4로 내렸다.
     expect(files.length).toBeGreaterThanOrEqual(4);
   });
 

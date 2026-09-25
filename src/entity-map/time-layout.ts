@@ -71,4 +71,5 @@ export function timeLayout(nodes: TimeNode[], years: { min: number; max: number 
   return new Map(placed.map((p) => [p.id, { x: round(p.x), y: round(p.y) }]));
 }
 
-// (구 activitySpanX(활동 막대 x 구간)는 09-25 감사 B1에서 제거 — 엔티티 지도가 활동 막대를 그리지 않는다.)
+// (구 activitySpanX(활동 막대 x 구간)는 09-25 감사 B1에서 쓰이지 않는 중복으로 제거 — 막대 구간 규칙(첫~마지막 연도,
+//  한 해면 없음)은 src/app/graph/entity-map-client.tsx:297에 인라인으로 있고, 막대는 거기서 그린다.)

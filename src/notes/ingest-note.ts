@@ -59,8 +59,8 @@ export async function ingestNote(
 }
 
 /** note_* 인박스 kind 어휘의 집은 E-Task 2부터 note-channels.ts다(채널 축 SSOT — 기술자와 한 몸).
- *  기존 소비처(delete-paper·unlink-auto-link·context-package)의 import 경로를
- *  깨지 않으려 여기서 재수출한다 — 값은 한 벌이다. */
+ *  구 소비처의 import 경로를 지키려 여기서 재수출했으나, 09-25 감사 B1 뒤로 이 경로로 import하는 곳은 없다
+ *  (재수출 정리는 B3 몫). 값은 한 벌이다. */
 export { KIND_OF, NOTE_INBOX_KINDS } from "./note-channels";
 
 /** Pass B 인입 결과. deposited=인박스 **원장** 적립 건수 — 사람 대기 카드(task·benchmark의 발명 제안)와
