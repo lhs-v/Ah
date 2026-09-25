@@ -16,8 +16,9 @@ import { STAGE_LABEL } from "@/app/journey/card-style";
 import type { JourneyQueue } from "@/journey/queue";
 import type { JourneyCardData } from "@/journey/card-data";
 import { nextFocusAfterDone, reconcileDoneIds, type JourneyView } from "./journey-view";
+import { fmtYmd } from "@/app/format-time";
 
-const day = (d: Date) => new Date(d).toISOString().slice(0, 10);
+const day = (d: Date) => fmtYmd(new Date(d)); // 로컬 날짜(감사 A72 — UTC 자르기는 KST 새벽 행을 전날로 보였다)
 
 export default function JourneyQueueClient({
   view, queue, card,

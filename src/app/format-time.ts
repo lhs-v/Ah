@@ -24,3 +24,9 @@ export function fmtAbs(d: Date): string {
 export function fmtDate(d: Date): string {
   return fmtAbs(d).slice(0, 5);
 }
+
+/** "YYYY-MM-DD"(로컬) — 연도까지 필요한 날짜 칸용. `toISOString().slice(0, 10)`은 UTC라 KST 00~09시 행이
+ *  전날로 보인다(감사 A72) — 그 자르기 대신 이것을 쓴다. fmtAbs와 같은 로컬 구성요소를 쓴다. */
+export function fmtYmd(d: Date): string {
+  return `${d.getFullYear()}-${fmtDate(d)}`;
+}

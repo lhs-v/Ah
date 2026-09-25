@@ -21,6 +21,7 @@ import { institutionMovements, type InstitutionMove } from "@/institutions/movem
 import type { InstitutionTarget, ProfileTarget, PromoteTarget } from "./select";
 import { cmpStr } from "@/lib/cmp";
 import { yearStr } from "@/lib/year";
+import { fmtYmd } from "@/app/format-time";
 
 /** 기관 프로필 프롬프트 버전 — entity_revisions.passDVersion에 실린다(저자 AUTHOR_PROFILE_VERSION 'ap1' 동형). */
 export const INSTITUTION_PROFILE_VERSION = "ip1";
@@ -150,7 +151,7 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
     const head = `## ${key} — ${label[key]}`;
     if (cur?.lockedAt != null) return `${head} [잠김]\n(사용자가 직접 쓴 절이다. 맥락으로만 읽고 **출력에 포함하지 마라** — 이 절은 고칠 수 없다.)\n${cur.text}`;
     if (cur == null || cur.text.trim() === "") return `${head}\n(아직 없음 — 이번에 새로 만들 수 있는 자리다. 재료가 없으면 만들지 않아도 된다.)`;
-    return `${head} (작성일 ${cur.updatedAt.toISOString().slice(0, 10)})\n${cur.text}`;
+    return `${head} (작성일 ${fmtYmd(cur.updatedAt)})\n${cur.text}`;
   }).join("\n\n");
 
   // ⑤ refresh 재료 — 결정론 diff + 최신 llm 행 대비 서재 신규 논문.

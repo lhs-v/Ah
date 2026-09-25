@@ -13,7 +13,7 @@ import { fmtRunDuration, runStatusView } from "./jobs/labels";
 import { toRunView } from "@/jobs/view";
 import { withFrom } from "@/app/nav-back";
 import { t, tFull } from "@/app/terms";
-import { fmtAbs, fmtWhen } from "@/app/format-time";
+import { fmtAbs, fmtDate, fmtWhen } from "@/app/format-time";
 import { INSTITUTION_ENTITY_MIN_PAPERS, INSTITUTION_PROMOTE_BATCH } from "@/db/schema";
 
 // §10 상태 탭 — 유지보수 가시성(주목적과 분리): 대기열 잔량·신선도 3색·잡 이력 20. 실행 구조 리뉴얼(§6)로
@@ -176,7 +176,7 @@ export default async function StatusPage() {
             {events.map((e) => (
               <li key={e.id} style={{ fontSize: 12.5, color: "var(--text)", display: "flex", gap: 8, alignItems: "baseline" }}>
                 <span style={{ color: "var(--muted)", flex: "0 0 auto", fontVariantNumeric: "tabular-nums" }}>
-                  {e.createdAt.toISOString().slice(5, 10)}
+                  {fmtDate(e.createdAt)}
                 </span>
                 <span style={{ minWidth: 0 }}>
                   {e.title}{" "}

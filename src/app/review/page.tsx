@@ -4,6 +4,7 @@ import { backLabel, backTarget, withFrom } from "@/app/nav-back";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import { loadReviewFeed } from "@/review/review-data";
+import { fmtYmd } from "@/app/format-time";
 
 export const dynamic = "force-dynamic";
 
@@ -59,7 +60,7 @@ export default async function ReviewPage(props: { searchParams?: Promise<Record<
                 <Link href={withFrom(`/papers/${item.paperId}#hl-${item.id}`, selfPath)} style={{ color: "var(--link)", textDecoration: "none" }}>
                   {item.paperTitle} · p.{item.page} · 본문에서 보기 →
                 </Link>
-                <span style={{ color: "var(--muted)" }}>{item.createdAt.toISOString().slice(0, 10)}</span>
+                <span style={{ color: "var(--muted)" }}>{fmtYmd(item.createdAt)}</span>
               </div>
               {item.comment && (
                 <div style={{ marginTop: 10, padding: "8px 10px", borderRadius: 5, background: "rgba(0,0,0,.14)", color: "var(--text)", fontSize: 13, lineHeight: 1.55 }}>

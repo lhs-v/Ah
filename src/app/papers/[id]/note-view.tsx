@@ -11,6 +11,7 @@ import { noteToMarkdown } from "@/notes/to-markdown";
 import { anchorSectionColor } from "@/notes/anchor-color";
 import NoteAnchorChips from "./note-anchor-chips";
 import NoteCopyButton from "./note-copy-button";
+import { fmtYmd } from "@/app/format-time";
 
 // effort는 model과 달리 null일 수 있다(도입 전 노트 = 미기록). 그 경우 자리를 통째로 비운다 —
 // "미기록"을 매 노트에 찍으면 소음이고, 값이 있는 노트만 비교 대상이라는 사실이 그대로 드러난다.
@@ -29,7 +30,7 @@ export default function NoteView({ title, sections, model, effort, createdAt }: 
     <div className="note-view" style={{ display: "flex", flexDirection: "column", gap: 26 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
         <p style={{ margin: 0, fontSize: 11.5, color: "var(--muted)" }}>
-          정리 노트 · {model}{effort ? ` · effort ${effort}` : ""} · {createdAt.toISOString().slice(0, 10)} — 인용 칩(↳)을 누르면 원문 해당 위치로 이동
+          정리 노트 · {model}{effort ? ` · effort ${effort}` : ""} · {fmtYmd(createdAt)} — 인용 칩(↳)을 누르면 원문 해당 위치로 이동
         </p>
         <NoteCopyButton markdown={noteToMarkdown(title, sections)} />
       </div>

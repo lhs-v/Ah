@@ -1,0 +1,19 @@
+import { describe, expect, it } from "vitest";
+import { fmtAbs, fmtDate, fmtYmd } from "@/app/format-time";
+
+// 날짜 표기 한 벌(감사 A72) — UTC ISO를 자르던 6곳(toISOString().slice)이 로컬 표기로 합쳐졌다.
+describe("fmtYmd — 로컬 연-월-일", () => {
+  it("로컬 구성요소로 만든 시각을 그대로 YYYY-MM-DD로(0 패딩)", () => {
+    expect(fmtYmd(new Date(2026, 0, 2, 3, 4))).toBe("2026-01-02");
+    expect(fmtYmd(new Date(2026, 8, 25, 23, 59))).toBe("2026-09-25");
+  });
+  it("fmtAbs·fmtDate와 같은 달·날을 쓴다(표기가 갈라질 수 없다)", () => {
+    const d = new Date(2026, 8, 5, 1, 30);
+    expect(fmtYmd(d).slice(5)).toBe(fmtDate(d));
+    expect(fmtAbs(d).startsWith(fmtYmd(d).slice(5))).toBe(true);
+  });
+  it("로컬 자정 직후(KST 새벽 행 상황)도 그 로컬 날짜다 — UTC 자르기는 전날을 냈다", () => {
+    const d = new Date(2026, 8, 25, 0, 30); // 로컬 09-25 00:30
+    expect(fmtYmd(d)).toBe("2026-09-25");
+  });
+});
