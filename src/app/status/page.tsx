@@ -91,6 +91,8 @@ export default async function StatusPage() {
     { label: "인박스 여정", n: queue.classify, href: withFrom("/inbox", "/status"), hint: "복구 → 메타 확인 → 정리가 아직 안 끝난 논문 수(카드 수가 아니다)" },
     { label: "규칙 미판정 인용", n: queue.needsLlm, href: withFrom("/reconcile", "/status"), hint: "본문 언급·S2 신호가 없어 규칙이 성격을 못 정한 인용 — 명목(nominal)으로 둔 채 지도에 잉크 없음. 실제로 기대는 인용이면 인용 확인에서 load로 올린다(선택)" },
     { label: "형식 미인식", n: queue.unrecognizedStyle, href: null, hint: "본문에서 인용 형식을 못 읽은 논문 수(멘션 감지기 사각지대)" },
+    // audit A97: 큐레이터 제안도 사람이 비워야 하는 덱이다(nav 뱃지 합산 포함) — 잡 관리의 제안 카드로 곧장.
+    { label: "큐레이터 제안", n: queue.curateProposals, href: "/status/jobs#curate", hint: "개념 분리·폐기와 안전장치에 걸린 병합·개명 — [적용]/[무시]로 사람이 판단" },
     { label: "출처 확정", n: queue.venueCandidates, href: withFrom("/venues/confirm", "/status"), hint: "게재처 문자열은 있으나 정본 미연결 — 카드로 하나씩 확정(제안 원클릭·지도 즉시 반영)" },
     // G-3 F: gaps의 정면 거처 = Status(규약 2 — 구 홈 더보기·서재 보조 링크 제거의 수렴점).
     //   수집 후보라 뱃지 총량(트리아지 3덱)엔 미포함 — 여기 행으로만 상시 가시화.

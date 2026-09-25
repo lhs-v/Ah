@@ -25,6 +25,7 @@ export const TERM = {
   // 단계는 09-19·09-20 폐지)이 한 줄로 선다. "분류 인박스"는 그 이전의 이름이라 화면이 실제와 어긋났다(최종 리뷰 M-2).
   inbox: { en: "Inbox", ko: "인박스" },
   status: { en: "Status", ko: "운영 상태" },
+  jobs: { en: "Jobs", ko: "잡 관리" }, // audit A96·A102 — /status/jobs ⌘K 항목·h1(전엔 h1 하드코딩, ⌘K에 없었다).
   gaps: { en: "Citation Gaps", ko: "인용 빈틈" },
   citationReview: { en: "Citation Review", ko: "인용 확인" },
   triage: { en: "Triage", ko: "정리" }, // 인박스 여정 §6.3 — 홈 '오늘의 관측' 왼쪽 정리 블록 라벨.

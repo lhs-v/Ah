@@ -4,7 +4,7 @@ import { createTestDb, seedMinimalNote } from "../helpers/db";
 import { isVenueCandidate, loadStatusData, loadOpsQueueCounts, opsBadgeTotal } from "@/ops/status-data";
 import {
   jobRuns, papers, citations, classifyInbox, ingestJobs, paperReferences, paperNotes,
-  methods, tasks, paperMethods, paperTasks, entityRevisions, authors, paperAuthors,
+  methods, methodRevisions, tasks, paperMethods, paperTasks, entityRevisions, authors, paperAuthors,
   institutions, institutionAliases, paperInstitutions,
   type AuthorProfileSnapshot,
 } from "@/db/schema";
@@ -82,8 +82,23 @@ describe("loadStatusData 대기열 카운트", () => {
     expect(counts.inbox).toBe(1);
   });
 
+  it("큐레이터 제안 수를 listProposals와 같은 셈으로 센다 — 묵은(대상 폐기) 제안은 빠진다(audit A97)", async () => {
+    const db = await createTestDb();
+    const [live] = await db.insert(methods).values({ name: "Live", slug: "live" }).returning();
+    const [gone] = await db.insert(methods).values({ name: "Gone", slug: "gone", status: "discarded" }).returning();
+    await db.insert(methodRevisions).values([
+      { methodId: live.id, action: "discard", status: "proposed", actor: "llm", after: {}, reason: "r" },
+      { methodId: gone.id, action: "discard", status: "proposed", actor: "llm", after: {}, reason: "r" },
+      { methodId: live.id, action: "split", status: "dismissed", actor: "llm", after: {}, reason: "r" },
+    ]);
+    const counts = await loadOpsQueueCounts(db);
+    expect(counts.curate).toBe(1);
+    expect(opsBadgeTotal(counts)).toBe(counts.citations + counts.inbox + 1);
+    expect((await loadStatusData(db)).queue.curateProposals).toBe(1);
+  });
+
   it("nav 뱃지 합산에서 venue 후보는 빠진다(§6.1 — 게재처 확정은 /status 카드만)", () => {
-    expect(opsBadgeTotal({ citations: 2, inbox: 3, venue: 7 })).toBe(5);
+    expect(opsBadgeTotal({ citations: 2, inbox: 3, venue: 7, curate: 0 })).toBe(5);
   });
 
   it("Citation Gaps 수집 후보(코퍼스 밖 참고문헌·문헌 단위)를 함께 센다 (G-3 F)", async () => {

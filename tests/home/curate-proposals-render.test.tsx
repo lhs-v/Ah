@@ -22,7 +22,7 @@ const row = (
 ): ProposalRow => ({
   revisionId: `${n.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`,
   methodId: `${n.toString(16).padStart(8, "0")}-0000-4000-8000-000000000001`,
-  methodName: name, action, reason, after: {}, guard, createdAt: new Date("2026-09-20T00:00:00Z"),
+  methodName: name, methodSlug: name.toLowerCase().replace(/ /g, "-"), action, reason, after: {}, guard, createdAt: new Date("2026-09-20T00:00:00Z"),
 });
 const render = (proposals: ProposalRow[], lastRun: { when: string; summary: string; status: JobRunStatus } | null = null) =>
   renderToStaticMarkup(
@@ -41,6 +41,11 @@ describe("CurateProposals", () => {
     expect(html).toContain("폐기");
     expect(html.match(/>적용</g) ?? []).toHaveLength(2);
     expect(html.match(/>무시</g) ?? []).toHaveLength(2);
+  });
+
+  it("개념명은 개념 페이지 링크이고 잡 관리로 복귀처를 싣는다(audit A97)", () => {
+    const html = render([row(1, "discard", "Foo Bar", "논문 0편")]);
+    expect(html).toContain('href="/concepts/foo-bar?from=%2Fstatus%2Fjobs"');
   });
 
   it("0건이면 '제안 없음'을 명시한다 — '기능 없음'과 구분(처리 실패 블록 관례)", () => {

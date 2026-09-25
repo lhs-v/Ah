@@ -20,6 +20,7 @@ import { loadBannerData } from "./home/banner-data";
 import { loadFeedItems } from "./home/today-feed";
 import { loadOpsQueueCounts, opsBadgeTotal } from "@/ops/status-data";
 import HomeLayout from "./home/home-layout";
+import { HomeStatusLine } from "./home/status-line";
 import ReadingQueue from "./home/reading-queue";
 import SkyField from "./home/sky-field";
 import ObservationBanner from "./home/observation-banner";
@@ -28,7 +29,7 @@ import TodayFeed from "./home/today-feed";
 import TriageChip from "./home/triage-chip";
 import NextReadBlock from "./home/next-read-block";
 import RevisitQuote from "./home/revisit-quote";
-import { CONTENT_MAX_W, FS, GAP } from "./home/home-scale";
+import { CONTENT_MAX_W, GAP } from "./home/home-scale";
 
 export const dynamic = "force-dynamic";
 
@@ -75,12 +76,8 @@ export default async function Home() {
           gap: GAP.block,
         }}
       >
-        {/* 상태 한 줄 — 무염색 muted 타이포. 0인 항목은 문구에서 생략. */}
-        <p style={{ margin: 0, fontSize: FS[0], color: "var(--muted)", letterSpacing: 0.2 }}>
-          논문 {total}편
-          {weekNew > 0 ? ` · 이번 주 +${weekNew}` : ""}
-          {opsQueue > 0 ? ` · 대기열 ${opsQueue}` : ""}
-        </p>
+        {/* 상태 한 줄 — 무염색 muted 타이포. 0인 항목은 문구에서 생략. "대기열 N"은 /status 링크(audit A96). */}
+        <HomeStatusLine total={total} weekNew={weekNew} opsQueue={opsQueue} />
 
         <HomeLayout
           banner={<ObservationBanner big={banner.big} lines={banner.lines} grid={banner.grid} />}

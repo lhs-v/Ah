@@ -65,4 +65,10 @@ describe("GET /api/palette", () => {
     const got = (await items()).filter((i) => i.type === "paper").map((i) => i.label);
     expect(got).toEqual(["Newest", "Middle", "Older"]);
   });
+
+  it("A96: 잡 관리(/status/jobs)가 페이지 항목에 있다", async () => {
+    const page = (await items()).find((i) => i.id === "page:/status/jobs");
+    expect(page).toMatchObject({ type: "page", label: "Jobs", href: "/status/jobs" });
+    expect(page?.alias).toContain("잡 관리");
+  });
 });

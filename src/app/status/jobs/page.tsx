@@ -5,6 +5,7 @@ import { loadLlmPolicy } from "@/jobs/policy";
 import { listProposals } from "@/curate/proposals";
 import { fmtAbs } from "@/app/format-time";
 import { backLabel } from "@/app/nav-back";
+import { tFull } from "@/app/terms";
 import { JOB_IDS, type JobId } from "@/jobs/ids";
 import type { RunView } from "@/jobs/view";
 import StatusStrip from "./status-strip";
@@ -43,7 +44,7 @@ export default async function JobsPage() {
         <Link href="/status" style={{ fontSize: 12, color: "var(--link)", textDecoration: "none" }}>
           {backLabel("/status")}
         </Link>
-        <h1 style={{ marginBottom: 4 }}>잡 관리</h1>
+        <h1 style={{ marginBottom: 4 }}>{tFull("jobs")}</h1>
         <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
           데몬 하나가 켜진 잡을 번갈아 한 단위씩 돌립니다(가장 오래 기다린 잡 먼저). 배치 잡은 시간당 상한과 실행
           창을, 주기 잡은 주기를 지키고, [지금 실행]은 그 조건을 무시하고 1단위(주기 잡은 1회차)를 곧바로 돌립니다.
@@ -65,8 +66,9 @@ export default async function JobsPage() {
         <JobsTable jobs={state.jobs} recentByJob={recentByJob} now={now} />
       </section>
 
-      {/* 큐레이터 제안(개념 층 §3.2·§5) — 사람이 비워야 하는 덱이라 잡 표 바로 아래(curate 잡의 결과물). */}
-      <section>
+      {/* 큐레이터 제안(개념 층 §3.2·§5) — 사람이 비워야 하는 덱이라 잡 표 바로 아래(curate 잡의 결과물).
+          id="curate": /status 대기열 카드의 딥링크 목적지(audit A97). */}
+      <section id="curate">
         <h2 style={heading}>
           큐레이터 제안{" "}
           <span style={{ color: proposals.length > 0 ? "var(--accent-gold)" : "var(--ok)" }}>{proposals.length}</span>
@@ -74,7 +76,7 @@ export default async function JobsPage() {
         <CurateProposals
           // 화면이 쓰는 칸만 내린다(ProposalCard) — after jsonb 전문은 RSC 페이로드에 싣지 않는다.
           proposals={proposals.map((p) => ({
-            revisionId: p.revisionId, methodName: p.methodName, action: p.action, reason: p.reason, guard: p.guard,
+            revisionId: p.revisionId, methodName: p.methodName, methodSlug: p.methodSlug, action: p.action, reason: p.reason, guard: p.guard,
           }))}
           lastRun={curate?.last ? { when: fmtAbs(new Date(curate.last.at)), summary: curate.last.summary, status: curate.last.status } : null}
         />

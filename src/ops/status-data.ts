@@ -34,6 +34,7 @@ export type StatusQueue = {
   needsLlm: number; // signals.needsLlm && !llmJudged
   unrecognizedStyle: number; // 최근 rebuild가 보고한 형식 미인식 논문 수
   venueCandidates: number; // 정본 미연결 + 유의미 venue 문자열
+  curateProposals: number; // 큐레이터 제안(listProposals — /status/jobs#curate, audit A97)
   gaps: number; // Citation Gaps 수집 후보 수(G-3 F — gaps의 정면 거처=/status)
   // 노트 큐는 두 갈래다(합치지 않는다 — 소진 수단도 의미도 다르다). 이름을 A/B로 대칭시킨 이유:
   // 한쪽만 `notesPending`이면 나중에 어느 pass인지 헷갈려 다시 합쳐지는 압력이 생긴다.
@@ -80,7 +81,7 @@ export type FailedPaper = {
 };
 
 // ── 운영 대기열 카운트(W2-2, C2) — nav 뱃지와 /status가 공유하는 단일 계산(SSOT) ──────────
-// 뱃지 합산 대상 = 사람 몫 2덱(인용 확인 · 인박스 여정). venue 후보는 **별도 키**다(§6.1) —
+// 뱃지 합산 대상 = 사람 몫 3덱(인용 확인 · 인박스 여정 · 큐레이터 제안 — 셋째는 audit A97). venue 후보는 **별도 키**다(§6.1) —
 // 게재처 확정은 카드가 하나씩 뜨는 /status 덱이고 여정과 단위가 달라(논문 vs 게재처 문자열) 합치면
 // "지금 몇 편 남았나"를 속인다. 인박스 수는 카드 수가 아니라 **여정에 남은 논문 수**다(loadJourneyQueue).
 // needsLlm(/reconcile 인용 중요도 덱 — 선택)·unrecognizedStyle(지표)은 화면 행동이 없어 뱃지 총량에서 제외 —
@@ -89,6 +90,9 @@ export type OpsQueueCounts = {
   citations: number; // 인용 확인 pending → /reconcile
   inbox: number;     // 여정에 남은 논문 수 → /inbox
   venue: number;     // 정본 미연결 후보 → /venues/confirm (뱃지 합산 제외)
+  // 큐레이터 제안(audit A97) — 사람이 [적용]/[무시]로 비워야 하는 덱인데 뱃지·대기열 어디에도 없었다.
+  // 계산은 /status/jobs 카드와 같은 listProposals 한 벌(묵은 제안 여과까지 같다 — 화면과 숫자가 갈리지 않게).
+  curate: number;    // → /status/jobs#curate (뱃지 합산 포함)
 };
 
 /** 덱 잔량 — layout(nav 뱃지)·status·덱 순환 링크가 재사용(계산 이중화 금지). */
@@ -101,16 +105,21 @@ export const loadOpsQueueCounts = cache(async function loadOpsQueueCounts(db: Db
   const journey = await loadJourneyQueue(db);
   // venue 후보: venueId null 행만 읽어 원문 문자열로 판정(isVenueCandidate 순수 술어 — §9와 동일).
   const venueRows = await db.select({ venue: papers.venue }).from(papers).where(isNull(papers.venueId));
+  // 동적 import — curate/proposals는 적용 경로(mergeMethod·앵커 이동)까지 싣는다. layout이 매 요청 이 함수를 부르므로
+  // 그 그래프를 모든 페이지 모듈 그래프에 얹지 않는다(아래 loadStatusData의 jobs/view 동적 import와 같은 이유).
+  const { listProposals } = await import("@/curate/proposals");
+  const proposals = await listProposals(db);
   return {
     citations: Number(citPending?.n ?? 0),
     inbox: journey.remaining,
     venue: venueRows.filter((r) => isVenueCandidate(null, r.venue)).length,
+    curate: proposals.length,
   };
 });
 
-/** nav 뱃지 총량 — 2덱 합산(venue 제외, 순수). */
+/** nav 뱃지 총량 — 사람 몫 3덱 합산(인용 확인·인박스 여정·큐레이터 제안 — venue 제외, 순수). */
 export function opsBadgeTotal(c: OpsQueueCounts): number {
-  return c.citations + c.inbox;
+  return c.citations + c.inbox + c.curate;
 }
 
 export type StatusData = {
@@ -252,6 +261,7 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
       needsLlm,
       unrecognizedStyle,
       venueCandidates: deck.venue,
+      curateProposals: deck.curate,
       gaps: gapsCount,
       notesPendingA,
       notesPendingB,

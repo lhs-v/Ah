@@ -46,7 +46,7 @@ export type ProposalAction = "merge" | "rename" | "split" | "discard";
 export type ProposalGuard = "user_touched" | "cwc_pair";
 
 export type ProposalRow = {
-  revisionId: string; methodId: string; methodName: string;
+  revisionId: string; methodId: string; methodName: string; methodSlug: string; // slug: 카드의 개념명 링크(audit A97)
   action: ProposalAction; reason: string | null; after: unknown;
   guard: ProposalGuard | null; createdAt: Date;
 };
@@ -83,7 +83,7 @@ const readAfterTo = (after: unknown): string | null => {
 export async function listProposals(db: Db): Promise<ProposalRow[]> {
   const rows = await db
     .select({
-      revisionId: methodRevisions.id, methodId: methodRevisions.methodId, methodName: methods.name,
+      revisionId: methodRevisions.id, methodId: methodRevisions.methodId, methodName: methods.name, methodSlug: methods.slug,
       action: methodRevisions.action, reason: methodRevisions.reason,
       after: methodRevisions.after, evidence: methodRevisions.evidence, createdAt: methodRevisions.createdAt,
     })

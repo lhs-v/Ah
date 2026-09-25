@@ -26,6 +26,7 @@ const ALLOWED = new Set([
   "@/jobs/registry-meta", "@/jobs/status-vocab", "@/jobs/ids", "@/jobs/llm-vocab", "@/jobs/policy-bounds",
   "@/app/format-time",
   "@/app/graph/panel-style", // 순수 스타일 상수(type import만 — 감사 B4 A78: 세그먼트 활성색 SEG_ON_BG 한 벌)
+  "@/app/nav-back", // 순수 ?from 규약(terms만 import — 감사 B5 A97: 제안 카드 개념명 링크)
 ]);
 
 /** 값 import 지정자 목록 — `import type …`과 `{ type A, type B }`(전부 type)는 제외. */

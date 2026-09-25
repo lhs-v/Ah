@@ -163,6 +163,8 @@ export async function GET() {
     { label: t("inbox"), href: "/inbox", keywords: "inbox 인박스 분류 트리아지" },
     { label: t("venueConfirm"), href: "/venues/confirm", keywords: "venues confirm 게재처 확정 정본" },
     { label: t("status"), href: "/status", keywords: "status 상태 운영 상태 자동화 작업 신선도 스케줄 job 러너" },
+    // audit A96: 잡 관리(켜기·상한·[지금 실행]·큐레이터 제안)는 /status 안 링크로만 닿았다.
+    { label: t("jobs"), href: "/status/jobs", keywords: "jobs job 잡 관리 데몬 상한 지금 실행 큐레이터 제안 curate llm 정책" },
     { label: t("review"), href: "/review", keywords: "review 리뷰 기억 회수 하이라이트 메모 복습" },
   ];
   for (const pg of pages) {

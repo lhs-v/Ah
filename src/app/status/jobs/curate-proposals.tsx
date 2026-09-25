@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { withFrom } from "@/app/nav-back";
 import type { ProposalRow } from "@/curate/proposals";
 import type { JobRunStatus } from "@/jobs/ids";
 import { doneStatusView } from "./labels";
@@ -34,7 +36,7 @@ const GUARD_LABEL: Record<NonNullable<ProposalCard["guard"]>, string> = {
 /** 이 카드가 실제로 쓰는 칸만(서버 → 클라 경계). `after`(jsonb 전문)·`methodId`·`createdAt`은
  *  화면이 안 쓰는데 넘기면 그대로 HTML에 직렬화돼 나간다 — 분리 제안의 `after`는 개념 여러 벌의
  *  본문이 될 수 있다. 좁히는 자리는 page.tsx(서버)이고 여기는 그 모양을 계약으로 적는다. */
-export type ProposalCard = Pick<ProposalRow, "revisionId" | "methodName" | "action" | "reason" | "guard">;
+export type ProposalCard = Pick<ProposalRow, "revisionId" | "methodName" | "methodSlug" | "action" | "reason" | "guard">;
 
 export function CurateProposals(props: {
   proposals: ProposalCard[];
@@ -125,7 +127,8 @@ export function CurateProposals(props: {
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           {proposals.map((p) => (
             <div key={p.revisionId} style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.6rem 0.8rem", display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
-              <span style={{ flex: "0 0 auto", fontSize: 13, color: "var(--text)" }}>{p.methodName}</span>
+              {/* 개념명 → 개념 페이지(audit A97 — 판단 전에 그 개념을 볼 길이 없었다). from은 잡 관리로 복귀. */}
+              <Link href={withFrom(`/concepts/${encodeURIComponent(p.methodSlug)}`, "/status/jobs")} style={{ flex: "0 0 auto", fontSize: 13, color: "var(--link)", textDecoration: "none" }}>{p.methodName}</Link>
               <span style={{ flex: "0 0 auto", fontSize: 12, color: "var(--accent-gold)" }}>{ACTION_LABEL[p.action]}</span>
               <span style={{ flex: "1 1 auto", minWidth: 0, fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={p.reason ?? ""}>
                 {p.reason ?? ""}
