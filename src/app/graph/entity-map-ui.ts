@@ -46,6 +46,26 @@ export function labelSet(nodes: ScreenNode[], always: Iterable<string>): Set<str
   return out;
 }
 
+/** 폭 기준 말줄임 — measure(text) ≤ maxPx면 그대로, 넘으면 뒤에서 한 글자(코드 포인트)씩 줄여 "…"를 붙인다
+ *  (끝 공백은 떼고 붙인다). 한 글자도 안 들어가면 "…". measure는 호출자가 준다(클라는 ctx.measureText). */
+export function ellipsizePx(text: string, measure: (s: string) => number, maxPx: number): string {
+  if (measure(text) <= maxPx) return text;
+  const chars = Array.from(text);
+  for (let n = chars.length - 1; n > 0; n--) {
+    const t = `${chars.slice(0, n).join("").trimEnd()}…`;
+    if (measure(t) <= maxPx) return t;
+  }
+  return "…";
+}
+
+/** 굵은 라벨 집합 — 편수 desc·slug asc로 늘어놓고 앞 max(1, round(n·share))개(노드 0이면 빈 집합). */
+export function topLabelIds(nodes: { id: string; papers: number; slug: string }[], share: number): Set<string> {
+  if (nodes.length === 0) return new Set();
+  const k = Math.max(1, Math.round(nodes.length * share));
+  const order = [...nodes].sort((a, b) => b.papers - a.papers || cmpStr(a.slug, b.slug));
+  return new Set(order.slice(0, k).map((n) => n.id));
+}
+
 /** 3차 ease-in-out. 입력은 [0, 1]로 자른다. */
 export function easeInOut(t: number): number {
   const x = Math.min(1, Math.max(0, t));

@@ -18,7 +18,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EntityEdge, EntityMap, LayoutKind, Lens, XY } from "@/entity-map/types";
 import {
   AUTHOR_MIN_PAPERS, DIM_NONNEIGHBOR, DIM_OUT_OF_RANGE, DRAG_PX, EDGE_ALPHA_BASE, EDGE_ALPHA_HI, EDGE_DASH, EDGE_INK,
-  EDGE_W_MIN, GRID_ALPHA, HULL_ALPHA, HULL_LINE_W, INST_MIN_PAPERS, LABEL_FONT_PX, LABEL_MAX_CHARS, LABEL_MIN_R, LABEL_PAD_PX,
+  EDGE_W_MAX_DIM, EDGE_W_MIN, GRID_ALPHA, HULL_ALPHA, HULL_LABEL_HALO_W, HULL_LINE_W, INST_MIN_PAPERS, LABEL_DIM_INK,
+  LABEL_FONT_PX, LABEL_HALO_ALPHA, LABEL_HALO_W, LABEL_MAX_PX, LABEL_MIN_R, LABEL_PAD_PX, LABEL_TOP_SHARE,
   MAP_H, MAP_PAD, MAP_W, RING_W, SPAN_BAR_ALPHA, T_CROSSFADE, T_HOVER, T_SLIDER_FADE, YEAR_LABEL_GAP_PX,
   ZOOM_MAX, ZOOM_MIN, ZOOM_STEP,
 } from "@/entity-map/vocab";
@@ -27,8 +28,8 @@ import { hullLabelAnchor } from "@/entity-map/hull";
 import { nodeRadius } from "@/graph/force-config";
 import { RESIDUAL_ANCHOR, RESIDUAL_HUE } from "@/anchors/palette";
 import {
-  dominantOf, edgeKey, edgeWidth, egoLayout, egoNeighbors, emptyState, entityUrl, hitTest, labelSet, neighborsOf, rangeStats,
-  ringArcs, taperedQuad, transitionAt, type ScreenNode,
+  dominantOf, edgeKey, edgeWidth, egoLayout, egoNeighbors, ellipsizePx, emptyState, entityUrl, hitTest, labelSet, neighborsOf,
+  rangeStats, ringArcs, taperedQuad, topLabelIds, transitionAt, type ScreenNode,
 } from "./entity-map-ui";
 import { EntityMapLegend } from "./entity-map-legend";
 import { EntityMapCard, OthersCard } from "./entity-map-card";
@@ -41,7 +42,7 @@ type LayoutAnim = { start: number; from: Map<string, XY> };      // 배치 토�
 // 도중이어도 그 자리에서 사라진다 — 원래 배치로 튀지 않게).
 type Cross = { prev: EntityMap; layout: LayoutKind; start: number; pos: Map<string, XY> };
 type Fade = { from: number; to: number; t0: number };
-type Ink = { text: string; teal: string; border: string };        // 캔버스용 CSS 변수 값(마운트 때 1회 읽기)
+type Ink = { text: string; teal: string; border: string; bg: string }; // 캔버스용 CSS 변수 값(마운트 때 1회 읽기) — bg = 라벨 후광
 
 type Scene = {
   m: EntityMap;
@@ -80,8 +81,23 @@ function fadeAt(f: Fade, now: number, dur: number, reduced: boolean): number {
   return u >= 1 ? f.to : lerp(f.from, f.to, clamp(u, 0, 1));
 }
 
-function ellipsize(s: string): string {
-  return s.length > LABEL_MAX_CHARS ? `${s.slice(0, LABEL_MAX_CHARS - 1)}…` : s;
+// 라벨 글꼴(12px 고정 — 위계 2단: 굵은 600·잉크 100% / 보통 400·잉크 LABEL_DIM_INK) · 껍질 라벨은 한 단 크게.
+const FONT_TOP = `600 ${LABEL_FONT_PX}px sans-serif`;
+const FONT_DIM = `400 ${LABEL_FONT_PX}px sans-serif`;
+const FONT_HULL = `600 ${LABEL_FONT_PX + 1}px sans-serif`;
+
+/** px 말줄임 결과 캐시(글꼴·원문 → 말줄임 뒤 글자·폭) — 이름 수 × 글꼴 수로 유한. 매 프레임 measureText 반복을 피한다. */
+const fitCache = new Map<string, { text: string; w: number }>();
+/** ctx의 **현재 글꼴**로 LABEL_MAX_PX 말줄임(ellipsizePx)과 그 폭. */
+function fitLabel(ctx: CanvasRenderingContext2D, text: string): { text: string; w: number } {
+  const key = `${ctx.font}|${text}`;
+  const hit = fitCache.get(key);
+  if (hit) return hit;
+  const measure = (t: string) => ctx.measureText(t).width;
+  const out = ellipsizePx(text, measure, LABEL_MAX_PX);
+  const v = { text: out, w: measure(out) };
+  fitCache.set(key, v);
+  return v;
 }
 
 /** 기존 CSS 변수 값(캔버스는 var()를 못 읽는다). 비면 엣지 잉크로 대신한다(새 색 없음). */
@@ -175,8 +191,24 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
     const p = pos.get(id);
     return p ? toScreen(p) : null;
   };
+  /** 후광 라벨 — 배경색(--bg) strokeText(LABEL_HALO_ALPHA · 둥근 이음) 위에 fillText. 선·껍질 윤곽이 글자를 관통해도 읽힌다.
+   *  a = 노드·장면 알파(후광·글자 공통), ink = 글자 잉크(위계 2단). fillStyle·font·정렬은 호출자가 정한다.
+   *  strokeStyle·lineWidth·lineJoin은 되돌린다(연도 격자처럼 같은 루프에서 선을 긋는 호출부 보호). */
+  const drawLabel = (text: string, x: number, y: number, a: number, ink = 1, haloW = LABEL_HALO_W) => {
+    const prev = { stroke: ctx.strokeStyle, w: ctx.lineWidth, join: ctx.lineJoin };
+    ctx.strokeStyle = s.ink.bg;
+    ctx.lineWidth = haloW;
+    ctx.lineJoin = "round";
+    setA(a * LABEL_HALO_ALPHA);
+    ctx.strokeText(text, x, y);
+    setA(a * ink);
+    ctx.fillText(text, x, y);
+    ctx.strokeStyle = prev.stroke;
+    ctx.lineWidth = prev.w;
+    ctx.lineJoin = prev.join;
+  };
   ctx.save();
-  ctx.font = `${LABEL_FONT_PX}px sans-serif`;
+  ctx.font = FONT_DIM;
 
   // ① 연도 격자·극점 라벨(시간축). 축은 서재 전체 연도로 고정(슬라이더 무관 — 스펙 §3).
   if (s.layout === "time" && s.chromeAlpha > 0) {
@@ -197,7 +229,7 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
       ctx.moveTo(x, top);
       ctx.lineTo(x, bottom);
       ctx.stroke();
-      if ((y - min) % every === 0) ctx.fillText(String(y), x, top - LABEL_PAD_PX);
+      if ((y - min) % every === 0) drawLabel(String(y), x, top - LABEL_PAD_PX, GRID_ALPHA * s.chromeAlpha);
     }
     // 극점 라벨: 앵커 k개를 position 순으로 위→아래(앵커 0이면 없음 — 범례 안내가 대신)
     ctx.textAlign = "left";
@@ -206,14 +238,12 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
     m.anchors.forEach((a, i) => {
       const p = toScreen({ x: 0, y: poleY(i, k) });
       ctx.fillStyle = a.hue;
-      setA(s.chromeAlpha);
-      ctx.fillText(ellipsize(a.name), p.x + LABEL_PAD_PX, p.y);
+      drawLabel(fitLabel(ctx, a.name).text, p.x + LABEL_PAD_PX, p.y, s.chromeAlpha);
     });
     if (k > 0) {
       const p = toScreen({ x: 0, y: MAP_H - MAP_PAD / 2 });
       ctx.fillStyle = RESIDUAL_HUE;
-      setA(s.chromeAlpha);
-      ctx.fillText(RESIDUAL_ANCHOR.name, p.x + LABEL_PAD_PX, p.y);
+      drawLabel(RESIDUAL_ANCHOR.name, p.x + LABEL_PAD_PX, p.y, s.chromeAlpha);
     }
   }
 
@@ -287,14 +317,15 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
       const b = at(e.target);
       if (!a || !b) continue;
       setA(EDGE_ALPHA_BASE * dimOthers * egoDim(e) * s.chromeAlpha);
-      drawEdge(ctx, e.kind, a, b, edgeWidth(n));
+      drawEdge(ctx, e.kind, a, b, Math.min(edgeWidth(n), EDGE_W_MAX_DIM)); // 비강조 굵기 상한(잉크 감소)
     }
     for (const e of hi) {
       const a = at(e.source);
       const b = at(e.target);
       if (!a || !b) continue;
+      const w = edgeWidth(s.edgeCount(e));
       setA(lerp(e.shown ? EDGE_ALPHA_BASE : 0, EDGE_ALPHA_HI, s.focusAmt) * egoDim(e) * s.chromeAlpha);
-      drawEdge(ctx, e.kind, a, b, edgeWidth(s.edgeCount(e)));
+      drawEdge(ctx, e.kind, a, b, lerp(Math.min(w, EDGE_W_MAX_DIM), w, s.focusAmt)); // 호버 페이드와 함께 굵기도 상한 → 원래
     }
     for (const e of egoHi) {
       const a = at(e.source);
@@ -358,31 +389,36 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
     ctx.fillStyle = s.ink.text;
     ctx.textAlign = "left";
     ctx.textBaseline = "bottom";
-    ctx.font = `600 ${LABEL_FONT_PX + 1}px sans-serif`;
-    setA(1);
+    ctx.font = FONT_HULL;
     for (const h of m.hulls) {
       if (h.path.length === 0) continue;
       const q = toScreen(hullLabelAnchor(h.path)); // Task 2 — 최상단(동률 x 최소)
-      ctx.fillText(`${ellipsize(h.name)} · ${h.members.length}명`, q.x, q.y - LABEL_PAD_PX);
+      drawLabel(`${fitLabel(ctx, h.name).text} · ${h.members.length}명`, q.x, q.y - LABEL_PAD_PX, 1, 1, HULL_LABEL_HALO_W);
     }
-    ctx.font = `${LABEL_FONT_PX}px sans-serif`;
+    ctx.font = FONT_DIM;
   }
 
-  // ⑨ 노드 라벨 — 100px 격자 칸당 편수 최대 1개·반지름 6px 미만 생략, 선택·호버·이웃은 예외(E14). 말줄임, 전체 이름은 카드.
+  // ⑨ 노드 라벨 — 100px 격자 칸당 편수 최대 1개·반지름 6px 미만 생략, 선택·호버·이웃은 예외(E14). px 말줄임, 전체 이름은 카드.
+  //   위계 2단: 편수 상위 LABEL_TOP_SHARE·선택·호버·이웃·ego = 600·잉크 100% / 나머지 400·잉크 LABEL_DIM_INK.
+  //   포커스 뷰(ego) 중에는 중심·이웃 밖 라벨을 그리지 않는다(흐림이 아니라 숨김).
   const always = new Set<string>();
   if (s.selected) always.add(s.selected);
   if (s.hover) always.add(s.hover);
   if (s.focus) for (const id of s.neighbors) always.add(id);
   for (const id of egoSet) always.add(id); // 포커스 뷰 중심·이웃은 격자 예외
-  const shownLabels = labelSet(screen, always);
+  const top = topLabelIds(m.nodes.map((n) => ({ id: n.id, papers: s.papersOf(n.id), slug: n.slug })), LABEL_TOP_SHARE);
+  const labelable = s.ego != null ? screen.filter((sn) => egoSet.has(sn.id)) : screen;
+  const shownLabels = labelSet(labelable, always);
   const nameOf = new Map(m.nodes.map((n) => [n.id, n.name] as const));
   ctx.fillStyle = s.ink.text;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  for (const sn of screen) {
+  for (const sn of labelable) {
     if (!shownLabels.has(sn.id)) continue;
-    setA(alphaOf.get(sn.id) ?? 1);
-    ctx.fillText(ellipsize(nameOf.get(sn.id) ?? sn.id), sn.x + sn.r + LABEL_PAD_PX, sn.y);
+    const strong = top.has(sn.id) || always.has(sn.id);
+    ctx.font = strong ? FONT_TOP : FONT_DIM;
+    const t = fitLabel(ctx, nameOf.get(sn.id) ?? sn.id).text;
+    drawLabel(t, sn.x + sn.r + LABEL_PAD_PX, sn.y, alphaOf.get(sn.id) ?? 1, strong ? 1 : LABEL_DIM_INK);
   }
 
   ctx.restore();
@@ -424,7 +460,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
   const dimInstantRef = useRef(false);  // 다음 흐림 갱신을 페이드 없이 즉시(포인터 드래그 경로)
   const screenRef = useRef<ScreenNode[]>([]);
   const posRef = useRef<Map<string, XY>>(new Map()); // 마지막 프레임 월드 좌표 — 배치 토글 시 from 스냅샷
-  const inkRef = useRef<Ink>({ text: EDGE_INK, teal: EDGE_INK, border: EDGE_INK });
+  const inkRef = useRef<Ink>({ text: EDGE_INK, teal: EDGE_INK, border: EDGE_INK, bg: EDGE_INK });
   const mapRef = useRef<EntityMap | null>(null);
   const layoutRef = useRef<LayoutKind>(initialLayout);
   const egoRef = useRef<string | null>(null);                 // exitEgo(Esc 리스너 포함)가 읽는 ego — 렌더 사이 최신값
@@ -547,7 +583,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
     const wrap = wrapRef.current;
     const cv = canvasRef.current;
     if (!wrap || !cv) return;
-    inkRef.current = { text: cssVar("--text"), teal: cssVar("--accent-teal"), border: cssVar("--border") };
+    inkRef.current = { text: cssVar("--text"), teal: cssVar("--accent-teal"), border: cssVar("--border"), bg: cssVar("--bg") };
     const fit = () => {
       const w = wrap.clientWidth;
       const h = wrap.clientHeight;

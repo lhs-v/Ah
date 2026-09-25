@@ -4,13 +4,14 @@
  */
 import { describe, it, expect } from "vitest";
 import {
-  EDGE_W_MAX, EDGE_W_MIN, EGO_MIN_GAP, EGO_RINGS, EGO_RING_STEP, LABEL_GRID_PX, LABEL_MIN_R, T_EDGE_FADE, T_MOVE, T_STAGGER,
-  T_STAGGER_MAX,
+  EDGE_ALPHA_BASE, EDGE_W_MAX, EDGE_W_MAX_DIM, EDGE_W_MIN, EGO_MIN_GAP, EGO_RINGS, EGO_RING_STEP, HULL_LABEL_HALO_W,
+  LABEL_DIM_INK, LABEL_FONT_PX, LABEL_GRID_PX, LABEL_HALO_ALPHA, LABEL_HALO_W, LABEL_MAX_PX, LABEL_MIN_R, LABEL_TOP_SHARE,
+  MIN_VIEWPORT, REF_VIEWPORT, T_EDGE_FADE, T_MOVE, T_STAGGER, T_STAGGER_MAX,
 } from "@/entity-map/vocab";
 import type { EntityEdge, EntityMap, EntityNode } from "@/entity-map/types";
 import {
-  TRANSITION_TOTAL, dominantOf, easeInOut, edgeKey, edgeWidth, egoLayout, egoNeighbors, emptyState, entityUrl, hitTest, labelSet,
-  neighborsOf, parseEntityUrl, rangeStats, ringArcs, taperedQuad, transitionAt, type ScreenNode,
+  TRANSITION_TOTAL, dominantOf, easeInOut, edgeKey, edgeWidth, egoLayout, egoNeighbors, ellipsizePx, emptyState, entityUrl, hitTest,
+  labelSet, neighborsOf, parseEntityUrl, rangeStats, ringArcs, taperedQuad, topLabelIds, transitionAt, type ScreenNode,
 } from "@/app/graph/entity-map-ui";
 
 const sn = (id: string, x: number, y: number, r: number, papers: number): ScreenNode => ({ id, x, y, r, papers });
@@ -47,6 +48,46 @@ describe("labelSet — 격자 칸당 1개(E14)", () => {
   it("동률(편수 같음)은 반지름 큰 쪽 → id asc", () => {
     expect([...labelSet([sn("b", 10, 10, 9, 2), sn("a", 20, 20, 9, 2), sn("c", 30, 30, 12, 2)], [])]).toEqual(["c"]);
     expect([...labelSet([sn("b", 10, 10, 9, 2), sn("a", 20, 20, 9, 2)], [])]).toEqual(["a"]);
+  });
+});
+
+describe("시인성 — 후광·px 말줄임·위계 2단·엣지 잉크(2026-09-25)", () => {
+  it("상수 핀", () => {
+    expect(LABEL_FONT_PX).toBe(12);
+    expect(EDGE_ALPHA_BASE).toBe(0.15);
+    expect(LABEL_MAX_PX).toBe(110);
+    expect([LABEL_HALO_W, HULL_LABEL_HALO_W, LABEL_HALO_ALPHA]).toEqual([3, 4, 0.85]);
+    expect([EDGE_W_MAX_DIM, EDGE_W_MAX]).toEqual([4, 8]);
+    expect([LABEL_TOP_SHARE, LABEL_DIM_INK]).toEqual([0.1, 0.7]);
+    expect(REF_VIEWPORT).toEqual({ w: 1440, h: 900 });
+    expect(MIN_VIEWPORT).toEqual({ w: 1024, h: 700 });
+  });
+
+  // 글자당 폭을 고정한 가짜 measure — 라틴 6px, 한글 12px(한글이 약 2배라 글자 수 기준이 불공평한 이유), "…" 6px
+  const measure = (t: string) => Array.from(t).reduce((w, c) => w + (/[가-힣]/.test(c) ? 12 : 6), 0);
+
+  it("ellipsizePx — 들어가면 그대로 · 넘으면 뒤에서 줄여 … · 폭 ≤ maxPx", () => {
+    expect(ellipsizePx("MIT", measure, 110)).toBe("MIT");
+    expect(ellipsizePx("a".repeat(18), measure, 108)).toBe("a".repeat(18)); // 경계(= maxPx)는 들어간다
+    const latin = ellipsizePx("a".repeat(30), measure, 110);
+    expect(latin).toBe(`${"a".repeat(17)}…`);
+    expect(measure(latin)).toBeLessThanOrEqual(110);
+    const hangul = ellipsizePx("서울대학교 인공지능 대학원 연구소", measure, 110);
+    expect(hangul.endsWith("…")).toBe(true);
+    expect(measure(hangul)).toBeLessThanOrEqual(110);
+    expect(Array.from(hangul).length).toBeLessThan(18); // 같은 폭에 한글은 더 적게
+    expect(ellipsizePx("ab cdefgh", measure, 24)).toBe("ab…"); // 끝 공백은 떼고 붙인다
+    expect(ellipsizePx("abc", measure, 3)).toBe("…");            // 한 글자도 안 들어가면 …만
+  });
+
+  it("topLabelIds — 편수 desc·slug asc 앞 round(n·share)개, 최소 1개", () => {
+    const nodes = Array.from({ length: 25 }, (_, i) => ({ id: `id${i}`, slug: `s${String(i).padStart(2, "0")}`, papers: i % 5 }));
+    // 25 × 0.1 = 2.5 → 3개(반올림): 편수 4인 id4·id9·id14·… 중 slug 앞 셋
+    expect([...topLabelIds(nodes, 0.1)]).toEqual(["id4", "id9", "id14"]);
+    expect([...topLabelIds(nodes.slice(0, 3), 0.1)]).toEqual(["id2"]); // 3 × 0.1 → 0이지만 최소 1개
+    expect(topLabelIds([], 0.1).size).toBe(0);
+    const shuffled = [...nodes].reverse();
+    expect([...topLabelIds(shuffled, 0.1)]).toEqual(["id4", "id9", "id14"]); // 결정론
   });
 });
 

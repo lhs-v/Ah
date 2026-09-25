@@ -24,6 +24,8 @@ export const HOVER_EDGES_PER_NODE = 6;
 /** 엣지 굵기 상한·하한(px, 굵기 = 1 + √count). */
 export const EDGE_W_MAX = 8;
 export const EDGE_W_MIN = 1;
+/** 비강조 엣지 굵기 상한(px) — 강조(선택·호버 이웃·ego)는 EDGE_W_MAX까지. 잉크 양을 줄여 선이 배경으로 물러나게. */
+export const EDGE_W_MAX_DIM = 4;
 
 // ── 껍질(E8) ──
 /** 껍질을 그리는(그리고 관계 배치에서 자석을 거는) 최소 멤버 수. */
@@ -98,7 +100,7 @@ export const CARD_TOP = 5;
 /** 엣지 잉크 — src/app/graph/graph3-client.tsx paintSpiralEdge의 상시 잉크(크림, 같은 파일 LEGEND.ambient)
  *  "rgba(235,225,200,1)" 사본. 계보 인용 선과 같은 중립 톤이라 앵커 색 노드와 부딪히지 않는다(스펙 §4). */
 export const EDGE_INK = "rgba(235,225,200,1)";
-export const EDGE_ALPHA_BASE = 0.35;   // 비강조 엣지 알파
+export const EDGE_ALPHA_BASE = 0.15;   // 비강조 엣지 알파(시인성 묶음 — 0.35는 선이 글자를 먹었다)
 export const EDGE_ALPHA_HI = 0.9;      // 강조(선택·호버 이웃) 엣지 알파
 export const EDGE_DASH = 4;            // 점선 dash = gap(px)
 export const RING_W = 2.5;             // 앵커 비율 링·선택 링·활동 막대 두께(px)
@@ -106,9 +108,18 @@ export const SPAN_BAR_ALPHA = 0.35;    // 활동 막대 알파
 export const HULL_ALPHA = 0.75;        // 껍질 윤곽선 알파
 export const HULL_LINE_W = 2;          // 껍질 윤곽선 굵기(px)
 export const GRID_ALPHA = 0.6;         // 연도 격자선 알파(색은 --border)
-export const LABEL_FONT_PX = 11;       // 캔버스 라벨 글자 크기
-export const LABEL_MAX_CHARS = 18;     // 라벨 말줄임 길이(전체 이름은 카드)
+export const LABEL_FONT_PX = 12;       // 캔버스 라벨 글자 크기(12px 미만은 대부분 너무 작다 — Datawrapper)
+export const LABEL_MAX_PX = 110;       // 라벨 말줄임 폭(px, measureText 기준 — 한글·라틴 공평. 전체 이름은 카드)
 export const LABEL_PAD_PX = 4;         // 라벨·노드 간격
+export const LABEL_HALO_W = 3;         // 라벨 후광(strokeText, 배경색 --bg) 굵기(px) — 한쪽 1.5 ≤ 글자의 ¼(Mapbox)
+export const HULL_LABEL_HALO_W = 4;    // 껍질 라벨 후광 굵기(px)
+export const LABEL_HALO_ALPHA = 0.85;  // 후광 알파
+export const LABEL_TOP_SHARE = 0.1;    // 편수 상위 비율 — 굵은(600) 라벨(최소 1개)
+export const LABEL_DIM_INK = 0.7;      // 나머지(400) 라벨 잉크 알파 — 위계 2단(Datawrapper)
+
+// ── 기준 뷰포트(CSS px, 사용자 결정 2026-09-25) — 모든 px 상수는 이 기준. 캔버스 ≈ 창 − 컨트롤 창 260px ──
+export const REF_VIEWPORT = { w: 1440, h: 900 };  // 데스크톱 기준(지도 단위 1 ≈ 화면 1px)
+export const MIN_VIEWPORT = { w: 1024, h: 700 };  // 최소 지원
 export const YEAR_LABEL_GAP_PX = 40;   // 연도 라벨 최소 간격(좁으면 n년마다)
 export const ZOOM_MIN = 0.5;
 export const ZOOM_MAX = 8;
