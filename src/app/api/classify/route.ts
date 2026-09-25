@@ -18,6 +18,8 @@ import { approveNoteLink, rejectSuggestion } from "@/notes/approve-suggestion";
 import { noteChannelOfInboxKind } from "@/notes/note-channels";
 import { parseApproveOverride } from "./parse-approve-override";
 
+export const dynamic = "force-dynamic";
+
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
 

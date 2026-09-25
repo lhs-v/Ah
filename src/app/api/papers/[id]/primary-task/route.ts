@@ -1,6 +1,8 @@
 import { setPrimaryTask, type PrimaryTaskBody } from "./logic";
 import { db } from "@/db/client";
 
+export const dynamic = "force-dynamic";
+
 /**
  * POST /api/papers/[id]/primary-task  { taskId }
  *   주 태스크 바꾸기(브리프 §4) — 그 논문에 이미 붙은 태스크 하나를 primary로 올린다.

@@ -9,6 +9,8 @@ import { db } from "@/db/client";
 import { createPaperFromUpload } from "@/ingest/upload";
 import { normalizeWhyNote, setWhyNote } from "@/corpus/why-note";
 
+export const dynamic = "force-dynamic";
+
 export async function POST(req: Request) {
   const form = await req.formData();
   const file = form.get("file");

@@ -21,6 +21,8 @@ import { t } from "@/app/terms";
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
 import { institutionPaletteItems } from "./institutions";
 
+export const dynamic = "force-dynamic";
+
 // 팔레트 항목: 이동 대상(href)+표시(label/sub)+matchNodes용 매칭 필드(제목·별칭·org·태스크·Area·메서드).
 export type PaletteItem = {
   id: string;

@@ -2,6 +2,8 @@ import { queueStateRouteLogic, type QueueState } from "./logic";
 import { db } from "@/db/client";
 import { parseIdParam } from "@/lib/uuid";
 
+export const dynamic = "force-dynamic";
+
 /**
  * PATCH /api/papers/[id]/queue-state  { state: 'pinned'|'later'|null }
  *   읽기 큐 상태 전환(G-2c §4). 홈 큐·서재 행이 같은 API를 쓴다(파편화 금지).

@@ -2,6 +2,8 @@ import { mapStatusRouteLogic, type MapStatus } from "./logic";
 import { db } from "@/db/client";
 import { parseIdParam } from "@/lib/uuid";
 
+export const dynamic = "force-dynamic";
+
 /**
  * POST /api/papers/[id]/map-status  { status: 'pending_entry'|'active'|'shelved' }
  *   지도 멤버십 전환(F-1 §6.6). 3상태 자유 전환 — pending_entry→active는 ready 미검사(사용자 의지 존중).

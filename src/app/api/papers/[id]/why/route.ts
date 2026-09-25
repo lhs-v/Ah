@@ -1,6 +1,8 @@
 import { updateWhyNote } from "./logic";
 import { db } from "@/db/client";
 
+export const dynamic = "force-dynamic";
+
 /**
  * PATCH /api/papers/[id]/why  { whyNote }  (null = 지움)
  *   "왜 보는가" 한 줄 편집(브리프 §5c). 판단·쓰기는 ./logic.ts, 여기는 형 변환만.

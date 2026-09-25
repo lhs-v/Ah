@@ -2,6 +2,8 @@ import { retryRouteLogic } from "./logic";
 import { db } from "@/db/client";
 import { parseIdParam } from "@/lib/uuid";
 
+export const dynamic = "force-dynamic";
+
 /**
  * POST /api/papers/[id]/retry  { arxivId?, override? }   (여정 §10 API 표)
  *  - override:true ∧ arxivId: status 무관 — 사람이 준 arXiv ID를 **먼저** 써서 재해소(§4.B [다른 논문]).

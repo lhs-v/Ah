@@ -2,6 +2,8 @@ import { db } from "@/db/client";
 import { explainSelection } from "@/qa/explain-selection";
 import { parseIdParam } from "@/lib/uuid";
 
+export const dynamic = "force-dynamic";
+
 // G-2d 기능 3 — 드래그→인라인 해설. ask 라우트 동형(에러 매핑 포함) — 질문 대신
 // selection+context(클라가 textmap에서 ±600자 슬라이스)를 받는다.
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
