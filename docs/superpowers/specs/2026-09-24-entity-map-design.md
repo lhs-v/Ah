@@ -19,7 +19,7 @@
 | E11 | 노드 색 = **주 앵커 채움 + 바깥 링을 앵커 비율로 분할**(RGB 혼합 금지). 화면 반지름 6px 미만은 단색 | 섞은 색은 범례로 되읽을 수 없다 |
 | E12 | 시간축 x = **중앙값 연도**, 활동 구간(첫~마지막 연도) 얇은 막대 | 평균은 오래 활동한 기관을 중간에 잘못 놓는다 |
 | E13 | 방향 = **화살촉 대신 가늘어지는 선**(출발 굵고 도착 가늘게) | Holten & van Wijk 2009[^taper] |
-| E14 | 라벨 = 화면 100px 격자 칸당 편수 최대 1개, 반지름 6px 미만 생략, 선택·호버·이웃 예외 | sigma.js 기본값[^sigma] |
+| E14 | 라벨 = ~~화면 100px 격자~~ **충돌 기반 배치**(09-25 시인성 묶음): 후보 R→T→B→L, 노드 원·다른 라벨·캔버스 밖과 겹치면 다음 후보, 전부 막히면 생략(선택·호버·중심만 R 강제), 반지름 6px 미만 생략, 우선순위 껍질 라벨 → 선택·호버·이웃 → 편수 · 후광 3px·12px·110px 말줄임·위계 2단 | sigma.js·Gephi avoidOverlap·Vega label[^sigma] |
 | E15 | 전환 = 2단 약 1초(선 페이드아웃 200 → 노드 이동 700 → 선 페이드인 200), 렌즈 전환 크로스페이드 300, `prefers-reduced-motion`이면 즉시 | Heer & Robertson 2007·GraphDiaries[^heer] |
 | E16 | 하지 않음: 별칭 병합표(기관 별칭 원장·저자 정체성 검증기가 그 역할), 표 뷰, 키보드 노드 순회, 버스트 탐지, 상위 기관 component/associate 구분(parentId 하나·5건 → 단순 합산), 노드별 펼침 애니메이션 | 범위 절제 |
 | E17 | 기관 없는 논문 10편은 채우지 않는다(사용자 "굳이 필요 없음") — 기관 렌즈에서 그 논문은 재료가 아니다 | 기관 후속 결정 그대로 |
@@ -38,7 +38,7 @@
 
 ## §2 데이터와 계산 (`src/entity-map/`, 순수 — DB·네트워크 0)
 
-**`vocab.ts`** 상수 한 벌: `INST_MIN_PAPERS 2` · `AUTHOR_MIN_PAPERS 3` · `EDGE_TOPK_PER_NODE 2` · `EDGE_GLOBAL_FACTOR 2` · `HULL_MIN_MEMBERS 3` · `LABEL_GRID_PX 100` · `LABEL_MIN_R 6` · `MAP_W 1200` · `MAP_H 720` · `MAP_PAD 60` · `FORCE_ITER 300` · `COLLIDE_ITER 50` · `T_EDGE_FADE 200` · `T_MOVE 700` · `T_STAGGER 5`(노드당 ms, 최대 200) · `T_CROSSFADE 300` · `T_SLIDER_FADE 250` · `T_HOVER 150` · `DIM_NONNEIGHBOR 0.3` · `DIM_OUT_OF_RANGE 0.15` · `EDGE_W_MAX`(굵기 상한). 노드 반지름은 `nodeRadius(papers)`(`src/graph/force-config.ts` 7+2√n) 재사용 — 반경 문법 한 벌.
+**`vocab.ts`** 상수 한 벌: `INST_MIN_PAPERS 2` · `AUTHOR_MIN_PAPERS 3` · `EDGE_TOPK_PER_NODE 2` · `EDGE_GLOBAL_FACTOR 2` · `HULL_MIN_MEMBERS 3` · `LABEL_BOX_PAD 3`·`LABEL_NODE_PAD 2`(격자 폐지) · `LABEL_MIN_R 6` · `MAP_W 1200` · `MAP_H 720` · `MAP_PAD 60` · `FORCE_ITER 300` · `COLLIDE_ITER 50` · `T_EDGE_FADE 200` · `T_MOVE 700` · `T_STAGGER 5`(노드당 ms, 최대 200) · `T_CROSSFADE 300` · `T_SLIDER_FADE 250` · `T_HOVER 150` · `DIM_NONNEIGHBOR 0.3` · `DIM_OUT_OF_RANGE 0.15` · `EDGE_W_MAX`(굵기 상한). 노드 반지름은 `nodeRadius(papers)`(`src/graph/force-config.ts` 7+2√n) 재사용 — 반경 문법 한 벌.
 
 **`types.ts`**
 ```ts
@@ -76,7 +76,7 @@ type EntityMap = { lens: Lens; collapsed: boolean; nodes: EntityNode[]; edges: E
 
 두 배치는 같은 상자(`MAP_W`×`MAP_H`, 여백 `MAP_PAD`). 난수 0, 동률 slug asc, 반복 횟수 고정.
 
-**시간축 `time-layout.ts`**: x = pad + (medianYear − years.min)/(years.max − years.min)·(W−2pad) — 축은 서재 전체 연도 범위로 고정(슬라이더 무관). y = 앵커 k개를 position 순으로 위→아래 등간격 극점 y_i에 놓고 `Σ share_i·y_i`; anchorShare가 []면 잔여 띠 y = H − pad/2. 겹침: x 정렬 뒤 원(반지름 + 2px)이 겹치는 쌍을 **세로만** 대칭 밀어내기 `COLLIDE_ITER`회, [pad, H−pad] 클램프. 활동 막대: x(span[0])~x(span[1]), 한 해면 없음. 앵커 0이면 극점 없이 y 한 줄(범례 안내).
+**시간축 `time-layout.ts`**: x = pad + (medianYear − years.min)/(years.max − years.min)·(W−2pad) — 축은 서재 전체 연도 범위로 고정(슬라이더 무관). y = 앵커 k개를 position 순으로 위→아래 등간격 극점 y_i에 놓고 `Σ share_i·y_i`; anchorShare가 []면 잔여 띠 y = H − pad/2. 겹침: x 정렬 뒤 원(최소 거리 1.2·(rᵢ+rⱼ)+2·NODE_MARGIN)이 겹치는 쌍을 **세로만** 대칭 밀어내기 `COLLIDE_ITER`회, [pad, H−pad] 클램프. 활동 막대: x(span[0])~x(span[1]), 한 해면 없음. 앵커 0이면 극점 없이 y 한 줄(범례 안내).
 
 **관계 `force-layout.ts`**: 초기 = 편수 desc 황금각 나선(`movement-layout.ts` 방식). `FORCE_ITER`회, 단계 폭 선형 냉각. 힘: ① 척력 전 쌍(1/d², 상한) ② 스프링 = norm·(d − L0), **shown 여부와 무관하게 후보 엣지 전부** ③ 중심 중력 약하게 ④ 저자 렌즈만 hullGroup 무게중심 자석(멤버 ≥ `HULL_MIN_MEMBERS`). 상자 클램프. 고립 노드는 척력만 받아 바깥으로 — 범례 주의문 "위치의 중심은 중요도가 아닙니다".
 
