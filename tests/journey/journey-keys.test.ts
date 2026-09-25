@@ -24,6 +24,15 @@ describe("journeyKeyAction", () => {
     }
   });
 
+  it("버튼·링크 포커스 중 Enter는 그 요소의 기본 동작에 맡긴다 — [맞음]을 대신 누르지 않는다(audit A28)", () => {
+    for (const target of [el("BUTTON"), el("A"), el("button"), el("a")]) {
+      expect(journeyKeyAction("Enter", target)).toBeNull();
+      // j/k/Esc는 버튼이 쓰지 않는 키라 그대로 통한다(마우스 클릭 뒤 포커스가 버튼에 남아도 이동은 된다).
+      expect(journeyKeyAction("j", target)).toBe("next");
+      expect(journeyKeyAction("Escape", target)).toBe("exit");
+    }
+  });
+
   it("target이 없으면(문서 자체 포커스) 정상 처리한다", () => {
     expect(journeyKeyAction("j", null)).toBe("next");
   });

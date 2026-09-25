@@ -12,11 +12,15 @@ export type JourneyKeyAction = "next" | "prev" | "confirm" | "exit";
 export type KeyTargetLike = { tagName?: string; isContentEditable?: boolean } | null;
 
 const TYPING_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT"]);
+// Enter가 자기 기본 동작(누르기·따라가기)을 갖는 요소 — 여기 포커스가 있으면 Enter를 가로채지 않는다(audit A28:
+// 다른 버튼에 포커스를 두고 Enter를 치면 preventDefault 뒤 [맞음]이 눌렸다). j/k/Esc는 그대로 통한다.
+const ENTER_NATIVE_TAGS = new Set(["BUTTON", "A"]);
 
 export function journeyKeyAction(key: string, target: KeyTargetLike): JourneyKeyAction | null {
   if (target) {
     if (target.isContentEditable === true) return null;
     if (target.tagName && TYPING_TAGS.has(target.tagName.toUpperCase())) return null;
+    if (key === "Enter" && target.tagName && ENTER_NATIVE_TAGS.has(target.tagName.toUpperCase())) return null;
   }
   if (key === "j") return "next";
   if (key === "k") return "prev";
