@@ -91,9 +91,8 @@
 
 ### M — 지도 (관계성의 시각화 · 읽기 전용)
 
-- **소유 코드**: src/graph(2,294 — query2·singularity·배치·인코딩 순수 모듈)·app/graph(~4,100 —
-  graph3-client 3,317 포함)·api/graph·api/sky
-- **소유 상태**: 없음(무상태 — edges·papers·venues·anchors·embeddings를 읽기만. 앵커 소속·색은 저장이 아니라 `loadPaperAnchors`가 요청당 1회 계산한다 — query2 노드 `anchor*` 칸·cluster 극점 배치 `src/anchors/layout.ts`).
+- **소유 코드**: src/graph(query2·singularity·배치·인코딩 순수 모듈 — actor 배치는 09-25 삭제)·**src/entity-map**(엔티티 지도 순수 조립: vocab·types·edges·time-layout·force-layout·hull·build + load)·app/graph(graph3-client 3,2xx + entity-map-client/legend/card/ui)·api/graph(cluster·stats·**entity**)·api/sky
+- **소유 상태**: 없음(무상태 — edges·papers·venues·anchors·embeddings·citations·paper_institutions·paper_authors를 읽기만. 엔티티 지도는 `GET /api/graph/entity`가 요청당 조립(두 배치 동봉). 앵커 소속·색은 저장이 아니라 `loadPaperAnchors`가 요청당 1회 계산한다 — query2 노드 `anchor*` 칸·cluster 극점 배치 `src/anchors/layout.ts`).
 - **수출 경계**: 없음. **수입**: C·E 상태 읽기, insights(venue-constants·주목 교차).
 - **세션 독립성**: **최고** — E-2·G-2 지도 사이클들로 실증. 데이터 계약(edges·papers 컬럼)만 고정되면
   내부는 완전 자유.
@@ -365,9 +364,15 @@ movement 동년·동 title 3차 키 없음 · new 기관 parent가 흡수 기관
 
 이월: 스펙 §6 — suggest 컨텍스트 앵커 주입(A11 — 프롬프트 버전 게이트 판단) · 잔여 자동 군집·이름(서재 수백 편에서 재평가) · 앵커 개념 개명 즉시 재임베딩(현재 ≤7일) · 다중 소속 표시(2순위는 sims에 이미 있음) · 앵커 소속 캐시(만 단위 편수) · `areas`(CWC area)·`tasks.area_cwc_id` 정리 여부 / 사이클 중 발견 — ~~앵커 0일 때 승격 제안이 범용 개념을 뽑는다~~(09-24 이월 묶음 a — `GENERIC_SHARE` 0.3: 전체 논문 30% 이상에 링크된 엔티티 제외 + 태스크 우선) · ~~범례 변경 실패 시 목록 미갱신·`mismatch` 문구~~(묶음 b) · ~~태스크 상세 `listAnchors` 2회~~(묶음 e) · ~~/tasks "앵커 절 →"가 빈 절로 감~~(묶음 f) · ~~앵커 [id]·order 라우트 force-dynamic~~(묶음 g) · 앵커가 생기면 저자 프로필 수확 대상이 잔여 상위 ≤10명 늘어남 · revert가 사용자가 다시 올린 앵커를 가져갈 수 있음(원장은 "옮겼다"만 기록).
 
+### ~~P — 엔티티 지도(기관|저자 렌즈) 사이클~~ **완료(2026-09-25 · entity-map ff 병합, master 4b957cc)** — Task 1~Task 10 + 최종 수정 물결
+커밋 13개(범위 `8c33df6..4b957cc` — 태스크 10(수정 라운드 2: T2 밀어내기 조기 break·T3 고립 노드 테스트) + 최종 리뷰 수정 물결 2). 테스트 3363/326→**3442/336** · tsc 0 · 마이그레이션 없음 · 스펙 `docs/superpowers/specs/2026-09-24-entity-map-design.md`(E1~E17) · 플랜 `2026-09-24-plan-entity-map.md` ·
+**/graph 행위자 모드 → 엔티티 지도**: 노드 = 기관|저자(렌즈 두 개·엔진 하나), 크기 = 편수(`nodeRadius`), 색 = 주 앵커 채움 + 비율 링, 실선 = load 인용 흐름(분수 계수 Σ1/(|S|·|T|), 굵기 = 원시 편수, 가늘어지는 선), 점선 = 이동(기관) / 공저(저자, 1/(k−1)) · 선택 = 노드당 상위 2 ∪ 종류별 2N · 응답 프루닝 shown ∪ 노드별 호버 후보 6 · 문턱 기관 2·저자 3 + "그 외" 전체 목록 · 상위 기관 기본 접힘(접기 → 문턱 순) · 배치 토글 시간축(중앙값 연도 × 앵커 극점, 세로 밀어내기) | 관계(황금각 나선 + 300회 결정론 힘, 후보 엣지 전부 스프링, 저자 렌즈 현재 소속 자석) · 껍질(저자·관계·토글, 둥근 볼록 윤곽 + 상단 라벨) · 연도 슬라이더 = 범위 필터·위치 고정(클라 재계산 `rangeStats`) · 카드(CardShell)·호버/클릭/Esc · 2단 전환 200/700/200·크로스페이드 300·reduced-motion · 상수 한 벌 `src/entity-map/vocab.ts`(55) · `retired-names` += actorLayout·actorOrgGroups·actorPos(`bundleGroups`는 계보 소비처라 존치) ·
+실측(2026-09-25, dev 서버 핫리로드 · 96편): 기관 렌즈 노드 19(접기, Google 32)·표시 엣지 41(cite 38·move 3)·응답 139KB · 저자 렌즈 노드 113·그 외 3,884·표시 401(cite 226·coauthor 175)·껍질 5·응답 5.4MB→**1.23MB**(프루닝) · 유휴 rAF 0 · 껍질 미표시 버그(rAF 전용 리페인트가 숨은 창에서 정지) 수정 ·
+이월(parked): 껍질 윤곽 가독성(1px·엣지 잉크와 같은 색·자석이 스프링에 밀려 그룹 산개 — vocab 튜닝) · 저자 응답 1.23MB(엣지별 evidence 캡) · 카드 상위 5(편수)와 프루닝(가중치) 기준 불일치 · 종류별 2N이라 저자 렌즈 조밀 · ego 포커스 뷰(E3)·키보드 순회·표 뷰·두 연도 나란히 · 저자 논문 소속 재료 5/113 · 이동은 ready 아닌 논문도 셈 · 시간축 크롬 즉시 소멸·껍질 등장 T_EDGE_FADE 늦음 · 직접 진입 시 ForceGraph2D 1프레임 마운트 · 각 태스크 minor는 SDD 원장(삭제됨)에서 최종 리뷰가 triage(전부 KEEP DEFERRED).
+
 ### G — 성장 관측 (카운터만 지금·전환은 임계 도달 시)
 G1 /status에 이력·인박스 행수 노출(임계 감시를 화면으로 — S에 편입 가능) · G2 payload paperId 승격은
 스캔 비용 가시화 시 · G3 테스트 마이그레이션 스쿼시는 90본 도달 시 결정
 
 **추천 순서**: S(수리+경계 위반) → E(확장 준비) → 저자(**완료 2026-09** — 기관 씨앗 3층 확보: authors.current_affiliation 'llm' / s2_affiliations / paper_authors.affiliation) → 기관(**완료 2026-09** — K+E 공동 사이클
-규약 둘째 적용 — 저자 사이클의 체크리스트 실측을 브리프 재료로) → **실행 구조 리뉴얼(완료 2026-09-23 — L, 잡 레지스트리 14개→13(09-24 judge 은퇴)·단일 실행기·정책 2표·`/status/jobs`)** → **앵커 묶음(cluster) 사이클(완료 2026-09-24 — N, 앵커 ≤6·읽기 시 소속 계산·/graph 범례·my_areas/task_area_map 폐지, 구 Pass C 흡수 — 위 단계 이름 대응표)** → **이월 묶음 7건(완료 2026-09-24, 브랜치 carryover-batch — a 범용 제외·b 범례 재조회·c 상한 재개 시각·d DEP0190·e/f/g 소소)** → 다음: **그래프 행위자 모드를 엔티티 지도(기관|저자 렌즈)로 대체**(사용자 승인 2026-09-24, 브레인스토밍 예정 — 노드=기관|저자, 크기=편수, 색=앵커 분포, 실선=인용 흐름, 점선=이동/공저, 시간 렌즈). 이후 모든 사이클은 §2 세션 운영 규약을 따른다.
+규약 둘째 적용 — 저자 사이클의 체크리스트 실측을 브리프 재료로) → **실행 구조 리뉴얼(완료 2026-09-23 — L, 잡 레지스트리 14개→13(09-24 judge 은퇴)·단일 실행기·정책 2표·`/status/jobs`)** → **앵커 묶음(cluster) 사이클(완료 2026-09-24 — N, 앵커 ≤6·읽기 시 소속 계산·/graph 범례·my_areas/task_area_map 폐지, 구 Pass C 흡수 — 위 단계 이름 대응표)** → **이월 묶음 7건(완료 2026-09-24, 브랜치 carryover-batch — a 범용 제외·b 범례 재조회·c 상한 재개 시각·d DEP0190·e/f/g 소소)** → **엔티티 지도(P) 사이클(완료 2026-09-25 — 행위자 모드 대체, 기관|저자 렌즈·시간축|관계 배치)** → 다음 사이클 <미정 — 사용자 결정; 후보: 껍질·자석 튜닝, evidence 캡, ego 포커스 뷰>. 이후 모든 사이클은 §2 세션 운영 규약을 따른다.
