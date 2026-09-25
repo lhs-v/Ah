@@ -1,23 +1,84 @@
 import Link from "next/link";
-import type { ConceptListItem } from "@/classify/lens-queries";
+import type { ConceptAnchorRow, ConceptsByAnchor } from "@/classify/lens-queries";
+import { RESIDUAL_HUE } from "@/anchors/palette";
 
-// /concepts 본문(§2.3): 카드 그리드 + "이 논문에서만" 필터 토글 + 큐레이터 제안 배지.
-// 필터가 searchParams인 이유: 토글 상태가 URL에 있어야 공유·뒤로가기가 성립한다(리포 관례 — ?mode=focus).
-// 필터링을 서버 쿼리가 아니라 여기서 하는 이유: 모집단이 147종 규모라 두 번째 쿼리를 둘 이유가 없다.
-// 문구가 "2편 이상"에서 바뀐 이유: 자동 승인(§2.1) 뒤로 1편 개념이 예외가 아니라 정상 상태다(D-T9-3).
-export function ConceptListBody(props: { rows: ConceptListItem[]; onlySingle: boolean; proposalCount: number }) {
-  const { rows, onlySingle, proposalCount } = props;
-  const shown = onlySingle ? rows.filter((c) => c.count === 1) : rows;
-  const soloCount = rows.filter((c) => c.count === 1).length;
-  const linkStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none" };
+// /concepts 본문(§2.3 · 목록 재설계 2026-09-25): 앵커 절(/tasks와 같은 색점·이름 헤더) → 2편 이상 개념 행 → 절 끝 1편 개념 접힘 줄.
+// 카드 그리드를 버린 이유: 개념의 60%가 1편이라 카드 대부분이 이름 하나였다. 1편 개념은 <details>로 접는다(JS 없음 — 서버 컴포넌트).
+// ?anchor=<anchorId | residual>이면 그 절만(page.tsx가 readAnchorParam으로 읽는다). 구 ?only=single은 무시한다.
+// 색은 앵커 팔레트(절·anchors의 hue)와 잔여 회색뿐 — 새 색 없음.
+
+const linkStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none" };
+const muted: React.CSSProperties = { fontSize: 12, color: "var(--muted)" };
+const ellipsis: React.CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 };
+// 행 칸: 이름 · 편수 · 앵커 바 · 연도 · 대표 논문. 칸 폭을 고정해 행끼리 세로로 맞춘다.
+const ROW_COLUMNS = "minmax(0, 1.3fr) 40px 72px 76px minmax(0, 2fr)";
+
+const pct = (s: number) => `${(s * 100).toFixed(1)}%`;
+
+/** 앵커 비율 미니 바 — 앵커 구간은 팔레트 색, 나머지(잔여 논문)는 바탕 회색이 그대로 보인다(지도 카드 AnchorBar 문법). */
+function ShareBar({ share, anchors }: { share: number[]; anchors: ConceptsByAnchor["anchors"] }) {
+  const parts = share.map((s, i) => ({ s, i })).filter((x) => x.s > 0);
+  const rest = 1 - parts.reduce((sum, x) => sum + x.s, 0);
+  const label = [
+    ...parts.map(({ s, i }) => `${anchors[i]?.name ?? ""} ${Math.round(s * 100)}%`),
+    ...(rest > 1e-9 ? [`잔여 ${Math.round(rest * 100)}%`] : []),
+  ].join(" · ");
+  return (
+    <span
+      title={label}
+      aria-label={label}
+      style={{ display: "flex", width: 72, height: 6, borderRadius: 3, overflow: "hidden", background: RESIDUAL_HUE, alignSelf: "center" }}
+    >
+      {parts.map(({ s, i }) => (
+        <span key={i} style={{ flex: `0 0 ${pct(s)}`, background: anchors[i]?.hue ?? RESIDUAL_HUE }} />
+      ))}
+    </span>
+  );
+}
+
+function yearsText(years: [number, number] | null): string {
+  if (!years) return "";
+  return years[0] === years[1] ? String(years[0]) : `${years[0]}–${years[1]}`;
+}
+
+function ConceptRow({ c, anchors }: { c: ConceptAnchorRow; anchors: ConceptsByAnchor["anchors"] }) {
+  const title = c.topPaper?.title ?? null;
+  return (
+    <div
+      style={{
+        display: "grid", gridTemplateColumns: ROW_COLUMNS, alignItems: "baseline", columnGap: 10,
+        padding: "0.4rem 0.4rem 0.4rem 17px", borderBottom: "1px solid var(--border)",
+      }}
+    >
+      <Link href={`/concepts/${c.slug}`} title={c.name} style={{ ...ellipsis, fontSize: 14, fontWeight: 500, color: "var(--text)", textDecoration: "none" }}>
+        {c.name}
+      </Link>
+      <span style={{ ...muted, textAlign: "right" }}>{c.paperCount}편</span>
+      <ShareBar share={c.anchorShare} anchors={anchors} />
+      <span style={{ ...muted, fontVariantNumeric: "tabular-nums" }}>{yearsText(c.years)}</span>
+      {c.topPaper ? (
+        <Link href={`/papers/${c.topPaper.id}`} title={title ?? undefined} style={{ ...ellipsis, ...muted, textDecoration: "none" }}>
+          {title ?? "(제목 없음)"}
+        </Link>
+      ) : (
+        <span />
+      )}
+    </div>
+  );
+}
+
+export function ConceptListBody(props: { data: ConceptsByAnchor; anchorFilter: string | null; proposalCount: number }) {
+  const { data, anchorFilter, proposalCount } = props;
+  const shown = anchorFilter ? data.sections.filter((s) => s.key === anchorFilter) : data.sections;
   const pillStyle: React.CSSProperties = {
     ...linkStyle, border: "1px solid var(--border)", borderRadius: 999, padding: "1px 8px",
   };
+  const { total, multi, anchored, residual } = data.summary;
 
   return (
     <>
       <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-        내 서재 논문이 사용한 방법·개념입니다.
+        내 서재 논문이 사용한 방법·개념을 앵커별로 모았습니다.
         {/* 제안 배지 — 큐레이터가 사람 판단을 기다리는 수(§3.2 강등분 포함). 0이면 아예 안 선다.
             목적지는 잡 관리 — 제안 카드가 실행 구조 리뉴얼(§6-4)로 /status에서 /status/jobs로 이사했다. */}
         {proposalCount > 0 && (
@@ -25,72 +86,52 @@ export function ConceptListBody(props: { rows: ConceptListItem[]; onlySingle: bo
             큐레이터 제안 {proposalCount}
           </Link>
         )}
-        <span style={{ marginLeft: "auto" }}>개념 {shown.length}개</span>
-        {/* 토글은 Link 한 줄 — 상태가 URL에 있으니 클라 컴포넌트가 필요 없다. */}
-        <Link href={onlySingle ? "/concepts" : "/concepts?only=single"} style={pillStyle}>
-          {onlySingle ? "전체 보기" : `이 논문에서만 ${soloCount}`}
-        </Link>
+        {anchorFilter && <Link href="/concepts" style={linkStyle}>전체 보기 →</Link>}
+        <span style={{ marginLeft: "auto" }}>
+          개념 {total} · 2편 이상 {multi} · 앵커 {anchored} · 잔여 {residual}
+        </span>
       </p>
 
-      {shown.length === 0 ? (
-        <p style={{ color: "var(--muted)" }}>
-          {onlySingle
-            ? "이 논문에서만 쓰인 개념이 없습니다."
-            : "아직 개념이 없습니다. 논문을 수집하면 노트가 개념을 만들고 여기에 실체화됩니다."}
-        </p>
-      ) : (
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
-            gap: 10,
-            marginTop: 12,
-          }}
-        >
-          {shown.map((c) => (
-            <Link
-              key={c.methodId}
-              href={`/concepts/${c.slug}`}
-              style={{ textDecoration: "none", color: "inherit" }}
-            >
-              <article
-                style={{
-                  border: "1px solid var(--border)",
-                  borderRadius: 8,
-                  background: "var(--surface)",
-                  padding: "12px 14px",
-                  display: "flex",
-                  gap: 10,
-                  alignItems: "flex-start",
-                  minHeight: 64,
-                }}
-              >
-                {c.imageUrl ? (
-                  // 소형 썸네일 — 실패 시 alt만(레이아웃 불변). 다크 배경 대비 surface 배경.
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={c.imageUrl}
-                    alt=""
-                    style={{ width: 40, height: 40, objectFit: "contain", borderRadius: 6, background: "var(--surface)", border: "1px solid var(--border)", flex: "0 0 auto" }}
-                  />
-                ) : (
-                  // 썸네일 없음 — 동일 크기 placeholder(정렬 고정).
-                  <div style={{ width: 40, height: 40, borderRadius: 6, background: "var(--surface)", border: "1px solid var(--border)", flex: "0 0 auto" }} />
-                )}
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text)", lineHeight: 1.3 }}>{c.name}</div>
-                  <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4, display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <span>{c.count}편</span>
-                    {c.introducedYear != null && <span>· {c.introducedYear}</span>}
-                    {/* 1편 배지 — 개념 페이지 헤더와 같은 술어(링크 편수)다(§2.3). */}
-                    {c.count === 1 && <span style={{ color: "var(--accent-gold)" }}>· 이 논문에서만</span>}
-                  </div>
-                </div>
-              </article>
-            </Link>
-          ))}
-        </div>
+      {total === 0 && (
+        <p style={{ color: "var(--muted)" }}>아직 개념이 없습니다. 논문을 수집하면 노트가 개념을 만들고 여기에 실체화됩니다.</p>
       )}
+      {total > 0 && data.anchors.length === 0 && (
+        <p style={{ ...muted, marginTop: 0 }}>앵커를 지정하면 절이 생깁니다.</p>
+      )}
+      {total > 0 && shown.length === 0 && (
+        <p style={{ color: "var(--muted)" }}>해당 앵커에 개념이 없습니다.</p>
+      )}
+
+      {shown.map((s) => {
+        const rows = s.concepts.filter((c) => c.paperCount >= 2);
+        const singles = s.concepts.filter((c) => c.paperCount === 1);
+        return (
+          <section key={s.key} style={{ marginBottom: 22 }}>
+            {/* 앵커 절 헤더: 색점 + 이름 + 개념 수·편수 합 (/tasks와 같은 문법) */}
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, paddingBottom: 4, borderBottom: "1px solid var(--border)" }}>
+              <span aria-hidden style={{ width: 9, height: 9, borderRadius: 999, background: s.hue, flex: "0 0 auto" }} />
+              <span style={{ fontSize: 15, fontWeight: 600, color: "var(--text)" }}>{s.name}</span>
+              <span style={muted}>개념 {s.conceptCount} · {s.paperSum}편</span>
+            </div>
+
+            {rows.map((c) => <ConceptRow key={c.methodId} c={c} anchors={data.anchors} />)}
+
+            {singles.length > 0 && (
+              <details style={{ padding: "0.4rem 0.4rem 0 17px", ...muted }}>
+                <summary style={{ cursor: "pointer" }}>1편 개념 {singles.length}개</summary>
+                <div style={{ marginTop: 6, lineHeight: 1.7 }}>
+                  {singles.map((c, i) => (
+                    <span key={c.methodId}>
+                      {i > 0 && ", "}
+                      <Link href={`/concepts/${c.slug}`} style={linkStyle}>{c.name}</Link>
+                    </span>
+                  ))}
+                </div>
+              </details>
+            )}
+          </section>
+        );
+      })}
     </>
   );
 }

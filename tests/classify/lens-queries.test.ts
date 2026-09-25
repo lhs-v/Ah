@@ -201,7 +201,7 @@ async function seedConcepts(db: TestDb) {
 }
 
 describe("conceptList — 링크 1편+ 활성 개념, 편수 내림", () => {
-  it("1편 개념도 포함한다(§2.3 '이 논문에서만' 필터·배지의 모집단)", async () => {
+  it("1편 개념도 포함한다(§2.3 — /concepts 1편 접힘 줄·⌘K 팔레트의 모집단)", async () => {
     const db = await createTestDb();
     await seedConcepts(db);
     const list = await conceptList(db);
