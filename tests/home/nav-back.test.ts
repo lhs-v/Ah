@@ -48,6 +48,17 @@ describe("withFrom", () => {
   });
 });
 
+describe("기관 복귀(audit A24)", () => {
+  it("/institutions와 그 하위를 허용하고 라벨을 준다 — 없으면 기관 화면발 ?from이 조용히 탈락한다", () => {
+    expect(isInternalFrom("/institutions")).toBe(true);
+    expect(isInternalFrom("/institutions/mit")).toBe(true);
+    expect(withFrom("/papers/p1", "/institutions/mit")).toBe("/papers/p1?from=%2Finstitutions%2Fmit");
+    expect(backTarget("/institutions/mit", "/library")).toBe("/institutions/mit");
+    expect(backLabel("/institutions")).toBe("← Institutions");
+    expect(backLabel("/institutions/mit")).toBe("← Institutions");
+  });
+});
+
 describe("backTarget", () => {
   it("유효 from이면 그곳, 아니면 폴백(1단계 복귀·referrer 없음)", () => {
     expect(backTarget("/library?venue=neurips", "/library")).toBe("/library?venue=neurips");

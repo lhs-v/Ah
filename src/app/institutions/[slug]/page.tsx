@@ -13,7 +13,6 @@ import { EntityRefreshButton } from "@/app/entity-refresh-button";
 import { entityRefreshState } from "@/app/entity-refresh-state";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { backLabel, backTarget } from "@/app/nav-back";
-import { t } from "@/app/terms";
 import { fmtAbs } from "@/app/format-time";
 import { InstitutionHeader } from "@/app/institutions/institution-header";
 import { InstitutionProfileSection } from "@/app/institutions/institution-profile-section";
@@ -65,10 +64,7 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
     .where(isNull(institutions.mergedIntoId))
     .orderBy(asc(institutions.name));
 
-  // 백링크 라벨: nav-back.ts는 이번 사이클 무접촉(D12 — 타 세션 미커밋)이라 "/institutions"가 그 표에 없다.
-  // ?from이 실린 복귀는 backLabel 그대로고, 폴백 복귀(/institutions)만 여기서 직접 라벨한다.
-  // 코디네이터가 그 2줄을 커밋한 뒤에는 이 한 줄이 backLabel(back)으로 줄어든다.
-  const label = back === "/institutions" ? `← ${t("institutions")}` : backLabel(back);
+  const label = backLabel(back); // "/institutions"도 nav-back 표에 있다(audit A24)
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>

@@ -26,6 +26,7 @@ const ALLOWED_PREFIXES = [
   "/authors",
   "/status",
   "/papers",
+  "/institutions", // audit A24 — 기관 목록·상세발 ?from이 여기 없으면 조용히 탈락한다
 ] as const;
 
 /** from 값이 허용된 내부 경로인가 — "/" 시작·"//"(스킴 상대 URL) 금지·허용 목록 매칭. */
@@ -72,6 +73,7 @@ export function backLabel(target: string): string {
     "/authors": "authors",
     "/status": "status",
     "/papers": "paper",
+    "/institutions": "institutions",
   };
   const key = KEY[seg];
   return key ? `← ${t(key)}` : "← Back";

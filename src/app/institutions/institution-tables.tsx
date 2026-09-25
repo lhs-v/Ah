@@ -1,8 +1,7 @@
 // 기관 상세 표 3종 ⑥⑦⑧(기관 스펙 §8) — 연도별 서재 논문 · 서재 저자 · 유입/유출.
 // 셋을 한 파일에 두는 이유: 같은 13px 표 문법을 공유하고(열 패딩·구분선·muted 색) 전부 순수 렌더라
-// 한 렌더 테스트가 함께 닫는다. 링크는 withFrom(backPath)로 복귀 좌표를 싣는다 — 다만 nav-back.ts는
-// 이번 사이클 무접촉(D12)이라 "/institutions/..."는 허용 목록에 없어 ?from이 조용히 탈락한다.
-// 코디네이터가 그 2줄을 커밋하면 같은 코드가 그날부터 복귀 좌표를 싣는다(withFrom 계약이 그렇게 생겼다).
+// 한 렌더 테스트가 함께 닫는다. 링크는 withFrom(backPath)로 복귀 좌표를 싣는다("/institutions"는
+// nav-back 허용 목록에 있다 — audit A24).
 
 import Link from "next/link";
 import type { InstitutionAuthorRow, InstitutionMoveRow, InstitutionPaperRow } from "@/classify/lens-queries";
