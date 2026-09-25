@@ -19,14 +19,13 @@
  */
 import { isJobId, type JobId } from "@/jobs/ids";
 import { isLlmProvider, type LlmProvider } from "@/jobs/llm-vocab";
+import { isUuid } from "@/lib/uuid";
 
 export type Signal =
   | { kind: "paper_ready"; paperId: string }
   | { kind: "run"; jobId: JobId }
   | { kind: "resume"; provider: LlmProvider }
   | { kind: "tick" };
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // 잡 id 가드는 T1의 isJobId 한 벌(T7 [id] 라우트 검증과 같은 함수 — 두 벌 방지, 코디네이터 R4). 공급자 가드도
 // llm-vocab isLlmProvider 한 벌(최종 리뷰 m7).
@@ -39,7 +38,7 @@ function after(payload: string, prefix: string): string | null {
 export function parseSignal(payload: string): Signal | null {
   if (payload === "tick") return { kind: "tick" };
   const paperId = after(payload, "paper_ready:");
-  if (paperId != null) return UUID_RE.test(paperId) ? { kind: "paper_ready", paperId } : null;
+  if (paperId != null) return isUuid(paperId) ? { kind: "paper_ready", paperId } : null;
   const jobId = after(payload, "run:");
   if (jobId != null) return isJobId(jobId) ? { kind: "run", jobId } : null;
   const provider = after(payload, "resume:");

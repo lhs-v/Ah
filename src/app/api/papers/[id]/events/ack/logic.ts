@@ -9,13 +9,12 @@
  * 성격이 다르다 — 닫기는 상태를 다투는 편집이 아니라 읽음 표시고, 두 탭에서 닫혔다고 오류를 보여
  * 줄 이유가 없다.
  *
- * uuid 검증은 저자 모듈의 isUuid를 재수출 없이 그대로 쓴다(institution-api.ts:19-22와 같은 관례 —
- * 정규식 두 벌 금지). 경로 id가 uuid가 아니면 이벤트를 찾을 수 없으므로 404로 접는다.
+ * uuid 검증은 @/lib/uuid isUuid 한 벌(정규식 두 벌 금지 — 감사 A74). 경로 id가 uuid가 아니면 이벤트를 찾을 수 없으므로 404로 접는다.
  */
 import { and, eq } from "drizzle-orm";
 import { paperEvents } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { isUuid } from "@/app/api/authors/[id]/author-identity";
+import { isUuid } from "@/lib/uuid";
 
 export type EventAckResult =
   | { ok: true }

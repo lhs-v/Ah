@@ -16,12 +16,13 @@ import { authors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
 import { requestJobRun } from "@/jobs/manual-request";
-import { isUuid, runNowResponse, type RunNowResponse } from "../author-identity";
+import { runNowResponse, type RunNowResponse } from "../author-identity";
+import { isUuid } from "@/lib/uuid";
 
 export type ReverifyResult = RunNowResponse | { ok: false; status: 400 | 404; error: string };
 
 export async function requestReverify(db: Db, authorId: string): Promise<ReverifyResult> {
-  if (!isUuid(authorId)) return { ok: false, status: 400, error: "id는 uuid 형식이어야 합니다" };
+  if (!isUuid(authorId)) return { ok: false, status: 404, error: "not_found" }; // 경로 id 형식 오류 = 404(감사 A74 판정)
   const queued = await db.transaction(async (tx) => {
     const updated = await tx
       .update(authors)

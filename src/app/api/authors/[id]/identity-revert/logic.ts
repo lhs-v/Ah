@@ -25,7 +25,8 @@ import { and, eq, gt, inArray, isNull, or } from "drizzle-orm";
 import { authorIdentityRevisions, authors, type IdentitySnapshot } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
-import { identitySnapshotOf, isUuid, loadAuthorIdentity, s2IdTakenByOther } from "../author-identity";
+import { identitySnapshotOf, loadAuthorIdentity, s2IdTakenByOther } from "../author-identity";
+import { isUuid } from "@/lib/uuid";
 
 export type RevertResult =
   | { ok: true; revisionId: string; restored: IdentitySnapshot }
@@ -38,7 +39,7 @@ const REVERTIBLE_ACTIONS = ["verify", "correct", "profile_set"] as const;
 export const NEWER_ROW_FIRST = "먼저 최신 행을 되돌리세요";
 
 export async function revertIdentityRevision(db: Db, authorId: string, revisionId: unknown): Promise<RevertResult> {
-  if (!isUuid(authorId)) return { ok: false, status: 400, error: "id는 uuid 형식이어야 합니다" };
+  if (!isUuid(authorId)) return { ok: false, status: 404, error: "not_found" }; // 경로 id 형식 오류 = 404(감사 A74 판정)
   if (!isUuid(revisionId)) return { ok: false, status: 400, error: "revisionId는 uuid 형식이어야 합니다" };
 
   return db.transaction(async (tx): Promise<RevertResult> => {

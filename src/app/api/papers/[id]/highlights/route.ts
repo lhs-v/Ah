@@ -1,14 +1,17 @@
 import { db } from "@/db/client";
 import { listHighlights, createHighlight, isHighlightColor } from "@/highlights/service";
+import { parseIdParam } from "@/lib/uuid";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
+  const bad = parseIdParam(id); if (bad) return bad; // 경로 id 형식 오류 = 404(PG uuid 캐스트 500 방지 — 감사 A74)
   const rows = await listHighlights(db, id).catch(() => []);
   return Response.json(rows);
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
+  const bad = parseIdParam(id); if (bad) return bad; // 경로 id 형식 오류 = 404(PG uuid 캐스트 500 방지 — 감사 A74)
   let body: { page?: unknown; position?: unknown; selectedText?: unknown; color?: unknown; comment?: unknown };
   try {
     body = await req.json();

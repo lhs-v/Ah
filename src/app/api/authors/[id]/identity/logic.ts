@@ -23,8 +23,9 @@ import { authorIdentityRevisions, authors, type IdentitySnapshot } from "@/db/sc
 import type { Db } from "@/db/client";
 import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
 import {
-  identitySnapshotOf, isS2AuthorId, isUuid, loadAuthorIdentity, s2IdTakenByOther,
+  identitySnapshotOf, isS2AuthorId, loadAuthorIdentity, s2IdTakenByOther,
 } from "../author-identity";
+import { isUuid } from "@/lib/uuid";
 
 export type SetS2Deps = {
   /** 사전 확인 (i) — S2에 그 저자가 실재하는가. 러너 VerifierDeps.s2AuthorExists(T3)와 같은 시그니처. */
@@ -38,7 +39,7 @@ export type SetS2Result =
 export async function setAuthorS2Id(
   db: Db, authorId: string, s2AuthorId: unknown, deps: SetS2Deps,
 ): Promise<SetS2Result> {
-  if (!isUuid(authorId)) return { ok: false, status: 400, error: "id는 uuid 형식이어야 합니다" };
+  if (!isUuid(authorId)) return { ok: false, status: 404, error: "not_found" }; // 경로 id 형식 오류 = 404(감사 A74 판정)
   if (!isS2AuthorId(s2AuthorId)) return { ok: false, status: 400, error: "s2AuthorId는 숫자 문자열이어야 합니다" };
   const row = await loadAuthorIdentity(db, authorId);
   if (row == null) return { ok: false, status: 404, error: ENTITY_NOT_FOUND.author };

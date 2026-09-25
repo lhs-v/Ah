@@ -2,7 +2,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db/client";
 import { removeAnchor } from "@/anchors/store";
-import { isUuid } from "../validate";
+import { isUuid } from "@/lib/uuid";
 
 export const dynamic = "force-dynamic";
 

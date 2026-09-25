@@ -1,9 +1,11 @@
 import path from "node:path";
 import { db } from "@/db/client";
 import { attachPdfToPaper } from "@/ingest/attach-pdf";
+import { parseIdParam } from "@/lib/uuid";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
+  const bad = parseIdParam(id); if (bad) return bad; // 경로 id 형식 오류 = 404(PG uuid 캐스트 500 방지 — 감사 A74)
   const form = await req.formData();
   const file = form.get("file");
   if (!(file instanceof File) || !file.name.toLowerCase().endsWith(".pdf")) {

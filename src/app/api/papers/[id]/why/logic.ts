@@ -9,9 +9,9 @@ import { eq } from "drizzle-orm";
 import { papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { normalizeWhyNote, setWhyNote } from "@/corpus/why-note";
+import { isUuid } from "@/lib/uuid";
 // uuid 관문은 저자 모듈의 것을 그대로 쓴다 — 형식이 아닌 문자열이 그대로 쿼리로 내려가면
 // Postgres가 던져 **500**이 된다(M-3: 사용자의 잘못을 서버 고장으로 보고하는 셈).
-import { isUuid } from "@/app/api/authors/[id]/author-identity";
 
 export type WhyNoteResult =
   | { ok: true; whyNote: string | null }

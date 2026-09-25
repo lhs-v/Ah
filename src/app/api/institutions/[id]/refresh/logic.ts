@@ -26,13 +26,14 @@ import type { Db } from "@/db/client";
 import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
 import { requestJobRun } from "@/jobs/manual-request";
 import {
-  isUuid, loadInstitution, runNowResponse, MERGED_BLOCKED_ERROR, PROFILE_PENDING_ERROR, type RunNowResponse,
+  loadInstitution, runNowResponse, MERGED_BLOCKED_ERROR, PROFILE_PENDING_ERROR, type RunNowResponse,
 } from "../../institution-api";
+import { isUuid } from "@/lib/uuid";
 
 export type RefreshResult = RunNowResponse | { ok: false; status: 400 | 404 | 409; error: string };
 
 export async function requestInstitutionRefresh(db: Db, institutionId: string): Promise<RefreshResult> {
-  if (!isUuid(institutionId)) return { ok: false, status: 400, error: "id는 uuid 형식이어야 합니다" };
+  if (!isUuid(institutionId)) return { ok: false, status: 404, error: "not_found" }; // 경로 id 형식 오류 = 404(감사 A74 판정)
   const row = await loadInstitution(db, institutionId);
   if (row == null) return { ok: false, status: 404, error: ENTITY_NOT_FOUND.institution };
   if (row.mergedIntoId != null) return { ok: false, status: 409, error: MERGED_BLOCKED_ERROR };
@@ -64,7 +65,7 @@ export type CancelRefreshResult = { ok: true } | { ok: false; status: 400 | 404;
  * 상태에서도 해롭지 않다(요청 자체를 거둬들이는 행위).
  */
 export async function cancelInstitutionRefresh(db: Db, institutionId: string): Promise<CancelRefreshResult> {
-  if (!isUuid(institutionId)) return { ok: false, status: 400, error: "id는 uuid 형식이어야 합니다" };
+  if (!isUuid(institutionId)) return { ok: false, status: 404, error: "not_found" }; // 경로 id 형식 오류 = 404(감사 A74 판정)
   const updated = await db.update(institutions)
     .set({ profileRefreshRequestedAt: null })
     .where(eq(institutions.id, institutionId))

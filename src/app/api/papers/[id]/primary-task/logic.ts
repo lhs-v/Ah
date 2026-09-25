@@ -17,10 +17,10 @@
 import { and, eq } from "drizzle-orm";
 import { paperTasks, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { isUuid } from "@/lib/uuid";
 // uuid 관문은 저자 모듈의 것을 그대로 쓴다(events/ack과 같은 관례) — 형식이 아닌 문자열이 그대로
 // 쿼리로 내려가면 Postgres가 `invalid input syntax for type uuid`로 던져 **500**이 된다(M-3).
 // 사용자의 잘못을 서버 고장으로 보고하는 셈이고, /status 이력에도 오류로 남는다.
-import { isUuid } from "@/app/api/authors/[id]/author-identity";
 
 export type PrimaryTaskBody = { taskId?: string };
 export type PrimaryTaskResult = { ok: true } | { ok: false; status: 400 | 404; error: string };

@@ -1,8 +1,8 @@
 /**
  * 저자 사용자 API 4종(refresh·identity·identity-revert·reverify)의 공용 재료 — 스펙 §5.3 "route 얇게 +
  * logic 순수 검증 + 트랜잭션". 넷이 같은 authors 행 읽기·같은 정체성 튜플(IdentitySnapshot)·같은 uuid
- * 검증·같은 공급자 정지 경고를 쓰므로 한 벌만 둔다(entity-sections/logic.ts UUID_RE와 같은 판단 — 형식
- * 오류는 DB에 묻기 전에 400으로 끊는다).
+ * 검증(@/lib/uuid isUuid — 경로 id 형식 오류는 DB에 묻기 전에 404로 끊는다)·같은 공급자 정지 경고를 쓰므로
+ * 한 벌만 둔다.
  *
  * **쓰기는 여기 없다** — 각 logic이 자기 트랜잭션 안에서 한다: 원장(author_identity_revisions) 행과
  * authors 갱신이 한 트랜잭션이어야 원장이 일어나지 않은 변경을 주장하지 않는다(section-edit.ts의
@@ -16,12 +16,6 @@ import { eq } from "drizzle-orm";
 import { authors, type IdentitySnapshot, type LlmProvider } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { PROVIDER_PAUSED_WARNING } from "@/app/entity-refresh-state";
-
-/** uuid 형식(버전 무관 8-4-4-4-12 hex) — entity-sections/logic.ts:26과 같은 정규식. */
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export function isUuid(v: unknown): v is string {
-  return typeof v === "string" && UUID_RE.test(v);
-}
 
 /** S2 author id 형식 — 숫자 문자열(실측 "39589154"). 형식 밖은 실재 확인(S2 호출)에 가기 전에 400. */
 const S2_AUTHOR_ID_RE = /^\d{1,20}$/;

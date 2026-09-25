@@ -31,9 +31,9 @@ const instRow = async (db: TestDb, id: string) => (await db.select().from(instit
 const manualRow = async (db: TestDb) => (await db.select().from(jobPolicy).where(eq(jobPolicy.jobId, "verify.institution")))[0];
 
 describe("requestInstitutionRefresh — 버튼 = 플래그 + 잡 수동 요청", () => {
-  it("uuid 형식이 아니면 400 — DB에 묻기 전에 끊는다", async () => {
+  it("uuid 형식이 아니면 404 — DB에 묻기 전에 끊는다", async () => {
     const db = await createTestDb();
-    expect(await requestInstitutionRefresh(db, "abc")).toEqual({ ok: false, status: 400, error: "id는 uuid 형식이어야 합니다" });
+    expect(await requestInstitutionRefresh(db, "abc")).toEqual({ ok: false, status: 404, error: "not_found" }); // 경로 id 형식 오류 = 404(감사 A74 판정 — 전엔 400)
   });
 
   it("없는 기관은 404 — ENTITY_NOT_FOUND.institution", async () => {

@@ -3,18 +3,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db/client";
 import { assignVenueByUser, type VenueKind } from "@/ingest/venues";
+import { isUuid } from "@/lib/uuid";
 
 export const dynamic = "force-dynamic";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const KINDS = new Set(["conference", "journal", "workshop", "other"]);
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const paperId = typeof body?.paperId === "string" ? body.paperId : "";
-    if (!UUID.test(paperId)) return NextResponse.json({ error: "paperId 형식" }, { status: 400 });
-    const venueId = typeof body?.venueId === "string" && UUID.test(body.venueId) ? body.venueId : null;
+    if (!isUuid(paperId)) return NextResponse.json({ error: "paperId 형식" }, { status: 400 });
+    const venueId = isUuid(body?.venueId) ? body.venueId : null;
     const rawKind = body?.create?.kind;
     const create =
       body?.create && typeof body.create.shortName === "string" && body.create.shortName.trim()

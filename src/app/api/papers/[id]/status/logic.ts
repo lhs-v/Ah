@@ -12,7 +12,7 @@ import { eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { papers } from "@/db/schema";
 import { getJourneyStage, type JourneyStage } from "@/journey/stage";
-import { isUuid } from "@/app/api/authors/[id]/author-identity";
+import { isUuid } from "@/lib/uuid";
 
 export type PaperStatusValue = {
   status: "processing" | "needs_review" | "ready" | "failed";

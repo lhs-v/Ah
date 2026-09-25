@@ -8,6 +8,7 @@
 import { SECTION_KEYS } from "@/db/schema";
 import type { EntityKind, SectionKey } from "@/classify/entity-description";
 import { ENTITY_KINDS } from "@/classify/entity-kind-tables";
+import { isUuid } from "@/lib/uuid";
 
 export type SectionCommand =
   | { action: "save"; kind: EntityKind; id: string; sectionKey: SectionKey; text: string }
@@ -21,9 +22,6 @@ export type ValidateSectionPostResult = { ok: true; cmd: SectionCommand } | { ok
  * 붙여넣는 사고의 안전망이지 정밀한 편집 규칙이 아니다.
  */
 export const MAX_SECTION_TEXT = 20000;
-
-/** uuid 형식(버전 무관 8-4-4-4-12 hex). DB에 물어보기 전에 형식 오류를 400으로 끊는 용도다. */
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function validateSectionPost(body: unknown): ValidateSectionPostResult {
   if (body == null || typeof body !== "object" || Array.isArray(body)) {
@@ -40,7 +38,7 @@ export function validateSectionPost(body: unknown): ValidateSectionPostResult {
   const kind = rawKind as EntityKind;
 
   const id = b.id;
-  if (typeof id !== "string" || !UUID_RE.test(id)) {
+  if (!isUuid(id)) {
     return { ok: false, error: "id는 uuid 형식이어야 합니다" };
   }
 

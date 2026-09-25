@@ -1,5 +1,6 @@
 import { queueStateRouteLogic, type QueueState } from "./logic";
 import { db } from "@/db/client";
+import { parseIdParam } from "@/lib/uuid";
 
 /**
  * PATCH /api/papers/[id]/queue-state  { state: 'pinned'|'later'|null }
@@ -8,6 +9,7 @@ import { db } from "@/db/client";
  */
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
+  const bad = parseIdParam(id); if (bad) return bad; // 경로 id 형식 오류 = 404(PG uuid 캐스트 500 방지 — 감사 A74)
   const body = (await req.json().catch(() => null)) as { state?: QueueState } | null;
   if (!body || !("state" in body)) return Response.json({ error: "state가 필요합니다" }, { status: 400 });
 

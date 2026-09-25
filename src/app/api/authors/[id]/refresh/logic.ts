@@ -17,7 +17,8 @@ import { authors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
 import { requestJobRun } from "@/jobs/manual-request";
-import { isUuid, loadAuthorIdentity, runNowResponse, type RunNowResponse } from "../author-identity";
+import { loadAuthorIdentity, runNowResponse, type RunNowResponse } from "../author-identity";
+import { isUuid } from "@/lib/uuid";
 
 export type RefreshResult =
   | RunNowResponse
@@ -27,7 +28,7 @@ export type RefreshResult =
 export const AMBIGUOUS_BLOCKED_ERROR = "정체성 미확정 — S2 id 지정 또는 재검증 먼저";
 
 export async function requestProfileRefresh(db: Db, authorId: string): Promise<RefreshResult> {
-  if (!isUuid(authorId)) return { ok: false, status: 400, error: "id는 uuid 형식이어야 합니다" };
+  if (!isUuid(authorId)) return { ok: false, status: 404, error: "not_found" }; // 경로 id 형식 오류 = 404(감사 A74 판정)
   const row = await loadAuthorIdentity(db, authorId);
   if (row == null) return { ok: false, status: 404, error: ENTITY_NOT_FOUND.author };
   if (row.identityCheckedAt == null) {
@@ -58,7 +59,7 @@ export type CancelRefreshResult = { ok: true } | { ok: false; status: 400 | 404;
  * 않는다**(지우는 것은 1단위를 돈 데몬의 몫 — 깨어나 대상 0건이면 그냥 끝난다).
  */
 export async function cancelProfileRefresh(db: Db, authorId: string): Promise<CancelRefreshResult> {
-  if (!isUuid(authorId)) return { ok: false, status: 400, error: "id는 uuid 형식이어야 합니다" };
+  if (!isUuid(authorId)) return { ok: false, status: 404, error: "not_found" }; // 경로 id 형식 오류 = 404(감사 A74 판정)
   const updated = await db
     .update(authors)
     .set({ profileRefreshRequestedAt: null })

@@ -21,9 +21,9 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { classifyInbox, paperTasks, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { ENTITY_KIND_TABLES } from "@/classify/entity-kind-tables";
-import { isUuid } from "@/app/api/authors/[id]/author-identity";
 import { NOTE_CHANNELS, type NoteChannel, type NoteChannelKey } from "./note-channels";
 import { pickSuccessorPrimary } from "./primary-successor";
+import { isUuid } from "@/lib/uuid";
 
 export type UnlinkAutoLinkInput = { paperId: string; kind: NoteChannelKey; entityId: string };
 export type UnlinkAutoLinkResult =

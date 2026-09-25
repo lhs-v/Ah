@@ -1,12 +1,8 @@
 /** 앵커 API 본문 검증. db/client를 import하지 않는 순수 파일이다(reconcile/validate.ts 관례 — 테스트가 연결을 열지 않게).
- *  uuid 형식은 DB에 묻기 전에 끊는다. 형식 밖 문자열을 uuid 컬럼에 넣으면 PG가 500을 던진다(entity-sections/logic.ts와
- *  같은 판단이고 정규식도 같다). */
+ *  uuid 형식은 DB에 묻기 전에 끊는다. 형식 밖 문자열을 uuid 컬럼에 넣으면 PG가 500을 던진다(isUuid 한 벌 — @/lib/uuid). */
 import { ANCHOR_KINDS, ANCHOR_MAX, type AnchorKind } from "@/anchors/vocab";
+import { isUuid } from "@/lib/uuid";
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export function isUuid(v: unknown): v is string {
-  return typeof v === "string" && UUID_RE.test(v);
-}
 
 const asRecord = (b: unknown) => (b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : null);
 

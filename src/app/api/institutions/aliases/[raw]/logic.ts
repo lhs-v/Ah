@@ -39,7 +39,8 @@ import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
 import { rebuildPaperInstitutions } from "@/institutions/rebuild";
 import { pickInstitutionSlug } from "@/institutions/slug";
 import { resolveHierarchy, type HierarchyNode } from "@/institutions/hierarchy-guards";
-import { isUuid, loadAliasForUpdate, ALIAS_NOT_FOUND } from "../../institution-api";
+import { loadAliasForUpdate, ALIAS_NOT_FOUND } from "../../institution-api";
+import { isUuid } from "@/lib/uuid";
 
 export type ReassignBody = { institutionId: string } | { newInstitution: { name: string; parentSlug?: string | null } };
 export type ReassignResult =

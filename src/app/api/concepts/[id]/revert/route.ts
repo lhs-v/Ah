@@ -11,8 +11,8 @@
  */
 import { NextResponse } from "next/server";
 import { db } from "@/db/client";
-import { isUuid } from "@/app/api/authors/[id]/author-identity";
 import { loadRevisionOwner, revertMethodRevision } from "@/curate/revert";
+import { isUuid } from "@/lib/uuid";
 
 export const dynamic = "force-dynamic";
 
@@ -22,8 +22,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const { id } = await ctx.params;
   const body = (await req.json().catch(() => null)) as { revisionId?: unknown } | null;
   const revisionId = body?.revisionId;
-  if (!isUuid(id) || !isUuid(revisionId)) {
-    return NextResponse.json({ error: "id·revisionId는 uuid 형식이어야 합니다" }, { status: 400 });
+  if (!isUuid(id)) return NextResponse.json({ error: "not_found" }, { status: 404 }); // 경로 id 형식 오류 = 404(감사 A74 판정)
+  if (!isUuid(revisionId)) {
+    return NextResponse.json({ error: "revisionId는 uuid 형식이어야 합니다" }, { status: 400 });
   }
   const owner = await loadRevisionOwner(db, revisionId);
   if (owner != null && id !== owner.methodId && id !== owner.to) {

@@ -36,10 +36,10 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { methodRevisions, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { isUuid } from "@/app/api/authors/[id]/author-identity";
 import { mergeMethod } from "@/notes/merge-method";
 import { anchorMark, collectMergeEvidence, renameAliases } from "./apply"; // R11·m2·A10 — 계산은 apply.ts 한 벌, 여기선 부르기만 한다
 import { dropAnchorEntity, moveAnchorEntity } from "@/anchors/store";
+import { isUuid } from "@/lib/uuid";
 
 export type ProposalAction = "merge" | "rename" | "split" | "discard";
 /** 왜 자동이 아니었나(R15) — T5가 강등 행 evidence.guard에 적는다. split·discard는 애초에 자동이 아니라 null. */

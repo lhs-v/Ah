@@ -25,8 +25,8 @@
 import { and, desc, eq, gt } from "drizzle-orm";
 import { entitySections, methodRevisions, methods, paperMethods, SECTION_KEYS } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { isUuid } from "@/app/api/authors/[id]/author-identity";
 import { addAnchor, moveAnchorEntity } from "@/anchors/store";
+import { isUuid } from "@/lib/uuid";
 
 export type RevertMethodResult = { ok: true } | { ok: false; error: string; status: 404 | 409 };
 
