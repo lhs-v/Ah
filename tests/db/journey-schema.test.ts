@@ -71,11 +71,10 @@ describe("여정 컬럼(0048)", () => {
     expect(read.acknowledgedAt?.toISOString()).toBe(closed.toISOString());
   });
 
-  it("job_runs — status 기본 'ok' · blocked·aborted 수용(ok boolean은 그대로 존치)", async () => {
+  it("job_runs — status 'ok' · blocked·aborted 수용(ok boolean은 0057에서 삭제 — 감사 B6)", async () => {
     const db = await createTestDb();
     const [run] = await db.insert(jobRuns).values({ job: "notes", status: "ok" }).returning();
     expect(run.status).toBe("ok");
-    expect(run.ok).toBe(false); // 기존 컬럼 무변 — 동기는 recordRun이 맞춘다(아래 Step 20~22)
     const [blocked] = await db.insert(jobRuns).values({ job: "notes", status: "blocked" }).returning();
     expect(blocked.status).toBe("blocked");
     const [aborted] = await db.insert(jobRuns).values({ job: "notes", status: "aborted" }).returning();

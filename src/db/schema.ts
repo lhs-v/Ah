@@ -1122,9 +1122,7 @@ export const jobRuns = pgTable("job_runs", {
   job: text("job", { enum: JOB_RUN_NAMES }).notNull(),
   startedAt: timestamp("started_at").notNull().defaultNow(),
   finishedAt: timestamp("finished_at"), // 미완(진행 중·크래시)이면 null
-  // 구 성공 표지(무예외 완료 = true). 읽는 소비자는 0이다(audit A33 — 성공 판정은 status + finished_at,
-  // src/ops/job-runs.ts isOkRun). 쓰기는 status와 동기로 계속 적고, 컬럼 DROP은 다음 사이클.
-  ok: boolean("ok").notNull().default(false),
+  // (구 성공 표지 ok boolean은 0057에서 DROP — 감사 B6 이월 6. 성공 판정은 status + finished_at, src/ops/job-runs.ts isOkRun.)
   summary: jsonb("summary").$type<Record<string, unknown>>().notNull().default({}), // 수확 카운트·에러 메시지
   // 회차 종결 상태(§3.2·§8) — job_runs의 진실 한 칸. 생산 지점은 src/jobs/run-record.ts 한 벌(openRound·
   // recordUnitStart·closeRound·recordUnitEnd)이고 aborted(기동 시 좌초 종결)는 src/ops/job-runs.ts

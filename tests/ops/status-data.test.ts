@@ -133,7 +133,7 @@ describe("loadStatusData 대기열 카운트", () => {
   it("unrecognizedStyle은 최근 rebuild job_run.summary에서 읽는다", async () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values({
-      job: "rebuild", ok: true, status: "ok", finishedAt: new Date(), summary: { auto: 5, unrecognizedStyle: ["논문 X", "논문 Y"] },
+      job: "rebuild", status: "ok", finishedAt: new Date(), summary: { auto: 5, unrecognizedStyle: ["논문 X", "논문 Y"] },
     });
     const data = await loadStatusData(db);
     expect(data.queue.unrecognizedStyle).toBe(2);
@@ -356,7 +356,7 @@ describe("loadStatusData 대기열 카운트", () => {
 
   it("신선도 카드 4개(s2·cwc·github·conferences) + 이력을 함께 반환", async () => {
     const db = await createTestDb();
-    await db.insert(jobRuns).values({ job: "s2", ok: true, status: "ok", finishedAt: new Date(), summary: { n: 1 } });
+    await db.insert(jobRuns).values({ job: "s2", status: "ok", finishedAt: new Date(), summary: { n: 1 } });
     const data = await loadStatusData(db);
     expect(data.freshness.map((c) => c.source)).toEqual(["s2", "cwc", "github", "conferences"]);
     expect(data.freshness.find((c) => c.source === "s2")!.status).toBe("fresh"); // 방금 성공

@@ -64,8 +64,8 @@ describe("buildSchedulerInput", () => {
   it("판정 R8 — 주기 잡은 도래 전이면 세지 않는다(수동이면 센다) · 이력 없음 = 도래", async () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values([
-      { job: "authors", startedAt: ago(24), finishedAt: ago(23), ok: true, status: "ok" as const },
-      { job: "cwc", startedAt: ago(24), finishedAt: ago(23), ok: true, status: "ok" as const },
+      { job: "authors", startedAt: ago(24), finishedAt: ago(23), status: "ok" as const },
+      { job: "cwc", startedAt: ago(24), finishedAt: ago(23), status: "ok" as const },
     ]);
     await requestManual(db, "cwc");
     const seen: JobId[] = [];
@@ -159,11 +159,11 @@ describe("buildSchedulerInput", () => {
   it("이력 사실 — 마지막 실행 = 최신 행의 종료 · 마지막 성공 = ok 행의 시작 · 백오프는 회차 잡만(주기)", async () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values([
-      { job: "cwc", startedAt: ago(30), finishedAt: ago(29), ok: true, status: "ok" as const },
-      { job: "cwc", startedAt: ago(5), finishedAt: ago(5), ok: false, status: "failed" as const },
-      { job: "cwc", startedAt: ago(2), finishedAt: ago(1.5), ok: false, status: "failed" as const },
-      { job: "curate", startedAt: ago(1), finishedAt: ago(1), ok: false, status: "failed" as const },
-      { job: "enrich", startedAt: ago(3), finishedAt: ago(2.5), ok: false, status: "failed" as const, unitCount: 2 },
+      { job: "cwc", startedAt: ago(30), finishedAt: ago(29), status: "ok" as const },
+      { job: "cwc", startedAt: ago(5), finishedAt: ago(5), status: "failed" as const },
+      { job: "cwc", startedAt: ago(2), finishedAt: ago(1.5), status: "failed" as const },
+      { job: "curate", startedAt: ago(1), finishedAt: ago(1), status: "failed" as const },
+      { job: "enrich", startedAt: ago(3), finishedAt: ago(2.5), status: "failed" as const, unitCount: 2 },
     ]);
     const s = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: fakeRegistry() });
     const cwc = byId(s.jobs, "cwc");
@@ -308,10 +308,10 @@ describe("seedDailyCounter — 재시작이 일일 총량을 새로 채우지 �
     const db = await createTestDb();
     await saveLlmPolicy(db, { dailyCap: 10 });
     await db.insert(jobRuns).values([
-      { job: "note", startedAt: ago(2), finishedAt: ago(2), ok: true, status: "ok" as const, unitCount: 2,
+      { job: "note", startedAt: ago(2), finishedAt: ago(2), status: "ok" as const, unitCount: 2,
         summary: { llmClaude: 2, llmCodex: 1, llmFallbacks: 1 } },
-      { job: "curate", startedAt: ago(1), finishedAt: ago(1), ok: true, status: "ok" as const, summary: { llmClaude: 1 } },
-      { job: "note", startedAt: ago(5), finishedAt: ago(5), ok: true, status: "ok" as const, unitCount: 1,
+      { job: "curate", startedAt: ago(1), finishedAt: ago(1), status: "ok" as const, summary: { llmClaude: 1 } },
+      { job: "note", startedAt: ago(5), finishedAt: ago(5), status: "ok" as const, unitCount: 1,
         summary: { llmClaude: 9 } }, // 어제 22시
     ]);
     const mem = createDaemonMemory();

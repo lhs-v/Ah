@@ -185,7 +185,7 @@ export async function abortUnfinishedRuns(db: Db): Promise<number> {
   const rows = await db
     .update(jobRuns)
     .set({
-      status: "aborted", ok: false, finishedAt: new Date(),
+      status: "aborted", finishedAt: new Date(),
       summary: sql`coalesce(${jobRuns.summary}, '{}'::jsonb) || ${JSON.stringify(ABORTED_RUN_SUMMARY)}::jsonb`,
     })
     .where(isNull(jobRuns.finishedAt))

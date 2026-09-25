@@ -47,9 +47,9 @@ describe("recentRuns", () => {
   it("startedAt 내림차순으로 limit개 — 신규가 먼저", async () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values([
-      { job: "cwc", startedAt: new Date("2026-08-01T00:00:00Z"), ok: true, status: "ok", summary: { n: 1 } },
-      { job: "s2", startedAt: new Date("2026-08-01T01:00:00Z"), ok: true, status: "ok", summary: { n: 2 } },
-      { job: "rebuild", startedAt: new Date("2026-08-01T02:00:00Z"), ok: true, status: "ok", summary: { n: 3 } },
+      { job: "cwc", startedAt: new Date("2026-08-01T00:00:00Z"), status: "ok", summary: { n: 1 } },
+      { job: "s2", startedAt: new Date("2026-08-01T01:00:00Z"), status: "ok", summary: { n: 2 } },
+      { job: "rebuild", startedAt: new Date("2026-08-01T02:00:00Z"), status: "ok", summary: { n: 3 } },
     ]);
     const rows = await recentRuns(db, 2);
     expect(rows.length).toBe(2);
@@ -60,9 +60,9 @@ describe("recentRuns", () => {
   it("job을 주면 그 잡의 회차만(이력 표 잡 필터 · 표 로더의 잡별 최근 N — 실행 구조 Task 8)", async () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values([
-      { job: "verify.author", startedAt: new Date("2026-09-23T00:00:00Z"), ok: true, status: "ok", unitCount: 2 },
-      { job: "cwc", startedAt: new Date("2026-09-23T01:00:00Z"), ok: true, status: "ok" },
-      { job: "verify.author", startedAt: new Date("2026-09-23T02:00:00Z"), ok: false, status: "failed" },
+      { job: "verify.author", startedAt: new Date("2026-09-23T00:00:00Z"), status: "ok", unitCount: 2 },
+      { job: "cwc", startedAt: new Date("2026-09-23T01:00:00Z"), status: "ok" },
+      { job: "verify.author", startedAt: new Date("2026-09-23T02:00:00Z"), status: "failed" },
     ]);
     const rows = await recentRuns(db, 10, "verify.author");
     expect(rows.map((r) => r.startedAt.toISOString())).toEqual(["2026-09-23T02:00:00.000Z", "2026-09-23T00:00:00.000Z"]);
@@ -74,13 +74,13 @@ describe("lastFreshBySource", () => {
   it("소스별 마지막 신선 회차(종결된 ok ∪ partial)의 startedAt만 — 실패·진행 중은 신선도에 안 잡힌다(audit A35)", async () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values([
-      { job: "cwc", ok: true, status: "ok" as const, finishedAt: new Date() },
+      { job: "cwc", status: "ok" as const, finishedAt: new Date() },
       // s2는 실패 → 신선도에 반영 안 됨
-      { job: "s2", ok: false, status: "failed" as const, finishedAt: new Date(), summary: { error: "x" } },
+      { job: "s2", status: "failed" as const, finishedAt: new Date(), summary: { error: "x" } },
       // github는 partial(수확이 한 걸음 나아갔다) → 신선도에 잡힌다
-      { job: "github", ok: false, status: "partial" as const, finishedAt: new Date() },
+      { job: "github", status: "partial" as const, finishedAt: new Date() },
       // authors는 진행 중(구 ok=true 잔존) → 잡히지 않는다
-      { job: "authors", ok: true, status: "ok" as const, finishedAt: null },
+      { job: "authors", status: "ok" as const, finishedAt: null },
     ]);
     const map = await lastFreshBySource(db);
     expect(map.cwc?.status).toBe("ok");
@@ -94,8 +94,8 @@ describe("lastFreshBySource", () => {
     const t1 = new Date("2026-09-20T00:00:00Z");
     const t2 = new Date("2026-09-21T00:00:00Z");
     await db.insert(jobRuns).values([
-      { job: "conferences", ok: true, status: "ok" as const, startedAt: t1, finishedAt: t1 },
-      { job: "conferences", ok: true, status: "ok" as const, startedAt: t2, finishedAt: t2 },
+      { job: "conferences", status: "ok" as const, startedAt: t1, finishedAt: t1 },
+      { job: "conferences", status: "ok" as const, startedAt: t2, finishedAt: t2 },
     ]);
     const map = await lastFreshBySource(db);
     expect(map.conferences).toEqual({ at: t2, status: "ok" });
@@ -127,26 +127,25 @@ describe("formatRunError", () => {
 // 회차 행은 finished_at null로 남고, 다음 기동이 그것을 'aborted'로 정직하게 닫는다. 실패(failed)와
 // 갈라 두는 이유는 뜻이 다르기 때문이다 — 실패는 러너가 본 사실이고, aborted는 아무도 못 본 사실이다.
 describe("abortUnfinishedRuns — 좌초 회차 종결", () => {
-  it("finishedAt null 행을 aborted·ok=false·사유 요약으로 닫고 건수를 돌려준다", async () => {
+  it("finishedAt null 행을 aborted·사유 요약으로 닫고 건수를 돌려준다", async () => {
     const db = await createTestDb();
     const [stale] = await db.insert(jobRuns).values({ job: "notes", status: "ok" }).returning();
     const [done] = await db
       .insert(jobRuns)
-      .values({ job: "notes", ok: true, status: "ok", finishedAt: new Date(), summary: { done: 3 } })
+      .values({ job: "notes", status: "ok", finishedAt: new Date(), summary: { done: 3 } })
       .returning();
 
     expect(await abortUnfinishedRuns(db)).toBe(1);
 
     const [a] = await db.select().from(jobRuns).where(eq(jobRuns.id, stale.id));
     expect(a.status).toBe("aborted");
-    expect(a.ok).toBe(false);
     expect(a.finishedAt).not.toBeNull();
     expect(a.summary).toEqual(ABORTED_RUN_SUMMARY);
     expect(ABORTED_RUN_SUMMARY).toEqual({ reason: "runner restarted" });
 
     // 이미 닫힌 행은 건드리지 않는다 — 과거 이력을 기동이 덧칠하면 /status가 거짓말한다.
     const [d] = await db.select().from(jobRuns).where(eq(jobRuns.id, done.id));
-    expect(d.ok).toBe(true);
+    expect(d.status).toBe("ok");
     expect(d.summary).toEqual({ done: 3 });
   });
 
@@ -162,7 +161,7 @@ describe("abortUnfinishedRuns — 좌초 회차 종결", () => {
 
   it("미완 행이 없으면 0(기동이 조용하다)", async () => {
     const db = await createTestDb();
-    await db.insert(jobRuns).values({ job: "notes", ok: true, status: "ok", finishedAt: new Date() });
+    await db.insert(jobRuns).values({ job: "notes", status: "ok", finishedAt: new Date() });
     expect(await abortUnfinishedRuns(db)).toBe(0);
   });
 

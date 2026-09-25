@@ -62,7 +62,7 @@ describe("recordUnitStart · recordUnitEnd — 단위가 도는 동안 버킷 �
     expect(r).toEqual({ runId: open.runId, status: "ok", unitCount: 1 });
     const [row] = await rowsOf(db, "note");
     expect(row).toMatchObject({
-      startedAt: T("03:10"), finishedAt: T("03:12"), unitCount: 1, status: "ok", ok: true, provider: "claude", model: "opus",
+      startedAt: T("03:10"), finishedAt: T("03:12"), unitCount: 1, status: "ok", provider: "claude", model: "opus",
     });
     expect(row.summary).toMatchObject({ deposited: 2, llmClaude: 2, unitsOk: 1, unitsFailed: 0, unitsBlocked: 0, lastUnitId: "p1" });
     expect(await abortUnfinishedRuns(db)).toBe(0); // 닫힌 뒤에는 좌초 종결 대상이 아니다
@@ -111,12 +111,12 @@ describe("recordUnitStart · recordUnitEnd — 단위가 도는 동안 버킷 �
     await recordOne(db, "note", unit(), T("03:00"));
     await recordOne(db, "note", unit({ status: "failed", unitId: "p2", error: "parse" }), T("03:05"));
     const [n] = await rowsOf(db, "note");
-    expect(n).toMatchObject({ status: "partial", ok: false });
+    expect(n).toMatchObject({ status: "partial" });
     expect(n.summary).toMatchObject({ unitsOk: 1, unitsFailed: 1, lastError: "parse" });
     expect(n.summary).not.toHaveProperty("error"); // 버킷은 "행 전체 예외" 키를 쓰지 않는다(계약 해석 2)
 
     await recordOne(db, "enrich", unit({ status: "failed", error: "x" }), T("03:00"));
-    expect((await rowsOf(db, "enrich"))[0]).toMatchObject({ status: "failed", ok: false });
+    expect((await rowsOf(db, "enrich"))[0]).toMatchObject({ status: "failed" });
 
     const reset = T("08:00");
     await recordOne(db, "suggest", unit(), T("03:00"));
@@ -125,7 +125,7 @@ describe("recordUnitStart · recordUnitEnd — 단위가 도는 동안 버킷 �
       { provider: "claude", resetAt: reset });
     await recordOne(db, "suggest", unit(), T("03:20"));
     const [s] = await rowsOf(db, "suggest");
-    expect(s).toMatchObject({ status: "blocked", ok: false, unitCount: 3 });
+    expect(s).toMatchObject({ status: "blocked", unitCount: 3 });
     expect(s.summary).toMatchObject({ unitsOk: 2, unitsBlocked: 1, blockedReason: "limit:claude", resetAt: reset.toISOString() });
   });
 
@@ -133,7 +133,7 @@ describe("recordUnitStart · recordUnitEnd — 단위가 도는 동안 버킷 �
     const db = await createTestDb();
     await recordOne(db, "verify.author", unit({ status: "partial", unitId: "a/b", error: "auto 버킷 실패" }), T("03:00"));
     const [row] = await rowsOf(db, "verify.author");
-    expect(row).toMatchObject({ status: "partial", ok: false, unitCount: 1 });
+    expect(row).toMatchObject({ status: "partial", unitCount: 1 });
     expect(row.summary).toMatchObject({
       unitsOk: 0, unitsFailed: 0, unitsBlocked: 0, unitsPartial: 1, lastError: "auto 버킷 실패",
     });
@@ -161,7 +161,7 @@ describe("recordUnitStart · recordUnitEnd — 단위가 도는 동안 버킷 �
     await expect(closeRound(db, id, { status: "blocked", unitCount: 0, counters: {} }, { limit: null }, T("03:01")))
       .rejects.toThrow(/limit/);
     const [row] = await rowsOf(db, "curate");
-    expect(row).toMatchObject({ finishedAt: T("03:01"), status: "failed", ok: false });
+    expect(row).toMatchObject({ finishedAt: T("03:01"), status: "failed" });
     expect(row.summary).toMatchObject({ error: expect.stringMatching(/limit/) });
   });
 
@@ -181,8 +181,8 @@ describe("recordUnitStart · recordUnitEnd — 단위가 도는 동안 버킷 �
   it("버킷 행이 아닌 행(summary에 unitsOk 없음 — 0051 이전·회차 모양)과 aborted 행에는 얹지 않는다", async () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values([
-      { job: "note", startedAt: T("03:00"), finishedAt: T("03:01"), ok: true, status: "ok" as const, summary: { deposited: 5 } },
-      { job: "enrich", startedAt: T("03:00"), finishedAt: T("03:02"), ok: false, status: "aborted" as const, unitCount: 1,
+      { job: "note", startedAt: T("03:00"), finishedAt: T("03:01"), status: "ok" as const, summary: { deposited: 5 } },
+      { job: "enrich", startedAt: T("03:00"), finishedAt: T("03:02"), status: "aborted" as const, unitCount: 1,
         summary: { reason: "runner restarted" } },
     ]);
     await recordOne(db, "note", unit(), T("03:30"));
@@ -208,7 +208,7 @@ describe("openRound · closeRound — 회차 잡(주기 + judge)은 1회차 = 1�
     const db = await createTestDb();
     const id = await openRound(db, "curate", T("03:00"));
     const [row] = await rowsOf(db, "curate");
-    expect(row).toMatchObject({ id, startedAt: T("03:00"), finishedAt: null, ok: false, unitCount: 0 });
+    expect(row).toMatchObject({ id, startedAt: T("03:00"), finishedAt: null, unitCount: 0 });
     expect(await abortUnfinishedRuns(db)).toBe(1);
   });
 
@@ -219,7 +219,7 @@ describe("openRound · closeRound — 회차 잡(주기 + judge)은 1회차 = 1�
       { status: "ok", unitCount: 3, counters: { merged: 1, calls: 2, llmClaude: 2, llmCodex: 0, llmFallbacks: 0 }, provider: "claude", model: "opus" },
       { limit: null }, T("03:05"));
     const [row] = await rowsOf(db, "curate");
-    expect(row).toMatchObject({ finishedAt: T("03:05"), status: "ok", ok: true, unitCount: 3, provider: "claude", model: "opus" });
+    expect(row).toMatchObject({ finishedAt: T("03:05"), status: "ok", unitCount: 3, provider: "claude", model: "opus" });
     expect(row.summary).toEqual({ merged: 1, calls: 2, llmClaude: 2, llmCodex: 0, llmFallbacks: 0 });
   });
 
@@ -234,10 +234,10 @@ describe("openRound · closeRound — 회차 잡(주기 + judge)은 1회차 = 1�
     await closeRound(db, cur,
       { status: "blocked", unitCount: 0, counters: {}, provider: "claude", error: "한도(claude · 재설정 …)" },
       { limit: { provider: "claude", resetAt: reset } }, T("03:02"));
-    expect((await rowsOf(db, "s2"))[0]).toMatchObject({ status: "partial", ok: false, unitCount: 40, summary: { done: 40, error: "S2 429" } });
-    expect((await rowsOf(db, "cwc"))[0]).toMatchObject({ status: "failed", ok: false, summary: { error: "boom" } });
+    expect((await rowsOf(db, "s2"))[0]).toMatchObject({ status: "partial", unitCount: 40, summary: { done: 40, error: "S2 429" } });
+    expect((await rowsOf(db, "cwc"))[0]).toMatchObject({ status: "failed", summary: { error: "boom" } });
     const [c] = await rowsOf(db, "curate");
-    expect(c).toMatchObject({ status: "blocked", ok: false, provider: "claude" });
+    expect(c).toMatchObject({ status: "blocked", provider: "claude" });
     expect(c.summary).toEqual({ blockedReason: "limit:claude", resetAt: reset.toISOString() });
   });
 });
@@ -253,12 +253,12 @@ describe("llmCallsOf · todayLlmCalls — '오늘 호출'의 한 정의(판정 R
     const db = await createTestDb();
     const NON_PROVIDER = JOB_IDS.find((id) => !JOB_META[id].usesProvider)!;
     await db.insert(jobRuns).values([
-      { job: "note", startedAt: T("02:00"), finishedAt: T("02:10"), ok: true, status: "ok" as const, unitCount: 2,
+      { job: "note", startedAt: T("02:00"), finishedAt: T("02:10"), status: "ok" as const, unitCount: 2,
         summary: { llmClaude: 2, llmCodex: 1, llmFallbacks: 1, unitsOk: 2 } },
       { job: "curate", status: "ok", startedAt: T("01:00"), summary: { llmClaude: 1 } }, // 열린 회차
       { job: "note", startedAt: new Date("2026-09-22T22:00:00Z"), finishedAt: new Date("2026-09-22T22:10:00Z"),
-        ok: true, status: "ok" as const, unitCount: 1, summary: { llmClaude: 9 } }, // 어제 22시
-      { job: NON_PROVIDER, startedAt: T("02:30"), finishedAt: T("02:31"), ok: true, status: "ok" as const,
+         status: "ok" as const, unitCount: 1, summary: { llmClaude: 9 } }, // 어제 22시
+      { job: NON_PROVIDER, startedAt: T("02:30"), finishedAt: T("02:31"), status: "ok" as const,
         summary: { llmClaude: 5 } }, // 방어 — 공급자 잡이 아니면 칸이 있어도 안 센다
     ]);
     expect(await todayLlmCalls(db, T("03:00"))).toBe(4);

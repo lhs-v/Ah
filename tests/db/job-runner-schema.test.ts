@@ -96,7 +96,7 @@ describe("job_runs 확장(0051)", () => {
   it("새 잡 id·partial·단위 수·실제 답한 공급자/모델 왕복(provider는 enum 없음 — judge의 ollama도 받는다)", async () => {
     const db = await createTestDb();
     const [run] = await db.insert(jobRuns).values({
-      job: "verify.author", status: "partial", ok: false, unitCount: 3,
+      job: "verify.author", status: "partial", unitCount: 3,
       provider: "codex", model: "gpt-6-astra", summary: { verified: 2, failed: 1 },
     }).returning();
     expect(run).toMatchObject({
@@ -104,6 +104,19 @@ describe("job_runs 확장(0051)", () => {
     });
     const [judge] = await db.insert(jobRuns).values({ job: "judge", status: "ok", provider: "ollama", model: "qwen3:14b" }).returning();
     expect(judge.provider).toBe("ollama");
+  });
+});
+
+describe("job_runs.ok 삭제(0057 — 감사 B6 이월 6)", () => {
+  it("마이그레이션 뒤 ok 컬럼이 없다 · 스키마 객체에도 없다(진실은 status + finished_at 한 칸)", async () => {
+    const db = await createTestDb();
+    const cols = await db.execute<{ column_name: string }>(
+      sql`select column_name from information_schema.columns where table_name = 'job_runs'`,
+    );
+    const names = cols.rows.map((r) => r.column_name);
+    expect(names).not.toContain("ok");
+    expect(names).toEqual(expect.arrayContaining(["status", "finished_at", "unit_count"]));
+    expect(Object.keys(jobRuns)).not.toContain("ok");
   });
 });
 

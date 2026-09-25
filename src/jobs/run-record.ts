@@ -28,8 +28,8 @@
  *
  * 버킷 status(§5 어휘): 하나라도 blocked → blocked(그 시간의 가장 중요한 사실은 "공급자가 막혔다") ·
  * ok 0 ∧ partial 0 ∧ 실패 → failed · 일부 실패 또는 partial 단위 → partial · 그 밖 ok. 단위 partial(착지했지만
- * 곁일 일부 실패 — verify의 auto 버킷)은 실패로 세지 않고 unitsPartial 칸에 따로 센다. `ok` boolean은
- * status==="ok"에서 파생해 동기 기록한다(§4 — 컬럼 삭제는 이월).
+ * 곁일 일부 실패 — verify의 auto 버킷)은 실패로 세지 않고 unitsPartial 칸에 따로 센다. 구 `ok` boolean 칸은
+ * 0057에서 지웠다(감사 B6 이월 6 — 진실은 status + finished_at 한 칸).
  */
 import { and, desc, eq, gte, inArray, lt, ne, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
@@ -147,12 +147,12 @@ export async function recordUnitStart(db: Db, jobId: JobId, now: Date = new Date
     .orderBy(desc(jobRuns.startedAt))
     .limit(1);
   if (row) {
-    // 다시 연 행은 진행 중이다 — 구 ok 칸도 false로 둔다(DROP 전까지 status·finished_at과 어긋나지 않게, audit A33).
-    await db.update(jobRuns).set({ finishedAt: null, ok: false }).where(eq(jobRuns.id, row.id));
+    // 다시 연 행은 진행 중이다(finished_at null — audit A33).
+    await db.update(jobRuns).set({ finishedAt: null }).where(eq(jobRuns.id, row.id));
     return { runId: row.id, created: false, prevFinishedAt: row.finishedAt };
   }
   const [ins] = await db.insert(jobRuns).values({
-    job: jobId, startedAt: now, finishedAt: null, unitCount: 0, status: "ok", ok: false, summary: { ...EMPTY_BUCKET },
+    job: jobId, startedAt: now, finishedAt: null, unitCount: 0, status: "ok", summary: { ...EMPTY_BUCKET },
   }).returning({ id: jobRuns.id });
   return { runId: ins.id, created: true, prevFinishedAt: null };
 }
@@ -164,8 +164,8 @@ export async function recordUnitEnd(
   if (u.unitId === "") {
     // 이 걸음이 만든 행이면 지우고, 다시 연 행이면 앞 종료 시각으로 되돌린다 — 빈손은 이력·"진행 중"에 남지 않는다.
     if (open.created) await db.delete(jobRuns).where(eq(jobRuns.id, open.runId));
-    // 되돌리기 — 종결 시각과 함께 구 ok 칸도 그 행의 status로 되살린다(다시 열 때 false로 내렸다).
-    else await db.update(jobRuns).set({ finishedAt: open.prevFinishedAt, ok: sql`${jobRuns.status} = 'ok'` }).where(eq(jobRuns.id, open.runId));
+    // 되돌리기 — 앞 종결 시각으로(status는 다시 열 때 건드리지 않았다).
+    else await db.update(jobRuns).set({ finishedAt: open.prevFinishedAt }).where(eq(jobRuns.id, open.runId));
     return null;
   }
   if (u.status === "blocked" && !extra.limit) {
@@ -193,15 +193,15 @@ export async function recordUnitEnd(
   const model = u.provider != null ? (u.model ?? null) : (row.model ?? null);
   const unitCount = row.unitCount + 1;
   await db.update(jobRuns)
-    .set({ finishedAt: now, unitCount, status, ok: status === "ok", summary, provider, model })
+    .set({ finishedAt: now, unitCount, status, summary, provider, model })
     .where(eq(jobRuns.id, row.id));
   return { runId: row.id, status, unitCount };
 }
 
 /** 회차 행을 연다(finished_at null — 좌초 추적). status는 명시한다(0056에서 기본값 제거 — audit A33): 열린 행은
- *  status가 아니라 finished_at null로 식별하고, ok false는 종전 recordRun·recordUnitStart와 같다. */
+ *  status가 아니라 finished_at null로 식별한다. */
 export async function openRound(db: Db, jobId: JobId, now: Date = new Date()): Promise<string> {
-  const [ins] = await db.insert(jobRuns).values({ job: jobId, startedAt: now, status: "ok", ok: false }).returning({ id: jobRuns.id });
+  const [ins] = await db.insert(jobRuns).values({ job: jobId, startedAt: now, status: "ok" }).returning({ id: jobRuns.id });
   return ins.id;
 }
 
@@ -218,7 +218,7 @@ export async function closeRound(
   if (r.status === "blocked" && extra.limit) Object.assign(summary, blockedFields(extra.limit));
   else if (r.error) summary.error = r.error.slice(0, 300);
   await db.update(jobRuns).set({
-    finishedAt: now, status: r.status, ok: r.status === "ok", unitCount: r.unitCount, summary,
+    finishedAt: now, status: r.status, unitCount: r.unitCount, summary,
     provider: r.provider ?? null, model: r.model ?? null,
   }).where(eq(jobRuns.id, runId));
 }
