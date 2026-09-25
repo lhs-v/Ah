@@ -17,3 +17,23 @@ describe("fmtYmd — 로컬 연-월-일", () => {
     expect(fmtYmd(d)).toBe("2026-09-25");
   });
 });
+
+// 감사 B6(이월 3) — 선택 인자 tz(IANA). 테스트 기계의 로컬 시간대와 무관하게 KST 경계를 단언한다.
+describe("tz 인자 — Asia/Seoul", () => {
+  const d = new Date("2026-09-24T18:30:00Z"); // KST 09-25 03:30
+  it("UTC 2026-09-24T18:30Z → 2026-09-25(옛 UTC 자르기면 09-24)", () => {
+    expect(fmtYmd(d, "Asia/Seoul")).toBe("2026-09-25");
+    expect(d.toISOString().slice(0, 10)).toBe("2026-09-24"); // 대조: UTC 자르기
+  });
+  it("fmtAbs·fmtDate도 같은 부품 — 시·분 0 패딩, 자정 = 00(24 아님)", () => {
+    expect(fmtAbs(d, "Asia/Seoul")).toBe("09-25 03:30");
+    expect(fmtDate(d, "Asia/Seoul")).toBe("09-25");
+    expect(fmtAbs(new Date("2026-12-31T15:05:00Z"), "Asia/Seoul")).toBe("01-01 00:05");
+    expect(fmtYmd(new Date("2026-12-31T15:05:00Z"), "Asia/Seoul")).toBe("2027-01-01");
+  });
+  it("tz 없으면 현행 로컬 그대로", () => {
+    const local = new Date(2026, 8, 25, 0, 30);
+    expect(fmtYmd(local)).toBe("2026-09-25");
+    expect(fmtAbs(local)).toBe("09-25 00:30");
+  });
+});

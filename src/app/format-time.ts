@@ -12,21 +12,34 @@ export function fmtWhen(d: Date, now: number): string {
   return `${Math.floor(h / 24)}일 전`;
 }
 
+/** 달력 부품(연·월(1~12)·일·시(0~23)·분). tz(IANA, 예 "Asia/Seoul")가 있으면 Intl로 그 시간대의 부품을,
+ *  없으면 현행 로컬 부품을 준다(감사 B6 — 테스트가 기계 시간대와 무관하게 KST 경계를 단언하는 자리). */
+function calParts(d: Date, tz?: string): { y: number; mo: number; da: number; h: number; mi: number } {
+  if (tz == null) return { y: d.getFullYear(), mo: d.getMonth() + 1, da: d.getDate(), h: d.getHours(), mi: d.getMinutes() };
+  const got: Record<string, number> = {};
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hourCycle: "h23",
+  });
+  for (const part of fmt.formatToParts(d)) if (part.type !== "literal") got[part.type] = Number(part.value);
+  return { y: got.year, mo: got.month, da: got.day, h: got.hour, mi: got.minute };
+}
+
 /** "MM-DD HH:mm" — 상대 시각("9시간 전")만으로는 "그게 언제였지"를 되짚어야 해서 병기한다(사용자 요청 08-06).
- *  서버가 사용자 PC에서 돌므로 로컬 시각 = KST. */
-export function fmtAbs(d: Date): string {
+ *  서버가 사용자 PC에서 돌므로 로컬 시각 = KST. tz를 주면 그 시간대(IANA)로 읽는다. */
+export function fmtAbs(d: Date, tz?: string): string {
   const p = (n: number) => String(n).padStart(2, "0");
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  const c = calParts(d, tz);
+  return `${p(c.mo)}-${p(c.da)} ${p(c.h)}:${p(c.mi)}`;
 }
 
 /** "MM-DD" — 절 인라인 출처 줄용(목업 §6: `08-04 gpt-oss 때문에 갱신`, 시·분까지는 소음).
  *  fmtAbs 표기의 날짜 부분에서 파생해 두 표기가 갈라질 수 없게 한다. */
-export function fmtDate(d: Date): string {
-  return fmtAbs(d).slice(0, 5);
+export function fmtDate(d: Date, tz?: string): string {
+  return fmtAbs(d, tz).slice(0, 5);
 }
 
 /** "YYYY-MM-DD"(로컬) — 연도까지 필요한 날짜 칸용. `toISOString().slice(0, 10)`은 UTC라 KST 00~09시 행이
- *  전날로 보인다(감사 A72) — 그 자르기 대신 이것을 쓴다. fmtAbs와 같은 로컬 구성요소를 쓴다. */
-export function fmtYmd(d: Date): string {
-  return `${d.getFullYear()}-${fmtDate(d)}`;
+ *  전날로 보인다(감사 A72) — 그 자르기 대신 이것을 쓴다. fmtAbs와 같은 구성요소(calParts)를 쓴다. */
+export function fmtYmd(d: Date, tz?: string): string {
+  return `${calParts(d, tz).y}-${fmtDate(d, tz)}`;
 }
