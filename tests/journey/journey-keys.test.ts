@@ -3,7 +3,9 @@
  * 훅 자체는 window 이벤트 배선 3줄이라 node 환경에서 재현하지 않는다(command-palette와 같은 판단).
  */
 import { describe, it, expect } from "vitest";
-import { journeyKeyAction } from "@/app/journey/journey-keys";
+import fs from "node:fs";
+import path from "node:path";
+import { journeyKeyAction, runDeckKey } from "@/app/journey/journey-keys";
 
 const el = (tagName: string, extra: Record<string, unknown> = {}) => ({ tagName, isContentEditable: false, ...extra });
 
@@ -35,5 +37,48 @@ describe("journeyKeyAction", () => {
 
   it("target이 없으면(문서 자체 포커스) 정상 처리한다", () => {
     expect(journeyKeyAction("j", null)).toBe("next");
+  });
+});
+
+describe("runDeckKey — 덱 공용 키(감사 B5 A110: /inbox·/reconcile·/venues/confirm이 같은 useDeckKeys)", () => {
+  const make = (active = true, withButton = true, withExit = true) => {
+    const calls: string[] = [];
+    const opts = {
+      active,
+      onNext: () => calls.push("next"),
+      onPrev: () => calls.push("prev"),
+      primaryRef: { current: withButton ? { click: () => calls.push("click") } : null },
+      onExit: withExit ? () => calls.push("exit") : undefined,
+    };
+    return { calls, opts };
+  };
+
+  it("활성 덱: j/k는 커서, Enter는 기본 판단 버튼 클릭, Esc는 나가기", () => {
+    const { calls, opts } = make();
+    expect(runDeckKey("next", opts)).toBe(true);
+    expect(runDeckKey("prev", opts)).toBe(true);
+    expect(runDeckKey("confirm", opts)).toBe(true);
+    expect(runDeckKey("exit", opts)).toBe(true);
+    expect(calls).toEqual(["next", "prev", "click", "exit"]);
+  });
+
+  it("비활성 덱(목록 모드·빈 덱·두 덱 중 다른 쪽)은 아무 일도 하지 않는다", () => {
+    const { calls, opts } = make(false);
+    for (const a of ["next", "prev", "confirm", "exit"] as const) expect(runDeckKey(a, opts)).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it("기본 버튼이 없는 카드에서 Enter, 나가기가 없는 덱에서 Esc는 처리하지 않는다", () => {
+    const { calls, opts } = make(true, false, false);
+    expect(runDeckKey("confirm", opts)).toBe(false);
+    expect(runDeckKey("exit", opts)).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it("세 덱이 모두 이 훅을 부른다(소스 핀)", () => {
+    const read = (p: string) => fs.readFileSync(path.join(process.cwd(), "src", "app", p), "utf8");
+    for (const f of ["inbox/journey-queue-client.tsx", "reconcile/page.tsx", "venues/confirm/page.tsx"]) {
+      expect(read(f)).toContain("useDeckKeys(");
+    }
   });
 });

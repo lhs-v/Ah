@@ -11,7 +11,7 @@ import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import OpsNextQueue from "@/app/ops-next-queue";
 import JourneyCard from "@/app/journey/journey-card";
-import { useJourneyKeys } from "@/app/journey/journey-keys";
+import { useDeckKeys } from "@/app/journey/journey-keys";
 import { STAGE_LABEL } from "@/app/journey/card-style";
 import type { JourneyQueue } from "@/journey/queue";
 import type { JourneyCardData } from "@/journey/card-data";
@@ -65,16 +65,14 @@ export default function JourneyQueueClient({
   // 화면이 그것을 흉내 내지 않는다 — 카드가 자기 첫 버튼에 붙여 준 ref를 눌러 준다.
   // 버튼이 없는 카드(본문 없는 복구 카드)에서는 ref가 비어 있어 Enter가 아무 일도 하지 않는다.
   const primaryActionRef = useRef<HTMLButtonElement | null>(null);
-  // 핸들러 객체를 useMemo로 고정한다(M-7). useJourneyKeys의 effect 의존성이 이 객체라, 매 렌더
-  // 새 리터럴을 주면 keydown 리스너가 렌더마다 떼였다 붙는다 — 타이핑 중(“왜 보는가” 한 줄 등)
-  // 상태 갱신이 잦은 화면이라 그 비용이 그대로 드러나고, 떼고 붙는 사이에 눌린 키가 샐 수 있다.
-  const keyHandlers = useMemo(() => ({
-    onNext: () => { if (view.mode === "focus") go(1); },
-    onPrev: () => { if (view.mode === "focus") go(-1); },
-    onConfirm: () => { if (view.mode === "focus") primaryActionRef.current?.click(); },
-    onExit: () => { if (view.mode === "focus") router.push(keep("/inbox")); },
-  }), [view.mode, go, router, keep]);
-  useJourneyKeys(keyHandlers);
+  // 덱 공용 키(감사 B5 A110 — /reconcile·/venues/confirm과 같은 훅). 리스너는 한 번만 붙고 최신 값은 훅이 ref로 읽는다(M-7).
+  useDeckKeys({
+    active: view.mode === "focus",
+    onNext: () => go(1),
+    onPrev: () => go(-1),
+    primaryRef: primaryActionRef,
+    onExit: () => router.push(keep("/inbox")),
+  });
 
   const ackNotice = async (paperId: string, eventId: string) => {
     await fetch(`/api/papers/${paperId}/events/ack`, {

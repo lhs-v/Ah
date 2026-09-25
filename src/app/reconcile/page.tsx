@@ -8,8 +8,10 @@
 //   근거 칩 — B(성격)는 카드 체크리스트와 동일 공식 용어(Highly Influential·Methods·Mentions)+빗변·LLM,
 //   A(신원)는 3층 매칭 근거(성·연도·제목 토큰 — detect FuzzyEvidence, 07-18 대조 UI).
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useDeckKeys } from "@/app/journey/journey-keys";
 import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-back";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
@@ -90,7 +92,9 @@ function ExcerptWithAnchor({ text, surname }: { text: string; surname?: string }
 /** 신원 확인 카드(07-18 대조 UI) — 질문은 하나: "이 참고문헌 항목 = 이 논문인가?"
  * 좌 = PDF 발췌(항목 경계 절단 — 번호 토큰 포함) · 우 = 서재 서지(저자·연도·arXiv 원문 링크) ·
  * 하단 = 매칭 근거 칩. 발췌의 매칭 성은 금색 강조 — 어느 항목을 말하는지 즉답. */
-function IdentityCard({ it, onDecide }: { it: Item; onDecide: (it: Item, approve: boolean) => void }) {
+type PrimaryRef = RefObject<HTMLButtonElement | null>;
+
+function IdentityCard({ it, onDecide, primaryRef }: { it: Item; onDecide: (it: Item, approve: boolean) => void; primaryRef?: PrimaryRef }) {
   const ev = it.signals.matchEvidence;
   return (
     <article style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>
@@ -147,7 +151,7 @@ function IdentityCard({ it, onDecide }: { it: Item; onDecide: (it: Item, approve
         )}
         {/* W1-C17: 무스타일 네이티브 버튼 → 기존 버튼 문법(navBtn — venues/confirm btn과 동형) 적용 */}
         <span style={{ marginLeft: "auto", display: "inline-flex", gap: 8 }}>
-          <button style={{ ...navBtn(false), fontWeight: 600 }} onClick={() => onDecide(it, true)}>승인</button>
+          <button ref={primaryRef} style={{ ...navBtn(false), fontWeight: 600 }} onClick={() => onDecide(it, true)}>승인</button>
           <button style={navBtn(false)} onClick={() => onDecide(it, false)}>거절</button>
         </span>
       </div>
@@ -158,7 +162,7 @@ function IdentityCard({ it, onDecide }: { it: Item; onDecide: (it: Item, approve
 /** 성격 판정 카드(B) — 질문이 "하중인가 명목인가"이므로 답 버튼도 그 둘(07-18 사용자 발각:
  * 구 승인/거절 재사용은 거절이 실존 간선을 파괴하는 함정이었다 — 신원은 certain이라 연결 부정 없음).
  * LLM 칩은 구 judge 잡(2026-09-24 은퇴)이 남긴 이력 행에만 뜬다 — 수치는 확률이 아니라 자기확신. */
-function NatureCard({ it, onTier }: { it: Item; onTier: (it: Item, tier: "load" | "nominal") => void }) {
+function NatureCard({ it, onTier, primaryRef }: { it: Item; onTier: (it: Item, tier: "load" | "nominal") => void; primaryRef?: PrimaryRef }) {
   return (
     <article style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "0.8rem", marginBottom: 8 }}>
       <div style={{ lineHeight: 1.5 }}>
@@ -187,7 +191,7 @@ function NatureCard({ it, onTier }: { it: Item; onTier: (it: Item, tier: "load" 
       )}
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
         {/* W1-C17: 무스타일 네이티브 버튼 → 기존 버튼 문법 적용(승인/거절과 동일 규칙) */}
-        <button style={{ ...navBtn(false), fontWeight: 600 }} onClick={() => onTier(it, "load")} title="이 인용에 실제로 기대고 있다(방법 차용·베이스라인·의존) — 지도에 잉크 간선">
+        <button ref={primaryRef} style={{ ...navBtn(false), fontWeight: 600 }} onClick={() => onTier(it, "load")} title="이 인용에 실제로 기대고 있다(방법 차용·베이스라인·의존) — 지도에 잉크 간선">
           load(하중)으로 확정
         </button>
         <button style={navBtn(false)} onClick={() => onTier(it, "nominal")} title="지나가는 언급·배경 — 연결은 유지되나 지도 잉크 없음">
@@ -210,16 +214,29 @@ const navBtn = (disabled: boolean): React.CSSProperties => ({
 
 /** 한 종류(신원 또는 성격)의 독립 카드 스택 — 한 건만 크게, 판단 즉시 다음. 종류마다 자기 cursor.
  * 신원·성격은 질문이 서로 달라 각각 독립 덱으로(07-19 사용자 — 다음 버튼으로 넘나들 필요 없게). */
-function Deck({ title, desc, items, renderCard }: {
+// 키(감사 B5 A110 — 인박스 한 편 모드와 같은 useDeckKeys): 두 덱 중 keysActive인 한 덱만 j/k/Enter/Esc를 받는다.
+// Enter = 그 카드의 굵은 판단 버튼(신원 [승인] · 성격 [load]) — 버튼·링크·입력에 포커스가 있으면 그 요소에 맡긴다.
+function Deck({ title, desc, items, renderCard, keysActive, enterLabel, onExit }: {
   title: React.ReactNode;
   desc: React.ReactNode;
   items: Item[];
-  renderCard: (it: Item, idx: number) => React.ReactNode;
+  renderCard: (it: Item, idx: number, primaryRef: PrimaryRef) => React.ReactNode;
+  keysActive: boolean;
+  enterLabel: string;
+  onExit: () => void;
 }) {
   const [cursor, setCursor] = useState(0);
   const total = items.length;
   const idx = Math.min(cursor, Math.max(0, total - 1)); // 제거로 total 줄면 자동 클램프
   const current = items[idx];
+  const primaryRef = useRef<HTMLButtonElement | null>(null);
+  useDeckKeys({
+    active: keysActive && total > 0,
+    onNext: () => setCursor(Math.min(idx + 1, total - 1)),
+    onPrev: () => setCursor(Math.max(idx - 1, 0)),
+    primaryRef,
+    onExit,
+  });
 
   return (
     <section style={{ marginTop: 18 }}>
@@ -236,7 +253,10 @@ function Deck({ title, desc, items, renderCard }: {
         )}
       </div>
       <div style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 12px", lineHeight: 1.6 }}>{desc}</div>
-      {total === 0 ? <p style={{ fontSize: 13, color: "var(--muted)" }}>대기 중인 확인이 없습니다 — 모두 처리했습니다.</p> : current ? renderCard(current, idx) : null}
+      {keysActive && total > 0 && (
+        <div style={{ fontSize: 12, color: "var(--muted)", margin: "-6px 0 10px" }}>키: j 다음 · k 이전 · Enter {enterLabel} · Esc 나가기</div>
+      )}
+      {total === 0 ? <p style={{ fontSize: 13, color: "var(--muted)" }}>대기 중인 확인이 없습니다 — 모두 처리했습니다.</p> : current ? renderCard(current, idx, primaryRef) : null}
     </section>
   );
 }
@@ -276,6 +296,8 @@ export default function ReconcilePage() {
   // 성격 확정(B — 07-18 결정 2형): 연결은 유지, 티어만 사람 판정(userTier — 재구축도 존중).
   const decideTier = (it: Item, tier: "load" | "nominal") => post(it, { tier });
 
+  const router = useRouter();
+  const exit = () => router.push(back); // Esc = 백링크 목적지로(덱 공용 키)
   const list = items ?? [];
   const identity = list.filter(isIdentity);
   const nature = list.filter((i) => !isIdentity(i));
@@ -313,7 +335,10 @@ export default function ReconcilePage() {
             title={<>참고문헌 매칭 <span style={{ fontWeight: 400, color: "var(--muted)" }}>Reference Matching</span></>}
             desc={<>참고문헌 문자열을 서재의 논문에 퍼지(3층)로 매칭했거나, 두 단어 이하 짧은 제목이 다른 항목 안에서 일치한 후보 — <strong style={{ color: "var(--text)" }}>이 인용이 정말 그 논문인가?</strong> 발췌를 대조해 승인(지도 간선 반영)·거절(영구 억제). 판단하면 다음 건으로.</>}
             items={identity}
-            renderCard={(it) => <IdentityCard key={keyOf(it)} it={it} onDecide={decide} />}
+            renderCard={(it, _i, ref) => <IdentityCard key={keyOf(it)} it={it} onDecide={decide} primaryRef={ref} />}
+            keysActive={identity.length > 0}
+            enterLabel="승인"
+            onExit={exit}
           />
           <Deck
             title={<>인용 중요도 <span style={{ fontWeight: 400, color: "var(--muted)" }}>Citation Importance</span></>}
@@ -327,7 +352,10 @@ export default function ReconcilePage() {
               </>
             }
             items={nature}
-            renderCard={(it) => <NatureCard key={keyOf(it)} it={it} onTier={decideTier} />}
+            renderCard={(it, _i, ref) => <NatureCard key={keyOf(it)} it={it} onTier={decideTier} primaryRef={ref} />}
+            keysActive={identity.length === 0}
+            enterLabel="load(하중)"
+            onExit={exit}
           />
         </>
       )}

@@ -11,8 +11,10 @@
 //   플레이스홀더 힌트로만 보이고, 확정값은 사용자 입력(빈칸이면 연도 없이 확정 — 허브 VenueConnect와 동등).
 //   kind(학회/저널/워크숍)는 신규 생성 시만 지정(/venues 렌즈 유형 라벨용). 기존 선택 시 그 venue의 kind 자동 유지.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useDeckKeys } from "@/app/journey/journey-keys";
 import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-back";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
@@ -34,12 +36,15 @@ const field: React.CSSProperties = { fontSize: 13, padding: "0.25rem 0.5rem", bo
 
 const MATCH_LABEL: Record<Suggestion["match"], string> = { exact: "정확 일치", prefix: "접두 일치", token: "토큰 일치" };
 
+type PrimaryRef = RefObject<HTMLButtonElement | null>;
+
 /** 확인 단계 — "○○로 확정?" + 게재 연도 입력 + 확정/취소. 연도를 여기서 받아 선택부에서 빠뜨릴 위험 제거(07-20).
  *  게재 연도(venueYear = '그 학회 몇 년 회차')는 발표 연도와 다를 수 있어 발표 연도는 플레이스홀더 힌트로만. */
-function ConfirmStep({ it, pending, onConfirm, onCancel }: {
+function ConfirmStep({ it, pending, onConfirm, onCancel, primaryRef }: {
   it: Item; pending: { body: AssignBody; label: string };
   onConfirm: (it: Item, body: AssignBody, year: number | null) => void;
   onCancel: () => void;
+  primaryRef?: PrimaryRef;
 }) {
   const [year, setYear] = useState("");
   const y = (() => { const n = parseInt(year, 10); return Number.isInteger(n) && n > 1900 && n < 2100 ? n : null; })();
@@ -61,7 +66,7 @@ function ConfirmStep({ it, pending, onConfirm, onCancel }: {
         />
       </div>
       <div style={{ display: "flex", gap: 8 }}>
-        <button style={{ ...btn(false), fontWeight: 600 }} onClick={() => onConfirm(it, pending.body, y)}>확정</button>
+        <button ref={primaryRef} style={{ ...btn(false), fontWeight: 600 }} onClick={() => onConfirm(it, pending.body, y)}>확정</button>
         <button style={btn(false)} onClick={onCancel}>취소</button>
       </div>
     </article>
@@ -70,10 +75,13 @@ function ConfirmStep({ it, pending, onConfirm, onCancel }: {
 
 /** 확정 카드 — 제안(원클릭) + 기존 전체 목록 드롭다운 + 신규 생성. 모두 확인 단계(ConfirmStep) 경유.
  *  선택부는 "무엇을 확정할지"만 고르고, 게재 연도는 확인 단계에서 입력(빠뜨림 방지). */
-function ConfirmCard({ it, allVenues, onAssign, showSuggestions }: {
+// primaryRef(감사 B5 A110 — 덱 공용 키의 Enter): 선택 단계에선 첫 제안 버튼, 확인 단계에선 [확정]. 제안이 없는 카드는 비어
+// Enter가 아무 일도 하지 않는다(목록·새 출처는 입력이 필요해 대신 누를 기본값이 없다).
+function ConfirmCard({ it, allVenues, onAssign, showSuggestions, primaryRef }: {
   it: Item; allVenues: VenueOpt[];
   onAssign: (it: Item, body: AssignBody, year: number | null) => void;
   showSuggestions: boolean;
+  primaryRef?: PrimaryRef;
 }) {
   const [newName, setNewName] = useState("");
   const [kind, setKind] = useState("conference");
@@ -83,7 +91,7 @@ function ConfirmCard({ it, allVenues, onAssign, showSuggestions }: {
   // 확인 대기: "○○로 확정?" + 게재 연도 입력(여기서 — 선택부에서 연도 빠뜨리고 확정하는 걸 방지, 07-20)
   //   + 확정/취소. 연도 state는 이 단계 지역(ConfirmStep) — 취소·전환 시 자동 초기화, 카드 전역 오염 없음.
   if (pending) {
-    return <ConfirmStep it={it} pending={pending} onConfirm={onAssign} onCancel={() => setPending(null)} />;
+    return <ConfirmStep it={it} pending={pending} onConfirm={onAssign} onCancel={() => setPending(null)} primaryRef={primaryRef} />;
   }
 
   return (
@@ -110,9 +118,10 @@ function ConfirmCard({ it, allVenues, onAssign, showSuggestions }: {
         <div style={{ marginBottom: 8 }}>
           <div style={{ fontSize: 10, color: "var(--muted)", marginBottom: 4 }}>제안</div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            {it.suggestions.map((s) => (
+            {it.suggestions.map((s, i) => (
               <button
                 key={s.venueId}
+                ref={i === 0 ? primaryRef : undefined}
                 onClick={() => setPending({ body: { venueId: s.venueId }, label: s.shortName })}
                 title={`${MATCH_LABEL[s.match]} (${s.slug}) — 클릭하면 확인 후 확정`}
                 style={{ ...btn(false), display: "inline-flex", gap: 6, alignItems: "center" }}
@@ -165,14 +174,24 @@ function ConfirmCard({ it, allVenues, onAssign, showSuggestions }: {
 }
 
 /** 카드 스택 — 한 건 크게, 확정 즉시 다음(reconcile Deck 동형). 섹션마다 자기 커서. */
-function DeckView({ title, desc, items, allVenues, showSuggestions, onAssign }: {
+function DeckView({ title, desc, items, allVenues, showSuggestions, onAssign, keysActive, onExit }: {
   title: React.ReactNode; desc: React.ReactNode; items: Item[]; allVenues: VenueOpt[]; showSuggestions: boolean;
   onAssign: (it: Item, body: AssignBody, year: number | null) => void;
+  keysActive: boolean; onExit: () => void;
 }) {
   const [cursor, setCursor] = useState(0);
   const total = items.length;
   const idx = Math.min(cursor, Math.max(0, total - 1)); // 제거로 total 줄면 자동 클램프
   const current = items[idx];
+  // 덱 공용 키(감사 B5 A110 — 인박스·인용 확인과 같은 useDeckKeys). 두 섹션 중 keysActive인 한 곳만 받는다.
+  const primaryRef = useRef<HTMLButtonElement | null>(null);
+  useDeckKeys({
+    active: keysActive && total > 0,
+    onNext: () => setCursor(Math.min(idx + 1, total - 1)),
+    onPrev: () => setCursor(Math.max(idx - 1, 0)),
+    primaryRef,
+    onExit,
+  });
   return (
     <section style={{ marginTop: 18 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, margin: "0 0 4px" }}>
@@ -188,8 +207,13 @@ function DeckView({ title, desc, items, allVenues, showSuggestions, onAssign }: 
         )}
       </div>
       <div style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 12px", lineHeight: 1.6 }}>{desc}</div>
+      {keysActive && total > 0 && (
+        <div style={{ fontSize: 12, color: "var(--muted)", margin: "-6px 0 10px" }}>
+          키: j 다음 · k 이전 · Enter {showSuggestions ? "첫 제안(확인 단계에선 확정)" : "확인 단계에서 확정"} · Esc 나가기
+        </div>
+      )}
       {total === 0 ? <p style={{ fontSize: 13, color: "var(--muted)" }}>없음 — 모두 처리했습니다.</p>
-        : current ? <ConfirmCard key={current.paperId} it={current} allVenues={allVenues} onAssign={onAssign} showSuggestions={showSuggestions} /> : null}
+        : current ? <ConfirmCard key={current.paperId} it={current} allVenues={allVenues} onAssign={onAssign} showSuggestions={showSuggestions} primaryRef={primaryRef} /> : null}
     </section>
   );
 }
@@ -233,6 +257,8 @@ export default function VenueConfirmPage() {
     }
   };
 
+  const router = useRouter();
+  const exit = () => router.push(back); // Esc = 백링크 목적지로(덱 공용 키)
   const total = deck ? deck.unlinked.length + deck.unpublished.length : 0;
   return (
     <main style={{ maxWidth: 800, margin: "0 auto", padding: "1rem" }}>
@@ -268,6 +294,8 @@ export default function VenueConfirmPage() {
             allVenues={deck.allVenues}
             showSuggestions
             onAssign={assign}
+            keysActive={deck.unlinked.length > 0}
+            onExit={exit}
           />
           <DeckView
             title={<>미게재(arXiv) <span style={{ fontWeight: 400, color: "var(--muted)" }}>Unpublished</span></>}
@@ -276,6 +304,8 @@ export default function VenueConfirmPage() {
             allVenues={deck.allVenues}
             showSuggestions={false}
             onAssign={assign}
+            keysActive={deck.unlinked.length === 0}
+            onExit={exit}
           />
         </>
       )}
