@@ -162,8 +162,13 @@ function drawEdge(ctx: CanvasRenderingContext2D, kind: EntityEdge["kind"], a: XY
   }
 }
 
+const NO_EGO: ReadonlySet<string> = new Set<string>(); // 포커스 뷰 없음(drawScene 방어 기본값)
+
 /** 한 장면을 그리고, 히트 테스트용 화면 노드(그린 순서 = 큰 노드 먼저)를 돌려준다. 순서는 스펙 §4 그대로. */
 function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
+  // egoSet은 두 호출부가 항상 Set으로 넘긴다. 그래도 필드가 없는 장면(예: Fast Refresh가 편집 도중 옛 호출부와 새 drawScene을
+  // 섞은 경우)이 한 프레임이라도 오면 "not iterable"로 그리기 전체가 죽으므로 빈 집합으로 읽는다.
+  const egoSet: ReadonlySet<string> = s.egoSet ?? NO_EGO;
   const { m, pos, toScreen } = s;
   const setA = (a: number) => { ctx.globalAlpha = clamp(s.alpha * a, 0, 1); };
   const at = (id: string): XY | null => {
@@ -216,7 +221,7 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
   //   윤곽선만(채움 없음, E8). 서버가 준 둥근 폴리라인을 그대로.
   const hullDrawn = s.hull && s.layout === "force" && s.settled && s.ego == null && m.hulls.length > 0;
   // 포커스 뷰 흐림 — 중심·이웃 밖 노드와 그런 노드에 닿는 엣지는 DIM_OUT_OF_RANGE(ego 없으면 1)
-  const inEgo = (id: string) => s.ego == null || s.egoSet.has(id);
+  const inEgo = (id: string) => s.ego == null || egoSet.has(id);
   const egoDim = (e: EntityEdge) => (inEgo(e.source) && inEgo(e.target) ? 1 : DIM_OUT_OF_RANGE);
   if (hullDrawn) {
     ctx.strokeStyle = s.ink.text;
@@ -241,7 +246,7 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
     ctx.lineCap = "round";
     for (const n of m.nodes) {
       if (!n.span || n.span[0] === n.span[1]) continue;
-      if (s.ego != null && s.egoSet.has(n.id)) continue; // 동심원으로 옮긴 노드는 세로 위치가 연도축과 무관 — 막대 생략
+      if (s.ego != null && egoSet.has(n.id)) continue; // 동심원으로 옮긴 노드는 세로 위치가 연도축과 무관 — 막대 생략
       const c = at(n.id);
       if (!c) continue;
       const x0 = toScreen({ x: yearX(n.span[0], m.years), y: 0 }).x;
@@ -311,7 +316,7 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
     const inR = s.papersOf(n.id);
     const r = nodeRadius(inR > 0 ? inR : n.papers) * s.scale;
     const focusDim = s.ego != null
-      ? (s.egoSet.has(n.id) ? 1 : DIM_OUT_OF_RANGE)
+      ? (egoSet.has(n.id) ? 1 : DIM_OUT_OF_RANGE)
       : s.focus != null && n.id !== s.focus && !s.neighbors.has(n.id) ? dimOthers : 1;
     const a = s.rangeAlpha(n.id) * focusDim;
     alphaOf.set(n.id, a);
@@ -368,7 +373,7 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
   if (s.selected) always.add(s.selected);
   if (s.hover) always.add(s.hover);
   if (s.focus) for (const id of s.neighbors) always.add(id);
-  for (const id of s.egoSet) always.add(id); // 포커스 뷰 중심·이웃은 격자 예외
+  for (const id of egoSet) always.add(id); // 포커스 뷰 중심·이웃은 격자 예외
   const shownLabels = labelSet(screen, always);
   const nameOf = new Map(m.nodes.map((n) => [n.id, n.name] as const));
   ctx.fillStyle = s.ink.text;
@@ -657,7 +662,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
         const prevPapers = new Map(cross.prev.nodes.map((n) => [n.id, n.papers] as const));
         const prevShare = new Map(cross.prev.nodes.map((n) => [n.id, n.anchorShare] as const));
         drawScene(ctx, {
-          m: cross.prev, layout: cross.layout, pos: cross.pos,
+          m: cross.prev, layout: cross.layout, pos: cross.pos ?? worldPositions(cross.prev, cross.layout, null, now, reduced).pos, // ?? = HMR 이전 Cross 방어
           chromeAlpha: 1, settled: true, toScreen, scale,
           papersOf: (id) => prevPapers.get(id) ?? 0, edgeCount: (e) => e.count, shareOf: (id) => prevShare.get(id) ?? [],
           rangeAlpha: () => 1,
