@@ -41,8 +41,9 @@ export const HULL_ARC_POINTS = 4;
 export const HULL_CIRCLE_POINTS = 16;
 
 // ── 라벨(E14) ──
-/** 화면 격자 칸 크기(px) — 칸당 편수 최대 노드 1개만 라벨. */
-export const LABEL_GRID_PX = 100;
+/** 충돌 기반 라벨 배치(placeLabels) — 라벨 상자 여유(px, 상자끼리·노드 원과) · 노드 원 여유(px, 반지름에 더한다). */
+export const LABEL_BOX_PAD = 3;
+export const LABEL_NODE_PAD = 2;
 /** 화면 반지름이 이보다 작으면 라벨·비율 링 생략(px). */
 export const LABEL_MIN_R = 6;
 
@@ -116,10 +117,6 @@ export const HULL_LABEL_HALO_W = 4;    // 껍질 라벨 후광 굵기(px)
 export const LABEL_HALO_ALPHA = 0.85;  // 후광 알파
 export const LABEL_TOP_SHARE = 0.1;    // 편수 상위 비율 — 굵은(600) 라벨(최소 1개)
 export const LABEL_DIM_INK = 0.7;      // 나머지(400) 라벨 잉크 알파 — 위계 2단(Datawrapper)
-
-// ── 기준 뷰포트(CSS px, 사용자 결정 2026-09-25) — 모든 px 상수는 이 기준. 캔버스 ≈ 창 − 컨트롤 창 260px ──
-export const REF_VIEWPORT = { w: 1440, h: 900 };  // 데스크톱 기준(지도 단위 1 ≈ 화면 1px)
-export const MIN_VIEWPORT = { w: 1024, h: 700 };  // 최소 지원
 export const YEAR_LABEL_GAP_PX = 40;   // 연도 라벨 최소 간격(좁으면 n년마다)
 export const ZOOM_MIN = 0.5;
 export const ZOOM_MAX = 8;
@@ -127,3 +124,7 @@ export const ZOOM_STEP = 1.1;          // 휠 한 칸 배율
 export const DRAG_PX = 3;              // 클릭/드래그 구분 문턱(px)
 export const MIN_PAPERS_MAX = 10;      // 문턱 슬라이더 상한(편)
 export const HIST_H = 28;              // 연도 히스토그램 높이(px)
+
+// ── 기준 뷰포트(CSS px, 사용자 결정 2026-09-25) — 모든 px 상수는 이 기준. 캔버스 ≈ 창 − 컨트롤 창 260px ──
+export const REF_VIEWPORT = { w: 1440, h: 900 };  // 데스크톱 기준(지도 단위 1 ≈ 화면 1px)
+export const MIN_VIEWPORT = { w: 1024, h: 700 };  // 최소 지원

@@ -5,13 +5,15 @@
 import { describe, it, expect } from "vitest";
 import {
   EDGE_ALPHA_BASE, EDGE_W_MAX, EDGE_W_MAX_DIM, EDGE_W_MIN, EGO_MIN_GAP, EGO_RINGS, EGO_RING_STEP, HULL_LABEL_HALO_W,
-  LABEL_DIM_INK, LABEL_FONT_PX, LABEL_GRID_PX, LABEL_HALO_ALPHA, LABEL_HALO_W, LABEL_MAX_PX, LABEL_MIN_R, LABEL_TOP_SHARE,
+  LABEL_BOX_PAD, LABEL_DIM_INK, LABEL_FONT_PX, LABEL_HALO_ALPHA, LABEL_HALO_W, LABEL_MAX_PX, LABEL_MIN_R, LABEL_NODE_PAD,
+  LABEL_PAD_PX, LABEL_TOP_SHARE,
   MIN_VIEWPORT, REF_VIEWPORT, T_EDGE_FADE, T_MOVE, T_STAGGER, T_STAGGER_MAX,
 } from "@/entity-map/vocab";
 import type { EntityEdge, EntityMap, EntityNode } from "@/entity-map/types";
 import {
   TRANSITION_TOTAL, dominantOf, easeInOut, edgeKey, edgeWidth, egoLayout, egoNeighbors, ellipsizePx, emptyState, entityUrl, hitTest,
-  labelSet, neighborsOf, parseEntityUrl, rangeStats, ringArcs, taperedQuad, topLabelIds, transitionAt, type ScreenNode,
+  labelCandidates, neighborsOf, parseEntityUrl, placeLabels, rangeStats, ringArcs, taperedQuad, topLabelIds, transitionAt,
+  type LabelBox, type LabelNode, type ScreenNode,
 } from "@/app/graph/entity-map-ui";
 
 const sn = (id: string, x: number, y: number, r: number, papers: number): ScreenNode => ({ id, x, y, r, papers });
@@ -31,23 +33,110 @@ const mapOf = (over: Partial<EntityMap>): EntityMap => ({
 /** -0을 0으로 바꾸고 소수 셋째 자리에서 반올림(toEqual은 -0과 0을 가른다). */
 const round = (p: { x: number; y: number }) => ({ x: Math.round(p.x * 1000) / 1000 + 0, y: Math.round(p.y * 1000) / 1000 + 0 });
 
-describe("labelSet — 격자 칸당 1개(E14)", () => {
-  it("같은 칸이면 편수 큰 것 하나 · 반지름 < LABEL_MIN_R 생략 · 다른 칸은 각자", () => {
-    expect(LABEL_GRID_PX).toBe(100);
-    expect(LABEL_MIN_R).toBe(6);
-    const nodes = [sn("a", 10, 10, 10, 5), sn("b", 50, 50, 10, 3), sn("c", 150, 10, 5, 9), sn("e", 250, 250, 7, 1)];
-    expect([...labelSet(nodes, [])].sort()).toEqual(["a", "e"]);
+describe("placeLabels — 충돌 기반 라벨 배치(E14 · 시인성 묶음)", () => {
+  const ln = (id: string, x: number, y: number, r: number, papers: number, w = 60, h = 14): LabelNode => ({ id, x, y, r, papers, w, h });
+  const box = (n: LabelNode, p: { x: number; y: number }): LabelBox => ({ x: p.x, y: p.y, w: n.w, h: n.h });
+  const rectsHit = (a: LabelBox, b: LabelBox) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const circleHit = (b: LabelBox, cx: number, cy: number, rad: number) => {
+    const dx = cx - Math.max(b.x, Math.min(cx, b.x + b.w));
+    const dy = cy - Math.max(b.y, Math.min(cy, b.y + b.h));
+    return dx * dx + dy * dy < rad * rad;
+  };
+  const A = ln("a", 500, 400, 10, 5);
+  const [R, T, B, L] = labelCandidates(A);
+
+  it("상수 핀 · 후보 좌표", () => {
+    expect([LABEL_BOX_PAD, LABEL_NODE_PAD, LABEL_MIN_R, LABEL_PAD_PX]).toEqual([3, 2, 6, 4]);
+    expect(R).toEqual({ x: 514, y: 393, w: 60, h: 14 });   // 오른쪽 x = nx + r + LABEL_PAD_PX, 세로 가운데
+    expect(T).toEqual({ x: 470, y: 372, w: 60, h: 14 });   // 위 가운데
+    expect(B).toEqual({ x: 470, y: 414, w: 60, h: 14 });   // 아래 가운데
+    expect(L).toEqual({ x: 426, y: 393, w: 60, h: 14 });   // 왼쪽
   });
 
-  it("격자 예외 — always(선택·호버·이웃)는 칸이 차도, 반지름이 작아도 붙고 다른 노드의 칸을 뺏지 않는다", () => {
-    const nodes = [sn("a", 10, 10, 10, 5), sn("d", 60, 60, 8, 1), sn("c", 150, 10, 5, 9)];
-    expect([...labelSet(nodes, ["d", "c"])].sort()).toEqual(["a", "c", "d"]);
-    expect([...labelSet(nodes, ["zz"])].sort()).toEqual(["a"]);   // 화면에 없는 id는 무시
+  it("우선순위 라벨은 항상 배치된다", () => {
+    // 사방을 껍질 상자로 막아도 · 반지름이 LABEL_MIN_R 미만이어도 priority는 R에 놓인다
+    const tiny = ln("t", 500, 400, 4, 1);
+    const wall = [{ x: 0, y: 0, w: 1160, h: 760 }];
+    expect(placeLabels([tiny], ["t"], wall).get("t")).toEqual({ x: labelCandidates(tiny)[0].x, y: labelCandidates(tiny)[0].y });
+    expect(placeLabels([tiny], [], wall).has("t")).toBe(false);
+    expect(placeLabels([tiny], []).has("t")).toBe(false);       // priority가 아니면 작은 노드는 생략
+    // priority는 편수가 작아도 먼저 자리를 잡는다 — 큰 노드가 비켜 간다
+    const big = ln("big", 500, 400, 10, 50);
+    const small = ln("s", 580, 400, 8, 1);                       // big의 R 자리 바로 오른쪽
+    const out = placeLabels([big, small], ["s"]);
+    expect(out.get("s")).toEqual({ x: labelCandidates(small)[0].x, y: labelCandidates(small)[0].y });
+    expect(out.get("big")).toEqual({ x: labelCandidates(big)[1].x, y: labelCandidates(big)[1].y }); // R은 s 원에 막혀 T
+    expect(placeLabels([small], ["zz"]).size).toBe(1);             // 화면에 없는 priority id는 무시
   });
 
-  it("동률(편수 같음)은 반지름 큰 쪽 → id asc", () => {
-    expect([...labelSet([sn("b", 10, 10, 9, 2), sn("a", 20, 20, 9, 2), sn("c", 30, 30, 12, 2)], [])]).toEqual(["c"]);
-    expect([...labelSet([sn("b", 10, 10, 9, 2), sn("a", 20, 20, 9, 2)], [])]).toEqual(["a"]);
+  it("겹치는 후보는 다음 후보로 간다(R→T→B→L)", () => {
+    const at = (c: LabelBox) => ({ x: c.x, y: c.y });
+    expect(placeLabels([A], []).get("a")).toEqual(at(R));
+    expect(placeLabels([A], [], [R]).get("a")).toEqual(at(T));
+    expect(placeLabels([A], [], [R, T]).get("a")).toEqual(at(B));
+    expect(placeLabels([A], [], [R, T, B]).get("a")).toEqual(at(L));
+    // LABEL_BOX_PAD 안쪽으로 스치기만 해도 겹침 — R 상자 오른쪽 2px 떨어진 상자
+    expect(placeLabels([A], [], [{ x: R.x + R.w + 2, y: R.y, w: 10, h: 14 }]).get("a")).toEqual(at(T));
+    expect(placeLabels([A], [], [{ x: R.x + R.w + 4, y: R.y, w: 10, h: 14 }]).get("a")).toEqual(at(R));
+  });
+
+  it("노드 원과 겹치는 자리는 피한다", () => {
+    const other = ln("o", 560, 400, 7, 1); // A의 R 상자(514~574) 안쪽에 원
+    const out = placeLabels([A, other], []);
+    expect(out.get("a")).toEqual({ x: T.x, y: T.y });
+    expect(circleHit(box(A, out.get("a")!), other.x, other.y, other.r + LABEL_NODE_PAD)).toBe(false);
+    // LABEL_NODE_PAD만큼 원을 키워 본다 — 원 가장자리가 R 상자 위쪽 모서리(y 393) − 여유 안에 들면 겹침
+    const above = ln("u", 540, 393 - LABEL_BOX_PAD - LABEL_NODE_PAD - 6 + 1, 6, 1);
+    expect(placeLabels([A, above], []).get("a")).not.toEqual({ x: R.x, y: R.y });
+    const clear = ln("u", 540, 393 - LABEL_BOX_PAD - LABEL_NODE_PAD - 6 - 1, 6, 1);
+    expect(placeLabels([A, clear], []).get("a")).toEqual({ x: R.x, y: R.y });
+  });
+
+  it("전부 막히면 생략", () => {
+    const out = placeLabels([A], [], [R, T, B, L]);
+    expect(out.has("a")).toBe(false);
+    // 노드 원으로 사방이 막혀도 생략
+    const ring = [ln("e", 545, 400, 12, 1), ln("n", 500, 364, 12, 1), ln("s", 500, 436, 12, 1), ln("w", 455, 400, 12, 1)];
+    expect(placeLabels([A, ...ring], []).has("a")).toBe(false);
+  });
+
+  it("껍질 라벨 상자가 먼저 점유한다", () => {
+    const hull: LabelBox = { x: 520, y: 380, w: 120, h: 15 };
+    const out = placeLabels([A], [], [hull]);
+    const got = box(A, out.get("a")!);
+    expect(got).not.toEqual(R);
+    expect(rectsHit(got, hull)).toBe(false);
+    // priority도 껍질 상자를 비켜 갈 수 있으면 비켜 간다(강제 R은 전부 막혔을 때만)
+    expect(rectsHit(box(A, placeLabels([A], ["a"], [hull]).get("a")!), hull)).toBe(false);
+  });
+
+  it("결정론", () => {
+    const nodes = Array.from({ length: 40 }, (_, i) =>
+      ln(`n${String(i).padStart(2, "0")}`, 300 + ((i * 37) % 400), 200 + ((i * 53) % 300), 6 + (i % 5), i % 4, 40 + (i % 3) * 20));
+    const first = placeLabels(nodes, ["n07", "n13"]);
+    expect([...placeLabels([...nodes].reverse(), ["n13", "n07"]).entries()]).toEqual([...first.entries()]);
+    expect([...placeLabels(nodes, ["n07", "n13"]).entries()]).toEqual([...first.entries()]);
+  });
+
+  it("기준 캔버스(1160×760)에서 격자 50px 노드 60개면 배치 수가 격자 방식보다 줄고 겹침 0", () => {
+    // 10열 × 6행, 간격 50px, 캔버스 가운데. 화면 반지름 12~20px(기준 뷰포트 s0≈0.97에서 nodeRadius + RING_W),
+    // 라벨 폭 90~110px(12px 라틴 16~18자 — ref-legibility §0 "라벨 폭 100px > 노드 간격 50px")
+    const nodes: LabelNode[] = [];
+    for (let row = 0; row < 6; row++)
+      for (let col = 0; col < 10; col++) {
+        const i = row * 10 + col;
+        nodes.push(ln(`g${String(i).padStart(2, "0")}`, 355 + col * 50, 255 + row * 50, 12 + (i % 9), 1 + (i % 9), 90 + (i % 3) * 10));
+      }
+    // 옛 격자 방식(100px 칸당 1개 — 겹침 검사 없음)의 라벨 수
+    const gridCount = new Set(nodes.filter((n) => n.r >= LABEL_MIN_R).map((n) => `${Math.floor(n.x / 100)}:${Math.floor(n.y / 100)}`)).size;
+    const out = placeLabels(nodes, []);
+    expect(gridCount).toBe(24);
+    expect(out.size).toBeGreaterThan(0);
+    expect(out.size).toBeLessThan(gridCount);
+    const boxes = [...out].map(([id, p]) => ({ id, b: box(nodes.find((n) => n.id === id)!, p) }));
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) expect(rectsHit(boxes[i].b, boxes[j].b)).toBe(false); // 라벨끼리 0
+    for (const { b } of boxes) for (const n of nodes) expect(circleHit(b, n.x, n.y, n.r)).toBe(false); // 라벨–노드 0
   });
 });
 

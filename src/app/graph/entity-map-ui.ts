@@ -4,8 +4,9 @@
  * 그래서 노드 환경 단위 테스트로 전부 검증한다(anchor-ui.ts 관례).
  * "use client" 파일이 아니다. 클라 컴포넌트가 import하는 평범한 모듈이고, import는 vocab·types·edges.cmpStr뿐이다(셋 다 DB 0).
  *
- * - 라벨(E14): 화면 LABEL_GRID_PX 격자 칸당 편수 최대 1개를 붙인다. 화면 반지름이 LABEL_MIN_R 미만이면 생략한다.
- *   always(선택·호버·이웃)는 격자와 무관하게 항상 붙고, 칸을 차지하지 않는다.
+ * - 라벨(E14 · 시인성 묶음 2026-09-25): 충돌 기반 탐욕 배치(placeLabels). 껍질 라벨 상자가 먼저 점유하고, priority(선택·호버·
+ *   이웃·ego) → 편수 desc 순으로 후보 R → T → B → L 중 이미 놓인 상자·모든 노드 원과 겹치지 않는 첫 자리를 고른다.
+ *   전부 막히면 생략(priority만 R 강제). 화면 반지름이 LABEL_MIN_R 미만이면 priority가 아닌 한 생략한다.
  * - 전환(E15): 선 페이드아웃 T_EDGE_FADE → 노드 이동 T_MOVE → 선 페이드인 T_EDGE_FADE 순이다.
  *   노드 이동은 ease-in-out이고 노드별 지연은 min(order·T_STAGGER, T_STAGGER_MAX)이다.
  *   선 알파는 노드와 무관한 전역 값이다. 그래서 페이드인은 최대 지연 기준으로 모든 노드가 도착한 뒤 한 번에 시작한다.
@@ -19,8 +20,8 @@
  *   연도 없는 논문은 범위가 전체일 때만 센다(기본 전체 보기에서 숫자가 서버 값과 같게).
  */
 import {
-  EDGE_W_MAX, EDGE_W_MIN, EGO_MIN_GAP, EGO_RINGS, EGO_RING_STEP, LABEL_GRID_PX, LABEL_MIN_R, T_EDGE_FADE, T_MOVE, T_STAGGER,
-  T_STAGGER_MAX,
+  EDGE_W_MAX, EDGE_W_MIN, EGO_MIN_GAP, EGO_RINGS, EGO_RING_STEP, LABEL_BOX_PAD, LABEL_MIN_R, LABEL_NODE_PAD, LABEL_PAD_PX,
+  T_EDGE_FADE, T_MOVE, T_STAGGER, T_STAGGER_MAX,
 } from "@/entity-map/vocab";
 import { cmpStr } from "@/entity-map/edges";
 import type { EntityEdge, EntityMap, LayoutKind, Lens, XY } from "@/entity-map/types";
@@ -30,18 +31,86 @@ export type ScreenNode = { id: string; x: number; y: number; r: number; papers: 
 /** 전환 전체 길이 — 페이드아웃 + 최대 지연 + 이동 + 페이드인(vocab 값에서 파생). */
 export const TRANSITION_TOTAL = T_EDGE_FADE + T_STAGGER_MAX + T_MOVE + T_EDGE_FADE;
 
-export function labelSet(nodes: ScreenNode[], always: Iterable<string>): Set<string> {
-  const keep = new Set(always);
-  const out = new Set<string>();
-  for (const n of nodes) if (keep.has(n.id)) out.add(n.id);
-  const taken = new Set<string>();
-  const order = [...nodes].sort((a, b) => b.papers - a.papers || b.r - a.r || cmpStr(a.id, b.id));
-  for (const n of order) {
-    if (out.has(n.id) || n.r < LABEL_MIN_R) continue;
-    const cell = `${Math.floor(n.x / LABEL_GRID_PX)}:${Math.floor(n.y / LABEL_GRID_PX)}`;
-    if (taken.has(cell)) continue;
-    taken.add(cell);
-    out.add(n.id);
+export type LabelBox = { x: number; y: number; w: number; h: number }; // 화면 px, (x, y) = 왼쪽 위
+export type LabelNode = ScreenNode & { w: number; h: number };           // w·h = 라벨 상자(말줄임 뒤 글자 폭 · 글자 크기 + 2)
+
+/** 노드 라벨 후보 상자 — R(오른쪽, 세로 가운데) → T(위 가운데) → B(아래 가운데) → L(왼쪽). 노드 원과 LABEL_PAD_PX 띄운다. */
+export function labelCandidates(n: LabelNode): LabelBox[] {
+  const gap = n.r + LABEL_PAD_PX;
+  return [
+    { x: n.x + gap, y: n.y - n.h / 2, w: n.w, h: n.h },
+    { x: n.x - n.w / 2, y: n.y - gap - n.h, w: n.w, h: n.h },
+    { x: n.x - n.w / 2, y: n.y + gap, w: n.w, h: n.h },
+    { x: n.x - gap - n.w, y: n.y - n.h / 2, w: n.w, h: n.h },
+  ];
+}
+
+const rectsHit = (a: LabelBox, b: LabelBox): boolean =>
+  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+/** 사각형–원 겹침(원 중심에서 사각형 위 가장 가까운 점까지 거리 < 반지름). 맞닿음은 겹침이 아니다. */
+const rectCircleHit = (b: LabelBox, cx: number, cy: number, rad: number): boolean => {
+  const dx = cx - Math.max(b.x, Math.min(cx, b.x + b.w));
+  const dy = cy - Math.max(b.y, Math.min(cy, b.y + b.h));
+  return dx * dx + dy * dy < rad * rad;
+};
+const BUCKET = 100; // 판정 가속 버킷(px) — 내부 구현(근처 칸만 비교). 결과에는 영향이 없다.
+
+/**
+ * 충돌 기반 탐욕 라벨 배치(Particle-based labeling·Vega label·Gephi avoidOverlap의 1단계). 반환 = 놓인 라벨의 왼쪽 위(화면 px).
+ * 순서: hullLabels(고정 — 먼저 점유) → priority(선택·호버·이웃·ego) → 편수 desc(동률 r desc → id asc). 각 노드는
+ * labelCandidates(R → T → B → L) 중 상자(+LABEL_BOX_PAD)가 놓인 상자·자기 외 모든 노드 원(r + LABEL_NODE_PAD)과 겹치지 않는
+ * 첫 후보를 채택한다(자기 원은 후보가 이미 LABEL_PAD_PX 띄운다). 전부 실패하면 생략 — priority는 R을 강제 채택(가려져도 이름은
+ * 있어야). r < LABEL_MIN_R는 priority가 아니면 생략. 입력 순서와 무관(결정론).
+ */
+export function placeLabels(
+  nodes: LabelNode[], priority: Iterable<string>, hullLabels: LabelBox[] = [],
+): Map<string, { x: number; y: number }> {
+  const pri = new Set(priority);
+  const cellsOf = (b: LabelBox, grow: number): string[] => {
+    const out: string[] = [];
+    for (let cx = Math.floor((b.x - grow) / BUCKET); cx <= Math.floor((b.x + b.w + grow) / BUCKET); cx++)
+      for (let cy = Math.floor((b.y - grow) / BUCKET); cy <= Math.floor((b.y + b.h + grow) / BUCKET); cy++) out.push(`${cx}:${cy}`);
+    return out;
+  };
+  const nodeGrid = new Map<string, number[]>();
+  let maxR = 0;
+  nodes.forEach((n, i) => {
+    const key = `${Math.floor(n.x / BUCKET)}:${Math.floor(n.y / BUCKET)}`;
+    nodeGrid.set(key, [...(nodeGrid.get(key) ?? []), i]);
+    maxR = Math.max(maxR, n.r);
+  });
+  const boxGrid = new Map<string, LabelBox[]>();
+  const occupy = (b: LabelBox) => {
+    for (const c of cellsOf(b, 0)) boxGrid.set(c, [...(boxGrid.get(c) ?? []), b]);
+  };
+  const free = (b: LabelBox, self: number): boolean => {
+    const p = { x: b.x - LABEL_BOX_PAD, y: b.y - LABEL_BOX_PAD, w: b.w + 2 * LABEL_BOX_PAD, h: b.h + 2 * LABEL_BOX_PAD };
+    for (const c of cellsOf(p, 0)) for (const q of boxGrid.get(c) ?? []) if (rectsHit(p, q)) return false;
+    for (const c of cellsOf(p, maxR + LABEL_NODE_PAD)) {
+      for (const i of nodeGrid.get(c) ?? []) {
+        if (i === self) continue;
+        const n = nodes[i];
+        if (rectCircleHit(p, n.x, n.y, n.r + LABEL_NODE_PAD)) return false;
+      }
+    }
+    return true;
+  };
+
+  for (const h of hullLabels) occupy(h);
+  const order = nodes.map((_, i) => i).sort((a, b) => {
+    const na = nodes[a], nb = nodes[b];
+    return Number(pri.has(nb.id)) - Number(pri.has(na.id)) || nb.papers - na.papers || nb.r - na.r || cmpStr(na.id, nb.id);
+  });
+  const out = new Map<string, { x: number; y: number }>();
+  for (const i of order) {
+    const n = nodes[i];
+    const isPri = pri.has(n.id);
+    if (out.has(n.id) || (!isPri && n.r < LABEL_MIN_R)) continue;
+    const cands = labelCandidates(n);
+    const chosen = cands.find((c) => free(c, i)) ?? (isPri ? cands[0] : null);
+    if (!chosen) continue;
+    occupy(chosen);
+    out.set(n.id, { x: chosen.x, y: chosen.y });
   }
   return out;
 }

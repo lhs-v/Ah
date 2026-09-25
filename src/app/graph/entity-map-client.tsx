@@ -6,7 +6,7 @@
 //   · 그리기: 상태가 바뀌면 한 프레임, 전환(배치 이동·크로스페이드·호버 페이드·연도 흐림)이 도는 동안만 rAF를 잇는다.
 //     유휴 상태에서 60fps로 도는 루프는 두지 않는다(drawRef가 "아직 움직이는 중"을 돌려줄 때만 다음 프레임 예약).
 //   · 좌표계: 월드 = MAP_W×MAP_H 상자(서버 배치 그대로) → 화면 맞춤 배율 s0·가운데 정렬 → 사용자 줌·팬 {k, tx, ty}.
-//   · 순수 계산(라벨 격자·전환 시각·히트·사다리꼴·링·범위 재계산·이웃·URL)은 entity-map-ui.ts가 하고 테스트한다.
+//   · 순수 계산(라벨 배치·전환 시각·히트·사다리꼴·링·범위 재계산·이웃·URL)은 entity-map-ui.ts가 하고 테스트한다.
 //   · import는 순수 모듈·타입뿐(클라 번들 규율). graph3-client에서는 아무것도 가져오지 않는다(3천 줄 클라 파일).
 //   · 색: 앵커 hue(서버가 palette로 준 값)·RESIDUAL_HUE·EDGE_INK(계보 인용 선 잉크 사본)·기존 CSS 변수만. 새 색 없음.
 //     연도 범위가 전체가 아니면 채움·링·활동 막대 색을 범위 안 논문의 앵커 비율(rangeStats.shareByNode)로 다시 센다(E9).
@@ -28,8 +28,8 @@ import { hullLabelAnchor } from "@/entity-map/hull";
 import { nodeRadius } from "@/graph/force-config";
 import { RESIDUAL_ANCHOR, RESIDUAL_HUE } from "@/anchors/palette";
 import {
-  dominantOf, edgeKey, edgeWidth, egoLayout, egoNeighbors, ellipsizePx, emptyState, entityUrl, hitTest, labelSet, neighborsOf,
-  rangeStats, ringArcs, taperedQuad, topLabelIds, transitionAt, type ScreenNode,
+  dominantOf, edgeKey, edgeWidth, egoLayout, egoNeighbors, ellipsizePx, emptyState, entityUrl, hitTest, neighborsOf, placeLabels,
+  rangeStats, ringArcs, taperedQuad, topLabelIds, transitionAt, type LabelBox, type ScreenNode,
 } from "./entity-map-ui";
 import { EntityMapLegend } from "./entity-map-legend";
 import { EntityMapCard, OthersCard } from "./entity-map-card";
@@ -43,6 +43,8 @@ type LayoutAnim = { start: number; from: Map<string, XY> };      // 배치 토�
 type Cross = { prev: EntityMap; layout: LayoutKind; start: number; pos: Map<string, XY> };
 type Fade = { from: number; to: number; t0: number };
 type Ink = { text: string; teal: string; border: string; bg: string }; // 캔버스용 CSS 변수 값(마운트 때 1회 읽기) — bg = 라벨 후광
+// 노드 라벨 배치 캐시(placeLabels 결과 · 화면 px 왼쪽 위). key·m이 같으면 팬 이동량(tx·ty 차이)만 더해 재사용한다.
+type LabelCache = { key: string; m: EntityMap | null; tx: number; ty: number; pos: Map<string, XY> };
 
 type Scene = {
   m: EntityMap;
@@ -67,6 +69,9 @@ type Scene = {
   egoSet: Set<string>;                    // 중심 + 이웃(egoLayout 결과 키)
   ink: Ink;
   alpha: number;                          // 장면 전체 알파(크로스페이드)
+  // 라벨 배치 캐시 — key = 줌 배율·캔버스 크기·배치·ego·연도 범위(노드 사이 상대 위치·반지름·글꼴이 바뀌는 것 전부. drawScene이
+  // 껍질 표시·priority 서명을 덧붙인다), tx·ty = 현재 팬. null = 매 프레임 새로 배치(배치 전환·크로스페이드 중 — 노드가 움직인다).
+  labels: { cache: LabelCache; key: string; tx: number; ty: number } | null;
 };
 
 const defaultMin = (l: Lens) => (l === "institution" ? INST_MIN_PAPERS : AUTHOR_MIN_PAPERS);
@@ -384,41 +389,73 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
   ringOf(s.selected, s.ink.teal, RING_W);
   if (s.hover !== s.selected) ringOf(s.hover, s.ink.text, EDGE_W_MIN);
 
-  // ⑧ 껍질 라벨 — 최상단 점(동률 x 최소) 위에 "기관명 · N명"(E8 상단 고정 라벨)
+  // ⑧ 껍질 라벨 — 최상단 점(동률 x 최소) 위에 "기관명 · N명"(E8 상단 고정 라벨). 상자는 ⑨ 배치가 먼저 점유하는 자리다.
+  const hullBoxes: LabelBox[] = [];
   if (hullDrawn) {
     ctx.fillStyle = s.ink.text;
     ctx.textAlign = "left";
     ctx.textBaseline = "bottom";
     ctx.font = FONT_HULL;
+    const hh = LABEL_FONT_PX + 1 + 2; // 껍질 라벨 글자 크기 + 2
     for (const h of m.hulls) {
       if (h.path.length === 0) continue;
       const q = toScreen(hullLabelAnchor(h.path)); // Task 2 — 최상단(동률 x 최소)
-      drawLabel(`${fitLabel(ctx, h.name).text} · ${h.members.length}명`, q.x, q.y - LABEL_PAD_PX, 1, 1, HULL_LABEL_HALO_W);
+      const text = `${fitLabel(ctx, h.name).text} · ${h.members.length}명`;
+      const y = q.y - LABEL_PAD_PX;
+      hullBoxes.push({ x: q.x, y: y - hh, w: ctx.measureText(text).width, h: hh });
+      drawLabel(text, q.x, y, 1, 1, HULL_LABEL_HALO_W);
     }
     ctx.font = FONT_DIM;
   }
 
-  // ⑨ 노드 라벨 — 100px 격자 칸당 편수 최대 1개·반지름 6px 미만 생략, 선택·호버·이웃은 예외(E14). px 말줄임, 전체 이름은 카드.
-  //   위계 2단: 편수 상위 LABEL_TOP_SHARE·선택·호버·이웃·ego = 600·잉크 100% / 나머지 400·잉크 LABEL_DIM_INK.
-  //   포커스 뷰(ego) 중에는 중심·이웃 밖 라벨을 그리지 않는다(흐림이 아니라 숨김).
+  // ⑨ 노드 라벨 — 충돌 기반 배치(placeLabels, E14): 껍질 라벨 상자 → priority(선택·호버·이웃·ego) → 편수 desc 순으로
+  //   R → T → B → L 중 라벨·노드 원과 안 겹치는 첫 자리. 전부 막히면 생략(priority는 R 강제). px 말줄임, 전체 이름은 카드.
+  //   위계 2단: 편수 상위 LABEL_TOP_SHARE·priority = 600·잉크 100% / 나머지 400·잉크 LABEL_DIM_INK.
+  //   포커스 뷰(ego) 중에는 중심·이웃 밖 라벨을 그리지 않는다(흐림이 아니라 숨김 — 배치 후보에서도 뺀다).
+  //   배치는 캐시한다(s.labels): 키가 같으면 팬 이동량(tx·ty 차이)만 더해 재사용 — 팬 중 라벨이 깜빡이지 않게(sigma 관례).
   const always = new Set<string>();
   if (s.selected) always.add(s.selected);
   if (s.hover) always.add(s.hover);
   if (s.focus) for (const id of s.neighbors) always.add(id);
-  for (const id of egoSet) always.add(id); // 포커스 뷰 중심·이웃은 격자 예외
+  for (const id of egoSet) always.add(id);
   const top = topLabelIds(m.nodes.map((n) => ({ id: n.id, papers: s.papersOf(n.id), slug: n.slug })), LABEL_TOP_SHARE);
   const labelable = s.ego != null ? screen.filter((sn) => egoSet.has(sn.id)) : screen;
-  const shownLabels = labelSet(labelable, always);
   const nameOf = new Map(m.nodes.map((n) => [n.id, n.name] as const));
+  const strongOf = (id: string) => top.has(id) || always.has(id);
+  const fitOf = (sn: ScreenNode) => {
+    ctx.font = strongOf(sn.id) ? FONT_TOP : FONT_DIM;
+    return fitLabel(ctx, nameOf.get(sn.id) ?? sn.id);
+  };
+  const lh = LABEL_FONT_PX + 2; // 노드 라벨 상자 높이
+  const placeNow = () => placeLabels(labelable.map((sn) => ({ ...sn, w: fitOf(sn).w, h: lh })), always, hullBoxes);
+  let placed: Map<string, XY>;
+  let dx = 0;
+  let dy = 0;
+  if (s.labels) {
+    const { cache, tx, ty } = s.labels;
+    const key = `${s.labels.key}|${hullDrawn ? "h" : "-"}|${[...always].sort().join(",")}`;
+    if (cache.m !== m || cache.key !== key) {
+      cache.m = m;
+      cache.key = key;
+      cache.tx = tx;
+      cache.ty = ty;
+      cache.pos = placeNow();
+    }
+    placed = cache.pos;
+    dx = tx - cache.tx;
+    dy = ty - cache.ty;
+  } else {
+    placed = placeNow();
+  }
   ctx.fillStyle = s.ink.text;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   for (const sn of labelable) {
-    if (!shownLabels.has(sn.id)) continue;
-    const strong = top.has(sn.id) || always.has(sn.id);
-    ctx.font = strong ? FONT_TOP : FONT_DIM;
-    const t = fitLabel(ctx, nameOf.get(sn.id) ?? sn.id).text;
-    drawLabel(t, sn.x + sn.r + LABEL_PAD_PX, sn.y, alphaOf.get(sn.id) ?? 1, strong ? 1 : LABEL_DIM_INK);
+    const p = placed.get(sn.id);
+    if (!p) continue;
+    const strong = strongOf(sn.id);
+    const t = fitOf(sn).text;
+    drawLabel(t, p.x + dx, p.y + dy + lh / 2, alphaOf.get(sn.id) ?? 1, strong ? 1 : LABEL_DIM_INK);
   }
 
   ctx.restore();
@@ -460,6 +497,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
   const dimInstantRef = useRef(false);  // 다음 흐림 갱신을 페이드 없이 즉시(포인터 드래그 경로)
   const screenRef = useRef<ScreenNode[]>([]);
   const posRef = useRef<Map<string, XY>>(new Map()); // 마지막 프레임 월드 좌표 — 배치 토글 시 from 스냅샷
+  const labelCacheRef = useRef<LabelCache>({ key: "", m: null, tx: 0, ty: 0, pos: new Map() }); // 노드 라벨 배치(팬 중 재사용)
   const inkRef = useRef<Ink>({ text: EDGE_INK, teal: EDGE_INK, border: EDGE_INK, bg: EDGE_INK });
   const mapRef = useRef<EntityMap | null>(null);
   const layoutRef = useRef<LayoutKind>(initialLayout);
@@ -703,7 +741,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
           papersOf: (id) => prevPapers.get(id) ?? 0, edgeCount: (e) => e.count, shareOf: (id) => prevShare.get(id) ?? [],
           rangeAlpha: () => 1,
           layers, hull, focus: null, focusAmt: 0, neighbors: new Set<string>(), selected: null, hover: null,
-          ego: null, egoSet: new Set<string>(), ink, alpha: 1 - p,
+          ego: null, egoSet: new Set<string>(), ink, alpha: 1 - p, labels: null,
         });
       } else {
         crossRef.current = null;
@@ -746,6 +784,14 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
       m: map, layout, pos: wp.pos, chromeAlpha: wp.edgeAlpha, settled: animRef.current == null, toScreen, scale,
       papersOf: derived.papersOf, edgeCount: derived.edgeCount, shareOf: derived.shareOf, rangeAlpha, layers, hull,
       focus, focusAmt, neighbors, selected, hover, ego: egoView ? ego : null, egoSet: egoView?.set ?? new Set<string>(), ink, alpha: p,
+      labels: animRef.current
+        ? null
+        : {
+            cache: labelCacheRef.current,
+            key: `${v.k}|${w}x${h}|${layout}|${egoView ? ego : ""}|${derived.range.join("-")}`,
+            tx: v.tx,
+            ty: v.ty,
+          },
     });
     return animating;
   };
