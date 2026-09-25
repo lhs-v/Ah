@@ -23,3 +23,14 @@
  *   `postgres(url, { max: 1, connection: { ...PG_CONNECTION, application_name: "…" } })`
  */
 export const PG_CONNECTION = { timezone: "UTC" } as const;
+
+/**
+ * URL만 받는 접속부(drizzle-kit의 dbCredentials.url — 내부에서 postgres(url)를 부른다)용: PG_CONNECTION을
+ * URL 쿼리로 싣는다. postgres.js는 자기 옵션이 아닌 쿼리 키를 세션 시작 파라미터로 보내므로
+ * `connection: PG_CONNECTION`과 같은 효과다(audit A25). 이 모듈은 import가 없어야 한다 — 루트
+ * drizzle.config.ts가 상대 경로로 부른다.
+ */
+export function withPgConnectionUrl(url: string): string {
+  const params = new URLSearchParams(PG_CONNECTION).toString();
+  return `${url}${url.includes("?") ? "&" : "?"}${params}`;
+}

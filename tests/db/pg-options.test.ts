@@ -13,7 +13,8 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { PG_CONNECTION } from "@/db/pg-options";
+import postgres from "postgres";
+import { PG_CONNECTION, withPgConnectionUrl } from "@/db/pg-options";
 
 describe("PG_CONNECTION", () => {
   it("세션 시간대는 UTC 한 값이다(여기 말고 다른 곳에 리터럴을 적지 않는다)", () => {
@@ -21,7 +22,29 @@ describe("PG_CONNECTION", () => {
   });
 });
 
-/** src·scripts의 모든 .ts/.tsx를 훑어 `postgres(` 호출이 있는 파일을 모은다. */
+describe("withPgConnectionUrl(audit A25 — URL만 받는 접속부: drizzle-kit)", () => {
+  // postgres.js는 URL 쿼리 중 자기 옵션이 아닌 키를 세션 시작 파라미터로 보낸다 — connection: PG_CONNECTION과 같은 효과.
+  // 인스턴스 생성만으로는 접속하지 않는다(첫 질의 때 연결) — 파싱된 options만 본다.
+  it("쿼리 없는 URL·있는 URL 모두 세션 tz가 UTC로 파싱된다", () => {
+    for (const url of ["postgres://u:p@localhost:5432/db", "postgres://u:p@localhost:5432/db?sslmode=disable"]) {
+      const sql = postgres(withPgConnectionUrl(url), { max: 1 });
+      expect(sql.options.connection).toMatchObject(PG_CONNECTION);
+      expect(sql.options.database).toBe("db");
+    }
+  });
+});
+
+const ROOT_CONFIG = /\.config\.(?:[cm]?[jt]s)$/;
+const SOURCE_EXT = /\.(?:tsx?|[cm][jt]s)$/;
+
+/** 루트 설정 파일(drizzle.config.ts 등) — src·scripts 밖이지만 DB에 붙는 프로세스(drizzle-kit)의 접속부다. */
+function rootConfigFiles(): Array<{ file: string; text: string }> {
+  return fs.readdirSync(process.cwd(), { withFileTypes: true })
+    .filter((e) => e.isFile() && ROOT_CONFIG.test(e.name))
+    .map((e) => ({ file: e.name, text: fs.readFileSync(path.join(process.cwd(), e.name), "utf8") }));
+}
+
+/** src·scripts의 모든 .ts/.tsx/.mts/.mjs/.cts/.cjs와 루트 설정 파일을 훑어 `postgres(` 호출이 있는 파일을 모은다. */
 function sourcesWithPostgresCall(): Array<{ file: string; text: string }> {
   const roots = ["src", "scripts"].map((d) => path.join(process.cwd(), d));
   const out: Array<{ file: string; text: string }> = [];
@@ -29,7 +52,7 @@ function sourcesWithPostgresCall(): Array<{ file: string; text: string }> {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const p = path.join(dir, e.name);
       if (e.isDirectory()) { walk(p); continue; }
-      if (!/\.tsx?$/.test(e.name)) continue;
+      if (!SOURCE_EXT.test(e.name)) continue;
       const text = fs.readFileSync(p, "utf8");
       // 선언(`import postgres from`)이 아니라 **호출**만 — `postgres(url, …)` 꼴.
       // 앞 글자를 배제하는 이유: `\b`만 쓰면 `drizzle-orm/node-postgres`의 타입 import까지 걸린다.
@@ -37,8 +60,17 @@ function sourcesWithPostgresCall(): Array<{ file: string; text: string }> {
     }
   };
   for (const r of roots) walk(r);
+  for (const f of rootConfigFiles()) if (/(?:^|[^\w.$\-/])postgres\s*\(/m.test(f.text)) out.push(f);
   return out;
 }
+
+describe("루트 설정 파일의 DB 접속부(audit A25)", () => {
+  it("DATABASE_URL을 읽는 설정 파일은 PG_CONNECTION 파생 URL(withPgConnectionUrl)을 쓴다 — drizzle-kit 세션도 UTC", () => {
+    const readers = rootConfigFiles().filter((f) => f.text.includes("DATABASE_URL"));
+    expect(readers.map((f) => f.file)).toContain("drizzle.config.ts"); // 스캔이 조용히 0건이 되지 않게
+    expect(readers.filter((f) => !f.text.includes("withPgConnectionUrl")).map((f) => f.file)).toEqual([]);
+  });
+});
 
 describe("postgres() 호출부 전수성(트립와이어)", () => {
   const files = sourcesWithPostgresCall();
