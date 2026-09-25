@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Paper Wiki 구조 — 원천 · 코퍼스 · 잡 · 엔티티 · 화면",
+    "quality_profile": "showcase",
+    "viewBox": [1350, 640],
+    "views": [
+      {
+        "id": "corpus-path",
+        "label": "C · 코퍼스 유입",
+        "focus": ["sources", "collect", "corpus_db", "embed"],
+        "note": "S2 · arXiv Atom · GitHub · HF · PDF가 수집 스텝을 거쳐 Postgres 코퍼스 표로 멱등 교체된다."
+      },
+      {
+        "id": "job-loop",
+        "label": "O · 상주 데몬",
+        "focus": ["runner", "cli_llm", "job_state", "jobs_page", "corpus_db", "knowledge_db"],
+        "note": "notes:run 한 프로세스가 잡 13개를 라운드로빈으로 돌리고, 정책은 llm_policy · job_policy, 이력은 job_runs."
+      },
+      {
+        "id": "reading-surfaces",
+        "label": "R·E·M · 화면",
+        "focus": ["knowledge_db", "pages", "map", "cli_llm"],
+        "note": "웹은 로더로 읽고 쓰기는 API로만 — Q&A · 설명 라우트도 데몬과 같은 llm-exec 경로를 탄다."
+      }
+    ]
+  },
+  "components": [
+    { "id": "embed", "type": "external", "label": "Ollama (로컬)", "sublabel": "mxbai 임베딩 전용", "pos": [305, 80], "size": [190, 76] },
+    { "id": "cli_llm", "type": "external", "label": "claude / codex CLI", "sublabel": "src/jobs/llm-exec.ts", "brand": "claude", "pos": [855, 80], "size": [190, 76] },
+    { "id": "pages", "type": "frontend", "label": "Next.js 16 웹", "sublabel": "서재 · 리더 · 인박스 · 엔티티", "pos": [1130, 80], "size": [190, 76] },
+    { "id": "sources", "type": "external", "label": "외부 원천", "sublabel": "S2 · arXiv · GitHub · HF · PDF", "pos": [30, 300], "size": [190, 76] },
+    { "id": "collect", "type": "backend", "label": "C · 수집 스텝", "sublabel": "ingest 스텝 · 메타 폴백 사슬", "pos": [305, 300], "size": [190, 76] },
+    { "id": "corpus_db", "type": "database", "label": "C · 코퍼스 표", "sublabel": "papers · citations · venues", "brand": "postgresql", "pos": [580, 300], "size": [190, 76] },
+    { "id": "runner", "type": "backend", "label": "O · 상주 데몬", "sublabel": "notes:run · 잡 13 라운드로빈", "tag": "Ah-NotesRunner", "pos": [855, 300], "size": [190, 76] },
+    { "id": "knowledge_db", "type": "database", "label": "K·E · 지식 · 엔티티", "sublabel": "노트 · 절 · 엔티티 · 앵커", "brand": "postgresql", "pos": [1130, 300], "size": [190, 76] },
+    { "id": "jobs_page", "type": "frontend", "label": "O · /status/jobs", "sublabel": "잡 표 · 전역 정책 · 이력", "pos": [580, 520], "size": [190, 76] },
+    { "id": "job_state", "type": "database", "label": "O · 정책 · 이력", "sublabel": "llm_policy · job_policy · job_runs", "brand": "postgresql", "pos": [855, 520], "size": [190, 76] },
+    { "id": "map", "type": "frontend", "label": "M · /graph 지도", "sublabel": "계보·군집·기관·저자·개념·출처", "pos": [1130, 520], "size": [190, 76] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "C · 코퍼스", "wraps": ["collect", "corpus_db"], "pad": 22 },
+    { "kind": "region", "label": "O · 운영", "wraps": ["jobs_page", "job_state"], "pad": 22 }
+  ],
+  "connections": [
+    { "id": "harvest-in", "from": "sources", "to": "collect", "label": "API · 파일", "variant": "emphasis" },
+    { "id": "idempotent-write", "from": "collect", "to": "corpus_db", "label": "멱등 교체", "variant": "emphasis" },
+    { "id": "embed-call", "from": "collect", "to": "embed", "label": "임베딩", "variant": "dashed" },
+    { "id": "corpus-to-jobs", "from": "corpus_db", "to": "runner", "label": "재료", "variant": "emphasis" },
+    { "id": "jobs-write", "from": "runner", "to": "knowledge_db", "label": "노트 · 절 · 검증", "variant": "emphasis" },
+    { "id": "jobs-llm", "from": "runner", "to": "cli_llm", "label": "프롬프트 → JSON" },
+    { "id": "jobs-state", "from": "runner", "to": "job_state", "label": "정책 · 이력", "labelAt": [950, 448] },
+    { "id": "policy-api", "from": "jobs_page", "to": "job_state", "label": "정책 API" },
+    { "id": "entity-pages", "from": "knowledge_db", "to": "pages", "label": "로더", "variant": "emphasis" },
+    { "id": "entity-map", "from": "knowledge_db", "to": "map", "label": "요청당 조립", "variant": "emphasis", "labelAt": [1225, 448] },
+    { "id": "web-qa", "from": "pages", "to": "cli_llm", "label": "Q&A · 설명", "variant": "dashed" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "저장 · 실행",
+      "items": [
+        "Postgres 17(세션 UTC) + Drizzle — 테스트는 PGlite",
+        "상주 데몬 하나: scripts/note-run.ts(notes:run · 작업 스케줄러 Ah-NotesRunner)",
+        "잡 13: note · suggest · enrich · verify ×3 · curate · cwc · github · conferences · s2 · authors · rebuild"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "LLM 경계",
+      "items": [
+        "텍스트 생성은 claude / codex CLI뿐 — src/jobs/llm-exec.ts 한 벌",
+        "데몬 잡과 웹 Q&A · 설명 라우트가 같은 경로를 쓴다",
+        "Ollama는 mxbai 임베딩 전용"
+      ]
+    }
+  ]
+}
