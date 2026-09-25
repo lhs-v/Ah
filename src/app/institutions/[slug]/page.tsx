@@ -8,6 +8,7 @@ import { latestLlmReview, loadEntityHistory } from "@/classify/entity-history";
 import { providerPausedFor } from "@/jobs/manual-request";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
 import { loadPaperAnchors } from "@/anchors/load";
+import { loadInstitutionContext } from "@/institutions/rebuild";
 import { EntitySectionsView } from "@/app/entity-sections-view";
 import { EntityRefreshButton } from "@/app/entity-refresh-button";
 import { entityRefreshState } from "@/app/entity-refresh-state";
@@ -31,7 +32,9 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
   const { from } = await props.searchParams;
   // 앵커 로더는 요청당 1회(앵커 묶음) — 상세(궤적·areaMeta)와 라이브 스냅샷(byYearArea)이 같은 view를 본다.
   const anchorView = await loadPaperAnchors(db);
-  const detail = await institutionDetail(db, decodeURIComponent(slug), anchorView);
+  // 기관 전량·별칭 원장도 요청당 1회(감사 A76) — 상세(이동·궤적)와 라이브 스냅샷이 같은 값을 나눠 쓴다.
+  const institutionCtx = await loadInstitutionContext(db);
+  const detail = await institutionDetail(db, decodeURIComponent(slug), anchorView, institutionCtx);
   if (!detail) notFound();
 
   const back = backTarget(from, "/institutions");
@@ -52,7 +55,8 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
 
   // "마지막 갱신 이후 달라진 것"은 **라이브 계산**이다(D19): 저장된 profile_snapshot은 apply 시점의 감사값이라
   // 둘을 빼면 갱신 직후 영구히 0이 된다. 지금 서재를 세어(computeInstitutionSnapshot) 갱신 시점 base와 뺀다.
-  const liveSnapshot = await computeInstitutionSnapshot(db, detail.institutionId, anchorView);
+  //   궤적은 상세가 같은 기관·같은 view로 이미 계산했다 — 다시 계산하지 않고 넘긴다.
+  const liveSnapshot = await computeInstitutionSnapshot(db, detail.institutionId, anchorView, { ...institutionCtx, trajectory: detail.trajectory });
   const diffLine = formatInstitutionDiff(diffInstitutionSnapshots(detail.profileSnapshotAtRefresh, liveSnapshot));
 
   const lockedSectionCount = SECTION_KEYS.filter((k) => detail.sections[k]?.lockedAt != null).length;

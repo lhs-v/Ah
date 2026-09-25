@@ -12,16 +12,22 @@
 import { eq, inArray } from "drizzle-orm";
 import { authors, paperAuthors, paperInstitutions, papers, type InstitutionProfileSnapshot } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { aliasKey, loadAliasMap } from "./rebuild";
-import { institutionTrajectory, resolveInstitutionId } from "./trajectory";
+import { aliasKey, loadAliasMap, type InstitutionPreload } from "./rebuild";
+import { institutionTrajectory, resolveInstitutionId, type TrajectoryCell } from "./trajectory";
 import type { AnchorsView } from "@/anchors/load";
 import { cmpStr } from "@/lib/cmp";
 import { yearStr } from "@/lib/year";
 
 const TOP_AUTHORS = 10;
 
-export async function computeInstitutionSnapshot(db: Db, institutionId: string, view?: AnchorsView): Promise<InstitutionProfileSnapshot> {
-  const target = await resolveInstitutionId(db, institutionId);
+/**
+ * pre: 같은 요청에서 이미 읽은 기관 전량·별칭 맵(InstitutionPreload)과, 같은 기관·같은 view로 이미 계산한 궤적
+ * (`trajectory` — institutionDetail이 낸 것)을 넘기면 다시 읽거나 다시 계산하지 않는다(결과 동일, 감사 A76).
+ */
+export async function computeInstitutionSnapshot(
+  db: Db, institutionId: string, view?: AnchorsView, pre?: InstitutionPreload & { trajectory?: TrajectoryCell[] },
+): Promise<InstitutionProfileSnapshot> {
+  const target = await resolveInstitutionId(db, institutionId, pre?.insts);
   const linked = await db
     .select({ paperId: paperInstitutions.paperId, publicationDate: papers.publicationDate })
     .from(paperInstitutions)
@@ -32,7 +38,7 @@ export async function computeInstitutionSnapshot(db: Db, institutionId: string, 
     return { takenAt, paperCount: 0, authorCount: 0, byYearArea: {}, topAuthors: [], latestYear: null };
   }
 
-  const aliasMap = await loadAliasMap(db);
+  const aliasMap = pre?.aliasMap ?? (await loadAliasMap(db, pre?.insts));
   const paRows = await db
     .select({ authorId: paperAuthors.authorId, affiliations: paperAuthors.affiliations, slug: authors.slug, name: authors.name })
     .from(paperAuthors)
@@ -51,7 +57,7 @@ export async function computeInstitutionSnapshot(db: Db, institutionId: string, 
     .slice(0, TOP_AUTHORS);
 
   const byYearArea: Record<string, Record<string, number>> = {};
-  for (const c of await institutionTrajectory(db, target, view)) {
+  for (const c of pre?.trajectory ?? (await institutionTrajectory(db, target, view, pre))) {
     (byYearArea[c.year] ??= {})[c.area] = c.count;
   }
   const years = linked.map((l) => yearStr(l.publicationDate)).filter((y): y is string => !!y);

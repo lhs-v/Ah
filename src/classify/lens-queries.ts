@@ -44,7 +44,7 @@ import {
   descriptionFromSections, loadEntitySections, type EntitySectionEntry, type ResolvedDescription,
 } from "@/classify/entity-description";
 import { computeOverlap } from "@/verify/author/local-evidence";
-import { aliasKey, loadAliasMap } from "@/institutions/rebuild";
+import { aliasKey, loadAliasMap, loadInstitutionsById, type InstitutionPreload } from "@/institutions/rebuild";
 import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
 import { institutionTrajectory } from "@/institutions/trajectory";
 import { loadPaperAnchors, paperAnchorOf, type AnchorsView } from "@/anchors/load";
@@ -1049,12 +1049,14 @@ export async function orphanAliases(db: Db): Promise<InstitutionAliasRow[]> {
 }
 
 /** 기관 상세: slug 미존재 시 null(page가 notFound). 흡수된 기관도 페이지가 있어야 "흡수처로" 안내가 설 자리가
- *  있다(저자가 ambiguous에도 페이지를 주는 것과 같은 판단 — authorDetail 도크). */
-export async function institutionDetail(db: Db, slug: string, view?: AnchorsView): Promise<InstitutionDetail | null> {
+ *  있다(저자가 ambiguous에도 페이지를 주는 것과 같은 판단 — authorDetail 도크).
+ *  pre: 같은 요청에서 이미 읽은 기관 전량·별칭 맵(loadInstitutionContext) — 넘기면 이동·궤적까지 그 값을 나눠 쓰고,
+ *  없으면 여기서 **한 번** 읽어 나눠 쓴다(감사 A76: 전엔 기관 전량 4회·별칭 2회를 읽었다. 결과는 같다). */
+export async function institutionDetail(db: Db, slug: string, view?: AnchorsView, pre?: InstitutionPreload): Promise<InstitutionDetail | null> {
   const [inst] = await db.select().from(institutions).where(eq(institutions.slug, slug));
   if (!inst) return null;
-  const all = await db.select({ id: institutions.id, slug: institutions.slug, name: institutions.name }).from(institutions);
-  const metaById = new Map(all.map((r) => [r.id, r]));
+  const insts = pre?.insts ?? (await loadInstitutionsById(db));
+  const metaById = insts;
   const metaOf = (id: string | null) => (id == null ? null : metaById.get(id) ?? null);
 
   // ⑥ 서재 논문 — 연도 오름 nulls last → 제목 오름(conceptDetail.usage·authorDetail과 같은 정렬).
@@ -1076,7 +1078,7 @@ export async function institutionDetail(db: Db, slug: string, view?: AnchorsView
     .where(inArray(paperAuthors.paperId, paperIds))
     .orderBy(asc(paperAuthors.position));
 
-  const aliasMap = await loadAliasMap(db);
+  const aliasMap = pre?.aliasMap ?? (await loadAliasMap(db, insts));
   // 한 행(논문·저자)의 affiliations 중 하나라도 이 기관으로 접히면 소속 저자(재구축 ①과 같은 규칙 — 행당 1회).
   const foldsHere = (raws: string[]) => raws.some((raw) => aliasMap.get(aliasKey(raw)) === inst.id);
   const mineByPaper = new Map<string, InstitutionPaperRow["authors"]>();
@@ -1105,7 +1107,7 @@ export async function institutionDetail(db: Db, slug: string, view?: AnchorsView
   const authorRows = [...authorAgg.values()].sort((a, b) => b.papers - a.papers || cmpStr(a.name, b.name));
 
   // ⑧ 유입·유출 — T3 결정론 함수를 이 기관으로 거른다(그래프 계약과 같은 원천 하나).
-  const moves = await institutionMovements(db);
+  const moves = await institutionMovements(db, { insts, aliasMap });
   const toRow = (m: InstitutionMove, otherId: string | null): InstitutionMoveRow => ({
     authorSlug: m.authorSlug, authorName: m.authorName,
     otherSlug: metaOf(otherId)?.slug ?? null, otherName: metaOf(otherId)?.name ?? "(미상)",
@@ -1118,7 +1120,7 @@ export async function institutionDetail(db: Db, slug: string, view?: AnchorsView
   //   색 = 앵커 position 팔레트(AnchorStat.hue — 새 색 발명 금지). 잔여("residual")는 areaMeta에 싣지 않는다 — 막대가 muted 회색·
   //   RESIDUAL_ANCHOR.name으로 떨군다(trajectory-bars).
   const anchorView = view ?? (await loadPaperAnchors(db));
-  const trajectory = await institutionTrajectory(db, inst.id, anchorView);
+  const trajectory = await institutionTrajectory(db, inst.id, anchorView, { insts });
   const areaMeta: InstitutionDetail["areaMeta"] = {};
   for (const a of anchorView.anchors) areaMeta[a.id] = { name: a.name, hue: a.hue, position: a.position };
 

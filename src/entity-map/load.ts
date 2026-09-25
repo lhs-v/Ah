@@ -44,10 +44,11 @@ async function institutionMaterial(db: Db, insts: Map<string, InstitutionRow>, r
       hullGroup: null,
     }))
     .sort((a, b) => cmpStr(a.slug, b.slug));
-  const [links, rawMoves, aliasMap, affRows] = await Promise.all([
+  // 별칭 맵은 한 번 읽어 이동 계산과 근거 매핑이 나눠 쓴다(감사 A76 — 전엔 institutionMovements가 기관 전량·별칭을 다시 읽었다).
+  const aliasMap = await loadAliasMap(db, insts);
+  const [links, rawMoves, affRows] = await Promise.all([
     db.select({ paperId: paperInstitutions.paperId, entityId: paperInstitutions.institutionId }).from(paperInstitutions),
-    institutionMovements(db),
-    loadAliasMap(db, insts),
+    institutionMovements(db, { insts, aliasMap }),
     db.select({ authorId: paperAuthors.authorId, paperId: paperAuthors.paperId, affiliation: paperAuthors.affiliation })
       .from(paperAuthors).where(isNotNull(paperAuthors.affiliation)),
   ]);

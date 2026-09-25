@@ -12,21 +12,20 @@ import { paperInstitutions, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { loadPaperAnchors, paperAnchorOf, type AnchorsView } from "@/anchors/load";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
-import { loadInstitutionsById, resolveMerged } from "./rebuild";
+import { loadInstitutionsById, resolveMerged, type InstitutionPreload, type InstitutionRow } from "./rebuild";
 import { cmpStr } from "@/lib/cmp";
 import { yearStr } from "@/lib/year";
 
 export type TrajectoryCell = { year: string; area: string; count: number };
 
-
-/** 흡수처 해소된 기관 id — snapshot.ts도 같은 해소를 쓴다. */
-export async function resolveInstitutionId(db: Db, institutionId: string): Promise<string> {
-  const insts = await loadInstitutionsById(db);
+/** 흡수처 해소된 기관 id — snapshot.ts도 같은 해소를 쓴다. insts: 같은 요청에서 이미 읽은 기관 전량(없으면 읽는다). */
+export async function resolveInstitutionId(db: Db, institutionId: string, preInsts?: Map<string, InstitutionRow>): Promise<string> {
+  const insts = preInsts ?? (await loadInstitutionsById(db));
   return resolveMerged(institutionId, new Map([...insts.values()].map((i) => [i.id, i.mergedIntoId] as const)));
 }
 
-export async function institutionTrajectory(db: Db, institutionId: string, view?: AnchorsView): Promise<TrajectoryCell[]> {
-  const target = await resolveInstitutionId(db, institutionId);
+export async function institutionTrajectory(db: Db, institutionId: string, view?: AnchorsView, pre?: InstitutionPreload): Promise<TrajectoryCell[]> {
+  const target = await resolveInstitutionId(db, institutionId, pre?.insts);
   const linked = await db
     .select({ paperId: paperInstitutions.paperId, publicationDate: papers.publicationDate })
     .from(paperInstitutions)

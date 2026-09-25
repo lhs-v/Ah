@@ -12,7 +12,7 @@
 import { eq, isNotNull } from "drizzle-orm";
 import { authors, paperAuthors, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { aliasKey, loadAliasMap, loadInstitutionsById } from "./rebuild";
+import { aliasKey, loadAliasMap, type InstitutionPreload } from "./rebuild";
 import { cmpStr } from "@/lib/cmp";
 import { yearStr } from "@/lib/year";
 
@@ -23,10 +23,9 @@ export type InstitutionMove = {
   source: "paper" | "current";    // 도착 칸의 원천
 };
 
-
-export async function institutionMovements(db: Db): Promise<InstitutionMove[]> {
-  const insts = await loadInstitutionsById(db);
-  const aliasMap = await loadAliasMap(db, insts);
+/** pre: 같은 요청에서 이미 읽은 별칭 맵(또는 기관 전량)을 넘기면 다시 읽지 않는다(InstitutionPreload — 결과 동일). */
+export async function institutionMovements(db: Db, pre?: InstitutionPreload): Promise<InstitutionMove[]> {
+  const aliasMap = pre?.aliasMap ?? (await loadAliasMap(db, pre?.insts));
   const rows = await db
     .select({ authorId: paperAuthors.authorId, affiliation: paperAuthors.affiliation, publicationDate: papers.publicationDate, title: papers.title })
     .from(paperAuthors)

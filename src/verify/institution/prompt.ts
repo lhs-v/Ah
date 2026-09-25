@@ -15,6 +15,7 @@ import { loadEntitySections } from "@/classify/entity-description";
 import { ENRICH_SECTION_LABELS } from "@/notes/prompts";
 import { computeInstitutionSnapshot, diffInstitutionSnapshots, formatInstitutionDiff } from "@/institutions/snapshot";
 import { institutionTrajectory } from "@/institutions/trajectory";
+import { loadInstitutionContext } from "@/institutions/rebuild";
 import { loadPaperAnchors } from "@/anchors/load";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
@@ -109,9 +110,11 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
 
   // ② 결정론 스냅샷·궤적·서재 논문(T3). 앵커 로더는 1회 — 스냅샷(byYearArea)과 궤적이 같은 view를 본다(앵커 묶음).
   //    궤적 키는 anchorId(R17)라 프롬프트엔 **이름**으로 싣는다(uuid는 모델에게 뜻이 없다) — 잔여는 RESIDUAL_ANCHOR.name.
+  //    기관 전량·별칭 원장도 1회(감사 A76) — 궤적·스냅샷·이동이 나눠 쓰고, 스냅샷은 궤적을 다시 계산하지 않는다.
   const anchorView = await loadPaperAnchors(db);
-  const snap = await computeInstitutionSnapshot(db, row.id, anchorView);
-  const traj = await institutionTrajectory(db, row.id, anchorView);
+  const institutionCtx = await loadInstitutionContext(db);
+  const traj = await institutionTrajectory(db, row.id, anchorView, institutionCtx);
+  const snap = await computeInstitutionSnapshot(db, row.id, anchorView, { ...institutionCtx, trajectory: traj });
   const anchorNameOf = new Map(anchorView.anchors.map((a) => [a.id, a.name] as const));
   const areaLabel = (key: string) => anchorNameOf.get(key) ?? RESIDUAL_ANCHOR.name;
   const byYear = new Map<string, { label: string; count: number }[]>();
@@ -127,7 +130,7 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
     `[${i + 1}] ${p.title?.trim() || "(제목 없음)"} (${yearStr(p.date) ?? "연도 미상"}${p.venue ? ` · ${p.venue}` : ""}) · ${p.via === "paper_org" ? "논문 기관 표기" : `소속 저자 ${p.authorCount}명`}`).join("\n");
 
   // ③ 유입·유출 요약(T3 institutionMovements — 전체 이동에서 이 기관 것만).
-  const moves = await institutionMovements(db);
+  const moves = await institutionMovements(db, institutionCtx);
   const inbound = moves.filter((m) => m.toId === row.id);
   const outbound = moves.filter((m) => m.fromId === row.id);
   const otherIds = [...new Set([...inbound.map((m) => m.fromId), ...outbound.map((m) => m.toId)])];

@@ -52,6 +52,18 @@ export async function loadAliasMap(db: Db, institutionsById?: Map<string, Instit
   return map;
 }
 
+/**
+ * 한 요청 안에서 기관 전량·별칭 원장을 **한 번만** 읽어 여러 로더에 넘기는 손잡이(감사 A76 — 기관 상세 한 번에
+ * 기관 전량 6회·별칭 3회를 읽던 것). 전부 선택 인자다: 없으면 각 로더가 전처럼 스스로 읽고, 있으면 그 값을 쓴다
+ * (결과는 같다 — tests/institutions/preload.test.ts). 넘기는 쪽은 같은 요청 안에서 읽은 값만 넘긴다.
+ */
+export type InstitutionPreload = { insts?: Map<string, InstitutionRow>; aliasMap?: Map<string, string> };
+
+export async function loadInstitutionContext(db: Db): Promise<Required<InstitutionPreload>> {
+  const insts = await loadInstitutionsById(db);
+  return { insts, aliasMap: await loadAliasMap(db, insts) };
+}
+
 type LinkRow = typeof paperInstitutions.$inferInsert;
 
 /**
