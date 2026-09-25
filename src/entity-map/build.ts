@@ -26,7 +26,8 @@
  *   인용·공저·이동 입력과 최종 엣지는 id 코드유닛 순으로 정렬한다.
  */
 import { nodeRadius } from "@/graph/force-config";
-import { citationEdges, coauthorEdges, cmpStr, moveEdges, normalize, pruneForPayload, selectShown, type PaperMembers } from "./edges";
+import { citationEdges, coauthorEdges, moveEdges, normalize, pruneForPayload, selectShown, type PaperMembers } from "./edges";
+import { cmpStr } from "@/lib/cmp";
 import { forceLayout } from "./force-layout";
 import { hullPath } from "./hull";
 import { timeLayout } from "./time-layout";

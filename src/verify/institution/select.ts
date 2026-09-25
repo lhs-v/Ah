@@ -15,6 +15,7 @@ import { and, asc, desc, eq, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { INSTITUTION_ENTITY_MIN_PAPERS, INSTITUTION_PROMOTE_BATCH, INSTITUTION_VERIFY_MAX_ATTEMPTS, institutionAliases, institutions, paperInstitutions } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { VerifierSelection } from "@/verify/verifier";
+import { cmpStr } from "@/lib/cmp";
 
 export type InstitutionTarget =
   | { mode: "promote"; batchId: string; raws: string[] }
@@ -22,7 +23,6 @@ export type InstitutionTarget =
 export type PromoteTarget = Extract<InstitutionTarget, { mode: "promote" }>;
 export type ProfileTarget = Extract<InstitutionTarget, { mode: "initial" | "refresh" }>;
 
-const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 export function promoteBatchId(raws: readonly string[]): string {
   return `promote-${createHash("sha1").update(raws.join("\n")).digest("hex").slice(0, 8)}`;
@@ -35,7 +35,7 @@ export async function selectInstitutionTargets(db: Db, limit: number): Promise<V
   // ① 승격 묶음
   const pending = await db.select({ raw: institutionAliases.raw }).from(institutionAliases)
     .where(and(eq(institutionAliases.source, "pending"), lt(institutionAliases.verifyAttempts, INSTITUTION_VERIFY_MAX_ATTEMPTS)));
-  const raws = pending.map((r) => r.raw).sort(byCodeUnit);
+  const raws = pending.map((r) => r.raw).sort(cmpStr);
   const batches: InstitutionTarget[] = [];
   for (let i = 0; i < raws.length; i += INSTITUTION_PROMOTE_BATCH) {
     const chunk = raws.slice(i, i + INSTITUTION_PROMOTE_BATCH);

@@ -11,12 +11,12 @@
  */
 import { GENERIC_SHARE, PROPOSAL_LIMIT, type AnchorKind } from "./vocab";
 import type { AnchorInput } from "./assign";
+import { cmpStr } from "@/lib/cmp";
 
 export type EntityLink = { paperId: string; kind: AnchorKind; entityId: string; name: string; slug: string };
 export type Proposal = { kind: AnchorKind; entityId: string; name: string; slug: string; residualCount: number };
 export type ProposalFocus = { totalPapers: number; linkedTotal: ReadonlyMap<string, number> };
 
-const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 export function promotionProposals(
   residualIds: readonly string[], links: readonly EntityLink[], anchors: readonly AnchorInput[], limit = PROPOSAL_LIMIT,
@@ -41,6 +41,6 @@ export function promotionProposals(
   return [...acc.values()]
     .map(({ p, papers }) => ({ ...p, residualCount: papers.size }))
     .filter((p) => !isGeneric(p))
-    .sort((a, b) => taskRank(a) - taskRank(b) || b.residualCount - a.residualCount || cmp(a.name, b.name) || cmp(a.kind, b.kind) || cmp(a.entityId, b.entityId))
+    .sort((a, b) => taskRank(a) - taskRank(b) || b.residualCount - a.residualCount || cmpStr(a.name, b.name) || cmpStr(a.kind, b.kind) || cmpStr(a.entityId, b.entityId))
     .slice(0, limit);
 }

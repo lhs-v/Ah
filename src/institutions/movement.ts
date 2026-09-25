@@ -13,6 +13,7 @@ import { eq, isNotNull } from "drizzle-orm";
 import { authors, paperAuthors, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { aliasKey, loadAliasMap, loadInstitutionsById } from "./rebuild";
+import { cmpStr } from "@/lib/cmp";
 
 export type InstitutionMove = {
   authorId: string; authorSlug: string; authorName: string;
@@ -21,7 +22,6 @@ export type InstitutionMove = {
   source: "paper" | "current";    // 도착 칸의 원천
 };
 
-const cmpStr = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 export async function institutionMovements(db: Db): Promise<InstitutionMove[]> {
   const insts = await loadInstitutionsById(db);

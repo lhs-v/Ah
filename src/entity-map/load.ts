@@ -28,7 +28,7 @@ import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
 import { institutionMovements } from "@/institutions/movement";
 import { aliasKey, loadAliasMap, loadInstitutionsById, resolveMerged, type InstitutionRow } from "@/institutions/rebuild";
 import { buildEntityMap, type BuildInput } from "./build";
-import { cmpStr } from "./edges";
+import { cmpStr } from "@/lib/cmp";
 import type { EntityMap, Lens } from "./types";
 
 export function yearOf(publicationDate: string | null): number | null {

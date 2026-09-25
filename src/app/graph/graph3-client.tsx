@@ -43,6 +43,7 @@ import type { ClusterPole } from "@/graph/anchor-cluster";
 import { AnchorLegend } from "./anchor-legend";
 import { EntityMapClient } from "./entity-map-client"; // 엔티티 지도(T9) — mode === "entity" 조기 반환에서만 렌더
 import { parseEntityUrl } from "./entity-map-ui";
+import { cmpStr } from "@/lib/cmp";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -439,7 +440,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     const nameOfKey = (k: string): string => areaMeta.get(k)?.name ?? RESIDUAL_ANCHOR.name;
     const realAreas = [...areaSet]
       .filter((a) => a !== RESIDUAL_ANCHOR.key)
-      .sort((a, b) => nameOfKey(a).localeCompare(nameOfKey(b), "ko") || (a < b ? -1 : a > b ? 1 : 0));
+      .sort((a, b) => nameOfKey(a).localeCompare(nameOfKey(b), "ko") || cmpStr(a, b));
     // 3) 앵커 그룹 간 load flow 집계(seriate 입력) — 두 끝점의 그룹 키 쌍(무방향).
     const areaOf = (id: string): string => areaByNode.get(id) ?? RESIDUAL_ANCHOR.key;
     const flows = new Map<string, number>();

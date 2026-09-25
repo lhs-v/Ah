@@ -20,7 +20,7 @@ import {
   COLLIDE_ITER, FORCE_EDGE_PUSH, FORCE_GRAVITY, FORCE_ITER, FORCE_L0, FORCE_MAGNET, FORCE_REPULSE, FORCE_REPULSE_MAX, FORCE_SPRING,
   FORCE_STEP_MAX, HULL_MIN_MEMBERS, MAP_H, MAP_PAD, MAP_W, NODE_MARGIN, NODE_OVERLAP_RATIO,
 } from "./vocab";
-import { cmpStr } from "./edges";
+import { cmpStr } from "@/lib/cmp";
 import type { EntityEdge, EntityNode, XY } from "./types";
 
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));

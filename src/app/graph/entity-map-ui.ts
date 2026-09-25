@@ -2,7 +2,7 @@
  * 엔티티 지도 클라이언트의 순수층(엔티티 지도 스펙 §4 · 골격 Task 6). canvas 컴포넌트(entity-map-client.tsx)·범례·카드가
  * 같은 규칙을 읽는 한 벌이다. DOM·canvas·fetch·시계가 없다(시간은 호출자가 elapsedMs로 넘긴다).
  * 그래서 노드 환경 단위 테스트로 전부 검증한다(anchor-ui.ts 관례).
- * "use client" 파일이 아니다. 클라 컴포넌트가 import하는 평범한 모듈이고, import는 vocab·types·edges.cmpStr뿐이다(셋 다 DB 0).
+ * "use client" 파일이 아니다. 클라 컴포넌트가 import하는 평범한 모듈이고, import는 vocab·types·lib/cmp뿐이다(셋 다 DB 0).
  *
  * - 라벨(E14 · 시인성 묶음 2026-09-25): 충돌 기반 탐욕 배치(placeLabels). 껍질 라벨 상자가 먼저 점유하고, priority(선택·호버·
  *   이웃·ego) → 편수 desc 순으로 후보 R → T → B → L 중 이미 놓인 상자·모든 노드 원과 겹치지 않는 첫 자리를 고른다.
@@ -24,7 +24,7 @@ import {
   EDGE_W_MAX, EDGE_W_MIN, EGO_MIN_GAP, EGO_RINGS, EGO_RING_STEP, LABEL_BOX_PAD, LABEL_MIN_R, LABEL_NODE_PAD, LABEL_PAD_PX,
   T_EDGE_FADE, T_MOVE, T_STAGGER, T_STAGGER_MAX,
 } from "@/entity-map/vocab";
-import { cmpStr } from "@/entity-map/edges";
+import { cmpStr } from "@/lib/cmp";
 import type { EntityEdge, EntityMap, LayoutKind, Lens, XY } from "@/entity-map/types";
 
 export type ScreenNode = { id: string; x: number; y: number; r: number; papers: number }; // 화면 좌표·화면 반지름

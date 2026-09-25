@@ -19,6 +19,7 @@ import { loadPaperAnchors } from "@/anchors/load";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
 import type { InstitutionTarget, ProfileTarget, PromoteTarget } from "./select";
+import { cmpStr } from "@/lib/cmp";
 
 /** 기관 프로필 프롬프트 버전 — entity_revisions.passDVersion에 실린다(저자 AUTHOR_PROFILE_VERSION 'ap1' 동형). */
 export const INSTITUTION_PROFILE_VERSION = "ip1";
@@ -29,7 +30,6 @@ const MAX_MOVE_ROWS = 5;
 const LINK_KIND_LABEL: Record<(typeof INSTITUTION_LINK_KINDS)[number], string> = {
   homepage: "공식 홈페이지", research: "연구 조직·연구 소개 페이지", github: "GitHub 조직",
 };
-const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 function yearOf(d: string | null): string { const m = d?.match(/^(\d{4})/); return m ? m[1] : "연도 미상"; }
 
 /** raw별 등장 편수(paper_authors.affiliations 배열 항목 전부 — 기관 후속 ⑤ · papers.org — btrim 정확 일치)·저자 수(authors.current_affiliation). 원장 raw는 trim만 한
@@ -115,8 +115,8 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
   const areaLabel = (key: string) => anchorNameOf.get(key) ?? RESIDUAL_ANCHOR.name;
   const byYear = new Map<string, { label: string; count: number }[]>();
   for (const c of traj) byYear.set(c.year, [...(byYear.get(c.year) ?? []), { label: areaLabel(c.area), count: c.count }]);
-  const trajBlock = byYear.size === 0 ? "(없음)" : [...byYear.entries()].sort(([a], [b]) => byCodeUnit(a, b))
-    .map(([year, cells]) => `- ${year}: ${cells.sort((x, y) => y.count - x.count || byCodeUnit(x.label, y.label)).map((c) => `${c.label} ${c.count}`).join(" · ")}`).join("\n");
+  const trajBlock = byYear.size === 0 ? "(없음)" : [...byYear.entries()].sort(([a], [b]) => cmpStr(a, b))
+    .map(([year, cells]) => `- ${year}: ${cells.sort((x, y) => y.count - x.count || cmpStr(x.label, y.label)).map((c) => `${c.label} ${c.count}`).join(" · ")}`).join("\n");
   const topBlock = snap.topAuthors.length === 0 ? "(없음)" : snap.topAuthors.map((a) => `- ${a.name} (${a.papers}편)`).join("\n");
   const lib = await db.select({ id: papers.id, title: papers.title, date: papers.publicationDate, venue: papers.venue, via: paperInstitutions.via, authorCount: paperInstitutions.authorCount })
     .from(paperInstitutions).innerJoin(papers, eq(papers.id, paperInstitutions.paperId))
@@ -134,7 +134,7 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
   const summarize = (list: InstitutionMove[], key: "fromId" | "toId"): string => {
     const by = new Map<string, string[]>();
     for (const m of list) by.set(m[key], [...(by.get(m[key]) ?? []), m.authorName]);
-    return by.size === 0 ? "(없음)" : [...by.entries()].sort((a, b) => b[1].length - a[1].length || byCodeUnit(a[0], b[0])).slice(0, MAX_MOVE_ROWS)
+    return by.size === 0 ? "(없음)" : [...by.entries()].sort((a, b) => b[1].length - a[1].length || cmpStr(a[0], b[0])).slice(0, MAX_MOVE_ROWS)
       .map(([id, who]) => `- ${names.get(id) ?? id}: ${who.length}명(${[...new Set(who)].slice(0, 3).join(", ")})`).join("\n");
   };
 

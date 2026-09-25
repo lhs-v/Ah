@@ -14,9 +14,8 @@
  */
 import { EDGE_GLOBAL_FACTOR, EDGE_TOPK_PER_NODE, HOVER_EDGES_PER_NODE } from "./vocab";
 import type { CiteEvidence, EntityEdge, MoveEvidence, PaperEvidence } from "./types";
+import { cmpStr } from "@/lib/cmp"; // 동률 가르기(`localeCompare` 금지: 로케일이 좌표·선택을 바꾼다)
 
-/** 동률 가르기 — UTF-16 코드유닛 비교(`localeCompare` 금지: 로케일이 좌표·선택을 바꾼다). */
-export const cmpStr = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** allCount = 분모(문턱 무관 전체 엔티티 수 — 기관: 접은 뒤 중복 제거한 기관 수 · 저자: 전체 저자 수), nodes = 그중 노드(접기 치환 후·중복 제거) */
 export type PaperMembers = { allCount: number; nodes: string[] };

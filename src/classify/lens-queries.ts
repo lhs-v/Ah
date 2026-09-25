@@ -50,6 +50,7 @@ import { institutionTrajectory } from "@/institutions/trajectory";
 import { loadPaperAnchors, paperAnchorOf, type AnchorsView } from "@/anchors/load";
 import { listAnchors } from "@/anchors/store";
 import { RESIDUAL_ANCHOR, hueForPosition } from "@/anchors/palette";
+import { cmpStr } from "@/lib/cmp";
 
 // ── taskTree ─────────────────────────────────────────────────────────────
 
@@ -874,14 +875,13 @@ export type InstitutionListItem = {
   verifyAttempts: number;
 };
 
-/**
- * 기관 쪽 동률 가르기 — UTF-16 코드유닛 비교(`localeCompare` 아님). enrich-targets.ts byCodeUnit·
- * src/institutions/* cmpStr과 같은 판단이고, 기관 사이클은 이 규율 한 벌로 통일한다(T7 최종 리뷰 이월):
+/*
+ * 기관 쪽 동률 가르기 — `cmpStr`(@/lib/cmp — UTF-16 코드유닛 비교, `localeCompare` 아님). 기관 사이클은
+ * 이 규율 한 벌로 통일한다(T7 최종 리뷰 이월; 기관 상세 저자표도 감사 A68에서 합류):
  * 이동 그래프(movement-layout)·궤적(trajectory)·선별(select)·프롬프트가 이미 코드유닛이라, 목록만
  * 로케일에 기대면 러너가 보는 순서와 화면이 보는 순서가 ICU 로케일에 따라 갈린다. 이 파일의 다른 렌즈
  * (분야·개념·저자·벤치마크) 정렬은 범위 밖이라 그대로 둔다.
  */
-const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** 흡수되지 않은 기관 전량, 편수 내림 → 이름 오름(코드유닛·결정론). 편수 0 기관도 준다 — 씨앗만 선 기관이
  *  목록에서 사라지면 승격 회차 뒤 "왜 안 보이나"를 화면이 답할 수 없다(페이지가 0편 묶음을 접어 둔다). */
@@ -932,7 +932,7 @@ export async function institutionList(db: Db): Promise<InstitutionListItem[]> {
         verifyAttempts: r.verifyAttempts,
       };
     })
-    .sort((a, b) => b.paperCount - a.paperCount || byCodeUnit(a.name, b.name));
+    .sort((a, b) => b.paperCount - a.paperCount || cmpStr(a.name, b.name));
 }
 
 /** 승격 회차 진행 한 줄(스펙 §11 운영 — "pending 수 실측"을 화면이 답한다). 상한은 schema 상수(D21). */
@@ -1101,7 +1101,7 @@ export async function institutionDetail(db: Db, slug: string, view?: AnchorsView
     id: r.paperId, title: r.title, year: r.publicationDate?.slice(0, 4) ?? null, via: r.via,
     authors: mineByPaper.get(r.paperId) ?? [], authorCount: totalByPaper.get(r.paperId) ?? 0,
   }));
-  const authorRows = [...authorAgg.values()].sort((a, b) => b.papers - a.papers || a.name.localeCompare(b.name));
+  const authorRows = [...authorAgg.values()].sort((a, b) => b.papers - a.papers || cmpStr(a.name, b.name));
 
   // ⑧ 유입·유출 — T3 결정론 함수를 이 기관으로 거른다(그래프 계약과 같은 원천 하나).
   const moves = await institutionMovements(db);

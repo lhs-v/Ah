@@ -13,6 +13,7 @@
 import { isNotNull, sql } from "drizzle-orm";
 import { institutionAliases, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { cmpStr } from "@/lib/cmp";
 
 export type InstitutionRow = Pick<typeof institutions.$inferSelect, "id" | "slug" | "name" | "parentId" | "mergedIntoId">;
 
@@ -52,7 +53,6 @@ export async function loadAliasMap(db: Db, institutionsById?: Map<string, Instit
 }
 
 type LinkRow = typeof paperInstitutions.$inferInsert;
-const cmpStr = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
  * DELETE 전량 + INSERT. 호출자가 트랜잭션 안에서 부르면(승격 apply·재지정·되돌리기) drizzle이 savepoint로

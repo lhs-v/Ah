@@ -17,10 +17,10 @@ import {
 import type { Db } from "@/db/client";
 import { SEED_INSTITUTIONS, classifyRaw } from "./normalize";
 import { aliasKey, rebuildPaperInstitutions } from "./rebuild";
+import { cmpStr } from "@/lib/cmp";
 
 export type SeedApplyResult = { institutions: number; aliases: { rule: number; pending: number }; links: number };
 
-const cmpStr = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 export async function applySeedAliases(db: Db): Promise<SeedApplyResult> {
   return db.transaction(async (tx) => {

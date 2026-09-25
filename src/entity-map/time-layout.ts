@@ -12,7 +12,7 @@
  */
 import { nodeRadius } from "@/graph/force-config";
 import { COLLIDE_ITER, MAP_H, MAP_PAD, MAP_W, NODE_MARGIN, NODE_OVERLAP_RATIO } from "./vocab";
-import { cmpStr } from "./edges";
+import { cmpStr } from "@/lib/cmp";
 import type { EntityNode, XY } from "./types";
 
 type TimeNode = Pick<EntityNode, "id" | "slug" | "papers" | "medianYear" | "anchorShare">;

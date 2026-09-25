@@ -32,6 +32,7 @@ import type { VerifyOutcome } from "@/verify/verifier";
 import type { InstitutionVerdict, ProfileVerdict, PromoteVerdict } from "./parse";
 import { INSTITUTION_PROFILE_VERSION } from "./prompt";
 import type { InstitutionTarget, ProfileTarget, PromoteTarget } from "./select";
+import { cmpStr } from "@/lib/cmp";
 
 export type InstitutionApplyDeps = {
   /** URL 생사 실측 — 던지지 않는 계약(VerifierDeps.httpCheck). */
@@ -47,7 +48,6 @@ export type InstitutionApplyResult = VerifyOutcome & {
 };
 
 const ZERO = { existing: 0, created: 0, skipped: 0, demoted: 0, requeued: 0, omitted: 0, dropped: 0, mergedResolved: 0, links: 0, droppedLinks: 0, skippedLocked: 0, changes: 0 };
-const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 export async function noteInstitutionAttempt(db: Db, target: InstitutionTarget): Promise<void> {
   // 롤백된 트랜잭션 밖 단일 문장(§5.6) — promote는 묶음 raw 중 **아직 pending인 행만**(§3.2 "attempts는 pending에만 의미" —
@@ -184,7 +184,7 @@ async function applyProfile(db: Db, target: ProfileTarget, verdict: ProfileVerdi
   let alive: InstitutionLink[] = [];
   let dropped = 0;
   if (verdict.links != null && verdict.links.length > 0) ({ alive, dropped } = await measureLinks(verdict.links, deps.httpCheck));
-  const paperIds = (await db.select({ id: paperInstitutions.paperId }).from(paperInstitutions).where(eq(paperInstitutions.institutionId, pre.id))).map((r) => r.id).sort(byCodeUnit);
+  const paperIds = (await db.select({ id: paperInstitutions.paperId }).from(paperInstitutions).where(eq(paperInstitutions.institutionId, pre.id))).map((r) => r.id).sort(cmpStr);
 
   return db.transaction(async (tx): Promise<InstitutionApplyResult> => {
     // ── 첫 문장: 전이 가드 UPDATE — 마커·attempts·스냅샷 2열을 한 문장으로.

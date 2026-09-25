@@ -136,6 +136,23 @@ describe("institutionDetail — 상세 9블록 재료", () => {
     expect(d.aliases[0].canRevert).toBe(false);
   });
 
+  it("저자 표 동률은 코드유닛 순(감사 A68 — 행위 변경: 전엔 localeCompare라 소문자 이름이 대문자 이름 앞에 섰다)", async () => {
+    const db = await createTestDb();
+    const s = await seedInstitutions(db);
+    const [pc] = await db.insert(papers).values({ title: "Case", publicationDate: "2024-01-01" }).returning();
+    const [carl] = await db.insert(authors).values({ name: "carl lower", slug: "carl-lower" }).returning();
+    await db.insert(paperAuthors).values({ paperId: pc.id, authorId: carl.id, position: 0, affiliation: "DeepMind", affiliations: ["DeepMind"] });
+    await db.insert(paperInstitutions).values({ paperId: pc.id, institutionId: s.gdm.id, via: "author_affiliation", authorCount: 1 });
+    const d = (await institutionDetail(db, "google-deepmind"))!;
+    // bob-b·carl-lower는 1편 동률("B" < "c" — 여기까지는 로케일과 같은 순서)
+    expect(d.authorRows.map((a) => a.slug)).toEqual(["alice-a", "bob-b", "carl-lower"]);
+    const [zed] = await db.insert(authors).values({ name: "Zed Upper", slug: "zed-upper" }).returning();
+    await db.insert(paperAuthors).values({ paperId: pc.id, authorId: zed.id, position: 1, affiliation: "DeepMind", affiliations: ["DeepMind"] });
+    const d2 = (await institutionDetail(db, "google-deepmind"))!;
+    // localeCompare였다면 carl lower → Zed Upper. 코드유닛은 "Z"(0x5A) < "c"(0x63)라 Zed Upper가 앞선다.
+    expect(d2.authorRows.map((a) => a.slug)).toEqual(["alice-a", "bob-b", "zed-upper", "carl-lower"]);
+  });
+
   it("흡수된 기관은 흡수처를 가리킨다(페이지가 이동 안내를 세운다)", async () => {
     const db = await createTestDb();
     await seedInstitutions(db);

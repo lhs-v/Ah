@@ -11,8 +11,8 @@ import { institutionAliases, institutions, paperInstitutions } from "@/db/schema
 import type { Db } from "@/db/client";
 import { resolveMerged } from "@/institutions/rebuild";
 import type { PaletteItem } from "./route";
+import { cmpStr } from "@/lib/cmp";
 
-const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 export async function institutionPaletteItems(db: Db): Promise<PaletteItem[]> {
   const countRows = await db
@@ -28,7 +28,7 @@ export async function institutionPaletteItems(db: Db): Promise<PaletteItem[]> {
   const mergedInto = new Map(rows.map((r) => [r.id, r.mergedIntoId] as const));
   // 흡수된 기관의 slug·name → 흡수처(slug 오름 — 결정론)
   const absorbedOf = new Map<string, string[]>();
-  for (const r of [...rows].sort((a, b) => byCodeUnit(a.slug, b.slug))) {
+  for (const r of [...rows].sort((a, b) => cmpStr(a.slug, b.slug))) {
     if (r.mergedIntoId == null) continue;
     const target = resolveMerged(r.id, mergedInto);
     absorbedOf.set(target, [...(absorbedOf.get(target) ?? []), r.slug, r.name]);
@@ -55,6 +55,6 @@ export async function institutionPaletteItems(db: Db): Promise<PaletteItem[]> {
       sub: `기관 · ${r.n}편`,
       href: `/institutions/${r.slug}`,
       title: r.name,
-      alias: [r.slug, ...(absorbedOf.get(r.id) ?? []), ...(rawsOf.get(r.id) ?? []).sort(byCodeUnit)].join(" "),
+      alias: [r.slug, ...(absorbedOf.get(r.id) ?? []), ...(rawsOf.get(r.id) ?? []).sort(cmpStr)].join(" "),
     }));
 }

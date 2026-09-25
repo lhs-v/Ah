@@ -18,6 +18,7 @@ import {
   loadEntitySections, type EntityKind, type EntitySectionEntry, type SectionKey,
 } from "./entity-description";
 import { ENTITY_KINDS, ENTITY_KIND_TABLES } from "./entity-kind-tables";
+import { cmpStr } from "@/lib/cmp";
 
 /**
  * 같은 회차(트랜잭션 시각 동률)의 **2차 정렬 키** — 절 어휘 순서(`SECTION_KEYS` = 화면 순서)다.
@@ -70,13 +71,8 @@ export type FeedRow = {
   sourcePaperTitle: string | null; createdAt: Date;
 };
 
-/**
- * UTF-16 코드유닛 비교 — enrich-targets.ts의 byCodeUnit과 같은 판단. 여기서는 동제목 후보의
- * 타이브레이커로만 쓴다(입력이 uuid라 로케일 규칙이 낄 자리가 없고, 실행 환경 무관 결정론이 목적).
- */
-function byCodeUnit(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
+// `cmpStr`(@/lib/cmp — UTF-16 코드유닛)은 여기서 동제목 후보의 타이브레이커로만 쓴다(입력이 uuid라
+// 로케일 규칙이 낄 자리가 없고, 실행 환경 무관 결정론이 목적).
 
 /**
  * sourcePaperId → 제목. FK가 onDelete set null이라 id가 남아 있으면 논문도 있다 — 못 찾는 경우는
@@ -107,11 +103,11 @@ async function linkedPapers(db: Db, kind: EntityKind, id: string): Promise<Updat
     .innerJoin(papers, eq(papers.id, d.link.paperId))
     .where(eq(d.link.entityId, id));
   // 배너는 사람이 보는 제목 목록이라 이 리포의 문서화된 관례대로 localeCompare다(enrich-targets.ts
-  // byCodeUnit 도크의 구분 — 저장돼 기준선이 되는 순서만 코드유닛). 동제목(예: "(제목 없음)" 복수)은
+  // cmpStr 도크의 구분 — 저장돼 기준선이 되는 순서만 코드유닛). 동제목(예: "(제목 없음)" 복수)은
   // paperId 코드유닛으로 결정론을 지킨다.
   return rows
     .map((r) => ({ paperId: r.paperId, title: r.title ?? "(제목 없음)" }))
-    .sort((a, b) => a.title.localeCompare(b.title) || byCodeUnit(a.paperId, b.paperId));
+    .sort((a, b) => a.title.localeCompare(b.title) || cmpStr(a.paperId, b.paperId));
 }
 
 /**

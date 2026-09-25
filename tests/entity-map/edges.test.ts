@@ -9,7 +9,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
-  citationEdges, coauthorEdges, moveEdges, normalize, pruneForPayload, selectShown, cmpStr, type PaperMembers,
+  citationEdges, coauthorEdges, moveEdges, normalize, pruneForPayload, selectShown, type PaperMembers,
 } from "@/entity-map/edges";
 import { HOVER_EDGES_PER_NODE } from "@/entity-map/vocab";
 import type { EntityEdge } from "@/entity-map/types";
@@ -19,13 +19,7 @@ const find = (edges: EntityEdge[], s: string, t: string) => edges.find((e) => e.
 const cite = (source: string, target: string, weight: number, count = 1): EntityEdge =>
   ({ source, target, kind: "cite", count, weight, norm: 0, shown: false, evidence: [] });
 
-describe("cmpStr", () => {
-  it("UTF-16 코드유닛 비교(대문자 < 소문자)", () => {
-    expect(cmpStr("B", "a")).toBe(-1);
-    expect(cmpStr("a", "a")).toBe(0);
-    expect(cmpStr("b", "a")).toBe(1);
-  });
-});
+// cmpStr 단위 테스트는 tests/lib/cmp.test.ts로 옮겼다(감사 A68 — 비교기 한 벌 @/lib/cmp).
 
 describe("citationEdges — 분수 계수(E5·E7)", () => {
   it("거대 저자 논문 두 편의 상호 인용 가중치 < 소형 논문 한 쌍", () => {

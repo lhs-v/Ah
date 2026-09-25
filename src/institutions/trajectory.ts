@@ -13,10 +13,10 @@ import type { Db } from "@/db/client";
 import { loadPaperAnchors, paperAnchorOf, type AnchorsView } from "@/anchors/load";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { loadInstitutionsById, resolveMerged } from "./rebuild";
+import { cmpStr } from "@/lib/cmp";
 
 export type TrajectoryCell = { year: string; area: string; count: number };
 
-const cmpStr = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** 흡수처 해소된 기관 id — snapshot.ts도 같은 해소를 쓴다. */
 export async function resolveInstitutionId(db: Db, institutionId: string): Promise<string> {

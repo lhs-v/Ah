@@ -13,6 +13,7 @@ import { AUTHOR_ENTITY_MIN_PAPERS, authors, paperAuthors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { VerifierSelection } from "@/verify/verifier";
 import { NOT_AMBIGUOUS } from "./identity-guards";
+import { cmpStr } from "@/lib/cmp";
 
 /** 재시도 상한(§4.7) — 세 버킷 술어와 페이지 배지("자동 처리 3회 실패")의 단일 원천. */
 export const AUTHOR_VERIFY_MAX_ATTEMPTS = 3;
@@ -65,7 +66,6 @@ export async function selectAuthorTargets(db: Db, limit: number): Promise<Verifi
   // 버킷 순서 그대로 잇고 id로 dedup(첫 등장 = 앞 버킷 우선). 버킷 안 정렬은 SQL orderBy에 맡긴다(1차 열쇠
   // requested asc·편수 desc, 2차 slug — slug는 kebab 소문자·숫자·'-'뿐이라 collation과 코드유닛이 갈리지 않는다).
   // byCodeUnit은 아래 libraryPaperIds(uuid) 정렬에만 쓴다(reviewedPaperIds 기준선의 결정론 — enrich-targets 관례).
-  const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   const seen = new Set<string>();
   const ordered: { row: (typeof refreshRows)[number]; mode: AuthorTarget["mode"] }[] = [];
   for (const [rows, mode] of [[refreshRows, "refresh"], [followUpRows, "refresh"], [initialRows, "initial"]] as const) {
@@ -86,7 +86,7 @@ export async function selectAuthorTargets(db: Db, limit: number): Promise<Verifi
   for (const l of links) papersOf.set(l.authorId, [...(papersOf.get(l.authorId) ?? []), l.paperId]);
 
   const verify: AuthorTarget[] = verifyAll.map(({ row, mode }) => {
-    const libraryPaperIds = (papersOf.get(row.id) ?? []).sort(byCodeUnit);
+    const libraryPaperIds = (papersOf.get(row.id) ?? []).sort(cmpStr);
     return {
       authorId: row.id, slug: row.slug, name: row.name, aliases: row.aliases ?? [], s2AuthorId: row.s2AuthorId,
       mode, libraryPaperIds, libraryPaperCount: libraryPaperIds.length, snapshotPresent: row.snapshotPresent === true,

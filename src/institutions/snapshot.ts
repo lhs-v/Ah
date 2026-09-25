@@ -15,9 +15,9 @@ import type { Db } from "@/db/client";
 import { aliasKey, loadAliasMap } from "./rebuild";
 import { institutionTrajectory, resolveInstitutionId } from "./trajectory";
 import type { AnchorsView } from "@/anchors/load";
+import { cmpStr } from "@/lib/cmp";
 
 const TOP_AUTHORS = 10;
-const cmpStr = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 export async function computeInstitutionSnapshot(db: Db, institutionId: string, view?: AnchorsView): Promise<InstitutionProfileSnapshot> {
   const target = await resolveInstitutionId(db, institutionId);

@@ -33,6 +33,7 @@ import {
 import {
   ENRICH_SECTION_KEYS, ENTITY_KINDS, ENTITY_KIND_TABLES, isPeriodicKind, type PeriodicKind,
 } from "./entity-kind-tables";
+import { cmpStr } from "@/lib/cmp";
 
 export type EnrichTarget = {
   /**
@@ -75,17 +76,9 @@ export type EnrichTarget = {
   baselinePaperIds: string[];
 };
 
-/**
- * UTF-16 코드유닛 비교(JS의 `<`가 하는 그것). 입력이 slug·uuid라 코드포인트 순서와 결과가 같다.
- *
- * 이 리포의 다른 정렬 20여 곳은 `localeCompare`를 쓴다 — 그쪽은 **사람이 보는 목록 순서**라 로케일
- * 규칙이 맞는 답이다. 여기만 다른 이유: 이 순서가 화면에 그치지 않고 `reviewed_paper_ids`로
- * **저장돼 다음 회차의 기준선이 된다**. 로케일에 따라 순서가 달라지면 같은 DB가 실행 환경마다 다른
- * 이력을 남기고, 그 차이가 diff·재현에 그대로 새어 나온다.
- */
-function byCodeUnit(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
+// 정렬 동률은 `cmpStr`(@/lib/cmp — UTF-16 코드유닛)로 가른다. 입력이 slug·uuid라 코드포인트 순서와 결과가
+// 같다. `localeCompare`가 아닌 이유: 이 순서가 화면에 그치지 않고 `reviewed_paper_ids`로 **저장돼 다음 회차의
+// 기준선이 된다**. 로케일에 따라 순서가 달라지면 같은 DB가 실행 환경마다 다른 이력을 남긴다.
 
 /**
  * 빈 페이지 = 화면에 보여줄 것이 하나도 없다: 모든 절에 내용이 없고 CWC 원문(cwcDescription)도 없다.
@@ -166,8 +159,8 @@ function ordered(targets: EnrichTarget[]): EnrichTarget[] {
         pendingFirstRank(a) - pendingFirstRank(b) ||
         Number(isEmptyPage(b)) - Number(isEmptyPage(a)) ||
         b.newPaperIds.length - a.newPaperIds.length ||
-        byCodeUnit(a.slug, b.slug) ||
-        byCodeUnit(a.kind, b.kind),
+        cmpStr(a.slug, b.slug) ||
+        cmpStr(a.kind, b.kind),
     );
 }
 
@@ -291,7 +284,7 @@ async function linkedEntities(db: Db, kind: EntityKind): Promise<LinkedOfKind> {
     noteCreatedAt.set(r.paperId, r.noteCreatedAt); // 논문당 노트 1행(단독 PK — 위 도크)이라 마지막 승자 걱정이 없다
   }
   // 논문 id 순서를 확정한다 — baselinePaperIds는 이력에 그대로 저장되고 newPaperIds도 이 순서를 물려받는다.
-  for (const e of out.values()) e.paperIds.sort(byCodeUnit);
+  for (const e of out.values()) e.paperIds.sort(cmpStr);
   return { entities: [...out.values()], noteCreatedAt };
 }
 

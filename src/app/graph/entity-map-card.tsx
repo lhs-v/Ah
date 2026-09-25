@@ -10,7 +10,7 @@
 import type React from "react";
 import type { EntityEdge, EntityMap, EntityNode, Lens, MoveEvidence } from "@/entity-map/types";
 import { CARD_TOP } from "@/entity-map/vocab";
-import { cmpStr } from "@/entity-map/edges";
+import { cmpStr } from "@/lib/cmp";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import { currentPathWithQuery, withFrom } from "@/app/nav-back";
 import { CARD, CardHead, CardRow, CardSection, CardShell, SigChip, clamp2 } from "./card-shell";
