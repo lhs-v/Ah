@@ -44,6 +44,7 @@ import { AnchorLegend } from "./anchor-legend";
 import { EntityMapClient } from "./entity-map-client"; // 엔티티 지도(T9) — mode === "entity" 조기 반환에서만 렌더
 import { parseEntityUrl } from "./entity-map-ui";
 import { cmpStr } from "@/lib/cmp";
+import { BTN, BTN_SM, GROUP_DIVIDER, PANEL, PANEL_INK, SEG_ON_BG, seg, toggle } from "./panel-style";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -1834,9 +1835,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     return false;
   };
 
-  const btn = { background: "var(--surface)", color: "#cbd2ea", border: "1px solid var(--border)", borderRadius: 6, padding: "6px 10px", fontSize: 12, cursor: "pointer", minHeight: 32 };
-  // 컨트롤 창 그룹 구분선(§6): 그룹 사이 1px var(--border). 기존 패널 문법 — 새 색 금지.
-  const groupDivider = { borderTop: "1px solid var(--border)", margin: "8px 0" } as const;
+  // 컨트롤 창 버튼(BTN)·그룹 구분선(GROUP_DIVIDER, §6 그룹 사이 1px var(--border))·세그먼트·토글은 panel-style.ts 한 벌
+  //   (엔티티 지도 범례 창과 공유 — 감사 A78). 기존 패널 문법 — 새 색 금지.
 
   // 검색 Enter(§4): 첫 매치 노드로 centerAt + 선택(점화). 결정적 순서 = graph.nodes 순회 첫 매치.
   //   좌표 미확정(비계보 전이 등)일 수 있으나 계보 모드 배치는 마운트 시 즉시 확정(x/y 존재) — 안전.
@@ -1863,12 +1863,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           <button
             key={m}
             onClick={() => { if (m !== mode) { markPointer(); setMode(m); } }}
-            style={{
-              ...btn, flex: 1, padding: "6px 4px", fontSize: 11,
-              background: mode === m ? "#1e2a52" : btn.background,
-              border: `1px solid ${mode === m ? "var(--accent-teal)" : "var(--border)"}`,
-              color: mode === m ? "var(--accent-teal)" : btn.color,
-            }}
+            style={seg(mode === m)}
           >
             {GRAPH_MODE_COPY[m].label}
           </button>
@@ -1935,18 +1930,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     >
       {/* 컨트롤 창(§6 통합 정비) — 위→아래 그룹: 모드 → 검색 → 출처 → Area 칩 → 시간(지평선·리플레이) → 표시(내 흔적·통계).
           그룹 사이 1px 구분선. 기존 패널 다크 토큰·btn 문법만(새 색·새 버튼 금지). 터치 타깃 40px+(스펙 §10). */}
-      <div
-        style={{
-          position: "absolute", zIndex: 2, top: 8, left: 8,
-          background: "rgba(12,16,32,0.92)", color: "#cbd2ea", padding: 10, borderRadius: 8,
-          fontSize: 13, lineHeight: 1.8, width: 260, maxWidth: "calc(100vw - 32px)", border: "1px solid #1e2540",
-        }}
-      >
+      <div style={PANEL /* 엔티티 지도 창과 같은 창 — maxHeight·스크롤로 낮은 뷰포트에서 하단이 잘리지 않는다(감사 A78) */}>
         {/* [1] 모드 세그먼트(§1.6 Task 9): 계보·군집·기관·저자·개념·출처. 논문 지도 모드끼리는 전환 시 800ms lerp·상호작용 잠금,
             entity(기관·저자)로 들고 날 때는 lerp 없이 즉시 바뀐다(조기 반환으로 캔버스 자체가 갈린다). JSX는 modeSegment 상수. */}
         {modeSegment}
 
-        <div style={groupDivider} />
+        <div style={GROUP_DIVIDER} />
 
         {/* [2] 검색(§4 고도화): 매치=제목·저자·태스크·개념. 직접 매치만 선명·나머지 감쇠. Enter=첫 매치 centerAt+점화.
             W2-3(V-8): 점화 중엔 nodeDim이 도구·Area 격리를 무시(점화 디밍 우선)하므로, 검색·출처·격리
@@ -1966,7 +1955,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           </div>
         )}
 
-        <div style={groupDivider} />
+        <div style={GROUP_DIVIDER} />
 
         {/* [2.5] 출처 필터(§9, 07-18 사용자: 지도 안에서 직접): 매치 논문만 선명·비매칭 감쇠 —
             전 모드 공통(검색의 하위가 아닌 독립 디밍 축 — 구분선 분리, 07-19 리뷰),
@@ -1979,8 +1968,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             width: "100%", boxSizing: "border-box", padding: "6px 8px", borderRadius: 6, fontSize: 12,
             minHeight: 32, cursor: "pointer", opacity: fire ? 0.45 : 1,
             border: `1px solid ${venueSpotlight ? "var(--accent-teal)" : "var(--border)"}`,
-            background: venueSpotlight ? "#1e2a52" : "var(--surface)",
-            color: venueSpotlight ? "var(--accent-teal)" : "#cbd2ea",
+            background: venueSpotlight ? SEG_ON_BG : "var(--surface)",
+            color: venueSpotlight ? "var(--accent-teal)" : PANEL_INK,
           }}
         >
           <option value="">출처: 전체</option>
@@ -1991,7 +1980,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           ))}
         </select>
 
-        <div style={groupDivider} />
+        <div style={GROUP_DIVIDER} />
 
         {/* [3] Area 칩 행(범례 겸 격리, §1.5·§5): seriation 순서(layout.areaOrder)로 색 점+Area명. 클릭=격리 토글(areaIsolate 공유·섹터 라벨과 양방향). 계보 모드 전용(섹터가 계보 배치 전제). */}
         {mode === "geneology" && layout.areaOrder.length > 0 && (
@@ -2005,9 +1994,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
                   title={fire ? "점화 해제 후 적용" : undefined}
                   style={{
                     display: "flex", alignItems: "center", gap: 4, fontSize: 11, cursor: "pointer",
-                    background: active ? "#1e2a52" : "transparent",
+                    background: active ? SEG_ON_BG : "transparent",
                     border: `1px solid ${active ? "var(--accent-teal)" : "var(--border)"}`,
-                    borderRadius: 12, padding: "3px 8px", color: "#cbd2ea", minHeight: 32,
+                    borderRadius: 12, padding: "3px 8px", color: PANEL_INK, minHeight: 32,
                     opacity: fire ? 0.45 : 1,
                   }}
                 >
@@ -2022,7 +2011,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         {/* [4] 시간 그룹(§6): 지평선 슬라이더(좌하단→이 창)+리플레이 ▶. 계보 모드 전용(비계보는 시간 링 없음 — 기존 게이트 유지). */}
         {mode === "geneology" && (
           <>
-            <div style={groupDivider} />
+            <div style={GROUP_DIVIDER} />
             <label style={{ display: "block" }}>
               지평선 {effectiveHorizon}{effectiveHorizon > minYear ? ` · ${absorbedInfo.count}편 흡수` : ""}
               <input
@@ -2034,17 +2023,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             <div style={{ display: "flex", gap: 4, marginTop: 2 }}>
               <button
                 onClick={() => { markPointer(); setReplaying((v) => !v); }}
-                style={{
-                  ...btn, flex: 1,
-                  background: replaying ? "#123a38" : btn.background,
-                  border: `1px solid ${replaying ? "var(--accent-teal)" : "var(--border)"}`,
-                  color: replaying ? "var(--accent-teal)" : btn.color,
-                }}
+                style={toggle(replaying)}
               >
                 {replaying ? "■ 리플레이 중지" : "▶ 리플레이"}
               </button>
               {effectiveHorizon > minYear && (
-                <button onClick={() => { markPointer(); setHorizon(minYear); }} style={{ ...btn, flex: 1 }}>
+                <button onClick={() => { markPointer(); setHorizon(minYear); }} style={{ ...BTN, flex: 1 }}>
                   지평선 초기화
                 </button>
               )}
@@ -2052,29 +2036,19 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           </>
         )}
 
-        <div style={groupDivider} />
+        <div style={GROUP_DIVIDER} />
 
         {/* [5] 표시 그룹(§6): 내 흔적 오버레이(전 모드)·통계. (구 계보만 남기기(G)는 07-17d 폐지.) */}
         <div style={{ display: "flex", gap: 4 }}>
           <button
             onClick={() => setTraceOn((v) => !v)}
-            style={{
-              ...btn, flex: 1,
-              background: traceOn ? "#123a38" : btn.background,
-              border: `1px solid ${traceOn ? "var(--accent-teal)" : "var(--border)"}`,
-              color: traceOn ? "var(--accent-teal)" : btn.color,
-            }}
+            style={toggle(traceOn)}
           >
             내 흔적{traceOn ? " ·켜짐" : ""}
           </button>
           <button
             onClick={() => setStatsOpen((v) => !v)}
-            style={{
-              ...btn, flex: 1,
-              background: statsOpen ? "#1e2a52" : btn.background,
-              border: `1px solid ${statsOpen ? "var(--accent-teal)" : "var(--border)"}`,
-              color: statsOpen ? "var(--accent-teal)" : btn.color,
-            }}
+            style={toggle(statsOpen, SEG_ON_BG)}
           >
             통계
           </button>
@@ -2091,10 +2065,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             <button
               onClick={() => setVenueFieldColor((v) => !v)}
               style={{
-                ...btn, flex: 1,
-                background: venueFieldColor ? "#1a1e3a" : btn.background,
+                ...BTN, flex: 1,
+                background: venueFieldColor ? "#1a1e3a" : BTN.background,
                 border: `1px solid ${venueFieldColor ? "rgba(180,190,230,0.6)" : "var(--border)"}`,
-                color: venueFieldColor ? "rgba(200,210,240,1)" : btn.color,
+                color: venueFieldColor ? "rgba(200,210,240,1)" : BTN.color,
               }}
             >
               분야색 {venueFieldColor ? "켜짐" : "꺼짐"}
@@ -2112,10 +2086,10 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
                   key={k}
                   onClick={() => setVenueFx((f) => ({ ...f, [k]: !f[k] }))}
                   style={{
-                    ...btn,
-                    background: on ? "#1a1e3a" : btn.background,
+                    ...BTN,
+                    background: on ? "#1a1e3a" : BTN.background,
                     border: `1px solid ${on ? "rgba(180,190,230,0.6)" : "var(--border)"}`,
-                    color: on ? "rgba(200,210,240,1)" : btn.color,
+                    color: on ? "rgba(200,210,240,1)" : BTN.color,
                   }}
                 >
                   {labels[k]}{on ? "·켜짐" : ""}
@@ -3002,12 +2976,12 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
                     }
                   } catch { setCollectState("idle"); }
                 }}
-                style={{ ...btn, background: "var(--ok-bg)", border: "1px solid var(--ok-border)", color: "var(--ok)" }}
+                style={{ ...BTN, background: "var(--ok-bg)", border: "1px solid var(--ok-border)", color: "var(--ok)" }}
               >
                 + 수집
               </button>
             )}
-            <button onClick={() => setStubPopover(null)} style={{ ...btn, marginLeft: 6 }}>닫기</button>
+            <button onClick={() => setStubPopover(null)} style={{ ...BTN, marginLeft: 6 }}>닫기</button>
           </div>
         );
       })()}
@@ -3205,7 +3179,6 @@ function StatsPanel({
     }
   }, [stats, areaHueOf]);
 
-  const btn = { background: "var(--surface)", color: "#cbd2ea", border: "1px solid var(--border)", borderRadius: 6, padding: "4px 8px", fontSize: 11, cursor: "pointer" };
   return (
     <div
       style={{
@@ -3273,7 +3246,7 @@ function StatsPanel({
                   <button
                     onClick={() => s.citedArxivId && onStubClick(s.citedArxivId)}
                     disabled={!s.citedArxivId}
-                    style={{ ...btn, flex: 1, textAlign: "left", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", cursor: s.citedArxivId ? "pointer" : "default" }}
+                    style={{ ...BTN_SM, flex: 1, textAlign: "left", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", cursor: s.citedArxivId ? "pointer" : "default" }}
                     title={s.citedTitle ?? s.citedArxivId ?? ""}
                   >
                     {s.citedTitle ?? s.citedArxivId ?? "?"}

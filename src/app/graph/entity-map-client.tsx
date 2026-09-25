@@ -35,6 +35,7 @@ import {
 } from "./entity-map-ui";
 import { EntityMapLegend } from "./entity-map-legend";
 import { EntityMapCard, OthersCard } from "./entity-map-card";
+import { GROUP_DIVIDER, PANEL } from "./panel-style";
 
 export type EntityMapClientProps = { initialLens: Lens; initialLayout: LayoutKind; modeSegment?: React.ReactNode };
 
@@ -975,22 +976,17 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
         onLostPointerCapture={onPointerCancel}
         onPointerLeave={onPointerLeave}
       />
-      {/* 컨트롤 창 — graph3-client 컨트롤 창과 같은 자리·다크 토큰(사본). 머리 = 모드 세그먼트(부모가 준 JSX). */}
+      {/* 컨트롤 창 — graph3-client 컨트롤 창과 같은 PANEL(panel-style 한 벌). 머리 = 모드 세그먼트(부모가 준 JSX). */}
       <div
         ref={panelRef}
         onPointerDownCapture={(e) => {
           const t = e.target as HTMLInputElement;
           if (t.tagName === "INPUT" && t.type === "range") sliderDragRef.current = true; // 연도·문턱 슬라이더 포인터 드래그 시작
         }}
-        style={{
-          position: "absolute", zIndex: 2, top: 8, left: 8,
-          background: "rgba(12,16,32,0.92)", color: "#cbd2ea", padding: 10, borderRadius: 8,
-          fontSize: 13, lineHeight: 1.8, width: 260, maxWidth: "calc(100vw - 32px)", border: "1px solid #1e2540",
-          maxHeight: "calc(100% - 16px)", overflowY: "auto", boxSizing: "border-box",
-        }}
+        style={PANEL}
       >
         {modeSegment}
-        {modeSegment != null && <div style={{ borderTop: "1px solid var(--border)", margin: "8px 0" }} />}
+        {modeSegment != null && <div style={GROUP_DIVIDER} />}
         {map && derived ? (
           <EntityMapLegend
             lens={lens} layout={layout} layers={layers} hull={hull} collapse={collapse} minPapers={minPapers}

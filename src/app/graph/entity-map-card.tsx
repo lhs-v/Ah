@@ -15,7 +15,8 @@ import { RESIDUAL_HUE } from "@/anchors/palette";
 import { currentPathWithQuery, withFrom } from "@/app/nav-back";
 import { CARD, CardHead, CardRow, CardSection, CardShell, SigChip, clamp2 } from "./card-shell";
 import { edgeKey, rangeStats } from "./entity-map-ui";
-import { ENTITY_BTN, LENS_LABEL } from "./entity-map-legend";
+import { LENS_LABEL } from "./entity-map-legend";
+import { BTN } from "./panel-style";
 
 type Row = { edge: EntityEdge; otherId: string; other: string; out: boolean; n: number };
 
@@ -229,7 +230,7 @@ export function EntityMapCard({ node, map, range, share, onSelect, onClose, onTo
 
       {node.kind === "institution" && (
         <CardSection>
-          <button onClick={onToggleCollapse} style={{ ...ENTITY_BTN, width: "100%" }}>
+          <button onClick={onToggleCollapse} style={{ ...BTN, width: "100%" }}>
             {map.collapsed ? "상위 기관 펼치기" : "상위 기관으로 접기"}
           </button>
           <div style={{ fontSize: 11, color: CARD.muted, marginTop: 4 }}>전역 토글 — 모든 기관에 적용</div>
@@ -237,7 +238,7 @@ export function EntityMapCard({ node, map, range, share, onSelect, onClose, onTo
       )}
       {/* ego 포커스 뷰(E3) — 이 노드를 화면 가운데에, 이웃을 동심원에. 이미 중심이면 해제(원래 배치로). */}
       <CardSection>
-        <button onClick={onEgo} style={{ ...ENTITY_BTN, width: "100%" }}>{ego ? "포커스 해제" : "이 노드 중심으로"}</button>
+        <button onClick={onEgo} style={{ ...BTN, width: "100%" }}>{ego ? "포커스 해제" : "이 노드 중심으로"}</button>
       </CardSection>
     </CardShell>
   );
