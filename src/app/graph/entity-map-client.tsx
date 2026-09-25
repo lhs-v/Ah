@@ -10,6 +10,8 @@
 //   · import는 순수 모듈·타입뿐(클라 번들 규율). graph3-client에서는 아무것도 가져오지 않는다(3천 줄 클라 파일).
 //   · 색: 앵커 hue(서버가 palette로 준 값)·RESIDUAL_HUE·EDGE_INK(계보 인용 선 잉크 사본)·기존 CSS 변수만. 새 색 없음.
 //     연도 범위가 전체가 아니면 채움·링·활동 막대 색을 범위 안 논문의 앵커 비율(rangeStats.shareByNode)로 다시 센다(E9).
+//   · 포커스 뷰(E3, 상태 ego): 카드 버튼으로 진입. 중심·이웃만 egoLayout 동심원 좌표로 옮기고(원래 배치 불변) 나머지는
+//     DIM_OUT_OF_RANGE로 흐린다. 진입·이동·해제 모두 배치 토글과 같은 animRef 2단 전환. URL에 남기지 않는다.
 
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -25,8 +27,8 @@ import { hullLabelAnchor } from "@/entity-map/hull";
 import { nodeRadius } from "@/graph/force-config";
 import { RESIDUAL_ANCHOR, RESIDUAL_HUE } from "@/anchors/palette";
 import {
-  dominantOf, edgeKey, edgeWidth, emptyState, entityUrl, hitTest, labelSet, neighborsOf, rangeStats, ringArcs, taperedQuad,
-  transitionAt, type ScreenNode,
+  dominantOf, edgeKey, edgeWidth, egoLayout, egoNeighbors, emptyState, entityUrl, hitTest, labelSet, neighborsOf, rangeStats,
+  ringArcs, taperedQuad, transitionAt, type ScreenNode,
 } from "./entity-map-ui";
 import { EntityMapLegend } from "./entity-map-legend";
 import { EntityMapCard, OthersCard } from "./entity-map-card";
@@ -35,7 +37,9 @@ export type EntityMapClientProps = { initialLens: Lens; initialLayout: LayoutKin
 
 type View = { k: number; tx: number; ty: number };
 type LayoutAnim = { start: number; from: Map<string, XY> };      // 배치 토글 2단 전환(from = 시작 순간의 월드 좌표)
-type Cross = { prev: EntityMap; layout: LayoutKind; start: number }; // 렌즈·접기·문턱 크로스페이드(옛 지도를 1−p로)
+// 렌즈·접기·문턱 크로스페이드(옛 지도를 1−p로). pos = 새 지도가 도착한 순간 화면에 있던 옛 지도 월드 좌표(ego 복귀 이동
+// 도중이어도 그 자리에서 사라진다 — 원래 배치로 튀지 않게).
+type Cross = { prev: EntityMap; layout: LayoutKind; start: number; pos: Map<string, XY> };
 type Fade = { from: number; to: number; t0: number };
 type Ink = { text: string; teal: string; border: string };        // 캔버스용 CSS 변수 값(마운트 때 1회 읽기)
 
@@ -58,6 +62,8 @@ type Scene = {
   neighbors: Set<string>;
   selected: string | null;
   hover: string | null;
+  ego: string | null;                     // 포커스 뷰 중심(E3) — 있으면 egoSet 밖 노드·엣지를 DIM_OUT_OF_RANGE로, 껍질 끔
+  egoSet: Set<string>;                    // 중심 + 이웃(egoLayout 결과 키)
   ink: Ink;
   alpha: number;                          // 장면 전체 알파(크로스페이드)
 };
@@ -90,22 +96,24 @@ function nodeHue(m: EntityMap, share: number[]): string {
   return d == null ? RESIDUAL_HUE : (m.anchors[d]?.hue ?? RESIDUAL_HUE);
 }
 
-/** 월드 좌표 — 배치 전환 중이면 노드별 지연(transitionAt, 정렬 순 T_STAGGER)으로 from → to 보간. */
+/** 월드 좌표 — 배치 전환 중이면 노드별 지연(transitionAt, 정렬 순 T_STAGGER)으로 from → to 보간.
+ *  ego(포커스 뷰 egoLayout 결과)가 있으면 중심·이웃의 목표 좌표를 그것으로 덮는다(나머지는 현재 배치 그대로). */
 function worldPositions(
-  m: EntityMap, layout: LayoutKind, anim: LayoutAnim | null, now: number, reduced: boolean,
+  m: EntityMap, layout: LayoutKind, anim: LayoutAnim | null, now: number, reduced: boolean, ego: Map<string, XY> | null = null,
 ): { pos: Map<string, XY>; edgeAlpha: number; done: boolean } {
-  const to = m.layouts[layout];
+  const base = m.layouts[layout];
+  const target = (id: string): XY | undefined => ego?.get(id) ?? base[id];
   const pos = new Map<string, XY>();
   if (!anim) {
     for (const n of m.nodes) {
-      const p = to[n.id];
+      const p = target(n.id);
       if (p) pos.set(n.id, p);
     }
     return { pos, edgeAlpha: 1, done: true };
   }
   const el = now - anim.start;
   m.nodes.forEach((n, i) => {
-    const p = to[n.id];
+    const p = target(n.id);
     if (!p) return;
     const f = anim.from.get(n.id) ?? p;
     const { move } = transitionAt(el, i, reduced);
@@ -204,8 +212,12 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
     }
   }
 
-  // ② 껍질 — 저자 렌즈·관계 배치·토글 켬·이동이 끝난 뒤. 윤곽선만(채움 없음, E8). 서버가 준 둥근 폴리라인을 그대로.
-  const hullDrawn = s.hull && s.layout === "force" && s.settled && m.hulls.length > 0;
+  // ② 껍질 — 저자 렌즈·관계 배치·토글 켬·이동이 끝난 뒤·포커스 뷰 아님(이웃이 옮겨져 서버 껍질과 안 맞는다).
+  //   윤곽선만(채움 없음, E8). 서버가 준 둥근 폴리라인을 그대로.
+  const hullDrawn = s.hull && s.layout === "force" && s.settled && s.ego == null && m.hulls.length > 0;
+  // 포커스 뷰 흐림 — 중심·이웃 밖 노드와 그런 노드에 닿는 엣지는 DIM_OUT_OF_RANGE(ego 없으면 1)
+  const inEgo = (id: string) => s.ego == null || s.egoSet.has(id);
+  const egoDim = (e: EntityEdge) => (inEgo(e.source) && inEgo(e.target) ? 1 : DIM_OUT_OF_RANGE);
   if (hullDrawn) {
     ctx.strokeStyle = s.ink.text;
     ctx.lineWidth = HULL_LINE_W;
@@ -229,12 +241,13 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
     ctx.lineCap = "round";
     for (const n of m.nodes) {
       if (!n.span || n.span[0] === n.span[1]) continue;
+      if (s.ego != null && s.egoSet.has(n.id)) continue; // 동심원으로 옮긴 노드는 세로 위치가 연도축과 무관 — 막대 생략
       const c = at(n.id);
       if (!c) continue;
       const x0 = toScreen({ x: yearX(n.span[0], m.years), y: 0 }).x;
       const x1 = toScreen({ x: yearX(n.span[1], m.years), y: 0 }).x;
       ctx.strokeStyle = nodeHue(m, s.shareOf(n.id));
-      setA(SPAN_BAR_ALPHA * s.chromeAlpha * s.rangeAlpha(n.id));
+      setA(SPAN_BAR_ALPHA * s.chromeAlpha * s.rangeAlpha(n.id) * (inEgo(n.id) ? 1 : DIM_OUT_OF_RANGE));
       ctx.beginPath();
       ctx.moveTo(x0, c.y);
       ctx.lineTo(x1, c.y);
@@ -244,16 +257,22 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
   }
 
   // ④⑤ 엣지 — 비강조(shown) 먼저, 강조(초점에 닿는 선 — 숨은 선 포함) 나중. 범위 안 근거 0이면 숨김(스펙 §4 슬라이더).
+  //   포커스 뷰: 중심–이웃 선(숨은 선 포함)은 맨 위에 EDGE_ALPHA_HI, 나머지는 egoDim. 초점 흐림(DIM_NONNEIGHBOR)은 ego 흐림이 대신한다.
   const layerOn = (e: EntityEdge) => (e.kind === "cite" ? s.layers.cite : s.layers.dotted);
-  const dimOthers = s.focus != null ? lerp(1, DIM_NONNEIGHBOR, s.focusAmt) : 1;
+  const dimOthers = s.focus != null && s.ego == null ? lerp(1, DIM_NONNEIGHBOR, s.focusAmt) : 1;
   if (s.chromeAlpha > 0) {
     const hi: EntityEdge[] = [];
+    const egoHi: EntityEdge[] = [];
     ctx.fillStyle = EDGE_INK;
     ctx.strokeStyle = EDGE_INK;
     for (const e of m.edges) {
       if (!layerOn(e)) continue;
       const n = s.edgeCount(e);
       if (n <= 0) continue;
+      if (s.ego != null && (e.source === s.ego || e.target === s.ego)) {
+        egoHi.push(e);
+        continue;
+      }
       if (s.focus != null && (e.source === s.focus || e.target === s.focus)) {
         hi.push(e);
         continue;
@@ -262,14 +281,21 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
       const a = at(e.source);
       const b = at(e.target);
       if (!a || !b) continue;
-      setA(EDGE_ALPHA_BASE * dimOthers * s.chromeAlpha);
+      setA(EDGE_ALPHA_BASE * dimOthers * egoDim(e) * s.chromeAlpha);
       drawEdge(ctx, e.kind, a, b, edgeWidth(n));
     }
     for (const e of hi) {
       const a = at(e.source);
       const b = at(e.target);
       if (!a || !b) continue;
-      setA(lerp(e.shown ? EDGE_ALPHA_BASE : 0, EDGE_ALPHA_HI, s.focusAmt) * s.chromeAlpha);
+      setA(lerp(e.shown ? EDGE_ALPHA_BASE : 0, EDGE_ALPHA_HI, s.focusAmt) * egoDim(e) * s.chromeAlpha);
+      drawEdge(ctx, e.kind, a, b, edgeWidth(s.edgeCount(e)));
+    }
+    for (const e of egoHi) {
+      const a = at(e.source);
+      const b = at(e.target);
+      if (!a || !b) continue;
+      setA(EDGE_ALPHA_HI * s.chromeAlpha);
       drawEdge(ctx, e.kind, a, b, edgeWidth(s.edgeCount(e)));
     }
   }
@@ -284,7 +310,9 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
     if (!c) continue;
     const inR = s.papersOf(n.id);
     const r = nodeRadius(inR > 0 ? inR : n.papers) * s.scale;
-    const focusDim = s.focus != null && n.id !== s.focus && !s.neighbors.has(n.id) ? dimOthers : 1;
+    const focusDim = s.ego != null
+      ? (s.egoSet.has(n.id) ? 1 : DIM_OUT_OF_RANGE)
+      : s.focus != null && n.id !== s.focus && !s.neighbors.has(n.id) ? dimOthers : 1;
     const a = s.rangeAlpha(n.id) * focusDim;
     alphaOf.set(n.id, a);
     setA(a);
@@ -340,6 +368,7 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
   if (s.selected) always.add(s.selected);
   if (s.hover) always.add(s.hover);
   if (s.focus) for (const id of s.neighbors) always.add(id);
+  for (const id of s.egoSet) always.add(id); // 포커스 뷰 중심·이웃은 격자 예외
   const shownLabels = labelSet(screen, always);
   const nameOf = new Map(m.nodes.map((n) => [n.id, n.name] as const));
   ctx.fillStyle = s.ink.text;
@@ -370,6 +399,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
   const [hull, setHull] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [ego, setEgo] = useState<string | null>(null); // 포커스 뷰 중심(E3) — 일시 상태(URL 무변)
   const [othersOpen, setOthersOpen] = useState(false);
   const [reduced] = useState<boolean>(
     () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
@@ -392,6 +422,8 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
   const inkRef = useRef<Ink>({ text: EDGE_INK, teal: EDGE_INK, border: EDGE_INK });
   const mapRef = useRef<EntityMap | null>(null);
   const layoutRef = useRef<LayoutKind>(initialLayout);
+  const egoRef = useRef<string | null>(null);                 // exitEgo(Esc 리스너 포함)가 읽는 ego — 렌더 사이 최신값
+  const egoAtRef = useRef<XY>({ x: MAP_W / 2, y: MAP_H / 2 }); // 포커스 진입 순간 화면 가운데의 월드 좌표 — 동심원 중심
   const rafRef = useRef<number | null>(null);
   const drawRef = useRef<(now: number) => boolean>(() => false);
   const dragRef = useRef<{ x: number; y: number; tx: number; ty: number; onNode: boolean; moved: boolean } | null>(null);
@@ -424,6 +456,15 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
     return { range: [lo, hi] as [number, number], full, nodeById, papersOf, edgeCount, shareOf, inRangeNodes };
   }, [map, range]);
 
+  // ── 포커스 뷰(E3): 이웃 = 응답 엣지 전부(범위·레이어 무관) · 좌표 = 진입 순간 화면 가운데(egoAtRef) 중심 동심원 ──
+  //    egoAtRef는 ego를 바꾸는 쪽(enterEgo)이 setEgo 전에 적는다 — 이 memo는 ego가 바뀐 렌더에서 새 값을 읽는다.
+  const egoView = useMemo(() => {
+    if (!map || ego == null) return null;
+    const at = egoAtRef.current;
+    const pos = egoLayout(ego, egoNeighbors(map.edges, ego), new Map(Object.entries(map.layouts[layout])), { w: 2 * at.x, h: 2 * at.y });
+    return { pos, set: new Set(pos.keys()) };
+  }, [map, layout, ego]);
+
   // ── fetch — 렌즈·접기·문턱이 바뀔 때. 이전 요청은 AbortController로 취소. 새 지도는 옛 지도와 크로스페이드 ──
   useEffect(() => {
     const ac = new AbortController();
@@ -435,8 +476,11 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
       .then((m) => {
         if (ac.signal.aborted) return; // 본문 파싱 중 취소된 요청 — 새 요청의 지도를 옛 응답으로 덮지 않는다
         const prev = mapRef.current;
-        crossRef.current = prev && !reduced ? { prev, layout: layoutRef.current, start: performance.now() } : null;
+        crossRef.current = prev && !reduced
+          ? { prev, layout: layoutRef.current, start: performance.now(), pos: new Map(posRef.current) }
+          : null;
         animRef.current = null; // 진행 중이던 배치 이동은 버린다(새 지도는 크로스페이드로 들어온다)
+        setEgo(null); // 새 지도는 원래 배치로(로딩 중 다시 들어간 포커스도 버린다)
         setMap(m);
         setLoading(false);
       })
@@ -451,7 +495,19 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
   useEffect(() => {
     mapRef.current = map;
     layoutRef.current = layout;
-  }, [map, layout]);
+    egoRef.current = ego;
+  }, [map, layout, ego]);
+
+  // ── 포커스 뷰 이동 — 배치 토글과 같은 2단 전환(animRef): from = 마지막 프레임 화면 좌표, to = 다음 렌더의 목표 좌표 ──
+  const startMove = useCallback(() => {
+    if (mapRef.current && !reduced) animRef.current = { start: performance.now(), from: new Map(posRef.current) };
+  }, [reduced]);
+  const exitEgo = useCallback(() => {
+    if (egoRef.current == null) return;
+    egoRef.current = null; // 같은 틱의 두 번째 호출(예: 카드 닫기 + Esc)이 전환을 다시 시작하지 않게
+    startMove();
+    setEgo(null);
+  }, [startMove]);
 
   // ── URL: ?mode=entity&lens=&layout=(기본값 생략 — entityUrl). 다른 파라미터는 보존. 언마운트 때 lens·layout 제거 ──
   useEffect(() => {
@@ -523,19 +579,20 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
     return () => cv.removeEventListener("wheel", onWheel);
   }, [kick]);
 
-  // ── Esc: 선택·그 외 카드 해제(입력칸 포커스 중이면 무시 — graph3-client 관례) ──
+  // ── Esc: 포커스 뷰·선택·그 외 카드 해제(입력칸 포커스 중이면 무시 — graph3-client 관례) ──
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
       if (e.key === "Escape") {
+        exitEgo();
         setSelected(null);
         setOthersOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [exitEgo]);
 
   // ── 호버 페이드(T_HOVER). 다른 노드로 바로 옮기면 흐림 정도를 이어받는다(깜빡임 방지) ──
   useEffect(() => {
@@ -600,19 +657,20 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
         const prevPapers = new Map(cross.prev.nodes.map((n) => [n.id, n.papers] as const));
         const prevShare = new Map(cross.prev.nodes.map((n) => [n.id, n.anchorShare] as const));
         drawScene(ctx, {
-          m: cross.prev, layout: cross.layout, pos: worldPositions(cross.prev, cross.layout, null, now, reduced).pos,
+          m: cross.prev, layout: cross.layout, pos: cross.pos,
           chromeAlpha: 1, settled: true, toScreen, scale,
           papersOf: (id) => prevPapers.get(id) ?? 0, edgeCount: (e) => e.count, shareOf: (id) => prevShare.get(id) ?? [],
           rangeAlpha: () => 1,
-          layers, hull, focus: null, focusAmt: 0, neighbors: new Set<string>(), selected: null, hover: null, ink, alpha: 1 - p,
+          layers, hull, focus: null, focusAmt: 0, neighbors: new Set<string>(), selected: null, hover: null,
+          ego: null, egoSet: new Set<string>(), ink, alpha: 1 - p,
         });
       } else {
         crossRef.current = null;
       }
     }
 
-    // 배치 전환(2단 — 엣지 페이드아웃 → 노드 이동(stagger) → 엣지 페이드인)
-    const wp = worldPositions(map, layout, animRef.current, now, reduced);
+    // 배치 전환(2단 — 엣지 페이드아웃 → 노드 이동(stagger) → 엣지 페이드인). 포커스 뷰 진입·이동·해제도 같은 전환이다.
+    const wp = worldPositions(map, layout, animRef.current, now, reduced, egoView?.pos ?? null);
     if (animRef.current) {
       if (wp.done) animRef.current = null;
       else animating = true;
@@ -646,7 +704,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
     screenRef.current = drawScene(ctx, {
       m: map, layout, pos: wp.pos, chromeAlpha: wp.edgeAlpha, settled: animRef.current == null, toScreen, scale,
       papersOf: derived.papersOf, edgeCount: derived.edgeCount, shareOf: derived.shareOf, rangeAlpha, layers, hull,
-      focus, focusAmt, neighbors, selected, hover, ink, alpha: p,
+      focus, focusAmt, neighbors, selected, hover, ego: egoView ? ego : null, egoSet: egoView?.set ?? new Set<string>(), ink, alpha: p,
     });
     return animating;
   };
@@ -661,7 +719,27 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
   });
 
   // ── 조작 ──
+  /** 화면 가운데의 월드 좌표(toScreen의 역) — 줌·팬 중에도 포커스 중심이 화면 가운데에 오게. */
+  const screenCenterWorld = (): XY => {
+    const { w, h } = sizeRef.current;
+    if (w === 0 || h === 0) return { x: MAP_W / 2, y: MAP_H / 2 };
+    const v = viewRef.current;
+    const s0 = Math.min(w / MAP_W, h / MAP_H);
+    const ox = (w - MAP_W * s0) / 2;
+    const oy = (h - MAP_H * s0) / 2;
+    return { x: ((w / 2 - v.tx) / v.k - ox) / s0, y: ((h / 2 - v.ty) / v.k - oy) / s0 };
+  };
+  /** 포커스 뷰 진입·이동 — id가 새 중심이자 선택(카드도 그 노드). from = 지금 화면 좌표. */
+  const enterEgo = (id: string) => {
+    egoAtRef.current = screenCenterWorld();
+    egoRef.current = id;
+    startMove();
+    setEgo(id);
+    setSelected(id);
+    setOthersOpen(false);
+  };
   const clearFocus = () => {
+    exitEgo(); // 렌즈·접기·문턱 — 옛 지도는 원래 배치로 돌아가다 새 지도와 크로스페이드
     setSelected(null);
     setHover(null);
     setOthersOpen(false);
@@ -675,6 +753,8 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
   const onLayout = (l: LayoutKind) => {
     if (l === layout || animRef.current) return; // 전환 중 재토글 무시(기존 모드 전환 잠금 문법)
     if (map && !reduced) animRef.current = { start: performance.now(), from: new Map(posRef.current) };
+    egoRef.current = null;
+    setEgo(null); // 포커스 뷰 좌표에서 곧장 새 배치로(같은 전환 한 번)
     setLayout(l);
   };
   const onCollapse = (on: boolean) => {
@@ -720,6 +800,15 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
     const p = local(e);
     const id = hitTest(screenRef.current, p.x, p.y);
     setOthersOpen(false);
+    if (ego != null) {
+      // 포커스 뷰: 빈 곳 = 해제(원래 배치로) · 다른 노드(이웃이든 아니든) = 그 노드로 중심 이동 · 중심 재클릭 = 그대로
+      if (id == null) {
+        exitEgo();
+        setSelected(null);
+      } else if (id !== ego) enterEgo(id);
+      else setSelected(id);
+      return;
+    }
     setSelected((cur) => (id == null || cur === id ? null : id)); // 빈 곳·재클릭 = 해제
   };
   // 포인터 취소(터치 제스처 가로채기 등)·캡처 상실 — pointerup 없이 끝난 드래그를 pointerup처럼 비운다(클릭 판정 없음).
@@ -789,6 +878,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
               if (!sliderDragRef.current) setDimRange(rangeRef.current); // 버튼·키보드 — 흐림 T_SLIDER_FADE 페이드
             }}
             onOthers={() => {
+              exitEgo(); // 노드 카드가 닫힌다 — 카드 닫기와 같은 해제
               setSelected(null);
               setOthersOpen(true);
             }}
@@ -807,8 +897,13 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
             setOthersOpen(false);
             setSelected(id);
           }}
-          onClose={() => setSelected(null)}
+          onClose={() => {
+            exitEgo();
+            setSelected(null);
+          }}
           onToggleCollapse={() => onCollapse(!collapse)}
+          ego={ego === selectedNode.id}
+          onEgo={() => (ego === selectedNode.id ? exitEgo() : enterEgo(selectedNode.id))}
         />
       )}
       {othersOpen && map && <OthersCard others={map.others} lens={map.lens} onClose={() => setOthersOpen(false)} />}

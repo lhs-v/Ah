@@ -5,7 +5,7 @@
 //   이동(근거 두 줄)/공저 상위 5 → 논문 목록(연도순·링크) → 상위 기관 펼치기/접기(전역 토글).
 //   숫자는 EntityNode(전체 기간) 값이다. 상위 목록은 연도 범위 안 근거 수로 다시 센다(rangeStats — 지도 선과 같은 규칙).
 //   앵커 막대는 부모가 넘기는 share(범위가 좁으면 범위 안 비율 — 지도 노드 색과 같은 값)를 그린다.
-//   행 클릭 = 그 노드 선택(onSelect). 선택은 URL에 남기지 않는다(일시 상태).
+//   행 클릭 = 그 노드 선택(onSelect). 선택은 URL에 남기지 않는다(일시 상태). 맨 아래 = 포커스 뷰 버튼(onEgo, E3).
 
 import type React from "react";
 import type { EntityEdge, EntityMap, EntityNode, Lens, MoveEvidence } from "@/entity-map/types";
@@ -100,9 +100,11 @@ function AnchorBar({ share, map }: { share: number[]; map: EntityMap }) {
   );
 }
 
-export function EntityMapCard({ node, map, range, share, onSelect, onClose, onToggleCollapse }: {
+export function EntityMapCard({ node, map, range, share, onSelect, onClose, onToggleCollapse, ego, onEgo }: {
   node: EntityNode; map: EntityMap; range: [number, number]; share: number[];
   onSelect(id: string): void; onClose(): void; onToggleCollapse(): void;
+  /** 이 노드가 지금 포커스 뷰 중심인가(버튼 문구) · 버튼 = 진입/해제 토글 */
+  ego: boolean; onEgo(): void;
 }): React.JSX.Element {
   const full = range[0] <= map.years.min && range[1] >= map.years.max;
   const stats = full ? null : rangeStats(map, range);
@@ -233,7 +235,10 @@ export function EntityMapCard({ node, map, range, share, onSelect, onClose, onTo
           <div style={{ fontSize: 11, color: CARD.muted, marginTop: 4 }}>전역 토글 — 모든 기관에 적용</div>
         </CardSection>
       )}
-      {/* ego 포커스 뷰(E3) 버튼 자리 — 이월(스펙 §8). "이 노드 중심으로" 버튼이 여기 온다. */}
+      {/* ego 포커스 뷰(E3) — 이 노드를 화면 가운데에, 이웃을 동심원에. 이미 중심이면 해제(원래 배치로). */}
+      <CardSection>
+        <button onClick={onEgo} style={{ ...ENTITY_BTN, width: "100%" }}>{ego ? "포커스 해제" : "이 노드 중심으로"}</button>
+      </CardSection>
     </CardShell>
   );
 }

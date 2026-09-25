@@ -72,10 +72,13 @@ function authorMap(): EntityMap {
   };
 }
 
-const card = (map: EntityMap, id: string, range: [number, number] = [2019, 2024], share?: number[]) => {
+const card = (map: EntityMap, id: string, range: [number, number] = [2019, 2024], share?: number[], ego = false) => {
   const node = map.nodes.find((n) => n.id === id)!;
   return renderToStaticMarkup(
-    <EntityMapCard node={node} map={map} range={range} share={share ?? node.anchorShare} onSelect={noop} onClose={noop} onToggleCollapse={noop} />,
+    <EntityMapCard
+      node={node} map={map} range={range} share={share ?? node.anchorShare} onSelect={noop} onClose={noop} onToggleCollapse={noop}
+      ego={ego} onEgo={noop}
+    />,
   );
 };
 const count = (html: string, re: RegExp) => (html.match(re) ?? []).length;
@@ -151,6 +154,16 @@ describe("EntityMapCard", () => {
     expect(html).toContain("Bob");
     expect(html).toContain(">2편<");
     expect(html).not.toContain("상위 기관");
+  });
+
+  it("포커스 뷰 버튼 — 중심이 아니면 \"이 노드 중심으로\", 중심이면 \"포커스 해제\"", () => {
+    const off = card(instMap(), "g");
+    expect(off).toContain(">이 노드 중심으로</button>");
+    expect(off).not.toContain("포커스 해제");
+    const on = card(instMap(), "g", undefined, undefined, true);
+    expect(on).toContain(">포커스 해제</button>");
+    expect(on).not.toContain("이 노드 중심으로");
+    expect(card(authorMap(), "a")).toContain(">이 노드 중심으로</button>"); // 저자 렌즈에도
   });
 });
 
