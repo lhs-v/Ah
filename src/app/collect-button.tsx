@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { currentPathWithQuery, withFrom } from "./nav-back";
+import { ACTION } from "./terms";
 
 type CollectInput = {
   s2Id?: string | null;
@@ -82,7 +83,7 @@ export function CollectButton({ input }: { input: CollectInput }) {
         href={withFrom(`/papers/${paperId}`, currentPathWithQuery("/library"))} // 수집 뒤에만 서는 링크라 window 경로를 읽어도 수화와 어긋나지 않는다
         style={{ fontSize: 12, color: "var(--link)" /* G-2b: 링크색 리터럴 → 토큰(NLP hue 분리 후 잔존 정리) */, marginLeft: 4 }}
       >
-        보기 →
+        {ACTION.openPaper}
       </Link>
     );
   }

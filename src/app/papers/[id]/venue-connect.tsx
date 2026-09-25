@@ -53,7 +53,7 @@ export default function VenueConnect({
     return (
       <button
         onClick={() => setOpen(true)}
-        title="이 논문의 게재처를 정본(venues)에 연결 — 사람 판단은 자동 채널이 덮지 못합니다"
+        title="이 논문의 출처를 정본에 연결 — 사람 판단은 자동 채널이 덮지 못합니다"
         style={{ fontSize: 11, color: "var(--link)", background: "none", border: "none", cursor: "pointer", padding: 0, marginLeft: 6 }}
       >
         정본 연결
@@ -63,7 +63,7 @@ export default function VenueConnect({
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, marginLeft: 6, fontSize: 12 }}>
       <select value={sel} onChange={(e) => setSel(e.target.value)} style={{ fontSize: 12 }}>
-        <option value="">기존 venue…</option>
+        <option value="">기존 출처…</option>
         {options.map((v) => (
           <option key={v.id} value={v.id}>
             {v.shortName}

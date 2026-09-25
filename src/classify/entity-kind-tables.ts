@@ -141,7 +141,7 @@ export const ENTITY_KIND_TABLES = {
  */
 export const ENTITY_NOT_FOUND: Record<EntityKind, string> = {
   method: "해당 개념이 없습니다",
-  task: "해당 분야가 없습니다",
+  task: "해당 태스크가 없습니다", // 감사 B5 A100
   benchmark: "해당 벤치마크가 없습니다",
   author: "해당 저자가 없습니다",
   institution: "해당 기관이 없습니다",

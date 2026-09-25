@@ -12,9 +12,11 @@
 export const TERM = {
   home: { en: "Home", ko: "홈" },
   library: { en: "Library", ko: "서재" },
-  graph: { en: "Graph", ko: "연구 그래프" },
+  // 감사 B5(A100·A102, 사용자 판정 2026-09-25): 메뉴·본문 모두 "지도" · task는 "태스크" 하나로(구 "연구 그래프"·"Fields(분야)").
+  //   키 이름(graph·fields)은 코드 식별자라 그대로 둔다(LensKey·nav-back KEY가 소비).
+  graph: { en: "Graph", ko: "지도" },
   explore: { en: "Explore", ko: "탐색" },
-  fields: { en: "Fields", ko: "분야" },
+  fields: { en: "Tasks", ko: "태스크" },
   concepts: { en: "Concepts", ko: "개념" },
   // 벤치마크 엔티티 Task 6: /benchmarks h1·백링크(nav-back)·허브 칩 레인 라벨.
   benchmarks: { en: "Benchmarks", ko: "벤치마크" },
@@ -34,13 +36,24 @@ export const TERM = {
   queueLater: { en: "Later", ko: "나중에" },
   // 확정 목록 외 추가분(스펙 "+필요 시 추가"): 백링크 "/papers"용 · 운영 덱 게재처 확정용.
   paper: { en: "Paper", ko: "논문" },
-  venueConfirm: { en: "Venue Confirm", ko: "게재처 확정" },
+  venueConfirm: { en: "Venue Confirm", ko: "출처 확정" }, // 감사 B5 A98: 출처/게재처/venue → "출처" 하나(판정)
   // G-3 3라운드: 홈 우측 추천 블록명(구 관측 일지 "다음 읽기" 행의 승격형).
   nextRead: { en: "Next Read", ko: "다음 읽기" },
   review: { en: "Review", ko: "기억 회수" },
 } as const;
 
 export type TermKey = keyof typeof TERM;
+
+/**
+ * 동작 문구 표(감사 B5 A99) — 같은 동작을 화면마다 다른 말로 부르던 링크 라벨의 단일 원천. 한국어만(본문 어휘).
+ *   openPaper: 논문 페이지로 가는 링크 — 구 "허브 열기 →"(지도 카드)·"논문 보기"(인용 팝오버)·"본문에서 보기 →"(기억 회수)·
+ *              "보기 →"(수집 버튼)·"방금 올린 논문 →"(구 서재 업로드 폼)를 하나로.
+ *   autoHandled: 사람이 CLI를 돌릴 필요가 없는 백그라운드 처리 안내(구: 화면에 `npm run notes:run`류 명령을 노출 — A104).
+ */
+export const ACTION = {
+  openPaper: "논문 열기 →",
+  autoHandled: "자동으로 처리됩니다",
+} as const;
 
 /** 영어 Base — nav 탭·백링크·버튼 등 반복 노출 자리. */
 export function t(key: TermKey): string {

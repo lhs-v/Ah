@@ -275,7 +275,7 @@ export default async function LibraryPage({
                   </span>
                 )}
                 {isComet && (
-                  <span style={{ fontSize: 11, color: "var(--accent-teal)", flex: "0 0 auto" }} title="읽기 진행">
+                  <span style={{ fontSize: 11, color: "var(--accent-teal)", flex: "0 0 auto" }} title="급상승(트렌딩)">
                     ☄
                   </span>
                 )}

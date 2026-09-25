@@ -15,6 +15,7 @@ import { SAT_COLOR, SAT_SHAPE, type SatShape } from "./satellite-encoding";
 import { cometColor } from "./comet-color";
 import { currentPathWithQuery, withFrom } from "@/app/nav-back";
 import { apiCall } from "@/app/api-call";
+import { ACTION } from "@/app/terms";
 import { isStrongMention, mentionSuffix } from "@/citations/tier";
 import { yearStr } from "@/lib/year";
 
@@ -324,7 +325,7 @@ export function LineageCard({
                         // W2-1(?from=): 지도 상태(mode·h·venue 쿼리)째로 from에 실어 허브에서 그대로 복귀.
                         //   카드는 클라 상호작용 후에만 렌더 — window 접근 안전(SSR 불일치 없음).
                         href={withFrom(`/papers/${it.id}`, currentPathWithQuery("/graph"))}
-                        title="논문 허브 열기"
+                        title="논문 열기"
                         style={{ fontSize: 11, color: "var(--link)", textDecoration: "none", whiteSpace: "nowrap" }}
                       >
                         허브 ↗
@@ -386,7 +387,7 @@ export function LineageCard({
       <CardSection>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {/* 허브 열기: 의도적 하드 네비게이션(<a>) — 그래프를 떠나 논문 허브로. Next <Link> 아님 */}
-          <a href={withFrom(`/papers/${node.id}`, currentPathWithQuery("/graph"))} style={{ ...actionBtn, textDecoration: "none", color: "var(--link)" }}>허브 열기 →</a>
+          <a href={withFrom(`/papers/${node.id}`, currentPathWithQuery("/graph"))} style={{ ...actionBtn, textDecoration: "none", color: "var(--link)" }}>{ACTION.openPaper}</a>
           {/* W1-A3: "위키 →" 제거 — /wiki 라우트 봉인(위키 동결). 08-04 후속으로 계보 응답의 wikiSlug 필드도 제거. */}
           {/* (구 계보만(G)·비교에 추가 버튼은 07-17d 기능 폐지와 함께 제거.) */}
           {node.isStub && onCollect && (
@@ -396,7 +397,7 @@ export function LineageCard({
           {!node.isStub && onShelve && (
             <button
               onClick={onShelve}
-              title="지도에서 내리기 — 렌더만 제외(서재·허브·렌즈·DB 무영향. 통계는 지도 도넛 분야 비율에서만 빠진다). 복원은 좌하단 '지도 밖' 도크·서재 행에서."
+              title="지도에서 내리기 — 렌더만 제외(서재·허브·렌즈·DB 무영향. 통계는 지도 도넛 앵커 비율에서만 빠진다). 복원은 좌하단 '지도 밖' 도크·서재 행에서."
               style={{ ...actionBtn, color: "var(--muted)" }}
             >
               지도에서 내리기

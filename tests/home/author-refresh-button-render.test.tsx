@@ -65,7 +65,9 @@ describe("AuthorRefreshButton", () => {
     const locked = render(state, 1);
     expect(locked).toContain("잠긴 절 1개는 갱신되지 않습니다");
     expect(locked).toContain(">프로필 갱신 요청<");
-    expect(locked).toContain("npm run notes:run -- --once --job verify.author"); // 러너가 꺼져 있을 때의 손잡이(Task 7 CLI)
+    // 감사 B5 A104: CLI 명령을 화면에 노출하지 않는다 — 손잡이는 잡 관리의 [지금 실행]이다.
+    expect(locked).not.toContain("npm run");
+    expect(locked).toContain('href="/status/jobs"');
     expect(locked).not.toContain("--stage");
   });
 });

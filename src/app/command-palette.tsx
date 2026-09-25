@@ -12,7 +12,7 @@ import type { PaletteItem } from "./api/palette/route";
 
 const TYPE_LABEL: Record<PaletteItem["type"], string> = {
   paper: "논문",
-  task: "분야",
+  task: "태스크", // 감사 B5 A100: task 명칭 "태스크" 하나로
   concept: "개념",
   benchmark: "벤치마크",
   institution: "기관",
@@ -206,7 +206,7 @@ export default function CommandPalette() {
             setQuery(e.target.value);
             setActive(0);
           }}
-          placeholder="논문·저자·분야·개념·페이지 검색…"
+          placeholder="논문·저자·태스크·개념·페이지 검색…"
           role="combobox"
           aria-expanded="true"
           aria-controls="palette-listbox"

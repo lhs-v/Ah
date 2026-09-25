@@ -4,7 +4,7 @@ import { asc, isNull } from "drizzle-orm";
 import { INSTITUTION_VERIFY_MAX_ATTEMPTS, institutions } from "@/db/schema";
 import { institutionAliasSummary, institutionList, orphanAliases } from "@/classify/lens-queries";
 import { collapseToParent, institutionMovements } from "@/institutions/movement";
-import { tFull } from "@/app/terms";
+import { ACTION, tFull } from "@/app/terms";
 import { backLabel, backTarget, withFrom } from "@/app/nav-back";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { AliasTable } from "@/app/institutions/alias-table";
@@ -80,7 +80,10 @@ export default async function InstitutionsPage(props: { searchParams: Promise<{ 
       <section style={{ marginTop: 16 }}>
         <h2 style={{ fontSize: 16, marginBottom: 8 }}>서재 기관 {withPapers.length}곳</h2>
         {withPapers.length === 0 ? (
-          <p style={muted}>아직 서재 논문이 걸린 기관이 없습니다 — 씨앗 적용(institutions:seed) 뒤 재구축이 필요합니다.</p>
+          <p style={muted}>
+            아직 서재 논문이 걸린 기관이 없습니다 — 소속 표기를 기관으로 묶는 일은 {ACTION.autoHandled}(기관 검증 잡 ·{" "}
+            <Link href="/status/jobs" style={{ color: "var(--link)" }}>잡 관리</Link>).
+          </p>
         ) : (
           withPapers.map(card)
         )}

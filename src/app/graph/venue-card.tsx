@@ -43,7 +43,7 @@ export function VenueDetailCard({ card, onClose, onSelectPaper, onHoverPaper }: 
 
       {/* 분야 구성 막대 — pct는 count/total로 계산(areaBreakdown엔 count만) */}
       {card.areaBreakdown.length > 0 && (
-        <CardSection label="분야 구성">
+        <CardSection label="앵커 구성">
           <div style={{ display: "flex", height: 8, borderRadius: 4, overflow: "hidden", margin: "0 0 6px" }}>
             {card.areaBreakdown.map((a) => (
               <span key={a.key} style={{ width: `${(a.count / total) * 100}%`, background: a.hue }} title={`${a.name} ${a.count}편`} />

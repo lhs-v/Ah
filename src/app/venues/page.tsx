@@ -39,11 +39,11 @@ export default async function VenuesPage() {
       {/* W1-A2: 렌즈에서 운영 덱으로 가는 상시 진입로 — 확정 대기가 있을 때만 노출 */}
       {candidateCount > 0 && (
         <p style={{ fontSize: 13, marginTop: 0 }}>
-          <Link href={withFrom("/venues/confirm", "/venues")} style={{ color: "var(--link)" }}>게재처 미연결 {candidateCount}건 확정 →</Link>
+          <Link href={withFrom("/venues/confirm", "/venues")} style={{ color: "var(--link)" }}>출처 미연결 {candidateCount}건 확정 →</Link>
         </p>
       )}
 
-      {rows.length === 0 && <p style={{ color: "var(--muted)" }}>아직 출처 라벨이 없습니다. 논문을 수집하면 원문 게재처에서 자동으로 쌓입니다.</p>}
+      {rows.length === 0 && <p style={{ color: "var(--muted)" }}>아직 출처 라벨이 없습니다. 논문을 수집하면 원문 출처 표기에서 자동으로 쌓입니다.</p>}
 
       {rows.length > 0 && (
         <>

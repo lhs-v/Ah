@@ -114,6 +114,6 @@ export function getPaperNextAction(input: PaperNextActionInput): PaperNextAction
     kind: "explore",
     label: "다음 논문 찾기",
     href: withFrom(`/graph?focus=${encodeURIComponent(input.paperId)}`, input.from),
-    reason: "인용 관계와 연구 그래프에서 다음 읽을 논문을 찾습니다.",
+    reason: "인용 관계와 지도에서 다음 읽을 논문을 찾습니다.",
   };
 }

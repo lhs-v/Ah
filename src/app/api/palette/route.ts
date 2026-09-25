@@ -93,7 +93,7 @@ export async function GET() {
       id: `task:${t.slug}`,
       type: "task",
       label: t.name,
-      sub: "분야",
+      sub: "태스크",
       href: `/tasks/${t.slug}`,
       title: t.name,
       alias: t.slug,
@@ -149,8 +149,8 @@ export async function GET() {
   const pages: { label: string; href: string; keywords: string }[] = [
     { label: t("home"), href: "/", keywords: "home 홈 관제탑" },
     { label: t("library"), href: "/library", keywords: "library 서재 라이브러리 논문" },
-    { label: t("graph"), href: "/graph", keywords: "graph map 지도 연구 그래프 특이점" },
-    { label: t("fields"), href: "/tasks", keywords: "tasks area 분야 렌즈 탐색 explore" },
+    { label: t("graph"), href: "/graph", keywords: "graph map 지도 연구 그래프 특이점" }, // "연구 그래프"는 옛 이름 — 검색 별칭으로만 남긴다
+    { label: t("fields"), href: "/tasks", keywords: "tasks area 태스크 분야 렌즈 탐색 explore fields" },
     { label: t("concepts"), href: "/concepts", keywords: "concepts method 개념 렌즈" },
     // Task 6 리뷰 minor 1: 목록 페이지 진입로 — 없으면 /benchmarks가 백링크로만 닿는다.
     { label: t("benchmarks"), href: "/benchmarks", keywords: "benchmarks benchmark 벤치마크 평가" },
@@ -161,7 +161,7 @@ export async function GET() {
     { label: t("citationReview"), href: "/reconcile", keywords: "reconcile 대사 대조 재검토 인용 확인" },
     // W1-A1: 운영 덱 2면(분류 인박스·게재처 확정)이 ⌘K에서 빠져 있던 것 보강.
     { label: t("inbox"), href: "/inbox", keywords: "inbox 인박스 분류 트리아지" },
-    { label: t("venueConfirm"), href: "/venues/confirm", keywords: "venues confirm 게재처 확정 정본" },
+    { label: t("venueConfirm"), href: "/venues/confirm", keywords: "venues confirm 출처 확정 게재처 정본" },
     { label: t("status"), href: "/status", keywords: "status 상태 운영 상태 자동화 작업 신선도 스케줄 job 러너" },
     // audit A96: 잡 관리(켜기·상한·[지금 실행]·큐레이터 제안)는 /status 안 링크로만 닿았다.
     { label: t("jobs"), href: "/status/jobs", keywords: "jobs job 잡 관리 데몬 상한 지금 실행 큐레이터 제안 curate llm 정책" },

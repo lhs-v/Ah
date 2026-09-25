@@ -15,6 +15,7 @@ import { CollectButton } from "@/app/collect-button";
 import { withFrom, currentPathWithQuery } from "@/app/nav-back";
 import { ghostStyle } from "./references-tab";
 import { TierBadge } from "@/app/ui";
+import { ACTION } from "@/app/terms";
 
 // 팝오버가 표현하는 매칭 결과 — link-layer가 계산해 넘긴다.
 export type PopoverMatch =
@@ -139,7 +140,7 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
           </div>
           <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
             <Link href={withFrom(`/papers/${row.corpusPaperId}`, currentPathWithQuery("/library"))} style={btnStyle}>
-              논문 보기
+              {ACTION.openPaper}
             </Link>
             {/* Task 8이 /graph?focus= 를 구현 예정 — 링크만 걸어둔다(§3.4 연동). */}
             <Link href={withFrom(`/graph?focus=${row.corpusPaperId}`, currentPathWithQuery("/library"))} style={{ ...btnStyle, borderColor: "#6a5a2a", color: "var(--accent-gold)" }}>

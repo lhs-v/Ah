@@ -77,7 +77,7 @@ describe("backLabel", () => {
     expect(backLabel("/")).toBe("← Home");
     expect(backLabel("/graph?mode=venue")).toBe("← Graph");
     expect(backLabel("/status")).toBe("← Status");
-    expect(backLabel("/tasks/nlp")).toBe("← Fields");
+    expect(backLabel("/tasks/nlp")).toBe("← Tasks");
     expect(backLabel("/papers/p1")).toBe("← Paper");
     expect(backLabel("/reconcile")).toBe("← Citation Review");
     expect(backLabel("/benchmarks/aime-2024")).toBe("← Benchmarks");

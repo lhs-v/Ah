@@ -118,7 +118,7 @@ function LegendPanel({ mode, areas, venueFieldColor }: { mode: string; areas: Ar
         {venue ? (
           <>
             <LegendRow kind="line" color={LEGEND.lane} label="레인 = 출처(면적=편수)" />
-            <LegendRow color={LEGEND.sibling} label="별 = 논문(분야색 토글=앵커색)" />
+            <LegendRow color={LEGEND.sibling} label="별 = 논문(앵커색 토글)" />
           </>
         ) : (
           <>
@@ -144,7 +144,7 @@ function LegendPanel({ mode, areas, venueFieldColor }: { mode: string; areas: Ar
             범례가 무한히 자란다. 나머지는 "그 외 N편"으로 접어 생략을 숨기지 않는다. */}
         {areaKey && areaKey.rows.length > 0 && (
           <>
-            <div style={{ marginTop: 3, opacity: 0.75 }}>분야색 = 앵커(편수 상위)</div>
+            <div style={{ marginTop: 3, opacity: 0.75 }}>앵커색(편수 상위)</div>
             {areaKey.rows.map((a) => (
               <LegendRow key={a.key ?? a.name} color={a.hue} label={a.name} />
             ))}
@@ -2070,7 +2070,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
                 color: venueFieldColor ? "rgba(200,210,240,1)" : BTN.color,
               }}
             >
-              분야색 {venueFieldColor ? "켜짐" : "꺼짐"}
+              앵커색 {venueFieldColor ? "켜짐" : "꺼짐"}
             </button>
           </div>
         )}
@@ -3157,10 +3157,10 @@ function StatsPanel({
           <canvas ref={histRef} width={236} height={24} style={{ width: "100%", height: 24, display: "block", marginTop: 2 }} />
           <div style={{ display: "flex", gap: 12, marginTop: 10, alignItems: "center" }}>
             <div>
-              {/* G-1: 이 패널에서 분야 구성만 모집단이 다르다 — 연도 분포·미읽음%는 서재 전량,
-                  분야 구성은 지도에 떠 있는 논문(active)뿐이다(범례와 같은 답을 내야 하므로).
+              {/* G-1: 이 패널에서 앵커 구성만 모집단이 다르다 — 연도 분포·미읽음%는 서재 전량,
+                  앵커 구성은 지도에 떠 있는 논문(active)뿐이다(범례와 같은 답을 내야 하므로).
                   내린 논문이 도넛만 움직이고 히스토그램은 안 움직이는 이유를 캡션으로 밝힌다. */}
-              <div style={{ color: "var(--muted)", fontSize: 11 }}>분야 구성 <span style={{ opacity: 0.65 }}>· 지도 기준</span></div>
+              <div style={{ color: "var(--muted)", fontSize: 11 }}>앵커 구성 <span style={{ opacity: 0.65 }}>· 지도 기준</span></div>
               <canvas ref={donutRef} width={72} height={72} style={{ width: 72, height: 72, marginTop: 2 }} />
             </div>
             <div style={{ flex: 1 }}>

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { cancelEntityRefresh, requestEntityRefresh } from "@/app/entity-refresh-client";
 import {
   NO_PROFILE_PENDING_TEXT, REFRESH_PENDING_HINT, RUNNER_TIMING_NOTE,
@@ -75,7 +76,8 @@ export function EntityRefreshButton(props: { kind: RefreshKind; entityId: string
         <span style={{ fontSize: 12, color: "var(--muted)" }}>잠긴 절 {lockedSectionCount}개는 갱신되지 않습니다(links·소속은 갱신)</span>
       )}
       <span style={{ fontSize: 11, color: "var(--muted)" }}>
-        {RUNNER_TIMING_NOTE}. 직접 돌리려면 <code>{`npm run notes:run -- --once --job verify.${kind}`}</code>
+        {/* 감사 B5 A104: 구 CLI 명령(`npm run notes:run -- --once --job verify.<kind>`) 노출 → 잡 관리의 [지금 실행]으로 안내 */}
+        {RUNNER_TIMING_NOTE}. 바로 돌리려면 <Link href="/status/jobs" style={{ color: "var(--link)" }}>잡 관리</Link>의 [지금 실행]
       </span>
       {msg && <span style={{ fontSize: 12, color: "var(--muted)" }}>{msg}</span>}
     </div>

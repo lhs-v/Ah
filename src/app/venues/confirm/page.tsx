@@ -95,13 +95,13 @@ function ConfirmCard({ it, allVenues, onAssign, showSuggestions }: {
       </div>
       {it.venueText ? (
         <div style={{ fontSize: 13, marginBottom: 10 }}>
-          원문 게재처{" "}
+          원문 출처{" "}
           <span style={{ color: "var(--text)", fontWeight: 600, borderLeft: "2px solid var(--border)", paddingLeft: 8 }}>{it.venueText}</span>
           {" "}— 어느 출처로 확정할까요?
         </div>
       ) : (
         <div style={{ fontSize: 13, marginBottom: 10, color: "var(--muted)" }}>
-          게재처 정보 없음(arXiv) — 실제 게재처를 알면 아래에서 고르거나 입력해 확정하세요.
+          출처 정보 없음(arXiv) — 실제 출처를 알면 아래에서 고르거나 입력해 확정하세요.
         </div>
       )}
 
@@ -262,8 +262,8 @@ export default function VenueConfirmPage() {
         : (
         <>
           <DeckView
-            title={<>게재처 미연결 <span style={{ fontWeight: 400, color: "var(--muted)" }}>Unlinked</span></>}
-            desc={<>원문 게재처 문자열은 있으나 정본 미연결 — <strong style={{ color: "var(--text)" }}>이 원문이 어느 출처인가?</strong> 제안·기존 목록·새 출처 중 고르면 확인 후 확정(지도 즉시 반영). 판단하면 다음 건으로.</>}
+            title={<>출처 미연결 <span style={{ fontWeight: 400, color: "var(--muted)" }}>Unlinked</span></>}
+            desc={<>원문 출처 문자열은 있으나 정본 미연결 — <strong style={{ color: "var(--text)" }}>이 원문이 어느 출처인가?</strong> 제안·기존 목록·새 출처 중 고르면 확인 후 확정(지도 즉시 반영). 판단하면 다음 건으로.</>}
             items={deck.unlinked}
             allVenues={deck.allVenues}
             showSuggestions
@@ -271,7 +271,7 @@ export default function VenueConfirmPage() {
           />
           <DeckView
             title={<>미게재(arXiv) <span style={{ fontWeight: 400, color: "var(--muted)" }}>Unpublished</span></>}
-            desc={<>게재처 정보 없이 arXiv로만 남은 논문 — 대부분 그대로 두면 되지만, <strong style={{ color: "var(--text)" }}>실제로는 어딘가에 실렸다면</strong> 기존 목록에서 고르거나 새로 만들어 확정하세요. 자동 제안은 없습니다(원문이 게재처가 아니므로).</>}
+            desc={<>출처 정보 없이 arXiv로만 남은 논문 — 대부분 그대로 두면 되지만, <strong style={{ color: "var(--text)" }}>실제로는 어딘가에 실렸다면</strong> 기존 목록에서 고르거나 새로 만들어 확정하세요. 자동 제안은 없습니다(원문이 출처 표기가 아니므로).</>}
             items={deck.unpublished}
             allVenues={deck.allVenues}
             showSuggestions={false}

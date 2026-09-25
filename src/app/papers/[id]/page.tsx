@@ -3,7 +3,7 @@ import { and, asc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { db } from "@/db/client";
 import { papers, paperAuthors, authors, ingestJobs, venues, paperNotes } from "@/db/schema";
-import { tKo } from "@/app/terms";
+import { ACTION, tKo } from "@/app/terms";
 import { venueLabel, parseLeaderboard, metaSourceBadge, primarySourceBadge } from "@/app/display-helpers";
 import VenueConnect from "./venue-connect";
 import { listHighlights, listAnswersByPaper, type HighlightColor } from "@/highlights/service";
@@ -416,7 +416,9 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                     </div>
                   ) : (
                     <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 14px" }}>
-                      정리 노트 없음 — npm run notes:run으로 생성(H-1). 자동 트리거는 H-5.
+                      {/* 감사 B5 A104: 구 "npm run notes:run…(H-1)·H-5" — CLI 노출에 내용도 낡았다(노트 잡이 이미 자동으로 돈다). */}
+                      정리 노트 없음 — 노트 생성은 {ACTION.autoHandled}(정리 노트 잡 ·{" "}
+                      <Link href="/status/jobs" style={{ color: "var(--link)" }}>잡 관리</Link>).
                     </p>
                   )}
                   <div>

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { backLabel, backTarget, withFrom } from "@/app/nav-back";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
-import { tFull } from "@/app/terms";
+import { ACTION, tFull } from "@/app/terms";
 import { loadReviewFeed } from "@/review/review-data";
 import { fmtYmd } from "@/app/format-time";
 
@@ -58,7 +58,7 @@ export default async function ReviewPage(props: { searchParams?: Promise<Record<
               </blockquote>
               <div style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", marginTop: 8, fontSize: 12 }}>
                 <Link href={withFrom(`/papers/${item.paperId}#hl-${item.id}`, selfPath)} style={{ color: "var(--link)", textDecoration: "none" }}>
-                  {item.paperTitle} · p.{item.page} · 본문에서 보기 →
+                  {item.paperTitle} · p.{item.page} · {ACTION.openPaper}
                 </Link>
                 <span style={{ color: "var(--muted)" }}>{fmtYmd(item.createdAt)}</span>
               </div>

@@ -27,6 +27,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { withFrom } from "@/app/nav-back";
+import { ACTION } from "@/app/terms";
 import { parseArxivList } from "@/ingest/arxiv-input";
 // 순수 규칙만 가져온다(클라 번들 규율) — corpus/why-note.ts는 drizzle 실물을 든다.
 import { WHY_NOTE_MAX } from "@/corpus/why-note-rules";
@@ -312,7 +313,7 @@ export default function UploadDock() {
           )}
           {it.state.t === "ready" && it.id && (
             <Link href={withFrom(`/papers/${it.id}`, "/")} style={{ color: "var(--link)" }}>
-              도착: {label(it)} — 논문 열기 →
+              도착: {label(it)} — {ACTION.openPaper}
             </Link>
           )}
           {it.state.t === "timeout" && it.id && (
