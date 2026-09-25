@@ -19,7 +19,7 @@ import {
 
 // URL 실측은 공용 조각으로 이사(src/verify/http-check.ts — 저자 스펙 §10 E3 이월 해소). 이 재수출은 옛
 // 경로(tests/verify/run-verify.test.ts의 계약 테스트)를 살리는 호환층이다 — 새 소비자는 http-check를 직접
-// import한다(러너 run-verify가 그 첫째).
+// import한다(검증 러너의 의존 닫기 — src/verify/run-verify.ts closeVerifierDeps가 그 첫째).
 export { defaultHttpCheck, HTTP_CHECK_TIMEOUT_MS } from "@/verify/http-check";
 
 /**

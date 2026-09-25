@@ -25,7 +25,7 @@ describe("잡 id 정본", () => {
     expect(new Set(JOB_IDS).size).toBe(JOB_IDS.length);
   });
 
-  it("상태 5어휘 — partial은 blocked·failed와 다른 칸이다(부분 실패는 백오프 없이 다음 틱)", () => {
+  it("상태 5어휘 — partial은 blocked·failed와 다른 칸이다(부분 실패는 1단계 백오프 1h — 틱 리듬, 연속 실패를 끊는다)", () => {
     expect([...JOB_STATUSES]).toEqual(["ok", "partial", "failed", "blocked", "aborted"]);
   });
 

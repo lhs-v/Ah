@@ -123,8 +123,7 @@ export async function seedCwcMethods(
 /** benchmark_dataset 표기 → slug(소문자·비영숫자→대시·연속 대시 접기·앞뒤 대시 제거).
  * 지역 함수를 두는 근거: 이 저장소의 slugify는 모듈마다 자기 규칙의 지역 함수다 —
  * wiki/slug.ts의 것은 위키 전용(한글 등 유니코드 문자 보존·머리주석이 타 모듈 재사용을 금함).
- * 섞으면 슬러그
- * 드리프트가 조용히 생긴다(wiki/slug.ts:3-6 주석). 여기 규칙은 개념 slug 관례(schema §benchmarks 주석). */
+ * 섞으면 슬러그 드리프트가 조용히 생긴다(wiki/slug.ts:3-6 주석). 여기 규칙은 개념 slug 관례(schema §benchmarks 주석). */
 function benchmarkSlug(name: string): string {
   return name
     .toLowerCase()
