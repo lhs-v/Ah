@@ -3,19 +3,20 @@ import { db } from "@/db/client";
 import { taskTree } from "@/classify/lens-queries";
 import { tFull } from "@/app/terms";
 import LensTabs from "@/app/lens-tabs";
+import { readAnchorParam } from "@/app/anchor-param";
 
 // 분야 렌즈 /tasks (E-3 §4 · 앵커 묶음): 앵커 절(색점·이름·편수) → Task 행(이름·편수·대표작) · 잔여 절 꼬리.
-// ?area=<anchorId | residual> 필터(태스크 상세 "앵커 절 →" 딥링크 — 절이 비면 상세가 링크를 걸지 않는다 · R17 키).
+// ?anchor=<anchorId | residual> 필터(태스크 상세 "앵커 절 →" 딥링크 — 절이 비면 상세가 링크를 걸지 않는다 · R17 키).
+// 감사 B5 A101: 서재와 같은 이름 ?anchor=로 통일 — 옛 ?area=는 한 사이클 읽기 호환(anchor-param.ts).
 // 행 클릭 = /tasks/[slug].
 export const dynamic = "force-dynamic";
 
 export default async function TasksPage({
   searchParams,
 }: {
-  searchParams: Promise<{ area?: string }>;
+  searchParams: Promise<{ anchor?: string; area?: string }>;
 }) {
-  const { area: areaRaw } = await searchParams;
-  const areaFilter = (areaRaw ?? "").trim() || null;
+  const areaFilter = readAnchorParam(await searchParams);
 
   const tree = await taskTree(db);
   const shown = areaFilter ? tree.filter((a) => a.key === areaFilter) : tree;

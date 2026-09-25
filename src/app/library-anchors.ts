@@ -1,7 +1,7 @@
 /**
  * 서재(/library)의 앵커 칩·행 라벨·빈 상태 — 앵커 묶음 §3 "서재 칩 = 앵커". 페이지에서 떼어 낸 이유는 테스트다
  * (서버 컴포넌트는 db 싱글턴을 물어 PGlite로 못 돌린다 — 로더 결과(view)만 받는 조립이면 돈다).
- * 칩 키 = anchorId(R17 — 개념·태스크 앵커가 같은 slug여도 갈라진다), 잔여 = RESIDUAL_ANCHOR.key. URL ?lane= 값도 이 키다
+ * 칩 키 = anchorId(R17 — 개념·태스크 앵커가 같은 slug여도 갈라진다), 잔여 = RESIDUAL_ANCHOR.key. URL ?anchor= 값도 이 키다(감사 B5 A101 — 구 ?lane=)
  * (파라미터 이름 lane은 E-3 이래 유지). 행 색·라벨도 같은 labelOf 한 벌 — 칩과 행이 갈라지지 않게.
  * 서버 전용(load.ts 값 import) — "use client" 필터 바와는 AreaChip **타입**만 공유한다.
  */

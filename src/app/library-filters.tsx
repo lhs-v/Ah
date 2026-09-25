@@ -2,11 +2,13 @@
 
 // 서재 필터 바 — 검색(300ms 디바운스)·앵커 칩·정렬. 모든 갱신은 기존 URL 파라미터를 보존한 채
 // 해당 키만 바꿔 router.replace(빈 값은 키 삭제). 정렬 셀렉트는 구 sort-select.tsx를 흡수했다.
-// 앵커 묶음: 칩 = 앵커(+잔여) — URL 파라미터 이름은 lane 유지, 값은 anchorId | "residual"(R17).
+// 앵커 묶음: 칩 = 앵커(+잔여) — URL 파라미터는 ?anchor=(감사 B5 A101 — 구 ?lane=), 값은 anchorId | "residual"(R17).
+//   칩을 누를 때 옛 lane 키도 지운다(anchorPatch) — 옛 링크로 들어온 뒤 "전체"를 눌러도 옛 필터가 되살아나지 않게.
 // E-3 T4: 서재가 /library로 이동 — replace 경로를 usePathname으로 유도(홈 /와 미충돌).
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
+import { anchorPatch } from "./anchor-param";
 
 const SORT_OPTIONS = [
   { value: "added", label: "최신 추가순" },
@@ -25,14 +27,14 @@ export type VenueOption = { slug: string; shortName: string; n: number };
 export default function LibraryFilters({
   sort,
   q,
-  lane,
+  anchor,
   areas,
   venue,
   venueOptions,
 }: {
   sort: SortKey;
   q: string;
-  lane: string | null;
+  anchor: string | null;
   areas: AreaChip[];
   venue: string | null;
   venueOptions: VenueOption[];
@@ -134,25 +136,25 @@ export default function LibraryFilters({
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         {/* 전체 칩 = Area 미선택 */}
         <button
-          onClick={() => apply({ lane: "" })}
+          onClick={() => apply(anchorPatch(null))}
           style={{
             fontSize: 12,
             padding: "3px 9px",
             borderRadius: 999,
             border: "1px solid var(--border)",
-            background: lane == null ? "var(--text)" : "var(--surface)",
-            color: lane == null ? "#0b0d10" : "var(--muted)",
+            background: anchor == null ? "var(--text)" : "var(--surface)",
+            color: anchor == null ? "#0b0d10" : "var(--muted)",
             cursor: "pointer",
           }}
         >
           전체
         </button>
         {areas.map((a) => {
-          const active = lane === a.key;
+          const active = anchor === a.key;
           return (
             <button
               key={a.key}
-              onClick={() => apply({ lane: active ? "" : a.key })}
+              onClick={() => apply(anchorPatch(active ? null : a.key))}
               style={{
                 fontSize: 12,
                 padding: "3px 9px",

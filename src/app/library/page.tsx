@@ -14,6 +14,7 @@ import { venueLabel, metaSourceBadge } from "../display-helpers";
 import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants";
 import { loadPaperAnchors } from "@/anchors/load";
 import { libraryAnchors } from "../library-anchors";
+import { ANCHOR_PARAM, readAnchorParam } from "../anchor-param";
 import UploadForm from "../upload-form";
 import RetryButton from "../retry-button";
 import { PaperMetaLine } from "../ui";
@@ -50,21 +51,22 @@ function buildOrderBy(sort: SortKey) {
 export default async function LibraryPage({
   searchParams,
 }: {
-  searchParams: Promise<{ sort?: string; q?: string; lane?: string; venue?: string }>;
+  searchParams: Promise<{ sort?: string; q?: string; anchor?: string; lane?: string; venue?: string }>;
 }) {
-  const { sort: sortRaw, q: qRaw, lane: laneRaw, venue: venueRaw } = await searchParams;
+  const sp = await searchParams;
+  const { sort: sortRaw, q: qRaw, venue: venueRaw } = sp;
   const VALID: SortKey[] = ["added", "citations", "year"];
   const sort: SortKey = VALID.includes(sortRaw as SortKey) ? (sortRaw as SortKey) : "added";
   const q = (qRaw ?? "").trim();
-  // lane URL 파라미터는 유지하되 값은 앵커 키(anchorId | "residual" — library-anchors.ts).
-  const area = (laneRaw ?? "").trim() || null;
+  // 앵커 필터 ?anchor=(anchorId | "residual" — library-anchors.ts). 옛 ?lane=은 한 사이클 읽기 호환(anchor-param.ts).
+  const area = readAnchorParam(sp);
 
   // W2-1(?from= 규약): 서재발 링크의 from = 현재 쿼리스트링 포함 — 복귀 시 필터·정렬이 그대로 보존된다.
   //   검증된 값만 재조립(원 searchParams 그대로 싣지 않음 — 미지 파라미터 주입 방지).
   const selfQs = new URLSearchParams();
   if (sort !== "added") selfQs.set("sort", sort);
   if (q) selfQs.set("q", q);
-  if (area) selfQs.set("lane", area);
+  if (area) selfQs.set(ANCHOR_PARAM, area);
   if ((venueRaw ?? "").trim()) selfQs.set("venue", (venueRaw ?? "").trim());
   const selfQsStr = selfQs.toString();
   const selfPath = selfQsStr ? `/library?${selfQsStr}` : "/library";
@@ -174,7 +176,7 @@ export default async function LibraryPage({
       <UploadForm />
       <ContinueReading titles={titleMap} />
       {/* 출처 상태 표시·해제는 필터 바의 출처 셀렉트가 전담(구 별도 칩 줄은 중복이라 제거, 07-18 사용자). */}
-      <LibraryFilters sort={sort} q={q} lane={area} areas={anchorLib.chips} venue={venueParam} venueOptions={venueOptions} />
+      <LibraryFilters sort={sort} q={q} anchor={area} areas={anchorLib.chips} venue={venueParam} venueOptions={venueOptions} />
       {anchorLib.emptyHint && (
         <p style={{ fontSize: 12, color: "var(--muted)", margin: "6px 0 10px" }}>
           {anchorLib.emptyHint}{" "}

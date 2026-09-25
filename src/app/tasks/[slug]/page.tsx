@@ -68,7 +68,7 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
         <h1 style={{ margin: 0, fontSize: 17 }}>{detail.name}</h1>
         {/* 절이 비면(트리에 그 절이 없다) 링크 대신 문구만 — 빈 필터 화면으로 보내지 않는다. */}
         {detail.area && detail.area.sectionCount > 0 && (
-          <Link href={`/tasks?area=${detail.area.anchorId}`} style={{ fontSize: 12, color: "var(--muted)", textDecoration: "none" }}>
+          <Link href={`/tasks?anchor=${encodeURIComponent(detail.area.anchorId)}`} style={{ fontSize: 12, color: "var(--muted)", textDecoration: "none" }}>
             앵커 절 →
           </Link>
         )}

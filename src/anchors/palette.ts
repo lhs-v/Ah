@@ -9,7 +9,7 @@
  * "이름 칸"이나 "그룹 키"가 있는 자리는 글자 하나까지 같아야 한다. 다르면 구 MISC_AREA가 G-1에서 막았던 "버킷 둘"이
  * 다시 생긴다. 그래서 표시 어휘(palette)에 한 벌만 두고, T6 노드 칸·T7 범례·T8 소비처가 모두 이것을 읽는다.
  *   key  — 집계·필터 키. 소속 논문은 이 자리에 anchorId가 들어간다(R17: slug 키를 쓰면 같은 slug의 개념·태스크
- *          앵커가 한 그룹으로 합쳐진다). 잔여는 고정 키 "residual"이다. Record 키·URL 필터 값(?lane=·?area=)으로도 쓰인다.
+ *          앵커가 한 그룹으로 합쳐진다). 잔여는 고정 키 "residual"이다. Record 키·URL 필터 값(?anchor= — 감사 B5 A101, 구 ?lane=·?area=)으로도 쓰인다.
  *   slug — slug 칸이 필요한 표시 자리의 값. 잔여에는 엔티티 페이지가 없으므로 링크를 만들지 않는다.
  */
 export const ANCHOR_HUES: readonly string[] = ["#6f9dff", "#5ecb8a", "#f2994a", "#b07cff", "#e07aa8", "#8a9bb5"];

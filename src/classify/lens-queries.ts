@@ -64,7 +64,7 @@ export type TaskTreeItem = {
 };
 
 export type TaskTreeArea = {
-  key: string;             // anchorId | RESIDUAL_ANCHOR.key — /tasks?area= 필터 값·React key(R17: slug가 아니다)
+  key: string;             // anchorId | RESIDUAL_ANCHOR.key — /tasks?anchor= 필터 값·React key(R17: slug가 아니다)
   anchorId: string | null; // null = 잔여 절(어느 앵커에도 문턱 미달·벡터 없음 — A3: 군집·이름 없음, 라벨만 RESIDUAL_ANCHOR)
   name: string;
   hue: string;
