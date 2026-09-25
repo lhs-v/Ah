@@ -5,7 +5,7 @@
  *   diffAuthorSnapshots — "마지막 LLM 갱신 이후" 달라진 것(base = profile_snapshot_at_refresh).
  *                         소비 2곳(refresh 프롬프트·페이지 한 줄)이 같은 base를 쓴다.
  *   formatSnapshotDiff  — 러너가 refresh 절 제안 reason 앞에 접두하는 결정론 요약("신규 3편·인용 +412").
- * 정렬 동률은 title 코드유닛 비교(localeCompare 아님 — 러너·페이지·테스트가 같은 순서를 본다).
+ * 정렬 동률은 title 코드유닛 비교(로케일 비교 아님 — 러너·페이지·테스트가 같은 순서를 본다).
  */
 import type { AuthorPaperSnap, AuthorProfileSnapshot } from "@/db/schema";
 import type { AuthorDetails } from "./semantic-scholar";

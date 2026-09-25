@@ -5,6 +5,7 @@
  * 캔버스·JSX는 테스트할 수 없으니 "무엇을 몇 줄 쓸지" 결정만 여기로 분리한다 — 두 소비처의 단일 원천.
  * 소비처: graph3-client.tsx의 StatsPanel(도넛 아래 라벨) · LegendPanel(분야색 절).
  */
+import { cmpStr } from "@/lib/cmp";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 
 /** 범례 한 줄의 재료 — 이름·색점·편수. key = 집계 키(anchorId | RESIDUAL_ANCHOR.key — 판정 R17): 이름이 같은 개념·태스크
@@ -53,7 +54,7 @@ const TOP_AREA_N = 3;
 export function topAreaLabels(areas: AreaCount[], topN: number = TOP_AREA_N): AreaLegend {
   const live = areas
     .filter((a) => a.count > 0)
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "ko"));
+    .sort((a, b) => b.count - a.count || cmpStr(a.name, b.name));
   const rows = live.slice(0, Math.max(0, topN));
   const restCount = live.slice(rows.length).reduce((s, a) => s + a.count, 0);
   return { rows, restCount };

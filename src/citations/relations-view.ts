@@ -1,3 +1,4 @@
+import { cmpStr } from "@/lib/cmp";
 import { desc, eq, or } from "drizzle-orm";
 import { papers, citations, citationMentions, paperReferences, paperReception } from "@/db/schema";
 import type { Db } from "@/db/client";
@@ -125,7 +126,7 @@ export async function loadRelations(db: Db, paperId: string): Promise<Relations>
   // 정렬: grade 내림(스펙 주 정렬) → 동률은 mentionCount 내림(문맥 있는 행 우선 노출) → paperId 오름
   // (결정론 타이브레이커). grade 동률이 다발이라 2차 키가 없으면 Top5가 비결정적이었다.
   const sortRows = (rows: RelationRow[]): RelationRow[] =>
-    rows.sort((a, b) => b.grade - a.grade || b.mentionCount - a.mentionCount || a.paperId.localeCompare(b.paperId));
+    rows.sort((a, b) => b.grade - a.grade || b.mentionCount - a.mentionCount || cmpStr(a.paperId, b.paperId));
 
   const buildOrigin = (): RelationRow[] =>
     sortRows(

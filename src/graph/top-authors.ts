@@ -1,3 +1,4 @@
+import { cmpStr } from "@/lib/cmp";
 import { authors, paperAuthors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
@@ -72,7 +73,7 @@ export async function topAuthors(db: Db, limit = 10): Promise<TopAuthors> {
       const aCC = a.citationCount ?? 0;
       const bCC = b.citationCount ?? 0;
       if (bCC !== aCC) return bCC - aCC;
-      return a.name.localeCompare(b.name);
+      return cmpStr(a.name, b.name);
     });
   }
 

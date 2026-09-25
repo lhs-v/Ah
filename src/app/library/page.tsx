@@ -1,3 +1,4 @@
+import { cmpStr } from "@/lib/cmp";
 import { desc, eq, count, sql, max } from "drizzle-orm";
 import Link from "next/link";
 import { db } from "@/db/client";
@@ -129,7 +130,7 @@ export default async function LibraryPage({
       .filter((v) => (venueCount.get(v.id) ?? 0) > 0)
       .map((v) => ({ slug: v.slug, shortName: v.shortName, n: venueCount.get(v.id)! })),
     ...(noneSelectable ? [{ slug: NONE_SLUG, shortName: UNPUBLISHED, n: venueCount.get(NONE_SLUG)! }] : []),
-  ].sort((a, b) => b.n - a.n || a.shortName.localeCompare(b.shortName));
+  ].sort((a, b) => b.n - a.n || cmpStr(a.shortName, b.shortName));
 
   // 검색 q도 제목·1저자명 매칭을 firstOf 맵 재사용으로 TS에서 처리(별도 조인 불필요 — 스펙 §3.7).
   const needle = q.toLowerCase();

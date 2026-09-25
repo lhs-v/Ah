@@ -1,6 +1,7 @@
 /** venue 렌즈 목록(§9 소비자, 07-18) — "출처별로 서재를 자르면 어떻게 보이나"의 직답.
  * 동등 비교 원칙: 미게재(arXiv 직행)도 학회들과 나란한 한 행(slug "none" — 서재 ?venue=·
  * 지도 ?venue= 딥링크와 같은 키). 순수 빌더 — 로더는 rows만 뽑고 조립은 여기서(테스트 가능). */
+import { cmpStr } from "@/lib/cmp";
 import { sql, eq, inArray, and } from "drizzle-orm";
 import { papers, venues, citations } from "@/db/schema";
 import type { Db } from "@/db/client";
@@ -51,7 +52,7 @@ export function buildVenueLens(
   const notesOf = (k: string) =>
     [...(noteCount.get(k) ?? new Map<string, number>()).entries()]
       .map(([note, n]) => ({ note, n }))
-      .sort((a, b) => b.n - a.n || a.note.localeCompare(b.note));
+      .sort((a, b) => b.n - a.n || cmpStr(a.note, b.note));
 
   const rows: VenueLensRow[] = venueRows
     .filter((v) => (paperCount.get(v.slug) ?? 0) > 0)
@@ -76,7 +77,7 @@ export function buildVenueLens(
       loadPct: pctOf(NONE_SLUG),
     });
   }
-  return rows.sort((a, b) => b.paperCount - a.paperCount || b.loadPct - a.loadPct || a.shortName.localeCompare(b.shortName));
+  return rows.sort((a, b) => b.paperCount - a.paperCount || b.loadPct - a.loadPct || cmpStr(a.shortName, b.shortName));
 }
 
 /** 로더 — 정본 전량 + 논문(venue 조인) + load 간선 피인용측 집계. */

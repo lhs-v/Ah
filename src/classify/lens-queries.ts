@@ -137,7 +137,7 @@ export async function taskTree(db: Db, view?: AnchorsView): Promise<TaskTreeArea
       count: s.papers.size,
       tasks: [...s.tasks.values()]
         .map((a) => ({ taskId: a.taskId, slug: a.slug, name: a.name, count: a.papers.size, topTitle: a.top?.title ?? null }))
-        .sort((x, y) => y.count - x.count || x.name.localeCompare(y.name)),
+        .sort((x, y) => y.count - x.count || cmpStr(x.name, y.name)),
     }));
 }
 
@@ -334,7 +334,7 @@ async function taskCollectCandidates(db: Db, paperIds: string[], limit: number):
       citedOpenAccessPdfUrl: e.citedOpenAccessPdfUrl,
       citers: e.pids.size,
     }))
-    .sort((a, b) => b.citers - a.citers || (b.citedYear ?? -1) - (a.citedYear ?? -1) || (a.citedTitle ?? "").localeCompare(b.citedTitle ?? ""))
+    .sort((a, b) => b.citers - a.citers || (b.citedYear ?? -1) - (a.citedYear ?? -1) || cmpStr(a.citedTitle ?? "", b.citedTitle ?? ""))
     .slice(0, limit);
 }
 
@@ -381,7 +381,7 @@ export async function conceptList(db: Db): Promise<ConceptListItem[]> {
       introducedYear: r.introducedYear,
       imageUrl: r.imageUrl,
     }))
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    .sort((a, b) => b.count - a.count || cmpStr(a.name, b.name));
 }
 
 /**
@@ -540,7 +540,7 @@ export async function benchmarkList(db: Db): Promise<BenchmarkListItem[]> {
       count: agg.get(b.benchmarkId)?.papers.size ?? 0,
       topTitle: agg.get(b.benchmarkId)?.top?.title ?? null,
     }))
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    .sort((a, b) => b.count - a.count || cmpStr(a.name, b.name));
 }
 
 export type BenchmarkUsageRow = { id: string; title: string | null; year: string | null };
@@ -654,7 +654,7 @@ export async function authorList(db: Db): Promise<AuthorListItem[]> {
       identityVerdict: r.identityVerdict, verifyAttempts: r.verifyAttempts,
       lastReviewedAt: lastReviewed.get(r.authorId) ?? null, refreshRequestedAt: r.refreshRequestedAt,
     }))
-    .sort((a, b) => b.libraryPaperCount - a.libraryPaperCount || a.name.localeCompare(b.name));
+    .sort((a, b) => b.libraryPaperCount - a.libraryPaperCount || cmpStr(a.name, b.name));
 }
 
 export type AuthorLibraryPaperRow = {
@@ -757,7 +757,7 @@ export async function authorDetail(db: Db, slug: string): Promise<AuthorDetail |
   // 3층 소속 — 최신(publicationDate 최대) 서재 논문의 paper_authors.affiliation(null 제외). 날짜 없는 논문은 뒤로.
   const latestPaperAffiliation = libRows
     .filter((r) => r.affiliation != null)
-    .sort((x, y) => (y.publicationDate ?? "").localeCompare(x.publicationDate ?? ""))[0]?.affiliation ?? null;
+    .sort((x, y) => cmpStr(y.publicationDate ?? "", x.publicationDate ?? ""))[0]?.affiliation ?? null;
 
   // ⑦ 서재 밖 논문 — "서재 보유"는 저장하지 않고 렌더 시 papers.s2Id/arxivId inArray 1쿼리 조인.
   // or(inArray([]))가 sql`false`로 접히는 것은 drizzle 0.45 동작(entity-description.ts:100 주석)이라 안전하지만,
@@ -878,11 +878,11 @@ export type InstitutionListItem = {
 };
 
 /*
- * 기관 쪽 동률 가르기 — `cmpStr`(@/lib/cmp — UTF-16 코드유닛 비교, `localeCompare` 아님). 기관 사이클은
+ * 기관 쪽 동률 가르기 — `cmpStr`(@/lib/cmp — UTF-16 코드유닛 비교, 로케일 비교 아님). 기관 사이클은
  * 이 규율 한 벌로 통일한다(T7 최종 리뷰 이월; 기관 상세 저자표도 감사 A68에서 합류):
  * 이동 그래프(movement-layout)·궤적(trajectory)·선별(select)·프롬프트가 이미 코드유닛이라, 목록만
  * 로케일에 기대면 러너가 보는 순서와 화면이 보는 순서가 ICU 로케일에 따라 갈린다. 이 파일의 다른 렌즈
- * (분야·개념·저자·벤치마크) 정렬은 범위 밖이라 그대로 둔다.
+ * (분야·개념·저자·벤치마크) 정렬도 감사 B6에서 같은 cmpStr로 합류했다.
  */
 
 /** 흡수되지 않은 기관 전량, 편수 내림 → 이름 오름(코드유닛·결정론). 편수 0 기관도 준다 — 씨앗만 선 기관이

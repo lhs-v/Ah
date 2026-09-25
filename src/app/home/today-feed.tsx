@@ -8,6 +8,7 @@
  * 하단 "최근 2주 변경 소식 N건 →" 한 줄을 이 블록이 대신한다(§3.3 말미): 건수만 말하고 내용은
  * 다른 페이지에 있던 신호를, 읽을 수 있는 카드 다섯 장으로 바꾼다.
  */
+import { cmpStr } from "@/lib/cmp";
 import Link from "next/link";
 import { desc, eq, gte } from "drizzle-orm";
 import type { Db } from "@/db/client";
@@ -85,7 +86,7 @@ export function mergeFeed(events: RecentEvent[], notes: FeedNote[], max: number)
       at: n.createdAt,
     })),
   ];
-  items.sort((a, b) => b.at.getTime() - a.at.getTime() || a.key.localeCompare(b.key));
+  items.sort((a, b) => b.at.getTime() - a.at.getTime() || cmpStr(a.key, b.key));
   return items.slice(0, max);
 }
 

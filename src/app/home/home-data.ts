@@ -6,6 +6,7 @@
  *    구 pendingEntryList가 살던 src/onboarding/readiness.ts는 소비 0으로 09-25 감사 B1에서 제거.)
  *   이어읽기(localStorage 클라)·배경 별밭(/api/sky)은 별도 소스라 여기 없음.
  */
+import { cmpStr } from "@/lib/cmp";
 import { and, desc, eq, count, inArray } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { papers, highlights, paperAuthors, authors, venues } from "@/db/schema";
@@ -150,7 +151,7 @@ export async function loadHomeData(db: Db): Promise<HomePayload> {
   const queue = { pinned: queued.pinned.map(toQueueItem), later: queued.later.map(toQueueItem) };
 
   // 회고 1건: id 오름순 고정 순열 → 오늘 시드 오프셋(같은 날 같은 1건).
-  hlRows.sort((a, b) => a.id.localeCompare(b.id));
+  hlRows.sort((a, b) => cmpStr(a.id, b.id));
   const revisit: HomeHighlight[] = [];
   if (hlRows.length > 0) {
     const offset = hashSeed(todaySeed()) % hlRows.length;

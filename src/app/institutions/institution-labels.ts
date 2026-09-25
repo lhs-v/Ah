@@ -2,6 +2,7 @@
 // 상한 숫자(INSTITUTION_VERIFY_MAX_ATTEMPTS)는 여기서 다시 적지 않는다(D21 리터럴 두 벌 금지): 서버가
 // lens-queries에서 schema 상수로 판정한 attemptsExhausted를 읽는다 — 클라 번들에 drizzle을 끌고 오지 않으면서
 // 숫자 3은 schema 한 곳에만 산다.
+import { cmpStr } from "@/lib/cmp";
 import type { InstitutionLinkKind, InstitutionAliasSource, InstitutionAliasLayer } from "@/db/schema";
 import type { InstitutionAliasRow } from "@/classify/lens-queries";
 
@@ -20,7 +21,7 @@ export const NEW_INSTITUTION_VALUE = "__new__";
 /** 재지정 대상 목록 → select 옵션(이름 오름 + 맨 끝 센티넬). 대상 집합은 페이지가 고른다(흡수되지 않은 기관). */
 export function aliasReassignOptions(list: readonly { institutionId: string; name: string }[]): { value: string; label: string }[] {
   return [
-    ...[...list].sort((a, b) => a.name.localeCompare(b.name)).map((i) => ({ value: i.institutionId, label: i.name })),
+    ...[...list].sort((a, b) => cmpStr(a.name, b.name)).map((i) => ({ value: i.institutionId, label: i.name })),
     { value: NEW_INSTITUTION_VALUE, label: "새 기관…" },
   ];
 }

@@ -1,4 +1,5 @@
 // 특이점 지도 공간 문법(스펙 §1) — 전부 순수. 위치=정보(고정), 움직임=전이.
+import { cmpStr } from "@/lib/cmp";
 import { type VenueLane } from "./venue-lanes";
 export const R_CORE = 90;
 export const R_MAX = 900;
@@ -112,7 +113,7 @@ export function buildSectors(
   const byArea = new Map<string, { slug: string; count: number }[]>();
   for (const a of areaOrder) byArea.set(a, []);
   for (const [slug, t] of tasks) byArea.get(t.areaName)?.push({ slug, count: t.count });
-  for (const list of byArea.values()) list.sort((a, b) => b.count - a.count || a.slug.localeCompare(b.slug));
+  for (const list of byArea.values()) list.sort((a, b) => b.count - a.count || cmpStr(a.slug, b.slug));
   const totalCount = Math.max(1, [...tasks.values()].reduce((s, t) => s + t.count, 0));
   const avail = Math.PI * 2 - GAP * areaOrder.length;
   const taskCount = tasks.size;
@@ -159,7 +160,7 @@ export function assignAngles(
   for (const [slug, list] of byTask) {
     const sec = taskSectors.get(slug);
     if (!sec) continue;
-    list.sort((a, b) => a.title.localeCompare(b.title));
+    list.sort((a, b) => cmpStr(a.title, b.title));
     list.forEach((n, i) => angles.set(n.id, sec.start + ((i + 0.5) / list.length) * sec.span));
   }
   for (let iter = 0; iter < 3; iter++) {
@@ -609,7 +610,7 @@ export function dockItems(
     if (n.kind !== "paper" || n.mapStatus !== "shelved") continue;
     out.push({ id: n.id, title: n.title, year: n.t != null ? Math.floor(n.t) : null, hue: n.anchorHue });
   }
-  out.sort((a, b) => (b.year ?? -Infinity) - (a.year ?? -Infinity) || a.title.localeCompare(b.title));
+  out.sort((a, b) => (b.year ?? -Infinity) - (a.year ?? -Infinity) || cmpStr(a.title, b.title));
   return out;
 }
 

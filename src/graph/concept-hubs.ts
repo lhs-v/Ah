@@ -3,6 +3,8 @@
  * 규칙은 구 graph3-client의 conceptTop12 useMemo 그대로다(모집단·정렬·상한 무변). 달라진 것은
  * **paperCount를 버리지 않고 함께 내린다**는 점뿐 — 1편 개념 허브를 흐리게 그리는 술어가 그것이다.
  */
+import { cmpStr } from "@/lib/cmp";
+
 export type ConceptHub = { slug: string; paperCount: number };
 /** 허브 상한 — 구 top12의 12. 배치(conceptLayout)가 등간격 원에 세우는 수다. */
 export const CONCEPT_HUB_MAX = 12;
@@ -16,7 +18,7 @@ export function conceptHubsFromNodes(
     for (const m of n.methodSlugs) counts.set(m, (counts.get(m) ?? 0) + 1);
   }
   return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .sort((a, b) => b[1] - a[1] || cmpStr(a[0], b[0]))
     .slice(0, CONCEPT_HUB_MAX)
     .map(([slug, paperCount]) => ({ slug, paperCount }));
 }

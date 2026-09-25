@@ -16,6 +16,7 @@
 //   · single의 정렬은 **가장 오래 안 보인 것부터**(`curated_at asc`) — 회차마다 같은 앞줄(slug 오름차순)을
 //     다시 보여 주던 구 정렬이 뒤쪽 개념을 영영 굶겼다.
 //   · 쌍은 `curate_pair_verdicts`의 distinct 기억을 **두 해시가 그대로일 때만** 믿고 제외한다(0050).
+import { cmpStr } from "@/lib/cmp";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { curatePairVerdicts, methodEmbeddings, methods, paperMethods, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
@@ -176,7 +177,7 @@ export async function collectCandidates(db: Db, model: string): Promise<CurateCa
   }
   // 유사도 내림차순(상한을 먹는 순서 = 수확 기대값 순서). 동점은 slug로 갈라 결과를 결정적으로 만든다.
   pairs.sort(
-    (p, q) => q.sim - p.sim || p.a.slug.localeCompare(q.a.slug) || p.b.slug.localeCompare(q.b.slug),
+    (p, q) => q.sim - p.sim || cmpStr(p.a.slug, q.a.slug) || cmpStr(p.b.slug, q.b.slug),
   );
   const cappedPairs = pairs.slice(0, CURATE_BATCH_MAX);
 
@@ -187,7 +188,7 @@ export async function collectCandidates(db: Db, model: string): Promise<CurateCa
   // ── (a) fresh — 한 번도 안 실린 개념, **오래된 것부터**. 밀린 개념이 다음 회차에 앞줄에 선다. ──
   const fresh = rows
     .filter((r) => r.curatedAt === null && !shown.has(r.id))
-    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.slug.localeCompare(b.slug))
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || cmpStr(a.slug, b.slug))
     .map((r) => byId.get(r.id)!)
     .slice(0, CURATE_BATCH_MAX);
 
@@ -195,7 +196,7 @@ export async function collectCandidates(db: Db, model: string): Promise<CurateCa
   // `curated_at is not null`이 구 코드의 "fresh에 든 것은 빼기"를 대신한다(두 묶음이 배타적이다).
   const single = rows
     .filter((r) => r.curatedAt !== null && !shown.has(r.id) && (countByMethod.get(r.id) ?? 0) === 1)
-    .sort((a, b) => a.curatedAt!.getTime() - b.curatedAt!.getTime() || a.slug.localeCompare(b.slug))
+    .sort((a, b) => a.curatedAt!.getTime() - b.curatedAt!.getTime() || cmpStr(a.slug, b.slug))
     .map((r) => byId.get(r.id)!)
     .slice(0, CURATE_BATCH_MAX);
 

@@ -7,6 +7,7 @@
  * 파편화 없음: 지도(query2)는 papers.venueId를 매 렌더 직독 → 확정 즉시 자동 반영. 이 모듈은 후보를
  *  뽑고 자동 매칭을 제안할 뿐, 파생 사본을 만들지 않는다. 순수부(제안 매칭)는 테스트 가능.
  */
+import { cmpStr } from "@/lib/cmp";
 import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { papers, venues } from "@/db/schema";
@@ -90,7 +91,7 @@ export function suggestVenues(
   }
   // 신뢰 순(exact>prefix>token), 동률은 slug 사전순(결정적).
   const rank = { exact: 0, prefix: 1, token: 2 } as const;
-  out.sort((a, b) => rank[a.match] - rank[b.match] || a.slug.localeCompare(b.slug));
+  out.sort((a, b) => rank[a.match] - rank[b.match] || cmpStr(a.slug, b.slug));
   return out.slice(0, maxN);
 }
 
@@ -112,7 +113,7 @@ export async function loadVenueConfirmDeck(db: Db): Promise<VenueConfirmDeck> {
   const allVenuesRaw = await db.select({ venueId: venues.id, shortName: venues.shortName, slug: venues.slug, fullName: venues.fullName }).from(venues);
   const allVenues = allVenuesRaw
     .map((v) => ({ venueId: v.venueId, shortName: v.shortName }))
-    .sort((a, b) => a.shortName.localeCompare(b.shortName)); // 드롭다운용 사전순
+    .sort((a, b) => cmpStr(a.shortName, b.shortName)); // 드롭다운용 사전순
   if (rows.length === 0) return { unlinked: [], unpublished: [], allVenues };
   const existing = allVenuesRaw.map((v) => ({ venueId: v.venueId, shortName: v.shortName, slug: v.slug, fullName: v.fullName }));
   // 발표 연도 힌트: publicationDate의 연(게재 연도 입력 프리필 아님 — 힌트/플레이스홀더). venueYear는 여기선 안 씀
@@ -121,7 +122,7 @@ export async function loadVenueConfirmDeck(db: Db): Promise<VenueConfirmDeck> {
     const m = (pubDate ?? "").match(/\b(19|20)\d{2}\b/);
     return m ? Number(m[0]) : null;
   };
-  const byTitle = (a: { title: string | null }, b: { title: string | null }) => (a.title ?? "").localeCompare(b.title ?? "");
+  const byTitle = (a: { title: string | null }, b: { title: string | null }) => cmpStr(a.title ?? "", b.title ?? "");
   const unlinked = rows.filter((r) => isVenueCandidate(null, r.venue)).sort(byTitle).map((r) => ({
     paperId: r.id,
     title: r.title,

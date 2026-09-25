@@ -1,6 +1,7 @@
 // 피인용 탭 뷰(07-17 사용자 — 구 "세상의 밑줄" 대체): paper_reception의 문장 단위 행을
 // "인용 논문" 단위로 묶어 참고문헌 탭과 대칭인 목록을 만든다. §6.5 ① — 파생 저장 없음(조회 시 조인·그룹).
 
+import { cmpStr } from "@/lib/cmp";
 import { eq } from "drizzle-orm";
 import { papers, paperReception } from "@/db/schema";
 import type { Db } from "@/db/client";
@@ -58,7 +59,7 @@ export function groupReception(
     if (!g.arxivId && r.citingArxivId) g.arxivId = r.citingArxivId;
   }
   return [...groups.values()].sort(
-    (a, b) => Number(b.isInfluential) - Number(a.isInfluential) || b.sentences.length - a.sentences.length || a.title.localeCompare(b.title),
+    (a, b) => Number(b.isInfluential) - Number(a.isInfluential) || b.sentences.length - a.sentences.length || cmpStr(a.title, b.title),
   );
 }
 

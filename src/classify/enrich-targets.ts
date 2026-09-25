@@ -77,7 +77,7 @@ export type EnrichTarget = {
 };
 
 // 정렬 동률은 `cmpStr`(@/lib/cmp — UTF-16 코드유닛)로 가른다. 입력이 slug·uuid라 코드포인트 순서와 결과가
-// 같다. `localeCompare`가 아닌 이유: 이 순서가 화면에 그치지 않고 `reviewed_paper_ids`로 **저장돼 다음 회차의
+// 같다. 로케일 비교가 아닌 이유: 이 순서가 화면에 그치지 않고 `reviewed_paper_ids`로 **저장돼 다음 회차의
 // 기준선이 된다**. 로케일에 따라 순서가 달라지면 같은 DB가 실행 환경마다 다른 이력을 남긴다.
 
 /**

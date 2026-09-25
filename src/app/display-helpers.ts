@@ -8,6 +8,7 @@
  * 반대로 BenchEval 타입·toBenchEval은 수확(harvest-cwc·cwcEvalsByPaper)이 자체 사용하므로
  * ingest에 남는다 — papers.benchEvals 컬럼 형상(C의 수출 경계)이고 화면은 type-only import.
  */
+import { cmpStr } from "@/lib/cmp";
 
 /** 표시 라벨(§9) — 정본 우선("NeurIPS 2025 · oral"), 정본 없으면 원문 venue 문자열 폴백(시드 강등).
  * 연도는 venueYear(게재 인스턴스 — conferences 채널만 확정)가 있을 때만 표기.
@@ -81,7 +82,7 @@ export function parseLeaderboard(raw: unknown): LeaderboardRow[] {
     if (rank == null) continue;
     out.push({ dataset: typeof o?.dataset_name === "string" ? o.dataset_name : null, rank, metric: typeof o?.best_metric === "string" ? o.best_metric : null });
   }
-  out.sort((a, b) => a.rank - b.rank || (a.dataset ?? "").localeCompare(b.dataset ?? ""));
+  out.sort((a, b) => a.rank - b.rank || cmpStr(a.dataset ?? "", b.dataset ?? ""));
   return out;
 }
 

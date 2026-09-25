@@ -9,7 +9,7 @@
 import { nodeRadius } from "@/graph/force-config";
 import { cmpStr } from "@/lib/cmp";
 
-/* 동률 가르기 — `cmpStr`(@/lib/cmp — UTF-16 코드유닛 비교, `localeCompare` 아님). src/institutions/*와
+/* 동률 가르기 — `cmpStr`(@/lib/cmp — UTF-16 코드유닛 비교, 로케일 비교 아님). src/institutions/*와
  *  같은 판단이다: 이 블록의 노드 순서·간선 순서가 곧 좌표라(고정 반복 배치), 로케일에 기대면
  *  같은 입력이 다른 그림을 낸다 — 이 파일의 결정론 약속이 무너진다(T7 최종 리뷰 이월). */
 

@@ -3,6 +3,7 @@
 // 떨어뜨린다: 팔레트에 없는 색을 지어내지 않으면서 "어느 앵커에도 안 든 몫"이 눈에 띄지 않게.
 // 0건이면 null — 빈 틀은 정보가 없다(EntityLinkCards와 같은 판단).
 
+import { cmpStr } from "@/lib/cmp";
 import type { InstitutionDetail } from "@/classify/lens-queries";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 
@@ -28,7 +29,7 @@ export function TrajectoryBars(props: { trajectory: InstitutionDetail["trajector
       {years.map((y) => {
         // 조각 순서도 결정론: 앵커 position 오름 → 키 오름(잔여는 뒤).
         const cells = [...byYear.get(y)!].sort(
-          (a, b) => (areaMeta[a.area]?.position ?? 99) - (areaMeta[b.area]?.position ?? 99) || a.area.localeCompare(b.area),
+          (a, b) => (areaMeta[a.area]?.position ?? 99) - (areaMeta[b.area]?.position ?? 99) || cmpStr(a.area, b.area),
         );
         const total = totalOf(y);
         return (

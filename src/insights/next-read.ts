@@ -9,6 +9,7 @@
  * 완독(≥0.9)·진행 중을 걸러 상위 1~2편만 표시(홈 위젯).
  */
 
+import { cmpStr } from "@/lib/cmp";
 import { desc } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { papers, citations } from "@/db/schema";
@@ -45,7 +46,7 @@ export function rankNextRead(inputs: NextReadInput[]): NextReadCandidate[] {
         b.score - a.score ||
         b.internalCitations - a.internalCitations ||
         (b.citationCount ?? 0) - (a.citationCount ?? 0) ||
-        a.paperId.localeCompare(b.paperId),
+        cmpStr(a.paperId, b.paperId),
     );
 }
 

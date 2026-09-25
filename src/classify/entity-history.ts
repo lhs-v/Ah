@@ -102,12 +102,11 @@ async function linkedPapers(db: Db, kind: EntityKind, id: string): Promise<Updat
     .innerJoin(paperNotes, eq(paperNotes.paperId, d.link.paperId))
     .innerJoin(papers, eq(papers.id, d.link.paperId))
     .where(eq(d.link.entityId, id));
-  // 배너는 사람이 보는 제목 목록이라 이 리포의 문서화된 관례대로 localeCompare다(enrich-targets.ts
-  // cmpStr 도크의 구분 — 저장돼 기준선이 되는 순서만 코드유닛). 동제목(예: "(제목 없음)" 복수)은
-  // paperId 코드유닛으로 결정론을 지킨다.
+  // 제목 코드유닛 순(cmpStr — 감사 B6: 로케일 비교는 src 전역에서 은퇴, 화면 목록도 예외 없음).
+  // 동제목(예: "(제목 없음)" 복수)은 paperId 코드유닛으로 결정론을 지킨다.
   return rows
     .map((r) => ({ paperId: r.paperId, title: r.title ?? "(제목 없음)" }))
-    .sort((a, b) => a.title.localeCompare(b.title) || cmpStr(a.paperId, b.paperId));
+    .sort((a, b) => cmpStr(a.title, b.title) || cmpStr(a.paperId, b.paperId));
 }
 
 /**

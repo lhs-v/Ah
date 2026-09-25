@@ -83,7 +83,7 @@ export async function selectBenchmarkTargets(db: Db, limit: number): Promise<Ver
     cards,
     matchedBenchmark: null,
   }));
-  // created_at 동률(같은 트랜잭션 적립이 흔함)은 slug asc가 가른다 — localeCompare가 아니라 코드포인트
+  // created_at 동률(같은 트랜잭션 적립이 흔함)은 slug asc가 가른다 — 로케일 비교가 아니라 코드포인트
   // 비교(로케일 무관 결정론). sort는 안정 정렬이라 동률·동slug(불가능)에도 순서가 흔들리지 않는다.
   groups.sort(
     (a, b) => a.firstCreatedAt.getTime() - b.firstCreatedAt.getTime() || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0),

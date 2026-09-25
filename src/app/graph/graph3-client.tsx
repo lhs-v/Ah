@@ -440,7 +440,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     const nameOfKey = (k: string): string => areaMeta.get(k)?.name ?? RESIDUAL_ANCHOR.name;
     const realAreas = [...areaSet]
       .filter((a) => a !== RESIDUAL_ANCHOR.key)
-      .sort((a, b) => nameOfKey(a).localeCompare(nameOfKey(b), "ko") || cmpStr(a, b));
+      .sort((a, b) => cmpStr(nameOfKey(a), nameOfKey(b)) || cmpStr(a, b));
     // 3) 앵커 그룹 간 load flow 집계(seriate 입력) — 두 끝점의 그룹 키 쌍(무방향).
     const areaOf = (id: string): string => areaByNode.get(id) ?? RESIDUAL_ANCHOR.key;
     const flows = new Map<string, number>();
@@ -803,7 +803,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     }
     const arr = [...cnt.entries()].map(([slug, e]) => ({ slug, short: e.short, n: e.n }));
     if (noneN > 0) arr.push({ slug: NONE_SLUG, short: UNPUBLISHED, n: noneN });
-    return arr.sort((a, b) => b.n - a.n || a.short.localeCompare(b.short));
+    return arr.sort((a, b) => b.n - a.n || cmpStr(a.short, b.short));
   }, [graph]);
   const venueSeededRef = useRef(false); // 마운트 1회 시딩(?h= 패턴) — 아래 동기화 effect와의 경쟁 방지 가드 겸용
   useEffect(() => {

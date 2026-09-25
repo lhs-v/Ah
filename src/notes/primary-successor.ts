@@ -15,6 +15,7 @@
  * 관측할 방법이 없다(컬럼 추가는 마이그레이션 — 이번 범위 밖). 임의의 한 행을 고르는 대신 결정론만
  * 보장한다: 같은 입력이면 어느 드라이버·어느 실행에서도 같은 후보가 선다.
  */
+import { cmpStr } from "@/lib/cmp";
 
 /** 링크 한 행 몫의 승계 재료(표 전체가 아니라 판단에 쓰는 두 칸만). */
 export type PrimaryCandidate = { taskId: string; source: string };
@@ -26,5 +27,5 @@ const rankOf = (source: string) => SOURCE_RANK[source] ?? 99;
 /** 남은 링크들 중 주 태스크를 이을 하나. 링크가 없으면 null(만들어 주지 않는다). */
 export function pickSuccessorPrimary(rows: PrimaryCandidate[]): PrimaryCandidate | null {
   if (rows.length === 0) return null;
-  return [...rows].sort((a, b) => rankOf(a.source) - rankOf(b.source) || a.taskId.localeCompare(b.taskId))[0];
+  return [...rows].sort((a, b) => rankOf(a.source) - rankOf(b.source) || cmpStr(a.taskId, b.taskId))[0];
 }

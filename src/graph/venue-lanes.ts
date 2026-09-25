@@ -1,5 +1,6 @@
 /** 출처 레인 동적 구성(스펙 §레인 구성, 07-19) — 하드코딩 0, 매 렌더 재집계.
  * 편수 임계 ≥3편=명명(각 자기 레인)·1~2편=소수 기타(한 레인)·null=미게재(맨 아래). */
+import { cmpStr } from "@/lib/cmp";
 
 /** 명명 레인 편수 임계 — 이 값 이상이면 자기 레인, 미만이면 소수 기타로 강등(단일 원천). */
 export const NAMED_LANE_MIN = 3;
@@ -36,10 +37,10 @@ export function buildVenueLanes(papers: VenuePaper[]): VenueLane[] {
     }
   }
   // 편수 동률은 slug 오름차순(결정적·안정 레인 순서 — 좌표 안정성)
-  named.sort((a, b) => b.count - a.count || a.slug.localeCompare(b.slug));
+  named.sort((a, b) => b.count - a.count || cmpStr(a.slug, b.slug));
   const lanes: VenueLane[] = [...named];
   if (minorMembers.length > 0) {
-    minorMembers.sort((a, b) => b.count - a.count || a.slug.localeCompare(b.slug));
+    minorMembers.sort((a, b) => b.count - a.count || cmpStr(a.slug, b.slug));
     lanes.push({ kind: "minor", count: minorIds.length, members: minorMembers, ids: minorIds });
   }
   if (unpublished.length > 0) {
