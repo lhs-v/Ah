@@ -1939,7 +1939,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           fontSize: 13, lineHeight: 1.8, width: 260, maxWidth: "calc(100vw - 32px)", border: "1px solid #1e2540",
         }}
       >
-        {/* [1] 모드 세그먼트(§1.6 Task 9): 계보·군집·기관·저자·개념·출처. 전환 시 800ms lerp·상호작용 잠금. JSX는 modeSegment 상수. */}
+        {/* [1] 모드 세그먼트(§1.6 Task 9): 계보·군집·기관·저자·개념·출처. 논문 지도 모드끼리는 전환 시 800ms lerp·상호작용 잠금,
+            entity(기관·저자)로 들고 날 때는 lerp 없이 즉시 바뀐다(조기 반환으로 캔버스 자체가 갈린다). JSX는 modeSegment 상수. */}
         {modeSegment}
 
         <div style={groupDivider} />

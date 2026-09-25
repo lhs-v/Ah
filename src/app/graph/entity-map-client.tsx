@@ -431,6 +431,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
     fetch(`/api/graph/entity?${q.toString()}`, { signal: ac.signal })
       .then((r) => (r.ok ? (r.json() as Promise<EntityMap>) : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((m) => {
+        if (ac.signal.aborted) return; // 본문 파싱 중 취소된 요청 — 새 요청의 지도를 옛 응답으로 덮지 않는다
         const prev = mapRef.current;
         crossRef.current = prev && !reduced ? { prev, layout: layoutRef.current, start: performance.now() } : null;
         animRef.current = null; // 진행 중이던 배치 이동은 버린다(새 지도는 크로스페이드로 들어온다)
@@ -719,6 +720,10 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
     setOthersOpen(false);
     setSelected((cur) => (id == null || cur === id ? null : id)); // 빈 곳·재클릭 = 해제
   };
+  // 포인터 취소(터치 제스처 가로채기 등)·캡처 상실 — pointerup 없이 끝난 드래그를 pointerup처럼 비운다(클릭 판정 없음).
+  const onPointerCancel = () => {
+    dragRef.current = null;
+  };
   const onPointerLeave = () => {
     if (!dragRef.current) setHover(null);
   };
@@ -740,6 +745,8 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onLostPointerCapture={onPointerCancel}
         onPointerLeave={onPointerLeave}
       />
       {/* 컨트롤 창 — graph3-client 컨트롤 창과 같은 자리·다크 토큰(사본). 머리 = 모드 세그먼트(부모가 준 JSX). */}

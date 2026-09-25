@@ -19,7 +19,7 @@
  *   저자 엔티티는 ready 논문 멤버십이 있는 저자만이다(4천 명 전량을 build에 넘기지 않는다).
  * - 이동 근거 papers는 그 저자의 도착 기관 ready 논문 전부다. source "current"(도착 = 현재 소속) 이동은 [null] 한 줄이다(3차 판정).
  *   판정 기준은 paper_authors.affiliation이 별칭 원장으로 도착 기관에 접히는지다(institutionMovements와 같은 첫 소속 규칙).
- *   current 꼬리 이동은 도착 논문이 대개 없어 []이다. 단순함을 위해 이동 연도로 거르지 않는다.
+ *   단순함을 위해 이동 연도로 거르지 않는다.
  */
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { authors, citations, paperAuthors, paperInstitutions, papers } from "@/db/schema";
