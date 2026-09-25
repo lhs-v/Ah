@@ -6,7 +6,8 @@
 //   · 그리기: 상태가 바뀌면 한 프레임, 전환(배치 이동·크로스페이드·호버 페이드·연도 흐림)이 도는 동안만 rAF를 잇는다.
 //     유휴 상태에서 60fps로 도는 루프는 두지 않는다(drawRef가 "아직 움직이는 중"을 돌려줄 때만 다음 프레임 예약).
 //   · 좌표계: 월드 = MAP_W×MAP_H 상자(서버 배치 그대로) → 화면 맞춤 배율 s0·가운데 정렬 → 사용자 줌·팬 {k, tx, ty}.
-//     맞춤 상자는 캔버스에서 왼쪽 컨트롤 창(실제 offsetWidth) + FIT_INSET_LEFT를 뺀 보이는 영역이다(fitBox — 그리기·포커스 중심 공통).
+//     맞춤 상자는 캔버스에서 왼쪽 컨트롤 창(실제 offsetWidth) + FIT_INSET_LEFT를 뺀 보이는 영역이다(fitBox).
+//     열린 카드(오른쪽)는 맞춤에서 빼지 않는다(카드를 열 때 지도가 튀지 않게) — 포커스 뷰 중심과 라벨 bounds에서만 뺀다.
 //   · 순수 계산(라벨 배치·전환 시각·히트·사다리꼴·링·범위 재계산·이웃·URL)은 entity-map-ui.ts가 하고 테스트한다.
 //   · import는 순수 모듈·타입뿐(클라 번들 규율). graph3-client에서는 아무것도 가져오지 않는다(3천 줄 클라 파일).
 //   · 색: 앵커 hue(서버가 palette로 준 값)·RESIDUAL_HUE·EDGE_INK(계보 인용 선 잉크 사본)·기존 CSS 변수만. 새 색 없음.
@@ -70,7 +71,7 @@ type Scene = {
   egoSet: Set<string>;                    // 중심 + 이웃(egoLayout 결과 키)
   ink: Ink;
   alpha: number;                          // 장면 전체 알파(크로스페이드)
-  bounds: { w: number; h: number };       // 캔버스 CSS 크기 — 라벨 후보가 밖으로 나가면 버린다
+  bounds: { w: number; h: number };       // 캔버스 CSS 크기 − 열린 카드 — 라벨 후보가 밖으로 나가면 버린다
   // 라벨 배치 캐시 — key = 줌 배율·캔버스 크기·배치·ego·연도 범위(노드 사이 상대 위치·반지름·글꼴이 바뀌는 것 전부. drawScene이
   // 껍질 표시·priority 서명을 덧붙인다), tx·ty = 현재 팬. null = 매 프레임 새로 배치(배치 전환·크로스페이드 중 — 노드가 움직인다).
   labels: { cache: LabelCache; key: string; tx: number; ty: number } | null;
@@ -107,14 +108,15 @@ function fitLabel(ctx: CanvasRenderingContext2D, text: string): { text: string; 
   return v;
 }
 
-type Size = { w: number; h: number; dpr: number; left: number }; // 캔버스 CSS px · left = 컨트롤 창이 가리는 왼쪽 폭(+ 틈)
+// 캔버스 CSS px · left = 컨트롤 창이 가리는 왼쪽 폭(+ 틈) · right = 열린 카드가 가리는 오른쪽 폭(+ 틈, 카드 없으면 0)
+type Size = { w: number; h: number; dpr: number; left: number; right: number };
 
-/** 맞춤 상자 — 캔버스의 [left, w]×[0, h](컨트롤 창 오른쪽의 보이는 영역)에 MAP_W×MAP_H를 맞추고 가운데 정렬.
+/** 맞춤 상자 — 캔버스의 [left, w]×[0, h](컨트롤 창 오른쪽)에 MAP_W×MAP_H를 맞추고 가운데 정렬(right는 보지 않는다).
  *  toScreen·포커스 중심(screenCenterWorld)이 같은 식을 본다. 히트 테스트는 그린 화면 좌표를 쓰므로 자동으로 같다. */
-function fitBox(z: Size): { s0: number; ox: number; oy: number; cx: number } {
+function fitBox(z: Size): { s0: number; ox: number; oy: number } {
   const fw = Math.max(1, z.w - z.left);
   const s0 = Math.min(fw / MAP_W, z.h / MAP_H);
-  return { s0, ox: z.left + (fw - MAP_W * s0) / 2, oy: (z.h - MAP_H * s0) / 2, cx: z.left + fw / 2 };
+  return { s0, ox: z.left + (fw - MAP_W * s0) / 2, oy: (z.h - MAP_H * s0) / 2 };
 }
 
 /** 기존 CSS 변수 값(캔버스는 var()를 못 읽는다). 비면 엣지 잉크로 대신한다(새 색 없음). */
@@ -424,7 +426,7 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
   //   R → T → B → L 중 라벨·노드 원과 안 겹치는 첫 자리. 전부 막히면 생략(priority는 R 강제). px 말줄임, 전체 이름은 카드.
   //   위계 2단: 편수 상위 LABEL_TOP_SHARE·priority = 600·잉크 100% / 나머지 400·잉크 LABEL_DIM_INK.
   //   포커스 뷰(ego) 중에는 중심·이웃 밖 라벨을 그리지 않는다(흐림이 아니라 숨김). 흐린 노드도 원은 장애물로 남긴다.
-  //   후보 상자가 캔버스 밖으로 나가면 버린다(bounds).
+  //   후보 상자가 캔버스(− 열린 카드) 밖으로 나가면 버린다(bounds). R 강제는 선택·호버·포커스 중심 자신뿐 — 이웃은 안 맞으면 생략.
   //   배치는 캐시한다(s.labels): 키가 같으면 팬 이동량(tx·ty 차이)만 더해 재사용 — 팬 중 라벨이 깜빡이지 않게(sigma 관례).
   const always = new Set<string>();
   if (s.selected) always.add(s.selected);
@@ -442,7 +444,7 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
   const labelOk = s.ego != null ? (id: string) => egoSet.has(id) : undefined;
   const placeNow = () => placeLabels(
     screen.map((sn) => ({ ...sn, w: labelOk && !labelOk(sn.id) ? 0 : fitOf(sn).w, h: lh })), always, hullBoxes,
-    { labelable: labelOk, bounds: s.bounds },
+    { labelable: labelOk, bounds: s.bounds, forced: [s.selected, s.hover, s.ego].filter((id): id is string => id != null) },
   );
   let placed: Map<string, XY>;
   let dx = 0;
@@ -502,8 +504,9 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
   // ── 프레임 루프가 읽는 ref(매 프레임 setState 금지) ──
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const sizeRef = useRef<Size>({ w: 0, h: 0, dpr: 1, left: 0 });
+  const sizeRef = useRef<Size>({ w: 0, h: 0, dpr: 1, left: 0, right: 0 });
   const panelRef = useRef<HTMLDivElement | null>(null); // 컨트롤 창 — 폭을 재서 맞춤 상자에서 뺀다
+  const cardWrapRef = useRef<HTMLDivElement | null>(null); // 노드 카드 감싸개 — 첫 자식(CardShell)의 위치를 재서 right로
   const viewRef = useRef<View>({ k: 1, tx: 0, ty: 0 });
   const animRef = useRef<LayoutAnim | null>(null);
   const crossRef = useRef<Cross | null>(null);
@@ -633,6 +636,18 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
     window.history.replaceState(null, "", url.toString());
   }, []);
 
+  /** 좌우 가림 폭 다시 재기 — left = 컨트롤 창 offsetLeft + offsetWidth + 틈, right = 캔버스 폭 − 카드 offsetLeft + 틈.
+   *  창·카드가 캔버스를 다 덮는 좁은 화면이면 0(전체 폭). */
+  const measureInsets = useCallback(() => {
+    const z = sizeRef.current;
+    const panel = panelRef.current;
+    const card = cardWrapRef.current?.firstElementChild as HTMLElement | null | undefined;
+    const l = panel ? panel.offsetLeft + panel.offsetWidth + FIT_INSET_LEFT : 0;
+    const left = l < z.w ? l : 0;
+    const r = card ? z.w - card.offsetLeft + FIT_INSET_LEFT : 0;
+    sizeRef.current = { ...z, left, right: r > 0 && left + r < z.w ? r : 0 };
+  }, []);
+
   // ── 캔버스 크기(컨테이너 × devicePixelRatio) · CSS 변수 잉크 1회 읽기 ──
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -643,9 +658,8 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
       const w = wrap.clientWidth;
       const h = wrap.clientHeight;
       const dpr = window.devicePixelRatio || 1;
-      const panel = panelRef.current;
-      const inset = panel ? panel.offsetLeft + panel.offsetWidth + FIT_INSET_LEFT : 0;
-      sizeRef.current = { w, h, dpr, left: inset < w ? inset : 0 }; // 창이 캔버스를 다 덮는 좁은 화면이면 전체 폭
+      sizeRef.current = { ...sizeRef.current, w, h, dpr };
+      measureInsets();
       cv.width = Math.round(w * dpr);
       cv.height = Math.round(h * dpr);
       cv.style.width = `${w}px`;
@@ -657,7 +671,22 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
     ro.observe(wrap);
     if (panelRef.current) ro.observe(panelRef.current); // 창 폭이 바뀌면(maxWidth 등) 맞춤 상자도
     return () => ro.disconnect();
-  }, [kick]);
+  }, [kick, measureInsets]);
+
+  // ── 카드 가림 폭(right) — 카드가 열리고 닫힐 때·크기가 바뀔 때 다시 잰다(포커스 중심·라벨 bounds만 쓴다) ──
+  const cardOpen = selected != null && derived != null && derived.nodeById.has(selected);
+  useEffect(() => {
+    measureInsets();
+    kick();
+    const el = cardWrapRef.current?.firstElementChild;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      measureInsets();
+      kick();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [cardOpen, measureInsets, kick]);
 
   // ── 휠 줌(커서 중심). React onWheel은 passive라 preventDefault가 안 먹는다 → 직접 등록 ──
   useEffect(() => {
@@ -759,7 +788,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
           papersOf: (id) => prevPapers.get(id) ?? 0, edgeCount: (e) => e.count, shareOf: (id) => prevShare.get(id) ?? [],
           rangeAlpha: () => 1,
           layers, hull, focus: null, focusAmt: 0, neighbors: new Set<string>(), selected: null, hover: null,
-          ego: null, egoSet: new Set<string>(), ink, alpha: 1 - p, labels: null, bounds: { w, h },
+          ego: null, egoSet: new Set<string>(), ink, alpha: 1 - p, labels: null, bounds: { w: w - sizeRef.current.right, h },
         });
       } else {
         crossRef.current = null;
@@ -802,12 +831,12 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
       m: map, layout, pos: wp.pos, chromeAlpha: wp.edgeAlpha, settled: animRef.current == null, toScreen, scale,
       papersOf: derived.papersOf, edgeCount: derived.edgeCount, shareOf: derived.shareOf, rangeAlpha, layers, hull,
       focus, focusAmt, neighbors, selected, hover, ego: egoView ? ego : null, egoSet: egoView?.set ?? new Set<string>(), ink, alpha: p,
-      bounds: { w, h },
+      bounds: { w: w - sizeRef.current.right, h },
       labels: animRef.current
         ? null
         : {
             cache: labelCacheRef.current,
-            key: `${v.k}|${w}x${h}+${sizeRef.current.left}|${layout}|${egoView ? ego : ""}|${derived.range.join("-")}`,
+            key: `${v.k}|${w}x${h}+${sizeRef.current.left}-${sizeRef.current.right}|${layout}|${egoView ? ego : ""}|${derived.range.join("-")}`,
             tx: v.tx,
             ty: v.ty,
           },
@@ -827,10 +856,12 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
   // ── 조작 ──
   /** 보이는 영역 가운데의 월드 좌표(toScreen의 역) — 줌·팬 중에도 포커스 중심이 화면 가운데에 오게. */
   const screenCenterWorld = (): XY => {
-    const { w, h } = sizeRef.current;
+    const z = sizeRef.current;
+    const { w, h } = z;
     if (w === 0 || h === 0) return { x: MAP_W / 2, y: MAP_H / 2 };
     const v = viewRef.current;
-    const { s0, ox, oy, cx } = fitBox(sizeRef.current); // 가운데 = 보이는 영역(컨트롤 창 오른쪽)의 가운데
+    const { s0, ox, oy } = fitBox(z);
+    const cx = z.left + (w - z.left - z.right) / 2; // 가운데 = 컨트롤 창과 열린 카드 사이 보이는 영역의 가운데
     return { x: ((cx - v.tx) / v.k - ox) / s0, y: ((h / 2 - v.ty) / v.k - oy) / s0 };
   };
   /** 포커스 뷰 진입·이동 — id가 새 중심이자 선택(카드도 그 노드). from = 지금 화면 좌표. */
@@ -993,6 +1024,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
         )}
       </div>
       {selectedNode && map && derived && (
+        <div ref={cardWrapRef}>{/* 위치 없는 감싸개 — 카드(absolute)는 바깥 컨테이너 기준, 첫 자식을 재서 right로 */}
         <EntityMapCard
           node={selectedNode}
           map={map}
@@ -1010,6 +1042,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
           ego={ego === selectedNode.id}
           onEgo={() => (ego === selectedNode.id ? exitEgo() : enterEgo(selectedNode.id))}
         />
+        </div>
       )}
       {othersOpen && map && <OthersCard others={map.others} lens={map.lens} onClose={() => setOthersOpen(false)} />}
     </div>

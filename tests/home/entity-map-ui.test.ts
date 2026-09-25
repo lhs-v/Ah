@@ -54,10 +54,13 @@ describe("placeLabels — 충돌 기반 라벨 배치(E14 · 시인성 묶음)",
   });
 
   it("우선순위 라벨은 항상 배치된다", () => {
-    // 사방을 껍질 상자로 막아도 · 반지름이 LABEL_MIN_R 미만이어도 priority는 R에 놓인다
+    // 선택·호버 노드 자신(forced)은 사방을 껍질 상자로 막아도 · 반지름이 LABEL_MIN_R 미만이어도 R에 놓인다
     const tiny = ln("t", 500, 400, 4, 1);
     const wall = [{ x: 0, y: 0, w: 1160, h: 760 }];
-    expect(placeLabels([tiny], ["t"], wall).get("t")).toEqual({ x: labelCandidates(tiny)[0].x, y: labelCandidates(tiny)[0].y });
+    expect(placeLabels([tiny], ["t"], wall, { forced: ["t"] }).get("t")).toEqual({ x: labelCandidates(tiny)[0].x, y: labelCandidates(tiny)[0].y });
+    // priority 이웃(forced 아님)은 자리가 없으면 생략 — 이름은 카드에 있다. 자리가 있으면 작은 반지름이어도 붙는다
+    expect(placeLabels([tiny], ["t"], wall).has("t")).toBe(false);
+    expect(placeLabels([tiny], ["t"]).has("t")).toBe(true);
     expect(placeLabels([tiny], [], wall).has("t")).toBe(false);
     expect(placeLabels([tiny], []).has("t")).toBe(false);       // priority가 아니면 작은 노드는 생략
     // priority는 편수가 작아도 먼저 자리를 잡는다 — 큰 노드가 비켜 간다
@@ -67,6 +70,19 @@ describe("placeLabels — 충돌 기반 라벨 배치(E14 · 시인성 묶음)",
     expect(out.get("s")).toEqual({ x: labelCandidates(small)[0].x, y: labelCandidates(small)[0].y });
     expect(out.get("big")).toEqual({ x: labelCandidates(big)[1].x, y: labelCandidates(big)[1].y }); // R은 s 원에 막혀 T
     expect(placeLabels([small], ["zz"]).size).toBe(1);             // 화면에 없는 priority id는 무시
+  });
+
+  it("붐비는 priority 이웃 셋 — 라벨끼리 겹침 0(강제 R 없음)", () => {
+    // 가운데 c(선택·forced) 오른쪽에 이웃 셋이 촘촘히 — 예전엔 셋 다 R 강제로 겹겹이 쌓였다
+    const c = ln("c", 500, 400, 12, 9, 90);
+    const nb = [ln("n1", 540, 395, 9, 3, 100), ln("n2", 545, 412, 9, 2, 100), ln("n3", 535, 380, 9, 1, 100)];
+    const all = [c, ...nb];
+    const out = placeLabels(all, ["c", "n1", "n2", "n3"], [], { forced: ["c"] });
+    expect(out.has("c")).toBe(true);
+    const boxes = [...out].map(([id, p]) => box(all.find((n) => n.id === id)!, p));
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) expect(rectsHit(boxes[i], boxes[j])).toBe(false);
+    expect(out.size).toBeLessThan(all.length); // 다 못 들어가 누군가는 생략됐다(강제였다면 4개 전부)
   });
 
   it("겹치는 후보는 다음 후보로 간다(R→T→B→L)", () => {
@@ -127,9 +143,10 @@ describe("placeLabels — 충돌 기반 라벨 배치(E14 · 시인성 묶음)",
     expect(placeLabels([rim], [], [], { bounds: { w: 1160, h: 760 } }).get("c")).toEqual({ x: labelCandidates(rim)[3].x, y: labelCandidates(rim)[3].y });
     const corner = ln("k", 1150, 5, 10, 5); // 오른쪽 위 모서리 — 네 후보 전부 밖이면 생략
     expect(placeLabels([corner], [], [], { bounds: { w: 1160, h: 760 } }).has("k")).toBe(false);
-    // priority는 전부 밖이어도 R 강제
+    // forced(선택·호버)는 전부 밖이어도 R 강제 · priority만으로는 생략
     const tiny = { w: 20, h: 20 };
-    expect(placeLabels([edgeNode], ["r"], [], { bounds: tiny }).get("r")).toEqual({ x: cr.x, y: cr.y });
+    expect(placeLabels([edgeNode], ["r"], [], { bounds: tiny, forced: ["r"] }).get("r")).toEqual({ x: cr.x, y: cr.y });
+    expect(placeLabels([edgeNode], ["r"], [], { bounds: tiny }).has("r")).toBe(false);
     expect(placeLabels([edgeNode], [], [], { bounds: tiny }).has("r")).toBe(false);
   });
 

@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { forceLayout } from "@/entity-map/force-layout";
-import { COLLIDE_ITER, FORCE_EDGE_PUSH, FORCE_L0, MAP_H, MAP_PAD, MAP_W, NODE_MARGIN, NODE_OVERLAP_RATIO } from "@/entity-map/vocab";
+import { COLLIDE_ITER, FORCE_EDGE_PUSH, FORCE_GRAVITY, FORCE_L0, MAP_H, MAP_PAD, MAP_W, NODE_MARGIN, NODE_OVERLAP_RATIO } from "@/entity-map/vocab";
 import { nodeRadius } from "@/graph/force-config";
 import type { XY } from "@/entity-map/types";
 
@@ -107,6 +107,8 @@ describe("forceLayout", () => {
 
   it("테두리 되밀기 — 상자 경계에 붙은 노드 ≤ 10%", () => {
     expect(FORCE_EDGE_PUSH).toBe(0.1);
+    expect(FORCE_EDGE_PUSH).toBeGreaterThan(FORCE_GRAVITY); // 되밀기가 중력 계수(옛 값)로 되돌아가면 여기서 잡힌다
+    // 아래 ≤ 10%는 회귀 방지 자리표시일 뿐 — 두 픽스처 모두 옛 계수(0.005)에서도 통과해 되돌림을 못 잡는다
     const onBoundary = (pos: Map<string, XY>) => [...pos.values()].filter((p) =>
       Math.abs(p.x - MAP_PAD) < 0.01 || Math.abs(p.x - (MAP_W - MAP_PAD)) < 0.01
       || Math.abs(p.y - MAP_PAD) < 0.01 || Math.abs(p.y - (MAP_H - MAP_PAD)) < 0.01).length;

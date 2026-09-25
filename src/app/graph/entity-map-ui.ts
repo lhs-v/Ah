@@ -6,7 +6,8 @@
  *
  * - 라벨(E14 · 시인성 묶음 2026-09-25): 충돌 기반 탐욕 배치(placeLabels). 껍질 라벨 상자가 먼저 점유하고, priority(선택·호버·
  *   이웃·ego) → 편수 desc 순으로 후보 R → T → B → L 중 이미 놓인 상자·모든 노드 원과 겹치지 않는 첫 자리를 고른다.
- *   전부 막히면 생략(priority만 R 강제). 화면 반지름이 LABEL_MIN_R 미만이면 priority가 아닌 한 생략한다.
+ *   전부 막히면 생략 — R 강제는 forced(선택·호버 노드 자신 · 포커스 뷰 중심)뿐, 이웃은 안 맞으면 생략(이름은 카드).
+ *   화면 반지름이 LABEL_MIN_R 미만이면 priority가 아닌 한 생략한다.
  * - 전환(E15): 선 페이드아웃 T_EDGE_FADE → 노드 이동 T_MOVE → 선 페이드인 T_EDGE_FADE 순이다.
  *   노드 이동은 ease-in-out이고 노드별 지연은 min(order·T_STAGGER, T_STAGGER_MAX)이다.
  *   선 알파는 노드와 무관한 전역 값이다. 그래서 페이드인은 최대 지연 기준으로 모든 노드가 도착한 뒤 한 번에 시작한다.
@@ -59,16 +60,18 @@ const BUCKET = 100; // 판정 가속 버킷(px) — 내부 구현(근처 칸만 
  * 충돌 기반 탐욕 라벨 배치(Particle-based labeling·Vega label·Gephi avoidOverlap의 1단계). 반환 = 놓인 라벨의 왼쪽 위(화면 px).
  * 순서: hullLabels(고정 — 먼저 점유) → priority(선택·호버·이웃·ego) → 편수 desc(동률 r desc → id asc). 각 노드는
  * labelCandidates(R → T → B → L) 중 상자(+LABEL_BOX_PAD)가 놓인 상자·자기 외 모든 노드 원(r + LABEL_NODE_PAD)과 겹치지 않는
- * 첫 후보를 채택한다(자기 원은 후보가 이미 LABEL_PAD_PX 띄운다). 전부 실패하면 생략 — priority는 R을 강제 채택(가려져도 이름은
- * 있어야). r < LABEL_MIN_R는 priority가 아니면 생략. 입력 순서와 무관(결정론).
+ * 첫 후보를 채택한다(자기 원은 후보가 이미 LABEL_PAD_PX 띄운다). 전부 실패하면 생략 — opts.forced(선택·호버 노드 자신)만 R을
+ * 강제 채택한다(가려져도 이름은 있어야). priority 이웃은 먼저 자리를 고를 뿐 강제는 없다(포커스 뷰에서 이웃 라벨이 R에 겹겹이
+ * 쌓이던 문제). r < LABEL_MIN_R는 priority가 아니면 생략. 입력 순서와 무관(결정론).
  * opts.labelable: false인 노드는 라벨을 달지 않지만 장애물(노드 원)로는 남는다(포커스 뷰의 흐린 비이웃).
- * opts.bounds: 후보 상자가 [0, w]×[0, h](캔버스) 안에 다 들지 않으면 겹침처럼 버린다(priority의 R 강제는 그대로).
+ * opts.bounds: 후보 상자가 [0, w]×[0, h](캔버스 − 열린 카드) 안에 다 들지 않으면 겹침처럼 버린다(forced의 R 강제는 그대로).
  */
 export function placeLabels(
   nodes: LabelNode[], priority: Iterable<string>, hullLabels: LabelBox[] = [],
-  opts: { labelable?: (id: string) => boolean; bounds?: { w: number; h: number } } = {},
+  opts: { labelable?: (id: string) => boolean; bounds?: { w: number; h: number }; forced?: Iterable<string> } = {},
 ): Map<string, { x: number; y: number }> {
   const { labelable, bounds } = opts;
+  const forced = new Set(opts.forced ?? []);
   const pri = new Set(priority);
   const cellsOf = (b: LabelBox, grow: number): string[] => {
     const out: string[] = [];
@@ -112,7 +115,7 @@ export function placeLabels(
     const isPri = pri.has(n.id);
     if (out.has(n.id) || (labelable && !labelable(n.id)) || (!isPri && n.r < LABEL_MIN_R)) continue;
     const cands = labelCandidates(n);
-    const chosen = cands.find((c) => free(c, i)) ?? (isPri ? cands[0] : null);
+    const chosen = cands.find((c) => free(c, i)) ?? (forced.has(n.id) ? cands[0] : null);
     if (!chosen) continue;
     occupy(chosen);
     out.set(n.id, { x: chosen.x, y: chosen.y });
