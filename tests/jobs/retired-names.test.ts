@@ -36,8 +36,10 @@ const EXTS = new Set([".ts", ".tsx", ".mts", ".mjs", ".ps1"]);
 // 앵커 묶음 T9가 더한 9개 — 내 Area 층(my_areas·task_area_map 표 · 시드 · 노드 칸 이름). 소속은 anchors + 읽기 시 계산(src/anchors/load.ts)이다.
 // 엔티티 지도 T9가 더한 3개 — 행위자 모드(actorLayout 배치 · actorPos · actorOrgGroups 조직 hull/번들). 대체는 src/entity-map/*·entity-map-client.
 // bundleGroups는 넣지 않는다 — 계보 모드 L0 Area 번들(graph3-client bundles memo)이 계속 쓴다.
+// 09-25 감사 B1이 더한 4개 — 레인 색 표(view3 laneHue·LANE_HUE, 지도 소비 0) · 브루트포스 유사 논문(topKSimilar, 호출 0) ·
+// 도착 라운지 준비도 모듈(src/onboarding/readiness.ts, 여정 큐가 흡수).
 const FORBIDDEN =
-  /\b(note_run_policy|noteRunPolicy|runNowRequested|runWeekly|drain_notes|drain_batch|drain_curate|STAGE_MODES|JOB_INTERVAL_DAYS|RUNNER_GUARD_DAYS|runnerShouldSkip|countBacklog|readProviderFlags|recordRun|BlockedSignal|runVerify|countVerifyTargets|passVDoneLine|runFailureStreak|lastOkRunOf|lastOkOf|JudgeRunSummary|decideAfterFailure|RunVerifyDeps|createJudgeRunners|judgeBatch|countJudgeCandidates|JUDGE_MODEL|JUDGE_BATCH_LIMIT|JUDGE_APPLY_CONFIDENCE|verdictApplies|OLLAMA_PROBE_TTL_MS|getProvider|ollamaProvider|ollamaAvailable|claudeProvider|refineAreaName|generateInsight|LLM_PROVIDER_QA|LLM_PROVIDER_EXPLAIN|ANTHROPIC_API_KEY|myAreas|taskAreaMap|seedMyAreas|paperMyArea|MY_AREA_SEED|seedRuleArea|myAreaName|myAreaHue|myAreaSlug|actorLayout|actorOrgGroups|actorPos)\b|weekly-run|ops:weekly|--stage\b|llm-judge|@\/llm\//g;
+  /\b(note_run_policy|noteRunPolicy|runNowRequested|runWeekly|drain_notes|drain_batch|drain_curate|STAGE_MODES|JOB_INTERVAL_DAYS|RUNNER_GUARD_DAYS|runnerShouldSkip|countBacklog|readProviderFlags|recordRun|BlockedSignal|runVerify|countVerifyTargets|passVDoneLine|runFailureStreak|lastOkRunOf|lastOkOf|JudgeRunSummary|decideAfterFailure|RunVerifyDeps|createJudgeRunners|judgeBatch|countJudgeCandidates|JUDGE_MODEL|JUDGE_BATCH_LIMIT|JUDGE_APPLY_CONFIDENCE|verdictApplies|OLLAMA_PROBE_TTL_MS|getProvider|ollamaProvider|ollamaAvailable|claudeProvider|refineAreaName|generateInsight|LLM_PROVIDER_QA|LLM_PROVIDER_EXPLAIN|ANTHROPIC_API_KEY|myAreas|taskAreaMap|seedMyAreas|paperMyArea|MY_AREA_SEED|seedRuleArea|myAreaName|myAreaHue|myAreaSlug|actorLayout|actorOrgGroups|actorPos|laneHue|LANE_HUE|topKSimilar|readiness)\b|weekly-run|ops:weekly|--stage\b|llm-judge|@\/llm\//g;
 
 // 은퇴한 잡 이름의 **값** — 문자열 리터럴 · 객체 키 · `.evolution` 접근 · 화면 라벨.
 const LEGACY = /(["'])(evolution|weekly)\1|\b(evolution|weekly)\??\s*:|\.evolution\b|진화 제안/g;
@@ -118,6 +120,14 @@ describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
       "tests/home/note-policy-options.test.ts", "tests/home/note-policy-paused-render.test.tsx",
       // 2026-09-24 앵커 묶음 — 내 Area 층(시드 8종·팔레트 사본·seedRuleArea·paperMyArea)과 /api/classify {seed} 갈래. 팔레트는 src/anchors/palette.ts.
       "src/classify/my-areas.ts", "tests/classify/my-areas.test.ts", "tests/api/classify-seed-route.test.ts",
+      // 2026-09-25 감사 B1 — 끝난 일회성·위험 스크립트(refetch-references는 재실행 시 source='pdf' 참고문헌 손실)와 고아 모듈.
+      "scripts/backfill-pubdate.mts", "scripts/bench-capabilities.mjs", "scripts/bench-longctx.mjs", "scripts/fix-gemini-metadata.mjs",
+      "scripts/probe-dock-ghost.mjs", "scripts/shot-palette.mjs", "scripts/shot-tabs.mjs", "scripts/shot-batch.mjs", "scripts/s2-probe.mjs",
+      "scripts/backfill-pending-concepts.ts", "scripts/refetch-references.mjs",
+      "scripts/backfill-link-quotes.ts", "src/corpus/backfill-link-quotes.ts", "tests/corpus/backfill-link-quotes.test.ts",
+      "src/types/d3-force-3d.d.ts", "src/onboarding/readiness.ts", "tests/onboarding/readiness.test.ts",
+      "src/graph/lanes.ts", "tests/graph/lanes.test.ts",
+      "src/graph/venue-lanes.test.ts", // 이사(tests/graph/venue-lanes.test.ts) — 테스트는 src 밖에만 둔다
     ];
     expect(gone.filter((f) => fs.existsSync(path.join(process.cwd(), f)))).toEqual([]);
   });

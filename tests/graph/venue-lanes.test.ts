@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildVenueLanes, NAMED_LANE_MIN } from "./venue-lanes";
+import { buildVenueLanes, NAMED_LANE_MIN } from "@/graph/venue-lanes";
 
 type P = { id: string; venueSlug: string | null; venueShort: string | null };
 const mk = (slug: string | null, short: string | null, n: number, base = 0): P[] =>
