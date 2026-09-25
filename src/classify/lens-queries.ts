@@ -4,7 +4,7 @@
  * 분야 렌즈(/tasks):
  *   - taskTree: 앵커(position順) 절 → 그 앵커 소속 논문의 태스크(내 논문 1편+만) · 편수 · 대표작 · 잔여 절 꼬리.
  *   - taskDetail: 태스크 메타 · 내 논문 목록 · 대표 자원 · 수집 후보.
- * 개념 렌즈(/concepts): Task 9에서 추가(conceptList·conceptDetail).
+ * 개념 렌즈(/concepts): Task 9에서 추가(conceptList·conceptDetail) · 목록 화면은 conceptListByAnchor(앵커 절 + 행 — conceptList는 ⌘K 팔레트가 쓴다).
  *
  * 정렬은 전부 결정론(nulls 명시). 색은 앵커 position 팔레트(src/anchors/palette.ts) — 새 색 발명 금지.
  */
@@ -52,7 +52,7 @@ import { loadPaperAnchors, paperAnchorOf, type AnchorsView } from "@/anchors/loa
 import { listAnchors } from "@/anchors/store";
 import { RESIDUAL_ANCHOR, hueForPosition } from "@/anchors/palette";
 import { cmpStr } from "@/lib/cmp";
-import { yearStr } from "@/lib/year";
+import { yearOf, yearStr } from "@/lib/year";
 
 // ── taskTree ─────────────────────────────────────────────────────────────
 
@@ -382,6 +382,131 @@ export async function conceptList(db: Db): Promise<ConceptListItem[]> {
       imageUrl: r.imageUrl,
     }))
     .sort((a, b) => b.count - a.count || cmpStr(a.name, b.name));
+}
+
+export type ConceptAnchorRow = {
+  methodId: string;
+  slug: string;
+  name: string;
+  paperCount: number; // conceptList의 count와 같은 술어(링크 논문 distinct)
+  /** 앵커 인덱스(view.anchors 순 = position 순)별 비율 — 분모는 링크 논문 **전체**라 합이 1보다 작으면 나머지가 잔여다. 앵커 0이면 []. */
+  anchorShare: number[];
+  /** 링크 논문 1순위 앵커의 최빈값(동률은 position 작은 쪽). 앵커 있는 논문이 0이면 null = 잔여 절. */
+  anchorId: string | null;
+  years: [number, number] | null; // 링크 논문 연도 [최소, 최대] — 연도 없는 논문은 건너뛴다
+  /** 최빈 앵커 안에서 가장 최근 논문(잔여면 전체에서). 연도 desc → publicationDate desc → id asc. */
+  topPaper: { id: string; title: string | null; year: number | null } | null;
+};
+
+export type ConceptAnchorSection = {
+  key: string;             // anchorId | RESIDUAL_ANCHOR.key — /concepts?anchor= 필터 값·React key(R17)
+  anchorId: string | null;
+  name: string;
+  hue: string;
+  conceptCount: number;
+  paperSum: number;        // 절 안 개념 paperCount 합(논문 distinct가 아니다 — 한 논문이 개념 둘이면 2)
+  singleCount: number;     // 1편 개념 수(화면에서 접힌 줄)
+  concepts: ConceptAnchorRow[]; // 편수 desc → 이름(cmpStr) — 1편 개념 포함
+};
+
+export type ConceptsByAnchor = {
+  anchors: { id: string; name: string; hue: string }[]; // anchorShare 인덱스 → 이름·색
+  sections: ConceptAnchorSection[];
+  summary: { total: number; multi: number; anchored: number; residual: number };
+};
+
+/**
+ * /concepts 목록(앵커 절 + 밀도 있는 행). 모집단은 conceptList와 같다(활성 개념 · 링크 1편 이상).
+ * 소속은 논문 단위(loadPaperAnchors — 요청당 1회, view로 받으면 재사용)라 개념은 링크 논문 1순위 앵커의 최빈값으로 한 절에 선다.
+ * 절 = 앵커 position 순(개념 0인 절 생략) → 잔여 꼬리. 1편 개념도 concepts에 남는다(화면이 접는다).
+ */
+export async function conceptListByAnchor(db: Db, view?: AnchorsView): Promise<ConceptsByAnchor> {
+  const [rows, v] = await Promise.all([
+    db
+      .select({
+        methodId: methods.id,
+        slug: methods.slug,
+        name: methods.name,
+        paperId: papers.id,
+        title: papers.title,
+        publicationDate: papers.publicationDate,
+      })
+      .from(paperMethods)
+      .innerJoin(methods, eq(methods.id, paperMethods.methodId))
+      .innerJoin(papers, eq(papers.id, paperMethods.paperId))
+      .where(eq(methods.status, "active")),
+    view ? Promise.resolve(view) : loadPaperAnchors(db),
+  ]);
+  const anchorIdx = new Map(v.anchors.map((a, i) => [a.id, i] as const));
+
+  type P = { id: string; title: string | null; date: string | null; year: number | null; k: number | undefined };
+  const byConcept = new Map<string, { methodId: string; slug: string; name: string; papers: Map<string, P> }>();
+  for (const r of rows) {
+    let c = byConcept.get(r.methodId);
+    if (!c) byConcept.set(r.methodId, (c = { methodId: r.methodId, slug: r.slug, name: r.name, papers: new Map() }));
+    const aid = paperAnchorOf(v, r.paperId).anchorId;
+    c.papers.set(r.paperId, {
+      id: r.paperId, title: r.title, date: r.publicationDate, year: yearOf(r.publicationDate),
+      k: aid == null ? undefined : anchorIdx.get(aid),
+    });
+  }
+
+  const recent = (a: P, b: P) =>
+    (b.year ?? -Infinity) - (a.year ?? -Infinity) || cmpStr(b.date ?? "", a.date ?? "") || cmpStr(a.id, b.id);
+
+  const items: (ConceptAnchorRow & { k: number | null })[] = [...byConcept.values()].map((c) => {
+    const ps = [...c.papers.values()];
+    const counts = v.anchors.map(() => 0);
+    for (const p of ps) if (p.k !== undefined) counts[p.k]++;
+    let k: number | null = null;
+    for (let i = 0; i < counts.length; i++) if (counts[i] > 0 && (k === null || counts[i] > counts[k])) k = i;
+    const ys = ps.flatMap((p) => (p.year == null ? [] : [p.year]));
+    const pool = k === null ? ps : ps.filter((p) => p.k === k);
+    const top = [...pool].sort(recent)[0];
+    return {
+      methodId: c.methodId, slug: c.slug, name: c.name, paperCount: ps.length,
+      anchorShare: counts.map((n) => n / ps.length),
+      anchorId: k === null ? null : v.anchors[k].id,
+      years: ys.length === 0 ? null : [Math.min(...ys), Math.max(...ys)],
+      topPaper: top ? { id: top.id, title: top.title, year: top.year } : null,
+      k,
+    };
+  });
+
+  const order = (i: number | null) => (i === null ? v.anchors.length : i);
+  const groups = new Map<number, ConceptAnchorRow[]>();
+  for (const { k, ...row } of items) {
+    const o = order(k);
+    groups.set(o, [...(groups.get(o) ?? []), row]);
+  }
+  const sections: ConceptAnchorSection[] = [...groups.entries()]
+    .sort(([x], [y]) => x - y)
+    .map(([o, list]) => {
+      const a = o < v.anchors.length ? v.anchors[o] : null;
+      const concepts = list.sort((x, y) => y.paperCount - x.paperCount || cmpStr(x.name, y.name));
+      return {
+        key: a ? a.id : RESIDUAL_ANCHOR.key,
+        anchorId: a ? a.id : null,
+        name: a ? a.name : RESIDUAL_ANCHOR.name,
+        hue: a ? a.hue : RESIDUAL_ANCHOR.hue,
+        conceptCount: concepts.length,
+        paperSum: concepts.reduce((s, c) => s + c.paperCount, 0),
+        singleCount: concepts.filter((c) => c.paperCount === 1).length,
+        concepts,
+      };
+    });
+
+  const anchored = items.filter((c) => c.anchorId !== null).length;
+  return {
+    anchors: v.anchors.map((a) => ({ id: a.id, name: a.name, hue: a.hue })),
+    sections,
+    summary: {
+      total: items.length,
+      multi: items.filter((c) => c.paperCount >= 2).length,
+      anchored,
+      residual: items.length - anchored,
+    },
+  };
 }
 
 /**
