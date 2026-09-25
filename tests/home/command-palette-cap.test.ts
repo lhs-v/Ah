@@ -1,6 +1,6 @@
 // ⌘K 결과 상한(audit A27) — 논문이 소스 앞쪽을 채워도 태스크·개념이 잘리지 않는다.
 import { describe, expect, it } from "vitest";
-import { capPerType } from "@/app/command-palette";
+import { capPerType, mergeAuthorHits } from "@/app/command-palette";
 import type { PaletteItem } from "@/app/api/palette/route";
 
 const item = (type: PaletteItem["type"], i: number): PaletteItem => ({
@@ -27,5 +27,15 @@ describe("capPerType", () => {
   it("상한 이하면 그대로", () => {
     const matched = [item("paper", 0), item("task", 0)];
     expect(capPerType(matched, 40)).toBe(matched);
+  });
+});
+
+describe("mergeAuthorHits(감사 B5 A111)", () => {
+  it("저자 서버 검색 결과를 논문 묶음 바로 뒤에 끼우고 중복 id는 뺀다", () => {
+    const matched = [item("paper", 0), item("paper", 1), item("task", 0), item("page", 0)];
+    const hits = [item("author", 0), item("author", 1)];
+    expect(mergeAuthorHits(matched, hits).map((i) => i.id)).toEqual(["paper:0", "paper:1", "author:0", "author:1", "task:0", "page:0"]);
+    expect(mergeAuthorHits(matched, [])).toBe(matched);
+    expect(mergeAuthorHits([...matched, item("author", 0)], hits).filter((i) => i.id === "author:0")).toHaveLength(1);
   });
 });

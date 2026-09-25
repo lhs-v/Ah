@@ -5,7 +5,7 @@
  * A27: 논문은 created_at 내림(최근 먼저) — 빈 질의가 "최근 논문"을 약속하므로 힙 순서면 안 된다.
  */
 import { describe, it, expect, vi } from "vitest";
-import { methods, paperMethods, papers } from "@/db/schema";
+import { authors, methods, paperAuthors, paperMethods, papers } from "@/db/schema";
 import { conceptList } from "@/classify/lens-queries";
 import type { PaletteItem } from "@/app/api/palette/route";
 
@@ -41,6 +41,20 @@ function seed(): Promise<void> {
       { paperId: middle.id, methodId: discarded.id },
       { paperId: newest.id, methodId: discarded.id },
     ]);
+    // 저자(감사 B5 A111): 서재 편수 2·1·0, 별칭 매칭, 와일드카드 글자.
+    const [vaswani, vasquez, outside, pct] = await db.insert(authors).values([
+      { name: "Ashish Vaswani", slug: "ashish-vaswani" },
+      { name: "Maria Vasquez", slug: "maria-vasquez", aliases: ["M. Vásquez"] },
+      { name: "Outside Vasil", slug: "outside-vasil" }, // 서재 논문 0편 — 상세 페이지가 없다
+      { name: "Percent 100% Sure", slug: "percent-sure" },
+    ]).returning({ id: authors.id });
+    void outside;
+    await db.insert(paperAuthors).values([
+      { paperId: newest.id, authorId: vaswani.id, position: 0 },
+      { paperId: older.id, authorId: vaswani.id, position: 1 },
+      { paperId: middle.id, authorId: vasquez.id, position: 0 },
+      { paperId: older.id, authorId: pct.id, position: 0 },
+    ]);
   })();
   return seeded;
 }
@@ -64,6 +78,25 @@ describe("GET /api/palette", () => {
   it("A27: 논문은 created_at 내림(최근 먼저)", async () => {
     const got = (await items()).filter((i) => i.type === "paper").map((i) => i.label);
     expect(got).toEqual(["Newest", "Middle", "Older"]);
+  });
+
+  it("A111: ?q= 저자 검색 — 이름·별칭 ILIKE, 서재 편수 내림, 서재 0편 저자 제외, /authors/<slug>", async () => {
+    await seed();
+    const search = async (q: string) =>
+      ((await (await GET(new Request(`http://localhost/api/palette?q=${encodeURIComponent(q)}`))).json()) as { items: PaletteItem[] }).items;
+    const got = await search("vas");
+    expect(got.map((i) => i.id)).toEqual(["author:ashish-vaswani", "author:maria-vasquez"]);
+    expect(got[0]).toMatchObject({ type: "author", label: "Ashish Vaswani", sub: "저자 · 2편", href: "/authors/ashish-vaswani" });
+    expect((await search("vásquez")).map((i) => i.id)).toEqual(["author:maria-vasquez"]); // 별칭(jsonb 텍스트)
+    expect(await search("v")).toEqual([]); // 2자 미만
+    expect((await search("100%")).map((i) => i.id)).toEqual(["author:percent-sure"]); // % 는 글자 그대로
+    expect(await search("%%")).toEqual([]);
+  });
+
+  it("A111: 무인자 소스에는 저자 항목이 없고, 논문 별칭에 1저자명이 실린다", async () => {
+    const all = await items();
+    expect(all.some((i) => i.type === "author")).toBe(false);
+    expect(all.find((i) => i.label === "Newest")?.alias).toContain("Ashish Vaswani");
   });
 
   it("A96: 잡 관리(/status/jobs)가 페이지 항목에 있다", async () => {

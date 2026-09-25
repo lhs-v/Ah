@@ -16,8 +16,22 @@ const TYPE_LABEL: Record<PaletteItem["type"], string> = {
   concept: "개념",
   benchmark: "벤치마크",
   institution: "기관",
+  author: "저자", // 감사 B5 A111 — 질의마다 서버 검색(GET /api/palette?q=)
   page: "페이지",
 };
+
+// 저자 서버 검색 지연(ms) — 타이핑마다 요청하지 않게.
+const AUTHOR_SEARCH_DELAY = 150;
+
+/** 저자 검색 결과를 로컬 매칭 결과에 끼운다 — 논문 묶음 바로 뒤(소스 순서: 논문 → 태스크 → …). 서버가 이미 질의로 찾았으므로
+ *  matchNodes를 다시 거치지 않는다. 같은 id가 이미 있으면 중복을 빼고, 상한은 호출부의 capPerType이 나눈다. */
+export function mergeAuthorHits(matched: PaletteItem[], hits: PaletteItem[]): PaletteItem[] {
+  if (hits.length === 0) return matched;
+  const seen = new Set(matched.map((it) => it.id));
+  const fresh = hits.filter((h) => !seen.has(h.id));
+  const papers = matched.filter((it) => it.type === "paper");
+  return [...papers, ...fresh, ...matched.filter((it) => it.type !== "paper")];
+}
 
 // 결과 상한(긴 목록 렌더 폭주 방지 — 스크롤 대신 상위만).
 const MAX_RESULTS = 40;
@@ -55,6 +69,7 @@ export default function CommandPalette() {
   const [active, setActive] = useState(0);
   // 세션 캐시: 한 번 로드하면 재사용(팔레트 재개봉 시 재요청 없음).
   const [items, setItems] = useState<PaletteItem[] | null>(null);
+  const [authorHits, setAuthorHits] = useState<{ q: string; items: PaletteItem[] }>({ q: "", items: [] });
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
 
@@ -98,7 +113,21 @@ export default function CommandPalette() {
     return () => cancelAnimationFrame(id);
   }, [open, items]);
 
-  // 결과 계산: 질의 있으면 matchNodes(논문·태스크·개념·페이지 평탄 필드), 없으면 논문 상위 8 + 페이지.
+  // 저자 검색(감사 B5 A111): 질의가 2자 이상이면 잠시 뒤 서버에 묻는다. 늦게 온 옛 응답은 버린다(q 비교·abort).
+  useEffect(() => {
+    const q = query.trim();
+    if (!open || q.length < 2) return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => {
+      fetch(`/api/palette?q=${encodeURIComponent(q)}`, { signal: ctrl.signal })
+        .then((r) => (r.ok ? r.json() : { items: [] }))
+        .then((d: { items: PaletteItem[] }) => setAuthorHits({ q, items: d.items }))
+        .catch(() => {}); // 중단·네트워크 실패는 저자 없이 로컬 결과만(팔레트 전체를 막지 않는다)
+    }, AUTHOR_SEARCH_DELAY);
+    return () => { clearTimeout(timer); ctrl.abort(); };
+  }, [open, query]);
+
+  // 결과 계산: 질의 있으면 matchNodes(논문·태스크·개념·페이지 평탄 필드) + 저자 서버 검색, 없으면 논문 상위 8 + 페이지.
   const source = items ?? [];
   let results: PaletteItem[];
   if (query.trim()) {
@@ -113,7 +142,8 @@ export default function CommandPalette() {
       methodSlugs: it.methodSlugs,
     }));
     const matched = matchNodes(matchable, query);
-    results = capPerType(source.filter((it) => matched.has(it.id)), MAX_RESULTS);
+    const hits = authorHits.q === query.trim() ? authorHits.items : []; // 지금 질의의 응답만
+    results = capPerType(mergeAuthorHits(source.filter((it) => matched.has(it.id)), hits), MAX_RESULTS);
   } else {
     // 빈 질의: 페이지 전부 + 최근 추가 논문 몇 개(재진입 힌트 — 소스가 created_at 내림으로 온다).
     const pages = source.filter((it) => it.type === "page");

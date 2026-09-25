@@ -2,6 +2,8 @@
  * GET /api/palette — ⌘K 커맨드 팔레트 소스(1회 fetch 세션 캐시).
  *   논문(id·제목·저자·org·앵커, 최근 추가 먼저)·태스크·개념(/concepts 목록과 같은 conceptList)·벤치마크·기관(흡수 제외)·정적 페이지.
  *   매칭은 클라가 matchNodes(singularity) 재사용 — 각 항목을 MatchableNode 필드로 평탄화해 전달.
+ * GET /api/palette?q= — 저자 검색(감사 B5 A111): 저자는 규모가 커서 위 소스에 싣지 않고 질의마다 서버에서 찾는다
+ *   (authors.ts — 이름·별칭 ILIKE, 상위 N). 이 모드는 저자 항목만 돌려준다.
  */
 import { NextResponse } from "next/server";
 import { eq, count, desc, asc } from "drizzle-orm";
@@ -20,13 +22,14 @@ import { nodeAlias } from "@/graph/node-alias";
 import { t } from "@/app/terms";
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
 import { institutionPaletteItems } from "./institutions";
+import { authorPaletteItems } from "./authors";
 
 export const dynamic = "force-dynamic";
 
 // 팔레트 항목: 이동 대상(href)+표시(label/sub)+matchNodes용 매칭 필드(제목·별칭·org·태스크·Area·메서드).
 export type PaletteItem = {
   id: string;
-  type: "paper" | "task" | "concept" | "benchmark" | "institution" | "page";
+  type: "paper" | "task" | "concept" | "benchmark" | "institution" | "author" | "page";
   label: string; // 표시 제목
   sub: string | null; // 보조 라인(저자·편수·설명)
   href: string;
@@ -40,7 +43,10 @@ export type PaletteItem = {
   methodSlugs?: string[];
 };
 
-export async function GET() {
+export async function GET(req?: Request) {
+  const q = req ? new URL(req.url).searchParams.get("q") : null;
+  if (q != null) return NextResponse.json({ items: await authorPaletteItems(db, q) });
+
   const items: PaletteItem[] = [];
 
   // ── 논문: 제목·1저자·org·주 태스크·앵커 — 최근 추가 먼저(빈 질의 "최근 논문"이 이 순서를 쓴다, audit A27) ──
@@ -79,7 +85,8 @@ export async function GET() {
       sub: subParts.length ? subParts.join(" · ") : null,
       href: `/papers/${p.id}`,
       title,
-      alias: nodeAlias(title),
+      // 1저자명도 별칭에 싣는다(감사 B5 A111 — "Vaswani"로 그 논문이 나오게). 표시는 sub가 이미 한다.
+      alias: fa?.name ? `${nodeAlias(title)} ${fa.name}` : nodeAlias(title),
       org,
       primaryTaskSlug: primaryOf.get(p.id) ?? null,
       anchorName: paperAnchorOf(anchorView, p.id).name,
