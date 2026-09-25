@@ -1130,7 +1130,7 @@ export const jobRuns = pgTable("job_runs", {
   // recordUnitStart·closeRound·recordUnitEnd)이고 aborted(기동 시 좌초 종결)는 src/ops/job-runs.ts
   // abortUnfinishedRuns가 쓴다. **기본값이 없다**(0056 — audit A33): 구 기본 'ok'는 값 없이 INSERT하면
   // status='ok' ∧ ok=false 모순 행을 만들었다. 진행 중 행은 status가 아니라 finished_at null로 식별한다.
-  // 0051: + partial(일부 단위 실패·한도 전 중단 — 백오프 없이 다음 틱. 생산자는 실행 구조 리뉴얼 T7).
+  // 0051: + partial(일부 단위 실패·한도 전 중단 — 1단계 백오프 1h = 틱 리듬(backoff.ts). 생산자는 실행 구조 리뉴얼 T7).
   status: text("status", { enum: JOB_STATUSES }).notNull(),
   // 이 행이 처리한 단위 수(논문·개념·제안·저자·기관·인용 — 잡 메타의 unit). 주기 잡은 회차가 센 수,
   // 즉시·배치 잡은 60분 묶음에 누적한 수. 과거 행은 0(세지 않았다 — 지어내지 않는다).
