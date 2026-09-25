@@ -5,12 +5,13 @@
  * y = 앵커 k개를 position 순으로 위→아래 등간격 극점에 놓고 Σ share_i·극점_i(반반이면 두 극점 가운데).
  *     anchorShare가 [](전부 잔여)면 바닥 잔여 띠 MAP_H − MAP_PAD/2.
  * 겹침은 **세로로만** 푼다 — x가 곧 시간이라 가로로 밀면 연도가 거짓말을 한다. x asc(동률 slug) 순서로
- * COLLIDE_ITER회, 반지름 nodeRadius(papers) + COLLIDE_GAP이 겹치는 쌍을 위아래로 대칭 밀어낸다.
+ * COLLIDE_ITER회, 중심 거리 < NODE_OVERLAP_RATIO·(rᵢ+rⱼ) + 2·NODE_MARGIN(r = nodeRadius(papers) — 관계 배치 충돌 패스와 같은
+ * 최소 거리)인 쌍을 위아래로 대칭 밀어낸다.
  * 클램프는 [MAP_PAD/2, MAP_H − MAP_PAD/2] — 스펙 문언 [pad, H−pad]는 잔여 띠(H − pad/2)를 지우므로 띠까지 넓혔다.
  * yearX·poleY는 클라가 연도 격자·극점 라벨을 같은 식으로 그리도록 내보낸다(식 한 벌).
  */
 import { nodeRadius } from "@/graph/force-config";
-import { COLLIDE_GAP, COLLIDE_ITER, MAP_H, MAP_PAD, MAP_W } from "./vocab";
+import { COLLIDE_ITER, MAP_H, MAP_PAD, MAP_W, NODE_MARGIN, NODE_OVERLAP_RATIO } from "./vocab";
 import { cmpStr } from "./edges";
 import type { EntityNode, XY } from "./types";
 
@@ -39,7 +40,7 @@ export function timeLayout(nodes: TimeNode[], years: { min: number; max: number 
       const y = n.anchorShare.length === 0
         ? MAP_H - MAP_PAD / 2
         : n.anchorShare.reduce((s, share, i) => s + share * poleY(i, anchorCount), 0);
-      return { id: n.id, slug: n.slug, x, y: clampY(y), r: nodeRadius(n.papers) + COLLIDE_GAP };
+      return { id: n.id, slug: n.slug, x, y: clampY(y), r: nodeRadius(n.papers) };
     })
     .sort((a, b) => a.x - b.x || cmpStr(a.slug, b.slug));
 
@@ -48,7 +49,7 @@ export function timeLayout(nodes: TimeNode[], years: { min: number; max: number 
     for (let i = 0; i < placed.length; i++) {
       for (let j = i + 1; j < placed.length; j++) {
         const a = placed[i], b = placed[j];
-        const minD = a.r + b.r;
+        const minD = NODE_OVERLAP_RATIO * (a.r + b.r) + 2 * NODE_MARGIN;
         // x asc 정렬이라 dx ≥ 0이지만, minD는 쌍마다 반지름이 달라 뒤쪽 노드가 크면 커진다 — 이번 쌍이
         // dx ≥ minD로 안 겹쳐도 그다음 쌍은 더 큰 minD로 여전히 겹칠 수 있어 조기 break를 걸 수 없다
         // (n은 최대 ~135라 전 쌍 O(n²)×COLLIDE_ITER은 수 ms).

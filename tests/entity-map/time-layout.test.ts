@@ -2,12 +2,12 @@
  * 시간축 × 앵커 극점 배치(스펙 §3 "시간축" · E12 · §6)를 검사한다.
  * - x는 서재 전체 연도 범위로 고정(노드들의 범위가 아니다) · 한 해 범위·연도 없음은 가운데
  * - y = Σ share·극점 · 잔여는 바닥 띠 · 앵커 1개면 가운데
- * - 세로 밀어내기 뒤 원이 겹치지 않고 x는 그대로 · 결정론
+ * - 세로 밀어내기 뒤 원이 겹치지 않고 x는 그대로 · 원 사이 여백 ≥ NODE_MARGIN(관계 배치와 같은 최소 거리) · 결정론
  * - 활동 막대 구간(한 해면 null)
  */
 import { describe, it, expect } from "vitest";
 import { timeLayout, activitySpanX, yearX, poleY } from "@/entity-map/time-layout";
-import { MAP_H, MAP_PAD, MAP_W } from "@/entity-map/vocab";
+import { MAP_H, MAP_PAD, MAP_W, NODE_MARGIN, NODE_OVERLAP_RATIO } from "@/entity-map/vocab";
 import { nodeRadius } from "@/graph/force-config";
 
 type N = { id: string; slug: string; papers: number; medianYear: number | null; anchorShare: number[] };
@@ -70,6 +70,19 @@ describe("timeLayout — 겹침·결정론", () => {
     }
   });
 
+  it("밀어내기 뒤 원 사이 여백 ≥ NODE_MARGIN", () => {
+    const pos = timeLayout(crowd, YEARS, 2);
+    for (let i = 0; i < crowd.length; i++) {
+      for (let j = i + 1; j < crowd.length; j++) {
+        const a = pos.get(crowd[i].id)!, b = pos.get(crowd[j].id)!;
+        const ra = nodeRadius(crowd[i].papers), rb = nodeRadius(crowd[j].papers);
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        expect(d - ra - rb).toBeGreaterThanOrEqual(NODE_MARGIN);
+        expect(d).toBeGreaterThanOrEqual(NODE_OVERLAP_RATIO * (ra + rb) + 2 * NODE_MARGIN - 0.02); // 최소 거리 식 그대로(0.01 반올림)
+      }
+    }
+  });
+
   it("결정론", () => {
     const first = timeLayout(crowd, YEARS, 2);
     expect(timeLayout(crowd, YEARS, 2)).toEqual(first);
@@ -77,19 +90,19 @@ describe("timeLayout — 겹침·결정론", () => {
   });
 
   it("반지름이 다른 쌍 — 조기 종료로 건너뛰지 않는다", () => {
-    // a·b는 편수 1(반지름 작음), c는 편수 60(반지름 큼). x 간격을 1px=1년으로 고정해 정확히 통제한다.
-    // a-b 간격(22.5)은 a·b의 minD(22)를 넘지만, a-c 간격(23)은 a·c의 minD(35.49···)에 못 미친다 —
+    // a·b는 편수 1(반지름 9), c는 편수 60(반지름 22.49···). x 간격을 1px=1년으로 고정해 정확히 통제한다.
+    // minD = 1.2·(rᵢ+rⱼ) + 2·NODE_MARGIN. a-b 간격(38)은 a·b의 minD(37.6)를 넘지만, a-c 간격(39)은 a·c의 minD(53.79···)에 못 미친다 —
     // "dx가 한 쌍의 minD를 넘으면 이후 쌍은 안 본다"는 조기 종료가 있으면 a-c 쌍은 평가되지 않고,
     // b-c만 밀려나도(같은 y 시작이라 초기 겹침은 dx뿐) a-c는 대각 밀림 폭이 모자라 겹친 채로 남는다.
     const PXY = { min: 0, max: 1080 }; // MAP_W − 2·MAP_PAD = 1080 → 1년 = 1px
-    const trio = [node("a", 0, [1], 1), node("b", 22.5, [1], 1), node("c", 23, [1], 60)];
+    const trio = [node("a", 0, [1], 1), node("b", 38, [1], 1), node("c", 39, [1], 60)];
     const pos = timeLayout(trio, PXY, 1);
     for (const n of trio) expect(pos.get(n.id)!.x).toBeCloseTo(yearX(n.medianYear, PXY), 6); // x는 그대로
     for (let i = 0; i < trio.length; i++) {
       for (let j = i + 1; j < trio.length; j++) {
         const a = pos.get(trio[i].id)!, b = pos.get(trio[j].id)!;
         const d = Math.hypot(a.x - b.x, a.y - b.y);
-        expect(d).toBeGreaterThanOrEqual(nodeRadius(trio[i].papers) + nodeRadius(trio[j].papers));
+        expect(d).toBeGreaterThanOrEqual(nodeRadius(trio[i].papers) + nodeRadius(trio[j].papers) + 2 * NODE_MARGIN);
       }
     }
   });

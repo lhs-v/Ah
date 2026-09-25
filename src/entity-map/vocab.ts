@@ -53,10 +53,12 @@ export const MAP_H = 720;
 export const MAP_PAD = 60;
 /** 관계 배치 반복 횟수(고정 — 결정론). */
 export const FORCE_ITER = 300;
-/** 시간축 배치 세로 밀어내기 반복 횟수. */
+/** 충돌 패스 반복 횟수 — 시간축 세로 밀어내기 · 관계 배치 끝의 충돌·여백 패스 공통. */
 export const COLLIDE_ITER = 50;
-/** 시간축 밀어내기에서 반지름에 더하는 틈(px, 스펙 §3 "반지름 + 2px"). */
-export const COLLIDE_GAP = 2;
+/** 노드 여백(지도 단위 — 기준 뷰포트에서 ≈ 화면 px). 두 원의 최소 중심 거리 = NODE_OVERLAP_RATIO·(rᵢ+rⱼ) + 2·NODE_MARGIN. */
+export const NODE_MARGIN = 8;
+/** 반지름 합에 곱하는 겹침 비율(Gephi Noverlap ratio 1.2). */
+export const NODE_OVERLAP_RATIO = 1.2;
 /** 관계 배치 스프링의 쉼 길이(px). */
 export const FORCE_L0 = 140;
 /** 척력 상수(힘 = FORCE_REPULSE / d²) · 한 쌍이 한 회차에 내는 힘 상한(px). */
