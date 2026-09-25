@@ -74,6 +74,7 @@ describe("taskTree — 앵커(position順) 절 → 그 앵커 소속 논문의 �
     expect(rl.tasks).toHaveLength(1);
     expect(rl.tasks[0].count).toBe(2);
     expect(rl.tasks[0].topTitle).toBe("RL High"); // 피인용 100 > 50
+    expect(rl.tasks[0].lastYear).toBe(2023); // 최근 연도(/tasks ?sort=recent) — 2022·2023 중 최대
   });
 
   it("앵커에 못 든 논문(벡터 없음)의 태스크는 잔여 절(맨 끝)", async () => {

@@ -34,7 +34,9 @@ describe("발신·수신 전부 ?anchor=", () => {
   it("수신: 서재·태스크 목록이 readAnchorParam으로 받고, 서재 복귀 쿼리도 anchor로 싣는다", () => {
     expect(read("library/page.tsx")).toContain("readAnchorParam(sp)");
     expect(read("library/page.tsx")).toContain("selfQs.set(ANCHOR_PARAM, area)");
-    expect(read("tasks/page.tsx")).toContain("readAnchorParam(");
+    // 태스크·개념 목록은 앵커 절 공용 부품의 readSectionView로 받는다(그 안이 readAnchorParam — 옛 이름 호환 포함).
+    expect(read("tasks/page.tsx")).toContain("readSectionView(");
+    expect(read("anchor-sections.tsx")).toContain("readAnchorParam(sp)");
   });
   it("발신: 태스크 상세 '앵커 절 →'와 서재 필터 칩이 anchor를 쓴다 — 화면 코드에 ?lane=·?area= 발신이 없다", () => {
     expect(read("tasks/[slug]/page.tsx")).toContain("/tasks?anchor=");

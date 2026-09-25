@@ -7,6 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { ConceptListBody } from "@/app/concepts/concept-list-body";
 import type { ConceptAnchorRow, ConceptsByAnchor } from "@/classify/lens-queries";
+import type { SectionView } from "@/app/anchor-sections";
+import { SECTION_ROW_LIMIT } from "@/anchors/vocab";
 import { ANCHOR_HUES, RESIDUAL_ANCHOR } from "@/anchors/palette";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
@@ -40,15 +42,17 @@ const data: ConceptsByAnchor = {
       ],
     },
   ],
-  summary: { total: 6, multi: 3, common: 1, anchored: 3, residual: 2 },
+  summary: { total: 6, multi: 3, common: 1, anchored: 3, residual: 2, papers: 44 },
 };
 
-const render = (d: ConceptsByAnchor, anchorFilter: string | null = null, proposalCount = 0) =>
+const render = (d: ConceptsByAnchor, anchorFilter: string | null = null, proposalCount = 0, over: Partial<SectionView> = {}) =>
   renderToStaticMarkup(
     <AppRouterContext.Provider value={routerStub}>
-      <ConceptListBody data={d} anchorFilter={anchorFilter} proposalCount={proposalCount} />
+      <ConceptListBody data={d} view={{ anchor: anchorFilter, sort: "papers", all: false, ...over }} proposalCount={proposalCount} />
     </AppRouterContext.Provider>,
   );
+/** 절 본문만(레일·칩 줄 제외) — 칩 이름이 절 순서 단언을 흐리지 않게. */
+const bodyOf = (html: string) => html.slice(html.indexOf("<section"), html.indexOf('class="anchor-rail-side"'));
 
 describe("ConceptListBody", () => {
   it("절 헤더 — 색점·앵커 이름·'개념 N · M편', 잔여 절은 꼬리", () => {
@@ -61,7 +65,7 @@ describe("ConceptListBody", () => {
   });
 
   it("공통 절이 맨 앞 — 회색 점·'서재의 30% 이상에 쓰인 개념' · 행은 앵커 비율 바를 그대로 · ?anchor=common이면 그 절만", () => {
-    const html = render(data);
+    const html = bodyOf(render(data));
     expect(html).toContain("공통 개념");
     expect(html).toContain("개념 1 · 40편 — 서재의 30% 이상에 쓰인 개념");
     expect(html.indexOf("공통 개념")).toBeLessThan(html.indexOf("Language Models"));
@@ -98,7 +102,7 @@ describe("ConceptListBody", () => {
     expect(html).toContain('href="/concepts/lone-b"');
   });
 
-  it("상단 요약 — 개념 전체·2편 이상·공통·앵커 있음·잔여", () => {
+  it("요약 — 개념 전체·2편 이상·공통·앵커 있음·잔여(레일 + 좁은 화면 한 줄)", () => {
     const html = render(data);
     expect(html).toContain("개념 6 · 2편 이상 3 · 공통 1 · 앵커 3 · 잔여 2");
     expect(html).toContain("2편 이상 3");
@@ -106,7 +110,7 @@ describe("ConceptListBody", () => {
     expect(html).toContain("잔여 2");
   });
 
-  it("?anchor= 필터면 그 절만 + '전체 보기' · 모르는 값이면 안내", () => {
+  it("?anchor= 필터면 그 절만 + '전체' 칩 · 모르는 값이면 안내(칩 줄은 남는다 — 되돌아갈 길)", () => {
     const only = render(data, "a0");
     expect(only).toContain("개념 3 · 6편");
     expect(only).toContain('href="/papers/p-top?from=%2Fconcepts%3Fanchor%3Da0"'); // ← 가 같은 절로 돌아온다
@@ -115,16 +119,60 @@ describe("ConceptListBody", () => {
     const res = render(data, RESIDUAL_ANCHOR.key);
     expect(res).toContain("Lone A");
     expect(res).not.toContain("Attention Is All You Need");
-    expect(render(data, "nope")).toContain("해당 앵커에 개념이 없습니다");
+    const nope = render(data, "nope");
+    expect(nope).toContain("해당 앵커에 개념이 없습니다");
+    expect(nope).toContain('href="/concepts?anchor=a0"');
+    expect(nope).not.toContain("전체 보기");
   });
 
   it("앵커 0이면 잔여 절 하나 + 안내 한 줄 · 개념 0이면 빈 안내", () => {
-    const noAnchors: ConceptsByAnchor = { ...data, anchors: [], sections: [data.sections[2]], summary: { total: 2, multi: 0, common: 0, anchored: 0, residual: 2 } };
+    const noAnchors: ConceptsByAnchor = { ...data, anchors: [], sections: [data.sections[2]], summary: { total: 2, multi: 0, common: 0, anchored: 0, residual: 2, papers: 2 } };
     const html = render(noAnchors);
     expect(html).toContain("앵커를 지정하면 절이 생깁니다");
     expect(html).toContain("Lone A");
     expect(render(data)).not.toContain("앵커를 지정하면 절이 생깁니다");
-    expect(render({ anchors: [], sections: [], summary: { total: 0, multi: 0, common: 0, anchored: 0, residual: 0 } })).toContain("아직 개념이 없습니다");
+    expect(render({ anchors: [], sections: [], summary: { total: 0, multi: 0, common: 0, anchored: 0, residual: 0, papers: 0 } })).toContain("아직 개념이 없습니다");
+  });
+
+  it("칩 = 전체 → 공통 → 앵커(position 순 — 개념 0인 앵커는 흐리게) → 잔여 · 개수 = 절의 개념 수", () => {
+    const html = render(data);
+    const chip = (href: string) => {
+      const i = html.indexOf(`href="${href}"`);
+      return html.slice(html.lastIndexOf("<a", i), html.indexOf("</a>", i));
+    };
+    expect(chip("/concepts?anchor=common")).toContain(">1<");
+    expect(chip("/concepts?anchor=a0")).toContain(">3<");
+    expect(chip("/concepts?anchor=a1")).toContain("opacity:0.45"); // Vision — 절 없음
+    expect(chip(`/concepts?anchor=${RESIDUAL_ANCHOR.key}`)).toContain(">2<");
+    expect(html).toContain("position:sticky"); // 절 머리
+  });
+
+  it("?sort=recent — 최근 연도 내림(편수순과 순서가 뒤집힌다) · 1편 접힘 줄은 그대로", () => {
+    const sec = data.sections[1];
+    const d: ConceptsByAnchor = {
+      ...data,
+      sections: [{ ...sec, concepts: [
+        row({ slug: "old-big", name: "Old Big", paperCount: 5, years: [2016, 2018] }),
+        row({ slug: "new-small", name: "New Small", paperCount: 2, years: [2020, 2025] }),
+        row({ slug: "dropout", name: "Dropout", paperCount: 1 }),
+      ] }],
+    };
+    const byPapers = bodyOf(render(d));
+    expect(byPapers.indexOf("Old Big")).toBeLessThan(byPapers.indexOf("New Small"));
+    const recent = bodyOf(render(d, null, 0, { sort: "recent" }));
+    expect(recent.indexOf("New Small")).toBeLessThan(recent.indexOf("Old Big"));
+    expect(recent).toContain("1편 개념 1개");
+  });
+
+  it("?all=1 — 1편 개념도 행으로(접힘 줄 없음) · 절당 12행을 넘으면 '더 보기 N ▸'", () => {
+    const all = bodyOf(render(data, null, 0, { all: true }));
+    expect(all).not.toContain("1편 개념");
+    expect(all).toMatch(/href="\/concepts\/dropout"[^>]*>Dropout<\/a><span[^>]*>1편</);
+    const many: ConceptsByAnchor = {
+      ...data,
+      sections: [{ ...data.sections[1], concepts: Array.from({ length: SECTION_ROW_LIMIT + 2 }, (_, i) => row({ slug: `c${i}`, name: `C${i}`, paperCount: 2 })) }],
+    };
+    expect(bodyOf(render(many))).toContain("더 보기 2 ▸");
   });
 
   it("제안 수가 0보다 크면 잡 관리(/status/jobs — 제안 카드의 거처)로 가는 배지가 선다(0이면 없다)", () => {

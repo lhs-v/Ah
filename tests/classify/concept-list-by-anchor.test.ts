@@ -106,7 +106,7 @@ describe("conceptListByAnchor", () => {
     expect(out.sections.map((s) => [s.kind, s.conceptCount, s.paperCount, s.singleCount])).toEqual([
       ["common", 1, 4, 0], ["anchor", 3, 5, 0], ["anchor", 1, 1, 1], ["residual", 1, 2, 0],
     ]);
-    expect(out.summary).toEqual({ total: 6, multi: 5, common: 1, anchored: 4, residual: 1 });
+    expect(out.summary).toEqual({ total: 6, multi: 5, common: 1, anchored: 4, residual: 1, papers: 7 }); // papers = 링크 논문 distinct(a1·a2·a3·b1·b2·r1·r2)
   });
 
   it("view를 넘기면 그 뷰를 쓴다(요청당 로더 1회) — 같은 결과", async () => {
@@ -125,10 +125,10 @@ describe("conceptListByAnchor", () => {
     expect(out.sections[0].concepts.map((c) => [c.slug, c.anchorId, c.anchorShare])).toEqual([
       ["gen", null, []], ["alpha", null, []], ["pair", null, []], ["resid", null, []], ["tie", null, []], ["solo", null, []],
     ]);
-    expect(out.summary).toEqual({ total: 6, multi: 5, common: 0, anchored: 0, residual: 6 });
+    expect(out.summary).toEqual({ total: 6, multi: 5, common: 0, anchored: 0, residual: 6, papers: 7 });
 
     const empty = await conceptListByAnchor(await createTestDb());
     expect(empty.sections).toEqual([]);
-    expect(empty.summary).toEqual({ total: 0, multi: 0, common: 0, anchored: 0, residual: 0 });
+    expect(empty.summary).toEqual({ total: 0, multi: 0, common: 0, anchored: 0, residual: 0, papers: 0 });
   });
 });

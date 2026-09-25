@@ -63,6 +63,7 @@ export type TaskTreeItem = {
   name: string;
   count: number; // 내 논문 편수(distinct)
   topTitle: string | null; // 대표작(피인용 최대 1편 제목)
+  lastYear: number | null; // 이 절 안 그 태스크 논문의 최근 연도(/tasks ?sort=recent) — 연도 없는 논문은 건너뛴다
 };
 
 export type TaskTreeArea = {
@@ -90,6 +91,7 @@ export async function taskTree(db: Db, view?: AnchorsView): Promise<TaskTreeArea
       paperId: papers.id,
       citationCount: papers.citationCount,
       title: papers.title,
+      publicationDate: papers.publicationDate,
     })
     .from(paperTasks)
     .innerJoin(tasks, eq(tasks.id, paperTasks.taskId))
@@ -100,7 +102,7 @@ export async function taskTree(db: Db, view?: AnchorsView): Promise<TaskTreeArea
   const statById = new Map(v.anchors.map((a, i) => [a.id, { a, order: i }] as const));
 
   // 3) 절 × 태스크 집계
-  type Agg = { taskId: string; slug: string; name: string; papers: Set<string>; top: { cc: number; title: string | null } | null };
+  type Agg = { taskId: string; slug: string; name: string; papers: Set<string>; top: { cc: number; title: string | null } | null; lastYear: number | null };
   type Sec = { key: string; anchorId: string | null; name: string; hue: string; order: number; papers: Set<string>; tasks: Map<string, Agg> };
   const secs = new Map<string, Sec>();
   for (const r of rows) {
@@ -116,10 +118,12 @@ export async function taskTree(db: Db, view?: AnchorsView): Promise<TaskTreeArea
     s.papers.add(r.paperId);
     let a = s.tasks.get(r.taskId);
     if (!a) {
-      a = { taskId: r.taskId, slug: r.slug, name: r.name, papers: new Set(), top: null };
+      a = { taskId: r.taskId, slug: r.slug, name: r.name, papers: new Set(), top: null, lastYear: null };
       s.tasks.set(r.taskId, a);
     }
     a.papers.add(r.paperId);
+    const y = yearOf(r.publicationDate);
+    if (y != null && (a.lastYear == null || y > a.lastYear)) a.lastYear = y;
     const cc = r.citationCount ?? -1;
     // 대표작 = 피인용 최대(동률은 제목 오름 — 결정론)
     if (a.top == null || cc > a.top.cc || (cc === a.top.cc && (r.title ?? "") < (a.top.title ?? ""))) {
@@ -137,7 +141,7 @@ export async function taskTree(db: Db, view?: AnchorsView): Promise<TaskTreeArea
       hue: s.hue,
       count: s.papers.size,
       tasks: [...s.tasks.values()]
-        .map((a) => ({ taskId: a.taskId, slug: a.slug, name: a.name, count: a.papers.size, topTitle: a.top?.title ?? null }))
+        .map((a) => ({ taskId: a.taskId, slug: a.slug, name: a.name, count: a.papers.size, topTitle: a.top?.title ?? null, lastYear: a.lastYear }))
         .sort((x, y) => y.count - x.count || cmpStr(x.name, y.name)),
     }));
 }
@@ -419,7 +423,8 @@ export type ConceptAnchorSection = {
 export type ConceptsByAnchor = {
   anchors: { id: string; name: string; hue: string }[]; // anchorShare 인덱스 → 이름·색
   sections: ConceptAnchorSection[];
-  summary: { total: number; multi: number; common: number; anchored: number; residual: number }; // common + anchored + residual = total
+  /** common + anchored + residual = total · papers = 링크 논문 distinct(앵커 레일 비율 바의 분모). */
+  summary: { total: number; multi: number; common: number; anchored: number; residual: number; papers: number };
 };
 
 /**
@@ -526,6 +531,7 @@ export async function conceptListByAnchor(db: Db, view?: AnchorsView): Promise<C
       common,
       anchored,
       residual: items.length - common - anchored,
+      papers: new Set(items.flatMap((c) => c.paperIds)).size,
     },
   };
 }
