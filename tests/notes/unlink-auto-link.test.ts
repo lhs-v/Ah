@@ -137,15 +137,15 @@ describe("unlinkAutoLink — 개념 해제(POST /api/concepts/[id]/unlink 본체
     const p = await seedPaper();
     const id = await FX.concept.seedEntity("adam");
     expect(await unlinkAutoLink(db, { paperId: NIL, kind: "concept", entityId: id }))
-      .toEqual({ ok: false, status: 404, error: "논문 없음" });
+      .toEqual({ ok: false, status: 404, error: "not_found", message: "논문 없음" });
     expect(await unlinkAutoLink(db, { paperId: p.id, kind: "concept", entityId: NIL }))
-      .toEqual({ ok: false, status: 404, error: "개념 없음" });
+      .toEqual({ ok: false, status: 404, error: "not_found", message: "개념 없음" });
     expect(await unlinkAutoLink(db, { paperId: p.id, kind: "concept", entityId: "not-a-uuid" }))
-      .toEqual({ ok: false, status: 404, error: "개념 없음" });
+      .toEqual({ ok: false, status: 404, error: "not_found", message: "개념 없음" });
     expect(await unlinkAutoLink(db, { paperId: "not-a-uuid", kind: "concept", entityId: id }))
-      .toEqual({ ok: false, status: 404, error: "논문 없음" });
+      .toEqual({ ok: false, status: 404, error: "not_found", message: "논문 없음" });
     expect(await unlinkAutoLink(db, { paperId: p.id, kind: "task", entityId: NIL }))
-      .toEqual({ ok: false, status: 404, error: "태스크 없음" });
+      .toEqual({ ok: false, status: 404, error: "not_found", message: "태스크 없음" });
   });
 
   it("가드 행이 이미 있으면(pending·rejected) 새로 쌓지 않는다", async () => {

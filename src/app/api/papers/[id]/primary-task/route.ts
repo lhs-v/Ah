@@ -1,5 +1,6 @@
 import { setPrimaryTask, type PrimaryTaskBody } from "./logic";
 import { db } from "@/db/client";
+import { errorBody } from "@/app/api-error-text";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const body: PrimaryTaskBody = { taskId: typeof raw?.taskId === "string" ? raw.taskId : undefined };
 
   const result = await setPrimaryTask(db, id, body);
-  if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
+  if (!result.ok) return Response.json(errorBody(result), { status: result.status });
   return Response.json({ ok: true });
 }

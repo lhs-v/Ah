@@ -15,10 +15,10 @@ import { isUuid } from "@/lib/uuid";
 
 export type WhyNoteResult =
   | { ok: true; whyNote: string | null }
-  | { ok: false; status: 400 | 404; error: string };
+  | { ok: false; status: 400 | 404; error: string; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 export async function updateWhyNote(db: Db, paperId: string, body: unknown): Promise<WhyNoteResult> {
-  if (!isUuid(paperId)) return { ok: false, status: 404, error: "논문 없음" };
+  if (!isUuid(paperId)) return { ok: false, status: 404, error: "not_found", message: "논문 없음" };
   const raw = (body as { whyNote?: unknown } | null)?.whyNote;
   // 키가 아예 없는 요청은 "지움"이 아니라 **잘못 만든 요청**이다 — null은 명시해야 지운다.
   if (raw === undefined) return { ok: false, status: 400, error: "whyNote가 필요합니다" };
@@ -27,7 +27,7 @@ export async function updateWhyNote(db: Db, paperId: string, body: unknown): Pro
   }
 
   const [paper] = await db.select({ id: papers.id }).from(papers).where(eq(papers.id, paperId));
-  if (!paper) return { ok: false, status: 404, error: "논문 없음" };
+  if (!paper) return { ok: false, status: 404, error: "not_found", message: "논문 없음" };
 
   const whyNote = normalizeWhyNote(raw);
   await setWhyNote(db, paperId, whyNote);

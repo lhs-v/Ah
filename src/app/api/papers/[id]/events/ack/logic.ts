@@ -18,17 +18,17 @@ import { isUuid } from "@/lib/uuid";
 
 export type EventAckResult =
   | { ok: true }
-  | { ok: false; status: 400 | 404; error: string };
+  | { ok: false; status: 400 | 404; error: string; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 export async function ackPaperEvent(db: Db, paperId: string, eventId: unknown): Promise<EventAckResult> {
   if (!isUuid(eventId)) return { ok: false, status: 400, error: "eventId는 uuid 형식이어야 합니다" };
-  if (!isUuid(paperId)) return { ok: false, status: 404, error: "이벤트 없음" };
+  if (!isUuid(paperId)) return { ok: false, status: 404, error: "not_found", message: "이벤트 없음" };
 
   const updated = await db
     .update(paperEvents)
     .set({ acknowledgedAt: new Date() })
     .where(and(eq(paperEvents.id, eventId), eq(paperEvents.paperId, paperId)))
     .returning({ id: paperEvents.id });
-  if (updated.length === 0) return { ok: false, status: 404, error: "이벤트 없음" };
+  if (updated.length === 0) return { ok: false, status: 404, error: "not_found", message: "이벤트 없음" };
   return { ok: true };
 }

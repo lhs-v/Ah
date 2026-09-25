@@ -23,7 +23,8 @@ import { isUuid } from "@/lib/uuid";
 // 사용자의 잘못을 서버 고장으로 보고하는 셈이고, /status 이력에도 오류로 남는다.
 
 export type PrimaryTaskBody = { taskId?: string };
-export type PrimaryTaskResult = { ok: true } | { ok: false; status: 400 | 404; error: string };
+// 404는 오류 계약 단일화(감사 B6 이월 5)를 따른다 — { error: "not_found", message } · 400은 형식 문구 그대로.
+export type PrimaryTaskResult = { ok: true } | { ok: false; status: 400 | 404; error: string; message?: string };
 
 class PrimaryTaskAbort extends Error {
   constructor(readonly result: Extract<PrimaryTaskResult, { ok: false }>) {
@@ -36,7 +37,7 @@ export async function setPrimaryTask(db: Db, paperId: string, body: PrimaryTaskB
   // paperId부터 본다: uuid가 아닌 경로 조각이 그대로 where절에 내려가면 Postgres가 던져 **500**이
   // 된다(M-3). 이 경로의 응답 표에 400 URL은 없고 "그런 논문 없음"과 결말이 같으므로 404다
   // (status 라우트의 같은 판단).
-  if (!isUuid(paperId)) return { ok: false, status: 404, error: "논문 없음" };
+  if (!isUuid(paperId)) return { ok: false, status: 404, error: "not_found", message: "논문 없음" };
   if (typeof body.taskId !== "string" || body.taskId === "") {
     return { ok: false, status: 400, error: "taskId가 필요합니다" };
   }
@@ -46,7 +47,7 @@ export async function setPrimaryTask(db: Db, paperId: string, body: PrimaryTaskB
   try {
     return await db.transaction(async (tx): Promise<PrimaryTaskResult> => {
       const [paper] = await tx.select({ id: papers.id }).from(papers).where(eq(papers.id, paperId));
-      if (!paper) throw new PrimaryTaskAbort({ ok: false, status: 404, error: "논문 없음" });
+      if (!paper) throw new PrimaryTaskAbort({ ok: false, status: 404, error: "not_found", message: "논문 없음" });
 
       const [link] = await tx
         .select({ taskId: paperTasks.taskId })

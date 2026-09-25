@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AMBIGUOUS_MARGIN, ANCHOR_MAX, OVERLAP_WARN, type AnchorKind } from "@/anchors/vocab";
 import {
-  ANCHOR_GONE_LABEL, anchorAdd, anchorEntityHref, anchorErrorText, anchorMutate, anchorRemove, anchorReorder, anchorStateFetch,
+  ANCHOR_GONE_LABEL, anchorAdd, anchorEntityHref, anchorFailText, anchorMutate, anchorRemove, anchorReorder, anchorStateFetch,
   legendRowState, moveInOrder, overlapLines, type AnchorsState,
 } from "@/app/anchor-ui";
 import type { EntityApiResult } from "@/app/api-call";
@@ -103,7 +103,7 @@ export function AnchorLegend() {
   const reload = useCallback(async () => {
     const r = await anchorStateFetch();
     if (r.ok) setState(r.data);
-    else setMsg(anchorErrorText(r.error));
+    else setMsg(anchorFailText(r));
   }, []);
   useEffect(() => { void reload(); }, [reload]);
 

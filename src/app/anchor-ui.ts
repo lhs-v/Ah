@@ -10,7 +10,7 @@
  * 받을 수 있다 — 문구는 anchorErrorText 한 곳에서 사람 말로 바꾼다.
  */
 import { ANCHOR_MAX, type AnchorKind } from "@/anchors/vocab";
-import { apiCall, type EntityApiResult } from "@/app/api-call";
+import { apiCall, serverCode, type ApiFail, type EntityApiResult } from "@/app/api-call";
 import type { AnchorStat, AssignOutput } from "@/anchors/assign";
 import type { Proposal } from "@/anchors/proposals";
 
@@ -46,6 +46,12 @@ export function anchorErrorText(code: string): string {
   if (code === "not_found") return "대상을 찾지 못했습니다 — 병합·폐기됐거나 이미 내려졌을 수 있습니다";
   if (code === "mismatch") return "앵커 목록이 다른 곳에서 바뀌었습니다 — 새로 읽어 다시 시도하세요";
   return code;
+}
+
+/** 실패 결과 → 화면 문구. 날 코드(serverCode)로 고른다 — apiCall의 error는 이미 공용 표(api-error-text)로 풀려
+ *  not_found가 범용 문구가 되므로, 앵커 전용 문구를 지키려면 코드를 봐야 한다(감사 B6). 본문 코드가 없으면 error 그대로. */
+export function anchorFailText(r: ApiFail): string {
+  return anchorErrorText(serverCode(r) ?? r.error);
 }
 
 /** POST /api/anchors — 201 {row} · 400 · 404 {error:"not_found"} · 409 {error:"limit"|"duplicate"}. */
@@ -86,7 +92,7 @@ export async function anchorMutate(
   deps: { reload: () => Promise<void>; onError: (msg: string) => void },
 ): Promise<boolean> {
   const r = await op();
-  if (!r.ok) deps.onError(anchorErrorText(r.error));
+  if (!r.ok) deps.onError(anchorFailText(r));
   await deps.reload();
   return r.ok;
 }

@@ -40,12 +40,12 @@ async function linksOf(paperId: string) {
 describe("setPrimaryTask — 가드", () => {
   it("없는 논문 → 404", async () => {
     const r = await setPrimaryTask(db, NIL, { taskId: NIL });
-    expect(r).toEqual({ ok: false, status: 404, error: "논문 없음" });
+    expect(r).toEqual({ ok: false, status: 404, error: "not_found", message: "논문 없음" });
   });
 
   it("uuid가 아닌 논문 id → 404(500이 아니다 — 응답 표에 400 URL은 없다)", async () => {
     expect(await setPrimaryTask(db, "not-a-uuid", { taskId: NIL }))
-      .toEqual({ ok: false, status: 404, error: "논문 없음" });
+      .toEqual({ ok: false, status: 404, error: "not_found", message: "논문 없음" });
   });
 
   it("taskId가 없으면 400(빈 요청이 primary를 통째로 내리지 않는다)", async () => {

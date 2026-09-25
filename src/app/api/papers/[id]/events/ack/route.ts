@@ -4,6 +4,7 @@
  */
 import { db } from "@/db/client";
 import { ackPaperEvent } from "./logic";
+import { errorBody } from "@/app/api-error-text";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const { id } = await ctx.params;
   const body = (await req.json().catch(() => null)) as { eventId?: unknown } | null;
   const result = await ackPaperEvent(db, id, body?.eventId);
-  if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
+  if (!result.ok) return Response.json(errorBody(result), { status: result.status });
   return Response.json({ ok: true });
 }

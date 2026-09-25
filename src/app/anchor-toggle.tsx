@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { anchorAdd, anchorErrorText, anchorRemove, anchorToggleView, type AnchorToggleProps } from "@/app/anchor-ui";
+import { anchorAdd, anchorFailText, anchorRemove, anchorToggleView, type AnchorToggleProps } from "@/app/anchor-ui";
 import { withFrom } from "@/app/nav-back";
 
 export type { AnchorToggleProps } from "@/app/anchor-ui";
@@ -23,7 +23,7 @@ export function AnchorToggle(props: AnchorToggleProps) {
     setMsg(null);
     const r = props.anchorId != null ? await anchorRemove(props.anchorId) : await anchorAdd(props.kind, props.entityId);
     setBusy(false);
-    if (!r.ok) { setMsg(anchorErrorText(r.error)); return; }
+    if (!r.ok) { setMsg(anchorFailText(r)); return; }
     router.refresh();
   }
 

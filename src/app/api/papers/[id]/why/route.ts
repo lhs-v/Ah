@@ -1,5 +1,6 @@
 import { updateWhyNote } from "./logic";
 import { db } from "@/db/client";
+import { errorBody } from "@/app/api-error-text";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,6 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   const body = (await req.json().catch(() => null)) as unknown;
 
   const result = await updateWhyNote(db, id, body);
-  if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
+  if (!result.ok) return Response.json(errorBody(result), { status: result.status });
   return Response.json({ ok: true, whyNote: result.whyNote });
 }

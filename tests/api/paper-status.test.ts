@@ -60,7 +60,7 @@ describe("loadPaperStatus", () => {
 
   it("없는 논문·uuid 아닌 id → 404(DB에 묻기 전에 형식으로 끊는다)", async () => {
     const db = await createTestDb();
-    expect(await loadPaperStatus(db, "00000000-0000-0000-0000-000000000000")).toEqual({ ok: false, status: 404 });
-    expect(await loadPaperStatus(db, "not-a-uuid")).toEqual({ ok: false, status: 404 });
+    expect(await loadPaperStatus(db, "00000000-0000-0000-0000-000000000000")).toEqual({ ok: false, status: 404, error: "not_found", message: "논문 없음" });
+    expect(await loadPaperStatus(db, "not-a-uuid")).toEqual({ ok: false, status: 404, error: "not_found", message: "논문 없음" });
   });
 });

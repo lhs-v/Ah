@@ -49,8 +49,8 @@ describe("updateWhyNote", () => {
 
   it("없는 논문·uuid 아닌 id → 404(DB에 묻기 전에 형식으로 끊는다 — M-3)", async () => {
     expect(await updateWhyNote(db, NIL, { whyNote: "x" }))
-      .toEqual({ ok: false, status: 404, error: "논문 없음" });
+      .toEqual({ ok: false, status: 404, error: "not_found", message: "논문 없음" });
     expect(await updateWhyNote(db, "not-a-uuid", { whyNote: "x" }))
-      .toEqual({ ok: false, status: 404, error: "논문 없음" });
+      .toEqual({ ok: false, status: 404, error: "not_found", message: "논문 없음" });
   });
 });

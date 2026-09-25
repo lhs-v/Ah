@@ -11,8 +11,10 @@
  * - 실패의 data: 비-200 본문 그대로(수집 400 `{result:"not_collectable"}`처럼 실패 본문이 도메인 값을 싣는 경로). 던졌으면 null.
  * - opts.cache: fetch cache 모드(앵커 범례 상태 GET의 "no-store"). opts.signal: AbortController 신호(늦은 응답 버리기).
  *
- * DB·서버 모듈을 import하지 않는다(클라 번들 — 순수 모듈).
+ * DB·서버 모듈을 import하지 않는다(클라 번들 — 순수 모듈. api-error-text도 import 0).
  */
+import { apiErrorText } from "./api-error-text";
+
 export type ApiOk<T> = { ok: true; data: T; status: number };
 export type ApiFail = { ok: false; error: string; status: number; data: unknown };
 export type EntityApiResult<T> = ApiOk<T> | ApiFail;
@@ -21,8 +23,14 @@ export type ApiCallOptions = { cache?: RequestCache; failLabel?: string; signal?
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
-/** 실패 본문의 `{error}` 문자열(없으면 null) — 호출자가 제 옛 폴백 문구("업로드 실패" 등)를 그대로 붙일 때 쓴다. */
+/** 실패 본문의 화면 문구(없으면 null) — 코드(`not_found` 등)는 api-error-text 표로 풀린다(감사 B6 이월 5).
+ *  호출자가 제 옛 폴백 문구("업로드 실패" 등)를 그대로 붙일 때 쓴다. */
 export function serverError(r: ApiFail): string | null {
+  return apiErrorText(r.data);
+}
+
+/** 실패 본문의 날 코드(`error` 문자열, 없으면 null) — 코드로 제 문구를 고르는 화면(앵커 범례)이 쓴다. */
+export function serverCode(r: ApiFail): string | null {
   const e = (r.data as { error?: unknown } | null)?.error;
   return typeof e === "string" && e !== "" ? e : null;
 }

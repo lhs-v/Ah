@@ -28,7 +28,7 @@ import { isUuid } from "@/lib/uuid";
 export type UnlinkAutoLinkInput = { paperId: string; kind: NoteChannelKey; entityId: string };
 export type UnlinkAutoLinkResult =
   | { ok: true; unlinked: boolean }
-  | { ok: false; status: 400 | 404; error: string };
+  | { ok: false; status: 400 | 404; error: string; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 class UnlinkAbort extends Error {
   constructor(readonly result: Extract<UnlinkAutoLinkResult, { ok: false }>) {
@@ -45,13 +45,13 @@ const ENTITY_NOUN: Record<NoteChannelKey, string> = { task: "태스크", concept
 export async function unlinkAutoLink(db: Db, input: UnlinkAutoLinkInput): Promise<UnlinkAutoLinkResult> {
   // 형식 관문은 트랜잭션 **밖**이다 — 열 이유가 없는 요청으로 커넥션을 잡지 않는다(primary-task 관례).
   // 형식 밖 id는 "그런 것이 없다"와 결말이 같으므로 400이 아니라 404다(status 라우트의 같은 판단).
-  if (!isUuid(input.paperId)) return { ok: false, status: 404, error: "논문 없음" };
-  if (!isUuid(input.entityId)) return { ok: false, status: 404, error: `${ENTITY_NOUN[input.kind]} 없음` };
+  if (!isUuid(input.paperId)) return { ok: false, status: 404, error: "not_found", message: "논문 없음" };
+  if (!isUuid(input.entityId)) return { ok: false, status: 404, error: "not_found", message: `${ENTITY_NOUN[input.kind]} 없음` };
 
   try {
     return await db.transaction(async (tx): Promise<UnlinkAutoLinkResult> => {
       const [paper] = await tx.select({ id: papers.id }).from(papers).where(eq(papers.id, input.paperId));
-      if (!paper) throw new UnlinkAbort({ ok: false, status: 404, error: "논문 없음" });
+      if (!paper) throw new UnlinkAbort({ ok: false, status: 404, error: "not_found", message: "논문 없음" });
 
       const ch = channelOfKey(input.kind);
       const t = ENTITY_KIND_TABLES[ch.entityKind];
@@ -60,7 +60,7 @@ export async function unlinkAutoLink(db: Db, input: UnlinkAutoLinkInput): Promis
         .select({ slug: t.entity.slug })
         .from(t.entity.table)
         .where(eq(t.entity.id, input.entityId));
-      if (!entity) throw new UnlinkAbort({ ok: false, status: 404, error: `${ENTITY_NOUN[input.kind]} 없음` });
+      if (!entity) throw new UnlinkAbort({ ok: false, status: 404, error: "not_found", message: `${ENTITY_NOUN[input.kind]} 없음` });
 
       // 이미 없던 링크는 오류가 아니라 false다(두 번 눌러도 안전 — 기술자 도크).
       const unlinked = await ch.unlinkAuto(tx, { paperId: input.paperId, entityId: input.entityId });

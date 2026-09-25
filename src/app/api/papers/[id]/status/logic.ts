@@ -21,10 +21,10 @@ export type PaperStatusValue = {
 };
 export type PaperStatusResult =
   | { ok: true; value: PaperStatusValue }
-  | { ok: false; status: 404 };
+  | { ok: false; status: 404; error: "not_found"; message: string }; // 오류 계약 단일화(감사 B6) — 라우트가 그대로 싣는다
 
 export async function loadPaperStatus(db: Db, paperId: string): Promise<PaperStatusResult> {
-  if (!isUuid(paperId)) return { ok: false, status: 404 };
+  if (!isUuid(paperId)) return { ok: false, status: 404, error: "not_found", message: "논문 없음" };
   const [paper] = await db
     .select({
       status: papers.status, title: papers.title, pdfPath: papers.pdfPath,
@@ -32,7 +32,7 @@ export async function loadPaperStatus(db: Db, paperId: string): Promise<PaperSta
     })
     .from(papers)
     .where(eq(papers.id, paperId));
-  if (!paper) return { ok: false, status: 404 };
+  if (!paper) return { ok: false, status: 404, error: "not_found", message: "논문 없음" };
 
   const stage = getJourneyStage({
     status: paper.status,

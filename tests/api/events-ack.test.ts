@@ -41,7 +41,7 @@ describe("ackPaperEvent", () => {
   it("다른 논문 경로로 닫으려 하면 404 — 이벤트도 그대로", async () => {
     const { db, other, ev } = await seed();
     const result = await ackPaperEvent(db, other.id, ev.id);
-    expect((result as { ok: false; status: number }).status).toBe(404);
+    expect(result).toEqual({ ok: false, status: 404, error: "not_found", message: "이벤트 없음" }); // 오류 계약 단일화(감사 B6)
     const [after] = await db.select().from(paperEvents).where(eq(paperEvents.id, ev.id));
     expect(after.acknowledgedAt).toBeNull();
   });
@@ -49,7 +49,9 @@ describe("ackPaperEvent", () => {
   it("없는 eventId → 404", async () => {
     const { db, paper } = await seed();
     const result = await ackPaperEvent(db, paper.id, "00000000-0000-0000-0000-000000000000");
-    expect((result as { ok: false; status: number }).status).toBe(404);
+    expect(result).toEqual({ ok: false, status: 404, error: "not_found", message: "이벤트 없음" });
+    expect(await ackPaperEvent(db, "not-a-uuid", "00000000-0000-0000-0000-000000000000"))
+      .toEqual({ ok: false, status: 404, error: "not_found", message: "이벤트 없음" });
   });
 
   it("eventId가 uuid 형식이 아니면 400(쿼리 전에 거른다)", async () => {

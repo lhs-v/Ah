@@ -3,12 +3,13 @@
  */
 import { db } from "@/db/client";
 import { loadPaperStatus } from "./logic";
+import { errorBody } from "@/app/api-error-text";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
   const result = await loadPaperStatus(db, id);
-  if (!result.ok) return Response.json({ error: "논문 없음" }, { status: result.status });
+  if (!result.ok) return Response.json(errorBody(result), { status: result.status });
   return Response.json(result.value);
 }

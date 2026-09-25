@@ -8,6 +8,7 @@
  */
 import { db } from "@/db/client";
 import { unlinkAutoLink } from "@/notes/unlink-auto-link";
+import { errorBody } from "@/app/api-error-text";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (paperId === "") return Response.json({ error: "paperId가 필요합니다" }, { status: 400 });
 
   const result = await unlinkAutoLink(db, { paperId, kind: "concept", entityId: id });
-  if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
+  if (!result.ok) return Response.json(errorBody(result), { status: result.status });
   return Response.json({ ok: true });
 }
