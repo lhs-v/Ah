@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { apiCall } from "@/app/entity-refresh-client";
+import { apiCall } from "@/app/api-call";
 
 // 개념 변경 이력의 [되돌리기](§3.3) — 성공하면 router.refresh()로 서버 컴포넌트를 다시 읽는다
 // (entity-refresh-button.tsx 관례). 경로의 id는 **보고 있는 개념**의 id다: 병합 원장 행의 method_id는

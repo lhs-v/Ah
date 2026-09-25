@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { apiCall } from "@/app/entity-refresh-client";
+import { apiCall } from "@/app/api-call";
 
 // 사용 타임라인의 [자동 링크 빼기](§5 — 구 /inbox 정리 카드의 [해제]가 여기로 이사). source='note_auto'
 // 행만 대상이라 버튼도 그 행에만 선다(사람 승인·재수확 링크를 지우면 사람이 안 본 것을 지우는 셈 —

@@ -7,7 +7,7 @@ import {
   ANCHOR_GONE_LABEL, anchorAdd, anchorEntityHref, anchorErrorText, anchorMutate, anchorRemove, anchorReorder, anchorStateFetch,
   legendRowState, moveInOrder, overlapLines, type AnchorsState,
 } from "@/app/anchor-ui";
-import type { EntityApiResult } from "@/app/entity-refresh-client";
+import type { EntityApiResult } from "@/app/api-call";
 
 // /graph 앵커 범례(앵커 묶음 A6 · 스펙 §3) — 순서·색은 결과가 보이는 그래프에서 고른다. 앵커 순서대로 색견본·이름·편수·애매,
 // ▲▼ 순서(PATCH — 색이 따라 바뀐다) · [내리기] · 겹침 경고 · 승격 제안 [올리기] · 앵커 0 안내. 데이터는 GET /api/anchors

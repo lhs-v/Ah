@@ -14,7 +14,7 @@ import { CardShell, CardHead, CardSection, CardRow, SigChip, MetaChip, CARD, cla
 import { SAT_COLOR, SAT_SHAPE, type SatShape } from "./satellite-encoding";
 import { cometColor } from "./comet-color";
 import { currentPathWithQuery, withFrom } from "@/app/nav-back";
-import { apiCall } from "@/app/entity-refresh-client";
+import { apiCall } from "@/app/api-call";
 import { isStrongMention, mentionSuffix } from "@/citations/tier";
 import { yearStr } from "@/lib/year";
 

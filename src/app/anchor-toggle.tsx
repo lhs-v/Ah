@@ -8,7 +8,7 @@ export type { AnchorToggleProps } from "@/app/anchor-ui";
 
 // 엔티티 페이지 앵커 토글(앵커 묶음 A6 · 스펙 §3) — 상태는 서버(page → anchorToggleProps)가 계산하고 이 컴포넌트는
 // 표시·버튼만 한다(entity-refresh-button.tsx 관례). 성공 시 router.refresh() — 페이지가 force-dynamic이라 listAnchors를
-// 다시 읽어 버튼이 반대 상태로 선다. import는 순수 모듈(anchor-ui → vocab·entity-refresh-client)뿐이다(클라 번들 규율).
+// 다시 읽어 버튼이 반대 상태로 선다. import는 순수 모듈(anchor-ui → vocab·api-call)뿐이다(클라 번들 규율).
 // full 안내의 /graph는 <a>(하드 네비) — 지도는 캔버스 페이지라 concept-header의 "지도에서" 링크와 같은 문법.
 export function AnchorToggle(props: AnchorToggleProps) {
   const router = useRouter();

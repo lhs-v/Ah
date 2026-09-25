@@ -5,7 +5,8 @@
  * DB를 import하지 않는다(클라 번들). 엔드포인트는 T6 `src/app/api/authors/[id]/{refresh,identity,identity-revert,reverify}`.
  * 기관 사이클 T6: fetch·헤더·refresh 경로는 공용층(entity-refresh-client.ts)에 승격했고 여기는 저자 URL·본문만 맡는다.
  */
-import { apiCall, type EntityApiResult, type RunNowOk } from "@/app/entity-refresh-client";
+import { apiCall, type EntityApiResult } from "@/app/api-call";
+import type { RunNowOk } from "@/app/entity-refresh-client";
 
 export type AuthorClientResult<T> = EntityApiResult<T>;
 export type { RunNowOk };

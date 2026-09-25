@@ -14,7 +14,7 @@ import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-ba
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import OpsNextQueue from "@/app/ops-next-queue";
-import { apiCall } from "@/app/entity-refresh-client";
+import { apiCall } from "@/app/api-call";
 import { isStrongMention, mentionSuffix, MENTION_STRONG_COUNT } from "@/citations/tier";
 
 type Signals = {

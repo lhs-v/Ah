@@ -2,12 +2,12 @@
  * 비-200 응답을 데이터로 삼키던 화면들(audit A30·A31).
  * ① apiCall(GET) — 비-200 본문 {error}를 데이터가 아니라 ok:false로 돌려준다(계보 카드·인용 검토·출처 확정 로더가 쓴다).
  * ② 소스 트립와이어 — 그 화면들이 `r.json()`을 상태 확인 없이 쓰거나 POST 실패를 `.catch(() => {})`로 삼키지 않는다.
- *    (DOM 없는 node 환경이라 컴포넌트 effect를 돌리지 않는다 — pg-options 트립와이어와 같은 판단. 공용 fetch 헬퍼는 B4.)
+ *    (DOM 없는 node 환경이라 컴포넌트 effect를 돌리지 않는다 — pg-options 트립와이어와 같은 판단. 공용 fetch 헬퍼 = @/app/api-call.)
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { apiCall } from "@/app/entity-refresh-client";
+import { apiCall } from "@/app/api-call";
 
 afterEach(() => vi.unstubAllGlobals());
 

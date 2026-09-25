@@ -13,25 +13,18 @@
  * (@/classify/entity-description은 type-only import라 런타임에 지워진다).
  */
 import type { EntityKind, SectionKey } from "@/classify/entity-description";
+import { apiCall } from "@/app/api-call";
 
 export type SectionSavePayload = { kind: EntityKind; id: string; sectionKey: SectionKey; text: string };
 export type SectionUnlockPayload = { kind: EntityKind; id: string; sectionKey: SectionKey };
 export type SectionClientResult = { ok: true } | { ok: false; error: string };
 
 const ENDPOINT = "/api/entity-sections";
-const JSON_HEADERS = { "Content-Type": "application/json" };
 
+// fetch·오류 형상은 공용 헬퍼(@/app/api-call — 감사 A80). 성공 본문은 쓰지 않는다(화면은 성공 여부만 본다).
 async function post(body: Record<string, unknown>): Promise<SectionClientResult> {
-  try {
-    const res = await fetch(ENDPOINT, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) });
-    if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      return { ok: false, error: data.error ?? `저장 실패 (HTTP ${res.status})` };
-    }
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
+  const r = await apiCall(ENDPOINT, "POST", body, { failLabel: "저장 실패" });
+  return r.ok ? { ok: true } : r;
 }
 
 /** 절 저장(= 잠금, §6). action은 여기서 붙인다 — 화면은 무엇을 보낼지만 알고 어떻게 보낼지는 모른다. */

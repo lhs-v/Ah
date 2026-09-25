@@ -10,7 +10,7 @@
  * 받을 수 있다 — 문구는 anchorErrorText 한 곳에서 사람 말로 바꾼다.
  */
 import { ANCHOR_MAX, type AnchorKind } from "@/anchors/vocab";
-import { apiCall, type EntityApiResult } from "@/app/entity-refresh-client";
+import { apiCall, type EntityApiResult } from "@/app/api-call";
 import type { AnchorStat, AssignOutput } from "@/anchors/assign";
 import type { Proposal } from "@/anchors/proposals";
 
@@ -62,17 +62,10 @@ export type AnchorsState = {
   anchors: AnchorStat[]; overlaps: AssignOutput["overlaps"]; proposals: Proposal[]; residualCount: number; paperCount: number;
 };
 
-/** GET /api/anchors — apiCall도 GET을 받지만(audit A30) fetch 옵션(cache: "no-store")을 넘기지 못해 같은 반환 형상으로
- *  직접 부른다(공용 fetch 헬퍼는 B4에서). */
-export async function anchorStateFetch(): Promise<EntityApiResult<AnchorsState>> {
-  try {
-    const res = await fetch("/api/anchors", { cache: "no-store" });
-    const data = (await res.json().catch(() => ({}))) as AnchorsState & { error?: string };
-    if (!res.ok) return { ok: false, error: data.error ?? `요청 실패 (HTTP ${res.status})` };
-    return { ok: true, data };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
+/** GET /api/anchors — cache: "no-store"(범례가 낡은 상태를 보지 않게). 공용 헬퍼가 cache 옵션을 받게 되어(감사 A80)
+ *  자체 fetch 사본을 지웠다. */
+export function anchorStateFetch(): Promise<EntityApiResult<AnchorsState>> {
+  return apiCall<AnchorsState>("/api/anchors", "GET", undefined, { cache: "no-store" });
 }
 
 /** PATCH /api/anchors/order — ids는 현재 집합과 정확히 같아야 한다(T3 400 mismatch). 순서 = 색(R2). */
