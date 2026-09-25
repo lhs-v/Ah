@@ -411,7 +411,7 @@ export type ConceptAnchorSection = {
   name: string;
   hue: string;
   conceptCount: number;
-  paperSum: number;        // 절 안 개념 paperCount 합(논문 distinct가 아니다 — 한 논문이 개념 둘이면 2)
+  paperCount: number;      // 절 안 개념들의 링크 논문 합집합(distinct — /tasks 절 편수와 같은 술어, 한 논문이 개념 둘이어도 1)
   singleCount: number;     // 1편 개념 수(화면에서 접힌 줄)
   concepts: ConceptAnchorRow[]; // 편수 desc → 이름(cmpStr) — 1편 개념 포함
 };
@@ -465,7 +465,7 @@ export async function conceptListByAnchor(db: Db, view?: AnchorsView): Promise<C
     (b.year ?? -Infinity) - (a.year ?? -Infinity) || cmpStr(b.date ?? "", a.date ?? "") || cmpStr(a.id, b.id);
 
   const isCommon = (vecCount: number) => v.paperCount > 0 && vecCount / v.paperCount >= GENERIC_SHARE;
-  const items: (ConceptAnchorRow & { k: number | null })[] = [...byConcept.values()].map((c) => {
+  const items: (ConceptAnchorRow & { k: number | null; paperIds: string[] })[] = [...byConcept.values()].map((c) => {
     const ps = [...c.papers.values()];
     const counts = v.anchors.map(() => 0);
     for (const p of ps) if (p.k !== undefined) counts[p.k]++;
@@ -483,18 +483,22 @@ export async function conceptListByAnchor(db: Db, view?: AnchorsView): Promise<C
       common,
       topPaper: top ? { id: top.id, title: top.title, year: top.year } : null,
       k,
+      paperIds: ps.map((p) => p.id),
     };
   });
 
   // 절 순서 값: 공통 −1 → 앵커 인덱스 → 잔여 anchors.length
-  const groups = new Map<number, ConceptAnchorRow[]>();
-  for (const { k, ...row } of items) {
+  const groups = new Map<number, { rows: ConceptAnchorRow[]; papers: Set<string> }>();
+  for (const { k, paperIds, ...row } of items) {
     const o = row.common ? -1 : k === null ? v.anchors.length : k;
-    groups.set(o, [...(groups.get(o) ?? []), row]);
+    let g = groups.get(o);
+    if (!g) groups.set(o, (g = { rows: [], papers: new Set() }));
+    g.rows.push(row);
+    for (const id of paperIds) g.papers.add(id);
   }
   const sections: ConceptAnchorSection[] = [...groups.entries()]
     .sort(([x], [y]) => x - y)
-    .map(([o, list]) => {
+    .map(([o, { rows: list, papers: sectionPapers }]) => {
       const a = o >= 0 && o < v.anchors.length ? v.anchors[o] : null;
       const concepts = list.sort((x, y) => y.paperCount - x.paperCount || cmpStr(x.name, y.name));
       const head = o === -1
@@ -505,7 +509,7 @@ export async function conceptListByAnchor(db: Db, view?: AnchorsView): Promise<C
       return {
         ...head,
         conceptCount: concepts.length,
-        paperSum: concepts.reduce((s, c) => s + c.paperCount, 0),
+        paperCount: sectionPapers.size,
         singleCount: concepts.filter((c) => c.paperCount === 1).length,
         concepts,
       };

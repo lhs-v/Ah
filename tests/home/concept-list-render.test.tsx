@@ -19,13 +19,13 @@ const data: ConceptsByAnchor = {
   anchors: [{ id: "a0", name: "Language Models", hue: ANCHOR_HUES[0] }, { id: "a1", name: "Vision", hue: ANCHOR_HUES[1] }],
   sections: [
     {
-      key: "common", kind: "common", anchorId: null, name: "공통 개념", hue: RESIDUAL_ANCHOR.hue, conceptCount: 1, paperSum: 40, singleCount: 0,
+      key: "common", kind: "common", anchorId: null, name: "공통 개념", hue: RESIDUAL_ANCHOR.hue, conceptCount: 1, paperCount: 40, singleCount: 0,
       concepts: [
         row({ slug: "transformer", name: "Transformer", paperCount: 40, common: true, anchorShare: [0.5, 0.3], years: [2017, 2025], topPaper: { id: "p-tf", title: "Latest Transformer Paper", year: 2025 } }),
       ],
     },
     {
-      key: "a0", kind: "anchor", anchorId: "a0", name: "Language Models", hue: ANCHOR_HUES[0], conceptCount: 3, paperSum: 6, singleCount: 1,
+      key: "a0", kind: "anchor", anchorId: "a0", name: "Language Models", hue: ANCHOR_HUES[0], conceptCount: 3, paperCount: 6, singleCount: 1,
       concepts: [
         row({ slug: "attention", name: "Attention", paperCount: 3, anchorShare: [2 / 3, 1 / 3], years: [2019, 2025], topPaper: { id: "p-top", title: "Attention Is All You Need", year: 2025 } }),
         row({ slug: "rope", name: "RoPE", paperCount: 2, years: [2021, 2021], topPaper: { id: "p-rope", title: "RoFormer", year: 2021 } }),
@@ -33,7 +33,7 @@ const data: ConceptsByAnchor = {
       ],
     },
     {
-      key: RESIDUAL_ANCHOR.key, kind: "residual", anchorId: null, name: RESIDUAL_ANCHOR.name, hue: RESIDUAL_ANCHOR.hue, conceptCount: 2, paperSum: 2, singleCount: 2,
+      key: RESIDUAL_ANCHOR.key, kind: "residual", anchorId: null, name: RESIDUAL_ANCHOR.name, hue: RESIDUAL_ANCHOR.hue, conceptCount: 2, paperCount: 2, singleCount: 2,
       concepts: [
         row({ slug: "lone-a", name: "Lone A", anchorId: null, anchorShare: [0, 0] }),
         row({ slug: "lone-b", name: "Lone B", anchorId: null, anchorShare: [0, 0] }),
@@ -81,7 +81,7 @@ describe("ConceptListBody", () => {
     expect(html).toContain("2019–2025");
     expect(html).toContain(">2021<");
     expect(html).not.toContain("2021–2021");
-    expect(html).toContain('href="/papers/p-top"');
+    expect(html).toContain('href="/papers/p-top?from=%2Fconcepts"'); // nav-back 규약(withFrom)
     expect(html).toContain("Attention Is All You Need");
     expect(html).toContain("width:72px");
     expect(html).toContain(`background:${ANCHOR_HUES[1]}`); // Attention의 Vision 1/3 구간
@@ -109,6 +109,7 @@ describe("ConceptListBody", () => {
   it("?anchor= 필터면 그 절만 + '전체 보기' · 모르는 값이면 안내", () => {
     const only = render(data, "a0");
     expect(only).toContain("개념 3 · 6편");
+    expect(only).toContain('href="/papers/p-top?from=%2Fconcepts%3Fanchor%3Da0"'); // ← 가 같은 절로 돌아온다
     expect(only).not.toContain("Lone A");
     expect(only).toContain('href="/concepts"');
     const res = render(data, RESIDUAL_ANCHOR.key);

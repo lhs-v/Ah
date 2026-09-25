@@ -2,6 +2,8 @@ import Link from "next/link";
 import type { ConceptAnchorRow, ConceptsByAnchor } from "@/classify/lens-queries";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import { GENERIC_SHARE } from "@/anchors/vocab";
+import { ANCHOR_PARAM } from "@/app/anchor-param";
+import { withFrom } from "@/app/nav-back";
 
 // /concepts 본문(§2.3 · 목록 재설계 2026-09-25): 앵커 절(/tasks와 같은 색점·이름 헤더) → 2편 이상 개념 행 → 절 끝 1편 개념 접힘 줄.
 // 카드 그리드를 버린 이유: 개념의 60%가 1편이라 카드 대부분이 이름 하나였다. 1편 개념은 <details>로 접는다(JS 없음 — 서버 컴포넌트).
@@ -43,7 +45,7 @@ function yearsText(years: [number, number] | null): string {
   return years[0] === years[1] ? String(years[0]) : `${years[0]}–${years[1]}`;
 }
 
-function ConceptRow({ c, anchors }: { c: ConceptAnchorRow; anchors: ConceptsByAnchor["anchors"] }) {
+function ConceptRow({ c, anchors, selfPath }: { c: ConceptAnchorRow; anchors: ConceptsByAnchor["anchors"]; selfPath: string }) {
   const title = c.topPaper?.title ?? null;
   return (
     <div
@@ -59,7 +61,7 @@ function ConceptRow({ c, anchors }: { c: ConceptAnchorRow; anchors: ConceptsByAn
       <ShareBar share={c.anchorShare} anchors={anchors} />
       <span style={{ ...muted, fontVariantNumeric: "tabular-nums" }}>{yearsText(c.years)}</span>
       {c.topPaper ? (
-        <Link href={`/papers/${c.topPaper.id}`} title={title ?? undefined} style={{ ...ellipsis, ...muted, textDecoration: "none" }}>
+        <Link href={withFrom(`/papers/${c.topPaper.id}`, selfPath)} title={title ?? undefined} style={{ ...ellipsis, ...muted, textDecoration: "none" }}>
           {title ?? "(제목 없음)"}
         </Link>
       ) : (
@@ -76,6 +78,8 @@ export function ConceptListBody(props: { data: ConceptsByAnchor; anchorFilter: s
     ...linkStyle, border: "1px solid var(--border)", borderRadius: 999, padding: "1px 8px",
   };
   const { total, multi, common, anchored, residual } = data.summary;
+  // ?from= 복귀처(nav-back 규약) — 현재 절 필터를 실어 ← 가 같은 절로 돌아오게 한다(library selfPath와 같은 방식).
+  const selfPath = anchorFilter ? `/concepts?${ANCHOR_PARAM}=${encodeURIComponent(anchorFilter)}` : "/concepts";
 
   return (
     <>
@@ -114,12 +118,12 @@ export function ConceptListBody(props: { data: ConceptsByAnchor; anchorFilter: s
               <span aria-hidden style={{ width: 9, height: 9, borderRadius: 999, background: s.hue, flex: "0 0 auto" }} />
               <span style={{ fontSize: 15, fontWeight: 600, color: "var(--text)" }}>{s.name}</span>
               <span style={muted}>
-                개념 {s.conceptCount} · {s.paperSum}편
+                개념 {s.conceptCount} · {s.paperCount}편
                 {s.kind === "common" && ` — 서재의 ${Math.round(GENERIC_SHARE * 100)}% 이상에 쓰인 개념`}
               </span>
             </div>
 
-            {rows.map((c) => <ConceptRow key={c.methodId} c={c} anchors={data.anchors} />)}
+            {rows.map((c) => <ConceptRow key={c.methodId} c={c} anchors={data.anchors} selfPath={selfPath} />)}
 
             {singles.length > 0 && (
               <details style={{ padding: "0.4rem 0.4rem 0 17px", ...muted }}>

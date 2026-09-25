@@ -5,6 +5,7 @@
  *   개념: Alpha(a1·a2·b1 → A 2:1) · Tie(a3·b2 → 1:1 동률 → position 작은 A) · Solo(b1 → B, 1편) · Resid(r1·r2 → 잔여).
  *   공통: 벡터 보유 논문 11편(위 5 + 링크 없는 채움 f1~f3·g1~g3) × GENERIC_SHARE 0.3 = 3.3 — Gen(a1·a2·a3·b2 = 4편)은
  *   최빈 앵커가 A여도 맨 앞 공통 절에 선다. Alpha(3)는 문턱 아래라 A 절에 남는다.
+ *   Pair(a1·a2)는 Alpha와 논문을 공유한다 — 절 편수는 합(3+2+2=7)이 아니라 합집합(a1·a2·a3·b1·b2 = 5)이다.
  */
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
@@ -39,9 +40,10 @@ async function seed(db: TestDb, opts: { anchors: boolean }) {
       await db.insert(paperTasks).values({ paperId: p[k], taskId: tb.id, isPrimary: true });
     }
   }
-  const [alpha, tie, solo, resid, gone, gen] = await db.insert(methods).values([
+  const [alpha, tie, solo, resid, gone, gen, pair] = await db.insert(methods).values([
     { slug: "alpha", name: "Alpha" }, { slug: "tie", name: "Tie" }, { slug: "solo", name: "Solo" },
     { slug: "resid", name: "Resid" }, { slug: "gone", name: "Gone" }, { slug: "gen", name: "Gen" },
+    { slug: "pair", name: "Pair" },
   ]).returning();
   const link = async (m: { id: string }, keys: string[]) => {
     for (const k of keys) await db.insert(paperMethods).values({ paperId: p[k], methodId: m.id });
@@ -52,6 +54,7 @@ async function seed(db: TestDb, opts: { anchors: boolean }) {
   await link(resid, ["r1", "r2"]);
   await link(gone, ["a1", "a2"]);
   await link(gen, ["a1", "a2", "a3", "b2"]);
+  await link(pair, ["a1", "a2"]);
   await db.update(methods).set({ status: "merged" }).where(eq(methods.id, gone.id)); // 비활성 — 목록 밖
   const A = opts.anchors ? await seedTaskAnchor(db, { slug: "task-a", paperIds: [] }) : null;
   const B = opts.anchors ? await seedTaskAnchor(db, { slug: "task-b", paperIds: [] }) : null;
@@ -69,7 +72,7 @@ describe("conceptListByAnchor", () => {
     expect(GENERIC_SHARE * 11).toBeCloseTo(3.3); // 픽스처 전제 — 문턱이 바뀌면 이 파일의 숫자도 다시 잰다
     expect(out.sections.map((s) => [s.key, s.anchorId, s.name, s.hue, s.concepts.map((c) => c.slug)])).toEqual([
       ["common", null, "공통 개념", RESIDUAL_ANCHOR.hue, ["gen"]],
-      [A!.anchorId, A!.anchorId, "Task A", hueForPosition(0), ["alpha", "tie"]],
+      [A!.anchorId, A!.anchorId, "Task A", hueForPosition(0), ["alpha", "pair", "tie"]],
       [B!.anchorId, B!.anchorId, "Task B", hueForPosition(1), ["solo"]],
       [RESIDUAL_ANCHOR.key, null, RESIDUAL_ANCHOR.name, RESIDUAL_ANCHOR.hue, ["resid"]],
     ]);
@@ -95,14 +98,15 @@ describe("conceptListByAnchor", () => {
     expect(by("alpha").common).toBe(false);
   });
 
-  it("절 집계(개념 수·편수 합·1편 개념 수)와 상단 요약(전체·2편 이상·공통·앵커 있음·잔여 — 셋의 합 = 전체)", async () => {
+  it("절 집계(개념 수·편수 distinct·1편 개념 수)와 상단 요약(전체·2편 이상·공통·앵커 있음·잔여 — 셋의 합 = 전체)", async () => {
     const db = await createTestDb();
     await seed(db, { anchors: true });
     const out = await conceptListByAnchor(db);
-    expect(out.sections.map((s) => [s.kind, s.conceptCount, s.paperSum, s.singleCount])).toEqual([
-      ["common", 1, 4, 0], ["anchor", 2, 5, 0], ["anchor", 1, 1, 1], ["residual", 1, 2, 0],
+    // 절 편수 = 링크 논문 합집합(distinct) — A 절은 Alpha 3 + Pair 2 + Tie 2 = 7이 아니라 5
+    expect(out.sections.map((s) => [s.kind, s.conceptCount, s.paperCount, s.singleCount])).toEqual([
+      ["common", 1, 4, 0], ["anchor", 3, 5, 0], ["anchor", 1, 1, 1], ["residual", 1, 2, 0],
     ]);
-    expect(out.summary).toEqual({ total: 5, multi: 4, common: 1, anchored: 3, residual: 1 });
+    expect(out.summary).toEqual({ total: 6, multi: 5, common: 1, anchored: 4, residual: 1 });
   });
 
   it("view를 넘기면 그 뷰를 쓴다(요청당 로더 1회) — 같은 결과", async () => {
@@ -119,9 +123,9 @@ describe("conceptListByAnchor", () => {
     expect(out.anchors).toEqual([]);
     expect(out.sections.map((s) => s.key)).toEqual([RESIDUAL_ANCHOR.key]);
     expect(out.sections[0].concepts.map((c) => [c.slug, c.anchorId, c.anchorShare])).toEqual([
-      ["gen", null, []], ["alpha", null, []], ["resid", null, []], ["tie", null, []], ["solo", null, []],
+      ["gen", null, []], ["alpha", null, []], ["pair", null, []], ["resid", null, []], ["tie", null, []], ["solo", null, []],
     ]);
-    expect(out.summary).toEqual({ total: 5, multi: 4, common: 0, anchored: 0, residual: 5 });
+    expect(out.summary).toEqual({ total: 6, multi: 5, common: 0, anchored: 0, residual: 6 });
 
     const empty = await conceptListByAnchor(await createTestDb());
     expect(empty.sections).toEqual([]);
