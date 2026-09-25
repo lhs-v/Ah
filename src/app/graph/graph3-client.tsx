@@ -903,7 +903,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     if (!statsOpen || (last && last.version === statsVersion && last.graph === graph)) return;
     statsFetchedRef.current = { version: statsVersion, graph };
     let cancelled = false;
-    fetch("/api/graph/stats").then((r) => r.json()).then((d: MapStatsJson) => { if (!cancelled) setStats(d); }).catch(() => {});
+    // 비-200 {error}를 통계로 넣지 않는다(audit A30) — 실패면 도넛이 "불러오는 중"에 남는다(구 동작의 catch와 같다).
+    fetch("/api/graph/stats").then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((d: MapStatsJson) => { if (!cancelled) setStats(d); }).catch(() => {});
     return () => { cancelled = true; };
   }, [statsOpen, statsVersion, graph]);
   // 미읽음 %(reading-store 클라 계산): 진행률>0 논문 / 전체 논문. traceOn과 독립(패널 열 때 1회 스캔).

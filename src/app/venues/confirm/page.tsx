@@ -17,6 +17,7 @@ import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-ba
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import OpsNextQueue from "@/app/ops-next-queue";
+import { apiCall } from "@/app/entity-refresh-client";
 
 type Suggestion = { venueId: string; shortName: string; slug: string; match: "exact" | "prefix" | "token" };
 type Item = { paperId: string; title: string | null; venueText: string; pubYear: number | null; suggestions: Suggestion[] };
@@ -202,15 +203,20 @@ export default function VenueConfirmPage() {
   }, []);
   const [deck, setDeck] = useState<Deck | null>(null);
   const [error, setError] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null); // 확정 POST 실패 한 줄(audit A31)
   const load = () => {
     setError(false);
-    fetch("/api/venues/confirm").then((r) => r.json())
-      .then((d) => setDeck({ unlinked: d.unlinked ?? [], unpublished: d.unpublished ?? [], allVenues: d.allVenues ?? [] }))
-      .catch(() => setError(true));
+    // 비-200(500 {error})은 "확정할 것 없음"이 아니라 오류다(audit A30).
+    apiCall<Partial<Deck>>("/api/venues/confirm", "GET").then((r) => {
+      if (!r.ok) { setError(true); return; }
+      const d = r.data;
+      setDeck({ unlinked: d.unlinked ?? [], unpublished: d.unpublished ?? [], allVenues: d.allVenues ?? [] });
+    });
   };
   useEffect(() => { load(); }, []);
 
-  // 확정 즉시 로컬 제거(낙관적 — 리로드 없이 다음 건). 두 섹션 모두에서 제거(paperId 유일). POST 실패해도 재방문 재동기.
+  // 확정 즉시 로컬 제거(낙관적 — 리로드 없이 다음 건). 두 섹션 모두에서 제거(paperId 유일). POST가 실패하면
+  // 서버 목록을 다시 읽어 그 카드를 되돌리고 한 줄로 알린다(audit A31 — 구: .catch(()=>{})로 삼켰다).
   const remove = (it: Item) => setDeck((prev) => prev ? {
     ...prev,
     unlinked: prev.unlinked.filter((x) => x.paperId !== it.paperId),
@@ -219,10 +225,12 @@ export default function VenueConfirmPage() {
 
   const assign = async (it: Item, body: AssignBody, year: number | null) => {
     remove(it);
-    await fetch("/api/venues/assign", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ paperId: it.paperId, ...body, year: year ?? undefined }),
-    }).catch(() => {});
+    setSaveError(null);
+    const r = await apiCall("/api/venues/assign", "POST", { paperId: it.paperId, ...body, year: year ?? undefined });
+    if (!r.ok) {
+      setSaveError(`확정 실패 — 카드를 되돌렸습니다(${r.error})`);
+      load();
+    }
   };
 
   const total = deck ? deck.unlinked.length + deck.unpublished.length : 0;
@@ -236,7 +244,13 @@ export default function VenueConfirmPage() {
       )}
       {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가) — 구 "출처 확정 + 영문 부기"를 단일 원천으로. */}
       <h1 style={{ marginTop: 0 }}>{tFull("venueConfirm")}</h1>
-      {error ? <p style={{ color: "var(--err)" }}>목록을 불러오지 못했습니다.</p>
+      {saveError && <p style={{ color: "var(--err)", fontSize: 13 }}>{saveError}</p>}
+      {error ? (
+        <p style={{ color: "var(--err)" }}>
+          목록을 불러오지 못했습니다.{" "}
+          <button onClick={load} style={btn(false)}>다시 불러오기</button>
+        </p>
+      )
         : deck === null ? <p>불러오는 중…</p>
         : total === 0 ? (
           // W2-2(구 W1-A7 대체): 빈 덱 → 잔량 있는 다음 덱으로 순환, 전부 0이면 "← 운영 상태로"만.

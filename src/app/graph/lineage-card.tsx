@@ -14,6 +14,7 @@ import { CardShell, CardHead, CardSection, CardRow, SigChip, MetaChip, CARD, cla
 import { SAT_COLOR, SAT_SHAPE, type SatShape } from "./satellite-encoding";
 import { cometColor } from "./comet-color";
 import { currentPathWithQuery, withFrom } from "@/app/nav-back";
+import { apiCall } from "@/app/entity-refresh-client";
 
 type Item = {
   id: string; title: string; publicationDate: string | null; intent: string | null; insight: string | null;
@@ -150,6 +151,7 @@ export function LineageCard({
   const [error, setError] = useState(false);
   const [nominalOpen, setNominalOpen] = useState(false); // 명목 섹션 — 기본 접힘(사용자 07-17 분리)
   const [shownCount, setShownCount] = useState(5);        // 통합 관계 목록 표시 개수(더보기 A — 점진 확장)
+  const [reloadKey, setReloadKey] = useState(0);          // [다시 불러오기] — 같은 노드 재fetch(audit A30)
 
   useEffect(() => {
     if (!node) return;
@@ -158,12 +160,14 @@ export function LineageCard({
     setNominalOpen(false);
     setShownCount(5);
     let cancelled = false;
-    fetch(`/api/papers/${node.id}/lineage`)
-      .then((r) => r.json())
-      .then((d) => { if (!cancelled) setLineage(d); })
-      .catch(() => { if (!cancelled) setError(true); });
+    // 비-200(404 {error} 등)은 "빈 계보"가 아니라 오류다(audit A30).
+    apiCall<Lineage>(`/api/papers/${node.id}/lineage`, "GET").then((r) => {
+      if (cancelled) return;
+      if (r.ok) setLineage(r.data);
+      else setError(true);
+    });
     return () => { cancelled = true; };
-  }, [node?.id]);
+  }, [node?.id, reloadKey]);
 
   // 인사이트 생성 동결(2026-07-14, 사용자 결정) — D-2c에서 증거 문장 기반으로 재설계 시 부활.
 
@@ -286,7 +290,12 @@ export function LineageCard({
 
       {/* ── ③ 관계 — Cites(→금)·Cited by(←청록) 통합 한 섹션. 신호 3칩·2줄 클램프·점진 확장. ── */}
       {error ? (
-        <CardSection label="관계"><p style={{ opacity: 0.6, color: "var(--err)", fontSize: 13, margin: 0 }}>관계를 불러오지 못했습니다.</p></CardSection>
+        <CardSection label="관계">
+          <p style={{ opacity: 0.6, color: "var(--err)", fontSize: 13, margin: 0 }}>
+            관계를 불러오지 못했습니다.{" "}
+            <button onClick={() => setReloadKey((k) => k + 1)} style={actionBtn}>다시 불러오기</button>
+          </p>
+        </CardSection>
       ) : !lineage ? (
         <CardSection label="관계"><p style={{ opacity: 0.5, fontSize: 13, margin: 0 }}>불러오는 중…</p></CardSection>
       ) : (

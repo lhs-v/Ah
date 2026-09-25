@@ -14,6 +14,7 @@ import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-ba
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import OpsNextQueue from "@/app/ops-next-queue";
+import { apiCall } from "@/app/entity-refresh-client";
 
 type Signals = {
   matchKey?: string; excerpt?: string;
@@ -248,31 +249,31 @@ export default function ReconcilePage() {
   }, []);
   const [items, setItems] = useState<Item[] | null>(null);
   const [error, setError] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null); // 판단 POST 실패 한 줄(audit A31)
   const load = () => {
     setError(false);
-    fetch("/api/reconcile").then((r) => r.json()).then(setItems).catch(() => setError(true));
+    // 비-200(500 {error})은 "대기 없음"이 아니라 오류다(audit A30).
+    apiCall<Item[]>("/api/reconcile", "GET").then((r) => (r.ok ? setItems(r.data) : setError(true)));
   };
   useEffect(() => { load(); }, []);
 
-  // 판단 즉시 로컬에서 그 건을 제거(낙관적 — 리로드 없이 다음 건이 자리에). 서버 POST는 백그라운드,
-  // 실패해도 다음 재방문 load()가 재동기. 원본 items에서 제거하므로 두 덱이 같은 소스를 공유.
+  // 판단 즉시 로컬에서 그 건을 제거(낙관적 — 리로드 없이 다음 건이 자리에). 원본 items에서 제거하므로 두 덱이
+  // 같은 소스를 공유. POST가 실패하면 서버 목록을 다시 읽어 그 카드를 되돌리고 한 줄로 알린다(audit A31 —
+  // 구: .catch(()=>{})로 삼켜 판단이 사라진 것처럼 보였다).
   const remove = (it: Item) => setItems((prev) => (prev ? prev.filter((x) => keyOf(x) !== keyOf(it)) : prev));
+  const post = async (it: Item, body: Record<string, unknown>) => {
+    remove(it);
+    setSaveError(null);
+    const r = await apiCall("/api/reconcile", "POST", { citingId: it.citingId, citedId: it.citedId, ...body });
+    if (!r.ok) {
+      setSaveError(`저장 실패 — 카드를 되돌렸습니다(${r.error})`);
+      load();
+    }
+  };
 
-  const decide = async (it: Item, approve: boolean) => {
-    remove(it);
-    await fetch("/api/reconcile", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ citingId: it.citingId, citedId: it.citedId, approve }),
-    }).catch(() => {});
-  };
+  const decide = (it: Item, approve: boolean) => post(it, { approve });
   // 성격 확정(B — 07-18 결정 2형): 연결은 유지, 티어만 사람 판정(userTier — 재구축도 존중).
-  const decideTier = async (it: Item, tier: "load" | "nominal") => {
-    remove(it);
-    await fetch("/api/reconcile", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ citingId: it.citingId, citedId: it.citedId, tier }),
-    }).catch(() => {});
-  };
+  const decideTier = (it: Item, tier: "load" | "nominal") => post(it, { tier });
 
   const list = items ?? [];
   const identity = list.filter(isIdentity);
@@ -288,7 +289,13 @@ export default function ReconcilePage() {
       )}
       {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가) — 구 "인용 확인 + 영문 부기"를 단일 원천으로. */}
       <h1 style={{ marginTop: 0 }}>{tFull("citationReview")}</h1>
-      {error ? <p style={{ color: "var(--err)" }}>목록을 불러오지 못했습니다.</p>
+      {saveError && <p style={{ color: "var(--err)", fontSize: 13 }}>{saveError}</p>}
+      {error ? (
+        <p style={{ color: "var(--err)" }}>
+          목록을 불러오지 못했습니다.{" "}
+          <button onClick={load} style={navBtn(false)}>다시 불러오기</button>
+        </p>
+      )
         : items === null ? <p>불러오는 중…</p>
         : list.length === 0 ? (
           // W2-2(구 W1-A7 대체): 빈 덱 → 잔량 있는 다음 덱으로 순환, 전부 0이면 "← 운영 상태로"만.

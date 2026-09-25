@@ -10,7 +10,8 @@ export type RunNowOk = { ok: true; warning?: string };
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
-export async function apiCall<T>(url: string, method: "POST" | "DELETE" | "PATCH", body?: Record<string, unknown>): Promise<EntityApiResult<T>> {
+// GET은 audit A30 — 비-200 {error}를 데이터로 삼키던 로더(계보 카드·인용 검토·출처 확정)가 이 판정을 공유한다.
+export async function apiCall<T>(url: string, method: "GET" | "POST" | "DELETE" | "PATCH", body?: Record<string, unknown>): Promise<EntityApiResult<T>> {
   try {
     const res = await fetch(url, { method, headers: JSON_HEADERS, body: body === undefined ? undefined : JSON.stringify(body) });
     const data = (await res.json().catch(() => ({}))) as T & { error?: string };
