@@ -4,12 +4,14 @@
  * - 자기 인용은 선이 아니라 selfCites · inLoad/outLoad = 인용 선 count 합
  * - 공저 1/(k−1) · 이동 묶음
  * - normalize(관측÷기대, 최대 1) · selectShown(노드당 2 ∪ 전체 2N · 동률 규칙)
+ * - pruneForPayload(shown ∪ 노드당 상위 HOVER_EDGES_PER_NODE ∪ 이동)
  * - 결정론(같은 입력 두 번·입력 순서 뒤섞기)
  */
 import { describe, it, expect } from "vitest";
 import {
-  citationEdges, coauthorEdges, moveEdges, normalize, selectShown, cmpStr, type PaperMembers,
+  citationEdges, coauthorEdges, moveEdges, normalize, pruneForPayload, selectShown, cmpStr, type PaperMembers,
 } from "@/entity-map/edges";
+import { HOVER_EDGES_PER_NODE } from "@/entity-map/vocab";
 import type { EntityEdge } from "@/entity-map/types";
 
 const mem = (entries: [string, PaperMembers][]) => new Map(entries);
@@ -148,6 +150,52 @@ describe("normalize · selectShown(E5)", () => {
     const mv = moveEdges([{ fromId: "i1", toId: "i2", authorSlug: "kim", authorName: "Kim", papers: [] }]);
     expect(selectShown([...mv, ...edges], 0).map((e) => e.shown)).toEqual([true, false, false, false, false, false]);
     expect(edges.every((e) => e.shown === false)).toBe(true);
+  });
+});
+
+describe("pruneForPayload(응답 선 자르기)", () => {
+  const co = (source: string, target: string, weight: number): EntityEdge =>
+    ({ source, target, kind: "coauthor", count: 1, weight, norm: 0, shown: false, evidence: [] });
+  // x의 유출 7개(x→t1..t7, weight 7..1). t7에는 더 강한 유입 6개(y1..y6→t7, weight 10)가 있어
+  // x→t7은 x의 유출 7위이자 t7의 유입 7위 — 어느 슬롯의 상위 HOVER_EDGES_PER_NODE(6)에도 못 든다.
+  const fan = () => [
+    ...Array.from({ length: 7 }, (_, i) => cite("x", `t${i + 1}`, 7 - i)),
+    ...Array.from({ length: 6 }, (_, i) => cite(`y${i + 1}`, "t7", 10)),
+  ];
+
+  it("노드당 상위 6(유출·유입 각각) 밖의 숨은 선은 버리고, 입력 순서를 지킨다", () => {
+    expect(HOVER_EDGES_PER_NODE).toBe(6);
+    const out = pruneForPayload(fan());
+    const keys = out.map((e) => `${e.source}>${e.target}`);
+    expect(keys).not.toContain("x>t7");
+    expect(keys).toEqual([
+      "x>t1", "x>t2", "x>t3", "x>t4", "x>t5", "x>t6",
+      "y1>t7", "y2>t7", "y3>t7", "y4>t7", "y5>t7", "y6>t7",
+    ]);
+  });
+
+  it("shown 선은 순위와 무관하게 남는다 · 이동은 전부 남는다", () => {
+    const edges = fan().map((e) => (e.source === "x" && e.target === "t7" ? { ...e, shown: true } : e));
+    expect(pruneForPayload(edges).some((e) => e.source === "x" && e.target === "t7")).toBe(true);
+    const mv = moveEdges([
+      { fromId: "i1", toId: "i2", authorSlug: "kim", authorName: "Kim", papers: [] },
+      { fromId: "i3", toId: "i2", authorSlug: "lee", authorName: "Lee", papers: [] },
+    ]).map((e) => ({ ...e, shown: false })); // shown이 아니어도 이동은 싣는다
+    expect(pruneForPayload([...mv, ...fan()]).filter((e) => e.kind === "move")).toHaveLength(2);
+  });
+
+  it("공저는 맞닿은 선 슬롯 하나로 센다 · 결정론(입력 순서 뒤섞기)", () => {
+    // a에 맞닿은 공저 7개(a–b1..b7, weight 7..1). b7은 c1..c6과 더 강한 선 6개 → a–b7은 양 끝 모두 7위.
+    const edges = [
+      ...Array.from({ length: 7 }, (_, i) => co("a", `b${i + 1}`, 7 - i)),
+      ...Array.from({ length: 6 }, (_, i) => co(`b7`, `c${i + 1}`, 10)),
+    ];
+    const out = pruneForPayload(edges);
+    expect(out.some((e) => e.source === "a" && e.target === "b7")).toBe(false);
+    expect(out).toHaveLength(12);
+    const key = (es: EntityEdge[]) => es.map((e) => `${e.kind}:${e.source}>${e.target}`).sort();
+    expect(key(pruneForPayload([...edges].reverse()))).toEqual(key(out));
+    expect(key(pruneForPayload([...fan()].reverse()))).toEqual(key(pruneForPayload(fan())));
   });
 });
 

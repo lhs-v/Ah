@@ -4,7 +4,7 @@
  *
  * 순서(골격 Task 4):
  * 접기 → 엔티티별 논문 집합 → 문턱 → "그 외" → 노드 통계 → memberOf → 엣지(인용 + 공저|이동) → 정규화 → 표시 선택
- * → 두 배치·껍질 → 연도 → 논문 사전.
+ * → 두 배치·껍질 → 응답 선 자르기(pruneForPayload) → 연도 → 논문 사전.
  * 노드 통계 중 selfCites·inLoad·outLoad만 인용 엣지 계산 뒤에 채운다(값의 원천이 citationEdges다).
  *
  * 규칙:
@@ -18,13 +18,15 @@
  * - 껍질은 저자 렌즈에만 있다. 관계(force) 좌표 위에 그리고, 보이는 멤버가 HULL_MIN_MEMBERS 이상인 hullGroup만 만든다.
  *   힘 배치의 자석도 같은 그룹만 받는다.
  * - 연도 범위·히스토그램은 input.papers 전체 기준이다(노드 밖 논문 포함). 연도가 하나도 없으면 0~0이다.
- * - 논문 사전은 노드 paperIds와 엣지 근거 논문의 합집합이다(클라 슬라이더 재계산·카드 목록 재료).
+ * - 힘 배치는 후보 선 전부를 스프링으로 쓰고, 응답에는 그 뒤 pruneForPayload로 자른 선(shown ∪ 노드당 상위
+ *   HOVER_EDGES_PER_NODE ∪ 이동)만 싣는다. inLoad·outLoad·selfCites는 자르기 전 전체 값이다.
+ * - 논문 사전은 노드 paperIds와 (자른 뒤) 엣지 근거 논문의 합집합이다(클라 슬라이더 재계산·카드 목록 재료).
  *   anchorIdx = 그 논문 1순위 앵커의 anchors 위치 인덱스(null = 잔여) — 클라가 범위 안 논문만으로 색을 다시 센다(E9).
  * - 결정론: 노드는 편수 desc → slug asc → id asc 순이다. 논문 목록은 연도 asc(null 뒤) → id 순이다.
  *   인용·공저·이동 입력과 최종 엣지는 id 코드유닛 순으로 정렬한다.
  */
 import { nodeRadius } from "@/graph/force-config";
-import { citationEdges, coauthorEdges, cmpStr, moveEdges, normalize, selectShown, type PaperMembers } from "./edges";
+import { citationEdges, coauthorEdges, cmpStr, moveEdges, normalize, pruneForPayload, selectShown, type PaperMembers } from "./edges";
 import { forceLayout } from "./force-layout";
 import { hullPath } from "./hull";
 import { timeLayout } from "./time-layout";
@@ -225,10 +227,13 @@ export function buildEntityMap(input: BuildInput): EntityMap {
     })),
   }));
 
+  // ⑩′ 응답 선 자르기 — 배치(스프링 = 후보 전부)가 끝난 뒤. 논문 사전·응답은 자른 선만 본다.
+  const payloadEdges = pruneForPayload(edges);
+
   // ⑫ 논문 사전 — 노드 논문 ∪ 근거 논문
   const used = new Set<string>();
   for (const n of nodes) for (const p of n.paperIds) used.add(p);
-  for (const e of edges) {
+  for (const e of payloadEdges) {
     for (const ev of e.evidence) {
       if ("citing" in ev) { used.add(ev.citing); used.add(ev.cited); }
       else if (ev.paper != null) used.add(ev.paper); // 이동 근거 null = 현재 소속(논문 없음)
@@ -244,7 +249,7 @@ export function buildEntityMap(input: BuildInput): EntityMap {
     lens,
     collapsed: input.collapseParents,
     nodes,
-    edges,
+    edges: payloadEdges,
     others,
     years,
     anchors: input.anchors,

@@ -8,9 +8,11 @@
  * - 이동: (from,to)별 묶음, 전부 shown·norm 1(실측 5건). 근거는 (논문, 옮긴 저자) 쌍이다.
  * - normalize: 종류별로 norm = weight·W/(s_i·s_j)(관측÷기대) → 최대값으로 0~1. 이동은 그대로 둔다.
  * - selectShown: 종류별로 노드당 상위 EDGE_TOPK_PER_NODE(유출·유입 각각) 합집합 → 전체 상위 EDGE_GLOBAL_FACTOR·N.
+ * - pruneForPayload: 응답에 싣는 선 = shown ∪ 노드당 상위 HOVER_EDGES_PER_NODE(같은 슬롯 규칙) ∪ 이동 전부. 힘 배치는 자르기 전
+ *   후보 전부를 스프링으로 쓴다(build가 배치 뒤에 자른다) — 저자 렌즈 후보 1만여 개·근거째로 5MB를 싣지 않으려는 것.
  * 결정론: 입력을 먼저 정렬해 합산 순서까지 고정하고, 동률은 UTF-16 코드유닛 비교(cmpStr)로 가른다.
  */
-import { EDGE_GLOBAL_FACTOR, EDGE_TOPK_PER_NODE } from "./vocab";
+import { EDGE_GLOBAL_FACTOR, EDGE_TOPK_PER_NODE, HOVER_EDGES_PER_NODE } from "./vocab";
 import type { CiteEvidence, EntityEdge, MoveEvidence, PaperEvidence } from "./types";
 
 /** 동률 가르기 — UTF-16 코드유닛 비교(`localeCompare` 금지: 로케일이 좌표·선택을 바꾼다). */
@@ -139,32 +141,47 @@ export function normalize(edges: EntityEdge[]): EntityEdge[] {
 const rank = (a: EntityEdge, b: EntityEdge) =>
   b.weight - a.weight || b.count - a.count || cmpStr(a.source, b.source) || cmpStr(a.target, b.target);
 
+/** 한 종류의 선 중 노드당 상위 k(cite는 유출·유입 슬롯 각각, coauthor는 맞닿은 선 슬롯)에 드는 선들의 합집합. */
+function topPerNode(group: EntityEdge[], kind: "cite" | "coauthor", k: number): Set<EntityEdge> {
+  const slots = new Map<string, EntityEdge[]>();
+  const put = (slot: string, e: EntityEdge) => {
+    const list = slots.get(slot) ?? [];
+    list.push(e);
+    slots.set(slot, list);
+  };
+  for (const e of group) {
+    if (kind === "cite") {
+      put(`out:${e.source}`, e);
+      put(`in:${e.target}`, e);
+    } else {
+      put(`inc:${e.source}`, e);
+      put(`inc:${e.target}`, e);
+    }
+  }
+  const out = new Set<EntityEdge>();
+  for (const list of slots.values()) {
+    for (const e of [...list].sort(rank).slice(0, k)) out.add(e);
+  }
+  return out;
+}
+
 /** 종류별: 노드당 상위 k(cite는 유출·유입 각각, coauthor는 맞닿은 선) 합집합 → 전체 상위 FACTOR·N. move는 전부 shown. */
 export function selectShown(edges: EntityEdge[], nodeCount: number): EntityEdge[] {
   const shown = new Set<EntityEdge>();
   for (const kind of ["cite", "coauthor"] as const) {
-    const group = edges.filter((e) => e.kind === kind);
-    const slots = new Map<string, EntityEdge[]>();
-    const put = (slot: string, e: EntityEdge) => {
-      const list = slots.get(slot) ?? [];
-      list.push(e);
-      slots.set(slot, list);
-    };
-    for (const e of group) {
-      if (kind === "cite") {
-        put(`out:${e.source}`, e);
-        put(`in:${e.target}`, e);
-      } else {
-        put(`inc:${e.source}`, e);
-        put(`inc:${e.target}`, e);
-      }
-    }
-    const candidates = new Set<EntityEdge>();
-    for (const list of slots.values()) {
-      for (const e of [...list].sort(rank).slice(0, EDGE_TOPK_PER_NODE)) candidates.add(e);
-    }
+    const candidates = topPerNode(edges.filter((e) => e.kind === kind), kind, EDGE_TOPK_PER_NODE);
     const cap = EDGE_GLOBAL_FACTOR * Math.max(0, nodeCount);
     for (const e of [...candidates].sort(rank).slice(0, cap)) shown.add(e);
   }
   return edges.map((e) => ({ ...e, shown: e.kind === "move" ? true : shown.has(e) }));
+}
+
+/** 응답에 실을 선만 남긴다(입력 순서 유지·비파괴): shown ∪ 종류별 노드당 상위 HOVER_EDGES_PER_NODE(selectShown과 같은 슬롯·순위)
+ *  ∪ move 전부. 숨은 선은 호버 강조·카드 상위 목록에만 쓰이므로 노드마다 강한 몇 개면 된다. selectShown 뒤·배치 뒤에 부른다. */
+export function pruneForPayload(edges: EntityEdge[]): EntityEdge[] {
+  const keep = new Set<EntityEdge>();
+  for (const kind of ["cite", "coauthor"] as const) {
+    for (const e of topPerNode(edges.filter((x) => x.kind === kind), kind, HOVER_EDGES_PER_NODE)) keep.add(e);
+  }
+  return edges.filter((e) => e.kind === "move" || e.shown || keep.has(e));
 }

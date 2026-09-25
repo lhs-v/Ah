@@ -18,6 +18,9 @@ export const AUTHOR_MIN_PAPERS = 3;
 export const EDGE_TOPK_PER_NODE = 2;
 /** 전체 상한 = 이 배수 × 노드 수(종류별). */
 export const EDGE_GLOBAL_FACTOR = 2;
+/** 응답에 싣는 숨은 선 = 노드당 weight 상위 이만큼(유출·유입 각각 — 공저는 맞닿은 선) · shown·이동은 항상 싣는다.
+ *  호버 강조·카드 상위 목록(CARD_TOP)의 재료다. 저자 렌즈 후보 전부(1만여 개·근거째)는 5MB라 자른다. */
+export const HOVER_EDGES_PER_NODE = 6;
 /** 엣지 굵기 상한·하한(px, 굵기 = 1 + √count). */
 export const EDGE_W_MAX = 8;
 export const EDGE_W_MIN = 1;

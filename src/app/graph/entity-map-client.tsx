@@ -648,11 +648,13 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
     return animating;
   };
 
-  // 렌더마다 최신 draw를 걸고 한 프레임 — 상태 변화 = 한 번 그리기(전환 중이면 draw가 스스로 이어 간다).
+  // 렌더마다 최신 draw를 걸고 **그 자리에서** 한 번 그린다 — 상태 변화 = 한 번 그리기. 전환 중이면(draw가 true) rAF로 잇는다.
+  //   rAF에만 맡기지 않는 이유: 숨은 창·백그라운드 탭에서는 rAF가 오지 않고, 예약된 프레임이 걸린 채(rafRef ≠ null)라
+  //   이후 kick이 전부 무시된다 → 껍질 토글 같은 상태 변화가 캔버스에 끝내 닿지 않는다(fix-wave 1).
   //   반드시 마지막 effect(위 ref 갱신 effect들이 먼저 돈다).
   useEffect(() => {
     drawRef.current = draw;
-    kick();
+    if (draw(performance.now())) kick();
   });
 
   // ── 조작 ──
