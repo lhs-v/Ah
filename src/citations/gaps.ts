@@ -9,6 +9,7 @@ export type GapRow = {
   citedCitationCount: number | null;
   citedOpenAccessPdfUrl: string | null;
   citers: number;
+  citerIds: string[]; // 인용한 내 서재 논문 id(정렬 — 결정적). /gaps "N편"을 펼쳐 근거 논문으로 가는 링크(audit A107)
 };
 
 /**
@@ -91,6 +92,7 @@ export async function citationGaps(db: Db, limit = 10): Promise<GapRow[]> {
     citedCitationCount: e.citedCitationCount,
     citedOpenAccessPdfUrl: e.citedOpenAccessPdfUrl,
     citers: e.pids.size,
+    citerIds: [...e.pids].sort(),
   }));
 
   rows.sort(

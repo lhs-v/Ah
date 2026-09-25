@@ -1,16 +1,21 @@
+import Link from "next/link";
+import { inArray } from "drizzle-orm";
 import { db } from "@/db/client";
+import { papers } from "@/db/schema";
 import { citationGaps } from "@/citations/gaps";
 import { commonPriorWorks, commonFollowUps, type CommonRefRow } from "@/insights/common-refs";
 import { CollectButton } from "@/app/collect-button";
 import { backLabel, backLinkRedundant, backTarget } from "@/app/nav-back";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
-import { clampInline } from "@/app/ui";
+import { GapEvidence, GapTitle } from "./gap-cells";
+
+type TitleOf = (id: string) => { id: string; title: string | null };
 
 export const dynamic = "force-dynamic";
 
 // G-2d 기능 2 — 공통 선행/후속 표(기존 gaps 표 문법 동형). 근거 수치("내 서재 N편") 필수 노출.
-function CommonRefTable({ rows, evidenceLabel }: { rows: CommonRefRow[]; evidenceLabel: string }) {
+function CommonRefTable({ rows, evidenceLabel, titleOf }: { rows: CommonRefRow[]; evidenceLabel: string; titleOf: TitleOf }) {
   return (
     <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
       <thead>
@@ -29,16 +34,13 @@ function CommonRefTable({ rows, evidenceLabel }: { rows: CommonRefRow[]; evidenc
             <tr key={g.s2Id ?? g.arxivId ?? g.title ?? i} style={{ borderBottom: "1px solid var(--border)" }}>
               <td style={{ padding: "6px 8px", color: "var(--muted)" }}>{i + 1}</td>
               <td style={{ padding: "6px 8px", maxWidth: 380 }}>
-                <span style={{ color: "var(--text)", display: "block", ...clampInline }} title={g.title ?? undefined}>
-                  {g.title ?? "(제목 없음)"}
-                  {g.year != null && <span style={{ color: "var(--muted)", marginLeft: 4 }}>({g.year})</span>}
-                </span>
+                <GapTitle title={g.title} year={g.year} arxivId={g.arxivId} s2Id={g.s2Id} />
               </td>
               <td style={{ padding: "6px 8px", color: "var(--muted)" }}>
                 {g.citationCount != null ? g.citationCount.toLocaleString() : "—"}
               </td>
               {/* 근거 수치 — 블랙박스 금지: 내 서재의 몇 편이 이 문헌과 공통으로 엮이는가 */}
-              <td style={{ padding: "6px 8px", color: "var(--accent-teal)" }}>{g.count}편</td>
+              <td style={{ padding: "6px 8px" }}><GapEvidence papers={g.citedBy.map(titleOf)} /></td>
               <td style={{ padding: "6px 8px" }}>
                 {isCollectable && (
                   <CollectButton
@@ -64,13 +66,19 @@ export default async function GapsPage(props: { searchParams: Promise<{ from?: s
     commonPriorWorks(db, { min: 3, limit: 20 }),
     commonFollowUps(db, { min: 3, limit: 20 }),
   ]);
+  // "N편" 펼침의 근거 논문 제목(감사 B5 A107) — 세 표의 근거 id를 모아 한 번에 읽는다.
+  const ids = [...new Set([...gaps.flatMap((g) => g.citerIds), ...priors.flatMap((r) => r.citedBy), ...followUps.flatMap((r) => r.citedBy)])];
+  const titles = new Map(
+    ids.length === 0 ? [] : (await db.select({ id: papers.id, title: papers.title }).from(papers).where(inArray(papers.id, ids))).map((p) => [p.id, p.title] as const),
+  );
+  const titleOf: TitleOf = (id) => ({ id, title: titles.get(id) ?? null });
 
   return (
     <main style={{ maxWidth: 800, margin: "0 auto", padding: "1rem" }}>
       {/* G-3 3라운드: nav 탭 맨 경로 복귀는 중복이라 숨김 — /status(정면 거처)발 복귀는 nav 밖이라 생존. */}
       {!backLinkRedundant(back, NAV_TAB_HREFS) && (
         <p style={{ fontSize: 13, marginTop: 0 }}>
-          <a href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</a>
+          <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
         </p>
       )}
       {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
@@ -102,20 +110,15 @@ export default async function GapsPage(props: { searchParams: Promise<{ from?: s
                   <td style={{ padding: "6px 8px", color: "var(--muted)" }}>{i + 1}</td>
                   {/* G-2b 클램프 2규칙: 제목=1줄 ellipsis+title 툴팁(긴 제목이 표 행을 다단으로 키우던 지점). */}
                   <td style={{ padding: "6px 8px", maxWidth: 380 }}>
-                    <span style={{ color: "var(--text)", display: "block", ...clampInline }} title={g.citedTitle ?? undefined}>
-                      {g.citedTitle ?? "(제목 없음)"}
-                      {g.citedYear != null && (
-                        <span style={{ color: "var(--muted)", marginLeft: 4 }}>({g.citedYear})</span>
-                      )}
-                    </span>
+                    <GapTitle title={g.citedTitle} year={g.citedYear} arxivId={g.citedArxivId} s2Id={g.citedS2Id} />
                   </td>
                   <td style={{ padding: "6px 8px", color: "var(--muted)" }}>
                     {g.citedCitationCount != null
                       ? g.citedCitationCount.toLocaleString()
                       : "—"}
                   </td>
-                  <td style={{ padding: "6px 8px", color: "var(--accent-teal)" }}>
-                    {g.citers}편
+                  <td style={{ padding: "6px 8px" }}>
+                    <GapEvidence papers={g.citerIds.map(titleOf)} />
                   </td>
                   <td style={{ padding: "6px 8px" }}>
                     {isCollectable && (
@@ -145,7 +148,7 @@ export default async function GapsPage(props: { searchParams: Promise<{ from?: s
       {priors.length === 0 ? (
         <p style={{ color: "var(--muted)", fontSize: 13 }}>아직 3편 이상 겹치는 선행 문헌이 없습니다.</p>
       ) : (
-        <CommonRefTable rows={priors} evidenceLabel="내 서재 공통 인용" />
+        <CommonRefTable rows={priors} evidenceLabel="내 서재 공통 인용" titleOf={titleOf} />
       )}
 
       {/* 공통 후속: paperReception(인용자 샘플) 동형 집계 — 표본이 얇아 결과가 있을 때만 그린다. */}
@@ -155,7 +158,7 @@ export default async function GapsPage(props: { searchParams: Promise<{ from?: s
           <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
             서재 밖에서 내 서재 3편 이상을 공통으로 인용하는 문헌입니다.
           </p>
-          <CommonRefTable rows={followUps} evidenceLabel="내 서재 피인용" />
+          <CommonRefTable rows={followUps} evidenceLabel="내 서재 피인용" titleOf={titleOf} />
         </>
       )}
     </main>

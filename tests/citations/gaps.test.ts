@@ -34,6 +34,9 @@ describe("citationGaps — 코퍼스 밖 공통 인용 빈틈 (§5.1)", () => {
 
     expect(gaps[0].citedS2Id).toBe("X");
     expect(gaps[0].citers).toBe(3);
+    // 감사 B5 A107: "N편"을 펼쳐 근거 논문으로 — 인용한 내 서재 논문 id(정렬)를 함께 싣는다.
+    expect(gaps[0].citerIds).toEqual([p1.id, p2.id, p3.id].sort());
+    expect(gaps[1].citerIds).toEqual([p1.id]);
     expect(gaps[1].citedS2Id).toBe("Y");
     expect(gaps[1].citers).toBe(1);
     // K는 결과에 없어야 함

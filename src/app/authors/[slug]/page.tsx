@@ -9,6 +9,7 @@ import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapsho
 import { EntitySectionsView } from "@/app/entity-sections-view";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { backLabel, backTarget } from "@/app/nav-back";
+import { EntityMapLink } from "@/app/entity-map-link";
 import { fmtAbs } from "@/app/format-time";
 import { AuthorHeader } from "@/app/authors/author-header";
 import { AuthorLinkCards } from "@/app/authors/author-link-cards";
@@ -54,8 +55,9 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
-      <p style={{ fontSize: 13, marginTop: 0 }}>
+      <p style={{ fontSize: 13, marginTop: 0, display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <Link href={back} style={{ color: "var(--link)", textDecoration: "none" }}>{backLabel(back)}</Link>
+        <EntityMapLink lens="author" from={backPath} />
       </p>
 
       {/* ① 헤더 — 배지 툴팁은 최신 원장 사유 */}

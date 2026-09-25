@@ -14,6 +14,7 @@ import { EntityRefreshButton } from "@/app/entity-refresh-button";
 import { entityRefreshState } from "@/app/entity-refresh-state";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { backLabel, backTarget } from "@/app/nav-back";
+import { EntityMapLink } from "@/app/entity-map-link";
 import { fmtAbs } from "@/app/format-time";
 import { InstitutionHeader } from "@/app/institutions/institution-header";
 import { InstitutionProfileSection } from "@/app/institutions/institution-profile-section";
@@ -72,8 +73,9 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
-      <p style={{ fontSize: 13, marginTop: 0 }}>
+      <p style={{ fontSize: 13, marginTop: 0, display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <Link href={back} style={{ color: "var(--link)", textDecoration: "none" }}>{label}</Link>
+        <EntityMapLink lens="institution" from={backPath} />
       </p>
 
       {/* ① 헤더 + links 카드(헤더가 품는다) */}

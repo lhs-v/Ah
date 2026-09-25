@@ -84,3 +84,11 @@ export function parseLeaderboard(raw: unknown): LeaderboardRow[] {
   out.sort((a, b) => a.rank - b.rank || (a.dataset ?? "").localeCompare(b.dataset ?? ""));
   return out;
 }
+
+/** 서재 밖 논문의 외부 링크 — arXiv(원문) 우선, 없으면 S2, 둘 다 없으면 null. /gaps 제목 링크(감사 B5 A107).
+ *  우선순위는 cited-by-tab·author-labels snapPaperUrl과 같다. */
+export function externalPaperUrl(ids: { arxivId: string | null; s2Id: string | null }): string | null {
+  if (ids.arxivId) return `https://arxiv.org/abs/${ids.arxivId}`;
+  if (ids.s2Id) return `https://www.semanticscholar.org/paper/${ids.s2Id}`;
+  return null;
+}
