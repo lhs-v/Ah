@@ -68,7 +68,7 @@ describe("전제 — 표가 기대는 메타 사실(T2 registry-meta)", () => {
     expect(JOB_META.curate.defaults.intervalDays).toBe(7);
     expect(JOB_META.conferences.defaults.intervalDays).toBe(14);
   });
-  it("JOB_ORDER는 잡 13개 전부를 한 번씩 담는다(동률 판정이 빠지는 잡이 없게)", () => {
+  it("JOB_ORDER는 잡 전부(JOB_IDS)를 한 번씩 담는다(동률 판정이 빠지는 잡이 없게)", () => {
     expect([...JOB_ORDER].sort()).toEqual([...JOB_IDS].sort());
   });
 });

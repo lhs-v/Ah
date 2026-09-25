@@ -5,13 +5,16 @@
  * 판정 R41): trim 뒤 `//`·`*`·`/*`로 시작하는 줄(.ps1은 `#`)은 건너뛴다. 역사 주석("구 노트 러너 정책 표를 대체한다")은
  * 되살아남이 아니라 기록이고, 그것까지 막으면 고치는 사람이 뜻을 잃은 주석을 남기게 된다. 되살아남은 언제나 **코드
  * 토큰**(문자열 리터럴·식별자·속성 접근·CLI 인자 문자열·JSX 텍스트)으로 온다.
+ * 이후 더해진 은퇴 묶음 4개도 같은 규칙으로 막는다: 09-24 judge 잡(Ollama 인용 판정) · 09-24 LLM 스택 통합(src/llm·
+ * LLM_PROVIDER_*·OLLAMA_MODEL — Ollama는 mxbai 임베딩만) · 09-24 앵커 묶음(내 Area — my_areas·task_area_map) ·
+ * 09-25 엔티티 지도(행위자 모드·라벨 격자). 09-25 감사 B3가 루트 `.env.example`을 스캔에 넣었다(주석 줄도 센다).
  *
  * 범위 밖(의식적):
  *   · tests/ — 과거 job_runs 행('weekly'·'evolution'·'notes')을 심는 테스트가 정당하게 구 값을 쓴다.
  *   · drizzle/*.sql — 0051 백필이 note_run_policy를 읽고 0052가 DROP한다(마이그레이션은 역사다).
  *   · docs/ — Task 11 소유(ARCHITECTURE §5 배너의 구/신 대응표).
- *   · LEGACY_HOLDERS(src/jobs/ids.ts LEGACY_JOB_NAMES · src/jobs/registry-meta.ts LEGACY_JOB_LABELS) — 과거 행을 읽고 이력
- *     화면에 이름을 붙이려면 값이 남아야 한다(판정 R5·R19). 두 파일에 허용하는 것은 LEGACY 정규식뿐이고 FORBIDDEN은
+ *   · LEGACY_HOLDERS(src/jobs/ids.ts LEGACY_JOB_NAMES · src/jobs/registry-meta.ts LEGACY_JOB_LABELS · src/jobs/summary.ts 구 잡
+ *     요약 규칙) — 과거 행을 읽고 이력 화면에 이름을 붙이려면 값이 남아야 한다(판정 R5·R19). 세 파일에 허용하는 것은 LEGACY 정규식뿐이고 FORBIDDEN은
  *     여기서도 0이다.
  *   · 줄 끝 주석(`코드 // note_run_policy`)은 주석으로 치지 않는다 — 문자열 안의 `//`(URL)와 가를 수 없어서다.
  *     그런 주석은 제 줄로 올린다.
@@ -23,6 +26,8 @@ import { sql } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 
 const ROOTS = ["src", "scripts"];
+// 루트의 개별 파일 — 예시 env는 `# KEY=` 주석 줄이 곧 사용자에게 권하는 설정이라 **주석 줄도 센다**(감사 B3 A62).
+const ROOT_FILES = [".env.example"];
 // .ps1 포함: 스케줄러 등록 스크립트(register-task.ps1)가 note_run_policy·주간 러너를 **코드**(인자·설명 문자열)로 말하던 자리다.
 const EXTS = new Set([".ts", ".tsx", ".mts", ".mjs", ".ps1"]);
 
@@ -37,18 +42,28 @@ const EXTS = new Set([".ts", ".tsx", ".mts", ".mjs", ".ps1"]);
 // 엔티티 지도 T9가 더한 3개 — 행위자 모드(actorLayout 배치 · actorPos · actorOrgGroups 조직 hull/번들). 대체는 src/entity-map/*·entity-map-client.
 // bundleGroups는 넣지 않는다 — 계보 모드 L0 Area 번들(graph3-client bundles memo)이 계속 쓴다.
 // 09-25 감사 B1이 더한 4개 — 레인 색 표(view3 laneHue·LANE_HUE, 지도 소비 0) · 브루트포스 유사 논문(topKSimilar, 호출 0) ·
-// 도착 라운지 준비도 모듈(src/onboarding/readiness.ts, 여정 큐가 흡수).
+// 도착 라운지 준비도 모듈(src/onboarding/readiness.ts, 여정 큐가 흡수 — B3에서 토큰을 `onboarding/readiness|paperReadiness`로
+// 좁혔다: 맨 `readiness`는 일반어라 오탐 위험).
+// 09-25 감사 B3가 더한 13개 — LLM 스택 통합의 죽은 env 키(LLM_PROVIDER_WIKI·MILESTONE·OLLAMA_MODEL(\b라 OLLAMA_EMBED_MODEL과
+// 안 겹친다)·CLAUDE_MODEL) · 내 Area 표의 snake_case(raw SQL — my_areas·task_area_map) · 주간 스케줄러 작업 이름(Ah-WeeklyRunner) ·
+// 엔티티 지도 라벨 격자(LABEL_GRID_PX·labelSet) · Area 이름 다듬기 요청 키(refineName) · suggest(정리) 여정 단계(SuggestCard·
+// JOURNEY_SUGGEST_KINDS·pendingSuggestionCount — stage-names의 gone은 파일만 막는다) · Ollama 텍스트 생성 경로(api/generate).
 const FORBIDDEN =
-  /\b(note_run_policy|noteRunPolicy|runNowRequested|runWeekly|drain_notes|drain_batch|drain_curate|STAGE_MODES|JOB_INTERVAL_DAYS|RUNNER_GUARD_DAYS|runnerShouldSkip|countBacklog|readProviderFlags|recordRun|BlockedSignal|runVerify|countVerifyTargets|passVDoneLine|runFailureStreak|lastOkRunOf|lastOkOf|JudgeRunSummary|decideAfterFailure|RunVerifyDeps|createJudgeRunners|judgeBatch|countJudgeCandidates|JUDGE_MODEL|JUDGE_BATCH_LIMIT|JUDGE_APPLY_CONFIDENCE|verdictApplies|OLLAMA_PROBE_TTL_MS|getProvider|ollamaProvider|ollamaAvailable|claudeProvider|refineAreaName|generateInsight|LLM_PROVIDER_QA|LLM_PROVIDER_EXPLAIN|ANTHROPIC_API_KEY|myAreas|taskAreaMap|seedMyAreas|paperMyArea|MY_AREA_SEED|seedRuleArea|myAreaName|myAreaHue|myAreaSlug|actorLayout|actorOrgGroups|actorPos|laneHue|LANE_HUE|topKSimilar|readiness)\b|weekly-run|ops:weekly|--stage\b|llm-judge|@\/llm\//g;
+  /\b(note_run_policy|noteRunPolicy|runNowRequested|runWeekly|drain_notes|drain_batch|drain_curate|STAGE_MODES|JOB_INTERVAL_DAYS|RUNNER_GUARD_DAYS|runnerShouldSkip|countBacklog|readProviderFlags|recordRun|BlockedSignal|runVerify|countVerifyTargets|passVDoneLine|runFailureStreak|lastOkRunOf|lastOkOf|JudgeRunSummary|decideAfterFailure|RunVerifyDeps|createJudgeRunners|judgeBatch|countJudgeCandidates|JUDGE_MODEL|JUDGE_BATCH_LIMIT|JUDGE_APPLY_CONFIDENCE|verdictApplies|OLLAMA_PROBE_TTL_MS|getProvider|ollamaProvider|ollamaAvailable|claudeProvider|refineAreaName|generateInsight|LLM_PROVIDER_QA|LLM_PROVIDER_EXPLAIN|ANTHROPIC_API_KEY|myAreas|taskAreaMap|seedMyAreas|paperMyArea|MY_AREA_SEED|seedRuleArea|myAreaName|myAreaHue|myAreaSlug|actorLayout|actorOrgGroups|actorPos|laneHue|LANE_HUE|topKSimilar|onboarding\/readiness|paperReadiness|LLM_PROVIDER_WIKI|LLM_PROVIDER_MILESTONE|OLLAMA_MODEL|CLAUDE_MODEL|my_areas|task_area_map|Ah-WeeklyRunner|LABEL_GRID_PX|labelSet|refineName|SuggestCard|JOURNEY_SUGGEST_KINDS|pendingSuggestionCount|api\/generate)\b|weekly-run|ops:weekly|--stage\b|llm-judge|@\/llm\//g;
 
-// 은퇴한 잡 이름의 **값** — 문자열 리터럴 · 객체 키 · `.evolution` 접근 · 화면 라벨.
-const LEGACY = /(["'])(evolution|weekly)\1|\b(evolution|weekly)\??\s*:|\.evolution\b|진화 제안/g;
-const LEGACY_HOLDERS = new Set([path.join("src", "jobs", "ids.ts"), path.join("src", "jobs", "registry-meta.ts")]);
+// 은퇴한 잡 이름의 **값** — 문자열 리터럴 · 객체 키 · `.evolution` 접근 · 화면 라벨. judge(09-24 은퇴)는 감사 B3가 더했다 —
+// `jobName("judge")`는 JobRunName이 legacy를 허용해 tsc가 못 막는다.
+const LEGACY = /(["'])(evolution|weekly|judge)\1|\b(evolution|weekly|judge)\??\s*:|\.evolution\b|진화 제안/g;
+// summary.ts — 구 judge 행 요약(LEGACY_JUDGE·legacyJudgeHead)을 붙이려면 값 "judge"로 갈라야 한다(과거 이력 판독이 본업).
+const LEGACY_HOLDERS = new Set([
+  path.join("src", "jobs", "ids.ts"), path.join("src", "jobs", "registry-meta.ts"), path.join("src", "jobs", "summary.ts"),
+]);
 
 // 주석 줄(판정 R41). `*`는 JSDoc 본문 줄. TS의 `#`는 private 필드라 .ps1에서만 주석으로 본다.
 const COMMENT_START = /^\s*(\/\/|\/\*|\*)/;
 const PS1_COMMENT_START = /^\s*#/;
 function isCommentLine(rel: string, line: string): boolean {
+  if (ROOT_FILES.includes(rel)) return false; // 예시 env의 `# KEY=`는 권하는 설정이라 센다(위 ROOT_FILES)
   return COMMENT_START.test(line) || (rel.endsWith(".ps1") && PS1_COMMENT_START.test(line));
 }
 
@@ -64,7 +79,8 @@ function walk(dir: string, out: string[] = []): string[] {
 function scan(re: RegExp, skip: (rel: string) => boolean): string[] {
   const root = process.cwd();
   const hits: string[] = [];
-  for (const rel of ROOTS.flatMap((r) => walk(path.join(root, r))).map((p) => path.relative(root, p))) {
+  const files = [...ROOTS.flatMap((r) => walk(path.join(root, r))).map((p) => path.relative(root, p)), ...ROOT_FILES];
+  for (const rel of files) {
     if (skip(rel)) continue;
     fs.readFileSync(path.join(root, rel), "utf8").split("\n").forEach((line, i) => {
       if (isCommentLine(rel, line)) return;
@@ -128,6 +144,8 @@ describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
       "src/types/d3-force-3d.d.ts", "src/onboarding/readiness.ts", "tests/onboarding/readiness.test.ts",
       "src/graph/lanes.ts", "tests/graph/lanes.test.ts",
       "src/graph/venue-lanes.test.ts", // 이사(tests/graph/venue-lanes.test.ts) — 테스트는 src 밖에만 둔다
+      // 2026-09-24 문서 은퇴 — ARCHITECTURE.md가 대체(§5 머리). 옛 내용은 git 이력.
+      "docs/SESSION_HANDOFF.md", "docs/superpowers/plans/ROADMAP.md",
     ];
     expect(gone.filter((f) => fs.existsSync(path.join(process.cwd(), f)))).toEqual([]);
   });

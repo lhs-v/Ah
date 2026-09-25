@@ -39,7 +39,7 @@ const idParams = (id: string) => ({ params: Promise.resolve({ id }) });
 const notifySpy = () => vi.fn(async (_db: Db, _payload: string) => {});
 
 describe("GET /api/jobs/state", () => {
-  it("200 — 잡 14행(JOB_ORDER) · 상단 띠 · 이력(레지스트리 hasWork 기본 경로 스모크)", async () => {
+  it("200 — 잡 행 전부(JOB_ORDER) · 상단 띠 · 이력(레지스트리 hasWork 기본 경로 스모크)", async () => {
     const res = await getState(new Request("http://localhost/api/jobs/state"));
     expect(res.status).toBe(200);
     const body = await res.json();

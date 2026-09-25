@@ -36,7 +36,7 @@ const byId = <T extends { id: JobId }>(jobs: T[], id: JobId): T => jobs.find((j)
 beforeEach(() => { clearUnitCooldowns(); });
 
 describe("buildSchedulerInput", () => {
-  it("빈 DB — 14잡 전부 · 메타 기본 정책 · 이력 없음 · 창 종일 · 정지 없음 · 총량 없음", async () => {
+  it("빈 DB — 잡 전부(JOB_IDS) · 메타 기본 정책 · 이력 없음 · 창 종일 · 정지 없음 · 총량 없음", async () => {
     const db = await createTestDb();
     const s = await buildSchedulerInput(db, createDaemonMemory(), { now: NOW, registry: fakeRegistry() });
     expect(s.jobs.map((j) => j.id)).toEqual([...JOB_IDS]);

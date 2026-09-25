@@ -47,7 +47,7 @@ describe("loadLlmPolicy", () => {
 });
 
 describe("loadJobPolicies — 행 없음 → 메타 기본값", () => {
-  it("14개 잡 전부 기본값으로 읽고, 읽기는 행을 만들지 않는다", async () => {
+  it("잡 전부(JOB_IDS) 기본값으로 읽고, 읽기는 행을 만들지 않는다", async () => {
     const db = await freshDb();
     const all = await loadJobPolicies(db);
     expect(Object.keys(all).sort()).toEqual([...JOB_IDS].sort());

@@ -15,8 +15,7 @@ import { HARVEST_RUNNERS } from "@/jobs/runners/harvest";
 import { VERIFIER_FACTORIES } from "@/verify/verifier";
 
 describe("JOB_REGISTRY", () => {
-  it("① 13 id 전수 · 메타는 JOB_META 그대로 · hasWork는 전부 함수", () => {
-    expect(JOB_IDS).toHaveLength(13);
+  it("① id 전수(개수 핀은 ids.test 한 곳 — 감사 A66) · 메타는 JOB_META 그대로 · hasWork는 전부 함수", () => {
     expect(Object.keys(JOB_REGISTRY).sort()).toEqual([...JOB_IDS].sort());
     for (const id of JOB_IDS) {
       const def = JOB_REGISTRY[id];
