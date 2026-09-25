@@ -70,10 +70,10 @@ async function revRow(db: TestDb, id: string) {
 }
 
 describe("revertIdentityRevision — 검증", () => {
-  it("authorId·revisionId uuid 아님 400 · 없는 저자 404", async () => {
+  it("authorId(경로) uuid 아님 404 not_found · revisionId(본문) uuid 아님 400 · 없는 저자 404", async () => {
     const db = await createTestDb();
-    expect((await revertIdentityRevision(db, "x", NIL)).ok).toBe(false);
-    expect((await revertIdentityRevision(db, NIL, "x")).ok).toBe(false);
+    expect(await revertIdentityRevision(db, "x", NIL)).toEqual({ ok: false, status: 404, error: "not_found" }); // 경로 id 형식 오류 = 404(감사 A74)
+    expect(await revertIdentityRevision(db, NIL, "x")).toMatchObject({ ok: false, status: 400 });
     const r = await revertIdentityRevision(db, NIL, NIL);
     expect(r).toEqual({ ok: false, status: 404, error: "해당 저자가 없습니다" });
   });

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import type { ProposalRow } from "@/curate/proposals";
 import type { JobRunStatus } from "@/jobs/ids";
 import { doneStatusView } from "./labels";
+import { SEG_ON_BG } from "@/app/graph/panel-style";
 
 /**
  * /status/jobs "큐레이터 제안" 덱(개념 층 §3.2·§5 · 실행 구조 리뉴얼 §6-4에서 /status로부터 이사) — 병합·개명은
@@ -53,7 +54,7 @@ export function CurateProposals(props: {
     minHeight: 32,
     borderRadius: 6,
     border: "1px solid var(--border)",
-    background: active ? "#1e2a52" : "var(--surface)",
+    background: active ? SEG_ON_BG : "var(--surface)",
     color: active ? "var(--accent-teal)" : "var(--text)",
     cursor: busy ? "default" : "pointer",
     opacity: busy && !active ? 0.5 : 1,

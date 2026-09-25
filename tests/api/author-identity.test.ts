@@ -41,10 +41,10 @@ async function ledger(db: TestDb, authorId: string) {
 }
 
 describe("setAuthorS2Id — 형식·존재 검증", () => {
-  it("authorId uuid 아님 400 · s2AuthorId 숫자 문자열 아님 400 — S2 호출 전에 끊는다", async () => {
+  it("authorId(경로) uuid 아님 404 not_found · s2AuthorId(본문) 숫자 문자열 아님 400 — S2 호출 전에 끊는다", async () => {
     const db = await createTestDb();
     const deps = exists(true);
-    expect((await setAuthorS2Id(db, "x", "123", deps)).ok).toBe(false);
+    expect(await setAuthorS2Id(db, "x", "123", deps)).toEqual({ ok: false, status: 404, error: "not_found" }); // 경로 id 형식 오류 = 404(감사 A74)
     const r = await setAuthorS2Id(db, NIL, "abc", deps);
     expect(r).toEqual({ ok: false, status: 400, error: "s2AuthorId는 숫자 문자열이어야 합니다" });
     expect((await setAuthorS2Id(db, NIL, 123, deps)).ok).toBe(false);

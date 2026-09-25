@@ -8,6 +8,7 @@ import {
   legendRowState, moveInOrder, overlapLines, type AnchorsState,
 } from "@/app/anchor-ui";
 import type { EntityApiResult } from "@/app/api-call";
+import { PANEL_INK } from "./panel-style";
 
 // /graph 앵커 범례(앵커 묶음 A6 · 스펙 §3) — 순서·색은 결과가 보이는 그래프에서 고른다. 앵커 순서대로 색견본·이름·편수·애매,
 // ▲▼ 순서(PATCH — 색이 따라 바뀐다) · [내리기] · 겹침 경고 · 승격 제안 [올리기] · 앵커 0 안내. 데이터는 GET /api/anchors
@@ -26,7 +27,7 @@ export function AnchorLegendView(props: {
   const gold: React.CSSProperties = { color: "var(--accent-gold)" };
   const mini: React.CSSProperties = {
     fontSize: 10, padding: "0 5px", borderRadius: 4, border: "1px solid var(--border)", background: "transparent",
-    color: "#cbd2ea", cursor: busy ? "default" : "pointer",
+    color: PANEL_INK, cursor: busy ? "default" : "pointer",
   };
   const strong: React.CSSProperties = { ...mini, border: "1px solid var(--accent-gold)", color: "var(--accent-gold)" };
   const link: React.CSSProperties = {
@@ -36,7 +37,7 @@ export function AnchorLegendView(props: {
   const last = state.anchors.length - 1;
   const warnings = overlapLines(state);
   return (
-    <details open style={{ marginTop: 6, fontSize: 11, color: "#cbd2ea" }}>
+    <details open style={{ marginTop: 6, fontSize: 11, color: PANEL_INK }}>
       <summary style={{ cursor: "pointer", listStyle: "revert" }}>
         앵커 {state.anchors.length}/{ANCHOR_MAX} <span style={muted}>· 잔여 {state.residualCount}/{state.paperCount}편</span>
       </summary>

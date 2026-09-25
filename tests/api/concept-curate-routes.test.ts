@@ -31,7 +31,7 @@ const revertUrl = "http://localhost/api/concepts/x/revert";
 const revertCtx = (id: string) => ({ params: Promise.resolve({ id }) });
 
 describe("POST /api/concepts/[id]/revert", () => {
-  it("from 페이지 id로 되돌리기 200 · 두 번째 409 · **남의** 개념 id면 400 · 없는 행 404 · 형식 400", async () => {
+  it("from 페이지 id로 되돌리기 200 · 두 번째 409 · **남의** 개념 id면 400 · 없는 행 404 · 본문 형식 400 · 경로 id 형식 404", async () => {
     const db = await dbPromise;
     const [p] = await db.insert(papers).values({ title: "P", status: "ready" }).returning();
     const [to] = await db.insert(methods).values({ slug: "to-1", name: "To", aliases: ["from-1"] }).returning();
@@ -49,6 +49,8 @@ describe("POST /api/concepts/[id]/revert", () => {
     }).returning();
 
     expect((await revertPOST(post(revertUrl, { revisionId: "" }), revertCtx(from.id))).status).toBe(400);
+    const badPath = await revertPOST(post(revertUrl, { revisionId: rev.id }), revertCtx("x")); // 경로 id 형식 오류 = 404(감사 A74)
+    expect([badPath.status, await badPath.json()]).toEqual([404, { error: "not_found" }]);
     expect((await revertPOST(post(revertUrl, { revisionId: rev.id }), revertCtx(other.id))).status).toBe(400); // 주인 둘 중 어느 쪽도 아니다
     expect((await revertPOST(post(revertUrl, { revisionId: NIL }), revertCtx(from.id))).status).toBe(404);
     expect((await revertPOST(post(revertUrl, { revisionId: rev.id }), revertCtx(from.id))).status).toBe(200);
