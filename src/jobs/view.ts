@@ -246,6 +246,31 @@ function webCtx(db: Db, policy: EffectiveJobPolicy, llm: LlmPolicy): JobCtx {
   };
 }
 
+/**
+ * 잡 행의 판정 파생 한 벌 — rows = recentRuns(db, RUN_FACT_ROWS, id)(startedAt 내림). /status 신선도 카드의 "예정"도
+ * 이것과 periodicNextAt을 부른다(audit A35 — 두 화면이 같은 다음 시각을 말한다).
+ *   running = 진행 중(결정 ③) — 미완 행이 있어도 데몬이 없으면 좌초일 뿐이다(다음 기동의 abortUnfinishedRuns가 닫는다).
+ *   facts   = 데몬과 같은 함수·같은 범위(R39): 회차 잡만 jobBackoffUntil, 버킷 잡은 null(단위 억제는 데몬 메모리라
+ *             웹이 모른다 — 화면 "—"). failureStreakOf를 여기서 직접 부르지 않는다.
+ *   boMs    = 살아 있는 백오프 끝 — 도는 회차의 열린 행은 판정 입력에서 실패로 세어지므로(좌초 대비 규율) 도는 동안에는
+ *             백오프를 싣지 않는다.
+ */
+export function runTimingOf(rows: JobRunRow[], roundJob: boolean, lockHeld: boolean, now: Date) {
+  const runs = rows.slice(0, ROW_RUNS);
+  const running = lockHeld && runs.some((r) => r.finishedAt == null);
+  const facts = runFactsOf(rows, roundJob);
+  const boMs = !running && facts.backoffUntil != null && facts.backoffUntil.getTime() > now.getTime()
+    ? facts.backoffUntil.getTime()
+    : null;
+  return { runs, running, facts, boMs };
+}
+
+/** 주기 잡의 다음 도래 = max(마지막 성공(ok만 — 데몬 periodicDue와 같은 lastOkAt) + 간격, 살아 있는 백오프 끝). */
+export function periodicNextAt(lastOkAt: Date | null, intervalDays: number, boMs: number | null, now: Date): Date {
+  const due = lastOkAt == null ? now.getTime() : lastOkAt.getTime() + intervalDays * DAY;
+  return new Date(Math.max(due, boMs ?? 0));
+}
+
 async function jobRow(
   db: Db, id: JobId, now: Date, llm: LlmPolicy, policy: EffectiveJobPolicy,
   lockHeld: boolean, raw: JobPolicyRaw,
@@ -254,18 +279,9 @@ async function jobRow(
   const meta = JOB_META[id];
   // 한 질의(수정 라운드 1 m1): 판정 입력 RUN_FACT_ROWS행을 읽어 잡 행의 최근 ROW_RUNS행과 facts를 둘 다 파생한다.
   const rows = await recentRuns(db, RUN_FACT_ROWS, id);
-  const runs = rows.slice(0, ROW_RUNS);
+  const { runs, running, facts, boMs } = runTimingOf(rows, isRoundJob(JOB_REGISTRY[id]), lockHeld, now);
   // 미완 행은 "도는 중"이지 회차 결과가 아니다 — 마지막 회차는 종결 행만으로 고른다.
   const lastRow = runs.find((r) => r.finishedAt != null) ?? null;
-  // 진행 중(결정 ③) — 미완 행이 있어도 데몬이 없으면 좌초일 뿐이다(다음 기동의 abortUnfinishedRuns가 닫는다).
-  const running = lockHeld && runs.some((r) => r.finishedAt == null);
-  // 백오프·마지막 성공은 데몬과 같은 함수·같은 범위(R39): 회차 잡만 jobBackoffUntil, 버킷 잡은 null
-  // (단위 억제는 데몬 메모리라 웹이 모른다 — 화면 "—"). failureStreakOf를 여기서 직접 부르지 않는다.
-  const facts = runFactsOf(rows, isRoundJob(JOB_REGISTRY[id]));
-  // 도는 회차의 열린 행은 판정 입력에서 실패로 세어진다(좌초 대비 규율) — 도는 동안에는 백오프를 싣지 않는다.
-  const boMs = !running && facts.backoffUntil != null && facts.backoffUntil.getTime() > now.getTime()
-    ? facts.backoffUntil.getTime()
-    : null;
   // 막힘 = 호출을 받을 공급자가 없다(R11) — 주 공급자가 정지여도 폴백 ∧ 반대편이 살아 있으면 잡은 돈다.
   const blocked = meta.usesProvider
     && routeProvider(policy, { claude: llm.pausedClaudeUntil, codex: llm.pausedCodexUntil }, now) == null;
@@ -289,8 +305,7 @@ async function jobRow(
   if (rateReset != null) next.rateResetAt = rateReset.toISOString();
   if (meta.mode === "periodic") {
     const interval = policy.intervalDays ?? meta.defaults.intervalDays ?? 7;
-    const due = facts.lastOkAt == null ? now.getTime() : facts.lastOkAt.getTime() + interval * DAY;
-    next.at = new Date(Math.max(due, boMs ?? 0)).toISOString();
+    next.at = periodicNextAt(facts.lastOkAt, interval, boMs, now).toISOString();
   } else if (boMs != null) {
     next.at = new Date(boMs).toISOString();
   }

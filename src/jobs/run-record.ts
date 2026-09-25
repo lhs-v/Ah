@@ -147,7 +147,8 @@ export async function recordUnitStart(db: Db, jobId: JobId, now: Date = new Date
     .orderBy(desc(jobRuns.startedAt))
     .limit(1);
   if (row) {
-    await db.update(jobRuns).set({ finishedAt: null }).where(eq(jobRuns.id, row.id));
+    // 다시 연 행은 진행 중이다 — 구 ok 칸도 false로 둔다(DROP 전까지 status·finished_at과 어긋나지 않게, audit A33).
+    await db.update(jobRuns).set({ finishedAt: null, ok: false }).where(eq(jobRuns.id, row.id));
     return { runId: row.id, created: false, prevFinishedAt: row.finishedAt };
   }
   const [ins] = await db.insert(jobRuns).values({
@@ -163,7 +164,8 @@ export async function recordUnitEnd(
   if (u.unitId === "") {
     // 이 걸음이 만든 행이면 지우고, 다시 연 행이면 앞 종료 시각으로 되돌린다 — 빈손은 이력·"진행 중"에 남지 않는다.
     if (open.created) await db.delete(jobRuns).where(eq(jobRuns.id, open.runId));
-    else await db.update(jobRuns).set({ finishedAt: open.prevFinishedAt }).where(eq(jobRuns.id, open.runId));
+    // 되돌리기 — 종결 시각과 함께 구 ok 칸도 그 행의 status로 되살린다(다시 열 때 false로 내렸다).
+    else await db.update(jobRuns).set({ finishedAt: open.prevFinishedAt, ok: sql`${jobRuns.status} = 'ok'` }).where(eq(jobRuns.id, open.runId));
     return null;
   }
   if (u.status === "blocked" && !extra.limit) {

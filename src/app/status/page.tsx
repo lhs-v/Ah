@@ -205,7 +205,7 @@ export default async function StatusPage() {
               <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
                 {c.daysAgo == null
                   ? "아직 실행 이력 없음"
-                  : `마지막 성공 ${c.daysAgo}일 전 · ${c.dueInDays != null && c.dueInDays >= 0 ? `${c.dueInDays}일 후 예정` : `${c.dueInDays != null ? -c.dueInDays : "?"}일 지남`}`}
+                  : `마지막 수확${c.lastPartial ? "(부분)" : ""} ${c.daysAgo}일 전 · ${c.dueInDays != null && c.dueInDays >= 0 ? `${c.dueInDays}일 후 예정` : `${c.dueInDays != null ? -c.dueInDays : "?"}일 지남`}`}
               </div>
               <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 2 }}>주기 {c.intervalDays}일</div>
             </div>

@@ -10,7 +10,7 @@ import { and, count, desc, eq, isNotNull, isNull, or } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { citations, classifyInbox, entityRevisions, papers, jobRuns, ingestJobs } from "@/db/schema";
 import { loadJourneyQueue } from "@/journey/queue";
-import { buildFreshnessCards, freshnessIntervalDays, type FreshnessCard } from "./schedule";
+import { buildFreshnessCards, freshnessIntervalDays, FRESHNESS_SOURCES, type FreshnessCard, type FreshnessSource } from "./schedule";
 import { recentRuns, lastFreshBySource, type JobRunRow, type RebuildRunSummary } from "./job-runs";
 import { loadJobPolicies } from "@/jobs/policy";
 import { citationGaps } from "@/citations/gaps";
@@ -122,10 +122,31 @@ export type StatusData = {
 
 export async function loadStatusData(db: Db, now: number = Date.now()): Promise<StatusData> {
   // 신선도 카드 = /status/jobs와 같은 원천(audit A35): 간격은 유효 정책(loadJobPolicies — 덮어쓰기 ∪ 메타 기본값,
-  // /status/jobs cadence·데몬 periodicDue와 같은 resolveJobPolicy), 마지막 회차는 종결된 ok ∪ partial.
+  // /status/jobs cadence·데몬 periodicDue와 같은 resolveJobPolicy), 마지막 수확은 종결된 ok ∪ partial, "예정"은
+  // /status/jobs 잡 행 next.at과 같은 함수(view.ts runTimingOf·periodicNextAt — 성공은 ok만 · partial 백오프 포함).
+  // view.ts·레지스트리는 동적 import — 이 모듈은 layout(nav 뱃지 loadOpsQueueCounts)도 import하므로 잡 러너
+  // 그래프를 매 페이지 모듈 그래프에 싣지 않는다.
+  const [{ runTimingOf, periodicNextAt, daemonLockHeld }, { JOB_REGISTRY }, { isRoundJob, RUN_FACT_ROWS }] = await Promise.all([
+    import("@/jobs/view"), import("@/jobs/registry"), import("@/jobs/state"),
+  ]);
   const lastFresh = await lastFreshBySource(db);
   const policies = await loadJobPolicies(db);
-  const freshness = buildFreshnessCards(lastFresh, now, (s) => policies[s].intervalDays ?? freshnessIntervalDays(s));
+  const intervalOf = (s: FreshnessSource) => policies[s].intervalDays ?? freshnessIntervalDays(s);
+  const lockHeld = await daemonLockHeld(db);
+  const nowDate = new Date(now);
+  const nextAt: Partial<Record<FreshnessSource, Date>> = {};
+  const partial = new Set<FreshnessSource>();
+  const lastAt: Partial<Record<FreshnessSource, Date>> = {};
+  for (const s of FRESHNESS_SOURCES) {
+    const fresh = lastFresh[s];
+    if (fresh) {
+      lastAt[s] = fresh.at;
+      if (fresh.status === "partial") partial.add(s);
+    }
+    const { facts, boMs } = runTimingOf(await recentRuns(db, RUN_FACT_ROWS, s), isRoundJob(JOB_REGISTRY[s]), lockHeld, nowDate);
+    nextAt[s] = periodicNextAt(facts.lastOkAt, intervalOf(s), boMs, nowDate);
+  }
+  const freshness = buildFreshnessCards(lastAt, now, intervalOf, { partial, nextAt });
   const runs = await recentRuns(db, 20);
 
   // 덱 잔량은 nav 뱃지와 같은 계산을 재사용(W2-2 SSOT — 이중화 금지).

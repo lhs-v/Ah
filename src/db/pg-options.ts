@@ -29,6 +29,10 @@ export const PG_CONNECTION = { timezone: "UTC" } as const;
  * URL 쿼리로 싣는다. postgres.js는 자기 옵션이 아닌 쿼리 키를 세션 시작 파라미터로 보내므로
  * `connection: PG_CONNECTION`과 같은 효과다(audit A25). 이 모듈은 import가 없어야 한다 — 루트
  * drizzle.config.ts가 상대 경로로 부른다.
+ * ⚠ 전제 둘: ① drizzle-kit이 **postgres.js**로 붙는다(설치된 드라이버가 그것뿐이라서다 — `pg`가 설치되면 drizzle-kit이
+ *   그쪽을 고르고, pg는 이 URL 키(timezone)를 무시한다. 그때는 `options=-c timezone=UTC` 꼴로 바꿔야 한다).
+ *   ② 기존 `timezone=` 쿼리를 걸러 내지 않는다 — 덧붙일 뿐이다(postgres.js는 같은 키면 뒤 값이 이겨 UTC가 되지만,
+ *   URL에 중복 키가 남는다).
  */
 export function withPgConnectionUrl(url: string): string {
   const params = new URLSearchParams(PG_CONNECTION).toString();

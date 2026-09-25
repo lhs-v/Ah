@@ -121,17 +121,20 @@ export async function recentRuns(db: Db, limit: number = 20, job?: JobRunName): 
     .limit(limit);
 }
 
-/** 잡별 마지막 신선 회차(isFreshRun — 종결된 ok ∪ partial)의 startedAt — 신선도 판정의 입력. 실패·진행 중은 제외. */
-export async function lastFreshBySource(db: Db): Promise<Partial<Record<JobRunName, Date>>> {
+/** 신선 회차 한 줄 — 시각(startedAt)과 상태(ok | partial — 카드가 "수확(부분)"을 가른다). */
+export type FreshRun = { at: Date; status: JobRunRow["status"] };
+
+/** 잡별 마지막 신선 회차(isFreshRun — 종결된 ok ∪ partial) — 신선도 판정의 입력. 실패·진행 중은 제외. */
+export async function lastFreshBySource(db: Db): Promise<Partial<Record<JobRunName, FreshRun>>> {
   const rows = await db
-    .select({ job: jobRuns.job, startedAt: jobRuns.startedAt })
+    .select({ job: jobRuns.job, startedAt: jobRuns.startedAt, status: jobRuns.status })
     .from(jobRuns)
     .where(and(inArray(jobRuns.status, [...FRESH_RUN_STATUSES]), isNotNull(jobRuns.finishedAt)))
     .orderBy(desc(jobRuns.startedAt));
-  const map: Partial<Record<JobRunName, Date>> = {};
+  const map: Partial<Record<JobRunName, FreshRun>> = {};
   for (const r of rows) {
-    // 내림차순이므로 소스별 최초 등장이 곧 마지막 성공.
-    if (!(r.job in map)) map[r.job] = r.startedAt;
+    // 내림차순이므로 소스별 최초 등장이 곧 마지막 신선 회차.
+    if (!(r.job in map)) map[r.job] = { at: r.startedAt, status: r.status };
   }
   return map;
 }

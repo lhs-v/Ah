@@ -52,10 +52,14 @@ export type FreshnessCard = {
   source: FreshnessSource;
   label: string;
   intervalDays: number;
+  /** 마지막 신선 회차(종결된 ok ∪ partial)의 시작 시각 — 화면 "마지막 수확". */
   lastOk: Date | null;
-  /** 마지막 성공으로부터 경과일(내림). 없으면 null. */
+  /** 마지막 신선 회차가 partial이었나(화면 "마지막 수확(부분)" — partial은 성공이 아니다, audit A35). */
+  lastPartial: boolean;
+  /** 마지막 수확으로부터 경과일(내림). 없으면 null. */
   daysAgo: number | null;
-  /** 다음 예정까지 남은 일(내림, 음수=이미 지남). 마지막 성공 없으면 null. */
+  /** 다음 예정까지 남은 일(내림, 음수=이미 지남). 로더가 /status/jobs와 같은 다음 시각(view.ts periodicNextAt)을
+   *  주면 그것에서, 아니면 마지막 수확 + 간격에서 센다. 마지막 수확 없으면 null. */
   dueInDays: number | null;
   status: Freshness;
 };
@@ -68,23 +72,26 @@ export function freshnessIntervalDays(source: FreshnessSource): number {
 }
 
 /** §10 ① 소스별 신선도 카드 — FRESHNESS_SOURCES 순서 고정. lastOkBySource = 소스별 마지막 신선 회차(job-runs
- *  lastFreshBySource — 종결된 ok ∪ partial). intervalOf = 유효 정책 간격(기본: 메타 기본값). */
+ *  lastFreshBySource — 종결된 ok ∪ partial). intervalOf = 유효 정책 간격(기본: 메타 기본값). extra.partial = 마지막
+ *  신선 회차가 partial인 소스, extra.nextAt = /status/jobs와 같은 다음 도래 시각(audit A35). */
 export function buildFreshnessCards(
   lastOkBySource: Partial<Record<FreshnessSource, Date>>,
   now: number,
   intervalOf: (source: FreshnessSource) => number = freshnessIntervalDays,
+  extra: { partial?: ReadonlySet<FreshnessSource>; nextAt?: Partial<Record<FreshnessSource, Date>> } = {},
 ): FreshnessCard[] {
   return FRESHNESS_SOURCES.map((source) => {
     const intervalDays = intervalOf(source);
     const lastOk = lastOkBySource[source] ?? null;
     const daysAgo = lastOk == null ? null : Math.floor((now - lastOk.getTime()) / DAY);
-    const dueInDays =
-      lastOk == null ? null : Math.floor((lastOk.getTime() + intervalDays * DAY - now) / DAY);
+    const dueAt = extra.nextAt?.[source]?.getTime() ?? (lastOk == null ? null : lastOk.getTime() + intervalDays * DAY);
+    const dueInDays = lastOk == null || dueAt == null ? null : Math.floor((dueAt - now) / DAY);
     return {
       source,
       label: SOURCE_LABEL[source],
       intervalDays,
       lastOk,
+      lastPartial: lastOk != null && (extra.partial?.has(source) ?? false),
       daysAgo,
       dueInDays,
       status: freshnessOf(lastOk, intervalDays, now),

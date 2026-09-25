@@ -62,7 +62,8 @@ export type AnchorsState = {
   anchors: AnchorStat[]; overlaps: AssignOutput["overlaps"]; proposals: Proposal[]; residualCount: number; paperCount: number;
 };
 
-/** GET /api/anchors — apiCall은 GET을 받지 않아(POST·DELETE·PATCH 전용) 같은 반환 형상으로 직접 부른다. */
+/** GET /api/anchors — apiCall도 GET을 받지만(audit A30) fetch 옵션(cache: "no-store")을 넘기지 못해 같은 반환 형상으로
+ *  직접 부른다(공용 fetch 헬퍼는 B4에서). */
 export async function anchorStateFetch(): Promise<EntityApiResult<AnchorsState>> {
   try {
     const res = await fetch("/api/anchors", { cache: "no-store" });

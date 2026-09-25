@@ -83,9 +83,9 @@ describe("lastFreshBySource", () => {
       { job: "authors", ok: true, status: "ok" as const, finishedAt: null },
     ]);
     const map = await lastFreshBySource(db);
-    expect(map.cwc).toBeInstanceOf(Date);
+    expect(map.cwc?.status).toBe("ok");
     expect(map.s2).toBeUndefined();
-    expect(map.github).toBeInstanceOf(Date);
+    expect(map.github?.status).toBe("partial");
     expect(map.authors).toBeUndefined();
   });
 
@@ -98,7 +98,7 @@ describe("lastFreshBySource", () => {
       { job: "conferences", ok: true, status: "ok" as const, startedAt: t2, finishedAt: t2 },
     ]);
     const map = await lastFreshBySource(db);
-    expect(map.conferences).toEqual(t2);
+    expect(map.conferences).toEqual({ at: t2, status: "ok" });
   });
 });
 

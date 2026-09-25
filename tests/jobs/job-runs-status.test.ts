@@ -15,7 +15,7 @@ import * as schema from "@/db/schema";
 import { jobPolicy, jobRuns } from "@/db/schema";
 import { createTestDb } from "../helpers/db";
 import { loadRunFacts } from "@/jobs/state";
-import { openRound } from "@/jobs/run-record";
+import { openRound, recordUnitEnd, recordUnitStart } from "@/jobs/run-record";
 import { saveJobPolicy } from "@/jobs/policy";
 import { loadJobsState } from "@/jobs/view";
 import { loadStatusData } from "@/ops/status-data";
@@ -40,6 +40,22 @@ describe("A33 — 소비자는 status(+finished_at)를 읽는다", () => {
     const id = await openRound(db, "s2", NOW);
     const [row] = await db.select().from(jobRuns).where(eq(jobRuns.id, id));
     expect(row).toMatchObject({ status: "ok", ok: false, finishedAt: null });
+  });
+
+  it("버킷을 다시 열면 구 ok 칸도 false · 빈손 되돌리기는 status대로 되살린다(DROP 전까지 동기)", async () => {
+    const db = await createTestDb();
+    const at = (m: number) => new Date(`2026-09-23T03:${String(m).padStart(2, "0")}:00Z`);
+    const bucket = { unitsOk: 1, unitsFailed: 0, unitsBlocked: 0, lastUnitId: "p1" };
+    const [row] = await db.insert(jobRuns)
+      .values({ job: "note", startedAt: at(10), finishedAt: at(12), status: "ok", ok: true, unitCount: 1, summary: bucket })
+      .returning({ id: jobRuns.id });
+    const open = await recordUnitStart(db, "note", at(30));
+    expect(open).toMatchObject({ runId: row.id, created: false });
+    const [reopened] = await db.select().from(jobRuns).where(eq(jobRuns.id, row.id));
+    expect(reopened).toMatchObject({ finishedAt: null, ok: false, status: "ok" });
+    await recordUnitEnd(db, open, { status: "ok", unitId: "", counters: {} }, { limit: null }, at(31));
+    const [reverted] = await db.select().from(jobRuns).where(eq(jobRuns.id, row.id));
+    expect(reverted).toMatchObject({ finishedAt: at(12), ok: true, status: "ok" });
   });
 
   it("status 없이 INSERT하면 DB가 거부한다(기본값 'ok' 제거)", async () => {
@@ -71,8 +87,11 @@ describe("A35 — /status 신선도 카드 ≡ /status/jobs", () => {
   it("주기 덮어쓰기(s2 14일)와 partial 회차(429)를 두 화면이 같게 본다", async () => {
     const db = await createTestDb();
     await saveJobPolicy(db, "s2", { intervalDays: 14 });
-    // 10일 전 partial 회차 하나 — 수확은 한 걸음 나아갔다(ok 회차는 없다).
-    await db.insert(jobRuns).values({ job: "s2", startedAt: ago(10), finishedAt: ago(10), status: "partial", ok: false });
+    // 20일 전 ok 회차 + 10일 전 partial 회차 — 수확은 한 걸음 나아갔지만 주기 도래는 ok만 센다(데몬과 같다).
+    await db.insert(jobRuns).values([
+      { job: "s2", startedAt: ago(20), finishedAt: ago(20), status: "ok", ok: true },
+      { job: "s2", startedAt: ago(10), finishedAt: ago(10), status: "partial", ok: false },
+    ]);
 
     const card = (await loadStatusData(db, NOW.getTime())).freshness.find((c) => c.source === "s2")!;
     const row = (await loadJobsState(db, NOW, { hasWork: async () => 0 })).jobs.find((j) => j.id === "s2")!;
@@ -81,6 +100,23 @@ describe("A35 — /status 신선도 카드 ≡ /status/jobs", () => {
     expect(card.intervalDays).toBe(14);                       // 구: 메타 기본 7 → 10일 경과가 warn
     expect(card.lastOk?.toISOString()).toBe(row.last?.at);   // 구: ok만 세어 null → stale
     expect(row.last?.status).toBe("partial");
+    expect(card.lastPartial).toBe(true);                      // 화면 "마지막 수확(부분)" — 성공이라 부르지 않는다
     expect(card.status).toBe("fresh");
+    // "예정" = /status/jobs next.at(ok 20일 전 + 14일 = 6일 지남). 구: partial + 간격 = 4일 후 예정.
+    expect(card.dueInDays).toBe(Math.floor((Date.parse(row.next.at!) - NOW.getTime()) / DAY));
+    expect(card.dueInDays).toBe(-6);
+  });
+
+  it("partial 직후 백오프(1시간)도 두 화면이 같은 다음 시각으로 본다", async () => {
+    const db = await createTestDb();
+    const HALF_HOUR = 1_800_000;
+    await db.insert(jobRuns).values([
+      { job: "s2", startedAt: ago(20), finishedAt: ago(20), status: "ok", ok: true },
+      { job: "s2", startedAt: new Date(NOW.getTime() - HALF_HOUR), finishedAt: new Date(NOW.getTime() - HALF_HOUR), status: "partial", ok: false },
+    ]);
+    const card = (await loadStatusData(db, NOW.getTime())).freshness.find((c) => c.source === "s2")!;
+    const row = (await loadJobsState(db, NOW, { hasWork: async () => 0 })).jobs.find((j) => j.id === "s2")!;
+    expect(Date.parse(row.next.at!)).toBeGreaterThan(NOW.getTime()); // 전제: 백오프가 살아 있다
+    expect(card.dueInDays).toBe(Math.floor((Date.parse(row.next.at!) - NOW.getTime()) / DAY));
   });
 });

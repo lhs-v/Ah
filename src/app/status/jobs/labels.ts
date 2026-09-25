@@ -63,7 +63,8 @@ export function doneStatusView(status: JobRunStatus): { label: string; color: st
   return { label: v.label, color: TONE_COLOR[v.tone] };
 }
 
-/** 회차 상태 → 라벨·색. 진행 중 행은 status가 기본값(ok)이라 finishedAt null로 먼저 가른다(IN_PROGRESS_VOCAB).
+/** 회차 상태 → 라벨·색. 진행 중 행의 status는 여는 쪽이 적은 자리값(ok — 기본값은 0056에서 없앴다)이거나 다시 연 버킷의
+ *  직전 집계라 뜻이 없다 — finishedAt null로 먼저 가른다(IN_PROGRESS_VOCAB).
  *  finishedAt은 RunView의 ISO 문자열 그대로(null 여부만 본다). */
 export function runStatusView(status: JobRunStatus, finishedAt: string | null): { label: string; color: string } {
   if (finishedAt == null) return { label: IN_PROGRESS_VOCAB.label, color: TONE_COLOR[IN_PROGRESS_VOCAB.tone] };
