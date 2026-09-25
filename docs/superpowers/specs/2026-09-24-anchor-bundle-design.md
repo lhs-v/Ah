@@ -18,7 +18,7 @@
 | A10 | 개념 임베딩 갱신은 큐레이션 회차(7일)의 기존 최신화에 맡긴다(최대 7일 지연 수용) · 큐레이터 **병합이 앵커 개념을 삼키면 anchors 행이 to로 따라가고 되돌리기도 같이** | 앵커 중심의 주 재료는 링크 논문이라 정의 1주 지연의 영향이 작다 |
 | A11 | suggest 프롬프트 앵커 주입(§13 항목)은 **이번 범위 밖** | 연결 제안 프롬프트 변경은 노트 프롬프트 버전 게이트(prompts.ts 머리)가 전편 재생성을 유발할 수 있다 — 별도 판단 |
 
-## §1 탐침 실측(2026-09-24, `output/probe-anchors.mts`·`probe-anchor-overlap.mts` — 읽기 전용)
+## §1 탐침 실측(2026-09-24, `output/probe-anchors.mts`·`probe-anchor-overlap.mts` — 읽기 전용) (탐침 스크립트는 감사 B1에서 삭제 — 결과는 이 절에 기록)
 
 후보 앵커 6(태스크): Agents 7편 · Reinforcement Learning 20 · Reasoning 24 · Image generation 8 · Image Classification 16 · Language Modeling 40. 논문 96편, 임베딩 1024차원(mxbai), 전부 보유.
 

@@ -6,7 +6,7 @@
 #   .\scripts\register-task.ps1 -Remove    # Ah-NotesRunner 제거
 #
 # 실행 구조 리뉴얼(2026-09-23)로 주간 수확 러너(Ah-WeeklyRunner — 일요일 03:00 한 줄 배치)는 은퇴했다:
-# 수확 6종(cwc·github·conferences·s2·authors·rebuild)과 인용 판정(judge)이 데몬의 잡(주기·배치)이 되어
+# 수확 6종(cwc·github·conferences·s2·authors·rebuild)이 데몬의 잡(주기)이 되어
 # 같은 프로세스가 주기 도래·실패 백오프·기동 만회를 스스로 잰다. 이미 등록된 구 작업의 해제는 코디네이터
 # 운영 절차(스펙 §7)다:
 #   schtasks /Delete /TN Ah-WeeklyRunner /F
@@ -71,7 +71,7 @@ $Argument = "`"$Vbs`" `"$ProjectDir`" `"$Npm`" `"run notes:run`""
 # (2026-09-19 실측) — 본인 로그온으로 한정한다.
 $Triggers = @(New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME")
 $TriggerDesc = "로그온(본인 사용자) — 상주 데몬이라 반복 틱 없음"
-$Description = "Ah 논문 서재 러너 상주 데몬(실행 구조 리뉴얼). npm run notes:run — 잡 레지스트리(노트·연결 제안·보강·검증 3종·큐레이션·인용 판정·수확 6종)를 라운드로빈으로 돈다. 켜짐·시간당 상한·주기·공급자·시간 창은 llm_policy·job_policy(웹 /status/jobs 편집)가 결정. 중복 실행은 pg_try_advisory_lock이 막고, 죽으면 1분 뒤 재시작(무제한)."
+$Description = "Ah 논문 서재 러너 상주 데몬(실행 구조 리뉴얼). npm run notes:run — 잡 레지스트리(노트·연결 제안·보강·검증 3종·큐레이션·수확 6종)를 라운드로빈으로 돈다. 켜짐·시간당 상한·주기·공급자·시간 창은 llm_policy·job_policy(웹 /status/jobs 편집)가 결정. 중복 실행은 pg_try_advisory_lock이 막고, 죽으면 1분 뒤 재시작(무제한)."
 # 데몬이라 실행 시간 제한이 없어야 한다([TimeSpan]::Zero = 무제한). 죽으면 1분 뒤 재시작을
 # 999회까지 — 크래시·재부팅·DB 재시작 어느 쪽이든 사람이 손대지 않아도 돌아온다(D11).
 $Settings = New-ScheduledTaskSettingsSet `
