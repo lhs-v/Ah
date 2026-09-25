@@ -58,8 +58,8 @@ function CommonRefTable({ rows, evidenceLabel, titleOf }: { rows: CommonRefRow[]
 
 export default async function GapsPage(props: { searchParams: Promise<{ from?: string }> }) {
   const { from } = await props.searchParams;
-  // W2-1(?from= 규약): 발신처로 1단계 복귀 — 무효/부재면 서재 폴백.
-  const back = backTarget(from, "/library");
+  // W2-1(?from= 규약): 발신처로 1단계 복귀 — 무효/부재면 /status 폴백(감사 B5 A93 — 운영 덱과 같은 모체, 구 서재).
+  const back = backTarget(from, "/status");
   // 요청 시 계산·캐시 금지(가드레일 ④) — 수백 편 규모 in-memory 집계.
   const [gaps, priors, followUps] = await Promise.all([
     citationGaps(db, 50),

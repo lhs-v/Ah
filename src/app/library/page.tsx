@@ -15,7 +15,7 @@ import { NONE_SLUG, UNPUBLISHED } from "@/insights/venue-constants";
 import { loadPaperAnchors } from "@/anchors/load";
 import { libraryAnchors } from "../library-anchors";
 import { ANCHOR_PARAM, readAnchorParam } from "../anchor-param";
-import UploadForm from "../upload-form";
+import { UploadAtHomeHint } from "./upload-hint";
 import RetryButton from "../retry-button";
 import { PaperMetaLine } from "../ui";
 import LibraryFilters, { type SortKey, type VenueOption } from "../library-filters";
@@ -173,7 +173,7 @@ export default async function LibraryPage({
         )}
         <span style={{ marginLeft: "auto", color: "var(--muted)" }}>논문 {rows.length}편</span>
       </p>
-      <UploadForm />
+      <UploadAtHomeHint />
       <ContinueReading titles={titleMap} />
       {/* 출처 상태 표시·해제는 필터 바의 출처 셀렉트가 전담(구 별도 칩 줄은 중복이라 제거, 07-18 사용자). */}
       <LibraryFilters sort={sort} q={q} anchor={area} areas={anchorLib.chips} venue={venueParam} venueOptions={venueOptions} />
@@ -183,7 +183,7 @@ export default async function LibraryPage({
           <Link href={withFrom("/graph", selfPath)} style={{ color: "var(--link)" }}>지도 범례 →</Link>
         </p>
       )}
-      {rows.length === 0 && <p style={{ color: "var(--muted)" }}>아직 논문이 없습니다. PDF를 업로드해 보세요.</p>}
+      {rows.length === 0 && <p style={{ color: "var(--muted)" }}>아직 논문이 없습니다. 홈에서 PDF나 arXiv 번호를 올려 보세요.</p>}
       {rows.length > 0 && filtered.length === 0 && (
         <p style={{ color: "var(--muted)" }}>조건에 맞는 논문이 없습니다.</p>
       )}

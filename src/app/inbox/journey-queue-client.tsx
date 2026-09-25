@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-back";
+import { backLabel, backLinkRedundant, backTarget, isInternalFrom, withFrom } from "@/app/nav-back";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import OpsNextQueue from "@/app/ops-next-queue";
@@ -25,13 +25,16 @@ export default function JourneyQueueClient({
 }: { view: JourneyView; queue: JourneyQueue; card: JourneyCardData | null }) {
   const router = useRouter();
   // ?from= 규약(W2-1) — 마운트 후 window 1회 시딩(useSearchParams Suspense 경계 회피, 구 인박스와 동일).
-  const [back, setBack] = useState("/");
+  // 폴백은 /status(감사 B5 A93 — 운영 덱 세 곳과 /gaps의 되돌아가기 기본 목적지 통일, 구 "/").
+  const [from, setFrom] = useState<string | null>(null); // 유효한 ?from만(무효·부재 = null)
   useEffect(() => {
-    setBack(backTarget(new URLSearchParams(window.location.search).get("from"), "/"));
+    const raw = new URLSearchParams(window.location.search).get("from");
+    setFrom(isInternalFrom(raw) ? raw : null);
   }, []);
+  const back = backTarget(from, "/status");
   // 인박스 내부 이동(?paper·?mode·?expand·목록으로)에도 받은 from을 이어 붙인다(audit A92 — 전엔 한 번 움직이면 복귀처를 잃었다).
-  // back이 폴백("/")이면 싣지 않는다. 시딩 전(SSR·첫 렌더)엔 "/"라 서버·클라 첫 결과가 같다.
-  const keep = useCallback((href: string) => (back === "/" ? href : withFrom(href, back)), [back]);
+  // 받은 from이 없으면 싣지 않는다. 시딩 전(SSR·첫 렌더)엔 null이라 서버·클라 첫 결과가 같다.
+  const keep = useCallback((href: string) => (from == null ? href : withFrom(href, from)), [from]);
   // 낙관 제거 — 방금 처리한 논문은 서버 재조회 전에도 줄에서 빠진다.
   const [doneIds, setDoneIds] = useState<string[]>([]);
   const items = useMemo(() => queue.items.filter((i) => !doneIds.includes(i.paperId)), [queue.items, doneIds]);

@@ -262,11 +262,11 @@ function Deck({ title, desc, items, renderCard, keysActive, enterLabel, onExit }
 }
 
 export default function ReconcilePage() {
-  // W2-1(?from= 규약): 발신처(서재·홈·상태 등)로 1단계 복귀 — 무효/부재면 서재 폴백.
+  // W2-1(?from= 규약): 발신처(서재·홈·상태 등)로 1단계 복귀 — 무효/부재면 /status 폴백(감사 B5 A93 — 운영 덱 통일, 구 서재).
   //   마운트 후 window 1회 시딩(graph3 ?h= 패턴) — useSearchParams의 Suspense 경계 요구 회피.
-  const [back, setBack] = useState("/library");
+  const [back, setBack] = useState("/status");
   useEffect(() => {
-    setBack(backTarget(new URLSearchParams(window.location.search).get("from"), "/library"));
+    setBack(backTarget(new URLSearchParams(window.location.search).get("from"), "/status"));
   }, []);
   const [items, setItems] = useState<Item[] | null>(null);
   const [error, setError] = useState(false);

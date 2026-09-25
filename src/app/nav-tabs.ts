@@ -26,8 +26,8 @@ export const NAV_TABS: NavTab[] = [
   { term: "home", href: "/", activePrefixes: ["/"] },
   { term: "library", href: "/library", activePrefixes: ["/library"] },
   { term: "graph", href: "/graph", activePrefixes: ["/graph"] },
-  // Explore 정면 목적지 = /tasks(Fields가 기본 탭 — LensTabs가 4렌즈 전환 담당).
-  { term: "explore", href: "/tasks", activePrefixes: ["/tasks", "/concepts", "/venues", "/authors", "/institutions"] },
+  // Explore 정면 목적지 = /tasks(Tasks가 기본 탭 — LensTabs가 6렌즈 전환 담당). /benchmarks는 감사 B5 A112에서 추가(전엔 어느 칸도 활성되지 않았다).
+  { term: "explore", href: "/tasks", activePrefixes: ["/tasks", "/concepts", "/benchmarks", "/venues", "/authors", "/institutions"] },
   { term: "inbox", href: "/inbox", activePrefixes: ["/inbox"] },
 ];
 

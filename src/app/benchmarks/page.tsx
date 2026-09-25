@@ -2,10 +2,10 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { benchmarkList } from "@/classify/lens-queries";
 import { tFull } from "@/app/terms";
+import LensTabs from "@/app/lens-tabs";
 
 // 벤치마크 목록 /benchmarks (벤치마크 플랜 Task 6): tasks 목록의 행 문법(이름·편수·대표작) —
-// 단 Area 그룹이 없다(벤치마크는 분야 트리 소속이 아니라 평평한 카탈로그). LensTabs가 없는 이유:
-// 4렌즈(LensKey — 분야·개념·출처·저자) 동결 어휘 밖이고, 진입은 피드·⌘K·허브 칩이 맡는다.
+// 단 앵커 그룹이 없다(벤치마크는 태스크 트리 소속이 아니라 평평한 카탈로그). 감사 B5 A112: 렌즈 탭 6칸의 한 칸.
 export const dynamic = "force-dynamic";
 
 export default async function BenchmarksPage() {
@@ -13,6 +13,7 @@ export default async function BenchmarksPage() {
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
+      <LensTabs current="benchmarks" />
       {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
       <h1 style={{ marginBottom: 4 }}>{tFull("benchmarks")}</h1>
       <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>

@@ -5,16 +5,17 @@ import { INSTITUTION_VERIFY_MAX_ATTEMPTS, institutions } from "@/db/schema";
 import { institutionAliasSummary, institutionList, orphanAliases } from "@/classify/lens-queries";
 import { collapseToParent, institutionMovements } from "@/institutions/movement";
 import { ACTION, tFull } from "@/app/terms";
-import { backLabel, backTarget, withFrom } from "@/app/nav-back";
+import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-back";
+import { NAV_TAB_HREFS } from "@/app/nav-tabs";
+import LensTabs, { LENSES } from "@/app/lens-tabs";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { AliasTable } from "@/app/institutions/alias-table";
 import { MovementGraph } from "@/app/institutions/movement-graph";
 import { buildMovementGraph, collapseMovementNodes, layoutMovementGraph } from "@/app/institutions/movement-layout";
 
 // 기관 목록 /institutions(기관 스펙 §8) — 카드 목록 + 상단 이동 소형 그래프.
-// LensTabs가 없는 이유는 /benchmarks와 같다(page.tsx:6-8): 4렌즈 동결 어휘 밖이다. 진입은 nav Explore 활성
-// 판정(nav-tabs activePrefixes)과 /authors 설명문 한 줄이 맡는다(⌘K 팔레트 항목은 §13 이월 — palette route는
-// 타 세션 미커밋 파일이라 무접촉).
+// 감사 B5 A112: 렌즈 탭 6칸의 한 칸(전엔 탭 밖 — 4렌즈 동결 어휘). 백링크는 렌즈 탭·nav 탭이 이미 덮는 맨 경로면 숨긴다
+// (규약 2 — 폴백 /authors는 렌즈 탭 "Authors"와 같은 목적지). 컨텍스트 실린 복귀(지도·상세발 ?from)만 남는다.
 // 두 레이아웃(원본·상위 접기)을 **서버에서 둘 다** 계산해 내려보낸다 — 토글은 클라 상태뿐이라 재조회가 없다.
 // 간선 접기는 T3 collapseToParent(§7 소유)를 부른다 — 화면이 "같은 상위면 이동 아님" 규칙을 복제하지 않는다.
 export const dynamic = "force-dynamic";
@@ -67,9 +68,12 @@ export default async function InstitutionsPage(props: { searchParams: Promise<{ 
 
   return (
     <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
-      <p style={{ fontSize: 13, marginTop: 0 }}>
-        <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
-      </p>
+      {!backLinkRedundant(back, [...NAV_TAB_HREFS, ...LENSES.map((l) => l.href)]) && (
+        <p style={{ fontSize: 13, marginTop: 0 }}>
+          <Link href={back} style={{ color: "var(--link)" }}>{backLabel(back)}</Link>
+        </p>
+      )}
+      <LensTabs current="institutions" />
       <h1 style={{ marginBottom: 4, marginTop: 0 }}>{tFull("institutions")}</h1>
       <p style={{ ...muted, marginTop: 0 }}>
         서재 논문의 소속·기관 표기를 표기 원장으로 접어 세운 기관 {list.length}곳 · 편수 내림차순(흡수된 기관 제외)
