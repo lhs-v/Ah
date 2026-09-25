@@ -21,7 +21,6 @@
 //  - 미니맵: 참조 thumbs.js의 IntersectionObserver 지연 렌더 동형 — 가시 근처만 저해상도 렌더.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { PDFPageProxy } from "pdfjs-dist";
 import type { ReaderApi, PageRenderInfo } from "./reader";
 import { outlineToToc, headingHeuristic, type TocItem, type OutlineItem } from "@/viewer/toc";
 import { searchInMaps, type SearchHit, type SearchMap } from "@/viewer/search";

@@ -1,12 +1,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { eq, and, ne, or } from "drizzle-orm";
-import { papers, paperAuthors, ingestJobs, paperReception, paperReferences, paperTasks } from "@/db/schema";
+import { papers, paperAuthors, ingestJobs, paperReception, paperReferences } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { extractPdfText, stripNul } from "./extract";
 import { resolveMetadataWithSource, type ResolvedMeta } from "./resolve";
 import { s2CitationContexts, s2References, type ReceptionItem, type ReferenceItem } from "./semantic-scholar";
-import type { PaperMeta } from "./semantic-scholar";
 import { parseBibliography } from "@/citations/parse-references";
 import { resolveAuthor } from "./authors";
 import { mergePaperPair, recordAbsorbedDuplicate } from "@/corpus/dedupe";

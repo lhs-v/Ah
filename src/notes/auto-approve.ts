@@ -18,7 +18,7 @@ import { classifyInbox, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { looksLikePaperName } from "@/journey/paper-name";
 import { labelFromSlug } from "./label-from-slug";
-import { findLinkableEntity, KIND_OF, loadActiveConcepts, NOTE_CHANNEL_BY_INBOX_KIND } from "./note-channels";
+import { findLinkableEntity, KIND_OF, NOTE_CHANNEL_BY_INBOX_KIND } from "./note-channels";
 import { topSimilarConcept, type ExistingConcept } from "./similar-concepts";
 
 /** fold 대조 어휘 = 인입 dedup 게이트와 **같은 함수**(note-channels.ts가 집 — 그쪽 도크 참조).

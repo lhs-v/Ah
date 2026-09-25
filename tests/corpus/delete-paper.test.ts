@@ -1,6 +1,6 @@
 /** 논문 완전 삭제 — cascade + 명시 정리 5종 + 이웃 재계산 + PDF 파일 (07-19 근본 설계).
  * PGlite 통합(실 FK cascade 강제). 삭제 후 전 의존 테이블 잔존 0이 핵심 보증. */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

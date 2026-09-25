@@ -12,7 +12,6 @@ import type {
   PaperMeta, ReferenceItem, ReceptionItem, AuthorDetails,
 } from "@/ingest/semantic-scholar";
 import type { AuthorPaperSnap } from "@/db/schema";
-import { arxivMonthDate } from "@/ingest/arxiv-date";
 
 // 확장 PaperMeta 목 — citationCount 등 계량 + authorId 보유 저자 2인.
 const META: PaperMeta = {

@@ -128,14 +128,13 @@ export default function Reader({
     const scroller = scrollerRef.current;
     const top = (scroller?.scrollTop ?? 0) + 100;
     const tops = pageTops();
-    const heights = pageHeights();
     let page = 1;
     for (let i = 0; i < numPages; i++) {
       if (tops[i] <= top) page = i + 1;
       else break;
     }
     return page;
-  }, [numPages, pageTops, pageHeights]);
+  }, [numPages, pageTops]);
 
   // 스크롤 진행(ratio·page)을 콜백으로 방출(진행바·이어읽기 저장·스크롤스파이 공통 원천).
   const emitProgress = useCallback(() => {

@@ -204,7 +204,6 @@ describe("venueLayout (v2 — 진짜 스트림 + 원점 중심)", () => {
     const pos = venueLayout(nodes, lanes, { timeMin, timeMax, width, height });
 
     // ── venueGeom 산식 재현(문자 그대로 일치 확인용) ──
-    const span = Math.max(1e-9, timeMax - timeMin);
     const laneKey = (l: (typeof lanes)[number]) => (l.kind === "named" ? `named:${l.slug}` : l.kind);
     const binOf = (t: number | null) => (t == null ? Number.NEGATIVE_INFINITY : Math.floor(t));
     const nodeT = new Map(nodes.map((nd) => [nd.id, nd.t]));

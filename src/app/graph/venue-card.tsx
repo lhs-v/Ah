@@ -8,7 +8,6 @@
 //   간이(VenueSimpleCard) = minor·unpublished 레인 클릭 — 같은 셸. minor는 개별 출처 목록,
 //     unpublished는 설명 문구. 대표작은 상세와 동일하게 클릭=점화.
 
-import type React from "react";
 import type { VenueCard as VenueCardData } from "@/insights/venue-card";
 import { CardShell, CardHead, CardSection, CardRow, CARD } from "./card-shell";
 // G-2b: 지역 상수를 공용 승격(@/app/ui) — 클램프 2규칙(제목 1줄/요약 2줄)의 단일 출처.

@@ -569,7 +569,7 @@ export function venueLayout(
     const byBin = laneBinIds.get(key)!;
     const topPts = laneTopPts.get(key)!;
     const botPts = laneBotPts.get(key)!;
-    for (const [b, ids] of byBin) {
+    for (const ids of byBin.values()) {
       const cnt = ids.length;
       ids.forEach((id, i) => {
         const t = nodeById.get(id)?.t ?? null;

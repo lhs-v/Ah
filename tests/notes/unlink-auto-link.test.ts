@@ -11,7 +11,7 @@ import { createTestDb, type TestDb } from "../helpers/db";
 import {
   benchmarks, classifyInbox, methods, paperBenchmarks, paperMethods, paperTasks, papers, tasks,
 } from "@/db/schema";
-import { NOTE_CHANNELS, type NoteChannel, type NoteChannelKey } from "@/notes/note-channels";
+import { NOTE_CHANNELS, type NoteChannelKey } from "@/notes/note-channels";
 import { unlinkAutoLink } from "@/notes/unlink-auto-link";
 
 let db: TestDb;

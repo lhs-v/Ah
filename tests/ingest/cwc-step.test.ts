@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import os from "node:os";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, ingestJobs, paperTasks, tasks, classifyInbox } from "@/db/schema";
+import { papers, ingestJobs, paperTasks, classifyInbox } from "@/db/schema";
 import { makeSteps } from "@/ingest/steps";
 import type { CwcPaper } from "@/ingest/cwc";
 

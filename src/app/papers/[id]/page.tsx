@@ -457,7 +457,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                 </>
               }
               relations={<RelationsTab paperId={id} relations={relations} />}
-              references={refs.length > 0 ? <ReferencesTab paperId={id} rows={refs} /> : (
+              references={refs.length > 0 ? <ReferencesTab rows={refs} /> : (
                 <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>참고문헌이 아직 없습니다.</p>
               )}
               citedBy={<CitedByTab groups={citedByGroups} citationCount={paper.citationCount} />}

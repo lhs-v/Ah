@@ -5,7 +5,6 @@ import { createTestDb } from "../helpers/db";
 import { papers, ingestJobs, highlights } from "@/db/schema";
 import { makeSteps } from "@/ingest/steps";
 import type { PaperMeta } from "@/ingest/semantic-scholar";
-import { arxivMonthDate } from "@/ingest/arxiv-date";
 
 const META: PaperMeta = {
   s2Id: "s2-tr", title: "Attention Is All You Need", abstract: "a", venue: "NeurIPS",

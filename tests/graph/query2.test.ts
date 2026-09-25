@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, edges, paperReception, citations, paperRepos, tasks, paperTasks, authors, paperAuthors, institutions, institutionAliases } from "@/db/schema";
+import { papers, edges, paperReception, citations, paperRepos, authors, paperAuthors, institutions, institutionAliases } from "@/db/schema";
 import { loadGraph2 } from "@/graph/query2";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";

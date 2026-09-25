@@ -21,13 +21,7 @@ export const ghostStyle: React.CSSProperties = {
 };
 
 /** 참고문헌 탭 — 3상태 렌더·[+수집] 버튼·더 보기. (§3.1) */
-export function ReferencesTab({
-  paperId,
-  rows,
-}: {
-  paperId: string;
-  rows: ReferenceRow[];
-}) {
+export function ReferencesTab({ rows }: { rows: ReferenceRow[] }) {
   const [shown, setShown] = useState(PAGE_SIZE);
   const visible = rows.slice(0, shown);
 

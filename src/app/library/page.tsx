@@ -5,7 +5,6 @@ import {
   papers,
   paperAuthors,
   authors,
-  citations,
   highlights,
   paperRepos,
   paperArtifacts,

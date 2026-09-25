@@ -1,5 +1,4 @@
 import { and, eq, inArray, or, sql } from "drizzle-orm";
-import { NOTE_INBOX_KINDS } from "@/notes/ingest-note";
 import fs from "node:fs/promises";
 import { papers, edges, citationMentions, wikiPages, wikiLinks, activityLog, classifyInbox, attentionCross } from "@/db/schema";
 import type { Db } from "@/db/client";

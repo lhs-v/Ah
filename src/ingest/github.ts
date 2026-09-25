@@ -4,7 +4,7 @@
 //   레이트: 무인증 60/h(IP) — 회당 상한 + 응답 X-RateLimit-Remaining < 임계면 조기 중단(stale-first라
 //   다음 주기가 이어받는다). GITHUB_TOKEN(.env.local, 선택) 있으면 5,000/h — 전량 1회에 순환.
 
-import { sql as dsql, asc, eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { paperRepos, repoStats } from "@/db/schema";
 import type { Db } from "@/db/client";
 

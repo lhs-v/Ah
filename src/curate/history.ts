@@ -11,7 +11,7 @@
  * 없다. 그래서 조회 대상 = 이 개념 ∪ **이 개념으로 접힌 개념들**이다.
  */
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
-import { classifyInbox, entityRevisions, methodRevisions, methods, paperMethods, papers } from "@/db/schema";
+import { classifyInbox, methodRevisions, methods, paperMethods, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { loadEntityHistory, type EntityHistoryView } from "@/classify/entity-history";
 import { ACTION_LABEL, SECTION_LABEL_BY_KIND } from "@/app/entity-labels";

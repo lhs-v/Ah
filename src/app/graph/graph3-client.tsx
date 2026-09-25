@@ -14,7 +14,7 @@ import {
   makeRadialScale, coreRadius, jitterPhase, jitterAt, edgeLod, spiralPath, bundleGroups,
   seriateAreas, buildSectors, assignAngles, conceptLayout, matchNodes, dockItems,
   venueLayout, VENUE_UNDATED_X, VENUE_UNDATED_BIN, sectorTaskKey, sectorTaskSlug,
-  R_CORE, R_MAX, GAMMA, type Jitter, type SectorSpan,
+  R_CORE, R_MAX, type Jitter,
 } from "@/graph/singularity";
 import { buildVenueLanes } from "@/graph/venue-lanes";
 import { nodeRadiusByCitations } from "@/graph/force-config";

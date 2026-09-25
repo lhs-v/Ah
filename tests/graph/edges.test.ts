@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { papers, citations, edges, embeddings } from "@/db/schema";
+import { papers, citations, edges } from "@/db/schema";
 import { rebuildEdgesForPaper, orderedPair } from "@/graph/edges";
 import { upsertEmbedding } from "@/embeddings/store";
 
