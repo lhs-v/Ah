@@ -64,7 +64,7 @@ export const FORCE_SPRING = 0.08;
 /** 중심 중력 계수(약하게 — 발산 방지). */
 export const FORCE_GRAVITY = 0.005;
 /** 그룹 무게중심 자석 계수(저자 렌즈 hullGroup). */
-export const FORCE_MAGNET = 0.06;
+export const FORCE_MAGNET = 0.3;
 /** 한 회차 이동 폭 상한(px) — 회차마다 선형으로 0까지 식는다. */
 export const FORCE_STEP_MAX = 24;
 
@@ -95,7 +95,8 @@ export const EDGE_ALPHA_HI = 0.9;      // 강조(선택·호버 이웃) 엣지 �
 export const EDGE_DASH = 4;            // 점선 dash = gap(px)
 export const RING_W = 2.5;             // 앵커 비율 링·선택 링·활동 막대 두께(px)
 export const SPAN_BAR_ALPHA = 0.35;    // 활동 막대 알파
-export const HULL_ALPHA = 0.45;        // 껍질 윤곽선 알파
+export const HULL_ALPHA = 0.75;        // 껍질 윤곽선 알파
+export const HULL_LINE_W = 2;          // 껍질 윤곽선 굵기(px)
 export const GRID_ALPHA = 0.6;         // 연도 격자선 알파(색은 --border)
 export const LABEL_FONT_PX = 11;       // 캔버스 라벨 글자 크기
 export const LABEL_MAX_CHARS = 18;     // 라벨 말줄임 길이(전체 이름은 카드)

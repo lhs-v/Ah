@@ -16,7 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EntityEdge, EntityMap, LayoutKind, Lens, XY } from "@/entity-map/types";
 import {
   AUTHOR_MIN_PAPERS, DIM_NONNEIGHBOR, DIM_OUT_OF_RANGE, DRAG_PX, EDGE_ALPHA_BASE, EDGE_ALPHA_HI, EDGE_DASH, EDGE_INK,
-  EDGE_W_MIN, GRID_ALPHA, HULL_ALPHA, INST_MIN_PAPERS, LABEL_FONT_PX, LABEL_MAX_CHARS, LABEL_MIN_R, LABEL_PAD_PX,
+  EDGE_W_MIN, GRID_ALPHA, HULL_ALPHA, HULL_LINE_W, INST_MIN_PAPERS, LABEL_FONT_PX, LABEL_MAX_CHARS, LABEL_MIN_R, LABEL_PAD_PX,
   MAP_H, MAP_PAD, MAP_W, RING_W, SPAN_BAR_ALPHA, T_CROSSFADE, T_HOVER, T_SLIDER_FADE, YEAR_LABEL_GAP_PX,
   ZOOM_MAX, ZOOM_MIN, ZOOM_STEP,
 } from "@/entity-map/vocab";
@@ -207,8 +207,8 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
   // ② 껍질 — 저자 렌즈·관계 배치·토글 켬·이동이 끝난 뒤. 윤곽선만(채움 없음, E8). 서버가 준 둥근 폴리라인을 그대로.
   const hullDrawn = s.hull && s.layout === "force" && s.settled && m.hulls.length > 0;
   if (hullDrawn) {
-    ctx.strokeStyle = EDGE_INK;
-    ctx.lineWidth = EDGE_W_MIN;
+    ctx.strokeStyle = s.ink.text;
+    ctx.lineWidth = HULL_LINE_W;
     setA(HULL_ALPHA);
     for (const h of m.hulls) {
       if (h.path.length < 2) continue;
@@ -325,12 +325,14 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
     ctx.fillStyle = s.ink.text;
     ctx.textAlign = "left";
     ctx.textBaseline = "bottom";
+    ctx.font = `600 ${LABEL_FONT_PX + 1}px sans-serif`;
     setA(1);
     for (const h of m.hulls) {
       if (h.path.length === 0) continue;
       const q = toScreen(hullLabelAnchor(h.path)); // Task 2 — 최상단(동률 x 최소)
       ctx.fillText(`${ellipsize(h.name)} · ${h.members.length}명`, q.x, q.y - LABEL_PAD_PX);
     }
+    ctx.font = `${LABEL_FONT_PX}px sans-serif`;
   }
 
   // ⑨ 노드 라벨 — 100px 격자 칸당 편수 최대 1개·반지름 6px 미만 생략, 선택·호버·이웃은 예외(E14). 말줄임, 전체 이름은 카드.

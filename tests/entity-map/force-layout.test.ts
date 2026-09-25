@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { forceLayout } from "@/entity-map/force-layout";
-import { MAP_H, MAP_PAD, MAP_W } from "@/entity-map/vocab";
+import { FORCE_L0, MAP_H, MAP_PAD, MAP_W } from "@/entity-map/vocab";
 import type { XY } from "@/entity-map/types";
 
 type N = { id: string; slug: string; papers: number; hullGroup: string | null };
@@ -62,6 +62,13 @@ describe("forceLayout", () => {
     const without = forceLayout(MANY, MANY_EDGES, new Map());
     const withMagnet = forceLayout(MANY, MANY_EDGES, new Map([["g1", members]]));
     expect(spread(withMagnet)).toBeLessThan(spread(without));
+    // 자석이 걸리면 그룹이 실제로 한 덩어리로 뭉친다 — 무게중심까지 평균 거리가 스프링 쉼 길이 이하
+    const meanFromCentroid = (pos: Map<string, XY>) => {
+      const pts = members.map((id) => pos.get(id)!);
+      const c = { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length };
+      return pts.reduce((s, p) => s + dist(p, c), 0) / pts.length;
+    };
+    expect(meanFromCentroid(withMagnet)).toBeLessThanOrEqual(FORCE_L0);
     // 3명 미만 그룹은 자석이 없다 — 좌표가 자석 없는 배치와 같다
     const small = forceLayout(MANY, MANY_EDGES, new Map([["g2", ["n03", "n11"]]]));
     expect(small).toEqual(without);
