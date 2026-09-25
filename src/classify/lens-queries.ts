@@ -51,6 +51,7 @@ import { foldsInto, institutionAuthorCounts } from "@/institutions/author-counts
 import { loadPaperAnchors, paperAnchorOf, type AnchorsView } from "@/anchors/load";
 import { listAnchors } from "@/anchors/store";
 import { RESIDUAL_ANCHOR, hueForPosition } from "@/anchors/palette";
+import { GENERIC_SHARE } from "@/anchors/vocab";
 import { cmpStr } from "@/lib/cmp";
 import { yearOf, yearStr } from "@/lib/year";
 
@@ -394,12 +395,18 @@ export type ConceptAnchorRow = {
   /** 링크 논문 1순위 앵커의 최빈값(동률은 position 작은 쪽). 앵커 있는 논문이 0이면 null = 잔여 절. */
   anchorId: string | null;
   years: [number, number] | null; // 링크 논문 연도 [최소, 최대] — 연도 없는 논문은 건너뛴다
-  /** 최빈 앵커 안에서 가장 최근 논문(잔여면 전체에서). 연도 desc → publicationDate desc → id asc. */
+  /** 공통 개념(GENERIC_SHARE 이상)이면 true — 앵커 절 대신 맨 앞 "공통" 절에 선다. anchorId는 그래도 최빈 앵커를 담는다. */
+  common: boolean;
+  /** 최빈 앵커 안에서 가장 최근 논문(잔여·공통이면 전체에서). 연도 desc → publicationDate desc → id asc. */
   topPaper: { id: string; title: string | null; year: number | null } | null;
 };
 
+/** 공통 절 키 — /concepts?anchor=common. 앵커 id(uuid)·RESIDUAL_ANCHOR.key와 겹치지 않는다. */
+export const COMMON_CONCEPTS_KEY = "common";
+
 export type ConceptAnchorSection = {
-  key: string;             // anchorId | RESIDUAL_ANCHOR.key — /concepts?anchor= 필터 값·React key(R17)
+  key: string;             // anchorId | COMMON_CONCEPTS_KEY | RESIDUAL_ANCHOR.key — /concepts?anchor= 필터 값·React key(R17)
+  kind: "common" | "anchor" | "residual";
   anchorId: string | null;
   name: string;
   hue: string;
@@ -412,13 +419,15 @@ export type ConceptAnchorSection = {
 export type ConceptsByAnchor = {
   anchors: { id: string; name: string; hue: string }[]; // anchorShare 인덱스 → 이름·색
   sections: ConceptAnchorSection[];
-  summary: { total: number; multi: number; anchored: number; residual: number };
+  summary: { total: number; multi: number; common: number; anchored: number; residual: number }; // common + anchored + residual = total
 };
 
 /**
  * /concepts 목록(앵커 절 + 밀도 있는 행). 모집단은 conceptList와 같다(활성 개념 · 링크 1편 이상).
  * 소속은 논문 단위(loadPaperAnchors — 요청당 1회, view로 받으면 재사용)라 개념은 링크 논문 1순위 앵커의 최빈값으로 한 절에 선다.
- * 절 = 앵커 position 순(개념 0인 절 생략) → 잔여 꼬리. 1편 개념도 concepts에 남는다(화면이 접는다).
+ * 절 = 공통 절(맨 앞) → 앵커 position 순(개념 0인 절 생략) → 잔여 꼬리. 1편 개념도 concepts에 남는다(화면이 접는다).
+ * 공통 = 승격 제안의 범용 규칙(GENERIC_SHARE, proposals.ts isGeneric) 그대로: 벡터 보유 링크 논문 수 / view.paperCount ≥ 문턱.
+ * 분자·분모가 같은 모집단(벡터 보유)이다. Transformer·Adam처럼 서재 어디에나 붙는 개념이 최대 앵커 절에 쏠리는 것을 막는다.
  */
 export async function conceptListByAnchor(db: Db, view?: AnchorsView): Promise<ConceptsByAnchor> {
   const [rows, v] = await Promise.all([
@@ -439,7 +448,7 @@ export async function conceptListByAnchor(db: Db, view?: AnchorsView): Promise<C
   ]);
   const anchorIdx = new Map(v.anchors.map((a, i) => [a.id, i] as const));
 
-  type P = { id: string; title: string | null; date: string | null; year: number | null; k: number | undefined };
+  type P = { id: string; title: string | null; date: string | null; year: number | null; k: number | undefined; vec: boolean };
   const byConcept = new Map<string, { methodId: string; slug: string; name: string; papers: Map<string, P> }>();
   for (const r of rows) {
     let c = byConcept.get(r.methodId);
@@ -448,12 +457,14 @@ export async function conceptListByAnchor(db: Db, view?: AnchorsView): Promise<C
     c.papers.set(r.paperId, {
       id: r.paperId, title: r.title, date: r.publicationDate, year: yearOf(r.publicationDate),
       k: aid == null ? undefined : anchorIdx.get(aid),
+      vec: v.byPaper.has(r.paperId),
     });
   }
 
   const recent = (a: P, b: P) =>
     (b.year ?? -Infinity) - (a.year ?? -Infinity) || cmpStr(b.date ?? "", a.date ?? "") || cmpStr(a.id, b.id);
 
+  const isCommon = (vecCount: number) => v.paperCount > 0 && vecCount / v.paperCount >= GENERIC_SHARE;
   const items: (ConceptAnchorRow & { k: number | null })[] = [...byConcept.values()].map((c) => {
     const ps = [...c.papers.values()];
     const counts = v.anchors.map(() => 0);
@@ -461,34 +472,38 @@ export async function conceptListByAnchor(db: Db, view?: AnchorsView): Promise<C
     let k: number | null = null;
     for (let i = 0; i < counts.length; i++) if (counts[i] > 0 && (k === null || counts[i] > counts[k])) k = i;
     const ys = ps.flatMap((p) => (p.year == null ? [] : [p.year]));
-    const pool = k === null ? ps : ps.filter((p) => p.k === k);
+    const common = isCommon(ps.filter((p) => p.vec).length);
+    const pool = k === null || common ? ps : ps.filter((p) => p.k === k);
     const top = [...pool].sort(recent)[0];
     return {
       methodId: c.methodId, slug: c.slug, name: c.name, paperCount: ps.length,
       anchorShare: counts.map((n) => n / ps.length),
       anchorId: k === null ? null : v.anchors[k].id,
       years: ys.length === 0 ? null : [Math.min(...ys), Math.max(...ys)],
+      common,
       topPaper: top ? { id: top.id, title: top.title, year: top.year } : null,
       k,
     };
   });
 
-  const order = (i: number | null) => (i === null ? v.anchors.length : i);
+  // 절 순서 값: 공통 −1 → 앵커 인덱스 → 잔여 anchors.length
   const groups = new Map<number, ConceptAnchorRow[]>();
   for (const { k, ...row } of items) {
-    const o = order(k);
+    const o = row.common ? -1 : k === null ? v.anchors.length : k;
     groups.set(o, [...(groups.get(o) ?? []), row]);
   }
   const sections: ConceptAnchorSection[] = [...groups.entries()]
     .sort(([x], [y]) => x - y)
     .map(([o, list]) => {
-      const a = o < v.anchors.length ? v.anchors[o] : null;
+      const a = o >= 0 && o < v.anchors.length ? v.anchors[o] : null;
       const concepts = list.sort((x, y) => y.paperCount - x.paperCount || cmpStr(x.name, y.name));
+      const head = o === -1
+        ? { key: COMMON_CONCEPTS_KEY, kind: "common" as const, anchorId: null, name: "공통 개념", hue: RESIDUAL_ANCHOR.hue }
+        : a
+          ? { key: a.id, kind: "anchor" as const, anchorId: a.id, name: a.name, hue: a.hue }
+          : { key: RESIDUAL_ANCHOR.key, kind: "residual" as const, anchorId: null, name: RESIDUAL_ANCHOR.name, hue: RESIDUAL_ANCHOR.hue };
       return {
-        key: a ? a.id : RESIDUAL_ANCHOR.key,
-        anchorId: a ? a.id : null,
-        name: a ? a.name : RESIDUAL_ANCHOR.name,
-        hue: a ? a.hue : RESIDUAL_ANCHOR.hue,
+        ...head,
         conceptCount: concepts.length,
         paperSum: concepts.reduce((s, c) => s + c.paperCount, 0),
         singleCount: concepts.filter((c) => c.paperCount === 1).length,
@@ -496,15 +511,17 @@ export async function conceptListByAnchor(db: Db, view?: AnchorsView): Promise<C
       };
     });
 
-  const anchored = items.filter((c) => c.anchorId !== null).length;
+  const common = items.filter((c) => c.common).length;
+  const anchored = items.filter((c) => !c.common && c.anchorId !== null).length;
   return {
     anchors: v.anchors.map((a) => ({ id: a.id, name: a.name, hue: a.hue })),
     sections,
     summary: {
       total: items.length,
       multi: items.filter((c) => c.paperCount >= 2).length,
+      common,
       anchored,
-      residual: items.length - anchored,
+      residual: items.length - common - anchored,
     },
   };
 }

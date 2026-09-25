@@ -3,6 +3,8 @@
  * 픽스처는 tests/helpers/anchors(축 단위 벡터 → 소속이 손계산으로 확정). 앵커 A(position 0)·B(position 1).
  *   논문: a1·a2·a3 → A(축 0) · b1·b2 → B(축 1) · r1·r2 → 벡터 없음 = 잔여(R3).
  *   개념: Alpha(a1·a2·b1 → A 2:1) · Tie(a3·b2 → 1:1 동률 → position 작은 A) · Solo(b1 → B, 1편) · Resid(r1·r2 → 잔여).
+ *   공통: 벡터 보유 논문 11편(위 5 + 링크 없는 채움 f1~f3·g1~g3) × GENERIC_SHARE 0.3 = 3.3 — Gen(a1·a2·a3·b2 = 4편)은
+ *   최빈 앵커가 A여도 맨 앞 공통 절에 선다. Alpha(3)는 문턱 아래라 A 절에 남는다.
  */
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
@@ -11,12 +13,14 @@ import { conceptListByAnchor } from "@/classify/lens-queries";
 import { loadPaperAnchors } from "@/anchors/load";
 import { methods, paperMethods, papers, paperTasks, tasks } from "@/db/schema";
 import { RESIDUAL_ANCHOR, hueForPosition } from "@/anchors/palette";
+import { GENERIC_SHARE } from "@/anchors/vocab";
 import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 
 async function seed(db: TestDb, opts: { anchors: boolean }) {
   const p: Record<string, string> = {};
   const dates: Record<string, string | null> = {
     a1: "2019-03-01", a2: "2021-06-01", a3: "2023-01-01", b1: "2020", b2: "2025-02-02", r1: "2018", r2: "2024-07-07",
+    f1: null, f2: null, f3: null, g1: null, g2: null, g3: null, // 채움 — 벡터만 있고 개념 링크 없음(공통 문턱의 분모)
   };
   for (const [k, d] of Object.entries(dates)) {
     const [row] = await db.insert(papers).values({ title: `Paper ${k}`, publicationDate: d }).returning();
@@ -26,18 +30,18 @@ async function seed(db: TestDb, opts: { anchors: boolean }) {
     const [ta, tb] = await db.insert(tasks).values([
       { cwcId: "t-a", name: "Task A", slug: "task-a" }, { cwcId: "t-b", name: "Task B", slug: "task-b" },
     ]).returning();
-    for (const k of ["a1", "a2", "a3"]) {
+    for (const k of ["a1", "a2", "a3", "f1", "f2", "f3"]) {
       await seedPaperVector(db, p[k], axis(0, 2));
       await db.insert(paperTasks).values({ paperId: p[k], taskId: ta.id, isPrimary: true });
     }
-    for (const k of ["b1", "b2"]) {
+    for (const k of ["b1", "b2", "g1", "g2", "g3"]) {
       await seedPaperVector(db, p[k], axis(1, 2));
       await db.insert(paperTasks).values({ paperId: p[k], taskId: tb.id, isPrimary: true });
     }
   }
-  const [alpha, tie, solo, resid, gone] = await db.insert(methods).values([
+  const [alpha, tie, solo, resid, gone, gen] = await db.insert(methods).values([
     { slug: "alpha", name: "Alpha" }, { slug: "tie", name: "Tie" }, { slug: "solo", name: "Solo" },
-    { slug: "resid", name: "Resid" }, { slug: "gone", name: "Gone" },
+    { slug: "resid", name: "Resid" }, { slug: "gone", name: "Gone" }, { slug: "gen", name: "Gen" },
   ]).returning();
   const link = async (m: { id: string }, keys: string[]) => {
     for (const k of keys) await db.insert(paperMethods).values({ paperId: p[k], methodId: m.id });
@@ -47,6 +51,7 @@ async function seed(db: TestDb, opts: { anchors: boolean }) {
   await link(solo, ["b1"]);
   await link(resid, ["r1", "r2"]);
   await link(gone, ["a1", "a2"]);
+  await link(gen, ["a1", "a2", "a3", "b2"]);
   await db.update(methods).set({ status: "merged" }).where(eq(methods.id, gone.id)); // 비활성 — 목록 밖
   const A = opts.anchors ? await seedTaskAnchor(db, { slug: "task-a", paperIds: [] }) : null;
   const B = opts.anchors ? await seedTaskAnchor(db, { slug: "task-b", paperIds: [] }) : null;
@@ -54,14 +59,16 @@ async function seed(db: TestDb, opts: { anchors: boolean }) {
 }
 
 describe("conceptListByAnchor", () => {
-  it("절 = 앵커 position 순 → 잔여 꼬리 · 개념은 최빈 앵커(동률은 position 작은 쪽) · 절 안 편수 desc → 이름", async () => {
+  it("절 = 공통(맨 앞) → 앵커 position 순 → 잔여 꼬리 · 개념은 최빈 앵커(동률은 position 작은 쪽) · 절 안 편수 desc → 이름", async () => {
     const db = await createTestDb();
     const { A, B } = await seed(db, { anchors: true });
     const out = await conceptListByAnchor(db);
     expect(out.anchors.map((a) => [a.id, a.name, a.hue])).toEqual([
       [A!.anchorId, "Task A", hueForPosition(0)], [B!.anchorId, "Task B", hueForPosition(1)],
     ]);
+    expect(GENERIC_SHARE * 11).toBeCloseTo(3.3); // 픽스처 전제 — 문턱이 바뀌면 이 파일의 숫자도 다시 잰다
     expect(out.sections.map((s) => [s.key, s.anchorId, s.name, s.hue, s.concepts.map((c) => c.slug)])).toEqual([
+      ["common", null, "공통 개념", RESIDUAL_ANCHOR.hue, ["gen"]],
       [A!.anchorId, A!.anchorId, "Task A", hueForPosition(0), ["alpha", "tie"]],
       [B!.anchorId, B!.anchorId, "Task B", hueForPosition(1), ["solo"]],
       [RESIDUAL_ANCHOR.key, null, RESIDUAL_ANCHOR.name, RESIDUAL_ANCHOR.hue, ["resid"]],
@@ -82,14 +89,20 @@ describe("conceptListByAnchor", () => {
     expect(by("resid")).toMatchObject({ anchorId: null, anchorShare: [0, 0], years: [2018, 2024] });
     expect(by("resid").topPaper).toEqual({ id: p.r2, title: "Paper r2", year: 2024 }); // 잔여면 전체에서 최근
     expect(all.map((c) => c.slug)).not.toContain("gone");
+    // 공통: 최빈 앵커(A 3:1)는 그대로 담지만 절은 공통 · 대표 논문은 전체에서 최근(b2 2025)
+    expect(by("gen")).toMatchObject({ common: true, anchorId: A!.anchorId, paperCount: 4, anchorShare: [0.75, 0.25] });
+    expect(by("gen").topPaper).toEqual({ id: p.b2, title: "Paper b2", year: 2025 });
+    expect(by("alpha").common).toBe(false);
   });
 
-  it("절 집계(개념 수·편수 합·1편 개념 수)와 상단 요약(전체·2편 이상·앵커 있음·잔여)", async () => {
+  it("절 집계(개념 수·편수 합·1편 개념 수)와 상단 요약(전체·2편 이상·공통·앵커 있음·잔여 — 셋의 합 = 전체)", async () => {
     const db = await createTestDb();
     await seed(db, { anchors: true });
     const out = await conceptListByAnchor(db);
-    expect(out.sections.map((s) => [s.conceptCount, s.paperSum, s.singleCount])).toEqual([[2, 5, 0], [1, 1, 1], [1, 2, 0]]);
-    expect(out.summary).toEqual({ total: 4, multi: 3, anchored: 3, residual: 1 });
+    expect(out.sections.map((s) => [s.kind, s.conceptCount, s.paperSum, s.singleCount])).toEqual([
+      ["common", 1, 4, 0], ["anchor", 2, 5, 0], ["anchor", 1, 1, 1], ["residual", 1, 2, 0],
+    ]);
+    expect(out.summary).toEqual({ total: 5, multi: 4, common: 1, anchored: 3, residual: 1 });
   });
 
   it("view를 넘기면 그 뷰를 쓴다(요청당 로더 1회) — 같은 결과", async () => {
@@ -99,19 +112,19 @@ describe("conceptListByAnchor", () => {
     expect(await conceptListByAnchor(db, view)).toEqual(await conceptListByAnchor(db));
   });
 
-  it("앵커 0이면 잔여 절 하나 · anchorShare는 빈 배열 · 개념 0이면 절도 0", async () => {
+  it("앵커 0·벡터 0이면 잔여 절 하나(분모 0 → 공통 없음) · anchorShare는 빈 배열 · 개념 0이면 절도 0", async () => {
     const db = await createTestDb();
     await seed(db, { anchors: false });
     const out = await conceptListByAnchor(db);
     expect(out.anchors).toEqual([]);
     expect(out.sections.map((s) => s.key)).toEqual([RESIDUAL_ANCHOR.key]);
     expect(out.sections[0].concepts.map((c) => [c.slug, c.anchorId, c.anchorShare])).toEqual([
-      ["alpha", null, []], ["resid", null, []], ["tie", null, []], ["solo", null, []],
+      ["gen", null, []], ["alpha", null, []], ["resid", null, []], ["tie", null, []], ["solo", null, []],
     ]);
-    expect(out.summary).toEqual({ total: 4, multi: 3, anchored: 0, residual: 4 });
+    expect(out.summary).toEqual({ total: 5, multi: 4, common: 0, anchored: 0, residual: 5 });
 
     const empty = await conceptListByAnchor(await createTestDb());
     expect(empty.sections).toEqual([]);
-    expect(empty.summary).toEqual({ total: 0, multi: 0, anchored: 0, residual: 0 });
+    expect(empty.summary).toEqual({ total: 0, multi: 0, common: 0, anchored: 0, residual: 0 });
   });
 });

@@ -1,10 +1,12 @@
 import Link from "next/link";
 import type { ConceptAnchorRow, ConceptsByAnchor } from "@/classify/lens-queries";
 import { RESIDUAL_HUE } from "@/anchors/palette";
+import { GENERIC_SHARE } from "@/anchors/vocab";
 
 // /concepts 본문(§2.3 · 목록 재설계 2026-09-25): 앵커 절(/tasks와 같은 색점·이름 헤더) → 2편 이상 개념 행 → 절 끝 1편 개념 접힘 줄.
 // 카드 그리드를 버린 이유: 개념의 60%가 1편이라 카드 대부분이 이름 하나였다. 1편 개념은 <details>로 접는다(JS 없음 — 서버 컴포넌트).
-// ?anchor=<anchorId | residual>이면 그 절만(page.tsx가 readAnchorParam으로 읽는다). 구 ?only=single은 무시한다.
+// 맨 앞 "공통 개념" 절 = 서재의 GENERIC_SHARE 이상에 쓰인 개념(Transformer·Adam 류 — 최대 앵커 절에 쏠리지 않게, conceptListByAnchor).
+// ?anchor=<anchorId | common | residual>이면 그 절만(page.tsx가 readAnchorParam으로 읽는다). 구 ?only=single은 무시한다.
 // 색은 앵커 팔레트(절·anchors의 hue)와 잔여 회색뿐 — 새 색 없음.
 
 const linkStyle: React.CSSProperties = { color: "var(--link)", textDecoration: "none" };
@@ -73,7 +75,7 @@ export function ConceptListBody(props: { data: ConceptsByAnchor; anchorFilter: s
   const pillStyle: React.CSSProperties = {
     ...linkStyle, border: "1px solid var(--border)", borderRadius: 999, padding: "1px 8px",
   };
-  const { total, multi, anchored, residual } = data.summary;
+  const { total, multi, common, anchored, residual } = data.summary;
 
   return (
     <>
@@ -88,7 +90,7 @@ export function ConceptListBody(props: { data: ConceptsByAnchor; anchorFilter: s
         )}
         {anchorFilter && <Link href="/concepts" style={linkStyle}>전체 보기 →</Link>}
         <span style={{ marginLeft: "auto" }}>
-          개념 {total} · 2편 이상 {multi} · 앵커 {anchored} · 잔여 {residual}
+          개념 {total} · 2편 이상 {multi} · 공통 {common} · 앵커 {anchored} · 잔여 {residual}
         </span>
       </p>
 
@@ -111,7 +113,10 @@ export function ConceptListBody(props: { data: ConceptsByAnchor; anchorFilter: s
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, paddingBottom: 4, borderBottom: "1px solid var(--border)" }}>
               <span aria-hidden style={{ width: 9, height: 9, borderRadius: 999, background: s.hue, flex: "0 0 auto" }} />
               <span style={{ fontSize: 15, fontWeight: 600, color: "var(--text)" }}>{s.name}</span>
-              <span style={muted}>개념 {s.conceptCount} · {s.paperSum}편</span>
+              <span style={muted}>
+                개념 {s.conceptCount} · {s.paperSum}편
+                {s.kind === "common" && ` — 서재의 ${Math.round(GENERIC_SHARE * 100)}% 이상에 쓰인 개념`}
+              </span>
             </div>
 
             {rows.map((c) => <ConceptRow key={c.methodId} c={c} anchors={data.anchors} />)}
