@@ -9,7 +9,7 @@ export type PaperEventKind = "venue_change" | "citation_surge" | "rank_change";
 /** 백필 소음 게이트 — 신규 업로드의 첫 라벨은 뉴스가 아니다. 오래된 논문의 전환이 뉴스다. */
 export const NEWS_MIN_PAPER_AGE_DAYS = 7;
 
-/** 피인용 급증 판정(주간 재수확 시점 비교): Δ≥100 ∨ (Δ≥30 ∧ Δ/prev≥10%). 첫 관측(prev null)은 비방출. */
+/** 피인용 급증 판정(s2 잡 재수확 시점 비교): Δ≥100 ∨ (Δ≥30 ∧ Δ/prev≥10%). 첫 관측(prev null)은 비방출. */
 export function isCitationSurge(prev: number | null, next: number | null): boolean {
   if (prev == null || next == null) return false;
   const delta = next - prev;

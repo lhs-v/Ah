@@ -43,7 +43,7 @@ export type ParseBenchmarkVerdictCtx = {
 /**
  * slug 재정규화 — harvest-cwc.ts benchmarkSlug와 동형의 **지역 함수**(소문자·비영숫자→대시·앞뒤 대시
  * 제거). 그 파일 머리주석의 slugify 규율 그대로: 이 저장소의 slugify는 모듈마다 자기 규칙의 지역
- * 함수다(wiki/slug.ts는 유니코드 보존·타 모듈 재사용 금지, classify/evolution.ts는 24자 절단 —
+ * 함수다(wiki/slug.ts는 유니코드 보존·타 모듈 재사용 금지 —
  * 섞으면 슬러그 드리프트가 조용히 생긴다). 여기 규칙은 벤치마크 slug 관례(schema §benchmarks 주석)와
  * 같아야 교정값이 카탈로그의 unique 열쇠와 같은 공간에 산다.
  */

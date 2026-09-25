@@ -10,7 +10,7 @@ import { ANCHOR_KINDS } from "../anchors/vocab";
  *  S2 경로 3종: arxiv_id = findArxivId 직접 경로(무음) · title_match = guessTitle 제목 검색 경로
  *  (도착 확인 카드 대상) · manual = 사람이 준 arXiv ID 힌트 경로.
  *  S2 밖 폴백 2종(2026-09-20 — resolve.ts 사슬 2·3단, 사람에게 묻지 않고 **배지만** 단다):
- *  arxiv_api = S2가 모르는 논문을 arXiv Atom API로 붙인 경로(계량·venue 없음 — 주간
+ *  arxiv_api = S2가 모르는 논문을 arXiv Atom API로 붙인 경로(계량·venue 없음 — s2 잡의
  *  fillS2ForFallbackPapers가 나중에 채운다) · pdf_only = 첫 페이지에서 제목만 추정한 경로(서지 미확인).
  *  null = 확인 불필요(구 데이터·중복 흡수).
  *  텍스트 enum이라 값 추가에 DDL(마이그레이션)이 없다 — 표시 문구는 app/display-helpers.ts
@@ -99,14 +99,14 @@ export const papers = pgTable("papers", {
   //   주 태스크가 자동 결정되며 그 카드와 단계가 함께 사라져 **읽는 코드가 없다**(getJourneyStage도
   //   안 본다). 지도 입장은 파이프라인 말단이 자동으로 한다(ingest/queue.ts enterMap).
   //   과거 행의 값은 역사라 컬럼은 존치한다(마이그레이션 없음).
-  triageConfirmedAt: timestamp("triage_confirmed_at"),
+  triageConfirmedAt: timestamp("triage_confirmed_at"), // 미사용(09-20~) — 위 주석
   //   "왜 보는가" 한 줄(선택) — 사람 소유 텍스트. 업로드 독(묶음 한 칸)·논문 페이지 헤더 편집이
   //   쓴다(POST /api/papers·/api/papers/arxiv·PATCH /api/papers/[id]/why). 300자 상한은 API 검증이고
   //   DB 제약이 아니다.
   whyNote: text("why_note"),
 });
 
-// 변경 소식(§9 소비자, 07-18) — 주간 수확이 조용히 덮어쓰던 변화의 사실 로그(재계산 불가한
+// 변경 소식(§9 소비자, 07-18) — 수확이 조용히 덮어쓰던 변화의 사실 로그(재계산 불가한
 // 관측 — §6.5 ④ 예외 아님). 방출은 값이 바뀌는 자리(applyVenue·harvestPaper·harvest-cwc)에서만.
 export const paperEvents = pgTable("paper_events", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -136,7 +136,7 @@ export const venues = pgTable("venues", {
 });
 
 // ai-conferences 동기화 상태(§9) — 학회 목록·HF 데이터셋 리비전(sha) 격리 보관.
-//   주간: 목록 1요청 + sha 비교 ~10요청, 전량 스캔은 신규/리비전 변경 시만(연 5~10회).
+//   정기 회차(conferences 잡 14일): 목록 1요청 + sha 비교 ~10요청, 전량 스캔은 신규/리비전 변경 시만(연 5~10회).
 export const conferenceSyncs = pgTable("conference_syncs", {
   slug: text("slug").primaryKey(), // cwc conference slug — "iclr-2025"
   hfDataset: text("hf_dataset").notNull(), // "ai-conferences/ICLR2025"
@@ -163,7 +163,7 @@ export const repoStats = pgTable("repo_stats", {
 // ── 저자 엔티티(2026-09-06 설계 §3) — 네 번째 kind 'author' ───────────────────────────────
 // 절·이력은 entity_sections/entity_revisions 다형 저장소의 entityKind='author'를 재사용하고, 이 테이블은
 // 정체성·지표·프로필 층만 담는다. 컬럼은 **소유 층**으로 나뉜다(ARCHITECTURE §1 소유권 표): C 결정론 층
-// (시드·주간 수확) / K 정체성·프로필 층(V 저자 검증기·사용자 API). K가 C 컬럼을 건드리는 유일한 경로는
+// (시드·authors 잡 수확) / K 정체성·프로필 층(V 저자 검증기·사용자 API). K가 C 컬럼을 건드리는 유일한 경로는
 // 교정·되돌리기의 **null 초기화**(§5.1·§5.3)다 — 값을 쓰지 않는다.
 
 /** links 카드의 kind 어휘 — BENCHMARK_LINK_KINDS 선례(값·타입 한 줄, jsonb 안 필드라 값을 늘려도 DDL
@@ -183,7 +183,7 @@ export type AuthorPaperSnap = {
   venue: string | null; citationCount: number | null;
 };
 
-/** profile_snapshot의 형상 — 주간 수확이 **전량 교체**하는 파생 캐시(repo_stats 2점 창 선례 — 위).
+/** profile_snapshot의 형상 — authors 잡 수확이 **전량 교체**하는 파생 캐시(repo_stats 2점 창 선례 — 위).
  *  truncated = 응답 길이 == limit(1000): 목록이 잘렸을 수 있다는 표시(겹침 판정 "판정 불가"의 근거, §4.3).
  *  topCited ≤ 10 · recent ≤ 30, 겹치는 논문은 양쪽에 그대로(결정 4). fetchedAt은 ISO 문자열(jsonb 안). */
 export type AuthorProfileSnapshot = {
@@ -210,17 +210,17 @@ export const authors = pgTable("authors", {
   citationCount: integer("citation_count"),
   authorFetchedAt: timestamp("author_fetched_at"),
 
-  // ── C 소유 결정론 층(저자 사이클 §3.1 — 시드·주간 수확이 쓴다) ──
+  // ── C 소유 결정론 층(저자 사이클 §3.1 — 시드·authors 잡 수확이 쓴다) ──
   // 페이지 경로 키(/authors/[slug] — ENTITY_PAGE_HREF.author). 0045가 전 행(4,050)을 백필했다(kebab(name)·
   // 충돌 -N·빈 base author-<id8>); 이후 신규 행은 resolveAuthor(ingest/authors.ts)가 authorSlug()로 준다.
   // **생성 후 불변** — 표시명 정규화(V 검증기)가 slug를 바꾸지 않는다(피드·backPath 링크 안정).
   slug: text("slug").notNull().unique(),
   // S2 author details의 affiliations/homepage — 기관 씨앗 **2층**(1층 currentAffiliation=LLM, 3층
-  // paper_authors.affiliation). 주간 수확이 덮어쓴다. []/null의 뜻 구분 없음(aliases 동형) — notNull [].
+  // paper_authors.affiliation). authors 잡 수확이 덮어쓴다. []/null의 뜻 구분 없음(aliases 동형) — notNull [].
   s2Affiliations: jsonb("s2_affiliations").$type<string[]>().notNull().default([]),
   s2Homepage: text("s2_homepage"),
-  // 서재 밖 논문·지표 스냅샷 — 주간 수확이 전량 교체하는 파생 캐시. null = 미수확. 교정 직후에도 null로
-  // 초기화된다(남의 논문 목록을 남기지 않는다, §5.1) — 다음 주간 수확이 author_fetched_at IS NULL로 채운다.
+  // 서재 밖 논문·지표 스냅샷 — authors 잡 수확이 전량 교체하는 파생 캐시. null = 미수확. 교정 직후에도 null로
+  // 초기화된다(남의 논문 목록을 남기지 않는다, §5.1) — 다음 authors 잡 수확이 author_fetched_at IS NULL로 채운다.
   profileSnapshot: jsonb("profile_snapshot").$type<AuthorProfileSnapshot>(),
 
   // ── K 소유 정체성·프로필 층(V 저자 검증기·사용자 API가 쓴다 — ARCHITECTURE §1 명시 예외) ──
@@ -236,7 +236,7 @@ export const authors = pgTable("authors", {
   // apply refresh 가드가 null로 내린다. 웹 서버는 claude -p·S2·HTTP를 직접 부르지 않는다(§7).
   profileRefreshRequestedAt: timestamp("profile_refresh_requested_at"),
   // 교정이 밀어낸 옛 S2 id — resolveAuthor의 byS2 조회가 `s2_author_id = X OR s2_id_aliases @> [X]`로
-  // 봐야 주간 재수확(S2가 옛 id를 돌려준다)이 교정을 조용히 무효화하지 않는다(§8.3 — 이 사이클 리스크 1위).
+  // 봐야 재수확(S2가 옛 id를 돌려준다)이 교정을 조용히 무효화하지 않는다(§8.3 — 이 사이클 리스크 1위).
   s2IdAliases: jsonb("s2_id_aliases").$type<string[]>().notNull().default([]),
   // LLM 발견 + HTTP 실측 생존 링크. **null = 미탐색 · `[]` 저장 금지**(benchmarks.links 계약 동형 — 실측
   // 생존분 0건이면 null 유지). reason 필수는 DB가 아니라 파서(parseLinks)가 강제한다.
@@ -692,7 +692,7 @@ export const tasks = pgTable("tasks", {
   cwcId: text("cwc_id").unique(),
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
-  // CWC 원천의 정직한 사본 — 재수확이 덮어쓴다. 여기에 우리 글을 쓰면 다음 주 일요일에 사라진다.
+  // CWC 원천의 정직한 사본 — 재수확이 덮어쓴다. 여기에 우리 글을 쓰면 다음 cwc 수확 회차에 사라진다.
   // 우리 층(재수확 불가침)은 이 테이블이 아니라 entity_sections의 `definition` 절이다.
   // 읽기는 classify/entity-description.ts만 거친다(구 curated_description 컬럼은 0040에서 이관·제거).
   description: text("description"),
@@ -1069,7 +1069,7 @@ export const llmPolicy = pgTable("llm_policy", {
   provider: text("provider", { enum: LLM_PROVIDERS }).notNull().default("claude"), // 주 공급자
   fallback: boolean("fallback").notNull().default(true), // 주 호출이 죽거나 한도면 보조 공급자로 1회
   // 공급자별 모델·effort 칸을 **따로** 둔다 — 구 표는 effort 한 칸을 두 공급자가 공유해 claude 어휘가 codex
-  // 호출로 그대로 샜다(스펙 §1). null = 그 CLI 기본. 허용 어휘는 src/notes/llm-provider.ts 한 벌(T2 검증기)
+  // 호출로 그대로 샜다(스펙 §1). null = 그 CLI 기본. 허용 어휘는 src/jobs/llm-vocab.ts 한 벌(llm-provider.ts는 재수출)
   // — DB는 text만 안다.
   claudeModel: text("claude_model"),   // null | sonnet | opus
   claudeEffort: text("claude_effort"), // null | low | medium | high | xhigh | max
@@ -1089,7 +1089,7 @@ export const llmPolicy = pgTable("llm_policy", {
 
 /** 잡별 정책(pk = 잡 id). 행이 없으면 레지스트리 기본값(src/jobs/registry-meta.ts)으로 읽고 저장 시 upsert한다
  *  — 회차 예산 3종(구 표)은 "회당 편수"라 "시간당"으로 옮기면 뜻이 바뀌어 0051이 백필하지 않는다(스펙 §4).
- *  유일한 예외는 enabled: 구 행이 꺼져 있었으면(enabled=false) 0051이 JOB_IDS 14개 전부에 enabled=false
+ *  유일한 예외는 enabled: 구 행이 꺼져 있었으면(enabled=false) 0051이 JOB_IDS 14개(0051 시점 — judge 은퇴 뒤 13) 전부에 enabled=false
  *  행을 심는다(R3 — 검사관 A8/B9, 꺼 둔 러너가 이 병합으로 조용히 켜지지 않게). */
 export const jobPolicy = pgTable("job_policy", {
   jobId: text("job_id", { enum: JOB_IDS }).primaryKey(),
@@ -1117,7 +1117,7 @@ export type { JobRunStatus } from "../jobs/ids";
 
 export const jobRuns = pgTable("job_runs", {
   id: uuid("id").primaryKey().defaultRandom(),
-  // 잡 이름 = JOB_IDS ∪ LEGACY_JOB_NAMES(weekly·evolution·notes — 과거 행 존치, 새 행은 T7 이후 JOB_IDS만).
+  // 잡 이름 = JOB_IDS ∪ LEGACY_JOB_NAMES(weekly·evolution·notes·judge — 과거 행 존치, 새 행은 T7 이후 JOB_IDS만).
   // text enum이라 DDL이 없다 — 값 집합은 TS 타입만 좁힌다. 신선도 간격은 schema가 아니라 잡 메타가 답한다.
   job: text("job", { enum: JOB_RUN_NAMES }).notNull(),
   startedAt: timestamp("started_at").notNull().defaultNow(),

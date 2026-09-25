@@ -1,6 +1,6 @@
 /**
  * 기관 파생 재구축(기관 스펙 §3.4·§7) — paper_institutions의 **유일한 원천**. 별칭이 바뀌는 모든 경로
- * (applySeedAliases·승격 apply·재지정·되돌리기·주간 재수확 뒤)가 같은 트랜잭션에서 통째로 다시 만든다.
+ * (applySeedAliases·승격 apply·재지정·되돌리기·s2 잡 재수확 뒤)가 같은 트랜잭션에서 통째로 다시 만든다.
  * 증분 갱신 없음. 결정론(같은 aliases·paper_authors.affiliations·papers.org → 같은 행 집합·같은 INSERT 순서).
  * 저자 층은 paper_authors.affiliations **배열 전부**를 돈다(기관 후속 ⑤ — 겸직 저자는 두 기관에 각 +1, 같은 저자의
  * 같은 기관은 표기가 여럿이어도 1회). affiliation 컬럼은 읽지 않는다(0055 백필로 [affiliation]과 동치).

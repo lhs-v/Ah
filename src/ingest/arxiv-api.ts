@@ -4,7 +4,7 @@
  * 존재 이유(2026-09-20 사용자 결정): S2가 모르는 논문(Gemini 기술 보고서 arXiv:2312.11805 → S2 404)이
  * 영영 needs_review에 갇히던 경로를 끊는다. arXiv는 자기 논문의 제목·초록·저자·날짜를 항상 안다 —
  * 계량(피인용·영향력)과 venue만 없다. 그래서 여기서 만든 PaperMeta는 **S2 칸이 전부 null**이고,
- * 주간 s2 스텝의 fillS2ForFallbackPapers가 나중에 S2 쪽을 채운다(harvest.ts).
+ * s2 잡의 fillS2ForFallbackPapers가 나중에 S2 쪽을 채운다(harvest.ts).
  *
  * XML 파서를 들이지 않는다 — 필요한 건 <entry> 한 건의 6칸(title·summary·author·published·doi·
  * primary_category)뿐이라 정규식이 의존성보다 싸다. 대신 파서를 순수 함수(parseArxivAtom)로 떼어
@@ -16,7 +16,7 @@ const ARXIV_QUERY = "https://export.arxiv.org/api/query?id_list=";
 const TIMEOUT_MS = 15_000;
 
 /** arXiv 권고(API 이용 약관): 호출 간 3초 이상. S2의 s2Gate와 같은 문법 — 프로세스 전역 단일 관문이라
- *  업로드 파이프라인과 주간 수확이 겹쳐도 합산 간격이 지켜진다. 테스트는 deps.gate로 우회한다. */
+ *  업로드 파이프라인과 수확 잡이 겹쳐도 합산 간격이 지켜진다. 테스트는 deps.gate로 우회한다. */
 const arxivGate = makeRateGate(3000);
 
 /** Atom <entry> 한 건에서 뽑은 원시 6칸(표시·저장은 toArxivMeta가 PaperMeta로 옮긴다). */

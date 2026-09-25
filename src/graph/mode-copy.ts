@@ -1,3 +1,4 @@
+// "geneology"는 철자(genealogy)가 틀렸지만 **의도된 고정 id**다 — 쓰는 곳 전부 같은 철자라 고치면 URL·저장값만 깨진다.
 export type GraphMode = "geneology" | "cluster" | "entity" | "concept" | "venue";
 
 export const GRAPH_MODE_COPY: Record<GraphMode, { label: string; description: string }> = {

@@ -35,7 +35,7 @@ export type EffectiveJobPolicy = {
   perHour: number | null;
   /** periodic만. immediate·batch는 null. */
   intervalDays: number | null;
-  /** usesProvider=false인 잡(Ollama·수확)은 전역 공급자를 그대로 싣지만 쓰이지 않는다. */
+  /** usesProvider=false인 잡(수확 6종)은 전역 공급자를 그대로 싣지만 쓰이지 않는다. */
   provider: LlmProvider;
   /** usesProvider=false면 false. */
   fallback: boolean;
@@ -144,7 +144,7 @@ export async function loadJobPolicyRows(db: Db): Promise<Partial<Record<JobId, J
   return out;
 }
 
-/** 14잡 전부의 유효 정책. llm을 이미 읽었으면 넘겨 한 번 덜 읽는다(데몬 틱마다 부른다). */
+/** 13잡(judge 은퇴 전 14) 전부의 유효 정책. llm을 이미 읽었으면 넘겨 한 번 덜 읽는다(데몬 틱마다 부른다). */
 export async function loadJobPolicies(db: Db, llm?: LlmPolicy): Promise<Record<JobId, EffectiveJobPolicy>> {
   const global = llm ?? (await loadLlmPolicy(db));
   const rows = await loadJobPolicyRows(db);

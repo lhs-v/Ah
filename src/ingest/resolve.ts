@@ -20,7 +20,7 @@ const defaultDeps: Deps = { byId: s2ByArxivId, byTitle: s2MatchByTitle, arxiv: a
 export type ResolvedMeta = { meta: PaperMeta; source: MetaSource };
 
 /** 사슬 3단 — PDF 첫 페이지에서 추정한 제목 하나뿐인 메타. S2·arXiv 칸은 전부 비어 있고,
- *  arxivId는 (있다면) 주간 fillS2ForFallbackPapers가 나중에 S2를 붙일 유일한 실마리다. */
+ *  arxivId는 (있다면) s2 잡의 fillS2ForFallbackPapers가 나중에 S2를 붙일 유일한 실마리다. */
 function pdfOnlyMeta(title: string, arxivId: string | null): PaperMeta {
   return {
     s2Id: null,

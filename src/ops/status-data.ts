@@ -3,7 +3,7 @@
  *
  * 대기열(③): 인용 확인·인박스 여정·needsLlm·형식 미인식·venue 수동 확정 후보. 각 화면 딥링크.
  *  - unrecognizedStyle은 rebuild 결과라 매 렌더 재계산이 부담 → 가장 최근 rebuild job_run.summary에서
- *    읽는다(§8 "주간 영속 기록은 §10 job_runs" 그대로 — job_runs가 이 값의 영속 저장소).
+ *    읽는다(§8 "영속 기록은 §10 job_runs" 그대로 — job_runs가 이 값의 영속 저장소).
  */
 import { cache } from "react";
 import { and, count, desc, eq, isNotNull, isNull, or } from "drizzle-orm";
@@ -83,7 +83,7 @@ export type FailedPaper = {
 // 뱃지 합산 대상 = 사람 몫 2덱(인용 확인 · 인박스 여정). venue 후보는 **별도 키**다(§6.1) —
 // 게재처 확정은 카드가 하나씩 뜨는 /status 덱이고 여정과 단위가 달라(논문 vs 게재처 문자열) 합치면
 // "지금 몇 편 남았나"를 속인다. 인박스 수는 카드 수가 아니라 **여정에 남은 논문 수**다(loadJourneyQueue).
-// needsLlm(수동 실행으로 소진)·unrecognizedStyle(지표)은 화면 행동이 없어 뱃지 총량에서 제외 —
+// needsLlm(/reconcile 인용 중요도 덱 — 선택)·unrecognizedStyle(지표)은 화면 행동이 없어 뱃지 총량에서 제외 —
 // /status 대기열 표에는 그대로 남는다.
 export type OpsQueueCounts = {
   citations: number; // 인용 확인 pending → /reconcile

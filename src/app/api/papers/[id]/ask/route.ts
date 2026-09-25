@@ -24,7 +24,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     return Response.json({ answer: result.text, provider: result.provider, model: result.model, ms: Date.now() - started });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    // 프로바이더 에러(예: ollama "model not found")를 논문 404로 오분류하지 않도록 정확히 매칭
+    // 공급자 에러(claude/codex CLI 실패·한도 문구)를 논문 404로 오분류하지 않도록 정확히 매칭
     if (/^paper .+ not found$/.test(message)) return Response.json({ error: message }, { status: 404 });
     return Response.json({ error: message }, { status: 502 });
   }

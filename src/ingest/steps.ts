@@ -167,7 +167,7 @@ export function makeSteps(
           // 띄우지 않고, 동시에 override 래치를 소진시킨다.
           ...(source === "manual" ? { metaConfirmedAt: new Date() } : {}),
           // S2를 실제로 읽은 경로에서만 찍는다 — 폴백(arxiv_api·pdf_only)은 null로 남겨 두어야
-          // 주간 fillS2ForFallbackPapers(harvest.ts)가 "아직 S2 없음"을 알아본다.
+          // s2 잡의 fillS2ForFallbackPapers(harvest.ts)가 "아직 S2 없음"을 알아본다.
           ...(meta.s2Id ? { s2FetchedAt: new Date() } : {}),
         })
         .where(eq(papers.id, paperId));
@@ -267,7 +267,7 @@ export function makeSteps(
       //  붙인 첫 태스크, 없으면 노트 연결 제안의 첫 태스크가 자동으로 맡는다. 추정 후보를 인박스에
       //  쌓아 사람에게 묻지 않는다.)
       // §9 venue 단건 조인 — 별도 스텝 대신 외부수확 스텝 말단에 동승(체인 변경 최소화).
-      // conference_syncs가 비면 즉시 no-op(테스트 무영향), 실패는 무해 — 주간 conferences가 안전망.
+      // conference_syncs가 비면 즉시 no-op(테스트 무영향), 실패는 무해 — conferences 잡(14일)이 안전망.
       try {
         await resolveVenueForPaper(db, deps.confFilter ?? hfFilterArxiv, paperId);
       } catch {

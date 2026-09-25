@@ -2,7 +2,7 @@
  * 벤치마크 검증기 조립(팩토리) — E-Task 3 이사분(스펙 §4 이사): run-verify.ts에 동거하던 벤치마크
  * 구체물(createBenchmarkVerifier·BenchmarkVerifier 타입·defaultHttpCheck)을 benchmark/ 아래로
  * (defaultHttpCheck는 저자 T3에서 src/verify/http-check.ts로 재이사 — 재수출).
- * 러너(run-verify)는 이제 T·V 불문 VERIFIER_FACTORIES 목록 루프만 갖고, 구체 조립은 전부 여기 산다.
+ * 러너(src/jobs/runners/verify.ts — kind별 잡)는 T·V 불문 VERIFIER_FACTORIES에서 꺼내 쓰기만 하고, 구체 조립은 전부 여기 산다.
  * 계약 적합의 컴파일 타임 핀은 verifier.ts의 VERIFIER_FACTORIES 등록(대입 — 메서드 이변성)이다.
  */
 import type { Db } from "@/db/client";

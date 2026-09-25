@@ -177,7 +177,7 @@ export async function applyAuthorVerdict(db: Db, target: AuthorTarget, verdict: 
         s2AuthorId: candidate, s2IdAliases, name: norm.name, aliases: norm.aliases, identityVerdict: "corrected",
         // currentAffiliation은 **쓰지 않는다**(리뷰 라운드 1 Minor 1): 이 회차의 "절·links 무쓰기"와 같은 이유로,
         // 정체성이 틀린 재료(남의 S2 프로필)로 뽑은 LLM 소속도 싣지 않는다 — 다음 refresh 회차가 쓴다.
-        // C 컬럼은 null로만(남의 수치·논문 목록을 남기지 않는다 — 다음 주간 수확이 author_fetched_at IS NULL로 채운다).
+        // C 컬럼은 null로만(남의 수치·논문 목록을 남기지 않는다 — 다음 authors 잡 수확이 author_fetched_at IS NULL로 채운다).
         hIndex: null, paperCount: null, citationCount: null, authorFetchedAt: null,
         s2Affiliations: [], s2Homepage: null, profileSnapshot: null, profileSnapshotAtRefresh: null,
       }).where(eq(authors.id, target.authorId)).returning();

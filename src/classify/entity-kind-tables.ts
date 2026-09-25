@@ -168,8 +168,8 @@ export const ENRICH_ALLOWED_TOOLS: Record<EntityKind, readonly string[] | undefi
 };
 
 /**
- * kind별 보강 스케줄(저자 사이클 §6). Pass D 게이트(enrich-targets.ts selectEnrichTargetsWithStats)가
- * `ENTITY_KINDS`를 전수 순회하므로, enum에 kind를 넣는 순간 그 kind는 **주간 Pass D에 자동 편입**된다.
+ * kind별 보강 스케줄(저자 사이클 §6). enrich 게이트(enrich-targets.ts selectEnrichTargetsWithStats)가
+ * `ENTITY_KINDS`를 전수 순회하므로, enum에 kind를 넣는 순간 그 kind는 **enrich 잡 대상에 자동 편입**된다.
  * 저자는 결정 5(LLM 프로필 갱신은 버튼만 · 주기 없음)라 그 기본 상태가 곧 위반이다 — 여기서 on_demand로
  * 답하고, `PeriodicKind`가 EnrichTarget.kind를 좁혀 author를 Pass D 경로(buildEnrichPrompt·runEnrich·
  * ingestEnrich·collectEnrichExcerpts)에 넘기는 코드가 **tsc에서** 빨개진다. 새 kind는 여기서 스케줄을

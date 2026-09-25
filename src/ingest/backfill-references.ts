@@ -10,7 +10,7 @@ const THROTTLE_MS = 1_100; // S2 1 rps 준수 (키 보유 기준)
  * 잡 큐를 쓰지 않는 이유(07 당시): references→graph→wiki 체인이 전 논문 위키를 LLM으로
  * 재생성했다(수 시간 낭비 + 덮어쓰기). wiki 스텝은 08-22 제거(S-Task B2)됐지만 "수집만 한다"는
  * 결정은 유지 — 지금도 체인을 타면 전 논문 semantic 엣지 재계산이 무익하게 돈다.
- * (07-18 단일 원천화: 새 참조의 지도 반영은 주간 buildCitationsForCorpus 몫 — 엣지 재계산 제거.)
+ * (07-18 단일 원천화: 새 참조의 지도 반영은 rebuild 잡 buildCitationsForCorpus 몫 — 엣지 재계산 제거.)
  * idempotent: 이미 references가 있거나 관련 잡이 걸린 논문은 스킵. 개별 실패는 로그 후 계속.
  * 워커와 동시 rebuild가 겹쳐 Postgres 데드락이 나면 한쪽 tx만 중단 — 데이터 손상은 없고
  * 그 논문의 엣지만 다음 재계산 트리거까지 낡은 상태로 남는다(1.1s/2s 타이밍상 창은 극히 좁음). */

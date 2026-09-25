@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
     }
 
     // §9 학회 라벨(07-18): POST {conferences:true, maxScans?} — 첫 실행(백필)은 maxScans 99로
-    // 전 학회 1회 완주, 이후는 sha 변경분만. 주간 기본은 harvestConferences DEFAULT_MAX_SCANS.
+    // 전 학회 1회 완주, 이후는 sha 변경분만. 잡 회차 기본은 harvestConferences DEFAULT_MAX_SCANS.
     if (body?.conferences === true) {
       const maxScans = typeof body?.maxScans === "number" ? body.maxScans : undefined;
       const report = await harvestConferences(db, confHarvestDeps, maxScans != null ? { maxScans } : undefined);

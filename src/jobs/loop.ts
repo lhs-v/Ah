@@ -263,7 +263,7 @@ export async function runLoopStep(d: LoopDeps, exclude: ReadonlySet<JobId> = new
     throw new Error(msg);
   }
   if (!meta.usesProvider && outcome.result.status === "blocked") {
-    // 공급자를 안 쓰는 잡(Ollama·수확)은 공급자 한도로 막힐 수 없다 — blocked는 러너의 계약 위반이다.
+    // 공급자를 안 쓰는 잡(수확 6종)은 공급자 한도로 막힐 수 없다 — blocked는 러너의 계약 위반이다.
     // limit을 합성하면 `limit:<전역 공급자>` 행이 생겨 화면이 공급자 정지 추정 재료로 오독한다 → failed로 정규화.
     outcome = normalizeNoProviderBlocked(outcome);
   }
@@ -276,7 +276,7 @@ export async function runLoopStep(d: LoopDeps, exclude: ReadonlySet<JobId> = new
     return { kind: "empty", jobId };
   }
   const status = outcome.result.status;
-  // 링 집행: 단위 = ok·partial·failed면 1(blocked는 호출이 안 끝났다), 회차 = 처리한 수(judge의 판정 수 — Task 4).
+  // 링 집행: 단위 = ok·partial·failed면 1(blocked는 호출이 안 끝났다), 회차 = 처리한 수(runRound의 unitCount — curate는 calls · Task 4).
   const units = outcome.kind === "unit" ? (status === "blocked" ? 0 : 1) : outcome.result.unitCount;
   d.afterStep(jobId, { units, calls }, now);
   let pausedUntil: Date | null = null;

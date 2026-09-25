@@ -1,7 +1,7 @@
 /**
  * 검증기(verifier) 계약 — 검증 라인 스펙 §3(2026-08-15-verification-line-design.md)의 코드 자리.
- * E-Task 3(확장 준비 스펙 §4)에서 auto 버킷 인입·집계 어휘·로그 훅까지 계약에 올렸다 — 러너(V 큐,
- * src/verify/run-verify.ts)는 T·V를 모른 채 VERIFIER_FACTORIES 목록을 돌며 예산과 순서만 배분한다.
+ * E-Task 3(확장 준비 스펙 §4)에서 auto 버킷 인입·집계 어휘·로그 훅까지 계약에 올렸다 — 러너
+ * (src/jobs/runners/verify.ts — kind별 잡 verify.<kind>, 라운드로빈)는 T·V를 모른 채 VERIFIER_FACTORIES에서 자기 검증기를 꺼내 돈다.
  *
  * 검증기 하나는 **조각들의 계약**이다(Pass D의 게이트→프롬프트→파서→인입과 같은 정신 — 각 조각은
  * 독립 테스트 가능해야 한다).

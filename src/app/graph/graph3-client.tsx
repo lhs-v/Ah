@@ -3238,7 +3238,7 @@ function StatsPanel({
               )}
               <div>
                 <span style={{ fontSize: 15, fontWeight: 700, color: "var(--accent-gold)" }}>{stats.pendingCitations}</span>
-                <span style={{ color: "var(--muted)", fontSize: 11 }}> 재검토 대기(needsLlm)</span>
+                <span style={{ color: "var(--muted)", fontSize: 11 }}> 인용 확인 대기</span>
               </div>
             </div>
           </div>

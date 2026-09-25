@@ -7,6 +7,7 @@ import { describe, it, expect } from "vitest";
 import { buildEntityMap, type BuildInput } from "@/entity-map/build";
 import { AUTHOR_MIN_PAPERS, HULL_MIN_MEMBERS, INST_MIN_PAPERS, MAP_H, MAP_W } from "@/entity-map/vocab";
 import { ANCHOR_HUES } from "@/anchors/palette";
+import { AUTHOR_ENTITY_MIN_PAPERS } from "@/db/schema";
 import type { EntityMap } from "@/entity-map/types";
 
 type P = BuildInput["papers"][number];
@@ -192,6 +193,7 @@ describe("buildEntityMap", () => {
     expect(ids(buildEntityMap(thresholdWorld({ minPapers: 1 })))).toEqual(["a", "b", ...SMALL]);
     expect(ids(buildEntityMap(thresholdWorld({ minPapers: 3 })))).toEqual(["a"]);
     expect(AUTHOR_MIN_PAPERS).toBe(3);
+    expect(AUTHOR_MIN_PAPERS).toBe(AUTHOR_ENTITY_MIN_PAPERS); // 같은 뜻의 사본(vocab import 0 규율) — 기관 문턱(2 vs 3)은 뜻이 달라 핀하지 않는다
     const author = buildEntityMap(thresholdWorld({ lens: "author" }));
     expect(ids(author)).toEqual(["a"]);
     expect(author.nodes[0].kind).toBe("author");

@@ -2,8 +2,8 @@
 // 하나뿐이다). src/wiki/가 이 파일만 남았지만 옮기지 않고 여기 둔다:
 //   ① 이 모듈은 범용 slugify가 아니라 위키 전용이다 — parseWikiLinks는 [[...]] 위키 링크 문법을
 //      파싱하고, slugify는 그 링크·페이지 slug 규칙이다. 중립 위치(lib/ 등)로 옮기면 이름이 덜
-//      정확해지고 "아무 데나 쓰는 slugify"로 오용되기 쉽다 — classify/evolution.ts는 규칙이 다른
-//      자기 slugify를 따로 갖고 있고, 둘이 섞이면 슬러그 드리프트가 조용히 생긴다.
+//      정확해지고 "아무 데나 쓰는 slugify"로 오용되기 쉽다 — 다른 모듈의 slugify는 규칙이 달라
+//      (harvest-cwc benchmarkSlug 등) 둘이 섞이면 슬러그 드리프트가 조용히 생긴다.
 //   ② 남긴 wiki_pages·wiki_links 테이블(백업 storage/backup-wiki-relations-2026-07-13.sql)과
 //      corpus/cleanup·dedupe·delete-paper의 삭제 경로와 같은 복원 표면에 속한다. 파서를 그 옆에
 //      두는 편이 부활 시 한자리에서 보인다.

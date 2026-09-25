@@ -25,16 +25,16 @@ export function identityBadge(verdict: IdentityVerdict | null): string {
 export const AUTO_FAILED_BADGE = "자동 처리 3회 실패 — 갱신/재검증 버튼으로 재시도";
 
 /**
- * 재검증 버튼의 성공 문구(스펙 §5.3 · §13 "버튼이 죽어 보임") — 응답 warning(예산 0)이 있으면 **그것이
- * 먼저다**: 다음 회차에 처리된다고 말해 놓고 예산 0이라 아무 일도 안 일어나면 그게 죽어 보이는 버튼이다.
+ * 재검증 버튼의 성공 문구(스펙 §5.3 · §13 "버튼이 죽어 보임") — 응답 warning(공급자 한도 정지 안내)이 있으면
+ * **그것이 먼저다**: 다음 회차에 처리된다고 말해 놓고 공급자가 멈춰 아무 일도 안 일어나면 그게 죽어 보이는 버튼이다.
  * warning이 없을 때만 스냅샷 유무로 갈린다(correct 되돌리기 직후엔 profile_snapshot이 null이라 최초 버킷
- * 술어가 스냅샷을 요구해 다음 주간 수확 뒤에 선정된다).
+ * 술어가 스냅샷을 요구해 다음 authors 잡 회차 뒤에 선정된다).
  */
 export function reverifyMessage(warning: string | undefined, snapshotPresent: boolean): string {
   const tail = warning
     ?? (snapshotPresent
       ? "다음 러너 회차에 처리됩니다"
-      : "재수확 대기(다음 주간 수확 또는 /api/harvest {authors:true} 뒤 선정)");
+      : "재수확 대기(저자 프로필 잡 — 7일 주기 · 잡 관리에서 [지금 실행] — 뒤 선정)");
   return `재검증을 요청했습니다 — ${tail}`;
 }
 

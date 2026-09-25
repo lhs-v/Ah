@@ -2,7 +2,7 @@
 // 우선순위: 차단(kind별) > failed > running > requested > done > idle. 재료는 각 kind의 detail 쿼리가 읽어 내려준다:
 //   running = job_runs "verify.<kind>" 열린 행(finishedAt null = 단위 진행 중 — 판정 R38; 버킷 행이라 요청 시각과 비교하지 않는다)
 //   done    = latestLlmReview(kind) — no_change 포함 최신 1행
-// 웹은 플래그 + 잡 수동 요청(verify.<kind>)만 세우고 상주 러너가 다음 단위로 처리한다(RUNNER_TIMING_NOTE — F-2 관례: 웹은 LLM을 안 부른다).
+// 웹은 플래그 + 잡 수동 요청(verify.<kind>)만 세우고 상주 러너가 다음 단위로 처리한다(RUNNER_TIMING_NOTE — F-2 관례: 갱신·검증 경로는 웹이 LLM을 안 부른다 — qa 질문·해설만 예외).
 // 차단은 **모든 상태보다 앞선다**: 저자는 정체성 ambiguous(의심스러운 정체성으로 definition·links를 쓰게 된다),
 // 기관은 흡수됨(merged_into — 갱신해야 할 정본은 흡수처다). 두 갈래 다 API 409와 한 쌍이고, 탈출구를 문구가 말한다.
 // kind가 늘면 Record<RefreshKind, …> 표가 tsc에서 깨진다(entity-kind-ui.ts 전수성 규율 동형).

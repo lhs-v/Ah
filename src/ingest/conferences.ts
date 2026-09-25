@@ -1,5 +1,5 @@
 /** ai-conferences 조인(§9, 07-18) — 학회별 accepted 목록(HF ai-conferences 데이터셋)과 서재를
- * arxiv_id로 조인해 "ICLR 2025 · oral" 라벨을 만든다. 비용 재설계(§9): 주간은 목록 1 + sha ~10요청
+ * arxiv_id로 조인해 "ICLR 2025 · oral" 라벨을 만든다. 비용 재설계(§9): 정기 회차(conferences 잡 14일)는 목록 1 + sha ~10요청
  * (변경 감지만), 전량 스캔(학회당 rows 페이징 ~25요청)은 신규 학회·리비전 변경 시에만.
  * 실측 검증(07-18): CWC /conferences/ 10개(tier-a)·hub API sha·datasets-server /rows·/filter where. */
 import { and, desc, eq, isNotNull, isNull, notInArray } from "drizzle-orm";
@@ -20,17 +20,17 @@ export type ConfDeps = {
    * 필터 후(rows) 길이로 판정하면 비-arXiv 행 100개 연속 페이지에서 조기 종료 후 sha까지
    * 기록돼 잔여분이 리비전 변경 전까지 무음 결손된다. */
   rowsPage: (hfDataset: string, offset: number, length: number) => Promise<{ rows: ConfRow[]; total: number; rawCount: number }>;
-  /** 미라벨 재시도용(주간) — cwc 스텝 단건 실패의 영구 유실 방지 안전망(07-18 리뷰). */
+  /** 미라벨 재시도용(정기 회차) — cwc 스텝 단건 실패의 영구 유실 방지 안전망(07-18 리뷰). */
   filter?: (hfDataset: string, arxivId: string) => Promise<ConfRow | null>;
 };
 export type ConfReport = {
   conferences: number; scanned: string[]; deferred: number;
   matched: number; labeled: number; unlabeled: number; retried: number; errors: string[];
 };
-/** 주간 미라벨 재시도 상한 — 최근 업로드분 위주(학회당 /filter라 편당 ~10요청). */
+/** 정기 회차 미라벨 재시도 상한 — 최근 업로드분 위주(학회당 /filter라 편당 ~10요청). */
 export const RETRY_UNLABELED_LIMIT = 5;
 
-/** 주간 1회당 전량 스캔 상한 — datasets-server 예의(첫 백필은 수동 POST가 99로 호출해 1회 완주). */
+/** 정기 회차 1회당 전량 스캔 상한 — datasets-server 예의(첫 백필은 수동 POST가 99로 호출해 1회 완주). */
 export const DEFAULT_MAX_SCANS = 3;
 const PAGE_LEN = 100;
 
@@ -96,7 +96,7 @@ export async function harvestConferences(db: Db, deps: ConfDeps, opts?: { maxSca
       continue;
     }
     const prev = syncOf.get(conf.slug);
-    if (sha && prev?.sha === sha) continue; // 변경 없음 — 스캔 생략(주간 상시 경로)
+    if (sha && prev?.sha === sha) continue; // 변경 없음 — 스캔 생략(정기 회차 상시 경로)
     if (report.scanned.length >= maxScans) {
       report.deferred++; // 상한 초과 — 다음 주기로 이월(스캔 안 했으니 sha 미기록 → 재시도 보장)
       continue;
@@ -156,7 +156,7 @@ export async function harvestConferences(db: Db, deps: ConfDeps, opts?: { maxSca
   }
 
   // 미라벨 재시도(07-18 리뷰): 종료된 학회는 sha가 안 바뀌어 재스캔이 없다 — 업로드 cwc 스텝의
-  // /filter 단건이 실패하면 라벨이 영구 유실되던 구멍을 주간이 소량(최근 업로드 순) 메운다.
+  // /filter 단건이 실패하면 라벨이 영구 유실되던 구멍을 정기 회차가 소량(최근 업로드 순) 메운다.
   if (deps.filter) {
     const unlabeled = await db
       .select({ id: papers.id })
@@ -191,7 +191,7 @@ export async function resolveVenueForPaper(
     try {
       row = await filter(s.hfDataset, p.arxivId);
     } catch {
-      continue; // 개별 실패는 다음 학회로 — 주간 스캔이 안전망
+      continue; // 개별 실패는 다음 학회로 — 다음 회차 스캔이 안전망
     }
     if (!row) continue;
     const venueId = await upsertVenue(db, { slug: venueSlug(s.shortName), shortName: s.shortName, fullName: s.shortName, kind: "conference" });
@@ -206,7 +206,7 @@ const CWC_BASE = "https://paperswithcode.co/api/v1";
 const DS_BASE = "https://datasets-server.huggingface.co";
 const UA = { "user-agent": "paper-wiki/1.0 (personal library)" };
 // datasets-server 실측(07-18): 무페이싱 연속 /rows는 첫 학회(~19페이지) 후 일괄 429 —
-// 리포 관례(cwcGet)대로 게이트+백오프. 백필 250요청 × 1.2s ≈ 5분(1회성), 주간 상시는 ~11요청.
+// 리포 관례(cwcGet)대로 게이트+백오프. 백필 250요청 × 1.2s ≈ 5분(1회성), 정기 회차 상시는 ~11요청.
 const dsGate = makeRateGate(1200);
 const DS_MAX_RETRIES = 5;
 

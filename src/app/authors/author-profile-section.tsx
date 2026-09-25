@@ -2,7 +2,7 @@
 // verdict별 문구: ambiguous(정체성 미확정 — 절 미저장이 계약 §5.1) · corrected(교정 회차는 절을 쓰지 않는다 —
 // 버킷 2가 스냅샷 후 첫 프로필을 자동 작성) · 그 외 "아직 프로필이 없습니다". 벤치마크 상세 정의 블록 동형.
 //   ⚠ corrected 문구는 **profile_snapshot_at_refresh가 아직 null일 때만** — 그 값이 섰다는 것은 갱신 회차가
-//     이미 돌았다는 뜻이라(§8.4 base 갱신) "다음 주간 수확 후 자동 작성"은 거짓 약속이 된다. 그 경우엔
+//     이미 돌았다는 뜻이라(§8.4 base 갱신) "다음 저자 프로필 잡 뒤 자동 작성"은 거짓 약속이 된다. 그 경우엔
 //     일반 문구로 떨어뜨린다(절이 잠겼거나 no_change로 끝난 것 — 사용자가 갱신 버튼을 다시 누를 수 있다).
 
 import type { AuthorDetail } from "@/classify/lens-queries";
@@ -23,7 +23,7 @@ export function AuthorProfileSection({ detail: d }: { detail: AuthorDetail }) {
   const text = d.identityVerdict === "ambiguous"
     ? "정체성 미확정 — 프로필 생략"
     : d.identityVerdict === "corrected" && d.profileSnapshotAtRefresh == null
-      ? "교정됨 — 다음 주간 수확 후 자동 작성"
+      ? "교정됨 — 다음 저자 프로필 잡 뒤 자동 작성"
       : "아직 프로필이 없습니다.";
   return <p style={{ fontSize: 14, color: "var(--muted)", marginTop: 16 }}>{text}</p>;
 }

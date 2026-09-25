@@ -9,13 +9,13 @@
  *
  * **최신 행부터(LIFO)** — 아직 안 되돌린 llm 행이 대상보다 뒤에 있으면 409로 끊는다(무쓰기). 옛 행의
  * before 6키만 복원하면 원장이 현실과 갈라진다: verify(before A) → correct(A→B · C 컬럼 null · 이후
- * 주간 수확이 B의 지표로 채움) 뒤에 1행을 되돌리면 s2=A는 돌아오는데 isCorrect가 false라 B의 h-index·
+ * authors 잡 수확이 B의 지표로 채움) 뒤에 1행을 되돌리면 s2=A는 돌아오는데 isCorrect가 false라 B의 h-index·
  * 스냅샷이 A 위에 남고 verdict는 corrected, 2행은 여전히 "서 있는" 행으로 보인다. 되돌리기를 스택으로
  * 두면 각 단계가 자기 before로만 되감긴다. 동시각(PGlite ms 해상도)은 id로 가른다.
  *
  * 복원 = before 스냅샷의 **6키만**(s2AuthorId·s2IdAliases·name·aliases·currentAffiliation·links). 대칭이라
  * 옛 id는 alias에서 빠지고 현 id는 alias에 들어가지 않는다. correct 되돌리기는 추가로 C 컬럼을 null
- * (지표 4·s2 층·스냅샷 2 — 교정과 같은 집합: 그 사이 주간 수확이 채운 "새 인물"의 수치를 남기지 않는다)
+ * (지표 4·s2 층·스냅샷 2 — 교정과 같은 집합: 그 사이 authors 잡 수확이 채운 "새 인물"의 수치를 남기지 않는다)
  * + identity_verdict 'reverted'. verify·profile_set 되돌리기는 verdict·지표를 안 건드린다(§5.4 ③).
  *
  * **identity_checked_at 유지** — 내리면 최초 버킷에 재선정되어 같은 교정을 다시 한다(자동 재교정 루프).

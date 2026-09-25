@@ -1,7 +1,7 @@
 /**
  * 개념(`methods`)·분야(`tasks`) 설명의 두 층을 읽는 단일 접근점.
  *
- * - `description` = **CWC 원천의 정직한 사본**. 주간 재수확(`harvest-cwc.ts`)이 자유롭게 덮어쓴다.
+ * - `description` = **CWC 원천의 정직한 사본**. cwc 잡 재수확(`harvest-cwc.ts`)이 자유롭게 덮어쓴다.
  *   우리가 여기에 쓰면 다음 cwc 수확 회차(상주 러너의 주기 잡 — 7일)에 사라진다.
  * - `curated` = **우리 층**. 재수확이 닿지 않는 `entity_sections`의 `definition` 절에서 온다.
  *   (2026-08-05 이전에는 `methods/tasks.curated_description` 컬럼이었다. 그 컬럼은 이 절로 이관하고

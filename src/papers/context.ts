@@ -1,9 +1,9 @@
-export const MAX_CONTEXT_CHARS = 60_000; // ollama num_ctx=32768과 짝 — 초과 시 서버가 프롬프트를 앞에서 자른다
+export const MAX_CONTEXT_CHARS = 60_000; // 본문 문맥 상한(문자). 구 Ollama num_ctx=32768과 짝이던 값(Ollama 텍스트 생성은 2026-09-24 은퇴) — 현행 claude/codex CLI 창에는 여유가 있지만 프롬프트 크기·지연을 묶는 상한으로 유지
 
 /**
  * 논문 본문을 LLM 프롬프트용 문맥으로 조립한다. QA(ask)와 위키 생성이 공유.
  * maxChars: 프롬프트에 본문 외 블록(인용 컨텍스트 등)이 붙는 호출자는
- * 전체 예산에서 그만큼을 뺀 값을 넘겨야 한다 — 아니면 ollama가 앞에서 자른다.
+ * 전체 예산에서 그만큼을 뺀 값을 넘겨야 한다 — 아니면 프롬프트 전체가 이 상한을 넘는다.
  */
 export function buildPaperContext(
   paper: { pages: string[] | null; fullText: string | null },

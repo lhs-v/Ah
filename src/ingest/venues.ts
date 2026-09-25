@@ -71,7 +71,7 @@ export async function upsertVenue(db: Db, v: VenueInput): Promise<string> {
   return again!.id;
 }
 
-/** S2 publicationVenue 적용의 단일 관문(§9) — 배선 지점(업로드 metadata·주간 재수확)이 공유. */
+/** S2 publicationVenue 적용의 단일 관문(§9) — 배선 지점(업로드 metadata·s2 잡 재수확)이 공유. */
 export async function applyS2Venue(db: Db, paperId: string, pv: S2PublicationVenue | null): Promise<boolean> {
   if (!pv) return false;
   const venueId = await upsertVenueFromS2(db, pv);

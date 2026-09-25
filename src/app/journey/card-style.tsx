@@ -1,7 +1,7 @@
 "use client";
 
 // 여정 카드 공용 셸·버튼(구 app/inbox/inbox-client.tsx의 Card·btn을 바이트 이동한 것 — 새 토큰 발명 없음).
-// 카드 4종·목록 행·논문 페이지 collapsed가 같은 문법을 쓰게 하는 한 곳.
+// 카드 2종(repair·meta)·목록 행·논문 페이지 collapsed가 같은 문법을 쓰게 하는 한 곳.
 import type { CSSProperties, ReactNode } from "react";
 
 export function Card({ children, emphasis = false }: { children: ReactNode; emphasis?: boolean }) {

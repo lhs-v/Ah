@@ -49,9 +49,9 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
     })
     .where(eq(papers.id, paperId));
   // §9 venue 정본 — publicationVenue(약칭·유형)를 단일 관문으로 적용(arXiv.org 가드 내장).
-  // 게재 전환(arXiv→학회/저널)이 주간 재수확에서 자동 반영되는 경로(R1 Nature 실증과 동일 문법).
+  // 게재 전환(arXiv→학회/저널)이 s2 잡 재수확에서 자동 반영되는 경로(R1 Nature 실증과 동일 문법).
   await applyS2Venue(db, paperId, meta.publicationVenue);
-  // 피인용 급증 소식(§9 소비자, 07-18): 주간 재수확 시점 비교 — 임계는 events 모듈 단일 원천.
+  // 피인용 급증 소식(§9 소비자, 07-18): s2 잡 재수확 시점 비교 — 임계는 events 모듈 단일 원천.
   // 고수위 게이트: 과거 급증 도달값 이하로는 재방출 금지(하락 후 복원의 거짓 급증·동일 수위 스팸 방지).
   const highWater = isCitationSurge(p.citationCount, meta.citationCount) ? await citationSurgeHighWater(db, paperId) : null;
   if (
@@ -155,7 +155,7 @@ export async function harvestAuthorProfiles(db: Db, deps: AuthorHarvestDeps, pac
         updated++;
       }
     } catch {
-      // 실패 개별 무시 — 다음 진행(다음 주간이 다시 집는다)
+      // 실패 개별 무시 — 다음 진행(다음 회차가 다시 집는다)
     }
     if (paceMs) await new Promise<void>((r) => setTimeout(r, paceMs));
   }
@@ -174,7 +174,7 @@ export type S2FillDeps = {
  *
  * arxiv_api·pdf_only로 들어온 논문은 s2Id가 없어 harvestBatch 대상 선정(isNotNull s2Id)에 영영
  * 안 잡힌다 — S2가 나중에 그 논문을 색인해도 계량·venue·tldr이 영원히 빈 채로 남는다는 뜻이다.
- * 주간 s2 스텝 **앞**에서 arXiv ID로 한 번 두드린다.
+ * s2 잡 회차 **앞**에서 arXiv ID로 한 번 두드린다.
  *
  * **회전**(리뷰 라운드 1 Important): 폴백 논문에게 `s2_fetched_at`은 "마지막 S2 **시도** 시각"이다
  * (수확 완료 시각이 아니다 — 애초에 s2Id가 없어 harvestBatch 대상이 아니었다). 성공·실패 모두 찍고
@@ -254,7 +254,7 @@ export async function fillS2ForFallbackPapers(db: Db, deps: S2FillDeps, limit: n
         await db.update(papers).set({ s2FetchedAt: attemptedAt }).where(eq(papers.id, t.id));
       }
     } catch {
-      // 쓰기 실패도 개별 무시 — 다음 논문으로(다음 주간이 다시 집는다)
+      // 쓰기 실패도 개별 무시 — 다음 논문으로(다음 회차가 다시 집는다)
     }
     if (deps.paceMs) await new Promise((r) => setTimeout(r, deps.paceMs));
   }

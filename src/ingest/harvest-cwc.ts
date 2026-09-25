@@ -21,7 +21,7 @@ export function countDescriptionChanges(items: DescriptionChange[]): number {
 
 /**
  * 재수확이 바꾼 원천 설명 수를 activity_log에 한 줄로 남긴다(새 테이블 없음).
- * 0건이면 남기지 않는다 — 주간 러너가 매주 "0건"을 쌓으면 로그가 소음이 된다.
+ * 0건이면 남기지 않는다 — cwc 잡이 회차마다 "0건"을 쌓으면 로그가 소음이 된다.
  */
 export async function logCwcDescriptionChanges(
   db: Db,
@@ -69,7 +69,7 @@ export async function syncCwcTaxonomy(
     });
   }
   for (const t of ts) {
-    // 이 파일은 **entity_sections에 절대 쓰지 않는다** — 그게 우리 층이고, 주간 러너(일요일 03:00)가
+    // 이 파일은 **entity_sections에 절대 쓰지 않는다** — 그게 우리 층이고, 재수확(cwc 잡)이
     // 우리가 쓴 설명을 조용히 지우는 것을 막는 것이 층 분리의 이유다. description은 CWC 원천의
     // 사본이라 덮어써도 된다(2026-08-04 층 분리 → 08-05 컬럼→절 이관).
     // 계약: tests/ingest/harvest-cwc.test.ts "재수확 불가침 계약 — entity_sections(우리 층)".
@@ -122,8 +122,8 @@ export async function seedCwcMethods(
 
 /** benchmark_dataset 표기 → slug(소문자·비영숫자→대시·연속 대시 접기·앞뒤 대시 제거).
  * 지역 함수를 두는 근거: 이 저장소의 slugify는 모듈마다 자기 규칙의 지역 함수다 —
- * wiki/slug.ts의 것은 위키 전용(한글 등 유니코드 문자 보존·머리주석이 타 모듈 재사용을 금함),
- * classify/evolution.ts의 것도 자기 규칙(24자 절단·fallback)의 비공개 함수. 섞으면 슬러그
+ * wiki/slug.ts의 것은 위키 전용(한글 등 유니코드 문자 보존·머리주석이 타 모듈 재사용을 금함).
+ * 섞으면 슬러그
  * 드리프트가 조용히 생긴다(wiki/slug.ts:3-6 주석). 여기 규칙은 개념 slug 관례(schema §benchmarks 주석). */
 function benchmarkSlug(name: string): string {
   return name

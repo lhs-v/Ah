@@ -18,9 +18,9 @@ const COMMON_SECTION_LABEL: Record<SectionKey, string> = {
   definition: "정의·핵심 아이디어", history: "역사와 변형", usage: "서재에서의 쓰임", related: "관련 개념과 차이",
 };
 
-/** kind → 절 화면 라벨(저자 사이클 §9 ④). 저자 페이지의 두 절은 "정의/내 서재에서"가 아니라 "누구인가/
- *  서재에서의 궤적"이라 라벨이 kind로 갈린다. Record<EntityKind>라 새 kind가 오면 여기가 tsc에서 빨개진다
- *  — E 사이클 체크리스트에 없던 **수동 자리였던 것을 tsc 강제 자리로 전환**(7 → 9자리). 소비처:
+/** kind → 절 화면 라벨(저자 사이클 §9 ④). 저자 페이지의 두 절은 "정의·핵심 아이디어/서재에서의 쓰임"이 아니라
+ *  "누구인가/서재에서의 궤적"이라 라벨이 kind로 갈린다. Record<EntityKind>라 새 kind가 오면 여기가 tsc에서 빨개진다
+ *  — E 사이클 체크리스트에 없던 **수동 자리였던 것을 tsc 강제 자리로 전환**(ARCH §2 체크리스트의 "정의 10자리" 참조). 소비처:
  *  entity-sections-view(historyRow·usage h2 — kind 인자)·status/entity-feed(FeedRow.kind). */
 export const SECTION_LABEL_BY_KIND: Record<EntityKind, Record<SectionKey, string>> = {
   method: COMMON_SECTION_LABEL,

@@ -36,7 +36,7 @@ export const JOB_RUN_NAMES = [...JOB_IDS, ...LEGACY_JOB_NAMES] as const;
 export type JobRunName = JobId | LegacyJobName;
 
 /**
- * 잡 회차 종결 어휘(스펙 §5) — ok=성공 · partial=일부 단위 실패/한도 전 중단(백오프 없이 다음 틱)
+ * 잡 회차 종결 어휘(스펙 §5) — ok=성공 · partial=일부 단위 실패/한도 전 중단(1단계 백오프 1h = 틱 리듬 — backoff.ts)
  * · failed=회차 실패(백오프 대상) · blocked=공급자 한도(실패 아님) · aborted=기동 시 좌초 종결.
  * 화면 라벨·색은 src/jobs/status-vocab.ts(T2) 한 벌.
  */

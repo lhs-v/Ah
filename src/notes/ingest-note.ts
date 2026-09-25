@@ -58,11 +58,6 @@ export async function ingestNote(
   await db.insert(paperNotes).values(values).onConflictDoUpdate({ target: paperNotes.paperId, set: values });
 }
 
-/** note_* 인박스 kind 어휘의 집은 E-Task 2부터 note-channels.ts다(채널 축 SSOT — 기술자와 한 몸).
- *  구 소비처의 import 경로를 지키려 여기서 재수출했으나, 09-25 감사 B1 뒤로 이 경로로 import하는 곳은 없다
- *  (재수출 정리는 B3 몫). 값은 한 벌이다. */
-export { KIND_OF, NOTE_INBOX_KINDS } from "./note-channels";
-
 /** Pass B 인입 결과. deposited=인박스 **원장** 적립 건수 — 사람 대기 카드(task·benchmark의 발명 제안)와
  *  개념 자동 승인 원장 행(개념 층 §2.1 — approved·rejected로 착지)의 합이다. 개념이 더는 pending으로
  *  쌓이지 않는 뒤에도 한 칸에 두는 이유: 러너 로그·job_runs.summary(ops/job-runs.ts)가 이 형상을 계약으로

@@ -1,6 +1,6 @@
 /**
  * 저자 프로필 스냅샷(저자 스펙 §3.1 profile_snapshot·§8.2·§8.4) — 순수 함수 3개.
- * C 소유 파생 캐시(repo_stats 2점 창 선례): 주간 수확이 전량 교체하고, K(검증기)는 읽기만 한다.
+ * C 소유 파생 캐시(repo_stats 2점 창 선례): authors 잡 수확이 전량 교체하고, K(검증기)는 읽기만 한다.
  *   pickAuthorSnapshot  — S2 논문 목록 → 인용 상위 10·최근 2년 ≤30 두 표(겹침은 양쪽 — 결정 4).
  *   diffAuthorSnapshots — "마지막 LLM 갱신 이후" 달라진 것(base = profile_snapshot_at_refresh).
  *                         소비 2곳(refresh 프롬프트·페이지 한 줄)이 같은 base를 쓴다.

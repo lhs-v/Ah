@@ -95,7 +95,7 @@ export default async function AuthorsPage(props: { searchParams: Promise<{ from?
         <ProfileAuthorTable rows={profiles} />
       </section>
 
-      {/* 앵커 묶음: 내 Area별 → 앵커별(잔여 꼬리). 키 = anchorId | "residual", 색·라벨·순서는 topAuthors.anchorMeta. */}
+      {/* 앵커 묶음: 앵커별 → 잔여 꼬리. 키 = anchorId | "residual", 색·라벨·순서는 topAuthors.anchorMeta. */}
       {Object.keys(result.byAnchor)
         .sort((a, b) => (result.anchorMeta[a]?.position ?? 99) - (result.anchorMeta[b]?.position ?? 99))
         .map((key) => {

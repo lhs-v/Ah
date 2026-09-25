@@ -14,7 +14,7 @@
  *
  * (i)는 주입 deps라 **트랜잭션 앞**에서 부른다(benchmark/apply.ts "HTTP 실측은 트랜잭션 밖" 관례).
  * 다만 **웹 서버는 S2를 호출하지 않는다**(결정 D4 · §7 (iii) s2Gate 프로세스 싱글턴) — route가
- * `s2AuthorExists: async () => true`를 주입해 실제로는 (ii) 점유 확인만 한다. 오입력 id는 다음 주간
+ * `s2AuthorExists: async () => true`를 주입해 실제로는 (ii) 점유 확인만 한다. 오입력 id는 다음 authors 잡
  * 수확이 404로 드러낸다(지표 null 유지 → 페이지 "재수확 대기"). logic·테스트는 주입형이라 실호출
  * deps를 넣으면 (i)가 그대로 산다.
  */
@@ -73,7 +73,7 @@ export async function setAuthorS2Id(
         identityVerdict: "confirmed",
         identityCheckedAt: row.identityCheckedAt ?? new Date(),
         verifyAttempts: 0,
-        // C 소유 컬럼 — null로만(재수확 예약: 주간 harvestAuthorProfiles의 author_fetched_at IS NULL 술어).
+        // C 소유 컬럼 — null로만(재수확 예약: authors 잡 harvestAuthorProfiles의 author_fetched_at IS NULL 술어).
         hIndex: null, paperCount: null, citationCount: null, authorFetchedAt: null,
         s2Affiliations: [], s2Homepage: null,
         profileSnapshot: null, profileSnapshotAtRefresh: null,

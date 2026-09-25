@@ -112,13 +112,13 @@ describe("AuthorProfileSection — ③", () => {
   });
   it("없으면 verdict별 문구 — ambiguous/corrected/그 외", () => {
     expect(render(<AuthorProfileSection detail={{ ...detail, identityVerdict: "ambiguous" }} />)).toContain("정체성 미확정 — 프로필 생략");
-    expect(render(<AuthorProfileSection detail={{ ...detail, identityVerdict: "corrected" }} />)).toContain("교정됨 — 다음 주간 수확 후 자동 작성");
+    expect(render(<AuthorProfileSection detail={{ ...detail, identityVerdict: "corrected" }} />)).toContain("교정됨 — 다음 저자 프로필 잡 뒤 자동 작성");
     expect(render(<AuthorProfileSection detail={detail} />)).toContain("아직 프로필이 없습니다");
   });
   it("🔴 corrected라도 profile_snapshot_at_refresh가 섰으면 '자동 작성' 약속을 하지 않는다 — 갱신 회차가 이미 돌았다", () => {
     const html = render(<AuthorProfileSection detail={{ ...detail, identityVerdict: "corrected", profileSnapshotAtRefresh: detail.profileSnapshot }} />);
     expect(html).toContain("아직 프로필이 없습니다");
-    expect(html).not.toContain("다음 주간 수확 후 자동 작성");
+    expect(html).not.toContain("다음 저자 프로필 잡 뒤 자동 작성");
   });
 });
 

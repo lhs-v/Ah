@@ -30,7 +30,7 @@
 //
 // 같은 제안을 **쌓지 않는다**: proposed 행을 넣기 전에 같은 (methodId, action, merge면 after.to ·
 // rename이면 after.name)의 `status IN ('proposed','dismissed')` 행이 이미 있으면 `already_proposed`로
-// 건너뛴다. 큐레이터는 주간으로 계속 도는데 강등 조건(사람 손길·cwc 쌍)은 사람이 치우기 전까지 바뀌지
+// 건너뛴다. 큐레이터는 주기 잡으로 계속 도는데 강등 조건(사람 손길·cwc 쌍)은 사람이 치우기 전까지 바뀌지
 // 않아, 이것이 없으면 /status 제안 카드가 회차마다 같은 내용으로 한 장씩 늘어난다(T6 listProposals가
 // 읽는 것이 바로 그 행들이다). **dismissed까지 보는 것이 최종 리뷰 m3**다: [무시]는 "이 제안은 하지
 // 마라"는 사람의 답인데 proposed만 보면 다음 회차가 같은 제안을 그대로 다시 내, 사람이 치워도 치워도

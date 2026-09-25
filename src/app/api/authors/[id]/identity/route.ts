@@ -4,7 +4,7 @@
  * 어휘가 늘면 여기 분기와 logic이 같이 는다).
  *
  * deps.s2AuthorExists = 항상 true — **웹 서버는 S2를 호출하지 않는다**(스펙 §7 (iii)·§3 R-d s2Gate 프로세스
- * 싱글턴 — 코디네이터 결정: §7이 §5.3 (i)에 우선). 사전 확인은 (ii) 점유만 적용하고, 오입력 id는 다음 주간
+ * 싱글턴 — 코디네이터 결정: §7이 §5.3 (i)에 우선). 사전 확인은 (ii) 점유만 적용하고, 오입력 id는 다음 authors 잡
  * 수확이 details null(404)로 드러낸다(지표 null 유지 — 페이지 "재수확 대기"). logic·테스트는 deps 주입형이라 무변.
  */
 import { NextResponse } from "next/server";

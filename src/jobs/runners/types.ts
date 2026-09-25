@@ -77,7 +77,7 @@ export type UnitResult = {
 
 export type RoundResult = {
   status: JobRunStatus;
-  /** 그 회차의 단위 수(curate = calls · judge = judged) — 시간당 링·이력 재료. 일일 총량은 counters의 LLM 키다. */
+  /** 그 회차의 단위 수(curate = calls · 구 judge = judged) — 시간당 링·이력 재료. 일일 총량은 counters의 LLM 키다. */
   unitCount: number;
   counters: Record<string, number>;
   provider?: string;

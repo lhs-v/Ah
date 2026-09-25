@@ -161,7 +161,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
     },
     defaults: { enabled: true, intervalDays: 7 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
   },
-  // 출처: src/citations/build.ts buildCitationsForCorpus 머리주석(LLM 0콜·S2 0콜 · approved/rejected 신원 불변) · llm-judge.ts(needsLlm은 build가 싣는다)
+  // 출처: src/citations/build.ts buildCitationsForCorpus 머리주석(LLM 0콜·S2 0콜 · approved/rejected 신원 불변 · needsLlm은 build가 싣는다)
   rebuild: {
     id: "rebuild", group: "harvest", mode: "periodic", label: "인용 재구축", unit: "회차",
     describe: {

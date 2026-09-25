@@ -39,7 +39,7 @@ export async function runDaemonStartup(d: DaemonStartupDeps): Promise<DaemonStar
   const paused = await d.loadPaused();
   if (paused.length > 0) {
     d.log(`공급자 ${paused.join("·")} 한도 정지 중 — 그 공급자를 쓰는 잡만 재개(예정 시각 자동 · /status/jobs [재개])까지`
-      + " 건너뛴다(폴백이 살아 있으면 그쪽으로 돈다 · Ollama·수확 잡은 계속)");
+      + " 건너뛴다(폴백이 살아 있으면 그쪽으로 돈다 · 수확 잡은 계속)");
   }
   return { ok: true, aborted, paused };
 }

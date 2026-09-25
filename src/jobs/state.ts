@@ -85,7 +85,7 @@ export function rateWindowOf(mem: DaemonMemory, jobId: JobId, perHour: number): 
 }
 
 /** 그 잡의 시간당 링 잔여 — perHour 없는 잡(주기)은 Infinity. 판정 입력(buildSchedulerInput)과 실행 컨텍스트
- *  (데몬 run 배선의 JobCtx.rateRemaining — judge 회차 크기)가 같은 값을 읽는 한 벌. */
+ *  (데몬 run 배선의 JobCtx.rateRemaining — 배치 회차 크기. 구 judge가 읽었고 현재 소비 러너 0)가 같은 값을 읽는 한 벌. */
 export function rateRemainingOf(mem: DaemonMemory, jobId: JobId, perHour: number | null, now: Date): number {
   return perHour == null ? Number.POSITIVE_INFINITY : rateWindowOf(mem, jobId, perHour).remaining(now);
 }

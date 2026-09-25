@@ -8,9 +8,11 @@
  */
 
 // ── 노드 문턱(E4) — "그 외"는 상한 없는 전체 목록이라 상수가 없다 ──
-/** 기관 렌즈 노드 문턱(편수). 실측 ≥2편 22개. */
+/** 기관 렌즈 노드 문턱(편수). 실측 ≥2편 22개. 프로필 편입 문턱(schema INSTITUTION_ENTITY_MIN_PAPERS = 3)과
+ *  **뜻이 다른 독립 값**이다 — 지도 노드는 2편부터 보이고, 검증기 프로필은 3편부터 쓴다(같게 맞추지 않는다). */
 export const INST_MIN_PAPERS = 2;
-/** 저자 렌즈 노드 문턱(편수). 실측 ≥3편 113명. */
+/** 저자 렌즈 노드 문턱(편수). 실측 ≥3편 113명. schema AUTHOR_ENTITY_MIN_PAPERS와 **같은 뜻의 사본**(import 0 규율) —
+ *  tests/entity-map/build.test.ts가 같은 값을 핀한다. */
 export const AUTHOR_MIN_PAPERS = 3;
 
 // ── 선 선택(E5) ──

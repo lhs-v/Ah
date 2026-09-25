@@ -9,8 +9,8 @@
  *
  * 왜 별도 모듈인가: 부르는 입구가 둘(데몬의 주기 틱 · 사람의 [지금 큐레이션])인데 데몬 파일
  * (scripts/note-run.ts)은 import하면 프로세스가 도는 파일이라 테스트가 못 닿는다 — run-enrich·
- * run-verify와 같은 자리다. LLM과 임베딩은 **주입**받는다: 이 파일은 CLI도 Ollama도 모른다
- * (실 호출은 러너만이라는 규율 — 웹·주간 러너가 이 함수를 부르게 되는 일이 없게 하는 방벽이기도 하다).
+ * run-enrich와 같은 자리다. LLM과 임베딩은 **주입**받는다: 이 파일은 CLI도 Ollama도 모른다
+ * (실 호출은 러너만이라는 규율 — 웹이 이 함수를 부르게 되는 일이 없게 하는 방벽이기도 하다).
  */
 import { eq, inArray } from "drizzle-orm";
 import type { Db } from "@/db/client";

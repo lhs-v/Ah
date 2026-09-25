@@ -57,7 +57,7 @@ describe("runDaemonStartup", () => {
     await expect(runDaemonStartup(d)).resolves.toEqual({ ok: true, aborted: 0, paused: ["claude"] });
     const l = lines(d).find((x) => x.includes("한도 정지 중"));
     expect(l).toContain("claude");
-    expect(l).toContain("Ollama·수확 잡은 계속");
+    expect(l).toContain("수확 잡은 계속");
   });
 
   it("좌초 0건·정지 없음이면 조용히 기동한다", async () => {

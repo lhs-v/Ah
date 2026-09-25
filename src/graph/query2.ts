@@ -319,7 +319,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       // hasOfficialRepo·officialRepoStars 둘 다 allRepos 기준 — 상위 3 자르기 전 전체에서 판정(리뷰 M-1 통일).
       const officialRepoStars = allRepos.filter((r) => r.isOfficial).reduce((m, r) => Math.max(m, r.stars), 0);
       // 혜성 점수(07-17i 개정 — CWC 의존 탈피): 1순위 = GitHub 직접 측정(repo_stats.starsPerHour —
-      //   이 논문 레포들의 최대, 주간 평균 스타/시간). 부트스트랩·미커버 동안 2순위 CWC trending 폴백
+      //   이 논문 레포들의 최대, 수확 주기 평균 스타/시간). 부트스트랩·미커버 동안 2순위 CWC trending 폴백
       //   (papers.trendingScore 양수 → 레포 max). 두 값 다 "스타/시간" 단위라 혜성 임계(상위 20%) 호환.
       const ghVelocity = allRepos.reduce<number | null>((m, r) => {
         const v = r.owner && r.name ? ghVelocityByKey.get(`${r.owner}/${r.name}`) : undefined;

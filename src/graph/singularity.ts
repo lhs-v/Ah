@@ -218,7 +218,7 @@ export function bundleGroups(links: { sourceArea: string; targetArea: string }[]
 // ═══════════════════════════════════════════════════════════════════════════
 // 모드 배치 2종 (E-2 §1.6) — 전부 순수·결정적. geneology(기본)는 buildSectors/assignAngles가,
 // cluster·concept는 아래 함수가 사전 계산해 Map<id,{x,y}>로 고정 좌표를 낸다. 전환은 클라가 lerp.
-// (행위자 배치 actorLayout은 엔티티 지도가 대체하며 은퇴 — src/entity-map/*, 2026-09-24.)
+// (행위자 배치 actorLayout은 엔티티 지도가 대체하며 은퇴 — src/entity-map/*, 2026-09-25.)
 // ═══════════════════════════════════════════════════════════════════════════
 export type XY = { x: number; y: number; r?: number }; // r: venue 전용 유효 반지름(별-면적 정합용, 렌더·히트 공유)
 export const CLUSTER_R_MAX = R_MAX * 0.85; // 군집 반지름 상한(프런티어 여백 — 라벨·hull 잘림 방지) · 앵커 극점 배치(anchor-cluster.ts)가 잔여 띠를 여기에 맞춘다

@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const deck = await loadVenueConfirmDeck(db); // { unlinked, unpublished }
+    const deck = await loadVenueConfirmDeck(db); // { unlinked, unpublished, allVenues }
     return NextResponse.json(deck);
   } catch (e) {
     return NextResponse.json({ error: String(e instanceof Error ? e.message : e).slice(0, 300) }, { status: 500 });
