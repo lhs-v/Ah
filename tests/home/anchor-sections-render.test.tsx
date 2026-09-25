@@ -8,7 +8,9 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import {
   AnchorChipBar,
   AnchorRail,
+  AnchorRailMain,
   AnchorSectionHead,
+  anchorSectionLink,
   SectionRows,
   readSectionView,
   sectionHref,
@@ -18,7 +20,7 @@ import {
 } from "@/app/anchor-sections";
 import { ANCHOR_HUES, RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { NAV_BAR_H } from "@/app/nav-tabs";
-import { RAIL_GAP, RAIL_W, SECTION_ROW_LIMIT } from "@/anchors/vocab";
+import { MAIN_W, RAIL_GAP, RAIL_W, SECTION_ROW_LIMIT } from "@/anchors/vocab";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 const wrap = (el: React.ReactElement) =>
@@ -53,6 +55,11 @@ describe("readSectionView · sectionHref · sortSectionRows", () => {
     expect(sectionHref("/concepts", v({ sort: "recent", all: true }), { anchor: "a0" })).toBe("/concepts?anchor=a0&sort=recent&all=1");
     expect(sectionHref("/tasks", v({ anchor: "a0", all: true }), { sort: "recent" })).toBe("/tasks?anchor=a0&sort=recent&all=1");
     expect(sectionHref("/tasks", v({ anchor: "a0", sort: "recent" }), { anchor: null, sort: "papers" })).toBe("/tasks");
+  });
+
+  it("anchorSectionLink — 앵커 절 딥링크는 ?all=1을 싣는다(1편뿐인 항목도 접힘 줄이 아니라 행으로)", () => {
+    expect(anchorSectionLink("/tasks", "a0")).toBe("/tasks?anchor=a0&all=1");
+    expect(anchorSectionLink("/tasks", "a b")).toBe("/tasks?anchor=a+b&all=1");
   });
 
   it("편수순 = 편수 내림 → 이름 · 최근 사용순 = 최근 연도 내림(연도 없음은 끝) → 편수 → 이름", () => {
@@ -125,6 +132,9 @@ describe("SectionRows", () => {
     const html = render(SECTION_ROW_LIMIT + 1);
     expect(html.match(/class="row"/g)).toHaveLength(SECTION_ROW_LIMIT + 1);
     expect(html).toContain("더 보기 1 ▸");
+    // WebKit 기본 삼각형 숨김 규칙을 부품이 직접 싣는다(레일 밖에서도)
+    expect(html).toContain(".anchor-rows-more > summary::-webkit-details-marker { display: none; }");
+    expect(html).toContain("list-style:none");
     const folded = html.slice(html.indexOf("<details"));
     expect(folded).toContain(`>r${SECTION_ROW_LIMIT + 1}<`);
     expect(folded).not.toContain(`>r${SECTION_ROW_LIMIT}<`);
@@ -139,10 +149,20 @@ describe("SectionRows", () => {
 describe("AnchorRail", () => {
   const render = (view: SectionView) =>
     wrap(
-      <AnchorRail basePath="/concepts" view={view} total={10} totalPapers={80} chips={chips} summary={["개념 10", "2편 이상 4"]}>
-        <p>CONTENT</p>
-      </AnchorRail>,
+      <AnchorRailMain>
+        <AnchorRail basePath="/concepts" view={view} total={10} totalPapers={80} chips={chips} summary={["개념 10", "2편 이상 4"]}>
+          <p>CONTENT</p>
+        </AnchorRail>
+      </AnchorRailMain>,
     );
+
+  it("AnchorRailMain — 페이지가 폭 CSS를 싣는다(레일이 없는 빈 상태에서도 MAIN_W 유지 · 넓은 화면은 레일만큼 더)", () => {
+    const html = renderToStaticMarkup(<AnchorRailMain><p>아직 없습니다</p></AnchorRailMain>);
+    expect(html).toMatch(/^<main class="anchor-rail-main"/);
+    expect(html).toContain(`.anchor-rail-main { max-width: ${MAIN_W}px; }`);
+    expect(html).toContain(`max-width: ${MAIN_W + RAIL_W + RAIL_GAP * 2}px;`);
+    expect(html).toContain("아직 없습니다");
+  });
 
   it("넓은 화면 격자(240px 1fr · sticky 레일 top = nav + 12)와 좁은 화면 칩 줄 폴백이 CSS 미디어 쿼리 하나로 갈린다", () => {
     const html = render(v());
@@ -175,9 +195,12 @@ describe("AnchorRail", () => {
     const side = sideOf(render(v({ anchor: "a0" })));
     expect(anchorTag(side, "/concepts?anchor=a0&amp;sort=recent")).toContain("최근 사용순");
     expect(anchorTag(side, "/concepts?anchor=a0&amp;all=1")).toContain("1편 항목 포함");
+    expect(anchorTag(side, "/concepts?anchor=a0&amp;all=1")).toContain('aria-pressed="false"');
+    expect(side).not.toContain('role="switch"');
     const onSide = sideOf(render(v({ anchor: "a0", sort: "recent", all: true })));
     expect(anchorTag(onSide, "/concepts?anchor=a0&amp;all=1")).toContain("편수순");
     expect(anchorTag(onSide, "/concepts?anchor=a0&amp;sort=recent")).toContain("1편 항목 포함"); // 끄기 링크
+    expect(anchorTag(onSide, "/concepts?anchor=a0&amp;sort=recent")).toContain('aria-pressed="true"');
   });
 
   it("요약 숫자는 레일로 · 지도 범례 링크(/graph, ?from=현재 주소)", () => {

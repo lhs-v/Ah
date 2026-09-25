@@ -1,6 +1,6 @@
 import { Fragment, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
-import { RAIL_GAP, RAIL_W, SECTION_ROW_LIMIT } from "@/anchors/vocab";
+import { MAIN_W, RAIL_GAP, RAIL_W, SECTION_ROW_LIMIT } from "@/anchors/vocab";
 import { cmpStr } from "@/lib/cmp";
 import { ANCHOR_PARAM, readAnchorParam } from "./anchor-param";
 import { NAV_BAR_H } from "./nav-tabs";
@@ -39,6 +39,14 @@ export function sectionHref(basePath: string, view: SectionView, patch: Partial<
   if (next.all) qs.set("all", "1");
   const s = qs.toString();
   return s ? `${basePath}?${s}` : basePath;
+}
+
+/**
+ * 한 앵커 절로 가는 딥링크(태스크 상세 "앵커 절 →") — ?all=1을 싣는다. 그 절에서 1편뿐인 항목은 기본 화면에서 접힘 줄에 숨으므로
+ * 들어온 항목이 행으로 보이게(편수를 따로 세지 않고 항상 — 가장 단순한 쪽).
+ */
+export function anchorSectionLink(basePath: string, anchorId: string): string {
+  return sectionHref(basePath, { anchor: anchorId, sort: "papers", all: true }, {});
 }
 
 /** 절 안 행 정렬(새 배열). 편수순 = 편수 내림 → 이름 · 최근 사용순 = 최근 연도 내림(연도 없음은 끝) → 편수 내림 → 이름. */
@@ -113,6 +121,8 @@ export function AnchorSectionHead({ hue, name, meta }: { hue: string; name: stri
   );
 }
 
+const ROWS_MORE_CSS = ".anchor-rows-more > summary::-webkit-details-marker { display: none; }";
+
 /** 절 행 목록 — 앞 limit행은 그대로, 나머지는 <details>"더 보기 N ▸"(JS 없음). */
 export function SectionRows<T>({ rows, limit = SECTION_ROW_LIMIT, render }: { rows: readonly T[]; limit?: number; render: (row: T) => ReactNode }) {
   const head = rows.slice(0, limit);
@@ -122,6 +132,8 @@ export function SectionRows<T>({ rows, limit = SECTION_ROW_LIMIT, render }: { ro
       {head.map((r, i) => <Fragment key={i}>{render(r)}</Fragment>)}
       {rest.length > 0 && (
         <details className="anchor-rows-more">
+          {/* WebKit은 list-style로 기본 삼각형이 안 지워진다 — 레일 밖에서도 먹게 부품이 규칙을 직접 싣는다. */}
+          <style>{ROWS_MORE_CSS}</style>
           <summary style={{ cursor: "pointer", listStyle: "none", fontSize: 12, color: "var(--muted)", padding: "0.4rem 0.4rem 0.4rem 17px" }}>
             더 보기 {rest.length} ▸
           </summary>
@@ -175,7 +187,7 @@ function ViewOptions({ basePath, view, inline }: { basePath: string; view: Secti
         {" | "}
         <Link href={sectionHref(basePath, view, { sort: "recent" })} aria-current={view.sort === "recent" ? "true" : undefined} style={opt(view.sort === "recent")}>최근 사용순</Link>
       </span>
-      <Link href={sectionHref(basePath, view, { all: !view.all })} role="switch" aria-checked={view.all} style={opt(view.all)}>
+      <Link href={sectionHref(basePath, view, { all: !view.all })} aria-pressed={view.all} style={opt(view.all)}>
         {view.all ? "☑" : "☐"} 1편 항목 포함
       </Link>
     </div>
@@ -183,11 +195,10 @@ function ViewOptions({ basePath, view, inline }: { basePath: string; view: Secti
 }
 
 const railCss = `
-.anchor-rail-main { max-width: 900px; }
+.anchor-rail-main { max-width: ${MAIN_W}px; }
 .anchor-rail-side { display: none; }
-.anchor-rows-more > summary::-webkit-details-marker { display: none; }
 @media (min-width: 1200px) {
-  .anchor-rail-main { max-width: ${900 + RAIL_W + RAIL_GAP * 2}px; }
+  .anchor-rail-main { max-width: ${MAIN_W + RAIL_W + RAIL_GAP * 2}px; }
   .anchor-rail { display: grid; grid-template-columns: ${RAIL_W}px minmax(0, 1fr); column-gap: ${RAIL_GAP * 2}px; align-items: start; }
   .anchor-rail-side { display: block; grid-column: 1; grid-row: 1; position: sticky; top: ${NAV_BAR_H + RAIL_GAP}px; max-height: calc(100vh - ${NAV_BAR_H + RAIL_GAP * 2}px); overflow-y: auto; }
   .anchor-rail-body { grid-column: 2; grid-row: 1; min-width: 0; }
@@ -195,14 +206,24 @@ const railCss = `
 }
 `;
 
-/** 레일이 쓰는 <main> 폭 클래스 — 넓은 화면에서 레일 폭만큼 넓힌다(좁으면 기존 900px). */
-export const RAIL_MAIN_CLASS = "anchor-rail-main";
+/**
+ * 앵커 레일 페이지의 <main> — 폭(MAIN_W, 넓은 화면은 레일만큼 더)과 레일 CSS를 페이지 쪽에서 싣는다.
+ * 그래서 AnchorRail이 서지 않는 빈 상태("아직 … 없습니다")에서도 본문 폭이 유지된다.
+ */
+export function AnchorRailMain({ children }: { children: ReactNode }) {
+  return (
+    <main className="anchor-rail-main" style={{ margin: "0 auto", padding: "1rem" }}>
+      <style>{railCss}</style>
+      {children}
+    </main>
+  );
+}
 
 const railHeading: CSSProperties = { fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.4, margin: "14px 6px 6px" };
 
 /**
  * 두 칸 레이아웃 — 넓은 화면(1200px 이상): 왼쪽 sticky 레일(앵커 행·보기 옵션·요약 숫자·지도 범례 링크) + 본문.
- * 좁은 화면: 레일을 숨기고 본문 위에 요약 한 줄·칩 줄·보기 옵션 한 줄. 전환은 CSS뿐(JS 없음).
+ * 좁은 화면: 레일을 숨기고 본문 위에 요약 한 줄·칩 줄·보기 옵션 한 줄. 전환은 CSS뿐(JS 없음) — CSS는 AnchorRailMain이 싣는다.
  */
 export function AnchorRail(props: {
   basePath: string;
@@ -218,7 +239,6 @@ export function AnchorRail(props: {
   const share = (papers: number) => (totalPapers > 0 ? papers / totalPapers : 0);
   return (
     <div className="anchor-rail">
-      <style>{railCss}</style>
       <div className="anchor-rail-body">
         <div className="anchor-rail-narrow">
           <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 8px" }}>{summary.join(" · ")}</p>

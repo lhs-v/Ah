@@ -14,6 +14,7 @@ import { EntitySectionsView } from "@/app/entity-sections-view";
 import { listAnchors } from "@/anchors/store";
 import { AnchorToggle } from "@/app/anchor-toggle";
 import { anchorToggleProps } from "@/app/anchor-ui";
+import { anchorSectionLink } from "@/app/anchor-sections";
 
 // 분야 렌즈 상세 /tasks/[slug] (E-3 §4): 설명(마크다운·태스크 링크 재작성) · 내 논문 목록 ·
 // 대표 자원 · "지도에서 이 섹터"(/graph?task=) · 수집 후보(CollectButton 재사용).
@@ -66,9 +67,10 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
           <span aria-hidden style={{ width: 10, height: 10, borderRadius: 999, background: detail.area.hue, flex: "0 0 auto" }} />
         )}
         <h1 style={{ margin: 0, fontSize: 17 }}>{detail.name}</h1>
-        {/* 절이 비면(트리에 그 절이 없다) 링크 대신 문구만 — 빈 필터 화면으로 보내지 않는다. */}
+        {/* 절이 비면(트리에 그 절이 없다) 링크 대신 문구만 — 빈 필터 화면으로 보내지 않는다.
+            ?all=1을 싣는다(anchorSectionLink) — 그 절에서 1편뿐인 태스크도 접힘 줄이 아니라 행으로 보이게. */}
         {detail.area && detail.area.sectionCount > 0 && (
-          <Link href={`/tasks?anchor=${encodeURIComponent(detail.area.anchorId)}`} style={{ fontSize: 12, color: "var(--muted)", textDecoration: "none" }}>
+          <Link href={anchorSectionLink("/tasks", detail.area.anchorId)} style={{ fontSize: 12, color: "var(--muted)", textDecoration: "none" }}>
             앵커 절 →
           </Link>
         )}

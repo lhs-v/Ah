@@ -39,7 +39,7 @@ describe("발신·수신 전부 ?anchor=", () => {
     expect(read("anchor-sections.tsx")).toContain("readAnchorParam(sp)");
   });
   it("발신: 태스크 상세 '앵커 절 →'와 서재 필터 칩이 anchor를 쓴다 — 화면 코드에 ?lane=·?area= 발신이 없다", () => {
-    expect(read("tasks/[slug]/page.tsx")).toContain("/tasks?anchor=");
+    expect(read("tasks/[slug]/page.tsx")).toContain('anchorSectionLink("/tasks"'); // → /tasks?anchor=<id>&all=1
     expect(read("library-filters.tsx")).toContain("anchorPatch(");
     const files = (function walk(dir: string): string[] {
       return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {

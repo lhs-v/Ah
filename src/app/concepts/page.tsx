@@ -3,7 +3,7 @@ import { conceptListByAnchor } from "@/classify/lens-queries";
 import { listProposals } from "@/curate/proposals";
 import { tFull } from "@/app/terms";
 import LensTabs from "@/app/lens-tabs";
-import { RAIL_MAIN_CLASS, readSectionView } from "@/app/anchor-sections";
+import { AnchorRailMain, readSectionView } from "@/app/anchor-sections";
 import { ConceptListBody } from "@/app/concepts/concept-list-body";
 
 // 개념 렌즈 /concepts(개념 층 §2.3 · 목록 재설계 2026-09-25): 앵커 레일(넓은 화면)·칩 줄 + 앵커 절 + 밀도 있는 행 + 1편 개념 접힘 줄 + 제안 배지.
@@ -17,12 +17,12 @@ export default async function ConceptsPage(props: {
   const view = readSectionView(await props.searchParams);
   const [data, proposals] = await Promise.all([conceptListByAnchor(db), listProposals(db)]);
   return (
-    <main className={RAIL_MAIN_CLASS} style={{ margin: "0 auto", padding: "1rem" }}>
+    <AnchorRailMain>
       {/* G-3 E: Explore 렌즈 허브 — 4렌즈 인접 전환 탭. */}
       <LensTabs current="concepts" />
       {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
       <h1 style={{ marginBottom: 4 }}>{tFull("concepts")}</h1>
       <ConceptListBody data={data} view={view} proposalCount={proposals.length} />
-    </main>
+    </AnchorRailMain>
   );
 }

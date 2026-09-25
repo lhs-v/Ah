@@ -3,7 +3,7 @@ import { taskTree } from "@/classify/lens-queries";
 import { loadPaperAnchors } from "@/anchors/load";
 import { tFull } from "@/app/terms";
 import LensTabs from "@/app/lens-tabs";
-import { RAIL_MAIN_CLASS, readSectionView } from "@/app/anchor-sections";
+import { AnchorRailMain, readSectionView } from "@/app/anchor-sections";
 import { TaskListBody } from "@/app/tasks/task-list-body";
 
 // 분야 렌즈 /tasks (E-3 §4 · 앵커 묶음): 앵커 레일(넓은 화면)·칩 줄 + 앵커 절(색점·이름·편수) → Task 행(이름·편수·대표작) · 잔여 절 꼬리.
@@ -23,12 +23,12 @@ export default async function TasksPage({
   const anchors = anchorsView.anchors.map((a) => ({ id: a.id, name: a.name, hue: a.hue }));
 
   return (
-    <main className={RAIL_MAIN_CLASS} style={{ margin: "0 auto", padding: "1rem" }}>
+    <AnchorRailMain>
       {/* G-3 E: Explore 렌즈 허브 — 4렌즈 인접 전환 탭(nav Explore 1칸이 정면 진입로). */}
       <LensTabs current="fields" />
       {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가, terms.ts 단일 원천). */}
       <h1 style={{ marginBottom: 4 }}>{tFull("fields")}</h1>
       <TaskListBody tree={tree} anchors={anchors} view={view} />
-    </main>
+    </AnchorRailMain>
   );
 }
