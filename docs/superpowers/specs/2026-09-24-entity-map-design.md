@@ -84,6 +84,8 @@ type EntityMap = { lens: Lens; collapsed: boolean; nodes: EntityNode[]; edges: E
 
 ## §4 렌더·인터랙션 (`src/app/graph/entity-map-client.tsx` + 순수 `entity-map-ui.ts`)
 
+**기준 뷰포트(2026-09-25 추가, 사용자 결정)**: 데스크톱 1440×900(캔버스 ≈ 창 − 패널 260px = 1160×760, 지도 단위 1 ≈ 1px) · 최소 지원 1024×700(라벨 수만 줄어든다) · 1920 이상은 라벨이 자동으로 는다 · 모바일은 대상 아님. 모든 px 상수는 이 기준의 CSS px이며 DPR은 캔버스가 처리한다(`vocab.ts REF_VIEWPORT`·`MIN_VIEWPORT`). 시인성 원칙(레퍼런스 조사 ref-legibility): "덜 보여주되 온전하게" — 라벨 후광·충돌 기반 라벨 배치(격자 폐지)·노드 여백 1.2·(rᵢ+rⱼ)+2·8·엣지 기본 알파 0.15·라벨 위계 2단·포커스 중 비이웃 라벨 숨김.
+
 자체 `<canvas>` + rAF(react-force-graph-2d 미사용 — 배치가 이미 있고 가늘어지는 선·비율 링·둥근 껍질을 직접 그린다). 그리기 순서: 연도 격자·극점 라벨(시간축) → 껍질(관계·토글) → 활동 막대(시간축) → 비강조 엣지 → 강조 엣지 → 노드(채움+링) → 선택 링 → 껍질 라벨 → 노드 라벨.
 
 - 노드: 주 앵커 hue 채움, 바깥 링 = anchorShare 분할(범례 6색 1:1), 화면 반지름 < `LABEL_MIN_R`면 링 생략. 잔여 = `RESIDUAL_HUE`. 범위 밖 = `DIM_OUT_OF_RANGE`·링 생략.
