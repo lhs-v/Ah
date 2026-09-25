@@ -50,11 +50,6 @@ export const chip = (tone: "muted" | "gold" | "err" = "muted"): CSSProperties =>
   flex: "0 0 auto",
 });
 
-export const linkBtn: CSSProperties = {
-  fontSize: 11, color: "var(--muted)", background: "none", border: "none",
-  padding: 0, cursor: "pointer", textDecoration: "underline",
-};
-
 export const errLine: CSSProperties = { fontSize: 11, color: "var(--err)", marginTop: 4 };
 
 /** 단계 배지 문구 — 목록 행·collapsed 카드가 같은 말을 쓴다(여정 §3.1 단계 이름의 화면 어휘).

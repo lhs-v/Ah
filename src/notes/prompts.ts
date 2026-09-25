@@ -371,7 +371,7 @@ const NOTE_SECTION_LABEL = new Map<string, string>(NOTE_SECTIONS.map((s) => [s.k
 const UNTITLED_PAPER = "(제목 없음)";
 
 /**
- * Pass D 프롬프트. 게이트(`selectEnrichTargets`)의 `EnrichTarget`과 발췌 수집(`collectEnrichExcerpts`)의
+ * Pass D 프롬프트. 게이트(`selectEnrichTargetsWithStats`)의 `EnrichTarget`과 발췌 수집(`collectEnrichExcerpts`)의
  * `Excerpt[]`를 **그대로** 받는다 — 러너가 중간 변환을 하지 않게 하는 것이 이 시그니처의 목적이다.
  * (`target`은 구조적 부분집합으로 받는다. 이 파일이 `enrich-targets`를 import하면 그쪽이 이미 여기서
  * `ENRICH_PROMPT_VERSION`을 가져가므로 import 순환이 된다 — 타입만 쓰더라도 방향을 만들지 않는 편이 낫다.)

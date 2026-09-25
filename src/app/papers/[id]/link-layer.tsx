@@ -39,11 +39,7 @@ import { CitationPopover, type PopoverState, type PopoverMatch } from "./citatio
 
 // ---------------- 순수 매칭 헬퍼 (테스트 가능 · pdfjs/DOM 무관) ----------------
 
-/** 추출 텍스트 선두의 [n] 마커 번호(참조 구현 parseReferences의 [n] 파싱과 동형 부분). */
-export function leadingRefNumber(text: string): number | null {
-  const m = /^\s*\[(\d{1,3})\]/.exec(text);
-  return m ? Number(m[1]) : null;
-}
+// (구 leadingRefNumber(선두 [n] 파싱)는 09-25 감사 B1에서 제거 — matchReference가 부르지 않아 테스트만 붙잡고 있었다.)
 
 /** 추출한 참고문헌 항목 텍스트를 ReferenceRow에 매칭한다.
  * 전략(플랜 §Task6): references API는 상태·인용수로 재정렬하므로 배열 인덱스=[n] 가정이

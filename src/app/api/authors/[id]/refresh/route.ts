@@ -4,7 +4,7 @@
  *
  * POST   → 갱신 요청(플래그 + 잡 수동 요청 verify.author) → { ok, warning? }
  * DELETE → 요청 취소(플래그 null — 페이지 상태기 requested의 "요청 취소") → { ok }
- * (코디네이터 결정: 취소는 같은 경로의 DELETE — T7 author-client.ts cancelAuthorRefresh가 이 형태를 부른다.)
+ * (코디네이터 결정: 취소는 같은 경로의 DELETE — 공용층 entity-refresh-client.ts cancelEntityRefresh가 이 형태를 부른다.)
  */
 import { NextResponse } from "next/server";
 import { db } from "@/db/client";

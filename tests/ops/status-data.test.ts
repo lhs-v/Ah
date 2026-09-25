@@ -173,7 +173,7 @@ describe("loadStatusData 대기열 카운트", () => {
   // D 큐는 **정책과 무관하게** 보여야 한다. enrichLimitPerRun 기본이 0(끔)이라 이 숫자가 백로그를
   // 보여주지 않으면 사용자는 켤 판단의 근거를 못 얻는다(정책 폼과 이 카드는 서로 다른 질문에 답한다:
   // "회당 몇 종을 돌릴까" vs "지금 밀린 게 몇 종인가").
-  it("개념 보강 대기(selectEnrichTargets 재사용) — 후보 개념·분야 수를 정책과 무관하게 센다", async () => {
+  it("개념 보강 대기(selectEnrichTargetsWithStats 재사용) — 후보 개념·분야 수를 정책과 무관하게 센다", async () => {
     const db = await createTestDb();
     const [pending1] = await db.insert(methods).values({ name: "m1", slug: "m1" }).returning();
     const [pending2] = await db.insert(tasks).values({ name: "t1", slug: "t1" }).returning();

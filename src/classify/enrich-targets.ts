@@ -437,8 +437,4 @@ export async function selectEnrichTargetsWithStats(db: Db, limit: number): Promi
   };
 }
 
-/** 이번 회차의 보강 대상. 세 kind를 합쳐 순위를 매기고 limit(회차 예산)으로 자른다(러너 경로 —
- *  오염 수가 필요 없는 소비처의 기존 시그니처 그대로). */
-export async function selectEnrichTargets(db: Db, limit: number): Promise<EnrichTarget[]> {
-  return (await selectEnrichTargetsWithStats(db, limit)).targets;
-}
+// (구 selectEnrichTargets(targets만 돌려주던 래퍼)는 09-25 감사 B1에서 제거 — 러너·상태 모두 …WithStats를 쓴다.)

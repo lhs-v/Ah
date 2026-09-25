@@ -29,7 +29,6 @@ export const TERM = {
   citationReview: { en: "Citation Review", ko: "인용 확인" },
   triage: { en: "Triage", ko: "정리" }, // 인박스 여정 §6.3 — 홈 '오늘의 관측' 왼쪽 정리 블록 라벨.
   readingQueue: { en: "Reading Queue", ko: "읽기 큐" },
-  queueNew: { en: "New", ko: "새로 도착" },
   queuePinned: { en: "Pinned", ko: "주력" },
   queueLater: { en: "Later", ko: "나중에" },
   // 확정 목록 외 추가분(스펙 "+필요 시 추가"): 백링크 "/papers"용 · 운영 덱 게재처 확정용.

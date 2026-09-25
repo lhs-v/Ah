@@ -71,8 +71,4 @@ export function timeLayout(nodes: TimeNode[], years: { min: number; max: number 
   return new Map(placed.map((p) => [p.id, { x: round(p.x), y: round(p.y) }]));
 }
 
-/** 활동 막대의 x 구간(첫~마지막 연도). 한 해뿐이거나 구간이 없으면 null. */
-export function activitySpanX(span: [number, number] | null, years: { min: number; max: number }): [number, number] | null {
-  if (span == null || span[0] === span[1]) return null;
-  return [yearX(span[0], years), yearX(span[1], years)];
-}
+// (구 activitySpanX(활동 막대 x 구간)는 09-25 감사 B1에서 제거 — 엔티티 지도가 활동 막대를 그리지 않는다.)

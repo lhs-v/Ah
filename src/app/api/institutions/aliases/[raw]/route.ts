@@ -5,9 +5,9 @@
  * `[slug]` 페이지(src/app/authors/[slug]/page.tsx:32)는 `decodeURIComponent(slug)`를 한 번 더 거는데,
  * kebab slug에는 `%`가 없어 무해한 항등이다. raw는 원문 소속이라 `%`가 실제로 들어온다 —
  * "50% Institute"는 두 번째 디코드에서 URIError로 500이 된다. 왕복의 정본은 인코드 한 겹
- * (institution-api.ts aliasRawParam — 서버·테스트 전용, 클라는 같은 한 겹을 인라인으로 적는다)이고,
+ * (`encodeURIComponent` — 클라는 이 한 겹을 인라인으로 적는다)이고,
  * 디코드는 프레임워크가 한 번만 한다(트립와이어 테스트:
- * tests/api/institution-alias-reassign.test.ts "aliasRawParam — 경로 왕복").
+ * tests/api/institution-alias-reassign.test.ts "세 route 어디에도 decodeURIComponent 호출이 없다").
  */
 import { NextResponse } from "next/server";
 import { db } from "@/db/client";

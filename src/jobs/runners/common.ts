@@ -82,7 +82,3 @@ export function blockedUnit(unitId: string, limit: LimitError, counters: Record<
 export function emptyUnit(): UnitResult {
   return { status: "ok", unitId: "", counters: {} };
 }
-
-export function isEmptyUnit(r: UnitResult): boolean {
-  return r.unitId === "";
-}

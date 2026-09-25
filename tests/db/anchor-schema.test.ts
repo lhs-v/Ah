@@ -16,7 +16,7 @@ import {
   ANCHOR_KINDS, ANCHOR_MAX, ANCHOR_THRESHOLD, AMBIGUOUS_MARGIN, OVERLAP_WARN,
   DEF_PRIOR_WEIGHT, CLUSTER_TAU, RESIDUAL_RADIUS, PROPOSAL_LIMIT,
 } from "@/anchors/vocab";
-import { ANCHOR_HUES, RESIDUAL_ANCHOR, RESIDUAL_HUE, anchorLabelOf, hueForPosition } from "@/anchors/palette";
+import { ANCHOR_HUES, RESIDUAL_ANCHOR, RESIDUAL_HUE, hueForPosition } from "@/anchors/palette";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { randomUUID } from "node:crypto";
@@ -55,17 +55,6 @@ describe("앵커 팔레트(src/anchors/palette.ts)", () => {
 
   it("RESIDUAL_ANCHOR — 키·slug residual · 이름 잔여 · 색 RESIDUAL_HUE(소비처 폴백의 단일 원천)", () => {
     expect(RESIDUAL_ANCHOR).toEqual({ key: "residual", slug: "residual", name: "잔여", hue: RESIDUAL_HUE });
-  });
-
-  it("anchorLabelOf — 소속은 key = anchorId, 잔여·이름 없음은 RESIDUAL_ANCHOR(anchorId null)", () => {
-    const residual = { key: "residual", anchorId: null, slug: "residual", name: "잔여", hue: RESIDUAL_HUE };
-    expect(anchorLabelOf({ anchorId: null, slug: null, name: null, hue: RESIDUAL_HUE, residual: true })).toEqual(residual);
-    expect(anchorLabelOf({ anchorId: "a1", slug: "rl", name: "RL", hue: hueForPosition(0), residual: false }))
-      .toEqual({ key: "a1", anchorId: "a1", slug: "rl", name: "RL", hue: hueForPosition(0) });
-    // residual 표지가 이기면 이름·id가 있어도 잔여다 — 로더 구현이 1순위 id를 실어도 버킷이 갈라지지 않는다.
-    expect(anchorLabelOf({ anchorId: "a1", slug: "rl", name: "RL", hue: "#000000", residual: true })).toEqual(residual);
-    // 이름이 비어 있으면(방어) 잔여로 접는다 — 이름 없는 버킷을 만들지 않는다.
-    expect(anchorLabelOf({ anchorId: "a2", slug: "x", name: null, hue: "#000000", residual: false })).toEqual(residual);
   });
 });
 

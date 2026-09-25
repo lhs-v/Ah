@@ -16,7 +16,7 @@ import { loadRevisionOwner, revertMethodRevision } from "@/curate/revert";
 
 export const dynamic = "force-dynamic";
 
-export const METHOD_MISMATCH = "이 개념의 원장 행이 아닙니다";
+const METHOD_MISMATCH = "이 개념의 원장 행이 아닙니다";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;

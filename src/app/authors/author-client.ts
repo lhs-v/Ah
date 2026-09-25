@@ -5,15 +5,13 @@
  * DB를 import하지 않는다(클라 번들). 엔드포인트는 T6 `src/app/api/authors/[id]/{refresh,identity,identity-revert,reverify}`.
  * 기관 사이클 T6: fetch·헤더·refresh 경로는 공용층(entity-refresh-client.ts)에 승격했고 여기는 저자 URL·본문만 맡는다.
  */
-import { apiCall, cancelEntityRefresh, requestEntityRefresh, type EntityApiResult, type RunNowOk } from "@/app/entity-refresh-client";
+import { apiCall, type EntityApiResult, type RunNowOk } from "@/app/entity-refresh-client";
 
 export type AuthorClientResult<T> = EntityApiResult<T>;
 export type { RunNowOk };
 
-/** 프로필 갱신 요청(§7) — 플래그 + 잡 수동 요청(verify.author). 본문 없음. */
-export function requestAuthorRefresh(authorId: string) { return requestEntityRefresh("author", authorId); }
-/** 요청 취소(§7 requested 상태의 "요청 취소" = profile_refresh_requested_at null). DELETE 같은 경로. */
-export function cancelAuthorRefresh(authorId: string) { return cancelEntityRefresh("author", authorId); }
+// (구 requestAuthorRefresh·cancelAuthorRefresh는 09-25 감사 B1에서 제거 — 갱신 버튼이 공용층 requestEntityRefresh·
+//  cancelEntityRefresh(entity-refresh-client.ts)를 직접 부른다.)
 /** 수동 S2 id 지정(§5.3) — { action:"setS2", s2AuthorId }. */
 export function setAuthorS2Id(authorId: string, s2AuthorId: string): Promise<AuthorClientResult<{ ok: true }>> {
   return apiCall(`/api/authors/${authorId}/identity`, "POST", { action: "setS2", s2AuthorId });

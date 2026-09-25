@@ -1111,9 +1111,8 @@ export const jobPolicy = pgTable("job_policy", {
 // 잡 회차의 실행 사실 기록(§6.5 ④ 예외 아님 — 재계산 불가한 사실). 상태 탭 신선도 판정(잡별 마지막 성공)과
 // 이력 표의 단일 원천. 실행 구조 리뉴얼(0051)부터 즉시·배치 잡은 단위마다가 아니라 **60분 묶음 행** 하나에
 // 누적하고(unit_count), 주기 잡은 회차 1행이다(스펙 §5 — 행 폭증 방지).
-/** 잡 회차 종결 어휘 — 정본은 src/jobs/ids.ts `JOB_STATUSES`(ok·partial·failed·blocked·aborted). 이 이름은 기존
- *  소비자를 위한 **같은 배열의 별칭**이다 — 값을 두 벌 두지 않는다(tests/db/job-runner-schema.test.ts가 참조 동일성 핀). */
-export const JOB_RUN_STATUSES = JOB_STATUSES;
+// 잡 회차 종결 어휘 — 정본은 src/jobs/ids.ts `JOB_STATUSES`(ok·partial·failed·blocked·aborted). (구 별칭
+// JOB_RUN_STATUSES는 src 소비 0이라 09-25 감사 B1에서 제거.)
 export type { JobRunStatus } from "../jobs/ids";
 
 export const jobRuns = pgTable("job_runs", {

@@ -171,7 +171,7 @@ describe("buildSectionsDigest", () => {
 // buildEnrichPrompt — 개념·분야 절 보강(Pass D). 이 프롬프트 하나가 LLM에게 "절별로 바꿀 게 있나,
 // 없으면 no_change"를 묻는다. 아래 계약들은 그 판단이 성립하기 위한 최소 조건이다.
 describe("buildEnrichPrompt", () => {
-  // ⚠ 타입을 EnrichTarget으로 못박는다 — 게이트(selectEnrichTargets)의 산출을 러너가 **중간 변환 없이**
+  // ⚠ 타입을 EnrichTarget으로 못박는다 — 게이트(selectEnrichTargetsWithStats)의 산출을 러너가 **중간 변환 없이**
   // 그대로 넘길 수 있어야 한다는 계약이다. 필드가 하나라도 안 맞으면 여기서 tsc가 빨개진다.
   const target = (over: Partial<EnrichTarget> = {}): EnrichTarget => ({
     kind: "method",

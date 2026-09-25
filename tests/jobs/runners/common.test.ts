@@ -7,7 +7,7 @@ import { CODEX_DEFAULT_MODEL } from "@/db/schema";
 import { CLI_DEFAULT } from "@/notes/claude-args";
 import { LimitError } from "@/notes/llm-limit";
 import {
-  trackLlm, replyLabel, replyModel, replyEffort, blockedUnit, limitReason, emptyUnit, isEmptyUnit,
+  trackLlm, replyLabel, replyModel, replyEffort, blockedUnit, limitReason, emptyUnit,
 } from "@/jobs/runners/common";
 import { unitCooldown, clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import { reply, scriptedLlm } from "./ctx-fixture";
@@ -51,8 +51,6 @@ describe("단위 결과 조각", () => {
 
   it("빈손 단위는 unitId가 빈 문자열이다", () => {
     expect(emptyUnit()).toEqual({ status: "ok", unitId: "", counters: {} });
-    expect(isEmptyUnit(emptyUnit())).toBe(true);
-    expect(isEmptyUnit({ status: "ok", unitId: "x", counters: {} })).toBe(false);
   });
 });
 

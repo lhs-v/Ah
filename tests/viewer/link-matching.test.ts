@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { leadingRefNumber, matchReference } from "@/app/papers/[id]/link-layer";
+import { matchReference } from "@/app/papers/[id]/link-layer";
 import type { ReferenceRow } from "@/citations/references-view";
 
 // 필요한 필드만 채운 ReferenceRow 캐스팅 헬퍼 (기존 테스트 관례 — 불필요 필드 생략)
@@ -58,19 +58,5 @@ describe("matchReference — 제목 지문 매칭", () => {
     ];
     const entry = "[99] Z. Nobody. Completely unrelated paper title. 2023.";
     expect(matchReference(entry, rows)).toBeNull();
-  });
-});
-
-describe("leadingRefNumber — 선두 [n] 파싱", () => {
-  it("[12] 로 시작하는 텍스트에서 12를 반환한다", () => {
-    expect(leadingRefNumber("[12] A. Author et al. Some title. 2021.")).toBe(12);
-  });
-
-  it("앞에 공백이 있어도 [3] 을 반환한다", () => {
-    expect(leadingRefNumber("  [3] B. Author. Another title.")).toBe(3);
-  });
-
-  it("[n] 마커가 없으면 null", () => {
-    expect(leadingRefNumber("Vaswani et al. Attention Is All You Need. 2017.")).toBeNull();
   });
 });

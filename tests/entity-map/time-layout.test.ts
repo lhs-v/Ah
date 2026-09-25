@@ -6,7 +6,7 @@
  * - 활동 막대 구간(한 해면 null)
  */
 import { describe, it, expect } from "vitest";
-import { timeLayout, activitySpanX, yearX, poleY } from "@/entity-map/time-layout";
+import { timeLayout, yearX, poleY } from "@/entity-map/time-layout";
 import { MAP_H, MAP_PAD, MAP_W, NODE_MARGIN, NODE_OVERLAP_RATIO } from "@/entity-map/vocab";
 import { nodeRadius } from "@/graph/force-config";
 
@@ -105,13 +105,5 @@ describe("timeLayout — 겹침·결정론", () => {
         expect(d).toBeGreaterThanOrEqual(nodeRadius(trio[i].papers) + nodeRadius(trio[j].papers) + 2 * NODE_MARGIN);
       }
     }
-  });
-});
-
-describe("activitySpanX", () => {
-  it("첫~마지막 연도의 x 구간 · 한 해·null이면 null", () => {
-    expect(activitySpanX([2013, 2025], YEARS)).toEqual([MAP_PAD, MAP_W - MAP_PAD]);
-    expect(activitySpanX([2020, 2020], YEARS)).toBeNull();
-    expect(activitySpanX(null, YEARS)).toBeNull();
   });
 });

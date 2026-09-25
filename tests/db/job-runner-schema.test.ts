@@ -17,15 +17,14 @@ import { describe, it, expect } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import {
-  llmPolicy, jobPolicy, jobRuns, LLM_PROVIDERS, JOB_RUN_STATUSES,
+  llmPolicy, jobPolicy, jobRuns, LLM_PROVIDERS,
 } from "@/db/schema";
 import { JOB_IDS, JOB_STATUSES, JOB_RUN_NAMES } from "@/jobs/ids";
 
 describe("잡 러너 어휘(0051 — 전부 text enum, DDL 불변)", () => {
-  it("job_runs.job = JOB_RUN_NAMES · status = JOB_STATUSES(별칭 JOB_RUN_STATUSES는 같은 배열)", () => {
+  it("job_runs.job = JOB_RUN_NAMES · status = JOB_STATUSES", () => {
     expect([...jobRuns.job.enumValues]).toEqual([...JOB_RUN_NAMES]);
     expect([...jobRuns.status.enumValues]).toEqual([...JOB_STATUSES]);
-    expect(JOB_RUN_STATUSES).toBe(JOB_STATUSES); // 값 두 벌 금지 — 참조가 같아야 한다
   });
 
   it("job_policy.job_id = JOB_IDS(과거 이름은 정책을 못 가진다) · provider 칸은 공급자 어휘", () => {

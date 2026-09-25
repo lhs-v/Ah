@@ -14,7 +14,7 @@ import { eq } from "drizzle-orm";
 import { ENRICH_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import { NOTE_PROMPT_VERSION, SUGGEST_PROMPT_VERSION, ENRICH_PROMPT_VERSION } from "@/notes/prompts";
 import { sourceHashOf } from "@/notes/ingest-note";
-import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
+import { selectEnrichTargetsWithStats, type EnrichTarget } from "@/classify/enrich-targets";
 import {
   runEnrich, enrichStartLine, enrichDoneLine, capEnrichTarget, ENRICH_MAX_PAPERS, enrichAllowedTools,
   emptyEnrichTally, addEnrichResult, addEnrichFailure,
@@ -58,7 +58,7 @@ function recorder(reply: string = PROPOSE) {
 }
 
 async function onlyTarget(db: TestDb): Promise<EnrichTarget> {
-  const [t] = await selectEnrichTargets(db, 10);
+  const [t] = (await selectEnrichTargetsWithStats(db, 10)).targets;
   expect(t).toBeDefined();
   return t;
 }
@@ -262,12 +262,12 @@ describe("runEnrich — 상한→발췌→프롬프트→인입 배선", () => {
     const llm = recorder();
 
     for (let round = 0; round < 5; round++) {
-      const targets = await selectEnrichTargets(db, 10);
+      const targets = (await selectEnrichTargetsWithStats(db, 10)).targets;
       if (targets.length === 0) break;
       await runEnrich(db, targets[0], { callLlm: llm.call, maxPapers: 2 });
     }
 
-    expect(await selectEnrichTargets(db, 10)).toEqual([]); // 더는 후보가 아니다
+    expect((await selectEnrichTargetsWithStats(db, 10)).targets).toEqual([]); // 더는 후보가 아니다
     expect(llm.prompts.length).toBeLessThanOrEqual(3); // ⌈5/2⌉ 회차면 충분
     const seen = llm.prompts.join("\n");
     for (const n of [1, 2, 3, 4, 5]) expect(seen).toContain(titleOf(n)); // 잘린 논문도 결국 보였다
@@ -282,7 +282,7 @@ describe("runEnrich — 상한→발췌→프롬프트→인입 배선", () => {
     expect(r.unparsed).toBe(ENRICH_SECTION_KEYS.length);
     const revs = await db.select().from(entityRevisions).where(eq(entityRevisions.entityId, c.id));
     expect(revs).toHaveLength(ENRICH_SECTION_KEYS.length);
-    expect(await selectEnrichTargets(db, 10)).toEqual([]); // 기준선이 전진해 다음 회차에 안 뽑힌다
+    expect((await selectEnrichTargetsWithStats(db, 10)).targets).toEqual([]); // 기준선이 전진해 다음 회차에 안 뽑힌다
     expect(await db.select().from(entitySections)).toEqual([]); // 절은 안 건드린다
   });
 
@@ -300,7 +300,7 @@ describe("runEnrich — 상한→발췌→프롬프트→인입 배선", () => {
     await db.insert(paperMethods).values({ paperId: pid(1), methodId: m.id });
 
     const llm = recorder();
-    const targets = await selectEnrichTargets(db, 10);
+    const targets = (await selectEnrichTargetsWithStats(db, 10)).targets;
     for (const t of targets) await runEnrich(db, t, { callLlm: llm.call });
 
     expect(targets).toEqual([]);
@@ -320,7 +320,7 @@ describe("runEnrich — 상한→발췌→프롬프트→인입 배선", () => {
     const llm = recorder();
 
     // 후보가 여럿이므로 slug로 집어 온다(onlyTarget은 랭킹 1위를 준다 — 여기선 의도를 명시한다).
-    const [target] = (await selectEnrichTargets(db, 10)).filter((t) => t.slug === "softmax");
+    const [target] = (await selectEnrichTargetsWithStats(db, 10)).targets.filter((t) => t.slug === "softmax");
     expect(target).toBeDefined();
 
     await runEnrich(db, target, { callLlm: llm.call, maxPapers: 2 }); // 논문 1·2만 보여준다

@@ -31,8 +31,8 @@ export type JourneyStageInput = {
   metaConfirmedAt: Date | null;
 };
 
-/** 큐에 서는 단계(= done 제외). 목록 정렬 순서이자 뱃지 집계 대상이다(여정 §6.1). */
-export const JOURNEY_ACTIVE_STAGES = ["repair", "confirm_meta"] as const;
+// (구 JOURNEY_ACTIVE_STAGES(큐에 서는 단계 목록)는 09-25 감사 B1에서 제거 — 주석과 달리 journey/queue.ts가 읽지 않았다.
+//  큐에 서는 단계 = JourneyStage에서 done을 뺀 것(repair·confirm_meta).)
 
 /** 여정 §3.1 표 — 위에서부터 **첫 번째 참인 단계**가 현재 단계다(순서가 곧 우선순위). */
 export function getJourneyStage(i: JourneyStageInput): JourneyStage {

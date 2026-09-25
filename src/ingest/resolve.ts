@@ -104,11 +104,5 @@ export async function resolveMetadataWithSource(
   return null;
 }
 
-/** 경로가 필요 없는 호출부를 위한 래퍼 — 시그니처·동작 불변(tests/ingest/resolve.test.ts 핀 6건). */
-export async function resolveMetadata(
-  firstPageText: string,
-  deps: Deps = defaultDeps,
-  arxivHint?: string | null,
-): Promise<PaperMeta | null> {
-  return (await resolveMetadataWithSource(firstPageText, deps, arxivHint))?.meta ?? null;
-}
+// (구 resolveMetadata(경로 없이 meta만 돌려주던 래퍼)는 09-25 감사 B1에서 제거 — 유일한 호출자 ingest/steps.ts가
+//  …WithSource를 쓴다. 순서 핀 6건은 tests/ingest/resolve.test.ts가 …WithSource 위에서 그대로 지킨다.)

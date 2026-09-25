@@ -1,6 +1,4 @@
 /** 그래프 3.0 순수 뷰 로직 — 나이테 배치. 캔버스 클라이언트는 결과를 그리기만 한다. */
-import type { Lane } from "./lanes";
-import { ANCHOR_HUES, RESIDUAL_HUE } from "@/anchors/palette";
 
 // (구 R_MAX·makeTimeToRadius·R_MIN은 singularity.makeRadialScale로 대체되어 폐지 — 소비처 전량
 //  singularity에서 import(2026-07-15·07-19 잔재 청소). view3의 R_MAX·hash01은 소비 0이라 제거.)
@@ -34,23 +32,8 @@ export function convexHull(points: Pt[]): Pt[] {
 type Link3 = { source: string; target: string; type: string; directed?: boolean; tier?: "load" | "nominal" };
 // (구 dimSet(k-홉 무방향 검색 디밍)은 singularity.matchNodes 직접 매치로 대체되어 폐지 — 2026-07-15 잔재 청소.)
 
-// 분야 hue (다크 캔버스 전제, 색각 친화 명도 차). 각 레인에 고정 — 좌표 안정성처럼 색 안정성.
-// 키는 lanes.ts의 LANES와 정확히 일치해야 한다(테스트가 LANES 순회 — 누락 시 즉시 실패).
-// ── 앵커 묶음 이후: 팔레트 소유자는 src/anchors/palette.ts(import 0개 순수 상수 — 클라 번들 안전)다. LANE_HUE는 그
-//    **파생**이라 구 my-areas.ts ↔ 여기 의도 사본의 동기 의무가 사라졌다(값은 순서째 같다 — 팔레트가 이 표에서 왔다).
-//    지도 소비 0(노드가 anchorHue를 든다) — view3.test의 laneHue 핀만 남는다. ──
-export const LANE_HUE: Record<string, string> = {
-  "NLP·LLM": ANCHOR_HUES[0],
-  "Vision": ANCHOR_HUES[1],
-  "Generative": ANCHOR_HUES[2],
-  "RL·Agent": ANCHOR_HUES[3],
-  "Multimodal·Audio": ANCHOR_HUES[4],
-  "Architecture": ANCHOR_HUES[5],
-  "기타": RESIDUAL_HUE,
-};
-export function laneHue(lane: Lane | string): string {
-  return LANE_HUE[lane] ?? LANE_HUE["기타"];
-}
+// (구 분야 레인 색 표·접근자와 레인 목록 파일 graph/lanes.ts는 09-25 감사 B1에서 제거 — 지도 소비 0, 노드가
+//  anchorHue를 직접 든다. 팔레트 정본은 src/anchors/palette.ts.)
 
 // (구 AREA_HUE·AREA_PALETTE·areaHue·OTHER_AREA(E-2 §1.5 위치 팔레트)는 07-19 잔재 청소로 제거 —
 //  노드가 anchorHue를 직접 들고 온다(앵커 묶음 — 로더가 position 팔레트로 칠한다). 지도 소비 0.)

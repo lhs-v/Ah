@@ -60,19 +60,9 @@ export async function loadAliasForUpdate(db: Db, raw: string): Promise<typeof in
   return row ?? null;
 }
 
-/**
- * raw → URL 경로 세그먼트(스펙 §6 마지막 문단). **서버는 디코드하지 않는다** — Next App Router가 params를
- * 이미 한 겹 디코드해서 준다. 여기서 한 번 더 `decodeURIComponent`를 걸면(저자 `[slug]` 페이지의 관례 —
- * src/app/authors/[slug]/page.tsx:32) 슬러그처럼 `%`가 없는 값엔 무해하지만, raw는 원문 소속 문자열이라
- * `%`가 실제로 들어올 수 있다: "50% Institute" → 인코드 "50%25 Institute" → Next 디코드 "50% Institute" →
- * 두 번째 디코드가 URIError로 던진다(500). 그래서 왕복의 정본은 **인코드 한 겹**뿐이고, 이 함수가 그 원천이다.
- *
- * 소비자: 이 모듈의 테스트(왕복 핀)와 서버 쪽 링크 생성뿐이다(D9·D23). T6 클라이언트는 `@/db/schema` 값을
- * 번들에 끌 수 없어 `encodeURIComponent`를 인라인으로 쓴다 — 같은 한 겹이라 규칙은 하나다.
- */
-export function aliasRawParam(raw: string): string {
-  return encodeURIComponent(raw);
-}
+// raw → URL 경로 세그먼트(스펙 §6 마지막 문단): 왕복의 정본은 **인코드 한 겹**(`encodeURIComponent`)뿐이다. Next App
+// Router가 params를 이미 한 겹 디코드해 주므로 서버는 다시 디코드하지 않는다("50% Institute"의 두 번째 디코드는
+// URIError → 500). (구 aliasRawParam 래퍼는 생산 소비자 0이라 09-25 감사 B1에서 제거 — 클라는 인라인으로 적는다.)
 
 export const ALIAS_NOT_FOUND = "해당 별칭이 없습니다";
 export const MERGED_BLOCKED_ERROR = "흡수된 기관 — 갱신은 흡수처 기관에서 하세요";

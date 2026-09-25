@@ -3,7 +3,7 @@
  *   홈 서버 페이지(page.tsx) 단독 소비. 정리 블록 재료(여정 큐 + 첫 논문 카드) + 읽기 큐(queue) +
  *   우측 블록 재료(회고 인용 1건·다음 읽기 후보).
  *   (구 pendingEntry(도착 라운지)·inbox.classify 집계는 여정 큐가 흡수했다 — D8: New 절 폐지.
- *    pendingEntryList 자체는 src/onboarding/readiness.ts에 남아 있다(이 로더가 부르지 않을 뿐).)
+ *    구 pendingEntryList가 살던 src/onboarding/readiness.ts는 소비 0으로 09-25 감사 B1에서 제거.)
  *   이어읽기(localStorage 클라)·배경 별밭(/api/sky)은 별도 소스라 여기 없음.
  */
 import { and, desc, eq, count, inArray } from "drizzle-orm";

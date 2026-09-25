@@ -4,7 +4,7 @@
  * title_match일 때만 사람에게 묻고, arXiv ID 직행은 무음이다(§0 D3).
  * override는 사람이 "이 논문이 아니다 — 이 arXiv ID다"라고 말한 경로라 힌트를 **먼저** 시도한다.
  *
- * 기존 resolveMetadata(래퍼)의 순서 핀 6건은 tests/ingest/resolve.test.ts가 그대로 지킨다 —
+ * 구 resolveMetadata(래퍼, 09-25 제거)의 순서 핀 6건은 tests/ingest/resolve.test.ts가 그대로 지킨다 —
  * 이 파일은 그 위에 "경로 이름"과 override만 얹는다.
  */
 import { describe, it, expect, vi } from "vitest";

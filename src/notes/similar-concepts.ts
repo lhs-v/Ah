@@ -5,7 +5,6 @@
 import { normalizeForMatch } from "@/citations/text-normalize";
 
 export type ExistingConcept = { slug: string; name: string; aliases: string[] };
-export type SimilarConcept = { slug: string; name: string };
 
 /** slug/name을 정규화 후 비영숫자 경계로 분해한 토큰 집합. */
 function tokens(s: string): Set<string> {
@@ -37,12 +36,8 @@ function scoreAll(slug: string, existing: ExistingConcept[]): ScoredConcept[] {
     .sort((a, b) => b.score - a.score);
 }
 
-/** slug와 기존 개념(existing) 간 토큰 겹침(Jaccard) 상위 n개를 유사도 내림차순으로 반환한다.
- *  겹치는 토큰이 전혀 없는 항목(score 0)은 잡음이라 제외하고, 동일 slug(자기 자신)도 제외한다.
- *  동점은 existing 배열 순서를 보존(Array.sort는 안정 정렬). 반환은 표시에 필요한 최소 필드만. */
-export function similarConcepts(slug: string, existing: ExistingConcept[], n: number): SimilarConcept[] {
-  return scoreAll(slug, existing).slice(0, n).map(({ slug, name }) => ({ slug, name }));
-}
+// (구 similarConcepts(상위 n개 목록)·SimilarConcept는 09-25 감사 B1에서 제거 — src 소비 0. 그 테스트 절은
+//  topSimilarConcept로 옮겼다.)
 
 /** 1위 후보를 **점수와 함께**(개념 층 §2.1 ② 자동 fold의 판정 재료 — AUTO_FOLD_MIN_SCORE 비교).
  *  후보가 없으면 null. 사람에게 보여 주던 느슨한 후보 제시가 이제 자동 결정을 낳으므로, 점수를

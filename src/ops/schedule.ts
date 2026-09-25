@@ -12,11 +12,8 @@
  * 카드는 메타 **기본값**을 쓴다: 잡별 덮어쓰기(job_policy.interval_days)는 판정기(Task 7 state)만 읽는다 —
  * 이 모듈이 DB를 모르는 순수 계산으로 남아야 카드 판정이 표 하나로 테스트된다.
  */
-import type { JobId, JobRunName } from "@/jobs/ids";
+import type { JobId } from "@/jobs/ids";
 import { JOB_META } from "@/jobs/registry-meta";
-
-/** job_runs.job 어휘(현행 잡 id ∪ 과거 행 이름 — Task 1 JOB_RUN_NAMES). job-runs.ts의 기록·조회 함수가 이 이름을 받는다. */
-export type JobName = JobRunName;
 
 /** 마지막 성공 이후의 **연속 실패**(job_runs에서 읽어 온 사실) — at은 가장 최근 실패의 startedAt,
  *  n은 그 성공 이후 쌓인 실패 수. 계산은 job-runs.ts의 failureStreakOf 한 곳이고 판정은 src/jobs/backoff.ts다. */

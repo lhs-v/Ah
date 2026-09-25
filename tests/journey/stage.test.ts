@@ -4,7 +4,7 @@
  * 전부 공유하므로 **여기가 규칙의 유일한 핀**이다(화면마다 다른 단계를 말하는 것을 막는다).
  */
 import { describe, it, expect } from "vitest";
-import { getJourneyStage, isAwaitingNotes, JOURNEY_ACTIVE_STAGES, type JourneyStageInput } from "@/journey/stage";
+import { getJourneyStage, isAwaitingNotes, type JourneyStageInput } from "@/journey/stage";
 
 /** 기본은 "도착이 끝난 논문" = done. 각 it이 한 칸씩만 흔든다. */
 const base: JourneyStageInput = {
@@ -61,12 +61,6 @@ describe("getJourneyStage — 순서 고정(repair → confirm_meta → done)", 
   });
 });
 
-describe("JOURNEY_ACTIVE_STAGES", () => {
-  it("done만 빠진 2단계·순서 고정(큐 정렬·뱃지 집계가 이 순서를 쓴다 — 여정 §6.1)", () => {
-    expect([...JOURNEY_ACTIVE_STAGES]).toEqual(["repair", "confirm_meta"]);
-  });
-});
-
 describe("isAwaitingNotes — 표시 전용 보조 상태(여정 §3.1 말미)", () => {
   // 러너가 실제로 집을 수 있는 논문의 기본형(ready·본문 있음·지도에서 뺀 것 아님 — M-1).
   const done = { stage: "done" as const, status: "ready" as const, hasFullText: true, mapStatus: "active" };
@@ -77,7 +71,7 @@ describe("isAwaitingNotes — 표시 전용 보조 상태(여정 §3.1 말미)",
   });
 
   it("아직 큐에 선 논문은 '노트 대기'가 아니다(남은 N에 이미 세어진다)", () => {
-    for (const stage of JOURNEY_ACTIVE_STAGES) {
+    for (const stage of ["repair", "confirm_meta"] as const) {
       expect(isAwaitingNotes({ ...done, stage, hasNote: false })).toBe(false);
     }
   });

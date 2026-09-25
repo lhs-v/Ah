@@ -1,7 +1,7 @@
 /**
  * 앵커 색 팔레트와 잔여 표시 라벨(스펙 §2 "색" · A3) — **순수 상수, import 0개**("use client" 범례·지도가 읽는다).
  *
- * 새 색 발명 금지: 값은 구 src/classify/my-areas.ts `HUE`(= src/graph/view3.ts `LANE_HUE`) 6색을 **순서째 그대로**
+ * 새 색 발명 금지: 값은 구 src/classify/my-areas.ts `HUE`(= 구 src/graph/view3.ts 레인 색 표) 6색을 **순서째 그대로**
  * 옮긴 것이다(lm·vision·generative·rl-agents·multimodal·foundations). 앵커는 슬러그가 아니라 `anchors.position`으로
  * 색을 받는다. 순서를 바꾸면 색이 따라 바뀐다(스펙 §3 범례 ▲▼). 잔여(어느 앵커에도 미달)는 구 misc 회색이다.
  *
@@ -24,16 +24,5 @@ export function hueForPosition(i: number): string {
 /** 잔여(문턱 미달·벡터 없음)의 표시 라벨 단일 원천. */
 export const RESIDUAL_ANCHOR = { key: "residual", slug: "residual", name: "잔여", hue: RESIDUAL_HUE } as const;
 
-/** 소비처가 논문 하나에 붙이는 표시 라벨. key = anchorId | RESIDUAL_ANCHOR.key. */
-export type AnchorLabel = { key: string; anchorId: string | null; slug: string; name: string; hue: string };
-
-/**
- * PaperAnchor(src/anchors/load.ts)나 그 부분 형상 → 표시 라벨. 구조 타입으로 받아서 load.ts(서버·DB)를 import하지
- * 않는다(클라 번들 규율 · 이 파일 import 0). residual 표지가 이기고, id·slug·이름 중 하나라도 비면 잔여로 접는다.
- */
-export function anchorLabelOf(a: { anchorId: string | null; slug: string | null; name: string | null; hue: string; residual: boolean }): AnchorLabel {
-  if (a.residual || a.anchorId == null || a.slug == null || a.name == null) {
-    return { key: RESIDUAL_ANCHOR.key, anchorId: null, slug: RESIDUAL_ANCHOR.slug, name: RESIDUAL_ANCHOR.name, hue: RESIDUAL_ANCHOR.hue };
-  }
-  return { key: a.anchorId, anchorId: a.anchorId, slug: a.slug, name: a.name, hue: a.hue };
-}
+// (구 AnchorLabel·anchorLabelOf(PaperAnchor → 표시 라벨)는 09-25 감사 B1에서 제거 — src 소비 0, 테스트만 붙잡고 있었다.
+//  소비처는 RESIDUAL_ANCHOR를 직접 읽는다.)

@@ -3,7 +3,7 @@
  *
  * 이 파일이 지키는 것은 **단일 출구 원칙**이다: 어떤 경로로 끝나든(제안·no_change·파싱 실패·빈 응답)
  * `entity_revisions`에 그 회차의 `reviewedPaperIds`와 `passDVersion`이 남아야 한다. 남지 않으면
- * 게이트(`selectEnrichTargets`)의 기준선이 갱신되지 않아 그 개념이 **매 회차** 후보로 돌아온다 —
+ * 게이트(`selectEnrichTargetsWithStats`)의 기준선이 갱신되지 않아 그 개념이 **매 회차** 후보로 돌아온다 —
  * 무한 재검토·구독 소모. `ingestSuggestions`가 같은 이유로 "제안 0건 조기 return"을 없앴다(2ac637f).
  *
  * 그래서 수렴 계약은 인입 결과값이 아니라 **게이트를 실제로 다시 불러** 확인한다(아래 "수렴" 블록).
@@ -21,7 +21,7 @@ import {
 } from "@/db/schema";
 import { ENRICH_SECTION_KEYS } from "@/classify/entity-kind-tables";
 import { ENRICH_PROMPT_VERSION } from "@/notes/prompts";
-import { selectEnrichTargets, type EnrichTarget } from "@/classify/enrich-targets";
+import { selectEnrichTargetsWithStats, type EnrichTarget } from "@/classify/enrich-targets";
 import { loadEntitySections, type EntityKind, type SectionKey } from "@/classify/entity-description";
 import type { PeriodicKind } from "@/classify/entity-kind-tables";
 import { ingestEnrich, type IngestEnrichResult } from "@/notes/ingest-enrich";
@@ -105,7 +105,7 @@ async function seedSection(
 
 /** 게이트가 실제로 내놓은 대상. 인입이 받는 값을 손으로 만들지 않는 것이 이 테스트의 핵심이다. */
 async function targetOf(db: TestDb, slug: string): Promise<EnrichTarget> {
-  const found = (await selectEnrichTargets(db, 10)).find((t) => t.slug === slug);
+  const found = (await selectEnrichTargetsWithStats(db, 10)).targets.find((t) => t.slug === slug);
   if (!found) throw new Error(`게이트가 ${slug}를 후보로 내지 않았다 — 시드를 확인할 것`);
   return found;
 }
@@ -311,7 +311,7 @@ describe("ingestEnrich — no_change와 수렴", () => {
     await ingestEnrich(db, target, ALL_NO_CHANGE);
 
     // 게이트를 실제로 다시 부른다 — 인입이 남긴 것이 기준선으로 먹히는지가 이 설계의 성패다.
-    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+    expect((await selectEnrichTargetsWithStats(db, 10)).targets).toEqual([]);
   });
 
   // it.each로 편 이유: for 루프였을 때는 첫 입력이 깨지면 나머지가 돌지 않아 "어떤 종류의 응답이
@@ -335,7 +335,7 @@ describe("ingestEnrich — no_change와 수렴", () => {
 
     expect(r).toEqual(counts({ unparsed: ENRICH_SECTION_KEYS.length }));
     expect((await revisionsOf(db)).map((x) => x.action)).toEqual(ENRICH_SECTION_KEYS.map(() => "no_change"));
-    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+    expect((await selectEnrichTargetsWithStats(db, 10)).targets).toEqual([]);
   });
 
   it("파싱 실패는 정상 no_change와 집계에서 갈린다 — 고장을 알아챌 계기", async () => {
@@ -347,7 +347,7 @@ describe("ingestEnrich — no_change와 수렴", () => {
     expect(r).toEqual(counts({ noChange: 1 + PAD, unparsed: 1 }));
     // 쓰기는 둘이 같다 — 갈리는 곳은 집계뿐이고, 그래서 기준선은 어느 쪽이든 전진한다.
     expect((await revisionsOf(db)).map((x) => x.action)).toEqual(ENRICH_SECTION_KEYS.map(() => "no_change"));
-    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+    expect((await selectEnrichTargetsWithStats(db, 10)).targets).toEqual([]);
   });
 
   it("제안 본문이 현재와 글자 그대로 같으면 no_change로 착지한다(빈 diff 이력을 만들지 않는다)", async () => {
@@ -377,13 +377,13 @@ describe("ingestEnrich — no_change와 수렴", () => {
     const db = await createTestDb();
     const m = await seedMethod(db, "adam", 1);
     await ingestEnrich(db, await targetOf(db, "adam"), ALL_NO_CHANGE);
-    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+    expect((await selectEnrichTargetsWithStats(db, 10)).targets).toEqual([]);
 
     const [p] = await db.insert(papers).values({ title: "새 논문" }).returning();
     await seedMinimalNote(db, p.id); // 노트가 있어야 게이트가 "새 논문"으로 센다(재료 = 링크 ∧ 노트)
     await db.insert(paperMethods).values({ paperId: p.id, methodId: m.id });
 
-    const again = await selectEnrichTargets(db, 10);
+    const again = (await selectEnrichTargetsWithStats(db, 10)).targets;
     expect(again.map((x) => x.slug)).toEqual(["adam"]);
     expect(again[0].newPaperIds).toEqual([p.id]);
   });
@@ -552,7 +552,7 @@ describe("ingestEnrich — 잠긴 절", () => {
 
     await ingestEnrich(db, await targetOf(db, "gqa"), ALL_NO_CHANGE);
 
-    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+    expect((await selectEnrichTargetsWithStats(db, 10)).targets).toEqual([]);
   });
 
   it("전 절이 잠기면 인입은 아무것도 남기지 않는다 — 그 수렴은 게이트가 책임진다", async () => {
@@ -562,7 +562,7 @@ describe("ingestEnrich — 잠긴 절", () => {
       await seedSection(db, "method", m.id, k, { text: `내 ${k}`, locked: true, actor: "user" });
 
     // ① 게이트가 애초에 이 엔티티를 후보로 내지 않는다(전 절 잠김 제외 — enrich-targets.ts).
-    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+    expect((await selectEnrichTargetsWithStats(db, 10)).targets).toEqual([]);
 
     // ② 그래서 인입은 불릴 일이 없지만, 불려도 절·이력을 건드리지 않는다. 이력이 없으니 기준선도
     //    갱신되지 않는데, 그것이 무한 재선정이 되지 않는 이유가 바로 ①이다(둘이 맞물려야 수렴한다).
@@ -571,7 +571,7 @@ describe("ingestEnrich — 잠긴 절", () => {
     expect(r).toEqual(counts({ skippedLocked: ENRICH_SECTION_KEYS.length }));
     expect(await revisionsOf(db)).toEqual([]);
     expect((await sectionOf(db, "method", m.id, "definition")).text).toBe("내 definition");
-    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+    expect((await selectEnrichTargetsWithStats(db, 10)).targets).toEqual([]);
   });
 });
 
@@ -604,7 +604,7 @@ describe("ingestEnrich — benchmark links·hfId", () => {
     const row = await benchRow(db, b.id);
     expect(row.links).toEqual([HF_LINK]);
     expect(row.hfId).toBe("openai/humaneval");
-    expect(await selectEnrichTargets(db, 10)).toEqual([]); // links 인입이 수렴을 깨지 않는다
+    expect((await selectEnrichTargetsWithStats(db, 10)).targets).toEqual([]); // links 인입이 수렴을 깨지 않는다
   });
 
   it("🔴 이미 채워진 links·hfId는 덮지 않는다(비어 있을 때만 — 사람 확인 값 보호)", async () => {
@@ -649,7 +649,7 @@ describe("ingestEnrich — benchmark links·hfId", () => {
     expect(row.hfId).toBeNull(); // 포기 — 죽으면 매 회차 같은 충돌로 재시도된다
     expect(row.links).toEqual([HF_LINK]); // 나머지 필드는 산다
     expect((await revisionsOf(db)).map((x) => x.action)).toEqual(ENRICH_SECTION_KEYS.map(() => "no_change")); // 기준선도 산다
-    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+    expect((await selectEnrichTargetsWithStats(db, 10)).targets).toEqual([]);
   });
 
   it("개념 대상이면 result.benchmark가 null이고 벤치마크 테이블을 건드리지 않는다", async () => {
@@ -719,7 +719,7 @@ describe("ingestEnrich — benchmark links·hfId", () => {
     expect(row.links).toBeNull();
     expect(row.hfId).toBeNull();
     expect((await revisionsOf(db)).map((x) => x.action)).toEqual(ENRICH_SECTION_KEYS.map(() => "no_change"));
-    expect(await selectEnrichTargets(db, 10)).toEqual([]);
+    expect((await selectEnrichTargetsWithStats(db, 10)).targets).toEqual([]);
   });
 
   // 원자성 프로브의 벤치마크판(기법은 위 "원자성(엔티티 단위)" 블록의 probe_break_last 그대로).

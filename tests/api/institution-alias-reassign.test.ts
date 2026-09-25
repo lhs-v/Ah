@@ -13,7 +13,7 @@ import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { authors, institutionAliases, institutionAliasRevisions, institutions, paperAuthors, paperInstitutions, papers } from "@/db/schema";
 import { reassignAlias, DEPTH_EXCEEDED_ERROR, MERGED_PARENT_ERROR, MERGED_TARGET_ERROR } from "@/app/api/institutions/aliases/[raw]/logic";
-import { ALIAS_NOT_FOUND, aliasForUpdateQuery, aliasRawParam } from "@/app/api/institutions/institution-api";
+import { ALIAS_NOT_FOUND, aliasForUpdateQuery } from "@/app/api/institutions/institution-api";
 
 const NIL = "00000000-0000-0000-0000-000000000000";
 const RAW = "Google DeepMind, London";
@@ -189,11 +189,10 @@ describe("별칭 route — raw 재디코드 부재(D9)", () => {
     }
   });
 
-  it("aliasRawParam은 %·/·공백을 인코드한다 — 세그먼트 안전(인코드 한 겹)", () => {
-    expect(aliasRawParam("MIT / CSAIL, 50%")).toBe("MIT%20%2F%20CSAIL%2C%2050%25");
-    expect(aliasRawParam("Google DeepMind, London")).toBe("Google%20DeepMind%2C%20London");
+  it("인코드 한 겹(encodeURIComponent)은 %·/·공백을 인코드한다 — 세그먼트 안전", () => {
+    expect(encodeURIComponent("MIT / CSAIL, 50%")).toBe("MIT%20%2F%20CSAIL%2C%2050%25");
     // 두 번 디코드는 던진다 — route가 한 겹 더 걸면 왜 500인지의 핀(위 트립와이어가 막는 그것)
-    expect(() => decodeURIComponent(decodeURIComponent(aliasRawParam("50% Institute")))).toThrow();
+    expect(() => decodeURIComponent(decodeURIComponent(encodeURIComponent("50% Institute")))).toThrow();
   });
 });
 
