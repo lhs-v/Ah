@@ -64,7 +64,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
   enrich: {
     id: "enrich", group: "llm", mode: "batch", label: "절 보강", unit: "개념",
     describe: {
-      what: "개념·분야·벤치마크 페이지의 절(정의·역사·쓰임·관련)을 연결 논문의 노트 발췌로 LLM이 보강한다. 한 번 호출에 한 종이다.",
+      what: "개념·태스크·벤치마크 페이지의 절(정의·역사·쓰임·관련)을 연결 논문의 노트 발췌로 LLM이 보강한다. 한 번 호출에 한 종이다.",
       when: "마지막 검토 뒤 새 논문이 붙었거나 보강 프롬프트 버전이 바뀐 대상이 있을 때, 조용한 시간 창 안에서 시간당 상한까지.",
       why: "새 논문이 들어와도 페이지가 낡은 채 남지 않게 하되, 논문이 많은 개념이 매번 구독을 태우지 않도록 새 재료가 있을 때만 다시 묻는다.",
     },
@@ -147,7 +147,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
     describe: {
       what: "S2 id가 없는 폴백 논문 10편에 arXiv ID로 S2를 한 번씩 두드린 뒤, 가장 오래 안 본 10편의 계량·저자·참고문헌·인용 맥락을 갱신하고 새 소속 표기를 기관 승격 대기열에 들인다.",
       when: "마지막 성공에서 7일마다 한 회차. S2가 일부를 거절하면(429·5xx·네트워크) 부분으로 남기고 다음 틱에 이어 간다.",
-      why: "인용 수·venue·참고문헌이 지도와 인용 재구축의 재료다. S2가 나중에 색인한 폴백 논문도 계량이 영영 비지 않게 한다.",
+      why: "인용 수·출처·참고문헌이 지도와 인용 재구축의 재료다. S2가 나중에 색인한 폴백 논문도 계량이 영영 비지 않게 한다.",
     },
     defaults: { enabled: true, intervalDays: 7 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
   },

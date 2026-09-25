@@ -53,17 +53,17 @@ describe("지도 출처 카드", () => {
 
   it("상세 카드 — 서재에서 이 출처(?venue=slug) · 출처 목록", () => {
     const html = wrap(<VenueDetailCard card={card} onClose={noop} onSelectPaper={noop} onHoverPaper={noop} />);
-    expect(html).toContain('href="/library?venue=neurips&amp;from=%2Fgraph"');
-    expect(html).toContain('href="/venues?from=%2Fgraph"');
+    expect(html).toContain('href="/library?venue=neurips"');
+    expect(html).toContain('href="/venues"');
   });
 
   it("간이 카드 — minor는 목록만, 미게재는 예약 키로 서재 필터", () => {
     const base = { title: "기타", count: 2, yearMin: null, yearMax: null, members: [], topPapers: [] };
     const minor = wrap(<VenueSimpleCard card={{ ...base, kind: "minor" }} onClose={noop} onSelectPaper={noop} onHoverPaper={noop} />);
     expect(minor).not.toContain("/library?venue=");
-    expect(minor).toContain('href="/venues?from=%2Fgraph"');
+    expect(minor).toContain('href="/venues"');
     const unpub = wrap(<VenueSimpleCard card={{ ...base, kind: "unpublished" }} onClose={noop} onSelectPaper={noop} onHoverPaper={noop} />);
-    expect(unpub).toContain('href="/library?venue=none&amp;from=%2Fgraph"');
+    expect(unpub).toContain('href="/library?venue=none"');
   });
 });
 

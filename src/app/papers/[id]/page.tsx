@@ -121,7 +121,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   //   이 저자 줄이 이미 그 자리다(paper-hub-data·EntityLaneChips·아래 래퍼 조건 무변 — 의식적 비적용).
   const venueNode = venueDisplay ? (
     venueRow?.slug ? (
-      <Link href={withFrom(`/library?venue=${encodeURIComponent(venueRow.slug)}`, `/papers/${id}`)} style={{ color: "var(--link)", textDecoration: "none" }}>
+      <Link href={`/library?venue=${encodeURIComponent(venueRow.slug)}`} style={{ color: "var(--link)", textDecoration: "none" }}>
         {venueDisplay}
       </Link>
     ) : (

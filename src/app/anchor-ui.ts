@@ -18,7 +18,7 @@ import type { Proposal } from "@/anchors/proposals";
 export type AnchorToggleProps = { kind: AnchorKind; entityId: string; anchorId: string | null; full: boolean; from?: string };
 export type AnchorToggleView = { action: "add" | "remove"; label: string; disabled: boolean; hint: string | null };
 
-export const ANCHOR_FULL_HINT = `앵커 ${ANCHOR_MAX}개 — /graph 범례에서 하나 내리세요`;
+export const ANCHOR_FULL_HINT = `앵커 ${ANCHOR_MAX}개 — 지도 범례에서 하나 내리세요`; // 감사 B5: 옆 링크 "지도 범례 열기 →"와 같은 말
 
 /** 서버(페이지)가 부른다 — `listAnchors` 행(구조만 받는다: DB 타입 비의존)에서 이 엔티티의 토글 상태. */
 export function anchorToggleProps(

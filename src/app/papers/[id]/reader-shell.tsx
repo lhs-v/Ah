@@ -602,10 +602,10 @@ function ReaderShell({
           {/* 앵커 오버레이 토글은 그릴 앵커가 있을 때만 노출(노트 없으면 무의미한 버튼 감춤). 기본 on. */}
           {noteAnchors.length > 0 && (
             <ToolButton
-              title="노트 근거 앵커를 원문에 밑줄로 표시 (섹션색)"
+              title="노트 근거를 원문에 밑줄로 표시 (섹션색)"
               active={anchorsOn}
               onClick={toggleAnchors}
-              label="✍ 앵커"
+              label="✍ 근거" // 감사 B5 A102 — "앵커"는 지도 앵커(색·구성)의 말이다
             />
           )}
           <ToolButton title="PDF 다크 필터 (D)" active={dark} onClick={toggleDark} label="🌙 다크" />

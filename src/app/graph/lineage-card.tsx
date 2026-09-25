@@ -328,7 +328,7 @@ export function LineageCard({
                         title="논문 열기"
                         style={{ fontSize: 11, color: "var(--link)", textDecoration: "none", whiteSpace: "nowrap" }}
                       >
-                        허브 ↗
+                        {ACTION.openPaper}
                       </a>
                     }
                   />

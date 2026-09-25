@@ -13,18 +13,16 @@ import { CardShell, CardHead, CardSection, CardRow, CARD } from "./card-shell";
 // G-2b: 지역 상수를 공용 승격(@/app/ui) — 클램프 2규칙(제목 1줄/요약 2줄)의 단일 출처.
 import { clampInline } from "@/app/ui";
 import { NONE_SLUG } from "@/insights/venue-constants";
-import { currentPathWithQuery, withFrom } from "@/app/nav-back";
 
 /** 카드 → 밖으로 나가는 행동 줄(감사 B5 A108 — 출처 카드는 href가 0인 막다른 카드였다). 서재 필터(slug 있을 때)와
- *  출처 목록(/venues). 카드는 레인 클릭 뒤에만 서므로 window 경로를 읽어도 수화와 어긋나지 않는다. */
+ *  출처 목록(/venues). 두 목적지 모두 목록 화면이라 ?from을 읽지 않는다 — 싣지 않는다(복귀는 nav 탭). */
 function VenueCardLinks({ slug }: { slug: string | null }) {
-  const from = currentPathWithQuery("/graph");
   const link: React.CSSProperties = { color: "var(--link)", textDecoration: "none" };
   return (
     <CardSection>
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 12 }}>
-        {slug && <a href={withFrom(`/library?venue=${encodeURIComponent(slug)}`, from)} style={link}>서재에서 이 출처 →</a>}
-        <a href={withFrom("/venues", from)} style={link}>출처 목록 →</a>
+        {slug && <a href={`/library?venue=${encodeURIComponent(slug)}`} style={link}>서재에서 이 출처 →</a>}
+        <a href="/venues" style={link}>출처 목록 →</a>
       </div>
     </CardSection>
   );

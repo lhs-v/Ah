@@ -104,10 +104,10 @@ export default async function StatusPage() {
     { label: "노트 연결 제안 대기", n: queue.notesPendingB, href: null, hint: `노트 → 연결 제안 — 저장된 노트를 현행 연결 제안 단계가 아직 처리하지 않은 편수(프롬프트 개정 시 전량 재큐잉). 정리 노트와 별개 잡(${jobName("suggest")})이라 상한도 따로이고, 데몬이 잡을 번갈아 돌려 노트 백로그가 밀려 있어도 굶지 않습니다. 몰아서 비우려면 잡 관리에서 시간당 상한을 올리세요` },
     // 절 보강 큐. 단위가 **논문이 아니라 개념·분야**라 정리 노트·연결 제안과 한 숫자로 합칠 수 없다.
     // 이 숫자는 enrich 잡이 꺼져 있어도 그대로 보인다 — 백로그가 안 보이면 켤 판단의 근거가 없다.
-    { label: "개념 보강 대기", n: queue.notesPendingD, href: null, hint: `개념·분야 절 보강(enrich) — 링크된 논문의 노트 발췌로 페이지 절을 다시 쓰는 대상 종수(새 논문이 붙었거나 프롬프트 버전이 낡은 것). ${jobName("enrich")} 잡이 실행 창 안에서 시간당 상한만큼 처리합니다 — 켜기·상한은 잡 관리, 1종만 돌려 보려면 [지금 실행]` },
+    { label: "개념 보강 대기", n: queue.notesPendingD, href: null, hint: `개념·태스크 절 보강(enrich) — 링크된 논문의 노트 발췌로 페이지 절을 다시 쓰는 대상 종수(새 논문이 붙었거나 프롬프트 버전이 낡은 것). ${jobName("enrich")} 잡이 실행 창 안에서 시간당 상한만큼 처리합니다 — 켜기·상한은 잡 관리, 1종만 돌려 보려면 [지금 실행]` },
     // 기준선 오염(S-Task A2②) — 지표. 0이 정상이고 카드가 0을 보여주는 것 자체가 안심 신호다.
     // 게이트·로그가 침묵하는 상태의 유일한 화면 신호(status-data.ts StatusQueue.baselinePolluted 주석).
-    { label: "기준선 오염", n: queue.baselinePolluted, href: null, hint: "링크 선행·노트 후행 — 어떤 개념·분야·벤치마크의 기준선(검토된 논문 집합)에 '검토됨'으로 굳었는데 노트가 그 기록보다 늦게 생긴 논문 수. 0이 정상. 0이 아니면 그 노트들은 페이지에 반영되지 않은 채 갇힌 것 — 소진 수단은 ENRICH_PROMPT_VERSION 상향(전량 재검토)뿐" },
+    { label: "기준선 오염", n: queue.baselinePolluted, href: null, hint: "링크 선행·노트 후행 — 어떤 개념·태스크·벤치마크의 기준선(검토된 논문 집합)에 '검토됨'으로 굳었는데 노트가 그 기록보다 늦게 생긴 논문 수. 0이 정상. 0이 아니면 그 노트들은 페이지에 반영되지 않은 채 갇힌 것 — 소진 수단은 ENRICH_PROMPT_VERSION 상향(전량 재검토)뿐" },
     // 저자 검증 대기(저자 사이클 §9) — 저자 검증기의 select 3버킷 합(K 수출 countAuthorVerifyTargets 소비 —
     // status-data.ts StatusQueue.authorVerifyPending 주석). 검증기 셋이 잡 3개로 갈라져(§2 — 예산 기아 해소)
     // 벤치마크 뒤에서 굶던 순서 문제는 사라졌다. 잡이 꺼져 있어도 백로그는 보인다(개념 보강 카드와 같은 원칙).

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { CollectButton } from "@/app/collect-button";
 import { withFrom } from "@/app/nav-back";
+import { ACTION } from "@/app/terms";
 import { createdByLabel } from "@/app/entity-labels";
 import { fmtDate } from "@/app/format-time";
 import type { ConceptDetail } from "@/classify/lens-queries";
@@ -55,7 +56,7 @@ export function ConceptLineageBlock(props: { detail: ConceptDetail; lineage: Con
           <span style={{ color: "var(--muted)" }}>CWC 도입 논문:</span>
           {detail.sourcePaperId ? (
             <Link href={withFrom(`/papers/${detail.sourcePaperId}`, backPath)} style={linkStyle}>
-              서재에서 보기 → <span style={{ color: "var(--muted)" }}>(arXiv:{detail.sourcePaperArxivId})</span>
+              {ACTION.openPaper} <span style={{ color: "var(--muted)" }}>(arXiv:{detail.sourcePaperArxivId})</span>
             </Link>
           ) : (
             <>

@@ -83,7 +83,7 @@ export default async function VenuesPage() {
                 {r.loadPct}%
               </span>
               <span style={{ flex: "0 0 72px", fontSize: 12, textAlign: "right", whiteSpace: "nowrap" }}>
-                <Link href={withFrom(`/library?venue=${encodeURIComponent(r.slug)}`, "/venues")} style={{ color: "var(--link)" }}>서재</Link>
+                <Link href={`/library?venue=${encodeURIComponent(r.slug)}`} style={{ color: "var(--link)" }}>서재</Link>
                 {" · "}
                 <Link href={withFrom(`/graph?venue=${encodeURIComponent(r.slug)}`, "/venues")} style={{ color: "var(--link)" }}>지도</Link>
               </span>

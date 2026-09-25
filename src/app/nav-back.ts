@@ -58,6 +58,8 @@ export function backTarget(from: string | string[] | null | undefined, fallback:
 export function backLabel(target: string): string {
   const path = target.split(/[?#]/)[0];
   if (path === "/") return `← ${t("home")}`;
+  // 두 세그먼트 목적지(감사 B5 리뷰): 잡 관리(/status/jobs)발 복귀가 "← Status"로 읽히면 다른 화면으로 가는 것처럼 보인다.
+  if (path === "/status/jobs" || path.startsWith("/status/jobs/")) return `← ${t("jobs")}`;
   const seg = `/${path.split("/")[1] ?? ""}`;
   const KEY: Record<string, TermKey> = {
     "/library": "library",

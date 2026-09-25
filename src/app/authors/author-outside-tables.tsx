@@ -22,7 +22,7 @@ function OutsideTable(props: { title: string; rows: AuthorOutsidePaperRow[]; bac
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
             <thead>
               <tr style={{ color: "var(--muted)", textAlign: "left", borderBottom: "1px solid var(--border)" }}>
-                <th style={th}>제목</th><th style={th}>연도</th><th style={th}>venue</th>
+                <th style={th}>제목</th><th style={th}>연도</th><th style={th}>출처</th>
                 <th style={{ ...th, textAlign: "right" }}>인용</th><th style={th}>서재 보유</th><th style={th}></th>
               </tr>
             </thead>

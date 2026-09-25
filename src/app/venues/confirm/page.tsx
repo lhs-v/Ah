@@ -15,6 +15,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useDeckKeys } from "@/app/journey/journey-keys";
+import { confirmStepKey } from "./confirm-keys";
 import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-back";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
@@ -63,6 +64,13 @@ function ConfirmStep({ it, pending, onConfirm, onCancel, primaryRef }: {
           title="그 학회/저널의 게재 회차 연도(발표 연도와 다를 수 있음). 빈칸이면 연도 없이 확정."
           style={{ ...field, width: 180 }}
           autoFocus
+          onKeyDown={(e) => {
+            const k = confirmStepKey(e.key, e.nativeEvent.isComposing);
+            if (!k) return;
+            e.preventDefault();
+            if (k === "confirm") onConfirm(it, pending.body, y);
+            else onCancel();
+          }}
         />
       </div>
       <div style={{ display: "flex", gap: 8 }}>
@@ -209,7 +217,7 @@ function DeckView({ title, desc, items, allVenues, showSuggestions, onAssign, ke
       <div style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 12px", lineHeight: 1.6 }}>{desc}</div>
       {keysActive && total > 0 && (
         <div style={{ fontSize: 12, color: "var(--muted)", margin: "-6px 0 10px" }}>
-          키: j 다음 · k 이전 · Enter {showSuggestions ? "첫 제안(확인 단계에선 확정)" : "확인 단계에서 확정"} · Esc 나가기
+          키: j 다음 · k 이전 · Enter {showSuggestions ? "첫 제안(확인 단계에선 확정)" : "확인 단계에서 확정"} · Esc 나가기(확인 단계에선 취소)
         </div>
       )}
       {total === 0 ? <p style={{ fontSize: 13, color: "var(--muted)" }}>없음 — 모두 처리했습니다.</p>

@@ -38,7 +38,7 @@ describe("anchorToggleView — 상태 3", () => {
   it("앵커 아님·full → 올리기 비활성 + /graph 안내", () => {
     const v = anchorToggleView({ kind: "task", entityId: "e", anchorId: null, full: true });
     expect(v).toEqual({ action: "add", label: "앵커로 올리기", disabled: true, hint: ANCHOR_FULL_HINT });
-    expect(ANCHOR_FULL_HINT).toBe(`앵커 ${ANCHOR_MAX}개 — /graph 범례에서 하나 내리세요`);
+    expect(ANCHOR_FULL_HINT).toBe(`앵커 ${ANCHOR_MAX}개 — 지도 범례에서 하나 내리세요`);
   });
 });
 

@@ -82,6 +82,8 @@ describe("backLabel", () => {
     expect(backLabel("/reconcile")).toBe("← Citation Review");
     expect(backLabel("/benchmarks/aime-2024")).toBe("← Benchmarks");
     expect(backLabel("/review?paper=p1")).toBe("← Review");
+    expect(backLabel("/status/jobs")).toBe("← Jobs"); // 두 세그먼트 목적지(감사 B5 리뷰) — "← Status"가 아니다
+    expect(backLabel("/status")).toBe("← Status");
   });
 });
 
@@ -111,7 +113,7 @@ describe("수신 목록(audit A91 — B5 항목 1)", () => {
     ["authors/[slug]/page.tsx", '"/authors"'],
   ])("%s — searchParams.from을 backTarget(from, %s)로 받고 backLabel로 적는다", (file, fallback) => {
     const src = read(file);
-    expect(src).toMatch(new RegExp(`backTarget\(.*from.*, ${fallback}\)`));
+    expect(src).toMatch(new RegExp(`backTarget\\(.*from.*, ${fallback}\\)`));
     expect(src).toContain("backLabel(back)");
   });
 });
