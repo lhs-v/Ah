@@ -18,14 +18,16 @@ export default function LibraryMapStatus({ paperId, status }: { paperId: string;
 
   async function setStatus(next: MapStatus, navigateArrive = false) {
     setBusy(true);
+    let navigated = false;
     try {
       const r = await apiCall(`/api/papers/${paperId}/map-status`, "POST", { status: next });
       if (r.ok && navigateArrive) {
         router.push(withFrom(`/graph?focus=${paperId}&arrive=1`, currentPathWithQuery("/library"))); // audit A90: 서재 필터로 복귀
-        return;
+        navigated = true;
       }
     } finally {
-      if (!navigateArrive) {
+      // 성공한 이동만 busy를 둔 채 떠난다 — 실패(이동 요청 포함)는 늘 풀고 다시 읽는다(감사 B6 리뷰).
+      if (!navigated) {
         setBusy(false);
         router.refresh();
       }

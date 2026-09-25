@@ -29,6 +29,15 @@ describe("institutionAuthorCounts — 순수", () => {
     expect(institutionAuthorCounts([], alias, "g")).toEqual([]);
   });
 
+  it("동명·동편수는 authorId 코드유닛이 마지막 열쇠(입력 순서와 무관 — 상위 10 절단이 뒤집히지 않는다)", () => {
+    const rows = [
+      { authorId: "id-b", name: "Eve", affiliations: ["Google"] },
+      { authorId: "id-a", name: "Eve", affiliations: ["Google"] },
+    ];
+    expect(institutionAuthorCounts(rows, alias, "g").map((r) => r.row.authorId)).toEqual(["id-a", "id-b"]);
+    expect(institutionAuthorCounts([...rows].reverse(), alias, "g").map((r) => r.row.authorId)).toEqual(["id-a", "id-b"]);
+  });
+
   it("foldsInto — 접히지 않은 raw·빈 배열은 false", () => {
     expect(foldsInto(["Nowhere", "MIT"], alias, "m")).toBe(true);
     expect(foldsInto(["Nowhere"], alias, "m")).toBe(false);
@@ -47,6 +56,8 @@ describe("두 화면 값이 같다 — 기관 상세 저자 표 ≡ 기관 스�
     const names = ["amy", "Bob", "cat", "Dan", "eve"];
     const ids: string[] = [];
     for (const n of names) ids.push(await seedAuthorRow(db, n.toLowerCase(), { name: n }));
+    // 동명·동편수 둘(Dan) — 마지막 열쇠 authorId가 두 화면 순서를 같게 한다.
+    const dan2 = await seedAuthorRow(db, "dan-2", { name: "Dan" });
     const p1 = await seedPaper(db, { title: "P1", date: "2023-01-01" });
     const p2 = await seedPaper(db, { title: "P2", date: "2024-01-01" });
     const p3 = await seedPaper(db, { title: "P3", date: null });
@@ -57,15 +68,17 @@ describe("두 화면 값이 같다 — 기관 상세 저자 표 ≡ 기관 스�
     await linkAuthor(db, p2, ids[2], 1, "MIT", ["MIT", "Google"]);
     await linkAuthor(db, p3, ids[3], 0, "Google");
     await linkAuthor(db, p3, ids[0], 1, "Google Brain");
+    await linkAuthor(db, p2, dan2, 2, "Google");
     await rebuildPaperInstitutions(db);
 
     const d = (await institutionDetail(db, "google"))!;
     const s = await computeInstitutionSnapshot(db, g);
     expect(d.authorCount).toBe(s.authorCount);
     expect(d.authorRows.map((r) => ({ slug: r.slug, name: r.name, papers: r.papers }))).toEqual(s.topAuthors);
+    const dans = [{ id: ids[3], slug: "dan" }, { id: dan2, slug: "dan-2" }].sort((x, y) => (x.id < y.id ? -1 : 1));
     expect(s.topAuthors).toEqual([
       { slug: "bob", name: "Bob", papers: 2 }, { slug: "amy", name: "amy", papers: 2 },
-      { slug: "dan", name: "Dan", papers: 1 }, { slug: "cat", name: "cat", papers: 1 },
+      ...dans.map((d) => ({ slug: d.slug, name: "Dan", papers: 1 })), { slug: "cat", name: "cat", papers: 1 },
     ]);
   });
 });
