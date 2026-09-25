@@ -7,7 +7,7 @@ import { loadEntityHistory } from "@/classify/entity-history";
 import { loadConceptLineage, loadConceptTimeline } from "@/curate/history";
 import { loadRelatedConcepts } from "@/curate/embed";
 import { ConceptWiki } from "@/app/concepts/concept-wiki";
-import { t } from "@/app/terms";
+import { backLabel, backTarget } from "@/app/nav-back";
 import { listAnchors } from "@/anchors/store";
 import { AnchorToggle } from "@/app/anchor-toggle";
 import { anchorToggleProps } from "@/app/anchor-ui";
@@ -19,8 +19,10 @@ import { anchorToggleProps } from "@/app/anchor-ui";
 // force-dynamic: 되돌리기·자동 링크 빼기가 router.refresh()로 이 페이지를 다시 읽는다.
 export const dynamic = "force-dynamic";
 
-export default async function ConceptDetailPage(props: { params: Promise<{ slug: string }> }) {
+export default async function ConceptDetailPage(props: { params: Promise<{ slug: string }>; searchParams: Promise<{ from?: string }> }) {
   const { slug } = await props.params;
+  // ?from= 수신(audit A91 — 저자·기관 상세와 같은 규약): 칩·범례·피드·지도에서 온 곳으로 1단계 복귀, 없으면 /concepts.
+  const back = backTarget((await props.searchParams).from, "/concepts");
   const detail = await conceptDetail(db, decodeURIComponent(slug));
   if (!detail) notFound();
   if (detail.status === "discarded") notFound();
@@ -53,8 +55,8 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", fontSize: 13, marginBottom: 12 }}>
-        <Link href="/concepts" style={{ color: "var(--link)", textDecoration: "none" }}>← {t("concepts")}</Link>
-        <AnchorToggle {...anchorToggleProps(anchorRows, "method", detail.methodId)} />
+        <Link href={back} style={{ color: "var(--link)", textDecoration: "none" }}>{backLabel(back)}</Link>
+        <AnchorToggle {...anchorToggleProps(anchorRows, "method", detail.methodId, `/concepts/${detail.slug}`)} />
       </div>
       <ConceptWiki
         detail={detail} lineage={lineage} sections={sections} view={view}

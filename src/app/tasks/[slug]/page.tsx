@@ -4,8 +4,7 @@ import { db } from "@/db/client";
 import { taskDetail } from "@/classify/lens-queries";
 import { TaskMarkdown } from "@/app/lens-markdown";
 import { CollectButton } from "@/app/collect-button";
-import { withFrom } from "@/app/nav-back";
-import { t } from "@/app/terms";
+import { backLabel, backTarget, withFrom } from "@/app/nav-back";
 import { clampInline } from "@/app/ui";
 import {
   descriptionSourceLabel, loadCwcDescription, loadEntitySections,
@@ -29,8 +28,10 @@ function starLabel(stars: number | null): string | null {
   return stars >= 1000 ? `${(stars / 1000).toFixed(1)}k` : String(stars);
 }
 
-export default async function TaskDetailPage(props: { params: Promise<{ slug: string }> }) {
+export default async function TaskDetailPage(props: { params: Promise<{ slug: string }>; searchParams: Promise<{ from?: string }> }) {
   const { slug } = await props.params;
+  // ?from= 수신(audit A91): 칩·범례·피드에서 온 곳으로 1단계 복귀, 없으면 /tasks.
+  const back = backTarget((await props.searchParams).from, "/tasks");
   // 앵커 행은 한 번만 읽는다 — 제목 옆 앵커 표지(taskDetail.area)와 앵커 토글(앵커 묶음 §3)이 같은 행을 나눠 쓴다.
   const anchorRows = await listAnchors(db);
   const detail = await taskDetail(db, decodeURIComponent(slug), anchorRows);
@@ -54,9 +55,9 @@ export default async function TaskDetailPage(props: { params: Promise<{ slug: st
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", fontSize: 13, marginBottom: 12 }}>
-        {/* 감사 G-3: 백링크 라벨 하드코딩 잔존 — terms 단일 원천으로(영어 Base 규약) */}
-        <Link href="/tasks" style={linkStyle}>← {t("fields")}</Link>
-        <AnchorToggle {...anchorToggleProps(anchorRows, "task", detail.taskId)} />
+        {/* 백링크 라벨은 nav-back(backLabel → terms 단일 원천) */}
+        <Link href={back} style={linkStyle}>{backLabel(back)}</Link>
+        <AnchorToggle {...anchorToggleProps(anchorRows, "task", detail.taskId, `/tasks/${detail.slug}`)} />
       </div>
 
       {/* 제목 + 앵커 표지(이 태스크가 앵커 자신일 때만 — 소속은 논문 단위) + 편수 */}

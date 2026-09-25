@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { TierBadge } from "@/app/ui";
 import type { RelationRow, Relations } from "@/citations/relations-view";
+import { withFrom } from "@/app/nav-back";
 
 // 관계 탭 (E-3 §3): 유래 Top5 · 파급 Top5(각 행 문맥 1문장) · 미니 계보 · 지도에서 점화.
 // 유래/파급 목록은 서버(page.tsx)가 loadRelations로 조립해 주입. 미니 계보만 /api/papers/[id]/lineage를
@@ -12,7 +13,8 @@ import type { RelationRow, Relations } from "@/citations/relations-view";
 type LineageItem = { id: string; title: string; publicationDate: string | null };
 type LineagePayload = { ancestors: LineageItem[]; descendants: LineageItem[] };
 
-function RelationList({ title, emptyText, rows }: { title: string; emptyText: string; rows: RelationRow[] }) {
+// from: 이 논문 경로 — 논문→논문 링크와 지도 점화에 ?from=을 실어 ←가 이 논문으로 돌아온다(audit A90·A94).
+function RelationList({ title, emptyText, rows, from }: { title: string; emptyText: string; rows: RelationRow[]; from: string }) {
   return (
     <div style={{ marginBottom: 20 }}>
       <h3 style={{ fontSize: 14, margin: "0 0 8px", color: "var(--text)" }}>{title}</h3>
@@ -23,7 +25,7 @@ function RelationList({ title, emptyText, rows }: { title: string; emptyText: st
           {rows.map((r) => (
             <li key={r.paperId} style={{ borderBottom: "1px solid var(--border)", padding: "8px 0" }}>
               <div style={{ fontSize: 13 }}>
-                <Link href={`/papers/${r.paperId}`} style={{ color: "var(--link)", textDecoration: "none" }}>
+                <Link href={withFrom(`/papers/${r.paperId}`, from)} style={{ color: "var(--link)", textDecoration: "none" }}>
                   {r.title}
                 </Link>
                 {r.year != null && <span style={{ color: "var(--muted)", marginLeft: 4 }}>({r.year})</span>}
@@ -51,6 +53,7 @@ function RelationList({ title, emptyText, rows }: { title: string; emptyText: st
 export function RelationsTab({ paperId, relations }: { paperId: string; relations: Relations }) {
   const [lineage, setLineage] = useState<LineagePayload | null>(null);
   const [lineageError, setLineageError] = useState(false);
+  const from = `/papers/${paperId}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -74,11 +77,13 @@ export function RelationsTab({ paperId, relations }: { paperId: string; relation
         title="→ Cites · 이 논문이 인용"
         emptyText="서재 안에 이 논문이 인용한 논문이 없습니다."
         rows={relations.origins}
+        from={from}
       />
       <RelationList
         title="← Cited by · 이 논문을 인용"
         emptyText="서재 안에 이 논문을 인용한 논문이 없습니다."
         rows={relations.impacts}
+        from={from}
       />
 
       {/* 미니 계보(직계 인용 이웃 — /api/papers/[id]/lineage). 위 목록이 grade Top5라면 이건 전량 직계 요약. */}
@@ -102,7 +107,7 @@ export function RelationsTab({ paperId, relations }: { paperId: string; relation
 
       {/* 지도에서 점화(하드 네비게이션 — 그래프를 떠난다) */}
       <a
-        href={`/graph?focus=${paperId}`}
+        href={withFrom(`/graph?focus=${paperId}`, from)}
         style={{
           display: "inline-block",
           fontSize: 13,

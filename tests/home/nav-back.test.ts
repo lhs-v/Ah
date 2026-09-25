@@ -1,5 +1,7 @@
 // ?from= 반응형 백링크 규약(G-2a W2-1) — 순수 함수 검증.
 import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { backLabel, backLinkRedundant, backTarget, isInternalFrom, withFrom } from "@/app/nav-back";
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 
@@ -95,5 +97,21 @@ describe("backLinkRedundant (G-3 3라운드 — 운영면 dedup 전면화)", () 
     expect(backLinkRedundant("/status", NAV_TAB_HREFS)).toBe(false); // venues/confirm·gaps 폴백(nav 밖)
     expect(backLinkRedundant("/papers/p1", NAV_TAB_HREFS)).toBe(false); // 다른 논문 복귀
     expect(backLinkRedundant("/concepts", NAV_TAB_HREFS)).toBe(false); // 렌즈 상세(Explore href는 /tasks)
+  });
+});
+
+describe("수신 목록(audit A91 — B5 항목 1)", () => {
+  // 엔티티 상세 3곳이 백링크를 고정해 두고 ?from을 버렸다. 저자·기관 상세와 같은 규약(backTarget·backLabel)으로 받는다.
+  // 페이지는 async 서버 컴포넌트(DB)라 정적 렌더 대신 소스로 잡는다(status-jobs-structure 관례).
+  const read = (p: string) => fs.readFileSync(path.join(process.cwd(), "src", "app", p), "utf8");
+  it.each([
+    ["concepts/[slug]/page.tsx", '"/concepts"'],
+    ["tasks/[slug]/page.tsx", '"/tasks"'],
+    ["benchmarks/[slug]/page.tsx", '"/benchmarks"'],
+    ["authors/[slug]/page.tsx", '"/authors"'],
+  ])("%s — searchParams.from을 backTarget(from, %s)로 받고 backLabel로 적는다", (file, fallback) => {
+    const src = read(file);
+    expect(src).toMatch(new RegExp(`backTarget\(.*from.*, ${fallback}\)`));
+    expect(src).toContain("backLabel(back)");
   });
 });

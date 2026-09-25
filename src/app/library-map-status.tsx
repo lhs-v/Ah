@@ -7,6 +7,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { currentPathWithQuery, withFrom } from "./nav-back";
 
 type MapStatus = "pending_entry" | "active" | "shelved";
 
@@ -23,7 +24,7 @@ export default function LibraryMapStatus({ paperId, status }: { paperId: string;
         body: JSON.stringify({ status: next }),
       });
       if (res.ok && navigateArrive) {
-        router.push(`/graph?focus=${paperId}&arrive=1`);
+        router.push(withFrom(`/graph?focus=${paperId}&arrive=1`, currentPathWithQuery("/library"))); // audit A90: 서재 필터로 복귀
         return;
       }
     } finally {

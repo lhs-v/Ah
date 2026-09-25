@@ -18,7 +18,7 @@ describe("AnchorLegendView", () => {
     const html = render({ anchors: [], overlaps: [], proposals: [proposal], residualCount: 96, paperCount: 96 });
     expect(html).toContain("앵커를 정하세요");
     expect(html).toContain("앵커 0/6");
-    expect(html).toContain('href="/concepts/cot"');
+    expect(html).toContain('href="/concepts/cot?from=%2Fgraph"');
     expect(html).toContain("Chain of Thought");
     expect(html).toContain(">올리기<");
   });
@@ -28,10 +28,10 @@ describe("AnchorLegendView", () => {
       anchors: [stat("a", "Reasoning", 0, { ambiguous: 3 }), stat("b", "Agents", 1, { noMaterial: true, count: 0 })],
       overlaps: [{ a: "a", b: "b", sim: 0.9 }], proposals: [], residualCount: 6, paperCount: 96,
     });
-    expect(html).toContain('href="/tasks/reasoning"');
+    expect(html).toContain('href="/tasks/reasoning?from=%2Fgraph"');
     expect(html).toContain("10편");
     expect(html).toContain("애매 3");
-    expect(html).toContain('href="/tasks/agents"'); // 재료 0이어도 엔티티는 살아 있다 — 링크 유지
+    expect(html).toContain('href="/tasks/agents?from=%2Fgraph"'); // 재료 0이어도 엔티티는 살아 있다 — 링크 유지
     expect(html).toContain("재료 없음");
     expect(html).toContain("Reasoning ↔ Agents 거의 같은 축(0.90)");
     expect(count(html, /aria-label="위로" disabled/g)).toBe(1);
@@ -56,7 +56,7 @@ describe("AnchorLegendView", () => {
       <AnchorLegendView state={state} busy={false} msg={anchorErrorText("mismatch")} onMove={noop} onRemove={noop} onPromote={noop} />,
     );
     expect(html).toContain("앵커 목록이 다른 곳에서 바뀌었습니다 — 새로 읽어 다시 시도하세요");
-    expect(html).toContain('href="/tasks/reasoning"');
+    expect(html).toContain('href="/tasks/reasoning?from=%2Fgraph"');
     expect(html).not.toContain(">mismatch<");
   });
 });

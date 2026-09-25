@@ -138,7 +138,7 @@ export function CitationPopover({ state, onClose }: { state: PopoverState; onClo
             <TierBadge tier={row.tier} grade={row.grade} influential={row.influential} mentionCount={row.mentionCount} sections={row.sections} />
           </div>
           <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-            <Link href={`/papers/${row.corpusPaperId}`} style={btnStyle}>
+            <Link href={withFrom(`/papers/${row.corpusPaperId}`, currentPathWithQuery("/library"))} style={btnStyle}>
               논문 보기
             </Link>
             {/* Task 8이 /graph?focus= 를 구현 예정 — 링크만 걸어둔다(§3.4 연동). */}

@@ -14,7 +14,8 @@ import { apiCall, type EntityApiResult } from "@/app/api-call";
 import type { AnchorStat, AssignOutput } from "@/anchors/assign";
 import type { Proposal } from "@/anchors/proposals";
 
-export type AnchorToggleProps = { kind: AnchorKind; entityId: string; anchorId: string | null; full: boolean };
+// from: 이 엔티티 페이지 경로 — full 안내의 지도 링크에 ?from=을 싣는다(audit A90). 없으면 싣지 않는다.
+export type AnchorToggleProps = { kind: AnchorKind; entityId: string; anchorId: string | null; full: boolean; from?: string };
 export type AnchorToggleView = { action: "add" | "remove"; label: string; disabled: boolean; hint: string | null };
 
 export const ANCHOR_FULL_HINT = `앵커 ${ANCHOR_MAX}개 — /graph 범례에서 하나 내리세요`;
@@ -24,9 +25,11 @@ export function anchorToggleProps(
   rows: readonly { id: string; kind: AnchorKind; entityId: string }[],
   kind: AnchorKind,
   entityId: string,
+  from?: string,
 ): AnchorToggleProps {
   const mine = rows.find((r) => r.kind === kind && r.entityId === entityId);
-  return { kind, entityId, anchorId: mine?.id ?? null, full: rows.length >= ANCHOR_MAX };
+  const base = { kind, entityId, anchorId: mine?.id ?? null, full: rows.length >= ANCHOR_MAX };
+  return from === undefined ? base : { ...base, from };
 }
 
 /** 상태 3: 앵커임 → 내리기 · 앵커 아님·여유 → 올리기 · 앵커 아님·full → 올리기 비활성 + 안내. */

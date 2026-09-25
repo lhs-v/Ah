@@ -121,7 +121,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
   //   이 저자 줄이 이미 그 자리다(paper-hub-data·EntityLaneChips·아래 래퍼 조건 무변 — 의식적 비적용).
   const venueNode = venueDisplay ? (
     venueRow?.slug ? (
-      <Link href={`/library?venue=${encodeURIComponent(venueRow.slug)}`} style={{ color: "var(--link)", textDecoration: "none" }}>
+      <Link href={withFrom(`/library?venue=${encodeURIComponent(venueRow.slug)}`, `/papers/${id}`)} style={{ color: "var(--link)", textDecoration: "none" }}>
         {venueDisplay}
       </Link>
     ) : (
@@ -293,7 +293,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                     <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
                       {hub.paperArea && (
                         <Link
-                          href={ENTITY_PAGE_HREF[hub.paperArea.kind](hub.paperArea.slug)}
+                          href={withFrom(ENTITY_PAGE_HREF[hub.paperArea.kind](hub.paperArea.slug), `/papers/${id}`)}
                           title={`${hub.paperArea.name} 앵커`}
                           aria-label={`${hub.paperArea.name} 앵커`}
                           style={{
@@ -324,6 +324,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                       <EntityLaneChips
                         label={tKo("fields")}
                         href={ENTITY_PAGE_HREF.task}
+                        from={`/papers/${id}`}
                         variant="solid"
                         items={hub.taskChips.map((t) => {
                           // 교차 신호: 이 task가 **다른** 앵커 자신일 때만 색점 — 평소엔 무점(defect ⓑ 해소 유지).
@@ -351,6 +352,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                       <EntityLaneChips
                         label={tKo("concepts")}
                         href={ENTITY_PAGE_HREF.method}
+                        from={`/papers/${id}`}
                         variant="dashed"
                         items={hub.conceptChips.map((c) => ({ key: c.methodId, slug: c.slug, name: c.name, title: `${c.name} · 개념` }))}
                       />
@@ -359,6 +361,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                       <EntityLaneChips
                         label={tKo("benchmarks")}
                         href={ENTITY_PAGE_HREF.benchmark}
+                        from={`/papers/${id}`}
                         variant="dashed"
                         items={hub.benchmarkChips.map((b) => ({ key: b.benchmarkId, slug: b.slug, name: b.name, title: `${b.name} · 벤치마크` }))}
                       />
@@ -368,6 +371,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                       <EntityLaneChips
                         label={tKo("institutions")}
                         href={ENTITY_PAGE_HREF.institution}
+                        from={`/papers/${id}`}
                         variant="dashed"
                         items={hub.institutions}
                       />
@@ -457,7 +461,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
                 </>
               }
               relations={<RelationsTab paperId={id} relations={relations} />}
-              references={refs.length > 0 ? <ReferencesTab rows={refs} /> : (
+              references={refs.length > 0 ? <ReferencesTab rows={refs} fromPath={`/papers/${id}`} /> : (
                 <p style={{ fontSize: 14, color: "var(--muted)", margin: 0 }}>참고문헌이 아직 없습니다.</p>
               )}
               citedBy={<CitedByTab groups={citedByGroups} citationCount={paper.citationCount} />}

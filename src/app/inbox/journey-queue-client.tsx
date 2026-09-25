@@ -29,6 +29,9 @@ export default function JourneyQueueClient({
   useEffect(() => {
     setBack(backTarget(new URLSearchParams(window.location.search).get("from"), "/"));
   }, []);
+  // 인박스 내부 이동(?paper·?mode·?expand·목록으로)에도 받은 from을 이어 붙인다(audit A92 — 전엔 한 번 움직이면 복귀처를 잃었다).
+  // back이 폴백("/")이면 싣지 않는다. 시딩 전(SSR·첫 렌더)엔 "/"라 서버·클라 첫 결과가 같다.
+  const keep = useCallback((href: string) => (back === "/" ? href : withFrom(href, back)), [back]);
   // 낙관 제거 — 방금 처리한 논문은 서버 재조회 전에도 줄에서 빠진다.
   const [doneIds, setDoneIds] = useState<string[]>([]);
   const items = useMemo(() => queue.items.filter((i) => !doneIds.includes(i.paperId)), [queue.items, doneIds]);
@@ -51,13 +54,13 @@ export default function JourneyQueueClient({
     pendingFocusRef.current = null;
     const nextId = nextFocusAfterDone(queue.items, lastIndex);
     // replace: 처리한 편은 뒤로가기 이력에 남기지 않는다(돌아가도 이미 끝난 카드다).
-    router.replace(nextId ? `/inbox?paper=${encodeURIComponent(nextId)}` : "/inbox");
-  }, [queue.items, router]);
+    router.replace(keep(nextId ? `/inbox?paper=${encodeURIComponent(nextId)}` : "/inbox"));
+  }, [queue.items, router, keep]); // keep은 마운트 시딩 때 한 번 바뀐다 — 그때는 pendingFocusRef가 비어 곧바로 끝난다
   const go = useCallback((delta: number) => {
     if (focusIndex < 0) return;
     const next = queue.items[focusIndex + delta];
-    if (next) router.push(`/inbox?paper=${encodeURIComponent(next.paperId)}`);
-  }, [focusIndex, queue.items, router]);
+    if (next) router.push(keep(`/inbox?paper=${encodeURIComponent(next.paperId)}`));
+  }, [focusIndex, queue.items, router, keep]);
   // Enter = 지금 보고 있는 카드의 기본 버튼(§6.1). 기본 행동은 단계마다 다르므로(재해소·맞음·확인)
   // 화면이 그것을 흉내 내지 않는다 — 카드가 자기 첫 버튼에 붙여 준 ref를 눌러 준다.
   // 버튼이 없는 카드(본문 없는 복구 카드)에서는 ref가 비어 있어 Enter가 아무 일도 하지 않는다.
@@ -69,8 +72,8 @@ export default function JourneyQueueClient({
     onNext: () => { if (view.mode === "focus") go(1); },
     onPrev: () => { if (view.mode === "focus") go(-1); },
     onConfirm: () => { if (view.mode === "focus") primaryActionRef.current?.click(); },
-    onExit: () => { if (view.mode === "focus") router.push("/inbox"); },
-  }), [view.mode, go, router]);
+    onExit: () => { if (view.mode === "focus") router.push(keep("/inbox")); },
+  }), [view.mode, go, router, keep]);
   useJourneyKeys(keyHandlers);
 
   const ackNotice = async (paperId: string, eventId: string) => {
@@ -106,7 +109,7 @@ export default function JourneyQueueClient({
           <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
             {focusIndex >= 0 && `${focusIndex + 1} / ${queue.items.length} · `}
             키: j 다음 · k 이전 · Enter 확인 · Esc 목록으로{" "}
-            <Link href="/inbox" style={{ color: "var(--link)" }}>목록으로</Link>
+            <Link href={keep("/inbox")} style={{ color: "var(--link)" }}>목록으로</Link>
           </p>
           {card && card.stage !== "done" ? (
             <JourneyCard data={card} variant="focus" from="/inbox" onDone={onDone} primaryActionRef={primaryActionRef} />
@@ -115,7 +118,7 @@ export default function JourneyQueueClient({
           )}
           {focusIndex >= 0 && queue.items[focusIndex + 1] && (
             <p style={{ fontSize: 12 }}>
-              <Link href={`/inbox?paper=${encodeURIComponent(queue.items[focusIndex + 1].paperId)}`} style={{ color: "var(--link)" }}>
+              <Link href={keep(`/inbox?paper=${encodeURIComponent(queue.items[focusIndex + 1].paperId)}`)} style={{ color: "var(--link)" }}>
                 다음 편 →
               </Link>
             </p>
@@ -127,7 +130,7 @@ export default function JourneyQueueClient({
             {items.length > 0 ? (
               <>
                 남은 {items.length}편 ·{" "}
-                <Link href="/inbox?mode=focus" style={{ color: "var(--link)" }}>차례로 처리 →</Link>
+                <Link href={keep("/inbox?mode=focus")} style={{ color: "var(--link)" }}>차례로 처리 →</Link>
               </>
             ) : (
               <>
@@ -145,7 +148,7 @@ export default function JourneyQueueClient({
                 </Link>
                 <span style={{ fontSize: 11, color: "var(--muted)" }}>{day(it.createdAt)}</span>
                 {view.expandedPaperId !== it.paperId && (
-                  <Link href={`/inbox?expand=${encodeURIComponent(it.paperId)}`} style={{ fontSize: 11, color: "var(--link)" }}>
+                  <Link href={keep(`/inbox?expand=${encodeURIComponent(it.paperId)}`)} style={{ fontSize: 11, color: "var(--link)" }}>
                     펼치기
                   </Link>
                 )}

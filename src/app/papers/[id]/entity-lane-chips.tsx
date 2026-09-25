@@ -18,6 +18,7 @@
  */
 import Link from "next/link";
 import type { CSSProperties } from "react";
+import { withFrom } from "@/app/nav-back";
 
 export type LaneChipItem = {
   key: string; // React key(엔티티 id)
@@ -63,6 +64,8 @@ export function EntityLaneChips(props: {
   href: (slug: string) => string;
   variant: "solid" | "dashed";
   items: LaneChipItem[];
+  /** 복귀처(`/papers/<id>`) — 넘기면 칩 href에 ?from=을 싣는다(audit A90: 칩→엔티티→← 가 서재로 떨어졌다). */
+  from?: string;
 }) {
   if (props.items.length === 0) return null;
   const chipStyle = CHIP_STYLE[props.variant];
@@ -73,7 +76,7 @@ export function EntityLaneChips(props: {
       </span>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, minWidth: 0 }}>
         {props.items.map((item) => (
-          <Link key={item.key} href={props.href(item.slug)} title={item.title} aria-label={item.title} style={chipStyle}>
+          <Link key={item.key} href={props.from ? withFrom(props.href(item.slug), props.from) : props.href(item.slug)} title={item.title} aria-label={item.title} style={chipStyle}>
             {item.dot && (
               <span aria-hidden style={{ width: 7, height: 7, borderRadius: 999, background: item.dot, flex: "0 0 auto" }} />
             )}

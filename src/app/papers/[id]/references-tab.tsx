@@ -5,6 +5,7 @@ import Link from "next/link";
 import type { ReferenceRow } from "@/citations/references-view";
 import { CollectButton } from "@/app/collect-button";
 import { TierBadge } from "@/app/ui";
+import { withFrom } from "@/app/nav-back";
 
 const PAGE_SIZE = 30;
 
@@ -21,7 +22,9 @@ export const ghostStyle: React.CSSProperties = {
 };
 
 /** 참고문헌 탭 — 3상태 렌더·[+수집] 버튼·더 보기. (§3.1) */
-export function ReferencesTab({ rows }: { rows: ReferenceRow[] }) {
+// fromPath: 이 탭을 품은 논문 경로(`/papers/<id>`) — 논문→논문 링크에 ?from=으로 실어 ←가 이 논문으로 돌아온다(audit A90).
+// 서버가 넘기는 고정 문자열이라 SSR·수화 결과가 같다(window 경로를 읽지 않는다).
+export function ReferencesTab({ rows, fromPath }: { rows: ReferenceRow[]; fromPath?: string }) {
   const [shown, setShown] = useState(PAGE_SIZE);
   const visible = rows.slice(0, shown);
 
@@ -66,7 +69,7 @@ export function ReferencesTab({ rows }: { rows: ReferenceRow[] }) {
             {r.state === "in_corpus" || r.state === "local_only" ? (
               <>
                 <Link
-                  href={`/papers/${r.corpusPaperId}`}
+                  href={fromPath ? withFrom(`/papers/${r.corpusPaperId}`, fromPath) : `/papers/${r.corpusPaperId}`}
                   // 로컬만(본문 발견·S2 목록 밖)은 회색 표기 — 보유(in_corpus)는 일반 링크색.
                   style={{ color: r.state === "local_only" ? "var(--muted)" : "var(--link)" }}
                 >

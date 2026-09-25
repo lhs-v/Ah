@@ -8,6 +8,7 @@ import {
   legendRowState, moveInOrder, overlapLines, type AnchorsState,
 } from "@/app/anchor-ui";
 import type { EntityApiResult } from "@/app/api-call";
+import { currentPathWithQuery, withFrom } from "@/app/nav-back";
 import { PANEL_INK } from "./panel-style";
 
 // /graph 앵커 범례(앵커 묶음 A6 · 스펙 §3) — 순서·색은 결과가 보이는 그래프에서 고른다. 앵커 순서대로 색견본·이름·편수·애매,
@@ -21,8 +22,11 @@ import { PANEL_INK } from "./panel-style";
 export function AnchorLegendView(props: {
   state: AnchorsState; busy: boolean; msg: string | null;
   onMove: (id: string, dir: -1 | 1) => void; onRemove: (id: string) => void; onPromote: (kind: AnchorKind, entityId: string) => void;
+  /** 복귀처(지도 경로+쿼리) — 엔티티 링크에 ?from=을 실어 ←가 지도로 돌아온다(audit A90). 기본 "/graph". */
+  from?: string;
 }) {
   const { state, busy, msg, onMove, onRemove, onPromote } = props;
+  const from = props.from ?? "/graph";
   const muted: React.CSSProperties = { color: "var(--muted)" };
   const gold: React.CSSProperties = { color: "var(--accent-gold)" };
   const mini: React.CSSProperties = {
@@ -47,7 +51,8 @@ export function AnchorLegendView(props: {
         )}
         {state.anchors.map((a, i) => {
           const row = legendRowState(a);
-          const href = anchorEntityHref(a.kind, a.slug);
+          const raw = anchorEntityHref(a.kind, a.slug);
+          const href = raw == null ? null : withFrom(raw, from);
           return (
             <div key={a.id} style={{ display: "flex", alignItems: "center", gap: 5 }}>
               <span style={{ flex: "0 0 8px", width: 8, height: 8, borderRadius: "50%", background: a.hue }} />
@@ -74,7 +79,8 @@ export function AnchorLegendView(props: {
         ))}
         {state.proposals.length > 0 && <div style={{ ...muted, marginTop: 3 }}>승격 제안(태스크 먼저 · 잔여에 많이 걸린 순 · 범용 제외)</div>}
         {state.proposals.map((p) => {
-          const href = anchorEntityHref(p.kind, p.slug);
+          const raw = anchorEntityHref(p.kind, p.slug);
+          const href = raw == null ? null : withFrom(raw, from);
           return (
             <div key={`${p.kind}:${p.entityId}`} style={{ display: "flex", alignItems: "center", gap: 5 }}>
               {href ? <a href={href} style={link}>{p.name}</a> : <span style={link}>{p.name}</span>}
@@ -115,7 +121,7 @@ export function AnchorLegend() {
   if (!state) return msg ? <div style={{ fontSize: 11, color: "var(--accent-gold)", marginTop: 6 }}>{msg}</div> : null;
   return (
     <AnchorLegendView
-      state={state} busy={busy} msg={msg}
+      state={state} busy={busy} msg={msg} from={currentPathWithQuery("/graph")}
       onMove={(id, dir) => void run(() => anchorReorder(moveInOrder(state.anchors.map((a) => a.id), id, dir)))}
       onRemove={(id) => void run(() => anchorRemove(id))}
       onPromote={(kind, entityId) => void run(() => anchorAdd(kind, entityId))}

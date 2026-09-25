@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { anchorAdd, anchorErrorText, anchorRemove, anchorToggleView, type AnchorToggleProps } from "@/app/anchor-ui";
+import { withFrom } from "@/app/nav-back";
 
 export type { AnchorToggleProps } from "@/app/anchor-ui";
 
@@ -37,7 +38,7 @@ export function AnchorToggle(props: AnchorToggleProps) {
       <button onClick={toggle} disabled={busy || view.disabled} data-anchor-action={view.action} style={btn}>{view.label}</button>
       {view.hint && (
         <span style={{ fontSize: 12, color: "var(--muted)" }}>
-          {view.hint} · <a href="/graph" style={{ color: "var(--link)", textDecoration: "none" }}>/graph 열기</a>
+          {view.hint} · <a href={props.from ? withFrom("/graph", props.from) : "/graph"} style={{ color: "var(--link)", textDecoration: "none" }}>지도 범례 열기 →</a>
         </span>
       )}
       {msg && <span style={{ fontSize: 12, color: "var(--accent-gold)" }}>{msg}</span>}

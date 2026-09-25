@@ -3,8 +3,7 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { benchmarkDetail } from "@/classify/lens-queries";
 import { ConceptMarkdown } from "@/app/lens-markdown";
-import { withFrom } from "@/app/nav-back";
-import { t } from "@/app/terms";
+import { backLabel, backTarget, withFrom } from "@/app/nav-back";
 import { descriptionSourceLabel, loadEntitySections } from "@/classify/entity-description";
 import { loadEntityHistory } from "@/classify/entity-history";
 import { EntitySectionsView } from "@/app/entity-sections-view";
@@ -16,8 +15,10 @@ import { BenchmarkLinkCards } from "@/app/benchmarks/link-cards";
 // 링크 블록이 없는 이유: 벤치마크엔 sourcePaper 개념이 없고 지도 모드 어휘에도 없다.
 export const dynamic = "force-dynamic";
 
-export default async function BenchmarkDetailPage(props: { params: Promise<{ slug: string }> }) {
+export default async function BenchmarkDetailPage(props: { params: Promise<{ slug: string }>; searchParams: Promise<{ from?: string }> }) {
   const { slug } = await props.params;
+  // ?from= 수신(audit A91): 칩·피드에서 온 곳으로 1단계 복귀, 없으면 /benchmarks.
+  const back = backTarget((await props.searchParams).from, "/benchmarks");
   const detail = await benchmarkDetail(db, decodeURIComponent(slug));
   if (!detail) notFound();
 
@@ -35,7 +36,7 @@ export default async function BenchmarkDetailPage(props: { params: Promise<{ slu
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
       <p style={{ fontSize: 13, marginTop: 0 }}>
-        <Link href="/benchmarks" style={linkStyle}>← {t("benchmarks")}</Link>
+        <Link href={back} style={linkStyle}>{backLabel(back)}</Link>
       </p>
 
       {/* 제목 + 별칭 + 편수 — 개념 헤더의 fullName 자리에 aliases(표기 변형·병합 흡수분)가 앉는다 */}

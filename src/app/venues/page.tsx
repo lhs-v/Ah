@@ -39,7 +39,7 @@ export default async function VenuesPage() {
       {/* W1-A2: 렌즈에서 운영 덱으로 가는 상시 진입로 — 확정 대기가 있을 때만 노출 */}
       {candidateCount > 0 && (
         <p style={{ fontSize: 13, marginTop: 0 }}>
-          <Link href="/venues/confirm" style={{ color: "var(--link)" }}>게재처 미연결 {candidateCount}건 확정 →</Link>
+          <Link href={withFrom("/venues/confirm", "/venues")} style={{ color: "var(--link)" }}>게재처 미연결 {candidateCount}건 확정 →</Link>
         </p>
       )}
 
@@ -83,7 +83,7 @@ export default async function VenuesPage() {
                 {r.loadPct}%
               </span>
               <span style={{ flex: "0 0 72px", fontSize: 12, textAlign: "right", whiteSpace: "nowrap" }}>
-                <Link href={`/library?venue=${encodeURIComponent(r.slug)}`} style={{ color: "var(--link)" }}>서재</Link>
+                <Link href={withFrom(`/library?venue=${encodeURIComponent(r.slug)}`, "/venues")} style={{ color: "var(--link)" }}>서재</Link>
                 {" · "}
                 <Link href={withFrom(`/graph?venue=${encodeURIComponent(r.slug)}`, "/venues")} style={{ color: "var(--link)" }}>지도</Link>
               </span>
