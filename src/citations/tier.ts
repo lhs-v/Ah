@@ -14,6 +14,17 @@ export type TierResult = { tier: "load" | "nominal"; grade: number; needsLlm: bo
 /** 명목 확정의 "맥락 절" — 언급이 이 절들에만 있으면 배경 인용의 긍정 증거(2026-09-24 사용자 결정). `other`는 미지라 제외. */
 export const NOMINAL_CONTEXT_SECTIONS: readonly Section[] = ["intro", "related"];
 
+/** 강멘션 = method·experiment 절 언급 또는 MENTION_STRONG_COUNT회 이상 — decideTier와 화면 칩(계보 카드·인용 검토)이
+ *  같은 술어를 쓴다(audit A32: 사본이 리터럴 3으로 상수를 우회했다). type-only import라 클라 번들에서도 안전하다. */
+export function isStrongMention(sections: readonly string[], mentionCount: number): boolean {
+  return sections.some((x) => x === "method" || x === "experiment") || mentionCount >= MENTION_STRONG_COUNT;
+}
+
+/** 강멘션 절 표기(서지 관용 — method 우선, 다음 experiment). 칩 라벨 "Mentions N·Methods§" 꼬리. */
+export function mentionSuffix(sections: readonly string[]): string {
+  return sections.includes("method") ? " ·Methods§" : sections.includes("experiment") ? " ·Exp§" : "";
+}
+
 /** 하중 = influential ∨ methodology ∨ 멘션 강함. grade = 성립 신호 수(1~3, 시각 §3.3).
  * 삼각형은 단독 판정 금지(이중 조건): 빗변 && 신호 전무일 때만 명목 확정.
  * 명목 확정(needsLlm=false)의 긍정 증거 3갈래 — 하중 신호가 전무할 때만 본다:
@@ -24,7 +35,7 @@ export const NOMINAL_CONTEXT_SECTIONS: readonly Section[] = ["intro", "related"]
 export function decideTier(s: TierSignals): TierResult {
   const sigInfluential = s.influential;
   const sigMethod = s.intents.includes("methodology");
-  const sigMention = s.sections.some((x) => x === "method" || x === "experiment") || s.mentionCount >= MENTION_STRONG_COUNT;
+  const sigMention = isStrongMention(s.sections, s.mentionCount);
   const grade = [sigInfluential, sigMethod, sigMention].filter(Boolean).length;
   if (grade > 0) return { tier: "load", grade, needsLlm: false };
   // 하중 신호 전무: 명목 증거가 하나라도 있으면 확정(§2.4 이중 조건 — 구조·증거 모두 부정), 없으면 회색지대

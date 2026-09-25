@@ -15,6 +15,7 @@ import { SAT_COLOR, SAT_SHAPE, type SatShape } from "./satellite-encoding";
 import { cometColor } from "./comet-color";
 import { currentPathWithQuery, withFrom } from "@/app/nav-back";
 import { apiCall } from "@/app/entity-refresh-client";
+import { isStrongMention, mentionSuffix } from "@/citations/tier";
 
 type Item = {
   id: string; title: string; publicationDate: string | null; intent: string | null; insight: string | null;
@@ -111,11 +112,11 @@ function shortYear(date: string | null): string {
   return y ? `’${y.slice(2)}` : "—";
 }
 
-/** 신호 판정(대사층 신호와 1:1 — tier.ts decideTier 술어 그대로). 강멘션 = method/experiment 섹션 또는 mentionCount≥3.
+/** 신호 판정(대사층 신호와 1:1 — tier.ts isStrongMention 한 벌, audit A32).
  *  라벨 = 공식 용어(07-17d): S2 "Highly Influential"·intent 분류명 "Methods"·서지 관용 "Mentions N(·Methods§/·Exp§)". */
 function signalsOf(it: Item) {
-  const strongMention = it.sections.some((s) => s === "method" || s === "experiment") || it.mentionCount >= 3;
-  const sec = it.sections.includes("method") ? " ·Methods§" : it.sections.includes("experiment") ? " ·Exp§" : "";
+  const strongMention = isStrongMention(it.sections, it.mentionCount);
+  const sec = mentionSuffix(it.sections);
   return (
     <>
       <SigChip on={it.influential}>Highly Influential</SigChip>

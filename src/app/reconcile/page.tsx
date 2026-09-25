@@ -15,6 +15,7 @@ import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import OpsNextQueue from "@/app/ops-next-queue";
 import { apiCall } from "@/app/entity-refresh-client";
+import { isStrongMention, mentionSuffix, MENTION_STRONG_COUNT } from "@/citations/tier";
 
 type Signals = {
   matchKey?: string; excerpt?: string;
@@ -54,13 +55,13 @@ function chip(on: boolean, label: string, title?: string) {
 
 /** 대사 신호 3종 + 빗변 + LLM 판정 — signals에 이미 전부 있다(§2.2). 화면만 못 보여주고 있었다. */
 function EvidenceChips({ s }: { s: Signals }) {
-  const strongMention = (s.sections ?? []).some((x) => x === "method" || x === "experiment") || (s.mentionCount ?? 0) >= 3;
-  const sec = (s.sections ?? []).includes("method") ? " ·Methods§" : (s.sections ?? []).includes("experiment") ? " ·Exp§" : "";
+  const strongMention = isStrongMention(s.sections ?? [], s.mentionCount ?? 0); // tier.ts 한 벌(audit A32)
+  const sec = mentionSuffix(s.sections ?? []);
   return (
     <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>
       {chip(!!s.influential, "Highly Influential (S2)", "Semantic Scholar 공식 신호 — 인용자가 피인용작에 강하게 의존. 우리 최종 판정(load/nominal)의 입력 중 하나(같은 뜻 아님)")}
       {chip((s.intents ?? []).includes("methodology"), "Methods", "S2 인용 의도 분류")}
-      {chip(strongMention, `Mentions ${s.mentionCount ?? 0}${sec}`, "로컬 본문 분석 — 방법/실험 섹션 또는 3회+면 신호 성립")}
+      {chip(strongMention, `Mentions ${s.mentionCount ?? 0}${sec}`, `로컬 본문 분석 — 방법/실험 섹션 또는 ${MENTION_STRONG_COUNT}회+면 신호 성립`)}
       {s.triangleImplied && chip(true, "빗변", "A→B→C 간접 경로 존재 — 신호 0이면 명목 확정의 구조 근거")}
       {s.llmJudged &&
         chip(

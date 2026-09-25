@@ -110,7 +110,7 @@ export function TierBadge({
             marginLeft: 4,
           }}
         >
-          본문 {mentionCount}회{sections.includes("method") ? "·방법§" : ""}
+          본문 {mentionCount}회{sections.includes("method") ? "·방법§" : sections.includes("experiment") ? "·실험§" : ""}
         </span>
       )}
       {tier === "nominal" && (
