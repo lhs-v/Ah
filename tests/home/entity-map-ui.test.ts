@@ -4,12 +4,13 @@
  */
 import { describe, it, expect } from "vitest";
 import {
-  EDGE_W_MAX, EDGE_W_MIN, LABEL_GRID_PX, LABEL_MIN_R, T_EDGE_FADE, T_MOVE, T_STAGGER, T_STAGGER_MAX,
+  EDGE_W_MAX, EDGE_W_MIN, EGO_MIN_GAP, EGO_RINGS, EGO_RING_STEP, LABEL_GRID_PX, LABEL_MIN_R, T_EDGE_FADE, T_MOVE, T_STAGGER,
+  T_STAGGER_MAX,
 } from "@/entity-map/vocab";
 import type { EntityEdge, EntityMap, EntityNode } from "@/entity-map/types";
 import {
-  TRANSITION_TOTAL, dominantOf, easeInOut, edgeKey, edgeWidth, emptyState, entityUrl, hitTest, labelSet, neighborsOf, parseEntityUrl,
-  rangeStats, ringArcs, taperedQuad, transitionAt, type ScreenNode,
+  TRANSITION_TOTAL, dominantOf, easeInOut, edgeKey, edgeWidth, egoLayout, egoNeighbors, emptyState, entityUrl, hitTest, labelSet,
+  neighborsOf, parseEntityUrl, rangeStats, ringArcs, taperedQuad, transitionAt, type ScreenNode,
 } from "@/app/graph/entity-map-ui";
 
 const sn = (id: string, x: number, y: number, r: number, papers: number): ScreenNode => ({ id, x, y, r, papers });
@@ -224,5 +225,130 @@ describe("emptyState — 스펙 §4 빈 상태", () => {
     expect(emptyState(mapOf({ nodes: three, anchors }), 0)).toContain("범위");
     expect(emptyState(mapOf({ nodes: three, anchors: [] }), 5)).toContain("앵커");
     expect(emptyState(mapOf({ nodes: three, anchors }), 5)).toBeNull();
+  });
+});
+
+describe("egoLayout · egoNeighbors — 포커스 뷰 동심원(E3)", () => {
+  const box = { w: 200, h: 100 }; // 중심 (100, 50)
+  const TAU = 2 * Math.PI;
+  const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+  const nb = (id: string, weight: number) => ({ id, weight });
+  const posOf = (o: Record<string, { x: number; y: number }>) => new Map(Object.entries(o));
+  const rel = (p: { x: number; y: number }) => ({ d: Math.hypot(p.x - 100, p.y - 50), a: Math.atan2(p.y - 50, p.x - 100) });
+  /** 두 각의 원 위 차이(0~π). */
+  const angDiff = (a: number, b: number) => {
+    const d = Math.abs((((a - b) % TAU) + TAU) % TAU);
+    return Math.min(d, TAU - d);
+  };
+
+  it("상수 핀", () => {
+    expect(EGO_RING_STEP).toBe(110);
+    expect(EGO_RINGS).toBe(3);
+    expect(EGO_MIN_GAP).toBe(26);
+  });
+
+  it("순위가 높을수록 안쪽 원", () => {
+    // 6 이웃 — 순위 0·1 → 1단(110) · 2·3 → 2단(220) · 4·5 → 3단(330). 방향은 60°씩 떨어뜨려 밀어내기 없음.
+    const pos = posOf({ c: { x: 0, y: 0 } });
+    const ids = ["f", "e", "d", "c1", "b", "a"]; // weight 6..1 순서와 id 순서를 엇갈리게
+    ids.forEach((id, i) => pos.set(id, { x: Math.cos((i * TAU) / 6) * 50, y: Math.sin((i * TAU) / 6) * 50 }));
+    const out = egoLayout("c", ids.map((id, i) => nb(id, 6 - i)).reverse(), pos, box);
+    expect(out.get("c")).toEqual({ x: 100, y: 50 });
+    expect([...out.keys()].sort()).toEqual(["a", "b", "c", "c1", "d", "e", "f"]);
+    const radius = ids.map((id) => rel(out.get(id)!).d);
+    [110, 110, 220, 220, 330, 330].forEach((r, i) => expect(radius[i]).toBeCloseTo(r, 1));
+    // 비이웃은 결과에 없다
+    pos.set("z", { x: 5, y: 5 });
+    expect(egoLayout("c", [nb("a", 1)], pos, box).has("z")).toBe(false);
+    // 동률 weight는 id asc가 앞 순위(안쪽)
+    const tie = egoLayout("c", [nb("b", 1), nb("a", 1)], posOf({ c: { x: 0, y: 0 }, a: { x: 10, y: 0 }, b: { x: -10, y: 0 } }), box);
+    expect(rel(tie.get("a")!).d).toBeCloseTo(110, 1);
+    expect(rel(tie.get("b")!).d).toBeCloseTo(220, 1);
+  });
+
+  it("각도는 원래 방향을 유지한다", () => {
+    const pos = posOf({ c: { x: 500, y: 300 }, r: { x: 600, y: 300 }, u: { x: 500, y: 100 }, dl: { x: 400, y: 400 } });
+    const out = egoLayout("c", [nb("r", 3), nb("u", 2), nb("dl", 1)], pos, box);
+    expect(out.get("r")).toEqual({ x: 210, y: 50 }); // 오른쪽 · 1단
+    expect(out.get("u")).toEqual({ x: 100, y: -170 }); // 위(y 감소) · 2단
+    expect(rel(out.get("dl")!).a).toBeCloseTo(Math.atan2(100, -100), 3); // 왼쪽 아래 · 3단
+    expect(rel(out.get("dl")!).d).toBeCloseTo(330, 1);
+  });
+
+  it("같은 원 위 이웃은 EGO_MIN_GAP 이상 벌어진다", () => {
+    // 12 이웃 전부 거의 같은 방향 → 단계마다 4개씩 겹친다. 밀어내기 뒤 원 위 간격 ≥ EGO_MIN_GAP, 평균 방향은 유지(대칭).
+    for (const dir of [0, Math.PI - 0.001]) { // 두 번째는 ±π 경계를 걸친다
+      const pos = posOf({ c: { x: 0, y: 0 } });
+      const list = Array.from({ length: 12 }, (_, i) => {
+        const id = `n${String(i).padStart(2, "0")}`;
+        const a = dir + (i % 2 === 0 ? 1 : -1) * i * 0.0002;
+        pos.set(id, { x: Math.cos(a) * 100, y: Math.sin(a) * 100 });
+        return nb(id, 12 - i);
+      });
+      const out = egoLayout("c", list, pos, box);
+      for (let stage = 0; stage < EGO_RINGS; stage++) {
+        const R = EGO_RING_STEP * (stage + 1);
+        const ring = list.slice(stage * 4, stage * 4 + 4).map((x) => rel(out.get(x.id)!));
+        for (const p of ring) expect(p.d).toBeCloseTo(R, 1);
+        for (let i = 0; i < ring.length; i++)
+          for (let j = i + 1; j < ring.length; j++) expect(angDiff(ring[i].a, ring[j].a) * R).toBeGreaterThanOrEqual(EGO_MIN_GAP - 0.05);
+        const mean = Math.atan2(ring.reduce((s, p) => s + Math.sin(p.a), 0), ring.reduce((s, p) => s + Math.cos(p.a), 0));
+        expect(angDiff(mean, dir)).toBeLessThan(0.01);
+      }
+    }
+    // 원 하나에 다 못 들어가면 균등 분배(간격 = 2π/n)
+    const many = Array.from({ length: 90 }, (_, i) => nb(`m${String(i).padStart(2, "0")}`, 1));
+    const crowd = egoLayout("c", many, posOf({ c: { x: 0, y: 0 } }), box);
+    const inner = many.slice(0, 30).map((x) => rel(crowd.get(x.id)!).a).sort((a, b) => a - b);
+    for (let i = 1; i < inner.length; i++) expect(inner[i] - inner[i - 1]).toBeGreaterThanOrEqual(TAU / 30 - 1e-3);
+  });
+
+  it("좌표 없는 이웃은 황금각", () => {
+    // 3 이웃 → 각자 다른 단계라 밀어내기 없음. 각 = 순위 × 황금각.
+    const norm = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+    const noPos = egoLayout("c", [nb("a", 3), nb("b", 2), nb("x", 1)], posOf({ c: { x: 0, y: 0 }, x: { x: 0, y: 10 } }), box);
+    expect(rel(noPos.get("a")!).a).toBeCloseTo(0, 3);
+    expect(rel(noPos.get("b")!).a).toBeCloseTo(norm(GOLDEN), 3);
+    expect(rel(noPos.get("x")!).a).toBeCloseTo(Math.PI / 2, 3); // 좌표 있는 이웃은 원래 방향
+    // 중심 좌표가 없으면 전부 황금각
+    const noCenter = egoLayout("c", [nb("a", 3), nb("b", 2), nb("x", 1)], posOf({ x: { x: 0, y: 10 } }), box);
+    expect(rel(noCenter.get("x")!).a).toBeCloseTo(norm(2 * GOLDEN), 3);
+    expect(noCenter.get("c")).toEqual({ x: 100, y: 50 });
+    // 이웃 0 → 중심만
+    expect([...egoLayout("c", [], new Map(), box).entries()]).toEqual([["c", { x: 100, y: 50 }]]);
+  });
+
+  it("egoNeighbors 양방향 합산·정렬", () => {
+    const e = (kind: EntityEdge["kind"], source: string, target: string, weight: number, shown: boolean): EntityEdge => ({
+      source, target, kind, count: 1, weight, norm: 1, shown, evidence: [],
+    });
+    const edges = [
+      e("cite", "a", "b", 1, true),
+      e("cite", "b", "a", 0.5, false), // 숨은 선도 센다
+      e("move", "a", "c", 2, true),
+      e("cite", "d", "a", 1.5, false),
+      e("cite", "d", "e", 9, true), // a에 안 닿음
+      e("cite", "a", "a", 7, true), // 자기 자신 제외
+    ];
+    expect(egoNeighbors(edges, "a")).toEqual([
+      { id: "c", weight: 2 }, { id: "b", weight: 1.5 }, { id: "d", weight: 1.5 },
+    ]);
+    expect(egoNeighbors(edges, "zz")).toEqual([]);
+  });
+
+  it("결정론", () => {
+    const pos = posOf({ c: { x: 10, y: 20 } });
+    const list = Array.from({ length: 9 }, (_, i) => {
+      pos.set(`n${i}`, { x: 10 + (i % 3), y: 30 + (i % 2) });
+      return nb(`n${i}`, i % 4);
+    });
+    const a = egoLayout("c", list, pos, box);
+    const b = egoLayout("c", [...list].reverse(), pos, box);
+    expect(Object.fromEntries(b)).toEqual(Object.fromEntries(a));
+    expect([...egoLayout("c", list, pos, box).entries()]).toEqual([...a.entries()]);
+    for (const p of a.values()) {
+      expect(Math.round(p.x * 100) / 100).toBe(p.x); // 0.01 반올림
+      expect(Math.round(p.y * 100) / 100).toBe(p.y);
+    }
   });
 });

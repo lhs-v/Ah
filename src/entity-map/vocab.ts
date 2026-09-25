@@ -82,6 +82,14 @@ export const T_HOVER = 150;
 export const DIM_NONNEIGHBOR = 0.3;
 export const DIM_OUT_OF_RANGE = 0.15;
 
+// ── ego 포커스 뷰(E3) — 화면용 임시 좌표(원래 배치는 그대로) ──
+/** 동심원 간격(px, 지도 좌표) — 반지름 = EGO_RING_STEP × (단계 + 1). */
+export const EGO_RING_STEP = 110;
+/** 동심원 단계 수 — 이웃을 weight 순위로 이만큼 나눈다(강할수록 안쪽). */
+export const EGO_RINGS = 3;
+/** 같은 원 위 이웃 최소 간격(px, 원호 길이) — 각도 밀어내기 문턱(라디안 = EGO_MIN_GAP / 반지름). */
+export const EGO_MIN_GAP = 26;
+
 // ── 카드 ──
 /** 카드의 인용·이동/공저 상위 목록 길이. */
 export const CARD_TOP = 5;

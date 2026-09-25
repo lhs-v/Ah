@@ -12,10 +12,16 @@
  *   reduced-motion이면 즉시 끝낸다.
  * - 선(E13): 화살촉 대신 출발 굵고 도착 가는 사다리꼴이다. 굵기는 EDGE_W_MIN + √count를 [EDGE_W_MIN, EDGE_W_MAX]로 자른 값이다.
  * - 링(E11): anchorShare를 12시에서 시계 방향으로 나눈다. 0 비율은 호를 만들지 않는다.
+ * - ego 포커스 뷰(E3): egoNeighbors = 중심에 닿는 응답 엣지(표시·숨김, 종류 무관)의 반대편과 weight 합.
+ *   egoLayout = 중심을 상자 가운데에, 이웃을 weight 순위 EGO_RINGS단계 동심원(강할수록 안쪽)에 원래 방향 그대로 놓는다.
+ *   원래 좌표는 건드리지 않는 화면용 임시 좌표다.
  * - 연도 범위(E9): 범위 안 논문만으로 노드 편수·엣지 근거 수·앵커 비율(papers[id].anchorIdx)을 다시 센다. cite는 인용하는 논문 연도, coauthor·move는 그 논문 연도로 판단한다.
  *   연도 없는 논문은 범위가 전체일 때만 센다(기본 전체 보기에서 숫자가 서버 값과 같게).
  */
-import { EDGE_W_MAX, EDGE_W_MIN, LABEL_GRID_PX, LABEL_MIN_R, T_EDGE_FADE, T_MOVE, T_STAGGER, T_STAGGER_MAX } from "@/entity-map/vocab";
+import {
+  EDGE_W_MAX, EDGE_W_MIN, EGO_MIN_GAP, EGO_RINGS, EGO_RING_STEP, LABEL_GRID_PX, LABEL_MIN_R, T_EDGE_FADE, T_MOVE, T_STAGGER,
+  T_STAGGER_MAX,
+} from "@/entity-map/vocab";
 import { cmpStr } from "@/entity-map/edges";
 import type { EntityEdge, EntityMap, LayoutKind, Lens, XY } from "@/entity-map/types";
 
@@ -159,6 +165,102 @@ export function neighborsOf(edges: Pick<EntityEdge, "source" | "target">[], id: 
     if (e.source === id && e.target !== id) out.add(e.target);
     else if (e.target === id && e.source !== id) out.add(e.source);
   }
+  return out;
+}
+
+const TAU = 2 * Math.PI;
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5)); // 황금각(≈137.5°) — 좌표 없는 이웃을 순위 순으로 고르게 흩는다
+const normAngle = (a: number): number => ((a % TAU) + TAU) % TAU;
+const round2 = (v: number): number => Math.round(v * 100) / 100 + 0; // + 0: −0 → 0
+
+/** id에 닿는 엣지(표시·숨김·종류 무관, 자기 자신 제외)의 반대편 노드와 weight 합(양방향 합산). weight desc → id asc. */
+export function egoNeighbors(edges: EntityEdge[], id: string): { id: string; weight: number }[] {
+  const sum = new Map<string, number>();
+  for (const e of edges) {
+    const other = e.source === id ? e.target : e.target === id ? e.source : null;
+    if (other == null || other === id) continue;
+    sum.set(other, (sum.get(other) ?? 0) + e.weight);
+  }
+  return [...sum].map(([k, w]) => ({ id: k, weight: w })).sort((a, b) => b.weight - a.weight || cmpStr(a.id, b.id));
+}
+
+/** 같은 원 위 각도 밀어내기 — 모든 이웃 쌍의 원 위 간격이 gap 이상이 되게 대칭으로 벌린다(각도 배열 제자리 수정).
+ *  한 회차: 각도순으로 늘어놓고 가장 넓은 틈에서 원을 끊어 직선으로 편 뒤, 겹치는 이웃을 묶음으로 합쳐
+ *  묶음마다 원래 각도의 평균을 가운데로 gap 간격 등분한다(1차원 대칭 해소 — 묶음 평균 방향 보존).
+ *  끊은 자리(원의 이음매)에서 새로 겹치면 다음 회차가 다른 틈에서 끊어 푼다. 최대 20회(고정 — 결정론).
+ *  원 하나에 다 못 들어가면(n·gap > 2π) 간격을 2π/n으로 낮춘다(균등 분배). */
+function spreadOnRing(angles: number[], gap: number): void {
+  const n = angles.length;
+  if (n < 2) return;
+  const g = Math.min(gap, TAU / n);
+  const EPS = 1e-9;
+  for (let i = 0; i < n; i++) angles[i] = normAngle(angles[i]);
+  for (let it = 0; it < 20; it++) {
+    const order = angles.map((_, i) => i).sort((a, b) => angles[a] - angles[b] || a - b);
+    let cut = 0;
+    let widest = angles[order[0]] + TAU - angles[order[n - 1]]; // 이음매 틈
+    let narrowest = widest;
+    for (let k = 1; k < n; k++) {
+      const d = angles[order[k]] - angles[order[k - 1]];
+      narrowest = Math.min(narrowest, d);
+      if (d > widest) {
+        widest = d;
+        cut = k;
+      }
+    }
+    if (narrowest >= g - EPS) return;
+    const seq = [...order.slice(cut), ...order.slice(0, cut)];
+    const val = seq.map((idx, j) => angles[idx] + (j >= n - cut ? TAU : 0)); // 끊은 자리 뒤로 한 바퀴 더해 직선으로
+    const clusters: { first: number; count: number; sum: number; start: number }[] = [];
+    val.forEach((v, j) => {
+      let c = { first: j, count: 1, sum: v, start: v };
+      while (clusters.length > 0) {
+        const prev = clusters[clusters.length - 1];
+        if (prev.start + prev.count * g <= c.start + EPS) break;
+        clusters.pop();
+        const count = prev.count + c.count;
+        const sum = prev.sum + c.sum;
+        c = { first: prev.first, count, sum, start: sum / count - ((count - 1) * g) / 2 };
+      }
+      clusters.push(c);
+    });
+    for (const c of clusters) for (let k = 0; k < c.count; k++) angles[seq[c.first + k]] = normAngle(c.start + k * g);
+  }
+}
+
+/**
+ * ego 포커스 뷰 좌표(E3). 중심 = 상자 가운데. 이웃은 weight desc(동률 id)로 순위 r을 매겨
+ * 단계 = min(EGO_RINGS−1, ⌊r·EGO_RINGS/n⌋), 반지름 = EGO_RING_STEP·(단계+1)에 놓는다.
+ * 각도 = 원래 좌표에서 중심 → 이웃 방향(회전감 없음). 중심이나 이웃 좌표가 없으면(또는 겹치면) 순위 × 황금각.
+ * 같은 원 위 간격이 EGO_MIN_GAP(원호 px)보다 좁으면 spreadOnRing으로 벌린다. 반환 = 중심 + 이웃만(0.01 반올림).
+ */
+export function egoLayout(
+  center: string, neighbors: { id: string; weight: number }[], pos: Map<string, XY>, box: { w: number; h: number },
+): Map<string, XY> {
+  const cx = box.w / 2;
+  const cy = box.h / 2;
+  const out = new Map<string, XY>([[center, { x: round2(cx), y: round2(cy) }]]);
+  const list = neighbors.filter((x) => x.id !== center).sort((a, b) => b.weight - a.weight || cmpStr(a.id, b.id));
+  const n = list.length;
+  if (n === 0) return out;
+  const c0 = pos.get(center);
+  const rings: { ids: string[]; angles: number[] }[] = Array.from({ length: EGO_RINGS }, () => ({ ids: [], angles: [] }));
+  list.forEach((x, r) => {
+    const p = pos.get(x.id);
+    const dx = p && c0 ? p.x - c0.x : 0;
+    const dy = p && c0 ? p.y - c0.y : 0;
+    const angle = dx === 0 && dy === 0 ? r * GOLDEN_ANGLE : Math.atan2(dy, dx);
+    const ring = rings[Math.min(EGO_RINGS - 1, Math.floor((r * EGO_RINGS) / n))];
+    ring.ids.push(x.id);
+    ring.angles.push(angle);
+  });
+  rings.forEach((ring, stage) => {
+    const R = EGO_RING_STEP * (stage + 1);
+    spreadOnRing(ring.angles, EGO_MIN_GAP / R);
+    ring.ids.forEach((id, i) => {
+      out.set(id, { x: round2(cx + R * Math.cos(ring.angles[i])), y: round2(cy + R * Math.sin(ring.angles[i])) });
+    });
+  });
   return out;
 }
 
