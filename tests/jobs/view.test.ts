@@ -157,7 +157,7 @@ describe("loadJobsState — 표 데이터", () => {
     const reset = min(45);
     await db.insert(jobRuns).values([
       // 50분 전에 연 이번 시간 버킷 — 앞 단위가 막혔고(재설정 시각을 앎) 지금 다음 단위가 도는 중(finished_at null)
-      { job: "note", startedAt: min(-50), unitCount: 2,
+      { job: "note", status: "ok", startedAt: min(-50), unitCount: 2,
         summary: { doneA: 1, ...bucket(1, 0, 1), blockedReason: "limit:claude", resetAt: reset.toISOString() } },
       // 5분 전에 닫힌 다른 잡의 한도 기록(재설정 미상) — coalesce(finished_at, started_at) 순이면 이것이 뽑혀 틀린다
       { job: "enrich", startedAt: min(-6), finishedAt: min(-5), ok: false, status: "blocked", unitCount: 1,
@@ -183,12 +183,12 @@ describe("loadJobsState — 표 데이터", () => {
         summary: { failed: 2, ...bucket(0, 2), lastError: "parse" } },
     ]);
     const s = await load(db);
-    const gh = jobBackoffUntil([{ startedAt: min(-30), ok: false, status: "failed" }])!;
+    const gh = jobBackoffUntil([{ startedAt: min(-30), finishedAt: min(-29), status: "failed" }])!;
     expect(gh.getTime()).toBeGreaterThan(NOW.getTime()); // 전제: 1단계 대기 안
     expect(job(s, "github").status).toBe("backoff");
     expect(job(s, "github").next.at).toBe(gh.toISOString());
     expect(job(s, "github").last).toEqual({ at: min(-30).toISOString(), summary: "오류: boom", status: "failed" });
-    const cwc = jobBackoffUntil([{ startedAt: min(-20), ok: false, status: "partial" }])!;
+    const cwc = jobBackoffUntil([{ startedAt: min(-20), finishedAt: min(-19), status: "partial" }])!;
     expect(job(s, "cwc").status).toBe("backoff");
     expect(job(s, "cwc").next.at).toBe(cwc.toISOString());
     expect(JOB_REGISTRY.note.runRound).toBeUndefined(); // 전제: note는 단위(버킷) 잡
@@ -200,8 +200,8 @@ describe("loadJobsState — 표 데이터", () => {
   it("running(R38): 미완 행(열린 회차 · 단위가 도는 동안 다시 열린 버킷) ∧ 데몬 가동 — 데몬이 없으면 좌초일 뿐 '진행 중'이 아니다", async () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values([
-      { job: "rebuild", startedAt: min(-5) }, // 열린 회차 행(finishedAt null)
-      { job: "note", startedAt: min(-40), unitCount: 2, summary: { doneA: 2, ...bucket(2) } }, // 다시 열린 버킷
+      { job: "rebuild", status: "ok", startedAt: min(-5) }, // 열린 회차 행(finishedAt null)
+      { job: "note", status: "ok", startedAt: min(-40), unitCount: 2, summary: { doneA: 2, ...bucket(2) } }, // 다시 열린 버킷
     ]);
     const dead = await load(db);
     expect(job(dead, "note").status).toBe("idle");
@@ -221,7 +221,7 @@ describe("loadJobsState — 표 데이터", () => {
     await db.insert(jobRuns).values([
       { job: "verify.author", startedAt: min(-120), finishedAt: min(-119), ok: true, status: "ok", summary: { doneV: 1, ...bucket(1) }, unitCount: 1 },
       { job: "verify.author", startedAt: min(-60), finishedAt: min(-10), ok: true, status: "ok", summary, unitCount: 2 },
-      { job: "verify.author", startedAt: min(-2), summary: bucket(0) }, // 이번 시간 버킷 — 첫 단위가 도는 중
+      { job: "verify.author", status: "ok", startedAt: min(-2), summary: bucket(0) }, // 이번 시간 버킷 — 첫 단위가 도는 중
     ]);
     const last = job(await load(db), "verify.author").last!;
     expect(last.at).toBe(min(-60).toISOString());
@@ -259,13 +259,13 @@ describe("loadJobsState — 표 데이터", () => {
     ]);
     expect(job(await load(db), "enrich").next).not.toHaveProperty("rateResetAt"); // 6 + 3 = 9 < 10
     // 열린 행: unit_count가 커도 "끝낸" 단위가 아니고, 열려 있는 동안은 상한이 아니다(도는 중)
-    await db.insert(jobRuns).values({ job: "enrich", startedAt: min(-2), unitCount: 50 });
+    await db.insert(jobRuns).values({ job: "enrich", status: "ok", startedAt: min(-2), unitCount: 50 });
     expect(job(await load(db), "enrich").next).not.toHaveProperty("rateResetAt");
     // 그 행이 닫히면 합 59 ≥ 10 — 창 안 가장 이른 finished_at(min(-45)) + 60분
     await db.update(jobRuns).set({ finishedAt: min(-1), ok: true, status: "ok" }).where(sql`finished_at is null`);
     expect(job(await load(db), "enrich").next.rateResetAt).toBe(min(15).toISOString());
     // 열린 행이 있으면 합이 이미 넘어도 싣지 않는다
-    await db.insert(jobRuns).values({ job: "enrich", startedAt: min(0), unitCount: 0 });
+    await db.insert(jobRuns).values({ job: "enrich", status: "ok", startedAt: min(0), unitCount: 0 });
     expect(job(await load(db), "enrich").next).not.toHaveProperty("rateResetAt");
   });
 
@@ -301,13 +301,13 @@ describe("loadJobsState — 표 데이터", () => {
     await loadLlmPolicy(db); // 기본 행
     await db.update(llmPolicy).set({ dailyCap: 100 });
     await db.insert(jobRuns).values([
-      { job: "note", startedAt: min(-60), finishedAt: min(-59), ok: true, unitCount: 1,
+      { job: "note", status: "ok", startedAt: min(-60), finishedAt: min(-59), ok: true, unitCount: 1,
         summary: { doneA: 1, llmClaude: 2, llmCodex: 0, llmFallbacks: 0, ...bucket(1) } }, // note 1단위 = 호출 2
-      { job: "curate", startedAt: min(-30), finishedAt: min(-29), ok: true, unitCount: 1,
+      { job: "curate", status: "ok", startedAt: min(-30), finishedAt: min(-29), ok: true, unitCount: 1,
         summary: { called: 1, calls: 1, llmClaude: 0, llmCodex: 1, llmFallbacks: 1 } }, // 폴백은 답한 쪽 칸에 이미 있다
-      { job: "verify.author", startedAt: min(-20), finishedAt: min(-19), ok: true, unitCount: 3,
+      { job: "verify.author", status: "ok", startedAt: min(-20), finishedAt: min(-19), ok: true, unitCount: 3,
         summary: { doneV: 3, ...bucket(3) } }, // auto 단위 — 호출 0
-      { job: "note", startedAt: new Date(2026, 8, 22, 23, 0), finishedAt: new Date(2026, 8, 22, 23, 30), ok: true, unitCount: 1,
+      { job: "note", status: "ok", startedAt: new Date(2026, 8, 22, 23, 0), finishedAt: new Date(2026, 8, 22, 23, 30), ok: true, unitCount: 1,
         summary: { doneA: 1, llmClaude: 7, ...bucket(1) } }, // 어제
     ]);
     const s = await load(db);
@@ -318,11 +318,11 @@ describe("loadJobsState — 표 데이터", () => {
   it("recent: RunView 형상 · 구 행 라벨(jobLabelOf) · 미완 행 = finishedAt null + '진행 중' · 잡 필터 · lastTickAt = 최신 활동", async () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values([
-      { job: "notes", startedAt: min(-300), finishedAt: min(-290), ok: true, summary: { doneA: 1 } },
-      { job: "note", startedAt: min(-60), finishedAt: min(-58), ok: true, summary: { doneA: 2, ...bucket(2) }, unitCount: 2, provider: "codex", model: "gpt-6-astra" },
-      { job: "curate", startedAt: min(-3) },
+      { job: "notes", status: "ok", startedAt: min(-300), finishedAt: min(-290), ok: true, summary: { doneA: 1 } },
+      { job: "note", status: "ok", startedAt: min(-60), finishedAt: min(-58), ok: true, summary: { doneA: 2, ...bucket(2) }, unitCount: 2, provider: "codex", model: "gpt-6-astra" },
+      { job: "curate", status: "ok", startedAt: min(-3) },
       // 가장 이르게 시작했지만 가장 늦게 활동한 버킷 행 — lastTickAt은 이 행의 finished_at이다
-      { job: "enrich", startedAt: min(-400), finishedAt: min(-1), ok: true, summary: { doneD: 1, ...bucket(1) }, unitCount: 1 },
+      { job: "enrich", status: "ok", startedAt: min(-400), finishedAt: min(-1), ok: true, summary: { doneD: 1, ...bucket(1) }, unitCount: 1 },
     ]);
     const s = await load(db);
     expect(s.recent.map((r) => r.job)).toEqual(["curate", "note", "notes", "enrich"]);
@@ -343,7 +343,7 @@ describe("loadJobsState — 표 데이터", () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values(
       Array.from({ length: RECENT_RUNS_LIMIT + 5 }, (_, i) => ({
-        job: "cwc" as const, startedAt: min(-1000 + i), finishedAt: min(-1000 + i), ok: true,
+        job: "cwc" as const, status: "ok" as const, startedAt: min(-1000 + i), finishedAt: min(-1000 + i), ok: true,
       })),
     );
     const s = await load(db);
@@ -357,9 +357,9 @@ describe("loadRecentRunsByJob — 잡 행 펼침 '최근 5'(R23)", () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values([
       ...Array.from({ length: 7 }, (_, i) => ({
-        job: "enrich" as const, startedAt: min(-100 + i), finishedAt: min(-100 + i), ok: true, summary: { doneD: 1 }, unitCount: 1,
+        job: "enrich" as const, status: "ok" as const, startedAt: min(-100 + i), finishedAt: min(-100 + i), ok: true, summary: { doneD: 1 }, unitCount: 1,
       })),
-      { job: "note" as const, startedAt: min(-1), finishedAt: min(-1), ok: true },
+      { job: "note" as const, status: "ok", startedAt: min(-1), finishedAt: min(-1), ok: true },
     ]);
     const rows = await loadRecentRunsByJob(db, "enrich");
     expect(rows.length).toBe(5);
@@ -403,8 +403,8 @@ describe("cadenceOf · toRunView", () => {
     const db = await createTestDb();
     const rows = await db.insert(jobRuns).values([
       { job: "cwc", startedAt: min(-10), finishedAt: min(-9), status: "failed", provider: "claude", summary: { error: "공급자 없는 잡의 blocked" } },
-      { job: "note", startedAt: min(-8), finishedAt: min(-7), ok: true, provider: "codex", model: "gpt-6-astra" },
-      { job: "notes", startedAt: min(-6), finishedAt: min(-5), ok: true, provider: "claude" }, // 구 잡 — 실제 공급자
+      { job: "note", status: "ok", startedAt: min(-8), finishedAt: min(-7), ok: true, provider: "codex", model: "gpt-6-astra" },
+      { job: "notes", status: "ok", startedAt: min(-6), finishedAt: min(-5), ok: true, provider: "claude" }, // 구 잡 — 실제 공급자
     ]).returning();
     expect(rows.map((r) => toRunView(r).provider)).toEqual([null, "codex", "claude"]);
   });

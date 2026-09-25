@@ -9,8 +9,9 @@
  * 데몬의 pickNextJob(src/jobs/scheduler.ts — periodic: lastOkAt + intervalDays ≤ now)과 실패 백오프
  * (src/jobs/backoff.ts)로 옮겨 간 뒤에도 표가 여기 따로 있으면 한쪽만 고쳐지는 날이 온다. 그래서 여기 남는 것은
  * **화면의 신선도 판정**뿐이다(주간 러너의 6일 중복 가드는 러너와 함께 은퇴 — 데몬 기동 만회가 대신한다).
- * 카드는 메타 **기본값**을 쓴다: 잡별 덮어쓰기(job_policy.interval_days)는 판정기(Task 7 state)만 읽는다 —
- * 이 모듈이 DB를 모르는 순수 계산으로 남아야 카드 판정이 표 하나로 테스트된다.
+ * 카드의 간격은 **유효 정책**이다(audit A35 — 잡별 덮어쓰기 job_policy.interval_days ∪ 메타 기본값, /status/jobs·데몬과
+ * 같은 resolveJobPolicy 원천). 이 모듈은 DB를 모르는 순수 계산으로 남는다 — 로더(status-data)가 간격 함수를 주입하고,
+ * 주입이 없으면 메타 기본값이다(카드 판정이 표 하나로 테스트된다).
  */
 import type { JobId } from "@/jobs/ids";
 import { JOB_META } from "@/jobs/registry-meta";
@@ -66,13 +67,15 @@ export function freshnessIntervalDays(source: FreshnessSource): number {
   return days;
 }
 
-/** §10 ① 소스별 신선도 카드 — FRESHNESS_SOURCES 순서 고정. */
+/** §10 ① 소스별 신선도 카드 — FRESHNESS_SOURCES 순서 고정. lastOkBySource = 소스별 마지막 신선 회차(job-runs
+ *  lastFreshBySource — 종결된 ok ∪ partial). intervalOf = 유효 정책 간격(기본: 메타 기본값). */
 export function buildFreshnessCards(
   lastOkBySource: Partial<Record<FreshnessSource, Date>>,
   now: number,
+  intervalOf: (source: FreshnessSource) => number = freshnessIntervalDays,
 ): FreshnessCard[] {
   return FRESHNESS_SOURCES.map((source) => {
-    const intervalDays = freshnessIntervalDays(source);
+    const intervalDays = intervalOf(source);
     const lastOk = lastOkBySource[source] ?? null;
     const daysAgo = lastOk == null ? null : Math.floor((now - lastOk.getTime()) / DAY);
     const dueInDays =

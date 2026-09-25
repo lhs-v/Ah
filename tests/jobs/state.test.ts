@@ -170,8 +170,8 @@ describe("buildSchedulerInput", () => {
     expect(cwc).toMatchObject({ lastRunAt: ago(1.5), lastOkAt: ago(30) });
     expect(cwc.backoffUntil).not.toBeNull();
     expect(cwc.backoffUntil).toEqual(jobBackoffUntil([
-      { startedAt: ago(2), ok: false, status: "failed" }, { startedAt: ago(5), ok: false, status: "failed" },
-      { startedAt: ago(30), ok: true, status: "ok" },
+      { startedAt: ago(2), finishedAt: ago(1.5), status: "failed" }, { startedAt: ago(5), finishedAt: ago(5), status: "failed" },
+      { startedAt: ago(30), finishedAt: ago(29), status: "ok" },
     ]));
     expect(byId(s.jobs, "curate").backoffUntil).not.toBeNull(); // 주기 회차 잡 — 회차 실패는 백오프
     // 단위 실패는 러너의 단위 억제 몫이다(스펙 §3) — 버킷 행의 failed가 잡 전체를 멈추면 안 된다.
@@ -324,7 +324,7 @@ describe("seedDailyCounter — 재시작이 일일 총량을 새로 채우지 �
 
 describe("runFactsOf · pausedProviders (순수)", () => {
   const row = (h: number, status: JobRunStatus, fin: number = h): RunFactRow =>
-    ({ startedAt: ago(h), finishedAt: ago(fin), ok: status === "ok", status });
+    ({ startedAt: ago(h), finishedAt: ago(fin), status });
 
   it("이력이 없으면 전부 null", () => {
     expect(runFactsOf([], true)).toEqual({ lastRunAt: null, lastOkAt: null, backoffUntil: null });

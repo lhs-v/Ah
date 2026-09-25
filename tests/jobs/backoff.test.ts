@@ -11,8 +11,9 @@ import { backoffUntil, jobBackoffUntil, type RunRowLite } from "@/jobs/backoff";
 const HOUR = 3_600_000;
 const at = (h: number) => new Date(`2026-09-20T${String(h).padStart(2, "0")}:00:00Z`);
 const plus = (d: Date, hours: number) => new Date(d.getTime() + hours * HOUR);
-const run = (h: number, status: RunRowLite["status"], ok: boolean = status === "ok"): RunRowLite =>
-  ({ startedAt: at(h), ok, status });
+// 성공 판정은 status + finished_at(isOkRun — audit A33). 종결된 회차만 쓴다.
+const run = (h: number, status: RunRowLite["status"]): RunRowLite =>
+  ({ startedAt: at(h), finishedAt: at(h), status });
 
 describe("backoffUntil — 마지막 실패 + 1h×2ⁿ⁻¹(상한 24h)", () => {
   it("실패가 없으면 null(백오프 없음)", () => {
@@ -53,10 +54,8 @@ describe("jobBackoffUntil — job_runs 최근 행(내림차순) → 백오프 �
     it(name, () => { expect(jobBackoffUntil(rows)).toEqual(expected); });
   }
 
-  it("partial 행의 ok 값(T1 파생 규칙)이 무엇이든 같은 답이다", () => {
-    for (const ok of [true, false]) {
-      expect(jobBackoffUntil([run(9, "partial", ok), run(8, "failed")])).toEqual(plus(at(9), 1));
-      expect(jobBackoffUntil([run(9, "failed"), run(8, "partial", ok), run(7, "failed")])).toEqual(plus(at(9), 1));
-    }
+  it("partial은 status만으로 판정한다(구 ok 칸을 읽지 않는다 — audit A33)", () => {
+    expect(jobBackoffUntil([run(9, "partial"), run(8, "failed")])).toEqual(plus(at(9), 1));
+    expect(jobBackoffUntil([run(9, "failed"), run(8, "partial"), run(7, "failed")])).toEqual(plus(at(9), 1));
   });
 });

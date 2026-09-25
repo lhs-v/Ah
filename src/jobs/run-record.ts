@@ -196,9 +196,10 @@ export async function recordUnitEnd(
   return { runId: row.id, status, unitCount };
 }
 
-/** 회차 행을 연다(finished_at null — 좌초 추적). status 기본 'ok'·ok false는 종전 recordRun과 같다. */
+/** 회차 행을 연다(finished_at null — 좌초 추적). status는 명시한다(0056에서 기본값 제거 — audit A33): 열린 행은
+ *  status가 아니라 finished_at null로 식별하고, ok false는 종전 recordRun·recordUnitStart와 같다. */
 export async function openRound(db: Db, jobId: JobId, now: Date = new Date()): Promise<string> {
-  const [ins] = await db.insert(jobRuns).values({ job: jobId, startedAt: now }).returning({ id: jobRuns.id });
+  const [ins] = await db.insert(jobRuns).values({ job: jobId, startedAt: now, status: "ok", ok: false }).returning({ id: jobRuns.id });
   return ins.id;
 }
 

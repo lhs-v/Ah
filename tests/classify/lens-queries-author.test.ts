@@ -153,19 +153,19 @@ describe("authorDetail — 8블록 재료", () => {
     const requestedAt = new Date("2026-09-11T00:00:00Z");
     await db.update(authors).set({ profileRefreshRequestedAt: requestedAt }).where(eq(authors.id, s.ilya.id));
     // 닫힌 verify.author 행(단위가 끝났다) → false
-    await db.insert(jobRuns).values({ job: "verify.author", startedAt: new Date("2026-09-10T23:00:00Z"), finishedAt: new Date("2026-09-10T23:05:00Z") });
+    await db.insert(jobRuns).values({ job: "verify.author", status: "ok", startedAt: new Date("2026-09-10T23:00:00Z"), finishedAt: new Date("2026-09-10T23:05:00Z") });
     let d = await authorDetail(db, "ilya-sutskever");
     expect(d!.identityRevisions.map((r) => r.action)).toEqual(["profile_set", "verify"]);
     expect(d!.runnerActiveSinceRequest).toBe(false);
     // 구 이름 "notes" 미완 행(은퇴 뒤 생기지 않는다)·다른 kind(verify.institution) 미완 행은 세지 않는다
     await db.insert(jobRuns).values([
-      { job: "notes", startedAt: new Date("2026-09-11T00:10:00Z"), finishedAt: null },
-      { job: "verify.institution", startedAt: new Date("2026-09-11T00:20:00Z"), finishedAt: null },
+      { job: "notes", status: "ok", startedAt: new Date("2026-09-11T00:10:00Z"), finishedAt: null },
+      { job: "verify.institution", status: "ok", startedAt: new Date("2026-09-11T00:20:00Z"), finishedAt: null },
     ]);
     expect((await authorDetail(db, "ilya-sutskever"))!.runnerActiveSinceRequest).toBe(false);
     // 열린 verify.author 버킷 행 → true. 데몬은 단위 시작 때 그 시간 버킷 행을 열고(finished_at null) 끝날 때 닫는다
     // (Task 7 recordUnitStart/recordUnitEnd). 버킷은 시간당 1행이라 시작 시각이 요청보다 앞서도(같은 시간의 앞선 단위) 진행 중이다.
-    await db.insert(jobRuns).values({ job: "verify.author", startedAt: new Date("2026-09-10T23:30:00Z"), finishedAt: null });
+    await db.insert(jobRuns).values({ job: "verify.author", status: "ok", startedAt: new Date("2026-09-10T23:30:00Z"), finishedAt: null });
     d = await authorDetail(db, "ilya-sutskever");
     expect(d!.runnerActiveSinceRequest).toBe(true);
   });

@@ -5,10 +5,11 @@
  * (openRound·closeRound·recordUnitStart·recordUnitEnd — 데몬 걸음 loop.ts가 부른다) 한 벌이고, 종전의 잡 래퍼
  * (회차를 감싸 ok/summary를 쓰고 blocked 신호 예외로 한도를 가르던 것)는 소비처 0으로 은퇴했다. 남은 것:
  *   - 과거·현행 summary의 **형상 타입**(생산자·소비자 계약 — 아래 *RunSummary) — 이력 화면이 옛 행도 읽는다.
- *   - 읽기 질의(recentRuns·lastOkBySource)와 실패 연속 셈(failureStreakOf — src/jobs/backoff.ts가 판정한다).
+ *   - 읽기 질의(recentRuns·lastFreshBySource)와 실패 연속 셈(failureStreakOf — src/jobs/backoff.ts가 판정한다).
+ *   - 회차 성공·신선 술어(isOkRun·isFreshRun — audit A33: 구 `ok` 불리언 대신 status + finished_at 한 벌).
  *   - 실패 로그 한 줄(formatRunError)·기동 복구(abortUnfinishedRuns).
  */
-import { desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { jobRuns } from "@/db/schema";
 import type { RunFailure } from "./schedule";
@@ -17,6 +18,19 @@ import type { RunFailure } from "./schedule";
 import type { JobRunName } from "@/jobs/ids";
 
 export type JobRunRow = typeof jobRuns.$inferSelect;
+
+/** 성공 회차 = status 'ok' ∧ 종결(finished_at not null) — 구 `ok` 불리언의 대체(audit A33). 진행 중 행(열린 회차·
+ *  다시 연 버킷 — 구 ok가 true로 남던 자리)은 성공이 아니다. 주기 도래(lastOkAt)·연속 실패가 이것을 쓴다. */
+export function isOkRun(r: Pick<JobRunRow, "status" | "finishedAt">): boolean {
+  return r.status === "ok" && r.finishedAt != null;
+}
+
+/** 신선도가 세는 회차 = 종결된 ok ∪ partial(audit A35) — partial은 수확이 한 걸음 나아간 회차다(S2 429 등).
+ *  데몬의 주기 도래(isOkRun)와 다른 질문이다: partial 뒤에도 잡은 다음 틱에 이어 가지만 데이터는 새로 들어왔다. */
+const FRESH_RUN_STATUSES = ["ok", "partial"] as const satisfies readonly JobRunRow["status"][];
+export function isFreshRun(r: Pick<JobRunRow, "status" | "finishedAt">): boolean {
+  return r.finishedAt != null && (FRESH_RUN_STATUSES as readonly string[]).includes(r.status);
+}
 
 /** blocked 회차 summary의 추가 칸 — 생산자는 src/jobs/run-record.ts(blockedFields — 판정 R37 고정 형상),
  *  소비자는 src/jobs/summary.ts summarizeRun·src/jobs/view.ts(재개 예정 추정). */
@@ -107,12 +121,12 @@ export async function recentRuns(db: Db, limit: number = 20, job?: JobRunName): 
     .limit(limit);
 }
 
-/** 잡별 마지막 성공(ok=true)의 startedAt — 신선도 판정의 입력. 실패 실행은 제외. */
-export async function lastOkBySource(db: Db): Promise<Partial<Record<JobRunName, Date>>> {
+/** 잡별 마지막 신선 회차(isFreshRun — 종결된 ok ∪ partial)의 startedAt — 신선도 판정의 입력. 실패·진행 중은 제외. */
+export async function lastFreshBySource(db: Db): Promise<Partial<Record<JobRunName, Date>>> {
   const rows = await db
     .select({ job: jobRuns.job, startedAt: jobRuns.startedAt })
     .from(jobRuns)
-    .where(eq(jobRuns.ok, true))
+    .where(and(inArray(jobRuns.status, [...FRESH_RUN_STATUSES]), isNotNull(jobRuns.finishedAt)))
     .orderBy(desc(jobRuns.startedAt));
   const map: Partial<Record<JobRunName, Date>> = {};
   for (const r of rows) {
@@ -132,12 +146,12 @@ export async function lastOkBySource(db: Db): Promise<Partial<Record<JobRunName,
  *     증폭(잠금 상실 → 재시작 반복)을 막는 자리가 정확히 여기다.
  */
 export function failureStreakOf(
-  rows: readonly Pick<JobRunRow, "startedAt" | "ok" | "status">[],
+  rows: readonly Pick<JobRunRow, "startedAt" | "finishedAt" | "status">[],
 ): RunFailure | null {
   let n = 0;
   let at: Date | null = null;
   for (const r of rows) {
-    if (r.ok) break;                      // 성공을 만나면 그 앞은 이미 갚은 빚이다
+    if (isOkRun(r)) break;                // 성공을 만나면 그 앞은 이미 갚은 빚이다
     if (r.status === "blocked") continue; // 한도는 실패가 아니다(위 도크)
     if (at == null) at = r.startedAt;     // 가장 최근 실패의 시각
     n += 1;

@@ -2,7 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 // summarizeRun 트립와이어는 실행 구조 Task 8에서 tests/jobs/summary.test.ts로 옮겼다(잡별 표로 다시 씀).
-import { recentRuns, lastOkBySource, failureStreakOf, formatRunError, abortUnfinishedRuns, ABORTED_RUN_SUMMARY } from "@/ops/job-runs";
+import { recentRuns, lastFreshBySource, failureStreakOf, formatRunError, abortUnfinishedRuns, ABORTED_RUN_SUMMARY } from "@/ops/job-runs";
 import { jobRuns } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
@@ -13,7 +13,7 @@ import { eq } from "drizzle-orm";
 describe("failureStreakOf", () => {
   const at = (h: number) => new Date(`2026-09-20T${String(h).padStart(2, "0")}:00:00Z`);
   const run = (h: number, status: "ok" | "failed" | "blocked" | "aborted") =>
-    ({ startedAt: at(h), ok: status === "ok", status });
+    ({ startedAt: at(h), finishedAt: at(h), status });
 
   it("이력이 없거나 최신이 성공이면 빚이 없다(null)", () => {
     expect(failureStreakOf([])).toBeNull();
@@ -47,9 +47,9 @@ describe("recentRuns", () => {
   it("startedAt 내림차순으로 limit개 — 신규가 먼저", async () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values([
-      { job: "cwc", startedAt: new Date("2026-08-01T00:00:00Z"), ok: true, summary: { n: 1 } },
-      { job: "s2", startedAt: new Date("2026-08-01T01:00:00Z"), ok: true, summary: { n: 2 } },
-      { job: "rebuild", startedAt: new Date("2026-08-01T02:00:00Z"), ok: true, summary: { n: 3 } },
+      { job: "cwc", startedAt: new Date("2026-08-01T00:00:00Z"), ok: true, status: "ok", summary: { n: 1 } },
+      { job: "s2", startedAt: new Date("2026-08-01T01:00:00Z"), ok: true, status: "ok", summary: { n: 2 } },
+      { job: "rebuild", startedAt: new Date("2026-08-01T02:00:00Z"), ok: true, status: "ok", summary: { n: 3 } },
     ]);
     const rows = await recentRuns(db, 2);
     expect(rows.length).toBe(2);
@@ -60,8 +60,8 @@ describe("recentRuns", () => {
   it("job을 주면 그 잡의 회차만(이력 표 잡 필터 · 표 로더의 잡별 최근 N — 실행 구조 Task 8)", async () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values([
-      { job: "verify.author", startedAt: new Date("2026-09-23T00:00:00Z"), ok: true, unitCount: 2 },
-      { job: "cwc", startedAt: new Date("2026-09-23T01:00:00Z"), ok: true },
+      { job: "verify.author", startedAt: new Date("2026-09-23T00:00:00Z"), ok: true, status: "ok", unitCount: 2 },
+      { job: "cwc", startedAt: new Date("2026-09-23T01:00:00Z"), ok: true, status: "ok" },
       { job: "verify.author", startedAt: new Date("2026-09-23T02:00:00Z"), ok: false, status: "failed" },
     ]);
     const rows = await recentRuns(db, 10, "verify.author");
@@ -70,17 +70,23 @@ describe("recentRuns", () => {
   });
 });
 
-describe("lastOkBySource", () => {
-  it("소스별 마지막 ok=true의 startedAt만 — 실패는 신선도에 안 잡힌다", async () => {
+describe("lastFreshBySource", () => {
+  it("소스별 마지막 신선 회차(종결된 ok ∪ partial)의 startedAt만 — 실패·진행 중은 신선도에 안 잡힌다(audit A35)", async () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values([
       { job: "cwc", ok: true, status: "ok" as const, finishedAt: new Date() },
       // s2는 실패 → 신선도에 반영 안 됨
       { job: "s2", ok: false, status: "failed" as const, finishedAt: new Date(), summary: { error: "x" } },
+      // github는 partial(수확이 한 걸음 나아갔다) → 신선도에 잡힌다
+      { job: "github", ok: false, status: "partial" as const, finishedAt: new Date() },
+      // authors는 진행 중(구 ok=true 잔존) → 잡히지 않는다
+      { job: "authors", ok: true, status: "ok" as const, finishedAt: null },
     ]);
-    const map = await lastOkBySource(db);
+    const map = await lastFreshBySource(db);
     expect(map.cwc).toBeInstanceOf(Date);
     expect(map.s2).toBeUndefined();
+    expect(map.github).toBeInstanceOf(Date);
+    expect(map.authors).toBeUndefined();
   });
 
   it("같은 소스 여러 성공이면 가장 최근 것", async () => {
@@ -91,7 +97,7 @@ describe("lastOkBySource", () => {
       { job: "conferences", ok: true, status: "ok" as const, startedAt: t1, finishedAt: t1 },
       { job: "conferences", ok: true, status: "ok" as const, startedAt: t2, finishedAt: t2 },
     ]);
-    const map = await lastOkBySource(db);
+    const map = await lastFreshBySource(db);
     expect(map.conferences).toEqual(t2);
   });
 });
@@ -123,10 +129,10 @@ describe("formatRunError", () => {
 describe("abortUnfinishedRuns — 좌초 회차 종결", () => {
   it("finishedAt null 행을 aborted·ok=false·사유 요약으로 닫고 건수를 돌려준다", async () => {
     const db = await createTestDb();
-    const [stale] = await db.insert(jobRuns).values({ job: "notes" }).returning();
+    const [stale] = await db.insert(jobRuns).values({ job: "notes", status: "ok" }).returning();
     const [done] = await db
       .insert(jobRuns)
-      .values({ job: "notes", ok: true, finishedAt: new Date(), summary: { done: 3 } })
+      .values({ job: "notes", ok: true, status: "ok", finishedAt: new Date(), summary: { done: 3 } })
       .returning();
 
     expect(await abortUnfinishedRuns(db)).toBe(1);
@@ -147,7 +153,7 @@ describe("abortUnfinishedRuns — 좌초 회차 종결", () => {
   it("요약은 덮지 않고 병합한다 — 단위 도중 죽은 버킷 행의 앞 단위 집계·LLM 호출 수가 남는다(실행 구조 Task 8 판정 a)", async () => {
     const db = await createTestDb();
     const bucket = { doneA: 2, llmClaude: 4, llmCodex: 0, unitsOk: 2, unitsFailed: 0, unitsBlocked: 0, lastUnitId: "p2" };
-    const [open] = await db.insert(jobRuns).values({ job: "note", summary: bucket, unitCount: 2 }).returning();
+    const [open] = await db.insert(jobRuns).values({ job: "note", status: "ok", summary: bucket, unitCount: 2 }).returning();
     expect(await abortUnfinishedRuns(db)).toBe(1);
     const [a] = await db.select().from(jobRuns).where(eq(jobRuns.id, open.id));
     expect(a.status).toBe("aborted");
@@ -156,15 +162,15 @@ describe("abortUnfinishedRuns — 좌초 회차 종결", () => {
 
   it("미완 행이 없으면 0(기동이 조용하다)", async () => {
     const db = await createTestDb();
-    await db.insert(jobRuns).values({ job: "notes", ok: true, finishedAt: new Date() });
+    await db.insert(jobRuns).values({ job: "notes", ok: true, status: "ok", finishedAt: new Date() });
     expect(await abortUnfinishedRuns(db)).toBe(0);
   });
 
   it("잡 종류를 가리지 않는다(weekly 미완 행도 닫는다)", async () => {
     // 은퇴한 잡 이름의 과거 미완 행도 같은 규칙으로 닫는다(잠금이 데몬 한 프로세스를 보증 — 기동 시점의 미완 행은 전부 좌초).
     const db = await createTestDb();
-    await db.insert(jobRuns).values({ job: "weekly" });
-    await db.insert(jobRuns).values({ job: "notes" });
+    await db.insert(jobRuns).values({ job: "weekly", status: "ok" });
+    await db.insert(jobRuns).values({ job: "notes", status: "ok" });
     expect(await abortUnfinishedRuns(db)).toBe(2);
   });
 });

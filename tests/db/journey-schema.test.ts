@@ -73,7 +73,7 @@ describe("여정 컬럼(0048)", () => {
 
   it("job_runs — status 기본 'ok' · blocked·aborted 수용(ok boolean은 그대로 존치)", async () => {
     const db = await createTestDb();
-    const [run] = await db.insert(jobRuns).values({ job: "notes" }).returning();
+    const [run] = await db.insert(jobRuns).values({ job: "notes", status: "ok" }).returning();
     expect(run.status).toBe("ok");
     expect(run.ok).toBe(false); // 기존 컬럼 무변 — 동기는 recordRun이 맞춘다(아래 Step 20~22)
     const [blocked] = await db.insert(jobRuns).values({ job: "notes", status: "blocked" }).returning();

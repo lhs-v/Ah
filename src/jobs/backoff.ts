@@ -22,8 +22,8 @@ import { failureWaitMs } from "@/notes/failure-cooldown";
 import { failureStreakOf, type JobRunRow } from "@/ops/job-runs";
 import type { RunFailure } from "@/ops/schedule";
 
-/** 백오프 판정이 읽는 칸만 — T6 질의가 이 셋만 고른다(runFailureStreak와 같은 모양). */
-export type RunRowLite = Pick<JobRunRow, "startedAt" | "ok" | "status">;
+/** 백오프 판정이 읽는 칸만 — 성공 판정은 status + finished_at(isOkRun — audit A33: 구 `ok` 불리언을 읽지 않는다). */
+export type RunRowLite = Pick<JobRunRow, "startedAt" | "finishedAt" | "status">;
 
 /** 마지막 실패 + failureWaitMs(n). 실패가 없으면 null. */
 export function backoffUntil(lastFailures: RunFailure | null): Date | null {

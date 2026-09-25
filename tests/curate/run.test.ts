@@ -69,7 +69,7 @@ describe("runCurate — 후보 선별은 job_runs를 읽지 않는다(since 폐�
     const db = await createTestDb();
     // 구 코드였다면 이 행의 startedAt이 3번째 인자로 갔다. fresh의 기준이 노출 여부(curated_at)로
     // 바뀌면서 이 조회 자체가 사라졌다 — 남겨 두면 "이 값이 후보를 바꾼다"는 거짓 신호가 된다.
-    await db.insert(jobRuns).values({ job: "curate", ok: true, startedAt: at(10), finishedAt: at(10) });
+    await db.insert(jobRuns).values({ job: "curate", status: "ok", ok: true, startedAt: at(10), finishedAt: at(10) });
     await runCurate(db, deps());
     expect(vi.mocked(collectCandidates).mock.calls[0]).toHaveLength(2);
   });

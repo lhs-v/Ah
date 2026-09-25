@@ -80,7 +80,7 @@ describe("job_policy(0051)", () => {
 describe("job_runs 확장(0051)", () => {
   it("unit_count 기본 0 · provider/model 기본 null — 과거 이름(weekly·notes) 행도 그대로 들어간다", async () => {
     const db = await createTestDb();
-    const [legacy] = await db.insert(jobRuns).values({ job: "weekly" }).returning();
+    const [legacy] = await db.insert(jobRuns).values({ job: "weekly", status: "ok" }).returning();
     expect(legacy.unitCount).toBe(0);
     expect(legacy.provider).toBeNull();
     expect(legacy.model).toBeNull();
@@ -102,7 +102,7 @@ describe("job_runs 확장(0051)", () => {
     expect(run).toMatchObject({
       job: "verify.author", status: "partial", unitCount: 3, provider: "codex", model: "gpt-6-astra",
     });
-    const [judge] = await db.insert(jobRuns).values({ job: "judge", provider: "ollama", model: "qwen3:14b" }).returning();
+    const [judge] = await db.insert(jobRuns).values({ job: "judge", status: "ok", provider: "ollama", model: "qwen3:14b" }).returning();
     expect(judge.provider).toBe("ollama");
   });
 });

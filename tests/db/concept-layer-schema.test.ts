@@ -130,7 +130,7 @@ describe("method_embeddings·method_revisions(0049)", () => {
 
   it("job_runs가 curate 회차를 받는다(T7 데몬 drain_curate가 기록)", async () => {
     const db = await createTestDb();
-    const [run] = await db.insert(jobRuns).values({ job: "curate", ok: true, summary: { merged: 2 } }).returning();
+    const [run] = await db.insert(jobRuns).values({ job: "curate", status: "ok", ok: true, summary: { merged: 2 } }).returning();
     expect(run.job).toBe("curate");
   });
 });

@@ -6,12 +6,13 @@
  *    읽는다(§8 "주간 영속 기록은 §10 job_runs" 그대로 — job_runs가 이 값의 영속 저장소).
  */
 import { cache } from "react";
-import { and, count, desc, eq, isNull, or } from "drizzle-orm";
+import { and, count, desc, eq, isNotNull, isNull, or } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { citations, classifyInbox, entityRevisions, papers, jobRuns, ingestJobs } from "@/db/schema";
 import { loadJourneyQueue } from "@/journey/queue";
-import { buildFreshnessCards, type FreshnessCard } from "./schedule";
-import { recentRuns, lastOkBySource, type JobRunRow, type RebuildRunSummary } from "./job-runs";
+import { buildFreshnessCards, freshnessIntervalDays, type FreshnessCard } from "./schedule";
+import { recentRuns, lastFreshBySource, type JobRunRow, type RebuildRunSummary } from "./job-runs";
+import { loadJobPolicies } from "@/jobs/policy";
 import { citationGaps } from "@/citations/gaps";
 import { selectNoteTargets, selectSuggestTargets } from "@/notes/select-targets";
 import { selectEnrichTargetsWithStats } from "@/classify/enrich-targets";
@@ -120,8 +121,11 @@ export type StatusData = {
 };
 
 export async function loadStatusData(db: Db, now: number = Date.now()): Promise<StatusData> {
-  const lastOk = await lastOkBySource(db);
-  const freshness = buildFreshnessCards(lastOk, now);
+  // 신선도 카드 = /status/jobs와 같은 원천(audit A35): 간격은 유효 정책(loadJobPolicies — 덮어쓰기 ∪ 메타 기본값,
+  // /status/jobs cadence·데몬 periodicDue와 같은 resolveJobPolicy), 마지막 회차는 종결된 ok ∪ partial.
+  const lastFresh = await lastFreshBySource(db);
+  const policies = await loadJobPolicies(db);
+  const freshness = buildFreshnessCards(lastFresh, now, (s) => policies[s].intervalDays ?? freshnessIntervalDays(s));
   const runs = await recentRuns(db, 20);
 
   // 덱 잔량은 nav 뱃지와 같은 계산을 재사용(W2-2 SSOT — 이중화 금지).
@@ -186,7 +190,7 @@ export async function loadStatusData(db: Db, now: number = Date.now()): Promise<
   const [lastRebuild] = await db
     .select({ summary: jobRuns.summary })
     .from(jobRuns)
-    .where(and(eq(jobRuns.job, "rebuild"), eq(jobRuns.ok, true)))
+    .where(and(eq(jobRuns.job, "rebuild"), eq(jobRuns.status, "ok"), isNotNull(jobRuns.finishedAt))) // isOkRun의 SQL(audit A33)
     .orderBy(desc(jobRuns.startedAt))
     .limit(1);
   // Partial<RebuildRunSummary> 캐스트(S-Task C 리뷰) — bare 키 접근이면 BuildReport→shape 동반

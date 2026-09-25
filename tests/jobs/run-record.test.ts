@@ -255,7 +255,7 @@ describe("llmCallsOf · todayLlmCalls — '오늘 호출'의 한 정의(판정 R
     await db.insert(jobRuns).values([
       { job: "note", startedAt: T("02:00"), finishedAt: T("02:10"), ok: true, status: "ok" as const, unitCount: 2,
         summary: { llmClaude: 2, llmCodex: 1, llmFallbacks: 1, unitsOk: 2 } },
-      { job: "curate", startedAt: T("01:00"), summary: { llmClaude: 1 } }, // 열린 회차
+      { job: "curate", status: "ok", startedAt: T("01:00"), summary: { llmClaude: 1 } }, // 열린 회차
       { job: "note", startedAt: new Date("2026-09-22T22:00:00Z"), finishedAt: new Date("2026-09-22T22:10:00Z"),
         ok: true, status: "ok" as const, unitCount: 1, summary: { llmClaude: 9 } }, // 어제 22시
       { job: NON_PROVIDER, startedAt: T("02:30"), finishedAt: T("02:31"), ok: true, status: "ok" as const,

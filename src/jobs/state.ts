@@ -28,7 +28,7 @@ import type { Signal } from "@/jobs/signals";
 import type { CallLlm, JobCtx, JobDef } from "@/jobs/runners/types";
 import { clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import { todayLlmCalls } from "@/jobs/run-record";
-import { formatRunError } from "@/ops/job-runs";
+import { formatRunError, isOkRun } from "@/ops/job-runs";
 
 /** 60분 틱 — 데몬의 정시 깨우기 주기. partial 회차의 "다음 틱" 대기(backoff.ts — 실패 억제 1단계
  *  NOTE_RUNNER_FAIL_COOLDOWN_MS)와 값이 같다(별도 상수 — 한쪽을 바꾸면 다른 쪽은 따라오지 않는다). */
@@ -106,26 +106,27 @@ export function isRoundJob(def: Pick<JobDef, "runRound">): boolean {
   return def.runRound != null;
 }
 
-export type RunFactRow = RunRowLite & { finishedAt: Date | null };
+export type RunFactRow = RunRowLite;
 export type RunFacts = { lastRunAt: Date | null; lastOkAt: Date | null; backoffUntil: Date | null };
 
 /**
  * 최근 회차(startedAt 내림차순) → 판정 입력 세 칸(순수).
  *   lastRunAt    = 최신 행의 종료 시각(버킷 행은 단위마다 finished_at이 전진한다 — 라운드로빈의 "가장 오래 기다린").
- *   lastOkAt     = 가장 최근 ok 행의 **시작** 시각(주기 판정 기준 — 종전 큐레이션 도래 판정과 같다).
+ *   lastOkAt     = 가장 최근 성공 행(isOkRun — status 'ok' ∧ 종결, audit A33)의 **시작** 시각(주기 판정 기준 —
+ *                  종전 큐레이션 도래 판정과 같다). 다시 연 버킷 행(진행 중)은 성공이 아니다.
  *   backoffUntil = 회차 잡만 Task 3 jobBackoffUntil(partial·blocked 규칙 한 벌). 한 단위 잡은 null —
  *                  단위 실패는 러너의 단위 억제 몫이고(§3), 버킷 행의 failed가 잡 전체를 멈추면 안 된다.
  */
 export function runFactsOf(rows: readonly RunFactRow[], roundRows: boolean): RunFacts {
   const newest = rows[0];
   const lastRunAt = newest ? (newest.finishedAt ?? newest.startedAt) : null;
-  const lastOkAt = rows.find((r) => r.ok)?.startedAt ?? null;
+  const lastOkAt = rows.find(isOkRun)?.startedAt ?? null;
   return { lastRunAt, lastOkAt, backoffUntil: roundRows ? jobBackoffUntil(rows) : null };
 }
 
 async function loadRunRows(db: Db, jobId: JobId): Promise<RunFactRow[]> {
   return db
-    .select({ startedAt: jobRuns.startedAt, finishedAt: jobRuns.finishedAt, ok: jobRuns.ok, status: jobRuns.status })
+    .select({ startedAt: jobRuns.startedAt, finishedAt: jobRuns.finishedAt, status: jobRuns.status })
     .from(jobRuns)
     .where(eq(jobRuns.job, jobId))
     .orderBy(desc(jobRuns.startedAt))
