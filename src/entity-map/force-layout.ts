@@ -6,7 +6,7 @@
  * 힘: ① 척력 전 쌍 FORCE_REPULSE/d²(쌍당 FORCE_REPULSE_MAX 상한) ② 스프링 FORCE_SPRING·norm·(d − FORCE_L0) —
  * shown 여부와 무관하게 **후보 엣지 전부**(숨은 선도 위치에는 기여) ③ 중심 중력 FORCE_GRAVITY(약하게)
  * ④ groups(멤버 ≥ HULL_MIN_MEMBERS)의 무게중심 자석 FORCE_MAGNET — 저자 렌즈 껍질 재료
- * ⑤ 테두리 되밀기 — 상자 [MAP_PAD, W−PAD]×[MAP_PAD, H−PAD] 밖으로 나간 거리에 비례(계수 FORCE_GRAVITY). 회차마다 하드 클램프하면
+ * ⑤ 테두리 되밀기 — 상자 [MAP_PAD, W−PAD]×[MAP_PAD, H−PAD] 밖으로 나간 거리에 비례(계수 FORCE_EDGE_PUSH). 회차마다 하드 클램프하면
  *    노드가 테두리에 쌓여서(시인성 묶음 2026-09-25) 반복 중에는 힘으로만 되밀고, 반복이 끝난 뒤 한 번만 하드 클램프한다.
  * 충돌·여백 패스: 모든 쌍(인덱스 순)에 대해 중심 거리 < NODE_OVERLAP_RATIO·(rᵢ+rⱼ) + 2·NODE_MARGIN(r = nodeRadius(papers))이면
  * 모자란 만큼 반씩 대칭으로 민다(Gephi Noverlap · d3 forceCollide). 반복이 끝난 뒤(하드 클램프 다음) 최대 COLLIDE_ITER회 —
@@ -17,7 +17,7 @@
  */
 import { nodeRadius } from "@/graph/force-config";
 import {
-  COLLIDE_ITER, FORCE_GRAVITY, FORCE_ITER, FORCE_L0, FORCE_MAGNET, FORCE_REPULSE, FORCE_REPULSE_MAX, FORCE_SPRING,
+  COLLIDE_ITER, FORCE_EDGE_PUSH, FORCE_GRAVITY, FORCE_ITER, FORCE_L0, FORCE_MAGNET, FORCE_REPULSE, FORCE_REPULSE_MAX, FORCE_SPRING,
   FORCE_STEP_MAX, HULL_MIN_MEMBERS, MAP_H, MAP_PAD, MAP_W, NODE_MARGIN, NODE_OVERLAP_RATIO,
 } from "./vocab";
 import { cmpStr } from "./edges";
@@ -118,8 +118,8 @@ export function forceLayout(
     }
     // ⑤ 테두리 되밀기(거리 비례 — 하드 클램프 대신)
     for (let i = 0; i < n; i++) {
-      fx[i] += overshoot(x[i], X_MIN, X_MAX) * FORCE_GRAVITY;
-      fy[i] += overshoot(y[i], Y_MIN, Y_MAX) * FORCE_GRAVITY;
+      fx[i] += overshoot(x[i], X_MIN, X_MAX) * FORCE_EDGE_PUSH;
+      fy[i] += overshoot(y[i], Y_MIN, Y_MAX) * FORCE_EDGE_PUSH;
     }
     // 이동 — 폭 상한을 선형 냉각
     const cap = FORCE_STEP_MAX * (1 - it / FORCE_ITER);

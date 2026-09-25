@@ -61,10 +61,14 @@ const BUCKET = 100; // 판정 가속 버킷(px) — 내부 구현(근처 칸만 
  * labelCandidates(R → T → B → L) 중 상자(+LABEL_BOX_PAD)가 놓인 상자·자기 외 모든 노드 원(r + LABEL_NODE_PAD)과 겹치지 않는
  * 첫 후보를 채택한다(자기 원은 후보가 이미 LABEL_PAD_PX 띄운다). 전부 실패하면 생략 — priority는 R을 강제 채택(가려져도 이름은
  * 있어야). r < LABEL_MIN_R는 priority가 아니면 생략. 입력 순서와 무관(결정론).
+ * opts.labelable: false인 노드는 라벨을 달지 않지만 장애물(노드 원)로는 남는다(포커스 뷰의 흐린 비이웃).
+ * opts.bounds: 후보 상자가 [0, w]×[0, h](캔버스) 안에 다 들지 않으면 겹침처럼 버린다(priority의 R 강제는 그대로).
  */
 export function placeLabels(
   nodes: LabelNode[], priority: Iterable<string>, hullLabels: LabelBox[] = [],
+  opts: { labelable?: (id: string) => boolean; bounds?: { w: number; h: number } } = {},
 ): Map<string, { x: number; y: number }> {
+  const { labelable, bounds } = opts;
   const pri = new Set(priority);
   const cellsOf = (b: LabelBox, grow: number): string[] => {
     const out: string[] = [];
@@ -84,6 +88,7 @@ export function placeLabels(
     for (const c of cellsOf(b, 0)) boxGrid.set(c, [...(boxGrid.get(c) ?? []), b]);
   };
   const free = (b: LabelBox, self: number): boolean => {
+    if (bounds && (b.x < 0 || b.y < 0 || b.x + b.w > bounds.w || b.y + b.h > bounds.h)) return false;
     const p = { x: b.x - LABEL_BOX_PAD, y: b.y - LABEL_BOX_PAD, w: b.w + 2 * LABEL_BOX_PAD, h: b.h + 2 * LABEL_BOX_PAD };
     for (const c of cellsOf(p, 0)) for (const q of boxGrid.get(c) ?? []) if (rectsHit(p, q)) return false;
     for (const c of cellsOf(p, maxR + LABEL_NODE_PAD)) {
@@ -105,7 +110,7 @@ export function placeLabels(
   for (const i of order) {
     const n = nodes[i];
     const isPri = pri.has(n.id);
-    if (out.has(n.id) || (!isPri && n.r < LABEL_MIN_R)) continue;
+    if (out.has(n.id) || (labelable && !labelable(n.id)) || (!isPri && n.r < LABEL_MIN_R)) continue;
     const cands = labelCandidates(n);
     const chosen = cands.find((c) => free(c, i)) ?? (isPri ? cands[0] : null);
     if (!chosen) continue;

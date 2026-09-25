@@ -110,6 +110,29 @@ describe("placeLabels — 충돌 기반 라벨 배치(E14 · 시인성 묶음)",
     expect(rectsHit(box(A, placeLabels([A], ["a"], [hull]).get("a")!), hull)).toBe(false);
   });
 
+  it("포커스 뷰 — 흐린 비이웃은 라벨은 없어도 장애물로 남는다", () => {
+    const dim = ln("dim", 560, 400, 7, 99); // A의 R 상자 안 · 편수가 커도 labelable이 아니면 라벨 없음
+    const out = placeLabels([A, dim], ["a"], [], { labelable: (id) => id === "a" });
+    expect(out.get("a")).toEqual({ x: T.x, y: T.y });
+    expect(out.has("dim")).toBe(false);
+  });
+
+  it("캔버스 밖으로 나가는 후보는 버린다(bounds)", () => {
+    const edgeNode = ln("r", 1120, 400, 10, 5); // 기준 캔버스 1160 — R 상자(1134~1194)가 오른쪽 밖
+    const out = placeLabels([edgeNode], [], [], { bounds: { w: 1160, h: 760 } });
+    const [cr, ct] = labelCandidates(edgeNode);
+    expect(out.get("r")).not.toEqual({ x: cr.x, y: cr.y });
+    expect(out.get("r")).toEqual({ x: ct.x, y: ct.y }); // T(1090~1150)는 안에 든다
+    const rim = ln("c", 1150, 400, 10, 5); // 더 붙으면 R·T·B(가운데 정렬 1120~1180)가 다 밖 — L만 남는다
+    expect(placeLabels([rim], [], [], { bounds: { w: 1160, h: 760 } }).get("c")).toEqual({ x: labelCandidates(rim)[3].x, y: labelCandidates(rim)[3].y });
+    const corner = ln("k", 1150, 5, 10, 5); // 오른쪽 위 모서리 — 네 후보 전부 밖이면 생략
+    expect(placeLabels([corner], [], [], { bounds: { w: 1160, h: 760 } }).has("k")).toBe(false);
+    // priority는 전부 밖이어도 R 강제
+    const tiny = { w: 20, h: 20 };
+    expect(placeLabels([edgeNode], ["r"], [], { bounds: tiny }).get("r")).toEqual({ x: cr.x, y: cr.y });
+    expect(placeLabels([edgeNode], [], [], { bounds: tiny }).has("r")).toBe(false);
+  });
+
   it("결정론", () => {
     const nodes = Array.from({ length: 40 }, (_, i) =>
       ln(`n${String(i).padStart(2, "0")}`, 300 + ((i * 37) % 400), 200 + ((i * 53) % 300), 6 + (i % 5), i % 4, 40 + (i % 3) * 20));

@@ -70,6 +70,7 @@ type Scene = {
   egoSet: Set<string>;                    // 중심 + 이웃(egoLayout 결과 키)
   ink: Ink;
   alpha: number;                          // 장면 전체 알파(크로스페이드)
+  bounds: { w: number; h: number };       // 캔버스 CSS 크기 — 라벨 후보가 밖으로 나가면 버린다
   // 라벨 배치 캐시 — key = 줌 배율·캔버스 크기·배치·ego·연도 범위(노드 사이 상대 위치·반지름·글꼴이 바뀌는 것 전부. drawScene이
   // 껍질 표시·priority 서명을 덧붙인다), tx·ty = 현재 팬. null = 매 프레임 새로 배치(배치 전환·크로스페이드 중 — 노드가 움직인다).
   labels: { cache: LabelCache; key: string; tx: number; ty: number } | null;
@@ -422,7 +423,8 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
   // ⑨ 노드 라벨 — 충돌 기반 배치(placeLabels, E14): 껍질 라벨 상자 → priority(선택·호버·이웃·ego) → 편수 desc 순으로
   //   R → T → B → L 중 라벨·노드 원과 안 겹치는 첫 자리. 전부 막히면 생략(priority는 R 강제). px 말줄임, 전체 이름은 카드.
   //   위계 2단: 편수 상위 LABEL_TOP_SHARE·priority = 600·잉크 100% / 나머지 400·잉크 LABEL_DIM_INK.
-  //   포커스 뷰(ego) 중에는 중심·이웃 밖 라벨을 그리지 않는다(흐림이 아니라 숨김 — 배치 후보에서도 뺀다).
+  //   포커스 뷰(ego) 중에는 중심·이웃 밖 라벨을 그리지 않는다(흐림이 아니라 숨김). 흐린 노드도 원은 장애물로 남긴다.
+  //   후보 상자가 캔버스 밖으로 나가면 버린다(bounds).
   //   배치는 캐시한다(s.labels): 키가 같으면 팬 이동량(tx·ty 차이)만 더해 재사용 — 팬 중 라벨이 깜빡이지 않게(sigma 관례).
   const always = new Set<string>();
   if (s.selected) always.add(s.selected);
@@ -430,7 +432,6 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
   if (s.focus) for (const id of s.neighbors) always.add(id);
   for (const id of egoSet) always.add(id);
   const top = topLabelIds(m.nodes.map((n) => ({ id: n.id, papers: s.papersOf(n.id), slug: n.slug })), LABEL_TOP_SHARE);
-  const labelable = s.ego != null ? screen.filter((sn) => egoSet.has(sn.id)) : screen;
   const nameOf = new Map(m.nodes.map((n) => [n.id, n.name] as const));
   const strongOf = (id: string) => top.has(id) || always.has(id);
   const fitOf = (sn: ScreenNode) => {
@@ -438,7 +439,11 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
     return fitLabel(ctx, nameOf.get(sn.id) ?? sn.id);
   };
   const lh = LABEL_FONT_PX + 2; // 노드 라벨 상자 높이
-  const placeNow = () => placeLabels(labelable.map((sn) => ({ ...sn, w: fitOf(sn).w, h: lh })), always, hullBoxes);
+  const labelOk = s.ego != null ? (id: string) => egoSet.has(id) : undefined;
+  const placeNow = () => placeLabels(
+    screen.map((sn) => ({ ...sn, w: labelOk && !labelOk(sn.id) ? 0 : fitOf(sn).w, h: lh })), always, hullBoxes,
+    { labelable: labelOk, bounds: s.bounds },
+  );
   let placed: Map<string, XY>;
   let dx = 0;
   let dy = 0;
@@ -461,8 +466,8 @@ function drawScene(ctx: CanvasRenderingContext2D, s: Scene): ScreenNode[] {
   ctx.fillStyle = s.ink.text;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  for (const sn of labelable) {
-    const p = placed.get(sn.id);
+  for (const sn of screen) {
+    const p = placed.get(sn.id); // 포커스 뷰의 비이웃은 labelable에서 빠져 결과에 없다
     if (!p) continue;
     const strong = strongOf(sn.id);
     const t = fitOf(sn).text;
@@ -754,7 +759,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
           papersOf: (id) => prevPapers.get(id) ?? 0, edgeCount: (e) => e.count, shareOf: (id) => prevShare.get(id) ?? [],
           rangeAlpha: () => 1,
           layers, hull, focus: null, focusAmt: 0, neighbors: new Set<string>(), selected: null, hover: null,
-          ego: null, egoSet: new Set<string>(), ink, alpha: 1 - p, labels: null,
+          ego: null, egoSet: new Set<string>(), ink, alpha: 1 - p, labels: null, bounds: { w, h },
         });
       } else {
         crossRef.current = null;
@@ -797,6 +802,7 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
       m: map, layout, pos: wp.pos, chromeAlpha: wp.edgeAlpha, settled: animRef.current == null, toScreen, scale,
       papersOf: derived.papersOf, edgeCount: derived.edgeCount, shareOf: derived.shareOf, rangeAlpha, layers, hull,
       focus, focusAmt, neighbors, selected, hover, ego: egoView ? ego : null, egoSet: egoView?.set ?? new Set<string>(), ink, alpha: p,
+      bounds: { w, h },
       labels: animRef.current
         ? null
         : {

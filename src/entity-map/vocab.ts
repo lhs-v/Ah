@@ -68,6 +68,8 @@ export const FORCE_REPULSE_MAX = 40;
 export const FORCE_SPRING = 0.08;
 /** 중심 중력 계수(약하게 — 발산 방지). */
 export const FORCE_GRAVITY = 0.005;
+/** 테두리 되밀기 계수 — 상자 [MAP_PAD, W−PAD]×[MAP_PAD, H−PAD] 밖으로 나간 거리 × 이 값(반복 중, 마지막 하드 클램프 전). */
+export const FORCE_EDGE_PUSH = 0.1;
 /** 그룹 무게중심 자석 계수(저자 렌즈 hullGroup). */
 export const FORCE_MAGNET = 0.3;
 /** 한 회차 이동 폭 상한(px) — 회차마다 선형으로 0까지 식는다. */

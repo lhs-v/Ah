@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { forceLayout } from "@/entity-map/force-layout";
-import { COLLIDE_ITER, FORCE_L0, MAP_H, MAP_PAD, MAP_W, NODE_MARGIN, NODE_OVERLAP_RATIO } from "@/entity-map/vocab";
+import { COLLIDE_ITER, FORCE_EDGE_PUSH, FORCE_L0, MAP_H, MAP_PAD, MAP_W, NODE_MARGIN, NODE_OVERLAP_RATIO } from "@/entity-map/vocab";
 import { nodeRadius } from "@/graph/force-config";
 import type { XY } from "@/entity-map/types";
 
@@ -103,6 +103,16 @@ describe("forceLayout", () => {
         expect(p.y).toBeLessThanOrEqual(MAP_H - MAP_PAD);
       }
     }
+  });
+
+  it("테두리 되밀기 — 상자 경계에 붙은 노드 ≤ 10%", () => {
+    expect(FORCE_EDGE_PUSH).toBe(0.1);
+    const onBoundary = (pos: Map<string, XY>) => [...pos.values()].filter((p) =>
+      Math.abs(p.x - MAP_PAD) < 0.01 || Math.abs(p.x - (MAP_W - MAP_PAD)) < 0.01
+      || Math.abs(p.y - MAP_PAD) < 0.01 || Math.abs(p.y - (MAP_H - MAP_PAD)) < 0.01).length;
+    // 실측: DENSE 0/60 · MANY 2/30(사슬 끝 노드 — 척력 합이 되밀기를 이겨 마지막 클램프에 걸린다)
+    expect(onBoundary(forceLayout(DENSE, DENSE_EDGES, DENSE_GROUPS))).toBeLessThanOrEqual(DENSE.length * 0.1);
+    expect(onBoundary(forceLayout(MANY, MANY_EDGES, new Map()))).toBeLessThanOrEqual(MANY.length * 0.1);
   });
 
   it("빈 입력 안전", () => {
