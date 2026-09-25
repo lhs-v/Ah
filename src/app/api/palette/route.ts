@@ -1,10 +1,10 @@
 /**
  * GET /api/palette — ⌘K 커맨드 팔레트 소스(1회 fetch 세션 캐시).
- *   논문(id·제목·저자·org·앵커)·태스크·개념(메서드 2편+)·벤치마크·기관(흡수 제외)·정적 페이지.
+ *   논문(id·제목·저자·org·앵커, 최근 추가 먼저)·태스크·개념(/concepts 목록과 같은 conceptList)·벤치마크·기관(흡수 제외)·정적 페이지.
  *   매칭은 클라가 matchNodes(singularity) 재사용 — 각 항목을 MatchableNode 필드로 평탄화해 전달.
  */
 import { NextResponse } from "next/server";
-import { eq, count } from "drizzle-orm";
+import { eq, count, desc, asc } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
   papers,
@@ -12,11 +12,10 @@ import {
   authors,
   paperTasks,
   tasks,
-  methods,
-  paperMethods,
   benchmarks,
   paperBenchmarks,
 } from "@/db/schema";
+import { conceptList } from "@/classify/lens-queries";
 import { nodeAlias } from "@/graph/node-alias";
 import { t } from "@/app/terms";
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
@@ -39,16 +38,14 @@ export type PaletteItem = {
   methodSlugs?: string[];
 };
 
-// 개념(메서드) 자동 실체화 임계 — 서재 2편+ (스펙 §4).
-const CONCEPT_MIN_PAPERS = 2;
-
 export async function GET() {
   const items: PaletteItem[] = [];
 
-  // ── 논문: 제목·1저자·org·주 태스크·앵커 ──
+  // ── 논문: 제목·1저자·org·주 태스크·앵커 — 최근 추가 먼저(빈 질의 "최근 논문"이 이 순서를 쓴다, audit A27) ──
   const paperRows = await db
     .select({ id: papers.id, title: papers.title, org: papers.org })
-    .from(papers);
+    .from(papers)
+    .orderBy(desc(papers.createdAt), asc(papers.id));
   // 1저자명(position 0) 맵.
   const firstAuthorRows = await db
     .select({ paperId: paperAuthors.paperId, name: authors.name, affiliation: paperAuthors.affiliation })
@@ -102,26 +99,13 @@ export async function GET() {
     });
   }
 
-  // ── 개념(메서드 2편+): 이름·slug → 개념 렌즈 딥링크(렌즈는 T9) ──
-  const methodCountRows = await db
-    .select({ methodId: paperMethods.methodId, n: count() })
-    .from(paperMethods)
-    .groupBy(paperMethods.methodId);
-  const eligibleMethodIds = new Set(
-    methodCountRows.filter((r) => Number(r.n) >= CONCEPT_MIN_PAPERS).map((r) => r.methodId),
-  );
-  const countByMethod = new Map(methodCountRows.map((r) => [r.methodId, Number(r.n)]));
-  const methodRows = await db
-    .select({ id: methods.id, slug: methods.slug, name: methods.name })
-    .from(methods);
-  for (const m of methodRows) {
-    if (!eligibleMethodIds.has(m.id)) continue;
-    const n = countByMethod.get(m.id) ?? 0;
+  // ── 개념: /concepts 목록과 같은 원천(conceptList — 1편 이상 · active만, audit A26) → 개념 렌즈 딥링크 ──
+  for (const m of await conceptList(db)) {
     items.push({
       id: `concept:${m.slug}`,
       type: "concept",
       label: m.name,
-      sub: `개념 · ${n}편`,
+      sub: `개념 · ${m.count}편`,
       href: `/concepts/${m.slug}`,
       title: m.name,
       alias: m.slug,
@@ -131,7 +115,7 @@ export async function GET() {
 
   // ── 벤치마크: 이름·slug·별칭 → /benchmarks/<slug> (벤치마크 플랜 Task 6 Step 1b ③). 포함 근거:
   //    사용자가 "AIME"처럼 벤치마크명으로 찾는 것이 자연스럽다(⌘K가 전역 점프의 정면 진입로).
-  //    개념의 2편+ 임계가 없는 이유: benchmarks 테이블 자체가 이미 실체화된 소수 카탈로그다(시드·
+  //    편수 하한(0편 포함)이 없는 이유: benchmarks 테이블 자체가 이미 실체화된 소수 카탈로그다(시드·
   //    승인만 행을 만든다 — benchmarkList와 같은 판단). merged 잔존 행만 제외. aliases는 alias
   //    필드에 합쳐 "aime24"류 표기 변형 질의도 맞는다(matchNodes는 소문자 contains). ──
   const benchmarkCountRows = await db

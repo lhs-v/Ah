@@ -22,6 +22,31 @@ const TYPE_LABEL: Record<PaletteItem["type"], string> = {
 // 결과 상한(긴 목록 렌더 폭주 방지 — 스크롤 대신 상위만).
 const MAX_RESULTS = 40;
 
+/** 상한 자르기 — 종류별 라운드로빈으로 자리를 나눠, 소스 앞쪽의 논문 수백 편이 태스크·개념·페이지를 밀어내지
+ *  않게 한다(audit A27). 고른 뒤에는 원래 순서(종류 묶음)를 유지한다. */
+export function capPerType(matched: PaletteItem[], max: number): PaletteItem[] {
+  if (matched.length <= max) return matched;
+  const byType = new Map<PaletteItem["type"], number[]>();
+  matched.forEach((it, i) => {
+    const q = byType.get(it.type);
+    if (q) q.push(i);
+    else byType.set(it.type, [i]);
+  });
+  const queues = [...byType.values()];
+  const keep = new Set<number>();
+  for (let round = 0; keep.size < max; round++) {
+    let added = false;
+    for (const q of queues) {
+      if (round < q.length && keep.size < max) {
+        keep.add(q[round]);
+        added = true;
+      }
+    }
+    if (!added) break;
+  }
+  return matched.filter((_, i) => keep.has(i));
+}
+
 export default function CommandPalette() {
   const router = useRouter();
   const pathname = usePathname();
@@ -88,9 +113,9 @@ export default function CommandPalette() {
       methodSlugs: it.methodSlugs,
     }));
     const matched = matchNodes(matchable, query);
-    results = source.filter((it) => matched.has(it.id)).slice(0, MAX_RESULTS);
+    results = capPerType(source.filter((it) => matched.has(it.id)), MAX_RESULTS);
   } else {
-    // 빈 질의: 페이지 전부 + 논문 몇 개(재진입 힌트).
+    // 빈 질의: 페이지 전부 + 최근 추가 논문 몇 개(재진입 힌트 — 소스가 created_at 내림으로 온다).
     const pages = source.filter((it) => it.type === "page");
     const papersFew = source.filter((it) => it.type === "paper").slice(0, 8);
     results = [...pages, ...papersFew];
