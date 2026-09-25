@@ -16,6 +16,7 @@ import { aliasKey, loadAliasMap } from "./rebuild";
 import { institutionTrajectory, resolveInstitutionId } from "./trajectory";
 import type { AnchorsView } from "@/anchors/load";
 import { cmpStr } from "@/lib/cmp";
+import { yearStr } from "@/lib/year";
 
 const TOP_AUTHORS = 10;
 
@@ -53,7 +54,7 @@ export async function computeInstitutionSnapshot(db: Db, institutionId: string, 
   for (const c of await institutionTrajectory(db, target, view)) {
     (byYearArea[c.year] ??= {})[c.area] = c.count;
   }
-  const years = linked.map((l) => l.publicationDate?.slice(0, 4)).filter((y): y is string => !!y);
+  const years = linked.map((l) => yearStr(l.publicationDate)).filter((y): y is string => !!y);
   const latestYear = years.length ? years.reduce((m, y) => (y > m ? y : m)) : null;
 
   return { takenAt, paperCount: linked.length, authorCount: perAuthor.size, byYearArea, topAuthors, latestYear };

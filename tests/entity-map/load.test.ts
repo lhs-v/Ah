@@ -20,7 +20,7 @@ import { anchors, citations, embeddings, methods, paperMethods, papers, paperTas
 import { embedModelName } from "@/embeddings/model";
 import { rebuildPaperInstitutions } from "@/institutions/rebuild";
 import { ANCHOR_HUES } from "@/anchors/palette";
-import { loadEntityMap, yearOf } from "@/entity-map/load";
+import { loadEntityMap } from "@/entity-map/load";
 import type { EntityMap } from "@/entity-map/types";
 import { createTestDb } from "../helpers/db";
 import { linkAuthor, seedAlias, seedAuthorRow, seedInstitution, seedPaper } from "../institutions/fixture";
@@ -83,14 +83,7 @@ const edgeSlugs = (m: EntityMap, kind: "cite" | "move" | "coauthor") => {
   return m.edges.filter((e) => e.kind === kind).map((e) => `${slug.get(e.source)}>${slug.get(e.target)}`).sort();
 };
 
-describe("yearOf", () => {
-  it("publicationDate 앞 4자리 정수 · 없거나 숫자가 아니면 null", () => {
-    expect(yearOf("2021-03-01")).toBe(2021);
-    expect(yearOf("2021")).toBe(2021);
-    expect(yearOf(null)).toBeNull();
-    expect(yearOf("n.d.")).toBeNull();
-  });
-});
+// yearOf 단위 테스트는 tests/lib/year.test.ts로 옮겼다(감사 A71 — 연도 파싱 한 벌 @/lib/year).
 
 describe("loadEntityMap", () => {
   it("기관 렌즈·접기 — DeepMind가 Google로 합쳐진다 · load(auto·approved) 인용만 근거 · 이동은 접은 뒤 같은 상위면 사라진다", async () => {

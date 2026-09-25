@@ -51,6 +51,7 @@ import { loadPaperAnchors, paperAnchorOf, type AnchorsView } from "@/anchors/loa
 import { listAnchors } from "@/anchors/store";
 import { RESIDUAL_ANCHOR, hueForPosition } from "@/anchors/palette";
 import { cmpStr } from "@/lib/cmp";
+import { yearStr } from "@/lib/year";
 
 // ── taskTree ─────────────────────────────────────────────────────────────
 
@@ -217,7 +218,7 @@ export async function taskDetail(db: Db, slug: string, anchorRows?: readonly Anc
   const myPapers: TaskPaperRow[] = paperRows.map((p) => ({
     id: p.id,
     title: p.title,
-    year: p.publicationDate?.slice(0, 4) ?? null,
+    year: yearStr(p.publicationDate),
     citationCount: p.citationCount,
   }));
   const paperIds = myPapers.map((p) => p.id);
@@ -448,7 +449,7 @@ export async function conceptDetail(db: Db, slug: string): Promise<ConceptDetail
   const usage: ConceptUsageRow[] = usageRows.map((p) => ({
     id: p.id,
     title: p.title,
-    year: p.publicationDate?.slice(0, 4) ?? null,
+    year: yearStr(p.publicationDate),
     source: p.source,
   }));
 
@@ -579,7 +580,7 @@ export async function benchmarkDetail(db: Db, slug: string): Promise<BenchmarkDe
   const usage: BenchmarkUsageRow[] = usageRows.map((p) => ({
     id: p.id,
     title: p.title,
-    year: p.publicationDate?.slice(0, 4) ?? null,
+    year: yearStr(p.publicationDate),
   }));
 
   // 우리 층은 절 저장소에서 온다 — taskDetail·conceptDetail과 같은 계약. CWC 층이 없어
@@ -747,7 +748,7 @@ export async function authorDetail(db: Db, slug: string): Promise<AuthorDetail |
     coByPaper.set(c.paperId, list);
   }
   const libraryPapers: AuthorLibraryPaperRow[] = libRows.map((r) => ({
-    id: r.id, title: r.title, year: r.publicationDate?.slice(0, 4) ?? null,
+    id: r.id, title: r.title, year: yearStr(r.publicationDate),
     position: r.position, authorCount: countByPaper.get(r.id) ?? 1,
     affiliation: r.affiliation, coauthors: coByPaper.get(r.id) ?? [],
   }));
@@ -897,7 +898,7 @@ export async function institutionList(db: Db): Promise<InstitutionListItem[]> {
   for (const l of linkRows) {
     const cur = paperAgg.get(l.institutionId) ?? { n: 0, latest: null };
     cur.n += 1;
-    const y = l.publicationDate?.slice(0, 4) ?? null;
+    const y = yearStr(l.publicationDate);
     if (y != null && (cur.latest == null || y > cur.latest)) cur.latest = y;
     paperAgg.set(l.institutionId, cur);
   }
@@ -1098,7 +1099,7 @@ export async function institutionDetail(db: Db, slug: string, view?: AnchorsView
     });
   }
   const libraryPapers: InstitutionPaperRow[] = linkRows.map((r) => ({
-    id: r.paperId, title: r.title, year: r.publicationDate?.slice(0, 4) ?? null, via: r.via,
+    id: r.paperId, title: r.title, year: yearStr(r.publicationDate), via: r.via,
     authors: mineByPaper.get(r.paperId) ?? [], authorCount: totalByPaper.get(r.paperId) ?? 0,
   }));
   const authorRows = [...authorAgg.values()].sort((a, b) => b.papers - a.papers || cmpStr(a.name, b.name));

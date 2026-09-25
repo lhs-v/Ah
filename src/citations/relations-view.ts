@@ -1,6 +1,7 @@
 import { desc, eq, or } from "drizzle-orm";
 import { papers, citations, citationMentions, paperReferences, paperReception } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { yearOf } from "@/lib/year";
 
 // 관계 탭 데이터 (E-3 §3): 유래 Top5(citingId=이 논문)·파급 Top5(citedId=이 논문), grade 내림.
 // 각 행에 실 signals(TierBadge용)+문맥 1문장.
@@ -31,12 +32,6 @@ export type RelationRow = RelationSignals & {
 export type Relations = { origins: RelationRow[]; impacts: RelationRow[] };
 
 const TOP_N = 5;
-
-function yearOf(pub: string | null): number | null {
-  if (!pub) return null;
-  const y = Number(pub.slice(0, 4));
-  return Number.isFinite(y) ? y : null;
-}
 
 function readSignals(sig: Record<string, unknown> | null, tier: "load" | "nominal" | null, grade: number): RelationSignals {
   const s = sig ?? {};

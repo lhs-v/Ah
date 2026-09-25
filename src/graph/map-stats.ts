@@ -7,6 +7,7 @@ import type { Db } from "@/db/client";
 // G-1·앵커 묶음: 논문 → 앵커 소속은 query2(지도 노드)와 같은 로더 한 벌 — 규칙이 두 곳에서 갈라지지 않게.
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
+import { yearOf } from "@/lib/year";
 
 // (구 normalizeOrg 별칭 사슬은 기관 사이클 §7에서 institution_aliases 원장으로 흡수 — institutions/rebuild.ts aliasDisplayName.)
 
@@ -114,9 +115,8 @@ export async function computeMapStats(db: Db): Promise<MapStats> {
   // ── yearHistogram ──
   const yearHistogram = new Map<number, number>();
   for (const p of paperRows) {
-    if (!p.publicationDate) continue;
-    const year = parseInt(p.publicationDate.slice(0, 4), 10);
-    if (isNaN(year)) continue;
+    const year = yearOf(p.publicationDate);
+    if (year == null) continue;
     yearHistogram.set(year, (yearHistogram.get(year) ?? 0) + 1);
   }
 
@@ -194,9 +194,8 @@ export async function computeMapStats(db: Db): Promise<MapStats> {
   }
   const generationDepth = new Map<string, number>();
   for (const p of paperRows) {
-    if (!p.publicationDate) continue;
-    const year = parseInt(p.publicationDate.slice(0, 4), 10);
-    if (isNaN(year)) continue;
+    const year = yearOf(p.publicationDate);
+    if (year == null) continue;
     const years = citedYearsByPaper.get(p.id);
     if (!years?.length) continue;
     generationDepth.set(p.id, year - median(years));

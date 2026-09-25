@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { papers, paperReferences, citations } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { yearOf } from "@/lib/year";
 
 // local_only(§1.9): citingId=이 논문인 citations 중 paperReferences에 대응이 없는 행 — 본문에서
 // 발견됐으나 S2 참고문헌 목록 밖. 목록 말미 "본문 발견(S2 목록 밖)" 그룹으로 표시.
@@ -66,7 +67,7 @@ export async function paperReferencesView(db: Db, paperId: string): Promise<Refe
     if (!info) continue; // 코퍼스에 없는 대상은 표현 불가(방어)
     rows.push({
       citedS2Id: info.s2Id, citedArxivId: info.arxivId, citedTitle: info.title,
-      citedYear: info.year ? Number(info.year.slice(0, 4)) || null : null,
+      citedYear: yearOf(info.year),
       citedAuthors: [], citedCitationCount: null, citedOpenAccessPdfUrl: null,
       state: "local_only", corpusPaperId: c.citedId,
       source: "local",

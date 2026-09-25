@@ -26,6 +26,7 @@ import {
 } from "./local-evidence";
 import { BENCHMARK_VERDICTS } from "./parse";
 import type { BenchmarkTarget } from "./select";
+import { yearStr } from "@/lib/year";
 
 /** 카드 발췌 상한(스펙 §4 프롬프트 ① "최대 5장 발췌") — 총량은 머리에 정직 표기(숨김 없음). */
 export const MAX_CARD_EXCERPTS = 5;
@@ -39,11 +40,6 @@ const LINK_KIND_LABEL: Record<(typeof BENCHMARK_LINK_KINDS)[number], string> = {
 
 export type BenchmarkVerifyPromptResult = { prompt: string; vocabSlugs: string[] };
 
-/** publicationDate("2023-05-01"류 text)에서 연도만 — 형식 밖이면 미상(원문 그대로 싣지 않는다). */
-function yearOf(publicationDate: string | null): string {
-  const m = publicationDate?.match(/^(\d{4})/);
-  return m ? m[1] : "연도 미상";
-}
 
 export async function buildBenchmarkVerifyPrompt(db: Db, target: BenchmarkTarget): Promise<BenchmarkVerifyPromptResult> {
   // 표기(spellings)는 name·slug 양쪽(local-evidence 헤더 ⚠ — 원문은 "HumanEval"이지 "humaneval"이
@@ -106,7 +102,7 @@ export async function buildBenchmarkVerifyPrompt(db: Db, target: BenchmarkTarget
     .map((c, i) => {
       const p = paperById.get(c.paperId);
       const title = p?.title?.trim() ? p.title : "(제목 없음)";
-      const lines = [`[${i + 1}] 논문: ${title} (${yearOf(p?.publicationDate ?? null)}) — 근거: ${c.reason || "(없음)"}`];
+      const lines = [`[${i + 1}] 논문: ${title} (${yearStr(p?.publicationDate) ?? "연도 미상"}) — 근거: ${c.reason || "(없음)"}`];
       for (const q of c.quotes) lines.push(`    인용: "${q}"`);
       return lines.join("\n");
     })

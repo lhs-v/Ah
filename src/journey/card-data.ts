@@ -16,6 +16,7 @@ import type { Db } from "@/db/client";
 import { papers, paperAuthors, authors } from "@/db/schema";
 import { getJourneyStage } from "@/journey/stage";
 import { guessTitle } from "@/ingest/firstpage";
+import { yearStr } from "@/lib/year";
 
 export type JourneyCardData =
   | { stage: "repair"; paper: { id: string; title: string | null; status: "needs_review" | "failed"; arxivId: string | null; hasPdf: boolean } }
@@ -66,7 +67,7 @@ export async function loadJourneyCardData(db: Db, paperId: string): Promise<Jour
       paper: {
         id: paper.id, title: paper.title,
         authors: authorRows.slice(0, 3).map((r) => r.name),
-        year: paper.publicationDate ? paper.publicationDate.slice(0, 4) : null,
+        year: yearStr(paper.publicationDate),
         // venue는 **원문 문자열**이다(정본 약칭이 아니라): 이 카드가 묻는 것은 "붙은 메타가 이 논문의
         // 것인가"이고, 그 판단 재료는 방금 붙은 원문이다(venueLabel은 확정 뒤 화면들의 몫).
         venue: paper.venue,

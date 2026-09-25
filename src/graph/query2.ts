@@ -8,6 +8,7 @@ import { aliasDisplayName, loadAliasMap, loadInstitutionsById } from "@/institut
 //   잔여(문턱 미달·임베딩 없음)·스텁 = id/slug/name null + RESIDUAL_ANCHOR.hue. 통계 도넛(map-stats)도 같은 로더를 읽는다(G-1).
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
+import { yearOf } from "@/lib/year";
 
 // (구 CONCEPT_MIN_PAPERS(개념 승격 하한 3편)는 08-04 제거 — 승격 원천이던 wiki_links가 동결로 0행.)
 
@@ -79,8 +80,8 @@ export type G2Link = {
 export type Graph2 = { nodes: G2Node[]; links: G2Link[] };
 
 export const monthValue = (pub: string | null): number | null => {
-  if (!pub || !/^\d{4}/.test(pub)) return null;
-  const year = parseInt(pub.slice(0, 4), 10);
+  const year = yearOf(pub);
+  if (pub == null || year == null) return null;
   const month = /^\d{4}-(\d{2})/.test(pub) ? parseInt(pub.slice(5, 7), 10) : 6; // 연도만 있으면 연중
   return year + (month - 0.5) / 12;
 };

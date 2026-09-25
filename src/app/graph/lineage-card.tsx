@@ -16,6 +16,7 @@ import { cometColor } from "./comet-color";
 import { currentPathWithQuery, withFrom } from "@/app/nav-back";
 import { apiCall } from "@/app/entity-refresh-client";
 import { isStrongMention, mentionSuffix } from "@/citations/tier";
+import { yearStr } from "@/lib/year";
 
 type Item = {
   id: string; title: string; publicationDate: string | null; intent: string | null; insight: string | null;
@@ -99,16 +100,9 @@ const TEAL = CARD.teal;
 //   (지도 꼬리는 0.25 — 알파만 다르고 RGB는 하나). G-1 이전엔 #f2994a = HUE.generative 완전 동일 리터럴.
 const COMET = cometColor(1);
 
-/** 발행일(2017-06 또는 2017-06-12) → 연도 문자열. 없으면 null. */
-function yearOf(date: string | null): string | null {
-  if (!date) return null;
-  const m = /^(\d{4})/.exec(date);
-  return m ? m[1] : null;
-}
-
 /** 연도 2자리 표기(’15). 없으면 —. 방향 셀 협소 → 통일 리스팅에서 2자리로. */
 function shortYear(date: string | null): string {
-  const y = yearOf(date);
+  const y = yearStr(date);
   return y ? `’${y.slice(2)}` : "—";
 }
 
@@ -371,7 +365,7 @@ export function LineageCard({
                       >
                         <span style={{ color: dir === "cites" ? GOLD : TEAL, marginRight: 6 }}>{dir === "cites" ? "→" : "←"}</span>
                         <span style={{ color: "var(--muted)", ...clamp2 }}>{it.title}</span>
-                        <span style={{ color: "var(--muted)", opacity: 0.6, marginLeft: 6 }}>{yearOf(it.publicationDate) ?? ""}</span>
+                        <span style={{ color: "var(--muted)", opacity: 0.6, marginLeft: 6 }}>{yearStr(it.publicationDate) ?? ""}</span>
                       </li>
                     ))}
                   </ul>

@@ -13,6 +13,7 @@ import { ENRICH_SECTION_LABELS } from "@/notes/prompts";
 import { diffAuthorSnapshots, formatSnapshotDiff } from "@/ingest/author-snapshot";
 import { computeOverlap } from "./local-evidence";
 import type { AuthorTarget } from "./select";
+import { yearStr } from "@/lib/year";
 
 /** 저자 프로필 프롬프트 버전 — entity_revisions.passDVersion에 실린다("그 절을 만든 프롬프트 버전" — §3.3).
  *  상향은 자동 재큐잉을 만들지 않는다(결정 5 — 다음 refresh 프롬프트에만 반영). */
@@ -28,7 +29,6 @@ export function isInitialForm(name: string): boolean {
   return /^(?:\p{Lu}\.\s?)+\p{L}[\p{L}'’-]*$/u.test(name.trim());
 }
 
-function yearOf(d: string | null): string { const m = d?.match(/^(\d{4})/); return m ? m[1] : "연도 미상"; }
 function snapRow(p: AuthorPaperSnap): string {
   return `- ${p.title} (${p.year ?? "연도 미상"}${p.venue ? ` · ${p.venue}` : ""}) · 인용 ${p.citationCount ?? "?"} · S2 ${p.s2Id}${p.arxivId ? ` · arXiv ${p.arxivId}` : ""}`;
 }
@@ -46,7 +46,7 @@ export async function buildAuthorPrompt(db: Db, target: AuthorTarget): Promise<s
     .where(inArray(papers.id, ids))
     .orderBy(sql`${papers.publicationDate} asc nulls last`, asc(papers.title));
   const libBlock = lib.length === 0 ? "(없음)" : lib.map((p, i) =>
-    `[${i + 1}] ${p.title?.trim() || "(제목 없음)"} (${yearOf(p.date)}${p.venue ? ` · ${p.venue}` : ""}) · 저자 순번 ${p.position + 1}${p.affiliation ? ` · 논문 표기 소속: ${p.affiliation}` : ""}${p.arxivId ? ` · arXiv ${p.arxivId}` : ""}`,
+    `[${i + 1}] ${p.title?.trim() || "(제목 없음)"} (${yearStr(p.date) ?? "연도 미상"}${p.venue ? ` · ${p.venue}` : ""}) · 저자 순번 ${p.position + 1}${p.affiliation ? ` · 논문 표기 소속: ${p.affiliation}` : ""}${p.arxivId ? ` · arXiv ${p.arxivId}` : ""}`,
   ).join("\n");
 
   // 서재 공저자 상위 5(공저 편수 desc → 이름 asc).

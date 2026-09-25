@@ -20,6 +20,7 @@ import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
 import type { InstitutionTarget, ProfileTarget, PromoteTarget } from "./select";
 import { cmpStr } from "@/lib/cmp";
+import { yearStr } from "@/lib/year";
 
 /** 기관 프로필 프롬프트 버전 — entity_revisions.passDVersion에 실린다(저자 AUTHOR_PROFILE_VERSION 'ap1' 동형). */
 export const INSTITUTION_PROFILE_VERSION = "ip1";
@@ -30,7 +31,6 @@ const MAX_MOVE_ROWS = 5;
 const LINK_KIND_LABEL: Record<(typeof INSTITUTION_LINK_KINDS)[number], string> = {
   homepage: "공식 홈페이지", research: "연구 조직·연구 소개 페이지", github: "GitHub 조직",
 };
-function yearOf(d: string | null): string { const m = d?.match(/^(\d{4})/); return m ? m[1] : "연도 미상"; }
 
 /** raw별 등장 편수(paper_authors.affiliations 배열 항목 전부 — 기관 후속 ⑤ · papers.org — btrim 정확 일치)·저자 수(authors.current_affiliation). 원장 raw는 trim만 한
  *  원문(§3.2)이라 btrim 조인이 결정론이다. **한계(D22 기록)**: 원장 키 규칙은 T3 `aliasKey`(JS `trim` — 유니코드 공백 포함)인데 SQL
@@ -123,7 +123,7 @@ async function buildProfilePrompt(db: Db, target: ProfileTarget): Promise<string
     .where(eq(paperInstitutions.institutionId, row.id))
     .orderBy(sql`${papers.publicationDate} asc nulls last`, asc(papers.title));
   const libBlock = lib.length === 0 ? "(없음)" : lib.map((p, i) =>
-    `[${i + 1}] ${p.title?.trim() || "(제목 없음)"} (${yearOf(p.date)}${p.venue ? ` · ${p.venue}` : ""}) · ${p.via === "paper_org" ? "논문 기관 표기" : `소속 저자 ${p.authorCount}명`}`).join("\n");
+    `[${i + 1}] ${p.title?.trim() || "(제목 없음)"} (${yearStr(p.date) ?? "연도 미상"}${p.venue ? ` · ${p.venue}` : ""}) · ${p.via === "paper_org" ? "논문 기관 표기" : `소속 저자 ${p.authorCount}명`}`).join("\n");
 
   // ③ 유입·유출 요약(T3 institutionMovements — 전체 이동에서 이 기관 것만).
   const moves = await institutionMovements(db);

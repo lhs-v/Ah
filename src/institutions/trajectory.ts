@@ -14,6 +14,7 @@ import { loadPaperAnchors, paperAnchorOf, type AnchorsView } from "@/anchors/loa
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { loadInstitutionsById, resolveMerged } from "./rebuild";
 import { cmpStr } from "@/lib/cmp";
+import { yearStr } from "@/lib/year";
 
 export type TrajectoryCell = { year: string; area: string; count: number };
 
@@ -38,7 +39,7 @@ export async function institutionTrajectory(db: Db, institutionId: string, view?
 
   const counts = new Map<string, TrajectoryCell>();
   for (const l of linked) {
-    const year = l.publicationDate?.slice(0, 4);
+    const year = yearStr(l.publicationDate);
     if (!year) continue;
     const area = paperAnchorOf(v, l.paperId).anchorId ?? RESIDUAL_ANCHOR.key;
     const key = `${year}|${area}`;

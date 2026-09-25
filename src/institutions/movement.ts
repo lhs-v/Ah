@@ -2,7 +2,7 @@
  * 저자↔기관 이동(기관 스펙 §7 institutionMovements — D1 세 목적 중 "이동 네트워크"의 결정론 재료).
  * **첫 소속만 읽는 것은 의도다**(기관 후속 ⑤ 리뷰 m3): 이동은 저자의 주 소속 궤적이라 paper_authors.affiliation(= affiliations[0])만
  * 쓰고, 겸직의 둘째 소속은 이동으로 세지 않는다(링크·저자 수·스냅샷은 배열 전부 — 재구축 ①).
- * 저자별 (year, inst) 열 = paper_authors.affiliation(논문 연도 = publicationDate.slice(0,4)) + 꼬리로
+ * 저자별 (year, inst) 열 = paper_authors.affiliation(논문 연도 = yearStr(publicationDate)) + 꼬리로
  * authors.current_affiliation(year null = "현재"). 둘 다 aliases로 접고 흡수처를 해소(loadAliasMap) —
  * 합병(merged_into)은 이동으로 세지 않는다(D3). 연도 asc(동년은 논문 title asc — 코드유닛 비교,
  * author-snapshot.ts cmpTitle 관례) 정렬 뒤 **인접 서로 다른 기관 쌍**이 이동 1건. 연도 없는 논문·
@@ -14,6 +14,7 @@ import { authors, paperAuthors, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { aliasKey, loadAliasMap, loadInstitutionsById } from "./rebuild";
 import { cmpStr } from "@/lib/cmp";
+import { yearStr } from "@/lib/year";
 
 export type InstitutionMove = {
   authorId: string; authorSlug: string; authorName: string;
@@ -40,7 +41,7 @@ export async function institutionMovements(db: Db): Promise<InstitutionMove[]> {
   const byAuthor = new Map<string, Cell[]>();
   for (const r of rows) {
     const instId = aliasMap.get(aliasKey(r.affiliation!));
-    const year = r.publicationDate?.slice(0, 4);
+    const year = yearStr(r.publicationDate);
     if (!instId || !year) continue;
     let arr = byAuthor.get(r.authorId);
     if (!arr) { arr = []; byAuthor.set(r.authorId, arr); }

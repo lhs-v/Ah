@@ -153,6 +153,15 @@ describe("institutionDetail — 상세 9블록 재료", () => {
     expect(d2.authorRows.map((a) => a.slug)).toEqual(["alice-a", "bob-b", "zed-upper", "carl-lower"]);
   });
 
+  it("형식 밖 발행일(\"n.d.\")은 연도 null(감사 A71 — 행위 변경: 전엔 slice(0,4)가 \"n.d.\"를 연도로 보였다)", async () => {
+    const db = await createTestDb();
+    const s = await seedInstitutions(db);
+    const [pn] = await db.insert(papers).values({ title: "Undated", publicationDate: "n.d." }).returning();
+    await db.insert(paperInstitutions).values({ paperId: pn.id, institutionId: s.gdm.id, via: "author_affiliation", authorCount: 1 });
+    const d = (await institutionDetail(db, "google-deepmind"))!;
+    expect(d.libraryPapers.find((p) => p.id === pn.id)!.year).toBeNull();
+  });
+
   it("흡수된 기관은 흡수처를 가리킨다(페이지가 이동 안내를 세운다)", async () => {
     const db = await createTestDb();
     await seedInstitutions(db);

@@ -8,6 +8,7 @@ import { collectMentions, entryExcerpt, type Mention } from "./markers";
 import { surnameFromName, entryLeadSurname } from "./surname";
 import { profileCiting, buildMarkersFor } from "./mention-strategy";
 import { decideTier, computeTriangleImplied } from "./tier";
+import { yearOf } from "@/lib/year";
 
 export type BuildReport = {
   auto: number;
@@ -50,7 +51,7 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
     title: p.title ?? "",
     arxivId: p.arxivId,
     firstAuthorSurname: surnameOf.get(p.id) ?? null,
-    year: p.pub && /^\d{4}/.test(p.pub) ? parseInt(p.pub.slice(0, 4), 10) : null,
+    year: yearOf(p.pub),
   }));
   const tOf = new Map(rows.map((p) => [p.id, monthValue(p.pub)] as const));
   // +1 연도 창 차단용 색인: 같은 성의 y+1 논문이 코퍼스에 실존하면 그 키의 +1 창을 막는다

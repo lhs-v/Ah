@@ -30,12 +30,7 @@ import { aliasKey, loadAliasMap, loadInstitutionsById, resolveMerged, type Insti
 import { buildEntityMap, type BuildInput } from "./build";
 import { cmpStr } from "@/lib/cmp";
 import type { EntityMap, Lens } from "./types";
-
-export function yearOf(publicationDate: string | null): number | null {
-  const head = publicationDate?.slice(0, 4);
-  if (!head || !/^\d{4}$/.test(head)) return null;
-  return Number.parseInt(head, 10);
-}
+import { yearOf } from "@/lib/year";
 
 type Material = Pick<BuildInput, "entities" | "memberships" | "moves" | "authorCountOf" | "hullNames">;
 

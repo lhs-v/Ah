@@ -4,6 +4,7 @@ import { db } from "@/db/client";
 import { citations, papers, paperAuthors, authors, citationMentions } from "@/db/schema";
 import { parseReconcileDecision } from "./validate";
 import { decideCitation } from "./decide";
+import { yearStr } from "@/lib/year";
 
 export const dynamic = "force-dynamic";
 
@@ -71,7 +72,7 @@ export async function GET() {
         citingTitle: metaOf.get(r.citingId)?.title ?? "(제목 미상)",
         citedTitle: cited?.title ?? "(제목 미상)",
         citedArxivId: cited?.arxivId ?? null,
-        citedYear: cited?.pub && /^\d{4}/.test(cited.pub) ? cited.pub.slice(0, 4) : null,
+        citedYear: yearStr(cited?.pub),
         citedFirstAuthor: firstOf.get(r.citedId) ?? null,
         citedAuthorCount: countOf.get(r.citedId) ?? 0,
         // 덱 분기의 원천(2026-09-24): pending = 신원 질문(퍼지·짧은 제목 probable) · auto = 성격 질문(규칙 미판정)
