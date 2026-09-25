@@ -13,12 +13,11 @@ import { yearOf } from "@/lib/year";
 // (구 CONCEPT_MIN_PAPERS(개념 승격 하한 3편)는 08-04 제거 — 승격 원천이던 wiki_links가 동결로 0행.)
 
 export type G2Node = {
-  id: string; // 논문 uuid, "concept:{slug}", 또는 "stub:{arxivId}"
-  // 08-04 위키 동결 정리: "concept"의 서버 산출은 현재 없다(승격 원천 wiki_links가 0행이라 제거).
-  //   유니온에 남긴 이유는 graph3-client의 개념 hull 렌더가 이 계약을 그대로 쓰기 때문 — 개념 층을
-  //   methods/tasks 위에 다시 세울 때 이 kind로 채우면 클라 변경 없이 붙는다. 지도 "개념 모드"는
-  //   별개다(클라가 methodSlugs로 `method:` 허브를 직접 배치 — 서버 concept 노드와 무관).
-  kind: "paper" | "concept" | "stub";
+  id: string; // 논문 uuid 또는 "stub:{arxivId}"
+  // (구 "concept" kind는 감사 B4(A13)에서 계약째 삭제 — 08-04 위키 동결 뒤 서버가 낸 적이 없고, 그것을 그리던
+  //  graph3-client 개념 버블(convex hull)도 함께 지웠다. 지도 "개념 모드"는 별개다 — 클라가 methodSlugs로
+  //  `method:` 허브를 직접 배치한다.)
+  kind: "paper" | "stub";
   title: string;
   alias: string;
   // 앵커 소속(앵커 묶음 §3) — 서버가 loadPaperAnchors로 계산해 싣는다. 잔여·스텁 = id/slug/name null + 회색.
@@ -28,7 +27,7 @@ export type G2Node = {
   anchorName: string | null;  // 1순위 앵커 이름(섹터 라벨·검색) · 잔여 null(화면은 RESIDUAL_ANCHOR.name)
   anchorHue: string;          // hueForPosition(position) · 잔여 RESIDUAL_ANCHOR.hue — 전 모드 노드 채움색
   anchorSims: number[];       // 앵커 전체에 대한 centered cosine(anchors.position 순 — R2) · 앵커 0·임베딩 없음 = []
-  t: number | null; // 연+월 연속 스케일 x값. 개념·무날짜는 null(자유 배치)
+  t: number | null; // 연+월 연속 스케일 x값. 무날짜는 null(자유 배치)
   isMilestone: boolean;
   degree: number;
   reception: number;
@@ -58,20 +57,20 @@ export type G2Node = {
   highlightCount: number;           // 논문에 달린 하이라이트 수
   methodSlugs: string[];            // CWC 메서드 slug 목록 (concept 모드 허브 배치, E-2 Task 9)
   // F-1 §6.6 지도 멤버십: 'active'(지도 실물)·'shelved'(렌더 제외 — 좌하단 도크 대기)·'pending_entry'(미입장·미렌더).
-  //   graph3-client가 active만 레이아웃·렌더. 스텁·개념 노드는 논문이 아니므로 'active'.
+  //   graph3-client가 active만 레이아웃·렌더. 스텁 노드는 논문이 아니므로 'active'.
   mapStatus: "active" | "shelved" | "pending_entry";
   // §9 venue 렌즈(07-18): 정본 슬러그·약칭 — ?venue= 스포트라이트·표시용. null=미게재/비논문.
   venueSlug: string | null;
   venueShort: string | null;
 };
 // cites: source=인용자(신)→피인용(구) — citations 방향쌍 고유·항상 directed(07-18 단일 원천화,
-// 동월 쌍은 build 시간 게이트가 원천 배제) / concept: 논문→개념(08-04 현재 서버 산출 없음 — kind 주석 참조)
+// 동월 쌍은 build 시간 게이트가 원천 배제)(구 concept 링크 타입은 감사 B4에서 삭제 — kind 주석 참조)
 // / semantic: 무방향(edges 잔여 1종 — "wiki"는 08-04 enum에서 제거)
 // stub: 코퍼스 밖 스텁으로의 간선 (E-2 §1.9)
 export type G2Link = {
   source: string;
   target: string;
-  type: "cites" | "concept" | "semantic" | "stub";
+  type: "cites" | "semantic" | "stub";
   weight: number;
   directed: boolean;
   tier?: "load" | "nominal"; // cites 전용 (§3.3 — 상시 잉크 필터의 술어)
@@ -269,8 +268,8 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
 
   // (구 개념 승격(wiki_pages paper 페이지 → wiki_links 대상 slug를 3편 이상이 공유하면 concept 노드로
   //  승격 + uses-concept 링크)은 08-04 제거 — 2026-07-13 위키 동결로 두 테이블이 0행이라 실측
-  //  /api/graph에서 개념 노드·링크가 이미 0개였다. G2Node.kind·G2Link.type의 "concept"은 유지하되
-  //  현재 서버 산출은 없다(아래 타입 주석 참조). 회귀 방어는 tests/graph/wiki-freeze.test.ts.)
+  //  /api/graph에서 개념 노드·링크가 이미 0개였다. G2Node.kind·G2Link.type의 "concept"도 감사 B4(A13)에서
+  //  계약째 지웠다. 회귀 방어는 tests/graph/wiki-freeze.test.ts.)
 
   // (E-3 §1.10: 구 lane 2패스 추정 — fields/semantic 이웃/개념 다수결 — 은 lane 철거로 제거.
   //  노드 색·상위 그룹은 앵커 소속(loadPaperAnchors)이 든다. 스텁·잔여는 회색.)
@@ -381,7 +380,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
         venueShort: p.venueId ? venueById.get(p.venueId)?.shortName ?? null : null,
       };
     }),
-    // (구 개념 노드 주입은 08-04 제거 — 위 승격 집계와 함께 소멸. 부활 시 kind "concept"을 그대로 쓰면 된다.)
+    // (구 개념 노드 주입은 08-04 제거 — 위 승격 집계와 함께 소멸. kind "concept"도 B4에서 계약째 삭제.)
   ];
 
   // ── 스텁 노드 주입 (E-2 §1.9) ──
@@ -466,7 +465,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       trendingSource: null,
       isStub: true,
       orgs: [],
-      firstAuthorName: null, // 개념·스텁은 논문 실물 아님 — 저자 없음
+      firstAuthorName: null, // 스텁은 논문 실물 아님 — 저자 없음
       authorCount: 0,
       repoKeys: [],
       hasOfficialRepo: false,
@@ -520,7 +519,7 @@ export async function loadGraph2(db: Db): Promise<Graph2> {
       trendingSource: null,
       isStub: true,
       orgs: [],
-      firstAuthorName: null, // 개념·스텁은 논문 실물 아님 — 저자 없음
+      firstAuthorName: null, // 스텁은 논문 실물 아님 — 저자 없음
       authorCount: 0,
       repoKeys: [],
       hasOfficialRepo: false,

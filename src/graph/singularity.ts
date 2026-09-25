@@ -597,12 +597,12 @@ export function venueLayout(
 /**
  * 방출 도크 목록(F-1 §6.6 ③) — 지도 밖으로 방출된(shelved) 실물 논문의 대기 목록.
  *   도크는 좌하단 "관측 공간 밖 대기 궤도": 셸브 = 이쪽으로 방출, 복원 = 여기서 지도로 재진입.
- *   스텁·개념은 논문 실물이 아니라 도크 대상 아님(쿼리가 상시 'active'를 주지만 여기서도 방어).
+ *   스텁은 논문 실물이 아니라 도크 대상 아님(쿼리가 상시 'active'를 주지만 여기서도 방어).
  *   순서: 연도 내림차순(젊은 별 먼저 — 최근에 볼 이유가 남은 순) → 동년 제목 사전순 → 무날짜 맨 뒤. 결정적.
  */
 export type DockItem = { id: string; title: string; year: number | null; hue: string };
 export function dockItems(
-  nodes: { id: string; kind: "paper" | "concept" | "stub"; title: string; t: number | null; mapStatus: "active" | "shelved" | "pending_entry"; anchorHue: string }[],
+  nodes: { id: string; kind: "paper" | "stub"; title: string; t: number | null; mapStatus: "active" | "shelved" | "pending_entry"; anchorHue: string }[],
 ): DockItem[] {
   const out: DockItem[] = [];
   for (const n of nodes) {

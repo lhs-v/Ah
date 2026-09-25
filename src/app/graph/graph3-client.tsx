@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import type { Graph2, G2Node } from "@/graph/query2";
 import { conceptHubsFromNodes } from "@/graph/concept-hubs";
 import {
-  convexHull,
   lineageChain, fireLinkKind, fireEdges,
   tickLevels, type Pt,
 } from "@/graph/view3";
@@ -715,11 +714,11 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
 
   // 노드 호버 티커(§3.5 개정 07-16): 호버 선(구 L1 승격 직선) 대신 정보를 준다 — 제목·연도·앵커·인용.
   //   노드 좌표에 앵커(커서 추적 아님 — 리페인트 시점과 무관하게 안정, 라벨이 안 보이는 저·중 줌에서 특히 유효).
-  //   도크 티커와 동시 표시 방지. 개념 노드는 버블이라 제외.
+  //   도크 티커와 동시 표시 방지.
   const drawHoverTicker = (ctx: CanvasRenderingContext2D) => {
     if (!hoverId || dockHoverRef.current) return;
     const n = nodeIndex.get(hoverId) as (G2Node & { x?: number; y?: number }) | undefined;
-    if (!n || n.kind === "concept" || n.x == null || n.y == null) return;
+    if (!n || n.x == null || n.y == null) return;
     const sc = fgRef.current?.graph2ScreenCoords?.(n.x, n.y);
     if (!sc) return;
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
@@ -2377,46 +2376,9 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
             }
             ctx.globalAlpha = 1;
           }
-          // 개념 버블·시대 띠·드래그 피드백은 계보 모드 전용(시간 링·wiki 개념 hull은 시간 배치 전제).
+          // 시대 띠·드래그 피드백은 계보 모드 전용(시간 링 전제). (구 wiki 개념 버블(convex hull)은 서버가 concept 노드를 낸 적이
+          //  없어 상시 무동작이라 감사 B4(A13)에서 삭제 — 개념 모드(mode === "concept", method 허브 배치)와는 별개다.)
           if (mode === "geneology") {
-          // 개념 버블: 각 승격 개념의 소속 논문 좌표 볼록 껍질 (스펙 §3 — 저투명·라운딩·라벨)
-          // ※ 08-04 위키 동결 정리 이후 이 블록은 상시 무동작이다 — 서버가 kind "concept" 노드와
-          //   type "concept" 링크를 더 이상 만들지 않는다(승격 원천 wiki_links가 0행이라 제거.
-          //   경위는 query2.ts G2Node.kind 주석). 계약(kind·type)은 남겨 뒀으므로 개념 층을
-          //   methods/tasks 위에 다시 세워 서버가 채우기 시작하면 이 코드가 그대로 살아난다.
-          //   아래 mode === "concept"(개념 모드)와 혼동 금지 — 그건 클라가 methodSlugs로 `method:`
-          //   허브를 직접 배치하는 별개 기능이고 지금도 정상 동작한다.
-          const conceptMembers = new Map<string, { x: number; y: number }[]>();
-          const conceptTitle = new Map<string, string>();
-          for (const n of graph.nodes) if (n.kind === "concept") conceptTitle.set(n.id, n.title);
-          const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
-          for (const l of graph.links) {
-            if (l.type !== "concept") continue;
-            const paper = nodeById.get(l.source) as (G2Node & { x?: number; y?: number }) | undefined;
-            if (!paper || paper.x == null || paper.y == null) continue;
-            const arr = conceptMembers.get(l.target) ?? [];
-            arr.push({ x: paper.x, y: paper.y });
-            conceptMembers.set(l.target, arr);
-          }
-          for (const [conceptId, pts] of conceptMembers) {
-            if (pts.length < 3) continue;
-            const hull = convexHull(pts);
-            ctx.beginPath();
-            hull.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-            ctx.closePath();
-            ctx.fillStyle = "rgba(150,160,190,0.06)"; // 거의 무채색 저투명 — 색 혼탁 방지(§8)
-            ctx.fill();
-            // 라벨: 헐 정점 평균(중심 근사)에 저채도, 보통 줌부터
-            if (globalScale > 0.8) {
-              const cx = hull.reduce((s, p) => s + p.x, 0) / hull.length;
-              const cy = hull.reduce((s, p) => s + p.y, 0) / hull.length;
-              ctx.font = `${Math.max(9, 11 / globalScale)}px sans-serif`;
-              ctx.fillStyle = "rgba(174,185,222,0.5)";
-              ctx.textAlign = "center";
-              ctx.textBaseline = "middle";
-              ctx.fillText(conceptTitle.get(conceptId) ?? "", cx, cy);
-            }
-          }
           // 시대 띠 통일 문법(§5, Step 2): 조상 금·후손 청록 잉크가 도착한 링에 옅은 밴드 + 연도 태그.
           // (구 코호트 흰 특수형 밴드는 동시대 면제 제거(사용자 07-15)와 함께 폐지 — 두 변주가 한 함수를 공유한다.)
           // 선폭·태그는 globalScale로 정규화 — 줌 확대 시 화면상 두께·글자 일정(Task 13 이월).
@@ -2577,8 +2539,6 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
           paintSpiralEdge(ctx, s, t, globalScale, { grade, role: null, promoted, alphaScale: promoted ? 1 : ambientDim, sibling: sibling && !promoted });
         }}
         nodeCanvasObject={(n: G2Node & { x?: number; y?: number }, ctx: CanvasRenderingContext2D, globalScale: number) => {
-          // 개념 노드는 버블(볼록 껍질)로 표현 — 점으로 그리지 않음 (스펙 §3)
-          if (n.kind === "concept") return;
           if (absorbedHiddenRef.current.has(n.id)) return; // 흡수(코어 안) 노드는 비표시(§1.7)
           if (replaying && replayHiddenRef.current.has(n.id)) return; // 리플레이: 아직 입장 안 한 노드 비표시(§1.9)
           const nx = n.x ?? 0, ny = n.y ?? 0;

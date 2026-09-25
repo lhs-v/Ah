@@ -101,7 +101,6 @@ describe("fireEdges — 점화 간선 필터의 단일 출처", () => {
     { source: "B", target: "C", type: "cites", tier: "nominal", directed: true }, // 명목 제외
     { source: "C", target: "D", type: "cites", directed: true }, // tier 없음 → 제외
     { source: "X", target: "Y", type: "semantic", directed: false }, // 비인용 제외
-    { source: "Y", target: "Z", type: "concept", directed: true }, // 비인용 제외
   ];
 
   it("load 인용만 통과시킨다", () => {

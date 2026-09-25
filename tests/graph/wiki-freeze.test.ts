@@ -80,8 +80,9 @@ describe("위키 동결 — 지도(loadGraph2)", () => {
 
     const g = await loadGraph2(db);
 
-    expect(g.nodes.filter((n) => n.kind === "concept")).toHaveLength(0);
-    expect(g.links.filter((l) => l.type === "concept")).toHaveLength(0);
+    // "concept" kind·링크 타입은 감사 B4(A13)에서 계약째 지웠다 — 런타임 값으로도 나오지 않는지 문자열로 본다.
+    expect(g.nodes.map((n) => n.kind as string)).not.toContain("concept");
+    expect(g.links.map((l) => l.type as string)).not.toContain("concept");
     expect(g.nodes.map((n) => n.id).sort()).toEqual(rows.map((p) => p.id).sort());
   });
 

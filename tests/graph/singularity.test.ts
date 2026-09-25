@@ -317,13 +317,12 @@ describe("dockItems — 방출 도크 목록 (F-1 §6.6 ③)", () => {
     anchorHue: "#8b6be0", ...over,
   });
 
-  it("shelved 실물 논문만 선별 — active·pending_entry·스텁·개념 제외", () => {
+  it("shelved 실물 논문만 선별 — active·pending_entry·스텁 제외", () => {
     const items = dockItems([
       N({ id: "s1", title: "내린 논문" }),
       N({ id: "a1", mapStatus: "active" }),
       N({ id: "p1", mapStatus: "pending_entry" }),
       N({ id: "stub", kind: "stub" }),      // 스텁은 mapStatus가 'shelved'여도 도크 대상 아님
-      N({ id: "con", kind: "concept" }),
     ]);
     expect(items.map((i) => i.id)).toEqual(["s1"]);
   });
