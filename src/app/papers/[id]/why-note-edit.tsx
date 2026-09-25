@@ -15,6 +15,7 @@
 import { useState } from "react";
 // 순수 규칙만 가져온다(클라 번들 규율) — corpus/why-note.ts는 drizzle 실물을 든다.
 import { WHY_NOTE_MAX } from "@/corpus/why-note-rules";
+import { apiCall, serverError } from "@/app/api-call";
 
 export default function WhyNoteEdit({ paperId, initial }: { paperId: string; initial: string | null }) {
   const [value, setValue] = useState<string | null>(initial);
@@ -23,27 +24,24 @@ export default function WhyNoteEdit({ paperId, initial }: { paperId: string; ini
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  // try/finally인 이유: fetch가 던지면 busy가 true로 굳어 칸이 영구히 비활성이 된다(구 카드 M-6).
+  // try/finally인 이유: 요청이 던지면 busy가 true로 굳어 칸이 영구히 비활성이 된다(구 카드 M-6).
   const save = async (next: string | null) => {
     setBusy(true);
     setErr(null);
     try {
-      const res = await fetch(`/api/papers/${paperId}/why`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ whyNote: next }),
-      });
-      const body = (await res.json().catch(() => null)) as { whyNote?: string | null; error?: string } | null;
-      if (!res.ok) {
-        setErr(body?.error ?? "저장하지 못했습니다");
+      const r = await apiCall<{ whyNote?: string | null }>(`/api/papers/${paperId}/why`, "PATCH", { whyNote: next });
+      if (r.status === 0) {
+        setErr("보내지 못했습니다 — 연결을 확인하고 다시 눌러 주세요");
         return;
       }
-      const saved = body?.whyNote ?? null;
+      if (!r.ok) {
+        setErr(serverError(r) ?? "저장하지 못했습니다");
+        return;
+      }
+      const saved = r.data.whyNote ?? null;
       setValue(saved);
       setDraft(saved ?? "");
       setOpen(false);
-    } catch {
-      setErr("보내지 못했습니다 — 연결을 확인하고 다시 눌러 주세요");
     } finally {
       setBusy(false);
     }

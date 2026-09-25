@@ -10,7 +10,7 @@
 //     link-layer·annotation-layer 둘 다에 전달한다(registerPageRendered로 각자 구독).
 //  3) 오버레이 장착: api 준비 후 <LinkLayer>(인용 팝오버·미리보기)와 <AnnotationLayer>(4색
 //     하이라이트·카드·AI 스레드)를 붙인다. annotation-layer의 ReaderLike는 api에서 만든다.
-//  4) references 로드: 팝오버 매칭용 참고문헌을 클라에서 1회 fetch(page.tsx 수정 없이 —
+//  4) references 로드: 팝오버 매칭용 참고문헌을 클라에서 1회 조회(page.tsx 수정 없이 —
 //     viewer-shell이 하던 방식 유지). 정렬 배열이라 [n] 인덱스 불신 → 지문 매칭이 1차(§3.4).
 //  5) 접힘 소유 + 점프 브리지: 접이식 원문의 접힘 상태를 여기서 소유하고(localStorage 지속),
 //     하이라이트 탭이 항목 클릭 시 호출할 jumpTo(page, y)를 컨텍스트로 노출한다(펼침 → scrollToPage).
@@ -33,6 +33,7 @@ import AnnotationLayer, {
 import CollapsibleViewer, { VIEWER_COLLAPSED_KEY } from "./collapsible-viewer";
 import ReaderRails from "./reader-rails";
 import { loadProgress, saveProgress } from "@/viewer/reading-store";
+import { apiCall } from "@/app/api-call";
 
 // PDF 다크 필터 산식(참조 comfort.js .theme-dark 캔버스 필터) — 흰 배경 반전 + 색상 회전으로
 // 원색을 복원. filter는 페이지 <canvas>에만 건다(오버레이 div엔 상속 안 됨).
@@ -408,12 +409,9 @@ function ReaderShell({
   // paperReferencesView 결과(상태·인용수 정렬)를 준다. 정렬 배열이라 [n] 인덱스 대응은 불신.
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/papers/${paperId}/references`)
-      .then((r) => (r.ok ? r.json() : []))
-      .then((d) => {
-        if (!cancelled && Array.isArray(d)) setReferences(d as ReferenceRow[]);
-      })
-      .catch(() => {});
+    void apiCall<unknown>(`/api/papers/${paperId}/references`, "GET").then((r) => {
+      if (!cancelled && r.ok && Array.isArray(r.data)) setReferences(r.data as ReferenceRow[]);
+    });
     return () => {
       cancelled = true;
     };

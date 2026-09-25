@@ -16,6 +16,7 @@ import { useRouter } from "next/navigation";
 import { fmtWhen } from "@/app/format-time";
 import type { JobsStateView } from "@/jobs/view";
 import { PROVIDERS, providerState, type Provider } from "./labels";
+import { apiCall, serverError } from "@/app/api-call";
 
 export default function StatusStrip(props: {
   daemon: JobsStateView["daemon"];
@@ -33,20 +34,15 @@ export default function StatusStrip(props: {
     setBusy(p);
     setMsg(null);
     try {
-      const res = await fetch("/api/jobs/resume", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider: p }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setMsg(`재개 실패: ${String((data as { error?: unknown }).error ?? res.status).slice(0, 160)}`);
+      const r = await apiCall("/api/jobs/resume", "POST", { provider: p });
+      if (!r.ok && r.status === 0) {
+        setMsg(`오류: ${r.error}`);
+      } else if (!r.ok) {
+        setMsg(`재개 실패: ${String(serverError(r) ?? r.status).slice(0, 160)}`);
       } else {
         setMsg(`${p} 재개했습니다 — 데몬이 막혔던 잡부터 이어갑니다.`);
         router.refresh();
       }
-    } catch (e) {
-      setMsg(`오류: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBusy(null);
     }

@@ -7,6 +7,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { t } from "./terms";
+import { apiCall } from "@/app/api-call";
 
 export type QueueState = "later" | "pinned" | null;
 
@@ -17,11 +18,7 @@ export default function QueueStateButtons({ paperId, state }: { paperId: string;
   async function set(next: QueueState) {
     setBusy(true);
     try {
-      await fetch(`/api/papers/${paperId}/queue-state`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ state: next }),
-      });
+      await apiCall(`/api/papers/${paperId}/queue-state`, "PATCH", { state: next });
     } finally {
       setBusy(false);
       router.refresh();

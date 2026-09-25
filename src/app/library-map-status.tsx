@@ -8,6 +8,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { currentPathWithQuery, withFrom } from "./nav-back";
+import { apiCall } from "@/app/api-call";
 
 type MapStatus = "pending_entry" | "active" | "shelved";
 
@@ -18,12 +19,8 @@ export default function LibraryMapStatus({ paperId, status }: { paperId: string;
   async function setStatus(next: MapStatus, navigateArrive = false) {
     setBusy(true);
     try {
-      const res = await fetch(`/api/papers/${paperId}/map-status`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: next }),
-      });
-      if (res.ok && navigateArrive) {
+      const r = await apiCall(`/api/papers/${paperId}/map-status`, "POST", { status: next });
+      if (r.ok && navigateArrive) {
         router.push(withFrom(`/graph?focus=${paperId}&arrive=1`, currentPathWithQuery("/library"))); // audit A90: 서재 필터로 복귀
         return;
       }

@@ -17,15 +17,15 @@ const respond = (status: number, body: unknown) =>
 describe("apiCall GET", () => {
   it("비-200 {error}는 ok:false + 그 문구(빈 계보·빈 덱으로 보이지 않는다)", async () => {
     vi.stubGlobal("fetch", respond(404, { error: "not found" }));
-    expect(await apiCall("/api/papers/x/lineage", "GET")).toEqual({ ok: false, error: "not found" });
+    expect(await apiCall("/api/papers/x/lineage", "GET")).toMatchObject({ ok: false, error: "not found", status: 404 });
     vi.stubGlobal("fetch", respond(500, {}));
-    expect(await apiCall("/api/venues/confirm", "GET")).toEqual({ ok: false, error: "요청 실패 (HTTP 500)" });
+    expect(await apiCall("/api/venues/confirm", "GET")).toMatchObject({ ok: false, error: "요청 실패 (HTTP 500)", status: 500 });
   });
 
   it("200은 ok:true + 본문, 요청에 body를 싣지 않는다", async () => {
     const f = respond(200, { ancestors: [], descendants: [] });
     vi.stubGlobal("fetch", f);
-    expect(await apiCall("/api/papers/x/lineage", "GET")).toEqual({ ok: true, data: { ancestors: [], descendants: [] } });
+    expect(await apiCall("/api/papers/x/lineage", "GET")).toEqual({ ok: true, data: { ancestors: [], descendants: [] }, status: 200 });
     const init = (f.mock.calls[0] as unknown as [string, RequestInit])[1];
     expect(init.method).toBe("GET");
     expect(init.body).toBeUndefined();

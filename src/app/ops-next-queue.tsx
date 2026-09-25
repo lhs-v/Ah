@@ -9,17 +9,15 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { OpsQueueCounts } from "@/ops/status-data";
 import { nextQueueTarget } from "@/ops/queue-cycle";
+import { apiCall } from "@/app/api-call";
 
 export default function OpsNextQueue({ currentHref }: { currentHref: string }) {
   const [counts, setCounts] = useState<OpsQueueCounts | null>(null);
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/ops/queue")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: OpsQueueCounts | null) => {
-        if (!cancelled && d) setCounts(d);
-      })
-      .catch(() => {});
+    void apiCall<OpsQueueCounts>("/api/ops/queue", "GET").then((r) => {
+      if (!cancelled && r.ok) setCounts(r.data);
+    });
     return () => {
       cancelled = true;
     };

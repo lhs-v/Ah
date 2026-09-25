@@ -147,7 +147,7 @@ export function LineageCard({
   const [error, setError] = useState(false);
   const [nominalOpen, setNominalOpen] = useState(false); // 명목 섹션 — 기본 접힘(사용자 07-17 분리)
   const [shownCount, setShownCount] = useState(5);        // 통합 관계 목록 표시 개수(더보기 A — 점진 확장)
-  const [reloadKey, setReloadKey] = useState(0);          // [다시 불러오기] — 같은 노드 재fetch(audit A30)
+  const [reloadKey, setReloadKey] = useState(0);          // [다시 불러오기] — 같은 노드 재조회(audit A30)
 
   useEffect(() => {
     if (!node) return;

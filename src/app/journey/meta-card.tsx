@@ -7,6 +7,7 @@ import { useState } from "react";
 import type { RefObject } from "react";
 import { btn, errLine, inputStyle } from "./card-style";
 import type { JourneyCardData } from "@/journey/card-data";
+import { apiCall, serverError } from "@/app/api-call";
 
 type MetaData = Extract<JourneyCardData, { stage: "confirm_meta" }>;
 
@@ -23,25 +24,22 @@ export default function MetaCard({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  // try/finally인 이유(M-6): fetch가 던지면(네트워크 끊김·서버 재시작) busy가 true로 굳어 카드가
-  // 영구히 비활성이 된다 — 사람은 새로고침 말고는 손잡이가 없다.
-  const post = async (url: string, body: unknown) => {
+  // try/finally인 이유(M-6): 요청이 던지면(네트워크 끊김·서버 재시작) busy가 true로 굳어 카드가
+  // 영구히 비활성이 된다 — 사람은 새로고침 말고는 손잡이가 없다. apiCall은 던지지 않지만(status 0) 규율은 둔다.
+  const post = async (url: string, body: Record<string, unknown>) => {
     setBusy(true);
     setErr(null);
     try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        const d = (await res.json().catch(() => null)) as { error?: string } | null;
-        setErr(d?.error ?? "실패");
+      const r = await apiCall(url, "POST", body);
+      if (r.status === 0) {
+        setErr("보내지 못했습니다 — 연결을 확인하고 다시 눌러 주세요");
+        return;
+      }
+      if (!r.ok) {
+        setErr(serverError(r) ?? "실패");
         return;
       }
       onDone?.(p.id);
-    } catch {
-      setErr("보내지 못했습니다 — 연결을 확인하고 다시 눌러 주세요");
     } finally {
       setBusy(false);
     }

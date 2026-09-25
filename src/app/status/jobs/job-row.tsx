@@ -34,6 +34,7 @@ import {
   jobPolicyPatchOf, nextText, providerModelText, rateOf, runStatusView,
   type JobPolicyDraft, type OverrideDraft, type Provider,
 } from "./labels";
+import { apiCall, serverError } from "@/app/api-call";
 
 const inputStyle: React.CSSProperties = {
   padding: "0.25rem 0.4rem", fontSize: 13, background: "var(--bg, #0d1220)",
@@ -186,28 +187,24 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
   const base = `/api/jobs/${encodeURIComponent(row.id)}`;
 
   // 구 노트 정책 카드(Task 10에서 은퇴) 관례: 진행 중 비활성 · 실패는 본문 error를 그대로 · 성공은 router.refresh().
-  async function send(kind: "toggle" | "run" | "save", url: string, body: unknown, done: string): Promise<boolean> {
+  async function send(kind: "toggle" | "run" | "save", url: string, body: Record<string, unknown>, done: string): Promise<boolean> {
     setBusy(kind);
     setMsg(null);
     try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setMsg(`실패: ${String((data as { error?: unknown }).error ?? res.status).slice(0, 160)}`);
+      const r = await apiCall<{ providerPaused?: string }>(url, "POST", body);
+      if (!r.ok && r.status === 0) {
+        setMsg(`오류: ${r.error}`);
+        return false;
+      }
+      if (!r.ok) {
+        setMsg(`실패: ${String(serverError(r) ?? r.status).slice(0, 160)}`);
         return false;
       }
       // [지금 실행] 202 본문의 providerPaused(T8 requestJobRun 경유, R20·R42) — 정지 공급자면 경고를 덧붙인다.
-      const paused = (data as { providerPaused?: string }).providerPaused;
+      const paused = r.data.providerPaused;
       setMsg(paused ? `${done} — ${paused} 공급자가 정지 상태라 재개(또는 대기) 후에 처리됩니다.` : done);
       router.refresh();
       return true;
-    } catch (e) {
-      setMsg(`오류: ${e instanceof Error ? e.message : String(e)}`);
-      return false;
     } finally {
       setBusy(null);
     }

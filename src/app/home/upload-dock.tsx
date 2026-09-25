@@ -35,6 +35,7 @@ import { BUTTON_H, BUTTON_PAD_X, DROPZONE_MIN_H, GAP, FS, RADIUS } from "./home-
 import {
   dockPhaseFor, shouldKeepPolling, rotateBatch, POLL_MS, POLL_MAX_CONCURRENT, type DockStatusInput,
 } from "./upload-dock-phase";
+import { apiCall, serverError } from "@/app/api-call";
 
 /** 한 항목의 표시 상태. id는 서버가 논문을 만든 뒤에만 있다(busy·error 단계엔 없다). */
 type ItemState =
@@ -87,9 +88,10 @@ export default function UploadDock() {
 
     const ask = async (id: string) => {
       try {
-        const res = await fetch(`/api/papers/${id}/status`);
-        if (!res.ok) return; // 404·일시 오류는 다음 틱에 다시 — 독의 상태를 흔들지 않는다
-        const s = (await res.json()) as DockStatusInput & { title: string | null };
+        // 404·일시 오류·네트워크 끊김(status 0)은 다음 틱에 다시 — 독의 상태를 흔들지 않는다(업로드는 이미 됐다)
+        const r = await apiCall<DockStatusInput & { title: string | null }>(`/api/papers/${id}/status`, "GET");
+        if (!r.ok) return;
+        const s = r.data;
         if (!alive) return;
         const next = dockPhaseFor({ status: s.status, stage: s.stage });
         setItems((prev) =>
@@ -174,31 +176,21 @@ export default function UploadDock() {
       const form = new FormData();
       form.append("file", files[i]);
       if (whyNote !== "") form.append("whyNote", whyNote);
-      try {
-        const res = await fetch("/api/papers", { method: "POST", body: form });
-        const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
-        if (!res.ok || !body.id) patch(item.key, { state: { t: "error", message: body.error ?? "업로드 실패" } });
-        else startTracking(item.key, body.id, item.label);
-      } catch {
-        patch(item.key, { state: { t: "error", message: "네트워크 오류 — 서버에 연결할 수 없습니다" } });
-      }
+      const r = await apiCall<{ id?: string }>("/api/papers", "POST", form);
+      if (r.status === 0) patch(item.key, { state: { t: "error", message: "네트워크 오류 — 서버에 연결할 수 없습니다" } });
+      else if (!r.ok || !r.data.id) patch(item.key, { state: { t: "error", message: (r.ok ? null : serverError(r)) ?? "업로드 실패" } });
+      else startTracking(item.key, r.data.id, item.label);
     }
     for (let i = 0; i < arxivIds.length; i++) {
       const item = staged[files.length + i];
-      try {
-        const res = await fetch("/api/papers/arxiv", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(whyNote === "" ? { arxivId: arxivIds[i] } : { arxivId: arxivIds[i], whyNote }),
-        });
-        const body = (await res.json().catch(() => ({}))) as { id?: string; existing?: boolean; error?: string };
-        if (!res.ok || !body.id) patch(item.key, { state: { t: "error", message: body.error ?? "추가 실패" } });
-        // 이미 있던 논문이면 새로 기다릴 것이 없다 — 다만 그 논문이 큐에 서 있는지는 모르므로
-        // 폴링에 맡긴다(한 틱이면 답이 온다). 여기서 ready로 단정하면 C1과 같은 거짓말이 된다.
-        else startTracking(item.key, body.id, item.label);
-      } catch {
-        patch(item.key, { state: { t: "error", message: "네트워크 오류 — 서버에 연결할 수 없습니다" } });
-      }
+      const r = await apiCall<{ id?: string; existing?: boolean }>(
+        "/api/papers/arxiv", "POST", whyNote === "" ? { arxivId: arxivIds[i] } : { arxivId: arxivIds[i], whyNote },
+      );
+      if (r.status === 0) patch(item.key, { state: { t: "error", message: "네트워크 오류 — 서버에 연결할 수 없습니다" } });
+      else if (!r.ok || !r.data.id) patch(item.key, { state: { t: "error", message: (r.ok ? null : serverError(r)) ?? "추가 실패" } });
+      // 이미 있던 논문이면 새로 기다릴 것이 없다 — 다만 그 논문이 큐에 서 있는지는 모르므로
+      // 폴링에 맡긴다(한 틱이면 답이 온다). 여기서 ready로 단정하면 C1과 같은 거짓말이 된다.
+      else startTracking(item.key, r.data.id, item.label);
     }
     setBusy(false);
   }

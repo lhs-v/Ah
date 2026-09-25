@@ -5,10 +5,11 @@ import Link from "next/link";
 import { TierBadge } from "@/app/ui";
 import type { RelationRow, Relations } from "@/citations/relations-view";
 import { withFrom } from "@/app/nav-back";
+import { apiCall } from "@/app/api-call";
 
 // 관계 탭 (E-3 §3): 유래 Top5 · 파급 Top5(각 행 문맥 1문장) · 미니 계보 · 지도에서 점화.
 // 유래/파급 목록은 서버(page.tsx)가 loadRelations로 조립해 주입. 미니 계보만 /api/papers/[id]/lineage를
-// 클라에서 1회 fetch(lineage-card와 동일 계약 — 목록 부품을 여기 경량 재현).
+// 클라에서 1회 조회(lineage-card와 동일 계약 — 목록 부품을 여기 경량 재현).
 
 type LineageItem = { id: string; title: string; publicationDate: string | null };
 type LineagePayload = { ancestors: LineageItem[]; descendants: LineageItem[] };
@@ -57,14 +58,11 @@ export function RelationsTab({ paperId, relations }: { paperId: string; relation
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/papers/${paperId}/lineage`)
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((d) => {
-        if (!cancelled) setLineage(d as LineagePayload);
-      })
-      .catch(() => {
-        if (!cancelled) setLineageError(true);
-      });
+    void apiCall<LineagePayload>(`/api/papers/${paperId}/lineage`, "GET").then((r) => {
+      if (cancelled) return;
+      if (r.ok) setLineage(r.data);
+      else setLineageError(true);
+    });
     return () => {
       cancelled = true;
     };

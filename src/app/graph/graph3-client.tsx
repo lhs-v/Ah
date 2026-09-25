@@ -44,6 +44,7 @@ import { EntityMapClient } from "./entity-map-client"; // 엔티티 지도(T9) �
 import { parseEntityUrl } from "./entity-map-ui";
 import { cmpStr } from "@/lib/cmp";
 import { BTN, BTN_SM, GROUP_DIVIDER, PANEL, PANEL_INK, SEG_ON_BG, seg, toggle } from "./panel-style";
+import { apiCall } from "@/app/api-call";
 
 const ForceGraph2D = dynamic(() => import("react-force-graph-2d"), { ssr: false }) as any;
 
@@ -612,11 +613,8 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     if (entryFrom) from.set(paperId, entryFrom);
     // W1-D19: reduced-motion 명시 가드(모드 전이 1185행과 동일 패턴) — 전이 없이 즉시 새 배치.
     redistributeRef.current = reducedMotion ? null : { start: performance.now(), from };
-    try {
-      await fetch(`/api/papers/${paperId}/map-status`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: next }),
-      });
-    } catch { /* 네트워크 실패 시에도 전이는 무해하게 소진(400ms 후 클리어) */ }
+    // 네트워크 실패 시에도 전이는 무해하게 소진(400ms 후 클리어) — apiCall은 던지지 않는다.
+    await apiCall(`/api/papers/${paperId}/map-status`, "POST", { status: next });
     router.refresh(); // 서버 graph 재로드 → layout 재계산 → 남은 노드 lerp
     // router.refresh는 서버 컴포넌트만 다시 실어 클라 상태(stats)는 보존한다 → 도넛이 방금 내린 논문을
     //   계속 센다. areaCounts는 G-1에서 active 기준이 됐으므로 셸브·복원 양쪽 모두 무효화 대상이다.
@@ -905,8 +903,7 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     statsFetchedRef.current = { version: statsVersion, graph };
     let cancelled = false;
     // 비-200 {error}를 통계로 넣지 않는다(audit A30) — 실패면 도넛이 "불러오는 중"에 남는다(구 동작의 catch와 같다).
-    fetch("/api/graph/stats").then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((d: MapStatsJson) => { if (!cancelled) setStats(d); }).catch(() => {});
+    void apiCall<MapStatsJson>("/api/graph/stats", "GET").then((r) => { if (!cancelled && r.ok) setStats(r.data); });
     return () => { cancelled = true; };
   }, [statsOpen, statsVersion, graph]);
   // 미읽음 %(reading-store 클라 계산): 진행률>0 논문 / 전체 논문. traceOn과 독립(패널 열 때 1회 스캔).
@@ -1295,16 +1292,14 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
     if (mode !== "cluster" || clusterFetchedForRef.current === graph) return;
     clusterFetchedForRef.current = graph;
     let cancelled = false;
-    fetch("/api/graph/cluster")
-      .then((r) => r.json())
-      .then((d: { pos?: Record<string, { x: number; y: number }>; poles?: ClusterPole[] }) => {
+    void apiCall<{ pos?: Record<string, { x: number; y: number }>; poles?: ClusterPole[] }>("/api/graph/cluster", "GET")
+      .then((r) => {
         if (cancelled) return;
-        if (!d.pos) { setClusterFailed(true); return; }
+        if (!r.ok || !r.data.pos) { setClusterFailed(true); return; }
         setClusterFailed(false);
-        setClusterPos(new Map(Object.entries(d.pos)));
-        setClusterPoles(d.poles ?? []);
-      })
-      .catch(() => { if (!cancelled) setClusterFailed(true); });
+        setClusterPos(new Map(Object.entries(r.data.pos)));
+        setClusterPoles(r.data.poles ?? []);
+      });
     return () => { cancelled = true; };
   }, [mode, graph]);
   // 앵커 극점 라벨 — post 초입(월드 변환 층)에서 극점 바깥 8%에 앵커 색으로. 글자 문법은 계보 섹터 라벨(⑤)과 같다.
@@ -2920,21 +2915,16 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
               <button
                 onClick={async () => {
                   setCollectState("queued");
-                  try {
-                    const res = await fetch("/api/papers/collect", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ arxivId, title: stubPopover.node.title }),
-                    });
-                    const data = (await res.json()) as { result?: string };
-                    if (data.result === "queued" || data.result === "exists") {
-                      pendingArrivalRef.current.add(arxivId); // 재로드 후 낙하 입장 대상
-                      setStubPopover(null);
-                      router.refresh(); // 서버 컴포넌트 재실행 → 새 graph prop(수집 논문 포함)
-                    } else {
-                      setCollectState("idle"); // not_collectable 등 — 재시도 허용
-                    }
-                  } catch { setCollectState("idle"); }
+                  // 실패 본문도 본다(400 {result:"not_collectable"}) — 네트워크 실패면 data null → idle.
+                  const r = await apiCall<{ result?: string }>("/api/papers/collect", "POST", { arxivId, title: stubPopover.node.title });
+                  const result = (r.data as { result?: string } | null)?.result;
+                  if (result === "queued" || result === "exists") {
+                    pendingArrivalRef.current.add(arxivId); // 재로드 후 낙하 입장 대상
+                    setStubPopover(null);
+                    router.refresh(); // 서버 컴포넌트 재실행 → 새 graph prop(수집 논문 포함)
+                  } else {
+                    setCollectState("idle"); // not_collectable·네트워크 실패 등 — 재시도 허용
+                  }
                 }}
                 style={{ ...BTN, background: "var(--ok-bg)", border: "1px solid var(--ok-border)", color: "var(--ok)" }}
               >
@@ -3027,21 +3017,15 @@ export default function Graph3Client({ graph, initialFocusId, arrive }: { graph:
         onCollect={selected?.kind === "stub" ? async () => {
           const arxivId = selected.id.replace(/^stub:/, "");
           setCollectState("queued");
-          try {
-            const res = await fetch("/api/papers/collect", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ arxivId, title: selected.title }),
-            });
-            const data = (await res.json()) as { result?: string };
-            if (data.result === "queued" || data.result === "exists") {
-              pendingArrivalRef.current.add(arxivId);
-              setSelected(null);
-              router.refresh();
-            } else {
-              setCollectState("idle");
-            }
-          } catch { setCollectState("idle"); }
+          const r = await apiCall<{ result?: string }>("/api/papers/collect", "POST", { arxivId, title: selected.title });
+          const result = (r.data as { result?: string } | null)?.result;
+          if (result === "queued" || result === "exists") {
+            pendingArrivalRef.current.add(arxivId);
+            setSelected(null);
+            router.refresh();
+          } else {
+            setCollectState("idle");
+          }
         } : undefined}
       />
       {/* 출처 인사이트 카드(§Task 6 재작성): venue 모드에서 레인 클릭 → 출처 집계 셸(venue-card.tsx). */}

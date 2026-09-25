@@ -17,6 +17,7 @@ import type { JourneyQueue } from "@/journey/queue";
 import type { JourneyCardData } from "@/journey/card-data";
 import { nextFocusAfterDone, reconcileDoneIds, type JourneyView } from "./journey-view";
 import { fmtYmd } from "@/app/format-time";
+import { apiCall } from "@/app/api-call";
 
 const day = (d: Date) => fmtYmd(new Date(d)); // 로컬 날짜(감사 A72 — UTC 자르기는 KST 새벽 행을 전날로 보였다)
 
@@ -78,11 +79,7 @@ export default function JourneyQueueClient({
   });
 
   const ackNotice = async (paperId: string, eventId: string) => {
-    await fetch(`/api/papers/${paperId}/events/ack`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ eventId }),
-    }).catch(() => null);
+    await apiCall(`/api/papers/${paperId}/events/ack`, "POST", { eventId });
     router.refresh();
   };
 

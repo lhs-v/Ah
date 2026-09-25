@@ -25,6 +25,7 @@ import {
   PROVIDERS, llmPatchOf, providerField, withProviderField,
   type LlmPolicyForm, type Provider,
 } from "./labels";
+import { apiCall, serverError } from "@/app/api-call";
 
 const HOURS = Array.from(
   { length: POLICY_BOUNDS.hour.max - POLICY_BOUNDS.hour.min + 1 },
@@ -88,20 +89,15 @@ export default function LlmPolicyCard(props: { initial: LlmPolicyForm }) {
     setMsg(null);
     try {
       // 본문은 llmPatchOf 한 곳이 9칸을 이름으로 나열한다 — 여기서 form을 통째로 직렬화하지 않는다.
-      const res = await fetch("/api/jobs/policy", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(llmPatchOf(form)),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setMsg(`저장 실패: ${String((data as { error?: unknown }).error ?? res.status).slice(0, 160)}`);
+      const r = await apiCall("/api/jobs/policy", "POST", llmPatchOf(form));
+      if (!r.ok && r.status === 0) {
+        setMsg(`오류: ${r.error}`);
+      } else if (!r.ok) {
+        setMsg(`저장 실패: ${String(serverError(r) ?? r.status).slice(0, 160)}`);
       } else {
         setMsg("저장했습니다 — 데몬이 다음 판정부터 따릅니다.");
         router.refresh();
       }
-    } catch (e) {
-      setMsg(`오류: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setSaving(false);
     }

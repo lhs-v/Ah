@@ -9,6 +9,7 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { matchNodes, type MatchableNode } from "@/graph/singularity";
 import type { PaletteItem } from "./api/palette/route";
+import { apiCall } from "@/app/api-call";
 
 const TYPE_LABEL: Record<PaletteItem["type"], string> = {
   paper: "논문",
@@ -103,10 +104,8 @@ export default function CommandPalette() {
     setQuery("");
     setActive(0);
     if (items == null) {
-      fetch("/api/palette")
-        .then((r) => r.json())
-        .then((d: { items: PaletteItem[] }) => setItems(d.items))
-        .catch(() => setItems([]));
+      void apiCall<{ items?: PaletteItem[] }>("/api/palette", "GET")
+        .then((r) => setItems(r.ok ? r.data.items ?? [] : []));
     }
     // 포커스는 렌더 후.
     const id = requestAnimationFrame(() => inputRef.current?.focus());
@@ -119,10 +118,12 @@ export default function CommandPalette() {
     if (!open || q.length < 2) return;
     const ctrl = new AbortController();
     const timer = setTimeout(() => {
-      fetch(`/api/palette?q=${encodeURIComponent(q)}`, { signal: ctrl.signal })
-        .then((r) => (r.ok ? r.json() : { items: [] }))
-        .then((d: { items: PaletteItem[] }) => setAuthorHits({ q, items: d.items }))
-        .catch(() => {}); // 중단·네트워크 실패는 저자 없이 로컬 결과만(팔레트 전체를 막지 않는다)
+      // 중단·네트워크 실패(status 0)는 저자 없이 로컬 결과만(팔레트 전체를 막지 않는다).
+      void apiCall<{ items?: PaletteItem[] }>(`/api/palette?q=${encodeURIComponent(q)}`, "GET", undefined, { signal: ctrl.signal })
+        .then((r) => {
+          if (r.ok) setAuthorHits({ q, items: r.data.items ?? [] });
+          else if (r.status !== 0) setAuthorHits({ q, items: [] });
+        });
     }, AUTHOR_SEARCH_DELAY);
     return () => { clearTimeout(timer); ctrl.abort(); };
   }, [open, query]);

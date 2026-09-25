@@ -30,6 +30,7 @@ import type { TextMap } from "@/viewer/textmap";
 import { selectionToRects, hitTest, type HighlightRects } from "@/viewer/annotations";
 import { HIGHLIGHT_COLORS, type HighlightColor } from "@/highlights/service";
 import { placeInPage } from "./citation-popover";
+import { apiCall, serverError } from "@/app/api-call";
 
 // ── 서버 행 형태(page.tsx가 내려주는 신 모델 · viewer-shell HighlightRow 대체) ──
 export type HighlightRow = {
@@ -50,6 +51,9 @@ export type AnswerRow = {
   provider: string;
   model: string;
 };
+
+/** /ask·/explain 성공 본문(초안 카드 재료). */
+type LlmAnswerJson = { answer: string; provider: string; model: string; ms: number };
 
 export type PageRenderInfo = {
   canvas: HTMLCanvasElement;
@@ -416,25 +420,19 @@ export default function AnnotationLayer({
       // 캡처본을 이미 확보했으므로 여기서 선택을 해제·툴바를 닫아도 액션 데이터는 안전하다.
       window.getSelection()?.removeAllRanges();
       setToolbar(null);
-      let res: Response;
-      try {
-        res = await fetch(`/api/papers/${paperId}/highlights`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            page: sel.page,
-            position,
-            selectedText: sel.text.slice(0, 1000),
-            color,
-          }),
-        });
-      } catch (err) {
-        console.warn("[annotation] 하이라이트 저장 네트워크 오류 — 롤백", err);
+      const res = await apiCall<HighlightRow>(`/api/papers/${paperId}/highlights`, "POST", {
+        page: sel.page,
+        position,
+        selectedText: sel.text.slice(0, 1000),
+        color,
+      });
+      if (!res.ok && res.status === 0) {
+        console.warn("[annotation] 하이라이트 저장 네트워크 오류 — 롤백", res.error);
         setItems((prev) => prev.filter((h) => h.id !== optimisticId));
         return;
       }
       if (res.ok) {
-        const row = (await res.json()) as HighlightRow;
+        const row = res.data;
         setItems((prev) => prev.map((h) => (h.id === optimisticId ? row : h)));
         if (openCard) {
           // 페이지 상대 비율 앵커(rects는 0~1) — 오버레이에 포털해 문서와 함께 스크롤.
@@ -458,24 +456,16 @@ export default function AnnotationLayer({
 
   const changeColor = useCallback(async (id: string, color: HighlightColor) => {
     setItems((prev) => prev.map((h) => (h.id === id ? { ...h, color } : h)));
-    await fetch(`/api/highlights/${id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ color }),
-    }).catch(() => {});
+    await apiCall(`/api/highlights/${id}`, "PATCH", { color });
   }, []);
 
   const saveComment = useCallback(async (id: string, comment: string) => {
     setItems((prev) => prev.map((h) => (h.id === id ? { ...h, comment } : h)));
-    await fetch(`/api/highlights/${id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ comment }),
-    }).catch(() => {});
+    await apiCall(`/api/highlights/${id}`, "PATCH", { comment });
   }, []);
 
   const removeHighlight = useCallback(async (id: string) => {
-    const res = await fetch(`/api/highlights/${id}`, { method: "DELETE" });
+    const res = await apiCall(`/api/highlights/${id}`, "DELETE");
     if (res.ok || res.status === 404) {
       setItems((prev) => prev.filter((h) => h.id !== id));
       setAnswers((prev) => prev.filter((a) => a.highlightId !== id));
@@ -784,15 +774,13 @@ function HighlightCard({
     setError(null);
     setDraft(null);
     try {
-      const res = await fetch(`/api/papers/${paperId}/ask`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question, highlightText: highlight.selectedText, page: highlight.page }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok) {
-        setError(json?.error ?? `요청 실패 (${res.status})`);
+      const res = await apiCall<LlmAnswerJson>(`/api/papers/${paperId}/ask`, "POST", { question, highlightText: highlight.selectedText, page: highlight.page });
+      if (!res.ok && res.status === 0) {
+        setError("네트워크 오류 — 서버에 연결할 수 없습니다");
+      } else if (!res.ok) {
+        setError(serverError(res) ?? `요청 실패 (${res.status})`);
       } else {
+        const json = res.data;
         setDraft({
           text: json.answer,
           meta: `${json.provider}/${json.model} · ${(json.ms / 1000).toFixed(1)}s`,
@@ -816,15 +804,13 @@ function HighlightCard({
     setError(null);
     setDraft(null);
     try {
-      const res = await fetch(`/api/papers/${paperId}/explain`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ selection: highlight.selectedText, context: explainCtx ?? highlight.selectedText, page: highlight.page }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok) {
-        setError(json?.error ?? `요청 실패 (${res.status})`);
+      const res = await apiCall<LlmAnswerJson>(`/api/papers/${paperId}/explain`, "POST", { selection: highlight.selectedText, context: explainCtx ?? highlight.selectedText, page: highlight.page });
+      if (!res.ok && res.status === 0) {
+        setError("네트워크 오류 — 서버에 연결할 수 없습니다");
+      } else if (!res.ok) {
+        setError(serverError(res) ?? `요청 실패 (${res.status})`);
       } else {
+        const json = res.data;
         setDraft({
           text: json.answer,
           meta: `${json.provider}/${json.model} · ${(json.ms / 1000).toFixed(1)}s`,
@@ -844,13 +830,9 @@ function HighlightCard({
     if (!draft || saving) return;
     setSaving(true);
     try {
-      const res = await fetch(`/api/highlights/${highlight.id}/answers`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: draft.question, answer: draft.text, provider: draft.provider, model: draft.model }),
-      });
+      const res = await apiCall<AnswerRow>(`/api/highlights/${highlight.id}/answers`, "POST", { question: draft.question, answer: draft.text, provider: draft.provider, model: draft.model });
       if (res.ok) {
-        const row = (await res.json()) as AnswerRow;
+        const row = res.data;
         onAnswerSaved(row);
         setDraft(null);
         setQuestion("");
@@ -861,7 +843,7 @@ function HighlightCard({
   }
 
   async function removeAnswer(id: string) {
-    const res = await fetch(`/api/answers/${id}`, { method: "DELETE" });
+    const res = await apiCall(`/api/answers/${id}`, "DELETE");
     if (res.ok || res.status === 404) onAnswerRemoved(id);
   }
 

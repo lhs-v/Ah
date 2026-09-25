@@ -55,7 +55,7 @@ describe("anchorErrorText — API 코드 → 사람 말", () => {
 describe("anchorMutate — 범례 변경 한 번의 순서(오류 문구 → 재조회)", () => {
   it("실패 — 사람 말 문구를 먼저 알리고, 그다음 목록을 다시 읽는다(낡은 목록이 실패 원인일 수 있다) · false", async () => {
     const log: string[] = [];
-    const ok = await anchorMutate(async () => ({ ok: false, error: "mismatch" }), {
+    const ok = await anchorMutate(async () => ({ ok: false, error: "mismatch", status: 409, data: null }), {
       onError: (m) => { log.push(`error:${m}`); },
       reload: async () => { log.push("reload"); },
     });
@@ -65,7 +65,7 @@ describe("anchorMutate — 범례 변경 한 번의 순서(오류 문구 → 재
 
   it("성공 — 문구 없이 재조회 한 번 · true", async () => {
     const log: string[] = [];
-    const ok = await anchorMutate(async () => ({ ok: true, data: {} }), {
+    const ok = await anchorMutate(async () => ({ ok: true, data: {}, status: 200 }), {
       onError: (m) => { log.push(`error:${m}`); },
       reload: async () => { log.push("reload"); },
     });

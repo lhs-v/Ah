@@ -6,6 +6,7 @@ import { useState } from "react";
 import type { RefObject } from "react";
 import { btn, chip, inputStyle } from "./card-style";
 import type { JourneyCardData } from "@/journey/card-data";
+import { apiCall } from "@/app/api-call";
 
 type RepairData = Extract<JourneyCardData, { stage: "repair" }>;
 
@@ -25,12 +26,8 @@ export default function RepairCard({
   const retry = async () => {
     setBusy(true);
     setMsg(null);
-    const res = await fetch(`/api/papers/${paper.id}/retry`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(arxivId.trim() ? { arxivId: arxivId.trim() } : {}),
-    });
-    if (!res.ok) {
+    const r = await apiCall(`/api/papers/${paper.id}/retry`, "POST", arxivId.trim() ? { arxivId: arxivId.trim() } : {});
+    if (!r.ok) {
       setMsg("재시도 실패");
       setBusy(false);
       return;
@@ -43,8 +40,8 @@ export default function RepairCard({
     setMsg(null);
     const form = new FormData();
     form.append("file", file);
-    const res = await fetch(`/api/papers/${paper.id}/attach`, { method: "POST", body: form });
-    if (!res.ok) {
+    const r = await apiCall(`/api/papers/${paper.id}/attach`, "POST", form);
+    if (!r.ok) {
       setMsg("업로드 실패(PDF만)");
       setBusy(false);
       return;

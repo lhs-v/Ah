@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { apiCall, serverError } from "@/app/api-call";
 
 export function AttachPdf({ paperId }: { paperId: string }) {
   const router = useRouter();
@@ -14,11 +15,10 @@ export function AttachPdf({ paperId }: { paperId: string }) {
     setErr(null);
     const body = new FormData();
     body.append("file", file);
-    const res = await fetch(`/api/papers/${paperId}/attach`, { method: "POST", body });
+    const r = await apiCall(`/api/papers/${paperId}/attach`, "POST", body);
     setBusy(false);
-    if (!res.ok) {
-      const j = await res.json().catch(() => ({}));
-      setErr(j.error ?? "업로드 실패");
+    if (!r.ok) {
+      setErr(serverError(r) ?? "업로드 실패");
       return;
     }
     router.refresh();

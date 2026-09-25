@@ -24,7 +24,7 @@ const ENDPOINT = "/api/entity-sections";
 // fetch·오류 형상은 공용 헬퍼(@/app/api-call — 감사 A80). 성공 본문은 쓰지 않는다(화면은 성공 여부만 본다).
 async function post(body: Record<string, unknown>): Promise<SectionClientResult> {
   const r = await apiCall(ENDPOINT, "POST", body, { failLabel: "저장 실패" });
-  return r.ok ? { ok: true } : r;
+  return r.ok ? { ok: true } : { ok: false, error: r.error };
 }
 
 /** 절 저장(= 잠금, §6). action은 여기서 붙인다 — 화면은 무엇을 보낼지만 알고 어떻게 보낼지는 모른다. */

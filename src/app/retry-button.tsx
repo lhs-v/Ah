@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { apiCall } from "@/app/api-call";
 
 export default function RetryButton({ paperId }: { paperId: string }) {
   const router = useRouter();
@@ -16,7 +17,7 @@ export default function RetryButton({ paperId }: { paperId: string }) {
         e.preventDefault();
         setBusy(true);
         try {
-          await fetch(`/api/papers/${paperId}/retry`, { method: "POST" });
+          await apiCall(`/api/papers/${paperId}/retry`, "POST");
         } finally {
           setBusy(false);
           router.refresh();

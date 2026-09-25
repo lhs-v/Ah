@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { skyLayout, type SkyRow } from "@/graph/sky";
 import { BAND_VH } from "./home-scale";
+import { apiCall } from "@/app/api-call";
 
 const GOLD = "#d4af37";
 const BG = "11,14,26"; // var(--bg) #0b0e1a — 캔버스 그라데이션은 CSS 변수를 못 읽어 rgb 직기입.
@@ -30,12 +31,10 @@ export default function SkyField({ compact = false, band = false }: { compact?: 
 
   useEffect(() => {
     let alive = true;
-    fetch("/api/sky")
-      .then((r) => r.json())
-      .then((d: { stars: SkyRow[] }) => {
-        if (alive) setRows(d.stars);
-      })
-      .catch(() => {}); // 실패 = 별 없는 배경(질감 부재일 뿐 기능 무손실)
+    // 실패 = 별 없는 배경(질감 부재일 뿐 기능 무손실)
+    void apiCall<{ stars?: SkyRow[] }>("/api/sky", "GET").then((r) => {
+      if (alive && r.ok && r.data.stars) setRows(r.data.stars);
+    });
     return () => {
       alive = false;
     };

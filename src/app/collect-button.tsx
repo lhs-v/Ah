@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { currentPathWithQuery, withFrom } from "./nav-back";
 import { ACTION } from "./terms";
+import { apiCall } from "@/app/api-call";
 
 type CollectInput = {
   s2Id?: string | null;
@@ -40,21 +41,18 @@ export function CollectButton({ input }: { input: CollectInput }) {
   async function handleClick() {
     setState("queued");
     setNote(null);
-    try {
-      const res = await fetch("/api/papers/collect", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      });
-      const out = collectOutcome(await res.json().catch(() => null));
-      setState(out.state);
-      setPaperId(out.paperId);
-      setNote(out.note);
-    } catch {
+    // 실패 본문도 collectOutcome이 읽는다(400 {result:"not_collectable"}) — apiCall의 실패 data가 그 본문이다.
+    const r = await apiCall<unknown>("/api/papers/collect", "POST", input);
+    if (r.status === 0) {
       // 네트워크 오류 시 idle로 복구
       setState("idle");
       setNote("수집 실패 — 다시 시도");
+      return;
     }
+    const out = collectOutcome(r.data);
+    setState(out.state);
+    setPaperId(out.paperId);
+    setNote(out.note);
   }
 
   if (state === "queued") {

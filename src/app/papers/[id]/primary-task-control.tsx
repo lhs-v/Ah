@@ -17,6 +17,7 @@
  */
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { apiCall, serverError } from "@/app/api-call";
 
 export type PrimaryTaskControlItem = { taskId: string; name: string; isPrimary: boolean; source: string };
 
@@ -34,25 +35,22 @@ export default function PrimaryTaskControl({
   const primaryId = items.find((t) => t.isPrimary)?.taskId ?? "";
   const autoLinked = items.filter((t) => t.source === "note_auto");
 
-  // try/finally인 이유: fetch가 던지면(네트워크 끊김·서버 재시작) busy가 true로 굳어 컨트롤이
-  // 영구히 비활성이 된다 — 사람은 새로고침 말고는 손잡이가 없다(구 분류 카드 M-6과 같은 규율).
-  const send = async (url: string, body: unknown, fallback: string) => {
+  // try/finally인 이유: 요청이 던지면(네트워크 끊김·서버 재시작) busy가 true로 굳어 컨트롤이
+  // 영구히 비활성이 된다 — 사람은 새로고침 말고는 손잡이가 없다(구 분류 카드 M-6과 같은 규율). apiCall은 status 0으로 돌려준다.
+  const send = async (url: string, body: Record<string, unknown>, fallback: string) => {
     setBusy(true);
     setErr(null);
     try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        const d = (await res.json().catch(() => null)) as { error?: string } | null;
-        setErr(d?.error ?? fallback);
+      const r = await apiCall(url, "POST", body);
+      if (r.status === 0) {
+        setErr("보내지 못했습니다 — 연결을 확인하고 다시 눌러 주세요");
+        return;
+      }
+      if (!r.ok) {
+        setErr(serverError(r) ?? fallback);
         return;
       }
       router.refresh();
-    } catch {
-      setErr("보내지 못했습니다 — 연결을 확인하고 다시 눌러 주세요");
     } finally {
       setBusy(false);
     }

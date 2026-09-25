@@ -4,6 +4,7 @@
 // 기존 venues 선택 또는 신규 생성(약칭·유형) + 선택적 연도. 저장은 user 소스(우선순위 최상).
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { apiCall, serverError } from "@/app/api-call";
 
 export default function VenueConnect({
   paperId,
@@ -30,20 +31,15 @@ export default function VenueConnect({
       else if (newName.trim()) body.create = { shortName: newName.trim(), kind };
       const y = parseInt(year, 10);
       if (Number.isInteger(y) && y > 1900 && y < 2100) body.year = y;
-      const res = await fetch("/api/venues/assign", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (res.ok) {
+      const r = await apiCall("/api/venues/assign", "POST", body);
+      if (r.ok) {
         setOpen(false);
         router.refresh();
+      } else if (r.status === 0) {
+        setErr("네트워크 오류");
       } else {
-        const j = await res.json().catch(() => ({}));
-        setErr(j?.error ?? "실패");
+        setErr(serverError(r) ?? "실패");
       }
-    } catch {
-      setErr("네트워크 오류"); // fetch 예외 시 busy 고착 방지(07-18 리뷰 — collect-button 관례)
     } finally {
       setBusy(false);
     }

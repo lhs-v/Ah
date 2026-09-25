@@ -14,6 +14,7 @@ import { fmtDate } from "@/app/format-time";
 // 형상의 단일 원천은 여정 큐(T4)다 — 같은 구조를 두 벌 선언하면 한쪽이 바뀌어도 tsc가 조용하다
 // (구조적 타이핑). 타입 전용 import라 서버 모듈이 클라이언트 번들에 실리지 않는다.
 import type { JourneyQueue } from "@/journey/queue";
+import { apiCall } from "@/app/api-call";
 
 export type AbsorbedNotice = JourneyQueue["absorbedNotices"][number];
 
@@ -39,11 +40,7 @@ export default function AbsorbedNotices({ notices }: { notices: AbsorbedNotice[]
             type="button"
             onClick={() => {
               setDismissed((prev) => [...prev, n.eventId]); // 낙관 제거 먼저 — 응답을 기다리지 않는다
-              void fetch(`/api/papers/${n.paperId}/events/ack`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ eventId: n.eventId }),
-              }).catch(() => {});
+              void apiCall(`/api/papers/${n.paperId}/events/ack`, "POST", { eventId: n.eventId });
             }}
             style={{
               marginLeft: "auto", flex: "0 0 auto", fontFamily: "inherit", fontSize: 11,

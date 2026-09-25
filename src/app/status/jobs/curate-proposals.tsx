@@ -8,6 +8,7 @@ import type { ProposalRow } from "@/curate/proposals";
 import type { JobRunStatus } from "@/jobs/ids";
 import { doneStatusView } from "./labels";
 import { SEG_ON_BG } from "@/app/graph/panel-style";
+import { apiCall, serverError } from "@/app/api-call";
 
 /**
  * /status/jobs "큐레이터 제안" 덱(개념 층 §3.2·§5 · 실행 구조 리뉴얼 §6-4에서 /status로부터 이사) — 병합·개명은
@@ -67,18 +68,15 @@ export function CurateProposals(props: {
     setBusy(revisionId);
     setMsg(verb === "apply" ? "적용 중…" : "무시 중…");
     try {
-      const res = await fetch(`/api/concepts/proposals/${revisionId}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(verb === "apply" ? { apply: true } : { dismiss: true }),
-      });
-      const data = await res.json().catch(() => ({}));
-      setMsg(res.ok
+      const r = await apiCall(`/api/concepts/proposals/${revisionId}`, "POST", verb === "apply" ? { apply: true } : { dismiss: true });
+      if (!r.ok && r.status === 0) {
+        setMsg(`오류: ${r.error}`);
+        return;
+      }
+      setMsg(r.ok
         ? verb === "apply" ? "적용했습니다." : "무시했습니다."
-        : `실패: ${String(data.error ?? res.status).slice(0, 120)}`);
+        : `실패: ${String(serverError(r) ?? r.status).slice(0, 120)}`);
       router.refresh();
-    } catch (e) {
-      setMsg(`오류: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBusy(null);
     }
@@ -89,19 +87,20 @@ export function CurateProposals(props: {
     setBusy("curate-now");
     setMsg("데몬에 요청 중…");
     try {
-      const res = await fetch("/api/jobs/curate/run", { method: "POST" });
+      const r = await apiCall<{ providerPaused?: string }>("/api/jobs/curate/run", "POST");
+      if (!r.ok && r.status === 0) {
+        setMsg(`오류: ${r.error}`);
+        return;
+      }
       // 실패면 본문의 error를 그대로 보여 준다 — 상태 코드만 쓰면 "왜 못 보냈나"가 그 자리에서 사라진다.
-      const data = await res.json().catch(() => ({}));
       // 202 = 받았다(끝났다가 아니다). 요청은 job_policy.manual_requested_at에 남으므로 데몬이 꺼져 있어도
       // 다음 기동 때 돈다(스펙 §4 — NOTIFY 유실 대비). 구 큐레이션 신호 라우트의 "플래그 없음" 단서는 더는 참이 아니다.
       // providerPaused(R42)가 있으면 그 공급자가 정지 상태임을 안내에 덧붙인다.
-      const paused = (data as { providerPaused?: string }).providerPaused;
-      setMsg(res.status === 202
+      const paused = r.ok ? r.data.providerPaused : undefined;
+      setMsg(r.status === 202
         ? `데몬에 큐레이션을 요청했습니다 — 끝나면 이 목록이 채워집니다(데몬이 꺼져 있으면 다음 기동 때 돕니다).${paused ? ` ${paused} 공급자가 정지 상태라 재개 후에 처리됩니다.` : ""}`
-        : `요청 실패: ${String(data.error ?? res.status).slice(0, 120)}`);
+        : `요청 실패: ${String((r.ok ? null : serverError(r)) ?? r.status).slice(0, 120)}`);
       router.refresh();
-    } catch (e) {
-      setMsg(`오류: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBusy(null);
     }

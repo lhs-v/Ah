@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { apiCall, serverError } from "@/app/api-call";
 
 // §10 DB 관리(07-19) — 논문 완전 삭제. 서재엔 없고 여기서만(운영 작업). 2단계 확인(제목 재입력)으로
 // 오조작 방지. 검색은 팔레트 API 재사용(논문 id·제목·저자) — 별도 검색 API 불요.
@@ -19,14 +20,12 @@ export default function DbAdmin() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
-  // 팔레트에서 논문 목록만 뽑아 로컬 검색(세션 1회 fetch).
+  // 팔레트에서 논문 목록만 뽑아 로컬 검색(세션 1회 조회).
   useEffect(() => {
-    fetch("/api/palette")
-      .then((r) => r.json())
-      .then((d: { items?: { id: string; type: string; label: string; sub: string | null }[] }) => {
-        setAll((d.items ?? []).filter((i) => i.type === "paper").map((i) => ({ id: i.id, label: i.label, sub: i.sub })));
-      })
-      .catch(() => {});
+    void apiCall<{ items?: { id: string; type: string; label: string; sub: string | null }[] }>("/api/palette", "GET").then((r) => {
+      if (!r.ok) return;
+      setAll((r.data.items ?? []).filter((i) => i.type === "paper").map((i) => ({ id: i.id, label: i.label, sub: i.sub })));
+    });
   }, []);
 
   const matches = q.trim().length < 2 ? [] : all.filter((p) => p.label.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8);
@@ -37,31 +36,27 @@ export default function DbAdmin() {
     setPreview(null);
     setMsg(null);
     // 미리보기 count 로드(무엇이 함께 사라지는지).
-    try {
-      const r = await fetch(`/api/papers/${p.id}`);
-      if (r.ok) setPreview(await r.json());
-    } catch {
-      /* 미리보기 실패는 무해 — 삭제 자체는 가능 */
-    }
+    // 미리보기 실패는 무해 — 삭제 자체는 가능.
+    const r = await apiCall<Preview>(`/api/papers/${p.id}`, "GET");
+    if (r.ok) setPreview(r.data);
   }
 
   async function doDelete() {
     if (!selected || confirmText !== selected.label || busy) return;
     setBusy(true);
     try {
-      const r = await fetch(`/api/papers/${selected.id}`, { method: "DELETE" });
-      if (r.ok) {
+      const r = await apiCall(`/api/papers/${selected.id}`, "DELETE");
+      if (!r.ok && r.status === 0) {
+        setMsg(`오류: ${r.error}`);
+      } else if (r.ok) {
         setMsg(`"${selected.label}" 삭제 완료.`);
         setAll((prev) => prev.filter((p) => p.id !== selected.id));
         setSelected(null);
         setConfirmText("");
         router.refresh(); // /status 실패 논문·대기열 등 갱신
       } else {
-        const d = await r.json().catch(() => ({}));
-        setMsg(`삭제 실패: ${d.error ?? r.status}`);
+        setMsg(`삭제 실패: ${serverError(r) ?? r.status}`);
       }
-    } catch (e) {
-      setMsg(`오류: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBusy(false);
     }

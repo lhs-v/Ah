@@ -36,6 +36,7 @@ import {
 import { EntityMapLegend } from "./entity-map-legend";
 import { EntityMapCard, OthersCard } from "./entity-map-card";
 import { GROUP_DIVIDER, PANEL } from "./panel-style";
+import { apiCall } from "@/app/api-call";
 
 export type EntityMapClientProps = { initialLens: Lens; initialLayout: LayoutKind; modeSegment?: React.ReactNode };
 
@@ -571,10 +572,15 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
     setLoading(true);
     setError(null);
     const q = new URLSearchParams({ lens, collapse: collapse ? "1" : "0", min: String(minPapers) });
-    fetch(`/api/graph/entity?${q.toString()}`, { signal: ac.signal })
-      .then((r) => (r.ok ? (r.json() as Promise<EntityMap>) : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((m) => {
+    void apiCall<EntityMap>(`/api/graph/entity?${q.toString()}`, "GET", undefined, { signal: ac.signal })
+      .then((r) => {
         if (ac.signal.aborted) return; // 본문 파싱 중 취소된 요청 — 새 요청의 지도를 옛 응답으로 덮지 않는다
+        if (!r.ok) {
+          setError(r.status === 0 ? r.error : `HTTP ${r.status}`);
+          setLoading(false);
+          return;
+        }
+        const m = r.data;
         const prev = mapRef.current;
         crossRef.current = prev && !reduced
           ? { prev, layout: layoutRef.current, start: performance.now(), pos: new Map(posRef.current) }
@@ -582,11 +588,6 @@ export function EntityMapClient({ initialLens, initialLayout, modeSegment }: Ent
         animRef.current = null; // 진행 중이던 배치 이동은 버린다(새 지도는 크로스페이드로 들어온다)
         setEgo(null); // 새 지도는 원래 배치로(로딩 중 다시 들어간 포커스도 버린다)
         setMap(m);
-        setLoading(false);
-      })
-      .catch((e: unknown) => {
-        if (ac.signal.aborted) return;
-        setError(e instanceof Error ? e.message : String(e));
         setLoading(false);
       });
     return () => ac.abort();
