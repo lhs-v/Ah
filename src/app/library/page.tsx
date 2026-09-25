@@ -16,6 +16,7 @@ import { loadPaperAnchors } from "@/anchors/load";
 import { libraryAnchors } from "../library-anchors";
 import { ANCHOR_PARAM, readAnchorParam } from "../anchor-param";
 import { UploadAtHomeHint } from "./upload-hint";
+import { LibraryRefreshWhileProcessing } from "./processing-refresh";
 import RetryButton from "../retry-button";
 import { PaperMetaLine } from "../ui";
 import LibraryFilters, { type SortKey, type VenueOption } from "../library-filters";
@@ -174,6 +175,8 @@ export default async function LibraryPage({
         <span style={{ marginLeft: "auto", color: "var(--muted)" }}>논문 {rows.length}편</span>
       </p>
       <UploadAtHomeHint />
+      {/* 처리 중 행이 있을 때만 3초 새로 고침(구 업로드 폼의 폴링 — 폼 삭제 뒤 행이 멈춰 보였다) */}
+      <LibraryRefreshWhileProcessing processing={rows.some((p) => p.status === "processing")} />
       <ContinueReading titles={titleMap} />
       {/* 출처 상태 표시·해제는 필터 바의 출처 셀렉트가 전담(구 별도 칩 줄은 중복이라 제거, 07-18 사용자). */}
       <LibraryFilters sort={sort} q={q} anchor={area} areas={anchorLib.chips} venue={venueParam} venueOptions={venueOptions} />

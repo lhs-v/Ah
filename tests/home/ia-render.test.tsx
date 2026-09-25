@@ -9,6 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import LensTabs, { LENSES } from "@/app/lens-tabs";
 import { UploadAtHomeHint } from "@/app/library/upload-hint";
+import { LibraryRefreshWhileProcessing, ProcessingRefresh } from "@/app/library/processing-refresh";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 const wrap = (el: React.ReactElement) =>
@@ -51,5 +52,21 @@ describe("서재 업로드 → 홈 독", () => {
   it("서재 폼 파일이 없고 서재는 안내 한 줄을 쓴다", () => {
     expect(fs.existsSync(path.join(process.cwd(), "src", "app", "upload-form.tsx"))).toBe(false);
     expect(read("library/page.tsx")).toContain("<UploadAtHomeHint />");
+  });
+});
+
+describe("서재 처리 중 폴링(감사 B5 리뷰 — 업로드 폼 삭제로 사라진 3초 새로 고침)", () => {
+  it("처리 중 행이 있을 때만 폴러를 단다", () => {
+    const on = LibraryRefreshWhileProcessing({ processing: true });
+    expect(on && (on as React.ReactElement).type).toBe(ProcessingRefresh);
+    expect(LibraryRefreshWhileProcessing({ processing: false })).toBeNull();
+    // 폴러 자체는 화면에 아무것도 그리지 않는다
+    expect(wrap(<LibraryRefreshWhileProcessing processing />)).toBe("");
+  });
+  it("서재가 처리 중 여부를 넘기고, 폴러는 언마운트 때 타이머를 지운다", () => {
+    expect(read("library/page.tsx")).toContain('<LibraryRefreshWhileProcessing processing={rows.some((p) => p.status === "processing")} />');
+    const src = read("library/processing-refresh.tsx");
+    expect(src).toContain("setInterval(() => router.refresh(), 3000)");
+    expect(src).toContain("return () => clearInterval(t)");
   });
 });
