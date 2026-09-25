@@ -12,7 +12,8 @@
 import { eq, inArray } from "drizzle-orm";
 import { authors, paperAuthors, paperInstitutions, papers, type InstitutionProfileSnapshot } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { aliasKey, loadAliasMap, type InstitutionPreload } from "./rebuild";
+import { loadAliasMap, type InstitutionPreload } from "./rebuild";
+import { institutionAuthorCounts } from "./author-counts";
 import { institutionTrajectory, resolveInstitutionId, type TrajectoryCell } from "./trajectory";
 import type { AnchorsView } from "@/anchors/load";
 import { cmpStr } from "@/lib/cmp";
@@ -44,17 +45,11 @@ export async function computeInstitutionSnapshot(
     .from(paperAuthors)
     .innerJoin(authors, eq(authors.id, paperAuthors.authorId))
     .where(inArray(paperAuthors.paperId, linked.map((l) => l.paperId)));
-  const perAuthor = new Map<string, { slug: string; name: string; papers: number }>();
-  for (const r of paRows) {
-    // 배열 항목 전부(기관 후속 ⑤ — 재구축 ①과 같은 규칙: 한 행 = 논문·저자라 같은 기관 표기 둘이어도 1편).
-    if (!r.affiliations.some((raw) => aliasMap.get(aliasKey(raw)) === target)) continue;
-    const cur = perAuthor.get(r.authorId) ?? { slug: r.slug, name: r.name, papers: 0 };
-    cur.papers += 1;
-    perAuthor.set(r.authorId, cur);
-  }
-  const topAuthors = [...perAuthor.values()]
-    .sort((a, b) => b.papers - a.papers || cmpStr(a.name, b.name))
-    .slice(0, TOP_AUTHORS);
+  // 집계 규칙은 기관 상세 저자 표와 한 벌(author-counts.ts — 감사 이월 B6-1).
+  const perAuthor = institutionAuthorCounts(paRows, aliasMap, target);
+  const topAuthors = perAuthor
+    .slice(0, TOP_AUTHORS)
+    .map(({ row, papers }) => ({ slug: row.slug, name: row.name, papers }));
 
   const byYearArea: Record<string, Record<string, number>> = {};
   for (const c of pre?.trajectory ?? (await institutionTrajectory(db, target, view, pre))) {
@@ -63,7 +58,7 @@ export async function computeInstitutionSnapshot(
   const years = linked.map((l) => yearStr(l.publicationDate)).filter((y): y is string => !!y);
   const latestYear = years.length ? years.reduce((m, y) => (y > m ? y : m)) : null;
 
-  return { takenAt, paperCount: linked.length, authorCount: perAuthor.size, byYearArea, topAuthors, latestYear };
+  return { takenAt, paperCount: linked.length, authorCount: perAuthor.length, byYearArea, topAuthors, latestYear };
 }
 
 export type InstitutionSnapshotDiff = {

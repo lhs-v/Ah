@@ -47,6 +47,7 @@ import { computeOverlap } from "@/verify/author/local-evidence";
 import { aliasKey, loadAliasMap, loadInstitutionsById, type InstitutionPreload } from "@/institutions/rebuild";
 import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
 import { institutionTrajectory } from "@/institutions/trajectory";
+import { foldsInto, institutionAuthorCounts } from "@/institutions/author-counts";
 import { loadPaperAnchors, paperAnchorOf, type AnchorsView } from "@/anchors/load";
 import { listAnchors } from "@/anchors/store";
 import { RESIDUAL_ANCHOR, hueForPosition } from "@/anchors/palette";
@@ -1080,31 +1081,29 @@ export async function institutionDetail(db: Db, slug: string, view?: AnchorsView
 
   const aliasMap = pre?.aliasMap ?? (await loadAliasMap(db, insts));
   // 한 행(논문·저자)의 affiliations 중 하나라도 이 기관으로 접히면 소속 저자(재구축 ①과 같은 규칙 — 행당 1회).
-  const foldsHere = (raws: string[]) => raws.some((raw) => aliasMap.get(aliasKey(raw)) === inst.id);
   const mineByPaper = new Map<string, InstitutionPaperRow["authors"]>();
   const totalByPaper = new Map<string, number>();
-  const authorAgg = new Map<string, InstitutionAuthorRow>();
   for (const r of paRows) {
     totalByPaper.set(r.paperId, (totalByPaper.get(r.paperId) ?? 0) + 1);
-    if (!foldsHere(r.affiliations)) continue;
+    if (!foldsInto(r.affiliations, aliasMap, inst.id)) continue;
     const list = mineByPaper.get(r.paperId) ?? [];
     list.push({ slug: r.slug, name: r.name, position: r.position, isFirst: r.position === 0 });
     mineByPaper.set(r.paperId, list);
-    const curId = r.currentAffiliation != null ? aliasMap.get(aliasKey(r.currentAffiliation)) ?? null : null;
-    const prev = authorAgg.get(r.authorId);
-    if (prev) prev.papers += 1;
-    else authorAgg.set(r.authorId, {
-      authorId: r.authorId, slug: r.slug, name: r.name, papers: 1,
-      currentAffiliation: r.currentAffiliation,
-      currentInstitutionSlug: curId != null ? metaOf(curId)?.slug ?? null : null,
-      currentDiffers: r.currentAffiliation != null && curId !== inst.id,
-    });
   }
   const libraryPapers: InstitutionPaperRow[] = linkRows.map((r) => ({
     id: r.paperId, title: r.title, year: yearStr(r.publicationDate), via: r.via,
     authors: mineByPaper.get(r.paperId) ?? [], authorCount: totalByPaper.get(r.paperId) ?? 0,
   }));
-  const authorRows = [...authorAgg.values()].sort((a, b) => b.papers - a.papers || cmpStr(a.name, b.name));
+  // 저자 표 — 집계는 기관 스냅샷과 한 벌(author-counts.ts — 감사 이월 B6-1: 두 화면 값이 같다).
+  const authorRows: InstitutionAuthorRow[] = institutionAuthorCounts(paRows, aliasMap, inst.id).map(({ row: r, papers }) => {
+    const curId = r.currentAffiliation != null ? aliasMap.get(aliasKey(r.currentAffiliation)) ?? null : null;
+    return {
+      authorId: r.authorId, slug: r.slug, name: r.name, papers,
+      currentAffiliation: r.currentAffiliation,
+      currentInstitutionSlug: curId != null ? metaOf(curId)?.slug ?? null : null,
+      currentDiffers: r.currentAffiliation != null && curId !== inst.id,
+    };
+  });
 
   // ⑧ 유입·유출 — T3 결정론 함수를 이 기관으로 거른다(그래프 계약과 같은 원천 하나).
   const moves = await institutionMovements(db, { insts, aliasMap });
