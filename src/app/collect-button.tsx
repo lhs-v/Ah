@@ -12,32 +12,46 @@ type CollectInput = {
 
 type CollectState = "idle" | "queued" | "exists";
 
+/** 응답 → 다음 상태. queued·exists 밖(not_collectable·비-200·깨진 본문)은 **idle로 되돌리고 사유 한 줄**을 준다 —
+ *  "queued"에 남겨 두면 버튼이 영구 비활성이 된다(audit A29). graph3 스텁 팝오버의 수집 버튼과 같은 복구 규칙. */
+export function collectOutcome(data: unknown): { state: CollectState; paperId: string | null; note: string | null } {
+  const d = (data ?? {}) as { result?: unknown; paperId?: unknown; error?: unknown };
+  if (d.result === "queued" || d.result === "exists") {
+    return { state: d.result, paperId: typeof d.paperId === "string" ? d.paperId : null, note: null };
+  }
+  if (d.result === "not_collectable") return { state: "idle", paperId: null, note: "수집할 PDF 경로가 없다(arXiv·OA PDF 없음)" };
+  return { state: "idle", paperId: null, note: typeof d.error === "string" && d.error ? `수집 실패 — ${d.error}` : "수집 실패 — 다시 시도" };
+}
+
 /**
  * [+ 수집] 버튼 — POST /api/papers/collect 후:
  *   queued → "수집 중…" 비활성
  *   exists → 기존 논문 링크로 교체
+ *   그 밖 → [+ 수집]으로 복귀 + 사유 한 줄(재시도 가능)
  * references-tab.tsx 와 /gaps page.tsx 에서 재사용. (§3.1·§5.1)
  */
 export function CollectButton({ input }: { input: CollectInput }) {
   const [state, setState] = useState<CollectState>("idle");
   const [paperId, setPaperId] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
   async function handleClick() {
     setState("queued");
+    setNote(null);
     try {
       const res = await fetch("/api/papers/collect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
       });
-      const data = (await res.json()) as { result: string; paperId?: string };
-      if (data.result === "queued" || data.result === "exists") {
-        setState(data.result as CollectState);
-        setPaperId(data.paperId ?? null);
-      }
+      const out = collectOutcome(await res.json().catch(() => null));
+      setState(out.state);
+      setPaperId(out.paperId);
+      setNote(out.note);
     } catch {
       // 네트워크 오류 시 idle로 복구
       setState("idle");
+      setNote("수집 실패 — 다시 시도");
     }
   }
 
@@ -72,7 +86,7 @@ export function CollectButton({ input }: { input: CollectInput }) {
     );
   }
 
-  return (
+  const button = (
     <button
       onClick={handleClick}
       style={{
@@ -88,5 +102,12 @@ export function CollectButton({ input }: { input: CollectInput }) {
     >
       + 수집
     </button>
+  );
+  if (!note) return button;
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+      {button}
+      <span style={{ fontSize: 11, color: "var(--muted)" }}>{note}</span>
+    </span>
   );
 }
