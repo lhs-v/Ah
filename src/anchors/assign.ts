@@ -41,7 +41,8 @@ export function centeredCosine(a: number[], b: number[]): number {
   return cosineSimilarity(a, b);
 }
 
-function meanOf(vectors: Iterable<number[]>): number[] {
+/** 서재 평균 μ(원 척도). 차원이 다른 벡터는 건너뛴다. 승격 미리보기(preview.ts)가 후보 중심을 같은 μ로 재려고 쓴다. */
+export function meanOf(vectors: Iterable<number[]>): number[] {
   let sum: number[] | null = null;
   let n = 0;
   for (const v of vectors) {

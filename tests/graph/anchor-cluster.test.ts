@@ -19,6 +19,7 @@ function view(anchors: AnchorStat[], papers: [string, PaperAssignment][]): Ancho
     byPaper: new Map(papers.map(([id, p]) => [id, { anchorId: p.anchorId, name: null, slug: null, hue: "#6b7280", sims: p.sims, residual: p.residual }])),
     overlaps: [], proposals: [], residualCount: residualIds.length, paperCount: papers.length,
     assign: { byPaper: new Map(papers), anchors, overlaps: [], residualIds },
+    inputs: [], paperVectors: new Map(),
   };
 }
 

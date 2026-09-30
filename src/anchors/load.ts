@@ -30,7 +30,7 @@ import { embedModelName } from "@/embeddings/model";
 import { assignAnchors, type AnchorInput, type AnchorStat, type AssignOutput } from "./assign";
 import { promotionProposals, type EntityLink, type Proposal } from "./proposals";
 import { RESIDUAL_HUE } from "./palette";
-import { PROPOSAL_LIMIT } from "./vocab";
+import { PROPOSAL_LIMIT, type AnchorKind } from "./vocab";
 import { listAnchors } from "./store";
 
 export type PaperAnchor = { anchorId: string | null; name: string | null; slug: string | null; hue: string; sims: number[]; residual: boolean };
@@ -43,54 +43,82 @@ export type AnchorsView = {
   paperCount: number;
   /** assignAnchors 결과 원본(R9). anchors는 위 anchors와 같은 배열이다. 배치(T6)가 쓴다. API 응답에는 싣지 않는다. */
   assign: AssignOutput;
+  /** assign에 넣은 앵커 입력(position 순 · 재료 포함)과 논문 벡터(현재 모델) — 승격 미리보기(preview.ts)가 재료를 다시 읽지 않게. API 응답에는 싣지 않는다. */
+  inputs: AnchorInput[];
+  paperVectors: Map<string, number[]>;
 };
 
 const MISSING_NAME = { method: "(삭제된 개념)", task: "(삭제된 태스크)" } as const;
 
-export async function loadPaperAnchors(db: Db, anchorRows?: readonly AnchorRow[]): Promise<AnchorsView> {
-  const model = embedModelName();
-  const rows = anchorRows ?? await listAnchors(db);
-  const methodIds = rows.filter((r) => r.kind === "method").map((r) => r.entityId);
-  const taskIds = rows.filter((r) => r.kind === "task").map((r) => r.entityId);
+type EntityRef = { kind: AnchorKind; entityId: string };
+/** 앵커 입력 조립 재료 — 엔티티 이름·slug(활성만), 링크 논문(키 "kind:entityId"), 개념 정의 임베딩(같은 모델). */
+type InputMaterial = { entity: Map<string, { name: string; slug: string }>; linked: Map<string, string[]>; methodDef: Map<string, number[]>; model: string };
 
-  const [embRows, methodLinks, taskLinks] = await Promise.all([
-    db.select({ paperId: embeddings.paperId, vector: embeddings.vector }).from(embeddings).where(eq(embeddings.model, model)),
-    db.select({ paperId: paperMethods.paperId, entityId: paperMethods.methodId, name: methods.name, slug: methods.slug })
-      .from(paperMethods).innerJoin(methods, eq(methods.id, paperMethods.methodId)).where(eq(methods.status, "active")),
-    db.select({ paperId: paperTasks.paperId, entityId: paperTasks.taskId, name: tasks.name, slug: tasks.slug })
-      .from(paperTasks).innerJoin(tasks, eq(tasks.id, paperTasks.taskId)),
-  ]);
+/** 엔티티 이름·slug와 개념 정의 임베딩(현재 모델)을 읽는다. 개념은 활성만 — 비활성은 없는 것(R1). 앵커 행·미리보기 후보가 같이 쓴다. */
+async function readEntityMaterial(db: Db, refs: readonly EntityRef[], model: string): Promise<Pick<InputMaterial, "entity" | "methodDef">> {
+  const methodIds = refs.filter((r) => r.kind === "method").map((r) => r.entityId);
+  const taskIds = refs.filter((r) => r.kind === "task").map((r) => r.entityId);
   const methodRows = methodIds.length === 0 ? [] : await db.select({ id: methods.id, name: methods.name, slug: methods.slug })
     .from(methods).where(and(inArray(methods.id, methodIds), eq(methods.status, "active")));
   const taskRows = taskIds.length === 0 ? [] : await db.select({ id: tasks.id, name: tasks.name, slug: tasks.slug })
     .from(tasks).where(inArray(tasks.id, taskIds));
   const methodDefs = methodIds.length === 0 ? [] : await db.select({ methodId: methodEmbeddings.methodId, vector: methodEmbeddings.vector })
     .from(methodEmbeddings).where(and(inArray(methodEmbeddings.methodId, methodIds), eq(methodEmbeddings.model, model)));
+  return {
+    entity: new Map<string, { name: string; slug: string }>([
+      ...methodRows.map((r) => [`method:${r.id}`, r] as const),
+      ...taskRows.map((r) => [`task:${r.id}`, r] as const),
+    ]),
+    methodDef: new Map(methodDefs.map((d) => [d.methodId, d.vector])),
+  };
+}
 
-  const links: EntityLink[] = [
-    ...methodLinks.map((l) => ({ ...l, kind: "method" as const })),
-    ...taskLinks.map((l) => ({ ...l, kind: "task" as const })),
-  ];
+/** 링크 → "kind:entityId" 별 논문 id 목록. */
+function linkedByEntity(links: readonly Pick<EntityLink, "paperId" | "kind" | "entityId">[]): Map<string, string[]> {
   const linked = new Map<string, string[]>();
   for (const l of links) {
     const key = `${l.kind}:${l.entityId}`;
     linked.set(key, [...(linked.get(key) ?? []), l.paperId]);
   }
-  const entity = new Map<string, { name: string; slug: string }>([
-    ...methodRows.map((r) => [`method:${r.id}`, r] as const),
-    ...taskRows.map((r) => [`task:${r.id}`, r] as const),
-  ]);
-  const methodDef = new Map(methodDefs.map((d) => [d.methodId, d.vector]));
+  return linked;
+}
 
-  const inputs: AnchorInput[] = rows.map((r) => {
-    const key = `${r.kind}:${r.entityId}`;
-    const e = entity.get(key);
-    const base = { id: r.id, kind: r.kind, entityId: r.entityId, position: r.position };
-    // 대상 없음·비활성(R1): 재료를 비워 noMaterial로 만들고, slug는 ""로 둔다(범례 T7이 링크 대신 텍스트로 보인다).
-    if (!e) return { ...base, name: MISSING_NAME[r.kind], slug: "", linkedPaperIds: [], defVector: null };
-    const defVector = r.kind === "method" ? methodDef.get(r.entityId) ?? null : r.defModel === model ? r.defVector ?? null : null;
-    return { ...base, name: e.name, slug: e.slug, linkedPaperIds: linked.get(key) ?? [], defVector };
-  });
+/**
+ * 앵커 입력 하나를 조립한다 — 앵커 행(로더)과 미리보기 후보(loadCandidateInput)의 **한 벌**.
+ * 정의 벡터: 개념은 method_embeddings(같은 모델), 태스크는 행의 def_vector(def_model이 같을 때만 — 후보는 행이 없어 null).
+ */
+function assembleInput(
+  r: { id: string; kind: AnchorKind; entityId: string; position: number; defVector: number[] | null; defModel: string | null },
+  m: InputMaterial,
+): AnchorInput {
+  const key = `${r.kind}:${r.entityId}`;
+  const e = m.entity.get(key);
+  const base = { id: r.id, kind: r.kind, entityId: r.entityId, position: r.position };
+  // 대상 없음·비활성(R1): 재료를 비워 noMaterial로 만들고, slug는 ""로 둔다(범례 T7이 링크 대신 텍스트로 보인다).
+  if (!e) return { ...base, name: MISSING_NAME[r.kind], slug: "", linkedPaperIds: [], defVector: null };
+  const defVector = r.kind === "method" ? m.methodDef.get(r.entityId) ?? null : r.defModel === m.model ? r.defVector ?? null : null;
+  return { ...base, name: e.name, slug: e.slug, linkedPaperIds: m.linked.get(key) ?? [], defVector };
+}
+
+export async function loadPaperAnchors(db: Db, anchorRows?: readonly AnchorRow[]): Promise<AnchorsView> {
+  const model = embedModelName();
+  const rows = anchorRows ?? await listAnchors(db);
+
+  const [embRows, methodLinks, taskLinks, material] = await Promise.all([
+    db.select({ paperId: embeddings.paperId, vector: embeddings.vector }).from(embeddings).where(eq(embeddings.model, model)),
+    db.select({ paperId: paperMethods.paperId, entityId: paperMethods.methodId, name: methods.name, slug: methods.slug })
+      .from(paperMethods).innerJoin(methods, eq(methods.id, paperMethods.methodId)).where(eq(methods.status, "active")),
+    db.select({ paperId: paperTasks.paperId, entityId: paperTasks.taskId, name: tasks.name, slug: tasks.slug })
+      .from(paperTasks).innerJoin(tasks, eq(tasks.id, paperTasks.taskId)),
+    readEntityMaterial(db, rows, model),
+  ]);
+
+  const links: EntityLink[] = [
+    ...methodLinks.map((l) => ({ ...l, kind: "method" as const })),
+    ...taskLinks.map((l) => ({ ...l, kind: "task" as const })),
+  ];
+  const linked = linkedByEntity(links);
+  const inputs: AnchorInput[] = rows.map((r) => assembleInput(r, { ...material, linked, model }));
 
   const paperVectors = new Map<string, number[]>();
   for (const r of embRows) if (Array.isArray(r.vector) && r.vector.length > 0) paperVectors.set(r.paperId, r.vector);
@@ -109,8 +137,30 @@ export async function loadPaperAnchors(db: Db, anchorRows?: readonly AnchorRow[]
     anchors: out.anchors, byPaper, overlaps: out.overlaps,
     proposals: promotionProposals(out.residualIds, links, inputs, PROPOSAL_LIMIT, { totalPapers: paperVectors.size, linkedTotal }),
     residualCount: out.residualIds.length, paperCount: paperVectors.size,
-    assign: out,
+    assign: out, inputs, paperVectors,
   };
+}
+
+/**
+ * 승격 미리보기 후보 하나의 앵커 입력(/anchors 1부) — 조립은 앵커 행과 같은 assembleInput이다. 논문 벡터는 다시 읽지 않는다
+ * (호출자가 같은 요청의 view.paperVectors를 넘긴다). 이 후보의 링크(활성 개념·태스크)와 정의 임베딩만 읽는다.
+ * id는 "candidate:kind:entityId"(앵커 행 id와 겹치지 않는다), position은 0 — 끝 자리는 previewPromotion이 정한다.
+ * 엔티티가 없거나 비활성 개념이면 null(API 404).
+ */
+export async function loadCandidateInput(db: Db, kind: AnchorKind, entityId: string): Promise<AnchorInput | null> {
+  const model = embedModelName();
+  const [material, linkRows] = await Promise.all([
+    readEntityMaterial(db, [{ kind, entityId }], model),
+    kind === "method"
+      ? db.select({ paperId: paperMethods.paperId }).from(paperMethods).where(eq(paperMethods.methodId, entityId))
+      : db.select({ paperId: paperTasks.paperId }).from(paperTasks).where(eq(paperTasks.taskId, entityId)),
+  ]);
+  if (!material.entity.has(`${kind}:${entityId}`)) return null;
+  const linked = linkedByEntity(linkRows.map((l) => ({ paperId: l.paperId, kind, entityId })));
+  return assembleInput(
+    { id: `candidate:${kind}:${entityId}`, kind, entityId, position: 0, defVector: null, defModel: null },
+    { ...material, linked, model },
+  );
 }
 
 /** 논문 하나의 앵커. 벡터 없는 논문(R3)이나 모르는 id에는 잔여 기본값(회색·이름 없음)을 준다. 호출자가 고쳐도 번지지 않게 매번 새 객체를 만든다. */

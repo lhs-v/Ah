@@ -5,6 +5,7 @@
  * - Map 형상 · 태스크 def_vector가 null이거나 모델이 다른 경로
  * - 대상 없는 앵커(R1 — slug "" · noMaterial) · 벡터 없는 논문(R3)
  * - 앵커 0이면 전부 잔여 + 제안
+ * - 미리보기 재료(/anchors 1부): view.inputs·view.paperVectors 노출 · loadCandidateInput(후보 하나의 AnchorInput — 앵커 조립과 같은 규칙)
  */
 import { describe, it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -12,7 +13,7 @@ import { eq } from "drizzle-orm";
 import { anchors, embeddings, methodEmbeddings, methods, paperMethods, papers, paperTasks, tasks } from "@/db/schema";
 import { createTestDb } from "../helpers/db";
 import { embedModelName } from "@/embeddings/model";
-import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
+import { loadCandidateInput, loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
 import { ANCHOR_HUES, RESIDUAL_HUE } from "@/anchors/palette";
 
 const VEC: Record<string, number[]> = { pA: [1, 0, 0], pB: [0, 1, 0], pC: [0, 0, 1], pD: [0.6, 0.8, 0] };
@@ -112,5 +113,28 @@ describe("loadPaperAnchors", () => {
     expect(v.anchors.map((a) => [a.name, a.slug, a.noMaterial])).toEqual([
       ["(삭제된 개념)", "", true], ["(삭제된 개념)", "", true], ["Lonely", "lonely", false], ["(삭제된 태스크)", "", true],
     ]);
+  });
+  it("미리보기 재료 — view.inputs = assign에 넣은 앵커 입력(position 순) · view.paperVectors = 현재 모델 벡터(R12)", async () => {
+    const { db, id, alpha, beta } = await world();
+    const [a0] = await db.insert(anchors).values({ kind: "method", entityId: alpha.id, position: 0 }).returning();
+    await db.insert(anchors).values({ kind: "task", entityId: beta.id, position: 1 });
+    const v = await loadPaperAnchors(db);
+    expect(v.inputs.map((i) => [i.name, i.position, i.linkedPaperIds])).toEqual([["Alpha", 0, [id.pA]], ["Beta", 1, [id.pB]]]);
+    expect(v.inputs[0].id).toBe(a0.id);
+    expect([...v.paperVectors.keys()].sort()).toEqual([id.pA, id.pB, id.pC, id.pD].sort());
+    expect(v.paperVectors.get(id.pD)).toEqual(VEC.pD);
+  });
+
+  it("loadCandidateInput — 개념(활성 링크 + 같은 모델 정의 임베딩)·태스크(링크 · 정의 없음) · 없음·비활성이면 null", async () => {
+    const { db, model, id, gamma, beta } = await world();
+    await db.insert(methodEmbeddings).values({ methodId: gamma.id, model, vector: [0, 0, 1], textHash: "h" });
+    const m = await loadCandidateInput(db, "method", gamma.id);
+    expect(m).toMatchObject({ kind: "method", entityId: gamma.id, name: "Gamma", slug: "gamma", linkedPaperIds: [id.pC], defVector: [0, 0, 1] });
+    const t = await loadCandidateInput(db, "task", beta.id);
+    expect(t).toMatchObject({ kind: "task", entityId: beta.id, name: "Beta", slug: "beta", linkedPaperIds: [id.pB], defVector: null });
+    const [merged] = await db.insert(methods).values({ slug: "gone", name: "Gone", status: "merged" }).returning();
+    expect(await loadCandidateInput(db, "method", merged.id)).toBeNull();
+    expect(await loadCandidateInput(db, "task", randomUUID())).toBeNull();
+    expect(await loadCandidateInput(db, "method", beta.id)).toBeNull(); // 종류가 다르면 없는 것
   });
 });
