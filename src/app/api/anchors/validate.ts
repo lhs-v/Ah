@@ -18,3 +18,12 @@ export function parseAnchorOrder(body: unknown): string[] | null {
   if (!Array.isArray(ids) || ids.length > ANCHOR_MAX || !ids.every(isUuid) || new Set(ids).size !== ids.length) return null;
   return ids as string[];
 }
+
+/** 미리보기 질의(GET /api/anchors/preview?kind=&entityId=) — 틀린 인자 이름을 그대로 돌려준다(400 {error:"kind"|"entity_id"}). kind를 먼저 본다. */
+export function parseAnchorPreviewQuery(sp: URLSearchParams): { kind: AnchorKind; entityId: string } | { error: "kind" | "entity_id" } {
+  const kind = sp.get("kind");
+  const entityId = sp.get("entityId");
+  if (!(ANCHOR_KINDS as readonly unknown[]).includes(kind)) return { error: "kind" };
+  if (!isUuid(entityId)) return { error: "entity_id" };
+  return { kind: kind as AnchorKind, entityId };
+}
