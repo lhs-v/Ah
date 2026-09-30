@@ -179,6 +179,7 @@ export function AnchorsClient({ initial }: { initial: AnchorsState }) {
   const [msg, setMsg] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<{ q: string; items: PaletteItem[] } | null>(null);
+  const [searchRev, setSearchRev] = useState(0); // 내리기·올리기 성공 뒤 +1 — 후보 목록(이미 앵커 제외)을 다시 조회
   const [selected, setSelected] = useState<AnchorPick | null>(null);
   const [preview, setPreview] = useState<AnchorPreview | null>(null);
   const [previewMsg, setPreviewMsg] = useState<string | null>(null);
@@ -202,7 +203,7 @@ export function AnchorsClient({ initial }: { initial: AnchorsState }) {
       });
     }, SEARCH_DELAY);
     return () => { clearTimeout(timer); ctrl.abort(); };
-  }, [query]);
+  }, [query, searchRev]);
   const hits = found != null && found.q === query.trim() ? found.items : null; // 지금 질의의 응답만
 
   const loadPreview = useCallback((p: AnchorPick) => {
@@ -226,6 +227,7 @@ export function AnchorsClient({ initial }: { initial: AnchorsState }) {
     setMsg(null);
     const ok = await anchorMutate(op, { reload, onError: setMsg });
     setBusy(false);
+    if (ok) setSearchRev((n) => n + 1); // 앵커 집합이 바뀌면 검색 결과(이미 앵커 제외)도 낡는다 — 현재 질의 재조회
     if (ok && promoted) { previewCtrl.current?.abort(); setSelected(null); setPreview(null); setPreviewMsg(null); return; }
     if (selected) loadPreview(selected); // 앵커가 바뀌면 소속·잔여·겹침 숫자도 바뀐다 — 고른 후보를 다시 잰다
   }

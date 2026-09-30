@@ -16,11 +16,11 @@ import type { Proposal } from "@/anchors/proposals";
 import type { PromotionPreview } from "@/anchors/preview";
 import type { PaletteItem } from "@/app/api/palette/route";
 
-// from: 이 엔티티 페이지 경로 — full 안내의 지도 링크에 ?from=을 싣는다(audit A90). 없으면 싣지 않는다.
+// from: 이 엔티티 페이지 경로 — full 안내의 /anchors 링크에 ?from=을 싣는다(audit A90). 없으면 싣지 않는다.
 export type AnchorToggleProps = { kind: AnchorKind; entityId: string; anchorId: string | null; full: boolean; from?: string };
 export type AnchorToggleView = { action: "add" | "remove"; label: string; disabled: boolean; hint: string | null };
 
-export const ANCHOR_FULL_HINT = `앵커 ${ANCHOR_MAX}개 — 지도 범례에서 하나 내리세요`; // 감사 B5: 옆 링크 "지도 범례 열기 →"와 같은 말
+export const ANCHOR_FULL_HINT = `앵커 ${ANCHOR_MAX}개 — 앵커 관리에서 하나 내리세요`; // 감사 B5: 옆 링크 "앵커 관리 열기 →"와 같은 말
 
 /** 서버(페이지)가 부른다 — `listAnchors` 행(구조만 받는다: DB 타입 비의존)에서 이 엔티티의 토글 상태. */
 export function anchorToggleProps(

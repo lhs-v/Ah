@@ -26,10 +26,10 @@ describe("AnchorToggle", () => {
     expect(html).toContain(">앵커에서 내리기<");
     expect(html).not.toContain("disabled");
   });
-  it("앵커 아님·full — 비활성 + /graph 안내 링크", () => {
+  it("앵커 아님·full — 비활성 + /anchors 안내 링크", () => {
     const html = render({ kind: "task", entityId: id, anchorId: null, full: true });
     expect(html).toMatch(/<button[^>]*disabled/);
     expect(html).toContain(ANCHOR_FULL_HINT);
-    expect(html).toContain('href="/graph"');
+    expect(html).toContain('href="/anchors"');
   });
 });

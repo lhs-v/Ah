@@ -62,11 +62,11 @@ describe("?from 발신 — 앵커 범례·토글", () => {
     expect(html).toContain('href="/concepts/cot?from=%2Fgraph%3Fmode%3Dcluster"');
   });
 
-  it("앵커 토글의 full 안내 — '지도 범례 열기 →'가 엔티티 경로를 싣는다", () => {
+  it("앵커 토글의 full 안내 — '앵커 관리 열기 →'가 엔티티 경로를 싣는다", () => {
     const rows = Array.from({ length: 6 }, (_, i) => ({ id: `a${i}`, kind: "task" as const, entityId: `e${i}` }));
     const html = wrap(<AnchorToggle {...anchorToggleProps(rows, "method", "m9", "/concepts/cot")} />);
-    expect(html).toContain("지도 범례 열기 →");
-    expect(html).toContain('href="/graph?from=%2Fconcepts%2Fcot"');
+    expect(html).toContain("앵커 관리 열기 →");
+    expect(html).toContain('href="/anchors?from=%2Fconcepts%2Fcot"');
     expect(html).not.toContain("/graph 열기");
   });
 });
