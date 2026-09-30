@@ -49,8 +49,10 @@ describe("앵커 분포 로더 — paperIds·anchorShare·dominantKey·lastYear"
     expect(by.get("mix")!.anchorShare).toEqual([2 / 3, 1 / 3]);
     expect(by.get("mix")!.dominantKey).toBe(s.alpha);
     expect(by.get("mix")!.lastYear).toBe(2024);
-    expect(by.get("res")!).toMatchObject({ anchorShare: [], dominantKey: RESIDUAL_ANCHOR.key, lastYear: 2025 });
-    expect(by.get("zero")!).toMatchObject({ paperIds: [], anchorShare: [], dominantKey: RESIDUAL_ANCHOR.key, lastYear: null });
+    expect(by.get("mix")!.anchored).toBe(3);
+    expect(by.get("res")!).toMatchObject({ anchorShare: [], anchored: 0, dominantKey: RESIDUAL_ANCHOR.key, lastYear: 2025 });
+    // 0편은 분포 밖 — dominantKey null(레일 칩·필터 밖, "전체"에만)
+    expect(by.get("zero")!).toMatchObject({ paperIds: [], anchorShare: [], anchored: 0, dominantKey: null, lastYear: null });
   });
 
   it("authorList — 문턱(3편+) 현행 · beta 우세 저자 · view 생략 시 로더가 스스로 읽는다", async () => {
@@ -69,6 +71,7 @@ describe("앵커 분포 로더 — paperIds·anchorShare·dominantKey·lastYear"
     const [a, b] = list;
     expect(a.paperIds).toHaveLength(4);
     expect(a.anchorShare).toEqual([2 / 3, 1 / 3]); // 분모 = 앵커 있는 3편(R 제외)
+    expect(a.anchored).toBe(3);
     expect(a.dominantKey).toBe(s.alpha);
     expect(a.lastYear).toBe(2025);
     expect(b.anchorShare).toEqual([1 / 3, 2 / 3]);
@@ -97,6 +100,7 @@ describe("앵커 분포 로더 — paperIds·anchorShare·dominantKey·lastYear"
     expect(sorted(by.get("neurips")!.paperIds)).toEqual(sorted([s.A1.id, s.A2.id]));
     expect(by.get("neurips")!).toMatchObject({ anchorShare: [1, 0], dominantKey: s.alpha, lastYear: 2023 });
     expect(by.get("icml")!).toMatchObject({ anchorShare: [0, 1], dominantKey: s.beta, lastYear: 2024 });
-    expect(by.get(NONE_SLUG)!).toMatchObject({ paperCount: 2, paperIds: [], anchorShare: [], dominantKey: null, lastYear: 2025 });
+    expect(by.get("neurips")!.anchored).toBe(2);
+    expect(by.get(NONE_SLUG)!).toMatchObject({ paperCount: 2, paperIds: [], anchorShare: [], anchored: 0, dominantKey: null, lastYear: 2025 });
   });
 });

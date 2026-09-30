@@ -645,7 +645,10 @@ export type BenchmarkListItem = {
   name: string;
   count: number; // 내 서재에서 이 벤치마크를 쓴 논문 수(distinct)
   topTitle: string | null; // 대표작(피인용 최대 1편 제목 — taskTree와 같은 결정론)
-} & AnchorDistFields; // 앵커 분포 레일(2단계) — 링크 논문(paper_benchmarks) 기준
+} & Omit<AnchorDistFields, "dominantKey"> & {
+  /** 주 앵커 키(anchorId | residual). 0편 벤치마크는 null — 분포가 없어 레일 칩·필터 밖("전체"에만 — /venues 미게재 행과 같은 규칙). */
+  dominantKey: string | null;
+}; // 앵커 분포 레일(2단계) — 링크 논문(paper_benchmarks) 기준
 
 /**
  * active 벤치마크 전량(0편 포함), 편수 내림 → 이름 오름.
@@ -689,14 +692,19 @@ export async function benchmarkList(db: Db, view?: AnchorsView): Promise<Benchma
   }
 
   return rows
-    .map((b) => ({
-      benchmarkId: b.benchmarkId,
-      slug: b.slug,
-      name: b.name,
-      count: agg.get(b.benchmarkId)?.papers.size ?? 0,
-      topTitle: agg.get(b.benchmarkId)?.top?.title ?? null,
-      ...anchorDistFields(agg.get(b.benchmarkId)?.papers ?? [], agg.get(b.benchmarkId)?.years ?? [], v),
-    }))
+    .map((b) => {
+      const a = agg.get(b.benchmarkId);
+      const dist = anchorDistFields(a?.papers ?? [], a?.years ?? [], v);
+      return {
+        benchmarkId: b.benchmarkId,
+        slug: b.slug,
+        name: b.name,
+        count: a?.papers.size ?? 0,
+        topTitle: a?.top?.title ?? null,
+        ...dist,
+        dominantKey: a == null || a.papers.size === 0 ? null : dist.dominantKey, // 0편 = 분포 밖
+      };
+    })
     .sort((a, b) => b.count - a.count || cmpStr(a.name, b.name));
 }
 

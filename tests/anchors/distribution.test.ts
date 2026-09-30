@@ -3,7 +3,7 @@
  * view는 byPaper·anchors만 읽으므로 그 둘만 채운 최소 픽스처를 쓴다.
  */
 import { describe, it, expect } from "vitest";
-import { anchorDistFields, anchorShareBy, dominantAnchorKey, entityAnchorShare } from "@/anchors/distribution";
+import { anchorDistFields, anchorShareBy, dominantAnchorKey, entityAnchorShare, rowShare } from "@/anchors/distribution";
 import type { AnchorsView, PaperAnchor } from "@/anchors/load";
 import { ANCHOR_HUES, RESIDUAL_ANCHOR } from "@/anchors/palette";
 
@@ -45,8 +45,17 @@ describe("entityAnchorShare · dominantAnchorKey", () => {
   it("anchorDistFields — paperIds distinct · lastYear = 연도 최대(null 건너뜀) · 주 앵커 키", () => {
     const v = view({ p1: "b", p2: "a", p3: "b" });
     expect(anchorDistFields(["p1", "p2", "p3", "p1"], [2021, null, 2024, 2019], v)).toEqual({
-      paperIds: ["p1", "p2", "p3"], anchorShare: [1 / 3, 2 / 3], dominantKey: "b", lastYear: 2024,
+      paperIds: ["p1", "p2", "p3"], anchorShare: [1 / 3, 2 / 3], anchored: 3, dominantKey: "b", lastYear: 2024,
     });
-    expect(anchorDistFields([], [], v)).toEqual({ paperIds: [], anchorShare: [], dominantKey: RESIDUAL_ANCHOR.key, lastYear: null });
+    expect(anchorDistFields([], [], v)).toEqual({ paperIds: [], anchorShare: [], anchored: 0, dominantKey: RESIDUAL_ANCHOR.key, lastYear: null });
+  });
+
+  it("rowShare — /concepts 규칙(분모 = 링크 논문 전체): share × anchored / total, 나머지는 잔여", () => {
+    const v = view({ p1: "b", p2: "b", p3: "a", p4: null });
+    const r = entityAnchorShare(["p1", "p2", "p3", "p4"], v);
+    expect(rowShare(r.share, r.anchored, r.total)).toEqual([0.25, 0.5]);
+    expect(rowShare([0, 1], 1, 20)).toEqual([0, 0.05]); // 1/20편 — 9/10편(0.9)보다 낮게 선다
+    expect(rowShare([], 0, 5)).toEqual([]);
+    expect(rowShare([1], 1, 0)).toEqual([]);
   });
 });

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
+import { rowShare } from "@/anchors/distribution";
 import { cmpStr } from "@/lib/cmp";
 import {
   AnchorRail,
@@ -13,6 +14,8 @@ import {
 // 앵커 분포 레일(2단계 2026-09-30 — /benchmarks·/authors·/institutions·/venues). 서버 컴포넌트, JS 없음.
 // 태스크·개념처럼 절로 나누지 않는다: 항목마다 앵커 분포(anchors/distribution — 엔티티 지도와 같은 규칙)와 주 앵커가 있고,
 // 레일(anchor-sections의 AnchorRail 그대로)은 주 앵커로 거르고 목록은 절 없이 **한 줄**이다.
+//  - 막대·앵커 비율순은 listShare(= rowShare — /concepts 규칙: 분모 = 링크 논문 전체, 나머지는 잔여 회색)로 잰다.
+//    주 앵커(칩·필터)는 분모와 무관한 argmax라 로더의 dominantKey 그대로다.
 //  - 칩 = 전체 · 앵커(position 순) · 잔여. 개수 = 주 앵커가 그 칩인 항목 수, 비율 바 = 그 항목들의 편수 합 / 분포 항목 편수 합.
 //  - 정렬 = 편수순 | 최근 사용순 | 앵커 비율순(?sort=anchor — 고른 앵커의 비율 desc, 전체·잔여에서는 비활성 → 편수순).
 //  - "1편 항목 포함"(?all)은 숨긴다 — 네 목록 모두 1편 접힘이 없다(저자 3편 문턱은 프로필 대상 정의라 풀지 않는다).
@@ -24,6 +27,11 @@ export const ANCHOR_DIST_SORTS: readonly SectionSort[] = ["papers", "recent", "a
 export type DistAnchor = { id: string; name: string; hue: string };
 /** 행에서 레일이 읽는 칸. papers = 편수(칩 비율 바·편수순), year = 최근 연도(최근 사용순). */
 export type DistKey = { name: string; papers: number; year: number | null; anchorShare: readonly number[]; dominantKey: string | null };
+
+/** 행 막대·앵커 비율순 재료 — 로더 anchorShare(앵커 있는 논문 기준)를 링크 논문 전체 기준으로(rowShare). */
+export function listShare(it: { anchorShare: readonly number[]; anchored: number; paperIds: readonly string[] }): number[] {
+  return rowShare(it.anchorShare, it.anchored, it.paperIds.length);
+}
 
 /** 칩(앵커 position 순 → 잔여)과 분모. total = 전체 항목 수(분포 밖 포함), totalPapers = 분포 항목 편수 합. */
 export function anchorDistChips<T>(items: readonly T[], anchors: readonly DistAnchor[], get: (item: T) => DistKey): {
@@ -98,8 +106,10 @@ export function AnchorDistList<T>(props: {
   summary: readonly string[];
   head?: ReactNode;
   after?: ReactNode;
+  /** 주면 머리 줄·행을 role="table"(aria-label)로 감싼다 — 행·칸 role은 페이지 렌더러가 붙인다(/authors grid 행). */
+  tableLabel?: string;
 }) {
-  const { basePath, view, anchors, items, get, render, summary, head, after } = props;
+  const { basePath, view, anchors, items, get, render, summary, head, after, tableLabel } = props;
   const { chips, total, totalPapers } = anchorDistChips(items, anchors, get);
   const rows = anchorDistRows(items, view, anchors, get);
   return (
@@ -117,10 +127,10 @@ export function AnchorDistList<T>(props: {
       {rows.length === 0 ? (
         <p style={{ color: "var(--muted)" }}>해당 앵커가 주 앵커인 항목이 없습니다.</p>
       ) : (
-        <>
+        <div role={tableLabel ? "table" : undefined} aria-label={tableLabel}>
           {head}
           <SectionRows rows={rows} render={render} />
-        </>
+        </div>
       )}
       {after}
     </AnchorRail>

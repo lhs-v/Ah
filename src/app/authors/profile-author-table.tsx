@@ -11,7 +11,7 @@ import { withFrom } from "@/app/nav-back";
 import { fmtAbs } from "@/app/format-time";
 import { identityBadge } from "@/app/authors/author-labels";
 import { ShareBar, sectionHref, type SectionView } from "@/app/anchor-sections";
-import { AnchorDistList, AnchorDot, type DistAnchor, type DistKey } from "@/app/anchor-dist";
+import { AnchorDistList, AnchorDot, listShare, type DistAnchor, type DistKey } from "@/app/anchor-dist";
 
 const BASE = "/authors";
 const COLUMNS = "9px minmax(0, 1.4fr) 40px 36px 72px minmax(0, 1fr) minmax(0, 1.3fr)";
@@ -19,38 +19,42 @@ const cell: React.CSSProperties = { padding: "4px 0", minWidth: 0 };
 const muted: React.CSSProperties = { color: "var(--muted)" };
 
 const keyOf = (r: AuthorListItem): DistKey => ({
-  name: r.name, papers: r.libraryPaperCount, year: r.lastYear, anchorShare: r.anchorShare, dominantKey: r.dominantKey,
+  name: r.name, papers: r.libraryPaperCount, year: r.lastYear, anchorShare: listShare(r), dominantKey: r.dominantKey,
 });
 
 function Head() {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: COLUMNS, columnGap: 8, fontSize: 13, ...muted, borderBottom: "1px solid var(--border)", padding: "0 8px" }}>
-      <span />
-      <span style={cell}>이름</span>
-      <span style={{ ...cell, textAlign: "right" }}>편수</span>
-      <span style={{ ...cell, textAlign: "right" }}>h</span>
-      <span style={cell}>앵커</span>
-      <span style={cell}>정체성</span>
-      <span style={cell}>마지막 갱신</span>
+    <div role="row" style={{ display: "grid", gridTemplateColumns: COLUMNS, columnGap: 8, fontSize: 13, ...muted, borderBottom: "1px solid var(--border)", padding: "0 8px" }}>
+      <span role="columnheader" aria-label="주 앵커" />
+      <span role="columnheader" style={cell}>이름</span>
+      <span role="columnheader" style={{ ...cell, textAlign: "right" }}>편수</span>
+      <span role="columnheader" style={{ ...cell, textAlign: "right" }}>h</span>
+      <span role="columnheader" style={cell}>앵커</span>
+      <span role="columnheader" style={cell}>정체성</span>
+      <span role="columnheader" style={cell}>마지막 갱신</span>
     </div>
   );
 }
 
 function Row({ r, anchors, selfPath }: { r: AuthorListItem; anchors: readonly DistAnchor[]; selfPath: string }) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: COLUMNS, columnGap: 8, alignItems: "baseline", fontSize: 13, borderBottom: "1px solid var(--border)", padding: "0 8px" }}>
-      <AnchorDot dominantKey={r.dominantKey} anchors={anchors} />
-      <span style={{ ...cell, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+    <div role="row" style={{ display: "grid", gridTemplateColumns: COLUMNS, columnGap: 8, alignItems: "baseline", fontSize: 13, borderBottom: "1px solid var(--border)", padding: "0 8px" }}>
+      <span role="cell" style={{ display: "flex", alignSelf: "center" }}>
+        <AnchorDot dominantKey={r.dominantKey} anchors={anchors} />
+      </span>
+      <span role="cell" style={{ ...cell, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
         <Link href={withFrom(ENTITY_PAGE_HREF.author(r.slug), selfPath)} style={{ color: "var(--text)" }}>{r.name}</Link>
       </span>
-      <span style={{ ...cell, textAlign: "right" }}>{r.libraryPaperCount}</span>
-      <span style={{ ...cell, textAlign: "right", ...muted }}>{r.hIndex ?? "—"}</span>
-      <ShareBar share={r.anchorShare} anchors={anchors} />
-      <span style={{ ...cell, ...muted }}>
+      <span role="cell" style={{ ...cell, textAlign: "right" }}>{r.libraryPaperCount}</span>
+      <span role="cell" style={{ ...cell, textAlign: "right", ...muted }}>{r.hIndex ?? "—"}</span>
+      <span role="cell" style={{ display: "flex", alignSelf: "center" }}>
+        <ShareBar share={listShare(r)} anchors={anchors} />
+      </span>
+      <span role="cell" style={{ ...cell, ...muted }}>
         {identityBadge(r.identityVerdict)}
         {r.verifyAttempts >= 3 && <span style={{ marginLeft: 6, color: "var(--err)" }}>3회 실패</span>}
       </span>
-      <span style={{ ...cell, ...muted }}>
+      <span role="cell" style={{ ...cell, ...muted }}>
         {r.lastReviewedAt ? fmtAbs(r.lastReviewedAt) : "—"}
         {r.refreshRequestedAt && <span style={{ marginLeft: 6, color: "var(--accent-teal)" }}>● 갱신 요청됨</span>}
       </span>
@@ -80,6 +84,7 @@ export function ProfileAuthorTable(props: { rows: AuthorListItem[]; anchors: rea
       get={keyOf}
       summary={[`프로필 저자 ${rows.length}`, `검증 ${verified}`, `미검증 ${rows.length - verified}`]}
       head={<Head />}
+      tableLabel="프로필 저자"
       render={(r) => <Row r={r} anchors={anchors} selfPath={selfPath} />}
       after={after}
     />

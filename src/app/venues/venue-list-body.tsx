@@ -3,7 +3,7 @@ import type { VenueLensRow } from "@/insights/venue-lens";
 import { NONE_SLUG } from "@/insights/venue-constants";
 import { withFrom } from "@/app/nav-back";
 import { ShareBar, sectionHref, type SectionView } from "@/app/anchor-sections";
-import { AnchorDistList, AnchorDot, type DistAnchor, type DistKey } from "@/app/anchor-dist";
+import { AnchorDistList, AnchorDot, listShare, type DistAnchor, type DistKey } from "@/app/anchor-dist";
 
 // /venues 본문(§9 → 앵커 분포 레일 2단계) — page.tsx가 async라 동기 본문으로 내렸다(렌더 테스트 경계).
 // 행 = 주 앵커 색점 · 약칭·비고 · 유형 · 앵커 비율 막대 · 편수 · 하중 공급 % · 서재/지도 딥링크(기존 칸에 점·막대만 더함).
@@ -13,7 +13,7 @@ const BASE = "/venues";
 const KIND_LABEL: Record<string, string> = { conference: "학회", journal: "저널", workshop: "워크숍", other: "기타" };
 
 const keyOf = (r: VenueLensRow): DistKey => ({
-  name: r.shortName, papers: r.paperCount, year: r.lastYear, anchorShare: r.anchorShare, dominantKey: r.dominantKey,
+  name: r.shortName, papers: r.paperCount, year: r.lastYear, anchorShare: listShare(r), dominantKey: r.dominantKey,
 });
 
 function Head() {
@@ -54,7 +54,7 @@ function Row({ r, anchors, selfPath }: { r: VenueLensRow; anchors: readonly Dist
       </span>
       <span style={{ flex: "0 0 44px", fontSize: 12, color: "var(--muted)" }}>{r.kind ? KIND_LABEL[r.kind] : "—"}</span>
       <span style={{ flex: "0 0 72px", display: "flex" }}>
-        {r.dominantKey == null ? <span style={{ fontSize: 12, color: "var(--muted)" }}>—</span> : <ShareBar share={r.anchorShare} anchors={anchors} />}
+        {r.dominantKey == null ? <span style={{ fontSize: 12, color: "var(--muted)" }}>—</span> : <ShareBar share={listShare(r)} anchors={anchors} />}
       </span>
       <span style={{ flex: "0 0 48px", fontSize: 13, color: "var(--text)", textAlign: "right" }}>{r.paperCount}편</span>
       <span style={{ flex: "0 0 56px", fontSize: 13, textAlign: "right", color: r.loadPct > 0 ? "var(--text)" : "var(--muted)" }}>{r.loadPct}%</span>
@@ -87,7 +87,7 @@ export function VenueListBody({ rows, anchors, view }: { rows: VenueLensRow[]; a
       after={
         <p style={{ fontSize: 11, color: "var(--muted)", marginTop: 10 }}>
           하중 공급 % = 내 하중(load) 인용 간선의 피인용측이 그 출처인 비율(편수 비례 아님). 앵커 막대 = 그 출처 논문의 1순위 앵커 비율
-          (앵커 있는 논문 기준) — 미게재는 출처가 아니라 분포에서 뺐습니다.
+          (회색 = 잔여) — 미게재는 출처가 아니라 분포에서 뺐습니다.
           미게재 행의 지도 보기는 <code>?venue={NONE_SLUG}</code> — 라벨 없는 논문만 밝힙니다.
         </p>
       }

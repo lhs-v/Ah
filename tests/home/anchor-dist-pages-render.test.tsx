@@ -30,6 +30,9 @@ const anchors: DistAnchor[] = [
   { id: "a1", name: "Beta", hue: ANCHOR_HUES[1] },
 ];
 const R = RESIDUAL_ANCHOR.key;
+/** 링크 논문 n편 id — 로더처럼 paperIds.length = 링크 편수(rowShare 분모). anchored 기본 = 분포가 있으면 전부. */
+const ids = (n: number) => Array.from({ length: n }, (_, i) => `p${i}`);
+const dist = (n: number, anchorShare: number[], anchored?: number) => ({ paperIds: ids(n), anchorShare, anchored: anchored ?? (anchorShare.length ? n : 0) });
 
 /** 좁은 폭 칩 줄의 개수 — `<a href="{base}?anchor=key" …>이름<span …>N</span>`. */
 const chipCount = (html: string, base: string, key: string, name: string) => {
@@ -70,23 +73,45 @@ describe("anchorDistChips · anchorDistRows(순수)", () => {
 });
 
 // ── /benchmarks ──────────────────────────────────────────────────────────────
-const bm = (slug: string, count: number, anchorShare: number[], dominantKey: string, lastYear: number | null = 2024): BenchmarkListItem => ({
-  benchmarkId: slug, slug, name: slug.toUpperCase(), count, topTitle: `${slug} top`, paperIds: [], anchorShare, dominantKey, lastYear,
+const bm = (slug: string, count: number, anchorShare: number[], dominantKey: string | null, lastYear: number | null = 2024): BenchmarkListItem => ({
+  benchmarkId: slug, slug, name: slug.toUpperCase(), count, topTitle: `${slug} top`, ...dist(count, anchorShare), dominantKey, lastYear,
 });
-const bms = [bm("mmlu", 5, [0.6, 0.4], "a0"), bm("gsm", 3, [0.9, 0.1], "a0"), bm("coco", 4, [0, 1], "a1"), bm("zero", 0, [], R, null)];
+// zero = 0편(로더가 dominantKey null) · lone = 1편 전부 잔여
+const bms = [bm("mmlu", 5, [0.6, 0.4], "a0"), bm("gsm", 3, [0.9, 0.1], "a0"), bm("coco", 4, [0, 1], "a1"), bm("lone", 1, [], R), bm("zero", 0, [], null, null)];
 
 describe("BenchmarkListBody", () => {
   it("칩 개수 = 주 앵커 항목 수 · 행에 막대(aria-label)·색점 · 앵커 비율순은 필터 없으면 비활성", () => {
     const html = wrap(<BenchmarkListBody list={bms} anchors={anchors} view={V()} />);
     expect(chipCount(html, "/benchmarks", "a0", "Alpha")).toBe(2);
     expect(chipCount(html, "/benchmarks", "a1", "Beta")).toBe(1);
-    expect(chipCount(html, "/benchmarks", R, RESIDUAL_ANCHOR.name)).toBe(1);
+    expect(chipCount(html, "/benchmarks", R, RESIDUAL_ANCHOR.name)).toBe(1); // lone만 — 0편 zero는 분포 밖
     expect(html).toContain('aria-label="Alpha 60% · Beta 40%"');
     expect(html).toContain('data-dominant="a1"');
     expect(html).toContain('aria-disabled="true"');
     expect(html).toContain("앵커 비율순");
     expect(html).not.toContain("1편 항목 포함"); // ?all 토글은 숨김
-    expect(order(html, ["MMLU", "COCO", "GSM", "ZERO"]).every((v, i, a) => i === 0 || a[i - 1] < v)).toBe(true);
+    expect(order(html, ["MMLU", "COCO", "GSM", "LONE", "ZERO"]).every((v, i, a) => i === 0 || a[i - 1] < v)).toBe(true);
+    expect(html).toContain('role="img"'); // ShareBar
+  });
+  it("0편 벤치마크 — 전체에만 서고 막대 칸은 '—', 잔여 필터에는 없다", () => {
+    const all = wrap(<BenchmarkListBody list={[bm("zero", 0, [], null, null)]} anchors={anchors} view={V()} />);
+    expect(bodyOf(all)).toContain(">ZERO<");
+    expect(all).not.toContain('role="img"');
+    expect(bodyOf(all)).toContain(">—<");
+    const res = wrap(<BenchmarkListBody list={bms} anchors={anchors} view={V({ anchor: R })} />);
+    expect(bodyOf(res)).toContain(">LONE<");
+    expect(bodyOf(res)).not.toContain(">ZERO<");
+  });
+  it("정렬 물러섬 — 잔여·모르는 키에서 sort=anchor면 편수순이 현재 · 전체·잔여로 가는 칩 링크는 sort=anchor를 떨군다", () => {
+    const res = wrap(<BenchmarkListBody list={bms} anchors={anchors} view={V({ anchor: R, sort: "anchor" })} />);
+    expect(res).toMatch(/aria-current="true"[^>]*>편수순</);
+    const a0 = wrap(<BenchmarkListBody list={bms} anchors={anchors} view={V({ anchor: "a0", sort: "anchor" })} />);
+    expect(a0).toContain('href="/benchmarks?anchor=residual"');
+    expect(a0).toContain('href="/benchmarks"');
+    expect(a0).toContain('href="/benchmarks?anchor=a1&amp;sort=anchor"');
+    expect(a0).toMatch(/aria-current="true"[^>]*>앵커 비율순</);
+    const unknown = wrap(<BenchmarkListBody list={bms} anchors={anchors} view={V({ anchor: "gone", sort: "anchor" })} />);
+    expect(unknown).toMatch(/aria-current="true"[^>]*>편수순</);
   });
   it("?anchor=a0&sort=anchor — Alpha 주 앵커만, Alpha 비율 desc(GSM 0.9 → MMLU 0.6) · 정렬 링크 활성", () => {
     const html = wrap(<BenchmarkListBody list={bms} anchors={anchors} view={V({ anchor: "a0", sort: "anchor" })} />);
@@ -105,9 +130,9 @@ describe("BenchmarkListBody", () => {
 });
 
 // ── /authors ─────────────────────────────────────────────────────────────────
-const au = (slug: string, n: number, anchorShare: number[], dominantKey: string): AuthorListItem => ({
+const au = (slug: string, n: number, anchorShare: number[], dominantKey: string, anchored?: number): AuthorListItem => ({
   authorId: slug, slug, name: slug.toUpperCase(), libraryPaperCount: n, hIndex: null, identityVerdict: null, verifyAttempts: 0,
-  lastReviewedAt: null, refreshRequestedAt: null, paperIds: [], anchorShare, dominantKey, lastYear: 2024,
+  lastReviewedAt: null, refreshRequestedAt: null, ...dist(n, anchorShare, anchored), dominantKey, lastYear: 2024,
 });
 const aus = [au("ann", 9, [0.7, 0.3], "a0"), au("ben", 6, [0.2, 0.8], "a1"), au("cid", 4, [0.4, 0.6], "a1"), au("dee", 3, [], R)];
 
@@ -125,6 +150,22 @@ describe("ProfileAuthorTable(/authors 레일 목록)", () => {
     const [ben, cid] = order(html, ["BEN", "CID"]);
     expect(ben).toBeLessThan(cid);
   });
+  it("앵커 비율순은 링크 논문 전체 기준(rowShare) — 1/20편 저자가 9/10편 저자 위에 서지 않는다 · 막대에 잔여 회색 구간", () => {
+    const few = au("few", 20, [0, 1], "a1", 1); // 앵커 있는 논문 1편(Beta) — 행 비율 Beta 5%
+    const many = au("many", 10, [0.1, 0.9], "a1"); // Beta 90%
+    const html = wrap(<ProfileAuthorTable rows={[few, many]} anchors={anchors} view={V({ anchor: "a1", sort: "anchor" })} />);
+    const [m, f] = order(html, ["MANY", "FEW"]);
+    expect(m).toBeGreaterThan(-1);
+    expect(m).toBeLessThan(f);
+    expect(html).toContain('aria-label="Beta 5% · 잔여 95%"');
+  });
+  it("grid 행 접근성 — role table·row·columnheader·cell", () => {
+    const html = wrap(<ProfileAuthorTable rows={aus} anchors={anchors} view={V()} />);
+    expect(html).toContain('role="table" aria-label="프로필 저자"');
+    expect(html).toContain('role="columnheader"');
+    expect(html.match(/role="row"/g)).toHaveLength(aus.length + 1);
+    expect(html.match(/role="cell"/g)).toHaveLength(aus.length * 7);
+  });
   it("페이지가 구 앵커별 Top 저자 블록(byAnchor)을 더는 그리지 않는다", () => {
     const src = readFileSync(join(process.cwd(), "src/app/authors/page.tsx"), "utf8");
     expect(src).not.toContain("result.byAnchor");
@@ -136,7 +177,7 @@ describe("ProfileAuthorTable(/authors 레일 목록)", () => {
 // ── /institutions ───────────────────────────────────────────────────────────
 const inst = (slug: string, paperCount: number, anchorShare: number[], dominantKey: string): InstitutionListItem => ({
   institutionId: slug, slug, name: slug.toUpperCase(), parentId: null, parentSlug: null, parentName: null, paperCount, authorCount: 1,
-  latestYear: "2024", profileCheckedAt: null, refreshRequestedAt: null, verifyAttempts: 0, paperIds: [], anchorShare, dominantKey, lastYear: 2024,
+  latestYear: "2024", profileCheckedAt: null, refreshRequestedAt: null, verifyAttempts: 0, ...dist(paperCount, anchorShare), dominantKey, lastYear: 2024,
 });
 const insts = [inst("mit", 7, [1, 0], "a0"), inst("cmu", 5, [0.4, 0.6], "a1"), inst("seed", 0, [], R)];
 
@@ -159,7 +200,7 @@ describe("InstitutionListBody", () => {
 // ── /venues ──────────────────────────────────────────────────────────────────
 const ven = (slug: string, paperCount: number, anchorShare: number[], dominantKey: string | null): VenueLensRow => ({
   slug, shortName: slug === NONE_SLUG ? "미게재" : slug.toUpperCase(), fullName: null, kind: slug === NONE_SLUG ? null : "conference",
-  paperCount, noteCounts: [], loadPct: 0, paperIds: [], anchorShare, dominantKey, lastYear: 2024,
+  paperCount, noteCounts: [], loadPct: 0, ...(dominantKey == null ? dist(0, []) : dist(paperCount, anchorShare)), dominantKey, lastYear: 2024,
 });
 const vens = [ven("neurips", 8, [0.5, 0.5], "a0"), ven(NONE_SLUG, 20, [], null), ven("cvpr", 6, [0.1, 0.9], "a1"), ven("icml", 2, [0.9, 0.1], "a0")];
 

@@ -47,13 +47,24 @@ export function dominantAnchorKey(share: readonly number[], anchors: readonly { 
   return k === null ? RESIDUAL_ANCHOR.key : anchors[k].id;
 }
 
-/** 목록 항목에 붙는 분포 칸(로더 4곳 공용) — paperIds(distinct)·anchorShare·dominantKey·lastYear(연도 최대, 없으면 null). */
-export type AnchorDistFields = { paperIds: string[]; anchorShare: number[]; dominantKey: string; lastYear: number | null };
+/** 목록 항목에 붙는 분포 칸(로더 4곳 공용) — paperIds(distinct)·anchorShare(분모 = 앵커 있는 논문)·anchored(그 편수)·
+ *  dominantKey·lastYear(연도 최대, 없으면 null). 화면 막대·앵커 비율순은 rowShare(분모 = 링크 논문 전체)로 다시 잰다. */
+export type AnchorDistFields = { paperIds: string[]; anchorShare: number[]; anchored: number; dominantKey: string; lastYear: number | null };
 
 export function anchorDistFields(paperIds: Iterable<string>, years: Iterable<number | null>, view: AnchorsView): AnchorDistFields {
   const ids = [...new Set(paperIds)];
-  const { share } = entityAnchorShare(ids, view);
-  return { paperIds: ids, anchorShare: share, dominantKey: dominantAnchorKey(share, view.anchors), lastYear: maxYear(years) };
+  const { share, anchored } = entityAnchorShare(ids, view);
+  return { paperIds: ids, anchorShare: share, anchored, dominantKey: dominantAnchorKey(share, view.anchors), lastYear: maxYear(years) };
+}
+
+/**
+ * 목록 행의 비율(/concepts 규칙) — 앵커 있는 논문 기준 share를 링크 논문 **전체** 기준으로 바꾼다: share × anchored / total.
+ * 합이 1보다 작으면 나머지가 잔여(막대의 회색 구간)다. 1/20편 항목이 9/10편 항목보다 "그 앵커 비율"이 높게 서지 않게 한다.
+ * 주 앵커(argmax)는 분모와 무관해 dominantKey는 그대로다. 엔티티 지도(앵커 있는 논문 기준 고리)는 이것을 쓰지 않는다.
+ */
+export function rowShare(share: readonly number[], anchored: number, total: number): number[] {
+  if (total <= 0 || anchored <= 0) return [];
+  return share.map((s) => (s * anchored) / total);
 }
 
 /** 연도 최대(null 건너뜀) — 없으면 null. "최근 사용순" 정렬 키. */

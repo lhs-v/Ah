@@ -46,6 +46,8 @@ export function anchorSortable(view: Pick<SectionView, "anchor">): boolean {
 /** 현재 보기에서 patch만 바꾼 주소 — 파라미터 순서 고정(anchor·sort·all), 기본값은 싣지 않는다(anchorPatch의 "빈 값 = 삭제" 규약). */
 export function sectionHref(basePath: string, view: SectionView, patch: Partial<SectionView>): string {
   const next = { ...view, ...patch };
+  // ?sort=anchor는 앵커 하나를 고른 보기에서만 뜻이 있다 — 전체·잔여로 가는 링크에서는 떨군다(편수순 기본으로).
+  if (next.sort === "anchor" && !anchorSortable(next)) next.sort = "papers";
   const qs = new URLSearchParams();
   if (next.anchor) qs.set(ANCHOR_PARAM, next.anchor);
   if (next.sort !== "papers") qs.set("sort", next.sort);
@@ -172,6 +174,7 @@ export function ShareBar({ share, anchors }: { share: readonly number[]; anchors
   ].join(" · ");
   return (
     <span
+      role="img"
       title={label}
       aria-label={label}
       style={{ display: "flex", width: 72, height: 6, borderRadius: 3, overflow: "hidden", background: RESIDUAL_HUE, alignSelf: "center" }}
@@ -225,8 +228,13 @@ const SORT_LABEL: Record<SectionSort, string> = { papers: "편수순", recent: "
 
 /** 보기 옵션 — 정렬(sorts: 편수순 | 최근 사용순 [| 앵커 비율순])·"1편 항목 포함" 토글(showAll). 링크는 ?anchor=와 다른 옵션을 싣는다.
  *  앵커 비율순은 앵커 하나를 골랐을 때만 링크다 — 전체·잔여에서는 흐린 글자(비활성)로 선다. */
-function ViewOptions(props: { basePath: string; view: SectionView; inline?: boolean; sorts: readonly SectionSort[]; showAll: boolean }) {
-  const { basePath, view, inline, sorts, showAll } = props;
+function ViewOptions(props: {
+  basePath: string; view: SectionView; inline?: boolean; sorts: readonly SectionSort[]; showAll: boolean; anchorKeys: readonly string[];
+}) {
+  const { basePath, view, inline, sorts, showAll, anchorKeys } = props;
+  // 앵커 비율순을 못 쓰는 보기(전체·잔여·모르는 키)에서는 목록이 편수순으로 물러선다 — 표시도 편수순을 현재로.
+  const sortable = anchorSortable(view) && anchorKeys.includes(view.anchor!);
+  const current: SectionSort = view.sort === "anchor" && !sortable ? "papers" : view.sort;
   const opt = (on: boolean): CSSProperties => ({
     color: on ? "var(--text)" : "var(--muted)", fontWeight: on ? 600 : 400, textDecoration: on ? "none" : "underline", textUnderlineOffset: 3,
   });
@@ -236,10 +244,10 @@ function ViewOptions(props: { basePath: string; view: SectionView; inline?: bool
         {sorts.map((sort, i) => (
           <Fragment key={sort}>
             {i > 0 && " | "}
-            {sort === "anchor" && !anchorSortable(view) ? (
+            {sort === "anchor" && !sortable ? (
               <span aria-disabled="true" title="앵커 하나를 고르면 켜집니다" style={{ opacity: DIM }}>{SORT_LABEL[sort]}</span>
             ) : (
-              <Link href={sectionHref(basePath, view, { sort })} aria-current={view.sort === sort ? "true" : undefined} style={opt(view.sort === sort)}>
+              <Link href={sectionHref(basePath, view, { sort })} aria-current={current === sort ? "true" : undefined} style={opt(current === sort)}>
                 {SORT_LABEL[sort]}
               </Link>
             )}
@@ -300,6 +308,7 @@ export function AnchorRail(props: {
 }) {
   const { basePath, view, total, totalPapers, chips, summary, children, sorts = SECTION_SORTS, showAll = true } = props;
   const selfPath = sectionHref(basePath, view, {});
+  const anchorKeys = chips.map((c) => c.key);
   const share = (papers: number) => (totalPapers > 0 ? papers / totalPapers : 0);
   return (
     <div className="anchor-rail">
@@ -308,7 +317,7 @@ export function AnchorRail(props: {
           <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 8px" }}>{summary.join(" · ")}</p>
           <AnchorChipBar basePath={basePath} view={view} total={total} chips={chips} />
           <div style={{ margin: "-4px 0 14px", display: "flex", gap: 12, flexWrap: "wrap", alignItems: "baseline" }}>
-            <ViewOptions basePath={basePath} view={view} inline sorts={sorts} showAll={showAll} />
+            <ViewOptions basePath={basePath} view={view} inline sorts={sorts} showAll={showAll} anchorKeys={anchorKeys} />
             <ManageLink selfPath={selfPath} />
           </div>
         </div>
@@ -332,7 +341,7 @@ export function AnchorRail(props: {
         </nav>
         <div style={railHeading}>보기</div>
         <div style={{ padding: "0 6px" }}>
-          <ViewOptions basePath={basePath} view={view} sorts={sorts} showAll={showAll} />
+          <ViewOptions basePath={basePath} view={view} sorts={sorts} showAll={showAll} anchorKeys={anchorKeys} />
         </div>
         <div style={railHeading}>요약</div>
         <ul style={{ listStyle: "none", margin: 0, padding: "0 6px", fontSize: 12, color: "var(--muted)", lineHeight: 1.7 }}>

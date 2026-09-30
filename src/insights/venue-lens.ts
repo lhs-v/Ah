@@ -57,9 +57,9 @@ export function buildVenueLens(
     m.years.push(p.year ?? null);
     members.set(k, m);
     if (p.venueNote) {
-      const m = noteCount.get(k) ?? new Map<string, number>();
-      m.set(p.venueNote, (m.get(p.venueNote) ?? 0) + 1);
-      noteCount.set(k, m);
+      const notes = noteCount.get(k) ?? new Map<string, number>();
+      notes.set(p.venueNote, (notes.get(p.venueNote) ?? 0) + 1);
+      noteCount.set(k, notes);
     }
   }
   const loadTotal = loadRows.reduce((a, r) => a + r.n, 0);
@@ -72,7 +72,7 @@ export function buildVenueLens(
   const distOf = (k: string) => {
     const m = members.get(k) ?? { ids: [], years: [] };
     if (view) return anchorDistFields(m.ids, m.years, view);
-    return { paperIds: [...new Set(m.ids)], anchorShare: [], dominantKey: RESIDUAL_ANCHOR.key, lastYear: maxYear(m.years) };
+    return { paperIds: [...new Set(m.ids)], anchorShare: [], anchored: 0, dominantKey: RESIDUAL_ANCHOR.key, lastYear: maxYear(m.years) };
   };
 
   const rows: VenueLensRow[] = venueRows
@@ -99,6 +99,7 @@ export function buildVenueLens(
       loadPct: pctOf(NONE_SLUG),
       paperIds: [],
       anchorShare: [],
+      anchored: 0,
       dominantKey: null,
       lastYear: distOf(NONE_SLUG).lastYear,
     });
