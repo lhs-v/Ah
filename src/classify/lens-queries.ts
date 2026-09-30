@@ -49,6 +49,7 @@ import { institutionMovements, type InstitutionMove } from "@/institutions/movem
 import { institutionTrajectory } from "@/institutions/trajectory";
 import { foldsInto, institutionAuthorCounts } from "@/institutions/author-counts";
 import { loadPaperAnchors, paperAnchorOf, type AnchorsView } from "@/anchors/load";
+import { anchorDistFields, type AnchorDistFields } from "@/anchors/distribution";
 import { listAnchors } from "@/anchors/store";
 import { RESIDUAL_ANCHOR, hueForPosition } from "@/anchors/palette";
 import { GENERIC_SHARE } from "@/anchors/vocab";
@@ -644,7 +645,7 @@ export type BenchmarkListItem = {
   name: string;
   count: number; // 내 서재에서 이 벤치마크를 쓴 논문 수(distinct)
   topTitle: string | null; // 대표작(피인용 최대 1편 제목 — taskTree와 같은 결정론)
-};
+} & AnchorDistFields; // 앵커 분포 레일(2단계) — 링크 논문(paper_benchmarks) 기준
 
 /**
  * active 벤치마크 전량(0편 포함), 편수 내림 → 이름 오름.
@@ -652,7 +653,8 @@ export type BenchmarkListItem = {
  * 행을 만든다)라 임계가 없고, 시드 직후 링크가 아직 안 붙은 벤치마크를 숨기면 카탈로그가 화면에서
  * 통째로 사라진다. merged 잔존 행만 제외(병합의 흔적 보존용이지 목록 대상이 아니다).
  */
-export async function benchmarkList(db: Db): Promise<BenchmarkListItem[]> {
+export async function benchmarkList(db: Db, view?: AnchorsView): Promise<BenchmarkListItem[]> {
+  const v = view ?? (await loadPaperAnchors(db));
   const rows = await db
     .select({ benchmarkId: benchmarks.id, slug: benchmarks.slug, name: benchmarks.name })
     .from(benchmarks)
@@ -665,18 +667,20 @@ export async function benchmarkList(db: Db): Promise<BenchmarkListItem[]> {
       paperId: papers.id,
       citationCount: papers.citationCount,
       title: papers.title,
+      publicationDate: papers.publicationDate,
     })
     .from(paperBenchmarks)
     .innerJoin(papers, eq(papers.id, paperBenchmarks.paperId));
-  type Agg = { papers: Set<string>; top: { cc: number; title: string | null } | null };
+  type Agg = { papers: Set<string>; years: (number | null)[]; top: { cc: number; title: string | null } | null };
   const agg = new Map<string, Agg>();
   for (const r of linkRows) {
     let a = agg.get(r.benchmarkId);
     if (!a) {
-      a = { papers: new Set(), top: null };
+      a = { papers: new Set(), years: [], top: null };
       agg.set(r.benchmarkId, a);
     }
     a.papers.add(r.paperId);
+    a.years.push(yearOf(r.publicationDate));
     const cc = r.citationCount ?? -1;
     // 대표작 = 피인용 최대(동률은 제목 오름 — taskTree와 같은 결정론)
     if (a.top == null || cc > a.top.cc || (cc === a.top.cc && (r.title ?? "") < (a.top.title ?? ""))) {
@@ -691,6 +695,7 @@ export async function benchmarkList(db: Db): Promise<BenchmarkListItem[]> {
       name: b.name,
       count: agg.get(b.benchmarkId)?.papers.size ?? 0,
       topTitle: agg.get(b.benchmarkId)?.top?.title ?? null,
+      ...anchorDistFields(agg.get(b.benchmarkId)?.papers ?? [], agg.get(b.benchmarkId)?.years ?? [], v),
     }))
     .sort((a, b) => b.count - a.count || cmpStr(a.name, b.name));
 }
@@ -770,13 +775,14 @@ export type AuthorListItem = {
   /** entity_revisions(kind author, actor llm) 최신 createdAt — no_change 포함(검토는 검토다). 없으면 null. */
   lastReviewedAt: Date | null;
   refreshRequestedAt: Date | null;
-};
+} & AnchorDistFields; // 앵커 분포 레일(2단계) — 서재 논문(paper_authors) 기준
 
 /**
  * 서재 3편+ 저자 전량(AUTHOR_ENTITY_MIN_PAPERS — 검증기 select 버킷 3의 같은 임계), 편수 내림 → 이름 오름.
  * 첫 소진(30명×4회) 진행이 이 표에서 보인다(배지·마지막 갱신·요청 점).
  */
-export async function authorList(db: Db): Promise<AuthorListItem[]> {
+export async function authorList(db: Db, view?: AnchorsView): Promise<AuthorListItem[]> {
+  const v = view ?? (await loadPaperAnchors(db));
   const rows = await db
     .select({
       authorId: authors.id, slug: authors.slug, name: authors.name, hIndex: authors.hIndex,
@@ -800,11 +806,27 @@ export async function authorList(db: Db): Promise<AuthorListItem[]> {
   const lastReviewed = new Map<string, Date>();
   for (const r of reviewRows) if (!lastReviewed.has(r.entityId)) lastReviewed.set(r.entityId, r.createdAt);
 
+  // 앵커 분포 재료 — 문턱 통과 저자의 서재 논문 id·연도(추가 질의 1회, 저자 수만큼 inArray).
+  const ids = rows.map((r) => r.authorId);
+  const linkRows = ids.length === 0 ? [] : await db
+    .select({ authorId: paperAuthors.authorId, paperId: paperAuthors.paperId, publicationDate: papers.publicationDate })
+    .from(paperAuthors)
+    .innerJoin(papers, eq(papers.id, paperAuthors.paperId))
+    .where(inArray(paperAuthors.authorId, ids));
+  const linked = new Map<string, { papers: string[]; years: (number | null)[] }>();
+  for (const l of linkRows) {
+    let e = linked.get(l.authorId);
+    if (!e) linked.set(l.authorId, (e = { papers: [], years: [] }));
+    e.papers.push(l.paperId);
+    e.years.push(yearOf(l.publicationDate));
+  }
+
   return rows
     .map((r) => ({
       authorId: r.authorId, slug: r.slug, name: r.name, libraryPaperCount: Number(r.n), hIndex: r.hIndex,
       identityVerdict: r.identityVerdict, verifyAttempts: r.verifyAttempts,
       lastReviewedAt: lastReviewed.get(r.authorId) ?? null, refreshRequestedAt: r.refreshRequestedAt,
+      ...anchorDistFields(linked.get(r.authorId)?.papers ?? [], linked.get(r.authorId)?.years ?? [], v),
     }))
     .sort((a, b) => b.libraryPaperCount - a.libraryPaperCount || cmpStr(a.name, b.name));
 }
@@ -1027,7 +1049,7 @@ export type InstitutionListItem = {
   profileCheckedAt: Date | null;
   refreshRequestedAt: Date | null;
   verifyAttempts: number;
-};
+} & AnchorDistFields; // 앵커 분포 레일(2단계) — 링크 논문(paper_institutions) 기준
 
 /*
  * 기관 쪽 동률 가르기 — `cmpStr`(@/lib/cmp — UTF-16 코드유닛 비교, 로케일 비교 아님). 기관 사이클은
@@ -1039,18 +1061,21 @@ export type InstitutionListItem = {
 
 /** 흡수되지 않은 기관 전량, 편수 내림 → 이름 오름(코드유닛·결정론). 편수 0 기관도 준다 — 씨앗만 선 기관이
  *  목록에서 사라지면 승격 회차 뒤 "왜 안 보이나"를 화면이 답할 수 없다(페이지가 0편 묶음을 접어 둔다). */
-export async function institutionList(db: Db): Promise<InstitutionListItem[]> {
+export async function institutionList(db: Db, view?: AnchorsView): Promise<InstitutionListItem[]> {
+  const v = view ?? (await loadPaperAnchors(db));
   const rows = await db.select().from(institutions);
   const byId = new Map(rows.map((r) => [r.id, r]));
 
   const linkRows = await db
-    .select({ institutionId: paperInstitutions.institutionId, publicationDate: papers.publicationDate })
+    .select({ institutionId: paperInstitutions.institutionId, paperId: paperInstitutions.paperId, publicationDate: papers.publicationDate })
     .from(paperInstitutions)
     .innerJoin(papers, eq(papers.id, paperInstitutions.paperId));
-  const paperAgg = new Map<string, { n: number; latest: string | null }>();
+  const paperAgg = new Map<string, { n: number; latest: string | null; papers: string[]; years: (number | null)[] }>();
   for (const l of linkRows) {
-    const cur = paperAgg.get(l.institutionId) ?? { n: 0, latest: null };
+    const cur = paperAgg.get(l.institutionId) ?? { n: 0, latest: null, papers: [], years: [] };
     cur.n += 1;
+    cur.papers.push(l.paperId);
+    cur.years.push(yearOf(l.publicationDate));
     const y = yearStr(l.publicationDate);
     if (y != null && (cur.latest == null || y > cur.latest)) cur.latest = y;
     paperAgg.set(l.institutionId, cur);
@@ -1084,6 +1109,7 @@ export async function institutionList(db: Db): Promise<InstitutionListItem[]> {
         paperCount: agg?.n ?? 0, authorCount: authorAgg.get(r.id)?.size ?? 0, latestYear: agg?.latest ?? null,
         profileCheckedAt: r.profileCheckedAt, refreshRequestedAt: r.profileRefreshRequestedAt,
         verifyAttempts: r.verifyAttempts,
+        ...anchorDistFields(agg?.papers ?? [], agg?.years ?? [], v),
       };
     })
     .sort((a, b) => b.paperCount - a.paperCount || cmpStr(a.name, b.name));

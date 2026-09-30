@@ -53,7 +53,12 @@ export type AnchorDistFields = { paperIds: string[]; anchorShare: number[]; domi
 export function anchorDistFields(paperIds: Iterable<string>, years: Iterable<number | null>, view: AnchorsView): AnchorDistFields {
   const ids = [...new Set(paperIds)];
   const { share } = entityAnchorShare(ids, view);
-  let lastYear: number | null = null;
-  for (const y of years) if (y != null && (lastYear === null || y > lastYear)) lastYear = y;
-  return { paperIds: ids, anchorShare: share, dominantKey: dominantAnchorKey(share, view.anchors), lastYear };
+  return { paperIds: ids, anchorShare: share, dominantKey: dominantAnchorKey(share, view.anchors), lastYear: maxYear(years) };
+}
+
+/** 연도 최대(null 건너뜀) — 없으면 null. "최근 사용순" 정렬 키. */
+export function maxYear(years: Iterable<number | null>): number | null {
+  let out: number | null = null;
+  for (const y of years) if (y != null && (out === null || y > out)) out = y;
+  return out;
 }

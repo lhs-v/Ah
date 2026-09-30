@@ -28,6 +28,7 @@ describe("ProfileAuthorTable — /authors '프로필 저자(서재 3편+)' 표",
   const row: AuthorListItem = {
     authorId: "00000000-0000-4000-8000-000000000001", slug: "ilya-sutskever", name: "Ilya Sutskever",
     libraryPaperCount: 8, hIndex: 74, identityVerdict: "confirmed", verifyAttempts: 0, lastReviewedAt: at, refreshRequestedAt: null,
+    paperIds: [], anchorShare: [], dominantKey: "residual", lastYear: null,
   };
   it("이름 → /authors/<slug>?from=/authors · 편수·h·배지 '확인됨'·마지막 갱신 시각", () => {
     const html = render(<ProfileAuthorTable rows={[row]} />);
