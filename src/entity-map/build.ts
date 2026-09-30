@@ -26,6 +26,7 @@
  *   인용·공저·이동 입력과 최종 엣지는 id 코드유닛 순으로 정렬한다.
  */
 import { nodeRadius } from "@/graph/force-config";
+import { anchorShareBy } from "@/anchors/distribution";
 import { citationEdges, coauthorEdges, moveEdges, normalize, pruneForPayload, selectShown, type PaperMembers } from "./edges";
 import { cmpStr } from "@/lib/cmp";
 import { forceLayout } from "./force-layout";
@@ -121,6 +122,7 @@ export function buildEntityMap(input: BuildInput): EntityMap {
     return cmpStr(a, b);
   };
   const anchorIdx = new Map(input.anchors.map((a, i) => [a.id, i] as const));
+  const anchorIds = input.anchors.map((a) => a.id);
   const baseNodes = kept.map(({ id }) => {
     const e = entityById.get(id)!;
     const paperIds = [...papersOf.get(id)!].sort(byYearThenId);
@@ -130,18 +132,8 @@ export function buildEntityMap(input: BuildInput): EntityMap {
     }).sort((a, b) => a - b);
     let fractional = 0;
     for (const p of paperIds) fractional += 1 / Math.max(1, denomOf(p));
-    const counts = input.anchors.map(() => 0);
-    let anchored = 0;
-    for (const p of paperIds) {
-      const aid = paperById.get(p)!.anchorId;
-      const k = aid == null ? undefined : anchorIdx.get(aid);
-      if (k === undefined) continue;
-      counts[k]++;
-      anchored++;
-    }
-    const anchorShare = anchored === 0 ? [] : counts.map((c) => c / anchored);
-    let dominant: number | null = null;
-    for (let i = 0; i < anchorShare.length; i++) if (dominant === null || anchorShare[i] > anchorShare[dominant]) dominant = i;
+    // 앵커 분포 — 목록 레일(/benchmarks·/authors·/institutions·/venues)과 한 벌(anchors/distribution.ts)
+    const { share: anchorShare, dominant } = anchorShareBy(paperIds, anchorIds, (p) => paperById.get(p)!.anchorId);
     return {
       id, kind: lens, slug: e.slug, name: e.name,
       papers: paperIds.length, fractional, paperIds, years,

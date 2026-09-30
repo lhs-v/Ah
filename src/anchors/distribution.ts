@@ -1,0 +1,59 @@
+/**
+ * 엔티티의 앵커 분포(앵커 분포 레일 — 2단계 2026-09-30) — **순수**. 엔티티 지도(entity-map/build.ts)와
+ * /benchmarks·/authors·/institutions·/venues 레일이 같은 한 벌을 쓴다.
+ *
+ * 규칙(엔티티 지도와 같다): 엔티티에 링크된 논문(distinct)마다 1순위 앵커(paperAnchorOf — 벡터 없음·문턱 미달 = 잔여)를
+ * 세고, **앵커 있는 논문 수(anchored)**로 나눈다. 그래서 anchored > 0이면 share 합이 1이고, anchored = 0이면 share = [].
+ * share 인덱스 = anchors 배열 순(= position 순). dominant = share 최대 인덱스(동률은 앞 = position 작은 쪽), 없으면 null.
+ * 앵커 목록 밖 anchorId(삭제 직후 등)는 앵커 있는 논문으로 세지 않는다(엔티티 지도 anchorIdx 규칙 그대로).
+ */
+import { RESIDUAL_ANCHOR } from "./palette";
+import { paperAnchorOf, type AnchorsView } from "./load";
+
+export type EntityAnchorShare = { share: number[]; dominant: number | null; anchored: number; total: number };
+
+/** 핵심 — anchorOf(논문 → 1순위 anchorId | null)만 받는다. 엔티티 지도처럼 AnchorsView 없이 논문 표를 가진 호출자용. */
+export function anchorShareBy(
+  paperIds: readonly string[],
+  anchorIds: readonly string[],
+  anchorOf: (paperId: string) => string | null,
+): EntityAnchorShare {
+  const idx = new Map(anchorIds.map((id, i) => [id, i] as const));
+  const counts = anchorIds.map(() => 0);
+  const unique = new Set(paperIds);
+  let anchored = 0;
+  for (const p of unique) {
+    const aid = anchorOf(p);
+    const k = aid == null ? undefined : idx.get(aid);
+    if (k === undefined) continue;
+    counts[k]++;
+    anchored++;
+  }
+  const share = anchored === 0 ? [] : counts.map((c) => c / anchored);
+  let dominant: number | null = null;
+  for (let i = 0; i < share.length; i++) if (dominant === null || share[i] > share[dominant]) dominant = i;
+  return { share, dominant, anchored, total: unique.size };
+}
+
+/** 로더(요청당 1회 loadPaperAnchors)의 view로 — 1순위 앵커는 paperAnchorOf. */
+export function entityAnchorShare(paperIds: readonly string[], view: AnchorsView): EntityAnchorShare {
+  return anchorShareBy(paperIds, view.anchors.map((a) => a.id), (p) => paperAnchorOf(view, p).anchorId);
+}
+
+/** share → 주 앵커 키(anchorId | "residual"). 동률은 position 작은 쪽, 전부 0·빈 배열이면 잔여. ?anchor= 필터 값과 같은 어휘. */
+export function dominantAnchorKey(share: readonly number[], anchors: readonly { id: string }[]): string {
+  let k: number | null = null;
+  for (let i = 0; i < share.length && i < anchors.length; i++) if (share[i] > 0 && (k === null || share[i] > share[k])) k = i;
+  return k === null ? RESIDUAL_ANCHOR.key : anchors[k].id;
+}
+
+/** 목록 항목에 붙는 분포 칸(로더 4곳 공용) — paperIds(distinct)·anchorShare·dominantKey·lastYear(연도 최대, 없으면 null). */
+export type AnchorDistFields = { paperIds: string[]; anchorShare: number[]; dominantKey: string; lastYear: number | null };
+
+export function anchorDistFields(paperIds: Iterable<string>, years: Iterable<number | null>, view: AnchorsView): AnchorDistFields {
+  const ids = [...new Set(paperIds)];
+  const { share } = entityAnchorShare(ids, view);
+  let lastYear: number | null = null;
+  for (const y of years) if (y != null && (lastYear === null || y > lastYear)) lastYear = y;
+  return { paperIds: ids, anchorShare: share, dominantKey: dominantAnchorKey(share, view.anchors), lastYear };
+}
