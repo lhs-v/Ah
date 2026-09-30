@@ -61,6 +61,14 @@ describe("기관 복귀(audit A24)", () => {
   });
 });
 
+describe("앵커 관리 복귀(앵커 공간)", () => {
+  it("/anchors를 허용하고 라벨을 준다 — 관리 페이지발 엔티티 링크의 ?from", () => {
+    expect(isInternalFrom("/anchors")).toBe(true);
+    expect(withFrom("/tasks/reasoning", "/anchors")).toBe("/tasks/reasoning?from=%2Fanchors");
+    expect(backLabel("/anchors")).toBe("← Anchors");
+  });
+});
+
 describe("backTarget", () => {
   it("유효 from이면 그곳, 아니면 폴백(1단계 복귀·referrer 없음)", () => {
     expect(backTarget("/library?venue=neurips", "/library")).toBe("/library?venue=neurips");

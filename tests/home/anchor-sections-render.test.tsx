@@ -203,11 +203,14 @@ describe("AnchorRail", () => {
     expect(anchorTag(onSide, "/concepts?anchor=a0&amp;sort=recent")).toContain('aria-pressed="true"');
   });
 
-  it("요약 숫자는 레일로 · 지도 범례 링크(/graph, ?from=현재 주소)", () => {
-    const side = sideOf(render(v({ anchor: "a0" })));
+  it("요약 숫자는 레일로 · 앵커 관리 링크(/anchors, ?from=현재 주소) — 좁은 폭 옵션 줄에도", () => {
+    const html = render(v({ anchor: "a0" }));
+    const side = sideOf(html);
     expect(side).toContain("개념 10");
     expect(side).toContain("2편 이상 4");
-    expect(side).toContain('href="/graph?from=%2Fconcepts%3Fanchor%3Da0"');
-    expect(side).toContain("지도 범례에서 순서·색 바꾸기 →");
+    expect(anchorTag(side, "/anchors?from=%2Fconcepts%3Fanchor%3Da0")).toContain("앵커 관리 →");
+    expect(html).not.toContain("지도 범례에서 순서·색 바꾸기");
+    const narrow = html.slice(html.indexOf('class="anchor-rail-narrow"'), html.indexOf("CONTENT"));
+    expect(anchorTag(narrow, "/anchors?from=%2Fconcepts%3Fanchor%3Da0")).toContain("앵커 관리 →");
   });
 });

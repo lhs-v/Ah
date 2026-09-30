@@ -178,6 +178,8 @@ export async function GET(req?: Request) {
     // audit A96: 잡 관리(켜기·상한·[지금 실행]·큐레이터 제안)는 /status 안 링크로만 닿았다.
     { label: t("jobs"), href: "/status/jobs", keywords: "jobs job 잡 관리 데몬 상한 지금 실행 큐레이터 제안 curate llm 정책" },
     { label: t("review"), href: "/review", keywords: "review 리뷰 기억 회수 하이라이트 메모 복습" },
+    // 앵커 공간: 앵커 관리(순서·색·승격 미리보기) — 레일·지도 범례 링크 말고도 ⌘K에서 바로.
+    { label: t("anchors"), href: "/anchors", keywords: "anchors anchor 앵커 관리 축 순서 색 승격 미리보기" },
   ];
   for (const pg of pages) {
     items.push({

@@ -23,6 +23,12 @@ describe("AnchorLegendView", () => {
     expect(html).toContain(">올리기<");
   });
 
+  it("머리 — '앵커 관리 →' 링크(/anchors, ?from=지도)", () => {
+    const html = render({ anchors: [], overlaps: [], proposals: [], residualCount: 96, paperCount: 96 });
+    expect(html).toContain('href="/anchors?from=%2Fgraph"');
+    expect(html).toContain("앵커 관리 →");
+  });
+
   it("행 = 색견본·이름(엔티티 링크)·편수·애매 · 첫 행 ▲·끝 행 ▼ 비활성 · 재료 없음 · 겹침 경고", () => {
     const html = render({
       anchors: [stat("a", "Reasoning", 0, { ambiguous: 3 }), stat("b", "Agents", 1, { noMaterial: true, count: 0 })],
@@ -45,7 +51,7 @@ describe("AnchorLegendView", () => {
     });
     expect(html).toContain("[삭제된 개념]");
     expect(html).toContain(">내리기<");
-    expect(html).not.toContain("href=");
+    expect(html.replace(/<a href="\/anchors[^"]*"[^>]*>앵커 관리 →<\/a>/, "")).not.toContain("href="); // 머리의 관리 링크 말고는 링크 없음
     expect(html).not.toContain('aria-label="위로"');
     expect(html).not.toContain("0편");
   });

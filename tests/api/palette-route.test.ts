@@ -104,4 +104,10 @@ describe("GET /api/palette", () => {
     expect(page).toMatchObject({ type: "page", label: "Jobs", href: "/status/jobs" });
     expect(page?.alias).toContain("잡 관리");
   });
+
+  it("앵커 공간: 앵커 관리(/anchors)가 페이지 항목에 있다", async () => {
+    const page = (await items()).find((i) => i.id === "page:/anchors");
+    expect(page).toMatchObject({ type: "page", label: "Anchors", href: "/anchors" });
+    expect(page?.alias).toContain("앵커");
+  });
 });

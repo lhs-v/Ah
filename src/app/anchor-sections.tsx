@@ -8,7 +8,7 @@ import { withFrom } from "./nav-back";
 
 // 앵커 절 공용 부품(/tasks·/concepts — 2026-09-25 사용자 결정). 서버 컴포넌트, JS 없음.
 //  - 페이지네이션·탭 대신: 앵커 칩 줄(전체·공통·앵커·잔여, 개수 — 클릭 = 그 절만 = ?anchor=) + sticky 절 머리 + 절당 SECTION_ROW_LIMIT행·나머지 <details>.
-//  - 넓은 화면(1200px 이상)은 왼쪽 레일(앵커 행·보기 옵션·요약 숫자·지도 범례 링크), 좁으면 레일이 칩 줄로 접힌다 — CSS 미디어 쿼리 하나.
+//  - 넓은 화면(1200px 이상)은 왼쪽 레일(앵커 행·보기 옵션·요약 숫자·앵커 관리 링크), 좁으면 레일이 칩 줄로 접힌다 — CSS 미디어 쿼리 하나.
 //  - 칩 모양·토큰은 서재 칩(library-filters.tsx)과 같다. 색은 앵커 팔레트(칩의 hue)와 기존 토큰뿐 — 새 색 없음.
 //  - 보기 옵션 URL: ?sort=recent(기본 편수순이면 뺀다) · ?all=1(1편 항목도 행으로). 링크는 바꾸는 키만 바꾸고 나머지를 싣는다.
 
@@ -175,6 +175,15 @@ function RailRow(props: { href: string; active: boolean; hue: string | null; nam
   );
 }
 
+/** 앵커 관리 페이지(/anchors) 링크 — 순서·색·승격은 거기서 한다. ?from=지금 주소(레일·좁은 폭 옵션 줄 공용). */
+function ManageLink({ selfPath, style }: { selfPath: string; style?: CSSProperties }) {
+  return (
+    <Link href={withFrom("/anchors", selfPath)} style={{ fontSize: 12, color: "var(--link)", textDecoration: "none", ...style }}>
+      앵커 관리 →
+    </Link>
+  );
+}
+
 /** 보기 옵션 — 정렬(편수순 | 최근 사용순)·"1편 항목 포함" 토글. 링크는 ?anchor=와 다른 옵션을 싣는다. */
 function ViewOptions({ basePath, view, inline }: { basePath: string; view: SectionView; inline?: boolean }) {
   const opt = (on: boolean): CSSProperties => ({
@@ -222,8 +231,8 @@ export function AnchorRailMain({ children }: { children: ReactNode }) {
 const railHeading: CSSProperties = { fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.4, margin: "14px 6px 6px" };
 
 /**
- * 두 칸 레이아웃 — 넓은 화면(1200px 이상): 왼쪽 sticky 레일(앵커 행·보기 옵션·요약 숫자·지도 범례 링크) + 본문.
- * 좁은 화면: 레일을 숨기고 본문 위에 요약 한 줄·칩 줄·보기 옵션 한 줄. 전환은 CSS뿐(JS 없음) — CSS는 AnchorRailMain이 싣는다.
+ * 두 칸 레이아웃 — 넓은 화면(1200px 이상): 왼쪽 sticky 레일(앵커 행·보기 옵션·요약 숫자·앵커 관리 링크) + 본문.
+ * 좁은 화면: 레일을 숨기고 본문 위에 요약 한 줄·칩 줄·보기 옵션 한 줄(+ 앵커 관리 링크). 전환은 CSS뿐(JS 없음) — CSS는 AnchorRailMain이 싣는다.
  */
 export function AnchorRail(props: {
   basePath: string;
@@ -243,8 +252,9 @@ export function AnchorRail(props: {
         <div className="anchor-rail-narrow">
           <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 8px" }}>{summary.join(" · ")}</p>
           <AnchorChipBar basePath={basePath} view={view} total={total} chips={chips} />
-          <div style={{ margin: "-4px 0 14px" }}>
+          <div style={{ margin: "-4px 0 14px", display: "flex", gap: 12, flexWrap: "wrap", alignItems: "baseline" }}>
             <ViewOptions basePath={basePath} view={view} inline />
+            <ManageLink selfPath={selfPath} />
           </div>
         </div>
         {children}
@@ -273,9 +283,7 @@ export function AnchorRail(props: {
         <ul style={{ listStyle: "none", margin: 0, padding: "0 6px", fontSize: 12, color: "var(--muted)", lineHeight: 1.7 }}>
           {summary.map((s) => <li key={s}>{s}</li>)}
         </ul>
-        <Link href={withFrom("/graph", selfPath)} style={{ display: "block", margin: "14px 6px 0", fontSize: 12, color: "var(--link)", textDecoration: "none" }}>
-          지도 범례에서 순서·색 바꾸기 →
-        </Link>
+        <ManageLink selfPath={selfPath} style={{ display: "block", margin: "14px 6px 0" }} />
       </aside>
     </div>
   );

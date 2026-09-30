@@ -12,7 +12,7 @@ import { currentPathWithQuery, withFrom } from "@/app/nav-back";
 import { PANEL_INK } from "./panel-style";
 
 // /graph 앵커 범례(앵커 묶음 A6 · 스펙 §3) — 순서·색은 결과가 보이는 그래프에서 고른다. 앵커 순서대로 색견본·이름·편수·애매,
-// ▲▼ 순서(PATCH — 색이 따라 바뀐다) · [내리기] · 겹침 경고 · 승격 제안 [올리기] · 앵커 0 안내. 데이터는 GET /api/anchors
+// ▲▼ 순서(PATCH — 색이 따라 바뀐다) · [내리기] · 겹침 경고 · 승격 제안 [올리기] · 앵커 0 안내 · 머리의 "앵커 관리 →"(/anchors — 검색·미리보기). 데이터는 GET /api/anchors
 // (로더 부산물 그대로 — 클라 계산 없음 A7). 갱신 뒤 router.refresh(): 노드 색·섹터·군집 좌표는 서버가 다시 계산한다.
 // 변경이 실패해도(mismatch 등 — 다른 탭이 먼저 바꿈) 문구를 보인 뒤 목록을 다시 읽는다(anchorMutate). 서버 상태가 달라졌을 수
 // 있으니 router.refresh()도 성공·실패 모두 부른다 — 범례와 그래프 색이 갈라지지 않게.
@@ -46,6 +46,7 @@ export function AnchorLegendView(props: {
         앵커 {state.anchors.length}/{ANCHOR_MAX} <span style={muted}>· 잔여 {state.residualCount}/{state.paperCount}편</span>
       </summary>
       <div style={{ display: "flex", flexDirection: "column", gap: 3, marginTop: 5 }}>
+        <a href={withFrom("/anchors", from)} style={{ color: "var(--link)", textDecoration: "none" }}>앵커 관리 →</a>
         {state.anchors.length === 0 && (
           <div style={muted}>앵커를 정하세요 — 아래 제안 또는 개념·태스크 페이지에서</div>
         )}
