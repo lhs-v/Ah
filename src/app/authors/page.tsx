@@ -6,12 +6,17 @@ import { backLabel, backLinkRedundant, backTarget, withFrom } from "@/app/nav-ba
 import { NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import LensTabs from "@/app/lens-tabs";
-import { RESIDUAL_ANCHOR } from "@/anchors/palette";
+import { loadPaperAnchors } from "@/anchors/load";
 import { authorList } from "@/classify/lens-queries";
 import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { identityBadge } from "@/app/authors/author-labels";
 import { ProfileAuthorTable } from "@/app/authors/profile-author-table";
+import { AnchorRailMain, readSectionView } from "@/app/anchor-sections";
+import { ANCHOR_DIST_SORTS } from "@/app/anchor-dist";
 
+// 저자 렌즈 /authors — 프로필 저자(서재 3편+) 한 목록 + 앵커 분포 레일(2단계: ?anchor=·?sort=recent|anchor) + 전역 Top 10 표.
+// 구 앵커별 Top 10 블록(topAuthors.byAnchor)은 레일 필터·앵커 비율순이 대신해 뺐다(모듈은 수확 대상 선정이 계속 쓴다).
+// 앵커 로더는 요청당 1회 — 여기서 읽어 authorList·topAuthors에 넘긴다.
 export const dynamic = "force-dynamic";
 
 function AuthorTable({ rows }: { rows: TopAuthorRow[] }) {
@@ -57,15 +62,17 @@ function AuthorTable({ rows }: { rows: TopAuthorRow[] }) {
   );
 }
 
-export default async function AuthorsPage(props: { searchParams: Promise<{ from?: string }> }) {
-  const { from } = await props.searchParams;
+export default async function AuthorsPage(props: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const sp = await props.searchParams;
+  const view = readSectionView(sp, ANCHOR_DIST_SORTS);
   // W2-1(?from= 규약): 발신처로 1단계 복귀 — 무효/부재면 서재 폴백.
-  const back = backTarget(from, "/library");
-  const result = await topAuthors(db);
-  const profiles = await authorList(db);
+  const back = backTarget(typeof sp.from === "string" ? sp.from : undefined, "/library");
+  const anchorsView = await loadPaperAnchors(db);
+  const result = await topAuthors(db, 10, anchorsView);
+  const profiles = await authorList(db, anchorsView);
 
   return (
-    <main style={{ maxWidth: 900, margin: "0 auto", padding: "1rem" }}>
+    <AnchorRailMain>
       {/* G-3 3라운드: nav 탭 맨 경로 복귀는 중복이라 숨김 — 필터 쿼리 실린 복귀(/library?q=…)만 생존. */}
       {!backLinkRedundant(back, NAV_TAB_HREFS) && (
         <p style={{ fontSize: 13, marginTop: 0 }}>
@@ -77,48 +84,26 @@ export default async function AuthorsPage(props: { searchParams: Promise<{ from?
       {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가) — 구 "저자 Top 10"의 Top 10은 설명문으로 이동. */}
       <h1 style={{ marginBottom: 4, marginTop: 0 }}>{tFull("authors")}</h1>
       <p style={{ fontSize: 13, marginTop: 0, color: "var(--muted)" }}>
-        코퍼스 내 논문 수 기준 상위 10 저자 · 동률은 총 인용 수 우선
+        서재 3편+ 저자 {profiles.length}명 — 앵커별로 거르고 앵커 비율순으로 정렬할 수 있습니다
         {" · "}
         <Link href={withFrom("/institutions", "/authors")} style={{ color: "var(--link)" }}>기관 보기</Link>
       </p>
 
-      <section style={{ marginBottom: "2rem" }}>
-        <h2 style={{ fontSize: 16, marginBottom: 8 }}>전역</h2>
-        <AuthorTable rows={result.global} />
-      </section>
-
       {/* 저자 사이클(스펙 §9): 서재 3편+ 저자 = 프로필 페이지 대상(AUTHOR_ENTITY_MIN_PAPERS). 첫 소진 진행이
-          여기서 보인다 — 배지·마지막 갱신·요청 점. Top 10 표와 별도 섹션인 이유: 그 표는 편수 상위 10만이고
-          이 표는 임계 이상 전원(110명)이라 질문이 다르다("누가 많이 썼나" vs "누구의 프로필이 있나"). */}
-      <section style={{ marginBottom: "2rem" }}>
-        <h2 style={{ fontSize: 16, marginBottom: 8 }}>프로필 저자(서재 3편+) {profiles.length}명</h2>
-        <ProfileAuthorTable rows={profiles} />
-      </section>
-
-      {/* 앵커 묶음: 앵커별 → 잔여 꼬리. 키 = anchorId | "residual", 색·라벨·순서는 topAuthors.anchorMeta. */}
-      {Object.keys(result.byAnchor)
-        .sort((a, b) => (result.anchorMeta[a]?.position ?? 99) - (result.anchorMeta[b]?.position ?? 99))
-        .map((key) => {
-          const meta = result.anchorMeta[key];
-          return (
-            <section key={key} style={{ marginBottom: "2rem" }}>
-              <h2 style={{ fontSize: 16, marginBottom: 8, display: "flex", alignItems: "center", gap: 8 }}>
-                <span
-                  style={{
-                    width: 10,
-                    height: 10,
-                    borderRadius: "50%",
-                    background: meta?.hue ?? RESIDUAL_ANCHOR.hue,
-                    display: "inline-block",
-                    flexShrink: 0,
-                  }}
-                />
-                {meta?.name ?? RESIDUAL_ANCHOR.name}
-              </h2>
-              <AuthorTable rows={result.byAnchor[key]} />
-            </section>
-          );
-        })}
-    </main>
+          여기서 보인다 — 배지·마지막 갱신·요청 점. 전역 Top 10 표는 질문이 달라("누가 많이 썼나" — 총 인용·미정규화 칸)
+          목록 아래에 남는다(레일 필터와 무관한 전역 표). */}
+      <ProfileAuthorTable
+        rows={profiles}
+        anchors={anchorsView.anchors}
+        view={view}
+        after={
+          <section style={{ margin: "2rem 0" }}>
+            <h2 style={{ fontSize: 16, marginBottom: 8 }}>전역 Top 10</h2>
+            <p style={{ fontSize: 12, marginTop: 0, color: "var(--muted)" }}>코퍼스 내 논문 수 기준 상위 10 저자 · 동률은 총 인용 수 우선 · 앵커 필터와 무관</p>
+            <AuthorTable rows={result.global} />
+          </section>
+        }
+      />
+    </AnchorRailMain>
   );
 }

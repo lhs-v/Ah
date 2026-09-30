@@ -9,6 +9,7 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import type { ReactElement } from "react";
 import { ProfileAuthorTable } from "@/app/authors/profile-author-table";
 import type { AuthorListItem } from "@/classify/lens-queries";
+import type { SectionView } from "@/app/anchor-sections";
 import { AuthorHeader } from "@/app/authors/author-header";
 import { AuthorProfileSection } from "@/app/authors/author-profile-section";
 import { AuthorLibraryTimeline } from "@/app/authors/author-library-timeline";
@@ -23,15 +24,16 @@ function render(el: ReactElement) {
   return renderToStaticMarkup(<AppRouterContext.Provider value={routerStub}>{el}</AppRouterContext.Provider>);
 }
 const at = new Date("2026-09-10T03:00:00Z");
+const V: SectionView = { anchor: null, sort: "papers", all: false };
 
-describe("ProfileAuthorTable — /authors '프로필 저자(서재 3편+)' 표", () => {
+describe("ProfileAuthorTable — /authors '프로필 저자(서재 3편+)' 목록(앵커 분포 레일 행)", () => {
   const row: AuthorListItem = {
     authorId: "00000000-0000-4000-8000-000000000001", slug: "ilya-sutskever", name: "Ilya Sutskever",
     libraryPaperCount: 8, hIndex: 74, identityVerdict: "confirmed", verifyAttempts: 0, lastReviewedAt: at, refreshRequestedAt: null,
     paperIds: [], anchorShare: [], dominantKey: "residual", lastYear: null,
   };
   it("이름 → /authors/<slug>?from=/authors · 편수·h·배지 '확인됨'·마지막 갱신 시각", () => {
-    const html = render(<ProfileAuthorTable rows={[row]} />);
+    const html = render(<ProfileAuthorTable anchors={[]} view={V} rows={[row]} />);
     expect(html).toContain(`href="/authors/ilya-sutskever?from=${encodeURIComponent("/authors")}"`);
     expect(html).toContain(">8<");
     expect(html).toContain(">74<");
@@ -39,15 +41,16 @@ describe("ProfileAuthorTable — /authors '프로필 저자(서재 3편+)' 표",
     expect(html).not.toContain("갱신 요청됨");
   });
   it("미검증(null)은 '미검증' · 요청 중이면 '● 갱신 요청됨' 점 · attempts≥3이면 '3회 실패'", () => {
-    const html = render(<ProfileAuthorTable rows={[{ ...row, identityVerdict: null, refreshRequestedAt: at, verifyAttempts: 3, lastReviewedAt: null }]} />);
+    const html = render(<ProfileAuthorTable anchors={[]} view={V} rows={[{ ...row, identityVerdict: null, refreshRequestedAt: at, verifyAttempts: 3, lastReviewedAt: null }]} />);
     expect(html).toContain("미검증");
     expect(html).toContain("● 갱신 요청됨");
     expect(html).toContain("3회 실패");
   });
-  it("0명이면 안내 한 줄만(표 없음)", () => {
-    const html = render(<ProfileAuthorTable rows={[]} />);
+  it("0명이면 안내 한 줄만(표·레일 없음)", () => {
+    const html = render(<ProfileAuthorTable anchors={[]} view={V} rows={[]} />);
     expect(html).toContain("아직 서재 3편+ 저자가 없습니다");
     expect(html).not.toContain("<table");
+    expect(html).not.toContain("anchor-rail-side");
   });
 });
 

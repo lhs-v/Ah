@@ -1,0 +1,85 @@
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { INSTITUTION_VERIFY_MAX_ATTEMPTS } from "@/db/schema";
+import type { InstitutionListItem } from "@/classify/lens-queries";
+import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
+import { withFrom } from "@/app/nav-back";
+import { ACTION } from "@/app/terms";
+import { ShareBar, sectionHref, type SectionView } from "@/app/anchor-sections";
+import { AnchorDistList, AnchorDot, type DistAnchor, type DistKey } from "@/app/anchor-dist";
+
+// /institutions 본문(기관 스펙 §8 → 앵커 분포 레일 2단계) — page.tsx가 async라 동기 본문으로 내렸다(렌더 테스트 경계).
+// 레일 목록 = 서재 편수 1+ 기관(한 목록 · 주 앵커 색점 · 앵커 비율 막대). 편수 0 기관은 분포가 없어(전부 잔여) 레일에 넣지 않고
+// 목록 아래 접힘 줄로 둔다 — 씨앗만 선 기관이 **사라지면** "왜 안 보이나"를 화면이 답할 수 없다(기존 판단 유지).
+// after = 페이지가 넣는 이동 소형 그래프·표기 요약·미귀속 표기(본문 아래 — 레일 필터와 무관).
+
+const BASE = "/institutions";
+const muted: React.CSSProperties = { fontSize: 13, color: "var(--muted)" };
+
+const keyOf = (r: InstitutionListItem): DistKey => ({
+  name: r.name, papers: r.paperCount, year: r.lastYear, anchorShare: r.anchorShare, dominantKey: r.dominantKey,
+});
+
+function Card({ r, anchors, selfPath }: { r: InstitutionListItem; anchors: readonly DistAnchor[] | null; selfPath: string }) {
+  return (
+    <div style={{ padding: "0.5rem 0.4rem", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+      {anchors && <AnchorDot dominantKey={r.dominantKey} anchors={anchors} />}
+      <Link href={withFrom(ENTITY_PAGE_HREF.institution(r.slug), selfPath)} style={{ fontSize: 14, color: "var(--text)", textDecoration: "none" }}>
+        {r.name}
+      </Link>
+      {r.parentName && <span style={{ ...muted, fontSize: 11 }}>{r.parentName} 산하</span>}
+      {anchors && <ShareBar share={r.anchorShare} anchors={anchors} />}
+      <span style={{ ...muted, flex: 1, minWidth: 0 }}>
+        서재 {r.paperCount}편 · 저자 {r.authorCount}명{r.latestYear && ` · 최근 ${r.latestYear}`}
+      </span>
+      {/* 프로필 마커 — 승격·검증 회차의 진행이 목록에서 보인다(/authors 프로필 저자 목록과 같은 어휘). */}
+      {r.profileCheckedAt == null && <span style={{ ...muted, fontSize: 11 }}>프로필 없음</span>}
+      {r.refreshRequestedAt && <span style={{ fontSize: 11, color: "var(--accent-teal)" }}>● 갱신 요청됨</span>}
+      {/* 상한은 schema 한 원천(D21) — 서버 컴포넌트라 값 import이 허용된다(클라 번들인 institution-labels와 다름). */}
+      {r.verifyAttempts >= INSTITUTION_VERIFY_MAX_ATTEMPTS && <span style={{ fontSize: 11, color: "var(--err)" }}>3회 실패</span>}
+    </div>
+  );
+}
+
+export function InstitutionListBody(props: { list: InstitutionListItem[]; anchors: readonly DistAnchor[]; view: SectionView; after?: ReactNode }) {
+  const { list, anchors, view, after } = props;
+  const withPapers = list.filter((r) => r.paperCount > 0);
+  const empty = list.filter((r) => r.paperCount === 0);
+  const selfPath = sectionHref(BASE, view, {});
+  const emptyFold = empty.length > 0 && (
+    <details style={{ marginTop: 16 }}>
+      <summary style={{ ...muted, cursor: "pointer" }}>서재 편수 0인 기관 {empty.length}곳</summary>
+      <div style={{ marginTop: 8 }}>{empty.map((r) => <Card key={r.institutionId} r={r} anchors={null} selfPath={selfPath} />)}</div>
+    </details>
+  );
+
+  if (withPapers.length === 0) {
+    return (
+      <>
+        <p style={muted}>
+          아직 서재 논문이 걸린 기관이 없습니다 — 소속 표기를 기관으로 묶는 일은 {ACTION.autoHandled}(기관 검증 잡 ·{" "}
+          <Link href="/status/jobs" style={{ color: "var(--link)" }}>잡 관리</Link>).
+        </p>
+        {emptyFold}
+        {after}
+      </>
+    );
+  }
+  return (
+    <AnchorDistList
+      basePath={BASE}
+      view={view}
+      anchors={anchors}
+      items={withPapers}
+      get={keyOf}
+      summary={[`서재 기관 ${withPapers.length}`, `편수 0 ${empty.length}`, `상위 있음 ${withPapers.filter((r) => r.parentId != null).length}`]}
+      render={(r) => <Card r={r} anchors={anchors} selfPath={selfPath} />}
+      after={
+        <>
+          {emptyFold}
+          {after}
+        </>
+      }
+    />
+  );
+}

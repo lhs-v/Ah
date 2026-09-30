@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { COMMON_CONCEPTS_KEY, type ConceptAnchorRow, type ConceptsByAnchor } from "@/classify/lens-queries";
-import { RESIDUAL_ANCHOR, RESIDUAL_HUE } from "@/anchors/palette";
+import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { GENERIC_SHARE } from "@/anchors/vocab";
 import { withFrom } from "@/app/nav-back";
 import {
   AnchorRail,
   AnchorSectionHead,
   SectionRows,
+  ShareBar,
   sectionHref,
   sortSectionRows,
   type AnchorChip,
@@ -25,29 +26,6 @@ const muted: React.CSSProperties = { fontSize: 12, color: "var(--muted)" };
 const ellipsis: React.CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 };
 // 행 칸: 이름 · 편수 · 앵커 바 · 연도 · 대표 논문. 칸 폭을 고정해 행끼리 세로로 맞춘다.
 const ROW_COLUMNS = "minmax(0, 1.3fr) 40px 72px 76px minmax(0, 2fr)";
-
-const pct = (s: number) => `${(s * 100).toFixed(1)}%`;
-
-/** 앵커 비율 미니 바 — 앵커 구간은 팔레트 색, 나머지(잔여 논문)는 바탕 회색이 그대로 보인다(지도 카드 AnchorBar 문법). */
-function ShareBar({ share, anchors }: { share: number[]; anchors: ConceptsByAnchor["anchors"] }) {
-  const parts = share.map((s, i) => ({ s, i })).filter((x) => x.s > 0);
-  const rest = 1 - parts.reduce((sum, x) => sum + x.s, 0);
-  const label = [
-    ...parts.map(({ s, i }) => `${anchors[i]?.name ?? ""} ${Math.round(s * 100)}%`),
-    ...(rest > 1e-9 ? [`잔여 ${Math.round(rest * 100)}%`] : []),
-  ].join(" · ");
-  return (
-    <span
-      title={label}
-      aria-label={label}
-      style={{ display: "flex", width: 72, height: 6, borderRadius: 3, overflow: "hidden", background: RESIDUAL_HUE, alignSelf: "center" }}
-    >
-      {parts.map(({ s, i }) => (
-        <span key={i} style={{ flex: `0 0 ${pct(s)}`, background: anchors[i]?.hue ?? RESIDUAL_HUE }} />
-      ))}
-    </span>
-  );
-}
 
 function yearsText(years: [number, number] | null): string {
   if (!years) return "";

@@ -1,7 +1,7 @@
 import { cmpStr } from "@/lib/cmp";
 import { authors, paperAuthors } from "@/db/schema";
 import type { Db } from "@/db/client";
-import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
+import { loadPaperAnchors, paperAnchorOf, type AnchorsView } from "@/anchors/load";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { ANCHOR_MAX } from "@/anchors/vocab";
 
@@ -30,11 +30,11 @@ export type TopAuthors = {
  * paperAuthors·authors 전량 + 앵커 로더 1회(loadPaperAnchors — 소속은 저장하지 않고 읽기 시 계산) 뒤 TS 집계.
  * 논문의 앵커 = paperAnchorOf(평균 제거 코사인 1순위, 문턱 미달·벡터 없음 = 잔여).
  * 정렬: 코퍼스 논문 수 내림차순 → 동률은 authors.citationCount(null=0) 내림차순 → 이름 오름차순(결정성). */
-export async function topAuthors(db: Db, limit = 10): Promise<TopAuthors> {
+export async function topAuthors(db: Db, limit = 10, anchorsView?: AnchorsView): Promise<TopAuthors> {
   const allPaperAuthors = await db.select().from(paperAuthors);
   const allAuthors = await db.select().from(authors);
   const authorMap = new Map(allAuthors.map((a) => [a.id, a]));
-  const view = await loadPaperAnchors(db);
+  const view = anchorsView ?? (await loadPaperAnchors(db)); // 호출자가 같은 요청에서 이미 읽었으면 재사용(/authors)
   const keyOf = (paperId: string) => paperAnchorOf(view, paperId).anchorId ?? RESIDUAL_ANCHOR.key;
 
   // 저자별 코퍼스 논문 수 집계 (전역)

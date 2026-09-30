@@ -1,6 +1,8 @@
-// /authors "프로필 저자(서재 3편+) N명" 표(저자 스펙 §9) — 페이지에서 분리한 순수 렌더 컴포넌트(렌더 테스트 경계).
+// /authors "프로필 저자(서재 3편+)" 목록(저자 스펙 §9 → 앵커 분포 레일 2단계) — 페이지에서 분리한 순수 렌더 컴포넌트(렌더 테스트 경계).
 // 첫 소진(30명×4회 수동 분할 — 스펙 §12)의 진행이 여기서 보인다: 배지(미검증→확인됨/교정됨/모호)·마지막 갱신·
-// "● 갱신 요청됨" 점·"3회 실패". 행 문법은 위 Top 10 AuthorTable(page.tsx)과 같은 table 13px.
+// "● 갱신 요청됨" 점·"3회 실패". 표(table)를 grid 행으로 바꾼 이유: 레일 목록의 "더 보기"(SectionRows의 <details>)가
+// tbody 안에 설 수 없다. 칸 = 주 앵커 색점 · 이름 · 편수 · h · 앵커 비율 막대 · 정체성 · 마지막 갱신.
+// 구 앵커별 Top 저자 블록(top-authors byAnchor)은 이 목록의 레일(?anchor=)·정렬(?sort=anchor)이 대신한다.
 
 import Link from "next/link";
 import type { AuthorListItem } from "@/classify/lens-queries";
@@ -8,41 +10,78 @@ import { ENTITY_PAGE_HREF } from "@/app/entity-kind-ui";
 import { withFrom } from "@/app/nav-back";
 import { fmtAbs } from "@/app/format-time";
 import { identityBadge } from "@/app/authors/author-labels";
+import { ShareBar, sectionHref, type SectionView } from "@/app/anchor-sections";
+import { AnchorDistList, AnchorDot, type DistAnchor, type DistKey } from "@/app/anchor-dist";
 
-export function ProfileAuthorTable({ rows }: { rows: AuthorListItem[] }) {
-  if (rows.length === 0) {
-    return <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>아직 서재 3편+ 저자가 없습니다.</p>;
-  }
+const BASE = "/authors";
+const COLUMNS = "9px minmax(0, 1.4fr) 40px 36px 72px minmax(0, 1fr) minmax(0, 1.3fr)";
+const cell: React.CSSProperties = { padding: "4px 0", minWidth: 0 };
+const muted: React.CSSProperties = { color: "var(--muted)" };
+
+const keyOf = (r: AuthorListItem): DistKey => ({
+  name: r.name, papers: r.libraryPaperCount, year: r.lastYear, anchorShare: r.anchorShare, dominantKey: r.dominantKey,
+});
+
+function Head() {
   return (
-    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-      <thead>
-        <tr style={{ color: "var(--muted)", textAlign: "left", borderBottom: "1px solid var(--border)" }}>
-          <th style={{ padding: "4px 8px" }}>이름</th>
-          <th style={{ padding: "4px 8px", textAlign: "right" }}>편수</th>
-          <th style={{ padding: "4px 8px", textAlign: "right" }}>h</th>
-          <th style={{ padding: "4px 8px" }}>정체성</th>
-          <th style={{ padding: "4px 8px" }}>마지막 갱신</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((r) => (
-          <tr key={r.authorId} style={{ borderBottom: "1px solid var(--border)" }}>
-            <td style={{ padding: "4px 8px" }}>
-              <Link href={withFrom(ENTITY_PAGE_HREF.author(r.slug), "/authors")} style={{ color: "var(--text)" }}>{r.name}</Link>
-            </td>
-            <td style={{ padding: "4px 8px", textAlign: "right" }}>{r.libraryPaperCount}</td>
-            <td style={{ padding: "4px 8px", textAlign: "right", color: "var(--muted)" }}>{r.hIndex ?? "—"}</td>
-            <td style={{ padding: "4px 8px", color: "var(--muted)" }}>
-              {identityBadge(r.identityVerdict)}
-              {r.verifyAttempts >= 3 && <span style={{ marginLeft: 6, color: "var(--err)" }}>3회 실패</span>}
-            </td>
-            <td style={{ padding: "4px 8px", color: "var(--muted)" }}>
-              {r.lastReviewedAt ? fmtAbs(r.lastReviewedAt) : "—"}
-              {r.refreshRequestedAt && <span style={{ marginLeft: 6, color: "var(--accent-teal)" }}>● 갱신 요청됨</span>}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div style={{ display: "grid", gridTemplateColumns: COLUMNS, columnGap: 8, fontSize: 13, ...muted, borderBottom: "1px solid var(--border)", padding: "0 8px" }}>
+      <span />
+      <span style={cell}>이름</span>
+      <span style={{ ...cell, textAlign: "right" }}>편수</span>
+      <span style={{ ...cell, textAlign: "right" }}>h</span>
+      <span style={cell}>앵커</span>
+      <span style={cell}>정체성</span>
+      <span style={cell}>마지막 갱신</span>
+    </div>
+  );
+}
+
+function Row({ r, anchors, selfPath }: { r: AuthorListItem; anchors: readonly DistAnchor[]; selfPath: string }) {
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: COLUMNS, columnGap: 8, alignItems: "baseline", fontSize: 13, borderBottom: "1px solid var(--border)", padding: "0 8px" }}>
+      <AnchorDot dominantKey={r.dominantKey} anchors={anchors} />
+      <span style={{ ...cell, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+        <Link href={withFrom(ENTITY_PAGE_HREF.author(r.slug), selfPath)} style={{ color: "var(--text)" }}>{r.name}</Link>
+      </span>
+      <span style={{ ...cell, textAlign: "right" }}>{r.libraryPaperCount}</span>
+      <span style={{ ...cell, textAlign: "right", ...muted }}>{r.hIndex ?? "—"}</span>
+      <ShareBar share={r.anchorShare} anchors={anchors} />
+      <span style={{ ...cell, ...muted }}>
+        {identityBadge(r.identityVerdict)}
+        {r.verifyAttempts >= 3 && <span style={{ marginLeft: 6, color: "var(--err)" }}>3회 실패</span>}
+      </span>
+      <span style={{ ...cell, ...muted }}>
+        {r.lastReviewedAt ? fmtAbs(r.lastReviewedAt) : "—"}
+        {r.refreshRequestedAt && <span style={{ marginLeft: 6, color: "var(--accent-teal)" }}>● 갱신 요청됨</span>}
+      </span>
+    </div>
+  );
+}
+
+/** 프로필 저자 목록 + 앵커 분포 레일. after = 목록 아래(레일 본문 안) — 페이지가 전역 Top 10 표를 넣는다. */
+export function ProfileAuthorTable(props: { rows: AuthorListItem[]; anchors: readonly DistAnchor[]; view: SectionView; after?: React.ReactNode }) {
+  const { rows, anchors, view, after } = props;
+  if (rows.length === 0) {
+    return (
+      <>
+        <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>아직 서재 3편+ 저자가 없습니다.</p>
+        {after}
+      </>
+    );
+  }
+  const selfPath = sectionHref(BASE, view, {});
+  const verified = rows.filter((r) => r.identityVerdict != null).length;
+  return (
+    <AnchorDistList
+      basePath={BASE}
+      view={view}
+      anchors={anchors}
+      items={rows}
+      get={keyOf}
+      summary={[`프로필 저자 ${rows.length}`, `검증 ${verified}`, `미검증 ${rows.length - verified}`]}
+      head={<Head />}
+      render={(r) => <Row r={r} anchors={anchors} selfPath={selfPath} />}
+      after={after}
+    />
   );
 }
