@@ -40,6 +40,7 @@ export const TERM = {
   // G-3 3라운드: 홈 우측 추천 블록명(구 관측 일지 "다음 읽기" 행의 승격형).
   nextRead: { en: "Next Read", ko: "다음 읽기" },
   review: { en: "Review", ko: "기억 회수" },
+  anchors: { en: "Anchors", ko: "앵커" }, // 앵커 공간 — /anchors h1·백링크(nav-back)·⌘K 페이지 항목
 } as const;
 
 export type TermKey = keyof typeof TERM;

@@ -4,6 +4,7 @@
  *   매칭은 클라가 matchNodes(singularity) 재사용 — 각 항목을 MatchableNode 필드로 평탄화해 전달.
  * GET /api/palette?q= — 저자 검색(감사 B5 A111): 저자는 규모가 커서 위 소스에 싣지 않고 질의마다 서버에서 찾는다
  *   (authors.ts — 이름·별칭 ILIKE, 상위 N). 이 모드는 저자 항목만 돌려준다.
+ * GET /api/palette?q=&scope=anchor — /anchors 후보 검색: 개념·태스크만(entityId 포함 · 이미 앵커 제외 — anchor-candidates.ts).
  */
 import { NextResponse } from "next/server";
 import { eq, count, desc, asc } from "drizzle-orm";
@@ -23,6 +24,7 @@ import { t } from "@/app/terms";
 import { loadPaperAnchors, paperAnchorOf } from "@/anchors/load";
 import { institutionPaletteItems } from "./institutions";
 import { authorPaletteItems } from "./authors";
+import { anchorCandidatePaletteItems } from "./anchor-candidates";
 
 export const dynamic = "force-dynamic";
 
@@ -41,10 +43,13 @@ export type PaletteItem = {
   primaryTaskSlug?: string | null;
   anchorName?: string | null; // 논문의 앵커 이름(잔여 null) — matchNodes의 anchorName 필드
   methodSlugs?: string[];
+  entityId?: string; // 개념·태스크 uuid — 앵커 후보 검색(scope=anchor)만 싣는다(/anchors 미리보기·올리기 인자)
 };
 
 export async function GET(req?: Request) {
-  const q = req ? new URL(req.url).searchParams.get("q") : null;
+  const sp = req ? new URL(req.url).searchParams : null;
+  const q = sp?.get("q") ?? null;
+  if (q != null && sp?.get("scope") === "anchor") return NextResponse.json({ items: await anchorCandidatePaletteItems(db, q) });
   if (q != null) return NextResponse.json({ items: await authorPaletteItems(db, q) });
 
   const items: PaletteItem[] = [];

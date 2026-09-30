@@ -6,7 +6,7 @@ import { describe, it, expect } from "vitest";
 import { ANCHOR_MAX } from "@/anchors/vocab";
 import {
   ANCHOR_FULL_HINT, ANCHOR_GONE_LABEL, anchorEntityHref, anchorErrorText, anchorMutate, anchorToggleProps, anchorToggleView,
-  legendRowState, moveInOrder, overlapLines,
+  legendRowState, moveInOrder, overlapLines, paletteAnchorKind, previewLine,
 } from "@/app/anchor-ui";
 import type { AnchorStat } from "@/anchors/assign";
 
@@ -46,6 +46,7 @@ describe("anchorErrorText — API 코드 → 사람 말", () => {
   it("limit·duplicate·not_found는 고정 문구, 그 밖은 그대로", () => {
     expect(anchorErrorText("limit")).toBe(ANCHOR_FULL_HINT);
     expect(anchorErrorText("duplicate")).toBe("이미 앵커입니다");
+    expect(anchorErrorText("already_anchor")).toBe("이미 앵커입니다"); // 미리보기 409(/anchors)
     expect(anchorErrorText("not_found")).toBe("대상을 찾지 못했습니다 — 병합·폐기됐거나 이미 내려졌을 수 있습니다");
     expect(anchorErrorText("mismatch")).toBe("앵커 목록이 다른 곳에서 바뀌었습니다 — 새로 읽어 다시 시도하세요");
     expect(anchorErrorText("요청 실패 (HTTP 500)")).toBe("요청 실패 (HTTP 500)");
@@ -98,5 +99,19 @@ describe("범례 순수층(T7)", () => {
     expect(legendRowState(stat({ noMaterial: true, count: 0 }))).toBe("empty");
     expect(legendRowState(stat({}))).toBe("live");
     expect(ANCHOR_GONE_LABEL).toEqual({ method: "[삭제된 개념]", task: "[삭제된 태스크]" });
+  });
+});
+
+describe("/anchors 미리보기 순수층", () => {
+  const base = { candidateCount: 12, residualBefore: 30, residualAfter: 21, overlaps: [], noMaterial: false };
+  it("previewLine — 소속·잔여 변화 · 가장 가까운 앵커 하나의 겹침(⚠는 warn만)", () => {
+    expect(previewLine(base)).toBe("소속 12편 · 잔여 30 → 21");
+    const overlaps = [{ withId: "a", withName: "Reasoning", sim: 0.834, warn: true }, { withId: "b", withName: "Vision", sim: 0.1, warn: false }];
+    expect(previewLine({ ...base, overlaps })).toBe("소속 12편 · 잔여 30 → 21 · 겹침: Reasoning 0.83 ⚠");
+    expect(previewLine({ ...base, overlaps: overlaps.slice(1) })).toBe("소속 12편 · 잔여 30 → 21 · 겹침: Vision 0.10");
+    expect(previewLine({ ...base, candidateCount: 0, residualAfter: 30, noMaterial: true })).toBe("소속 0편(재료 없음) · 잔여 30 → 30");
+  });
+  it("paletteAnchorKind — 개념 = method · 태스크 = task · 그 밖 null", () => {
+    expect([paletteAnchorKind("concept"), paletteAnchorKind("task"), paletteAnchorKind("author")]).toEqual(["method", "task", null]);
   });
 });

@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { matchNodes, type MatchableNode } from "@/graph/singularity";
 import type { PaletteItem } from "./api/palette/route";
-import { apiCall } from "@/app/api-call";
+import { apiCall, SEARCH_DELAY } from "@/app/api-call";
 
 const TYPE_LABEL: Record<PaletteItem["type"], string> = {
   paper: "논문",
@@ -21,8 +21,7 @@ const TYPE_LABEL: Record<PaletteItem["type"], string> = {
   page: "페이지",
 };
 
-// 저자 서버 검색 지연(ms) — 타이핑마다 요청하지 않게.
-const AUTHOR_SEARCH_DELAY = 150;
+// 저자 서버 검색 지연(ms)은 api-call의 SEARCH_DELAY(/anchors 후보 검색과 한 벌).
 
 /** 저자 검색 결과를 로컬 매칭 결과에 끼운다 — 논문 묶음 바로 뒤(소스 순서: 논문 → 태스크 → …). 서버가 이미 질의로 찾았으므로
  *  matchNodes를 다시 거치지 않는다. 같은 id가 이미 있으면 중복을 빼고, 상한은 호출부의 capPerType이 나눈다. */
@@ -124,7 +123,7 @@ export default function CommandPalette() {
           if (r.ok) setAuthorHits({ q, items: r.data.items ?? [] });
           else if (r.status !== 0) setAuthorHits({ q, items: [] });
         });
-    }, AUTHOR_SEARCH_DELAY);
+    }, SEARCH_DELAY);
     return () => { clearTimeout(timer); ctrl.abort(); };
   }, [open, query]);
 

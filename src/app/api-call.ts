@@ -23,6 +23,9 @@ export type ApiCallOptions = { cache?: RequestCache; failLabel?: string; signal?
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
+/** 질의 검색 지연(ms) — 타이핑마다 요청하지 않게. ⌘K 저자 검색(command-palette)과 /anchors 후보 검색이 같은 값을 쓴다. */
+export const SEARCH_DELAY = 150;
+
 /** 실패 본문의 화면 문구(없으면 null) — 코드(`not_found` 등)는 api-error-text 표로 풀린다(감사 B6 이월 5).
  *  호출자가 제 옛 폴백 문구("업로드 실패" 등)를 그대로 붙일 때 쓴다. */
 export function serverError(r: ApiFail): string | null {

@@ -13,6 +13,8 @@ import { ANCHOR_MAX, type AnchorKind } from "@/anchors/vocab";
 import { apiCall, serverCode, type ApiFail, type EntityApiResult } from "@/app/api-call";
 import type { AnchorStat, AssignOutput } from "@/anchors/assign";
 import type { Proposal } from "@/anchors/proposals";
+import type { PromotionPreview } from "@/anchors/preview";
+import type { PaletteItem } from "@/app/api/palette/route";
 
 // from: 이 엔티티 페이지 경로 — full 안내의 지도 링크에 ?from=을 싣는다(audit A90). 없으면 싣지 않는다.
 export type AnchorToggleProps = { kind: AnchorKind; entityId: string; anchorId: string | null; full: boolean; from?: string };
@@ -42,7 +44,7 @@ export function anchorToggleView(p: AnchorToggleProps): AnchorToggleView {
 /** API 오류 코드(T3 라우트 본문 `error`) → 화면 문구. 어휘 밖(400 형식 문구·네트워크·HTTP 문구)은 그대로 보인다. */
 export function anchorErrorText(code: string): string {
   if (code === "limit") return ANCHOR_FULL_HINT;
-  if (code === "duplicate") return "이미 앵커입니다";
+  if (code === "duplicate" || code === "already_anchor") return "이미 앵커입니다"; // already_anchor = 미리보기 409(/anchors)
   if (code === "not_found") return "대상을 찾지 못했습니다 — 병합·폐기됐거나 이미 내려졌을 수 있습니다";
   if (code === "mismatch") return "앵커 목록이 다른 곳에서 바뀌었습니다 — 새로 읽어 다시 시도하세요";
   return code;
@@ -129,4 +131,33 @@ export const ANCHOR_GONE_LABEL: Record<AnchorKind, string> = { method: "[삭제�
 export function legendRowState(a: Pick<AnchorStat, "slug" | "noMaterial">): "gone" | "empty" | "live" {
   if (a.slug === "") return "gone";
   return a.noMaterial ? "empty" : "live";
+}
+
+// ── 앵커 관리 페이지(/anchors) 몫 ────────────────────────────────────────────────
+
+/** GET /api/anchors/preview 응답 — 후보 이름·종류·id + 순수 미리보기(@/anchors/preview). */
+export type AnchorPreview = PromotionPreview & { name: string; kind: AnchorKind; entityId: string };
+
+/** GET /api/anchors/preview — 200 · 400 {error:"kind"|"entity_id"} · 404 not_found · 409 already_anchor. signal: 늦은 응답 버리기. */
+export function anchorPreviewFetch(kind: AnchorKind, entityId: string, signal?: AbortSignal): Promise<EntityApiResult<AnchorPreview>> {
+  const qs = new URLSearchParams({ kind, entityId });
+  return apiCall<AnchorPreview>(`/api/anchors/preview?${qs}`, "GET", undefined, { cache: "no-store", signal });
+}
+
+/** GET /api/palette?q=&scope=anchor — 개념·태스크 후보(entityId 포함 · 이미 앵커 제외). ⌘K 항목 형상 그대로. */
+export function anchorCandidateSearch(q: string, signal?: AbortSignal): Promise<EntityApiResult<{ items?: PaletteItem[] }>> {
+  return apiCall<{ items?: PaletteItem[] }>(`/api/palette?q=${encodeURIComponent(q)}&scope=anchor`, "GET", undefined, { signal });
+}
+
+/** 팔레트 항목 종류 → 앵커 종류(개념 = method). 개념·태스크 밖이면 null. */
+export function paletteAnchorKind(type: PaletteItem["type"]): AnchorKind | null {
+  return type === "concept" ? "method" : type === "task" ? "task" : null;
+}
+
+/** 미리보기 한 줄 — "소속 K편 · 잔여 N → M · 겹침: X 0.83 ⚠". 겹침은 가장 가까운 앵커 하나(⚠ = OVERLAP_WARN 이상). */
+export function previewLine(p: Pick<PromotionPreview, "candidateCount" | "residualBefore" | "residualAfter" | "overlaps" | "noMaterial">): string {
+  const parts = [p.noMaterial ? "소속 0편(재료 없음)" : `소속 ${p.candidateCount}편`, `잔여 ${p.residualBefore} → ${p.residualAfter}`];
+  const top = p.overlaps[0];
+  if (top) parts.push(`겹침: ${top.withName} ${top.sim.toFixed(2)}${top.warn ? " ⚠" : ""}`);
+  return parts.join(" · ");
 }
