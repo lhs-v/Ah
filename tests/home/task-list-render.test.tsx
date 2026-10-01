@@ -1,5 +1,6 @@
 /**
- * /tasks 목록 본문(앵커 절 공용 부품 — 2026-09-25): 칩 줄·레일·sticky 절 머리·절당 12행·?sort=recent·?all=1(1편 태스크도 행으로).
+ * /tasks 목록 본문(앵커 절 공용 부품 — 2026-09-25 · 목록 UX 2026-10-01): 칩 줄·레일(필터만)·sticky 절 머리·열 머리 정렬(편수·연도 —
+ * 태스크는 절 = 앵커 단일 소속이라 앵커 열 없음)·절당 12행 + "모두 보기 →"·?all=1(1편 태스크도 행으로).
  * page.tsx는 async라 본문을 동기 컴포넌트로 내렸고(concept-list-body와 같은 판단) 여기가 그 경계다.
  */
 import { describe, it, expect } from "vitest";
@@ -92,9 +93,28 @@ describe("TaskListBody", () => {
     expect(nope).toContain('href="/tasks"');
   });
 
-  it(`절당 ${SECTION_ROW_LIMIT}행을 넘으면 '더 보기 N ▸'`, () => {
-    const many: TaskTreeArea[] = [{ ...tree[0], tasks: Array.from({ length: SECTION_ROW_LIMIT + 3 }, (_, i) => task(`t${i}`, 2)) }];
-    expect(bodyOf(render(many))).toContain("더 보기 3 ▸");
+  it(`전체 화면은 절당 ${SECTION_ROW_LIMIT}행 + '{절} 태스크 N개 모두 보기 →' · 필터 화면은 캡 없이 전부`, () => {
+    const n = SECTION_ROW_LIMIT + 3;
+    const many: TaskTreeArea[] = [{ ...tree[0], tasks: Array.from({ length: n }, (_, i) => task(`t${i}`, 2)) }];
+    const html = bodyOf(render(many, { all: true }));
+    expect(html.match(/href="\/tasks\/t\d+"/g)).toHaveLength(SECTION_ROW_LIMIT);
+    expect(html).not.toContain("더 보기");
+    expect(html).toMatch(new RegExp(`href="/tasks\\?anchor=a0&amp;all=1"[^>]*>Reinforcement Learning 태스크 ${n}개 모두 보기 →`));
+    const only = bodyOf(render(many, { anchor: "a0" }));
+    expect(only.match(/href="\/tasks\/t\d+"/g)).toHaveLength(n);
+    expect(only).not.toContain("모두 보기");
+  });
+
+  it("열 머리 — 이름·편수·연도·대표작(앵커 열 없음) · 정렬 링크 ▼·aria-sort · '1편 포함' 토글 · 행에 연도 칸", () => {
+    const html = render(tree, { sort: "recent" });
+    expect(html.match(/role="columnheader"/g)).toHaveLength(4);
+    expect(html).toMatch(/href="\/tasks"[^>]*>편수</);
+    expect(html).toMatch(/aria-sort="descending"[^>]*title="링크된 논문의 최근 게재 연도"[^>]*><a[^>]*href="\/tasks\?sort=recent"[^>]*>연도 ▼/);
+    expect(html).not.toContain("sort=anchor");
+    expect(html).not.toContain("집중도");
+    expect(html).toMatch(/aria-pressed="false"[^>]*href="\/tasks\?sort=recent&amp;all=1"[^>]*>☐ 1편 포함/);
+    expect(bodyOf(html)).toContain(">2025<");
+    expect(html).not.toContain("최근 사용순");
   });
 
   it("태스크 0이면 빈 안내만(레일 없음)", () => {

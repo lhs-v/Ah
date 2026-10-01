@@ -2,18 +2,22 @@ import { Fragment, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { MAIN_W, RAIL_GAP, RAIL_W, SECTION_ROW_LIMIT } from "@/anchors/vocab";
 import { cmpStr } from "@/lib/cmp";
-import { RESIDUAL_ANCHOR, RESIDUAL_HUE } from "@/anchors/palette";
+import { RESIDUAL_HUE } from "@/anchors/palette";
 import { ANCHOR_PARAM, readAnchorParam } from "./anchor-param";
 import { NAV_BAR_H } from "./nav-tabs";
 import { withFrom } from "./nav-back";
 
-// 앵커 절 공용 부품(/tasks·/concepts — 2026-09-25 사용자 결정). 서버 컴포넌트, JS 없음.
-//  - 페이지네이션·탭 대신: 앵커 칩 줄(전체·공통·앵커·잔여, 개수 — 클릭 = 그 절만 = ?anchor=) + sticky 절 머리 + 절당 SECTION_ROW_LIMIT행·나머지 <details>.
-//  - 넓은 화면(1200px 이상)은 왼쪽 레일(앵커 행·보기 옵션·요약 숫자·앵커 관리 링크), 좁으면 레일이 칩 줄로 접힌다 — CSS 미디어 쿼리 하나.
+// 앵커 절 공용 부품(/tasks·/concepts — 2026-09-25 사용자 결정 · 목록 UX 정리 2026-10-01). 서버 컴포넌트, JS 없음.
+//  - 페이지네이션·탭 대신: 앵커 칩 줄(전체·공통·앵커·잔여, 개수 — 클릭 = 그 절만 = ?anchor=) + sticky 절 머리 +
+//    전체 화면은 절당 SECTION_ROW_LIMIT행 + 절 끝 "{절} … N개 모두 보기 →"(= 그 절 필터 화면 — 거기서는 캡 없이 전부).
+//  - 넓은 화면(1200px 이상)은 왼쪽 레일 = **필터만**(앵커 행·요약 숫자·앵커 관리 링크), 좁으면 레일이 칩 줄로 접힌다 — CSS 미디어 쿼리 하나.
+//  - 정렬은 목록 맨 위 열 머리(ListHead — 편수·앵커·연도 링크, 현재 열 ▼·aria-sort)가, "1편 포함" 토글(?all=1)도 그 머리 오른쪽이 맡는다.
 //  - 칩 모양·토큰은 서재 칩(library-filters.tsx)과 같다. 색은 앵커 팔레트(칩의 hue)와 기존 토큰뿐 — 새 색 없음.
-//  - 보기 옵션 URL: ?sort=recent(기본 편수순이면 뺀다) · ?all=1(1편 항목도 행으로). 링크는 바꾸는 키만 바꾸고 나머지를 싣는다.
-//  - 앵커 분포 레일(/benchmarks·/authors·/institutions·/venues — anchor-dist.tsx)은 같은 레일에 ?sort=anchor(고른 앵커 비율순)를
-//    더 켜고 ?all 토글은 숨긴다(sorts·showAll prop). ShareBar(72×6 비율 막대)도 여기 한 벌 — /concepts 행과 분포 레일 행이 같이 쓴다.
+//  - URL: ?sort=recent|anchor(기본 편수순이면 뺀다) · ?all=1. 링크는 바꾸는 키만 바꾸고 나머지를 싣는다(sectionHref).
+//  - 앵커 정렬(?sort=anchor)은 어느 화면에서든 활성: 필터가 앵커 하나면 그 앵커 비율, 전체·공통·잔여면 집중도(= 주 앵커 비율).
+//    비율은 링크 논문 전체 기준(rowShare — /concepts anchorShare와 같은 분모). 앵커 열이 없는 /tasks는 SORTS_WITHOUT_ANCHOR.
+//  - 앵커 분포 레일(/benchmarks·/authors·/institutions·/venues — anchor-dist.tsx)도 같은 레일·열 머리를 쓰고 절이 없어 캡도 없다.
+//    ShareBar(72×6 비율 막대)도 여기 한 벌 — /concepts 행과 분포 레일 행이 같이 쓴다.
 
 export type AnchorChip = {
   key: string; // ?anchor= 값(anchorId | common | residual)
@@ -25,8 +29,10 @@ export type AnchorChip = {
 export type SectionSort = "papers" | "recent" | "anchor";
 export type SectionView = { anchor: string | null; sort: SectionSort; all: boolean };
 
-/** 앵커 절 목록(/tasks·/concepts)의 정렬 옵션. 분포 레일은 ANCHOR_DIST_SORTS(anchor-dist.tsx — "anchor" 추가). */
-export const SECTION_SORTS: readonly SectionSort[] = ["papers", "recent"];
+/** 열 머리 정렬 전부(편수·연도·앵커) — /concepts와 분포 레일 4페이지. */
+export const SECTION_SORTS: readonly SectionSort[] = ["papers", "recent", "anchor"];
+/** 앵커 열이 없는 목록(/tasks — 태스크는 절 = 앵커 단일 소속)의 정렬. ?sort=anchor는 편수순으로 떨군다. */
+export const SORTS_WITHOUT_ANCHOR: readonly SectionSort[] = ["papers", "recent"];
 
 type Params = Record<string, string | string[] | undefined>;
 const first = (raw: string | string[] | undefined) => (Array.isArray(raw) ? raw[0] : raw)?.trim();
@@ -38,16 +44,9 @@ export function readSectionView(sp: Params, sorts: readonly SectionSort[] = SECT
   return { anchor: readAnchorParam(sp), sort, all: first(sp.all) === "1" };
 }
 
-/** ?sort=anchor가 뜻을 갖는가 — 앵커 하나를 골랐을 때만(전체·잔여에는 "그 앵커 비율"이 없다). */
-export function anchorSortable(view: Pick<SectionView, "anchor">): boolean {
-  return view.anchor != null && view.anchor !== RESIDUAL_ANCHOR.key;
-}
-
 /** 현재 보기에서 patch만 바꾼 주소 — 파라미터 순서 고정(anchor·sort·all), 기본값은 싣지 않는다(anchorPatch의 "빈 값 = 삭제" 규약). */
 export function sectionHref(basePath: string, view: SectionView, patch: Partial<SectionView>): string {
   const next = { ...view, ...patch };
-  // ?sort=anchor는 앵커 하나를 고른 보기에서만 뜻이 있다 — 전체·잔여로 가는 링크에서는 떨군다(편수순 기본으로).
-  if (next.sort === "anchor" && !anchorSortable(next)) next.sort = "papers";
   const qs = new URLSearchParams();
   if (next.anchor) qs.set(ANCHOR_PARAM, next.anchor);
   if (next.sort !== "papers") qs.set("sort", next.sort);
@@ -64,18 +63,39 @@ export function anchorSectionLink(basePath: string, anchorId: string): string {
   return sectionHref(basePath, { anchor: anchorId, sort: "papers", all: true }, {});
 }
 
-/** 절 안 행 정렬(새 배열). 편수순 = 편수 내림 → 이름 · 최근 사용순 = 최근 연도 내림(연도 없음은 끝) → 편수 내림 → 이름. */
+/** 필터 앵커의 share 인덱스(anchors 순) — 앵커 하나를 고른 보기가 아니면(전체·공통·잔여·모르는 키) null. */
+export function anchorIndex(view: Pick<SectionView, "anchor">, anchors: readonly { id: string }[]): number | null {
+  const i = view.anchor == null ? -1 : anchors.findIndex((a) => a.id === view.anchor);
+  return i < 0 ? null : i;
+}
+
+/** 앵커 열의 정렬 키 — idx(필터 앵커)가 있으면 그 앵커 비율, 없으면 집중도 = 최대 비율. share는 링크 논문 전체 기준(rowShare). */
+export function anchorSortKey(share: readonly number[], idx: number | null): number {
+  if (idx != null) return share[idx] ?? 0;
+  return share.reduce((m, s) => Math.max(m, s), 0);
+}
+
+/**
+ * 목록 행 정렬(새 배열). 편수 = 편수 내림 → 이름(cmpStr) · 연도(recent) = 링크 논문 최근 게재 연도 내림(연도 없음은 끝) → 편수 → 이름 ·
+ * 앵커 = anchorSortKey(share, anchorIdx) 내림 → 편수 → 이름(share를 안 주는 행은 0).
+ */
 export function sortSectionRows<T>(
   rows: readonly T[],
   sort: SectionSort,
-  get: (row: T) => { papers: number; year: number | null; name: string },
+  get: (row: T) => { papers: number; year: number | null; name: string; share?: readonly number[] },
+  anchorIdx: number | null = null,
 ): T[] {
-  const keyed = rows.map((row) => ({ row, k: get(row) }));
+  const keyed = rows.map((row) => {
+    const k = get(row);
+    return { row, k, a: sort === "anchor" ? anchorSortKey(k.share ?? [], anchorIdx) : 0 };
+  });
   keyed.sort((a, b) => {
     if (sort === "recent") {
       const ya = a.k.year ?? -Infinity;
       const yb = b.k.year ?? -Infinity;
       if (ya !== yb) return yb - ya;
+    } else if (sort === "anchor" && a.a !== b.a) {
+      return b.a - a.a;
     }
     return b.k.papers - a.k.papers || cmpStr(a.k.name, b.k.name);
   });
@@ -99,13 +119,24 @@ function chipStyle(active: boolean, hue: string | null, empty: boolean): CSSProp
   };
 }
 
-/** 가로 칩 줄 — "전체" 먼저, 이어서 chips 순서(공통·앵커 position 순·잔여). 좁은 화면의 레일 폴백이기도 하다. */
+/** "전체" 행·칩 앞의 빈 원 — 다른 행의 색점(9px)과 같은 크기, 채움 없는 muted 테두리(새 색 없음). 칸을 맞춘다. */
+function HollowDot({ style }: { style?: CSSProperties }) {
+  return (
+    <span
+      aria-hidden
+      style={{ display: "inline-block", width: 9, height: 9, borderRadius: 999, boxSizing: "border-box", border: "1px solid var(--muted)", background: "transparent", ...style }}
+    />
+  );
+}
+
+/** 가로 칩 줄 — "전체" 먼저(빈 원), 이어서 chips 순서(공통·앵커 position 순·잔여). 좁은 화면의 레일 폴백이기도 하다. */
 export function AnchorChipBar(props: { basePath: string; view: SectionView; total: number; chips: readonly AnchorChip[] }) {
   const { basePath, view, total, chips } = props;
   const count = (n: number) => <span style={{ marginLeft: 5, fontVariantNumeric: "tabular-nums" }}>{n}</span>;
   return (
     <nav aria-label="앵커 절" style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "0 0 12px" }}>
       <Link href={sectionHref(basePath, view, { anchor: null })} aria-current={view.anchor == null ? "page" : undefined} style={chipStyle(view.anchor == null, null, false)}>
+        <HollowDot style={{ marginRight: 5 }} />
         전체{count(total)}
       </Link>
       {chips.map((c) => {
@@ -136,24 +167,20 @@ export function AnchorSectionHead({ hue, name, meta }: { hue: string; name: stri
   );
 }
 
-const ROWS_MORE_CSS = ".anchor-rows-more > summary::-webkit-details-marker { display: none; }";
-
-/** 절 행 목록 — 앞 limit행은 그대로, 나머지는 <details>"더 보기 N ▸"(JS 없음). */
-export function SectionRows<T>({ rows, limit = SECTION_ROW_LIMIT, render }: { rows: readonly T[]; limit?: number; render: (row: T) => ReactNode }) {
-  const head = rows.slice(0, limit);
-  const rest = rows.slice(limit);
+/**
+ * 목록 행 — more(절 필터 화면으로 가는 링크)가 있으면 앞 SECTION_ROW_LIMIT행 + 절 끝 "{label} →"(전체 화면의 절),
+ * 없으면 캡 없이 전부(앵커 필터 화면의 한 절·절 없는 분포 목록). 접힘(<details>)은 없다 — 2026-10-01 사용자 지적("더 보기"는 전달력이 낮다).
+ */
+export function SectionRows<T>({ rows, render, more }: { rows: readonly T[]; render: (row: T) => ReactNode; more?: { href: string; label: string } }) {
+  const capped = more != null && rows.length > SECTION_ROW_LIMIT;
+  const head = capped ? rows.slice(0, SECTION_ROW_LIMIT) : rows;
   return (
     <>
       {head.map((r, i) => <Fragment key={i}>{render(r)}</Fragment>)}
-      {rest.length > 0 && (
-        <details className="anchor-rows-more">
-          {/* WebKit은 list-style로 기본 삼각형이 안 지워진다 — 레일 밖에서도 먹게 부품이 규칙을 직접 싣는다. */}
-          <style>{ROWS_MORE_CSS}</style>
-          <summary style={{ cursor: "pointer", listStyle: "none", fontSize: 12, color: "var(--muted)", padding: "0.4rem 0.4rem 0.4rem 17px" }}>
-            더 보기 {rest.length} ▸
-          </summary>
-          {rest.map((r, i) => <Fragment key={i}>{render(r)}</Fragment>)}
-        </details>
+      {capped && (
+        <Link href={more.href} style={{ display: "block", fontSize: 12, color: "var(--link)", textDecoration: "none", padding: "0.4rem 0.4rem 0.4rem 17px" }}>
+          {`${more.label} →`}
+        </Link>
       )}
     </>
   );
@@ -186,7 +213,7 @@ export function ShareBar({ share, anchors }: { share: readonly number[]; anchors
   );
 }
 
-/** 레일 행 — 색점·이름·개수·60×4 논문 비율 바. 전체 행은 점·바 자리를 비워 칸만 맞춘다. */
+/** 레일 행 — 색점·이름·개수·60×4 논문 비율 바. 전체 행(hue null)은 빈 원 + 바 자리 비움으로 칸을 맞춘다. */
 function RailRow(props: { href: string; active: boolean; hue: string | null; name: string; count: number; share: number | null; empty: boolean }) {
   const { href, active, hue, name, count, share, empty } = props;
   return (
@@ -201,7 +228,7 @@ function RailRow(props: { href: string; active: boolean; hue: string | null; nam
         ...(empty ? { opacity: DIM } : {}),
       }}
     >
-      <span aria-hidden style={{ width: 9, height: 9, borderRadius: 999, background: hue ?? "transparent" }} />
+      {hue == null ? <HollowDot /> : <span aria-hidden style={{ width: 9, height: 9, borderRadius: 999, background: hue }} />}
       <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={name}>{name}</span>
       <span style={{ fontSize: 12, fontVariantNumeric: "tabular-nums" }}>{count}</span>
       {share == null ? (
@@ -224,41 +251,88 @@ function ManageLink({ selfPath, style }: { selfPath: string; style?: CSSProperti
   );
 }
 
-const SORT_LABEL: Record<SectionSort, string> = { papers: "편수순", recent: "최근 사용순", anchor: "앵커 비율순" };
+const headLink = (on: boolean): CSSProperties => ({
+  color: on ? "var(--text)" : "var(--muted)", fontWeight: on ? 600 : 400, textDecoration: on ? "none" : "underline", textUnderlineOffset: 3,
+});
 
-/** 보기 옵션 — 정렬(sorts: 편수순 | 최근 사용순 [| 앵커 비율순])·"1편 항목 포함" 토글(showAll). 링크는 ?anchor=와 다른 옵션을 싣는다.
- *  앵커 비율순은 앵커 하나를 골랐을 때만 링크다 — 전체·잔여에서는 흐린 글자(비활성)로 선다. */
-function ViewOptions(props: {
-  basePath: string; view: SectionView; inline?: boolean; sorts: readonly SectionSort[]; showAll: boolean; anchorKeys: readonly string[];
+/** 열 머리 칸 — sort가 있으면 정렬 링크(?sort=). title = 열 설명(툴팁), align = 행 칸과 같은 정렬. */
+export type ListColumn = { label: string; sort?: SectionSort; title?: string; align?: "right"; ariaLabel?: string };
+
+/** 앵커 열 머리 문구 — 필터가 앵커 하나면 "{앵커명} 비율", 아니면(전체·공통·잔여) "앵커 집중도". */
+export function anchorColumnLabel(view: Pick<SectionView, "anchor">, anchors: readonly { id: string; name: string }[]): string {
+  const i = anchorIndex(view, anchors);
+  return i == null ? "앵커 집중도" : `${anchors[i].name} 비율`;
+}
+
+/** 정렬되는 세 열(편수·앵커·연도)의 머리 칸 — 페이지가 자기 열 순서에 끼운다. */
+export function sortColumns(view: Pick<SectionView, "anchor">, anchors: readonly { id: string; name: string }[]): {
+  papers: ListColumn; anchor: ListColumn; year: ListColumn;
+} {
+  const i = anchorIndex(view, anchors);
+  return {
+    papers: { label: "편수", sort: "papers", align: "right", title: "링크된 논문 편수" },
+    anchor: {
+      label: anchorColumnLabel(view, anchors),
+      sort: "anchor",
+      title: i == null ? "주 앵커 비율(링크된 논문 전체 기준)" : "이 앵커 비율(링크된 논문 전체 기준)",
+    },
+    year: { label: "연도", sort: "recent", title: "링크된 논문의 최근 게재 연도" },
+  };
+}
+
+/**
+ * 목록 열 머리 한 줄(목록 맨 위 1회 — sticky 아님: 절 머리가 sticky라 겹치지 않게). 칸 격자(columns·padding·gap)는 행과 같은 값을 넘긴다.
+ * 정렬 칸은 링크(현재 정렬에 ▼·aria-sort="descending" — 모두 내림차순). allToggle이면 마지막 칸 오른쪽에 "1편 포함"(?all=1, aria-pressed).
+ */
+export function ListHead(props: {
+  basePath: string;
+  view: SectionView;
+  columns: string;
+  padding: string;
+  gap?: number;
+  cells: readonly ListColumn[];
+  allToggle?: boolean;
 }) {
-  const { basePath, view, inline, sorts, showAll, anchorKeys } = props;
-  // 앵커 비율순을 못 쓰는 보기(전체·잔여·모르는 키)에서는 목록이 편수순으로 물러선다 — 표시도 편수순을 현재로.
-  const sortable = anchorSortable(view) && anchorKeys.includes(view.anchor!);
-  const current: SectionSort = view.sort === "anchor" && !sortable ? "papers" : view.sort;
-  const opt = (on: boolean): CSSProperties => ({
-    color: on ? "var(--text)" : "var(--muted)", fontWeight: on ? 600 : 400, textDecoration: on ? "none" : "underline", textUnderlineOffset: 3,
-  });
+  const { basePath, view, columns, padding, gap = 10, cells, allToggle } = props;
+  // 이 목록에 없는 정렬(?sort=anchor인데 앵커 열 없음)은 편수순으로 물러선다 — 행 정렬과 같은 규칙.
+  const current: SectionSort = cells.some((c) => c.sort === view.sort) ? view.sort : "papers";
+  const last = cells.length - 1;
   return (
-    <div style={{ display: "flex", flexDirection: inline ? "row" : "column", gap: inline ? 12 : 6, flexWrap: "wrap", fontSize: 12, color: "var(--muted)" }}>
-      <span>
-        {sorts.map((sort, i) => (
-          <Fragment key={sort}>
-            {i > 0 && " | "}
-            {sort === "anchor" && !sortable ? (
-              <span aria-disabled="true" title="앵커 하나를 고르면 켜집니다" style={{ opacity: DIM }}>{SORT_LABEL[sort]}</span>
-            ) : (
-              <Link href={sectionHref(basePath, view, { sort })} aria-current={current === sort ? "true" : undefined} style={opt(current === sort)}>
-                {SORT_LABEL[sort]}
+    <div
+      role="row"
+      style={{
+        display: "grid", gridTemplateColumns: columns, columnGap: gap, alignItems: "end",
+        padding, borderBottom: "1px solid var(--border)", fontSize: 12, color: "var(--muted)", wordBreak: "keep-all",
+      }}
+    >
+      {cells.map((c, i) => {
+        const on = c.sort != null && c.sort === current;
+        const label = c.sort ? (
+          <Link href={sectionHref(basePath, view, { sort: c.sort })} style={headLink(on)}>{`${c.label}${on ? " ▼" : ""}`}</Link>
+        ) : (
+          c.label
+        );
+        return (
+          <span
+            key={i}
+            role="columnheader"
+            aria-sort={on ? "descending" : undefined}
+            aria-label={c.ariaLabel}
+            title={c.title}
+            style={{
+              padding: "4px 0", minWidth: 0, textAlign: c.align ?? "left",
+              ...(i === last && allToggle ? { display: "flex", gap: 10, alignItems: "baseline" } : {}),
+            }}
+          >
+            {label}
+            {i === last && allToggle && (
+              <Link href={sectionHref(basePath, view, { all: !view.all })} aria-pressed={view.all} style={{ ...headLink(view.all), marginLeft: "auto", whiteSpace: "nowrap" }}>
+                {`${view.all ? "☑" : "☐"} 1편 포함`}
               </Link>
             )}
-          </Fragment>
-        ))}
-      </span>
-      {showAll && (
-        <Link href={sectionHref(basePath, view, { all: !view.all })} aria-pressed={view.all} style={opt(view.all)}>
-          {view.all ? "☑" : "☐"} 1편 항목 포함
-        </Link>
-      )}
+          </span>
+        );
+      })}
     </div>
   );
 }
@@ -291,8 +365,9 @@ export function AnchorRailMain({ children }: { children: ReactNode }) {
 const railHeading: CSSProperties = { fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.4, margin: "14px 6px 6px" };
 
 /**
- * 두 칸 레이아웃 — 넓은 화면(1200px 이상): 왼쪽 sticky 레일(앵커 행·보기 옵션·요약 숫자·앵커 관리 링크) + 본문.
- * 좁은 화면: 레일을 숨기고 본문 위에 요약 한 줄·칩 줄·보기 옵션 한 줄(+ 앵커 관리 링크). 전환은 CSS뿐(JS 없음) — CSS는 AnchorRailMain이 싣는다.
+ * 두 칸 레이아웃 — 넓은 화면(1200px 이상): 왼쪽 sticky 레일(필터만 — 앵커 행·요약 숫자·앵커 관리 링크) + 본문.
+ * 좁은 화면: 레일을 숨기고 본문 위에 요약 한 줄·칩 줄·앵커 관리 링크. 정렬·1편 포함은 본문의 열 머리(ListHead)가 맡는다.
+ * 전환은 CSS뿐(JS 없음) — CSS는 AnchorRailMain이 싣는다.
  */
 export function AnchorRail(props: {
   basePath: string;
@@ -301,14 +376,10 @@ export function AnchorRail(props: {
   totalPapers: number;
   chips: readonly AnchorChip[];
   summary: readonly string[];
-  /** 정렬 옵션(기본 편수순 | 최근 사용순) · "1편 항목 포함" 토글 표시(기본 켬) — 분포 레일은 anchor 추가·토글 숨김. */
-  sorts?: readonly SectionSort[];
-  showAll?: boolean;
   children: ReactNode;
 }) {
-  const { basePath, view, total, totalPapers, chips, summary, children, sorts = SECTION_SORTS, showAll = true } = props;
+  const { basePath, view, total, totalPapers, chips, summary, children } = props;
   const selfPath = sectionHref(basePath, view, {});
-  const anchorKeys = chips.map((c) => c.key);
   const share = (papers: number) => (totalPapers > 0 ? papers / totalPapers : 0);
   return (
     <div className="anchor-rail">
@@ -316,8 +387,7 @@ export function AnchorRail(props: {
         <div className="anchor-rail-narrow">
           <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 8px" }}>{summary.join(" · ")}</p>
           <AnchorChipBar basePath={basePath} view={view} total={total} chips={chips} />
-          <div style={{ margin: "-4px 0 14px", display: "flex", gap: 12, flexWrap: "wrap", alignItems: "baseline" }}>
-            <ViewOptions basePath={basePath} view={view} inline sorts={sorts} showAll={showAll} anchorKeys={anchorKeys} />
+          <div style={{ margin: "-4px 0 14px" }}>
             <ManageLink selfPath={selfPath} />
           </div>
         </div>
@@ -339,10 +409,6 @@ export function AnchorRail(props: {
             />
           ))}
         </nav>
-        <div style={railHeading}>보기</div>
-        <div style={{ padding: "0 6px" }}>
-          <ViewOptions basePath={basePath} view={view} sorts={sorts} showAll={showAll} anchorKeys={anchorKeys} />
-        </div>
         <div style={railHeading}>요약</div>
         <ul style={{ listStyle: "none", margin: 0, padding: "0 6px", fontSize: 12, color: "var(--muted)", lineHeight: 1.7 }}>
           {summary.map((s) => <li key={s}>{s}</li>)}

@@ -7,7 +7,7 @@ import { AnchorRailMain, readSectionView } from "@/app/anchor-sections";
 import { ConceptListBody } from "@/app/concepts/concept-list-body";
 
 // 개념 렌즈 /concepts(개념 층 §2.3 · 목록 재설계 2026-09-25): 앵커 레일(넓은 화면)·칩 줄 + 앵커 절 + 밀도 있는 행 + 1편 개념 접힘 줄 + 제안 배지.
-// ?anchor=<anchorId | common | residual>이면 그 절만(/tasks와 같은 키 — anchor-param.ts) · ?sort=recent · ?all=1(anchor-sections.tsx).
+// ?anchor=<anchorId | common | residual>이면 그 절만(/tasks와 같은 키 — anchor-param.ts) · ?sort=recent|anchor(열 머리) · ?all=1(anchor-sections.tsx).
 // 구 ?only=single은 받아도 무시한다. 앵커 소속 로더는 conceptListByAnchor 안에서 요청당 1회 돈다.
 export const dynamic = "force-dynamic";
 

@@ -1,5 +1,6 @@
 /**
- * /concepts 목록 본문(앵커 절 + 밀도 있는 행) — 공통 절·절 헤더·행 요소·1편 접힘 줄·?anchor= 필터·앵커 0 안내·큐레이터 제안 배지.
+ * /concepts 목록 본문(앵커 절 + 밀도 있는 행) — 공통 절·절 헤더·행 요소·1편 접힘 줄·?anchor= 필터·앵커 0 안내·큐레이터 제안 배지·
+ * 열 머리 정렬(편수·앵커·연도)·"1편 포함" 토글·절당 12행 + "모두 보기 →"(필터 화면은 캡 없음).
  * page.tsx는 async라 본문을 동기 컴포넌트로 내렸고(ConceptWiki와 같은 판단) 여기가 그 경계다.
  */
 import { describe, it, expect } from "vitest";
@@ -164,15 +165,61 @@ describe("ConceptListBody", () => {
     expect(recent).toContain("1편 개념 1개");
   });
 
-  it("?all=1 — 1편 개념도 행으로(접힘 줄 없음) · 절당 12행을 넘으면 '더 보기 N ▸'", () => {
+  it("?all=1 — 1편 개념도 행으로(접힘 줄 없음)", () => {
     const all = bodyOf(render(data, null, 0, { all: true }));
     expect(all).not.toContain("1편 개념");
     expect(all).toMatch(/href="\/concepts\/dropout"[^>]*>Dropout<\/a><span[^>]*>1편</);
+  });
+
+  it("전체 화면은 절당 12행 + 절 끝 '{절} 개념 N개 모두 보기 →'(?anchor=<key> + 정렬·1편 보존) · 필터 화면은 캡 없이 전부", () => {
+    const n = SECTION_ROW_LIMIT + 2;
     const many: ConceptsByAnchor = {
       ...data,
-      sections: [{ ...data.sections[1], concepts: Array.from({ length: SECTION_ROW_LIMIT + 2 }, (_, i) => row({ slug: `c${i}`, name: `C${i}`, paperCount: 2 })) }],
+      sections: [
+        { ...data.sections[0], conceptCount: n, concepts: Array.from({ length: n }, (_, i) => row({ slug: `g${i}`, name: `G${String(i).padStart(2, "0")}`, paperCount: 30, common: true })) },
+        { ...data.sections[1], conceptCount: n, concepts: Array.from({ length: n }, (_, i) => row({ slug: `c${i}`, name: `C${String(i).padStart(2, "0")}`, paperCount: 2 })) },
+      ],
     };
-    expect(bodyOf(render(many))).toContain("더 보기 2 ▸");
+    const html = bodyOf(render(many, null, 0, { sort: "recent" }));
+    expect(html.match(/href="\/concepts\/c\d+"/g)).toHaveLength(SECTION_ROW_LIMIT);
+    expect(html).not.toContain("더 보기");
+    expect(html).toMatch(/href="\/concepts\?anchor=a0&amp;sort=recent"[^>]*>Language Models 개념 14개 모두 보기 →/);
+    expect(html).toMatch(/href="\/concepts\?anchor=common&amp;sort=recent"[^>]*>공통 개념 14개 모두 보기 →/);
+    const only = bodyOf(render(many, "a0", 0, { sort: "recent" }));
+    expect(only.match(/href="\/concepts\/c\d+"/g)).toHaveLength(n);
+    expect(only).not.toContain("모두 보기");
+  });
+
+  it("열 머리 한 줄(목록 맨 위 1회) — 이름·편수·앵커·연도·대표 논문, 정렬 링크·'1편 포함' 토글 · 레일엔 정렬 없음", () => {
+    const html = render(data, "a0");
+    const body = bodyOf(html);
+    expect(html.match(/role="row"/g)).toHaveLength(1);
+    expect(html).toMatch(/href="\/concepts\?anchor=a0"[^>]*>편수 ▼/);
+    expect(html).toMatch(/href="\/concepts\?anchor=a0&amp;sort=anchor"[^>]*>Language Models 비율/);
+    expect(html).toMatch(/href="\/concepts\?anchor=a0&amp;sort=recent"[^>]*>연도/);
+    expect(html).toMatch(/aria-pressed="false"[^>]*href="\/concepts\?anchor=a0&amp;all=1"[^>]*>☐ 1편 포함/);
+    expect(html.indexOf('role="row"')).toBeLessThan(html.indexOf("<section"));
+    expect(body).toContain("<section");
+    expect(render(data)).toMatch(/href="\/concepts\?sort=anchor"[^>]*>앵커 집중도/);
+    expect(html).not.toContain("최근 사용순");
+  });
+
+  it("?sort=anchor — 전체 화면은 절 안에서 집중도(max share) desc · 필터 앵커면 그 앵커 비율 desc", () => {
+    const sec = data.sections[1];
+    const d: ConceptsByAnchor = {
+      ...data,
+      sections: [{ ...sec, concepts: [
+        row({ slug: "x", name: "X", paperCount: 4, anchorShare: [0.3, 0.7] }),
+        row({ slug: "y", name: "Y", paperCount: 3, anchorShare: [0.5, 0] }),
+        row({ slug: "z", name: "Z", paperCount: 2, anchorShare: [0.6, 0.1] }),
+      ] }],
+    };
+    const pos = (h: string, names: string[]) => names.map((x) => h.indexOf(`>${x}<`));
+    const asc = (a: number[]) => a.every((v, i) => v > -1 && (i === 0 || a[i - 1] < v));
+    expect(asc(pos(bodyOf(render(d, null, 0, { sort: "anchor" })), ["X", "Z", "Y"]))).toBe(true);
+    const f = render(d, "a0", 0, { sort: "anchor" });
+    expect(asc(pos(bodyOf(f), ["Z", "Y", "X"]))).toBe(true);
+    expect(f).toMatch(/aria-sort="descending"[^>]*><a[^>]*>Language Models 비율 ▼/);
   });
 
   it("제안 수가 0보다 크면 잡 관리(/status/jobs — 제안 카드의 거처)로 가는 배지가 선다(0이면 없다)", () => {
