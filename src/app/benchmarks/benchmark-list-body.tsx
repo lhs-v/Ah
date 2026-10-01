@@ -28,7 +28,7 @@ export function BenchmarkListBody({ list, anchors, view }: { list: BenchmarkList
       anchors={anchors}
       items={list}
       get={keyOf}
-      summary={[`벤치마크 ${list.length}`, `사용 ${used}`, `0편 ${list.length - used}`]}
+      stats={[{ label: "벤치마크", value: list.length }, { label: "사용", value: used }, { label: "0편", value: list.length - used }]}
       head={
         <ListHead
           basePath={BASE}

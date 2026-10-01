@@ -77,7 +77,8 @@ export function TaskListBody(props: { tree: TaskTreeArea[]; anchors: { id: strin
           total={totalTasks}
           totalPapers={totalPapers}
           chips={chips}
-          summary={[`태스크 ${totalTasks}개`, `2편 이상 ${multi}`, `논문 ${totalPapers}편`]}
+          anchorCount={anchors.length}
+          stats={[{ label: "태스크", value: totalTasks }, { label: "2편 이상", value: multi }, { label: "논문", value: totalPapers }]}
         >
           {shown.length === 0 && <p style={{ color: "var(--muted)" }}>해당 앵커에 태스크가 없습니다.</p>}
           {shown.length > 0 && (

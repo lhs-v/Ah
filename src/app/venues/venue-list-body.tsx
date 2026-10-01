@@ -90,7 +90,7 @@ export function VenueListBody({ rows, anchors, view }: { rows: VenueLensRow[]; a
       anchors={anchors}
       items={rows}
       get={keyOf}
-      summary={[`출처 ${published.length}`, `게재 ${published.reduce((s, r) => s + r.paperCount, 0)}편`, `미게재 ${none?.paperCount ?? 0}편`]}
+      stats={[{ label: "출처", value: published.length }, { label: "게재(편)", value: published.reduce((s, r) => s + r.paperCount, 0) }, { label: "미게재(편)", value: none?.paperCount ?? 0 }]}
       head={<Head view={view} anchors={anchors} />}
       render={(r) => <Row r={r} anchors={anchors} selfPath={selfPath} />}
       after={

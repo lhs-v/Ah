@@ -276,3 +276,51 @@ describe("VenueListBody", () => {
     expect(bodyOf(html)).not.toContain(">CVPR<");
   });
 });
+
+// ── 레일 머리줄·요약 타일(stats) — 네 분포 페이지 공통 ─────────────────────────
+/** 레일 요약 타일의 숫자 — `<div …>값</div><div …>라벨</div>`. 없으면 null. */
+const tileValue = (html: string, label: string) => {
+  const side = html.slice(html.indexOf('class="anchor-rail-side"'));
+  const m = side.match(new RegExp(String.raw`font-size:16px;font-weight:600;color:var\(--text\)">([^<]*)</div><div style="font-size:11px;color:var\(--muted\)">${label.replace(/[()]/g, String.raw`\$&`)}</div>`));
+  return m ? m[1] : null;
+};
+
+describe("레일 머리줄·요약 타일 — 앵커 N/6 + [관리] 버튼 · stats 숫자 타일(라벨 아래·숫자 위)", () => {
+  const side = (html: string) => html.slice(html.indexOf('class="anchor-rail-side"'));
+  it("/benchmarks — 벤치마크·사용·0편 타일 · 머리줄 앵커 2/6 · 관리 버튼 ?from=/benchmarks", () => {
+    const html = wrap(<BenchmarkListBody list={bms} anchors={anchors} view={V()} />);
+    expect(tileValue(html, "벤치마크")).toBe(String(bms.length));
+    expect(tileValue(html, "사용")).toBe(String(bms.filter((b) => b.count > 0).length));
+    expect(tileValue(html, "0편")).toBe(String(bms.filter((b) => b.count === 0).length));
+    expect(side(html)).toContain("앵커 2/6");
+    expect(side(html)).toContain('href="/anchors?from=%2Fbenchmarks"');
+    expect(html).not.toContain("앵커 관리 →");
+  });
+  it("/authors — 프로필 저자·검증·미검증 타일", () => {
+    const html = wrap(<ProfileAuthorTable rows={aus} anchors={anchors} view={V()} />);
+    expect(tileValue(html, "프로필 저자")).toBe(String(aus.length));
+    expect(tileValue(html, "검증")).not.toBeNull();
+    expect(tileValue(html, "미검증")).not.toBeNull();
+    expect(side(html)).toContain('href="/anchors?from=%2Fauthors"');
+  });
+  it("/institutions — 서재 기관·편수 0·상위 있음 타일", () => {
+    const html = wrap(<InstitutionListBody list={insts} anchors={anchors} view={V()} />);
+    expect(tileValue(html, "서재 기관")).toBe("2");
+    expect(tileValue(html, "편수 0")).toBe("1");
+    expect(tileValue(html, "상위 있음")).toBe("0");
+    expect(side(html)).toContain('href="/anchors?from=%2Finstitutions"');
+  });
+  it("/venues — 출처·게재(편)·미게재(편) 타일", () => {
+    const html = wrap(<VenueListBody rows={vens} anchors={anchors} view={V()} />);
+    expect(tileValue(html, "출처")).not.toBeNull();
+    expect(tileValue(html, "게재(편)")).not.toBeNull();
+    expect(tileValue(html, "미게재(편)")).not.toBeNull();
+    expect(side(html)).toContain('href="/anchors?from=%2Fvenues"');
+  });
+  it("앵커 0개 — 머리줄 앵커 0/6 · 관리 버튼 강조 · 안내 한 줄", () => {
+    const html = wrap(<BenchmarkListBody list={bms} anchors={[]} view={V()} />);
+    expect(side(html)).toContain("앵커 0/6");
+    expect(side(html)).toContain("border:1px solid var(--accent-teal)");
+    expect(side(html)).toContain("앵커를 지정하면 절이 생깁니다");
+  });
+});

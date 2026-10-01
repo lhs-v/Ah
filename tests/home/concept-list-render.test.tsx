@@ -109,6 +109,11 @@ describe("ConceptListBody", () => {
     expect(html).toContain("2편 이상 3");
     expect(html).toContain("앵커 3");
     expect(html).toContain("잔여 2");
+    // 레일 = 숫자 타일(숫자 위 · 라벨 아래)
+    const tile = (v: number, label: string) => `font-size:16px;font-weight:600;color:var(--text)">${v}</div><div style="font-size:11px;color:var(--muted)">${label}</div>`;
+    expect(html).toContain(tile(6, "개념"));
+    expect(html).toContain(tile(3, "2편 이상"));
+    expect(html).toContain(tile(2, "잔여"));
   });
 
   it("?anchor= 필터면 그 절만 + '전체' 칩 · 모르는 값이면 안내(칩 줄은 남는다 — 되돌아갈 길)", () => {

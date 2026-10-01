@@ -25,7 +25,7 @@ import {
 } from "@/app/anchor-sections";
 import { ANCHOR_HUES, RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { NAV_BAR_H } from "@/app/nav-tabs";
-import { MAIN_W, RAIL_GAP, RAIL_W, SECTION_ROW_LIMIT } from "@/anchors/vocab";
+import { ANCHOR_MAX, MAIN_W, RAIL_GAP, RAIL_W, SECTION_ROW_LIMIT } from "@/anchors/vocab";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 const wrap = (el: React.ReactElement) =>
@@ -277,10 +277,11 @@ describe("ListHead · sortColumns", () => {
 });
 
 describe("AnchorRail", () => {
-  const render = (view: SectionView) =>
+  const STATS = [{ label: "개념", value: 10 }, { label: "2편 이상", value: 4 }];
+  const render = (view: SectionView, anchorCount = 2, stats: readonly { label: string; value: number | string }[] = STATS) =>
     wrap(
       <AnchorRailMain>
-        <AnchorRail basePath="/concepts" view={view} total={10} totalPapers={80} chips={chips} summary={["개념 10", "2편 이상 4"]}>
+        <AnchorRail basePath="/concepts" view={view} total={10} totalPapers={80} chips={chips} anchorCount={anchorCount} stats={stats}>
           <p>CONTENT</p>
         </AnchorRail>
       </AnchorRailMain>,
@@ -343,14 +344,67 @@ describe("AnchorRail", () => {
     expect(anchorTag(side, "/concepts?anchor=a0")).not.toContain("border:1px solid var(--muted)");
   });
 
-  it("요약 숫자는 레일로 · 앵커 관리 링크(/anchors, ?from=현재 주소) — 좁은 폭 옵션 줄에도", () => {
+  const MANAGE = "/anchors?from=%2Fconcepts%3Fanchor%3Da0";
+
+  it("레일 머리줄 — '앵커 N/6'(N = anchorCount · 상한 ANCHOR_MAX) + 작은 [관리] 버튼(/anchors, ?from=현재 주소, aria-label 앵커 관리, 24px)", () => {
+    const side = sideOf(render(v({ anchor: "a0" })));
+    expect(side).toContain(`앵커 2/${ANCHOR_MAX}`);
+    expect(ANCHOR_MAX).toBe(6);
+    // 머리줄은 앵커 행(nav)보다 위
+    expect(side.indexOf("앵커 2/6")).toBeLessThan(side.indexOf('aria-label="앵커 절"'));
+    const btn = anchorTag(side, MANAGE);
+    expect(btn).toContain('aria-label="앵커 관리"');
+    expect(btn).toContain(">관리<");
+    expect(btn).toContain("height:24px");
+    expect(btn).toContain("background:var(--surface)");
+    expect(btn).toContain("border:1px solid var(--border)");
+    expect(btn).toContain("color:var(--text)");
+    expect(btn).not.toContain("accent-teal"); // 앵커가 있으면 강조 없음
+  });
+
+  it("옛 글자 링크 '앵커 관리 →'는 어디에도 없다(레일 맨 아래 · 좁은 폭 옵션 줄 모두 제거)", () => {
     const html = render(v({ anchor: "a0" }));
-    const side = sideOf(html);
-    expect(side).toContain("개념 10");
-    expect(side).toContain("2편 이상 4");
-    expect(anchorTag(side, "/anchors?from=%2Fconcepts%3Fanchor%3Da0")).toContain("앵커 관리 →");
+    expect(html).not.toContain("앵커 관리 →");
     expect(html).not.toContain("지도 범례에서 순서·색 바꾸기");
+  });
+
+  it("요약 = 2열 숫자 타일 — 숫자(16px·600·text) 위, 라벨(11px·muted) 아래, surface·border·radius 6·padding 6px 8px · '요약' 소제목 유지", () => {
+    const side = sideOf(render(v({ anchor: "a0" })));
+    expect(side).toContain("요약");
+    expect(side).toContain("display:grid;grid-template-columns:1fr 1fr;gap:6px");
+    expect(side).toContain('<div style="font-size:16px;font-weight:600;color:var(--text)">10</div><div style="font-size:11px;color:var(--muted)">개념</div>');
+    expect(side).toContain('<div style="font-size:16px;font-weight:600;color:var(--text)">4</div><div style="font-size:11px;color:var(--muted)">2편 이상</div>');
+    expect(side).toContain("background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:6px 8px");
+  });
+
+  it("타일이 홀수면 마지막 타일은 한 칸(span 없음) · 문자열 값도 그대로", () => {
+    const side = sideOf(render(v(), 2, [{ label: "논문", value: 80 }, { label: "개념", value: 10 }, { label: "공통", value: "3" }]));
+    expect(side.match(/font-size:16px;font-weight:600/g)).toHaveLength(3);
+    expect(side).not.toContain("grid-column");
+    expect(side).toContain(">3</div>");
+  });
+
+  it("좁은 폭 — 요약 한 줄('라벨 값 · …') 유지 + 칩 줄 오른쪽 끝에 같은 [관리] 버튼", () => {
+    const html = render(v({ anchor: "a0" }));
     const narrow = html.slice(html.indexOf('class="anchor-rail-narrow"'), html.indexOf("CONTENT"));
-    expect(anchorTag(narrow, "/anchors?from=%2Fconcepts%3Fanchor%3Da0")).toContain("앵커 관리 →");
+    expect(narrow).toContain("개념 10 · 2편 이상 4");
+    const btn = anchorTag(narrow, MANAGE);
+    expect(btn).toContain('aria-label="앵커 관리"');
+    expect(btn).toContain(">관리<");
+    expect(btn).toContain("height:24px");
+    // 칩 줄(nav) 뒤에 온다 = 오른쪽 끝
+    expect(narrow.indexOf('href="/concepts?anchor=a0"')).toBeLessThan(narrow.indexOf(btn));
+  });
+
+  it("앵커 0개 — 머리줄 '앵커 0/6' + [관리] 강조(accent-teal 테두리) + 타일 아래 안내 한 줄 · 앵커가 있으면 안내 없음", () => {
+    const side = sideOf(render(v(), 0));
+    expect(side).toContain("앵커 0/6");
+    const btn = anchorTag(side, "/anchors?from=%2Fconcepts");
+    expect(btn).toContain("border:1px solid var(--accent-teal)");
+    expect(side).toContain("앵커를 지정하면 절이 생깁니다");
+    expect(side.indexOf("앵커를 지정하면 절이 생깁니다")).toBeGreaterThan(side.lastIndexOf(">개념</div>"));
+    const narrow0 = render(v(), 0);
+    expect(anchorTag(narrow0.slice(narrow0.indexOf('class="anchor-rail-narrow"'), narrow0.indexOf("CONTENT")), "/anchors?from=%2Fconcepts")).toContain("accent-teal");
+    expect(sideOf(render(v()))).not.toContain("앵커를 지정하면 절이 생깁니다");
   });
 });

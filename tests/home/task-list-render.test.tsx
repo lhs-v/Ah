@@ -63,7 +63,8 @@ describe("TaskListBody", () => {
     expect(chip(html, "/tasks?anchor=a1")).toContain("opacity:0.45");
     expect(chip(html, `/tasks?anchor=${RESIDUAL_ANCHOR.key}`)).toContain(">1<");
     expect(html).not.toContain("anchor=common");
-    expect(html).toContain("태스크 4개"); // 요약(레일 + 좁은 화면 한 줄)
+    expect(html).toContain("태스크 4"); // 요약 — 좁은 화면 한 줄("라벨 값")
+    expect(html).toContain('font-size:16px;font-weight:600;color:var(--text)">4</div><div style="font-size:11px;color:var(--muted)">태스크</div>'); // 레일 숫자 타일
   });
 
   it("기본 = 2편 이상 행 + 1편 태스크 접힘 줄 · ?all=1이면 1편도 행으로", () => {

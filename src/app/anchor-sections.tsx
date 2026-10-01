@@ -1,6 +1,6 @@
 import { Fragment, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
-import { MAIN_W, RAIL_GAP, RAIL_W, SECTION_ROW_LIMIT } from "@/anchors/vocab";
+import { ANCHOR_MAX, MAIN_W, RAIL_GAP, RAIL_W, SECTION_ROW_LIMIT } from "@/anchors/vocab";
 import { cmpStr } from "@/lib/cmp";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import { ANCHOR_PARAM, readAnchorParam } from "./anchor-param";
@@ -10,7 +10,7 @@ import { withFrom } from "./nav-back";
 // 앵커 절 공용 부품(/tasks·/concepts — 2026-09-25 사용자 결정 · 목록 UX 정리 2026-10-01). 서버 컴포넌트, JS 없음.
 //  - 페이지네이션·탭 대신: 앵커 칩 줄(전체·공통·앵커·잔여, 개수 — 클릭 = 그 절만 = ?anchor=) + sticky 절 머리 +
 //    전체 화면은 절당 SECTION_ROW_LIMIT행 + 절 끝 "{절} … N개 모두 보기 →"(= 그 절 필터 화면 — 거기서는 캡 없이 전부).
-//  - 넓은 화면(1200px 이상)은 왼쪽 레일 = **필터만**(앵커 행·요약 숫자·앵커 관리 링크), 좁으면 레일이 칩 줄로 접힌다 — CSS 미디어 쿼리 하나.
+//  - 넓은 화면(1200px 이상)은 왼쪽 레일 = **필터만**(머리줄 "앵커 N/6"+[관리] 버튼·앵커 행·요약 숫자 타일), 좁으면 레일이 칩 줄로 접힌다 — CSS 미디어 쿼리 하나.
 //  - 정렬은 목록 맨 위 열 머리(ListHead — 편수·앵커·연도 링크, 현재 열 "▼ "·aria-current, 표 안이면 aria-sort)가, "1편 포함" 토글(?all=1)도 그 머리 마지막 칸이 맡는다.
 //  - 칩 모양·토큰은 서재 칩(library-filters.tsx)과 같다. 색은 앵커 팔레트(칩의 hue)와 기존 토큰뿐 — 새 색 없음.
 //  - URL: ?sort=recent|anchor(기본 편수순이면 뺀다) · ?all=1. 링크는 바꾸는 키만 바꾸고 나머지를 싣는다(sectionHref).
@@ -130,11 +130,11 @@ function HollowDot({ ink = "var(--muted)", style }: { ink?: string; style?: CSSP
 }
 
 /** 가로 칩 줄 — "전체" 먼저(빈 원), 이어서 chips 순서(공통·앵커 position 순·잔여). 좁은 화면의 레일 폴백이기도 하다. */
-export function AnchorChipBar(props: { basePath: string; view: SectionView; total: number; chips: readonly AnchorChip[] }) {
-  const { basePath, view, total, chips } = props;
+export function AnchorChipBar(props: { basePath: string; view: SectionView; total: number; chips: readonly AnchorChip[]; flush?: boolean }) {
+  const { basePath, view, total, chips, flush } = props;
   const count = (n: number) => <span style={{ marginLeft: 5, fontVariantNumeric: "tabular-nums" }}>{n}</span>;
   return (
-    <nav aria-label="앵커 절" style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "0 0 12px" }}>
+    <nav aria-label="앵커 절" style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: flush ? 0 : "0 0 12px", ...(flush ? { flex: "1 1 auto", minWidth: 0 } : {}) }}>
       <Link href={sectionHref(basePath, view, { anchor: null })} aria-current={view.anchor == null ? "page" : undefined} style={chipStyle(view.anchor == null, null, false)}>
         {/* 칩 글자색을 따른다(활성 칩의 어두운 글자 위에서도 보이게) · 글자 가운데에 맞춘다. */}
         <HollowDot ink="currentColor" style={{ marginRight: 5, verticalAlign: "middle", position: "relative", top: -1 }} />
@@ -243,12 +243,33 @@ function RailRow(props: { href: string; active: boolean; hue: string | null; nam
   );
 }
 
-/** 앵커 관리 페이지(/anchors) 링크 — 순서·색·승격은 거기서 한다. ?from=지금 주소(레일·좁은 폭 옵션 줄 공용). */
-function ManageLink({ selfPath, style }: { selfPath: string; style?: CSSProperties }) {
+/**
+ * 앵커 관리 페이지(/anchors) 작은 버튼 — 순서·색·승격은 거기서 한다. ?from=지금 주소(레일 머리줄·좁은 폭 칩 줄 공용).
+ * 모양은 칩 문법(surface·border·text — 새 색 없음) 24px. 앵커가 0개면 기존 강조 토큰(accent-teal) 테두리로 눈에 띄게.
+ */
+function ManageButton({ selfPath, emphasize }: { selfPath: string; emphasize: boolean }) {
   return (
-    <Link href={withFrom("/anchors", selfPath)} style={{ fontSize: 12, color: "var(--link)", textDecoration: "none", ...style }}>
-      앵커 관리 →
+    <Link
+      href={withFrom("/anchors", selfPath)}
+      aria-label="앵커 관리"
+      style={{
+        display: "inline-flex", alignItems: "center", boxSizing: "border-box", height: 24, padding: "0 10px", flex: "0 0 auto",
+        fontSize: 12, borderRadius: 6, textDecoration: "none", whiteSpace: "nowrap",
+        border: `1px solid ${emphasize ? "var(--accent-teal)" : "var(--border)"}`, background: "var(--surface)", color: "var(--text)",
+      }}
+    >
+      관리
     </Link>
+  );
+}
+
+/** 요약 숫자 타일 하나 — 숫자(16px·600) 위, 라벨(11px) 아래. 2열 격자 안에서 홀수 마지막은 자연히 한 칸. */
+function StatTile({ label, value }: RailStat) {
+  return (
+    <div style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 6, padding: "6px 8px" }}>
+      <div style={{ fontSize: 16, fontWeight: 600, color: "var(--text)" }}>{value}</div>
+      <div style={{ fontSize: 11, color: "var(--muted)" }}>{label}</div>
+    </div>
   );
 }
 
@@ -384,9 +405,13 @@ export function AnchorRailMain({ children }: { children: ReactNode }) {
 
 const railHeading: CSSProperties = { fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.4, margin: "14px 6px 6px" };
 
+/** 레일 요약 숫자 한 칸(넓은 화면 = 타일, 좁은 화면 = "라벨 값" 한 줄). */
+export type RailStat = { label: string; value: number | string };
+
 /**
- * 두 칸 레이아웃 — 넓은 화면(1200px 이상): 왼쪽 sticky 레일(필터만 — 앵커 행·요약 숫자·앵커 관리 링크) + 본문.
- * 좁은 화면: 레일을 숨기고 본문 위에 요약 한 줄·칩 줄·앵커 관리 링크. 정렬·1편 포함은 본문의 열 머리(ListHead)가 맡는다.
+ * 두 칸 레이아웃 — 넓은 화면(1200px 이상): 왼쪽 sticky 레일(필터만 — 머리줄 "앵커 N/6"+[관리]·앵커 행·요약 숫자 타일) + 본문.
+ * 좁은 화면: 레일을 숨기고 본문 위에 요약 한 줄·칩 줄(오른쪽 끝 [관리]). 정렬·1편 포함은 본문의 열 머리(ListHead)가 맡는다.
+ * anchorCount = 지금 앵커 수(상한 ANCHOR_MAX) — 0이면 [관리]를 강조하고 타일 아래에 안내 한 줄.
  * 전환은 CSS뿐(JS 없음) — CSS는 AnchorRailMain이 싣는다.
  */
 export function AnchorRail(props: {
@@ -395,25 +420,31 @@ export function AnchorRail(props: {
   total: number;
   totalPapers: number;
   chips: readonly AnchorChip[];
-  summary: readonly string[];
+  anchorCount: number;
+  stats: readonly RailStat[];
   children: ReactNode;
 }) {
-  const { basePath, view, total, totalPapers, chips, summary, children } = props;
+  const { basePath, view, total, totalPapers, chips, anchorCount, stats, children } = props;
   const selfPath = sectionHref(basePath, view, {});
   const share = (papers: number) => (totalPapers > 0 ? papers / totalPapers : 0);
+  const none = anchorCount === 0;
   return (
     <div className="anchor-rail">
       <div className="anchor-rail-body">
         <div className="anchor-rail-narrow">
-          <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 8px" }}>{summary.join(" · ")}</p>
-          <AnchorChipBar basePath={basePath} view={view} total={total} chips={chips} />
-          <div style={{ margin: "-4px 0 14px" }}>
-            <ManageLink selfPath={selfPath} />
+          <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 8px" }}>{stats.map((s) => `${s.label} ${s.value}`).join(" · ")}</p>
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 8, margin: "0 0 12px" }}>
+            <AnchorChipBar basePath={basePath} view={view} total={total} chips={chips} flush />
+            <ManageButton selfPath={selfPath} emphasize={none} />
           </div>
         </div>
         {children}
       </div>
       <aside className="anchor-rail-side" aria-label="앵커 절 레일">
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "0 6px 8px" }}>
+          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text)", fontVariantNumeric: "tabular-nums" }}>{`앵커 ${anchorCount}/${ANCHOR_MAX}`}</span>
+          <ManageButton selfPath={selfPath} emphasize={none} />
+        </div>
         <nav aria-label="앵커 절" style={{ display: "flex", flexDirection: "column", gap: 1 }}>
           <RailRow href={sectionHref(basePath, view, { anchor: null })} active={view.anchor == null} hue={null} name="전체" count={total} share={null} empty={false} />
           {chips.map((c) => (
@@ -430,10 +461,10 @@ export function AnchorRail(props: {
           ))}
         </nav>
         <div style={railHeading}>요약</div>
-        <ul style={{ listStyle: "none", margin: 0, padding: "0 6px", fontSize: 12, color: "var(--muted)", lineHeight: 1.7 }}>
-          {summary.map((s) => <li key={s}>{s}</li>)}
-        </ul>
-        <ManageLink selfPath={selfPath} style={{ display: "block", margin: "14px 6px 0" }} />
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, padding: "0 6px" }}>
+          {stats.map((s) => <StatTile key={s.label} label={s.label} value={s.value} />)}
+        </div>
+        {none && <p style={{ fontSize: 12, color: "var(--muted)", margin: "8px 6px 0" }}>앵커를 지정하면 절이 생깁니다</p>}
       </aside>
     </div>
   );

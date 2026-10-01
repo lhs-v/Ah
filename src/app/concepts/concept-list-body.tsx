@@ -118,7 +118,8 @@ export function ConceptListBody(props: { data: ConceptsByAnchor; view: SectionVi
           total={total}
           totalPapers={data.summary.papers}
           chips={chips}
-          summary={[`개념 ${total}`, `2편 이상 ${multi}`, `공통 ${common}`, `앵커 ${anchored}`, `잔여 ${residual}`]}
+          anchorCount={data.anchors.length}
+          stats={[{ label: "개념", value: total }, { label: "2편 이상", value: multi }, { label: "공통", value: common }, { label: "앵커", value: anchored }, { label: "잔여", value: residual }]}
         >
           {data.anchors.length === 0 && <p style={{ ...muted, marginTop: 0 }}>앵커를 지정하면 절이 생깁니다.</p>}
           {shown.length === 0 && <p style={{ color: "var(--muted)" }}>해당 앵커에 개념이 없습니다.</p>}

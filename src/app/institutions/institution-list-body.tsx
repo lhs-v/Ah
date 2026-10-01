@@ -86,7 +86,7 @@ export function InstitutionListBody(props: { list: InstitutionListItem[]; anchor
       anchors={anchors}
       items={withPapers}
       get={keyOf}
-      summary={[`서재 기관 ${withPapers.length}`, `편수 0 ${empty.length}`, `상위 있음 ${withPapers.filter((r) => r.parentId != null).length}`]}
+      stats={[{ label: "서재 기관", value: withPapers.length }, { label: "편수 0", value: empty.length }, { label: "상위 있음", value: withPapers.filter((r) => r.parentId != null).length }]}
       head={
         <ListHead
           basePath={BASE}

@@ -8,6 +8,7 @@ import {
   anchorIndex,
   sortSectionRows,
   type AnchorChip,
+  type RailStat,
   type SectionSort,
   type SectionView,
 } from "./anchor-sections";
@@ -98,13 +99,13 @@ export function AnchorDistList<T>(props: {
   items: readonly T[];
   get: (item: T) => DistKey;
   render: (item: T) => ReactNode;
-  summary: readonly string[];
+  stats: readonly RailStat[];
   head?: ReactNode;
   after?: ReactNode;
   /** 주면 머리 줄·행을 role="table"(aria-label)로 감싼다 — 행·칸 role은 페이지 렌더러가 붙인다(/authors grid 행). */
   tableLabel?: string;
 }) {
-  const { basePath, view, anchors, items, get, render, summary, head, after, tableLabel } = props;
+  const { basePath, view, anchors, items, get, render, stats, head, after, tableLabel } = props;
   const { chips, total, totalPapers } = anchorDistChips(items, anchors, get);
   const rows = anchorDistRows(items, view, anchors, get);
   return (
@@ -114,7 +115,8 @@ export function AnchorDistList<T>(props: {
       total={total}
       totalPapers={totalPapers}
       chips={chips}
-      summary={summary}
+      anchorCount={anchors.length}
+      stats={stats}
     >
       {anchors.length === 0 && <p style={{ fontSize: 12, color: "var(--muted)", marginTop: 0 }}>앵커를 지정하면 항목마다 앵커 분포가 섭니다.</p>}
       {rows.length === 0 ? (
