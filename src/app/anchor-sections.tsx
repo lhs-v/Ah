@@ -11,7 +11,7 @@ import { withFrom } from "./nav-back";
 //  - 페이지네이션·탭 대신: 앵커 칩 줄(전체·공통·앵커·잔여, 개수 — 클릭 = 그 절만 = ?anchor=) + sticky 절 머리 +
 //    전체 화면은 절당 SECTION_ROW_LIMIT행 + 절 끝 "{절} … N개 모두 보기 →"(= 그 절 필터 화면 — 거기서는 캡 없이 전부).
 //  - 넓은 화면(1200px 이상)은 왼쪽 레일 = **필터만**(앵커 행·요약 숫자·앵커 관리 링크), 좁으면 레일이 칩 줄로 접힌다 — CSS 미디어 쿼리 하나.
-//  - 정렬은 목록 맨 위 열 머리(ListHead — 편수·앵커·연도 링크, 현재 열 ▼·aria-sort)가, "1편 포함" 토글(?all=1)도 그 머리 오른쪽이 맡는다.
+//  - 정렬은 목록 맨 위 열 머리(ListHead — 편수·앵커·연도 링크, 현재 열 "▼ "·aria-current, 표 안이면 aria-sort)가, "1편 포함" 토글(?all=1)도 그 머리 마지막 칸이 맡는다.
 //  - 칩 모양·토큰은 서재 칩(library-filters.tsx)과 같다. 색은 앵커 팔레트(칩의 hue)와 기존 토큰뿐 — 새 색 없음.
 //  - URL: ?sort=recent|anchor(기본 편수순이면 뺀다) · ?all=1. 링크는 바꾸는 키만 바꾸고 나머지를 싣는다(sectionHref).
 //  - 앵커 정렬(?sort=anchor)은 어느 화면에서든 활성: 필터가 앵커 하나면 그 앵커 비율, 전체·공통·잔여면 집중도(= 주 앵커 비율).
@@ -119,12 +119,12 @@ function chipStyle(active: boolean, hue: string | null, empty: boolean): CSSProp
   };
 }
 
-/** "전체" 행·칩 앞의 빈 원 — 다른 행의 색점(9px)과 같은 크기, 채움 없는 muted 테두리(새 색 없음). 칸을 맞춘다. */
-function HollowDot({ style }: { style?: CSSProperties }) {
+/** "전체" 행·칩 앞의 빈 원 — 다른 행의 색점(9px)과 같은 크기, 채움 없는 테두리(레일 = muted, 칩 = 글자색 — 새 색 없음). 칸을 맞춘다. */
+function HollowDot({ ink = "var(--muted)", style }: { ink?: string; style?: CSSProperties }) {
   return (
     <span
       aria-hidden
-      style={{ display: "inline-block", width: 9, height: 9, borderRadius: 999, boxSizing: "border-box", border: "1px solid var(--muted)", background: "transparent", ...style }}
+      style={{ display: "inline-block", width: 9, height: 9, borderRadius: 999, boxSizing: "border-box", border: `1px solid ${ink}`, background: "transparent", ...style }}
     />
   );
 }
@@ -136,7 +136,8 @@ export function AnchorChipBar(props: { basePath: string; view: SectionView; tota
   return (
     <nav aria-label="앵커 절" style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "0 0 12px" }}>
       <Link href={sectionHref(basePath, view, { anchor: null })} aria-current={view.anchor == null ? "page" : undefined} style={chipStyle(view.anchor == null, null, false)}>
-        <HollowDot style={{ marginRight: 5 }} />
+        {/* 칩 글자색을 따른다(활성 칩의 어두운 글자 위에서도 보이게) · 글자 가운데에 맞춘다. */}
+        <HollowDot ink="currentColor" style={{ marginRight: 5, verticalAlign: "middle", position: "relative", top: -1 }} />
         전체{count(total)}
       </Link>
       {chips.map((c) => {
@@ -274,15 +275,20 @@ export function sortColumns(view: Pick<SectionView, "anchor">, anchors: readonly
     anchor: {
       label: anchorColumnLabel(view, anchors),
       sort: "anchor",
-      title: i == null ? "주 앵커 비율(링크된 논문 전체 기준)" : "이 앵커 비율(링크된 논문 전체 기준)",
+      // 72px 칸에서 말줄임될 수 있다 — 전체 문구는 title로.
+      title: `${anchorColumnLabel(view, anchors)} — ${i == null ? "주 앵커 비율" : "이 앵커 비율"}(링크된 논문 전체 기준)`,
     },
     year: { label: "연도", sort: "recent", title: "링크된 논문의 최근 게재 연도" },
   };
 }
 
+const headEllipsis: CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
+
 /**
  * 목록 열 머리 한 줄(목록 맨 위 1회 — sticky 아님: 절 머리가 sticky라 겹치지 않게). 칸 격자(columns·padding·gap)는 행과 같은 값을 넘긴다.
- * 정렬 칸은 링크(현재 정렬에 ▼·aria-sort="descending" — 모두 내림차순). allToggle이면 마지막 칸 오른쪽에 "1편 포함"(?all=1, aria-pressed).
+ * 정렬 칸은 링크 — 현재 정렬에 "▼ "(앞에 — 말줄임돼도 남는다)·aria-current. 모두 내림차순.
+ * semantic이면(/authors처럼 목록이 role="table"일 때만) role="row"·columnheader·aria-sort를 싣는다 — 표 밖에서는 무효 ARIA라 싣지 않는다.
+ * allToggle이면 마지막 칸에 "1편 포함"(?all=1, 켜짐 = aria-current) — 칸 라벨은 행과 같은 정렬을 지키고, 좁으면 토글이 라벨 아래로 접힌다.
  */
 export function ListHead(props: {
   basePath: string;
@@ -292,44 +298,58 @@ export function ListHead(props: {
   gap?: number;
   cells: readonly ListColumn[];
   allToggle?: boolean;
+  semantic?: boolean;
 }) {
-  const { basePath, view, columns, padding, gap = 10, cells, allToggle } = props;
+  const { basePath, view, columns, padding, gap = 10, cells, allToggle, semantic } = props;
   // 이 목록에 없는 정렬(?sort=anchor인데 앵커 열 없음)은 편수순으로 물러선다 — 행 정렬과 같은 규칙.
   const current: SectionSort = cells.some((c) => c.sort === view.sort) ? view.sort : "papers";
   const last = cells.length - 1;
+  const toggle = allToggle && (
+    <Link
+      href={sectionHref(basePath, view, { all: !view.all })}
+      aria-current={view.all ? "true" : undefined}
+      style={{ ...headLink(view.all), whiteSpace: "nowrap" }}
+    >
+      {`${view.all ? "☑" : "☐"} 1편 포함`}
+    </Link>
+  );
   return (
     <div
-      role="row"
+      role={semantic ? "row" : undefined}
       style={{
         display: "grid", gridTemplateColumns: columns, columnGap: gap, alignItems: "end",
-        padding, borderBottom: "1px solid var(--border)", fontSize: 12, color: "var(--muted)", wordBreak: "keep-all",
+        padding, borderBottom: "1px solid var(--border)", fontSize: 12, color: "var(--muted)",
       }}
     >
       {cells.map((c, i) => {
         const on = c.sort != null && c.sort === current;
+        const right = c.align === "right";
         const label = c.sort ? (
-          <Link href={sectionHref(basePath, view, { sort: c.sort })} style={headLink(on)}>{`${c.label}${on ? " ▼" : ""}`}</Link>
+          <Link href={sectionHref(basePath, view, { sort: c.sort })} aria-current={on ? "true" : undefined} style={headLink(on)}>
+            {`${on ? "▼ " : ""}${c.label}`}
+          </Link>
         ) : (
           c.label
         );
+        const withToggle = i === last && toggle;
         return (
           <span
             key={i}
-            role="columnheader"
-            aria-sort={on ? "descending" : undefined}
+            role={semantic ? "columnheader" : undefined}
+            aria-sort={semantic && on ? "descending" : undefined}
             aria-label={c.ariaLabel}
             title={c.title}
             style={{
-              padding: "4px 0", minWidth: 0, textAlign: c.align ?? "left",
-              ...(i === last && allToggle ? { display: "flex", gap: 10, alignItems: "baseline" } : {}),
+              padding: "4px 0", minWidth: 0, textAlign: right ? "right" : "left",
+              ...(withToggle
+                ? // 오른쪽 정렬 칸은 [토글, 라벨]을 wrap-reverse로 — 한 줄이면 라벨이 맨 오른쪽(행과 같은 정렬), 접히면 라벨 위·토글 아래.
+                  { display: "flex", flexWrap: right ? "wrap-reverse" : "wrap", justifyContent: right ? "flex-end" : "space-between", columnGap: 10, alignItems: "baseline" }
+                : headEllipsis),
             }}
           >
+            {withToggle && right && toggle}
             {label}
-            {i === last && allToggle && (
-              <Link href={sectionHref(basePath, view, { all: !view.all })} aria-pressed={view.all} style={{ ...headLink(view.all), marginLeft: "auto", whiteSpace: "nowrap" }}>
-                {`${view.all ? "☑" : "☐"} 1편 포함`}
-              </Link>
-            )}
+            {withToggle && !right && toggle}
           </span>
         );
       })}

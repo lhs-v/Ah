@@ -79,7 +79,7 @@ describe("readSectionView · sectionHref · sortSectionRows", () => {
     expect(anchorSectionLink("/tasks", "a b")).toBe("/tasks?anchor=a+b&all=1");
   });
 
-  it("편수순 = 편수 내림 → 이름 · 최근 사용순 = 최근 연도 내림(연도 없음은 끝) → 편수 → 이름", () => {
+  it("편수 정렬 = 편수 내림 → 이름 · 연도 정렬 = 최근 게재 연도 내림(연도 없음은 끝) → 편수 → 이름", () => {
     const rows = [
       { n: "B", p: 3, y: 2020 },
       { n: "A", p: 3, y: 2024 },
@@ -135,10 +135,11 @@ describe("AnchorChipBar", () => {
     expect(anchorTag(all, "/tasks")).toContain("background:var(--text)");
   });
 
-  it("'전체' 칩 앞에 채움 없는 테두리 원(9px · 1px var(--muted) · 배경 투명)", () => {
+  it("'전체' 칩 앞에 채움 없는 테두리 원(9px · 1px 글자색 currentColor — 활성 칩에서도 보인다 · 배경 투명 · 글자 가운데)", () => {
     const html = wrap(<AnchorChipBar basePath="/tasks" view={v({ anchor: "a0" })} total={10} chips={chips} />);
     const all = anchorTag(html, "/tasks");
-    expect(all).toContain("border:1px solid var(--muted)");
+    expect(all).toContain("border:1px solid currentColor");
+    expect(all).toContain("vertical-align:middle");
     expect(all).toContain("width:9px;height:9px");
     expect(all).toContain("background:transparent");
   });
@@ -193,35 +194,46 @@ describe("SectionRows", () => {
 
 describe("ListHead · sortColumns", () => {
   const anchors = [{ id: "a0", name: "Language Models" }, { id: "a1", name: "Vision" }];
-  const head = (view: SectionView, allToggle = false) => {
+  const head = (view: SectionView, allToggle = false, semantic = false, last: { label: string; align?: "right" } = { label: "대표" }) => {
     const c = sortColumns(view, anchors);
     return wrap(
       <ListHead
         basePath="/concepts"
         view={view}
-        columns="minmax(0, 1fr) 40px 72px 76px"
+        columns="minmax(0, 1fr) 40px 72px 76px minmax(0, 1fr)"
         padding="0 0 0 17px"
-        cells={[{ label: "이름" }, c.papers, c.anchor, c.year]}
+        cells={[{ label: "이름" }, c.papers, c.anchor, c.year, last]}
         allToggle={allToggle}
+        semantic={semantic}
       />,
     );
   };
 
-  it("편수·앵커·연도 열 머리는 정렬 링크(?sort=) — 기본 편수에 ▼·aria-sort · 다른 파라미터(anchor·all) 보존", () => {
+  it("표 밖(semantic 아님) — role·aria-sort 없이 현재 정렬 링크에 aria-current · 표 안(semantic)이면 row·columnheader·aria-sort", () => {
+    const plain = head(v());
+    expect(plain).not.toContain("role=");
+    expect(plain).not.toContain("aria-sort");
+    expect(plain.match(/aria-current="true"/g)).toHaveLength(1);
+    expect(anchorTag(plain, "/concepts")).toContain('aria-current="true"');
+    const table = head(v(), false, true);
+    expect(table).toContain('role="row"');
+    expect(table.match(/role="columnheader"/g)).toHaveLength(5);
+    expect(table.match(/aria-sort="descending"/g)).toHaveLength(1);
+    expect(table).toMatch(/aria-sort="descending"[^>]*><a[^>]*>▼ 편수/);
+  });
+
+  it("편수·앵커·연도 열 머리는 정렬 링크(?sort=) — 기본 편수에 ▼ · 다른 파라미터(anchor·all) 보존", () => {
     const html = head(v({ anchor: "a0", all: true }));
-    expect(html).toContain('role="row"');
-    expect(html.match(/role="columnheader"/g)).toHaveLength(4);
-    expect(anchorTag(html, "/concepts?anchor=a0&amp;all=1")).toContain("편수 ▼");
+    expect(anchorTag(html, "/concepts?anchor=a0&amp;all=1")).toContain("▼ 편수");
     expect(anchorTag(html, "/concepts?anchor=a0&amp;sort=anchor&amp;all=1")).toContain("Language Models 비율");
     expect(anchorTag(html, "/concepts?anchor=a0&amp;sort=recent&amp;all=1")).toContain("연도");
-    expect(html.match(/aria-sort="descending"/g)).toHaveLength(1);
-    expect(html).toMatch(/aria-sort="descending"[^>]*><a[^>]*>편수 ▼/);
+    expect(html).toMatch(/aria-current="true"[^>]*>▼ 편수/);
     expect(html.match(/▼/g)).toHaveLength(1);
   });
 
   it("현재 정렬 열에 ▼ — 연도 열 머리 title = 링크된 논문의 최근 게재 연도 · '최근 사용순' 문구 없음", () => {
     const html = head(v({ sort: "recent" }));
-    expect(html).toMatch(/aria-sort="descending"[^>]*title="링크된 논문의 최근 게재 연도"[^>]*><a[^>]*>연도 ▼/);
+    expect(html).toMatch(/title="링크된 논문의 최근 게재 연도"[^>]*><a[^>]*aria-current="true"[^>]*>▼ 연도/);
     expect(html).not.toContain("최근 사용순");
     expect(html).not.toContain("앵커 비율순");
   });
@@ -232,19 +244,31 @@ describe("ListHead · sortColumns", () => {
     expect(anchorColumnLabel(v({ anchor: "common" }), anchors)).toBe("앵커 집중도");
     expect(anchorColumnLabel(v({ anchor: RESIDUAL_ANCHOR.key }), anchors)).toBe("앵커 집중도");
     const all = head(v({ sort: "anchor" }));
-    expect(anchorTag(all, "/concepts?sort=anchor")).toContain("앵커 집중도 ▼");
+    expect(anchorTag(all, "/concepts?sort=anchor")).toContain("▼ 앵커 집중도");
     expect(all).not.toContain("aria-disabled");
+    // 72px 칸 — 말줄임(겹치지 않게), 전체 문구는 title
+    const a0 = head(v({ anchor: "a0" }));
+    expect(a0).toMatch(/title="Language Models 비율 — 이 앵커 비율\(링크된 논문 전체 기준\)"[^>]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
     const res = head(v({ anchor: RESIDUAL_ANCHOR.key }));
     expect(anchorTag(res, `/concepts?anchor=${RESIDUAL_ANCHOR.key}&amp;sort=anchor`)).toContain("앵커 집중도");
   });
 
-  it("'1편 포함' 토글(?all=1, aria-pressed)은 allToggle일 때만 — 정렬·앵커 보존", () => {
+  it("'1편 포함' 토글(?all=1, 켜짐 = aria-current)은 allToggle일 때만 — 정렬·앵커 보존", () => {
     expect(head(v())).not.toContain("1편 포함");
     const off = head(v({ anchor: "a0", sort: "recent" }), true);
-    expect(anchorTag(off, "/concepts?anchor=a0&amp;sort=recent&amp;all=1")).toContain("1편 포함");
-    expect(anchorTag(off, "/concepts?anchor=a0&amp;sort=recent&amp;all=1")).toContain('aria-pressed="false"');
+    expect(anchorTag(off, "/concepts?anchor=a0&amp;sort=recent&amp;all=1")).toContain("☐ 1편 포함");
+    expect(anchorTag(off, "/concepts?anchor=a0&amp;sort=recent&amp;all=1")).not.toContain("aria-current");
+    expect(off).not.toContain("aria-pressed");
     const on = head(v({ anchor: "a0", sort: "recent", all: true }), true);
-    expect(anchorTag(on, "/concepts?anchor=a0&amp;sort=recent")).toContain('aria-pressed="true"');
+    expect(anchorTag(on, "/concepts?anchor=a0&amp;sort=recent")).toContain("☑ 1편 포함");
+    expect(anchorTag(on, "/concepts?anchor=a0&amp;sort=recent")).toContain('aria-current="true"');
+  });
+
+  it("토글이 선 마지막 칸 — 왼쪽 정렬 칸은 [라벨, 토글] wrap · 오른쪽 정렬 칸은 [토글, 라벨] wrap-reverse(라벨이 행처럼 오른쪽, 좁으면 토글이 아래)", () => {
+    const left = head(v(), true);
+    expect(left).toMatch(/flex-wrap:wrap;justify-content:space-between[^>]*>대표<a[^>]*>☐ 1편 포함/);
+    const right = head(v(), true, false, { label: "대표", align: "right" });
+    expect(right).toMatch(/text-align:right;display:flex;flex-wrap:wrap-reverse;justify-content:flex-end[^>]*><a[^>]*>☐ 1편 포함<\/a>대표</);
   });
 
   it("sticky가 아니다(절 머리와 겹치지 않게)", () => {
@@ -313,7 +337,7 @@ describe("AnchorRail", () => {
     const side = sideOf(render(v({ anchor: "a0" })));
     const all = anchorTag(side, "/concepts");
     expect(all).toContain("전체");
-    expect(all).toContain("border:1px solid var(--muted)");
+    expect(all).toContain("border:1px solid var(--muted)"); // 레일(배경 없음)은 muted 테두리
     expect(all).toContain("width:9px;height:9px");
     expect(all).toContain("background:transparent");
     expect(anchorTag(side, "/concepts?anchor=a0")).not.toContain("border:1px solid var(--muted)");

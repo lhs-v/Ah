@@ -75,7 +75,7 @@ describe("TaskListBody", () => {
     expect(all).toMatch(/href="\/tasks\/lonely"[^>]*><div[^>]*><span[^>]*>LONELY<\/span><span[^>]*>1편</);
   });
 
-  it("?sort=recent — 최근 연도 내림(편수순과 순서가 뒤집힌다)", () => {
+  it("?sort=recent(연도 열) — 최근 게재 연도 내림(편수순과 순서가 뒤집힌다)", () => {
     const byPapers = bodyOf(render(tree));
     expect(byPapers.indexOf("OLD-BIG")).toBeLessThan(byPapers.indexOf("NEW-SMALL"));
     const recent = bodyOf(render(tree, { sort: "recent", all: true }));
@@ -93,6 +93,12 @@ describe("TaskListBody", () => {
     expect(nope).toContain('href="/tasks"');
   });
 
+  it("'모두 보기 N' = 필터 화면이 행으로 보일 수 — 2편+ 13 + 1편 20이면 13, ?all=1이면 33", () => {
+    const many: TaskTreeArea[] = [{ ...tree[0], tasks: [...Array.from({ length: 13 }, (_, i) => task(`m${i}`, 2)), ...Array.from({ length: 20 }, (_, i) => task(`s${i}`, 1))] }];
+    expect(bodyOf(render(many))).toMatch(/href="\/tasks\?anchor=a0"[^>]*>Reinforcement Learning 태스크 13개 모두 보기 →/);
+    expect(bodyOf(render(many, { all: true }))).toMatch(/href="\/tasks\?anchor=a0&amp;all=1"[^>]*>Reinforcement Learning 태스크 33개 모두 보기 →/);
+  });
+
   it(`전체 화면은 절당 ${SECTION_ROW_LIMIT}행 + '{절} 태스크 N개 모두 보기 →' · 필터 화면은 캡 없이 전부`, () => {
     const n = SECTION_ROW_LIMIT + 3;
     const many: TaskTreeArea[] = [{ ...tree[0], tasks: Array.from({ length: n }, (_, i) => task(`t${i}`, 2)) }];
@@ -105,14 +111,15 @@ describe("TaskListBody", () => {
     expect(only).not.toContain("모두 보기");
   });
 
-  it("열 머리 — 이름·편수·연도·대표작(앵커 열 없음) · 정렬 링크 ▼·aria-sort · '1편 포함' 토글 · 행에 연도 칸", () => {
+  it("열 머리 — 이름·편수·연도·대표작(앵커 열 없음) · 정렬 링크 ▼·aria-current(표 밖이라 role·aria-sort 없음) · '1편 포함' 토글 · 행에 연도 칸", () => {
     const html = render(tree, { sort: "recent" });
-    expect(html.match(/role="columnheader"/g)).toHaveLength(4);
+    expect(html).not.toContain("columnheader");
+    expect(html).not.toContain("aria-sort");
     expect(html).toMatch(/href="\/tasks"[^>]*>편수</);
-    expect(html).toMatch(/aria-sort="descending"[^>]*title="링크된 논문의 최근 게재 연도"[^>]*><a[^>]*href="\/tasks\?sort=recent"[^>]*>연도 ▼/);
+    expect(html).toMatch(/title="링크된 논문의 최근 게재 연도"[^>]*><a aria-current="true"[^>]*href="\/tasks\?sort=recent"[^>]*>▼ 연도/);
     expect(html).not.toContain("sort=anchor");
     expect(html).not.toContain("집중도");
-    expect(html).toMatch(/aria-pressed="false"[^>]*href="\/tasks\?sort=recent&amp;all=1"[^>]*>☐ 1편 포함/);
+    expect(html).toMatch(/href="\/tasks\?sort=recent&amp;all=1"[^>]*>☐ 1편 포함<\/a>대표작</); // 오른쪽 칸 — [토글, 라벨]
     expect(bodyOf(html)).toContain(">2025<");
     expect(html).not.toContain("최근 사용순");
   });

@@ -22,7 +22,7 @@ import {
 // 맨 앞 "공통 개념" 절 = 서재의 GENERIC_SHARE 이상에 쓰인 개념(Transformer·Adam 류 — 최대 앵커 절에 쏠리지 않게, conceptListByAnchor).
 // ?anchor=<anchorId | common | residual>이면 그 절만(page.tsx가 readSectionView로 읽는다). 구 ?only=single은 무시한다.
 // 앵커 레일(필터만)·칩 줄(절 이동)·sticky 절 머리·목록 맨 위 열 머리(편수·앵커·연도 정렬 + "1편 포함" 토글 ?all=1)·
-// 전체 화면의 절당 SECTION_ROW_LIMIT행 + "{절} 개념 N개 모두 보기 →"(필터 화면은 캡 없음)은 공용 부품이 맡는다(목록 UX 2026-10-01).
+// 전체 화면의 절당 SECTION_ROW_LIMIT행 + "{절} 개념 N개 모두 보기 →"(N = 그 필터 화면이 행으로 보일 수 — 2편+, ?all=1이면 전부; 필터 화면은 캡 없음)은 공용 부품이 맡는다(목록 UX 2026-10-01).
 // 앵커 열 정렬: 필터가 앵커면 그 앵커 비율, 전체·공통·잔여면 집중도(max anchorShare — 분모 = 링크 논문 전체).
 // 색은 앵커 팔레트(절·anchors의 hue)와 잔여 회색뿐 — 새 색 없음.
 
@@ -34,9 +34,15 @@ const ROW_COLUMNS = "minmax(0, 1.3fr) 40px 72px 76px minmax(0, 2fr)";
 const ROW_PAD = "0.4rem 0.4rem 0.4rem 17px";
 const HEAD_PAD = "0 0.4rem 0 17px";
 
-function yearsText(years: [number, number] | null): string {
-  if (!years) return "";
-  return years[0] === years[1] ? String(years[0]) : `${years[0]}–${years[1]}`;
+/** 연도 칸 — 최근 게재 연도(열 머리·정렬 키)를 앞에, 첫 연도는 작게 "· 2019~"로 뒤에. 한 해뿐이면 그 해만. */
+function YearsCell({ years }: { years: [number, number] | null }) {
+  if (!years) return <span />;
+  return (
+    <span style={{ ...muted, ...ellipsis, fontVariantNumeric: "tabular-nums" }} title={years[0] === years[1] ? undefined : `${years[0]}–${years[1]}`}>
+      {years[1]}
+      {years[0] !== years[1] && <span style={{ fontSize: 11 }}>{` · ${years[0]}~`}</span>}
+    </span>
+  );
 }
 
 function ConceptRow({ c, anchors, selfPath }: { c: ConceptAnchorRow; anchors: ConceptsByAnchor["anchors"]; selfPath: string }) {
@@ -53,7 +59,7 @@ function ConceptRow({ c, anchors, selfPath }: { c: ConceptAnchorRow; anchors: Co
       </Link>
       <span style={{ ...muted, textAlign: "right" }}>{c.paperCount}편</span>
       <ShareBar share={c.anchorShare} anchors={anchors} />
-      <span style={{ ...muted, fontVariantNumeric: "tabular-nums" }}>{yearsText(c.years)}</span>
+      <YearsCell years={c.years} />
       {c.topPaper ? (
         <Link href={withFrom(`/papers/${c.topPaper.id}`, selfPath)} title={title ?? undefined} style={{ ...ellipsis, ...muted, textDecoration: "none" }}>
           {title ?? "(제목 없음)"}
@@ -146,7 +152,7 @@ export function ConceptListBody(props: { data: ConceptsByAnchor; view: SectionVi
                 <SectionRows
                   rows={listed}
                   render={(c) => <ConceptRow c={c} anchors={data.anchors} selfPath={selfPath} />}
-                  more={view.anchor == null ? { href: sectionHref(BASE, view, { anchor: s.key }), label: `${s.kind === "common" ? "공통" : s.name} 개념 ${s.conceptCount}개 모두 보기` } : undefined}
+                  more={view.anchor == null ? { href: sectionHref(BASE, view, { anchor: s.key }), label: `${s.kind === "common" ? "공통" : s.name} 개념 ${listed.length}개 모두 보기` } : undefined}
                 />
 
                 {singles.length > 0 && (

@@ -103,7 +103,7 @@ export function TaskListBody(props: { tree: TaskTreeArea[]; anchors: { id: strin
                 <SectionRows
                   rows={listed}
                   render={(t) => <TaskRow t={t} />}
-                  more={view.anchor == null ? { href: sectionHref(BASE, view, { anchor: a.key }), label: `${a.name} 태스크 ${a.tasks.length}개 모두 보기` } : undefined}
+                  more={view.anchor == null ? { href: sectionHref(BASE, view, { anchor: a.key }), label: `${a.name} 태스크 ${listed.length}개 모두 보기` } : undefined}
                 />
 
                 {singles.length > 0 && (

@@ -99,7 +99,7 @@ describe("BenchmarkListBody", () => {
     expect(html).not.toContain('aria-disabled="true"');
     expect(html).not.toContain("앵커 비율순");
     expect(html).not.toContain("최근 사용순");
-    expect(linkTo(html, "/benchmarks", "편수 ▼")).toBe(true);
+    expect(linkTo(html, "/benchmarks", "▼ 편수")).toBe(true);
     expect(linkTo(html, "/benchmarks?sort=anchor", "앵커 집중도")).toBe(true);
     expect(linkTo(html, "/benchmarks?sort=recent", "연도")).toBe(true);
     expect(html).toContain('title="링크된 논문의 최근 게재 연도"');
@@ -111,8 +111,10 @@ describe("BenchmarkListBody", () => {
   it("?sort=anchor(필터 없음) — 집중도(주 앵커 비율, 링크 전체 기준) desc: COCO 1 → GSM 0.9 → MMLU 0.6 → LONE·ZERO 0(편수순)", () => {
     const html = wrap(<BenchmarkListBody list={bms} anchors={anchors} view={V({ sort: "anchor" })} />);
     expect(order(html, ["COCO", "GSM", "MMLU", "LONE", "ZERO"]).every((v, i, a) => v > -1 && (i === 0 || a[i - 1] < v))).toBe(true);
-    expect(linkTo(html, "/benchmarks?sort=anchor", "앵커 집중도 ▼")).toBe(true);
-    expect(html).toMatch(/aria-sort="descending"[^>]*><a[^>]*>앵커 집중도 ▼/);
+    expect(linkTo(html, "/benchmarks?sort=anchor", "▼ 앵커 집중도")).toBe(true);
+    expect(html).toMatch(/aria-current="true"[^>]*>▼ 앵커 집중도/);
+    expect(html).not.toContain("aria-sort"); // 표 밖 목록 — role·aria-sort 없음
+    expect(html).not.toContain('role="columnheader"');
   });
   it("0편 벤치마크 — 전체에만 서고 막대 칸은 '—', 잔여 필터에는 없다", () => {
     const all = wrap(<BenchmarkListBody list={[bm("zero", 0, [], null, null)]} anchors={anchors} view={V()} />);
@@ -123,23 +125,23 @@ describe("BenchmarkListBody", () => {
     expect(bodyOf(res)).toContain(">LONE<");
     expect(bodyOf(res)).not.toContain(">ZERO<");
   });
-  it("sort=anchor는 어느 필터에서든 활성 — 잔여·모르는 키면 '앵커 집중도 ▼' · 칩 링크는 sort=anchor를 보존", () => {
+  it("sort=anchor는 어느 필터에서든 활성 — 잔여·모르는 키면 '▼ 앵커 집중도' · 칩 링크는 sort=anchor를 보존", () => {
     const res = wrap(<BenchmarkListBody list={bms} anchors={anchors} view={V({ anchor: R, sort: "anchor" })} />);
-    expect(res).toContain("앵커 집중도 ▼");
+    expect(res).toContain("▼ 앵커 집중도");
     const a0 = wrap(<BenchmarkListBody list={bms} anchors={anchors} view={V({ anchor: "a0", sort: "anchor" })} />);
     expect(a0).toContain('href="/benchmarks?anchor=residual&amp;sort=anchor"');
     expect(a0).toContain('href="/benchmarks?sort=anchor"');
     expect(a0).toContain('href="/benchmarks?anchor=a1&amp;sort=anchor"');
     const unknown = wrap(<BenchmarkListBody list={bms} anchors={anchors} view={V({ anchor: "gone", sort: "anchor" })} />);
-    expect(unknown).not.toContain("편수 ▼");
+    expect(unknown).not.toContain("▼ 편수");
   });
-  it("?anchor=a0&sort=anchor — Alpha 주 앵커만, 'Alpha 비율 ▼' desc(GSM 0.9 → MMLU 0.6)", () => {
+  it("?anchor=a0&sort=anchor — Alpha 주 앵커만, '▼ Alpha 비율' desc(GSM 0.9 → MMLU 0.6)", () => {
     const html = wrap(<BenchmarkListBody list={bms} anchors={anchors} view={V({ anchor: "a0", sort: "anchor" })} />);
     const [gsm, mmlu] = order(html, ["GSM", "MMLU"]);
     expect(gsm).toBeGreaterThan(-1);
     expect(gsm).toBeLessThan(mmlu);
     expect(bodyOf(html)).not.toContain(">COCO<");
-    expect(linkTo(html, "/benchmarks?anchor=a0&amp;sort=anchor", "Alpha 비율 ▼")).toBe(true);
+    expect(linkTo(html, "/benchmarks?anchor=a0&amp;sort=anchor", "▼ Alpha 비율")).toBe(true);
   });
   it("캡 없음 — 12행을 넘어도 목록 전체가 행으로(더 보기·모두 보기 없음)", () => {
     const many = Array.from({ length: SECTION_ROW_LIMIT + 3 }, (_, i) => bm(`b${String(i).padStart(2, "0")}`, 20 - i, [1, 0], "a0"));
@@ -173,7 +175,7 @@ describe("ProfileAuthorTable(/authors 레일 목록)", () => {
     const [ben, cid] = order(html, ["BEN", "CID"]);
     expect(ben).toBeLessThan(cid);
   });
-  it("앵커 비율순은 링크 논문 전체 기준(rowShare) — 1/20편 저자가 9/10편 저자 위에 서지 않는다 · 막대에 잔여 회색 구간", () => {
+  it("앵커 열 정렬은 링크 논문 전체 기준(rowShare) — 1/20편 저자가 9/10편 저자 위에 서지 않는다 · 막대에 잔여 회색 구간", () => {
     const few = au("few", 20, [0, 1], "a1", 1); // 앵커 있는 논문 1편(Beta) — 행 비율 Beta 5%
     const many = au("many", 10, [0.1, 0.9], "a1"); // Beta 90%
     const html = wrap(<ProfileAuthorTable rows={[few, many]} anchors={anchors} view={V({ anchor: "a1", sort: "anchor" })} />);
@@ -235,7 +237,7 @@ describe("InstitutionListBody", () => {
   });
   it("행 = 점·이름·편수·막대·연도 칸(열 머리와 같은 격자) · 연도 열 정렬", () => {
     const html = wrap(<InstitutionListBody list={insts} anchors={anchors} view={V({ sort: "recent" })} />);
-    expect(linkTo(html, "/institutions?sort=recent", "연도 ▼")).toBe(true);
+    expect(linkTo(html, "/institutions?sort=recent", "▼ 연도")).toBe(true);
     expect(bodyOf(html)).toContain(">7편<");
     expect(bodyOf(html)).toContain(">2024<");
   });
@@ -259,7 +261,7 @@ describe("VenueListBody", () => {
   it("열 머리 — 편수·앵커·연도 정렬 링크 + 유형·하중 공급·보기 · 집중도 정렬에서 미게재(분포 밖)는 0", () => {
     const html = wrap(<VenueListBody rows={vens} anchors={anchors} view={V({ sort: "anchor" })} />);
     expect(linkTo(html, "/venues", "편수")).toBe(true);
-    expect(linkTo(html, "/venues?sort=anchor", "앵커 집중도 ▼")).toBe(true);
+    expect(linkTo(html, "/venues?sort=anchor", "▼ 앵커 집중도")).toBe(true);
     expect(linkTo(html, "/venues?sort=recent", "연도")).toBe(true);
     expect(html).toContain("하중 공급");
     // CVPR 0.9 = ICML 0.9 → 편수(CVPR 6 > ICML 2) → NEURIPS 0.5 → 미게재 0

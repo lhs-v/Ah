@@ -79,11 +79,11 @@ describe("ConceptListBody", () => {
     expect(only).not.toContain("Lone A");
   });
 
-  it("행 — 이름 링크·편수·앵커 비율 바·연도 범위(한 해면 그 해)·대표 논문 링크 · 1편 개념은 행이 아니다", () => {
+  it("행 — 이름 링크·편수·앵커 비율 바·연도(최근 게재 연도 먼저, 첫 연도는 작게 '· 2019~' — 한 해면 그 해)·대표 논문 링크 · 1편 개념은 행이 아니다", () => {
     const html = render(data);
     expect(html).toContain('href="/concepts/attention"');
     expect(html).toContain("3편");
-    expect(html).toContain("2019–2025");
+    expect(html).toMatch(/title="2019–2025"[^>]*>2025<span[^>]*> · 2019~<\/span>/);
     expect(html).toContain(">2021<");
     expect(html).not.toContain("2021–2021");
     expect(html).toContain('href="/papers/p-top?from=%2Fconcepts"'); // nav-back 규약(withFrom)
@@ -148,7 +148,7 @@ describe("ConceptListBody", () => {
     expect(html).toContain("position:sticky"); // 절 머리
   });
 
-  it("?sort=recent — 최근 연도 내림(편수순과 순서가 뒤집힌다) · 1편 접힘 줄은 그대로", () => {
+  it("?sort=recent(연도 열) — 최근 게재 연도 내림(편수순과 순서가 뒤집힌다) · 1편 접힘 줄은 그대로", () => {
     const sec = data.sections[1];
     const d: ConceptsByAnchor = {
       ...data,
@@ -193,15 +193,25 @@ describe("ConceptListBody", () => {
   it("열 머리 한 줄(목록 맨 위 1회) — 이름·편수·앵커·연도·대표 논문, 정렬 링크·'1편 포함' 토글 · 레일엔 정렬 없음", () => {
     const html = render(data, "a0");
     const body = bodyOf(html);
-    expect(html.match(/role="row"/g)).toHaveLength(1);
-    expect(html).toMatch(/href="\/concepts\?anchor=a0"[^>]*>편수 ▼/);
+    expect(html).not.toContain('role="row"'); // 표 밖 — role·aria-sort 없음
+    expect(html).not.toContain("aria-sort");
+    expect(html.match(/border-bottom:1px solid var\(--border\);font-size:12px;color:var\(--muted\)/g)).toHaveLength(1); // 열 머리 1회
+    expect(html).toMatch(/href="\/concepts\?anchor=a0"[^>]*>▼ 편수/);
     expect(html).toMatch(/href="\/concepts\?anchor=a0&amp;sort=anchor"[^>]*>Language Models 비율/);
     expect(html).toMatch(/href="\/concepts\?anchor=a0&amp;sort=recent"[^>]*>연도/);
-    expect(html).toMatch(/aria-pressed="false"[^>]*href="\/concepts\?anchor=a0&amp;all=1"[^>]*>☐ 1편 포함/);
-    expect(html.indexOf('role="row"')).toBeLessThan(html.indexOf("<section"));
+    expect(html).toMatch(/href="\/concepts\?anchor=a0&amp;all=1"[^>]*>☐ 1편 포함/);
+    expect(html.indexOf("☐ 1편 포함")).toBeLessThan(html.indexOf("<section"));
     expect(body).toContain("<section");
     expect(render(data)).toMatch(/href="\/concepts\?sort=anchor"[^>]*>앵커 집중도/);
     expect(html).not.toContain("최근 사용순");
+  });
+
+  it("'모두 보기 N' = 그 필터 화면이 행으로 보일 수 — 2편+ 13행 + 1편 20개면 13, ?all=1이면 33", () => {
+    const listed = Array.from({ length: 13 }, (_, i) => row({ slug: `m${i}`, name: `M${String(i).padStart(2, "0")}`, paperCount: 2 }));
+    const singles = Array.from({ length: 20 }, (_, i) => row({ slug: `s${i}`, name: `S${String(i).padStart(2, "0")}`, paperCount: 1 }));
+    const d: ConceptsByAnchor = { ...data, sections: [{ ...data.sections[1], conceptCount: 33, singleCount: 20, concepts: [...listed, ...singles] }] };
+    expect(bodyOf(render(d))).toMatch(/href="\/concepts\?anchor=a0"[^>]*>Language Models 개념 13개 모두 보기 →/);
+    expect(bodyOf(render(d, null, 0, { all: true }))).toMatch(/href="\/concepts\?anchor=a0&amp;all=1"[^>]*>Language Models 개념 33개 모두 보기 →/);
   });
 
   it("?sort=anchor — 전체 화면은 절 안에서 집중도(max share) desc · 필터 앵커면 그 앵커 비율 desc", () => {
@@ -219,7 +229,7 @@ describe("ConceptListBody", () => {
     expect(asc(pos(bodyOf(render(d, null, 0, { sort: "anchor" })), ["X", "Z", "Y"]))).toBe(true);
     const f = render(d, "a0", 0, { sort: "anchor" });
     expect(asc(pos(bodyOf(f), ["Z", "Y", "X"]))).toBe(true);
-    expect(f).toMatch(/aria-sort="descending"[^>]*><a[^>]*>Language Models 비율 ▼/);
+    expect(f).toMatch(/aria-current="true"[^>]*>▼ Language Models 비율/);
   });
 
   it("제안 수가 0보다 크면 잡 관리(/status/jobs — 제안 카드의 거처)로 가는 배지가 선다(0이면 없다)", () => {
