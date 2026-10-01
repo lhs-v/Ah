@@ -63,7 +63,7 @@ export default async function InstitutionsPage(props: { searchParams: Promise<Re
       <LensTabs current="institutions" />
       <h1 style={{ marginBottom: 4, marginTop: 0 }}>{tFull("institutions")}</h1>
       <p style={{ ...muted, marginTop: 0 }}>
-        서재 논문의 소속·기관 표기를 표기 원장으로 접어 세운 기관 {list.length}곳(흡수된 기관 제외) — 앵커별로 거르고 앵커 비율순으로 정렬할 수 있습니다
+        서재 논문의 소속·기관 표기를 표기 원장으로 접어 세운 기관 {list.length}곳(흡수된 기관 제외) — 앵커별로 거르고 열 머리(편수·앵커·연도)로 정렬할 수 있습니다
       </p>
 
       <InstitutionListBody

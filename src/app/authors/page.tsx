@@ -15,7 +15,7 @@ import { AnchorRailMain, readSectionView } from "@/app/anchor-sections";
 import { ANCHOR_DIST_SORTS } from "@/app/anchor-dist";
 
 // 저자 렌즈 /authors — 프로필 저자(서재 3편+) 한 목록 + 앵커 분포 레일(2단계: ?anchor=·?sort=recent|anchor) + 전역 Top 10 표.
-// 구 앵커별 Top 10 블록(topAuthors.byAnchor)은 레일 필터·앵커 비율순이 대신해 뺐다(모듈은 수확 대상 선정이 계속 쓴다).
+// 구 앵커별 Top 10 블록(topAuthors.byAnchor)은 레일 필터·앵커 열 정렬이 대신해 뺐다(모듈은 수확 대상 선정이 계속 쓴다).
 // 앵커 로더는 요청당 1회 — 여기서 읽어 authorList·topAuthors에 넘긴다.
 export const dynamic = "force-dynamic";
 
@@ -84,7 +84,7 @@ export default async function AuthorsPage(props: { searchParams: Promise<Record<
       {/* G-3 용어: h1=tFull(영어 Base + 한국어 부가) — 구 "저자 Top 10"의 Top 10은 설명문으로 이동. */}
       <h1 style={{ marginBottom: 4, marginTop: 0 }}>{tFull("authors")}</h1>
       <p style={{ fontSize: 13, marginTop: 0, color: "var(--muted)" }}>
-        서재 3편+ 저자 {profiles.length}명 — 앵커별로 거르고 앵커 비율순으로 정렬할 수 있습니다
+        서재 3편+ 저자 {profiles.length}명 — 앵커별로 거르고 열 머리(편수·앵커·연도)로 정렬할 수 있습니다
         {" · "}
         <Link href={withFrom("/institutions", "/authors")} style={{ color: "var(--link)" }}>기관 보기</Link>
       </p>

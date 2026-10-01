@@ -48,7 +48,7 @@ export function dominantAnchorKey(share: readonly number[], anchors: readonly { 
 }
 
 /** 목록 항목에 붙는 분포 칸(로더 4곳 공용) — paperIds(distinct)·anchorShare(분모 = 앵커 있는 논문)·anchored(그 편수)·
- *  dominantKey·lastYear(연도 최대, 없으면 null). 화면 막대·앵커 비율순은 rowShare(분모 = 링크 논문 전체)로 다시 잰다. */
+ *  dominantKey·lastYear(연도 최대, 없으면 null). 화면 막대·앵커 열 정렬은 rowShare(분모 = 링크 논문 전체)로 다시 잰다. */
 export type AnchorDistFields = { paperIds: string[]; anchorShare: number[]; anchored: number; dominantKey: string; lastYear: number | null };
 
 export function anchorDistFields(paperIds: Iterable<string>, years: Iterable<number | null>, view: AnchorsView): AnchorDistFields {
@@ -67,7 +67,7 @@ export function rowShare(share: readonly number[], anchored: number, total: numb
   return share.map((s) => (s * anchored) / total);
 }
 
-/** 연도 최대(null 건너뜀) — 없으면 null. "최근 사용순" 정렬 키. */
+/** 연도 최대(null 건너뜀) — 없으면 null. 목록 "연도" 열(링크 논문의 최근 게재 연도)의 값·정렬 키. */
 export function maxYear(years: Iterable<number | null>): number | null {
   let out: number | null = null;
   for (const y of years) if (y != null && (out === null || y > out)) out = y;
