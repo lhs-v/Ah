@@ -58,20 +58,23 @@ describe("runCurate — 후보 0이면 호출하지 않는다(§3.1 일감이 �
     const db = await createTestDb();
     const d = deps();
     expect(await runCurate(db, d)).toEqual({
-      candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0,
+      candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed: 0,
     });
     expect(d.callLlm).not.toHaveBeenCalled();
   });
 });
 
 describe("runCurate — 후보 선별은 job_runs를 읽지 않는다(since 폐지)", () => {
-  it("collectCandidates 인자는 (db, model) 둘뿐 — ok 회차 이력이 있어도 넘기지 않는다", async () => {
+  it("collectCandidates 인자는 (db, model, 쌍 제외 집합)뿐 — ok 회차 이력이 있어도 넘기지 않는다", async () => {
     const db = await createTestDb();
     // 구 코드였다면 이 행의 startedAt이 3번째 인자로 갔다. fresh의 기준이 노출 여부(curated_at)로
     // 바뀌면서 이 조회 자체가 사라졌다 — 남겨 두면 "이 값이 후보를 바꾼다"는 거짓 신호가 된다.
+    // 3번째 자리는 이제 회차 ①의 임베딩 실패 개념(embed-fix) — 시각이 아니다.
     await db.insert(jobRuns).values({ job: "curate", status: "ok", startedAt: at(10), finishedAt: at(10) });
     await runCurate(db, deps());
-    expect(vi.mocked(collectCandidates).mock.calls[0]).toHaveLength(2);
+    const call = vi.mocked(collectCandidates).mock.calls[0];
+    expect(call).toHaveLength(3);
+    expect(call[2]).toEqual({ excludeFromPairs: new Set() });
   });
 });
 
@@ -136,7 +139,7 @@ describe("runCurate — 묶음마다 호출 1회(pairs → fresh → single)", (
       .mockResolvedValueOnce({ merged: 0, renamed: 2, proposed: 1, skipped: [] })
       .mockResolvedValueOnce({ merged: 0, renamed: 0, proposed: 3, skipped: [{ id: mid(2), why: "not_active" }] });
     expect(await runCurate(db, deps())).toEqual({
-      candidates: 3, called: true, calls: 3, unreadable: 0, merged: 1, renamed: 2, proposed: 4, skipped: 2,
+      candidates: 3, called: true, calls: 3, unreadable: 0, merged: 1, renamed: 2, proposed: 4, skipped: 2, embedFailed: 0,
     });
   });
 
@@ -385,6 +388,97 @@ describe("runCurate ① — 종료 요청은 스윕을 멈춘다(§7.6 종료 �
     const d = { ...deps(), shouldStop: () => seen++ > 0 }; // 첫 개념만 통과시키고 그다음부터 멈춘다
     await runCurate(db, d);
     expect(d.embed).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * embed-fix(2026-10) — Ollama 0.35 뒤 정의 절 1,092자인 "Fine-tuning" 하나의 임베딩이 500을 내자 ① 루프가
+ * 첫 예외에서 회차 전체를 던졌다(09-27부터 매 회차 실패 · 태스크 앵커 def도 전부 null). 개념 하나의
+ * 실패는 그 개념만 건너뛰고, **연속** 3회 실패(서버가 죽음)만 회차 실패로 남긴다.
+ */
+describe("runCurate ① — 임베딩 실패 격리", () => {
+  async function seedThree(db: TestDb) {
+    await db.insert(methods).values([
+      { id: mid(1), name: "KV Cache", slug: "kv-cache" },
+      { id: mid(2), name: "Fine-tuning", slug: "fine-tuning" },
+      { id: mid(3), name: "RoPE", slug: "rope" },
+    ]);
+  }
+  /** "Fine-tuning"으로 시작하는 입력만 500 — 나머지는 정상 벡터. */
+  const flaky = () => vi.fn(async (t: string) => {
+    if (t.startsWith("Fine-tuning")) throw new Error("ollama embed 500: the input length exceeds the context length");
+    return [1, 0, 0];
+  });
+
+  it("가운데 개념 하나만 던지면 나머지는 갱신되고 회차가 끝까지 간다 — embedFailed 1·이름과 사유를 알린다", async () => {
+    const db = await createTestDb();
+    await seedThree(db);
+    vi.mocked(collectCandidates).mockResolvedValue({ ...EMPTY, fresh: [concept(mid(1), "kv-cache")] });
+    const seen: unknown[] = [];
+    const d = { embed: flaky(), callLlm: vi.fn(async (_p: string) => "{}"), onEmbedFailure: (f: unknown) => seen.push(f) };
+
+    const summary = await runCurate(db, d);
+
+    expect(d.embed).toHaveBeenCalledTimes(3);
+    expect((await db.select().from(methodEmbeddings)).map((r) => r.methodId).sort()).toEqual([mid(1), mid(3)]);
+    expect(summary).toMatchObject({ embedFailed: 1, called: true, calls: 1 }); // ②~④가 그대로 돌았다
+    expect(seen).toEqual([{
+      kind: "method", id: mid(2), name: "Fine-tuning",
+      error: "ollama embed 500: the input length exceeds the context length",
+    }]);
+  });
+
+  it("실패한 개념은 이번 회차의 쌍 후보에서 뺀다 — 옛 텍스트의 벡터로 이웃을 판정하지 않는다", async () => {
+    const db = await createTestDb();
+    await seedThree(db);
+    await runCurate(db, { embed: flaky(), callLlm: vi.fn(async (_p: string) => "{}") });
+    expect(vi.mocked(collectCandidates).mock.calls[0][2]).toEqual({ excludeFromPairs: new Set([mid(2)]) });
+  });
+
+  it("연속 3회 실패면 회차가 던진다 — 4번째 embed는 없고 후보 수집·호출도 없다(Ollama가 꺼진 경우)", async () => {
+    const db = await createTestDb();
+    await db.insert(methods).values([1, 2, 3, 4, 5].map((n) => ({ id: mid(n), name: `M${n}`, slug: `m-${n}` })));
+    const d = deps();
+    d.embed.mockImplementation(async () => { throw new Error("fetch failed"); });
+
+    await expect(runCurate(db, d)).rejects.toThrow("fetch failed");
+    expect(d.embed).toHaveBeenCalledTimes(3);
+    expect(collectCandidates).not.toHaveBeenCalled();
+    expect(d.callLlm).not.toHaveBeenCalled();
+  });
+
+  it("연속은 개념 루프와 태스크 앵커가 한 벌로 센다 — 개념 2회 + 앵커 1회 연속이면 던진다", async () => {
+    const db = await createTestDb();
+    await db.insert(methods).values([{ id: mid(1), name: "M1", slug: "m-1" }, { id: mid(2), name: "M2", slug: "m-2" }]);
+    const [t] = await db.insert(tasks).values({ name: "Reasoning", slug: "reasoning" }).returning();
+    await db.insert(anchors).values({ kind: "task", entityId: t.id, position: 0 });
+    const d = deps();
+    d.embed.mockImplementation(async () => { throw new Error("fetch failed"); });
+
+    await expect(runCurate(db, d)).rejects.toThrow("fetch failed");
+    expect(d.embed).toHaveBeenCalledTimes(3);
+  });
+
+  it("태스크 앵커 한 건의 실패도 격리된다 — 다른 앵커는 채워지고 embedFailed에 함께 센다", async () => {
+    const db = await createTestDb();
+    const [t1] = await db.insert(tasks).values({ name: "Broken", slug: "broken" }).returning();
+    const [t2] = await db.insert(tasks).values({ name: "Reasoning", slug: "reasoning" }).returning();
+    await db.insert(anchors).values([
+      { kind: "task", entityId: t1.id, position: 0 },
+      { kind: "task", entityId: t2.id, position: 1 },
+    ]);
+    const embed = vi.fn(async (t: string) => {
+      if (t === "Broken") throw new Error("ollama embed 500: boom");
+      return [1, 0, 0];
+    });
+
+    const summary = await runCurate(db, { embed, callLlm: vi.fn(async (_p: string) => "{}") });
+
+    expect(summary.embedFailed).toBe(1);
+    const rows = await db.select().from(anchors).orderBy(asc(anchors.position));
+    expect(rows.map((r) => r.defVector)).toEqual([null, [1, 0, 0]]);
+    // 앵커 실패는 쌍 제외 대상이 아니다(쌍은 개념끼리다).
+    expect(vi.mocked(collectCandidates).mock.calls[0][2]).toEqual({ excludeFromPairs: new Set() });
   });
 });
 

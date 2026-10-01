@@ -16,7 +16,7 @@ import { eq, inArray } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { curatePairVerdicts, methodEmbeddings, methods } from "@/db/schema";
 import { embedModelName } from "@/embeddings/model";
-import { refreshMethodEmbedding, refreshTaskAnchorDefs } from "./embed";
+import { embedFailureGuard, refreshMethodEmbedding, refreshTaskAnchorDefs, type EmbedFailure } from "./embed";
 import { collectCandidates, pairVerdictKey, type CurateCandidates } from "./candidates";
 import { buildCuratePrompt } from "./prompt";
 import { parseCurateOutput, type CurateParse } from "./parse";
@@ -47,6 +47,10 @@ export type CurateRunSummary = {
    *  안전장치에 걸린 강등분은 여기가 아니라 `proposed`가 센다(그쪽은 제안 행을 실제로 남긴다).
    *  사유 목록은 싣지 않는다 — 사람이 읽는 자리는 /status 제안 카드이고, 이 칸은 회차 이력의 숫자다. */
   skipped: number;
+  /** 회차 ①에서 임베딩 갱신에 **실패해 건너뛴** 건수(개념 + 태스크 앵커 — embed-fix). 그 개념은 이번 회차
+   *  쌍 후보에서 빠지고(옛 텍스트의 벡터라서) 다음 회차가 다시 시도한다. 이름·사유는 이 칸이 아니라
+   *  `CurateDeps.onEmbedFailure`로 나간다(러너가 로그와 회차 사유 칸에 싣는다 — 이 타입은 숫자 칸만). */
+  embedFailed: number;
 };
 
 export type CurateDeps = {
@@ -58,6 +62,8 @@ export type CurateDeps = {
    *  먹지 않게 한다. 활성 개념이 수백이고 바뀐 것이 많은 회차면 이 루프만으로 수 분이 걸린다.
    *  멈춰도 회차는 그대로 이어 간다(후보 0이면 곧 끝난다) — 다음 회차가 남은 개념을 잇는다. */
   shouldStop?: () => boolean;
+  /** ①에서 한 건을 건너뛸 때마다 부른다(개념·태스크 앵커 — 이름과 사유). 러너가 로그 한 줄로 남긴다. */
+  onEmbedFailure?: (f: EmbedFailure) => void;
 };
 
 /** 후보 묶음 전체의 id 집합 — 파서가 미지 id를 드롭하는 기준(§3.2). */
@@ -99,26 +105,43 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
   //    + 활성 개념 수(현재 147+)번의 해시 비교"뿐이다 — 해시가 같으면 embed는 안 나가므로, 회차마다
   //    실제 Ollama 호출은 그 주기 동안 이름·설명·정의가 **바뀐** 개념 수로 수렴한다(7일 주기라
   //    한 틱의 변경분은 전체의 일부다).
-  const actives = await db.select({ id: methods.id }).from(methods).where(eq(methods.status, "active"));
+  //
+  //    실패 격리(embed-fix, 2026-10): 개념 한 건의 실패는 **그 개념만** 건너뛴다 — 09-27부터 "Fine-tuning"
+  //    하나의 500이 회차 전체를 버렸다. 연속 실패가 상한(CURATE_EMBED_MAX_STREAK)에 닿으면(서버가 죽음)
+  //    guard가 원래 예외를 던져 회차는 종전처럼 실패한다. guard 한 벌을 ①'(태스크 앵커)와 같이 쓴다.
+  const guard = embedFailureGuard(deps.onEmbedFailure);
+  const actives = await db.select({ id: methods.id, name: methods.name }).from(methods).where(eq(methods.status, "active"));
   for (const m of actives) {
     if (deps.shouldStop?.()) break; // 종료 요청 — 남은 개념은 다음 회차가 잇는다(drainBatch의 enrich 루프와 같은 규율)
-    await refreshMethodEmbedding(db, m.id, { embed: deps.embed, model });
+    let r: Awaited<ReturnType<typeof refreshMethodEmbedding>>;
+    try {
+      r = await refreshMethodEmbedding(db, m.id, { embed: deps.embed, model });
+    } catch (e) {
+      guard.failed({ kind: "method", id: m.id, name: m.name }, e);
+      continue;
+    }
+    if (r === "updated") guard.succeeded(); // unchanged·missing은 embed를 안 불렀다 — 연속을 건드리지 않는다
   }
   // ①' 태스크 앵커의 정의 임베딩(앵커 묶음 §2) — 대상은 def 없음·모델 다름뿐이라 보통 0회 호출이다.
   //    개념 앵커는 위 루프가 갱신한 method_embeddings를 로더가 그대로 읽으므로 여기 대상이 아니다.
   //    종료 요청이 이미 왔으면 건너뛴다(① 루프가 멈춘 회차에 새 스윕을 시작하지 않는다).
-  if (!deps.shouldStop?.()) await refreshTaskAnchorDefs(db, { embed: deps.embed, model, shouldStop: deps.shouldStop });
+  if (!deps.shouldStop?.()) {
+    await refreshTaskAnchorDefs(db, { embed: deps.embed, model, shouldStop: deps.shouldStop, guard });
+  }
+  const embedFailed = guard.failures.length;
 
   // ② 규칙 후보(LLM 전). 묶음별 상한(CURATE_BATCH_MAX)은 collectCandidates가 이미 적용해 돌려준다.
   //    구 ②단계였던 `lastOkOf(db, "curate")` 조회는 **없앴다** — fresh가 "지난 ok 회차 이후 생성"에서
   //    "한 번도 카드에 안 실림"(methods.curated_at)으로 바뀌면서 후보가 job_runs를 읽지 않는다.
   //    주기 판정은 데몬 잡 상태(src/jobs/state.ts — periodic curate)가 한다.
-  const candidates = await collectCandidates(db, model);
+  //    ①에서 실패한 개념은 쌍 재료에서 뺀다 — 그 행은 바뀌기 전 텍스트의 벡터다(candidates.ts 도크).
+  const excludeFromPairs = new Set(guard.failures.filter((f) => f.kind === "method").map((f) => f.id));
+  const candidates = await collectCandidates(db, model, { excludeFromPairs });
   const n = candidates.fresh.length + candidates.single.length + candidates.pairs.length;
 
   // ③ 후보 0이면 호출하지 않는다(§3.1 — 시계가 아니라 일감이 호출 수를 정한다).
   if (n === 0) {
-    return { candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0 };
+    return { candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed };
   }
 
   // ④ 묶음마다 프롬프트 1장·호출 1회. 순서는 pairs → fresh → single(머리주석) — 쌍이 가장 수확이
@@ -160,7 +183,7 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
 
   // ⑤ 요약은 호출들의 합. skipped는 **건수**만 — 사유 목록은 이력 jsonb에 담기엔 길고, 사람이 읽는
   //    자리는 따로 있다(/status 제안 카드).
-  return { candidates: n, called: total.calls > 0, ...total };
+  return { candidates: n, called: total.calls > 0, ...total, embedFailed };
 }
 
 /** 카드에 실린 개념에 노출 도장을 찍는다(0050) — fresh·single 정의의 유일한 좌표다. */

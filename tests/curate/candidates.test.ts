@@ -209,6 +209,19 @@ describe("collectCandidates — 임베딩 이웃 쌍", () => {
     expect(c.pairs.flatMap((p) => [p.a.slug, p.b.slug])).not.toContain("old-model");
   });
 
+  // embed-fix — 회차 ①에서 임베딩 갱신이 실패한 개념의 벡터는 **옛 텍스트**의 것이다(해시가 안 맞는다).
+  // 쌍 판정의 재료로 쓰면 바뀐 정의를 옛 좌표로 비교하게 된다. 카드 본문은 벡터를 안 쓰므로 fresh·single엔 남는다.
+  it("excludeFromPairs의 개념은 벡터가 있어도 쌍에서 빠진다(fresh·single에는 여전히 뜬다)", async () => {
+    const db = await createTestDb();
+    await seedVec(db, "x", X);
+    const y = await seedVec(db, "y", X, { curatedAt: null }); // x와 sim 1 — 제외 안 하면 쌍이다
+    await seedVec(db, "w", W);
+
+    const c = await collectCandidates(db, MODEL, { excludeFromPairs: new Set([y]) });
+    expect(c.pairs.map((p) => [p.a.slug, p.b.slug])).toEqual([["w", "x"]]);
+    expect(c.fresh.map((f) => f.slug)).toEqual(["y"]);
+  });
+
   it("임베딩이 없는 개념은 쌍 후보가 아니다(fresh·single에는 여전히 뜬다)", async () => {
     const db = await createTestDb();
     await seedVec(db, "x", X);

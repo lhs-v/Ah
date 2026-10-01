@@ -80,8 +80,10 @@ const VERIFY_INSTITUTION: Vocab<PassVTally> = [
 ];
 // 라벨 "건너뜀"(최종 리뷰 m6): 안전장치 강등분은 `제안`이 세고, 이 칸은 회차가 손대지 않은 항목(중복·부재·실패)이다.
 // "출력 못 읽음"(수정 라운드 1 C): 그 묶음은 노출 도장도 "다르다" 기억도 안 남겨 다음 회차가 같은 후보를 다시 본다.
+// "임베딩 건너뜀"(embed-fix): 회차 ①에서 임베딩 갱신에 실패해 건너뛴 개념·태스크 앵커 수 — 첫 건의 이름·사유는 error 칸.
 const CURATE: Vocab<CurateRunSummary> = [
   ["merged", "병합"], ["renamed", "개명"], ["proposed", "제안"], ["skipped", "건너뜀"], ["unreadable", "출력 못 읽음"],
+  ["embedFailed", "임베딩 건너뜀"],
 ];
 /** 구 judge 회차(2026-09-24 은퇴)의 요약 형상 — 과거 행 판독용. 새 행은 안 생긴다. */
 type LegacyJudgeSummary = { candidates: number; judged: number; applied: number; promoted: number; parseFailed: number; skipped?: boolean | number };

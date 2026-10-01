@@ -78,8 +78,15 @@ export function pairVerdictKey(idA: string, idB: string): [string, string] {
  * 싣지 않는다.** 같은 회차의 두 호출이 같은 개념을 두고 엇갈린 결정을 내면(앞이 병합해 죽인 것을
  * 뒤가 개명하려 드는 식) 뒤 결정은 어차피 버려지는데, 그 자리는 다른 후보가 썼어야 할 자리다.
  * fresh·single 사이에는 이 배제가 필요 없다 — `curated_at`의 null 여부로 두 묶음이 배타적이다.
+ *
+ * `excludeFromPairs`(embed-fix): 이번 회차 ①에서 임베딩 갱신이 **실패한** 개념. 쌍 비교는 해시를 보지 않고
+ * 그 모델의 행이면 무엇이든 쓰므로, 실패한 개념의 행은 바뀌기 전 텍스트의 벡터다 — 새 정의를 옛 좌표로
+ * 비교하게 된다. 그래서 쌍 재료(vecRows)에서만 뺀다. fresh·single 카드는 벡터를 안 쓰므로(본문은 절에서
+ * 온다) 그대로 둔다 — "임베딩이 없는 개념도 fresh·single엔 뜬다"와 같은 규율이다.
  */
-export async function collectCandidates(db: Db, model: string): Promise<CurateCandidates> {
+export async function collectCandidates(
+  db: Db, model: string, opts: { excludeFromPairs?: ReadonlySet<string> } = {},
+): Promise<CurateCandidates> {
   const rows = await db
     .select({
       id: methods.id,
@@ -131,7 +138,7 @@ export async function collectCandidates(db: Db, model: string): Promise<CurateCa
   // ── (c) 쌍 — 먼저 만든다. 호출 순서가 pairs 먼저라 회차 내 배제의 기준이 여기서 나온다. ──
   // 활성 개념의 임베딩 전수 비교(브루트포스 JS). 개념 수가 수백이라 O(n²)로 충분하다
   // (topKSimilar의 같은 판단 — pgvector를 들이지 않는 이유도 같다: PGlite 테스트 호환).
-  const vecRows = await db
+  const vecRows = (await db
     .select({ methodId: methodEmbeddings.methodId, vector: methodEmbeddings.vector, textHash: methodEmbeddings.textHash })
     .from(methodEmbeddings)
     .where(
@@ -141,7 +148,9 @@ export async function collectCandidates(db: Db, model: string): Promise<CurateCa
         // 다른 모델의 벡터는 좌표계가 달라 비교 자체가 성립하지 않는다(위 도크의 model 절).
         eq(methodEmbeddings.model, model),
       ),
-    );
+    ))
+    // 이번 회차에 갱신이 실패한 개념의 옛 벡터는 쌍 재료가 아니다(위 도크의 excludeFromPairs 절).
+    .filter((v) => !opts.excludeFromPairs?.has(v.methodId));
   const hashById = new Map(vecRows.map((v) => [v.methodId, v.textHash]));
 
   // "다르다" 기억(0050) — 두 해시가 **둘 다** 판정 시점과 같은 쌍만 제외한다. 하나라도 바뀌었으면

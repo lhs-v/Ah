@@ -2,7 +2,10 @@ import { describe, it, expect, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import { anchors, entitySections, methodEmbeddings, methods, tasks } from "@/db/schema";
-import { cosine, embeddingTextFor, refreshMethodEmbedding, refreshTaskAnchorDefs, taskEmbeddingText } from "@/curate/embed";
+import {
+  CURATE_EMBED_MAX_STREAK, cosine, embedFailureGuard, embeddingTextFor, refreshMethodEmbedding, refreshTaskAnchorDefs,
+  taskEmbeddingText,
+} from "@/curate/embed";
 
 describe("embeddingTextFor", () => {
   it("정의 절이 있으면 이름 + 정의 절", () => {
@@ -159,14 +162,93 @@ describe("태스크 앵커 정의 임베딩(앵커 묶음 §2)", () => {
     expect(byEntity.get("00000000-0000-4000-8000-00000000beef")).toMatchObject({ defVector: null, defModel: null });
   });
 
-  it("빈 벡터는 저장하지 않고 던진다 · 종료 요청이면 멈춘다", async () => {
+  it("빈 벡터는 저장하지 않는다(그 앵커만 실패로 적는다) · 종료 요청이면 멈춘다", async () => {
     const db = await createTestDb();
     const [t] = await db.insert(tasks).values({ name: "Agents", slug: "agents" }).returning();
     await db.insert(anchors).values({ kind: "task", entityId: t.id, position: 0 });
-    await expect(refreshTaskAnchorDefs(db, { embed: async () => [], model: MODEL })).rejects.toThrow("빈 임베딩");
+    const guard = embedFailureGuard();
+    expect(await refreshTaskAnchorDefs(db, { embed: async () => [], model: MODEL, guard })).toBe(0);
+    expect(guard.failures).toEqual([{ kind: "task", id: t.id, name: "Agents", error: expect.stringContaining("빈 임베딩") }]);
     expect((await db.select().from(anchors))[0].defVector).toBeNull();
     const embed = vi.fn(async (_t: string) => [1]);
     expect(await refreshTaskAnchorDefs(db, { embed, model: MODEL, shouldStop: () => true })).toBe(0);
     expect(embed).not.toHaveBeenCalled();
+  });
+
+  // 개념 ① 루프와 같은 규율(embed-fix) — 앵커 한 건의 임베딩 실패가 나머지 앵커를 버리지 않는다.
+  it("앵커 한 건이 던지면 그 앵커만 건너뛰고 나머지를 채운다 — 실패는 guard에 이름·사유로 남는다", async () => {
+    const db = await createTestDb();
+    const [t1] = await db.insert(tasks).values({ name: "Reasoning", slug: "reasoning" }).returning();
+    const [t2] = await db.insert(tasks).values({ name: "Broken", slug: "broken" }).returning();
+    const [t3] = await db.insert(tasks).values({ name: "Agents", slug: "agents" }).returning();
+    await db.insert(anchors).values([
+      { kind: "task", entityId: t1.id, position: 0 },
+      { kind: "task", entityId: t2.id, position: 1 },
+      { kind: "task", entityId: t3.id, position: 2 },
+    ]);
+    const embed = vi.fn(async (t: string) => {
+      if (t === "Broken") throw new Error("ollama embed 500: boom");
+      return [0, 1, 0];
+    });
+    const guard = embedFailureGuard();
+    expect(await refreshTaskAnchorDefs(db, { embed, model: MODEL, guard })).toBe(2);
+    expect(embed).toHaveBeenCalledTimes(3);
+    const byEntity = new Map((await db.select().from(anchors)).map((r) => [r.entityId, r]));
+    expect(byEntity.get(t1.id)?.defVector).toEqual([0, 1, 0]);
+    expect(byEntity.get(t2.id)?.defVector).toBeNull();
+    expect(byEntity.get(t3.id)?.defVector).toEqual([0, 1, 0]);
+    expect(guard.failures).toEqual([{ kind: "task", id: t2.id, name: "Broken", error: "ollama embed 500: boom" }]);
+  });
+
+  it("앵커가 연속 3건 실패하면 던진다 — 4번째는 부르지 않는다(서버가 죽은 경우)", async () => {
+    const db = await createTestDb();
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const [t] = await db.insert(tasks).values({ name: `T${i}`, slug: `t-${i}` }).returning();
+      ids.push(t.id);
+    }
+    await db.insert(anchors).values(ids.map((entityId, position) => ({ kind: "task" as const, entityId, position })));
+    const embed = vi.fn(async (_t: string): Promise<number[]> => { throw new Error("fetch failed"); });
+    await expect(refreshTaskAnchorDefs(db, { embed, model: MODEL })).rejects.toThrow("fetch failed");
+    expect(embed).toHaveBeenCalledTimes(CURATE_EMBED_MAX_STREAK);
+  });
+});
+
+/**
+ * 회차 하나의 임베딩 실패 격리기(embed-fix) — 한 건의 실패는 건너뛰고, **연속** 실패가 상한에 닿으면
+ * 원래 예외를 다시 던진다. "연속"이어야 하는 이유: 개념 하나만 문제인 경우(09-27 "Fine-tuning")와
+ * 서버가 죽은 경우(fetch failed — 모든 호출이 실패)를 가르는 유일한 신호다.
+ */
+describe("embedFailureGuard", () => {
+  const target = (n: number) => ({ kind: "method" as const, id: `id-${n}`, name: `N${n}` });
+
+  it("상한은 3", () => {
+    expect(CURATE_EMBED_MAX_STREAK).toBe(3);
+  });
+
+  it("실패를 적고 콜백에 알린다 — 사유는 예외 메시지", () => {
+    const seen: unknown[] = [];
+    const g = embedFailureGuard((f) => seen.push(f));
+    g.failed(target(1), new Error("ollama embed 500: x"));
+    expect(g.failures).toEqual([{ kind: "method", id: "id-1", name: "N1", error: "ollama embed 500: x" }]);
+    expect(seen).toEqual(g.failures);
+  });
+
+  it("연속 3번째 실패에서 그 예외를 그대로 다시 던진다", () => {
+    const g = embedFailureGuard();
+    g.failed(target(1), new Error("e1"));
+    g.failed(target(2), new Error("e2"));
+    const third = new Error("e3");
+    expect(() => g.failed(target(3), third)).toThrow(third);
+    expect(g.failures).toHaveLength(3); // 던지기 전에 적는다 — 로그에 셋 다 남는다
+  });
+
+  it("성공 한 번이 연속을 끊는다 — 실패·성공이 섞이면 몇 건이든 던지지 않는다", () => {
+    const g = embedFailureGuard();
+    for (let i = 0; i < 6; i++) {
+      g.failed(target(i), new Error(`e${i}`));
+      if (i % 2 === 1) g.succeeded();
+    }
+    expect(g.failures).toHaveLength(6);
   });
 });

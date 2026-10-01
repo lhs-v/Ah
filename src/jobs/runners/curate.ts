@@ -9,6 +9,7 @@
  * 이미 "언제 또 돌까"를 답한다 — 후보 0이면 회차가 호출 0으로 곧 끝난다(§3.1 일감이 호출 수를 정한다).
  */
 import { runCurate, type CurateRunSummary } from "@/curate/run";
+import type { EmbedFailure } from "@/curate/embed";
 import { asLimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
 import { trackLlm, limitReason } from "./common";
@@ -19,38 +20,62 @@ import type { JobRunners } from "./types";
 export function curateCounters(s: CurateRunSummary): Record<string, number> {
   return {
     candidates: s.candidates, called: s.called ? 1 : 0, calls: s.calls, unreadable: s.unreadable,
-    merged: s.merged, renamed: s.renamed, proposed: s.proposed, skipped: s.skipped,
+    merged: s.merged, renamed: s.renamed, proposed: s.proposed, skipped: s.skipped, embedFailed: s.embedFailed,
   };
 }
 
-/** 한도로 막힌 회차의 칸 — 후보 수·몇 번째 묶음인지는 예외에 실려 오지 않는다(구 drainCurate와 같은 규율). */
+/** 한도로 막힌 회차의 칸 — 후보 수·몇 번째 묶음인지는 예외에 실려 오지 않는다(구 drainCurate와 같은 규율).
+ *  embedFailed는 ①이 이미 끝난 뒤라 러너가 센 값으로 덮는다(runRound). */
 const BLOCKED_SUMMARY: CurateRunSummary = {
-  candidates: 0, called: true, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0,
+  candidates: 0, called: true, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed: 0,
 };
+
+/** 건너뛴 임베딩 한 건의 사람 말 — 로그 줄과 회차 사유 칸이 같은 문구를 쓴다. */
+function describeEmbedFailure(f: EmbedFailure): string {
+  return `${f.kind === "method" ? "개념" : "태스크 앵커"} ${f.name}: ${f.error}`;
+}
 
 export const curateRunners: JobRunners = {
   hasWork: async () => 1,
 
+  /**
+   * 임베딩을 건너뛴 회차(embed-fix)는 **ok**로 닫는다 — partial이 아니다. partial은 ok가 아니라 주기(7일)가
+   * 계속 도래한 채 1단계 대기(1h — backoff.ts)만 받으므로, 영구히 실패하는 개념 하나가 매시간 LLM 회차를
+   * 다시 연다. 수확 러너의 "결정적 실패는 counters로만 남기고 ok"(runners/harvest.ts 머리주석)와 같은 판단이다.
+   * 건너뛴 개념은 다음 주기 회차가 다시 시도하고, 건수는 counters.embedFailed, 첫 건의 이름·사유는 회차
+   * error 칸(이력 줄 "오류:")·건마다 로그 줄로 남는다. 서버가 죽은 경우(연속 3회)는 runCurate가 던져 failed다.
+   */
   async runRound(ctx) {
     const llm = trackLlm(ctx);
+    const embedFailures: EmbedFailure[] = [];
     ctx.log("큐레이션 — 후보 수집 → 묶음별 호출(≤3) → 적용");
     try {
       const s = await runCurate(ctx.db, {
         embed: ctx.embed,
         callLlm: (prompt) => llm.text(prompt),
         shouldStop: ctx.shouldStop,
+        onEmbedFailure: (f) => {
+          embedFailures.push(f);
+          ctx.log(`임베딩 건너뜀 — ${describeEmbedFailure(f)}`);
+        },
       });
       ctx.log(s.called
         ? `큐레이션 완료 — 후보 ${s.candidates}·호출 ${s.calls}·병합 ${s.merged}·개명 ${s.renamed}`
           + `·제안 ${s.proposed}·건너뜀 ${s.skipped}`
         : "큐레이션 — 후보 0건(호출 없음)");
-      return { status: "ok", unitCount: s.calls, counters: { ...curateCounters(s), ...llm.counters() }, ...llm.stamp() };
+      const error = embedFailures.length > 0
+        ? `임베딩 건너뜀 ${embedFailures.length}건 — ${describeEmbedFailure(embedFailures[0])}`
+        : null;
+      return {
+        status: "ok", unitCount: s.calls, counters: { ...curateCounters(s), ...llm.counters() }, ...llm.stamp(),
+        ...(error ? { error } : {}),
+      };
     } catch (e) {
       const limit = asLimitError(e);
       if (limit) {
         return {
           status: "blocked", unitCount: 0,
-          counters: { ...curateCounters(BLOCKED_SUMMARY), ...llm.counters() },
+          counters: { ...curateCounters({ ...BLOCKED_SUMMARY, embedFailed: embedFailures.length }), ...llm.counters() },
           provider: limit.provider, resetAt: limit.resetAt, error: limitReason(limit),
         };
       }

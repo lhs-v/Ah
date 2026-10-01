@@ -49,32 +49,87 @@ export function taskEmbeddingText(t: { name: string; description: string | null 
 }
 
 /**
+ * 회차 ①의 **연속** 임베딩 실패 상한 — 이만큼 연달아 실패하면 회차를 실패로 던진다(embed-fix, 2026-10).
+ *
+ * 한 건의 실패는 그 건만 건너뛴다: 09-27부터 정의 절 1,092자인 "Fine-tuning" 하나가 Ollama 0.35의 500에
+ * 걸려 ① 루프가 회차 전체를 버렸다(태스크 앵커 def도 그 뒤라 전부 null로 남았다). 그런데 Ollama가 꺼져
+ * 있으면(`fetch failed`) **모든** 건이 실패한다 — 그때 활성 개념 수(147+)만큼 두드리고 "건너뜀 147"로
+ * 회차를 성공시키면 고장이 이력에서 사라진다. 둘을 가르는 신호가 "연속"이다: 한 개념만 문제면 다음
+ * 건이 성공해 연속이 끊기고, 서버가 죽었으면 끊기지 않는다. 3인 이유: 우연히 문제 개념 둘이 이어져도
+ * 회차를 버리지 않을 만큼 크고, 서버가 죽었을 때 헛호출을 몇 번으로 묶을 만큼 작다.
+ */
+export const CURATE_EMBED_MAX_STREAK = 3;
+
+/** 회차 ①에서 건너뛴 한 건 — `kind`는 method(개념 임베딩) | task(태스크 앵커 정의). 사유는 예외 메시지. */
+export type EmbedFailure = { kind: "method" | "task"; id: string; name: string; error: string };
+
+/**
+ * 회차 하나의 임베딩 실패 격리기 — 개념 루프와 태스크 앵커가 **한 벌을 같이** 쓴다(연속을 함께 센다:
+ * 서버가 개념 루프 끝에서 죽으면 앵커 쪽 첫 실패가 그 연속을 잇는다).
+ * - `succeeded()` = embed가 실제로 나가서 저장까지 됐다 → 연속을 끊는다. 해시가 같아 부르지 않은 건
+ *   (unchanged)은 서버 상태에 대해 아무것도 말하지 않으므로 끊지도 늘리지도 않는다.
+ * - `failed(target, e)` = 실패를 적고(onFailure로 알리고) 연속이 상한에 닿으면 **원래 예외를 그대로** 던진다 —
+ *   회차 실패의 사유가 종전과 같은 문구(`fetch failed`·`ollama embed …`)로 남는다.
+ */
+export type EmbedFailureGuard = {
+  readonly failures: readonly EmbedFailure[];
+  succeeded(): void;
+  failed(target: Omit<EmbedFailure, "error">, e: unknown): void;
+};
+
+export function embedFailureGuard(onFailure?: (f: EmbedFailure) => void): EmbedFailureGuard {
+  const failures: EmbedFailure[] = [];
+  let streak = 0;
+  return {
+    failures,
+    succeeded() { streak = 0; },
+    failed(target, e) {
+      const f: EmbedFailure = { ...target, error: e instanceof Error ? e.message : String(e) };
+      failures.push(f);
+      onFailure?.(f);
+      if (++streak >= CURATE_EMBED_MAX_STREAK) throw e;
+    },
+  };
+}
+
+/**
  * 태스크 앵커의 `def_vector`를 채운다 — 대상은 kind='task' ∧ (def 없음 ∨ def_model이 회차 모델과 다름).
  * 웹(앵커 지정 API)은 Ollama를 부르지 않으므로 지정 시점엔 null이고, 그 사이 로더의 중심은 링크 합뿐이다
  * (스펙 §1 A'≈C). 모델 조건은 로더가 def_model = 현재 모델일 때만 def를 쓰기 때문이다(R12 — `refreshMethodEmbedding`의
  * 해시∧모델 조건과 같은 이유). 태스크 행이 없는 앵커(FK 없음 — 판정 R1)는 건너뛴다(로더가 noMaterial로 그린다).
  * 읽기는 listAnchors, 쓰기는 setTaskAnchorDef — anchors 표를 여기서 직접 만지지 않는다. 반환 = 갱신한 행 수.
  * 개념 앵커는 대상이 아니다(method_embeddings — 위 ① 루프가 갱신한다).
+ *
+ * 한 앵커의 실패는 그 앵커만 건너뛴다(`guard` — 위 CURATE_EMBED_MAX_STREAK). 호출자(runCurate)는 개념 루프와
+ * 같은 guard를 넘겨 연속을 한 벌로 센다. 안 넘기면 이 호출 전용 guard를 쓴다(격리 규율은 같다).
  */
 export async function refreshTaskAnchorDefs(
   db: Db,
-  deps: { embed: (t: string) => Promise<number[]>; model: string; shouldStop?: () => boolean },
+  deps: { embed: (t: string) => Promise<number[]>; model: string; shouldStop?: () => boolean; guard?: EmbedFailureGuard },
 ): Promise<number> {
   const rows = (await listAnchors(db)).filter((r) => r.kind === "task"); // position asc
   if (rows.length === 0) return 0;
   const taskRows = await db.select({ id: tasks.id, name: tasks.name, description: tasks.description })
     .from(tasks).where(inArray(tasks.id, rows.map((r) => r.entityId)));
   const taskById = new Map(taskRows.map((t) => [t.id, t]));
+  const guard = deps.guard ?? embedFailureGuard();
   let updated = 0;
   for (const r of rows) {
     if (deps.shouldStop?.()) break; // 남은 행은 다음 회차가 잇는다(① 루프와 같은 규율)
     const t = taskById.get(r.entityId);
     if (!t) continue;
     if (r.defVector != null && r.defModel === deps.model) continue;
-    const vector = await deps.embed(taskEmbeddingText(t));
-    // 빈 벡터는 저장하지 않는다 — refreshMethodEmbedding의 같은 가드(영벡터는 조용히 "재료 있음"이 된다).
-    if (vector.length === 0) throw new Error(`빈 임베딩 응답(task anchor ${r.id})`);
-    await setTaskAnchorDef(db, r.id, vector, deps.model);
+    try {
+      const vector = await deps.embed(taskEmbeddingText(t));
+      // 빈 벡터는 저장하지 않는다 — refreshMethodEmbedding의 같은 가드(영벡터는 조용히 "재료 있음"이 된다).
+      if (vector.length === 0) throw new Error(`빈 임베딩 응답(task anchor ${r.id})`);
+      await setTaskAnchorDef(db, r.id, vector, deps.model);
+    } catch (e) {
+      // 그 앵커의 def는 이전 값 그대로(보통 null — 로더는 링크 합 중심으로 그린다). 다음 회차가 다시 시도한다.
+      guard.failed({ kind: "task", id: r.entityId, name: t.name }, e);
+      continue;
+    }
+    guard.succeeded();
     updated++;
   }
   return updated;
