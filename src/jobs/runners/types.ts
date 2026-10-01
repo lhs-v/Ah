@@ -82,7 +82,11 @@ export type RoundResult = {
   counters: Record<string, number>;
   provider?: string;
   model?: string;
+  /** 회차 전체를 멈춘 사유(partial·failed·blocked) — 기록은 summary.error("오류:"). */
   error?: string;
+  /** 회차는 끝났지만 그 안에서 **격리해 건너뛴** 실패의 사유(curate 임베딩 건너뜀 — embed-fix). 기록은
+   *  summary.lastError("마지막 실패:") — 버킷 행의 단위 실패 사유와 같은 칸이다(error는 행 전체 예외 전용). */
+  lastError?: string;
   resetAt?: Date | null;
 };
 

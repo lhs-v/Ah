@@ -30,7 +30,7 @@ const BLOCKED_SUMMARY: CurateRunSummary = {
   candidates: 0, called: true, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed: 0,
 };
 
-/** 건너뛴 임베딩 한 건의 사람 말 — 로그 줄과 회차 사유 칸이 같은 문구를 쓴다. */
+/** 건너뛴 임베딩 한 건의 사람 말 — 로그 줄과 회차 lastError 칸이 같은 문구를 쓴다. */
 function describeEmbedFailure(f: EmbedFailure): string {
   return `${f.kind === "method" ? "개념" : "태스크 앵커"} ${f.name}: ${f.error}`;
 }
@@ -42,8 +42,8 @@ export const curateRunners: JobRunners = {
    * 임베딩을 건너뛴 회차(embed-fix)는 **ok**로 닫는다 — partial이 아니다. partial은 ok가 아니라 주기(7일)가
    * 계속 도래한 채 1단계 대기(1h — backoff.ts)만 받으므로, 영구히 실패하는 개념 하나가 매시간 LLM 회차를
    * 다시 연다. 수확 러너의 "결정적 실패는 counters로만 남기고 ok"(runners/harvest.ts 머리주석)와 같은 판단이다.
-   * 건너뛴 개념은 다음 주기 회차가 다시 시도하고, 건수는 counters.embedFailed, 첫 건의 이름·사유는 회차
-   * error 칸(이력 줄 "오류:")·건마다 로그 줄로 남는다. 서버가 죽은 경우(연속 3회)는 runCurate가 던져 failed다.
+   * 건너뛴 개념은 다음 주기 회차가 다시 시도하고, 건수는 counters.embedFailed, 마지막 건의 이름·사유는 회차
+   * lastError(이력 줄 "마지막 실패:" — error는 행 전체 예외 전용)·건마다 로그 줄로 남는다. 서버가 죽은 경우(연속 3회)는 runCurate가 던져 failed다.
    */
   async runRound(ctx) {
     const llm = trackLlm(ctx);
@@ -63,12 +63,11 @@ export const curateRunners: JobRunners = {
         ? `큐레이션 완료 — 후보 ${s.candidates}·호출 ${s.calls}·병합 ${s.merged}·개명 ${s.renamed}`
           + `·제안 ${s.proposed}·건너뜀 ${s.skipped}`
         : "큐레이션 — 후보 0건(호출 없음)");
-      const error = embedFailures.length > 0
-        ? `임베딩 건너뜀 ${embedFailures.length}건 — ${describeEmbedFailure(embedFailures[0])}`
-        : null;
+      // 건수는 counters.embedFailed("임베딩 건너뜀 N")가 이미 싣는다 — 여기는 이름·사유만(80자 절단 안에 들게).
+      const last = embedFailures[embedFailures.length - 1];
       return {
         status: "ok", unitCount: s.calls, counters: { ...curateCounters(s), ...llm.counters() }, ...llm.stamp(),
-        ...(error ? { error } : {}),
+        ...(last ? { lastError: describeEmbedFailure(last) } : {}),
       };
     } catch (e) {
       const limit = asLimitError(e);

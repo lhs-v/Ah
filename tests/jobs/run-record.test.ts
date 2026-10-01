@@ -240,6 +240,23 @@ describe("openRound · closeRound — 회차 잡(주기 + judge)은 1회차 = 1�
     expect(c).toMatchObject({ status: "blocked", provider: "claude" });
     expect(c.summary).toEqual({ blockedReason: "limit:claude", resetAt: reset.toISOString() });
   });
+
+  // embed-fix — ok 회차가 격리해 넘긴 실패(큐레이션 임베딩 건너뜀)는 error가 아니라 lastError다: error는 "행 전체가
+  // 예외로 끝났다"는 키라 ok 행에 실리면 이력이 "오류:"로 읽힌다(버킷 행의 단위 실패 사유와 같은 칸).
+  it("ok 회차의 격리된 실패 사유는 lastError — error 키는 없다(300자 절단)", async () => {
+    const db = await createTestDb();
+    const id = await openRound(db, "curate", T("03:00"));
+    await closeRound(db, id,
+      { status: "ok", unitCount: 0, counters: { embedFailed: 1 }, lastError: `개념 Fine-tuning: ${"x".repeat(400)}` },
+      { limit: null }, T("03:05"));
+    const [row] = await rowsOf(db, "curate");
+    expect(row.status).toBe("ok");
+    expect(row.summary).not.toHaveProperty("error");
+    expect(row.summary).toMatchObject({ embedFailed: 1 });
+    const lastError = (row.summary as { lastError?: unknown }).lastError;
+    expect(typeof lastError === "string" && lastError.startsWith("개념 Fine-tuning: ")).toBe(true);
+    expect((lastError as string).length).toBe(300);
+  });
 });
 
 describe("llmCallsOf · todayLlmCalls — '오늘 호출'의 한 정의(판정 R35 — 데몬 시드·화면 공용)", () => {

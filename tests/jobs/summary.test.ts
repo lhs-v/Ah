@@ -68,9 +68,19 @@ describe("summarizeRun — 잡별 라벨 표", () => {
     expect(summarizeRun("curate", round, 3)).toBe("큐레이션 후보 7 · 호출 3 · 병합 2 · 개명 1 · 제안 1 · 건너뜀 3");
     expect(summarizeRun("curate", { ...round, merged: 0, renamed: 0, proposed: 0, skipped: 0, unreadable: 1 }, 3))
       .toBe("큐레이션 후보 7 · 호출 3 · 출력 못 읽음 1");
-    // embed-fix — ①에서 임베딩을 건너뛴 건수(개념·태스크 앵커). 사유는 회차 error 칸("오류:")이 따로 싣는다.
-    expect(summarizeRun("curate", { candidates: 0, called: 0, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed: 1, error: "임베딩 건너뜀 1건 — 개념 Fine-tuning: ollama embed 500" }, 0))
-      .toBe("큐레이션 후보 0 · 호출 없음 · 임베딩 건너뜀 1 · 오류: 임베딩 건너뜀 1건 — 개념 Fine-tuning: ollama embed 500");
+    // embed-fix — ①에서 임베딩을 건너뛴 건수(개념·태스크 앵커). 사유는 ok 회차의 lastError("마지막 실패:") —
+    // error("오류:")는 행 전체 예외 전용이라 ok 행에 오지 않는다. 80자 절단 안에 개념 이름과 사유가 든다.
+    const embedRow = {
+      candidates: 0, called: 0, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed: 1,
+      lastError: "개념 Fine-tuning: ollama embed 500: {\"error\":\"the input length exceeds the context length\"}",
+    };
+    const line = summarizeRun("curate", embedRow, 0);
+    expect(line).toBe(
+      "큐레이션 후보 0 · 호출 없음 · 임베딩 건너뜀 1 · 마지막 실패: "
+      + "개념 Fine-tuning: ollama embed 500: {\"error\":\"the input length exceeds the context length\"}".slice(0, 80),
+    );
+    expect(line).toContain("개념 Fine-tuning: ollama embed 500");
+    expect(line).not.toContain("오류:");
     // 안 부른 것과 부르고 빈손인 것은 다르다
     expect(summarizeRun("curate", { candidates: 0, called: 0, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0 }, 0))
       .toBe("큐레이션 후보 0 · 호출 없음");

@@ -55,7 +55,8 @@ export type BlockedReason = `limit:${LlmProvider}`;
  *  포함)이 더해진다. 소비자는 Task 8 summarizeRun. */
 export type BucketRunSummary = UnitTally & {
   lastUnitId: string;
-  /** 가장 최근에 실패(또는 partial)한 단위의 사유. `error`가 아닌 이유: `error`는 "행 전체가 예외로 끝났다"는 키다. */
+  /** 가장 최근에 실패(또는 partial)한 단위의 사유(회차 행이면 회차가 격리한 실패 — closeRound). `error`가 아닌
+   *  이유: `error`는 "행 전체가 예외로 끝났다"는 키다. */
   lastError?: string;
   /** blocked 단위가 있었으면 — 고정 형상(R37). */
   blockedReason?: BlockedReason;
@@ -205,7 +206,8 @@ export async function openRound(db: Db, jobId: JobId, now: Date = new Date()): P
   return ins.id;
 }
 
-/** 회차 행을 결과로 닫는다. partial·failed 사유는 `error`(스펙 §2·Task 5), blocked는 고정 형상(R37)만. */
+/** 회차 행을 결과로 닫는다. partial·failed 사유는 `error`(스펙 §2·Task 5), blocked는 고정 형상(R37)만,
+ *  회차 안에서 격리한 실패(RoundResult.lastError — ok 회차도)는 버킷 행과 같은 `lastError` 칸(embed-fix). */
 export async function closeRound(
   db: Db, runId: string, r: RoundResult, extra: RecordExtra, now: Date = new Date(),
 ): Promise<void> {
@@ -216,7 +218,10 @@ export async function closeRound(
   }
   const summary: Record<string, unknown> = addCounters({}, r.counters);
   if (r.status === "blocked" && extra.limit) Object.assign(summary, blockedFields(extra.limit));
-  else if (r.error) summary.error = r.error.slice(0, 300);
+  else {
+    if (r.error) summary.error = r.error.slice(0, 300);
+    if (r.lastError) summary.lastError = r.lastError.slice(0, 300);
+  }
   await db.update(jobRuns).set({
     finishedAt: now, status: r.status, unitCount: r.unitCount, summary,
     provider: r.provider ?? null, model: r.model ?? null,

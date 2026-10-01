@@ -55,9 +55,10 @@ describe("curate 잡", () => {
   /**
    * embed-fix — 임베딩을 건너뛴 회차는 **ok**다(partial이 아니다). partial은 ok가 아니라 주기(7일)가 계속
    * 도래한 채 1단계 대기(1h)만 받으므로(backoff.ts) 영구히 실패하는 개념 하나가 매시간 LLM 회차를 다시 연다.
-   * 수확 러너의 "결정적 실패는 counters로만 남기고 ok"와 같은 판단이다. 이름·사유는 로그 줄과 회차 사유 칸으로.
+   * 수확 러너의 "결정적 실패는 counters로만 남기고 ok"와 같은 판단이다. 이름·사유는 로그 줄(건마다)과
+   * lastError(마지막 건 — 이력 "마지막 실패:")로. error는 "행 전체가 예외로 끝났다"는 키라 ok 회차에 싣지 않는다.
    */
-  it("임베딩 건너뜀이 있으면 ok + embedFailed 카운터 · 개념 이름과 사유를 로그와 error 칸에 싣는다", async () => {
+  it("임베딩 건너뜀이 있으면 ok + embedFailed 카운터 · 이름과 사유는 로그(건마다)와 lastError(마지막 건) — error 키 없음", async () => {
     vi.mocked(runCurate).mockImplementation(async (_db, deps) => {
       deps.onEmbedFailure?.({ kind: "method", id: "m-1", name: "Fine-tuning", error: "ollama embed 500: too long" });
       deps.onEmbedFailure?.({ kind: "task", id: "t-1", name: "Reasoning", error: "빈 임베딩 응답" });
@@ -66,15 +67,18 @@ describe("curate 잡", () => {
     const ctx = mkCtx(dummyDb, "curate");
     const r = await curateRunners.runRound!(ctx);
     expect(r).toMatchObject({ status: "ok", counters: { embedFailed: 2 } });
-    expect(r.error).toBe("임베딩 건너뜀 2건 — 개념 Fine-tuning: ollama embed 500: too long");
+    expect(r).not.toHaveProperty("error");
+    // "임베딩 건너뜀 N건 — " 접두 없음: 같은 이력 줄의 카운터 "임베딩 건너뜀 N"과 겹치고 80자 절단을 먹는다.
+    expect(r.lastError).toBe("태스크 앵커 Reasoning: 빈 임베딩 응답");
     expect(ctx.logs).toContain("임베딩 건너뜀 — 개념 Fine-tuning: ollama embed 500: too long");
     expect(ctx.logs).toContain("임베딩 건너뜀 — 태스크 앵커 Reasoning: 빈 임베딩 응답");
   });
 
-  it("건너뜀이 없으면 error 칸이 없다", async () => {
+  it("건너뜀이 없으면 error·lastError 칸이 없다", async () => {
     vi.mocked(runCurate).mockResolvedValue({ candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed: 0 });
     const r = await curateRunners.runRound!(mkCtx(dummyDb, "curate"));
     expect(r).not.toHaveProperty("error");
+    expect(r).not.toHaveProperty("lastError");
   });
 
   it("LimitError → blocked(0 칸·called 1 — 부르다 막힌 것)·공급자·재설정 시각", async () => {

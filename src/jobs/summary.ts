@@ -80,7 +80,7 @@ const VERIFY_INSTITUTION: Vocab<PassVTally> = [
 ];
 // 라벨 "건너뜀"(최종 리뷰 m6): 안전장치 강등분은 `제안`이 세고, 이 칸은 회차가 손대지 않은 항목(중복·부재·실패)이다.
 // "출력 못 읽음"(수정 라운드 1 C): 그 묶음은 노출 도장도 "다르다" 기억도 안 남겨 다음 회차가 같은 후보를 다시 본다.
-// "임베딩 건너뜀"(embed-fix): 회차 ①에서 임베딩 갱신에 실패해 건너뛴 개념·태스크 앵커 수 — 첫 건의 이름·사유는 error 칸.
+// "임베딩 건너뜀"(embed-fix): 회차 ①에서 임베딩 갱신에 실패해 건너뛴 개념·태스크 앵커 수 — 마지막 건의 이름·사유는 lastError 칸.
 const CURATE: Vocab<CurateRunSummary> = [
   ["merged", "병합"], ["renamed", "개명"], ["proposed", "제안"], ["skipped", "건너뜀"], ["unreadable", "출력 못 읽음"],
   ["embedFailed", "임베딩 건너뜀"],
@@ -193,7 +193,7 @@ export function summarizeRun(job: JobRunName, summary: Record<string, unknown>, 
     const n = countOf(summary[key]);
     if (n > 0) parts.push(`${label} ${n}`);
   }
-  // 버킷 행의 가장 최근 단위 실패 사유(Task 7) — 행 전체가 예외로 끝난 것이 아니라 "오류:"와 말을 가른다.
+  // 버킷 행의 가장 최근 단위 실패 사유(Task 7)·회차가 격리한 실패(embed-fix) — 행 전체가 예외로 끝난 것이 아니라 "오류:"와 말을 가른다.
   const lastError = (summary as Loose<BucketRunSummary>).lastError;
   if (typeof lastError === "string") parts.push(`마지막 실패: ${lastError.slice(0, 80)}`);
   // 오류는 끝에 — partial 회차(S2 429 등)는 해낸 일과 멈춘 사유가 한 줄에 같이 선다.
