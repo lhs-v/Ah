@@ -12,7 +12,7 @@
  * run-enrich와 같은 자리다. LLM과 임베딩은 **주입**받는다: 이 파일은 CLI도 Ollama도 모른다
  * (실 호출은 러너만이라는 규율 — 웹이 이 함수를 부르게 되는 일이 없게 하는 방벽이기도 하다).
  */
-import { eq, inArray } from "drizzle-orm";
+import { asc, eq, inArray } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { curatePairVerdicts, methodEmbeddings, methods } from "@/db/schema";
 import { embedModelName } from "@/embeddings/model";
@@ -49,7 +49,7 @@ export type CurateRunSummary = {
   skipped: number;
   /** 회차 ①에서 임베딩 갱신에 **실패해 건너뛴** 건수(개념 + 태스크 앵커 — embed-fix). 그 개념은 이번 회차
    *  쌍 후보에서 빠지고(옛 텍스트의 벡터라서) 다음 회차가 다시 시도한다. 이름·사유는 이 칸이 아니라
-   *  `CurateDeps.onEmbedFailure`로 나간다(러너가 로그와 회차 사유 칸에 싣는다 — 이 타입은 숫자 칸만). */
+   *  `CurateDeps.onEmbedFailure`로 나간다(러너가 로그와 회차 lastError 칸에 싣는다 — 이 타입은 숫자 칸만). */
   embedFailed: number;
 };
 
@@ -110,10 +110,13 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
   //    하나의 500이 회차 전체를 버렸다. 연속 실패가 상한(CURATE_EMBED_MAX_STREAK)에 닿으면(서버가 죽음)
   //    guard가 원래 예외를 던져 회차는 종전처럼 실패한다. guard 한 벌을 ①'(태스크 앵커)와 같이 쓴다.
   const guard = embedFailureGuard(deps.onEmbedFailure);
-  const actives = await db.select({ id: methods.id, name: methods.name }).from(methods).where(eq(methods.status, "active"));
+  // id 오름 — 순서가 곧 "연속"의 순서라 결정론이어야 한다(정렬 없는 select는 행 순서를 약속하지 않는다).
+  const actives = await db.select({ id: methods.id, name: methods.name }).from(methods)
+    .where(eq(methods.status, "active")).orderBy(asc(methods.id));
   for (const m of actives) {
     if (deps.shouldStop?.()) break; // 종료 요청 — 남은 개념은 다음 회차가 잇는다(drainBatch의 enrich 루프와 같은 규율)
     let r: Awaited<ReturnType<typeof refreshMethodEmbedding>>;
+    // try는 embed 호출만이 아니라 refreshMethodEmbedding의 DB 읽기·쓰기 오류도 같은 "건너뜀"으로 센다(연속 상한도 같이).
     try {
       r = await refreshMethodEmbedding(db, m.id, { embed: deps.embed, model });
     } catch (e) {

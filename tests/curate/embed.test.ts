@@ -153,7 +153,7 @@ describe("태스크 앵커 정의 임베딩(앵커 묶음 §2)", () => {
       { kind: "method", entityId: "00000000-0000-4000-8000-00000000beef", position: 4 },            // 개념은 method_embeddings
     ]);
     const embed = vi.fn(async (_t: string) => [0, 1, 0]);
-    expect(await refreshTaskAnchorDefs(db, { embed, model: MODEL })).toBe(2);
+    expect(await refreshTaskAnchorDefs(db, { embed, model: MODEL, guard: embedFailureGuard() })).toBe(2);
     expect(embed.mock.calls.map((c) => c[0])).toEqual(["Reasoning\n\n다단계 추론", "Agents"]);
     const byEntity = new Map((await db.select().from(anchors)).map((r) => [r.entityId, r]));
     expect(byEntity.get(t1.id)).toMatchObject({ defVector: [0, 1, 0], defModel: MODEL });
@@ -171,7 +171,7 @@ describe("태스크 앵커 정의 임베딩(앵커 묶음 §2)", () => {
     expect(guard.failures).toEqual([{ kind: "task", id: t.id, name: "Agents", error: expect.stringContaining("빈 임베딩") }]);
     expect((await db.select().from(anchors))[0].defVector).toBeNull();
     const embed = vi.fn(async (_t: string) => [1]);
-    expect(await refreshTaskAnchorDefs(db, { embed, model: MODEL, shouldStop: () => true })).toBe(0);
+    expect(await refreshTaskAnchorDefs(db, { embed, model: MODEL, shouldStop: () => true, guard })).toBe(0);
     expect(embed).not.toHaveBeenCalled();
   });
 
@@ -209,8 +209,27 @@ describe("태스크 앵커 정의 임베딩(앵커 묶음 §2)", () => {
     }
     await db.insert(anchors).values(ids.map((entityId, position) => ({ kind: "task" as const, entityId, position })));
     const embed = vi.fn(async (_t: string): Promise<number[]> => { throw new Error("fetch failed"); });
-    await expect(refreshTaskAnchorDefs(db, { embed, model: MODEL })).rejects.toThrow("fetch failed");
+    await expect(refreshTaskAnchorDefs(db, { embed, model: MODEL, guard: embedFailureGuard() })).rejects.toThrow("fetch failed");
     expect(embed).toHaveBeenCalledTimes(CURATE_EMBED_MAX_STREAK);
+  });
+
+  it("성공이 연속을 끊는다 — 실패·성공·실패·실패·성공·실패면 던지지 않고 성공 2건을 채운다", async () => {
+    const db = await createTestDb();
+    const names = ["F1", "S2", "F3", "F4", "S5", "F6"];
+    const ids: string[] = [];
+    for (const name of names) {
+      const [t] = await db.insert(tasks).values({ name, slug: name.toLowerCase() }).returning();
+      ids.push(t.id);
+    }
+    await db.insert(anchors).values(ids.map((entityId, position) => ({ kind: "task" as const, entityId, position })));
+    const embed = vi.fn(async (t: string) => {
+      if (t.startsWith("F")) throw new Error(`ollama embed 500: ${t}`);
+      return [0, 1, 0];
+    });
+    const guard = embedFailureGuard();
+    expect(await refreshTaskAnchorDefs(db, { embed, model: MODEL, guard })).toBe(2);
+    expect(embed.mock.calls.map((c) => c[0])).toEqual(names); // position 오름(listAnchors)
+    expect(guard.failures.map((f) => f.name)).toEqual(["F1", "F3", "F4", "F6"]);
   });
 });
 

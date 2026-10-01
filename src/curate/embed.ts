@@ -101,24 +101,26 @@ export function embedFailureGuard(onFailure?: (f: EmbedFailure) => void): EmbedF
  * 개념 앵커는 대상이 아니다(method_embeddings — 위 ① 루프가 갱신한다).
  *
  * 한 앵커의 실패는 그 앵커만 건너뛴다(`guard` — 위 CURATE_EMBED_MAX_STREAK). 호출자(runCurate)는 개념 루프와
- * 같은 guard를 넘겨 연속을 한 벌로 센다. 안 넘기면 이 호출 전용 guard를 쓴다(격리 규율은 같다).
+ * 같은 guard를 넘겨 연속을 한 벌로 센다. guard가 **필수**인 이유: 기본값을 두면 실패가 아무도 안 읽는 목록에
+ * 조용히 삼켜진다(건너뜀 수·사유가 회차 요약에서 사라진다).
  */
 export async function refreshTaskAnchorDefs(
   db: Db,
-  deps: { embed: (t: string) => Promise<number[]>; model: string; shouldStop?: () => boolean; guard?: EmbedFailureGuard },
+  deps: { embed: (t: string) => Promise<number[]>; model: string; shouldStop?: () => boolean; guard: EmbedFailureGuard },
 ): Promise<number> {
   const rows = (await listAnchors(db)).filter((r) => r.kind === "task"); // position asc
   if (rows.length === 0) return 0;
   const taskRows = await db.select({ id: tasks.id, name: tasks.name, description: tasks.description })
     .from(tasks).where(inArray(tasks.id, rows.map((r) => r.entityId)));
   const taskById = new Map(taskRows.map((t) => [t.id, t]));
-  const guard = deps.guard ?? embedFailureGuard();
+  const { guard } = deps;
   let updated = 0;
   for (const r of rows) {
     if (deps.shouldStop?.()) break; // 남은 행은 다음 회차가 잇는다(① 루프와 같은 규율)
     const t = taskById.get(r.entityId);
     if (!t) continue;
     if (r.defVector != null && r.defModel === deps.model) continue;
+    // try는 embed 호출만이 아니라 setTaskAnchorDef의 DB 쓰기 오류도 같은 "건너뜀"으로 센다(연속 상한도 같이).
     try {
       const vector = await deps.embed(taskEmbeddingText(t));
       // 빈 벡터는 저장하지 않는다 — refreshMethodEmbedding의 같은 가드(영벡터는 조용히 "재료 있음"이 된다).

@@ -6,7 +6,7 @@
  * 모듈만 목으로 바꾸고, 이 태스크가 실제로 소유하는 것 — 임베딩 전수 갱신 — 은 PGlite 실경로로 둔다.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { asc } from "drizzle-orm";
+import { asc, inArray } from "drizzle-orm";
 import { embedModelName } from "@/embeddings/model";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { anchors, curatePairVerdicts, jobRuns, methods, methodEmbeddings, tasks } from "@/db/schema";
@@ -445,6 +445,39 @@ describe("runCurate ① — 임베딩 실패 격리", () => {
     expect(d.embed).toHaveBeenCalledTimes(3);
     expect(collectCandidates).not.toHaveBeenCalled();
     expect(d.callLlm).not.toHaveBeenCalled();
+  });
+
+  // "연속"의 뜻을 통합 수준에서 못박는다 — 갱신 순서는 ① select의 id 오름(run.ts)이라 mid(n) 순서가 곧 호출 순서다.
+  it("성공이 연속을 끊는다 — 실패·성공·실패·실패·성공·실패면 끝까지 가고 embedFailed 4", async () => {
+    const db = await createTestDb();
+    await db.insert(methods).values([1, 2, 3, 4, 5, 6].map((n) => ({ id: mid(n), name: `M${n}`, slug: `m-${n}` })));
+    const failing = new Set(["M1", "M3", "M4", "M6"]);
+    const embed = vi.fn(async (t: string) => {
+      if (failing.has(t)) throw new Error(`ollama embed 500: ${t}`);
+      return [1, 0, 0];
+    });
+
+    const summary = await runCurate(db, { embed, callLlm: vi.fn(async (_p: string) => "{}") });
+
+    expect(embed.mock.calls.map((c) => c[0])).toEqual(["M1", "M2", "M3", "M4", "M5", "M6"]);
+    expect(summary.embedFailed).toBe(4);
+    expect(vi.mocked(collectCandidates).mock.calls[0][2])
+      .toEqual({ excludeFromPairs: new Set([mid(1), mid(3), mid(4), mid(6)]) });
+  });
+
+  it("unchanged는 연속을 끊지 않는다 — 실패·unchanged·실패·실패면 던진다(embed를 안 부른 건은 서버 상태를 모른다)", async () => {
+    const db = await createTestDb();
+    await db.insert(methods).values([1, 2, 3, 4].map((n) => ({ id: mid(n), name: `M${n}`, slug: `m-${n}` })));
+    await runCurate(db, deps()); // 넷 다 임베딩해 둔다
+    // M2만 해시·모델이 맞는 채로 두고 나머지 벡터를 지워 다시 부르게 한다.
+    await db.delete(methodEmbeddings).where(inArray(methodEmbeddings.methodId, [mid(1), mid(3), mid(4)]));
+    vi.clearAllMocks();
+    const d = deps();
+    d.embed.mockImplementation(async () => { throw new Error("fetch failed"); });
+
+    await expect(runCurate(db, d)).rejects.toThrow("fetch failed");
+    expect(d.embed.mock.calls.map((c) => c[0])).toEqual(["M1", "M3", "M4"]);
+    expect(collectCandidates).not.toHaveBeenCalled();
   });
 
   it("연속은 개념 루프와 태스크 앵커가 한 벌로 센다 — 개념 2회 + 앵커 1회 연속이면 던진다", async () => {
