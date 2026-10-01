@@ -230,7 +230,9 @@ export function makeSteps(
     async embed(db: Db, paperId: string) {
       const [paper] = await db.select().from(papers).where(eq(papers.id, paperId));
       if (!paper) throw new Error(`paper ${paperId} not found`);
-      // 초록이 있으면 초록 우선(밀도 높음), 없으면 본문 앞부분. 임베딩 입력은 8K자로 절단.
+      // 초록이 있으면 초록 우선(밀도 높음), 없으면 본문 앞부분. 8K자 절단은 요청 크기 상한일 뿐이다 —
+      // 모델이 실제로 읽는 것은 앞 512토큰(embed의 truncate:true — embeddings/model.ts 머리주석)이라
+      // 초록 우선 순서가 곧 벡터의 내용이다.
       const source = (paper.abstract?.trim() || paper.fullText?.trim() || "").slice(0, 8_000);
       if (source) {
         const vec = await deps.embed(source);

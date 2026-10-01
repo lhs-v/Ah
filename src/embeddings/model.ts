@@ -14,18 +14,31 @@ export function embedModelName(): string {
   return process.env.OLLAMA_EMBED_MODEL ?? DEFAULT_MODEL;
 }
 
-/** Ollama /api/embeddings로 텍스트 하나를 임베딩한다. */
+/**
+ * Ollama `/api/embed`로 텍스트 하나를 임베딩한다.
+ *
+ * 왜 옛 `/api/embeddings {prompt}`가 아닌가(2026-10 사고): Ollama 0.35부터 옛 주소는 모델 한도
+ * (mxbai-embed-large 512토큰)를 넘는 입력에 500 "the input length exceeds the context length"를 낸다 —
+ * 전에는 앞에서 조용히 잘랐다. 새 주소에 `truncate: true`를 실으면 **앞에서부터 512토큰만** 쓴다
+ * (응답 prompt_eval_count 512) = 종전의 조용한 절단과 같은 동작이다. 짧은 입력에서 두 주소의 벡터는
+ * 코사인 1.000000·노름 1로 실측이 같아(같은 좌표계) 저장된 논문·개념 벡터를 다시 만들 필요도,
+ * 쌍 문턱(0.86)을 다시 잴 필요도 없다.
+ *
+ * 그래서 입력 텍스트는 **중요한 것이 앞**이어야 한다 — 512토큰 뒤는 버려진다. 개념 = 이름 + 정의
+ * (curate/embed.ts embeddingTextFor), 논문 = 초록 우선(ingest/steps.ts embed 스텝)이 그 순서다.
+ */
 export async function embed(text: string): Promise<number[]> {
   const model = embedModelName();
   const base = process.env.OLLAMA_BASE_URL ?? "http://localhost:11434";
-  const res = await fetch(`${base}/api/embeddings`, {
+  const res = await fetch(`${base}/api/embed`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ model, prompt: text }),
+    body: JSON.stringify({ model, input: text, truncate: true }),
   });
   if (!res.ok) throw new Error(`ollama embed ${res.status}: ${await res.text()}`);
   const json = await res.json();
-  const vec = json.embedding;
+  // 응답은 입력 배열에 맞춘 벡터 배열(`embeddings: number[][]`)이다 — 우리는 텍스트 하나만 보낸다.
+  const vec = Array.isArray(json?.embeddings) ? json.embeddings[0] : undefined;
   if (!Array.isArray(vec) || vec.length === 0) throw new Error("빈 임베딩 응답");
   return vec;
 }
