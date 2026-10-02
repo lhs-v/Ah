@@ -32,3 +32,8 @@ export const TONE_COLOR: Record<StatusTone, string> = {
   bad: "var(--err)",
   muted: "var(--muted)",
 };
+
+/** "실패 중"으로 세는 회차 결과 — 실패와 좌초(재시작이 닫은 회차). 연속 실패 셈(job-runs failureStreakOf)과 같은 편
+ *  가르기다: blocked는 한도라 고장이 아니고, partial은 다음 틱이 이어 간다. /status/jobs 띠(labels.ts failingJobsView)와
+ *  홈 경보 줄(src/spotlight/alerts.ts)이 이 한 벌을 읽는다 — 두 화면이 같은 잡을 다르게 부르지 않게. */
+export const FAILING_STATUSES: readonly JobRunStatus[] = ["failed", "aborted"];

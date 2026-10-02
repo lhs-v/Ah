@@ -18,7 +18,7 @@
  * 서버에서 클라 참조로 바뀌어 값으로 못 쓰므로, 공용 상수(JOB_GRID 등)는 반드시 이 중립 모듈에 둔다.
  */
 import { JOB_META, JOB_ORDER, type JobGroup, type JobMode } from "@/jobs/registry-meta";
-import { IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR } from "@/jobs/status-vocab";
+import { FAILING_STATUSES, IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR } from "@/jobs/status-vocab";
 import { isJobId, type JobId, type JobRunStatus } from "@/jobs/ids";
 import { LLM_PROVIDERS, type LlmProvider } from "@/jobs/llm-vocab";
 import { fmtAbs, fmtSpan, fmtWhen } from "@/app/format-time";
@@ -205,9 +205,6 @@ export function daemonStripView(d: DaemonView, now: number): DaemonStripView {
   };
 }
 
-/** "실패 중"으로 세는 회차 결과 — 실패와 좌초(재시작이 닫은 회차). 연속 실패 셈(job-runs failureStreakOf)과 같은 편
- *  가르기다: blocked는 한도라 고장이 아니고, partial은 다음 틱이 이어 간다. */
-const FAILING_STATUSES: readonly JobRunStatus[] = ["failed", "aborted"];
 /** "실패 중" 칸에 이름으로 적는 잡 수 — 넘으면 "외 N"(툴팁에는 전부). */
 export const FAILING_NAMES_SHOWN = 3;
 

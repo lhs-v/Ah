@@ -1,0 +1,173 @@
+/**
+ * 홈 경보 줄(스펙 §6 · SP2 "알아야 할 것은 회전시키지 않는다") — 카드가 아니라 요청 시점의 가벼운 질의.
+ * ① pickAlert(순수): 등급(action 먼저) · 같은 등급은 §6 표 순서 · "외 N건".
+ * ② loadHomeAlert: 표 5행 각각이 서는가 · 정상이면 null · llm_policy를 만들지 않는다(loadLlmPolicy 금지 — 홈 요청은 쓰지 않는다).
+ * ③ 실패 판정 어휘는 /status/jobs 띠(failingJobsView)와 한 벌(status-vocab FAILING_STATUSES).
+ * ④ 번들 규율(판정 R33): alerts.ts는 @/jobs/view를 정적 import하지 않는다(view → registry → 러너 전부가 홈 경로에 실린다).
+ * 시계는 로컬 생성자로 고정한다 — 표기(fmtAbs·fmtDate)가 로컬 시각이다.
+ */
+import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { sql } from "drizzle-orm";
+import { createTestDb, type TestDb } from "../helpers/db";
+import { ingestJobs, jobPolicy, jobRuns, llmPolicy, NOTE_RUNNER_LOCK_KEY, papers } from "@/db/schema";
+import { markDaemonStart } from "@/jobs/heartbeat";
+import { pauseProvider } from "@/jobs/policy";
+import { FAILING_STATUSES } from "@/jobs/status-vocab";
+import { ALERT_LABEL, loadHomeAlert, pickAlert, type HomeAlert } from "@/spotlight/alerts";
+
+const NOW = new Date(2026, 9, 2, 10, 0); // 로컬 2026-10-02 10:00
+const at = (mo: number, d: number, h: number, mi = 0) => new Date(2026, mo - 1, d, h, mi);
+const lock = (db: TestDb) => db.execute(sql`select pg_try_advisory_lock(${sql.raw(String(NOTE_RUNNER_LOCK_KEY))})`);
+/** 정상 데몬 — 잠금 + 방금 찍은 맥박. 다른 이상만 보려는 테스트의 바탕. */
+async function healthy(db: TestDb) {
+  await lock(db);
+  await markDaemonStart(db, new Date(NOW.getTime() - 10_000));
+}
+const a = (severity: HomeAlert["severity"], label: string, text = label): Omit<HomeAlert, "more"> => ({ severity, label, text, href: "/x" });
+
+describe("실패 판정 어휘 한 벌", () => {
+  it("FAILING_STATUSES = failed·aborted, /status/jobs 띠(labels.ts)도 이것을 import한다", () => {
+    expect([...FAILING_STATUSES]).toEqual(["failed", "aborted"]);
+    const labels = fs.readFileSync(path.join(process.cwd(), "src/app/status/jobs/labels.ts"), "utf8");
+    expect(labels).toMatch(/import \{[^}]*FAILING_STATUSES[^}]*\} from "@\/jobs\/status-vocab"/);
+    expect(labels).not.toContain("const FAILING_STATUSES");
+  });
+});
+
+describe("번들 규율(R33)", () => {
+  it("alerts.ts는 @/jobs/view를 정적 import하지 않는다 — loadHomeAlert 안의 동적 import로만", () => {
+    const src = fs.readFileSync(path.join(process.cwd(), "src/spotlight/alerts.ts"), "utf8");
+    expect(src).not.toMatch(/^import [^;]*from "@\/jobs\/view"/m);
+    expect(src).toContain('await import("@/jobs/view")');
+  });
+});
+
+describe("pickAlert(순수)", () => {
+  it("없으면 null · 한 건이면 more 0", () => {
+    expect(pickAlert([])).toBeNull();
+    expect(pickAlert([a("info", ALERT_LABEL.info)])).toEqual({ ...a("info", ALERT_LABEL.info), more: 0 });
+  });
+  it("action이 info보다 먼저 — 입력 순서와 무관", () => {
+    const r = pickAlert([a("info", ALERT_LABEL.info), a("action", ALERT_LABEL.ingestFailed)]);
+    expect(r).toMatchObject({ severity: "action", label: ALERT_LABEL.ingestFailed, more: 1 });
+  });
+  it("같은 action은 §6 표 순서(데몬 정지 → 실패 중 → 수집 실패) · 같은 낱말끼리는 입력 순서", () => {
+    const found = [
+      a("action", ALERT_LABEL.ingestFailed),
+      a("action", ALERT_LABEL.failing, "B"),
+      a("action", ALERT_LABEL.failing, "A"),
+      a("action", ALERT_LABEL.daemonDown),
+    ];
+    expect(pickAlert(found)).toMatchObject({ label: ALERT_LABEL.daemonDown, more: 3 });
+    expect(pickAlert(found.slice(0, 3))).toMatchObject({ label: ALERT_LABEL.failing, text: "B", more: 2 });
+  });
+  it("info끼리는 입력 순서(틱 지연이 한도 정지보다 앞 — 로더가 표 순서로 넣는다)", () => {
+    expect(pickAlert([a("info", ALERT_LABEL.info, "틱"), a("info", ALERT_LABEL.info, "한도")])).toMatchObject({ text: "틱", more: 1 });
+  });
+  it("입력 배열을 바꾸지 않는다", () => {
+    const found = [a("info", ALERT_LABEL.info), a("action", ALERT_LABEL.daemonDown)];
+    const before = [...found];
+    pickAlert(found);
+    expect(found).toEqual(before);
+  });
+});
+
+describe("loadHomeAlert", () => {
+  it("빈 DB(데몬 없음) — 데몬 정지 한 건 · 맥박 기록이 없으면 시각을 붙이지 않는다 · llm_policy 행을 만들지 않는다", async () => {
+    const db = await createTestDb();
+    expect(await loadHomeAlert(db, NOW)).toEqual({
+      severity: "action", label: ALERT_LABEL.daemonDown, text: "데몬이 멈춰 있습니다", href: "/status/jobs", more: 0,
+    });
+    expect(await db.select().from(llmPolicy)).toEqual([]);
+    expect(await db.select().from(jobPolicy)).toEqual([]);
+  });
+
+  it("정상(잠금 + 새 맥박 + 실패·정지 없음) — null(줄 자체가 없다)", async () => {
+    const db = await createTestDb();
+    await healthy(db);
+    expect(await loadHomeAlert(db, NOW)).toBeNull();
+  });
+
+  it("데몬 정지 — 마지막 틱 시각(MM-DD HH:mm)", async () => {
+    const db = await createTestDb();
+    await markDaemonStart(db, at(10, 1, 21, 3));
+    expect(await loadHomeAlert(db, NOW)).toMatchObject({ label: ALERT_LABEL.daemonDown, text: "데몬이 멈춰 있습니다 · 마지막 틱 10-01 21:03" });
+  });
+
+  it("틱 지연(잠금은 있는데 맥박이 90초 넘게 멎음) — 참고 · 경과", async () => {
+    const db = await createTestDb();
+    await lock(db);
+    await markDaemonStart(db, new Date(NOW.getTime() - 4 * 60_000));
+    expect(await loadHomeAlert(db, NOW)).toEqual({
+      severity: "info", label: ALERT_LABEL.info, text: "데몬 응답이 늦습니다 · 틱 4분 전", href: "/status/jobs", more: 0,
+    });
+  });
+
+  it("실패 중 — 켜진 잡의 최근 **종결** 회차가 failed·aborted · 마지막 성공 날짜 · JOB_ORDER 순 · 꺼진 잡·회복한 잡·blocked는 아니다", async () => {
+    const db = await createTestDb();
+    await healthy(db);
+    await db.insert(jobPolicy).values({ jobId: "github", enabled: false });
+    const done = (h: number) => ({ finishedAt: new Date(at(10, 1, h).getTime() + 60_000) });
+    await db.insert(jobRuns).values([
+      // curate: 09-26 성공 → 10-01 실패 → 지금 도는 열린 행(미완은 회차 결과가 아니다)
+      { job: "curate", status: "ok", startedAt: at(9, 26, 10), finishedAt: at(9, 26, 10, 5) },
+      { job: "curate", status: "failed", startedAt: at(10, 1, 10), ...done(10) },
+      { job: "curate", status: "partial", startedAt: at(10, 2, 9), finishedAt: null },
+      // enrich: 성공 기록 없이 좌초
+      { job: "enrich", status: "aborted", startedAt: at(10, 1, 8), ...done(8) },
+      // github: 실패지만 꺼 둔 잡
+      { job: "github", status: "failed", startedAt: at(10, 1, 7), ...done(7) },
+      // cwc: 실패 뒤 회복
+      { job: "cwc", status: "failed", startedAt: at(9, 30, 7), finishedAt: at(9, 30, 7, 1) },
+      { job: "cwc", status: "ok", startedAt: at(10, 1, 6), ...done(6) },
+      // s2: 한도(blocked)는 고장이 아니다
+      { job: "s2", status: "blocked", startedAt: at(10, 1, 5), ...done(5) },
+      // 은퇴한 이름(judge)의 옛 실패는 켜진 잡이 아니라 세지 않는다
+      { job: "judge", status: "failed", startedAt: at(10, 1, 4), ...done(4) },
+    ]);
+    const r = await loadHomeAlert(db, NOW);
+    // JOB_ORDER에서 enrich가 curate보다 앞이다.
+    expect(r).toEqual({ severity: "action", label: ALERT_LABEL.failing, text: "절 보강 · 성공 기록 없음", href: "/status/jobs", more: 1 });
+    await db.update(jobPolicy).set({ enabled: true }); // github도 켜면 한 건 더
+    await db.insert(jobPolicy).values({ jobId: "enrich", enabled: false });
+    expect(await loadHomeAlert(db, NOW)).toEqual({
+      severity: "action", label: ALERT_LABEL.failing, text: "개념 큐레이션 · 마지막 성공 09-26", href: "/status/jobs", more: 1,
+    });
+  });
+
+  it("수집 실패 — 실패한 수집 스텝이 있는 논문 수(스텝 여럿이어도 한 편)", async () => {
+    const db = await createTestDb();
+    await healthy(db);
+    const [p1, p2] = await db.insert(papers).values([{ title: "A" }, { title: "B" }]).returning();
+    await db.insert(ingestJobs).values([
+      { paperId: p1.id, step: "extract", status: "failed" },
+      { paperId: p1.id, step: "embed", status: "failed" },
+      { paperId: p2.id, step: "fetch_pdf", status: "failed" },
+      { paperId: p2.id, step: "metadata", status: "done" },
+    ]);
+    expect(await loadHomeAlert(db, NOW)).toEqual({
+      severity: "action", label: ALERT_LABEL.ingestFailed, text: "논문 2편", href: "/status", more: 0,
+    });
+  });
+
+  it("공급자 한도 정지 — 오늘이면 시:분, 아니면 날짜까지 · 지난 시각은 정지가 아니다", async () => {
+    const db = await createTestDb();
+    await healthy(db);
+    await pauseProvider(db, "claude", at(10, 2, 14));
+    await pauseProvider(db, "codex", at(10, 3, 9));
+    expect(await loadHomeAlert(db, NOW)).toEqual({
+      severity: "info", label: ALERT_LABEL.info, text: "claude 한도 정지 · 14:00 자동 재개", href: "/status/jobs", more: 1,
+    });
+    await pauseProvider(db, "claude", at(10, 2, 9)); // 이미 지났다
+    expect(await loadHomeAlert(db, NOW)).toMatchObject({ text: "codex 한도 정지 · 10-03 09:00 자동 재개", more: 0 });
+  });
+
+  it("여러 건 — 가장 심각한 것 + 외 N건(데몬 정지 > 실패 중 > 정지)", async () => {
+    const db = await createTestDb();
+    await db.insert(jobRuns).values({ job: "curate", status: "failed", startedAt: at(10, 1, 10), finishedAt: at(10, 1, 10, 1) });
+    await pauseProvider(db, "claude", at(10, 2, 14));
+    expect(await loadHomeAlert(db, NOW)).toMatchObject({ label: ALERT_LABEL.daemonDown, more: 2 });
+  });
+});
