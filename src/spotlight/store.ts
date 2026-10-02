@@ -6,9 +6,10 @@
  * ① 잡의 upsert(upsertCards)는 **노출 칸(seen_count·last_seen_at·clicked_at)을 건드리지 않는다**. 회차마다 카드를 다시 계산해
  *    덮어쓰므로 이 칸을 set에 넣으면 본 횟수 할인(score.ts seenFactor)이 매 회차 0으로 돌아간다.
  * ② 사용자가 "그만 보기"한 카드(dismissed)는 잡이 되살리지 않는다(upsert·expireMissing 둘 다). 되살리는 길은 사용자의 복구
- *    (setCardStatus "active")와 기록 초기화(resetRecords)뿐이다. 다만 숨김은 사실이 살아 있는 동안만 뜻이 있어, 그 사실이
- *    회차에서 사라지면 잡이 expired로 닫는다(expireMissing includeDismissed) — 몇 달 지난 숨긴 카드가 /spotlight에 쌓이고
- *    초기화 때 지난 소식으로 되살아나지 않게.
+ *    (setCardStatus "active")와 기록 초기화(resetRecords)뿐이다. 다만 숨김은 사실이 살아 있는 동안만 뜻이 있어, 회차에
+ *    더 나오지 않고 저장된 시각이 만료 문턱을 넘긴 숨긴 사건은 잡이 expired로 닫는다(run.ts → expireCards) — 몇 달 지난
+ *    숨긴 카드가 /spotlight에 쌓이고 초기화 때 지난 소식으로 되살아나지 않게. "이번 회차에 없음"만으로는 닫지 않는다:
+ *    닫았다가 같은 키가 다시 나오면 ③이 active로 되살려 숨김이 풀린다.
  * ③ expired는 "이번 회차에 나오지 않았다"일 뿐이다. 같은 키가 다시 나오면 active로 되살린다(키 = 같은 일 — 노출 기록이 이어진다).
  * 형식이 틀린 id(uuid 아님)는 DB에 묻지 않는다 — uuid 캐스트가 던져 500이 된다(@/lib/uuid 도크). 라우트도 따로 거른다(400/404).
  */
@@ -73,18 +74,14 @@ export async function upsertCards(db: Db, drafts: ScoredDraft[], now: Date): Pro
 /**
  * 이번 회차에 나오지 않은 카드를 닫는다 — kinds에 속한 active 중 keepKeys에 없는 것 → expired.
  * kinds는 "이번 회차에 실제로 돈 종류"다. 수집기가 실패한 종류는 부르는 쪽(run.ts)이 빼고 넘긴다. 그 종류의 카드가 실패
- * 한 번에 전부 사라지지 않게 하려는 것이다(curate 임베딩 격리와 같은 규율). expired는 건드리지 않는다.
- * includeDismissed면 숨긴 카드도 같은 규칙으로 닫는다(불변식 ②) — 이때 keepKeys는 숨김을 빼기 **전** 거르기를 통과한 키여야
- * 한다(숨긴 키는 점수·upsert에서 빠지므로 저장한 키로 넘기면 살아 있는 숨김까지 닫힌다). 기본은 active만.
+ * 한 번에 전부 사라지지 않게 하려는 것이다(curate 임베딩 격리와 같은 규율). expired·dismissed는 건드리지 않는다
+ * (숨긴 카드를 닫는 것은 expireCards — 불변식 ②).
  */
-export async function expireMissing(
-  db: Db, keepKeys: string[], kinds: KindId[], now: Date, opts: { includeDismissed?: boolean } = {},
-): Promise<number> {
+export async function expireMissing(db: Db, keepKeys: string[], kinds: KindId[], now: Date): Promise<number> {
   if (kinds.length === 0) return 0;
-  const statuses: CardStatus[] = opts.includeDismissed ? ["active", "dismissed"] : ["active"];
   const rows = await db.update(spotlightCards).set({ status: "expired", updatedAt: now })
     .where(and(
-      inArray(spotlightCards.status, statuses),
+      eq(spotlightCards.status, "active"),
       inArray(spotlightCards.kind, kinds),
       notInArray(spotlightCards.key, keepKeys), // 빈 배열이면 drizzle이 true로 접는다 — 그 종류 전부를 닫는다
     ))
@@ -98,6 +95,15 @@ export async function expireMissing(
  * 표만 키운다(발견 갈래 상위 N의 경계·매일 새 키를 내는 종류). updated_at = 닫힌 시각(expireMissing이 쓴다 — 닫힌 뒤엔
  * upsert도 노출 기록도 그 행의 updated_at을 바꾸지 않는다: 되살아나면 active가 된다).
  */
+/** 지정한 숨긴 카드를 expired로 닫는다(잡 — 만료 문턱을 넘긴 숨긴 사건). 반환 = 닫은 행 수. active는 건드리지 않는다. */
+export async function expireCards(db: Db, ids: string[], now: Date): Promise<number> {
+  if (ids.length === 0) return 0;
+  const rows = await db.update(spotlightCards).set({ status: "expired", updatedAt: now })
+    .where(and(inArray(spotlightCards.id, ids), eq(spotlightCards.status, "dismissed")))
+    .returning({ id: spotlightCards.id });
+  return rows.length;
+}
+
 export async function purgeExpired(db: Db, before: Date): Promise<number> {
   const rows = await db.delete(spotlightCards)
     .where(and(eq(spotlightCards.status, "expired"), lt(spotlightCards.updatedAt, before)))

@@ -123,21 +123,36 @@ describe("runSpotlight — 한 회차", () => {
     expect(still.updatedAt.getTime()).toBe(hidden.updatedAt.getTime()); // upsert 대상에서도 빠졌다
   });
 
-  it("숨긴 카드 — 이번 회차에 그 키의 초안이 안 나오면 expired로 닫는다(판정한 종류만 — 실패한 수집기의 종류는 그대로)", async () => {
+  it("숨긴 사건 카드 — 이번 회차에 없고 저장된 시각이 만료 문턱을 넘겼을 때만 닫는다(판정한 종류만)", async () => {
     const db = await createTestDb();
     const A = draft("concept_merge:a:1", "concept_merge");
     const B = draft("concept_merge:b:1", "concept_merge");
     const C = draft("citation_surge:c:1", "citation_surge");
-    await runSpotlight(db, { now: NOW, collectors: [fixed("lib", ["concept_merge"], [A, B]), fixed("world", ["citation_surge"], [C])] });
+    const D = draft("concept_merge:d:1", "concept_merge");
+    await runSpotlight(db, { now: NOW, collectors: [fixed("lib", ["concept_merge"], [A, B, D]), fixed("world", ["citation_surge"], [C])] });
     for (const c of await listCards(db)) await setCardStatus(db, c.id, "dismissed");
-    // A는 사실이 살아 있다(초안이 나온다) · B는 사라졌다 · C의 수집기는 이번에 실패했다
+    // 한참 뒤(만료 문턱을 넘긴 시각): A는 여전히 초안이 나온다 · B·D는 사라졌다 · C의 수집기는 실패했다
+    const later = new Date(NOW.getTime() + 60 * 24 * HOUR);
     const s = await runSpotlight(db, {
-      now: NOW, onCollectorFailure: () => {},
-      collectors: [fixed("lib", ["concept_merge"], [A]), broken("world", ["citation_surge"])],
+      now: later, onCollectorFailure: () => {},
+      collectors: [fixed("lib", ["concept_merge"], [{ ...A, occurredAt: later }]), broken("world", ["citation_surge"])],
     });
-    expect(s).toMatchObject({ kept: 0, expired: 1 });
+    expect(s).toMatchObject({ kept: 0, expired: 2 });
     const status = Object.fromEntries((await listCards(db, { statuses: ["active", "expired", "dismissed"] })).map((c) => [c.key, c.status]));
-    expect(status).toEqual({ [A.key]: "dismissed", [B.key]: "expired", [C.key]: "dismissed" });
+    expect(status).toEqual({ [A.key]: "dismissed", [B.key]: "expired", [D.key]: "expired", [C.key]: "dismissed" });
+  });
+
+  it("숨긴 사건 카드 — 아직 신선한 동안은 한 회차 빠져도 닫지 않는다(지표가 흔들렸다 돌아와도 숨김 유지)", async () => {
+    const db = await createTestDb();
+    const P = draft("author_profile:a:base", "author_profile");
+    await runSpotlight(db, { now: NOW, collectors: [fixed("prof", ["author_profile"], [P])] });
+    for (const c of await listCards(db)) await setCardStatus(db, c.id, "dismissed");
+    const nextWeek = new Date(NOW.getTime() + 7 * 24 * HOUR);
+    await runSpotlight(db, { now: nextWeek, collectors: [fixed("prof", ["author_profile"], [])] }); // 한 주 빠짐
+    const twoWeeks = new Date(NOW.getTime() + 14 * 24 * HOUR);
+    await runSpotlight(db, { now: twoWeeks, collectors: [fixed("prof", ["author_profile"], [{ ...P, occurredAt: twoWeeks }])] }); // 다시 나옴
+    const status = Object.fromEntries((await listCards(db, { statuses: ["active", "expired", "dismissed"] })).map((c) => [c.key, c.status]));
+    expect(status).toEqual({ [P.key]: "dismissed" });
   });
 
   it("숨긴 카드 — 감쇠 없는 종류(발견·내 기록)는 한 회차 빠져도 닫지 않는다(되살아나며 숨김이 풀리지 않게)", async () => {
@@ -159,8 +174,9 @@ describe("runSpotlight — 한 회차", () => {
     await runSpotlight(db, { now: NOW, collectors: [fixed("world", ["citation_surge"], [fresh])] });
     const [c] = await listCards(db);
     await setCardStatus(db, c.id, "dismissed");
-    const old = { ...fresh, occurredAt: new Date(NOW.getTime() - 60 * 24 * HOUR) };
-    await runSpotlight(db, { now: NOW, collectors: [fixed("world", ["citation_surge"], [old])] });
+    // 60일 뒤 — 수집기가 같은 초안을 여전히 내도(시각은 그대로) 신선도 거르기가 빼고, 저장된 시각도 문턱을 넘겼으니 닫는다
+    const later = new Date(NOW.getTime() + 60 * 24 * HOUR);
+    await runSpotlight(db, { now: later, collectors: [fixed("world", ["citation_surge"], [fresh])] });
     expect((await listCards(db, { statuses: ["expired"] })).map((x) => x.key)).toEqual([fresh.key]);
   });
 

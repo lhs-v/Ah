@@ -15,7 +15,7 @@ import { CARD_STATUSES, FAMILIES, KIND_IDS, KIND_META, SUBJECT_KINDS, type KindI
 import type { ScoredDraft } from "@/spotlight/types";
 import { nextPref } from "@/spotlight/score";
 import {
-  bumpPref, bumpVisit, clearPref, expireMissing, getCard, listCards, loadPrefs, loadVisits,
+  bumpPref, bumpVisit, clearPref, expireCards, expireMissing, getCard, listCards, loadPrefs, loadVisits,
   markClicked, markSeen, purgeExpired, resetRecords, setCardStatus, upsertCards, visitKey,
 } from "@/spotlight/store";
 
@@ -143,20 +143,18 @@ describe("expireMissing", () => {
     expect(await expireMissing(db, [], ["gap", "citation_surge"], T3)).toBe(2); // 이미 expired인 b는 다시 세지 않는다
   });
 
-  it("includeDismissed — kinds 범위의 숨긴 카드도 keepKeys에 없으면 닫는다(숨김은 사실이 살아 있는 동안만 뜻이 있다)", async () => {
+  it("expireCards — 지정한 숨긴 카드만 닫는다(active·expired는 건드리지 않는다) · expireMissing은 숨긴 카드를 닫지 않는다", async () => {
     const db = await createTestDb();
-    await upsertCards(db, [
-      draft("gap:a:1", "gap"), draft("gap:b:1", "gap"), draft("gap:c:1", "gap"), draft("citation_surge:d:1", "citation_surge"),
-    ], T1);
-    for (const k of ["gap:a:1", "gap:b:1", "citation_surge:d:1"]) await setCardStatus(db, (await byKey(db, k)).id, "dismissed");
-    // 옵션 없이는 숨긴 카드를 건드리지 않는다(기본 동작 그대로)
-    expect(await expireMissing(db, ["gap:c:1"], ["gap"], T2)).toBe(0);
-    // a는 이번에도 나온 사실(keep) — 숨김 유지 · b는 사실이 사라졌다 — 닫힘 · d는 판정하지 않은 종류 — 숨김 유지
-    expect(await expireMissing(db, ["gap:a:1", "gap:c:1"], ["gap"], T2, { includeDismissed: true })).toBe(1);
-    expect((await byKey(db, "gap:a:1")).status).toBe("dismissed");
-    expect(await byKey(db, "gap:b:1")).toMatchObject({ status: "expired", updatedAt: T2 });
+    await upsertCards(db, [draft("gap:a:1", "gap"), draft("gap:b:1", "gap"), draft("gap:c:1", "gap")], T1);
+    for (const k of ["gap:a:1", "gap:b:1"]) await setCardStatus(db, (await byKey(db, k)).id, "dismissed");
+    expect(await expireMissing(db, ["gap:c:1"], ["gap"], T2)).toBe(0); // 숨긴 a·b는 그대로
+    const a = await byKey(db, "gap:a:1");
+    const c = await byKey(db, "gap:c:1");
+    expect(await expireCards(db, [a.id, c.id], T2)).toBe(1); // c는 active라 닫지 않는다
+    expect(await byKey(db, "gap:a:1")).toMatchObject({ status: "expired", updatedAt: T2 });
+    expect((await byKey(db, "gap:b:1")).status).toBe("dismissed");
     expect((await byKey(db, "gap:c:1")).status).toBe("active");
-    expect((await byKey(db, "citation_surge:d:1")).status).toBe("dismissed");
+    expect(await expireCards(db, [], T2)).toBe(0);
   });
 });
 
