@@ -50,7 +50,7 @@
 | `select.ts` | `buildDeck(cards, rng)` · `buildFeed(cards)` · 장당 시간 `dwellMs(text)` | ○ |
 | `store.ts` | `spotlight_cards`·`spotlight_prefs`·`entity_visits`의 유일한 읽기·쓰기 입구 | DB |
 | `run.ts` | 잡 한 회차: collect → filter → score → store. 회차 요약 counters | DB |
-| `load.ts` | 홈·`/spotlight`용 로더: `loadDeck(db, now, rng)` · `loadFeed` · `loadAllCards` | DB 읽기 |
+| `load.ts` | 홈·`/spotlight`용 로더: `loadDeck(db, now, rng)` · `loadFeed` · `loadScoredCards` | DB 읽기 |
 | `alerts.ts` | 운영 경보 한 줄(`loadHomeAlert`) — 카드가 아니다(§6) | DB 읽기 |
 | `text.ts` | 카드 재료 → 화면 문장(대상·변화 값·근거 조각). 종류별 조립, 화면이 부른다 | ○ |
 
@@ -105,14 +105,14 @@
 | | 기관 승격·재지정 `institution_change` | 0.5 | 5일 | `institution_alias_revisions` 자동 적용 행 | 연결 논문 수 |
 | 바깥 변화 `world` ↗ | 인용 급증 `citation_surge` | 0.9 | 3일 | `paper_events` kind=citation_surge | 증가분 ÷ 이전 값(기준선이 쌓이면 평소 대비 — §9) |
 | | 기록 갱신 `citation_milestone` | 0.8 | 3일 | 새 `paper_events` kind — S2 계량 수확이 피인용 문턱(1천·5천·1만·5만·10만…)을 넘긴 순간 방출 | 문턱 자릿수 |
-| | 게재처·순위 변동 `venue_rank` | 0.6 | 3일 | `paper_events` kind=venue_change·rank_change | 1.0 |
+| | 출처·순위 변동 `venue_rank` | 0.6 | 3일 | `paper_events` kind=venue_change·rank_change | 1.0 |
 | | 저자 프로필 변화 `author_profile` | 0.5 | 3일 | 서재 3편 이상 저자의 `diffAuthorSnapshots`(h-index·새 논문·상위 10 진입) | h-index 증분·새 논문 수 |
 | 서재 안 발견 `discovery` ○ | 서재가 많이 인용하는데 없는 논문 `gap` | 0.6 | 없음 | `citationGaps` 상위 | 인용한 서재 논문 수 |
 | | 많이 인용되는데 안 연 논문 `unopened_hub` | 0.45 | 없음 | 서재 내 피인용 상위 ∧ `entity_visits` 0회 | 서재 내 피인용 수 |
 | | 기관을 옮긴 저자 `author_move` | 0.4 | 없음 | `institutionMovements`(서재 2편 이상 저자) | 서재 편수 |
 | | 두 앵커에 걸친 것 `anchor_bridge` | 0.4 | 없음 | 앵커 분포 1·2위 차 ≤ 0.15인 논문·개념 | 연결 논문 수 |
-| 내 기록 `mine` ✎ | "왜 보나" 메모 `why_note` | 0.7 | 7일(담은 날 기준, 안 열었으면 감쇠 없음) | `papers.why_note` ∧ 아직 안 연 논문 | 1.0 |
-| | 하이라이트 회수 `highlight` | 0.7 | 7일 주기로 회복 | `highlights`(지금 0건) | 1.0 |
+| 내 기록 `mine` ✎ | "왜 보나" 메모 `why_note` | 0.7 | 감쇠 없음(안 연 동안 유지, 본 횟수는 14일 뒤 원복) | `papers.why_note` ∧ 아직 안 연 논문 | 1.0 |
+| | 하이라이트 회수 `highlight` | 0.7 | 감쇠 없음(본 횟수는 7일 뒤 원복) | `highlights`(지금 0건) | 1.0 |
 
 변화 갈래를 발견 갈래보다 높게 둔 이유: 변화는 놓치면 사라지고 발견은 다시 나올 수 있다. `absorbed_duplicate`는 종류가 아니다(인박스 흡수 알림이 이미 맡는다 — §1의 섞임이 여기서 끊긴다).
 
@@ -150,7 +150,7 @@
 
 ## §5 홈 화면(시안 D) — 배치와 블록 내부
 
-치수의 정본은 `home-scale.ts`. 추가 상수: `SPOTLIGHT_H 168` · `LIST_ROW_H 48` · `PENDING_ROW_H 40` · `CTRL 28` · `DECK_MAX 8` · `ALERT_H 40`(기존 `FEED_MAX 5`는 `DECK_MAX`로 대체). 새 색 없음.
+치수의 정본은 `home-scale.ts`. 추가 상수: `SPOTLIGHT_H 168` · `LIST_ROW_H 48` · `PENDING_ROW_H 40` · `CTRL 28` · `ALERT_H 40`(덱 크기 `DECK_MAX 8`은 `src/spotlight/select.ts` — 기존 `FEED_MAX 5`는 사라진다). 새 색 없음.
 
 ```
 [경보 줄 — 이상 있을 때만, 전폭]
@@ -168,7 +168,7 @@
 
 | # | 요소 | 결정 | 근거 |
 |---|---|---|---|
-| 1 | 상태 줄 | 13px `--muted`, "논문 N편 · 이번 주 +M". "대기열 N" 합계는 없앤다 | 정상일 때 조용하게[^calm]. 합계는 무엇이 기다리는지 말하지 않는다 — 12가 이름으로 말한다 |
+| 1 | 상태 줄 | 13px `--muted`, "논문 N편 · 이번 주 +M · 운영 상태 →"(`/status` 링크 — 감사 A96의 진입로 유지). "대기열 N" 합계는 없앤다 | 정상일 때 조용하게[^calm]. 합계는 무엇이 기다리는지 말하지 않는다 — 12가 이름으로 말한다 |
 | 2 | 경보 줄 | 이상이 있을 때만 맨 위 전폭 한 줄(40px, 왼쪽 3px 막대). `●` + 등급 낱말 + 무슨 일 + 링크 1개. 닫기 없음(해결되면 사라진다). 여러 건이면 가장 심각한 것 + "외 N건" | 전역 사항은 페이지 맨 위, 한 화면에 1개, 행동 1개[^primer-banner][^carbon-notif]. 색만으로 전달 금지 → 낱말 병기[^wcag141] |
 | 3 | 스포트라이트 상자 | 높이 고정 168px, `--surface`, 테두리 1px | 카드가 바뀌어도 아래가 움직이지 않게 |
 | 4 | 왼쪽 3px 막대 | 대상의 주 앵커 색(`hueForPosition`), 없으면 잔여 회색 | 색은 범주에 맞는 채널[^nng-preattentive]. 지도·레일·목록과 같은 색 = 빌려 온 뜻. 6색은 구별 한계 안[^healey] |
@@ -202,7 +202,7 @@
 
 - **`/spotlight`**(force-dynamic): 전 카드 점수순(홈 목록 행과 같은 모양) · 행을 펼치면 요인 내역(`종류 0.9 × 크기 1.3 × … = 0.36`) · 종류별 조절 현황과 되돌리기 · 숨긴 카드 복구 · 기록 초기화(노출·방문·조절).
 - API(본문 오류 400, 대상 없음 404 `{error:"not_found"}` — 기존 계약):
-  `GET /api/spotlight/deck` · `POST /api/spotlight/seen {cardIds}` · `POST /api/spotlight/click {cardId}` · `POST /api/spotlight/feedback {cardId, action: "less"|"more"|"dismiss"|"restore"}` · `POST /api/spotlight/reset` · `POST /api/visits {kind, id}`.
+  `GET /api/spotlight/deck` · `POST /api/spotlight/seen {cardIds}` · `POST /api/spotlight/click {cardId}` · `POST /api/spotlight/feedback {cardId, action: "less"|"more"|"dismiss"|"restore"}` · `POST /api/spotlight/reset`(`{}` 전체 · `{kind}` 그 종류 조절만) · `POST /api/visits {kind, id}`.
 - 방문 기록: 상세 페이지(논문·개념·태스크·저자·기관·벤치마크)에 작은 클라이언트 부품 `VisitBeacon`. 탭이 보이는 상태로 2초 이상일 때 1회.
 - 홈: `page.tsx`가 `loadHomeData`(읽기 재료) · `loadDeck`+`loadFeed` · `loadHomeAlert` · `loadOpsQueueCounts`를 한 번씩. `home-layout.tsx`를 시안 D 슬롯(`alert`·`status`·`spotlight`·`list`·`read`·`pending`·`triage`·`upload`)으로. 새 부품 `home/spotlight-card.tsx`(client) · `home/spotlight-list.tsx` · `home/alert-row.tsx` · `home/pending-block.tsx`. 삭제: `observation-banner.tsx`·`banner-data.ts`·`today-feed.tsx`·`revisit-quote.tsx`와 그 테스트(은퇴 이름 트립와이어에 추가).
 - ⌘K 팔레트에 `/spotlight` 항목. `terms.ts`에 "서재 소식"·"판단 대기" 용어.
