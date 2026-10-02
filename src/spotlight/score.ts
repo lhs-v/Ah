@@ -91,24 +91,30 @@ function median(xs: number[]): number {
 /**
  * 기본 점수(잡) = 종류 기본값 × 크기 × 드묾 × 거리 × 확인 가치. 크기·드묾은 **이번 회차의 같은 종류 초안 전체**를 본다
  * (중앙값·장수). 그래서 거르기(filters) 뒤의 초안을 넘겨야 한다. 그 종류가 1장뿐이면 크기는 1.0(비교 대상 없음).
+ * 중앙값은 유한한 원값만으로 잰다 — NaN이 정렬 비교를 흐리면 입력 순서마다 다른 중앙값이 나온다. 원값이 유한하지 않은
+ * 초안의 크기는 1.0(점수를 지어내지 않는다). 드묾은 원값과 무관하게 그 종류의 장수 전부를 센다.
  * 입력 순서를 지키고, 초안의 칸을 전부 보존한 새 객체를 낸다.
  */
 export function scoreDrafts(
   drafts: CardDraft[],
   sig: (d: CardDraft) => { isAnchorEntity: boolean; visits: number; flaggedPaper: boolean; hasHighlight: boolean },
 ): ScoredDraft[] {
-  const raws = new Map<KindId, number[]>();
+  const counts = new Map<KindId, number>();
+  const finiteRaws = new Map<KindId, number[]>();
   for (const d of drafts) {
-    const list = raws.get(d.kind) ?? [];
+    counts.set(d.kind, (counts.get(d.kind) ?? 0) + 1);
+    if (!Number.isFinite(d.magnitudeRaw)) continue;
+    const list = finiteRaws.get(d.kind) ?? [];
     list.push(d.magnitudeRaw);
-    raws.set(d.kind, list);
+    finiteRaws.set(d.kind, list);
   }
-  const medians = new Map<KindId, number>([...raws].map(([k, xs]) => [k, median(xs)]));
+  const medians = new Map<KindId, number>([...finiteRaws].map(([k, xs]) => [k, median(xs)]));
   return drafts.map((d): ScoredDraft => {
-    const n = raws.get(d.kind)?.length ?? 1;
+    const n = counts.get(d.kind) ?? 1;
+    const med = medians.get(d.kind);
     const factors: CardFactors = {
       kind: KIND_META[d.kind].base,
-      magnitude: n <= 1 ? 1 : magnitudeFactor(d.magnitudeRaw, medians.get(d.kind) ?? d.magnitudeRaw),
+      magnitude: n <= 1 || med === undefined || !Number.isFinite(d.magnitudeRaw) ? 1 : magnitudeFactor(d.magnitudeRaw, med),
       rarity: rarityFactor(n),
       distance: distanceFactor(sig(d)),
       verify: clamp(Number.isFinite(d.verify) ? d.verify : 1, 1, VERIFY_MAX),
@@ -118,12 +124,15 @@ export function scoreDrafts(
   });
 }
 
-/** 신선도 — 0.5^(경과일 ÷ 반감기). 반감기 null(발견 갈래·내 기록)은 1.0. 미래 시각은 경과 0(시계 어긋남이 1을 넘기지 않게). */
+/** 신선도 — 0.5^(경과일 ÷ 반감기). 반감기 null(발견 갈래·내 기록)은 1.0(시각과 무관 — 날짜가 깨져도 그대로). 미래 시각은
+ *  경과 0(시계 어긋남이 1을 넘기지 않게). 경과일이 유한하지 않으면(Invalid Date) 0 — isExpired가 true가 되어 잡이 닫는다
+ *  (NaN이 비교를 전부 false로 만들어 영영 만료되지 않는 카드를 남기지 않게). */
 export function freshness(kind: KindId, occurredAt: Date, now: Date): number {
   const halfLife = halfLifeOf(kind);
   if (halfLife == null) return 1;
-  const days = Math.max(0, (now.getTime() - occurredAt.getTime()) / DAY_MS);
-  return Math.pow(0.5, days / halfLife);
+  const elapsed = (now.getTime() - occurredAt.getTime()) / DAY_MS;
+  if (!Number.isFinite(elapsed)) return 0;
+  return Math.pow(0.5, Math.max(0, elapsed) / halfLife);
 }
 
 /** 잡의 만료 판정(스펙 §3 — 신선도 < 0.02). 반감기 null이면 늘 false(수집기가 더 내지 않으면 expireMissing이 닫는다). */
@@ -132,7 +141,8 @@ export function isExpired(kind: KindId, occurredAt: Date, now: Date): boolean {
 }
 
 /** 본 횟수 요인 — 노출 할인(LinkedIn impression discounting·Readwise). 원복 주기가 있는 종류(seenRecoverDaysOf)는 마지막
- *  노출(노출·클릭 중 늦은 쪽)이 그 주기를 지나면 1.0으로 원복한다(클릭 할인까지 — 다시 볼 만한 것이 영영 묻히지 않게). */
+ *  노출(노출·클릭 중 늦은 쪽)이 그 주기를 지나면 1.0으로 원복한다(클릭 할인까지 — 다시 볼 만한 것이 영영 묻히지 않게).
+ *  원복은 본 횟수를 0으로 되돌리지 않는다 — 원복 뒤 한 번 노출되면 다시 0.5^(n+1)이 되어 "주기마다 한 번 다시 나온다". */
 export function seenFactor(card: Pick<Card, "kind" | "seenCount" | "lastSeenAt" | "clickedAt">, now: Date): number {
   const recover = seenRecoverDaysOf(card.kind);
   if (recover != null) {

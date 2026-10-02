@@ -144,6 +144,22 @@ describe("기본 점수 요인", () => {
     expect(out.map((o) => o.factors.magnitude)).toEqual([1, 1, 1.6]);
     expect(out.every((o) => Number.isFinite(o.baseScore))).toBe(true);
   });
+
+  it("scoreDrafts — 유한하지 않은 원값은 중앙값에서 빠지고 그 초안의 크기는 1.0 · 입력 순서와 무관", () => {
+    const xs = [
+      draft("n1", "citation_surge", 1), draft("bad", "citation_surge", Number.NaN),
+      draft("n3", "citation_surge", 3), draft("inf", "citation_surge", Number.POSITIVE_INFINITY), draft("n5", "citation_surge", 5),
+    ];
+    const mags = (ds: CardDraft[]) =>
+      Object.fromEntries(scoreDrafts(ds, () => NO_SIG).map((o) => [o.key, o.factors.magnitude]));
+    const want = mags(xs);
+    // 중앙값 = 유한한 [1, 3, 5]의 3 — NaN이 정렬을 흐려 순서마다 다른 중앙값이 나오지 않는다
+    expect(want).toEqual({ n1: magnitudeFactor(1, 3), bad: 1, n3: 1, inf: 1, n5: magnitudeFactor(5, 3) });
+    expect(mags([...xs].reverse())).toEqual(want);
+    expect(mags([xs[1], xs[4], xs[0], xs[3], xs[2]])).toEqual(want);
+    expect(scoreDrafts([draft("only-bad", "gap", Number.NaN), draft("b2", "gap", Number.NaN)], () => NO_SIG)
+      .map((o) => o.factors.magnitude)).toEqual([1, 1]); // 유한한 원값이 하나도 없으면 전부 1.0
+  });
 });
 
 describe("요청 시 요인", () => {
@@ -156,6 +172,14 @@ describe("요청 시 요인", () => {
     expect(freshness("gap", ago(365), NOW)).toBe(1);
     expect(freshness("concept_merge", NOW, NOW)).toBe(1);
     expect(freshness("concept_merge", new Date(NOW.getTime() + DAY), NOW)).toBe(1);
+  });
+
+  it("freshness — 깨진 시각(Invalid Date)은 0 → isExpired true(잡이 닫는다 — 영원히 신선한 카드를 만들지 않는다)", () => {
+    const bad = new Date("not-a-date");
+    expect(freshness("concept_merge", bad, NOW)).toBe(0);
+    expect(freshness("citation_surge", ago(1), bad)).toBe(0);
+    expect(isExpired("concept_merge", bad, NOW)).toBe(true);
+    expect(freshness("why_note", bad, NOW)).toBe(1); // 감쇠 없는 종류는 시각을 읽지 않는다
   });
 
   it("isExpired — 신선도 < 0.02(반감기의 약 5.64배) · 발견 갈래·내 기록은 만료 없음", () => {
