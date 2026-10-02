@@ -12,7 +12,8 @@ import { CurateProposals } from "./curate-proposals";
 // 개념 제안 /concepts/proposals(2026-10 사용자 결정) — 큐레이터가 자동 확정하지 못한 개념 정리(분리·폐기 + 안전장치에 걸린
 // 병합·개명)를 사람이 [적용]/[무시]한다. 논문을 한 장씩 넘기는 운영 덱(인용 확인·인박스 여정·출처 확정)과 성질이 달라 그 순환에
 // 넣지 않고 전용 화면으로 둔다(구 거처 잡 관리의 #curate 절은 한 줄 요약 + 여기로 가는 링크만 남았다).
-// 정적 세그먼트라 /concepts/[slug]보다 먼저 맞는다(Next App Router) — slug가 "proposals"인 개념은 이 주소를 쓸 수 없다.
+// 정적 세그먼트라 /concepts/[slug]보다 먼저 맞는다(Next App Router) — 그래서 "proposals"는 개념 slug 예약어다
+// (@/notes/reserved-concept-slugs — 개념 생성처 넷이 점유된 slug로 읽는다).
 // 머리: 대기 건수 + 마지막 큐레이션 회차(잡 표 curate 행 "마지막"과 같은 재료 — 종결 행만, 요약은 toRunView의 summarizeRun 한 원천).
 // force-dynamic: 적용·무시 뒤 router.refresh()가 이 페이지를 다시 읽는다 — 그리고 잡 관리와 같은 주기(AutoRefresh)로도:
 // [지금 큐레이션]은 요청만 하고 회차는 데몬이 돌리므로, 주기 새로고침이 없으면 끝난 회차의 제안이 손으로 새로 고칠 때까지 안 뜬다.

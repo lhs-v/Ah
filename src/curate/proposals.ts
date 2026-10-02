@@ -40,6 +40,7 @@ import { mergeMethod } from "@/notes/merge-method";
 import { anchorMark, collectMergeEvidence, renameAliases } from "./apply"; // R11·m2·A10 — 계산은 apply.ts 한 벌, 여기선 부르기만 한다
 import { dropAnchorEntity, moveAnchorEntity } from "@/anchors/store";
 import { isUuid } from "@/lib/uuid";
+import { pickFreeConceptSlug } from "@/notes/reserved-concept-slugs";
 
 export type ProposalAction = "merge" | "rename" | "split" | "discard";
 /** 왜 자동이 아니었나(R15) — T5가 강등 행 evidence.guard에 적는다. split·discard는 애초에 자동이 아니라 null. */
@@ -134,14 +135,10 @@ function methodSlugBase(name: string): string {
   return base === "" ? "concept" : base;
 }
 
-/** 충돌 사다리 base → base-2 → base-3 …(institutions/slug.ts pickInstitutionSlug 동형 — 점유 집합은 호출자가 넘긴다). */
+/** 충돌 사다리 base → base-2 → base-3 … — 사다리는 개념 slug 한 벌(pickFreeConceptSlug — 예약어 proposals 등도 점유로 본다).
+ *  점유 집합은 호출자가 넘긴다. */
 function pickMethodSlug(name: string, taken: ReadonlySet<string>): string {
-  const base = methodSlugBase(name);
-  if (!taken.has(base)) return base;
-  for (let n = 2; ; n++) {
-    const s = `${base}-${n}`;
-    if (!taken.has(s)) return s;
-  }
+  return pickFreeConceptSlug(methodSlugBase(name), taken);
 }
 
 /** split 제안의 after(T5 소유 형상) — 이름이 빈 조각·paperIds 아닌 값은 버린다. */

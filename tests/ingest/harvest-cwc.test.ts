@@ -69,6 +69,22 @@ const CWC_PAPER: CwcPaper = {
   successors: [{ arxiv_id: "1810.04805", title: "BERT" }],
 };
 
+describe("CWC 개념 slug — 예약어(/concepts/proposals 정적 경로)는 사다리로 -2", () => {
+  it("시드: upstream slug가 proposals면 proposals-2로 들이고 재실행에도 같은 값(멱등)", async () => {
+    const db = await createTestDb();
+    const fetchPage = async () => ({ methods: [{ ...METHOD, slug: "proposals" }], nextPage: null });
+    await seedCwcMethods(db, fetchPage);
+    await seedCwcMethods(db, fetchPage);
+    expect((await db.select().from(methods)).map((m) => m.slug)).toEqual(["proposals-2"]);
+  });
+  it("논문 수확의 lazy upsert도 같은 규칙", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+    await harvestCwcPaper(db, { paper: async () => ({ ...CWC_PAPER, methods: [{ cwcId: "50", name: "Proposals", slug: "proposals" }] }) }, p.id);
+    expect((await db.select().from(methods)).map((m) => m.slug)).toEqual(["proposals-2"]);
+  });
+});
+
 describe("harvestCwcPaper (E-1 §2)", () => {
   it("전량 교체·첫 태스크 isPrimary·완주 후 cwcFetchedAt", async () => {
     const db = await createTestDb();

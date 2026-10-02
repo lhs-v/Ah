@@ -53,6 +53,7 @@ import { ENTITY_KIND_TABLES } from "@/classify/entity-kind-tables";
 import type { EntityKind } from "@/classify/entity-description";
 import { resolveNewConcepts, resolveNewBenchmarks } from "./concept-dedup";
 import type { ExistingConcept } from "./similar-concepts";
+import { isReservedConceptSlug } from "./reserved-concept-slugs";
 import type { NoteProposal, SuggestOutput } from "./types";
 
 /** 활성 개념 어휘(active methods, slug 순) — **한 벌**이다. 인입 dedup 게이트(conceptChannel.dedup)와
@@ -221,6 +222,9 @@ const conceptChannel = {
   createFailedError: "개념 생성 실패",
   insertEntity: async (db, { slug, name }) => {
     // 신규 개념 = promoted method(§5e — mentions 승격과 동형). 페이지는 조립식 뷰(H-3)라 엔티티+링크만.
+    // 예약 slug(/concepts/proposals 등 정적 경로 — reserved-concept-slugs.ts)는 점유된 slug와 같다: insert 충돌 0행과 같은
+    // undefined로 돌려 골격의 기존 갈래(재조회 → createFailedError)를 그대로 탄다.
+    if (isReservedConceptSlug(slug)) return undefined;
     const inserted = await db.insert(methods)
       // created_by는 "사람이 만들었다"의 단일 표지(userTouched ⓪·0049 백필과 같은 불변식 — origin만으로는 cwc_pair·userTouched 어느 게이트에도 안 걸린다).
       .values({ cwcId: null, name, slug, origin: "promoted", status: "active", createdBy: "user" })

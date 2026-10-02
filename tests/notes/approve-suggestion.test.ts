@@ -384,6 +384,17 @@ describe("concept 채널 차이 계약", () => {
   });
 });
 
+describe("concept 채널 — 예약 slug", () => {
+  it("isNew 승인이 예약 slug(proposals)면 생성 0행 갈래 그대로 실패(개념 생성 실패) · 인박스는 pending 유지", async () => {
+    const p = await seedPaper(db);
+    const inboxId = await seedCard(db, chOf("concept"), p.id, "proposals", true);
+    const res = await approveNoteLink(db, chOf("concept"), inboxId);
+    expect(res).toEqual({ ok: false, error: chOf("concept").createFailedError });
+    expect(await db.select().from(methods)).toHaveLength(0);
+    expect((await approvedAsOf(db, inboxId)).status).toBe("pending");
+  });
+});
+
 describe("benchmark 채널 차이 계약", () => {
   it("승인 시 dedup — 토큰집합 동일(순서 무관)이면 기존 active에 접는다(exact·alias만 쓰는 벤치마크판 배선 핀)", async () => {
     const p = await seedPaper(db);

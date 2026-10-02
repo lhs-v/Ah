@@ -184,6 +184,18 @@ describe("applyProposal — split", () => {
     expect((await methodRow(db, src.id)).status).toBe("discarded");
   });
 
+  it("조각 이름이 예약 slug(proposals — /concepts/proposals 정적 경로)가 되면 충돌 사다리로 -2", async () => {
+    const db = await createTestDb();
+    const src = await seedMethod(db, "attention", "Attention");
+    const [rev] = await db.insert(methodRevisions).values({
+      methodId: src.id, action: "split", status: "proposed", actor: "llm",
+      after: { into: [{ name: "Proposals", paperIds: [] }] }, reason: "r", createdAt: at(10),
+    }).returning();
+
+    expect(await applyProposal(db, rev.id)).toEqual({ ok: true });
+    expect((await db.select().from(methods)).find((m) => m.name === "Proposals")!.slug).toBe("proposals-2");
+  });
+
   it("into가 비어 있으면 409 — 무쓰기", async () => {
     const db = await createTestDb();
     const src = await seedMethod(db, "attention", "Attention");

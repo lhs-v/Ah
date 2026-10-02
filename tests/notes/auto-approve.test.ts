@@ -257,6 +257,18 @@ describe("auto-approve", () => {
     expect((await db.select().from(methods)).every((m) => m.status === "discarded")).toBe(true); // 폐기 번복 없음
   });
 
+  it("예약 slug(proposals — /concepts/proposals 정적 경로)는 점유된 slug와 같은 갈래 — 개념 없이 rejected slug_taken", async () => {
+    const p = await seedPaper("P");
+    const out = await autoApproveConcept(db, {
+      paperId: p.id, paperTitle: "P", slug: "proposals", reason: "r", quotes: ["q"], existing: [],
+    });
+    expect(out).toEqual({ kind: "rejected_slug_taken" });
+    expect(await db.select().from(methods)).toHaveLength(0); // 만들었다면 그 개념 페이지는 정적 경로에 가려진다
+    expect(await db.select().from(paperMethods)).toHaveLength(0);
+    const [row] = await db.select().from(classifyInbox);
+    expect(row.payload).toMatchObject({ slug: "proposals", rejectReason: "slug_taken" });
+  });
+
   it("merged 점유인데 흡수처가 그 사이 폐기됐으면 되살릴 곳이 없다 — rejected", async () => {
     const p = await seedPaper("P");
     const [dead] = await db.insert(methods)

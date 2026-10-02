@@ -6,6 +6,7 @@ import {
 import type { Db } from "@/db/client";
 import type { CwcArea, CwcTask, CwcMethod, CwcPaper, BenchEval } from "./cwc";
 import { emitPaperEvent } from "@/events/paper-events";
+import { pickFreeConceptSlug } from "@/notes/reserved-concept-slugs";
 
 /** CWC 원천 설명의 변경 판정 입력 — 우리 층(entity_sections)은 여기 끼어들지 않는다. */
 export type DescriptionChange = { before: string | null; after: string | null };
@@ -103,11 +104,14 @@ export async function seedCwcMethods(
       ms.map((m) => ({ before: prior.get(m.cwcId) ?? null, after: m.description })),
     );
     for (const m of ms) {
+      // upstream slug가 개념 예약어(/concepts/proposals 등 정적 경로)면 충돌 사다리로 비켜 둔다(reserved-concept-slugs.ts —
+      // 결정적이라 재실행·논문 수확의 lazy upsert와 같은 값).
+      const slug = pickFreeConceptSlug(m.slug);
       // 위 syncCwcTaxonomy와 같은 계약 — 이 경로도 entity_sections를 건드리지 않는다.
-      await db.insert(methods).values({ ...m, origin: "cwc", status: "active" }).onConflictDoUpdate({
+      await db.insert(methods).values({ ...m, slug, origin: "cwc", status: "active" }).onConflictDoUpdate({
         target: methods.cwcId,
         set: {
-          name: m.name, slug: m.slug, fullName: m.fullName, description: m.description,
+          name: m.name, slug, fullName: m.fullName, description: m.description,
           areaCwcId: m.areaCwcId, introducedYear: m.introducedYear,
           sourcePaperArxivId: m.sourcePaperArxivId, codeSnippetUrl: m.codeSnippetUrl,
           imageUrl: m.imageUrl,
@@ -243,7 +247,7 @@ export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: str
   const methodIds: string[] = [];
   for (const m of meta.methods) {
     const [row] = await db.insert(methods)
-      .values({ cwcId: m.cwcId, name: m.name, slug: m.slug, origin: "cwc", status: "active" })
+      .values({ cwcId: m.cwcId, name: m.name, slug: pickFreeConceptSlug(m.slug), origin: "cwc", status: "active" }) // 예약어 비키기 — 시드와 같은 규칙
       .onConflictDoUpdate({ target: methods.cwcId, set: { name: m.name } })
       .returning({ id: methods.id });
     methodIds.push(row.id);

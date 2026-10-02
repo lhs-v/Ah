@@ -18,6 +18,7 @@ import { classifyInbox, methods, paperMethods } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { looksLikePaperName } from "@/journey/paper-name";
 import { labelFromSlug } from "./label-from-slug";
+import { isReservedConceptSlug } from "./reserved-concept-slugs";
 import { findLinkableEntity, KIND_OF, NOTE_CHANNEL_BY_INBOX_KIND } from "./note-channels";
 import { topSimilarConcept, type ExistingConcept } from "./similar-concepts";
 
@@ -196,7 +197,9 @@ export async function autoApproveConcept(db: Db, input: AutoApproveInput): Promi
   //    후자는 계보 블록(T9)이 근거 인용을 못 찾는다. 둘 다 다음 회차가 자동으로 못 고친다 —
   //    재상정 가드·링크 존재 대조가 "이미 처리됨"으로 읽어 재시도가 오지 않기 때문이다.
   return await db.transaction(async (tx) => {
-    const [created] = await tx
+    // 예약 slug(/concepts/proposals 등 정적 경로 — reserved-concept-slugs.ts)는 점유된 slug다: insert를 건너뛰어 충돌 0행과
+    // 같은 자리로 떨어뜨린다 → 아래 기존 갈래(재조회 → 점유자 없음 → rejected slug_taken 원장)를 그대로 탄다.
+    const [created] = isReservedConceptSlug(slug) ? [] : await tx
       .insert(methods)
       .values({
         cwcId: null, name: labelFromSlug(slug), slug,
