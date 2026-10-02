@@ -22,7 +22,7 @@ import { isUuid } from "@/lib/uuid";
 
 export type RefreshResult =
   | RunNowResponse
-  | { ok: false; status: 400 | 404 | 409; error: string ; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
+  | { ok: false; status: 400 | 404 | 409; error: string; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 /** ambiguous 차단 문구(머리주석) — 화면 상태기의 문구와 한 쌍이다(두 곳이 같은 탈출구를 가리킨다). */
 export const AMBIGUOUS_BLOCKED_ERROR = "정체성 미확정 — S2 id 지정 또는 재검증 먼저";

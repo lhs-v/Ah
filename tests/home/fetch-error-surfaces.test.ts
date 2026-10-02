@@ -16,8 +16,8 @@ const respond = (status: number, body: unknown) =>
 
 describe("apiCall GET", () => {
   it("비-200 {error}는 ok:false + 그 문구(빈 계보·빈 덱으로 보이지 않는다)", async () => {
-    vi.stubGlobal("fetch", respond(404, { error: "not found" }));
-    expect(await apiCall("/api/papers/x/lineage", "GET")).toMatchObject({ ok: false, error: "not found", status: 404 });
+    vi.stubGlobal("fetch", respond(404, { error: "not_found", message: "논문 없음" })); // lineage 404 본문(오류 계약 감사 B6)
+    expect(await apiCall("/api/papers/x/lineage", "GET")).toMatchObject({ ok: false, error: "논문 없음", status: 404 }); // 코드가 아니라 화면 문구(api-error-text)
     vi.stubGlobal("fetch", respond(500, {}));
     expect(await apiCall("/api/venues/confirm", "GET")).toMatchObject({ ok: false, error: "요청 실패 (HTTP 500)", status: 500 });
   });

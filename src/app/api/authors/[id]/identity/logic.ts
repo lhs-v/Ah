@@ -34,7 +34,7 @@ export type SetS2Deps = {
 
 export type SetS2Result =
   | { ok: true; s2AuthorId: string; revisionId: string }
-  | { ok: false; status: 400 | 404 | 409; error: string ; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
+  | { ok: false; status: 400 | 404 | 409; error: string; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 export async function setAuthorS2Id(
   db: Db, authorId: string, s2AuthorId: unknown, deps: SetS2Deps,

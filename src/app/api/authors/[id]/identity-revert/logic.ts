@@ -30,7 +30,7 @@ import { isUuid } from "@/lib/uuid";
 
 export type RevertResult =
   | { ok: true; revisionId: string; restored: IdentitySnapshot }
-  | { ok: false; status: 400 | 404 | 409; error: string ; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
+  | { ok: false; status: 400 | 404 | 409; error: string; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 /** 되돌릴 수 있는 llm action — 'revert' 자체는 대상이 아니다(되돌리기의 되돌리기는 원 행을 다시 세우는 게 아니라 새 지정이다). */
 const REVERTIBLE_ACTIONS = ["verify", "correct", "profile_set"] as const;
