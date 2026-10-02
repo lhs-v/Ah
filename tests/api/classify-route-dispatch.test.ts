@@ -62,6 +62,14 @@ describe("POST /api/classify — 은퇴 갈래", () => {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   }));
 
+  it("없는 인박스 행 — 승인·거부 둘 다 404 { error: not_found, message }(오류 계약 감사 B6)", async () => {
+    const MISSING = "123e4567-e89b-12d3-a456-426614174000";
+    const a = await post({ approve: MISSING });
+    expect([a.status, await a.json()]).toEqual([404, { error: "not_found", message: "인박스 행 없음" }]);
+    const r = await post({ reject: MISSING });
+    expect([r.status, await r.json()]).toEqual([404, { error: "not_found", message: "인박스 행 없음" }]);
+  });
+
   it("{seed:true}는 더 이상 갈래가 아니다 — 400(내 Area 층 은퇴, 앵커는 /api/anchors)", async () => {
     expect((await post({ seed: true })).status).toBe(400);
   });
