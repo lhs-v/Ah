@@ -8,6 +8,7 @@ import { fmtRecent } from "@/app/format-time";
 import { withFrom } from "@/app/nav-back";
 import { CHIP_MIN_H, FS, FS_BADGE, GAP, LIST_ROW_H, LIST_TIME_W, RADIUS } from "@/app/home/home-scale";
 import { RESIDUAL_HUE } from "@/anchors/palette";
+import { isUuid } from "@/lib/uuid";
 import type { CardFactors, CardView, LiveFactors } from "@/spotlight/types";
 import type { KindId } from "@/spotlight/kinds";
 
@@ -21,7 +22,10 @@ import type { KindId } from "@/spotlight/kinds";
  * 요인 내역은 요인 이름과 값을 한 칩에 짝지어 스펙의 곱셈식 순서대로 두 줄로 세운다(잡이 계산한 기본 점수 / 지금 곱하는 요인).
  * 1.0(영향 없음)인 요인은 흐리게, 움직인 요인은 진하게 — 어느 요인이 이 카드를 올리고 내렸는지가 한눈에 읽힌다.
  * 행 DOM id = 카드 id: 홈 카드 ⋯ "왜 이 카드인가"가 /spotlight#<id>로 오면 그 행을 펼치고 표시한다(브라우저가 그 자리로 스크롤).
- * 쓰기는 전부 apiCall → 성공이면 router.refresh()(서버 컴포넌트가 다시 읽는다), 실패는 인라인 문구(alias-table 관례).
+ * 그 카드가 지금 행에 없으면(방문으로 빠짐·숨김·만료) 표 위에 한 줄로 알린다 — 말없이 맨 위만 보여 주지 않게(hashTargetOf).
+ * 쓰기는 전부 apiCall → 성공이면 router.refresh()(서버 컴포넌트가 다시 읽는다), 실패는 그 조작이 있는 섹션 머리의 인라인
+ * 문구(alias-table 관례 — 페이지 맨 위에 띄우면 어느 조작이 실패했는지 화면에서 짝이 안 맞는다).
+ * 0건인 섹션(조절·숨긴 카드·기록)은 제목째 그리지 않는다 — 정보 없는 자리표시를 두지 않는다.
  * 기록 초기화만 확인 한 번(window.confirm — 되돌릴 수 없는 일괄 삭제, author-identity-controls 관례).
  */
 
@@ -76,6 +80,7 @@ export function factorLine(r: Pick<SpotlightRow, "factors" | "baseScore" | "live
 }
 
 /** 앵커 막대 폭(스펙 §5 요소 4·11 "왼쪽 3px")과 불투명도(기본 0.6 · 지금 가리킨 행은 1.0 — 홈 목록의 "떠 있는 행"과 같은 문법). */
+// Task 11: home-scale의 BAR_W·ROW_BAR_ALPHA로 교체
 const BAR_W = 3;
 const BAR_OPACITY = 0.6;
 
@@ -107,7 +112,8 @@ function Chip(props: { label: string; value: string; strong?: boolean; neutral?:
   );
 }
 
-const Op = ({ children }: { children: string }) => <span aria-hidden style={muted}>{children}</span>;
+/** 곱셈식 기호(× =) — 꾸밈이 아니라 식의 일부라 보조기기에도 읽힌다(줄에 aria-label을 따로 달지 않는다). */
+const Op = ({ children }: { children: string }) => <span style={muted}>{children}</span>;
 
 /** 펼친 행 — 곱셈식 두 줄 + 메타 줄(앵커 · 근거 · 자동 · 노출 · 목록 점수) + 이 카드에서 바로 조절. */
 export function FactorBreakdown(props: { row: SpotlightRow; busy?: boolean; onAction?: (action: "less" | "more" | "dismiss") => void }) {
@@ -124,7 +130,7 @@ export function FactorBreakdown(props: { row: SpotlightRow; busy?: boolean; onAc
   meta.push(<span key="feed" style={nums} title="서재 소식 목록의 순서 — 본 횟수 할인을 빼고 곱한다">목록 점수 {fmtScore(row.feedScore)}</span>);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner, padding: `${GAP.inner}px ${GAP.inner}px ${GAP.inner}px ${BAR_W + GAP.inner}px`, fontSize: FS[0] }}>
-      <div style={lineRow} title={text.base} aria-label={text.base}>
+      <div style={lineRow} title={text.base}>
         {t.base.map((x, i) => (
           <span key={x.label} style={{ display: "contents" }}>
             {i > 0 && <Op>×</Op>}
@@ -134,7 +140,7 @@ export function FactorBreakdown(props: { row: SpotlightRow; busy?: boolean; onAc
         <Op>=</Op>
         <Chip label="기본" value={fmtScore(t.baseScore)} />
       </div>
-      <div style={lineRow} title={text.live} aria-label={text.live}>
+      <div style={lineRow} title={text.live}>
         {t.live.map((x) => (
           <span key={x.label} style={{ display: "contents" }}>
             <Op>×</Op>
@@ -197,15 +203,16 @@ function CardRow(props: {
               {when.text}
             </span>
           </span>
+          {/* 아랫줄 = 종류 낱말 + 변화 값 + 증감(스펙 §5 요소 11 — 홈 목록 행과 같은 글자, 글리프·구분점 없음). */}
           <span style={{ fontSize: FS[0], ...muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            {v.glyph} {v.kindLabel} · {v.payload}
-            {v.delta && <span style={{ color: v.delta.tone === "up" ? "var(--ok)" : "var(--err)" }}> {v.delta.text}</span>}
+            {`${v.kindLabel} ${v.payload}`}
+            {v.delta && <span style={{ color: v.delta.tone === "up" ? "var(--ok)" : "var(--err)" }}>{` ${v.delta.text}`}</span>}
           </span>
         </Link>
         <button
           type="button"
           aria-expanded={open}
-          aria-controls={panelId}
+          aria-controls={open ? panelId : undefined}
           aria-label={`점수 ${fmtScore(row.score)} — 요인 내역 ${open ? "접기" : "펼치기"}`}
           title={`${line.base}\n${line.live}`}
           onClick={onToggle}
@@ -223,21 +230,43 @@ function CardRow(props: {
   );
 }
 
+/**
+ * /spotlight#<카드 id>의 대상 — 해시가 없거나 디코드할 수 없거나(잘못된 %) 카드 id 모양(uuid)이 아니면(#sp-prefs 같은 섹션
+ * 앵커) null. present = 그 카드가 지금 행에 있나(없으면 방문으로 빠졌거나 숨겼거나 만료 — 표 위에 한 줄로 알린다).
+ */
+export function hashTargetOf(hash: string, ids: readonly string[]): { id: string; present: boolean } | null {
+  let id: string;
+  try {
+    id = decodeURIComponent(hash.startsWith("#") ? hash.slice(1) : hash);
+  } catch {
+    return null;
+  }
+  return isUuid(id) ? { id, present: ids.includes(id) } : null;
+}
+
+/** 쓰기 조작이 있는 자리 — 실패 문구를 그 섹션 머리에 띄운다. */
+type Section = "cards" | "prefs" | "hidden" | "records";
+
 export function SpotlightTable(props: { rows: SpotlightRow[]; prefs: PrefRow[]; hidden: HiddenRow[]; records: RecordCounts; now: number }) {
   const { rows, prefs, hidden, records, now } = props;
   const router = useRouter();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const [target, setTarget] = useState<string | null>(null);
+  const [hash, setHash] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ section: Section; message: string } | null>(null);
+  const rowIds = rows.map((r) => r.view.id);
 
   // 홈 카드 ⋯ "왜 이 카드인가"(스펙 §5 끝)는 /spotlight#<카드 id>로 온다 — 그 행을 펼치고 표시한 채로 보여 준다.
+  // 해시는 마운트 때 한 번 읽는다(그 뒤 행이 바뀌어도 사용자가 접은 행을 다시 펼치지 않는다). 행에 있나는 렌더마다 다시
+  // 판정한다 — 조작 뒤 refresh로 그 카드가 빠지면 표시가 "지금 후보가 아닙니다" 한 줄로 바뀐다.
   useEffect(() => {
-    const id = decodeURIComponent(window.location.hash.slice(1));
-    if (id === "") return;
-    setOpen(new Set([id]));
-    setTarget(id);
-  }, []);
+    const h = window.location.hash;
+    const t = hashTargetOf(h, rowIds);
+    setHash(h);
+    if (t?.present) setOpen(new Set([t.id]));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const hashTarget = hashTargetOf(hash, rowIds);
+  const target = hashTarget?.present ? hashTarget.id : null;
 
   const toggle = (id: string) =>
     setOpen((s) => {
@@ -247,26 +276,30 @@ export function SpotlightTable(props: { rows: SpotlightRow[]; prefs: PrefRow[]; 
       return next;
     });
 
-  async function run(key: string, call: () => Promise<EntityApiResult<unknown>>) {
+  async function run(key: string, section: Section, call: () => Promise<EntityApiResult<unknown>>) {
     if (busy) return;
     setBusy(key);
     setError(null);
     const r = await call();
     setBusy(null);
     if (!r.ok) {
-      setError(r.error);
+      setError({ section, message: r.error });
       return;
     }
     router.refresh();
   }
 
   const feedback = (cardId: string, action: "less" | "more" | "dismiss" | "restore") =>
-    void run(`${action}:${cardId}`, () => apiCall("/api/spotlight/feedback", "POST", { cardId, action }));
+    void run(`${action}:${cardId}`, action === "restore" ? "hidden" : "cards", () => apiCall("/api/spotlight/feedback", "POST", { cardId, action }));
 
   function resetAll() {
     if (!window.confirm("노출·클릭·방문 기록과 종류별 조절을 모두 지우고 숨긴 카드를 되살릴까요? 되돌릴 수 없습니다.")) return;
-    void run("reset", () => apiCall("/api/spotlight/reset", "POST", {}));
+    void run("reset", "records", () => apiCall("/api/spotlight/reset", "POST", {}));
   }
+
+  /** 그 섹션의 조작이 실패했을 때만 — 섹션 머리(제목 아래·내용 위)에 한 줄. */
+  const alertFor = (section: Section) =>
+    error?.section === section ? <p role="alert" style={{ ...note, color: "var(--err)", marginBottom: GAP.inner }}>{error.message}</p> : null;
 
   const recordParts = [
     `노출 ${records.seen}회`, `클릭 ${records.clicked}장`, `방문 ${records.visited}곳`,
@@ -276,9 +309,9 @@ export function SpotlightTable(props: { rows: SpotlightRow[]; prefs: PrefRow[]; 
 
   return (
     <>
-      {error && <p role="alert" style={{ ...note, color: "var(--err)", marginBottom: GAP.inner }}>{error}</p>}
-
       <section aria-label="카드">
+        {alertFor("cards")}
+        {hashTarget && !hashTarget.present && <p style={{ ...note, marginBottom: GAP.inner }}>이 카드는 지금 후보가 아닙니다</p>}
         {rows.length === 0 ? (
           <p style={note}>
             아직 카드가 없습니다 — 스포트라이트 잡이 서재의 변화와 발견을 모으면 여기에 점수순으로 쌓입니다(
@@ -302,11 +335,10 @@ export function SpotlightTable(props: { rows: SpotlightRow[]; prefs: PrefRow[]; 
         )}
       </section>
 
-      <section aria-labelledby="sp-prefs">
-        <h2 id="sp-prefs" style={h2}>종류별 조절</h2>
-        {prefs.length === 0 ? (
-          <p style={note}>조절한 종류가 없습니다 — 모든 종류가 ×1.0입니다. 카드 내역의 [이 종류 덜 보기·더 보기]가 여기에 남습니다.</p>
-        ) : (
+      {prefs.length > 0 && (
+        <section aria-labelledby="sp-prefs">
+          <h2 id="sp-prefs" style={h2}>종류별 조절</h2>
+          {alertFor("prefs")}
           <ul style={{ ...listReset, borderTop: "1px solid var(--border)" }}>
             {prefs.map((p) => (
               <li key={p.kind} style={simpleRow}>
@@ -318,7 +350,7 @@ export function SpotlightTable(props: { rows: SpotlightRow[]; prefs: PrefRow[]; 
                 <button
                   type="button"
                   disabled={busy != null}
-                  onClick={() => void run(`pref:${p.kind}`, () => apiCall("/api/spotlight/reset", "POST", { kind: p.kind }))}
+                  onClick={() => void run(`pref:${p.kind}`, "prefs", () => apiCall("/api/spotlight/reset", "POST", { kind: p.kind }))}
                   style={btn}
                 >
                   되돌리기
@@ -326,14 +358,13 @@ export function SpotlightTable(props: { rows: SpotlightRow[]; prefs: PrefRow[]; 
               </li>
             ))}
           </ul>
-        )}
-      </section>
+        </section>
+      )}
 
-      <section aria-labelledby="sp-hidden">
-        <h2 id="sp-hidden" style={h2}>숨긴 카드</h2>
-        {hidden.length === 0 ? (
-          <p style={note}>숨긴 카드가 없습니다 — [이 카드 그만 보기]로 숨긴 카드가 여기에 남고, 복구하면 다시 고릅니다.</p>
-        ) : (
+      {hidden.length > 0 && (
+        <section aria-labelledby="sp-hidden">
+          <h2 id="sp-hidden" style={h2}>숨긴 카드</h2>
+          {alertFor("hidden")}
           <ul style={{ ...listReset, borderTop: "1px solid var(--border)" }}>
             {hidden.map((h) => (
               <li key={h.id} style={simpleRow}>
@@ -349,12 +380,13 @@ export function SpotlightTable(props: { rows: SpotlightRow[]; prefs: PrefRow[]; 
               </li>
             ))}
           </ul>
-        )}
-      </section>
+        </section>
+      )}
 
-      <section aria-labelledby="sp-reset">
-        <h2 id="sp-reset" style={h2}>기록</h2>
-        {hasRecords ? (
+      {hasRecords && (
+        <section aria-labelledby="sp-reset">
+          <h2 id="sp-reset" style={h2}>기록</h2>
+          {alertFor("records")}
           <div style={{ ...lineRow, fontSize: FS[0] }}>
             <span style={{ ...muted, ...nums, flex: 1, minWidth: 0 }}>
               {recordParts.join(" · ")} — 본 횟수 할인·안 가본 곳·종류별 조절의 재료입니다.
@@ -363,10 +395,8 @@ export function SpotlightTable(props: { rows: SpotlightRow[]; prefs: PrefRow[]; 
               기록 초기화
             </button>
           </div>
-        ) : (
-          <p style={note}>지울 기록이 없습니다 — 노출·클릭·방문·조절·숨김이 쌓이면 여기서 한 번에 지웁니다.</p>
-        )}
-      </section>
+        </section>
+      )}
     </>
   );
 }

@@ -12,7 +12,7 @@ import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import {
-  FactorBreakdown, SpotlightTable, factorLine, fmtFactor, fmtScore, type SpotlightRow,
+  FactorBreakdown, SpotlightTable, factorLine, fmtFactor, fmtScore, hashTargetOf, type SpotlightRow,
 } from "@/app/spotlight/spotlight-table";
 import { withFrom } from "@/app/nav-back";
 import { fmtDate } from "@/app/format-time";
@@ -93,13 +93,38 @@ describe("spotlight-table 클라 번들 규율", () => {
     expect(t.trimStart().startsWith('"use client"')).toBe(true);
     const allowed = new Set([
       "react", "next/navigation", "next/link", "@/app/api-call", "@/app/format-time", "@/app/nav-back",
-      "@/app/home/home-scale", "@/anchors/palette",
+      "@/app/home/home-scale", "@/anchors/palette", "@/lib/uuid",
     ]);
     expect(valueImports(t).filter((s) => !allowed.has(s))).toEqual([]);
     expect(t).not.toMatch(/\bfetch\(/);
     expect(t).toContain("/api/spotlight/reset");
     expect(t).toContain("/api/spotlight/feedback");
     expect(t).toContain("window.confirm(");
+  });
+  it("오류 문구는 실패한 조작의 섹션 자리에(카드 표·조절·숨긴 카드·기록) — role=alert 한 벌", () => {
+    const t = read("src/app/spotlight/spotlight-table.tsx");
+    for (const sec of ["cards", "prefs", "hidden", "records"]) expect(t).toContain(`alertFor("${sec}")`);
+    expect(t.match(/role="alert"/g)?.length).toBe(1);
+  });
+  it("접힌 행의 점수 버튼은 없는 id를 aria-controls로 가리키지 않는다(펼쳤을 때만)", () => {
+    expect(read("src/app/spotlight/spotlight-table.tsx")).toContain("aria-controls={open ? panelId : undefined}");
+  });
+  it("Task 11 표지 — 로컬 막대 상수 자리에 home-scale 교체 주석", () => {
+    expect(read("src/app/spotlight/spotlight-table.tsx")).toContain("// Task 11: home-scale의 BAR_W·ROW_BAR_ALPHA로 교체");
+  });
+});
+
+describe("hashTargetOf — /spotlight#<카드 id> 판정(순수)", () => {
+  const A = "11111111-1111-4111-8111-111111111111";
+  const B = "22222222-2222-4222-8222-222222222222";
+  it("해시 없음·빈 해시·디코드 불가(잘못된 %)·카드 id 모양이 아닌 앵커(#sp-prefs)는 null", () => {
+    for (const h of ["", "#", "#%E0%A4%A", "#sp-prefs", "#not-a-card"]) expect(hashTargetOf(h, [A])).toBeNull();
+  });
+  it("카드 id — 행에 있으면 present, 없으면(방문으로 빠짐·숨김·만료) present=false · 인코딩된 해시도 푼다", () => {
+    expect(hashTargetOf(`#${A}`, [A, B])).toEqual({ id: A, present: true });
+    expect(hashTargetOf(`#${B}`, [A])).toEqual({ id: B, present: false });
+    expect(hashTargetOf(`#${encodeURIComponent(A)}`, [A])).toEqual({ id: A, present: true });
+    expect(hashTargetOf(A, [A])).toEqual({ id: A, present: true }); // '#' 없이 넘겨도 같다
   });
 });
 
@@ -127,6 +152,9 @@ describe("요인 내역 — 스펙 §7 '종류 0.9 × 크기 1.3 × … = 기본
     expect(html).toContain("color:var(--muted);font-weight:400\">1.0<"); // 영향 없는 요인
     expect(html).toContain("color:var(--text);font-weight:600\">1.15<"); // 움직인 요인
     expect(html).toContain("Reasoning");
+    // 역할 없는 div에 aria-label을 달지 않는다 — 곱셈식은 ×·= 기호까지 본문으로 읽힌다.
+    expect(html).not.toContain("aria-label=");
+    expect(html).toContain(">×<");
     // 메타 조각 = 앵커 · 노출 · 목록 점수 — 근거가 빈 문자열이면 그 자리도 구분점도 없다(구분점 2개).
     expect(html.match(/<span aria-hidden="true">·<\/span>/g)?.length).toBe(2);
     const withReason = wrap(<FactorBreakdown row={row(view({}))} />);
@@ -150,10 +178,13 @@ describe("SpotlightTable 렌더", () => {
     expect(html).toContain(`href="${amp(withFrom("/papers/p1", "/spotlight"))}"`);
     expect(html).toContain("Attention Is All You Need");
     expect(html).toContain("2일 전");
-    expect(html).toContain("인용 급증");
-    expect(html).toContain("+80");
+    // 아랫줄 = 종류 낱말 + 변화 값 + 증감(스펙 §5 요소 11 — 홈 목록 행과 같은 모양, 글리프·구분점 없음).
+    expect(html).toContain(">인용 급증 100 → 180<");
+    expect(html).not.toContain("↗");
+    expect(html).toContain("> +80<");
     expect(html).toContain(">0.42<"); // 행 오른쪽 점수(펼침 버튼)
     expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain("aria-controls"); // 접힌 상태 — 가리킬 내역 칸이 없다
     expect(html).not.toContain('id="factors-'); // 펼치기 전에는 내역 칸이 없다(점수 버튼의 title에만 글자판)
   });
   it("가 본 행은 흐리게(--muted 400) · 앵커 없음은 잔여 회색 막대 · 7일 넘으면 날짜", () => {
@@ -186,13 +217,20 @@ describe("SpotlightTable 렌더", () => {
     expect(html).toContain("방문 5곳");
     expect(html).toContain(">기록 초기화<");
   });
-  it("빈 상태 — 카드 0장은 한 줄 + 잡 관리 링크(막다른 화면 금지) · 조절·숨김 0건도 한 줄 · 지울 기록이 없으면 초기화 버튼 대신 한 줄", () => {
+  it("빈 상태 — 카드 0장은 한 줄 + 잡 관리 링크(막다른 화면 금지) · 조절·숨김·기록이 0건이면 섹션을 제목째 그리지 않는다", () => {
     const html = wrap(<SpotlightTable rows={[]} prefs={[]} hidden={[]} records={NO_RECORDS} now={NOW} />);
     expect(html).toContain("아직 카드가 없습니다");
     expect(html).toContain(`href="${amp(withFrom("/status/jobs", "/spotlight"))}"`);
-    expect(html).toContain("조절한 종류가 없습니다");
-    expect(html).toContain("숨긴 카드가 없습니다");
-    expect(html).toContain("지울 기록이 없습니다");
-    expect(html).not.toContain(">기록 초기화<");
+    for (const absent of ["종류별 조절", "숨긴 카드", ">기록<", "조절한 종류가 없습니다", "숨긴 카드가 없습니다", "지울 기록이 없습니다", ">기록 초기화<", "<h2"]) {
+      expect(html).not.toContain(absent);
+    }
+  });
+  it("조절만 있으면 조절 섹션과(지울 기록이 있으니) 기록 섹션만 — 숨긴 카드 섹션은 없다", () => {
+    const html = wrap(
+      <SpotlightTable rows={[]} prefs={[{ kind: "gap", label: "수집 후보", glyph: "○", multiplier: 0.5, cards: 1 }]} hidden={[]} records={NO_RECORDS} now={NOW} />,
+    );
+    expect(html).toContain(">종류별 조절<");
+    expect(html).toContain(">기록<");
+    expect(html).not.toContain(">숨긴 카드<");
   });
 });
