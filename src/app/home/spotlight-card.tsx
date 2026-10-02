@@ -13,7 +13,8 @@
  *   변화 값 23px 600 tabular-nums — 카드에서 가장 크다. "이전 → 이후" + 부호 있는 증감(색 --ok/--err).
  *   메타   ● 앵커 이름 · 근거 조각. 빈 조각은 자리를 비운다(구분점만 남기지 않는다 — R40), "잔여" 낱말은 띄우지 않는다(R37).
  *   번호   화면에 없다(aria-label만) — 덱이 추첨이라 "3 / 8"은 거짓이 된다.
- *   간격   카드 안은 GAP.inner 한 값(R18). 168 상자를 넘치면 내용 영역이 자른다 — 높이 확정은 1440×900 실측(코디네이터).
+ *   간격   카드 안은 GAP.inner 한 값(R18). 상자는 SPOTLIGHT_H(184 — 2줄 대상이 들어가는 높이, 근거는 home-scale)이고
+ *          그래도 넘치면 내용 영역이 자른다.
  */
 import { useId, useState, type Ref } from "react";
 import Link from "next/link";
@@ -177,7 +178,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
       </div>
 
       {/* 내용 — 페이드는 이 덩어리만(조작 버튼은 깜빡이지 않는다). 줄들은 줄어들지 않는다(flex-shrink 0) — 넘치면
-          이 영역이 아래를 자른다(2줄 대상의 글자를 반 줄씩 깎지 않게). 168에 들어가는지는 1440×900 실측(R18·R32). */}
+          이 영역이 아래를 자른다(2줄 대상의 글자를 반 줄씩 깎지 않게). 높이 184의 근거는 home-scale SPOTLIGHT_H(R18). */}
       <div
         aria-live={live}
         style={{

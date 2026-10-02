@@ -91,8 +91,11 @@ describe("home-scale — §2 비율 표", () => {
 // 2026-10-02 홈 재설계(스포트라이트 모듈) 스펙 §5 — 시안 D의 치수. 값은 스펙 표 그대로, 관계는 Fitts·WCAG·8pt 그리드.
 // (목록 행 LIST_ROW_H·시각 칸 LIST_TIME_W는 위 "목록 행" it가 본다 — /spotlight 표와 같이 Task 8이 먼저 넣었다.)
 describe("home-scale — 시안 D(2026-10-02 스펙 §5)", () => {
-  it("스포트라이트 168 · 판단 대기 행 40(수 칸 40) · 조작 28 · 경보 40", () => {
-    expect(SPOTLIGHT_H).toBe(168);
+  it("스포트라이트 184 · 판단 대기 행 40(수 칸 40) · 조작 28 · 경보 40", () => {
+    // 184 = 168에서 8 한 칸(R18 확정): 내용 영역 = 높이 − 패딩 GAP.inner×2 양쪽 − 테두리 1×2.
+    //   168이면 134 < 2줄 대상 카드에 필요한 약 142 → 184면 150.
+    expect(SPOTLIGHT_H).toBe(184);
+    expect(SPOTLIGHT_H - GAP.inner * 2 * 2 - 2).toBe(150);
     expect(PENDING_ROW_H).toBe(40);
     expect(PENDING_COUNT_W).toBe(40);
     expect(CTRL).toBe(28);

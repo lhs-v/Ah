@@ -18,7 +18,7 @@ import type { Card, PayloadOf } from "./types";
 /** reason은 빈 문자열일 수 있다(단서 없음 — R40). 그때 화면은 메타 줄에 앵커만 쓴다. cardChars는 0자로 센다. */
 export type CardText = { subject: string; payload: string; delta: { text: string; tone: "up" | "down" } | null; reason: string };
 
-/** 따옴표 인용(메모·하이라이트)의 최대 글자 — 넘으면 말줄임. 변화 값 칸(23px)이 스포트라이트 높이(168)를 밀지 않게. */
+/** 따옴표 인용(메모·하이라이트)의 최대 글자 — 넘으면 말줄임. 변화 값 칸(23px)이 스포트라이트 높이(홈 SPOTLIGHT_H 184)를 밀지 않게. */
 export const QUOTE_MAX_CHARS = 60;
 /** 근거 조각(13px 메타 줄) 안에 넣는 논문 제목의 최대 글자 — 조작 버튼과 같은 줄이라 길면 버튼을 민다. */
 export const REASON_TITLE_MAX_CHARS = 40;

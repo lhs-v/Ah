@@ -4,7 +4,7 @@
  *   ② 카드 전체 = 한 클릭 대상(대상 링크 하나, 별도 CTA 없음) · 화면에 번호 없음(aria-label만)
  *   ③ 슬라이드 접근성: roledescription·라벨·aria-live(회전 중 off/멈추면 polite)·버튼 낱말이 상태를 따른다
  *   ④ 1장이면 회전 조작·진행 막대가 없다(⋯는 남는다)
- *   ⑤ 머리말(글리프·종류 낱말·자동 태그·시각) · 변화 값(23px · 부호+색) · 막대(앵커 색, 없으면 잔여 회색) · 높이 168
+ *   ⑤ 머리말(글리프·종류 낱말·자동 태그·시각) · 변화 값(23px · 부호+색) · 막대(앵커 색, 없으면 잔여 회색) · 높이 184(R18)
  *   ⑥ 메타 줄: 앵커 없음 = 근거 조각만(R37 — "잔여" 낱말 없음) · 근거 빈 문자열 = 앵커만(R40) · 둘 다 없으면 글자 자리 없음
  *   ⑦ 카드 안 간격은 GAP.inner 한 값(R18·R32) · 넘침은 내용 영역에서 자른다
  *   ⑧ ⋯ 메뉴 넷 — 조절 셋 + 왜 이 카드인가(/spotlight#카드)
@@ -117,10 +117,10 @@ describe("SpotlightCard — 머리말 · 변화 값 · 막대", () => {
     expect(render({ card: cardView({ payload: "", delta: null }) })).not.toContain("font-size:23px");
   });
 
-  it("왼쪽 3px 막대 = 앵커 색 · 상자 높이 168 · 넘침은 내용 영역에서 자른다", () => {
+  it("왼쪽 3px 막대 = 앵커 색 · 상자 높이 184 · 넘침은 내용 영역에서 자른다", () => {
     const html = render();
     expect(html).toContain("border-left:3px solid #5ecb8a");
-    expect(html).toContain("height:168px");
+    expect(html).toContain("height:184px");
     expect(html).toMatch(/aria-live="off" style="[^"]*overflow:hidden/);
   });
 
