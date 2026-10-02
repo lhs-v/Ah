@@ -1107,6 +1107,16 @@ export const jobPolicy = pgTable("job_policy", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
+/** 데몬 맥박(한 행 'default' — 브리프 B1). 화면이 "틱"(데몬이 살아서 판정하고 있다)과 "마지막 작업"(job_runs —
+ *  실제로 잡을 돌렸다)을 따로 말하게 한다: 할 일이 없는 데몬은 job_runs가 몇 시간째 그대로라 활동만 보면 죽은 것처럼
+ *  읽혔다. started_at = 데몬 기동 시각, tick_at = 마지막 안전망 틱(30초 — pump가 긴 호출로 바빠도 찍힌다).
+ *  읽기·쓰기는 src/jobs/heartbeat.ts 한 곳. 행이 없으면(마이그레이션 직후·데몬 미기동) 화면은 "틱 기록 없음". */
+export const daemonHeartbeat = pgTable("daemon_heartbeat", {
+  id: text("id").primaryKey().default("default"),
+  startedAt: timestamp("started_at").notNull(),
+  tickAt: timestamp("tick_at").notNull(),
+});
+
 // ── §10 운영 자동화 — 잡 실행 이력 ────────────────────────────────────────────
 // 잡 회차의 실행 사실 기록(§6.5 ④ 예외 아님 — 재계산 불가한 사실). 상태 탭 신선도 판정(잡별 마지막 성공)과
 // 이력 표의 단일 원천. 실행 구조 리뉴얼(0051)부터 즉시·배치 잡은 단위마다가 아니라 **60분 묶음 행** 하나에

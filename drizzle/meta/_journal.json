@@ -407,6 +407,13 @@
       "when": 1790327988266,
       "tag": "0057_job_runs_drop_ok",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1790899427287,
+      "tag": "0058_daemon_heartbeat",
+      "breakpoints": true
     }
   ]
 }
