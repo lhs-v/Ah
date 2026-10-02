@@ -48,7 +48,8 @@ export type AnchorsView = {
   paperVectors: Map<string, number[]>;
 };
 
-const MISSING_NAME = { method: "(삭제된 개념)", task: "(삭제된 태스크)" } as const;
+/** 대상 없는 앵커 행의 자리표시 이름(R1) — 스포트라이트 카드의 앵커 이름(src/spotlight/load.ts)도 범례와 같은 말을 쓴다. */
+export const MISSING_NAME = { method: "(삭제된 개념)", task: "(삭제된 태스크)" } as const;
 
 type EntityRef = { kind: AnchorKind; entityId: string };
 /** 앵커 입력 조립 재료 — 엔티티 이름·slug(활성만), 링크 논문(키 "kind:entityId"), 개념 정의 임베딩(같은 모델). */
