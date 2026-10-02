@@ -1,7 +1,7 @@
 /**
  * POST /api/visits { kind, id } — 방문 계수기(스펙 §7 "방문 기록"). 본문 형식 오류 = 400 { error }, 대상 존재는 묻지 않는다
  * (계수기일 뿐 — 비콘은 notFound를 통과한 상세 페이지에만 선다). 허용 종류 = 상세 페이지가 있는 여섯(R1 — external 제외).
- * 본문은 content-type과 무관하게 JSON으로 읽는다(text/plain beacon도 통과) — 검증은 kind·id·키 집합으로 엄격히.
+ * 본문은 application/json만 받는다(text/plain은 400 — 다른 사이트의 사전 요청 없는 전송 방어) — 검증은 kind·id·키 집합으로 엄격히.
  * 라우트는 @/db/client 싱글턴을 쓰므로 jobs-routes.test.ts와 같은 기법으로 PGlite를 끼운다.
  */
 import { describe, it, expect, vi } from "vitest";
@@ -58,11 +58,12 @@ describe("POST /api/visits", () => {
     expect(visits.get(visitKey("benchmark", id))).toBe(1);
   });
 
-  it("content-type을 묻지 않는다 — text/plain(beacon) 본문도 같은 검증을 거쳐 센다", async () => {
+  it("application/json만 받는다 — text/plain 본문은 내용이 맞아도 400이고 세지 않는다", async () => {
     const id = randomUUID();
-    const res = await POST(post({ kind: "task", id }, "text/plain;charset=UTF-8"));
+    expect((await POST(post({ kind: "task", id }, "text/plain;charset=UTF-8"))).status).toBe(400);
+    expect((await loadVisits(await dbPromise)).get(visitKey("task", id))).toBeUndefined();
+    const res = await POST(post({ kind: "task", id }, "application/json"));
     expect([res.status, await res.json()]).toEqual([200, { ok: true }]);
-    expect((await POST(post({ kind: "task", id: "x" }, "text/plain"))).status).toBe(400);
     expect((await loadVisits(await dbPromise)).get(visitKey("task", id))).toBe(1);
   });
 });

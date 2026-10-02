@@ -165,7 +165,7 @@ describe("구조", () => {
   });
 
   it.each([
-    ["src/app/papers/[id]/page.tsx", '<VisitBeacon kind="paper" id={id} />'],
+    ["src/app/papers/[id]/page.tsx", '<VisitBeacon kind="paper" id={paper.id} />'],
     ["src/app/concepts/[slug]/page.tsx", '<VisitBeacon kind="method" id={detail.methodId} />'],
     ["src/app/tasks/[slug]/page.tsx", '<VisitBeacon kind="task" id={detail.taskId} />'],
     ["src/app/authors/[slug]/page.tsx", '<VisitBeacon kind="author" id={detail.authorId} />'],

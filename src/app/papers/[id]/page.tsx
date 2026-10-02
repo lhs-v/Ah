@@ -227,7 +227,7 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     <div>
       {/* 방문 기록(스포트라이트 §7) — 리더와 정보 탭(개요 등)이 한 페이지라 루트에 한 번만 둔다(탭 전환으로 두 번 세지 않는다).
           그리는 것이 없어 리더 레이아웃에 영향이 없다. 탭 보임 2초 뒤 1회. */}
-      <VisitBeacon kind="paper" id={id} />
+      <VisitBeacon kind="paper" id={paper.id} />
       {/* W1 후속(#4): /wiki 봉인으로 소멸한 PDF 수동 첨부 구제 UI의 진입점을 허브로 이설 —
           fetch_pdf 영구 실패 논문의 유일한 수동 구제 통로(/api/papers/[id]/attach는 기존 그대로). */}
       {!paper.pdfPath && <AttachPdf paperId={id} />}

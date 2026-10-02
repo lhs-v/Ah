@@ -3,11 +3,12 @@
  * 2초 뒤 1회 보낸다. kind = 상세 페이지가 있는 여섯(paper·method·task·author·institution·benchmark — R1. external은 서재
  * 밖 논문이라 상세 페이지가 없다), id = uuid. 그 밖은 400 `{ error }`.
  *
- * 대상 존재는 확인하지 않는다: 계수기일 뿐이고(entity_visits 행 수 ≤ 대상 수), 비콘은 상세 페이지가 notFound()를 통과한
+ * 대상 존재는 확인하지 않는다: 계수기일 뿐이고(정상 사용에서 entity_visits 행 수 ≤ 대상 수), 비콘은 상세 페이지가 notFound()를 통과한
  * 뒤에만 선다. 없는 대상의 계수는 어떤 카드의 subjectId와도 맞물리지 않아 무해하다 — 여섯 종류의 존재 질의를 방문마다
  * 붙일 값이 없다. id 형식은 거른다 — 형식이 틀린 id를 DB에 넘기면 uuid 캐스트가 던져 500이 된다(src/lib/uuid.ts, 본문
  * 인자라 400).
- * 본문은 content-type을 묻지 않고 JSON으로 읽는다(spotlight seen·click과 같은 관대함 — sendBeacon의 text/plain도 통과).
+ * 본문은 application/json만 받는다(Task 10 리뷰) — 비콘은 탭이 보이는 중에 apiCall로 보내므로 sendBeacon의 text/plain을
+ * 받을 이유가 없고, 받으면 다른 사이트가 사전 요청 없이 방문 수를 올려 "방문 기록 없음" 카드를 지울 수 있다.
  * 바꾸는 것이 계수 +1뿐이라 다른 사이트가 보낼 수 있는 형식을 막을 값이 없다(조절·숨김·초기화와 다르다). 대신 모양은
  * 엄격히 본다 — 모르는 키도 거부한다(api/jobs/resume 규약).
  */
@@ -38,7 +39,7 @@ function parseVisit(body: unknown): { ok: true; kind: SubjectKind; id: string } 
 }
 
 export async function POST(req: Request) {
-  const p = parseVisit(await readBody(req));
+  const p = parseVisit(await readBody(req, { requireJson: true }));
   if (!p.ok) return NextResponse.json({ error: p.error }, { status: 400 });
   await bumpVisit(db, p.kind, p.id, new Date());
   return NextResponse.json({ ok: true });
