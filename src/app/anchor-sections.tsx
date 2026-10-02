@@ -263,10 +263,21 @@ function ManageButton({ selfPath, emphasize }: { selfPath: string; emphasize: bo
   );
 }
 
-/** 요약 숫자 타일 하나 — 숫자(16px·600) 위, 라벨(11px) 아래. 2열 격자 안에서 홀수 마지막은 자연히 한 칸. */
-function StatTile({ label, value }: RailStat) {
+const tileBox: CSSProperties = { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 6, padding: "6px 8px" };
+
+/** 요약 숫자 타일 하나 — 숫자(16px·600) 위, 라벨(11px) 아래. 2열 격자 안에서 홀수 마지막은 자연히 한 칸.
+ *  href가 있으면 같은 타일 모양의 링크(진입점 — /concepts "제안 N건 →"): 라벨 끝 화살표·링크색, 숫자는 대기 강조색(accent-gold). */
+function StatTile({ label, value, href }: RailStat) {
+  if (href) {
+    return (
+      <Link href={href} style={{ ...tileBox, display: "block", textDecoration: "none" }}>
+        <div style={{ fontSize: 16, fontWeight: 600, color: "var(--accent-gold)" }}>{value}</div>
+        <div style={{ fontSize: 11, color: "var(--link)" }}>{`${label} →`}</div>
+      </Link>
+    );
+  }
   return (
-    <div style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 6, padding: "6px 8px" }}>
+    <div style={tileBox}>
       <div style={{ fontSize: 16, fontWeight: 600, color: "var(--text)" }}>{value}</div>
       <div style={{ fontSize: 11, color: "var(--muted)" }}>{label}</div>
     </div>
@@ -406,7 +417,8 @@ export function AnchorRailMain({ children }: { children: ReactNode }) {
 const railHeading: CSSProperties = { fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: 0.4, margin: "14px 6px 6px" };
 
 /** 레일 요약 숫자 한 칸(넓은 화면 = 타일, 좁은 화면 = "라벨 값" 한 줄). */
-export type RailStat = { label: string; value: number | string };
+/** href = 그 타일이 진입점(링크)일 때만 — 숫자가 0이면 호출자가 항목 자체를 넣지 않는다(늘 비활성인 자리 금지). */
+export type RailStat = { label: string; value: number | string; href?: string };
 
 /**
  * 두 칸 레이아웃 — 넓은 화면(1200px 이상): 왼쪽 sticky 레일(필터만 — 머리줄 "앵커 N/6"+[관리]·앵커 행·요약 숫자 타일) + 본문.
@@ -432,7 +444,14 @@ export function AnchorRail(props: {
     <div className="anchor-rail">
       <div className="anchor-rail-body">
         <div className="anchor-rail-narrow">
-          <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 8px" }}>{stats.map((s) => `${s.label} ${s.value}`).join(" · ")}</p>
+          <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 8px" }}>
+            {stats.map((s, i) => (
+              <Fragment key={s.label}>
+                {i > 0 && " · "}
+                {s.href ? <Link href={s.href} style={{ color: "var(--link)", textDecoration: "none" }}>{`${s.label} ${s.value} →`}</Link> : `${s.label} ${s.value}`}
+              </Fragment>
+            ))}
+          </p>
           <div style={{ display: "flex", alignItems: "flex-start", gap: 8, margin: "0 0 12px" }}>
             <AnchorChipBar basePath={basePath} view={view} total={total} chips={chips} flush />
             <ManageButton selfPath={selfPath} emphasize={none} />
@@ -462,7 +481,7 @@ export function AnchorRail(props: {
         </nav>
         <div style={railHeading}>요약</div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, padding: "0 6px" }}>
-          {stats.map((s) => <StatTile key={s.label} label={s.label} value={s.value} />)}
+          {stats.map((s) => <StatTile key={s.label} label={s.label} value={s.value} href={s.href} />)}
         </div>
         {none && <p style={{ fontSize: 12, color: "var(--muted)", margin: "8px 6px 0" }}>앵커를 지정하면 절이 생깁니다</p>}
       </aside>

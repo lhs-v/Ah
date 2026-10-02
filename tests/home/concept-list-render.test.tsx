@@ -237,9 +237,18 @@ describe("ConceptListBody", () => {
     expect(f).toMatch(/aria-current="true"[^>]*>▼ Language Models 비율/);
   });
 
-  it("제안 수가 0보다 크면 잡 관리(/status/jobs — 제안 카드의 거처)로 가는 배지가 선다(0이면 없다)", () => {
-    expect(render(data, null, 3)).toContain("큐레이터 제안 3");
-    expect(render(data, null, 3)).toContain('href="/status/jobs"');
-    expect(render(data, null, 0)).not.toContain("큐레이터 제안");
+  it("제안이 1건 이상이면 레일 요약 타일(넓은 화면)·요약 줄(좁은 화면)에 '제안 N건 →' 진입점 — 0이면 자리 자체가 없다", () => {
+    const on = render(data, null, 3);
+    const side = on.slice(on.indexOf('class="anchor-rail-side"'));
+    const narrow = on.slice(on.indexOf('class="anchor-rail-narrow"'), on.indexOf('class="anchor-rail-side"'));
+    const href = `href="/concepts/proposals?from=${encodeURIComponent("/concepts")}"`;
+    expect(side).toContain(href); // 요약 타일 부품 그대로(숫자 위·라벨 아래)
+    expect(side).toMatch(/>3건<\/div><div[^>]*>제안 →<\/div>/);
+    expect(narrow).toContain(href);
+    expect(narrow).toContain("제안 3건 →");
+    expect(on).not.toContain('href="/status/jobs"'); // 옛 거처(잡 관리) 배지는 없다
+    const off = render(data, null, 0);
+    expect(off).not.toContain("/concepts/proposals");
+    expect(off).not.toContain("제안");
   });
 });

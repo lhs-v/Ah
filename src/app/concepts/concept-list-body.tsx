@@ -76,9 +76,6 @@ const BASE = "/concepts";
 export function ConceptListBody(props: { data: ConceptsByAnchor; view: SectionView; proposalCount: number }) {
   const { data, view, proposalCount } = props;
   const shown = view.anchor ? data.sections.filter((s) => s.key === view.anchor) : data.sections;
-  const pillStyle: React.CSSProperties = {
-    ...linkStyle, border: "1px solid var(--border)", borderRadius: 999, padding: "1px 8px",
-  };
   const { total, multi, common, anchored, residual } = data.summary;
   // ?from= 복귀처(nav-back 규약) — 현재 절·보기 옵션을 실어 ← 가 같은 화면으로 돌아오게 한다(library selfPath와 같은 방식).
   const selfPath = sectionHref(BASE, view, {});
@@ -98,15 +95,8 @@ export function ConceptListBody(props: { data: ConceptsByAnchor; view: SectionVi
 
   return (
     <>
-      <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+      <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
         내 서재 논문이 사용한 방법·개념을 앵커별로 모았습니다.
-        {/* 제안 배지 — 큐레이터가 사람 판단을 기다리는 수(§3.2 강등분 포함). 0이면 아예 안 선다.
-            목적지는 잡 관리 — 제안 카드가 실행 구조 리뉴얼(§6-4)로 /status에서 /status/jobs로 이사했다. */}
-        {proposalCount > 0 && (
-          <Link href="/status/jobs" style={{ ...pillStyle, color: "var(--accent-gold)" }}>
-            큐레이터 제안 {proposalCount}
-          </Link>
-        )}
       </p>
 
       {total === 0 ? (
@@ -119,7 +109,12 @@ export function ConceptListBody(props: { data: ConceptsByAnchor; view: SectionVi
           totalPapers={data.summary.papers}
           chips={chips}
           anchorCount={data.anchors.length}
-          stats={[{ label: "개념", value: total }, { label: "2편 이상", value: multi }, { label: "공통", value: common }, { label: "앵커", value: anchored }, { label: "잔여", value: residual }]}
+          // 제안 진입점(2026-10) — 큐레이터가 사람 판단을 기다리는 수(§3.2 강등분 포함)가 1건 이상일 때만 요약 타일 하나(좁은 폭은
+          // 요약 줄의 링크). 0이면 자리 자체가 없다. 목적지는 전용 화면 /concepts/proposals(구 머리줄 배지 → 잡 관리를 대체).
+          stats={[
+            { label: "개념", value: total }, { label: "2편 이상", value: multi }, { label: "공통", value: common }, { label: "앵커", value: anchored }, { label: "잔여", value: residual },
+            ...(proposalCount > 0 ? [{ label: "제안", value: `${proposalCount}건`, href: withFrom("/concepts/proposals", selfPath) }] : []),
+          ]}
         >
           {data.anchors.length === 0 && <p style={{ ...muted, marginTop: 0 }}>앵커를 지정하면 절이 생깁니다.</p>}
           {shown.length === 0 && <p style={{ color: "var(--muted)" }}>해당 앵커에 개념이 없습니다.</p>}
