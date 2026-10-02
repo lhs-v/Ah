@@ -59,12 +59,22 @@ export type NextReadItem = {
   score: number;
 };
 
+/** 서재 내부 피인용 수(citations.citedId 빈도 — 서재 안에서 이 논문을 인용한 논문 수). 다음 읽기 점수와 홈 스포트라이트
+ *  (인용 급증·출처/순위 변동의 "서재 N편이 인용"·안 연 허브)가 같은 정의를 쓴다 — 두 벌이면 같은 논문의 "서재 내 피인용"이
+ *  화면마다 갈린다. */
+export async function internalCitationCounts(db: Db): Promise<Map<string, number>> {
+  const rows = await db.select({ citedId: citations.citedId }).from(citations);
+  const internal = new Map<string, number>();
+  for (const c of rows) internal.set(c.citedId, (internal.get(c.citedId) ?? 0) + 1);
+  return internal;
+}
+
 /**
  * 서버 상위 N 후보(기본 5). 전 논문의 내부피인용(citations.citedId 카운트)·세계 계량을 로드해 점수화.
  * 클라 필터(완독·진행 중 제외)에서 일부가 빠지므로 넉넉히 5를 준다. 무저장(요청 시 계산).
  */
 export async function loadNextReadCandidates(db: Db, limit = 5): Promise<NextReadItem[]> {
-  const [paperRows, citationRows] = await Promise.all([
+  const [paperRows, internal] = await Promise.all([
     db
       .select({
         id: papers.id,
@@ -74,12 +84,8 @@ export async function loadNextReadCandidates(db: Db, limit = 5): Promise<NextRea
       })
       .from(papers)
       .orderBy(desc(papers.createdAt)),
-    db.select({ citedId: citations.citedId }).from(citations),
+    internalCitationCounts(db),
   ]);
-
-  // 서재 내부 피인용 카운트(citedId 빈도).
-  const internal = new Map<string, number>();
-  for (const c of citationRows) internal.set(c.citedId, (internal.get(c.citedId) ?? 0) + 1);
 
   const inputs: NextReadInput[] = paperRows.map((p) => ({
     paperId: p.id,

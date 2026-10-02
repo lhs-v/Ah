@@ -32,6 +32,11 @@ describe("noteFirstSentence", () => {
 });
 
 describe("mergeFeed", () => {
+  it("기록 갱신 소식(citation_milestone)은 '기록 갱신' 배지 — 새 kind가 '변경'으로 뭉개지지 않는다", () => {
+    const [item] = mergeFeed([{ ...ev("m", "2026-09-20T10:00:00"), kind: "citation_milestone" }], [], FEED_MAX);
+    expect(item.badge).toBe("기록 갱신");
+  });
+
   it("두 종류를 시간 내림차순으로 섞는다", () => {
     const out = mergeFeed([ev("a", "2026-09-18T10:00:00"), ev("b", "2026-09-20T10:00:00")],
       [note("n", "2026-09-19T10:00:00")], FEED_MAX);

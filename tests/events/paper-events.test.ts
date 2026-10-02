@@ -1,7 +1,10 @@
 /** 변경 소식(§9 소비자) — 임계·나이 게이트·왕복. */
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { isCitationSurge, paperOlderThan, emitPaperEvent, loadRecentEvents, citationSurgeHighWater } from "@/events/paper-events";
+import {
+  isCitationSurge, paperOlderThan, emitPaperEvent, loadRecentEvents, citationSurgeHighWater,
+  crossedMilestone, citationMilestoneHighWater, CITATION_MILESTONES,
+} from "@/events/paper-events";
 import { papers } from "@/db/schema";
 
 const A = "11111111-1111-1111-1111-111111111111";
@@ -54,5 +57,46 @@ describe("emit·loadRecentEvents 왕복", () => {
     await expect(
       emitPaperEvent(db, { paperId: "99999999-9999-9999-9999-999999999999", kind: "rank_change", title: "x" }),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("crossedMilestone — 이전 값 < 문턱 ≤ 새 값인 가장 큰 문턱 하나", () => {
+  it("문턱 표는 스펙 그대로(1천·5천·1만·5만·10만·50만·100만)", () => {
+    expect([...CITATION_MILESTONES]).toEqual([1_000, 5_000, 10_000, 50_000, 100_000, 500_000, 1_000_000]);
+  });
+  it("경계 — 문턱에 정확히 닿으면 넘긴 것 · 이미 그 문턱이었으면 아니다", () => {
+    expect(crossedMilestone(999, 1_000)).toBe(1_000);
+    expect(crossedMilestone(1_000, 1_500)).toBeNull();
+    expect(crossedMilestone(900, 1_200)).toBe(1_000);
+  });
+  it("한 번에 여러 문턱을 넘으면 가장 큰 것 하나(카드 한 장)", () => {
+    expect(crossedMilestone(4_000, 12_000)).toBe(10_000);
+    expect(crossedMilestone(9_000, 120_000)).toBe(100_000);
+  });
+  it("첫 관측(prev null)·하락·변화 없음·마지막 문턱 너머는 null", () => {
+    expect(crossedMilestone(null, 5_000)).toBeNull();
+    expect(crossedMilestone(6_000, 4_000)).toBeNull();
+    expect(crossedMilestone(6_000, 6_000)).toBeNull();
+    expect(crossedMilestone(2_000_000, 3_000_000)).toBeNull();
+    expect(crossedMilestone(5_000, null)).toBeNull();
+  });
+});
+
+describe("citationMilestoneHighWater — 과거에 낸 가장 큰 문턱", () => {
+  it("이력이 없으면 null · 있으면 detail.threshold 최댓값(급증 이벤트는 세지 않는다)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ id: A, title: "P", status: "ready" });
+    expect(await citationMilestoneHighWater(db, A)).toBeNull();
+    await emitPaperEvent(db, { paperId: A, kind: "citation_milestone", title: "x", detail: { threshold: 5_000, from: 4_000, to: 5_100 } });
+    await emitPaperEvent(db, { paperId: A, kind: "citation_milestone", title: "y", detail: { threshold: 1_000, from: 900, to: 1_100 } });
+    await emitPaperEvent(db, { paperId: A, kind: "citation_surge", title: "z", detail: { from: 5_100, to: 90_000 } });
+    expect(await citationMilestoneHighWater(db, A)).toBe(5_000);
+  });
+  it("새 kind도 loadRecentEvents가 그대로 읽는다(홈 피드·/status가 깨지지 않는다)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ id: A, title: "P", status: "ready" });
+    await emitPaperEvent(db, { paperId: A, kind: "citation_milestone", title: "P — 피인용 1,000 돌파 (900→1,100)", detail: { threshold: 1_000, from: 900, to: 1_100 } });
+    const [ev] = await loadRecentEvents(db);
+    expect(ev.kind).toBe("citation_milestone");
   });
 });

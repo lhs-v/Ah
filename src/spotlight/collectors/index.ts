@@ -5,5 +5,6 @@
  */
 import type { Collector } from "./ctx";
 import { LIBRARY_COLLECTORS } from "./library";
+import { WORLD_COLLECTORS } from "./world";
 
-export const COLLECTORS: Collector[] = [...LIBRARY_COLLECTORS];
+export const COLLECTORS: Collector[] = [...LIBRARY_COLLECTORS, ...WORLD_COLLECTORS];

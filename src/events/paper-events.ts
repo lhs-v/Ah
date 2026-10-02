@@ -4,7 +4,7 @@ import { and, count, desc, gte, eq, sql } from "drizzle-orm";
 import { paperEvents, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 
-export type PaperEventKind = "venue_change" | "citation_surge" | "rank_change";
+export type PaperEventKind = "venue_change" | "citation_surge" | "rank_change" | "citation_milestone";
 
 /** 백필 소음 게이트 — 신규 업로드의 첫 라벨은 뉴스가 아니다. 오래된 논문의 전환이 뉴스다. */
 export const NEWS_MIN_PAPER_AGE_DAYS = 7;
@@ -15,6 +15,17 @@ export function isCitationSurge(prev: number | null, next: number | null): boole
   const delta = next - prev;
   if (delta >= 100) return true;
   return delta >= 30 && prev > 0 && delta / prev >= 0.1;
+}
+
+/** 피인용 기록 갱신 문턱(홈 스포트라이트 스펙 §3 citation_milestone) — 오름차순. 카드 크기는 문턱 자릿수다. */
+export const CITATION_MILESTONES = [1_000, 5_000, 10_000, 50_000, 100_000, 500_000, 1_000_000] as const;
+
+/** 이전 값 < 문턱 ≤ 새 값인 **가장 큰** 문턱 하나(한 번에 여러 문턱을 넘어도 소식은 하나). 첫 관측(prev null)·하락·변화 없음은 null. */
+export function crossedMilestone(prev: number | null, next: number | null): number | null {
+  if (prev == null || next == null || next <= prev) return null;
+  let hit: number | null = null;
+  for (const t of CITATION_MILESTONES) if (prev < t && t <= next) hit = t;
+  return hit;
 }
 
 export function paperOlderThan(createdAt: Date | null, days: number, now: Date = new Date()): boolean {
@@ -43,6 +54,16 @@ export async function citationSurgeHighWater(db: Db, paperId: string): Promise<n
     .select({ m: sql<number | null>`max((${paperEvents.detail}->>'to')::int)` })
     .from(paperEvents)
     .where(and(eq(paperEvents.paperId, paperId), eq(paperEvents.kind, "citation_surge")));
+  return row?.m ?? null;
+}
+
+/** 기록 갱신 고수위 — 이 논문에 이미 낸 가장 큰 문턱(detail.threshold). S2 수치가 문턱 아래로 내려갔다 복원되면 같은 문턱을
+ *  다시 넘는데, 그것은 새 기록이 아니다(급증 고수위와 같은 판단). 이력이 없으면 null. */
+export async function citationMilestoneHighWater(db: Db, paperId: string): Promise<number | null> {
+  const [row] = await db
+    .select({ m: sql<number | null>`max((${paperEvents.detail}->>'threshold')::int)` })
+    .from(paperEvents)
+    .where(and(eq(paperEvents.paperId, paperId), eq(paperEvents.kind, "citation_milestone")));
   return row?.m ?? null;
 }
 

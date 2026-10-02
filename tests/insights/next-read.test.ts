@@ -5,6 +5,7 @@ import {
   nextReadScore,
   rankNextRead,
   loadNextReadCandidates,
+  internalCitationCounts,
   type NextReadInput,
 } from "@/insights/next-read";
 
@@ -64,5 +65,23 @@ describe("loadNextReadCandidates — 서버 후보", () => {
     for (let i = 0; i < 4; i++) await db.insert(papers).values({ title: `P${i}` });
     const cands = await loadNextReadCandidates(db, 2);
     expect(cands.length).toBe(2);
+  });
+});
+
+describe("internalCitationCounts — 서재 내부 피인용(citedId 빈도) 한 벌", () => {
+  it("인용된 논문만 키로 · 인용한 서재 논문 수", async () => {
+    const db = await createTestDb();
+    const [a] = await db.insert(papers).values({ title: "A" }).returning();
+    const [b] = await db.insert(papers).values({ title: "B" }).returning();
+    const [c] = await db.insert(papers).values({ title: "C" }).returning();
+    await db.insert(citations).values([
+      { citingId: a.id, citedId: c.id, origin: "local", status: "auto" },
+      { citingId: b.id, citedId: c.id, origin: "local", status: "auto" },
+      { citingId: c.id, citedId: a.id, origin: "s2", status: "auto" },
+    ]);
+    const m = await internalCitationCounts(db);
+    expect(m.get(c.id)).toBe(2);
+    expect(m.get(a.id)).toBe(1);
+    expect(m.has(b.id)).toBe(false);
   });
 });

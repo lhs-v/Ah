@@ -3,7 +3,10 @@ import { papers, paperReferences, paperReception, paperAuthors, authors, AUTHOR_
 import type { Db } from "@/db/client";
 import { resolveAuthor } from "./authors";
 import { applyS2Venue } from "./venues";
-import { emitPaperEvent, isCitationSurge, paperOlderThan, citationSurgeHighWater, NEWS_MIN_PAPER_AGE_DAYS } from "@/events/paper-events";
+import {
+  emitPaperEvent, isCitationSurge, paperOlderThan, citationSurgeHighWater, NEWS_MIN_PAPER_AGE_DAYS,
+  crossedMilestone, citationMilestoneHighWater,
+} from "@/events/paper-events";
 import type { PaperMeta, ReferenceItem, ReceptionItem, AuthorDetails } from "./semantic-scholar";
 import type { AuthorPaperSnap } from "@/db/schema";
 import { pickAuthorSnapshot } from "./author-snapshot";
@@ -65,6 +68,21 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
       title: `${p.title ?? "논문"} — 피인용 ${p.citationCount!.toLocaleString()}→${meta.citationCount!.toLocaleString()} (+${(meta.citationCount! - p.citationCount!).toLocaleString()})`,
       detail: { from: p.citationCount, to: meta.citationCount },
     });
+  }
+  // 기록 갱신 소식(홈 스포트라이트 §3 citation_milestone): 이전 값 < 문턱 ≤ 새 값인 가장 큰 문턱 하나.
+  // 나이 게이트를 걸지 않는다 — 첫 관측(prev null)은 crossedMilestone이 이미 빼고, 두 번째 관측부터의 문턱 통과는
+  // 서재에 들어온 날과 무관한 바깥 사실이다. 고수위: 이미 낸 문턱 이하는 다시 내지 않는다(하락 후 복원의 거짓 갱신).
+  const milestone = crossedMilestone(p.citationCount, meta.citationCount);
+  if (milestone != null) {
+    const reached = await citationMilestoneHighWater(db, paperId);
+    if (reached == null || milestone > reached) {
+      await emitPaperEvent(db, {
+        paperId,
+        kind: "citation_milestone",
+        title: `${p.title ?? "논문"} — 피인용 ${milestone.toLocaleString()} 돌파 (${p.citationCount!.toLocaleString()}→${meta.citationCount!.toLocaleString()})`,
+        detail: { threshold: milestone, from: p.citationCount, to: meta.citationCount },
+      });
+    }
   }
   // 저자 재구축(정체성 해소 — 레거시 병합은 resolveAuthor가 수행, DB만이라 페이싱 불요)
   const ids: string[] = [];

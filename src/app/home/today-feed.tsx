@@ -36,6 +36,7 @@ const BADGE: Record<PaperEventKind | "note", string> = {
   venue_change: "출처 변경",
   citation_surge: "인용 급증",
   rank_change: "순위 변동",
+  citation_milestone: "기록 갱신",
   note: "정리 노트",
 };
 

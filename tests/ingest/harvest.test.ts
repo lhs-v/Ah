@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
 import {
-  papers, authors, paperAuthors, paperReferences, paperReception,
+  papers, authors, paperAuthors, paperReferences, paperReception, paperEvents,
 } from "@/db/schema";
 import {
   harvestPaper, harvestBatch, harvestAuthorProfiles, fillS2ForFallbackPapers,
@@ -458,5 +458,32 @@ describe("fillS2ForFallbackPapers — s2Id null ∧ arxivId 있음 논문에 S2 
     const byArxivId = vi.fn(async () => null);
     await fillS2ForFallbackPapers(db, { byArxivId, paceMs: 0 }, 1);
     expect(byArxivId).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("harvestPaper — 기록 갱신(citation_milestone) 방출(홈 스포트라이트 §3)", () => {
+  const milestones = async (db: Awaited<ReturnType<typeof createTestDb>>) =>
+    db.select().from(paperEvents).where(eq(paperEvents.kind, "citation_milestone"));
+
+  it("이전 값 < 문턱 ≤ 새 값인 가장 큰 문턱 하나 · 하락 후 복원으로 같은 문턱을 다시 넘어도 새 소식이 아니다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "M", s2Id: "s2-seed", citationCount: 9_000 }).returning();
+    await harvestPaper(db, mockDeps(), p.id); // META.citationCount = 120000 → 1만·5만·10만을 한 번에 넘는다 → 10만 하나
+    let evs = await milestones(db);
+    expect(evs).toHaveLength(1);
+    expect(evs[0].detail).toEqual({ threshold: 100_000, from: 9_000, to: 120_000 });
+    expect(evs[0].title.startsWith("M — 피인용 ")).toBe(true);
+
+    await db.update(papers).set({ citationCount: 99_000 }).where(eq(papers.id, p.id)); // S2 수치가 내려갔다가
+    await harvestPaper(db, mockDeps(), p.id);                                            // 다시 10만을 넘는다
+    evs = await milestones(db);
+    expect(evs).toHaveLength(1);
+  });
+
+  it("첫 관측(이전 값 null)은 방출하지 않는다 — 일괄 적재의 첫 수확은 문턱 통과가 아니다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "N", s2Id: "s2-seed" }).returning();
+    await harvestPaper(db, mockDeps(), p.id);
+    expect(await milestones(db)).toEqual([]);
   });
 });
