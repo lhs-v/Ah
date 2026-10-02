@@ -15,7 +15,7 @@ import {
 import * as rotation from "@/app/home/spotlight-rotation";
 import { FAMILIES } from "@/spotlight/kinds";
 
-const RUN = { auto: true, hover: false, focusVisible: false, hidden: false, fading: false, menuOpen: false };
+const RUN = { auto: true, hover: false, focusVisible: false, hidden: false, fading: false, menuOpen: false, inView: true };
 const NO_HIDDEN: ReadonlySet<string> = new Set();
 const deck = ["a", "b", "c", "d"].map((id) => ({ id }));
 const ids = (xs: { id: string }[]) => xs.map((x) => x.id);
@@ -73,13 +73,17 @@ describe("isPaused — 멈춤 조건", () => {
     // 메뉴가 열린 채 카드가 바뀌면 메뉴가 갑자기 닫힌다(마우스가 메뉴 밖으로 나가도 열려 있는 동안은 선다).
     expect(isPaused({ ...RUN, menuOpen: true })).toBe(true);
   });
+  it("카드가 화면 밖(inView false)이면 멈춘다 — 보이면 이어서", () => {
+    expect(isPaused({ ...RUN, inView: false })).toBe(true);
+    expect(isPaused({ ...RUN, inView: true })).toBe(false);
+  });
 });
 
 describe("autoRotates — 자동 전환은 환경이 허용하는가 한 가지(멈춤 버튼 없음)", () => {
   it("2단·움직임 허용·2장 이상이면 돈다", () => {
     expect(autoRotates({ reducedMotion: false, twoColumn: true, deckSize: 3 })).toBe(true);
   });
-  it("prefers-reduced-motion · 단일 열 · 1장 이하는 자동 전환 없음 — 수동 넘기기만(WCAG 2.2.2)", () => {
+  it("prefers-reduced-motion · 단일 열 · 1장 이하는 자동 전환 없음 — 수동 넘기기만", () => {
     expect(autoRotates({ reducedMotion: true, twoColumn: true, deckSize: 3 })).toBe(false);
     expect(autoRotates({ reducedMotion: false, twoColumn: false, deckSize: 3 })).toBe(false);
     expect(autoRotates({ reducedMotion: false, twoColumn: true, deckSize: 1 })).toBe(false);

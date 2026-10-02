@@ -10,8 +10,9 @@
  *
  *   회전   장당 card.dwellMs(서버 dwellMs — 글자 수로 6~12초). 화면에 시간 막대는 없다(사용자 — "재촉하는 느낌"). 멈췄다
  *          풀리면 남은 시간만 기다린다(경과는 ref에 쌓는다).
- *   멈춤   마우스 올림 · 키보드 포커스(:focus-visible) · 탭 숨김 · 페이드 중 · ⋯ 메뉴 열림. 멈춤/재생 버튼은 없다(사용자 —
- *          "호버하면 멈춘다"). 이전·다음으로 넘겨도 자동 전환은 그대로이고 넘긴 카드의 장당 시간을 처음부터 센다. 자동 전환
+ *   멈춤   마우스 올림 · 키보드 포커스(:focus-visible) · 탭 숨김 · 카드가 화면 밖(inView) · 페이드 중 · ⋯ 메뉴 열림. 멈춤 버튼과
+ *          진행 막대는 사용자 결정으로 뺐다 — hover·포커스·화면 밖일 때 멈추지만 WCAG 2.2.2의 멈춤 수단 요건은 충족하지 않는다
+ *          (1인용 도구라 수용). 이전·다음으로 넘겨도 자동 전환은 그대로이고 넘긴 카드의 장당 시간을 처음부터 센다. 자동 전환
  *          여부는 환경 하나(autoRotates — 줄인 움직임 · 단일 열(TWO_COL_MIN_W 미만) · 1장이면 없음, 수동 넘기기만).
  *   넘기기 페이드(75ms) 안에 이어 누른 넘기기는 대기 목표(ref)에서 이어서 센다(chainStep — 연속 "다음"이 한 칸에 멈추지 않게).
  *   덱 끝  마지막 장의 노출 기록이 나간 뒤(po:nolog면 같은 문턱 뒤) 다음 덱을 미리 받아 두고(GET /api/spotlight/deck → { deck }),
@@ -115,7 +116,7 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
   const cardId = card?.id ?? null;
   const dwell = card?.dwellMs ?? 0;
   const auto = autoRotates({ reducedMotion: reduced, twoColumn, deckSize: size });
-  const paused = isPaused({ auto, hover, focusVisible, hidden, fading: fade === "out", menuOpen });
+  const paused = isPaused({ auto, hover, focusVisible, hidden, fading: fade === "out", menuOpen, inView });
 
   // 덱이 다 빠졌다 — 진행 중인 그만 보기 저장이 다 성공한 뒤 한 번만 서버에 다시 그리게 한다(머리 주석 "다 빠짐").
   const empty = stageEmpty(deck);
@@ -207,6 +208,10 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
     nextDeckRef.current = null;
     deckGenRef.current += 1;
     refreshedRef.current = false; // 이 덱도 다 빠지면 다시 한 번 서버에 그리게 한다
+    // 카드가 언마운트되며 mouseleave·blur·메뉴 닫힘이 오지 않았을 수 있다 — 멈춤 상태가 새 덱에 남지 않게 함께 비운다.
+    setHover(false);
+    setFocusVisible(false);
+    setMenuOpen(false);
     setDeck(next);
     setIndex(0);
   }, [initialDeck]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -63,19 +63,23 @@ export function chainStep(pending: PendingStep | null, at: number, delta: 1 | -1
 
 export type PauseState = {
   auto: boolean; hover: boolean; focusVisible: boolean; hidden: boolean; fading: boolean; menuOpen: boolean;
+  /** 카드가 뷰포트 안에 보이나(SEEN_VISIBLE_RATIO) — 화면 밖에서는 넘어가지 않는다. */
+  inView: boolean;
 };
 
 /** 멈춤 조건(스펙 §4 "멈춤") — 자동 전환 없음(autoRotates) · 마우스 올림 · 키보드 포커스(:focus-visible만 — 마우스로 누른
  *  버튼에 남은 포커스가 회전을 붙잡지 않게) · 탭 숨김 · 페이드 중 · ⋯ 메뉴 열림(열린 채 카드가 바뀌면 메뉴가 갑자기 닫힌다 —
- *  마우스가 메뉴 밖으로 나가도 열려 있는 동안은 선다). 하나라도 참이면 시계가 선다(벗어나면 그 자리에서 이어서).
- *  멈춤/재생 버튼은 없다(사용자 판단 — hover·포커스로 멈춘다. WCAG 2.2.2의 멈춤 수단은 hover·포커스 정지로 충족). */
+ *  마우스가 메뉴 밖으로 나가도 열려 있는 동안은 선다) · 카드가 화면 밖(inView — 안 보는 카드를 넘기지 않는다). 하나라도 참이면
+ *  시계가 선다(벗어나면 그 자리에서 이어서).
+ *  멈춤 버튼과 진행 막대는 사용자 결정으로 뺐다 — hover·키보드 포커스·화면 밖일 때 멈추지만 WCAG 2.2.2의 멈춤 수단 요건은
+ *  충족하지 않는다(1인용 도구라 수용). */
 export function isPaused(s: PauseState): boolean {
-  return !s.auto || s.hover || s.focusVisible || s.hidden || s.fading || s.menuOpen;
+  return !s.auto || s.hover || s.focusVisible || s.hidden || s.fading || s.menuOpen || !s.inView;
 }
 
 /** 자동 전환이 도는가 — **환경이 허용하는가** 한 가지다(사람이 켜고 끄는 상태가 없다: 수동으로 넘겨도 자동은 유지되고
  *  그 카드의 장당 시간을 처음부터 다시 센다). 줄인 움직임 설정 · 단일 열(TWO_COL_MIN_W 미만) · 1장 이하면 자동 전환 없이
- *  수동 넘기기만(WCAG 2.2.2 · NN/g auto-forwarding). 단일 열에서 카드는 읽기·판단 대기 아래에 있어 돌아도 보는 사람이 없다. */
+ *  수동 넘기기만(NN/g auto-forwarding). 단일 열에서 카드는 읽기·판단 대기 아래에 있어 돌아도 보는 사람이 없다. */
 export function autoRotates(env: { reducedMotion: boolean; twoColumn: boolean; deckSize: number }): boolean {
   return !env.reducedMotion && env.twoColumn && env.deckSize > 1;
 }

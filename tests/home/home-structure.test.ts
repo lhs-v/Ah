@@ -93,6 +93,13 @@ describe("기록 판정은 한 벌(R6·R7·R26)", () => {
     expect(stage).toMatch(/liveMode\(\{ auto[,}]/);
   });
 
+  it("화면 밖이면 멈춤(isPaused에 inView) · 새 덱을 받을 때 hover·포커스·메뉴 멈춤 상태를 비운다", () => {
+    const stage = read("spotlight-stage.tsx");
+    expect(stage).toMatch(/isPaused\(\{[^}]*inView[^}]*\}\)/);
+    const adopt = stage.slice(stage.indexOf("adoptServerDeck(latestRef"), stage.indexOf("[initialDeck]"));
+    for (const reset of ["setHover(false)", "setFocusVisible(false)", "setMenuOpen(false)"]) expect(adopt).toContain(reset);
+  });
+
   it("⋯ 메뉴: 열린 동안 멈춤 · 고르거나 Esc면 ⋯로 포커스를 돌린다 · 바깥 pointerdown으로 닫힌다(리뷰 I3)", () => {
     expect(read("spotlight-stage.tsx")).toMatch(/isPaused\(\{[^}]*menuOpen[^}]*\}\)/);
     const card = read("spotlight-card.tsx");
