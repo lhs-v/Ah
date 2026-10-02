@@ -33,6 +33,15 @@ import { formatRunError, isOkRun } from "@/ops/job-runs";
 /** 60분 틱 — 데몬의 정시 깨우기 주기. partial 회차의 "다음 틱" 대기(backoff.ts — 실패 억제 1단계
  *  NOTE_RUNNER_FAIL_COOLDOWN_MS)와 값이 같다(별도 상수 — 한쪽을 바꾸면 다른 쪽은 따라오지 않는다). */
 export const JOB_TICK_MS = 60 * 60_000;
+/**
+ * 비싼 셈 잡 hasWork 캐시의 수명(브리프 B1 — 틱 주기와 분리). 종전에는 JOB_TICK_MS(60분)를 같이 써서 신호 없이 바뀐 DB
+ * (웹 경로·다른 프로세스의 쓰기)를 최대 60분 늦게 알았다. 값은 실측으로 정했다 — 2026-10-02 실 DB 읽기 전용 탐침
+ * (default_transaction_read_only, 1회 비용·3회 중앙값): enrich 13~15ms · authors 43~44ms · s2 ≈0ms(count 1문장) ·
+ * curate·cwc·github·conferences·rebuild 0ms(상수 1) — 합 58ms(콜드 ≈100ms). 1초 안쪽이라 5분: 30초 안전망 열 번에
+ * 한 번 다시 세도 데몬 부담은 무시할 수준이고, 놓친 변화의 지연 상한은 60분 → 5분이 된다. enrich의 entity_revisions
+ * 스캔·authors의 전 저자 로드가 커져 합이 1초를 넘으면 비용에 비례해 다시 정한다(status-data.ts D 스캔 도크와 같은 임계).
+ */
+export const WORK_CACHE_TTL_MS = 5 * 60_000;
 /** 잡별로 읽는 최근 행 수 — 백오프 대기에 24h 상한이 있어 연속 실패가 더 길어도 답이 같다. */
 export const RUN_FACT_ROWS = 20;
 
@@ -63,13 +72,14 @@ export function createDaemonMemory(): DaemonMemory {
  *   (a) 그 잡의 단위·회차가 돌았다 — noteStep이 그 잡의 캐시를 지운다(빈손 걸음 포함: 셈이 틀렸다는 뜻이다).
  *   (b) 이번 조립에 신호가 있다(tick·run:·paper_ready·resume — 바깥 세계가 바뀌었다는 알림. resume은 단위 억제를
  *       비워 verify 셈이 바뀐다). 신호 0건 = 30초 안전망·한 판 안의 다음 걸음이라 캐시를 쓴다.
- *   (c) 센 지 JOB_TICK_MS가 지났다 — 신호를 놓친 변화(다른 프로세스의 DB 쓰기)의 상한.
+ *   (c) 센 지 WORK_CACHE_TTL_MS(5분 — 틱 주기와 따로, 브리프 B1 실측)가 지났다 — 신호를 놓친 변화(다른 프로세스·웹
+ *       경로의 DB 쓰기)의 상한.
  * 캐시 대상은 **비싼 셈만**(재리뷰 N1·N2① — meta.cheapBacklog === false: enrich·curate·수확 6). cheapBacklog 잡
  * (note·suggest·verify.* — 싼 SQL count, 웹 표가 렌더마다 부르는 것과 같은 셈)은 상시 다시 센다: 캐시로 아낄
  * 비용이 없고, 틀린 셈(억제·재개로 바뀐 verify 대상)을 안고 갈 이유만 생긴다. 호출부가 가른다.
  */
 function workCacheFresh(c: WorkCount | undefined, hasSignals: boolean, now: Date): c is WorkCount {
-  return c != null && !hasSignals && now.getTime() - c.at.getTime() < JOB_TICK_MS;
+  return c != null && !hasSignals && now.getTime() - c.at.getTime() < WORK_CACHE_TTL_MS;
 }
 
 /** 그 잡의 링 — 없으면 만들고, 정책 상한이 바뀌었으면 최근 기록을 보존해 늘이거나 줄인다(Task 3 resize). */

@@ -14,7 +14,7 @@ import { unitCooldown, clearUnitCooldowns } from "@/jobs/runners/cooldown";
 import { todayLlmCalls } from "@/jobs/run-record";
 import {
   buildSchedulerInput, createDaemonMemory, consumeManual, noteStep, seedDailyCounter, runFactsOf,
-  pausedProviders, JOB_TICK_MS, type RunFactRow, type InputRegistry,
+  pausedProviders, JOB_TICK_MS, WORK_CACHE_TTL_MS, type RunFactRow, type InputRegistry,
 } from "@/jobs/state";
 
 const NOW = new Date("2026-09-23T03:00:00Z");
@@ -236,7 +236,12 @@ describe("buildSchedulerInput", () => {
     expect(byId(s.jobs, "github").hasWork).toBe(1);
   });
 
-  it("hasWork 캐시 — 단위 실행 뒤엔 그 잡만 다시 센다 · TTL 직전은 캐시, JOB_TICK_MS 경과면 다시 센다(재리뷰 N7)", async () => {
+  it("hasWork 캐시 수명은 틱 주기와 따로다(브리프 B1) — 5분(실측 근거는 state.ts 주석)", () => {
+    expect(WORK_CACHE_TTL_MS).toBe(5 * 60_000);
+    expect(WORK_CACHE_TTL_MS).toBeLessThan(JOB_TICK_MS);
+  });
+
+  it("hasWork 캐시 — 단위 실행 뒤엔 그 잡만 다시 센다 · TTL 직전은 캐시, WORK_CACHE_TTL_MS 경과면 다시 센다(재리뷰 N7 · 브리프 B1)", async () => {
     const db = await createTestDb();
     const mem = createDaemonMemory();
     const seen: JobId[] = [];
@@ -248,11 +253,11 @@ describe("buildSchedulerInput", () => {
     expect(seen).toContain("enrich");      // 돈 잡은 다시 센다
     expect(seen).not.toContain("curate");  // 안 돈 잡은 캐시
     seen.length = 0;
-    await buildSchedulerInput(db, mem, { now: new Date(NOW.getTime() + JOB_TICK_MS - 1), registry: reg });
+    await buildSchedulerInput(db, mem, { now: new Date(NOW.getTime() + WORK_CACHE_TTL_MS - 1), registry: reg });
     expect(seen).not.toContain("curate");  // TTL 직전(1ms 전) — 캐시
     seen.length = 0;
-    await buildSchedulerInput(db, mem, { now: new Date(NOW.getTime() + JOB_TICK_MS), registry: reg });
-    expect(seen).toContain("curate");      // 틱 경과 — 신호를 놓친 변화의 상한
+    await buildSchedulerInput(db, mem, { now: new Date(NOW.getTime() + WORK_CACHE_TTL_MS), registry: reg });
+    expect(seen).toContain("curate");      // TTL 경과 — 신호를 놓친 변화(다른 프로세스의 DB 쓰기)의 상한
   });
 
   it("hasWork 캐시 — 신호는 종류마다(run:·resume·paper_ready) 비싼 셈을 다시 센다(재리뷰 N7)", async () => {
