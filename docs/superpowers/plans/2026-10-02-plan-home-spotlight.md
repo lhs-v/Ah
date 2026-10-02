@@ -273,6 +273,8 @@ export async function loadHomeAlert(db: Db, now: Date): Promise<HomeAlert | null
 | R43 | 7 | `run.ts`는 숨긴(dismissed) 카드의 키를 가진 초안을 `scoreDrafts`에 넘기기 전에 뺀다(드묾·중앙값은 활성 카드 기준 — 스펙 §3). 숨긴 카드의 행은 그대로 남는다(upsert·expire 대상에서도 제외) |
 | R44 | 8 | `toCardViews`는 카드 한 장의 문장 조립이 던지면 그 장만 빼고 계속한다(깨진 payload 하나가 홈의 스포트라이트 전체를 비우지 않게) |
 | R45 | 4 | `institution_change`는 **결정이 바뀐 것만** 카드다: 원장 행의 `before_id`가 있고 `after_id`와 다를 때(재지정). 첫 결정(`before_id` null — 실측 47건 전부, 적재분의 밀린 승격)과 같은 기관을 다시 고른 행은 내지 않는다. R14의 "+24시간" 규칙은 이것으로 대체한다. 키는 `institution_change:<after_id>:<로컬 날짜>`로 묶어 같은 날 같은 기관으로 간 여러 raw를 한 장으로(occurredAt = 마지막 행) |
+| R46 | 6 | **방문 기록이 비어 있는 동안 거짓을 말하지 않는다**(Task 6 리뷰 I4 — 배포 직후 `entity_visits`는 비어 있어 이미 읽은 논문도 "안 열어 봄"이 된다). `unopened_hub`의 종류 낱말은 "서재의 중심 논문", 변화 값은 "서재 N편이 인용", 근거 조각은 "방문 기록 없음 · 피인용 M"(피인용 수가 없으면 "방문 기록 없음"). `author_move` payload에 `year: string \| null`(도착 연도 — 현재 소속 꼬리면 null)을 더하고 근거 조각은 "YYYY년 이동 · 서재 N편"(연도 없으면 "서재 N편") |
+| R47 | 8 | `loadScoredCards`는 **요청 시점에** 방문으로 풀린 카드를 뺀다: `unopened_hub`·`why_note`는 대상 방문 수가 1 이상이면 제외(잡이 다시 돌기 전에도 "방문 기록 없음" 카드가 남지 않게). 목록·덱 둘 다 |
 
 ---
 
