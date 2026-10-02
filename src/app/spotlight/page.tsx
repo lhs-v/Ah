@@ -1,9 +1,8 @@
 import Link from "next/link";
 import { db } from "@/db/client";
-import { loadScoredCards, toCardViews } from "@/spotlight/load";
-import { listCards, loadPrefs, loadVisits } from "@/spotlight/store";
-import { cardText } from "@/spotlight/text";
-import { FAMILY_GLYPH, KIND_IDS, KIND_META } from "@/spotlight/kinds";
+import { loadScoredWithContext, recordCountsOf, renderableText, toCardViews } from "@/spotlight/load";
+import { listCards } from "@/spotlight/store";
+import { CARD_STATUSES, FAMILY_GLYPH, KIND_IDS, KIND_META } from "@/spotlight/kinds";
 import type { Card, ScoredCard } from "@/spotlight/types";
 import { cmpStr } from "@/lib/cmp";
 import { backLabel, backTarget } from "@/app/nav-back";
@@ -23,26 +22,25 @@ function byScore(a: ScoredCard, b: ScoredCard): number {
   return b.score - a.score || b.occurredAt.getTime() - a.occurredAt.getTime() || cmpStr(a.id, b.id);
 }
 
-/** 숨긴 카드 한 줄의 재료. 문장 조립이 던지는 카드(깨진 재료)는 덱·목록과 같이 뺀다(R44) — 되살려도 그려지지 않는다. */
+/** 숨긴 카드 한 줄의 재료. 그릴 수 없는 카드(깨진 재료 — 던지든 문자열 칸이 빠졌든)는 덱·목록과 같은 판정(renderableText)으로
+ *  뺀다(R44) — 되살려도 그려지지 않는다. 대상이 문자열로 보장돼야 아래 이름순 정렬(cmpStr)도 던지지 않는다. */
 function hiddenRowOf(c: Card): (HiddenRow & { order: number }) | null {
-  try {
-    const meta = KIND_META[c.kind];
-    return { id: c.id, kindLabel: meta.label, glyph: FAMILY_GLYPH[meta.family], subject: cardText(c).subject, order: KIND_IDS.indexOf(c.kind) };
-  } catch {
-    return null;
-  }
+  const t = renderableText(c);
+  if (t == null) return null;
+  const meta = KIND_META[c.kind];
+  return { id: c.id, kindLabel: meta.label, glyph: FAMILY_GLYPH[meta.family], subject: t.subject, order: KIND_IDS.indexOf(c.kind) };
 }
 
 export default async function SpotlightPage(props: { searchParams: Promise<{ from?: string }> }) {
   // ?from= 수신(nav-back 규약) — ⌘K·홈에서 온 곳으로 1단계 복귀, 없으면 홈.
   const back = backTarget((await props.searchParams).from, "/");
   const now = new Date();
-  const [scored, visits, prefs, dismissed] = await Promise.all([
-    loadScoredCards(db, now),
-    loadVisits(db),
-    loadPrefs(db),
-    listCards(db, { statuses: ["dismissed"] }),
+  // 점수 카드·조절·방문은 한 스냅숏(loadScoredWithContext)으로. 전 상태 카드는 숨긴 카드 목록과 기록 수(초기화가 지우는 범위)용.
+  const [{ scored, visits, prefs }, everyCard] = await Promise.all([
+    loadScoredWithContext(db, now),
+    listCards(db, { statuses: [...CARD_STATUSES] }),
   ]);
+  const dismissed = everyCard.filter((c) => c.status === "dismissed");
   const ranked = [...scored].sort(byScore);
   // 화면형은 입력 순서를 지키되 깨진 장을 뺄 수 있다(R44) — 짝은 위치가 아니라 id로 맞춘다.
   const views = new Map((await toCardViews(db, ranked, visits)).map((v) => [v.id, v] as const));
@@ -63,13 +61,8 @@ export default async function SpotlightPage(props: { searchParams: Promise<{ fro
     .flatMap((c) => hiddenRowOf(c) ?? [])
     .sort((a, b) => a.order - b.order || cmpStr(a.subject, b.subject) || cmpStr(a.id, b.id))
     .map(({ id, kindLabel, glyph, subject }) => ({ id, kindLabel, glyph, subject }));
-  // 초기화가 지우는 기록의 양(활성·숨긴 카드 기준 — 만료 카드의 노출 칸도 같이 비지만 화면에 다시 서지 않는 카드다).
-  const recordCards = [...scored, ...dismissed];
-  const records = {
-    seen: recordCards.reduce((s, c) => s + c.seenCount, 0),
-    clicked: recordCards.filter((c) => c.clickedAt != null).length,
-    visited: visits.size,
-  };
+  // 초기화가 지우는 기록의 양 — 초기화(resetRecords)가 비우는 범위 그대로 전 카드(만료·방문으로 빠진 카드 포함)를 센다.
+  const records = recordCountsOf(everyCard, visits);
 
   return (
     <main style={{ maxWidth: CONTENT_MAX_W, margin: "0 auto", padding: "1rem", display: "flex", flexDirection: "column", gap: GAP.inner }}>
@@ -78,11 +71,14 @@ export default async function SpotlightPage(props: { searchParams: Promise<{ fro
         <h1 style={{ marginBottom: GAP.inner }}>
           {tFull("spotlight")} <span style={{ color: "var(--muted)" }}>{rows.length}</span>
         </h1>
-        <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>
-          홈 스포트라이트와 서재 소식이 고르는 카드 전부를 지금 점수순으로 봅니다. 점수 = 잡이 매긴 기본 점수(종류 · 크기 · 드묾 ·
-          거리 · 확인) × 지금 곱하는 요인(신선도 · 본 횟수 · 내 조절 · 안 가본 곳). 행 오른쪽 점수를 누르면 요인이 펼쳐지고, 그
-          자리에서 종류별로 덜 보기·더 보기를 정합니다 — 가중치는 학습하지 않으니 여기서 보고 조정합니다.
-        </p>
+        {/* 카드가 0장이면 설명할 행도 누를 점수도 없다 — 머리 문단을 빼고 표의 빈 상태 한 줄(잡 관리 링크)만 남긴다. */}
+        {rows.length > 0 && (
+          <p style={{ fontSize: FS[0], color: "var(--muted)", margin: 0 }}>
+            홈 스포트라이트와 서재 소식이 고르는 카드 전부를 지금 점수순으로 봅니다. 점수 = 잡이 매긴 기본 점수(종류 · 크기 · 드묾 ·
+            거리 · 확인) × 지금 곱하는 요인(신선도 · 본 횟수 · 내 조절 · 안 가본 곳). 행 오른쪽 점수를 누르면 요인이 펼쳐지고, 그
+            자리에서 종류별로 덜 보기·더 보기를 정합니다 — 가중치는 학습하지 않으니 여기서 보고 조정합니다.
+          </p>
+        )}
       </div>
       <SpotlightTable rows={rows} prefs={prefRows} hidden={hidden} records={records} now={now.getTime()} />
     </main>

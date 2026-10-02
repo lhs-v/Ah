@@ -12,14 +12,18 @@ import { seedMethodAnchor, seedTaskAnchor } from "../helpers/anchors";
 import { anchors } from "@/db/schema";
 import { hueForPosition, RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { MISSING_NAME } from "@/anchors/load";
-import { FAMILY_GLYPH, KIND_META, type KindId } from "@/spotlight/kinds";
+import { CARD_STATUSES, FAMILY_GLYPH, KIND_META, type KindId } from "@/spotlight/kinds";
 import type { Card, PayloadOf, ScoredDraft } from "@/spotlight/types";
 import {
-  bumpPref, bumpVisit, listCards, loadVisits, markClicked, setCardStatus, upsertCards,
+  bumpPref, bumpVisit, expireMissing, listCards, loadPrefs, loadVisits, markClicked, markSeen, resetRecords, setCardStatus, upsertCards,
 } from "@/spotlight/store";
 import { buildDeck, buildFeed, dwellMs, DECK_MAX } from "@/spotlight/select";
 import { cardChars, cardText } from "@/spotlight/text";
-import { loadDeck, loadFeed, loadHomeSpotlight, loadScoredCards, toCardViews } from "@/spotlight/load";
+import * as store from "@/spotlight/store";
+import * as anchorStore from "@/anchors/store";
+import {
+  loadDeck, loadFeed, loadHomeSpotlight, loadScoredCards, loadScoredWithContext, recordCountsOf, renderableText, toCardViews,
+} from "@/spotlight/load";
 
 const NOW = new Date("2026-10-02T09:00:00Z");
 
@@ -169,6 +173,78 @@ describe("toCardViews — 화면형 조립", () => {
       warn.mockRestore();
     }
   });
+
+  it("R44 — 문자열 칸이 빠진 재료(빈틈인데 title 없음)도 그 장만 빠진다 — 문장 조립은 통과해도 뷰 조립 전체가 격리된다", async () => {
+    const db = await createTestDb();
+    const c = await seedFour(db);
+    // cardText는 subject: undefined로 통과하고 장당 시간(cardChars)이 던지던 모양.
+    const hollow = draft("gap", { citedBy: 4 } as never, { subjectKind: "external", subjectId: null, baseScore: 5 });
+    await upsertCards(db, [hollow], NOW);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const scored = await loadScoredCards(db, NOW);
+      const views = await toCardViews(db, scored, new Map());
+      expect(views.map((v) => v.id)).toEqual(scored.filter((s) => s.key !== hollow.key).map((s) => s.id));
+      expect((await loadDeck(db, NOW, rng()))[0].id).toBe(c.merge.id);
+      expect((await loadFeed(db, NOW)).length).toBe(4);
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe("renderableText — 그릴 수 있는 문장인가(R44 · /spotlight 숨긴 카드도 같은 판정)", () => {
+  it("대상·변화 값이 문자열이 아니거나 대상이 빈 문자열이면 null · 근거 조각은 빈 문자열 허용 · 문장 조립이 던져도 null", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ok = renderableText({ kind: "gap", payload: { title: "Outside", citedBy: 4 } });
+    expect(ok).toEqual(cardText({ kind: "gap", payload: { title: "Outside", citedBy: 4 } }));
+    expect(renderableText({ kind: "gap", payload: { citedBy: 4 } as never })).toBeNull(); // 대상 undefined
+    expect(renderableText({ kind: "gap", payload: { title: "", citedBy: 4 } })).toBeNull(); // 대상 빈 문자열
+    expect(renderableText({ kind: "gap", payload: { title: 7, citedBy: 4 } as never })).toBeNull(); // 대상이 숫자
+    expect(renderableText({ kind: "citation_surge", payload: { title: "Broken" } as never })).toBeNull(); // 조립이 던진다
+    // 근거 조각 빈 문자열은 정상(R40 — venue_rank 서재 인용 0).
+    const venue = renderableText({ kind: "venue_rank", payload: { title: "Paper", line: "#3 → #1", citedInLibrary: 0 } });
+    expect(venue?.reason).toBe("");
+    vi.mocked(console.warn).mockRestore();
+  });
+
+  it("숨긴 카드 — 재료가 깨진 dismissed 행도 null로 걸러진다(/spotlight hiddenRowOf가 이것만 쓴다)", async () => {
+    const db = await createTestDb();
+    const fine = draft("gap", { title: "Outside", citedBy: 4 }, { subjectKind: "external", subjectId: null });
+    const hollow = draft("gap", { citedBy: 4 } as never, { subjectKind: "external", subjectId: null });
+    await upsertCards(db, [fine, hollow], NOW);
+    for (const c of await listCards(db)) await setCardStatus(db, c.id, "dismissed");
+    const hidden = await listCards(db, { statuses: ["dismissed"] });
+    expect(hidden.length).toBe(2);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const subjects = hidden.map((c) => renderableText(c)?.subject ?? null);
+    warn.mockRestore();
+    expect(subjects.filter((x) => x != null)).toEqual(["Outside"]);
+    expect(subjects.length).toBe(2);
+  });
+});
+
+describe("recordCountsOf — /spotlight 기록 수 = 초기화가 지우는 범위", () => {
+  it("만료·숨긴·방문으로 빠진 카드의 노출·클릭도 센다 · 초기화 뒤에는 0", async () => {
+    const db = await createTestDb();
+    const c = await seedFour(db);
+    const old = draft("citation_milestone", { title: "Old", threshold: 1000, to: 1012 });
+    await upsertCards(db, [old], NOW);
+    const oldId = (await listCards(db)).find((x) => x.key === old.key)!.id;
+    await markSeen(db, [oldId, c.hub.id, c.merge.id], NOW);
+    await markClicked(db, oldId, NOW);
+    await expireMissing(db, [], ["citation_milestone"], NOW); // 만료 — 활성 목록에서 빠진다
+    await bumpVisit(db, "paper", c.hub.subjectId!, NOW); // 서재의 중심 논문 — 방문으로 풀려 점수 카드에서 빠진다(R47)
+    await setCardStatus(db, c.merge.id, "dismissed");
+    const every = await listCards(db, { statuses: [...CARD_STATUSES] });
+    const visits = await loadVisits(db);
+    expect(recordCountsOf(every, visits)).toEqual({ seen: 3, clicked: 1, visited: 1 });
+    // 점수 카드(활성 — 풀린 것 제외)만 세면 세 노출이 전부 사라진다 — 그래서 전 상태를 넘긴다.
+    expect(recordCountsOf((await loadScoredWithContext(db, NOW)).scored, visits).seen).toBe(0);
+    await resetRecords(db);
+    expect(recordCountsOf(await listCards(db, { statuses: [...CARD_STATUSES] }), await loadVisits(db))).toEqual({ seen: 0, clicked: 0, visited: 0 });
+  });
 });
 
 describe("loadDeck · loadFeed · loadHomeSpotlight", () => {
@@ -188,7 +264,36 @@ describe("loadDeck · loadFeed · loadHomeSpotlight", () => {
     expect((await loadFeed(db, NOW)).map((v) => v.id)).toEqual(buildFeed(await loadScoredCards(db, NOW)).map((s) => s.id));
   });
 
-  it("loadHomeSpotlight — 한 번 읽어 loadDeck·loadFeed와 같은 결과", async () => {
+  it("loadScoredWithContext — 점수 카드와 같은 스냅숏의 조절·방문을 함께 · loadScoredCards는 그 scored", async () => {
+    const db = await createTestDb();
+    const c = await seedFour(db);
+    await bumpPref(db, "gap", "less");
+    await bumpVisit(db, "paper", c.surge.subjectId!, NOW);
+    const ctx = await loadScoredWithContext(db, NOW);
+    expect(ctx.prefs).toEqual(await loadPrefs(db));
+    expect(ctx.visits).toEqual(await loadVisits(db));
+    expect(ctx.scored).toEqual(await loadScoredCards(db, NOW));
+  });
+
+  it("loadHomeSpotlight — 카드·조절·방문 표를 한 번씩만 읽고 앵커는 얇은 읽기(정의 임베딩 없이)로 푼다", async () => {
+    const db = await createTestDb();
+    const task = await seedTaskAnchor(db, { slug: "reasoning", name: "Reasoning", paperIds: [] });
+    await upsertCards(db, [draft("citation_surge", { title: "T", from: 1, to: 2, citedInLibrary: 0 }, { anchorKey: task.anchorId })], NOW);
+    const spies = [vi.spyOn(store, "listCards"), vi.spyOn(store, "loadPrefs"), vi.spyOn(store, "loadVisits")];
+    const full = vi.spyOn(anchorStore, "listAnchors");
+    const slots = vi.spyOn(anchorStore, "listAnchorSlots");
+    try {
+      const home = await loadHomeSpotlight(db, NOW, rng());
+      expect(home.deck[0].anchor).toEqual({ name: "Reasoning", hue: hueForPosition(0) });
+      for (const s of spies) expect(s).toHaveBeenCalledTimes(1);
+      expect(full).not.toHaveBeenCalled();
+      expect(slots).toHaveBeenCalledTimes(1);
+    } finally {
+      for (const s of [...spies, full, slots]) s.mockRestore();
+    }
+  });
+
+  it("loadHomeSpotlight — loadDeck·loadFeed와 같은 결과", async () => {
     const db = await createTestDb();
     const c = await seedFour(db);
     await bumpVisit(db, "paper", c.surge.subjectId!, NOW);

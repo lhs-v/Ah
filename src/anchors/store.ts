@@ -1,6 +1,6 @@
 /**
- * anchors 표의 **유일한 쓰기 입구**(스펙 §2·§3 · A1·A10) — 서버 전용(DB). "use client" 파일은 import하지 않는다.
- * anchors에 쓰는 코드는 이 파일에만 있다. 큐레이터 병합·폐기(T4 apply·revert·proposals)도, 큐레이션 회차 ①의 태스크 정의
+ * anchors 표의 **유일한 입구**(스펙 §2·§3 · A1·A10) — 서버 전용(DB). "use client" 파일은 import하지 않는다.
+ * anchors에 쓰는 코드는 이 파일에만 있다. 읽기도 여기 두 벌(listAnchors 전 칸 · listAnchorSlots 자리 칸만)을 거친다. 큐레이터 병합·폐기(T4 apply·revert·proposals)도, 큐레이션 회차 ①의 태스크 정의
  * 임베딩 채움(T4 refreshTaskAnchorDefs → setTaskAnchorDef)도 이 파일의 함수를 거친다. 다른 파일이 db.update(anchors)를
  * 직접 부르면 아래 불변식을 우회하게 된다.
  *
@@ -22,6 +22,14 @@ export type AddAnchorResult = { ok: true; row: AnchorRow } | { ok: false; reason
 
 export async function listAnchors(db: Db): Promise<AnchorRow[]> {
   return db.select().from(anchors).orderBy(asc(anchors.position), asc(anchors.id));
+}
+
+/** 앵커 자리(이름·색 풀이에 드는 칸만) — listAnchors와 같은 순서. 정의 임베딩(def_vector)을 싣지 않는 얇은 읽기라
+ *  요청마다 부르는 화면(홈 스포트라이트 — spotlight/load.ts)이 쓴다. */
+export type AnchorSlot = Pick<AnchorRow, "id" | "kind" | "entityId" | "position">;
+export async function listAnchorSlots(db: Db): Promise<AnchorSlot[]> {
+  return db.select({ id: anchors.id, kind: anchors.kind, entityId: anchors.entityId, position: anchors.position })
+    .from(anchors).orderBy(asc(anchors.position), asc(anchors.id));
 }
 
 /** 개념은 활성(active)만 본다. merged·discarded·pending은 앵커가 될 수 없다. 태스크에는 status가 없다. */

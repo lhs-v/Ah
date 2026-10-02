@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { anchors, methods, tasks } from "@/db/schema";
 import { createTestDb, type TestDb } from "../helpers/db";
 import {
-  addAnchor, dropAnchorEntity, listAnchors, moveAnchorEntity, removeAnchor, reorderAnchors, setTaskAnchorDef,
+  addAnchor, dropAnchorEntity, listAnchorSlots, listAnchors, moveAnchorEntity, removeAnchor, reorderAnchors, setTaskAnchorDef,
 } from "@/anchors/store";
 
 async function seed(db: TestDb, n: number) {
@@ -103,5 +103,18 @@ describe("anchors 저장소", () => {
     const t = await seed(db, 2);
     await db.insert(anchors).values([{ kind: "task", entityId: t[0], position: 1 }, { kind: "task", entityId: t[1], position: 0 }]);
     expect(await shape(db)).toEqual([[t[1], 0], [t[0], 1]]);
+  });
+
+  it("listAnchorSlots — id·kind·entityId·position만(정의 임베딩 없이) · listAnchors와 같은 순서", async () => {
+    const db = await createTestDb();
+    const t = await seed(db, 2);
+    const [a] = await db.insert(anchors).values({ kind: "task", entityId: t[0], position: 1, defVector: [0.1, 0.2], defModel: "m" }).returning();
+    const [b] = await db.insert(anchors).values({ kind: "task", entityId: t[1], position: 0 }).returning();
+    const slots = await listAnchorSlots(db);
+    expect(slots).toEqual([
+      { id: b.id, kind: "task", entityId: t[1], position: 0 },
+      { id: a.id, kind: "task", entityId: t[0], position: 1 },
+    ]);
+    expect(slots.map((s) => s.id)).toEqual((await listAnchors(db)).map((r) => r.id));
   });
 });

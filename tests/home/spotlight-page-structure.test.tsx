@@ -57,13 +57,14 @@ const NO_RECORDS = { seen: 0, clicked: 0, visited: 0 };
 
 describe("/spotlight 페이지 구조", () => {
   const src = read("src/app/spotlight/page.tsx");
-  it("서버 컴포넌트 · force-dynamic · 로더 넷 · 제목은 terms 한 벌 · 표는 SpotlightTable", () => {
+  it("서버 컴포넌트 · force-dynamic · 로더 둘(점수 카드+조절·방문 한 스냅숏 · 전 상태 카드) · 제목은 terms 한 벌 · 표는 SpotlightTable", () => {
     expect(src.trimStart().startsWith('"use client"')).toBe(false);
     expect(src).toContain('export const dynamic = "force-dynamic"');
-    expect(src).toContain("loadScoredCards(db, now)");
-    expect(src).toContain("loadVisits(db)");
-    expect(src).toContain("loadPrefs(db)");
-    expect(src).toContain('listCards(db, { statuses: ["dismissed"] })');
+    expect(src).toContain("loadScoredWithContext(db, now)");
+    // 조절·방문을 따로 다시 읽지 않는다(M1 — 같은 표 두 번).
+    expect(src).not.toContain("loadVisits(");
+    expect(src).not.toContain("loadPrefs(");
+    expect(src).toContain("listCards(db, { statuses: [...CARD_STATUSES] })");
     expect(src).toContain("toCardViews(db, ranked, visits)");
     expect(src).toContain('tFull("spotlight")');
     expect(src).toContain("<SpotlightTable");
@@ -72,6 +73,14 @@ describe("/spotlight 페이지 구조", () => {
   it("숨긴 카드는 종류 → 대상 이름순(R36 — updated_at은 잡이 덮어써 '최근에 숨긴 순서'가 아니다)", () => {
     expect(src).not.toContain("updatedAt");
     expect(src).toContain("cmpStr(a.subject, b.subject)");
+  });
+  it("숨긴 카드 줄은 덱·목록과 같은 판정(renderableText — R44)으로 깨진 장을 뺀다 · 기록 수는 전 상태 카드로(초기화 범위)", () => {
+    expect(src).toContain("renderableText(c)");
+    expect(src).not.toContain(" cardText(");
+    expect(src).toContain("recordCountsOf(everyCard, visits)");
+  });
+  it("카드 0장이면 머리 문단(조작 안내)을 그리지 않는다 — 빈 상태 한 줄만", () => {
+    expect(src).toMatch(/rows\.length > 0 && \(\s*<p/);
   });
   it("⌘K 페이지 항목", () => {
     expect(read("src/app/api/palette/route.ts")).toContain('href: "/spotlight"');
