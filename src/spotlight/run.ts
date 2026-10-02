@@ -29,7 +29,7 @@ import { buildCollectCtx, type CollectCtx, type Collector } from "@/spotlight/co
 import { definitionRevisionRows } from "@/spotlight/collectors/library";
 import { filterDrafts } from "@/spotlight/filters";
 import type { KindId } from "@/spotlight/kinds";
-import { isExpired, scoreDrafts } from "@/spotlight/score";
+import { halfLifeOf, isExpired, scoreDrafts } from "@/spotlight/score";
 import { expireMissing, listCards, purgeExpired, upsertCards, visitKey } from "@/spotlight/store";
 import type { CardDraft } from "@/spotlight/types";
 
@@ -113,7 +113,13 @@ export async function runSpotlight(
   // 닫기는 숨김을 빼기 **전** 거르기 통과 키로 — 사실이 살아 있는 숨긴 카드는 그대로, 사라진(또는 만료 문턱 아래로 늙은)
   // 숨긴 카드는 닫는다(숨김은 사실이 살아 있는 동안만 뜻이 있다 — store 불변식 ②). 숨긴 키는 active 행이 아니므로 active
   // 쪽 판정은 저장한 키(scored)로 넘긴 것과 같다.
-  const expired = await expireMissing(db, kept.map((d) => d.key), [...judged], now, { includeDismissed: true });
+  // 숨긴 카드를 닫는 것은 **반감기가 있는 종류**(사건 — 키가 그 사건의 것이라 다시 나오지 않는다)뿐이다. 발견·내 기록 갈래는
+  // 상위 N의 경계에서 한 회차 빠졌다 다시 나올 수 있는데, 닫았다가 되살리면 숨김이 풀려 "그만 보기"한 카드가 돌아온다.
+  const keepKeys = kept.map((d) => d.key);
+  const events = [...judged].filter((k) => halfLifeOf(k) !== null);
+  const standing = [...judged].filter((k) => halfLifeOf(k) === null);
+  const expired = (await expireMissing(db, keepKeys, events, now, { includeDismissed: true }))
+    + (await expireMissing(db, keepKeys, standing, now));
   const purged = await purgeExpired(db, new Date(now.getTime() - EXPIRED_KEEP_DAYS * DAY_MS));
   if (purged > 0) deps.log?.(`스포트라이트 만료 카드 ${purged}장 정리(${EXPIRED_KEEP_DAYS}일 경과)`);
   return { collected: drafts.length, kept: scored.length, inserted, updated, expired, failedCollectors };

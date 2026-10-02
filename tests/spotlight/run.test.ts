@@ -140,6 +140,19 @@ describe("runSpotlight — 한 회차", () => {
     expect(status).toEqual({ [A.key]: "dismissed", [B.key]: "expired", [C.key]: "dismissed" });
   });
 
+  it("숨긴 카드 — 감쇠 없는 종류(발견·내 기록)는 한 회차 빠져도 닫지 않는다(되살아나며 숨김이 풀리지 않게)", async () => {
+    const db = await createTestDb();
+    const G = draft("gap:g", "gap");
+    await runSpotlight(db, { now: NOW, collectors: [fixed("gap", ["gap"], [G])] });
+    for (const c of await listCards(db)) await setCardStatus(db, c.id, "dismissed");
+    // 상위 N의 경계에서 이번 회차에는 빠졌다 → 숨김 유지
+    await runSpotlight(db, { now: NOW, collectors: [fixed("gap", ["gap"], [])] });
+    // 다음 회차에 다시 나와도 숨긴 채다(active로 되살아나지 않는다)
+    await runSpotlight(db, { now: NOW, collectors: [fixed("gap", ["gap"], [G])] });
+    const status = Object.fromEntries((await listCards(db, { statuses: ["active", "expired", "dismissed"] })).map((c) => [c.key, c.status]));
+    expect(status).toEqual({ [G.key]: "dismissed" });
+  });
+
   it("숨긴 카드의 사실이 만료 문턱 아래로 늙으면(초안은 나와도 거르기에서 빠진다) 닫는다", async () => {
     const db = await createTestDb();
     const fresh = draft("citation_surge:c:1", "citation_surge");
