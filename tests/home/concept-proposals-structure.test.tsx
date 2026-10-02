@@ -4,7 +4,7 @@
  *
  * ① 페이지 구조: 서버 컴포넌트·force-dynamic·제안 로더·curate 마지막 회차(잡 표 "마지막"과 같은 재료 — 종결 회차)·제목 terms 한 벌.
  * ② 제안 카드 이사: 옛 경로(/status/jobs/curate-proposals.tsx) 없음 · 새 파일은 같은 두 라우트를 부른다 · 클라 번들 규율.
- * ③ 빈 상태: 무엇이 올라오는지 + /concepts로 돌아가는 링크(막다른 화면 금지) · 마지막 회차 실패는 실패라고.
+ * ③ 빈 상태: 한 줄 + /concepts로 돌아가는 링크(막다른 화면 금지 — "무엇이 올라오나"는 머리 한 곳) · 마지막 회차 실패는 실패라고.
  * ④ 진입점: /status/jobs #curate는 한 줄(앵커 id 유지) · /status 대기열은 "개념 정리" 묶음 · ⌘K · 옛 딥링크 grep 0.
  */
 import { describe, it, expect } from "vitest";
@@ -83,10 +83,15 @@ describe("제안 카드 이사(/status/jobs → /concepts/proposals)", () => {
 });
 
 describe("CurateProposals 렌더", () => {
-  it("0건 — 무엇이 올라오는지 + /concepts로 돌아가는 링크(막다른 화면 금지)", () => {
+  it("0건 — 한 줄 + /concepts로 돌아가는 링크(막다른 화면 금지) · '무엇이 올라오나' 설명은 페이지 머리 한 곳(두 번 말하지 않는다)", () => {
     const html = wrap(<CurateProposals proposals={[]} lastRun={null} />);
-    expect(html).toContain("분리·폐기");
+    expect(html).toContain("판단을 기다리는 제안이 없습니다");
+    expect(html).not.toContain("분리·폐기");
+    expect(html).not.toContain("안전장치");
     expect(html).toContain('href="/concepts"');
+    const page = read("src/app/concepts/proposals/page.tsx");
+    expect(page).toContain("분리·폐기");
+    expect(page).toContain("변경 이력&quot;에서 되돌릴 수"); // 빈 상태에서 옮겨 온 "나머지는 자동 — 변경 이력에서 되돌림"
     expect(html).toContain("아직 큐레이션 회차가 없습니다");
   });
   it("마지막 회차가 실패면 실패라고 · 개념명 링크의 ?from은 이 화면", () => {

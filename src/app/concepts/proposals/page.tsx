@@ -38,8 +38,9 @@ export default async function ConceptProposalsPage(props: { searchParams: Promis
           <span style={{ color: proposals.length > 0 ? "var(--accent-gold)" : "var(--ok)" }}>{proposals.length}</span>
         </h1>
         <p style={{ fontSize: 13, color: "var(--muted)", marginTop: 0 }}>
-          큐레이터가 개념을 정리하다 자동으로 확정하지 못한 것을 사람이 판단합니다 — 분리·폐기는 늘 여기로, 병합·개명은 안전장치에
-          걸렸을 때만. 논문을 한 장씩 넘기는 운영 덱과는 따로 봅니다.
+          큐레이터가 개념을 정리하다 자동으로 확정하지 못한 것을 사람이 판단합니다 — 분리·폐기는 늘 여기로, 병합·개명은 안전장치(사용자가
+          손댄 개념·CWC 개념끼리)에 걸렸을 때만. 나머지 병합·개명은 자동으로 적용되고 개념 페이지 &quot;변경 이력&quot;에서 되돌릴 수
+          있습니다. 논문을 한 장씩 넘기는 운영 덱과는 따로 봅니다. 30초마다 새로 고칩니다.
         </p>
       </div>
       <CurateProposals
