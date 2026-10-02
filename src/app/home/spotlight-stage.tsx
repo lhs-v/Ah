@@ -5,12 +5,14 @@
  * 서재 소식 목록(SpotlightList)을 한 덩어리로 그린다: 목록 = 지금 도는 덱을 재생 순서대로(SP9)라 둘이 같은 덱 상태를 보고,
  * 목록이 "지금 떠 있는 카드"를 표시한다(요소 11 · 근접 = 한 묶음). 덱을 갈아 끼우면 목록도 함께 바뀐다.
  *
- * 여기 있는 것은 배선뿐이다 — 시계(requestAnimationFrame)·문서 가시성·matchMedia·localStorage·API 호출.
+ * 여기 있는 것은 배선뿐이다 — 장당 시간 타이머(setTimeout)·문서 가시성·matchMedia·localStorage·API 호출.
  * "다음은 몇 번째인가 · 지금 멈춰야 하나 · 이 카드를 노출로 셀까"의 규칙은 spotlight-rotation.ts(순수, 테스트 대상)에 있다.
  *
- *   회전   장당 card.dwellMs(서버 dwellMs — 글자 수로 6~12초). 진행 막대는 ref로 폭만 바꾼다(프레임마다 렌더하지 않게).
- *   멈춤   마우스 올림 · 키보드 포커스(:focus-visible) · 탭 숨김 · 페이드 중 · ⋯ 메뉴 열림. 이전·다음으로 넘기면 자동 전환이 꺼지고
- *          재생 버튼으로 다시 켠다. 줄인 움직임 · 단일 열(TWO_COL_MIN_W 미만) · 1장은 처음부터 정지.
+ *   회전   장당 card.dwellMs(서버 dwellMs — 글자 수로 6~12초). 화면에 시간 막대는 없다(사용자 — "재촉하는 느낌"). 멈췄다
+ *          풀리면 남은 시간만 기다린다(경과는 ref에 쌓는다).
+ *   멈춤   마우스 올림 · 키보드 포커스(:focus-visible) · 탭 숨김 · 페이드 중 · ⋯ 메뉴 열림. 멈춤/재생 버튼은 없다(사용자 —
+ *          "호버하면 멈춘다"). 이전·다음으로 넘겨도 자동 전환은 그대로이고 넘긴 카드의 장당 시간을 처음부터 센다. 자동 전환
+ *          여부는 환경 하나(autoRotates — 줄인 움직임 · 단일 열(TWO_COL_MIN_W 미만) · 1장이면 없음, 수동 넘기기만).
  *   넘기기 페이드(75ms) 안에 이어 누른 넘기기는 대기 목표(ref)에서 이어서 센다(chainStep — 연속 "다음"이 한 칸에 멈추지 않게).
  *   덱 끝  마지막 장의 노출 기록이 나간 뒤(po:nolog면 같은 문턱 뒤) 다음 덱을 미리 받아 두고(GET /api/spotlight/deck → { deck }),
  *          한 바퀴 돌아 첫 장으로 갈 때 바꾼다 — 기록보다 먼저 받으면 서버가 그 장을 안 본 카드로 채점해 다음 덱 첫 장으로 다시
@@ -39,8 +41,8 @@ import { GAP, TWO_COL_MIN_W } from "./home-scale";
 import SpotlightCard from "./spotlight-card";
 import SpotlightList from "./spotlight-list";
 import {
-  FADE_OUT_MS, FEEDBACK_NOTE_MS, SEEN_VISIBLE_RATIO, adoptServerDeck, chainStep, deckOnWrap, dropCard, feedbackNote, isPaused,
-  liveMode, progressOf, restoreCard, seenPlan, stageEmpty, startsPlaying, takeUnseen,
+  FADE_OUT_MS, FEEDBACK_NOTE_MS, SEEN_VISIBLE_RATIO, adoptServerDeck, autoRotates, chainStep, deckOnWrap, dropCard, feedbackNote,
+  isPaused, liveMode, restoreCard, seenPlan, stageEmpty, takeUnseen,
   type FeedbackNote, type MenuAction, type PendingStep,
 } from "./spotlight-rotation";
 
@@ -71,13 +73,13 @@ function sendClick(cardId: string): void {
 export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[] }) {
   const [deck, setDeck] = useState(initialDeck);
   const [index, setIndex] = useState(0);
-  // 서버 렌더는 "켜짐"으로 그린다(1장이면 꺼짐). 줄인 움직임·단일 열은 마운트 직후 끈다 — 서버는 그 둘을 모른다.
-  const [playing, setPlaying] = useState(initialDeck.length > 1);
   const [hover, setHover] = useState(false);
   const [focusVisible, setFocusVisible] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [fade, setFade] = useState<"in" | "out">("in");
+  // 환경(autoRotates 재료) — 서버 렌더는 "움직임 허용 · 2단"으로 그리고(서버는 둘 다 모른다) 마운트 직후·바뀔 때 맞춘다.
   const [reduced, setReduced] = useState(false);
+  const [twoColumn, setTwoColumn] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [now, setNow] = useState<number | null>(null);
   // 조절 결과 한 줄 — 어느 카드의 것인가로 쥔다(카드가 바뀌면 저절로 안 보인다).
@@ -86,8 +88,10 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
   const [inView, setInView] = useState(false);
   const regionRef = useRef<HTMLDivElement>(null);
 
+  // 지금 카드에서 흐른 시간(멈춘 동안은 쌓지 않는다). 다시 세기 시작한 횟수(epoch)로, 넘긴 뒤 늦게 도는 타이머 정리가
+  // 옛 카드의 경과를 새 카드에 더하지 않게 한다.
   const elapsedRef = useRef(0);
-  const progressRef = useRef<HTMLDivElement>(null);
+  const epochRef = useRef(0);
   const sentRef = useRef(new Set<string>());
   const nextDeckRef = useRef<CardView[] | null>(null);
   // 덱을 갈아 끼운 횟수 — 늦게 도착한 미리 받기 응답이 이미 지나간 바퀴의 덱 자리에 들어앉지 않게 요청 때 값과 맞춰 본다.
@@ -98,7 +102,6 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
   // 페이드 중 대기하는 넘기기 목표(chainStep) — 타이머가 끝날 때 이 값으로 간다.
   const pendingRef = useRef<PendingStep | null>(null);
   const noteTimerRef = useRef<number | undefined>(undefined);
-  const initialSizeRef = useRef(initialDeck.length);
   const router = useRouter();
   // 아직 응답이 오지 않은 그만 보기 저장 — 무대가 다 비면 이것들을 기다린 뒤 서버에 다시 그리게 한다(머리 주석 "다 빠짐").
   const dismissSavesRef = useRef<Promise<{ ok: boolean }>[]>([]);
@@ -111,7 +114,8 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
   const card = size > 0 ? deck[at] : null;
   const cardId = card?.id ?? null;
   const dwell = card?.dwellMs ?? 0;
-  const paused = isPaused({ playing, hover, focusVisible, hidden, fading: fade === "out", menuOpen });
+  const auto = autoRotates({ reducedMotion: reduced, twoColumn, deckSize: size });
+  const paused = isPaused({ auto, hover, focusVisible, hidden, fading: fade === "out", menuOpen });
 
   // 덱이 다 빠졌다 — 진행 중인 그만 보기 저장이 다 성공한 뒤 한 번만 서버에 다시 그리게 한다(머리 주석 "다 빠짐").
   const empty = stageEmpty(deck);
@@ -134,17 +138,24 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
     latestRef.current = { deck, at, cardId };
   });
 
-  // 마운트: 환경 판정 + 탭 가시성 + 상대 시각 기준.
+  // 마운트: 환경 판정(바뀌면 따라간다 — 켜고 끄는 버튼이 없으니 창을 넓히면 자동 전환이 살아나야 한다) + 탭 가시성 + 상대 시각 기준.
   useEffect(() => {
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const twoColumn = window.matchMedia(`(min-width: ${TWO_COL_MIN_W}px)`).matches;
-    setReduced(reducedMotion);
-    if (!startsPlaying({ reducedMotion, twoColumn, deckSize: initialSizeRef.current })) setPlaying(false);
+    const rm = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const tc = window.matchMedia(`(min-width: ${TWO_COL_MIN_W}px)`);
+    const onMedia = () => {
+      setReduced(rm.matches);
+      setTwoColumn(tc.matches);
+    };
+    onMedia();
+    rm.addEventListener("change", onMedia);
+    tc.addEventListener("change", onMedia);
     setNow(Date.now());
     const onVisibility = () => setHidden(document.hidden);
     onVisibility();
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
+      rm.removeEventListener("change", onMedia);
+      tc.removeEventListener("change", onMedia);
       document.removeEventListener("visibilitychange", onVisibility);
       window.clearTimeout(fadeTimerRef.current);
       window.clearTimeout(noteTimerRef.current);
@@ -170,9 +181,10 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
     return () => io.disconnect();
   }, [hasCard]);
 
-  const resetProgress = () => {
+  /** 장당 시간을 처음부터 — 넘기기·덱 교체·그만 보기 때. */
+  const resetElapsed = () => {
     elapsedRef.current = 0;
-    if (progressRef.current) progressRef.current.style.width = "0%";
+    epochRef.current += 1;
   };
 
   /** 진행 중인 페이드와 대기 목표를 버린다 — 늦게 도는 전환이 바뀐 덱의 자리를 옛 덱 기준으로 덮어쓰지 않게. */
@@ -184,33 +196,28 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
   };
 
   // 서버가 새 덱을 주었다(refresh — 머리 주석 "다 빠짐") — 무대가 비어 있을 때만 받는다(adoptServerDeck). 회전 중인 덱은
-  // 갈아엎지 않는다. 받으면 새 덱의 첫 장부터, 자동 전환은 처음 마운트와 같은 판정으로 다시 정한다.
+  // 갈아엎지 않는다. 받으면 새 덱의 첫 장부터(자동 전환 여부는 새 덱 크기로 autoRotates가 매 렌더 정한다).
   useEffect(() => {
     if (initialDeck === propsDeckRef.current) return;
     propsDeckRef.current = initialDeck;
     const next = adoptServerDeck(latestRef.current.deck, initialDeck, hiddenRef.current);
     if (next == null) return;
     cancelFade();
-    resetProgress();
+    resetElapsed();
     nextDeckRef.current = null;
     deckGenRef.current += 1;
     refreshedRef.current = false; // 이 덱도 다 빠지면 다시 한 번 서버에 그리게 한다
     setDeck(next);
     setIndex(0);
-    setPlaying(startsPlaying({
-      reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-      twoColumn: window.matchMedia(`(min-width: ${TWO_COL_MIN_W}px)`).matches,
-      deckSize: next.length,
-    }));
   }, [initialDeck]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** 한 칸 넘긴다. manual(이전·다음 버튼·화살표)이면 자동 전환을 끈다(스펙 §4 — 재생 버튼으로 다시 켠다).
+  /** 한 칸 넘긴다(장당 시간 끝 · 이전·다음 버튼 · 좌우 화살표). 수동으로 넘겨도 자동 전환은 끄지 않는다(다시 켤 버튼이
+   *  없다 — 스펙 §4) — 넘긴 카드의 장당 시간을 처음부터 센다.
    *  페이드 중에 또 누르면 대기 목표만 옮기고 타이머는 다시 걸지 않는다 — 끝나는 순간 그 목표로 간다(길게 눌러도 진행). */
   const go = useCallback(
-    (delta: 1 | -1, manual: boolean) => {
+    (delta: 1 | -1) => {
       if (size < 2) return;
-      if (manual) setPlaying(false);
-      resetProgress();
+      resetElapsed();
       pendingRef.current = chainStep(pendingRef.current, at, delta, size);
       const apply = () => {
         fadeTimerRef.current = undefined;
@@ -246,25 +253,19 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
     goRef.current = go;
   });
 
-  // 시계 — 멈추면 elapsed가 그 자리에 선다(벗어나면 이어서). 페이드가 끝나면 paused가 풀려 새 카드의 시계가 0부터 돈다.
+  // 장당 시간 — 남은 시간만큼 타이머 하나. 멈추면(정리) 흐른 시간을 elapsed에 쌓고, 풀리면 남은 시간만 기다린다(이어서).
+  // 넘기면 resetElapsed가 epoch을 올려 이 정리가 옛 카드의 경과를 쌓지 않는다 → 페이드가 끝나 paused가 풀리면 새 카드는 0부터.
+  // 장당 시간이 0 이하(잘못된 값)면 바로 넘긴다 — 멈춰 선 채 남지 않게. paused에는 "자동 없음"(autoRotates — 1장 포함)이 들어 있다.
   useEffect(() => {
-    if (paused || size < 2) return;
-    let raf = 0;
-    let last = performance.now();
-    const tick = (t: number) => {
-      elapsedRef.current += Math.max(0, t - last); // rAF 시각이 시작 시각보다 앞설 수 있다 — 거꾸로 가지 않게
-      last = t;
-      const p = progressOf(elapsedRef.current, dwell);
-      if (progressRef.current) progressRef.current.style.width = `${p * 100}%`;
-      if (p >= 1) {
-        go(1, false);
-        return;
-      }
-      raf = requestAnimationFrame(tick);
+    if (paused) return;
+    const epoch = epochRef.current;
+    const started = performance.now();
+    const t = window.setTimeout(() => go(1), Math.max(0, dwell - elapsedRef.current));
+    return () => {
+      window.clearTimeout(t);
+      if (epochRef.current === epoch) elapsedRef.current += Math.max(0, performance.now() - started);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [paused, size, dwell, go]);
+  }, [paused, dwell, go]);
 
   // 노출 기록 → (마지막 장이면) 다음 덱 미리 받기 — 탭이 보이고 카드가 뷰포트 안에 보이는 상태로 SEEN_MIN_MS. 카드가 바뀌거나
   // 탭이 숨거나 카드가 화면 밖으로 나가면 타이머를 버린다. 노출은 한 방문에 카드당 한 번. 미리 받기는 노출 기록의 응답 뒤에
@@ -317,7 +318,7 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
         hiddenRef.current.add(id);
         if (nextDeckRef.current) nextDeckRef.current = nextDeckRef.current.filter((c) => c.id !== id);
         const next = dropCard(deck, at, id);
-        resetProgress();
+        resetElapsed();
         setDeck(next.deck);
         setIndex(next.index);
         void saved.then((r) => {
@@ -326,7 +327,7 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
           hiddenRef.current.delete(id);
           const back = restoreCard(latestRef.current.deck, latestRef.current.at, removed);
           cancelFade();
-          resetProgress();
+          resetElapsed();
           setDeck(back.deck);
           setIndex(back.index);
           const n = feedbackNote(action, false);
@@ -335,13 +336,13 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
         return;
       }
       // 덜·더 보기 — 결과를 그 카드에 한 줄. 덜 보기가 저장되면 그 문구를 보인 뒤 다음 카드로(지금 카드를 더 붙잡지 않는다 —
-      // 그 사이 카드가 이미 바뀌었으면 한 칸 더 넘기지 않는다). 자동 전환 상태는 건드리지 않는다. 더 보기의 배수는 다음 덱부터.
+      // 그 사이 카드가 이미 바뀌었으면 한 칸 더 넘기지 않는다). 더 보기의 배수는 다음 덱부터.
       void saved.then((r) => {
         const n = feedbackNote(action, r.ok);
         if (!n) return;
         const after = action === "less" && r.ok
           ? () => {
-              if (latestRef.current.cardId === id) goRef.current(1, false);
+              if (latestRef.current.cardId === id) goRef.current(1);
             }
           : undefined;
         showNote(id, n, after);
@@ -349,12 +350,6 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
     },
     [at, deck, showNote],
   );
-
-  const togglePlay = useCallback(() => {
-    // 재생을 누른 것은 "다시 돌려라"다 — 그 버튼에 남은 키보드 포커스가 곧바로 다시 멈추지 않게 포커스 멈춤을 푼다(APG).
-    if (!playing) setFocusVisible(false);
-    setPlaying(!playing);
-  }, [playing]);
 
   // 덱이 비었다 — 이 방문에 그만 보기로 덱을 다 뺀 경우다(목록 = 덱이라 함께 빈다). 위 effect가 서버에 다시 그리게 한다.
   if (card === null) return null;
@@ -369,14 +364,11 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
           index={at}
           total={size}
           now={now}
-          playing={playing && size > 1}
-          live={liveMode({ playing: playing && size > 1, focusVisible })}
+          live={liveMode({ auto, focusVisible })}
           fade={fade}
           note={note && note.cardId === card.id ? { text: note.text, tone: note.tone } : null}
-          progressRef={progressRef}
-          onTogglePlay={togglePlay}
-          onPrev={() => go(-1, true)}
-          onNext={() => go(1, true)}
+          onPrev={() => go(-1)}
+          onNext={() => go(1)}
           onOpen={onOpen}
           onFeedback={onFeedback}
           onHoverChange={setHover}

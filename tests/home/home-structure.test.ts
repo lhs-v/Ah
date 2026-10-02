@@ -86,6 +86,13 @@ describe("기록 판정은 한 벌(R6·R7·R26)", () => {
     expect(stage).toContain("hidden: hiddenRef.current");
   });
 
+  it("장당 시간은 타이머 하나 — 진행 막대가 없어 프레임 루프(rAF)를 돌리지 않는다 · 넘겨도 자동 전환을 끄지 않는다", () => {
+    const stage = codeLines(read("spotlight-stage.tsx")).join("\n");
+    expect(stage).not.toMatch(/requestAnimationFrame|progressRef|setPlaying|togglePlay/);
+    expect(stage).toContain("autoRotates(");
+    expect(stage).toMatch(/liveMode\(\{ auto[,}]/);
+  });
+
   it("⋯ 메뉴: 열린 동안 멈춤 · 고르거나 Esc면 ⋯로 포커스를 돌린다 · 바깥 pointerdown으로 닫힌다(리뷰 I3)", () => {
     expect(read("spotlight-stage.tsx")).toMatch(/isPaused\(\{[^}]*menuOpen[^}]*\}\)/);
     const card = read("spotlight-card.tsx");

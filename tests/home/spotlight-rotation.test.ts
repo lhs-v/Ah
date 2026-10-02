@@ -1,6 +1,6 @@
 /**
  * 스포트라이트 회전의 순수 규칙(2026-10-02 스펙 §4) — 무대(spotlight-stage)의 타이머 동작을 렌더 없이 여기서 핀한다.
- *   다음 인덱스와 덱 끝 · 멈춤 조건 · 처음부터 정지 · aria-live · 진행 비율 · 노출 1회 ·
+ *   다음 인덱스와 덱 끝 · 멈춤 조건 · 자동 전환 여부(환경) · aria-live · 노출 1회 ·
  *   덱 끝 교체(실패하면 지금 덱) · 그만 보기 뒤 가리킬 자리 · 링크·색·시각 표기.
  * (노출 문턱 2초는 kinds.SEEN_MIN_MS, po:nolog 판정은 app/no-log.ts 한 벌 — R6·R7·R26. 여기서 다시 만들지 않는다.)
  */
@@ -8,13 +8,14 @@ import { describe, it, expect } from "vitest";
 import {
   FADE_IN_MS, FADE_OUT_MS,
   FEEDBACK_NOTE_MS,
-  stepIndex, chainStep, isPaused, startsPlaying, liveMode, progressOf, takeUnseen, seenPlan,
+  stepIndex, chainStep, isPaused, autoRotates, liveMode, takeUnseen, seenPlan,
   deckOnWrap, dropCard, restoreCard, stageEmpty, feedbackNote, cardHref, toneColor, timeLabel, showsTime,
   adoptServerDeck, SEEN_VISIBLE_RATIO,
 } from "@/app/home/spotlight-rotation";
+import * as rotation from "@/app/home/spotlight-rotation";
 import { FAMILIES } from "@/spotlight/kinds";
 
-const RUN = { playing: true, hover: false, focusVisible: false, hidden: false, fading: false, menuOpen: false };
+const RUN = { auto: true, hover: false, focusVisible: false, hidden: false, fading: false, menuOpen: false };
 const NO_HIDDEN: ReadonlySet<string> = new Set();
 const deck = ["a", "b", "c", "d"].map((id) => ({ id }));
 const ids = (xs: { id: string }[]) => xs.map((x) => x.id);
@@ -60,11 +61,11 @@ describe("chainStep — 페이드(75ms) 안에 이어 누른 넘기기", () => {
 });
 
 describe("isPaused — 멈춤 조건", () => {
-  it("자동 전환 켜짐 + 방해 없음이면 돈다", () => {
+  it("환경이 자동 전환을 허용 + 방해 없음이면 돈다", () => {
     expect(isPaused(RUN)).toBe(false);
   });
-  it("꺼짐 · 마우스 올림 · 키보드 포커스 · 탭 숨김 · 페이드 중 · ⋯ 메뉴 열림 — 하나라도 참이면 멈춘다", () => {
-    expect(isPaused({ ...RUN, playing: false })).toBe(true);
+  it("자동 없음 · 마우스 올림 · 키보드 포커스 · 탭 숨김 · 페이드 중 · ⋯ 메뉴 열림 — 하나라도 참이면 멈춘다", () => {
+    expect(isPaused({ ...RUN, auto: false })).toBe(true);
     expect(isPaused({ ...RUN, hover: true })).toBe(true);
     expect(isPaused({ ...RUN, focusVisible: true })).toBe(true);
     expect(isPaused({ ...RUN, hidden: true })).toBe(true);
@@ -74,30 +75,26 @@ describe("isPaused — 멈춤 조건", () => {
   });
 });
 
-describe("startsPlaying — 처음부터 정지", () => {
+describe("autoRotates — 자동 전환은 환경이 허용하는가 한 가지(멈춤 버튼 없음)", () => {
   it("2단·움직임 허용·2장 이상이면 돈다", () => {
-    expect(startsPlaying({ reducedMotion: false, twoColumn: true, deckSize: 3 })).toBe(true);
+    expect(autoRotates({ reducedMotion: false, twoColumn: true, deckSize: 3 })).toBe(true);
   });
-  it("prefers-reduced-motion · 단일 열 · 1장 이하는 처음부터 정지(WCAG 2.2.2)", () => {
-    expect(startsPlaying({ reducedMotion: true, twoColumn: true, deckSize: 3 })).toBe(false);
-    expect(startsPlaying({ reducedMotion: false, twoColumn: false, deckSize: 3 })).toBe(false);
-    expect(startsPlaying({ reducedMotion: false, twoColumn: true, deckSize: 1 })).toBe(false);
-    expect(startsPlaying({ reducedMotion: false, twoColumn: true, deckSize: 0 })).toBe(false);
+  it("prefers-reduced-motion · 단일 열 · 1장 이하는 자동 전환 없음 — 수동 넘기기만(WCAG 2.2.2)", () => {
+    expect(autoRotates({ reducedMotion: true, twoColumn: true, deckSize: 3 })).toBe(false);
+    expect(autoRotates({ reducedMotion: false, twoColumn: false, deckSize: 3 })).toBe(false);
+    expect(autoRotates({ reducedMotion: false, twoColumn: true, deckSize: 1 })).toBe(false);
+    expect(autoRotates({ reducedMotion: false, twoColumn: true, deckSize: 0 })).toBe(false);
+  });
+  it("재생/멈춤 상태·진행 비율 함수는 은퇴했다(사용자 판단 — hover·포커스로 멈추고, 시간 막대는 재촉한다)", () => {
+    for (const k of ["startsPlaying", "progressOf"]) expect({ k, present: k in rotation }).toEqual({ k, present: false });
   });
 });
 
-describe("liveMode · progressOf", () => {
-  it("자동 전환이 켜져 있고 키보드 포커스가 없으면 off, 꺼져 있거나 키보드 포커스가 있으면 polite(APG Carousel)", () => {
-    expect(liveMode({ playing: true, focusVisible: false })).toBe("off");
-    expect(liveMode({ playing: false, focusVisible: false })).toBe("polite");
-    expect(liveMode({ playing: true, focusVisible: true })).toBe("polite");
-  });
-  it("진행 비율은 0~1로 자른다 · 장당 시간이 0 이하면 끝난 것으로 본다", () => {
-    expect(progressOf(0, 8000)).toBe(0);
-    expect(progressOf(4000, 8000)).toBe(0.5);
-    expect(progressOf(9000, 8000)).toBe(1);
-    expect(progressOf(-5, 8000)).toBe(0);
-    expect(progressOf(10, 0)).toBe(1);
+describe("liveMode", () => {
+  it("자동 전환이 돌고 키보드 포커스가 없으면 off, 자동이 없는 환경이거나 키보드 포커스가 있으면 polite(APG Carousel)", () => {
+    expect(liveMode({ auto: true, focusVisible: false })).toBe("off");
+    expect(liveMode({ auto: false, focusVisible: false })).toBe("polite");
+    expect(liveMode({ auto: true, focusVisible: true })).toBe("polite");
   });
 });
 

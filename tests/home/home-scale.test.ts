@@ -11,7 +11,7 @@ import {
   DROPZONE_MIN_H, BUTTON_H, CONTENT_MAX_W, COL_MIN_W,
   CHIP_MIN_H, TWO_COL_MIN_W, LIST_ROW_H, LIST_TIME_W, RADIUS,
   SPOTLIGHT_H, PENDING_ROW_H, PENDING_COUNT_W, CTRL, ALERT_H,
-  BAR_W, PROGRESS_H, TAG_RADIUS, DOT_D, ROW_BAR_ALPHA, PROGRESS_ALPHA,
+  BAR_W, TAG_RADIUS, DOT_D, ROW_BAR_ALPHA,
 } from "@/app/home/home-scale";
 
 describe("home-scale — §2 비율 표", () => {
@@ -104,20 +104,19 @@ describe("home-scale — 시안 D(2026-10-02 스펙 §5)", () => {
     }
   });
 
-  it("가는 선과 표 밖 값 — 막대 3 · 진행 2 · 태그 모서리 = RADIUS의 절반 · 점 8 · 막대 불투명도 0.6 > 진행 0.4", () => {
+  it("가는 선과 표 밖 값 — 막대 3 · 태그 모서리 = RADIUS의 절반 · 점 8 · 목록 막대 불투명도 0.6", () => {
     expect(BAR_W).toBe(3);
-    expect(PROGRESS_H).toBe(2);
     expect(TAG_RADIUS).toBe(RADIUS / 2);
     expect(DOT_D).toBe(8);
     expect(ROW_BAR_ALPHA).toBe(0.6);
-    expect(PROGRESS_ALPHA).toBe(0.4);
-    expect(PROGRESS_ALPHA).toBeLessThan(ROW_BAR_ALPHA);
   });
 });
 
-describe("은퇴 상수(2026-10-02 — 배너·도착 격자·오늘의 관측 피드가 홈에서 내려갔다)", () => {
-  it("FEED_MAX(→ src/spotlight/select DECK_MAX)·BANNER_MAX_LINES·GRID_*가 표에 없다", () => {
-    for (const k of ["FEED_MAX", "BANNER_MAX_LINES", "GRID_WEEKS", "GRID_CELL", "GRID_CELL_GAP", "GRID_CELL_RADIUS"]) {
+describe("은퇴 상수(2026-10-02 — 배너·도착 격자·오늘의 관측 피드가 홈에서 내려갔다 · 카드 진행 막대도 사용자 판단으로 뺐다)", () => {
+  it("FEED_MAX(→ src/spotlight/select DECK_MAX)·BANNER_MAX_LINES·GRID_*·PROGRESS_*가 표에 없다", () => {
+    for (const k of [
+      "FEED_MAX", "BANNER_MAX_LINES", "GRID_WEEKS", "GRID_CELL", "GRID_CELL_GAP", "GRID_CELL_RADIUS", "PROGRESS_H", "PROGRESS_ALPHA",
+    ]) {
       expect({ k, present: k in scale }).toEqual({ k, present: false });
     }
   });

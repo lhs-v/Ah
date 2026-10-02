@@ -2,7 +2,7 @@
  * 스포트라이트 무대(2026-10-02 스펙 §4) — 서버 렌더(첫 화면) 계약만 본다. 타이머·가시성·기록은 effect라 여기서 돌지 않고,
  * 그 규칙은 tests/home/spotlight-rotation.test.ts가 핀한다(배선의 모양은 home-structure.test.ts가 소스로 본다).
  *   ① 첫 장 + 서재 소식이 한 덩어리(카드가 먼저) ② 목록 = 지금 덱을 재생 순서대로, 첫 장의 행을 '지금'으로(SP9)
- *   ③ 서버 렌더는 회전 중(aria-live off) ④ 시각은 마운트 전이라 비어 있다 ⑤ 1장이면 회전 조작이 없다 ⑥ 덱이 비면 아무것도 없다
+ *   ③ 서버 렌더는 회전 중(aria-live off) · 멈춤/재생 버튼 없음 ④ 시각은 마운트 전이라 비어 있다 ⑤ 1장이면 회전 조작이 없다 ⑥ 덱이 비면 아무것도 없다
  */
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -27,7 +27,9 @@ describe("SpotlightStage — 첫 화면", () => {
     const html = render([a, b, c]);
     expect(html).toContain('aria-label="카드 1 / 3"');
     expect(html).toContain('aria-live="off"');
-    expect(html).toContain('aria-label="자동 전환 멈춤"');
+    // 조작은 이전 · 다음 · ⋯ — 멈춤/재생 버튼은 없다(hover·포커스로 멈춘다)
+    expect(html).toContain('aria-label="이전 카드"');
+    expect(html).not.toContain("자동 전환");
     expect(html.indexOf('aria-roledescription="slide"')).toBeLessThan(html.indexOf('<section aria-label="서재 소식"'));
   });
 
@@ -61,11 +63,11 @@ describe("SpotlightStage — 첫 화면", () => {
     expect(render([a, b])).not.toContain("시간 전");
   });
 
-  it("1장이면 회전 조작·진행 막대가 없다", () => {
+  it("1장이면 회전 조작이 없다 · 진행 막대는 어느 경우에도 없다", () => {
     const html = render([a]);
     expect(html).toContain('aria-label="카드 1 / 1"');
     expect(html).not.toContain("이전 카드");
-    expect(html).not.toContain("data-spotlight-progress");
+    expect(render([a, b, c])).not.toContain("data-spotlight-progress");
   });
 
   it("덱이 비면 아무것도 없다(목록 = 덱이라 목록만 남는 경로가 없다)", () => {

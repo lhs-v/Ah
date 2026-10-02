@@ -1,9 +1,9 @@
 /**
  * 스포트라이트 카드(2026-10-02 스펙 §5 요소 3~9 · §8 "화면") — 정적 렌더로 잡는 계약:
- *   ① DOM 순서: 조작(멈춤/재생 → 이전 → 다음 → ⋯)이 맨 앞(탭 순서 첫 번째 — R19), 내용은 머리말 → 대상 → 변화 값 → 메타
+ *   ① DOM 순서: 조작(이전 → 다음 → ⋯)이 맨 앞(탭 순서 첫 번째 — R19), 내용은 머리말 → 대상 → 변화 값 → 메타
  *   ② 카드 전체 = 한 클릭 대상(대상 링크 하나, 별도 CTA 없음) · 화면에 번호 없음(aria-label만)
- *   ③ 슬라이드 접근성: roledescription·라벨·aria-live(회전 중 off/멈추면 polite)·버튼 낱말이 상태를 따른다
- *   ④ 1장이면 회전 조작·진행 막대가 없다(⋯는 남는다)
+ *   ③ 슬라이드 접근성: roledescription·라벨·aria-live(자동 전환 중 off/자동 없음·키보드 포커스면 polite)
+ *   ④ 멈춤/재생 버튼·진행 막대는 없다(사용자 판단 — hover·포커스로 멈춘다). 1장이면 이전·다음도 없다(⋯는 남는다)
  *   ⑤ 머리말(글리프·종류 낱말·자동 태그·시각) · 변화 값(23px · 부호+색) · 막대(앵커 색, 없으면 잔여 회색) · 높이 184(R18)
  *   ⑥ 메타 줄: 앵커 없음 = 근거 조각만(R37 — "잔여" 낱말 없음) · 근거 빈 문자열 = 앵커만(R40) · 둘 다 없으면 글자 자리 없음
  *   ⑦ 카드 안 간격은 GAP.inner 한 값(R18·R32) · 넘침은 내용 영역에서 자른다
@@ -19,8 +19,8 @@ import { cardView, VIEW_NOW } from "../helpers/spotlight-views";
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
 const noop = () => {};
 const base: SpotlightCardProps = {
-  card: cardView(), index: 0, total: 5, now: VIEW_NOW, playing: true, live: "off", fade: "in",
-  onTogglePlay: noop, onPrev: noop, onNext: noop, onOpen: noop, onFeedback: noop,
+  card: cardView(), index: 0, total: 5, now: VIEW_NOW, live: "off", fade: "in",
+  onPrev: noop, onNext: noop, onOpen: noop, onFeedback: noop,
 };
 const render = (p: Partial<SpotlightCardProps> = {}) =>
   renderToStaticMarkup(
@@ -28,19 +28,19 @@ const render = (p: Partial<SpotlightCardProps> = {}) =>
       <SpotlightCard {...base} {...p} />
     </AppRouterContext.Provider>,
   );
-/** 메타 줄 = 조작 버튼 묶음 폭 + GAP.inner만큼 padding-right가 붙은 div(1장 28+8 · 회전 112+8). 그 안의 글자만 본다. */
+/** 메타 줄 = 조작 버튼 묶음 폭 + GAP.inner만큼 padding-right가 붙은 div(1장 28+8 · 회전 84+8). 그 안의 글자만 본다. */
 const metaOf = (html: string) => {
-  const m = html.match(/<div style="[^"]*padding-right:(?:36|120)px[^"]*">([\s\S]*?)<\/div>/);
+  const m = html.match(/<div style="[^"]*padding-right:(?:36|92)px[^"]*">([\s\S]*?)<\/div>/);
   return m ? m[1] : null;
 };
 /** 비어 있는 결과 알림 자리(role=status) — 메타 줄에 늘 있다(나중에 채워진 글자를 보조기기가 읽게). */
 const EMPTY_STATUS = '<span role="status"></span>';
 
 describe("SpotlightCard — 구조 순서", () => {
-  it("조작이 DOM 맨 앞(멈춤 → 이전 → 다음 → ⋯), 내용은 머리말 → 대상 → 변화 값 → 메타", () => {
+  it("조작이 DOM 맨 앞(이전 → 다음 → ⋯), 내용은 머리말 → 대상 → 변화 값 → 메타", () => {
     const html = render();
     const seq = [
-      'aria-label="자동 전환 멈춤"', 'aria-label="이전 카드"', 'aria-label="다음 카드"', 'aria-label="카드 메뉴"',
+      'aria-label="이전 카드"', 'aria-label="다음 카드"', 'aria-label="카드 메뉴"',
       "인용 급증", 'href="/papers/p-ppo?from=%2F"', "31,090 → 31,535", "Reinforcement Learning · 서재 7편이 인용",
     ];
     const pos = seq.map((s) => html.indexOf(s));
@@ -48,10 +48,16 @@ describe("SpotlightCard — 구조 순서", () => {
     expect([...pos].sort((a, b) => a - b)).toEqual(pos);
   });
 
-  it("카드 안 첫 포커스 대상은 멈춤 버튼 — 대상 링크보다 앞(R19)", () => {
+  it("카드 안 첫 포커스 대상은 이전 버튼 — 대상 링크보다 앞(R19 — 키보드로 들어오면 포커스 멈춤이 먼저 선다)", () => {
     const html = render();
     const firstFocusable = html.search(/<(button|a) /);
-    expect(html.slice(firstFocusable)).toMatch(/^<button [^>]*aria-label="자동 전환 멈춤"/);
+    expect(html.slice(firstFocusable)).toMatch(/^<button [^>]*aria-label="이전 카드"/);
+  });
+
+  it("조작 버튼은 셋뿐 — 멈춤/재생 버튼·진행 막대가 없다(사용자: 호버하면 멈춘다 · 시간 막대는 재촉한다)", () => {
+    const html = render();
+    expect(html.match(/<button [^>]*class="spot-ctl"/g) ?? []).toHaveLength(3);
+    for (const gone of ["자동 전환", "⏸", "▶", "data-spotlight-progress"]) expect(html).not.toContain(gone);
   });
 
   it("카드 전체가 한 클릭 대상 — 링크는 대상 하나(::after 덮개 클래스), 별도 CTA 없음", () => {
@@ -68,28 +74,26 @@ describe("SpotlightCard — 구조 순서", () => {
 });
 
 describe("SpotlightCard — 접근성", () => {
-  it("슬라이드 역할 · 회전 중 aria-live off", () => {
+  it("슬라이드 역할 · 자동 전환 중 aria-live off", () => {
     const html = render();
     expect(html).toContain('role="group"');
     expect(html).toContain('aria-roledescription="slide"');
     expect(html).toContain('aria-live="off"');
-    expect(html).toContain("⏸");
   });
 
-  it("멈추면 polite · 꺼져 있으면 버튼 낱말이 '시작'으로", () => {
-    const html = render({ live: "polite", playing: false });
+  it("자동이 없는 환경·키보드 포커스면 polite(무대가 liveMode로 정해 내려준다) — 조작은 그대로 이전·다음·⋯", () => {
+    const html = render({ live: "polite" });
     expect(html).toContain('aria-live="polite"');
-    expect(html).toContain('aria-label="자동 전환 시작"');
-    expect(html).toContain("▶");
+    expect(html.match(/<button [^>]*class="spot-ctl"/g) ?? []).toHaveLength(3);
   });
 
-  it("1장이면 회전 조작·진행 막대가 없다 — ⋯는 남고 메타 줄은 버튼 하나만큼만 비운다", () => {
+  it("1장이면 이전·다음이 없다 — ⋯는 남고 메타 줄은 버튼 하나만큼만 비운다", () => {
     const html = render({ total: 1 });
-    for (const gone of ["자동 전환", "이전 카드", "다음 카드", "data-spotlight-progress"]) expect(html).not.toContain(gone);
+    for (const gone of ["이전 카드", "다음 카드", "data-spotlight-progress"]) expect(html).not.toContain(gone);
     expect(html).toContain('aria-label="카드 메뉴"');
-    // 메타 글자의 오른쪽 여백 = 버튼 묶음 폭 + GAP.inner(말줄임표가 버튼에 붙지 않게 — 리뷰 M6)
+    // 메타 글자의 오른쪽 여백 = 버튼 묶음 폭 + GAP.inner(말줄임표가 버튼에 붙지 않게 — 리뷰 M6). 회전이면 버튼 셋 = 28×3.
     expect(html).toContain("padding-right:36px");
-    expect(render()).toContain("padding-right:120px");
+    expect(render()).toContain("padding-right:92px");
   });
 });
 

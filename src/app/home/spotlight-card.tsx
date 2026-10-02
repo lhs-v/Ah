@@ -4,8 +4,9 @@
  * 스포트라이트 카드 한 장(2026-10-02 "홈 재설계 — 스포트라이트 모듈" 스펙 §5 요소 3~9) — 표시와 조작 버튼만.
  * 회전·노출 기록·덱 교체는 SpotlightStage가 갖고, 이 부품은 받은 카드 한 장과 콜백을 그린다(정적 렌더 테스트 경계).
  *
- * DOM 순서 = 탭 순서: 조작 버튼(멈춤/재생 → 이전 → 다음 → ⋯)이 **맨 앞**이다(R19) — 움직이는 내용을 키보드로 먼저 멈출 수
- * 있어야 한다(W3C APG Carousel · WCAG 2.2.2). 보이는 자리는 메타 줄 오른쪽(절대 위치)이고, 그 대가로 메타 줄은
+ * DOM 순서 = 탭 순서: 조작 버튼(이전 → 다음 → ⋯)이 **맨 앞**이다(R19) — 키보드로 카드에 들어오는 순간 포커스 멈춤이 서고
+ * 회전 제어가 가장 먼저 닿는다(W3C APG Carousel · WCAG 2.2.2). 멈춤/재생 버튼과 진행 막대는 없다(사용자 판단 — hover·포커스로
+ * 멈추고, 시간 막대는 재촉한다). 보이는 자리는 메타 줄 오른쪽(절대 위치)이고, 그 대가로 메타 줄은
  * 버튼 수만큼 오른쪽을 비운다. 내용 순서는 머리말 → 대상 → 변화 값 → 메타(정보 낱말이 먼저 — NN/g First 2 Words).
  *
  *   막대   왼쪽 3px = 대상의 주 앵커 색(앵커 없음·잔여면 RESIDUAL_HUE — R37) — 지도·레일·목록과 같은 색이라 뜻을 빌려 온다.
@@ -16,13 +17,13 @@
  *   간격   카드 안은 GAP.inner 한 값(R18). 상자는 SPOTLIGHT_H(184 — 2줄 대상이 들어가는 높이, 근거는 home-scale)이고
  *          그래도 넘치면 내용 영역이 자른다.
  */
-import { useEffect, useId, useRef, useState, type Ref } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import type { CardView } from "@/spotlight/types";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import { withFrom } from "@/app/nav-back";
 import {
-  BAR_W, CTRL, DOT_D, FS, FS_BADGE, GAP, PROGRESS_ALPHA, PROGRESS_H, RADIUS, SPOTLIGHT_H, TAG_RADIUS,
+  BAR_W, CTRL, DOT_D, FS, FS_BADGE, GAP, RADIUS, SPOTLIGHT_H, TAG_RADIUS,
 } from "./home-scale";
 import {
   FADE_IN_MS, FADE_OUT_MS, cardHref, timeLabel, toneColor, type MenuAction, type FeedbackNote,
@@ -43,16 +44,11 @@ export type SpotlightCardProps = {
   total: number;
   /** 상대 시각의 기준(ms). null = 마운트 전 — 시각 칸을 비운다(하이드레이션 불일치 방지). */
   now: number | null;
-  /** 자동 전환이 켜져 있나 — 버튼 낱말·글리프가 따른다. */
-  playing: boolean;
-  /** 자동 전환 중 "off" · 꺼져 있거나 키보드 포커스가 있으면 "polite"(APG Carousel — liveMode). */
+  /** 자동 전환 중 "off" · 자동이 없는 환경이거나 키보드 포커스가 있으면 "polite"(APG Carousel — liveMode). */
   live: "off" | "polite";
   fade: "in" | "out";
   /** 조절 결과 한 줄(feedbackNote) — 있으면 메타 줄 자리에 앵커·근거 대신 보인다. */
   note?: FeedbackNote | null;
-  /** 진행 막대의 채움 요소 — 무대가 프레임마다 폭만 바꾼다(렌더하지 않게). */
-  progressRef?: Ref<HTMLDivElement>;
-  onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
   /** 대상 링크 클릭(이동은 막지 않는다 — 기록만). */
@@ -84,7 +80,7 @@ function metaText(card: CardView): string {
 }
 
 export default function SpotlightCard(props: SpotlightCardProps) {
-  const { card, index, total, now, playing, live, fade, note = null } = props;
+  const { card, index, total, now, live, fade, note = null } = props;
   const menuId = useId();
   // 메뉴는 "어느 카드의 메뉴인가"로 쥔다 — 카드가 바뀌면 저절로 닫힌다. 카드를 key로 다시 세우면 닫히긴 하지만
   // "다음 카드" 버튼에 있던 키보드 포커스까지 잃는다.
@@ -134,7 +130,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
       aria-label={`카드 ${index + 1} / ${total}`}
       onMouseEnter={() => props.onHoverChange?.(true)}
       onMouseLeave={() => props.onHoverChange?.(false)}
-      // 포커스 멈춤은 키보드 포커스(:focus-visible)만 — 마우스로 ▶를 누른 뒤 버튼에 남은 포커스가 회전을 붙잡지 않게.
+      // 포커스 멈춤은 키보드 포커스(:focus-visible)만 — 마우스로 ›를 누른 뒤 버튼에 남은 포커스가 회전을 붙잡지 않게.
       onFocus={(e) => props.onFocusVisibleChange?.(e.target.matches(":focus-visible"))}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) {
@@ -168,12 +164,6 @@ export default function SpotlightCard(props: SpotlightCardProps) {
       <div style={{ position: "absolute", right: GAP.inner * 2, bottom: GAP.inner * 2, zIndex: 2, display: "flex" }}>
         {rotating && (
           <>
-            <button
-              type="button" className="spot-ctl" style={ctlStyle} onClick={props.onTogglePlay}
-              aria-label={playing ? "자동 전환 멈춤" : "자동 전환 시작"} title={playing ? "자동 전환 멈춤" : "자동 전환 시작"}
-            >
-              {playing ? "⏸" : "▶"}
-            </button>
             <button type="button" className="spot-ctl" style={ctlStyle} onClick={props.onPrev} aria-label="이전 카드" title="이전 카드">
               ‹
             </button>
@@ -276,7 +266,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
         <div
           style={{
             flexShrink: 0, marginTop: "auto", minHeight: CTRL, display: "flex", alignItems: "center", gap: GAP.inner,
-            fontSize: FS[0], color: "var(--muted)", minWidth: 0, paddingRight: CTRL * (rotating ? 4 : 1) + GAP.inner,
+            fontSize: FS[0], color: "var(--muted)", minWidth: 0, paddingRight: CTRL * (rotating ? 3 : 1) + GAP.inner,
           }}
         >
           {!note && card.anchor && (
@@ -288,17 +278,6 @@ export default function SpotlightCard(props: SpotlightCardProps) {
           </span>
         </div>
       </div>
-
-      {/* 진행 막대(요소 9) — 맨 아래 2px. 폭은 무대가 ref로 바꾼다. 1장이면 돌지 않으니 없다. */}
-      {rotating && (
-        <div aria-hidden style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: PROGRESS_H, overflow: "hidden" }}>
-          <div
-            ref={props.progressRef}
-            data-spotlight-progress=""
-            style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "0%", background: "var(--muted)", opacity: PROGRESS_ALPHA }}
-          />
-        </div>
-      )}
     </section>
   );
 }

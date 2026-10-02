@@ -1,7 +1,7 @@
 /**
  * 스포트라이트 회전의 순수 규칙(2026-10-02 "홈 재설계 — 스포트라이트 모듈" 스펙 §4) — 시계·DOM·저장소·네트워크를 모른다.
  *
- * spotlight-stage.tsx("use client")는 이 함수들을 **배선만** 한다: requestAnimationFrame·visibilitychange·matchMedia·
+ * spotlight-stage.tsx("use client")는 이 함수들을 **배선만** 한다: 장당 시간 타이머·visibilitychange·matchMedia·
  * localStorage·API 호출은 거기 있고, "다음은 몇 번째인가 · 지금 멈춰야 하나 · 이 카드를 노출로 셀까 · 숨긴 카드를 빼면
  * 어디를 가리키나"는 여기 있다. 타이머 동작을 렌더 없이 테스트하려고 뗐다(tests/home/spotlight-rotation.test.ts).
  * 카드·목록이 같이 쓰는 작은 표기 규칙(링크·증감 색·시각)도 두 벌이 되지 않게 여기 둔다.
@@ -62,33 +62,29 @@ export function chainStep(pending: PendingStep | null, at: number, delta: 1 | -1
 }
 
 export type PauseState = {
-  playing: boolean; hover: boolean; focusVisible: boolean; hidden: boolean; fading: boolean; menuOpen: boolean;
+  auto: boolean; hover: boolean; focusVisible: boolean; hidden: boolean; fading: boolean; menuOpen: boolean;
 };
 
-/** 멈춤 조건(스펙 §4 "멈춤") — 자동 전환 꺼짐 · 마우스 올림 · 키보드 포커스(:focus-visible만 — 마우스로 누른 버튼에 남은
- *  포커스가 회전을 붙잡지 않게) · 탭 숨김 · 페이드 중 · ⋯ 메뉴 열림(열린 채 카드가 바뀌면 메뉴가 갑자기 닫힌다 — 마우스가
- *  메뉴 밖으로 나가도 열려 있는 동안은 선다). 하나라도 참이면 시계가 선다(벗어나면 그 자리에서 이어서). */
+/** 멈춤 조건(스펙 §4 "멈춤") — 자동 전환 없음(autoRotates) · 마우스 올림 · 키보드 포커스(:focus-visible만 — 마우스로 누른
+ *  버튼에 남은 포커스가 회전을 붙잡지 않게) · 탭 숨김 · 페이드 중 · ⋯ 메뉴 열림(열린 채 카드가 바뀌면 메뉴가 갑자기 닫힌다 —
+ *  마우스가 메뉴 밖으로 나가도 열려 있는 동안은 선다). 하나라도 참이면 시계가 선다(벗어나면 그 자리에서 이어서).
+ *  멈춤/재생 버튼은 없다(사용자 판단 — hover·포커스로 멈춘다. WCAG 2.2.2의 멈춤 수단은 hover·포커스 정지로 충족). */
 export function isPaused(s: PauseState): boolean {
-  return !s.playing || s.hover || s.focusVisible || s.hidden || s.fading || s.menuOpen;
+  return !s.auto || s.hover || s.focusVisible || s.hidden || s.fading || s.menuOpen;
 }
 
-/** 처음부터 돌릴까 — 줄인 움직임 설정 · 단일 열(TWO_COL_MIN_W 미만) · 1장 이하면 처음부터 정지(WCAG 2.2.2 · NN/g auto-forwarding).
- *  단일 열에서 카드는 읽기·판단 대기 아래에 있어 돌아도 보는 사람이 없다. */
-export function startsPlaying(env: { reducedMotion: boolean; twoColumn: boolean; deckSize: number }): boolean {
+/** 자동 전환이 도는가 — **환경이 허용하는가** 한 가지다(사람이 켜고 끄는 상태가 없다: 수동으로 넘겨도 자동은 유지되고
+ *  그 카드의 장당 시간을 처음부터 다시 센다). 줄인 움직임 설정 · 단일 열(TWO_COL_MIN_W 미만) · 1장 이하면 자동 전환 없이
+ *  수동 넘기기만(WCAG 2.2.2 · NN/g auto-forwarding). 단일 열에서 카드는 읽기·판단 대기 아래에 있어 돌아도 보는 사람이 없다. */
+export function autoRotates(env: { reducedMotion: boolean; twoColumn: boolean; deckSize: number }): boolean {
   return !env.reducedMotion && env.twoColumn && env.deckSize > 1;
 }
 
-/** 자동 전환이 켜져 있고 키보드 포커스가 없으면 읽어 주지 않고(off), 꺼져 있거나 키보드 포커스가 카드 안에 있으면 바뀐
- *  카드를 읽어 준다(polite) — W3C APG Carousel. 마우스 올림·페이드 같은 잠깐의 멈춤은 기준이 아니다(그것까지 따르면
+/** 자동 전환이 돌고 키보드 포커스가 없으면 읽어 주지 않고(off), 자동이 없는 환경이거나 키보드 포커스가 카드 안에 있으면
+ *  바뀐 카드를 읽어 준다(polite) — W3C APG Carousel. 마우스 올림·페이드 같은 잠깐의 멈춤은 기준이 아니다(그것까지 따르면
  *  aria-live가 hover·전환마다 깜빡인다 — 리뷰 M8). */
-export function liveMode(s: { playing: boolean; focusVisible: boolean }): "off" | "polite" {
-  return s.playing && !s.focusVisible ? "off" : "polite";
-}
-
-/** 진행 막대 비율 0~1. 장당 시간이 0 이하(잘못된 값)면 끝난 것으로 본다 — 멈춰 선 채 남지 않게. */
-export function progressOf(elapsedMs: number, dwellMs: number): number {
-  if (dwellMs <= 0) return 1;
-  return Math.min(1, Math.max(0, elapsedMs / dwellMs));
+export function liveMode(s: { auto: boolean; focusVisible: boolean }): "off" | "polite" {
+  return s.auto && !s.focusVisible ? "off" : "polite";
 }
 
 /** 한 방문에 같은 카드는 한 번만 노출로 센다(스펙 §4) — 처음이면 집합에 넣고 true. 집합은 무대가 방문 동안 쥔다. */

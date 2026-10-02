@@ -66,14 +66,12 @@ export const SPOTLIGHT_H = 184;
 export const PENDING_ROW_H = 40;
 /** 판단 대기 수 칸 폭(오른쪽 정렬) — 17px 세 자리 수가 들어가는 폭. 수가 정보라 먼저 선다. */
 export const PENDING_COUNT_W = 40;
-/** 카드 조작 버튼 한 변(요소 9) — WCAG 2.5.8 대상 크기 24 이상. 넷이 메타 줄 오른쪽에 붙는다. */
+/** 카드 조작 버튼 한 변(요소 9) — WCAG 2.5.8 대상 크기 24 이상. 셋(이전·다음·⋯)이 메타 줄 오른쪽에 붙는다. */
 export const CTRL = 28;
 /** 경보 줄 높이(요소 2) — 전폭 한 줄. 주 버튼과 같은 표적 높이. */
 export const ALERT_H = 40;
 /** 왼쪽 색 막대 굵기 — 스포트라이트·목록 행·경보 줄·/spotlight 표 공용(요소 2·4·11). 색은 범주 채널이라 굵을 필요가 없다. */
 export const BAR_W = 3;
-/** 진행 막대 높이(요소 9) — 상자 맨 아래 가장자리 한 줄. 화면에서 움직이는 유일한 것이라 가늘게. */
-export const PROGRESS_H = 2;
 // 표 밖 값(스펙 표에 없지만 부품이 필요로 하는 것 — 이름과 근거를 여기 둔다):
 /** `자동` 태그 모서리 — 11px 태그가 컨트롤(RADIUS 6)만큼 둥글면 알약이 된다. RADIUS의 절반. */
 export const TAG_RADIUS = 3;
@@ -81,8 +79,6 @@ export const TAG_RADIUS = 3;
 export const DOT_D = 8;
 /** 목록 행 앵커 막대 불투명도(요소 11) — 지금 스포트라이트에 떠 있는 행(/spotlight는 #로 가리킨 행)만 1.0. */
 export const ROW_BAR_ALPHA = 0.6;
-/** 진행 막대 불투명도 — 새 색 없이 --muted를 더 낮춰 막대가 글자보다 앞에 나서지 않게. */
-export const PROGRESS_ALPHA = 0.4;
 
 /**
  * 목록 행 높이(스포트라이트 스펙 §5 요소 11) — 두 줄 행 규격(윗줄 대상 · 아랫줄 종류 낱말 + 변화 값). 홈 "서재 소식"과
