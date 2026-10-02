@@ -3,6 +3,7 @@ import { authors, paperAuthors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { loadPaperAnchors, paperAnchorOf, type AnchorsView } from "@/anchors/load";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
+import { anchorDistFields, dominantMatches } from "@/anchors/distribution";
 import { ANCHOR_MAX } from "@/anchors/vocab";
 
 export type TopAuthorRow = {
@@ -29,8 +30,13 @@ export type TopAuthors = {
 /** 저자 Top10(전역+앵커별) — §2.2 소비.
  * paperAuthors·authors 전량 + 앵커 로더 1회(loadPaperAnchors — 소속은 저장하지 않고 읽기 시 계산) 뒤 TS 집계.
  * 논문의 앵커 = paperAnchorOf(평균 제거 코사인 1순위, 문턱 미달·벡터 없음 = 잔여).
- * 정렬: 코퍼스 논문 수 내림차순 → 동률은 authors.citationCount(null=0) 내림차순 → 이름 오름차순(결정성). */
-export async function topAuthors(db: Db, limit = 10, anchorsView?: AnchorsView): Promise<TopAuthors> {
+ * 정렬: 코퍼스 논문 수 내림차순 → 동률은 authors.citationCount(null=0) 내림차순 → 이름 오름차순(결정성).
+ * opts.dominantAnchor(/authors 레일 ?anchor=): global을 **주 앵커가 그것인 저자**로 좁힌다 — 주 앵커는 목록 로더(authorList)와 같은
+ * anchorDistFields(저자의 링크 논문 전부)이고 술어도 목록과 같은 dominantMatches다. 편수는 그대로 전체 편수(목록 편수 칸과 같은 뜻).
+ * byAnchor(앵커 안 편수 기준 — 수확 대상 선정)는 이 옵션과 무관하다. */
+export async function topAuthors(
+  db: Db, limit = 10, anchorsView?: AnchorsView, opts?: { dominantAnchor?: string | null },
+): Promise<TopAuthors> {
   const allPaperAuthors = await db.select().from(paperAuthors);
   const allAuthors = await db.select().from(authors);
   const authorMap = new Map(allAuthors.map((a) => [a.id, a]));
@@ -77,8 +83,19 @@ export async function topAuthors(db: Db, limit = 10, anchorsView?: AnchorsView):
     });
   }
 
+  const dominantAnchor = opts?.dominantAnchor ?? null;
+  let inFilter: (authorId: string) => boolean = () => true;
+  if (dominantAnchor != null) {
+    const papersOf = new Map<string, string[]>();
+    for (const pa of allPaperAuthors) {
+      const list = papersOf.get(pa.authorId);
+      if (list) list.push(pa.paperId);
+      else papersOf.set(pa.authorId, [pa.paperId]);
+    }
+    inFilter = (authorId) => dominantMatches(anchorDistFields(papersOf.get(authorId) ?? [], [], view).dominantKey, dominantAnchor);
+  }
   const globalRows = sortRows(
-    [...globalCount.entries()].map(([authorId, count]) => toRow(authorId, count))
+    [...globalCount.entries()].filter(([authorId]) => inFilter(authorId)).map(([authorId, count]) => toRow(authorId, count))
   ).slice(0, limit);
 
   // 앵커별 Top — 앵커 position 순(결정적) + 잔여 꼬리. 저자 있는 절만.

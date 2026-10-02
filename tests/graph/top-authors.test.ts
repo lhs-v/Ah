@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { topAuthors } from "@/graph/top-authors";
+import { authorList } from "@/classify/lens-queries";
+import { loadPaperAnchors } from "@/anchors/load";
 import { papers, authors, paperAuthors } from "@/db/schema";
 import { RESIDUAL_ANCHOR, hueForPosition } from "@/anchors/palette";
 import { ANCHOR_MAX } from "@/anchors/vocab";
@@ -115,5 +117,41 @@ describe("topAuthors — 코퍼스 논문 수 내림차순(동률은 저자 cita
     const result = await topAuthors(db);
     expect(result.global[0].slug).toBe("slugged");
     expect(result.global[0].identityVerdict).toBe("corrected");
+  });
+
+  // 감사 잔여: /authors 레일 필터(?anchor=)를 Top 10도 따른다 — 목록과 **같은 술어**(주 앵커 = anchorDistFields.dominantKey).
+  it("dominantAnchor — 주 앵커가 그것인 저자만(편수는 전체 편수) · 잔여 키 · 모르는 키는 0명 · 목록의 필터 결과와 모집단이 같다", async () => {
+    const db = await createTestDb();
+    const mk = async (title: string) => (await db.insert(papers).values({ title, status: "ready" }).returning())[0];
+    const n1 = await mk("N1"); const n2 = await mk("N2"); const n3 = await mk("N3"); const v1 = await mk("V1"); const v2 = await mk("V2"); const o1 = await mk("O1");
+    for (const p of [n1, n2, n3]) await seedPaperVector(db, p.id, axis(0, 3));
+    for (const p of [v1, v2]) await seedPaperVector(db, p.id, axis(1, 3));
+    await seedPaperVector(db, o1.id, axis(2, 3));
+    const lm = await seedTaskAnchor(db, { slug: "lm", name: "LM", paperIds: [n1.id, n2.id, n3.id] });
+    const vis = await seedTaskAnchor(db, { slug: "vis", name: "Vis", paperIds: [v1.id, v2.id] });
+    const mkA = async (slug: string, cc: number | null = null) => (await db.insert(authors).values({ name: slug.toUpperCase(), slug, citationCount: cc }).returning())[0];
+    const a = await mkA("a"); // N1·N2·V1 → 주 앵커 LM(2:1), 전체 3편
+    const b = await mkA("b"); // V1·V2·N3 → 주 앵커 Vis
+    const c = await mkA("c"); // N3 1편 → LM(3편 문턱 밖 — 목록엔 없지만 Top 10 모집단엔 든다)
+    const d = await mkA("d"); // O1 → 잔여
+    await db.insert(paperAuthors).values([
+      { paperId: n1.id, authorId: a.id, position: 0 }, { paperId: n2.id, authorId: a.id, position: 0 }, { paperId: v1.id, authorId: a.id, position: 1 },
+      { paperId: v1.id, authorId: b.id, position: 0 }, { paperId: v2.id, authorId: b.id, position: 0 }, { paperId: n3.id, authorId: b.id, position: 1 },
+      { paperId: n3.id, authorId: c.id, position: 0 },
+      { paperId: o1.id, authorId: d.id, position: 0 },
+    ]);
+    const view = await loadPaperAnchors(db);
+    const lmTop = (await topAuthors(db, 10, view, { dominantAnchor: lm.anchorId })).global;
+    expect(lmTop.map((x) => [x.slug, x.papers])).toEqual([["a", 3], ["c", 1]]); // 편수 = 전체 편수(앵커 안 편수 아님)
+    expect((await topAuthors(db, 10, view, { dominantAnchor: vis.anchorId })).global.map((x) => x.slug)).toEqual(["b"]);
+    expect((await topAuthors(db, 10, view, { dominantAnchor: RESIDUAL_ANCHOR.key })).global.map((x) => x.slug)).toEqual(["d"]);
+    expect((await topAuthors(db, 10, view, { dominantAnchor: "gone" })).global).toEqual([]);
+    expect((await topAuthors(db, 10, view, { dominantAnchor: null })).global).toHaveLength(4); // 필터 없음 = 전역
+    // 목록(3편+)에 남은 저자는 전부 같은 필터의 Top 10 모집단에 있다
+    for (const key of [lm.anchorId, vis.anchorId, RESIDUAL_ANCHOR.key]) {
+      const listed = (await authorList(db, view)).filter((r) => r.dominantKey === key).map((r) => r.slug);
+      const top = (await topAuthors(db, 10, view, { dominantAnchor: key })).global.map((x) => x.slug);
+      for (const slug of listed) expect(top).toContain(slug);
+    }
   });
 });

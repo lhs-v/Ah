@@ -47,6 +47,12 @@ export function dominantAnchorKey(share: readonly number[], anchors: readonly { 
   return k === null ? RESIDUAL_ANCHOR.key : anchors[k].id;
 }
 
+/** 레일 필터 술어 한 벌(?anchor= — 주 앵커가 그것인 항목만, null = 거르지 않음). 분포 목록(anchor-dist anchorDistRows)과
+ *  /authors Top 10(top-authors dominantAnchor)이 같은 이것을 써서 목록에 남은 항목과 Top 10의 모집단이 어긋나지 않는다. */
+export function dominantMatches(dominantKey: string | null, anchor: string | null): boolean {
+  return anchor == null || dominantKey === anchor;
+}
+
 /** 목록 항목에 붙는 분포 칸(로더 4곳 공용) — paperIds(distinct)·anchorShare(분모 = 앵커 있는 논문)·anchored(그 편수)·
  *  dominantKey·lastYear(연도 최대, 없으면 null). 화면 막대·앵커 열 정렬은 rowShare(분모 = 링크 논문 전체)로 다시 잰다. */
 export type AnchorDistFields = { paperIds: string[]; anchorShare: number[]; anchored: number; dominantKey: string; lastYear: number | null };

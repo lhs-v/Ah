@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { RESIDUAL_ANCHOR } from "@/anchors/palette";
-import { rowShare } from "@/anchors/distribution";
+import { dominantMatches, rowShare } from "@/anchors/distribution";
 import {
   AnchorRail,
   SECTION_SORTS,
@@ -66,7 +66,7 @@ export function anchorDistChips<T>(items: readonly T[], anchors: readonly DistAn
  * 전체·잔여·모르는 키면 집중도(max share) desc → 편수 desc → 이름. 분포 밖(share [])은 0.
  */
 export function anchorDistRows<T>(items: readonly T[], view: SectionView, anchors: readonly DistAnchor[], get: (item: T) => DistKey): T[] {
-  const shown = view.anchor == null ? items : items.filter((it) => get(it).dominantKey === view.anchor);
+  const shown = view.anchor == null ? items : items.filter((it) => dominantMatches(get(it).dominantKey, view.anchor));
   return sortSectionRows(shown, view.sort, (it) => {
     const k = get(it);
     return { papers: k.papers, year: k.year, name: k.name, share: k.anchorShare };

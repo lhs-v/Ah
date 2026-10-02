@@ -14,6 +14,8 @@ import { ANCHOR_DIST_SORTS, anchorDistChips, anchorDistRows, type DistAnchor, ty
 import { readSectionView, type SectionView } from "@/app/anchor-sections";
 import { BenchmarkListBody } from "@/app/benchmarks/benchmark-list-body";
 import { ProfileAuthorTable } from "@/app/authors/profile-author-table";
+import { TopAuthorsSection } from "@/app/authors/top-authors-section";
+import type { TopAuthorRow } from "@/graph/top-authors";
 import { InstitutionListBody } from "@/app/institutions/institution-list-body";
 import { VenueListBody } from "@/app/venues/venue-list-body";
 import type { AuthorListItem, BenchmarkListItem, InstitutionListItem } from "@/classify/lens-queries";
@@ -204,6 +206,33 @@ describe("ProfileAuthorTable(/authors 레일 목록)", () => {
     expect(html.match(/role="cell"/g)).toHaveLength(aus.length * 8);
     const head = html.slice(html.indexOf('role="table"'), html.indexOf('role="cell"'));
     expect(["이름", "편수", "앵커 집중도", "연도", ">h<", "정체성", "마지막 갱신"].map((x) => head.indexOf(x)).every((v, i, a) => v > -1 && (i === 0 || a[i - 1] < v))).toBe(true);
+  });
+  it("Top 10 절 — 필터 없으면 '전역 Top 10' · ?anchor=면 'Top 10 · <앵커명>' · 잔여 · 0명이면 빈 표 대신 한 줄", () => {
+    const row = (slug: string, papers: number): TopAuthorRow => ({
+      authorId: slug, slug, name: slug.toUpperCase(), s2AuthorId: "s2", identityVerdict: null, papers, hIndex: null, citationCount: 10,
+    });
+    const all = wrap(<TopAuthorsSection rows={[row("ann", 9)]} view={V()} anchors={anchors} />);
+    expect(all).toContain(">전역 Top 10<");
+    expect(all).toContain("<table");
+    expect(all).toContain(`href="/authors/ann?from=${encodeURIComponent("/authors")}"`);
+    const beta = wrap(<TopAuthorsSection rows={[row("ben", 6)]} view={V({ anchor: "a1" })} anchors={anchors} />);
+    expect(beta).toContain(">Top 10 · Beta<");
+    expect(beta).not.toContain("전역 Top 10");
+    expect(beta).not.toContain("앵커 필터와 무관");
+    expect(beta).toContain("주 앵커가 Beta인 저자");
+    expect(beta).toContain(`href="/authors/ben?from=${encodeURIComponent("/authors?anchor=a1")}"`); // 복귀가 필터 보기로
+    const res = wrap(<TopAuthorsSection rows={[row("dee", 3)]} view={V({ anchor: R })} anchors={anchors} />);
+    expect(res).toContain(`>Top 10 · ${RESIDUAL_ANCHOR.name}<`);
+    const empty = wrap(<TopAuthorsSection rows={[]} view={V({ anchor: "a0" })} anchors={anchors} />);
+    expect(empty).toContain(">Top 10 · Alpha<");
+    expect(empty).not.toContain("<table");
+    expect(empty).toContain("주 앵커가 Alpha인 저자가 없습니다");
+  });
+  it("페이지가 Top 10을 레일 필터로 좁혀 부른다(topAuthors dominantAnchor = view.anchor)", () => {
+    const src = readFileSync(join(process.cwd(), "src/app/authors/page.tsx"), "utf8");
+    expect(src).toContain("dominantAnchor: view.anchor");
+    expect(src).toContain("<TopAuthorsSection");
+    expect(src).not.toContain("레일 필터와 무관");
   });
   it("페이지가 구 앵커별 Top 저자 블록(byAnchor)을 더는 그리지 않는다", () => {
     const src = readFileSync(join(process.cwd(), "src/app/authors/page.tsx"), "utf8");
