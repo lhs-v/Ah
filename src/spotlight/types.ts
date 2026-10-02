@@ -17,8 +17,10 @@ export type PayloadOf = {
   author_corrected:   { name: string; papers: number; overlapK: number | null; overlapN: number | null };
   // fromName = 옮겨 온 기관(그날 묶음의 첫 행) · fromOthers = 그 밖에 옮겨 온 기관 수. 옮겨 간 기관은 name(대상)이라 싣지 않는다
   institution_change: { name: string; fromName: string; fromOthers: number; papers: number };
-  citation_surge:     { title: string; from: number; to: number; citedInLibrary: number };
-  citation_milestone: { title: string; threshold: number; to: number };
+  // fromAt = 이전 값을 읽은 시각(방출 detail — 기록이 없는 옛 이벤트는 null) · toAt = 새 값의 시각(이벤트 createdAt). ISO.
+  // 두 시각이 근거 조각의 기간("N일 사이(MM-DD~MM-DD)")이 된다. 필드가 생기기 전에 저장된 재료에는 없을 수 있다(text가 견딘다).
+  citation_surge:     { title: string; from: number; to: number; citedInLibrary: number; fromAt: string | null; toAt: string };
+  citation_milestone: { title: string; threshold: number; to: number; fromAt: string | null; toAt: string };
   venue_rank:         { title: string; line: string; citedInLibrary: number }; // line = paper_events.title(완성문)에서 논문 제목을 뗀 변화 부분
   author_profile:     { name: string; hIndexDelta: number | null; newPapers: number; enteredTop10: number; papers: number };
   gap:                { title: string; citedBy: number };

@@ -54,12 +54,13 @@ describe("paper_events — citation_surge · citation_milestone · venue_rank", 
       { citingId: c1.id, citedId: p.id, origin: "local", status: "auto" },
       { citingId: c2.id, citedId: p.id, origin: "local", status: "auto" },
     ]);
+    const fromAt = ago(8).toISOString(); // 이전 값을 읽은 시각(방출 detail) — 새 값의 시각은 이벤트 createdAt
     const [surge] = await db.insert(paperEvents).values({
-      paperId: p.id, kind: "citation_surge", title: "Big Paper — 피인용 1,000→1,300 (+300)", detail: { from: 1000, to: 1300 }, createdAt: ago(1),
+      paperId: p.id, kind: "citation_surge", title: "Big Paper — 피인용 1,000→1,300 (+300)", detail: { from: 1000, to: 1300, fromAt }, createdAt: ago(1),
     }).returning();
     const [ms] = await db.insert(paperEvents).values({
       paperId: p.id, kind: "citation_milestone", title: "Big Paper — 피인용 10,000 돌파 (9,000→12,000)",
-      detail: { threshold: 10_000, from: 9_000, to: 12_000 }, createdAt: ago(1),
+      detail: { threshold: 10_000, from: 9_000, to: 12_000, fromAt }, createdAt: ago(1),
     }).returning();
     const [venue] = await db.insert(paperEvents).values({
       paperId: p.id, kind: "venue_change", title: "Big Paper — ICLR 2025 게재 확인", createdAt: ago(2),
@@ -75,12 +76,15 @@ describe("paper_events — citation_surge · citation_milestone · venue_rank", 
     const ds = await collect(db);
     expect(only(ds, "citation_surge")).toEqual([expect.objectContaining({
       key: `citation_surge:${p.id}:${surge.id}`, subjectKind: "paper", subjectId: p.id, href: `/papers/${p.id}`,
-      payload: { title: "Big Paper", from: 1000, to: 1300, citedInLibrary: 2 }, actor: "system", subjectAlive: true,
+      payload: {
+        title: "Big Paper", from: 1000, to: 1300, citedInLibrary: 2, fromAt, toAt: surge.createdAt.toISOString(),
+      }, actor: "system", subjectAlive: true,
       occurredAt: surge.createdAt, paperIds: [p.id], anchorKey: "residual", verify: 1.0,
     })]);
     expect(only(ds, "citation_surge")[0].magnitudeRaw).toBeCloseTo(30, 9); // 증가분 ÷ 이전 값 × 100(R5·R28)
     expect(only(ds, "citation_milestone")).toEqual([expect.objectContaining({
-      key: `citation_milestone:${p.id}:${ms.id}`, payload: { title: "Big Paper", threshold: 10_000, to: 12_000 }, magnitudeRaw: 4, // 문턱 자릿수
+      key: `citation_milestone:${p.id}:${ms.id}`, magnitudeRaw: 4, // 문턱 자릿수
+      payload: { title: "Big Paper", threshold: 10_000, to: 12_000, fromAt, toAt: ms.createdAt.toISOString() },
     })]);
     expect(only(ds, "venue_rank").map((d) => [d.key, d.payload, d.magnitudeRaw]).sort()).toEqual([
       [`venue_rank:${p.id}:${rank.id}`, { title: "Big Paper", line: "ImageNet #3 → #1", citedInLibrary: 2 }, 1],
@@ -102,8 +106,21 @@ describe("paper_events — citation_surge · citation_milestone · venue_rank", 
     const ds = await collect(db);
     expect(ds).toHaveLength(1);
     expect(ds[0]).toMatchObject({
-      key: `citation_surge:${p.id}:${zero.id}`, magnitudeRaw: 100, payload: { title: "Zero", from: 0, to: 150, citedInLibrary: 0 },
+      key: `citation_surge:${p.id}:${zero.id}`, magnitudeRaw: 100,
+      // fromAt 기록이 없는 옛 이벤트 — 기간을 지어내지 않는다(null)
+      payload: { title: "Zero", from: 0, to: 150, citedInLibrary: 0, fromAt: null, toAt: zero.createdAt.toISOString() },
     });
+  });
+
+  it("fromAt이 문자열이 아니면 null — 기간은 방출 때 남긴 기록만 쓴다", async () => {
+    const db = await createTestDb();
+    const p = await paper(db, "Odd");
+    await db.insert(paperEvents).values([
+      { paperId: p.id, kind: "citation_surge", title: "x", detail: { from: 10, to: 200, fromAt: 123 }, createdAt: ago(1) },
+      { paperId: p.id, kind: "citation_milestone", title: "y", detail: { threshold: 1_000, from: 900, to: 1_100 }, createdAt: ago(1) },
+    ]);
+    const ds = await collect(db);
+    expect(ds.map((d) => (d.payload as { fromAt: string | null }).fromAt)).toEqual([null, null]);
   });
 
   it("같은 DB면 같은 순서로 낸다(결정론)", async () => {

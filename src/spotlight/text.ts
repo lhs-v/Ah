@@ -36,6 +36,30 @@ function ymd(iso: string): string | null {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? null : fmtYmd(d);
 }
+/** 로컬 "YYYY-MM-DD"의 일련 날짜 수 — 달력 날짜 차를 시각·서머타임과 무관하게 잰다(부품을 UTC 자정으로 옮겨 나눈다). */
+function dayNumber(localYmd: string): number {
+  const [y, m, d] = localYmd.split("-").map(Number);
+  return Date.UTC(y, m - 1, d) / 86_400_000;
+}
+
+/**
+ * 인용 수치 소식의 기간(스펙 §5 요소 8) — 이전 값을 읽은 시각(fromAt) ~ 새 값의 시각(toAt), 둘 다 재료의 ISO(Date.now 없음).
+ * days = 로컬 날짜 차(같은 날이어도 1 — "0일 사이"는 없다). range = 같은 해면 "MM-DD~MM-DD", 해가 다르면 "YY-MM-DD~YY-MM-DD",
+ * 같은 날이면 날짜 하나("10-01~10-01"은 같은 말의 되풀이다). 기록이 없거나(옛 이벤트 · 필드가 생기기 전 재료) 깨졌거나
+ * 거꾸로면 null — 기간을 지어내지 않는다.
+ */
+export function citationPeriod(
+  fromAt: string | null | undefined, toAt: string | null | undefined,
+): { days: number; range: string } | null {
+  if (fromAt == null || toAt == null) return null;
+  const a = ymd(fromAt);
+  const b = ymd(toAt);
+  if (a == null || b == null) return null;
+  const diff = dayNumber(b) - dayNumber(a);
+  if (diff < 0) return null;
+  const short = (s: string): string => (a.slice(0, 4) === b.slice(0, 4) ? s.slice(5) : s.slice(2));
+  return { days: Math.max(1, diff), range: diff === 0 ? short(a) : `${short(a)}~${short(b)}` };
+}
 
 /** 공백(줄바꿈 포함)을 하나로 접고, max 글자(코드 포인트)를 넘으면 max 글자 + "…". */
 function clip(s: string, max: number): string {
@@ -71,17 +95,24 @@ const BUILD: { [K in KindId]: Builder<K> } = {
   ),
 
   // ── 바깥 변화 — 대상은 논문·저자, 변화 값은 수치, 근거는 서재와의 연결(없으면 크기 — 그것도 없으면 빈 문자열)
+  // 기간("N일 사이(MM-DD~MM-DD)")을 앞에 — "+445"가 하루 사이인지 석 달 사이인지에 따라 뜻이 다르다. 기록이 없으면 붙이지 않는다.
   citation_surge: (p) => {
     const d = p.to - p.from;
+    const period = citationPeriod(p.fromAt, p.toAt);
+    // 서재 인용이 없으면 크기(증가율)가 단서다. 출발 0(비율 없음)·증가 아님은 단서를 지어내지 않는다.
+    const clue = p.citedInLibrary > 0 ? `서재 ${num(p.citedInLibrary)}편이 인용` : p.from > 0 && d > 0 ? `${growth(p.from, p.to)} 증가` : "";
     return {
       subject: p.title,
       payload: `${num(p.from)}${ARROW}${num(p.to)}`,
       delta: d === 0 ? null : { text: signed(d), tone: d > 0 ? "up" : "down" },
-      // 서재 인용이 없으면 크기(증가율)가 단서다. 출발 0(비율 없음)·증가 아님은 단서를 지어내지 않는다.
-      reason: p.citedInLibrary > 0 ? `서재 ${num(p.citedInLibrary)}편이 인용` : p.from > 0 && d > 0 ? `${growth(p.from, p.to)} 증가` : "",
+      reason: [period ? `${period.days}일 사이(${period.range})` : "", clue].filter((s) => s !== "").join(" · "),
     };
   },
-  citation_milestone: (p) => plain(p.title, `피인용 ${num(p.threshold)} 돌파`, `지금 ${num(p.to)}회`),
+  // 기록 갱신은 기간 길이만 앞에 붙인다(스펙 §5 요소 8 — 날짜 범위는 인용 급증의 몫).
+  citation_milestone: (p) => {
+    const period = citationPeriod(p.fromAt, p.toAt);
+    return plain(p.title, `피인용 ${num(p.threshold)} 돌파`, `${period ? `${period.days}일 사이 · ` : ""}지금 ${num(p.to)}회`);
+  },
   venue_rank: (p) => plain(p.title, p.line, p.citedInLibrary > 0 ? `서재 ${num(p.citedInLibrary)}편이 인용` : ""),
   author_profile: (p) => {
     const parts: string[] = [];

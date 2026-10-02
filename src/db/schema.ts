@@ -118,7 +118,8 @@ export const paperEvents = pgTable("paper_events", {
     .notNull()
     .references(() => papers.id, { onDelete: "cascade" }),
   // 'absorbed_duplicate'는 중복 흡수 알림(여정 §4/D3 — payload {uploadedAt, via}). 'citation_milestone'은 S2 계량 수확이
-  // 피인용 문턱(1천·5천·1만…)을 넘긴 순간(홈 스포트라이트 §3 — detail {threshold, from, to}). text enum이라 DDL 없음.
+  // 피인용 문턱(1천·5천·1만…)을 넘긴 순간(홈 스포트라이트 §3 — detail {threshold, from, to, fromAt}). text enum이라 DDL 없음.
+  // citation_surge·citation_milestone의 detail.fromAt = 이전 값을 읽은 시각(ISO — 직전 s2FetchedAt, 없으면 논문 createdAt).
   kind: text("kind", { enum: ["venue_change", "citation_surge", "rank_change", "absorbed_duplicate", "citation_milestone"] }).notNull(),
   title: text("title").notNull(), // 홈 소식 한 줄 문구(완성문 — 화면은 그대로 표시)
   detail: jsonb("detail"), // {from,to,delta…} 원자료 — 문구 재구성 아님, 진단용

@@ -28,6 +28,8 @@ import {
 } from "@/spotlight/load";
 
 const NOW = new Date("2026-10-02T09:00:00Z");
+/** 인용 급증·기록 갱신의 기간 재료 — 기록 없는 꼴(fromAt null: 근거 조각에 기간이 붙지 않는다). */
+const NO_PERIOD = { fromAt: null, toAt: NOW.toISOString() };
 
 let seq = 0;
 /** 점수까지 끝난 수집기 출력 한 장 — 기본: 서재 논문 대상 · 지금 일어남 · 요인 전부 1 × 종류 기본값. */
@@ -54,7 +56,7 @@ const rng = () => { let i = 0; return () => RNG[i++ % RNG.length]; };
 async function seedFour(db: TestDb): Promise<Record<"merge" | "surge" | "hub" | "gap", Card>> {
   const d = {
     merge: draft("concept_merge", { fromName: "Self-Attn", toName: "Self-Attention", papers: 5 }, { subjectKind: "method" }),
-    surge: draft("citation_surge", { title: "Attention Is All You Need", from: 100, to: 180, citedInLibrary: 3 }),
+    surge: draft("citation_surge", { title: "Attention Is All You Need", from: 100, to: 180, citedInLibrary: 3, ...NO_PERIOD }),
     hub: draft("unopened_hub", { title: "BERT", citedInLibrary: 12, citations: 90000 }),
     gap: draft("gap", { title: "Outside Paper", citedBy: 4 }, { subjectKind: "external", subjectId: null }),
   };
@@ -87,8 +89,8 @@ describe("loadScoredCards", () => {
     const c = await seedFour(db);
     const DAY = 86_400_000;
     // 바깥 변화(반감기 3일) 30일 전 = 0.5^10 < 0.02 → 만료 · 2일 전은 살아 있다 · 발견·내 기록은 늙지 않는다
-    const stale = draft("citation_surge", { title: "Old News", from: 1, to: 9, citedInLibrary: 0 }, { occurredAt: new Date(NOW.getTime() - 30 * DAY) });
-    const recent = draft("citation_surge", { title: "Recent", from: 1, to: 9, citedInLibrary: 0 }, { occurredAt: new Date(NOW.getTime() - 2 * DAY) });
+    const stale = draft("citation_surge", { title: "Old News", from: 1, to: 9, citedInLibrary: 0, ...NO_PERIOD }, { occurredAt: new Date(NOW.getTime() - 30 * DAY) });
+    const recent = draft("citation_surge", { title: "Recent", from: 1, to: 9, citedInLibrary: 0, ...NO_PERIOD }, { occurredAt: new Date(NOW.getTime() - 2 * DAY) });
     const oldGap = draft("gap", { title: "Old Gap", citedBy: 3 }, { subjectKind: "external", subjectId: null, occurredAt: new Date(NOW.getTime() - 300 * DAY) });
     await upsertCards(db, [stale, recent, oldGap], NOW);
     const keys = (await loadScoredCards(db, NOW)).map((s) => s.key);
@@ -151,7 +153,7 @@ describe("toCardViews — 화면형 조립", () => {
     const method = await seedMethodAnchor(db, { slug: "attention", name: "Attention", paperIds: [] }); // position 1
     const [ghost] = await db.insert(anchors).values({ kind: "task", entityId: randomUUID(), position: 2 }).returning();
     const keys = [task.anchorId, method.anchorId, RESIDUAL_ANCHOR.key, randomUUID(), ghost.id, null];
-    await upsertCards(db, keys.map((anchorKey) => draft("citation_surge", { title: "T", from: 1, to: 2, citedInLibrary: 0 }, { anchorKey })), NOW);
+    await upsertCards(db, keys.map((anchorKey) => draft("citation_surge", { title: "T", from: 1, to: 2, citedInLibrary: 0, ...NO_PERIOD }, { anchorKey })), NOW);
     const scored = await loadScoredCards(db, NOW);
     const views = await toCardViews(db, scored, new Map());
     const anchorOfKey = (k: string | null) => views[scored.findIndex((s) => s.anchorKey === k)].anchor;
@@ -253,7 +255,7 @@ describe("recordCountsOf — /spotlight 기록 수 = 초기화가 지우는 범�
   it("만료·숨긴·방문으로 빠진 카드의 노출·클릭도 센다 · 초기화 뒤에는 0", async () => {
     const db = await createTestDb();
     const c = await seedFour(db);
-    const old = draft("citation_milestone", { title: "Old", threshold: 1000, to: 1012 });
+    const old = draft("citation_milestone", { title: "Old", threshold: 1000, to: 1012, ...NO_PERIOD });
     await upsertCards(db, [old], NOW);
     const oldId = (await listCards(db)).find((x) => x.key === old.key)!.id;
     await markSeen(db, [oldId, c.hub.id, c.merge.id], NOW);
@@ -296,7 +298,7 @@ describe("loadDeck · loadHomeSpotlight", () => {
   it("loadHomeSpotlight — 카드·조절·방문 표를 한 번씩만 읽고 앵커는 얇은 읽기(정의 임베딩 없이)로 푼다", async () => {
     const db = await createTestDb();
     const task = await seedTaskAnchor(db, { slug: "reasoning", name: "Reasoning", paperIds: [] });
-    await upsertCards(db, [draft("citation_surge", { title: "T", from: 1, to: 2, citedInLibrary: 0 }, { anchorKey: task.anchorId })], NOW);
+    await upsertCards(db, [draft("citation_surge", { title: "T", from: 1, to: 2, citedInLibrary: 0, ...NO_PERIOD }, { anchorKey: task.anchorId })], NOW);
     const spies = [vi.spyOn(store, "listCards"), vi.spyOn(store, "loadPrefs"), vi.spyOn(store, "loadVisits")];
     const full = vi.spyOn(anchorStore, "listAnchors");
     const slots = vi.spyOn(anchorStore, "listAnchorSlots");

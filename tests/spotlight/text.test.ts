@@ -9,7 +9,7 @@ import { describe, it, expect } from "vitest";
 import { KIND_IDS, KIND_META, type KindId } from "@/spotlight/kinds";
 import type { CardPayload } from "@/spotlight/types";
 import {
-  QUOTE_MAX_CHARS, REASON_TITLE_MAX_CHARS, SUBJECT_UNITS_MAX, cardChars, cardText, readingUnits, type CardText,
+  QUOTE_MAX_CHARS, REASON_TITLE_MAX_CHARS, SUBJECT_UNITS_MAX, cardChars, cardText, citationPeriod, readingUnits, type CardText,
 } from "@/spotlight/text";
 import { dwellMs } from "@/spotlight/select";
 
@@ -23,6 +23,11 @@ const GPT2 = "Language Models are Unsupervised Multitask Learners";
 const EFFNET = "EfficientNet: Rethinking Model Scaling for Convolutional Neural Networks";
 const BERT = "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding";
 const TRPO = "Trust Region Policy Optimization (TRPO)";
+/** 기간 기록이 없는 인용 급증·기록 갱신(fromAt 없음 — 기간을 지어내지 않는다). 날짜는 한낮(UTC) 견본. */
+const TO_AT = "2026-10-01T12:00:00.000Z";
+const NO_PERIOD = { fromAt: null, toAt: TO_AT };
+const surge = (p: { from: number; to: number; citedInLibrary: number; fromAt?: string | null; toAt?: string }) =>
+  ({ title: "P", fromAt: null, toAt: TO_AT, ...p });
 
 const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
   { kind: "concept_merge", payload: { fromName: "Trpo", toName: TRPO, papers: 1 },
@@ -37,9 +42,10 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
     want: S("Naman Goyal", "서재 8편 다시 연결", "겹친 논문 3/4편으로 확인") },
   { kind: "institution_change", payload: { name: "Google DeepMind", fromName: "DeepMind", fromOthers: 0, papers: 6 },
     want: S("Google DeepMind", "“DeepMind”에서 옮김", "논문 6편에 연결") },
-  { kind: "citation_surge", payload: { title: PPO, from: 31090, to: 31535, citedInLibrary: 7 },
+  // 기간(fromAt~toAt)은 아래 "기간" 묶음이 본다 — 견본은 기록이 없는 옛 이벤트 꼴(fromAt null)
+  { kind: "citation_surge", payload: { title: PPO, from: 31090, to: 31535, citedInLibrary: 7, ...NO_PERIOD },
     want: S(PPO, "31,090 → 31,535", "서재 7편이 인용", { text: "+445", tone: "up" }) },
-  { kind: "citation_milestone", payload: { title: GPT3, threshold: 50000, to: 50213 },
+  { kind: "citation_milestone", payload: { title: GPT3, threshold: 50000, to: 50213, ...NO_PERIOD },
     want: S(GPT3, "피인용 50,000 돌파", "지금 50,213회") },
   { kind: "venue_rank", payload: { title: EFFNET, line: "ImageNet #3 → #1", citedInLibrary: 2 },
     want: S(EFFNET, "ImageNet #3 → #1", "서재 2편이 인용") },
@@ -74,19 +80,19 @@ describe("cardText — 16종 견본", () => {
 
 describe("cardText — 경계", () => {
   it("증감 — 하락은 부호·down · 같으면 delta 없음", () => {
-    expect(t("citation_surge", { title: "P", from: 1200, to: 1188, citedInLibrary: 2 }))
+    expect(t("citation_surge", surge({ from: 1200, to: 1188, citedInLibrary: 2 })))
       .toEqual(S("P", "1,200 → 1,188", "서재 2편이 인용", { text: "-12", tone: "down" }));
-    expect(t("citation_surge", { title: "P", from: 5, to: 5, citedInLibrary: 1 }).delta).toBeNull();
+    expect(t("citation_surge", surge({ from: 5, to: 5, citedInLibrary: 1 })).delta).toBeNull();
   });
 
   it("citation_surge — 서재 인용 0이면 증가율(소수 1자리, 천 단위 쉼표) · 출발 0·증가 아님이면 빈 근거", () => {
-    expect(t("citation_surge", { title: "P", from: 20, to: 10, citedInLibrary: 0 }).reason).toBe("");
-    expect(t("citation_surge", { title: "P", from: 20, to: 20, citedInLibrary: 0 }).reason).toBe("");
-    expect(t("citation_surge", { title: "P", from: 10, to: 20, citedInLibrary: 0 }).reason).toBe("+100.0% 증가");
-    expect(t("citation_surge", { title: "P", from: 31090, to: 31535, citedInLibrary: 0 }).reason).toBe("+1.4% 증가");
-    expect(t("citation_surge", { title: "P", from: 3, to: 4, citedInLibrary: 0 }).reason).toBe("+33.3% 증가");
-    expect(t("citation_surge", { title: "P", from: 100, to: 12345, citedInLibrary: 0 }).reason).toBe("+12,245.0% 증가");
-    expect(t("citation_surge", { title: "P", from: 0, to: 20, citedInLibrary: 0 }).reason).toBe("");
+    expect(t("citation_surge", surge({ from: 20, to: 10, citedInLibrary: 0 })).reason).toBe("");
+    expect(t("citation_surge", surge({ from: 20, to: 20, citedInLibrary: 0 })).reason).toBe("");
+    expect(t("citation_surge", surge({ from: 10, to: 20, citedInLibrary: 0 })).reason).toBe("+100.0% 증가");
+    expect(t("citation_surge", surge({ from: 31090, to: 31535, citedInLibrary: 0 })).reason).toBe("+1.4% 증가");
+    expect(t("citation_surge", surge({ from: 3, to: 4, citedInLibrary: 0 })).reason).toBe("+33.3% 증가");
+    expect(t("citation_surge", surge({ from: 100, to: 12345, citedInLibrary: 0 })).reason).toBe("+12,245.0% 증가");
+    expect(t("citation_surge", surge({ from: 0, to: 20, citedInLibrary: 0 })).reason).toBe("");
   });
 
   it("근거 조각은 종류 낱말(KIND_META.label)을 되풀이하지 않는다 — 16종 견본 전부", () => {
@@ -202,6 +208,53 @@ describe("readingUnits — 한글 환산 읽기 단위(한국어 초당 6자 = �
     expect(readingUnits("2026-09-19에 담은 논문")).toBe(2 + 1 + 2 + 2);
     expect(readingUnits("서재 7편이 인용")).toBe(2 + 2 + 2 + 2);
     expect(readingUnits("β-VAE")).toBe(2);
+  });
+});
+
+describe("인용 급증·기록 갱신 — 기간(이전 값을 읽은 시각 fromAt ~ 새 값의 시각 toAt)", () => {
+  const FROM = "2026-09-24T12:00:00.000Z"; // 한낮(UTC) — UTC−11~+12 어느 기계에서도 같은 로컬 날짜
+  it("citationPeriod — 로컬 날짜 차(최소 1) + 범위. 같은 해 MM-DD · 해가 다르면 YY-MM-DD · 같은 날은 한 날짜", () => {
+    expect(citationPeriod(FROM, TO_AT)).toEqual({ days: 7, range: "09-24~10-01" });
+    expect(citationPeriod("2026-12-28T12:00:00.000Z", "2027-01-04T12:00:00.000Z")).toEqual({ days: 7, range: "26-12-28~27-01-04" });
+    expect(citationPeriod("2026-10-01T11:00:00.000Z", "2026-10-01T11:30:00.000Z")).toEqual({ days: 1, range: "10-01" });
+    expect(citationPeriod("2026-09-30T12:00:00.000Z", TO_AT)).toEqual({ days: 1, range: "09-30~10-01" });
+  });
+  it("citationPeriod — 기록이 없거나 깨졌거나 거꾸로면 null(기간을 지어내지 않는다)", () => {
+    expect(citationPeriod(null, TO_AT)).toBeNull();
+    expect(citationPeriod(undefined, undefined)).toBeNull(); // 필드가 생기기 전에 저장된 카드 재료
+    expect(citationPeriod("not a date", TO_AT)).toBeNull();
+    expect(citationPeriod(TO_AT, FROM)).toBeNull();
+  });
+
+  it("citation_surge — 기간이 앞에: 'N일 사이(MM-DD~MM-DD) · 서재 M편이 인용' / 서재 인용 0이면 증가율 / 단서가 없으면 기간만", () => {
+    expect(t("citation_surge", surge({ from: 31090, to: 31535, citedInLibrary: 7, fromAt: FROM })).reason)
+      .toBe("7일 사이(09-24~10-01) · 서재 7편이 인용");
+    expect(t("citation_surge", surge({ from: 31090, to: 31535, citedInLibrary: 0, fromAt: FROM })).reason)
+      .toBe("7일 사이(09-24~10-01) · +1.4% 증가");
+    expect(t("citation_surge", surge({ from: 0, to: 150, citedInLibrary: 0, fromAt: FROM })).reason).toBe("7일 사이(09-24~10-01)");
+  });
+  it("citation_surge — 같은 날이면 1일 · 해를 넘기면 YY-MM-DD · fromAt이 없으면 지금 문구 그대로", () => {
+    expect(t("citation_surge", surge({
+      from: 100, to: 300, citedInLibrary: 2, fromAt: "2026-10-01T11:00:00.000Z", toAt: "2026-10-01T11:30:00.000Z",
+    })).reason).toBe("1일 사이(10-01) · 서재 2편이 인용");
+    expect(t("citation_surge", surge({
+      from: 100, to: 300, citedInLibrary: 2, fromAt: "2026-12-28T12:00:00.000Z", toAt: "2027-01-04T12:00:00.000Z",
+    })).reason).toBe("7일 사이(26-12-28~27-01-04) · 서재 2편이 인용");
+    expect(t("citation_surge", surge({ from: 100, to: 300, citedInLibrary: 2 })).reason).toBe("서재 2편이 인용");
+    // 변화 값·증감은 기간과 무관하다
+    expect(t("citation_surge", surge({ from: 100, to: 300, citedInLibrary: 2, fromAt: FROM })).payload).toBe("100 → 300");
+  });
+
+  it("citation_milestone — fromAt이 있으면 'N일 사이 · ' 를 앞에, 없으면 그대로", () => {
+    expect(t("citation_milestone", { title: GPT3, threshold: 50000, to: 50213, fromAt: FROM, toAt: TO_AT }).reason)
+      .toBe("7일 사이 · 지금 50,213회");
+    expect(t("citation_milestone", { title: GPT3, threshold: 50000, to: 50213, ...NO_PERIOD }).reason).toBe("지금 50,213회");
+  });
+
+  it("장당 시간은 늘어난 근거 조각을 그대로 센다", () => {
+    const plainSurge = t("citation_surge", surge({ from: 31090, to: 31535, citedInLibrary: 7 }));
+    const withPeriod = t("citation_surge", surge({ from: 31090, to: 31535, citedInLibrary: 7, fromAt: FROM }));
+    expect(cardChars(withPeriod) - cardChars(plainSurge)).toBe(readingUnits("7일 사이(09-24~10-01) · "));
   });
 });
 

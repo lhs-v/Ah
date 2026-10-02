@@ -62,6 +62,9 @@ const paperEventsCollector: Collector = {
       const title = r.paperTitle ?? "(제목 인식 중)";
       const d = (r.detail ?? {}) as Record<string, unknown>;
       const citedInLibrary = internal.get(r.paperId) ?? 0;
+      // 인용 수치 소식의 기간 — 이전 값을 읽은 시각(방출 detail.fromAt, 기록이 없는 옛 이벤트는 null — 지어내지 않는다) ~
+      // 새 값의 시각(이벤트 createdAt).
+      const period = { fromAt: typeof d.fromAt === "string" ? d.fromAt : null, toAt: r.createdAt.toISOString() };
       const base = {
         subjectKind: "paper" as const, subjectId: r.paperId, href: hrefOf.paper(r.paperId),
         anchorKey: anchorKeyOf(anchors, [r.paperId]), occurredAt: r.createdAt, verify: WORLD_VERIFY,
@@ -73,7 +76,7 @@ const paperEventsCollector: Collector = {
         if (from == null || to == null) continue; // 재료가 깨진 행 — 숫자를 지어내지 않는다
         out.push({
           ...base, key: `citation_surge:${r.paperId}:${r.id}`, kind: "citation_surge",
-          payload: { title, from, to, citedInLibrary },
+          payload: { title, from, to, citedInLibrary, ...period },
           // 크기 = 증가분 ÷ 이전 값(스펙 §3), 퍼센트로(R5·R28).
           magnitudeRaw: from > 0 ? ((to - from) / from) * 100 : SURGE_FROM_ZERO_PCT,
         });
@@ -83,7 +86,7 @@ const paperEventsCollector: Collector = {
         if (threshold == null || threshold <= 0 || to == null) continue;
         out.push({
           ...base, key: `citation_milestone:${r.paperId}:${r.id}`, kind: "citation_milestone",
-          payload: { title, threshold, to },
+          payload: { title, threshold, to, ...period },
           magnitudeRaw: Math.log10(threshold), // 크기 = 문턱 자릿수
         });
       } else {

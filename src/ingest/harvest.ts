@@ -57,6 +57,9 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   // 피인용 급증 소식(§9 소비자, 07-18): s2 잡 재수확 시점 비교 — 임계는 events 모듈 단일 원천.
   // 고수위 게이트: 과거 급증 도달값 이하로는 재방출 금지(하락 후 복원의 거짓 급증·동일 수위 스팸 방지).
   const highWater = isCitationSurge(p.citationCount, meta.citationCount) ? await citationSurgeHighWater(db, paperId) : null;
+  // 이전 값(p.citationCount)을 읽은 시각 — 직전 수확(s2FetchedAt), 수확 이력이 없으면 적재 때 처음 읽은 시각(createdAt).
+  // 새 값의 시각은 이벤트 createdAt이다. 두 시각이 홈 카드의 "N일 사이(MM-DD~MM-DD)"가 된다(스포트라이트 스펙 §5 요소 8).
+  const fromAt = (p.s2FetchedAt ?? p.createdAt).toISOString();
   if (
     isCitationSurge(p.citationCount, meta.citationCount) &&
     paperOlderThan(p.createdAt, NEWS_MIN_PAPER_AGE_DAYS) &&
@@ -66,7 +69,7 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
       paperId,
       kind: "citation_surge",
       title: `${p.title ?? "논문"} — 피인용 ${p.citationCount!.toLocaleString()}→${meta.citationCount!.toLocaleString()} (+${(meta.citationCount! - p.citationCount!).toLocaleString()})`,
-      detail: { from: p.citationCount, to: meta.citationCount },
+      detail: { from: p.citationCount, to: meta.citationCount, fromAt },
     });
   }
   // 기록 갱신 소식(홈 스포트라이트 §3 citation_milestone): 이전 값 < 문턱 ≤ 새 값인 가장 큰 문턱 하나.
@@ -84,7 +87,7 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
           paperId,
           kind: "citation_milestone",
           title: `${p.title ?? "논문"} — 피인용 ${milestone.toLocaleString()} 돌파 (${p.citationCount!.toLocaleString()}→${meta.citationCount!.toLocaleString()})`,
-          detail: { threshold: milestone, from: p.citationCount, to: meta.citationCount },
+          detail: { threshold: milestone, from: p.citationCount, to: meta.citationCount, fromAt },
         });
       }
     }

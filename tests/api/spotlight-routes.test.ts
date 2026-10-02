@@ -48,7 +48,7 @@ let hubId = "";
 let expiredId = "";
 beforeAll(async () => {
   const db = await dbPromise;
-  const old = draft("citation_milestone", { title: "Old News", threshold: 1000, to: 1012 });
+  const old = draft("citation_milestone", { title: "Old News", threshold: 1000, to: 1012, fromAt: null, toAt: new Date().toISOString() });
   await upsertCards(db, [
     draft("concept_merge", { fromName: "Self-Attn", toName: "Self-Attention", papers: 5 }, { subjectKind: "method" }),
     draft("unopened_hub", { title: "BERT", citedInLibrary: 12, citations: 90000 }),

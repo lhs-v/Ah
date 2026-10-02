@@ -478,7 +478,8 @@ describe("harvestPaper — 기록 갱신(citation_milestone) 방출(홈 스포�
     await harvestPaper(db, mockDeps(), p.id); // META.citationCount = 120000 → 1만·5만·10만을 한 번에 넘는다 → 10만 하나
     let evs = await milestones(db);
     expect(evs).toHaveLength(1);
-    expect(evs[0].detail).toEqual({ threshold: 100_000, from: 9_000, to: 120_000 });
+    // fromAt = 이전 값을 읽은 시각 — 수확 이력이 없으면 적재 시각(createdAt)
+    expect(evs[0].detail).toEqual({ threshold: 100_000, from: 9_000, to: 120_000, fromAt: p.createdAt.toISOString() });
     expect(evs[0].title.startsWith("M — 피인용 ")).toBe(true);
 
     await db.update(papers).set({ citationCount: 99_000 }).where(eq(papers.id, p.id)); // S2 수치가 내려갔다가
@@ -520,6 +521,29 @@ describe("harvestPaper — 기록 갱신(citation_milestone) 방출(홈 스포�
     await harvestPaper(db, mockDeps(), p.id); // 9,000 → 120,000: Δ≥100 급증 + 10만 문턱
     const evs = await db.select().from(paperEvents).where(eq(paperEvents.paperId, p.id));
     expect(evs.map((e) => e.kind).sort()).toEqual(["citation_milestone", "citation_surge"]);
+  });
+
+  it("급증·기록 갱신 detail에 이전 값을 읽은 시각 fromAt(ISO) — 직전 수확 시각(s2FetchedAt), 이력이 없으면 적재 시각", async () => {
+    // 새 값의 시각은 이벤트 createdAt이다 — 두 시각이 카드의 "N일 사이(MM-DD~MM-DD)"가 된다(스펙 §5 요소 8).
+    const db = await createTestDb();
+    const loaded = new Date(Date.now() - 30 * 86_400_000);
+    const [p] = await db.insert(papers)
+      .values({ title: "W", s2Id: "s2-seed", citationCount: 9_000, createdAt: loaded })
+      .returning();
+    await harvestPaper(db, mockDeps(), p.id); // 9,000 → 120,000: 급증 + 10만
+    const first = await db.select().from(paperEvents).where(eq(paperEvents.paperId, p.id));
+    expect(first.map((e) => [e.kind, e.detail]).sort()).toEqual([
+      ["citation_milestone", { threshold: 100_000, from: 9_000, to: 120_000, fromAt: loaded.toISOString() }],
+      ["citation_surge", { from: 9_000, to: 120_000, fromAt: loaded.toISOString() }],
+    ]);
+
+    const [mid] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(mid.s2FetchedAt).not.toBeNull();
+    await harvestPaper(db, mockDeps({ paper: vi.fn(async () => ({ ...META, citationCount: 600_000 })) }), p.id); // 급증 + 50만
+    const second = (await db.select().from(paperEvents).where(eq(paperEvents.paperId, p.id)))
+      .filter((e) => (e.detail as { to: number }).to === 600_000);
+    expect(second).toHaveLength(2);
+    for (const e of second) expect((e.detail as { fromAt: string }).fromAt).toBe(mid.s2FetchedAt!.toISOString());
   });
 
   it("기록 갱신 방출이 던져도(고수위 질의 실패) 수확의 나머지는 끝난다 — 경고 한 줄", async () => {
