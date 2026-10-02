@@ -8,7 +8,7 @@ import { describe, it, expect } from "vitest";
 import {
   GOLDEN, SCALE, FS, GAP, BAND_VH, FEED_MAX, TRIAGE_INLINE_MAX,
   DROPZONE_MIN_H, BUTTON_H, CONTENT_MAX_W, COL_MIN_W, GRID_WEEKS, GRID_CELL, GRID_CELL_GAP,
-  CHIP_MIN_H, TWO_COL_MIN_W, BANNER_MAX_LINES,
+  CHIP_MIN_H, TWO_COL_MIN_W, BANNER_MAX_LINES, LIST_ROW_H, LIST_TIME_W,
 } from "@/app/home/home-scale";
 
 describe("home-scale — §2 비율 표", () => {
@@ -74,5 +74,14 @@ describe("home-scale — §2 비율 표", () => {
     for (const v of [GAP.inner, GAP.block, GAP.column, DROPZONE_MIN_H, BUTTON_H, CHIP_MIN_H, CONTENT_MAX_W, TWO_COL_MIN_W]) {
       expect(v % 4).toBe(0);
     }
+  });
+
+  it("목록 행(스포트라이트 스펙 §5 요소 11) — 48px 두 줄 · 시각 칸 56 고정(정렬 = 훑기)", () => {
+    expect(LIST_ROW_H).toBe(48);
+    expect(LIST_TIME_W).toBe(56);
+    // 두 줄이 본문 13px 행간으로 들어가고(13 × 1.4 × 2 ≈ 36 < 48) 8pt 그리드 위에 선다.
+    expect(FS[0] * 1.4 * 2).toBeLessThan(LIST_ROW_H);
+    expect(LIST_ROW_H % 4).toBe(0);
+    expect(LIST_TIME_W % 4).toBe(0);
   });
 });

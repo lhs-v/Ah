@@ -55,3 +55,12 @@ export function fmtDate(d: Date, tz?: string): string {
 export function fmtYmd(d: Date, tz?: string): string {
   return `${calParts(d, tz).y}-${fmtDate(d, tz)}`;
 }
+
+/** 상대 시각을 쓰는 기한 — 넘으면 날짜로 적는다("23일 전"은 날짜보다 읽기 어렵다 — 스포트라이트 스펙 §5 요소 5). */
+export const RECENT_REL_MS = 7 * 86_400_000;
+
+/** 카드·목록 시각 한 벌: 7일 이내(경계 포함)면 상대("3일 전"), 넘으면 "MM-DD". abs는 title용 절대 시각("MM-DD HH:mm").
+ *  홈 스포트라이트·서재 소식·/spotlight가 같은 함수를 쓴다(표기가 두 벌이면 같은 카드가 화면마다 다르게 읽힌다). */
+export function fmtRecent(d: Date, now: number): { text: string; abs: string } {
+  return { text: now - d.getTime() <= RECENT_REL_MS ? fmtWhen(d, now) : fmtDate(d), abs: fmtAbs(d) };
+}

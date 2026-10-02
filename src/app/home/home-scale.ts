@@ -60,3 +60,11 @@ export const GRID_CELL = 10;
 export const GRID_CELL_GAP = 2;
 /** 셀 모서리 — 10px 칸이 원이 되지 않을 만큼만. 컨트롤 RADIUS와 다른 값이라 따로 적는다. */
 export const GRID_CELL_RADIUS = 2;
+
+/**
+ * 목록 행 높이(스포트라이트 스펙 §5 요소 11) — 두 줄 행 규격(윗줄 대상 · 아랫줄 종류 낱말 + 변화 값). 홈 "서재 소식"과
+ * /spotlight 표가 같은 값을 쓴다(같은 카드를 두 화면이 다른 모양으로 보이지 않게).
+ */
+export const LIST_ROW_H = 48;
+/** 목록 행 오른쪽 끝 시각 칸 폭 — 고정이라 시각이 한 세로줄로 선다(정렬 = 훑기). "12분 전"·"09-26"이 들어가는 폭. */
+export const LIST_TIME_W = 56;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fmtAbs, fmtDate, fmtSpan, fmtWhen, fmtYmd } from "@/app/format-time";
+import { fmtAbs, fmtDate, fmtRecent, fmtSpan, fmtWhen, fmtYmd, RECENT_REL_MS } from "@/app/format-time";
 
 // 경과 길이(브리프 B1 — 30초 맥박은 분 해상도의 fmtWhen이면 늘 "방금"이라 초까지 말한다).
 describe("fmtSpan — 경과 길이", () => {
@@ -56,5 +56,23 @@ describe("tz 인자 — Asia/Seoul", () => {
     const local = new Date(2026, 8, 25, 0, 30);
     expect(fmtYmd(local)).toBe("2026-09-25");
     expect(fmtAbs(local)).toBe("09-25 00:30");
+  });
+});
+
+// 카드·목록 시각(스포트라이트 스펙 §5 요소 5·11) — 7일 이내 상대, 넘으면 날짜, title에는 절대 시각.
+describe("fmtRecent — 최근이면 상대, 아니면 날짜", () => {
+  const now = Date.parse("2026-10-02T12:00:00Z");
+  it("7일 이내(경계 포함)는 fmtWhen과 같은 상대 낱말", () => {
+    expect(RECENT_REL_MS).toBe(7 * 86_400_000);
+    const d = new Date(now - 2 * 86_400_000);
+    expect(fmtRecent(d, now)).toEqual({ text: fmtWhen(d, now), abs: fmtAbs(d) });
+    expect(fmtRecent(new Date(now - RECENT_REL_MS), now).text).toBe("7일 전");
+  });
+  it("7일을 넘으면 MM-DD(fmtDate) — 상대 낱말이 길어지면 비교가 안 된다", () => {
+    const d = new Date(now - RECENT_REL_MS - 60_000);
+    expect(fmtRecent(d, now)).toEqual({ text: fmtDate(d), abs: fmtAbs(d) });
+  });
+  it("미래 시각(시계 어긋남)은 상대 낱말 '방금'", () => {
+    expect(fmtRecent(new Date(now + 60_000), now).text).toBe("방금");
   });
 });
