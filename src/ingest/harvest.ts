@@ -70,19 +70,26 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
     });
   }
   // 기록 갱신 소식(홈 스포트라이트 §3 citation_milestone): 이전 값 < 문턱 ≤ 새 값인 가장 큰 문턱 하나.
-  // 나이 게이트를 걸지 않는다 — 첫 관측(prev null)은 crossedMilestone이 이미 빼고, 두 번째 관측부터의 문턱 통과는
-  // 서재에 들어온 날과 무관한 바깥 사실이다. 고수위: 이미 낸 문턱 이하는 다시 내지 않는다(하락 후 복원의 거짓 갱신).
-  const milestone = crossedMilestone(p.citationCount, meta.citationCount);
-  if (milestone != null) {
-    const reached = await citationMilestoneHighWater(db, paperId);
-    if (reached == null || milestone > reached) {
-      await emitPaperEvent(db, {
-        paperId,
-        kind: "citation_milestone",
-        title: `${p.title ?? "논문"} — 피인용 ${milestone.toLocaleString()} 돌파 (${p.citationCount!.toLocaleString()}→${meta.citationCount!.toLocaleString()})`,
-        detail: { threshold: milestone, from: p.citationCount, to: meta.citationCount },
-      });
+  // 나이 게이트를 걸지 않는다 — 첫 관측(prev null)·이전 값 0 이하(S2의 일시적 0)는 crossedMilestone이 이미 빼고,
+  // 그 밖의 문턱 통과는 서재에 들어온 날과 무관한 바깥 사실이다. 고수위: 이 코드가 이미 낸 문턱 이하는 다시 내지 않는다
+  // (방출 도입 전에 넘은 문턱의 하락 후 복원은 못 막는다 — citationMilestoneHighWater 도크의 알려진 한계).
+  // 급증과 같은 수확에서 둘 다 나올 수 있다 — 서로 다른 사실이라 의도된 동작이다(홈은 대상별 최고점 한 장만 덱에 싣는다).
+  // 방출은 부가물이라 고수위 질의까지 감싼다: 여기서 던지면 저자·refs·reception·s2FetchedAt이 통째로 밀린다.
+  try {
+    const milestone = crossedMilestone(p.citationCount, meta.citationCount);
+    if (milestone != null) {
+      const reached = await citationMilestoneHighWater(db, paperId);
+      if (reached == null || milestone > reached) {
+        await emitPaperEvent(db, {
+          paperId,
+          kind: "citation_milestone",
+          title: `${p.title ?? "논문"} — 피인용 ${milestone.toLocaleString()} 돌파 (${p.citationCount!.toLocaleString()}→${meta.citationCount!.toLocaleString()})`,
+          detail: { threshold: milestone, from: p.citationCount, to: meta.citationCount },
+        });
+      }
     }
+  } catch (e) {
+    console.warn(`[paper-events] 기록 갱신 판정 실패: ${String(e).slice(0, 120)}`);
   }
   // 저자 재구축(정체성 해소 — 레거시 병합은 resolveAuthor가 수행, DB만이라 페이싱 불요)
   const ids: string[] = [];

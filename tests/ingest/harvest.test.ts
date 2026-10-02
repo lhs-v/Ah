@@ -12,6 +12,13 @@ import type {
   PaperMeta, ReferenceItem, ReceptionItem, AuthorDetails,
 } from "@/ingest/semantic-scholar";
 import type { AuthorPaperSnap } from "@/db/schema";
+import { citationMilestoneHighWater } from "@/events/paper-events";
+
+// 기록 갱신 고수위 질의만 갈아끼울 수 있게 감싼다(기본은 실제 구현 그대로 — 방출 실패 격리 it가 한 번 던지게 한다).
+vi.mock("@/events/paper-events", async (importOriginal) => {
+  const m = await importOriginal<typeof import("@/events/paper-events")>();
+  return { ...m, citationMilestoneHighWater: vi.fn(m.citationMilestoneHighWater) };
+});
 
 // 확장 PaperMeta 목 — citationCount 등 계량 + authorId 보유 저자 2인.
 const META: PaperMeta = {
@@ -465,7 +472,7 @@ describe("harvestPaper — 기록 갱신(citation_milestone) 방출(홈 스포�
   const milestones = async (db: Awaited<ReturnType<typeof createTestDb>>) =>
     db.select().from(paperEvents).where(eq(paperEvents.kind, "citation_milestone"));
 
-  it("이전 값 < 문턱 ≤ 새 값인 가장 큰 문턱 하나 · 하락 후 복원으로 같은 문턱을 다시 넘어도 새 소식이 아니다", async () => {
+  it("이전 값 < 문턱 ≤ 새 값인 가장 큰 문턱 하나 · 이미 낸 문턱을 하락 후 복원으로 다시 넘어도 새 소식이 아니다", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ title: "M", s2Id: "s2-seed", citationCount: 9_000 }).returning();
     await harvestPaper(db, mockDeps(), p.id); // META.citationCount = 120000 → 1만·5만·10만을 한 번에 넘는다 → 10만 하나
@@ -485,5 +492,51 @@ describe("harvestPaper — 기록 갱신(citation_milestone) 방출(홈 스포�
     const [p] = await db.insert(papers).values({ title: "N", s2Id: "s2-seed" }).returning();
     await harvestPaper(db, mockDeps(), p.id);
     expect(await milestones(db)).toEqual([]);
+  });
+
+  it("이전 값 0도 방출하지 않는다(S2의 일시적 0 글리치에서 복원되는 것은 문턱 통과가 아니다)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "Z", s2Id: "s2-seed", citationCount: 0 }).returning();
+    await harvestPaper(db, mockDeps(), p.id);
+    expect(await milestones(db)).toEqual([]);
+  });
+
+  it("이력이 있어도 더 큰 문턱은 방출한다(고수위 10만 → 50만 통과)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "H", s2Id: "s2-seed", citationCount: 90_000 }).returning();
+    await harvestPaper(db, mockDeps(), p.id); // 90,000 → 120,000: 10만
+    await harvestPaper(db, mockDeps({ paper: vi.fn(async () => ({ ...META, citationCount: 600_000 })) }), p.id); // 120,000 → 600,000: 50만
+    const evs = await milestones(db);
+    expect(evs.map((e) => (e.detail as { threshold: number }).threshold).sort((a, b) => a - b)).toEqual([100_000, 500_000]);
+  });
+
+  it("급증과 기록 갱신이 같은 수확에서 둘 다 나온다 — 의도된 동작(서로 다른 사실: 증가 폭 · 자릿수 문턱)", async () => {
+    // 두 종류는 크기 척도가 달라(증가율 · 문턱 자릿수) 한 소식으로 합치지 않는다. 같은 논문에 카드 두 장이 서도
+    // 선택 단계(덱 추첨 전 대상별 최고점 1장)가 홈에서 하나만 고른다.
+    const db = await createTestDb();
+    const [p] = await db.insert(papers)
+      .values({ title: "B", s2Id: "s2-seed", citationCount: 9_000, createdAt: new Date(Date.now() - 30 * 86_400_000) })
+      .returning();
+    await harvestPaper(db, mockDeps(), p.id); // 9,000 → 120,000: Δ≥100 급증 + 10만 문턱
+    const evs = await db.select().from(paperEvents).where(eq(paperEvents.paperId, p.id));
+    expect(evs.map((e) => e.kind).sort()).toEqual(["citation_milestone", "citation_surge"]);
+  });
+
+  it("기록 갱신 방출이 던져도(고수위 질의 실패) 수확의 나머지는 끝난다 — 경고 한 줄", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "F", s2Id: "s2-seed", citationCount: 9_000 }).returning();
+    vi.mocked(citationMilestoneHighWater).mockRejectedValueOnce(new Error("pool exhausted"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await harvestPaper(db, mockDeps(), p.id);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toContain("pool exhausted");
+    } finally {
+      warn.mockRestore();
+    }
+    expect(await milestones(db)).toEqual([]);
+    const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(after.s2FetchedAt).not.toBeNull(); // 저자·refs·reception까지 완주
+    expect(await db.select().from(paperReferences).where(eq(paperReferences.paperId, p.id))).toHaveLength(REFS.length);
   });
 });

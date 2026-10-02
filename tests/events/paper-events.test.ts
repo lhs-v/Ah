@@ -80,6 +80,11 @@ describe("crossedMilestone — 이전 값 < 문턱 ≤ 새 값인 가장 큰 문
     expect(crossedMilestone(2_000_000, 3_000_000)).toBeNull();
     expect(crossedMilestone(5_000, null)).toBeNull();
   });
+  it("이전 값이 0 이하면 null — 첫 관측과 같은 취급(S2의 일시적 0 글리치가 복원될 때 문턱을 '넘는' 것이 아니다)", () => {
+    expect(crossedMilestone(0, 5_000)).toBeNull();
+    expect(crossedMilestone(-1, 1_000)).toBeNull();
+    expect(crossedMilestone(1, 1_000)).toBe(1_000); // 0보다 크면 판정한다
+  });
 });
 
 describe("citationMilestoneHighWater — 과거에 낸 가장 큰 문턱", () => {

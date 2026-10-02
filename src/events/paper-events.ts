@@ -20,9 +20,10 @@ export function isCitationSurge(prev: number | null, next: number | null): boole
 /** 피인용 기록 갱신 문턱(홈 스포트라이트 스펙 §3 citation_milestone) — 오름차순. 카드 크기는 문턱 자릿수다. */
 export const CITATION_MILESTONES = [1_000, 5_000, 10_000, 50_000, 100_000, 500_000, 1_000_000] as const;
 
-/** 이전 값 < 문턱 ≤ 새 값인 **가장 큰** 문턱 하나(한 번에 여러 문턱을 넘어도 소식은 하나). 첫 관측(prev null)·하락·변화 없음은 null. */
+/** 이전 값 < 문턱 ≤ 새 값인 **가장 큰** 문턱 하나(한 번에 여러 문턱을 넘어도 소식은 하나). 첫 관측(prev null)·하락·변화 없음은 null.
+ *  이전 값 0 이하도 첫 관측과 같이 null — S2가 일시적으로 0을 주었다가 복원되면 0 → 원래 값이 문턱 "통과"로 보인다. */
 export function crossedMilestone(prev: number | null, next: number | null): number | null {
-  if (prev == null || next == null || next <= prev) return null;
+  if (prev == null || prev <= 0 || next == null || next <= prev) return null;
   let hit: number | null = null;
   for (const t of CITATION_MILESTONES) if (prev < t && t <= next) hit = t;
   return hit;
@@ -58,7 +59,9 @@ export async function citationSurgeHighWater(db: Db, paperId: string): Promise<n
 }
 
 /** 기록 갱신 고수위 — 이 논문에 이미 낸 가장 큰 문턱(detail.threshold). S2 수치가 문턱 아래로 내려갔다 복원되면 같은 문턱을
- *  다시 넘는데, 그것은 새 기록이 아니다(급증 고수위와 같은 판단). 이력이 없으면 null. */
+ *  다시 넘는데, 그것은 새 기록이 아니다(급증 고수위와 같은 판단). 이력이 없으면 null.
+ *  막는 것은 **이 코드가 이미 낸 문턱**의 재통과뿐이다. 방출 도입 전에 이미 넘은 문턱(이력 0행)은 하락 후 복원되면 한 번 낸다 —
+ *  알려진 한계(지난 값을 따로 남기지 않으므로 그 사실을 알 길이 없다). */
 export async function citationMilestoneHighWater(db: Db, paperId: string): Promise<number | null> {
   const [row] = await db
     .select({ m: sql<number | null>`max((${paperEvents.detail}->>'threshold')::int)` })
