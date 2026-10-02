@@ -11,8 +11,8 @@ import StatusStrip from "./status-strip";
 import LlmPolicyCard from "./llm-policy-card";
 import JobsTable from "./jobs-table";
 import HistoryTable from "./history-table";
-import AutoRefresh from "./auto-refresh";
-import { RECENT_PER_JOB, llmPatchOf } from "./labels";
+import AutoRefresh from "@/app/auto-refresh";
+import { JOBS_REFRESH_MS, RECENT_PER_JOB, llmPatchOf } from "./labels";
 
 // 잡 관리(실행 구조 리뉴얼 §6) — 데몬이 돌리는 잡 13개(LLM 7 + 수확 6 · judge 은퇴 전 14)를 한 페이지에서 본다·켠다·당긴다.
 // 구 /status가 한 화면에 겹쳐 두던 정책 카드·수동 실행 버튼이 여기로 모였다(/status는 "잘 돌고 있나"만).
@@ -36,7 +36,7 @@ export default async function JobsPage() {
 
   return (
     <main style={{ maxWidth: 1000, margin: "0 auto", padding: "1rem", display: "flex", flexDirection: "column", gap: 20 }}>
-      <AutoRefresh />
+      <AutoRefresh everyMs={JOBS_REFRESH_MS} />
       <div>
         <Link href="/status" style={{ fontSize: 12, color: "var(--link)", textDecoration: "none" }}>
           {backLabel("/status")}

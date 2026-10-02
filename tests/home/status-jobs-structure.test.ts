@@ -52,8 +52,8 @@ const isClient = (f: string) => fs.readFileSync(path.join(DIR, f), "utf8").trimS
 const CHECKED = new Set([...files.filter(isClient), "labels.ts"]);
 
 describe("클라 번들 규율", () => {
-  it("검사 대상이 실제로 있다(클라 5 + labels — 제안 카드는 /concepts/proposals로 이사, 그쪽 규율은 concept-proposals-structure)", () => {
-    for (const f of ["status-strip.tsx", "llm-policy-card.tsx", "job-row.tsx", "history-table.tsx", "auto-refresh.tsx", "labels.ts"]) {
+  it("검사 대상이 실제로 있다(클라 4 + labels — 제안 카드는 /concepts/proposals로, 주기 새로고침은 공용 @/app/auto-refresh로 이사)", () => {
+    for (const f of ["status-strip.tsx", "llm-policy-card.tsx", "job-row.tsx", "history-table.tsx", "labels.ts"]) {
       expect(CHECKED.has(f)).toBe(true);
     }
     expect(CHECKED.has("page.tsx")).toBe(false);
@@ -115,6 +115,9 @@ describe("잡 관리 page.tsx", () => {
     const src = read("src/app/status/jobs/page.tsx");
     expect(src.trimStart().startsWith('"use client"')).toBe(false);
     expect(src).toContain("loadJobsState(db");
-    expect(src).toContain("<AutoRefresh />");
+    // 30초 새로고침 — 공용 부품(개념 제안 화면과 한 벌). 옛 jobs 전용 자리 파일은 없다.
+    expect(src).toContain('import AutoRefresh from "@/app/auto-refresh"');
+    expect(src).toContain("<AutoRefresh everyMs={JOBS_REFRESH_MS} />");
+    expect(fs.existsSync(path.join(DIR, "auto-refresh.tsx"))).toBe(false);
   });
 });

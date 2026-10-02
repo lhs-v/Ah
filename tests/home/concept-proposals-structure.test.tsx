@@ -46,6 +46,14 @@ describe("/concepts/proposals 페이지", () => {
     expect(src).toContain("<CurateProposals");
     expect(tFull("conceptProposals")).toBe("Concept Proposals(개념 제안)");
   });
+  it("주기 새로고침 — [지금 큐레이션] 뒤 데몬이 회차를 끝내면 목록이 저절로 채워진다(잡 관리와 같은 공용 부품·주기)", () => {
+    expect(src).toContain('import AutoRefresh from "@/app/auto-refresh"');
+    expect(src).toContain("<AutoRefresh everyMs={JOBS_REFRESH_MS} />");
+    const shared = read("src/app/auto-refresh.tsx");
+    expect(shared.trimStart().startsWith('"use client"')).toBe(true);
+    expect(shared).toContain('document.visibilityState === "visible"'); // 안 보는 탭은 건너뛴다
+    expect(valueImports(shared).filter((s) => !["react", "next/navigation"].includes(s))).toEqual([]);
+  });
   it("정적 세그먼트 — /concepts/[slug]와 같은 층의 폴더(Next는 정적 세그먼트를 먼저 맞춘다)", () => {
     expect(fs.existsSync(path.join(ROOT, "src/app/concepts/[slug]/page.tsx"))).toBe(true);
     expect(fs.existsSync(path.join(ROOT, "src/app/concepts/proposals/page.tsx"))).toBe(true);
