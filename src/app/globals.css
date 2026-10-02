@@ -130,23 +130,22 @@ body {
 .home-block {
   min-width: 0;
 }
-/* 빈 블록은 접는다 — 하이라이트가 아직 없으면 RevisitQuote가 null을 돌려주는데, 그때 래퍼가
+/* 빈 블록은 접는다 — 판단 대기가 0건이거나 다음 읽기가 마운트 전이면 부품이 null을 돌려주는데, 그때 래퍼가
    남아 있으면 간격만 24px 벌어진 유령 자리가 생긴다(빈 껍데기 금지와 같은 판단). */
 .home-block:empty {
   display: none;
 }
-/* 모바일 순서(§2 표): 업로드 → 읽기 → 배너 → 피드 → 회수 → 정리.
+/* 단일 열 순서(2026-10-02 홈 재설계 §5): 읽기 → 판단 대기 → 정리 칩 → 스포트라이트+목록 → 업로드.
    단일 열은 위가 전부라 F 패턴이 성립하지 않는다 — 행동이 먼저다. */
 .home-o-1 { order: 1; }
 .home-o-2 { order: 2; }
 .home-o-3 { order: 3; }
 .home-o-4 { order: 4; }
 .home-o-5 { order: 5; }
-.home-o-6 { order: 6; }
 
 @media (min-width: 960px) {
   .home-cols {
-    /* 황금비 62:38 — 주(읽기·배너·피드) : 부(업로드·회수·정리). */
+    /* 황금비 62:38 — 주(스포트라이트·서재 소식) : 부(읽기·판단 대기·정리·업로드). */
     grid-template-columns: minmax(0, 1.618fr) minmax(300px, 1fr);
     gap: var(--home-gap-3, 32px);
     align-items: start;

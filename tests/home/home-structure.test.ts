@@ -5,7 +5,9 @@
  *   ② 기록 판정은 한 벌 — 노출 문턱은 kinds.SEEN_MIN_MS, po:nolog는 app/no-log.ts(R6·R7·R26). 부품이 제 상수·키를 만들지 않는다.
  *   ③ 치수는 home-scale 표에서만 — 새 부품 style에 1~9로 시작하는 치수 리터럴이 없다(0·상수·상수 산술·템플릿은 통과).
  *   ④ 강조 버튼은 화면에 하나(스펙 §5 요소 10) — 새 부품은 주 버튼 높이(BUTTON_H)·링크색 테두리를 쓰지 않는다.
- * (한계: `import "x";` 부수효과 import·주석 줄은 보지 않는다. Task 12가 페이지 절을 더한다.)
+ *   ⑤ 페이지(Task 12): 로더는 한 번씩 · 논문 표를 직접 읽지 않는다 · 여정 큐는 요청 단위 cache() · 곁가지 로더만 실패를 삼킨다 ·
+ *      덱·목록이 모두 비어야 스포트라이트 자리를 비운다 · 옛 블록을 import하지 않는다.
+ * (한계: `import "x";` 부수효과 import·주석 줄은 보지 않는다.)
  */
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
@@ -104,3 +106,50 @@ describe("강조 버튼은 하나(스펙 §5 요소 10)", () => {
     expect(nextRead).toContain("읽기 →");
   });
 });
+
+describe("홈 페이지 — 로더는 한 번씩(2026-10-02 §1 중복 읽기 정리)", () => {
+  const page = fs.readFileSync(path.join(ROOT, "src", "app", "page.tsx"), "utf8");
+  const code = codeLines(page).join("\n");
+  const calls = (name: string) => (code.match(new RegExp(`\\b${name}\\(`, "g")) ?? []).length;
+
+  it("loadHomeData · loadHomeSpotlight · loadHomeAlert · loadOpsQueueCounts를 한 번씩 부른다", () => {
+    expect({
+      loadHomeData: calls("loadHomeData"),
+      loadHomeSpotlight: calls("loadHomeSpotlight"),
+      loadHomeAlert: calls("loadHomeAlert"),
+      loadOpsQueueCounts: calls("loadOpsQueueCounts"),
+    }).toEqual({ loadHomeData: 1, loadHomeSpotlight: 1, loadHomeAlert: 1, loadOpsQueueCounts: 1 });
+    // 난수는 요청 시점에 주입한다 — 순수 모듈(select)은 Math.random을 부르지 않는다.
+    expect(code).toContain("loadHomeSpotlight(db, now, Math.random)");
+  });
+
+  it("논문 표를 직접 읽지 않는다 — 상태 줄 수치·제목 맵은 loadHomeData가 준다", () => {
+    expect(code).not.toMatch(/@\/db\/schema|\.from\(papers\)/);
+  });
+
+  it("여정 큐는 요청 단위 cache() — home-data와 loadOpsQueueCounts(nav 뱃지 공유)가 한 번을 나눠 쓴다", () => {
+    expect(fs.readFileSync(path.join(ROOT, "src", "journey", "queue.ts"), "utf8")).toMatch(
+      /export const loadJourneyQueue = cache\(async function loadJourneyQueue\(/,
+    );
+  });
+
+  it("곁가지 로더(스포트라이트·경보·판단 대기)만 실패를 그 자리 비움으로 삼킨다 — 읽기 재료는 삼키지 않는다(R22)", () => {
+    for (const name of ["loadHomeSpotlight", "loadHomeAlert", "loadOpsQueueCounts"]) {
+      const caught = new RegExp(`\\b${name}\\([^)]*\\)\\.catch\\(emptyOnFail\\(`).test(code);
+      expect({ name, caught }).toEqual({ name, caught: true });
+    }
+    expect(code).not.toMatch(/\bloadHomeData\([^)]*\)\.catch\(/);
+    expect(code).toContain("console.warn(");
+  });
+
+  it("스포트라이트 자리는 덱과 목록이 모두 비었을 때만 비운다(덱 0·목록 있음 = 무대가 목록만 그린다)", () => {
+    expect(code).toMatch(/spotlight\.deck\.length > 0 \|\| spotlight\.feed\.length > 0/);
+  });
+
+  it("옛 블록을 import하지 않는다", () => {
+    for (const m of ["observation-banner", "banner-data", "today-feed", "revisit-quote", "arrival-grid"]) {
+      expect({ m, hit: code.includes(m) }).toEqual({ m, hit: false });
+    }
+  });
+});
+

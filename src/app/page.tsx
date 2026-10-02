@@ -1,67 +1,63 @@
-// 장면형 홈 — 2026-09-20 "Home 비율 설계"(§3). 앞 사이클의 3블록(정리 → 읽기 → 회수)을 비율로
-//   다시 세운다: 별지도는 1/3 띠로 물러나고(H5), 좌상단에 관측 배너(자리 예약 — H2), 우상단에
-//   업로드 독(H3), 좌중단에 읽기 히어로(홈의 유일한 큰 버튼), 좌하단에 오늘의 관측 피드,
-//   우하단에 정리 칩(H1 — 정리는 메인이 아니다).
+// 홈 — 2026-10-02 "홈 재설계 — 스포트라이트 모듈"(스펙 §5 시안 D).
+//   맨 위 전폭  경보 줄(이상이 있을 때만) → 상태 한 줄
+//   왼쪽 62%   서재가 말하는 것 — 스포트라이트 카드 + 서재 소식 목록(한 덩어리, SpotlightStage)
+//   오른쪽 38% 내가 하는 것 — 다음 읽기(홈의 유일한 강조 버튼) → 읽기 큐 → 판단 대기 → 정리 칩 → 업로드
+// 덱과 목록이 모두 0장이면 스포트라이트·목록 자리를 그리지 않고 그 자리를 읽기에 내준다(§4 · 판정 R20). 덱만 0장이고
+// 목록이 남으면 무대가 목록만 그린다.
+// 앞 판(2026-09-20 비율 설계)의 관측 배너·도착 격자·오늘의 관측 피드·회고 인용은 내렸다(SP12 — 일괄 적재라 격자가
+// 한 덩어리뿐이었고, 피드는 서재 소식 목록이, 회고는 "내 기록" 카드 종류가 대신한다).
 //
-// 바뀐 판단 둘:
-//   ① 정리 블록이 맨 위였던 앞 사이클을 뒤집는다. "홈에서 한 편이 실제로 끝나는 유일한 블록"은
-//      여전히 맞지만, 그것이 **매번 첫 번째로 중요하지는 않다** — 97편이 밀린 날 홈을 열면 첫
-//      화면이 통째로 잡무가 된다. 양이 적을 때만(≤3) 카드로 펴고 그 외엔 칩 한 줄이다.
-//   ② 하단 "최근 2주 변경 소식 N건 →"을 폐지한다. 건수만 말하고 내용은 /status에 있던 신호를,
-//      읽을 수 있는 카드 다섯 장(TodayFeed)이 대신한다. 상태 한 줄은 유지(§3.3).
-//
-// 배치 자체는 HomeLayout(순수)이 갖는다 — 이 파일은 데이터만 모은다.
+// 읽기는 요청당 한 번씩(§1 중복 읽기 정리): 논문 전량은 loadHomeData 한 번(상태 줄 수치·이어읽기 제목 맵 포함),
+// 여정 큐는 loadJourneyQueue의 요청 단위 cache()로 loadHomeData와 판단 대기 수(nav 뱃지와도 공유)가 한 번을 나눠 쓴다.
+// 배치는 HomeLayout(순수)이 갖는다 — 이 파일은 데이터만 모은다.
 
-import { desc } from "drizzle-orm";
 import { db } from "@/db/client";
-import { papers } from "@/db/schema";
+import { loadOpsQueueCounts, type OpsQueueCounts } from "@/ops/status-data";
+import { loadHomeSpotlight } from "@/spotlight/load";
+import { loadHomeAlert } from "@/spotlight/alerts";
+import type { CardView } from "@/spotlight/types";
 import { loadHomeData } from "./home/home-data";
-import { loadBannerData } from "./home/banner-data";
-import { loadFeedItems } from "./home/today-feed";
-import { loadOpsQueueCounts, opsBadgeTotal } from "@/ops/status-data";
 import HomeLayout from "./home/home-layout";
 import { HomeStatusLine } from "./home/status-line";
+import AlertRow from "./home/alert-row";
+import SpotlightStage from "./home/spotlight-stage";
+import PendingBlock from "./home/pending-block";
 import ReadingQueue from "./home/reading-queue";
 import SkyField from "./home/sky-field";
-import ObservationBanner from "./home/observation-banner";
 import UploadDock from "./home/upload-dock";
-import TodayFeed from "./home/today-feed";
 import TriageChip from "./home/triage-chip";
 import NextReadBlock from "./home/next-read-block";
-import RevisitQuote from "./home/revisit-quote";
 import { CONTENT_MAX_W, GAP } from "./home/home-scale";
 
 export const dynamic = "force-dynamic";
 
-const WEEK_MS = 7 * 86_400_000;
+const NO_COUNTS: OpsQueueCounts = { citations: 0, inbox: 0, venue: 0, curate: 0 };
+const NO_SPOTLIGHT: { deck: CardView[]; feed: CardView[] } = { deck: [], feed: [] };
+
+/** 곁가지 로더의 실패는 그 자리가 비는 것으로 끝낸다 — 홈 전체를 세우지 않는다(R22). 무음은 금지라 한 줄은 남긴다.
+ *  읽기 재료(loadHomeData)는 여기 태우지 않는다 — 그것이 없으면 홈이 할 말이 없으니 오류 경계가 맡는다. */
+function emptyOnFail<T>(what: string, empty: T) {
+  return (e: unknown): T => {
+    console.warn(`[home] ${what} 로드 실패: ${String(e).slice(0, 120)}`);
+    return empty;
+  };
+}
 
 export default async function Home() {
-  const home = await loadHomeData(db);
-  // 배너의 "정리 대기 J편"은 이미 읽은 여정 큐에서 온다 — 같은 큐를 두 번 계산하지 않는다.
-  const banner = await loadBannerData(db, home.journey.remaining);
-  const feed = await loadFeedItems(db);
-  // 상태 한 줄의 "대기열 N" — nav 뱃지와 같은 계산(W2-2 SSOT 함수 재사용, 이중화 없음).
-  const opsQueue = await loadOpsQueueCounts(db).then(opsBadgeTotal).catch(() => 0);
+  const now = new Date();
+  const home = await loadHomeData(db, now);
+  const spotlight = await loadHomeSpotlight(db, now, Math.random).catch(emptyOnFail("스포트라이트", NO_SPOTLIGHT));
+  const alert = await loadHomeAlert(db, now).catch(emptyOnFail("경보", null));
+  // nav 뱃지(layout)와 같은 호출 — React cache()라 이 요청에서 한 번만 돈다.
+  const counts = await loadOpsQueueCounts(db).catch(emptyOnFail("판단 대기", NO_COUNTS));
 
-  // 읽기 큐 이어읽기용: 전 논문 제목 맵(클라가 localStorage paperId를 해석) + 최근 추가 1편 폴백.
-  const paperRows = await db
-    .select({ id: papers.id, title: papers.title, createdAt: papers.createdAt })
-    .from(papers)
-    .orderBy(desc(papers.createdAt));
-  const titleMap: Record<string, string> = {};
-  for (const p of paperRows) titleMap[p.id] = p.title ?? "(제목 인식 중)";
-  const recentFallback = paperRows[0]
-    ? { id: paperRows[0].id, title: paperRows[0].title ?? "(제목 인식 중)" }
-    : null;
-
-  // 상태 한 줄 수치: 논문 총수·이번 주 추가·운영 대기열 합산.
-  const total = paperRows.length;
-  const now = Date.now();
-  const weekNew = paperRows.filter((p) => now - p.createdAt.getTime() <= WEEK_MS).length;
+  // 덱·목록 모두 0장 = 자리 없음(§4) — null을 넘기면 HomeLayout이 왼쪽 열을 읽기에 내준다.
+  const hasSpotlight = spotlight.deck.length > 0 || spotlight.feed.length > 0;
+  const stage = hasSpotlight ? <SpotlightStage deck={spotlight.deck} feed={spotlight.feed} /> : null;
 
   return (
     <>
-      {/* 배경 별밭 — fixed full-bleed·클릭 무효·정적. band(33vh)로 물러났다: 첫 고정점은 배너다. */}
+      {/* 배경 별밭 — fixed full-bleed·클릭 무효·정적. band(33vh)로 물러나 있다: 첫 고정점은 스포트라이트다. */}
       <SkyField band />
       <main
         className="home-scale"
@@ -76,11 +72,10 @@ export default async function Home() {
           gap: GAP.block,
         }}
       >
-        {/* 상태 한 줄 — 무염색 muted 타이포. 0인 항목은 문구에서 생략. "대기열 N"은 /status 링크(audit A96). */}
-        <HomeStatusLine total={total} weekNew={weekNew} opsQueue={opsQueue} />
-
         <HomeLayout
-          banner={<ObservationBanner big={banner.big} lines={banner.lines} grid={banner.grid} />}
+          alert={<AlertRow alert={alert} />}
+          status={<HomeStatusLine total={home.total} weekNew={home.weekNew} />}
+          spotlight={stage}
           read={
             // 히어로(추천 1편 + 읽기 버튼) 아래 Pinned/Later 한 줄 — "다음에 뭘 읽지?"의 답이
             // 목록보다 앞선다. 단일 열에서 한 덩어리로 움직이므로 한 슬롯이다.
@@ -96,14 +91,12 @@ export default async function Home() {
               <ReadingQueue
                 pinned={home.queue.pinned}
                 later={home.queue.later}
-                titles={titleMap}
-                recentFallback={recentFallback}
+                titles={home.titles}
+                recentFallback={home.recentFallback}
               />
             </div>
           }
-          feed={<TodayFeed items={feed} />}
-          upload={<UploadDock />}
-          revisit={<RevisitQuote revisit={home.highlights[0] ?? null} />}
+          pending={<PendingBlock counts={counts} />}
           triage={
             <TriageChip
               notices={home.journey.absorbedNotices}
@@ -111,6 +104,7 @@ export default async function Home() {
               remaining={home.journey.remaining}
             />
           }
+          upload={<UploadDock />}
         />
       </main>
     </>
