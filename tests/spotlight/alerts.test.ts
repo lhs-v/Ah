@@ -6,7 +6,7 @@
  * ④ 번들 규율(판정 R33): alerts.ts는 @/jobs/view를 정적 import하지 않는다(view → registry → 러너 전부가 홈 경로에 실린다).
  * 시계는 로컬 생성자로 고정한다 — 표기(fmtAbs·fmtDate)가 로컬 시각이다.
  */
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { sql } from "drizzle-orm";
@@ -66,6 +66,13 @@ describe("pickAlert(순수)", () => {
   it("info끼리는 입력 순서(틱 지연이 한도 정지보다 앞 — 로더가 표 순서로 넣는다)", () => {
     expect(pickAlert([a("info", ALERT_LABEL.info, "틱"), a("info", ALERT_LABEL.info, "한도")])).toMatchObject({ text: "틱", more: 1 });
   });
+  it("표에 없는 action 낱말도 순서가 결정적 — 표의 낱말 뒤 · info 앞 · 같은 낱말끼리는 입력 순서", () => {
+    const found = [a("info", ALERT_LABEL.info, "참고"), a("action", "낯선 등급", "Z"), a("action", "또 낯선 등급", "Y"), a("action", ALERT_LABEL.ingestFailed)];
+    expect(pickAlert(found)).toMatchObject({ label: ALERT_LABEL.ingestFailed, more: 3 });
+    expect(pickAlert(found.filter((f) => f.label !== ALERT_LABEL.ingestFailed))).toMatchObject({ text: "Z", more: 2 });
+    expect(pickAlert(found.filter((f) => f.text !== "Z" && f.label !== ALERT_LABEL.ingestFailed))).toMatchObject({ text: "Y", more: 1 });
+    expect(pickAlert([found[0], found[2]])).toMatchObject({ severity: "action", text: "Y", more: 1 });
+  });
   it("입력 배열을 바꾸지 않는다", () => {
     const found = [a("info", ALERT_LABEL.info), a("action", ALERT_LABEL.daemonDown)];
     const before = [...found];
@@ -93,7 +100,10 @@ describe("loadHomeAlert", () => {
   it("데몬 정지 — 마지막 틱 시각(MM-DD HH:mm)", async () => {
     const db = await createTestDb();
     await markDaemonStart(db, at(10, 1, 21, 3));
-    expect(await loadHomeAlert(db, NOW)).toMatchObject({ label: ALERT_LABEL.daemonDown, text: "데몬이 멈춰 있습니다 · 마지막 틱 10-01 21:03" });
+    // 잠금이 없으면 틱이 낡았어도 틱 지연(참고)은 같이 나오지 않는다 — more 0이 그것을 가른다.
+    expect(await loadHomeAlert(db, NOW)).toEqual({
+      severity: "action", label: ALERT_LABEL.daemonDown, text: "데몬이 멈춰 있습니다 · 마지막 틱 10-01 21:03", href: "/status/jobs", more: 0,
+    });
   });
 
   it("틱 지연(잠금은 있는데 맥박이 90초 넘게 멎음) — 참고 · 경과", async () => {
@@ -137,6 +147,28 @@ describe("loadHomeAlert", () => {
     });
   });
 
+  it("종결된 partial 행은 실패가 아니다(최근 종결 회차가 partial이면 경보 없음)", async () => {
+    const db = await createTestDb();
+    await healthy(db);
+    await db.insert(jobRuns).values([
+      { job: "curate", status: "failed", startedAt: at(9, 30, 10), finishedAt: at(9, 30, 10, 5) },
+      { job: "curate", status: "partial", startedAt: at(10, 1, 10), finishedAt: at(10, 1, 10, 5) },
+    ]);
+    expect(await loadHomeAlert(db, NOW)).toBeNull();
+  });
+
+  it("마지막 성공 = 종결된 ok 중 가장 최근 — 더 옛 ok·열린 ok 행이 끼어도 흔들리지 않는다", async () => {
+    const db = await createTestDb();
+    await healthy(db);
+    await db.insert(jobRuns).values([
+      { job: "curate", status: "ok", startedAt: at(9, 20, 10), finishedAt: at(9, 20, 10, 5) },
+      { job: "curate", status: "ok", startedAt: at(9, 26, 10), finishedAt: at(9, 26, 10, 5) },
+      { job: "curate", status: "ok", startedAt: at(9, 30, 10), finishedAt: null }, // 열린 ok — 성공이 아니다
+      { job: "curate", status: "failed", startedAt: at(10, 1, 10), finishedAt: at(10, 1, 10, 5) },
+    ]);
+    expect(await loadHomeAlert(db, NOW)).toMatchObject({ text: "개념 큐레이션 · 마지막 성공 09-26", more: 0 });
+  });
+
   it("수집 실패 — 실패한 수집 스텝이 있는 논문 수(스텝 여럿이어도 한 편)", async () => {
     const db = await createTestDb();
     await healthy(db);
@@ -169,5 +201,75 @@ describe("loadHomeAlert", () => {
     await db.insert(jobRuns).values({ job: "curate", status: "failed", startedAt: at(10, 1, 10), finishedAt: at(10, 1, 10, 1) });
     await pauseProvider(db, "claude", at(10, 2, 14));
     expect(await loadHomeAlert(db, NOW)).toMatchObject({ label: ALERT_LABEL.daemonDown, more: 2 });
+  });
+});
+
+describe("섹션 격리(M3) — 한 섹션이 던져도 다른 경보는 나온다", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.doUnmock("@/jobs/view");
+    vi.resetModules();
+  });
+  /** 데몬은 정상, 나머지 세 섹션에 경보를 하나씩 심는다 — 표 하나를 없애면 그 섹션만 던진다. */
+  async function seeded() {
+    const db = await createTestDb();
+    await healthy(db);
+    await db.insert(jobRuns).values({ job: "curate", status: "failed", startedAt: at(10, 1, 10), finishedAt: at(10, 1, 10, 1) });
+    const [p] = await db.insert(papers).values({ title: "A" }).returning();
+    await db.insert(ingestJobs).values({ paperId: p.id, step: "extract", status: "failed" });
+    await pauseProvider(db, "claude", at(10, 2, 14));
+    return db;
+  }
+  const drop = (db: TestDb, table: string) => db.execute(sql.raw(`drop table ${table} cascade`));
+
+  it("기준선 — 셋 다 서 있으면 실패 중 + 외 2건", async () => {
+    const db = await seeded();
+    expect(await loadHomeAlert(db, NOW)).toMatchObject({ label: ALERT_LABEL.failing, more: 2 });
+  });
+
+  it("잡(job_runs)이 던지면 — 실패 중만 빠지고 수집 실패·한도 정지는 남는다 · warn 한 줄", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const db = await seeded();
+    await drop(db, "job_runs");
+    expect(await loadHomeAlert(db, NOW)).toMatchObject({ label: ALERT_LABEL.ingestFailed, more: 1 });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain("실패 중");
+  });
+
+  it("수집 실패(ingest_jobs)가 던지면 — 실패 중·한도 정지는 남는다", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const db = await seeded();
+    await drop(db, "ingest_jobs");
+    expect(await loadHomeAlert(db, NOW)).toMatchObject({ label: ALERT_LABEL.failing, more: 1 });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain("수집 실패");
+  });
+
+  it("한도 정지(llm_policy)가 던지면 — 실패 중·수집 실패는 남는다", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const db = await seeded();
+    await drop(db, "llm_policy");
+    expect(await loadHomeAlert(db, NOW)).toMatchObject({ label: ALERT_LABEL.failing, more: 1 });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain("한도 정지");
+  });
+
+  it("데몬(daemon_heartbeat)이 던지면 — 틱 지연도 같이 빠지고(맥박을 모른다) 나머지 경보는 남는다", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const db = await seeded();
+    await drop(db, "daemon_heartbeat");
+    expect(await loadHomeAlert(db, NOW)).toMatchObject({ label: ALERT_LABEL.failing, more: 2 });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain("데몬");
+  });
+
+  it("@/jobs/view 동적 import가 실패하면 — 데몬·한도 섹션만 건너뛰고 잡·수집 실패는 나온다", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const db = await seeded(); // 잠금 있음 · 한도 정지 있음 — view가 살아 있었다면 한도 정지가 셋째로 센다
+    vi.resetModules();
+    vi.doMock("@/jobs/view", () => { throw new Error("view 로드 실패"); });
+    const { loadHomeAlert: load } = await import("@/spotlight/alerts");
+    expect(await load(db, NOW)).toMatchObject({ label: ALERT_LABEL.failing, more: 1 });
+    expect(warn).toHaveBeenCalled();
   });
 });
