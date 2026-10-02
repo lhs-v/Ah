@@ -24,6 +24,7 @@ export { visitKey };
 /**
  * 잡 회차의 카드 upsert(키 기준). 반환은 이번에 새로 생긴 행 수와 이미 있던 행 수다(잡 요약 counters).
  * 갱신하는 칸 = 재료·요인·시각(kind·family·subject·payload·href·anchor_key·occurred_at·factors·base_score·updated_at).
+ * occurred_at은 재료(payload)가 같고 expired가 아니면 기존 값을 둔다(같은 일의 시각은 처음 것 — 아래 set 주석).
  * status는 dismissed면 그대로, 그 밖(active·expired)은 active(불변식 ②·③).
  */
 export async function upsertCards(db: Db, drafts: ScoredDraft[], now: Date): Promise<{ inserted: number; updated: number }> {
@@ -51,7 +52,12 @@ export async function upsertCards(db: Db, drafts: ScoredDraft[], now: Date): Pro
         payload: sql`excluded.payload`,
         href: sql`excluded.href`,
         anchorKey: sql`excluded.anchor_key`,
-        occurredAt: sql`excluded.occurred_at`,
+        // 재료가 같으면 일어난 시각은 **처음 것**이다(리뷰 I1). author_profile은 키가 비교 기준 시각으로 고정인데 수집기가 내는
+        // occurredAt(최신 스냅숏 수집 시각)은 매주 앞으로 온다 — 그대로 덮으면 한 번의 변화가 신선도 1로 영영 새 소식이 된다.
+        // 재료가 바뀌면 새 일이라 새 시각. expired였던 키가 다시 나오는 것도 "다시 일어난 일"이라 새 시각(아래 status와 같은 판단).
+        // 발견 갈래(occurredAt = 회차 시각)도 이 규칙으로 "처음 계산된 시각"에 머문다 — 반감기가 없어 점수에는 영향이 없고,
+        // 화면의 시각이 "이 사실이 처음 보인 때"가 되니 오히려 맞다. payload는 jsonb라 = 는 키 순서와 무관한 값 동등이다.
+        occurredAt: sql`case when ${spotlightCards.status} <> 'expired' and ${spotlightCards.payload} = excluded.payload then ${spotlightCards.occurredAt} else excluded.occurred_at end`,
         factors: sql`excluded.factors`,
         baseScore: sql`excluded.base_score`,
         status: sql`case when ${spotlightCards.status} = 'dismissed' then 'dismissed' else 'active' end`,

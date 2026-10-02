@@ -98,6 +98,25 @@ describe("upsertCards", () => {
     expect((await byKey(db, "gap:b:1")).status).toBe("active");
   });
 
+  // 리뷰 I1: author_profile은 키가 비교 기준 시각으로 고정인데 occurredAt(최신 스냅숏 시각)이 매주 앞으로 온다 —
+  // 한 번의 변화가 영영 새 소식으로 남지 않게, 재료가 같으면 일어난 시각은 처음 것이다.
+  it("일어난 시각 — 재료가 같으면 처음 것 유지 · 재료가 바뀌면 새 시각", async () => {
+    const db = await createTestDb();
+    await upsertCards(db, [draft("author_profile:a:1", "author_profile", { occurredAt: T1 })], T1);
+    await upsertCards(db, [draft("author_profile:a:1", "author_profile", { occurredAt: T2 })], T2);
+    expect(await byKey(db, "author_profile:a:1")).toMatchObject({ occurredAt: T1, updatedAt: T2 });
+    await upsertCards(db, [draft("author_profile:a:1", "author_profile", { occurredAt: T3, payload: { title: "a2", citedBy: 3 } })], T3);
+    expect((await byKey(db, "author_profile:a:1")).occurredAt).toEqual(T3);
+  });
+
+  it("일어난 시각 — expired에서 되살아나면 재료가 같아도 새 시각(다시 일어난 일)", async () => {
+    const db = await createTestDb();
+    await upsertCards(db, [draft("gap:a:1", "gap", { occurredAt: T1 })], T1);
+    await expireMissing(db, [], ["gap"], T2);
+    await upsertCards(db, [draft("gap:a:1", "gap", { occurredAt: T3 })], T3);
+    expect(await byKey(db, "gap:a:1")).toMatchObject({ status: "active", occurredAt: T3 });
+  });
+
   it("빈 입력은 0 · 같은 키가 두 번 오면 뒤의 것", async () => {
     const db = await createTestDb();
     expect(await upsertCards(db, [], T1)).toEqual({ inserted: 0, updated: 0 });
