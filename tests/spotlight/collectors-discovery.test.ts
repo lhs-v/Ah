@@ -181,7 +181,7 @@ describe("unopened_hub — 서재 내 피인용 상위 ∧ 방문 0회", () => {
 });
 
 describe("author_move — 기관을 옮긴 저자(서재 2편 이상 · 도착이 자리 잡은 이동만)", () => {
-  // 소속 열 = 논문 첫 소속(연도순) + 현재 소속 꼬리(institutionMovements). 테스트 논문은 해가 모두 달라 같은 해 제목 정렬이 끼지 않는다.
+  // 소속 열 = 논문 첫 소속(연도순)만 — 현재 소속 꼬리(LLM 출처)는 근거가 아니다. 테스트 논문은 해가 모두 달라 같은 해 제목 정렬이 끼지 않는다.
   async function seedMoves(db: TestDb) {
     const inst: Record<string, string> = {};
     for (const [slug, name] of [["alpha-lab", "Alpha Lab"], ["beta-univ", "Beta Univ"], ["gamma-inst", "Gamma Inst"]]) {
@@ -222,17 +222,15 @@ describe("author_move — 기관을 옮긴 저자(서재 2편 이상 · 도착�
     })]);
   });
 
-  it("왕복(A → B → A)은 내지 않는다 — 논문으로 돌아와도, 현재 소속 꼬리로 돌아와도", async () => {
+  it("왕복(A → B → A)은 내지 않는다 — 논문 칸으로 돌아오면", async () => {
     const db = await createTestDb();
     const { author, column } = await seedMoves(db);
     const rob = await author("rob");
     await column(rob.id, [[2019, "Alpha Lab"], [2020, "Beta Univ"], [2021, "Alpha Lab"], [2022, "Alpha Lab"]]);
-    const cora = await author("cora", "Alpha Lab");
-    await column(cora.id, [[2019, "Alpha Lab"], [2020, "Beta Univ"], [2021, "Beta Univ"]]);
     expect(only(await collect(db), "author_move")).toEqual([]);
   });
 
-  it("도착이 한 칸뿐이면(뒤에 논문도 현재 소속도 없으면) 내지 않는다 — 다음 논문이 이어지면 그때 낸다", async () => {
+  it("도착이 한 칸뿐이면(뒤에 논문이 없으면) 내지 않는다 — 다음 논문이 이어지면 그때 낸다", async () => {
     const db = await createTestDb();
     const { inst, author, column } = await seedMoves(db);
     const una = await author("una");
@@ -243,11 +241,29 @@ describe("author_move — 기관을 옮긴 저자(서재 2편 이상 · 도착�
       .toEqual([[`author_move:${una.id}:${inst["Alpha Lab"]}:${inst["Beta Univ"]}`, "2021"]]);
   });
 
-  it("현재 소속 꼬리 도착은 한 칸이어도 낸다(year null) · 최근 이동이 먼저(현재 소속 → 도착 연도 내림 → 서재 편수 내림) · 다시 돌아도 같은 키", async () => {
+  it("현재 소속 꼬리(LLM이 준 current_affiliation)만으로 도착한 이동은 내지 않는다 — 논문 칸이 뒷받침하는 이동만", async () => {
     const db = await createTestDb();
-    const { author, column } = await seedMoves(db);
+    const { inst, author, column } = await seedMoves(db);
+    // 논문은 전부 Alpha — 이동은 현재 소속 꼬리(Beta)뿐이다
     const cur = await author("cur", "Beta Univ");
     await column(cur.id, [[2019, "Alpha Lab"], [2020, "Alpha Lab"]]);
+    expect(only(await collect(db), "author_move")).toEqual([]);
+    // 논문 이동(Gamma → Alpha)이 자리 잡았고 현재 소속이 다른 곳(Beta)을 말해도 — 꼬리는 무시하고 논문 이동을 낸다
+    const mix = await author("mix", "Beta Univ");
+    await column(mix.id, [[2018, "Gamma Inst"], [2021, "Alpha Lab"], [2022, "Alpha Lab"]]);
+    // 현재 소속 꼬리로 "되돌아온" 것도 왕복으로 세지 않는다(꼬리는 근거가 아니다)
+    const cora = await author("cora", "Alpha Lab");
+    await column(cora.id, [[2019, "Alpha Lab"], [2020, "Beta Univ"], [2021, "Beta Univ"]]);
+    const ds = only(await collect(db), "author_move");
+    expect(ds.map((d) => [d.key, yearOf(d)])).toEqual([
+      [`author_move:${mix.id}:${inst["Gamma Inst"]}:${inst["Alpha Lab"]}`, "2021"],
+      [`author_move:${cora.id}:${inst["Alpha Lab"]}:${inst["Beta Univ"]}`, "2020"],
+    ]);
+  });
+
+  it("최근 이동이 먼저(도착 연도 내림 → 서재 편수 내림) · 연도는 늘 있다 · 다시 돌아도 같은 키", async () => {
+    const db = await createTestDb();
+    const { author, column } = await seedMoves(db);
     const old = await author("old");
     await column(old.id, [[2015, "Gamma Inst"], [2016, "Alpha Lab"], [2017, "Alpha Lab"]]);
     const new3 = await author("new3");
@@ -256,7 +272,7 @@ describe("author_move — 기관을 옮긴 저자(서재 2편 이상 · 도착�
     await column(new4.id, [[2021, "Gamma Inst"], [2022, "Alpha Lab"], [2023, "Alpha Lab"], [2024, "Alpha Lab"]]);
     const first = only(await collect(db), "author_move");
     expect(first.map((d) => [d.subjectId, yearOf(d), d.magnitudeRaw])).toEqual([
-      [cur.id, null, 2], [new4.id, "2022", 4], [new3.id, "2022", 3], [old.id, "2016", 3],
+      [new4.id, "2022", 4], [new3.id, "2022", 3], [old.id, "2016", 3],
     ]);
     const second = only(await collect(db), "author_move");
     expect(second.map((d) => d.key)).toEqual(first.map((d) => d.key));

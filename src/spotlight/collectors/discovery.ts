@@ -12,7 +12,7 @@
  */
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { authors, institutions, methods, paperAuthors, paperMethods, papers } from "@/db/schema";
+import { institutions, methods, paperAuthors, paperMethods, papers } from "@/db/schema";
 import { citationGaps, type GapRow } from "@/citations/gaps";
 import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
 import { aliasKey, loadAliasMap } from "@/institutions/rebuild";
@@ -143,19 +143,16 @@ const unopenedHub: Collector = {
 };
 
 /**
- * 저자별 소속 열의 **꼬리 칸 수** — 열 끝에서부터 같은 기관이 몇 칸 이어지나(현재 소속 꼬리 포함)와 그 기관.
+ * 저자별 **논문 소속 열**의 꼬리 칸 수 — 열 끝에서부터 같은 기관이 몇 칸 이어지나와 그 기관.
  * institutionMovements는 이동(인접 쌍)만 돌려주고 열을 내주지 않아, 같은 재료·같은 규칙으로 꼬리만 다시 센다:
- * paper_authors.affiliation(첫 소속) → 별칭 접기(aliasMap) · 논문 연도(yearStr) 없는 칸 제외 · (연도, 제목) 코드유닛 정렬 ·
- * authors.current_affiliation이 접히면 꼬리 한 칸. 규칙이 그 함수와 어긋나면 꼬리 기관이 마지막 이동의 도착과 달라지고,
- * 호출자는 그 저자를 내지 않는다(틀린 카드보다 없는 카드).
+ * paper_authors.affiliation(첫 소속) → 별칭 접기(aliasMap) · 논문 연도(yearStr) 없는 칸 제외 · (연도, 제목) 코드유닛 정렬.
+ * authors.current_affiliation(LLM이 준 현재 소속)은 열에 넣지 않는다 — 카드의 근거는 논문 칸뿐이다(아래 author_move).
+ * 규칙이 그 함수와 어긋나면 꼬리 기관이 마지막 이동의 도착과 달라지고, 호출자는 그 저자를 내지 않는다(틀린 카드보다 없는 카드).
  */
-async function columnTails(db: Db, aliasMap: Map<string, string>, authorIds: string[]): Promise<Map<string, { instId: string; run: number }>> {
-  const [rows, curRows] = await Promise.all([
-    db.select({ authorId: paperAuthors.authorId, affiliation: paperAuthors.affiliation, publicationDate: papers.publicationDate, title: papers.title })
-      .from(paperAuthors).innerJoin(papers, eq(papers.id, paperAuthors.paperId))
-      .where(and(isNotNull(paperAuthors.affiliation), inArray(paperAuthors.authorId, authorIds))),
-    db.select({ id: authors.id, currentAffiliation: authors.currentAffiliation }).from(authors).where(inArray(authors.id, authorIds)),
-  ]);
+async function paperColumnTails(db: Db, aliasMap: Map<string, string>, authorIds: string[]): Promise<Map<string, { instId: string; run: number }>> {
+  const rows = await db.select({ authorId: paperAuthors.authorId, affiliation: paperAuthors.affiliation, publicationDate: papers.publicationDate, title: papers.title })
+    .from(paperAuthors).innerJoin(papers, eq(papers.id, paperAuthors.paperId))
+    .where(and(isNotNull(paperAuthors.affiliation), inArray(paperAuthors.authorId, authorIds)));
   const cells = new Map<string, { instId: string; year: string; title: string }[]>();
   for (const r of rows) {
     const instId = aliasMap.get(aliasKey(r.affiliation!));
@@ -166,38 +163,35 @@ async function columnTails(db: Db, aliasMap: Map<string, string>, authorIds: str
     cells.set(r.authorId, arr);
   }
   const out = new Map<string, { instId: string; run: number }>();
-  for (const a of curRows) {
-    const column = (cells.get(a.id) ?? []).sort((x, y) => cmpStr(x.year, y.year) || cmpStr(x.title, y.title)).map((c) => c.instId);
-    const cur = a.currentAffiliation ? aliasMap.get(aliasKey(a.currentAffiliation)) : undefined;
-    if (cur) column.push(cur);
-    if (column.length === 0) continue;
+  for (const [authorId, arr] of cells) {
+    const column = arr.sort((x, y) => cmpStr(x.year, y.year) || cmpStr(x.title, y.title)).map((c) => c.instId);
     const last = column[column.length - 1];
     let run = 0;
     for (let i = column.length - 1; i >= 0 && column[i] === last; i--) run++;
-    out.set(a.id, { instId: last, run });
+    out.set(authorId, { instId: last, run });
   }
   return out;
 }
 
-/** 도착 연도 내림차순 — 현재 소속 꼬리(year null = "지금")가 가장 앞. 연도는 4자리 문자열이라 코드유닛 비교가 곧 수 비교다. */
-const byArrivalDesc = (a: string | null, b: string | null): number =>
-  a === b ? 0 : a === null ? -1 : b === null ? 1 : cmpStr(b, a);
-
 /**
- * author_move — 저자의 **가장 최근 이동** 하나. 열이 흔들리는 세 경우(겸직 저자의 A→B→A 왕복 · 같은 해 안의 제목순 정렬 ·
- * LLM이 준 현재 소속 꼬리)에 회차마다 "마지막 이동"이 바뀌어 카드가 깜빡이지 않게(리뷰 I3), 도착이 자리 잡은 이동만 낸다:
- *   · 도착 기관이 열 끝에서 2칸 이상 이어지거나, 도착 칸 자체가 현재 소속 꼬리(InstitutionMove.source === "current")일 때
+ * author_move — 저자의 **논문으로 뒷받침되는 가장 최근 이동** 하나.
+ * 현재 소속 꼬리(InstitutionMove.source === "current" — authors.current_affiliation, LLM 출처)로 도착한 이동은 내지 않는다:
+ * 실측에서 그 꼬리만으로 "Google → OpenAI"처럼 사실과 다른 이동을 단정했다(근거 있는 후킹이 아니다). 그래서 이동·직전 이동·
+ * 꼬리 모두 논문 칸(paper_authors)만으로 읽는다. 열이 흔들리는 경우(겸직 저자의 A→B→A 왕복 · 같은 해 안의 제목순 정렬)에
+ * 회차마다 "마지막 이동"이 바뀌어 카드가 깜빡이지 않게(리뷰 I3), 도착이 자리 잡은 이동만 낸다:
+ *   · 도착 기관이 논문 열 끝에서 2칸 이상 이어질 때
  *   · 그리고 직전 이동의 역방향(왕복 — 겸직이 번갈아 첫 소속으로 찍힌 것)이 아닐 때
- * 정렬은 도착 연도 내림(현재 소속 꼬리 먼저) → 서재 편수 내림 → 키 — "최근에 옮긴 저자"가 앞이다.
+ * 정렬은 도착 연도 내림 → 서재 편수 내림 → 키 — "최근에 옮긴 저자"가 앞이다. 도착 칸이 논문이라 연도는 늘 있다.
  */
 const authorMove: Collector = {
   name: "author_move",
   kinds: ["author_move"],
   async collect({ db, now, anchors }) {
     const aliasMap = await loadAliasMap(db); // institutionMovements와 꼬리 세기가 같은 맵을 본다
-    // 저자마다 열 순서대로 나온다 — 마지막 원소가 가장 최근 이동(현재 소속 꼬리 포함), 그 앞이 직전 이동.
+    // 저자마다 열 순서대로 나온다 — 마지막 원소가 가장 최근 이동, 그 앞이 직전 이동. 현재 소속 꼬리 이동은 여기서 버린다.
     const byAuthor = new Map<string, InstitutionMove[]>();
     for (const m of await institutionMovements(db, { aliasMap })) {
+      if (m.source !== "paper" || m.year == null) continue;
       const arr = byAuthor.get(m.authorId) ?? [];
       arr.push(m);
       byAuthor.set(m.authorId, arr);
@@ -213,11 +207,11 @@ const authorMove: Collector = {
       candidates.push(last);
     }
     if (candidates.length === 0) return [];
-    const tails = await columnTails(db, aliasMap, candidates.map((m) => m.authorId));
+    const tails = await paperColumnTails(db, aliasMap, candidates.map((m) => m.authorId));
     const keep = candidates.filter((m) => {
       const tail = tails.get(m.authorId);
-      if (!tail || tail.instId !== m.toId) return false; // 열을 읽는 사이 바뀜 — 확인 못 한 이동은 내지 않는다
-      return m.source === "current" || tail.run >= 2;
+      // 열을 읽는 사이 바뀜 — 확인 못 한 이동은 내지 않는다. 도착이 한 칸뿐이면 다음 논문이 이어질 때 낸다.
+      return tail != null && tail.instId === m.toId && tail.run >= 2;
     });
     if (keep.length === 0) return [];
     const instIds = [...new Set(keep.flatMap((m) => [m.fromId, m.toId]))];
@@ -225,13 +219,12 @@ const authorMove: Collector = {
       .from(institutions).where(inArray(institutions.id, instIds))).map((r) => [r.id, r.name]));
     const drafts = keep.map((m) => {
       const paperIds = links.get(m.authorId) ?? [];
-      const year = m.source === "current" ? null : m.year; // 현재 소속 꼬리는 언제 옮겼는지 모른다(R46)
       const draft: CardDraft<"author_move"> = {
         // 이동 사실(전·후 기관)까지 키에 — 같은 저자가 또 옮기면 새 소식이다.
         key: `author_move:${m.authorId}:${m.fromId}:${m.toId}`, kind: "author_move", subjectKind: "author", subjectId: m.authorId,
         payload: {
           name: m.authorName, fromInst: names.get(m.fromId) ?? "(알 수 없음)", toInst: names.get(m.toId) ?? "(알 수 없음)",
-          papers: paperIds.length, year,
+          papers: paperIds.length, year: m.year,
         },
         href: hrefOf.author(m.authorSlug), anchorKey: anchorKeyOf(anchors, paperIds), occurredAt: now,
         magnitudeRaw: paperIds.length, verify: DISCOVERY_VERIFY, paperIds, actor: "system",
@@ -239,8 +232,9 @@ const authorMove: Collector = {
       };
       return draft;
     });
+    // 연도는 4자리 문자열이라 코드유닛 비교가 곧 수 비교다(위에서 null은 버렸다).
     return drafts
-      .sort((a, b) => byArrivalDesc(a.payload.year, b.payload.year) || b.magnitudeRaw - a.magnitudeRaw || cmpStr(a.key, b.key))
+      .sort((a, b) => cmpStr(b.payload.year ?? "", a.payload.year ?? "") || b.magnitudeRaw - a.magnitudeRaw || cmpStr(a.key, b.key))
       .slice(0, DISCOVERY_TOP);
   },
 };

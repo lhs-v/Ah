@@ -96,7 +96,7 @@ const BUILD: { [K in KindId]: Builder<K> } = {
     p.title, `서재 ${num(p.citedInLibrary)}편이 인용`,
     p.citations != null ? `방문 기록 없음 · 피인용 ${num(p.citations)}` : "방문 기록 없음",
   ),
-  // 연도 = 도착 논문의 해. 현재 소속 꼬리(year null)는 언제 옮겼는지 모르므로 지어내지 않는다(R46).
+  // 연도 = 도착 논문의 해(수집기는 논문 칸으로 뒷받침되는 이동만 낸다). 연도가 없으면 지어내지 않는다(방어 — R46).
   author_move: (p) => plain(
     p.name, `${p.fromInst}${ARROW}${p.toInst}`,
     p.year != null ? `${p.year}년 이동 · 서재 ${num(p.papers)}편` : `서재 ${num(p.papers)}편`,
