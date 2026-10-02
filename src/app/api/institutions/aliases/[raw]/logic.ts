@@ -45,7 +45,7 @@ import { isUuid } from "@/lib/uuid";
 export type ReassignBody = { institutionId: string } | { newInstitution: { name: string; parentSlug?: string | null } };
 export type ReassignResult =
   | { ok: true; raw: string; institutionId: string; slug: string; revisionId: string; links: number }
-  | { ok: false; status: 400 | 404 | 409; error: string };
+  | { ok: false; status: 400 | 404 | 409; error: string; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 export const MERGED_TARGET_ERROR = "흡수된 기관으로는 재지정할 수 없습니다 — 흡수처 기관을 고르세요";
 export const MERGED_PARENT_ERROR = "흡수된 기관은 상위 기관으로 지정할 수 없습니다 — 흡수처 기관을 고르세요";
@@ -75,7 +75,7 @@ export async function reassignAlias(db: Db, raw: unknown, body: unknown): Promis
 
   return db.transaction(async (tx): Promise<ReassignResult> => {
     const alias = await loadAliasForUpdate(tx, raw); // FOR UPDATE — 러너 가드 UPDATE와의 경쟁 창을 닫는다(before_id 정합)
-    if (alias == null) return { ok: false, status: 404, error: ALIAS_NOT_FOUND };
+    if (alias == null) return { ok: false, status: 404, error: "not_found", message: ALIAS_NOT_FOUND };
 
     // ① 기관 전량 1회 읽기 — 대상 조회·계층 노드·점유 slug를 한 스냅샷에서 뽑는다(T4 apply와 같은 조립).
     const rows = await tx
@@ -89,7 +89,7 @@ export async function reassignAlias(db: Db, raw: unknown, body: unknown): Promis
     let target: { id: string; slug: string };
     if ("institutionId" in parsed) {
       const row = byId.get(parsed.institutionId);
-      if (row == null) return { ok: false, status: 404, error: ENTITY_NOT_FOUND.institution };
+      if (row == null) return { ok: false, status: 404, error: "not_found", message: ENTITY_NOT_FOUND.institution };
       if (row.mergedIntoId != null) return { ok: false, status: 409, error: MERGED_TARGET_ERROR };
       target = { id: row.id, slug: row.slug };
     } else {
@@ -98,7 +98,7 @@ export async function reassignAlias(db: Db, raw: unknown, body: unknown): Promis
       let parentId: string | null = null;
       if (parentSlug != null && parentSlug !== "") {
         const found = idBySlug.get(parentSlug);
-        if (found == null) return { ok: false, status: 404, error: `상위 기관 slug를 찾을 수 없습니다: ${parentSlug}` };
+        if (found == null) return { ok: false, status: 404, error: "not_found", message: `상위 기관 slug를 찾을 수 없습니다: ${parentSlug}` };
         // 가드가 안 보는 자리(T4 리뷰 이월) — 흡수된 기관은 상위가 될 수 없다.
         if (byId.get(found)?.mergedIntoId != null) return { ok: false, status: 409, error: MERGED_PARENT_ERROR };
         parentId = found;

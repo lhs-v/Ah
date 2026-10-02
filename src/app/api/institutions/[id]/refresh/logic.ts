@@ -30,12 +30,12 @@ import {
 } from "../../institution-api";
 import { isUuid } from "@/lib/uuid";
 
-export type RefreshResult = RunNowResponse | { ok: false; status: 400 | 404 | 409; error: string };
+export type RefreshResult = RunNowResponse | { ok: false; status: 400 | 404 | 409; error: string; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 export async function requestInstitutionRefresh(db: Db, institutionId: string): Promise<RefreshResult> {
   if (!isUuid(institutionId)) return { ok: false, status: 404, error: "not_found" }; // 경로 id 형식 오류 = 404(감사 A74 판정)
   const row = await loadInstitution(db, institutionId);
-  if (row == null) return { ok: false, status: 404, error: ENTITY_NOT_FOUND.institution };
+  if (row == null) return { ok: false, status: 404, error: "not_found", message: ENTITY_NOT_FOUND.institution };
   if (row.mergedIntoId != null) return { ok: false, status: 409, error: MERGED_BLOCKED_ERROR };
   if (row.profileCheckedAt == null) {
     if (row.verifyAttempts < INSTITUTION_VERIFY_MAX_ATTEMPTS) return { ok: false, status: 409, error: PROFILE_PENDING_ERROR };
@@ -57,7 +57,7 @@ export async function requestInstitutionRefresh(db: Db, institutionId: string): 
   return runNowResponse(queued);
 }
 
-export type CancelRefreshResult = { ok: true } | { ok: false; status: 400 | 404; error: string };
+export type CancelRefreshResult = { ok: true } | { ok: false; status: 400 | 404; error: string; message?: string };
 
 /**
  * 상태기 requested 단계의 "요청 취소" — 플래그만 내린다. 수동 요청 표지는 **건드리지 않는다**(지우는 것은
@@ -70,6 +70,6 @@ export async function cancelInstitutionRefresh(db: Db, institutionId: string): P
     .set({ profileRefreshRequestedAt: null })
     .where(eq(institutions.id, institutionId))
     .returning({ id: institutions.id });
-  if (updated.length === 0) return { ok: false, status: 404, error: ENTITY_NOT_FOUND.institution };
+  if (updated.length === 0) return { ok: false, status: 404, error: "not_found", message: ENTITY_NOT_FOUND.institution };
   return { ok: true };
 }

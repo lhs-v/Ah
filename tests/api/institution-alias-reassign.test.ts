@@ -55,9 +55,9 @@ describe("reassignAlias — 입력 검증(무쓰기)", () => {
   it("없는 별칭은 404 · 없는 기관은 404 — 별칭을 먼저 본다", async () => {
     const db = await createTestDb();
     const i = await seedInst(db, { slug: "meta" });
-    expect(await reassignAlias(db, RAW, { institutionId: i.id })).toEqual({ ok: false, status: 404, error: ALIAS_NOT_FOUND });
+    expect(await reassignAlias(db, RAW, { institutionId: i.id })).toEqual({ ok: false, status: 404, error: "not_found", message: ALIAS_NOT_FOUND });
     await seedAlias(db, RAW, null, "pending");
-    expect(await reassignAlias(db, RAW, { institutionId: NIL })).toEqual({ ok: false, status: 404, error: "해당 기관이 없습니다" });
+    expect(await reassignAlias(db, RAW, { institutionId: NIL })).toEqual({ ok: false, status: 404, error: "not_found", message: "해당 기관이 없습니다" });
   });
 
   it("흡수된 기관으로는 재지정 불가 409(D8) — 재구축이 흡수처로 접어버려 별칭만 죽은 행을 가리킨다", async () => {
@@ -130,7 +130,7 @@ describe("reassignAlias — 새 기관 생성", () => {
     await seedAlias(db, RAW, null, "pending");
 
     expect(await reassignAlias(db, RAW, { newInstitution: { name: "X", parentSlug: "nope" } }))
-      .toEqual({ ok: false, status: 404, error: "상위 기관 slug를 찾을 수 없습니다: nope" });
+      .toEqual({ ok: false, status: 404, error: "not_found", message: "상위 기관 slug를 찾을 수 없습니다: nope" });
     // resolveHierarchy(nodes, null, { parentId: google, … }) → chainDepth(google)=2, +1 > 2 → demoted 1건 → 409(D2·D12)
     expect(await reassignAlias(db, RAW, { newInstitution: { name: "X", parentSlug: "google" } }))
       .toEqual({ ok: false, status: 409, error: DEPTH_EXCEEDED_ERROR });

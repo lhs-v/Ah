@@ -34,7 +34,7 @@ export type SetS2Deps = {
 
 export type SetS2Result =
   | { ok: true; s2AuthorId: string; revisionId: string }
-  | { ok: false; status: 400 | 404 | 409; error: string };
+  | { ok: false; status: 400 | 404 | 409; error: string ; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 export async function setAuthorS2Id(
   db: Db, authorId: string, s2AuthorId: unknown, deps: SetS2Deps,
@@ -42,7 +42,7 @@ export async function setAuthorS2Id(
   if (!isUuid(authorId)) return { ok: false, status: 404, error: "not_found" }; // 경로 id 형식 오류 = 404(감사 A74 판정)
   if (!isS2AuthorId(s2AuthorId)) return { ok: false, status: 400, error: "s2AuthorId는 숫자 문자열이어야 합니다" };
   const row = await loadAuthorIdentity(db, authorId);
-  if (row == null) return { ok: false, status: 404, error: ENTITY_NOT_FOUND.author };
+  if (row == null) return { ok: false, status: 404, error: "not_found", message: ENTITY_NOT_FOUND.author };
   if (row.s2AuthorId === s2AuthorId) return { ok: false, status: 400, error: "이미 같은 S2 id입니다" };
 
   // (i) 실재 — 네트워크는 트랜잭션 앞.

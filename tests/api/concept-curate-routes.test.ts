@@ -22,6 +22,8 @@ vi.mock("@/db/client", async () => ({ db: await dbPromise }));
 
 import { POST as revertPOST } from "@/app/api/concepts/[id]/revert/route";
 import { POST as proposalPOST } from "@/app/api/concepts/proposals/[revisionId]/route";
+import { REVISION_NOT_FOUND } from "@/curate/revert";
+import { PROPOSAL_NOT_FOUND } from "@/curate/proposals";
 
 const NIL = "00000000-0000-0000-0000-000000000000";
 const post = (url: string, body: unknown) =>
@@ -52,7 +54,8 @@ describe("POST /api/concepts/[id]/revert", () => {
     const badPath = await revertPOST(post(revertUrl, { revisionId: rev.id }), revertCtx("x")); // 경로 id 형식 오류 = 404(감사 A74)
     expect([badPath.status, await badPath.json()]).toEqual([404, { error: "not_found" }]);
     expect((await revertPOST(post(revertUrl, { revisionId: rev.id }), revertCtx(other.id))).status).toBe(400); // 주인 둘 중 어느 쪽도 아니다
-    expect((await revertPOST(post(revertUrl, { revisionId: NIL }), revertCtx(from.id))).status).toBe(404);
+    const missingRev = await revertPOST(post(revertUrl, { revisionId: NIL }), revertCtx(from.id));
+    expect([missingRev.status, await missingRev.json()]).toEqual([404, { error: "not_found", message: REVISION_NOT_FOUND }]); // 오류 계약(감사 B6)
     expect((await revertPOST(post(revertUrl, { revisionId: rev.id }), revertCtx(from.id))).status).toBe(200);
     expect((await revertPOST(post(revertUrl, { revisionId: rev.id }), revertCtx(from.id))).status).toBe(409);
 
@@ -120,7 +123,8 @@ describe("POST /api/concepts/proposals/[revisionId]", () => {
 
     expect((await proposalPOST(post(url, { apply: true, dismiss: true }), ctx(discard.id))).status).toBe(400);
     expect((await proposalPOST(post(url, {}), ctx(discard.id))).status).toBe(400);
-    expect((await proposalPOST(post(url, { apply: true }), ctx(NIL))).status).toBe(404);
+    const missing = await proposalPOST(post(url, { apply: true }), ctx(NIL));
+    expect([missing.status, await missing.json()]).toEqual([404, { error: "not_found", message: PROPOSAL_NOT_FOUND }]); // 오류 계약(감사 B6)
     expect((await proposalPOST(post(url, { apply: true }), ctx(discard.id))).status).toBe(200);
     expect((await proposalPOST(post(url, { apply: true }), ctx(discard.id))).status).toBe(409);
     expect((await proposalPOST(post(url, { dismiss: true }), ctx(split.id))).status).toBe(200);

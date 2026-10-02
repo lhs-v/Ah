@@ -20,13 +20,13 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       return Response.json({ error: "color는 yellow|green|pink|blue 중 하나여야 합니다" }, { status: 400 });
     }
     const row = await updateHighlightColor(db, id, body.color).catch(() => null);
-    if (!row) return Response.json({ error: "not found" }, { status: 404 });
+    if (!row) return Response.json({ error: "not_found" }, { status: 404 });
     return Response.json(row);
   }
   // comment가 본문에 없으면 null(코멘트 삭제)로 처리 — 메모 편집 UI는 { comment: string }을 보낸다.
   const comment = typeof body.comment === "string" ? body.comment : null;
   const row = await updateHighlightComment(db, id, comment).catch(() => null);
-  if (!row) return Response.json({ error: "not found" }, { status: 404 });
+  if (!row) return Response.json({ error: "not_found" }, { status: 404 });
   return Response.json(row);
 }
 
@@ -34,6 +34,6 @@ export async function DELETE(_req: Request, ctx: { params: Promise<{ id: string 
   const { id } = await ctx.params;
   const bad = parseIdParam(id); if (bad) return bad; // 경로 id 형식 오류 = 404(PG uuid 캐스트 500 방지 — 감사 A74)
   const ok = await deleteHighlight(db, id).catch(() => false);
-  if (!ok) return Response.json({ error: "not found" }, { status: 404 });
+  if (!ok) return Response.json({ error: "not_found" }, { status: 404 });
   return new Response(null, { status: 204 });
 }

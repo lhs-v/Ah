@@ -51,10 +51,10 @@ describe("revertAlias — 검증(무쓰기)", () => {
   it("raw 빈 문자열 400 · 없는 별칭 404 · 원장 행이 하나도 없으면 404", async () => {
     const db = await createTestDb();
     expect((await revertAlias(db, "")).ok).toBe(false);
-    expect(await revertAlias(db, RAW)).toEqual({ ok: false, status: 404, error: ALIAS_NOT_FOUND });
+    expect(await revertAlias(db, RAW)).toEqual({ ok: false, status: 404, error: "not_found", message: ALIAS_NOT_FOUND });
     const i = await seedInst(db, "meta");
     await seedAlias(db, i.id, "llm");
-    expect(await revertAlias(db, RAW)).toEqual({ ok: false, status: 404, error: NO_REVERTIBLE_ROW });
+    expect(await revertAlias(db, RAW)).toEqual({ ok: false, status: 404, error: "not_found", message: NO_REVERTIBLE_ROW });
     expect((await aliasRow(db)).source).toBe("llm");
   });
 
@@ -79,7 +79,7 @@ describe("revertAlias — 검증(무쓰기)", () => {
     const latest = await rev(db, { action: "reassign", beforeId: null, afterId: i.id, actor: "user", at: at(2) });
     await db.update(institutionAliasRevisions).set({ revertedById: back.id }).where(eq(institutionAliasRevisions.id, latest.id));
 
-    expect(await revertAlias(db, RAW)).toEqual({ ok: false, status: 404, error: NO_REVERTIBLE_ROW });
+    expect(await revertAlias(db, RAW)).toEqual({ ok: false, status: 404, error: "not_found", message: NO_REVERTIBLE_ROW });
   });
 });
 

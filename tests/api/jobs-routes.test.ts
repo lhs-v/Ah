@@ -103,7 +103,7 @@ describe("POST /api/jobs/[id]/policy — 잡별 정책", () => {
   it("404 — 잡이 아니다(은퇴한 구 이름 포함)", async () => {
     const res = await postJobPolicy(post("http://localhost/api/jobs/evolution/policy", { enabled: false }), idParams("evolution"));
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: "알 수 없는 잡: evolution" });
+    expect(await res.json()).toEqual({ error: "not_found", message: "알 수 없는 잡: evolution" });
   });
 
   it("400 — 본문 검증 실패 · 모드에 안 맞는 칸(주기 잡 perHour / 즉시·배치 잡 intervalDays — Task 2 검증기가 거절, 라우트가 400으로 편다)", async () => {

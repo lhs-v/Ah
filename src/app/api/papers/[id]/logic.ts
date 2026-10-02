@@ -5,12 +5,12 @@ import { deletePaper } from "@/corpus/delete-paper";
 
 export type DeleteRouteResult =
   | { ok: true }
-  | { ok: false; status: 404; error: string };
+  | { ok: false; status: 404; error: "not_found"; message: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 /** DELETE 라우트 로직 — corpus deletePaper 위임. 없는 논문은 404. */
 export async function deletePaperRouteLogic(db: Db, id: string): Promise<DeleteRouteResult> {
   const result = await deletePaper(db, id);
-  if (!result.ok) return { ok: false, status: 404, error: "논문을 찾을 수 없습니다" };
+  if (!result.ok) return { ok: false, status: 404, error: "not_found", message: "논문 없음" };
   return { ok: true };
 }
 

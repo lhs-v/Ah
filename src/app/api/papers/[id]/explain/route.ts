@@ -26,7 +26,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     // 프로바이더 에러를 논문 404로 오분류하지 않도록 정확히 매칭(ask 동형)
-    if (/^paper .+ not found$/.test(message)) return Response.json({ error: message }, { status: 404 });
+    if (/^paper .+ not found$/.test(message)) return Response.json({ error: "not_found", message: "논문 없음" }, { status: 404 }); // 오류 계약(감사 B6)
     return Response.json({ error: message }, { status: 502 });
   }
 }

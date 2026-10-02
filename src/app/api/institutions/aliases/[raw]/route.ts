@@ -9,6 +9,7 @@
  * 디코드는 프레임워크가 한 번만 한다(트립와이어 테스트:
  * tests/api/institution-alias-reassign.test.ts "세 route 어디에도 decodeURIComponent 호출이 없다").
  */
+import { errorBody } from "@/app/api-error-text";
 import { NextResponse } from "next/server";
 import { db } from "@/db/client";
 import { reassignAlias } from "./logic";
@@ -19,6 +20,6 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ raw: string }
   const { raw } = await ctx.params;
   const body = await req.json().catch(() => null);
   const result = await reassignAlias(db, raw, body);
-  if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+  if (!result.ok) return NextResponse.json(errorBody(result), { status: result.status });
   return NextResponse.json(result);
 }

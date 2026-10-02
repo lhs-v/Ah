@@ -38,7 +38,7 @@ describe("requestInstitutionRefresh — 버튼 = 플래그 + 잡 수동 요청",
 
   it("없는 기관은 404 — ENTITY_NOT_FOUND.institution", async () => {
     const db = await createTestDb();
-    expect(await requestInstitutionRefresh(db, NIL)).toEqual({ ok: false, status: 404, error: "해당 기관이 없습니다" });
+    expect(await requestInstitutionRefresh(db, NIL)).toEqual({ ok: false, status: 404, error: "not_found", message: "해당 기관이 없습니다" });
   });
 
   it("흡수된 기관은 409 — profile_checked_at이 서 있어도 닫힌다(무쓰기·정책 무접촉)", async () => {
@@ -114,7 +114,7 @@ describe("cancelInstitutionRefresh — 상태기 requested의 '요청 취소'", 
   it("uuid 아님 400 · 없는 기관 404 · 흡수 기관도 취소는 열려 있다(플래그 내리기는 해롭지 않다)", async () => {
     const db = await createTestDb();
     expect((await cancelInstitutionRefresh(db, "x")).ok).toBe(false);
-    expect(await cancelInstitutionRefresh(db, NIL)).toEqual({ ok: false, status: 404, error: "해당 기관이 없습니다" });
+    expect(await cancelInstitutionRefresh(db, NIL)).toEqual({ ok: false, status: 404, error: "not_found", message: "해당 기관이 없습니다" });
     const p = await seedInst(db, { slug: "alphabet" });
     const m = await seedInst(db, { slug: "dm-old", mergedIntoId: p.id });
     expect(await cancelInstitutionRefresh(db, m.id)).toEqual({ ok: true });

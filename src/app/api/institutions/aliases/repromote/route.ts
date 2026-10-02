@@ -15,7 +15,7 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as { raws?: unknown } | null;
   const result = await repromoteAliases(db, body?.raws);
   if (!result.ok) {
-    const payload = "missing" in result ? { error: result.error, missing: result.missing } : { error: result.error };
+    const payload = "missing" in result ? { error: result.error, message: result.message, missing: result.missing } : { error: result.error };
     return NextResponse.json(payload, { status: result.status });
   }
   return NextResponse.json(result);

@@ -75,7 +75,7 @@ describe("revertIdentityRevision — 검증", () => {
     expect(await revertIdentityRevision(db, "x", NIL)).toEqual({ ok: false, status: 404, error: "not_found" }); // 경로 id 형식 오류 = 404(감사 A74)
     expect(await revertIdentityRevision(db, NIL, "x")).toMatchObject({ ok: false, status: 400 });
     const r = await revertIdentityRevision(db, NIL, NIL);
-    expect(r).toEqual({ ok: false, status: 404, error: "해당 저자가 없습니다" });
+    expect(r).toEqual({ ok: false, status: 404, error: "not_found", message: "해당 저자가 없습니다" });
   });
 
   it("대상 술어 밖은 404 — user 행 · 다른 저자의 행 · 이미 되돌린 행(reverted_by_id ≠ null)", async () => {

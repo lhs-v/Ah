@@ -46,7 +46,7 @@ describe("requestProfileRefresh — 버튼 = 플래그 + 잡 수동 요청(verif
   it("없는 저자는 404", async () => {
     const db = await createTestDb();
     const r = await requestProfileRefresh(db, NIL);
-    expect(r).toEqual({ ok: false, status: 404, error: "해당 저자가 없습니다" });
+    expect(r).toEqual({ ok: false, status: 404, error: "not_found", message: "해당 저자가 없습니다" });
   });
 
   it("identity_checked_at이 null이면 409 '최초 검증 대기' — 플래그·정책 모두 무쓰기", async () => {
@@ -126,6 +126,6 @@ describe("cancelProfileRefresh — 페이지 상태기 requested의 '요청 취�
     const db = await createTestDb();
     expect((await cancelProfileRefresh(db, "x")).ok).toBe(false);
     const r = await cancelProfileRefresh(db, NIL);
-    expect(r).toEqual({ ok: false, status: 404, error: "해당 저자가 없습니다" });
+    expect(r).toEqual({ ok: false, status: 404, error: "not_found", message: "해당 저자가 없습니다" });
   });
 });

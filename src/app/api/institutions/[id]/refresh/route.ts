@@ -8,6 +8,7 @@
  * 경로 주의: 형제 세그먼트 `aliases`(정적)가 `[id]`(동적)보다 우선한다 — Next 라우팅 규칙. id는 uuid라
  * "aliases"와 겹칠 수 없어 실제 가림은 없다.
  */
+import { errorBody } from "@/app/api-error-text";
 import { NextResponse } from "next/server";
 import { db } from "@/db/client";
 import { cancelInstitutionRefresh, requestInstitutionRefresh } from "./logic";
@@ -17,13 +18,13 @@ export const dynamic = "force-dynamic";
 export async function POST(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
   const result = await requestInstitutionRefresh(db, id);
-  if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+  if (!result.ok) return NextResponse.json(errorBody(result), { status: result.status });
   return NextResponse.json(result);
 }
 
 export async function DELETE(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
   const result = await cancelInstitutionRefresh(db, id);
-  if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+  if (!result.ok) return NextResponse.json(errorBody(result), { status: result.status });
   return NextResponse.json(result);
 }

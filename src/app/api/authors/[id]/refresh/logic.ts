@@ -22,7 +22,7 @@ import { isUuid } from "@/lib/uuid";
 
 export type RefreshResult =
   | RunNowResponse
-  | { ok: false; status: 400 | 404 | 409; error: string };
+  | { ok: false; status: 400 | 404 | 409; error: string ; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 /** ambiguous 차단 문구(머리주석) — 화면 상태기의 문구와 한 쌍이다(두 곳이 같은 탈출구를 가리킨다). */
 export const AMBIGUOUS_BLOCKED_ERROR = "정체성 미확정 — S2 id 지정 또는 재검증 먼저";
@@ -30,7 +30,7 @@ export const AMBIGUOUS_BLOCKED_ERROR = "정체성 미확정 — S2 id 지정 또
 export async function requestProfileRefresh(db: Db, authorId: string): Promise<RefreshResult> {
   if (!isUuid(authorId)) return { ok: false, status: 404, error: "not_found" }; // 경로 id 형식 오류 = 404(감사 A74 판정)
   const row = await loadAuthorIdentity(db, authorId);
-  if (row == null) return { ok: false, status: 404, error: ENTITY_NOT_FOUND.author };
+  if (row == null) return { ok: false, status: 404, error: "not_found", message: ENTITY_NOT_FOUND.author };
   if (row.identityCheckedAt == null) {
     return {
       ok: false, status: 409,
@@ -52,7 +52,7 @@ export async function requestProfileRefresh(db: Db, authorId: string): Promise<R
   return runNowResponse(queued);
 }
 
-export type CancelRefreshResult = { ok: true } | { ok: false; status: 400 | 404; error: string };
+export type CancelRefreshResult = { ok: true } | { ok: false; status: 400 | 404; error: string; message?: string };
 
 /**
  * 페이지 상태기 requested 단계의 "요청 취소"(§7) — 플래그만 내린다. 수동 요청 표지는 **건드리지
@@ -65,6 +65,6 @@ export async function cancelProfileRefresh(db: Db, authorId: string): Promise<Ca
     .set({ profileRefreshRequestedAt: null })
     .where(eq(authors.id, authorId))
     .returning({ id: authors.id });
-  if (updated.length === 0) return { ok: false, status: 404, error: ENTITY_NOT_FOUND.author };
+  if (updated.length === 0) return { ok: false, status: 404, error: "not_found", message: ENTITY_NOT_FOUND.author };
   return { ok: true };
 }

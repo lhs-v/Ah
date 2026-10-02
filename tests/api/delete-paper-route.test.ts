@@ -14,7 +14,7 @@ describe("deletePaperRouteLogic", () => {
   });
   it("없는 논문은 404", async () => {
     const db = await createTestDb();
-    expect(await deletePaperRouteLogic(db, "99999999-9999-9999-9999-999999999999")).toEqual({ ok: false, status: 404, error: "논문을 찾을 수 없습니다" });
+    expect(await deletePaperRouteLogic(db, "99999999-9999-9999-9999-999999999999")).toEqual({ ok: false, status: 404, error: "not_found", message: "논문 없음" });
   });
 });
 

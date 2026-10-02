@@ -43,7 +43,7 @@ describe("repromoteAliases", () => {
     await seed(db);
     const r = await repromoteAliases(db, ["Meta AI", "없는 표기", "또 없음"]);
     expect(r).toEqual({
-      ok: false, status: 404, error: "없는 별칭이 있습니다: 없는 표기, 또 없음", missing: ["없는 표기", "또 없음"],
+      ok: false, status: 404, error: "not_found", message: "없는 별칭이 있습니다: 없는 표기, 또 없음", missing: ["없는 표기", "또 없음"],
     });
     expect((await rows(db, ["Meta AI"]))[0]).toMatchObject({ source: "llm", verifyAttempts: 3 });
   });

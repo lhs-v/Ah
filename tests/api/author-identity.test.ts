@@ -54,7 +54,7 @@ describe("setAuthorS2Id — 형식·존재 검증", () => {
   it("없는 저자 404", async () => {
     const db = await createTestDb();
     const r = await setAuthorS2Id(db, NIL, "123", exists(true));
-    expect(r).toEqual({ ok: false, status: 404, error: "해당 저자가 없습니다" });
+    expect(r).toEqual({ ok: false, status: 404, error: "not_found", message: "해당 저자가 없습니다" });
   });
 
   it("현재 id와 같으면 400 — 원장에 무의미한 correct 행을 남기지 않는다", async () => {

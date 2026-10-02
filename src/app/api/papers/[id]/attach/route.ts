@@ -19,7 +19,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     await attachPdfToPaper(db, id, data, storageDir);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    return Response.json({ error: msg }, { status: 404 });
+    // 논문 부재만 404(오류 계약 — 감사 B6). 파일 쓰기 등 그 밖의 실패를 "없음"으로 보고하지 않는다.
+    if (/^paper .+ not found$/.test(msg)) return Response.json({ error: "not_found", message: "논문 없음" }, { status: 404 });
+    return Response.json({ error: msg }, { status: 500 });
   }
   return Response.json({ id }, { status: 200 });
 }

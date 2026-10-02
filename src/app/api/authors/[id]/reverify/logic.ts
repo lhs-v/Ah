@@ -19,7 +19,7 @@ import { requestJobRun } from "@/jobs/manual-request";
 import { runNowResponse, type RunNowResponse } from "../author-identity";
 import { isUuid } from "@/lib/uuid";
 
-export type ReverifyResult = RunNowResponse | { ok: false; status: 400 | 404; error: string };
+export type ReverifyResult = RunNowResponse | { ok: false; status: 400 | 404; error: string; message?: string };
 
 export async function requestReverify(db: Db, authorId: string): Promise<ReverifyResult> {
   if (!isUuid(authorId)) return { ok: false, status: 404, error: "not_found" }; // 경로 id 형식 오류 = 404(감사 A74 판정)
@@ -32,6 +32,6 @@ export async function requestReverify(db: Db, authorId: string): Promise<Reverif
     if (updated.length === 0) return null;
     return requestJobRun(tx, "verify.author");
   });
-  if (queued == null) return { ok: false, status: 404, error: ENTITY_NOT_FOUND.author };
+  if (queued == null) return { ok: false, status: 404, error: "not_found", message: ENTITY_NOT_FOUND.author };
   return runNowResponse(queued);
 }

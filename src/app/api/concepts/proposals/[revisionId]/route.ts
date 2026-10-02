@@ -19,6 +19,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ revisionId: st
     return NextResponse.json({ error: "apply 또는 dismiss 중 하나만 true여야 합니다" }, { status: 400 });
   }
   const result = apply ? await applyProposal(db, revisionId) : await dismissProposal(db, revisionId);
-  if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+  // 404는 오류 계약(감사 B6) — 본체(src/curate)의 문장은 message로 옮겨 싣는다(화면 문구는 api-error-text가 그대로 돌려준다).
+  if (!result.ok) {
+    const fail = result.status === 404 ? { error: "not_found", message: result.error } : { error: result.error };
+    return NextResponse.json(fail, { status: result.status });
+  }
   return NextResponse.json(result);
 }

@@ -32,7 +32,7 @@ import { loadAliasForUpdate, ALIAS_NOT_FOUND } from "../../../institution-api";
 
 export type RevertAliasResult =
   | { ok: true; raw: string; revisionId: string; restoredId: string | null; links: number }
-  | { ok: false; status: 400 | 404 | 409; error: string };
+  | { ok: false; status: 400 | 404 | 409; error: string; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 export const NO_REVERTIBLE_ROW = "되돌릴 수 있는 원장 행이 없습니다(아직 되돌리지 않은 promote/reassign/skip 행만)";
 export const REVERT_OF_REVERT_ERROR = "되돌리기 행은 다시 되돌릴 수 없습니다 — 새로 재지정하세요";
@@ -43,15 +43,15 @@ export async function revertAlias(db: Db, raw: unknown): Promise<RevertAliasResu
   }
   return db.transaction(async (tx): Promise<RevertAliasResult> => {
     const alias = await loadAliasForUpdate(tx, raw); // FOR UPDATE — 러너 가드 UPDATE와의 경쟁 창을 닫는다(before_id 정합)
-    if (alias == null) return { ok: false, status: 404, error: ALIAS_NOT_FOUND };
+    if (alias == null) return { ok: false, status: 404, error: "not_found", message: ALIAS_NOT_FOUND };
 
     const [latest] = await tx.select().from(institutionAliasRevisions)
       .where(eq(institutionAliasRevisions.raw, raw))
       .orderBy(desc(institutionAliasRevisions.createdAt))
       .limit(1);
-    if (!latest) return { ok: false, status: 404, error: NO_REVERTIBLE_ROW };
+    if (!latest) return { ok: false, status: 404, error: "not_found", message: NO_REVERTIBLE_ROW };
     if (latest.action === "revert") return { ok: false, status: 409, error: REVERT_OF_REVERT_ERROR };
-    if (latest.revertedById != null) return { ok: false, status: 404, error: NO_REVERTIBLE_ROW };
+    if (latest.revertedById != null) return { ok: false, status: 404, error: "not_found", message: NO_REVERTIBLE_ROW };
 
     const restoredId = latest.beforeId;
     await tx.update(institutionAliases)

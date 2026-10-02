@@ -27,7 +27,7 @@ describe("requestReverify — 마커 내리기 + 잡 수동 요청", () => {
   it("uuid 아님 404 not_found(경로 id 형식 오류) · 없는 저자 404", async () => {
     const db = await createTestDb();
     expect(await requestReverify(db, "x")).toEqual({ ok: false, status: 404, error: "not_found" }); // 경로 id 형식 오류 = 404(감사 A74)
-    expect(await requestReverify(db, NIL)).toEqual({ ok: false, status: 404, error: "해당 저자가 없습니다" });
+    expect(await requestReverify(db, NIL)).toEqual({ ok: false, status: 404, error: "not_found", message: "해당 저자가 없습니다" });
   });
 
   it("identity_checked_at null · verify_attempts 0 · 갱신 플래그 해제 · 수동 요청 표지 — verdict는 불변", async () => {

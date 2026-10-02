@@ -7,6 +7,7 @@
  * 싱글턴 — 코디네이터 결정: §7이 §5.3 (i)에 우선). 사전 확인은 (ii) 점유만 적용하고, 오입력 id는 다음 authors 잡
  * 수확이 details null(404)로 드러낸다(지표 null 유지 — 페이지 "재수확 대기"). logic·테스트는 deps 주입형이라 무변.
  */
+import { errorBody } from "@/app/api-error-text";
 import { NextResponse } from "next/server";
 import { db } from "@/db/client";
 import { setAuthorS2Id } from "./logic";
@@ -21,6 +22,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const result = await setAuthorS2Id(db, id, body.s2AuthorId, {
     s2AuthorExists: async () => true, // §7 — 웹은 S2 무호출((ii)만)
   });
-  if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+  if (!result.ok) return NextResponse.json(errorBody(result), { status: result.status });
   return NextResponse.json(result);
 }

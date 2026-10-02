@@ -7,7 +7,7 @@
  */
 import { JOB_RUN_NAMES, type JobRunName } from "@/jobs/ids";
 
-export type ApiFail = { ok: false; status: 400 | 404; error: string };
+export type ApiFail = { ok: false; status: 400 | 404; error: string; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 /** 이력 필터(?job=)는 구 값(ids.ts LEGACY_JOB_NAMES)도 받는다 — 과거 행을 거르는 필터라서다. 실행·정책은 isJobId만. */
 export function isJobRunName(x: unknown): x is JobRunName {
@@ -15,5 +15,5 @@ export function isJobRunName(x: unknown): x is JobRunName {
 }
 
 export function unknownJob(id: string): ApiFail {
-  return { ok: false, status: 404, error: `알 수 없는 잡: ${id}` };
+  return { ok: false, status: 404, error: "not_found", message: `알 수 없는 잡: ${id}` };
 }

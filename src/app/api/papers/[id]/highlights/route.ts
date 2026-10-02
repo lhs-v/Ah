@@ -39,6 +39,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     });
     return Response.json(row, { status: 201 });
   } catch {
-    return Response.json({ error: "저장 실패 (paper가 존재하는지 확인)" }, { status: 404 });
+    return Response.json({ error: "not_found", message: "저장 실패 (논문이 존재하는지 확인)" }, { status: 404 }) // 오류 계약(감사 B6);
   }
 }

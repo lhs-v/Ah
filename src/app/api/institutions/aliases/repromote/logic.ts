@@ -19,7 +19,7 @@ import type { Db } from "@/db/client";
 export type RepromoteResult =
   | { ok: true; count: number }
   | { ok: false; status: 400; error: string }
-  | { ok: false; status: 404; error: string; missing: string[] };
+  | { ok: false; status: 404; error: "not_found"; message: string; missing: string[] }; // 404 = { error: "not_found", message }(감사 B6)
 
 export async function repromoteAliases(db: Db, raws: unknown): Promise<RepromoteResult> {
   if (!Array.isArray(raws) || raws.length === 0 || raws.some((r) => typeof r !== "string" || r.trim() === "")) {
@@ -32,7 +32,7 @@ export async function repromoteAliases(db: Db, raws: unknown): Promise<Repromote
     const have = new Set(found.map((f) => f.raw));
     const missing = wanted.filter((r) => !have.has(r));
     if (missing.length > 0) {
-      return { ok: false, status: 404, error: `없는 별칭이 있습니다: ${missing.join(", ")}`, missing };
+      return { ok: false, status: 404, error: "not_found", message: `없는 별칭이 있습니다: ${missing.join(", ")}`, missing };
     }
     const updated = await tx.update(institutionAliases)
       .set({ source: "pending", verifyAttempts: 0, decidedAt: null })

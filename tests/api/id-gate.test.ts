@@ -54,6 +54,6 @@ describe("[id] 라우트 관문 — 형식 오류 id = 404 not_found", () => {
     const ok = await paper.GET(req(), ctx(p.id));
     expect(ok.status).toBe(200);
     const missing = await lineage.GET(req(), ctx("123e4567-e89b-12d3-a456-426614174000"));
-    expect([missing.status, await missing.json()]).toEqual([404, { error: "논문을 찾을 수 없습니다" }]);
+    expect([missing.status, await missing.json()]).toEqual([404, { error: "not_found", message: "논문 없음" }]);
   });
 });

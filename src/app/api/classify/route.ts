@@ -30,7 +30,7 @@ export async function POST(req: Request) {
     const id = body.approve;
     const rows = await db.select().from(classifyInbox).where(eq(classifyInbox.id, id));
     if (rows.length === 0) {
-      return NextResponse.json({ error: "인박스 행 없음" }, { status: 404 });
+      return NextResponse.json({ error: "not_found", message: "인박스 행 없음" }, { status: 404 });
     }
     const row = rows[0];
     if (row.status !== "pending") {
@@ -61,7 +61,11 @@ export async function POST(req: Request) {
   // ── 거부 ───────────────────────────────────────────────────────────────
   if (typeof body?.reject === "string") {
     const res = await rejectSuggestion(db, body.reject, typeof body.reason === "string" ? body.reason : undefined);
-    if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+    if (!res.ok) {
+      // 404는 오류 계약(감사 B6) — 본체 문장은 message로.
+      const fail = res.status === 404 ? { error: "not_found", message: res.error } : { error: res.error };
+      return NextResponse.json(fail, { status: res.status });
+    }
     return NextResponse.json({ ok: true, rejected: body.reject });
   }
 
