@@ -6,16 +6,19 @@
  * 논문·연 허브)은 내지 않아야 한다(R4·R27).
  */
 import { describe, it, expect, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 import {
-  authors, citations, institutionAliases, institutions, methods, paperAuthors, paperEvents, paperMethods, paperReferences, papers,
+  authors, citations, embeddings, institutionAliases, institutions, methods, paperAuthors, paperEvents, paperMethods, paperReferences, papers,
 } from "@/db/schema";
+import { GENERIC_SHARE } from "@/anchors/vocab";
+import { cmpStr } from "@/lib/cmp";
 import { buildCollectCtx, internalCites } from "@/spotlight/collectors/ctx";
 import { WORLD_COLLECTORS } from "@/spotlight/collectors/world";
 import { internalCitationCounts } from "@/insights/next-read";
 import {
-  ANCHOR_BRIDGE_MAX_GAP, ANCHOR_BRIDGE_MIN_PAPERS, AUTHOR_MOVE_MIN_PAPERS, DISCOVERY_COLLECTORS, DISCOVERY_TOP,
+  ANCHOR_BRIDGE_MAX_GAP, ANCHOR_BRIDGE_MIN_PAIR_SHARE, ANCHOR_BRIDGE_MIN_PAPERS, AUTHOR_MOVE_MIN_PAPERS, DISCOVERY_COLLECTORS, DISCOVERY_TOP,
   GAP_MIN_CITERS, UNOPENED_HUB_MIN_CITED,
 } from "@/spotlight/collectors/discovery";
 import { bumpVisit } from "@/spotlight/store";
@@ -44,8 +47,11 @@ async function paper(db: TestDb, title: string, over: Partial<typeof papers.$inf
 
 describe("문턱 상수(R15 — 스펙에 없는 값이라 이름 붙은 상수)", () => {
   it("값 그대로 · 수집기는 발견 갈래 4종을 한 번씩", () => {
-    expect({ DISCOVERY_TOP, GAP_MIN_CITERS, UNOPENED_HUB_MIN_CITED, AUTHOR_MOVE_MIN_PAPERS, ANCHOR_BRIDGE_MAX_GAP, ANCHOR_BRIDGE_MIN_PAPERS })
-      .toEqual({ DISCOVERY_TOP: 10, GAP_MIN_CITERS: 2, UNOPENED_HUB_MIN_CITED: 2, AUTHOR_MOVE_MIN_PAPERS: 2, ANCHOR_BRIDGE_MAX_GAP: 0.15, ANCHOR_BRIDGE_MIN_PAPERS: 4 });
+    expect({ DISCOVERY_TOP, GAP_MIN_CITERS, UNOPENED_HUB_MIN_CITED, AUTHOR_MOVE_MIN_PAPERS, ANCHOR_BRIDGE_MAX_GAP, ANCHOR_BRIDGE_MIN_PAPERS, ANCHOR_BRIDGE_MIN_PAIR_SHARE })
+      .toEqual({
+        DISCOVERY_TOP: 10, GAP_MIN_CITERS: 2, UNOPENED_HUB_MIN_CITED: 2, AUTHOR_MOVE_MIN_PAPERS: 2,
+        ANCHOR_BRIDGE_MAX_GAP: 0.15, ANCHOR_BRIDGE_MIN_PAPERS: 4, ANCHOR_BRIDGE_MIN_PAIR_SHARE: 0.7,
+      });
     const kinds = DISCOVERY_COLLECTORS.flatMap((c) => c.kinds);
     expect([...kinds].sort()).toEqual(["anchor_bridge", "author_move", "gap", "unopened_hub"]);
     for (const k of kinds) expect(KIND_META[k].family).toBe("discovery");
@@ -87,11 +93,11 @@ describe("gap — 서재가 많이 인용하는데 없는 논문", () => {
     expect(only(await collect(db), "gap")).toEqual([]);
   });
 
-  it("상위 DISCOVERY_TOP장 — 인용한 서재 논문 수 내림차순(동률은 바깥 피인용 → 키)", async () => {
+  it("상위 DISCOVERY_TOP장 — 인용한 서재 논문 수 내림차순, 동률은 키(바깥 피인용은 회차마다 바뀌는 값이라 순서에 쓰지 않는다)", async () => {
     const db = await createTestDb();
     const citers = [await paper(db, "c1"), await paper(db, "c2"), await paper(db, "c3")];
     const refs: (typeof paperReferences.$inferInsert)[] = [];
-    // ext-00 ~ ext-11: 12건 모두 2편이 인용 · ext-11만 3편 · ext-10은 바깥 피인용이 커서 동률 중 앞
+    // ext-00 ~ ext-11: 12건 모두 2편이 인용 · ext-11만 3편 · ext-10은 바깥 피인용이 크지만 동률 순서를 바꾸지 못한다
     for (let i = 0; i < 12; i++) {
       const id = `ext-${String(i).padStart(2, "0")}`;
       const n = i === 11 ? 3 : 2;
@@ -99,9 +105,25 @@ describe("gap — 서재가 많이 인용하는데 없는 논문", () => {
     }
     await db.insert(paperReferences).values(refs);
     const keys = only(await collect(db), "gap").map((d) => d.key);
-    expect(keys).toHaveLength(DISCOVERY_TOP);
-    expect(keys.slice(0, 3)).toEqual(["gap:ext-11", "gap:ext-10", "gap:ext-00"]);
-    expect(keys).not.toContain("gap:ext-09");
+    expect(keys).toEqual(["gap:ext-11", ...Array.from({ length: DISCOVERY_TOP - 1 }, (_, i) => `gap:ext-0${i}`)]);
+    expect(keys).not.toContain("gap:ext-10");
+  });
+
+  it("제목 없는 바깥 논문(null·공백)은 자르기 전에 뺀다 — 열린 자리를 다음 후보가 채운다", async () => {
+    const db = await createTestDb();
+    const citers = [await paper(db, "c1"), await paper(db, "c2"), await paper(db, "c3")];
+    const refs: (typeof paperReferences.$inferInsert)[] = [];
+    // 제목 없는 둘은 3편이 인용해 맨 앞에 설 자리다
+    for (const [id, title] of [["blank-1", null], ["blank-2", "   "]] as const) {
+      for (const c of citers) refs.push({ paperId: c.id, citedS2Id: id, citedTitle: title });
+    }
+    for (let i = 0; i < 11; i++) {
+      const id = `ext-${String(i).padStart(2, "0")}`;
+      for (const c of citers.slice(0, 2)) refs.push({ paperId: c.id, citedS2Id: id, citedTitle: id });
+    }
+    await db.insert(paperReferences).values(refs);
+    const keys = only(await collect(db), "gap").map((d) => d.key);
+    expect(keys).toEqual(Array.from({ length: DISCOVERY_TOP }, (_, i) => `gap:ext-0${i}`));
   });
 });
 
@@ -144,68 +166,142 @@ describe("unopened_hub — 서재 내 피인용 상위 ∧ 방문 0회", () => {
     expect(ds).toHaveLength(DISCOVERY_TOP);
     expect(ds[0].subjectId).toBe(hubs[0].id);
   });
-});
 
-describe("author_move — 기관을 옮긴 저자(서재 2편 이상)", () => {
-  it("가장 최근 이동 하나 · 키에 이동 사실(전·후 기관)이 든다 · 서재 1편 저자는 빠진다", async () => {
+  it("동률(같은 서재 내 피인용)은 논문 id 오름차순 — 회차마다 같은 10장이 같은 순서로", async () => {
     const db = await createTestDb();
-    const [alpha] = await db.insert(institutions).values({ slug: "alpha-lab", name: "Alpha Lab" }).returning();
-    const [beta] = await db.insert(institutions).values({ slug: "beta-univ", name: "Beta Univ" }).returning();
-    const [gamma] = await db.insert(institutions).values({ slug: "gamma-inst", name: "Gamma Inst" }).returning();
-    await db.insert(institutionAliases).values([
-      { raw: "Alpha Lab", institutionId: alpha.id, source: "rule", layer: "author_affiliation" },
-      { raw: "Beta Univ", institutionId: beta.id, source: "rule", layer: "author_affiliation" },
-      { raw: "Gamma Inst", institutionId: gamma.id, source: "rule", layer: "author_affiliation" },
-    ]);
-    const p0 = await paper(db, "p0", { publicationDate: "2018-01-01" });
-    const p1 = await paper(db, "p1", { publicationDate: "2020-01-01" });
-    const p2 = await paper(db, "p2", { publicationDate: "2023-01-01" });
-    const p3 = await paper(db, "p3", { publicationDate: "2021-01-01" });
-    const [zed] = await db.insert(authors).values({ name: "Zed", slug: "zed" }).returning();
-    const [solo] = await db.insert(authors).values({ name: "Solo", slug: "solo", currentAffiliation: "Beta Univ" }).returning();
-    await db.insert(paperAuthors).values([
-      // Zed: Gamma(2018) → Alpha(2020) → Beta(2023) — 가장 최근 이동은 Alpha → Beta
-      { paperId: p0.id, authorId: zed.id, position: 0, affiliation: "Gamma Inst", affiliations: ["Gamma Inst"] },
-      { paperId: p1.id, authorId: zed.id, position: 0, affiliation: "Alpha Lab", affiliations: ["Alpha Lab"] },
-      { paperId: p2.id, authorId: zed.id, position: 0, affiliation: "Beta Univ", affiliations: ["Beta Univ"] },
-      { paperId: p3.id, authorId: solo.id, position: 0, affiliation: "Alpha Lab", affiliations: ["Alpha Lab"] },
-    ]);
-    const ds = only(await collect(db), "author_move");
-    expect(ds).toEqual([expect.objectContaining({
-      key: `author_move:${zed.id}:${alpha.id}:${beta.id}`, subjectKind: "author", subjectId: zed.id, href: "/authors/zed",
-      payload: { name: "Zed", fromInst: "Alpha Lab", toInst: "Beta Univ", papers: 3 }, magnitudeRaw: 3, actor: "system",
-      occurredAt: NOW, paperIds: [p0.id, p1.id, p2.id].sort(),
-    })]);
+    const citers = [await paper(db, "c1"), await paper(db, "c2")];
+    const hubs: string[] = [];
+    for (let i = 0; i < 12; i++) hubs.push((await paper(db, `h${i}`)).id);
+    await db.insert(citations).values(
+      hubs.flatMap((citedId) => citers.map((c) => ({ citingId: c.id, citedId, origin: "local" as const, status: "auto" as const }))),
+    );
+    const ids = only(await collect(db), "unopened_hub").map((d) => d.subjectId);
+    expect(ids).toEqual([...hubs].sort(cmpStr).slice(0, DISCOVERY_TOP));
   });
 });
 
-describe("anchor_bridge — 두 앵커에 걸친 개념·논문(1·2위 차 ≤ 0.15)", () => {
-  // 3차원 축 벡터: A* = 축0(alpha), B* = 축1(beta), C* = 축2(앵커 없음), X = (1,1,0). 서재 평균 (3,3,2)/7을 빼면
-  // X의 alpha·beta 중심 코사인이 둘 다 ≈ 0.247(≥ 소속 문턱 0.2)로 같아 비중 0.5·0.5가 된다.
-  async function seedBridge(db: TestDb) {
+describe("author_move — 기관을 옮긴 저자(서재 2편 이상 · 도착이 자리 잡은 이동만)", () => {
+  // 소속 열 = 논문 첫 소속(연도순) + 현재 소속 꼬리(institutionMovements). 테스트 논문은 해가 모두 달라 같은 해 제목 정렬이 끼지 않는다.
+  async function seedMoves(db: TestDb) {
+    const inst: Record<string, string> = {};
+    for (const [slug, name] of [["alpha-lab", "Alpha Lab"], ["beta-univ", "Beta Univ"], ["gamma-inst", "Gamma Inst"]]) {
+      const [row] = await db.insert(institutions).values({ slug, name }).returning();
+      inst[name] = row.id;
+      await db.insert(institutionAliases).values({ raw: name, institutionId: row.id, source: "rule", layer: "author_affiliation" });
+    }
+    let n = 0;
+    const author = async (slug: string, currentAffiliation?: string) =>
+      (await db.insert(authors).values({ name: slug, slug, currentAffiliation }).returning())[0];
+    /** 저자 한 명의 열 — [연도, 소속] 순서대로 논문을 하나씩 심는다. 돌려준 id는 그 논문들. */
+    const column = async (authorId: string, cells: [number, string][]) => {
+      const ids: string[] = [];
+      for (const [year, aff] of cells) {
+        const p = await paper(db, `p${n++}`, { publicationDate: `${year}-01-01` });
+        await db.insert(paperAuthors).values({ paperId: p.id, authorId, position: 0, affiliation: aff, affiliations: [aff] });
+        ids.push(p.id);
+      }
+      return ids;
+    };
+    return { inst, author, column };
+  }
+  const yearOf = (d: CardDraft) => (d.payload as { year: string | null }).year;
+
+  it("가장 최근 이동 하나 · 도착 기관이 2칸 이상 이어질 때 · 키에 전·후 기관 · 도착 연도 · 서재 1편 저자는 빠진다", async () => {
+    const db = await createTestDb();
+    const { inst, author, column } = await seedMoves(db);
+    const zed = await author("zed");
+    // Gamma(2018) → Alpha(2020) → Beta(2023) → Beta(2024) — 가장 최근 이동은 Alpha → Beta(2023), 도착이 두 칸
+    const zedPapers = await column(zed.id, [[2018, "Gamma Inst"], [2020, "Alpha Lab"], [2023, "Beta Univ"], [2024, "Beta Univ"]]);
+    const solo = await author("solo", "Beta Univ");
+    await column(solo.id, [[2021, "Alpha Lab"]]);
+    const ds = only(await collect(db), "author_move");
+    expect(ds).toEqual([expect.objectContaining({
+      key: `author_move:${zed.id}:${inst["Alpha Lab"]}:${inst["Beta Univ"]}`, subjectKind: "author", subjectId: zed.id, href: "/authors/zed",
+      payload: { name: "zed", fromInst: "Alpha Lab", toInst: "Beta Univ", papers: 4, year: "2023" }, magnitudeRaw: 4, actor: "system",
+      occurredAt: NOW, paperIds: [...zedPapers].sort(),
+    })]);
+  });
+
+  it("왕복(A → B → A)은 내지 않는다 — 논문으로 돌아와도, 현재 소속 꼬리로 돌아와도", async () => {
+    const db = await createTestDb();
+    const { author, column } = await seedMoves(db);
+    const rob = await author("rob");
+    await column(rob.id, [[2019, "Alpha Lab"], [2020, "Beta Univ"], [2021, "Alpha Lab"], [2022, "Alpha Lab"]]);
+    const cora = await author("cora", "Alpha Lab");
+    await column(cora.id, [[2019, "Alpha Lab"], [2020, "Beta Univ"], [2021, "Beta Univ"]]);
+    expect(only(await collect(db), "author_move")).toEqual([]);
+  });
+
+  it("도착이 한 칸뿐이면(뒤에 논문도 현재 소속도 없으면) 내지 않는다 — 다음 논문이 이어지면 그때 낸다", async () => {
+    const db = await createTestDb();
+    const { inst, author, column } = await seedMoves(db);
+    const una = await author("una");
+    await column(una.id, [[2019, "Alpha Lab"], [2020, "Alpha Lab"], [2021, "Beta Univ"]]);
+    expect(only(await collect(db), "author_move")).toEqual([]);
+    await column(una.id, [[2022, "Beta Univ"]]);
+    expect(only(await collect(db), "author_move").map((d) => [d.key, yearOf(d)]))
+      .toEqual([[`author_move:${una.id}:${inst["Alpha Lab"]}:${inst["Beta Univ"]}`, "2021"]]);
+  });
+
+  it("현재 소속 꼬리 도착은 한 칸이어도 낸다(year null) · 최근 이동이 먼저(현재 소속 → 도착 연도 내림 → 서재 편수 내림) · 다시 돌아도 같은 키", async () => {
+    const db = await createTestDb();
+    const { author, column } = await seedMoves(db);
+    const cur = await author("cur", "Beta Univ");
+    await column(cur.id, [[2019, "Alpha Lab"], [2020, "Alpha Lab"]]);
+    const old = await author("old");
+    await column(old.id, [[2015, "Gamma Inst"], [2016, "Alpha Lab"], [2017, "Alpha Lab"]]);
+    const new3 = await author("new3");
+    await column(new3.id, [[2020, "Gamma Inst"], [2022, "Beta Univ"], [2023, "Beta Univ"]]);
+    const new4 = await author("new4");
+    await column(new4.id, [[2021, "Gamma Inst"], [2022, "Alpha Lab"], [2023, "Alpha Lab"], [2024, "Alpha Lab"]]);
+    const first = only(await collect(db), "author_move");
+    expect(first.map((d) => [d.subjectId, yearOf(d), d.magnitudeRaw])).toEqual([
+      [cur.id, null, 2], [new4.id, "2022", 4], [new3.id, "2022", 3], [old.id, "2016", 3],
+    ]);
+    const second = only(await collect(db), "author_move");
+    expect(second.map((d) => d.key)).toEqual(first.map((d) => d.key));
+  });
+});
+
+describe("anchor_bridge — 두 앵커에 걸친 개념·논문(1·2위 차 ≤ 0.15 · 두 앵커가 분포를 지배)", () => {
+  // 6차원 축 벡터: A* = 축0(alpha), B* = 축1(beta), C* = 축2(gamma 또는 앵커 없음), F0~F14 = 축3~5(앵커 없음 — 잔여), X = (1,1,0,…).
+  // 채움 논문 15편은 범용 판정(연결 논문 ÷ 벡터 보유 논문 ≥ GENERIC_SHARE)의 분모다: 22편 중 4~6편 연결은 범용이 아니고 7편부터 범용.
+  // 서재 평균을 빼면 X의 alpha·beta 중심 코사인이 둘 다 ≈ 0.64(≥ 소속 문턱 0.2)로 같아 비중 0.5·0.5, C*·F*는 두 앵커 모두 음수(잔여).
+  const DIM = 6;
+  const vec = (...xs: number[]) => [...xs, ...Array<number>(DIM - xs.length).fill(0)];
+  async function seedBridge(db: TestDb, opts: { gamma?: boolean; extra?: Record<string, number[]> } = {}) {
+    const vectors: Record<string, number[]> = {
+      A1: axis(0, DIM), A2: axis(0, DIM), B1: axis(1, DIM), B2: axis(1, DIM), C1: axis(2, DIM), C2: axis(2, DIM), X: vec(1, 1),
+      ...Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`F${i}`, axis(3 + (i % 3), DIM)])),
+      ...opts.extra,
+    };
     const ps: Record<string, string> = {};
-    for (const t of ["A1", "A2", "B1", "B2", "C1", "C2", "X"]) ps[t] = (await paper(db, t)).id;
-    for (const t of ["A1", "A2"]) await seedPaperVector(db, ps[t], axis(0, 3));
-    for (const t of ["B1", "B2"]) await seedPaperVector(db, ps[t], axis(1, 3));
-    for (const t of ["C1", "C2"]) await seedPaperVector(db, ps[t], axis(2, 3));
-    await seedPaperVector(db, ps.X, [1, 1, 0]);
+    for (const [t, v] of Object.entries(vectors)) {
+      ps[t] = (await paper(db, t)).id;
+      await seedPaperVector(db, ps[t], v);
+    }
     const alpha = await seedTaskAnchor(db, { slug: "alpha", name: "Alpha", paperIds: [ps.A1, ps.A2] });
     const beta = await seedTaskAnchor(db, { slug: "beta", name: "Beta", paperIds: [ps.B1, ps.B2] });
-    return { ps, alpha: alpha.anchorId, beta: beta.anchorId };
+    const gamma = opts.gamma ? await seedTaskAnchor(db, { slug: "gamma", name: "Gamma", paperIds: [ps.C1, ps.C2] }) : null;
+    return { ps, alpha: alpha.anchorId, beta: beta.anchorId, gamma: gamma?.anchorId ?? null };
   }
+  /** 키의 앵커 쌍은 순위가 아니라 id 정렬(cmpStr) — 1·2위가 뒤집혀도 같은 키. */
+  const pairOf = (x: string, y: string) => [x, y].sort(cmpStr).join(":");
+  async function concept(db: TestDb, name: string, paperIds: string[]) {
+    const [m] = await db.insert(methods).values({ name, slug: name.toLowerCase() }).returning();
+    await db.insert(paperMethods).values(paperIds.map((paperId) => ({ paperId, methodId: m.id })));
+    return m;
+  }
+  const bridges = async (db: TestDb, subjectKind: "method" | "paper") =>
+    only(await collect(db), "anchor_bridge").filter((d) => d.subjectKind === subjectKind);
 
   it("개념: 앵커 있는 연결 논문 4편 이상 ∧ 반반 → 카드(papers = 연결 논문 수) · 3편짜리는 빠진다", async () => {
     const db = await createTestDb();
     const { ps, alpha, beta } = await seedBridge(db);
-    const [bridge] = await db.insert(methods).values({ name: "Bridge", slug: "bridge" }).returning();
-    const [small] = await db.insert(methods).values({ name: "Small", slug: "small" }).returning();
-    await db.insert(paperMethods).values([
-      ...["A1", "A2", "B1", "B2"].map((t) => ({ paperId: ps[t], methodId: bridge.id })),
-      ...["A1", "B1", "C1"].map((t) => ({ paperId: ps[t], methodId: small.id })),
-    ]);
-    const ds = only(await collect(db), "anchor_bridge").filter((d) => d.subjectKind === "method");
-    expect(ds).toEqual([expect.objectContaining({
-      key: `anchor_bridge:${bridge.id}:${alpha}:${beta}`, subjectId: bridge.id, href: "/concepts/bridge", anchorKey: alpha,
+    const bridge = await concept(db, "Bridge", ["A1", "A2", "B1", "B2"].map((t) => ps[t]));
+    await concept(db, "Small", ["A1", "B1", "C1"].map((t) => ps[t]));
+    expect(await bridges(db, "method")).toEqual([expect.objectContaining({
+      key: `anchor_bridge:${bridge.id}:${pairOf(alpha, beta)}`, subjectId: bridge.id, href: "/concepts/bridge", anchorKey: alpha,
       payload: { name: "Bridge", subject: "method", anchorA: "Alpha", anchorB: "Beta", shareA: 0.5, shareB: 0.5, papers: 4 },
       magnitudeRaw: 4, actor: "system", occurredAt: NOW,
     })]);
@@ -213,29 +309,99 @@ describe("anchor_bridge — 두 앵커에 걸친 개념·논문(1·2위 차 ≤ 
 
   it("개념: 1·2위 차가 문턱을 넘으면(3:1) 빠진다", async () => {
     const db = await createTestDb();
-    const { ps } = await seedBridge(db);
-    const a3 = await paper(db, "A3");
-    await seedPaperVector(db, a3.id, axis(0, 3)); // alpha 축 — X(동률 논문)를 넣지 않아 1순위가 흔들리지 않는다
-    const [lean] = await db.insert(methods).values({ name: "Lean", slug: "lean" }).returning();
-    await db.insert(paperMethods).values([ps.A1, ps.A2, a3.id, ps.B1].map((paperId) => ({ paperId, methodId: lean.id })));
+    const { ps } = await seedBridge(db, { extra: { A3: axis(0, DIM) } });
     // alpha 3 : beta 1 = 0.75 : 0.25 — 차 0.5 > 0.15
-    expect(only(await collect(db), "anchor_bridge").filter((d) => d.subjectKind === "method")).toEqual([]);
+    await concept(db, "Lean", [ps.A1, ps.A2, ps.A3, ps.B1]);
+    expect(await bridges(db, "method")).toEqual([]);
   });
 
-  it("논문: 1·2순위가 둘 다 소속 문턱 이상이고 비중 차 ≤ 0.15 → 카드(papers = 서재 내 피인용) · 한쪽 앵커에만 붙은 논문은 빠진다", async () => {
+  it("개념: 세 앵커에 고루 퍼지면(2:2:2 — 1·2위 합 0.67 < 0.7) 빠지고, 두 앵커가 지배하면(2:2:1 — 합 0.8) 나온다", async () => {
+    const db = await createTestDb();
+    const { ps, alpha, beta } = await seedBridge(db, { gamma: true });
+    await concept(db, "Even", ["A1", "A2", "B1", "B2", "C1", "C2"].map((t) => ps[t]));
+    const pair = await concept(db, "Pair", ["A1", "A2", "B1", "B2", "C1"].map((t) => ps[t]));
+    const ds = await bridges(db, "method");
+    expect(ds.map((d) => d.key)).toEqual([`anchor_bridge:${pair.id}:${pairOf(alpha, beta)}`]);
+    expect(ds[0].payload).toMatchObject({ shareA: 0.4, shareB: 0.4, papers: 5 });
+  });
+
+  it("개념: 범용 개념(벡터 보유 논문의 GENERIC_SHARE 이상에 연결 — 승격 제안과 같은 판정)은 반반이어도 빠진다", async () => {
+    const db = await createTestDb();
+    const { ps } = await seedBridge(db);
+    // Everywhere: 앵커 있는 연결은 A1·A2·B1·B2(반반) + 잔여 F 셋 = 벡터 보유 7/22 ≥ 0.3 · Bridge: 4/22 < 0.3
+    expect(7 / 22).toBeGreaterThanOrEqual(GENERIC_SHARE);
+    expect(4 / 22).toBeLessThan(GENERIC_SHARE);
+    await concept(db, "Everywhere", ["A1", "A2", "B1", "B2", "F0", "F1", "F2"].map((t) => ps[t]));
+    const bridge = await concept(db, "Bridge", ["A1", "A2", "B1", "B2"].map((t) => ps[t]));
+    expect((await bridges(db, "method")).map((d) => d.subjectId)).toEqual([bridge.id]);
+  });
+
+  it("논문: 1·2순위가 둘 다 소속 문턱 이상이고 비중 차 ≤ 0.15 → 카드(크기·papers = 서재 내 피인용) · 한쪽 앵커에만 붙은 논문은 빠진다", async () => {
     const db = await createTestDb();
     const { ps, alpha, beta } = await seedBridge(db);
     await db.insert(citations).values([
       { citingId: ps.A1, citedId: ps.X, origin: "local", status: "auto" },
       { citingId: ps.B1, citedId: ps.X, origin: "local", status: "auto" },
     ]);
-    const ds = only(await collect(db), "anchor_bridge").filter((d) => d.subjectKind === "paper");
+    const ds = await bridges(db, "paper");
     expect(ds).toHaveLength(1);
     expect(ds[0]).toMatchObject({
-      key: `anchor_bridge:${ps.X}:${alpha}:${beta}`, subjectId: ps.X, href: `/papers/${ps.X}`, anchorKey: alpha,
+      key: `anchor_bridge:${ps.X}:${pairOf(alpha, beta)}`, subjectId: ps.X, href: `/papers/${ps.X}`, anchorKey: alpha,
       payload: { name: "X", subject: "paper", anchorA: "Alpha", anchorB: "Beta", shareA: 0.5, shareB: 0.5, papers: 2 },
-      magnitudeRaw: 1, paperIds: [ps.X],
+      magnitudeRaw: 2, paperIds: [ps.X],
     });
+  });
+
+  it("논문 경계: 비중 차는 통과해도(≈0.56:0.44) 2순위 유사도가 소속 문턱 미만(≈0.196)이면 빠진다", async () => {
+    const db = await createTestDb();
+    // W = (1, 0.9, 1.7, 0…) — alpha ≈ 0.250(소속) · beta ≈ 0.196(문턱 0.2 미만) · 비중 차 ≈ 0.12 ≤ 0.15
+    const { ps } = await seedBridge(db, { extra: { W: vec(1, 0.9, 1.7) } });
+    const ids = (await bridges(db, "paper")).map((d) => d.subjectId);
+    expect(ids).toContain(ps.X);
+    expect(ids).not.toContain(ps.W);
+  });
+
+  it("논문: 세 앵커에 고루 걸치면(양의 유사도 합 중 1·2위 몫 ≈ 0.67 < 0.7) 빠진다 — 두 앵커에만 걸친 X는 남는다", async () => {
+    const db = await createTestDb();
+    // Y = (1,1,1,0…) — alpha·beta ≈ 0.404 · gamma ≈ 0.415: 1·2위 비중 차는 작지만 셋째도 같은 크기다
+    const { ps } = await seedBridge(db, { gamma: true, extra: { Y: vec(1, 1, 1) } });
+    expect((await bridges(db, "paper")).map((d) => d.subjectId)).toEqual([ps.X]);
+  });
+
+  it("키의 앵커 쌍은 정규 순서 — 같은 논문의 1·2위가 뒤집혀도 같은 키(anchorKey·anchorA/B만 순위대로 바뀐다)", async () => {
+    const db = await createTestDb();
+    // P = (1, 0.9) → alpha ≈ 0.653 > beta ≈ 0.562 · 벡터를 (0.9, 1)로 바꾸면 거울상으로 뒤집힌다
+    const { ps, alpha, beta } = await seedBridge(db, { extra: { P: vec(1, 0.9) } });
+    const before = (await bridges(db, "paper")).find((d) => d.subjectId === ps.P)!;
+    await db.update(embeddings).set({ vector: vec(0.9, 1) }).where(eq(embeddings.paperId, ps.P));
+    const after = (await bridges(db, "paper")).find((d) => d.subjectId === ps.P)!;
+    expect(before.key).toBe(`anchor_bridge:${ps.P}:${pairOf(alpha, beta)}`);
+    expect(after.key).toBe(before.key);
+    expect([before.anchorKey, before.payload]).toEqual([alpha, expect.objectContaining({ anchorA: "Alpha", anchorB: "Beta" })]);
+    expect([after.anchorKey, after.payload]).toEqual([beta, expect.objectContaining({ anchorA: "Beta", anchorB: "Alpha" })]);
+  });
+
+  it("상위 DISCOVERY_TOP = 개념 절반 + 논문 절반 — 크기가 큰 개념 다리가 논문 다리를 밀어내지 않는다", async () => {
+    const db = await createTestDb();
+    // 논문 다리 6편(X·X2~X6, 서재 인용 0 — 크기 0) · 개념 다리 6개(연결 4편 — 크기 4)
+    const copies = ["X2", "X3", "X4", "X5", "X6"];
+    const { ps } = await seedBridge(db, { extra: Object.fromEntries(copies.map((t) => [t, vec(1, 1)])) });
+    for (let i = 0; i < 6; i++) await concept(db, `Bridge${i}`, ["A1", "A2", "B1", "B2"].map((t) => ps[t]));
+    const ds = only(await collect(db), "anchor_bridge");
+    expect(ds).toHaveLength(DISCOVERY_TOP);
+    expect(ds.filter((d) => d.subjectKind === "method")).toHaveLength(DISCOVERY_TOP / 2);
+    // 같은 크기 안에서는 키 오름차순으로 잘린다 — 논문 다리 6편 중 id가 가장 큰 하나가 빠진다
+    const paperIds = ds.filter((d) => d.subjectKind === "paper").map((d) => d.subjectId!);
+    expect([...paperIds].sort(cmpStr)).toEqual([ps.X, ...copies.map((t) => ps[t])].sort(cmpStr).slice(0, DISCOVERY_TOP / 2));
+  });
+
+  it("한쪽이 모자라면 다른 쪽이 채운다 — 논문 다리 1편 + 개념 다리 9개", async () => {
+    const db = await createTestDb();
+    const { ps } = await seedBridge(db);
+    for (let i = 0; i < 12; i++) await concept(db, `Bridge${i}`, ["A1", "A2", "B1", "B2"].map((t) => ps[t]));
+    const ds = only(await collect(db), "anchor_bridge");
+    expect(ds).toHaveLength(DISCOVERY_TOP);
+    expect(ds.filter((d) => d.subjectKind === "paper").map((d) => d.subjectId)).toEqual([ps.X]);
   });
 
   it("서재 내 피인용 집계는 한 회차(ctx)에 한 번만 질의한다 — paper_events·unopened_hub·anchor_bridge가 나눠 쓴다", async () => {

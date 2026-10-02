@@ -22,7 +22,7 @@ export type PayloadOf = {
   author_profile:     { name: string; hIndexDelta: number | null; newPapers: number; enteredTop10: number; papers: number };
   gap:                { title: string; citedBy: number };
   unopened_hub:       { title: string; citedInLibrary: number; citations: number | null };
-  author_move:        { name: string; fromInst: string; toInst: string; papers: number };
+  author_move:        { name: string; fromInst: string; toInst: string; papers: number; year: string | null }; // year = 도착 연도(현재 소속 꼬리면 null — R46)
   // papers = 개념이면 연결 논문 수, 논문이면 서재 내 피인용 수(근거 조각 — R40)
   anchor_bridge:      { name: string; subject: "paper" | "method"; anchorA: string; anchorB: string; shareA: number; shareB: number; papers: number };
   why_note:           { title: string; note: string; addedAt: string }; // ISO

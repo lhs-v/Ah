@@ -91,11 +91,16 @@ const BUILD: { [K in KindId]: Builder<K> } = {
     p.title, "아직 안 열어 봄",
     p.citations != null ? `서재 ${num(p.citedInLibrary)}편이 인용 · 피인용 ${num(p.citations)}` : `서재 ${num(p.citedInLibrary)}편이 인용`,
   ),
-  author_move: (p) => plain(p.name, `${p.fromInst}${ARROW}${p.toInst}`, `서재 ${num(p.papers)}편`),
-  anchor_bridge: (p) => plain(
-    p.name, `${p.anchorA} ${pct(p.shareA)} · ${p.anchorB} ${pct(p.shareB)}`,
-    p.subject === "paper" ? `서재 ${num(p.papers)}편이 인용` : `논문 ${num(p.papers)}편에 연결`,
+  // 연도 = 도착 논문의 해. 현재 소속 꼬리(year null)는 언제 옮겼는지 모르므로 지어내지 않는다(R46).
+  author_move: (p) => plain(
+    p.name, `${p.fromInst}${ARROW}${p.toInst}`,
+    p.year != null ? `${p.year}년 이동 · 서재 ${num(p.papers)}편` : `서재 ${num(p.papers)}편`,
   ),
+  // 개념의 비중은 연결 논문의 앵커 분포(퍼센트가 뜻을 가진다), 논문의 비중은 두 유사도의 비율이라 퍼센트로 쓰면 분포처럼
+  // 읽힌다 — 논문은 "사이"라고만 말한다. 논문의 서재 인용 0은 단서가 아니라 빈 근거(R40).
+  anchor_bridge: (p) => p.subject === "paper"
+    ? plain(p.name, `${p.anchorA} · ${p.anchorB} 사이`, p.papers > 0 ? `서재 ${num(p.papers)}편이 인용` : "")
+    : plain(p.name, `${p.anchorA} ${pct(p.shareA)} · ${p.anchorB} ${pct(p.shareB)}`, `논문 ${num(p.papers)}편에 연결`),
 
   // ── 내 기록 — 변화 값 자리에 내 말을 따옴표로, 근거는 언제·무엇이었나
   why_note: (p) => {

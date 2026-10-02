@@ -46,8 +46,8 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
     want: S(GPT2, "서재에 없음", "서재 25편이 인용") },
   { kind: "unopened_hub", payload: { title: GPT3, citedInLibrary: 36, citations: 63480 },
     want: S(GPT3, "아직 안 열어 봄", "서재 36편이 인용 · 피인용 63,480") },
-  { kind: "author_move", payload: { name: "Jane Doe", fromInst: "Google", toInst: "OpenAI", papers: 4 },
-    want: S("Jane Doe", "Google → OpenAI", "서재 4편") },
+  { kind: "author_move", payload: { name: "Jane Doe", fromInst: "Google", toInst: "OpenAI", papers: 4, year: "2023" },
+    want: S("Jane Doe", "Google → OpenAI", "2023년 이동 · 서재 4편") },
   { kind: "anchor_bridge",
     payload: { name: "Chain-of-Thought Prompting", subject: "method", anchorA: "Reasoning", anchorB: "Agents", shareA: 0.46, shareB: 0.41, papers: 9 },
     want: S("Chain-of-Thought Prompting", "Reasoning 46% · Agents 41%", "논문 9편에 연결") },
@@ -135,10 +135,19 @@ describe("cardText — 경계", () => {
     expect(t("author_profile", { name: "A", hIndexDelta: -1, newPapers: 0, enteredTop10: 0, papers: 3 }).payload).toBe("h-index -1");
   });
 
-  it("unopened_hub — 피인용 모름 · anchor_bridge — 논문 대상은 서재 인용 수", () => {
+  it("unopened_hub — 피인용 모름", () => {
     expect(t("unopened_hub", { title: "U", citedInLibrary: 4, citations: null }).reason).toBe("서재 4편이 인용");
+  });
+
+  it("author_move — 현재 소속 꼬리(연도 없음)면 서재 편수만", () => {
+    expect(t("author_move", { name: "A", fromInst: "X", toInst: "Y", papers: 1234, year: null }).reason).toBe("서재 1,234편");
+  });
+
+  it("anchor_bridge — 논문 대상: 비중은 유사도 비율이라 퍼센트 없이 'A · B 사이' · 서재 인용 수(0이면 빈 근거)", () => {
     expect(t("anchor_bridge", { name: "P", subject: "paper", anchorA: "A", anchorB: "B", shareA: 0.5, shareB: 0.45, papers: 3 }))
-      .toEqual(S("P", "A 50% · B 45%", "서재 3편이 인용"));
+      .toEqual(S("P", "A · B 사이", "서재 3편이 인용"));
+    expect(t("anchor_bridge", { name: "P", subject: "paper", anchorA: "A", anchorB: "B", shareA: 0.5, shareB: 0.45, papers: 0 }))
+      .toEqual(S("P", "A · B 사이", ""));
   });
 });
 
