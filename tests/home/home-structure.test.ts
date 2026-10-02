@@ -115,6 +115,28 @@ describe("기록 판정은 한 벌(R6·R7·R26)", () => {
     expect(stage).toContain("router.refresh()");
   });
 
+  it("노출은 화면에 보일 때만 — IntersectionObserver가 inView를 seenPlan에 넘긴다(단일 열에서는 접힌 아래)", () => {
+    const stage = read("spotlight-stage.tsx");
+    expect(stage).toContain("new IntersectionObserver(");
+    expect(stage).toContain("SEEN_VISIBLE_RATIO");
+    expect(stage).toMatch(/seenPlan\(\{[^}]*inView[^}]*\}\)/);
+    expect(stage).toContain("io.disconnect()");
+  });
+
+  it("무대가 비었다가 서버가 새 덱을 주면 받는다(adoptServerDeck — refresh 뒤 같은 부품이라 useState가 새 props를 무시한다)", () => {
+    const stage = read("spotlight-stage.tsx");
+    expect(stage).toContain("adoptServerDeck(");
+    expect(stage).toMatch(/useEffect\(\(\) => \{[\s\S]*?adoptServerDeck\([\s\S]*?\}, \[initialDeck[^\]]*\]\)/);
+  });
+
+  it("⋯ 메뉴 조절의 형은 API의 FeedbackAction 한 벌에서 온다(홈은 restore를 뺀 부분)", () => {
+    const rot = read("spotlight-rotation.ts");
+    expect(rot).toMatch(/import type \{ FeedbackAction \} from "@\/app\/api\/spotlight\/shared"/);
+    expect(rot).not.toMatch(/export type FeedbackAction\b/);
+    const table = fs.readFileSync(path.join(ROOT, "src", "app", "spotlight", "spotlight-table.tsx"), "utf8");
+    expect(table).not.toMatch(/"less" \| "more" \| "dismiss"/);
+  });
+
   it("조절(feedback)은 apiCall로만 — application/json만 받는 라우트다(R10)", () => {
     const stage = read("spotlight-stage.tsx");
     expect(stage).toContain("apiCall(FEEDBACK_URL");

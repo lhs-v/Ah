@@ -16,30 +16,32 @@
  *          한 바퀴 돌아 첫 장으로 갈 때 바꾼다 — 기록보다 먼저 받으면 서버가 그 장을 안 본 카드로 채점해 다음 덱 첫 장으로 다시
  *          준다(리뷰 I1). 바꿀 때 이 방문에 그만 보기 한 카드는 거르고, 첫 장이 방금 본 카드면 뒤로 돌린다(deckOnWrap).
  *          못 받았으면 지금 덱을 다시 돈다 — 본 카드는 서버의 본 횟수 할인으로 다음 덱에서 밀린다.
- *   기록   노출 = 탭이 보이는 상태로 SEEN_MIN_MS(2초 — 방문 비콘과 같은 문턱, R6) · 한 방문에 카드당 한 번 ·
+ *   기록   노출 = 탭이 보이는 상태로, 카드가 뷰포트 안에 SEEN_VISIBLE_RATIO 이상 보이는 동안 SEEN_MIN_MS(2초 — 방문 비콘과
+ *          같은 문턱, R6) · IntersectionObserver로 잰다(단일 열에서는 스포트라이트가 접힌 아래다) · 한 방문에 카드당 한 번 ·
  *          클릭 = 대상 링크·목록 행 · 조절 = ⋯ 메뉴. po:nolog 창(no-log.ts — R7)이면 노출·클릭을 보내지 않는다.
  *          조절은 사람이 누른 명시 행동이라 보낸다(feedback은 application/json만 받는다 → apiCall).
  *   결과   조절의 성패를 그 카드의 메타 줄 자리에 FEEDBACK_NOTE_MS 동안 한 줄(feedbackNote — 확인 --muted · 실패 --err).
  *          그만 보기는 바로 빼고(낙관) 실패하면 되돌린다(restoreCard). 덜 보기는 확인 문구를 보인 뒤 다음 카드로.
  *   다 빠짐 그만 보기로 덱이 비면(stageEmpty — 목록도 함께 빈다) 무대는 null을 그리는데, page의 자리 판정은 첫 렌더 것이라 왼쪽 열이
  *          빈 채 남는다 → 진행 중인 그만 보기 저장이 끝난 뒤 router.refresh()를 한 번(서버가 spotlight={null}로 다시 그려 읽기가
- *          왼쪽 열로 온다, R20). 저장보다 먼저 부르면 서버가 아직 닫히지 않은 카드로 무대를 다시 세우는데, 무대의 상태는 마운트
- *          때 것이라 빈 채로 남는다. 저장이 하나라도 실패하면 그 카드가 되돌아오므로 부르지 않는다.
+ *          왼쪽 열로 온다, R20). 저장보다 먼저 부르면 서버가 아직 닫히지 않은 카드로 무대를 다시 세운다. 저장이 하나라도 실패하면
+ *          그 카드가 되돌아오므로 부르지 않는다. 서버가 새 덱을 주면(다른 카드가 남아 있었다) 무대는 같은 자리의 같은 부품이라
+ *          useState가 새 props를 무시한다 → 덱이 빈 동안 들어온 props를 받는다(adoptServerDeck).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { CardView } from "@/spotlight/types";
 import { apiCall } from "@/app/api-call";
 import { noLogSet } from "@/app/no-log";
-import { tKo } from "@/app/terms";
+import { t } from "@/app/terms";
 import { SEEN_MIN_MS } from "@/spotlight/kinds";
 import { GAP, TWO_COL_MIN_W } from "./home-scale";
 import SpotlightCard from "./spotlight-card";
 import SpotlightList from "./spotlight-list";
 import {
-  FADE_OUT_MS, FEEDBACK_NOTE_MS, chainStep, deckOnWrap, dropCard, feedbackNote, isPaused, liveMode, progressOf, restoreCard,
-  seenPlan, stageEmpty, startsPlaying, takeUnseen,
-  type FeedbackAction, type FeedbackNote, type PendingStep,
+  FADE_OUT_MS, FEEDBACK_NOTE_MS, SEEN_VISIBLE_RATIO, adoptServerDeck, chainStep, deckOnWrap, dropCard, feedbackNote, isPaused,
+  liveMode, progressOf, restoreCard, seenPlan, stageEmpty, startsPlaying, takeUnseen,
+  type FeedbackNote, type MenuAction, type PendingStep,
 } from "./spotlight-rotation";
 
 const DECK_URL = "/api/spotlight/deck";
@@ -80,6 +82,9 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
   const [now, setNow] = useState<number | null>(null);
   // 조절 결과 한 줄 — 어느 카드의 것인가로 쥔다(카드가 바뀌면 저절로 안 보인다).
   const [note, setNote] = useState<(FeedbackNote & { cardId: string }) | null>(null);
+  // 카드가 뷰포트 안에 보이나(SEEN_VISIBLE_RATIO) — 노출 2초는 보이는 동안만 센다. 재기 전(마운트 직후)은 안 보이는 것으로.
+  const [inView, setInView] = useState(false);
+  const regionRef = useRef<HTMLDivElement>(null);
 
   const elapsedRef = useRef(0);
   const progressRef = useRef<HTMLDivElement>(null);
@@ -98,6 +103,8 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
   // 아직 응답이 오지 않은 그만 보기 저장 — 무대가 다 비면 이것들을 기다린 뒤 서버에 다시 그리게 한다(머리 주석 "다 빠짐").
   const dismissSavesRef = useRef<Promise<{ ok: boolean }>[]>([]);
   const refreshedRef = useRef(false);
+  // 마지막으로 받은 서버 덱(props) — 새 렌더가 준 덱인지(참조가 바뀌었나)를 가른다.
+  const propsDeckRef = useRef(initialDeck);
 
   const size = deck.length;
   const at = Math.min(index, Math.max(0, size - 1));
@@ -144,6 +151,25 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
     };
   }, []);
 
+  // 카드가 뷰포트 안에 보이나 — 무대가 카드를 그리는 동안 표지 영역(카드)을 지켜본다. 관찰자가 없는 환경(구형)은 보이는 것으로.
+  const hasCard = card !== null;
+  useEffect(() => {
+    const el = regionRef.current;
+    if (!hasCard || !el) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setInView(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) setInView(e.isIntersecting && e.intersectionRatio >= SEEN_VISIBLE_RATIO);
+      },
+      { threshold: [0, SEEN_VISIBLE_RATIO] },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasCard]);
+
   const resetProgress = () => {
     elapsedRef.current = 0;
     if (progressRef.current) progressRef.current.style.width = "0%";
@@ -156,6 +182,27 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
     pendingRef.current = null;
     setFade("in");
   };
+
+  // 서버가 새 덱을 주었다(refresh — 머리 주석 "다 빠짐") — 무대가 비어 있을 때만 받는다(adoptServerDeck). 회전 중인 덱은
+  // 갈아엎지 않는다. 받으면 새 덱의 첫 장부터, 자동 전환은 처음 마운트와 같은 판정으로 다시 정한다.
+  useEffect(() => {
+    if (initialDeck === propsDeckRef.current) return;
+    propsDeckRef.current = initialDeck;
+    const next = adoptServerDeck(latestRef.current.deck, initialDeck, hiddenRef.current);
+    if (next == null) return;
+    cancelFade();
+    resetProgress();
+    nextDeckRef.current = null;
+    deckGenRef.current += 1;
+    refreshedRef.current = false; // 이 덱도 다 빠지면 다시 한 번 서버에 그리게 한다
+    setDeck(next);
+    setIndex(0);
+    setPlaying(startsPlaying({
+      reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      twoColumn: window.matchMedia(`(min-width: ${TWO_COL_MIN_W}px)`).matches,
+      deckSize: next.length,
+    }));
+  }, [initialDeck]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** 한 칸 넘긴다. manual(이전·다음 버튼·화살표)이면 자동 전환을 끈다(스펙 §4 — 재생 버튼으로 다시 켠다).
    *  페이드 중에 또 누르면 대기 목표만 옮기고 타이머는 다시 걸지 않는다 — 끝나는 순간 그 목표로 간다(길게 눌러도 진행). */
@@ -219,12 +266,13 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
     return () => cancelAnimationFrame(raf);
   }, [paused, size, dwell, go]);
 
-  // 노출 기록 → (마지막 장이면) 다음 덱 미리 받기 — 탭이 보이는 상태로 SEEN_MIN_MS. 카드가 바뀌거나 탭이 숨으면 타이머를
-  // 버린다. 노출은 한 방문에 카드당 한 번. 미리 받기는 노출 기록의 응답 뒤에 보낸다(seenPlan — 리뷰 I1).
+  // 노출 기록 → (마지막 장이면) 다음 덱 미리 받기 — 탭이 보이고 카드가 뷰포트 안에 보이는 상태로 SEEN_MIN_MS. 카드가 바뀌거나
+  // 탭이 숨거나 카드가 화면 밖으로 나가면 타이머를 버린다. 노출은 한 방문에 카드당 한 번. 미리 받기는 노출 기록의 응답 뒤에
+  // 보낸다(seenPlan — 리뷰 I1).
   // 받기 실패·빈 덱·형식 오류는 버린다(deckOnWrap이 지금 덱을 다시 돈다).
   useEffect(() => {
     if (cardId === null || hidden) return;
-    const plan = seenPlan({ cardId, sent: sentRef.current, noLog: noLogSet(), index: at, size, hasNext: nextDeckRef.current !== null });
+    const plan = seenPlan({ cardId, sent: sentRef.current, noLog: noLogSet(), index: at, size, hasNext: nextDeckRef.current !== null, inView });
     if (!plan.log && !plan.prefetch) return;
     const t = window.setTimeout(() => {
       const logged = plan.log && takeUnseen(sentRef.current, cardId) ? apiCall(SEEN_URL, "POST", { cardIds: [cardId] }) : Promise.resolve();
@@ -239,7 +287,7 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
         });
     }, SEEN_MIN_MS);
     return () => window.clearTimeout(t);
-  }, [cardId, hidden, at, size]);
+  }, [cardId, hidden, at, size, inView]);
 
   const onOpen = useCallback((id: string) => {
     if (!noLogSet()) sendClick(id);
@@ -256,7 +304,7 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
   }, []);
 
   const onFeedback = useCallback(
-    (id: string, action: FeedbackAction) => {
+    (id: string, action: MenuAction) => {
       const saved = apiCall(FEEDBACK_URL, "POST", { cardId: id, action });
       if (action === "dismiss") {
         // 그만 보기 — 이 방문의 덱(= 목록)에서 바로 뺀다(서버는 dismissed로 닫아 다음 덱에도 없다).
@@ -313,9 +361,9 @@ export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[]
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner, minWidth: 0 }}>
-      {/* 캐러셀 표지(W3C APG Carousel)는 카드만 감싼다 — 이름은 용어 표 한 벌(R9). 목록 section도 같은 이름이라 표지가
-          바깥 래퍼에 있으면 같은 이름의 영역이 겹쳐 들린다. 카드 = slide(SpotlightCard), 목록은 형제. */}
-      <div role="region" aria-roledescription="carousel" aria-label={tKo("spotlight")} style={{ minWidth: 0 }}>
+      {/* 캐러셀 표지(W3C APG Carousel)는 카드만 감싼다. 이름은 용어 표 한 벌(R9)의 영문("Spotlight") — 목록 section이
+          한국어("서재 소식")라 두 영역이 보조기기의 영역 목록에서 구별된다(같은 이름이면 겹쳐 들린다). 카드 = slide, 목록은 형제. */}
+      <div ref={regionRef} role="region" aria-roledescription="carousel" aria-label={t("spotlight")} style={{ minWidth: 0 }}>
         <SpotlightCard
           card={card}
           index={at}

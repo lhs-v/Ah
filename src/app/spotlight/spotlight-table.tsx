@@ -10,6 +10,8 @@ import { timeLabel, toneColor } from "@/app/home/spotlight-rotation";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import { isUuid } from "@/lib/uuid";
 import type { CardFactors, CardView, LiveFactors } from "@/spotlight/types";
+import type { FeedbackAction } from "@/app/api/spotlight/shared";
+import type { MenuAction } from "@/app/home/spotlight-rotation";
 import { FAMILY_LABEL, type KindId } from "@/spotlight/kinds";
 
 /**
@@ -112,7 +114,7 @@ const Op = ({ children }: { children: string }) => <span style={muted}>{children
 
 /** 펼친 행 — 곱셈식 두 줄 + 메타 줄(갈래 · 앵커 · 근거 · 자동 · 노출) + 이 카드에서 바로 조절. 갈래 이름은 행의 종류 낱말이
  *  어느 묶음인지(반감기·본 횟수 원복이 갈래로 정해진다) 말한다 — 아래 신선도·본 횟수 칩을 읽는 열쇠. */
-export function FactorBreakdown(props: { row: SpotlightRow; busy?: boolean; onAction?: (action: "less" | "more" | "dismiss") => void }) {
+export function FactorBreakdown(props: { row: SpotlightRow; busy?: boolean; onAction?: (action: MenuAction) => void }) {
   const { row, busy = false, onAction } = props;
   const v = row.view;
   const t = factorTerms(row);
@@ -166,7 +168,7 @@ export function FactorBreakdown(props: { row: SpotlightRow; busy?: boolean; onAc
 
 function CardRow(props: {
   row: SpotlightRow; now: number; open: boolean; target: boolean; busy: boolean;
-  onToggle: () => void; onAction: (action: "less" | "more" | "dismiss") => void;
+  onToggle: () => void; onAction: (action: MenuAction) => void;
 }) {
   const { row, now, open, target, busy, onToggle, onAction } = props;
   const v = row.view;
@@ -286,7 +288,7 @@ export function SpotlightTable(props: { rows: SpotlightRow[]; prefs: PrefRow[]; 
     router.refresh();
   }
 
-  const feedback = (cardId: string, action: "less" | "more" | "dismiss" | "restore") =>
+  const feedback = (cardId: string, action: FeedbackAction) =>
     void run(`${action}:${cardId}`, action === "restore" ? "hidden" : "cards", () => apiCall("/api/spotlight/feedback", "POST", { cardId, action }));
 
   function resetAll() {

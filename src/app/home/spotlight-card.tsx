@@ -25,11 +25,11 @@ import {
   BAR_W, CTRL, DOT_D, FS, FS_BADGE, GAP, PROGRESS_ALPHA, PROGRESS_H, RADIUS, SPOTLIGHT_H, TAG_RADIUS,
 } from "./home-scale";
 import {
-  FADE_IN_MS, FADE_OUT_MS, cardHref, timeLabel, toneColor, type FeedbackAction, type FeedbackNote,
+  FADE_IN_MS, FADE_OUT_MS, cardHref, timeLabel, toneColor, type MenuAction, type FeedbackNote,
 } from "./spotlight-rotation";
 
 /** ⋯ 메뉴(스펙 §5 끝) — 조절 셋은 POST /api/spotlight/feedback, 넷째는 점수 내역 페이지로 가는 링크. */
-const FEEDBACK_ITEMS: { action: FeedbackAction; label: string }[] = [
+const FEEDBACK_ITEMS: { action: MenuAction; label: string }[] = [
   { action: "less", label: "이 종류 덜 보기" },
   { action: "more", label: "이 종류 더 보기" },
   { action: "dismiss", label: "이 카드 그만 보기" },
@@ -57,7 +57,7 @@ export type SpotlightCardProps = {
   onNext: () => void;
   /** 대상 링크 클릭(이동은 막지 않는다 — 기록만). */
   onOpen: (cardId: string) => void;
-  onFeedback: (cardId: string, action: FeedbackAction) => void;
+  onFeedback: (cardId: string, action: MenuAction) => void;
   onHoverChange?: (on: boolean) => void;
   onFocusVisibleChange?: (on: boolean) => void;
   /** ⋯ 메뉴가 열리고 닫힐 때 — 무대가 열린 동안 회전을 세운다(카드가 바뀌어 메뉴가 갑자기 닫히지 않게). */
@@ -102,7 +102,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
     setMenuFor(null);
     menuBtnRef.current?.focus();
   };
-  const pick = (action: FeedbackAction) => {
+  const pick = (action: MenuAction) => {
     closeMenu();
     props.onFeedback(card.id, action);
   };

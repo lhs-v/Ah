@@ -7,19 +7,25 @@
  * 카드·목록이 같이 쓰는 작은 표기 규칙(링크·증감 색·시각)도 두 벌이 되지 않게 여기 둔다.
  *
  * 노출 문턱(2초)은 kinds.SEEN_MIN_MS, po:nolog 판정은 app/no-log.ts 한 벌이다(R6·R7 — 방문 비콘과 같은 값·같은 키).
- * import는 순수 모듈(nav-back·format-time — 그리고 kinds의 형)뿐 — "use client" 번들 규율(tests/home/home-structure.test.ts).
+ * import는 순수 모듈(nav-back·format-time — 그리고 kinds·API 조절의 형)뿐 — "use client" 번들 규율(tests/home/home-structure.test.ts).
  * /spotlight 표(spotlight-table)도 시각 판정을 여기서 가져간다(홈 목록과 같은 카드를 같은 시각으로 — 한 벌).
  */
 import { withFrom } from "@/app/nav-back";
 import { fmtRecent } from "@/app/format-time";
+import type { FeedbackAction } from "@/app/api/spotlight/shared";
 import type { Family } from "@/spotlight/kinds";
 
 /** 전환 페이드(스펙 §4 "전환" — 들어올 때 150ms · 나갈 때 75ms, Material fade). 밀리는 움직임은 없다. */
 export const FADE_IN_MS = 150;
 export const FADE_OUT_MS = 75;
 
-/** ⋯ 메뉴의 조절 셋 — POST /api/spotlight/feedback의 action 중 홈이 보내는 것(restore는 /spotlight 페이지 몫). */
-export type FeedbackAction = "less" | "more" | "dismiss";
+/** ⋯ 메뉴의 조절 셋 — POST /api/spotlight/feedback의 action(정의는 API의 FeedbackAction 한 벌, 형만 import — 번들에서
+ *  지워진다) 중 카드에서 보내는 것. restore(숨긴 카드 복구)는 /spotlight 페이지 몫이다. */
+export type MenuAction = Exclude<FeedbackAction, "restore">;
+
+/** 노출로 칠 만큼 보이는 비율 — 카드 면적의 절반 이상이 뷰포트 안(IAB/MRC 노출 기준 "픽셀 50% · 1초"를 2초 문턱과 함께).
+ *  단일 열에서 스포트라이트는 접힌 아래라, 보이지 않는 동안 2초를 세면 안 본 카드가 본 카드로 할인된다. */
+export const SEEN_VISIBLE_RATIO = 0.5;
 
 /** 조절 결과 문구가 메타 줄 자리에 머무는 시간 — 한 줄을 읽을 만큼(노출 문턱 2초보다 길게). 덜 보기는 이 뒤에 다음 카드로. */
 export const FEEDBACK_NOTE_MS = 3000;
@@ -28,7 +34,7 @@ export type FeedbackNote = { text: string; tone: "muted" | "err" };
 
 /** 조절 결과 문구(리뷰 M10). 그만 보기의 성공은 카드가 사라지는 것 자체가 결과라 문구가 없다.
  *  실패는 셋 다 한 문장 — 무엇을 눌렀는지는 사람이 방금 했으니 알고, 필요한 것은 "저장되지 않았다"는 사실이다. */
-export function feedbackNote(action: FeedbackAction, ok: boolean): FeedbackNote | null {
+export function feedbackNote(action: MenuAction, ok: boolean): FeedbackNote | null {
   if (!ok) return { text: "조절을 저장하지 못했습니다", tone: "err" };
   if (action === "more") return { text: "이 종류를 더 자주 보여 줍니다", tone: "muted" };
   if (action === "less") return { text: "이 종류를 덜 보여 줍니다", tone: "muted" };
@@ -94,16 +100,17 @@ export function takeUnseen(sent: Set<string>, id: string): boolean {
 
 /**
  * 노출 문턱(kinds.SEEN_MIN_MS)을 넘긴 카드에서 할 일 — log = 노출 기록을 보낼까(한 방문에 카드당 한 번 · po:nolog 창은 안 보냄),
- * prefetch = 다음 덱을 받을까(마지막 장 · 아직 안 받음 · 2장 이상).
+ * prefetch = 다음 덱을 받을까(마지막 장 · 아직 안 받음 · 2장 이상). 둘 다 카드가 화면에 보일 때만(inView — SEEN_VISIBLE_RATIO):
+ * 보이지 않는 카드는 본 것이 아니고, 아무도 보지 않는 무대는 다음 덱도 필요 없다(기록 뒤에 받는 순서도 그대로 지켜진다).
  * 다음 덱은 **그 장의 노출 기록 뒤에** 받는다(리뷰 I1): 마지막 장에 들어서자마자 받으면 서버가 그 장을 "안 본 카드"로 채점해
  * 다음 덱의 첫 장으로 다시 준다 — 같은 카드가 연달아 뜬다. 기록을 안 보내는 창도 같은 문턱만큼 기다린다(동작을 한 벌로).
  */
 export function seenPlan(s: {
-  cardId: string; sent: ReadonlySet<string>; noLog: boolean; index: number; size: number; hasNext: boolean;
+  cardId: string; sent: ReadonlySet<string>; noLog: boolean; index: number; size: number; hasNext: boolean; inView: boolean;
 }): { log: boolean; prefetch: boolean } {
   return {
-    log: !s.noLog && !s.sent.has(s.cardId),
-    prefetch: s.size > 1 && s.index === s.size - 1 && !s.hasNext,
+    log: s.inView && !s.noLog && !s.sent.has(s.cardId),
+    prefetch: s.inView && s.size > 1 && s.index === s.size - 1 && !s.hasNext,
   };
 }
 
@@ -149,6 +156,17 @@ export function restoreCard<T extends { id: string }>(deck: T[], index: number, 
  *  읽기가 왼쪽 열로, R20 — 서버가 새 덱을 주면 무대가 받는다). */
 export function stageEmpty(deck: readonly unknown[]): boolean {
   return deck.length === 0;
+}
+
+/**
+ * 그만 보기로 비운 무대가 받을 덱 — router.refresh() 뒤 서버가 새 덱을 주어도 무대는 같은 자리의 같은 부품이라 useState가 새
+ * props를 무시한다. 지금 덱이 비었고 받은 덱(이 방문에 숨긴 카드를 거른 것)이 남으면 그 덱, 아니면 null(그대로 둔다).
+ * 덱이 남아 있는 동안 들어온 props는 받지 않는다 — 회전 중인 덱을 서버 렌더가 갈아엎지 않게(덱 교체는 덱 끝의 몫).
+ */
+export function adoptServerDeck<T extends { id: string }>(local: readonly T[], incoming: readonly T[], hidden: ReadonlySet<string>): T[] | null {
+  if (local.length > 0) return null;
+  const next = incoming.filter((c) => !hidden.has(c.id));
+  return next.length > 0 ? next : null;
 }
 
 /** 카드 목적지 — 내부 경로면 홈을 복귀처로 싣는다(nav-back 규약, 홈의 다른 링크와 같다). 바깥 주소는 그대로.

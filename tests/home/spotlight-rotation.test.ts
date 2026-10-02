@@ -10,6 +10,7 @@ import {
   FEEDBACK_NOTE_MS,
   stepIndex, chainStep, isPaused, startsPlaying, liveMode, progressOf, takeUnseen, seenPlan,
   deckOnWrap, dropCard, restoreCard, stageEmpty, feedbackNote, cardHref, toneColor, timeLabel, showsTime,
+  adoptServerDeck, SEEN_VISIBLE_RATIO,
 } from "@/app/home/spotlight-rotation";
 import { FAMILIES } from "@/spotlight/kinds";
 
@@ -111,7 +112,7 @@ describe("takeUnseen — 한 방문에 같은 카드는 한 번만", () => {
 });
 
 describe("seenPlan — 노출 문턱(SEEN_MIN_MS)을 넘긴 카드에서 할 일", () => {
-  const base = { cardId: "d", sent: new Set<string>(), noLog: false, index: 3, size: 4, hasNext: false };
+  const base = { cardId: "d", sent: new Set<string>(), noLog: false, index: 3, size: 4, hasNext: false, inView: true };
   it("처음 본 카드는 노출을 기록한다 · 이미 보냈거나 po:nolog면 기록하지 않는다", () => {
     expect(seenPlan({ ...base, index: 0 }).log).toBe(true);
     expect(seenPlan({ ...base, index: 0, sent: new Set(["d"]) }).log).toBe(false);
@@ -122,6 +123,12 @@ describe("seenPlan — 노출 문턱(SEEN_MIN_MS)을 넘긴 카드에서 할 일
     // 기록을 안 보내는 창·이미 보낸 카드라도 마지막 장이면 문턱 뒤에 받는다(문턱 = 같은 기다림)
     expect(seenPlan({ ...base, noLog: true })).toEqual({ log: false, prefetch: true });
     expect(seenPlan({ ...base, sent: new Set(["d"]) })).toEqual({ log: false, prefetch: true });
+  });
+  it("화면 밖(뷰포트에 안 보임 — 단일 열에서는 접힌 아래)이면 노출도 다음 덱도 없다 — 보이는 동안만 2초를 센다", () => {
+    expect(seenPlan({ ...base, inView: false })).toEqual({ log: false, prefetch: false });
+    expect(seenPlan({ ...base, index: 0, inView: false }).log).toBe(false);
+    // 보이는 기준 = 카드 면적의 절반(IAB/MRC 노출 기준)
+    expect(SEEN_VISIBLE_RATIO).toBe(0.5);
   });
   it("마지막 장이 아니거나 · 이미 받아 뒀거나 · 1장이면 받지 않는다", () => {
     expect(seenPlan({ ...base, index: 2 }).prefetch).toBe(false);
@@ -200,6 +207,18 @@ describe("stageEmpty — 그만 보기로 덱이 다 빠졌다(목록 = 덱이�
   it("덱이 비어야 참", () => {
     expect(stageEmpty([])).toBe(true);
     expect(stageEmpty(ids2(["a"]))).toBe(false);
+  });
+});
+
+describe("adoptServerDeck — 그만 보기로 비운 무대가 서버의 새 덱을 받는다(router.refresh 뒤 같은 자리의 같은 부품)", () => {
+  it("지금 덱이 비었고 받은 덱이 있으면 받은 덱(이 방문에 숨긴 카드는 거른다)", () => {
+    expect(ids(adoptServerDeck([], ids2(["a", "b"]), NO_HIDDEN)!)).toEqual(["a", "b"]);
+    expect(ids(adoptServerDeck([], ids2(["a", "b"]), new Set(["a"]))!)).toEqual(["b"]);
+  });
+  it("지금 덱이 남아 있거나 · 받은 덱이 비었거나 · 거르고 나니 비면 null(그대로 둔다)", () => {
+    expect(adoptServerDeck(ids2(["x"]), ids2(["a"]), NO_HIDDEN)).toBeNull();
+    expect(adoptServerDeck([], [], NO_HIDDEN)).toBeNull();
+    expect(adoptServerDeck([], ids2(["a"]), new Set(["a"]))).toBeNull();
   });
 });
 

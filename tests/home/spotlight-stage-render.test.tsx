@@ -31,14 +31,16 @@ describe("SpotlightStage — 첫 화면", () => {
     expect(html.indexOf('aria-roledescription="slide"')).toBeLessThan(html.indexOf('<section aria-label="서재 소식"'));
   });
 
-  it("캐러셀 표지는 카드만 감싼다 — region · roledescription carousel · 이름은 terms의 spotlight(리뷰 M12, APG)", () => {
+  it("캐러셀 표지는 카드만 감싼다 — region · roledescription carousel · 이름은 terms spotlight의 영문(목록 section과 다른 이름)", () => {
     const html = render([a, b, c]);
     // 바깥 래퍼(카드+목록)는 표지가 없다 — 목록 section("서재 소식")이 같은 이름의 영역 안에 겹쳐 들리지 않게.
     expect(html.match(/^<div[^>]*>/)?.[0]).not.toContain("role=");
     // 표지 div 안에는 slide 카드 하나뿐, 닫힌 뒤에 목록이 형제로 온다.
     expect(html).toMatch(
-      /<div role="region" aria-roledescription="carousel" aria-label="서재 소식"[^>]*><section role="group" aria-roledescription="slide"[\s\S]*<\/section><\/div><section aria-label="서재 소식"/,
+      /<div role="region" aria-roledescription="carousel" aria-label="Spotlight"[^>]*><section role="group" aria-roledescription="slide"[\s\S]*<\/section><\/div><section aria-label="서재 소식"/,
     );
+    // 두 영역의 이름이 같으면 보조기기의 영역 목록에서 둘이 구별되지 않는다
+    expect(html.match(/aria-label="서재 소식"/g)).toHaveLength(1);
     expect(html.match(/aria-roledescription="carousel"/g)).toHaveLength(1);
   });
 
