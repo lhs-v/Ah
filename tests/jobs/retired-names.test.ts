@@ -54,8 +54,13 @@ const EXTS = new Set([".ts", ".tsx", ".mts", ".mjs", ".ps1"]);
 // 같은 블록의 conceptTitle도 넣지 않는다 — 개념 페이지 쪽에서 자연스럽게 쓸 일반 이름이라 오탐 위험.
 // 09-25 감사 B6(이월 2)가 더한 1개 — localeCompare(결정론 규약: 문자열 정렬은 @/lib/cmp cmpStr 한 벌. 로케일 순은 실행
 // 환경마다 좌표·저장 기준선·LLM 프롬프트 순서를 바꾼다 — 화면 전용 목록도 예외 없음. 테스트 파일은 범위 밖).
+// 2026-10-02 홈 재설계(스포트라이트) T12가 더한 15개 — 관측 배너(ObservationBanner·loadBannerData)·도착 격자(buildArrivalGrid·
+// GRID_WEEKS·GRID_CELL·GRID_CELL_GAP·GRID_CELL_RADIUS·BANNER_MAX_LINES)·오늘의 관측 피드(TodayFeed·loadFeedItems·mergeFeed·
+// noteFirstSentence·FEED_MAX — 상한은 src/spotlight/select DECK_MAX)·회고 인용(RevisitQuote)·배너 건수(countRecentEvents —
+// kind를 거르지 않아 absorbed_duplicate가 섞이던 셈, 스펙 §1). 자리는 스포트라이트·서재 소식, 회고는 "내 기록" 카드 종류다.
+// todaySeed·hashSeed·dayKey는 넣지 않는다 — 다른 모듈이 같은 일반 이름을 정당하게 쓸 수 있다(src/jobs/rate-window.ts dayKey).
 const FORBIDDEN =
-  /\b(note_run_policy|noteRunPolicy|runNowRequested|runWeekly|drain_notes|drain_batch|drain_curate|STAGE_MODES|JOB_INTERVAL_DAYS|RUNNER_GUARD_DAYS|runnerShouldSkip|countBacklog|readProviderFlags|recordRun|BlockedSignal|runVerify|countVerifyTargets|passVDoneLine|runFailureStreak|lastOkRunOf|lastOkOf|JudgeRunSummary|decideAfterFailure|RunVerifyDeps|createJudgeRunners|judgeBatch|countJudgeCandidates|JUDGE_MODEL|JUDGE_BATCH_LIMIT|JUDGE_APPLY_CONFIDENCE|verdictApplies|OLLAMA_PROBE_TTL_MS|getProvider|ollamaProvider|ollamaAvailable|claudeProvider|refineAreaName|generateInsight|LLM_PROVIDER_QA|LLM_PROVIDER_EXPLAIN|ANTHROPIC_API_KEY|myAreas|taskAreaMap|seedMyAreas|paperMyArea|MY_AREA_SEED|seedRuleArea|myAreaName|myAreaHue|myAreaSlug|actorLayout|actorOrgGroups|actorPos|laneHue|LANE_HUE|topKSimilar|onboarding\/readiness|paperReadiness|LLM_PROVIDER_WIKI|LLM_PROVIDER_MILESTONE|OLLAMA_MODEL|CLAUDE_MODEL|my_areas|task_area_map|Ah-WeeklyRunner|LABEL_GRID_PX|labelSet|refineName|SuggestCard|JOURNEY_SUGGEST_KINDS|pendingSuggestionCount|api\/generate|conceptMembers|localeCompare)\b|weekly-run|ops:weekly|--stage\b|llm-judge|@\/llm\//g;
+  /\b(note_run_policy|noteRunPolicy|runNowRequested|runWeekly|drain_notes|drain_batch|drain_curate|STAGE_MODES|JOB_INTERVAL_DAYS|RUNNER_GUARD_DAYS|runnerShouldSkip|countBacklog|readProviderFlags|recordRun|BlockedSignal|runVerify|countVerifyTargets|passVDoneLine|runFailureStreak|lastOkRunOf|lastOkOf|JudgeRunSummary|decideAfterFailure|RunVerifyDeps|createJudgeRunners|judgeBatch|countJudgeCandidates|JUDGE_MODEL|JUDGE_BATCH_LIMIT|JUDGE_APPLY_CONFIDENCE|verdictApplies|OLLAMA_PROBE_TTL_MS|getProvider|ollamaProvider|ollamaAvailable|claudeProvider|refineAreaName|generateInsight|LLM_PROVIDER_QA|LLM_PROVIDER_EXPLAIN|ANTHROPIC_API_KEY|myAreas|taskAreaMap|seedMyAreas|paperMyArea|MY_AREA_SEED|seedRuleArea|myAreaName|myAreaHue|myAreaSlug|actorLayout|actorOrgGroups|actorPos|laneHue|LANE_HUE|topKSimilar|onboarding\/readiness|paperReadiness|LLM_PROVIDER_WIKI|LLM_PROVIDER_MILESTONE|OLLAMA_MODEL|CLAUDE_MODEL|my_areas|task_area_map|Ah-WeeklyRunner|LABEL_GRID_PX|labelSet|refineName|SuggestCard|JOURNEY_SUGGEST_KINDS|pendingSuggestionCount|api\/generate|conceptMembers|localeCompare|ObservationBanner|loadBannerData|TodayFeed|loadFeedItems|mergeFeed|noteFirstSentence|RevisitQuote|buildArrivalGrid|countRecentEvents|FEED_MAX|BANNER_MAX_LINES|GRID_WEEKS|GRID_CELL|GRID_CELL_GAP|GRID_CELL_RADIUS)\b|weekly-run|ops:weekly|--stage\b|llm-judge|@\/llm\//g;
 
 // 은퇴한 잡 이름의 **값** — 문자열 리터럴 · 객체 키 · `.evolution` 접근 · 화면 라벨. judge(09-24 은퇴)는 감사 B3가 더했다 —
 // `jobName("judge")`는 JobRunName이 legacy를 허용해 tsc가 못 막는다.
@@ -150,6 +155,12 @@ describe("은퇴 이름 트립와이어(실행 구조 리뉴얼)", () => {
       "src/types/d3-force-3d.d.ts", "src/onboarding/readiness.ts", "tests/onboarding/readiness.test.ts",
       "src/graph/lanes.ts", "tests/graph/lanes.test.ts",
       "src/graph/venue-lanes.test.ts", // 이사(tests/graph/venue-lanes.test.ts) — 테스트는 src 밖에만 둔다
+      // 2026-10-02 홈 재설계(스포트라이트) T12 — 관측 배너·도착 격자·오늘의 관측 피드·회고 인용. 자리는 스포트라이트·서재 소식이,
+      // 회고 인용은 "내 기록" 카드 종류(src/spotlight/collectors/mine.ts)가 대신한다.
+      "src/app/home/observation-banner.tsx", "src/app/home/banner-data.ts", "src/app/home/arrival-grid.ts",
+      "src/app/home/today-feed.tsx", "src/app/home/revisit-quote.tsx",
+      "tests/home/observation-banner-render.test.tsx", "tests/home/banner-data.test.ts", "tests/home/arrival-grid.test.ts",
+      "tests/home/today-feed.test.tsx",
       // 2026-09-24 문서 은퇴 — ARCHITECTURE.md가 대체(§5 머리). 옛 내용은 git 이력.
       "docs/SESSION_HANDOFF.md", "docs/superpowers/plans/ROADMAP.md",
     ];

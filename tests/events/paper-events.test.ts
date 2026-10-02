@@ -97,7 +97,7 @@ describe("citationMilestoneHighWater — 과거에 낸 가장 큰 문턱", () =>
     await emitPaperEvent(db, { paperId: A, kind: "citation_surge", title: "z", detail: { from: 5_100, to: 90_000 } });
     expect(await citationMilestoneHighWater(db, A)).toBe(5_000);
   });
-  it("새 kind도 loadRecentEvents가 그대로 읽는다(홈 피드·/status가 깨지지 않는다)", async () => {
+  it("새 kind도 loadRecentEvents가 그대로 읽는다(/status 변경 소식이 깨지지 않는다)", async () => {
     const db = await createTestDb();
     await db.insert(papers).values({ id: A, title: "P", status: "ready" });
     await emitPaperEvent(db, { paperId: A, kind: "citation_milestone", title: "P — 피인용 1,000 돌파 (900→1,100)", detail: { threshold: 1_000, from: 900, to: 1_100 } });

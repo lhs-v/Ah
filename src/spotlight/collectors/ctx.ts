@@ -90,7 +90,7 @@ export function lookbackStartOf(kinds: readonly KindId[], now: Date): Date | nul
   return earliest;
 }
 
-/** 로컬 달력 날짜 키 YYYY-MM-DD — 홈 도착 격자(app/home/arrival-grid dayKey)와 같은 규칙. 데몬이 홈 모듈을
+/** 로컬 달력 날짜 키 YYYY-MM-DD(옛 홈 도착 격자의 dayKey와 같은 규칙 — 격자는 2026-10-02에 내려갔다). 데몬이 홈 모듈을
  *  import하지 않게 여기 한 줄로 둔다("개념당 하루 1장"의 하루 = 사용자의 달력 하루). */
 export function localDayKey(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");

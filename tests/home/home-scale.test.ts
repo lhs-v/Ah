@@ -1,14 +1,15 @@
 /**
- * Home 비율 표(2026-09-20 스펙 §2)의 **값 핀**. 여기서 잡는 것은 "숫자가 무엇인가"가 아니라
+ * Home 비율 표(2026-09-20 스펙 §2 · 2026-10-02 홈 재설계 §5)의 **값 핀**. 여기서 잡는 것은 "숫자가 무엇인가"가 아니라
  * "숫자들 사이의 관계가 근거대로인가"다 — 컴포넌트가 리터럴을 직접 쓰기 시작하면 표와 화면이
  * 조용히 어긋나므로, 표는 이 모듈 하나고 관계는 여기서 계산으로 확인한다.
- *   황금비(열 폭) · 모듈러 스케일 1.333(글자 5단) · 1:3:4(간격) · Fitts(버튼·드롭존) · Miller(피드 5).
+ *   황금비(열 폭) · 모듈러 스케일 1.333(글자 5단) · 1:3:4(간격) · Fitts(버튼·드롭존) · 시안 D 치수(스포트라이트·목록·판단 대기).
  */
 import { describe, it, expect } from "vitest";
+import * as scale from "@/app/home/home-scale";
 import {
-  GOLDEN, SCALE, FS, GAP, BAND_VH, FEED_MAX, TRIAGE_INLINE_MAX,
-  DROPZONE_MIN_H, BUTTON_H, CONTENT_MAX_W, COL_MIN_W, GRID_WEEKS, GRID_CELL, GRID_CELL_GAP,
-  CHIP_MIN_H, TWO_COL_MIN_W, BANNER_MAX_LINES, LIST_ROW_H, LIST_TIME_W, RADIUS,
+  GOLDEN, SCALE, FS, GAP, BAND_VH, TRIAGE_INLINE_MAX,
+  DROPZONE_MIN_H, BUTTON_H, CONTENT_MAX_W, COL_MIN_W,
+  CHIP_MIN_H, TWO_COL_MIN_W, LIST_ROW_H, LIST_TIME_W, RADIUS,
   SPOTLIGHT_H, PENDING_ROW_H, PENDING_COUNT_W, CTRL, ALERT_H,
   BAR_W, PROGRESS_H, TAG_RADIUS, DOT_D, ROW_BAR_ALPHA, PROGRESS_ALPHA,
 } from "@/app/home/home-scale";
@@ -44,11 +45,8 @@ describe("home-scale — §2 비율 표", () => {
     expect(Math.abs(BAND_VH - 100 / 3)).toBeLessThan(1);
   });
 
-  it("Hick·Miller — 피드 ≤5장 · 인라인 정리 ≤3편 · 배너 문장 ≤3줄", () => {
-    expect(FEED_MAX).toBe(5);
-    expect(FEED_MAX).toBeLessThanOrEqual(7);
+  it("Hick — 인라인 정리 ≤3편", () => {
     expect(TRIAGE_INLINE_MAX).toBe(3);
-    expect(BANNER_MAX_LINES).toBe(3);
   });
 
   it("Fitts — 드롭존 120px · 주 버튼 40px · 칩 클릭 영역 32px", () => {
@@ -62,14 +60,6 @@ describe("home-scale — §2 비율 표", () => {
     expect(CONTENT_MAX_W).toBe(1120);
     expect(COL_MIN_W).toBe(300);
     expect(TWO_COL_MIN_W).toBe(960);
-  });
-
-  it("활동 격자 26주 × 7 = 182셀, 셀 10px + 간격 2px = 82px 높이", () => {
-    expect(GRID_WEEKS).toBe(26);
-    expect(GRID_WEEKS * 7).toBe(182);
-    expect(GRID_CELL).toBe(10);
-    expect(GRID_CELL_GAP).toBe(2);
-    expect(GRID_CELL * 7 + GRID_CELL_GAP * 6).toBe(82);
   });
 
   it("모든 치수는 8pt 그리드(4의 배수)", () => {
@@ -122,5 +112,13 @@ describe("home-scale — 시안 D(2026-10-02 스펙 §5)", () => {
     expect(ROW_BAR_ALPHA).toBe(0.6);
     expect(PROGRESS_ALPHA).toBe(0.4);
     expect(PROGRESS_ALPHA).toBeLessThan(ROW_BAR_ALPHA);
+  });
+});
+
+describe("은퇴 상수(2026-10-02 — 배너·도착 격자·오늘의 관측 피드가 홈에서 내려갔다)", () => {
+  it("FEED_MAX(→ src/spotlight/select DECK_MAX)·BANNER_MAX_LINES·GRID_*가 표에 없다", () => {
+    for (const k of ["FEED_MAX", "BANNER_MAX_LINES", "GRID_WEEKS", "GRID_CELL", "GRID_CELL_GAP", "GRID_CELL_RADIUS"]) {
+      expect({ k, present: k in scale }).toEqual({ k, present: false });
+    }
   });
 });
