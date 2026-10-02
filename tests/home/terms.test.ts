@@ -32,6 +32,13 @@ describe("문구 통일표(감사 B5 항목 4 — A98·A99·A100·A102·A104)", 
     expect(tFull("jobs")).toBe("Jobs(잡 관리)");
   });
 
+  it("스포트라이트(2026-10-02 홈 재설계) — Spotlight(서재 소식) · 판단 대기", () => {
+    expect(tFull("spotlight")).toBe("Spotlight(서재 소식)");
+    expect(tKo("spotlight")).toBe("서재 소식");
+    expect(t("pending")).toBe("Pending");
+    expect(tKo("pending")).toBe("판단 대기");
+  });
+
   it("논문 열기 동작 문구는 한 라벨", () => {
     expect(ACTION.openPaper).toBe("논문 열기 →");
   });

@@ -182,6 +182,8 @@ export async function GET(req?: Request) {
     { label: t("review"), href: "/review", keywords: "review 리뷰 기억 회수 하이라이트 메모 복습" },
     // 앵커 공간: 앵커 관리(순서·색·승격 미리보기) — 레일·지도 범례 링크 말고도 ⌘K에서 바로.
     { label: t("anchors"), href: "/anchors", keywords: "anchors anchor 앵커 관리 축 순서 색 승격 미리보기" },
+    // 스포트라이트 점수 내역(2026-10-02 홈 재설계 §7) — 홈 카드 ⋯ "왜 이 카드인가"·목록 "모두 보기" 말고도 ⌘K에서 바로.
+    { label: t("spotlight"), href: "/spotlight", keywords: "spotlight 스포트라이트 서재 소식 카드 점수 내역 조절 숨긴 카드 초기화" },
   ];
   for (const pg of pages) {
     items.push({

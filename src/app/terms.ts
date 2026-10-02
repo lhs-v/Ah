@@ -43,6 +43,10 @@ export const TERM = {
   anchors: { en: "Anchors", ko: "앵커" }, // 앵커 공간 — /anchors h1·백링크(nav-back)·⌘K 페이지 항목
   // 큐레이터 제안 전용 화면 /concepts/proposals — h1·백링크(nav-back)·⌘K·/status 대기열 "개념 정리" 행·덱 빈 상태의 별도 줄.
   conceptProposals: { en: "Concept Proposals", ko: "개념 제안" },
+  // 스포트라이트(2026-10-02 홈 재설계 §5·§7) — /spotlight h1·백링크(nav-back)·⌘K, 홈 왼쪽 목록 제목("서재 소식").
+  spotlight: { en: "Spotlight", ko: "서재 소식" },
+  // 홈 오른쪽 "판단 대기" 블록 제목(스펙 §5 요소 12) — 인용 확인·인박스 여정·출처 확정·개념 제안 수.
+  pending: { en: "Pending", ko: "판단 대기" },
 } as const;
 
 export type TermKey = keyof typeof TERM;

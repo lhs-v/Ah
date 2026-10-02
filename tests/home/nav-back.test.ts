@@ -69,6 +69,14 @@ describe("앵커 관리 복귀(앵커 공간)", () => {
   });
 });
 
+describe("스포트라이트 점수 내역 복귀(2026-10-02 홈 재설계 §7)", () => {
+  it("/spotlight를 허용하고 라벨을 준다 — 표 행 링크의 ?from이 살아남는다", () => {
+    expect(isInternalFrom("/spotlight")).toBe(true);
+    expect(withFrom("/papers/p1", "/spotlight")).toBe("/papers/p1?from=%2Fspotlight");
+    expect(backLabel("/spotlight")).toBe("← Spotlight");
+  });
+});
+
 describe("backTarget", () => {
   it("유효 from이면 그곳, 아니면 폴백(1단계 복귀·referrer 없음)", () => {
     expect(backTarget("/library?venue=neurips", "/library")).toBe("/library?venue=neurips");

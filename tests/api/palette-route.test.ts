@@ -110,4 +110,10 @@ describe("GET /api/palette", () => {
     expect(page).toMatchObject({ type: "page", label: "Anchors", href: "/anchors" });
     expect(page?.alias).toContain("앵커");
   });
+
+  it("스포트라이트: 점수 내역(/spotlight)이 페이지 항목에 있다", async () => {
+    const page = (await items()).find((i) => i.id === "page:/spotlight");
+    expect(page).toMatchObject({ type: "page", label: "Spotlight", href: "/spotlight" });
+    expect(page?.alias).toContain("서재 소식");
+  });
 });
