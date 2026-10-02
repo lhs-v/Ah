@@ -1,0 +1,103 @@
+/**
+ * 카드 재료 → 화면 문장(스펙 §5 요소 6·7·8) — **순수**(DB·네트워크·Date.now() 0).
+ *
+ * 네 칸의 역할:
+ *   subject(요소 6 대상)   — 목적지의 이름. 링크 문구가 곧 목적지를 말해야 한다(정보 향기). 정보 낱말이 먼저.
+ *   payload(요소 7 변화 값) — 카드에서 가장 큰 글자. 바뀐 것은 "이전 → 이후", 변화가 아닌 발견은 상태 한 마디.
+ *   delta                  — 부호 있는 증감(색 --ok/--err와 함께 — 색만으로 말하지 않는다). 숫자 증감이 있는 종류만.
+ *   reason(요소 8 근거 조각) — "왜 눈여겨볼 만한가"의 구체적 단서 하나(서재 몇 편이 인용 · 언제 적음 — 작은 정보 격차).
+ * 카드에는 재료만 저장하므로(스펙 §2) 이 파일의 문구를 고쳐도 잡을 다시 돌리지 않는다. 견본은 tests/spotlight/text.test.ts.
+ * 숫자는 en-US 천 단위 쉼표(31,090)다. 상대 시각("3일 전")은 머리말(요소 5)의 몫이라 여기서 다루지 않는다.
+ * 종류 낱말(KIND_META.label — "출처·순위 변동" 등)도 머리말의 몫이라 이 네 칸에는 넣지 않는다.
+ */
+import { fmtDate } from "@/app/format-time";
+import type { KindId } from "./kinds";
+import type { Card, PayloadOf } from "./types";
+
+export type CardText = { subject: string; payload: string; delta: { text: string; tone: "up" | "down" } | null; reason: string };
+
+/** 따옴표 인용(메모·하이라이트)의 최대 글자 — 넘으면 말줄임. 변화 값 칸(23px)이 스포트라이트 높이(168)를 밀지 않게. */
+export const QUOTE_MAX_CHARS = 60;
+/** 근거 조각(13px 메타 줄) 안에 넣는 논문 제목의 최대 글자 — 조작 버튼과 같은 줄이라 길면 버튼을 민다. */
+export const REASON_TITLE_MAX_CHARS = 40;
+
+const ARROW = " → ";
+const num = (x: number): string => x.toLocaleString("en-US");
+const signed = (x: number): string => (x > 0 ? `+${num(x)}` : num(x));
+const pct = (x: number): string => `${Math.round(x * 100)}%`;
+
+/** 공백(줄바꿈 포함)을 하나로 접고, max 글자(코드 포인트)를 넘으면 max 글자 + "…". */
+function clip(s: string, max: number): string {
+  const one = s.replace(/\s+/g, " ").trim();
+  const chars = [...one];
+  return chars.length > max ? `${chars.slice(0, max).join("")}…` : one;
+}
+const quote = (s: string): string => `“${clip(s, QUOTE_MAX_CHARS)}”`;
+const plain = (subject: string, payload: string, reason: string): CardText => ({ subject, payload, delta: null, reason });
+
+type Builder<K extends KindId> = (p: PayloadOf[K]) => CardText;
+
+// 종류 하나 = 한 줄. 종류를 더하면(kinds.ts 한 줄) 여기 한 줄 — 빠뜨리면 이 표의 형(모든 KindId 키)이 tsc에서 막는다.
+const BUILD: { [K in KindId]: Builder<K> } = {
+  // ── 서재가 바뀜 — 대상은 지금의 이름(목적지), 변화 값은 이전 → 이후, 근거는 영향받은 논문 수
+  concept_merge: (p) => plain(p.toName, `${p.fromName}${ARROW}${p.toName}`, `논문 ${num(p.papers)}편에 영향`),
+  concept_rename: (p) => plain(p.toName, `${p.fromName}${ARROW}${p.toName}`, `논문 ${num(p.papers)}편에 연결`),
+  concept_new: (p) => plain(
+    p.name, `논문 ${num(p.papers)}편에 연결`,
+    p.firstPaperTitle ? `${clip(p.firstPaperTitle, REASON_TITLE_MAX_CHARS)}에서 처음 나옴` : "적재 뒤에 새로 생김",
+  ),
+  definition_change: (p) => plain(p.name, `정의 ${pct(p.ratio)} 바뀜`, "정의 절을 새로 씀"),
+  author_corrected: (p) => plain(p.name, `서재 ${num(p.papers)}편 다시 연결`, "저자 신원을 바로잡음"),
+  institution_change: (p) => plain(p.name, p.detail, `논문 ${num(p.papers)}편에 연결`),
+
+  // ── 바깥 변화 — 대상은 논문·저자, 변화 값은 수치, 근거는 서재와의 연결
+  citation_surge: (p) => {
+    const d = p.to - p.from;
+    return {
+      subject: p.title,
+      payload: `${num(p.from)}${ARROW}${num(p.to)}`,
+      delta: d === 0 ? null : { text: signed(d), tone: d > 0 ? "up" : "down" },
+      reason: p.citedInLibrary > 0 ? `서재 ${num(p.citedInLibrary)}편이 인용` : "바깥 인용이 급증",
+    };
+  },
+  citation_milestone: (p) => plain(p.title, `피인용 ${num(p.threshold)} 돌파`, `지금 ${num(p.to)}회`),
+  venue_rank: (p) => plain(p.title, p.line, "외부 기록 갱신"),
+  author_profile: (p) => {
+    const parts: string[] = [];
+    if (p.hIndexDelta != null && p.hIndexDelta !== 0) parts.push(`h-index ${signed(p.hIndexDelta)}`);
+    if (p.newPapers > 0) parts.push(`새 논문 ${num(p.newPapers)}편`);
+    if (p.enteredTop10 > 0) parts.push(`대표작 진입 ${num(p.enteredTop10)}편`);
+    return plain(p.name, parts.length > 0 ? parts.join(" · ") : "프로필 갱신", `서재 ${num(p.papers)}편`);
+  },
+
+  // ── 서재 안 발견 — 변화가 아니라 상태 한 마디, 근거는 서재가 그것을 얼마나 가리키나
+  gap: (p) => plain(p.title, "서재에 없음", `서재 ${num(p.citedBy)}편이 인용`),
+  unopened_hub: (p) => plain(
+    p.title, "아직 안 열어 봄",
+    p.citations != null ? `서재 ${num(p.citedInLibrary)}편이 인용 · 피인용 ${num(p.citations)}` : `서재 ${num(p.citedInLibrary)}편이 인용`,
+  ),
+  author_move: (p) => plain(p.name, `${p.fromInst}${ARROW}${p.toInst}`, `서재 ${num(p.papers)}편`),
+  anchor_bridge: (p) => plain(
+    p.name, `${p.anchorA} ${pct(p.shareA)} · ${p.anchorB} ${pct(p.shareB)}`,
+    p.subject === "paper" ? "논문이 두 앵커에 걸침" : "개념이 두 앵커에 걸침",
+  ),
+
+  // ── 내 기록 — 변화 값 자리에 내 말을 따옴표로, 근거는 언제·무엇이었나
+  why_note: (p) => {
+    const at = new Date(p.addedAt);
+    return plain(p.title, quote(p.note), Number.isNaN(at.getTime()) ? "담으며 적음" : `${fmtDate(at)}에 담으며 적음`);
+  },
+  highlight: (p) => plain(p.title, quote(p.quote), "내가 밑줄 친 문장"),
+};
+
+export function cardText(card: Pick<Card, "kind" | "payload">): CardText {
+  // 종류와 재료의 짝은 수집기가 CardDraft<K>로 지킨다. 저장 행에서는 그 짝이 형으로 남지 않아 여기서 한 번 단언한다.
+  const build = BUILD[card.kind] as Builder<KindId>;
+  return build(card.payload);
+}
+
+/** 장당 시간 재료(스펙 §4 — 글자 수 = 대상 + 변화 값 + 근거 조각, 증감 글자도 읽으므로 더한다). 코드 포인트로 센다. */
+export function cardChars(t: CardText): number {
+  const len = (s: string): number => [...s].length;
+  return len(t.subject) + len(t.payload) + (t.delta ? len(t.delta.text) : 0) + len(t.reason);
+}

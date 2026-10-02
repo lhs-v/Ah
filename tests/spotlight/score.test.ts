@@ -1,0 +1,243 @@
+/**
+ * 스포트라이트 점수(스펙 §3 "요인" 두 표) — 순수 함수 경계.
+ * - 기록 0이면 개인 요인 전부 1.0(SP5) · 반감기 지점 = 0.5 · 범위 clamp
+ * - 크기 = 종류별 중앙값 대비 로그 척도(1 + 0.5·log₂((raw+1)/(median+1)), 0.6~1.6) · 단독 종류는 1.0
+ * - 발견 갈래: 신선도 1.0 · 본 횟수 14일 원복 · 안 가본 곳 ×1.15(다른 갈래는 1.0)
+ * - 종류별 예외(R4·R27): why_note·highlight는 반감기 null(감쇠·만료 없음) · 원복 주기 highlight 7일 · why_note 14일
+ */
+import { describe, it, expect } from "vitest";
+import { KIND_IDS, KIND_META, type KindId } from "@/spotlight/kinds";
+import type { Card, CardDraft } from "@/spotlight/types";
+import {
+  CLICKED_FACTOR, DISTANCE_MAX, DISTANCE_W_ANCHOR, DISTANCE_W_FLAGGED, DISTANCE_W_HIGHLIGHT, DISTANCE_W_VISIT,
+  EXPIRE_FRESHNESS, MAGNITUDE_LOG_SLOPE, MAGNITUDE_RANGE, NOVELTY_BOOST, PREF_LESS, PREF_MORE, PREF_RANGE,
+  RARITY_MIN, SEEN_DECAY, SEEN_RECOVER_DAYS, VERIFY_MAX,
+  distanceFactor, freshness, halfLifeOf, isExpired, magnitudeFactor, nextPref, noveltyFactor, rarityFactor, scoreDrafts,
+  scoreLive, seenFactor, seenRecoverDaysOf,
+} from "@/spotlight/score";
+
+const NOW = new Date("2026-10-02T00:00:00Z");
+const DAY = 86_400_000;
+const ago = (days: number) => new Date(NOW.getTime() - days * DAY);
+const NO_SIG = { isAnchorEntity: false, visits: 0, flaggedPaper: false, hasHighlight: false };
+
+function draft(key: string, kind: KindId, magnitudeRaw: number, over: Partial<CardDraft> = {}): CardDraft {
+  return {
+    key, kind, subjectKind: "paper", subjectId: key, payload: { title: key, citedBy: 1 }, href: `/papers/${key}`,
+    anchorKey: null, occurredAt: NOW, magnitudeRaw, verify: 1, paperIds: [], actor: "llm", subjectAlive: true, ...over,
+  };
+}
+function card(kind: KindId, over: Partial<Card> = {}): Card {
+  return {
+    id: "c1", key: `${kind}:s1:x`, kind, family: KIND_META[kind].family, subjectKind: "paper", subjectId: "s1",
+    payload: { title: "t", citedBy: 1 }, href: "/papers/s1", anchorKey: null, occurredAt: NOW,
+    factors: { kind: KIND_META[kind].base, magnitude: 1, rarity: 1, distance: 1, verify: 1 }, baseScore: 0.8, status: "active",
+    seenCount: 0, lastSeenAt: null, clickedAt: null, createdAt: NOW, updatedAt: NOW, ...over,
+  };
+}
+
+describe("상수 — 스펙 §3 · Global Constraints 값", () => {
+  it("요인 범위·감쇠·조절·만료", () => {
+    expect({
+      MAGNITUDE_RANGE: [...MAGNITUDE_RANGE], MAGNITUDE_LOG_SLOPE, RARITY_MIN, DISTANCE_MAX, VERIFY_MAX,
+      DISTANCE_W_ANCHOR, DISTANCE_W_VISIT, DISTANCE_W_FLAGGED, DISTANCE_W_HIGHLIGHT,
+      SEEN_DECAY, CLICKED_FACTOR, SEEN_RECOVER_DAYS, PREF_RANGE: [...PREF_RANGE], PREF_LESS, PREF_MORE, NOVELTY_BOOST, EXPIRE_FRESHNESS,
+    }).toEqual({
+      MAGNITUDE_RANGE: [0.6, 1.6], MAGNITUDE_LOG_SLOPE: 0.5, RARITY_MIN: 0.4, DISTANCE_MAX: 1.5, VERIFY_MAX: 1.2,
+      DISTANCE_W_ANCHOR: 0.4, DISTANCE_W_VISIT: 0.1, DISTANCE_W_FLAGGED: 0.2, DISTANCE_W_HIGHLIGHT: 0.1,
+      SEEN_DECAY: 0.5, CLICKED_FACTOR: 0.2, SEEN_RECOVER_DAYS: 14, PREF_RANGE: [0.25, 2], PREF_LESS: 0.5, PREF_MORE: 1.5,
+      NOVELTY_BOOST: 1.15, EXPIRE_FRESHNESS: 0.02,
+    });
+  });
+});
+
+describe("종류별 반감기·원복 주기(R4·R27)", () => {
+  it("halfLifeOf — 종류 예외(null 포함)가 갈래 값보다 앞선다", () => {
+    expect(Object.fromEntries(KIND_IDS.map((k) => [k, halfLifeOf(k)]))).toEqual({
+      concept_merge: 5, concept_rename: 5, concept_new: 5, definition_change: 5, author_corrected: 5, institution_change: 5,
+      citation_surge: 3, citation_milestone: 3, venue_rank: 3, author_profile: 3,
+      gap: null, unopened_hub: null, author_move: null, anchor_bridge: null,
+      why_note: null, highlight: null, // 갈래 mine(7)이 아니라 종류 예외 null — `??`였다면 7로 떨어진다
+    });
+  });
+
+  it("seenRecoverDaysOf — 종류 예외 · 없으면 발견 갈래 14 · 그 밖 null", () => {
+    expect(Object.fromEntries(KIND_IDS.map((k) => [k, seenRecoverDaysOf(k)]))).toEqual({
+      concept_merge: null, concept_rename: null, concept_new: null, definition_change: null, author_corrected: null, institution_change: null,
+      citation_surge: null, citation_milestone: null, venue_rank: null, author_profile: null,
+      gap: 14, unopened_hub: 14, author_move: 14, anchor_bridge: 14,
+      why_note: 14, highlight: 7,
+    });
+  });
+});
+
+describe("기본 점수 요인", () => {
+  it("magnitudeFactor — 중앙값이면 1.0 · 로그 척도 · 0.6~1.6 clamp · 비정상 입력은 1.0", () => {
+    expect(magnitudeFactor(3, 3)).toBe(1);
+    expect(magnitudeFactor(0, 0)).toBe(1);
+    expect(magnitudeFactor(3, 1)).toBeCloseTo(1.5, 10);     // (4/2) → +0.5
+    expect(magnitudeFactor(2, 3)).toBeCloseTo(0.79248, 4);  // 1 + 0.5·log₂(3/4)
+    expect(magnitudeFactor(7, 1)).toBe(1.6);                // 1 + 0.5·2 = 2 → 상한
+    expect(magnitudeFactor(0, 3)).toBe(0.6);                // 1 + 0.5·(−2) = 0 → 하한
+    expect(magnitudeFactor(1, 0)).toBeCloseTo(1.5, 10);     // 중앙값 0(R5)도 +1 평활로 유한: 1 + 0.5·log₂(2/1)
+    expect(magnitudeFactor(0, 1)).toBe(0.6);                // 원값 0(R5): 1 + 0.5·log₂(1/2) = 0.5 → 하한
+    expect(magnitudeFactor(-5, 0)).toBe(1);                 // 음수 원값은 0으로
+    expect(magnitudeFactor(Number.NaN, 3)).toBe(1);
+  });
+
+  it("rarityFactor — 1/√n, 바닥 0.4", () => {
+    expect(rarityFactor(0)).toBe(1);
+    expect(rarityFactor(1)).toBe(1);
+    expect(rarityFactor(4)).toBe(0.5);
+    expect(rarityFactor(6)).toBeCloseTo(0.40825, 4);
+    expect(rarityFactor(9)).toBe(0.4);
+    expect(rarityFactor(100)).toBe(0.4);
+  });
+
+  it("distanceFactor — 기록 0 = 1.0 · 가산 · 1.5 상한", () => {
+    expect(distanceFactor(NO_SIG)).toBe(1);
+    expect(distanceFactor({ ...NO_SIG, isAnchorEntity: true })).toBeCloseTo(1.4, 10);
+    expect(distanceFactor({ ...NO_SIG, visits: 1 })).toBeCloseTo(1.1, 10);
+    expect(distanceFactor({ ...NO_SIG, visits: 3 })).toBeCloseTo(1.2, 10);
+    expect(distanceFactor({ ...NO_SIG, flaggedPaper: true })).toBeCloseTo(1.2, 10);
+    expect(distanceFactor({ ...NO_SIG, hasHighlight: true })).toBeCloseTo(1.1, 10);
+    expect(distanceFactor({ ...NO_SIG, isAnchorEntity: true, flaggedPaper: true })).toBe(1.5);
+    expect(distanceFactor({ isAnchorEntity: true, visits: 100, flaggedPaper: true, hasHighlight: true })).toBe(1.5);
+  });
+
+  it("scoreDrafts — 종류별 중앙값·장수 · 단독 종류는 크기 1.0 · 확인 가치 clamp · 입력 순서·칸 보존", () => {
+    let calls = 0;
+    const sig = (d: CardDraft) => { calls++; return d.key === "a3" ? { ...NO_SIG, isAnchorEntity: true } : NO_SIG; };
+    const out = scoreDrafts([
+      draft("a1", "concept_merge", 1), draft("a2", "concept_merge", 3), draft("a3", "concept_merge", 7),
+      draft("g", "gap", 25, { verify: 1.3 }), draft("h", "concept_rename", 2, { verify: 0.9 }),
+    ], sig);
+    expect(calls).toBe(5);
+    expect(out.map((o) => o.key)).toEqual(["a1", "a2", "a3", "g", "h"]);
+    const r3 = 1 / Math.sqrt(3);
+    // concept_merge 3장 — 중앙값 3: raw 1 → 1+0.5·log₂(2/4)=0.5 → 하한 0.6 · raw 3 → 1.0 · raw 7 → 1+0.5·log₂(8/4)=1.5
+    expect(out[0].factors.magnitude).toBe(0.6);
+    expect(out[0].factors.rarity).toBeCloseTo(r3, 10);
+    expect(out[0].baseScore).toBeCloseTo(1.0 * 0.6 * r3, 10);
+    expect(out[1].factors.magnitude).toBe(1);
+    expect(out[1].baseScore).toBeCloseTo(r3, 10);
+    expect(out[2].factors.magnitude).toBeCloseTo(1.5, 10);
+    expect(out[2].factors.distance).toBeCloseTo(1.4, 10);
+    expect(out[2].baseScore).toBeCloseTo(1.5 * r3 * 1.4, 10);
+    // gap 1장 — 비교 대상이 없어 크기 1.0 · 드묾 1.0 · 확인 가치 1.3 → 1.2
+    expect(out[3].factors).toEqual({ kind: 0.6, magnitude: 1, rarity: 1, distance: 1, verify: 1.2 });
+    expect(out[3].baseScore).toBeCloseTo(0.72, 10);
+    expect(out[4].factors).toEqual({ kind: 0.7, magnitude: 1, rarity: 1, distance: 1, verify: 1 }); // 0.9 → 1.0
+    expect(out[0].family).toBe("library");
+    expect(out[3]).toMatchObject({ family: "discovery", magnitudeRaw: 25, actor: "llm", href: "/papers/g" });
+  });
+
+  it("scoreDrafts — 짝수 장의 중앙값은 가운데 둘의 평균", () => {
+    const out = scoreDrafts([draft("x", "citation_surge", 1), draft("y", "citation_surge", 3)], () => NO_SIG);
+    expect(out[0].factors.magnitude).toBeCloseTo(0.70752, 4); // 중앙값 2: 1 + 0.5·log₂(2/3)
+    expect(out[1].factors.magnitude).toBeCloseTo(1.20752, 4); // 1 + 0.5·log₂(4/3)
+  });
+
+  it("scoreDrafts — 원값 0(R5: 비율형 0%·이관 0편)도 유한한 크기를 받는다", () => {
+    const out = scoreDrafts([draft("z0", "definition_change", 0), draft("z1", "definition_change", 0), draft("z2", "definition_change", 3)], () => NO_SIG);
+    // 중앙값 0: raw 0 → 1.0 · raw 3 → 1 + 0.5·log₂(4/1) = 2 → 상한 1.6
+    expect(out.map((o) => o.factors.magnitude)).toEqual([1, 1, 1.6]);
+    expect(out.every((o) => Number.isFinite(o.baseScore))).toBe(true);
+  });
+});
+
+describe("요청 시 요인", () => {
+  it("freshness — 반감기 지점 0.5 · 발견 갈래 1.0 · 미래 시각 1.0 · 내 기록(why_note·highlight)은 감쇠 없음", () => {
+    expect(freshness("concept_merge", ago(5), NOW)).toBeCloseTo(0.5, 10);
+    expect(freshness("concept_merge", ago(10), NOW)).toBeCloseTo(0.25, 10);
+    expect(freshness("citation_surge", ago(3), NOW)).toBeCloseTo(0.5, 10);
+    expect(freshness("why_note", ago(7), NOW)).toBe(1);   // R27 — 갈래 mine 7일이 아니라 종류 예외 null
+    expect(freshness("highlight", ago(365), NOW)).toBe(1);
+    expect(freshness("gap", ago(365), NOW)).toBe(1);
+    expect(freshness("concept_merge", NOW, NOW)).toBe(1);
+    expect(freshness("concept_merge", new Date(NOW.getTime() + DAY), NOW)).toBe(1);
+  });
+
+  it("isExpired — 신선도 < 0.02(반감기의 약 5.64배) · 발견 갈래·내 기록은 만료 없음", () => {
+    expect(isExpired("concept_merge", ago(28), NOW)).toBe(false); // 0.0206
+    expect(isExpired("concept_merge", ago(29), NOW)).toBe(true);  // 0.0179
+    expect(isExpired("citation_surge", ago(16), NOW)).toBe(false);
+    expect(isExpired("citation_surge", ago(17), NOW)).toBe(true);
+    expect(isExpired("gap", ago(3650), NOW)).toBe(false);
+    expect(isExpired("why_note", ago(3650), NOW)).toBe(false);
+    expect(isExpired("highlight", ago(3650), NOW)).toBe(false);
+  });
+
+  it("seenFactor — 기록 0 = 1.0 · 0.5^seen · 눌러 가 봤으면 ×0.2", () => {
+    expect(seenFactor(card("citation_surge"), NOW)).toBe(1);
+    expect(seenFactor(card("citation_surge", { seenCount: 1, lastSeenAt: ago(1) }), NOW)).toBe(0.5);
+    expect(seenFactor(card("citation_surge", { seenCount: 3, lastSeenAt: ago(1) }), NOW)).toBe(0.125);
+    expect(seenFactor(card("citation_surge", { seenCount: 1, lastSeenAt: ago(1), clickedAt: ago(1) }), NOW)).toBeCloseTo(0.1, 10);
+    expect(seenFactor(card("citation_surge", { clickedAt: ago(1) }), NOW)).toBeCloseTo(0.2, 10);
+  });
+
+  it("seenFactor — 발견 갈래는 마지막 노출 14일 뒤 원복(노출·클릭 중 늦은 쪽 기준)", () => {
+    expect(seenFactor(card("gap", { seenCount: 2, lastSeenAt: ago(13) }), NOW)).toBe(0.25);
+    expect(seenFactor(card("gap", { seenCount: 2, lastSeenAt: ago(14) }), NOW)).toBe(1);
+    expect(seenFactor(card("gap", { seenCount: 1, lastSeenAt: ago(20), clickedAt: ago(20) }), NOW)).toBe(1);
+    expect(seenFactor(card("gap", { seenCount: 1, lastSeenAt: ago(20), clickedAt: ago(1) }), NOW)).toBeCloseTo(0.1, 10);
+  });
+
+  it("seenFactor — 원복 경계: highlight 7일 · why_note 14일 · 그 밖 갈래는 원복 없음(R27)", () => {
+    expect(seenFactor(card("highlight", { seenCount: 2, lastSeenAt: ago(6) }), NOW)).toBe(0.25);
+    expect(seenFactor(card("highlight", { seenCount: 2, lastSeenAt: ago(7) }), NOW)).toBe(1);
+    expect(seenFactor(card("highlight", { seenCount: 1, lastSeenAt: ago(8), clickedAt: ago(8) }), NOW)).toBe(1);
+    expect(seenFactor(card("why_note", { seenCount: 2, lastSeenAt: ago(13) }), NOW)).toBe(0.25);
+    expect(seenFactor(card("why_note", { seenCount: 2, lastSeenAt: ago(14) }), NOW)).toBe(1);
+    expect(seenFactor(card("anchor_bridge", { seenCount: 1, lastSeenAt: ago(13) }), NOW)).toBe(0.5);
+    expect(seenFactor(card("anchor_bridge", { seenCount: 1, lastSeenAt: ago(14) }), NOW)).toBe(1);
+    expect(seenFactor(card("concept_merge", { seenCount: 2, lastSeenAt: ago(30) }), NOW)).toBe(0.25);
+    expect(seenFactor(card("citation_surge", { seenCount: 1, lastSeenAt: ago(365), clickedAt: ago(365) }), NOW)).toBeCloseTo(0.1, 10);
+  });
+
+  it("noveltyFactor — 발견 갈래에서 방문 0회면 ×1.15 · 다른 갈래는 1.0 · 서재 밖 대상은 늘 0회", () => {
+    const visits = new Map([["paper:s1", 2]]);
+    expect(noveltyFactor(card("gap", { subjectId: "s1" }), visits)).toBe(1);
+    expect(noveltyFactor(card("gap", { subjectId: "s2" }), visits)).toBe(NOVELTY_BOOST);
+    expect(noveltyFactor(card("gap", { subjectKind: "external", subjectId: null }), visits)).toBe(NOVELTY_BOOST);
+    expect(noveltyFactor(card("unopened_hub", { subjectId: "s1" }), visits)).toBe(1);
+    expect(noveltyFactor(card("concept_merge", { subjectId: "s2" }), visits)).toBe(1);
+    expect(noveltyFactor(card("gap", { subjectId: "s2" }), new Map())).toBe(NOVELTY_BOOST);
+  });
+
+  it("scoreLive — 기록 0이면 live 전부 1.0 · score = feedScore = baseScore", () => {
+    const [s] = scoreLive([card("concept_merge")], { now: NOW, prefs: new Map(), visits: new Map() });
+    expect(s.live).toEqual({ freshness: 1, seen: 1, pref: 1, novelty: 1 });
+    expect(s.score).toBeCloseTo(0.8, 10);
+    expect(s.feedScore).toBeCloseTo(0.8, 10);
+  });
+
+  it("scoreLive — 네 요인의 곱 · feedScore는 본 횟수·안 가본 곳을 빼고 조절은 넣는다 · 입력 순서", () => {
+    const out = scoreLive([
+      card("citation_surge", { id: "w", occurredAt: ago(3), seenCount: 1, lastSeenAt: ago(1), clickedAt: ago(1) }),
+      card("gap", { id: "g", subjectId: "s9" }),
+    ], { now: NOW, prefs: new Map<KindId, number>([["citation_surge", 0.5]]), visits: new Map() });
+    expect(out.map((o) => o.id)).toEqual(["w", "g"]);
+    expect(out[0].live.freshness).toBeCloseTo(0.5, 10);
+    expect(out[0].live.seen).toBeCloseTo(0.1, 10);
+    expect(out[0].live.pref).toBe(0.5);
+    expect(out[0].live.novelty).toBe(1);
+    expect(out[0].score).toBeCloseTo(0.8 * 0.5 * 0.1 * 0.5, 10);
+    expect(out[0].feedScore).toBeCloseTo(0.8 * 0.5 * 0.5, 10);
+    expect(out[1].live).toEqual({ freshness: 1, seen: 1, pref: 1, novelty: NOVELTY_BOOST });
+    expect(out[1].score).toBeCloseTo(0.92, 10);
+    expect(out[1].feedScore).toBeCloseTo(0.8, 10);
+  });
+
+  it("nextPref — 덜 ×0.5 · 더 ×1.5 누적, 0.25~2.0", () => {
+    expect(nextPref(1, "less")).toBe(0.5);
+    expect(nextPref(0.5, "less")).toBe(0.25);
+    expect(nextPref(0.25, "less")).toBe(0.25);
+    expect(nextPref(1, "more")).toBe(1.5);
+    expect(nextPref(1.5, "more")).toBe(2);
+    expect(nextPref(2, "more")).toBe(2);
+    expect(nextPref(0.25, "more")).toBe(0.375);
+    expect(nextPref(2, "less")).toBe(1);
+    expect(nextPref(Number.NaN, "less")).toBe(0.5); // 깨진 값은 중립(1.0)에서 다시 시작
+  });
+});
