@@ -19,7 +19,7 @@
  * 확인 가치(verify, 1.0~1.2)는 원장 evidence에 **실제로 기록된 것만** 읽는다. 개념 병합 evidence는 옮긴 것의 좌표
  * ({paperIds, sectionKeys, aliasesAdded})뿐이고 개명은 {}라 유사도·확신 재료가 없다 → 1.0 고정(CONCEPT_VERIFY).
  */
-import { and, asc, eq, gte, inArray, isNotNull, isNull, ne } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, ne, type SQL } from "drizzle-orm";
 import {
   authorIdentityRevisions, authors, entityRevisions, institutionAliasRevisions,
   institutions, methodRevisions, methods, papers, tasks,
@@ -265,6 +265,19 @@ const conceptNew: Collector = {
 };
 
 /**
+ * definition_change가 카드로 읽는 절 이력 행 — 개념·태스크의 definition 절 ∧ update·user_edit. 수집기와 잡의 탐침
+ * (run.ts spotlightHasWork)이 **이 한 벌**을 쓴다: 탐침이 더 넓으면(다른 절·다른 개체) enrich·verify가 단위 하나를 끝낼
+ * 때마다 회차가 헛돌고, 더 좁으면 정의가 바뀌어도 24시간을 기다린다. 질의마다 새 조각을 만든다(조각 객체를 나눠 쓰지 않게).
+ */
+export function definitionRevisionRows(): SQL {
+  return and(
+    inArray(entityRevisions.entityKind, ["method", "task"]),
+    eq(entityRevisions.sectionKey, "definition"),
+    inArray(entityRevisions.action, ["update", "user_edit"]),
+  )!;
+}
+
+/**
  * definition_change — 개념·태스크의 definition 절. (대상, 로컬 날짜)로 묶어 그날의 처음 → 마지막이 얼마나 바뀌었나를 잰다
  * (하루에 여러 번 고쳐 써도 카드 한 장 — 스펙 §3 "개념당 하루 1장"). create는 처음 채움이라 뺀다.
  * user_edit도 읽는 이유: 사람이 그날 정의를 직접 고쳤다면 그때까지의 변화는 이미 아는 일이다. 그 뒤에 LLM이 다시 고쳤으면
@@ -281,9 +294,7 @@ const definitionChange: Collector = {
       action: entityRevisions.action, actor: entityRevisions.actor,
       before: entityRevisions.before, after: entityRevisions.after, createdAt: entityRevisions.createdAt,
     }).from(entityRevisions).where(and(
-      inArray(entityRevisions.entityKind, ["method", "task"]),
-      eq(entityRevisions.sectionKey, "definition"),
-      inArray(entityRevisions.action, ["update", "user_edit"]),
+      definitionRevisionRows(),
       since ? gte(entityRevisions.createdAt, since) : undefined,
     )).orderBy(asc(entityRevisions.createdAt), asc(entityRevisions.id)); // 2차 키 id — 같은 시각 두 행의 순서를 고정
 
