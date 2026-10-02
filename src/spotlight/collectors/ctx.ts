@@ -14,6 +14,7 @@ import { paperAuthors, paperInstitutions, paperMethods, paperTasks } from "@/db/
 import { loadPaperAnchors, type AnchorsView } from "@/anchors/load";
 import { dominantAnchorKey, entityAnchorShare } from "@/anchors/distribution";
 import { cmpStr } from "@/lib/cmp";
+import { internalCitationCounts } from "@/insights/next-read";
 import type { KindId } from "@/spotlight/kinds";
 import { EXPIRE_FRESHNESS, halfLifeOf } from "@/spotlight/score";
 import { loadVisits } from "@/spotlight/store";
@@ -28,6 +29,26 @@ export const DAY_MS = 86_400_000;
 export async function buildCollectCtx(db: Db, now: Date): Promise<CollectCtx> {
   const [anchors, visits] = await Promise.all([loadPaperAnchors(db), loadVisits(db)]);
   return { db, now, anchors, visits };
+}
+
+/**
+ * 서재 내부 피인용(insights/next-read internalCitationCounts) — **회차(ctx)당 한 번** 질의한다. paper_events(급증·출처/순위
+ * 변동의 근거)·unopened_hub·anchor_bridge 세 수집기가 같은 집계를 쓰는데, 각자 부르면 citations 전 행 스캔이 한 회차에 세 번이다.
+ * 메모는 ctx 객체를 키로 한 WeakMap — CollectCtx 형을 바꾸지 않고, 회차가 끝나 ctx가 버려지면 같이 사라진다(다음 회차는 새로 센다).
+ * 그래서 회차를 도는 쪽은 수집기 전부에 **같은 ctx 객체**를 넘긴다(`{ ...ctx }` 사본을 넘기면 메모가 수집기마다 갈린다).
+ * 질의가 실패하면 메모를 지운다: 거절된 약속을 쥐고 있으면 일시 실패 하나가 그 회차의 나머지 수집기까지 다 실패시킨다.
+ * 돌려준 Map은 수집기들이 나눠 쓰므로 읽기 전용으로 다룬다.
+ */
+const internalCitesMemo = new WeakMap<CollectCtx, Promise<Map<string, number>>>();
+export function internalCites(ctx: CollectCtx): Promise<Map<string, number>> {
+  const hit = internalCitesMemo.get(ctx);
+  if (hit) return hit;
+  const p = internalCitationCounts(ctx.db);
+  internalCitesMemo.set(ctx, p);
+  p.catch(() => {
+    if (internalCitesMemo.get(ctx) === p) internalCitesMemo.delete(ctx);
+  });
+  return p;
 }
 
 /**
@@ -54,6 +75,19 @@ export function lookbackStart(kind: KindId, now: Date): Date | null {
   const halfLife = halfLifeOf(kind);
   if (halfLife == null) return null;
   return new Date(now.getTime() - halfLife * Math.log2(1 / EXPIRE_FRESHNESS) * DAY_MS);
+}
+
+/** 여러 종류를 한 질의로 읽는 수집기의 창 — 종류별 lookbackStart 중 **가장 이른** 값(어느 종류의 카드도 잘리지 않게).
+ *  하나라도 창이 없으면(null) 창 없음. 지금은 같은 갈래끼리 묶여 값이 같지만, 종류별 반감기 예외(R4)가 생겨도 짧은 쪽
+ *  창으로 긴 쪽 카드를 자르지 않는다. */
+export function lookbackStartOf(kinds: readonly KindId[], now: Date): Date | null {
+  let earliest: Date | null = null;
+  for (const k of kinds) {
+    const s = lookbackStart(k, now);
+    if (s == null) return null;
+    if (earliest == null || s < earliest) earliest = s;
+  }
+  return earliest;
 }
 
 /** 로컬 달력 날짜 키 YYYY-MM-DD — 홈 도착 격자(app/home/arrival-grid dayKey)와 같은 규칙. 데몬이 홈 모듈을

@@ -13,13 +13,12 @@ import { eq, inArray } from "drizzle-orm";
 import { institutions, methods, paperMethods, papers } from "@/db/schema";
 import { citationGaps, type GapRow } from "@/citations/gaps";
 import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
-import { internalCitationCounts } from "@/insights/next-read";
 import { entityAnchorShare } from "@/anchors/distribution";
 import { ANCHOR_THRESHOLD } from "@/anchors/vocab";
 import { cmpStr } from "@/lib/cmp";
 import { visitKey } from "@/spotlight/kinds";
 import type { CardDraft } from "@/spotlight/types";
-import { anchorKeyOf, hrefOf, linkedPaperIds, round2, type Collector } from "./ctx";
+import { anchorKeyOf, hrefOf, internalCites, linkedPaperIds, round2, type Collector } from "./ctx";
 
 /** 발견 종류마다 싣는 최대 장수(크기 내림차순, 동률은 키 오름차순). */
 export const DISCOVERY_TOP = 10;
@@ -77,8 +76,9 @@ const gap: Collector = {
 const unopenedHub: Collector = {
   name: "unopened_hub",
   kinds: ["unopened_hub"],
-  async collect({ db, now, anchors, visits }) {
-    const counts = await internalCitationCounts(db);
+  async collect(ctx) {
+    const { db, now, anchors, visits } = ctx;
+    const counts = await internalCites(ctx); // 회차 메모 — paper_events·anchor_bridge와 한 번의 질의를 나눠 쓴다
     // 한 번이라도 연 논문은 조건이 풀린 것 — 내지 않아 카드가 닫힌다. 자르기 전에 걸러야 열린 자리를 다음 후보가 채운다.
     // 키 = unopened_hub:<id>라 id 오름차순이 곧 키 오름차순(topByMagnitude와 같은 동률 규칙) — 제목은 잘린 n편만 읽는다.
     const top = [...counts]
@@ -143,7 +143,8 @@ const authorMove: Collector = {
 const anchorBridge: Collector = {
   name: "anchor_bridge",
   kinds: ["anchor_bridge"],
-  async collect({ db, now, anchors: view }) {
+  async collect(ctx) {
+    const { db, now, anchors: view } = ctx;
     const list = view.anchors;
     if (list.length < 2) return [];
     const out: CardDraft[] = [];
@@ -190,7 +191,7 @@ const anchorBridge: Collector = {
     if (cand.length > 0) {
       const [titleRows, internal] = await Promise.all([
         db.select({ id: papers.id, title: papers.title }).from(papers).where(inArray(papers.id, cand.map((c) => c.paperId))),
-        internalCitationCounts(db), // 근거 조각 "서재 N편이 인용" — 다른 종류와 같은 서재 내부 피인용 한 벌
+        internalCites(ctx), // 근거 조각 "서재 N편이 인용" — 다른 종류와 같은 서재 내부 피인용 한 벌
       ]);
       const titles = new Map(titleRows.map((p) => [p.id, p.title]));
       for (const c of cand) {

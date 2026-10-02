@@ -3,13 +3,15 @@
  * author_profile은 서재 3편 이상 저자의 "마지막 LLM 갱신 이후" 스냅숏 차이다. absorbed_duplicate는 카드가 아니다.
  */
 import { describe, it, expect } from "vitest";
+import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { authors, citations, paperAuthors, paperEvents, papers, type AuthorProfileSnapshot } from "@/db/schema";
-import { DAY_MS, buildCollectCtx } from "@/spotlight/collectors/ctx";
+import { DAY_MS, buildCollectCtx, lookbackStart, lookbackStartOf } from "@/spotlight/collectors/ctx";
 import { WORLD_COLLECTORS, eventLine } from "@/spotlight/collectors/world";
 import { COLLECTORS } from "@/spotlight/collectors";
 import { KIND_IDS, KIND_META, type KindId } from "@/spotlight/kinds";
 import type { CardDraft } from "@/spotlight/types";
+import { cmpStr } from "@/lib/cmp";
 
 const NOW = new Date();
 const ago = (days: number) => new Date(NOW.getTime() - days * DAY_MS);
@@ -26,16 +28,19 @@ async function paper(db: TestDb, title: string) {
   return p;
 }
 
-describe("eventLine — 완성문에서 논문 제목을 뗀 변화 부분", () => {
-  it("제목 접두를 뗀다 · 제목이 바뀌었거나 null이면 첫 ' — ' 뒤 · 구분자가 없으면 그대로", () => {
-    expect(eventLine("Big Paper — ICLR 2025 게재 확인", "Big Paper")).toBe("ICLR 2025 게재 확인");
-    expect(eventLine("Old Title — ImageNet #3 → #1", "New Title")).toBe("ImageNet #3 → #1");
-    expect(eventLine("논문 — NeurIPS 2024 라벨 해제(수락 목록 제외)", null)).toBe("NeurIPS 2024 라벨 해제(수락 목록 제외)");
-    expect(eventLine("구분자 없음", "x")).toBe("구분자 없음");
+describe("eventLine — 완성문에서 논문 제목을 뗀 변화 부분(마지막 ' — ' 뒤)", () => {
+  it("마지막 구분자 뒤 · 방출 뒤 제목이 바뀌었거나 null(\"논문 — …\")이어도 같은 규칙 · 구분자가 없으면 그대로", () => {
+    expect(eventLine("Big Paper — ICLR 2025 게재 확인")).toBe("ICLR 2025 게재 확인");
+    expect(eventLine("Old Title — ImageNet #3 → #1")).toBe("ImageNet #3 → #1");
+    expect(eventLine("논문 — NeurIPS 2024 라벨 해제(수락 목록 제외)")).toBe("NeurIPS 2024 라벨 해제(수락 목록 제외)");
+    expect(eventLine("구분자 없음")).toBe("구분자 없음");
+  });
+  it("제목에 ' — '가 들어 있어도 변화 부분만(방출 문구는 변화 부분에 구분자를 쓰지 않는다)", () => {
+    expect(eventLine("Mamba — Linear-Time Sequence Modeling — ICLR 2025 게재 확인")).toBe("ICLR 2025 게재 확인");
   });
   it("화살표 양옆 공백을 한 칸으로 맞춘다(R42 — 방출 문구 '#3→#1'도 '#3 → #1')", () => {
-    expect(eventLine("Big Paper — ImageNet #3→#1", "Big Paper")).toBe("ImageNet #3 → #1");
-    expect(eventLine("Big Paper — COCO #5  →#2", "Big Paper")).toBe("COCO #5 → #2");
+    expect(eventLine("Big Paper — ImageNet #3→#1")).toBe("ImageNet #3 → #1");
+    expect(eventLine("Big Paper — COCO #5  →#2")).toBe("COCO #5 → #2");
   });
 });
 
@@ -116,6 +121,26 @@ describe("paper_events — citation_surge · citation_milestone · venue_rank", 
     expect(b).toEqual(a);
     expect(a[0].kind).toBe("venue_rank");
     expect((a[0].payload as { line: string }).line).toBe("X #2 → #1"); // 오래된 것 먼저
+    // 같은 createdAt의 두 행은 id 오름차순(uuid 비교 = 소문자 16진 문자열의 코드유닛 비교)
+    const tied = (await db.select({ id: paperEvents.id }).from(paperEvents).where(eq(paperEvents.createdAt, at))).map((r) => r.id).sort(cmpStr);
+    expect(a.slice(1).map((d) => d.key)).toEqual(tied.map((id) => `venue_rank:${p.id}:${id}`));
+  });
+
+  it("lookbackStartOf — 여러 종류의 창 중 가장 이른 값, 하나라도 창이 없으면(null) 창 없음", () => {
+    expect(lookbackStartOf(["citation_surge", "concept_merge"], NOW)).toEqual(lookbackStart("concept_merge", NOW)); // library 5일 > world 3일
+    expect(lookbackStartOf(["citation_surge", "citation_milestone", "venue_rank"], NOW)).toEqual(lookbackStart("venue_rank", NOW));
+    expect(lookbackStartOf(["citation_surge", "gap"], NOW)).toBeNull(); // 발견 갈래 — 반감기 없음
+  });
+
+  it("되돌아볼 창 = 세 종류 창 중 가장 이른 값(world 셋 다 반감기 3일 → 약 16.9일)", async () => {
+    const db = await createTestDb();
+    const p = await paper(db, "W");
+    await db.insert(paperEvents).values([
+      { paperId: p.id, kind: "venue_change", title: "W — 안 게재 확인", createdAt: ago(16) },
+      { paperId: p.id, kind: "venue_change", title: "W — 밖 게재 확인", createdAt: ago(18) },
+    ]);
+    const ds = await collect(db);
+    expect(ds.map((d) => (d.payload as { line: string }).line)).toEqual(["안 게재 확인"]);
   });
 });
 
@@ -135,7 +160,7 @@ describe("author_profile — 서재 3편 이상 저자 · 마지막 LLM 갱신 �
     return a;
   }
 
-  it("h-index·새 논문·상위 10 진입 — 2편 저자·비교 기준 없음(firstTime)·변화 없음은 빠진다", async () => {
+  it("h-index·새 논문·상위 10 진입 — 상위 10에 새로 든 논문은 진입으로만 센다 · 2편 저자·비교 기준 없음(firstTime)·변화 없음은 빠진다", async () => {
     const db = await createTestDb();
     const latestAt = new Date(NOW.getTime() - DAY_MS).toISOString();
     const base = snap(BASE_AT, 10, ["a", "b"]);
@@ -149,10 +174,25 @@ describe("author_profile — 서재 3편 이상 저자 · 마지막 LLM 갱신 �
     expect(ds).toHaveLength(1);
     expect(ds[0]).toMatchObject({
       key: `author_profile:${ada.id}:${BASE_AT}`, subjectKind: "author", subjectId: ada.id, href: "/authors/ada",
-      payload: { name: "ADA", hIndexDelta: 2, newPapers: 1, enteredTop10: 1, papers: 3 },
-      magnitudeRaw: 3, actor: "system", subjectAlive: true, occurredAt: new Date(latestAt),
+      // c는 새 논문이면서 상위 10 진입 — 같은 논문을 두 번 세지 않는다(newPapers 0 · enteredTop10 1)
+      payload: { name: "ADA", hIndexDelta: 2, newPapers: 0, enteredTop10: 1, papers: 3 },
+      magnitudeRaw: 2, actor: "system", subjectAlive: true, occurredAt: new Date(latestAt),
     });
     expect(ds[0].paperIds).toHaveLength(3);
+  });
+
+  it("h-index 하락만 있으면 카드가 아니다(S2 동일인 정리 잡음) · 하락이 다른 변화와 같이 오면 카드, 크기에는 증가분만", async () => {
+    const db = await createTestDb();
+    const latestAt = new Date(NOW.getTime() - DAY_MS).toISOString();
+    const base = snap(BASE_AT, 10, ["a", "b"]);
+    const recent = (ids: string[]) => ids.map((s2Id) => ({ s2Id, arxivId: null, title: `T-${s2Id}`, year: 2025, venue: null, citationCount: 0 }));
+    await author(db, "drop", 3, base, snap(latestAt, 8, ["a", "b"]));
+    const mixed = await author(db, "mixed", 3, base, { ...snap(latestAt, 9, ["a", "b"]), recent: recent(["n1", "n2"]) });
+    const ds = only(await collect(db), "author_profile");
+    expect(ds).toHaveLength(1);
+    expect(ds[0]).toMatchObject({
+      subjectId: mixed.id, payload: { name: "MIXED", hIndexDelta: -1, newPapers: 2, enteredTop10: 0 }, magnitudeRaw: 2,
+    });
   });
 
   it("상위 10 진입만 있으면 크기 바닥 1 · 지금 스냅숏이 창 밖(17일+)이면 빠진다", async () => {

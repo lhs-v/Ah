@@ -5,13 +5,15 @@
  * 발견 갈래는 감쇠·만료가 없어 카드를 닫는 것은 "수집기가 더 내지 않음"뿐이다 — 조건이 풀린 대상(서재에 들어온 바깥
  * 논문·연 허브)은 내지 않아야 한다(R4·R27).
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { axis, seedPaperVector, seedTaskAnchor } from "../helpers/anchors";
 import {
-  authors, citations, institutionAliases, institutions, methods, paperAuthors, paperMethods, paperReferences, papers,
+  authors, citations, institutionAliases, institutions, methods, paperAuthors, paperEvents, paperMethods, paperReferences, papers,
 } from "@/db/schema";
-import { buildCollectCtx } from "@/spotlight/collectors/ctx";
+import { buildCollectCtx, internalCites } from "@/spotlight/collectors/ctx";
+import { WORLD_COLLECTORS } from "@/spotlight/collectors/world";
+import { internalCitationCounts } from "@/insights/next-read";
 import {
   ANCHOR_BRIDGE_MAX_GAP, ANCHOR_BRIDGE_MIN_PAPERS, AUTHOR_MOVE_MIN_PAPERS, DISCOVERY_COLLECTORS, DISCOVERY_TOP,
   GAP_MIN_CITERS, UNOPENED_HUB_MIN_CITED,
@@ -19,6 +21,12 @@ import {
 import { bumpVisit } from "@/spotlight/store";
 import { KIND_META, type KindId } from "@/spotlight/kinds";
 import type { CardDraft } from "@/spotlight/types";
+
+// 서재 내 피인용 집계의 호출 수를 세려고 감싼다(동작은 실제 구현 그대로).
+vi.mock("@/insights/next-read", async (importOriginal) => {
+  const m = await importOriginal<typeof import("@/insights/next-read")>();
+  return { ...m, internalCitationCounts: vi.fn(m.internalCitationCounts) };
+});
 
 const NOW = new Date();
 
@@ -228,6 +236,30 @@ describe("anchor_bridge — 두 앵커에 걸친 개념·논문(1·2위 차 ≤ 
       payload: { name: "X", subject: "paper", anchorA: "Alpha", anchorB: "Beta", shareA: 0.5, shareB: 0.5, papers: 2 },
       magnitudeRaw: 1, paperIds: [ps.X],
     });
+  });
+
+  it("서재 내 피인용 집계는 한 회차(ctx)에 한 번만 질의한다 — paper_events·unopened_hub·anchor_bridge가 나눠 쓴다", async () => {
+    const db = await createTestDb();
+    const { ps } = await seedBridge(db);
+    await db.insert(citations).values([
+      { citingId: ps.A1, citedId: ps.X, origin: "local", status: "auto" },
+      { citingId: ps.B1, citedId: ps.X, origin: "local", status: "auto" },
+    ]);
+    await db.insert(paperEvents).values({ paperId: ps.X, kind: "venue_change", title: "X — ICLR 2025 게재 확인" });
+    const spy = vi.mocked(internalCitationCounts);
+    spy.mockClear();
+    const ctx = await buildCollectCtx(db, NOW);
+    const ds: CardDraft[] = [];
+    for (const c of [...WORLD_COLLECTORS, ...DISCOVERY_COLLECTORS]) ds.push(...(await c.collect(ctx)));
+    // 세 수집기가 모두 그 집계를 실제로 쓰는 갈래를 탔다
+    expect(ds.find((d) => d.kind === "venue_rank")?.payload).toMatchObject({ citedInLibrary: 2 });
+    expect(ds.find((d) => d.kind === "unopened_hub")?.payload).toMatchObject({ citedInLibrary: 2 });
+    expect(ds.find((d) => d.kind === "anchor_bridge" && d.subjectKind === "paper")?.payload).toMatchObject({ papers: 2 });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(await internalCites(ctx)).toBe(await internalCites(ctx));
+    expect(spy).toHaveBeenCalledTimes(1);
+    await internalCites(await buildCollectCtx(db, NOW)); // 다음 회차는 새로 센다
+    expect(spy).toHaveBeenCalledTimes(2);
   });
 
   it("앵커가 둘 미만이면 아무것도 없다", async () => {
