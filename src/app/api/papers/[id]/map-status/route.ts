@@ -1,6 +1,7 @@
 import { mapStatusRouteLogic, type MapStatus } from "./logic";
 import { db } from "@/db/client";
 import { parseIdParam } from "@/lib/uuid";
+import { errorBody } from "@/app/api-error-text";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (!status) return Response.json({ error: "status가 필요합니다" }, { status: 400 });
 
   const result = await mapStatusRouteLogic(db, id, status);
-  if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
+  if (!result.ok) return Response.json(errorBody(result), { status: result.status });
   return Response.json({ ok: true, status: result.status });
 }

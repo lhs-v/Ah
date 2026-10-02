@@ -1,6 +1,7 @@
 import { queueStateRouteLogic, type QueueState } from "./logic";
 import { db } from "@/db/client";
 import { parseIdParam } from "@/lib/uuid";
+import { errorBody } from "@/app/api-error-text";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,6 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   if (!body || !("state" in body)) return Response.json({ error: "state가 필요합니다" }, { status: 400 });
 
   const result = await queueStateRouteLogic(db, id, body.state ?? null);
-  if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
+  if (!result.ok) return Response.json(errorBody(result), { status: result.status });
   return Response.json({ ok: true, state: result.state });
 }

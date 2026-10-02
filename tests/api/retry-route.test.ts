@@ -59,15 +59,13 @@ describe("retryRouteLogic — status별 라우팅", () => {
 
     const result = await retryRouteLogic(db, paper.id, undefined);
 
-    expect(result.ok).toBe(false);
-    expect((result as { ok: false; status: number }).status).toBe(404);
+    expect(result).toEqual({ ok: false, status: 404, error: "not_found", message: "재시도할 실패 잡이 없습니다" });
   });
 
   it("존재하지 않는 paperId → {ok:false, status:404}", async () => {
     const db = await createTestDb();
     const result = await retryRouteLogic(db, "00000000-0000-0000-0000-000000000000", undefined);
-    expect(result.ok).toBe(false);
-    expect((result as { ok: false; status: number }).status).toBe(404);
+    expect(result).toEqual({ ok: false, status: 404, error: "not_found", message: "논문 없음" }); // 오류 계약(감사 B6)
   });
 });
 
@@ -127,7 +125,6 @@ describe("retryRouteLogic — override(§4.B [다른 논문])", () => {
   it("override + 없는 논문 → 404", async () => {
     const db = await createTestDb();
     const result = await retryRouteLogic(db, "00000000-0000-0000-0000-000000000000", "2401.0", { override: true });
-    expect(result.ok).toBe(false);
-    expect((result as { ok: false; status: number }).status).toBe(404);
+    expect(result).toEqual({ ok: false, status: 404, error: "not_found", message: "논문 없음" });
   });
 });

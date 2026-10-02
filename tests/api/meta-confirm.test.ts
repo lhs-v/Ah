@@ -69,6 +69,6 @@ describe("confirmPaperMeta", () => {
   it("없는 논문 → 404", async () => {
     const db = await createTestDb();
     const result = await confirmPaperMeta(db, "00000000-0000-0000-0000-000000000000");
-    expect((result as { ok: false; status: number }).status).toBe(404);
+    expect(result).toEqual({ ok: false, status: 404, error: "not_found", message: "논문 없음" }); // 오류 계약(감사 B6)
   });
 });

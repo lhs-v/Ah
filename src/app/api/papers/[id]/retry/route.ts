@@ -1,6 +1,7 @@
 import { retryRouteLogic } from "./logic";
 import { db } from "@/db/client";
 import { parseIdParam } from "@/lib/uuid";
+import { errorBody } from "@/app/api-error-text";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
   const result = await retryRouteLogic(db, id, arxivId, { override });
   if (!result.ok) {
-    return Response.json({ error: result.error }, { status: result.status });
+    return Response.json(errorBody(result), { status: result.status });
   }
   return Response.json({ ok: true });
 }

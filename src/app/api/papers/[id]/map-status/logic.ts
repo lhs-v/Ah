@@ -12,13 +12,13 @@ const VALID: MapStatus[] = ["pending_entry", "active", "shelved"];
 
 export type MapStatusResult =
   | { ok: true; status: MapStatus }
-  | { ok: false; status: 404 | 400; error: string };
+  | { ok: false; status: 404 | 400; error: string; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 export async function mapStatusRouteLogic(db: Db, paperId: string, status: MapStatus): Promise<MapStatusResult> {
   if (!VALID.includes(status)) return { ok: false, status: 400, error: "잘못된 상태 값" };
 
   const [paper] = await db.select({ id: papers.id }).from(papers).where(eq(papers.id, paperId));
-  if (!paper) return { ok: false, status: 404, error: "논문 없음" };
+  if (!paper) return { ok: false, status: 404, error: "not_found", message: "논문 없음" };
 
   await db.update(papers).set({ mapStatus: status }).where(eq(papers.id, paperId));
   return { ok: true, status };

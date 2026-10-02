@@ -18,7 +18,7 @@ import type { Db } from "@/db/client";
 
 export type MetaConfirmResult =
   | { ok: true }
-  | { ok: false; status: 404 | 409; error: string };
+  | { ok: false; status: 404 | 409; error: string; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 export const META_ALREADY_CONFIRMED_ERROR = "이미 확인된 메타입니다";
 export const META_NOT_CONFIRMABLE_ERROR = "확인 대상이 아닙니다 — 제목 검색으로 붙은 메타만 확인합니다";
@@ -28,7 +28,7 @@ export async function confirmPaperMeta(db: Db, paperId: string): Promise<MetaCon
     .select({ metaSource: papers.metaSource, metaConfirmedAt: papers.metaConfirmedAt })
     .from(papers)
     .where(eq(papers.id, paperId));
-  if (!paper) return { ok: false, status: 404, error: "논문 없음" };
+  if (!paper) return { ok: false, status: 404, error: "not_found", message: "논문 없음" };
   if (paper.metaConfirmedAt !== null) {
     return { ok: false, status: 409, error: META_ALREADY_CONFIRMED_ERROR };
   }

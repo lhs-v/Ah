@@ -48,7 +48,6 @@ describe("queueStateRouteLogic — 읽기 큐 상태 전환", () => {
   it("존재하지 않는 논문 → {ok:false, status:404}", async () => {
     const db = await createTestDb();
     const r = await queueStateRouteLogic(db, "00000000-0000-0000-0000-000000000000", "pinned");
-    expect(r.ok).toBe(false);
-    expect((r as { ok: false; status: number }).status).toBe(404);
+    expect(r).toEqual({ ok: false, status: 404, error: "not_found", message: "논문 없음" }); // 오류 계약(감사 B6) — 화면 문구는 api-error-text가 message로
   });
 });

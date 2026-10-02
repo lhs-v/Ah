@@ -23,7 +23,7 @@ import { requeueMetadata, requeueNeedsReview } from "@/ingest/requeue-review";
 
 export type RetryResult =
   | { ok: true }
-  | { ok: false; status: 404 | 400; error: string };
+  | { ok: false; status: 404 | 400; error: string; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 export const OVERRIDE_NEEDS_ARXIV_ERROR = "다른 논문으로 정정하려면 arXiv ID가 필요합니다";
 
@@ -34,25 +34,25 @@ export async function retryRouteLogic(
   opts?: { override?: boolean },
 ): Promise<RetryResult> {
   const [paper] = await db.select({ status: papers.status }).from(papers).where(eq(papers.id, paperId));
-  if (!paper) return { ok: false, status: 404, error: "논문 없음" };
+  if (!paper) return { ok: false, status: 404, error: "not_found", message: "논문 없음" };
 
   // 여정 §4.B — 메타 확인 카드의 [다른 논문]. status와 무관하게 힌트 우선 재해소로 되돌린다.
   if (opts?.override) {
     if (!arxivId || !arxivId.trim()) return { ok: false, status: 400, error: OVERRIDE_NEEDS_ARXIV_ERROR };
     const ok = await requeueMetadata(db, paperId, arxivId, { override: true }).catch(() => false);
-    if (!ok) return { ok: false, status: 404, error: "재큐잉할 논문이 없습니다" };
+    if (!ok) return { ok: false, status: 404, error: "not_found", message: "재큐잉할 논문이 없습니다" };
     return { ok: true };
   }
 
   // needs_review만 메타 재해소 경로 (arxivId 바디 여부 무관)
   if (paper.status === "needs_review") {
     const ok = await requeueNeedsReview(db, paperId, arxivId).catch(() => false);
-    if (!ok) return { ok: false, status: 404, error: "재큐잉할 논문이 없습니다" };
+    if (!ok) return { ok: false, status: 404, error: "not_found", message: "재큐잉할 논문이 없습니다" };
     return { ok: true };
   }
 
   // 그 외(failed 등): PDF 업로드 경로 — failed 잡 재시도.
   const ok = await retryPaper(db, paperId).catch(() => false);
-  if (!ok) return { ok: false, status: 404, error: "재시도할 실패 잡이 없습니다" };
+  if (!ok) return { ok: false, status: 404, error: "not_found", message: "재시도할 실패 잡이 없습니다" };
   return { ok: true };
 }
