@@ -38,6 +38,7 @@ import type { HighlightRects } from "@/viewer/annotations";
 import { PaperHeaderAction } from "./paper-next-action";
 import { loadJourneyCardData } from "@/journey/card-data";
 import { getPaperNextAction, type PaperNextActionInput } from "@/insights/paper-next-action";
+import { VisitBeacon } from "@/app/visit-beacon";
 
 // 하이라이트/코멘트가 실시간으로 변하므로 캐싱하지 않는다 (로드맵 설계 입력 #3의 의도적 결정)
 export const dynamic = "force-dynamic";
@@ -224,6 +225,9 @@ export default async function PaperPage(props: { params: Promise<{ id: string }>
     // 히어로 제거(사용자 피드백): 분할 워크스페이스가 페이지의 전부. 제목·저자·계량은 개요 탭 상단
     // 컴팩트 헤더로 이동했고, ← 서재·지도 점화는 ReaderSplit의 슬림 상단 바로 재배치됐다.
     <div>
+      {/* 방문 기록(스포트라이트 §7) — 리더와 정보 탭(개요 등)이 한 페이지라 루트에 한 번만 둔다(탭 전환으로 두 번 세지 않는다).
+          그리는 것이 없어 리더 레이아웃에 영향이 없다. 탭 보임 2초 뒤 1회. */}
+      <VisitBeacon kind="paper" id={id} />
       {/* W1 후속(#4): /wiki 봉인으로 소멸한 PDF 수동 첨부 구제 UI의 진입점을 허브로 이설 —
           fetch_pdf 영구 실패 논문의 유일한 수동 구제 통로(/api/papers/[id]/attach는 기존 그대로). */}
       {!paper.pdfPath && <AttachPdf paperId={id} />}

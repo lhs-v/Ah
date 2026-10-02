@@ -8,6 +8,7 @@ import { descriptionSourceLabel, loadEntitySections } from "@/classify/entity-de
 import { loadEntityHistory } from "@/classify/entity-history";
 import { EntitySectionsView } from "@/app/entity-sections-view";
 import { BenchmarkLinkCards } from "@/app/benchmarks/link-cards";
+import { VisitBeacon } from "@/app/visit-beacon";
 
 // 벤치마크 상세 /benchmarks/[slug] (벤치마크 플랜 Task 6): 개념 상세 동형 — 정의(마크다운·KaTeX) ·
 // 절 블록(편집·이력) · 내 서재 사용 논문 타임라인 + 벤치마크 고유 재료인 **링크 카드 블록**
@@ -35,6 +36,7 @@ export default async function BenchmarkDetailPage(props: { params: Promise<{ slu
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
+      <VisitBeacon kind="benchmark" id={detail.benchmarkId} />
       <p style={{ fontSize: 13, marginTop: 0 }}>
         <Link href={back} style={linkStyle}>{backLabel(back)}</Link>
       </p>

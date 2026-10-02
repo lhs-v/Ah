@@ -1,0 +1,68 @@
+/**
+ * POST /api/visits { kind, id } — 방문 계수기(스펙 §7 "방문 기록"). 본문 형식 오류 = 400 { error }, 대상 존재는 묻지 않는다
+ * (계수기일 뿐 — 비콘은 notFound를 통과한 상세 페이지에만 선다). 허용 종류 = 상세 페이지가 있는 여섯(R1 — external 제외).
+ * 본문은 content-type과 무관하게 JSON으로 읽는다(text/plain beacon도 통과) — 검증은 kind·id·키 집합으로 엄격히.
+ * 라우트는 @/db/client 싱글턴을 쓰므로 jobs-routes.test.ts와 같은 기법으로 PGlite를 끼운다.
+ */
+import { describe, it, expect, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { loadVisits, visitKey } from "@/spotlight/store";
+
+const { dbPromise } = vi.hoisted(() => ({
+  dbPromise: import("../helpers/db").then(({ createTestDb }) => createTestDb()),
+}));
+vi.mock("@/db/client", async () => ({ db: await dbPromise }));
+
+import { POST } from "@/app/api/visits/route";
+
+const post = (body: unknown, contentType = "application/json") =>
+  new Request("http://localhost/api/visits", {
+    method: "POST",
+    headers: { "content-type": contentType },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+
+const VISIT_KINDS = ["paper", "method", "task", "author", "institution", "benchmark"] as const;
+
+describe("POST /api/visits", () => {
+  it("400 — 깨진 JSON · 비객체 · 배열 · kind 없음 · external(상세 페이지 없음) · 어휘 밖 · uuid 아님 · 모르는 키", async () => {
+    const id = randomUUID();
+    for (const body of [
+      "{", "null", "", [1], { id }, { kind: "external", id }, { kind: "venue", id }, { kind: "paper", id: "p1" },
+      { kind: "paper" }, { kind: "paper", id, at: 1 },
+    ]) {
+      const res = await POST(post(body));
+      expect(res.status).toBe(400);
+      expect(typeof (await res.json()).error).toBe("string");
+    }
+    expect((await loadVisits(await dbPromise)).size).toBe(0);
+  });
+
+  it("400 본문의 허용 목록 — 여섯 종류를 적고 external은 없다", async () => {
+    const res = await POST(post({ kind: "external", id: randomUUID() }));
+    const { error } = (await res.json()) as { error: string };
+    for (const k of VISIT_KINDS) expect(error).toContain(k);
+    expect(error).not.toContain("external");
+  });
+
+  it("200 — 여섯 종류 각각 계수 · 같은 대상은 누적", async () => {
+    const id = randomUUID();
+    for (const kind of VISIT_KINDS) {
+      const res = await POST(post({ kind, id }));
+      expect([res.status, await res.json()]).toEqual([200, { ok: true }]);
+    }
+    await POST(post({ kind: "paper", id }));
+    const visits = await loadVisits(await dbPromise);
+    expect(visits.get(visitKey("paper", id))).toBe(2);
+    expect(visits.get(visitKey("institution", id))).toBe(1);
+    expect(visits.get(visitKey("benchmark", id))).toBe(1);
+  });
+
+  it("content-type을 묻지 않는다 — text/plain(beacon) 본문도 같은 검증을 거쳐 센다", async () => {
+    const id = randomUUID();
+    const res = await POST(post({ kind: "task", id }, "text/plain;charset=UTF-8"));
+    expect([res.status, await res.json()]).toEqual([200, { ok: true }]);
+    expect((await POST(post({ kind: "task", id: "x" }, "text/plain"))).status).toBe(400);
+    expect((await loadVisits(await dbPromise)).get(visitKey("task", id))).toBe(1);
+  });
+});

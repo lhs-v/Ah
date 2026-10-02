@@ -11,6 +11,7 @@ import { backLabel, backTarget } from "@/app/nav-back";
 import { listAnchors } from "@/anchors/store";
 import { AnchorToggle } from "@/app/anchor-toggle";
 import { anchorToggleProps } from "@/app/anchor-ui";
+import { VisitBeacon } from "@/app/visit-beacon";
 
 // 개념 상세 /concepts/[slug] = 위키(개념 층 §4). 이 파일은 **로드와 라우팅 판정만** 한다 —
 // 블록 순서·마크업은 ConceptWiki(동기 컴포넌트 = 테스트 경계)가 든다.
@@ -54,6 +55,7 @@ export default async function ConceptDetailPage(props: { params: Promise<{ slug:
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
+      <VisitBeacon kind="method" id={detail.methodId} />
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", fontSize: 13, marginBottom: 12 }}>
         <Link href={back} style={{ color: "var(--link)", textDecoration: "none" }}>{backLabel(back)}</Link>
         <AnchorToggle {...anchorToggleProps(anchorRows, "method", detail.methodId, `/concepts/${detail.slug}`)} />

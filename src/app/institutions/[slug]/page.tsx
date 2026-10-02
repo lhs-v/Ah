@@ -21,6 +21,7 @@ import { InstitutionProfileSection } from "@/app/institutions/institution-profil
 import { InstitutionAuthors, InstitutionMoves, InstitutionPapers } from "@/app/institutions/institution-tables";
 import { TrajectoryBars } from "@/app/institutions/trajectory-bars";
 import { AliasTable } from "@/app/institutions/alias-table";
+import { VisitBeacon } from "@/app/visit-beacon";
 
 // 기관 상세 /institutions/[slug](기관 스펙 §8 — authors/[slug]/page.tsx 템플릿 동형): 9블록을 조립만 한다.
 // ① 헤더(+links 카드) ② 어떤 곳인가 ③ 절 블록(EntitySectionsView kind=institution — 코드 무변 재사용)
@@ -73,6 +74,7 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
+      <VisitBeacon kind="institution" id={detail.institutionId} />
       <p style={{ fontSize: 13, marginTop: 0, display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <Link href={back} style={{ color: "var(--link)", textDecoration: "none" }}>{label}</Link>
         <EntityMapLink lens="institution" from={backPath} />

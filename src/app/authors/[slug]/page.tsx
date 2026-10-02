@@ -19,6 +19,7 @@ import { authorRefreshState } from "@/app/authors/author-refresh-state";
 import { AuthorLibraryTimeline } from "@/app/authors/author-library-timeline";
 import { AuthorOutsideTables } from "@/app/authors/author-outside-tables";
 import { AuthorIdentityBlock } from "@/app/authors/author-identity-block";
+import { VisitBeacon } from "@/app/visit-beacon";
 
 // 저자 상세 /authors/[slug](저자 스펙 §9 — benchmarks/[slug]/page.tsx 템플릿 동형): 8블록 IA를 컴포넌트 단위로
 // 조립만 한다 — ① 헤더 ② 링크 카드 ③ 누구인가 ④ 절 블록(EntitySectionsView kind=author — 코드 무변 재사용)
@@ -55,6 +56,7 @@ export default async function AuthorDetailPage(props: { params: Promise<{ slug: 
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "1rem" }}>
+      <VisitBeacon kind="author" id={detail.authorId} />
       <p style={{ fontSize: 13, marginTop: 0, display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <Link href={back} style={{ color: "var(--link)", textDecoration: "none" }}>{backLabel(back)}</Link>
         <EntityMapLink lens="author" from={backPath} />
