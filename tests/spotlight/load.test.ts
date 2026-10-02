@@ -17,12 +17,12 @@ import type { Card, PayloadOf, ScoredDraft } from "@/spotlight/types";
 import {
   bumpPref, bumpVisit, expireMissing, listCards, loadPrefs, loadVisits, markClicked, markSeen, resetRecords, setCardStatus, upsertCards,
 } from "@/spotlight/store";
-import { buildDeck, buildFeed, dwellMs, DECK_MAX } from "@/spotlight/select";
+import { buildDeck, dwellMs, DECK_MAX } from "@/spotlight/select";
 import { cardChars, cardText } from "@/spotlight/text";
 import * as store from "@/spotlight/store";
 import * as anchorStore from "@/anchors/store";
 import {
-  loadDeck, loadFeed, loadHomeSpotlight, loadScoredCards, loadScoredWithContext, recordCountsOf, renderableText, toCardViews,
+  loadDeck, loadHomeSpotlight, loadScoredCards, loadScoredWithContext, recordCountsOf, renderableText, toCardViews,
 } from "@/spotlight/load";
 
 const NOW = new Date("2026-10-02T09:00:00Z");
@@ -62,12 +62,11 @@ async function seedFour(db: TestDb): Promise<Record<"merge" | "surge" | "hub" | 
 }
 
 describe("loadScoredCards", () => {
-  it("빈 서재 — 덱·목록·홈 모두 빈 배열(0장이면 홈이 자리를 그리지 않는다 — §4)", async () => {
+  it("빈 서재 — 덱·홈 모두 빈 배열(0장이면 홈이 자리를 그리지 않는다 — §4)", async () => {
     const db = await createTestDb();
     expect(await loadScoredCards(db, NOW)).toEqual([]);
     expect(await loadDeck(db, NOW, rng())).toEqual([]);
-    expect(await loadFeed(db, NOW)).toEqual([]);
-    expect(await loadHomeSpotlight(db, NOW, rng())).toEqual({ deck: [], feed: [] });
+    expect(await loadHomeSpotlight(db, NOW, rng())).toEqual({ deck: [] });
   });
 
   it("활성 카드만 · 내 조절이 요청 시 요인에 실린다(숨긴 카드는 빠진다)", async () => {
@@ -90,12 +89,12 @@ describe("loadScoredCards", () => {
     for (const id of [c.hub.subjectId!, note.subjectId!, c.surge.subjectId!]) await bumpVisit(db, "paper", id, NOW);
     const kept = (await loadScoredCards(db, NOW)).map((s) => s.key).sort();
     expect(kept).toEqual([c.merge.key, c.surge.key, c.gap.key, quiet.key].sort());
-    // 덱·목록·홈 모두 같은 거르기를 거친다(행은 남아 있다 — 잡의 다음 회차가 닫는다).
+    // 덱·홈 모두 같은 거르기를 거친다(행은 남아 있다 — 잡의 다음 회차가 닫는다).
     const all = await listCards(db);
     expect(all.length).toBe(6);
     const gone = new Set(all.filter((x) => x.key === c.hub.key || x.key === note.key).map((x) => x.id));
     const home = await loadHomeSpotlight(db, NOW, rng());
-    for (const views of [await loadDeck(db, NOW, rng()), await loadFeed(db, NOW), home.deck, home.feed]) {
+    for (const views of [await loadDeck(db, NOW, rng()), home.deck]) {
       expect(views.length).toBeGreaterThan(0);
       expect(views.some((v) => gone.has(v.id))).toBe(false);
     }
@@ -167,7 +166,7 @@ describe("toCardViews — 화면형 조립", () => {
       expect((await loadDeck(db, NOW, rng()))[0].id).toBe(c.merge.id);
       const home = await loadHomeSpotlight(db, NOW, rng());
       expect(home.deck.length).toBeGreaterThan(0);
-      expect(home.feed.every((v) => v != null)).toBe(true);
+      expect(home.deck.every((v) => v != null)).toBe(true);
       expect(warn).toHaveBeenCalled();
     } finally {
       warn.mockRestore();
@@ -186,7 +185,7 @@ describe("toCardViews — 화면형 조립", () => {
       const views = await toCardViews(db, scored, new Map());
       expect(views.map((v) => v.id)).toEqual(scored.filter((s) => s.key !== hollow.key).map((s) => s.id));
       expect((await loadDeck(db, NOW, rng()))[0].id).toBe(c.merge.id);
-      expect((await loadFeed(db, NOW)).length).toBe(4);
+      expect((await loadDeck(db, NOW, rng())).length).toBe(4);
       expect(warn).toHaveBeenCalled();
     } finally {
       warn.mockRestore();
@@ -247,7 +246,7 @@ describe("recordCountsOf — /spotlight 기록 수 = 초기화가 지우는 범�
   });
 });
 
-describe("loadDeck · loadFeed · loadHomeSpotlight", () => {
+describe("loadDeck · loadHomeSpotlight", () => {
   it("loadDeck = buildDeck(loadScoredCards, 같은 rng) · 첫 장 = 최고점 · ≤ DECK_MAX", async () => {
     const db = await createTestDb();
     const c = await seedFour(db);
@@ -256,12 +255,6 @@ describe("loadDeck · loadFeed · loadHomeSpotlight", () => {
     expect(deck[0].id).toBe(c.merge.id);
     expect(deck.length).toBeLessThanOrEqual(DECK_MAX);
     expect((await loadDeck(db, NOW, rng())).map((v) => v.id)).toEqual(deck.map((v) => v.id)); // 같은 rng = 같은 덱
-  });
-
-  it("loadFeed = buildFeed(loadScoredCards) 순서", async () => {
-    const db = await createTestDb();
-    await seedFour(db);
-    expect((await loadFeed(db, NOW)).map((v) => v.id)).toEqual(buildFeed(await loadScoredCards(db, NOW)).map((s) => s.id));
   });
 
   it("loadScoredWithContext — 점수 카드와 같은 스냅숏의 조절·방문을 함께 · loadScoredCards는 그 scored", async () => {
@@ -293,13 +286,13 @@ describe("loadDeck · loadFeed · loadHomeSpotlight", () => {
     }
   });
 
-  it("loadHomeSpotlight — loadDeck·loadFeed와 같은 결과", async () => {
+  it("loadHomeSpotlight — 덱 하나만(목록 = 지금 도는 덱, SP9) · loadDeck과 같은 결과", async () => {
     const db = await createTestDb();
     const c = await seedFour(db);
     await bumpVisit(db, "paper", c.surge.subjectId!, NOW);
     const home = await loadHomeSpotlight(db, NOW, rng());
+    expect(Object.keys(home)).toEqual(["deck"]);
     expect(home.deck).toEqual(await loadDeck(db, NOW, rng()));
-    expect(home.feed).toEqual(await loadFeed(db, NOW));
-    expect(home.feed.find((v) => v.id === c.surge.id)!.visited).toBe(true);
+    expect(home.deck.find((v) => v.id === c.surge.id)!.visited).toBe(true);
   });
 });

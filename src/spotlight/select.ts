@@ -4,13 +4,13 @@
  * 덱(buildDeck): 첫 장은 최고점에 고정한다(클릭이 첫 장에 쏠린다 — 40~84%). 나머지는 가중 비복원 추첨이다. 점수순으로만
  * 채우면 같은 상위권이 매번 같은 순서로 돌고, 추첨이면 낮은 점수도 가끔 얼굴을 비춘다(가중치 바닥 0.05).
  * 장수를 고정하지 않는 이유(SP7): 덱이 추첨이라 "5장 중 2"처럼 번호를 붙이면 거짓이 된다. 최대 8장이고 모자라면 모자란 대로다.
- * 목록(buildFeed): 놓친 카드를 찾는 곳이라(SP9) 본 횟수 할인 없는 feedScore 순이다.
+ * 목록은 따로 고르지 않는다 — 홈의 서재 소식 목록 = 지금 도는 덱 그 자체(SP9, 사용자 결정 "목록 = 지금 돌고 있는 카드 전부").
  */
 import { cmpStr } from "@/lib/cmp";
 import type { Family } from "./kinds";
 import type { ScoredCard } from "./types";
 
-/** 덱 최대 장수 = 목록 최대 행 수(스펙 §5 DECK_MAX — 홈의 기존 FEED_MAX 5를 대체). */
+/** 덱 최대 장수 = 목록 행 수(목록이 곧 덱 — 스펙 §5 DECK_MAX, 홈의 기존 FEED_MAX 5를 대체). */
 export const DECK_MAX = 8;
 /** 추첨 가중치 바닥 — 점수가 0에 가까운 카드도 완전히 묻히지 않게. */
 export const WEIGHT_FLOOR = 0.05;
@@ -25,8 +25,9 @@ function subjectOf(c: Pick<ScoredCard, "subjectKind" | "subjectId" | "key">): st
   return c.subjectId != null ? `${c.subjectKind}:${c.subjectId}` : `key:${c.key}`;
 }
 
-/** 점수 내림차순 → 최근 것 → id(코드유닛). 첫 장 고르기와 추첨 걷기 순서가 같은 정렬을 쓴다 — 입력 순서와 무관한 결정론. */
-function byScore(a: ScoredCard, b: ScoredCard): number {
+/** 점수 내림차순 → 최근 것 → id(코드유닛). 첫 장 고르기와 추첨 걷기 순서가 같은 정렬을 쓴다 — 입력 순서와 무관한 결정론.
+ *  /spotlight 표의 점수순도 이것이다(덱 첫 장과 같은 동점 규칙 — 한 벌). */
+export function byScore(a: Pick<ScoredCard, "score" | "occurredAt" | "id">, b: Pick<ScoredCard, "score" | "occurredAt" | "id">): number {
   return b.score - a.score || b.occurredAt.getTime() - a.occurredAt.getTime() || cmpStr(a.id, b.id);
 }
 
@@ -81,22 +82,6 @@ export function buildDeck(cards: ScoredCard[], rng: () => number, max: number = 
     perFamily.set(pick.family, (perFamily.get(pick.family) ?? 0) + 1);
   }
   return deck;
-}
-
-/** 목록 — feedScore 내림차순(동점은 최근 → id), 같은 대상 1장(위의 것), 최대 max행. 본 횟수 할인이 없다(SP9). */
-export function buildFeed(cards: ScoredCard[], max: number = DECK_MAX): ScoredCard[] {
-  const sorted = [...cards].sort((a, b) =>
-    b.feedScore - a.feedScore || b.occurredAt.getTime() - a.occurredAt.getTime() || cmpStr(a.id, b.id));
-  const out: ScoredCard[] = [];
-  const seen = new Set<string>();
-  for (const c of sorted) {
-    if (out.length >= max) break;
-    const s = subjectOf(c);
-    if (seen.has(s)) continue;
-    seen.add(s);
-    out.push(c);
-  }
-  return out;
 }
 
 /** 장당 시간(ms, 정수). chars = text.ts cardChars(대상 + 변화 값 + 증감 + 근거 조각). 비정상 입력은 0자로 본다(최소 시간). */

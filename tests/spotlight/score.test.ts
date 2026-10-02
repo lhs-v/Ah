@@ -229,14 +229,14 @@ describe("요청 시 요인", () => {
     expect(noveltyFactor(card("gap", { subjectId: "s2" }), new Map())).toBe(NOVELTY_BOOST);
   });
 
-  it("scoreLive — 기록 0이면 live 전부 1.0 · score = feedScore = baseScore", () => {
+  it("scoreLive — 기록 0이면 live 전부 1.0 · score = baseScore · 목록 점수(feedScore)는 없다", () => {
     const [s] = scoreLive([card("concept_merge")], { now: NOW, prefs: new Map(), visits: new Map() });
     expect(s.live).toEqual({ freshness: 1, seen: 1, pref: 1, novelty: 1 });
     expect(s.score).toBeCloseTo(0.8, 10);
-    expect(s.feedScore).toBeCloseTo(0.8, 10);
+    expect("feedScore" in s).toBe(false); // 목록 = 지금 도는 덱(SP9) — 따로 매기는 점수가 없다
   });
 
-  it("scoreLive — 네 요인의 곱 · feedScore는 본 횟수·안 가본 곳을 빼고 조절은 넣는다 · 입력 순서", () => {
+  it("scoreLive — 네 요인의 곱 · 입력 순서", () => {
     const out = scoreLive([
       card("citation_surge", { id: "w", occurredAt: ago(3), seenCount: 1, lastSeenAt: ago(1), clickedAt: ago(1) }),
       card("gap", { id: "g", subjectId: "s9" }),
@@ -247,10 +247,8 @@ describe("요청 시 요인", () => {
     expect(out[0].live.pref).toBe(0.5);
     expect(out[0].live.novelty).toBe(1);
     expect(out[0].score).toBeCloseTo(0.8 * 0.5 * 0.1 * 0.5, 10);
-    expect(out[0].feedScore).toBeCloseTo(0.8 * 0.5 * 0.5, 10);
     expect(out[1].live).toEqual({ freshness: 1, seen: 1, pref: 1, novelty: NOVELTY_BOOST });
     expect(out[1].score).toBeCloseTo(0.92, 10);
-    expect(out[1].feedScore).toBeCloseTo(0.8, 10);
   });
 
   it("nextPref — 덜 ×0.5 · 더 ×1.5 누적, 0.25~2.0", () => {

@@ -161,8 +161,8 @@ export function noveltyFactor(card: Pick<Card, "kind" | "subjectKind" | "subject
 }
 
 /**
- * 요청 시 점수. score = 기본 × 신선도 × 본 횟수 × 조절 × 안 가본 곳(덱 추첨용) · feedScore = 기본 × 신선도 × 조절(목록용 —
- * 목록은 놓친 카드를 찾는 곳이라 본 횟수 할인이 없다, SP9). 거르지 않는다(active만 넘기는 것은 부르는 쪽). 입력 순서 유지.
+ * 요청 시 점수. score = 기본 × 신선도 × 본 횟수 × 조절 × 안 가본 곳(덱 추첨용 — 목록은 지금 덱 그대로라 따로 매기지 않는다,
+ * SP9). 거르지 않는다(active·만료 전만 넘기는 것은 부르는 쪽). 입력 순서 유지.
  */
 export function scoreLive(cards: Card[], ctx: { now: Date; prefs: Map<KindId, number>; visits: Map<string, number> }): ScoredCard[] {
   return cards.map((c): ScoredCard => {
@@ -172,11 +172,7 @@ export function scoreLive(cards: Card[], ctx: { now: Date; prefs: Map<KindId, nu
       pref: ctx.prefs.get(c.kind) ?? 1,
       novelty: noveltyFactor(c, ctx.visits),
     };
-    return {
-      ...c, live,
-      score: c.baseScore * live.freshness * live.seen * live.pref * live.novelty,
-      feedScore: c.baseScore * live.freshness * live.pref,
-    };
+    return { ...c, live, score: c.baseScore * live.freshness * live.seen * live.pref * live.novelty };
   });
 }
 

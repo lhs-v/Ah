@@ -2,8 +2,8 @@
  * 스포트라이트 요청 시점 로더(스펙 §2 load · §4) — 홈·/spotlight·GET /api/spotlight/deck이 부르는 읽기 입구. 서버 전용(DB).
  *
  * 하는 일: 카드(active)·조절·방문 세 표를 한 번씩 읽어 → 방문으로 풀린 카드를 빼고(R47) → 요청 시 요인을 곱하고
- * (score.scoreLive) → 화면형(CardView — Date는 ISO, 문장은 조립 끝)을 만들고 → 덱(select.buildDeck)·목록(select.buildFeed)을
- * 고른다. 무거운 일(수집·기본 점수)은 잡이 이미 해 두었다 — 웹 요청은 표를 읽고 곱하기만 한다(SP3).
+ * (score.scoreLive) → 화면형(CardView — Date는 ISO, 문장은 조립 끝)을 만들고 → 덱(select.buildDeck)을 고른다. 홈의 서재 소식
+ * 목록은 따로 고르지 않는다 — 목록 = 지금 도는 덱(SP9). 무거운 일(수집·기본 점수)은 잡이 이미 해 두었다 — 웹 요청은 표를 읽고 곱하기만 한다(SP3).
  * 난수는 인자로 받는다(rng) — 라우트·홈은 Math.random을, 테스트는 고정 수열을 넘긴다(덱 결정성).
  *
  * 앵커 이름·색: 카드에는 앵커 키만 저장된다(id | "residual" | null). 이름은 listAnchorSlots(≤6행 — 정의 임베딩 없이 자리
@@ -19,7 +19,7 @@ import { hueForPosition, RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { FAMILY_GLYPH, KIND_META, type KindId } from "./kinds";
 import { listCards, loadPrefs, loadVisits, visitKey } from "./store";
 import { scoreLive } from "./score";
-import { buildDeck, buildFeed, dwellMs } from "./select";
+import { buildDeck, dwellMs } from "./select";
 import { cardChars, cardText, type CardText } from "./text";
 import type { Card, CardView, ScoredCard } from "./types";
 
@@ -167,8 +167,8 @@ export async function toCardViews(db: Db, cards: ScoredCard[], visits: Map<strin
 }
 
 /**
- * 그릴 수 있는 카드만 골라 선택에 넘긴다 — 화면형을 **먼저** 만들고(깨진 장은 여기서 빠진다) 그 카드들로 덱·목록을 고른다.
- * 거꾸로(고른 뒤 화면형)면 깨진 장이 최고점일 때 덱 첫 장이 추첨된 장으로 바뀌고 덱·목록이 한 장씩 모자란다.
+ * 그릴 수 있는 카드만 골라 선택에 넘긴다 — 화면형을 **먼저** 만들고(깨진 장은 여기서 빠진다) 그 카드들로 덱을 고른다.
+ * 거꾸로(고른 뒤 화면형)면 깨진 장이 최고점일 때 덱 첫 장이 추첨된 장으로 바뀌고 덱이 한 장 모자란다.
  * 문장 조립은 순수 계산이라 활성 카드 전부(수백 장)에 해도 싸다. 앵커 표도 한 번만 읽는다.
  */
 async function readRenderable(db: Db, now: Date): Promise<{ scored: ScoredCard[]; byId: Map<string, CardView> }> {
@@ -184,13 +184,7 @@ export async function loadDeck(db: Db, now: Date, rng: () => number): Promise<Ca
   return viewsOf(buildDeck(scored, rng), byId);
 }
 
-export async function loadFeed(db: Db, now: Date): Promise<CardView[]> {
-  const { scored, byId } = await readRenderable(db, now);
-  return viewsOf(buildFeed(scored), byId);
-}
-
-/** 홈 한 요청 — 세 표를 한 번 읽어 덱과 목록을 둘 다 만든다(같은 스냅샷 — 목록의 "지금 떠 있는 행" 표시가 덱과 어긋나지 않게). */
-export async function loadHomeSpotlight(db: Db, now: Date, rng: () => number): Promise<{ deck: CardView[]; feed: CardView[] }> {
-  const { scored, byId } = await readRenderable(db, now);
-  return { deck: viewsOf(buildDeck(scored, rng), byId), feed: viewsOf(buildFeed(scored), byId) };
+/** 홈 한 요청 — 덱 하나. 무대가 이 덱을 카드로 돌리고 같은 덱을 재생 순서대로 목록으로 그린다(목록 = 지금 도는 덱, SP9). */
+export async function loadHomeSpotlight(db: Db, now: Date, rng: () => number): Promise<{ deck: CardView[] }> {
+  return { deck: await loadDeck(db, now, rng) };
 }

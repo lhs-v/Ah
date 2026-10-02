@@ -1,9 +1,9 @@
 /**
- * 서재 소식 목록(2026-10-02 스펙 §5 요소 11 · SP9) — 놓친 카드를 찾는 곳.
+ * 서재 소식 목록(2026-10-02 스펙 §5 요소 11 · SP9) — 지금 도는 덱을 재생 순서대로(재생 목록).
  *   ① 비면 아무것도 그리지 않는다 ② 머리: "서재 소식"(terms 한 벌) + 모두 보기 → /spotlight
  *   ③ 행 48px 두 줄: 윗줄 대상 + 시각(폭 56), 아랫줄 종류 낱말 + 변화 값(증감 색) — /spotlight 표 행과 같은 글자
  *   ④ 지금 떠 있는 행: aria-current · --surface 바탕 · 막대 1.0(나머지 0.6) ⑤ 가 본 대상은 --muted 400
- *   ⑥ 순서는 받은 그대로(서버 buildFeed가 정한다 — 여기서 다시 정렬하지 않는다) ⑦ 앵커 없음 = 잔여 회색 막대
+ *   ⑥ 순서는 받은 그대로(무대가 쥔 지금 덱의 재생 순서 — 여기서 다시 정렬하지 않는다) ⑦ 앵커 없음 = 잔여 회색 막대
  */
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -15,10 +15,10 @@ import type { CardView } from "@/spotlight/types";
 import { cardView, VIEW_NOW } from "../helpers/spotlight-views";
 
 const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
-const render = (feed: CardView[], currentId: string | null, now: number | null = VIEW_NOW) =>
+const render = (cards: CardView[], currentId: string | null, now: number | null = VIEW_NOW) =>
   renderToStaticMarkup(
     <AppRouterContext.Provider value={routerStub}>
-      <SpotlightList feed={feed} currentId={currentId} now={now} />
+      <SpotlightList cards={cards} currentId={currentId} now={now} />
     </AppRouterContext.Provider>,
   );
 const feed = [

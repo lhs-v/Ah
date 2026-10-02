@@ -6,11 +6,11 @@ import Link from "next/link";
 import { apiCall, type EntityApiResult } from "@/app/api-call";
 import { withFrom } from "@/app/nav-back";
 import { BAR_W, CHIP_MIN_H, FS, FS_BADGE, GAP, LIST_ROW_H, LIST_TIME_W, RADIUS, ROW_BAR_ALPHA } from "@/app/home/home-scale";
-import { timeLabel } from "@/app/home/spotlight-rotation";
+import { timeLabel, toneColor } from "@/app/home/spotlight-rotation";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import { isUuid } from "@/lib/uuid";
 import type { CardFactors, CardView, LiveFactors } from "@/spotlight/types";
-import type { KindId } from "@/spotlight/kinds";
+import { FAMILY_LABEL, type KindId } from "@/spotlight/kinds";
 
 /**
  * /spotlight 표(스펙 §7 · SP13) — 전 카드 점수순 + 행 펼침 요인 내역 + 종류별 조절 되돌리기 + 숨긴 카드 복구 + 기록 초기화.
@@ -30,7 +30,7 @@ import type { KindId } from "@/spotlight/kinds";
  */
 
 export type SpotlightRow = {
-  view: CardView; factors: CardFactors; baseScore: number; live: LiveFactors; score: number; feedScore: number; seenCount: number;
+  view: CardView; factors: CardFactors; baseScore: number; live: LiveFactors; score: number; seenCount: number;
 };
 /** cards = 그 종류의 지금 활성 카드 수(조절이 실제로 몇 장에 걸리는지). */
 export type PrefRow = { kind: KindId; label: string; glyph: string; multiplier: number; cards: number };
@@ -110,19 +110,19 @@ function Chip(props: { label: string; value: string; strong?: boolean; neutral?:
 /** 곱셈식 기호(× =) — 꾸밈이 아니라 식의 일부라 보조기기에도 읽힌다(줄에 aria-label을 따로 달지 않는다). */
 const Op = ({ children }: { children: string }) => <span style={muted}>{children}</span>;
 
-/** 펼친 행 — 곱셈식 두 줄 + 메타 줄(앵커 · 근거 · 자동 · 노출 · 목록 점수) + 이 카드에서 바로 조절. */
+/** 펼친 행 — 곱셈식 두 줄 + 메타 줄(갈래 · 앵커 · 근거 · 자동 · 노출) + 이 카드에서 바로 조절. 갈래 이름은 행의 종류 낱말이
+ *  어느 묶음인지(반감기·본 횟수 원복이 갈래로 정해진다) 말한다 — 아래 신선도·본 횟수 칩을 읽는 열쇠. */
 export function FactorBreakdown(props: { row: SpotlightRow; busy?: boolean; onAction?: (action: "less" | "more" | "dismiss") => void }) {
   const { row, busy = false, onAction } = props;
   const v = row.view;
   const t = factorTerms(row);
   const text = factorLine(row);
   // 메타 조각 — 빈 근거 조각은 자리를 비운다(구분점만 남기지 않는다 — R40).
-  const meta: React.ReactNode[] = [];
+  const meta: React.ReactNode[] = [<span key="family"><span aria-hidden>{v.glyph}</span> {FAMILY_LABEL[v.family]}</span>];
   if (v.anchor) meta.push(<span key="anchor"><span aria-hidden style={{ color: v.anchor.hue }}>●</span> {v.anchor.name}</span>);
   if (v.reason !== "") meta.push(<span key="reason">{v.reason}</span>);
   if (v.auto) meta.push(<span key="auto" title="LLM·큐레이터가 한 변경">자동</span>);
   meta.push(<span key="seen" style={nums}>노출 {row.seenCount}회</span>);
-  meta.push(<span key="feed" style={nums} title="서재 소식 목록의 순서 — 본 횟수 할인을 빼고 곱한다">목록 점수 {fmtScore(row.feedScore)}</span>);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner, padding: `${GAP.inner}px ${GAP.inner}px ${GAP.inner}px ${BAR_W + GAP.inner}px`, fontSize: FS[0] }}>
       <div style={lineRow} title={text.base}>
@@ -203,7 +203,7 @@ function CardRow(props: {
           {/* 아랫줄 = 종류 낱말 + 변화 값 + 증감(스펙 §5 요소 11 — 홈 목록 행과 같은 글자, 글리프·구분점 없음). */}
           <span style={{ fontSize: FS[0], ...muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
             {`${v.kindLabel} ${v.payload}`}
-            {v.delta && <span style={{ color: v.delta.tone === "up" ? "var(--ok)" : "var(--err)" }}>{` ${v.delta.text}`}</span>}
+            {v.delta && <span style={{ color: toneColor(v.delta.tone) }}>{` ${v.delta.text}`}</span>}
           </span>
         </Link>
         <button

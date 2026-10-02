@@ -195,12 +195,10 @@ describe("restoreCard — 그만 보기가 저장되지 못했을 때 되돌린�
   });
 });
 
-describe("stageEmpty — 그만 보기로 덱·목록이 다 빠졌다(무대가 그릴 것이 없다 → 서버에 다시 그리게)", () => {
-  it("덱과 목록이 모두 비어야 참 — 하나라도 남으면 무대가 그린다", () => {
-    expect(stageEmpty([], [])).toBe(true);
-    expect(stageEmpty([], ids2(["a"]))).toBe(false); // 덱만 비면 목록만 그린다
-    expect(stageEmpty(ids2(["a"]), [])).toBe(false);
-    expect(stageEmpty(ids2(["a"]), ids2(["a"]))).toBe(false);
+describe("stageEmpty — 그만 보기로 덱이 다 빠졌다(목록 = 덱이라 무대가 그릴 것이 없다 → 서버에 다시 그리게)", () => {
+  it("덱이 비어야 참", () => {
+    expect(stageEmpty([])).toBe(true);
+    expect(stageEmpty(ids2(["a"]))).toBe(false);
   });
 });
 

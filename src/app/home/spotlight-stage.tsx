@@ -2,8 +2,8 @@
 
 /**
  * 스포트라이트 무대(2026-10-02 "홈 재설계 — 스포트라이트 모듈" 스펙 §4·§5) — 덱 상태의 주인. 카드 한 장(SpotlightCard)과
- * 서재 소식 목록(SpotlightList)을 한 덩어리로 그린다: 목록이 "지금 떠 있는 카드"를 표시해야 해서(요소 11) 둘이 같은
- * 상태를 본다(근접 = 한 묶음).
+ * 서재 소식 목록(SpotlightList)을 한 덩어리로 그린다: 목록 = 지금 도는 덱을 재생 순서대로(SP9)라 둘이 같은 덱 상태를 보고,
+ * 목록이 "지금 떠 있는 카드"를 표시한다(요소 11 · 근접 = 한 묶음). 덱을 갈아 끼우면 목록도 함께 바뀐다.
  *
  * 여기 있는 것은 배선뿐이다 — 시계(requestAnimationFrame)·문서 가시성·matchMedia·localStorage·API 호출.
  * "다음은 몇 번째인가 · 지금 멈춰야 하나 · 이 카드를 노출로 셀까"의 규칙은 spotlight-rotation.ts(순수, 테스트 대상)에 있다.
@@ -21,7 +21,7 @@
  *          조절은 사람이 누른 명시 행동이라 보낸다(feedback은 application/json만 받는다 → apiCall).
  *   결과   조절의 성패를 그 카드의 메타 줄 자리에 FEEDBACK_NOTE_MS 동안 한 줄(feedbackNote — 확인 --muted · 실패 --err).
  *          그만 보기는 바로 빼고(낙관) 실패하면 되돌린다(restoreCard). 덜 보기는 확인 문구를 보인 뒤 다음 카드로.
- *   다 빠짐 그만 보기로 덱·목록이 모두 비면(stageEmpty) 무대는 null을 그리는데, page의 자리 판정은 첫 렌더 것이라 왼쪽 열이
+ *   다 빠짐 그만 보기로 덱이 비면(stageEmpty — 목록도 함께 빈다) 무대는 null을 그리는데, page의 자리 판정은 첫 렌더 것이라 왼쪽 열이
  *          빈 채 남는다 → 진행 중인 그만 보기 저장이 끝난 뒤 router.refresh()를 한 번(서버가 spotlight={null}로 다시 그려 읽기가
  *          왼쪽 열로 온다, R20). 저장보다 먼저 부르면 서버가 아직 닫히지 않은 카드로 무대를 다시 세우는데, 무대의 상태는 마운트
  *          때 것이라 빈 채로 남는다. 저장이 하나라도 실패하면 그 카드가 되돌아오므로 부르지 않는다.
@@ -66,9 +66,8 @@ function sendClick(cardId: string): void {
   void apiCall(CLICK_URL, "POST", { cardId });
 }
 
-export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }: { deck: CardView[]; feed: CardView[] }) {
+export default function SpotlightStage({ deck: initialDeck }: { deck: CardView[] }) {
   const [deck, setDeck] = useState(initialDeck);
-  const [feed, setFeed] = useState(initialFeed);
   const [index, setIndex] = useState(0);
   // 서버 렌더는 "켜짐"으로 그린다(1장이면 꺼짐). 줄인 움직임·단일 열은 마운트 직후 끈다 — 서버는 그 둘을 모른다.
   const [playing, setPlaying] = useState(initialDeck.length > 1);
@@ -107,8 +106,8 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
   const dwell = card?.dwellMs ?? 0;
   const paused = isPaused({ playing, hover, focusVisible, hidden, fading: fade === "out", menuOpen });
 
-  // 덱·목록이 다 빠졌다 — 진행 중인 그만 보기 저장이 다 성공한 뒤 한 번만 서버에 다시 그리게 한다(머리 주석 "다 빠짐").
-  const empty = stageEmpty(deck, feed);
+  // 덱이 다 빠졌다 — 진행 중인 그만 보기 저장이 다 성공한 뒤 한 번만 서버에 다시 그리게 한다(머리 주석 "다 빠짐").
+  const empty = stageEmpty(deck);
   useEffect(() => {
     if (!empty || refreshedRef.current) return;
     let live = true;
@@ -260,10 +259,8 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
     (id: string, action: FeedbackAction) => {
       const saved = apiCall(FEEDBACK_URL, "POST", { cardId: id, action });
       if (action === "dismiss") {
-        // 그만 보기 — 이 방문의 덱과 목록에서 바로 뺀다(서버는 dismissed로 닫아 다음 덱에도 없다).
+        // 그만 보기 — 이 방문의 덱(= 목록)에서 바로 뺀다(서버는 dismissed로 닫아 다음 덱에도 없다).
         const removed = deck.find((c) => c.id === id);
-        const feedAt = feed.findIndex((c) => c.id === id);
-        const feedItem = feedAt >= 0 ? feed[feedAt] : undefined;
         cancelFade();
         dismissSavesRef.current.push(saved);
         void saved.then(() => {
@@ -275,17 +272,15 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
         resetProgress();
         setDeck(next.deck);
         setIndex(next.index);
-        setFeed((f) => f.filter((c) => c.id !== id));
         void saved.then((r) => {
           if (r.ok || !removed) return;
-          // 저장되지 못했다 — 지금 자리에 되돌려 그 카드를 보이고 메타 줄에 실패 문구를 띄운다(목록은 원래 자리로).
+          // 저장되지 못했다 — 지금 자리에 되돌려 그 카드를 보이고 메타 줄에 실패 문구를 띄운다.
           hiddenRef.current.delete(id);
           const back = restoreCard(latestRef.current.deck, latestRef.current.at, removed);
           cancelFade();
           resetProgress();
           setDeck(back.deck);
           setIndex(back.index);
-          if (feedItem) setFeed((f) => restoreCard(f, feedAt, feedItem).deck);
           const n = feedbackNote(action, false);
           if (n) showNote(id, n);
         });
@@ -304,7 +299,7 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
         showNote(id, n, after);
       });
     },
-    [at, deck, feed, showNote],
+    [at, deck, showNote],
   );
 
   const togglePlay = useCallback(() => {
@@ -313,12 +308,8 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
     setPlaying(!playing);
   }, [playing]);
 
-  if (card === null) {
-    // 덱이 비었다 — 이 방문에 그만 보기로 덱을 다 뺀 경우다(의도된 경로). 스펙 §4의 "0장이면 그리지 않는다"는 첫 렌더 기준이라
-    // page는 덱·목록이 모두 빌 때만 무대를 세우지 않는다. 방문 도중 덱이 비었다고 목록까지 치우면 놓친 카드를 찾는 자리
-    // (요소 11)가 함께 사라지므로, 목록이 남으면 목록만 그린다. 목록까지 비면 null — 위 effect가 서버에 다시 그리게 한다.
-    return feed.length > 0 ? <SpotlightList feed={feed} currentId={null} now={now} onOpen={onOpen} /> : null;
-  }
+  // 덱이 비었다 — 이 방문에 그만 보기로 덱을 다 뺀 경우다(목록 = 덱이라 함께 빈다). 위 effect가 서버에 다시 그리게 한다.
+  if (card === null) return null;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner, minWidth: 0 }}>
@@ -345,7 +336,7 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
           onMenuOpenChange={setMenuOpen}
         />
       </div>
-      <SpotlightList feed={feed} currentId={card.id} now={now} onOpen={onOpen} />
+      <SpotlightList cards={deck} currentId={card.id} now={now} onOpen={onOpen} />
     </div>
   );
 }

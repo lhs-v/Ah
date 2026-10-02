@@ -2,7 +2,7 @@
  * 스포트라이트 선택(스펙 §4) — 순수. 난수는 주입한다(순환 배열 = 결정성).
  * - 덱: 첫 장 = 최고점(동점은 최근 → id) · 가중 비복원(가중치 = max(점수, 0.05), rng 한 번에 한 장) · 최대 8장
  * - 제약: 같은 대상 1장(풀지 않음 — 추첨 전에 대상별 최고점 1장으로 줄인다) · 같은 종류 연달아 금지 · 한 갈래 절반 초과 금지 — 모자라면 갈래 → 종류 순으로 푼다
- * - 목록: feedScore 내림차순 · 같은 대상 1장 · 최대 8행
+ * - 목록은 따로 고르지 않는다 — 홈 목록 = 지금 도는 덱(SP9). byScore는 /spotlight 표도 쓰는 점수순 한 벌
  * - 장당 시간: clamp(6000, 2000 + 글자×1000/6, 12000)
  */
 import { describe, it, expect } from "vitest";
@@ -10,7 +10,7 @@ import { KIND_META, type KindId } from "@/spotlight/kinds";
 import type { ScoredCard } from "@/spotlight/types";
 import {
   DECK_MAX, DWELL_BASE_MS, DWELL_CHARS_PER_SEC, DWELL_MAX_MS, DWELL_MIN_MS, WEIGHT_FLOOR,
-  buildDeck, buildFeed, dwellMs,
+  buildDeck, byScore, dwellMs,
 } from "@/spotlight/select";
 
 const T0 = new Date("2026-10-01T00:00:00Z");
@@ -23,7 +23,7 @@ function card(id: string, kind: KindId, score: number, over: Partial<ScoredCard>
     payload: { title: id, citedBy: 1 }, href: `/papers/${id}`, anchorKey: null, occurredAt: T0,
     factors: { kind: KIND_META[kind].base, magnitude: 1, rarity: 1, distance: 1, verify: 1 }, baseScore: score, status: "active",
     seenCount: 0, lastSeenAt: null, clickedAt: null, createdAt: T0, updatedAt: T0,
-    live: { freshness: 1, seen: 1, pref: 1, novelty: 1 }, score, feedScore: score, ...over,
+    live: { freshness: 1, seen: 1, pref: 1, novelty: 1 }, score, ...over,
   };
 }
 
@@ -190,32 +190,13 @@ describe("buildDeck", () => {
   });
 });
 
-describe("buildFeed", () => {
-  it("feedScore 내림차순 — 본 횟수 할인(score)과 무관", () => {
-    const a = card("a", "gap", 0.9, { feedScore: 0.2 });
-    const b = card("b", "citation_surge", 0.1, { feedScore: 0.8 });
-    expect(ids(buildFeed([a, b]))).toEqual(["b", "a"]);
-  });
-
-  it("같은 대상 1장(위의 것) · 서재 밖 대상은 카드마다 따로", () => {
-    const c1 = card("c1", "citation_surge", 0.5, { subjectId: "S", feedScore: 0.9 });
-    const c2 = card("c2", "citation_milestone", 0.5, { subjectId: "S", feedScore: 0.8 });
-    const e1 = card("e1", "gap", 0.5, { subjectKind: "external", subjectId: null, feedScore: 0.7 });
-    const e2 = card("e2", "gap", 0.5, { subjectKind: "external", subjectId: null, feedScore: 0.6 });
-    expect(ids(buildFeed([c2, e2, c1, e1]))).toEqual(["c1", "e1", "e2"]);
-  });
-
-  it("동점은 최근 것 → id · 최대 8행 · max 인자 · 입력을 바꾸지 않는다", () => {
-    const old = card("old", "gap", 0.5, { feedScore: 0.5, occurredAt: new Date(T0.getTime() - 86_400_000) });
-    const nb = card("nb", "gap", 0.5, { feedScore: 0.5 });
-    const na = card("na", "gap", 0.5, { feedScore: 0.5 });
-    const input = [old, nb, na];
-    expect(ids(buildFeed(input))).toEqual(["na", "nb", "old"]);
-    expect(ids(input)).toEqual(["old", "nb", "na"]);
-    const ten = Array.from({ length: 10 }, (_, i) => card(`f${i}`, "gap", 0.5, { feedScore: 1 - i * 0.01 }));
-    expect(buildFeed(ten)).toHaveLength(DECK_MAX);
-    expect(ids(buildFeed(ten, 3))).toEqual(["f0", "f1", "f2"]);
-    expect(buildFeed([])).toEqual([]);
+describe("byScore — 점수순 한 벌(덱 첫 장·/spotlight 표)", () => {
+  it("점수 내림 → 최근 것 → id(코드유닛) · 입력을 바꾸지 않는 비교자", () => {
+    const old = card("old", "gap", 0.5, { occurredAt: new Date(T0.getTime() - 86_400_000) });
+    const nb = card("nb", "gap", 0.5);
+    const na = card("na", "gap", 0.5);
+    const top = card("top", "gap", 0.9);
+    expect(ids([old, nb, na, top].sort(byScore))).toEqual(["top", "na", "nb", "old"]);
   });
 });
 

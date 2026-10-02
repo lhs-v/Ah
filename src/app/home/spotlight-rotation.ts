@@ -144,10 +144,11 @@ export function restoreCard<T extends { id: string }>(deck: T[], index: number, 
   return { deck: [...deck.slice(0, at), card, ...deck.slice(at)], index: at };
 }
 
-/** 무대가 그릴 것이 없다 — 이 방문에 그만 보기로 덱과 목록이 다 빠졌다(덱만 비면 목록만 그린다). 이때 무대는 null을 그리는데
- *  page는 첫 렌더에서만 자리를 판정하므로 왼쪽 열이 빈 채 남는다 → 무대가 서버에 다시 그리게 한다(spotlight={null} → 읽기가 왼쪽 열로, R20). */
-export function stageEmpty(deck: readonly unknown[], feed: readonly unknown[]): boolean {
-  return deck.length === 0 && feed.length === 0;
+/** 무대가 그릴 것이 없다 — 이 방문에 그만 보기로 덱이 다 빠졌다(목록 = 지금 덱이라 목록도 함께 빈다, SP9). 이때 무대는 null을
+ *  그리는데 page는 첫 렌더에서만 자리를 판정하므로 왼쪽 열이 빈 채 남는다 → 무대가 서버에 다시 그리게 한다(spotlight={null} →
+ *  읽기가 왼쪽 열로, R20 — 서버가 새 덱을 주면 무대가 받는다). */
+export function stageEmpty(deck: readonly unknown[]): boolean {
+  return deck.length === 0;
 }
 
 /** 카드 목적지 — 내부 경로면 홈을 복귀처로 싣는다(nav-back 규약, 홈의 다른 링크와 같다). 바깥 주소는 그대로.

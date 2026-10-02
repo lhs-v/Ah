@@ -50,7 +50,7 @@ const row = (v: CardView, over: Partial<SpotlightRow> = {}): SpotlightRow => ({
   view: v,
   factors: { kind: 0.9, magnitude: 1.3, rarity: 0.71, distance: 1, verify: 1 },
   baseScore: 0.8307, live: { freshness: 0.5, seen: 1, pref: 1, novelty: 1 },
-  score: 0.4154, feedScore: 0.4154, seenCount: 0,
+  score: 0.4154, seenCount: 0,
   ...over,
 });
 const NO_RECORDS = { seen: 0, clicked: 0, visited: 0 };
@@ -94,6 +94,7 @@ describe("spotlight-table 클라 번들 규율", () => {
     const allowed = new Set([
       "react", "next/navigation", "next/link", "@/app/api-call", "@/app/format-time", "@/app/nav-back",
       "@/app/home/home-scale", "@/app/home/spotlight-rotation", "@/anchors/palette", "@/lib/uuid",
+      "@/spotlight/kinds", // import 0인 정본 표(갈래 이름)
     ]);
     expect(valueImports(t).filter((s) => !allowed.has(s))).toEqual([]);
     expect(t).not.toMatch(/\bfetch\(/);
@@ -158,8 +159,11 @@ describe("요인 내역 — 스펙 §7 '종류 0.9 × 크기 1.3 × … = 기본
     // 역할 없는 div에 aria-label을 달지 않는다 — 곱셈식은 ×·= 기호까지 본문으로 읽힌다.
     expect(html).not.toContain("aria-label=");
     expect(html).toContain(">×<");
-    // 메타 조각 = 앵커 · 노출 · 목록 점수 — 근거가 빈 문자열이면 그 자리도 구분점도 없다(구분점 2개).
+    // 메타 조각 = 갈래 이름(kinds.FAMILY_LABEL) · 앵커 · 노출 — 근거가 빈 문자열이면 그 자리도 구분점도 없다(구분점 2개).
+    // 목록 점수는 없다 — 목록 = 지금 도는 덱이라 따로 매기는 점수가 없다(SP9).
     expect(html.match(/<span aria-hidden="true">·<\/span>/g)?.length).toBe(2);
+    expect(html).toContain("↗</span> 바깥 변화</span>"); // 글리프(aria-hidden) + 갈래 이름
+    expect(html).not.toContain("목록 점수");
     const withReason = wrap(<FactorBreakdown row={row(view({}))} />);
     expect(withReason).toContain("서재 3편이 인용");
     expect(withReason.match(/<span aria-hidden="true">·<\/span>/g)?.length).toBe(3);

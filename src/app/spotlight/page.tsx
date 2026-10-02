@@ -3,7 +3,8 @@ import { db } from "@/db/client";
 import { loadScoredWithContext, recordCountsOf, renderableText, toCardViews } from "@/spotlight/load";
 import { listCards } from "@/spotlight/store";
 import { CARD_STATUSES, FAMILY_GLYPH, KIND_IDS, KIND_META } from "@/spotlight/kinds";
-import type { Card, ScoredCard } from "@/spotlight/types";
+import { byScore } from "@/spotlight/select";
+import type { Card } from "@/spotlight/types";
 import { cmpStr } from "@/lib/cmp";
 import { backLabel, backTarget } from "@/app/nav-back";
 import { tFull } from "@/app/terms";
@@ -16,11 +17,6 @@ import { SpotlightTable, type HiddenRow, type PrefRow, type SpotlightRow } from 
 // 진입점: ⌘K · 홈 카드 ⋯ "왜 이 카드인가"(#카드 id) · 홈 목록 "모두 보기".
 // force-dynamic: 조절·복구·초기화 뒤 router.refresh()가 이 페이지를 다시 읽는다. loading/error는 루트 관례 그대로.
 export const dynamic = "force-dynamic";
-
-/** 점수순 — 최종 점수 내림, 동점은 최근 것(덱 첫 장 규칙과 같은 편), 그다음 id(결정론 — cmpStr). */
-function byScore(a: ScoredCard, b: ScoredCard): number {
-  return b.score - a.score || b.occurredAt.getTime() - a.occurredAt.getTime() || cmpStr(a.id, b.id);
-}
 
 /** 숨긴 카드 한 줄의 재료. 그릴 수 없는 카드(깨진 재료 — 던지든 문자열 칸이 빠졌든)는 덱·목록과 같은 판정(renderableText)으로
  *  뺀다(R44) — 되살려도 그려지지 않는다. 대상이 문자열로 보장돼야 아래 이름순 정렬(cmpStr)도 던지지 않는다. */
@@ -41,13 +37,13 @@ export default async function SpotlightPage(props: { searchParams: Promise<{ fro
     listCards(db, { statuses: [...CARD_STATUSES] }),
   ]);
   const dismissed = everyCard.filter((c) => c.status === "dismissed");
-  const ranked = [...scored].sort(byScore);
+  const ranked = [...scored].sort(byScore); // 덱 첫 장과 같은 점수순 한 벌(select.byScore)
   // 화면형은 입력 순서를 지키되 깨진 장을 뺄 수 있다(R44) — 짝은 위치가 아니라 id로 맞춘다.
   const views = new Map((await toCardViews(db, ranked, visits)).map((v) => [v.id, v] as const));
   const rows: SpotlightRow[] = ranked.flatMap((c) => {
     const view = views.get(c.id);
     return view
-      ? [{ view, factors: c.factors, baseScore: c.baseScore, live: c.live, score: c.score, feedScore: c.feedScore, seenCount: c.seenCount }]
+      ? [{ view, factors: c.factors, baseScore: c.baseScore, live: c.live, score: c.score, seenCount: c.seenCount }]
       : [];
   });
   // 조절 현황은 종류 표 순서(KIND_IDS — 갈래별로 모인다). 배수 1.0으로 돌아온 행도 기록이 있는 한 보인다(되돌리기로 지운다).

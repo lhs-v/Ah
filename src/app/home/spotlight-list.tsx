@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * 서재 소식 목록(2026-10-02 "홈 재설계 — 스포트라이트 모듈" 스펙 §5 요소 11 · SP9) — 놓친 카드를 찾는 곳.
- * 회전은 항목끼리 보일 기회를 나눠 먹는다(NN/g) — 그 손실을 이 목록이 메운다. 서버가 고른 목록(buildFeed: 기본 점수 ×
- * 신선도 × 내 조절, 본 횟수 할인 없음, 같은 대상 1장, 최대 8행)을 받은 순서 그대로 그린다 — 순서·상한은 서버 몫이다.
+ * 서재 소식 목록(2026-10-02 "홈 재설계 — 스포트라이트 모듈" 스펙 §5 요소 11 · SP9) — **지금 도는 덱 그 자체**를 재생 순서대로
+ * 그리는 재생 목록이다(사용자 결정 "목록 = 지금 돌고 있는 카드 전부"). 회전은 항목끼리 보일 기회를 나눠 먹는다(NN/g) — 덱의
+ * 모든 장을 한눈에 늘어놓아 그 손실을 메우고, "지금" 표시가 위에서 아래로 내려가며 회전이 어디쯤인지 말한다. 덱이 바뀌면
+ * 목록도 같이 바뀐다(무대가 쥔 덱을 받는다). 순서·상한(DECK_MAX)은 덱의 것이다 — 여기서 다시 정렬하지 않는다.
  *
  *   행 48px 두 줄: 윗줄 대상 + 오른쪽 끝 시각(폭 고정 — 시각이 한 세로줄로 서야 훑힌다), 아랫줄 종류 낱말 + 변화 값
  *   (/spotlight 표 행과 같은 글자 — 같은 카드를 두 화면이 다르게 말하지 않게).
@@ -25,12 +26,13 @@ export const LIST_TITLE = tKo("spotlight");
 const oneLine = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 } as const;
 
 export default function SpotlightList({
-  feed,
+  cards,
   currentId,
   now = null,
   onOpen,
 }: {
-  feed: CardView[];
+  /** 지금 도는 덱(재생 순서). */
+  cards: CardView[];
   /** 지금 스포트라이트에 떠 있는 카드 — 그 행을 표시한다. */
   currentId: string | null;
   /** 상대 시각의 기준(ms). null = 마운트 전(시각 칸을 비운다). */
@@ -38,7 +40,7 @@ export default function SpotlightList({
   /** 행 클릭 기록(이동은 막지 않는다). */
   onOpen?: (cardId: string) => void;
 }) {
-  if (feed.length === 0) return null;
+  if (cards.length === 0) return null;
   return (
     <section aria-label={LIST_TITLE} style={{ display: "flex", flexDirection: "column", gap: GAP.inner, minWidth: 0 }}>
       <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: GAP.inner }}>
@@ -48,7 +50,7 @@ export default function SpotlightList({
         </Link>
       </div>
       <ul style={{ margin: 0, padding: 0, listStyle: "none" }}>
-        {feed.map((c) => {
+        {cards.map((c) => {
           const on = c.id === currentId;
           const when = timeLabel(c, now); // 발견 갈래는 빈 글자 — 칸 폭은 남는다
           return (

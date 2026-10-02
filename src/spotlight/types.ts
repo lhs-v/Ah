@@ -59,8 +59,8 @@ export type Card = {
   createdAt: Date; updatedAt: Date;
 };
 export type LiveFactors = { freshness: number; seen: number; pref: number; novelty: number };
-/** score = baseScore × freshness × seen × pref × novelty · feedScore = baseScore × freshness × pref (본 횟수 할인 없음) */
-export type ScoredCard = Card & { live: LiveFactors; score: number; feedScore: number };
+/** score = baseScore × freshness × seen × pref × novelty (덱 추첨·/spotlight 순서 — 목록은 지금 덱 그대로, SP9) */
+export type ScoredCard = Card & { live: LiveFactors; score: number };
 
 /** 화면으로 내려가는 직렬화형(Date → ISO, 문장 조립 끝). */
 export type CardView = {

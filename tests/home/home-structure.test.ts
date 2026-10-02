@@ -7,7 +7,7 @@
  *   ④ 강조 버튼은 화면에 하나(스펙 §5 요소 10) — 홈 부품 전부(src/app/home/*.tsx)가 링크색 실선 테두리를 쓰지 않고(NextReadBlock만),
  *      새 부품은 주 버튼 높이(BUTTON_H)도 쓰지 않는다.
  *   ⑤ 페이지(Task 12): 로더는 한 번씩 · 논문 표를 직접 읽지 않는다 · 여정 큐는 요청 단위 cache() · 곁가지 로더만 실패를 삼킨다 ·
- *      덱·목록이 모두 비어야 스포트라이트 자리를 비운다 · 옛 블록을 import하지 않는다.
+ *      덱이 비면 스포트라이트 자리를 비운다(목록 = 덱) · 옛 블록을 import하지 않는다.
  * (한계: `import "x";` 부수효과 import·주석 줄은 보지 않는다.)
  */
 import { describe, it, expect } from "vitest";
@@ -108,7 +108,7 @@ describe("기록 판정은 한 벌(R6·R7·R26)", () => {
     expect(stage).toContain("FEEDBACK_NOTE_MS");
   });
 
-  it("그만 보기로 덱·목록이 다 빠지면 서버에 다시 그리게 한다(stageEmpty → router.refresh — 빈 왼쪽 열 방지)", () => {
+  it("그만 보기로 덱이 다 빠지면 서버에 다시 그리게 한다(stageEmpty → router.refresh — 빈 왼쪽 열 방지)", () => {
     const stage = read("spotlight-stage.tsx");
     expect(stage).toMatch(/import \{ useRouter \} from "next\/navigation"/);
     expect(stage).toContain("stageEmpty(");
@@ -192,8 +192,10 @@ describe("홈 페이지 — 로더는 한 번씩(2026-10-02 §1 중복 읽기 �
     expect(fn).toContain("String(c ?? e).slice(0, 200)");
   });
 
-  it("스포트라이트 자리는 덱과 목록이 모두 비었을 때만 비운다(덱 0·목록 있음 = 무대가 목록만 그린다)", () => {
-    expect(code).toMatch(/spotlight\.deck\.length > 0 \|\| spotlight\.feed\.length > 0/);
+  it("스포트라이트 자리는 덱이 비면 비운다 · 무대는 덱 하나만 받는다(목록 = 지금 덱, SP9)", () => {
+    expect(code).toMatch(/spotlight\.deck\.length > 0/);
+    expect(code).not.toMatch(/\bfeed\b/);
+    expect(code).toContain("<SpotlightStage deck={spotlight.deck} />");
   });
 
   it("옛 블록을 import하지 않는다", () => {
