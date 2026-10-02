@@ -94,7 +94,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const rotating = total > 1;
   const hue = card.anchor?.hue ?? RESIDUAL_HUE;
-  const when = timeLabel(card.occurredAt, now);
+  const when = timeLabel(card, now);
   const meta = metaText(card);
   /** 메뉴를 닫고 포커스를 ⋯ 버튼으로 돌린다(APG Menu Button) — 고른 항목이 사라지며 포커스가 body로 떨어지면 키보드
    *  사용자는 카드 밖으로 밀려나고, 포커스 멈춤도 풀리지 않은 채 남는다(리뷰 I3). */

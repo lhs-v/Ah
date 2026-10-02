@@ -4,9 +4,9 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { apiCall, type EntityApiResult } from "@/app/api-call";
-import { fmtRecent } from "@/app/format-time";
 import { withFrom } from "@/app/nav-back";
 import { BAR_W, CHIP_MIN_H, FS, FS_BADGE, GAP, LIST_ROW_H, LIST_TIME_W, RADIUS, ROW_BAR_ALPHA } from "@/app/home/home-scale";
+import { timeLabel } from "@/app/home/spotlight-rotation";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import { isUuid } from "@/lib/uuid";
 import type { CardFactors, CardView, LiveFactors } from "@/spotlight/types";
@@ -170,7 +170,8 @@ function CardRow(props: {
 }) {
   const { row, now, open, target, busy, onToggle, onAction } = props;
   const v = row.view;
-  const when = fmtRecent(new Date(v.occurredAt), now);
+  // 시각은 홈 목록과 같은 판정(timeLabel 한 벌 — 발견 갈래는 빈 칸, 폭은 남는다).
+  const when = timeLabel(v, now);
   const panelId = `factors-${v.id}`;
   const line = factorLine(row);
   return (
@@ -195,7 +196,7 @@ function CardRow(props: {
             >
               {v.subject}
             </span>
-            <span title={when.abs} style={{ width: LIST_TIME_W, flex: "0 0 auto", textAlign: "right", fontSize: FS[0], ...muted, ...nums, whiteSpace: "nowrap" }}>
+            <span title={when.title} style={{ width: LIST_TIME_W, flex: "0 0 auto", textAlign: "right", fontSize: FS[0], ...muted, ...nums, whiteSpace: "nowrap" }}>
               {when.text}
             </span>
           </span>

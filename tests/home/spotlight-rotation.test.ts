@@ -225,9 +225,18 @@ describe("표기 규칙 — 링크 · 증감 색 · 시각", () => {
   });
   it("시각 — 마운트 전(now null)·깨진 값은 비우고, 아니면 fmtRecent 한 벌(가까우면 상대·멀면 날짜) + title 절대", () => {
     const now = new Date("2026-10-02T12:00:00").getTime();
-    expect(timeLabel("2026-10-02T09:00:00.000Z", null)).toEqual({ text: "", title: undefined });
-    expect(timeLabel("not-a-date", now)).toEqual({ text: "", title: undefined });
-    expect(timeLabel(new Date("2026-10-02T09:00:00").toISOString(), now)).toEqual({ text: "3시간 전", title: "10-02 09:00" });
-    expect(timeLabel(new Date("2026-09-22T09:00:00").toISOString(), now).text).toBe("09-22");
+    const w = (occurredAt: string) => ({ occurredAt, family: "world" as const });
+    expect(timeLabel(w("2026-10-02T09:00:00.000Z"), null)).toEqual({ text: "", title: undefined });
+    expect(timeLabel(w("not-a-date"), now)).toEqual({ text: "", title: undefined });
+    expect(timeLabel(w(new Date("2026-10-02T09:00:00").toISOString()), now)).toEqual({ text: "3시간 전", title: "10-02 09:00" });
+    expect(timeLabel(w(new Date("2026-09-22T09:00:00").toISOString()), now).text).toBe("09-22");
+  });
+  it("발견 갈래는 시각을 비운다 — occurredAt이 일어난 일이 아니라 잡이 계산한 시각이라 '34분 전'이 아무 뜻이 없다", () => {
+    const now = new Date("2026-10-02T12:00:00").getTime();
+    const at = new Date("2026-10-02T11:26:00").toISOString();
+    expect(timeLabel({ occurredAt: at, family: "discovery" }, now)).toEqual({ text: "", title: undefined });
+    for (const family of ["library", "world", "mine"] as const) {
+      expect(timeLabel({ occurredAt: at, family }, now).text).toBe("34분 전");
+    }
   });
 });

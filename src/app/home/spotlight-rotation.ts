@@ -7,10 +7,12 @@
  * 카드·목록이 같이 쓰는 작은 표기 규칙(링크·증감 색·시각)도 두 벌이 되지 않게 여기 둔다.
  *
  * 노출 문턱(2초)은 kinds.SEEN_MIN_MS, po:nolog 판정은 app/no-log.ts 한 벌이다(R6·R7 — 방문 비콘과 같은 값·같은 키).
- * import는 순수 모듈(nav-back·format-time)뿐 — "use client" 번들 규율(tests/home/home-structure.test.ts).
+ * import는 순수 모듈(nav-back·format-time — 그리고 kinds의 형)뿐 — "use client" 번들 규율(tests/home/home-structure.test.ts).
+ * /spotlight 표(spotlight-table)도 시각 판정을 여기서 가져간다(홈 목록과 같은 카드를 같은 시각으로 — 한 벌).
  */
 import { withFrom } from "@/app/nav-back";
 import { fmtRecent } from "@/app/format-time";
+import type { Family } from "@/spotlight/kinds";
 
 /** 전환 페이드(스펙 §4 "전환" — 들어올 때 150ms · 나갈 때 75ms, Material fade). 밀리는 움직임은 없다. */
 export const FADE_IN_MS = 150;
@@ -153,12 +155,15 @@ export function toneColor(tone: "up" | "down"): string {
   return tone === "up" ? "var(--ok)" : "var(--err)";
 }
 
-/** 머리말·목록의 시각(요소 5·11): format-time.fmtRecent 한 벌(7일 이내 상대, 넘으면 날짜 — /spotlight 표와 같은 표기),
- *  title엔 절대 시각. now가 null(마운트 전)이면 비운다 — 서버와 브라우저의 "N분 전"이 갈라지는 하이드레이션 불일치를
- *  만들지 않는다. */
-export function timeLabel(occurredAt: string, now: number | null): { text: string; title: string | undefined } {
-  if (now === null) return { text: "", title: undefined };
-  const d = new Date(occurredAt);
+/** 머리말·목록·/spotlight 표의 시각(요소 5·11): format-time.fmtRecent 한 벌(7일 이내 상대, 넘으면 날짜), title엔 절대 시각.
+ *  비우는 경우 — now가 null(마운트 전: 서버와 브라우저의 "N분 전"이 갈라지는 하이드레이션 불일치를 만들지 않는다) ·
+ *  깨진 값 · **발견 갈래**(그 occurredAt은 일어난 일이 아니라 잡이 계산한 시각이라 "34분 전"이 아무 뜻이 없다 — 시각이
+ *  없는 것이 사실이다). 비워도 목록·표의 시각 칸은 폭을 지킨다(그리는 쪽 몫). */
+export function timeLabel(
+  card: { occurredAt: string; family: Family }, now: number | null,
+): { text: string; title: string | undefined } {
+  if (now === null || card.family === "discovery") return { text: "", title: undefined };
+  const d = new Date(card.occurredAt);
   if (Number.isNaN(d.getTime())) return { text: "", title: undefined };
   const r = fmtRecent(d, now);
   return { text: r.text, title: r.abs };

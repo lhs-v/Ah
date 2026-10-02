@@ -93,7 +93,7 @@ describe("spotlight-table 클라 번들 규율", () => {
     expect(t.trimStart().startsWith('"use client"')).toBe(true);
     const allowed = new Set([
       "react", "next/navigation", "next/link", "@/app/api-call", "@/app/format-time", "@/app/nav-back",
-      "@/app/home/home-scale", "@/anchors/palette", "@/lib/uuid",
+      "@/app/home/home-scale", "@/app/home/spotlight-rotation", "@/anchors/palette", "@/lib/uuid",
     ]);
     expect(valueImports(t).filter((s) => !allowed.has(s))).toEqual([]);
     expect(t).not.toMatch(/\bfetch\(/);
@@ -189,6 +189,13 @@ describe("SpotlightTable 렌더", () => {
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("aria-controls"); // 접힌 상태 — 가리킬 내역 칸이 없다
     expect(html).not.toContain('id="factors-'); // 펼치기 전에는 내역 칸이 없다(점수 버튼의 title에만 글자판)
+  });
+  it("발견 갈래 행은 시각을 비우되 칸 폭(56)은 남긴다 — 홈 목록과 같은 판정(timeLabel 한 벌)", () => {
+    const html = wrap(
+      <SpotlightTable rows={[row(view({ kind: "gap", family: "discovery", kindLabel: "수집 후보" }))]} prefs={[]} hidden={[]} records={NO_RECORDS} now={NOW} />,
+    );
+    expect(html).not.toContain("2일 전");
+    expect(html).toMatch(/width:56px;[^"]*white-space:nowrap[^"]*"><\/span>/);
   });
   it("가 본 행은 흐리게(--muted 400) · 앵커 없음은 잔여 회색 막대 · 7일 넘으면 날짜", () => {
     const old = new Date(NOW - 10 * 86_400_000);

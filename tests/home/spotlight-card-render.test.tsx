@@ -109,6 +109,13 @@ describe("SpotlightCard — 머리말 · 변화 값 · 막대", () => {
     expect(html).toMatch(/<span title="10-02 09:00" style="[^"]*font-size:11px;letter-spacing:0.8px;[^"]*white-space:nowrap[^"]*">3시간 전<\/span>/);
   });
 
+  it("발견 갈래는 머리말 시각이 비어 있다(잡이 계산한 시각은 일어난 일이 아니다)", () => {
+    const html = render({ card: cardView({ kind: "gap", family: "discovery", kindLabel: "수집 후보" }) });
+    expect(html).toContain("수집 후보");
+    expect(html).not.toContain("3시간 전");
+    expect(html).not.toContain('title="10-02 09:00"');
+  });
+
   it("마운트 전(now null)에는 시각을 비운다", () => {
     expect(render({ now: null })).not.toContain("시간 전");
   });

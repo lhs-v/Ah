@@ -50,7 +50,7 @@ export default function SpotlightList({
       <ul style={{ margin: 0, padding: 0, listStyle: "none" }}>
         {feed.map((c) => {
           const on = c.id === currentId;
-          const when = timeLabel(c.occurredAt, now);
+          const when = timeLabel(c, now); // 발견 갈래는 빈 글자 — 칸 폭은 남는다
           return (
             <li key={c.id}>
               <Link
