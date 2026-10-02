@@ -9,8 +9,9 @@ import {
   FADE_IN_MS, FADE_OUT_MS,
   FEEDBACK_NOTE_MS,
   stepIndex, chainStep, isPaused, startsPlaying, liveMode, progressOf, takeUnseen, seenPlan,
-  deckOnWrap, dropCard, restoreCard, stageEmpty, feedbackNote, cardHref, toneColor, timeLabel,
+  deckOnWrap, dropCard, restoreCard, stageEmpty, feedbackNote, cardHref, toneColor, timeLabel, showsTime,
 } from "@/app/home/spotlight-rotation";
+import { FAMILIES } from "@/spotlight/kinds";
 
 const RUN = { playing: true, hover: false, focusVisible: false, hidden: false, fading: false, menuOpen: false };
 const NO_HIDDEN: ReadonlySet<string> = new Set();
@@ -238,12 +239,16 @@ describe("표기 규칙 — 링크 · 증감 색 · 시각", () => {
     expect(timeLabel(w(new Date("2026-10-02T09:00:00").toISOString()), now)).toEqual({ text: "3시간 전", title: "10-02 09:00" });
     expect(timeLabel(w(new Date("2026-09-22T09:00:00").toISOString()), now).text).toBe("09-22");
   });
-  it("발견 갈래는 시각을 비운다 — occurredAt이 일어난 일이 아니라 잡이 계산한 시각이라 '34분 전'이 아무 뜻이 없다", () => {
+  it("시각은 서재가 바뀜·바깥 변화 갈래만 — 발견(잡이 계산한 시각이라 뜻이 없다)·내 기록(근거 조각이 연도까지 날짜를 말한다)은 비운다", () => {
     const now = new Date("2026-10-02T12:00:00").getTime();
     const at = new Date("2026-10-02T11:26:00").toISOString();
-    expect(timeLabel({ occurredAt: at, family: "discovery" }, now)).toEqual({ text: "", title: undefined });
-    for (const family of ["library", "world", "mine"] as const) {
+    for (const family of ["discovery", "mine"] as const) {
+      expect(timeLabel({ occurredAt: at, family }, now)).toEqual({ text: "", title: undefined });
+    }
+    for (const family of ["library", "world"] as const) {
       expect(timeLabel({ occurredAt: at, family }, now).text).toBe("34분 전");
     }
+    // 판정 한 곳(showsTime) — 갈래 넷 전부
+    expect(FAMILIES.filter(showsTime)).toEqual(["library", "world"]);
   });
 });

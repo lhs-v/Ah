@@ -378,7 +378,7 @@ const authorCorrected: Collector = {
  * institution_change — 별칭 원장에서 **결정이 바뀐** 행만(R45): before_id가 있고 after_id와 다르다. 첫 결정(before_id
  * null — 적재분의 밀린 승격)과 같은 기관을 다시 고른 재승격은 변화가 아니다. skip(기관 아님)은 목적지가 없어(after_id
  * null), revert는 사람이 결정을 되감은 것이라 읽지 않는다. (이후 기관, 로컬 날짜)로 묶어 같은 날 같은 기관으로 간 raw
- * 여럿을 한 장으로 접는다 — occurredAt = 마지막 행, 이전 기관이 여럿이면 "첫 행의 것 외 N".
+ * 여럿을 한 장으로 접는다 — occurredAt = 마지막 행, 이전 기관은 첫 행의 것(fromName) + 그 밖의 수(fromOthers).
  */
 const institutionChange: Collector = {
   name: "institution_change",
@@ -423,11 +423,7 @@ const institutionChange: Collector = {
       out.push({
         key: `institution_change:${afterId}:${localDayKey(first.createdAt)}`, kind: "institution_change",
         subjectKind: "institution", subjectId: afterId,
-        payload: {
-          name,
-          detail: `재지정: ${instById.get(first.beforeId)?.name ?? UNKNOWN} → ${name}${others > 0 ? ` 외 ${others}` : ""}`,
-          papers: paperIds.length,
-        },
+        payload: { name, fromName: instById.get(first.beforeId)?.name ?? UNKNOWN, fromOthers: others, papers: paperIds.length },
         href: hrefOf.institution(inst?.slug ?? ""), anchorKey: anchorKeyOf(anchors, paperIds), occurredAt: last.createdAt,
         magnitudeRaw: paperIds.length, // 크기 = 연결 논문 수
         verify: Math.max(...span.map((r) => institutionVerify(r.evidence))), // 묶음 중 하나라도 안전장치가 손댔으면

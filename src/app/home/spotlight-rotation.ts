@@ -162,14 +162,21 @@ export function toneColor(tone: "up" | "down"): string {
   return tone === "up" ? "var(--ok)" : "var(--err)";
 }
 
+/** 시각을 보이는 갈래인가 — 서재가 바뀜·바깥 변화만(일어난 일의 시각이 곧 소식의 신선함이다). 판정은 여기 한 곳.
+ *   · 발견: occurredAt이 일어난 일이 아니라 잡이 계산한 시각이라 "34분 전"이 아무 뜻이 없다 — 시각이 없는 것이 사실이다.
+ *   · 내 기록: 근거 조각이 이미 연도까지 날짜를 말한다("2026-09-19에 담은 논문"·"…에 밑줄") — 머리말·목록이 같은 날을 두 번
+ *     말하지 않게. */
+export function showsTime(family: Family): boolean {
+  return family === "library" || family === "world";
+}
+
 /** 머리말·목록·/spotlight 표의 시각(요소 5·11): format-time.fmtRecent 한 벌(7일 이내 상대, 넘으면 날짜), title엔 절대 시각.
  *  비우는 경우 — now가 null(마운트 전: 서버와 브라우저의 "N분 전"이 갈라지는 하이드레이션 불일치를 만들지 않는다) ·
- *  깨진 값 · **발견 갈래**(그 occurredAt은 일어난 일이 아니라 잡이 계산한 시각이라 "34분 전"이 아무 뜻이 없다 — 시각이
- *  없는 것이 사실이다). 비워도 목록·표의 시각 칸은 폭을 지킨다(그리는 쪽 몫). */
+ *  깨진 값 · 시각을 보이지 않는 갈래(showsTime). 비워도 목록·표의 시각 칸은 폭을 지킨다(그리는 쪽 몫). */
 export function timeLabel(
   card: { occurredAt: string; family: Family }, now: number | null,
 ): { text: string; title: string | undefined } {
-  if (now === null || card.family === "discovery") return { text: "", title: undefined };
+  if (now === null || !showsTime(card.family)) return { text: "", title: undefined };
   const d = new Date(card.occurredAt);
   if (Number.isNaN(d.getTime())) return { text: "", title: undefined };
   const r = fmtRecent(d, now);

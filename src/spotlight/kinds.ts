@@ -51,7 +51,7 @@ export const KIND_META: Record<KindId, KindMeta> = {
   concept_new:        { id: "concept_new",        family: "library",   base: 0.6,  label: "뒤늦게 생긴 개념",  auto: true },
   definition_change:  { id: "definition_change",  family: "library",   base: 0.4,  label: "정의가 크게 바뀜",  auto: true },
   author_corrected:   { id: "author_corrected",   family: "library",   base: 0.5,  label: "저자 신원 교정",    auto: true },
-  institution_change: { id: "institution_change", family: "library",   base: 0.5,  label: "기관 승격·재지정",  auto: true },
+  institution_change: { id: "institution_change", family: "library",   base: 0.5,  label: "기관 재지정",        auto: true }, // 첫 결정(승격)은 카드가 아니다(R45)
   citation_surge:     { id: "citation_surge",     family: "world",     base: 0.9,  label: "인용 급증",         auto: false },
   citation_milestone: { id: "citation_milestone", family: "world",     base: 0.8,  label: "기록 갱신",         auto: false },
   venue_rank:         { id: "venue_rank",         family: "world",     base: 0.6,  label: "출처·순위 변동",    auto: false },

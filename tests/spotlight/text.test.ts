@@ -32,8 +32,8 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
     want: S("Mixture of Experts", "정의 42% 바뀜", "논문 12편에 연결") },
   { kind: "author_corrected", payload: { name: "Naman Goyal", papers: 8, overlapK: 3, overlapN: 4 },
     want: S("Naman Goyal", "서재 8편 다시 연결", "겹친 논문 3/4편으로 확인") },
-  { kind: "institution_change", payload: { name: "Google DeepMind", detail: "재지정: DeepMind → Google DeepMind", papers: 6 },
-    want: S("Google DeepMind", "재지정: DeepMind → Google DeepMind", "논문 6편에 연결") },
+  { kind: "institution_change", payload: { name: "Google DeepMind", fromName: "DeepMind", fromOthers: 0, papers: 6 },
+    want: S("Google DeepMind", "“DeepMind”에서 옮김", "논문 6편에 연결") },
   { kind: "citation_surge", payload: { title: PPO, from: 31090, to: 31535, citedInLibrary: 7 },
     want: S(PPO, "31,090 → 31,535", "서재 7편이 인용", { text: "+445", tone: "up" }) },
   { kind: "citation_milestone", payload: { title: GPT3, threshold: 50000, to: 50213 },
@@ -54,7 +54,7 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
     want: S("Chain-of-Thought Prompting", "Reasoning 46% · Agents 41%", "논문 9편에 연결") },
   // 날짜는 로컬 부품 — 한낮(UTC) 견본이라 UTC−11~+12 어느 기계에서도 같은 날이다
   { kind: "why_note", payload: { title: BERT, note: "실측 묶음 — 사전학습 계열 비교용", addedAt: "2026-09-19T11:29:52.039Z" },
-    want: S(BERT, "“실측 묶음 — 사전학습 계열 비교용”", "2026-09-19에 담으며 적음") },
+    want: S(BERT, "“실측 묶음 — 사전학습 계열 비교용”", "2026-09-19에 담은 논문") },
   { kind: "highlight",
     payload: { title: "Attention Is All You Need", quote: "Self-attention could yield more interpretable models.", at: "2026-09-21T11:30:00.000Z" },
     want: S("Attention Is All You Need", "“Self-attention could yield more interpretable models.”", "2026-09-21에 밑줄") },
@@ -103,6 +103,20 @@ describe("cardText — 경계", () => {
     }
   });
 
+  it("why_note — 날짜는 논문을 담은 날이다(메모는 나중에 붙을 수 있다) — '적음'이라고 단정하지 않는다", () => {
+    const r = t("why_note", { title: "T", note: "n", addedAt: "2026-09-19T11:29:52.039Z" }).reason;
+    expect(r).toBe("2026-09-19에 담은 논문");
+    expect(r).not.toContain("적음");
+  });
+
+  it("institution_change — 변화 값은 옮겨 온 쪽만(대상 = 옮겨 간 기관을 되풀이하지 않는다) · 여럿이면 '외 N곳'", () => {
+    const one = t("institution_change", { name: "Beta Univ", fromName: "Alpha Lab", fromOthers: 0, papers: 1 });
+    expect(one).toEqual(S("Beta Univ", "“Alpha Lab”에서 옮김", "논문 1편에 연결"));
+    expect(one.payload.includes(one.subject)).toBe(false);
+    expect(t("institution_change", { name: "Beta Univ", fromName: "Alpha Lab", fromOthers: 2, papers: 1 }).payload)
+      .toBe("“Alpha Lab” 외 2곳에서 옮김");
+  });
+
   it("수집 후보(gap) — 훅은 서재가 가리키는 수(변화 값), 근거는 서재에 없다는 사실", () => {
     expect(t("gap", { title: "G", citedBy: 25 })).toEqual(S("G", "서재 25편이 인용", "서재에 없는 논문"));
   });
@@ -118,12 +132,12 @@ describe("cardText — 경계", () => {
     expect(t("why_note", { title: "T", note: long, addedAt: "2026-09-19T11:29:52.039Z" }).payload).toBe(`“${"가".repeat(60)}…”`);
     expect(t("why_note", { title: "T", note: "가".repeat(60), addedAt: "2026-09-19T11:29:52.039Z" }).payload).toBe(`“${"가".repeat(60)}”`);
     expect(t("highlight", { title: "T", quote: "  a\n\n  b  ", at: "2026-09-21T11:30:00.000Z" }).payload).toBe("“a b”");
-    expect(t("why_note", { title: "T", note: "n", addedAt: "not-a-date" }).reason).toBe("담으며 적음");
+    expect(t("why_note", { title: "T", note: "n", addedAt: "not-a-date" }).reason).toBe(""); // 날짜를 모르면 지어내지 않는다
   });
 
   it("날짜 — 연도 포함(YYYY-MM-DD, 로컬) · highlight의 깨진 날짜는 빈 근거", () => {
     const local = new Date(2025, 0, 3, 9, 0); // 로컬 2025-01-03 09:00 — 기계 시간대와 무관
-    expect(t("why_note", { title: "T", note: "n", addedAt: local.toISOString() }).reason).toBe("2025-01-03에 담으며 적음");
+    expect(t("why_note", { title: "T", note: "n", addedAt: local.toISOString() }).reason).toBe("2025-01-03에 담은 논문");
     expect(t("highlight", { title: "T", quote: "q", at: local.toISOString() }).reason).toBe("2025-01-03에 밑줄");
     expect(t("highlight", { title: "T", quote: "q", at: "not-a-date" }).reason).toBe("");
   });

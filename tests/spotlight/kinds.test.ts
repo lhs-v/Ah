@@ -43,7 +43,7 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
   it("종류 낱말 — 값 핀 · 서로 다르다", () => {
     expect(Object.fromEntries(KIND_IDS.map((k) => [k, KIND_META[k].label]))).toEqual({
       concept_merge: "개념 병합", concept_rename: "개념 개명", concept_new: "뒤늦게 생긴 개념", definition_change: "정의가 크게 바뀜",
-      author_corrected: "저자 신원 교정", institution_change: "기관 승격·재지정",
+      author_corrected: "저자 신원 교정", institution_change: "기관 재지정", // 승격(첫 결정) 카드는 없다(R45)
       citation_surge: "인용 급증", citation_milestone: "기록 갱신", venue_rank: "출처·순위 변동", author_profile: "저자 프로필 변화",
       gap: "수집 후보", unopened_hub: "서재의 중심 논문", author_move: "기관을 옮긴 저자", anchor_bridge: "두 앵커에 걸침",
       why_note: "왜 보나 메모", highlight: "하이라이트 회수",

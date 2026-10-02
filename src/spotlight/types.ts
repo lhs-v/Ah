@@ -15,7 +15,8 @@ export type PayloadOf = {
   definition_change:  { name: string; ratio: number; papers: number };  // ratio = 바뀐 글자 비율 0~1 · papers = 연결 논문 수(근거 조각)
   // overlapK/overlapN = 검증 근거(evidence.overlap)의 겹친 논문 k/n — 재료가 없으면(사용자 setS2 등) null
   author_corrected:   { name: string; papers: number; overlapK: number | null; overlapN: number | null };
-  institution_change: { name: string; detail: string; papers: number }; // detail = "승격" | "재지정: A → B" 등 짧은 낱말
+  // fromName = 옮겨 온 기관(그날 묶음의 첫 행) · fromOthers = 그 밖에 옮겨 온 기관 수. 옮겨 간 기관은 name(대상)이라 싣지 않는다
+  institution_change: { name: string; fromName: string; fromOthers: number; papers: number };
   citation_surge:     { title: string; from: number; to: number; citedInLibrary: number };
   citation_milestone: { title: string; threshold: number; to: number };
   venue_rank:         { title: string; line: string; citedInLibrary: number }; // line = paper_events.title(완성문)에서 논문 제목을 뗀 변화 부분

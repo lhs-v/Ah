@@ -65,7 +65,10 @@ const BUILD: { [K in KindId]: Builder<K> } = {
     p.name, `서재 ${num(p.papers)}편 다시 연결`,
     p.overlapK != null && p.overlapN != null ? `겹친 논문 ${num(p.overlapK)}/${num(p.overlapN)}편으로 확인` : "외부 프로필과 다시 맞춤",
   ),
-  institution_change: (p) => plain(p.name, p.detail, `논문 ${num(p.papers)}편에 연결`),
+  // 재지정도 "이후"가 곧 대상(옮겨 간 기관)이라 옮겨 온 쪽만 쓴다(병합·개명과 같은 이유). 여럿이면 첫 기관 + 그 밖의 수.
+  institution_change: (p) => plain(
+    p.name, `${quote(p.fromName)}${p.fromOthers > 0 ? ` 외 ${num(p.fromOthers)}곳` : ""}에서 옮김`, `논문 ${num(p.papers)}편에 연결`,
+  ),
 
   // ── 바깥 변화 — 대상은 논문·저자, 변화 값은 수치, 근거는 서재와의 연결(없으면 크기 — 그것도 없으면 빈 문자열)
   citation_surge: (p) => {
@@ -108,9 +111,11 @@ const BUILD: { [K in KindId]: Builder<K> } = {
     : plain(p.name, `${p.anchorA} ${pct(p.shareA)} · ${p.anchorB} ${pct(p.shareB)}`, `논문 ${num(p.papers)}편에 연결`),
 
   // ── 내 기록 — 변화 값 자리에 내 말을 따옴표로, 근거는 언제·무엇이었나
+  // why_note의 날짜는 논문을 **담은** 날이다(papers 적재일) — 메모는 나중에 붙을 수 있어 "담으며 적음"은 사실이 아닐 수 있다.
+  // 날짜를 모르면 지어내지 않는다(빈 근거 — R40).
   why_note: (p) => {
     const at = ymd(p.addedAt);
-    return plain(p.title, quote(p.note), at == null ? "담으며 적음" : `${at}에 담으며 적음`);
+    return plain(p.title, quote(p.note), at == null ? "" : `${at}에 담은 논문`);
   },
   highlight: (p) => {
     const at = ymd(p.at);

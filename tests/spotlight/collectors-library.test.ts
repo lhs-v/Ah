@@ -513,7 +513,7 @@ describe("institution_change — 결정이 바뀐 것만(R45: before_id 있음 �
     expect(ds).toHaveLength(1);
     expect(ds[0]).toMatchObject({
       key: `institution_change:${beta.id}:${localDayKey(t)}`, subjectKind: "institution", subjectId: beta.id,
-      href: "/institutions/beta-univ", payload: { name: "Beta Univ", detail: "재지정: Alpha Lab → Beta Univ", papers: 1 },
+      href: "/institutions/beta-univ", payload: { name: "Beta Univ", fromName: "Alpha Lab", fromOthers: 0, papers: 1 },
       magnitudeRaw: 1, verify: 1.0, actor: "llm", subjectAlive: true, occurredAt: t, paperIds: [p.id],
     });
   });
@@ -536,10 +536,10 @@ describe("institution_change — 결정이 바뀐 것만(R45: before_id 있음 �
       `institution_change:${beta.id}:${localDayKey(sameDay(10, 2))}`,
     ].sort());
     expect(ds.find((d) => d.key.endsWith(localDayKey(sameDay(9))))).toMatchObject({
-      occurredAt: sameDay(11), verify: 1.1, payload: { detail: "재지정: Alpha Lab → Beta Univ 외 1" },
+      occurredAt: sameDay(11), verify: 1.1, payload: { fromName: "Alpha Lab", fromOthers: 1 },
     });
     expect(ds.find((d) => d.key.endsWith(localDayKey(sameDay(10, 2))))).toMatchObject({
-      verify: 1.0, payload: { detail: "재지정: Alpha Lab → Beta Univ" },
+      verify: 1.0, payload: { fromName: "Alpha Lab", fromOthers: 0 },
     });
   });
 
@@ -560,7 +560,7 @@ describe("institution_change — 결정이 바뀐 것만(R45: before_id 있음 �
     ]);
     const ds = only(await collect(db), "institution_change");
     expect(ds.find((d) => d.subjectId === beta.id)).toMatchObject({
-      actor: "llm", occurredAt: sameDay(11), payload: { detail: "재지정: Gamma → Beta Univ" },
+      actor: "llm", occurredAt: sameDay(11), payload: { fromName: "Gamma", fromOthers: 0 },
     });
     expect(ds.find((d) => d.subjectId === delta.id)).toMatchObject({ actor: "user" });
     expect(filterDrafts(ds).kept.map((d) => d.subjectId)).toEqual([beta.id]);
