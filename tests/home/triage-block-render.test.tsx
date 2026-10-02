@@ -1,5 +1,5 @@
 /**
- * 홈 '오늘의 관측' 왼쪽 **정리** 블록(§6.3) — 정적 렌더(renderToStaticMarkup + AppRouterContext 스텁).
+ * 홈 **정리** 블록(§6.3 — 1~3편일 때 TriageChip이 펼치는 카드) — 정적 렌더(renderToStaticMarkup + AppRouterContext 스텁).
  * 잡는 계약 넷:
  *   ① 흡수 알림은 카드가 아니라 한 줄이고 [닫기]가 붙는다(무음 흡수를 사람이 알 유일한 자리).
  *   ② 여정 큐 첫 논문은 펼쳐진 inline 카드로 선다(홈에서 바로 한 편이 끝난다).

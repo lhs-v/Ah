@@ -35,8 +35,8 @@ export default function NextReadBlock({ candidates }: { candidates: NextReadLite
       <span style={{ fontSize: FS_BADGE, textTransform: "uppercase", letterSpacing: 0.8, color: "var(--muted)" }}>
         {t("nextRead")}
       </span>
-      {/* 히어로 제목(§2 표) — 17px 2줄 클램프. 세 줄짜리 제목이 히어로를 밀어내면 피드 첫 카드의
-          절반이 첫 화면에 걸치는 스크롤 단서가 깨진다(첫 화면 예산 ≈690px). */}
+      {/* 히어로 제목(§2 표) — 17px 2줄 클램프. 세 줄짜리 제목이 히어로를 밀어내면 같은 열의 읽기 큐·판단 대기가
+          그만큼 첫 화면 아래로 밀린다(제목 한 칸이 열 전체의 위치를 흔들지 않게). */}
       <Link
         href={withFrom(`/papers/${next.paperId}`, "/")}
         title={next.title}

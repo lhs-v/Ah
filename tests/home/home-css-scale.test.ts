@@ -35,6 +35,10 @@ describe("globals.css ↔ home-scale 대조", () => {
     expect(declared.filter((v) => !used.has(v))).toEqual([]);
   });
 
+  it("빈 블록은 접는다(.home-block:empty) — null을 돌려준 슬롯이 간격만 벌린 유령 자리로 남지 않게", () => {
+    expect(css).toMatch(/\.home-block:empty\s*\{\s*display:\s*none;\s*\}/);
+  });
+
   it("단일 열 order 클래스는 블록 수만큼(1~5) — 2026-10-02 시안 D: 읽기·판단 대기·정리·스포트라이트·업로드", () => {
     const orders = [...css.matchAll(/\.home-o-(\d+)\s*\{\s*order:\s*(\d+);/g)].map((m) => [Number(m[1]), Number(m[2])]);
     expect(orders).toEqual([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]);
