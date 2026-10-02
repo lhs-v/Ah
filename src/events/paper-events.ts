@@ -1,6 +1,6 @@
 /** 변경 소식(§9 소비자, 07-18) — 방출 규칙·임계의 단일 원천. 방출은 best-effort 로그:
  * 실패해도 본 작업(수확)은 계속돼야 하므로 emit은 절대 throw하지 않는다. */
-import { and, desc, gte, eq, sql } from "drizzle-orm";
+import { and, desc, gte, eq, notInArray, sql } from "drizzle-orm";
 import { paperEvents, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 
@@ -72,7 +72,10 @@ export async function citationMilestoneHighWater(db: Db, paperId: string): Promi
 
 export type RecentEvent = { id: string; paperId: string; paperTitle: string; kind: PaperEventKind; title: string; createdAt: Date };
 
-/** /status 변경 소식 목록용 최근 이벤트(기본 14일·8건). 홈은 2026-10-02부터 스포트라이트(src/spotlight)가 같은 표를 읽는다. */
+/** /status 변경 소식 목록용 최근 이벤트(기본 14일·8건). 홈은 2026-10-02부터 스포트라이트(src/spotlight)가 같은 표를 읽는다.
+ *  absorbed_duplicate(중복 흡수 알림 — 인박스 여정의 몫, 닫기 UI가 따로 있다)는 변경 소식이 아니라 질의에서 뺀다(홈 스포트라이트
+ *  스펙 §1 — 섞이면 "이미 있는 논문이라 흡수했습니다"가 소식으로 나온다). spotlight/run.ts의 탐침과 같은 술어다.
+ *  그래서 남는 kind는 PaperEventKind뿐이다(아래 단언이 거짓이 아니다). */
 export async function loadRecentEvents(db: Db, days = 14, limit = 8): Promise<RecentEvent[]> {
   const since = new Date(Date.now() - days * 86_400_000);
   const rows = await db
@@ -86,7 +89,7 @@ export async function loadRecentEvents(db: Db, days = 14, limit = 8): Promise<Re
     })
     .from(paperEvents)
     .innerJoin(papers, eq(papers.id, paperEvents.paperId))
-    .where(gte(paperEvents.createdAt, since))
+    .where(and(gte(paperEvents.createdAt, since), notInArray(paperEvents.kind, ["absorbed_duplicate"])))
     .orderBy(desc(paperEvents.createdAt))
     .limit(limit);
   return rows.map((r) => ({ ...r, paperTitle: r.paperTitle ?? "(무제)", kind: r.kind as PaperEventKind }));

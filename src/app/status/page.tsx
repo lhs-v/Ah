@@ -18,7 +18,7 @@ import { INSTITUTION_ENTITY_MIN_PAPERS, INSTITUTION_PROMOTE_BATCH } from "@/db/s
 
 // §10 상태 탭 — 유지보수 가시성(주목적과 분리): 대기열 잔량·신선도 3색·잡 이력 20. 실행 구조 리뉴얼(§6)로
 // LLM 정책 카드·실행 버튼은 /status/jobs(잡 관리)로, 큐레이터 제안은 /concepts/proposals(개념 제안)로 이사했다 — 여기는 "잘 돌고 있나"만 본다.
-// 글로벌 내비 제외(주목적 아님) — 홈 하단 링크 + ⌘K 등록으로 진입.
+// 글로벌 내비 제외(주목적 아님) — 홈 상태 줄의 "운영 상태 →"·경보 줄 + ⌘K 등록으로 진입.
 export const dynamic = "force-dynamic";
 
 const COLOR: Record<Freshness, string> = {
@@ -97,8 +97,9 @@ export default async function StatusPage() {
   const now = Date.now();
   const { freshness, runs: runRows, queue, failedPapers } = await loadStatusData(db, now);
   const runs = runRows.map(toRunView);
-  // 변경 소식(G-3): NewsCard 폐지 후 paper_events 목록의 정면 거처 — 홈 "소식 N건 →"의 목적지.
-  //   감사 G-3: 인라인 쿼리(기간 무제한)가 홈 카운트 창(14일)과 어긋나던 SSOT 결함 → loadRecentEvents로 통일.
+  // 변경 소식(G-3): NewsCard 폐지 후 paper_events 목록의 정면 거처(최근 14일). 홈은 2026-10-02부터 이 목록으로 잇지 않고
+  //   스포트라이트가 같은 표를 카드로 읽는다 — 여기는 홈 상태 줄 "운영 상태 →"로 들어와 보는 원장이다.
+  //   중복 흡수 알림(absorbed_duplicate)은 loadRecentEvents가 뺀다(인박스 여정의 몫).
   const events = await loadRecentEvents(db, 14, 15);
   // 페이지 갱신(§7-6): 내부 피드 — 위 events(외부發)와 축이 다른 별도 창(entity-feed.tsx 도크).
   const feed = await recentEntityRevisions(db, 15);
@@ -186,7 +187,7 @@ export default async function StatusPage() {
       </section>
 
       {/* ① 소스별 신선도 3색 */}
-      {/* ③b 변경 소식(Events) — G-3: 홈 관측 일지 "소식 N건 →"의 목적지(NewsCard 폐지 후 유일 목록 거처). */}
+      {/* ③b 변경 소식(Events) — G-3: paper_events의 유일한 목록 거처(NewsCard 폐지 후). 홈은 스포트라이트 카드로 읽는다. */}
       {events.length > 0 && (
         <section>
           <h2 style={{ fontSize: 15, fontWeight: 600, marginBottom: 8 }}>변경 소식 (Events)</h2>

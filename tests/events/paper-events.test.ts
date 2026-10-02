@@ -5,7 +5,7 @@ import {
   isCitationSurge, paperOlderThan, emitPaperEvent, loadRecentEvents, citationSurgeHighWater,
   crossedMilestone, citationMilestoneHighWater, CITATION_MILESTONES,
 } from "@/events/paper-events";
-import { papers } from "@/db/schema";
+import { papers, paperEvents } from "@/db/schema";
 
 const A = "11111111-1111-1111-1111-111111111111";
 
@@ -103,5 +103,13 @@ describe("citationMilestoneHighWater — 과거에 낸 가장 큰 문턱", () =>
     await emitPaperEvent(db, { paperId: A, kind: "citation_milestone", title: "P — 피인용 1,000 돌파 (900→1,100)", detail: { threshold: 1_000, from: 900, to: 1_100 } });
     const [ev] = await loadRecentEvents(db);
     expect(ev.kind).toBe("citation_milestone");
+  });
+  it("흡수 알림(absorbed_duplicate)은 변경 소식이 아니다 — 질의에서 빠진다(인박스 흡수 알림 몫, 스펙 §1)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ id: A, title: "P", status: "ready" });
+    await db.insert(paperEvents).values({ paperId: A, kind: "absorbed_duplicate", title: "이미 있는 논문이라 흡수했습니다 — P" });
+    await emitPaperEvent(db, { paperId: A, kind: "rank_change", title: "P — 순위 #3 → #1" });
+    const events = await loadRecentEvents(db);
+    expect(events.map((e) => e.kind)).toEqual(["rank_change"]);
   });
 });
