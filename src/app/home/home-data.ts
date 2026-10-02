@@ -31,7 +31,7 @@ export type HomeQueueItem = {
   highlights: number;
 };
 export type HomePayload = {
-  // 오늘의 관측 ①정리(§6.3): 여정 큐 전체(흡수 알림·남은 수 포함) + 첫 논문의 카드 데이터 1장.
+  // 정리 칩(TriageChip, 인박스 여정 §6.3): 여정 큐 전체(흡수 알림·남은 수 포함) + 첫 논문의 카드 데이터 1장.
   //   구 pendingEntry(도착 라운지)·inbox.classify(하단 신호)를 함께 대체한다 — 도착도 분류도
   //   "아직 안 끝난 논문"의 한 단계라 큐 하나로 말한다(D1·D8).
   journey: JourneyQueue;
@@ -71,17 +71,13 @@ export async function loadHomeData(db: Db, now: Date = new Date()): Promise<Home
     })),
   );
 
-  // 큐 행 하이라이트 수 — 논문 id만 투영해 한 번에 접는다(회고 인용이 내려가 본문·색·쪽은 더 읽지 않는다).
-  const hlRows = await db.select({ paperId: highlights.paperId }).from(highlights);
-  const hlCountOf = new Map<string, number>();
-  for (const h of hlRows) hlCountOf.set(h.paperId, (hlCountOf.get(h.paperId) ?? 0) + 1);
-
-  // 큐 행 메타(G-3 3라운드): 서재 행과 같은 소스(1저자·인원수·연도·정본 출처)를 큐 논문만 조인.
+  // 큐 행 메타(G-3 3라운드): 서재 행과 같은 소스(1저자·인원수·연도·정본 출처·하이라이트 수)를 큐 논문만 조인.
   //   전량 로드 금지 — inArray 컬럼 투영(큐는 통상 소수). venues 정본 테이블은 소규모 전량(서재와 동형).
+  //   하이라이트도 큐 논문만 센다(회고 인용이 내려가 하이라이트의 쓰임은 이 건수뿐이다) — 큐가 비면 읽지 않는다.
   const queuedIds = [...queued.pinned, ...queued.later].map((r) => r.id);
   const metaOf = new Map<string, Omit<HomeQueueItem, "id" | "title">>();
   if (queuedIds.length > 0) {
-    const [metaRows, firstRows, countRows, venueRows] = await Promise.all([
+    const [metaRows, firstRows, countRows, venueRows, hlRows] = await Promise.all([
       db
         .select({
           id: papers.id,
@@ -104,7 +100,13 @@ export async function loadHomeData(db: Db, now: Date = new Date()): Promise<Home
         .where(inArray(paperAuthors.paperId, queuedIds))
         .groupBy(paperAuthors.paperId),
       db.select({ id: venues.id, shortName: venues.shortName }).from(venues),
+      db
+        .select({ paperId: highlights.paperId, n: count() })
+        .from(highlights)
+        .where(inArray(highlights.paperId, queuedIds))
+        .groupBy(highlights.paperId),
     ]);
+    const hlCountOf = new Map(hlRows.map((r) => [r.paperId, Number(r.n)]));
     const firstOf = new Map(firstRows.map((r) => [r.paperId, r.name]));
     const authorCountOf = new Map(countRows.map((r) => [r.paperId, Number(r.n)]));
     const venueShortOf = new Map(venueRows.map((v) => [v.id, v.shortName]));

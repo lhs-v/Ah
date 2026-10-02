@@ -1,9 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { loadHomeData } from "@/app/home/home-data";
 import { createTestDb } from "../helpers/db";
-import { papers } from "@/db/schema";
+import { papers, highlights } from "@/db/schema";
 
-describe("loadHomeData — 오늘의 관측 '정리' 재료(§6.3)", () => {
+describe("loadHomeData — 정리 칩 재료(여정 큐 §6.3)", () => {
   it("여정 큐와 첫 논문 카드를 싣는다(구 pendingEntry·인박스 집계는 없다)", async () => {
     const db = await createTestDb();
     // 복구 단계 1편(status needs_review → getJourneyStage 1순위) + 이미 끝난 1편.
@@ -72,5 +72,42 @@ describe("loadHomeData — 상태 줄·이어읽기 재료(2026-10-02 §1: 페�
   it("회고 인용 재료는 페이로드에 없다(블록과 함께 내렸다 — SP12, '내 기록' 카드가 흡수)", async () => {
     const db = await createTestDb();
     expect("highlights" in (await loadHomeData(db))).toBe(false);
+  });
+});
+
+describe("loadHomeData — 읽기 큐 행의 하이라이트 수(큐 논문만 읽는다)", () => {
+  const hl = (paperId: string) => ({ paperId, page: 1, position: {}, selectedText: "x" });
+
+  it("큐에 든 논문의 하이라이트만 센다", async () => {
+    const db = await createTestDb();
+    const [q] = await db.insert(papers).values({ title: "Queued", queueState: "pinned" }).returning();
+    const [other] = await db.insert(papers).values({ title: "Other" }).returning();
+    await db.insert(highlights).values([hl(q.id), hl(q.id), hl(other.id)]);
+
+    const data = await loadHomeData(db);
+    expect(data.queue.pinned.map((r) => [r.id, r.highlights])).toEqual([[q.id, 2]]);
+  });
+
+  it("큐가 비면 하이라이트를 읽지 않는다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "Not queued" }).returning();
+    await db.insert(highlights).values(hl(p.id));
+    // select(...).from(표)에 넘어간 표를 모은다 — 읽기 질의의 대상만 본다.
+    const tables: unknown[] = [];
+    const select = db.select.bind(db);
+    vi.spyOn(db, "select").mockImplementation(((...args: Parameters<typeof db.select>) => {
+      const b = select(...args);
+      const from = b.from.bind(b);
+      (b as { from: unknown }).from = (t: Parameters<typeof from>[0]) => {
+        tables.push(t);
+        return from(t);
+      };
+      return b;
+    }) as typeof db.select);
+
+    const data = await loadHomeData(db);
+    expect(data.queue).toEqual({ pinned: [], later: [] });
+    expect(tables).toContain(papers); // 가로채기가 실제로 걸렸다
+    expect(tables).not.toContain(highlights);
   });
 });

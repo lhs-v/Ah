@@ -35,10 +35,13 @@ const NO_COUNTS: OpsQueueCounts = { citations: 0, inbox: 0, venue: 0, curate: 0 
 const NO_SPOTLIGHT: { deck: CardView[]; feed: CardView[] } = { deck: [], feed: [] };
 
 /** 곁가지 로더의 실패는 그 자리가 비는 것으로 끝낸다 — 홈 전체를 세우지 않는다(R22). 무음은 금지라 한 줄은 남긴다.
- *  읽기 재료(loadHomeData)는 여기 태우지 않는다 — 그것이 없으면 홈이 할 말이 없으니 오류 경계가 맡는다. */
+ *  읽기 재료(loadHomeData)는 여기 태우지 않는다 — 그것이 없으면 홈이 할 말이 없으니 오류 경계가 맡는다.
+ *  로그는 원인(e.cause)을 먼저 쓴다: drizzle은 질의 오류를 "Failed query: <SQL 전문>"으로 감싸고 진짜 원인("relation …
+ *  does not exist" 등)은 cause에 두므로, 바깥 오류를 자르면 SQL 앞부분만 남는다. */
 function emptyOnFail<T>(what: string, empty: T) {
   return (e: unknown): T => {
-    console.warn(`[home] ${what} 로드 실패: ${String(e).slice(0, 120)}`);
+    const c = (e as { cause?: unknown } | null)?.cause;
+    console.warn(`[home] ${what} 로드 실패: ${String(c ?? e).slice(0, 200)}`);
     return empty;
   };
 }

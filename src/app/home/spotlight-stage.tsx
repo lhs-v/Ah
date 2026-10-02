@@ -21,8 +21,13 @@
  *          조절은 사람이 누른 명시 행동이라 보낸다(feedback은 application/json만 받는다 → apiCall).
  *   결과   조절의 성패를 그 카드의 메타 줄 자리에 FEEDBACK_NOTE_MS 동안 한 줄(feedbackNote — 확인 --muted · 실패 --err).
  *          그만 보기는 바로 빼고(낙관) 실패하면 되돌린다(restoreCard). 덜 보기는 확인 문구를 보인 뒤 다음 카드로.
+ *   다 빠짐 그만 보기로 덱·목록이 모두 비면(stageEmpty) 무대는 null을 그리는데, page의 자리 판정은 첫 렌더 것이라 왼쪽 열이
+ *          빈 채 남는다 → 진행 중인 그만 보기 저장이 끝난 뒤 router.refresh()를 한 번(서버가 spotlight={null}로 다시 그려 읽기가
+ *          왼쪽 열로 온다, R20). 저장보다 먼저 부르면 서버가 아직 닫히지 않은 카드로 무대를 다시 세우는데, 무대의 상태는 마운트
+ *          때 것이라 빈 채로 남는다. 저장이 하나라도 실패하면 그 카드가 되돌아오므로 부르지 않는다.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import type { CardView } from "@/spotlight/types";
 import { apiCall } from "@/app/api-call";
 import { noLogSet } from "@/app/no-log";
@@ -33,7 +38,7 @@ import SpotlightCard from "./spotlight-card";
 import SpotlightList from "./spotlight-list";
 import {
   FADE_OUT_MS, FEEDBACK_NOTE_MS, chainStep, deckOnWrap, dropCard, feedbackNote, isPaused, liveMode, progressOf, restoreCard,
-  seenPlan, startsPlaying, takeUnseen,
+  seenPlan, stageEmpty, startsPlaying, takeUnseen,
   type FeedbackAction, type FeedbackNote, type PendingStep,
 } from "./spotlight-rotation";
 
@@ -90,6 +95,10 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
   const pendingRef = useRef<PendingStep | null>(null);
   const noteTimerRef = useRef<number | undefined>(undefined);
   const initialSizeRef = useRef(initialDeck.length);
+  const router = useRouter();
+  // 아직 응답이 오지 않은 그만 보기 저장 — 무대가 다 비면 이것들을 기다린 뒤 서버에 다시 그리게 한다(머리 주석 "다 빠짐").
+  const dismissSavesRef = useRef<Promise<{ ok: boolean }>[]>([]);
+  const refreshedRef = useRef(false);
 
   const size = deck.length;
   const at = Math.min(index, Math.max(0, size - 1));
@@ -97,6 +106,21 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
   const cardId = card?.id ?? null;
   const dwell = card?.dwellMs ?? 0;
   const paused = isPaused({ playing, hover, focusVisible, hidden, fading: fade === "out", menuOpen });
+
+  // 덱·목록이 다 빠졌다 — 진행 중인 그만 보기 저장이 다 성공한 뒤 한 번만 서버에 다시 그리게 한다(머리 주석 "다 빠짐").
+  const empty = stageEmpty(deck, feed);
+  useEffect(() => {
+    if (!empty || refreshedRef.current) return;
+    let live = true;
+    void Promise.all(dismissSavesRef.current).then((rs) => {
+      if (!live || refreshedRef.current || rs.some((r) => !r.ok)) return;
+      refreshedRef.current = true;
+      router.refresh();
+    });
+    return () => {
+      live = false;
+    };
+  }, [empty, router]);
 
   // 늦게 끝나는 요청·타이머(조절 응답 · 결과 문구 뒤 넘기기)가 그때의 덱·자리를 읽는 창구.
   const latestRef = useRef({ deck, at, cardId });
@@ -241,6 +265,10 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
         const feedAt = feed.findIndex((c) => c.id === id);
         const feedItem = feedAt >= 0 ? feed[feedAt] : undefined;
         cancelFade();
+        dismissSavesRef.current.push(saved);
+        void saved.then(() => {
+          dismissSavesRef.current = dismissSavesRef.current.filter((p) => p !== saved);
+        });
         hiddenRef.current.add(id);
         if (nextDeckRef.current) nextDeckRef.current = nextDeckRef.current.filter((c) => c.id !== id);
         const next = dropCard(deck, at, id);
@@ -288,35 +316,35 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
   if (card === null) {
     // 덱이 비었다 — 이 방문에 그만 보기로 덱을 다 뺀 경우다(의도된 경로). 스펙 §4의 "0장이면 그리지 않는다"는 첫 렌더 기준이라
     // page는 덱·목록이 모두 빌 때만 무대를 세우지 않는다. 방문 도중 덱이 비었다고 목록까지 치우면 놓친 카드를 찾는 자리
-    // (요소 11)가 함께 사라지므로, 목록이 남으면 목록만 그린다.
+    // (요소 11)가 함께 사라지므로, 목록이 남으면 목록만 그린다. 목록까지 비면 null — 위 effect가 서버에 다시 그리게 한다.
     return feed.length > 0 ? <SpotlightList feed={feed} currentId={null} now={now} onOpen={onOpen} /> : null;
   }
 
   return (
-    // 캐러셀 표지(W3C APG Carousel) — 이름은 용어 표 한 벌(R9). 카드 = slide(SpotlightCard), 목록은 같은 덩어리의 짝.
-    <div
-      role="region" aria-roledescription="carousel" aria-label={tKo("spotlight")}
-      style={{ display: "flex", flexDirection: "column", gap: GAP.inner, minWidth: 0 }}
-    >
-      <SpotlightCard
-        card={card}
-        index={at}
-        total={size}
-        now={now}
-        playing={playing && size > 1}
-        live={liveMode({ playing: playing && size > 1, focusVisible })}
-        fade={fade}
-        note={note && note.cardId === card.id ? { text: note.text, tone: note.tone } : null}
-        progressRef={progressRef}
-        onTogglePlay={togglePlay}
-        onPrev={() => go(-1, true)}
-        onNext={() => go(1, true)}
-        onOpen={onOpen}
-        onFeedback={onFeedback}
-        onHoverChange={setHover}
-        onFocusVisibleChange={setFocusVisible}
-        onMenuOpenChange={setMenuOpen}
-      />
+    <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner, minWidth: 0 }}>
+      {/* 캐러셀 표지(W3C APG Carousel)는 카드만 감싼다 — 이름은 용어 표 한 벌(R9). 목록 section도 같은 이름이라 표지가
+          바깥 래퍼에 있으면 같은 이름의 영역이 겹쳐 들린다. 카드 = slide(SpotlightCard), 목록은 형제. */}
+      <div role="region" aria-roledescription="carousel" aria-label={tKo("spotlight")} style={{ minWidth: 0 }}>
+        <SpotlightCard
+          card={card}
+          index={at}
+          total={size}
+          now={now}
+          playing={playing && size > 1}
+          live={liveMode({ playing: playing && size > 1, focusVisible })}
+          fade={fade}
+          note={note && note.cardId === card.id ? { text: note.text, tone: note.tone } : null}
+          progressRef={progressRef}
+          onTogglePlay={togglePlay}
+          onPrev={() => go(-1, true)}
+          onNext={() => go(1, true)}
+          onOpen={onOpen}
+          onFeedback={onFeedback}
+          onHoverChange={setHover}
+          onFocusVisibleChange={setFocusVisible}
+          onMenuOpenChange={setMenuOpen}
+        />
+      </div>
       <SpotlightList feed={feed} currentId={card.id} now={now} onOpen={onOpen} />
     </div>
   );

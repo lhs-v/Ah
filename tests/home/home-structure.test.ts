@@ -4,7 +4,8 @@
  *      (관례: tests/home/status-jobs-structure.test.ts). spotlight-rotation.ts는 nav-back·format-time만, home-scale.ts는 import 0.
  *   ② 기록 판정은 한 벌 — 노출 문턱은 kinds.SEEN_MIN_MS, po:nolog는 app/no-log.ts(R6·R7·R26). 부품이 제 상수·키를 만들지 않는다.
  *   ③ 치수는 home-scale 표에서만 — 새 부품 style에 1~9로 시작하는 치수 리터럴이 없다(0·상수·상수 산술·템플릿은 통과).
- *   ④ 강조 버튼은 화면에 하나(스펙 §5 요소 10) — 새 부품은 주 버튼 높이(BUTTON_H)·링크색 테두리를 쓰지 않는다.
+ *   ④ 강조 버튼은 화면에 하나(스펙 §5 요소 10) — 홈 부품 전부(src/app/home/*.tsx)가 링크색 실선 테두리를 쓰지 않고(NextReadBlock만),
+ *      새 부품은 주 버튼 높이(BUTTON_H)도 쓰지 않는다.
  *   ⑤ 페이지(Task 12): 로더는 한 번씩 · 논문 표를 직접 읽지 않는다 · 여정 큐는 요청 단위 cache() · 곁가지 로더만 실패를 삼킨다 ·
  *      덱·목록이 모두 비어야 스포트라이트 자리를 비운다 · 옛 블록을 import하지 않는다.
  * (한계: `import "x";` 부수효과 import·주석 줄은 보지 않는다.)
@@ -22,6 +23,7 @@ const NEW_PARTS = [...CLIENT_PARTS, "alert-row.tsx", "pending-block.tsx"];
 const ALLOWED = new Set([
   "react", "next/link", "@/app/api-call", "@/app/format-time", "@/app/nav-back", "@/anchors/palette",
   "@/app/no-log", "@/app/terms", "@/spotlight/kinds",
+  "next/navigation", // 무대가 덱·목록이 다 빠지면 router.refresh()로 서버에 다시 그리게 한다(빈 왼쪽 열 방지)
 ]);
 const SIBLINGS = new Set(["./home-scale", "./spotlight-rotation", "./spotlight-card", "./spotlight-list"]);
 
@@ -106,6 +108,13 @@ describe("기록 판정은 한 벌(R6·R7·R26)", () => {
     expect(stage).toContain("FEEDBACK_NOTE_MS");
   });
 
+  it("그만 보기로 덱·목록이 다 빠지면 서버에 다시 그리게 한다(stageEmpty → router.refresh — 빈 왼쪽 열 방지)", () => {
+    const stage = read("spotlight-stage.tsx");
+    expect(stage).toMatch(/import \{ useRouter \} from "next\/navigation"/);
+    expect(stage).toContain("stageEmpty(");
+    expect(stage).toContain("router.refresh()");
+  });
+
   it("조절(feedback)은 apiCall로만 — application/json만 받는 라우트다(R10)", () => {
     const stage = read("spotlight-stage.tsx");
     expect(stage).toContain("apiCall(FEEDBACK_URL");
@@ -124,12 +133,18 @@ describe("치수는 home-scale 표에서만", () => {
 });
 
 describe("강조 버튼은 하나(스펙 §5 요소 10)", () => {
-  it("새 부품은 BUTTON_H·링크색 테두리를 쓰지 않는다 — 홈의 강조 버튼은 NextReadBlock의 '읽기 →'", () => {
-    for (const f of NEW_PARTS) {
-      const src = read(f);
-      expect({ f, buttonH: /\bBUTTON_H\b/.test(src), linkBorder: /solid var\(--link\)/.test(src) })
-        .toEqual({ f, buttonH: false, linkBorder: false });
-    }
+  // 링크색 실선 테두리 = 강조 버튼의 표지(조건식 안에 든 것까지). 홈에 서는 부품 전부를 훑는다 — 새 부품만 보면
+  // 업로드·정리 칩·읽기 큐가 강조를 하나 더 세워도 모른다.
+  const LINK_BORDER = /solid (var\(--link\)|\$\{[^}]*var\(--link\))/;
+  const HOME_PARTS = fs.readdirSync(HOME).filter((f) => f.endsWith(".tsx")).sort();
+
+  it("홈 부품 전부(src/app/home/*.tsx)에서 링크색 실선 테두리는 NextReadBlock 하나", () => {
+    expect(HOME_PARTS).toEqual(expect.arrayContaining(["upload-dock.tsx", "triage-chip.tsx", "reading-queue.tsx", ...NEW_PARTS]));
+    expect(HOME_PARTS.filter((f) => LINK_BORDER.test(read(f)))).toEqual(["next-read-block.tsx"]);
+  });
+
+  it("새 부품은 주 버튼 높이(BUTTON_H)를 쓰지 않는다 — 홈의 강조 버튼은 NextReadBlock의 '읽기 →'", () => {
+    for (const f of NEW_PARTS) expect({ f, buttonH: /\bBUTTON_H\b/.test(read(f)) }).toEqual({ f, buttonH: false });
     const nextRead = read("next-read-block.tsx");
     expect(nextRead).toContain("BUTTON_H");
     expect(nextRead).toContain("읽기 →");
@@ -169,6 +184,12 @@ describe("홈 페이지 — 로더는 한 번씩(2026-10-02 §1 중복 읽기 �
     }
     expect(code).not.toMatch(/\bloadHomeData\([^)]*\)\.catch\(/);
     expect(code).toContain("console.warn(");
+  });
+
+  it("실패 로그는 원인(e.cause)을 먼저 쓴다 — drizzle의 'Failed query: <SQL>'에서 잘려 원인이 안 보이지 않게", () => {
+    const fn = code.slice(code.indexOf("function emptyOnFail"), code.indexOf("export default"));
+    expect(fn).toMatch(/\.cause\b/);
+    expect(fn).toContain("String(c ?? e).slice(0, 200)");
   });
 
   it("스포트라이트 자리는 덱과 목록이 모두 비었을 때만 비운다(덱 0·목록 있음 = 무대가 목록만 그린다)", () => {

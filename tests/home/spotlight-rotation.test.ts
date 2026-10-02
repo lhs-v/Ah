@@ -9,7 +9,7 @@ import {
   FADE_IN_MS, FADE_OUT_MS,
   FEEDBACK_NOTE_MS,
   stepIndex, chainStep, isPaused, startsPlaying, liveMode, progressOf, takeUnseen, seenPlan,
-  deckOnWrap, dropCard, restoreCard, feedbackNote, cardHref, toneColor, timeLabel,
+  deckOnWrap, dropCard, restoreCard, stageEmpty, feedbackNote, cardHref, toneColor, timeLabel,
 } from "@/app/home/spotlight-rotation";
 
 const RUN = { playing: true, hover: false, focusVisible: false, hidden: false, fading: false, menuOpen: false };
@@ -192,6 +192,15 @@ describe("restoreCard — 그만 보기가 저장되지 못했을 때 되돌린�
     const d = ids2(["a", "c"]);
     expect(restoreCard(d, 0, { id: "c" })).toEqual({ deck: d, index: 1 });
     expect(restoreCard(d, 0, { id: "c" }).deck).toBe(d);
+  });
+});
+
+describe("stageEmpty — 그만 보기로 덱·목록이 다 빠졌다(무대가 그릴 것이 없다 → 서버에 다시 그리게)", () => {
+  it("덱과 목록이 모두 비어야 참 — 하나라도 남으면 무대가 그린다", () => {
+    expect(stageEmpty([], [])).toBe(true);
+    expect(stageEmpty([], ids2(["a"]))).toBe(false); // 덱만 비면 목록만 그린다
+    expect(stageEmpty(ids2(["a"]), [])).toBe(false);
+    expect(stageEmpty(ids2(["a"]), ids2(["a"]))).toBe(false);
   });
 });
 
