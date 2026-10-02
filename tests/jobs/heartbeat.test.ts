@@ -40,6 +40,14 @@ describe("heartbeat 표 — 한 행(id 'default')", () => {
     await markDaemonTick(db, sec(30));
     expect(await loadHeartbeat(db)).toEqual({ startedAt: sec(30), tickAt: sec(30) });
   });
+
+  it("늦게 도착한 옛 틱은 tick_at을 뒤로 돌리지 않는다(쓰기가 역순으로 끝나도 맥박은 전진만)", async () => {
+    const db = await createTestDb();
+    await markDaemonStart(db, T0);
+    await markDaemonTick(db, sec(60));
+    await markDaemonTick(db, sec(30));
+    expect(await loadHeartbeat(db)).toEqual({ startedAt: T0, tickAt: sec(60) });
+  });
 });
 
 describe("tickStale — 잠금은 쥐었는데 틱이 안전망 주기의 3배를 넘게 멎었나", () => {
@@ -59,11 +67,13 @@ describe("tickStale — 잠금은 쥐었는데 틱이 안전망 주기의 3배�
 });
 
 describe("createTickBeat — 쓰기 실패가 데몬을 죽이지 않고, 로그는 첫 실패와 복구만", () => {
+  const noop = async () => {};
+
   it("실패를 삼킨다 · 연속 실패는 한 줄 · 복구 한 줄 · 다시 실패하면 다시 한 줄", async () => {
     const logs: string[] = [];
     let fail = true;
     let calls = 0;
-    const beat = createTickBeat(async () => { calls++; if (fail) throw new Error("db down"); }, (m) => logs.push(m));
+    const { beat } = createTickBeat({ start: noop, tick: async () => { calls++; if (fail) throw new Error("db down"); } }, (m) => logs.push(m));
     await beat();
     await beat();
     await beat();
@@ -81,9 +91,61 @@ describe("createTickBeat — 쓰기 실패가 데몬을 죽이지 않고, 로그
 
   it("성공만 이어지면 아무것도 적지 않는다", async () => {
     const logs: string[] = [];
-    const beat = createTickBeat(async () => {}, (m) => logs.push(m));
-    await beat();
-    await beat();
+    const hb = createTickBeat({ start: noop, tick: noop }, (m) => logs.push(m));
+    await hb.start();
+    await hb.beat();
+    await hb.beat();
     expect(logs).toEqual([]);
+  });
+
+  it("앞 쓰기가 안 끝났으면 이번 틱은 건너뛴다(재진입 없음 — 느린 DB에서 쓰기가 쌓이지 않게)", async () => {
+    let release!: () => void;
+    let calls = 0;
+    const hb = createTickBeat({ start: noop, tick: () => { calls++; return new Promise<void>((r) => { release = r; }); } }, () => {});
+    const first = hb.beat();
+    await hb.beat(); // 첫 쓰기가 매달린 동안 — 건너뛴다(곧바로 돌아온다)
+    expect(calls).toBe(1);
+    release();
+    await first;
+    const third = hb.beat(); // 끝난 뒤에는 다시 쓴다
+    expect(calls).toBe(2);
+    release();
+    await third;
+  });
+
+  it("기동 쓰기가 실패하면 던지지 않고, 성공할 때까지 틱 대신 기동 쓰기를 한다(옛 데몬의 started_at이 남지 않게)", async () => {
+    const logs: string[] = [];
+    const order: string[] = [];
+    let startFails = 2;
+    const hb = createTickBeat({
+      start: async () => { order.push("start"); if (startFails-- > 0) throw new Error("db down"); },
+      tick: async () => { order.push("tick"); },
+    }, (m) => logs.push(m));
+    await hb.start(); // 실패 1 — 삼킨다
+    await hb.beat();  // 실패 2 — 여전히 기동 쓰기를 빚진다
+    await hb.beat();  // 성공 — 기동 쓰기로 갚았다
+    await hb.beat();  // 이제부터 틱
+    expect(order).toEqual(["start", "start", "start", "tick"]);
+    expect(logs).toHaveLength(2); // 첫 실패 · 복구
+    expect(logs[0]).toContain("db down");
+  });
+
+  it("PGlite 끝에서 끝: 옛 데몬 행이 남은 채 기동 쓰기가 실패해도 첫 성공 틱이 started_at을 새로 쓴다", async () => {
+    const db = await createTestDb();
+    await markDaemonStart(db, T0); // 옛 데몬
+    let at = sec(600);
+    let down = true;
+    const hb = createTickBeat({
+      start: async () => { if (down) throw new Error("db down"); await markDaemonStart(db, at); },
+      tick: () => markDaemonTick(db, at),
+    }, () => {});
+    await hb.start();
+    down = false;
+    at = sec(630);
+    await hb.beat();
+    expect(await loadHeartbeat(db)).toEqual({ startedAt: sec(630), tickAt: sec(630) });
+    at = sec(660);
+    await hb.beat();
+    expect(await loadHeartbeat(db)).toEqual({ startedAt: sec(630), tickAt: sec(660) });
   });
 });

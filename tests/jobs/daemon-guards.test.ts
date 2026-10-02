@@ -3,6 +3,8 @@
  * (그 파일의 판정 본체는 잡 스케줄러로 대체돼 T9가 지운다). 배선(잠금·LISTEN·타이머)은 코디네이터 실측이고
  * 여기는 판정·타이머 손잡이만 가짜 타이머로 못박는다.
  */
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NOTE_RUNNER_SAFETY_POLL_MS } from "@/db/schema";
 import { startSafetyPoll, lockHealth, makeSafetyTick } from "@/jobs/daemon-guards";
@@ -58,7 +60,7 @@ describe("makeSafetyTick — 안전망 한 번 = 잠금 점검 → 틱 기록 �
     const order: string[] = [];
     const tick = makeSafetyTick({
       checkLock: async () => { order.push("lock"); },
-      beat: createTickBeat(async () => { order.push("beat"); }, () => {}),
+      beat: createTickBeat({ start: async () => {}, tick: async () => { order.push("beat"); } }, () => {}).beat,
       pump: async () => { order.push("pump"); },
     });
     const poll = startSafetyPoll(() => { void tick(); }, NOTE_RUNNER_SAFETY_POLL_MS);
@@ -72,7 +74,7 @@ describe("makeSafetyTick — 안전망 한 번 = 잠금 점검 → 틱 기록 �
     const pump = vi.fn(async () => {});
     const tick = makeSafetyTick({
       checkLock: async () => {},
-      beat: createTickBeat(async () => { throw new Error("db down"); }, (m) => logs.push(m)),
+      beat: createTickBeat({ start: async () => {}, tick: async () => { throw new Error("db down"); } }, (m) => logs.push(m)).beat,
       pump,
     });
     const poll = startSafetyPoll(() => { void tick(); }, NOTE_RUNNER_SAFETY_POLL_MS);
@@ -87,7 +89,7 @@ describe("makeSafetyTick — 안전망 한 번 = 잠금 점검 → 틱 기록 �
     let busy = false;
     const tick = makeSafetyTick({
       checkLock: async () => {},
-      beat: createTickBeat(async () => { beats++; }, () => {}),
+      beat: createTickBeat({ start: async () => {}, tick: async () => { beats++; } }, () => {}).beat,
       // 데몬 pump처럼: 이미 도는 중이면 곧바로 돌아가고, 첫 판은 긴 LLM 호출로 묶여 있다
       pump: async () => { if (busy) return; busy = true; await new Promise(() => {}); },
     });
@@ -95,6 +97,19 @@ describe("makeSafetyTick — 안전망 한 번 = 잠금 점검 → 틱 기록 �
     await vi.advanceTimersByTimeAsync(NOTE_RUNNER_SAFETY_POLL_MS * 3);
     expect(beats).toBe(3);
     poll.stop();
+  });
+});
+
+describe("scripts/note-run.ts 배선 순서(소스 구조 — import하면 데몬이 도는 파일이라 실행으로는 못 닿는다)", () => {
+  const src = fs.readFileSync(path.join(process.cwd(), "scripts/note-run.ts"), "utf8");
+
+  it("안전망(startSafetyPoll)을 기동 만회 pump보다 먼저 건다 — 백로그가 긴 첫 판 동안에도 틱이 찍힌다", () => {
+    const poll = src.indexOf("poll = startSafetyPoll("); // 주석 속 낱말이 아니라 호출 자리
+    const firstPump = src.indexOf("await pump(");
+    expect(poll).toBeGreaterThan(0);
+    expect(firstPump).toBeGreaterThan(0);
+    expect(src.indexOf("await pump(", firstPump + 1)).toBe(-1); // 기동 만회 pump는 하나뿐
+    expect(poll).toBeLessThan(firstPump);
   });
 });
 
