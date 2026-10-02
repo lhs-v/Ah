@@ -8,7 +8,9 @@ import { describe, it, expect } from "vitest";
 import {
   GOLDEN, SCALE, FS, GAP, BAND_VH, FEED_MAX, TRIAGE_INLINE_MAX,
   DROPZONE_MIN_H, BUTTON_H, CONTENT_MAX_W, COL_MIN_W, GRID_WEEKS, GRID_CELL, GRID_CELL_GAP,
-  CHIP_MIN_H, TWO_COL_MIN_W, BANNER_MAX_LINES, LIST_ROW_H, LIST_TIME_W,
+  CHIP_MIN_H, TWO_COL_MIN_W, BANNER_MAX_LINES, LIST_ROW_H, LIST_TIME_W, RADIUS,
+  SPOTLIGHT_H, PENDING_ROW_H, PENDING_COUNT_W, CTRL, ALERT_H,
+  BAR_W, PROGRESS_H, TAG_RADIUS, DOT_D, ROW_BAR_ALPHA, PROGRESS_ALPHA,
 } from "@/app/home/home-scale";
 
 describe("home-scale — §2 비율 표", () => {
@@ -83,5 +85,39 @@ describe("home-scale — §2 비율 표", () => {
     expect(FS[0] * 1.4 * 2).toBeLessThan(LIST_ROW_H);
     expect(LIST_ROW_H % 4).toBe(0);
     expect(LIST_TIME_W % 4).toBe(0);
+  });
+});
+
+// 2026-10-02 홈 재설계(스포트라이트 모듈) 스펙 §5 — 시안 D의 치수. 값은 스펙 표 그대로, 관계는 Fitts·WCAG·8pt 그리드.
+// (목록 행 LIST_ROW_H·시각 칸 LIST_TIME_W는 위 "목록 행" it가 본다 — /spotlight 표와 같이 Task 8이 먼저 넣었다.)
+describe("home-scale — 시안 D(2026-10-02 스펙 §5)", () => {
+  it("스포트라이트 168 · 판단 대기 행 40(수 칸 40) · 조작 28 · 경보 40", () => {
+    expect(SPOTLIGHT_H).toBe(168);
+    expect(PENDING_ROW_H).toBe(40);
+    expect(PENDING_COUNT_W).toBe(40);
+    expect(CTRL).toBe(28);
+    expect(ALERT_H).toBe(40);
+  });
+
+  it("판단 대기 행·경보 줄은 주 버튼과 같은 표적 높이(Fitts) · 조작 버튼은 WCAG 2.5.8의 24px 이상", () => {
+    expect(PENDING_ROW_H).toBe(BUTTON_H);
+    expect(ALERT_H).toBe(BUTTON_H);
+    expect(CTRL).toBeGreaterThanOrEqual(24);
+  });
+
+  it("새 배치 치수도 8pt 그리드(4의 배수)", () => {
+    for (const v of [SPOTLIGHT_H, LIST_ROW_H, LIST_TIME_W, PENDING_ROW_H, PENDING_COUNT_W, CTRL, ALERT_H]) {
+      expect(v % 4).toBe(0);
+    }
+  });
+
+  it("가는 선과 표 밖 값 — 막대 3 · 진행 2 · 태그 모서리 = RADIUS의 절반 · 점 8 · 막대 불투명도 0.6 > 진행 0.4", () => {
+    expect(BAR_W).toBe(3);
+    expect(PROGRESS_H).toBe(2);
+    expect(TAG_RADIUS).toBe(RADIUS / 2);
+    expect(DOT_D).toBe(8);
+    expect(ROW_BAR_ALPHA).toBe(0.6);
+    expect(PROGRESS_ALPHA).toBe(0.4);
+    expect(PROGRESS_ALPHA).toBeLessThan(ROW_BAR_ALPHA);
   });
 });

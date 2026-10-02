@@ -109,8 +109,11 @@ describe("spotlight-table 클라 번들 규율", () => {
   it("접힌 행의 점수 버튼은 없는 id를 aria-controls로 가리키지 않는다(펼쳤을 때만)", () => {
     expect(read("src/app/spotlight/spotlight-table.tsx")).toContain("aria-controls={open ? panelId : undefined}");
   });
-  it("Task 11 표지 — 로컬 막대 상수 자리에 home-scale 교체 주석", () => {
-    expect(read("src/app/spotlight/spotlight-table.tsx")).toContain("// Task 11: home-scale의 BAR_W·ROW_BAR_ALPHA로 교체");
+  it("앵커 막대 폭·불투명도는 home-scale 한 벌(BAR_W·ROW_BAR_ALPHA) — 홈 목록 행과 같은 값, 로컬 상수 없음", () => {
+    const t = read("src/app/spotlight/spotlight-table.tsx");
+    expect(t).toMatch(/import \{[^}]*\bBAR_W\b[^}]*\bROW_BAR_ALPHA\b[^}]*\} from "@\/app\/home\/home-scale"/);
+    expect(t).not.toMatch(/const (BAR_W|BAR_OPACITY)\b/);
+    expect(t).not.toContain("Task 11:");
   });
 });
 

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { apiCall, type EntityApiResult } from "@/app/api-call";
 import { fmtRecent } from "@/app/format-time";
 import { withFrom } from "@/app/nav-back";
-import { CHIP_MIN_H, FS, FS_BADGE, GAP, LIST_ROW_H, LIST_TIME_W, RADIUS } from "@/app/home/home-scale";
+import { BAR_W, CHIP_MIN_H, FS, FS_BADGE, GAP, LIST_ROW_H, LIST_TIME_W, RADIUS, ROW_BAR_ALPHA } from "@/app/home/home-scale";
 import { RESIDUAL_HUE } from "@/anchors/palette";
 import { isUuid } from "@/lib/uuid";
 import type { CardFactors, CardView, LiveFactors } from "@/spotlight/types";
@@ -78,11 +78,6 @@ export function factorLine(r: Pick<SpotlightRow, "factors" | "baseScore" | "live
   const join = (ts: Term[]) => ts.map((x) => `${x.label} ${fmtFactor(x.value)}`).join(" × ");
   return { base: `${join(t.base)} = 기본 ${fmtScore(t.baseScore)}`, live: `× ${join(t.live)} = ${fmtScore(t.score)}` };
 }
-
-/** 앵커 막대 폭(스펙 §5 요소 4·11 "왼쪽 3px")과 불투명도(기본 0.6 · 지금 가리킨 행은 1.0 — 홈 목록의 "떠 있는 행"과 같은 문법). */
-// Task 11: home-scale의 BAR_W·ROW_BAR_ALPHA로 교체
-const BAR_W = 3;
-const BAR_OPACITY = 0.6;
 
 const btn: React.CSSProperties = {
   fontSize: FS_BADGE, minHeight: CHIP_MIN_H, padding: `0 ${GAP.inner}px`, borderRadius: RADIUS,
@@ -181,7 +176,8 @@ function CardRow(props: {
   return (
     <li id={v.id} style={{ borderBottom: "1px solid var(--border)", background: target ? "var(--surface)" : undefined }}>
       <div style={{ display: "flex", alignItems: "stretch", height: LIST_ROW_H, boxSizing: "border-box", minWidth: 0 }}>
-        <span aria-hidden style={{ width: BAR_W, flex: "0 0 auto", background: v.anchor?.hue ?? RESIDUAL_HUE, opacity: target ? 1 : BAR_OPACITY }} />
+        {/* 앵커 막대(스펙 §5 요소 4·11) — 기본 ROW_BAR_ALPHA, #로 가리킨 행은 1.0(홈 목록의 "떠 있는 행"과 같은 문법). */}
+        <span aria-hidden style={{ width: BAR_W, flex: "0 0 auto", background: v.anchor?.hue ?? RESIDUAL_HUE, opacity: target ? 1 : ROW_BAR_ALPHA }} />
         <Link
           href={withFrom(v.href, "/spotlight")}
           style={{
