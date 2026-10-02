@@ -12,14 +12,16 @@ import { withFrom } from "@/app/nav-back";
 import { tKo } from "@/app/terms";
 import { ALERT_H, BAR_W, FS, GAP, RADIUS } from "./home-scale";
 
-/** 링크 낱말 = 목적지 이름(정보 향기). 로더가 주는 목적지는 둘(스펙 §6 표) — 모르는 경로가 와도 줄은 선다. */
+/** 링크 낱말 = 목적지 이름(정보 향기). 로더가 주는 목적지는 둘(스펙 §6 표) — 모르는 경로가 와도 줄은 선다.
+ *  모르는 경로는 운영 화면 어딘가이므로 상위 이름("운영 상태")으로 — "자세히"는 목적지를 말하지 않는다(terms 한 벌). */
+const STATUS_LABEL = `${tKo("status")} →`;
 const LINK_LABEL: Record<string, string> = {
   "/status/jobs": `${tKo("jobs")} →`,
-  "/status": `${tKo("status")} →`,
+  "/status": STATUS_LABEL,
 };
 
 export function alertLinkLabel(href: string): string {
-  return LINK_LABEL[href.split(/[?#]/)[0]] ?? "자세히 →";
+  return LINK_LABEL[href.split(/[?#]/)[0]] ?? STATUS_LABEL;
 }
 
 export default function AlertRow({ alert }: { alert: HomeAlert | null }) {

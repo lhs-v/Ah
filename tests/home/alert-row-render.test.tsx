@@ -47,6 +47,7 @@ describe("AlertRow", () => {
     expect(alertLinkLabel("/status/jobs")).toBe("잡 관리 →");
     expect(alertLinkLabel("/status")).toBe("운영 상태 →");
     expect(alertLinkLabel("/status?tab=x")).toBe("운영 상태 →");
-    expect(alertLinkLabel("/elsewhere")).toBe("자세히 →");
+    // 모르는 경로는 운영 상태 낱말로(terms 한 벌 — "자세히"는 목적지를 말하지 않는다, 리뷰 M11)
+    expect(alertLinkLabel("/elsewhere")).toBe("운영 상태 →");
   });
 });

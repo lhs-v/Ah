@@ -11,6 +11,7 @@
  *   회전   장당 card.dwellMs(서버 dwellMs — 글자 수로 6~12초). 진행 막대는 ref로 폭만 바꾼다(프레임마다 렌더하지 않게).
  *   멈춤   마우스 올림 · 키보드 포커스(:focus-visible) · 탭 숨김 · 페이드 중 · ⋯ 메뉴 열림. 이전·다음으로 넘기면 자동 전환이 꺼지고
  *          재생 버튼으로 다시 켠다. 줄인 움직임 · 단일 열(TWO_COL_MIN_W 미만) · 1장은 처음부터 정지.
+ *   넘기기 페이드(75ms) 안에 이어 누른 넘기기는 대기 목표(ref)에서 이어서 센다(chainStep — 연속 "다음"이 한 칸에 멈추지 않게).
  *   덱 끝  마지막 장의 노출 기록이 나간 뒤(po:nolog면 같은 문턱 뒤) 다음 덱을 미리 받아 두고(GET /api/spotlight/deck → { deck }),
  *          한 바퀴 돌아 첫 장으로 갈 때 바꾼다 — 기록보다 먼저 받으면 서버가 그 장을 안 본 카드로 채점해 다음 덱 첫 장으로 다시
  *          준다(리뷰 I1). 바꿀 때 이 방문에 그만 보기 한 카드는 거르고, 첫 장이 방금 본 카드면 뒤로 돌린다(deckOnWrap).
@@ -18,18 +19,22 @@
  *   기록   노출 = 탭이 보이는 상태로 SEEN_MIN_MS(2초 — 방문 비콘과 같은 문턱, R6) · 한 방문에 카드당 한 번 ·
  *          클릭 = 대상 링크·목록 행 · 조절 = ⋯ 메뉴. po:nolog 창(no-log.ts — R7)이면 노출·클릭을 보내지 않는다.
  *          조절은 사람이 누른 명시 행동이라 보낸다(feedback은 application/json만 받는다 → apiCall).
+ *   결과   조절의 성패를 그 카드의 메타 줄 자리에 FEEDBACK_NOTE_MS 동안 한 줄(feedbackNote — 확인 --muted · 실패 --err).
+ *          그만 보기는 바로 빼고(낙관) 실패하면 되돌린다(restoreCard). 덜 보기는 확인 문구를 보인 뒤 다음 카드로.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CardView } from "@/spotlight/types";
 import { apiCall } from "@/app/api-call";
 import { noLogSet } from "@/app/no-log";
+import { tKo } from "@/app/terms";
 import { SEEN_MIN_MS } from "@/spotlight/kinds";
 import { GAP, TWO_COL_MIN_W } from "./home-scale";
 import SpotlightCard from "./spotlight-card";
 import SpotlightList from "./spotlight-list";
 import {
-  FADE_OUT_MS, deckOnWrap, dropCard, isPaused, liveMode, progressOf, seenPlan, startsPlaying, stepIndex, takeUnseen,
-  type FeedbackAction,
+  FADE_OUT_MS, FEEDBACK_NOTE_MS, chainStep, deckOnWrap, dropCard, feedbackNote, isPaused, liveMode, progressOf, restoreCard,
+  seenPlan, startsPlaying, takeUnseen,
+  type FeedbackAction, type FeedbackNote, type PendingStep,
 } from "./spotlight-rotation";
 
 const DECK_URL = "/api/spotlight/deck";
@@ -38,16 +43,20 @@ const CLICK_URL = "/api/spotlight/click";
 const FEEDBACK_URL = "/api/spotlight/feedback";
 
 /** 클릭 기록 — 링크 이동을 막지 않는다. 바깥 주소(전체 페이지 이동)에서도 요청이 살아남게 sendBeacon(JSON Blob — click
- *  라우트는 req.json()으로 읽는다, R10)을 먼저 쓰고, 못 쓰면 apiCall을 기다리지 않고 던진다(앱 안 이동은 페이지가 남아
- *  끝까지 간다). */
+ *  라우트는 req.json()으로 읽는다, R10)을 먼저 쓰고, 못 쓰면(없음 · false = 큐가 참 · 던짐 = 막힌 환경) apiCall을 기다리지
+ *  않고 던진다(앱 안 이동은 페이지가 남아 끝까지 간다). 이 함수가 던지면 링크의 onClick이 깨진다 — 삼킨다. */
 function sendClick(cardId: string): void {
   const body = JSON.stringify({ cardId });
-  if (
-    typeof navigator !== "undefined" &&
-    typeof navigator.sendBeacon === "function" &&
-    navigator.sendBeacon(CLICK_URL, new Blob([body], { type: "application/json" }))
-  ) {
-    return;
+  try {
+    if (
+      typeof navigator !== "undefined" &&
+      typeof navigator.sendBeacon === "function" &&
+      navigator.sendBeacon(CLICK_URL, new Blob([body], { type: "application/json" }))
+    ) {
+      return;
+    }
+  } catch {
+    // 아래 폴백으로 — 기록 한 건 때문에 이동을 막지 않는다
   }
   void apiCall(CLICK_URL, "POST", { cardId });
 }
@@ -65,6 +74,8 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
   const [reduced, setReduced] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [now, setNow] = useState<number | null>(null);
+  // 조절 결과 한 줄 — 어느 카드의 것인가로 쥔다(카드가 바뀌면 저절로 안 보인다).
+  const [note, setNote] = useState<(FeedbackNote & { cardId: string }) | null>(null);
 
   const elapsedRef = useRef(0);
   const progressRef = useRef<HTMLDivElement>(null);
@@ -75,6 +86,9 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
   // 이 방문에 그만 보기 한 카드 — 미리 받아 둔 덱·다음 덱에서 거른다(리뷰 I2 — 서버 닫기보다 먼저 받은 덱에 남아 있을 수 있다).
   const hiddenRef = useRef(new Set<string>());
   const fadeTimerRef = useRef<number | undefined>(undefined);
+  // 페이드 중 대기하는 넘기기 목표(chainStep) — 타이머가 끝날 때 이 값으로 간다.
+  const pendingRef = useRef<PendingStep | null>(null);
+  const noteTimerRef = useRef<number | undefined>(undefined);
   const initialSizeRef = useRef(initialDeck.length);
 
   const size = deck.length;
@@ -83,6 +97,12 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
   const cardId = card?.id ?? null;
   const dwell = card?.dwellMs ?? 0;
   const paused = isPaused({ playing, hover, focusVisible, hidden, fading: fade === "out", menuOpen });
+
+  // 늦게 끝나는 요청·타이머(조절 응답 · 결과 문구 뒤 넘기기)가 그때의 덱·자리를 읽는 창구.
+  const latestRef = useRef({ deck, at, cardId });
+  useEffect(() => {
+    latestRef.current = { deck, at, cardId };
+  });
 
   // 마운트: 환경 판정 + 탭 가시성 + 상대 시각 기준.
   useEffect(() => {
@@ -97,6 +117,7 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
       window.clearTimeout(fadeTimerRef.current);
+      window.clearTimeout(noteTimerRef.current);
     };
   }, []);
 
@@ -105,21 +126,38 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
     if (progressRef.current) progressRef.current.style.width = "0%";
   };
 
-  /** 한 칸 넘긴다. manual(이전·다음 버튼·화살표)이면 자동 전환을 끈다(스펙 §4 — 재생 버튼으로 다시 켠다). */
+  /** 진행 중인 페이드와 대기 목표를 버린다 — 늦게 도는 전환이 바뀐 덱의 자리를 옛 덱 기준으로 덮어쓰지 않게. */
+  const cancelFade = () => {
+    window.clearTimeout(fadeTimerRef.current);
+    fadeTimerRef.current = undefined;
+    pendingRef.current = null;
+    setFade("in");
+  };
+
+  /** 한 칸 넘긴다. manual(이전·다음 버튼·화살표)이면 자동 전환을 끈다(스펙 §4 — 재생 버튼으로 다시 켠다).
+   *  페이드 중에 또 누르면 대기 목표만 옮기고 타이머는 다시 걸지 않는다 — 끝나는 순간 그 목표로 간다(길게 눌러도 진행). */
   const go = useCallback(
     (delta: 1 | -1, manual: boolean) => {
       if (size < 2) return;
       if (manual) setPlaying(false);
       resetProgress();
-      const step = stepIndex(at, delta, size);
+      pendingRef.current = chainStep(pendingRef.current, at, delta, size);
       const apply = () => {
+        fadeTimerRef.current = undefined;
+        const step = pendingRef.current;
+        pendingRef.current = null;
+        if (!step) return;
+        let target = step.index;
         if (step.wrapped) {
           const next = deckOnWrap(deck, nextDeckRef.current, { lastShownId: deck[at]?.id ?? null, hidden: hiddenRef.current });
           nextDeckRef.current = null; // 쓴 덱이든 버린 덱이든 다음 바퀴 끝에서 다시 받는다
           deckGenRef.current += 1;
-          if (next !== deck) setDeck(next);
+          if (next !== deck) {
+            setDeck(next);
+            target %= next.length;
+          }
         }
-        setIndex(step.index);
+        setIndex(target);
         setNow(Date.now()); // 상대 시각("N분 전")이 오래 띄운 탭에서 낡지 않게 장마다 기준을 새로
         setFade("in");
       };
@@ -129,11 +167,14 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
         return;
       }
       setFade("out");
-      window.clearTimeout(fadeTimerRef.current);
-      fadeTimerRef.current = window.setTimeout(apply, FADE_OUT_MS);
+      if (fadeTimerRef.current === undefined) fadeTimerRef.current = window.setTimeout(apply, FADE_OUT_MS);
     },
     [at, deck, reduced, size],
   );
+  const goRef = useRef(go);
+  useEffect(() => {
+    goRef.current = go;
+  });
 
   // 시계 — 멈추면 elapsed가 그 자리에 선다(벗어나면 이어서). 페이드가 끝나면 paused가 풀려 새 카드의 시계가 0부터 돈다.
   useEffect(() => {
@@ -181,14 +222,25 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
     if (!noLogSet()) sendClick(id);
   }, []);
 
+  /** 조절 결과 한 줄을 그 카드의 메타 줄 자리에 FEEDBACK_NOTE_MS 동안 — 끝나면 지우고 after(덜 보기의 다음 카드)를 한다. */
+  const showNote = useCallback((id: string, n: FeedbackNote, after?: () => void) => {
+    window.clearTimeout(noteTimerRef.current);
+    setNote({ ...n, cardId: id });
+    noteTimerRef.current = window.setTimeout(() => {
+      setNote(null);
+      after?.();
+    }, FEEDBACK_NOTE_MS);
+  }, []);
+
   const onFeedback = useCallback(
     (id: string, action: FeedbackAction) => {
-      void apiCall(FEEDBACK_URL, "POST", { cardId: id, action });
+      const saved = apiCall(FEEDBACK_URL, "POST", { cardId: id, action });
       if (action === "dismiss") {
         // 그만 보기 — 이 방문의 덱과 목록에서 바로 뺀다(서버는 dismissed로 닫아 다음 덱에도 없다).
-        // 진행 중이던 페이드가 있으면 버린다 — 늦게 도는 전환이 뺀 뒤의 자리를 옛 덱 기준으로 덮어쓰지 않게.
-        window.clearTimeout(fadeTimerRef.current);
-        setFade("in");
+        const removed = deck.find((c) => c.id === id);
+        const feedAt = feed.findIndex((c) => c.id === id);
+        const feedItem = feedAt >= 0 ? feed[feedAt] : undefined;
+        cancelFade();
         hiddenRef.current.add(id);
         if (nextDeckRef.current) nextDeckRef.current = nextDeckRef.current.filter((c) => c.id !== id);
         const next = dropCard(deck, at, id);
@@ -196,12 +248,35 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
         setDeck(next.deck);
         setIndex(next.index);
         setFeed((f) => f.filter((c) => c.id !== id));
-      } else if (action === "less") {
-        go(1, false); // 덜 보기 — 지금 카드를 더 붙잡지 않는다. 자동 전환 상태는 건드리지 않는다
+        void saved.then((r) => {
+          if (r.ok || !removed) return;
+          // 저장되지 못했다 — 지금 자리에 되돌려 그 카드를 보이고 메타 줄에 실패 문구를 띄운다(목록은 원래 자리로).
+          hiddenRef.current.delete(id);
+          const back = restoreCard(latestRef.current.deck, latestRef.current.at, removed);
+          cancelFade();
+          resetProgress();
+          setDeck(back.deck);
+          setIndex(back.index);
+          if (feedItem) setFeed((f) => restoreCard(f, feedAt, feedItem).deck);
+          const n = feedbackNote(action, false);
+          if (n) showNote(id, n);
+        });
+        return;
       }
-      // 더 보기 — 지금 카드를 그대로 둔다(배수는 다음 덱부터 효력)
+      // 덜·더 보기 — 결과를 그 카드에 한 줄. 덜 보기가 저장되면 그 문구를 보인 뒤 다음 카드로(지금 카드를 더 붙잡지 않는다 —
+      // 그 사이 카드가 이미 바뀌었으면 한 칸 더 넘기지 않는다). 자동 전환 상태는 건드리지 않는다. 더 보기의 배수는 다음 덱부터.
+      void saved.then((r) => {
+        const n = feedbackNote(action, r.ok);
+        if (!n) return;
+        const after = action === "less" && r.ok
+          ? () => {
+              if (latestRef.current.cardId === id) goRef.current(1, false);
+            }
+          : undefined;
+        showNote(id, n, after);
+      });
     },
-    [at, deck, go],
+    [at, deck, feed, showNote],
   );
 
   const togglePlay = useCallback(() => {
@@ -211,20 +286,27 @@ export default function SpotlightStage({ deck: initialDeck, feed: initialFeed }:
   }, [playing]);
 
   if (card === null) {
-    // 덱이 비었다(처음부터 0장이면 page가 무대를 세우지 않는다 — 여기는 그만 보기로 다 뺀 경우). 목록이 남으면 목록만.
+    // 덱이 비었다 — 이 방문에 그만 보기로 덱을 다 뺀 경우다(의도된 경로). 스펙 §4의 "0장이면 그리지 않는다"는 첫 렌더 기준이라
+    // page는 덱·목록이 모두 빌 때만 무대를 세우지 않는다. 방문 도중 덱이 비었다고 목록까지 치우면 놓친 카드를 찾는 자리
+    // (요소 11)가 함께 사라지므로, 목록이 남으면 목록만 그린다.
     return feed.length > 0 ? <SpotlightList feed={feed} currentId={null} now={now} onOpen={onOpen} /> : null;
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner, minWidth: 0 }}>
+    // 캐러셀 표지(W3C APG Carousel) — 이름은 용어 표 한 벌(R9). 카드 = slide(SpotlightCard), 목록은 같은 덩어리의 짝.
+    <div
+      role="region" aria-roledescription="carousel" aria-label={tKo("spotlight")}
+      style={{ display: "flex", flexDirection: "column", gap: GAP.inner, minWidth: 0 }}
+    >
       <SpotlightCard
         card={card}
         index={at}
         total={size}
         now={now}
         playing={playing && size > 1}
-        live={liveMode(paused)}
+        live={liveMode({ playing: playing && size > 1, focusVisible })}
         fade={fade}
+        note={note && note.cardId === card.id ? { text: note.text, tone: note.tone } : null}
         progressRef={progressRef}
         onTogglePlay={togglePlay}
         onPrev={() => go(-1, true)}

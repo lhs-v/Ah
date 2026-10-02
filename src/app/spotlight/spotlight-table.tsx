@@ -195,7 +195,7 @@ function CardRow(props: {
             >
               {v.subject}
             </span>
-            <span title={when.abs} style={{ width: LIST_TIME_W, flex: "0 0 auto", textAlign: "right", fontSize: FS[0], ...muted, ...nums }}>
+            <span title={when.abs} style={{ width: LIST_TIME_W, flex: "0 0 auto", textAlign: "right", fontSize: FS[0], ...muted, ...nums, whiteSpace: "nowrap" }}>
               {when.text}
             </span>
           </span>

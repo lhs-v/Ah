@@ -72,8 +72,7 @@ describe("SpotlightList", () => {
 
   it("시각 칸은 폭 56 고정 · 아랫줄은 종류 낱말 + 변화 값 + 증감 색", () => {
     const r = rows(render(feed, null));
-    expect(r[0]).toContain("width:56px");
-    expect(r[0]).toContain("3시간 전");
+    expect(r[0]).toMatch(/width:56px;[^"]*white-space:nowrap[^"]*">3시간 전</); // 줄바꿈 없음(리뷰 M5)
     expect(r[1]).toContain("개념 병합 TRPO → PPO");
     expect(r[2]).toMatch(/color:var\(--err\)"> -3/);
   });

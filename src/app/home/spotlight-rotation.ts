@@ -19,12 +19,38 @@ export const FADE_OUT_MS = 75;
 /** ⋯ 메뉴의 조절 셋 — POST /api/spotlight/feedback의 action 중 홈이 보내는 것(restore는 /spotlight 페이지 몫). */
 export type FeedbackAction = "less" | "more" | "dismiss";
 
+/** 조절 결과 문구가 메타 줄 자리에 머무는 시간 — 한 줄을 읽을 만큼(노출 문턱 2초보다 길게). 덜 보기는 이 뒤에 다음 카드로. */
+export const FEEDBACK_NOTE_MS = 3000;
+/** 조절 결과 한 줄 — 새 색 없이 확인은 --muted, 실패는 --err. */
+export type FeedbackNote = { text: string; tone: "muted" | "err" };
+
+/** 조절 결과 문구(리뷰 M10). 그만 보기의 성공은 카드가 사라지는 것 자체가 결과라 문구가 없다.
+ *  실패는 셋 다 한 문장 — 무엇을 눌렀는지는 사람이 방금 했으니 알고, 필요한 것은 "저장되지 않았다"는 사실이다. */
+export function feedbackNote(action: FeedbackAction, ok: boolean): FeedbackNote | null {
+  if (!ok) return { text: "조절을 저장하지 못했습니다", tone: "err" };
+  if (action === "more") return { text: "이 종류를 더 자주 보여 줍니다", tone: "muted" };
+  if (action === "less") return { text: "이 종류를 덜 보여 줍니다", tone: "muted" };
+  return null;
+}
+
 /** 한 칸 앞/뒤. 앞으로 가다 마지막 장을 넘으면 첫 장 + wrapped(= 덱을 다 보여 줬다 → 다음 덱 차례).
  *  뒤로 도는 것은 덱 끝이 아니다. 1장 이하는 회전이 없다(스펙 §4). */
 export function stepIndex(index: number, delta: 1 | -1, size: number): { index: number; wrapped: boolean } {
   if (size <= 1) return { index: 0, wrapped: false };
   const raw = index + delta;
   return { index: ((raw % size) + size) % size, wrapped: delta === 1 && raw >= size };
+}
+
+/** 페이드 중 대기하는 넘기기 목표 — 무대가 ref로 쥔다. wrapped = 이 목표까지 가며 덱 끝을 넘었다(다음 덱 차례). */
+export type PendingStep = { index: number; wrapped: boolean };
+
+/** 페이드(FADE_OUT_MS) 안에 이어 누른 넘기기 — 대기 중인 목표에서 이어서 한 칸(리뷰 M7: 지금 자리에서 다시 세면 연속
+ *  "다음"이 한 칸만 넘어가고, 화살표 키를 길게 눌러도 제자리다). 덱 끝을 넘었다가 뒤로 되돌아오면 wrapped를 푼다. */
+export function chainStep(pending: PendingStep | null, at: number, delta: 1 | -1, size: number): PendingStep {
+  const from = pending ?? { index: at, wrapped: false };
+  const s = stepIndex(from.index, delta, size);
+  const back = delta === -1 && from.wrapped && from.index === 0;
+  return { index: s.index, wrapped: back ? false : from.wrapped || s.wrapped };
 }
 
 export type PauseState = {
@@ -44,9 +70,11 @@ export function startsPlaying(env: { reducedMotion: boolean; twoColumn: boolean;
   return !env.reducedMotion && env.twoColumn && env.deckSize > 1;
 }
 
-/** 회전 중엔 읽어 주지 않고(off), 멈추면 바뀐 카드를 읽어 준다(polite) — W3C APG Carousel. */
-export function liveMode(paused: boolean): "off" | "polite" {
-  return paused ? "polite" : "off";
+/** 자동 전환이 켜져 있고 키보드 포커스가 없으면 읽어 주지 않고(off), 꺼져 있거나 키보드 포커스가 카드 안에 있으면 바뀐
+ *  카드를 읽어 준다(polite) — W3C APG Carousel. 마우스 올림·페이드 같은 잠깐의 멈춤은 기준이 아니다(그것까지 따르면
+ *  aria-live가 hover·전환마다 깜빡인다 — 리뷰 M8). */
+export function liveMode(s: { playing: boolean; focusVisible: boolean }): "off" | "polite" {
+  return s.playing && !s.focusVisible ? "off" : "polite";
 }
 
 /** 진행 막대 비율 0~1. 장당 시간이 0 이하(잘못된 값)면 끝난 것으로 본다 — 멈춰 선 채 남지 않게. */
@@ -103,6 +131,15 @@ export function dropCard<T extends { id: string }>(deck: T[], index: number, id:
   if (next.length === 0) return { deck: next, index: 0 };
   const shifted = at < index ? index - 1 : index;
   return { deck: next, index: shifted % next.length };
+}
+
+/** 그만 보기가 저장되지 못했을 때 그 카드를 되돌린 덱과 가리킬 자리 — 지금 자리(덱 끝을 넘으면 끝)에 끼워 그 카드를
+ *  가리킨다(실패 문구를 그 카드의 메타 줄에 띄운다). 이미 있으면 덱은 그대로 두고 그 카드를 가리킨다. */
+export function restoreCard<T extends { id: string }>(deck: T[], index: number, card: T): { deck: T[]; index: number } {
+  const there = deck.findIndex((c) => c.id === card.id);
+  if (there >= 0) return { deck, index: there };
+  const at = Math.min(Math.max(0, index), deck.length);
+  return { deck: [...deck.slice(0, at), card, ...deck.slice(at)], index: at };
 }
 
 /** 카드 목적지 — 내부 경로면 홈을 복귀처로 싣는다(nav-back 규약, 홈의 다른 링크와 같다). 바깥 주소는 그대로.

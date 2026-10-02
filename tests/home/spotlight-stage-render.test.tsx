@@ -28,7 +28,13 @@ describe("SpotlightStage — 첫 화면", () => {
     expect(html).toContain('aria-label="카드 1 / 3"');
     expect(html).toContain('aria-live="off"');
     expect(html).toContain('aria-label="자동 전환 멈춤"');
-    expect(html.indexOf('aria-roledescription="slide"')).toBeLessThan(html.indexOf("서재 소식"));
+    expect(html.indexOf('aria-roledescription="slide"')).toBeLessThan(html.indexOf('<section aria-label="서재 소식"'));
+  });
+
+  it("무대 래퍼는 캐러셀 표지 — region · roledescription carousel · 이름은 terms의 spotlight(리뷰 M12)", () => {
+    const html = render([a, b, c], [b, a]);
+    expect(html).toMatch(/^<div role="region" aria-roledescription="carousel" aria-label="서재 소식"/);
+    expect(render([], [a])).not.toContain('aria-roledescription="carousel"');
   });
 
   it("목록은 지금 떠 있는 카드(첫 장)의 행을 표시한다", () => {

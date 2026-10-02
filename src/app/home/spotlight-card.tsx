@@ -24,7 +24,9 @@ import { withFrom } from "@/app/nav-back";
 import {
   BAR_W, CTRL, DOT_D, FS, FS_BADGE, GAP, PROGRESS_ALPHA, PROGRESS_H, RADIUS, SPOTLIGHT_H, TAG_RADIUS,
 } from "./home-scale";
-import { FADE_IN_MS, FADE_OUT_MS, cardHref, timeLabel, toneColor, type FeedbackAction } from "./spotlight-rotation";
+import {
+  FADE_IN_MS, FADE_OUT_MS, cardHref, timeLabel, toneColor, type FeedbackAction, type FeedbackNote,
+} from "./spotlight-rotation";
 
 /** ⋯ 메뉴(스펙 §5 끝) — 조절 셋은 POST /api/spotlight/feedback, 넷째는 점수 내역 페이지로 가는 링크. */
 const FEEDBACK_ITEMS: { action: FeedbackAction; label: string }[] = [
@@ -43,9 +45,11 @@ export type SpotlightCardProps = {
   now: number | null;
   /** 자동 전환이 켜져 있나 — 버튼 낱말·글리프가 따른다. */
   playing: boolean;
-  /** 회전 중 "off" · 멈추면 "polite"(APG Carousel). */
+  /** 자동 전환 중 "off" · 꺼져 있거나 키보드 포커스가 있으면 "polite"(APG Carousel — liveMode). */
   live: "off" | "polite";
   fade: "in" | "out";
+  /** 조절 결과 한 줄(feedbackNote) — 있으면 메타 줄 자리에 앵커·근거 대신 보인다. */
+  note?: FeedbackNote | null;
   /** 진행 막대의 채움 요소 — 무대가 프레임마다 폭만 바꾼다(렌더하지 않게). */
   progressRef?: Ref<HTMLDivElement>;
   onTogglePlay: () => void;
@@ -80,7 +84,7 @@ function metaText(card: CardView): string {
 }
 
 export default function SpotlightCard(props: SpotlightCardProps) {
-  const { card, index, total, now, playing, live, fade } = props;
+  const { card, index, total, now, playing, live, fade, note = null } = props;
   const menuId = useId();
   // 메뉴는 "어느 카드의 메뉴인가"로 쥔다 — 카드가 바뀌면 저절로 닫힌다. 카드를 key로 다시 세우면 닫히긴 하지만
   // "다음 카드" 버튼에 있던 키보드 포커스까지 잃는다.
@@ -226,7 +230,13 @@ export default function SpotlightCard(props: SpotlightCardProps) {
               <span style={{ border: "1px solid var(--border)", borderRadius: TAG_RADIUS, padding: `0 ${GAP.inner}px` }}>자동</span>
             )}
           </span>
-          <span title={when.title} style={{ flex: "0 0 auto", fontSize: FS[0], fontVariantNumeric: "tabular-nums" }}>
+          {/* 시각도 머리말 규격(11px · 자간 0.8 — 요소 5), 줄바꿈 없음("23시간 전"이 두 줄로 접히지 않게). */}
+          <span
+            title={when.title}
+            style={{
+              flex: "0 0 auto", fontSize: FS_BADGE, letterSpacing: 0.8, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap",
+            }}
+          >
             {when.text}
           </span>
         </div>
@@ -259,17 +269,23 @@ export default function SpotlightCard(props: SpotlightCardProps) {
         )}
 
         {/* 메타 줄(요소 8) — 막대의 색을 이름으로 다시 말하고, 근거 조각이 "왜 눈여겨볼 만한가"에 답한다.
-            조작 버튼과 같은 줄이라 높이를 버튼에 맞추고 오른쪽을 버튼 수만큼 비운다. 글자가 없어도 줄은 남는다(버튼 자리). */}
+            조작 버튼과 같은 줄이라 높이를 버튼에 맞추고 오른쪽을 버튼 묶음 폭 + GAP.inner만큼 비운다(말줄임표가 버튼에 붙지
+            않게). 글자가 없어도 줄은 남는다(버튼 자리).
+            조절 결과(note)는 이 자리에 몇 초 — 결과 칸(role=status)은 늘 두고 글자만 채운다(나중에 생긴 live 영역은 보조기기가
+            놓친다). 그동안 앵커·근거는 비킨다. */}
         <div
           style={{
             flexShrink: 0, marginTop: "auto", minHeight: CTRL, display: "flex", alignItems: "center", gap: GAP.inner,
-            fontSize: FS[0], color: "var(--muted)", minWidth: 0, paddingRight: CTRL * (rotating ? 4 : 1),
+            fontSize: FS[0], color: "var(--muted)", minWidth: 0, paddingRight: CTRL * (rotating ? 4 : 1) + GAP.inner,
           }}
         >
-          {card.anchor && (
+          {!note && card.anchor && (
             <span aria-hidden style={{ width: DOT_D, height: DOT_D, borderRadius: DOT_D / 2, background: card.anchor.hue, flex: "0 0 auto" }} />
           )}
-          {meta !== "" && <span style={oneLine}>{meta}</span>}
+          {!note && meta !== "" && <span style={oneLine}>{meta}</span>}
+          <span role="status" style={note ? { ...oneLine, color: note.tone === "err" ? "var(--err)" : "var(--muted)" } : undefined}>
+            {note?.text ?? ""}
+          </span>
         </div>
       </div>
 

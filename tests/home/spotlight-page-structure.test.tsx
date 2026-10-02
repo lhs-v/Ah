@@ -180,7 +180,7 @@ describe("SpotlightTable 렌더", () => {
     expect(html).toContain(`background:${hueForPosition(0)}`);
     expect(html).toContain(`href="${amp(withFrom("/papers/p1", "/spotlight"))}"`);
     expect(html).toContain("Attention Is All You Need");
-    expect(html).toContain("2일 전");
+    expect(html).toMatch(/width:56px;[^"]*white-space:nowrap[^"]*">2일 전</); // 시각 칸 줄바꿈 없음(리뷰 M5)
     // 아랫줄 = 종류 낱말 + 변화 값 + 증감(스펙 §5 요소 11 — 홈 목록 행과 같은 모양, 글리프·구분점 없음).
     expect(html).toContain(">인용 급증 100 → 180<");
     expect(html).not.toContain("↗");

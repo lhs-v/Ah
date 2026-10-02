@@ -28,11 +28,13 @@ const render = (p: Partial<SpotlightCardProps> = {}) =>
       <SpotlightCard {...base} {...p} />
     </AppRouterContext.Provider>,
   );
-/** 메타 줄 = 조작 버튼과 같은 줄을 비우는 padding-right가 붙은 div. 그 안의 글자만 본다. */
+/** 메타 줄 = 조작 버튼 묶음 폭 + GAP.inner만큼 padding-right가 붙은 div(1장 28+8 · 회전 112+8). 그 안의 글자만 본다. */
 const metaOf = (html: string) => {
-  const m = html.match(/<div style="[^"]*padding-right:(?:28|112)px[^"]*">([\s\S]*?)<\/div>/);
+  const m = html.match(/<div style="[^"]*padding-right:(?:36|120)px[^"]*">([\s\S]*?)<\/div>/);
   return m ? m[1] : null;
 };
+/** 비어 있는 결과 알림 자리(role=status) — 메타 줄에 늘 있다(나중에 채워진 글자를 보조기기가 읽게). */
+const EMPTY_STATUS = '<span role="status"></span>';
 
 describe("SpotlightCard — 구조 순서", () => {
   it("조작이 DOM 맨 앞(멈춤 → 이전 → 다음 → ⋯), 내용은 머리말 → 대상 → 변화 값 → 메타", () => {
@@ -85,8 +87,9 @@ describe("SpotlightCard — 접근성", () => {
     const html = render({ total: 1 });
     for (const gone of ["자동 전환", "이전 카드", "다음 카드", "data-spotlight-progress"]) expect(html).not.toContain(gone);
     expect(html).toContain('aria-label="카드 메뉴"');
-    expect(html).toContain("padding-right:28px");
-    expect(render()).toContain("padding-right:112px");
+    // 메타 글자의 오른쪽 여백 = 버튼 묶음 폭 + GAP.inner(말줄임표가 버튼에 붙지 않게 — 리뷰 M6)
+    expect(html).toContain("padding-right:36px");
+    expect(render()).toContain("padding-right:120px");
   });
 });
 
@@ -99,6 +102,11 @@ describe("SpotlightCard — 머리말 · 변화 값 · 막대", () => {
     expect(html).toContain("3시간 전");
     expect(html).toContain('title="10-02 09:00"');
     expect(render()).not.toContain(">자동</span>");
+  });
+
+  it("시각은 머리말 규격(11px · 자간 0.8) · 줄바꿈 없음(\"23시간 전\"이 접히지 않게 — 리뷰 M4·M5)", () => {
+    const html = render();
+    expect(html).toMatch(/<span title="10-02 09:00" style="[^"]*font-size:11px;letter-spacing:0.8px;[^"]*white-space:nowrap[^"]*">3시간 전<\/span>/);
   });
 
   it("마운트 전(now null)에는 시각을 비운다", () => {
@@ -148,6 +156,16 @@ describe("SpotlightCard — 메타 줄(R37·R40)", () => {
     expect(meta).not.toContain(" · ");
   });
 
+  it("조절 결과 문구는 메타 줄 자리에(role=status) — 확인은 --muted, 실패는 --err · 그동안 앵커·근거는 비킨다(리뷰 M10)", () => {
+    const ok = metaOf(render({ note: { text: "이 종류를 더 자주 보여 줍니다", tone: "muted" } }));
+    expect(ok).toMatch(/<span role="status" style="[^"]*color:var\(--muted\)[^"]*">이 종류를 더 자주 보여 줍니다<\/span>/);
+    expect(ok).not.toContain("Reinforcement Learning");
+    expect(ok).not.toContain("background:");
+    const fail = metaOf(render({ note: { text: "조절을 저장하지 못했습니다", tone: "err" } }));
+    expect(fail).toMatch(/<span role="status" style="[^"]*color:var\(--err\)[^"]*">조절을 저장하지 못했습니다<\/span>/);
+    expect(metaOf(render())).toContain(EMPTY_STATUS);
+  });
+
   it("근거 조각이 비면 앵커만 — 구분점만 남기지 않는다", () => {
     const meta = metaOf(render({ card: cardView({ reason: "" }) }));
     expect(meta).toContain(">Reinforcement Learning<");
@@ -156,7 +174,7 @@ describe("SpotlightCard — 메타 줄(R37·R40)", () => {
 
   it("앵커도 근거도 없으면 메타 글자 자리는 비고 조작 버튼만 남는다", () => {
     const html = render({ card: cardView({ anchor: null, reason: "" }) });
-    expect(metaOf(html)).toBe("");
+    expect(metaOf(html)).toBe(EMPTY_STATUS);
     expect(html).toContain('aria-label="카드 메뉴"');
   });
 });

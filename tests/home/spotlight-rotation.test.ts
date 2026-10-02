@@ -7,14 +7,16 @@
 import { describe, it, expect } from "vitest";
 import {
   FADE_IN_MS, FADE_OUT_MS,
-  stepIndex, isPaused, startsPlaying, liveMode, progressOf, takeUnseen, seenPlan,
-  deckOnWrap, dropCard, cardHref, toneColor, timeLabel,
+  FEEDBACK_NOTE_MS,
+  stepIndex, chainStep, isPaused, startsPlaying, liveMode, progressOf, takeUnseen, seenPlan,
+  deckOnWrap, dropCard, restoreCard, feedbackNote, cardHref, toneColor, timeLabel,
 } from "@/app/home/spotlight-rotation";
 
 const RUN = { playing: true, hover: false, focusVisible: false, hidden: false, fading: false, menuOpen: false };
 const NO_HIDDEN: ReadonlySet<string> = new Set();
 const deck = ["a", "b", "c", "d"].map((id) => ({ id }));
 const ids = (xs: { id: string }[]) => xs.map((x) => x.id);
+const ids2 = (xs: string[]) => xs.map((id) => ({ id }));
 
 describe("상수 — 스펙 §4", () => {
   it("페이드 들어올 때 150ms · 나갈 때 75ms", () => {
@@ -36,6 +38,22 @@ describe("stepIndex — 다음 인덱스와 덱 끝", () => {
   it("1장·0장은 회전이 없다(스펙 §4 — 후보 1장이면 회전 없음)", () => {
     expect(stepIndex(0, 1, 1)).toEqual({ index: 0, wrapped: false });
     expect(stepIndex(0, -1, 0)).toEqual({ index: 0, wrapped: false });
+  });
+});
+
+describe("chainStep — 페이드(75ms) 안에 이어 누른 넘기기", () => {
+  it("대기 중인 목표가 없으면 지금 자리에서 한 칸", () => {
+    expect(chainStep(null, 1, 1, 4)).toEqual({ index: 2, wrapped: false });
+  });
+  it("대기 중인 목표에서 이어서 넘긴다 — 연속 '다음'이 한 칸만 넘어가지 않게(리뷰 M7)", () => {
+    const one = chainStep(null, 1, 1, 4);
+    expect(chainStep(one, 1, 1, 4)).toEqual({ index: 3, wrapped: false });
+  });
+  it("덱 끝을 넘으면 wrapped가 남는다 · 되돌아와 경계를 다시 넘으면 풀린다", () => {
+    const over = chainStep(chainStep(null, 2, 1, 4), 2, 1, 4);
+    expect(over).toEqual({ index: 0, wrapped: true });
+    expect(chainStep(over, 2, 1, 4)).toEqual({ index: 1, wrapped: true });
+    expect(chainStep(over, 2, -1, 4)).toEqual({ index: 3, wrapped: false });
   });
 });
 
@@ -67,9 +85,10 @@ describe("startsPlaying — 처음부터 정지", () => {
 });
 
 describe("liveMode · progressOf", () => {
-  it("회전 중엔 off, 멈추면 polite(APG Carousel)", () => {
-    expect(liveMode(false)).toBe("off");
-    expect(liveMode(true)).toBe("polite");
+  it("자동 전환이 켜져 있고 키보드 포커스가 없으면 off, 꺼져 있거나 키보드 포커스가 있으면 polite(APG Carousel)", () => {
+    expect(liveMode({ playing: true, focusVisible: false })).toBe("off");
+    expect(liveMode({ playing: false, focusVisible: false })).toBe("polite");
+    expect(liveMode({ playing: true, focusVisible: true })).toBe("polite");
   });
   it("진행 비율은 0~1로 자른다 · 장당 시간이 0 이하면 끝난 것으로 본다", () => {
     expect(progressOf(0, 8000)).toBe(0);
@@ -156,6 +175,40 @@ describe("dropCard — 그만 보기 뒤 가리킬 자리", () => {
     expect(same.deck).toBe(deck);
     expect(same.index).toBe(1);
     expect(dropCard([{ id: "a" }], 0, "a")).toEqual({ deck: [], index: 0 });
+  });
+});
+
+describe("restoreCard — 그만 보기가 저장되지 못했을 때 되돌린다", () => {
+  it("지금 자리에 끼워 그 카드를 가리킨다(실패 문구를 그 카드 메타 줄에 띄우려고)", () => {
+    const r = restoreCard(ids2(["a", "b", "d"]), 2, { id: "c" });
+    expect(ids(r.deck)).toEqual(["a", "b", "c", "d"]);
+    expect(r.index).toBe(2);
+  });
+  it("자리가 덱 끝을 넘으면 끝에 · 빈 덱이면 그 한 장", () => {
+    expect(restoreCard(ids2(["a"]), 5, { id: "c" })).toEqual({ deck: ids2(["a", "c"]), index: 1 });
+    expect(restoreCard([], 0, { id: "c" })).toEqual({ deck: [{ id: "c" }], index: 0 });
+  });
+  it("이미 있으면 그대로(같은 배열) — 그 카드를 가리킨다", () => {
+    const d = ids2(["a", "c"]);
+    expect(restoreCard(d, 0, { id: "c" })).toEqual({ deck: d, index: 1 });
+    expect(restoreCard(d, 0, { id: "c" }).deck).toBe(d);
+  });
+});
+
+describe("feedbackNote — 조절 결과 한 줄(메타 줄 자리, 새 색 없음)", () => {
+  it("성공: 더 = 확인 · 덜 = 확인(뒤에 다음 카드로) · 그만 보기 = 문구 없음(카드가 사라지는 것이 결과)", () => {
+    expect(feedbackNote("more", true)).toEqual({ text: "이 종류를 더 자주 보여 줍니다", tone: "muted" });
+    expect(feedbackNote("less", true)).toEqual({ text: "이 종류를 덜 보여 줍니다", tone: "muted" });
+    expect(feedbackNote("dismiss", true)).toBeNull();
+  });
+  it("실패: 셋 다 --err 한 줄", () => {
+    for (const a of ["less", "more", "dismiss"] as const) {
+      expect(feedbackNote(a, false)).toEqual({ text: "조절을 저장하지 못했습니다", tone: "err" });
+    }
+  });
+  it("문구는 몇 초 보인다 — 노출 문턱(2초)보다 길게", () => {
+    expect(FEEDBACK_NOTE_MS).toBeGreaterThan(2000);
+    expect(FEEDBACK_NOTE_MS).toBeLessThanOrEqual(5000);
   });
 });
 

@@ -88,7 +88,7 @@ export default function SpotlightList({
                       title={when.title}
                       style={{
                         width: LIST_TIME_W, flex: "0 0 auto", textAlign: "right", fontSize: FS[0], color: "var(--muted)",
-                        fontVariantNumeric: "tabular-nums",
+                        fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", // "23시간 전"이 56px에서 접히지 않게
                       }}
                     >
                       {when.text}

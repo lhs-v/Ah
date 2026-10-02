@@ -92,6 +92,20 @@ describe("기록 판정은 한 벌(R6·R7·R26)", () => {
     expect(card).toContain('document.removeEventListener("pointerdown"');
   });
 
+  it("클릭 기록: sendBeacon이 던지거나 false면 apiCall로 폴백 — 링크 이동은 막지 않는다(리뷰 M9)", () => {
+    const stage = read("spotlight-stage.tsx");
+    const fn = stage.slice(stage.indexOf("function sendClick("), stage.indexOf("export default function SpotlightStage"));
+    expect(fn).toMatch(/try \{[\s\S]*navigator\.sendBeacon\(CLICK_URL[\s\S]*\} catch/);
+    expect(fn).toContain("void apiCall(CLICK_URL");
+  });
+
+  it("조절 결과: 실패하면 문구 + 그만 보기 되돌림(restoreCard) · 덜 보기 성공은 문구 뒤 다음 카드(리뷰 M10)", () => {
+    const stage = read("spotlight-stage.tsx");
+    expect(stage).toContain("feedbackNote(");
+    expect(stage).toContain("restoreCard(");
+    expect(stage).toContain("FEEDBACK_NOTE_MS");
+  });
+
   it("조절(feedback)은 apiCall로만 — application/json만 받는 라우트다(R10)", () => {
     const stage = read("spotlight-stage.tsx");
     expect(stage).toContain("apiCall(FEEDBACK_URL");
