@@ -429,6 +429,8 @@ describe("daemon — 틱(heartbeat)과 마지막 작업(job_runs)을 따로(브�
       alive: true, lockHeld: true, startedAt: min(-120).toISOString(),
       tickAt: new Date(NOW.getTime() - 12_000).toISOString(), tickStale: false,
     });
+    // 맥박은 뒤로 돌지 않으므로(greatest) 기동부터 다시 적고 문턱 직후의 틱 하나만 남긴다
+    await markDaemonStart(db, min(-120));
     await markDaemonTick(db, new Date(NOW.getTime() - TICK_STALE_MS - 1));
     expect((await load(db)).daemon.tickStale).toBe(true);
     await unlock(db);
