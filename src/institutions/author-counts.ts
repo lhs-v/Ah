@@ -8,6 +8,10 @@
  * 스냅샷 쿼리에 ORDER BY가 없어 동명·동편수 저자의 상위 10 절단이 회차마다 뒤집히지 않게 마지막 열쇠를 둔다).
  * 대표 행(row)은 입력 순서상 첫 등장 행이다(호출자가 정렬해 넘긴 순서를 따른다).
  *
+ * 기관 목록(lens-queries `institutionList`)의 저자 수도 이 정의다 — 전 기관을 한 번에 세는 `institutionAuthorTotals`
+ * (기관마다 전 행을 다시 훑는 N×M을 피하는 변형일 뿐, 술어는 foldsInto 한 벌이고 입력 범위도 같다: **그 기관에 링크된
+ * 논문**의 행만. 전엔 목록이 링크와 무관하게 paper_authors 전량을 접어 세어, 재구축이 따라오기 전 창에서 상세와 갈렸다).
+ *
  * 순수 함수(DB 호출 없음) — aliasKey는 재구축과 같은 키 규칙 한 벌(rebuild.ts)을 그대로 쓴다.
  */
 import { cmpStr } from "@/lib/cmp";
@@ -31,4 +35,31 @@ export function institutionAuthorCounts<R extends InstitutionAuthorInputRow>(
     else per.set(r.authorId, { row: r, papers: 1 });
   }
   return [...per.values()].sort((a, b) => b.papers - a.papers || cmpStr(a.row.name, b.row.name) || cmpStr(a.row.authorId, b.row.authorId));
+}
+
+/**
+ * 전 기관 저자 수 한 번에 — 기관 id → distinct 저자 수(링크 논문이 없거나 0명인 기관은 맵에 없다 — 호출자가 0으로).
+ * 기관마다 `institutionAuthorCounts(그 기관에 링크된 논문의 행, aliasMap, id).length`와 같다(테스트가 못박는다):
+ * 행이 접히는 기관 후보는 행의 raw들이 aliasMap으로 가리키는 id뿐이라, 후보마다 foldsInto(같은 술어) ∧ 링크를 본다.
+ */
+export function institutionAuthorTotals(
+  rows: readonly { paperId: string; authorId: string; affiliations: readonly string[] }[],
+  aliasMap: ReadonlyMap<string, string>,
+  linkedPapers: ReadonlyMap<string, ReadonlySet<string>>,
+): Map<string, number> {
+  const authorsOf = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const candidates = new Set<string>();
+    for (const raw of r.affiliations) {
+      const id = aliasMap.get(aliasKey(raw));
+      if (id != null) candidates.add(id);
+    }
+    for (const id of candidates) {
+      if (!linkedPapers.get(id)?.has(r.paperId) || !foldsInto(r.affiliations, aliasMap, id)) continue;
+      const set = authorsOf.get(id) ?? new Set<string>();
+      set.add(r.authorId);
+      authorsOf.set(id, set);
+    }
+  }
+  return new Map([...authorsOf].map(([id, set]) => [id, set.size] as const));
 }

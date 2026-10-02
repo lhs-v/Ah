@@ -5,8 +5,10 @@ import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { rebuildPaperInstitutions } from "@/institutions/rebuild";
 import { computeInstitutionSnapshot } from "@/institutions/snapshot";
-import { institutionDetail } from "@/classify/lens-queries";
-import { foldsInto, institutionAuthorCounts } from "@/institutions/author-counts";
+import { institutionDetail, institutionList } from "@/classify/lens-queries";
+import { foldsInto, institutionAuthorCounts, institutionAuthorTotals } from "@/institutions/author-counts";
+import { paperInstitutions } from "@/db/schema";
+import { eq } from "drizzle-orm";
 import { linkAuthor, seedAlias, seedAuthorRow, seedInstitution, seedPaper } from "./fixture";
 
 const alias = new Map([["Google", "g"], ["Google Brain", "g"], ["MIT", "m"]]);
@@ -45,6 +47,31 @@ describe("institutionAuthorCounts — 순수", () => {
   });
 });
 
+describe("institutionAuthorTotals — 전 기관 한 번에(목록용, 정의는 institutionAuthorCounts 한 벌)", () => {
+  const rows = [
+    { paperId: "p1", authorId: "a", name: "Amy", affiliations: ["Google", "MIT"] }, // 겸직 — 두 기관 각 1명
+    { paperId: "p1", authorId: "b", name: "bob", affiliations: ["Google Brain", "Google"] }, // 같은 기관 둘 → 1명
+    { paperId: "p2", authorId: "a", name: "Amy", affiliations: ["Google"] },
+    { paperId: "p2", authorId: "z", name: "Zed", affiliations: ["Nowhere"] },
+    { paperId: "p3", authorId: "c", name: "Cat", affiliations: ["MIT"] }, // p3는 m에 링크되지 않았다
+  ];
+  const linked = new Map([["g", new Set(["p1", "p2"])], ["m", new Set(["p1"])]]);
+
+  it("기관마다 = institutionAuthorCounts(그 기관에 링크된 논문의 행).length — 링크 밖 논문의 소속은 세지 않는다", () => {
+    const totals = institutionAuthorTotals(rows, alias, linked);
+    for (const [inst, papers] of linked) {
+      const own = rows.filter((r) => papers.has(r.paperId));
+      expect(totals.get(inst) ?? 0).toBe(institutionAuthorCounts(own, alias, inst).length);
+    }
+    expect(Object.fromEntries(totals)).toEqual({ g: 2, m: 1 }); // m: Amy만(Cat의 p3는 m 링크 밖)
+  });
+
+  it("빈 입력·링크 없는 기관은 맵에 없다(호출자가 0으로)", () => {
+    expect(institutionAuthorTotals([], alias, linked).size).toBe(0);
+    expect(institutionAuthorTotals(rows, alias, new Map()).size).toBe(0);
+  });
+});
+
 describe("두 화면 값이 같다 — 기관 상세 저자 표 ≡ 기관 스냅샷(PGlite)", () => {
   it("authorCount·저자별 편수·순서가 일치(상위 10 절단 전 전량 비교)", async () => {
     const db = await createTestDb();
@@ -80,5 +107,33 @@ describe("두 화면 값이 같다 — 기관 상세 저자 표 ≡ 기관 스�
       { slug: "bob", name: "Bob", papers: 2 }, { slug: "amy", name: "amy", papers: 2 },
       ...dans.map((d) => ({ slug: d.slug, name: "Dan", papers: 1 })), { slug: "cat", name: "cat", papers: 1 },
     ]);
+  });
+});
+
+describe("목록 저자 수 ≡ 상세 ≡ 스냅샷(감사 잔여 — 목록이 따로 세던 것을 한 벌로)", () => {
+  it("모든 기관에서 같다 · 링크(paper_institutions)가 아직 따라오지 않은 소속은 셋 다 세지 않는다", async () => {
+    const db = await createTestDb();
+    const g = await seedInstitution(db, "google", { name: "Google" });
+    const mit = await seedInstitution(db, "mit", { name: "MIT" });
+    await seedAlias(db, "Google", g);
+    await seedAlias(db, "MIT", mit);
+    const amy = await seedAuthorRow(db, "amy", { name: "Amy" });
+    const bob = await seedAuthorRow(db, "bob", { name: "Bob" });
+    const p1 = await seedPaper(db, { title: "P1", date: "2023-01-01" });
+    const p2 = await seedPaper(db, { title: "P2", date: "2024-01-01" });
+    await linkAuthor(db, p1, amy, 0, "Google", ["Google", "MIT"]);
+    await linkAuthor(db, p2, bob, 0, "MIT");
+    await rebuildPaperInstitutions(db);
+    // 재구축 뒤 링크 한 줄이 빠진 상태(재구축 전 창) — p2는 MIT 링크가 없다. 옛 목록은 bob을 MIT 저자로 셌다.
+    await db.delete(paperInstitutions).where(eq(paperInstitutions.paperId, p2));
+
+    const list = await institutionList(db);
+    for (const item of list) {
+      const d = (await institutionDetail(db, item.slug))!;
+      const s = await computeInstitutionSnapshot(db, item.institutionId);
+      expect([item.slug, item.authorCount]).toEqual([item.slug, d.authorCount]);
+      expect([item.slug, item.authorCount]).toEqual([item.slug, s.authorCount]);
+    }
+    expect(list.find((i) => i.slug === "mit")!.authorCount).toBe(1); // amy만 — bob(p2)은 링크 밖
   });
 });

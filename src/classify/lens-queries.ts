@@ -47,7 +47,7 @@ import { computeOverlap } from "@/verify/author/local-evidence";
 import { aliasKey, loadAliasMap, loadInstitutionsById, type InstitutionPreload } from "@/institutions/rebuild";
 import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
 import { institutionTrajectory } from "@/institutions/trajectory";
-import { foldsInto, institutionAuthorCounts } from "@/institutions/author-counts";
+import { foldsInto, institutionAuthorCounts, institutionAuthorTotals } from "@/institutions/author-counts";
 import { loadPaperAnchors, paperAnchorOf, type AnchorsView } from "@/anchors/load";
 import { anchorDistFields, type AnchorDistFields } from "@/anchors/distribution";
 import { listAnchors } from "@/anchors/store";
@@ -1038,8 +1038,8 @@ export async function authorDetail(db: Db, slug: string): Promise<AuthorDetail |
 
 // ── 기관 렌즈(/institutions) — 기관 스펙 §8 ────────────────────────────────
 // 저자 블록과 같은 계약: 목록은 카드 재료, 상세는 9블록 재료를 **한 함수에서** 모아 페이지가 조립만 하게 한다.
-// "저자 수"의 정의를 여기 한 번 못박는다: paper_authors.affiliations(배열 항목 전부 — 기관 후속 ⑤, 재구축과 같은 규칙)가
-// 이 기관으로 접힌 distinct 저자
+// "저자 수"의 정의는 author-counts.ts 한 벌이다(목록·상세·스냅샷 공용): 이 기관에 링크된 논문의
+// paper_authors.affiliations(배열 항목 전부 — 기관 후속 ⑤, 재구축과 같은 규칙)가 이 기관으로 접힌 distinct 저자
 // (loadAliasMap이 흡수처까지 해소한다 — T3). authors.current_affiliation 층은 "지금 어디"라 편수와 축이 달라
 // 합치지 않는다 — 상세 저자 표가 "→ 현재 X"로 따로 말하는 것이 그 층의 자리다.
 // 원장 키는 T3 aliasKey 한 벌(D22) — 여기서 raw.trim()을 다시 적으면 키 규칙이 두 벌이 된다.
@@ -1089,22 +1089,15 @@ export async function institutionList(db: Db, view?: AnchorsView): Promise<Insti
     paperAgg.set(l.institutionId, cur);
   }
 
-  // 저자 수 — 별칭 원장으로 접은 뒤 distinct(TS 집계, N+1 금지). paper_authors 전량은 5천 행 규모(실측 §2)라 안전.
-  // affiliations 배열 항목 전부를 접는다(겸직 저자는 두 기관 모두에 — 저자 Set이라 같은 기관 표기 둘도 1명).
+  // 저자 수 — 상세·스냅샷과 한 정의(author-counts.ts institutionAuthorTotals — 감사 잔여: 목록이 따로 세던 것을 합류).
+  // 그 기관에 **링크된 논문**의 paper_authors 행 중 affiliations가 이 기관으로 접히는 distinct 저자. 전 기관 한 번에(N×M 아님,
+  // N+1 금지 — paper_authors 전량은 5천 행 규모(실측 §2)라 안전).
   const aliasMap = await loadAliasMap(db);
   const affRows = await db
-    .select({ authorId: paperAuthors.authorId, affiliations: paperAuthors.affiliations })
+    .select({ paperId: paperAuthors.paperId, authorId: paperAuthors.authorId, affiliations: paperAuthors.affiliations })
     .from(paperAuthors);
-  const authorAgg = new Map<string, Set<string>>();
-  for (const r of affRows) {
-    for (const raw of r.affiliations) {
-      const id = aliasMap.get(aliasKey(raw));
-      if (id == null) continue;
-      const set = authorAgg.get(id) ?? new Set<string>();
-      set.add(r.authorId);
-      authorAgg.set(id, set);
-    }
-  }
+  const linkedPapers = new Map([...paperAgg].map(([id, a]) => [id, new Set(a.papers)] as const));
+  const authorTotals = institutionAuthorTotals(affRows, aliasMap, linkedPapers);
 
   return rows
     .filter((r) => r.mergedIntoId == null)
@@ -1114,7 +1107,7 @@ export async function institutionList(db: Db, view?: AnchorsView): Promise<Insti
       return {
         institutionId: r.id, slug: r.slug, name: r.name,
         parentId: r.parentId, parentSlug: parent?.slug ?? null, parentName: parent?.name ?? null,
-        paperCount: agg?.n ?? 0, authorCount: authorAgg.get(r.id)?.size ?? 0, latestYear: agg?.latest ?? null,
+        paperCount: agg?.n ?? 0, authorCount: authorTotals.get(r.id) ?? 0, latestYear: agg?.latest ?? null,
         profileCheckedAt: r.profileCheckedAt, refreshRequestedAt: r.profileRefreshRequestedAt,
         verifyAttempts: r.verifyAttempts,
         ...anchorDistFields(agg?.papers ?? [], agg?.years ?? [], v),
