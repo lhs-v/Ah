@@ -40,7 +40,8 @@ export type KindMeta = {
 
 // 기본값은 스펙 §3 표 그대로. 변화 갈래(library·world)를 발견 갈래보다 높게 둔 이유: 변화는 놓치면 사라지고 발견은 다시 나온다.
 // 낱말은 스펙 표의 이름을 쓰되, 머리말(11px)에 들어가지 않는 둘은 기존 화면 용어로 줄였다: gap = "수집 후보"(/status·⌘K의 /gaps 용어),
-// unopened_hub = "아직 안 연 논문". anchor_bridge·why_note는 표의 이름을 머리말 길이로 다듬었다.
+// unopened_hub = "서재의 중심 논문"(방문 기록이 비어 있는 동안 "안 연"은 거짓이 된다 — R46: 서재가 많이 인용한다는 사실만 말한다).
+// anchor_bridge·why_note는 표의 이름을 머리말 길이로 다듬었다.
 // venue_rank = "출처·순위 변동"(감사 B5 A98 — "게재처" 대신 "출처" 한 낱말, R35).
 // why_note·highlight는 반감기 null(내 기록은 늙지 않는다 — 수집기가 더 내지 않으면 expireMissing이 닫는다)이고
 // 본 횟수 원복 주기를 따로 갖는다(highlight 7일 · why_note 14일 — R4·R27).
@@ -56,7 +57,7 @@ export const KIND_META: Record<KindId, KindMeta> = {
   venue_rank:         { id: "venue_rank",         family: "world",     base: 0.6,  label: "출처·순위 변동",    auto: false },
   author_profile:     { id: "author_profile",     family: "world",     base: 0.5,  label: "저자 프로필 변화",  auto: false },
   gap:                { id: "gap",                family: "discovery", base: 0.6,  label: "수집 후보",         auto: false },
-  unopened_hub:       { id: "unopened_hub",       family: "discovery", base: 0.45, label: "아직 안 연 논문",   auto: false },
+  unopened_hub:       { id: "unopened_hub",       family: "discovery", base: 0.45, label: "서재의 중심 논문",  auto: false },
   author_move:        { id: "author_move",        family: "discovery", base: 0.4,  label: "기관을 옮긴 저자",  auto: false },
   anchor_bridge:      { id: "anchor_bridge",      family: "discovery", base: 0.4,  label: "두 앵커에 걸침",    auto: false },
   why_note:           { id: "why_note",           family: "mine",      base: 0.7,  label: "왜 보나 메모",      auto: false, halfLifeDays: null, seenRecoverDays: 14 },

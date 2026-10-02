@@ -87,9 +87,10 @@ const BUILD: { [K in KindId]: Builder<K> } = {
 
   // ── 서재 안 발견 — 변화가 아니라 상태 한 마디, 근거는 서재가 그것을 얼마나 가리키나
   gap: (p) => plain(p.title, "서재에 없음", `서재 ${num(p.citedBy)}편이 인용`),
+  // 방문 기록은 배포 뒤부터 쌓여 "안 열어 봄"은 이미 읽은 논문에도 붙는 거짓이 된다(R46) — 기록이 말하는 만큼만 말한다.
   unopened_hub: (p) => plain(
-    p.title, "아직 안 열어 봄",
-    p.citations != null ? `서재 ${num(p.citedInLibrary)}편이 인용 · 피인용 ${num(p.citations)}` : `서재 ${num(p.citedInLibrary)}편이 인용`,
+    p.title, `서재 ${num(p.citedInLibrary)}편이 인용`,
+    p.citations != null ? `방문 기록 없음 · 피인용 ${num(p.citations)}` : "방문 기록 없음",
   ),
   // 연도 = 도착 논문의 해. 현재 소속 꼬리(year null)는 언제 옮겼는지 모르므로 지어내지 않는다(R46).
   author_move: (p) => plain(

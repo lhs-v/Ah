@@ -44,8 +44,9 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
     want: S("Alec Radford", "h-index +2 · 새 논문 3편 · 대표작 진입 1편", "서재 5편") },
   { kind: "gap", payload: { title: GPT2, citedBy: 25 },
     want: S(GPT2, "서재에 없음", "서재 25편이 인용") },
+  // 방문 기록이 비어 있어도 거짓이 되지 않는 말만(R46) — "안 열어 봄"이 아니라 "방문 기록 없음"
   { kind: "unopened_hub", payload: { title: GPT3, citedInLibrary: 36, citations: 63480 },
-    want: S(GPT3, "아직 안 열어 봄", "서재 36편이 인용 · 피인용 63,480") },
+    want: S(GPT3, "서재 36편이 인용", "방문 기록 없음 · 피인용 63,480") },
   { kind: "author_move", payload: { name: "Jane Doe", fromInst: "Google", toInst: "OpenAI", papers: 4, year: "2023" },
     want: S("Jane Doe", "Google → OpenAI", "2023년 이동 · 서재 4편") },
   { kind: "anchor_bridge",
@@ -135,8 +136,8 @@ describe("cardText — 경계", () => {
     expect(t("author_profile", { name: "A", hIndexDelta: -1, newPapers: 0, enteredTop10: 0, papers: 3 }).payload).toBe("h-index -1");
   });
 
-  it("unopened_hub — 피인용 모름", () => {
-    expect(t("unopened_hub", { title: "U", citedInLibrary: 4, citations: null }).reason).toBe("서재 4편이 인용");
+  it("unopened_hub — 피인용 모름이면 '방문 기록 없음'만", () => {
+    expect(t("unopened_hub", { title: "U", citedInLibrary: 4, citations: null })).toEqual(S("U", "서재 4편이 인용", "방문 기록 없음"));
   });
 
   it("author_move — 현재 소속 꼬리(연도 없음)면 서재 편수만", () => {
