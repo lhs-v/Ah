@@ -38,6 +38,8 @@ describe("JOB_META 전수", () => {
       curate: "llm·periodic",
       cwc: "harvest·periodic", github: "harvest·periodic", conferences: "harvest·periodic",
       s2: "harvest·periodic", authors: "harvest·periodic", rebuild: "harvest·periodic",
+      // 홈 스포트라이트 — 주기가 아니라 일감(원천 새 행 ∨ 24시간)이 도는 때를 정한다(periodicDue는 일 단위라 ≤30초 반응을 못 한다)
+      spotlight: "harvest·batch",
     });
   });
 
@@ -50,6 +52,7 @@ describe("JOB_META 전수", () => {
       cwc: { enabled: true, intervalDays: 7 }, github: { enabled: true, intervalDays: 7 },
       conferences: { enabled: true, intervalDays: 14 }, s2: { enabled: true, intervalDays: 7 },
       authors: { enabled: true, intervalDays: 7 }, rebuild: { enabled: true, intervalDays: 7 },
+      spotlight: { enabled: true, perHour: 12 },
     });
     for (const id of JOB_IDS) {
       const { mode, defaults } = JOB_META[id];
@@ -77,21 +80,23 @@ describe("JOB_META 전수", () => {
     }
   });
 
-  it("cheapBacklog(판정 R40) — 웹 표 backlog 계산 대상(즉시·검증 잡)만 true, 나머지는 T7이 '—'로 그린다", () => {
+  it("cheapBacklog(판정 R40) — 웹 표 backlog 계산 대상(즉시·검증 잡 + 존재 질의뿐인 spotlight)만 true, 나머지는 T7이 '—'로 그린다", () => {
     expect(Object.fromEntries(JOB_IDS.map((id) => [id, JOB_META[id].cheapBacklog]))).toEqual({
       note: true, suggest: true, enrich: false,
       "verify.benchmark": true, "verify.author": true, "verify.institution": true,
       curate: false,
       cwc: false, github: false, conferences: false, s2: false, authors: false, rebuild: false,
+      spotlight: true,
     });
   });
 
-  it("단위 표 — 주기 잡은 회차", () => {
+  it("단위 표 — 주기 잡과 일감 회차 잡(spotlight)은 회차", () => {
     expect(Object.fromEntries(JOB_IDS.map((id) => [id, JOB_META[id].unit]))).toEqual({
       note: "논문", suggest: "논문", enrich: "개념",
       "verify.benchmark": "제안", "verify.author": "저자", "verify.institution": "기관",
       curate: "회차",
       cwc: "회차", github: "회차", conferences: "회차", s2: "회차", authors: "회차", rebuild: "회차",
+      spotlight: "회차",
     });
   });
 

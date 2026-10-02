@@ -144,7 +144,7 @@ export async function loadJobPolicyRows(db: Db): Promise<Partial<Record<JobId, J
   return out;
 }
 
-/** 13잡(judge 은퇴 전 14) 전부의 유효 정책. llm을 이미 읽었으면 넘겨 한 번 덜 읽는다(데몬 틱마다 부른다). */
+/** 14잡(judge 은퇴 · spotlight 추가) 전부의 유효 정책. llm을 이미 읽었으면 넘겨 한 번 덜 읽는다(데몬 틱마다 부른다). */
 export async function loadJobPolicies(db: Db, llm?: LlmPolicy): Promise<Record<JobId, EffectiveJobPolicy>> {
   const global = llm ?? (await loadLlmPolicy(db));
   const rows = await loadJobPolicyRows(db);

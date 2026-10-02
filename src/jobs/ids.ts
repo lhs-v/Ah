@@ -9,10 +9,11 @@
  * 파일은 아무것도 import하지 않는다(tests/jobs/ids.test.ts가 핀).
  */
 
-/** 현행 잡 13개(스펙 §2 표 순서 — LLM 7 → 수확 6 · judge는 2026-09-24 은퇴). 화면 순서는 registry-meta의 JOB_ORDER가 따로 정한다. */
+/** 현행 잡 14개(스펙 §2 표 순서 — LLM 7 → 수확 7 · judge는 2026-09-24 은퇴 · spotlight는 홈 스포트라이트 후보 회차, 2026-10-02).
+ *  화면 순서는 registry-meta의 JOB_ORDER가 따로 정한다. */
 export const JOB_IDS = [
   "note", "suggest", "enrich", "verify.benchmark", "verify.author", "verify.institution",
-  "curate", "cwc", "github", "conferences", "s2", "authors", "rebuild",
+  "curate", "cwc", "github", "conferences", "s2", "authors", "rebuild", "spotlight",
 ] as const;
 export type JobId = (typeof JOB_IDS)[number];
 

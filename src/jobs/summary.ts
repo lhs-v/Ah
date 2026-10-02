@@ -38,6 +38,7 @@ import type { HarvestReport } from "@/ingest/harvest";
 import type { CwcHarvestReport } from "@/ingest/harvest-cwc";
 import type { GithubReport } from "@/ingest/github";
 import type { ConfReport } from "@/ingest/conferences";
+import type { SpotlightRunSummary } from "@/spotlight/run";
 
 /** 라벨 표 한 줄 = [생산자 키, 화면 라벨]. 키를 생산자 타입의 keyof로 묶는다(개명하면 여기가 tsc 빨강). */
 type Vocab<T> = readonly (readonly [key: keyof T & string, label: string])[];
@@ -98,6 +99,12 @@ const GITHUB: Vocab<GithubReport> = [["done", "갱신"], ["skipped", "건너뜀"
 const CONFERENCES: Vocab<ConfReport> = [["labeled", "라벨"], ["matched", "매칭"], ["errors", "스캔 오류"]];
 /** updated(새 행)·value(과거 행)는 한 행에 같이 오지 않는다. */
 const AUTHORS: Vocab<AuthorsCounters> = [["updated", "프로필"], ["value", "프로필"], ["failed", "실패"]];
+/** spotlight 회차(홈 스포트라이트 — runners/spotlight.ts counters). kept는 싣지 않는다(후보 − 거름이라 새 카드·갱신이 이미 말한다).
+ *  failedCollectors는 counters에서 수(숫자)지만 키를 생산자 타입에 묶는다 — countOf가 배열이 와도 길이로 센다.
+ *  격리한 실패의 마지막 수집기 이름·사유는 lastError("마지막 실패:")다. */
+const SPOTLIGHT: Vocab<SpotlightRunSummary> = [
+  ["collected", "후보"], ["inserted", "새 카드"], ["updated", "갱신"], ["expired", "만료"], ["failedCollectors", "수집기 실패"],
+];
 // ── 구 잡(과거 행만) ──
 // 구 노트 러너는 한 회차에 네 큐를 돌았다 — 나열은 구 요약의 순서(note→suggest→공급자→verify→enrich→실패들) 그대로.
 const LEGACY_NOTES: Vocab<NoteRunSummary> = [
@@ -140,7 +147,7 @@ function curateHead(s: Record<string, unknown>): string[] {
   return parts;
 }
 
-/** job_runs.job 어휘 전부의 요약 규칙(현행 13 + 구 4 — Record라 하나라도 빠지면 tsc 빨강). */
+/** job_runs.job 어휘 전부의 요약 규칙(현행 14 + 구 4 — Record라 하나라도 빠지면 tsc 빨강). */
 export const SUMMARY_RULES: Record<JobRunName, SummaryRule> = {
   note: { counters: NOTE },
   suggest: { counters: SUGGEST },
@@ -155,6 +162,7 @@ export const SUMMARY_RULES: Record<JobRunName, SummaryRule> = {
   s2: { counters: S2 },
   authors: { counters: AUTHORS },
   rebuild: { counters: REBUILD },
+  spotlight: { counters: SPOTLIGHT },
   ...LEGACY_RULES,
 };
 

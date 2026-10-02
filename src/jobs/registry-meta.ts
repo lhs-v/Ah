@@ -28,9 +28,9 @@ export type JobMeta = {
   usesProvider: boolean;
   /** 조용한 시간 창을 지키는가(즉시 잡·수확은 false). */
   usesWindow: boolean;
-  /** 웹 표의 backlog 칸이 이 잡의 `hasWork(webCtx)`를 불러도 될 만큼 싼가(판정 R40). 즉시·검증 잡만
-   *  true — 나머지(enrich·curate·수확)는 전수 스캔·외부 호출이 껴 있어 화면 요청마다 돌리면 비싸다.
-   *  false인 잡은 T7이 backlog 칸을 "—"로 그린다. */
+  /** 웹 표의 backlog 칸이 이 잡의 `hasWork(webCtx)`를 불러도 될 만큼 싼가(판정 R40). 즉시·검증 잡과 spotlight(존재 질의
+   *  여섯 줄)만 true — 나머지(enrich·curate·수확)는 전수 스캔·외부 호출이 껴 있어 화면 요청마다 돌리면 비싸다.
+   *  false인 잡은 T7이 backlog 칸을 "—"로 그린다. true인 잡은 데몬도 판정마다 캐시 없이 다시 센다(state.ts). */
   cheapBacklog: boolean;
   /** 요약 문장의 단위(summarizeRun — T7). */
   unit: string;
@@ -171,12 +171,23 @@ export const JOB_META: Record<JobId, JobMeta> = {
     },
     defaults: { enabled: true, intervalDays: 7 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
   },
+  // 출처: src/spotlight/run.ts 머리주석(collect → filter → score → store · 수집기 격리) · spotlightHasWork(원천 다섯 · 24시간) ·
+  //       src/jobs/runners/spotlight.ts(batch 모드의 회차 잡 — 일감이 도는 때를 정한다)
+  spotlight: {
+    id: "spotlight", group: "harvest", mode: "batch", label: "스포트라이트", unit: "회차",
+    describe: {
+      what: "개념 원장·절 이력·저자와 기관 원장·변경 소식과 서재 재료에서 홈 스포트라이트 후보 카드를 종류별 수집기로 다시 모아, 거르고 기본 점수를 매겨 카드 표에 넣고 이번에 안 나온 카드는 닫는다. LLM·외부 호출은 없다.",
+      when: "마지막 성공 회차가 시작된 뒤 원천 표에 카드를 바꿀 새 행이 생겼거나 24시간이 지났을 때, 조용한 시간과 무관하게 시간당 상한까지.",
+      why: "홈은 요청마다 무거운 계산을 하지 않고 카드 표만 읽는다. 큐레이션·수확이 끝나면 다음 판정에 바로 돌아 새 소식이 하루를 기다리지 않고, 수집기 하나가 실패해도 그 종류만 건너뛴다.",
+    },
+    defaults: { enabled: true, perHour: 12 }, usesProvider: false, usesWindow: false, cheapBacklog: true,
+  },
 };
 
-/** 화면 표 순서 — LLM 그룹(호출 흐름 순) → 수확 그룹(구 주간 스텝 순). 판정 동률 타이브레이크(T3)도 이 순서. */
+/** 화면 표 순서 — LLM 그룹(호출 흐름 순) → 수확 그룹(구 주간 스텝 순 → 그 산출을 읽는 spotlight). 판정 동률 타이브레이크(T3)도 이 순서. */
 export const JOB_ORDER: readonly JobId[] = [
   "note", "suggest", "enrich", "verify.benchmark", "verify.author", "verify.institution", "curate",
-  "cwc", "github", "conferences", "s2", "authors", "rebuild",
+  "cwc", "github", "conferences", "s2", "authors", "rebuild", "spotlight",
 ];
 
 /**

@@ -25,6 +25,7 @@ import type { BuildReport } from "@/citations/build";
 import type { HarvestReport } from "@/ingest/harvest";
 import type { CwcHarvestReport } from "@/ingest/harvest-cwc";
 import type { ConfReport } from "@/ingest/conferences";
+import type { SpotlightRunSummary } from "@/spotlight/run";
 
 const lead = (job: JobId, n: number) => `${JOB_META[job].unit} ${n}`;
 
@@ -136,6 +137,20 @@ describe("summarizeRun — 잡별 라벨 표", () => {
     expect(summarizeRun("authors", { value: 12 } satisfies ValueRunSummary, 0)).toBe("프로필 12");
   });
 
+  it("spotlight: 단위 머리(회차) + 후보·새 카드·갱신·만료·수집기 실패 — 격리한 실패의 이름·사유는 '마지막 실패:'", () => {
+    const counters = { collected: 12, kept: 10, inserted: 3, updated: 7, expired: 2, failedCollectors: 0 };
+    expect(summarizeRun("spotlight", counters, 1))
+      .toBe(`${lead("spotlight", 1)} · 후보 12 · 새 카드 3 · 갱신 7 · 만료 2`);
+    expect(summarizeRun("spotlight", { ...counters, failedCollectors: 1, lastError: "수집기 paper_events: boom" }, 1))
+      .toBe(`${lead("spotlight", 1)} · 후보 12 · 새 카드 3 · 갱신 7 · 만료 2 · 수집기 실패 1 · 마지막 실패: 수집기 paper_events: boom`);
+    // 표 키는 생산자 타입(SpotlightRunSummary)에 묶인다 — failedCollectors는 배열이어도 길이로 센다
+    const asProduced: SpotlightRunSummary = { collected: 1, kept: 1, inserted: 1, updated: 0, expired: 0, failedCollectors: ["a", "b"] };
+    expect(summarizeRun("spotlight", asProduced, 1)).toBe(`${lead("spotlight", 1)} · 후보 1 · 새 카드 1 · 수집기 실패 2`);
+    // 전부 실패한 회차(failed · unitCount 0)는 머리 없이 실패 수와 오류만
+    expect(summarizeRun("spotlight", { ...counters, collected: 0, inserted: 0, updated: 0, expired: 0, failedCollectors: 13, error: "수집기 전부 실패(13) — highlight: x" }, 0))
+      .toBe("수집기 실패 13 · 오류: 수집기 전부 실패(13) — highlight: x");
+  });
+
   it("구 notes 행: 네 큐·공급자 칸을 구 순서 그대로 읽는다(과거 행 판독)", () => {
     expect(summarizeRun("notes", { doneA: 1, doneB: 1, doneD: 3 } satisfies Partial<NoteRunSummary>, 0))
       .toBe("정리 노트 1 · 연결 제안 1 · 절 보강 3");
@@ -207,7 +222,7 @@ describe("summarizeRun — 상태별 공통 규칙", () => {
 });
 
 describe("표 전수", () => {
-  it("SUMMARY_RULES는 job_runs.job 어휘 전부(현행 14 + 구 3)를 정확히 덮는다 — 구 표는 LEGACY_JOB_NAMES로 펼쳤다", () => {
+  it("SUMMARY_RULES는 job_runs.job 어휘 전부(현행 14 + 구 4)를 정확히 덮는다 — 구 표는 LEGACY_JOB_NAMES로 펼쳤다", () => {
     expect(Object.keys(SUMMARY_RULES).sort()).toEqual([...JOB_RUN_NAMES].sort());
     for (const name of LEGACY_JOB_NAMES) expect(SUMMARY_RULES[name].counters.length).toBeGreaterThan(0);
     expect(JOB_RUN_NAMES.length).toBe(JOB_IDS.length + LEGACY_JOB_NAMES.length);

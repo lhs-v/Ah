@@ -402,7 +402,7 @@ export async function loadJobsState(
   }]));
   const hasWork = deps.hasWork ?? ((id, policy, l) => JOB_REGISTRY[id].hasWork(webCtx(db, policy, l)));
 
-  // 잡 13개(judge 은퇴 전 14)를 순서대로 — 행마다 인덱스 질의 2개(+ 싼 잡은 hasWork 1개). 병렬로 풀지 않는 것은 웹 풀(max 8)을
+  // 잡 14개(judge 은퇴 · spotlight 추가)를 순서대로 — 행마다 인덱스 질의 2개(+ 싼 잡은 hasWork 1개). 병렬로 풀지 않는 것은 웹 풀(max 8)을
   // 표 하나가 다 먹지 않게 하려는 것이다(30초 새로고침이라 지연보다 풀 점유가 비싸다).
   const jobs: JobRowView[] = [];
   for (const id of JOB_ORDER) {

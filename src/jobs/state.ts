@@ -75,7 +75,7 @@ export function createDaemonMemory(): DaemonMemory {
  *   (c) 센 지 WORK_CACHE_TTL_MS(5분 — 틱 주기와 따로, 브리프 B1 실측)가 지났다 — 신호를 놓친 변화(다른 프로세스·웹
  *       경로의 DB 쓰기)의 상한.
  * 캐시 대상은 **비싼 셈만**(재리뷰 N1·N2① — meta.cheapBacklog === false: enrich·curate·수확 6). cheapBacklog 잡
- * (note·suggest·verify.* — 싼 SQL count, 웹 표가 렌더마다 부르는 것과 같은 셈)은 상시 다시 센다: 캐시로 아낄
+ * (note·suggest·verify.*·spotlight — 싼 SQL count·존재 질의, 웹 표가 렌더마다 부르는 것과 같은 셈)은 상시 다시 센다: 캐시로 아낄
  * 비용이 없고, 틀린 셈(억제·재개로 바뀐 verify 대상)을 안고 갈 이유만 생긴다. 호출부가 가른다.
  */
 function workCacheFresh(c: WorkCount | undefined, hasSignals: boolean, now: Date): c is WorkCount {
@@ -110,7 +110,7 @@ export function pausedProviders(
   return out;
 }
 
-/** 회차 잡인가 — 레지스트리에서 runRound를 가진 잡(주기 잡 — Task 4 디스패치 규약. 구 judge도 여기 속했다). 데몬(note-run)·
+/** 회차 잡인가 — 레지스트리에서 runRound를 가진 잡(주기 잡과 batch 회차 잡 spotlight — Task 4 디스패치 규약. 구 judge도 여기 속했다). 데몬(note-run)·
  *  입력 조립·화면(Task 8)이 같은 답을 쓴다. */
 export function isRoundJob(def: Pick<JobDef, "runRound">): boolean {
   return def.runRound != null;
