@@ -77,6 +77,21 @@ describe("기록 판정은 한 벌(R6·R7·R26)", () => {
     }
   });
 
+  it("다음 덱은 노출 기록 뒤에 받는다(리뷰 I1 — seenPlan) · 숨긴 카드는 받은 덱에서도 거른다(I2 — deckOnWrap hidden)", () => {
+    const stage = read("spotlight-stage.tsx");
+    expect(stage).toContain("seenPlan(");
+    expect(stage).toMatch(/logged\s*\.then\(\(\) => apiCall<[^>]*>\(DECK_URL/);
+    expect(stage).toContain("hidden: hiddenRef.current");
+  });
+
+  it("⋯ 메뉴: 열린 동안 멈춤 · 고르거나 Esc면 ⋯로 포커스를 돌린다 · 바깥 pointerdown으로 닫힌다(리뷰 I3)", () => {
+    expect(read("spotlight-stage.tsx")).toMatch(/isPaused\(\{[^}]*menuOpen[^}]*\}\)/);
+    const card = read("spotlight-card.tsx");
+    expect(card).toContain("menuBtnRef.current?.focus()");
+    expect(card).toContain('document.addEventListener("pointerdown"');
+    expect(card).toContain('document.removeEventListener("pointerdown"');
+  });
+
   it("조절(feedback)은 apiCall로만 — application/json만 받는 라우트다(R10)", () => {
     const stage = read("spotlight-stage.tsx");
     expect(stage).toContain("apiCall(FEEDBACK_URL");

@@ -7,11 +7,12 @@
 import { describe, it, expect } from "vitest";
 import {
   FADE_IN_MS, FADE_OUT_MS,
-  stepIndex, isPaused, startsPlaying, liveMode, progressOf, takeUnseen,
+  stepIndex, isPaused, startsPlaying, liveMode, progressOf, takeUnseen, seenPlan,
   deckOnWrap, dropCard, cardHref, toneColor, timeLabel,
 } from "@/app/home/spotlight-rotation";
 
-const RUN = { playing: true, hover: false, focusVisible: false, hidden: false, fading: false };
+const RUN = { playing: true, hover: false, focusVisible: false, hidden: false, fading: false, menuOpen: false };
+const NO_HIDDEN: ReadonlySet<string> = new Set();
 const deck = ["a", "b", "c", "d"].map((id) => ({ id }));
 const ids = (xs: { id: string }[]) => xs.map((x) => x.id);
 
@@ -42,12 +43,14 @@ describe("isPaused — 멈춤 조건", () => {
   it("자동 전환 켜짐 + 방해 없음이면 돈다", () => {
     expect(isPaused(RUN)).toBe(false);
   });
-  it("꺼짐 · 마우스 올림 · 키보드 포커스 · 탭 숨김 · 페이드 중 — 하나라도 참이면 멈춘다", () => {
+  it("꺼짐 · 마우스 올림 · 키보드 포커스 · 탭 숨김 · 페이드 중 · ⋯ 메뉴 열림 — 하나라도 참이면 멈춘다", () => {
     expect(isPaused({ ...RUN, playing: false })).toBe(true);
     expect(isPaused({ ...RUN, hover: true })).toBe(true);
     expect(isPaused({ ...RUN, focusVisible: true })).toBe(true);
     expect(isPaused({ ...RUN, hidden: true })).toBe(true);
     expect(isPaused({ ...RUN, fading: true })).toBe(true);
+    // 메뉴가 열린 채 카드가 바뀌면 메뉴가 갑자기 닫힌다(마우스가 메뉴 밖으로 나가도 열려 있는 동안은 선다).
+    expect(isPaused({ ...RUN, menuOpen: true })).toBe(true);
   });
 });
 
@@ -87,12 +90,48 @@ describe("takeUnseen — 한 방문에 같은 카드는 한 번만", () => {
   });
 });
 
+describe("seenPlan — 노출 문턱(SEEN_MIN_MS)을 넘긴 카드에서 할 일", () => {
+  const base = { cardId: "d", sent: new Set<string>(), noLog: false, index: 3, size: 4, hasNext: false };
+  it("처음 본 카드는 노출을 기록한다 · 이미 보냈거나 po:nolog면 기록하지 않는다", () => {
+    expect(seenPlan({ ...base, index: 0 }).log).toBe(true);
+    expect(seenPlan({ ...base, index: 0, sent: new Set(["d"]) }).log).toBe(false);
+    expect(seenPlan({ ...base, index: 0, noLog: true }).log).toBe(false);
+  });
+  it("다음 덱은 마지막 장에서만, 그 장의 노출 기록 **뒤에** 받는다(I1 — 먼저 받으면 서버가 그 장을 안 본 카드로 채점해 다음 덱 첫 장으로 다시 준다)", () => {
+    expect(seenPlan(base)).toEqual({ log: true, prefetch: true });
+    // 기록을 안 보내는 창·이미 보낸 카드라도 마지막 장이면 문턱 뒤에 받는다(문턱 = 같은 기다림)
+    expect(seenPlan({ ...base, noLog: true })).toEqual({ log: false, prefetch: true });
+    expect(seenPlan({ ...base, sent: new Set(["d"]) })).toEqual({ log: false, prefetch: true });
+  });
+  it("마지막 장이 아니거나 · 이미 받아 뒀거나 · 1장이면 받지 않는다", () => {
+    expect(seenPlan({ ...base, index: 2 }).prefetch).toBe(false);
+    expect(seenPlan({ ...base, hasNext: true }).prefetch).toBe(false);
+    expect(seenPlan({ ...base, index: 0, size: 1 }).prefetch).toBe(false);
+  });
+});
+
 describe("deckOnWrap — 덱 끝 교체", () => {
+  const opts = { lastShownId: null, hidden: NO_HIDDEN };
   it("받아 둔 덱이 있으면 그것, 없거나 비었으면 지금 덱을 다시 돈다", () => {
-    const fetched = [{ id: "x" }];
-    expect(deckOnWrap(deck, fetched)).toBe(fetched);
-    expect(deckOnWrap(deck, null)).toBe(deck);
-    expect(deckOnWrap(deck, [])).toBe(deck);
+    const fetched = [{ id: "x" }, { id: "y" }];
+    expect(ids(deckOnWrap(deck, fetched, opts))).toEqual(["x", "y"]);
+    expect(deckOnWrap(deck, null, opts)).toBe(deck);
+    expect(deckOnWrap(deck, [], opts)).toBe(deck);
+  });
+  it("받은 덱의 첫 장이 방금 본 카드면 뒤로 돌린다 — 같은 카드가 연달아 뜨지 않게(I1)", () => {
+    const fetched = [{ id: "d" }, { id: "x" }, { id: "y" }];
+    expect(ids(deckOnWrap(deck, fetched, { ...opts, lastShownId: "d" }))).toEqual(["x", "y", "d"]);
+    expect(ids(deckOnWrap(deck, fetched, { ...opts, lastShownId: "x" }))).toEqual(["d", "x", "y"]);
+  });
+  it("그 한 장뿐인 덱이면 그대로", () => {
+    expect(ids(deckOnWrap(deck, [{ id: "d" }], { ...opts, lastShownId: "d" }))).toEqual(["d"]);
+  });
+  it("이 방문에 그만 보기 한 카드는 받은 덱에서 거른다(I2) · 거르고 비면 지금 덱", () => {
+    const hidden = new Set(["x"]);
+    expect(ids(deckOnWrap(deck, [{ id: "x" }, { id: "y" }], { ...opts, hidden }))).toEqual(["y"]);
+    expect(deckOnWrap(deck, [{ id: "x" }], { ...opts, hidden })).toBe(deck);
+    // 거른 뒤 첫 장이 방금 본 카드여도 뒤로 돈다
+    expect(ids(deckOnWrap(deck, [{ id: "x" }, { id: "d" }, { id: "y" }], { lastShownId: "d", hidden }))).toEqual(["y", "d"]);
   });
 });
 

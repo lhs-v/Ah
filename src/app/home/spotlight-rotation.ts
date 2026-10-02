@@ -27,12 +27,15 @@ export function stepIndex(index: number, delta: 1 | -1, size: number): { index: 
   return { index: ((raw % size) + size) % size, wrapped: delta === 1 && raw >= size };
 }
 
-export type PauseState = { playing: boolean; hover: boolean; focusVisible: boolean; hidden: boolean; fading: boolean };
+export type PauseState = {
+  playing: boolean; hover: boolean; focusVisible: boolean; hidden: boolean; fading: boolean; menuOpen: boolean;
+};
 
 /** 멈춤 조건(스펙 §4 "멈춤") — 자동 전환 꺼짐 · 마우스 올림 · 키보드 포커스(:focus-visible만 — 마우스로 누른 버튼에 남은
- *  포커스가 회전을 붙잡지 않게) · 탭 숨김 · 페이드 중. 하나라도 참이면 시계가 선다(벗어나면 그 자리에서 이어서). */
+ *  포커스가 회전을 붙잡지 않게) · 탭 숨김 · 페이드 중 · ⋯ 메뉴 열림(열린 채 카드가 바뀌면 메뉴가 갑자기 닫힌다 — 마우스가
+ *  메뉴 밖으로 나가도 열려 있는 동안은 선다). 하나라도 참이면 시계가 선다(벗어나면 그 자리에서 이어서). */
 export function isPaused(s: PauseState): boolean {
-  return !s.playing || s.hover || s.focusVisible || s.hidden || s.fading;
+  return !s.playing || s.hover || s.focusVisible || s.hidden || s.fading || s.menuOpen;
 }
 
 /** 처음부터 돌릴까 — 줄인 움직임 설정 · 단일 열(TWO_COL_MIN_W 미만) · 1장 이하면 처음부터 정지(WCAG 2.2.2 · NN/g auto-forwarding).
@@ -59,10 +62,36 @@ export function takeUnseen(sent: Set<string>, id: string): boolean {
   return true;
 }
 
-/** 덱 끝에서 갈아 끼울 덱 — 받아 둔 덱이 없거나(요청 실패) 비었으면 지금 덱을 다시 돈다(스펙 §4).
- *  같은 카드가 다시 와도 괜찮다: 본 카드는 서버의 본 횟수 할인으로 다음 덱에서 밀린다. */
-export function deckOnWrap<T>(current: T[], fetched: T[] | null): T[] {
-  return fetched && fetched.length > 0 ? fetched : current;
+/**
+ * 노출 문턱(kinds.SEEN_MIN_MS)을 넘긴 카드에서 할 일 — log = 노출 기록을 보낼까(한 방문에 카드당 한 번 · po:nolog 창은 안 보냄),
+ * prefetch = 다음 덱을 받을까(마지막 장 · 아직 안 받음 · 2장 이상).
+ * 다음 덱은 **그 장의 노출 기록 뒤에** 받는다(리뷰 I1): 마지막 장에 들어서자마자 받으면 서버가 그 장을 "안 본 카드"로 채점해
+ * 다음 덱의 첫 장으로 다시 준다 — 같은 카드가 연달아 뜬다. 기록을 안 보내는 창도 같은 문턱만큼 기다린다(동작을 한 벌로).
+ */
+export function seenPlan(s: {
+  cardId: string; sent: ReadonlySet<string>; noLog: boolean; index: number; size: number; hasNext: boolean;
+}): { log: boolean; prefetch: boolean } {
+  return {
+    log: !s.noLog && !s.sent.has(s.cardId),
+    prefetch: s.size > 1 && s.index === s.size - 1 && !s.hasNext,
+  };
+}
+
+/**
+ * 덱 끝에서 갈아 끼울 덱 — 받아 둔 덱이 없거나(요청 실패) 비었으면 지금 덱을 다시 돈다(스펙 §4).
+ *   · 이 방문에 그만 보기 한 카드(hidden)는 거른다(리뷰 I2 — 서버에 닫기가 닿기 전에 받아 둔 덱에 남아 있을 수 있다).
+ *     거르고 비면 지금 덱.
+ *   · 첫 장이 방금 본 카드(lastShownId)면 뒤로 돌린다(리뷰 I1 — 같은 카드가 연달아 뜨지 않게). 그 한 장뿐이면 그대로.
+ * 지금 덱은 그만 보기 때 이미 걸러져 있다(dropCard).
+ */
+export function deckOnWrap<T extends { id: string }>(
+  current: T[], fetched: T[] | null, opts: { lastShownId: string | null; hidden: ReadonlySet<string> },
+): T[] {
+  if (!fetched) return current;
+  const next = fetched.filter((c) => !opts.hidden.has(c.id));
+  if (next.length === 0) return current;
+  if (next.length > 1 && next[0].id === opts.lastShownId) return [...next.slice(1), next[0]];
+  return next;
 }
 
 /** "그만 보기"로 카드 한 장을 뺀 덱과 다음에 가리킬 자리. 지금 카드가 빠지면 같은 자리(= 다음 카드)를,

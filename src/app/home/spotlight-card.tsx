@@ -16,7 +16,7 @@
  *   간격   카드 안은 GAP.inner 한 값(R18). 상자는 SPOTLIGHT_H(184 — 2줄 대상이 들어가는 높이, 근거는 home-scale)이고
  *          그래도 넘치면 내용 영역이 자른다.
  */
-import { useId, useState, type Ref } from "react";
+import { useEffect, useId, useRef, useState, type Ref } from "react";
 import Link from "next/link";
 import type { CardView } from "@/spotlight/types";
 import { RESIDUAL_HUE } from "@/anchors/palette";
@@ -56,6 +56,8 @@ export type SpotlightCardProps = {
   onFeedback: (cardId: string, action: FeedbackAction) => void;
   onHoverChange?: (on: boolean) => void;
   onFocusVisibleChange?: (on: boolean) => void;
+  /** ⋯ 메뉴가 열리고 닫힐 때 — 무대가 열린 동안 회전을 세운다(카드가 바뀌어 메뉴가 갑자기 닫히지 않게). */
+  onMenuOpenChange?: (open: boolean) => void;
   /** 메뉴 초기 펼침 — 정적 렌더 테스트가 펼친 마크업을 보기 위한 이음새(TriageChip initialOpen과 같은 관례). */
   initialMenuOpen?: boolean;
 };
@@ -84,14 +86,42 @@ export default function SpotlightCard(props: SpotlightCardProps) {
   // "다음 카드" 버튼에 있던 키보드 포커스까지 잃는다.
   const [menuFor, setMenuFor] = useState<string | null>(props.initialMenuOpen ? card.id : null);
   const menuOpen = menuFor === card.id;
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const rotating = total > 1;
   const hue = card.anchor?.hue ?? RESIDUAL_HUE;
   const when = timeLabel(card.occurredAt, now);
   const meta = metaText(card);
-  const pick = (action: FeedbackAction) => {
+  /** 메뉴를 닫고 포커스를 ⋯ 버튼으로 돌린다(APG Menu Button) — 고른 항목이 사라지며 포커스가 body로 떨어지면 키보드
+   *  사용자는 카드 밖으로 밀려나고, 포커스 멈춤도 풀리지 않은 채 남는다(리뷰 I3). */
+  const closeMenu = () => {
     setMenuFor(null);
+    menuBtnRef.current?.focus();
+  };
+  const pick = (action: FeedbackAction) => {
+    closeMenu();
     props.onFeedback(card.id, action);
   };
+
+  // 열림 상태를 무대에 알린다(멈춤 조건). 언마운트 때도 닫힘으로 — 무대가 열린 채로 기억하지 않게.
+  const onMenuOpenChange = props.onMenuOpenChange;
+  useEffect(() => {
+    onMenuOpenChange?.(menuOpen);
+  }, [menuOpen, onMenuOpenChange]);
+  useEffect(() => () => onMenuOpenChange?.(false), [onMenuOpenChange]);
+
+  // 바깥 클릭으로 닫는다 — 포커스(blur)에 기대지 않는다: 마우스로 연 메뉴는 버튼에 포커스가 없을 수 있고(사파리),
+  // 포커스를 받지 않는 곳(본문 글자)을 눌러도 닫혀야 한다. 바깥을 누른 것이므로 포커스는 옮기지 않는다.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node | null;
+      if (t && (menuRef.current?.contains(t) || menuBtnRef.current?.contains(t))) return;
+      setMenuFor(null);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [menuOpen]);
 
   return (
     <section
@@ -110,7 +140,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
-          setMenuFor(null);
+          if (menuOpen) closeMenu();
           return;
         }
         // 좌우 화살표는 카드 안에 포커스가 있을 때만 산다(이 핸들러가 카드에 붙어 있으므로). 메뉴 안에서는 넘기지 않는다.
@@ -150,7 +180,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
         )}
         {/* 펼침 버튼(aria-expanded) — 화살표 키 탐색을 만들지 않으므로 role="menu"를 쓰지 않는다(Tab으로 항목을 돈다). */}
         <button
-          type="button" className="spot-ctl" style={ctlStyle} aria-label="카드 메뉴" title="카드 메뉴"
+          ref={menuBtnRef} type="button" className="spot-ctl" style={ctlStyle} aria-label="카드 메뉴" title="카드 메뉴"
           aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined}
           onClick={() => setMenuFor(menuOpen ? null : card.id)}
         >
@@ -159,6 +189,7 @@ export default function SpotlightCard(props: SpotlightCardProps) {
         {menuOpen && (
           <div
             id={menuId}
+            ref={menuRef}
             data-spot-menu=""
             style={{
               position: "absolute", right: 0, bottom: CTRL + GAP.inner, zIndex: 3, display: "flex", flexDirection: "column",
