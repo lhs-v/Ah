@@ -15,7 +15,8 @@
  *            `--once --job`이면 수동 요청 표지 + `run:<id>` — 수동 실행이 데몬을 깨우는 손잡이다).
  *   2. 복구  job_runs의 미완 행을 aborted로 종결(좌초 회차 — 회차 잡 백오프의 재료가 된다).
  *   3. 대기  `LISTEN note_runner`(paper_ready:<id>·run:<jobId>·resume:<provider>·tick) + 30초 안전망
- *            (NOTIFY 유실 대비 + 잠금 건강 확인 → 상실이면 exit 1) + 60분 틱.
+ *            (NOTIFY 유실 대비 + 잠금 건강 확인 → 상실이면 exit 1 + 맥박 daemon_heartbeat.tick_at — 화면의 "틱")
+ *            + 60분 틱. 맥박은 기동 때 한 번(started_at)과 안전망마다 찍는다(`--once`는 데몬이 아니라 찍지 않는다).
  *   SIGINT/SIGTERM은 진행 중 단위를 마치고 멈춘다(두 번째 신호는 즉시 종료). stdout은 run-hidden.vbs가
  *   logs/notes-run.log로 남긴다(창 숨김 실행).
  *
@@ -52,7 +53,8 @@ import { createLlmCaller, type LlmCaller } from "@/jobs/llm-call";
 import { loadLlmPolicy, loadJobPolicies, pauseProvider, requestManual } from "@/jobs/policy";
 import { pickNextJob, routeProvider } from "@/jobs/scheduler";
 import { parseSignal, formatSignal } from "@/jobs/signals";
-import { lockHealth, startSafetyPoll, type SafetyPoll } from "@/jobs/daemon-guards";
+import { lockHealth, makeSafetyTick, startSafetyPoll, type SafetyPoll } from "@/jobs/daemon-guards";
+import { createTickBeat, markDaemonStart, markDaemonTick } from "@/jobs/heartbeat";
 import {
   createDaemonMemory, buildSchedulerInput, consumeManual, noteStep, seedDailyCounter, pausedProviders, isRoundJob, rateRemainingOf,
   JOB_TICK_MS,
@@ -204,6 +206,8 @@ async function runDaemon(url: string, only: JobId | null): Promise<void> {
       log,
     });
     if (!startup.ok) return; // 잠금 실패 — 신호는 보냈다. exit 0으로 조용히 끝난다.
+    // 기동 맥박(브리프 B1) — 실패해도 데몬은 선다(첫 안전망 틱이 행을 만든다 — markDaemonTick).
+    try { await markDaemonStart(db, new Date()); } catch (e) { log(`기동 틱 기록 실패(안전망 틱이 잇는다): ${formatRunError(e)}`); }
     const seeded = await seedDailyCounter(db, mem);
     if (seeded > 0) log(`오늘 LLM 호출 ${seeded}회를 일일 총량에 되살렸다(재시작이 총량을 새로 채우지 않게 — 화면의 오늘 호출과 같은 수)`);
 
@@ -223,13 +227,13 @@ async function runDaemon(url: string, only: JobId | null): Promise<void> {
     mem.signals.push({ kind: "tick" });
     await pump(db, caller, only);
     /**
-     * 안전망 틱 1회 — **잠금 점검 먼저, 그다음 판정**(리뉴얼 전과 같은 규율).
+     * 안전망 틱 1회의 잠금 점검 — **잠금 점검 먼저, 그다음 틱 기록·판정**(리뉴얼 전과 같은 규율 · 순서는 makeSafetyTick).
      * advisory lock은 세션에 붙으므로 이 커넥션이 조용히 끊겼다 다시 붙으면 잠금만 사라진다:
      * 프로세스는 멀쩡한데 둘째 러너가 들어와 같은 단위를 동시에 돈다. 상실이면 **이 프로세스가 물러난다**
      * — 스케줄러가 1분 뒤 되살리고, 그때 잠금을 쥔 쪽이 하나로 남는다(먼저 죽는 쪽이 늘 안전한 쪽이다).
      * 점검 자체가 실패하면(DB 일시 장애) 판단을 미룬다.
      */
-    const safetyTick = async (): Promise<void> => {
+    const checkLock = async (): Promise<void> => {
       try {
         const [row] = await held<{ n: number }[]>`
           select count(*)::int as n from pg_locks
@@ -248,8 +252,14 @@ async function runDaemon(url: string, only: JobId | null): Promise<void> {
       } catch (e) {
         log(`잠금 확인 실패(다음 주기에 다시 본다): ${formatRunError(e)}`);
       }
-      await pump(db, caller, only);
     };
+    // 틱 = 데몬이 살아서 판정하고 있다는 맥박(브리프 B1 — 화면이 "틱"과 "마지막 작업"을 가른다). pump 안이 아니라
+    // 안전망 경로에 걸어 긴 호출 동안에도 찍힌다. 쓰기 실패는 삼키고 첫 실패·복구만 로그(createTickBeat).
+    const safetyTick = makeSafetyTick({
+      checkLock,
+      beat: createTickBeat(() => markDaemonTick(db, new Date()), log),
+      pump: () => pump(db, caller, only),
+    });
     // 안전망은 startSafetyPoll(가짜 타이머로 못박은 조각)에 맡긴다. 여기서 setInterval을 직접 부르면
     // 주기 리터럴과 예외 삼킴이 테스트 밖으로 새어 나간다.
     poll = startSafetyPoll(() => { void safetyTick(); }, NOTE_RUNNER_SAFETY_POLL_MS,

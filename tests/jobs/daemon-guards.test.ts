@@ -5,7 +5,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NOTE_RUNNER_SAFETY_POLL_MS } from "@/db/schema";
-import { startSafetyPoll, lockHealth } from "@/jobs/daemon-guards";
+import { startSafetyPoll, lockHealth, makeSafetyTick } from "@/jobs/daemon-guards";
+import { createTickBeat } from "@/jobs/heartbeat";
 
 describe("startSafetyPoll — NOTIFY 유실을 덮는 30초 그물", () => {
   beforeEach(() => { vi.useFakeTimers(); });
@@ -45,6 +46,54 @@ describe("startSafetyPoll — NOTIFY 유실을 덮는 30초 그물", () => {
     vi.advanceTimersByTime(NOTE_RUNNER_SAFETY_POLL_MS * 3);
     expect(fn).toHaveBeenCalledTimes(3);
     expect(errors).toHaveLength(3);
+    poll.stop();
+  });
+});
+
+describe("makeSafetyTick — 안전망 한 번 = 잠금 점검 → 틱 기록 → 판정(브리프 B1)", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("주기마다 틱을 쓰고, 그 순서는 잠금 점검 뒤·판정 앞이다", async () => {
+    const order: string[] = [];
+    const tick = makeSafetyTick({
+      checkLock: async () => { order.push("lock"); },
+      beat: createTickBeat(async () => { order.push("beat"); }, () => {}),
+      pump: async () => { order.push("pump"); },
+    });
+    const poll = startSafetyPoll(() => { void tick(); }, NOTE_RUNNER_SAFETY_POLL_MS);
+    await vi.advanceTimersByTimeAsync(NOTE_RUNNER_SAFETY_POLL_MS * 2);
+    expect(order).toEqual(["lock", "beat", "pump", "lock", "beat", "pump"]);
+    poll.stop();
+  });
+
+  it("틱 쓰기가 계속 실패해도 판정은 매 주기 돌고, 로그는 첫 실패 한 줄뿐이다", async () => {
+    const logs: string[] = [];
+    const pump = vi.fn(async () => {});
+    const tick = makeSafetyTick({
+      checkLock: async () => {},
+      beat: createTickBeat(async () => { throw new Error("db down"); }, (m) => logs.push(m)),
+      pump,
+    });
+    const poll = startSafetyPoll(() => { void tick(); }, NOTE_RUNNER_SAFETY_POLL_MS);
+    await vi.advanceTimersByTimeAsync(NOTE_RUNNER_SAFETY_POLL_MS * 4);
+    expect(pump).toHaveBeenCalledTimes(4);
+    expect(logs).toHaveLength(1);
+    poll.stop();
+  });
+
+  it("판정(pump)이 오래 걸려도 다음 주기의 틱은 찍힌다 — 맥박은 pump 안이 아니라 타이머 경로다", async () => {
+    let beats = 0;
+    let busy = false;
+    const tick = makeSafetyTick({
+      checkLock: async () => {},
+      beat: createTickBeat(async () => { beats++; }, () => {}),
+      // 데몬 pump처럼: 이미 도는 중이면 곧바로 돌아가고, 첫 판은 긴 LLM 호출로 묶여 있다
+      pump: async () => { if (busy) return; busy = true; await new Promise(() => {}); },
+    });
+    const poll = startSafetyPoll(() => { void tick(); }, NOTE_RUNNER_SAFETY_POLL_MS);
+    await vi.advanceTimersByTimeAsync(NOTE_RUNNER_SAFETY_POLL_MS * 3);
+    expect(beats).toBe(3);
     poll.stop();
   });
 });

@@ -1,5 +1,5 @@
 /**
- * 데몬 골격 조각 둘 — 잠금 건강 판정(lockHealth)과 30초 안전망(startSafetyPoll).
+ * 데몬 골격 조각 — 잠금 건강 판정(lockHealth)과 30초 안전망(startSafetyPoll) · 안전망 한 번의 순서(makeSafetyTick — 브리프 B1 틱 기록).
  *
  * 실행 구조 리뉴얼 T3에서 구 데몬 루프 판정 모듈(src/notes — Task 10에서 삭제)로부터 **이사**했다. 그 파일의 판정 본체(우선순위
  * 사다리·신호 병합·페이로드 파서)는 잡 스케줄러(scheduler.ts·signals.ts)로 대체돼 T9가 파일째 지우지만,
@@ -41,4 +41,23 @@ export function startSafetyPoll(fn: () => void, ms: number, onError?: (e: unknow
     try { fn(); } catch (e) { onError?.(e); }
   }, ms);
   return { stop: () => { clearInterval(id); } };
+}
+
+/**
+ * 안전망 한 번의 순서(브리프 B1) — **잠금 점검 → 틱 기록 → 판정**. 틱(heartbeat)을 pump 안이 아니라 여기에 거는
+ * 이유: pump는 running 가드로 직렬이라 긴 LLM 호출 동안 다음 판이 곧바로 돌아온다 — 맥박이 그 안에 있으면 바쁜
+ * 데몬이 죽은 것처럼 보인다. 이 자리는 30초마다 반드시 지난다. 점검 뒤에 두는 이유: 잠금 상실이면 점검이 프로세스를
+ * 끝내므로 물러나는 데몬이 틱을 찍지 않는다. beat는 던지지 않는 손잡이(heartbeat.ts createTickBeat)를 받는다 —
+ * 쓰기 실패가 판정을 막지 않게. checkLock도 제 실패를 삼키는 쪽이 호출부(scripts/note-run.ts)다.
+ */
+export function makeSafetyTick(deps: {
+  checkLock: () => Promise<void>;
+  beat: () => Promise<void>;
+  pump: () => Promise<void>;
+}): () => Promise<void> {
+  return async () => {
+    await deps.checkLock();
+    await deps.beat();
+    await deps.pump();
+  };
 }
