@@ -35,7 +35,8 @@ describe("StatusStrip", () => {
   it("한 줄에 둘을 따로: 데몬 가동 · 틱 N초 전 · 마지막 작업 <상대> — <잡> <상태> · 잠금 보유 · 기동 시각", () => {
     const html = render({
       daemon: {
-        ...base.daemon, tickAt: new Date(NOW - 12_000).toISOString(), startedAt: "2026-09-22T03:00:00Z",
+        // 기동 시각은 로컬 부품으로(감사 B6 — 기계 시간대와 무관하게 "09-22 03:00")
+        ...base.daemon, tickAt: new Date(NOW - 12_000).toISOString(), startedAt: new Date(2026, 8, 22, 3, 0).toISOString(),
         lastWork: { at: new Date(NOW - 2 * 3_600_000).toISOString(), job: "curate", label: "개념 큐레이션", status: "failed" },
       },
     });
@@ -45,7 +46,7 @@ describe("StatusStrip", () => {
     expect(daemon).toContain("마지막 작업 2시간 전 — 개념 큐레이션 ");
     expect(daemon).toContain('<span style="color:var(--err)">실패</span>'); // STATUS_VOCAB 낱말·색
     expect(daemon).toContain("잠금 보유");
-    expect(daemon).toMatch(/기동 09-22 \d\d:00/);
+    expect(daemon).toContain("기동 09-22 03:00");
     // 용어 풀이 — 띠의 title 툴팁(두 낱말)
     expect(daemon).toContain("틱 — ");
     expect(daemon).toContain("마지막 작업 — ");
@@ -70,8 +71,12 @@ describe("StatusStrip", () => {
     expect(html).toContain("틱 기록 없음");
     expect(html).toContain("작업 기록 없음");
     expect(html).toContain("잠금 없음");
-    const stopped = render({ daemon: { ...base.daemon, alive: false, lockHeld: false, tickAt: new Date(NOW - 3 * 3_600_000).toISOString() } });
+    const stopped = render({ daemon: {
+      ...base.daemon, alive: false, lockHeld: false, tickAt: new Date(NOW - 3 * 3_600_000).toISOString(),
+      startedAt: new Date(2026, 8, 22, 3, 0).toISOString(),
+    } });
     expect(stopped).toContain("마지막 틱 3시간 전");
+    expect(stopped).not.toContain("기동 09-22");// 정지면 죽은 프로세스의 기동 시각을 보이지 않는다
   });
 
   it("정지된 공급자만 막힘 + 재개 예정 + [재개] — 다른 공급자는 정상, [재개] 없음", () => {

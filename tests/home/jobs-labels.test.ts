@@ -184,7 +184,8 @@ describe("daemonStripView — 띠의 데몬 칸: 틱과 마지막 작업을 따�
   const NOW = Date.parse("2026-10-02T12:00:00Z");
   const ago = (ms: number) => new Date(NOW - ms).toISOString();
   const base: DaemonView = {
-    alive: true, lockHeld: true, tickAt: ago(12_000), startedAt: "2026-10-01T03:00:00Z", tickStale: false,
+    // 기동 시각은 로컬 부품으로 만든다(감사 B6 — 기계 시간대와 무관하게 "10-01 03:00"으로 읽힌다)
+    alive: true, lockHeld: true, tickAt: ago(12_000), startedAt: new Date(2026, 9, 1, 3, 0).toISOString(), tickStale: false,
     lastWork: { at: ago(2 * 3_600_000), job: "curate", label: JOB_META.curate.label, status: "failed" },
   };
 
@@ -197,7 +198,7 @@ describe("daemonStripView — 띠의 데몬 칸: 틱과 마지막 작업을 따�
       status: { label: STATUS_VOCAB.failed.label, color: TONE_COLOR[STATUS_VOCAB.failed.tone] },
     });
     expect(v.lock).toBe("잠금 보유");
-    expect(v.started).toMatch(/^기동 10-01 \d\d:00$/);
+    expect(v.started).toBe("기동 10-01 03:00");
   });
 
   it("틱 지연이면 경고색(기존 변수)으로 '틱 지연 <길이>'", () => {
@@ -219,11 +220,12 @@ describe("daemonStripView — 띠의 데몬 칸: 틱과 마지막 작업을 따�
     expect(daemonStripView({ ...base, lastWork: null }, NOW).work).toEqual({ lead: "작업 기록 없음", status: null });
   });
 
-  it("정지(잠금 없음): '데몬 정지' 오류색 · '마지막 틱 <상대>' · 잠금 없음", () => {
+  it("정지(잠금 없음): '데몬 정지' 오류색 · '마지막 틱 <상대>' · 잠금 없음 · 기동 시각은 보이지 않는다(죽은 프로세스의 것)", () => {
     const v = daemonStripView({ ...base, alive: false, lockHeld: false, tickAt: ago(3 * 3_600_000) }, NOW);
     expect(v.head).toEqual({ label: "데몬 정지", color: "var(--err)" });
     expect(v.tick).toEqual({ text: "마지막 틱 3시간 전", color: "var(--muted)" });
     expect(v.lock).toBe("잠금 없음");
+    expect(v.started).toBeNull();
   });
 
   it("용어 풀이는 '틱'·'마지막 작업' 두 낱말을 한 줄씩 푼다", () => {

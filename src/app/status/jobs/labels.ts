@@ -167,7 +167,7 @@ export type DaemonStripView = {
   /** lead = 앞말(평문), status = 색을 입힐 낱말(STATUS_VOCAB·진행 중 어휘) — 기록이 없으면 null. */
   work: { lead: string; status: { label: string; color: string } | null };
   lock: string;
-  /** "기동 MM-DD HH:mm" — heartbeat 행이 없으면 null. */
+  /** "기동 MM-DD HH:mm" — heartbeat 행이 없거나 데몬 정지면 null. */
   started: string | null;
 };
 
@@ -175,7 +175,7 @@ export type DaemonStripView = {
  * 띠의 데몬 칸(브리프 B1) — "틱"(heartbeat — 살아서 판정 중)과 "마지막 작업"(job_runs — 실제로 돌렸다)을 따로 말한다.
  *   가동: `데몬 가동 · 틱 12초 전 · 마지막 작업 2시간 전 — 개념 큐레이션 실패 · 잠금 보유`
  *         틱 지연(tickStale)이면 경고색 `틱 지연 4분`, heartbeat 행이 없으면 `틱 기록 없음`.
- *   정지: `데몬 정지 · 마지막 틱 3시간 전 · 마지막 작업 …` (잠금 없음 — 지연이 아니라 멎었다).
+ *   정지: `데몬 정지 · 마지막 틱 3시간 전 · 마지막 작업 …` (잠금 없음 — 지연이 아니라 멎었다. 기동 시각은 싣지 않는다).
  *   작업: 상태 낱말·색은 STATUS_VOCAB 한 벌(doneStatusView), 진행 중이면 `지금 <잡> 실행 중`(IN_PROGRESS_VOCAB 색),
  *         기록이 없으면 `작업 기록 없음`.
  * 시각은 ISO 문자열(R17·R32) — 여기서만 Date로 바꾼다. 틱 길이는 초까지(fmtSpan), 작업 시각은 fmtWhen.
@@ -200,7 +200,8 @@ export function daemonStripView(d: DaemonView, now: number): DaemonStripView {
     tick,
     work,
     lock: d.lockHeld ? "잠금 보유" : "잠금 없음",
-    started: d.startedAt == null ? null : `기동 ${fmtAbs(new Date(d.startedAt))}`,
+    // 정지면 기동 시각을 보이지 않는다 — 그것은 죽은 프로세스의 기동이라 "지금 돌고 있다"로 오독된다.
+    started: d.startedAt == null || !d.alive ? null : `기동 ${fmtAbs(new Date(d.startedAt))}`,
   };
 }
 
