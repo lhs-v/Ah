@@ -44,7 +44,7 @@ function dayNumber(localYmd: string): number {
 
 /**
  * 인용 수치 소식의 기간(스펙 §5 요소 8) — 이전 값을 읽은 시각(fromAt) ~ 새 값의 시각(toAt), 둘 다 재료의 ISO(Date.now 없음).
- * days = 로컬 날짜 차(같은 날이어도 1 — "0일 사이"는 없다). range = 같은 해면 "MM-DD~MM-DD", 해가 다르면 "YY-MM-DD~YY-MM-DD",
+ * days = 로컬 날짜 차(같은 날은 0 — 문구는 "0일 사이"가 아니라 "당일", periodSpan). range = 같은 해면 "MM-DD~MM-DD", 해가 다르면 "YY-MM-DD~YY-MM-DD",
  * 같은 날이면 날짜 하나("10-01~10-01"은 같은 말의 되풀이다). 기록이 없거나(옛 이벤트 · 필드가 생기기 전 재료) 깨졌거나
  * 거꾸로면 null — 기간을 지어내지 않는다.
  */
@@ -58,7 +58,12 @@ export function citationPeriod(
   const diff = dayNumber(b) - dayNumber(a);
   if (diff < 0) return null;
   const short = (s: string): string => (a.slice(0, 4) === b.slice(0, 4) ? s.slice(5) : s.slice(2));
-  return { days: Math.max(1, diff), range: diff === 0 ? short(a) : `${short(a)}~${short(b)}` };
+  return { days: diff, range: diff === 0 ? short(a) : `${short(a)}~${short(b)}` };
+}
+
+/** 기간의 길이 문구 — 같은 날이면 "당일", 아니면 "N일 사이". */
+function periodSpan(period: { days: number }): string {
+  return period.days === 0 ? "당일" : `${period.days}일 사이`;
 }
 
 /** 공백(줄바꿈 포함)을 하나로 접고, max 글자(코드 포인트)를 넘으면 max 글자 + "…". */
@@ -95,7 +100,7 @@ const BUILD: { [K in KindId]: Builder<K> } = {
   ),
 
   // ── 바깥 변화 — 대상은 논문·저자, 변화 값은 수치, 근거는 서재와의 연결(없으면 크기 — 그것도 없으면 빈 문자열)
-  // 기간("N일 사이(MM-DD~MM-DD)")을 앞에 — "+445"가 하루 사이인지 석 달 사이인지에 따라 뜻이 다르다. 기록이 없으면 붙이지 않는다.
+  // 기간("N일 사이(MM-DD~MM-DD)", 같은 날이면 "당일(MM-DD)")을 앞에 — "+445"가 하루 사이인지 석 달 사이인지에 따라 뜻이 다르다. 기록이 없으면 붙이지 않는다.
   citation_surge: (p) => {
     const d = p.to - p.from;
     const period = citationPeriod(p.fromAt, p.toAt);
@@ -105,13 +110,13 @@ const BUILD: { [K in KindId]: Builder<K> } = {
       subject: p.title,
       payload: `${num(p.from)}${ARROW}${num(p.to)}`,
       delta: d === 0 ? null : { text: signed(d), tone: d > 0 ? "up" : "down" },
-      reason: [period ? `${period.days}일 사이(${period.range})` : "", clue].filter((s) => s !== "").join(" · "),
+      reason: [period ? `${periodSpan(period)}(${period.range})` : "", clue].filter((s) => s !== "").join(" · "),
     };
   },
   // 기록 갱신은 기간 길이만 앞에 붙인다(스펙 §5 요소 8 — 날짜 범위는 인용 급증의 몫).
   citation_milestone: (p) => {
     const period = citationPeriod(p.fromAt, p.toAt);
-    return plain(p.title, `피인용 ${num(p.threshold)} 돌파`, `${period ? `${period.days}일 사이 · ` : ""}지금 ${num(p.to)}회`);
+    return plain(p.title, `피인용 ${num(p.threshold)} 돌파`, `${period ? `${periodSpan(period)} · ` : ""}지금 ${num(p.to)}회`);
   },
   venue_rank: (p) => plain(p.title, p.line, p.citedInLibrary > 0 ? `서재 ${num(p.citedInLibrary)}편이 인용` : ""),
   author_profile: (p) => {

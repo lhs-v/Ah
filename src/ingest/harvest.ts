@@ -59,6 +59,8 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   const highWater = isCitationSurge(p.citationCount, meta.citationCount) ? await citationSurgeHighWater(db, paperId) : null;
   // 이전 값(p.citationCount)을 읽은 시각 — 직전 수확(s2FetchedAt), 수확 이력이 없으면 적재 때 처음 읽은 시각(createdAt).
   // 새 값의 시각은 이벤트 createdAt이다. 두 시각이 홈 카드의 "N일 사이(MM-DD~MM-DD)"가 된다(스포트라이트 스펙 §5 요소 8).
+  // 알려진 한계: 수확이 피인용 수는 갱신하고 뒤 단계에서 실패하면 s2FetchedAt이 갱신되지 않아, 다음 소식의 fromAt이 실제보다
+  // 이른 시각을 가리킬 수 있다(기간이 길게 나온다).
   const fromAt = (p.s2FetchedAt ?? p.createdAt).toISOString();
   if (
     isCitationSurge(p.citationCount, meta.citationCount) &&

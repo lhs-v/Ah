@@ -213,10 +213,10 @@ describe("readingUnits — 한글 환산 읽기 단위(한국어 초당 6자 = �
 
 describe("인용 급증·기록 갱신 — 기간(이전 값을 읽은 시각 fromAt ~ 새 값의 시각 toAt)", () => {
   const FROM = "2026-09-24T12:00:00.000Z"; // 한낮(UTC) — UTC−11~+12 어느 기계에서도 같은 로컬 날짜
-  it("citationPeriod — 로컬 날짜 차(최소 1) + 범위. 같은 해 MM-DD · 해가 다르면 YY-MM-DD · 같은 날은 한 날짜", () => {
+  it("citationPeriod — 로컬 날짜 차(같은 날은 0 = 당일) + 범위. 같은 해 MM-DD · 해가 다르면 YY-MM-DD · 같은 날은 한 날짜", () => {
     expect(citationPeriod(FROM, TO_AT)).toEqual({ days: 7, range: "09-24~10-01" });
     expect(citationPeriod("2026-12-28T12:00:00.000Z", "2027-01-04T12:00:00.000Z")).toEqual({ days: 7, range: "26-12-28~27-01-04" });
-    expect(citationPeriod("2026-10-01T11:00:00.000Z", "2026-10-01T11:30:00.000Z")).toEqual({ days: 1, range: "10-01" });
+    expect(citationPeriod("2026-10-01T11:00:00.000Z", "2026-10-01T11:30:00.000Z")).toEqual({ days: 0, range: "10-01" });
     expect(citationPeriod("2026-09-30T12:00:00.000Z", TO_AT)).toEqual({ days: 1, range: "09-30~10-01" });
   });
   it("citationPeriod — 기록이 없거나 깨졌거나 거꾸로면 null(기간을 지어내지 않는다)", () => {
@@ -233,10 +233,10 @@ describe("인용 급증·기록 갱신 — 기간(이전 값을 읽은 시각 fr
       .toBe("7일 사이(09-24~10-01) · +1.4% 증가");
     expect(t("citation_surge", surge({ from: 0, to: 150, citedInLibrary: 0, fromAt: FROM })).reason).toBe("7일 사이(09-24~10-01)");
   });
-  it("citation_surge — 같은 날이면 1일 · 해를 넘기면 YY-MM-DD · fromAt이 없으면 지금 문구 그대로", () => {
+  it("citation_surge — 같은 날이면 당일 · 해를 넘기면 YY-MM-DD · fromAt이 없으면 지금 문구 그대로", () => {
     expect(t("citation_surge", surge({
       from: 100, to: 300, citedInLibrary: 2, fromAt: "2026-10-01T11:00:00.000Z", toAt: "2026-10-01T11:30:00.000Z",
-    })).reason).toBe("1일 사이(10-01) · 서재 2편이 인용");
+    })).reason).toBe("당일(10-01) · 서재 2편이 인용");
     expect(t("citation_surge", surge({
       from: 100, to: 300, citedInLibrary: 2, fromAt: "2026-12-28T12:00:00.000Z", toAt: "2027-01-04T12:00:00.000Z",
     })).reason).toBe("7일 사이(26-12-28~27-01-04) · 서재 2편이 인용");
@@ -249,6 +249,11 @@ describe("인용 급증·기록 갱신 — 기간(이전 값을 읽은 시각 fr
     expect(t("citation_milestone", { title: GPT3, threshold: 50000, to: 50213, fromAt: FROM, toAt: TO_AT }).reason)
       .toBe("7일 사이 · 지금 50,213회");
     expect(t("citation_milestone", { title: GPT3, threshold: 50000, to: 50213, ...NO_PERIOD }).reason).toBe("지금 50,213회");
+  });
+
+  it("citation_milestone — 같은 날이면 '당일 · '", () => {
+    expect(t("citation_milestone", { title: GPT3, threshold: 50000, to: 50213, fromAt: "2026-10-01T11:00:00.000Z", toAt: "2026-10-01T11:30:00.000Z" }).reason)
+      .toBe("당일 · 지금 50,213회");
   });
 
   it("장당 시간은 늘어난 근거 조각을 그대로 센다", () => {
