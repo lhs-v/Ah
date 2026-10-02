@@ -1,6 +1,8 @@
 // /authors "프로필 저자(서재 3편+)" 목록(저자 스펙 §9 → 앵커 분포 레일 2단계) — 페이지에서 분리한 순수 렌더 컴포넌트(렌더 테스트 경계).
 // 첫 소진(30명×4회 수동 분할 — 스펙 §12)의 진행이 여기서 보인다: 배지(미검증→확인됨/교정됨/모호)·마지막 갱신·
 // "● 갱신 요청됨" 점·"3회 실패". grid 행(role table·row·cell) — 열 머리는 레일 목록 공용 ListHead(정렬 링크 — semantic: role="table" 안이라 row·columnheader·aria-sort).
+// 표 구조는 온전히 맞춘다(감사 잔여): table 직계 = row뿐, row 직계 = columnheader|cell뿐(8칸 = 8열), 이름 없는 칸 없음 —
+// "주 앵커" 열의 색점은 labelled(role="img"·aria-label)로 칸 값이 읽힌다. 다른 렌즈 목록(기관·벤치마크·출처)은 표 역할이 없다.
 // 칸 = 주 앵커 색점 · 이름 · 편수 · 앵커 비율 막대 · 연도(링크 논문 최근 게재 연도) · h · 정체성 · 마지막 갱신(목록 UX 2026-10-01).
 // 구 앵커별 Top 저자 블록(top-authors byAnchor)은 이 목록의 레일(?anchor=)·앵커 열 정렬(?sort=anchor)이 대신한다.
 
@@ -44,7 +46,7 @@ function Row({ r, anchors, selfPath }: { r: AuthorListItem; anchors: readonly Di
   return (
     <div role="row" style={{ display: "grid", gridTemplateColumns: COLUMNS, columnGap: 8, alignItems: "baseline", fontSize: 13, borderBottom: "1px solid var(--border)", padding: "0 8px" }}>
       <span role="cell" style={{ display: "flex", alignSelf: "center" }}>
-        <AnchorDot dominantKey={r.dominantKey} anchors={anchors} />
+        <AnchorDot dominantKey={r.dominantKey} anchors={anchors} labelled />
       </span>
       <span role="cell" style={{ ...cell, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
         <Link href={withFrom(ENTITY_PAGE_HREF.author(r.slug), selfPath)} style={{ color: "var(--text)" }}>{r.name}</Link>

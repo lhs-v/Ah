@@ -207,6 +207,26 @@ describe("ProfileAuthorTable(/authors 레일 목록)", () => {
     const head = html.slice(html.indexOf('role="table"'), html.indexOf('role="cell"'));
     expect(["이름", "편수", "앵커 집중도", "연도", ">h<", "정체성", "마지막 갱신"].map((x) => head.indexOf(x)).every((v, i, a) => v > -1 && (i === 0 || a[i - 1] < v))).toBe(true);
   });
+  it("표 구조가 온전하다 — table의 자식은 row뿐 · row의 자식은 columnheader|cell뿐 · '주 앵커' 칸도 이름이 있다(title만인 빈 칸 아님)", () => {
+    const html = wrap(<ProfileAuthorTable rows={aus} anchors={anchors} view={V()} />);
+    const table = html.slice(html.indexOf('<div role="table"'));
+    // 정적 마크업을 얕게 걷는다: 열린 태그마다 깊이를 세어 table 직계·row 직계 자식의 role을 모은다.
+    const tags = [...table.matchAll(/<(\/?)(div|span|a)\b([^>]*)>/g)];
+    const stack: (string | null)[] = [];
+    const childRoles: Record<string, Set<string>> = { table: new Set(), row: new Set() };
+    for (const t of tags) {
+      if (t[1] === "/") { stack.pop(); if (stack.length === 0) break; continue; }
+      const role = /role="([^"]+)"/.exec(t[3])?.[1] ?? null;
+      const parent = stack[stack.length - 1];
+      if (parent === "table" || parent === "row") childRoles[parent].add(role ?? "(none)");
+      stack.push(role);
+    }
+    expect([...childRoles.table]).toEqual(["row"]);
+    expect([...childRoles.row].sort()).toEqual(["cell", "columnheader"]);
+    // 색점은 칸 안의 이름 있는 그림 — 열 머리 "주 앵커"와 짝이 맞는다(앵커 · 잔여 둘 다)
+    expect(html).toContain('role="img" aria-label="주 앵커: Alpha"');
+    expect(html).toContain(`role="img" aria-label="주 앵커: ${RESIDUAL_ANCHOR.name}"`);
+  });
   it("Top 10 절 — 필터 없으면 '전역 Top 10' · ?anchor=면 'Top 10 · <앵커명>' · 잔여 · 0명이면 빈 표 대신 한 줄", () => {
     const row = (slug: string, papers: number): TopAuthorRow => ({
       authorId: slug, slug, name: slug.toUpperCase(), s2AuthorId: "s2", identityVerdict: null, papers, hIndex: null, citationCount: 10,

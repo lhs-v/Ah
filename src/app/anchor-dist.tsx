@@ -73,13 +73,17 @@ export function anchorDistRows<T>(items: readonly T[], view: SectionView, anchor
   }, anchorIndex(view, anchors));
 }
 
-/** 주 앵커 색점(9px — 레일 행·절 머리와 같은 크기). 분포 밖(null)은 빈 칸. */
-export function AnchorDot({ dominantKey, anchors }: { dominantKey: string | null; anchors: readonly DistAnchor[] }) {
+/** 주 앵커 색점(9px — 레일 행·절 머리와 같은 크기). 분포 밖(null)은 빈 칸.
+ *  labelled = 표 칸 안(/authors role="table")의 색점 — title만인 점은 보조기술에 이름이 없어 "주 앵커" 열의 칸이 비어 읽힌다.
+ *  그때만 role="img"·aria-label로 이름을 준다(표 밖 목록은 이름 칸이 바로 옆이라 그대로 — 겉모습은 같다). */
+export function AnchorDot({ dominantKey, anchors, labelled }: { dominantKey: string | null; anchors: readonly DistAnchor[]; labelled?: boolean }) {
   const a = dominantKey == null ? null : anchors.find((x) => x.id === dominantKey) ?? null;
   const hue = dominantKey == null ? "transparent" : a?.hue ?? RESIDUAL_ANCHOR.hue;
   const name = dominantKey == null ? undefined : `주 앵커: ${a?.name ?? RESIDUAL_ANCHOR.name}`;
   return (
     <span
+      role={labelled && name != null ? "img" : undefined}
+      aria-label={labelled ? name : undefined}
       aria-hidden={name == null ? true : undefined}
       title={name}
       data-dominant={dominantKey ?? undefined}
