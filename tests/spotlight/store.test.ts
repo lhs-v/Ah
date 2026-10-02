@@ -186,9 +186,10 @@ describe("조절·방문·초기화", () => {
     await bumpVisit(db, "paper", p, T2);
     await bumpVisit(db, "method", p, T2);
     await bumpVisit(db, "paper", "bad", T2);
+    await bumpVisit(db, "paper", p, T1); // 늦게 도착한 옛 시각 — 마지막 방문은 뒤로 가지 않는다(greatest)
     const [row] = (await db.select().from(entityVisits)).filter((r) => r.entityKind === "paper");
-    expect(row).toMatchObject({ entityId: p, count: 2, firstVisitedAt: T1, lastVisitedAt: T2 });
-    expect(await loadVisits(db)).toEqual(new Map([[visitKey("paper", p), 2], [visitKey("method", p), 1]]));
+    expect(row).toMatchObject({ entityId: p, count: 3, firstVisitedAt: T1, lastVisitedAt: T2 });
+    expect(await loadVisits(db)).toEqual(new Map([[visitKey("paper", p), 3], [visitKey("method", p), 1]]));
   });
 
   it("resetRecords — 노출 칸 0·null · dismissed → active · expired 유지 · 조절·방문 비움", async () => {

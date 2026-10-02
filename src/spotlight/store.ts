@@ -118,8 +118,11 @@ export async function markClicked(db: Db, id: string, now: Date): Promise<boolea
 /** "그만 보기"(dismissed)·"복구"(active). 복구한 카드가 이미 만료 대상이면 다음 회차가 다시 닫는다(그 회차가 정본). */
 export async function setCardStatus(db: Db, id: string, status: "active" | "dismissed"): Promise<boolean> {
   if (!isUuid(id)) return false;
+  // 되살리기는 숨긴 카드에만(판정 R16) — expired를 active로 올리면 원천 사실이 사라진 카드가 홈에 다시 뜬다.
+  // 숨기기는 active에만: 이미 닫힌 카드를 dismissed로 바꾸면 expireMissing이 영영 못 닫는다.
+  const from = status === "active" ? "dismissed" : "active";
   const rows = await db.update(spotlightCards).set({ status })
-    .where(eq(spotlightCards.id, id)).returning({ id: spotlightCards.id });
+    .where(and(eq(spotlightCards.id, id), eq(spotlightCards.status, from))).returning({ id: spotlightCards.id });
   return rows.length > 0;
 }
 

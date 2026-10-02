@@ -85,7 +85,8 @@ describe("spotlight kinds(src/spotlight/kinds.ts)", () => {
     const kinds = read("kinds.ts");
     expect(kinds).not.toMatch(/^\s*import\s/m);
     expect(kinds).not.toMatch(/\brequire\(/);
-    const imports = read("types.ts").split("\n").filter((l) => /^\s*import\s/.test(l));
+    // 줄끝은 CRLF 체크아웃(core.autocrlf)에서도 같아야 한다 — tests/db/pg-options.test.ts와 같은 분리.
+    const imports = read("types.ts").split(/\r?\n/).filter((l) => /^\s*import\s/.test(l));
     expect(imports.length).toBeGreaterThan(0);
     for (const l of imports) expect(l).toMatch(/^import type \{[^}]+\} from "\.\/kinds";$/);
   });
