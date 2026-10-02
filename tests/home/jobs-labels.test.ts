@@ -10,13 +10,13 @@ import {
   JOBS_REFRESH_MS, HISTORY_LIMIT, RECENT_PER_JOB, ROW_STATUS_VIEW, GROUP_ORDER, GROUP_LABEL,
   describeLines, runStatusView, fmtRunDuration, providerModelText, groupRows, filterRuns,
   historyJobOptions, nextText, providerState, llmPatchOf, providerField, withProviderField, jobPolicyPatchOf,
-  PROVIDERS, type LlmPolicyForm, type JobPolicyDraft, type OverrideDraft,
+  PROVIDERS, daemonStripView, DAEMON_TERMS, type LlmPolicyForm, type JobPolicyDraft, type OverrideDraft,
 } from "@/app/status/jobs/labels";
 import { LLM_PROVIDERS } from "@/jobs/llm-vocab";
 import { JOB_META, JOB_ORDER } from "@/jobs/registry-meta";
 import { IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR } from "@/jobs/status-vocab";
 import { JOB_STATUSES, type JobId, type LegacyJobName } from "@/jobs/ids";
-import type { RunView } from "@/jobs/view";
+import type { DaemonView, RunView } from "@/jobs/view";
 
 const NOW = Date.parse("2026-09-23T12:00:00Z");
 const line = (id: string, job: JobId | LegacyJobName, over: Partial<RunView> = {}): RunView => ({
@@ -177,5 +177,58 @@ describe("정책 폼 패치", () => {
   it("jobPolicyPatchOf — 공급자를 안 쓰는 잡은 덮어쓰기 칸을 보내지 않는다", () => {
     const on = { on: true, provider: "codex" as const, model: null, effort: null };
     expect(jobPolicyPatchOf({ mode: "periodic", usesProvider: false }, start(7), start(7, on))).toEqual({});
+  });
+});
+
+describe("daemonStripView — 띠의 데몬 칸: 틱과 마지막 작업을 따로(브리프 B1)", () => {
+  const NOW = Date.parse("2026-10-02T12:00:00Z");
+  const ago = (ms: number) => new Date(NOW - ms).toISOString();
+  const base: DaemonView = {
+    alive: true, lockHeld: true, tickAt: ago(12_000), startedAt: "2026-10-01T03:00:00Z", tickStale: false,
+    lastWork: { at: ago(2 * 3_600_000), job: "curate", label: JOB_META.curate.label, status: "failed" },
+  };
+
+  it("가동: 틱 N초 전 · 마지막 작업 <상대> — <잡> <상태(STATUS_VOCAB 색·낱말)> · 잠금 보유 · 기동 시각", () => {
+    const v = daemonStripView(base, NOW);
+    expect(v.head).toEqual({ label: "데몬 가동", color: "var(--ok)" });
+    expect(v.tick).toEqual({ text: "틱 12초 전", color: "var(--muted)" });
+    expect(v.work).toEqual({
+      lead: `마지막 작업 2시간 전 — ${JOB_META.curate.label} `,
+      status: { label: STATUS_VOCAB.failed.label, color: TONE_COLOR[STATUS_VOCAB.failed.tone] },
+    });
+    expect(v.lock).toBe("잠금 보유");
+    expect(v.started).toMatch(/^기동 10-01 \d\d:00$/);
+  });
+
+  it("틱 지연이면 경고색(기존 변수)으로 '틱 지연 <길이>'", () => {
+    const v = daemonStripView({ ...base, tickAt: ago(4 * 60_000), tickStale: true }, NOW);
+    expect(v.tick).toEqual({ text: "틱 지연 4분", color: TONE_COLOR.warn });
+  });
+
+  it("heartbeat 행이 없으면 '틱 기록 없음' · 기동 시각 없음", () => {
+    const v = daemonStripView({ ...base, tickAt: null, startedAt: null }, NOW);
+    expect(v.tick.text).toBe("틱 기록 없음");
+    expect(v.started).toBeNull();
+  });
+
+  it("진행 중이면 '지금 <잡> 실행 중'(진행 중 어휘의 색) · 기록이 없으면 '작업 기록 없음'", () => {
+    const running = daemonStripView({ ...base, lastWork: { ...base.lastWork!, at: ago(0), status: "running" } }, NOW);
+    expect(running.work).toEqual({
+      lead: "", status: { label: `지금 ${JOB_META.curate.label} 실행 중`, color: TONE_COLOR[IN_PROGRESS_VOCAB.tone] },
+    });
+    expect(daemonStripView({ ...base, lastWork: null }, NOW).work).toEqual({ lead: "작업 기록 없음", status: null });
+  });
+
+  it("정지(잠금 없음): '데몬 정지' 오류색 · '마지막 틱 <상대>' · 잠금 없음", () => {
+    const v = daemonStripView({ ...base, alive: false, lockHeld: false, tickAt: ago(3 * 3_600_000) }, NOW);
+    expect(v.head).toEqual({ label: "데몬 정지", color: "var(--err)" });
+    expect(v.tick).toEqual({ text: "마지막 틱 3시간 전", color: "var(--muted)" });
+    expect(v.lock).toBe("잠금 없음");
+  });
+
+  it("용어 풀이는 '틱'·'마지막 작업' 두 낱말을 한 줄씩 푼다", () => {
+    expect(DAEMON_TERMS).toHaveLength(2);
+    expect(DAEMON_TERMS[0].startsWith("틱 — ")).toBe(true);
+    expect(DAEMON_TERMS[1].startsWith("마지막 작업 — ")).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 /**
- * /status/jobs 상단 띠(스펙 §6-1) 정적 렌더 — 데몬(가동·마지막 틱·잠금) · 공급자 배지(정상/막힘·재개 예정 +
+ * /status/jobs 상단 띠(스펙 §6-1) 정적 렌더 — 데몬(가동·틱·마지막 작업·잠금 — 브리프 B1) · 공급자 배지(정상/막힘·재개 예정 +
  * [재개]) · 오늘 호출/일일 총량. useRouter를 쓰므로 AppRouterContext 스텁(curate-proposals-render 관례).
  */
 import { describe, it, expect } from "vitest";
@@ -32,19 +32,46 @@ const segment = (html: string, provider: string) => {
 };
 
 describe("StatusStrip", () => {
-  it("데몬 가동 · 마지막 틱 상대 시각 · 잠금 보유", () => {
-    const html = render();
-    expect(html).toContain("데몬 가동");
-    expect(html).toContain("마지막 틱 5분 전");
-    expect(html).toContain("잠금 보유");
+  it("한 줄에 둘을 따로: 데몬 가동 · 틱 N초 전 · 마지막 작업 <상대> — <잡> <상태> · 잠금 보유 · 기동 시각", () => {
+    const html = render({
+      daemon: {
+        ...base.daemon, tickAt: new Date(NOW - 12_000).toISOString(), startedAt: "2026-09-22T03:00:00Z",
+        lastWork: { at: new Date(NOW - 2 * 3_600_000).toISOString(), job: "curate", label: "개념 큐레이션", status: "failed" },
+      },
+    });
+    const daemon = html.slice(html.indexOf('data-part="daemon"'), html.indexOf("data-provider="));
+    expect(daemon).toContain("데몬 가동");
+    expect(daemon).toContain("틱 12초 전");
+    expect(daemon).toContain("마지막 작업 2시간 전 — 개념 큐레이션 ");
+    expect(daemon).toContain('<span style="color:var(--err)">실패</span>'); // STATUS_VOCAB 낱말·색
+    expect(daemon).toContain("잠금 보유");
+    expect(daemon).toMatch(/기동 09-22 \d\d:00/);
+    // 용어 풀이 — 띠의 title 툴팁(두 낱말)
+    expect(daemon).toContain("틱 — ");
+    expect(daemon).toContain("마지막 작업 — ");
+    expect(daemon).not.toContain("마지막 틱"); // 가동 중에는 "마지막 틱"이라 부르지 않는다(작업과 섞이던 옛 낱말)
   });
 
-  it("데몬이 죽었으면 '멈춤'을 오류색으로, 틱 기록이 없으면 그렇게 말한다", () => {
+  it("틱 지연이면 경고색으로 '틱 지연' · 진행 중이면 '지금 <잡> 실행 중'", () => {
+    const html = render({
+      daemon: {
+        ...base.daemon, tickAt: new Date(NOW - 4 * 60_000).toISOString(), tickStale: true,
+        lastWork: { at: new Date(NOW).toISOString(), job: "note", label: "정리 노트", status: "running" },
+      },
+    });
+    expect(html).toContain('<span style="color:var(--accent-gold)">틱 지연 4분</span>');
+    expect(html).toContain("지금 정리 노트 실행 중");
+  });
+
+  it("데몬 정지(잠금 없음)면 '정지'를 오류색으로 · 마지막 틱 · 기록이 없으면 '틱 기록 없음'·'작업 기록 없음'", () => {
     const html = render({ daemon: { alive: false, lockHeld: false, tickAt: null, startedAt: null, tickStale: false, lastWork: null } });
-    expect(html).toContain("데몬 멈춤");
+    expect(html).toContain("데몬 정지");
     expect(html).toContain("var(--err)");
-    expect(html).toContain("기록 없음");
+    expect(html).toContain("틱 기록 없음");
+    expect(html).toContain("작업 기록 없음");
     expect(html).toContain("잠금 없음");
+    const stopped = render({ daemon: { ...base.daemon, alive: false, lockHeld: false, tickAt: new Date(NOW - 3 * 3_600_000).toISOString() } });
+    expect(stopped).toContain("마지막 틱 3시간 전");
   });
 
   it("정지된 공급자만 막힘 + 재개 예정 + [재개] — 다른 공급자는 정상, [재개] 없음", () => {

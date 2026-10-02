@@ -1,21 +1,25 @@
 "use client";
 
 /**
- * /status/jobs 상단 띠(스펙 §6-1) — "지금 돌고 있나"를 한 줄에: 데몬(가동·마지막 틱·잠금) · 공급자 배지 ·
+ * /status/jobs 상단 띠(스펙 §6-1) — "지금 돌고 있나"를 한 줄에: 데몬(가동 · 틱 · 마지막 작업 · 잠금 · 기동) · 공급자 배지 ·
  * 오늘 호출/일일 총량.
+ *
+ * 데몬 칸은 두 사실을 **따로** 말한다(브리프 B1): "틱"은 데몬이 안전망마다 찍는 맥박(daemon_heartbeat — 살아서
+ * 판정하고 있다), "마지막 작업"은 실제로 잡을 돌린 최신 기록(job_runs — 잡·상태). 종전 "마지막 틱"은 후자를 가리켜
+ * 할 일 없는 데몬이 죽은 것처럼 읽혔고, 매 회차 실패하는 잡은 띠에 드러나지 않았다. 문구 조립은 labels.ts
+ * daemonStripView 한 벌, 용어 풀이는 DAEMON_TERMS(데몬 칸 title 툴팁).
  *
  * 공급자 배지가 [재개]를 같은 자리에 두는 이유는 구 노트 정책 카드의 정지 안내(PausedNotice)와 같다: "고장이 아니라
  * 한도다"와 "누르면 이어진다"가 한 자리에 있어야 사람이 러너 로그를 뒤지지 않는다. 달라진 점은 정지가
  * **공급자별**이라는 것(§3 — claude가 막혀도 codex·수확 잡은 계속 돈다). until이 오면 데몬이 스스로
  * 재개하므로(R2) [재개]는 "기다리지 않고 지금"일 뿐이다.
- * lastTickAt·pausedUntil은 R17·R32대로 ISO 문자열 — fmtWhen·providerState 입구에서만 Date로 바꾼다.
+ * 데몬 칸의 시각·pausedUntil은 R17·R32대로 ISO 문자열 — daemonStripView·providerState 입구에서만 Date로 바꾼다.
  * 클라 컴포넌트 — 값 import는 labels·format-time(순수)뿐, 상태 형상은 @/jobs/view 타입만.
  */
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { fmtWhen } from "@/app/format-time";
 import type { JobsStateView } from "@/jobs/view";
-import { PROVIDERS, providerState, type Provider } from "./labels";
+import { DAEMON_TERMS, PROVIDERS, daemonStripView, providerState, type Provider } from "./labels";
 import { apiCall, serverError } from "@/app/api-call";
 
 export default function StatusStrip(props: {
@@ -49,18 +53,22 @@ export default function StatusStrip(props: {
   }
 
   const capHit = today.cap != null && today.calls >= today.cap;
+  const d = daemonStripView(daemon, now);
   return (
     <div style={{
       display: "flex", flexWrap: "wrap", gap: "6px 18px", alignItems: "center", fontSize: 12,
       background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.55rem 0.8rem",
     }}>
-      <span data-part="daemon" style={{ color: "var(--text)" }}>
-        <span aria-hidden="true" style={{ color: daemon.alive ? "var(--ok)" : "var(--err)" }}>●</span>
-        {" "}데몬 {daemon.alive ? "가동" : "멈춤"}
+      <span data-part="daemon" style={{ color: "var(--text)" }} title={DAEMON_TERMS.join("\n")}>
+        <span aria-hidden="true" style={{ color: d.head.color }}>●</span>
+        {" "}{d.head.label}
         <span style={{ color: "var(--muted)" }}>
-          {" · "}마지막 틱 {daemon.lastWork ? fmtWhen(new Date(daemon.lastWork.at), now) : "기록 없음"}
-          {" · "}잠금 {daemon.lockHeld ? "보유" : "없음"}
+          {" · "}<span style={{ color: d.tick.color }}>{d.tick.text}</span>
+          {" · "}{d.work.lead}
+          {d.work.status && <span style={{ color: d.work.status.color }}>{d.work.status.label}</span>}
+          {" · "}{d.lock}
         </span>
+        {d.started && <span style={{ color: "var(--muted)", fontSize: 11 }}>{" · "}{d.started}</span>}
       </span>
       {PROVIDERS.map((p) => {
         const s = providerState(providers[p], now);

@@ -21,8 +21,8 @@ import { JOB_META, JOB_ORDER, type JobGroup, type JobMode } from "@/jobs/registr
 import { IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR } from "@/jobs/status-vocab";
 import { isJobId, type JobId, type JobRunStatus } from "@/jobs/ids";
 import { LLM_PROVIDERS, type LlmProvider } from "@/jobs/llm-vocab";
-import { fmtAbs } from "@/app/format-time";
-import type { JobRowView } from "@/jobs/view";
+import { fmtAbs, fmtSpan, fmtWhen } from "@/app/format-time";
+import type { DaemonView, JobRowView } from "@/jobs/view";
 
 /** 화면 새로 고침 주기 — 현행 /status처럼 서버 컴포넌트를 router.refresh()로 다시 읽는다(auto-refresh.tsx). */
 export const JOBS_REFRESH_MS = 30_000;
@@ -152,6 +152,56 @@ export function providerState(
     }
   }
   return { paused: false, label: "정상", color: "var(--ok)" };
+}
+
+/** 띠의 용어 풀이(브리프 B1) — 데몬 칸 title 툴팁 두 줄. 두 낱말은 이 둘로만 부른다(옛 "마지막 틱"은 작업 기록을
+ *  가리켜 살아 있는 한가한 데몬을 죽은 것처럼 읽히게 했다). */
+export const DAEMON_TERMS: readonly [string, string] = [
+  "틱 — 데몬이 안전망 주기마다 찍는 맥박(살아서 할 일을 판정하고 있다). 할 일이 없어도 찍힌다.",
+  "마지막 작업 — 데몬이 실제로 잡을 돌린 가장 최근 기록(잡·결과). 할 일이 없으면 오래된 값이 정상이다.",
+];
+
+export type DaemonStripView = {
+  head: { label: string; color: string };
+  tick: { text: string; color: string };
+  /** lead = 앞말(평문), status = 색을 입힐 낱말(STATUS_VOCAB·진행 중 어휘) — 기록이 없으면 null. */
+  work: { lead: string; status: { label: string; color: string } | null };
+  lock: string;
+  /** "기동 MM-DD HH:mm" — heartbeat 행이 없으면 null. */
+  started: string | null;
+};
+
+/**
+ * 띠의 데몬 칸(브리프 B1) — "틱"(heartbeat — 살아서 판정 중)과 "마지막 작업"(job_runs — 실제로 돌렸다)을 따로 말한다.
+ *   가동: `데몬 가동 · 틱 12초 전 · 마지막 작업 2시간 전 — 개념 큐레이션 실패 · 잠금 보유`
+ *         틱 지연(tickStale)이면 경고색 `틱 지연 4분`, heartbeat 행이 없으면 `틱 기록 없음`.
+ *   정지: `데몬 정지 · 마지막 틱 3시간 전 · 마지막 작업 …` (잠금 없음 — 지연이 아니라 멎었다).
+ *   작업: 상태 낱말·색은 STATUS_VOCAB 한 벌(doneStatusView), 진행 중이면 `지금 <잡> 실행 중`(IN_PROGRESS_VOCAB 색),
+ *         기록이 없으면 `작업 기록 없음`.
+ * 시각은 ISO 문자열(R17·R32) — 여기서만 Date로 바꾼다. 틱 길이는 초까지(fmtSpan), 작업 시각은 fmtWhen.
+ */
+export function daemonStripView(d: DaemonView, now: number): DaemonStripView {
+  const tickAge = d.tickAt == null ? null : fmtSpan(now - new Date(d.tickAt).getTime());
+  const tick = tickAge == null
+    ? { text: "틱 기록 없음", color: "var(--muted)" }
+    : !d.alive
+      ? { text: `마지막 틱 ${tickAge} 전`, color: "var(--muted)" }
+      : d.tickStale
+        ? { text: `틱 지연 ${tickAge}`, color: TONE_COLOR.warn }
+        : { text: `틱 ${tickAge} 전`, color: "var(--muted)" };
+  const w = d.lastWork;
+  const work: DaemonStripView["work"] = w == null
+    ? { lead: "작업 기록 없음", status: null }
+    : w.status === "running"
+      ? { lead: "", status: { label: `지금 ${w.label} 실행 중`, color: TONE_COLOR[IN_PROGRESS_VOCAB.tone] } }
+      : { lead: `마지막 작업 ${fmtWhen(new Date(w.at), now)} — ${w.label} `, status: doneStatusView(w.status) };
+  return {
+    head: d.alive ? { label: "데몬 가동", color: "var(--ok)" } : { label: "데몬 정지", color: "var(--err)" },
+    tick,
+    work,
+    lock: d.lockHeld ? "잠금 보유" : "잠금 없음",
+    started: d.startedAt == null ? null : `기동 ${fmtAbs(new Date(d.startedAt))}`,
+  };
 }
 
 /** 전역 정책 카드 폼 = llm_policy의 편집 가능한 9칸(스펙 §4). paused_*·updated_at은 폼이 아니다. */

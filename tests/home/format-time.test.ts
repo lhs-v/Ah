@@ -1,5 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { fmtAbs, fmtDate, fmtYmd } from "@/app/format-time";
+import { fmtAbs, fmtDate, fmtSpan, fmtWhen, fmtYmd } from "@/app/format-time";
+
+// 경과 길이(브리프 B1 — 30초 맥박은 분 해상도의 fmtWhen이면 늘 "방금"이라 초까지 말한다).
+describe("fmtSpan — 경과 길이", () => {
+  it("1분 미만은 초 · 그 위는 fmtWhen과 같은 문턱(분·시간·일)", () => {
+    expect(fmtSpan(0)).toBe("0초");
+    expect(fmtSpan(12_000)).toBe("12초");
+    expect(fmtSpan(59_000)).toBe("59초");
+    expect(fmtSpan(4 * 60_000)).toBe("4분");
+    expect(fmtSpan(2 * 3_600_000)).toBe("2시간");
+    expect(fmtSpan(3 * 86_400_000)).toBe("3일");
+  });
+  it("1분 이상은 fmtWhen의 낱말에서 ' 전'만 뗀 것과 같다(두 표기가 갈라질 수 없다)", () => {
+    const now = Date.parse("2026-10-02T12:00:00Z");
+    for (const ms of [60_000, 89_000, 3_599_000, 3_600_000, 86_399_000, 86_400_000 * 9]) {
+      expect(`${fmtSpan(ms)} 전`).toBe(fmtWhen(new Date(now - ms), now));
+    }
+  });
+  it("음수(시계 어긋남)는 0초", () => {
+    expect(fmtSpan(-5_000)).toBe("0초");
+  });
+});
 
 // 날짜 표기 한 벌(감사 A72) — UTC ISO를 자르던 6곳(toISOString().slice)이 로컬 표기로 합쳐졌다.
 describe("fmtYmd — 로컬 연-월-일", () => {

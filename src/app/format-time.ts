@@ -12,6 +12,18 @@ export function fmtWhen(d: Date, now: number): string {
   return `${Math.floor(h / 24)}일 전`;
 }
 
+/** 경과 길이("12초"/"4분"/"2시간"/"3일") — 1분 미만은 초까지 말한다(데몬 틱처럼 30초 리듬의 사실은 fmtWhen이면 늘
+ *  "방금"으로 뭉개진다 — 브리프 B1). 1분 이상의 문턱·반올림은 fmtWhen과 같다(`${fmtSpan(ms)} 전` === fmtWhen). 음수는 0초. */
+export function fmtSpan(ms: number): string {
+  const s = Math.round(Math.max(0, ms) / 1000);
+  if (s < 60) return `${s}초`;
+  const min = Math.round(ms / 60000);
+  if (min < 60) return `${min}분`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h}시간`;
+  return `${Math.floor(h / 24)}일`;
+}
+
 /** 달력 부품(연·월(1~12)·일·시(0~23)·분). tz(IANA, 예 "Asia/Seoul")가 있으면 Intl로 그 시간대의 부품을,
  *  없으면 현행 로컬 부품을 준다(감사 B6 — 테스트가 기계 시간대와 무관하게 KST 경계를 단언하는 자리). */
 function calParts(d: Date, tz?: string): { y: number; mo: number; da: number; h: number; mi: number } {
