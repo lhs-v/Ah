@@ -6,7 +6,9 @@
  * 모르는 키는 거부한다(api/jobs/resume/logic.ts 규약) — 조용히 버리면 `{ cardId, action, kind }` 같은 본문이 "종류도 정했다"로
  * 오해된다. 카드 id는 uuid 형식만 받는다 — 형식이 틀린 id를 DB에 넘기면 uuid 캐스트가 던져 500이 된다(src/lib/uuid.ts).
  * 본문 인자라 형식 오류는 404가 아니라 400이다(같은 파일의 규칙).
- * 본문은 content-type과 무관하게 JSON으로 읽는다(req.json — sendBeacon의 JSON Blob과 apiCall 둘 다 통과, 판정 R10).
+ * 본문은 JSON으로 읽는다(req.json). seen·click은 content-type과 무관하게 받는다(sendBeacon의 JSON Blob과 apiCall 둘 다 통과,
+ * 판정 R10). feedback·reset은 `requireJson`으로 application/json만 받는다 — 조절·숨김·기록 삭제를 바꾸는 요청이라, 다른
+ * 사이트가 CORS 사전 요청 없이 보낼 수 있는 형식(no-cors 폼·beacon의 text/plain)을 거절한다(화면은 apiCall만 쓴다).
  */
 import { isUuid } from "@/lib/uuid";
 import { isKindId, type KindId } from "@/spotlight/kinds";
@@ -21,12 +23,23 @@ export type FeedbackAction = (typeof FEEDBACK_ACTIONS)[number];
 /** 대상 카드 없음 — lineage 404(`{ error: "not_found", message: "논문 없음" }`)와 같은 형상. */
 export const CARD_NOT_FOUND = { error: "not_found", message: "카드 없음" } as const;
 
-/** 깨진 JSON은 null로 — 검증기가 "JSON 객체여야 합니다"(400)로 답한다. */
-export async function readBody(req: Request): Promise<unknown> {
+/** requireJson인데 content-type이 application/json이 아니었다 — 검증기가 이것을 받으면 400으로 답한다(본문은 읽지 않았다). */
+const NOT_JSON: unique symbol = Symbol("not_json");
+
+/** media type이 application/json인가(charset 등 매개변수는 무시, 대소문자 무관). */
+function isJsonContentType(req: Request): boolean {
+  const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  return type === "application/json";
+}
+
+/** 깨진 JSON은 null로 — 검증기가 "JSON 객체여야 합니다"(400)로 답한다. requireJson이면 content-type부터 본다(위 머리 주석). */
+export async function readBody(req: Request, opts: { requireJson?: boolean } = {}): Promise<unknown> {
+  if (opts.requireJson && !isJsonContentType(req)) return NOT_JSON;
   return req.json().catch(() => null);
 }
 
 function objectWith(body: unknown, allowed: readonly string[]): Parsed<Record<string, unknown>> {
+  if (body === NOT_JSON) return { ok: false, error: "content-type은 application/json이어야 합니다" };
   if (body == null || typeof body !== "object" || Array.isArray(body)) return { ok: false, error: "본문은 JSON 객체여야 합니다" };
   const extra = Object.keys(body).filter((k) => !allowed.includes(k));
   if (extra.length > 0) return { ok: false, error: `알 수 없는 필드: ${extra.join(", ")}` };

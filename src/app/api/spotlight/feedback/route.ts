@@ -6,6 +6,7 @@
  * 상태 전이는 store.setCardStatus가 정한다(숨기기는 active에서만, 되살리기는 dismissed에서만 — 만료 카드를 되살리면 원천
  * 사실이 사라진 일이 홈에 다시 뜨고, 만료 카드를 숨기면 expireMissing이 영영 닫지 못한다). 전이가 없으면 아무것도 바꾸지
  * 않고 지금 상태를 돌려준다(두 번 눌러도 같은 결과). 404 = 없는 카드.
+ * content-type이 application/json이 아니면 400(shared.ts requireJson — 다른 사이트의 no-cors 요청 방어).
  */
 import { NextResponse } from "next/server";
 import { db } from "@/db/client";
@@ -15,7 +16,7 @@ import { CARD_NOT_FOUND, parseFeedback, readBody } from "../shared";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
-  const p = parseFeedback(await readBody(req));
+  const p = parseFeedback(await readBody(req, { requireJson: true }));
   if (!p.ok) return NextResponse.json({ error: p.error }, { status: 400 });
   const card = await getCard(db, p.value.cardId);
   if (!card) return NextResponse.json(CARD_NOT_FOUND, { status: 404 });

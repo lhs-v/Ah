@@ -149,6 +149,31 @@ describe("POST /api/spotlight/feedback { cardId, action }", () => {
   });
 });
 
+describe("쓰기 라우트의 content-type — 다른 사이트의 no-cors 폼·beacon(text/plain)을 막는다(feedback·reset만)", () => {
+  const plain = (path: string, body: unknown) =>
+    new Request(`http://localhost/api/spotlight/${path}`, {
+      method: "POST", headers: { "content-type": "text/plain;charset=UTF-8" }, body: JSON.stringify(body),
+    });
+  it("feedback — application/json이 아니면 400(아무것도 바꾸지 않는다) · charset 붙은 JSON은 통과", async () => {
+    const db = await dbPromise;
+    const before = (await loadPrefs(db)).get("concept_merge");
+    const res = await postFeedback(plain("feedback", { cardId: mergeId, action: "less" }));
+    expect(res.status).toBe(400);
+    expect(typeof (await res.json()).error).toBe("string");
+    expect((await loadPrefs(db)).get("concept_merge")).toBe(before);
+    const charset = new Request("http://localhost/api/spotlight/feedback", {
+      method: "POST", headers: { "content-type": "application/json; charset=utf-8" }, body: JSON.stringify({ cardId: mergeId, action: "restore" }),
+    });
+    expect((await postFeedback(charset)).status).toBe(200);
+  });
+  it("reset — application/json이 아니면 400(기록을 지우지 않는다)", async () => {
+    const db = await dbPromise;
+    const res = await postReset(plain("reset", {}));
+    expect(res.status).toBe(400);
+    expect((await getCard(db, mergeId))!.seenCount).toBe(1);
+  });
+});
+
 describe("POST /api/spotlight/reset", () => {
   it("400 — 본문 없음(null) · 깨진 JSON · 배열 · 모르는 키 · 어휘 밖 kind", async () => {
     for (const body of ["null", "{", [1], { all: true }, { kind: "nope" }]) {

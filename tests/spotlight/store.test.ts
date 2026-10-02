@@ -12,6 +12,7 @@ import { entityVisits, spotlightCards, spotlightPrefs } from "@/db/schema";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { CARD_STATUSES, FAMILIES, KIND_IDS, KIND_META, SUBJECT_KINDS, type KindId } from "@/spotlight/kinds";
 import type { ScoredDraft } from "@/spotlight/types";
+import { nextPref } from "@/spotlight/score";
 import {
   bumpPref, bumpVisit, clearPref, expireMissing, getCard, listCards, loadPrefs, loadVisits,
   markClicked, markSeen, resetRecords, setCardStatus, upsertCards, visitKey,
@@ -196,6 +197,20 @@ describe("조절·방문·초기화", () => {
     expect(await loadPrefs(db)).toEqual(new Map([["gap", 0.375], ["why_note", 2]]));
     await clearPref(db, "gap");
     expect(await loadPrefs(db)).toEqual(new Map([["why_note", 2]]));
+  });
+
+  it("bumpPref — 단문 upsert: 누적 결과가 nextPref 연쇄와 같다(첫 삽입 = nextPref(1, …)) · 동시 요청도 갱신을 잃지 않는다", async () => {
+    const db = await createTestDb();
+    const seq: ("less" | "more")[] = ["more", "less", "more", "more", "less", "more", "more", "more", "less", "less", "more", "less"];
+    let expected = 1;
+    for (const a of seq) {
+      expected = nextPref(expected, a);
+      expect(await bumpPref(db, "highlight", a)).toBe(expected);
+    }
+    expect((await loadPrefs(db)).get("highlight")).toBe(expected);
+    // 두 요청이 같은 행을 동시에 — 읽기·계산·쓰기를 나누면 한쪽 갱신이 사라진다(×0.5 한 번 = 0.5).
+    await Promise.all([bumpPref(db, "venue_rank", "less"), bumpPref(db, "venue_rank", "less")]);
+    expect((await loadPrefs(db)).get("venue_rank")).toBe(0.25);
   });
 
   it("bumpVisit — 대상별 누적 · 첫 방문 시각 유지 · 형식 오류 id는 무시", async () => {

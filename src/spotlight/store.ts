@@ -15,7 +15,7 @@ import { entityVisits, spotlightCards, spotlightPrefs } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { isUuid } from "@/lib/uuid";
 import { isKindId, visitKey, type CardStatus, type KindId, type SubjectKind } from "./kinds";
-import { nextPref } from "./score";
+import { nextPref, PREF_LESS, PREF_MORE, PREF_RANGE } from "./score";
 import type { Card, ScoredDraft } from "./types";
 
 // 방문 키는 순수 kinds.ts에 한 벌 — 소비자가 store에서 찾을 수 있게 같은 이름으로 내보낸다.
@@ -138,16 +138,26 @@ export async function loadPrefs(db: Db): Promise<Map<KindId, number>> {
   return new Map<KindId, number>(rows.filter((r) => isKindId(r.kind)).map((r) => [r.kind, r.multiplier]));
 }
 
-/** 덜 보기·더 보기 한 번. 반환 = 새 배수(0.25~2.0 — score.nextPref가 자른다). */
+/**
+ * 덜 보기·더 보기 한 번. 반환 = 새 배수(PREF_RANGE로 자른 값 — 저장된 그대로).
+ * **한 문장 upsert**: 읽기 → 계산 → 쓰기로 나누면 두 요청(⋯ 메뉴 연타·두 탭)이 같은 옛 값을 읽어 한쪽 갱신을 잃는다.
+ * 곱하기·자르기를 SQL 안에서 행 잠금 아래 한다. 첫 삽입 값은 nextPref(1, action)(행 없음 = 1.0 — SP5), 갱신 식은 nextPref와
+ * 같은 식(현재 × PREF_LESS|PREF_MORE를 PREF_RANGE로 clamp)이고 숫자는 score.ts 상수에서 온다(SQL에 다시 적지 않는다).
+ * float8로 곱한다 — JS 배정밀도 곱과 같은 값이 real 칸에 저장된다.
+ */
 export async function bumpPref(db: Db, kind: KindId, action: "less" | "more"): Promise<number> {
-  return db.transaction(async (tx): Promise<number> => {
-    const [row] = await tx.select({ m: spotlightPrefs.multiplier }).from(spotlightPrefs)
-      .where(eq(spotlightPrefs.kind, kind)).limit(1);
-    const next = nextPref(row?.m ?? 1, action);
-    await tx.insert(spotlightPrefs).values({ kind, multiplier: next })
-      .onConflictDoUpdate({ target: spotlightPrefs.kind, set: { multiplier: next, updatedAt: sql`now()` } });
-    return next;
-  });
+  const factor = action === "less" ? PREF_LESS : PREF_MORE;
+  const [lo, hi] = PREF_RANGE;
+  const [row] = await db.insert(spotlightPrefs).values({ kind, multiplier: nextPref(1, action) })
+    .onConflictDoUpdate({
+      target: spotlightPrefs.kind,
+      set: {
+        multiplier: sql`least(greatest(${spotlightPrefs.multiplier}::float8 * ${factor}::float8, ${lo}::float8), ${hi}::float8)`,
+        updatedAt: sql`now()`,
+      },
+    })
+    .returning({ m: spotlightPrefs.multiplier });
+  return row.m;
 }
 
 /** 조절 되돌리기(/spotlight) — 행을 지워 1.0(중립)으로. */
