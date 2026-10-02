@@ -23,9 +23,9 @@ const TRPO = "Trust Region Policy Optimization (TRPO)";
 
 const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
   { kind: "concept_merge", payload: { fromName: "Trpo", toName: TRPO, papers: 1 },
-    want: S(TRPO, `Trpo → ${TRPO}`, "논문 1편에 영향") },
+    want: S(TRPO, "“Trpo” 흡수", "논문 1편에 영향") },
   { kind: "concept_rename", payload: { fromName: "Flash Attention", toName: "FlashAttention", papers: 5 },
-    want: S("FlashAttention", "Flash Attention → FlashAttention", "논문 5편에 연결") },
+    want: S("FlashAttention", "이전 이름 “Flash Attention”", "논문 5편에 연결") },
   { kind: "concept_new", payload: { name: "Group Relative Policy Optimization", papers: 3, firstPaperTitle: "DeepSeekMath" },
     want: S("Group Relative Policy Optimization", "논문 3편에 연결", "DeepSeekMath에서 처음 나옴") },
   { kind: "definition_change", payload: { name: "Mixture of Experts", ratio: 0.42, papers: 12 },
@@ -43,7 +43,7 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
   { kind: "author_profile", payload: { name: "Alec Radford", hIndexDelta: 2, newPapers: 3, enteredTop10: 1, papers: 5 },
     want: S("Alec Radford", "h-index +2 · 새 논문 3편 · 대표작 진입 1편", "서재 5편") },
   { kind: "gap", payload: { title: GPT2, citedBy: 25 },
-    want: S(GPT2, "서재에 없음", "서재 25편이 인용") },
+    want: S(GPT2, "서재 25편이 인용", "서재에 없는 논문") },
   // 방문 기록이 비어 있어도 거짓이 되지 않는 말만(R46) — "안 열어 봄"이 아니라 "방문 기록 없음"
   { kind: "unopened_hub", payload: { title: GPT3, citedInLibrary: 36, citations: 63480 },
     want: S(GPT3, "서재 36편이 인용", "방문 기록 없음 · 피인용 63,480") },
@@ -90,8 +90,25 @@ describe("cardText — 경계", () => {
     for (const s of SAMPLES) expect(s.want.reason.includes(KIND_META[s.kind].label)).toBe(false);
   });
 
+  it("병합·개명의 변화 값은 바뀌기 전 쪽만 — 대상(지금 이름)을 되풀이하지 않는다(실측: 'Masked Language Model → Masked Language Modeling')", () => {
+    const merge = t("concept_merge", { fromName: "Masked Language Model", toName: "Masked Language Modeling", papers: 3 });
+    expect(merge.subject).toBe("Masked Language Modeling");
+    expect(merge.payload).toBe("“Masked Language Model” 흡수");
+    const rename = t("concept_rename", { fromName: "Self Attention", toName: "Self-Attention", papers: 2 });
+    expect(rename.payload).toBe("이전 이름 “Self Attention”");
+    // 이름에 공백·줄바꿈이 섞여도 한 줄(따옴표 인용과 같은 접기)
+    expect(t("concept_rename", { fromName: " Flash\n Attention ", toName: "FlashAttention", papers: 1 }).payload).toBe("이전 이름 “Flash Attention”");
+    for (const s of SAMPLES.filter((x) => x.kind === "concept_merge" || x.kind === "concept_rename")) {
+      expect(s.want.payload.includes(s.want.subject)).toBe(false);
+    }
+  });
+
+  it("수집 후보(gap) — 훅은 서재가 가리키는 수(변화 값), 근거는 서재에 없다는 사실", () => {
+    expect(t("gap", { title: "G", citedBy: 25 })).toEqual(S("G", "서재 25편이 인용", "서재에 없는 논문"));
+  });
+
   it("천 단위 쉼표 — 근거 조각의 숫자도", () => {
-    expect(t("gap", { title: "G", citedBy: 1234 }).reason).toBe("서재 1,234편이 인용");
+    expect(t("gap", { title: "G", citedBy: 1234 }).payload).toBe("서재 1,234편이 인용");
     expect(t("concept_merge", { fromName: "a", toName: "b", papers: 12000 }).reason).toBe("논문 12,000편에 영향");
   });
 

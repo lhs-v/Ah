@@ -3,7 +3,8 @@
  *
  * 네 칸의 역할:
  *   subject(요소 6 대상)   — 목적지의 이름. 링크 문구가 곧 목적지를 말해야 한다(정보 향기). 정보 낱말이 먼저.
- *   payload(요소 7 변화 값) — 카드에서 가장 큰 글자. 바뀐 것은 "이전 → 이후", 변화가 아닌 발견은 상태 한 마디.
+ *   payload(요소 7 변화 값) — 카드에서 가장 큰 글자. 바뀐 것은 "이전 → 이후"(단, 이후가 곧 대상인 병합·개명은 이전 쪽만 —
+ *                            대상을 되풀이하지 않는다), 변화가 아닌 발견은 서재가 그것을 얼마나 가리키나(근거 있는 훅).
  *   delta                  — 부호 있는 증감(색 --ok/--err와 함께 — 색만으로 말하지 않는다). 숫자 증감이 있는 종류만.
  *   reason(요소 8 근거 조각) — "왜 눈여겨볼 만한가"의 구체적 단서 하나(서재 몇 편이 인용 · 언제 적음 — 작은 정보 격차).
  *                            종류 낱말을 되풀이하지 않는다(R40) — 내세울 단서가 없으면 지어내지 않고 빈 문자열을 낸다.
@@ -50,8 +51,10 @@ type Builder<K extends KindId> = (p: PayloadOf[K]) => CardText;
 // 종류 하나 = 한 줄. 종류를 더하면(kinds.ts 한 줄) 여기 한 줄 — 빠뜨리면 이 표의 형(모든 KindId 키)이 tsc에서 막는다.
 const BUILD: { [K in KindId]: Builder<K> } = {
   // ── 서재가 바뀜 — 대상은 지금의 이름(목적지), 변화 값은 이전 → 이후, 근거는 영향받은 논문 수(저자 교정은 검증 근거)
-  concept_merge: (p) => plain(p.toName, `${p.fromName}${ARROW}${p.toName}`, `논문 ${num(p.papers)}편에 영향`),
-  concept_rename: (p) => plain(p.toName, `${p.fromName}${ARROW}${p.toName}`, `논문 ${num(p.papers)}편에 연결`),
+  // 병합·개명은 "이후"가 곧 대상이라 "A → B"는 바로 위 줄의 B를 되풀이한다(실측: "Masked Language Model → Masked Language
+  // Modeling") — 바뀌기 전 쪽만 따옴표로 쓴다. 조사는 받침·외래어 이름에 따라 갈리므로 붙이지 않는다("흡수" 한 꼴).
+  concept_merge: (p) => plain(p.toName, `${quote(p.fromName)} 흡수`, `논문 ${num(p.papers)}편에 영향`),
+  concept_rename: (p) => plain(p.toName, `이전 이름 ${quote(p.fromName)}`, `논문 ${num(p.papers)}편에 연결`),
   concept_new: (p) => plain(
     p.name, `논문 ${num(p.papers)}편에 연결`,
     p.firstPaperTitle ? `${clip(p.firstPaperTitle, REASON_TITLE_MAX_CHARS)}에서 처음 나옴` : "",
@@ -85,8 +88,9 @@ const BUILD: { [K in KindId]: Builder<K> } = {
     return plain(p.name, parts.length > 0 ? parts.join(" · ") : "프로필 갱신", `서재 ${num(p.papers)}편`);
   },
 
-  // ── 서재 안 발견 — 변화가 아니라 상태 한 마디, 근거는 서재가 그것을 얼마나 가리키나
-  gap: (p) => plain(p.title, "서재에 없음", `서재 ${num(p.citedBy)}편이 인용`),
+  // ── 서재 안 발견 — 변화가 아니라 서재가 그것을 얼마나 가리키나(숫자가 훅), 근거는 왜 그것이 발견인가
+  // 수집 후보의 훅은 "서재 25편이 인용"이다 — "서재에 없음"을 큰 글자로 쓰면 숫자가 작은 글자로 밀린다.
+  gap: (p) => plain(p.title, `서재 ${num(p.citedBy)}편이 인용`, "서재에 없는 논문"),
   // 방문 기록은 배포 뒤부터 쌓여 "안 열어 봄"은 이미 읽은 논문에도 붙는 거짓이 된다(R46) — 기록이 말하는 만큼만 말한다.
   unopened_hub: (p) => plain(
     p.title, `서재 ${num(p.citedInLibrary)}편이 인용`,
