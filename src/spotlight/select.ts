@@ -52,27 +52,32 @@ function weightedPick(items: ScoredCard[], rng: () => number): ScoredCard {
  *   ② 같은 종류 연달아 금지.
  *   ③ 한 갈래가 절반 초과 금지 — 갈래당 floor(max/2)장까지(8장이면 4).
  *   ①②③ → (③ 풂) ①② → (② 풂) ①.
+ * ①은 추첨 전에 후보를 **대상별 최고점 1장**으로 줄여 지킨다. 뽑힌 뒤에 같은 대상을 빼는 방식이면 카드가 여럿인 대상이
+ * 장수만큼 더 자주 뽑히고, 최고점이 아닌 장(같은 논문의 덜 중요한 소식)이 그 대상을 대표할 수 있다.
  */
 export function buildDeck(cards: ScoredCard[], rng: () => number, max: number = DECK_MAX): ScoredCard[] {
   if (max <= 0 || cards.length === 0) return [];
-  const pool = [...cards].sort(byScore);
+  const seenSubjects = new Set<string>();
+  const pool = [...cards].sort(byScore).filter((c) => {
+    const s = subjectOf(c);
+    if (seenSubjects.has(s)) return false; // byScore 순이라 먼저 나온 것이 그 대상의 최고점
+    seenSubjects.add(s);
+    return true;
+  });
   const first = pool.shift()!;
   const deck: ScoredCard[] = [first];
-  const subjects = new Set<string>([subjectOf(first)]);
   const perFamily = new Map<Family, number>([[first.family, 1]]);
   const familyCap = Math.floor(max / 2);
 
   while (deck.length < max) {
-    const open = pool.filter((c) => !subjects.has(subjectOf(c)));
-    if (open.length === 0) break;
+    if (pool.length === 0) break; // 대상별 1장으로 줄였고 뽑힌 장은 빠지므로 남은 후보는 전부 ①을 지킨다
     const lastKind = deck[deck.length - 1].kind;
-    const noRepeat = open.filter((c) => c.kind !== lastKind);
+    const noRepeat = pool.filter((c) => c.kind !== lastKind);
     const balanced = noRepeat.filter((c) => (perFamily.get(c.family) ?? 0) < familyCap);
-    const eligible = balanced.length > 0 ? balanced : noRepeat.length > 0 ? noRepeat : open;
+    const eligible = balanced.length > 0 ? balanced : noRepeat.length > 0 ? noRepeat : pool;
     const pick = weightedPick(eligible, rng);
     deck.push(pick);
     pool.splice(pool.indexOf(pick), 1);
-    subjects.add(subjectOf(pick));
     perFamily.set(pick.family, (perFamily.get(pick.family) ?? 0) + 1);
   }
   return deck;
