@@ -14,7 +14,7 @@ import {
 import { loadPaperAnchors } from "@/anchors/load";
 import { DAY_MS, anchorKeyOf, buildCollectCtx, localDayKey, lookbackStart } from "@/spotlight/collectors/ctx";
 import {
-  LIBRARY_COLLECTORS, authorCorrectionVerify, authorOverlap, changedRatio, institutionVerify,
+  LIBRARY_COLLECTORS, authorCorrectionVerify, authorOverlap, changedRatio, institutionVerify, isCosmeticRename,
 } from "@/spotlight/collectors/library";
 import { filterDrafts } from "@/spotlight/filters";
 import { KIND_IDS, KIND_META, type KindId } from "@/spotlight/kinds";
@@ -148,7 +148,7 @@ describe("concept_merge · concept_rename — method_revisions(applied ∧ 되�
     const p1 = await paper(db, "P1");
     const p2 = await paper(db, "P2");
     const from = await method(db, "from-x", { status: "merged" });
-    const to = await method(db, "to-y", { status: toStatus });
+    const to = await method(db, "to-y", { status: toStatus, name: "To Y" }); // 현재 이름 = 카드의 대상 이름
     await db.insert(paperMethods).values([{ paperId: p1.id, methodId: to.id }, { paperId: p2.id, methodId: to.id }]);
     const [rev] = await db.insert(methodRevisions).values({
       methodId: from.id, action: "merge", status: "applied", actor: "llm",
@@ -226,7 +226,7 @@ describe("concept_merge · concept_rename — method_revisions(applied ∧ 되�
   it("LLM 개명 = 옛 이름 → 새 이름 · 크기 = 연결 논문 수", async () => {
     const db = await createTestDb();
     const p1 = await paper(db, "P1");
-    const m = await method(db, "flash-attn");
+    const m = await method(db, "flash-attn", { name: "FlashAttention" });
     await db.insert(paperMethods).values({ paperId: p1.id, methodId: m.id });
     const [rev] = await db.insert(methodRevisions).values({
       methodId: m.id, action: "rename", status: "applied", actor: "llm",
@@ -237,6 +237,81 @@ describe("concept_merge · concept_rename — method_revisions(applied ∧ 되�
       key: `concept_rename:${m.id}:${rev.id}`, subjectId: m.id, payload: { fromName: "Flash Attn", toName: "FlashAttention", papers: 1 },
       magnitudeRaw: 1, actor: "llm", subjectAlive: true,
     });
+  });
+
+  it("병합 카드의 대상 이름은 현재 이름 — 병합 뒤 흡수처가 개명됐으면 이력의 옛 이름이 아니라 현재 이름", async () => {
+    const db2 = await createTestDb();
+    const p1 = await paper(db2, "P1");
+    const from = await method(db2, "trpo", { status: "merged", name: "Trpo" });
+    const to = await method(db2, "trpo-full", { name: "Trust Region Policy Optimization (TRPO)" }); // 병합 뒤 개명된 현재 이름
+    await db2.insert(paperMethods).values({ paperId: p1.id, methodId: to.id });
+    await db2.insert(methodRevisions).values({
+      methodId: from.id, action: "merge", status: "applied", actor: "llm",
+      before: { fromName: "Trpo" }, after: { to: to.id, toName: "Trust Region Policy Optimization Trpo" },
+      evidence: { paperIds: [p1.id] }, createdAt: ago(1),
+    });
+    const [d] = only(await collect(db2), "concept_merge");
+    expect(d.payload).toMatchObject({ fromName: "Trpo", toName: "Trust Region Policy Optimization (TRPO)" });
+  });
+
+  it("개명 카드의 대상 이름도 현재 이름 · 표기만 바뀐 개명(띄어쓰기·하이픈·대소문자·괄호)은 나오지 않는다", async () => {
+    const db = await createTestDb();
+    const cosmetic: Array<[string, string]> = [
+      ["Self Attention", "Self-Attention"], ["Flash Attention", "FlashAttention"], ["ElMo", "ELMo"],
+      ["Trust Region Policy Optimization Trpo", "Trust Region Policy Optimization (TRPO)"],
+    ];
+    for (const [i, [fromName, toName]] of cosmetic.entries()) {
+      const m = await method(db, `cosmetic-${i}`, { name: toName });
+      await db.insert(methodRevisions).values({
+        methodId: m.id, action: "rename", status: "applied", actor: "llm", before: { name: fromName }, after: { name: toName }, evidence: {},
+      });
+    }
+    // 실제 개명 — 글자가 다르다. 개명 뒤 한 번 더 개명돼 현재 이름이 이력의 after와 다르다
+    const real = await method(db, "trpo", { name: "Trust Region Policy Optimization (TRPO)" });
+    await db.insert(methodRevisions).values({
+      methodId: real.id, action: "rename", status: "applied", actor: "llm",
+      before: { name: "Trpo" }, after: { name: "Trust Region Policy Optimization Trpo" }, evidence: {},
+    });
+    const ds = only(await collect(db), "concept_rename");
+    expect(ds).toHaveLength(1);
+    expect(ds[0]).toMatchObject({ subjectId: real.id, payload: { fromName: "Trpo", toName: "Trust Region Policy Optimization (TRPO)" } });
+  });
+
+  it("여러 번 개명돼 현재 이름이 첫 옛 이름과 표기만 다르면(옛 이름 → 중간 이름 → 옛 이름 표기 변형) 나오지 않는다", async () => {
+    const db = await createTestDb();
+    const m = await method(db, "self-attn", { name: "Self-Attention" }); // 지금은 첫 이름의 표기 변형
+    await db.insert(methodRevisions).values({
+      methodId: m.id, action: "rename", status: "applied", actor: "llm", before: { name: "Self Attention" }, after: { name: "Attention Layer" }, evidence: {},
+    });
+    expect(only(await collect(db), "concept_rename")).toEqual([]);
+  });
+
+  it("병합에는 표기 변경 판정을 쓰지 않는다 — 이름이 표기만 달라도 병합은 카드로 난다", async () => {
+    const db = await createTestDb();
+    await mergeFixture(db, { before: { fromName: "to y" } }); // from "to y" → to "To Y": 글자는 같지만 흡수된 사실이 소식이다
+    expect(only(await collect(db), "concept_merge")).toHaveLength(1);
+  });
+});
+
+describe("isCosmeticRename — 글자·숫자만 남겨 소문자로 접은 값이 같으면 표기 변경", () => {
+  it("띄어쓰기·하이픈·대소문자·괄호만 다른 이름은 표기 변경", () => {
+    expect(isCosmeticRename("Self Attention", "Self-Attention")).toBe(true);
+    expect(isCosmeticRename("Flash Attention", "FlashAttention")).toBe(true);
+    expect(isCosmeticRename("ElMo", "ELMo")).toBe(true);
+    expect(isCosmeticRename("Trust Region Policy Optimization Trpo", "Trust Region Policy Optimization (TRPO)")).toBe(true);
+  });
+  it("글자가 다르면 실제 개명 · 숫자는 글자 취급", () => {
+    expect(isCosmeticRename("Trpo", "Trust Region Policy Optimization Trpo")).toBe(false);
+    expect(isCosmeticRename("Flash Attn", "FlashAttention")).toBe(false);
+    expect(isCosmeticRename("BERT-2", "BERT 3")).toBe(false);
+    expect(isCosmeticRename("GPT-4", "GPT 4")).toBe(true);
+  });
+  it("한글도 접는다(띄어쓰기만 다르면 표기 변경) · 빈 값·기호뿐인 이름은 근거가 없어 표기 변경이라 말하지 않는다", () => {
+    expect(isCosmeticRename("딥 러닝", "딥러닝")).toBe(true);
+    expect(isCosmeticRename("어텐션", "주의 집중")).toBe(false);
+    expect(isCosmeticRename("", "")).toBe(false);
+    expect(isCosmeticRename("", "Attention")).toBe(false);
+    expect(isCosmeticRename("(-)", "…")).toBe(false);
   });
 });
 

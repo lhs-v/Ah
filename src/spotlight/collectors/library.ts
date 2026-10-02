@@ -141,6 +141,22 @@ export function institutionVerify(evidence: unknown): number {
   return notes.some((n) => n !== INSTITUTION_REUSE_NOTE) ? 1.1 : 1.0;
 }
 
+/**
+ * 표기만 바뀐 개명인가 — 두 이름에서 글자·숫자(\p{L}\p{M}\p{N})만 남기고 소문자로 접은 값이 같으면 true.
+ * 왜: 실 서재의 개명 대부분이 "Self Attention → Self-Attention", "Flash Attention → FlashAttention", "ElMo → ELMo",
+ * "… Trpo → … (TRPO)"처럼 띄어쓰기·하이픈·대소문자·괄호만 바뀐 것이었다 — 찾던 이름이 달라진 것이 아니라서 소식이
+ * 못 된다. 병합에는 쓰지 않는다(다른 개념이 흡수됐다는 사실 자체가 소식). 접힌 값이 비면(기호뿐·빈 이름) 같다고 말할
+ * 근거가 없어 false — 비교는 두 이름이 모두 글자를 가질 때만 한다.
+ */
+export function isCosmeticRename(from: string, to: string): boolean {
+  const a = foldName(from);
+  return a.length > 0 && a === foldName(to);
+}
+
+function foldName(s: string): string {
+  return s.replace(/[^\p{L}\p{M}\p{N}]/gu, "").toLowerCase();
+}
+
 /** concept_merge·concept_rename — 같은 원장 질의 하나(수집기 하나 = 실패 격리 단위). */
 const conceptLedger: Collector = {
   name: "concept_ledger",
@@ -197,15 +213,20 @@ const conceptLedger: Collector = {
           ...common, key: `concept_merge:${subjectId}:${r.id}`, kind: "concept_merge",
           payload: {
             fromName: str(before.fromName) ?? byId.get(r.methodId)?.name ?? UNKNOWN,
-            toName: str(after.toName) ?? subject?.name ?? UNKNOWN,
+            // 대상 이름은 **현재** 이름 — 병합 뒤 흡수처가 개명되면 이력의 after.toName은 옛 이름이다. 이력은 폴백.
+            toName: subject?.name ?? str(after.toName) ?? UNKNOWN,
             papers: papersMoved,
           },
           magnitudeRaw: papersMoved,
         });
       } else {
+        const fromName = str(before.name);
+        const toName = subject?.name ?? str(after.name); // 현재 이름 — 여러 번 개명됐으면 이 행의 after가 아니라 지금 부르는 이름
+        // 표기만 바뀐 개명은 소식이 아니다(isCosmeticRename). 현재 이름과 비교해 중간에 여러 번 개명된 경우도 거른다.
+        if (fromName != null && toName != null && isCosmeticRename(fromName, toName)) continue;
         out.push({
           ...common, key: `concept_rename:${subjectId}:${r.id}`, kind: "concept_rename",
-          payload: { fromName: str(before.name) ?? UNKNOWN, toName: str(after.name) ?? subject?.name ?? UNKNOWN, papers: paperIds.length },
+          payload: { fromName: fromName ?? UNKNOWN, toName: toName ?? UNKNOWN, papers: paperIds.length },
           magnitudeRaw: paperIds.length, // 크기 = 연결 논문 수
         });
       }
