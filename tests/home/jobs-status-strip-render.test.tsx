@@ -17,6 +17,7 @@ const base: Props = {
   },
   providers: { claude: { pausedUntil: null, estimated: false }, codex: { pausedUntil: null, estimated: false } },
   today: { calls: 12, cap: 40 },
+  jobs: [],
   now: NOW,
 };
 const render = (over: Partial<Props> = {}) =>
@@ -93,6 +94,21 @@ describe("StatusStrip", () => {
     expect(codex).toContain("정상");
     expect(codex).not.toContain(">재개<");
     expect(html.match(/>재개</g) ?? []).toHaveLength(1);
+  });
+
+  it("최근 회차가 실패로 끝난 켜진 잡이 있으면 실패색 '실패 중 N — 이름' 칸 · 없으면 칸 자체가 없다", () => {
+    const last = (status: "ok" | "failed") => ({ at: new Date(NOW - 86_400_000).toISOString(), summary: "s", status });
+    expect(render()).not.toContain('data-part="failing"');
+    expect(render({ jobs: [{ label: "정리 노트", policy: { enabled: true }, last: last("ok") }] })).not.toContain("실패 중");
+    const html = render({
+      jobs: [
+        { label: "개념 큐레이션", policy: { enabled: true }, last: last("failed") },
+        { label: "S2 계량", policy: { enabled: true }, last: last("failed") },
+        { label: "GitHub 속도", policy: { enabled: false }, last: last("failed") }, // 꺼 둔 잡은 세지 않는다
+      ],
+    });
+    const part = html.slice(html.indexOf('data-part="failing"'));
+    expect(part).toMatch(/^data-part="failing"[^>]*style="color:var\(--err\)"[^>]*>실패 중 2 — 개념 큐레이션·S2 계량</);
   });
 
   it("오늘 호출 / 일일 총량 — 총량이 없으면 '없음'", () => {

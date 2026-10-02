@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * /status/jobs 상단 띠(스펙 §6-1) — "지금 돌고 있나"를 한 줄에: 데몬(가동 · 틱 · 마지막 작업 · 잠금 · 기동) · 공급자 배지 ·
+ * /status/jobs 상단 띠(스펙 §6-1) — "지금 돌고 있나"를 한 줄에: 데몬(가동 · 틱 · 마지막 작업 · 잠금 · 기동) · 실패 중인 잡
+ * (있을 때만 — labels.ts failingJobsView: 마지막 작업 1행에 가려지는 하루 1회 잡의 실패를 드러낸다) · 공급자 배지 ·
  * 오늘 호출/일일 총량.
  *
  * 데몬 칸은 두 사실을 **따로** 말한다(브리프 B1): "틱"은 데몬이 안전망마다 찍는 맥박(daemon_heartbeat — 살아서
@@ -19,16 +20,20 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { JobsStateView } from "@/jobs/view";
-import { DAEMON_TERMS, PROVIDERS, daemonStripView, providerState, type Provider } from "./labels";
+import {
+  DAEMON_TERMS, PROVIDERS, daemonStripView, failingJobsView, providerState, type FailingInput, type Provider,
+} from "./labels";
 import { apiCall, serverError } from "@/app/api-call";
 
 export default function StatusStrip(props: {
   daemon: JobsStateView["daemon"];
   providers: JobsStateView["providers"];
   today: JobsStateView["today"];
+  /** 잡 행(JobsStateView.jobs) — "실패 중" 칸의 재료(failingJobsView). */
+  jobs: readonly FailingInput[];
   now: number;
 }) {
-  const { daemon, providers, today, now } = props;
+  const { daemon, providers, today, jobs, now } = props;
   const router = useRouter();
   const [busy, setBusy] = useState<Provider | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -54,6 +59,7 @@ export default function StatusStrip(props: {
 
   const capHit = today.cap != null && today.calls >= today.cap;
   const d = daemonStripView(daemon, now);
+  const failing = failingJobsView(jobs);
   return (
     <div style={{
       display: "flex", flexWrap: "wrap", gap: "6px 18px", alignItems: "center", fontSize: 12,
@@ -70,6 +76,7 @@ export default function StatusStrip(props: {
         </span>
         {d.started && <span style={{ color: "var(--muted)", fontSize: 11 }}>{" · "}{d.started}</span>}
       </span>
+      {failing && <span data-part="failing" style={{ color: failing.color }} title={failing.title}>{failing.text}</span>}
       {PROVIDERS.map((p) => {
         const s = providerState(providers[p], now);
         return (

@@ -50,7 +50,7 @@ export default async function JobsPage() {
       </div>
 
       <section>
-        <StatusStrip daemon={state.daemon} providers={state.providers} today={state.today} now={now} />
+        <StatusStrip daemon={state.daemon} providers={state.providers} today={state.today} jobs={state.jobs} now={now} />
       </section>
 
       <section>

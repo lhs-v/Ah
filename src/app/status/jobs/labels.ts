@@ -205,6 +205,34 @@ export function daemonStripView(d: DaemonView, now: number): DaemonStripView {
   };
 }
 
+/** "실패 중"으로 세는 회차 결과 — 실패와 좌초(재시작이 닫은 회차). 연속 실패 셈(job-runs failureStreakOf)과 같은 편
+ *  가르기다: blocked는 한도라 고장이 아니고, partial은 다음 틱이 이어 간다. */
+const FAILING_STATUSES: readonly JobRunStatus[] = ["failed", "aborted"];
+/** "실패 중" 칸에 이름으로 적는 잡 수 — 넘으면 "외 N"(툴팁에는 전부). */
+export const FAILING_NAMES_SHOWN = 3;
+
+/** failingJobsView 입력 — JobRowView에서 쓰는 칸만(띠는 잡 행을 그대로 넘긴다). */
+export type FailingInput = Pick<JobRowView, "label" | "last"> & { policy: Pick<JobRowView["policy"], "enabled"> };
+
+/**
+ * 띠의 "실패 중" 칸 — 최근 회차(잡 행의 last — 마지막 종결 회차)가 실패·좌초로 끝난 **켜진** 잡. 마지막 작업(전 잡 최신
+ * 1행)만으로는 하루 1회 도는 잡의 실패가 다음 잡의 성공 행에 곧바로 가려진다(09-27~ curate가 나흘 매 회차 실패했는데
+ * 아무도 몰랐다). 새 질의 없이 loadJobsState의 잡 행만 쓴다. 꺼 둔 잡의 옛 실패는 세지 않고, 하나도 없으면 null —
+ * 칸 자체를 두지 않는다(늘 보이는 "실패 0"은 소음이다). 이름 순서는 입력(JOB_ORDER) 그대로, 색은 STATUS_VOCAB 실패색.
+ */
+export function failingJobsView(jobs: readonly FailingInput[]): { text: string; color: string; title: string } | null {
+  const hit = jobs.flatMap((j) =>
+    j.policy.enabled && j.last != null && FAILING_STATUSES.includes(j.last.status) ? [{ label: j.label, status: j.last.status }] : []);
+  if (hit.length === 0) return null;
+  const rest = hit.length - FAILING_NAMES_SHOWN;
+  const names = hit.slice(0, FAILING_NAMES_SHOWN).map((h) => h.label).join("·");
+  return {
+    text: `실패 중 ${hit.length} — ${names}${rest > 0 ? ` 외 ${rest}` : ""}`,
+    color: TONE_COLOR[STATUS_VOCAB.failed.tone],
+    title: hit.map((h) => `${h.label} — ${STATUS_VOCAB[h.status].label}`).join("\n"),
+  };
+}
+
 /** 전역 정책 카드 폼 = llm_policy의 편집 가능한 9칸(스펙 §4). paused_*·updated_at은 폼이 아니다. */
 export type LlmPolicyForm = {
   provider: Provider;

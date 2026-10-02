@@ -10,12 +10,13 @@ import {
   JOBS_REFRESH_MS, HISTORY_LIMIT, RECENT_PER_JOB, ROW_STATUS_VIEW, GROUP_ORDER, GROUP_LABEL,
   describeLines, runStatusView, fmtRunDuration, providerModelText, groupRows, filterRuns,
   historyJobOptions, nextText, providerState, llmPatchOf, providerField, withProviderField, jobPolicyPatchOf,
-  PROVIDERS, daemonStripView, DAEMON_TERMS, type LlmPolicyForm, type JobPolicyDraft, type OverrideDraft,
+  PROVIDERS, daemonStripView, DAEMON_TERMS, failingJobsView, FAILING_NAMES_SHOWN,
+  type LlmPolicyForm, type JobPolicyDraft, type OverrideDraft, type FailingInput,
 } from "@/app/status/jobs/labels";
 import { LLM_PROVIDERS } from "@/jobs/llm-vocab";
 import { JOB_META, JOB_ORDER } from "@/jobs/registry-meta";
 import { IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR } from "@/jobs/status-vocab";
-import { JOB_STATUSES, type JobId, type LegacyJobName } from "@/jobs/ids";
+import { JOB_STATUSES, type JobId, type JobRunStatus, type LegacyJobName } from "@/jobs/ids";
 import type { DaemonView, RunView } from "@/jobs/view";
 
 const NOW = Date.parse("2026-09-23T12:00:00Z");
@@ -232,5 +233,40 @@ describe("daemonStripView — 띠의 데몬 칸: 틱과 마지막 작업을 따�
     expect(DAEMON_TERMS).toHaveLength(2);
     expect(DAEMON_TERMS[0].startsWith("틱 — ")).toBe(true);
     expect(DAEMON_TERMS[1].startsWith("마지막 작업 — ")).toBe(true);
+  });
+});
+
+describe("failingJobsView — 띠의 '실패 중' 칸: 최근 회차가 실패로 끝난 켜진 잡(마지막 작업에 가려지지 않게)", () => {
+  const job = (label: string, status: JobRunStatus | null, enabled = true): FailingInput => ({
+    label, policy: { enabled }, last: status == null ? null : { at: "2026-10-01T00:00:00.000Z", summary: "s", status },
+  });
+
+  it("실패(failed)·좌초(aborted)를 모아 기존 실패색으로 '실패 중 N — 이름·이름'(입력 순서)", () => {
+    const v = failingJobsView([
+      job(JOB_META.note.label, "ok"), job(JOB_META.curate.label, "failed"), job(JOB_META.s2.label, "aborted"),
+    ]);
+    expect(v).toEqual({
+      text: `실패 중 2 — ${JOB_META.curate.label}·${JOB_META.s2.label}`,
+      color: TONE_COLOR[STATUS_VOCAB.failed.tone],
+      title: `${JOB_META.curate.label} — ${STATUS_VOCAB.failed.label}\n${JOB_META.s2.label} — ${STATUS_VOCAB.aborted.label}`,
+    });
+  });
+
+  it("막힘(blocked — 한도)·부분(partial)·성공·기록 없음은 세지 않고, 하나도 없으면 칸 자체가 없다(늘 보이는 '실패 0' 금지)", () => {
+    expect(failingJobsView([job("a", "blocked"), job("b", "partial"), job("c", "ok"), job("d", null)])).toBeNull();
+    expect(failingJobsView([])).toBeNull();
+  });
+
+  it("꺼 둔 잡(enabled=false)의 옛 실패는 세지 않는다", () => {
+    expect(failingJobsView([job("a", "failed", false)])).toBeNull();
+    expect(failingJobsView([job("a", "failed", false), job("b", "failed")])?.text).toBe("실패 중 1 — b");
+  });
+
+  it(`이름은 ${FAILING_NAMES_SHOWN}개까지 — 넘으면 '외 N'(툴팁에는 전부)`, () => {
+    expect(FAILING_NAMES_SHOWN).toBe(3);
+    const v = failingJobsView(["a", "b", "c", "d", "e"].map((l) => job(l, "failed")));
+    expect(v?.text).toBe("실패 중 5 — a·b·c 외 2");
+    expect(v?.title.split("\n")).toHaveLength(5);
+    expect(failingJobsView(["a", "b", "c"].map((l) => job(l, "failed")))?.text).toBe("실패 중 3 — a·b·c");
   });
 });
