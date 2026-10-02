@@ -267,6 +267,11 @@ export async function loadHomeAlert(db: Db, now: Date): Promise<HomeAlert | null
 | R37 | 8·11 | 잔여·앵커 없음의 표시: `toCardViews`는 `anchorKey`가 null이거나 `"residual"`이면 `anchor: null`을 내린다. 카드·목록은 `anchor`가 null이면 막대를 `RESIDUAL_HUE`로 칠하고 메타 줄에는 앵커 점·이름 없이 근거 조각만 쓴다("잔여"라는 낱말을 홈에 띄우지 않는다) |
 | R38 | 7 | Task 7 registry-meta 테스트 조각의 자리: 기본값 조각은 잡별 기본값 표를 단언하는 it에, 단위 조각은 단위 낱말 표를 단언하는 it에 넣는다(파일을 읽어 같은 형상의 기존 줄 옆에) |
 | R39 | 전체 | 스펙과의 의도된 차이(스펙을 이 판정대로 고쳤다): 로더 이름 `loadScoredCards`(스펙 초안의 `loadAllCards`) · `DECK_MAX`는 `select.ts`에만 · why_note 본 횟수 원복 14일 · 상태 줄의 "운영 상태 →" 링크 · `reset {kind}` · 본문의 줄 번호는 앞 태스크의 삽입으로 밀릴 수 있으니 **내용으로 찾는다** |
+| R40 | 2·4·5·6 | **근거 조각은 종류 낱말을 되풀이하지 않는다**(Task 2 리뷰 I1 — 스펙 SP11 "근거 없이 텍스트만 보여 주는 것은 실패"). `PayloadOf`에 재료를 더한다: `definition_change += papers: number`(그 개념·태스크의 연결 논문 수) · `author_corrected += overlapK: number \| null; overlapN: number \| null`(검증 근거의 겹친 논문 k/n) · `venue_rank += citedInLibrary: number` · `anchor_bridge += papers: number`(개념 = 연결 논문 수, 논문 = 서재 내 피인용 수) · `highlight += at: string`(ISO, 밑줄 친 시각). 근거 조각: definition_change "논문 N편에 연결" · author_corrected "겹친 논문 k/n편으로 확인"(없으면 "외부 프로필과 다시 맞춤") · venue_rank "서재 N편이 인용"(0이면 근거 조각 빈 문자열) · anchor_bridge 개념 "논문 N편에 연결"·논문 "서재 N편이 인용" · highlight "YYYY-MM-DD에 밑줄" · concept_new에 첫 논문이 없으면 빈 문자열 · citation_surge의 서재 인용이 0이면 "+N.N% 증가". **근거 조각이 빈 문자열이면 화면은 메타 줄에 앵커만 쓴다** |
+| R41 | 2·6 | why_note·highlight의 날짜는 연도를 포함한다(`YYYY-MM-DD` — 감쇠가 없어 해를 넘겨 뜰 수 있다). Task 6 수집기는 공백뿐인 메모·인용을 카드로 내지 않는다 |
+| R42 | 5 | `venue_rank`의 `line`은 화살표 앞뒤에 공백을 둔다("#3 → #1" — 다른 종류의 "이전 → 이후"와 같은 모양) |
+| R43 | 7 | `run.ts`는 숨긴(dismissed) 카드의 키를 가진 초안을 `scoreDrafts`에 넘기기 전에 뺀다(드묾·중앙값은 활성 카드 기준 — 스펙 §3). 숨긴 카드의 행은 그대로 남는다(upsert·expire 대상에서도 제외) |
+| R44 | 8 | `toCardViews`는 카드 한 장의 문장 조립이 던지면 그 장만 빼고 계속한다(깨진 payload 하나가 홈의 스포트라이트 전체를 비우지 않게) |
 
 ---
 
