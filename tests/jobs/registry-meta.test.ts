@@ -112,6 +112,18 @@ describe("JOB_META 전수", () => {
   });
 });
 
+describe("spotlight ⓘ — 실패 거동·반응 범위를 사실대로", () => {
+  it("when은 회차 잡 백오프를 수확 잡과 같은 말로 적고, why는 바로 반응하는 원천과 24시간을 기다리는 재료를 가른다", () => {
+    const cwc = JOB_META.cwc.describe.when;
+    const retry = cwc.slice(cwc.indexOf("실패하면"));
+    expect(retry).toMatch(/^실패하면 .+ 다시 한다\.$/);
+    expect(JOB_META.spotlight.describe.when).toContain(retry);
+    const why = JOB_META.spotlight.describe.why;
+    expect(why).not.toContain("큐레이션·수확이 끝나면");
+    expect(why).toContain("최대 24시간");
+  });
+});
+
 describe("JOB_ORDER", () => {
   it("JOB_IDS의 순열이고 LLM 그룹이 수확 그룹보다 앞에 모여 있다", () => {
     expect([...JOB_ORDER].sort()).toEqual([...JOB_IDS].sort());

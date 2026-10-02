@@ -137,12 +137,13 @@ describe("summarizeRun — 잡별 라벨 표", () => {
     expect(summarizeRun("authors", { value: 12 } satisfies ValueRunSummary, 0)).toBe("프로필 12");
   });
 
-  it("spotlight: 단위 머리(회차) + 후보·새 카드·갱신·만료·수집기 실패 — 격리한 실패의 이름·사유는 '마지막 실패:'", () => {
+  // updated = 이미 있던 카드를 다시 쓴 수 — 매 회차 활성 카드 수와 같아 "갱신"이라 부르면 바뀐 것처럼 읽힌다 → "유지".
+  it("spotlight: 단위 머리(회차) + 후보·새 카드·유지·만료·수집기 실패 — 격리한 실패의 이름·사유는 '마지막 실패:'", () => {
     const counters = { collected: 12, kept: 10, inserted: 3, updated: 7, expired: 2, failedCollectors: 0 };
     expect(summarizeRun("spotlight", counters, 1))
-      .toBe(`${lead("spotlight", 1)} · 후보 12 · 새 카드 3 · 갱신 7 · 만료 2`);
+      .toBe(`${lead("spotlight", 1)} · 후보 12 · 새 카드 3 · 유지 7 · 만료 2`);
     expect(summarizeRun("spotlight", { ...counters, failedCollectors: 1, lastError: "수집기 paper_events: boom" }, 1))
-      .toBe(`${lead("spotlight", 1)} · 후보 12 · 새 카드 3 · 갱신 7 · 만료 2 · 수집기 실패 1 · 마지막 실패: 수집기 paper_events: boom`);
+      .toBe(`${lead("spotlight", 1)} · 후보 12 · 새 카드 3 · 유지 7 · 만료 2 · 수집기 실패 1 · 마지막 실패: 수집기 paper_events: boom`);
     // 표 키는 생산자 타입(SpotlightRunSummary)에 묶인다 — failedCollectors는 배열이어도 길이로 센다
     const asProduced: SpotlightRunSummary = { collected: 1, kept: 1, inserted: 1, updated: 0, expired: 0, failedCollectors: ["a", "b"] };
     expect(summarizeRun("spotlight", asProduced, 1)).toBe(`${lead("spotlight", 1)} · 후보 1 · 새 카드 1 · 수집기 실패 2`);

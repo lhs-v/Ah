@@ -99,11 +99,12 @@ const GITHUB: Vocab<GithubReport> = [["done", "갱신"], ["skipped", "건너뜀"
 const CONFERENCES: Vocab<ConfReport> = [["labeled", "라벨"], ["matched", "매칭"], ["errors", "스캔 오류"]];
 /** updated(새 행)·value(과거 행)는 한 행에 같이 오지 않는다. */
 const AUTHORS: Vocab<AuthorsCounters> = [["updated", "프로필"], ["value", "프로필"], ["failed", "실패"]];
-/** spotlight 회차(홈 스포트라이트 — runners/spotlight.ts counters). kept는 싣지 않는다(후보 − 거름이라 새 카드·갱신이 이미 말한다).
+/** spotlight 회차(홈 스포트라이트 — runners/spotlight.ts counters). kept는 싣지 않는다(후보 − 거름이라 새 카드·유지가 이미 말한다).
+ *  updated의 라벨은 "유지"다 — 이미 있던 카드를 다시 쓴 수라 매 회차 활성 카드 수와 같다("갱신"이면 바뀐 것처럼 읽힌다).
  *  failedCollectors는 counters에서 수(숫자)지만 키를 생산자 타입에 묶는다 — countOf가 배열이 와도 길이로 센다.
  *  격리한 실패의 마지막 수집기 이름·사유는 lastError("마지막 실패:")다. */
 const SPOTLIGHT: Vocab<SpotlightRunSummary> = [
-  ["collected", "후보"], ["inserted", "새 카드"], ["updated", "갱신"], ["expired", "만료"], ["failedCollectors", "수집기 실패"],
+  ["collected", "후보"], ["inserted", "새 카드"], ["updated", "유지"], ["expired", "만료"], ["failedCollectors", "수집기 실패"],
 ];
 // ── 구 잡(과거 행만) ──
 // 구 노트 러너는 한 회차에 네 큐를 돌았다 — 나열은 구 요약의 순서(note→suggest→공급자→verify→enrich→실패들) 그대로.

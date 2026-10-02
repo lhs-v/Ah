@@ -1,6 +1,6 @@
 /**
  * 잡 러너 데몬 — dev 서버 없이 tsx로 직접 실행하는 **상주 프로세스 하나**(실행 구조 리뉴얼 §3).
- * 잡 레지스트리(src/jobs/registry.ts)의 13잡(LLM 7 + 수확 6 — judge는 2026-09-24 은퇴)을 라운드로빈으로 한 단위씩 돌린다.
+ * 잡 레지스트리(src/jobs/registry.ts)의 14잡(LLM 7 + 수확 7 — 수확 그룹에 LLM 없는 spotlight 포함, judge는 2026-09-24 은퇴)을 라운드로빈으로 한 단위씩 돌린다.
  *
  * 실행 모드(인자는 이 넷뿐 — parseRunnerArgs가 그 밖을 거부한다. 예산·모델·공급자·창은 /status/jobs 정책):
  *   `npm run notes:run`                        = 데몬.

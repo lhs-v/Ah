@@ -171,14 +171,15 @@ export const JOB_META: Record<JobId, JobMeta> = {
     },
     defaults: { enabled: true, intervalDays: 7 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
   },
-  // 출처: src/spotlight/run.ts 머리주석(collect → filter → score → store · 수집기 격리) · spotlightHasWork(원천 다섯 · 24시간) ·
-  //       src/jobs/runners/spotlight.ts(batch 모드의 회차 잡 — 일감이 도는 때를 정한다)
+  // 출처: src/spotlight/run.ts 머리주석(collect → filter → score → store · 수집기 격리) · spotlightHasWork(원천 다섯 · 24시간 —
+  //       새 개념·저자 스냅숏·인용 재구축·메모·하이라이트·방문은 탐침 밖이라 24시간 쪽) ·
+  //       src/jobs/runners/spotlight.ts(batch 모드의 회차 잡 · 수집기 전부 실패 = failed → 회차 잡 백오프 jobBackoffUntil)
   spotlight: {
     id: "spotlight", group: "harvest", mode: "batch", label: "스포트라이트", unit: "회차",
     describe: {
       what: "개념 원장·절 이력·저자와 기관 원장·변경 소식과 서재 재료에서 홈 스포트라이트 후보 카드를 종류별 수집기로 다시 모아, 거르고 기본 점수를 매겨 카드 표에 넣고 이번에 안 나온 카드는 닫는다. LLM·외부 호출은 없다.",
-      when: "마지막 성공 회차가 시작된 뒤 원천 표에 카드를 바꿀 새 행이 생겼거나 24시간이 지났을 때, 조용한 시간과 무관하게 시간당 상한까지.",
-      why: "홈은 요청마다 무거운 계산을 하지 않고 카드 표만 읽는다. 큐레이션·수확이 끝나면 다음 판정에 바로 돌아 새 소식이 하루를 기다리지 않고, 수집기 하나가 실패해도 그 종류만 건너뛴다.",
+      when: `마지막 성공 회차가 시작된 뒤 원천 표에 카드를 바꿀 새 행이 생겼거나 24시간이 지났을 때, 조용한 시간과 무관하게 시간당 상한까지. ${HARVEST_RETRY}`,
+      why: "홈은 요청마다 무거운 계산을 하지 않고 카드 표만 읽는다. 개념 원장·정의 절 이력·저자와 기관 원장·변경 소식에 새 행이 생기면 다음 판정에 돌고, 새 개념·저자 스냅숏·인용 재구축·메모·하이라이트·방문처럼 그 밖에서 바뀌는 재료는 최대 24시간 뒤에 반영된다. 수집기 하나가 실패해도 그 종류만 건너뛴다.",
     },
     defaults: { enabled: true, perHour: 12 }, usesProvider: false, usesWindow: false, cheapBacklog: true,
   },

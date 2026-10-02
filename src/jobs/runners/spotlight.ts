@@ -34,7 +34,7 @@ export const spotlightRunners: JobRunners = {
         onCollectorFailure: (name, e) => {
           const reason = formatRunError(e);
           failures.push({ name, reason });
-          ctx.log(`스포트라이트 수집기 건너뜀 — ${name}: ${reason}`);
+          ctx.log(`스포트라이트 수집기 ${name}: ${reason}`); // 던진 실패(건너뜀)와 선언 밖 종류 버림(run.ts) 둘 다 이 길로 온다
         },
       });
       const counters = spotlightCounters(s);
@@ -48,7 +48,7 @@ export const spotlightRunners: JobRunners = {
         ctx.log(`실패 스포트라이트: ${error}`);
         return { status: "failed", unitCount: 0, counters, error };
       }
-      ctx.log(`스포트라이트 완료 — 후보 ${s.collected}·카드 ${s.kept}·새 ${s.inserted}·갱신 ${s.updated}·만료 ${s.expired}`
+      ctx.log(`스포트라이트 완료 — 후보 ${s.collected}·카드 ${s.kept}·새 ${s.inserted}·유지 ${s.updated}·만료 ${s.expired}`
         + (failed > 0 ? `·건너뜀 ${s.failedCollectors.join(", ")}` : ""));
       return { status: "ok", unitCount: 1, counters, ...(lastText ? { lastError: `수집기 ${lastText}` } : {}) };
     } catch (e) {
