@@ -6,14 +6,16 @@
  *   payload(요소 7 변화 값) — 카드에서 가장 큰 글자. 바뀐 것은 "이전 → 이후", 변화가 아닌 발견은 상태 한 마디.
  *   delta                  — 부호 있는 증감(색 --ok/--err와 함께 — 색만으로 말하지 않는다). 숫자 증감이 있는 종류만.
  *   reason(요소 8 근거 조각) — "왜 눈여겨볼 만한가"의 구체적 단서 하나(서재 몇 편이 인용 · 언제 적음 — 작은 정보 격차).
+ *                            종류 낱말을 되풀이하지 않는다(R40) — 내세울 단서가 없으면 지어내지 않고 빈 문자열을 낸다.
  * 카드에는 재료만 저장하므로(스펙 §2) 이 파일의 문구를 고쳐도 잡을 다시 돌리지 않는다. 견본은 tests/spotlight/text.test.ts.
  * 숫자는 en-US 천 단위 쉼표(31,090)다. 상대 시각("3일 전")은 머리말(요소 5)의 몫이라 여기서 다루지 않는다.
  * 종류 낱말(KIND_META.label — "출처·순위 변동" 등)도 머리말의 몫이라 이 네 칸에는 넣지 않는다.
  */
-import { fmtDate } from "@/app/format-time";
+import { fmtYmd } from "@/app/format-time";
 import type { KindId } from "./kinds";
 import type { Card, PayloadOf } from "./types";
 
+/** reason은 빈 문자열일 수 있다(단서 없음 — R40). 그때 화면은 메타 줄에 앵커만 쓴다. cardChars는 0자로 센다. */
 export type CardText = { subject: string; payload: string; delta: { text: string; tone: "up" | "down" } | null; reason: string };
 
 /** 따옴표 인용(메모·하이라이트)의 최대 글자 — 넘으면 말줄임. 변화 값 칸(23px)이 스포트라이트 높이(168)를 밀지 않게. */
@@ -25,6 +27,14 @@ const ARROW = " → ";
 const num = (x: number): string => x.toLocaleString("en-US");
 const signed = (x: number): string => (x > 0 ? `+${num(x)}` : num(x));
 const pct = (x: number): string => `${Math.round(x * 100)}%`;
+/** 증가율 "+12.3%" — 소수 1자리, 천 단위 쉼표. from > 0 ∧ to > from일 때만 부른다. */
+const growth = (from: number, to: number): string =>
+  `+${(((to - from) / from) * 100).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+/** ISO → 로컬 "YYYY-MM-DD"(연도 포함 — 내 기록은 감쇠가 없어 해를 넘겨 뜬다, R41). 깨진 날짜는 null. */
+function ymd(iso: string): string | null {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : fmtYmd(d);
+}
 
 /** 공백(줄바꿈 포함)을 하나로 접고, max 글자(코드 포인트)를 넘으면 max 글자 + "…". */
 function clip(s: string, max: number): string {
@@ -39,29 +49,34 @@ type Builder<K extends KindId> = (p: PayloadOf[K]) => CardText;
 
 // 종류 하나 = 한 줄. 종류를 더하면(kinds.ts 한 줄) 여기 한 줄 — 빠뜨리면 이 표의 형(모든 KindId 키)이 tsc에서 막는다.
 const BUILD: { [K in KindId]: Builder<K> } = {
-  // ── 서재가 바뀜 — 대상은 지금의 이름(목적지), 변화 값은 이전 → 이후, 근거는 영향받은 논문 수
+  // ── 서재가 바뀜 — 대상은 지금의 이름(목적지), 변화 값은 이전 → 이후, 근거는 영향받은 논문 수(저자 교정은 검증 근거)
   concept_merge: (p) => plain(p.toName, `${p.fromName}${ARROW}${p.toName}`, `논문 ${num(p.papers)}편에 영향`),
   concept_rename: (p) => plain(p.toName, `${p.fromName}${ARROW}${p.toName}`, `논문 ${num(p.papers)}편에 연결`),
   concept_new: (p) => plain(
     p.name, `논문 ${num(p.papers)}편에 연결`,
-    p.firstPaperTitle ? `${clip(p.firstPaperTitle, REASON_TITLE_MAX_CHARS)}에서 처음 나옴` : "적재 뒤에 새로 생김",
+    p.firstPaperTitle ? `${clip(p.firstPaperTitle, REASON_TITLE_MAX_CHARS)}에서 처음 나옴` : "",
   ),
-  definition_change: (p) => plain(p.name, `정의 ${pct(p.ratio)} 바뀜`, "정의 절을 새로 씀"),
-  author_corrected: (p) => plain(p.name, `서재 ${num(p.papers)}편 다시 연결`, "저자 신원을 바로잡음"),
+  definition_change: (p) => plain(p.name, `정의 ${pct(p.ratio)} 바뀜`, `논문 ${num(p.papers)}편에 연결`),
+  // 겹침 k/n = 교정을 뒷받침한 근거(검증기가 외부 프로필과 서재 논문을 맞춰 본 수). 재료가 없으면 무엇을 했는지만.
+  author_corrected: (p) => plain(
+    p.name, `서재 ${num(p.papers)}편 다시 연결`,
+    p.overlapK != null && p.overlapN != null ? `겹친 논문 ${num(p.overlapK)}/${num(p.overlapN)}편으로 확인` : "외부 프로필과 다시 맞춤",
+  ),
   institution_change: (p) => plain(p.name, p.detail, `논문 ${num(p.papers)}편에 연결`),
 
-  // ── 바깥 변화 — 대상은 논문·저자, 변화 값은 수치, 근거는 서재와의 연결
+  // ── 바깥 변화 — 대상은 논문·저자, 변화 값은 수치, 근거는 서재와의 연결(없으면 크기 — 그것도 없으면 빈 문자열)
   citation_surge: (p) => {
     const d = p.to - p.from;
     return {
       subject: p.title,
       payload: `${num(p.from)}${ARROW}${num(p.to)}`,
       delta: d === 0 ? null : { text: signed(d), tone: d > 0 ? "up" : "down" },
-      reason: p.citedInLibrary > 0 ? `서재 ${num(p.citedInLibrary)}편이 인용` : "바깥 인용이 급증",
+      // 서재 인용이 없으면 크기(증가율)가 단서다. 출발 0(비율 없음)·증가 아님은 단서를 지어내지 않는다.
+      reason: p.citedInLibrary > 0 ? `서재 ${num(p.citedInLibrary)}편이 인용` : p.from > 0 && d > 0 ? `${growth(p.from, p.to)} 증가` : "",
     };
   },
   citation_milestone: (p) => plain(p.title, `피인용 ${num(p.threshold)} 돌파`, `지금 ${num(p.to)}회`),
-  venue_rank: (p) => plain(p.title, p.line, "외부 기록 갱신"),
+  venue_rank: (p) => plain(p.title, p.line, p.citedInLibrary > 0 ? `서재 ${num(p.citedInLibrary)}편이 인용` : ""),
   author_profile: (p) => {
     const parts: string[] = [];
     if (p.hIndexDelta != null && p.hIndexDelta !== 0) parts.push(`h-index ${signed(p.hIndexDelta)}`);
@@ -79,15 +94,18 @@ const BUILD: { [K in KindId]: Builder<K> } = {
   author_move: (p) => plain(p.name, `${p.fromInst}${ARROW}${p.toInst}`, `서재 ${num(p.papers)}편`),
   anchor_bridge: (p) => plain(
     p.name, `${p.anchorA} ${pct(p.shareA)} · ${p.anchorB} ${pct(p.shareB)}`,
-    p.subject === "paper" ? "논문이 두 앵커에 걸침" : "개념이 두 앵커에 걸침",
+    p.subject === "paper" ? `서재 ${num(p.papers)}편이 인용` : `논문 ${num(p.papers)}편에 연결`,
   ),
 
   // ── 내 기록 — 변화 값 자리에 내 말을 따옴표로, 근거는 언제·무엇이었나
   why_note: (p) => {
-    const at = new Date(p.addedAt);
-    return plain(p.title, quote(p.note), Number.isNaN(at.getTime()) ? "담으며 적음" : `${fmtDate(at)}에 담으며 적음`);
+    const at = ymd(p.addedAt);
+    return plain(p.title, quote(p.note), at == null ? "담으며 적음" : `${at}에 담으며 적음`);
   },
-  highlight: (p) => plain(p.title, quote(p.quote), "내가 밑줄 친 문장"),
+  highlight: (p) => {
+    const at = ymd(p.at);
+    return plain(p.title, quote(p.quote), at == null ? "" : `${at}에 밑줄`);
+  },
 };
 
 export function cardText(card: Pick<Card, "kind" | "payload">): CardText {

@@ -59,10 +59,17 @@ export function changedRatio(before: string, after: string): number {
  * 서재 논문의 절반 미만만 겹치면 1.1, 그 밖 1.0. 겹침 재료가 없으면(사용자 setS2 등) 문턱 근처로 본다.
  */
 export function authorCorrectionVerify(evidence: unknown): number {
-  const o = (evidence as { overlap?: { k?: unknown; n?: unknown; undecidable?: unknown } | null } | null)?.overlap;
-  if (o == null || o.undecidable === true || typeof o.k !== "number" || typeof o.n !== "number" || o.n <= 0) return 1.2;
-  if (o.k === 0) return 1.2;
+  const o = authorOverlap(evidence);
+  if (o == null || o.k === 0) return 1.2;
   return o.k / o.n < 0.5 ? 1.1 : 1.0;
+}
+
+/** 저자 교정 evidence.overlap에서 판정에 쓸 수 있는 k/n — 판정 불가(undecidable)·형상이 깨짐·n ≤ 0이면 null.
+ *  확인 가치(authorCorrectionVerify)와 근거 조각(payload.overlapK/N — "겹친 논문 k/n편으로 확인")이 같은 자리를 읽는다. */
+export function authorOverlap(evidence: unknown): { k: number; n: number } | null {
+  const o = (evidence as { overlap?: { k?: unknown; n?: unknown; undecidable?: unknown } | null } | null)?.overlap;
+  if (o == null || o.undecidable === true || typeof o.k !== "number" || typeof o.n !== "number" || o.n <= 0) return null;
+  return { k: o.k, n: o.n };
 }
 
 /** 기관 승격의 확인 가치 — evidence.demoted(계층 강등·흡수 해소·묶음 재사용 사유 줄)가 실린 결정은 안전장치가 손댄 것(1.1). */
@@ -219,7 +226,7 @@ const definitionChange: Collector = {
       out.push({
         key: `definition_change:${id}:${localDayKey(first.createdAt)}`, kind: "definition_change",
         subjectKind: kind, subjectId: id,
-        payload: { name: ent?.name ?? UNKNOWN, ratio: round2(ratio) },
+        payload: { name: ent?.name ?? UNKNOWN, ratio: round2(ratio), papers: paperIds.length }, // papers = 근거 조각(R40)
         href: kind === "method" ? hrefOf.method(ent?.slug ?? "") : hrefOf.task(ent?.slug ?? ""),
         anchorKey: anchorKeyOf(anchors, paperIds), occurredAt: last.createdAt,
         magnitudeRaw: ratio * 100, verify: 1.0, paperIds, // 크기 원값은 퍼센트(R5 — payload.ratio는 0~1 그대로)
@@ -252,9 +259,11 @@ const authorCorrected: Collector = {
     const links = await linkedPaperIds(db, "author", rows.map((r) => r.authorId));
     return rows.map((r): CardDraft => {
       const paperIds = links.get(r.authorId) ?? [];
+      const overlap = authorOverlap(r.evidence); // 근거 조각 재료(R40) — 없으면 null(지어내지 않는다)
       return {
         key: `author_corrected:${r.authorId}:${r.id}`, kind: "author_corrected", subjectKind: "author", subjectId: r.authorId,
-        payload: { name: r.name, papers: paperIds.length }, // 이름은 지금 행(교정 뒤 정규화된 이름)
+        // 이름은 지금 행(교정 뒤 정규화된 이름)
+        payload: { name: r.name, papers: paperIds.length, overlapK: overlap?.k ?? null, overlapN: overlap?.n ?? null },
         href: hrefOf.author(r.slug), anchorKey: anchorKeyOf(anchors, paperIds), occurredAt: r.createdAt,
         magnitudeRaw: paperIds.length, // 크기 = 서재 편수
         verify: authorCorrectionVerify(r.evidence), paperIds,

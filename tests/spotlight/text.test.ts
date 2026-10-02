@@ -1,11 +1,12 @@
 /**
  * 카드 재료 → 화면 문장(스펙 §5 요소 6 대상 · 7 변화 값 · 8 근거 조각) — 16종 전부의 견본을 못박는다.
  * 규칙: 숫자는 en-US 천 단위 쉼표 · 증감은 부호 포함("+445")·색 톤 · 변화는 "이전 → 이후" · 인용(메모·하이라이트)은
- * 굽은 따옴표, 60자 넘으면 말줄임 · 근거 조각 안의 논문 제목은 40자에서 말줄임.
+ * 굽은 따옴표, 60자 넘으면 말줄임 · 근거 조각 안의 논문 제목은 40자에서 말줄임 · 날짜는 연도 포함(YYYY-MM-DD) ·
+ * 근거 조각은 "왜 눈여겨볼 만한가"의 단서이고 종류 낱말을 되풀이하지 않는다 — 단서가 없으면 빈 문자열(R40·R41).
  * 문구를 바꾸려면 이 견본을 같이 고친다(카드에는 재료만 저장하므로 잡을 다시 돌릴 필요는 없다 — 스펙 §2).
  */
 import { describe, it, expect } from "vitest";
-import { KIND_IDS, type KindId } from "@/spotlight/kinds";
+import { KIND_IDS, KIND_META, type KindId } from "@/spotlight/kinds";
 import type { CardPayload } from "@/spotlight/types";
 import { QUOTE_MAX_CHARS, REASON_TITLE_MAX_CHARS, cardChars, cardText, type CardText } from "@/spotlight/text";
 
@@ -27,18 +28,18 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
     want: S("FlashAttention", "Flash Attention → FlashAttention", "논문 5편에 연결") },
   { kind: "concept_new", payload: { name: "Group Relative Policy Optimization", papers: 3, firstPaperTitle: "DeepSeekMath" },
     want: S("Group Relative Policy Optimization", "논문 3편에 연결", "DeepSeekMath에서 처음 나옴") },
-  { kind: "definition_change", payload: { name: "Mixture of Experts", ratio: 0.42 },
-    want: S("Mixture of Experts", "정의 42% 바뀜", "정의 절을 새로 씀") },
-  { kind: "author_corrected", payload: { name: "Naman Goyal", papers: 8 },
-    want: S("Naman Goyal", "서재 8편 다시 연결", "저자 신원을 바로잡음") },
+  { kind: "definition_change", payload: { name: "Mixture of Experts", ratio: 0.42, papers: 12 },
+    want: S("Mixture of Experts", "정의 42% 바뀜", "논문 12편에 연결") },
+  { kind: "author_corrected", payload: { name: "Naman Goyal", papers: 8, overlapK: 3, overlapN: 4 },
+    want: S("Naman Goyal", "서재 8편 다시 연결", "겹친 논문 3/4편으로 확인") },
   { kind: "institution_change", payload: { name: "Google DeepMind", detail: "재지정: DeepMind → Google DeepMind", papers: 6 },
     want: S("Google DeepMind", "재지정: DeepMind → Google DeepMind", "논문 6편에 연결") },
   { kind: "citation_surge", payload: { title: PPO, from: 31090, to: 31535, citedInLibrary: 7 },
     want: S(PPO, "31,090 → 31,535", "서재 7편이 인용", { text: "+445", tone: "up" }) },
   { kind: "citation_milestone", payload: { title: GPT3, threshold: 50000, to: 50213 },
     want: S(GPT3, "피인용 50,000 돌파", "지금 50,213회") },
-  { kind: "venue_rank", payload: { title: EFFNET, line: "ImageNet #3→#1" },
-    want: S(EFFNET, "ImageNet #3→#1", "외부 기록 갱신") },
+  { kind: "venue_rank", payload: { title: EFFNET, line: "ImageNet #3 → #1", citedInLibrary: 2 },
+    want: S(EFFNET, "ImageNet #3 → #1", "서재 2편이 인용") },
   { kind: "author_profile", payload: { name: "Alec Radford", hIndexDelta: 2, newPapers: 3, enteredTop10: 1, papers: 5 },
     want: S("Alec Radford", "h-index +2 · 새 논문 3편 · 대표작 진입 1편", "서재 5편") },
   { kind: "gap", payload: { title: GPT2, citedBy: 25 },
@@ -48,12 +49,14 @@ const SAMPLES: { kind: KindId; payload: CardPayload; want: CardText }[] = [
   { kind: "author_move", payload: { name: "Jane Doe", fromInst: "Google", toInst: "OpenAI", papers: 4 },
     want: S("Jane Doe", "Google → OpenAI", "서재 4편") },
   { kind: "anchor_bridge",
-    payload: { name: "Chain-of-Thought Prompting", subject: "method", anchorA: "Reasoning", anchorB: "Agents", shareA: 0.46, shareB: 0.41 },
-    want: S("Chain-of-Thought Prompting", "Reasoning 46% · Agents 41%", "개념이 두 앵커에 걸침") },
+    payload: { name: "Chain-of-Thought Prompting", subject: "method", anchorA: "Reasoning", anchorB: "Agents", shareA: 0.46, shareB: 0.41, papers: 9 },
+    want: S("Chain-of-Thought Prompting", "Reasoning 46% · Agents 41%", "논문 9편에 연결") },
+  // 날짜는 로컬 부품 — 한낮(UTC) 견본이라 UTC−11~+12 어느 기계에서도 같은 날이다
   { kind: "why_note", payload: { title: BERT, note: "실측 묶음 — 사전학습 계열 비교용", addedAt: "2026-09-19T11:29:52.039Z" },
-    want: S(BERT, "“실측 묶음 — 사전학습 계열 비교용”", "09-19에 담으며 적음") },
-  { kind: "highlight", payload: { title: "Attention Is All You Need", quote: "Self-attention could yield more interpretable models." },
-    want: S("Attention Is All You Need", "“Self-attention could yield more interpretable models.”", "내가 밑줄 친 문장") },
+    want: S(BERT, "“실측 묶음 — 사전학습 계열 비교용”", "2026-09-19에 담으며 적음") },
+  { kind: "highlight",
+    payload: { title: "Attention Is All You Need", quote: "Self-attention could yield more interpretable models.", at: "2026-09-21T11:30:00.000Z" },
+    want: S("Attention Is All You Need", "“Self-attention could yield more interpretable models.”", "2026-09-21에 밑줄") },
 ];
 
 describe("cardText — 16종 견본", () => {
@@ -66,11 +69,24 @@ describe("cardText — 16종 견본", () => {
 });
 
 describe("cardText — 경계", () => {
-  it("증감 — 하락은 부호·down · 같으면 delta 없음 · 서재 인용 0이면 다른 근거", () => {
+  it("증감 — 하락은 부호·down · 같으면 delta 없음", () => {
     expect(t("citation_surge", { title: "P", from: 1200, to: 1188, citedInLibrary: 2 }))
       .toEqual(S("P", "1,200 → 1,188", "서재 2편이 인용", { text: "-12", tone: "down" }));
     expect(t("citation_surge", { title: "P", from: 5, to: 5, citedInLibrary: 1 }).delta).toBeNull();
-    expect(t("citation_surge", { title: "P", from: 10, to: 20, citedInLibrary: 0 }).reason).toBe("바깥 인용이 급증");
+  });
+
+  it("citation_surge — 서재 인용 0이면 증가율(소수 1자리, 천 단위 쉼표) · 출발 0·증가 아님이면 빈 근거", () => {
+    expect(t("citation_surge", { title: "P", from: 20, to: 10, citedInLibrary: 0 }).reason).toBe("");
+    expect(t("citation_surge", { title: "P", from: 20, to: 20, citedInLibrary: 0 }).reason).toBe("");
+    expect(t("citation_surge", { title: "P", from: 10, to: 20, citedInLibrary: 0 }).reason).toBe("+100.0% 증가");
+    expect(t("citation_surge", { title: "P", from: 31090, to: 31535, citedInLibrary: 0 }).reason).toBe("+1.4% 증가");
+    expect(t("citation_surge", { title: "P", from: 3, to: 4, citedInLibrary: 0 }).reason).toBe("+33.3% 증가");
+    expect(t("citation_surge", { title: "P", from: 100, to: 12345, citedInLibrary: 0 }).reason).toBe("+12,245.0% 증가");
+    expect(t("citation_surge", { title: "P", from: 0, to: 20, citedInLibrary: 0 }).reason).toBe("");
+  });
+
+  it("근거 조각은 종류 낱말(KIND_META.label)을 되풀이하지 않는다 — 16종 견본 전부", () => {
+    for (const s of SAMPLES) expect(s.want.reason.includes(KIND_META[s.kind].label)).toBe(false);
   });
 
   it("천 단위 쉼표 — 근거 조각의 숫자도", () => {
@@ -83,13 +99,33 @@ describe("cardText — 경계", () => {
     const long = "가".repeat(61);
     expect(t("why_note", { title: "T", note: long, addedAt: "2026-09-19T11:29:52.039Z" }).payload).toBe(`“${"가".repeat(60)}…”`);
     expect(t("why_note", { title: "T", note: "가".repeat(60), addedAt: "2026-09-19T11:29:52.039Z" }).payload).toBe(`“${"가".repeat(60)}”`);
-    expect(t("highlight", { title: "T", quote: "  a\n\n  b  " }).payload).toBe("“a b”");
+    expect(t("highlight", { title: "T", quote: "  a\n\n  b  ", at: "2026-09-21T11:30:00.000Z" }).payload).toBe("“a b”");
     expect(t("why_note", { title: "T", note: "n", addedAt: "not-a-date" }).reason).toBe("담으며 적음");
   });
 
-  it("concept_new — 첫 논문 없음 · 긴 제목은 40자에서 말줄임", () => {
+  it("날짜 — 연도 포함(YYYY-MM-DD, 로컬) · highlight의 깨진 날짜는 빈 근거", () => {
+    const local = new Date(2025, 0, 3, 9, 0); // 로컬 2025-01-03 09:00 — 기계 시간대와 무관
+    expect(t("why_note", { title: "T", note: "n", addedAt: local.toISOString() }).reason).toBe("2025-01-03에 담으며 적음");
+    expect(t("highlight", { title: "T", quote: "q", at: local.toISOString() }).reason).toBe("2025-01-03에 밑줄");
+    expect(t("highlight", { title: "T", quote: "q", at: "not-a-date" }).reason).toBe("");
+  });
+
+  it("definition_change — 연결 논문 수 · author_corrected — 겹침 k/n이 둘 다 있을 때만", () => {
+    expect(t("definition_change", { name: "D", ratio: 0.3, papers: 1234 }).reason).toBe("논문 1,234편에 연결");
+    expect(t("author_corrected", { name: "A", papers: 2, overlapK: 0, overlapN: 3 }).reason).toBe("겹친 논문 0/3편으로 확인");
+    expect(t("author_corrected", { name: "A", papers: 2, overlapK: null, overlapN: null }).reason).toBe("외부 프로필과 다시 맞춤");
+    expect(t("author_corrected", { name: "A", papers: 2, overlapK: 2, overlapN: null }).reason).toBe("외부 프로필과 다시 맞춤");
+    expect(t("author_corrected", { name: "A", papers: 2, overlapK: null, overlapN: 5 }).reason).toBe("외부 프로필과 다시 맞춤");
+  });
+
+  it("venue_rank — 서재 인용 0이면 빈 근거", () => {
+    expect(t("venue_rank", { title: "V", line: "#3 → #1", citedInLibrary: 1500 }).reason).toBe("서재 1,500편이 인용");
+    expect(t("venue_rank", { title: "V", line: "#3 → #1", citedInLibrary: 0 }).reason).toBe("");
+  });
+
+  it("concept_new — 첫 논문 없으면 빈 근거 · 긴 제목은 40자에서 말줄임", () => {
     expect(REASON_TITLE_MAX_CHARS).toBe(40);
-    expect(t("concept_new", { name: "N", papers: 2, firstPaperTitle: null }).reason).toBe("적재 뒤에 새로 생김");
+    expect(t("concept_new", { name: "N", papers: 2, firstPaperTitle: null }).reason).toBe("");
     expect(t("concept_new", { name: "N", papers: 2, firstPaperTitle: "x".repeat(50) }).reason).toBe(`${"x".repeat(40)}…에서 처음 나옴`);
   });
 
@@ -99,17 +135,18 @@ describe("cardText — 경계", () => {
     expect(t("author_profile", { name: "A", hIndexDelta: -1, newPapers: 0, enteredTop10: 0, papers: 3 }).payload).toBe("h-index -1");
   });
 
-  it("unopened_hub — 피인용 모름 · anchor_bridge — 논문 대상", () => {
+  it("unopened_hub — 피인용 모름 · anchor_bridge — 논문 대상은 서재 인용 수", () => {
     expect(t("unopened_hub", { title: "U", citedInLibrary: 4, citations: null }).reason).toBe("서재 4편이 인용");
-    expect(t("anchor_bridge", { name: "P", subject: "paper", anchorA: "A", anchorB: "B", shareA: 0.5, shareB: 0.45 }))
-      .toEqual(S("P", "A 50% · B 45%", "논문이 두 앵커에 걸침"));
+    expect(t("anchor_bridge", { name: "P", subject: "paper", anchorA: "A", anchorB: "B", shareA: 0.5, shareB: 0.45, papers: 3 }))
+      .toEqual(S("P", "A 50% · B 45%", "서재 3편이 인용"));
   });
 });
 
 describe("cardChars — 장당 시간 재료(대상 + 변화 값 + 증감 + 근거)", () => {
-  it("글자 수 합 · delta 없으면 0으로 센다", () => {
+  it("글자 수 합 · delta 없으면 0으로 센다 · 빈 근거 조각은 0자", () => {
     expect(cardChars(S("abc", "1 → 2", "서재 7편", { text: "+1", tone: "up" }))).toBe(3 + 5 + 2 + 5);
     expect(cardChars(S("abc", "1 → 2", "서재 7편"))).toBe(3 + 5 + 5);
+    expect(cardChars(S("abc", "1 → 2", ""))).toBe(3 + 5);
   });
   it("견본 — 인용 급증 PPO = 39 + 15 + 4 + 9", () => {
     expect(cardChars(t("citation_surge", SAMPLES[6].payload))).toBe(67);

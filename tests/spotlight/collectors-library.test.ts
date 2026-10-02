@@ -14,7 +14,7 @@ import {
 import { loadPaperAnchors } from "@/anchors/load";
 import { DAY_MS, anchorKeyOf, buildCollectCtx, localDayKey, lookbackStart } from "@/spotlight/collectors/ctx";
 import {
-  LIBRARY_COLLECTORS, authorCorrectionVerify, changedRatio, institutionVerify,
+  LIBRARY_COLLECTORS, authorCorrectionVerify, authorOverlap, changedRatio, institutionVerify,
 } from "@/spotlight/collectors/library";
 import { filterDrafts } from "@/spotlight/filters";
 import type { KindId } from "@/spotlight/kinds";
@@ -95,6 +95,15 @@ describe("확인 가치 — 원장 evidence에 실제로 있는 것만 읽는다
     expect(authorCorrectionVerify({ overlap: { k: 1, n: 4, undecidable: false } })).toBe(1.1);
     expect(authorCorrectionVerify({ overlap: { k: 2, n: 4, undecidable: false } })).toBe(1.0);
     expect(authorCorrectionVerify(null)).toBe(1.2);
+  });
+  it("authorOverlap — 근거 조각 재료 k/n · 판정 불가·형상 깨짐·n ≤ 0이면 null(지어내지 않는다)", () => {
+    expect(authorOverlap({ overlap: { k: 2, n: 4, undecidable: false } })).toEqual({ k: 2, n: 4 });
+    expect(authorOverlap({ overlap: { k: 0, n: 3 } })).toEqual({ k: 0, n: 3 });
+    expect(authorOverlap({ overlap: { k: 3, n: 4, undecidable: true } })).toBeNull();
+    expect(authorOverlap({ overlap: { k: "2", n: 4 } })).toBeNull();
+    expect(authorOverlap({ overlap: { k: 0, n: 0 } })).toBeNull();
+    expect(authorOverlap({})).toBeNull();
+    expect(authorOverlap(null)).toBeNull();
   });
   it("institutionVerify — 강등·흡수 해소 사유가 실린 승격은 1.1, 아니면 1.0", () => {
     expect(institutionVerify({ batchId: "b", demoted: ["parent 강등"] })).toBe(1.1);
@@ -207,6 +216,8 @@ describe("definition_change — update만 · 개념당 하루 1장 · 바뀐 비
     const m = await method(db, "attention");
     const small = await method(db, "small");
     const created = await method(db, "created");
+    const [p1, p2] = [await paper(db, "def p1"), await paper(db, "def p2")];
+    await db.insert(paperMethods).values([{ paperId: p1.id, methodId: m.id }, { paperId: p2.id, methodId: m.id }]);
     const t1 = sameDay(10);
     const t2 = sameDay(11);
     await db.insert(entityRevisions).values([
@@ -224,7 +235,7 @@ describe("definition_change — update만 · 개념당 하루 1장 · 바뀐 비
     const ratio = changedRatio("Attention mixes tokens.", "A learned soft lookup over all positions of a sequence.");
     expect(ds[0]).toMatchObject({
       key: `definition_change:${m.id}:${localDayKey(t1)}`, subjectKind: "method", subjectId: m.id, href: "/concepts/attention",
-      payload: { name: "ATTENTION", ratio: Math.round(ratio * 100) / 100 }, actor: "llm", subjectAlive: true, occurredAt: t2,
+      payload: { name: "ATTENTION", ratio: Math.round(ratio * 100) / 100, papers: 2 }, actor: "llm", subjectAlive: true, occurredAt: t2,
     });
     expect(ds[0].magnitudeRaw).toBeCloseTo(ratio * 100, 9); // R5·R28 — 비율형 크기 원값은 퍼센트
   });
@@ -242,7 +253,9 @@ describe("definition_change — update만 · 개념당 하루 1장 · 바뀐 비
     const ds = only(await collect(db), "definition_change");
     const byKind = new Map(ds.map((d) => [d.subjectKind, d]));
     expect(byKind.get("method")!.actor).toBe("user");
-    expect(byKind.get("task")).toMatchObject({ subjectId: t.id, href: "/tasks/image-classification", actor: "llm", payload: { name: "Image Classification" } });
+    expect(byKind.get("task")).toMatchObject({
+      subjectId: t.id, href: "/tasks/image-classification", actor: "llm", payload: { name: "Image Classification", papers: 0 },
+    });
     expect(filterDrafts(ds).kept.map((d) => d.subjectKind)).toEqual(["task"]);
   });
 });
@@ -267,9 +280,10 @@ describe("author_corrected — author_identity_revisions action=correct ∧ 되�
     expect(ds).toHaveLength(2);
     expect(ds.find((d) => d.subjectId === a.id)).toMatchObject({
       key: `author_corrected:${a.id}:${rev.id}`, subjectKind: "author", href: "/authors/ada",
-      payload: { name: "ADA", papers: 3 }, magnitudeRaw: 3, verify: 1.2, actor: "llm", subjectAlive: true,
+      payload: { name: "ADA", papers: 3, overlapK: 0, overlapN: 3 }, magnitudeRaw: 3, verify: 1.2, actor: "llm", subjectAlive: true,
     });
-    expect(ds.find((d) => d.subjectId === b.id)!.actor).toBe("user");
+    // 겹침 재료가 없는 교정(사용자 setS2 등)은 k/n을 지어내지 않는다 — 근거 조각이 "외부 프로필과 다시 맞춤"으로 떨어진다
+    expect(ds.find((d) => d.subjectId === b.id)).toMatchObject({ actor: "user", payload: { overlapK: null, overlapN: null } });
   });
 });
 

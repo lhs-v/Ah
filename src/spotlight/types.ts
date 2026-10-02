@@ -12,19 +12,21 @@ export type PayloadOf = {
   concept_merge:      { fromName: string; toName: string; papers: number };
   concept_rename:     { fromName: string; toName: string; papers: number };
   concept_new:        { name: string; papers: number; firstPaperTitle: string | null };
-  definition_change:  { name: string; ratio: number };                 // 바뀐 글자 비율 0~1
-  author_corrected:   { name: string; papers: number };
+  definition_change:  { name: string; ratio: number; papers: number };  // ratio = 바뀐 글자 비율 0~1 · papers = 연결 논문 수(근거 조각)
+  // overlapK/overlapN = 검증 근거(evidence.overlap)의 겹친 논문 k/n — 재료가 없으면(사용자 setS2 등) null
+  author_corrected:   { name: string; papers: number; overlapK: number | null; overlapN: number | null };
   institution_change: { name: string; detail: string; papers: number }; // detail = "승격" | "재지정: A → B" 등 짧은 낱말
   citation_surge:     { title: string; from: number; to: number; citedInLibrary: number };
   citation_milestone: { title: string; threshold: number; to: number };
-  venue_rank:         { title: string; line: string };                 // line = paper_events.title(완성문)에서 논문 제목을 뗀 변화 부분
+  venue_rank:         { title: string; line: string; citedInLibrary: number }; // line = paper_events.title(완성문)에서 논문 제목을 뗀 변화 부분
   author_profile:     { name: string; hIndexDelta: number | null; newPapers: number; enteredTop10: number; papers: number };
   gap:                { title: string; citedBy: number };
   unopened_hub:       { title: string; citedInLibrary: number; citations: number | null };
   author_move:        { name: string; fromInst: string; toInst: string; papers: number };
-  anchor_bridge:      { name: string; subject: "paper" | "method"; anchorA: string; anchorB: string; shareA: number; shareB: number };
+  // papers = 개념이면 연결 논문 수, 논문이면 서재 내 피인용 수(근거 조각 — R40)
+  anchor_bridge:      { name: string; subject: "paper" | "method"; anchorA: string; anchorB: string; shareA: number; shareB: number; papers: number };
   why_note:           { title: string; note: string; addedAt: string }; // ISO
-  highlight:          { title: string; quote: string };
+  highlight:          { title: string; quote: string; at: string };   // at = 밑줄 친 시각(ISO)
 };
 export type CardPayload<K extends KindId = KindId> = PayloadOf[K];
 
