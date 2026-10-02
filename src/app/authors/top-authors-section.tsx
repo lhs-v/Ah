@@ -2,6 +2,8 @@
 // 레일 필터(?anchor=)를 따른다(감사 잔여): 필터가 없으면 "전역 Top 10", 있으면 "Top 10 · <앵커명>"이고 행은 페이지가
 // topAuthors(dominantAnchor = view.anchor)로 좁혀 넘긴다 — 위 목록과 같은 술어(주 앵커)라 목록에 남은 저자는 이 모집단에 든다.
 // 질문은 목록과 다르다("누가 많이 썼나" — 3편 문턱 없음·총 인용·미정규화 칸). 좁힌 결과가 0명이면 빈 표 대신 한 줄.
+// 앵커 목록 밖 키(삭제 직후 딥링크 등)는 절을 세우지 않는다 — 같은 술어라 모집단이 늘 0명이고, 위 목록(AnchorDistList)이 이미
+// "해당 앵커가 주 앵커인 항목이 없습니다"라고 말한다(같은 말을 두 번 하지 않는다).
 
 import Link from "next/link";
 import type { TopAuthorRow } from "@/graph/top-authors";
@@ -57,14 +59,15 @@ function AuthorTable({ rows, selfPath }: { rows: TopAuthorRow[]; selfPath: strin
   );
 }
 
-/** 필터 키 → 표시명(앵커 · 잔여). 앵커 목록 밖 키(삭제 직후 딥링크 등)는 "선택한 앵커". */
-function anchorLabel(key: string, anchors: readonly DistAnchor[]): string {
+/** 필터 키 → 표시명(앵커 · 잔여). 앵커 목록 밖 키는 null(절을 숨긴다 — 머리주석). */
+function anchorLabel(key: string, anchors: readonly DistAnchor[]): string | null {
   if (key === RESIDUAL_ANCHOR.key) return RESIDUAL_ANCHOR.name;
-  return anchors.find((a) => a.id === key)?.name ?? "선택한 앵커";
+  return anchors.find((a) => a.id === key)?.name ?? null;
 }
 
 export function TopAuthorsSection({ rows, view, anchors }: { rows: TopAuthorRow[]; view: SectionView; anchors: readonly DistAnchor[] }) {
   const label = view.anchor == null ? null : anchorLabel(view.anchor, anchors);
+  if (view.anchor != null && label == null) return null; // 모르는 키 — 목록의 0건 안내 한 번으로 족하다
   return (
     <section style={{ margin: "2rem 0" }}>
       <h2 style={{ fontSize: 16, marginBottom: 8 }}>{label == null ? "전역 Top 10" : `Top 10 · ${label}`}</h2>

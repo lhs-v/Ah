@@ -248,6 +248,16 @@ describe("ProfileAuthorTable(/authors 레일 목록)", () => {
     expect(empty).not.toContain("<table");
     expect(empty).toContain("주 앵커가 Alpha인 저자가 없습니다");
   });
+  it("모르는 ?anchor= 키(삭제 직후 딥링크 등) — 목록이 0건 안내를 하므로 Top 10 절은 중복 안내 없이 숨는다('선택한 앵커' 문구 없음)", () => {
+    const view = V({ anchor: "gone" });
+    // Top 10은 목록과 같은 술어(dominantMatches)라 모르는 키면 모집단이 늘 0명이다 — 절 자체가 서지 않는다.
+    expect(wrap(<TopAuthorsSection rows={[]} view={view} anchors={anchors} />)).toBe("");
+    const page = wrap(<ProfileAuthorTable rows={aus} anchors={anchors} view={view} after={<TopAuthorsSection rows={[]} view={view} anchors={anchors} />} />);
+    expect(page.match(/없습니다/g)).toHaveLength(1); // 목록의 "해당 앵커가 주 앵커인 항목이 없습니다" 한 번만
+    expect(page).toContain("해당 앵커가 주 앵커인 항목이 없습니다");
+    expect(page).not.toContain("Top 10");
+    expect(page).not.toContain("선택한 앵커");
+  });
   it("페이지가 Top 10을 레일 필터로 좁혀 부른다(topAuthors dominantAnchor = view.anchor)", () => {
     const src = readFileSync(join(process.cwd(), "src/app/authors/page.tsx"), "utf8");
     expect(src).toContain("dominantAnchor: view.anchor");

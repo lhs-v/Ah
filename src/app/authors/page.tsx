@@ -13,7 +13,8 @@ import { AnchorRailMain, readSectionView } from "@/app/anchor-sections";
 import { ANCHOR_DIST_SORTS } from "@/app/anchor-dist";
 
 // 저자 렌즈 /authors — 프로필 저자(서재 3편+) 한 목록 + 앵커 분포 레일(2단계: ?anchor=·?sort=recent|anchor) + Top 10 표.
-// Top 10도 레일 필터를 따른다(감사 잔여): ?anchor=면 주 앵커가 그것인 저자로 좁힌 "Top 10 · <앵커명>", 없으면 전역.
+// Top 10도 레일 필터를 따른다(감사 잔여): ?anchor=면 주 앵커가 그것인 저자로 좁힌 "Top 10 · <앵커명>", 없으면 전역
+// (앵커 목록 밖 키면 목록의 0건 안내만 남고 Top 10 절은 서지 않는다 — top-authors-section 머리주석).
 // 구 앵커별 Top 10 블록(topAuthors.byAnchor)은 레일 필터·앵커 열 정렬이 대신해 뺐다(모듈은 수확 대상 선정이 계속 쓴다).
 // 앵커 로더는 요청당 1회 — 여기서 읽어 authorList·topAuthors에 넘긴다.
 export const dynamic = "force-dynamic";
