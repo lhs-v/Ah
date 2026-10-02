@@ -414,6 +414,13 @@
       "when": 1790899427287,
       "tag": "0058_daemon_heartbeat",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1790913256774,
+      "tag": "0059_spotlight",
+      "breakpoints": true
     }
   ]
 }

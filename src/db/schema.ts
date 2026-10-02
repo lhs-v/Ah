@@ -1,10 +1,14 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision, unique, index, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, integer, uuid, jsonb, primaryKey, check, boolean, doublePrecision, real, unique, index, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 // 잡 id·상태 어휘 정본(실행 구조 리뉴얼 §2·§5). 상대 경로인 이유: drizzle-kit이 이 파일을 번들할 때 `@/` 별칭을 풀지 못한다.
 import { JOB_IDS, JOB_RUN_NAMES, JOB_STATUSES } from "../jobs/ids";
 import { CODEX_MODELS, LLM_PROVIDERS } from "../jobs/llm-vocab";
 // 앵커 종류 어휘 정본(앵커 묶음 §2). 상대 경로인 이유는 위 ../jobs/ids와 같다(drizzle-kit이 `@/`를 못 푼다).
 import { ANCHOR_KINDS } from "../anchors/vocab";
+// 스포트라이트 어휘·형 정본(홈 재설계 §2). 상대 경로인 이유는 위 ../jobs/ids와 같다(drizzle-kit이 `@/`를 못 푼다). types는 타입만 —
+// 번들에서 지워진다.
+import { CARD_STATUSES, FAMILIES, KIND_IDS, SUBJECT_KINDS } from "../spotlight/kinds";
+import type { CardFactors, CardPayload } from "../spotlight/types";
 
 /** 메타데이터 해소 경로(인박스 여정 스펙 §3.2·§4.B) — metadata 스텝이 papers.meta_source에 기록한다.
  *  S2 경로 3종: arxiv_id = findArxivId 직접 경로(무음) · title_match = guessTitle 제목 검색 경로
@@ -1272,3 +1276,61 @@ export const entityRevisions = pgTable(
     index("entity_revisions_entity_created_idx").on(t.entityKind, t.entityId, t.createdAt),
   ],
 );
+
+// ── 스포트라이트(2026-10-02 홈 재설계 스펙 §2 · 0059) — 홈이 회전시키는 카드 후보 · 종류별 조절 · 방문 계수기 ──
+// 세 표의 읽기·쓰기 입구는 src/spotlight/store.ts 한 곳이다(anchors/store.ts 관례 — 다른 파일이 직접 select/update하지 않는다).
+// 어휘(kind·family·subject_kind·status)는 src/spotlight/kinds.ts 정본의 text enum이라 종류를 더해도 DDL이 없다.
+
+// 한 행 = 보여 줄 수 있는 일 하나. 카드에는 문장이 아니라 **재료**(payload — 숫자·이름)를 저장한다. 문구는 text.ts가 화면에서
+// 조립하므로 문구를 고쳐도 잡을 다시 돌리지 않는다. key = `종류:대상:판별자`(같은 일은 같은 키 — 잡이 다시 돌아도 중복 없음).
+// 노출 칸(seen_count·last_seen_at·clicked_at)은 화면의 기록 API만 쓴다. 잡의 upsert는 이 셋과 dismissed를 건드리지 않는다
+// (회차마다 덮어쓰면 본 횟수 할인이 매 회차 0으로 돌아간다). factors·base_score는 잡이 계산한 기본 점수 요인이다
+// (/spotlight가 내역을 보인다). 신선도·본 횟수·조절·안 가본 곳은 요청 시 계산이라 저장하지 않는다(곧 낡는다).
+// subject_id에 FK를 걸지 않는 이유: 대상이 논문·개념·태스크·저자·기관 다섯 표에 걸친 다형이고(entity_sections 관례),
+// external(서재 밖 논문)은 id가 없다. 대상이 사라지면 다음 회차의 수집기가 카드를 내지 않아 expired로 닫힌다.
+export const spotlightCards = pgTable("spotlight_cards", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  key: text("key").notNull(),
+  kind: text("kind", { enum: KIND_IDS }).notNull(),
+  family: text("family", { enum: FAMILIES }).notNull(),
+  subjectKind: text("subject_kind", { enum: SUBJECT_KINDS }).notNull(),
+  subjectId: uuid("subject_id"), // external은 null
+  payload: jsonb("payload").$type<CardPayload>().notNull(),
+  href: text("href").notNull(),
+  anchorKey: text("anchor_key"), // 앵커 id 또는 'residual' — 색 막대·메타 줄. null = 앵커와 무관한 대상
+  occurredAt: timestamp("occurred_at").notNull(), // 일이 일어난 시각(발견 갈래는 계산 시각)
+  factors: jsonb("factors").$type<CardFactors>().notNull(),
+  baseScore: real("base_score").notNull(),
+  status: text("status", { enum: CARD_STATUSES }).notNull().default("active"),
+  seenCount: integer("seen_count").notNull().default(0),
+  lastSeenAt: timestamp("last_seen_at"),
+  clickedAt: timestamp("clicked_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  // defaultNow()는 INSERT 전용 — upsert의 갱신 경로는 store.upsertCards가 회차 시각을 손으로 넣는다(entity_sections 함정과 같다).
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (t) => [
+  // 잡의 upsert(ON CONFLICT key)가 기대는 유일성 — "같은 일 한 행"을 DB가 지킨다.
+  uniqueIndex("spotlight_cards_key_uq").on(t.key),
+  // 홈 요청(status='active' 전량)과 만료(status='active' ∧ kind ∈ 회차가 돈 종류)가 같은 접두열을 쓴다.
+  index("spotlight_cards_status_kind_idx").on(t.status, t.kind),
+]);
+
+// 종류별 "덜 보기·더 보기" 배수(pk = 종류). 행이 없으면 1.0이다(SP5 — 기록이 0이어도 중립). 0.25~2.0 범위는 DB 제약이 아니라
+// store.bumpPref → score.nextPref가 지킨다(anchors 상한 6과 같은 관례 — 숫자는 score.ts 한 벌).
+export const spotlightPrefs = pgTable("spotlight_prefs", {
+  kind: text("kind", { enum: KIND_IDS }).primaryKey(),
+  multiplier: real("multiplier").notNull().default(1),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// 상세 페이지 방문 계수기(pk = 대상). 로그가 아니라 대상별 한 행이다(1인 사용 — 행 수가 대상 수를 넘지 않는다).
+// 쓰는 곳은 /api/visits(VisitBeacon) 하나, 읽는 곳은 스포트라이트 점수(거리·안 가본 곳)와 unopened_hub 수집기다.
+// 대상 = 논문·개념·태스크·저자·기관·벤치마크 상세(benchmark는 방문 기록 전용 대상 종류 — 판정 R1).
+// FK 없음(다형 — 위 spotlight_cards와 같은 이유).
+export const entityVisits = pgTable("entity_visits", {
+  entityKind: text("entity_kind", { enum: SUBJECT_KINDS }).notNull(),
+  entityId: uuid("entity_id").notNull(),
+  count: integer("count").notNull().default(0),
+  firstVisitedAt: timestamp("first_visited_at").notNull(),
+  lastVisitedAt: timestamp("last_visited_at").notNull(),
+}, (t) => [primaryKey({ columns: [t.entityKind, t.entityId] })]);

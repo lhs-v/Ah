@@ -1,0 +1,180 @@
+/**
+ * 스포트라이트 세 표(spotlight_cards · spotlight_prefs · entity_visits)의 **유일한 읽기·쓰기 입구**(스펙 §2) — 서버 전용(DB).
+ * "use client" 파일은 import하지 않는다. 다른 파일이 이 세 표를 직접 select/update하면 아래 불변식을 우회한다.
+ *
+ * 불변식:
+ * ① 잡의 upsert(upsertCards)는 **노출 칸(seen_count·last_seen_at·clicked_at)을 건드리지 않는다**. 회차마다 카드를 다시 계산해
+ *    덮어쓰므로 이 칸을 set에 넣으면 본 횟수 할인(score.ts seenFactor)이 매 회차 0으로 돌아간다.
+ * ② 사용자가 "그만 보기"한 카드(dismissed)는 잡이 되살리지 않는다(upsert·expireMissing 둘 다). 되살리는 길은 사용자의 복구
+ *    (setCardStatus "active")와 기록 초기화(resetRecords)뿐이다.
+ * ③ expired는 "이번 회차에 나오지 않았다"일 뿐이다. 같은 키가 다시 나오면 active로 되살린다(키 = 같은 일 — 노출 기록이 이어진다).
+ * 형식이 틀린 id(uuid 아님)는 DB에 묻지 않는다 — uuid 캐스트가 던져 500이 된다(@/lib/uuid 도크). 라우트도 따로 거른다(400/404).
+ */
+import { and, asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { entityVisits, spotlightCards, spotlightPrefs } from "@/db/schema";
+import type { Db } from "@/db/client";
+import { isUuid } from "@/lib/uuid";
+import { isKindId, visitKey, type CardStatus, type KindId, type SubjectKind } from "./kinds";
+import { nextPref } from "./score";
+import type { Card, ScoredDraft } from "./types";
+
+// 방문 키는 순수 kinds.ts에 한 벌 — 소비자가 store에서 찾을 수 있게 같은 이름으로 내보낸다.
+export { visitKey };
+
+/**
+ * 잡 회차의 카드 upsert(키 기준). 반환은 이번에 새로 생긴 행 수와 이미 있던 행 수다(잡 요약 counters).
+ * 갱신하는 칸 = 재료·요인·시각(kind·family·subject·payload·href·anchor_key·occurred_at·factors·base_score·updated_at).
+ * status는 dismissed면 그대로, 그 밖(active·expired)은 active(불변식 ②·③).
+ */
+export async function upsertCards(db: Db, drafts: ScoredDraft[], now: Date): Promise<{ inserted: number; updated: number }> {
+  // 같은 키가 한 INSERT 안에 두 번 있으면 PG가 "ON CONFLICT DO UPDATE command cannot affect row a second time"으로 던진다.
+  // filters.ts가 이미 거르지만 입구에서 한 번 더 — 뒤의 것이 이긴다.
+  const byKey = new Map<string, ScoredDraft>();
+  for (const d of drafts) byKey.set(d.key, d);
+  const rows = [...byKey.values()];
+  if (rows.length === 0) return { inserted: 0, updated: 0 };
+  return db.transaction(async (tx): Promise<{ inserted: number; updated: number }> => {
+    const existing = await tx.select({ key: spotlightCards.key }).from(spotlightCards)
+      .where(inArray(spotlightCards.key, rows.map((r) => r.key)));
+    await tx.insert(spotlightCards).values(rows.map((d) => ({
+      key: d.key, kind: d.kind, family: d.family, subjectKind: d.subjectKind, subjectId: d.subjectId,
+      payload: d.payload, href: d.href, anchorKey: d.anchorKey, occurredAt: d.occurredAt,
+      factors: d.factors, baseScore: d.baseScore, status: "active" as const, createdAt: now, updatedAt: now,
+    }))).onConflictDoUpdate({
+      target: spotlightCards.key,
+      // seen_count·last_seen_at·clicked_at·created_at은 여기 없다(불변식 ①). 빠뜨린 게 아니다.
+      set: {
+        kind: sql`excluded.kind`,
+        family: sql`excluded.family`,
+        subjectKind: sql`excluded.subject_kind`,
+        subjectId: sql`excluded.subject_id`,
+        payload: sql`excluded.payload`,
+        href: sql`excluded.href`,
+        anchorKey: sql`excluded.anchor_key`,
+        occurredAt: sql`excluded.occurred_at`,
+        factors: sql`excluded.factors`,
+        baseScore: sql`excluded.base_score`,
+        status: sql`case when ${spotlightCards.status} = 'dismissed' then 'dismissed' else 'active' end`,
+        updatedAt: now,
+      },
+    });
+    return { inserted: rows.length - existing.length, updated: existing.length };
+  });
+}
+
+/**
+ * 이번 회차에 나오지 않은 카드를 닫는다 — kinds에 속한 active 중 keepKeys에 없는 것 → expired.
+ * kinds는 "이번 회차에 실제로 돈 종류"다. 수집기가 실패한 종류는 부르는 쪽(run.ts)이 빼고 넘긴다. 그 종류의 카드가 실패
+ * 한 번에 전부 사라지지 않게 하려는 것이다(curate 임베딩 격리와 같은 규율). dismissed·expired는 건드리지 않는다.
+ */
+export async function expireMissing(db: Db, keepKeys: string[], kinds: KindId[], now: Date): Promise<number> {
+  if (kinds.length === 0) return 0;
+  const rows = await db.update(spotlightCards).set({ status: "expired", updatedAt: now })
+    .where(and(
+      eq(spotlightCards.status, "active"),
+      inArray(spotlightCards.kind, kinds),
+      notInArray(spotlightCards.key, keepKeys), // 빈 배열이면 drizzle이 true로 접는다 — 그 종류 전부를 닫는다
+    ))
+    .returning({ id: spotlightCards.id });
+  return rows.length;
+}
+
+/** 카드 목록(기본 active만). 순서 = 기본 점수 내림차순 → 키(결정론). 은퇴한 종류의 옛 행(text enum이라 DDL 없이 남는다)은
+ *  문장 조립표에 없으므로 여기서 거른다. */
+export async function listCards(db: Db, opts: { statuses?: CardStatus[] } = {}): Promise<Card[]> {
+  const statuses = opts.statuses ?? ["active"];
+  if (statuses.length === 0) return [];
+  const rows = await db.select().from(spotlightCards)
+    .where(inArray(spotlightCards.status, statuses))
+    .orderBy(desc(spotlightCards.baseScore), asc(spotlightCards.key));
+  return rows.filter((r) => isKindId(r.kind));
+}
+
+export async function getCard(db: Db, id: string): Promise<Card | null> {
+  if (!isUuid(id)) return null;
+  const [row] = await db.select().from(spotlightCards).where(eq(spotlightCards.id, id)).limit(1);
+  return row && isKindId(row.kind) ? row : null;
+}
+
+/** 노출 1회 기록(스펙 §4 — 탭이 보이는 상태로 2초 이상). 한 호출 안의 같은 id는 1회로 센다. 반환 = 갱신한 행 수. */
+export async function markSeen(db: Db, ids: string[], now: Date): Promise<number> {
+  const valid = [...new Set(ids.filter(isUuid))];
+  if (valid.length === 0) return 0;
+  const rows = await db.update(spotlightCards)
+    .set({ seenCount: sql`${spotlightCards.seenCount} + 1`, lastSeenAt: now })
+    .where(inArray(spotlightCards.id, valid))
+    .returning({ id: spotlightCards.id });
+  return rows.length;
+}
+
+/** 카드를 눌러 가 봤다(본 횟수 ×0.2 — score.ts CLICKED_FACTOR). 마지막 클릭 시각만 남긴다. */
+export async function markClicked(db: Db, id: string, now: Date): Promise<boolean> {
+  if (!isUuid(id)) return false;
+  const rows = await db.update(spotlightCards).set({ clickedAt: now })
+    .where(eq(spotlightCards.id, id)).returning({ id: spotlightCards.id });
+  return rows.length > 0;
+}
+
+/** "그만 보기"(dismissed)·"복구"(active). 복구한 카드가 이미 만료 대상이면 다음 회차가 다시 닫는다(그 회차가 정본). */
+export async function setCardStatus(db: Db, id: string, status: "active" | "dismissed"): Promise<boolean> {
+  if (!isUuid(id)) return false;
+  const rows = await db.update(spotlightCards).set({ status })
+    .where(eq(spotlightCards.id, id)).returning({ id: spotlightCards.id });
+  return rows.length > 0;
+}
+
+/** 종류별 조절 배수. 행이 없는 종류는 Map에 없다(부르는 쪽이 1.0으로 읽는다 — SP5). */
+export async function loadPrefs(db: Db): Promise<Map<KindId, number>> {
+  const rows = await db.select({ kind: spotlightPrefs.kind, multiplier: spotlightPrefs.multiplier }).from(spotlightPrefs);
+  return new Map<KindId, number>(rows.filter((r) => isKindId(r.kind)).map((r) => [r.kind, r.multiplier]));
+}
+
+/** 덜 보기·더 보기 한 번. 반환 = 새 배수(0.25~2.0 — score.nextPref가 자른다). */
+export async function bumpPref(db: Db, kind: KindId, action: "less" | "more"): Promise<number> {
+  return db.transaction(async (tx): Promise<number> => {
+    const [row] = await tx.select({ m: spotlightPrefs.multiplier }).from(spotlightPrefs)
+      .where(eq(spotlightPrefs.kind, kind)).limit(1);
+    const next = nextPref(row?.m ?? 1, action);
+    await tx.insert(spotlightPrefs).values({ kind, multiplier: next })
+      .onConflictDoUpdate({ target: spotlightPrefs.kind, set: { multiplier: next, updatedAt: sql`now()` } });
+    return next;
+  });
+}
+
+/** 조절 되돌리기(/spotlight) — 행을 지워 1.0(중립)으로. */
+export async function clearPref(db: Db, kind: KindId): Promise<void> {
+  await db.delete(spotlightPrefs).where(eq(spotlightPrefs.kind, kind));
+}
+
+/** 상세 페이지 방문 1회(스펙 §7 — VisitBeacon). 첫 방문 시각은 그대로, 마지막 방문은 앞으로만(늦게 끝난 옛 쓰기가 되돌리지 않게). */
+export async function bumpVisit(db: Db, kind: SubjectKind, id: string, now: Date): Promise<void> {
+  if (!isUuid(id)) return;
+  await db.insert(entityVisits)
+    .values({ entityKind: kind, entityId: id, count: 1, firstVisitedAt: now, lastVisitedAt: now })
+    .onConflictDoUpdate({
+      target: [entityVisits.entityKind, entityVisits.entityId],
+      set: {
+        count: sql`${entityVisits.count} + 1`,
+        lastVisitedAt: sql`greatest(${entityVisits.lastVisitedAt}, excluded.last_visited_at)`,
+      },
+    });
+}
+
+/** 방문 수 — 키 = visitKey(kind, id). 행 수는 대상 수를 넘지 않는다(1인 사용 — 표 주석). */
+export async function loadVisits(db: Db): Promise<Map<string, number>> {
+  const rows = await db.select().from(entityVisits);
+  return new Map<string, number>(rows.map((r) => [visitKey(r.entityKind, r.entityId), r.count]));
+}
+
+/**
+ * 기록 초기화(/spotlight [기록 초기화] — 스펙 §7 "노출·방문·조절"): 노출 칸 0·null, 숨긴 카드 복구(dismissed → active),
+ * 조절·방문 비움. expired는 "사실이 지났다"라 기록이 아니므로 그대로 둔다. 한 트랜잭션 — 반쯤 지워진 상태를 남기지 않는다.
+ */
+export async function resetRecords(db: Db): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx.update(spotlightCards).set({ seenCount: 0, lastSeenAt: null, clickedAt: null });
+    await tx.update(spotlightCards).set({ status: "active" }).where(eq(spotlightCards.status, "dismissed"));
+    await tx.delete(spotlightPrefs);
+    await tx.delete(entityVisits);
+  });
+}

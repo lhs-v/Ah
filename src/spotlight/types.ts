@@ -1,0 +1,69 @@
+/**
+ * 스포트라이트 형(스펙 §2) — 순수 타입 모듈. import는 ./kinds의 **타입**뿐이다(schema.ts가 상대 경로로 이 파일의 형을 읽는다 —
+ * drizzle-kit은 @/를 못 푼다. 타입 import는 번들에서 지워진다).
+ *
+ * 카드에는 문장이 아니라 **재료**를 저장한다(스펙 §2). PayloadOf는 숫자·이름이고, 문장 조립은 text.ts가 화면에서 한다.
+ * 문구를 고쳐도 잡을 다시 돌리지 않는다.
+ */
+import type { CardStatus, Family, KindId, SubjectKind } from "./kinds";
+
+/** 종류별 문장 재료 — 수집기가 채우고 text.ts가 읽는다. 문장이 아니라 값이다. */
+export type PayloadOf = {
+  concept_merge:      { fromName: string; toName: string; papers: number };
+  concept_rename:     { fromName: string; toName: string; papers: number };
+  concept_new:        { name: string; papers: number; firstPaperTitle: string | null };
+  definition_change:  { name: string; ratio: number };                 // 바뀐 글자 비율 0~1
+  author_corrected:   { name: string; papers: number };
+  institution_change: { name: string; detail: string; papers: number }; // detail = "승격" | "재지정: A → B" 등 짧은 낱말
+  citation_surge:     { title: string; from: number; to: number; citedInLibrary: number };
+  citation_milestone: { title: string; threshold: number; to: number };
+  venue_rank:         { title: string; line: string };                 // line = paper_events.title(완성문)에서 논문 제목을 뗀 변화 부분
+  author_profile:     { name: string; hIndexDelta: number | null; newPapers: number; enteredTop10: number; papers: number };
+  gap:                { title: string; citedBy: number };
+  unopened_hub:       { title: string; citedInLibrary: number; citations: number | null };
+  author_move:        { name: string; fromInst: string; toInst: string; papers: number };
+  anchor_bridge:      { name: string; subject: "paper" | "method"; anchorA: string; anchorB: string; shareA: number; shareB: number };
+  why_note:           { title: string; note: string; addedAt: string }; // ISO
+  highlight:          { title: string; quote: string };
+};
+export type CardPayload<K extends KindId = KindId> = PayloadOf[K];
+
+/** 수집기 출력 — 아직 점수 전. */
+export type CardDraft<K extends KindId = KindId> = {
+  key: string;                 // `${kind}:${대상 id 또는 식별자}:${판별자}` — 같은 일은 같은 키
+  kind: K;
+  subjectKind: SubjectKind;
+  subjectId: string | null;    // external은 null
+  payload: PayloadOf[K];
+  href: string;
+  anchorKey: string | null;    // 앵커 id | "residual" | null
+  occurredAt: Date;
+  magnitudeRaw: number;        // 종류별 원값(스펙 §3 표의 "크기" 열)
+  verify: number;              // 1.0~1.2
+  paperIds: string[];          // 거리 계산용 연결 논문
+  actor: "llm" | "user" | "system"; // filters가 user를 뺀다
+  subjectAlive: boolean;       // 목적지가 살아 있나(폐기·흡수면 false)
+};
+export type CardFactors = { kind: number; magnitude: number; rarity: number; distance: number; verify: number };
+export type ScoredDraft = CardDraft & { family: Family; factors: CardFactors; baseScore: number };
+
+/** 저장 행. */
+export type Card = {
+  id: string; key: string; kind: KindId; family: Family;
+  subjectKind: SubjectKind; subjectId: string | null;
+  payload: CardPayload; href: string; anchorKey: string | null;
+  occurredAt: Date; factors: CardFactors; baseScore: number; status: CardStatus;
+  seenCount: number; lastSeenAt: Date | null; clickedAt: Date | null;
+  createdAt: Date; updatedAt: Date;
+};
+export type LiveFactors = { freshness: number; seen: number; pref: number; novelty: number };
+/** score = baseScore × freshness × seen × pref × novelty · feedScore = baseScore × freshness × pref (본 횟수 할인 없음) */
+export type ScoredCard = Card & { live: LiveFactors; score: number; feedScore: number };
+
+/** 화면으로 내려가는 직렬화형(Date → ISO, 문장 조립 끝). */
+export type CardView = {
+  id: string; kind: KindId; family: Family; kindLabel: string; glyph: string; auto: boolean;
+  subject: string; payload: string; delta: { text: string; tone: "up" | "down" } | null; reason: string;
+  href: string; anchor: { name: string; hue: string } | null;
+  occurredAt: string; visited: boolean; dwellMs: number;
+};

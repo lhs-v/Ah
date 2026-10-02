@@ -1,0 +1,95 @@
+/**
+ * 스포트라이트 종류 정본(2026-10-02 홈 재설계 스펙 §2·§3) — **순수 상수 모듈, import 0개**.
+ *
+ * 왜 여기 한 벌인가: 종류의 갈래·기본값·반감기·라벨·글리프·자동 여부를 잡(점수), 홈 카드(클라), /spotlight(요인 내역)가
+ * 같은 값으로 봐야 한다. 수집기를 더하는 일 = 여기 한 줄 + collectors/에 파일 하나(스펙 §2). 다른 층은 종류를 모른다.
+ * 왜 import 0인가: schema.ts가 상대 경로("../spotlight/kinds")로 읽는다. drizzle-kit은 schema를 번들할 때 `@/` 별칭을 못 푼다
+ * (src/anchors/vocab.ts 전례). "use client" 홈 카드도 이 모듈을 읽는다.
+ * 숫자를 다른 파일에 다시 적지 않는다(Global Constraints — 요인 범위는 score.ts, 덱·시간은 select.ts).
+ */
+
+/** 갈래 4종 — 화면 머리말의 글리프·낱말과 반감기가 갈래 단위다. 순서 = 스펙 §3 표 순서. */
+export const FAMILIES = ["library", "world", "discovery", "mine"] as const;
+export type Family = (typeof FAMILIES)[number];
+
+/** 1차 종류 16종(스펙 §3). 순서 = 표 순서(갈래별로 모여 있다). spotlight_cards.kind·spotlight_prefs.kind의 TS enum(DDL은 text). */
+export const KIND_IDS = [
+  "concept_merge", "concept_rename", "concept_new", "definition_change", "author_corrected", "institution_change",
+  "citation_surge", "citation_milestone", "venue_rank", "author_profile",
+  "gap", "unopened_hub", "author_move", "anchor_bridge",
+  "why_note", "highlight",
+] as const;
+export type KindId = (typeof KIND_IDS)[number];
+
+/** 저장 행·API 본문의 kind 가드. text enum이라 은퇴한 종류의 옛 행이 남을 수 있어 읽는 쪽이 거른다. */
+export function isKindId(x: unknown): x is KindId {
+  return typeof x === "string" && (KIND_IDS as readonly string[]).includes(x);
+}
+
+/**
+ * label = 화면 종류 낱말(머리말 · 목록 아랫줄 — 모양은 갈래, 낱말은 종류), auto = LLM·큐레이터가 한 변경("자동" 태그 — 스펙 §5 요소 5).
+ * 선택 칸 = 종류별 예외(판정 R4). 없으면(undefined) 갈래 규칙을 따른다:
+ * - halfLifeDays: 정의돼 있으면 FAMILY_HALF_LIFE_DAYS 대신 이 값(null = 감쇠·만료 없음). null과 undefined는 뜻이 다르므로
+ *   읽는 쪽은 `??`가 아니라 `!== undefined`로 가른다(R27 — `??`면 null이 갈래 값으로 떨어진다).
+ * - seenRecoverDays: 본 횟수 할인이 원복되는 주기(일). 없으면 발견 갈래 14일, 그 밖은 원복 없음(score.ts seenRecoverDaysOf).
+ */
+export type KindMeta = {
+  id: KindId; family: Family; base: number; label: string; auto: boolean;
+  halfLifeDays?: number | null; seenRecoverDays?: number;
+};
+
+// 기본값은 스펙 §3 표 그대로. 변화 갈래(library·world)를 발견 갈래보다 높게 둔 이유: 변화는 놓치면 사라지고 발견은 다시 나온다.
+// 낱말은 스펙 표의 이름을 쓰되, 머리말(11px)에 들어가지 않는 둘은 기존 화면 용어로 줄였다: gap = "수집 후보"(/status·⌘K의 /gaps 용어),
+// unopened_hub = "아직 안 연 논문". anchor_bridge·why_note는 표의 이름을 머리말 길이로 다듬었다.
+// venue_rank = "출처·순위 변동"(감사 B5 A98 — "게재처" 대신 "출처" 한 낱말, R35).
+// why_note·highlight는 반감기 null(내 기록은 늙지 않는다 — 수집기가 더 내지 않으면 expireMissing이 닫는다)이고
+// 본 횟수 원복 주기를 따로 갖는다(highlight 7일 · why_note 14일 — R4·R27).
+export const KIND_META: Record<KindId, KindMeta> = {
+  concept_merge:      { id: "concept_merge",      family: "library",   base: 1.0,  label: "개념 병합",         auto: true },
+  concept_rename:     { id: "concept_rename",     family: "library",   base: 0.7,  label: "개념 개명",         auto: true },
+  concept_new:        { id: "concept_new",        family: "library",   base: 0.6,  label: "뒤늦게 생긴 개념",  auto: true },
+  definition_change:  { id: "definition_change",  family: "library",   base: 0.4,  label: "정의가 크게 바뀜",  auto: true },
+  author_corrected:   { id: "author_corrected",   family: "library",   base: 0.5,  label: "저자 신원 교정",    auto: true },
+  institution_change: { id: "institution_change", family: "library",   base: 0.5,  label: "기관 승격·재지정",  auto: true },
+  citation_surge:     { id: "citation_surge",     family: "world",     base: 0.9,  label: "인용 급증",         auto: false },
+  citation_milestone: { id: "citation_milestone", family: "world",     base: 0.8,  label: "기록 갱신",         auto: false },
+  venue_rank:         { id: "venue_rank",         family: "world",     base: 0.6,  label: "출처·순위 변동",    auto: false },
+  author_profile:     { id: "author_profile",     family: "world",     base: 0.5,  label: "저자 프로필 변화",  auto: false },
+  gap:                { id: "gap",                family: "discovery", base: 0.6,  label: "수집 후보",         auto: false },
+  unopened_hub:       { id: "unopened_hub",       family: "discovery", base: 0.45, label: "아직 안 연 논문",   auto: false },
+  author_move:        { id: "author_move",        family: "discovery", base: 0.4,  label: "기관을 옮긴 저자",  auto: false },
+  anchor_bridge:      { id: "anchor_bridge",      family: "discovery", base: 0.4,  label: "두 앵커에 걸침",    auto: false },
+  why_note:           { id: "why_note",           family: "mine",      base: 0.7,  label: "왜 보나 메모",      auto: false, halfLifeDays: null, seenRecoverDays: 14 },
+  highlight:          { id: "highlight",          family: "mine",      base: 0.7,  label: "하이라이트 회수",   auto: false, halfLifeDays: null, seenRecoverDays: 7 },
+};
+
+/** 신선도 반감기(일) — 0.5^(경과일 ÷ 반감기). 발견 갈래는 null = 감쇠 없음(계산 시점의 사실이라 늙지 않는다 — 스펙 §3).
+ *  종류별 예외(KIND_META.halfLifeDays)가 이 값보다 앞선다(R4). */
+export const FAMILY_HALF_LIFE_DAYS: Record<Family, number | null> = { library: 5, world: 3, discovery: null, mine: 7 };
+
+/** 갈래 글리프(스펙 §5 요소 5) — 모양이 갈래를 말하고, 낱말(KIND_META.label)이 종류를 말한다(라벨 없는 아이콘은 통하지 않는다). */
+export const FAMILY_GLYPH: Record<Family, string> = { library: "◆", world: "↗", discovery: "○", mine: "✎" };
+
+/** 갈래 낱말 — /spotlight 묶음 머리·조절 표. */
+export const FAMILY_LABEL: Record<Family, string> = {
+  library: "서재가 바뀜", world: "바깥 변화", discovery: "서재 안 발견", mine: "내 기록",
+};
+
+/** 카드 대상 종류 — external = 서재 밖 논문(gap). spotlight_cards.subject_kind·entity_visits.entity_kind의 TS enum.
+ *  benchmark는 방문 기록 전용이다(스펙 §7 — 벤치마크 상세도 방문 대상, R1). 수집기는 benchmark 대상 카드를 만들지 않는다. */
+export const SUBJECT_KINDS = ["paper", "method", "task", "author", "institution", "benchmark", "external"] as const;
+export type SubjectKind = (typeof SUBJECT_KINDS)[number];
+
+/** active = 보여 줄 수 있음 · expired = 이번 회차에 나오지 않음(더는 유효하지 않음) · dismissed = 사용자 "그만 보기". */
+export const CARD_STATUSES = ["active", "expired", "dismissed"] as const;
+export type CardStatus = (typeof CARD_STATUSES)[number];
+
+/** 노출·방문으로 치는 최소 체류(ms, 스펙 §4·§7 — 탭이 보이는 상태로 2초 이상). 카드 회전(노출)과 VisitBeacon(방문)이
+ *  같은 문턱을 써야 해서 한 벌만 둔다(R6 — 각자 상수를 만들지 않는다). */
+export const SEEN_MIN_MS = 2000;
+
+/** 방문 계수기 키 `${kind}:${id}`. 순수 score.ts(안 가본 곳)와 store.ts(loadVisits)가 같은 키를 써야 해서 import 0인 여기 둔다
+ *  (store.ts가 같은 이름으로 재수출한다 — score.ts가 DB 모듈을 import하지 않게). */
+export function visitKey(kind: SubjectKind, id: string): string {
+  return `${kind}:${id}`;
+}

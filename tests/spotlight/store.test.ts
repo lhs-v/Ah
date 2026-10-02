@@ -1,0 +1,211 @@
+/**
+ * 스포트라이트 저장소(스펙 §2 표 3개 · 잡 spotlight의 저장 규칙) — PGlite.
+ * - 0059가 표 3개를 만들고, text enum이 kinds.ts 정본과 같다
+ * - upsertCards: 멱등(키 중복 없음) · 노출 칸(seen_count·last_seen_at·clicked_at)과 dismissed를 건드리지 않는다 · expired는 되살린다
+ * - expireMissing: 넘긴 kinds 안의 active만 닫는다(실패한 수집기의 종류는 빠져 온다) · dismissed 유지
+ * - markSeen·markClicked·setCardStatus·getCard: 형식이 틀린 id는 DB에 묻지 않는다(uuid 캐스트 500 방지)
+ * - bumpPref: ×0.5·×1.5 누적, 0.25~2.0 clamp · bumpVisit 누적 · resetRecords
+ */
+import { describe, it, expect } from "vitest";
+import { randomUUID } from "node:crypto";
+import { entityVisits, spotlightCards, spotlightPrefs } from "@/db/schema";
+import { createTestDb, type TestDb } from "../helpers/db";
+import { CARD_STATUSES, FAMILIES, KIND_IDS, KIND_META, SUBJECT_KINDS, type KindId } from "@/spotlight/kinds";
+import type { ScoredDraft } from "@/spotlight/types";
+import {
+  bumpPref, bumpVisit, clearPref, expireMissing, getCard, listCards, loadPrefs, loadVisits,
+  markClicked, markSeen, resetRecords, setCardStatus, upsertCards, visitKey,
+} from "@/spotlight/store";
+
+const T1 = new Date("2026-10-01T00:00:00Z");
+const T2 = new Date("2026-10-02T00:00:00Z");
+const T3 = new Date("2026-10-03T00:00:00Z");
+
+function draft(key: string, kind: KindId, over: Partial<ScoredDraft> = {}): ScoredDraft {
+  return {
+    key, kind, family: KIND_META[kind].family, subjectKind: "paper", subjectId: randomUUID(),
+    payload: { title: key, citedBy: 3 }, href: `/papers/${key}`, anchorKey: null,
+    occurredAt: T1, magnitudeRaw: 3, verify: 1, paperIds: [], actor: "system", subjectAlive: true,
+    factors: { kind: KIND_META[kind].base, magnitude: 1, rarity: 1, distance: 1, verify: 1 },
+    baseScore: 0.5,
+    ...over,
+  };
+}
+const all = (db: TestDb) => listCards(db, { statuses: [...CARD_STATUSES] });
+const byKey = async (db: TestDb, key: string) => (await all(db)).find((c) => c.key === key)!;
+
+describe("표 3개(0059)", () => {
+  it("text enum = kinds.ts 정본", () => {
+    expect([...spotlightCards.kind.enumValues]).toEqual([...KIND_IDS]);
+    expect([...spotlightCards.family.enumValues]).toEqual([...FAMILIES]);
+    expect([...spotlightCards.subjectKind.enumValues]).toEqual([...SUBJECT_KINDS]);
+    expect([...spotlightCards.status.enumValues]).toEqual([...CARD_STATUSES]);
+    expect([...spotlightPrefs.kind.enumValues]).toEqual([...KIND_IDS]);
+    expect([...entityVisits.entityKind.enumValues]).toEqual([...SUBJECT_KINDS]);
+  });
+
+  it("기본값(active·노출 0) · key 유일 · prefs 기본 배수 1", async () => {
+    const db = await createTestDb();
+    const row = {
+      key: "gap:x:1", kind: "gap" as const, family: "discovery" as const, subjectKind: "external" as const,
+      payload: { title: "X", citedBy: 2 }, href: "/gaps", occurredAt: T1,
+      factors: { kind: 0.6, magnitude: 1, rarity: 1, distance: 1, verify: 1 }, baseScore: 0.5,
+    };
+    const [r] = await db.insert(spotlightCards).values(row).returning();
+    expect(r).toMatchObject({ status: "active", seenCount: 0, lastSeenAt: null, clickedAt: null, subjectId: null, anchorKey: null });
+    await expect(db.insert(spotlightCards).values(row)).rejects.toThrow();
+    const [p] = await db.insert(spotlightPrefs).values({ kind: "gap" }).returning();
+    expect(p.multiplier).toBe(1);
+  });
+});
+
+describe("upsertCards", () => {
+  it("멱등 — 두 번째 회차는 updated, 행 수 그대로", async () => {
+    const db = await createTestDb();
+    const ds = [draft("gap:a:1", "gap"), draft("citation_surge:b:1", "citation_surge")];
+    expect(await upsertCards(db, ds, T1)).toEqual({ inserted: 2, updated: 0 });
+    expect(await upsertCards(db, ds, T2)).toEqual({ inserted: 0, updated: 2 });
+    expect(await all(db)).toHaveLength(2);
+  });
+
+  it("노출 칸 보존 · 재료·요인·시각 갱신 · created_at 유지", async () => {
+    const db = await createTestDb();
+    await upsertCards(db, [draft("gap:a:1", "gap")], T1);
+    const before = await byKey(db, "gap:a:1");
+    await markSeen(db, [before.id], T2);
+    await markClicked(db, before.id, T2);
+    await upsertCards(db, [draft("gap:a:1", "gap", {
+      payload: { title: "a2", citedBy: 9 }, occurredAt: T2, baseScore: 0.75,
+      factors: { kind: 0.6, magnitude: 1.5, rarity: 1, distance: 1, verify: 1 },
+    })], T3);
+    const after = await byKey(db, "gap:a:1");
+    expect(after).toMatchObject({
+      id: before.id, seenCount: 1, lastSeenAt: T2, clickedAt: T2,
+      payload: { title: "a2", citedBy: 9 }, occurredAt: T2, baseScore: 0.75, status: "active",
+      createdAt: T1, updatedAt: T3,
+    });
+    expect(after.factors.magnitude).toBe(1.5);
+  });
+
+  it("dismissed는 유지 · expired는 되살린다", async () => {
+    const db = await createTestDb();
+    await upsertCards(db, [draft("gap:a:1", "gap"), draft("gap:b:1", "gap")], T1);
+    expect(await setCardStatus(db, (await byKey(db, "gap:a:1")).id, "dismissed")).toBe(true);
+    expect(await expireMissing(db, ["gap:a:1"], ["gap"], T2)).toBe(1); // b만 닫힌다(a는 dismissed라 active가 아니다)
+    expect((await byKey(db, "gap:b:1")).status).toBe("expired");
+    await upsertCards(db, [draft("gap:a:1", "gap"), draft("gap:b:1", "gap")], T3);
+    expect((await byKey(db, "gap:a:1")).status).toBe("dismissed");
+    expect((await byKey(db, "gap:b:1")).status).toBe("active");
+  });
+
+  it("빈 입력은 0 · 같은 키가 두 번 오면 뒤의 것", async () => {
+    const db = await createTestDb();
+    expect(await upsertCards(db, [], T1)).toEqual({ inserted: 0, updated: 0 });
+    expect(await upsertCards(db, [draft("gap:a:1", "gap", { href: "/1" }), draft("gap:a:1", "gap", { href: "/2" })], T1))
+      .toEqual({ inserted: 1, updated: 0 });
+    expect((await byKey(db, "gap:a:1")).href).toBe("/2");
+  });
+});
+
+describe("expireMissing", () => {
+  it("kinds 범위의 active만 · keepKeys 제외 · 빈 kinds는 0", async () => {
+    const db = await createTestDb();
+    await upsertCards(db, [
+      draft("gap:a:1", "gap"), draft("gap:b:1", "gap"), draft("citation_surge:c:1", "citation_surge"),
+    ], T1);
+    expect(await expireMissing(db, ["gap:a:1"], [], T2)).toBe(0);
+    // citation_surge 수집기가 실패한 회차 — 그 종류는 kinds에서 빠져 오므로 c는 그대로다
+    expect(await expireMissing(db, ["gap:a:1"], ["gap"], T2)).toBe(1);
+    expect((await byKey(db, "gap:a:1")).status).toBe("active");
+    expect(await byKey(db, "gap:b:1")).toMatchObject({ status: "expired", updatedAt: T2 });
+    expect((await byKey(db, "citation_surge:c:1")).status).toBe("active");
+    expect(await expireMissing(db, [], ["gap", "citation_surge"], T3)).toBe(2); // 이미 expired인 b는 다시 세지 않는다
+  });
+});
+
+describe("노출·클릭·상태·읽기", () => {
+  it("markSeen — 누적 · 한 호출 안의 중복 id는 1회 · 형식 오류 id는 무시", async () => {
+    const db = await createTestDb();
+    await upsertCards(db, [draft("gap:a:1", "gap"), draft("gap:b:1", "gap")], T1);
+    const a = await byKey(db, "gap:a:1");
+    const b = await byKey(db, "gap:b:1");
+    expect(await markSeen(db, [a.id, a.id, b.id, "not-a-uuid"], T2)).toBe(2);
+    expect(await markSeen(db, [a.id], T3)).toBe(1);
+    expect(await byKey(db, "gap:a:1")).toMatchObject({ seenCount: 2, lastSeenAt: T3 });
+    expect(await byKey(db, "gap:b:1")).toMatchObject({ seenCount: 1, lastSeenAt: T2 });
+    expect(await markSeen(db, [], T3)).toBe(0);
+    expect(await markSeen(db, ["bad"], T3)).toBe(0);
+  });
+
+  it("markClicked · getCard · setCardStatus — 없는 id·형식 오류는 false/null", async () => {
+    const db = await createTestDb();
+    await upsertCards(db, [draft("gap:a:1", "gap")], T1);
+    const a = await byKey(db, "gap:a:1");
+    expect(await markClicked(db, a.id, T2)).toBe(true);
+    expect(await getCard(db, a.id)).toMatchObject({ key: "gap:a:1", clickedAt: T2, kind: "gap", family: "discovery" });
+    for (const id of [randomUUID(), "bad"]) {
+      expect(await markClicked(db, id, T2)).toBe(false);
+      expect(await getCard(db, id)).toBeNull();
+      expect(await setCardStatus(db, id, "dismissed")).toBe(false);
+    }
+    expect(await setCardStatus(db, a.id, "dismissed")).toBe(true);
+    expect((await getCard(db, a.id))!.status).toBe("dismissed");
+    expect(await setCardStatus(db, a.id, "active")).toBe(true);
+    expect((await getCard(db, a.id))!.status).toBe("active");
+  });
+
+  it("listCards — 기본 active만 · statuses로 넓힌다", async () => {
+    const db = await createTestDb();
+    await upsertCards(db, [draft("gap:a:1", "gap"), draft("gap:b:1", "gap")], T1);
+    await setCardStatus(db, (await byKey(db, "gap:b:1")).id, "dismissed");
+    expect((await listCards(db)).map((c) => c.key)).toEqual(["gap:a:1"]);
+    expect((await listCards(db, { statuses: ["dismissed"] })).map((c) => c.key)).toEqual(["gap:b:1"]);
+    expect(await listCards(db, { statuses: [] })).toEqual([]);
+  });
+});
+
+describe("조절·방문·초기화", () => {
+  it("bumpPref — 덜 ×0.5 · 더 ×1.5 누적, 0.25~2.0 · clearPref", async () => {
+    const db = await createTestDb();
+    expect(await bumpPref(db, "gap", "less")).toBe(0.5);
+    expect(await bumpPref(db, "gap", "less")).toBe(0.25);
+    expect(await bumpPref(db, "gap", "less")).toBe(0.25);
+    expect(await bumpPref(db, "gap", "more")).toBe(0.375);
+    expect(await bumpPref(db, "why_note", "more")).toBe(1.5);
+    expect(await bumpPref(db, "why_note", "more")).toBe(2);
+    expect(await bumpPref(db, "why_note", "more")).toBe(2);
+    expect(await loadPrefs(db)).toEqual(new Map([["gap", 0.375], ["why_note", 2]]));
+    await clearPref(db, "gap");
+    expect(await loadPrefs(db)).toEqual(new Map([["why_note", 2]]));
+  });
+
+  it("bumpVisit — 대상별 누적 · 첫 방문 시각 유지 · 형식 오류 id는 무시", async () => {
+    const db = await createTestDb();
+    const p = randomUUID();
+    await bumpVisit(db, "paper", p, T1);
+    await bumpVisit(db, "paper", p, T2);
+    await bumpVisit(db, "method", p, T2);
+    await bumpVisit(db, "paper", "bad", T2);
+    const [row] = (await db.select().from(entityVisits)).filter((r) => r.entityKind === "paper");
+    expect(row).toMatchObject({ entityId: p, count: 2, firstVisitedAt: T1, lastVisitedAt: T2 });
+    expect(await loadVisits(db)).toEqual(new Map([[visitKey("paper", p), 2], [visitKey("method", p), 1]]));
+  });
+
+  it("resetRecords — 노출 칸 0·null · dismissed → active · expired 유지 · 조절·방문 비움", async () => {
+    const db = await createTestDb();
+    await upsertCards(db, [draft("gap:a:1", "gap"), draft("gap:b:1", "gap"), draft("gap:c:1", "gap")], T1);
+    const a = await byKey(db, "gap:a:1");
+    await markSeen(db, [a.id], T2);
+    await markClicked(db, a.id, T2);
+    await setCardStatus(db, (await byKey(db, "gap:b:1")).id, "dismissed");
+    await expireMissing(db, ["gap:a:1", "gap:b:1"], ["gap"], T2);
+    await bumpPref(db, "gap", "less");
+    await bumpVisit(db, "paper", randomUUID(), T2);
+    await resetRecords(db);
+    expect(await byKey(db, "gap:a:1")).toMatchObject({ seenCount: 0, lastSeenAt: null, clickedAt: null, status: "active" });
+    expect((await byKey(db, "gap:b:1")).status).toBe("active");
+    expect((await byKey(db, "gap:c:1")).status).toBe("expired");
+    expect((await loadPrefs(db)).size).toBe(0);
+    expect((await loadVisits(db)).size).toBe(0);
+  });
+});
