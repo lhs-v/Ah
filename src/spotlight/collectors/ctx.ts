@@ -34,10 +34,13 @@ export async function buildCollectCtx(db: Db, now: Date): Promise<CollectCtx> {
  * 카드의 앵커 키 — 연결 논문들의 주 앵커 중 **잔여를 뺀 최빈값**(동률은 position 낮은 쪽), 전부 잔여면 "residual".
  * 규칙은 앵커 분포 레일·엔티티 지도와 같은 한 벌(anchors/distribution — entityAnchorShare + dominantAnchorKey)이다.
  * 논문 하나짜리 대상(논문 카드)도 같은 식으로 그 논문의 주 앵커가 된다. 연결 논문이 0편이면 근거가 없어 null.
+ * 입력의 중복 id는 여기서 한 번 걷는다 — 링크 표를 여러 개 합친 수집기가 같은 논문을 두 번 넘겨도 한 표다(지금은
+ * anchorShareBy도 걷지만, 카드 색이 그 내부 구현에 기대지 않게 계약을 이 입구에 둔다).
  */
 export function anchorKeyOf(anchors: AnchorsView, paperIds: readonly string[]): string | null {
-  if (paperIds.length === 0) return null;
-  return dominantAnchorKey(entityAnchorShare(paperIds, anchors).share, anchors.anchors);
+  const unique = [...new Set(paperIds)];
+  if (unique.length === 0) return null;
+  return dominantAnchorKey(entityAnchorShare(unique, anchors).share, anchors.anchors);
 }
 
 /**

@@ -17,11 +17,15 @@ import {
   LIBRARY_COLLECTORS, authorCorrectionVerify, authorOverlap, changedRatio, institutionVerify,
 } from "@/spotlight/collectors/library";
 import { filterDrafts } from "@/spotlight/filters";
-import type { KindId } from "@/spotlight/kinds";
+import { KIND_IDS, KIND_META, type KindId } from "@/spotlight/kinds";
 import type { CardDraft } from "@/spotlight/types";
 
 const NOW = new Date();
 const ago = (days: number, hours = 0) => new Date(NOW.getTime() - days * DAY_MS - hours * 3_600_000);
+/** 어제(로컬 달력)의 h시 — 같은 날 묶음을 시험할 때. 어제라 언제 돌려도 NOW보다 앞이고 창 안이다. */
+const sameDay = (h: number, daysAgo = 1) => { const d = ago(daysAgo); d.setHours(h, 0, 0, 0); return d; };
+/** 되돌아볼 창(library 반감기 5일 × log2 50 ≈ 28.2일) 밖. */
+const OUTSIDE_WINDOW_DAYS = 40;
 
 async function collect(db: TestDb): Promise<CardDraft[]> {
   const ctx = await buildCollectCtx(db, NOW);
@@ -71,19 +75,41 @@ describe("ctx 헬퍼", () => {
     expect(anchorKeyOf(view, [A1.id])).toBe(alpha.anchorId);                     // 논문 하나 = 그 논문의 주 앵커
     expect(anchorKeyOf(view, [R.id])).toBe("residual");
     expect(anchorKeyOf(view, [])).toBeNull();
+    // 같은 id를 두 번 넘겨도 한 편으로 센다 — 중복이 표를 더하면 [B1,B1,A1]이 beta 2:1로 뒤집힌다
+    expect(anchorKeyOf(view, [B1.id, B1.id, A1.id])).toBe(anchorKeyOf(view, [B1.id, A1.id]));
+    expect(anchorKeyOf(view, [B1.id, B1.id, A1.id])).toBe(alpha.anchorId);
   });
 });
 
-describe("changedRatio — 1 − (공통 접두 + 공통 접미) / 긴 쪽 길이", () => {
-  it("같으면 0 · 빈 것끼리 0 · 빈 것에서 생기면 1", () => {
-    expect(changedRatio("abc", "abc")).toBe(0);
+describe("changedRatio — 낱말 열 LCS: 1 − LCS / 긴 쪽 낱말 수", () => {
+  it("같으면 0 · 빈 것끼리 0 · 빈 것에서 생기거나 비워지면 1 · 완전 교체는 1", () => {
+    expect(changedRatio("Attention mixes tokens.", "Attention mixes tokens.")).toBe(0);
     expect(changedRatio("", "")).toBe(0);
-    expect(changedRatio("", "abc")).toBe(1);
+    expect(changedRatio("", "Attention mixes tokens.")).toBe(1);
+    expect(changedRatio("Attention mixes tokens.", "")).toBe(1);
+    expect(changedRatio("Attention mixes tokens.", "A learned soft lookup over positions.")).toBe(1);
   });
-  it("덧붙임은 덧붙인 비율 · 가운데 한 글자는 1/3 · 접두와 접미가 겹쳐 세지지 않는다", () => {
-    expect(changedRatio("abc", "abcdef")).toBeCloseTo(0.5, 9);
-    expect(changedRatio("aXc", "aYc")).toBeCloseTo(1 / 3, 9);
-    expect(changedRatio("aa", "aaa")).toBeCloseTo(1 / 3, 9);
+  it("한글 문장도 낱말(어절) 단위로 잰다", () => {
+    expect(changedRatio("어텐션은 학습된 가중치로 토큰을 섞는다.", "어텐션은 학습된 가중치로 토큰을 섞는다.")).toBe(0);
+    // 어절 5 → 6, 공통은 "어텐션은" 하나
+    expect(changedRatio("어텐션은 학습된 가중치로 토큰을 섞는다.", "어텐션은 질의와 키의 유사도로 값을 모은다.")).toBeCloseTo(5 / 6, 9);
+  });
+  it("앞뒤 끝을 함께 고친 작은 수정은 작게 잰다(공통 접두·접미 식은 1에 가깝게 쟀다)", () => {
+    // 마크다운 강조를 앞에 붙이고 끝에 절을 덧붙임 — 실제로는 낱말 13개 중 3개를 더한 수정
+    expect(changedRatio(
+      "Attention mixes tokens by learned weights over the whole sequence.",
+      "**Attention** mixes tokens by learned weights over the whole sequence, enabling long-range context.",
+    )).toBeLessThan(0.3);
+    expect(changedRatio(
+      "Attention mixes tokens by learned weights.",
+      "Self-attention mixes tokens by learned weights",
+    )).toBeLessThan(0.3);
+  });
+  it("절반쯤 다시 쓴 정의는 문턱(0.3) 이상", () => {
+    expect(changedRatio(
+      "Attention mixes tokens by learned weights over the whole sequence.",
+      "Attention mixes tokens using a sparse routing table chosen per layer.",
+    )).toBeGreaterThanOrEqual(0.3);
   });
 });
 
@@ -105,9 +131,14 @@ describe("확인 가치 — 원장 evidence에 실제로 있는 것만 읽는다
     expect(authorOverlap({})).toBeNull();
     expect(authorOverlap(null)).toBeNull();
   });
-  it("institutionVerify — 강등·흡수 해소 사유가 실린 승격은 1.1, 아니면 1.0", () => {
+  it("institutionVerify — 강등·흡수 해소 사유가 실린 승격은 1.1 · 묶음 재사용 메모만 있으면 1.0 · 재료 없음 1.0", () => {
     expect(institutionVerify({ batchId: "b", demoted: ["parent 강등"] })).toBe(1.1);
+    expect(institutionVerify({ batchId: "b", demoted: ["old-lab는 new-lab에 흡수 — 흡수처로 해소"] })).toBe(1.1);
+    // 같은 묶음의 신규 기관 재사용은 안전장치가 판정을 고친 흔적이 아니다(apply.ts — 같은 이름을 두 번 만들지 않는 정리)
+    expect(institutionVerify({ batchId: "b", demoted: ["같은 묶음의 신규 기관 재사용"] })).toBe(1.0);
+    expect(institutionVerify({ batchId: "b", demoted: ["같은 묶음의 신규 기관 재사용", "parent 강등"] })).toBe(1.1);
     expect(institutionVerify({ batchId: "b", demoted: [] })).toBe(1.0);
+    expect(institutionVerify({ created: { slug: "x", name: "X" } })).toBe(1.0); // 사용자 재지정 evidence
     expect(institutionVerify(null)).toBe(1.0);
   });
 });
@@ -162,6 +193,28 @@ describe("concept_merge · concept_rename — method_revisions(applied ∧ 되�
     expect(only(await collect(db), "concept_rename")).toEqual([]);
   });
 
+  it("옛 병합 행(after.to 없음)은 from 개념의 merged_into_id로 흡수처를 찾는다 · 둘 다 없으면 건너뛴다", async () => {
+    const db = await createTestDb();
+    const p1 = await paper(db, "P1");
+    const to = await method(db, "to-old");
+    const from = await method(db, "from-old", { status: "merged", mergedIntoId: to.id });
+    const orphan = await method(db, "orphan-from", { status: "merged" }); // 포인터도 after.to도 없음
+    await db.insert(paperMethods).values({ paperId: p1.id, methodId: to.id });
+    const [rev] = await db.insert(methodRevisions).values({
+      methodId: from.id, action: "merge", status: "applied", actor: "llm",
+      before: { fromName: "From Old" }, after: {}, evidence: { paperIds: [p1.id] }, createdAt: ago(1),
+    }).returning();
+    await db.insert(methodRevisions).values({
+      methodId: orphan.id, action: "merge", status: "applied", actor: "llm", before: {}, after: null, evidence: {}, createdAt: ago(1),
+    });
+    const ds = only(await collect(db), "concept_merge");
+    expect(ds).toHaveLength(1);
+    expect(ds[0]).toMatchObject({
+      key: `concept_merge:${to.id}:${rev.id}`, subjectId: to.id, href: "/concepts/to-old",
+      payload: { fromName: "From Old", toName: "TO-OLD", papers: 1 }, subjectAlive: true, paperIds: [p1.id],
+    });
+  });
+
   it("병합 도착지가 그 뒤 폐기됐으면 subjectAlive=false(filterDrafts가 뺀다)", async () => {
     const db = await createTestDb();
     await mergeFixture(db, {}, "discarded");
@@ -206,10 +259,68 @@ describe("concept_new — created_by=auto ∧ 생성 시각 > 첫 논문 적재 
     });
     expect(ds.find((d) => d.subjectId === gone.id)!.subjectAlive).toBe(false);
   });
+
+  it("창 밖(28일+)에 생긴 개념은 나오지 않는다", async () => {
+    const db = await createTestDb();
+    const first = await paper(db, "Old Paper", ago(OUTSIDE_WINDOW_DAYS + 10));
+    await method(db, "old-late", { createdBy: "auto", firstPaperId: first.id, createdAt: ago(OUTSIDE_WINDOW_DAYS) });
+    expect(only(await collect(db), "concept_new")).toEqual([]);
+  });
 });
 
 describe("definition_change — update만 · 개념당 하루 1장 · 바뀐 비율 ≥ 0.3", () => {
-  const sameDay = (h: number) => { const d = ago(1); d.setHours(h, 0, 0, 0); return d; };
+  it("창 밖(28일+)의 갱신은 나오지 않는다", async () => {
+    const db = await createTestDb();
+    const m = await method(db, "old-def");
+    await db.insert(entityRevisions).values({
+      entityKind: "method", entityId: m.id, sectionKey: "definition", action: "update", actor: "llm",
+      before: "Attention mixes tokens.", after: "A learned soft lookup over all positions of a sequence.", createdAt: ago(OUTSIDE_WINDOW_DAYS),
+    });
+    expect(only(await collect(db), "definition_change")).toEqual([]);
+  });
+
+  it("사람이 고친 뒤 LLM이 다시 고쳤으면 그 뒤 행들만으로 잰다(before = 사람 편집의 after) · actor llm", async () => {
+    const db = await createTestDb();
+    const m = await method(db, "re-edited");
+    const tweak = await method(db, "tweaked");
+    const human = "Attention is a learned lookup that weighs every position of the input sequence.";
+    const llm = "Attention routes information between tokens through query and key similarity scores.";
+    await db.insert(entityRevisions).values([
+      { entityKind: "method", entityId: m.id, sectionKey: "definition", action: "update", actor: "llm",
+        before: "Old text.", after: "LLM first draft of the definition.", createdAt: sameDay(8) },
+      { entityKind: "method", entityId: m.id, sectionKey: "definition", action: "user_edit", actor: "user",
+        before: "LLM first draft of the definition.", after: human, createdAt: sameDay(9) },
+      { entityKind: "method", entityId: m.id, sectionKey: "definition", action: "update", actor: "llm",
+        before: human, after: llm, createdAt: sameDay(11) },
+      // 사람 편집 뒤의 LLM 손질이 작으면(< 0.3) 카드가 아니다 — 사람 편집 이전의 큰 변화는 사람이 이미 봤다
+      { entityKind: "method", entityId: tweak.id, sectionKey: "definition", action: "update", actor: "llm",
+        before: "x", after: "Something entirely different and new.", createdAt: sameDay(8) },
+      { entityKind: "method", entityId: tweak.id, sectionKey: "definition", action: "user_edit", actor: "user",
+        before: "Something entirely different and new.", after: human, createdAt: sameDay(9) },
+      { entityKind: "method", entityId: tweak.id, sectionKey: "definition", action: "update", actor: "llm",
+        before: human, after: `${human} It is used in transformers.`, createdAt: sameDay(11) },
+    ]);
+    const ds = only(await collect(db), "definition_change");
+    expect(ds.map((d) => d.subjectId)).toEqual([m.id]);
+    const ratio = changedRatio(human, llm);
+    expect(ds[0]).toMatchObject({ actor: "llm", occurredAt: sameDay(11), payload: { ratio: Math.round(ratio * 100) / 100 } });
+    expect(ds[0].magnitudeRaw).toBeCloseTo(ratio * 100, 9);
+  });
+
+  it("그날의 마지막이 사람 편집이면 actor user(앞선 LLM 갱신도 사람이 보고 고쳤다)", async () => {
+    const db = await createTestDb();
+    const m = await method(db, "last-human");
+    await db.insert(entityRevisions).values([
+      { entityKind: "method", entityId: m.id, sectionKey: "definition", action: "update", actor: "llm",
+        before: "Attention mixes tokens.", after: "A learned soft lookup over all positions of a sequence.", createdAt: sameDay(9) },
+      { entityKind: "method", entityId: m.id, sectionKey: "definition", action: "user_edit", actor: "user",
+        before: "A learned soft lookup over all positions of a sequence.", after: "A learned soft lookup over positions.", createdAt: sameDay(11) },
+    ]);
+    const ds = only(await collect(db), "definition_change");
+    expect(ds).toHaveLength(1);
+    expect(ds[0].actor).toBe("user");
+    expect(filterDrafts(ds).kept).toEqual([]);
+  });
 
   it("같은 날 갱신 둘은 한 장(그날 첫 before → 마지막 after) · 작은 수정·생성은 빠진다", async () => {
     const db = await createTestDb();
@@ -285,65 +396,157 @@ describe("author_corrected — author_identity_revisions action=correct ∧ 되�
     // 겹침 재료가 없는 교정(사용자 setS2 등)은 k/n을 지어내지 않는다 — 근거 조각이 "외부 프로필과 다시 맞춤"으로 떨어진다
     expect(ds.find((d) => d.subjectId === b.id)).toMatchObject({ actor: "user", payload: { overlapK: null, overlapN: null } });
   });
+
+  it("창 밖(28일+)의 교정은 나오지 않는다", async () => {
+    const db = await createTestDb();
+    const a = await author(db, "old", []);
+    await db.insert(authorIdentityRevisions).values({
+      authorId: a.id, action: "correct", verdict: "corrected", actor: "llm", createdAt: ago(OUTSIDE_WINDOW_DAYS),
+      evidence: { overlap: { k: 1, n: 1, undecidable: false } },
+    });
+    expect(only(await collect(db), "author_corrected")).toEqual([]);
+  });
 });
 
-describe("institution_change — LLM 승격(원문 표기가 들어온 지 하루 뒤) · 재지정", () => {
-  async function alias(db: TestDb, raw: string, institutionId: string | null, createdAt: Date) {
-    await db.insert(institutionAliases).values({ raw, institutionId, source: "llm", layer: "author_affiliation", createdAt });
+describe("institution_change — 결정이 바뀐 것만(R45: before_id 있음 ∧ ≠ after_id) · 이후 기관·하루로 한 장", () => {
+  async function alias(db: TestDb, raw: string, institutionId: string | null) {
+    await db.insert(institutionAliases).values({ raw, institutionId, source: "llm", layer: "author_affiliation", createdAt: ago(10) });
   }
+  async function inst(db: TestDb, slug: string, name: string, over: Partial<typeof institutions.$inferInsert> = {}) {
+    const [i] = await db.insert(institutions).values({ slug, name, ...over }).returning();
+    return i;
+  }
+  type Rev = typeof institutionAliasRevisions.$inferInsert;
+  const rev = (raw: string, beforeId: string | null, afterId: string | null, createdAt: Date, over: Partial<Rev> = {}): Rev =>
+    ({ raw, action: "promote", beforeId, afterId, actor: "llm", createdAt, evidence: { batchId: "b", demoted: [] }, ...over });
 
-  it("뒤늦은 승격만 카드 · 표기가 들어온 날의 승격(처음 채움)은 빠진다 · 흡수된 기관은 subjectAlive=false · 사람 재지정은 user", async () => {
+  it("첫 결정(before null)·같은 기관 재선택은 나오지 않는다 · 다른 기관으로의 재지정만 카드", async () => {
     const db = await createTestDb();
     const p = await paper(db, "inst paper");
-    const [lab] = await db.insert(institutions).values({ slug: "alpha-lab", name: "Alpha Lab" }).returning();
-    const [beta] = await db.insert(institutions).values({ slug: "beta-univ", name: "Beta Univ" }).returning();
-    const [gone] = await db.insert(institutions).values({ slug: "gone", name: "Gone Inc", mergedIntoId: lab.id }).returning();
-    await db.insert(paperInstitutions).values({ paperId: p.id, institutionId: lab.id, via: "author_affiliation" });
-    await alias(db, "Alpha Lab, London", lab.id, ago(5));
-    await alias(db, "Alpha Lab Paris", lab.id, ago(5));
-    await alias(db, "Gone Inc.", gone.id, ago(6));
-    await alias(db, "B. Univ", beta.id, ago(6));
-    const [late] = await db.insert(institutionAliasRevisions).values({
-      raw: "Alpha Lab, London", action: "promote", beforeId: null, afterId: lab.id, actor: "llm", createdAt: ago(2),
-      evidence: { batchId: "b1", demoted: [] },
-    }).returning();
+    const lab = await inst(db, "alpha-lab", "Alpha Lab");
+    const beta = await inst(db, "beta-univ", "Beta Univ");
+    await db.insert(paperInstitutions).values({ paperId: p.id, institutionId: beta.id, via: "author_affiliation" });
+    for (const raw of ["first", "same", "moved", "skipped"]) await alias(db, raw, beta.id);
+    const t = sameDay(10);
     await db.insert(institutionAliasRevisions).values([
-      { raw: "Alpha Lab Paris", action: "promote", afterId: lab.id, actor: "llm", createdAt: new Date(ago(5).getTime() + 3_600_000) }, // 처음 채움
-      { raw: "Gone Inc.", action: "promote", afterId: gone.id, actor: "llm", createdAt: ago(3), evidence: { demoted: ["흡수처로 해소"] } },
-      { raw: "B. Univ", action: "reassign", beforeId: lab.id, afterId: beta.id, actor: "user", createdAt: ago(1) },
-      { raw: "B. Univ", action: "skip", beforeId: null, afterId: null, actor: "llm", createdAt: ago(1) },
+      rev("first", null, lab.id, ago(2)),                  // 첫 결정 — 적재분의 밀린 승격(실측 47건 전부)
+      rev("same", lab.id, lab.id, ago(2)),                 // 재승격이 같은 기관을 다시 골랐다
+      rev("moved", lab.id, beta.id, t),                    // 결정이 바뀌었다
+      rev("skipped", lab.id, null, t, { action: "skip" }), // 기관 아님 — 목적지 없음
     ]);
     const ds = only(await collect(db), "institution_change");
-    expect(ds.map((d) => d.subjectId).sort()).toEqual([lab.id, gone.id, beta.id].sort());
-    expect(ds.find((d) => d.subjectId === lab.id)).toMatchObject({
-      key: `institution_change:${lab.id}:${late.id}`, subjectKind: "institution", href: "/institutions/alpha-lab",
-      payload: { name: "Alpha Lab", detail: "승격", papers: 1 }, magnitudeRaw: 1, verify: 1.0, actor: "llm", subjectAlive: true,
+    expect(ds).toHaveLength(1);
+    expect(ds[0]).toMatchObject({
+      key: `institution_change:${beta.id}:${localDayKey(t)}`, subjectKind: "institution", subjectId: beta.id,
+      href: "/institutions/beta-univ", payload: { name: "Beta Univ", detail: "재지정: Alpha Lab → Beta Univ", papers: 1 },
+      magnitudeRaw: 1, verify: 1.0, actor: "llm", subjectAlive: true, occurredAt: t, paperIds: [p.id],
     });
-    expect(ds.find((d) => d.subjectId === gone.id)).toMatchObject({ subjectAlive: false, verify: 1.1 });
-    expect(ds.find((d) => d.subjectId === beta.id)).toMatchObject({ actor: "user", payload: { detail: "재지정: Alpha Lab → Beta Univ" } });
   });
 
-  it("되돌려진 승격은 나오지 않는다", async () => {
+  it("같은 날 같은 기관으로 간 raw 여럿은 한 장 — occurredAt = 마지막 행 · 이전 기관이 여럿이면 '외 N' · 확인 가치는 그 중 최대", async () => {
     const db = await createTestDb();
-    const [lab] = await db.insert(institutions).values({ slug: "alpha-lab", name: "Alpha Lab" }).returning();
-    await alias(db, "Alpha", lab.id, ago(5));
-    const [revertRow] = await db.insert(institutionAliasRevisions).values({ raw: "Alpha", action: "revert", actor: "user", createdAt: ago(1) }).returning();
-    await db.insert(institutionAliasRevisions).values({
-      raw: "Alpha", action: "promote", afterId: lab.id, actor: "llm", createdAt: ago(2), revertedById: revertRow.id,
+    const lab = await inst(db, "alpha-lab", "Alpha Lab");
+    const gamma = await inst(db, "gamma", "Gamma");
+    const beta = await inst(db, "beta-univ", "Beta Univ");
+    for (const raw of ["r1", "r2", "r3", "r4"]) await alias(db, raw, beta.id);
+    await db.insert(institutionAliasRevisions).values([
+      rev("r1", lab.id, beta.id, sameDay(9)),
+      rev("r2", gamma.id, beta.id, sameDay(11), { evidence: { batchId: "b", demoted: ["old-lab는 beta-univ에 흡수 — 흡수처로 해소"] } }),
+      rev("r3", lab.id, beta.id, sameDay(10)),
+      rev("r4", lab.id, beta.id, sameDay(10, 2)), // 다른 날 — 따로 한 장
+    ]);
+    const ds = only(await collect(db), "institution_change");
+    expect(ds.map((d) => d.key).sort()).toEqual([
+      `institution_change:${beta.id}:${localDayKey(sameDay(9))}`,
+      `institution_change:${beta.id}:${localDayKey(sameDay(10, 2))}`,
+    ].sort());
+    expect(ds.find((d) => d.key.endsWith(localDayKey(sameDay(9))))).toMatchObject({
+      occurredAt: sameDay(11), verify: 1.1, payload: { detail: "재지정: Alpha Lab → Beta Univ 외 1" },
     });
-    expect(only(await collect(db), "institution_change")).toEqual([]);
+    expect(ds.find((d) => d.key.endsWith(localDayKey(sameDay(10, 2))))).toMatchObject({
+      verify: 1.0, payload: { detail: "재지정: Alpha Lab → Beta Univ" },
+    });
+  });
+
+  it("사람 재지정은 actor user(filterDrafts가 뺀다) · 사람이 손댄 뒤의 LLM 재지정은 그 뒤 행들만으로 llm", async () => {
+    const db = await createTestDb();
+    const lab = await inst(db, "alpha-lab", "Alpha Lab");
+    const gamma = await inst(db, "gamma", "Gamma");
+    const beta = await inst(db, "beta-univ", "Beta Univ");
+    const delta = await inst(db, "delta", "Delta");
+    for (const raw of ["u1", "l1", "l2", "u2"]) await alias(db, raw, null);
+    await db.insert(institutionAliasRevisions).values([
+      // beta: 사람 재지정(9시) 뒤에 LLM 재승격(11시) — 사람이 본 뒤에 생긴 일
+      rev("u1", lab.id, beta.id, sameDay(9), { action: "reassign", actor: "user", evidence: null }),
+      rev("l1", gamma.id, beta.id, sameDay(11)),
+      // delta: LLM(9시) 뒤에 사람(11시) — 그날의 마지막이 사람이다
+      rev("l2", lab.id, delta.id, sameDay(9)),
+      rev("u2", gamma.id, delta.id, sameDay(11), { action: "reassign", actor: "user", evidence: null }),
+    ]);
+    const ds = only(await collect(db), "institution_change");
+    expect(ds.find((d) => d.subjectId === beta.id)).toMatchObject({
+      actor: "llm", occurredAt: sameDay(11), payload: { detail: "재지정: Gamma → Beta Univ" },
+    });
+    expect(ds.find((d) => d.subjectId === delta.id)).toMatchObject({ actor: "user" });
+    expect(filterDrafts(ds).kept.map((d) => d.subjectId)).toEqual([beta.id]);
+  });
+
+  it("흡수된 기관은 subjectAlive=false · rule 행위자는 system · 되돌려진 재지정은 나오지 않는다", async () => {
+    const db = await createTestDb();
+    const lab = await inst(db, "alpha-lab", "Alpha Lab");
+    const gone = await inst(db, "gone", "Gone Inc", { mergedIntoId: lab.id });
+    const rule = await inst(db, "rule-inst", "Rule Inst");
+    const undone = await inst(db, "undone", "Undone");
+    for (const raw of ["g", "r", "u"]) await alias(db, raw, lab.id);
+    const [revertRow] = await db.insert(institutionAliasRevisions).values(
+      rev("u", undone.id, lab.id, ago(1), { action: "revert", actor: "user", evidence: null }),
+    ).returning();
+    await db.insert(institutionAliasRevisions).values([
+      rev("g", lab.id, gone.id, ago(2)),
+      rev("r", lab.id, rule.id, ago(2), { actor: "rule", evidence: null }),
+      rev("u", lab.id, undone.id, ago(2), { revertedById: revertRow.id }),
+    ]);
+    const ds = only(await collect(db), "institution_change");
+    expect(ds.map((d) => d.subjectId).sort()).toEqual([gone.id, rule.id].sort());
+    expect(ds.find((d) => d.subjectId === gone.id)).toMatchObject({ subjectAlive: false, actor: "llm" });
+    expect(ds.find((d) => d.subjectId === rule.id)).toMatchObject({ actor: "system", subjectAlive: true });
+    expect(filterDrafts(ds).dropped).toEqual([{ key: ds.find((d) => d.subjectId === gone.id)!.key, why: "dead_subject" }]);
   });
 });
 
-describe("결정론", () => {
-  it("같은 DB를 두 번 모으면 같은 키 · 같은 재료", async () => {
+describe("결정론 · 구성", () => {
+  it("같은 시각의 행이 여럿이어도 같은 DB를 두 번 모으면 같은 키 · 같은 재료 · 같은 순서", async () => {
     const db = await createTestDb();
-    const m = await method(db, "m");
-    await db.insert(methodRevisions).values({
-      methodId: m.id, action: "rename", status: "applied", actor: "llm", before: { name: "A" }, after: { name: "B" }, evidence: {},
-    });
+    const at = ago(1);
+    const ms = [await method(db, "m1"), await method(db, "m2"), await method(db, "m3")];
+    await db.insert(methodRevisions).values(ms.map((m, i) => ({
+      methodId: m.id, action: "rename" as const, status: "applied" as const, actor: "llm" as const,
+      before: { name: `A${i}` }, after: { name: `B${i}` }, evidence: {}, createdAt: at,
+    })));
+    // 같은 시각 갱신 셋 — 그날 그룹의 처음·마지막이 시각만으로는 갈리지 않는다(2차 키 id)
+    await db.insert(entityRevisions).values(["Old one.", "Middle draft text here.", "Entirely new wording for it."].map((after, i) => ({
+      entityKind: "method" as const, entityId: ms[0].id, sectionKey: "definition" as const, action: "update" as const, actor: "llm" as const,
+      before: i === 0 ? "Start." : "x", after, createdAt: at,
+    })));
+    const [lab] = await db.insert(institutions).values({ slug: "lab", name: "Lab" }).returning();
+    const [beta] = await db.insert(institutions).values({ slug: "beta", name: "Beta" }).returning();
+    const [gamma] = await db.insert(institutions).values({ slug: "gamma", name: "Gamma" }).returning();
+    for (const raw of ["x1", "x2", "x3"]) {
+      await db.insert(institutionAliases).values({ raw, institutionId: beta.id, source: "llm", layer: "author_affiliation" });
+    }
+    await db.insert(institutionAliasRevisions).values(["x1", "x2", "x3"].map((raw, i) => ({
+      raw, action: "promote" as const, beforeId: i === 1 ? gamma.id : lab.id, afterId: beta.id, actor: "llm" as const, createdAt: at,
+    })));
     const a = await collect(db);
     const b = await collect(db);
+    expect(a.length).toBeGreaterThanOrEqual(5); // 개명 3 + 정의 1 + 기관 1
     expect(b).toEqual(a);
+  });
+
+  it("LIBRARY_COLLECTORS의 kinds가 서재 갈래 6종을 정확히 한 번씩 덮는다", () => {
+    const covered = LIBRARY_COLLECTORS.flatMap((c) => c.kinds).sort();
+    const library = KIND_IDS.filter((k) => KIND_META[k].family === "library").sort();
+    expect(library).toHaveLength(6);
+    expect(covered).toEqual(library);
   });
 });
