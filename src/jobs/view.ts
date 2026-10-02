@@ -14,15 +14,18 @@
  *
  * Task 8 결정:
  *  ① 데몬 가동 = advisory lock NOTE_RUNNER_LOCK_KEY를 **누가 쥐고 있나**(pg_locks granted). 잠금은 세션에 붙어
- *     데몬 프로세스가 죽으면 커널이 푼다 — 가장 싼 "살아 있음"의 사실이다. alive와 lockHeld가 오늘 같은
- *     사실인 것은 의도다(계약이 두 칸인 것은 하트비트가 생기면 갈라질 자리).
- *  ② lastTickAt = job_runs 전 행 중 coalesce(finished_at, started_at)가 가장 늦은 값. 버킷 행은 시작 뒤 한
- *     시간 동안 finished_at이 전진하므로 "최신 시작 행"이 아니라 최신 활동을 고른다. 데몬이 가동 중이고 열린 행
- *     (finished_at null — 지금 도는 단위·회차)이 있으면 그 행의 활동은 **지금**이다(수정 라운드 1 m2 — 다시 연
- *     버킷 행의 started_at으로 떨어지면 "마지막 활동"이 최대 59분 과거로 튄다). 데몬이 없으면 열린 행은 좌초라
- *     지금이 아니고 started_at으로 센다(③과 같은 규율). **별도 하트비트를 두지
- *     않는다** — 스키마 칸(0051 밖)과 30초마다의 쓰기를 부르는데 살아 있음은 ①이 이미 답한다. 그래서 뜻은
- *     "마지막 활동"이다(한가한 데몬은 가동 중이어도 오래된 값을 보인다 — 화면이 그렇게 부른다).
+ *     데몬 프로세스가 죽으면 커널이 푼다 — 가장 싼 "살아 있음"의 사실이다. alive와 lockHeld는 오늘도 같은
+ *     사실이다(alive의 정의는 잠금 보유 그대로 — 맥박이 멎은 것은 tickStale이 따로 말한다).
+ *  ② 데몬 칸(loadDaemonView — 브리프 B1)은 두 사실을 **따로** 싣는다:
+ *     · 틱(tickAt·startedAt·tickStale) = daemon_heartbeat(0058 — src/jobs/heartbeat.ts). 데몬이 30초 안전망마다
+ *       찍는 맥박이라 "살아서 판정하고 있다"를 답한다. 종전에는 별도 하트비트를 두지 않고 아래 최신 활동을 "마지막
+ *       틱"이라 불렀는데, 한가한 데몬이 "14시간 전"으로 죽은 것처럼 읽혔고 매 회차 실패하는 잡은 띠에 드러나지
+ *       않았다(09-27~ curate 연속 실패).
+ *     · 마지막 작업(lastWork) = job_runs 전 행 중 coalesce(finished_at, started_at)가 가장 늦은 행의 시각·잡·상태.
+ *       버킷 행은 시작 뒤 한 시간 동안 finished_at이 전진하므로 "최신 시작 행"이 아니라 최신 활동을 고른다. 데몬이
+ *       가동 중이고 열린 행(finished_at null — 지금 도는 단위·회차)이 있으면 그 행의 활동은 **지금**이고 상태는
+ *       running이다(수정 라운드 1 m2 — 다시 연 버킷 행의 started_at으로 떨어지면 최대 59분 과거로 튄다). 데몬이
+ *       없으면 열린 행은 좌초라 started_at으로 세고 상태는 aborted다(③과 같은 규율 — 다음 기동이 그렇게 닫는다).
  *  ③ 진행 중 = finished_at null(R38 — Task 7은 단위 시작 때 버킷 행을, 회차 시작 전에 회차 행을 연다).
  *     데몬이 없으면 미완 행은 좌초일 뿐 "진행 중"이 아니다.
  *  ④ 정지 시각의 출처(estimated — R2·R37)는 pauseEstimated 도크.
@@ -43,6 +46,7 @@ import type { JobCtx } from "./runners/types";
 import { isRoundJob, runFactsOf, RUN_FACT_ROWS } from "./state";
 import { todayLlmCalls, type BlockedReason } from "./run-record";
 import { summarizeRun } from "./summary";
+import { loadHeartbeat, tickStale } from "./heartbeat";
 
 export type JobRowStatus = "idle" | "running" | "blocked" | "off" | "backoff";
 
@@ -98,8 +102,25 @@ export type JobPolicyRaw = {
 
 const NO_ROW: JobPolicyRaw = { perHour: null, intervalDays: null, provider: null, model: null, effort: null, updatedAt: null };
 
+/** 마지막 작업의 상태 — 회차 5어휘 + 지금 도는 중(running = 데몬 가동 중의 열린 행 — 그 행의 status 칸은 자리값이라
+ *  싣지 않는다). 좌초 행(데몬 없음 + 열린 행)은 다음 기동이 aborted로 닫는 행이라 미리 aborted로 부른다(결정 ③). */
+export type LastWorkStatus = JobRunStatus | "running";
+
+/** 상단 띠의 데몬 칸(브리프 B1 — 결정 ②). "틱"(heartbeat — 데몬이 살아서 판정하고 있다)과 "마지막 작업"(job_runs —
+ *  실제로 잡을 돌렸다)은 다른 사실이라 칸도 따로다. 시각은 ISO 문자열(R17·R32). */
+export type DaemonView = {
+  alive: boolean;
+  lockHeld: boolean;
+  /** heartbeat 행의 마지막 틱·기동 시각. 행이 없으면(마이그레이션 직후·데몬 미기동) null. */
+  tickAt: string | null;
+  startedAt: string | null;
+  /** 잠금은 쥐었는데 틱이 TICK_STALE_MS를 넘게 멎었다 — "살아는 있는데 응답이 늦다"(heartbeat.ts tickStale). */
+  tickStale: boolean;
+  lastWork: { at: string; job: JobRunName; label: string; status: LastWorkStatus } | null;
+};
+
 export type JobsStateView = {
-  daemon: { alive: boolean; lastTickAt: string | null; lockHeld: boolean };
+  daemon: DaemonView;
   /** pausedUntil = 지금 유효한 정지 시각(지난 값·null은 null) · estimated = 그 시각이 +1h 추정인가(R2 "재개 예정(추정)"). */
   providers: Record<LlmProvider, { pausedUntil: string | null; estimated: boolean }>;
   today: { calls: number; cap: number | null };
@@ -326,6 +347,42 @@ async function jobRow(
   };
 }
 
+/**
+ * 상단 띠 데몬 칸 한 벌(결정 ①②) — loadJobsState가 부르고, 데몬을 말하는 다른 화면도 이 함수를 부른다(audit A35 —
+ * 두 화면이 같은 말). lockHeld를 이미 읽은 호출부는 넘겨 질의를 아낀다.
+ * 마지막 작업 = 필터와 무관하게 전 잡의 최신 활동 행. job_runs는 하루 수백 행 규모라 coalesce 정렬의 전 표 훑기를 받는다.
+ * 열린 행의 활동 시각: 데몬 가동 중이면 지금(무한대로 맨 앞에 세우고 값은 now — 상태 running), 아니면 좌초라
+ * started_at(상태 aborted — 다음 기동의 abortUnfinishedRuns가 그렇게 닫는다).
+ */
+export async function loadDaemonView(db: Db, now: Date = new Date(), lockHeld?: boolean): Promise<DaemonView> {
+  const held = lockHeld ?? await daemonLockHeld(db);
+  const beat = await loadHeartbeat(db);
+  const openAt = held ? sql`'infinity'::timestamp` : sql`${jobRuns.startedAt}`;
+  const [latest] = await db
+    .select({ job: jobRuns.job, status: jobRuns.status, startedAt: jobRuns.startedAt, finishedAt: jobRuns.finishedAt })
+    .from(jobRuns)
+    .orderBy(desc(sql`coalesce(${jobRuns.finishedAt}, ${openAt})`))
+    .limit(1);
+  let lastWork: DaemonView["lastWork"] = null;
+  if (latest != null) {
+    const open = latest.finishedAt == null;
+    lastWork = {
+      at: (latest.finishedAt ?? (held ? now : latest.startedAt)).toISOString(),
+      job: latest.job,
+      label: jobLabelOf(latest.job),
+      status: !open ? latest.status : held ? "running" : "aborted",
+    };
+  }
+  return {
+    alive: held,
+    lockHeld: held,
+    tickAt: beat?.tickAt.toISOString() ?? null,
+    startedAt: beat?.startedAt.toISOString() ?? null,
+    tickStale: tickStale(held, beat?.tickAt ?? null, now),
+    lastWork,
+  };
+}
+
 export async function loadJobsState(
   db: Db, now: Date = new Date(), deps: LoadJobsStateDeps = {},
 ): Promise<JobsStateView> {
@@ -352,15 +409,7 @@ export async function loadJobsState(
     jobs.push(await jobRow(db, id, now, llm, policies[id], lockHeld, rawById.get(id) ?? NO_ROW, hasWork));
   }
 
-  // 결정 ② — 필터와 무관하게 전 잡의 최신 활동. job_runs는 하루 수백 행 규모라 coalesce 정렬의 전 표 훑기를 받는다.
-  // 열린 행의 활동 시각: 데몬 가동 중이면 지금(무한대로 맨 앞에 세우고 값은 now), 아니면 좌초라 started_at.
-  const openAt = lockHeld ? sql`'infinity'::timestamp` : sql`${jobRuns.startedAt}`;
-  const [latest] = await db
-    .select({ startedAt: jobRuns.startedAt, finishedAt: jobRuns.finishedAt })
-    .from(jobRuns)
-    .orderBy(desc(sql`coalesce(${jobRuns.finishedAt}, ${openAt})`))
-    .limit(1);
-  const lastTick = latest == null ? null : (latest.finishedAt ?? (lockHeld ? now : latest.startedAt));
+  const daemon = await loadDaemonView(db, now, lockHeld);
   const recent = (await recentRuns(db, RECENT_RUNS_LIMIT, deps.job)).map(toRunView);
   const providerView = async (p: LlmProvider) => {
     const until = pausedUntilOf(llm, p, now);
@@ -370,11 +419,7 @@ export async function loadJobsState(
   };
 
   return {
-    daemon: {
-      alive: lockHeld,
-      lockHeld,
-      lastTickAt: lastTick?.toISOString() ?? null,
-    },
+    daemon,
     providers: { claude: await providerView("claude"), codex: await providerView("codex") },
     // 오늘 호출 = 데몬 기동 시드와 같은 함수(R35) — unit_count 합이 아니라 LLM 호출 수다.
     today: { calls: await todayLlmCalls(db, now), cap: llm.dailyCap ?? null },

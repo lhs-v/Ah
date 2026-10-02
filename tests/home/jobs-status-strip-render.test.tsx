@@ -11,7 +11,10 @@ const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward(
 const NOW = Date.parse("2026-09-23T12:00:00Z");
 type Props = React.ComponentProps<typeof StatusStrip>;
 const base: Props = {
-  daemon: { alive: true, lastTickAt: new Date(NOW - 5 * 60_000).toISOString(), lockHeld: true },
+  daemon: {
+    alive: true, lockHeld: true, tickAt: null, startedAt: null, tickStale: false,
+    lastWork: { at: new Date(NOW - 5 * 60_000).toISOString(), job: "curate", label: "개념 큐레이션", status: "ok" },
+  },
   providers: { claude: { pausedUntil: null, estimated: false }, codex: { pausedUntil: null, estimated: false } },
   today: { calls: 12, cap: 40 },
   now: NOW,
@@ -37,7 +40,7 @@ describe("StatusStrip", () => {
   });
 
   it("데몬이 죽었으면 '멈춤'을 오류색으로, 틱 기록이 없으면 그렇게 말한다", () => {
-    const html = render({ daemon: { alive: false, lastTickAt: null, lockHeld: false } });
+    const html = render({ daemon: { alive: false, lockHeld: false, tickAt: null, startedAt: null, tickStale: false, lastWork: null } });
     expect(html).toContain("데몬 멈춤");
     expect(html).toContain("var(--err)");
     expect(html).toContain("기록 없음");

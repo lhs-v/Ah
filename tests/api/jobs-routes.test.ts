@@ -44,7 +44,9 @@ describe("GET /api/jobs/state", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.jobs.map((j: { id: string }) => j.id)).toEqual([...JOB_ORDER]);
-    expect(body.daemon).toEqual({ alive: false, lockHeld: false, lastTickAt: null });
+    expect(body.daemon).toEqual({
+      alive: false, lockHeld: false, tickAt: null, startedAt: null, tickStale: false, lastWork: null,
+    });
     expect(body.today.calls).toBe(0);
     expect(Array.isArray(body.recent)).toBe(true);
   });

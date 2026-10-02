@@ -58,7 +58,7 @@ export default function StatusStrip(props: {
         <span aria-hidden="true" style={{ color: daemon.alive ? "var(--ok)" : "var(--err)" }}>●</span>
         {" "}데몬 {daemon.alive ? "가동" : "멈춤"}
         <span style={{ color: "var(--muted)" }}>
-          {" · "}마지막 틱 {daemon.lastTickAt ? fmtWhen(new Date(daemon.lastTickAt), now) : "기록 없음"}
+          {" · "}마지막 틱 {daemon.lastWork ? fmtWhen(new Date(daemon.lastWork.at), now) : "기록 없음"}
           {" · "}잠금 {daemon.lockHeld ? "보유" : "없음"}
         </span>
       </span>

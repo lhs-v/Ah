@@ -11,9 +11,10 @@ import { sql } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { jobPolicy, jobRuns, llmPolicy, NOTE_RUNNER_LOCK_KEY } from "@/db/schema";
 import {
-  loadJobsState, loadRecentRunsByJob, cadenceOf, toRunView, RECENT_RUNS_LIMIT,
+  loadJobsState, loadRecentRunsByJob, loadDaemonView, cadenceOf, toRunView, RECENT_RUNS_LIMIT,
   type JobsStateView, type LoadJobsStateDeps,
 } from "@/jobs/view";
+import { markDaemonStart, markDaemonTick, TICK_STALE_MS } from "@/jobs/heartbeat";
 import { summarizeRun } from "@/jobs/summary";
 import { JOB_META, JOB_ORDER, jobLabelOf } from "@/jobs/registry-meta";
 import type { JobId } from "@/jobs/ids";
@@ -50,7 +51,9 @@ describe("loadJobsState — 표 데이터", () => {
       if (j.mode === "periodic") expect(j.next).toEqual({ ...backlog, at: NOW.toISOString() });
       else expect(j.next).toEqual(backlog);
     }
-    expect(s.daemon).toEqual({ alive: false, lockHeld: false, lastTickAt: null });
+    expect(s.daemon).toEqual({
+      alive: false, lockHeld: false, tickAt: null, startedAt: null, tickStale: false, lastWork: null,
+    });
     expect(s.today).toEqual({ calls: 0, cap: null });
     expect(s.providers).toEqual({
       claude: { pausedUntil: null, estimated: false }, codex: { pausedUntil: null, estimated: false },
@@ -152,7 +155,7 @@ describe("loadJobsState — 표 데이터", () => {
     expect((await load(other)).providers.claude).toEqual({ pausedUntil: min(60).toISOString(), estimated: true });
   });
 
-  it("열린 행의 활동 = 지금(수정 라운드 1 m2) — 다시 연 버킷 행 때문에 lastTickAt이 과거로 튀지 않고, 그 행의 한도 기록이 최신이다 · 데몬이 없으면 열린 행은 좌초라 started_at", async () => {
+  it("열린 행의 활동 = 지금(수정 라운드 1 m2) — 다시 연 버킷 행 때문에 lastWork가 과거로 튀지 않고, 그 행의 한도 기록이 최신이다 · 데몬이 없으면 열린 행은 좌초라 started_at", async () => {
     const db = await createTestDb();
     const reset = min(45);
     await db.insert(jobRuns).values([
@@ -165,11 +168,17 @@ describe("loadJobsState — 표 데이터", () => {
     ]);
     await pauseProvider(db, "claude", reset);
     const dead = await load(db);
-    expect(dead.daemon.lastTickAt).toBe(min(-5).toISOString());
+    // 데몬이 없으면 열린 note 행은 좌초 — 활동 시각은 started_at(-50)이라 5분 전에 닫힌 enrich 행이 최신이다
+    expect(dead.daemon.lastWork).toEqual({
+      at: min(-5).toISOString(), job: "enrich", label: JOB_META.enrich.label, status: "blocked",
+    });
     expect(dead.providers.claude.estimated).toBe(false); // 열린 행이 최신 한도 기록
     await lock(db);
     const live = await load(db);
-    expect(live.daemon.lastTickAt).toBe(NOW.toISOString());
+    // 데몬 가동 중의 열린 행 = 지금 도는 작업(status는 자리값이라 싣지 않고 "running")
+    expect(live.daemon.lastWork).toEqual({
+      at: NOW.toISOString(), job: "note", label: JOB_META.note.label, status: "running",
+    });
     await unlock(db);
   });
 
@@ -315,13 +324,13 @@ describe("loadJobsState — 표 데이터", () => {
     expect(s.today.calls).toBe(await todayLlmCalls(db, NOW)); // 데몬 시드와 같은 함수
   });
 
-  it("recent: RunView 형상 · 구 행 라벨(jobLabelOf) · 미완 행 = finishedAt null + '진행 중' · 잡 필터 · lastTickAt = 최신 활동", async () => {
+  it("recent: RunView 형상 · 구 행 라벨(jobLabelOf) · 미완 행 = finishedAt null + '진행 중' · 잡 필터 · lastWork = 최신 활동", async () => {
     const db = await createTestDb();
     await db.insert(jobRuns).values([
       { job: "notes", status: "ok", startedAt: min(-300), finishedAt: min(-290), summary: { doneA: 1 } },
       { job: "note", status: "ok", startedAt: min(-60), finishedAt: min(-58), summary: { doneA: 2, ...bucket(2) }, unitCount: 2, provider: "codex", model: "gpt-6-astra" },
       { job: "curate", status: "ok", startedAt: min(-3) },
-      // 가장 이르게 시작했지만 가장 늦게 활동한 버킷 행 — lastTickAt은 이 행의 finished_at이다
+      // 가장 이르게 시작했지만 가장 늦게 활동한 버킷 행 — lastWork는 이 행의 finished_at이다
       { job: "enrich", status: "ok", startedAt: min(-400), finishedAt: min(-1), summary: { doneD: 1, ...bucket(1) }, unitCount: 1 },
     ]);
     const s = await load(db);
@@ -333,10 +342,10 @@ describe("loadJobsState — 표 데이터", () => {
     });
     expect(s.recent[1]).not.toHaveProperty("unitCount"); // R18 형상 — 단위 수는 요약 머리에
     expect(s.recent[2]).toMatchObject({ label: jobLabelOf("notes"), summary: "정리 노트 1", provider: null });
-    expect(s.daemon.lastTickAt).toBe(min(-1).toISOString());
+    expect(s.daemon.lastWork).toEqual({ at: min(-1).toISOString(), job: "enrich", label: JOB_META.enrich.label, status: "ok" });
     const only = await load(db, { job: "notes" });
     expect(only.recent.map((r) => r.job)).toEqual(["notes"]);
-    expect(only.daemon.lastTickAt).toBe(min(-1).toISOString()); // 필터와 무관하게 전 잡 기준
+    expect(only.daemon.lastWork?.at).toBe(min(-1).toISOString()); // 필터와 무관하게 전 잡 기준
   });
 
   it(`recent는 최근 ${RECENT_RUNS_LIMIT}행까지(§5)`, async () => {
@@ -407,5 +416,45 @@ describe("cadenceOf · toRunView", () => {
       { job: "notes", status: "ok", startedAt: min(-6), finishedAt: min(-5), provider: "claude" }, // 구 잡 — 실제 공급자
     ]).returning();
     expect(rows.map((r) => toRunView(r).provider)).toEqual([null, "codex", "claude"]);
+  });
+});
+
+describe("daemon — 틱(heartbeat)과 마지막 작업(job_runs)을 따로(브리프 B1)", () => {
+  it("heartbeat 행이 있으면 tickAt·startedAt을 ISO로 · 잠금이 있는데 틱이 문턱을 넘게 멎었으면 tickStale", async () => {
+    const db = await createTestDb();
+    await markDaemonStart(db, min(-120));
+    await markDaemonTick(db, new Date(NOW.getTime() - 12_000));
+    await lock(db);
+    expect((await load(db)).daemon).toMatchObject({
+      alive: true, lockHeld: true, startedAt: min(-120).toISOString(),
+      tickAt: new Date(NOW.getTime() - 12_000).toISOString(), tickStale: false,
+    });
+    await markDaemonTick(db, new Date(NOW.getTime() - TICK_STALE_MS - 1));
+    expect((await load(db)).daemon.tickStale).toBe(true);
+    await unlock(db);
+    // 잠금이 없으면 지연이 아니라 정지 — 틱 시각은 그대로 "마지막 틱"으로 보인다
+    expect((await load(db)).daemon).toMatchObject({ alive: false, tickStale: false, tickAt: new Date(NOW.getTime() - TICK_STALE_MS - 1).toISOString() });
+  });
+
+  it("lastWork: 닫힌 행은 그 행의 status · 좌초 행(데몬 없음 + 열린 행)은 '중단'(다음 기동이 aborted로 닫는다) · 구 잡 행은 jobLabelOf", async () => {
+    const db = await createTestDb();
+    await db.insert(jobRuns).values({ job: "curate", startedAt: min(-130), finishedAt: min(-120), status: "failed", summary: { error: "boom" } });
+    expect((await load(db)).daemon.lastWork).toEqual({
+      at: min(-120).toISOString(), job: "curate", label: JOB_META.curate.label, status: "failed",
+    });
+    await db.insert(jobRuns).values({ job: "curate", startedAt: min(-30), status: "ok" }); // 열린 회차 행 — 데몬 없음
+    expect((await load(db)).daemon.lastWork).toEqual({
+      at: min(-30).toISOString(), job: "curate", label: JOB_META.curate.label, status: "aborted",
+    });
+    const legacy = await createTestDb();
+    await legacy.insert(jobRuns).values({ job: "notes", startedAt: min(-10), finishedAt: min(-9), status: "partial" });
+    expect((await load(legacy)).daemon.lastWork).toMatchObject({ job: "notes", label: jobLabelOf("notes"), status: "partial" });
+  });
+
+  it("loadDaemonView = loadJobsState.daemon — 띠가 부르는 한 벌(다른 화면도 이 함수를 부른다)", async () => {
+    const db = await createTestDb();
+    await markDaemonStart(db, min(-60));
+    await db.insert(jobRuns).values({ job: "cwc", startedAt: min(-20), finishedAt: min(-19), status: "ok" });
+    expect(await loadDaemonView(db, NOW)).toEqual((await load(db)).daemon);
   });
 });
