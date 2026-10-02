@@ -129,8 +129,31 @@ export function cardText(card: Pick<Card, "kind" | "payload">): CardText {
   return build(card.payload);
 }
 
-/** 장당 시간 재료(스펙 §4 — 글자 수 = 대상 + 변화 값 + 근거 조각, 증감 글자도 읽으므로 더한다). 코드 포인트로 센다. */
+/**
+ * 대상이 읽기 시간에 보태는 최대 단위 — 대상(17px)은 화면에 2줄까지만 보인다(스펙 §5 요소 6). 2줄 ≈ 영어 20낱말(40단위)이고
+ * 넘친 부분은 말줄임으로 가려져 읽을 수 없으니 시간도 주지 않는다.
+ */
+export const SUBJECT_UNITS_MAX = 40;
+
+/** 한글 환산 1단위 글자 — 한글(음절·자모)·한자·가나. */
+const CJK_CHAR = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
+/** 라틴(+그리스·키릴) 문자·숫자 토큰 — 안쪽의 하이픈·쉼표·마침표·아포스트로피는 한 낱말로 잇는다(Pre-training · 31,090 · 12.3). */
+const WORD_TOKEN = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Nd}]+(?:[-.,'’][\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Nd}]+)*/gu;
+/** 라틴 토큰 하나의 단위 — 영어 초당 약 3낱말(NN/g 캐러셀 지침)과 한국어 초당 6자(추정 — SP8)를 맞춘 환산: 1낱말 = 2자. */
+const WORD_UNITS = 2;
+
+/**
+ * 한글 환산 읽기 단위(장당 시간 재료). 한글·한자·가나 1자 = 1 · 라틴 문자·숫자 토큰 하나(낱말·수) = WORD_UNITS · 그 밖의
+ * 기호·공백 = 0. 영어 논문 제목의 **글자 수**를 한국어 속도(초당 6자)로 세면 실측 덱 17장 중 13장이 상한(12초)에 닿았다 —
+ * 영어는 글자가 아니라 낱말로 읽힌다(초당 약 3낱말, NN/g). 한국어 초당 6자는 근거 미확인 추정이라 상수 하나로 조정한다.
+ */
+export function readingUnits(s: string): number {
+  return (s.match(CJK_CHAR)?.length ?? 0) + (s.match(WORD_TOKEN)?.length ?? 0) * WORD_UNITS;
+}
+
+/** 장당 시간 재료(스펙 §4 — 대상 + 변화 값 + 근거 조각, 증감 글자도 읽으므로 더한다) — **한글 환산 단위**(readingUnits).
+ *  대상은 SUBJECT_UNITS_MAX에서 자른다(2줄 밖은 보이지 않는다). select.dwellMs가 이 수를 초당 6단위로 읽는다. */
 export function cardChars(t: CardText): number {
-  const len = (s: string): number => [...s].length;
-  return len(t.subject) + len(t.payload) + (t.delta ? len(t.delta.text) : 0) + len(t.reason);
+  return Math.min(readingUnits(t.subject), SUBJECT_UNITS_MAX) + readingUnits(t.payload)
+    + (t.delta ? readingUnits(t.delta.text) : 0) + readingUnits(t.reason);
 }

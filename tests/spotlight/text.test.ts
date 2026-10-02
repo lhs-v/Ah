@@ -8,7 +8,10 @@
 import { describe, it, expect } from "vitest";
 import { KIND_IDS, KIND_META, type KindId } from "@/spotlight/kinds";
 import type { CardPayload } from "@/spotlight/types";
-import { QUOTE_MAX_CHARS, REASON_TITLE_MAX_CHARS, cardChars, cardText, type CardText } from "@/spotlight/text";
+import {
+  QUOTE_MAX_CHARS, REASON_TITLE_MAX_CHARS, SUBJECT_UNITS_MAX, cardChars, cardText, readingUnits, type CardText,
+} from "@/spotlight/text";
+import { dwellMs } from "@/spotlight/select";
 
 const t = (kind: KindId, payload: CardPayload) => cardText({ kind, payload });
 const S = (subject: string, payload: string, reason: string, delta: CardText["delta"] = null): CardText =>
@@ -183,13 +186,57 @@ describe("cardText — 경계", () => {
   });
 });
 
-describe("cardChars — 장당 시간 재료(대상 + 변화 값 + 증감 + 근거)", () => {
-  it("글자 수 합 · delta 없으면 0으로 센다 · 빈 근거 조각은 0자", () => {
-    expect(cardChars(S("abc", "1 → 2", "서재 7편", { text: "+1", tone: "up" }))).toBe(3 + 5 + 2 + 5);
-    expect(cardChars(S("abc", "1 → 2", "서재 7편"))).toBe(3 + 5 + 5);
-    expect(cardChars(S("abc", "1 → 2", ""))).toBe(3 + 5);
+describe("readingUnits — 한글 환산 읽기 단위(한국어 초당 6자 = 영어 초당 3낱말)", () => {
+  it("한글·한자·가나 1자 = 1 · 라틴 문자·숫자 토큰 하나 = 2 · 기호·공백 = 0", () => {
+    expect(readingUnits("가나다")).toBe(3);
+    expect(readingUnits("漢字かなカナ")).toBe(6);
+    expect(readingUnits("Attention Is All You Need")).toBe(10);
+    expect(readingUnits("“” → · # — +")).toBe(0);
+    expect(readingUnits("")).toBe(0);
   });
-  it("견본 — 인용 급증 PPO = 39 + 15 + 4 + 9", () => {
-    expect(cardChars(t("citation_surge", SAMPLES[6].payload))).toBe(67);
+  it("토큰 안의 하이픈·쉼표·마침표·아포스트로피는 한 낱말(Pre-training · 31,090 · 12.3 · don't · 2026-09-19)", () => {
+    expect(readingUnits("Pre-training")).toBe(2);
+    expect(readingUnits("31,090 → 31,535")).toBe(4);
+    expect(readingUnits("+12.3%")).toBe(2);
+    expect(readingUnits("don't")).toBe(2);
+    expect(readingUnits("2026-09-19에 담은 논문")).toBe(2 + 1 + 2 + 2);
+    expect(readingUnits("서재 7편이 인용")).toBe(2 + 2 + 2 + 2);
+    expect(readingUnits("β-VAE")).toBe(2);
+  });
+});
+
+describe("cardChars — 장당 시간 재료(대상 + 변화 값 + 증감 + 근거, 한글 환산 단위)", () => {
+  it("네 칸 단위 합 · delta 없으면 0 · 빈 근거 조각은 0", () => {
+    expect(cardChars(S("abc", "1 → 2", "서재 7편", { text: "+1", tone: "up" }))).toBe(2 + 4 + 2 + 5);
+    expect(cardChars(S("abc", "1 → 2", "서재 7편"))).toBe(2 + 4 + 5);
+    expect(cardChars(S("abc", "1 → 2", ""))).toBe(2 + 4);
+  });
+  it(`대상은 화면에 2줄까지만 보여 SUBJECT_UNITS_MAX(${SUBJECT_UNITS_MAX})에서 자른다 — 변화 값·근거는 자르지 않는다`, () => {
+    expect(SUBJECT_UNITS_MAX).toBe(40);
+    const long = Array.from({ length: 30 }, (_, i) => `word${i}`).join(" "); // 30낱말 = 60단위
+    expect(cardChars(S(long, "", ""))).toBe(SUBJECT_UNITS_MAX);
+    expect(cardChars(S(long, "가".repeat(10), ""))).toBe(SUBJECT_UNITS_MAX + 10);
+    expect(cardChars(S("가".repeat(50), "", ""))).toBe(SUBJECT_UNITS_MAX);
+  });
+  it("견본 — 인용 급증 PPO = 8 + 4 + 2 + 8", () => {
+    expect(cardChars(t("citation_surge", SAMPLES[6].payload))).toBe(22);
+  });
+  it("영어 제목 카드는 6~9초대 — 영어 제목 글자 수를 한국어 속도로 세어 늘 상한(12초)에 닿던 것을 바로잡는다", () => {
+    const english = SAMPLES.filter((s) => /^[A-Za-z]/.test(s.want.subject));
+    expect(english.length).toBeGreaterThanOrEqual(10);
+    for (const s of english) {
+      const ms = dwellMs(cardChars(s.want));
+      expect({ kind: s.kind, ok: ms >= 6000 && ms < 10000 }).toEqual({ kind: s.kind, ok: true });
+    }
+    // 실측 꼴: 제목 글자 수(코드 포인트)로 세면 PPO 인용 급증은 67자 → 상한 12초였다
+    expect(dwellMs(cardChars(t("citation_surge", SAMPLES[6].payload)))).toBe(6000);
+  });
+  it("긴 한국어 메모 카드는 영어 제목 카드보다 길게 머문다", () => {
+    const memo = t("why_note", { title: BERT, note: "사전학습 계열 비교용으로 담았고 다음 주 세미나에서 인코더 쪽 근거로 다시 읽을 것", addedAt: "2026-09-19T11:29:52.039Z" });
+    const memoMs = dwellMs(cardChars(memo));
+    const englishMax = Math.max(...SAMPLES.filter((s) => /^[A-Za-z]/.test(s.want.subject) && s.kind !== "why_note")
+      .map((s) => dwellMs(cardChars(s.want))));
+    expect(memoMs).toBeGreaterThan(englishMax);
+    expect(memoMs).toBeGreaterThanOrEqual(10000);
   });
 });

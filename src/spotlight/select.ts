@@ -14,7 +14,8 @@ import type { ScoredCard } from "./types";
 export const DECK_MAX = 8;
 /** 추첨 가중치 바닥 — 점수가 0에 가까운 카드도 완전히 묻히지 않게. */
 export const WEIGHT_FLOOR = 0.05;
-/** 장당 시간(ms) = clamp(MIN, BASE + 글자 수 × 1000 ÷ CHARS_PER_SEC, MAX). 최소 5~7초·읽기 속도(NN/g). 초당 6자는 추정(SP8). */
+/** 장당 시간(ms) = clamp(MIN, BASE + 단위 × 1000 ÷ CHARS_PER_SEC, MAX). 최소 5~7초·읽기 속도(NN/g). 단위는 한글 환산
+ *  (text.cardChars — 한글 1자 = 1, 영어 1낱말 = 2: 영어 초당 약 3낱말 NN/g ↔ 한국어 초당 6자 추정, SP8). */
 export const DWELL_MIN_MS = 6000;
 export const DWELL_MAX_MS = 12000;
 export const DWELL_BASE_MS = 2000;
@@ -84,7 +85,7 @@ export function buildDeck(cards: ScoredCard[], rng: () => number, max: number = 
   return deck;
 }
 
-/** 장당 시간(ms, 정수). chars = text.ts cardChars(대상 + 변화 값 + 증감 + 근거 조각). 비정상 입력은 0자로 본다(최소 시간). */
+/** 장당 시간(ms, 정수). chars = text.ts cardChars(대상 + 변화 값 + 증감 + 근거 조각의 한글 환산 단위). 비정상 입력은 0으로 본다(최소 시간). */
 export function dwellMs(chars: number): number {
   const c = Number.isFinite(chars) ? Math.max(0, chars) : 0;
   return Math.round(Math.min(DWELL_MAX_MS, Math.max(DWELL_MIN_MS, DWELL_BASE_MS + (c * 1000) / DWELL_CHARS_PER_SEC)));
