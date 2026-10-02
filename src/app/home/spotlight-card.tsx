@@ -1,0 +1,256 @@
+"use client";
+
+/**
+ * 스포트라이트 카드 한 장(2026-10-02 "홈 재설계 — 스포트라이트 모듈" 스펙 §5 요소 3~9) — 표시와 조작 버튼만.
+ * 회전·노출 기록·덱 교체는 SpotlightStage가 갖고, 이 부품은 받은 카드 한 장과 콜백을 그린다(정적 렌더 테스트 경계).
+ *
+ * DOM 순서 = 탭 순서: 조작 버튼(멈춤/재생 → 이전 → 다음 → ⋯)이 **맨 앞**이다(R19) — 움직이는 내용을 키보드로 먼저 멈출 수
+ * 있어야 한다(W3C APG Carousel · WCAG 2.2.2). 보이는 자리는 메타 줄 오른쪽(절대 위치)이고, 그 대가로 메타 줄은
+ * 버튼 수만큼 오른쪽을 비운다. 내용 순서는 머리말 → 대상 → 변화 값 → 메타(정보 낱말이 먼저 — NN/g First 2 Words).
+ *
+ *   막대   왼쪽 3px = 대상의 주 앵커 색(앵커 없음·잔여면 RESIDUAL_HUE — R37) — 지도·레일·목록과 같은 색이라 뜻을 빌려 온다.
+ *   대상   17px 600, 최대 2줄. 이 링크의 ::after가 카드 전체를 덮는다(카드 = 한 클릭 대상, 안에 별도 CTA 없음).
+ *   변화 값 23px 600 tabular-nums — 카드에서 가장 크다. "이전 → 이후" + 부호 있는 증감(색 --ok/--err).
+ *   메타   ● 앵커 이름 · 근거 조각. 빈 조각은 자리를 비운다(구분점만 남기지 않는다 — R40), "잔여" 낱말은 띄우지 않는다(R37).
+ *   번호   화면에 없다(aria-label만) — 덱이 추첨이라 "3 / 8"은 거짓이 된다.
+ *   간격   카드 안은 GAP.inner 한 값(R18). 168 상자를 넘치면 내용 영역이 자른다 — 높이 확정은 1440×900 실측(코디네이터).
+ */
+import { useId, useState, type Ref } from "react";
+import Link from "next/link";
+import type { CardView } from "@/spotlight/types";
+import { RESIDUAL_HUE } from "@/anchors/palette";
+import { withFrom } from "@/app/nav-back";
+import {
+  BAR_W, CTRL, DOT_D, FS, FS_BADGE, GAP, PROGRESS_ALPHA, PROGRESS_H, RADIUS, SPOTLIGHT_H, TAG_RADIUS,
+} from "./home-scale";
+import { FADE_IN_MS, FADE_OUT_MS, cardHref, timeLabel, toneColor, type FeedbackAction } from "./spotlight-rotation";
+
+/** ⋯ 메뉴(스펙 §5 끝) — 조절 셋은 POST /api/spotlight/feedback, 넷째는 점수 내역 페이지로 가는 링크. */
+const FEEDBACK_ITEMS: { action: FeedbackAction; label: string }[] = [
+  { action: "less", label: "이 종류 덜 보기" },
+  { action: "more", label: "이 종류 더 보기" },
+  { action: "dismiss", label: "이 카드 그만 보기" },
+];
+export const WHY_LABEL = "왜 이 카드인가";
+
+export type SpotlightCardProps = {
+  card: CardView;
+  /** 덱 안 위치(0부터)와 덱 크기 — aria-label에만 싣는다. total ≤ 1이면 회전 조작이 없다. */
+  index: number;
+  total: number;
+  /** 상대 시각의 기준(ms). null = 마운트 전 — 시각 칸을 비운다(하이드레이션 불일치 방지). */
+  now: number | null;
+  /** 자동 전환이 켜져 있나 — 버튼 낱말·글리프가 따른다. */
+  playing: boolean;
+  /** 회전 중 "off" · 멈추면 "polite"(APG Carousel). */
+  live: "off" | "polite";
+  fade: "in" | "out";
+  /** 진행 막대의 채움 요소 — 무대가 프레임마다 폭만 바꾼다(렌더하지 않게). */
+  progressRef?: Ref<HTMLDivElement>;
+  onTogglePlay: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+  /** 대상 링크 클릭(이동은 막지 않는다 — 기록만). */
+  onOpen: (cardId: string) => void;
+  onFeedback: (cardId: string, action: FeedbackAction) => void;
+  onHoverChange?: (on: boolean) => void;
+  onFocusVisibleChange?: (on: boolean) => void;
+  /** 메뉴 초기 펼침 — 정적 렌더 테스트가 펼친 마크업을 보기 위한 이음새(TriageChip initialOpen과 같은 관례). */
+  initialMenuOpen?: boolean;
+};
+
+const ctlStyle = {
+  width: CTRL, height: CTRL, padding: 0, border: 0, background: "none", color: "var(--muted)",
+  fontSize: FS[0], fontFamily: "inherit", cursor: "pointer", borderRadius: RADIUS,
+  display: "inline-flex", alignItems: "center", justifyContent: "center",
+} as const;
+const menuItemStyle = {
+  display: "block", textAlign: "left", padding: `${GAP.inner}px`, border: 0, background: "none",
+  color: "var(--text)", fontSize: FS[0], fontFamily: "inherit", cursor: "pointer", borderRadius: RADIUS,
+  textDecoration: "none", whiteSpace: "nowrap",
+} as const;
+const oneLine = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 } as const;
+
+/** 메타 줄 글자 — 앵커 이름 · 근거 조각 중 있는 것만(R37·R40). 둘 다 없으면 빈 문자열(글자 자리를 그리지 않는다). */
+function metaText(card: CardView): string {
+  return [card.anchor?.name ?? "", card.reason].filter((s) => s !== "").join(" · ");
+}
+
+export default function SpotlightCard(props: SpotlightCardProps) {
+  const { card, index, total, now, playing, live, fade } = props;
+  const menuId = useId();
+  // 메뉴는 "어느 카드의 메뉴인가"로 쥔다 — 카드가 바뀌면 저절로 닫힌다. 카드를 key로 다시 세우면 닫히긴 하지만
+  // "다음 카드" 버튼에 있던 키보드 포커스까지 잃는다.
+  const [menuFor, setMenuFor] = useState<string | null>(props.initialMenuOpen ? card.id : null);
+  const menuOpen = menuFor === card.id;
+  const rotating = total > 1;
+  const hue = card.anchor?.hue ?? RESIDUAL_HUE;
+  const when = timeLabel(card.occurredAt, now);
+  const meta = metaText(card);
+  const pick = (action: FeedbackAction) => {
+    setMenuFor(null);
+    props.onFeedback(card.id, action);
+  };
+
+  return (
+    <section
+      role="group"
+      aria-roledescription="slide"
+      aria-label={`카드 ${index + 1} / ${total}`}
+      onMouseEnter={() => props.onHoverChange?.(true)}
+      onMouseLeave={() => props.onHoverChange?.(false)}
+      // 포커스 멈춤은 키보드 포커스(:focus-visible)만 — 마우스로 ▶를 누른 뒤 버튼에 남은 포커스가 회전을 붙잡지 않게.
+      onFocus={(e) => props.onFocusVisibleChange?.(e.target.matches(":focus-visible"))}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) {
+          props.onFocusVisibleChange?.(false);
+          setMenuFor(null);
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          setMenuFor(null);
+          return;
+        }
+        // 좌우 화살표는 카드 안에 포커스가 있을 때만 산다(이 핸들러가 카드에 붙어 있으므로). 메뉴 안에서는 넘기지 않는다.
+        if (!rotating || (e.target as HTMLElement).closest("[data-spot-menu]")) return;
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          props.onPrev();
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          props.onNext();
+        }
+      }}
+      style={{
+        position: "relative", height: SPOTLIGHT_H, boxSizing: "border-box", padding: GAP.inner * 2, minWidth: 0,
+        display: "flex", flexDirection: "column",
+        background: "var(--surface)", border: "1px solid var(--border)", borderLeft: `${BAR_W}px solid ${hue}`,
+        borderRadius: `0 ${RADIUS}px ${RADIUS}px 0`,
+      }}
+    >
+      {/* 조작 — DOM 맨 앞(탭 순서 첫 번째), 보이는 자리는 메타 줄 오른쪽 끝. z-index가 대상 링크의 ::after 덮개(1)보다 위. */}
+      <div style={{ position: "absolute", right: GAP.inner * 2, bottom: GAP.inner * 2, zIndex: 2, display: "flex" }}>
+        {rotating && (
+          <>
+            <button
+              type="button" className="spot-ctl" style={ctlStyle} onClick={props.onTogglePlay}
+              aria-label={playing ? "자동 전환 멈춤" : "자동 전환 시작"} title={playing ? "자동 전환 멈춤" : "자동 전환 시작"}
+            >
+              {playing ? "⏸" : "▶"}
+            </button>
+            <button type="button" className="spot-ctl" style={ctlStyle} onClick={props.onPrev} aria-label="이전 카드" title="이전 카드">
+              ‹
+            </button>
+            <button type="button" className="spot-ctl" style={ctlStyle} onClick={props.onNext} aria-label="다음 카드" title="다음 카드">
+              ›
+            </button>
+          </>
+        )}
+        {/* 펼침 버튼(aria-expanded) — 화살표 키 탐색을 만들지 않으므로 role="menu"를 쓰지 않는다(Tab으로 항목을 돈다). */}
+        <button
+          type="button" className="spot-ctl" style={ctlStyle} aria-label="카드 메뉴" title="카드 메뉴"
+          aria-expanded={menuOpen} aria-controls={menuOpen ? menuId : undefined}
+          onClick={() => setMenuFor(menuOpen ? null : card.id)}
+        >
+          ⋯
+        </button>
+        {menuOpen && (
+          <div
+            id={menuId}
+            data-spot-menu=""
+            style={{
+              position: "absolute", right: 0, bottom: CTRL + GAP.inner, zIndex: 3, display: "flex", flexDirection: "column",
+              padding: GAP.inner, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: RADIUS,
+            }}
+          >
+            {FEEDBACK_ITEMS.map((m) => (
+              <button key={m.action} type="button" className="spot-menu-item" style={menuItemStyle} onClick={() => pick(m.action)}>
+                {m.label}
+              </button>
+            ))}
+            <Link href={withFrom(`/spotlight#${card.id}`, "/")} className="spot-menu-item" style={menuItemStyle}>
+              {WHY_LABEL}
+            </Link>
+          </div>
+        )}
+      </div>
+
+      {/* 내용 — 페이드는 이 덩어리만(조작 버튼은 깜빡이지 않는다). 줄들은 줄어들지 않는다(flex-shrink 0) — 넘치면
+          이 영역이 아래를 자른다(2줄 대상의 글자를 반 줄씩 깎지 않게). 168에 들어가는지는 1440×900 실측(R18·R32). */}
+      <div
+        aria-live={live}
+        style={{
+          flex: 1, minHeight: 0, minWidth: 0, display: "flex", flexDirection: "column", gap: GAP.inner, overflow: "hidden",
+          opacity: fade === "out" ? 0 : 1, transition: `opacity ${fade === "out" ? FADE_OUT_MS : FADE_IN_MS}ms linear`,
+        }}
+      >
+        {/* 머리말(요소 5) — 모양 = 갈래, 낱말 = 종류(라벨 없는 아이콘은 통하지 않는다). 자동화가 한 변경은 고정 표지. */}
+        <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: GAP.inner, minWidth: 0, color: "var(--muted)" }}>
+          <span style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: GAP.inner, fontSize: FS_BADGE, letterSpacing: 0.8 }}>
+            <span aria-hidden>{card.glyph}</span>
+            <span style={oneLine}>{card.kindLabel}</span>
+            {card.auto && (
+              <span style={{ border: "1px solid var(--border)", borderRadius: TAG_RADIUS, padding: `0 ${GAP.inner}px` }}>자동</span>
+            )}
+          </span>
+          <span title={when.title} style={{ flex: "0 0 auto", fontSize: FS[0], fontVariantNumeric: "tabular-nums" }}>
+            {when.text}
+          </span>
+        </div>
+
+        {/* 대상(요소 6) — 문구가 목적지를 말한다(정보 향기). */}
+        <Link
+          href={cardHref(card.href)}
+          className="spot-cover"
+          title={card.subject}
+          onClick={() => props.onOpen(card.id)}
+          style={{
+            flexShrink: 0, fontSize: FS[1], fontWeight: 600, lineHeight: 1.3, color: "var(--text)", textDecoration: "none",
+            display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden",
+          }}
+        >
+          {card.subject}
+        </Link>
+
+        {/* 변화 값(요소 7) — 큰 숫자는 비교 대상과 함께("이전 → 이후"). */}
+        {(card.payload !== "" || card.delta) && (
+          <p
+            style={{
+              flexShrink: 0, margin: 0, fontSize: FS[2], fontWeight: 600, lineHeight: 1.2, color: "var(--text)",
+              fontVariantNumeric: "tabular-nums", ...oneLine,
+            }}
+          >
+            {card.payload}
+            {card.delta && <span style={{ color: toneColor(card.delta.tone) }}>{` ${card.delta.text}`}</span>}
+          </p>
+        )}
+
+        {/* 메타 줄(요소 8) — 막대의 색을 이름으로 다시 말하고, 근거 조각이 "왜 눈여겨볼 만한가"에 답한다.
+            조작 버튼과 같은 줄이라 높이를 버튼에 맞추고 오른쪽을 버튼 수만큼 비운다. 글자가 없어도 줄은 남는다(버튼 자리). */}
+        <div
+          style={{
+            flexShrink: 0, marginTop: "auto", minHeight: CTRL, display: "flex", alignItems: "center", gap: GAP.inner,
+            fontSize: FS[0], color: "var(--muted)", minWidth: 0, paddingRight: CTRL * (rotating ? 4 : 1),
+          }}
+        >
+          {card.anchor && (
+            <span aria-hidden style={{ width: DOT_D, height: DOT_D, borderRadius: DOT_D / 2, background: card.anchor.hue, flex: "0 0 auto" }} />
+          )}
+          {meta !== "" && <span style={oneLine}>{meta}</span>}
+        </div>
+      </div>
+
+      {/* 진행 막대(요소 9) — 맨 아래 2px. 폭은 무대가 ref로 바꾼다. 1장이면 돌지 않으니 없다. */}
+      {rotating && (
+        <div aria-hidden style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: PROGRESS_H, overflow: "hidden" }}>
+          <div
+            ref={props.progressRef}
+            data-spotlight-progress=""
+            style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "0%", background: "var(--muted)", opacity: PROGRESS_ALPHA }}
+          />
+        </div>
+      )}
+    </section>
+  );
+}

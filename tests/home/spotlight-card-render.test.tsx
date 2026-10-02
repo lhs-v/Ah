@@ -1,0 +1,179 @@
+/**
+ * 스포트라이트 카드(2026-10-02 스펙 §5 요소 3~9 · §8 "화면") — 정적 렌더로 잡는 계약:
+ *   ① DOM 순서: 조작(멈춤/재생 → 이전 → 다음 → ⋯)이 맨 앞(탭 순서 첫 번째 — R19), 내용은 머리말 → 대상 → 변화 값 → 메타
+ *   ② 카드 전체 = 한 클릭 대상(대상 링크 하나, 별도 CTA 없음) · 화면에 번호 없음(aria-label만)
+ *   ③ 슬라이드 접근성: roledescription·라벨·aria-live(회전 중 off/멈추면 polite)·버튼 낱말이 상태를 따른다
+ *   ④ 1장이면 회전 조작·진행 막대가 없다(⋯는 남는다)
+ *   ⑤ 머리말(글리프·종류 낱말·자동 태그·시각) · 변화 값(23px · 부호+색) · 막대(앵커 색, 없으면 잔여 회색) · 높이 168
+ *   ⑥ 메타 줄: 앵커 없음 = 근거 조각만(R37 — "잔여" 낱말 없음) · 근거 빈 문자열 = 앵커만(R40) · 둘 다 없으면 글자 자리 없음
+ *   ⑦ 카드 안 간격은 GAP.inner 한 값(R18·R32) · 넘침은 내용 영역에서 자른다
+ *   ⑧ ⋯ 메뉴 넷 — 조절 셋 + 왜 이 카드인가(/spotlight#카드)
+ */
+import { describe, it, expect } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import SpotlightCard, { WHY_LABEL, type SpotlightCardProps } from "@/app/home/spotlight-card";
+import { RESIDUAL_HUE } from "@/anchors/palette";
+import { cardView, VIEW_NOW } from "../helpers/spotlight-views";
+
+const routerStub = { push() {}, replace() {}, prefetch() {}, back() {}, forward() {}, refresh() {} } as never;
+const noop = () => {};
+const base: SpotlightCardProps = {
+  card: cardView(), index: 0, total: 5, now: VIEW_NOW, playing: true, live: "off", fade: "in",
+  onTogglePlay: noop, onPrev: noop, onNext: noop, onOpen: noop, onFeedback: noop,
+};
+const render = (p: Partial<SpotlightCardProps> = {}) =>
+  renderToStaticMarkup(
+    <AppRouterContext.Provider value={routerStub}>
+      <SpotlightCard {...base} {...p} />
+    </AppRouterContext.Provider>,
+  );
+/** 메타 줄 = 조작 버튼과 같은 줄을 비우는 padding-right가 붙은 div. 그 안의 글자만 본다. */
+const metaOf = (html: string) => {
+  const m = html.match(/<div style="[^"]*padding-right:(?:28|112)px[^"]*">([\s\S]*?)<\/div>/);
+  return m ? m[1] : null;
+};
+
+describe("SpotlightCard — 구조 순서", () => {
+  it("조작이 DOM 맨 앞(멈춤 → 이전 → 다음 → ⋯), 내용은 머리말 → 대상 → 변화 값 → 메타", () => {
+    const html = render();
+    const seq = [
+      'aria-label="자동 전환 멈춤"', 'aria-label="이전 카드"', 'aria-label="다음 카드"', 'aria-label="카드 메뉴"',
+      "인용 급증", 'href="/papers/p-ppo?from=%2F"', "31,090 → 31,535", "Reinforcement Learning · 서재 7편이 인용",
+    ];
+    const pos = seq.map((s) => html.indexOf(s));
+    expect(pos.every((p) => p >= 0)).toBe(true);
+    expect([...pos].sort((a, b) => a - b)).toEqual(pos);
+  });
+
+  it("카드 안 첫 포커스 대상은 멈춤 버튼 — 대상 링크보다 앞(R19)", () => {
+    const html = render();
+    const firstFocusable = html.search(/<(button|a) /);
+    expect(html.slice(firstFocusable)).toMatch(/^<button [^>]*aria-label="자동 전환 멈춤"/);
+  });
+
+  it("카드 전체가 한 클릭 대상 — 링크는 대상 하나(::after 덮개 클래스), 별도 CTA 없음", () => {
+    const html = render();
+    expect(html.match(/<a /g) ?? []).toHaveLength(1);
+    expect(html).toContain('class="spot-cover"');
+  });
+
+  it("화면에 번호가 없다 — '1 / 5'는 aria-label에만", () => {
+    const html = render();
+    expect(html.split("1 / 5")).toHaveLength(2);
+    expect(html).toContain('aria-label="카드 1 / 5"');
+  });
+});
+
+describe("SpotlightCard — 접근성", () => {
+  it("슬라이드 역할 · 회전 중 aria-live off", () => {
+    const html = render();
+    expect(html).toContain('role="group"');
+    expect(html).toContain('aria-roledescription="slide"');
+    expect(html).toContain('aria-live="off"');
+    expect(html).toContain("⏸");
+  });
+
+  it("멈추면 polite · 꺼져 있으면 버튼 낱말이 '시작'으로", () => {
+    const html = render({ live: "polite", playing: false });
+    expect(html).toContain('aria-live="polite"');
+    expect(html).toContain('aria-label="자동 전환 시작"');
+    expect(html).toContain("▶");
+  });
+
+  it("1장이면 회전 조작·진행 막대가 없다 — ⋯는 남고 메타 줄은 버튼 하나만큼만 비운다", () => {
+    const html = render({ total: 1 });
+    for (const gone of ["자동 전환", "이전 카드", "다음 카드", "data-spotlight-progress"]) expect(html).not.toContain(gone);
+    expect(html).toContain('aria-label="카드 메뉴"');
+    expect(html).toContain("padding-right:28px");
+    expect(render()).toContain("padding-right:112px");
+  });
+});
+
+describe("SpotlightCard — 머리말 · 변화 값 · 막대", () => {
+  it("글리프 + 종류 낱말 + (자동이면) 자동 태그 · 시각은 상대, title은 절대", () => {
+    const html = render({ card: cardView({ glyph: "◆", kindLabel: "개념 병합", auto: true }) });
+    expect(html).toContain("◆");
+    expect(html).toContain("개념 병합");
+    expect(html).toContain(">자동</span>");
+    expect(html).toContain("3시간 전");
+    expect(html).toContain('title="10-02 09:00"');
+    expect(render()).not.toContain(">자동</span>");
+  });
+
+  it("마운트 전(now null)에는 시각을 비운다", () => {
+    expect(render({ now: null })).not.toContain("시간 전");
+  });
+
+  it("변화 값은 23px 600 tabular-nums · 증감은 부호 + 색", () => {
+    const html = render();
+    expect(html).toContain("font-size:23px");
+    expect(html).toContain("font-variant-numeric:tabular-nums");
+    expect(html).toMatch(/color:var\(--ok\)"> \+445/);
+    expect(render({ card: cardView({ delta: { text: "-12", tone: "down" } }) })).toMatch(/color:var\(--err\)"> -12/);
+  });
+
+  it("변화 값도 증감도 없으면 그 줄이 없다", () => {
+    expect(render({ card: cardView({ payload: "", delta: null }) })).not.toContain("font-size:23px");
+  });
+
+  it("왼쪽 3px 막대 = 앵커 색 · 상자 높이 168 · 넘침은 내용 영역에서 자른다", () => {
+    const html = render();
+    expect(html).toContain("border-left:3px solid #5ecb8a");
+    expect(html).toContain("height:168px");
+    expect(html).toMatch(/aria-live="off" style="[^"]*overflow:hidden/);
+  });
+
+  it("카드 안 간격은 GAP.inner(8) 한 값 — 4px 같은 표 밖 간격이 없다(R18)", () => {
+    const html = render({ card: cardView({ auto: true }), initialMenuOpen: true });
+    expect(html).not.toMatch(/(gap|padding|bottom):[^;"]*\b4px/);
+  });
+});
+
+describe("SpotlightCard — 메타 줄(R37·R40)", () => {
+  it("앵커가 있으면 점(앵커 색) + 이름 · 근거 조각", () => {
+    const meta = metaOf(render());
+    expect(meta).toContain("background:#5ecb8a");
+    expect(meta).toContain("Reinforcement Learning · 서재 7편이 인용");
+  });
+
+  it("앵커가 없으면 막대는 잔여 회색, 메타 줄엔 근거 조각만 — 점·이름·'잔여' 낱말 없음", () => {
+    const html = render({ card: cardView({ anchor: null }) });
+    expect(html).toContain(`border-left:3px solid ${RESIDUAL_HUE}`);
+    expect(html).not.toContain("Reinforcement Learning");
+    expect(html).not.toContain("잔여");
+    const meta = metaOf(html);
+    expect(meta).toContain(">서재 7편이 인용<");
+    expect(meta).not.toContain("background:");
+    expect(meta).not.toContain(" · ");
+  });
+
+  it("근거 조각이 비면 앵커만 — 구분점만 남기지 않는다", () => {
+    const meta = metaOf(render({ card: cardView({ reason: "" }) }));
+    expect(meta).toContain(">Reinforcement Learning<");
+    expect(meta).not.toContain(" · ");
+  });
+
+  it("앵커도 근거도 없으면 메타 글자 자리는 비고 조작 버튼만 남는다", () => {
+    const html = render({ card: cardView({ anchor: null, reason: "" }) });
+    expect(metaOf(html)).toBe("");
+    expect(html).toContain('aria-label="카드 메뉴"');
+  });
+});
+
+describe("SpotlightCard — ⋯ 메뉴", () => {
+  it("닫혀 있으면 항목이 없다", () => {
+    const html = render();
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain("이 종류 덜 보기");
+  });
+
+  it("펼치면 넷 — 덜 보기 · 더 보기 · 그만 보기 · 왜 이 카드인가(/spotlight#카드 id)", () => {
+    const html = render({ initialMenuOpen: true });
+    expect(html).toContain('aria-expanded="true"');
+    const pos = ["이 종류 덜 보기", "이 종류 더 보기", "이 카드 그만 보기", WHY_LABEL].map((s) => html.indexOf(s));
+    expect(pos.every((p) => p > 0)).toBe(true);
+    expect([...pos].sort((a, b) => a - b)).toEqual(pos);
+    expect(html).toContain('href="/spotlight?from=%2F#c-surge"');
+  });
+});

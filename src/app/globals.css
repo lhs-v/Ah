@@ -163,6 +163,27 @@ body {
   }
 }
 
+/* 스포트라이트·판단 대기(2026-10-02 홈 재설계 스펙 §5 요소 6·9·11·12) — 인라인 style이 못 쓰는 가상 요소·상태만 둔다.
+   치수·색 값은 컴포넌트가 home-scale.ts·기존 CSS 변수에서 받는다(여기 숫자·새 --home-* 변수를 두지 않는다). */
+/* 대상 링크의 ::after가 카드 전체를 덮는다 — 카드 전체가 한 클릭 대상(Inclusive Components "Cards").
+   카드 상자(position: relative)가 덮개의 기준이고, 조작 버튼 묶음은 z-index 2로 덮개 위에 선다. */
+.spot-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.spot-ctl:hover {
+  color: var(--text);
+}
+.spot-menu-item:hover {
+  background: var(--border);
+}
+.spot-row:hover,
+.pending-row:hover {
+  background: var(--surface);
+}
+
 /* 정리 노트 뷰(H-1b) — md 구조화 렌더: 표·코드·인용의 읽기 스타일(줄글+도표 혼합). */
 .note-view table {
   border-collapse: collapse;
