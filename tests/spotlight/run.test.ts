@@ -12,8 +12,8 @@ import {
   anchors, authorIdentityRevisions, authors, entityRevisions, highlights, institutionAliasRevisions, institutionAliases, jobRuns,
   methodRevisions, methods, paperEvents, papers,
 } from "@/db/schema";
-import { SPOTLIGHT_STALE_MS, runSpotlight, spotlightHasWork } from "@/spotlight/run";
-import { bumpVisit, listCards, markSeen, setCardStatus } from "@/spotlight/store";
+import { EXPIRED_KEEP_DAYS, SPOTLIGHT_STALE_MS, runSpotlight, spotlightHasWork } from "@/spotlight/run";
+import { bumpVisit, expireMissing, listCards, markSeen, setCardStatus, upsertCards } from "@/spotlight/store";
 import { distanceFactor } from "@/spotlight/score";
 import type { CollectCtx, Collector } from "@/spotlight/collectors/ctx";
 import type { KindId } from "@/spotlight/kinds";
@@ -121,6 +121,54 @@ describe("runSpotlight — 한 회차", () => {
     const [still] = await listCards(db, { statuses: ["dismissed"] });
     expect(still).toMatchObject({ id: hidden.id, key: hidden.key, baseScore: hidden.baseScore });
     expect(still.updatedAt.getTime()).toBe(hidden.updatedAt.getTime()); // upsert 대상에서도 빠졌다
+  });
+
+  it("숨긴 카드 — 이번 회차에 그 키의 초안이 안 나오면 expired로 닫는다(판정한 종류만 — 실패한 수집기의 종류는 그대로)", async () => {
+    const db = await createTestDb();
+    const A = draft("concept_merge:a:1", "concept_merge");
+    const B = draft("concept_merge:b:1", "concept_merge");
+    const C = draft("citation_surge:c:1", "citation_surge");
+    await runSpotlight(db, { now: NOW, collectors: [fixed("lib", ["concept_merge"], [A, B]), fixed("world", ["citation_surge"], [C])] });
+    for (const c of await listCards(db)) await setCardStatus(db, c.id, "dismissed");
+    // A는 사실이 살아 있다(초안이 나온다) · B는 사라졌다 · C의 수집기는 이번에 실패했다
+    const s = await runSpotlight(db, {
+      now: NOW, onCollectorFailure: () => {},
+      collectors: [fixed("lib", ["concept_merge"], [A]), broken("world", ["citation_surge"])],
+    });
+    expect(s).toMatchObject({ kept: 0, expired: 1 });
+    const status = Object.fromEntries((await listCards(db, { statuses: ["active", "expired", "dismissed"] })).map((c) => [c.key, c.status]));
+    expect(status).toEqual({ [A.key]: "dismissed", [B.key]: "expired", [C.key]: "dismissed" });
+  });
+
+  it("숨긴 카드의 사실이 만료 문턱 아래로 늙으면(초안은 나와도 거르기에서 빠진다) 닫는다", async () => {
+    const db = await createTestDb();
+    const fresh = draft("citation_surge:c:1", "citation_surge");
+    await runSpotlight(db, { now: NOW, collectors: [fixed("world", ["citation_surge"], [fresh])] });
+    const [c] = await listCards(db);
+    await setCardStatus(db, c.id, "dismissed");
+    const old = { ...fresh, occurredAt: new Date(NOW.getTime() - 60 * 24 * HOUR) };
+    await runSpotlight(db, { now: NOW, collectors: [fixed("world", ["citation_surge"], [old])] });
+    expect((await listCards(db, { statuses: ["expired"] })).map((x) => x.key)).toEqual([fresh.key]);
+  });
+
+  it(`회차 끝에 EXPIRED_KEEP_DAYS(${EXPIRED_KEEP_DAYS}일) 넘게 닫혀 있던 expired 행을 지운다 — 그보다 최근 것은 남는다`, async () => {
+    expect(EXPIRED_KEEP_DAYS).toBe(30);
+    const db = await createTestDb();
+    const DAY = 24 * HOUR;
+    const base = { family: "library" as const, factors: { kind: 1, magnitude: 1, rarity: 1, distance: 1, verify: 1 }, baseScore: 1 };
+    await upsertCards(db, [
+      { ...draft("concept_merge:old:1", "concept_merge"), ...base },
+      { ...draft("concept_merge:recent:1", "concept_merge"), ...base },
+    ], NOW);
+    await expireMissing(db, ["concept_merge:recent:1"], ["concept_merge"], new Date(NOW.getTime() - (EXPIRED_KEEP_DAYS + 1) * DAY));
+    await expireMissing(db, [], ["concept_merge"], new Date(NOW.getTime() - (EXPIRED_KEEP_DAYS - 1) * DAY));
+    const lines: string[] = [];
+    await runSpotlight(db, { now: NOW, collectors: [fixed("world", ["citation_surge"], [])], log: (l) => lines.push(l) });
+    expect((await listCards(db, { statuses: ["active", "expired", "dismissed"] })).map((c) => c.key)).toEqual(["concept_merge:recent:1"]);
+    expect(lines).toEqual([`스포트라이트 만료 카드 1장 정리(${EXPIRED_KEEP_DAYS}일 경과)`]); // 요약 counters가 아니라 로그 한 줄
+    lines.length = 0;
+    await runSpotlight(db, { now: NOW, collectors: [fixed("world", ["citation_surge"], [])], log: (l) => lines.push(l) });
+    expect(lines).toEqual([]); // 지울 것이 없으면 조용하다
   });
 
   it("수집기 전부가 회차의 같은 ctx 객체를 받는다(internalCites 메모가 ctx를 키로 한다)", async () => {

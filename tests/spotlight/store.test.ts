@@ -2,7 +2,8 @@
  * 스포트라이트 저장소(스펙 §2 표 3개 · 잡 spotlight의 저장 규칙) — PGlite.
  * - 0059가 표 3개를 만들고, text enum이 kinds.ts 정본과 같다
  * - upsertCards: 멱등(키 중복 없음) · 노출 칸(seen_count·last_seen_at·clicked_at)과 dismissed를 건드리지 않는다 · expired는 되살린다
- * - expireMissing: 넘긴 kinds 안의 active만 닫는다(실패한 수집기의 종류는 빠져 온다) · dismissed 유지
+ * - expireMissing: 넘긴 kinds 안의 active만 닫는다(실패한 수집기의 종류는 빠져 온다) · dismissed 유지(includeDismissed면 같이 닫는다)
+ * - purgeExpired: before보다 오래 닫혀 있던 expired 행만 지운다
  * - markSeen·markClicked·setCardStatus·getCard: 형식이 틀린 id는 DB에 묻지 않는다(uuid 캐스트 500 방지)
  * - bumpPref: ×0.5·×1.5 누적, 0.25~2.0 clamp · bumpVisit 누적 · resetRecords
  */
@@ -15,7 +16,7 @@ import type { ScoredDraft } from "@/spotlight/types";
 import { nextPref } from "@/spotlight/score";
 import {
   bumpPref, bumpVisit, clearPref, expireMissing, getCard, listCards, loadPrefs, loadVisits,
-  markClicked, markSeen, resetRecords, setCardStatus, upsertCards, visitKey,
+  markClicked, markSeen, purgeExpired, resetRecords, setCardStatus, upsertCards, visitKey,
 } from "@/spotlight/store";
 
 const T1 = new Date("2026-10-01T00:00:00Z");
@@ -140,6 +141,37 @@ describe("expireMissing", () => {
     expect(await byKey(db, "gap:b:1")).toMatchObject({ status: "expired", updatedAt: T2 });
     expect((await byKey(db, "citation_surge:c:1")).status).toBe("active");
     expect(await expireMissing(db, [], ["gap", "citation_surge"], T3)).toBe(2); // 이미 expired인 b는 다시 세지 않는다
+  });
+
+  it("includeDismissed — kinds 범위의 숨긴 카드도 keepKeys에 없으면 닫는다(숨김은 사실이 살아 있는 동안만 뜻이 있다)", async () => {
+    const db = await createTestDb();
+    await upsertCards(db, [
+      draft("gap:a:1", "gap"), draft("gap:b:1", "gap"), draft("gap:c:1", "gap"), draft("citation_surge:d:1", "citation_surge"),
+    ], T1);
+    for (const k of ["gap:a:1", "gap:b:1", "citation_surge:d:1"]) await setCardStatus(db, (await byKey(db, k)).id, "dismissed");
+    // 옵션 없이는 숨긴 카드를 건드리지 않는다(기본 동작 그대로)
+    expect(await expireMissing(db, ["gap:c:1"], ["gap"], T2)).toBe(0);
+    // a는 이번에도 나온 사실(keep) — 숨김 유지 · b는 사실이 사라졌다 — 닫힘 · d는 판정하지 않은 종류 — 숨김 유지
+    expect(await expireMissing(db, ["gap:a:1", "gap:c:1"], ["gap"], T2, { includeDismissed: true })).toBe(1);
+    expect((await byKey(db, "gap:a:1")).status).toBe("dismissed");
+    expect(await byKey(db, "gap:b:1")).toMatchObject({ status: "expired", updatedAt: T2 });
+    expect((await byKey(db, "gap:c:1")).status).toBe("active");
+    expect((await byKey(db, "citation_surge:d:1")).status).toBe("dismissed");
+  });
+});
+
+describe("purgeExpired", () => {
+  it("before보다 오래 닫힌 expired만 지운다 — 최근 expired·오래된 active·dismissed는 남는다 · 반환 = 지운 행 수", async () => {
+    const db = await createTestDb();
+    await upsertCards(db, [
+      draft("gap:old:1", "gap"), draft("gap:new:1", "gap"), draft("gap:live:1", "gap"), draft("gap:hid:1", "gap"),
+    ], T1);
+    await setCardStatus(db, (await byKey(db, "gap:hid:1")).id, "dismissed");
+    await expireMissing(db, ["gap:new:1", "gap:live:1"], ["gap"], T1); // old만 T1에 닫힌다
+    await expireMissing(db, ["gap:live:1"], ["gap"], T3); // new는 T3에 닫힌다
+    expect(await purgeExpired(db, T2)).toBe(1);
+    expect((await all(db)).map((c) => c.key).sort()).toEqual(["gap:hid:1", "gap:live:1", "gap:new:1"]);
+    expect(await purgeExpired(db, T2)).toBe(0);
   });
 });
 

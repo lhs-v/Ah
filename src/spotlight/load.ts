@@ -1,7 +1,8 @@
 /**
  * 스포트라이트 요청 시점 로더(스펙 §2 load · §4) — 홈·/spotlight·GET /api/spotlight/deck이 부르는 읽기 입구. 서버 전용(DB).
  *
- * 하는 일: 카드(active)·조절·방문 세 표를 한 번씩 읽어 → 방문으로 풀린 카드를 빼고(R47) → 요청 시 요인을 곱하고
+ * 하는 일: 카드(active)·조절·방문 세 표를 한 번씩(순차로) 읽어 → 만료 문턱 아래인 카드·방문으로 풀린 카드를 빼고(R47) →
+ * 요청 시 요인을 곱하고
  * (score.scoreLive) → 화면형(CardView — Date는 ISO, 문장은 조립 끝)을 만들고 → 덱(select.buildDeck)을 고른다. 홈의 서재 소식
  * 목록은 따로 고르지 않는다 — 목록 = 지금 도는 덱(SP9). 무거운 일(수집·기본 점수)은 잡이 이미 해 두었다 — 웹 요청은 표를 읽고 곱하기만 한다(SP3).
  * 난수는 인자로 받는다(rng) — 라우트·홈은 Math.random을, 테스트는 고정 수열을 넘긴다(덱 결정성).
@@ -18,7 +19,7 @@ import { MISSING_NAME } from "@/anchors/load";
 import { hueForPosition, RESIDUAL_ANCHOR } from "@/anchors/palette";
 import { FAMILY_GLYPH, KIND_META, type KindId } from "./kinds";
 import { listCards, loadPrefs, loadVisits, visitKey } from "./store";
-import { scoreLive } from "./score";
+import { isExpired, scoreLive } from "./score";
 import { buildDeck, dwellMs } from "./select";
 import { cardChars, cardText, type CardText } from "./text";
 import type { Card, CardView, ScoredCard } from "./types";
@@ -41,13 +42,19 @@ function visitsOf(c: Pick<Card, "subjectKind" | "subjectId">, visits: Map<string
 export type ScoredContext = { scored: ScoredCard[]; prefs: Map<KindId, number>; visits: Map<string, number> };
 
 /**
- * 세 표(카드 active · 조절 · 방문)를 한 번씩 읽어 활성 카드 전부(방문으로 풀린 것 제외 — R47)에 요청 시 요인을 곱한다.
+ * 세 표(카드 active · 조절 · 방문)를 한 번씩 읽어 활성 카드 전부에 요청 시 요인을 곱한다. 빼는 것 둘:
+ *   · 지금 시각으로 만료된 카드(score.isExpired — 잡의 만료와 같은 판정). 만료는 잡의 회차가 정본이지만, 데몬이 멈추거나
+ *     회차 사이(시간당 상한)에 문턱을 넘은 카드가 "지난 사실"로 홈에 뜨지 않게 요청 시점에도 거른다. 행은 그대로 둔다.
+ *   · 방문으로 풀린 카드(R47).
  * 순서는 listCards 그대로(기본 점수 → 키). 조절·방문도 함께 돌려준다 — 화면형(visited)·/spotlight(조절 현황·기록 수)가
  * 같은 표를 다시 읽지 않고 점수와 같은 스냅숏을 보게(덱과 목록이 어긋나지 않는 것과 같은 이유).
+ * 세 읽기는 순차다 — 웹 풀(max 8)에서 한 요청이 연결을 셋씩 잡지 않게(jobs/view.ts "병렬로 풀지 않는다"와 같은 관례).
  */
 export async function loadScoredWithContext(db: Db, now: Date): Promise<ScoredContext> {
-  const [cards, prefs, visits] = await Promise.all([listCards(db), loadPrefs(db), loadVisits(db)]);
-  const live = cards.filter((c) => !(RESOLVED_BY_VISIT.has(c.kind) && visitsOf(c, visits) > 0));
+  const cards = await listCards(db);
+  const prefs = await loadPrefs(db);
+  const visits = await loadVisits(db);
+  const live = cards.filter((c) => !isExpired(c.kind, c.occurredAt, now) && !(RESOLVED_BY_VISIT.has(c.kind) && visitsOf(c, visits) > 0));
   return { scored: scoreLive(live, { now, prefs, visits }), prefs, visits };
 }
 

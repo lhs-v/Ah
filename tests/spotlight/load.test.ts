@@ -7,6 +7,8 @@
  */
 import { describe, it, expect, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { seedMethodAnchor, seedTaskAnchor } from "../helpers/anchors";
 import { anchors } from "@/db/schema";
@@ -78,6 +80,29 @@ describe("loadScoredCards", () => {
     expect(scored.map((s) => s.id).sort()).toEqual([c.merge.id, c.surge.id, c.hub.id].sort());
     expect(scored.find((s) => s.id === c.merge.id)!.live.pref).toBe(0.5);
     expect(scored.find((s) => s.id === c.surge.id)!.live.pref).toBe(1);
+  });
+
+  it("요청 시점 만료 — 신선도가 만료 문턱 아래인 카드는 잡이 닫기 전에도 뺀다(데몬이 멈춰도 지난 소식이 덱에 섞이지 않게)", async () => {
+    const db = await createTestDb();
+    const c = await seedFour(db);
+    const DAY = 86_400_000;
+    // 바깥 변화(반감기 3일) 30일 전 = 0.5^10 < 0.02 → 만료 · 2일 전은 살아 있다 · 발견·내 기록은 늙지 않는다
+    const stale = draft("citation_surge", { title: "Old News", from: 1, to: 9, citedInLibrary: 0 }, { occurredAt: new Date(NOW.getTime() - 30 * DAY) });
+    const recent = draft("citation_surge", { title: "Recent", from: 1, to: 9, citedInLibrary: 0 }, { occurredAt: new Date(NOW.getTime() - 2 * DAY) });
+    const oldGap = draft("gap", { title: "Old Gap", citedBy: 3 }, { subjectKind: "external", subjectId: null, occurredAt: new Date(NOW.getTime() - 300 * DAY) });
+    await upsertCards(db, [stale, recent, oldGap], NOW);
+    const keys = (await loadScoredCards(db, NOW)).map((s) => s.key);
+    expect(keys).not.toContain(stale.key);
+    expect(keys).toEqual(expect.arrayContaining([recent.key, oldGap.key, c.merge.key]));
+    const staleId = (await listCards(db)).find((x) => x.key === stale.key)!.id; // 행은 active 그대로 — 닫는 것은 잡이다
+    expect((await loadHomeSpotlight(db, NOW, rng())).deck.some((v) => v.id === staleId)).toBe(false);
+  });
+
+  it("세 표(카드·조절·방문)는 순차로 읽는다 — 웹 풀 직렬 관례(연결을 동시에 셋 잡지 않는다)", () => {
+    const src = readFileSync(path.join(process.cwd(), "src/spotlight/load.ts"), "utf8");
+    const fn = src.slice(src.indexOf("export async function loadScoredWithContext"), src.indexOf("export function recordCountsOf"));
+    expect(fn).not.toContain("Promise.all");
+    expect(fn).toContain("isExpired(");
   });
 
   it("R47 — 대상을 방문한 서재의 중심 논문·왜 보나 메모는 잡이 다시 돌기 전에도 뺀다(다른 종류는 방문해도 남는다)", async () => {

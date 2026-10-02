@@ -36,6 +36,7 @@ export const spotlightRunners: JobRunners = {
           failures.push({ name, reason });
           ctx.log(`스포트라이트 수집기 ${name}: ${reason}`); // 던진 실패(건너뜀)와 선언 밖 종류 버림(run.ts) 둘 다 이 길로 온다
         },
+        log: ctx.log, // 오래된 만료 행 정리(counters 밖)
       });
       const counters = spotlightCounters(s);
       const failed = s.failedCollectors.length;
