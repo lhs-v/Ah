@@ -6,5 +6,7 @@
 import type { Collector } from "./ctx";
 import { LIBRARY_COLLECTORS } from "./library";
 import { WORLD_COLLECTORS } from "./world";
+import { DISCOVERY_COLLECTORS } from "./discovery";
+import { MINE_COLLECTORS } from "./mine";
 
-export const COLLECTORS: Collector[] = [...LIBRARY_COLLECTORS, ...WORLD_COLLECTORS];
+export const COLLECTORS: Collector[] = [...LIBRARY_COLLECTORS, ...WORLD_COLLECTORS, ...DISCOVERY_COLLECTORS, ...MINE_COLLECTORS];
