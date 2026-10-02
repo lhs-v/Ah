@@ -91,6 +91,7 @@ describe("backLabel", () => {
     expect(backLabel("/benchmarks/aime-2024")).toBe("← Benchmarks");
     expect(backLabel("/review?paper=p1")).toBe("← Review");
     expect(backLabel("/status/jobs")).toBe("← Jobs"); // 두 세그먼트 목적지(감사 B5 리뷰) — "← Status"가 아니다
+    expect(backLabel("/concepts/proposals")).toBe("← Concept Proposals"); // 개념 제안 전용 화면 — "← Concepts"가 아니다
     expect(backLabel("/status")).toBe("← Status");
   });
 });

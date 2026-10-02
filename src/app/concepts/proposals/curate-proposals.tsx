@@ -6,12 +6,13 @@ import Link from "next/link";
 import { withFrom } from "@/app/nav-back";
 import type { ProposalRow } from "@/curate/proposals";
 import type { JobRunStatus } from "@/jobs/ids";
-import { doneStatusView } from "./labels";
+import { doneStatusView } from "@/app/status/jobs/labels";
 import { SEG_ON_BG } from "@/app/graph/panel-style";
 import { apiCall, serverError } from "@/app/api-call";
 
 /**
- * /status/jobs "큐레이터 제안" 덱(개념 층 §3.2·§5 · 실행 구조 리뉴얼 §6-4에서 /status로부터 이사) — 병합·개명은
+ * /concepts/proposals "개념 제안"(개념 층 §3.2·§5 · 실행 구조 리뉴얼 §6-4에서 /status → /status/jobs, 2026-10 사용자 결정으로
+ * 전용 화면 — 논문을 한 장씩 넘기는 운영 덱 순환과 성질이 달라 따로 본다) — 병합·개명은
  * 보통 **자동**이라 여기 안 뜬다(원장으로 되돌릴 수 있다). 분리·폐기는 손실이 커서 항상 사람이 누른다(K3).
  * 다만 병합·개명도 안전장치(`userTouched`·CWC끼리)에 걸리면 자동 적용 대신 여기로 **강등**된다(R1) — 그 행은
  * `guard`가 채워져 있고, 카드는 "왜 자동이 아니었나"를 그 값으로 말한다(R15 — evidence.guard가 사람이
@@ -112,22 +113,28 @@ export function CurateProposals(props: {
         <button type="button" onClick={curateNow} disabled={busy != null} style={{ ...btn(busy === "curate-now"), fontWeight: 600 }}>
           지금 큐레이션
         </button>
-        {lastRun && lastStatus && (
+        {lastRun && lastStatus ? (
           <span style={{ fontSize: 11, color: "var(--muted)" }}>
             마지막 {lastRun.when} · <span style={{ color: lastStatus.color }}>{lastStatus.label}</span> · {lastRun.summary}
           </span>
+        ) : (
+          <span style={{ fontSize: 11, color: "var(--muted)" }}>아직 큐레이션 회차가 없습니다</span>
         )}
       </div>
       {proposals.length === 0 ? (
-        <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>
-          제안 없음 — 병합·개명은 사람 손을 안 거치고 자동으로 적용됩니다(개념 페이지 &quot;변경 이력&quot;에서 되돌리기).
+        // 빈 상태(막다른 화면 금지 — nav-back 관례): 무엇이 여기 올라오는지 + 개념 목록으로 돌아가는 길.
+        <p style={{ fontSize: 13, color: "var(--muted)", margin: 0, lineHeight: 1.6 }}>
+          판단을 기다리는 제안이 없습니다. 큐레이터가 개념을 정리하다 자동으로 확정하지 못한 것 — 분리·폐기, 그리고 사용자가 손댄
+          개념이나 CWC 개념끼리라 안전장치에 걸린 병합·개명 — 이 여기 올라옵니다. 나머지 병합·개명은 자동으로 적용되고 개념 페이지
+          &quot;변경 이력&quot;에서 되돌릴 수 있습니다.{" "}
+          <Link href="/concepts" style={{ color: "var(--link)" }}>개념 목록으로 →</Link>
         </p>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           {proposals.map((p) => (
             <div key={p.revisionId} style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "0.6rem 0.8rem", display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 }}>
-              {/* 개념명 → 개념 페이지(audit A97 — 판단 전에 그 개념을 볼 길이 없었다). from은 잡 관리로 복귀. */}
-              <Link href={withFrom(`/concepts/${encodeURIComponent(p.methodSlug)}`, "/status/jobs")} style={{ flex: "0 0 auto", fontSize: 13, color: "var(--link)", textDecoration: "none" }}>{p.methodName}</Link>
+              {/* 개념명 → 개념 페이지(audit A97 — 판단 전에 그 개념을 볼 길이 없었다). from은 이 화면으로 복귀. */}
+              <Link href={withFrom(`/concepts/${encodeURIComponent(p.methodSlug)}`, "/concepts/proposals")} style={{ flex: "0 0 auto", fontSize: 13, color: "var(--link)", textDecoration: "none" }}>{p.methodName}</Link>
               <span style={{ flex: "0 0 auto", fontSize: 12, color: "var(--accent-gold)" }}>{ACTION_LABEL[p.action]}</span>
               <span style={{ flex: "1 1 auto", minWidth: 0, fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={p.reason ?? ""}>
                 {p.reason ?? ""}

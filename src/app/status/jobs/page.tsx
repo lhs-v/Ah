@@ -3,9 +3,8 @@ import { db } from "@/db/client";
 import { loadJobsState, loadRecentRunsByJob } from "@/jobs/view";
 import { loadLlmPolicy } from "@/jobs/policy";
 import { listProposals } from "@/curate/proposals";
-import { fmtAbs } from "@/app/format-time";
-import { backLabel } from "@/app/nav-back";
-import { tFull } from "@/app/terms";
+import { backLabel, withFrom } from "@/app/nav-back";
+import { tFull, tKo } from "@/app/terms";
 import { JOB_IDS, type JobId } from "@/jobs/ids";
 import type { RunView } from "@/jobs/view";
 import StatusStrip from "./status-strip";
@@ -13,13 +12,12 @@ import LlmPolicyCard from "./llm-policy-card";
 import JobsTable from "./jobs-table";
 import HistoryTable from "./history-table";
 import AutoRefresh from "./auto-refresh";
-import { CurateProposals } from "./curate-proposals";
 import { RECENT_PER_JOB, llmPatchOf } from "./labels";
 
 // 잡 관리(실행 구조 리뉴얼 §6) — 데몬이 돌리는 잡 13개(LLM 7 + 수확 6 · judge 은퇴 전 14)를 한 페이지에서 본다·켠다·당긴다.
-// 구 /status가 한 화면에 겹쳐 두던 정책 카드·수동 실행 버튼·큐레이터 제안이 여기로 모였다(/status는
-// "잘 돌고 있나"만). 데이터는 서버 로더를 **직접** 부른다(GET /api/jobs/state와 같은 로더 — HTTP를 한 번 더
-// 타지 않는다). 30초마다 auto-refresh가 이 서버 컴포넌트를 다시 읽는다.
+// 구 /status가 한 화면에 겹쳐 두던 정책 카드·수동 실행 버튼이 여기로 모였다(/status는 "잘 돌고 있나"만).
+// 큐레이터 제안 카드는 2026-10 전용 화면(/concepts/proposals)으로 다시 이사했다 — 여기는 건수 한 줄과 링크만.
+// 데이터는 서버 로더를 **직접** 부른다(GET /api/jobs/state와 같은 로더 — HTTP를 한 번 더 타지 않는다). 30초마다 auto-refresh가 이 서버 컴포넌트를 다시 읽는다.
 export const dynamic = "force-dynamic";
 
 export default async function JobsPage() {
@@ -34,7 +32,6 @@ export default async function JobsPage() {
   // (R23 — 자체 변환·자체 맵 로더를 두지 않는다. run-lines.ts는 없다). 직렬 for…of(수정 라운드 1 — 위와 같은 풀 규율).
   const recentByJob = {} as Record<JobId, RunView[]>;
   for (const id of JOB_IDS) recentByJob[id] = await loadRecentRunsByJob(db, id, RECENT_PER_JOB);
-  const curate = state.jobs.find((j) => j.id === "curate");
   const heading: React.CSSProperties = { fontSize: 15, fontWeight: 600, marginBottom: 8 };
 
   return (
@@ -66,20 +63,15 @@ export default async function JobsPage() {
         <JobsTable jobs={state.jobs} recentByJob={recentByJob} now={now} />
       </section>
 
-      {/* 큐레이터 제안(개념 층 §3.2·§5) — 사람이 비워야 하는 덱이라 잡 표 바로 아래(curate 잡의 결과물).
-          id="curate": /status 대기열 카드의 딥링크 목적지(audit A97). */}
-      <section id="curate">
-        <h2 style={heading}>
-          큐레이터 제안{" "}
-          <span style={{ color: proposals.length > 0 ? "var(--accent-gold)" : "var(--ok)" }}>{proposals.length}</span>
-        </h2>
-        <CurateProposals
-          // 화면이 쓰는 칸만 내린다(ProposalCard) — after jsonb 전문은 RSC 페이로드에 싣지 않는다.
-          proposals={proposals.map((p) => ({
-            revisionId: p.revisionId, methodName: p.methodName, methodSlug: p.methodSlug, action: p.action, reason: p.reason, guard: p.guard,
-          }))}
-          lastRun={curate?.last ? { when: fmtAbs(new Date(curate.last.at)), summary: curate.last.summary, status: curate.last.status } : null}
-        />
+      {/* 큐레이터 제안(개념 층 §3.2·§5) — curate 잡의 결과물이라 잡 표 바로 아래에 건수 한 줄. 카드는 전용 화면(/concepts/proposals).
+          id="curate": 옛 딥링크(#curate — audit A97)가 죽지 않게 앵커를 남긴다. */}
+      <section id="curate" style={{ fontSize: 13, color: "var(--muted)" }}>
+        큐레이터 제안{" "}
+        <span style={{ color: proposals.length > 0 ? "var(--accent-gold)" : "var(--ok)", fontWeight: 600 }}>{proposals.length}건</span>
+        {" "}
+        <Link href={withFrom("/concepts/proposals", "/status/jobs")} style={{ color: "var(--link)", textDecoration: "none" }}>
+          → {tKo("conceptProposals")}
+        </Link>
       </section>
 
       <section>

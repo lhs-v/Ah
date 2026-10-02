@@ -34,7 +34,7 @@ export type StatusQueue = {
   needsLlm: number; // signals.needsLlm && !llmJudged
   unrecognizedStyle: number; // 최근 rebuild가 보고한 형식 미인식 논문 수
   venueCandidates: number; // 정본 미연결 + 유의미 venue 문자열
-  curateProposals: number; // 큐레이터 제안(listProposals — /status/jobs#curate, audit A97)
+  curateProposals: number; // 큐레이터 제안(listProposals — /concepts/proposals, audit A97)
   gaps: number; // Citation Gaps 수집 후보 수(G-3 F — gaps의 정면 거처=/status)
   // 노트 큐는 두 갈래다(합치지 않는다 — 소진 수단도 의미도 다르다). 이름을 A/B로 대칭시킨 이유:
   // 한쪽만 `notesPending`이면 나중에 어느 pass인지 헷갈려 다시 합쳐지는 압력이 생긴다.
@@ -91,8 +91,9 @@ export type OpsQueueCounts = {
   inbox: number;     // 여정에 남은 논문 수 → /inbox
   venue: number;     // 정본 미연결 후보 → /venues/confirm (뱃지 합산 제외)
   // 큐레이터 제안(audit A97) — 사람이 [적용]/[무시]로 비워야 하는 덱인데 뱃지·대기열 어디에도 없었다.
-  // 계산은 /status/jobs 카드와 같은 listProposals 한 벌(묵은 제안 여과까지 같다 — 화면과 숫자가 갈리지 않게).
-  curate: number;    // → /status/jobs#curate (뱃지 합산 포함)
+  // 계산은 /concepts/proposals 화면과 같은 listProposals 한 벌(묵은 제안 여과까지 같다 — 화면과 숫자가 갈리지 않게).
+  // 덱 순환(queue-cycle)에는 넣지 않는다 — 덱 빈 상태가 "따로 볼 것" 별도 줄로 말한다(ops-next-queue).
+  curate: number;    // → /concepts/proposals (뱃지 합산 포함)
 };
 
 /** 덱 잔량 — layout(nav 뱃지)·status·덱 순환 링크가 재사용(계산 이중화 금지). */

@@ -175,8 +175,10 @@ export async function GET(req?: Request) {
     { label: t("inbox"), href: "/inbox", keywords: "inbox 인박스 분류 트리아지" },
     { label: t("venueConfirm"), href: "/venues/confirm", keywords: "venues confirm 출처 확정 게재처 정본" },
     { label: t("status"), href: "/status", keywords: "status 상태 운영 상태 자동화 작업 신선도 스케줄 job 러너" },
-    // audit A96: 잡 관리(켜기·상한·[지금 실행]·큐레이터 제안)는 /status 안 링크로만 닿았다.
-    { label: t("jobs"), href: "/status/jobs", keywords: "jobs job 잡 관리 데몬 상한 지금 실행 큐레이터 제안 curate llm 정책" },
+    // audit A96: 잡 관리(켜기·상한·[지금 실행])는 /status 안 링크로만 닿았다.
+    { label: t("jobs"), href: "/status/jobs", keywords: "jobs job 잡 관리 데몬 상한 지금 실행 curate llm 정책" },
+    // 큐레이터 제안 전용 화면(2026-10 — 잡 관리에서 이사). "큐레이터 제안" 옛 이름도 검색 별칭으로 남긴다.
+    { label: t("conceptProposals"), href: "/concepts/proposals", keywords: "concept proposals 개념 제안 큐레이터 제안 curate 병합 폐기 분리 개명" },
     { label: t("review"), href: "/review", keywords: "review 리뷰 기억 회수 하이라이트 메모 복습" },
     // 앵커 공간: 앵커 관리(순서·색·승격 미리보기) — 레일·지도 범례 링크 말고도 ⌘K에서 바로.
     { label: t("anchors"), href: "/anchors", keywords: "anchors anchor 앵커 관리 축 순서 색 승격 미리보기" },

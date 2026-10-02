@@ -10,6 +10,7 @@
  * ② /status 축소(§6 끝): 정책 카드·수동 실행·제안 카드가 빠지고 "잡 관리 →" 링크가 선다. 구 CLI `--stage`
  *    안내도 없다(T10 트립와이어 선행).
  * ③ 제안 카드 이사: 옛 경로 파일 없음 · 새 파일은 run:curate 라우트를 부르고 구 curate-now를 안 부른다.
+ *    (2차 이사 — /status/jobs → /concepts/proposals 전용 화면: tests/home/concept-proposals-structure.test.tsx.)
  * ④ 잡 관리 page.tsx는 서버 컴포넌트(로더 직접 호출)다.
  * (한계: `import "x";` 부수효과 import는 보지 않는다 — 이 폴더에는 없다.)
  */
@@ -51,8 +52,8 @@ const isClient = (f: string) => fs.readFileSync(path.join(DIR, f), "utf8").trimS
 const CHECKED = new Set([...files.filter(isClient), "labels.ts"]);
 
 describe("클라 번들 규율", () => {
-  it("검사 대상이 실제로 있다(클라 6 + labels)", () => {
-    for (const f of ["status-strip.tsx", "llm-policy-card.tsx", "job-row.tsx", "history-table.tsx", "auto-refresh.tsx", "curate-proposals.tsx", "labels.ts"]) {
+  it("검사 대상이 실제로 있다(클라 5 + labels — 제안 카드는 /concepts/proposals로 이사, 그쪽 규율은 concept-proposals-structure)", () => {
+    for (const f of ["status-strip.tsx", "llm-policy-card.tsx", "job-row.tsx", "history-table.tsx", "auto-refresh.tsx", "labels.ts"]) {
       expect(CHECKED.has(f)).toBe(true);
     }
     expect(CHECKED.has("page.tsx")).toBe(false);
@@ -103,7 +104,7 @@ describe("/status 축소", () => {
 describe("큐레이터 제안 카드 이사", () => {
   it("옛 경로 파일이 없고, 새 파일은 run:curate 라우트를 부른다", () => {
     expect(fs.existsSync(path.join(ROOT, "src/app/status/curate-proposals.tsx"))).toBe(false);
-    const src = read("src/app/status/jobs/curate-proposals.tsx");
+    const src = read("src/app/concepts/proposals/curate-proposals.tsx");
     expect(src).toContain("/api/jobs/curate/run");
     expect(src).not.toContain("/api/notes/curate-now");
   });

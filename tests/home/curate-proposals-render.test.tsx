@@ -1,7 +1,7 @@
 /**
- * /status/jobs "큐레이터 제안" 덱(개념 층 §3.2·§5 · 실행 구조 리뉴얼 §6-4에서 이사) 정적 렌더 — useRouter를 쓰므로 AppRouterContext
+ * /concepts/proposals "개념 제안"(개념 층 §3.2·§5 · 실행 구조 리뉴얼 §6-4 → 2026-10 전용 화면으로 이사) 정적 렌더 — useRouter를 쓰므로 AppRouterContext
  * 스텁(author-refresh-button-render와 같은 기법). fetch는 안 불린다(렌더만).
- *   ① 행마다 개념·동작·이유 ② [적용]·[무시] 두 버튼 ③ 0건이어도 버튼 블록은 남는다
+ *   ① 행마다 개념·동작·이유 ② [적용]·[무시] 두 버튼 ③ 0건이어도 버튼 블록은 남고, 빈 상태는 무엇이 올라오는지 + /concepts 링크
  *   ④ [지금 큐레이션] 문구는 "요청"이지 "완료"가 아니다(웹은 LLM을 안 부른다 — §7.8).
  *   ⑤ guard(R15) — 강등된 merge·rename 제안은 "왜 자동이 아니었나"를 말로 적는다: user_touched →
  *      "사용자가 손댄 개념이라 제안으로" / cwc_pair → "CWC 개념끼리라 제안으로". split·discard는
@@ -10,7 +10,7 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
-import { CurateProposals } from "@/app/status/jobs/curate-proposals";
+import { CurateProposals } from "@/app/concepts/proposals/curate-proposals";
 import type { ProposalRow } from "@/curate/proposals";
 import type { JobRunStatus } from "@/jobs/ids";
 import { STATUS_VOCAB } from "@/jobs/status-vocab";
@@ -43,14 +43,15 @@ describe("CurateProposals", () => {
     expect(html.match(/>무시</g) ?? []).toHaveLength(2);
   });
 
-  it("개념명은 개념 페이지 링크이고 잡 관리로 복귀처를 싣는다(audit A97)", () => {
+  it("개념명은 개념 페이지 링크이고 이 화면(/concepts/proposals)으로 복귀처를 싣는다(audit A97)", () => {
     const html = render([row(1, "discard", "Foo Bar", "논문 0편")]);
-    expect(html).toContain('href="/concepts/foo-bar?from=%2Fstatus%2Fjobs"');
+    expect(html).toContain('href="/concepts/foo-bar?from=%2Fconcepts%2Fproposals"');
   });
 
-  it("0건이면 '제안 없음'을 명시한다 — '기능 없음'과 구분(처리 실패 블록 관례)", () => {
+  it("0건이면 '판단을 기다리는 제안이 없다'를 명시한다 — '기능 없음'과 구분(처리 실패 블록 관례) · 막다른 화면이 아니다", () => {
     const html = render([]);
-    expect(html).toContain("제안 없음");
+    expect(html).toContain("판단을 기다리는 제안이 없습니다");
+    expect(html).toContain('href="/concepts"');
     expect(html).not.toContain(">적용<");
   });
 
