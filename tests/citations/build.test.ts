@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { buildCitationsForCorpus, surnameFromName } from "@/citations/build";
+import { buildCitationsForCorpus, buildCitationsForPaper, surnameFromName } from "@/citations/build";
 import { rebuildEdgesForPaper } from "@/graph/edges";
 import { loadGraph2 } from "@/graph/query2";
 import { papers, citations, citationMentions, paperReferences, authors, paperAuthors, edges } from "@/db/schema";
@@ -631,5 +631,147 @@ describe("회귀 — arXiv YYMM 백필 → citing 쌍 생성 (pub null 유실 �
       and(eq(citations.citingId, BERT_ID), eq(citations.citedId, ATTN_ID))
     );
     expect(rows).toHaveLength(0); // 버그 재현: 백필 없이는 쌍이 없다
+  });
+});
+
+// ── 증분: 인입 graph 단계가 그 논문이 낀 쌍만 계산한다(코퍼스 빌더와 같은 결과 — build.ts 머리주석 계약) ──
+describe("buildCitationsForPaper — 그 논문이 낀 쌍만 증분 계산", () => {
+  const C = "33333333-3333-3333-3333-333333333333"; // 구논문(2019) — B를 인용
+  const D = "44444444-4444-4444-4444-444444444444"; // 신논문(2021) — A를 인용
+  const P = "55555555-5555-5555-5555-555555555555"; // 무관 기존(2019) — Q를 인용(본문)
+  const Q = "66666666-6666-6666-6666-666666666666"; // 무관 기존(2016)
+  const R = "77777777-7777-7777-7777-777777777777"; // 무관 기존(2018) — R→Q 행만 심는다
+
+  const paperA = { id: A, title: "New LLM", publicationDate: "2020-06", arxivId: "2006.00001", status: "ready" as const, fullText: bodyA };
+  const paperB = { id: B, title: "Attention Is All You Need", publicationDate: "2017-06", arxivId: "1706.03762", status: "ready" as const };
+  const pairsOf = (rows: { citingId: string; citedId: string }[], id: string) =>
+    rows.filter((r) => r.citingId === id || r.citedId === id).map((r) => `${r.citingId}|${r.citedId}`).sort();
+
+  it("① 새 논문이 기존 논문을 인용하면 (new→old) 쌍이 생긴다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([paperB, paperA]);
+    const report = await buildCitationsForPaper(db, A);
+    expect(pairsOf(await db.select().from(citations), A)).toEqual([`${A}|${B}`]);
+    expect(report.auto).toBe(1);
+  });
+
+  it("② 기존 논문이 새 논문을 인용하면 (old→new) 쌍이 생긴다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([paperA, paperB]); // A(2020)가 서재에 먼저, B(2017)가 새로 들어온다
+    await buildCitationsForPaper(db, B);
+    const [row] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    expect(row).toMatchObject({ status: "auto", origin: "local", tier: "load" });
+    expect((await db.select().from(citationMentions).where(eq(citationMentions.citingId, A))).length).toBeGreaterThan(0);
+  });
+
+  it("③ 그 논문이 안 낀 쌍은 생기지도 지워지지도 않는다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      paperB, paperA,
+      { id: P, title: "Old Citing", publicationDate: "2019-01", status: "ready", fullText: "References\n[1] Q. Author. Old cited. arXiv:1601.00001, 2016." },
+      { id: Q, title: "Old Cited", publicationDate: "2016-01", arxivId: "1601.00001", status: "ready" },
+      { id: R, title: "Other Old", publicationDate: "2018-01", status: "ready" },
+    ]);
+    // 근거 없는 auto 행 — 코퍼스 빌더라면 스테일로 지울 쌍이다
+    await db.insert(citations).values({ citingId: R, citedId: Q, tier: "nominal", grade: 0, origin: "local", status: "auto", signals: {} });
+    const report = await buildCitationsForPaper(db, A);
+    const rows = await db.select().from(citations);
+    const untouched = rows.filter((r) => r.citingId !== A && r.citedId !== A).map((r) => `${r.citingId}|${r.citedId}`);
+    expect(untouched).toEqual([`${R}|${Q}`]); // P→Q는 안 생기고 R→Q는 안 지워진다
+    expect(report.removedStale).toBe(0);
+  });
+
+  it("③' 그 논문이 낀 auto 행이 재발견되지 않으면 스테일로 지운다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([paperB, paperA, { id: Q, title: "Old Cited", publicationDate: "2016-01", status: "ready" }]);
+    await db.insert(citations).values({ citingId: A, citedId: Q, tier: "nominal", grade: 0, origin: "local", status: "auto", signals: {} });
+    const report = await buildCitationsForPaper(db, A);
+    expect(pairsOf(await db.select().from(citations), A)).toEqual([`${A}|${B}`]);
+    expect(report.removedStale).toBe(1);
+  });
+
+  it("④ approved 쌍은 판정이 그대로 남는다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([paperB, paperA]);
+    await buildCitationsForPaper(db, A);
+    const decidedAt = new Date("2026-10-01T00:00:00Z");
+    await db.update(citations).set({ status: "approved", decidedAt }).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    await buildCitationsForPaper(db, A);
+    const [row] = await db.select().from(citations).where(and(eq(citations.citingId, A), eq(citations.citedId, B)));
+    expect(row.status).toBe("approved");
+    expect(row.decidedAt?.getTime()).toBe(decidedAt.getTime());
+  });
+
+  it("⑤ 두 번 불러도 같다(idempotent)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([paperB, paperA]);
+    await buildCitationsForPaper(db, A);
+    const snap = async () => ({
+      rows: (await db.select().from(citations)).map((r) => ({ ...r, createdAt: undefined, updatedAt: undefined })),
+      mentions: (await db.select().from(citationMentions)).length,
+    });
+    const first = await snap();
+    const r2 = await buildCitationsForPaper(db, A);
+    expect(await snap()).toEqual(first);
+    expect(r2.tierChanged + r2.gradeChanged).toBe(0);
+  });
+
+  it("⑥ 같은 시드에서 코퍼스 빌더와 그 논문이 낀 쌍이 같다(tier·grade·멘션 수·삼각형)", async () => {
+    // A가 B·C를 인용하고 C가 B를 인용 — A→B는 삼각형(A→C→B)으로 함의되므로 증분이 기존 행(C→B)을 써야 맞는다.
+    // D(2021)는 A를 인용 — (b) 다른 논문 × 그 논문 키 경로.
+    const bodyA3 = [
+      "1 Introduction",
+      "Prior art [2] exists.",
+      "3 Method",
+      "We adopt the attention of [1]. We extend [2].",
+      "References",
+      "[1] A. Vaswani et al. Attention is all you need. arXiv:1706.03762, 2017.",
+      "[2] C. Author. Old method. arXiv:1901.00001, 2019.",
+    ].join("\n");
+    const old = [
+      paperB,
+      { id: C, title: "Old Method", publicationDate: "2019-01", arxivId: "1901.00001", status: "ready" as const,
+        fullText: "3 Method\nWe use [1].\nReferences\n[1] A. Vaswani et al. Attention is all you need. arXiv:1706.03762, 2017." },
+      { id: D, title: "Later Work", publicationDate: "2021-03", status: "ready" as const,
+        fullText: "3 Method\nBuilding on [1].\nReferences\n[1] N. Author. New LLM. arXiv:2006.00001, 2020." },
+    ];
+    const fresh = { ...paperA, fullText: bodyA3 };
+    const view = async (db: Awaited<ReturnType<typeof createTestDb>>) => {
+      const rows = (await db.select().from(citations)).filter((r) => r.citingId === A || r.citedId === A);
+      const mentions = await db.select().from(citationMentions);
+      return rows
+        .map((r) => {
+          const n = mentions.filter((m) => m.citingId === r.citingId && m.citedId === r.citedId).length;
+          const tri = (r.signals as Record<string, unknown>).triangleImplied;
+          return `${r.citingId}|${r.citedId}|${r.tier}|${r.grade}|${r.status}|${r.origin}|m${n}|t${tri}`;
+        })
+        .sort();
+    };
+
+    const corpusDb = await createTestDb();
+    await corpusDb.insert(papers).values([...old, fresh]);
+    await buildCitationsForCorpus(corpusDb);
+
+    const incDb = await createTestDb();
+    await incDb.insert(papers).values(old);
+    await buildCitationsForCorpus(incDb); // 서재의 직전 재구축 상태(C→B)
+    await incDb.insert(papers).values(fresh);
+    await buildCitationsForPaper(incDb, A);
+
+    const expected = await view(corpusDb);
+    expect(expected).toHaveLength(3); // A→B · A→C · D→A
+    expect(expected.find((s) => s.startsWith(`${A}|${B}|`))).toContain("|ttrue");
+    expect(await view(incDb)).toEqual(expected);
+  });
+
+  it("⑦ 없는 논문이면 빈 보고서로 돌아온다(던지지 않는다)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([paperB]);
+    const report = await buildCitationsForPaper(db, A);
+    expect(report).toEqual({
+      auto: 0, pending: 0, skippedSameMonth: 0, s2Only: 0, removedStale: 0,
+      tierChanged: 0, gradeChanged: 0, zeroMentionPairs: 0, unrecognizedStyle: [],
+    });
+    expect(await db.select().from(citations)).toHaveLength(0);
   });
 });

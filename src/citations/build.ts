@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { papers, paperReferences, citations, citationMentions, paperAuthors, authors } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { monthValue } from "@/graph/query2";
@@ -27,17 +27,83 @@ export type BuildReport = {
 // 성 도출은 surname.ts로 이사(2026-09-24 마커 후속 ①) — 소비처 호환 재수출.
 export { surnameFromName } from "./surname";
 
+const emptyReport = (): BuildReport => ({
+  auto: 0, pending: 0, skippedSameMonth: 0, s2Only: 0, removedStale: 0,
+  tierChanged: 0, gradeChanged: 0, zeroMentionPairs: 0, unrecognizedStyle: [],
+});
+
+type MetaRow = { id: string; title: string | null; arxivId: string | null; s2Id: string | null; pub: string | null };
+type CitingRow = { id: string; fullText: string | null };
+
+/** 코퍼스 전체로 한 번 만드는 전처리 — 코퍼스·증분 두 진입점이 공유한다(+1 연도 창 차단 색인·S2 신호 맵은
+ * 코퍼스 전체가 있어야 맞아서, 증분도 전처리만은 전량으로 만든다). */
+type BuildContext = {
+  rows: MetaRow[];
+  keys: CorpusPaperKey[];
+  tOf: Map<string, number | null>;
+  surnameYearSet: Set<string>;
+  s2Signal: Map<string, { intents: string[]; influential: boolean }>;
+};
+
+// 1패스 산출: 신원 확정(로컬 탐지 ∪ S2 매칭) + 멘션
+type Found = {
+  citing: string; cited: string; origin: "local" | "s2" | "both"; certainty: "certain" | "probable";
+  matchKey: string; mentions: Mention[]; excerpt?: string;
+  // 3층 퍼지 매칭 근거(07-18 경로 A 대조 UI) — 성·연도·제목 토큰 비율을 승인 화면에 그대로.
+  matchEvidence?: { surname: string; year: number; titleTokensHit: number; titleTokensTotal: number };
+};
+
 /** 코퍼스 전 쌍 인용 재구축 (§2.8). LLM 0콜·S2 0콜(신호는 저장분 사용).
  * idempotent: approved/rejected는 신원 불변(사용자 판정 존중), auto/pending은 신호·티어 갱신. */
 export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
   const rows = await db
     .select({ id: papers.id, title: papers.title, arxivId: papers.arxivId, s2Id: papers.s2Id, pub: papers.publicationDate, fullText: papers.fullText })
     .from(papers);
-  const report: BuildReport = {
-    auto: 0, pending: 0, skippedSameMonth: 0, s2Only: 0, removedStale: 0,
-    tierChanged: 0, gradeChanged: 0, zeroMentionPairs: 0, unrecognizedStyle: [],
-  };
+  const report = emptyReport();
+  const ctx = await loadContext(db, rows);
+  const found = rows.flatMap((citing) => buildPairsForCiting(ctx, citing, ctx.keys, report));
+  await applyFound(db, ctx, found, report, null);
+  return report;
+}
 
+/** 한 논문 증분 인용 계산(인입 체인 graph 단계). 계약: 코퍼스 빌더(buildCitationsForCorpus)와 같은 결과를
+ * **그 논문이 낀 쌍에 한해** 낸다 — (a) 그 논문 × 코퍼스 전 키, (b) 다른 모든 논문 × 그 논문 키. 탐지·멘션·티어·
+ * 판정 존중·스테일 규칙은 같은 함수(buildPairsForCiting·applyFound)를 타고, 스테일 정리는 그 논문이 낀 쌍에만
+ * 적용한다(다른 쌍은 쓰지도 지우지도 않는다). 삼각형(triangleImplied)은 이번 쌍 ∪ 기존 citations 행(그 논문이
+ * 안 낀 쌍)으로 잰다 — 다른 쌍을 다시 탐지하지 않으므로 직전 재구축 결과가 그 자리를 대신한다. 이 논문이 들어와
+ * 바뀔 수 있는 남의 쌍의 삼각형·s2 재수확으로 바뀐 참고문헌·탐지 규칙 변경은 전체 재구축(rebuild 잡)이 받는다.
+ * 보고서 지표(zeroMentionPairs·unrecognizedStyle 등)는 그 논문 분만 센다. 논문이 없으면(삭제 경합) 빈 보고서. */
+export async function buildCitationsForPaper(db: Db, paperId: string): Promise<BuildReport> {
+  const report = emptyReport();
+  const rows = await db
+    .select({ id: papers.id, title: papers.title, arxivId: papers.arxivId, s2Id: papers.s2Id, pub: papers.publicationDate })
+    .from(papers);
+  if (!rows.some((r) => r.id === paperId)) return report;
+  const ctx = await loadContext(db, rows);
+  const selfKey = ctx.keys.find((k) => k.id === paperId)!;
+  // (b)의 인용자 후보는 시간 게이트를 통과할 수 있는 논문만(tC ≥ tN — 동월은 skippedSameMonth 집계용).
+  // 나머지는 buildPairsForCiting 안 게이트에서 어차피 0쌍이라, 본문 로드·전처리만 아낀다(결과 불변).
+  const tN = ctx.tOf.get(paperId);
+  const others = tN == null ? [] : rows.filter((r) => {
+    if (r.id === paperId) return false;
+    const tC = ctx.tOf.get(r.id);
+    return tC != null && tC >= tN;
+  }).map((r) => r.id);
+  const texts = await db
+    .select({ id: papers.id, fullText: papers.fullText })
+    .from(papers)
+    .where(inArray(papers.id, [paperId, ...others]));
+  const self = texts.find((t) => t.id === paperId);
+  if (!self) return report; // 두 조회 사이 삭제 경합
+  const found = [
+    ...buildPairsForCiting(ctx, self, ctx.keys, report),
+    ...texts.filter((t) => t.id !== paperId).flatMap((citing) => buildPairsForCiting(ctx, citing, [selfKey], report)),
+  ];
+  await applyFound(db, ctx, found, report, paperId);
+  return report;
+}
+
+async function loadContext(db: Db, rows: MetaRow[]): Promise<BuildContext> {
   // 1저자 성: paper_authors position=0 — 한 번에 로드
   const fa = await db
     .select({ paperId: paperAuthors.paperId, name: authors.name })
@@ -71,81 +137,87 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
     // W1-E24: 단수 intent 폴백 제거 — intents(배열)가 단일 원천(이행 완료).
     s2Signal.set(`${r.paperId}|${cited}`, { intents: r.intents ?? [], influential: r.isInfluential ?? false });
   }
+  return { rows, keys, tOf, surnameYearSet, s2Signal };
+}
 
-  // 1패스: 신원 확정(로컬 탐지 ∪ S2 매칭) + 멘션 수집
-  type Found = {
-    citing: string; cited: string; origin: "local" | "s2" | "both"; certainty: "certain" | "probable";
-    matchKey: string; mentions: Mention[]; excerpt?: string;
-    // 3층 퍼지 매칭 근거(07-18 경로 A 대조 UI) — 성·연도·제목 토큰 비율을 승인 화면에 그대로.
-    matchEvidence?: { surname: string; year: number; titleTokensHit: number; titleTokensTotal: number };
-  };
+/** 1패스: citing 한 편 × 주어진 keys — 신원 확정(로컬 탐지 ∪ S2 매칭) + 멘션 수집.
+ * 코퍼스(keys 전부)·증분(그 논문 키 하나) 두 진입점이 같은 이 코드를 탄다. */
+function buildPairsForCiting(ctx: BuildContext, citing: CitingRow, keys: CorpusPaperKey[], report: BuildReport): Found[] {
+  const { tOf, surnameYearSet, s2Signal } = ctx;
   const found: Found[] = [];
-  for (const citing of rows) {
-    const t = citing.fullText ?? "";
-    const refStart = t ? locateReferences(t) : null;
-    const refsText = refStart != null ? t.slice(refStart) : "";
-    const bodyText = refStart != null ? t.slice(0, refStart) : t;
-    const map = buildSectionMap(bodyText);
-    const profile = profileCiting(bodyText, refsText); // 스타일 프로파일 — citing당 1회(§8 R5)
-    // refsFp 1회 선계산 주입 (인계 2 — detect가 3번째 인자 소비, 내심 반복 정규화 제거). 지문→raw 위치 표도 같이(2026-09-24 —
-    // 제목 매칭의 raw 위치가 항목 발췌·선두 저자 토큰의 앵커다. 쌍마다 만들면 서지 길이 × 쌍 수).
-    const refsFp = refsText ? normalizeFingerprint(refsText) : "";
-    const refsMap = refsText ? fingerprintIndexMap(refsText) : [];
-    const tC = tOf.get(citing.id);
-    for (const key of keys) {
-      // self-pair 불가 — key.id===citing.id 스킵 + 아래 시간 게이트가 차단, tier의 triangle이 이를 전제
-      if (key.id === citing.id) continue;
-      const tD = tOf.get(key.id);
-      // 방향 원칙: 인용자(신) > 피인용(구). 동월·무날짜는 제외 (§2.1)
-      if (tC == null || tD == null || tC <= tD) {
-        if (tC != null && tD != null && tC === tD && refsText && detectCitation(key, refsText, refsFp, refsMap).hit) report.skippedSameMonth++;
-        continue;
-      }
-      const local = refsText ? detectCitation(key, refsText, refsFp, refsMap) : ({ hit: false } as const);
-      const s2 = s2Signal.has(`${citing.id}|${key.id}`);
-      if (!local.hit && !s2) continue;
-      // 멘션(§8 v2): v1의 배타 분기(번호 성공 시 저자-연도 도달 불가 — Cosmos 전멸) 폐지 —
-      // 프로파일이 고른 후보 마커 집합의 합집합으로 수집한다.
-      // s2-origin 쌍도 수집(TÜLU 실측: 로컬 전멸·s2 14쌍이 멘션 0으로 남던 사각) — 단
-      // refs 분리 성공(refStart)일 때만: 미분리 본문은 서지 항목이 문장으로 새는 과탐 경로다.
-      let mentions: Mention[] = [];
-      if (bodyText && refStart != null && (local.hit || s2)) {
-        // 항목의 선두 저자 토큰(2026-09-24 마커 후속 ①) — 이 논문이 본문에서 부르는 이름. DB 1저자 성과 다를 때만 후보가 는다.
-        // **신원이 certain일 때만**: probable(퍼지·짧은 제목) 항목은 아직 그 논문이 아닐 수 있어, 거기서 뽑은 성("Yang (2024)")으로
-        // 언급을 세면 오매칭 쌍이 가짜 언급 10개를 얻는다(Cosmos→SAM 실측). 사람이 승인하면 다음 재구축이 certain으로 읽는다.
-        const entryAt = local.hit && local.certainty === "certain" ? local.at : undefined;
-        const altSurname = entryAt != null ? entryLeadSurname(entryExcerpt(refsText, entryAt)) : null;
-        const markers = buildMarkersFor(profile, refsText, {
-          titleFp: normalizeFingerprint(key.title),
-          surname: key.firstAuthorSurname,
-          altSurname,
-          year: key.year,
-          blockPlusOne:
-            key.firstAuthorSurname != null && key.year != null &&
-            surnameYearSet.has(`${key.firstAuthorSurname}|${key.year + 1}`),
-        });
-        if (markers.length > 0) mentions = collectMentions(bodyText, map, markers, { maxRefNumber: profile.maxRefNumber });
-      }
-      // 제안 큐 증거(§2.2): detect가 준 매칭 성 위치(local.at) 기준 — 항목 경계 발췌(07-18 사용자:
-      // 고정 창이 이웃 항목 [73]·[74]를 같이 보여줘 혼란). 번호 토큰 포함 절단은 entryExcerpt가 담당.
-      let excerpt: string | undefined;
-      if (local.hit && local.certainty === "probable" && refsText && local.at != null) {
-        excerpt = entryExcerpt(refsText, local.at);
-      }
-      found.push({
-        citing: citing.id, cited: key.id,
-        origin: local.hit && s2 ? "both" : local.hit ? "local" : "s2",
-        // 07-18 그룹 7(b): 로컬 퍼지라도 S2가 같은 쌍을 ID로 독립 해소했으면 신원은 교차 확인됨 —
-        // certain 승격(사람 큐 불필요). S2-only는 원래 ID 기반 certain.
-        certainty: local.hit ? (local.certainty === "probable" && s2 ? "certain" : local.certainty) : "certain",
-        matchKey: local.hit ? local.key : "s2",
-        mentions,
-        excerpt,
-        matchEvidence: local.hit && local.key === "fuzzy" ? local.evidence : undefined,
-      });
-      if (!local.hit && s2) report.s2Only++;
+  const t = citing.fullText ?? "";
+  const refStart = t ? locateReferences(t) : null;
+  const refsText = refStart != null ? t.slice(refStart) : "";
+  const bodyText = refStart != null ? t.slice(0, refStart) : t;
+  const map = buildSectionMap(bodyText);
+  const profile = profileCiting(bodyText, refsText); // 스타일 프로파일 — citing당 1회(§8 R5)
+  // refsFp 1회 선계산 주입 (인계 2 — detect가 3번째 인자 소비, 내심 반복 정규화 제거). 지문→raw 위치 표도 같이(2026-09-24 —
+  // 제목 매칭의 raw 위치가 항목 발췌·선두 저자 토큰의 앵커다. 쌍마다 만들면 서지 길이 × 쌍 수).
+  const refsFp = refsText ? normalizeFingerprint(refsText) : "";
+  const refsMap = refsText ? fingerprintIndexMap(refsText) : [];
+  const tC = tOf.get(citing.id);
+  for (const key of keys) {
+    // self-pair 불가 — key.id===citing.id 스킵 + 아래 시간 게이트가 차단, tier의 triangle이 이를 전제
+    if (key.id === citing.id) continue;
+    const tD = tOf.get(key.id);
+    // 방향 원칙: 인용자(신) > 피인용(구). 동월·무날짜는 제외 (§2.1)
+    if (tC == null || tD == null || tC <= tD) {
+      if (tC != null && tD != null && tC === tD && refsText && detectCitation(key, refsText, refsFp, refsMap).hit) report.skippedSameMonth++;
+      continue;
     }
+    const local = refsText ? detectCitation(key, refsText, refsFp, refsMap) : ({ hit: false } as const);
+    const s2 = s2Signal.has(`${citing.id}|${key.id}`);
+    if (!local.hit && !s2) continue;
+    // 멘션(§8 v2): v1의 배타 분기(번호 성공 시 저자-연도 도달 불가 — Cosmos 전멸) 폐지 —
+    // 프로파일이 고른 후보 마커 집합의 합집합으로 수집한다.
+    // s2-origin 쌍도 수집(TÜLU 실측: 로컬 전멸·s2 14쌍이 멘션 0으로 남던 사각) — 단
+    // refs 분리 성공(refStart)일 때만: 미분리 본문은 서지 항목이 문장으로 새는 과탐 경로다.
+    let mentions: Mention[] = [];
+    if (bodyText && refStart != null && (local.hit || s2)) {
+      // 항목의 선두 저자 토큰(2026-09-24 마커 후속 ①) — 이 논문이 본문에서 부르는 이름. DB 1저자 성과 다를 때만 후보가 는다.
+      // **신원이 certain일 때만**: probable(퍼지·짧은 제목) 항목은 아직 그 논문이 아닐 수 있어, 거기서 뽑은 성("Yang (2024)")으로
+      // 언급을 세면 오매칭 쌍이 가짜 언급 10개를 얻는다(Cosmos→SAM 실측). 사람이 승인하면 다음 재구축이 certain으로 읽는다.
+      const entryAt = local.hit && local.certainty === "certain" ? local.at : undefined;
+      const altSurname = entryAt != null ? entryLeadSurname(entryExcerpt(refsText, entryAt)) : null;
+      const markers = buildMarkersFor(profile, refsText, {
+        titleFp: normalizeFingerprint(key.title),
+        surname: key.firstAuthorSurname,
+        altSurname,
+        year: key.year,
+        blockPlusOne:
+          key.firstAuthorSurname != null && key.year != null &&
+          surnameYearSet.has(`${key.firstAuthorSurname}|${key.year + 1}`),
+      });
+      if (markers.length > 0) mentions = collectMentions(bodyText, map, markers, { maxRefNumber: profile.maxRefNumber });
+    }
+    // 제안 큐 증거(§2.2): detect가 준 매칭 성 위치(local.at) 기준 — 항목 경계 발췌(07-18 사용자:
+    // 고정 창이 이웃 항목 [73]·[74]를 같이 보여줘 혼란). 번호 토큰 포함 절단은 entryExcerpt가 담당.
+    let excerpt: string | undefined;
+    if (local.hit && local.certainty === "probable" && refsText && local.at != null) {
+      excerpt = entryExcerpt(refsText, local.at);
+    }
+    found.push({
+      citing: citing.id, cited: key.id,
+      origin: local.hit && s2 ? "both" : local.hit ? "local" : "s2",
+      // 07-18 그룹 7(b): 로컬 퍼지라도 S2가 같은 쌍을 ID로 독립 해소했으면 신원은 교차 확인됨 —
+      // certain 승격(사람 큐 불필요). S2-only는 원래 ID 기반 certain.
+      certainty: local.hit ? (local.certainty === "probable" && s2 ? "certain" : local.certainty) : "certain",
+      matchKey: local.hit ? local.key : "s2",
+      mentions,
+      excerpt,
+      matchEvidence: local.hit && local.key === "fuzzy" ? local.evidence : undefined,
+    });
+    if (!local.hit && s2) report.s2Only++;
   }
+  return found;
+}
+
+/** 2패스: 삼각형 → 티어 → upsert(사용자 판정 존중) → 스테일 정리. scopePaperId가 있으면(증분) 스테일은 그 논문이
+ * 낀 쌍에만, 삼각형은 이번 쌍 ∪ 기존 행(그 논문이 안 낀 쌍)으로 — buildCitationsForPaper 머리주석의 계약. */
+async function applyFound(db: Db, ctx: BuildContext, found: Found[], report: BuildReport, scopePaperId: string | null): Promise<void> {
+  const { rows, s2Signal } = ctx;
+  const inScope = (citingId: string, citedId: string) =>
+    scopePaperId == null || citingId === scopePaperId || citedId === scopePaperId;
 
   // 2패스 준비: 기존 행 스냅숏 — 사용자 판정·llmJudged·G2 diff의 공통 기반.
   const existing = await db
@@ -188,11 +260,19 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
   }
 
   // 2패스: 삼각형 → 티어 → upsert (사용자 판정 존중)
-  const tri = computeTriangleImplied(found.map((f) => [f.citing, f.cited] as [string, string]));
+  // 증분이면 이번에 다시 탐지하지 않은 쌍(그 논문이 안 낀 쌍)은 기존 행이 대신한다 — 코퍼스 빌더의 found가
+  // 거절 쌍도 담고 삼각형을 재는 것과 맞춰 상태를 가리지 않는다.
+  const triPairs = found.map((f) => [f.citing, f.cited] as [string, string]);
+  if (scopePaperId != null) {
+    for (const e of existing) if (!inScope(e.citingId, e.citedId)) triPairs.push([e.citingId, e.citedId]);
+  }
+  const tri = computeTriangleImplied(triPairs);
   const foundSet = new Set(found.map((f) => `${f.citing}|${f.cited}`));
   // 스테일 = 지난번 auto/pending인데 이번 found에 없는 쌍(§2.8 재구축 시멘틱). approved/rejected는 제외(사용자 판정 존중).
   // llmJudged 행도 스테일에서 제외 — 재발견 안 돼도 구 judge 확정(2026-09-24 은퇴 전 이력)은 보존한다.
+  // 증분은 그 논문이 낀 쌍만 판정했으니 그 밖의 행은 스테일 후보가 아니다.
   const stale = existing.filter((e) => {
+    if (!inScope(e.citingId, e.citedId)) return false;
     if (e.status !== "auto" && e.status !== "pending") return false;
     if (foundSet.has(`${e.citingId}|${e.citedId}`)) return false;
     const sig = e.signals as Record<string, unknown> | null;
@@ -336,5 +416,4 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
       report.removedStale++;
     }
   });
-  return report;
 }
