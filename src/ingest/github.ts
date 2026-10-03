@@ -1,6 +1,7 @@
 // GitHub 직접 측정(07-17i) — 혜성 채널의 CWC 의존 탈피(사용자 결정).
 //   대상 = 공식 레포 ∪ 논문별 최다 스타 레포(distinct owner/name — 실측 105개).
-//   저장 = repo_stats 2점 롤링 창: starsPerHour = (stars−prevStars)/경과시간(github 잡 7일 주기면 주 평균 속도).
+//   저장 = repo_stats 2점 롤링 창: starsPerHour = (stars−prevStars)/경과시간(직전 두 관측 사이의 평균 — 10-03부터 목표 최대 나이
+//   4일(src/jobs/coverage.ts)이라 대개 며칠 평균 속도).
 //   이력 = repo_star_history에 수확 한 번 = 한 점(10-03 — 24시간 안의 재관측은 점 없음, history-gap.ts).
 //   레이트: 무인증 60/h(IP) — 회당 상한 + 응답 X-RateLimit-Remaining < 임계면 조기 중단(stale-first라
 //   다음 주기가 이어받는다). GITHUB_TOKEN(.env.local, 선택) 있으면 5,000/h — 전량 1회에 순환.
