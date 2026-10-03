@@ -79,7 +79,7 @@
 
 **`entity_visits`** — pk(`entity_kind`, `entity_id`) · `count` int · `first_visited_at` · `last_visited_at`. 로그가 아니라 대상별 계수기(1인 사용 — 행 수가 대상 수를 넘지 않는다).
 
-**`spotlight_author_baselines`**(0060) — `author_id` pk(→ authors, cascade) · `s2_author_id` · `snapshot` jsonb · `taken_at`(= snapshot.fetchedAt — `author_profile` 키의 판별자) · `updated_at`. `author_profile` 수집기만 읽고 쓰는 자기 기준선(수집기 읽기 전용 규율의 유일한 예외 — §3 표).
+**`spotlight_author_baselines`**(0060) — `author_id` pk(→ authors, cascade) · `s2_author_id` · `snapshot` jsonb · `taken_at`(= snapshot.fetchedAt — `author_profile` 키의 판별자) · `noted_at`(이 기준선의 상향 변화를 연속으로 전하기 시작한 회차 — 전하지 않은 회차가 끼면 null) · `reported_at`(마지막으로 초안에 실은 스냅숏의 fetchedAt) · `updated_at`. `author_profile` 수집기만 읽고 쓰는 자기 기준선(수집기 읽기 전용 규율의 유일한 예외 — §3 표).
 
 ### 잡 `spotlight`
 
@@ -115,7 +115,7 @@
 | 바깥 변화 `world` ↗ | 인용 급증 `citation_surge` | 0.9 | 3일 | `paper_events` kind=citation_surge. 기간 = 방출 detail의 `fromAt`(이전 값을 읽은 시각 — 직전 `s2FetchedAt`, 없으면 논문 `createdAt`) ~ 이벤트 `createdAt`(새 값의 시각). `fromAt`이 없는 옛 이벤트는 기간 없음 | 증가율 %((to−from)÷from×100, 이전 0이면 100 — 기준선이 쌓이면 평소 대비, §9) |
 | | 기록 갱신 `citation_milestone` | 0.8 | 3일 | 새 `paper_events` kind — S2 계량 수확이 피인용 문턱(1천·5천·1만·5만·10만·50만·100만)을 넘긴 순간 가장 큰 문턱 하나를 방출. 첫 관측·이전 값 0 이하·**이미 낸 문턱의 재통과**(하락 후 복원)는 방출하지 않는다. 기간 `fromAt`은 인용 급증과 같다(같은 자리에서 방출) | 문턱 자릿수(log₁₀) |
 | | 출처·순위 변동 `venue_rank` | 0.6 | 3일 | `paper_events` kind=venue_change·rank_change | 1.0 |
-| | 저자 프로필 변화 `author_profile` | 0.5 | 3일 | 서재 3편 이상 저자(`profile_snapshot` 있음)의 `diffAuthorSnapshots`(스포트라이트 자체 기준선 `spotlight_author_baselines` 대비 — LLM 갱신 기준 `profile_snapshot_at_refresh`와 별개) — **상향 변화만**(h-index 증가·새 논문·상위 10 진입, 하락만은 제외). 기준선은 처음 본 회차에 지금 스냅숏으로 삼고(카드 없음 — 첫 회차에 쏟아지지 않게), 그 소식의 카드가 닫힌(`expired`·`dismissed`) 뒤에야 지금으로 옮긴다(변화 없음·하락만이면 그대로). `s2_author_id`가 기준선과 다르면(정체성 교정 — 남의 스냅숏) 새로 삼는다(카드 없음). 키 = 기준선 시각, 일어난 시각 = 처음 관측(upsert 규칙) | h-index 증분 + 새 논문 수(바닥 1) |
+| | 저자 프로필 변화 `author_profile` | 0.5 | 3일 | 서재 3편 이상 저자(`profile_snapshot` 있음)의 `diffAuthorSnapshots`(스포트라이트 자체 기준선 `spotlight_author_baselines` 대비 — LLM 갱신 기준 `profile_snapshot_at_refresh`와 별개) — **상향 변화만**(h-index 증가·새 논문·상위 10 진입, 하락만은 제외). 기준선은 처음 본 회차에 지금 스냅숏으로 삼고(카드 없음 — 첫 회차에 쏟아지지 않게), 상향 변화를 연속으로 전한 지(`noted_at`) 되돌아볼 창(≈16.9일)이 지나고 **지금 스냅숏까지 이미 전했으면**(`reported_at`) 지금으로 옮긴다(카드 없음 — 옛 키는 그 회차에 닫힌다). 카드 상태는 묻지 않는다(매주 수확되는 저자의 카드는 늘 active라 "닫힌 뒤 이동"은 오지 않는다). 변화 없음·하락만이면 기준은 그대로 두고 연속(`noted_at`)만 끊는다 — 그 뒤 상승은 같은 키로 다시 전하며 창을 새로 센다. `s2_author_id`가 기준선과 다르면(정체성 교정 — 남의 스냅숏) 새로 삼는다(카드 없음). 키 = 기준선 시각, 일어난 시각 = 처음 관측(upsert 규칙) | h-index 증분 + 새 논문 수(바닥 1) |
 | 서재 안 발견 `discovery` ○ | 수집 후보 `gap` | 0.6 | 없음 | `citationGaps` 중 인용한 서재 논문 ≥ 2(`GAP_MIN_CITERS`), 제목 없는 것 제외. 목적지 `/gaps`의 그 행(`#gap-…` — 행 id와 카드 키가 같은 줄기 `gapStem`) | 인용한 서재 논문 수 |
 | | 서재의 중심 논문 `unopened_hub` | 0.45 | 없음 | 서재 내 피인용 ≥ 2(`UNOPENED_HUB_MIN_CITED`) ∧ 방문 0회(열면 다음 회차에 닫히고, 요청 시점에도 빠진다) | 서재 내 피인용 수 |
 | | 기관을 옮긴 저자 `author_move` | 0.4 | 없음 | `institutionMovements` 중 **논문 소속 칸으로 뒷받침되는** 가장 최근 이동 하나 — 서재 2편 이상 저자, 도착 기관이 논문 열 끝에서 2칸 이상, 직전 이동의 왕복(A→B→A) 제외, LLM 현재 소속 꼬리로 도착한 이동 제외. 최근 이동(도착 연도) 먼저 | 서재 편수 |

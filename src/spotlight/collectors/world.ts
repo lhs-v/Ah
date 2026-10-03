@@ -14,7 +14,6 @@ import {
 } from "@/db/schema";
 import { diffAuthorSnapshots } from "@/ingest/author-snapshot";
 import type { KindId } from "@/spotlight/kinds";
-import { listCardStatusByKeys } from "@/spotlight/store";
 import type { CardDraft } from "@/spotlight/types";
 import { anchorKeyOf, hrefOf, internalCites, linkedPaperIds, lookbackStart, lookbackStartOf, num, type Collector } from "./ctx";
 
@@ -119,7 +118,7 @@ function upwardChange(base: AuthorProfileSnapshot, snap: AuthorProfileSnapshot):
   return { hIndexDelta: diff.hIndexDelta, hUp, newPapers, enteredTop10: diff.enteredTop10.length };
 }
 
-type BaselineRow = typeof spotlightAuthorBaselines.$inferInsert;
+type BaselineRow = typeof spotlightAuthorBaselines.$inferSelect;
 
 /**
  * author_profile — 스포트라이트 자체 기준선(spotlight_author_baselines)과 지금 profile_snapshot의 차이.
@@ -130,16 +129,22 @@ type BaselineRow = typeof spotlightAuthorBaselines.$inferInsert;
  *     쏟아지지 않게 "지금부터의 변화"만 센다. s2가 바뀌었으면 정체성 교정이 **다른 사람**의 스냅숏을 받은 것이라 옛 기준과
  *     비교하면 남의 변화가 카드가 된다.
  *   지금 스냅숏이 기준보다 새것이 아님(fetchedAt ≤ takenAt) → 아무것도 안 한다.
- *   상향 변화 없음 → 기준을 옮기지 않는다(하락 뒤 복원이 "증가"로 보이지 않게).
- *   상향 변화 있음 → 그 키의 카드가 닫혔으면(expired·dismissed) 소식 전달이 끝난 것: 기준을 지금으로 옮기고 카드 없음
- *     (같은 키를 다시 내면 upsertCards가 expired를 되살린다). 카드가 없거나 active면 초안을 낸다.
+ *   상향 변화 없음 → 기준을 옮기지 않는다(하락 뒤 복원이 "증가"로 보이지 않게). 연속으로 전하던 중이면 noted_at을 지운다.
+ *   상향 변화 있음 → 연속으로 전한 지(noted_at) 되돌아볼 창을 넘겼고 **지금 스냅숏까지 이미 전했으면**(reported_at) 기준을
+ *     지금으로 옮기고 카드 없음(이번 회차에 안 나온 옛 키는 expireMissing이 닫는다). 둘째 조건이 없으면 수확 직후 회차에서
+ *     막 들어온 증분이 한 번도 전해지지 않고 새 기준에 묻힌다. 그 밖이면 초안을 내고 noted_at(처음 전한 회차)·reported_at
+ *     (이번 스냅숏)을 적는다.
+ * 카드 상태(닫혔나·숨겼나)는 묻지 않는다: 매주 수확되는 저자의 카드는 늘 다시 나와 active라 "닫힌 뒤 이동"은 오지 않는다.
+ * 숨긴 카드도 초안은 계속 나오고 거르는 것은 run.ts다 — 창이 지나 기준이 옮겨지면 다음 변화는 새 키라 새 카드다.
+ * 하락 뒤 상승: 하락 회차에 noted_at이 지워지고 옛 키가 닫히며, 상승 회차에 같은 키가 누적 변화로 되살아나(upsertCards의
+ * expired 되살리기) 창을 새로 센다.
  * 변화 = h-index 증가 ∨ 새 논문 ∨ 상위 10 진입(스펙 §3).
  * h-index **하락만** 있는 변화는 카드가 아니다 — S2의 동일인 정리(논문이 다른 프로필로 빠짐)가 낳는 잡음이 대부분이다.
  * 하락이 다른 변화와 같이 오면 재료에는 그대로 싣되(사실이다) 크기에는 증가분만 센다.
  * 상위 10에 새로 든 논문은 diff의 newPapers에도 들어 있다(기준 스냅숏에 없던 논문) — 진입으로만 세고 새 논문에서 뺀다
  * (같은 논문이 "새 논문 1편 · 대표작 진입 1편"으로 두 번 세지지 않게).
- * 키의 판별자는 **기준선의 takenAt**이다 — 카드가 닫힐 때까지 매주 수확이 와도 같은 카드가 재료만 갱신된다.
- * occurredAt = 지금 스냅숏을 수집한 시각(그것이 되돌아볼 창 밖이면 뺀다 — 기준은 그대로라 다음 수확이 창 안에서 다시 낸다).
+ * 키의 판별자는 **기준선의 takenAt**이다 — 기준이 옮겨질 때까지 매주 수확이 와도 같은 카드가 재료만 갱신된다.
+ * occurredAt = 지금 스냅숏을 수집한 시각(그것이 되돌아볼 창 밖이면 빼고, 전하지 않은 회차로 본다).
  */
 const authorProfile: Collector = {
   name: "author_profile",
@@ -160,60 +165,60 @@ const authorProfile: Collector = {
     const bases = new Map((await db.select().from(spotlightAuthorBaselines)
       .where(inArray(spotlightAuthorBaselines.authorId, rows.map((r) => r.id)))).map((b) => [b.authorId, b]));
 
-    // 1차 — 기준선만으로 정해지는 것(새로 삼기·같은 스냅숏·변화 없음)을 가르고, 변화가 있는 저자의 카드 키를 모은다.
-    const reset = new Map<string, BaselineRow>(); // 저자 id → 새 기준(지금 스냅숏)
-    const changed: { id: string; name: string; slug: string; fresh: BaselineRow; snap: AuthorProfileSnapshot; change: ProfileChange; key: string }[] = [];
+    const writes: BaselineRow[] = []; // 저자 순서(slug·id) 그대로 — 결정론
+    const live: { id: string; name: string; slug: string; change: ProfileChange; key: string; occurredAt: Date }[] = [];
     for (const r of rows) {
       if (r.snap == null) continue; // 질의가 거르지만 타입을 좁힌다
-      const takenAt = new Date(r.snap.fetchedAt);
-      if (Number.isNaN(takenAt.getTime())) continue; // 시각이 깨진 스냅숏은 기준으로도 비교 대상으로도 쓰지 않는다
-      const fresh: BaselineRow = { authorId: r.id, s2AuthorId: r.s2AuthorId, snapshot: r.snap, takenAt };
+      const fetchedAt = new Date(r.snap.fetchedAt);
+      if (Number.isNaN(fetchedAt.getTime())) continue; // 시각이 깨진 스냅숏은 기준으로도 비교 대상으로도 쓰지 않는다
+      const rebase: BaselineRow = {
+        authorId: r.id, s2AuthorId: r.s2AuthorId, snapshot: r.snap, takenAt: fetchedAt, notedAt: null, reportedAt: null, updatedAt: now,
+      };
       const base = bases.get(r.id);
-      if (!base || base.s2AuthorId !== r.s2AuthorId) { reset.set(r.id, fresh); continue; }
-      if (takenAt <= base.takenAt) continue;
+      if (!base || base.s2AuthorId !== r.s2AuthorId) { writes.push(rebase); continue; }
+      if (fetchedAt <= base.takenAt) continue;
       const change = upwardChange(base.snapshot, r.snap);
-      if (!change) continue;
-      changed.push({ id: r.id, name: r.name, slug: r.slug, fresh, snap: r.snap, change, key:`author_profile:${r.id}:${base.takenAt.toISOString()}` });
+      // 전하지 않은 회차(변화 없음·창 밖) — 연속이 끊겼다. 기준은 그대로.
+      const unreported = () => { if (base.notedAt != null) writes.push({ ...base, notedAt: null, updatedAt: now }); };
+      if (!change) { unreported(); continue; }
+      const moved = base.notedAt != null && since != null && base.notedAt < since
+        && base.reportedAt != null && base.reportedAt.getTime() === fetchedAt.getTime();
+      if (moved) { writes.push(rebase); continue; }
+      if (since && fetchedAt < since) { unreported(); continue; }
+      if (base.notedAt == null || base.reportedAt?.getTime() !== fetchedAt.getTime()) {
+        writes.push({ ...base, notedAt: base.notedAt ?? now, reportedAt: fetchedAt, updatedAt: now });
+      }
+      live.push({
+        id: r.id, name: r.name, slug: r.slug, change, occurredAt: fetchedAt,
+        key: `author_profile:${r.id}:${base.takenAt.toISOString()}`,
+      });
     }
-
-    // 2차 — 그 소식의 카드가 닫혔으면 기준을 옮기고, 아니면 초안을 낸다.
-    const status = await listCardStatusByKeys(db, changed.map((c) => c.key));
-    const live = changed.filter((c) => {
-      const s = status.get(c.key);
-      if (s !== "expired" && s !== "dismissed") return true;
-      reset.set(c.id, c.fresh);
-      return false;
-    });
-    if (reset.size > 0) {
-      // 한 문장 upsert(pk author_id) — 저자 순서(slug·id)대로 싣는다(결정론).
-      await db.insert(spotlightAuthorBaselines).values(rows.flatMap((r) => reset.get(r.id) ?? []))
-        .onConflictDoUpdate({
-          target: spotlightAuthorBaselines.authorId,
-          set: {
-            s2AuthorId: sql`excluded.s2_author_id`, snapshot: sql`excluded.snapshot`, takenAt: sql`excluded.taken_at`, updatedAt: now,
-          },
-        });
+    if (writes.length > 0) {
+      // 한 문장 upsert(pk author_id).
+      await db.insert(spotlightAuthorBaselines).values(writes).onConflictDoUpdate({
+        target: spotlightAuthorBaselines.authorId,
+        set: {
+          s2AuthorId: sql`excluded.s2_author_id`, snapshot: sql`excluded.snapshot`, takenAt: sql`excluded.taken_at`,
+          notedAt: sql`excluded.noted_at`, reportedAt: sql`excluded.reported_at`, updatedAt: sql`excluded.updated_at`,
+        },
+      });
     }
 
     const links = await linkedPaperIds(db, "author", live.map((c) => c.id));
-    const out: CardDraft[] = [];
-    for (const c of live) {
-      const occurredAt = new Date(c.snap.fetchedAt);
-      if (since && occurredAt < since) continue;
+    return live.map((c): CardDraft => {
       const paperIds = links.get(c.id) ?? [];
-      out.push({
+      return {
         key: c.key, kind: "author_profile", subjectKind: "author", subjectId: c.id,
         payload: {
           name: c.name, hIndexDelta: c.change.hIndexDelta, newPapers: c.change.newPapers,
           enteredTop10: c.change.enteredTop10, papers: paperIds.length,
         },
-        href: hrefOf.author(c.slug), anchorKey: anchorKeyOf(anchors, paperIds), occurredAt,
+        href: hrefOf.author(c.slug), anchorKey: anchorKeyOf(anchors, paperIds), occurredAt: c.occurredAt,
         // 크기 = h-index 증분(증가만) + 새 논문 수(스펙 §3). 상위 10 진입만 있으면 0이 되므로 바닥 1.
         magnitudeRaw: Math.max(1, c.change.hUp + c.change.newPapers),
         verify: WORLD_VERIFY, paperIds, actor: "system", subjectAlive: true, // 저자 행은 지워지지 않는다
-      });
-    }
-    return out;
+      };
+    });
   },
 };
 

@@ -3,6 +3,8 @@ CREATE TABLE "spotlight_author_baselines" (
 	"s2_author_id" text,
 	"snapshot" jsonb NOT NULL,
 	"taken_at" timestamp NOT NULL,
+	"noted_at" timestamp,
+	"reported_at" timestamp,
 	"updated_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint

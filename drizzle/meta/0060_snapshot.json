@@ -1,5 +1,5 @@
 {
-  "id": "c0830f1f-44af-4555-9dc7-49ce03a8e767",
+  "id": "9166de98-6bcb-4f21-8075-cf9efee2e3fb",
   "prevId": "dd98ab3c-12cb-4931-b4fa-4ee3772e8181",
   "version": "7",
   "dialect": "postgresql",
@@ -4095,6 +4095,18 @@
           "type": "timestamp",
           "primaryKey": false,
           "notNull": true
+        },
+        "noted_at": {
+          "name": "noted_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reported_at": {
+          "name": "reported_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
         },
         "updated_at": {
           "name": "updated_at",

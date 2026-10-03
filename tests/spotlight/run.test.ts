@@ -418,6 +418,13 @@ describe("spotlightHasWork — 원천 새 행 ∨ 성공 회차 없음 ∨ 24시
     ["paper_events absorbed_duplicate", async (db, at) => {
       await db.insert(paperEvents).values({ paperId: await paper(db), kind: "absorbed_duplicate", title: "흡수", createdAt: at });
     }],
+    // 수확 시각이 회차 시작 전이거나 없는(미수확·교정 직후) 저자 — 새 스냅숏이 아니다.
+    ["authors.author_fetched_at 회차 시작 전·null", async (db, at) => {
+      await db.insert(authors).values([
+        { name: "A", slug: "a", authorFetchedAt: new Date(at.getTime() - HOUR) },
+        { name: "B", slug: "b", authorFetchedAt: null },
+      ]);
+    }],
   ];
   for (const [name, seed] of NOISE) {
     it(`카드를 못 바꾸는 행(${name})에는 돌지 않는다`, async () => {

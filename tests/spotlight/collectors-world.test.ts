@@ -1,26 +1,26 @@
 /**
  * 수집기 — 바깥 변화 4종(홈 스포트라이트 스펙 §3 world 4행). paper_events 한 질의가 surge·milestone·venue_rank를 내고,
- * author_profile은 서재 3편 이상 저자의 스포트라이트 자체 기준선 이후 스냅숏 차이다(기준선은 첫 회차에 삼고, 카드가 닫힌 뒤에야
- * 옮기며, s2 id가 바뀌면 새로 삼는다). absorbed_duplicate는 카드가 아니다.
+ * author_profile은 서재 3편 이상 저자의 스포트라이트 자체 기준선 이후 스냅숏 차이다(기준선은 첫 회차에 삼고, 연속으로 전한 지
+ * 창이 지나고 지금 스냅숏까지 전한 뒤에 옮기며, s2 id가 바뀌면 새로 삼는다). absorbed_duplicate는 카드가 아니다.
  */
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
 import {
-  authors, citations, paperAuthors, paperEvents, papers, spotlightAuthorBaselines, spotlightCards, type AuthorProfileSnapshot,
+  authors, citations, paperAuthors, paperEvents, papers, spotlightAuthorBaselines, type AuthorProfileSnapshot,
 } from "@/db/schema";
 import { DAY_MS, buildCollectCtx, lookbackStart, lookbackStartOf } from "@/spotlight/collectors/ctx";
 import { WORLD_COLLECTORS, eventLine } from "@/spotlight/collectors/world";
 import { COLLECTORS } from "@/spotlight/collectors";
-import { KIND_IDS, KIND_META, type CardStatus, type KindId } from "@/spotlight/kinds";
+import { KIND_IDS, KIND_META, type KindId } from "@/spotlight/kinds";
 import type { CardDraft } from "@/spotlight/types";
 import { cmpStr } from "@/lib/cmp";
 
 const NOW = new Date();
 const ago = (days: number) => new Date(NOW.getTime() - days * DAY_MS);
 
-async function collect(db: TestDb): Promise<CardDraft[]> {
-  const ctx = await buildCollectCtx(db, NOW);
+async function collect(db: TestDb, now: Date = NOW): Promise<CardDraft[]> {
+  const ctx = await buildCollectCtx(db, now);
   const out: CardDraft[] = [];
   for (const c of WORLD_COLLECTORS) out.push(...(await c.collect(ctx)));
   return out;
@@ -181,8 +181,11 @@ describe("author_profile — 서재 3편 이상 저자 · 스포트라이트 자
     }
     return a;
   }
-  async function baseline(db: TestDb, authorId: string, base: AuthorProfileSnapshot, s2AuthorId: string | null = null) {
-    await db.insert(spotlightAuthorBaselines).values({ authorId, s2AuthorId, snapshot: base, takenAt: new Date(base.fetchedAt) });
+  async function baseline(
+    db: TestDb, authorId: string, base: AuthorProfileSnapshot, s2AuthorId: string | null = null,
+    marks: { notedAt?: Date | null; reportedAt?: Date | null } = {},
+  ) {
+    await db.insert(spotlightAuthorBaselines).values({ authorId, s2AuthorId, snapshot: base, takenAt: new Date(base.fetchedAt), ...marks });
   }
   async function baselineOf(db: TestDb, authorId: string) {
     const [b] = await db.select().from(spotlightAuthorBaselines).where(eq(spotlightAuthorBaselines.authorId, authorId));
@@ -190,15 +193,7 @@ describe("author_profile — 서재 3편 이상 저자 · 스포트라이트 자
   }
   const setSnap = (db: TestDb, authorId: string, s: AuthorProfileSnapshot) =>
     db.update(authors).set({ profileSnapshot: s }).where(eq(authors.id, authorId));
-  // 카드 상태만 의미가 있다 — 나머지 칸은 모양만 맞춘다.
-  async function card(db: TestDb, key: string, authorId: string, status: CardStatus) {
-    await db.insert(spotlightCards).values({
-      key, kind: "author_profile", family: "world", subjectKind: "author", subjectId: authorId,
-      payload: { name: "x", hIndexDelta: 1, newPapers: 0, enteredTop10: 0, papers: 3 }, href: "/authors/x", occurredAt: ago(1),
-      factors: { kind: 0.5, magnitude: 1, rarity: 1, distance: 1, verify: 1 }, baseScore: 0.5, status,
-    });
-  }
-  const profileCards = async (db: TestDb) => only(await collect(db), "author_profile");
+  const profileCards = async (db: TestDb, now: Date = NOW) => only(await collect(db, now), "author_profile");
 
   it("h-index·새 논문·상위 10 진입 — 상위 10에 새로 든 논문은 진입으로만 센다 · 2편 저자·변화 없음은 빠진다", async () => {
     const db = await createTestDb();
@@ -251,10 +246,13 @@ describe("author_profile — 서재 3편 이상 저자 · 스포트라이트 자
     const top = await author(db, "top", 3, snap(at(1), 10, ["a", "b", "c"]));
     await baseline(db, top.id, baseWithRecent);
     const stale = await author(db, "stale", 3, snap(at(20), 15, ["a", "b"]));
-    await baseline(db, stale.id, base);
+    const staleBase = snap(at(30), 10, ["a", "b"]); // 지금 스냅숏(20일 전)보다 앞선 기준 — 같은 스냅숏 갈래로 새지 않게
+    await baseline(db, stale.id, staleBase, null, { notedAt: ago(5), reportedAt: ago(25) });
     const ds = await profileCards(db);
     expect(ds).toHaveLength(1);
     expect(ds[0]).toMatchObject({ payload: { name: "TOP", hIndexDelta: 0, newPapers: 0, enteredTop10: 1 }, magnitudeRaw: 1 });
+    // 창 밖이라 빠진 회차는 "전하지 않은 회차" — 기준은 그대로, 연속(notedAt)만 끊긴다
+    expect(await baselineOf(db, stale.id)).toMatchObject({ takenAt: new Date(staleBase.fetchedAt), notedAt: null });
   });
 
   it("첫 회차 — 기준선이 없으면 카드 없이 지금 스냅숏을 기준으로 삼는다 · 다음 회차의 상향 변화가 그 기준의 키로 카드가 된다", async () => {
@@ -262,45 +260,91 @@ describe("author_profile — 서재 3편 이상 저자 · 스포트라이트 자
     const s1 = snap(at(2), 10, ["a", "b"]);
     const ada = await author(db, "ada", 3, s1, "S2-ada");
     expect(await profileCards(db)).toEqual([]);
-    expect(await baselineOf(db, ada.id)).toMatchObject({ s2AuthorId: "S2-ada", snapshot: s1, takenAt: new Date(s1.fetchedAt) });
+    expect(await baselineOf(db, ada.id)).toMatchObject({
+      s2AuthorId: "S2-ada", snapshot: s1, takenAt: new Date(s1.fetchedAt), notedAt: null, reportedAt: null, updatedAt: NOW,
+    });
 
-    await setSnap(db, ada.id, snap(at(1), 12, ["a", "b"]));
+    const s2 = snap(at(1), 12, ["a", "b"]);
+    await setSnap(db, ada.id, s2);
     const ds = await profileCards(db);
     expect(ds).toHaveLength(1);
     expect(ds[0]).toMatchObject({ key: `author_profile:${ada.id}:${s1.fetchedAt}`, payload: { hIndexDelta: 2 }, magnitudeRaw: 2 });
-    // 카드가 살아 있는 동안 기준은 그대로다
-    expect(await baselineOf(db, ada.id)).toMatchObject({ snapshot: s1, takenAt: new Date(s1.fetchedAt) });
-  });
-
-  it("카드가 active면 기준을 옮기지 않고 같은 키로 다시 낸다", async () => {
-    const db = await createTestDb();
-    const s1 = snap(at(3), 10, ["a", "b"]);
-    const ada = await author(db, "ada", 3, snap(at(1), 12, ["a", "b"]));
-    await baseline(db, ada.id, s1);
-    const key = `author_profile:${ada.id}:${s1.fetchedAt}`;
-    await card(db, key, ada.id, "active");
-    expect((await profileCards(db)).map((d) => d.key)).toEqual([key]);
-    expect((await baselineOf(db, ada.id)).takenAt).toEqual(new Date(s1.fetchedAt));
-  });
-
-  for (const closed of ["expired", "dismissed"] as const) {
-    it(`그 소식의 카드가 ${closed}면 기준을 지금 스냅숏으로 옮기고 카드 없음 · 그 뒤의 상향 변화는 새 키로`, async () => {
-      const db = await createTestDb();
-      const s1 = snap(at(3), 10, ["a", "b"]);
-      const s2 = snap(at(2), 12, ["a", "b"]);
-      const ada = await author(db, "ada", 3, s2);
-      await baseline(db, ada.id, s1);
-      await card(db, `author_profile:${ada.id}:${s1.fetchedAt}`, ada.id, closed);
-
-      expect(await profileCards(db)).toEqual([]);
-      expect(await baselineOf(db, ada.id)).toMatchObject({ snapshot: s2, takenAt: new Date(s2.fetchedAt) });
-
-      await setSnap(db, ada.id, snap(at(1), 13, ["a", "b"]));
-      const ds = await profileCards(db);
-      expect(ds).toHaveLength(1);
-      expect(ds[0]).toMatchObject({ key: `author_profile:${ada.id}:${s2.fetchedAt}`, payload: { hIndexDelta: 1 } });
+    // 전하는 동안 기준은 그대로 — 처음 전한 회차와 실은 스냅숏만 적는다
+    expect(await baselineOf(db, ada.id)).toMatchObject({
+      snapshot: s1, takenAt: new Date(s1.fetchedAt), notedAt: NOW, reportedAt: new Date(s2.fetchedAt),
     });
-  }
+  });
+
+  it("기준 이동 — 연속으로 전한 지 창(≈16.9일)이 지나고 지금 스냅숏까지 전했으면 옮긴다 · 그 뒤의 변화는 새 키", async () => {
+    const db = await createTestDb();
+    const T0 = ago(40); // 회차 시각들을 과거에 둔다 — 마지막 회차(+32일)도 지금보다 앞
+    const day = (n: number) => new Date(T0.getTime() + n * DAY_MS);
+    const harvest = (n: number) => new Date(day(n).getTime() - 3_600_000).toISOString(); // 회차 1시간 전 수확
+    const f1 = harvest(0);
+    const f2 = harvest(7);
+    const f4 = harvest(14);
+    const f6 = harvest(32);
+    const ada = await author(db, "ada", 3, snap(f1, 10, ["a", "b"]));
+    const keyOf = (takenAt: string) => `author_profile:${ada.id}:${takenAt}`;
+    const deltas = (ds: CardDraft[]) => ds.map((d) => [d.key, (d.payload as { hIndexDelta: number }).hIndexDelta]);
+
+    // 회차1 — 기준만 삼는다
+    expect(await profileCards(db, day(0))).toEqual([]);
+    // 회차2(+7일) h+2 — 처음 전한다
+    await setSnap(db, ada.id, snap(f2, 12, ["a", "b"]));
+    expect(deltas(await profileCards(db, day(7)))).toEqual([[keyOf(f1), 2]]);
+    expect(await baselineOf(db, ada.id)).toMatchObject({ takenAt: new Date(f1), notedAt: day(7), reportedAt: new Date(f2) });
+    // 회차3(+8일) 같은 스냅숏 — 다시 낸다, 기준선은 손대지 않는다
+    const before3 = await baselineOf(db, ada.id);
+    expect(deltas(await profileCards(db, day(8)))).toEqual([[keyOf(f1), 2]]);
+    expect(await baselineOf(db, ada.id)).toEqual(before3);
+    // 회차4(+14일) 새 수확 h+3 — 같은 키의 재료만 갱신, 연속 시작(notedAt)은 그대로
+    await setSnap(db, ada.id, snap(f4, 13, ["a", "b"]));
+    expect(deltas(await profileCards(db, day(14)))).toEqual([[keyOf(f1), 3]]);
+    expect(await baselineOf(db, ada.id)).toMatchObject({ takenAt: new Date(f1), notedAt: day(7), reportedAt: new Date(f4) });
+    // 회차5(+25일) 같은 스냅숏 — notedAt이 18일 전(창 밖)이고 지금 스냅숏은 이미 전했다 → 옮기고 카드 없음
+    expect(await profileCards(db, day(25))).toEqual([]);
+    expect(await baselineOf(db, ada.id)).toMatchObject({
+      snapshot: snap(f4, 13, ["a", "b"]), takenAt: new Date(f4), notedAt: null, reportedAt: null, updatedAt: day(25),
+    });
+    // 회차6(+32일) h+1 — 새 기준의 키로
+    await setSnap(db, ada.id, snap(f6, 14, ["a", "b"]));
+    expect(deltas(await profileCards(db, day(32)))).toEqual([[keyOf(f4), 1]]);
+  });
+
+  it("창이 지났어도 지금 스냅숏을 아직 안 전했으면(수확 직후 회차) 옮기지 않고 초안을 낸다 — 다음 회차에 옮긴다", async () => {
+    const db = await createTestDb();
+    const base = snap(at(30), 10, ["a", "b"]);
+    const latest = snap(at(1), 13, ["a", "b"]);
+    const ada = await author(db, "ada", 3, latest);
+    await baseline(db, ada.id, base, null, { notedAt: ago(20), reportedAt: ago(21) });
+    const ds = await profileCards(db);
+    expect(ds.map((d) => d.key)).toEqual([`author_profile:${ada.id}:${base.fetchedAt}`]);
+    expect(ds[0].payload).toMatchObject({ hIndexDelta: 3 }); // 막 들어온 증분이 전해진다
+    expect(await baselineOf(db, ada.id)).toMatchObject({
+      takenAt: new Date(base.fetchedAt), notedAt: ago(20), reportedAt: new Date(latest.fetchedAt),
+    });
+
+    const next = new Date(NOW.getTime() + DAY_MS);
+    expect(await profileCards(db, next)).toEqual([]);
+    expect(await baselineOf(db, ada.id)).toMatchObject({ takenAt: new Date(latest.fetchedAt), notedAt: null, reportedAt: null });
+  });
+
+  it("상향 변화가 없는 회차(하락만 포함)는 연속을 끊는다(notedAt null, 기준 유지) · 그 뒤 상승이면 같은 키로 다시 전하며 창을 새로 센다", async () => {
+    const db = await createTestDb();
+    const base = snap(at(10), 10, ["a", "b"]);
+    const ada = await author(db, "ada", 3, snap(at(2), 8, ["a", "b"])); // 하락만
+    await baseline(db, ada.id, base, null, { notedAt: ago(5), reportedAt: ago(6) });
+    expect(await profileCards(db)).toEqual([]);
+    expect(await baselineOf(db, ada.id)).toMatchObject({ takenAt: new Date(base.fetchedAt), notedAt: null, updatedAt: NOW });
+
+    const up = snap(at(1), 12, ["a", "b"]);
+    await setSnap(db, ada.id, up);
+    expect((await profileCards(db)).map((d) => d.key)).toEqual([`author_profile:${ada.id}:${base.fetchedAt}`]);
+    expect(await baselineOf(db, ada.id)).toMatchObject({
+      takenAt: new Date(base.fetchedAt), notedAt: NOW, reportedAt: new Date(up.fetchedAt),
+    });
+  });
 
   it("s2_author_id가 기준선과 다르면(정체성 교정 — 남의 스냅숏) 기준을 지금으로 교체하고 카드 없음", async () => {
     const db = await createTestDb();
