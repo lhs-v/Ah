@@ -36,7 +36,7 @@ function fns(over: Partial<HarvestFns> = {}): HarvestFns {
   return {
     cwcBatch: vi.fn(async () => ({ done: 3, skipped: 0, failed: [], remaining: 5 })),
     seedBenchmarks: vi.fn(async () => ({ benchmarks: 1, links: 2 })),
-    github: vi.fn(async () => ({ targets: 10, done: 10, skipped: 0, rateStopped: false, rateRemaining: 40 })),
+    github: vi.fn(async () => ({ targets: 10, done: 10, skipped: 0, rateStopped: false, rateRemaining: 40, points: 10 })),
     conferences: vi.fn(async () => ({ conferences: 4, scanned: ["iclr-2026"], deferred: 0, matched: 7, labeled: 5, unlabeled: 2, retried: 1, errors: [] })),
     s2FillDeps: { byArxivId: vi.fn(async () => null), paceMs: 0 },
     s2Fill: vi.fn(async () => 2),
@@ -119,7 +119,7 @@ describe("harvest runRound — 부분 실패는 partial(일시적인 것만)", (
     expect([out.status, out.counters.errors]).toEqual(["partial", 1]);
   });
   it("github 한도 근접 중단(rateStopped) → partial", async () => {
-    const r = createHarvestRunners(fns({ github: vi.fn(async () => ({ targets: 105, done: 45, skipped: 0, rateStopped: true, rateRemaining: 4 })) }));
+    const r = createHarvestRunners(fns({ github: vi.fn(async () => ({ targets: 105, done: 45, skipped: 0, rateStopped: true, rateRemaining: 4, points: 45 })) }));
     const out = await r.github.runRound(ctxOf(NODB));
     expect([out.status, out.counters.rateStopped]).toEqual(["partial", 1]);
     expect(out.error).toContain("GitHub 한도");

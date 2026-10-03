@@ -1,22 +1,26 @@
 // GitHub 직접 측정(07-17i) — 혜성 채널의 CWC 의존 탈피(사용자 결정).
 //   대상 = 공식 레포 ∪ 논문별 최다 스타 레포(distinct owner/name — 실측 105개).
 //   저장 = repo_stats 2점 롤링 창: starsPerHour = (stars−prevStars)/경과시간(github 잡 7일 주기면 주 평균 속도).
+//   이력 = repo_star_history에 수확 한 번 = 한 점(10-03 — 24시간 안의 재관측은 점 없음, history-gap.ts).
 //   레이트: 무인증 60/h(IP) — 회당 상한 + 응답 X-RateLimit-Remaining < 임계면 조기 중단(stale-first라
 //   다음 주기가 이어받는다). GITHUB_TOKEN(.env.local, 선택) 있으면 5,000/h — 전량 1회에 순환.
 
-import { asc, eq } from "drizzle-orm";
-import { paperRepos, repoStats } from "@/db/schema";
+import { asc, eq, max } from "drizzle-orm";
+import { paperRepos, repoStarHistory, repoStats } from "@/db/schema";
 import type { Db } from "@/db/client";
+import { dueForPoint } from "./history-gap";
 
 const GH_UA = "PaperWiki/0.1 (personal research library)";
 /** 남은 레이트가 이 값 미만이면 중단 — 같은 IP의 다른 용무(사용자 브라우징 등) 예산을 남긴다. */
 export const RATE_STOP_THRESHOLD = 5;
-/** 회전 최소 창(ms) — 이보다 짧은 재실행은 0-창 발산 방지를 위해 현재값만 갱신. */
+/** 회전 최소 창(ms) — 이보다 짧은 재실행은 0-창 발산 방지를 위해 현재값만 갱신.
+ *  이력 점 간격(24시간)은 별개 — history-gap.ts의 MIN_POINT_GAP_MS(cwc 수확과 한 벌). */
 const MIN_WINDOW_MS = 3600_000;
 
 export type GhRepoInfo = { stars: number; pushedAt: string | null; rateRemaining: number | null };
 export type GithubDeps = { fetchRepo: (repoKey: string) => Promise<GhRepoInfo | null> };
-export type GithubReport = { targets: number; done: number; skipped: number; rateStopped: boolean; rateRemaining: number | null };
+/** points = 이번 회차에 repo_star_history에 더한 점 수(24시간 안의 재관측은 done에만 센다). */
+export type GithubReport = { targets: number; done: number; skipped: number; rateStopped: boolean; rateRemaining: number | null; points: number };
 
 /** GitHub REST로 레포 1개 조회. 404·오류는 null(호출부 스킵). 토큰은 선택(무인증 60/h·토큰 5,000/h). */
 export async function ghFetchRepo(repoKey: string): Promise<GhRepoInfo | null> {
@@ -70,20 +74,28 @@ export async function githubTargets(db: Db): Promise<string[]> {
   return [...keys];
 }
 
-/** 배치 수확: stale-first(repo_stats 미보유 → 오래된 순)로 limit개. 레이트 임계 미만이면 조기 중단. */
-export async function harvestGithubStats(db: Db, deps: GithubDeps, limit: number): Promise<GithubReport> {
+/** 배치 수확: stale-first(repo_stats 미보유 → 오래된 순)로 limit개. 레이트 임계 미만이면 조기 중단.
+ *  now = 테스트 주입용(생략하면 레포마다 그 순간의 시각 — 기존 동작). */
+export async function harvestGithubStats(db: Db, deps: GithubDeps, limit: number, now?: Date): Promise<GithubReport> {
   const targets = await githubTargets(db);
   const statRows = await db.select().from(repoStats).orderBy(asc(repoStats.fetchedAt));
   const fetchedAtOf = new Map(statRows.map((r) => [r.repoKey, r.fetchedAt.getTime()] as const));
   const ordered = [...targets].sort((a, b) => (fetchedAtOf.get(a) ?? -Infinity) - (fetchedAtOf.get(b) ?? -Infinity));
+  // 레포별 마지막 이력 점 — 루프 안에서 레포마다 묻지 않도록 한 번에 읽는다.
+  const lastPointRows = await db
+    .select({ repoKey: repoStarHistory.repoKey, last: max(repoStarHistory.observedAt) })
+    .from(repoStarHistory)
+    .groupBy(repoStarHistory.repoKey);
+  const lastPointOf = new Map(lastPointRows.map((r) => [r.repoKey, r.last] as const));
 
-  const report: GithubReport = { targets: targets.length, done: 0, skipped: 0, rateStopped: false, rateRemaining: null };
+  const report: GithubReport = { targets: targets.length, done: 0, skipped: 0, rateStopped: false, rateRemaining: null, points: 0 };
   for (const key of ordered.slice(0, Math.max(0, limit))) {
     const info = await deps.fetchRepo(key);
     if (!info) { report.skipped++; continue; }
     report.rateRemaining = info.rateRemaining;
+    const at = now ?? new Date(); // 스냅숏 회전과 이력 점이 같은 시각을 쓴다
     const [existing] = await db.select().from(repoStats).where(eq(repoStats.repoKey, key));
-    const next = rotateSnapshot(existing ?? null, info.stars, new Date());
+    const next = rotateSnapshot(existing ?? null, info.stars, at);
     await db
       .insert(repoStats)
       .values({ repoKey: key, ...next, pushedAt: info.pushedAt ? new Date(info.pushedAt) : null })
@@ -91,6 +103,15 @@ export async function harvestGithubStats(db: Db, deps: GithubDeps, limit: number
         target: repoStats.repoKey,
         set: { ...next, pushedAt: info.pushedAt ? new Date(info.pushedAt) : null },
       });
+    if (dueForPoint(lastPointOf.get(key), at)) {
+      // onConflictDoNothing — 같은 시각 pk 충돌(이론상) 방어. 2점 창과 달리 덮어쓰지 않고 덧붙이기만 한다.
+      const added = await db
+        .insert(repoStarHistory)
+        .values({ repoKey: key, observedAt: at, stars: info.stars })
+        .onConflictDoNothing()
+        .returning({ repoKey: repoStarHistory.repoKey });
+      report.points += added.length;
+    }
     report.done++;
     if (info.rateRemaining != null && info.rateRemaining < RATE_STOP_THRESHOLD) {
       report.rateStopped = true;

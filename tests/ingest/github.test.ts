@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import { createTestDb } from "../helpers/db";
-import { papers, paperRepos, repoStats } from "@/db/schema";
+import { papers, paperRepos, repoStarHistory, repoStats } from "@/db/schema";
 import { rotateSnapshot, harvestGithubStats, githubTargets } from "@/ingest/github";
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 
 const H = 3600_000;
 
@@ -86,5 +86,41 @@ describe("harvestGithubStats — 배치·상한·레이트 중단", () => {
     expect(report.done).toBe(0);
     expect(report.skipped).toBe(1);
     expect(await db.select().from(repoStats)).toHaveLength(0);
+    expect(await db.select().from(repoStarHistory)).toHaveLength(0); // 이력 점도 없음
+  });
+
+  it("이력 점(0061): 첫 수확에 레포마다 한 점 · 24시간 안 재수확은 점 없음 · 하루 뒤 둘째 점", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "P" }).returning();
+    await db.insert(paperRepos).values([
+      { paperId: p.id, url: "u1", owner: "x", name: "r1", stars: 5, isOfficial: true },
+      { paperId: p.id, url: "u2", owner: "y", name: "r2", stars: 9, isOfficial: true },
+    ]);
+    let stars = 100;
+    const fetchRepo = vi.fn(async () => ({ stars, pushedAt: null, rateRemaining: 50 }));
+    const t0 = new Date(Date.UTC(2026, 9, 1, 3));
+
+    const first = await harvestGithubStats(db, { fetchRepo }, 10, t0);
+    expect([first.done, first.points]).toEqual([2, 2]);
+    const rows1 = await db.select().from(repoStarHistory).orderBy(asc(repoStarHistory.repoKey));
+    expect(rows1).toEqual([
+      { repoKey: "x/r1", observedAt: t0, stars: 100 },
+      { repoKey: "y/r2", observedAt: t0, stars: 100 },
+    ]);
+
+    // 같은 시각·1시간 뒤 재수확 — 스냅숏은 갱신되지만 점은 늘지 않는다.
+    stars = 110;
+    const same = await harvestGithubStats(db, { fetchRepo }, 10, t0);
+    const later = await harvestGithubStats(db, { fetchRepo }, 10, new Date(t0.getTime() + H));
+    expect([same.done, same.points, later.done, later.points]).toEqual([2, 0, 2, 0]);
+    expect(await db.select().from(repoStarHistory)).toHaveLength(2);
+
+    // 하루 뒤 — 레포마다 둘째 점(그 회차의 별 수).
+    stars = 130;
+    const t1 = new Date(t0.getTime() + 24 * H);
+    const next = await harvestGithubStats(db, { fetchRepo }, 10, t1);
+    expect(next.points).toBe(2);
+    const r1 = await db.select().from(repoStarHistory).where(eq(repoStarHistory.repoKey, "x/r1")).orderBy(asc(repoStarHistory.observedAt));
+    expect(r1.map((r) => [r.observedAt.getTime(), r.stars])).toEqual([[t0.getTime(), 100], [t1.getTime(), 130]]);
   });
 });
