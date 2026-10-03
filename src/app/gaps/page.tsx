@@ -6,7 +6,7 @@ import { citationGaps, gapAnchorId } from "@/citations/gaps";
 import { commonPriorWorks, commonFollowUps, type CommonRefRow } from "@/insights/common-refs";
 import { CollectButton } from "@/app/collect-button";
 import { backLabel, backLinkRedundant, backTarget } from "@/app/nav-back";
-import { NAV_TAB_HREFS } from "@/app/nav-tabs";
+import { NAV_BAR_H, NAV_TAB_HREFS } from "@/app/nav-tabs";
 import { tFull } from "@/app/terms";
 import { GapEvidence, GapTitle } from "./gap-cells";
 
@@ -103,11 +103,11 @@ export default async function GapsPage(props: { searchParams: Promise<{ from?: s
             {gaps.map((g, i) => {
               const isCollectable = g.citedArxivId != null || g.citedOpenAccessPdfUrl != null;
               return (
-                // id = 수집 후보 카드의 목적지(/gaps#gap-…) — 그 행으로 바로 온다. 여백 8은 행이 화면 맨 위에 붙지 않게.
+                // id = 수집 후보 카드의 목적지(/gaps#gap-…) — 그 행으로 바로 온다. 여백은 sticky 내비 높이만큼(+8) — 행이 내비 밑에 가리지 않게.
                 <tr
                   key={g.citedS2Id ?? g.citedArxivId ?? i}
                   id={gapAnchorId(g)}
-                  style={{ borderBottom: "1px solid var(--border)", scrollMarginTop: 8 }}
+                  style={{ borderBottom: "1px solid var(--border)", scrollMarginTop: NAV_BAR_H + 8 }}
                 >
                   <td style={{ padding: "6px 8px", color: "var(--muted)" }}>{i + 1}</td>
                   {/* G-2b 클램프 2규칙: 제목=1줄 ellipsis+title 툴팁(긴 제목이 표 행을 다단으로 키우던 지점). */}
