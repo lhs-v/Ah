@@ -7,7 +7,8 @@ import { afterEach, describe, it, expect, vi } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { authors, paperAuthors, paperRepos, papers, repoStats } from "@/db/schema";
 import {
-  TARGET_MAX_AGE_DAYS, achievableDaysFor, countTargets, coverageState, loadCoverage, roundSizeFor, type Coverage,
+  COVERAGE_CACHE_TTL_MS, TARGET_MAX_AGE_DAYS, achievableDaysFor, countTargets, coverageState, loadCoverage,
+  resetCoverageCache, roundSizeFor, type Coverage,
 } from "@/jobs/coverage";
 import { authorProfileTargets } from "@/ingest/harvest";
 
@@ -51,8 +52,34 @@ describe("coverageState", () => {
   it("아직 안 본 대상이 있어도 가장 오래된 수확이 두 배 안이면 ok", () => {
     expect(coverageState(cov({ never: 3, oldestAt: ago(15) }), NOW)).toBe("ok");
   });
-  it("대상이 있는데 수확 기록이 하나도 없으면 stale", () => {
-    expect(coverageState(cov({ never: 10, oldestAt: null }), NOW)).toBe("stale");
+  it("수확 기록이 하나도 없어도 ok — 미수확은 수확기가 먼저 뽑으므로 지연이 아니다(새 설치·수확 직전 경보 금지)", () => {
+    expect(coverageState(cov({ never: 10, oldestAt: null }), NOW)).toBe("ok");
+  });
+});
+
+describe("loadCoverage 캐시(COVERAGE_CACHE_TTL_MS — 홈 경보·/status/jobs 한 칸)", () => {
+  it("5분 안에 두 번 부르면 질의는 한 번 · fresh면 다시 · TTL이 지나면 다시 · 다른 db와 섞이지 않는다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values({ title: "A", s2Id: "s2-a", s2FetchedAt: ago(1) });
+    const select = vi.spyOn(db, "select");
+    const first = await loadCoverage(db, { now: NOW });
+    const n = select.mock.calls.length;
+    expect(n).toBeGreaterThan(0);
+    await db.insert(papers).values({ title: "B", s2Id: "s2-b" }); // insert는 select가 아니다 — 셈에 끼지 않는다
+    const again = await loadCoverage(db, { now: new Date(NOW.getTime() + COVERAGE_CACHE_TTL_MS - 1) });
+    expect(select.mock.calls.length).toBe(n);
+    expect(again).toBe(first);
+    expect(again.s2.targets).toBe(1); // 캐시 값 — 방금 넣은 B를 아직 모른다
+    const fresh = await loadCoverage(db, { now: NOW, fresh: true });
+    expect(select.mock.calls.length).toBe(2 * n);
+    expect(fresh.s2.targets).toBe(2);
+    await loadCoverage(db, { now: new Date(NOW.getTime() + COVERAGE_CACHE_TTL_MS) }); // TTL 경계 = 만료
+    expect(select.mock.calls.length).toBe(3 * n);
+    const other = await createTestDb();
+    expect((await loadCoverage(other, { now: NOW })).s2.targets).toBe(0);
+    resetCoverageCache();
+    await loadCoverage(db, { now: NOW });
+    expect(select.mock.calls.length).toBe(4 * n);
   });
 });
 
@@ -61,7 +88,7 @@ describe("loadCoverage — 수확기 선택 술어와 같은 모양", () => {
 
   it("빈 DB — 네 잡 모두 대상 0 · 회차 1 · 지연 아님", async () => {
     const db = await createTestDb();
-    const c = await loadCoverage(db, NOW);
+    const c = await loadCoverage(db, { now: NOW });
     expect(Object.keys(c)).toEqual(["s2", "cwc", "github", "authors"]);
     for (const job of ["s2", "cwc", "github", "authors"] as const) {
       expect(c[job]).toMatchObject({ job, targets: 0, oldestAt: null, never: 0, roundSize: 1, targetDays: TARGET_MAX_AGE_DAYS[job] });
@@ -78,7 +105,7 @@ describe("loadCoverage — 수확기 선택 술어와 같은 모양", () => {
       { title: "s2 1일 전", s2Id: "s2-d", s2FetchedAt: ago(1) },
       { title: "식별자 없음", s2FetchedAt: ago(30), cwcFetchedAt: ago(30) },
     ]);
-    const c = await loadCoverage(db, NOW);
+    const c = await loadCoverage(db, { now: NOW });
     expect(c.s2).toMatchObject({ targets: 3, never: 1, oldestAt: ago(12), roundSize: 1, budget: null, achievableDays: 10 });
     expect(c.cwc).toMatchObject({ targets: 2, never: 1, oldestAt: ago(3) });
     expect(await countTargets(db, "s2")).toBe(3);
@@ -98,7 +125,7 @@ describe("loadCoverage — 수확기 선택 술어와 같은 모양", () => {
       { repoKey: "o/a", stars: 5, fetchedAt: ago(2) },
       { repoKey: "o/c", stars: 1, fetchedAt: ago(40) }, // 대상 밖 — 가장 오래된 시각에 끼지 않는다
     ]);
-    const c = await loadCoverage(db, NOW);
+    const c = await loadCoverage(db, { now: NOW });
     expect(c.github).toMatchObject({ targets: 2, never: 1, oldestAt: ago(2), budget: 50, achievableDays: 4 });
     expect(await countTargets(db, "github")).toBe(2);
   });
@@ -114,7 +141,7 @@ describe("loadCoverage — 수확기 선택 술어와 같은 모양", () => {
     for (const [i, p] of ps.entries()) await db.insert(paperAuthors).values({ paperId: p.id, authorId: a.id, position: i });
     await db.insert(paperAuthors).values({ paperId: ps[0].id, authorId: b.id, position: 9 });
     const targets = await authorProfileTargets(db);
-    const c = await loadCoverage(db, NOW);
+    const c = await loadCoverage(db, { now: NOW });
     expect(c.authors).toMatchObject({ targets: targets.size, never: 1, oldestAt: ago(9) });
     expect(targets.size).toBe(2);
     expect(await countTargets(db, "authors")).toBe(targets.size);

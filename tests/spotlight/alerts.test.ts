@@ -16,6 +16,7 @@ import { markDaemonStart } from "@/jobs/heartbeat";
 import { pauseProvider } from "@/jobs/policy";
 import { FAILING_STATUSES } from "@/jobs/status-vocab";
 import { ALERT_LABEL, loadHomeAlert, pickAlert, type HomeAlert } from "@/spotlight/alerts";
+import { resetCoverageCache } from "@/jobs/coverage";
 
 const NOW = new Date(2026, 9, 2, 10, 0); // 로컬 2026-10-02 10:00
 const at = (mo: number, d: number, h: number, mi = 0) => new Date(2026, mo - 1, d, h, mi);
@@ -216,6 +217,14 @@ describe("loadHomeAlert", () => {
     expect(await loadHomeAlert(db, NOW)).toBeNull();
     await db.update(jobPolicy).set({ enabled: true });
     await db.update(papers).set({ s2FetchedAt: at(9, 25, 10) }); // 7일 전 — 목표 안
+    resetCoverageCache(); // 커버리지는 5분 캐시라 같은 시계로는 방금 센 값을 돌려준다
+    expect(await loadHomeAlert(db, NOW)).toBeNull();
+  });
+
+  it("수확 지연 — 수확 기록이 하나도 없는 대상은 지연이 아니다(새 설치·수확 직전에 경보 없음)", async () => {
+    const db = await createTestDb();
+    await healthy(db);
+    await db.insert(papers).values([{ title: "A", s2Id: "s2-a" }, { title: "B", s2Id: "s2-b" }]);
     expect(await loadHomeAlert(db, NOW)).toBeNull();
   });
 

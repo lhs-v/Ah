@@ -159,7 +159,7 @@ export type LoadJobsStateDeps = {
   /** 잡별 지금 처리 가능한 단위 수 — 기본은 레지스트리 hasWork(웹 컨텍스트). cheapBacklog 잡에만 불린다. 테스트가 주입한다. */
   hasWork?: (id: JobId, policy: EffectiveJobPolicy, llm: LlmPolicy) => Promise<number>;
   /** 수확 커버리지 로더 — 기본은 coverage.ts loadCoverage. 테스트가 던지는 로더를 주입해 격리를 본다. */
-  loadCoverage?: (db: Db, now: Date) => Promise<Record<CoverageJob, Coverage>>;
+  loadCoverage?: (db: Db, opts: { now?: Date }) => Promise<Record<CoverageJob, Coverage>>;
   /** 이력 표 필터(§5 잡 필터) — 구 값도 받는다(과거 행을 거르는 필터라서). */
   job?: JobRunName;
 };
@@ -434,7 +434,7 @@ export async function loadJobsState(
   // 수확 커버리지 — 한 번에 네 잡(잡마다 집계 1~2개). 던지면 범위 줄만 비운다(backlog와 같은 격리 — 표는 산다).
   let coverage: Record<CoverageJob, Coverage> | null = null;
   try {
-    coverage = await (deps.loadCoverage ?? loadCoverage)(db, now);
+    coverage = await (deps.loadCoverage ?? loadCoverage)(db, { now }); // 5분 캐시(coverage.ts — 홈 경보와 한 칸)
   } catch (e) {
     console.error("[jobs] loadCoverage 실패 — 범위 줄만 비운다", e);
   }

@@ -49,11 +49,11 @@ export function achievableDaysFor(targets: number, targetDays: number, budget: n
   return Math.max(targetDays, Math.ceil(targets / budget));
 }
 
-/** 지연 판정 — 가장 오래된 수확이 목표의 두 배를 넘었으면 stale(한 회차 실패·하루 밀림은 경보가 아니다). 수확 기록이 하나도
- *  없는데 대상이 있으면 그 상태가 얼마나 이어졌는지 셀 수 없으니 stale로 본다. 대상 0은 ok. */
+/** 지연 판정 — 가장 오래된 수확이 목표의 두 배를 넘었을 때만 stale(한 회차 실패·하루 밀림은 경보가 아니다). 수확 기록이 없는
+ *  대상(never)은 지연으로 세지 않는다: 수확기는 미수확을 먼저 뽑으므로(`nulls first`·repo_stats 행 없음 먼저) never가 오래 남는
+ *  것은 예산 부족뿐이고 그것은 achievableDays가 보인다. 새 설치·수확 직전에 경보가 뜨면 안 된다(10-03 리뷰). */
 export function coverageState(c: Coverage, now: Date): "ok" | "stale" {
-  if (c.targets === 0) return "ok";
-  if (c.oldestAt == null) return c.never > 0 ? "stale" : "ok";
+  if (c.oldestAt == null) return "ok";
   return now.getTime() - c.oldestAt.getTime() > 2 * c.targetDays * DAY ? "stale" : "ok";
 }
 
@@ -107,9 +107,32 @@ export async function countTargets(db: Db, job: CoverageJob): Promise<number> {
   return (await targetFacts(db, job)).targets;
 }
 
-/** 네 잡의 커버리지 — 순서대로(웹 풀을 한 요청이 여럿 잡지 않게, 저장소의 직렬 읽기 관례). now는 시그니처 자리다 —
- *  나이·지연은 읽는 쪽이 coverageState·일수로 계산한다(사실과 판정을 한 곳에 섞지 않는다). */
-export async function loadCoverage(db: Db, _now: Date = new Date()): Promise<Record<CoverageJob, Coverage>> {
+/** loadCoverage 결과를 프로세스 안에 들고 있는 시간 — 데몬 비싼 셈 캐시(state.ts WORK_CACHE_TTL_MS 5분)와 같은 값·같은 이유.
+ *  github·authors의 대상 함수가 paper_repos·저자 전 행을 읽어(topAuthors) 홈 요청·30초 새로고침마다 돌리기엔 비싸고, 수확은 하루
+ *  한 회차라 5분 늦은 범위 줄·경보는 뜻이 같다. 홈 경보와 /status/jobs가 같은 캐시를 쓴다. 회차 크기(countTargets)는 캐시를
+ *  거치지 않는다 — 수확 회차는 그 순간의 대상 수로 나눈다. */
+export const COVERAGE_CACHE_TTL_MS = 5 * 60_000;
+type CoverageCache = { at: Date; value: Record<CoverageJob, Coverage> };
+/** db 객체별 한 칸 — 실전은 싱글턴 하나라 사실상 모듈 변수 한 칸이고, 테스트는 PGlite를 테스트마다 새로 만들어 서로 새지 않는다. */
+let coverageCache = new WeakMap<Db, CoverageCache>();
+
+/** 캐시를 비운다(테스트·수동 확인용). */
+export function resetCoverageCache(): void {
+  coverageCache = new WeakMap();
+}
+
+/** 네 잡의 커버리지 — 순서대로(웹 풀을 한 요청이 여럿 잡지 않게, 저장소의 직렬 읽기 관례). 센 지 COVERAGE_CACHE_TTL_MS 안이면
+ *  캐시를 돌려준다(fresh = 무시하고 다시 센다). now는 캐시 나이 기준일 뿐 — 나이·지연은 읽는 쪽이 coverageState·일수로 계산한다
+ *  (사실과 판정을 한 곳에 섞지 않는다). 실패는 캐시에 담지 않는다(던진 그대로 — 호출부가 격리한다). */
+export async function loadCoverage(
+  db: Db, opts: { now?: Date; fresh?: boolean } = {},
+): Promise<Record<CoverageJob, Coverage>> {
+  const now = opts.now ?? new Date();
+  const hit = coverageCache.get(db);
+  if (!opts.fresh && hit != null) {
+    const age = now.getTime() - hit.at.getTime();
+    if (age >= 0 && age < COVERAGE_CACHE_TTL_MS) return hit.value;
+  }
   const out = {} as Record<CoverageJob, Coverage>;
   for (const job of COVERAGE_JOBS) {
     const f = await targetFacts(db, job);
@@ -122,5 +145,6 @@ export async function loadCoverage(db: Db, _now: Date = new Date()): Promise<Rec
       achievableDays: achievableDaysFor(f.targets, targetDays, budget),
     };
   }
+  coverageCache.set(db, { at: now, value: out });
   return out;
 }
