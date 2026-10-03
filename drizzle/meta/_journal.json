@@ -428,6 +428,13 @@
       "when": 1790997484726,
       "tag": "0060_spotlight_author_baselines",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1791031987659,
+      "tag": "0061_history_points",
+      "breakpoints": true
     }
   ]
 }

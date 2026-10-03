@@ -166,6 +166,16 @@ export const repoStats = pgTable("repo_stats", {
   pushedAt: timestamp("pushed_at"), // 마지막 커밋 — "죽은 별" 판별 예비(F-후보)
 });
 
+// 별 수 관측 이력(10-03 — repo_stats 머리 주석의 "이력화는 F-후보"의 실체): 수확 한 번 = 한 점. repo_stats(2점 창·현재값)는
+// 그대로 두고 **덧붙이기만** 한다 — 스포트라이트 2차 "GitHub 별 증가 속도"가 평소 대비를 재려면 몇 주치 점이 필요하다.
+// FK 없음: repo_stats와 같은 이유(paper_repos는 CWC 재수확 때 전량 교체 — repoKey 텍스트 키로 격리). 삭제 경로 없음(행 수 =
+// 대상 ~100 × 주 1 — 해마다 수천 행). 같은 레포에 24시간 안의 재관측(수동 수확 연타)은 점을 더하지 않는다(MIN_POINT_GAP_MS).
+export const repoStarHistory = pgTable("repo_star_history", {
+  repoKey: text("repo_key").notNull(),
+  observedAt: timestamp("observed_at").notNull(),
+  stars: integer("stars").notNull(),
+}, (t) => [primaryKey({ columns: [t.repoKey, t.observedAt] })]);
+
 // ── 저자 엔티티(2026-09-06 설계 §3) — 네 번째 kind 'author' ───────────────────────────────
 // 절·이력은 entity_sections/entity_revisions 다형 저장소의 entityKind='author'를 재사용하고, 이 테이블은
 // 정체성·지표·프로필 층만 담는다. 컬럼은 **소유 층**으로 나뉜다(ARCHITECTURE §1 소유권 표): C 결정론 층
@@ -925,6 +935,18 @@ export const paperBenchmarks = pgTable("paper_benchmarks", {
   // 없으면 이름 재매칭으로 폴백한다. []와 null을 가르지 않는다(둘 다 "쓸 인용 없음").
   quotes: jsonb("quotes").$type<string[]>(),
 }, (t) => [primaryKey({ columns: [t.paperId, t.benchmarkId] })]);
+
+// 순위 관측 이력(10-03): CWC 수확이 논문의 best_rank·bench_evals를 매주 교체하므로 "지난주 몇 위였나"가 남지 않았다.
+// 수확 한 번 = 한 점(bestRank·benchmarkDataset·benchEvals 그 시점 값 — 원문 jsonb 보존 관례, papers.bench_evals와 같은 형상).
+// paper_events.rank_change(best_rank가 **좋아진** 순간만, 첫 진입 비방출)와 다르다: 그쪽은 소식, 이쪽은 시계열이다.
+// FK cascade(논문이 지워지면 이력도). 24시간 안의 재관측은 점을 더하지 않는다. 삭제 경로 없음.
+export const paperRankHistory = pgTable("paper_rank_history", {
+  paperId: uuid("paper_id").notNull().references(() => papers.id, { onDelete: "cascade" }),
+  observedAt: timestamp("observed_at").notNull(),
+  bestRank: integer("best_rank"),
+  benchmarkDataset: text("benchmark_dataset"),
+  benchEvals: jsonb("bench_evals"), // BenchEval[] | null — papers.benchEvals와 같은 타입 표기를 따른다
+}, (t) => [primaryKey({ columns: [t.paperId, t.observedAt] })]);
 
 export const paperRepos = pgTable("paper_repos", {
   id: uuid("id").primaryKey().defaultRandom(),
