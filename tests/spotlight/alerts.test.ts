@@ -42,6 +42,11 @@ describe("번들 규율(R33)", () => {
     expect(src).not.toMatch(/^import [^;]*from "@\/jobs\/view"/m);
     expect(src).toContain('await import("@/jobs/view")');
   });
+  it("@/jobs/coverage도 값으로는 동적 import로만(수확기 대상 함수 @/ingest/* 가 홈 경로에 실리지 않게 — type import는 지워진다)", () => {
+    const src = fs.readFileSync(path.join(process.cwd(), "src/spotlight/alerts.ts"), "utf8");
+    expect(src).not.toMatch(/^import (?!type )[^;]*from "@\/jobs\/coverage"/m);
+    expect(src).toContain('await import("@/jobs/coverage")');
+  });
 });
 
 describe("pickAlert(순수)", () => {
@@ -194,6 +199,24 @@ describe("loadHomeAlert", () => {
     });
     await pauseProvider(db, "claude", at(10, 2, 9)); // 이미 지났다
     expect(await loadHomeAlert(db, NOW)).toMatchObject({ text: "codex 한도 정지 · 10-03 09:00 자동 재개", more: 0 });
+  });
+
+  it("수확 지연 — 켜진 수확 잡의 가장 오래된 수확이 목표의 두 배를 넘으면 참고 한 건 · 두 배 안·꺼진 잡은 없음", async () => {
+    const db = await createTestDb();
+    await healthy(db);
+    // s2 대상(s2Id 보유) 둘 — 가장 오래된 수확 23일 전 > 2 × 10일. arXiv가 없어 cwc 대상은 0, 저장소·저자도 없다.
+    await db.insert(papers).values([
+      { title: "A", s2Id: "s2-a", s2FetchedAt: at(9, 9, 10) },
+      { title: "B", s2Id: "s2-b", s2FetchedAt: at(10, 1, 10) },
+    ]);
+    expect(await loadHomeAlert(db, NOW)).toEqual({
+      severity: "info", label: ALERT_LABEL.coverageStale, text: "S2 계량 — 가장 오래된 논문 23일 전(목표 10일)", href: "/status/jobs", more: 0,
+    });
+    await db.insert(jobPolicy).values({ jobId: "s2", enabled: false });
+    expect(await loadHomeAlert(db, NOW)).toBeNull();
+    await db.update(jobPolicy).set({ enabled: true });
+    await db.update(papers).set({ s2FetchedAt: at(9, 25, 10) }); // 7일 전 — 목표 안
+    expect(await loadHomeAlert(db, NOW)).toBeNull();
   });
 
   it("여러 건 — 가장 심각한 것 + 외 N건(데몬 정지 > 실패 중 > 정지)", async () => {

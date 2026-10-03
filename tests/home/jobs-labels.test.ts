@@ -10,14 +10,14 @@ import {
   JOBS_REFRESH_MS, HISTORY_LIMIT, RECENT_PER_JOB, ROW_STATUS_VIEW, GROUP_ORDER, GROUP_LABEL,
   describeLines, runStatusView, fmtRunDuration, providerModelText, groupRows, filterRuns,
   historyJobOptions, nextText, providerState, llmPatchOf, providerField, withProviderField, jobPolicyPatchOf,
-  PROVIDERS, daemonStripView, DAEMON_TERMS, failingJobsView, FAILING_NAMES_SHOWN,
+  PROVIDERS, daemonStripView, DAEMON_TERMS, failingJobsView, FAILING_NAMES_SHOWN, coverageLine,
   type LlmPolicyForm, type JobPolicyDraft, type OverrideDraft, type FailingInput,
 } from "@/app/status/jobs/labels";
 import { LLM_PROVIDERS } from "@/jobs/llm-vocab";
 import { JOB_META, JOB_ORDER } from "@/jobs/registry-meta";
 import { IN_PROGRESS_VOCAB, STATUS_VOCAB, TONE_COLOR } from "@/jobs/status-vocab";
 import { JOB_STATUSES, type JobId, type JobRunStatus, type LegacyJobName } from "@/jobs/ids";
-import type { DaemonView, RunView } from "@/jobs/view";
+import type { DaemonView, JobRowView, RunView } from "@/jobs/view";
 
 const NOW = Date.parse("2026-09-23T12:00:00Z");
 const line = (id: string, job: JobId | LegacyJobName, over: Partial<RunView> = {}): RunView => ({
@@ -268,5 +268,24 @@ describe("failingJobsView — 띠의 '실패 중' 칸: 최근 회차가 실패�
     expect(v?.text).toBe("실패 중 5 — a·b·c 외 2");
     expect(v?.title.split("\n")).toHaveLength(5);
     expect(failingJobsView(["a", "b", "c"].map((l) => job(l, "failed")))?.text).toBe("실패 중 3 — a·b·c");
+  });
+});
+
+describe("coverageLine — 펼침의 범위 줄(수확 커버리지)", () => {
+  const c = (over: Partial<NonNullable<JobRowView["coverage"]>> = {}): NonNullable<JobRowView["coverage"]> => ({
+    oldestDays: 3, never: 0, targets: 95, targetDays: 10, achievableDays: 10, state: "ok", ...over,
+  });
+  it("평상 — 대상 · 가장 오래된 수확 · 목표", () => {
+    expect(coverageLine(c())).toBe("대상 95 · 가장 오래된 수확 3일 전 · 목표 10일");
+    expect(coverageLine(c({ oldestDays: 0 }))).toBe("대상 95 · 가장 오래된 수확 오늘 · 목표 10일");
+  });
+  it("아직 안 본 대상이 있으면 덧붙인다 · 수확 기록이 하나도 없으면 나이 대신 그 사실", () => {
+    expect(coverageLine(c({ never: 2 }))).toBe("대상 95 · 가장 오래된 수확 3일 전 · 목표 10일 · 아직 안 본 2");
+    expect(coverageLine(c({ oldestDays: null, never: 95 }))).toBe("대상 95 · 수확 기록 없음 · 목표 10일 · 아직 안 본 95");
+    expect(coverageLine(c({ oldestDays: null, targets: 0 }))).toBe("대상 0 · 목표 10일");
+  });
+  it("예산 부족(github 무인증) — 실제로 지킬 수 있는 날수", () => {
+    expect(coverageLine(c({ targets: 300, targetDays: 4, achievableDays: 6 })))
+      .toBe("대상 300 · 가장 오래된 수확 3일 전 · 목표 4일 · 예산으로는 6일(GitHub 토큰이면 한 회차에 전부)");
   });
 });

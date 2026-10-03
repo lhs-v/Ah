@@ -47,6 +47,7 @@ import { isRoundJob, runFactsOf, RUN_FACT_ROWS } from "./state";
 import { todayLlmCalls, type BlockedReason } from "./run-record";
 import { summarizeRun } from "./summary";
 import { loadHeartbeat, tickStale } from "./heartbeat";
+import { coverageState, loadCoverage, TARGET_MAX_AGE_DAYS, type Coverage, type CoverageJob } from "./coverage";
 
 export type JobRowStatus = "idle" | "running" | "blocked" | "off" | "backoff";
 
@@ -85,11 +86,36 @@ export type JobRowView = {
   policy: EffectiveJobPolicy;
   /** job_policy 행에 공급자·모델·effort 덮어쓰기가 하나라도 있나("다르게" 표시). */
   overrides: boolean;
+  /** 수확 커버리지(src/jobs/coverage.ts) — 목표 최대 나이가 있는 수확 잡 넷(s2·cwc·github·authors)만. loadCoverage가 던지면
+   *  비운다(backlog와 같은 격리 — 표는 산다). 펼침의 "범위" 줄이 읽는다(labels coverageLine). */
+  coverage?: CoverageView;
   /** job_policy 행 **그대로**(행이 없으면 전부 null) — 편집 폼의 출발값(Task 9 수정 라운드 1 M1). policy는 전역·기본값을
    *  이미 풀어 넣은 유효값이라 폼이 그것으로 시작하면 저장 한 번에 "전역 따름"(null)이 그 순간의 전역 값으로 박힌다.
    *  updatedAt은 사람이 저장할 때만 바뀐다 — 화면이 편집 초안을 서버 값으로 되돌리는 key로 쓴다. */
   raw: JobPolicyRaw;
 };
+
+/** 잡 행의 커버리지 칸 — 시각이 아니라 **일수**로 내린다(화면은 계산하지 않는다 — 판정·나이는 여기서 한 번).
+ *  oldestDays = 가장 오래된 수확이 며칠 전인가(수확 기록이 없으면 null) · state = coverage.ts coverageState. */
+export type CoverageView = {
+  oldestDays: number | null;
+  never: number;
+  targets: number;
+  targetDays: number;
+  achievableDays: number;
+  state: "ok" | "stale";
+};
+
+export function coverageViewOf(c: Coverage, now: Date): CoverageView {
+  return {
+    oldestDays: c.oldestAt == null ? null : Math.max(0, Math.floor((now.getTime() - c.oldestAt.getTime()) / DAY)),
+    never: c.never,
+    targets: c.targets,
+    targetDays: c.targetDays,
+    achievableDays: c.achievableDays,
+    state: coverageState(c, now),
+  };
+}
 
 export type JobPolicyRaw = {
   perHour: number | null;
@@ -132,6 +158,8 @@ export type JobsStateView = {
 export type LoadJobsStateDeps = {
   /** 잡별 지금 처리 가능한 단위 수 — 기본은 레지스트리 hasWork(웹 컨텍스트). cheapBacklog 잡에만 불린다. 테스트가 주입한다. */
   hasWork?: (id: JobId, policy: EffectiveJobPolicy, llm: LlmPolicy) => Promise<number>;
+  /** 수확 커버리지 로더 — 기본은 coverage.ts loadCoverage. 테스트가 던지는 로더를 주입해 격리를 본다. */
+  loadCoverage?: (db: Db, now: Date) => Promise<Record<CoverageJob, Coverage>>;
   /** 이력 표 필터(§5 잡 필터) — 구 값도 받는다(과거 행을 거르는 필터라서). */
   job?: JobRunName;
 };
@@ -296,6 +324,7 @@ async function jobRow(
   db: Db, id: JobId, now: Date, llm: LlmPolicy, policy: EffectiveJobPolicy,
   lockHeld: boolean, raw: JobPolicyRaw,
   hasWork: NonNullable<LoadJobsStateDeps["hasWork"]>,
+  coverage: CoverageView | undefined,
 ): Promise<JobRowView> {
   const meta = JOB_META[id];
   // 한 질의(수정 라운드 1 m1): 판정 입력 RUN_FACT_ROWS행을 읽어 잡 행의 최근 ROW_RUNS행과 facts를 둘 다 파생한다.
@@ -343,6 +372,7 @@ async function jobRow(
     next,
     policy,
     overrides: raw.provider != null || raw.model != null || raw.effort != null,
+    ...(coverage === undefined ? {} : { coverage }),
     raw,
   };
 }
@@ -401,12 +431,21 @@ export async function loadJobsState(
     updatedAt: r.updatedAt.toISOString(),
   }]));
   const hasWork = deps.hasWork ?? ((id, policy, l) => JOB_REGISTRY[id].hasWork(webCtx(db, policy, l)));
+  // 수확 커버리지 — 한 번에 네 잡(잡마다 집계 1~2개). 던지면 범위 줄만 비운다(backlog와 같은 격리 — 표는 산다).
+  let coverage: Record<CoverageJob, Coverage> | null = null;
+  try {
+    coverage = await (deps.loadCoverage ?? loadCoverage)(db, now);
+  } catch (e) {
+    console.error("[jobs] loadCoverage 실패 — 범위 줄만 비운다", e);
+  }
+  const coverageOf = (id: JobId): CoverageView | undefined =>
+    coverage != null && Object.hasOwn(TARGET_MAX_AGE_DAYS, id) ? coverageViewOf(coverage[id as CoverageJob], now) : undefined;
 
   // 잡 14개(judge 은퇴 · spotlight 추가)를 순서대로 — 행마다 인덱스 질의 2개(+ 싼 잡은 hasWork 1개). 병렬로 풀지 않는 것은 웹 풀(max 8)을
   // 표 하나가 다 먹지 않게 하려는 것이다(30초 새로고침이라 지연보다 풀 점유가 비싸다).
   const jobs: JobRowView[] = [];
   for (const id of JOB_ORDER) {
-    jobs.push(await jobRow(db, id, now, llm, policies[id], lockHeld, rawById.get(id) ?? NO_ROW, hasWork));
+    jobs.push(await jobRow(db, id, now, llm, policies[id], lockHeld, rawById.get(id) ?? NO_ROW, hasWork, coverageOf(id)));
   }
 
   const daemon = await loadDaemonView(db, now, lockHeld);

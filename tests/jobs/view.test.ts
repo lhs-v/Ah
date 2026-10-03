@@ -6,10 +6,10 @@
  * null — R38) · 회차 행(열린 채 시작) · blocked 고정 형상 { blockedReason: "limit:<p>", resetAt }(R37).
  * 시계는 로컬 시각으로 고정한다 — "오늘 호출"의 자정이 로컬 기준(Task 7 todayLlmCalls)이라 같은 시계로 심어야 한다.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { jobPolicy, jobRuns, llmPolicy, NOTE_RUNNER_LOCK_KEY } from "@/db/schema";
+import { jobPolicy, jobRuns, llmPolicy, NOTE_RUNNER_LOCK_KEY, papers } from "@/db/schema";
 import {
   loadJobsState, loadRecentRunsByJob, loadDaemonView, cadenceOf, toRunView, RECENT_RUNS_LIMIT,
   type JobsStateView, type LoadJobsStateDeps,
@@ -303,6 +303,24 @@ describe("loadJobsState — 표 데이터", () => {
     expect(job(s, "verify.author").next.backlog).toBe(0);
     expect(job(s, "enrich").next).not.toHaveProperty("backlog"); // 비싼 잡 — 화면 "—"
     expect(job(s, "authors").next).not.toHaveProperty("backlog");
+  });
+
+  it("커버리지 — 목표 최대 나이가 있는 수확 잡 넷에만 일수로 · 지연 판정 · 로더가 던지면 범위만 비고 표는 산다", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      { title: "A", s2Id: "s2-a", s2FetchedAt: new Date(NOW.getTime() - 23 * DAY - 60_000) },
+      { title: "B", s2Id: "s2-b" },
+    ]);
+    const s = await load(db);
+    expect(s.jobs.filter((j) => j.coverage != null).map((j) => j.id)).toEqual(["cwc", "github", "s2", "authors"]);
+    expect(job(s, "s2").coverage).toEqual({ oldestDays: 23, never: 1, targets: 2, targetDays: 10, achievableDays: 10, state: "stale" });
+    expect(job(s, "cwc").coverage).toEqual({ oldestDays: null, never: 0, targets: 0, targetDays: 7, achievableDays: 7, state: "ok" });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const broken = await load(db, { loadCoverage: async () => { throw new Error("coverage down"); } });
+    expect(broken.jobs).toHaveLength(JOB_ORDER.length);
+    expect(broken.jobs.every((j) => !("coverage" in j))).toBe(true);
+    expect(errSpy).toHaveBeenCalledTimes(1);
+    errSpy.mockRestore();
   });
 
   it("오늘 호출 = Task 7 todayLlmCalls 한 벌(llmClaude+llmCodex · 로컬 자정 이후 — R35) · 상한 = llm_policy.daily_cap", async () => {

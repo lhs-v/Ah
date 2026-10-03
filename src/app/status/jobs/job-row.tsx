@@ -27,10 +27,11 @@ import { useRouter } from "next/navigation";
 import { JOB_META } from "@/jobs/registry-meta";
 import { PROVIDER_VOCAB } from "@/jobs/llm-vocab";
 import { POLICY_BOUNDS } from "@/jobs/policy-bounds";
+import { TONE_COLOR } from "@/jobs/status-vocab";
 import { fmtAbs, fmtWhen } from "@/app/format-time";
 import type { JobRowView, RunView } from "@/jobs/view";
 import {
-  JOB_GRID, PROVIDERS, RECENT_PER_JOB, ROW_STATUS_VIEW, describeLines, doneStatusView, initialDraft,
+  JOB_GRID, PROVIDERS, RECENT_PER_JOB, ROW_STATUS_VIEW, coverageLine, describeLines, doneStatusView, initialDraft,
   jobPolicyPatchOf, nextText, providerModelText, rateOf, runStatusView,
   type JobPolicyDraft, type OverrideDraft, type Provider,
 } from "./labels";
@@ -312,6 +313,15 @@ export default function JobRow(props: { row: JobRowView; recent: readonly RunVie
             <dd style={{ margin: 0 }}>{row.describe.when}</dd>
             <dt style={{ color: "var(--muted)" }}>왜</dt>
             <dd style={{ margin: 0 }}>{row.describe.why}</dd>
+            {/* 수확 커버리지(목표 최대 나이가 있는 잡만) — 지연이면 경고색(TONE_COLOR.warn — 띠의 "틱 지연"과 같은 말). */}
+            {row.coverage && (
+              <>
+                <dt style={{ color: "var(--muted)" }}>범위</dt>
+                <dd data-coverage={row.coverage.state} style={{ margin: 0, ...(row.coverage.state === "stale" ? { color: TONE_COLOR.warn } : {}) }}>
+                  {coverageLine(row.coverage)}
+                </dd>
+              </>
+            )}
           </dl>
           <PolicyEditor key={row.raw.updatedAt ?? "no-row"} row={row} busy={busy != null} onSave={save} />
           <RecentRuns runs={props.recent.slice(0, RECENT_PER_JOB)} />

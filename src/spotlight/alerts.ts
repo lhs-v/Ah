@@ -12,16 +12,18 @@
  *     질의는 순차다 — 병렬(Promise.all)로 돌리면 한 요청이 웹 풀 연결을 여럿 잡는다(저장소의 "웹 풀을 아끼려고 직렬로 읽는다" 관례).
  *   · 수집 실패 = ingest_jobs failed의 논문 수 한 질의
  *   · 한도 정지 = llm_policy 직접 select(행이 없으면 정지도 없다)
- * 질의 수: 정상(실패한 잡 없음) = 2(데몬) + 1(job_policy) + 켜진 잡 수(최대 14) + 1(수집) + 1(한도). 실패한 잡이 f개면 + f.
+ *   · 수확 지연 = job_policy 한 질의 + coverage.ts loadCoverage(잡 넷 — 잡마다 집계 1~2개, github·authors는 대상 함수가 목록을 먼저 읽는다)
+ * 질의 수: 정상(실패한 잡 없음) = 2(데몬) + 1(job_policy) + 켜진 잡 수(최대 14) + 1(수집) + 1(한도) + 수확 지연분. 실패한 잡이 f개면 + f.
  *
- * 섹션 격리: 다섯 섹션(데몬·실패 중·수집 실패·틱 지연·한도 정지)은 각자 try/catch다. 하나가 던져도 그 섹션만 console.warn
+ * 섹션 격리: 여섯 섹션(데몬·실패 중·수집 실패·틱 지연·한도 정지·수확 지연)은 각자 try/catch다. 하나가 던져도 그 섹션만 console.warn
  * 한 줄 남기고 건너뛴다 — 경보가 조용히 꺼지는 것이 가장 나쁜 실패라, 전부 아니면 전무로 두지 않는다.
  *
  * 판정 술어는 화면들과 한 벌이다: 실패 어휘 status-vocab FAILING_STATUSES(/status/jobs 띠) · 틱 지연 heartbeat.tickStale ·
  * 정지 view.pausedUntilOf(지난 시각은 정지가 아니다) · 켜짐 = 잡 행 enabled, 없으면 메타 기본(policy.resolveJobPolicy와 같은 규칙).
  *
  * @/jobs/view는 loadHomeAlert 안에서 동적 import한다(판정 R33 — view → registry → 러너 전부가 홈 모듈 그래프에 실리지
- * 않게. src/ops/status-data.ts와 같은 관례). 여기서 정적으로 읽는 jobs 모듈은 DB 질의·상수뿐이다.
+ * 않게. src/ops/status-data.ts와 같은 관례). 여기서 정적으로 읽는 jobs 모듈은 DB 질의·상수뿐이다. @/jobs/coverage도 같은
+ * 이유로 수확 지연 섹션 안에서 동적 import한다(수확기 대상 함수 @/ingest/* 를 홈 모듈 그래프에 싣지 않게 — 정적으로는 type만).
  */
 import { and, countDistinct, desc, eq, isNotNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
@@ -32,16 +34,22 @@ import { JOB_META, JOB_ORDER } from "@/jobs/registry-meta";
 import { FAILING_STATUSES } from "@/jobs/status-vocab";
 import { LLM_PROVIDERS } from "@/jobs/llm-vocab";
 import type { JobId } from "@/jobs/ids";
+import type { CoverageJob } from "@/jobs/coverage";
 import { fmtAbs, fmtDate, fmtSpan } from "@/app/format-time";
 
 export type HomeAlert = { severity: "action" | "info"; label: string; text: string; href: string; more: number };
 
 /** 등급 낱말(스펙 §5 요소 2 — 색만으로 전달하지 않는다, 낱말 병기). */
-export const ALERT_LABEL = { daemonDown: "데몬 정지", failing: "실패 중", ingestFailed: "수집 실패", info: "참고" } as const;
+export const ALERT_LABEL = {
+  daemonDown: "데몬 정지", failing: "실패 중", ingestFailed: "수집 실패", info: "참고", coverageStale: "수확 지연",
+} as const;
 
 /** 같은 action 안의 순서 = 스펙 §6 표 순서. 표에 없는 낱말은 그 뒤(입력 순서). */
 const ACTION_ORDER: readonly string[] = [ALERT_LABEL.daemonDown, ALERT_LABEL.failing, ALERT_LABEL.ingestFailed];
 const JOBS_HREF = "/status/jobs";
+const DAY = 86_400_000;
+/** 수확 지연 문구의 대상 낱말(잡별 수확 단위 — coverage.ts 대상 정의). */
+const COVERAGE_NOUN = { s2: "논문", cwc: "논문", github: "저장소", authors: "저자" } as const satisfies Record<CoverageJob, string>;
 
 function rank(a: Omit<HomeAlert, "more">): number {
   if (a.severity !== "action") return ACTION_ORDER.length + 1;
@@ -177,6 +185,24 @@ export async function loadHomeAlert(db: Db, now: Date): Promise<HomeAlert | null
     }, [] as string[])) {
       found.push({ severity: "info", label: ALERT_LABEL.info, href: JOBS_HREF, text });
     }
+  }
+
+  // ⑥ 수확 지연(참고) — 켜진 수확 잡 중 가장 오래된 수확이 목표 최대 나이의 두 배를 넘은 것(coverage.ts coverageState —
+  // /status/jobs 범위 줄과 같은 판정). coverage는 수확기 대상 함수(@/ingest/*)를 끌고 오므로 view처럼 여기서 동적 import한다.
+  for (const text of await section("수확 지연", async () => {
+    const { loadCoverage, coverageState } = await import("@/jobs/coverage");
+    const rows = await loadJobPolicyRows(db);
+    const out: string[] = [];
+    for (const c of Object.values(await loadCoverage(db, now))) {
+      if (!(rows[c.job]?.enabled ?? JOB_META[c.job].defaults.enabled) || coverageState(c, now) !== "stale") continue;
+      const age = c.oldestAt == null
+        ? "아직 수확 기록 없음"
+        : `가장 오래된 ${COVERAGE_NOUN[c.job]} ${Math.floor((now.getTime() - c.oldestAt.getTime()) / DAY)}일 전`;
+      out.push(`${JOB_META[c.job].label} — ${age}(목표 ${c.targetDays}일)`);
+    }
+    return out;
+  }, [] as string[])) {
+    found.push({ severity: "info", label: ALERT_LABEL.coverageStale, href: JOBS_HREF, text });
   }
 
   return pickAlert(found);

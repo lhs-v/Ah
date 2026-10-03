@@ -134,6 +134,19 @@ export function nextText(next: JobRowView["next"], now: number): string {
   return "—";
 }
 
+/** 펼침의 "범위" 줄(수확 커버리지 — src/jobs/coverage.ts). 예: `대상 95 · 가장 오래된 수확 3일 전 · 목표 10일`, 아직 안 본
+ *  대상이 있으면 ` · 아직 안 본 2`, 예산이 목표를 못 지키면(github 무인증) ` · 예산으로는 P일(GitHub 토큰이면 한 회차에 전부)`.
+ *  일수는 view가 이미 계산해 내린다 — 여기는 조립만. 수확 기록이 하나도 없으면 나이 대신 "수확 기록 없음"(대상 0이면 생략). */
+export function coverageLine(c: NonNullable<JobRowView["coverage"]>): string {
+  const parts = [`대상 ${c.targets}`];
+  if (c.oldestDays != null) parts.push(c.oldestDays === 0 ? "가장 오래된 수확 오늘" : `가장 오래된 수확 ${c.oldestDays}일 전`);
+  else if (c.targets > 0) parts.push("수확 기록 없음");
+  parts.push(`목표 ${c.targetDays}일`);
+  if (c.never > 0) parts.push(`아직 안 본 ${c.never}`);
+  if (c.achievableDays > c.targetDays) parts.push(`예산으로는 ${c.achievableDays}일(GitHub 토큰이면 한 회차에 전부)`);
+  return parts.join(" · ");
+}
+
 /** 공급자 배지(스펙 §6-1). until null = 정지 아님(R2). reset_at을 못 읽은 정지는 until = 지금+1h(추정) —
  *  JobsStateView.providers.<p>.estimated(R18)가 참이면 "(추정)"을 붙인다. pausedUntil은 R17·R32대로 ISO
  *  문자열이다 — 여기서만 Date로 바꿔 비교·포맷한다. */
