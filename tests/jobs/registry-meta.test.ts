@@ -52,7 +52,8 @@ describe("JOB_META 전수", () => {
       curate: { enabled: true, intervalDays: 7 },
       cwc: { enabled: true, intervalDays: 1 }, github: { enabled: true, intervalDays: 1 },
       conferences: { enabled: true, intervalDays: 14 }, s2: { enabled: true, intervalDays: 1 },
-      authors: { enabled: true, intervalDays: 7 }, rebuild: { enabled: true, intervalDays: 7 },
+      // rebuild 14 — 새 논문의 쌍은 인입 graph 단계가 즉시 계산하고 전 쌍 재구축은 안전망(10-03)
+      authors: { enabled: true, intervalDays: 7 }, rebuild: { enabled: true, intervalDays: 14 },
       spotlight: { enabled: true, perHour: 12 },
     });
     for (const id of JOB_IDS) {
