@@ -160,7 +160,7 @@ describe("POST /api/harvest — 조립 단일 원천(수확 잡 회차와 deps �
     expect(routeDeps.paceMs).toBe(3000); // 수동 노브(1100~10000 클램프)
     expect(jobDeps.paceMs).toBe(1100); // 잡 회차 고정
     expect(calls[0][2]).toBe(3);
-    // 잡 회차 = ⌈s2 대상 40(앞 cwc 테스트의 15 + 여기 25 — 같은 파일 안 순서가 정해져 있다) × 1일 ÷ 목표 10일⌉
+    // 잡 회차 = ⌈s2 대상 40(앞 cwc 테스트의 15 + 여기 25 — 같은 파일 안 순서가 정해져 있다. `-t`로 이 it만 돌리면 25편이라 3) × 1일 ÷ 목표 10일⌉
     expect(calls[1][2]).toBe(4);
   });
 

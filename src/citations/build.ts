@@ -68,8 +68,9 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
 }
 
 /** 한 논문 증분 인용 계산(인입 체인 graph 단계). 계약: 코퍼스 빌더(buildCitationsForCorpus)와 같은 결과를
- * **그 논문이 낀 쌍에 한해** 낸다 — 단서: 직전 재구축 뒤 다른 쌍이 그대로일 때 · 재탐지되지 않아 보존되는 행(승인·
- * llmJudged·거절)은 제외 · 삼각형은 needsLlm에만 작용하므로(tier.ts decideTier) 그 차이가 나도 tier·grade는 같다.
+ * **그 논문이 낀 쌍에 한해** 낸다 — 단서: 직전 재구축 뒤 다른 쌍이 그대로일 때 · 보존 행(승인·거절 중 재탐지 안 된 것,
+ * llmJudged는 재탐지 여부와 무관 — 보존 분기 진입을 needsLlm이 가르므로)은 제외 · 그 밖에서 삼각형은 needsLlm에만
+ * 작용하므로(tier.ts decideTier) 그 차이가 나도 tier·grade는 같다.
  * (a) 그 논문 × 코퍼스 전 키, (b) 다른 모든 논문 × 그 논문 키. 탐지·멘션·티어·
  * 판정 존중·스테일 규칙은 같은 함수(buildPairsForCiting·applyFound)를 타고, 스테일 정리는 그 논문이 낀 쌍에만
  * 적용한다(다른 쌍은 쓰지도 지우지도 않는다). 삼각형(triangleImplied)은 이번 쌍 ∪ 기존 citations 행(그 논문이
