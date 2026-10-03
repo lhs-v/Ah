@@ -45,6 +45,9 @@ import type { HarvestJobId, JobCtx, JobRunners, RoundResult } from "@/jobs/runne
 // ─── 수확 deps 조립(구 주간 스텝 조립의 복사본 — 진입점에서 다시 조립하지 말 것, S-Task B1 규율) ───
 /** S2 호출 간격(ms) — s2Gate 1rps 위에 얹는 예의 간격(구 주간 값 그대로). */
 const S2_PACE_MS = 1100;
+// cwc 회차 상한 — 서재 전체를 한 회차에(10-03: 옛 주간 스텝 값 30은 96편 서재를 3주에 한 바퀴 돌아 순위 이력(0061)이 논문당
+// 3주에 한 점이었다). 96편 기준 여유분 — 서재가 이보다 커지면 다시 순환이 된다(그때 올린다). 공개 API에 주 1회 수백 콜 수준.
+const CWC_BATCH_LIMIT = 200;
 /** S2 수확 3연쇄 fetch 조립. paceMs는 운영 노브라 진입점이 정한다(잡 1100 고정 · 수동 body.paceMs). */
 export function s2HarvestDeps(paceMs: number): HarvestDeps {
   return { paper: s2ById, references: s2References, reception: s2CitationContexts, paceMs };
@@ -94,9 +97,9 @@ export type HarvestFns = {
   rebuild: (db: Db) => Promise<BuildReport>;
 };
 
-/** 실전 조립 — 회차 크기는 구 주간 스텝 그대로(cwc 30 · s2 폴백 10 + 재수확 10 · github 토큰 유무별). */
+/** 실전 조립 — 회차 크기(cwc 서재 전체 CWC_BATCH_LIMIT · s2 폴백 10 + 재수확 10 · github 토큰 유무별). */
 export const REAL_HARVEST_FNS: HarvestFns = {
-  cwcBatch: (db) => harvestCwcBatch(db, cwcHarvestDeps, 30),
+  cwcBatch: (db) => harvestCwcBatch(db, cwcHarvestDeps, CWC_BATCH_LIMIT),
   seedBenchmarks: (db) => seedCwcBenchmarks(db),
   github: (db) => harvestGithubStats(db, githubHarvestDeps, githubBatchLimit()),
   conferences: (db) => harvestConferences(db, confHarvestDeps),

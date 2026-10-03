@@ -111,11 +111,11 @@ export const JOB_META: Record<JobId, JobMeta> = {
     defaults: { enabled: true, intervalDays: 7 }, usesProvider: true, usesWindow: true, cheapBacklog: false,
   },
   // (구 judge 잡 — Ollama qwen3:14b 인용 판정 — 은 2026-09-24 은퇴: LEGACY_JOB_LABELS·ids.ts LEGACY_JOB_NAMES 참조)
-  // 출처: 구 주간 cwc 스텝(harvestCwcBatch 30 + seedCwcBenchmarks — 실행 구조 리뉴얼 Task 10에서 은퇴) · src/ingest/harvest-cwc.ts(cwcFetchedAt 오래된 순·arXiv 보유만)
+  // 출처: 구 주간 cwc 스텝(harvestCwcBatch 30 + seedCwcBenchmarks — 실행 구조 리뉴얼 Task 10에서 은퇴; 10-03부터 회차 상한 CWC_BATCH_LIMIT 200 = 서재 전체) · src/ingest/harvest-cwc.ts(cwcFetchedAt 오래된 순·arXiv 보유만)
   cwc: {
     id: "cwc", group: "harvest", mode: "periodic", label: "CWC 리더보드", unit: "회차",
     describe: {
-      what: "CWC에서 arXiv 논문 30편(가장 오래 안 본 순)의 태스크·메서드·평가·코드 저장소를 받아 오고(순위는 수확 회차마다 이력에 한 점 — 하루에 한 점까지), 실려 온 벤치마크 문자열을 엔티티·링크로 승격한다.",
+      what: "CWC에서 arXiv 논문 전부(가장 오래 안 본 순, 회차 상한 200편)의 태스크·메서드·평가·코드 저장소를 받아 오고(순위는 수확 회차마다 이력에 한 점 — 하루에 한 점까지), 실려 온 벤치마크 문자열을 엔티티·링크로 승격한다.",
       when: `마지막 성공에서 7일마다 한 회차. ${HARVEST_RETRY}`,
       why: "리더보드·평가·저장소가 벤치마크 어휘와 GitHub 수확의 재료다. 커서 없이 오래된 순 재호출만으로 서재 전체를 돈다.",
     },
