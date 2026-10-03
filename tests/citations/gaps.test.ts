@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { papers, paperReferences } from "@/db/schema";
-import { citationGaps } from "@/citations/gaps";
+import { citationGaps, gapAnchorId, gapStem } from "@/citations/gaps";
 
 describe("citationGaps — 코퍼스 밖 공통 인용 빈틈 (§5.1)", () => {
   it("3편이 공통 인용하는 X가 1위, 1편만 인용하는 Y가 2위, 코퍼스 보유 K는 제외된다", async () => {
@@ -58,5 +58,14 @@ describe("citationGaps — 코퍼스 밖 공통 인용 빈틈 (§5.1)", () => {
     expect(gaps).toHaveLength(1);
     expect(gaps[0].citedArxivId).toBe("2301.00001");
     expect(gaps[0].citers).toBe(2);
+  });
+});
+
+describe("gapStem · gapAnchorId — 카드 키와 /gaps 행 앵커가 쓰는 한 벌", () => {
+  it("S2 id 우선, 없으면 arxiv: 접두 · 행 id는 gap- 접두", () => {
+    expect(gapStem({ citedS2Id: "abc", citedArxivId: "2301.00001" })).toBe("abc");
+    expect(gapStem({ citedS2Id: null, citedArxivId: "2301.00001" })).toBe("arxiv:2301.00001");
+    expect(gapAnchorId({ citedS2Id: "abc", citedArxivId: null })).toBe("gap-abc");
+    expect(gapAnchorId({ citedS2Id: null, citedArxivId: "2301.00001" })).toBe("gap-arxiv:2301.00001");
   });
 });

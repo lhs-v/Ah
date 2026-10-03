@@ -59,7 +59,7 @@ describe("문턱 상수(R15 — 스펙에 없는 값이라 이름 붙은 상수)
 });
 
 describe("gap — 서재가 많이 인용하는데 없는 논문", () => {
-  it("인용한 서재 논문 2편 이상만 · 서재에 있는 논문은 빠진다 · 대상은 external(id 없음) · 키 = gap:<S2 id>", async () => {
+  it("인용한 서재 논문 2편 이상만 · 서재에 있는 논문은 빠진다 · 대상은 external(id 없음) · 키 = gap:<S2 id> · 목적지 = 그 행", async () => {
     const db = await createTestDb();
     const a = await paper(db, "A", { s2Id: "s2-a" });
     const b = await paper(db, "B", { s2Id: "s2-b" });
@@ -74,10 +74,12 @@ describe("gap — 서재가 많이 인용하는데 없는 논문", () => {
     const ds = only(await collect(db), "gap");
     expect(ds.map((d) => d.key).sort()).toEqual(["gap:arxiv:2401.00001", "gap:ext-1"]);
     expect(ds.find((d) => d.key === "gap:ext-1")).toMatchObject({
-      subjectKind: "external", subjectId: null, href: "/gaps", payload: { title: "Outside Classic", citedBy: 2 },
+      subjectKind: "external", subjectId: null, href: "/gaps#gap-ext-1", payload: { title: "Outside Classic", citedBy: 2 },
       magnitudeRaw: 2, actor: "system", subjectAlive: true, occurredAt: NOW, verify: 1,
     });
     expect(ds.find((d) => d.key === "gap:ext-1")!.paperIds).toEqual([a.id, b.id].sort());
+    // 목적지 = /gaps 본표의 그 행(행 id는 키와 같은 줄기 — arXiv 쪽은 접두 포함)
+    expect(ds.find((d) => d.key === "gap:arxiv:2401.00001")!.href).toBe("/gaps#gap-arxiv:2401.00001");
   });
 
   it("바깥 논문이 서재에 들어오면 더 내지 않는다(감쇠가 없어 카드를 닫는 길은 이것뿐)", async () => {

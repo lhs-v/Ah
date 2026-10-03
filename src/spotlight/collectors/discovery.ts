@@ -13,7 +13,7 @@
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { institutions, methods, paperAuthors, paperMethods, papers } from "@/db/schema";
-import { citationGaps, type GapRow } from "@/citations/gaps";
+import { citationGaps, gapAnchorId, gapStem } from "@/citations/gaps";
 import { institutionMovements, type InstitutionMove } from "@/institutions/movement";
 import { aliasKey, loadAliasMap } from "@/institutions/rebuild";
 import { entityAnchorShare } from "@/anchors/distribution";
@@ -85,9 +85,6 @@ function topTwo(share: readonly number[]): [number, number] | null {
   return [order[0], order[1]];
 }
 
-/** gap 키의 식별자 — citationGaps의 묶음 키(cited_s2_id ?? cited_arxiv_id) 그대로. 둘 다 없는 행은 그 함수가 이미 뺀다. */
-const gapId = (g: GapRow): string => g.citedS2Id ?? `arxiv:${g.citedArxivId}`;
-
 const gap: Collector = {
   name: "gap",
   kinds: ["gap"],
@@ -98,14 +95,14 @@ const gap: Collector = {
     // 제목 없는 행은 자르기 전에 뺀다: 대상 이름이 "(제목 없음)"인 카드는 근거 있는 후킹이 아니다. 뺀 자리는 다음 후보가 채운다.
     const rows = (await citationGaps(db, Number.POSITIVE_INFINITY))
       .flatMap((g) => (g.citers >= GAP_MIN_CITERS && g.citedTitle?.trim() ? [{ ...g, title: g.citedTitle }] : []))
-      .sort((a, b) => b.citers - a.citers || cmpStr(gapId(a), gapId(b)))
+      .sort((a, b) => b.citers - a.citers || cmpStr(gapStem(a), gapStem(b)))
       .slice(0, DISCOVERY_TOP);
     return rows.map((g): CardDraft => ({
       // 같은 바깥 논문은 같은 카드다. 서재에 들어오면 citationGaps가 빼서 더 나오지 않는다(카드가 닫힌다).
-      key: `gap:${gapId(g)}`, kind: "gap",
-      subjectKind: "external", subjectId: null, // 서재 밖 논문 — 상세 페이지가 없어 목적지는 /gaps 표
+      key: `gap:${gapStem(g)}`, kind: "gap", // 줄기는 citations/gaps.ts gapStem 한 벌(/gaps 행 앵커와 같은 값)
+      subjectKind: "external", subjectId: null, // 서재 밖 논문 — 상세 페이지가 없어 목적지는 /gaps 표의 그 행
       payload: { title: g.title, citedBy: g.citers },
-      href: "/gaps", anchorKey: anchorKeyOf(anchors, g.citerIds), occurredAt: now,
+      href: `/gaps#${gapAnchorId(g)}`, anchorKey: anchorKeyOf(anchors, g.citerIds), occurredAt: now,
       magnitudeRaw: g.citers, verify: DISCOVERY_VERIFY, paperIds: g.citerIds, actor: "system", subjectAlive: true,
     }));
   },
