@@ -100,7 +100,7 @@
 
 ### O — 운영·제어 (잡 레지스트리·단일 실행기·정책·이력·콘솔)
 
-- **소유 코드**: src/jobs(ids·registry-meta·registry·scheduler·rate-window·backoff·signals·daemon-guards·policy·policy-bounds·llm-vocab·llm-call·llm-exec·status-vocab·state·run-record·loop·view·summary·manual-request·runners/*)·src/ops(job-runs·schedule·status-data·queue-cycle·venue-confirm)·app/status/jobs(상단 띠·전역 정책 카드·잡 표·이력 표)·api/jobs·api/ops/queue·
+- **소유 코드**: src/jobs(ids·registry-meta·registry·scheduler·rate-window·backoff·signals·daemon-guards·policy·policy-bounds·llm-vocab·llm-call·llm-exec·status-vocab·state·run-record·loop·view·summary·manual-request·coverage·runners/*)·src/ops(job-runs·schedule·status-data·queue-cycle·venue-confirm)·app/status/jobs(상단 띠·전역 정책 카드·잡 표·이력 표)·api/jobs·api/ops/queue·
   scripts/register-task(-Job notes만 남음)·run-hidden·scripts/note-run(잠금·LISTEN·틱 골격 유지, 루프 본체는 잡 레지스트리 배선) | app/status(축소 —
   신선도·대기열·이력 요약 + "잡 관리 →" 링크) *(L 사이클 은퇴: `scripts/weekly-run.ts`·`src/ops/{weekly-steps,weekly-handler,run-weekly}`·`api/ops/run`·`api/notes/{policy,curate-now}`·`npm run ops:weekly`·정책 순수 모듈(run-policy·policy-store·policy-client·run-opts·stage-mode) — 잡 진입은 `/api/jobs/*`와 신호(`paper_ready:<id>`·`run:<jobId>`·`resume:<provider>`·`tick`)뿐)*
 - **소유 상태**: job_runs(JobId 어휘 + 과거 값·status +partial·unit_count·provider/model)·llm_policy(전역 1행)·job_policy(잡별 — 0051 신설, 구 note_run_policy는 백필 후 0052에서 DROP) | 쓰기는 O의 정책 API·소비는 단일 실행기 · **명시 예외**: K의 저자·기관 갱신/재검증 API가 `requestJobRun(tx, "verify.<kind>")`를 호출해 `job_policy.manual_requested_at`을 세우고 NOTIFY `run:<jobId>`를 보낸다(구 runNowRequested true-only 규칙과 동형). 요청 취소는 갱신 플래그만 내린다(동일).
@@ -109,7 +109,7 @@
   status-data 로더 · 공급자 모듈(`policy.ts` globalCallPolicy·pauseProvider·`scheduler.ts` routeProvider·`loop.ts` routedPolicy·`llm-call.ts` createLlmCaller·`llm-exec.ts` — R `src/qa/llm.ts`가 수입, 09-24 LLM 스택 통합). K 경계 소비: selectEnrichTargetsWithStats(기준선 오염·D 대기 동시 산출)·countAuthorVerifyTargets("저자 검증 대기" 카드 — 저자 사이클 O 접촉)·countInstitutionVerifyTargets("기관 검증 대기" 카드 — 기관 사이클 O 접촉. 반환은 `{promote, profile}` 두 칸: 단위가 표기와 기관으로 달라 로더가 합치지 않고 화면이 합을 보이며 hint가 가른다).
   **스텝 은퇴 절차**: 레지스트리·CHAIN_NEXT 삭제 + RETIRED_STEPS 등재 + enum 존치(과거 원장 행 보호).
 - **수입**: 전 도메인의 잔량 로더(관측이 본업 — 유일하게 전 도메인을 읽는 것이 정당한 도메인).
-- **세션 독립성**: **중간** — 관측 대상이 늘 때마다 같이 자람. 단 계약(요약 키 satisfies)이 통합을 지킴.
+- **세션 독립성**: **중간** — 관측 대상이 늘 때마다 같이 자람. 단 계약(요약 키 satisfies)이 통합을 지킴. 수확 잡은 목표 최대 나이(`src/jobs/coverage.ts`) → 회차 크기 계산·커버리지 표시(`/status/jobs` 범위 줄)·홈 경보(수확 지연)(10-03).
 
 ### 공유 커널 (모든 도메인이 기대는 것 — 변경은 특별 취급)
 
