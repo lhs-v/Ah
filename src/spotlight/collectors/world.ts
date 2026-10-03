@@ -15,7 +15,8 @@ import {
 import { diffAuthorSnapshots } from "@/ingest/author-snapshot";
 import type { KindId } from "@/spotlight/kinds";
 import type { CardDraft } from "@/spotlight/types";
-import { anchorKeyOf, hrefOf, internalCites, linkedPaperIds, lookbackStart, lookbackStartOf, num, type Collector } from "./ctx";
+import { halfLifeOf } from "@/spotlight/score";
+import { DAY_MS, anchorKeyOf, hrefOf, internalCites, linkedPaperIds, lookbackStart, lookbackStartOf, num, type Collector } from "./ctx";
 
 const SEP = " — "; // 방출 문구 관례 `${title} — ${변화}`(ingest/harvest·venues·conferences·harvest-cwc)
 /** 바깥 소식의 확인 가치 — 원천이 외부 계량·목록이라 검증 재료가 없다(중립). */
@@ -131,7 +132,7 @@ type BaselineRow = typeof spotlightAuthorBaselines.$inferSelect;
  *   지금 스냅숏이 기준보다 새것이 아님(fetchedAt ≤ takenAt) → 아무것도 안 한다.
  *   상향 변화 없음 → 기준을 옮기지 않는다(하락 뒤 복원이 "증가"로 보이지 않게). 연속으로 전하던 중이면 noted_at을 지운다.
  *   상향 변화 있음 → 연속으로 전한 지(noted_at) 되돌아볼 창을 넘겼고 **지금 스냅숏까지 이미 전했으면**(reported_at) 기준을
- *     지금으로 옮기고 카드 없음(이번 회차에 안 나온 옛 키는 expireMissing이 닫는다). 둘째 조건이 없으면 수확 직후 회차에서
+ *     (그리고 그 스냅숏을 반감기 3일 이상 실었으면) 지금으로 옮기고 카드 없음(이번 회차에 안 나온 옛 키는 expireMissing이 닫는다). 둘째 조건이 없으면 수확 직후 회차에서
  *     막 들어온 증분이 한 번도 전해지지 않고 새 기준에 묻힌다. 그 밖이면 초안을 내고 noted_at(처음 전한 회차)·reported_at
  *     (이번 스냅숏)을 적는다.
  * 카드 상태(닫혔나·숨겼나)는 묻지 않는다: 매주 수확되는 저자의 카드는 늘 다시 나와 active라 "닫힌 뒤 이동"은 오지 않는다.
@@ -181,8 +182,11 @@ const authorProfile: Collector = {
       // 전하지 않은 회차(변화 없음·창 밖) — 연속이 끊겼다. 기준은 그대로.
       const unreported = () => { if (base.notedAt != null) writes.push({ ...base, notedAt: null, updatedAt: now }); };
       if (!change) { unreported(); continue; }
+      // 셋째 조건(지금 스냅숏을 반감기만큼 실었다): 둘째 조건만으로는 수확 직후 회차가 reportedAt을 적자마자 다음 회차(같은 주에
+      // paper_events가 쌓이면 수 분 뒤)에 옮겨져 그 증분이 한 회차만 떠 있다. 하한은 주간 수확 주기(7일)보다 짧아야 이동이 막히지 않는다.
+      const carried = fetchedAt.getTime() <= now.getTime() - (halfLifeOf("author_profile") ?? 0) * DAY_MS;
       const moved = base.notedAt != null && since != null && base.notedAt < since
-        && base.reportedAt != null && base.reportedAt.getTime() === fetchedAt.getTime();
+        && base.reportedAt != null && base.reportedAt.getTime() === fetchedAt.getTime() && carried;
       if (moved) { writes.push(rebase); continue; }
       if (since && fetchedAt < since) { unreported(); continue; }
       if (base.notedAt == null || base.reportedAt?.getTime() !== fetchedAt.getTime()) {

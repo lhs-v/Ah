@@ -312,7 +312,7 @@ describe("author_profile — 서재 3편 이상 저자 · 스포트라이트 자
     expect(deltas(await profileCards(db, day(32)))).toEqual([[keyOf(f4), 1]]);
   });
 
-  it("창이 지났어도 지금 스냅숏을 아직 안 전했으면(수확 직후 회차) 옮기지 않고 초안을 낸다 — 다음 회차에 옮긴다", async () => {
+  it("창이 지났어도 지금 스냅숏을 아직 안 전했으면(수확 직후 회차) 옮기지 않고 초안을 낸다 — 반감기만큼 실은 뒤에 옮긴다", async () => {
     const db = await createTestDb();
     const base = snap(at(30), 10, ["a", "b"]);
     const latest = snap(at(1), 13, ["a", "b"]);
@@ -325,8 +325,13 @@ describe("author_profile — 서재 3편 이상 저자 · 스포트라이트 자
       takenAt: new Date(base.fetchedAt), notedAt: ago(20), reportedAt: new Date(latest.fetchedAt),
     });
 
+    // 다음 날(스냅숏 2일째): 전했지만 반감기(3일)만큼 싣지 않았다 — 아직 옮기지 않고 같은 키로 다시 낸다
     const next = new Date(NOW.getTime() + DAY_MS);
-    expect(await profileCards(db, next)).toEqual([]);
+    expect((await profileCards(db, next)).map((d) => d.key)).toEqual([`author_profile:${ada.id}:${base.fetchedAt}`]);
+    expect(await baselineOf(db, ada.id)).toMatchObject({ takenAt: new Date(base.fetchedAt), notedAt: ago(20) });
+    // 스냅숏 4일째: 반감기를 넘겨 실었다 — 옮긴다
+    const later = new Date(NOW.getTime() + 3 * DAY_MS);
+    expect(await profileCards(db, later)).toEqual([]);
     expect(await baselineOf(db, ada.id)).toMatchObject({ takenAt: new Date(latest.fetchedAt), notedAt: null, reportedAt: null });
   });
 
