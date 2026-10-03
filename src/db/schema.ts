@@ -170,7 +170,8 @@ export const repoStats = pgTable("repo_stats", {
 // 그대로 두고 **덧붙이기만** 한다 — 스포트라이트 2차 "GitHub 별 증가 속도"가 평소 대비를 재려면 여러 점이 필요하다.
 // 지난 관측은 다른 곳에서 다시 만들 수 없는 원천이다 — 파생값(별 속도·순위 변화)은 저장하지 않고 읽는 쪽이 계산한다.
 // FK 없음: repo_stats와 같은 이유(paper_repos는 CWC 재수확 때 전량 교체 — repoKey 텍스트 키로 격리). 삭제 경로 없음: 점은
-// 수확 회차마다(논문은 주 1회 전부·레포는 토큰 없으면 50개씩 이틀마다라 나흘에 한 번) 생기므로 대상 ~100이면 해마다 수천 행 이하다.
+// 수확 회차마다(매일 회차 — 회차 크기 = ⌈대상 ÷ 목표 최대 나이⌉(src/jobs/coverage.ts), 레포는 목표 4일이라 한 레포가 나흘에 한 번)
+// 생기므로 대상 ~100이면 해마다 만 행 안팎이다.
 // 같은 레포에 24시간 안의 재관측(수동 수확 연타)은 점을 더하지 않는다(MIN_POINT_GAP_MS).
 export const repoStarHistory = pgTable("repo_star_history", {
   repoKey: text("repo_key").notNull(),
@@ -938,8 +939,8 @@ export const paperBenchmarks = pgTable("paper_benchmarks", {
   quotes: jsonb("quotes").$type<string[]>(),
 }, (t) => [primaryKey({ columns: [t.paperId, t.benchmarkId] })]);
 
-// 순위 관측 이력(10-03): CWC 수확이 논문의 best_rank·bench_evals를 수확 회차마다(주 1회·서재 전부 — 10-03까지는
-// 30편 순환이라 논문당 3주에 한 번이었다) 교체하므로 "지난번에 몇 위였나"가 남지 않았다.
+// 순위 관측 이력(10-03): CWC 수확이 논문의 best_rank·bench_evals를 수확 회차마다(매일 회차 — 회차 크기 = ⌈대상 ÷ 목표 최대
+// 나이⌉(src/jobs/coverage.ts, cwc 7일) · 10-03까지는 30편 순환이라 논문당 3주에 한 번이었다) 교체하므로 "지난번에 몇 위였나"가 남지 않았다.
 // 지난 관측은 다른 곳에서 다시 만들 수 없는 원천이다 — 파생값(별 속도·순위 변화)은 저장하지 않고 읽는 쪽이 계산한다.
 // 수확 한 번 = 한 점(bestRank·benchmarkDataset·benchEvals 그 시점 값 — 원문 jsonb 보존 관례, papers.bench_evals와 같은 형상).
 // paper_events.rank_change(best_rank가 **좋아진** 순간만, 첫 진입 비방출)와 다르다: 그쪽은 소식, 이쪽은 시계열이다.
