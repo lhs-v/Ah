@@ -56,18 +56,21 @@ type Found = {
 /** 코퍼스 전 쌍 인용 재구축 (§2.8). LLM 0콜·S2 0콜(신호는 저장분 사용).
  * idempotent: approved/rejected는 신원 불변(사용자 판정 존중), auto/pending은 신호·티어 갱신. */
 export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
+  const startedAt = new Date(); // rows를 읽기 전 — 이 뒤에 생긴 행은 이번 1패스가 못 본 것이다(applyFound 스테일 가드)
   const rows = await db
     .select({ id: papers.id, title: papers.title, arxivId: papers.arxivId, s2Id: papers.s2Id, pub: papers.publicationDate, fullText: papers.fullText })
     .from(papers);
   const report = emptyReport();
   const ctx = await loadContext(db, rows);
   const found = rows.flatMap((citing) => buildPairsForCiting(ctx, citing, ctx.keys, report));
-  await applyFound(db, ctx, found, report, null);
+  await applyFound(db, ctx, found, report, { scopePaperId: null, startedAt });
   return report;
 }
 
 /** 한 논문 증분 인용 계산(인입 체인 graph 단계). 계약: 코퍼스 빌더(buildCitationsForCorpus)와 같은 결과를
- * **그 논문이 낀 쌍에 한해** 낸다 — (a) 그 논문 × 코퍼스 전 키, (b) 다른 모든 논문 × 그 논문 키. 탐지·멘션·티어·
+ * **그 논문이 낀 쌍에 한해** 낸다 — 단서: 직전 재구축 뒤 다른 쌍이 그대로일 때 · 재탐지되지 않아 보존되는 행(승인·
+ * llmJudged·거절)은 제외 · 삼각형은 needsLlm에만 작용하므로(tier.ts decideTier) 그 차이가 나도 tier·grade는 같다.
+ * (a) 그 논문 × 코퍼스 전 키, (b) 다른 모든 논문 × 그 논문 키. 탐지·멘션·티어·
  * 판정 존중·스테일 규칙은 같은 함수(buildPairsForCiting·applyFound)를 타고, 스테일 정리는 그 논문이 낀 쌍에만
  * 적용한다(다른 쌍은 쓰지도 지우지도 않는다). 삼각형(triangleImplied)은 이번 쌍 ∪ 기존 citations 행(그 논문이
  * 안 낀 쌍)으로 잰다 — 다른 쌍을 다시 탐지하지 않으므로 직전 재구축 결과가 그 자리를 대신한다. 이 논문이 들어와
@@ -75,6 +78,7 @@ export async function buildCitationsForCorpus(db: Db): Promise<BuildReport> {
  * 보고서 지표(zeroMentionPairs·unrecognizedStyle 등)는 그 논문 분만 센다. 논문이 없으면(삭제 경합) 빈 보고서. */
 export async function buildCitationsForPaper(db: Db, paperId: string): Promise<BuildReport> {
   const report = emptyReport();
+  const startedAt = new Date(); // 코퍼스 빌더와 같은 스테일 가드(동시에 도는 다른 논문의 인입이 만든 쌍 보호)
   const rows = await db
     .select({ id: papers.id, title: papers.title, arxivId: papers.arxivId, s2Id: papers.s2Id, pub: papers.publicationDate })
     .from(papers);
@@ -99,7 +103,7 @@ export async function buildCitationsForPaper(db: Db, paperId: string): Promise<B
     ...buildPairsForCiting(ctx, self, ctx.keys, report),
     ...texts.filter((t) => t.id !== paperId).flatMap((citing) => buildPairsForCiting(ctx, citing, [selfKey], report)),
   ];
-  await applyFound(db, ctx, found, report, paperId);
+  await applyFound(db, ctx, found, report, { scopePaperId: paperId, startedAt });
   return report;
 }
 
@@ -213,15 +217,20 @@ function buildPairsForCiting(ctx: BuildContext, citing: CitingRow, keys: CorpusP
 }
 
 /** 2패스: 삼각형 → 티어 → upsert(사용자 판정 존중) → 스테일 정리. scopePaperId가 있으면(증분) 스테일은 그 논문이
- * 낀 쌍에만, 삼각형은 이번 쌍 ∪ 기존 행(그 논문이 안 낀 쌍)으로 — buildCitationsForPaper 머리주석의 계약. */
-async function applyFound(db: Db, ctx: BuildContext, found: Found[], report: BuildReport, scopePaperId: string | null): Promise<void> {
+ * 낀 쌍에만, 삼각형은 이번 쌍 ∪ 기존 행(그 논문이 안 낀 쌍)으로 — buildCitationsForPaper 머리주석의 계약.
+ * startedAt = 1패스가 papers를 읽기 전 시각 — 그 뒤에 생긴 행은 스테일 후보가 아니다(아래 stale 주석). */
+async function applyFound(
+  db: Db, ctx: BuildContext, found: Found[], report: BuildReport,
+  opts: { scopePaperId: string | null; startedAt: Date },
+): Promise<void> {
   const { rows, s2Signal } = ctx;
+  const { scopePaperId, startedAt } = opts;
   const inScope = (citingId: string, citedId: string) =>
     scopePaperId == null || citingId === scopePaperId || citedId === scopePaperId;
 
   // 2패스 준비: 기존 행 스냅숏 — 사용자 판정·llmJudged·G2 diff의 공통 기반.
   const existing = await db
-    .select({ citingId: citations.citingId, citedId: citations.citedId, status: citations.status, signals: citations.signals, tier: citations.tier, grade: citations.grade })
+    .select({ citingId: citations.citingId, citedId: citations.citedId, status: citations.status, signals: citations.signals, tier: citations.tier, grade: citations.grade, createdAt: citations.createdAt })
     .from(citations);
   const prevOf = new Map<string, (typeof existing)[number]>(existing.map((e) => [`${e.citingId}|${e.citedId}`, e])); // §8 G2 diff 기반
   // 사용자 판정 분리(07-18 리뷰): rejected=영구 억제(완전 스킵), approved=신원만 불변 —
@@ -271,8 +280,12 @@ async function applyFound(db: Db, ctx: BuildContext, found: Found[], report: Bui
   // 스테일 = 지난번 auto/pending인데 이번 found에 없는 쌍(§2.8 재구축 시멘틱). approved/rejected는 제외(사용자 판정 존중).
   // llmJudged 행도 스테일에서 제외 — 재발견 안 돼도 구 judge 확정(2026-09-24 은퇴 전 이력)은 보존한다.
   // 증분은 그 논문이 낀 쌍만 판정했으니 그 밖의 행은 스테일 후보가 아니다.
+  // 이번 빌드가 시작된 뒤에 생긴 행도 제외 — 인입 큐(Next 프로세스의 graph 단계)와 rebuild 잡(데몬)은 동시에 돌아,
+  // 1패스가 papers를 읽은 뒤 들어온 논문의 증분 쌍은 이번 found에 있을 수 없다. 지우면 다음 재구축(14일)까지 사라진다.
+  // (시각 비교가 맞는 근거: created_at은 tz 없는 컬럼이지만 접속 세션이 UTC로 고정돼 있다 — src/db/pg-options.ts.)
   const stale = existing.filter((e) => {
     if (!inScope(e.citingId, e.citedId)) return false;
+    if (e.createdAt > startedAt) return false;
     if (e.status !== "auto" && e.status !== "pending") return false;
     if (foundSet.has(`${e.citingId}|${e.citedId}`)) return false;
     const sig = e.signals as Record<string, unknown> | null;

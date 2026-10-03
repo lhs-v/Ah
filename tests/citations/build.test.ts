@@ -690,6 +690,23 @@ describe("buildCitationsForPaper — 그 논문이 낀 쌍만 증분 계산", ()
     expect(report.removedStale).toBe(1);
   });
 
+  it("③'' 코퍼스 재구축은 시작 시각보다 늦게 생긴 행을 스테일로 지우지 않는다(동시에 돈 인입의 증분 쌍 보호)", async () => {
+    const db = await createTestDb();
+    await db.insert(papers).values([
+      paperB, paperA,
+      { id: Q, title: "Old Cited", publicationDate: "2016-01", status: "ready" },
+      { id: R, title: "Other Old", publicationDate: "2018-01", status: "ready" },
+    ]);
+    // 둘 다 재탐지 근거가 없는 auto 행 — 생긴 시각만 다르다
+    await db.insert(citations).values([
+      { citingId: A, citedId: Q, tier: "nominal", grade: 0, origin: "local", status: "auto", signals: {}, createdAt: new Date(Date.now() + 3_600_000) },
+      { citingId: A, citedId: R, tier: "nominal", grade: 0, origin: "local", status: "auto", signals: {}, createdAt: new Date("2020-01-01T00:00:00Z") },
+    ]);
+    const report = await buildCitationsForCorpus(db);
+    expect(pairsOf(await db.select().from(citations), A)).toEqual([`${A}|${B}`, `${A}|${Q}`].sort());
+    expect(report.removedStale).toBe(1); // 이른 A→R만
+  });
+
   it("④ approved 쌍은 판정이 그대로 남는다", async () => {
     const db = await createTestDb();
     await db.insert(papers).values([paperB, paperA]);
