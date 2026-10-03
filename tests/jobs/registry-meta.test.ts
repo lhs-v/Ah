@@ -49,8 +49,8 @@ describe("JOB_META 전수", () => {
       "verify.benchmark": { enabled: true, perHour: 5 }, "verify.author": { enabled: true, perHour: 5 },
       "verify.institution": { enabled: true, perHour: 5 },
       curate: { enabled: true, intervalDays: 7 },
-      cwc: { enabled: true, intervalDays: 7 }, github: { enabled: true, intervalDays: 7 },
-      conferences: { enabled: true, intervalDays: 14 }, s2: { enabled: true, intervalDays: 7 },
+      cwc: { enabled: true, intervalDays: 7 }, github: { enabled: true, intervalDays: 2 },
+      conferences: { enabled: true, intervalDays: 14 }, s2: { enabled: true, intervalDays: 1 },
       authors: { enabled: true, intervalDays: 7 }, rebuild: { enabled: true, intervalDays: 7 },
       spotlight: { enabled: true, perHour: 12 },
     });

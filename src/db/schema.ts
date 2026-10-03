@@ -170,7 +170,7 @@ export const repoStats = pgTable("repo_stats", {
 // 그대로 두고 **덧붙이기만** 한다 — 스포트라이트 2차 "GitHub 별 증가 속도"가 평소 대비를 재려면 여러 점이 필요하다.
 // 지난 관측은 다른 곳에서 다시 만들 수 없는 원천이다 — 파생값(별 속도·순위 변화)은 저장하지 않고 읽는 쪽이 계산한다.
 // FK 없음: repo_stats와 같은 이유(paper_repos는 CWC 재수확 때 전량 교체 — repoKey 텍스트 키로 격리). 삭제 경로 없음: 점은
-// 수확 회차마다(논문은 주 1회 전부·레포는 토큰 없으면 50개/주 순환이라 2주에 한 번) 생기므로 대상 ~100이면 해마다 수천 행 이하다.
+// 수확 회차마다(논문은 주 1회 전부·레포는 토큰 없으면 50개씩 이틀마다라 나흘에 한 번) 생기므로 대상 ~100이면 해마다 수천 행 이하다.
 // 같은 레포에 24시간 안의 재관측(수동 수확 연타)은 점을 더하지 않는다(MIN_POINT_GAP_MS).
 export const repoStarHistory = pgTable("repo_star_history", {
   repoKey: text("repo_key").notNull(),
