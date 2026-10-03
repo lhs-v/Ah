@@ -12,6 +12,7 @@ import { mergePaperPair, recordAbsorbedDuplicate } from "@/corpus/dedupe";
 import { embed as embedText, embedModelName } from "@/embeddings/model";
 import { upsertEmbedding } from "@/embeddings/store";
 import { rebuildEdgesForPaper } from "@/graph/edges";
+import { buildCitationsForPaper } from "@/citations/build";
 import { arxivMonthDate } from "./arxiv-date";
 import { fetchArxivPdf, fetchPdfFromUrl } from "./fetch-pdf";
 import { harvestCwcPaper } from "./harvest-cwc";
@@ -250,6 +251,10 @@ export function makeSteps(
       //  enum 존치 근거는 schema.ts ingestJobs 주석. 위키 부활 = 개념 층을 methods/tasks 위에
       //  새로 세울 때 새 스텝으로(옛 generate.ts 복원 아님 — git 이력 b69048d 이전 참조).
       //  동결 백업: storage/backup-wiki-relations-2026-07-13.sql.)
+      // 서재 안 인용 쌍(그 논문이 인용하거나 인용받는 쌍)을 여기서 증분 계산한다 — references 단계가 참고문헌을,
+      // 앞 단계가 본문을 갖춰 둔 뒤라 지금이 첫 기회다(전엔 rebuild 잡이 돌 때까지 지도·중심 논문에 안 보였다).
+      // 멱등이라 재시도에 안전하고, 전 쌍 재구축(rebuild 잡)은 s2 재수확·규칙 변경을 받는 안전망으로 남는다.
+      await buildCitationsForPaper(db, paperId);
       await rebuildEdgesForPaper(db, paperId);
     },
 
