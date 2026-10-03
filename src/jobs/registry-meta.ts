@@ -115,7 +115,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
   cwc: {
     id: "cwc", group: "harvest", mode: "periodic", label: "CWC 리더보드", unit: "회차",
     describe: {
-      what: "CWC에서 arXiv 논문 30편(가장 오래 안 본 순)의 태스크·메서드·평가·코드 저장소를 받아 오고(순위는 이력에 한 점씩 남긴다), 실려 온 벤치마크 문자열을 엔티티·링크로 승격한다.",
+      what: "CWC에서 arXiv 논문 30편(가장 오래 안 본 순)의 태스크·메서드·평가·코드 저장소를 받아 오고(순위는 수확 회차마다 이력에 한 점 — 하루에 한 점까지), 실려 온 벤치마크 문자열을 엔티티·링크로 승격한다.",
       when: `마지막 성공에서 7일마다 한 회차. ${HARVEST_RETRY}`,
       why: "리더보드·평가·저장소가 벤치마크 어휘와 GitHub 수확의 재료다. 커서 없이 오래된 순 재호출만으로 서재 전체를 돈다.",
     },
@@ -125,7 +125,7 @@ export const JOB_META: Record<JobId, JobMeta> = {
   github: {
     id: "github", group: "harvest", mode: "periodic", label: "GitHub 속도", unit: "회차",
     describe: {
-      what: "공식 저장소와 논문별 최다 스타 저장소의 GitHub 지표를 측정이 가장 오래된 것부터 정해진 수만큼 갱신하고, 스타 수를 이력에 한 점 남긴다(하루에 한 점까지). 레이트 잔량이 임계 아래면 일찍 멈춘다.",
+      what: "공식 저장소와 논문별 최다 스타 저장소의 GitHub 지표를 측정이 가장 오래된 것부터 정해진 수만큼 갱신한다(스타 수는 수확 회차마다 이력에 한 점 — 하루에 한 점까지). 레이트 잔량이 임계 아래면 일찍 멈춘다.",
       when: `마지막 성공에서 7일마다 한 회차. ${HARVEST_RETRY}`,
       why: "논문 주변 코드가 얼마나 빨리 크는지(스타·활동)를 신선하게 유지한다.",
     },

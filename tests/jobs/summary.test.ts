@@ -120,7 +120,8 @@ describe("summarizeRun — 잡별 라벨 표", () => {
     // 새 행 — 전부 숫자
     expect(summarizeRun("cwc", { done: 5, skipped: 0, failed: 1, remaining: 2, benchmarks: 1, links: 2 }, 5)).toBe("수확 5 · 실패 1 · 남음 2");
     expect(summarizeRun("s2", { filled: 2, done: 3, skipped: 1, failed: 0, remaining: 0 }, 5)).toBe("수확 3 · 폴백 채움 2");
-    expect(summarizeRun("github", { targets: 4, done: 3, skipped: 1, rateStopped: 0 }, 3)).toBe("갱신 3 · 건너뜀 1");
+    expect(summarizeRun("github", { targets: 4, done: 3, skipped: 1, rateStopped: 0, points: 3 }, 3)).toBe("갱신 3 · 건너뜀 1 · 점 3");
+    expect(summarizeRun("github", { targets: 4, done: 3, skipped: 1, rateStopped: 0 }, 3)).toBe("갱신 3 · 건너뜀 1"); // 0061 전 행(points 없음)
     expect(summarizeRun("conferences", { conferences: 2, scanned: 0, deferred: 0, matched: 5, labeled: 4, unlabeled: 1, retried: 0, errors: 1 }, 0))
       .toBe("라벨 4 · 매칭 5 · 스캔 오류 1");
     // 과거 행 — weekly-steps가 리포트를 그대로 남겼다(failed·errors는 배열, s2 채움은 s2Filled)

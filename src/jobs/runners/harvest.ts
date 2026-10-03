@@ -191,7 +191,8 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
       hasWork: always,
       runRound: guarded(async ({ db }) => {
         const r = await fns.github(db);
-        const counters = { targets: r.targets, done: r.done, skipped: r.skipped, rateStopped: r.rateStopped ? 1 : 0 };
+        // points = repo_star_history에 더한 점 수 — /status/jobs에서 이력이 쌓이는지 보이게 남긴다.
+        const counters = { targets: r.targets, done: r.done, skipped: r.skipped, rateStopped: r.rateStopped ? 1 : 0, points: r.points };
         // 한도 근접 중단 = "한도 전 중단"(§5 partial) — GitHub 창은 1시간이라 다음 틱이 나머지를 잇는다.
         return r.rateStopped
           ? { status: "partial", unitCount: r.done, counters, error: `GitHub 한도 근접(남은 ${r.rateRemaining ?? "?"}) — 나머지는 다음 틱` }

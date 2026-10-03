@@ -34,7 +34,7 @@ vi.mock("@/ingest/github", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/ingest/github")>();
   return {
     ...actual,
-    harvestGithubStats: vi.fn(async () => ({ targets: 0, done: 0, skipped: 0, rateStopped: false, rateRemaining: null })),
+    harvestGithubStats: vi.fn(async () => ({ targets: 0, done: 0, skipped: 0, rateStopped: false, rateRemaining: null, points: 0 })),
   };
 });
 vi.mock("@/ingest/conferences", async (importOriginal) => {

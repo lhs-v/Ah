@@ -58,7 +58,7 @@ describe("harvest runRound — 전부 성공이면 ok", () => {
     const r = createHarvestRunners(f);
     const ctx = ctxOf(NODB);
     expect(await r.cwc.runRound(ctx)).toEqual({ status: "ok", unitCount: 3, counters: { done: 3, skipped: 0, failed: 0, remaining: 5, benchmarks: 1, links: 2 } });
-    expect(await r.github.runRound(ctx)).toEqual({ status: "ok", unitCount: 10, counters: { targets: 10, done: 10, skipped: 0, rateStopped: 0 } });
+    expect(await r.github.runRound(ctx)).toEqual({ status: "ok", unitCount: 10, counters: { targets: 10, done: 10, skipped: 0, rateStopped: 0, points: 10 } });
     expect(await r.conferences.runRound(ctx)).toEqual({
       status: "ok", unitCount: 2,
       counters: { conferences: 4, scanned: 1, deferred: 0, matched: 7, labeled: 5, unlabeled: 2, retried: 1, errors: 0 },

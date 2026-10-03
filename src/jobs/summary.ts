@@ -95,7 +95,8 @@ const CWC: Vocab<CwcHarvestReport> = [["done", "수확"], ["failed", "실패"], 
 const S2: Vocab<S2Counters> = [
   ["done", "수확"], ["filled", "폴백 채움"], ["s2Filled", "폴백 채움"], ["failed", "실패"], ["remaining", "남음"],
 ];
-const GITHUB: Vocab<GithubReport> = [["done", "갱신"], ["skipped", "건너뜀"]];
+/** points = 이력 점(0061 repo_star_history) — 과거 행엔 키가 없고 0도 안 싣는다(24시간 안 재수확). */
+const GITHUB: Vocab<GithubReport> = [["done", "갱신"], ["skipped", "건너뜀"], ["points", "점"]];
 const CONFERENCES: Vocab<ConfReport> = [["labeled", "라벨"], ["matched", "매칭"], ["errors", "스캔 오류"]];
 /** updated(새 행)·value(과거 행)는 한 행에 같이 오지 않는다. */
 const AUTHORS: Vocab<AuthorsCounters> = [["updated", "프로필"], ["value", "프로필"], ["failed", "실패"]];

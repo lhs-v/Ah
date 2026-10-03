@@ -155,7 +155,7 @@ export const conferenceSyncs = pgTable("conference_syncs", {
 
 // GitHub 직접 측정(07-17i — 혜성 채널 CWC 의존 탈피): 레포 정체(owner/name)가 키.
 //   paper_repos는 CWC 재수확 때 전량 교체되므로 FK 불가 — repoKey 텍스트 키로 격리(§6.5 ②).
-//   2점 롤링 창(prev→current)만 보관: starsPerHour = (stars−prevStars)/경과시간. 이력화는 F-후보.
+//   2점 롤링 창(prev→current)만 보관: starsPerHour = (stars−prevStars)/경과시간. 이력은 repo_star_history(0061).
 export const repoStats = pgTable("repo_stats", {
   repoKey: text("repo_key").primaryKey(), // "owner/name"
   stars: integer("stars").notNull(),
@@ -166,10 +166,12 @@ export const repoStats = pgTable("repo_stats", {
   pushedAt: timestamp("pushed_at"), // 마지막 커밋 — "죽은 별" 판별 예비(F-후보)
 });
 
-// 별 수 관측 이력(10-03 — repo_stats 머리 주석의 "이력화는 F-후보"의 실체): 수확 한 번 = 한 점. repo_stats(2점 창·현재값)는
-// 그대로 두고 **덧붙이기만** 한다 — 스포트라이트 2차 "GitHub 별 증가 속도"가 평소 대비를 재려면 몇 주치 점이 필요하다.
-// FK 없음: repo_stats와 같은 이유(paper_repos는 CWC 재수확 때 전량 교체 — repoKey 텍스트 키로 격리). 삭제 경로 없음(행 수 =
-// 대상 ~100 × 주 1 — 해마다 수천 행). 같은 레포에 24시간 안의 재관측(수동 수확 연타)은 점을 더하지 않는다(MIN_POINT_GAP_MS).
+// 별 수 관측 이력(10-03 — 예전 repo_stats 머리 주석의 "이력화는 F-후보"의 실체): 수확 한 번 = 한 점. repo_stats(2점 창·현재값)는
+// 그대로 두고 **덧붙이기만** 한다 — 스포트라이트 2차 "GitHub 별 증가 속도"가 평소 대비를 재려면 여러 점이 필요하다.
+// 지난 관측은 다른 곳에서 다시 만들 수 없는 원천이다 — 파생값(별 속도·순위 변화)은 저장하지 않고 읽는 쪽이 계산한다.
+// FK 없음: repo_stats와 같은 이유(paper_repos는 CWC 재수확 때 전량 교체 — repoKey 텍스트 키로 격리). 삭제 경로 없음: 점은
+// 수확 회차마다(논문 30편/주·레포 50개/주 순환 — 같은 대상은 2~3주에 한 번) 생기므로 대상 ~100이면 해마다 수천 행 이하다.
+// 같은 레포에 24시간 안의 재관측(수동 수확 연타)은 점을 더하지 않는다(MIN_POINT_GAP_MS).
 export const repoStarHistory = pgTable("repo_star_history", {
   repoKey: text("repo_key").notNull(),
   observedAt: timestamp("observed_at").notNull(),
@@ -936,7 +938,9 @@ export const paperBenchmarks = pgTable("paper_benchmarks", {
   quotes: jsonb("quotes").$type<string[]>(),
 }, (t) => [primaryKey({ columns: [t.paperId, t.benchmarkId] })]);
 
-// 순위 관측 이력(10-03): CWC 수확이 논문의 best_rank·bench_evals를 매주 교체하므로 "지난주 몇 위였나"가 남지 않았다.
+// 순위 관측 이력(10-03): CWC 수확이 논문의 best_rank·bench_evals를 수확 회차마다(논문 30편/주·레포 50개/주 순환 — 같은
+// 대상은 2~3주에 한 번) 교체하므로 "지난번에 몇 위였나"가 남지 않았다.
+// 지난 관측은 다른 곳에서 다시 만들 수 없는 원천이다 — 파생값(별 속도·순위 변화)은 저장하지 않고 읽는 쪽이 계산한다.
 // 수확 한 번 = 한 점(bestRank·benchmarkDataset·benchEvals 그 시점 값 — 원문 jsonb 보존 관례, papers.bench_evals와 같은 형상).
 // paper_events.rank_change(best_rank가 **좋아진** 순간만, 첫 진입 비방출)와 다르다: 그쪽은 소식, 이쪽은 시계열이다.
 // FK cascade(논문이 지워지면 이력도). 24시간 안의 재관측은 점을 더하지 않는다. 삭제 경로 없음.
