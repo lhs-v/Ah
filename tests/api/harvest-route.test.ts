@@ -68,6 +68,7 @@ import { harvestConferences, hfFilterArxiv } from "@/ingest/conferences";
 import { eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { createTestDb } from "../helpers/db";
+import { TARGET_MAX_AGE_DAYS, countTargets, roundSizeFor } from "@/jobs/coverage";
 import { papers, benchmarks, paperBenchmarks, institutions, institutionAliases, paperInstitutions } from "@/db/schema";
 
 const post = (body: Record<string, unknown>) =>
@@ -118,14 +119,21 @@ describe("POST /api/harvest — 조립 단일 원천(수확 잡 회차와 deps �
     expect(vi.mocked(harvestConferences).mock.calls.at(-1)![2]).toBeUndefined();
   });
 
-  it("cwc: 동일 deps + limit 노브(수동 기본 20 · 잡 회차 30)", async () => {
+  it("cwc: 동일 deps + limit 노브(수동 기본 20 · 잡 회차 = ⌈대상 ÷ 목표 최대 나이⌉ — coverage.ts)", async () => {
+    // 대상 15편(arXiv 보유) — 회차 크기가 상수 1이 아니라 대상 수에서 나오는지 보이게(수확 함수는 목이라 외부 콜 0).
+    // s2Id도 단다 — s2Id 없는 arXiv 논문은 공유 DB에서 뒤 s2 회차의 폴백 채움(실물·실 네트워크) 대상이 된다.
+    const db = await dbPromise;
+    await db.insert(papers).values(Array.from({ length: 15 }, (_, i) => ({
+      title: `cwc ${i}`, arxivId: `2410.${String(i).padStart(5, "0")}`, s2Id: `s2-cwc-${i}`,
+    })));
     await post({ cwc: true });
     await jobRound("cwc");
     const calls = vi.mocked(harvestCwcBatch).mock.calls;
     expect(calls).toHaveLength(2);
     expect(calls[0][1]).toBe(calls[1][1]);
     expect(calls[0][2]).toBe(20);
-    expect(calls[1][2]).toBe(30);
+    expect(calls[1][2]).toBe(roundSizeFor(await countTargets(db, "cwc"), TARGET_MAX_AGE_DAYS.cwc));
+    expect(calls[1][2]).toBeGreaterThan(1);
   });
 
   it("github: 동일 deps + limit 노브", async () => {
@@ -138,6 +146,8 @@ describe("POST /api/harvest — 조립 단일 원천(수확 잡 회차와 deps �
   });
 
   it("s2(기본 분기): 3연쇄 fetch 조립 동일 + paceMs·limit 노브 유지", async () => {
+    const db = await dbPromise;
+    await db.insert(papers).values(Array.from({ length: 25 }, (_, i) => ({ title: `s2 ${i}`, s2Id: `s2-route-${i}` })));
     await post({ limit: 3, paceMs: 3000 });
     await jobRound("s2");
     const calls = vi.mocked(harvestBatch).mock.calls;
@@ -151,7 +161,8 @@ describe("POST /api/harvest — 조립 단일 원천(수확 잡 회차와 deps �
     expect(routeDeps.paceMs).toBe(3000); // 수동 노브(1100~10000 클램프)
     expect(jobDeps.paceMs).toBe(1100); // 잡 회차 고정
     expect(calls[0][2]).toBe(3);
-    expect(calls[1][2]).toBe(10);
+    expect(calls[1][2]).toBe(roundSizeFor(await countTargets(db, "s2"), TARGET_MAX_AGE_DAYS.s2)); // 잡 회차 = 계산값
+    expect(calls[1][2]).toBeGreaterThan(1);
   });
 
   // 회차 본문 결과 핀(구 tests/ops/weekly-steps.test.ts가 지키던 것 — 수정 라운드 1 m1). 수확 함수는 목이라 외부 콜 0,

@@ -12,11 +12,11 @@ const NOW = new Date("2026-07-19T00:00:00Z").getTime();
 const ago = (days: number) => new Date(NOW - days * DAY);
 
 describe("신선도 간격 — 잡 메타 기본값에서 파생", () => {
-  it("conferences 14일·s2·cwc·github 7일(§10 사용자 확정값 — 이제 JOB_META가 정본)", () => {
+  it("conferences 14일·s2·cwc·github 1일(10-03 — 회차 크기를 목표 최대 나이로 계산하고 매일 한 회차, JOB_META가 정본)", () => {
     expect(freshnessIntervalDays("conferences")).toBe(14);
-    expect(freshnessIntervalDays("cwc")).toBe(7);
-    expect(freshnessIntervalDays("s2")).toBe(7);
-    expect(freshnessIntervalDays("github")).toBe(7);
+    expect(freshnessIntervalDays("cwc")).toBe(1);
+    expect(freshnessIntervalDays("s2")).toBe(1);
+    expect(freshnessIntervalDays("github")).toBe(1);
   });
   it("표가 두 벌이 아니다 — 카드의 intervalDays는 JOB_META 값 그 자체", () => {
     const cards = buildFreshnessCards({}, NOW);
@@ -59,7 +59,8 @@ describe("buildFreshnessCards", () => {
     expect(cards.map((c) => c.source)).toEqual(["s2", "cwc", "github", "conferences"]);
   });
   it("각 카드에 3색·경과일·다음 예정(마지막+간격)을 계산", () => {
-    const cards = buildFreshnessCards(lastOk, NOW);
+    // 계산만 보는 테스트라 간격을 7일로 고정한다(기본값은 위 "신선도 간격"이 핀한다 — 10-03부터 수확 셋은 1일).
+    const cards = buildFreshnessCards(lastOk, NOW, () => 7);
     const s2 = cards.find((c) => c.source === "s2")!;
     expect(s2.status).toBe("fresh");
     expect(s2.daysAgo).toBe(2);

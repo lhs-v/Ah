@@ -11,6 +11,7 @@ import path from "node:path";
 import { JOB_IDS, LEGACY_JOB_NAMES } from "@/jobs/ids";
 import { JOB_META, JOB_ORDER, LEGACY_JOB_LABELS, jobLabelOf } from "@/jobs/registry-meta";
 import { FRESHNESS_SOURCES, SOURCE_LABEL } from "@/ops/schedule";
+import { TARGET_MAX_AGE_DAYS } from "@/jobs/coverage";
 
 describe("JOB_META 전수", () => {
   it("키 = JOB_IDS, 각 행의 id = 키", () => {
@@ -49,7 +50,7 @@ describe("JOB_META 전수", () => {
       "verify.benchmark": { enabled: true, perHour: 5 }, "verify.author": { enabled: true, perHour: 5 },
       "verify.institution": { enabled: true, perHour: 5 },
       curate: { enabled: true, intervalDays: 7 },
-      cwc: { enabled: true, intervalDays: 7 }, github: { enabled: true, intervalDays: 2 },
+      cwc: { enabled: true, intervalDays: 1 }, github: { enabled: true, intervalDays: 1 },
       conferences: { enabled: true, intervalDays: 14 }, s2: { enabled: true, intervalDays: 1 },
       authors: { enabled: true, intervalDays: 7 }, rebuild: { enabled: true, intervalDays: 7 },
       spotlight: { enabled: true, perHour: 12 },
@@ -108,6 +109,16 @@ describe("JOB_META 전수", () => {
       if (m.mode === "immediate") expect(m.describe.when, id).toContain("즉시");
       if (m.usesWindow) expect(m.describe.when, id).toContain("조용한 시간 창 안에서");
       else expect(m.describe.when, id).not.toContain("조용한 시간 창 안에서");
+    }
+  });
+});
+
+describe("수확 잡 ⓘ — 목표 최대 나이(coverage.ts)와 같은 말", () => {
+  it("s2·cwc·github·authors의 when이 그 잡의 목표 N일을 적고, 회차 크기 숫자(10편씩·50개씩)는 적지 않는다", () => {
+    for (const job of ["s2", "cwc", "github", "authors"] as const) {
+      const when = JOB_META[job].describe.when;
+      expect(when, job).toContain(`목표 ${TARGET_MAX_AGE_DAYS[job]}일`);
+      expect(when, job).not.toMatch(/\d+(편|개)씩/);
     }
   });
 });

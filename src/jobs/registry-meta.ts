@@ -111,26 +111,29 @@ export const JOB_META: Record<JobId, JobMeta> = {
     defaults: { enabled: true, intervalDays: 7 }, usesProvider: true, usesWindow: true, cheapBacklog: false,
   },
   // (구 judge 잡 — Ollama qwen3:14b 인용 판정 — 은 2026-09-24 은퇴: LEGACY_JOB_LABELS·ids.ts LEGACY_JOB_NAMES 참조)
-  // 출처: 구 주간 cwc 스텝(harvestCwcBatch 30 + seedCwcBenchmarks — 실행 구조 리뉴얼 Task 10에서 은퇴; 10-03부터 회차 상한 CWC_BATCH_LIMIT 200 = 서재 전체) · src/ingest/harvest-cwc.ts(cwcFetchedAt 오래된 순·arXiv 보유만)
+  // 출처: 구 주간 cwc 스텝(harvestCwcBatch + seedCwcBenchmarks — 실행 구조 리뉴얼 Task 10에서 은퇴) · src/jobs/coverage.ts(목표 최대 나이 →
+  //       회차 크기 ⌈대상 ÷ 목표⌉, 10-03) · src/ingest/harvest-cwc.ts(cwcFetchedAt 오래된 순·arXiv 보유만)
   cwc: {
     id: "cwc", group: "harvest", mode: "periodic", label: "CWC 리더보드", unit: "회차",
     describe: {
-      what: "CWC에서 arXiv 논문 전부(가장 오래 안 본 순, 회차 상한 200편)의 태스크·메서드·평가·코드 저장소를 받아 오고(순위는 수확 회차마다 이력에 한 점 — 하루에 한 점까지), 실려 온 벤치마크 문자열을 엔티티·링크로 승격한다.",
-      when: `마지막 성공에서 7일마다 한 회차. ${HARVEST_RETRY}`,
+      what: "CWC에서 arXiv 논문(가장 오래 안 본 순)의 태스크·메서드·평가·코드 저장소를 받아 오고(순위는 수확 회차마다 이력에 한 점 — 하루에 한 점까지), 실려 온 벤치마크 문자열을 엔티티·링크로 승격한다.",
+      when: `마지막 성공에서 1일마다 한 회차 — 회차 크기는 ⌈대상 ÷ 목표 7일⌉이라 어떤 논문도 7일보다 오래 묵지 않는다. ${HARVEST_RETRY}`,
       why: "리더보드·평가·저장소가 벤치마크 어휘와 GitHub 수확의 재료다. 커서 없이 오래된 순 재호출만으로 서재 전체를 돈다.",
     },
-    defaults: { enabled: true, intervalDays: 7 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
+    // 매일 한 회차 — 회차 크기가 서재 크기를 따라가므로 주기는 고정이다(사용자 결정 10-03 "상한 × 주기 ≥ 대상 수").
+    defaults: { enabled: true, intervalDays: 1 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
   },
-  // 출처: src/ingest/github.ts githubTargets(공식 ∪ 논문별 최다 스타) · harvestGithubStats(stale-first·레이트 임계 조기 중단·repo_star_history 한 점 — history-gap.ts)
+  // 출처: src/ingest/github.ts githubTargets(공식 ∪ 논문별 최다 스타) · harvestGithubStats(stale-first·레이트 임계 조기 중단·repo_star_history 한 점 — history-gap.ts) ·
+  //       src/jobs/coverage.ts(목표 최대 나이 · 예산 githubBatchLimit → achievableDays)
   github: {
     id: "github", group: "harvest", mode: "periodic", label: "GitHub 속도", unit: "회차",
     describe: {
-      what: "공식 저장소와 논문별 최다 스타 저장소의 GitHub 지표를 측정이 가장 오래된 것부터 정해진 수만큼 갱신한다(스타 수는 수확 회차마다 이력에 한 점 — 하루에 한 점까지). 레이트 잔량이 임계 아래면 일찍 멈춘다.",
-      when: `마지막 성공에서 2일마다 한 회차(토큰 없으면 50개씩 — 대상 97개를 나흘에 한 바퀴, 토큰이 있으면 한 회차에 전부). ${HARVEST_RETRY}`,
+      what: "공식 저장소와 논문별 최다 스타 저장소의 GitHub 지표를 측정이 가장 오래된 것부터 한 회차 크기만큼 갱신한다(스타 수는 수확 회차마다 이력에 한 점 — 하루에 한 점까지). 레이트 잔량이 임계 아래면 일찍 멈춘다.",
+      when: `마지막 성공에서 1일마다 한 회차 — 회차 크기는 ⌈대상 ÷ 목표 4일⌉이되 레이트 예산(토큰이 없으면 무인증 한도)을 넘지 않는다. 예산이 모자라면 실제로 지킬 수 있는 날수를 범위 줄이 보인다. ${HARVEST_RETRY}`,
       why: "논문 주변 코드가 얼마나 빨리 크는지(스타·활동)를 신선하게 유지한다.",
     },
-    // s2와 같은 이유(상한 × 주기 ≥ 대상 수). 무인증 60콜/h 예산 안에서 50개 회차가 한 시간에 끝난다.
-    defaults: { enabled: true, intervalDays: 2 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
+    // s2와 같은 이유(매일 한 회차 · 회차 크기는 coverage.ts가 계산). 무인증 60콜/h 예산 안에서 회차가 한 시간에 끝나도록 githubBatchLimit이 상한이다.
+    defaults: { enabled: true, intervalDays: 1 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
   },
   // 출처: src/ingest/conferences.ts harvestConferences 머리주석(sha 비교 · 성공 시에만 sha 기록) · schedule.ts(conferences 14)
   conferences: {
@@ -142,23 +145,25 @@ export const JOB_META: Record<JobId, JobMeta> = {
     },
     defaults: { enabled: true, intervalDays: 14 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
   },
-  // 출처: 구 주간 s2 스텝(fillS2ForFallbackPapers 10 → harvestBatch 10 → applySeedAliases — Task 10에서 은퇴) · harvest.ts 머리주석 · 판정 R9(partial = 429·5xx·네트워크)
+  // 출처: 구 주간 s2 스텝(fillS2ForFallbackPapers 10 → harvestBatch → applySeedAliases — Task 10에서 은퇴) · harvest.ts 머리주석 · 판정 R9(partial = 429·5xx·네트워크) ·
+  //       src/jobs/coverage.ts(목표 최대 나이 → 재수확 회차 크기 ⌈대상 ÷ 목표⌉, 10-03)
   s2: {
     id: "s2", group: "harvest", mode: "periodic", label: "S2 계량", unit: "회차",
     describe: {
-      what: "S2 id가 없는 폴백 논문 10편에 arXiv ID로 S2를 한 번씩 두드린 뒤, 가장 오래 안 본 10편의 계량·저자·참고문헌·인용 맥락을 갱신하고 새 소속 표기를 기관 승격 대기열에 들인다.",
-      when: "마지막 성공에서 1일마다 한 회차(10편씩 — 서재 96편을 열흘에 한 바퀴. 10-03까지는 7일마다라 한 논문이 열 주에 한 번이었다). S2가 일부를 거절하면(429·5xx·네트워크) 부분으로 남기고 다음 틱에 이어 간다.",
+      what: "S2 id가 없는 폴백 논문 10편에 arXiv ID로 S2를 한 번씩 두드린 뒤, 가장 오래 안 본 논문부터 한 회차 크기만큼 계량·저자·참고문헌·인용 맥락을 갱신하고 새 소속 표기를 기관 승격 대기열에 들인다.",
+      when: "마지막 성공에서 1일마다 한 회차 — 회차 크기는 ⌈대상 ÷ 목표 10일⌉이라 어떤 논문도 10일보다 오래 묵지 않는다(10-03까지는 주 10편이라 한 논문이 열 주에 한 번이었다). S2가 일부를 거절하면(429·5xx·네트워크) 부분으로 남기고 다음 틱에 이어 간다.",
       why: "인용 수·출처·참고문헌이 지도와 인용 재구축의 재료고, 인용 급증·기록 갱신 소식은 재수확이 와야 생긴다. S2가 나중에 색인한 폴백 논문도 계량이 영영 비지 않게 한다.",
     },
-    // 회차 상한(10편)이 있는 잡은 주기로 전체 순환 속도를 정한다 — 상한 × 주기가 서재 크기를 덮어야 한다(사용자 결정 10-03).
+    // 매일 한 회차 — 회차 크기가 서재 크기를 따라가므로 주기는 고정이다(사용자 결정 10-03 "상한 × 주기 ≥ 대상 수").
     defaults: { enabled: true, intervalDays: 1 }, usesProvider: false, usesWindow: false, cheapBacklog: false,
   },
-  // 출처: src/ingest/harvest.ts harvestAuthorProfiles 머리주석(Top ∪ 서재 3편+ · 저자당 2호출 · 둘 다 성공해야 기록 · 전 저자 크롤 금지)
+  // 출처: src/ingest/harvest.ts harvestAuthorProfiles 머리주석(Top ∪ 서재 3편+ · 저자당 2호출 · 둘 다 성공해야 기록 · 전 저자 크롤 금지) ·
+  //       src/jobs/coverage.ts(목표 최대 나이 7일 — 회차 상한이 없어 주기가 곧 목표다)
   authors: {
     id: "authors", group: "harvest", mode: "periodic", label: "저자 프로필", unit: "회차",
     describe: {
       what: "Top 저자와 서재 논문 3편 이상 저자(S2 id 보유)의 상세·논문 목록 스냅숏을 S2에서 받는다. 저자당 2호출이고 둘 다 성공해야 기록한다.",
-      when: `마지막 성공에서 7일마다 한 회차, 대상 저자가 없으면 돌지 않는다. ${HARVEST_RETRY}`,
+      when: `마지막 성공에서 7일마다 한 회차, 대상 저자가 없으면 돌지 않는다. 회차마다 대상 전부를 돌아 주기가 곧 목표 7일이다. ${HARVEST_RETRY}`,
       why: "지표·소속·프로필 스냅숏이 저자 검증과 저자 페이지의 재료다. 전 저자 크롤은 금지라 대상을 좁혀 둔다.",
     },
     defaults: { enabled: true, intervalDays: 7 }, usesProvider: false, usesWindow: false, cheapBacklog: false,

@@ -4,7 +4,8 @@
  * 왜 여기로 옮기나: 수확은 일요일 03:00 한 줄 배치(8스텝 순차·실패 스텝은 다음 주)였다. 잡 레지스트리로
  * 들어오며 스텝마다 **독립 잡**(자기 주기·자기 백오프·자기 이력 행)이 된다 — 한 스텝의 실패가 뒤 스텝을
  * 한 주 미루지 않는다. 순서 의존은 잡 안에 남긴다(cwc → 벤치마크 시드, s2 폴백 채움 → 재수확 → 기관 별칭).
- * 본문(어떤 함수를 어떤 deps·회차 크기로)은 구 주간 스텝 조립(Task 10에서 삭제)을 **그대로 복사**했다.
+ * 본문(어떤 함수를 어떤 deps·회차 크기로)은 구 주간 스텝 조립(Task 10에서 삭제)을 **그대로 복사**했다(회차 크기는 10-03부터
+ * 목표 최대 나이로 계산한다 — REAL_HARVEST_FNS 주석).
  * 원본은 Task 10이 지운다 — 그 사이 두 벌 공존은 계획된 중복이다(deps 상수도 복사본; /api/harvest는 Task 10이 이쪽으로).
  *
  * 판정(스펙 §3·§5): 대상 단위로 격리된 실패 중 **일시적인 것**(429·5xx·네트워크)이 있으면 partial —
@@ -40,14 +41,12 @@ import {
 } from "@/ingest/conferences";
 import { buildCitationsForCorpus, type BuildReport } from "@/citations/build";
 import { formatRunError } from "@/ops/job-runs";
+import { TARGET_MAX_AGE_DAYS, countTargets, roundSizeFor } from "@/jobs/coverage";
 import type { HarvestJobId, JobCtx, JobRunners, RoundResult } from "@/jobs/runners/types";
 
 // ─── 수확 deps 조립(구 주간 스텝 조립의 복사본 — 진입점에서 다시 조립하지 말 것, S-Task B1 규율) ───
 /** S2 호출 간격(ms) — s2Gate 1rps 위에 얹는 예의 간격(구 주간 값 그대로). */
 const S2_PACE_MS = 1100;
-// cwc 회차 상한 — 서재 전체를 한 회차에(10-03: 옛 주간 스텝 값 30은 96편 서재를 3주에 한 바퀴 돌아 순위 이력(0061)이 논문당
-// 3주에 한 점이었다). 96편 기준 여유분 — 서재가 이보다 커지면 다시 순환이 된다(그때 올린다). 공개 API에 주 1회 수백 콜 수준.
-const CWC_BATCH_LIMIT = 200;
 /** S2 수확 3연쇄 fetch 조립. paceMs는 운영 노브라 진입점이 정한다(잡 1100 고정 · 수동 body.paceMs). */
 export function s2HarvestDeps(paceMs: number): HarvestDeps {
   return { paper: s2ById, references: s2References, reception: s2CitationContexts, paceMs };
@@ -97,15 +96,23 @@ export type HarvestFns = {
   rebuild: (db: Db) => Promise<BuildReport>;
 };
 
-/** 실전 조립 — 회차 크기(cwc 서재 전체 CWC_BATCH_LIMIT · s2 폴백 10 + 재수확 10 · github 토큰 유무별). */
+/** 실전 조립 — 회차 크기는 상수가 아니라 실행 때 계산한다: ⌈대상 ÷ 목표 최대 나이⌉(src/jobs/coverage.ts TARGET_MAX_AGE_DAYS —
+ *  매일 한 회차라 목표 안에 대상 전부를 돈다). 상수이던 동안 서재가 커지면 한 바퀴가 조용히 길어졌다(10-03: s2 주 10편 = 한 논문
+ *  열 주에 한 번). github은 레이트 예산(githubBatchLimit — 토큰 유무별)을 넘지 않는다 — 모자라면 예산만큼이고, 그때 실제로
+ *  지킬 수 있는 나이는 화면의 커버리지 줄(achievableDays)이 말한다. s2 폴백 채움 10은 그대로(대상이 아니라 회전 두드림),
+ *  authors는 상한 없이 매 회차 대상 전부다. */
 export const REAL_HARVEST_FNS: HarvestFns = {
-  cwcBatch: (db) => harvestCwcBatch(db, cwcHarvestDeps, CWC_BATCH_LIMIT),
+  cwcBatch: async (db) =>
+    harvestCwcBatch(db, cwcHarvestDeps, roundSizeFor(await countTargets(db, "cwc"), TARGET_MAX_AGE_DAYS.cwc)),
   seedBenchmarks: (db) => seedCwcBenchmarks(db),
-  github: (db) => harvestGithubStats(db, githubHarvestDeps, githubBatchLimit()),
+  github: async (db) =>
+    harvestGithubStats(db, githubHarvestDeps,
+      Math.min(githubBatchLimit(), roundSizeFor(await countTargets(db, "github"), TARGET_MAX_AGE_DAYS.github))),
   conferences: (db) => harvestConferences(db, confHarvestDeps),
   s2FillDeps: s2FillDeps(S2_PACE_MS),
   s2Fill: (db, deps) => fillS2ForFallbackPapers(db, deps, 10),
-  s2Batch: (db) => harvestBatch(db, s2HarvestDeps(S2_PACE_MS), 10),
+  s2Batch: async (db) =>
+    harvestBatch(db, s2HarvestDeps(S2_PACE_MS), roundSizeFor(await countTargets(db, "s2"), TARGET_MAX_AGE_DAYS.s2)),
   seedAliases: (db) => applySeedAliases(db),
   authorDeps: authorHarvestDeps,
   authors: (db, deps) => harvestAuthorProfiles(db, deps, S2_PACE_MS),

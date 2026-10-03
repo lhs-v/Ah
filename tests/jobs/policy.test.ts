@@ -102,7 +102,7 @@ describe("loadJobPolicies — 덮어쓰기 상속", () => {
     expect(all["verify.author"]).toMatchObject({ enabled: false, perHour: 2, provider: "claude", model: "opus" });
     expect(all.curate).toMatchObject({ intervalDays: 14, perHour: null, provider: "claude", model: "opus" });
     // 공급자를 쓰지 않는 잡(수확)은 모델·effort·폴백을 싣지 않는다(호출하지 않는 값)
-    expect(all.cwc).toMatchObject({ model: null, effort: null, fallback: false, intervalDays: 7, perHour: null });
+    expect(all.cwc).toMatchObject({ model: null, effort: null, fallback: false, intervalDays: 1, perHour: null });
   });
 
   it("전역 공급자를 바꾸면 덮어쓰기 없는 잡만 따라간다", async () => {
