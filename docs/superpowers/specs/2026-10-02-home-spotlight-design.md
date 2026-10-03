@@ -79,10 +79,12 @@
 
 **`entity_visits`** — pk(`entity_kind`, `entity_id`) · `count` int · `first_visited_at` · `last_visited_at`. 로그가 아니라 대상별 계수기(1인 사용 — 행 수가 대상 수를 넘지 않는다).
 
+**`spotlight_author_baselines`**(0060) — `author_id` pk(→ authors, cascade) · `s2_author_id` · `snapshot` jsonb · `taken_at`(= snapshot.fetchedAt — `author_profile` 키의 판별자) · `updated_at`. `author_profile` 수집기만 읽고 쓰는 자기 기준선(수집기 읽기 전용 규율의 유일한 예외 — §3 표).
+
 ### 잡 `spotlight`
 
 - 레지스트리 14번째(그룹 수확, 모드 `batch` + 회차 `runRound` — 주기 잡은 하루 단위 주기라 "다음 판정에 돈다"가 안 된다. 기본 시간당 12, 공급자·조용한 시간 창 미사용, `cheapBacklog`).
-- `hasWork` = 성공 회차가 없다 ∨ 마지막 성공 회차의 **시작 시각**에서 24시간이 지났다 ∨ 그 시작 뒤 원천 표 다섯에 **카드를 바꿀 수 있는** 새 행이 있다: `method_revisions` 전부 · `entity_revisions` 중 개념·태스크의 definition 절 update·user_edit(수집기와 같은 술어 `definitionRevisionRows`) · `author_identity_revisions` correct·revert · `institution_alias_revisions` 중 결정이 바뀐 promote·reassign(before ≠ after)과 revert · `paper_events` 중 absorbed_duplicate 밖 전부. 끝이 아니라 시작 기준인 이유: 회차가 원천을 읽는 동안 들어온 행을 놓치지 않게. no_change·verify·skip이나 다른 절에 반응하면 enrich·verify가 도는 동안 시간당 상한까지 헛돈다. 탐침은 표마다 `limit 1` 존재 질의를 **직렬·단락**으로(웹 풀을 한꺼번에 잡지 않게). 캐시하지 않는다 → 큐레이션·수확이 끝나면 다음 판정(≤30초)에 돈다. 별도 신호 배선 없음. 원천 표 밖에서 바뀌는 재료(새 개념·저자 스냅숏·인용 재구축·메모·하이라이트·방문)는 24시간 쪽으로 반영된다.
+- `hasWork` = 성공 회차가 없다 ∨ 마지막 성공 회차의 **시작 시각**에서 24시간이 지났다 ∨ 그 시작 뒤 원천 표 여섯에 **카드를 바꿀 수 있는** 새 행이 있다: `method_revisions` 전부 · `entity_revisions` 중 개념·태스크의 definition 절 update·user_edit(수집기와 같은 술어 `definitionRevisionRows`) · `author_identity_revisions` correct·revert · `institution_alias_revisions` 중 결정이 바뀐 promote·reassign(before ≠ after)과 revert · `paper_events` 중 absorbed_duplicate 밖 전부 · `authors` 중 `author_fetched_at`이 그 뒤인 행(주간 수확이 저자 스냅숏을 바꿨다). 끝이 아니라 시작 기준인 이유: 회차가 원천을 읽는 동안 들어온 행을 놓치지 않게. no_change·verify·skip이나 다른 절에 반응하면 enrich·verify가 도는 동안 시간당 상한까지 헛돈다. 탐침은 표마다 `limit 1` 존재 질의를 **직렬·단락**으로(웹 풀을 한꺼번에 잡지 않게). 캐시하지 않는다 → 큐레이션·수확이 끝나면 다음 판정(≤30초)에 돈다. 별도 신호 배선 없음. 원천 표 밖에서 바뀌는 재료(새 개념·인용 재구축·메모·하이라이트·방문)는 24시간 쪽으로 반영된다.
 - 회차: 수집기 전부(ctx 하나를 공유) → 만료 문턱 아래 초안을 떨군다 → `filters.ts` → 숨긴 카드의 키를 뺀다(드묾·중앙값은 활성 카드 기준이라 **점수 전에**) → 기본 점수 → upsert(노출 칸·`dismissed`는 건드리지 않는다. 같은 재료면 일어난 시각은 처음 것 — author_profile의 매주 스냅숏이 같은 변화를 새 소식으로 만들지 않게) → 이번에 안 나온 `active` 카드를 `expired`로 → 숨긴 카드는 **이번 회차에 없고 저장된 시각이 만료 문턱을 넘긴 사건**만 닫는다 → 30일 넘은 `expired` 행 삭제(회차 로그 한 줄).
 - 격리: 한 수집기가 던지면 **그 수집기의 종류만** 이번 회차에서 건너뛰고 만료 범위에서도 뺀다(counters `failedCollectors`, 회차는 ok — curate 임베딩 격리와 같은 규율). 전부 실패면 failed(회차 잡 백오프). 수집기가 선언한 kinds 밖의 종류를 내면 그 초안만 버리고 한 줄 알린다(만료 범위 밖이라 어느 회차도 닫지 못하는 카드가 된다).
 
@@ -113,7 +115,7 @@
 | 바깥 변화 `world` ↗ | 인용 급증 `citation_surge` | 0.9 | 3일 | `paper_events` kind=citation_surge. 기간 = 방출 detail의 `fromAt`(이전 값을 읽은 시각 — 직전 `s2FetchedAt`, 없으면 논문 `createdAt`) ~ 이벤트 `createdAt`(새 값의 시각). `fromAt`이 없는 옛 이벤트는 기간 없음 | 증가율 %((to−from)÷from×100, 이전 0이면 100 — 기준선이 쌓이면 평소 대비, §9) |
 | | 기록 갱신 `citation_milestone` | 0.8 | 3일 | 새 `paper_events` kind — S2 계량 수확이 피인용 문턱(1천·5천·1만·5만·10만·50만·100만)을 넘긴 순간 가장 큰 문턱 하나를 방출. 첫 관측·이전 값 0 이하·**이미 낸 문턱의 재통과**(하락 후 복원)는 방출하지 않는다. 기간 `fromAt`은 인용 급증과 같다(같은 자리에서 방출) | 문턱 자릿수(log₁₀) |
 | | 출처·순위 변동 `venue_rank` | 0.6 | 3일 | `paper_events` kind=venue_change·rank_change | 1.0 |
-| | 저자 프로필 변화 `author_profile` | 0.5 | 3일 | 서재 3편 이상 저자의 `diffAuthorSnapshots`(마지막 LLM 갱신 때의 스냅숏 대비) — **상향 변화만**(h-index 증가·새 논문·상위 10 진입, 하락만은 제외). 키 = 비교 기준 스냅숏 시각, 일어난 시각 = 처음 관측(upsert 규칙) | h-index 증분 + 새 논문 수(바닥 1) |
+| | 저자 프로필 변화 `author_profile` | 0.5 | 3일 | 서재 3편 이상 저자(`profile_snapshot` 있음)의 `diffAuthorSnapshots`(스포트라이트 자체 기준선 `spotlight_author_baselines` 대비 — LLM 갱신 기준 `profile_snapshot_at_refresh`와 별개) — **상향 변화만**(h-index 증가·새 논문·상위 10 진입, 하락만은 제외). 기준선은 처음 본 회차에 지금 스냅숏으로 삼고(카드 없음 — 첫 회차에 쏟아지지 않게), 그 소식의 카드가 닫힌(`expired`·`dismissed`) 뒤에야 지금으로 옮긴다(변화 없음·하락만이면 그대로). `s2_author_id`가 기준선과 다르면(정체성 교정 — 남의 스냅숏) 새로 삼는다(카드 없음). 키 = 기준선 시각, 일어난 시각 = 처음 관측(upsert 규칙) | h-index 증분 + 새 논문 수(바닥 1) |
 | 서재 안 발견 `discovery` ○ | 수집 후보 `gap` | 0.6 | 없음 | `citationGaps` 중 인용한 서재 논문 ≥ 2(`GAP_MIN_CITERS`), 제목 없는 것 제외. 목적지 `/gaps` | 인용한 서재 논문 수 |
 | | 서재의 중심 논문 `unopened_hub` | 0.45 | 없음 | 서재 내 피인용 ≥ 2(`UNOPENED_HUB_MIN_CITED`) ∧ 방문 0회(열면 다음 회차에 닫히고, 요청 시점에도 빠진다) | 서재 내 피인용 수 |
 | | 기관을 옮긴 저자 `author_move` | 0.4 | 없음 | `institutionMovements` 중 **논문 소속 칸으로 뒷받침되는** 가장 최근 이동 하나 — 서재 2편 이상 저자, 도착 기관이 논문 열 끝에서 2칸 이상, 직전 이동의 왕복(A→B→A) 제외, LLM 현재 소속 꼬리로 도착한 이동 제외. 최근 이동(도착 연도) 먼저 | 서재 편수 |
@@ -241,7 +243,6 @@
 - 한국어 읽기 속도 근거(초당 6자·영어 1낱말 = 2단위는 추정) · 모바일 전용 다듬기.
 - 수집 후보(`gap`)의 목적지가 `/gaps` 표 전체다 — 그 행으로 바로 가는 앵커가 없다.
 - 경보 로더의 질의 수 — 켜진 잡마다 `limit 1`이라 정상일 때도 잡 14 × 1 + 고정 몇 개가 홈 요청마다 순차로 돈다(잡당 약 1ms). 잡이 늘면 한 질의로 묶을 길을 다시 본다.
-- `author_profile`의 모집단 — 비교 기준(`profile_snapshot_at_refresh`)은 LLM 갱신 때만 생기므로 사람이 갱신을 누른 저자뿐이다.
 - `internalCitationCounts`(서재 내 피인용 — 중심 논문·근거 조각 "서재 N편이 인용")가 기각된 인용도 센다(다음 읽기와 같은 한 벌이라 함께 고친다).
 - 병합된 기관의 상세 페이지는 흡수처로 리다이렉트하지 않는다 — 그래서 흡수된 기관 카드는 목적지가 없는 것으로 보고 뺀다.
 - 표기 차이뿐인 **병합**(개명과 달리 거르지 않는다 — 다른 개념이 흡수됐다는 사실 자체가 소식)이 기본값 1.0으로 첫 장을 차지하는 경우.

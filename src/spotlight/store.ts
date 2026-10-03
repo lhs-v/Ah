@@ -122,6 +122,15 @@ export async function listCards(db: Db, opts: { statuses?: CardStatus[] } = {}):
   return rows.filter((r) => isKindId(r.kind));
 }
 
+/** 키 → 상태(없는 키는 Map에 없다). author_profile 수집기가 "그 소식의 카드가 닫혔나"(기준선을 옮길 때)를 묻는다. */
+export async function listCardStatusByKeys(db: Db, keys: readonly string[]): Promise<Map<string, CardStatus>> {
+  const unique = [...new Set(keys)];
+  if (unique.length === 0) return new Map();
+  const rows = await db.select({ key: spotlightCards.key, status: spotlightCards.status }).from(spotlightCards)
+    .where(inArray(spotlightCards.key, unique));
+  return new Map(rows.map((r) => [r.key, r.status]));
+}
+
 export async function getCard(db: Db, id: string): Promise<Card | null> {
   if (!isUuid(id)) return null;
   const [row] = await db.select().from(spotlightCards).where(eq(spotlightCards.id, id)).limit(1);

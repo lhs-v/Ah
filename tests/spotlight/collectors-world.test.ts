@@ -1,15 +1,18 @@
 /**
  * 수집기 — 바깥 변화 4종(홈 스포트라이트 스펙 §3 world 4행). paper_events 한 질의가 surge·milestone·venue_rank를 내고,
- * author_profile은 서재 3편 이상 저자의 "마지막 LLM 갱신 이후" 스냅숏 차이다. absorbed_duplicate는 카드가 아니다.
+ * author_profile은 서재 3편 이상 저자의 스포트라이트 자체 기준선 이후 스냅숏 차이다(기준선은 첫 회차에 삼고, 카드가 닫힌 뒤에야
+ * 옮기며, s2 id가 바뀌면 새로 삼는다). absorbed_duplicate는 카드가 아니다.
  */
 import { describe, it, expect } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { authors, citations, paperAuthors, paperEvents, papers, type AuthorProfileSnapshot } from "@/db/schema";
+import {
+  authors, citations, paperAuthors, paperEvents, papers, spotlightAuthorBaselines, spotlightCards, type AuthorProfileSnapshot,
+} from "@/db/schema";
 import { DAY_MS, buildCollectCtx, lookbackStart, lookbackStartOf } from "@/spotlight/collectors/ctx";
 import { WORLD_COLLECTORS, eventLine } from "@/spotlight/collectors/world";
 import { COLLECTORS } from "@/spotlight/collectors";
-import { KIND_IDS, KIND_META, type KindId } from "@/spotlight/kinds";
+import { KIND_IDS, KIND_META, type CardStatus, type KindId } from "@/spotlight/kinds";
 import type { CardDraft } from "@/spotlight/types";
 import { cmpStr } from "@/lib/cmp";
 
@@ -161,33 +164,55 @@ describe("paper_events — citation_surge · citation_milestone · venue_rank", 
   });
 });
 
-describe("author_profile — 서재 3편 이상 저자 · 마지막 LLM 갱신 이후 변화", () => {
+describe("author_profile — 서재 3편 이상 저자 · 스포트라이트 자체 기준선(spotlight_author_baselines) 이후 변화", () => {
   const snap = (fetchedAt: string, hIndex: number, top: string[]): AuthorProfileSnapshot => ({
     fetchedAt, hIndex, paperCount: 50, citationCount: 1000, truncated: false,
     topCited: top.map((s2Id) => ({ s2Id, arxivId: null, title: `T-${s2Id}`, year: 2024, venue: null, citationCount: 10 })),
     recent: [],
   });
   const BASE_AT = "2026-09-20T00:00:00.000Z";
-  async function author(db: TestDb, slug: string, nPapers: number, base: AuthorProfileSnapshot | null, latest: AuthorProfileSnapshot | null) {
-    const [a] = await db.insert(authors).values({ name: slug.toUpperCase(), slug, profileSnapshot: latest, profileSnapshotAtRefresh: base }).returning();
+  const at = (days: number) => ago(days).toISOString();
+  // profile_snapshot_at_refresh는 늘 null — 수집기가 그 열을 읽지 않는다(옛 조건이 사라졌음을 아래 한 건이 따로 핀).
+  async function author(db: TestDb, slug: string, nPapers: number, latest: AuthorProfileSnapshot | null, s2AuthorId: string | null = null) {
+    const [a] = await db.insert(authors).values({ name: slug.toUpperCase(), slug, s2AuthorId, profileSnapshot: latest }).returning();
     for (let i = 0; i < nPapers; i++) {
       const p = await paper(db, `${slug}-${i}`);
       await db.insert(paperAuthors).values({ paperId: p.id, authorId: a.id, position: 0 });
     }
     return a;
   }
+  async function baseline(db: TestDb, authorId: string, base: AuthorProfileSnapshot, s2AuthorId: string | null = null) {
+    await db.insert(spotlightAuthorBaselines).values({ authorId, s2AuthorId, snapshot: base, takenAt: new Date(base.fetchedAt) });
+  }
+  async function baselineOf(db: TestDb, authorId: string) {
+    const [b] = await db.select().from(spotlightAuthorBaselines).where(eq(spotlightAuthorBaselines.authorId, authorId));
+    return b;
+  }
+  const setSnap = (db: TestDb, authorId: string, s: AuthorProfileSnapshot) =>
+    db.update(authors).set({ profileSnapshot: s }).where(eq(authors.id, authorId));
+  // 카드 상태만 의미가 있다 — 나머지 칸은 모양만 맞춘다.
+  async function card(db: TestDb, key: string, authorId: string, status: CardStatus) {
+    await db.insert(spotlightCards).values({
+      key, kind: "author_profile", family: "world", subjectKind: "author", subjectId: authorId,
+      payload: { name: "x", hIndexDelta: 1, newPapers: 0, enteredTop10: 0, papers: 3 }, href: "/authors/x", occurredAt: ago(1),
+      factors: { kind: 0.5, magnitude: 1, rarity: 1, distance: 1, verify: 1 }, baseScore: 0.5, status,
+    });
+  }
+  const profileCards = async (db: TestDb) => only(await collect(db), "author_profile");
 
-  it("h-index·새 논문·상위 10 진입 — 상위 10에 새로 든 논문은 진입으로만 센다 · 2편 저자·비교 기준 없음(firstTime)·변화 없음은 빠진다", async () => {
+  it("h-index·새 논문·상위 10 진입 — 상위 10에 새로 든 논문은 진입으로만 센다 · 2편 저자·변화 없음은 빠진다", async () => {
     const db = await createTestDb();
-    const latestAt = new Date(NOW.getTime() - DAY_MS).toISOString();
+    const latestAt = at(1);
     const base = snap(BASE_AT, 10, ["a", "b"]);
     const latest = snap(latestAt, 12, ["a", "b", "c"]);
-    const ada = await author(db, "ada", 3, base, latest);
-    await author(db, "two", 2, base, latest);
-    await author(db, "fresh", 3, null, latest);
-    await author(db, "same", 3, base, snap(latestAt, 10, ["a", "b"]));
+    const ada = await author(db, "ada", 3, latest);
+    await baseline(db, ada.id, base);
+    const two = await author(db, "two", 2, latest);
+    await baseline(db, two.id, base);
+    const same = await author(db, "same", 3, snap(latestAt, 10, ["a", "b"]));
+    await baseline(db, same.id, base);
 
-    const ds = only(await collect(db), "author_profile");
+    const ds = await profileCards(db);
     expect(ds).toHaveLength(1);
     expect(ds[0]).toMatchObject({
       key: `author_profile:${ada.id}:${BASE_AT}`, subjectKind: "author", subjectId: ada.id, href: "/authors/ada",
@@ -196,20 +221,26 @@ describe("author_profile — 서재 3편 이상 저자 · 마지막 LLM 갱신 �
       magnitudeRaw: 2, actor: "system", subjectAlive: true, occurredAt: new Date(latestAt),
     });
     expect(ds[0].paperIds).toHaveLength(3);
+    // 변화 없음 → 기준은 옮기지 않는다
+    expect((await baselineOf(db, same.id)).takenAt).toEqual(new Date(BASE_AT));
   });
 
   it("h-index 하락만 있으면 카드가 아니다(S2 동일인 정리 잡음) · 하락이 다른 변화와 같이 오면 카드, 크기에는 증가분만", async () => {
     const db = await createTestDb();
-    const latestAt = new Date(NOW.getTime() - DAY_MS).toISOString();
+    const latestAt = at(1);
     const base = snap(BASE_AT, 10, ["a", "b"]);
     const recent = (ids: string[]) => ids.map((s2Id) => ({ s2Id, arxivId: null, title: `T-${s2Id}`, year: 2025, venue: null, citationCount: 0 }));
-    await author(db, "drop", 3, base, snap(latestAt, 8, ["a", "b"]));
-    const mixed = await author(db, "mixed", 3, base, { ...snap(latestAt, 9, ["a", "b"]), recent: recent(["n1", "n2"]) });
-    const ds = only(await collect(db), "author_profile");
+    const drop = await author(db, "drop", 3, snap(latestAt, 8, ["a", "b"]));
+    await baseline(db, drop.id, base);
+    const mixed = await author(db, "mixed", 3, { ...snap(latestAt, 9, ["a", "b"]), recent: recent(["n1", "n2"]) });
+    await baseline(db, mixed.id, base);
+    const ds = await profileCards(db);
     expect(ds).toHaveLength(1);
     expect(ds[0]).toMatchObject({
       subjectId: mixed.id, payload: { name: "MIXED", hIndexDelta: -1, newPapers: 2, enteredTop10: 0 }, magnitudeRaw: 2,
     });
+    // 하락만 — 기준을 옮기지 않는다(하락 뒤 복원이 "증가"로 보이지 않게)
+    expect((await baselineOf(db, drop.id)).snapshot.hIndex).toBe(10);
   });
 
   it("상위 10 진입만 있으면 크기 바닥 1 · 지금 스냅숏이 창 밖(17일+)이면 빠진다", async () => {
@@ -217,12 +248,91 @@ describe("author_profile — 서재 3편 이상 저자 · 마지막 LLM 갱신 �
     const base = snap(BASE_AT, 10, ["a", "b"]);
     // 새 논문 없이 상위 10에만 든다: base.recent에 c가 있었다
     const baseWithRecent: AuthorProfileSnapshot = { ...base, recent: [{ s2Id: "c", arxivId: null, title: "T-c", year: 2024, venue: null, citationCount: 1 }] };
-    const latestAt = new Date(NOW.getTime() - DAY_MS).toISOString();
-    await author(db, "top", 3, baseWithRecent, snap(latestAt, 10, ["a", "b", "c"]));
-    await author(db, "stale", 3, base, snap(ago(20).toISOString(), 15, ["a", "b"]));
-    const ds = only(await collect(db), "author_profile");
+    const top = await author(db, "top", 3, snap(at(1), 10, ["a", "b", "c"]));
+    await baseline(db, top.id, baseWithRecent);
+    const stale = await author(db, "stale", 3, snap(at(20), 15, ["a", "b"]));
+    await baseline(db, stale.id, base);
+    const ds = await profileCards(db);
     expect(ds).toHaveLength(1);
     expect(ds[0]).toMatchObject({ payload: { name: "TOP", hIndexDelta: 0, newPapers: 0, enteredTop10: 1 }, magnitudeRaw: 1 });
+  });
+
+  it("첫 회차 — 기준선이 없으면 카드 없이 지금 스냅숏을 기준으로 삼는다 · 다음 회차의 상향 변화가 그 기준의 키로 카드가 된다", async () => {
+    const db = await createTestDb();
+    const s1 = snap(at(2), 10, ["a", "b"]);
+    const ada = await author(db, "ada", 3, s1, "S2-ada");
+    expect(await profileCards(db)).toEqual([]);
+    expect(await baselineOf(db, ada.id)).toMatchObject({ s2AuthorId: "S2-ada", snapshot: s1, takenAt: new Date(s1.fetchedAt) });
+
+    await setSnap(db, ada.id, snap(at(1), 12, ["a", "b"]));
+    const ds = await profileCards(db);
+    expect(ds).toHaveLength(1);
+    expect(ds[0]).toMatchObject({ key: `author_profile:${ada.id}:${s1.fetchedAt}`, payload: { hIndexDelta: 2 }, magnitudeRaw: 2 });
+    // 카드가 살아 있는 동안 기준은 그대로다
+    expect(await baselineOf(db, ada.id)).toMatchObject({ snapshot: s1, takenAt: new Date(s1.fetchedAt) });
+  });
+
+  it("카드가 active면 기준을 옮기지 않고 같은 키로 다시 낸다", async () => {
+    const db = await createTestDb();
+    const s1 = snap(at(3), 10, ["a", "b"]);
+    const ada = await author(db, "ada", 3, snap(at(1), 12, ["a", "b"]));
+    await baseline(db, ada.id, s1);
+    const key = `author_profile:${ada.id}:${s1.fetchedAt}`;
+    await card(db, key, ada.id, "active");
+    expect((await profileCards(db)).map((d) => d.key)).toEqual([key]);
+    expect((await baselineOf(db, ada.id)).takenAt).toEqual(new Date(s1.fetchedAt));
+  });
+
+  for (const closed of ["expired", "dismissed"] as const) {
+    it(`그 소식의 카드가 ${closed}면 기준을 지금 스냅숏으로 옮기고 카드 없음 · 그 뒤의 상향 변화는 새 키로`, async () => {
+      const db = await createTestDb();
+      const s1 = snap(at(3), 10, ["a", "b"]);
+      const s2 = snap(at(2), 12, ["a", "b"]);
+      const ada = await author(db, "ada", 3, s2);
+      await baseline(db, ada.id, s1);
+      await card(db, `author_profile:${ada.id}:${s1.fetchedAt}`, ada.id, closed);
+
+      expect(await profileCards(db)).toEqual([]);
+      expect(await baselineOf(db, ada.id)).toMatchObject({ snapshot: s2, takenAt: new Date(s2.fetchedAt) });
+
+      await setSnap(db, ada.id, snap(at(1), 13, ["a", "b"]));
+      const ds = await profileCards(db);
+      expect(ds).toHaveLength(1);
+      expect(ds[0]).toMatchObject({ key: `author_profile:${ada.id}:${s2.fetchedAt}`, payload: { hIndexDelta: 1 } });
+    });
+  }
+
+  it("s2_author_id가 기준선과 다르면(정체성 교정 — 남의 스냅숏) 기준을 지금으로 교체하고 카드 없음", async () => {
+    const db = await createTestDb();
+    const latest = snap(at(1), 30, ["x", "y"]);
+    const ada = await author(db, "ada", 3, latest, "S2-new");
+    await baseline(db, ada.id, snap(BASE_AT, 10, ["a", "b"]), "S2-old");
+    expect(await profileCards(db)).toEqual([]);
+    expect(await baselineOf(db, ada.id)).toMatchObject({ s2AuthorId: "S2-new", snapshot: latest, takenAt: new Date(latest.fetchedAt) });
+  });
+
+  it("같은 스냅숏(fetchedAt ≤ 기준)의 재수집은 아무것도 바꾸지 않는다", async () => {
+    const db = await createTestDb();
+    const ada = await author(db, "ada", 3, snap(at(1), 10, ["a", "b"]));
+    expect(await profileCards(db)).toEqual([]); // 첫 회차 — 기준을 삼는다
+    const first = await baselineOf(db, ada.id);
+    expect(await profileCards(db)).toEqual([]);
+    expect(await baselineOf(db, ada.id)).toEqual(first); // updated_at까지 그대로 — 쓰지 않았다
+  });
+
+  it("profile_snapshot_at_refresh와 무관하다 — 그 열이 null이어도 카드가 나고, 값이 있어도 비교 기준이 아니다", async () => {
+    const db = await createTestDb();
+    const base = snap(BASE_AT, 10, ["a", "b"]);
+    const latest = snap(at(1), 12, ["a", "b"]);
+    const ada = await author(db, "ada", 3, latest);
+    await baseline(db, ada.id, base);
+    // 지금과 같은 스냅숏을 갱신 기준으로 둔 저자 — 옛 규칙이면 변화 없음
+    const bob = await author(db, "bob", 3, latest);
+    await db.update(authors).set({ profileSnapshotAtRefresh: latest }).where(eq(authors.id, bob.id));
+    await baseline(db, bob.id, base);
+    const ds = await profileCards(db);
+    expect(ds.map((d) => d.subjectId)).toEqual([ada.id, bob.id]); // slug 순
+    expect(ds.map((d) => d.key)).toEqual([`author_profile:${ada.id}:${BASE_AT}`, `author_profile:${bob.id}:${BASE_AT}`]);
   });
 });
 

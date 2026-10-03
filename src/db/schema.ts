@@ -1336,3 +1336,18 @@ export const entityVisits = pgTable("entity_visits", {
   firstVisitedAt: timestamp("first_visited_at").notNull(),
   lastVisitedAt: timestamp("last_visited_at").notNull(),
 }, (t) => [primaryKey({ columns: [t.entityKind, t.entityId] })]);
+
+// 저자 프로필 변화(author_profile)의 비교 기준(0060) — 스포트라이트 소유. authors.profile_snapshot_at_refresh(LLM 갱신 프롬프트의
+// 기준 — 사람이 갱신을 눌러야 생긴다)와 별개다: 그 열에 기대면 "이미 들여다본 저자"에게만 카드가 생긴다(실측 113명 중 0명).
+// 한 저자 한 행. 기준은 "마지막으로 소식을 전한(또는 처음 본) 스냅숏"이고, 그 소식의 카드가 닫힌(expired·dismissed) 뒤에야
+// 지금 스냅숏으로 옮긴다 — 소식을 다 전하기 전에 기준이 움직이면 카드가 한 회차 만에 사라진다.
+// s2_author_id를 같이 두는 이유: 정체성 교정이 profile_snapshot을 비우고 **다른 사람**의 스냅숏을 다시 받는다 — 옛 기준과
+// 비교하면 남의 변화가 카드가 된다. 다르면 기준을 버리고 새로 삼는다(카드 없음).
+// 읽기·쓰기는 author_profile 수집기(collectors/world.ts) 한 곳이다 — 위 세 표의 store.ts 입구 규율 밖(수집기의 자기 기준선).
+export const spotlightAuthorBaselines = pgTable("spotlight_author_baselines", {
+  authorId: uuid("author_id").primaryKey().references(() => authors.id, { onDelete: "cascade" }),
+  s2AuthorId: text("s2_author_id"),
+  snapshot: jsonb("snapshot").$type<AuthorProfileSnapshot>().notNull(),
+  takenAt: timestamp("taken_at").notNull(), // = snapshot.fetchedAt(파싱값) — 카드 키의 판별자
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});

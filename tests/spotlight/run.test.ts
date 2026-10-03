@@ -4,7 +4,7 @@
  * 신선도가 만료 문턱 아래인 일은 카드가 아니다 · 숨긴 카드의 키는 점수 전에 빠진다(R43) · 수집기 전부가 같은 ctx 객체를 받는다 ·
  * 선언한 kinds 밖의 초안은 버린다(만료 범위 밖에 영구히 남지 않게) · 거르기에서 빠진 키의 기존 카드는 닫힌다 ·
  * 거리 요인 배선(핀·하이라이트·메모·앵커·방문 — 내 기록 갈래는 자기 근거로 거리를 올리지 않는다) ·
- * hasWork(원천 새 행 ∨ 성공 없음 ∨ 24시간 — 새 행은 카드를 바꿀 수 있는 행만, R34·R45).
+ * hasWork(원천 새 행 ∨ 성공 없음 ∨ 24시간 — 새 행은 카드를 바꿀 수 있는 행만, R34·R45 · 저자 스냅숏 수확 시각 포함).
  */
 import { describe, it, expect, vi } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
@@ -364,6 +364,10 @@ describe("spotlightHasWork — 원천 새 행 ∨ 성공 회차 없음 ∨ 24시
     }],
     ["paper_events venue_change", async (db, at) => {
       await db.insert(paperEvents).values({ paperId: await paper(db), kind: "venue_change", title: "P — x", createdAt: at });
+    }],
+    // 주간 authors 수확이 profile_snapshot을 바꿨다 — author_profile이 24시간을 기다리지 않게.
+    ["authors.author_fetched_at", async (db, at) => {
+      await db.insert(authors).values({ name: "A", slug: "a", authorFetchedAt: at });
     }],
   ];
   for (const [name, seed] of SOURCES) {
