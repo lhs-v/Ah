@@ -179,12 +179,12 @@ describe("JobRow", () => {
   });
 
   it("범위 줄 — 커버리지가 있는 잡만 · 지연이면 경고색(TONE_COLOR.warn) · 없으면 줄 자체가 없다", () => {
-    const cov = { oldestDays: 23, never: 0, targets: 95, targetDays: 10, achievableDays: 10, state: "stale" as const };
+    const cov = { oldestDays: 23, never: 0, stale: 12, targets: 95, targetDays: 10, achievableDays: 10, state: "stale" as const };
     const stale = renderRow(rowOf("s2", { coverage: cov }));
     expect(stale).toContain("<dt style=\"color:var(--muted)\">범위</dt>");
-    expect(stale).toMatch(/data-coverage="stale" style="margin:0;color:var\(--accent-gold\)">대상 95 · 가장 오래된 수확 23일 전 · 목표 10일</);
+    expect(stale).toMatch(/data-coverage="stale" style="margin:0;color:var\(--accent-gold\)">대상 95 · 가장 오래된 수확 23일 전 · 목표 10일 · 지연 12개</);
     expect(TONE_COLOR.warn).toBe("var(--accent-gold)");
-    expect(renderRow(rowOf("s2", { coverage: { ...cov, oldestDays: 3, state: "ok" } }))).toMatch(/data-coverage="ok" style="margin:0">/);
+    expect(renderRow(rowOf("s2", { coverage: { ...cov, oldestDays: 3, stale: 0, state: "ok" } }))).toMatch(/data-coverage="ok" style="margin:0">/);
     expect(renderRow(rowOf("note"))).not.toContain("범위");
   });
 

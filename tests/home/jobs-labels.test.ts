@@ -273,7 +273,11 @@ describe("failingJobsView — 띠의 '실패 중' 칸: 최근 회차가 실패�
 
 describe("coverageLine — 펼침의 범위 줄(수확 커버리지)", () => {
   const c = (over: Partial<NonNullable<JobRowView["coverage"]>> = {}): NonNullable<JobRowView["coverage"]> => ({
-    oldestDays: 3, never: 0, targets: 95, targetDays: 10, achievableDays: 10, state: "ok", ...over,
+    oldestDays: 3, never: 0, stale: 0, targets: 95, targetDays: 10, achievableDays: 10, state: "ok", ...over,
+  });
+  it("목표의 두 배를 넘긴 대상이 있으면 지연 k개(경보 비율에 못 미쳐도 줄에는 보인다)", () => {
+    expect(coverageLine(c({ oldestDays: 25, stale: 1, never: 2 })))
+      .toBe("대상 95 · 가장 오래된 수확 25일 전 · 목표 10일 · 지연 1개 · 아직 안 본 2");
   });
   it("평상 — 대상 · 가장 오래된 수확 · 목표", () => {
     expect(coverageLine(c())).toBe("대상 95 · 가장 오래된 수확 3일 전 · 목표 10일");

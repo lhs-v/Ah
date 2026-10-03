@@ -1,5 +1,5 @@
 /**
- * 수확 잡 커버리지(src/jobs/coverage.ts) — 목표 최대 나이가 정본이고 회차 크기는 ⌈대상 ÷ 목표⌉.
+ * 수확 잡 커버리지(src/jobs/coverage.ts) — 목표 최대 나이가 정본이고 회차 크기는 ⌈대상 × 주기 ÷ 목표⌉, 지연은 묵은 대상의 비율.
  * ① 순수 셋(roundSizeFor·achievableDaysFor·coverageState) ② loadCoverage의 대상·시각 술어가 각 수확기의 선택 술어와
  * 같은 모양인가(PGlite 작은 시드 — 어긋나면 운영 화면·홈 경보가 거짓말한다) ③ countTargets = loadCoverage의 targets(한 벌).
  */
@@ -7,7 +7,7 @@ import { afterEach, describe, it, expect, vi } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { authors, paperAuthors, paperRepos, papers, repoStats } from "@/db/schema";
 import {
-  COVERAGE_CACHE_TTL_MS, TARGET_MAX_AGE_DAYS, achievableDaysFor, countTargets, coverageState, loadCoverage,
+  COVERAGE_CACHE_TTL_MS, TARGET_MAX_AGE_DAYS, achievableDaysFor, ageDays, countTargets, coverageState, loadCoverage,
   resetCoverageCache, roundSizeFor, type Coverage,
 } from "@/jobs/coverage";
 import { authorProfileTargets } from "@/ingest/harvest";
@@ -16,7 +16,7 @@ const DAY = 86_400_000;
 const NOW = new Date("2026-10-03T00:00:00Z");
 const ago = (d: number) => new Date(NOW.getTime() - d * DAY);
 const cov = (over: Partial<Coverage>): Coverage => ({
-  job: "s2", targets: 10, oldestAt: ago(1), never: 0, targetDays: 10, roundSize: 1, budget: null, achievableDays: 10, ...over,
+  job: "s2", targets: 10, oldestAt: ago(1), never: 0, stale: 0, targetDays: 10, roundSize: 1, budget: null, achievableDays: 10, ...over,
 });
 
 describe("목표 표", () => {
@@ -31,6 +31,10 @@ describe("roundSizeFor", () => {
     expect(roundSizeFor(95, 10)).toBe(10);
     expect(roundSizeFor(96, 7)).toBe(14);
   });
+  it("주기를 곱한다 — 7일마다 한 회차·대상 96·목표 7 → 96(한 회차가 이레치 몫) · 2일 주기 95/10 → 19", () => {
+    expect(roundSizeFor(96, 7, 7)).toBe(96);
+    expect(roundSizeFor(95, 10, 2)).toBe(19);
+  });
 });
 
 describe("achievableDaysFor", () => {
@@ -41,19 +45,27 @@ describe("achievableDaysFor", () => {
   });
 });
 
-describe("coverageState", () => {
+describe("coverageState — 묵은 대상의 비율(2개 이상 ∧ 대상의 1/10 이상)", () => {
   it("대상 0은 ok(수확 기록이 없어도)", () => {
-    expect(coverageState(cov({ targets: 0, oldestAt: null, never: 0 }), NOW)).toBe("ok");
+    expect(coverageState(cov({ targets: 0, oldestAt: null, never: 0 }))).toBe("ok");
   });
-  it("가장 오래된 수확 21일 전 / 목표 10 → stale · 20일 전(정확히 두 배)은 ok", () => {
-    expect(coverageState(cov({ oldestAt: ago(21) }), NOW)).toBe("stale");
-    expect(coverageState(cov({ oldestAt: ago(20) }), NOW)).toBe("ok");
+  it("1개만 묵음 → ok(영구 실패 대상 하나로 경보가 꺼지지 않으면 안 된다) · 2개/10개 → stale · 2개/97개 → ok", () => {
+    expect(coverageState(cov({ targets: 10, stale: 1, oldestAt: ago(40) }))).toBe("ok");
+    expect(coverageState(cov({ targets: 10, stale: 2, oldestAt: ago(25) }))).toBe("stale");
+    expect(coverageState(cov({ targets: 97, stale: 2, oldestAt: ago(25) }))).toBe("ok");
+    expect(coverageState(cov({ targets: 97, stale: 10, oldestAt: ago(25) }))).toBe("stale"); // 10 × 10 ≥ 97
   });
-  it("아직 안 본 대상이 있어도 가장 오래된 수확이 두 배 안이면 ok", () => {
-    expect(coverageState(cov({ never: 3, oldestAt: ago(15) }), NOW)).toBe("ok");
+  it("수확 기록이 하나도 없어도 ok — 미수확은 지연으로 세지 않는다(새 설치·수확 직전 경보 금지)", () => {
+    expect(coverageState(cov({ never: 10, oldestAt: null, stale: 0 }))).toBe("ok");
   });
-  it("수확 기록이 하나도 없어도 ok — 미수확은 수확기가 먼저 뽑으므로 지연이 아니다(새 설치·수확 직전 경보 금지)", () => {
-    expect(coverageState(cov({ never: 10, oldestAt: null }), NOW)).toBe("ok");
+});
+
+describe("ageDays — 올림(\"N일 전\" = N일까지 묵었다)", () => {
+  it("20일 + 1분 → 21 · 정확히 20일 → 20 · 미래·같은 순간 → 0", () => {
+    expect(ageDays(new Date(ago(20).getTime() - 60_000), NOW)).toBe(21);
+    expect(ageDays(ago(20), NOW)).toBe(20);
+    expect(ageDays(NOW, NOW)).toBe(0);
+    expect(ageDays(new Date(NOW.getTime() + DAY), NOW)).toBe(0);
   });
 });
 
@@ -86,13 +98,15 @@ describe("loadCoverage 캐시(COVERAGE_CACHE_TTL_MS — 홈 경보·/status/jobs
 describe("loadCoverage — 수확기 선택 술어와 같은 모양", () => {
   afterEach(() => vi.unstubAllEnvs());
 
-  it("빈 DB — 네 잡 모두 대상 0 · 회차 1 · 지연 아님", async () => {
+  it("빈 DB — 네 잡 모두 대상 0 · 회차 1(authors는 상한 없음이라 대상 전부 = 0) · 지연 아님", async () => {
     const db = await createTestDb();
     const c = await loadCoverage(db, { now: NOW });
     expect(Object.keys(c)).toEqual(["s2", "cwc", "github", "authors"]);
     for (const job of ["s2", "cwc", "github", "authors"] as const) {
-      expect(c[job]).toMatchObject({ job, targets: 0, oldestAt: null, never: 0, roundSize: 1, targetDays: TARGET_MAX_AGE_DAYS[job] });
-      expect(coverageState(c[job], NOW)).toBe("ok");
+      expect(c[job]).toMatchObject({
+        job, targets: 0, oldestAt: null, never: 0, stale: 0, roundSize: job === "authors" ? 0 : 1, targetDays: TARGET_MAX_AGE_DAYS[job],
+      });
+      expect(coverageState(c[job])).toBe("ok");
     }
   });
 
@@ -103,12 +117,13 @@ describe("loadCoverage — 수확기 선택 술어와 같은 모양", () => {
       { title: "s2 미수확", s2Id: "s2-b" },
       { title: "s2 12일 전", s2Id: "s2-c", s2FetchedAt: ago(12), arxivId: "2401.00003" },
       { title: "s2 1일 전", s2Id: "s2-d", s2FetchedAt: ago(1) },
-      { title: "식별자 없음", s2FetchedAt: ago(30), cwcFetchedAt: ago(30) },
+      { title: "s2 25일 전(두 배 넘김)", s2Id: "s2-e", s2FetchedAt: ago(25) },
+      { title: "식별자 없음", s2FetchedAt: ago(30), cwcFetchedAt: ago(30) }, // 대상 밖 — 지연 수에도 안 낀다
     ]);
     const c = await loadCoverage(db, { now: NOW });
-    expect(c.s2).toMatchObject({ targets: 3, never: 1, oldestAt: ago(12), roundSize: 1, budget: null, achievableDays: 10 });
-    expect(c.cwc).toMatchObject({ targets: 2, never: 1, oldestAt: ago(3) });
-    expect(await countTargets(db, "s2")).toBe(3);
+    expect(c.s2).toMatchObject({ targets: 4, never: 1, stale: 1, oldestAt: ago(25), roundSize: 1, budget: null, achievableDays: 10 });
+    expect(c.cwc).toMatchObject({ targets: 2, never: 1, stale: 0, oldestAt: ago(3) });
+    expect(await countTargets(db, "s2")).toBe(4);
     expect(await countTargets(db, "cwc")).toBe(2);
   });
 
@@ -126,7 +141,7 @@ describe("loadCoverage — 수확기 선택 술어와 같은 모양", () => {
       { repoKey: "o/c", stars: 1, fetchedAt: ago(40) }, // 대상 밖 — 가장 오래된 시각에 끼지 않는다
     ]);
     const c = await loadCoverage(db, { now: NOW });
-    expect(c.github).toMatchObject({ targets: 2, never: 1, oldestAt: ago(2), budget: 50, achievableDays: 4 });
+    expect(c.github).toMatchObject({ targets: 2, never: 1, stale: 0, oldestAt: ago(2), budget: 50, achievableDays: 4 });
     expect(await countTargets(db, "github")).toBe(2);
   });
 
@@ -134,7 +149,7 @@ describe("loadCoverage — 수확기 선택 술어와 같은 모양", () => {
     const db = await createTestDb();
     const ps = await db.insert(papers).values([{ title: "P0" }, { title: "P1" }, { title: "P2" }]).returning();
     const [a, b] = await db.insert(authors).values([
-      { name: "three", slug: "three", s2AuthorId: "s2-three", authorFetchedAt: ago(9) },
+      { name: "three", slug: "three", s2AuthorId: "s2-three", authorFetchedAt: ago(20) }, // 20일 > 2 × 7일
       { name: "one", slug: "one", s2AuthorId: "s2-one" },          // Top 저자(작은 서재라 상위 10 안) — 미수확
       { name: "nos2", slug: "nos2", authorFetchedAt: ago(50) },    // s2 없음 — 대상 아님
     ]).returning();
@@ -142,7 +157,7 @@ describe("loadCoverage — 수확기 선택 술어와 같은 모양", () => {
     await db.insert(paperAuthors).values({ paperId: ps[0].id, authorId: b.id, position: 9 });
     const targets = await authorProfileTargets(db);
     const c = await loadCoverage(db, { now: NOW });
-    expect(c.authors).toMatchObject({ targets: targets.size, never: 1, oldestAt: ago(9) });
+    expect(c.authors).toMatchObject({ targets: targets.size, never: 1, stale: 1, oldestAt: ago(20), roundSize: targets.size });
     expect(targets.size).toBe(2);
     expect(await countTargets(db, "authors")).toBe(targets.size);
   });

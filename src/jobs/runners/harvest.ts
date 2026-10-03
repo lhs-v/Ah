@@ -42,6 +42,7 @@ import {
 import { buildCitationsForCorpus, type BuildReport } from "@/citations/build";
 import { formatRunError } from "@/ops/job-runs";
 import { TARGET_MAX_AGE_DAYS, countTargets, roundSizeFor } from "@/jobs/coverage";
+import { JOB_META } from "@/jobs/registry-meta";
 import type { HarvestJobId, JobCtx, JobRunners, RoundResult } from "@/jobs/runners/types";
 
 // ─── 수확 deps 조립(구 주간 스텝 조립의 복사본 — 진입점에서 다시 조립하지 말 것, S-Task B1 규율) ───
@@ -81,14 +82,15 @@ export async function runCwcSync(db: Db) {
 
 // ─── 주입 경계 ─────────────────────────────────────────────────────────────
 export type HarvestFns = {
-  cwcBatch: (db: Db) => Promise<CwcHarvestReport>;
+  /** intervalDays = 그 잡의 유효 주기(러너가 정책에서 넘긴다) — 회차 크기가 주기만큼의 몫을 진다(roundSizeFor). */
+  cwcBatch: (db: Db, intervalDays: number) => Promise<CwcHarvestReport>;
   seedBenchmarks: (db: Db) => Promise<{ benchmarks: number; links: number }>;
-  github: (db: Db) => Promise<GithubReport>;
+  github: (db: Db, intervalDays: number) => Promise<GithubReport>;
   conferences: (db: Db) => Promise<ConfReport>;
   /** s2 fill도 authors처럼 deps를 러너가 감싸 실패를 센다(fillS2ForFallbackPapers는 개별 실패를 미색인처럼 삼킨다). */
   s2FillDeps: S2FillDeps;
   s2Fill: (db: Db, deps: S2FillDeps) => Promise<number>;
-  s2Batch: (db: Db) => Promise<HarvestReport>;
+  s2Batch: (db: Db, intervalDays: number) => Promise<HarvestReport>;
   seedAliases: (db: Db) => Promise<unknown>;
   /** authors는 deps를 러너가 감싸 실패를 센다(harvestAuthorProfiles는 개별 실패를 삼키고 number만 돌려준다). */
   authorDeps: AuthorHarvestDeps;
@@ -96,23 +98,23 @@ export type HarvestFns = {
   rebuild: (db: Db) => Promise<BuildReport>;
 };
 
-/** 실전 조립 — 회차 크기는 상수가 아니라 실행 때 계산한다: ⌈대상 ÷ 목표 최대 나이⌉(src/jobs/coverage.ts TARGET_MAX_AGE_DAYS —
- *  매일 한 회차라 목표 안에 대상 전부를 돈다). 상수이던 동안 서재가 커지면 한 바퀴가 조용히 길어졌다(10-03: s2 주 10편 = 한 논문
- *  열 주에 한 번). github은 레이트 예산(githubBatchLimit — 토큰 유무별)을 넘지 않는다 — 모자라면 예산만큼이고, 그때 실제로
- *  지킬 수 있는 나이는 화면의 커버리지 줄(achievableDays)이 말한다. s2 폴백 채움 10은 그대로(대상이 아니라 회전 두드림),
- *  authors는 상한 없이 매 회차 대상 전부다. */
+/** 실전 조립 — 회차 크기는 상수가 아니라 실행 때 계산한다: ⌈대상 × 주기 ÷ 목표 최대 나이⌉(src/jobs/coverage.ts TARGET_MAX_AGE_DAYS —
+ *  기본은 매일 한 회차, 사람이 주기를 늘리면 한 회차가 그 날수만큼의 몫을 져 목표 안에 대상 전부를 돈다). 상수이던 동안 서재가
+ *  커지면 한 바퀴가 조용히 길어졌다(10-03: s2 주 10편 = 한 논문 열 주에 한 번). github은 레이트 예산(githubBatchLimit — 토큰
+ *  유무별)을 넘지 않는다 — 모자라면 예산만큼이고, 그때 실제로 지킬 수 있는 나이는 화면의 커버리지 줄(achievableDays)이 말한다.
+ *  s2 폴백 채움 10은 그대로(대상이 아니라 회전 두드림), authors는 상한 없이 매 회차 대상 전부다. */
 export const REAL_HARVEST_FNS: HarvestFns = {
-  cwcBatch: async (db) =>
-    harvestCwcBatch(db, cwcHarvestDeps, roundSizeFor(await countTargets(db, "cwc"), TARGET_MAX_AGE_DAYS.cwc)),
+  cwcBatch: async (db, intervalDays) =>
+    harvestCwcBatch(db, cwcHarvestDeps, roundSizeFor(await countTargets(db, "cwc"), TARGET_MAX_AGE_DAYS.cwc, intervalDays)),
   seedBenchmarks: (db) => seedCwcBenchmarks(db),
-  github: async (db) =>
+  github: async (db, intervalDays) =>
     harvestGithubStats(db, githubHarvestDeps,
-      Math.min(githubBatchLimit(), roundSizeFor(await countTargets(db, "github"), TARGET_MAX_AGE_DAYS.github))),
+      Math.min(githubBatchLimit(), roundSizeFor(await countTargets(db, "github"), TARGET_MAX_AGE_DAYS.github, intervalDays))),
   conferences: (db) => harvestConferences(db, confHarvestDeps),
   s2FillDeps: s2FillDeps(S2_PACE_MS),
   s2Fill: (db, deps) => fillS2ForFallbackPapers(db, deps, 10),
-  s2Batch: async (db) =>
-    harvestBatch(db, s2HarvestDeps(S2_PACE_MS), roundSizeFor(await countTargets(db, "s2"), TARGET_MAX_AGE_DAYS.s2)),
+  s2Batch: async (db, intervalDays) =>
+    harvestBatch(db, s2HarvestDeps(S2_PACE_MS), roundSizeFor(await countTargets(db, "s2"), TARGET_MAX_AGE_DAYS.s2, intervalDays)),
   seedAliases: (db) => applySeedAliases(db),
   authorDeps: authorHarvestDeps,
   authors: (db, deps) => harvestAuthorProfiles(db, deps, S2_PACE_MS),
@@ -183,12 +185,17 @@ const always = async (): Promise<number> => 1;
  *  테스트·호출부가 `!` 없이 부르게 하려는 것뿐이다. */
 type HarvestRunners = Record<HarvestJobId, Required<Pick<JobRunners, "hasWork" | "runRound">>>;
 
+/** 회차 크기에 곱할 유효 주기 — 정책 값(사람이 바꾼 주기), 없으면 메타 기본값(registry-meta는 순수 상수라 의존 방향이 안 꼬인다). */
+function intervalOf(id: HarvestJobId, policy: JobCtx["policy"]): number {
+  return policy.intervalDays ?? JOB_META[id].defaults.intervalDays ?? 1;
+}
+
 export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): HarvestRunners {
   return {
     cwc: {
       hasWork: always,
-      runRound: guarded(async ({ db }) => {
-        const r = await fns.cwcBatch(db);
+      runRound: guarded(async ({ db, policy }) => {
+        const r = await fns.cwcBatch(db, intervalOf("cwc", policy));
         // 방금 수확이 papers.benchmark_dataset에 실은 문자열을 엔티티+링크로 승격(멱등·로컬 DB만).
         const seed = await fns.seedBenchmarks(db);
         return settle(r.done, {
@@ -199,8 +206,8 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
     },
     github: {
       hasWork: always,
-      runRound: guarded(async ({ db }) => {
-        const r = await fns.github(db);
+      runRound: guarded(async ({ db, policy }) => {
+        const r = await fns.github(db, intervalOf("github", policy));
         // points = repo_star_history에 더한 점 수 — /status/jobs에서 이력이 쌓이는지 보이게 남긴다.
         const counters = { targets: r.targets, done: r.done, skipped: r.skipped, rateStopped: r.rateStopped ? 1 : 0, points: r.points };
         // 한도 근접 중단 = "한도 전 중단"(§5 partial) — GitHub 창은 1시간이라 다음 틱이 나머지를 잇는다.
@@ -221,11 +228,11 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
     },
     s2: {
       hasWork: ({ db, policy }) => s2Backlog(db, policy.intervalDays ?? 7),
-      runRound: guarded(async ({ db }) => {
+      runRound: guarded(async ({ db, policy }) => {
         // 폴백 논문을 먼저 두드린다 — 성공하면 s2Id가 생겨 바로 아래 재수확 대상으로 합류한다.
         const fill = failureWatcher();
         const filled = await fns.s2Fill(db, { ...fns.s2FillDeps, byArxivId: fill.watch(fns.s2FillDeps.byArxivId) });
-        const r = await fns.s2Batch(db);
+        const r = await fns.s2Batch(db, intervalOf("s2", policy));
         // 재수확이 paper_authors.affiliation·affiliations를 다시 쓰므로 새 raw를 pending으로 들이고 링크를 재구축한다.
         await fns.seedAliases(db);
         // failed = 채움 단계에서 가로챈 실패 + 재수확 실패(키 표 R36은 그대로 — 두 단계의 합).

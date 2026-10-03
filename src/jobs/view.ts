@@ -47,7 +47,7 @@ import { isRoundJob, runFactsOf, RUN_FACT_ROWS } from "./state";
 import { todayLlmCalls, type BlockedReason } from "./run-record";
 import { summarizeRun } from "./summary";
 import { loadHeartbeat, tickStale } from "./heartbeat";
-import { coverageState, loadCoverage, TARGET_MAX_AGE_DAYS, type Coverage, type CoverageJob } from "./coverage";
+import { ageDays, coverageState, loadCoverage, TARGET_MAX_AGE_DAYS, type Coverage, type CoverageJob } from "./coverage";
 
 export type JobRowStatus = "idle" | "running" | "blocked" | "off" | "backoff";
 
@@ -96,10 +96,12 @@ export type JobRowView = {
 };
 
 /** 잡 행의 커버리지 칸 — 시각이 아니라 **일수**로 내린다(화면은 계산하지 않는다 — 판정·나이는 여기서 한 번).
- *  oldestDays = 가장 오래된 수확이 며칠 전인가(수확 기록이 없으면 null) · state = coverage.ts coverageState. */
+ *  oldestDays = 가장 오래된 수확이 며칠 전인가(coverage.ts ageDays — 올림, 수확 기록이 없으면 null) · stale = 목표의 두 배를
+ *  넘긴 대상 수 · state = coverage.ts coverageState(비율 판정). */
 export type CoverageView = {
   oldestDays: number | null;
   never: number;
+  stale: number;
   targets: number;
   targetDays: number;
   achievableDays: number;
@@ -108,12 +110,13 @@ export type CoverageView = {
 
 export function coverageViewOf(c: Coverage, now: Date): CoverageView {
   return {
-    oldestDays: c.oldestAt == null ? null : Math.max(0, Math.floor((now.getTime() - c.oldestAt.getTime()) / DAY)),
+    oldestDays: c.oldestAt == null ? null : ageDays(c.oldestAt, now),
     never: c.never,
+    stale: c.stale,
     targets: c.targets,
     targetDays: c.targetDays,
     achievableDays: c.achievableDays,
-    state: coverageState(c, now),
+    state: coverageState(c),
   };
 }
 

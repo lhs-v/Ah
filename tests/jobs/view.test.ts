@@ -308,13 +308,19 @@ describe("loadJobsState — 표 데이터", () => {
   it("커버리지 — 목표 최대 나이가 있는 수확 잡 넷에만 일수로 · 지연 판정 · 로더가 던지면 범위만 비고 표는 산다", async () => {
     const db = await createTestDb();
     await db.insert(papers).values([
-      { title: "A", s2Id: "s2-a", s2FetchedAt: new Date(NOW.getTime() - 23 * DAY - 60_000) },
+      // 22일 23시간 59분 전 — 일수는 올림이라 23(coverage.ts ageDays)
+      { title: "A", s2Id: "s2-a", s2FetchedAt: new Date(NOW.getTime() - 23 * DAY + 60_000) },
+      { title: "C", s2Id: "s2-c", s2FetchedAt: new Date(NOW.getTime() - 21 * DAY) },
       { title: "B", s2Id: "s2-b" },
     ]);
     const s = await load(db);
     expect(s.jobs.filter((j) => j.coverage != null).map((j) => j.id)).toEqual(["cwc", "github", "s2", "authors"]);
-    expect(job(s, "s2").coverage).toEqual({ oldestDays: 23, never: 1, targets: 2, targetDays: 10, achievableDays: 10, state: "stale" });
-    expect(job(s, "cwc").coverage).toEqual({ oldestDays: null, never: 0, targets: 0, targetDays: 7, achievableDays: 7, state: "ok" });
+    expect(job(s, "s2").coverage).toEqual({
+      oldestDays: 23, never: 1, stale: 2, targets: 3, targetDays: 10, achievableDays: 10, state: "stale",
+    });
+    expect(job(s, "cwc").coverage).toEqual({
+      oldestDays: null, never: 0, stale: 0, targets: 0, targetDays: 7, achievableDays: 7, state: "ok",
+    });
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const broken = await load(db, { loadCoverage: async () => { throw new Error("coverage down"); } });
     expect(broken.jobs).toHaveLength(JOB_ORDER.length);

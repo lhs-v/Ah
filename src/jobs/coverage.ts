@@ -1,5 +1,6 @@
 /**
- * 수확 잡(s2·cwc·github·authors)의 **커버리지** — 대상 중 가장 오래 묵은 수확이 며칠 전인가, 그리고 그것으로 정하는 회차 크기.
+ * 수확 잡(s2·cwc·github·authors)의 **커버리지** — 대상 중 가장 오래 묵은 수확이 며칠 전인가, 목표를 크게 넘긴 대상이 몇인가,
+ * 그리고 그것으로 정하는 회차 크기.
  *
  * 왜 있나: 회차 크기와 주기가 상수이던 동안 서재가 커지면 "한 바퀴"가 조용히 길어졌다(10-03 실측: s2 주 10편 → 한 논문이 열 주에
  * 한 번). 정본을 상한 숫자가 아니라 **목표 최대 나이**로 두고, 회차 크기는 실행 때 대상 수로 계산한다(사용자 결정 10-03 —
@@ -9,16 +10,17 @@
  * countTargets와 화면의 loadCoverage가 같은 targetFacts를 부른다 — 두 벌이면 "대상 95"인데 회차는 다른 수로 나눈다.
  * 서버 모듈이다(drizzle·수확기 대상 함수) — 클라 컴포넌트는 view.ts가 일수로 풀어 준 JobRowView.coverage만 본다.
  */
-import { count, inArray, isNotNull, min } from "drizzle-orm";
+import { count, inArray, isNotNull, lt, min, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { authors, papers, repoStats } from "@/db/schema";
 import { githubBatchLimit, githubTargets } from "@/ingest/github";
 import { authorProfileTargets } from "@/ingest/harvest";
 
-/** 수확 잡의 목표 최대 나이(일) — 어떤 대상도 이보다 오래 묵지 않는다. 회차 크기 = ⌈대상 ÷ 목표⌉(매일 한 회차). 상수가 아니라
- *  목표가 정본인 이유: 상한 숫자는 서재가 커지면 조용히 뜻을 잃는다(10-03: s2 주 10편 = 한 논문 열 주에 한 번). 균등 정책
- *  (Cho & Garcia-Molina 2003 — 평균 신선도에서 비례 정책을 이긴다)이라 대상마다 같은 목표. 예산이 수요에 못 미칠 때(√배분,
- *  arXiv 2001.11500)는 아직 멀다 — 그때는 achievableDays가 알려 준다. */
+/** 수확 잡의 목표 최대 나이(일) — 어떤 대상도 이보다 오래 묵지 않는다. s2·cwc·github는 매일 한 회차에 회차 크기 = ⌈대상 × 주기 ÷
+ *  목표⌉, authors는 회차 상한이 없어(7일 주기마다 대상 전부) 주기가 곧 목표다. 상수가 아니라 목표가 정본인 이유: 상한 숫자는
+ *  서재가 커지면 조용히 뜻을 잃는다(10-03: s2 주 10편 = 한 논문 열 주에 한 번). 균등 정책(Cho & Garcia-Molina 2003 — 평균
+ *  신선도에서 비례 정책을 이긴다)이라 대상마다 같은 목표. 예산이 수요에 못 미칠 때(√배분, arXiv 2001.11500)는 아직 멀다 —
+ *  그때는 achievableDays가 알려 준다. */
 export const TARGET_MAX_AGE_DAYS = { s2: 10, cwc: 7, github: 4, authors: 7 } as const;
 export type CoverageJob = keyof typeof TARGET_MAX_AGE_DAYS;
 export const COVERAGE_JOBS = Object.keys(TARGET_MAX_AGE_DAYS) as CoverageJob[];
@@ -29,7 +31,10 @@ export type Coverage = {
   oldestAt: Date | null;
   /** 한 번도 수확 안 된 대상 수. */
   never: number;
+  /** 수확 시각이 now − 2 × 목표보다 이른 대상 수(never는 세지 않는다 — 수확 시각이 없다). */
+  stale: number;
   targetDays: number;
+  /** 매일 한 회차 기준 회차 크기(실제 회차는 정책 주기를 곱한다 — 러너). authors는 상한이 없어 대상 전부. */
   roundSize: number;
   /** 회차당 외부 예산(github만 — 무인증 레이트 한도). */
   budget: number | null;
@@ -38,9 +43,10 @@ export type Coverage = {
 
 const DAY = 86_400_000;
 
-/** 매일 한 회차일 때 목표 안에 대상 전부를 도는 회차 크기. 대상이 0이어도 1 — 회차 크기 0은 수확기에 "아무것도 하지 마"다. */
-export function roundSizeFor(targets: number, targetDays: number): number {
-  return Math.max(1, Math.ceil(targets / targetDays));
+/** 목표 안에 대상 전부를 도는 회차 크기 — intervalDays마다 한 회차면 한 회차가 그 날수만큼의 몫을 진다. 대상이 0이어도 1 —
+ *  회차 크기 0은 수확기에 "아무것도 하지 마"다. */
+export function roundSizeFor(targets: number, targetDays: number, intervalDays: number = 1): number {
+  return Math.max(1, Math.ceil((targets * intervalDays) / targetDays));
 }
 
 /** 예산으로 실제 지킬 수 있는 최대 나이(일). 예산이 없으면 목표 그대로, 있으면 한 바퀴에 드는 날수와 목표 중 큰 쪽. */
@@ -49,62 +55,88 @@ export function achievableDaysFor(targets: number, targetDays: number, budget: n
   return Math.max(targetDays, Math.ceil(targets / budget));
 }
 
-/** 지연 판정 — 가장 오래된 수확이 목표의 두 배를 넘었을 때만 stale(한 회차 실패·하루 밀림은 경보가 아니다). 수확 기록이 없는
- *  대상(never)은 지연으로 세지 않는다: 수확기는 미수확을 먼저 뽑으므로(`nulls first`·repo_stats 행 없음 먼저) never가 오래 남는
- *  것은 예산 부족뿐이고 그것은 achievableDays가 보인다. 새 설치·수확 직전에 경보가 뜨면 안 된다(10-03 리뷰). */
-export function coverageState(c: Coverage, now: Date): "ok" | "stale" {
-  if (c.oldestAt == null) return "ok";
-  return now.getTime() - c.oldestAt.getTime() > 2 * c.targetDays * DAY ? "stale" : "ok";
+/** 화면·경보의 "N일 전" — 올림이다: "N일 전"은 N일까지 묵었다는 뜻이라, 두 배를 넘긴 대상이 글에서도 목표의 두 배보다 크게
+ *  보인다(내림이면 20.5일이 "20일 전"으로 읽혀 목표 10일의 두 배를 안 넘긴 것처럼 보인다). 범위 줄과 홈 경보가 이 한 벌을 쓴다. */
+export function ageDays(at: Date, now: Date): number {
+  return Math.max(0, Math.ceil((now.getTime() - at.getTime()) / DAY));
 }
 
-type Facts = { targets: number; oldestAt: Date | null; never: number };
+/** 지연이라 부르는 최소 대상 수·비율(1/10). */
+const STALE_MIN = 2;
+const STALE_SHARE = 10;
 
-/** 잡 하나의 대상 수·가장 오래된 수확 시각·미수확 수 — 집계 질의 1~2개(행을 다 읽지 않는다). */
-async function targetFacts(db: Db, job: CoverageJob): Promise<Facts> {
+/**
+ * 지연 판정 — 목표의 두 배를 넘긴 대상이 **2개 이상이고 대상의 1/10 이상**일 때만 stale. "가장 오래된 하나"로 판정하지 않는
+ * 이유: 결정적 실패 대상(삭제된 레포·S2에서 사라진 논문·저자)은 수확 시각이 영영 멈추고 그런 대상은 늘 몇 개 있다 — 하나로
+ * 판정하면 경보가 꺼지지 않는다. 지연 경보는 "수확 자체가 멈췄다"의 신호여야 한다.
+ * 미수확(never)은 세지 않는다 — 수확 시각이 없어 얼마나 묵었는지 모르고, 새 설치·수확 직전에 경보가 뜨면 안 된다. 다만 never가
+ * 오래 남는 것은 예산 부족만이 아니다: 영구 실패 대상도 수확기가 시도 시각을 찍지 않아 never로 남고, `nulls first`라 매 회차
+ * 머리를 먹는다(스펙 §9 이월 — 결정적 실패에도 시도 시각을 찍게). 예산 부족은 achievableDays가 보인다.
+ */
+export function coverageState(c: Coverage): "ok" | "stale" {
+  return c.stale >= STALE_MIN && c.stale * STALE_SHARE >= c.targets ? "stale" : "ok";
+}
+
+type Facts = { targets: number; oldestAt: Date | null; never: number; stale: number };
+
+/** 잡 하나의 대상 수·가장 오래된 수확 시각·미수확 수·지연 수 — 집계 질의 1~2개(행을 다 읽지 않는다). 지연 수는 같은 집계의
+ *  filter 한 칸(cutoff = now − 2 × 목표, 비교값은 컬럼 인코더로 묶는다 — lt). */
+async function targetFacts(db: Db, job: CoverageJob, now: Date): Promise<Facts> {
+  const cutoff = new Date(now.getTime() - 2 * TARGET_MAX_AGE_DAYS[job] * DAY);
+  const staleOf = (cond: SQL) => sql<number>`count(*) filter (where ${cond})`.mapWith(Number);
   switch (job) {
     case "s2": {
       // 출처: src/ingest/harvest.ts harvestBatch(where s2_id is not null · s2_fetched_at asc nulls first). 폴백 논문(s2 없음·arxiv
       // 있음)은 세지 않는다 — fillS2ForFallbackPapers가 따로 돌고, 채워지면 s2_id가 생겨 여기 합류한다.
       const [r] = await db
-        .select({ targets: count(), fetched: count(papers.s2FetchedAt), oldestAt: min(papers.s2FetchedAt) })
+        .select({
+          targets: count(), fetched: count(papers.s2FetchedAt), oldestAt: min(papers.s2FetchedAt),
+          stale: staleOf(lt(papers.s2FetchedAt, cutoff)),
+        })
         .from(papers)
         .where(isNotNull(papers.s2Id));
-      return { targets: r.targets, oldestAt: r.oldestAt ?? null, never: r.targets - r.fetched };
+      return { targets: r.targets, oldestAt: r.oldestAt ?? null, never: r.targets - r.fetched, stale: r.stale };
     }
     case "cwc": {
       // 출처: src/ingest/harvest-cwc.ts harvestCwcBatch(where arxiv_id is not null · cwc_fetched_at asc nulls first).
       const [r] = await db
-        .select({ targets: count(), fetched: count(papers.cwcFetchedAt), oldestAt: min(papers.cwcFetchedAt) })
+        .select({
+          targets: count(), fetched: count(papers.cwcFetchedAt), oldestAt: min(papers.cwcFetchedAt),
+          stale: staleOf(lt(papers.cwcFetchedAt, cutoff)),
+        })
         .from(papers)
         .where(isNotNull(papers.arxivId));
-      return { targets: r.targets, oldestAt: r.oldestAt ?? null, never: r.targets - r.fetched };
+      return { targets: r.targets, oldestAt: r.oldestAt ?? null, never: r.targets - r.fetched, stale: r.stale };
     }
     case "github": {
       // 출처: src/ingest/github.ts harvestGithubStats(대상 = githubTargets · repo_stats 행 없음 = 미수확 · fetched_at 오래된 순).
       const keys = await githubTargets(db);
-      if (keys.length === 0) return { targets: 0, oldestAt: null, never: 0 };
+      if (keys.length === 0) return { targets: 0, oldestAt: null, never: 0, stale: 0 };
       const [r] = await db
-        .select({ fetched: count(), oldestAt: min(repoStats.fetchedAt) })
+        .select({ fetched: count(), oldestAt: min(repoStats.fetchedAt), stale: staleOf(lt(repoStats.fetchedAt, cutoff)) })
         .from(repoStats)
         .where(inArray(repoStats.repoKey, keys));
-      return { targets: keys.length, oldestAt: r.oldestAt ?? null, never: keys.length - r.fetched };
+      return { targets: keys.length, oldestAt: r.oldestAt ?? null, never: keys.length - r.fetched, stale: r.stale };
     }
     case "authors": {
       // 출처: src/ingest/harvest.ts harvestAuthorProfiles(대상 = authorProfileTargets · 성공 시 author_fetched_at 기록).
       const ids = [...(await authorProfileTargets(db)).keys()];
-      if (ids.length === 0) return { targets: 0, oldestAt: null, never: 0 };
+      if (ids.length === 0) return { targets: 0, oldestAt: null, never: 0, stale: 0 };
       const [r] = await db
-        .select({ fetched: count(authors.authorFetchedAt), oldestAt: min(authors.authorFetchedAt) })
+        .select({
+          fetched: count(authors.authorFetchedAt), oldestAt: min(authors.authorFetchedAt),
+          stale: staleOf(lt(authors.authorFetchedAt, cutoff)),
+        })
         .from(authors)
         .where(inArray(authors.id, ids));
-      return { targets: ids.length, oldestAt: r.oldestAt ?? null, never: ids.length - r.fetched };
+      return { targets: ids.length, oldestAt: r.oldestAt ?? null, never: ids.length - r.fetched, stale: r.stale };
     }
   }
 }
 
 /** 회차 크기 계산용 대상 수 — loadCoverage와 같은 술어(targetFacts 한 벌). */
 export async function countTargets(db: Db, job: CoverageJob): Promise<number> {
-  return (await targetFacts(db, job)).targets;
+  return (await targetFacts(db, job, new Date())).targets;
 }
 
 /** loadCoverage 결과를 프로세스 안에 들고 있는 시간 — 데몬 비싼 셈 캐시(state.ts WORK_CACHE_TTL_MS 5분)와 같은 값·같은 이유.
@@ -122,8 +154,8 @@ export function resetCoverageCache(): void {
 }
 
 /** 네 잡의 커버리지 — 순서대로(웹 풀을 한 요청이 여럿 잡지 않게, 저장소의 직렬 읽기 관례). 센 지 COVERAGE_CACHE_TTL_MS 안이면
- *  캐시를 돌려준다(fresh = 무시하고 다시 센다). now는 캐시 나이 기준일 뿐 — 나이·지연은 읽는 쪽이 coverageState·일수로 계산한다
- *  (사실과 판정을 한 곳에 섞지 않는다). 실패는 캐시에 담지 않는다(던진 그대로 — 호출부가 격리한다). */
+ *  캐시를 돌려준다(fresh = 무시하고 다시 센다). now는 캐시 나이와 지연 수의 기준 시각이다(5분 캐시라 지연 수도 최대 5분 묵는다 —
+ *  2 × 목표 일 단위 판정에는 뜻이 같다). 실패는 캐시에 담지 않는다(던진 그대로 — 호출부가 격리한다). */
 export async function loadCoverage(
   db: Db, opts: { now?: Date; fresh?: boolean } = {},
 ): Promise<Record<CoverageJob, Coverage>> {
@@ -135,12 +167,13 @@ export async function loadCoverage(
   }
   const out = {} as Record<CoverageJob, Coverage>;
   for (const job of COVERAGE_JOBS) {
-    const f = await targetFacts(db, job);
+    const f = await targetFacts(db, job, now);
     const targetDays = TARGET_MAX_AGE_DAYS[job];
     const budget = job === "github" ? githubBatchLimit() : null;
     out[job] = {
       job, ...f, targetDays,
-      roundSize: roundSizeFor(f.targets, targetDays),
+      // authors는 회차 상한이 없다(harvestAuthorProfiles가 매 회차 대상 전부) — 계산값이 아니라 실제 회차 크기를 싣는다.
+      roundSize: job === "authors" ? f.targets : roundSizeFor(f.targets, targetDays),
       budget,
       achievableDays: achievableDaysFor(f.targets, targetDays, budget),
     };

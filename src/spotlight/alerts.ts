@@ -12,8 +12,8 @@
  *     질의는 순차다 — 병렬(Promise.all)로 돌리면 한 요청이 웹 풀 연결을 여럿 잡는다(저장소의 "웹 풀을 아끼려고 직렬로 읽는다" 관례).
  *   · 수집 실패 = ingest_jobs failed의 논문 수 한 질의
  *   · 한도 정지 = llm_policy 직접 select(행이 없으면 정지도 없다)
- *   · 수확 지연 = job_policy 한 질의 + coverage.ts loadCoverage(잡 넷 — 잡마다 집계 1~2개, github·authors는 대상 함수가 목록을 먼저
- *     읽는다). coverage는 5분 캐시(COVERAGE_CACHE_TTL_MS — /status/jobs와 한 칸)라 대개 job_policy 한 질의뿐이다
+ *   · 수확 지연 = 실패 중 섹션이 읽은 job_policy 행 재사용 + coverage.ts loadCoverage(잡 넷 — 잡마다 집계 1~2개, github·authors는
+ *     대상 함수가 목록을 먼저 읽는다). coverage는 5분 캐시(COVERAGE_CACHE_TTL_MS — /status/jobs와 한 칸)라 대개 질의 0이다
  * 질의 수: 정상(실패한 잡 없음) = 2(데몬) + 1(job_policy) + 켜진 잡 수(최대 14) + 1(수집) + 1(한도) + 수확 지연분. 실패한 잡이 f개면 + f.
  *
  * 섹션 격리: 여섯 섹션(데몬·실패 중·수집 실패·틱 지연·한도 정지·수확 지연)은 각자 try/catch다. 하나가 던져도 그 섹션만 console.warn
@@ -48,9 +48,11 @@ export const ALERT_LABEL = {
 /** 같은 action 안의 순서 = 스펙 §6 표 순서. 표에 없는 낱말은 그 뒤(입력 순서). */
 const ACTION_ORDER: readonly string[] = [ALERT_LABEL.daemonDown, ALERT_LABEL.failing, ALERT_LABEL.ingestFailed];
 const JOBS_HREF = "/status/jobs";
-const DAY = 86_400_000;
-/** 수확 지연 문구의 대상 낱말(잡별 수확 단위 — coverage.ts 대상 정의). */
-const COVERAGE_NOUN = { s2: "논문", cwc: "논문", github: "저장소", authors: "저자" } as const satisfies Record<CoverageJob, string>;
+/** 수확 지연 문구의 대상 낱말·단위+조사(잡별 수확 단위 — coverage.ts 대상 정의). */
+const COVERAGE_NOUN = {
+  s2: ["논문", "편이"], cwc: ["논문", "편이"], github: ["저장소", "개가"], authors: ["저자", "명이"],
+} as const satisfies Record<CoverageJob, readonly [string, string]>;
+type PolicyRows = Awaited<ReturnType<typeof loadJobPolicyRows>>;
 
 function rank(a: Omit<HomeAlert, "more">): number {
   if (a.severity !== "action") return ACTION_ORDER.length + 1;
@@ -71,8 +73,7 @@ export function pickAlert(found: Omit<HomeAlert, "more">[]): HomeAlert | null {
  * 때까지 "실패 중"으로 보인다 — /status/jobs 띠(failingJobsView)와 같은 판정이다(어휘를 공유하는 이유가 이것 —
  * 홈과 운영 화면이 같은 잡을 다르게 부르지 않는다).
  */
-async function failingJobs(db: Db): Promise<{ id: JobId; lastOkAt: Date | null }[]> {
-  const rows = await loadJobPolicyRows(db); // select만 — 행이 없으면 메타 기본값(INSERT 없음)
+async function failingJobs(db: Db, rows: PolicyRows): Promise<{ id: JobId; lastOkAt: Date | null }[]> {
   const enabled = JOB_ORDER.filter((id) => rows[id]?.enabled ?? JOB_META[id].defaults.enabled);
   if (enabled.length === 0) return [];
   // 미완 행(finished_at null)은 "도는 중"이지 회차 결과가 아니다 — 잡 표의 "마지막"(view jobRow lastRow)과 같은 규칙.
@@ -146,7 +147,12 @@ export async function loadHomeAlert(db: Db, now: Date): Promise<HomeAlert | null
   }
 
   // ② 실패 중 — 잡마다 한 건(가장 앞 잡이 줄에 서고 나머지는 "외 N건"으로 센다).
-  for (const f of await section("실패 중", () => failingJobs(db), [])) {
+  // 정책 행(select만 — 행이 없으면 메타 기본값, INSERT 없음)은 ②가 읽고 ⑥이 다시 쓴다.
+  let policyRows: PolicyRows | null = null;
+  for (const f of await section("실패 중", async () => {
+    policyRows = await loadJobPolicyRows(db);
+    return failingJobs(db, policyRows);
+  }, [])) {
     found.push({
       severity: "action", label: ALERT_LABEL.failing, href: JOBS_HREF,
       text: `${JOB_META[f.id].label} · ${f.lastOkAt ? `마지막 성공 ${fmtDate(f.lastOkAt)}` : "성공 기록 없음"}`,
@@ -188,17 +194,18 @@ export async function loadHomeAlert(db: Db, now: Date): Promise<HomeAlert | null
     }
   }
 
-  // ⑥ 수확 지연(참고) — 켜진 수확 잡 중 가장 오래된 수확이 목표 최대 나이의 두 배를 넘은 것(coverage.ts coverageState —
-  // /status/jobs 범위 줄과 같은 판정). coverage는 수확기 대상 함수(@/ingest/*)를 끌고 오므로 view처럼 여기서 동적 import한다.
+  // ⑥ 수확 지연(참고) — 켜진 수확 잡 중 목표 최대 나이의 두 배를 넘긴 대상이 2개 이상·대상의 1/10 이상인 것(coverage.ts
+  // coverageState — /status/jobs 범위 줄과 같은 판정). coverage는 수확기 대상 함수(@/ingest/*)를 끌고 오므로 view처럼 여기서
+  // 동적 import한다. 정책 행은 ②가 이미 읽었으면 그것을 쓴다(②가 실패했으면 여기서 다시 읽는다 — 섹션 격리).
   for (const text of await section("수확 지연", async () => {
-    const { loadCoverage, coverageState } = await import("@/jobs/coverage");
-    const rows = await loadJobPolicyRows(db);
+    const { loadCoverage, coverageState, ageDays } = await import("@/jobs/coverage");
+    const rows = policyRows ?? await loadJobPolicyRows(db);
     const out: string[] = [];
     for (const c of Object.values(await loadCoverage(db, { now }))) {
-      // stale은 수확 기록이 있을 때만 선다(coverageState — 미수확은 지연이 아니다). oldestAt 검사는 타입을 좁히려는 것뿐이다.
-      if (!(rows[c.job]?.enabled ?? JOB_META[c.job].defaults.enabled) || coverageState(c, now) !== "stale" || c.oldestAt == null) continue;
-      const days = Math.floor((now.getTime() - c.oldestAt.getTime()) / DAY);
-      out.push(`${JOB_META[c.job].label} — 가장 오래된 ${COVERAGE_NOUN[c.job]} ${days}일 전(목표 ${c.targetDays}일)`);
+      // stale은 수확 기록이 있는 대상만 센다 — oldestAt 검사는 타입을 좁히려는 것뿐이다.
+      if (!(rows[c.job]?.enabled ?? JOB_META[c.job].defaults.enabled) || coverageState(c) !== "stale" || c.oldestAt == null) continue;
+      const [noun, unit] = COVERAGE_NOUN[c.job];
+      out.push(`${JOB_META[c.job].label} — ${noun} ${c.stale}${unit} 목표 ${c.targetDays}일의 두 배를 넘김(가장 오래된 것 ${ageDays(c.oldestAt, now)}일 전)`);
     }
     return out;
   }, [] as string[])) {

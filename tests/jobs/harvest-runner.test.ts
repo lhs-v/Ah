@@ -20,6 +20,7 @@ import { s2ByArxivId } from "@/ingest/semantic-scholar";
 import { cwcPaperByArxiv } from "@/ingest/cwc";
 import { hfDatasetSha } from "@/ingest/conferences";
 import type { EffectiveJobPolicy } from "@/jobs/policy";
+import { JOB_META } from "@/jobs/registry-meta";
 
 const POLICY: EffectiveJobPolicy = {
   jobId: "s2", enabled: true, perHour: null, intervalDays: 7,
@@ -82,6 +83,16 @@ describe("harvest runRound — 전부 성공이면 ok", () => {
     expect(order(f.cwcBatch)).toBeLessThan(order(f.seedBenchmarks));
     expect(order(f.s2Fill)).toBeLessThan(order(f.s2Batch));
     expect(order(f.s2Batch)).toBeLessThan(order(f.seedAliases));
+  });
+  it("회차 크기용 주기 — 정책 intervalDays를 넘기고, 정책이 비면 메타 기본값(cwc·github·s2)", async () => {
+    const f = fns();
+    const r = createHarvestRunners(f);
+    await r.cwc.runRound(ctxOf(NODB, { intervalDays: 7 }));
+    await r.github.runRound(ctxOf(NODB, { intervalDays: 3 }));
+    await r.s2.runRound(ctxOf(NODB, { intervalDays: null }));
+    expect(vi.mocked(f.cwcBatch)).toHaveBeenCalledWith(NODB, 7);
+    expect(vi.mocked(f.github)).toHaveBeenCalledWith(NODB, 3);
+    expect(vi.mocked(f.s2Batch)).toHaveBeenCalledWith(NODB, JOB_META.s2.defaults.intervalDays);
   });
 });
 

@@ -9,9 +9,9 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { ingestJobs, jobPolicy, jobRuns, llmPolicy, NOTE_RUNNER_LOCK_KEY, papers } from "@/db/schema";
+import { ingestJobs, jobPolicy, jobRuns, llmPolicy, NOTE_RUNNER_LOCK_KEY, paperRepos, papers } from "@/db/schema";
 import { markDaemonStart } from "@/jobs/heartbeat";
 import { pauseProvider } from "@/jobs/policy";
 import { FAILING_STATUSES } from "@/jobs/status-vocab";
@@ -202,21 +202,23 @@ describe("loadHomeAlert", () => {
     expect(await loadHomeAlert(db, NOW)).toMatchObject({ text: "codex 한도 정지 · 10-03 09:00 자동 재개", more: 0 });
   });
 
-  it("수확 지연 — 켜진 수확 잡의 가장 오래된 수확이 목표의 두 배를 넘으면 참고 한 건 · 두 배 안·꺼진 잡은 없음", async () => {
+  it("수확 지연 — 목표의 두 배를 넘긴 대상이 2개 이상·1/10 이상이면 참고 한 건 · 1개만이면(영구 실패일 수 있다)·꺼진 잡은 없음", async () => {
     const db = await createTestDb();
     await healthy(db);
-    // s2 대상(s2Id 보유) 둘 — 가장 오래된 수확 23일 전 > 2 × 10일. arXiv가 없어 cwc 대상은 0, 저장소·저자도 없다.
+    // s2 대상(s2Id 보유) 10편 — 23일 전·21일 전 둘이 2 × 10일을 넘김. arXiv가 없어 cwc 대상은 0, 저장소·저자도 없다.
     await db.insert(papers).values([
       { title: "A", s2Id: "s2-a", s2FetchedAt: at(9, 9, 10) },
-      { title: "B", s2Id: "s2-b", s2FetchedAt: at(10, 1, 10) },
+      { title: "C", s2Id: "s2-c", s2FetchedAt: at(9, 11, 10) },
+      ...Array.from({ length: 8 }, (_, i) => ({ title: `F${i}`, s2Id: `s2-f${i}`, s2FetchedAt: at(10, 1, 10) })),
     ]);
     expect(await loadHomeAlert(db, NOW)).toEqual({
-      severity: "info", label: ALERT_LABEL.coverageStale, text: "S2 계량 — 가장 오래된 논문 23일 전(목표 10일)", href: "/status/jobs", more: 0,
+      severity: "info", label: ALERT_LABEL.coverageStale, href: "/status/jobs", more: 0,
+      text: "S2 계량 — 논문 2편이 목표 10일의 두 배를 넘김(가장 오래된 것 23일 전)",
     });
     await db.insert(jobPolicy).values({ jobId: "s2", enabled: false });
     expect(await loadHomeAlert(db, NOW)).toBeNull();
     await db.update(jobPolicy).set({ enabled: true });
-    await db.update(papers).set({ s2FetchedAt: at(9, 25, 10) }); // 7일 전 — 목표 안
+    await db.update(papers).set({ s2FetchedAt: at(10, 1, 10) }).where(eq(papers.title, "C")); // 하나만 묵음
     resetCoverageCache(); // 커버리지는 5분 캐시라 같은 시계로는 방금 센 값을 돌려준다
     expect(await loadHomeAlert(db, NOW)).toBeNull();
   });
@@ -293,6 +295,18 @@ describe("섹션 격리(M3) — 한 섹션이 던져도 다른 경보는 나온�
     expect(await loadHomeAlert(db, NOW)).toMatchObject({ label: ALERT_LABEL.failing, more: 2 });
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0][0])).toContain("데몬");
+  });
+
+  it("수확 지연(repo_stats)이 던지면 — 수확 지연만 빠지고 실패 중·수집 실패·한도 정지는 남는다 · warn 한 줄", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const db = await seeded();
+    // github 대상이 있어야 repo_stats를 읽는다(대상 0이면 질의 없이 끝난다).
+    const [p] = await db.select({ id: papers.id }).from(papers).limit(1);
+    await db.insert(paperRepos).values({ paperId: p.id, url: "https://g/r", owner: "o", name: "r", stars: 1, isOfficial: true });
+    await drop(db, "repo_stats");
+    expect(await loadHomeAlert(db, NOW)).toMatchObject({ label: ALERT_LABEL.failing, more: 2 });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain("수확 지연");
   });
 
   it("@/jobs/view 동적 import가 실패하면 — 데몬·한도 섹션만 건너뛰고 잡·수집 실패는 나온다", async () => {
