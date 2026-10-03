@@ -1,8 +1,9 @@
-import { eq, ne, isNull, and, isNotNull, inArray, sql as dsql } from "drizzle-orm";
+import { eq, ne, isNull, and, isNotNull, inArray, max, sql as dsql } from "drizzle-orm";
 import {
   papers, areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts, activityLog,
-  benchmarks, paperBenchmarks,
+  benchmarks, paperBenchmarks, paperRankHistory,
 } from "@/db/schema";
+import { dueForPoint } from "./history-gap";
 import type { Db } from "@/db/client";
 import type { CwcArea, CwcTask, CwcMethod, CwcPaper, BenchEval } from "./cwc";
 import { emitPaperEvent } from "@/events/paper-events";
@@ -178,8 +179,9 @@ export type CwcHarvestReport = {
 };
 
 /** 한 논문의 CWC 전량 재수확 — 멱등(전량 교체). 404=미등록 확정(완료로 기록).
- * cwcFetchedAt은 연결 저장까지 전부 성공한 뒤에만(S2 수확과 동일 원칙). */
-export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: string): Promise<void> {
+ * cwcFetchedAt은 연결 저장까지 전부 성공한 뒤에만(S2 수확과 동일 원칙).
+ * now = 순위 이력 점의 시각(테스트 주입용 — 생략하면 지금). */
+export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: string, now: Date = new Date()): Promise<void> {
   const [p] = await db.select().from(papers).where(eq(papers.id, paperId));
   if (!p?.arxivId) throw new Error("no arxivId");
   const meta = await deps.paper(p.arxivId);
@@ -226,6 +228,19 @@ export async function harvestCwcPaper(db: Db, deps: CwcHarvestDeps, paperId: str
     ...(benchEvals != null ? { benchEvals: benchEvals as any } : {}),
     cwcPredecessors: meta.predecessors as any, cwcSuccessors: meta.successors as any,
   }).where(eq(papers.id, paperId));
+  // 순위 관측 이력(0061, 10-03): 마지막 점이 없거나 24시간 이상 지났으면 한 점. benchEvals는 **이번 회차에
+  //   실제로 받은 값**이다 — 위 papers 갱신의 "실패면 기존값 유지"와 달리 점에는 지난 값을 옮겨 적지 않는다
+  //   (null = 그 회차에 벤치를 못 받았거나 수확 생략). 미발견 분기(위 return)는 점을 남기지 않는다.
+  const [lastPoint] = await db
+    .select({ last: max(paperRankHistory.observedAt) })
+    .from(paperRankHistory)
+    .where(eq(paperRankHistory.paperId, paperId));
+  if (dueForPoint(lastPoint?.last, now)) {
+    await db.insert(paperRankHistory).values({
+      paperId, observedAt: now,
+      bestRank: meta.bestRank, benchmarkDataset: meta.benchmarkDataset, benchEvals,
+    }).onConflictDoNothing();
+  }
   // 순위 개선 소식(§9 소비자, 07-18): 기존 순위가 있고 좋아진 경우만(첫 진입은 백필 소음 — 비방출).
   if (p.bestRank != null && meta.bestRank != null && meta.bestRank < p.bestRank) {
     await emitPaperEvent(db, {

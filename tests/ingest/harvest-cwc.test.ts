@@ -1,9 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { createTestDb } from "../helpers/db";
-import { areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts, papers, activityLog, entitySections } from "@/db/schema";
+import { areas, tasks, methods, paperTasks, paperMethods, paperRepos, paperArtifacts, papers, activityLog, entitySections, paperRankHistory } from "@/db/schema";
 import { syncCwcTaxonomy, seedCwcMethods, harvestCwcPaper, harvestCwcBatch, countDescriptionChanges, logCwcDescriptionChanges, type CwcHarvestDeps } from "@/ingest/harvest-cwc";
-import type { CwcArea, CwcTask, CwcMethod, CwcPaper } from "@/ingest/cwc";
+import type { BenchEval, CwcArea, CwcTask, CwcMethod, CwcPaper } from "@/ingest/cwc";
 
 const AREA: CwcArea = { cwcId: "6", name: "Audio", description: "d" };
 const TASK: CwcTask = {
@@ -734,5 +734,47 @@ describe("재수확 설명 변경 집계·기록", () => {
     const db = await createTestDb();
     await logCwcDescriptionChanges(db, { methods: 0, tasks: 0 });
     expect(await db.select().from(activityLog)).toHaveLength(0);
+  });
+});
+
+describe("harvestCwcPaper — 순위 관측 이력(paper_rank_history, 0061)", () => {
+  const T0 = new Date(Date.UTC(2026, 9, 1, 3));
+  const EVAL: BenchEval = {
+    datasetId: "d1", taskId: "t1", dataset: "WMT14", datasetSlug: "wmt14", task: "MT",
+    rank: 3, metric: "BLEU", value: "28.4", model: "Transformer", additionalData: false, evaluatedOn: null,
+  };
+
+  it("수확 한 번 = 한 점(그 회차의 bestRank·benchmarkDataset·benchEvals)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+    await harvestCwcPaper(db, { paper: async () => CWC_PAPER, evalsByPaper: async () => [{ ...EVAL }] }, p.id, T0);
+    const rows = await db.select().from(paperRankHistory);
+    expect(rows).toEqual([{ paperId: p.id, observedAt: T0, bestRank: 3, benchmarkDataset: "WMT14", benchEvals: [EVAL] }]);
+  });
+
+  it("24시간 안 재수확은 점 유지 · 하루 뒤는 둘째 점(벤치 실패 회차는 점의 benchEvals null)", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "1706.03762" }).returning();
+    await harvestCwcPaper(db, { paper: async () => CWC_PAPER, evalsByPaper: async () => [{ ...EVAL }] }, p.id, T0);
+    await harvestCwcPaper(db, { paper: async () => ({ ...CWC_PAPER, bestRank: 2 }) }, p.id, T0); // 같은 시각
+    expect(await db.select().from(paperRankHistory)).toHaveLength(1);
+
+    const t1 = new Date(T0.getTime() + 24 * 3600_000);
+    const failing: CwcHarvestDeps = { paper: async () => ({ ...CWC_PAPER, bestRank: 1 }), evalsByPaper: async () => { throw new Error("evals 500"); } };
+    await harvestCwcPaper(db, failing, p.id, t1);
+    const rows = await db.select().from(paperRankHistory).where(eq(paperRankHistory.paperId, p.id)).orderBy(asc(paperRankHistory.observedAt));
+    expect(rows.map((r) => [r.observedAt.getTime(), r.bestRank, r.benchEvals])).toEqual([
+      [T0.getTime(), 3, [EVAL]],
+      [t1.getTime(), 1, null], // papers.bench_evals는 기존값 유지지만 점에는 그 회차에 받은 값(없음)
+    ]);
+    const [got] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(got.benchEvals).toEqual([EVAL]);
+  });
+
+  it("CWC 미발견(null 초기화) 분기는 점을 남기지 않는다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", arxivId: "9999.00001" }).returning();
+    await harvestCwcPaper(db, { paper: async () => null }, p.id, T0);
+    expect(await db.select().from(paperRankHistory)).toHaveLength(0);
   });
 });
