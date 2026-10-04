@@ -1,10 +1,41 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { createTestDb } from "../helpers/db";
 import { papers, paperRepos, repoStarHistory, repoStats } from "@/db/schema";
-import { rotateSnapshot, harvestGithubStats, githubTargets } from "@/ingest/github";
+import { rotateSnapshot, harvestGithubStats, githubTargets, ghFetchRepo } from "@/ingest/github";
 import { asc, eq } from "drizzle-orm";
 
 const H = 3600_000;
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("ghFetchRepo — 응답 분류(결정적 gone · 일시 null · 성공) · 전역 fetch 스텁(semantic-scholar.test 관례)", () => {
+  const status = (code: number, body = "{}") => vi.fn(async () => new Response(body, { status: code }));
+  it("404·451(삭제·법적 차단)은 { gone: true }", async () => {
+    for (const code of [404, 451]) {
+      vi.stubGlobal("fetch", status(code));
+      expect(await ghFetchRepo("o/r")).toEqual({ gone: true });
+    }
+  });
+  it("403(레이트)·503(서버)·fetch가 던짐(네트워크)·stargazers_count 없는 200은 null(일시 — 시각을 안 찍는다)", async () => {
+    for (const code of [403, 503]) {
+      vi.stubGlobal("fetch", status(code));
+      expect(await ghFetchRepo("o/r")).toBeNull();
+    }
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed"); }));
+    expect(await ghFetchRepo("o/r")).toBeNull();
+    vi.stubGlobal("fetch", status(200, JSON.stringify({ name: "r" })));
+    expect(await ghFetchRepo("o/r")).toBeNull();
+  });
+  it("200 + stargazers_count면 별·pushedAt·남은 레이트", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(
+      JSON.stringify({ stargazers_count: 12, pushed_at: "2026-10-01T00:00:00Z" }),
+      { status: 200, headers: { "x-ratelimit-remaining": "41" } },
+    )));
+    expect(await ghFetchRepo("o/r")).toEqual({ stars: 12, pushedAt: "2026-10-01T00:00:00Z", rateRemaining: 41 });
+  });
+});
 
 describe("rotateSnapshot — 2점 롤링 창 (07-17i)", () => {
   it("이전 스냅숏이 없으면 velocity null(부트스트랩)", () => {
