@@ -16,7 +16,8 @@ import { llmCallSpec } from "@/jobs/llm-call";
 import { LimitError } from "@/notes/llm-limit";
 import {
   runLoopStep, drainSteps, executeJob, formatStepLine, parseRunnerArgs, routedPolicy, createLimitObserver, NO_PROVIDER_BLOCKED,
-  type LoopDeps, type StepOutcome,
+  advanceProviderStreaks, createProviderBreaker, PROVIDER_FAIL_STREAK,
+  type LoopDeps, type StepOutcome, type ProviderCallEvent, type ProviderStreaks,
 } from "@/jobs/loop";
 
 const NOW = new Date("2026-09-23T03:00:00Z");
@@ -382,5 +383,112 @@ describe("parseRunnerArgs — 러너 인자는 --once·--job 둘뿐", () => {
   it("그 밖의 인자는 거부 — 예산·모델·공급자는 정책이 정한다(오타가 조용히 무시되지 않게)", () => {
     expect(() => parseRunnerArgs(argv("--limit", "5"))).toThrow(/알 수 없는 인자/);
     expect(() => parseRunnerArgs(argv("--provider", "codex"))).toThrow(/알 수 없는 인자/);
+  });
+});
+
+/**
+ * 한도가 아닌 공급자 고장의 회로 차단(10-05) — 인증 만료·CLI 고장·5xx는 한도가 아니라 정지가 안 걸려, 큐의 다음 단위가 곧바로 같은
+ * 벽을 두드렸다(구 기록: 하루 511회 연속 실패). 서로 다른 단위의 연속 호출 실패 3회면 그 공급자를 1시간 정지한다.
+ */
+describe("advanceProviderStreaks — 순수 판정", () => {
+  const fail = (provider: LlmProvider): ProviderCallEvent => ({ provider, ok: false });
+  const ok = (provider: LlmProvider): ProviderCallEvent => ({ provider, ok: true });
+  /** 걸음들을 차례로 먹여 걸음별 tripped를 낸다. */
+  function feed(steps: [string, ProviderCallEvent[]][]): LlmProvider[][] {
+    let s: ProviderStreaks = new Map();
+    return steps.map(([unit, events]) => {
+      const r = advanceProviderStreaks(s, unit, events);
+      s = r.next;
+      return r.tripped;
+    });
+  }
+
+  it("상수: 연속 3회", () => { expect(PROVIDER_FAIL_STREAK).toBe(3); });
+
+  it("서로 다른 단위가 연속 3회 실패하면 세 번째 걸음에서 그 공급자만 걸린다", () => {
+    expect(feed([["note:p1", [fail("claude")]], ["note:p2", [fail("claude")]], ["enrich:m1", [fail("claude")]]]))
+      .toEqual([[], [], ["claude"]]);
+  });
+
+  it("성공 한 번이면 0 — 다시 세 번이 필요하다", () => {
+    expect(feed([
+      ["note:p1", [fail("claude")]], ["note:p2", [fail("claude")]], ["note:p3", [ok("claude")]],
+      ["note:p4", [fail("claude")]], ["note:p5", [fail("claude")]], ["note:p6", [fail("claude")]],
+    ])).toEqual([[], [], [], [], [], ["claude"]]);
+  });
+
+  it("같은 단위의 재시도는 '서로 다른 단위'가 아니다 — 올리지 않는다", () => {
+    expect(feed([["note:p1", [fail("claude")]], ["note:p1", [fail("claude")]], ["note:p1", [fail("claude")]], ["note:p2", [fail("claude")]]]))
+      .toEqual([[], [], [], []]);
+  });
+
+  it("한 걸음 안의 여러 호출은 최대 +1 — 마지막 관찰이 성공이면 0", () => {
+    expect(feed([["curate:r1", [fail("claude"), fail("claude"), fail("claude")]]])).toEqual([[]]);
+    expect(feed([["note:p1", [fail("claude")]], ["note:p2", [fail("claude")]], ["note:p3", [fail("claude"), ok("claude")]], ["note:p4", [fail("claude")]]]))
+      .toEqual([[], [], [], []]);
+  });
+
+  it("공급자마다 따로 — 주 고장·폴백 응답이 이어지면 주만 걸린다 · 관찰이 없는 걸음(못 읽은 답·DB 실패)은 세지 않는다", () => {
+    const fb = [fail("claude"), ok("codex")];
+    expect(feed([["note:p1", fb], ["note:p2", []], ["note:p3", fb], ["note:p4", fb]])).toEqual([[], [], [], ["claude"]]);
+  });
+
+  it("걸린 뒤에는 0에서 다시 센다", () => {
+    const f = (u: string): [string, ProviderCallEvent[]] => [u, [fail("codex")]];
+    expect(feed([f("a"), f("b"), f("c"), f("d"), f("e"), f("f")])).toEqual([[], [], ["codex"], [], [], ["codex"]]);
+  });
+});
+
+describe("runLoopStep — 한도 아닌 공급자 고장의 정지", () => {
+  const failed = (unitId: string): StepOutcome => ({
+    kind: "unit", result: unit({ status: "failed", unitId, error: "Command failed: 401" }), limit: null,
+    providerEvents: [{ provider: "claude", ok: false }],
+  });
+
+  it("서로 다른 단위 3회 연속 실패 → 행을 닫은 뒤 그 공급자를 지금+1h 정지 · 로그 한 줄", async () => {
+    const breaker = createProviderBreaker();
+    const ids = ["p1", "p2", "p3"];
+    const { d, calls, logs } = mkDeps({ pick: { jobId: "note", manual: false }, run: async () => failed(ids.shift()!) });
+    d.breaker = breaker;
+    await runLoopStep(d);
+    await runLoopStep(d);
+    expect(d.pause).not.toHaveBeenCalled();
+    await runLoopStep(d);
+    expect(d.pause).toHaveBeenCalledTimes(1);
+    expect(d.pause).toHaveBeenCalledWith("claude", new Date(NOW.getTime() + PROVIDER_PAUSE_UNKNOWN_RESET_MS));
+    expect(calls.slice(-3)).toEqual(["end:u-1", "after:note", "pause:claude"]); // 기록 뒤 · 다음 입력 전
+    expect(logs.at(-1)).toContain("공급자 claude 연속 실패 3회 — 60분 정지");
+  });
+
+  it("못 읽은 답(호출은 성공)은 공급자 고장이 아니다 — 실패 단위가 이어져도 정지하지 않는다", async () => {
+    const { d } = mkDeps({
+      pick: { jobId: "note", manual: false },
+      run: async () => ({ kind: "unit", result: unit({ status: "failed", unitId: `p${Math.random()}`, error: "JSON 아님" }), limit: null,
+        providerEvents: [{ provider: "claude", ok: true }] }),
+    });
+    d.breaker = createProviderBreaker();
+    for (let i = 0; i < 5; i++) await runLoopStep(d);
+    expect(d.pause).not.toHaveBeenCalled();
+  });
+
+  it("공급자를 안 쓰는 잡은 판정하지 않는다 · breaker가 없으면 종전 그대로", async () => {
+    const step = vi.fn(() => ["claude" as const]);
+    const a = mkDeps({ pick: { jobId: NO_PROVIDER_JOB, manual: false } });
+    a.d.breaker = { step };
+    await runLoopStep(a.d);
+    expect(step).not.toHaveBeenCalled();
+    const ids = ["p1", "p2", "p3"];
+    const b = mkDeps({ pick: { jobId: "note", manual: false }, run: async () => failed(ids.shift()!) });
+    for (let i = 0; i < 3; i++) await runLoopStep(b.d);
+    expect(b.d.pause).not.toHaveBeenCalled();
+  });
+
+  it("executeJob은 걸음 동안의 관찰(onResult)을 결과에 싣는다 — 없으면 칸도 없다", async () => {
+    const def: Pick<JobDef, "runOne"> = { runOne: async () => unit() };
+    const ctx = { policy: { provider: "claude" } } as JobCtx;
+    const breaker = createProviderBreaker();
+    breaker.note({ provider: "codex", ok: false });
+    expect((await executeJob(def, ctx, () => [], breaker.take)).providerEvents).toEqual([{ provider: "codex", ok: false }]);
+    expect(await executeJob(def, ctx, () => [], breaker.take)).not.toHaveProperty("providerEvents");
   });
 });

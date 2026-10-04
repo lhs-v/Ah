@@ -64,7 +64,7 @@ import {
 } from "@/jobs/state";
 import { openRound, closeRound, recordUnitStart, recordUnitEnd } from "@/jobs/run-record";
 import {
-  drainSteps, executeJob, routedPolicy, parseRunnerArgs, createLimitObserver, PUMP_STEP_CAP, ONCE_STEP_CAP,
+  drainSteps, executeJob, routedPolicy, parseRunnerArgs, createLimitObserver, createProviderBreaker, PUMP_STEP_CAP, ONCE_STEP_CAP,
   type LoopDeps,
 } from "@/jobs/loop";
 
@@ -81,6 +81,8 @@ let idleResolve: (() => void) | null = null;
 const mem = createDaemonMemory();
 /** 호출기 onLimit 관찰 통(loop.ts LimitObserver — 최종 리뷰 m1). 걸음이 꺼내 StepOutcome.limit으로 승격한다. */
 const limitSeen = createLimitObserver();
+/** 호출기 onResult 관찰 통 + 공급자별 연속 실패 기억(loop.ts ProviderBreaker) — 한도가 아닌 공급자 고장의 회로 차단. */
+const breaker = createProviderBreaker();
 
 /**
  * 프로세스당 LLM 호출기 하나(Task 5 · 판정 R6). 명령 1회 실행은 llm-exec.ts execCommand(OS 결합)를 넘긴다.
@@ -98,6 +100,8 @@ function makeCaller(): LlmCaller {
       log(`한도 관찰 — ${e.provider}${e.resetAt ? ` · 재설정 ${e.resetAt.toISOString()}` : " · 재설정 미상(1시간 뒤 탐침)"}`);
       limitSeen.note({ provider: e.provider, resetAt: e.resetAt });
     },
+    // 적기만 한다 — 판정·정지는 걸음(runLoopStep)이 행을 닫은 뒤에 한다(onLimit과 같은 순서 규율).
+    onResult: (provider, ok) => { breaker.note({ provider, ok }); },
   });
 }
 
@@ -133,12 +137,14 @@ function loopDeps(db: Db, caller: LlmCaller, only: JobId | null): LoopDeps {
         shouldStop: () => stopping,
       };
       limitSeen.take(); // 걸음 밖에서 쌓인 관찰은 이 걸음의 것이 아니다(호출은 걸음 안에서만 난다 — 방어)
-      return executeJob(JOB_REGISTRY[jobId], ctx, limitSeen.take);
+      breaker.take();
+      return executeJob(JOB_REGISTRY[jobId], ctx, limitSeen.take, breaker.take);
     },
     recordUnitEnd: async (open, u, extra) => { await recordUnitEnd(db, open, u, extra); },
     closeRound: (runId, r, extra) => closeRound(db, runId, r, extra),
     afterStep: (jobId, step, now) => noteStep(mem, jobId, step, now),
     pause: async (provider, until) => { await pauseProvider(db, provider, until); },
+    breaker,
     log,
   };
 }

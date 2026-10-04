@@ -204,6 +204,42 @@ describe("llm-call/createLlmCaller — 관찰 통로의 고장은 호출 판정�
   });
 });
 
+/** 한도가 아닌 공급자 고장의 회로 차단 재료(10-05 — loop.ts advanceProviderStreaks). */
+describe("llm-call/createLlmCaller — onResult: 명령 1회의 성공·한도 아닌 실패를 공급자별로 알린다", () => {
+  function observed(execImpl: (cmd: ProviderCommand) => string, onResult?: (p: string, ok: boolean) => void) {
+    const seen: [string, boolean][] = [];
+    const logs: string[] = [];
+    const caller = createLlmCaller({
+      exec: execImpl, run: RUN, log: (m) => logs.push(m), onLimit: () => {},
+      onResult: onResult ?? ((p, ok) => { seen.push([p, ok]); }),
+    });
+    return { caller, seen, logs };
+  }
+  it("주 성공 → [claude, true] 한 번", () => {
+    const h = observed(() => "A");
+    h.caller.call(SPEC, "P");
+    expect(h.seen).toEqual([["claude", true]]);
+  });
+  it("주 고장(인증 만료 등) → 보조 응답: 주의 실패와 보조의 성공이 따로 온다", () => {
+    const h = observed((cmd) => { if (cmd.provider === "claude") throw new Error("401 auth expired"); return "B"; });
+    h.caller.call(SPEC, "P");
+    expect(h.seen).toEqual([["claude", false], ["codex", true]]);
+  });
+  it("한도는 onResult에 오지 않는다(onLimit의 몫) · 빈 응답은 어느 쪽도 아니다", () => {
+    const limit = observed((cmd) => { if (cmd.provider === "claude") throw new LimitError("claude", null, "usage limit"); return "B"; });
+    limit.caller.call(SPEC, "P");
+    expect(limit.seen).toEqual([["codex", true]]);
+    const empty = observed((cmd) => (cmd.provider === "claude" ? " " : "B"));
+    empty.caller.call(SPEC, "P");
+    expect(empty.seen).toEqual([["codex", true]]);
+  });
+  it("onResult가 던져도 호출 판정은 그대로 — 로그만", () => {
+    const h = observed(() => "A", () => { throw new Error("observer down"); });
+    expect(h.caller.call(SPEC, "P").text).toBe("A");
+    expect(h.logs.some((l) => l.includes("onResult 실패(claude): observer down"))).toBe(true);
+  });
+});
+
 describe("llm-call/forPolicy — 잡 정책을 닫은 CallLlm(Task 4 (T4a) runners/types 형상)", () => {
   it("어휘 밖 값을 떨구면 (공급자·칸·값)마다 로그 1회 — 값이 조용히 사라지지 않는다", async () => {
     const h = harness(() => "A");

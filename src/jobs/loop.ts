@@ -16,6 +16,9 @@
  * 단위 partial(착지했지만 곁일 일부 실패 — verify의 auto 버킷)은 실패도 한도도 아니다: 링 1칸을 쓰고
  * 정지를 걸지 않는다. 버킷 status 합류 규칙은 run-record bucketStatus 한 벌.
  *
+ * 정지는 두 갈래다: 한도(결과·관찰의 limit)와 한도가 아닌 공급자 고장(서로 다른 단위의 연속 호출 실패 — advanceProviderStreaks).
+ * 둘 다 같은 자리에서 같은 pause로 건다.
+ *
  * 순수에 가깝게 둔 이유: 걸음의 **순서**(수동 소비는 행 열기 전, 행은 실행 전, 정지는 기록 뒤·다음 입력
  * 전)는 틀리면 조용히 망가진다. DB·호출기·타이머는 전부 LoopDeps로 주입받아 목으로 순서를 못박는다
  * (scripts/note-run.ts는 import하면 프로세스가 도는 파일이라 테스트가 못 닿는다).
@@ -74,8 +77,76 @@ export function routedPolicy<P extends Pick<EffectiveJobPolicy, "provider" | "fa
  * 안 싣고(blocked 형상은 한 공급자) 정지만 건다.
  */
 export type StepOutcome =
-  | { kind: "unit"; result: UnitResult; limit: LimitHit | null; alsoLimited?: readonly LimitHit[] }
-  | { kind: "round"; result: RoundResult; limit: LimitHit | null; alsoLimited?: readonly LimitHit[] };
+  | { kind: "unit"; result: UnitResult; limit: LimitHit | null; alsoLimited?: readonly LimitHit[]; providerEvents?: readonly ProviderCallEvent[] }
+  | { kind: "round"; result: RoundResult; limit: LimitHit | null; alsoLimited?: readonly LimitHit[]; providerEvents?: readonly ProviderCallEvent[] };
+
+// ── 한도가 아닌 공급자 고장의 회로 차단(2026-10-05) ───────────────────────────────────────────
+// 공급자 정지는 한도(어휘·429)일 때만 걸렸다. 인증 만료(401)·CLI 고장·5xx는 단위 실패로만 처리돼, 큐의 다음 단위가 곧바로 같은 벽을
+// 두드렸다(구 기록: 하루 511회 연속 실패). 서로 다른 단위가 같은 공급자에서 연속 PROVIDER_FAIL_STREAK회 호출 실패하면 그 공급자를
+// "재개 시각을 모를 때"의 길이(PROVIDER_PAUSE_UNKNOWN_RESET_MS)만큼 정지한다 — 기존 정지 경로(화면 "막힘"·폴백 라우팅·1시간 뒤 탐침)를
+// 그대로 탄다. 재료는 호출기의 onResult 관찰(llm-call.ts)이라 "LLM이 답했는데 못 읽음"(unparsed)·DB 실패는 여기 오지 않는다 —
+// 그 호출은 성공(ok)으로 관찰돼 오히려 연속 수를 0으로 되돌린다.
+
+/** 명령 1회의 결과(호출기 onResult) — ok = 본문이 있는 응답, !ok = 한도가 아닌 실패. */
+export type ProviderCallEvent = { provider: LlmProvider; ok: boolean };
+
+/** 서로 다른 단위가 연속 이만큼 실패하면 정지. 3인 이유: 1~2회는 그 단위의 문제(프롬프트·타임아웃)일 수 있고, 서로 다른 세 단위가
+ *  잇달아 같은 공급자에서 죽으면 공급자 쪽 고장으로 본다 — 틀려도 비용은 1시간 정지 뒤 탐침 1회다. */
+export const PROVIDER_FAIL_STREAK = 3;
+
+export type ProviderStreaks = ReadonlyMap<LlmProvider, { count: number; lastUnit: string | null }>;
+
+/**
+ * 걸음 하나의 관찰로 공급자별 연속 실패 수를 전진시킨다(순수). 걸음 = 단위 하나라 걸음당 최대 +1이다:
+ *   · 그 공급자의 **마지막** 관찰이 성공이면 0(성공 한 번이면 끊긴다).
+ *   · 마지막 관찰이 실패면 +1 — 단, 직전에 센 단위와 같은 단위면 올리지 않는다(같은 단위의 재시도는 "서로 다른 단위"가 아니다).
+ *   · 관찰이 없는 공급자는 그대로.
+ * 연속 수가 PROVIDER_FAIL_STREAK에 닿은 공급자는 tripped로 내고 0으로 되돌린다(정지가 풀린 뒤 다시 처음부터 센다).
+ */
+export function advanceProviderStreaks(
+  prev: ProviderStreaks, unitKey: string, events: readonly ProviderCallEvent[],
+): { next: ProviderStreaks; tripped: LlmProvider[] } {
+  const last = new Map<LlmProvider, boolean>();
+  for (const e of events) last.set(e.provider, e.ok);
+  const next = new Map(prev);
+  const tripped: LlmProvider[] = [];
+  for (const [provider, ok] of last) {
+    if (ok) { next.set(provider, { count: 0, lastUnit: null }); continue; }
+    const cur = prev.get(provider) ?? { count: 0, lastUnit: null };
+    if (cur.lastUnit === unitKey) continue;
+    const count = cur.count + 1;
+    if (count >= PROVIDER_FAIL_STREAK) {
+      tripped.push(provider);
+      next.set(provider, { count: 0, lastUnit: null });
+    } else {
+      next.set(provider, { count, lastUnit: unitKey });
+    }
+  }
+  return { next, tripped };
+}
+
+/** 호출기 onResult 관찰 통 + 연속 실패 기억 — 프로세스당 하나(LimitObserver와 같은 수명). note()는 적기만 하고, 걸음이 take()로
+ *  꺼내 StepOutcome.providerEvents에 싣고(executeJob), runLoopStep이 행을 닫은 뒤 step()으로 판정한다. */
+export type ProviderBreaker = {
+  note(e: ProviderCallEvent): void;
+  take(): ProviderCallEvent[];
+  /** 이 걸음의 관찰을 반영하고, 정지할 공급자를 돌려준다. */
+  step(unitKey: string, events: readonly ProviderCallEvent[]): LlmProvider[];
+};
+
+export function createProviderBreaker(): ProviderBreaker {
+  let seen: ProviderCallEvent[] = [];
+  let streaks: ProviderStreaks = new Map();
+  return {
+    note: (e) => { seen.push(e); },
+    take: () => { const out = seen; seen = []; return out; },
+    step: (unitKey, events) => {
+      const r = advanceProviderStreaks(streaks, unitKey, events);
+      streaks = r.next;
+      return r.tripped;
+    },
+  };
+}
 
 /**
  * 호출기 onLimit 관찰 통(최종 리뷰 m1) — 폴백이 답해 호출이 **성공해도** 주 공급자의 한도는 createLlmCaller의 onLimit
@@ -140,8 +211,11 @@ function normalizeNoProviderBlocked(o: StepOutcome): StepOutcome {
  */
 export async function executeJob(
   def: Pick<JobDef, "runOne" | "runRound">, ctx: JobCtx, observed: () => readonly LimitHit[] = () => [],
+  providerEvents: () => readonly ProviderCallEvent[] = () => [],
 ): Promise<StepOutcome> {
-  return withObserved(await dispatchJob(def, ctx), observed());
+  const o = withObserved(await dispatchJob(def, ctx), observed());
+  const events = providerEvents(); // 이 걸음 동안 호출기 onResult가 본 것(ProviderBreaker.take) — 판정은 runLoopStep
+  return events.length > 0 ? { ...o, providerEvents: events } : o;
 }
 
 async function dispatchJob(def: Pick<JobDef, "runOne" | "runRound">, ctx: JobCtx): Promise<StepOutcome> {
@@ -219,6 +293,8 @@ export type LoopDeps = {
   /** 링·일일 카운터 집행(state.ts noteStep). */
   afterStep: (jobId: JobId, step: { units: number; calls: number }, now: Date) => void;
   pause: (provider: LlmProvider, until: Date) => Promise<void>;
+  /** 한도가 아닌 공급자 고장의 연속 실패 판정(createProviderBreaker — 프로세스당 하나). 없으면 회로 차단을 하지 않는다(테스트 조립). */
+  breaker?: Pick<ProviderBreaker, "step">;
   log: (msg: string) => void;
 };
 
@@ -294,6 +370,18 @@ export async function runLoopStep(d: LoopDeps, exclude: ReadonlySet<JobId> = new
   }
   const line = formatStepLine(jobId, outcome, manual, pausedUntil);
   d.log(extraPauses.length > 0 ? `${line} · → ${extraPauses.join(" · ")}` : line);
+  // 한도가 아닌 공급자 고장 — 서로 다른 단위의 연속 실패가 상한에 닿으면 정지(한도 정지와 같은 자리: 기록 뒤·다음 입력 전, 기다려서).
+  // 이 걸음이 한도로 이미 정지한 공급자는 다시 걸지 않는다(한도의 재설정 시각이 더 정확하다).
+  if (meta.usesProvider && d.breaker) {
+    const unitKey = outcome.kind === "unit" ? `${jobId}:${outcome.result.unitId}` : `${jobId}:round@${now.getTime()}`;
+    const limited = new Set([outcome.limit?.provider, ...(outcome.alsoLimited ?? []).map((h) => h.provider)]);
+    for (const provider of d.breaker.step(unitKey, outcome.providerEvents ?? [])) {
+      if (limited.has(provider)) continue;
+      const until = new Date(now.getTime() + PROVIDER_PAUSE_UNKNOWN_RESET_MS);
+      await d.pause(provider, until);
+      d.log(`공급자 ${provider} 연속 실패 ${PROVIDER_FAIL_STREAK}회 — ${Math.round(PROVIDER_PAUSE_UNKNOWN_RESET_MS / 60_000)}분 정지(한도 아님 · ~${until.toISOString()})`);
+    }
+  }
   return { kind: "ran", jobId, manual, status };
 }
 

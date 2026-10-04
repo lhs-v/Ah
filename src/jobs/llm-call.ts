@@ -128,6 +128,10 @@ export type LlmCallDeps = {
    *  여기로 온다 — 안 그러면 다음 호출도 막힌 주 공급자를 먼저 두드린다. 호출이 던지는 LimitError
    *  (러너의 blocked 판정)와는 별개 통로. 받는 쪽은 e.provider·e.resetAt(null = 재설정 미상)을 읽는다. */
   onLimit: (e: LimitError) => void;
+  /** 명령 1회의 결과 관찰(10-05 — 한도가 아닌 공급자 고장의 회로 차단 재료, loop.ts advanceProviderStreaks). ok = 본문이 있는 응답,
+   *  !ok = **한도가 아닌** 실패(인증 만료·CLI 고장·5xx·타임아웃). 한도는 onLimit으로만 가고 여기 오지 않는다. 빈 응답은 어느 쪽도
+   *  아니다(답했는지 고장인지 모른다 — 적지 않는다). 폴백이 답한 호출이면 주 공급자의 실패와 보조의 성공이 따로 온다. */
+  onResult?: (provider: LlmProvider, ok: boolean) => void;
 };
 
 /** 폴백 로그에 실을 주 공급자 실패 사유 — stderr 우선, **뒤** 300자, 한 줄(구 러너 규칙 그대로:
@@ -156,6 +160,12 @@ export function createLlmCaller(deps: LlmCallDeps): LlmCaller {
     deps.log(`어휘 밖 ${field} 떨굼(${provider}: "${value}") — CLI 기본으로 호출(1회만 알림)`);
   };
 
+  // 관찰 통로의 고장이 호출 판정을 바꾸면 안 된다(onLimit과 같은 규율) — 삼키고 로그만.
+  const observeResult = (provider: LlmProvider, ok: boolean): void => {
+    try { deps.onResult?.(provider, ok); }
+    catch (e) { deps.log(`onResult 실패(${provider}): ${formatRunError(e)} — 호출 판정은 그대로`); }
+  };
+
   function call(spec: LlmCallSpec, prompt: string, allowedTools?: readonly string[]): LlmReply {
     const primary = buildSlotCommand(spec.primary, prompt, allowedTools, deps.run);
     let secondary: ProviderCommand | null = null;
@@ -175,6 +185,7 @@ export function createLlmCaller(deps: LlmCallDeps): LlmCaller {
       try {
         const out = deps.exec(cmd);
         if (cmd === primary && out.trim() === "") primaryFailure = "빈 응답";
+        if (out.trim() !== "") observeResult(cmd.provider, true);
         return out;
       } catch (e) {
         const limit = asLimitError(e);
@@ -184,6 +195,8 @@ export function createLlmCaller(deps: LlmCallDeps): LlmCaller {
           // 관찰 통로의 고장(정지 기록 실패 등)이 호출 판정을 바꾸면 안 된다 — 삼키고 로그만.
           try { deps.onLimit(limit); }
           catch (le) { deps.log(`onLimit 실패(${limit.provider}): ${formatRunError(le)} — 호출 판정은 그대로`); }
+        } else {
+          observeResult(cmd.provider, false);
         }
         throw e;
       }
