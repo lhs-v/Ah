@@ -38,7 +38,7 @@ function fns(over: Partial<HarvestFns> = {}): HarvestFns {
     cwcBatch: vi.fn(async () => ({ done: 3, skipped: 0, failed: [], remaining: 5 })),
     seedBenchmarks: vi.fn(async () => ({ benchmarks: 1, links: 2 })),
     github: vi.fn(async () => ({ targets: 10, done: 10, skipped: 0, gone: 1, rateStopped: false, rateRemaining: 40, points: 10 })),
-    conferences: vi.fn(async () => ({ conferences: 4, scanned: ["iclr-2026"], deferred: 0, matched: 7, labeled: 5, unlabeled: 2, retried: 1, errors: [] })),
+    conferences: vi.fn(async () => ({ conferences: 4, scanned: ["iclr-2026"], deferred: 0, matched: 7, labeled: 5, errors: [] })),
     s2FillDeps: { byArxivId: vi.fn(async () => null), paceMs: 0 },
     s2Fill: vi.fn(async () => 2),
     s2Batch: vi.fn(async () => ({ done: 8, skipped: 0, missing: 1, failed: [], remaining: 0 })),
@@ -61,8 +61,8 @@ describe("harvest runRound — 전부 성공이면 ok", () => {
     expect(await r.cwc.runRound(ctx)).toEqual({ status: "ok", unitCount: 3, counters: { done: 3, skipped: 0, failed: 0, remaining: 5, benchmarks: 1, links: 2 } });
     expect(await r.github.runRound(ctx)).toEqual({ status: "ok", unitCount: 10, counters: { targets: 10, done: 10, skipped: 0, gone: 1, rateStopped: 0, points: 10 } });
     expect(await r.conferences.runRound(ctx)).toEqual({
-      status: "ok", unitCount: 2,
-      counters: { conferences: 4, scanned: 1, deferred: 0, matched: 7, labeled: 5, unlabeled: 2, retried: 1, errors: 0 },
+      status: "ok", unitCount: 1,
+      counters: { conferences: 4, scanned: 1, deferred: 0, matched: 7, labeled: 5, errors: 0 },
     });
     expect(await r.s2.runRound(ctx)).toEqual({ status: "ok", unitCount: 10, counters: { filled: 2, done: 8, skipped: 0, missing: 1, failed: 0, remaining: 0 } });
     expect(await r.authors.runRound(ctx)).toEqual({ status: "ok", unitCount: 4, counters: { updated: 4, failed: 0 } });
@@ -125,7 +125,7 @@ describe("harvest runRound — 부분 실패는 partial(일시적인 것만)", (
     expect((await r.cwc.runRound(ctxOf(NODB))).status).toBe("partial");
   });
   it("conferences 5xx → partial", async () => {
-    const r = createHarvestRunners(fns({ conferences: vi.fn(async () => ({ conferences: 4, scanned: [], deferred: 0, matched: 0, labeled: 0, unlabeled: 0, retried: 0, errors: ["iclr-2026 sha: Error: HTTP 503 https://huggingface.co/api/datasets/x"] })) }));
+    const r = createHarvestRunners(fns({ conferences: vi.fn(async () => ({ conferences: 4, scanned: [], deferred: 0, matched: 0, labeled: 0, errors: ["iclr-2026 sha: Error: HTTP 503 https://huggingface.co/api/datasets/x"] })) }));
     const out = await r.conferences.runRound(ctxOf(NODB));
     expect([out.status, out.counters.errors]).toEqual(["partial", 1]);
   });
