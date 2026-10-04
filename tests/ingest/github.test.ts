@@ -174,6 +174,8 @@ describe("harvestGithubStats — 배치·상한·레이트 중단", () => {
       const [row] = await db.select().from(repoStats).where(eq(repoStats.repoKey, key));
       expect(row).toMatchObject({ stars: 900, fetchedAt: t1, goneAt: null, prevStars: null, prevFetchedAt: null, starsPerHour: null });
     }
+    // 돌아온 회차에는 이력 점이 남는다(gone 회차는 점이 없어 마지막 점이 오래됐다 — dueForPoint는 gone 여부와 무관)
+    expect((await db.select().from(repoStarHistory)).map((h) => [h.repoKey, h.stars]).sort()).toEqual([["back/never", 900], ["back/seen", 900]]);
     // 그 다음 정상 회차는 돌아온 뒤의 창으로 속도를 잰다
     const t2 = new Date(t1.getTime() + 10 * H);
     await harvestGithubStats(db, { fetchRepo }, 10, t2);

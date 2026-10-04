@@ -66,7 +66,7 @@ export function EntityRefreshButton(props: { kind: RefreshKind; entityId: string
           <button onClick={cancel} disabled={busy} style={btnMuted}>요청 취소</button>
         )}
         {/* idle·요청 불가는 kind마다 갈래가 다르다(상태기 차단 절). 이 안내문은 **최초 검증 대기** 하나의 말이고,
-            차단(ambiguous·흡수됨)은 state.text가 이미 탈출구를 말하므로 덧붙이면 서로 다른 말이 겹친다. */}
+            차단(ambiguous)은 state.text가 이미 탈출구를 말하므로 덧붙이면 서로 다른 말이 겹친다. */}
         {state.state === "idle" && !state.canRequest && state.text === NO_PROFILE_PENDING_TEXT && (
           <span style={{ fontSize: 12, color: "var(--muted)" }}>{REFRESH_PENDING_HINT[kind]}</span>
         )}
