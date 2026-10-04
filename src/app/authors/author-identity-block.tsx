@@ -6,16 +6,19 @@
 //     그보다 뒤에 사람 확정 행(확인·지정)이 있으면 버튼을 달지 않는다(logic.ts HUMAN_AFTER — 같은 규칙).
 //   • reverted_by_id ≠ null → "되돌림" 배지·버튼 숨김.
 //   • 재검증 버튼 = ambiguous·reverted·attempts ≥ 3(사용자 명시 행위 — 그 밖엔 자동 재교정 루프 차단이 우선).
-// 서버 순수 렌더 + 클라 조각 3종(author-identity-controls.tsx)을 자리마다 심는다.
+//   • [맞다 — 이 프로필로 확정] = ambiguous ∧ S2 id 있음(2026-10-04 인박스 — 인박스 저자 카드와 같은 확정 API).
+// 서버 순수 렌더 + 클라 조각 4종(author-identity-controls.tsx)을 자리마다 심는다.
 
 import type { AuthorDetail } from "@/classify/lens-queries";
 import { fmtAbs } from "@/app/format-time";
 import { identityRowLabel, newestRevertibleRevisionId, summarizeIdentityChange } from "@/app/authors/author-labels";
-import { AuthorReverifyButton, AuthorRevertButton, AuthorS2IdForm } from "@/app/authors/author-identity-controls";
+import { AuthorConfirmButton, AuthorReverifyButton, AuthorRevertButton, AuthorS2IdForm } from "@/app/authors/author-identity-controls";
 
 export function AuthorIdentityBlock({ detail: d }: { detail: AuthorDetail }) {
   const muted: React.CSSProperties = { fontSize: 12, color: "var(--muted)" };
   const showReverify = d.identityVerdict === "ambiguous" || d.identityVerdict === "reverted" || d.verifyAttempts >= 3;
+  // [맞다 — 이 프로필로 확정] = ambiguous ∧ S2 id 있음(API confirm 가드와 같은 말 — 없으면 409·400). 인박스 저자 카드 1번 행동과 같은 API.
+  const confirmS2Id = d.identityVerdict === "ambiguous" ? d.s2AuthorId : null;
   // 목록은 원장 최신순(lens-queries orderBy desc createdAt) — 첫 일치 = 아직 서 있는 가장 최신 llm 행. 그보다 뒤에 사람 확정
   // 행이 있으면 버튼 없음(서버 identity-revert가 409로 막는 것과 같은 규칙 — author-labels newestRevertibleRevisionId).
   const newestRevertibleId = newestRevertibleRevisionId(d.identityRevisions);
@@ -29,6 +32,7 @@ export function AuthorIdentityBlock({ detail: d }: { detail: AuthorDetail }) {
         <span>S2 id {d.s2AuthorId ?? "—"}</span>
         {d.s2IdAliases.length > 0 && <span>옛 id {d.s2IdAliases.join(" · ")}</span>}
         <span>{overlapText}</span>
+        {confirmS2Id != null && <AuthorConfirmButton authorId={d.authorId} s2AuthorId={confirmS2Id} />}
         <AuthorS2IdForm authorId={d.authorId} currentS2Id={d.s2AuthorId} />
         {showReverify && <AuthorReverifyButton authorId={d.authorId} snapshotPresent={d.profileSnapshot != null} />}
       </div>

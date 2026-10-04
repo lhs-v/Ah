@@ -24,8 +24,9 @@ import { and, eq } from "drizzle-orm";
 import { authorIdentityRevisions, authors, type IdentitySnapshot } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { ENTITY_NOT_FOUND } from "@/classify/entity-kind-tables";
+import { requestJobRun } from "@/jobs/manual-request";
 import {
-  identitySnapshotOf, isS2AuthorId, loadAuthorIdentity, s2IdTakenByOther,
+  identitySnapshotOf, isS2AuthorId, loadAuthorIdentity, runNowResponse, s2IdTakenByOther,
 } from "../author-identity";
 import { isUuid } from "@/lib/uuid";
 
@@ -95,7 +96,7 @@ export async function setAuthorS2Id(
 }
 
 export type ConfirmResult =
-  | { ok: true; revisionId: string }
+  | { ok: true; revisionId: string; warning?: string } // warning = 그 잡을 받을 공급자가 없을 때만(refresh와 같은 runNowResponse)
   | { ok: false; status: 400 | 404 | 409; error: string; message?: string };
 
 /** 사람 확인의 원장 사유 — 저자 페이지 이력 행이 이 문구로 읽힌다(evidence.source = "user"). */
@@ -109,7 +110,9 @@ export const USER_CONFIRM_REASON = "사용자 확인 — 지금 S2 프로필이 
  * 지정이 탈출구). 통과 시 한 트랜잭션:
  *   identity_verdict 'confirmed' · identity_checked_at 없으면 세움(setS2와 같은 이유 — 러너 initial이 사람 판정을 덮지 못하게) ·
  *   verify_attempts 0 · profile_refresh_requested_at = now(모호한 동안 usage 전용으로 생략된 정의·링크·소속을 검증기 refresh 버킷이
- *   쓰게 — select 버킷 1 술어 checked ∧ requested ∧ ¬ambiguous) · 원장 verify 행(actor user · verdict confirmed · before = after).
+ *   쓰게 — select 버킷 1 술어 checked ∧ requested ∧ ¬ambiguous) · 원장 verify 행(actor user · verdict confirmed · before = after) ·
+ *   requestJobRun(tx, "verify.author") — 갱신 버튼(refresh/logic.ts)과 같은 "플래그 + 잡 수동 요청" 한 쌍(플래그만 세우면 다음 정기
+ *   단위까지 기다린다 — 확정 직후 검증기가 풀린 프로필을 바로 쓰게).
  * s2 id·지표·스냅샷은 건드리지 않는다(정체성이 바뀌지 않았다). 원장 행은 user 행이라 원장 되돌리기 대상이 아니다
  * (identity-revert 술어 actor='llm') — 고치려면 다시 지정하거나 재검증한다.
  */
@@ -121,7 +124,7 @@ export async function confirmAuthorIdentity(db: Db, authorId: string): Promise<C
   if (row.s2AuthorId == null) return { ok: false, status: 400, error: "S2 id가 없어 확인할 프로필이 없습니다 — S2 id를 지정하세요" };
 
   const snap = identitySnapshotOf(row);
-  const revisionId = await db.transaction(async (tx) => {
+  const done = await db.transaction(async (tx) => {
     const now = new Date();
     const updated = await tx
       .update(authors)
@@ -141,8 +144,9 @@ export async function confirmAuthorIdentity(db: Db, authorId: string): Promise<C
         reason: USER_CONFIRM_REASON, evidence: { s2AuthorId: row.s2AuthorId, source: "user" }, actor: "user",
       })
       .returning({ id: authorIdentityRevisions.id });
-    return rev.id;
+    const queued = await requestJobRun(tx, "verify.author");
+    return { revisionId: rev.id, queued };
   });
-  if (revisionId == null) return { ok: false, status: 409, error: "모호 판정인 저자만 확인할 수 있습니다" };
-  return { ok: true, revisionId };
+  if (done == null) return { ok: false, status: 409, error: "모호 판정인 저자만 확인할 수 있습니다" };
+  return { ...runNowResponse(done.queued), revisionId: done.revisionId };
 }

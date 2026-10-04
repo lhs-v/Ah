@@ -6,7 +6,7 @@
  * 검증 순서: uuid(400) → 존재(404) → identity_checked_at NOT NULL(409 "최초 검증 대기" — refresh 가드
  * UPDATE 술어가 `identity_checked_at IS NOT NULL`이라 세워 봐야 러너가 못 집는다) → identity_verdict ≠
  * 'ambiguous'(409 — §5.1/§5.2: 정체성 미확정 저자는 usage 전용이라 definition·links·소속을 의심스러운
- * 정체성으로 쓰면 안 된다. 탈출구는 갱신이 아니라 setS2·재검증이다. 화면 상태기도 같은 술어로 버튼을
+ * 정체성으로 쓰면 안 된다. 탈출구는 갱신이 아니라 확정(identity confirm)·setS2·재검증이다. 화면 상태기도 같은 술어로 버튼을
  * 닫는다 — author-refresh-state.ts AMBIGUOUS_BLOCKED_TEXT). 트랜잭션:
  * profile_refresh_requested_at = now · verify_attempts = 0(3회 실패 뒤 버튼이 리셋 — §4.7) ·
  * requestJobRun(tx, "verify.author")(job_policy.manual_requested_at + NOTIFY `run:verify.author` — 실행 구조
@@ -25,7 +25,7 @@ export type RefreshResult =
   | { ok: false; status: 400 | 404 | 409; error: string; message?: string }; // 404 = { error: "not_found", message }(감사 B6)
 
 /** ambiguous 차단 문구(머리주석) — 화면 상태기의 문구와 한 쌍이다(두 곳이 같은 탈출구를 가리킨다). */
-export const AMBIGUOUS_BLOCKED_ERROR = "정체성 미확정 — S2 id 지정 또는 재검증 먼저";
+export const AMBIGUOUS_BLOCKED_ERROR = "정체성 미확정 — 이 프로필로 확정·S2 id 지정·재검증 중 하나 먼저";
 
 export async function requestProfileRefresh(db: Db, authorId: string): Promise<RefreshResult> {
   if (!isUuid(authorId)) return { ok: false, status: 404, error: "not_found" }; // 경로 id 형식 오류 = 404(감사 A74 판정)

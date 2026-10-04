@@ -17,8 +17,9 @@ export type { RunNowOk };
 export function setAuthorS2Id(authorId: string, s2AuthorId: string): Promise<AuthorClientResult<{ ok: true }>> {
   return apiCall(`/api/authors/${authorId}/identity`, "POST", { action: "setS2", s2AuthorId });
 }
-/** 모호 판정 저자의 지금 S2 프로필이 맞다(인박스 스펙 §2 author 1번 행동) — { action:"confirm" }. */
-export function confirmAuthorIdentity(authorId: string): Promise<AuthorClientResult<{ ok: true; revisionId: string }>> {
+/** 모호 판정 저자의 지금 S2 프로필이 맞다(인박스 스펙 §2 author 1번 행동 · 저자 페이지 정체성 블록) — { action:"confirm" }.
+ *  warning = 검증기 잡을 받을 공급자가 없을 때만(refresh·reverify와 같은 RunNowOk 꼴). */
+export function confirmAuthorIdentity(authorId: string): Promise<AuthorClientResult<RunNowOk & { revisionId: string }>> {
   return apiCall(`/api/authors/${authorId}/identity`, "POST", { action: "confirm" });
 }
 /** 원장 행 단위 되돌리기(§5.3) — { revisionId }. */

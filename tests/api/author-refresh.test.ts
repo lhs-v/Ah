@@ -66,6 +66,8 @@ describe("requestProfileRefresh — 버튼 = 플래그 + 잡 수동 요청(verif
     const a = await seedAuthor(db, { verdict: "ambiguous" }); // 마커는 섰다(최초 검증은 끝났다)
     const r = await requestProfileRefresh(db, a.id);
     expect(r).toEqual({ ok: false, status: 409, error: AMBIGUOUS_BLOCKED_ERROR });
+    // 탈출구 셋(확정 — 인박스·저자 페이지 [맞다] · S2 id 지정 · 재검증) — 화면 상태기 AMBIGUOUS_BLOCKED_TEXT와 같은 말.
+    expect(AMBIGUOUS_BLOCKED_ERROR).toContain("이 프로필로 확정·S2 id 지정·재검증 중 하나 먼저");
     expect((await authorRow(db, a.id)).profileRefreshRequestedAt).toBeNull();
     expect(await manualRow(db)).toBeUndefined(); // 잡 정책 행조차 생기지 않는다
   });

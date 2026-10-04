@@ -95,7 +95,9 @@ async function reverify(it: AuthorItem): Promise<StageResult> {
 async function confirm(it: AuthorItem): Promise<StageResult> {
   const r = await confirmAuthorIdentity(it.authorId);
   if (!r.ok) return { ok: false, error: r.error };
-  return { ok: true, summary: `${it.name} — S2 프로필 ${it.s2AuthorId} 확정 — 고치려면 저자 페이지에서 다시 지정·재검증` };
+  // warning(검증기 잡을 받을 공급자 없음)은 재검증 요약처럼 덧붙인다 — 확정은 섰지만 프로필이 바로 오지 않는다.
+  const tail = r.data.warning ? ` · ${r.data.warning}` : "";
+  return { ok: true, summary: `${it.name} — S2 프로필 ${it.s2AuthorId} 확정 — 고치려면 저자 페이지에서 다시 지정·재검증${tail}` };
 }
 
 function actions(it: AuthorItem): StageAction[] {

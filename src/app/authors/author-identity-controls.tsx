@@ -2,10 +2,11 @@
 
 import { useState, type Ref } from "react";
 import { useRouter } from "next/navigation";
-import { reverifyAuthor, revertAuthorIdentity, setAuthorS2Id, type AuthorClientResult } from "@/app/authors/author-client";
+import { confirmAuthorIdentity, reverifyAuthor, revertAuthorIdentity, setAuthorS2Id, type AuthorClientResult } from "@/app/authors/author-client";
 import { reverifyMessage } from "@/app/authors/author-labels";
 
-// 정체성 블록의 사용자 경로 3종(저자 스펙 §5.3 actor user) — 수동 S2 id 지정 · 원장 행 되돌리기 · 재검증.
+// 정체성 블록의 사용자 경로 4종(저자 스펙 §5.3 actor user) — 모호 판정 확정("맞다" — 인박스 저자 카드 1번 행동과 같은 API) ·
+// 수동 S2 id 지정 · 원장 행 되돌리기 · 재검증.
 // 서버 블록(author-identity-block.tsx)이 노출 조건을 판정하고(되돌림 배지·attempts≥3 등) 여기는 호출·인라인
 // 오류·router.refresh만 갖는다(section-editor.tsx 관례). 되돌리기·재검증은 window.confirm 1회 — 원장 행이
 // 남는 사용자 명시 행위다.
@@ -59,6 +60,40 @@ export function AuthorS2IdForm(props: {
       />
       <button onClick={submit} disabled={busy || value.trim() === ""} style={smallBtn}>지정</button>
       {error && <span style={{ fontSize: 12, color: "var(--err)" }}>{error}</span>}
+    </span>
+  );
+}
+
+/** 확정 버튼 문구 — 블록(노출)과 렌더 테스트가 같은 말을 쓴다. */
+export const CONFIRM_IDENTITY_LABEL = "맞다 — 이 프로필로 확정";
+
+/**
+ * 모호(ambiguous) 판정 저자의 "지금 S2 프로필이 맞다" — 인박스 저자 카드의 1번 행동과 같은 클라 함수·같은 API
+ * ({ action:"confirm" }: confirmed · 갱신 요청 · 검증기 수동 요청). 사람 확정 원장 행은 되돌리기 대상이 아니라(고치려면 다시
+ * 지정·재검증) 누르기 전에 한 번 묻는다. 노출 조건(ambiguous ∧ S2 id 있음 — API 가드와 같은 말)은 서버 블록이 판정한다.
+ */
+export function AuthorConfirmButton(props: { authorId: string; s2AuthorId: string }) {
+  const { authorId, s2AuthorId } = props;
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ text: string; err: boolean } | null>(null);
+
+  async function confirmIdentity() {
+    if (busy) return;
+    if (!window.confirm(`S2 프로필 ${s2AuthorId}를 이 저자로 확정할까요? 검증기가 다음 회차에 프로필(정의·링크·소속)을 씁니다. 고치려면 다시 지정하거나 재검증합니다.`)) return;
+    setBusy(true);
+    setMsg(null);
+    const r = await confirmAuthorIdentity(authorId);
+    setBusy(false);
+    if (!r.ok) { setMsg({ text: r.error, err: true }); return; }
+    if (r.data.warning) setMsg({ text: r.data.warning, err: false });
+    router.refresh();
+  }
+
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+      <button onClick={confirmIdentity} disabled={busy} style={{ ...smallBtn, color: "var(--text)" }}>{CONFIRM_IDENTITY_LABEL}</button>
+      {msg && <span style={{ fontSize: 12, color: msg.err ? "var(--err)" : "var(--muted)" }}>{msg.text}</span>}
     </span>
   );
 }

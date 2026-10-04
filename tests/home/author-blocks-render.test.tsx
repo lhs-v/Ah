@@ -15,6 +15,7 @@ import { AuthorProfileSection } from "@/app/authors/author-profile-section";
 import { AuthorLibraryTimeline } from "@/app/authors/author-library-timeline";
 import { AuthorOutsideTables } from "@/app/authors/author-outside-tables";
 import { AuthorIdentityBlock } from "@/app/authors/author-identity-block";
+import { CONFIRM_IDENTITY_LABEL } from "@/app/authors/author-identity-controls";
 import type { AuthorDetail } from "@/classify/lens-queries";
 
 const routerStub = {
@@ -230,5 +231,12 @@ describe("AuthorIdentityBlock — ⑧", () => {
     expect(render(<AuthorIdentityBlock detail={{ ...detail, identityVerdict: "reverted" }} />)).toContain("정체성 재검증");
     expect(render(<AuthorIdentityBlock detail={{ ...detail, verifyAttempts: 3 }} />)).toContain("정체성 재검증");
     expect(render(<AuthorIdentityBlock detail={{ ...detail, overlap: { k: 0, n: 2, undecidable: true } }} />)).toContain("판정 불가(절단)");
+  });
+  it("[맞다 — 이 프로필로 확정]은 ambiguous ∧ S2 id 있음에서만(API confirm 가드와 같은 말 — 인박스 저자 카드와 같은 확정)", () => {
+    expect(render(<AuthorIdentityBlock detail={{ ...detail, identityVerdict: "ambiguous" }} />)).toContain(CONFIRM_IDENTITY_LABEL);
+    expect(render(<AuthorIdentityBlock detail={{ ...detail, identityVerdict: "ambiguous", s2AuthorId: null }} />)).not.toContain(CONFIRM_IDENTITY_LABEL);
+    expect(render(<AuthorIdentityBlock detail={detail} />)).not.toContain(CONFIRM_IDENTITY_LABEL); // confirmed
+    expect(render(<AuthorIdentityBlock detail={{ ...detail, identityVerdict: "reverted" }} />)).not.toContain(CONFIRM_IDENTITY_LABEL);
+    expect(CONFIRM_IDENTITY_LABEL).toBe("맞다 — 이 프로필로 확정");
   });
 });

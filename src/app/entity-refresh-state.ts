@@ -39,7 +39,7 @@ export const PROVIDER_PAUSED_WARNING = "LLM 공급자 한도로 정지 중 — �
 /** 수동 요청은 켜짐·창·시간당 상한을 무시하고 1단위로 돈다(pickNextJob) — 기다림은 진행 중인 1단위와 러너 부재뿐이다. */
 export const RUNNER_TIMING_NOTE = "러너가 지금 하던 1건을 마치는 대로 처리합니다(러너가 꺼져 있으면 다음 기동 때)";
 /** 저자 차단 문구 — API 409(refresh/logic.ts AMBIGUOUS_BLOCKED_ERROR)와 같은 탈출구를 가리킨다. */
-export const AMBIGUOUS_BLOCKED_TEXT = "정체성 미확정 — 갱신 불가(S2 id 지정 또는 재검증 먼저)";
+export const AMBIGUOUS_BLOCKED_TEXT = "정체성 미확정 — 갱신 불가(이 프로필로 확정·S2 id 지정·재검증 중 하나 먼저)";
 /** 최초 검증 전 idle 문구(두 kind 공용) — 버튼 안내문 노출이 이 문자열과 같은지로 갈린다. */
 export const NO_PROFILE_PENDING_TEXT = "아직 프로필 없음 · 최초 검증 대기";
 /** 기관 전용 — 최초 프로필이 상한까지 실패한 좌초 상태(§5.6 탈출구). "기다리면 된다"가 거짓이 되는 자리라

@@ -26,7 +26,8 @@ describe("authorRefreshState", () => {
   it("🔴 ambiguous — 모든 상태보다 앞서 idle·canRequest false(버튼 자체가 닫힌다 · API 409와 한 쌍)", () => {
     const s = authorRefreshState({ ...base, identityVerdict: "ambiguous" }, fmt);
     expect(s).toEqual({ state: "idle", text: AMBIGUOUS_BLOCKED_TEXT, canRequest: false });
-    expect(AMBIGUOUS_BLOCKED_TEXT).toContain("S2 id 지정 또는 재검증 먼저");
+    // 탈출구 셋 — 확정(인박스·저자 페이지 [맞다]) · S2 id 지정 · 재검증. API 409 문구도 같은 셋을 말한다(author-refresh.test).
+    expect(AMBIGUOUS_BLOCKED_TEXT).toContain("이 프로필로 확정·S2 id 지정·재검증 중 하나 먼저");
     // usage 전용 회차가 남긴 llm 행("마지막 프로필 갱신")이 있어도 done으로 새지 않는다.
     const withReview = authorRefreshState({ ...base, identityVerdict: "ambiguous", latestReview: { createdAt: at, action: "update", reason: "궤적 갱신" } }, fmt);
     expect(withReview).toEqual({ state: "idle", text: AMBIGUOUS_BLOCKED_TEXT, canRequest: false });

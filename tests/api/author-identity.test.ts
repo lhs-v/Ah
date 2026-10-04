@@ -7,8 +7,10 @@
 import { describe, it, expect, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "../helpers/db";
-import { authors, authorIdentityRevisions } from "@/db/schema";
+import { authors, authorIdentityRevisions, jobPolicy } from "@/db/schema";
+import { pauseProvider } from "@/jobs/policy";
 import { USER_CONFIRM_REASON, confirmAuthorIdentity, setAuthorS2Id } from "@/app/api/authors/[id]/identity/logic";
+import { PROVIDER_PAUSED_WARNING } from "@/app/api/authors/[id]/author-identity";
 
 const NIL = "00000000-0000-0000-0000-000000000000";
 const at = (day: number) => new Date(`2026-09-${String(day).padStart(2, "0")}T00:00:00Z`);
@@ -38,6 +40,12 @@ async function authorRow(db: TestDb, id: string) {
 
 async function ledger(db: TestDb, authorId: string) {
   return db.select().from(authorIdentityRevisions).where(eq(authorIdentityRevisions.authorId, authorId));
+}
+
+/** 잡 verify.author의 정책 행 — 수동 요청 표지(manual_requested_at)가 사는 곳(author-refresh.test.ts와 같은 조회). */
+async function manualRow(db: TestDb) {
+  const [row] = await db.select().from(jobPolicy).where(eq(jobPolicy.jobId, "verify.author"));
+  return row;
 }
 
 describe("setAuthorS2Id — 형식·존재 검증", () => {
@@ -192,6 +200,27 @@ describe("confirmAuthorIdentity", () => {
     expect(rows[0].evidence).toEqual({ s2AuthorId: "39589154", source: "user" });
   });
 
+  it("확정 직후 검증기를 깨운다 — 갱신 버튼과 같은 잡 수동 요청(verify.author)이 같은 트랜잭션에 선다", async () => {
+    const db = await createTestDb();
+    const a = await seedAuthor(db);
+    expect(await manualRow(db)).toBeUndefined(); // 요청 전엔 정책 행이 없다(upsert로 생긴다)
+    const r = await confirmAuthorIdentity(db, a.id);
+    expect(r).toMatchObject({ ok: true });
+    expect("warning" in r).toBe(false); // 공급자가 살아 있으면 경고 키 자체가 없다(runNowResponse)
+    expect((await manualRow(db)).manualRequestedAt).toBeInstanceOf(Date);
+  });
+
+  it("받을 공급자가 없으면 warning — 확정·요청은 그대로 선다(재개되면 돈다)", async () => {
+    const db = await createTestDb();
+    const until = new Date(Date.now() + 3_600_000);
+    await pauseProvider(db, "claude", until);
+    await pauseProvider(db, "codex", until);
+    const a = await seedAuthor(db);
+    expect(await confirmAuthorIdentity(db, a.id)).toMatchObject({ ok: true, warning: PROVIDER_PAUSED_WARNING });
+    expect((await authorRow(db, a.id)).identityVerdict).toBe("confirmed");
+    expect((await manualRow(db)).manualRequestedAt).toBeInstanceOf(Date);
+  });
+
   it("가드: ambiguous가 아니면 409 · S2 id가 없으면 400 — 둘 다 무쓰기", async () => {
     const db = await createTestDb();
     const a = await seedAuthor(db);
@@ -205,6 +234,7 @@ describe("confirmAuthorIdentity", () => {
     expect(await confirmAuthorIdentity(db2, b.id)).toMatchObject({ ok: false, status: 400 });
     expect((await authorRow(db2, b.id)).identityVerdict).toBe("ambiguous");
     expect(await ledger(db2, b.id)).toHaveLength(0);
+    expect(await manualRow(db2)).toBeUndefined(); // 거절은 검증기도 깨우지 않는다
   });
 
   it("경로 id 형식 오류·없는 저자 404", async () => {
