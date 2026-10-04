@@ -1,7 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/db";
 import { curatePairVerdicts, entitySections, methodEmbeddings, methods, paperMethods, papers } from "@/db/schema";
-import { CURATE_BATCH_MAX, CURATE_PAIR_MIN_SIM, CURATE_PAPERS_PER_CANDIDATE, collectCandidates } from "@/curate/candidates";
+import {
+  CURATE_BATCH_MAX, CURATE_FRESH_TARGET_ROUNDS, CURATE_MAX_CALLS_PER_ROUND, CURATE_PAIR_MIN_SIM, CURATE_PAPERS_PER_CANDIDATE,
+  collectCandidates, countFreshBacklog, freshBatchesFor,
+} from "@/curate/candidates";
 
 /** 개념 한 개 + 링크 n편. 링크 수가 후보 분류(single)와 paperCount의 유일한 재료다. */
 async function seedConcept(
@@ -329,5 +332,60 @@ describe("collectCandidates — 묶음별 상한·회차 내 배제", () => {
   it("개념이 없으면 세 목록 모두 빈 배열(호출자가 호출 0으로 판단할 재료)", async () => {
     const db = await createTestDb();
     expect(await collectCandidates(db, MODEL)).toEqual({ fresh: [], single: [], pairs: [] });
+  });
+});
+
+/**
+ * 밀림 방지(10-04) — fresh 묶음 수는 고정 1장이 아니라 백로그에서 계산한다: ⌈fresh 수 ÷ (30 × 목표 회차 2)⌉,
+ * 회차 호출 상한 6에서 다른 묶음(pairs·single)이 쓰는 호출을 뺀 만큼까지. 종전에는 269종이 주 30종씩 9주였다.
+ */
+describe("fresh 묶음 수 — 백로그에서 계산한다", () => {
+  it("상수: 목표 회차 2 · 회차 호출 상한 6", () => {
+    expect(CURATE_FRESH_TARGET_ROUNDS).toBe(2);
+    expect(CURATE_MAX_CALLS_PER_ROUND).toBe(6);
+  });
+
+  it("freshBatchesFor — 0이면 0장 · 60종까지 1장 · 그 위는 ⌈n ÷ 60⌉ · 상한은 6 − 다른 묶음 호출 수", () => {
+    expect(freshBatchesFor(0, 0)).toBe(0);
+    expect(freshBatchesFor(1, 2)).toBe(1);
+    expect(freshBatchesFor(60, 2)).toBe(1);
+    expect(freshBatchesFor(61, 2)).toBe(2);
+    expect(freshBatchesFor(180, 2)).toBe(3);
+    // 10-04 실측 백로그 269종: ⌈269 ÷ 60⌉ = 5장을 원하지만 pairs·single이 한 장씩 쓰면 4장(120종)까지.
+    expect(freshBatchesFor(269, 2)).toBe(4);
+    expect(freshBatchesFor(269, 1)).toBe(5);
+    expect(freshBatchesFor(1000, 0)).toBe(6);
+  });
+
+  it("백로그가 한 장을 넘으면 여러 장 분량을 오래된 순으로 돌려준다 — 다른 묶음이 비면 그 호출 몫도 fresh가 쓴다", async () => {
+    const db = await createTestDb();
+    for (let i = 1; i <= 130; i++) {
+      await seedConcept(db, { slug: `fresh-${String(i).padStart(3, "0")}`, createdAt: new Date(OLD.getTime() + i * 1000), links: 0 });
+    }
+    expect(await countFreshBacklog(db)).toBe(130);
+    const c = await collectCandidates(db, MODEL);
+    // ⌈130 ÷ 60⌉ = 3장 = 90종(pairs·single이 비어 상한 6에 안 걸린다).
+    expect(c.fresh).toHaveLength(3 * CURATE_BATCH_MAX);
+    expect([c.fresh[0].slug, c.fresh.at(-1)!.slug]).toEqual(["fresh-001", "fresh-090"]);
+    expect(c.single).toEqual([]);
+  });
+
+  it("호출 상한에 걸리면 상한만큼만 — single이 한 장을 쓰면 fresh는 5장(150종)까지", async () => {
+    const db = await createTestDb();
+    for (let i = 1; i <= 400; i++) {
+      await seedConcept(db, { slug: `fresh-${String(i).padStart(3, "0")}`, createdAt: new Date(OLD.getTime() + i * 1000), links: 0 });
+    }
+    await seedConcept(db, { slug: "one-shown", createdAt: OLD, curatedAt: MID, links: 1 });
+    const c = await collectCandidates(db, MODEL);
+    expect(c.single.map((x) => x.slug)).toEqual(["one-shown"]);
+    expect(c.fresh).toHaveLength((CURATE_MAX_CALLS_PER_ROUND - 1) * CURATE_BATCH_MAX);
+  });
+
+  it("countFreshBacklog — 활성이고 한 번도 안 실린 개념만 센다", async () => {
+    const db = await createTestDb();
+    await seedConcept(db, { slug: "never", createdAt: OLD });
+    await seedConcept(db, { slug: "shown", createdAt: OLD, curatedAt: MID });
+    await seedConcept(db, { slug: "gone", createdAt: OLD, status: "merged" });
+    expect(await countFreshBacklog(db)).toBe(1);
   });
 });

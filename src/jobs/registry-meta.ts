@@ -123,11 +123,11 @@ export const JOB_META: Record<JobId, JobMeta> = {
     // perHour 2 — 논문 한 편이 웹 검색 여러 턴이라 묶음 1호출인 인용 검증(5)보다 무겁다(2026-10-04 최종 리뷰).
     defaults: { enabled: true, perHour: 2 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
   },
-  // 출처: src/curate/run.ts 머리주석(묶음당 호출 ≤3) · src/curate/candidates.ts(fresh·single·pairs) · schedule.ts 구 간격 표(curate 7일)
+  // 출처: src/curate/run.ts 머리주석(묶음 한 장당 호출 1) · src/curate/candidates.ts(fresh·single·pairs · freshBatchesFor·CURATE_MAX_CALLS_PER_ROUND 6) · schedule.ts 구 간격 표(curate 7일)
   curate: {
     id: "curate", group: "llm", mode: "periodic", label: "개념 큐레이션", unit: "회차",
     describe: {
-      what: "개념 목록을 규칙으로 추린 세 묶음(아직 안 보인 개념·논문 1편짜리 개념·임베딩이 가까운 쌍)을 LLM에 보여 병합·개명·제안을 적용한다. 묶음마다 호출 1회(최대 3회)다.",
+      what: "개념 목록을 규칙으로 추린 세 묶음(아직 안 보인 개념·논문 1편짜리 개념·임베딩이 가까운 쌍)을 LLM에 보여 병합·개명·제안을 적용한다. 묶음 한 장(후보 30)마다 호출 1회 — 안 보인 개념이 밀려 있으면 그 묶음만 여러 장으로 늘려(밀린 수의 절반 이상) 회차당 최대 6회다.",
       when: "마지막 성공에서 7일이 지났고 후보가 있을 때, 조용한 시간 창 안에서 한 회차. [지금 실행]은 주기를 무시한다.",
       why: "자동 승인이 만든 거친 개념·파편·이름만 다른 같은 개념을 주기적으로 정리해 개념 층을 깨끗하게 유지한다.",
     },

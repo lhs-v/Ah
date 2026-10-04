@@ -26,7 +26,7 @@ describe("curate 잡", () => {
   it("runRound = runCurate 한 회차 — 주입 통과·요약 칸이 카운터·unitCount=호출 수·실제 답한 공급자 도장", async () => {
     vi.mocked(runCurate).mockImplementation(async (_db, deps) => {
       await deps.callLlm("P1");
-      return { candidates: 3, called: true, calls: 1, unreadable: 0, merged: 1, renamed: 0, proposed: 0, skipped: 0, embedFailed: 0 };
+      return { candidates: 3, called: true, calls: 1, unreadable: 0, merged: 1, renamed: 0, proposed: 0, skipped: 0, embedFailed: 0, freshRemaining: 149 };
     });
     const llm = scriptedLlm(reply("{}", { provider: "codex", model: "gpt-x" }));
     const ctx = mkCtx(dummyDb, "curate", { callLlm: llm.fn });
@@ -35,6 +35,7 @@ describe("curate 잡", () => {
       status: "ok", unitCount: 1,
       counters: {
         candidates: 3, called: 1, calls: 1, unreadable: 0, merged: 1, renamed: 0, proposed: 0, skipped: 0, embedFailed: 0,
+        freshRemaining: 149,
         llmClaude: 0, llmCodex: 1, llmFallbacks: 0,
       },
       provider: "codex", model: "gpt-x",
@@ -46,7 +47,7 @@ describe("curate 잡", () => {
   });
 
   it("후보 0이면 called 0·unitCount 0·도장 없음", async () => {
-    vi.mocked(runCurate).mockResolvedValue({ candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed: 0 });
+    vi.mocked(runCurate).mockResolvedValue({ candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed: 0, freshRemaining: 0 });
     const r = await curateRunners.runRound!(mkCtx(dummyDb, "curate"));
     expect(r).toMatchObject({ status: "ok", unitCount: 0, counters: { called: 0, candidates: 0 } });
     expect(r.provider).toBeUndefined();
@@ -62,7 +63,7 @@ describe("curate 잡", () => {
     vi.mocked(runCurate).mockImplementation(async (_db, deps) => {
       deps.onEmbedFailure?.({ kind: "method", id: "m-1", name: "Fine-tuning", error: "ollama embed 500: too long" });
       deps.onEmbedFailure?.({ kind: "task", id: "t-1", name: "Reasoning", error: "빈 임베딩 응답" });
-      return { candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed: 2 };
+      return { candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed: 2, freshRemaining: 0 };
     });
     const ctx = mkCtx(dummyDb, "curate");
     const r = await curateRunners.runRound!(ctx);
@@ -75,7 +76,7 @@ describe("curate 잡", () => {
   });
 
   it("건너뜀이 없으면 error·lastError 칸이 없다", async () => {
-    vi.mocked(runCurate).mockResolvedValue({ candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed: 0 });
+    vi.mocked(runCurate).mockResolvedValue({ candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed: 0, freshRemaining: 0 });
     const r = await curateRunners.runRound!(mkCtx(dummyDb, "curate"));
     expect(r).not.toHaveProperty("error");
     expect(r).not.toHaveProperty("lastError");
@@ -86,6 +87,15 @@ describe("curate 잡", () => {
     vi.mocked(runCurate).mockRejectedValue(new LimitError("claude", at, "usage limit"));
     const r = await curateRunners.runRound!(mkCtx(dummyDb, "curate"));
     expect(r).toMatchObject({ status: "blocked", unitCount: 0, provider: "claude", resetAt: at, counters: { called: 1, calls: 0, candidates: 0 } });
+    // 안 본 개념 남은 수는 DB를 다시 세어 싣는다 — 못 세면(여기 dummyDb) 칸을 싣지 않는다(0으로 지어내지 않는다).
+    expect(r.counters).not.toHaveProperty("freshRemaining");
+  });
+
+  it("LimitError → blocked여도 안 본 개념 남은 수는 DB에서 세어 싣는다", async () => {
+    vi.mocked(runCurate).mockRejectedValue(new LimitError("claude", null, "usage limit"));
+    const countingDb = { select: () => ({ from: () => ({ where: async () => [{ n: 41 }] }) }) };
+    const r = await curateRunners.runRound!(mkCtx(countingDb, "curate"));
+    expect(r).toMatchObject({ status: "blocked", counters: { called: 1, freshRemaining: 41 } });
   });
 
   it("그 밖의 예외 → failed + error", async () => {

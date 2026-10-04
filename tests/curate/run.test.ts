@@ -59,6 +59,7 @@ describe("runCurate — 후보 0이면 호출하지 않는다(§3.1 일감이 �
     const d = deps();
     expect(await runCurate(db, d)).toEqual({
       candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed: 0,
+      freshRemaining: 0,
     });
     expect(d.callLlm).not.toHaveBeenCalled();
   });
@@ -79,7 +80,7 @@ describe("runCurate — 후보 선별은 job_runs를 읽지 않는다(since 폐�
 });
 
 /**
- * 묶음별 호출(2026-09-21 사용자 결정) — 한 회차가 묶음마다 프롬프트 하나·호출 하나를 낸다(≤3).
+ * 묶음별 호출(2026-09-21 사용자 결정) — 한 회차가 묶음 한 장마다 프롬프트 하나·호출 하나를 낸다(fresh만 여러 장일 수 있다 — 10-04).
  * 왜 한 장으로 합치지 않는가: 합치면 상한 30이 세 묶음의 **경쟁**이 되고, 09-20 실측처럼 쌍·단일이
  * 자리를 다 먹으면 새 개념은 한 장도 못 들어간다. 묶음을 갈라야 각자의 30이 보장된다.
  */
@@ -140,7 +141,45 @@ describe("runCurate — 묶음마다 호출 1회(pairs → fresh → single)", (
       .mockResolvedValueOnce({ merged: 0, renamed: 0, proposed: 3, skipped: [{ id: mid(2), why: "not_active" }] });
     expect(await runCurate(db, deps())).toEqual({
       candidates: 3, called: true, calls: 3, unreadable: 0, merged: 1, renamed: 2, proposed: 4, skipped: 2, embedFailed: 0,
+      freshRemaining: 0,
     });
+  });
+
+  /** 밀림 방지(10-04) — fresh가 한 장(30)을 넘는 분량으로 오면 장마다 호출한다. 몇 장 분량인지는 collectCandidates가 정한다. */
+  it("fresh가 여러 장 분량이면 30종씩 잘라 장마다 호출한다 — 순서는 pairs → fresh 장들 → single, 문지기는 그 장만 안다", async () => {
+    const db = await createTestDb();
+    const many = Array.from({ length: 65 }, (_, i) => concept(mid(0x100 + i), `fresh-${String(i).padStart(2, "0")}`));
+    vi.mocked(collectCandidates).mockResolvedValue({ ...fixture, fresh: many });
+    const d = deps("RAW-OUTPUT");
+    const summary = await runCurate(db, d);
+    expect(summary).toMatchObject({ candidates: 67, calls: 5 }); // 쌍 1 + fresh 65 + single 1 · 호출 = 쌍 1 + fresh 3장 + single 1
+    const freshOnly = (list: CandidateConcept[]): CurateCandidates => ({ ...EMPTY, fresh: list });
+    expect(d.callLlm.mock.calls.map((call) => call[0])).toEqual([
+      buildCuratePrompt(only("pairs")),
+      buildCuratePrompt(freshOnly(many.slice(0, 30))),
+      buildCuratePrompt(freshOnly(many.slice(30, 60))),
+      buildCuratePrompt(freshOnly(many.slice(60))),
+      buildCuratePrompt(only("single")),
+    ]);
+    expect(vi.mocked(parseCurateOutput).mock.calls[2][1]).toEqual(new Set(many.slice(30, 60).map((m) => m.id)));
+  });
+
+  it("freshRemaining = 회차가 끝난 뒤에도 한 번도 안 실린 활성 개념 수 — 못 읽은 장은 도장이 없어 그대로 남는다", async () => {
+    const db = await createTestDb();
+    // 활성·미노출 4종(둘은 이번 회차 카드에 선다) + 이미 실린 1종 + 미노출이지만 병합돼 사라진 1종.
+    await db.insert(methods).values([
+      { id: mid(1), name: "A", slug: "a" }, { id: mid(2), name: "B", slug: "b" },
+      { id: mid(3), name: "C", slug: "c" }, { id: mid(4), name: "D", slug: "d" },
+      { id: mid(5), name: "E", slug: "e", curatedAt: at(1) },
+      { id: mid(6), name: "F", slug: "f", status: "merged" as const },
+    ]);
+    vi.mocked(collectCandidates).mockResolvedValue({ ...EMPTY, fresh: [concept(mid(1), "a"), concept(mid(2), "b")] });
+    expect((await runCurate(db, deps())).freshRemaining).toBe(2); // c·d가 남았다
+
+    // 같은 카드를 못 읽으면 도장이 없다 — 남은 수가 줄지 않는다.
+    vi.mocked(collectCandidates).mockResolvedValue({ ...EMPTY, fresh: [concept(mid(3), "c"), concept(mid(4), "d")] });
+    vi.mocked(parseCurateOutput).mockReturnValue(UNREADABLE);
+    expect(await runCurate(db, deps())).toMatchObject({ unreadable: 1, freshRemaining: 2 });
   });
 
   it("파싱이 빈손이어도 적용은 부른다 — 묶음마다 한 번씩(아무 것도 안 했다도 회차의 사실이다)", async () => {

@@ -97,6 +97,8 @@ const VERIFY_VENUE: Vocab<PassVTally> = [
 const CURATE: Vocab<CurateRunSummary> = [
   ["merged", "병합"], ["renamed", "개명"], ["proposed", "제안"], ["skipped", "건너뜀"], ["unreadable", "출력 못 읽음"],
   ["embedFailed", "임베딩 건너뜀"],
+  // 회차가 끝난 뒤에도 한 번도 카드에 안 실린 개념 수(10-04) — 회차마다 줄지 않으면 밀리고 있다. 과거 행엔 키가 없어 줄이 안 바뀐다.
+  ["freshRemaining", "안 본 개념 남음"],
 ];
 /** 구 judge 회차(2026-09-24 은퇴)의 요약 형상 — 과거 행 판독용. 새 행은 안 생긴다. */
 type LegacyJudgeSummary = { candidates: number; judged: number; applied: number; promoted: number; parseFailed: number; skipped?: boolean | number };

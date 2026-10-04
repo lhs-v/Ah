@@ -11,13 +11,18 @@
 // 먹는다**(쌍이 30을 넘기는 날 새 개념·단일은 영영 못 들어온다). ② fresh가 "지난 ok 회차 이후
 // 생성"이라, 그 주에 상한에 밀려 카드에 못 실린 새 개념은 다음 주엔 fresh가 아니게 되어 큐레이션에서
 // **사라진다**. 그래서 둘 다 좌표를 바꿨다:
-//   · 상한은 **묶음당** 30(`CURATE_BATCH_MAX`, 이름 유지·뜻 변경) — 호출도 묶음마다 하나씩 나간다(≤3).
+//   · 상한은 **묶음당** 30(`CURATE_BATCH_MAX`, 이름 유지·뜻 변경) — 호출도 묶음마다 하나씩 나간다.
 //   · fresh의 기준은 생성 시각이 아니라 **노출 여부**(`methods.curated_at`) — 실릴 때까지 줄에 남는다.
 //   · single의 정렬은 **가장 오래 안 보인 것부터**(`curated_at asc`) — 회차마다 같은 앞줄(slug 오름차순)을
 //     다시 보여 주던 구 정렬이 뒤쪽 개념을 영영 굶겼다.
 //   · 쌍은 `curate_pair_verdicts`의 distinct 기억을 **두 해시가 그대로일 때만** 믿고 제외한다(0050).
+//
+// ── 밀림 방지(2026-10-04) — fresh 묶음 수를 백로그에서 계산한다 ──
+// fresh가 실릴 때까지 줄에 남게 한 뒤에도 회차당 fresh **한 장(30종)**·주기 7일이라, 백로그 269종(10-04 실측)이 주기만으로는
+// 9주가 걸렸고 그 사이 새 개념이 계속 생겼다. 고정 "회차당 1장"을 대상 수에서 계산한다(`freshBatchesFor` —
+// src/jobs/coverage.ts roundSizeFor와 같은 생각: 고정 숫자 대신 대상 ÷ 목표). 한 장의 크기 30은 프롬프트 크기 제약이라 그대로다.
 import { cmpStr } from "@/lib/cmp";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { curatePairVerdicts, methodEmbeddings, methods, paperMethods, papers } from "@/db/schema";
 import type { Db } from "@/db/client";
 import { descriptionFromSections, loadEntitySections } from "@/classify/entity-description";
@@ -27,6 +32,36 @@ import { cosine } from "./embed";
 export const CURATE_PAIR_MIN_SIM = 0.86;
 /** **묶음 하나**가 프롬프트에 싣는 후보 상한(구 합산 상한 — 위 머리주석의 굶김 ①). */
 export const CURATE_BATCH_MAX = 30;
+/**
+ * fresh 백로그를 몇 회차에 걸쳐 볼 것인가 — 회차마다 백로그의 **1/이 값 이상**을 싣는다(`freshBatchesFor`).
+ * 2인 이유: 1이면 백로그 전부를 한 회차에 실어 호출 상한까지 늘 꽉 채우고(평소 새 개념 수십 종에도 여러 장), 3 이상이면 주기 7일에
+ * 3주 넘게 밀린다. 2면 묶음 두 장(60종) 이하의 백로그는 두 회차(2주) 안에 끝나고, 그보다 크면 회차마다 절반 이상씩 준다
+ * (백로그가 줄면 다음 회차의 장 수도 같이 준다 — 상태를 기억하지 않는 계산이라 "정확히 두 회차"는 아니다).
+ */
+export const CURATE_FRESH_TARGET_ROUNDS = 2;
+/**
+ * 한 회차의 LLM 호출 수 상한(pairs·single 묶음 한 장씩 포함). 6인 이유: 묶음 한 장이 후보 30장짜리 호출 하나라 회차 길이·비용이
+ * 장 수에 비례한다 — 종전 최대 3장의 두 배까지만 허용한다(fresh에 최대 4~6장 = 120~180종/회차). 백로그가 이 상한에 걸리면 그 회차는
+ * 상한만큼만 싣고 나머지는 요약의 "안 본 개념 남음"으로 보인다.
+ */
+export const CURATE_MAX_CALLS_PER_ROUND = 6;
+
+/**
+ * 이번 회차의 fresh 묶음 수 = ⌈fresh 수 ÷ (묶음 크기 × 목표 회차 수)⌉, 단 회차 호출 상한에서 다른 묶음(pairs·single)이 쓰는
+ * 호출 수(`otherCalls`)를 뺀 만큼까지. fresh가 있으면 최소 1장.
+ */
+export function freshBatchesFor(freshCount: number, otherCalls: number): number {
+  if (freshCount <= 0) return 0;
+  const wanted = Math.ceil(freshCount / (CURATE_BATCH_MAX * CURATE_FRESH_TARGET_ROUNDS));
+  return Math.max(1, Math.min(wanted, CURATE_MAX_CALLS_PER_ROUND - otherCalls));
+}
+
+/** 아직 한 번도 카드에 안 실린 활성 개념 수(fresh 백로그) — 회차 요약의 "안 본 개념 남음" 재료(src/curate/run.ts). */
+export async function countFreshBacklog(db: Db): Promise<number> {
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(methods)
+    .where(and(eq(methods.status, "active"), isNull(methods.curatedAt)));
+  return n;
+}
 /**
  * 후보 카드 하나에 싣는 근거 논문 수 상한(코디네이터 판정 R3).
  * 프롬프트가 split 제안의 `paperIds`를 지어내지 않으려면 실제 링크 논문을 보여줘야 하는데, 링크가
@@ -47,6 +82,8 @@ export type CandidateConcept = {
 };
 
 export type CurateCandidates = {
+  /** collectCandidates의 반환에서는 **여러 장 분량**일 수 있다(≤ freshBatchesFor × CURATE_BATCH_MAX) — 호출 한 장으로 자르는 것은
+   *  runCurate다. 프롬프트에 넘기는 묶음에서는 한 장(≤ CURATE_BATCH_MAX). */
   fresh: CandidateConcept[];
   single: CandidateConcept[];
   pairs: { a: CandidateConcept; b: CandidateConcept; sim: number }[];
@@ -62,7 +99,8 @@ export function pairVerdictKey(idA: string, idB: string): [string, string] {
 }
 
 /**
- * 활성 개념에서 세 갈래 후보를 뽑아 **묶음마다** `CURATE_BATCH_MAX`까지 채운다.
+ * 활성 개념에서 세 갈래 후보를 뽑아 **묶음마다** `CURATE_BATCH_MAX`까지 채운다 — fresh만 백로그 크기에 따라 여러 장 분량
+ * (`freshBatchesFor` — 머리주석 "밀림 방지")이고, 장으로 나누는 것은 호출자(runCurate)다.
  *
  * `model` = **지금 쓰는 임베딩 모델 이름**. 이 값과 다른 모델로 만들어진 `method_embeddings` 행은
  * 쌍 비교에서 뺀다(schema.ts `methodEmbeddings.model` 주석의 "이 값이 다르면 이웃 쌍에서 뺀다").
@@ -194,20 +232,24 @@ export async function collectCandidates(
   const shown = new Set<string>();
   for (const p of cappedPairs) { shown.add(p.a.id); shown.add(p.b.id); }
 
-  // ── (a) fresh — 한 번도 안 실린 개념, **오래된 것부터**. 밀린 개념이 다음 회차에 앞줄에 선다. ──
-  const fresh = rows
-    .filter((r) => r.curatedAt === null && !shown.has(r.id))
-    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || cmpStr(a.slug, b.slug))
-    .map((r) => byId.get(r.id)!)
-    .slice(0, CURATE_BATCH_MAX);
-
   // ── (b) single — 링크 1편 ∧ 이미 실린 적 있음, **가장 오래 안 보인 것부터**. ──
   // `curated_at is not null`이 구 코드의 "fresh에 든 것은 빼기"를 대신한다(두 묶음이 배타적이다).
+  // (fresh보다 먼저 만든다 — fresh의 장 수가 "다른 묶음이 쓰는 호출 수"를 알아야 해서다. 호출 순서는 그대로 pairs → fresh → single.)
   const single = rows
     .filter((r) => r.curatedAt !== null && !shown.has(r.id) && (countByMethod.get(r.id) ?? 0) === 1)
     .sort((a, b) => a.curatedAt!.getTime() - b.curatedAt!.getTime() || cmpStr(a.slug, b.slug))
     .map((r) => byId.get(r.id)!)
     .slice(0, CURATE_BATCH_MAX);
+
+  // ── (a) fresh — 한 번도 안 실린 개념, **오래된 것부터**. 밀린 개념이 다음 회차에 앞줄에 선다. ──
+  // 장 수는 백로그에서 계산한다(freshBatchesFor) — 백로그가 한 장을 넘으면 한 회차가 여러 장을 싣는다.
+  const freshAll = rows
+    .filter((r) => r.curatedAt === null && !shown.has(r.id))
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || cmpStr(a.slug, b.slug));
+  const otherCalls = (cappedPairs.length > 0 ? 1 : 0) + (single.length > 0 ? 1 : 0);
+  const fresh = freshAll
+    .slice(0, freshBatchesFor(freshAll.length, otherCalls) * CURATE_BATCH_MAX)
+    .map((r) => byId.get(r.id)!);
 
   return { fresh, single, pairs: cappedPairs };
 }

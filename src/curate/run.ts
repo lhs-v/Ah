@@ -2,10 +2,12 @@
  * 큐레이터 한 회차(개념 층 설계 §3.1·§3.2) — 임베딩 최신화 → 규칙 후보 → **묶음별** LLM 판정 → 적용.
  * ①에는 태스크 앵커의 정의 임베딩(앵커 묶음 §2)도 함께 든다 — 웹이 Ollama를 못 부르는 자리를 러너가 채운다.
  *
- * 호출이 회차당 1회에서 **묶음당 1회(≤3)**로 갈린 이유(2026-09-21 사용자 결정): 한 장으로 합치면
+ * 호출이 회차당 1회에서 **묶음당 1회**로 갈린 이유(2026-09-21 사용자 결정): 한 장으로 합치면
  * 상한 30이 세 묶음의 경쟁이 되고, 09-20 첫 회차 실측처럼 쌍 4 + 단일 26이 자리를 다 먹으면 새 개념은
  * 한 장도 못 들어간다. 묶음을 갈라야 각자의 30이 보장된다. 순서는 pairs → fresh → single이고,
  * 앞 호출의 카드에 선 개념은 뒤 묶음에서 이미 빠져 있다(collectCandidates의 회차 내 배제).
+ * fresh는 백로그가 한 장(30종)을 넘으면 **여러 장**이다(10-04 — 장 수는 candidates.ts freshBatchesFor가 백로그에서 계산,
+ * 회차 호출 상한 CURATE_MAX_CALLS_PER_ROUND) — 고정 "회차당 1장"으로는 안 본 개념이 주기만으로 줄지 않았다.
  *
  * 왜 별도 모듈인가: 부르는 입구가 둘(데몬의 주기 틱 · 사람의 [지금 큐레이션])인데 데몬 파일
  * (scripts/note-run.ts)은 import하면 프로세스가 도는 파일이라 테스트가 못 닿는다 — run-enrich·
@@ -17,7 +19,7 @@ import type { Db } from "@/db/client";
 import { curatePairVerdicts, methodEmbeddings, methods } from "@/db/schema";
 import { embedModelName } from "@/embeddings/model";
 import { embedFailureGuard, refreshMethodEmbedding, refreshTaskAnchorDefs, type EmbedFailure } from "./embed";
-import { collectCandidates, pairVerdictKey, type CurateCandidates } from "./candidates";
+import { CURATE_BATCH_MAX, collectCandidates, countFreshBacklog, pairVerdictKey, type CurateCandidates } from "./candidates";
 import { buildCuratePrompt } from "./prompt";
 import { parseCurateOutput, type CurateParse } from "./parse";
 import { applyCurateDecision } from "./apply";
@@ -27,7 +29,7 @@ export type CurateRunSummary = {
   /** 이 회차가 LLM에 보낸 후보 수(세 묶음 합계 — 쌍은 1건이 1). 0이면 called=false. */
   candidates: number;
   called: boolean;
-  /** 실제로 나간 LLM 호출 수 = **비어 있지 않은 묶음 수**(0~3).
+  /** 실제로 나간 LLM 호출 수 = **비어 있지 않은 묶음 수**(0~CURATE_MAX_CALLS_PER_ROUND — fresh는 여러 장일 수 있다).
    *  둘을 함께 싣는 이유: 후보 수만으로는 "한 묶음이 30을 채웠나, 세 묶음이 10씩 나눠 가졌나"를
    *  이력에서 못 읽는데, 그 차이가 곧 다음 주에 무엇이 굶는가다.
    *
@@ -51,6 +53,9 @@ export type CurateRunSummary = {
    *  쌍 후보에서 빠지고(옛 텍스트의 벡터라서) 다음 회차가 다시 시도한다. 이름·사유는 이 칸이 아니라
    *  `CurateDeps.onEmbedFailure`로 나간다(러너가 로그와 회차 lastError 칸에 싣는다 — 이 타입은 숫자 칸만). */
   embedFailed: number;
+  /** 회차가 끝난 시점에 **아직 한 번도 카드에 안 실린** 활성 개념 수(fresh 백로그 — candidates.ts countFreshBacklog, 10-04).
+   *  0이 아닌 값이 회차마다 줄지 않으면 안 본 개념이 밀리고 있다는 신호다(이력 줄 "안 본 개념 남음 N"). */
+  freshRemaining: number;
 };
 
 export type CurateDeps = {
@@ -144,15 +149,23 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
 
   // ③ 후보 0이면 호출하지 않는다(§3.1 — 시계가 아니라 일감이 호출 수를 정한다).
   if (n === 0) {
-    return { candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed };
+    return {
+      candidates: 0, called: false, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed,
+      freshRemaining: await countFreshBacklog(db),
+    };
   }
 
   // ④ 묶음마다 프롬프트 1장·호출 1회. 순서는 pairs → fresh → single(머리주석) — 쌍이 가장 수확이
   //    크고, 앞 호출이 병합한 개념이 뒤 호출 카드에 남아 있어도 적용 층이 거절한다(merge는 mergeMethod,
   //    나머지는 not_active 가드). 빈 묶음은 아예 부르지 않는다.
+  //    fresh는 한 장(CURATE_BATCH_MAX)씩 잘라 장마다 호출한다 — 몇 장 분량을 실을지는 collectCandidates가 백로그에서 이미 정했다.
+  const freshBatches: CurateCandidates[] = [];
+  for (let i = 0; i < candidates.fresh.length; i += CURATE_BATCH_MAX) {
+    freshBatches.push({ fresh: candidates.fresh.slice(i, i + CURATE_BATCH_MAX), single: [], pairs: [] });
+  }
   const buckets: CurateCandidates[] = [
     { fresh: [], single: [], pairs: candidates.pairs },
-    { fresh: candidates.fresh, single: [], pairs: [] },
+    ...freshBatches,
     { fresh: [], single: candidates.single, pairs: [] },
   ].filter((b) => b.fresh.length + b.single.length + b.pairs.length > 0);
 
@@ -185,8 +198,8 @@ export async function runCurate(db: Db, deps: CurateDeps): Promise<CurateRunSumm
   }
 
   // ⑤ 요약은 호출들의 합. skipped는 **건수**만 — 사유 목록은 이력 jsonb에 담기엔 길고, 사람이 읽는
-  //    자리는 따로 있다(/status 제안 카드).
-  return { candidates: n, called: total.calls > 0, ...total, embedFailed };
+  //    자리는 따로 있다(/status 제안 카드). freshRemaining은 도장을 다 찍은 뒤의 실제 수다(못 읽은 묶음은 도장이 없어 그대로 남는다).
+  return { candidates: n, called: total.calls > 0, ...total, embedFailed, freshRemaining: await countFreshBacklog(db) };
 }
 
 /** 카드에 실린 개념에 노출 도장을 찍는다(0050) — fresh·single 정의의 유일한 좌표다. */

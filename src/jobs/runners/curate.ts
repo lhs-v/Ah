@@ -1,5 +1,5 @@
 /**
- * curate 잡 러너(실행 구조 리뉴얼) — 큐레이터 한 회차 = runRound(묶음별 호출 ≤3은 runCurate 소관).
+ * curate 잡 러너(실행 구조 리뉴얼) — 큐레이터 한 회차 = runRound(묶음별 호출 — 회차 상한 CURATE_MAX_CALLS_PER_ROUND — 은 runCurate 소관).
  *
  * 무엇을 옮겼나: 구 drainCurate 몸통 — runCurate 배선(embed·callLlm·shouldStop)·완료 줄·한도 시 0칸 요약
  * (called=true: 부르다 막힌 것이지 안 부른 게 아니다 — CurateRunSummary.calls 도크).
@@ -9,6 +9,7 @@
  * 이미 "언제 또 돌까"를 답한다 — 후보 0이면 회차가 호출 0으로 곧 끝난다(§3.1 일감이 호출 수를 정한다).
  */
 import { runCurate, type CurateRunSummary } from "@/curate/run";
+import { CURATE_MAX_CALLS_PER_ROUND, countFreshBacklog } from "@/curate/candidates";
 import type { EmbedFailure } from "@/curate/embed";
 import { asLimitError } from "@/notes/llm-limit";
 import { formatRunError } from "@/ops/job-runs";
@@ -21,13 +22,16 @@ export function curateCounters(s: CurateRunSummary): Record<string, number> {
   return {
     candidates: s.candidates, called: s.called ? 1 : 0, calls: s.calls, unreadable: s.unreadable,
     merged: s.merged, renamed: s.renamed, proposed: s.proposed, skipped: s.skipped, embedFailed: s.embedFailed,
+    freshRemaining: s.freshRemaining,
   };
 }
 
 /** 한도로 막힌 회차의 칸 — 후보 수·몇 번째 묶음인지는 예외에 실려 오지 않는다(구 drainCurate와 같은 규율).
- *  embedFailed는 ①이 이미 끝난 뒤라 러너가 센 값으로 덮는다(runRound). */
+ *  embedFailed는 ①이 이미 끝난 뒤라 러너가 센 값으로, freshRemaining은 그 자리에서 DB를 다시 세어 덮는다(runRound —
+ *  막히기 전 묶음이 찍은 도장까지 반영된 실제 수). */
 const BLOCKED_SUMMARY: CurateRunSummary = {
   candidates: 0, called: true, calls: 0, unreadable: 0, merged: 0, renamed: 0, proposed: 0, skipped: 0, embedFailed: 0,
+  freshRemaining: 0,
 };
 
 /** 건너뛴 임베딩 한 건의 사람 말 — 로그 줄과 회차 lastError 칸이 같은 문구를 쓴다. */
@@ -48,7 +52,7 @@ export const curateRunners: JobRunners = {
   async runRound(ctx) {
     const llm = trackLlm(ctx);
     const embedFailures: EmbedFailure[] = [];
-    ctx.log("큐레이션 — 후보 수집 → 묶음별 호출(≤3) → 적용");
+    ctx.log(`큐레이션 — 후보 수집 → 묶음별 호출(≤${CURATE_MAX_CALLS_PER_ROUND}) → 적용`);
     try {
       const s = await runCurate(ctx.db, {
         embed: ctx.embed,
@@ -61,7 +65,7 @@ export const curateRunners: JobRunners = {
       });
       ctx.log(s.called
         ? `큐레이션 완료 — 후보 ${s.candidates}·호출 ${s.calls}·병합 ${s.merged}·개명 ${s.renamed}`
-          + `·제안 ${s.proposed}·건너뜀 ${s.skipped}`
+          + `·제안 ${s.proposed}·건너뜀 ${s.skipped}·안 본 개념 남음 ${s.freshRemaining}`
         : "큐레이션 — 후보 0건(호출 없음)");
       // 건수는 counters.embedFailed("임베딩 건너뜀 N")가 이미 싣는다 — 여기는 이름·사유만(80자 절단 안에 들게).
       const last = embedFailures[embedFailures.length - 1];
@@ -72,9 +76,12 @@ export const curateRunners: JobRunners = {
     } catch (e) {
       const limit = asLimitError(e);
       if (limit) {
+        // 안 본 개념 남은 수 — 못 세면(DB 오류) 칸을 싣지 않는다(0으로 지어내지 않는다).
+        const freshRemaining = await countFreshBacklog(ctx.db).catch(() => null);
+        const { freshRemaining: _unknown, ...blocked } = curateCounters({ ...BLOCKED_SUMMARY, embedFailed: embedFailures.length });
         return {
           status: "blocked", unitCount: 0,
-          counters: { ...curateCounters({ ...BLOCKED_SUMMARY, embedFailed: embedFailures.length }), ...llm.counters() },
+          counters: { ...blocked, ...(freshRemaining == null ? {} : { freshRemaining }), ...llm.counters() },
           provider: limit.provider, resetAt: limit.resetAt, error: limitReason(limit),
         };
       }
