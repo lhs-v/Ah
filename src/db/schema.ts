@@ -22,6 +22,17 @@ import type { CardFactors, CardPayload } from "../spotlight/types";
 export const META_SOURCES = ["arxiv_id", "title_match", "manual", "arxiv_api", "pdf_only"] as const;
 export type MetaSource = (typeof META_SOURCES)[number];
 
+/** LLM 출처 확인의 답(papers.venue_check — 인박스 스펙 §7 verify.venue). 쓰는 곳: 검증기 인입(src/verify/venue/apply.ts)·
+ *  사람의 LLM 지정 해제(src/ingest/venues.ts unassignVenueByUser — overruled). url = 근거 URL(assigned는 실측을 통과한 것만 —
+ *  실패하면 unsure로 강등되고 그 URL이 사유와 함께 남는다). createdVenue = 그 지정이 출처 행을 새로 만들었다(해제 뒤 빈 출처면 지운다). */
+export type VenueCheck = {
+  verdict: "assigned" | "unpublished" | "unsure";
+  reason: string;
+  url?: string;
+  overruled?: boolean;
+  createdVenue?: boolean;
+};
+
 export const papers = pgTable("papers", {
   id: uuid("id").primaryKey().defaultRandom(),
   // kind = 출처만: uploaded(사용자 업로드) | external(자동 수집 — 코퍼스 시드, add 제안 승인분).
@@ -89,6 +100,12 @@ export const papers = pgTable("papers", {
   venueYear: integer("venue_year"),
   venueNote: text("venue_note"),
   venueSource: text("venue_source"),
+  // ── LLM 출처 확인(2026-10-04 인박스 스펙 §7 verify.venue · 0063 — 추가만) ──
+  //   venueCheckedAt = LLM이 마지막으로 답한 시각(null = 아직 안 봄). venueCheck = 그 답(VenueCheck — 사람이 LLM 지정을 풀면
+  //   overruled가 선다). venueVerifyAttempts = 답 없이 끝난 시도(파싱 실패·예외) 수 — 답이 나면 0으로. 술어는 src/ops/venue-awaiting.ts 한 벌.
+  venueCheckedAt: timestamp("venue_checked_at"),
+  venueCheck: jsonb("venue_check").$type<VenueCheck>(),
+  venueVerifyAttempts: integer("venue_verify_attempts").notNull().default(0),
   // ── 읽기 큐(G-2c §4, 07-22) — 사람 판단 컬럼(가드레일 ③: source/status와 같은 부류) ──
   //   null=자동(큐 미지정) / pinned=주력(큐 상단 고정) / later=나중에(큐 하단 보관).
   //   "새로 도착" 단은 별도 상태가 아니라 mapStatus='pending_entry'(도착 라운지)를 큐가 흡수한 것.
