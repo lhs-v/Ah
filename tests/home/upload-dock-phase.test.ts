@@ -10,6 +10,8 @@
  * 사람 할 일 없이 끝났다(ready, /papers). 판정 재료는 status와 stage 둘 다다 — 하나로는 못 가른다.
  */
 import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import {
   dockPhaseFor, shouldKeepPolling, rotateBatch, POLL_MS, POLL_CAP_MS, POLL_MAX_TICKS, POLL_MAX_CONCURRENT,
 } from "@/app/home/upload-dock-phase";
@@ -26,6 +28,17 @@ const TABLE: Row[] = [
   ["failed", "repair", "queued", "실패도 큐다(복구 카드가 기다린다)"],
   ["needs_review", "repair", "queued", "검토 대기도 큐다"],
 ];
+
+describe("폴링 상한 뒤 '아직 수집 중' 링크 — 논문 페이지로(처리 중 논문은 인박스 큐에 서지 않는다)", () => {
+  it("timeout 줄은 /papers/<id>로 가고 /inbox?paper=를 쓰지 않는다", () => {
+    const src = fs.readFileSync(path.join(process.cwd(), "src/app/home/upload-dock.tsx"), "utf8");
+    const at = src.indexOf('it.state.t === "timeout"');
+    const block = src.slice(at, src.indexOf("</Link>", at));
+    expect(block).toContain("withFrom(`/papers/${it.id}`, \"/\")");
+    expect(block).toContain("논문 페이지에서 확인 →");
+    expect(block).not.toContain("/inbox?paper=");
+  });
+});
 
 describe("dockPhaseFor — 전이 표", () => {
   for (const [status, stage, expected, why] of TABLE) {

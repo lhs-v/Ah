@@ -120,6 +120,18 @@ describe("JourneyCard — variant 2종", () => {
 
   it("collapsed의 인박스 링크는 그 논문을 가리킨다(인박스가 그 카드를 맨 앞에 세운다)", () => {
     expect(render(meta, "collapsed")).toContain('href="/inbox?paper=p2&amp;from=%2Finbox"');
+    expect(render(repair, "collapsed")).toContain("인박스에서 →");
+  });
+
+  it("collapsed: 처리 중 논문은 인박스 링크를 내지 않는다(큐에 서지 않아 그 논문이 없는 덱에 떨어진다)", () => {
+    const html = render({
+      stage: "repair",
+      paper: { id: "p6", title: "Fetching", status: "processing", arxivId: null, hasPdf: false, failure: null },
+    }, "collapsed");
+    expect(html).toContain("Fetching");
+    expect(html).toContain("펼치기");
+    expect(html).not.toContain("인박스에서");
+    expect(html).not.toContain("/inbox?paper=");
   });
 
   it("done 단계는 아무것도 그리지 않는다(큐에서 사라진 논문)", () => {

@@ -3,6 +3,7 @@
  * 순수 — 상태 없음, 서버 모듈 import 없음(클라 번들에 들어간다). 치수는 home-scale.ts, 색은 globals.css 변수만.
  */
 import type { CSSProperties, ReactNode } from "react";
+import Link from "next/link";
 import { STREAM_META, inboxHref, type StreamKey } from "@/inbox/streams";
 import { withFrom } from "@/app/nav-back";
 import { BUTTON_H, BUTTON_PAD_X, CHIP_MIN_H, FS, FS_BADGE, GAP, RADIUS, TAG_RADIUS } from "@/app/home/home-scale";
@@ -55,6 +56,19 @@ export function Kbd({ children }: { children: ReactNode }) {
     >
       {children}
     </kbd>
+  );
+}
+
+/** ?paper=·?expand=가 가리킨 논문이 수집 복구 덱에 없을 때(처리 중 — 큐가 세우지 않는다 · 이미 끝남) 무대 위 한 줄 —
+ *  그 논문이 없는 덱에 말없이 떨어지지 않게 논문 페이지로 잇는다(page.tsx above). */
+export function LeadMissingLine({ paperId }: { paperId: string }) {
+  return (
+    <p style={mutedLine}>
+      이 논문은 지금 판단할 것이 없습니다(처리 중이거나 끝남) —{" "}
+      <Link href={withFrom(`/papers/${encodeURIComponent(paperId)}`, inboxHref("repair"))} style={{ color: "var(--link)" }}>
+        논문 페이지 →
+      </Link>
+    </p>
   );
 }
 

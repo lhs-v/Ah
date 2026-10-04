@@ -309,8 +309,9 @@ export default function UploadDock() {
             </Link>
           )}
           {it.state.t === "timeout" && it.id && (
-            <Link href={withFrom(`/inbox?paper=${it.id}`, "/")} style={{ color: "var(--muted)" }}>
-              아직 수집 중입니다({label(it)}) — 인박스에서 확인 →
+            // 처리 중 논문은 인박스 큐에 서지 않는다(src/journey/queue.ts) — 인박스 링크는 그 논문이 없는 덱에 떨어진다.
+            <Link href={withFrom(`/papers/${it.id}`, "/")} style={{ color: "var(--muted)" }}>
+              아직 수집 중입니다({label(it)}) — 논문 페이지에서 확인 →
             </Link>
           )}
           {it.state.t === "error" && <span style={{ color: "var(--err)" }}>{it.label}: {it.state.message}</span>}

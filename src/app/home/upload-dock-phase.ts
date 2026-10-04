@@ -11,6 +11,8 @@
  *   processing  아직 기다릴 것이 있다(수집 중) — 독은 "처리 중" 한 줄을 유지한다
  *   queued      여정 큐에 섰다(도착 확인) 또는 복구가 필요하다(실패·검토 대기) → /inbox?paper=
  *   ready       사람 할 일 없이 끝났다 → /papers/<id>
+ * 폴링 상한(POLL_CAP_MS)에 닿아도 processing이면 "아직 수집 중"을 **논문 페이지**(/papers/<id>)로 잇는다 — 처리 중 논문은
+ * 인박스 큐에 서지 않으므로(src/journey/queue.ts, 2026-10-04 인박스 H6) /inbox?paper=는 그 논문이 없는 덱에 떨어진다.
  */
 import type { JourneyStage } from "@/journey/stage";
 

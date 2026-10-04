@@ -5,7 +5,12 @@
  *   ③ 앞 REPAIR_CARD_LIMIT장만, total은 전체 ④ 흡수 알림·노트 대기는 카드가 아니다(수 밖)
  */
 import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { createTestDb } from "../helpers/db";
+import { LeadMissingLine } from "@/app/inbox/stage-parts";
 import { paperEvents, papers } from "@/db/schema";
 import { REPAIR_CARD_LIMIT, loadRepairDeck, orderWithLead } from "@/inbox/load-repair";
 import { loadInboxCounts } from "@/inbox/counts";
@@ -39,6 +44,31 @@ describe("loadRepairDeck", () => {
 
     const led = await loadRepairDeck(db, meta.id);
     expect(led.items.map((c) => c.paper.id)).toEqual([meta.id, rep.id]);
+    expect(led.leadMissing).toBe(false);
+    expect(deck.leadMissing).toBe(false); // lead 없음
+  });
+
+  it("lead가 덱에 없으면(처리 중 — 큐가 세우지 않는다 · 이미 끝남) leadMissing — page가 무대 위에 한 줄로 알린다", async () => {
+    const db = await createTestDb();
+    const [proc, done, rep] = await db.insert(papers).values([
+      { title: "fetching", status: "processing" },
+      { title: "done", status: "ready", pdfPath: "/d.pdf", metaSource: "arxiv_id" },
+      { title: "repair", status: "failed" },
+    ]).returning();
+    for (const id of [proc.id, done.id]) {
+      const deck = await loadRepairDeck(db, id);
+      expect(deck.leadMissing).toBe(true);
+      expect(deck.items.map((c) => c.paper.id)).toEqual([rep.id]);
+    }
+    const page = fs.readFileSync(path.join(process.cwd(), "src/app/inbox/page.tsx"), "utf8");
+    expect(page).toContain("{lead && deck.leadMissing && <LeadMissingLine paperId={lead} />}");
+  });
+
+  it("안내 줄: 문구 + 실제 논문 페이지 링크(인박스 복귀)", () => {
+    const html = renderToStaticMarkup(createElement(LeadMissingLine, { paperId: "p-1" }));
+    expect(html).toContain("이 논문은 지금 판단할 것이 없습니다(처리 중이거나 끝남)");
+    expect(html).toContain('href="/papers/p-1?from=%2Finbox%3Fstream%3Drepair"');
+    expect(html).toContain("논문 페이지 →");
   });
 
   it(`앞 ${REPAIR_CARD_LIMIT}장만 싣고 total은 전체 — lead는 상한 밖이어도 맨 앞`, async () => {

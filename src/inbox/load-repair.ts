@@ -10,6 +10,8 @@
  * 실측(스펙 §1): 평상시 0편 — 상한은 장애 때만 의미가 있다. 상한에 걸리면 화면이 "앞 N편 · 전체 M편"을 적는다(total).
  *
  * 옛 여정 큐 링크(?paper= · ?expand= — insights/paper-next-action.ts·논문 페이지 collapsed 카드)는 그 논문 카드를 맨 앞에 세운다(lead).
+ * 그 논문이 덱에 없으면(처리 중은 큐가 세우지 않는다 — src/journey/queue.ts · 이미 끝남) leadMissing — page가 무대 위에 한 줄로
+ * 알리고 논문 페이지로 잇는다(그 논문이 없는 덱에 말없이 떨어지지 않게).
  * 흡수 알림(absorbed_duplicate 미확인)·노트 대기는 판단이 아니라 수에 넣지 않는다 — 흐름 줄로만 싣는다.
  */
 import type { Db } from "@/db/client";
@@ -27,6 +29,8 @@ export type RepairDeck = {
   absorbedNotices: JourneyQueue["absorbedNotices"];
   /** 노트 대기 수(진행 상황 — 판단 아님). */
   awaitingNotes: number;
+  /** ?paper=·?expand=가 가리킨 논문이 덱에 없다(처리 중 — 큐가 세우지 않는다 · 이미 끝남 · 없는 id). 무대 위 안내 한 줄의 재료. */
+  leadMissing: boolean;
 };
 
 /** 큐 순서에서 lead를 맨 앞으로(큐에 없으면 그대로) — 순수. */
@@ -39,9 +43,11 @@ export async function loadRepairDeck(db: Db, lead: string | null = null): Promis
   const queue = await loadJourneyQueue(db);
   const ids = orderWithLead(queue.items.map((i) => i.paperId), lead).slice(0, REPAIR_CARD_LIMIT);
   const cards = await loadJourneyCardsData(db, ids);
+  // 큐 계산과 카드 읽기 사이에 끝난 논문(done)은 뺀다 — 빈 카드를 세우지 않는다.
+  const items = cards.filter((c): c is RepairItem => c.stage !== "done");
   return {
-    // 큐 계산과 카드 읽기 사이에 끝난 논문(done)은 뺀다 — 빈 카드를 세우지 않는다.
-    items: cards.filter((c): c is RepairItem => c.stage !== "done"),
+    items,
+    leadMissing: lead != null && !items.some((it) => it.paper.id === lead),
     total: queue.remaining,
     absorbedNotices: queue.absorbedNotices,
     awaitingNotes: queue.awaitingNotes.length,

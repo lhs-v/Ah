@@ -16,7 +16,7 @@ import { CONTENT_MAX_W, FS, GAP, PAGE_PAD } from "@/app/home/home-scale";
 import AbsorbedNotices from "@/app/home/absorbed-notice";
 import InboxRail from "./inbox-rail";
 import InboxStage from "./inbox-stage";
-import { exitTarget, mutedLine, streamHref } from "./stage-parts";
+import { LeadMissingLine, exitTarget, mutedLine, streamHref } from "./stage-parts";
 
 // /inbox = 사람이 판단해야 끝나는 일의 유일한 처리 화면(2026-10-04 "인박스 — 사람 판단 한곳" 스펙 §0 H1 · §3).
 // 왼쪽 레일(여섯 흐름 — loadInboxCounts 한 벌) + 오른쪽 무대(그 흐름의 카드 한 장). 서버는 수 + **고른 흐름 하나**의 데이터만 읽는다.
@@ -45,7 +45,8 @@ export default async function InboxPage(props: {
   if (stream === "repair") {
     // 수집 복구·메타 확인 — 옛 링크(?paper=·?expand=)가 가리킨 논문 카드를 맨 앞에. 흡수 알림은 카드 위(홈 정리 블록과 같은
     // 컴포넌트 — 제목 링크의 복귀처만 이 흐름), 상한·노트 대기는 아래 한 줄.
-    const deck = await loadRepairDeck(db, journeyParams.paper ?? journeyParams.expand);
+    const lead = journeyParams.paper ?? journeyParams.expand;
+    const deck = await loadRepairDeck(db, lead);
     const status = [
       deck.total > deck.items.length ? `앞 ${deck.items.length}편을 싣는다 — 처리하면 다음 편이 이어서 온다(전체 ${deck.total}편)` : null,
       deck.awaitingNotes > 0 ? `정리 노트를 기다리는 논문 ${deck.awaitingNotes}편 — 판단할 것 없음(노트가 나오면 개념·벤치마크 연결이 자동으로 붙는다)` : null,
@@ -53,7 +54,13 @@ export default async function InboxPage(props: {
     stage = (
       <InboxStage
         stream="repair" from={from} items={deck.items}
-        above={deck.absorbedNotices.length > 0 ? <AbsorbedNotices notices={deck.absorbedNotices} from={streamHref("repair", null)} /> : undefined}
+        above={lead && deck.leadMissing || deck.absorbedNotices.length > 0 ? (
+          <>
+            {/* 안전망: 가리킨 논문이 덱에 없으면(처리 중·끝남) 말없이 다른 카드를 세우지 않고 한 줄로 알린다. */}
+            {lead && deck.leadMissing && <LeadMissingLine paperId={lead} />}
+            {deck.absorbedNotices.length > 0 && <AbsorbedNotices notices={deck.absorbedNotices} from={streamHref("repair", null)} />}
+          </>
+        ) : undefined}
         below={status.length > 0 ? <>{status.map((s) => <p key={s} style={mutedLine}>{s}</p>)}</> : undefined}
       />
     );

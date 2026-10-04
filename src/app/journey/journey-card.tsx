@@ -32,6 +32,8 @@ export default function JourneyCard({
       : <MetaCard data={data} onDone={onDone} />;
 
   if (variant === "collapsed" && !open) {
+    // 처리 중 논문은 인박스 큐에 서지 않는다(src/journey/queue.ts) — 인박스 링크는 그 논문이 없는 덱에 떨어지므로 내지 않는다.
+    const inInbox = !(data.stage === "repair" && data.paper.status === "processing");
     return (
       <Card>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -42,9 +44,11 @@ export default function JourneyCard({
           <button type="button" onClick={() => setOpen(true)} style={{ fontSize: 11, color: "var(--link)", background: "none", border: "none", cursor: "pointer" }}>
             펼치기
           </button>
-          <Link href={withFrom(`/inbox?paper=${encodeURIComponent(data.paper.id)}`, from)} style={{ fontSize: 11, color: "var(--muted)" }}>
-            인박스에서 →
-          </Link>
+          {inInbox && (
+            <Link href={withFrom(`/inbox?paper=${encodeURIComponent(data.paper.id)}`, from)} style={{ fontSize: 11, color: "var(--muted)" }}>
+              인박스에서 →
+            </Link>
+          )}
         </div>
       </Card>
     );
