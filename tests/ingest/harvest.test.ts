@@ -83,8 +83,8 @@ describe("harvestPaper — S2가 참고문헌 0건이면 기존 행을 지우지
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ title: "Tech report", s2Id: "s2-report" }).returning();
     await db.insert(paperReferences).values([
-      { paperId: p.id, title: "Ref from PDF 1", source: "pdf" as const },
-      { paperId: p.id, title: "Ref from PDF 2", source: "pdf" as const },
+      { paperId: p.id, citedTitle: "Ref from PDF 1", source: "pdf" as const },
+      { paperId: p.id, citedTitle: "Ref from PDF 2", source: "pdf" as const },
     ]);
     await harvestPaper(db, mockDeps({ references: vi.fn(async () => []) }), p.id);
     const refs = await db.select().from(paperReferences).where(eq(paperReferences.paperId, p.id));
@@ -96,7 +96,7 @@ describe("harvestPaper — S2가 참고문헌 0건이면 기존 행을 지우지
   it("S2가 1건 이상 주면 전량 교체(PDF분 포함)", async () => {
     const db = await createTestDb();
     const [p] = await db.insert(papers).values({ title: "Now indexed", s2Id: "s2-now" }).returning();
-    await db.insert(paperReferences).values({ paperId: p.id, title: "Ref from PDF", source: "pdf" as const });
+    await db.insert(paperReferences).values({ paperId: p.id, citedTitle: "Ref from PDF", source: "pdf" as const });
     await harvestPaper(db, mockDeps(), p.id);
     const refs = await db.select().from(paperReferences).where(eq(paperReferences.paperId, p.id));
     expect(refs).toHaveLength(REFS.length);
