@@ -8,13 +8,13 @@
  *   · 실패 중 = job_policy 행 한 질의 + 켜진 잡마다 "최근 종결 회차" limit 1 질의 + 실패한 잡마다 "마지막 성공" limit 1 질의
  *     (둘 다 job_runs_job_started_idx (job, started_at)의 역방향 스캔으로 한 행만 읽는다. DISTINCT ON (job)으로 한 질의에
  *     묶으면 job 오름·started_at 내림이라 인덱스 방향이 섞여, 켜진 잡의 종결 행 전부 — 하루 수백 행씩 쌓인다 — 를 읽어
- *     정렬한다. 홈 요청마다 도는 로더라 잡별 limit 1이 싸다: 켜진 잡 최대 14개 × 약 1ms)
+ *     정렬한다. 홈 요청마다 도는 로더라 잡별 limit 1이 싸다: 켜진 잡 수(JOB_IDS 이하) × 약 1ms)
  *     질의는 순차다 — 병렬(Promise.all)로 돌리면 한 요청이 웹 풀 연결을 여럿 잡는다(저장소의 "웹 풀을 아끼려고 직렬로 읽는다" 관례).
  *   · 수집 실패 = ingest_jobs failed의 논문 수 한 질의
  *   · 한도 정지 = llm_policy 직접 select(행이 없으면 정지도 없다)
  *   · 수확 지연 = 실패 중 섹션이 읽은 job_policy 행 재사용 + coverage.ts loadCoverage(잡 넷 — 잡마다 집계 1~2개, github·authors는
  *     대상 함수가 목록을 먼저 읽는다). coverage는 5분 캐시(COVERAGE_CACHE_TTL_MS — /status/jobs와 한 칸)라 대개 질의 0이다
- * 질의 수: 정상(실패한 잡 없음) = 2(데몬) + 1(job_policy) + 켜진 잡 수(최대 14) + 1(수집) + 1(한도) + 수확 지연분. 실패한 잡이 f개면 + f.
+ * 질의 수: 정상(실패한 잡 없음) = 2(데몬) + 1(job_policy) + 켜진 잡 수(JOB_IDS 이하) + 1(수집) + 1(한도) + 수확 지연분. 실패한 잡이 f개면 + f.
  *
  * 섹션 격리: 여섯 섹션(데몬·실패 중·수집 실패·틱 지연·한도 정지·수확 지연)은 각자 try/catch다. 하나가 던져도 그 섹션만 console.warn
  * 한 줄 남기고 건너뛴다 — 경보가 조용히 꺼지는 것이 가장 나쁜 실패라, 전부 아니면 전무로 두지 않는다.

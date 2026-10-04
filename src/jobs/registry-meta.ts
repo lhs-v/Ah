@@ -117,10 +117,11 @@ export const JOB_META: Record<JobId, JobMeta> = {
     id: "verify.venue", group: "llm", mode: "batch", label: "출처 검증", unit: "논문",
     describe: {
       what: "출처(학회·저널)가 정본에 연결되지 않은 논문을 한 편씩 웹 검색으로 확인해 어디에 실렸는지(기존 출처 또는 새 출처·게재 연도)를 정하고, 근거 URL이 실제로 열리면 출처를 붙인다. 아직 어디에도 실리지 않았거나 못 정한 논문은 그 답만 남긴다.",
-      when: "출처 미연결 후보 중 아직 안 본 논문이 먼저, 그다음 출처가 없는 논문 중 안 봤거나 본 지 90일 지난 논문(자동 시도 3회 미만, 사람이 되돌린 논문 제외)이 있을 때, 조용한 시간 창 안에서 시간당 상한까지. 끄면 출처 미연결 후보 전부가 인박스 출처 확정으로 간다.",
+      when: "출처 미연결 후보 중 아직 안 본 논문이 먼저, 그다음 출처가 없는 논문 중 안 봤거나 본 지 90일 지난 논문(자동 시도 3회 미만, 사람이 되돌린 논문 제외)이 있을 때, 조용한 시간 창 안에서 시간당 상한까지. 한 편에 웹 검색을 여러 번 하는 무거운 호출이라 기본 상한을 다른 검증 잡보다 낮게 둔다. 끄면 출처 미연결 후보 전부가 인박스 출처 확정으로 간다.",
       why: "출처 확정은 정답이 있는 사실 확인이라 기계가 먼저 정하고 못 정한 것만 사람이 본다. 사람의 지정과 학회 수확이 LLM의 지정을 이기고, 인박스의 LLM 지정 목록에서 되돌린 논문은 다시 묻지 않고 사람 대기로 간다.",
     },
-    defaults: { enabled: true, perHour: 5 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
+    // perHour 2 — 논문 한 편이 웹 검색 여러 턴이라 묶음 1호출인 인용 검증(5)보다 무겁다(2026-10-04 최종 리뷰).
+    defaults: { enabled: true, perHour: 2 }, usesProvider: true, usesWindow: true, cheapBacklog: true,
   },
   // 출처: src/curate/run.ts 머리주석(묶음당 호출 ≤3) · src/curate/candidates.ts(fresh·single·pairs) · schedule.ts 구 간격 표(curate 7일)
   curate: {

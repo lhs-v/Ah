@@ -50,7 +50,7 @@ describe("JOB_META 전수", () => {
       note: { enabled: true, perHour: 20 }, suggest: { enabled: true, perHour: 20 }, enrich: { enabled: true, perHour: 10 },
       "verify.benchmark": { enabled: true, perHour: 5 }, "verify.author": { enabled: true, perHour: 5 },
       "verify.institution": { enabled: true, perHour: 5 }, "verify.citation": { enabled: true, perHour: 5 },
-      "verify.venue": { enabled: true, perHour: 5 },
+      "verify.venue": { enabled: true, perHour: 2 }, // 웹 검색 여러 턴 — 인용 검증(묶음 1호출)보다 무겁다(2026-10-04 최종 리뷰)
       curate: { enabled: true, intervalDays: 7 },
       cwc: { enabled: true, intervalDays: 1 }, github: { enabled: true, intervalDays: 1 },
       conferences: { enabled: true, intervalDays: 14 }, s2: { enabled: true, intervalDays: 1 },
