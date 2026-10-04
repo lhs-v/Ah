@@ -137,7 +137,8 @@ export async function applyVenue(
       (before.venueNote ?? null) !== (input.note ?? null);
     if (changed) {
       const [v] = await db.select({ shortName: venues.shortName }).from(venues).where(eq(venues.id, input.venueId));
-      const label = [v?.shortName ?? "게재처", input.year ?? null, input.note ?? null].filter(Boolean).join(" ");
+      // 대체 라벨은 화면에 보이는 소식 제목이라 용어 "출처" 한 낱말(감사 B5 A98).
+      const label = [v?.shortName ?? "출처", input.year ?? null, input.note ?? null].filter(Boolean).join(" ");
       await emitPaperEvent(db, {
         paperId,
         kind: "venue_change",

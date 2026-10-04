@@ -16,7 +16,9 @@
  *                                2 PDF 올리기. 본문 유무와 무관(fetch_pdf 실패도 재시도가 된다).
  *     메타 미해소 ∧ 본문 있음      1 다시 시도(local — 입력칸의 arXiv ID로, 비었으면 제목 재검색 POST retry를 decide()로) · 2 PDF 올리기.
  *     본문 없음 ∧ 실패 아님        1 PDF 올리기뿐(재해소로는 본문이 생기지 않는다 — retry는 실패 잡이 없어 404).
- *     처리 중(processing ∧ 본문 없음) 행동 없음 — 기계가 돌리는 중(다시 시도 직후 등). 근거가 "처리 중 — 끝나면 사라진다".
+ *     처리 중(processing ∧ 본문 없음) 행동 없음 — 기계가 돌리는 중. 근거가 "처리 중 — 끝나면 사라진다". 큐가 processing을
+ *                                세우지 않으므로(src/journey/queue.ts) 인박스 덱에서는 도달하지 않는다 — 직접 링크로 들어온 경우의
+ *                                방어선으로 둔다(여정 RepairCard — 논문 페이지 — 의 같은 갈래는 실제로 쓰인다).
  *     PDF 올리기 = local(파일 선택 열기) → 고른 파일이 POST /api/papers/[id]/attach를 decide()로. 전부 되돌릴 수 없음.
  *   local 행동은 전부 계약 registerLocal로 — Evidence가 입력칸·파일 선택 ref와 입력값에 닿는 처리기를 등록한다.
  *
@@ -180,7 +182,9 @@ function actions(it: RepairItem): StageAction[] {
     ];
   }
   const mode = repairMode(it.paper);
-  if (mode === "processing") return []; // 기계가 돌리는 중 — 행동 없음(근거가 "처리 중 — 끝나면 사라진다"를 적는다)
+  // 기계가 돌리는 중 — 행동 없음(근거가 "처리 중 — 끝나면 사라진다"를 적는다). 큐가 processing을 세우지 않는다
+  // (src/journey/queue.ts) — 직접 링크로 들어온 경우의 방어.
+  if (mode === "processing") return [];
   if (mode === "upload_only") return [pickFile];
   if (mode === "rerun_failed") {
     return [
