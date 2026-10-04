@@ -22,7 +22,7 @@ vi.mock("@/ingest/harvest", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/ingest/harvest")>();
   return {
     ...actual,
-    harvestBatch: vi.fn(async () => ({ done: 0, skipped: 0, failed: [], remaining: 0 })),
+    harvestBatch: vi.fn(async () => ({ done: 0, skipped: 0, missing: 0, failed: [], remaining: 0, refsSkipped: 0, receptionSkipped: 0 })),
     harvestAuthorProfiles: vi.fn(async () => 0),
   };
 });

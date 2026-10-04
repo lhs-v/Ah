@@ -104,6 +104,84 @@ describe("harvestPaper — S2가 참고문헌 0건이면 기존 행을 지우지
   });
 });
 
+describe("harvestPaper — 답이 바뀔 수 없으면 참고문헌·인용 맥락을 다시 받지 않는다(10-04)", () => {
+  /** 한 번 완주시킨 논문(META 기준 referenceCount 40·citationCount 120000 · S2분 참고문헌 2 · 맥락 1). */
+  async function harvestedOnce() {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers).values({ title: "T", s2Id: "s2-seed" }).returning();
+    const first = await harvestPaper(db, mockDeps(), p.id);
+    expect(first).toEqual({ outcome: "done", refsSkipped: false, receptionSkipped: false }); // 지난 값 없음 → 둘 다 요청
+    return { db, p };
+  }
+
+  it("두 수가 지난번과 같고 행이 이미 있으면 계량 1요청만 — 행은 그대로, 시각은 갱신", async () => {
+    const { db, p } = await harvestedOnce();
+    const [before] = await db.select().from(papers).where(eq(papers.id, p.id));
+    const deps = mockDeps();
+    expect(await harvestPaper(db, deps, p.id)).toEqual({ outcome: "done", refsSkipped: true, receptionSkipped: true });
+    expect(deps.paper).toHaveBeenCalledTimes(1);
+    expect(deps.references).not.toHaveBeenCalled();
+    expect(deps.reception).not.toHaveBeenCalled();
+    expect(await db.select().from(paperReferences).where(eq(paperReferences.paperId, p.id))).toHaveLength(REFS.length);
+    expect(await db.select().from(paperReception).where(eq(paperReception.paperId, p.id))).toHaveLength(1);
+    const [after] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect(after.s2FetchedAt!.getTime()).toBeGreaterThanOrEqual(before.s2FetchedAt!.getTime());
+  });
+
+  it("참고문헌 수만 달라지면 참고문헌만, 피인용 수만 달라지면 인용 맥락만 다시 받는다", async () => {
+    const { db, p } = await harvestedOnce();
+    const refsChanged = mockDeps({ paper: vi.fn(async () => ({ ...META, referenceCount: 41 })) });
+    expect(await harvestPaper(db, refsChanged, p.id)).toEqual({ outcome: "done", refsSkipped: false, receptionSkipped: true });
+    expect(refsChanged.references).toHaveBeenCalledTimes(1);
+    expect(refsChanged.reception).not.toHaveBeenCalled();
+
+    const citesChanged = mockDeps({ paper: vi.fn(async () => ({ ...META, referenceCount: 41, citationCount: 120_001 })) });
+    expect(await harvestPaper(db, citesChanged, p.id)).toEqual({ outcome: "done", refsSkipped: true, receptionSkipped: false });
+    expect(citesChanged.references).not.toHaveBeenCalled();
+    expect(citesChanged.reception).toHaveBeenCalledTimes(1);
+  });
+
+  it("수가 같아도 S2분 참고문헌 행이 없으면(PDF 폴백분만) · 맥락 행이 없으면 요청한다 — S2가 나중에 색인했을 수 있다", async () => {
+    const db = await createTestDb();
+    const [p] = await db.insert(papers)
+      .values({ title: "Tech report", s2Id: "s2-report", referenceCount: 40, citationCount: 120000 }).returning();
+    await db.insert(paperReferences).values({ paperId: p.id, citedTitle: "Ref from PDF", source: "pdf" as const });
+    const deps = mockDeps({ references: vi.fn(async () => []), reception: vi.fn(async () => []) });
+    expect(await harvestPaper(db, deps, p.id)).toEqual({ outcome: "done", refsSkipped: false, receptionSkipped: false });
+    expect(deps.references).toHaveBeenCalledTimes(1);
+    expect(deps.reception).toHaveBeenCalledTimes(1);
+    // S2 0건 응답 — PDF분 보존 규약은 그대로.
+    expect((await db.select().from(paperReferences).where(eq(paperReferences.paperId, p.id))).map((r) => r.source)).toEqual(["pdf"]);
+  });
+
+  it("바뀐 수를 보고 보낸 요청이 실패하면 그 수를 쓰지 않는다 — 다음 회차가 '지난번과 같다'로 건너뛰지 않고 다시 받는다", async () => {
+    const { db, p } = await harvestedOnce();
+    const changed = { ...META, referenceCount: 41, citationCount: 120_001 };
+    // ① 참고문헌 요청 실패 — 두 수 모두 지난 값 그대로.
+    const refsFail = mockDeps({ paper: vi.fn(async () => changed), references: vi.fn(async () => { throw new Error("Semantic Scholar 503: busy"); }) });
+    await expect(harvestPaper(db, refsFail, p.id)).rejects.toThrow("503");
+    let [row] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect([row.referenceCount, row.citationCount]).toEqual([40, 120000]);
+    // ② 인용 맥락 요청 실패 — 참고문헌은 받았으니 그 수는 쓰고, 피인용 수는 지난 값 그대로.
+    const recFail = mockDeps({ paper: vi.fn(async () => changed), reception: vi.fn(async () => { throw new Error("Semantic Scholar 503: busy"); }) });
+    await expect(harvestPaper(db, recFail, p.id)).rejects.toThrow("503");
+    [row] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect([row.referenceCount, row.citationCount]).toEqual([41, 120000]);
+    // ③ 다음 회차 — 참고문헌은 건너뛰고(이미 받았다) 인용 맥락은 다시 받는다.
+    const retry = mockDeps({ paper: vi.fn(async () => changed) });
+    expect(await harvestPaper(db, retry, p.id)).toEqual({ outcome: "done", refsSkipped: true, receptionSkipped: false });
+    [row] = await db.select().from(papers).where(eq(papers.id, p.id));
+    expect([row.referenceCount, row.citationCount]).toEqual([41, 120_001]);
+  });
+
+  it("harvestBatch 리포트에 건너뛴 수가 실린다", async () => {
+    const { db } = await harvestedOnce();
+    await db.insert(papers).values({ title: "새 논문", s2Id: "s2-new" });
+    const report = await harvestBatch(db, mockDeps({ paper: vi.fn(async (s2Id: string) => ({ ...META, s2Id })) }), 10);
+    expect([report.done, report.refsSkipped, report.receptionSkipped]).toEqual([2, 1, 1]);
+  });
+});
+
 describe("harvestPaper — 씨앗 논문 전량 재수확 (§2.5)", () => {
   it("계량·저자·refs·reception을 갱신한다", async () => {
     const db = await createTestDb();

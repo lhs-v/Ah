@@ -50,7 +50,7 @@ type Loose<T> = { [K in keyof T]?: unknown };
 type AbortedRunSummary = typeof ABORTED_RUN_SUMMARY;
 
 // ── 생산자 타입이 없는 새 counters 키(R36) — 이름은 Task 5 runners/harvest.ts의 counters 리터럴 그대로 ──
-/** s2 회차: 새 행 = { filled, done, skipped, missing(10-04~), failed, remaining, retries(10-04~) } · 0051 이전 구 주간 s2 스텝 행 = 리포트 + s2Filled. */
+/** s2 회차: 새 행 = { filled, done, skipped, missing(10-04~), failed, remaining, retries(10-04~), refsSkipped·receptionSkipped(10-04~) } · 0051 이전 구 주간 s2 스텝 행 = 리포트 + s2Filled. */
 type S2Counters = HarvestReport & { filled: number; s2Filled: number; retries: number };
 /** authors 회차: 새 행 = { updated, failed, retries(10-04~) } · 0051 이전 행 = 숫자 원반환 {value}(은퇴한 구 잡 래퍼가 감싼 형상). */
 type AuthorsCounters = ValueRunSummary & { updated: number; failed: number; retries: number };
@@ -106,8 +106,10 @@ const CWC: Vocab<CwcHarvestReport> = [["done", "수확"], ["failed", "실패"], 
 /** s2 회차 = 폴백 논문 S2 채움 → 재수확(Task 5 runners/harvest.ts). filled·s2Filled는 한 행에 같이 오지 않는다.
  *  missing = S2가 모른다고 확정한 논문(10-04 — 시도 시각만 찍고 건너뜀). 과거 행엔 키가 없어 줄이 안 바뀐다. skipped(식별자
  *  방어 칸 — 예전엔 s2Id 없는 논문)는 싣지 않는다(종전 그대로).
- *  retries = S2 요청 층이 물러났다 다시 두드린 수(10-04 — semantic-scholar.ts s2RetryCount). 0이면 줄에 안 나온다. */
-const S2: Vocab<S2Counters> = [
+ *  retries = S2 요청 층이 물러났다 다시 두드린 수(10-04 — semantic-scholar.ts s2RetryCount). 0이면 줄에 안 나온다.
+ *  refsSkipped·receptionSkipped(10-04 — 참고문헌·인용 맥락 요청을 변경이 없어 안 보낸 수)도 싣지 않는다: 수확은 "수확 N"에 이미
+ *  세였고, 이 둘은 아낀 요청의 관측값이라 counters에만 남긴다. */
+const S2:Vocab<S2Counters> = [
   ["done", "수확"], ["filled", "폴백 채움"], ["s2Filled", "폴백 채움"], ["missing", "S2에 없음"], ["failed", "실패"], ["remaining", "남음"],
   ["retries", "재시도"],
 ];

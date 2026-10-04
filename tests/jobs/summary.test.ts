@@ -147,7 +147,7 @@ describe("summarizeRun — 잡별 라벨 표", () => {
     // 과거 행 — weekly-steps가 리포트를 그대로 남겼다(failed·errors는 배열, s2 채움은 s2Filled)
     const cwc: CwcHarvestReport = { done: 5, skipped: 0, failed: [{ id: "p1", error: "x" }], remaining: 2 };
     expect(summarizeRun("cwc", cwc, 0)).toBe("수확 5 · 실패 1 · 남음 2");
-    const s2: Omit<HarvestReport, "missing"> & { s2Filled: number } = { done: 3, skipped: 1, failed: [], remaining: 0, s2Filled: 2 };
+    const s2: Omit<HarvestReport, "missing" | "refsSkipped" | "receptionSkipped"> & { s2Filled: number } = { done: 3, skipped: 1, failed: [], remaining: 0, s2Filled: 2 };
     expect(summarizeRun("s2", s2, 0)).toBe("수확 3 · 폴백 채움 2");
     const conf: ConfReport = { conferences: 2, scanned: [], deferred: 0, matched: 5, labeled: 4, errors: ["timeout"] };
     expect(summarizeRun("conferences", conf, 0)).toBe("라벨 4 · 매칭 5 · 스캔 오류 1");
@@ -161,6 +161,8 @@ describe("summarizeRun — 잡별 라벨 표", () => {
     expect(summarizeRun("s2", { filled: 0, done: 3, skipped: 0, missing: 0, failed: 1, remaining: 2, retries: 4 }, 3))
       .toBe("수확 3 · 실패 1 · 남음 2 · 재시도 4");
     expect(summarizeRun("s2", { filled: 0, done: 3, skipped: 0, missing: 0, failed: 0, remaining: 0, retries: 0 }, 3)).toBe("수확 3");
+    // 변경이 없어 안 보낸 요청 수(10-04 refsSkipped·receptionSkipped)는 counters에만 남고 줄에는 안 나온다.
+    expect(summarizeRun("s2", { filled: 0, done: 3, skipped: 0, missing: 0, failed: 0, remaining: 0, retries: 0, refsSkipped: 3, receptionSkipped: 2 }, 3)).toBe("수확 3");
     expect(summarizeRun("authors", { value: 12 } satisfies ValueRunSummary, 0)).toBe("프로필 12");
   });
 

@@ -41,7 +41,7 @@ function fns(over: Partial<HarvestFns> = {}): HarvestFns {
     conferences: vi.fn(async () => ({ conferences: 4, scanned: ["iclr-2026"], deferred: 0, matched: 7, labeled: 5, errors: [] })),
     s2FillDeps: { byArxivId: vi.fn(async () => null), paceMs: 0 },
     s2Fill: vi.fn(async () => 2),
-    s2Batch: vi.fn(async () => ({ done: 8, skipped: 0, missing: 1, failed: [], remaining: 0 })),
+    s2Batch: vi.fn(async () => ({ done: 8, skipped: 0, missing: 1, failed: [], remaining: 0, refsSkipped: 5, receptionSkipped: 3 })),
     seedAliases: vi.fn(async () => ({})),
     authorDeps: { details: vi.fn(async () => null), papers: vi.fn(async () => ({ items: [], truncated: false })) },
     authors: vi.fn(async () => 4),
@@ -65,7 +65,7 @@ describe("harvest runRound — 전부 성공이면 ok", () => {
       status: "ok", unitCount: 1,
       counters: { conferences: 4, scanned: 1, deferred: 0, matched: 7, labeled: 5, errors: 0 },
     });
-    expect(await r.s2.runRound(ctx)).toEqual({ status: "ok", unitCount: 10, counters: { filled: 2, done: 8, skipped: 0, missing: 1, failed: 0, remaining: 0, retries: 0 } });
+    expect(await r.s2.runRound(ctx)).toEqual({ status: "ok", unitCount: 10, counters: { filled: 2, done: 8, skipped: 0, missing: 1, failed: 0, remaining: 0, retries: 0, refsSkipped: 5, receptionSkipped: 3 } });
     expect(await r.authors.runRound(ctx)).toEqual({ status: "ok", unitCount: 4, counters: { updated: 4, failed: 0, retries: 0 } });
     expect(await r.rebuild.runRound(ctx)).toEqual({
       status: "ok", unitCount: 1,
@@ -91,7 +91,7 @@ describe("harvest runRound — 전부 성공이면 ok", () => {
     const s2Retries = { reset: vi.fn(() => { n = 0; }), count: vi.fn(() => n) };
     const f = fns({
       s2Retries,
-      s2Batch: vi.fn(async () => { n += 3; return { done: 8, skipped: 0, missing: 0, failed: [], remaining: 0 }; }),
+      s2Batch: vi.fn(async () => { n += 3; return { done: 8, skipped: 0, missing: 0, failed: [], remaining: 0, refsSkipped: 0, receptionSkipped: 0 }; }),
       authors: vi.fn(async () => { n += 2; return 4; }),
     });
     const r = createHarvestRunners(f);
@@ -117,7 +117,7 @@ describe("harvest runRound — 전부 성공이면 ok", () => {
 
 describe("harvest runRound — 부분 실패는 partial(일시적인 것만)", () => {
   it("s2 429 → partial + 사유", async () => {
-    const r = createHarvestRunners(fns({ s2Batch: vi.fn(async () => ({ done: 7, skipped: 0, missing: 0, failed: [{ id: "p1", error: "Error: Semantic Scholar 429: slow down" }], remaining: 0 })) }));
+    const r = createHarvestRunners(fns({ s2Batch: vi.fn(async () => ({ done: 7, skipped: 0, missing: 0, failed: [{ id: "p1", error: "Error: Semantic Scholar 429: slow down" }], remaining: 0, refsSkipped: 0, receptionSkipped: 0 })) }));
     const out = await r.s2.runRound(ctxOf(NODB));
     expect(out.status).toBe("partial");
     expect(out.error).toContain("일시 실패 1건");
@@ -125,7 +125,7 @@ describe("harvest runRound — 부분 실패는 partial(일시적인 것만)", (
     expect(out.counters.failed).toBe(1);
   });
   it("s2 결정적 실패(no s2Id)는 ok — 매 틱 같은 실패로 외부 API를 두드리지 않는다", async () => {
-    const r = createHarvestRunners(fns({ s2Batch: vi.fn(async () => ({ done: 7, skipped: 0, missing: 0, failed: [{ id: "p1", error: "Error: no s2Id" }], remaining: 0 })) }));
+    const r = createHarvestRunners(fns({ s2Batch: vi.fn(async () => ({ done: 7, skipped: 0, missing: 0, failed: [{ id: "p1", error: "Error: no s2Id" }], remaining: 0, refsSkipped: 0, receptionSkipped: 0 })) }));
     const out = await r.s2.runRound(ctxOf(NODB));
     expect([out.status, out.counters.failed, out.error]).toEqual(["ok", 1, undefined]);
   });

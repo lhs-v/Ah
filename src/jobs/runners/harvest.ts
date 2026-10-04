@@ -51,7 +51,7 @@ import type { HarvestJobId, JobCtx, JobRunners, RoundResult } from "@/jobs/runne
 // ─── 수확 deps 조립(구 주간 스텝 조립의 복사본 — 진입점에서 다시 조립하지 말 것, S-Task B1 규율) ───
 /** S2 호출 간격(ms) — s2Gate 1rps 위에 얹는 예의 간격(구 주간 값 그대로). */
 const S2_PACE_MS = 1100;
-/** S2 수확 3연쇄 fetch 조립. paceMs는 운영 노브라 진입점이 정한다(잡 1100 고정 · 수동 body.paceMs). */
+/** S2 수확 fetch 조립(편당 최대 3요청 — 참고문헌·인용 맥락은 바뀔 수 있을 때만: harvestPaper 머리 주석). paceMs는 운영 노브라 진입점이 정한다(잡 1100 고정 · 수동 body.paceMs). */
 export function s2HarvestDeps(paceMs: number): HarvestDeps {
   return { paper: s2ById, references: s2References, reception: s2CitationContexts, paceMs };
 }
@@ -248,9 +248,10 @@ export function createHarvestRunners(fns: HarvestFns = REAL_HARVEST_FNS): Harves
         await fns.seedAliases(db);
         // failed = 채움 단계에서 가로챈 실패 + 재수확 실패(키 표 R36은 그대로 — 두 단계의 합).
         const errors = [...fill.errors, ...r.failed.map((f) => f.error)];
+        // refsSkipped·receptionSkipped = 답이 바뀔 수 없어 안 보낸 요청 수(10-04 — harvestPaper 머리 주석). 요약 문장에는 안 싣는다(counters만).
         return settle(filled + r.done, {
           filled, done: r.done, skipped: r.skipped, missing: r.missing, failed: errors.length, remaining: r.remaining,
-          retries: fns.s2Retries.count(),
+          retries: fns.s2Retries.count(), refsSkipped: r.refsSkipped, receptionSkipped: r.receptionSkipped,
         }, errors);
       }),
     },

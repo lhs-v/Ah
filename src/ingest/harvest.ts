@@ -26,15 +26,27 @@ export type HarvestReport = {
   missing: number;
   failed: { id: string; error: string }[];
   remaining: number;
+  /** 수확을 마친 논문 중 참고문헌 요청을 건너뛴 수(10-04 — S2의 참고문헌 수가 지난번과 같고 S2분 행이 이미 있다). */
+  refsSkipped: number;
+  /** 수확을 마친 논문 중 인용 맥락 요청을 건너뛴 수(10-04 — 피인용 수가 지난번과 같고 맥락 행이 이미 있다). */
+  receptionSkipped: number;
 };
+/** 한 논문 수확의 결과 — outcome "done" = 완주 · "missing" = S2가 이 논문을 모른다고 확정(시도 시각만 찍고 건너뜀).
+ *  refsSkipped·receptionSkipped = 답이 바뀔 수 없어 그 요청을 보내지 않았다(missing이면 둘 다 false). */
+export type HarvestPaperResult = { outcome: "done" | "missing"; refsSkipped: boolean; receptionSkipped: boolean };
 const RECEPTION_LIMIT = 30;
 
-/** 한 논문의 S2 전량 재수확(§2.5) — 멱등(전량 교체·덮어쓰기).
+/** 한 논문의 S2 재수확(§2.5) — 멱등(전량 교체·덮어쓰기).
  * 피인용 연도 히스토그램은 07-14 제외(사용자) — 대형 논문에서 요청의 3/4를 차지하던
- * 페이지네이션 제거로 편당 3요청 고정. (citationYears 컬럼·스파크라인은 07-17 완전 철거.)
- * 반환: "done" = 3연쇄 완주 · "missing" = S2가 이 논문을 모른다고 확정(시도 시각만 찍고 건너뜀). */
-export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): Promise<"done" | "missing"> {
-  // S2 1rps — 논문 사이(paceMs)만으로는 내부 3연쇄가 순간 3rps(리뷰 Important)
+ * 페이지네이션 제거로 편당 최대 3요청(계량 → 참고문헌 전량 → 인용 맥락 30건). (citationYears 컬럼·스파크라인은 07-17 완전 철거.)
+ * 10-04부터 뒤 두 요청은 **답이 바뀔 수 있을 때만** 보낸다 — 첫 응답(계량)이 변경 감지의 재료다:
+ *  · 참고문헌: S2의 referenceCount가 지난번 값과 같고 이 논문에 S2분(source "s2") 참고문헌 행이 이미 있으면 건너뛴다(게재된 논문의
+ *    참고문헌 목록은 사실상 안 바뀐다). 지난 값이 없거나 S2분 행이 없으면(PDF 폴백분만 있는 논문 포함) 요청한다 — S2가 나중에 색인했을 수 있다.
+ *  · 인용 맥락: citationCount가 지난번 값과 같고 맥락 행이 이미 있으면 건너뛴다(새 인용이 없으면 맥락도 그대로다).
+ * 두 수(referenceCount·citationCount)는 변경 감지의 표지라 **그 데이터를 실제로 받은(또는 건너뛴) 뒤에만** 쓴다 — 앞에서 쓰면
+ * 뒤 요청이 실패한 회차 다음에 "지난번과 같다"로 읽혀 낡은 목록이 그대로 남는다. */
+export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): Promise<HarvestPaperResult> {
+  // S2 1rps — 논문 사이(paceMs)만으로는 내부 연쇄가 순간 3rps(리뷰 Important)
   const pace = () => deps.paceMs ? new Promise<void>((r) => setTimeout(r, deps.paceMs)) : Promise.resolve();
   const [p] = await db.select().from(papers).where(eq(papers.id, paperId));
   if (!p?.s2Id) throw new Error("no s2Id");
@@ -45,14 +57,13 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
     // 커버리지의 "가장 오래된 수확"을 붙잡는다. 다른 칸(계량·저자·refs)은 지난 값 그대로 둔다. 일시적 실패(429·5xx·네트워크)는
     // s2Get이 던지므로 여기 오지 않고 시각도 안 찍힌다.
     await db.update(papers).set({ s2FetchedAt: new Date() }).where(eq(papers.id, paperId));
-    return "missing";
+    return { outcome: "missing", refsSkipped: false, receptionSkipped: false };
   }
+  // citationCount·referenceCount는 여기서 쓰지 않는다(변경 감지 표지 — 머리 주석). 아래 각 단계가 끝난 자리에서 쓴다.
   await db
     .update(papers)
     .set({
-      citationCount: meta.citationCount,
       influentialCitationCount: meta.influentialCitationCount,
-      referenceCount: meta.referenceCount,
       fieldsOfStudy: meta.fieldsOfStudy,
       tldr: meta.tldr,
       doi: meta.doi,
@@ -69,8 +80,8 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
   const highWater = isCitationSurge(p.citationCount, meta.citationCount) ? await citationSurgeHighWater(db, paperId) : null;
   // 이전 값(p.citationCount)을 읽은 시각 — 직전 수확(s2FetchedAt), 수확 이력이 없으면 적재 때 처음 읽은 시각(createdAt).
   // 새 값의 시각은 이벤트 createdAt이다. 두 시각이 홈 카드의 "N일 사이(MM-DD~MM-DD)"가 된다(스포트라이트 스펙 §5 요소 8).
-  // 알려진 한계: 수확이 피인용 수는 갱신하고 뒤 단계에서 실패하면 s2FetchedAt이 갱신되지 않아, 다음 소식의 fromAt이 실제보다
-  // 이른 시각을 가리킬 수 있다(기간이 길게 나온다). 반대로 missing으로 찍힌 뒤(위 분기 — 시도 시각만) S2에 다시 나타나면
+  // 뒤 단계에서 실패한 회차는 피인용 수도 s2FetchedAt도 안 쓴다(둘 다 완주 뒤에만) — 다음 회차가 같은 이전 값·같은 시각에서 다시
+  // 비교하고, 이미 낸 소식은 고수위 게이트가 다시 내지 않는다. 알려진 한계: missing으로 찍힌 뒤(위 분기 — 시도 시각만) S2에 다시 나타나면
   // fromAt이 값을 읽은 시각이 아니라 마지막 시도 시각이라 기간이 짧게 말해진다.
   const fromAt = (p.s2FetchedAt ?? p.createdAt).toISOString();
   if (
@@ -117,28 +128,41 @@ export async function harvestPaper(db: Db, deps: HarvestDeps, paperId: string): 
       .values({ paperId, authorId: ids[i], position: i, affiliation: a.affiliation, affiliations: a.affiliations })
       .onConflictDoNothing();
   }
-  await pace();
-  const refs = await deps.references(p.s2Id);
-  // S2가 1건 이상 줄 때만 갈아 끼운다(인입 references 단계 — steps.ts — 와 같은 규약). S2가 참고문헌을 모르는 논문(기술 보고서·
-  // 모델 카드류)은 PDF 서지 파싱분(source "pdf")으로 채워져 있다 — 0건 응답에 지우면 그 논문의 참고문헌과 서재 내 인용이 통째로
-  // 사라진다(10-04 실측: 그런 논문 10편, 1편은 재수확에 지워졌다가 웹 서버 부팅 백필이 되살렸다).
-  if (refs.length > 0) {
+  // 참고문헌 — 수가 지난번과 같고 S2분 행이 이미 있으면 요청하지 않는다(머리 주석).
+  const refsSkipped = p.referenceCount != null && meta.referenceCount === p.referenceCount
+    && (await db.select({ id: paperReferences.id }).from(paperReferences)
+      .where(and(eq(paperReferences.paperId, paperId), eq(paperReferences.source, "s2"))).limit(1)).length > 0;
+  if (!refsSkipped) {
+    await pace();
+    const refs = await deps.references(p.s2Id);
+    // S2가 1건 이상 줄 때만 갈아 끼운다(인입 references 단계 — steps.ts — 와 같은 규약). S2가 참고문헌을 모르는 논문(기술 보고서·
+    // 모델 카드류)은 PDF 서지 파싱분(source "pdf")으로 채워져 있다 — 0건 응답에 지우면 그 논문의 참고문헌과 서재 내 인용이 통째로
+    // 사라진다(10-04 실측: 그런 논문 10편, 1편은 재수확에 지워졌다가 웹 서버 부팅 백필이 되살렸다).
+    if (refs.length > 0) {
+      await db.transaction(async (tx) => {
+        await tx.delete(paperReferences).where(eq(paperReferences.paperId, paperId));
+        await tx.insert(paperReferences).values(refs.map((r) => ({ ...r, paperId })));
+      });
+    }
+  }
+  await db.update(papers).set({ referenceCount: meta.referenceCount }).where(eq(papers.id, paperId));
+  // 인용 맥락 — 피인용 수가 지난번과 같고 맥락 행이 이미 있으면 요청하지 않는다(머리 주석).
+  const receptionSkipped = p.citationCount != null && meta.citationCount === p.citationCount
+    && (await db.select({ id: paperReception.id }).from(paperReception)
+      .where(eq(paperReception.paperId, paperId)).limit(1)).length > 0;
+  if (!receptionSkipped) {
+    await pace();
+    const rec = await deps.reception(p.s2Id, RECEPTION_LIMIT);
     await db.transaction(async (tx) => {
-      await tx.delete(paperReferences).where(eq(paperReferences.paperId, paperId));
-      await tx.insert(paperReferences).values(refs.map((r) => ({ ...r, paperId })));
+      await tx.delete(paperReception).where(eq(paperReception.paperId, paperId));
+      if (rec.length) await tx.insert(paperReception).values(rec.map((r) => ({ ...r, paperId })));
     });
   }
-  await pace();
-  const rec = await deps.reception(p.s2Id, RECEPTION_LIMIT);
-  await db.transaction(async (tx) => {
-    await tx.delete(paperReception).where(eq(paperReception.paperId, paperId));
-    if (rec.length) await tx.insert(paperReception).values(rec.map((r) => ({ ...r, paperId })));
-  });
-  // s2FetchedAt은 3연쇄(계량·저자·refs·reception) 전부 성공한 뒤에만 —
+  // s2FetchedAt은 연쇄(계량·저자·refs·reception) 전부 성공한 뒤에만 —
   // 중간 실패가 '완료'로 위장돼 재수확 순번에서 빠지는 결함 방지(리뷰 Critical).
-  // remaining(IS NULL)·재호출 수렴의 전제.
-  await db.update(papers).set({ s2FetchedAt: new Date() }).where(eq(papers.id, paperId));
-  return "done";
+  // remaining(IS NULL)·재호출 수렴의 전제. citationCount도 여기서(인용 맥락을 받았거나 건너뛴 뒤 — 변경 감지 표지).
+  await db.update(papers).set({ citationCount: meta.citationCount, s2FetchedAt: new Date() }).where(eq(papers.id, paperId));
+  return { outcome: "done", refsSkipped, receptionSkipped };
 }
 
 /** 저자 프로필 수확 deps — 두 진입점(수확 잡 authors·/api/harvest {authors:true})이 같은 조립
@@ -340,7 +364,7 @@ export async function harvestBatch(db: Db, deps: HarvestDeps, limit: number): Pr
     .where(isNotNull(papers.s2Id))
     .orderBy(dsql`${papers.s2FetchedAt} asc nulls first`)
     .limit(limit);
-  const report: HarvestReport = { done: 0, skipped: 0, missing: 0, failed: [], remaining: 0 };
+  const report: HarvestReport = { done: 0, skipped: 0, missing: 0, failed: [], remaining: 0, refsSkipped: 0, receptionSkipped: 0 };
   for (const t of targets) {
     // where가 걸러 평시 0 — where 회귀(무력화) 대비 이중 방어 + 빈 문자열 등 falsy 식별자
     // 방어(리포트 skipped 계약 유지). select 후 경합 소실은 여기 아닌 harvestPaper throw→failed로 간다.
@@ -350,8 +374,11 @@ export async function harvestBatch(db: Db, deps: HarvestDeps, limit: number): Pr
     }
     try {
       // S2가 모른다고 확정한 논문은 건너뜀(missing)으로 센다 — 수확한 것도, 다시 할 실패도 아니다.
-      if ((await harvestPaper(db, deps, t.id)) === "missing") report.missing++;
+      const r = await harvestPaper(db, deps, t.id);
+      if (r.outcome === "missing") report.missing++;
       else report.done++;
+      if (r.refsSkipped) report.refsSkipped++;
+      if (r.receptionSkipped) report.receptionSkipped++;
     } catch (e) {
       report.failed.push({ id: t.id, error: String(e).slice(0, 200) });
     }
