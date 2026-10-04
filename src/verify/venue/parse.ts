@@ -8,7 +8,7 @@
  *   · url: http(s) URL만. assigned는 **필수**(근거 없는 지정은 버린다 — null), 나머지는 있으면 싣고 형식이 틀리면 버린다(null 아님).
  *   · assigned: venueId가 목록 안이면 기존 출처(newVenue는 무시) — 대소문자를 가리지 않고 목록의 slug로 맞춘다. 목록 밖 venueId에
  *     newVenue도 없으면 null. newVenue는 약칭(비지 않음 · VENUE_SHORT_MAX자 이하)·종류(VenueKind 어휘 — 밖이면 null)·정식 이름(선택 —
- *     없으면 약칭). 약칭 끝에 4자리 연도가 붙어 있으면("NeurIPS 2023") 떼어 내고, year가 비어 있으면 그 연도를 year로 옮긴다(프롬프트가
+ *     없으면 약칭). 약칭 끝에 연도가 붙어 있으면("NeurIPS 2023"·"AAAI'24" — splitShortNameYear) 떼어 내고, year가 비어 있으면 그 연도를 year로 옮긴다(프롬프트가
  *     "약칭에 연도를 넣지 마라"를 말하지만 어기면 연도별 출처 행이 생긴다).
  *     year는 null/없음 또는 정수(숫자 문자열 "2023"도 받는다) VENUE_YEAR_MIN..(올해 + 1) — 범위 밖·숫자 아닌 값은 지정 전체를 버린다
  *     (연도가 틀린 지정은 믿을 수 없다).
@@ -62,11 +62,45 @@ function yearOf(v: unknown): number | null {
   return NaN;
 }
 
-/** 약칭 끝의 4자리 연도("NeurIPS 2023"·"ICML-2024"·"ICLR2025")를 떼어 낸다. 떼고 남는 것이 없으면 그대로. */
+/** 두 자리 연도의 세기 경계 — 이 값 이상이면 19YY, 아래면 20YY(VENUE_YEAR_MIN 1950과 맞춘다). */
+const TWO_DIGIT_CENTURY_PIVOT = 50;
+
+/**
+ * 약칭 끝의 연도를 떼어 낸다. 4자리("NeurIPS 2023"·"ICML-2024"·"ICLR2025")와 **구분자가 앞에 붙은** 2자리("AAAI'24"·"NeurIPS '23"·
+ * "ICML-24" — 20YY, TWO_DIGIT_CENTURY_PIVOT 이상이면 19YY). 2자리는 구분자(아포스트로피·공백·하이픈·밑줄)가 있어야 뗀다 — 붙어 쓴
+ * 숫자("S4"·"T5"류 이름의 꼬리)를 연도로 오독하지 않게. 떼고 남는 것이 없으면 그대로.
+ */
 export function splitShortNameYear(shortName: string): { shortName: string; year: number | null } {
-  const m = /^(.*?)[\s'’_-]*((?:19|20)\d{2})$/.exec(shortName.trim());
-  if (!m || m[1].trim() === "") return { shortName: shortName.trim(), year: null };
-  return { shortName: m[1].trim(), year: Number(m[2]) };
+  const s = shortName.trim();
+  const m4 = /^(.*?)[\s'’_-]*((?:19|20)\d{2})$/.exec(s);
+  if (m4 && m4[1].trim() !== "") return { shortName: m4[1].trim(), year: Number(m4[2]) };
+  const m2 = /^(.*?)(?:\s*['’]\s*|[\s_-]+)(\d{2})$/.exec(s);
+  if (m2 && m2[1].trim() !== "") {
+    const yy = Number(m2[2]);
+    return { shortName: m2[1].trim(), year: (yy >= TWO_DIGIT_CENTURY_PIVOT ? 1900 : 2000) + yy };
+  }
+  return { shortName: s, year: null };
+}
+
+/** 프리프린트 저장소의 머리 낱말(첫 낱말이 이것이면 저장소) — "CoRR abs/…"(DBLP가 arXiv 전용 논문에 붙이는 표기)·"SSRN Electronic Journal"·
+ *  "HAL"·"OSF Preprints"·"Preprints.org"·"Zenodo"·"OpenReview.net". */
+const REPOSITORY_HEAD_WORDS = new Set(["corr", "openreview", "ssrn", "hal", "zenodo", "osf", "preprints", "researchsquare"]);
+/** 낱말을 붙인 꼴의 접두(slug "researchsquare"·"openreviewnet" 등). */
+const REPOSITORY_PREFIXES = ["arxiv", "openreview", "ssrn", "researchsquare", "zenodo", "preprintsorg", "osfio", "osfpreprints"];
+
+/**
+ * 프리프린트 저장소인가(인박스 스펙 §7 verify.venue — 저장소는 출처가 아니다: 거기에만 있으면 게재처가 없다). 이름·약칭·slug 무엇이든
+ * 받고 대소문자·구두점을 무시한다(낱말 = 영숫자 덩어리). 저장소 = …rxiv로 끝나는 낱말(arXiv·bioRxiv·medRxiv·ChemRxiv·TechRxiv·PsyArXiv…) ·
+ * 첫 낱말이 CoRR·OpenReview·SSRN·HAL·Zenodo·OSF·Preprints·ResearchSquare · 붙여 쓴 꼴의 접두(REPOSITORY_PREFIXES). 첫 낱말만 보는
+ * 이유: "corr"·"hal"로 **시작하는** 다른 이름(Corrosion Science·Halifax …)을 저장소로 오독하지 않게.
+ */
+export function isRepositoryVenue(nameOrSlug: string): boolean {
+  const words = nameOrSlug.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w !== "");
+  if (words.length === 0) return false;
+  if (words.some((w) => w.endsWith("rxiv"))) return true;
+  if (REPOSITORY_HEAD_WORDS.has(words[0])) return true;
+  const compact = words.join("");
+  return REPOSITORY_PREFIXES.some((p) => compact.startsWith(p));
 }
 
 export function parseVenueVerdict(raw: string, ctx: ParseVenueVerdictCtx): VenueVerdict | null {

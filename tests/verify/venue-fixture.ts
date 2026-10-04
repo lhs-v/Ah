@@ -10,12 +10,13 @@ export async function seedVenuePaper(
   opts: {
     title?: string; venue?: string | null; createdAt?: Date; arxivId?: string | null;
     checkedAt?: Date | null; check?: VenueCheck | null; attempts?: number; mapStatus?: "active" | "pending_entry";
+    publicationDate?: string | null;
   } = {},
 ): Promise<string> {
   seq++;
   const [p] = await db.insert(papers).values({
     title: opts.title ?? `paper-${seq}`, venue: opts.venue === undefined ? "Proc. ICML" : opts.venue,
-    status: "ready", mapStatus: opts.mapStatus ?? "active", publicationDate: "2023-02-01", arxivId: opts.arxivId ?? null,
+    status: "ready", mapStatus: opts.mapStatus ?? "active", publicationDate: opts.publicationDate === undefined ? "2023-02-01" : opts.publicationDate, arxivId: opts.arxivId ?? null,
     venueCheckedAt: opts.checkedAt ?? null, venueCheck: opts.check ?? null, venueVerifyAttempts: opts.attempts ?? 0,
     ...(opts.createdAt ? { createdAt: opts.createdAt } : {}),
   }).returning({ id: papers.id });

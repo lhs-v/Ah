@@ -91,13 +91,55 @@ describe("applyVenueVerdict — assigned", () => {
     expect(await db.select().from(venues)).toHaveLength(1);
   });
 
-  it("쓸 수 없는 새 약칭(arXiv류·빈 slug·미게재 예약 키)은 못 정함으로 강등 — 출처 행을 만들지 않는다", async () => {
-    for (const shortName of ["arXiv", "한국어만", "None"]) {
+  it("쓸 수 없는 새 약칭(빈 slug·미게재 예약 키)은 못 정함으로 강등 — 출처 행을 만들지 않는다", async () => {
+    for (const shortName of ["한국어만", "None"]) {
       const id = await seedVenuePaper(db);
       const r = await applyVenueVerdict(db, target(id), assigned({ kind: "new", shortName, name: shortName, venueKind: "other" }), ok, NOW);
       expect(r, shortName).toMatchObject({ outcome: "venueUnsure", demoted: "새 출처 약칭을 쓸 수 없다" });
     }
     expect(await db.select().from(venues)).toEqual([]);
+  });
+
+  it("프리프린트 저장소를 새 출처로 내면(CoRR — DBLP의 arXiv 전용 표기 · arXiv · 이름만 저장소) 게재처 없음 — 출처 행을 만들지도 붙이지도 않는다 · URL을 기다리지 않는다", async () => {
+    const urls: string[] = [];
+    const deadSpy = { httpCheck: async (u: string) => { urls.push(u); return false; } };
+    for (const [shortName, name] of [["CoRR", "Computing Research Repository"], ["arXiv", "arXiv"], ["C.o.R.R", "x"], ["OR", "OpenReview.net"]]) {
+      const id = await seedVenuePaper(db, { attempts: 1 });
+      const r = await applyVenueVerdict(db, target(id), assigned({ kind: "new", shortName, name, venueKind: "other" }), deadSpy, NOW);
+      expect(r, shortName).toMatchObject({ outcome: "venueUnpublished", venueLabel: null, createdVenue: false, demoted: `저장소(${shortName})는 출처가 아니다` });
+      const p = await row(id);
+      expect(p, shortName).toMatchObject({ venueId: null, venueSource: null, venueVerifyAttempts: 0, venueCheckedAt: NOW });
+      expect(p.venueCheck, shortName).toEqual({
+        verdict: "unpublished", reason: `저장소(${shortName})는 출처가 아니다 — accepted 목록`, url: "https://icml.cc/p", venueText: "Proc. ICML",
+      });
+    }
+    expect(urls).toHaveLength(4); // 실측은 트랜잭션 밖에서 먼저 돈다 — 그래도 실패가 재시도로 가지 않는다(시도 0)
+    expect(await db.select().from(venues)).toEqual([]);
+  });
+
+  it("기존 목록에 있는 저장소 slug를 고르면(corr) 게재처 없음 — 그 출처를 붙이지 않는다", async () => {
+    await seedVenueRow(db, "CoRR", "other");
+    const id = await seedVenuePaper(db);
+    const r = await applyVenueVerdict(db, target(id), assigned({ kind: "existing", id: "corr" }), ok, NOW);
+    expect(r).toMatchObject({ outcome: "venueUnpublished", venueLabel: null, demoted: "저장소(CoRR)는 출처가 아니다" });
+    expect(await row(id)).toMatchObject({ venueId: null, venueSource: null, venueCheck: { verdict: "unpublished" } });
+    expect(await db.select().from(paperEvents)).toEqual([]);
+  });
+
+  it("연도 정합: 게재 연도가 논문 연도보다 2년 이상 이르면 못 정함 · 1년 이름·논문 연도 없음·게재 연도 없음은 그대로 지정", async () => {
+    await seedVenueRow(db, "ICML");
+    const early = await seedVenuePaper(db, { publicationDate: "2023-02-01" });
+    expect(await applyVenueVerdict(db, target(early), assigned({ kind: "existing", id: "icml" }, { year: 2021 }), ok, NOW))
+      .toMatchObject({ outcome: "venueUnsure", venueLabel: null, demoted: "게재 연도 2021가 논문 연도 2023보다 이르다" });
+    expect(await row(early)).toMatchObject({
+      venueId: null, venueCheck: { verdict: "unsure", reason: "게재 연도 2021가 논문 연도 2023보다 이르다 — accepted 목록" },
+    });
+    const oneYear = await seedVenuePaper(db, { publicationDate: "2023-02-01" });
+    expect((await applyVenueVerdict(db, target(oneYear), assigned({ kind: "existing", id: "icml" }, { year: 2022 }), ok, NOW)).outcome).toBe("venueAssigned");
+    const noPub = await seedVenuePaper(db, { publicationDate: null });
+    expect((await applyVenueVerdict(db, target(noPub), assigned({ kind: "existing", id: "icml" }, { year: 2001 }), ok, NOW)).outcome).toBe("venueAssigned");
+    const noYear = await seedVenuePaper(db, { publicationDate: "2023-02-01" });
+    expect((await applyVenueVerdict(db, target(noYear), assigned({ kind: "existing", id: "icml" }, { year: null }), ok, NOW)).outcome).toBe("venueAssigned");
   });
 });
 

@@ -1,7 +1,7 @@
 // 출처 verdict 파서(2026-10-04 인박스 스펙 §7 verify.venue) — 던지지 않고 빈손(null) 착지 · 기존 출처는 프롬프트에 실은 id만 ·
 // assigned는 근거 URL 필수 · 새 출처는 약칭·종류 어휘 · 연도 범위 · 비고는 선택.
 import { describe, it, expect } from "vitest";
-import { VENUE_REASON_MAX, parseVenueVerdict, splitShortNameYear } from "@/verify/venue/parse";
+import { VENUE_REASON_MAX, isRepositoryVenue, parseVenueVerdict, splitShortNameYear } from "@/verify/venue/parse";
 
 const ctx = { venueIds: ["icml", "neurips"], now: new Date("2026-10-04T00:00:00Z") };
 const j = (o: unknown) => JSON.stringify(o);
@@ -50,6 +50,30 @@ describe("parseVenueVerdict", () => {
     expect(parseVenueVerdict(nv("COLM2024", null), ctx)).toMatchObject({ venue: { shortName: "COLM" }, year: 2024 });
     expect(parseVenueVerdict(nv("2023", null), ctx)).toMatchObject({ venue: { shortName: "2023" }, year: null }); // 떼면 빈 약칭 — 그대로
     expect(splitShortNameYear("3DV")).toEqual({ shortName: "3DV", year: null });
+  });
+  it("약칭 끝의 두 자리 연도 — 구분자가 앞에 있을 때만 떼어 20YY(50 이상이면 19YY)로 · 붙여 쓴 숫자는 이름의 일부", () => {
+    expect(splitShortNameYear("AAAI'24")).toEqual({ shortName: "AAAI", year: 2024 });
+    expect(splitShortNameYear("NeurIPS '23")).toEqual({ shortName: "NeurIPS", year: 2023 });
+    expect(splitShortNameYear("ICML-24")).toEqual({ shortName: "ICML", year: 2024 });
+    expect(splitShortNameYear("SIGIR’99")).toEqual({ shortName: "SIGIR", year: 1999 });
+    expect(splitShortNameYear("S4")).toEqual({ shortName: "S4", year: null });
+    expect(splitShortNameYear("ICLR24")).toEqual({ shortName: "ICLR24", year: null });
+    expect(splitShortNameYear("'24")).toEqual({ shortName: "'24", year: null }); // 떼면 빈 약칭 — 그대로
+    // 파서 경로: 비어 있는 year로 옮긴다(year가 있으면 그쪽이 이긴다)
+    const nv = (shortName: string, year: number | null) =>
+      j({ ...base, venueId: null, newVenue: { shortName, name: shortName, kind: "conference" }, year });
+    expect(parseVenueVerdict(nv("AAAI'24", null), ctx)).toMatchObject({ venue: { shortName: "AAAI" }, year: 2024 });
+    expect(parseVenueVerdict(nv("ICML-24", 2023), ctx)).toMatchObject({ venue: { shortName: "ICML" }, year: 2023 });
+  });
+  it("isRepositoryVenue — 프리프린트 저장소(대소문자·구두점 무시 · 이름·약칭·slug 무엇이든) · 비슷하게 시작하는 다른 이름은 아니다", () => {
+    for (const s of [
+      "arXiv", "arxiv.org", "CoRR", "CoRR abs/2301.00001", "corr", "OpenReview.net", "openreviewnet", "SSRN Electronic Journal", "bioRxiv",
+      "medRxiv", "ChemRxiv", "TechRxiv", "PsyArXiv", "Research Square", "researchsquare", "Preprints.org", "HAL", "hal-01234567",
+      "Zenodo", "OSF Preprints", "osf.io",
+    ]) expect(isRepositoryVenue(s), s).toBe(true);
+    for (const s of ["ICML", "NeurIPS", "Corrosion Science", "Halifax Workshop", "TMLR", "한국어만", "", "Transactions on ML Research"]) {
+      expect(isRepositoryVenue(s), s).toBe(false);
+    }
   });
   it("사유는 앞뒤 공백을 걷고 300자로 자른다(S1)", () => {
     const r = parseVenueVerdict(j({ verdict: "unsure", reason: `  ${"가".repeat(400)}  ` }), ctx);
