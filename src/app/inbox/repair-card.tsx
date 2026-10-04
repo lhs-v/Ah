@@ -65,7 +65,8 @@ function confirmMeta(it: RepairItem): Promise<StageResult> {
   });
 }
 
-function retry(it: RepairItem, arxivId: string, override: boolean): Promise<StageResult> {
+/** retry POST → 결정 보고. local 처리기(다른 논문·다시 시도)가 부른다 — 테스트가 요청 배선을 핀하려고 내보낸다. */
+export function retry(it: RepairItem, arxivId: string, override: boolean): Promise<StageResult> {
   const how = arxivId ? `arXiv ${arxivId}로` : "제목으로";
   const what = override ? `다른 논문 — ${how} 다시 찾기` : `다시 시도(${how})`;
   return post(`/api/papers/${it.paper.id}/retry`, arxivId ? (override ? { arxivId, override: true } : { arxivId }) : {}, `${short(it.paper.title)} — ${what}`);

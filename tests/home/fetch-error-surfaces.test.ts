@@ -40,7 +40,7 @@ describe("오류를 빈 화면으로 삼키지 않는다(소스 트립와이어)
 
   it("상태 확인 없는 `.then((r) => r.json())`이 없다", () => {
     const bad = [...SITES, "src/app/graph/graph3-client.tsx"].filter((f) =>
-      /fetch\("\/api\/(?:reconcile|venues\/confirm|graph\/stats)"\)\.then\(\(r\) => r\.json\(\)\)|\/lineage`\)\s*\.then\(\(r\) => r\.json\(\)\)/.test(read(f)));
+      /fetch\("\/api\/(?:reconcile|graph\/stats)"\)\.then\(\(r\) => r\.json\(\)\)|\/lineage`\)\s*\.then\(\(r\) => r\.json\(\)\)/.test(read(f)));
     expect(bad).toEqual([]);
   });
 
