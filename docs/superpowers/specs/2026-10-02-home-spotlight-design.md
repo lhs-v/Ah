@@ -34,7 +34,7 @@
 
 ```
 데몬(잡 spotlight)                                   홈 요청
- collect ─ 수집기 13개(종류 16) ─┐                   read ─ active 카드 + 조절 + 방문(순차) → 만료·방문으로 풀린 카드 제외
+ collect ─ 수집기 14개(종류 17) ─┐                   read ─ active 카드 + 조절 + 방문(순차) → 만료·방문으로 풀린 카드 제외
  filter  ─ 보여 주면 안 되는 것 제거                   personalize ─ 신선도·본 횟수·내 조절·안 가본 곳
  score   ─ 기본 점수(요인별 값 저장)                   select ─ 대상별 최고점 1장 → 첫 장 최고점 + 가중 추첨(덱 = 목록)
  store   ─ spotlight_cards upsert·만료·오래된 행 삭제   record ─ 노출·클릭·조절·방문 (클라이언트 → API)
@@ -42,9 +42,9 @@
 
 | 파일 | 책임 | 순수 |
 |---|---|---|
-| `kinds.ts` | 종류 16종의 정본 표(`KIND_META`): 갈래·기본값·화면 낱말·자동 여부 + 종류별 예외(`halfLifeDays`·`seenRecoverDays`). 갈래 반감기·글리프·낱말, `SUBJECT_KINDS`·`CARD_STATUSES`·`SEEN_MIN_MS`(2초)·`visitKey`. **import 0**(클라이언트·`schema.ts`도 읽는다) | ○ |
+| `kinds.ts` | 종류 17종의 정본 표(`KIND_META`): 갈래·기본값·화면 낱말·자동 여부 + 종류별 예외(`halfLifeDays`·`seenRecoverDays`). 갈래 반감기·글리프·낱말, `SUBJECT_KINDS`·`CARD_STATUSES`·`SEEN_MIN_MS`(2초)·`visitKey`. **import 0**(클라이언트·`schema.ts`도 읽는다) | ○ |
 | `types.ts` | `PayloadOf`(종류별 재료) · `CardDraft`(수집기 출력) · `Card`(저장 행 + 요인) · `ScoredCard` · `CardView`(화면형) | ○ |
-| `collectors/*.ts` | 수집기 13개 — 종류 하나, 또는 한 질의를 나누는 종류 묶음 하나(`concept_ledger` = 병합·개명, `paper_events` = 급증·기록 갱신·출처/순위)가 `Collector { name, kinds, collect(ctx) }`. 파일은 갈래별(`library` 5 · `world` 2 · `discovery` 4 · `mine` 2) + `ctx.ts`(계약·주 앵커·되돌아볼 창·회차 메모 `internalCites`) + `index.ts`(목록 한 벌, 갈래 순) | DB 읽기 |
+| `collectors/*.ts` | 수집기 14개 — 종류 하나, 또는 한 질의를 나누는 종류 묶음 하나(`concept_ledger` = 병합·개명, `paper_events` = 급증·기록 갱신·출처/순위)가 `Collector { name, kinds, collect(ctx) }`. 파일은 갈래별(`library` 6 · `world` 2 · `discovery` 4 · `mine` 2) + `ctx.ts`(계약·주 앵커·되돌아볼 창·회차 메모 `internalCites`) + `index.ts`(목록 한 벌, 갈래 순) | DB 읽기 |
 | `filters.ts` | 사람이 한 변경(actor `user`)·목적지 없는 대상·같은 키 중복(최신 하나) 제거. 일괄 적재분·제안·되돌려진 변경은 원천 표를 읽어야 판정되므로 수집기가 거른다 | ○ |
 | `score.ts` | 기본 점수 요인(크기·드묾·거리·확인 가치)과 요청 시 요인(신선도·본 횟수·조절·안 가본 곳), `halfLifeOf`·`seenRecoverDaysOf`·`isExpired`·`nextPref` | ○ |
 | `select.ts` | `buildDeck(cards, rng, max = DECK_MAX)` · 장당 시간 `dwellMs(units)` · `byScore`(덱 첫 장과 `/spotlight` 순서의 동점 규칙 한 벌). 목록은 따로 고르지 않는다(SP9) | ○ |
@@ -65,7 +65,7 @@
 | 칸 | 내용 |
 |---|---|
 | `id` uuid pk · `key` text unique | 키 = `종류:대상:판별자`(같은 일은 같은 키 — 다시 돌아도 중복 없음) |
-| `kind` text · `family` text | 종류 16종 · 갈래 4종(text enum) |
+| `kind` text · `family` text | 종류 17종 · 갈래 4종(text enum — 종류를 더해도 마이그레이션 없음) |
 | `subject_kind` text · `subject_id` uuid null | paper·method·task·author·institution·external(서재 밖 논문). `benchmark`는 같은 enum이지만 방문 기록(`entity_visits`) 전용 — 수집기는 benchmark 카드를 만들지 않는다 |
 | `payload` jsonb · `href` text | 문장 재료 · 목적지(`?from` 없음 — 화면이 붙인다) |
 | `anchor_key` text null | 앵커 id 또는 `residual` — 색 막대·메타 줄 |
@@ -84,7 +84,7 @@
 ### 잡 `spotlight`
 
 - 레지스트리 14번째(그룹 수확, 모드 `batch` + 회차 `runRound` — 주기 잡은 하루 단위 주기라 "다음 판정에 돈다"가 안 된다. 기본 시간당 12, 공급자·조용한 시간 창 미사용, `cheapBacklog`).
-- `hasWork` = 성공 회차가 없다 ∨ 마지막 성공 회차의 **시작 시각**에서 24시간이 지났다 ∨ 그 시작 뒤 원천 표 여섯에 **카드를 바꿀 수 있는** 새 행이 있다: `method_revisions` 전부 · `entity_revisions` 중 개념·태스크의 definition 절 update·user_edit(수집기와 같은 술어 `definitionRevisionRows`) · `author_identity_revisions` correct·revert · `institution_alias_revisions` 중 결정이 바뀐 promote·reassign(before ≠ after)과 revert · `paper_events` 중 absorbed_duplicate 밖 전부 · `authors` 중 `author_fetched_at`이 그 뒤인 행(주간 수확이 저자 스냅숏을 바꿨다). 끝이 아니라 시작 기준인 이유: 회차가 원천을 읽는 동안 들어온 행을 놓치지 않게. no_change·verify·skip이나 다른 절에 반응하면 enrich·verify가 도는 동안 시간당 상한까지 헛돈다. 탐침은 표마다 `limit 1` 존재 질의를 **직렬·단락**으로(웹 풀을 한꺼번에 잡지 않게). 캐시하지 않는다 → 큐레이션·수확이 끝나면 다음 판정(≤30초)에 돈다. 별도 신호 배선 없음. 원천 표 밖에서 바뀌는 재료(새 개념·인용 재구축·메모·하이라이트·방문)는 24시간 쪽으로 반영된다.
+- `hasWork` = 성공 회차가 없다 ∨ 마지막 성공 회차의 **시작 시각**에서 24시간이 지났다 ∨ 그 시작 뒤 원천 표 일곱에 **카드를 바꿀 수 있는** 새 행이 있다: `method_revisions` 전부 · `entity_revisions` 중 개념·태스크의 definition 절 update·user_edit(수집기와 같은 술어 `definitionRevisionRows`) · `author_identity_revisions` correct·revert · `institution_alias_revisions` 중 결정이 바뀐 promote·reassign(before ≠ after)과 revert · `paper_events` 중 absorbed_duplicate 밖 전부 · `authors` 중 `author_fetched_at`이 그 뒤인 행(주간 수확이 저자 스냅숏을 바꿨다) · `citations` 중 `decided_at`이 그 뒤인 LLM 판정(`CITATION_LLM_DECIDED` — `citation_verified`와 같은 술어, 10-04. 사람의 되돌리기는 `decided_at`을 지워 흔적이 없어 24시간 쪽). 끝이 아니라 시작 기준인 이유: 회차가 원천을 읽는 동안 들어온 행을 놓치지 않게. no_change·verify·skip이나 다른 절에 반응하면 enrich·verify가 도는 동안 시간당 상한까지 헛돈다. 탐침은 표마다 `limit 1` 존재 질의를 **직렬·단락**으로(웹 풀을 한꺼번에 잡지 않게). 캐시하지 않는다 → 큐레이션·수확이 끝나면 다음 판정(≤30초)에 돈다. 별도 신호 배선 없음. 원천 표 밖에서 바뀌는 재료(새 개념·인용 재구축·메모·하이라이트·방문)는 24시간 쪽으로 반영된다.
 - 회차: 수집기 전부(ctx 하나를 공유) → 만료 문턱 아래 초안을 떨군다 → `filters.ts` → 숨긴 카드의 키를 뺀다(드묾·중앙값은 활성 카드 기준이라 **점수 전에**) → 기본 점수 → upsert(노출 칸·`dismissed`는 건드리지 않는다. 같은 재료면 일어난 시각은 처음 것 — author_profile의 매주 스냅숏이 같은 변화를 새 소식으로 만들지 않게) → 이번에 안 나온 `active` 카드를 `expired`로 → 숨긴 카드는 **이번 회차에 없고 저장된 시각이 만료 문턱을 넘긴 사건**만 닫는다 → 30일 넘은 `expired` 행 삭제(회차 로그 한 줄).
 - 격리: 한 수집기가 던지면 **그 수집기의 종류만** 이번 회차에서 건너뛰고 만료 범위에서도 뺀다(counters `failedCollectors`, 회차는 ok — curate 임베딩 격리와 같은 규율). 전부 실패면 failed(회차 잡 백오프). 수집기가 선언한 kinds 밖의 종류를 내면 그 초안만 버리고 한 줄 알린다(만료 범위 밖이라 어느 회차도 닫지 못하는 카드가 된다).
 
@@ -100,7 +100,7 @@
 - **표기만 바뀐 개명**: 두 이름에서 글자·숫자만 남겨 소문자로 접은 값이 같으면(띄어쓰기·하이픈·대소문자·괄호만 다름 — `isCosmeticRename`) 찾던 이름이 달라진 것이 아니다. 병합에는 쓰지 않는다.
 - 되돌려진 변경(`reverted_by` 있음), 폐기·흡수되어 목적지가 없는 대상, 같은 대상의 같은 일 중복, 신선도가 만료 문턱 아래인 일(수집기는 그보다 오래된 원천 행을 읽지도 않는다 — 되돌아볼 창 = 반감기 × 5.64).
 
-### 종류(1차 16종)
+### 종류(17종 — 1차 16종 + `citation_verified` 10-04)
 
 종류 이름은 화면 낱말(`KIND_META.label`) 그대로다(머리말 11px에 들어가게 다듬은 것 포함). 발견 갈래는 종류마다 상위 10장(`DISCOVERY_TOP`)만 싣고, 동률은 키로 가른다(회차마다 같은 N장). 문턱은 `collectors/discovery.ts`의 이름 붙은 상수다.
 
@@ -112,9 +112,10 @@
 | | 정의가 크게 바뀜 `definition_change` | 0.4 | 5일 | `entity_revisions` 개념·태스크의 section=definition update(create 제외), (대상, 로컬 날짜)로 묶어 하루 1장. 그날 처음 → 마지막의 **낱말 단위** 변경 비율(LCS — 강조·구두점·대소문자 무시) ≥ 0.3(`DEFINITION_CHANGE_MIN_RATIO`). 사람이 그날 고쳤으면 그 뒤의 LLM 수정만 잰다 | 바뀐 비율(%) |
 | | 저자 신원 교정 `author_corrected` | 0.5 | 5일 | `author_identity_revisions` action=correct·되돌려지지 않음(사용자 setS2는 actor=user라 빠진다) | 서재 편수 |
 | | 기관 재지정 `institution_change` | 0.5 | 5일 | `institution_alias_revisions` promote·reassign 중 **결정이 바뀐** 행만(before_id 있음 ∧ ≠ after_id, 되돌려지지 않음). 첫 결정(before_id null — 실측 47건 전부가 적재분의 밀린 승격)과 같은 기관 재선택은 제외. 키 = 이후 기관 + 로컬 날짜(같은 날 여러 raw를 한 장으로, 시각 = 마지막 행). 이후 기관이 그 뒤 흡수됐으면 흡수처가 대상·키의 기관이다(연쇄 병합은 끝까지 — 기관 페이지가 흡수처로 리다이렉트한다, 10-04) | 연결 논문 수 |
+| | 인용 자동 확인 `citation_verified` | 0.5 | 5일 | `citations` 중 LLM 인용 검증(`verify.citation`)이 판정한 쌍(`CITATION_LLM_DECIDED` = approved·rejected ∧ `signals.decidedBy='llm'` — 사람이 되돌린 쌍은 pending으로 돌아가 빠진다), `decided_at`의 로컬 날짜로 묶어 **하루 1장**(키 = 날짜, 시각 = 그날 마지막 판정). 대상은 논문 하나가 아니라 인박스 선택 목록(`/inbox?stream=citation&scope=llm`)이라 `external`·subject_id null(수집 후보와 같은 길 — 덱은 카드 키를 대상으로 본다). 문구: 대상 "LLM이 확인한 인용"(목적지 이름) · 변화 값 "N건(아님 M건)"(한쪽뿐이면 "N건 모두 맞음/아님") · 근거 "<그날 판정이 가장 많은 피인용 논문> 외 K편의 피인용". 확인 가치 1.1(틀릴 수 있는 자동 판정). 10-04, 인박스 스펙 §7 알림 행 | 그날 판정 수(확인 + 아님) |
 | 바깥 변화 `world` ↗ | 인용 급증 `citation_surge` | 0.9 | 3일 | `paper_events` kind=citation_surge. 기간 = 방출 detail의 `fromAt`(이전 값을 읽은 시각 — 직전 `s2FetchedAt`, 없으면 논문 `createdAt`) ~ 이벤트 `createdAt`(새 값의 시각). `fromAt`이 없는 옛 이벤트는 기간 없음 | 증가율 %((to−from)÷from×100, 이전 0이면 100 — 기준선이 쌓이면 평소 대비, §9) |
 | | 기록 갱신 `citation_milestone` | 0.8 | 3일 | 새 `paper_events` kind — S2 계량 수확이 피인용 문턱(1천·5천·1만·5만·10만·50만·100만)을 넘긴 순간 가장 큰 문턱 하나를 방출. 첫 관측·이전 값 0 이하·**이미 낸 문턱의 재통과**(하락 후 복원)는 방출하지 않는다. 기간 `fromAt`은 인용 급증과 같다(같은 자리에서 방출) | 문턱 자릿수(log₁₀) |
-| | 출처·순위 변동 `venue_rank` | 0.6 | 3일 | `paper_events` kind=venue_change·rank_change | 1.0 |
+| | 출처·순위 변동 `venue_rank` | 0.6 | 3일 | `paper_events` kind=venue_change·rank_change. 출처 지정의 원천이 LLM(`verify.venue` — 방출 `detail.source='llm'`)이면 근거 조각 앞에 "LLM 확인"(이 갈래에는 자동 표지가 없다 — 10-04, 인박스 스펙 §7) | 1.0 |
 | | 저자 프로필 변화 `author_profile` | 0.5 | 3일 | 서재 3편 이상 저자(`profile_snapshot` 있음)의 `diffAuthorSnapshots`(스포트라이트 자체 기준선 `spotlight_author_baselines` 대비 — LLM 갱신 기준 `profile_snapshot_at_refresh`와 별개) — **상향 변화만**(h-index 증가·새 논문·상위 10 진입, 하락만은 제외). 기준선은 처음 본 회차에 지금 스냅숏으로 삼고(카드 없음 — 첫 회차에 쏟아지지 않게), 상향 변화를 연속으로 전한 지(`noted_at`) 되돌아볼 창(≈16.9일)이 지나고 **지금 스냅숏까지 이미 전했으며 그 스냅숏을 반감기(3일) 이상 실었으면**(`reported_at` — 수확 직후 증분이 한 회차만 뜨고 묻히지 않게) 지금으로 옮긴다(카드 없음 — 옛 키는 그 회차에 닫힌다). 카드 상태는 묻지 않는다(매주 수확되는 저자의 카드는 늘 active라 "닫힌 뒤 이동"은 오지 않는다). 변화 없음·하락만이면 기준은 그대로 두고 연속(`noted_at`)만 끊는다 — 그 뒤 상승은 같은 키로 다시 전하며 창을 새로 센다. `s2_author_id`가 기준선과 다르면(정체성 교정 — 남의 스냅숏) 새로 삼는다(카드 없음). 키 = 기준선 시각, 일어난 시각 = 처음 관측(upsert 규칙) | h-index 증분 + 새 논문 수(바닥 1) |
 | 서재 안 발견 `discovery` ○ | 수집 후보 `gap` | 0.6 | 없음 | `citationGaps` 중 인용한 서재 논문 ≥ 2(`GAP_MIN_CITERS`), 제목 없는 것 제외. 목적지 `/gaps`의 그 행(`#gap-…` — 행 id와 카드 키가 같은 줄기 `gapStem`) | 인용한 서재 논문 수 |
 | | 서재의 중심 논문 `unopened_hub` | 0.45 | 없음 | 서재 내 피인용 ≥ 2(`UNOPENED_HUB_MIN_CITED`) ∧ 방문 0회(열면 다음 회차에 닫히고, 요청 시점에도 빠진다) | 서재 내 피인용 수 |
@@ -134,7 +135,7 @@
 | 크기 | 0.6~1.6 | 종류별 원값을 이번 회차 같은 종류 초안의 중앙값 대비 로그 척도로: `clamp(1 + 0.5·log₂((raw+1)/(median+1)), 0.6, 1.6)`. 그 종류가 1장뿐이면 1.0(비교 대상 없음). 비율형 원값은 퍼센트 | 절대값이면 대형 논문만 뜬다 |
 | 드묾 | 0.4~1.0 | 이번 회차 같은 종류 초안(숨긴 카드 제외)이 n장이면 1/√n | 흔한 종류가 덱을 채우지 않게 |
 | 거리 | 1.0~1.5 | 1 + min(0.5, 0.4·[대상이 앵커 엔티티] + 0.1·log₂(1+방문 수) + 0.2·[핀·나중에·메모가 걸린 논문] + 0.1·[하이라이트 있음]). 내 기록 갈래(why_note·highlight)는 자기 자신의 메모·하이라이트를 근거로 세지 않는다(핀·메모·하이라이트 항 0 — 카드가 생긴 이유 자체라 세면 종류 기본값을 몰래 올린 것과 같다) | X의 팔로우 안/밖[^x]. 기록 없으면 1.0 |
-| 확인 가치 | 1.0~1.2 | 원장 `evidence`에 실제로 기록된 것만: 저자 교정 = 겹침 k/n(k=0·판정 불가·재료 없음 1.2, 절반 미만 1.1) · 기관 재지정 = 안전장치가 판정을 고친 흔적 1.1 · 그 밖 1.0(개념 원장에는 확신 재료가 없다) | 틀렸을 가능성이 높은 것을 먼저 |
+| 확인 가치 | 1.0~1.2 | 원장 `evidence`에 실제로 기록된 것만: 저자 교정 = 겹침 k/n(k=0·판정 불가·재료 없음 1.2, 절반 미만 1.1) · 기관 재지정 = 안전장치가 판정을 고친 흔적 1.1 · 인용 자동 확인 = 1.1 고정(확신 재료는 없지만 틀릴 수 있는 자동 판정 — 한 번 훑어볼 가치) · 그 밖 1.0(개념 원장에는 확신 재료가 없다) | 틀렸을 가능성이 높은 것을 먼저 |
 
 수집기가 낮춘 카드는 기본 점수에 낮춤 배수(`demote`, 0~1)를 더 곱하고 `factors.demote`로 남긴다(1이 아닐 때만 내역에 보인다 — 옛 행엔 키가 없다): 표기 차이뿐인 병합(`isCosmeticRename`) = 0.6(`COSMETIC_MERGE_DEMOTE` — 표기 정리는 개명 0.7보다 아래, 새 개념이 합쳐진 병합이 첫 장이어야 한다).
 
@@ -227,7 +228,7 @@
 
 | 대상 | 테스트 |
 |---|---|
-| 수집기 | 종류마다 PGlite: 후보가 나오는가, 일괄 적재분·내가 한 변경·되돌려진 변경·표기만 바뀐 개명이 빠지는가, 16종이 수집기 목록에 정확히 한 번씩 |
+| 수집기 | 종류마다 PGlite: 후보가 나오는가, 일괄 적재분·내가 한 변경·되돌려진 변경·표기만 바뀐 개명이 빠지는가, 17종이 수집기 목록에 정확히 한 번씩 |
 | 점수 | 요인별 순수 함수 경계(기록 0 = 1.0, 반감기 지점 = 0.5, 범위 clamp, 감쇠 없는 종류는 만료되지 않음, 본 횟수 원복 7·14일) |
 | 선택 | 난수 주입: 같은 입력 = 같은 덱, 첫 장 = 최고점, 대상별 최고점 1장, 제약과 푸는 순서, 후보 0·1장, 장당 시간(한글 환산 단위) |
 | 잡 | 재실행 멱등(키 중복 없음), 만료·숨긴 카드 닫기(회차에 없고 만료 문턱을 넘긴 사건만 — 한 회차 빠졌다 돌아와도 숨김 유지)·30일 지난 행 삭제, 노출 칸 보존, 같은 재료면 처음 시각, 수집기 한 종 실패 격리·선언 밖 종류 버림, `hasWork`(시작 기준·표별 술어) |
