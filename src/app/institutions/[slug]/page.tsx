@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { asc, isNull } from "drizzle-orm";
 import { db } from "@/db/client";
@@ -38,6 +38,9 @@ export default async function InstitutionDetailPage(props: { params: Promise<{ s
   const institutionCtx = await loadInstitutionContext(db);
   const detail = await institutionDetail(db, decodeURIComponent(slug), anchorView, institutionCtx);
   if (!detail) notFound();
+  // 흡수된 기관 → 흡수처로 redirect(개념 상세 status=merged와 같은 모양 — 한 칸씩: 흡수처도 흡수됐으면 그 페이지가 다시
+  // 넘긴다). detail.mergedInto는 merged_into_id의 행이다 — FK라 흡수처 행이 없는 흡수는 없고, 없으면 흡수되지 않은 기관이다.
+  if (detail.mergedInto != null) redirect(`/institutions/${detail.mergedInto.slug}`);
 
   const back = backTarget(from, "/institutions");
   const backPath = ENTITY_PAGE_HREF.institution(detail.slug);

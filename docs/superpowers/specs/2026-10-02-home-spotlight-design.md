@@ -111,7 +111,7 @@
 | | 뒤늦게 생긴 개념 `concept_new` | 0.6 | 5일 | `methods.created_by='auto'` ∧ 생성 시각이 첫 논문 적재 + 24시간 뒤(첫 논문을 모르면 제외) | 연결 논문 수 |
 | | 정의가 크게 바뀜 `definition_change` | 0.4 | 5일 | `entity_revisions` 개념·태스크의 section=definition update(create 제외), (대상, 로컬 날짜)로 묶어 하루 1장. 그날 처음 → 마지막의 **낱말 단위** 변경 비율(LCS — 강조·구두점·대소문자 무시) ≥ 0.3(`DEFINITION_CHANGE_MIN_RATIO`). 사람이 그날 고쳤으면 그 뒤의 LLM 수정만 잰다 | 바뀐 비율(%) |
 | | 저자 신원 교정 `author_corrected` | 0.5 | 5일 | `author_identity_revisions` action=correct·되돌려지지 않음(사용자 setS2는 actor=user라 빠진다) | 서재 편수 |
-| | 기관 재지정 `institution_change` | 0.5 | 5일 | `institution_alias_revisions` promote·reassign 중 **결정이 바뀐** 행만(before_id 있음 ∧ ≠ after_id, 되돌려지지 않음). 첫 결정(before_id null — 실측 47건 전부가 적재분의 밀린 승격)과 같은 기관 재선택은 제외. 키 = 이후 기관 + 로컬 날짜(같은 날 여러 raw를 한 장으로, 시각 = 마지막 행) | 연결 논문 수 |
+| | 기관 재지정 `institution_change` | 0.5 | 5일 | `institution_alias_revisions` promote·reassign 중 **결정이 바뀐** 행만(before_id 있음 ∧ ≠ after_id, 되돌려지지 않음). 첫 결정(before_id null — 실측 47건 전부가 적재분의 밀린 승격)과 같은 기관 재선택은 제외. 키 = 이후 기관 + 로컬 날짜(같은 날 여러 raw를 한 장으로, 시각 = 마지막 행). 이후 기관이 그 뒤 흡수됐으면 흡수처가 대상·키의 기관이다(연쇄 병합은 끝까지 — 기관 페이지가 흡수처로 리다이렉트한다, 10-04) | 연결 논문 수 |
 | 바깥 변화 `world` ↗ | 인용 급증 `citation_surge` | 0.9 | 3일 | `paper_events` kind=citation_surge. 기간 = 방출 detail의 `fromAt`(이전 값을 읽은 시각 — 직전 `s2FetchedAt`, 없으면 논문 `createdAt`) ~ 이벤트 `createdAt`(새 값의 시각). `fromAt`이 없는 옛 이벤트는 기간 없음 | 증가율 %((to−from)÷from×100, 이전 0이면 100 — 기준선이 쌓이면 평소 대비, §9) |
 | | 기록 갱신 `citation_milestone` | 0.8 | 3일 | 새 `paper_events` kind — S2 계량 수확이 피인용 문턱(1천·5천·1만·5만·10만·50만·100만)을 넘긴 순간 가장 큰 문턱 하나를 방출. 첫 관측·이전 값 0 이하·**이미 낸 문턱의 재통과**(하락 후 복원)는 방출하지 않는다. 기간 `fromAt`은 인용 급증과 같다(같은 자리에서 방출) | 문턱 자릿수(log₁₀) |
 | | 출처·순위 변동 `venue_rank` | 0.6 | 3일 | `paper_events` kind=venue_change·rank_change | 1.0 |
@@ -242,7 +242,6 @@
 - `--once` 실행 중 경보 줄이 "틱 지연"으로 읽히는 한계(heartbeat 작업의 알려진 한계 그대로).
 - 한국어 읽기 속도 근거(초당 6자·영어 1낱말 = 2단위는 추정) · 모바일 전용 다듬기.
 - 경보 로더의 질의 수 — 켜진 잡마다 `limit 1`이라 정상일 때도 잡 14 × 1 + 고정 몇 개가 홈 요청마다 순차로 돈다(잡당 약 1ms). 잡이 늘면 한 질의로 묶을 길을 다시 본다.
-- 병합된 기관의 상세 페이지는 흡수처로 리다이렉트하지 않는다 — 그래서 흡수된 기관 카드는 목적지가 없는 것으로 보고 뺀다.
 - 표기 차이뿐인 **병합**(개명과 달리 거르지 않는다 — 다른 개념이 흡수됐다는 사실 자체가 소식)이 기본값 1.0으로 첫 장을 차지하는 경우.
 
 [^x]: xai-org/x-algorithm README — 후보 원천·거르기·가중합 점수·작성자 다양성 감쇠·팔로우 밖 할인·새 작성자 밀어주기·순위와 가시성 분리·부수 효과 기록. https://github.com/xai-org/x-algorithm

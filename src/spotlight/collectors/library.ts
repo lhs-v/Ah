@@ -25,6 +25,7 @@ import {
   institutions, methodRevisions, methods, papers, tasks,
 } from "@/db/schema";
 import type { CardDraft } from "@/spotlight/types";
+import { resolveMerged } from "@/institutions/rebuild";
 import {
   DAY_MS, anchorKeyOf, hrefOf, linkedPaperIds, localDayKey, lookbackStart, round2, str, type Collector,
 } from "./ctx";
@@ -379,6 +380,8 @@ const authorCorrected: Collector = {
  * null — 적재분의 밀린 승격)과 같은 기관을 다시 고른 재승격은 변화가 아니다. skip(기관 아님)은 목적지가 없어(after_id
  * null), revert는 사람이 결정을 되감은 것이라 읽지 않는다. (이후 기관, 로컬 날짜)로 묶어 같은 날 같은 기관으로 간 raw
  * 여럿을 한 장으로 접는다 — occurredAt = 마지막 행, 이전 기관은 첫 행의 것(fromName) + 그 밖의 수(fromOthers).
+ * 이후 기관이 그 뒤 흡수됐으면 **흡수처**가 대상이다(이름·slug·subjectId·키 — 연쇄 병합이면 끝까지, 10-04). 종전엔 목적지가
+ * 없는 것으로 보고 뺐다 — 기관 페이지가 흡수처로 리다이렉트하게 되면서 흡수처가 목적지가 된다.
  */
 const institutionChange: Collector = {
   name: "institution_change",
@@ -401,12 +404,30 @@ const institutionChange: Collector = {
       )).orderBy(asc(institutionAliasRevisions.createdAt), asc(institutionAliasRevisions.id));
     if (rows.length === 0) return [];
     type Row = (typeof rows)[number] & { beforeId: string; afterId: string }; // 질의가 둘 다 not null만 집는다
-    const groups = groupBy(rows as Row[], (r) => `${r.afterId}:${localDayKey(r.createdAt)}`);
-    const ids = [...new Set(rows.flatMap((r) => [r.afterId!, r.beforeId!]))];
-    const instById = new Map((await db.select({
-      id: institutions.id, name: institutions.name, slug: institutions.slug, mergedIntoId: institutions.mergedIntoId,
-    }).from(institutions).where(inArray(institutions.id, ids))).map((i) => [i.id, i]));
-    const links = await linkedPaperIds(db, "institution", rows.map((r) => r.afterId!));
+    type InstRow = { id: string; name: string; slug: string; mergedIntoId: string | null };
+    const instById = new Map<string, InstRow>();
+    const load = async (want: string[]) => {
+      if (want.length === 0) return;
+      for (const i of await db.select({
+        id: institutions.id, name: institutions.name, slug: institutions.slug, mergedIntoId: institutions.mergedIntoId,
+      }).from(institutions).where(inArray(institutions.id, want))) instById.set(i.id, i);
+    };
+    await load([...new Set(rows.flatMap((r) => [r.afterId!, r.beforeId!]))]);
+    // 흡수처 사다리 — 그 뒤 흡수된 기관으로 간 재지정은 흡수처의 소식이다(기관 페이지도 흡수처로 리다이렉트한다).
+    // 연쇄 병합이면 끝까지 읽는다(처음 알게 된 흡수처만 더 읽고, 순환은 resolveMerged가 멈춘다).
+    for (;;) {
+      const next = [...new Set([...instById.values()].map((i) => i.mergedIntoId).filter((id): id is string => id != null && !instById.has(id)))];
+      if (next.length === 0) break;
+      await load(next);
+    }
+    const mergedInto = new Map([...instById.values()].map((i) => [i.id, i.mergedIntoId] as const));
+    const targetOf = (r: Row) => resolveMerged(r.afterId, mergedInto);
+    // 별칭이 흡수처 자신에게서 떠났다가 그 흡수처로 접힌 행(A → B, 뒤에 B가 A에 흡수)은 결정이 제자리로 돌아온 것이라
+    // 변화가 아니다. 흡수되지 않은 기관으로 간 행은 질의(before ≠ after)가 이미 이 경우를 뺐다.
+    const kept = (rows as Row[]).filter((r) => targetOf(r) !== r.beforeId);
+    // 키 규칙은 그대로(이후 기관 + 로컬 날짜) — 이후 기관이 흡수처라, 같은 흡수처로 모이는 재지정은 한 장이 된다.
+    const groups = groupBy(kept, (r) => `${targetOf(r)}:${localDayKey(r.createdAt)}`);
+    const links = await linkedPaperIds(db, "institution", kept.map(targetOf));
 
     const out: CardDraft[] = [];
     for (const g of groups.values()) {
@@ -415,7 +436,7 @@ const institutionChange: Collector = {
       const span = news.length > 0 ? news : g;
       const first = span[0];
       const last = span[span.length - 1];
-      const afterId = first.afterId;
+      const afterId = targetOf(first);
       const inst = instById.get(afterId);
       const paperIds = links.get(afterId) ?? [];
       const name = inst?.name ?? UNKNOWN;
@@ -430,7 +451,7 @@ const institutionChange: Collector = {
         paperIds,
         // news에는 사람 행이 없다. rule은 생산자 0(schema 주석) — 사람도 LLM도 아니다
         actor: news.length === 0 ? "user" : news.some((r) => r.actor === "llm") ? "llm" : "system",
-        subjectAlive: inst != null && inst.mergedIntoId == null, // 흡수된 기관은 흡수처로 접혀 페이지가 목적지가 못 된다
+        subjectAlive: inst != null && inst.mergedIntoId == null, // 흡수처로 옮겼으니 평시 참 — 거짓은 행 없음·병합 순환뿐
       });
     }
     return out;

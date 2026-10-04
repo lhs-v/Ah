@@ -566,26 +566,55 @@ describe("institution_change — 결정이 바뀐 것만(R45: before_id 있음 �
     expect(filterDrafts(ds).kept.map((d) => d.subjectId)).toEqual([beta.id]);
   });
 
-  it("흡수된 기관은 subjectAlive=false · rule 행위자는 system · 되돌려진 재지정은 나오지 않는다", async () => {
+  it("rule 행위자는 system · 되돌려진 재지정은 나오지 않는다", async () => {
     const db = await createTestDb();
     const lab = await inst(db, "alpha-lab", "Alpha Lab");
-    const gone = await inst(db, "gone", "Gone Inc", { mergedIntoId: lab.id });
     const rule = await inst(db, "rule-inst", "Rule Inst");
     const undone = await inst(db, "undone", "Undone");
-    for (const raw of ["g", "r", "u"]) await alias(db, raw, lab.id);
+    for (const raw of ["r", "u"]) await alias(db, raw, lab.id);
     const [revertRow] = await db.insert(institutionAliasRevisions).values(
       rev("u", undone.id, lab.id, ago(1), { action: "revert", actor: "user", evidence: null }),
     ).returning();
     await db.insert(institutionAliasRevisions).values([
-      rev("g", lab.id, gone.id, ago(2)),
       rev("r", lab.id, rule.id, ago(2), { actor: "rule", evidence: null }),
       rev("u", lab.id, undone.id, ago(2), { revertedById: revertRow.id }),
     ]);
     const ds = only(await collect(db), "institution_change");
-    expect(ds.map((d) => d.subjectId).sort()).toEqual([gone.id, rule.id].sort());
-    expect(ds.find((d) => d.subjectId === gone.id)).toMatchObject({ subjectAlive: false, actor: "llm" });
-    expect(ds.find((d) => d.subjectId === rule.id)).toMatchObject({ actor: "system", subjectAlive: true });
-    expect(filterDrafts(ds).dropped).toEqual([{ key: ds.find((d) => d.subjectId === gone.id)!.key, why: "dead_subject" }]);
+    expect(ds.map((d) => d.subjectId)).toEqual([rule.id]);
+    expect(ds[0]).toMatchObject({ actor: "system", subjectAlive: true });
+  });
+
+  it("흡수된 기관으로 간 재지정은 흡수처 카드(이름·slug·subjectId·키 — 연쇄 병합은 끝까지) · 같은 흡수처로 모이면 한 장", async () => {
+    const db = await createTestDb();
+    const p = await paper(db, "top paper");
+    const lab = await inst(db, "alpha-lab", "Alpha Lab");
+    const gamma = await inst(db, "gamma", "Gamma");
+    const top = await inst(db, "top-univ", "Top Univ");
+    const mid = await inst(db, "mid", "Mid", { mergedIntoId: top.id });
+    const gone = await inst(db, "gone", "Gone Inc", { mergedIntoId: mid.id }); // gone → mid → top
+    await db.insert(paperInstitutions).values({ paperId: p.id, institutionId: top.id, via: "author_affiliation" });
+    for (const raw of ["g", "m"]) await alias(db, raw, top.id);
+    await db.insert(institutionAliasRevisions).values([
+      rev("g", lab.id, gone.id, sameDay(9)),
+      rev("m", gamma.id, mid.id, sameDay(11)),
+    ]);
+    const ds = only(await collect(db), "institution_change");
+    expect(ds).toHaveLength(1);
+    expect(ds[0]).toMatchObject({
+      key: `institution_change:${top.id}:${localDayKey(sameDay(9))}`, subjectKind: "institution", subjectId: top.id,
+      href: "/institutions/top-univ", payload: { name: "Top Univ", fromName: "Alpha Lab", fromOthers: 1, papers: 1 },
+      occurredAt: sameDay(11), subjectAlive: true, paperIds: [p.id],
+    });
+    expect(filterDrafts(ds).kept).toHaveLength(1);
+  });
+
+  it("흡수처 자신에게서 떠난 재지정이 그 흡수처로 접히면(A → B, 뒤에 B가 A에 흡수) 변화가 아니다 — 카드 없음", async () => {
+    const db = await createTestDb();
+    const lab = await inst(db, "alpha-lab", "Alpha Lab");
+    const gone = await inst(db, "gone", "Gone Inc", { mergedIntoId: lab.id });
+    await alias(db, "g", lab.id);
+    await db.insert(institutionAliasRevisions).values(rev("g", lab.id, gone.id, ago(2)));
+    expect(only(await collect(db), "institution_change")).toEqual([]);
   });
 });
 
