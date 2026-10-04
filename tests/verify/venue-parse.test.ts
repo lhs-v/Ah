@@ -24,6 +24,13 @@ describe("parseVenueVerdict", () => {
     expect(parseVenueVerdict(j({ verdict: "unsure", reason: "두 학회", url: "ftp://x" }), ctx)).toEqual({ verdict: "unsure", url: null, reason: "두 학회" });
     expect(parseVenueVerdict(j({ verdict: "unsure", reason: "r", url: "https://dblp.org/x" }), ctx)).toMatchObject({ url: "https://dblp.org/x" });
   });
+  it("사설·로컬 URL은 미리 버린다(실측 관문 isPublicHttpUrl과 한 벌 — 재시도로 호출을 더 쓰지 않게): assigned는 답째 빈손 · 나머지는 URL만", () => {
+    for (const url of ["http://localhost:3000/x", "http://169.254.169.254/latest", "http://10.0.0.5/p", "http://nas/p", "http://pi.lan/p"]) {
+      expect(parseVenueVerdict(j({ ...base, url }), ctx), url).toBeNull();
+      expect(parseVenueVerdict(j({ verdict: "unsure", reason: "r", url }), ctx), url).toEqual({ verdict: "unsure", url: null, reason: "r" });
+    }
+    expect(parseVenueVerdict(j({ ...base, url: "https://openreview.net:8443/forum?id=x" }), ctx)).toMatchObject({ url: "https://openreview.net:8443/forum?id=x" });
+  });
   it("빈손(null): JSON 아님 · 배열 · verdict 어휘 밖 · 사유 없음 · assigned에 URL 없음 · 목록 밖 id에 새 출처 없음 · 새 출처 종류 어휘 밖·약칭 없음 · 연도 범위 밖", () => {
     expect(parseVenueVerdict("JSON 아님", ctx)).toBeNull();
     expect(parseVenueVerdict(j(["assigned"]), ctx)).toBeNull(); // 객체가 아니다(extractJson은 배열 안의 첫 객체를 꺼낸다 — 그것은 받는다)

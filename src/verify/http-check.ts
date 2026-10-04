@@ -5,7 +5,7 @@
  * 본문은 benchmark/factory.ts에서 이사했고, factory.ts는 재수출로 옛 import 경로를 살린다.
  *
  * SSRF 관문(2026-10-04 LLM 검증 잡 최종 리뷰): 실측할 URL은 LLM이 낸 것이다(벤치마크 links·저자 links·출처 근거 URL) — 프롬프트 주입이나
- * 환각이 사내망·로컬 서비스(데몬·dev 서버·DB 관리 화면·클라우드 메타데이터 169.254.169.254)를 찌르게 두지 않는다. isPublicHttpUrl을
+ * 환각이 사내망·로컬 서비스(데몬·dev 서버·DB 관리 화면·NAS·클라우드 메타데이터 169.254.169.254)를 찌르게 두지 않는다. isPublicHttpUrl을
  * 통과한 URL만 요청하고, 리다이렉트도 손으로 따라가며 **매 홉** 같은 관문을 지난다(공개 URL이 사설 주소로 넘기는 우회 차단). 관문 밖은
  * 요청하지 않고 "죽은 URL"(false)로 본다. 한 벌이라 벤치마크·저자·출처 검증기가 모두 지난다(러너 closeVerifierDeps의 기본값).
  * 남은 틈: 공개 이름이 DNS에서 사설 주소로 풀리는 경우(DNS 재바인딩)는 문자열로 못 가린다 — 개인 서재 데몬의 위협 모델에서는 수용.
@@ -24,10 +24,15 @@ function ipv4Parts(host: string): number[] | null {
   return parts.every((n) => n <= 255) ? parts : null;
 }
 
-/** 사설·루프백·링크 로컬·미지정 IPv4(0/8 · 10/8 · 127/8 · 169.254/16 · 172.16/12 · 192.168/16). */
+/** 사설·루프백·링크 로컬·미지정·공유(CGNAT — Tailscale 등 사설 오버레이망) IPv4(0/8 · 10/8 · 100.64/10 · 127/8 · 169.254/16 · 172.16/12 ·
+ *  192.168/16). */
 function isPrivateIpv4([a, b]: number[]): boolean {
-  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  return a === 0 || a === 10 || (a === 100 && b >= 64 && b <= 127) || a === 127 || (a === 169 && b === 254)
+    || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
+
+/** 사내·가정망 이름 접미(mDNS .local · RFC 8375 .home.arpa · 관례 .internal·.lan·.localdomain) — 공개 DNS에 없는 이름이다. */
+const PRIVATE_NAME_SUFFIXES = [".local", ".internal", ".lan", ".home.arpa", ".localdomain"];
 
 /** IPv6 리터럴(대괄호를 뗀 것 — URL이 소문자·압축 꼴로 정규화한다)이 막을 주소인가: 미지정(::)·루프백(::1)·고유 로컬(fc00::/7)·
  *  링크 로컬(fe80::/10)·사설/루프백을 가리키는 IPv4 매핑(::ffff:a.b.c.d — URL은 ::ffff:7f00:1 꼴로 적는다). */
@@ -46,9 +51,11 @@ function isBlockedIpv6(h: string): boolean {
 }
 
 /**
- * 실측해도 되는 URL인가 — **순수**. http/https만 · 포트는 기본(생략)·80·443만 · 호스트가 localhost·*.localhost·사설/루프백/링크 로컬/
- * 미지정 IPv4(0.*·10.*·127.*·169.254.*·172.16~31.*·192.168.*)·IPv6 루프백·미지정·fc00::/7·fe80::/10(사설 IPv4 매핑 포함)이 아니다.
- * 형식이 틀린 URL·자격 증명(user:pass@)이 붙은 URL도 거부한다(근거 페이지에 자격 증명이 붙을 까닭이 없다).
+ * 실측해도 되는 URL인가 — **순수**(import 0 — 출처 파서 src/verify/venue/parse.ts도 답의 URL을 이것으로 미리 거른다). http/https만 ·
+ * 호스트가 localhost·*.localhost·점 없는 단일 라벨(`http://nas/` — 사내 이름 풀이)·사설 이름 접미(PRIVATE_NAME_SUFFIXES)·사설/루프백/
+ * 링크 로컬/미지정/CGNAT IPv4(0.*·10.*·100.64~127.*·127.*·169.254.*·172.16~31.*·192.168.*)·IPv6 루프백·미지정·fc00::/7·fe80::/10
+ * (사설 IPv4 매핑 포함)이 아니다. 형식이 틀린 URL·자격 증명(user:pass@)이 붙은 URL도 거부한다(근거 페이지에 자격 증명이 붙을 까닭이
+ * 없다). 포트는 보지 않는다 — 벤치마크·저자 검증기의 비표준 포트 홈페이지·리더보드 링크가 "죽은 URL"로 버려지지 않게(호스트 판정이 관문).
  */
 export function isPublicHttpUrl(raw: string): boolean {
   let u: URL;
@@ -59,13 +66,13 @@ export function isPublicHttpUrl(raw: string): boolean {
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") return false;
   if (u.username !== "" || u.password !== "") return false;
-  if (u.port !== "" && u.port !== "80" && u.port !== "443") return false;
   const host = u.hostname.toLowerCase().replace(/\.$/, "");
   if (host === "" || host === "localhost" || host.endsWith(".localhost")) return false;
   if (host.startsWith("[")) return !isBlockedIpv6(host.slice(1, -1));
   const v4 = ipv4Parts(host);
   if (v4 != null) return !isPrivateIpv4(v4);
-  return true;
+  if (!host.includes(".")) return false; // 단일 라벨 — 공개 이름이 아니다
+  return !PRIVATE_NAME_SUFFIXES.some((s) => host.endsWith(s));
 }
 
 /**

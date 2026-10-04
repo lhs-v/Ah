@@ -16,24 +16,32 @@ describe("http-check — 공용 승격(이사)", () => {
 });
 
 describe("isPublicHttpUrl — SSRF 관문(순수)", () => {
-  it("공개 http(s) · 기본·80·443 포트는 통과", () => {
+  it("공개 http(s)는 포트와 상관없이 통과(비표준 포트의 홈페이지·리더보드 링크 — 호스트 판정이 관문)", () => {
     for (const u of [
       "https://icml.cc/virtual/2023/poster/1", "http://aclanthology.org/2023.acl-long.1", "https://dblp.org:443/rec/conf/icml/X23",
-      "http://proceedings.mlr.press:80/v202/", "https://8.8.8.8/x", "https://172.32.0.1/", "https://[2606:4700::1111]/",
+      "http://proceedings.mlr.press:80/v202/", "https://example.org:8080/", "http://leaderboard.example.org:3000/",
+      "https://8.8.8.8/x", "https://172.32.0.1/", "https://100.63.255.255/", "https://100.128.0.1/", "https://[2606:4700::1111]/",
+      "https://localization.example.org/", "https://lan.example.com/",
     ]) expect(isPublicHttpUrl(u), u).toBe(true);
   });
-  it("http(s) 밖 · 다른 포트 · 자격 증명 · 깨진 URL은 거부", () => {
+  it("http(s) 밖 · 자격 증명 · 깨진 URL은 거부", () => {
     for (const u of [
-      "ftp://example.org/x", "file:///etc/passwd", "javascript:alert(1)", "https://example.org:8080/", "http://example.org:3000/",
-      "https://user:pw@example.org/", "not a url", "",
+      "ftp://example.org/x", "file:///etc/passwd", "javascript:alert(1)", "https://user:pw@example.org/", "not a url", "",
     ]) expect(isPublicHttpUrl(u), u).toBe(false);
   });
   it("localhost·*.localhost·사설/루프백/링크 로컬/미지정 IPv4(10진·16진 표기 포함) · IPv6 루프백·fc00::/7·fe80::/10·사설 IPv4 매핑은 거부", () => {
     for (const u of [
-      "http://localhost/", "http://LOCALHOST./", "http://app.localhost/", "http://127.0.0.1/", "http://127.1.2.3/", "http://2130706433/",
-      "http://0x7f000001/", "http://10.0.0.5/", "http://172.16.0.1/", "http://172.31.255.255/", "http://192.168.1.1/",
+      "http://localhost/", "http://LOCALHOST./", "http://app.localhost/", "http://localhost:3000/", "http://127.0.0.1/", "http://127.1.2.3/",
+      "http://2130706433/", "http://0x7f000001/", "http://10.0.0.5/", "http://172.16.0.1/", "http://172.31.255.255/", "http://192.168.1.1/",
       "http://169.254.169.254/latest/meta-data/", "http://0.0.0.0/", "http://[::1]/", "http://[::]/", "http://[fc00::1]/",
       "http://[fd12:3456::1]/", "http://[fe80::1]/", "http://[febf::1]/", "http://[::ffff:127.0.0.1]/", "http://[::ffff:10.0.0.1]/",
+    ]) expect(isPublicHttpUrl(u), u).toBe(false);
+  });
+  it("CGNAT(100.64.0.0/10 — Tailscale 등) · 점 없는 단일 라벨 · 사내 이름 접미(.local·.internal·.lan·.home.arpa·.localdomain)는 거부", () => {
+    for (const u of [
+      "http://100.64.0.1/", "http://100.100.100.100/", "http://100.127.255.255/", "http://nas/", "http://nas:5000/admin", "http://router./",
+      "http://printer.local/", "http://grafana.internal/", "http://pi.lan/", "http://nas.home.arpa/", "http://box.localdomain/",
+      "http://NAS.LOCAL./",
     ]) expect(isPublicHttpUrl(u), u).toBe(false);
   });
 });

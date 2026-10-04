@@ -5,7 +5,8 @@
  * 읽는 것: { verdict, venueId?, newVenue?, year?, note?, url?, reason }.
  *   · 공통: verdict ∈ {assigned, unpublished, unsure} · reason(비지 않은 문자열 — 앞뒤 공백을 걷고 VENUE_REASON_MAX자로 자른다,
  *     인용·벤치마크 검증기와 같은 상한) — 아니면 null.
- *   · url: http(s) URL만. assigned는 **필수**(근거 없는 지정은 버린다 — null), 나머지는 있으면 싣고 형식이 틀리면 버린다(null 아님).
+ *   · url: 공개 http(s) URL만(src/verify/http-check.ts isPublicHttpUrl — 사설·로컬 주소는 형식 위반과 같다). assigned는 **필수**(근거 없는
+ *     지정은 버린다 — null), 나머지는 있으면 싣고 형식이 틀리거나 사설 주소면 URL만 버린다(답은 null 아님).
  *   · assigned: venueId가 목록 안이면 기존 출처(newVenue는 무시) — 대소문자를 가리지 않고 목록의 slug로 맞춘다. 목록 밖 venueId에
  *     newVenue도 없으면 null. newVenue는 약칭(비지 않음 · VENUE_SHORT_MAX자 이하)·종류(VenueKind 어휘 — 밖이면 null)·정식 이름(선택 —
  *     없으면 약칭). 약칭 끝에 연도가 붙어 있으면("NeurIPS 2023"·"AAAI'24" — splitShortNameYear) 떼어 내고, year가 비어 있으면 그 연도를 year로 옮긴다(프롬프트가
@@ -15,6 +16,7 @@
  *     note는 VENUE_NOTE_MAX자 이하 문자열만(아니면 null — 선택 칸이라 지정은 살린다).
  */
 import { extractJson } from "@/notes/types";
+import { isPublicHttpUrl } from "@/verify/http-check";
 import type { VenueKind } from "@/ingest/venues";
 
 export const VENUE_VERDICTS = ["assigned", "unpublished", "unsure"] as const;
@@ -39,15 +41,12 @@ export type ParseVenueVerdictCtx = { venueIds: readonly string[]; now?: Date };
 
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
+/** 답의 URL — http(s)이고 공개 주소일 때만(isPublicHttpUrl — 실측 관문과 한 벌). 사설·로컬 주소는 실측해 봐야 열리지 않아(관문이 막는다)
+ *  재시도로 호출만 더 쓴다 — 여기서 미리 버린다. 형식이 틀린 URL(호스트 없는 "https://" 등)도 관문이 거른다. */
 function urlOf(v: unknown): string | null {
   const s = str(v);
   if (!/^https?:\/\//i.test(s)) return null;
-  try {
-    new URL(s); // 형식 확인만(호스트 없는 "https://" 등은 던진다)
-    return s;
-  } catch {
-    return null;
-  }
+  return isPublicHttpUrl(s) ? s : null;
 }
 
 /** 연도 칸 — 정수 또는 정수 문자열. 없음(null·undefined·빈 문자열) = null, 읽을 수 없는 값 = NaN(호출자가 버린다). */
