@@ -3,7 +3,10 @@ import Link from "next/link";
 import { db } from "@/db/client";
 import { loadInboxCounts } from "@/inbox/counts";
 import { loadRepairDeck } from "@/inbox/load-repair";
-import { loadCitationDeck } from "@/inbox/load-citation";
+import {
+  CITATION_LLM_HREF, citationLlmCountLabel, citationLlmLabel, countCitationLlmRecent, loadCitationDeck, loadCitationLlmDeck,
+  parseCitationScope,
+} from "@/inbox/load-citation";
 import { loadAuthorDeck } from "@/inbox/load-author";
 import { loadConceptDeck } from "@/inbox/load-concept";
 import { loadAliasDeck } from "@/inbox/load-alias";
@@ -22,6 +25,7 @@ import { LeadMissingLine, exitTarget, mutedLine, streamHref } from "./stage-part
 // 왼쪽 레일(여섯 흐름 — loadInboxCounts 한 벌) + 오른쪽 무대(그 흐름의 카드 한 장). 서버는 수 + **고른 흐름 하나**의 데이터만 읽는다.
 //   ?stream=<key>  고른 흐름. 없으면 수가 있는 첫 흐름(전부 0이면 첫 흐름).
 //   ?scope=arxiv   출처 확정(venue)의 선택 목록 — 출처가 없는 논문(arXiv 전용 + 출처 문자열 없는 업로드, 대기 수 밖, 스펙 H6).
+//   ?scope=llm     인용 확인(citation)의 선택 목록 — LLM(verify.citation)이 최근 30일에 판정한 쌍(대기 수 밖, 스펙 §7).
 //   ?paper= · ?mode=focus · ?expand=  옛 여정 큐 링크 계약(insights/paper-next-action.ts·논문 페이지 collapsed 카드) — 흐름 없이 와도
 //                  수집 복구로 가고, ?paper=·?expand=가 가리킨 논문 카드가 맨 앞에 선다(목록·한 편 모드는 무대가 대신한다).
 //   ?from=  복귀처(nav-back 규약) — 백링크, 흐름을 옮겨도(레일) 이어 붙는다.
@@ -65,7 +69,34 @@ export default async function InboxPage(props: {
       />
     );
   } else if (stream === "citation") {
-    stage = <InboxStage stream="citation" items={await loadCitationDeck(db)} />;
+    // 인용 확인 — 기본은 대기 목록(사람 차례), ?scope=llm은 LLM이 최근 30일에 판정한 쌍의 선택 목록(대기 수 밖 — 스펙 §7).
+    const keep = (href: string) => (from ? withFrom(href, from) : href);
+    if (parseCitationScope(one(searchParams.scope)) === "llm") {
+      const items = await loadCitationLlmDeck(db);
+      stage = (
+        <InboxStage
+          stream="citation" items={items}
+          above={
+            <p style={mutedLine}>
+              {citationLlmCountLabel(items.length)}. 판단 대기가 아닌 선택 목록입니다 — 되돌린 쌍은 인용 확인으로 갑니다.{" "}
+              <Link href={streamHref("citation", from)} style={{ color: "var(--link)" }}>← 대기 목록으로</Link>
+            </p>
+          }
+        />
+      );
+    } else {
+      const llmRecent = await countCitationLlmRecent(db);
+      stage = (
+        <InboxStage
+          stream="citation" items={await loadCitationDeck(db)}
+          below={llmRecent > 0 ? (
+            <p style={mutedLine}>
+              <Link href={keep(CITATION_LLM_HREF)} style={{ color: "var(--link)" }}>{citationLlmLabel(llmRecent)} →</Link>
+            </p>
+          ) : undefined}
+        />
+      );
+    }
   } else if (stream === "author") {
     stage = <InboxStage stream="author" items={await loadAuthorDeck(db)} />;
   } else if (stream === "concept") {

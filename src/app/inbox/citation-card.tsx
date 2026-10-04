@@ -10,6 +10,10 @@
  *   중요도(importance, 선택 — 수 밖): "하중인가 명목인가?" — 연결은 확실, 규칙이 성격을 못 정한 쌍. 근거 = 카드 체크리스트와 같은
  *     공식 용어 칩(Highly Influential·Methods·Mentions)+빗변·구 LLM 기울기 + 본문 멘션 문장. 1 하중 · 2 명목(연결은 그대로, 티어만 —
  *     07-18 결정 2형: 승인/거절을 재사용하면 거절이 실존 간선을 파괴했다).
+ *   LLM 판정(llm, `?scope=llm` 선택 목록 — 수 밖, 2026-10-04 스펙 §7): LLM(verify.citation)이 최근 30일에 승인·거절한 쌍. 근거는 신원과
+ *     같고 LLM의 판정·사유 한 줄이 붙는다. 행동은 [되돌리기] 하나(기존 undo — 되돌린 쌍은 overruled가 서 LLM이 다시 묻지 않고 신원 카드로
+ *     온다). 최근 결정 줄의 [되돌리기]는 같은 판정을 사람 판정으로 다시 낸다.
+ *   신원 카드에는 LLM이 남긴 기록 한 줄(못 정함의 사유 · 답을 못 읽음 · 사람이 뒤집음 — citationLlmNote)이 붙는다.
  * 판단은 기존 POST /api/reconcile(결정 2형). 되돌리기는 POST /api/reconcile/undo(판정 전 상태로).
  */
 import Link from "next/link";
@@ -77,11 +81,34 @@ const fieldLabel = { fontSize: FS_BADGE, color: "var(--muted)" } as const;
 const quoteBox = { fontSize: FS[0], color: "var(--muted)", paddingLeft: GAP.inner, borderLeft: `${BAR_W}px solid var(--border)`, lineHeight: 1.6 } as const;
 const titleLink = { color: "var(--text)", fontWeight: 700, textDecoration: "none" } as const;
 
-/** 신원 근거 — 좌 PDF 발췌 · 우 서재 서지 · 아래 매칭 근거 칩. citing 제목은 허브 링크(발췌가 애매하면 참고문헌 탭에서 원문 확인). */
+/**
+ * LLM 인용 확인(verify.citation — 스펙 §7)이 이 쌍에 남긴 기록 한 줄. 없으면 null.
+ *   llm 카드: 판정(같은 논문 → 승인 / 다른 논문 → 거절)과 사유.
+ *   신원 카드: 못 정함의 사유 · 사람이 LLM 판정을 되돌린 쌍 · 답을 못 읽은 쌍(시도 수) — 그래서 사람 차례가 된 이유.
+ */
+export function citationLlmNote(it: CitationItem): string | null {
+  const llm = it.signals.identityLlm;
+  if (!llm) return null;
+  const reason = llm.reason ? ` — ${llm.reason}` : "";
+  if (it.kind === "llm") {
+    if (llm.verdict === "same") return `LLM 판정: 같은 논문 → 승인${reason}`;
+    if (llm.verdict === "different") return `LLM 판정: 다른 논문 → 거절${reason}`;
+    return null;
+  }
+  if (it.kind !== "identity") return null;
+  if (llm.overruled) return "LLM 판정을 되돌린 쌍 — LLM은 다시 묻지 않는다";
+  if (llm.verdict === "unsure") return `LLM이 못 정함${reason}`;
+  if (llm.verdict == null && typeof llm.attempts === "number" && llm.attempts > 0) return `LLM이 답을 읽지 못했다(시도 ${llm.attempts}회)`;
+  return null;
+}
+
+/** 신원 근거 — 좌 PDF 발췌 · 우 서재 서지 · 아래 매칭 근거 칩 · LLM 기록 한 줄. citing 제목은 허브 링크(발췌가 애매하면 참고문헌 탭에서 원문 확인). */
 function IdentityEvidence({ it, from }: { it: CitationItem; from: string }) {
   const ev = it.signals.matchEvidence;
+  const llmNote = citationLlmNote(it);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: GAP.inner }}>
+      {llmNote && <p style={{ ...mutedLine, color: "var(--text)" }}>{llmNote}</p>}
       <p style={mutedLine}>
         <Link href={withFrom(`/papers/${it.citingId}`, from)} style={titleLink}>{it.citingTitle}</Link>의 참고문헌 항목
       </p>
@@ -172,7 +199,26 @@ async function decide(it: CitationItem, body: { approve: boolean } | { tier: "lo
   };
 }
 
+/** LLM 판정 되돌리기(scope=llm 카드의 유일한 행동) — 기존 undo. 최근 결정 줄의 되돌리기 = 같은 판정을 사람 판정으로 다시 낸다
+ *  (되돌린 쌍은 pending이라 /api/reconcile가 받는다 — 그 판정은 사람 판정이라 LLM 목록에는 다시 서지 않는다). */
+async function undoLlm(it: CitationItem): Promise<StageResult> {
+  const r = await apiCall("/api/reconcile/undo", "POST", { citingId: it.citingId, citedId: it.citedId });
+  if (!r.ok) return { ok: false, error: r.error };
+  const approve = it.signals.identityLlm?.verdict === "same";
+  return {
+    ok: true,
+    summary: `${short(it.citingTitle)} → ${short(it.citedTitle)} · LLM 판정 되돌림(인용 확인으로)`,
+    undo: async (): Promise<UndoResult> => {
+      const u = await apiCall("/api/reconcile", "POST", { citingId: it.citingId, citedId: it.citedId, approve });
+      return u.ok ? { ok: true } : { ok: false, error: u.error };
+    },
+  };
+}
+
 function actions(it: CitationItem): StageAction[] {
+  if (it.kind === "llm") {
+    return [{ label: "되돌리기", title: "판정 전(대기)으로 — LLM은 이 쌍을 다시 묻지 않고 인용 확인(사람)으로 보낸다", run: () => undoLlm(it) }];
+  }
   if (it.kind === "identity") {
     return [
       { label: "맞다", title: "승인 — 지도에 인용 선이 생기고 서재 내 피인용 수에 든다", run: () => decide(it, { approve: true }, "맞다") },
@@ -188,11 +234,17 @@ function actions(it: CitationItem): StageAction[] {
 export const citationCard: StreamCard<CitationItem> = {
   idOf: (it) => `${it.citingId}|${it.citedId}`, // 인용 쌍 — 흐름 안에서 유일, 재조회 뒤에도 같다
   label: (it) => `${short(it.citingTitle)} → ${short(it.citedTitle)}`,
-  question: (it) => (it.kind === "identity" ? STREAM_META.citation.question : "이 인용은 하중인가 명목인가?"),
-  tag: (it) => (it.kind === "importance" ? "인용 중요도 — 선택(대기 수에 넣지 않음)" : null),
-  optional: (it) => it.kind === "importance", // 로더가 신원 카드 뒤에 싣는다
-  optionalTrailing: true, // 같은 덱 — 신원 0건이면 무대가 위에 "진행할 목록 없음"
+  question: (it) =>
+    it.kind === "identity" ? STREAM_META.citation.question
+      : it.kind === "llm" ? "LLM의 이 판정이 맞는가?"
+      : "이 인용은 하중인가 명목인가?",
+  tag: (it) =>
+    it.kind === "importance" ? "인용 중요도 — 선택(대기 수에 넣지 않음)"
+      : it.kind === "llm" ? "LLM 판정 — 선택(대기 수에 넣지 않음)"
+      : null,
+  optional: (it) => it.kind !== "identity", // 중요도는 로더가 신원 카드 뒤에 싣고, LLM 판정은 scope=llm 덱 전부다
+  optionalTrailing: (it) => it.kind === "importance", // 같은 덱 — 신원 0건이면 무대가 위에 "진행할 목록 없음"(scope=llm은 page가 위 줄을 그린다)
   actions,
   Evidence: ({ item, from }) =>
-    item.kind === "identity" ? <IdentityEvidence it={item} from={from} /> : <ImportanceEvidence it={item} from={from} />,
+    item.kind === "importance" ? <ImportanceEvidence it={item} from={from} /> : <IdentityEvidence it={item} from={from} />,
 };

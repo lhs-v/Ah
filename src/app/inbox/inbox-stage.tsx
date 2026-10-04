@@ -165,8 +165,11 @@ export default function InboxStage({ stream, items, above, below }: {
   const question = item !== undefined && card.question ? card.question(item) : meta.question;
   const tag = item !== undefined && card.tag ? card.tag(item) : null;
   const Evidence = card.Evidence;
-  // 대기 0건 ∧ 선택 카드만 남음(선택이 대기 뒤에 이어지는 흐름 — 인용 중요도): 레일과 같은 말을 카드 위에 먼저 적는다.
-  const waitingEmpty = card.optionalTrailing === true && order.length > 0 && order.every(isOptional);
+  // 대기 0건 ∧ 선택 카드만 남음(선택이 대기 뒤에 이어지는 종류 — 인용 중요도): 레일과 같은 말을 카드 위에 먼저 적는다.
+  // 따로인 선택 목록(인용 scope=llm·출처 scope=arxiv)은 page가 위 줄을 그리므로 여기서 적지 않는다.
+  const trailing = card.optionalTrailing;
+  const waitingEmpty = trailing != null && order.length > 0 && order.every(isOptional)
+    && order.some((id) => { const it = byId.get(id); return it !== undefined && trailing(it); });
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: GAP.block, minWidth: 0 }}>
       {above}
